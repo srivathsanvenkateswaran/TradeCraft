@@ -356,8 +356,7 @@ func TestTranslucentPixelsMatchTheBrowserInFills(t *testing.T) {
 				c := goldenChart(goldenCase{Type: tc.typ, Theme: tc.theme})
 				c.ShowVolume = false
 				var ops op.Ops
-				// The browser's time axis is 1 dp higher, and its plot is as high as this one.
-				size := at.layout(t, c, &ops, goldenSize.Sub(image.Pt(0, 1)))
+				size := at.layout(t, c, &ops, goldenSize)
 				f := &c.last
 				chrome := tc.chrome
 				if scale != 2 || at.spacing != 0 && tc.typ == Baseline { // the base is in another row there

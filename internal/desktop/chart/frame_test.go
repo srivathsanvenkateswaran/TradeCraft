@@ -1,11 +1,13 @@
 package chart
 
 import (
+	"image"
 	"math"
 	"testing"
 
 	"gioui.org/font"
 	"gioui.org/io/input"
+	"gioui.org/layout"
 	"gioui.org/op"
 
 	"tradecraft/internal/desktop/chart/scale"
@@ -60,6 +62,26 @@ func TestPriceAxisPaddings(t *testing.T) {
 	}
 	if got, want := float64(tagPadY), 27.5/12; math.Abs(got-want) > 1e-9 {
 		t.Errorf("paddingTop %v, want %v", got, want)
+	}
+}
+
+// The time axis is 28 dp high, as in the browser: TimeAxisWidget.optimalHeight is 27 and
+// suggestTimeScaleHeight makes it even. The plot has the rest, rounded up to a device pixel.
+func TestTimeAxisHeight(t *testing.T) {
+	for _, tc := range []struct {
+		ratio float32
+		want  int // device px
+	}{{1, 28}, {1.1, 30}, {1.25, 35}, {1.5, 42}, {1.75, 49}, {2, 56}, {3, 84}} {
+		c := testChart()
+		gtx := testContext()
+		gtx.Metric.PxPerDp, gtx.Metric.PxPerSp = tc.ratio, tc.ratio
+		gtx.Constraints = layout.Exact(image.Pt(int(1000*tc.ratio), int(600*tc.ratio)))
+		var r input.Router
+		var ops op.Ops
+		layoutIn(c, &r, &ops, gtx)
+		if got := c.last.timeAxis().Dy(); got != tc.want || c.last.plot.Dy() != c.last.size.Y-tc.want {
+			t.Errorf("%v×: the time axis is %d px high and the plot %d of %d, want %d", tc.ratio, got, c.last.plot.Dy(), c.last.size.Y, tc.want)
+		}
 	}
 }
 

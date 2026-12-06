@@ -1,3 +1,8 @@
+// The axes' sizes are ported from TradingView Lightweight Charts, Apache-2.0,
+// src/gui/time-axis-widget.ts, src/gui/price-axis-widget.ts, src/gui/chart-widget.ts,
+// src/gui/internal-layout-sizes-hints.ts and
+// src/renderers/price-axis-renderer-options-provider.ts.
+
 package chart
 
 import (
@@ -28,8 +33,12 @@ const (
 	axisShrink = 6
 )
 
-// timeAxisHeight is TimeAxisWidget.optimalHeight.
-var timeAxisHeight = math.Ceil(axisBorder + axisTick + fontSize + 2*timePadY + timeBottom)
+// timeAxisHeight is TimeAxisWidget.optimalHeight made even (suggestTimeScaleHeight), in dp at any
+// ratio.
+var timeAxisHeight = func() float64 {
+	h := math.Ceil(axisBorder + axisTick + fontSize + 2*timePadY + timeBottom)
+	return h + math.Mod(h, 2)
+}()
 
 // frame is one frame's scales: everything drawing needs, in dp unless noted.
 type frame struct {
@@ -99,7 +108,8 @@ func (c *Chart) computeScales(gtx layout.Context, f *frame) bool {
 	f.axisW = float64(c.axisW)
 	f.axisH = timeAxisHeight
 	pw := f.size.X - int(math.Round(f.axisW*r))
-	ph := f.size.Y - int(math.Round(f.axisH*r))
+	// ChartWidget rounds the last pane's height up to a whole device pixel.
+	ph := int(math.Ceil(float64(f.size.Y) - f.axisH*r))
 	if pw < 10 || ph < 10 {
 		return false
 	}
