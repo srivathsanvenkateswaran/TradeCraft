@@ -205,55 +205,6 @@ func (c *Chart) strokeLine(ops *op.Ops, f *frame, l Overlay) {
 	fillPolygons(ops, f, b.pieces, solid(f.plot.Dy(), l.Color))
 }
 
-// legend is the top-left block of web/js/chart.js's updateLegend: name · tf · source, then
-// OHLC and change for the hovered (or last) bar, then one row per overlay.
-func (c *Chart) legend(gtx layout.Context, f *frame) {
-	d := c.data
-	i := f.hover
-	if i < 0 {
-		i = f.last
-	}
-	bar := c.disp.bars[i]
-	x, y := gtx.Dp(8), gtx.Dp(6)
-	rowH := gtx.Dp(20)
-	put := func(s string, size unit.Sp, col color.NRGBA, w font.Weight, gap int) {
-		call, sz := c.text(gtx, s, size, col, w)
-		drawAt(gtx.Ops, call, image.Pt(x, y+(rowH-sz.Y)/2))
-		x += sz.X + gap
-	}
-	tick := d.Symbol
-	if k := strings.IndexByte(tick, ':'); k >= 0 {
-		tick = tick[k+1:]
-	}
-	put(tick+" · "+d.Tf+" · "+d.Provider, 13, c.Theme.Text, font.SemiBold, gtx.Dp(8))
-	col := c.Theme.Text // no previous bar: no change, default colour
-	chg := nan
-	if i > 0 {
-		prev := c.disp.bars[i-1].Close
-		chg = (bar.Close - prev) / prev * 100
-		col = c.Theme.Up
-		if chg < 0 {
-			col = c.Theme.Down
-		}
-	}
-	for _, v := range []struct {
-		k string
-		v float64
-	}{{"O", bar.Open}, {"H", bar.High}, {"L", bar.Low}, {"C", bar.Close}} {
-		put(v.k, 12, c.Theme.Muted, font.Normal, gtx.Dp(2))
-		put(scale.FormatPrice(v.v), 12, col, font.Normal, gtx.Dp(6))
-	}
-	put(scale.FormatPct(chg), 12, col, font.Normal, 0)
-	for _, l := range d.Lines {
-		if !c.shows(l) {
-			continue
-		}
-		x, y = gtx.Dp(8), y+rowH
-		put(l.Label, 12, c.Theme.Muted, font.Normal, gtx.Dp(8))
-		put(scale.FormatPrice(l.Values[i]), 12, l.Color, font.Normal, 0)
-	}
-}
-
 // text shapes s and returns it as a macro with its size. The macro is in gtx.Ops.
 // Gio's shaper caches recent layouts, so re-shaping the same labels each frame is cheap.
 func (c *Chart) text(gtx layout.Context, s string, size unit.Sp, col color.NRGBA, w font.Weight) (op.CallOp, image.Point) {

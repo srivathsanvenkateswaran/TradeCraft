@@ -33,6 +33,7 @@ import (
 	"tradecraft/internal/desktop/chart/fixture"
 	"tradecraft/internal/desktop/chart/scale"
 	"tradecraft/internal/desktop/theme"
+	"tradecraft/internal/series"
 )
 
 // The golden images are drawn by Mesa's software renderer on linux/amd64, in the image that
@@ -782,6 +783,71 @@ func TestLastPriceLabelPixels(t *testing.T) {
 						t.Error("the last price's label moved away from the crosshair's")
 					}
 				})
+			}
+		}
+	}
+}
+
+// The legend's three rows start and end where Chrome has them with .legend of web/css/app.css and Inter.
+// On a narrow chart they are the same and cut off 82 dp from its right edge, without an ellipsis or a
+// second line.
+func TestLegendPixels(t *testing.T) {
+	for _, ratio := range []float32{1, 1.5, 2} {
+		draw := func(width int) (*image.RGBA, *frame) {
+			c := goldenChart(goldenCase{Type: Candles, Theme: Light})
+			var ops op.Ops
+			size := layoutChart(t, c, &ops, image.Pt(width, 600), ratio)
+			f := &c.last
+			f.hover = slices.IndexFunc(c.disp.bars, func(b series.Candle) bool { return b.Open == 51668.60 && b.High == 51960 })
+			if f.hover < 0 {
+				t.Fatal("the fixture doesn't have the bar that Chrome showed")
+			}
+			ops.Reset()
+			paint.FillShape(&ops, c.Theme.Bg, clip.Rect{Max: size}.Op())
+			c.legend(layout.Context{Ops: &ops, Metric: unit.Metric{PxPerDp: ratio, PxPerSp: ratio}}, f)
+			return renderOps(t, &ops, size), f
+		}
+		ink := func(img *image.RGBA, rows image.Rectangle) (box image.Rectangle) {
+			for y := rows.Min.Y; y < rows.Max.Y; y++ {
+				for x := rows.Min.X; x < rows.Max.X; x++ {
+					if p := img.RGBAAt(x, y); min(p.R, p.G, p.B) < 150 {
+						box = box.Union(image.Rect(x, y, x+1, y+1))
+					}
+				}
+			}
+			return box
+		}
+		wide, f := draw(1000)
+		for k, want := range []image.Rectangle{ // in Chrome at 2×
+			image.Rect(18, 21, 308, 41), image.Rect(17, 60, 791, 84), image.Rect(17, 102, 207, 120),
+		} {
+			if ratio == 1.5 { // Gio rounds the title's 19.5 px font up to 20
+				break
+			}
+			got := ink(wide, image.Rect(0, f.px(6+20*float64(k)), f.size.X, f.px(26+20*float64(k))))
+			for _, v := range [4][2]int{{got.Min.X, want.Min.X}, {got.Min.Y, want.Min.Y}, {got.Max.X, want.Max.X}, {got.Max.Y, want.Max.Y}} {
+				if d := float64(v[0]) - float64(v[1])*f.ratio/2; math.Abs(d) > 3.5 {
+					t.Errorf("%g×, row %d: %v, Chrome's is %v at 2×", ratio, k, got, want)
+					break
+				}
+			}
+		}
+		if below := ink(wide, image.Rect(0, f.px(66), f.size.X, f.size.Y)); !below.Empty() {
+			t.Errorf("%g×: there is something below the third row, at %v", ratio, below)
+		}
+		for _, width := range []int{300, 260} {
+			img, f := draw(width)
+			edge := f.px(float64(width) - 82)
+			for y := range f.size.Y {
+				for x := range f.size.X {
+					want, tol := color.RGBA{255, 255, 255, 255}, uint8(0)
+					if x < edge { // text that is cut off is antialiased a little differently
+						want, tol = wide.RGBAAt(x, y), 32
+					}
+					if got := img.RGBAAt(x, y); !near(got, want, tol) {
+						t.Fatalf("%g×, %d dp wide: pixel (%d,%d) is %v, want %v", ratio, width, x, y, got, want)
+					}
+				}
 			}
 		}
 	}
