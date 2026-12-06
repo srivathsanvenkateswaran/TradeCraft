@@ -146,7 +146,7 @@ Add `--listen` to either one to print alerts as they fire. Trading real money ha
 
 ## Command line and AI agents
 
-`tradecraft-cli` runs the same operations from a terminal, and `tradecraft-cli mcp` serves them to AI agents (Claude Code, Codex, Cursor) as MCP tools: search, quotes, bars, indicators, backtests with the quant checks, scans, screeners, news, financials, calendars and alerts. It works without the app running, on the same data folder, or against a running app with `--connect http://127.0.0.1:3777`.
+`tradecraft-cli` runs the same operations from a terminal, and `tradecraft-cli mcp` serves them to AI agents (Claude Code, Codex, Cursor) as MCP tools: search, quotes, bars, indicators, backtests with the quant checks, scans, screeners, news, financials, calendars and alerts. It works without the app running, on the same data folder (alert changes go to the app when it's running on that folder), or against a running app with `--connect http://127.0.0.1:3777`.
 
 ```bash
 go build -o bin/tradecraft-cli ./cmd/tradecraft-cli
