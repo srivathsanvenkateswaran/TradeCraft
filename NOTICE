@@ -1,6 +1,7 @@
 TradeCraft
-MIT licence (see LICENSE). A Go port of Quant Terminal, copyright (c) 2026 Lewis Jackson,
-also MIT. The original is kept unchanged in quant-terminal/.
+Licensed under MIT (LICENSE-MIT) or Apache-2.0 (LICENSE-APACHE), at your option.
+A Go port of Quant Terminal, copyright (c) 2026 Lewis Jackson, MIT. The original is kept
+unchanged in quant-terminal/ under its own MIT licence.
 
 This product includes TradingView Lightweight Charts(TM)
 (web/vendor/lightweight-charts.standalone.production.js),
