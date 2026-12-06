@@ -1085,6 +1085,75 @@ func TestOverlayLinesLeaveNoHaze(t *testing.T) {
 	}
 }
 
+// A bar with a price that isn't a number leaves no mark, nor does a volume that isn't one. Only the
+// pixels tell: what such a price is as a whole number depends on the processor.
+func TestBrokenBarsLeaveNoMark(t *testing.T) {
+	const group = 5 // broken bars in a row, so that their neighbours don't reach the one in the middle
+	volumes := []float64{nan, math.Inf(1), math.Inf(-1)}
+	for _, typ := range []Type{Candles, HollowCandles, Bars, Columns} {
+		for _, z := range append([]zoom{{1, 1}, {1.5, 2.75}, {2, 20}}, zooms...) {
+			for _, batch := range []bool{true, false} {
+				t.Run(fmt.Sprintf("%s %v batch=%v", typ.ID(), z, batch), func(t *testing.T) {
+					c := goldenChart(goldenCase{Type: typ, Theme: Dark})
+					bars := slices.Clone(c.data.Bars[len(c.data.Bars)-3000:])
+					var middles []int
+					last := len(bars) - 3
+					for k := 0; last > group; k++ {
+						all := brokenBars(bars[last])
+						for i := last - group + 1; i <= last; i++ {
+							x := bars[i]
+							bars[i] = brokenBars(x)[k%len(all)]
+							if typ == Columns { // which needs no more than the close
+								bars[i].Close = volumes[k%3]
+							}
+							bars[i].Volume = volumes[k%3]
+						}
+						middles = append(middles, last-group/2)
+						last -= group + 3
+					}
+					d := *c.data
+					d.Bars = bars
+					c.SetSeries(&d)
+					c.BatchPaths = batch
+					var ops op.Ops
+					size := z.layout(t, c, &ops, goldenSize)
+					ops.Reset()
+					paint.FillShape(&ops, c.Theme.Bg, clip.Rect{Max: size}.Op())
+					c.bodyCall.Add(&ops)
+					img := renderOps(t, &ops, size)
+
+					f := &c.last
+					lw, w := f.lineWidth(), f.plot.Dx()
+					price := f.px(f.ps.Y(c.disp.bars[f.lineIdx].Close)) - lw/2
+					lines := image.NewGray(f.plot) // the grid and the price line
+					for _, r := range append(slices.Clone(c.batch.grid), rect{0, price, w, price + lw}) {
+						draw.Draw(lines, image.Rect(r.x0, r.y0, r.x1, r.y1), image.White, image.Point{}, draw.Src)
+					}
+					checked := 0
+					for _, i := range middles {
+						x := f.px(f.view.X(float64(i)))
+						if x < 0 || x >= f.plot.Dx() {
+							continue
+						}
+						for y := range f.plot.Dy() {
+							if lines.GrayAt(x, y).Y != 0 {
+								continue
+							}
+							checked++
+							if got := img.RGBAAt(x, y); got != (color.RGBA{c.Theme.Bg.R, c.Theme.Bg.G, c.Theme.Bg.B, 255}) {
+								t.Fatalf("pixel (%d,%d) on bar %d, %+v, is %v", x, y, i, bars[i], got)
+							}
+						}
+					}
+					if checked < 2*f.plot.Dy() {
+						t.Errorf("only %d pixels", checked)
+					}
+				})
+			}
+		}
+	}
+}
+
 // Every O that isn't a filled rectangle has a hole and a ring around it, and every X has four arms
 // with gaps between them. Neither leaves its cell.
 func TestPointFigurePixels(t *testing.T) {

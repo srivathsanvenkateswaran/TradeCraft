@@ -78,7 +78,15 @@ func (d *display) setBase() {
 	}
 }
 
-// span is the price range that autoscale takes from bar i.
+// hasPrices is whether all four prices of bar i are numbers. The types that draw a bar from them leave
+// it out otherwise.
+func (d *display) hasPrices(i int) bool {
+	b := &d.bars[i]
+	return finite(b.Open) && finite(b.High) && finite(b.Low) && finite(b.Close)
+}
+
+// span is the price range that autoscale takes from bar i. It isn't all numbers for a bar that the type
+// doesn't draw.
 func (d *display) span(i int) (lo, hi float64) {
 	b := d.bars[i]
 	switch d.typ {
@@ -88,6 +96,9 @@ func (d *display) span(i int) (lo, hi float64) {
 		return min(0, b.Close), max(0, b.Close)
 	case PointFigure: // Lo and Hi are the centres of the end boxes
 		return d.cols[i].Lo - d.box/2, d.cols[i].Hi + d.box/2
+	}
+	if !d.hasPrices(i) {
+		return nan, nan
 	}
 	return b.Low, b.High
 }
@@ -102,17 +113,26 @@ func (d *display) lastPriced(i int) int {
 
 // up is whether bar i has the up colour. Hollow candles compare with the previous close, as
 // TradingView does; whether the body is filled is a separate matter of close against open.
-// Baseline compares with its base.
+// Baseline compares with its base. Bars without a close are passed over.
 func (d *display) up(i int) bool {
 	switch {
 	case d.typ == Kagi:
 		return d.yang[i]
 	case d.typ == Baseline:
 		return d.bars[i].Close >= d.base
-	case d.typ == HollowCandles && i > 0:
-		return d.bars[i].Close >= d.bars[i-1].Close
 	}
-	return d.bars[i].Close >= d.bars[i].Open
+	return d.bars[i].Close >= d.from(i)
+}
+
+// from is the price that bar i went up or down from, for its colour: the open, or the previous close for
+// hollow candles.
+func (d *display) from(i int) float64 {
+	if d.typ == HollowCandles {
+		if p := d.lastPriced(i - 1); p >= 0 {
+			return d.bars[p].Close
+		}
+	}
+	return d.bars[i].Open
 }
 
 // DisplayBars is the bars that a chart of type t shows for raw, for computing overlays on them.

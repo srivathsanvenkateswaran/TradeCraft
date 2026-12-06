@@ -19,6 +19,8 @@ import (
 // On an inverted scale the library's wicks end a row earlier, at the high and at the low, and so do
 // these.
 //
+// A bar that doesn't have all four prices is left out, as the library does with whitespace.
+//
 // Lightweight Charts paints one bar after the other. Neighbours overlap where a body is wider than
 // the bar spacing, from 2.5 to 3 dp and under 1 dp, and the later one is on top. Here each colour
 // is one path, so what the next bar covers is cut away instead.
@@ -34,7 +36,10 @@ func (c *Chart) candleRects(f *frame, body, border, wick bool) {
 	bw := f.lineWidth() // _calculateBorderWidth comes to this for its border of 1 dp
 	hollow := d.typ == HollowCandles
 	thin := body && wick && !border && wickW == bodyW
-	bodyAt := func(i int) rect {
+	bodyAt := func(i int) rect { // empty for a bar that is left out
+		if !d.hasPrices(i) {
+			return rect{}
+		}
 		y0, y1 := f.px(f.ps.Y(d.bars[i].Open)), f.px(f.ps.Y(d.bars[i].Close))
 		x := f.px(f.view.X(float64(i))) - bodyW/2
 		return rect{x, min(y0, y1), x + bodyW, max(y0, y1) + 1}
@@ -48,6 +53,9 @@ func (c *Chart) candleRects(f *frame, body, border, wick bool) {
 			next[0] = bodyAt(i + 1)
 		} else {
 			next = nil
+		}
+		if r == (rect{}) {
+			continue
 		}
 		over := next
 		if border || !body {
@@ -128,7 +136,8 @@ func hollowRects(dst []rect, body rect, bw int) []rect {
 
 // ohlcBarRects fills the batch with bars: a thin line from high to low (thinBars), a tick on its
 // left at the open and one on its right at the close. Zoomed out there are no ticks. Those of
-// neighbours overlap at many spacings and the later bar is on top, as in candleRects.
+// neighbours overlap at many spacings and the later bar is on top, as in candleRects, which leaves out
+// the same bars.
 func (c *Chart) ohlcBarRects(f *frame) {
 	b := &c.batch
 	b.clearSeries()
@@ -144,16 +153,22 @@ func (c *Chart) ohlcBarRects(f *frame) {
 	}
 	half := line / 2
 	side := (3*width + 1) / 2                      // how far the ticks reach: 1.5 widths, rounded up
-	per := 1                                       // rectangles for one bar
+	per, left := 1, half                           // rectangles for one bar, and how far they reach to the left
 	if f.view.Spacing >= math.Floor(1.5*f.ratio) { // dp against device pixels, as in the original
-		per = 3
+		per, left = 3, side
 	}
 
-	// Each bar's rectangles, from left to right.
+	// Each bar's rectangles, from left to right. Those of a bar that is left out are empty.
 	b.ohlc = b.ohlc[:0]
 	for i := f.dlo; i <= f.dhi; i++ {
 		bar := d.bars[i]
 		x := f.px(f.view.X(float64(i)))
+		if !d.hasPrices(i) {
+			for range per {
+				b.ohlc = append(b.ohlc, rect{x0: x - left, x1: x - left})
+			}
+			continue
+		}
 		high, low := f.px(f.ps.Y(bar.High)), f.px(f.ps.Y(bar.Low))
 		r := rect{x - half, min(high, low) - half, x - half + line, 0}
 		r.y1 = max(max(high, low)+half, r.y0+line)
@@ -171,6 +186,9 @@ func (c *Chart) ohlcBarRects(f *frame) {
 	end := 0 // of the rectangles of bars that start left of where this one ends
 	for k := 0; k < len(b.ohlc); k += per {
 		rs := b.ohlc[k : k+per]
+		if rs[0].x0 == rs[0].x1 {
+			continue
+		}
 		for end = max(end, k+per); end < len(b.ohlc) && b.ohlc[end].x0 < rs[per-1].x1; {
 			end += per
 		}
@@ -187,20 +205,28 @@ func (c *Chart) ohlcBarRects(f *frame) {
 // mergedRects draws several bars per device pixel column as one line from the highest high to the
 // lowest low, without borders, whatever the type. It has the colour that the type gives a bar from
 // the first open to the last close: for hollow candles that depends on the close before the
-// column, not on the open (see display.up).
+// column, not on the open (see display.from). The bars that don't have all four prices don't count.
 func (c *Chart) mergedRects(f *frame) {
 	d := &c.disp
 	for i := f.dlo; i <= f.dhi; {
 		x := f.px(f.view.X(float64(i)))
-		high, low, from := d.bars[i].High, d.bars[i].Low, d.bars[i].Open
-		if d.typ == HollowCandles && i > 0 {
-			from = d.bars[i-1].Close
+		high, low := math.Inf(-1), math.Inf(1)
+		first, last := -1, -1 // of the bars that count
+		for ; i <= f.dhi && f.px(f.view.X(float64(i))) == x; i++ {
+			if !d.hasPrices(i) {
+				continue
+			}
+			if first < 0 {
+				first = i
+			}
+			last = i
+			high, low = max(high, d.bars[i].High), min(low, d.bars[i].Low)
 		}
-		for i++; i <= f.dhi && f.px(f.view.X(float64(i))) == x; i++ {
-			high, low = math.Max(high, d.bars[i].High), math.Min(low, d.bars[i].Low)
+		if first < 0 {
+			continue
 		}
 		dst := &c.batch.up
-		if d.bars[i-1].Close < from {
+		if d.bars[last].Close < d.from(first) {
 			dst = &c.batch.down
 		}
 		y0, y1 := f.px(f.ps.Y(high)), f.px(f.ps.Y(low))

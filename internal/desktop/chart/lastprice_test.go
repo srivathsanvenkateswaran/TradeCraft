@@ -3,6 +3,7 @@ package chart
 import (
 	"image"
 	"math"
+	"slices"
 	"testing"
 	"time"
 
@@ -459,6 +460,43 @@ func TestVolumeLabelFollowsTheLastVisibleBar(t *testing.T) {
 	c.ShowVolume = false
 	if frame(); c.last.volIdx != -1 {
 		t.Errorf("without volume there is a label for that of bar %d", c.last.volIdx)
+	}
+}
+
+// A volume that isn't a number has no column and no label, and leaves the others where they are: the
+// scale fits the largest of them, and the label is at the top of the last one's column.
+func TestVolumesThatArentNumbers(t *testing.T) {
+	for _, typ := range []Type{Candles, HollowCandles, Bars, HeikinAshi, Line, Columns} {
+		for _, v := range []float64{nan, math.Inf(1), math.Inf(-1)} {
+			for _, at := range [][]int{{300}, {399}, {300, 398, 399}} {
+				bars := fixtureBars(t, 400)
+				for _, i := range at {
+					bars[i].Volume = v
+				}
+				c, _ := typeChart(typ, bars)
+				f := &c.last
+				vmax, last := 0.0, 0
+				for i := f.lo; i <= f.hi; i++ {
+					if finite(bars[i].Volume) {
+						vmax, last = max(vmax, bars[i].Volume), i
+					}
+				}
+				if f.vs.Min != 0 || f.vs.Max != vmax || f.volIdx != last {
+					t.Errorf("%s with a volume of %v at %v: a scale of %v to %v and a label for bar %d, want 0 to %v and %d", typ.ID(), v, at, f.vs.Min, f.vs.Max, f.volIdx, vmax, last)
+					continue
+				}
+				cols := slices.Concat(c.batch.upVol, c.batch.downVol)
+				if want := f.dhi - f.dlo + 1 - len(at); len(cols) != want {
+					t.Errorf("%s with a volume of %v at %v: %d columns, want %d", typ.ID(), v, at, len(cols), want)
+				}
+				y, _ := c.volumeLabel(f)
+				x := centre(f, last)
+				k := slices.IndexFunc(cols, func(r rect) bool { return r.x0 <= x && x < r.x1 })
+				if k < 0 || f.px(y) != cols[k].y0 || y < scale.VolMarginTop*f.plotH-1 || y > f.plotH {
+					t.Errorf("%s with a volume of %v at %v: the label is at %v of %v dp", typ.ID(), v, at, y, f.plotH)
+				}
+			}
+		}
 	}
 }
 

@@ -213,6 +213,59 @@ func TestHollowColourUsesPreviousClose(t *testing.T) {
 	}
 }
 
+// After a bar without a close, hollow candles compare with the last one that has one.
+func TestHollowColourSkipsBarsWithoutAClose(t *testing.T) {
+	d := buildDisplay(HollowCandles, []series.Candle{
+		{Open: nan, Close: nan},
+		{Open: 10, Close: 9}, // nothing before it: against its own open
+		{Open: 10, Close: nan},
+		{Open: 10, Close: math.Inf(1)},
+		{Open: 12, Close: 11}, // above 9
+		{Open: 12, Close: nan},
+		{Open: 9, Close: 10}, // below 11
+	}, 0)
+	for i, want := range map[int]bool{1: false, 4: true, 6: false} {
+		if d.up(i) != want {
+			t.Errorf("up(%d) = %v", i, d.up(i))
+		}
+	}
+}
+
+// A bar that isn't drawn because one of its prices isn't a number doesn't stretch the price scale with
+// the others, and what isn't a number never gets into it. The types that show one price need only that.
+func TestAutoscaleIgnoresBrokenBars(t *testing.T) {
+	all := fixtureBars(t, 400)
+	for _, typ := range []Type{Candles, HollowCandles, Bars, HeikinAshi, Line, LineMarkers, StepLine, Area, Baseline, Columns} {
+		c, _ := typeChart(typ, slices.Clone(all))
+		f, _ := c.compute(c.gtx())
+		// HeikinAshi has no prices from the first broken bar on, so it is the last one that is.
+		at := f.hi
+		lo, hi := math.Inf(1), math.Inf(-1)
+		for i := f.lo; i < at; i++ {
+			l, h := c.disp.span(i)
+			lo, hi = min(lo, l), max(hi, h)
+		}
+		far := all[at]
+		far.Open, far.High, far.Low, far.Close = 1e5, 3e5, 10, 1e5
+		for k, b := range brokenBars(far) {
+			wantLo, wantHi := lo, hi
+			switch typ {
+			case Candles, HollowCandles, Bars, HeikinAshi:
+			default:
+				if finite(b.Close) {
+					wantLo, wantHi = min(lo, b.Close), max(hi, b.Close)
+				}
+			}
+			bars := slices.Clone(all)
+			bars[at] = b
+			c, _ := typeChart(typ, bars)
+			if g, ok := c.compute(c.gtx()); !ok || g.hi != at || g.lo != f.lo || g.ps.Min != wantLo || g.ps.Max != wantHi {
+				t.Errorf("%s, broken in way %d: frame %v of bars %d to %d with a scale of %v to %v, want %v to %v", typ.ID(), k, ok, g.lo, g.hi, g.ps.Min, g.ps.Max, wantLo, wantHi)
+			}
+		}
+	}
+}
+
 func TestVolumeHiddenForPriceOnly(t *testing.T) {
 	for _, typ := range Types {
 		c, frame := typeChart(typ, fixtureBars(t, 3000))

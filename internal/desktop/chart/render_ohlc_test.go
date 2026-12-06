@@ -226,6 +226,108 @@ func TestOHLCFamilyDrawsOnlyVisibleBars(t *testing.T) {
 	}
 }
 
+func hasPrices(b series.Candle) bool {
+	return finite(b.Open) && finite(b.High) && finite(b.Low) && finite(b.Close)
+}
+
+// brokenBars is b with one or more prices that aren't numbers, in every way that matters.
+func brokenBars(b series.Candle) []series.Candle {
+	inf := math.Inf(1)
+	var out []series.Candle
+	for _, v := range []float64{nan, inf, -inf} {
+		for k := range 4 {
+			x := b
+			*[]*float64{&x.Open, &x.High, &x.Low, &x.Close}[k] = v
+			out = append(out, x)
+		}
+		out = append(out, series.Candle{Time: b.Time, Open: v, High: v, Low: v, Close: v, Volume: b.Volume})
+	}
+	// What a spread makes of a bar without any price (internal/providers).
+	return append(out, series.Candle{Time: b.Time, Open: nan, High: -inf, Low: inf, Close: nan, Volume: b.Volume})
+}
+
+// withBrokenBars is a copy of bars in which every seventh is broken, and some next to each other.
+func withBrokenBars(bars []series.Candle) []series.Candle {
+	bars = slices.Clone(bars)
+	for i := range bars {
+		if i%7 == 0 || i%35 == 1 {
+			all := brokenBars(bars[i])
+			bars[i] = all[i/7%len(all)]
+		}
+	}
+	return bars
+}
+
+// A merged column goes from the highest high to the lowest low of the bars that have all four prices,
+// and is as if the others weren't there. Without any such bar there is no column.
+func TestMergedColumnsLeaveOutBrokenBars(t *testing.T) {
+	all := fixtureBars(t, 3000)
+	for _, typ := range []Type{Candles, HollowCandles, Bars} {
+		for k := range brokenBars(all[0]) {
+			bars := slices.Clone(all)
+			c, _ := typeChart(typ, bars)
+			f := frameAt(t, c, 0.5, 8, 1)
+			// Two bars in a column: the first is broken, the second, both.
+			want := map[int]rect{} // by column
+			up := map[int]bool{}
+			for i := f.dlo; i <= f.dhi; {
+				first, x := i, centre(f, i)
+				for i++; i <= f.dhi && centre(f, i) == x; i++ {
+				}
+				if i-first != 2 {
+					continue
+				}
+				kind := x % 4
+				if kind&1 != 0 {
+					bars[first] = brokenBars(bars[first])[k]
+				}
+				if kind&2 != 0 {
+					bars[first+1] = brokenBars(bars[first+1])[k]
+				}
+			}
+			c.dataVer++
+			f = frameAt(t, c, 0.5, 8, 1)
+			prev := nan // the last close before the column
+			for i := f.dlo - 1; i >= 0 && !finite(prev); i-- {
+				prev = bars[i].Close
+			}
+			for i := f.dlo; i <= f.dhi; {
+				x, high, low, from, last := centre(f, i), math.Inf(-1), math.Inf(1), nan, nan
+				for ; i <= f.dhi && centre(f, i) == x; i++ {
+					b := bars[i]
+					if hasPrices(b) {
+						if !finite(from) {
+							if from = b.Open; typ == HollowCandles {
+								from = prev
+							}
+						}
+						high, low, last = max(high, b.High), min(low, b.Low), b.Close
+					}
+					if finite(b.Close) {
+						prev = b.Close
+					}
+				}
+				if finite(last) {
+					want[x] = rect{x, priceY(f, high), x + 1, priceY(f, low) + 1}
+					up[x] = last >= from
+				}
+			}
+			c.seriesRects(f)
+			n := len(c.batch.up) + len(c.batch.down)
+			if n != len(want) || n < 300 || n > 3000/4 {
+				t.Fatalf("%s, broken in way %d: %d columns, want %d", typ.ID(), k, n, len(want))
+			}
+			for j, rs := range [][]rect{c.batch.up, c.batch.down} {
+				for _, r := range rs {
+					if r != want[r.x0] || up[r.x0] != (j == 0) {
+						t.Fatalf("%s, broken in way %d: column %v with up %v, want %v with up %v", typ.ID(), k, r, j == 0, want[r.x0], up[r.x0])
+					}
+				}
+			}
+		}
+	}
+}
+
 // canvas is the plot as bars are painted on it: a colour for each pixel, 0 for none.
 type canvas struct {
 	w, h int
@@ -254,6 +356,8 @@ func (c *canvas) fillRect(col uint8, x, y, w, h int) {
 // below the body then, and gives it a negative height up to the body's top, and the other one the same
 // way. They go behind the body, where the browser UI's hollow candles let them show through. Here
 // hollow candles stay empty.
+//
+// A bar without all four prices is whitespace, which the library doesn't give its renderers.
 func lwcCandles(c *canvas, f *frame, d *display) {
 	border := d.typ == HollowCandles
 	hr := f.ratio
@@ -263,6 +367,9 @@ func lwcCandles(c *canvas, f *frame, d *display) {
 	each := func(draw func(i, x, top, bottom, high, low int, col uint8)) {
 		for i := f.dlo; i <= f.dhi; i++ {
 			b, y := d.bars[i], func(p float64) int { return priceY(f, p) }
+			if !hasPrices(b) {
+				continue
+			}
 			col := uint8(1)
 			if !d.up(i) {
 				col = 2
@@ -321,7 +428,8 @@ func lwcCandles(c *canvas, f *frame, d *display) {
 	})
 }
 
-// lwcBars is bars-renderer.ts with thinBars and openVisible, its defaults.
+// lwcBars is bars-renderer.ts with thinBars and openVisible, its defaults. It leaves out the same bars
+// as lwcCandles.
 func lwcBars(c *canvas, f *frame, d *display) {
 	hr := f.ratio
 	lw := int(math.Floor(hr))
@@ -332,6 +440,9 @@ func lwcBars(c *canvas, f *frame, d *display) {
 	line := min(barWidth, lw)
 	for i := f.dlo; i <= f.dhi; i++ {
 		b, y := d.bars[i], func(p float64) int { return priceY(f, p) }
+		if !hasPrices(b) {
+			continue
+		}
 		col := uint8(1)
 		if !d.up(i) {
 			col = 2
@@ -368,16 +479,24 @@ func lwcBars(c *canvas, f *frame, d *display) {
 // the same all the same.
 func TestOHLCPixelsMatchLightweightCharts(t *testing.T) {
 	bars := fixtureBars(t, 3000)
+	broken := withBrokenBars(bars)
 	for _, tc := range []struct {
 		typ      Type
 		mode     scale.Mode
 		inverted bool
+		broken   bool // some of the bars don't have all four prices
 	}{
-		{Candles, scale.Normal, false}, {HollowCandles, scale.Normal, false}, {Bars, scale.Normal, false}, {Renko, scale.Normal, false},
-		{Candles, scale.Normal, true}, {HollowCandles, scale.Log, true}, {Bars, scale.Percent, true}, {Candles, scale.Log, false},
+		{typ: Candles}, {typ: HollowCandles}, {typ: Bars}, {typ: Renko},
+		{typ: Candles, inverted: true}, {typ: HollowCandles, mode: scale.Log, inverted: true},
+		{typ: Bars, mode: scale.Percent, inverted: true}, {typ: Candles, mode: scale.Log},
+		{typ: Candles, broken: true}, {typ: HollowCandles, broken: true}, {typ: Bars, broken: true},
+		{typ: Candles, inverted: true, broken: true},
 	} {
 		typ := tc.typ
 		c, _ := typeChart(typ, bars)
+		if tc.broken {
+			c, _ = typeChart(typ, broken)
+		}
 		c.SetMode(tc.mode)
 		c.SetInverted(tc.inverted)
 		for _, ratio := range []float32{1, 1.25, 1.5, 2, 3} {
@@ -387,7 +506,7 @@ func TestOHLCPixelsMatchLightweightCharts(t *testing.T) {
 						continue // merged columns, which Lightweight Charts doesn't have
 					}
 					f := frameAt(t, c, spacing, right, ratio)
-					name := fmt.Sprintf("%s in mode %d, inverted %v, at %g dp, %g×, offset %g", typ.ID(), tc.mode, tc.inverted, spacing, ratio, right)
+					name := fmt.Sprintf("%s in mode %d, inverted %v, broken %v, at %g dp, %g×, offset %g", typ.ID(), tc.mode, tc.inverted, tc.broken, spacing, ratio, right)
 					want, got := newCanvas(f), newCanvas(f)
 					if typ == Bars {
 						lwcBars(want, f, &c.disp)

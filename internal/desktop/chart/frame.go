@@ -163,14 +163,16 @@ func (c *Chart) computeScales(gtx layout.Context, f *frame) bool {
 		if lo, hi := d.span(i); finite(lo) && finite(hi) {
 			pmin, pmax = math.Min(pmin, lo), math.Max(pmax, hi)
 		}
-		vmax = math.Max(vmax, d.bars[i].Volume)
+		if v := d.bars[i].Volume; finite(v) {
+			vmax = max(vmax, v)
+		}
 	}
 	for _, l := range c.data.Lines {
 		if !c.shows(l) {
 			continue
 		}
 		for _, v := range l.Values[f.lo : f.hi+1] {
-			if !math.IsNaN(v) && !math.IsInf(v, 0) {
+			if finite(v) {
 				pmin, pmax = math.Min(pmin, v), math.Max(pmax, v)
 			}
 		}

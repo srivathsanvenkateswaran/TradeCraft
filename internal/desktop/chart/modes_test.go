@@ -287,6 +287,8 @@ func TestPercentWithZeroBaseDraws(t *testing.T) {
 				for i := range c.data.Bars {
 					c.data.Bars[i].Close = nan
 				}
+				// Candles without a close aren't drawn, so there has to be something else to fit.
+				c.SetLines([]Overlay{{Label: "EMA", Width: 1, Values: constant(len(c.data.Bars), 100)}})
 			}
 			c.dataVer++
 			layoutFrame(c, &r, &ops)
