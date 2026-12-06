@@ -20,7 +20,7 @@ func TestFormatPercentAndIndexed(t *testing.T) {
 }
 
 func TestFormatVolume(t *testing.T) {
-	for in, want := range map[float64]string{470820: "470.82 K", 1234567: "1.23 M", 812.4: "812.4", 0: "0", math.NaN(): "—", 4.56e9: "4.56 B", 7.89e12: "7.89 T"} {
+	for in, want := range map[float64]string{470820: "470.82 K", 1234567: "1.23 M", 812.4: "812.4", 0: "0", math.NaN(): "—", 4.56e9: "4.56 B", 7.89e12: "7.89 T", 999999: "1.00 M", 999.999: "1.00 K", 999994: "999.99 K", 999999999: "1.00 B", 999999999999: "1.00 T", 1.5e15: "1500.00 T"} {
 		if got := FormatVolume(in); got != want {
 			t.Errorf("%v: %q, want %q", in, got, want)
 		}
@@ -37,6 +37,10 @@ func TestFormatChange(t *testing.T) {
 		{100, 100, "0.00 (0.00%)"},
 		{0, 5, ""},
 		{math.NaN(), 5, ""},
+		{100, 100.000000001, "0.00 (0.00%)"},
+		{100, 99.999999999, "0.00 (0.00%)"},
+		{1e6, 1e6 + 0.001, "+0.001 (0.00%)"},
+		{0.001, 0.0010001, "+0.0000001 (+0.01%)"},
 	} {
 		if got := FormatChange(c.prev, c.cur); got != c.want {
 			t.Errorf("(%v, %v): %q, want %q", c.prev, c.cur, got, c.want)
@@ -45,7 +49,8 @@ func TestFormatChange(t *testing.T) {
 }
 
 func TestVolumeUnit(t *testing.T) {
-	for in, want := range map[string]string{"BTCUSDT": "BTC", "ETHBTC": "ETH", "BINANCE:SOLFDUSD": "SOL", "NASDAQ:AAPL": "", "BINANCE:BTCUSDT": "BTC"} {
+	for in, want := range map[string]string{"BTCUSDT": "BTC", "ETHBTC": "ETH", "BINANCE:SOLFDUSD": "SOL", "NASDAQ:AAPL": "", "BINANCE:BTCUSDT": "BTC",
+		"COINBASE:DOTUSD": "DOT", "KRAKEN:BATUSD": "BAT", "DOTUSD": "DOT", "BINANCE:BTCTUSD": "BTC"} {
 		if got := VolumeUnit(in); got != want {
 			t.Errorf("%q: %q, want %q", in, got, want)
 		}
