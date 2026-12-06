@@ -158,25 +158,6 @@ func TestTicksKeepTheirDistance(t *testing.T) {
 	}
 }
 
-func TestPercentAndIndexedFormat(t *testing.T) {
-	// Lightweight Charts' PriceFormatter: two decimals, no grouping, U+2212 for minus.
-	cases := map[float64]string{
-		0: "0.00", 100: "100.00", 12345.678: "12345.68", -2.5: "−2.50", 0.999: "1.00", 1.999: "2.00",
-		0.125: "0.13", -0.05: "−0.05", 7.05: "7.05",
-	}
-	for v, want := range cases {
-		if got := FormatIndexed(v); got != want {
-			t.Errorf("FormatIndexed(%v) = %q, want %q", v, got, want)
-		}
-		if got := FormatPercent(v); got != want+"%" {
-			t.Errorf("FormatPercent(%v) = %q, want %q", v, got, want+"%")
-		}
-	}
-	if FormatPercent(math.NaN()) != "—" || FormatIndexed(math.Inf(1)) != "—" {
-		t.Error("NaN or Inf")
-	}
-}
-
 func TestInvertedFlipsY(t *testing.T) {
 	for _, c := range []Conv{{}, {Mode: Log}, {Mode: Percent, Base: 120}, {Mode: Indexed, Base: 120}} {
 		s := NewPriceScaleIn(1000, 100, 170, 0.01, c, true)

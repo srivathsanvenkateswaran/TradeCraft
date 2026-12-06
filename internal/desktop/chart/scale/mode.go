@@ -5,7 +5,6 @@
 package scale
 
 import (
-	"fmt"
 	"math"
 )
 
@@ -148,31 +147,3 @@ func (c Conv) Label(v float64) string {
 
 // Range is a price scale's range in logical units.
 type Range struct{ Min, Max float64 }
-
-// FormatPercent is the percent axis' label: FormatIndexed and %.
-func FormatPercent(v float64) string {
-	if math.IsNaN(v) || math.IsInf(v, 0) {
-		return "—"
-	}
-	return FormatIndexed(v) + "%"
-}
-
-// FormatIndexed is the index axis' label, PriceFormatter(100, 1).format: 2 decimals without
-// thousands separators, and the minus sign U+2212, which is as wide as a plus.
-func FormatIndexed(v float64) string {
-	if math.IsNaN(v) || math.IsInf(v, 0) {
-		return "—"
-	}
-	sign := ""
-	if v < 0 {
-		sign = "−"
-	}
-	// Round v*100 half up as the library does; %.2f rounds 0.125 to 0.12.
-	a := math.Abs(v)
-	whole := math.Floor(a)
-	frac := math.Round(a*100) - whole*100
-	if frac >= 100 {
-		whole, frac = whole+1, frac-100
-	}
-	return fmt.Sprintf("%s%.0f.%02.0f", sign, whole, frac)
-}

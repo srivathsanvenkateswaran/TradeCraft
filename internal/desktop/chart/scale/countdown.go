@@ -1,0 +1,33 @@
+package scale
+
+import (
+	"fmt"
+	"time"
+
+	"tradecraft/internal/series"
+)
+
+// Countdown is the time left until the bar that opened at open (Unix seconds) closes: the open
+// plus the timeframe, and for months the first day of the month N months on, in UTC. It is
+// false once now is not before the close. Under an hour it reads MM:SS, under a day HH:MM:SS,
+// otherwise "Nd HHh".
+func Countdown(now time.Time, open int64, tf series.TF) (string, bool) {
+	o := time.Unix(open, 0).UTC()
+	var closeAt time.Time
+	if tf.Unit == "M" {
+		closeAt = time.Date(o.Year(), o.Month()+time.Month(tf.N), 1, 0, 0, 0, 0, time.UTC)
+	} else {
+		closeAt = o.Add(time.Duration(tf.Seconds) * time.Second)
+	}
+	if !now.Before(closeAt) {
+		return "", false
+	}
+	r := int64(closeAt.Sub(now) / time.Second)
+	switch {
+	case r < 3600:
+		return fmt.Sprintf("%02d:%02d", r/60, r%60), true
+	case r < 86400:
+		return fmt.Sprintf("%02d:%02d:%02d", r/3600, r%3600/60, r%60), true
+	}
+	return fmt.Sprintf("%dd %02dh", r/86400, r%86400/3600), true
+}

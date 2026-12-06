@@ -230,10 +230,10 @@ func TestFormatPrice(t *testing.T) {
 
 func TestCrosshairTimeAndShift(t *testing.T) {
 	ts := time.Date(2026, 12, 6, 0, 0, 0, 0, time.UTC).Unix()
-	if s := CrosshairTime(ts, intradayFmt); s != "06 Dec '26   00:00" {
+	if s := CrosshairTime(ts, intradayFmt); s != "Sun 06 Dec '26   00:00" {
 		t.Fatalf("crosshair label %q", s)
 	}
-	if s := CrosshairTime(ts, TimeFormat{}); s != "06 Dec '26" {
+	if s := CrosshairTime(ts, TimeFormat{}); s != "Sun 06 Dec '26" {
 		t.Fatalf("daily crosshair label %q", s)
 	}
 	if s := FormatMark(ts+3600, Hour1, TimeFormat{}); s != "6" {

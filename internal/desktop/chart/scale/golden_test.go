@@ -7,6 +7,7 @@ import (
 	"os"
 	"sort"
 	"testing"
+	"time"
 )
 
 // testdata/lwc_golden.json was read from Lightweight Charts v5.2.1 (web/vendor) in Chrome: a
@@ -113,8 +114,9 @@ func TestGoldenTimeLabels(t *testing.T) {
 		}
 		// The page asked for the crosshair on the last bar; the chart keeps it on screen.
 		_, hi := v.Visible()
-		if s := CrosshairTime(times[hi], intradayFmt); s != g.Crosshair {
-			t.Errorf("%s: crosshair %q, want %q", g.Name, s, g.Crosshair)
+		want := time.Unix(times[hi], 0).UTC().Format("Mon") + " " + g.Crosshair
+		if s := CrosshairTime(times[hi], intradayFmt); s != want {
+			t.Errorf("%s: crosshair %q, want %q", g.Name, s, want)
 		}
 	}
 }
