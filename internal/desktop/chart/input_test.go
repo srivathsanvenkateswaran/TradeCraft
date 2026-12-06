@@ -76,6 +76,21 @@ func TestFirstFrameShowsTheLast160Bars(t *testing.T) {
 	}
 }
 
+func TestSetLogicalRange(t *testing.T) {
+	c := testChart()
+	var r input.Router
+	var ops op.Ops
+	c.SetLogicalRange(500, 899)
+	layoutFrame(c, &r, &ops)
+	if lo, hi := c.view.Visible(); lo != 2000-160 || hi != 1999 {
+		t.Fatalf("set before the first frame: visible %d..%d, want the last 160 bars", lo, hi)
+	}
+	c.SetLogicalRange(500, 899)
+	if lo, hi := c.view.Visible(); lo != 500 || hi != 899 {
+		t.Fatalf("visible %d..%d, want 500..899", lo, hi)
+	}
+}
+
 func TestDragPansAndKeepsTheCrosshair(t *testing.T) {
 	c := testChart()
 	var r input.Router

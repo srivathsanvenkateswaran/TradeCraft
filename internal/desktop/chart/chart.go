@@ -368,6 +368,14 @@ func (c *Chart) ZoomAt(x, s float64) {
 	}
 }
 
+// SetLogicalRange shows display bars from to to across the plot (used by the benchmark). It does
+// nothing until the chart has drawn its data, as the plot's width isn't known before.
+func (c *Chart) SetLogicalRange(from, to float64) {
+	if c.ready() {
+		c.view.SetLogicalRange(from, to)
+	}
+}
+
 // Pinch zooms for one step of a trackpad pinch that scales by factor, anchored at x in the
 // chart's local device pixels. It does nothing until the chart has drawn its data.
 func (c *Chart) Pinch(factor float64, x float32) {

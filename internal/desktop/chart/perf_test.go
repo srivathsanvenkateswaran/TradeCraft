@@ -1,0 +1,151 @@
+package chart
+
+import (
+	"image"
+	"os"
+	"slices"
+	"testing"
+	"time"
+
+	"gioui.org/f32"
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/unit"
+
+	"tradecraft/internal/desktop/chart/fixture"
+	"tradecraft/internal/desktop/chart/scale"
+)
+
+const (
+	warmupFrames = 100
+	timedFrames  = 2000
+)
+
+// budgets is the most that the 99th percentile of Layout's times may be while the chart pans, by the
+// value of TRADECRAFT_PERF_BUDGET and by whether the type is candles. "mac" is for the reference Mac,
+// an Apple M4, and "ci" for GitHub's Linux runners.
+var budgets = map[string]map[bool]time.Duration{
+	"ci":  {true: 3000 * time.Microsecond, false: 6000 * time.Microsecond},
+	"mac": {true: 1500 * time.Microsecond, false: 3000 * time.Microsecond},
+}
+
+// panner pans a chart back and forth with the crosshair moving over it, so that each frame draws the
+// body again and most frames have the legend of another bar.
+type panner struct {
+	c     *Chart
+	gtx   layout.Context
+	frame int
+}
+
+// newPanner is a panner for the whole fixture in a window of 1280 by 832 dp at 2×, after its warm-up
+// frames. It shows about the last 1,280 bars, or all there are for a type with fewer. There are a few
+// less than that when the price axis gets wider, which leaves the bar spacing as it is.
+func newPanner(tb testing.TB, typ Type, batchPaths bool) *panner {
+	tb.Helper()
+	c := New(shaper, Dark)
+	c.BatchPaths = batchPaths
+	c.SetType(typ)
+	c.SetSeries(&Data{
+		Symbol: fixture.Symbol, Tf: fixture.Tf, Provider: fixture.Provider,
+		Bars: fixtureBars(tb, 50000), Time: scale.TimeFormat{TimeVisible: true},
+	})
+	p := &panner{c: c, gtx: layout.Context{
+		Ops:         new(op.Ops),
+		Constraints: layout.Exact(image.Pt(2560, 1664)),
+		Metric:      unit.Metric{PxPerDp: 2, PxPerSp: 2},
+		Now:         time.Unix(0, 0),
+	}}
+	c.Layout(p.gtx)
+	n := len(c.disp.bars)
+	c.SetLogicalRange(float64(n-1280), float64(n-1))
+	for range warmupFrames {
+		p.next()
+	}
+	if c.bodyBuilds != 1+warmupFrames || c.last.hover < 0 || c.lastVisible < min(n, 1250) {
+		tb.Fatalf("%d body builds in %d frames, hovered bar %d, %d bars in view",
+			c.bodyBuilds, 1+warmupFrames, c.last.hover, c.lastVisible)
+	}
+	return p
+}
+
+// next lays the chart out after a pan and a move of the pointer by 7 dp, and returns how long the layout
+// took.
+func (p *panner) next() time.Duration {
+	p.pan()
+	plot := p.c.last.plot
+	p.c.SetHover(f32.Pt(float32(p.frame*14%plot.Dx()), float32(plot.Dy())/2))
+	return p.layout()
+}
+
+// pan moves the bars by 1 dp, to the right and to the left in turn.
+func (p *panner) pan() {
+	dx := 1.0
+	if p.frame%2 == 1 {
+		dx = -1
+	}
+	p.frame++
+	p.c.Pan(dx)
+}
+
+func (p *panner) layout() time.Duration {
+	p.gtx.Ops.Reset()
+	start := time.Now()
+	p.c.Layout(p.gtx)
+	return time.Since(start)
+}
+
+// percentile is the duration that p% of times are no longer than. It sorts times.
+func percentile(times []time.Duration, p int) time.Duration {
+	slices.Sort(times)
+	return times[max(1, len(times)*p/100)-1]
+}
+
+// TestOpBuildBudget times Layout for each chart type while it pans. How long that takes depends on the
+// machine, so it only runs when TRADECRAFT_PERF_BUDGET says which one it is.
+func TestOpBuildBudget(t *testing.T) {
+	budget, ok := budgets[os.Getenv("TRADECRAFT_PERF_BUDGET")]
+	if !ok {
+		t.Skip(`TRADECRAFT_PERF_BUDGET isn't "ci" or "mac"`)
+	}
+	for _, typ := range Types {
+		t.Run(typ.ID(), func(t *testing.T) {
+			p := newPanner(t, typ, true)
+			times := make([]time.Duration, timedFrames)
+			for i := range times {
+				times[i] = p.next()
+			}
+			p99, bound := percentile(times, 99), budget[typ == Candles]
+			t.Logf("%s: p50 %v, p95 %v, p99 %v of at most %v", typ.ID(), percentile(times, 50), percentile(times, 95), p99, bound)
+			if p99 > bound {
+				t.Errorf("p99 is %v, over %v", p99, bound)
+			}
+		})
+	}
+}
+
+// BenchmarkLayoutPanning is the same frames for each chart type, and for candles drawn as rectangles
+// instead of paths (see Chart.BatchPaths).
+func BenchmarkLayoutPanning(b *testing.B) {
+	run := func(name string, typ Type, batchPaths bool) {
+		b.Run(name, func(b *testing.B) {
+			p := newPanner(b, typ, batchPaths)
+			times := make([]time.Duration, 0, b.N)
+			b.ReportAllocs()
+			b.ResetTimer()
+			for range b.N {
+				times = append(times, p.next())
+			}
+			b.StopTimer()
+			for _, at := range []struct {
+				unit string
+				p    int
+			}{{"p50-µs", 50}, {"p95-µs", 95}, {"p99-µs", 99}} {
+				b.ReportMetric(float64(percentile(times, at.p))/float64(time.Microsecond), at.unit)
+			}
+		})
+	}
+	for _, typ := range Types {
+		run(typ.ID(), typ, true)
+	}
+	run("candles-rects", Candles, false)
+}
