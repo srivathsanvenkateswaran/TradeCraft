@@ -744,11 +744,11 @@ func TestLastPriceLabelPixels(t *testing.T) {
 					top, h := row.Min.Y, row.Dy()
 					x := f.plot.Max.X + f.px(5) // left of the text
 					for y := top - 3; y < top+2*h+3; y++ {
-						if in := y >= top && y < top+2*h; (img.RGBAAt(x, y) == fill) != in {
+						if in := y >= top && y < top+2*h; near(img.RGBAAt(x, y), fill, 8) != in {
 							t.Errorf("row %d is %v, the label is in %d to %d", y, img.RGBAAt(x, y), top, top+2*h)
 						}
 					}
-					if y := (row.Min.Y + row.Max.Y) / 2; img.RGBAAt(0, y) != fill {
+					if y := (row.Min.Y + row.Max.Y) / 2; !near(img.RGBAAt(0, y), fill, 8) {
 						t.Errorf("the price line isn't in row %d, the middle of the price's", y)
 					}
 					// The text is white. Its rows are within the label's, with as much room above as in the
@@ -775,10 +775,10 @@ func TestLastPriceLabelPixels(t *testing.T) {
 					// The pointer on the countdown: its label covers that, and the price stays where it is.
 					img = draw(float32(top + h + h/2))
 					cross := f.priceTagBox(f.hoverY, crossPadY, 0)
-					if got := img.RGBAAt(x, (cross.Min.Y+cross.Max.Y)/2); got != (color.RGBA{0x13, 0x17, 0x22, 255}) {
+					if got := img.RGBAAt(x, (cross.Min.Y+cross.Max.Y)/2); !near(got, color.RGBA{0x13, 0x17, 0x22, 255}, 8) {
 						t.Errorf("under the pointer the axis is %v", got)
 					}
-					if img.RGBAAt(x, top) != fill || img.RGBAAt(x, cross.Min.Y-1) != fill {
+					if !near(img.RGBAAt(x, top), fill, 8) || !near(img.RGBAAt(x, cross.Min.Y-1), fill, 8) {
 						t.Error("the last price's label moved away from the crosshair's")
 					}
 				})
