@@ -367,17 +367,6 @@ func TestUpdatesOnTransformedTypesKeepTheView(t *testing.T) {
 		if c.view.Spacing != spacing {
 			t.Fatalf("spacing %v -> %v", spacing, c.view.Spacing)
 		}
-		// A price axis that got wider doesn't count as the user moving the view; a pan does.
-		c.view.SetWidth(c.view.Width - 40)
-		c.UpdateLastBar(b, nil)
-		if c.hold.time != at {
-			t.Fatal("a narrower plot moved the held time")
-		}
-		c.Pan(100)
-		c.UpdateLastBar(was, nil)
-		if c.hold.time >= at {
-			t.Fatal("a pan didn't move the held time")
-		}
 	})
 
 	t.Run("AppendBar on Kagi", func(t *testing.T) {
@@ -445,6 +434,149 @@ func TestUpdatesOnTransformedTypesKeepTheView(t *testing.T) {
 			checkMarks(t, c)
 		}
 	})
+}
+
+// sizedTypes are the types whose default size comes from the last raw bars.
+var sizedTypes = []Type{Renko, RangeBars, Kagi, PointFigure}
+
+// A larger box leaves fewer bars after the visible ones, which can bring the last bar on screen.
+// That isn't the user going to the live edge: the view stays held, whatever the window's width
+// does meanwhile, and is back where it was when the box is.
+func TestUpdatesHoldTheViewWhenTheLastBarComesIntoView(t *testing.T) {
+	for _, typ := range sizedTypes {
+		for _, resize := range []bool{false, true} {
+			name := typ.ID()
+			if resize {
+				name += " with a resize"
+			}
+			t.Run(name, func(t *testing.T) {
+				c, frame := typeChart(typ, fixtureBars(t, 50000))
+				c.Pan(300)
+				frame()
+				lo, _ := c.view.Visible()
+				at, ro := c.disp.times[lo], c.view.RightOffset
+				lastShows := func() bool {
+					_, hi := c.view.Visible()
+					return hi == len(c.disp.bars)-1
+				}
+				if lastShows() {
+					t.Fatal("not scrolled back")
+				}
+				was := c.data.Bars[49999]
+				spike := was
+				for i := 0; !lastShows(); i++ {
+					if i == 50 {
+						t.Fatal("the last bar never shows")
+					}
+					spike.High += 2 * c.disp.box
+					c.UpdateLastBar(spike, nil)
+					frame()
+				}
+				if resize {
+					gtx := c.gtx()
+					gtx.Constraints.Max.X = 250 // the space after the last bar has to shrink
+					c.compute(gtx)
+					frame()
+				}
+				spike.High += c.disp.box
+				c.UpdateLastBar(spike, nil)
+				frame()
+				c.UpdateLastBar(was, nil)
+				frame()
+				if lo, _ := c.view.Visible(); c.disp.times[lo] != at || math.Abs(c.view.RightOffset-ro) > 1e-6 {
+					t.Fatalf("first visible bar moved by %d s, right offset %v -> %v", c.disp.times[lo]-at, ro, c.view.RightOffset)
+				}
+
+				// A pan further back is held at the new place.
+				c.Pan(100)
+				frame()
+				lo, _ = c.view.Visible()
+				at = c.disp.times[lo]
+				c.UpdateLastBar(spike, nil)
+				frame()
+				c.UpdateLastBar(was, nil)
+				frame()
+				if lo, _ := c.view.Visible(); c.disp.times[lo] != at {
+					t.Fatalf("after a pan, the first visible bar moved by %d s", c.disp.times[lo]-at)
+				}
+
+				// The user going back to the live edge is followed again.
+				c.Pan(-5000)
+				c.Pan(700)
+				frame()
+				if !lastShows() {
+					t.Fatal("not at the live edge")
+				}
+				ro = c.view.RightOffset
+				for _, b := range []series.Candle{spike, was} {
+					n := len(c.disp.bars)
+					c.UpdateLastBar(b, nil)
+					frame()
+					if len(c.disp.bars) == n || !lastShows() || c.view.RightOffset != ro {
+						t.Fatalf("%d bars -> %d, last shows %v, right offset %v -> %v", n, len(c.disp.bars), lastShows(), ro, c.view.RightOffset)
+					}
+				}
+			})
+		}
+	}
+}
+
+// Two days of real hourly bars arriving, from 30 places in the fixture: the view never leaves the
+// time it was scrolled back to.
+func TestUpdatesWithRealBarsHoldTheView(t *testing.T) {
+	all := fixtureBars(t, 50000)
+	for _, typ := range sizedTypes {
+		lost := 0
+		for start := 20000; start < 50000; start += 1000 {
+			c, frame := typeChart(typ, slices.Clone(all[:start]))
+			c.Pan(300)
+			frame()
+			lo, hi := c.view.Visible()
+			if hi == len(c.disp.bars)-1 {
+				t.Fatalf("%s from %d: not scrolled back", typ.ID(), start)
+			}
+			at := c.disp.times[lo]
+			for _, b := range all[start : start+48] {
+				c.AppendBar(b, nil)
+				frame()
+			}
+			// The bar nearest to that time is still the first visible one, give or take a bar
+			// when the price axis changed its width.
+			near := 0
+			for i, x := range c.disp.times {
+				if max(x-at, at-x) < max(c.disp.times[near]-at, at-c.disp.times[near]) {
+					near = i
+				}
+			}
+			if lo, _ := c.view.Visible(); max(lo-near, near-lo) > 2 {
+				lost++
+			}
+		}
+		if lost > 0 {
+			t.Errorf("%s: lost the view in %d of 30 replays", typ.ID(), lost)
+		}
+	}
+}
+
+func TestIndexAtNeedsALaidOutDisplay(t *testing.T) {
+	c, frame := typeChart(Renko, []series.Candle{{Time: 1700000000}, {Time: 1700003600}})
+	if len(c.disp.bars) != 0 {
+		t.Fatalf("%d bricks", len(c.disp.bars))
+	}
+	for i := range 5 {
+		p := float64(100 + 20*(i%2))
+		c.AppendBar(series.Candle{Time: 1700007200 + int64(i)*3600, Open: p, High: p + 1, Low: p - 1, Close: p}, nil)
+	}
+	if len(c.disp.bars) == 0 {
+		t.Fatal("no bricks")
+	}
+	if x := c.IndexAt(300); !math.IsNaN(x) {
+		t.Fatalf("index %v before the bricks are laid out", x)
+	}
+	frame()
+	if x := c.IndexAt(300); math.IsNaN(x) || math.IsInf(x, 0) {
+		t.Fatalf("index %v", x)
+	}
 }
 
 // After any update, the display is what building it from the raw bars gives.

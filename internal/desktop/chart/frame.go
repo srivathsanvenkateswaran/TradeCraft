@@ -104,7 +104,11 @@ func (c *Chart) computeScales(gtx layout.Context, f *frame) bool {
 	f.plotW, f.plotH = float64(pw)/r, float64(ph)/r
 
 	c.view.N = n
+	held := c.hold.view == c.view
 	c.view.SetWidth(f.plotW)
+	if held { // a new plot width can move the view, but that isn't the user moving it
+		c.hold.view = c.view
+	}
 	if c.fresh {
 		c.view.Reset()
 		c.fresh = false

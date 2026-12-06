@@ -186,7 +186,7 @@ func (c *Chart) UpdateLastBar(b series.Candle, lineValues []float64) {
 // time would let the view wander.
 type hold struct {
 	on    bool
-	view  scale.View // the view rebuild left, to see whether it was moved since
+	view  scale.View // the view as rebuild or a resize left it; another one means the user moved it
 	time  int64      // the first visible bar's time
 	right float64    // how many bars the plot's right edge is after that bar
 }
@@ -195,7 +195,8 @@ type hold struct {
 // reversal come from the last raw bars, so a live update can change every display bar and how
 // many there are before the visible ones. A count of new bars then can't keep the view in
 // place, as View.SetBars does it; instead the first visible bar is found again by its time, or
-// the nearest one if that bar is gone. If the last bar was on screen, the view follows it.
+// the nearest one if that bar is gone. If the user left the last bar on screen, the view
+// follows it.
 func (c *Chart) rebuild() {
 	old := c.disp.times
 	c.disp = buildDisplay(c.disp.typ, c.data.Bars, c.data.Shift)
@@ -216,14 +217,14 @@ func (c *Chart) rebuild() {
 	v := &c.view
 	// While the display is empty, hold keeps what it had before.
 	if !c.fresh && len(old) > 0 {
-		was := c.hold.view
-		was.Width = v.Width // the price axis' width changes with its labels
-		if _, hi := v.Strict(); hi >= len(old)-1 {
+		// A held view stays held even when the last bar is on screen: a larger box brings it
+		// there by leaving fewer bars. Only the user moving the view ends the hold.
+		if !c.hold.on || c.hold.view != *v {
 			c.hold = hold{}
-		} else if !c.hold.on || was != *v {
-			lo, _ := v.Visible()
-			_, right := v.Logical()
-			c.hold = hold{on: true, time: old[lo], right: right - float64(lo)}
+			if lo, hi := v.Visible(); hi < len(old)-1 {
+				_, right := v.Logical()
+				c.hold = hold{on: true, time: old[lo], right: right - float64(lo)}
+			}
 		}
 	}
 	v.SetBars(n)
@@ -284,9 +285,9 @@ func (c *Chart) VisibleBars() int { return c.lastVisible }
 func (c *Chart) Spacing() float64 { return c.view.Spacing }
 
 // IndexAt is the fractional display bar index at x, in the chart's local device pixels, as of
-// the last layout, or NaN when no bars are shown.
+// the last layout, or NaN when there are no bars or they haven't been laid out yet.
 func (c *Chart) IndexAt(x float32) float64 {
-	if c.ratio == 0 || len(c.disp.bars) == 0 {
+	if !c.ready() || c.ratio == 0 {
 		return math.NaN()
 	}
 	return c.view.FloatIndex(float64(x) / c.ratio)
