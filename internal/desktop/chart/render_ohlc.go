@@ -12,8 +12,9 @@ import (
 
 // candleRects fills the batch with candles, with Lightweight Charts' pixel rules: bodies and
 // wicks in up and down, borders in upBorder and downBorder. Any of the three can be left out.
-// The wick is in two pieces above and below the body, or one with it where it is as wide. With borders the body is what is inside
-// them, and a hollow candle that closed at or above its open has none.
+// The wick is in two pieces above and below the body. Without borders, one that is as wide as the body
+// is one piece with it. With borders the body is what is inside them, and a hollow candle that closed
+// at or above its open has none.
 //
 // On an inverted scale the library's wicks end a row earlier, at the high and at the low, and so do
 // these.

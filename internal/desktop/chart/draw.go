@@ -299,7 +299,7 @@ func (c *Chart) label(gtx layout.Context, ops *op.Ops, s string, size unit.Sp, c
 	}, s)
 	var box image.Rectangle
 	base := 0
-	// Gio puts each path on whole pixels, so a long text has to be cut into the same ones as there.
+	// The same glyphs in other paths give other pixels, so a long text is cut where widget.Label cuts it.
 	var buf [32]text.Glyph
 	path := buf[:0]
 	for g, ok := c.shaper.NextGlyph(); ok; g, ok = c.shaper.NextGlyph() {
