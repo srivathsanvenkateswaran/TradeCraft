@@ -1,0 +1,274 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"io"
+	"math"
+	"net/http"
+	"sync"
+
+	"tradecraft/internal/backtest"
+	"tradecraft/internal/jsonx"
+	"tradecraft/internal/providers"
+	"tradecraft/internal/quant"
+	"tradecraft/internal/series"
+)
+
+// The strategy tester on the server (POST /api/backtest, docs/api.md) and the screener's rule
+// scan (POST /api/scan). Same rule format as the tester panel.
+func init() {
+	register(func(s *Server) {
+		s.api("POST /api/scan", scanRoute)
+		s.api("POST /api/backtest", backtestRoute)
+	})
+}
+
+// readObject reads a JSON object body as server.js's readBody does, keeping its key order (it
+// decides which settings quantChecks varies). An empty body is {}.
+func readObject(r *http.Request, limit int64) (*backtest.Object, error) {
+	b, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
+	if err != nil {
+		return nil, Errorf(400, "Couldn't read the request")
+	}
+	if int64(len(b)) > limit {
+		return nil, Errorf(413, "Request too large")
+	}
+	if len(b) == 0 {
+		return backtest.NewObject(), nil
+	}
+	v, err := backtest.Decode(b)
+	if err != nil {
+		return nil, Errorf(400, "The request body isn't valid JSON")
+	}
+	o, ok := v.(*backtest.Object)
+	if !ok {
+		return nil, Errorf(400, "The request body must be a JSON object")
+	}
+	return o, nil
+}
+
+// orValue is a || b.
+func orValue(a, b any) any {
+	if backtest.Truthy(a) {
+		return a
+	}
+	return b
+}
+
+// limitOf is Math.max(10, Math.min(Number(v) || 1500, 50000)), as getCandles takes it.
+func limitOf(v any) int {
+	n := backtest.Num(v)
+	if math.IsNaN(n) || n == 0 {
+		n = 1500
+	}
+	n = math.Max(10, math.Min(n, series.MaxBars))
+	return int(n)
+}
+
+// scanRow is one symbol's result: { symbol, pass, passes, close } or { symbol, error }.
+type scanRow struct {
+	Symbol any      `json:"symbol"`
+	Pass   *bool    `json:"pass,omitempty"`
+	Passes []bool   `json:"passes,omitempty"`
+	Close  *jsonx.F `json:"close,omitempty"`
+	Error  *string  `json:"error,omitempty"`
+}
+
+func (r scanRow) MarshalJSON() ([]byte, error) {
+	if r.Error != nil {
+		return backtest.Marshal(backtest.NewObject("symbol", r.Symbol, "error", *r.Error))
+	}
+	return jsonx.Marshal(struct {
+		Symbol any     `json:"symbol"`
+		Pass   bool    `json:"pass"`
+		Passes []bool  `json:"passes"`
+		Close  jsonx.F `json:"close"`
+	}{rawJSON{r.Symbol}, *r.Pass, r.Passes, *r.Close})
+}
+
+// rawJSON writes a decoded JSON value as JSON.stringify would.
+type rawJSON struct{ v any }
+
+func (r rawJSON) MarshalJSON() ([]byte, error) { return backtest.Marshal(r.v) }
+
+// mapLimit runs fn over n items with at most limit at a time, results in order.
+func mapLimit[T any](n, limit int, fn func(i int) T) []T {
+	out := make([]T, n)
+	var mu sync.Mutex
+	next := 0
+	var wg sync.WaitGroup
+	for w := 0; w < min(limit, n); w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				mu.Lock()
+				k := next
+				next++
+				mu.Unlock()
+				if k >= n {
+					return
+				}
+				out[k] = fn(k)
+			}
+		}()
+	}
+	wg.Wait()
+	return out
+}
+
+func scanRoute(r *http.Request) (any, error) {
+	body, err := readObject(r, 2e6)
+	if err != nil {
+		return nil, err
+	}
+	symbols, ok := backtest.Prop(body, "symbols").([]any)
+	rulesV := backtest.Prop(body, "rules")
+	if backtest.IsNullish(rulesV) {
+		rulesV = []any{}
+	}
+	rules, rulesOK := rulesV.([]any)
+	if !ok || !rulesOK {
+		return nil, Errorf(400, "Send { symbols: [...], rules: [...] }")
+	}
+	if len(symbols) > 150 {
+		symbols = symbols[:150]
+	}
+	tf := backtest.String(orValue(backtest.Prop(body, "tf"), "1D"))
+	var indicators any
+	if v := backtest.Prop(body, "indicators"); backtest.Truthy(v) {
+		indicators = v
+	}
+	ctx := context.WithoutCancel(r.Context())
+	rows := mapLimit(len(symbols), 4, func(k int) scanRow {
+		symbol := symbols[k]
+		pass, passes, close, err := scanOne(ctx, symbol, tf, indicators, rules)
+		if err != nil {
+			msg := err.Error()
+			return scanRow{Symbol: symbol, Error: &msg}
+		}
+		c := jsonx.F(close)
+		return scanRow{Symbol: symbol, Pass: &pass, Passes: passes, Close: &c}
+	})
+	return rows, nil
+}
+
+func scanOne(ctx context.Context, symbol any, tf string, indicators any, rules []any) (bool, []bool, float64, error) {
+	chart, err := providers.GetCandles(ctx, backtest.String(symbol), tf, 400)
+	if err != nil {
+		return false, nil, 0, err
+	}
+	candles := chart.Candles
+	build := backtest.ConditionFn(candles, indicators, nil)
+	i := len(candles) - 1
+	passes := make([]bool, len(rules))
+	all := true
+	for k, rule := range rules {
+		test, err := build(rule)
+		if err != nil {
+			return false, nil, 0, err
+		}
+		ok, err := test(i)
+		if err != nil {
+			return false, nil, 0, err
+		}
+		passes[k] = ok
+		all = all && ok
+	}
+	if i < 0 {
+		return false, nil, 0, errors.New("Cannot read properties of undefined (reading 'close')")
+	}
+	return all, passes, candles[i].Close, nil
+}
+
+// backtestReply is POST /api/backtest's answer.
+type backtestReply struct {
+	Symbol      string           `json:"symbol"`
+	Tf          rawJSON          `json:"tf"`
+	Provider    string           `json:"provider"`
+	Bars        int              `json:"bars"`
+	From        int64            `json:"from"`
+	To          int64            `json:"to"`
+	Stats       *backtest.Stats  `json:"stats"`
+	Trades      []backtest.Trade `json:"trades"`
+	Equity      []backtest.Point `json:"equity,omitempty"`
+	QuantChecks *quantReply      `json:"quantChecks,omitempty"`
+}
+
+type quantGate struct {
+	Label string `json:"label"`
+	Value string `json:"value"`
+	Pass  bool   `json:"pass"`
+}
+
+type quantReply struct {
+	Passed      int                     `json:"passed"`
+	Total       int                     `json:"total"`
+	Gates       []quantGate             `json:"gates"`
+	WalkForward *quant.WalkForward      `json:"walkForward"`
+	MonteCarlo  *quant.MonteCarloResult `json:"monteCarlo"`
+}
+
+func backtestRoute(r *http.Request) (any, error) {
+	body, err := readObject(r, 2e6)
+	if err != nil {
+		return nil, err
+	}
+	strategy, isObj := backtest.Prop(body, "strategy").(*backtest.Object)
+	if !backtest.Truthy(backtest.Prop(body, "symbol")) || !isObj {
+		return nil, Errorf(400, "Send { symbol, tf, strategy: { indicators, entryLong, exitLong, ... } }")
+	}
+	tfV := orValue(backtest.Prop(body, "tf"), "1D")
+	tf := backtest.String(tfV)
+	ctx := context.WithoutCancel(r.Context())
+	chart, err := providers.GetCandles(ctx, backtest.String(backtest.Prop(body, "symbol")), tf, limitOf(orValue(backtest.Prop(body, "limit"), 1500.0)))
+	if err != nil {
+		return nil, err
+	}
+	candles := chart.Candles
+	if len(candles) < 2 {
+		return nil, Errorf(422, "Not enough bars to test on")
+	}
+	var sub []series.Candle
+	if v, _ := strategy.Get("intrabar"); v == "magnifier" {
+		sec := series.MustParseTf(tf).Seconds
+		first, last := candles[0].Time, candles[len(candles)-1].Time
+		span := last - first + sec
+		if m, ok := backtest.MagnifierTf(sec, span, 0); ok {
+			lim := int(math.Ceil(float64(span)/float64(m.Seconds))) + 10
+			sc, err := providers.GetCandles(ctx, chart.Symbol, m.Tf, lim)
+			if err != nil {
+				return nil, err
+			}
+			for _, c := range sc.Candles {
+				if c.Time >= first && c.Time < last+sec {
+					sub = append(sub, c)
+				}
+			}
+		}
+	}
+	res, err := backtest.Backtest(candles, strategy, backtest.Options{SubBars: sub})
+	if err != nil {
+		return nil, Errorf(400, "%s", err.Error())
+	}
+	reply := backtestReply{
+		Symbol: chart.Symbol, Tf: rawJSON{tfV}, Provider: chart.Provider, Bars: len(candles),
+		From: candles[0].Time, To: candles[len(candles)-1].Time, Stats: res.Stats, Trades: res.Trades,
+	}
+	if backtest.Truthy(backtest.Prop(body, "equity")) {
+		reply.Equity = res.Equity
+	}
+	if backtest.Truthy(backtest.Prop(body, "quantChecks")) {
+		q, err := quant.QuantChecks(candles, strategy, quant.Options{SubBars: sub})
+		if err != nil {
+			return nil, Errorf(400, "%s", err.Error())
+		}
+		gates := make([]quantGate, len(q.Gates))
+		for k, g := range q.Gates {
+			gates[k] = quantGate{g.Label, g.Value, g.Pass}
+		}
+		reply.QuantChecks = &quantReply{Passed: q.Passed, Total: len(q.Gates), Gates: gates, WalkForward: q.WalkForward, MonteCarlo: q.MonteCarlo}
+	}
+	return reply, nil
+}

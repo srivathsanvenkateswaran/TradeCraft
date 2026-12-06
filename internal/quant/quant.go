@@ -114,12 +114,33 @@ func MomentsOf(r []float64) Moments {
 
 // Sharpe is the per-period Sharpe ratio; ok is false (JS null) for fewer than 2 values or no spread.
 func Sharpe(r []float64) (float64, bool) {
-	if len(r) < 2 {
+	return sharpeOfParts(r)
+}
+
+// sharpeOfParts is Sharpe of the parts joined end to end, summed in the same order MomentsOf would
+// sum the joined slice, without joining them.
+func sharpeOfParts(parts ...[]float64) (float64, bool) {
+	n, sum := 0, 0.0
+	for _, p := range parts {
+		n += len(p)
+		for _, x := range p {
+			sum += x
+		}
+	}
+	if n < 2 {
 		return 0, false
 	}
-	m := MomentsOf(r)
-	if m.SD > 0 {
-		return m.Mean / m.SD, true
+	mean := sum / float64(n)
+	m2 := 0.0
+	for _, p := range parts {
+		for _, x := range p {
+			d := x - mean
+			m2 += float64(d * d)
+		}
+	}
+	sd := math.Sqrt(m2 / float64(n))
+	if sd > 0 {
+		return mean / sd, true
 	}
 	return 0, false
 }
@@ -191,13 +212,16 @@ func PBO(matrix [][]float64, blocks int) *PBOResult {
 		return nil
 	}
 	size := T / blocks
-	slice := func(r []float64, ids []int) []float64 {
-		out := make([]float64, 0, len(ids)*size)
+	parts := make([][]float64, blocks/2)
+	sharpeOf := func(r []float64, ids []int) float64 {
+		parts = parts[:0]
 		for _, b := range ids {
-			lo, hi := min(b*size, len(r)), min((b+1)*size, len(r))
-			out = append(out, r[lo:hi]...)
+			parts = append(parts, r[min(b*size, len(r)):min((b+1)*size, len(r))])
 		}
-		return out
+		if s, ok := sharpeOfParts(parts...); ok {
+			return s
+		}
+		return math.Inf(-1)
 	}
 	var combos [][]int
 	var pick func(start int, chosen []int)
@@ -225,8 +249,8 @@ func PBO(matrix [][]float64, blocks int) *PBOResult {
 			}
 		}
 		for k, r := range matrix {
-			isS[k] = sharpeOr(slice(r, is), math.Inf(-1))
-			oosS[k] = sharpeOr(slice(r, oos), math.Inf(-1))
+			isS[k] = sharpeOf(r, is)
+			oosS[k] = sharpeOf(r, oos)
 		}
 		best := indexOfMax(isS)
 		rank := 1 // 1 = worst
