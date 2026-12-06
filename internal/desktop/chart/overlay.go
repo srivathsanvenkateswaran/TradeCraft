@@ -11,7 +11,6 @@ import (
 	"math"
 
 	"gioui.org/f32"
-	"gioui.org/font"
 	"gioui.org/layout"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
@@ -106,8 +105,8 @@ func (c *Chart) priceTag(gtx layout.Context, f *frame, y, pad float64, s, countd
 	paint.FillShape(gtx.Ops, bg, clip.RRect{Rect: box, NE: rad, SE: rad}.Op(gtx.Ops))
 	// The text is placed by the middle of size's ink.
 	put := func(s, size string, row image.Rectangle) {
-		base := float64(row.Min.Y+row.Max.Y)/2 + c.inkMiddle(gtx, size, font.Normal)
-		c.axisText(gtx, s, contrast(bg), font.Normal, row.Min.X+f.px(textInset), scale.Round(base))
+		base := float64(row.Min.Y+row.Max.Y)/2 + c.inkMiddle(gtx, size, c.Theme.SmallWeight)
+		c.axisText(gtx, s, contrast(bg), c.Theme.SmallWeight, row.Min.X+f.px(textInset), scale.Round(base))
 	}
 	put(s, s, row)
 	if countdown != "" {
@@ -139,8 +138,8 @@ func (c *Chart) timeTag(gtx layout.Context, f *frame) {
 	rad := f.px(2)
 	paint.FillShape(gtx.Ops, c.Theme.CrosshairLabel, clip.RRect{Rect: box, SE: rad, SW: rad}.Op(gtx.Ops))
 	// Centred by "Apr0" whatever the time is, so that the text doesn't move up and down.
-	base := float64(timeTextY*f.ratio) + c.inkMiddle(gtx, "Apr0", font.Normal)
-	c.axisText(gtx, s, contrast(c.Theme.CrosshairLabel), font.Normal, f.px(x1+timePadX), f.plot.Max.Y+scale.Round(base))
+	base := float64(timeTextY*f.ratio) + c.inkMiddle(gtx, "Apr0", c.Theme.SmallWeight)
+	c.axisText(gtx, s, contrast(c.Theme.CrosshairLabel), c.Theme.SmallWeight, f.px(x1+timePadX), f.plot.Max.Y+scale.Round(base))
 }
 
 // timeTagBox is the box of the time tag at x dp with a text w dp wide, and its left edge in dp. The

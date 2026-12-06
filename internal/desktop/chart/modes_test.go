@@ -376,11 +376,16 @@ func TestModeChangesRebuildTheBody(t *testing.T) {
 	}
 }
 
-// showsAxisText is whether o draws s in the axes' size and face. The shaper keeps one path for a string, so
-// drawing it again reaches the same op lists.
+// showsAxisText is whether o draws s in the axes' size and weight.
 func showsAxisText(c *Chart, o *op.Ops, s string) bool {
+	return showsAxisTextIn(c, o, s, c.Theme.SmallWeight)
+}
+
+// showsAxisTextIn is whether o draws s in the axes' size and in weight w. The shaper keeps one path for a
+// string in a weight, so drawing it again reaches the same op lists.
+func showsAxisTextIn(c *Chart, o *op.Ops, s string, w font.Weight) bool {
 	gtx := c.gtx()
-	c.axisText(gtx, s, c.Theme.Text, font.Normal, 0, 0)
+	c.axisText(gtx, s, c.Theme.Text, w, 0, 0)
 	want, got := dump(gtx.Ops), dump(o)
 	for l := range want.lists {
 		if _, ok := got.lists[l]; !ok && l != unsafe.Pointer(&gtx.Ops.Internal) {

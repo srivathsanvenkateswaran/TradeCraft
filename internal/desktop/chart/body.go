@@ -164,8 +164,8 @@ func (c *Chart) drawBody(gtx layout.Context, f *frame) {
 	ac := clip.Rect(f.priceAxis()).Push(ops)
 	tx := ax + f.px(float64(scale.Round(textInset)))
 	for _, t := range f.ticks {
-		y := float64(t.Y*f.ratio) + c.inkMiddle(gtx, t.Label, font.Normal)
-		c.axisText(gtx, t.Label, c.Theme.Text, font.Normal, tx, scale.Round(y))
+		y := float64(t.Y*f.ratio) + c.inkMiddle(gtx, t.Label, c.Theme.SmallWeight)
+		c.axisText(gtx, t.Label, c.Theme.Text, c.Theme.SmallWeight, tx, scale.Round(y))
 	}
 	ac.Pop()
 
@@ -174,7 +174,7 @@ func (c *Chart) drawBody(gtx layout.Context, f *frame) {
 	paint.FillShape(ops, c.Theme.Border, clip.Rect(timeBorder).Op())
 	tc := clip.Rect(f.timeAxis()).Push(ops)
 	for _, l := range f.labels {
-		w := font.Normal
+		w := c.Theme.SmallWeight
 		if l.Bold {
 			w = font.Bold
 		}

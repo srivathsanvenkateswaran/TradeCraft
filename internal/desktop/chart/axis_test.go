@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"gioui.org/f32"
+	"gioui.org/font"
 	"gioui.org/io/input"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
@@ -898,5 +899,66 @@ func TestSecondButtonDuringADrag(t *testing.T) {
 		if c.view != v || c.last.ps != ps {
 			t.Errorf("from %v: the second button started a drag", at)
 		}
+	}
+}
+
+// All text on the axes has the weight for small text, except the bold time marks, and the price axis is
+// as wide as that needs.
+func TestAxesUseTheSmallWeight(t *testing.T) {
+	width := func(w font.Weight) float64 {
+		c := newClockChart("1h", 40*time.Minute)
+		for i := range c.data.Bars { // long labels, for the weights to differ in width
+			b := &c.data.Bars[i]
+			b.Open, b.High, b.Low, b.Close = b.Open*1000, b.High*1000, b.Low*1000, b.Close*1000
+		}
+		c.SetSeries(c.data)
+		c.Theme.SmallWeight = w
+		c.frame()
+		c.SetHover(f32.Pt(500, 300))
+		c.frame()
+		f := &c.last
+		if f.hover < 0 || f.tagIdx < 0 || f.volIdx < 0 || c.text() != "40:00" {
+			t.Fatalf("hovered bar %d, last price %d, volume %d, countdown %q", f.hover, f.tagIdx, f.volIdx, c.text())
+		}
+		price := []string{
+			f.ps.Conv.PriceLabel(c.disp.bars[f.tagIdx].Close), c.text(),
+			scale.FormatVolume(c.disp.bars[f.volIdx].Volume), f.ps.Conv.PriceLabel(f.ps.Price(f.hoverY)),
+		}
+		for _, tick := range f.ticks {
+			price = append(price, tick.Label)
+		}
+		for _, s := range price {
+			if need := axisNeeds(c.Chart, f, s); f.axisW < need {
+				t.Errorf("weight %v: the axis is %v dp wide, %q needs %v", w, f.axisW, s, need)
+			}
+		}
+		texts := append(price, scale.CrosshairTime(c.disp.times[f.hover], c.data.Time))
+		bold := 0
+		for _, l := range f.labels {
+			if !l.Bold {
+				texts = append(texts, l.Text)
+				continue
+			}
+			bold++
+			if !showsAxisTextIn(c.Chart, &c.ops, l.Text, font.Bold) {
+				t.Errorf("weight %v: %q isn't bold", w, l.Text)
+			}
+		}
+		if len(f.ticks) < 3 || bold == 0 || bold == len(f.labels) {
+			t.Fatalf("%d prices, and %d of %d times are bold", len(f.ticks), bold, len(f.labels))
+		}
+		for _, s := range texts {
+			for _, in := range []font.Weight{font.Normal, font.Medium, font.SemiBold} {
+				if got := showsAxisTextIn(c.Chart, &c.ops, s, in); got != (in == w) {
+					t.Errorf("weight %v: %q in weight %v: %v", w, s, in, got)
+				}
+			}
+		}
+		return f.axisW
+	}
+	regular := width(font.Normal)
+	width(font.Medium)
+	if w := width(font.SemiBold); w <= regular {
+		t.Errorf("the axis is %v dp wide in SemiBold, %v in Regular", w, regular)
 	}
 }

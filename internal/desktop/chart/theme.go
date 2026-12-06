@@ -20,7 +20,7 @@ type Theme struct {
 	AreaTop, AreaBottom                                    color.NRGBA // rgba(41,98,255,0.35), rgba(41,98,255,0.02)
 	BaseTopFill1, BaseTopFill2, BaseBotFill1, BaseBotFill2 color.NRGBA // rgba(8,153,129,0.25), (…,0.02), rgba(242,54,69,0.02), (…,0.25)
 	Font                                                   font.Font
-	SmallWeight                                            font.Weight // weight for text under 13 sp; font.Normal by default (Task 20's 1× check can raise it)
+	SmallWeight                                            font.Weight // weight for text under 13 sp, except the time axis' bold marks; font.Normal by default
 }
 
 // ThemeFor builds the chart theme for a set of tokens.

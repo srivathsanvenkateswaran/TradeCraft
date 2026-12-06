@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"gioui.org/f32"
-	"gioui.org/font"
 	"gioui.org/io/input"
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -147,7 +146,7 @@ func TestCountdownInEveryTypeAndMode(t *testing.T) {
 
 // axisNeeds is how wide an axis with s on it has to be at least, in dp.
 func axisNeeds(c *Chart, f *frame, s string) float64 {
-	return textInset + float64(c.measure(c.gtx(), s, font.Normal).X)/f.ratio + axisPadInner
+	return textInset + float64(c.measure(c.gtx(), s, c.Theme.SmallWeight).X)/f.ratio + axisPadInner
 }
 
 func TestAxisFitsCountdownAndVolume(t *testing.T) {
