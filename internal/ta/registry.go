@@ -424,7 +424,7 @@ func Register(def Def) (Def, error) {
 		if label == "" {
 			label = def.ID
 		}
-		def.Outputs = []Output{{Key: "value", Label: label, Kind: "line", Color: "#c7801c"}}
+		def.Outputs = []Output{{Key: "value", Label: label, Kind: "line", Color: "#ff9800"}}
 	}
 	if err := Validate(def.Spec(), true); err != nil {
 		return Def{}, err

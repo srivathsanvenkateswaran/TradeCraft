@@ -188,7 +188,7 @@ func Problems(spec any, run bool) []string {
 		}
 		if v, set := o["color"]; set && !isUndefined(v) {
 			if s, ok := v.(string); !ok || strings.TrimSpace(s) == "" {
-				add("%s: `color` must be a colour like #4a90d9", at)
+				add("%s: `color` must be a colour like #2962ff", at)
 			}
 		}
 		if v, set := o["lineWidth"]; set && !isUndefined(v) {
@@ -256,7 +256,7 @@ func Problems(spec any, run bool) []string {
 				}
 			}
 			if !ok {
-				add("barColors: return one colour per bar (%d), like \"#1c9f77\", or null to keep a bar's normal colour", len(bars))
+				add("barColors: return one colour per bar (%d), like \"#26a69a\", or null to keep a bar's normal colour", len(bars))
 			}
 		}
 		if ms, set := obj["markers"]; set && !isUndefined(ms) {
@@ -299,7 +299,7 @@ func RegisterSpec(spec Spec) (Def, error) {
 	if s, _ := label.(string); s == "" {
 		label = id
 	}
-	full["outputs"] = []any{map[string]any{"key": "value", "label": label, "kind": "line", "color": "#c7801c"}}
+	full["outputs"] = []any{map[string]any{"key": "value", "label": label, "kind": "line", "color": "#ff9800"}}
 	for k, v := range spec {
 		full[k] = v
 	}

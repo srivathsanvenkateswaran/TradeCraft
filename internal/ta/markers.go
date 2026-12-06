@@ -42,9 +42,9 @@ func CandlePatterns(bars []series.Candle) []Marker {
 		if name == "" {
 			continue
 		}
-		m := Marker{Time: b.Time, Position: "belowBar", Shape: "arrowUp", Color: "#1c9f77", Text: name}
+		m := Marker{Time: b.Time, Position: "belowBar", Shape: "arrowUp", Color: "#26a69a", Text: name}
 		if !up {
-			m.Position, m.Shape, m.Color = "aboveBar", "arrowDown", "#e0506a"
+			m.Position, m.Shape, m.Color = "aboveBar", "arrowDown", "#ef5350"
 		}
 		markers = append(markers, m)
 	}
@@ -80,10 +80,10 @@ func pivotMarkers(bars []series.Candle, left, right int) []Marker {
 			}
 		}
 		if isHigh {
-			markers = append(markers, Marker{Time: b.Time, Position: "aboveBar", Shape: "circle", Color: "#e0506a", Text: jsString(b.High)})
+			markers = append(markers, Marker{Time: b.Time, Position: "aboveBar", Shape: "circle", Color: "#ef5350", Text: jsString(b.High)})
 		}
 		if isLow {
-			markers = append(markers, Marker{Time: b.Time, Position: "belowBar", Shape: "circle", Color: "#1c9f77", Text: jsString(b.Low)})
+			markers = append(markers, Marker{Time: b.Time, Position: "belowBar", Shape: "circle", Color: "#26a69a", Text: jsString(b.Low)})
 		}
 	}
 	return markers
@@ -139,10 +139,10 @@ func fractalMarkers(bars []series.Candle, n int) []Marker {
 			continue
 		}
 		if isFractal(c, high) {
-			markers = append(markers, Marker{Time: bars[c].Time, Position: "aboveBar", Shape: "arrowDown", Color: "#e0506a"})
+			markers = append(markers, Marker{Time: bars[c].Time, Position: "aboveBar", Shape: "arrowDown", Color: "#ef5350"})
 		}
 		if isFractal(c, low) {
-			markers = append(markers, Marker{Time: bars[c].Time, Position: "belowBar", Shape: "arrowUp", Color: "#1c9f77"})
+			markers = append(markers, Marker{Time: bars[c].Time, Position: "belowBar", Shape: "arrowUp", Color: "#26a69a"})
 		}
 	}
 	return markers

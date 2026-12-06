@@ -1293,11 +1293,11 @@ func TestHistogramColoursFollowTheirRules(t *testing.T) {
 	up := []struct {
 		t float64
 		c string
-	}{{5, "#1c9f77"}, {3.57, "#5fa08a"}, {2.14, "#2a98b0"}, {0.71, "#789626"}}
+	}{{5, "#26C6DA"}, {3.57, "#43A047"}, {2.14, "#A5D6A7"}, {0.71, "#009688"}}
 	down := []struct {
 		t float64
 		c string
-	}{{-5, "#e0506a"}, {-3.57, "#c97a87"}, {-2.14, "#c460a8"}, {-0.71, "#b8714a"}}
+	}{{-5, "#D50000"}, {-3.57, "#E91E63"}, {-2.14, "#FF6D00"}, {-0.71, "#FFB74D"}}
 	want := func(a float64) string {
 		for _, u := range up {
 			if a >= u.t {
@@ -1309,7 +1309,7 @@ func TestHistogramColoursFollowTheirRules(t *testing.T) {
 				return x.c
 			}
 		}
-		return "#8a8f98"
+		return "#FDD835"
 	}
 	palette := map[string]bool{}
 	for i := 0; i < d.n; i++ {
@@ -1330,9 +1330,9 @@ func TestHistogramColoursFollowTheirRules(t *testing.T) {
 			continue
 		}
 		rose := d.C[i] > d.C[i-1]
-		wantV, wantC := -d.V[i], "rgba(224,80,106,0.6)"
+		wantV, wantC := -d.V[i], "rgba(239,83,80,0.6)"
 		if rose {
-			wantV, wantC = d.V[i], "rgba(28,159,119,0.6)"
+			wantV, wantC = d.V[i], "rgba(38,166,154,0.6)"
 		}
 		if nv.Get("value")[i] != wantV || nv.Colors[i] != wantC {
 			t.Errorf("netvol at %d: %v %s", i, nv.Get("value")[i], nv.Colors[i])
@@ -1344,9 +1344,9 @@ func TestHistogramColoursFollowTheirRules(t *testing.T) {
 		if !ok(ref[i]) {
 			continue
 		}
-		wantC := "#e0506a"
+		wantC := "#ef5350"
 		if ref[i] >= 0 {
-			wantC = "#1c9f77"
+			wantC = "#26a69a"
 		}
 		if bt.Colors[i] != wantC {
 			t.Errorf("bbtrend colour at %d", i)
