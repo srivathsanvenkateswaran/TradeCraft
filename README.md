@@ -196,6 +196,6 @@ On an Apple M4 with 50,000 bars, all 89 built-in indicators take 68 ms in Go aga
 
 ## Licence and credits
 
-MIT. TradeCraft is a Go port of [Quant Terminal](https://part-timequant.com/) by Lewis Jackson (MIT); its copyright notice is kept in `LICENSE`. The chart engine is TradingView's open-source [Lightweight Charts](https://github.com/tradingview/lightweight-charts) (Apache 2.0), and the chart keeps TradingView's attribution logo as its licence asks. TradeCraft isn't affiliated with or endorsed by TradingView, Inc. or Part-Time Quant. See `NOTICE`.
+TradeCraft is licensed under either of [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option. It is a Go port of [Quant Terminal](https://part-timequant.com/) by Lewis Jackson, which is MIT-licensed; that copyright notice is kept in `LICENSE-MIT`, and `quant-terminal/` itself stays under its own MIT licence. Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in TradeCraft by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions. The chart engine is TradingView's open-source [Lightweight Charts](https://github.com/tradingview/lightweight-charts) (Apache 2.0), and the chart keeps TradingView's attribution logo as its licence asks. TradeCraft isn't affiliated with or endorsed by TradingView, Inc. or Part-Time Quant. See `NOTICE`.
 
 Nothing here is financial advice.
