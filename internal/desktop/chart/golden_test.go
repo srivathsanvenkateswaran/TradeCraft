@@ -895,7 +895,9 @@ func TestPointFigurePixels(t *testing.T) {
 					for x := r.Min.X; x < x0; x++ {
 						side = max(side, cover(x, y0, Dark.Down))
 					}
-					if hole > 0.15 || side < 0.5 {
+					// The stroke is at least 1 px wide. Between two pixels, as in a cell 9 px wide at 1×, it
+					// covers exactly half of each, and drivers round that up or down.
+					if hole > 0.15 || side < 0.5-0.02 {
 						if badO++; badO == 1 {
 							t.Errorf("the O in %v (%v) covers %.2f of its middle and %.2f of its side", r, r.Size(), hole, side)
 						}
