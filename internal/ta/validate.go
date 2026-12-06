@@ -35,6 +35,9 @@ var (
 	keyRe           = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*$`)
 )
 
+// PriceFields are the values a "source" input can take.
+func PriceFields() []string { return slices.Clone(priceFields) }
+
 // TrialBars are n made-up daily bars, the same every time, for the trial run.
 func TrialBars(n int) []series.Candle {
 	out := make([]series.Candle, n)
