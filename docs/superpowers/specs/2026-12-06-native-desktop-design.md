@@ -94,10 +94,13 @@ Each stage is its own branch and pull request, and ends with something usable.
    crosshair and legend, pan/zoom like TradingView, top bar with symbol search and timeframes,
    watchlist panel, indicators on the chart and in their own panes with a settings dialog, light
    and dark themes, saved state. Exit: usable day to day for one chart.
-2. **Drawing toolbar.** TradingView's tool set and grouping, flyouts, hover tooltips with plain
-   explanations, magnet, Shift constraints, handles, the selected-drawing toolbar, lock, hide and
-   remove, all saved in the existing drawing format. Built from the toolbar research spec
-   (`docs/superpowers/specs/tradingview-drawing-tools.md`, from the research task).
+2. **Drawing toolbar.** TradingView's tool set and grouping, flyouts, magnet, Shift constraints,
+   handles, the selected-drawing toolbar, lock, hide and remove, all saved in the existing
+   drawing format. Built from the toolbar research spec
+   (`docs/superpowers/specs/tradingview-drawing-tools.md`), P0 and P1 gaps first, then breadth.
+   Every tool's hover tooltip goes beyond TradingView's: the name and shortcut on the first line,
+   then one plain-words line saying what the tool is for, so beginners can learn the toolbar by
+   hovering (the owner's request).
 3. **Layouts.** Multi-chart layouts (up to 16), symbol and crosshair sync, compare, bar replay.
 4. **Panels.** Alerts with notifications, strategy tester with quant checks, screener, heatmap,
    seasonals, financials, news, calendars, paper trading, PTQ connector, CSV imports, indicator
