@@ -3,15 +3,22 @@ module tradecraft
 go 1.27.1
 
 require (
+	gioui.org v0.10.3
 	github.com/coder/websocket v1.8.12
 	github.com/dop251/goja v0.0.0-20261203221755-2444fb574d84
 	github.com/evanw/esbuild v0.28.2
 )
 
 require (
+	gioui.org/shader v1.0.9 // indirect
 	github.com/dlclark/regexp2/v2 v2.11.0 // indirect
 	github.com/go-sourcemap/sourcemap v2.1.3+incompatible // indirect
+	github.com/go-text/typesetting v0.3.5 // indirect
+	github.com/godbus/dbus/v5 v5.2.2 // indirect
 	github.com/google/pprof v0.0.0-20230207041349-798e818bf904 // indirect
-	golang.org/x/sys v0.0.0-20220715151400-c0bba94af5f8 // indirect
+	golang.org/x/exp/shiny v0.0.0-20250408133849-7e4ce0ab07d0 // indirect
+	golang.org/x/image v0.26.0 // indirect
+	golang.org/x/net v0.48.0 // indirect
+	golang.org/x/sys v0.39.0 // indirect
 	golang.org/x/text v0.43.0 // indirect
 )
