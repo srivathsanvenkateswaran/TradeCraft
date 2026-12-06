@@ -91,8 +91,8 @@ func (c *Chart) addBody(gtx layout.Context) {
 	c.bodyCall.Add(gtx.Ops)
 }
 
-// drawBody draws the part of the chart that stays as it is while the pointer moves: grid,
-// volume, series, overlay lines, the price line, and both axes' borders and labels. It must not
+// drawBody draws the part of the chart that stays as it is while the pointer moves: grid, series,
+// price line, volume, overlay lines, and both axes' borders and labels. It must not
 // add input ops, or use anything that preKey doesn't cover.
 func (c *Chart) drawBody(gtx layout.Context, f *frame) {
 	ops := gtx.Ops
@@ -112,9 +112,8 @@ func (c *Chart) drawBody(gtx layout.Context, f *frame) {
 	}
 	c.fillRects(ops, b.grid, c.Theme.onBg(c.Theme.Grid))
 
-	c.volume(f)
-	c.fillRects(ops, b.upVol, c.Theme.onBg(withAlpha(c.Theme.Up, c.Theme.VolumeAlpha)))
-	c.fillRects(ops, b.downVol, c.Theme.onBg(withAlpha(c.Theme.Down, c.Theme.VolumeAlpha)))
+	// From here on the order is the one in which web/js/chart.js adds its series, as Lightweight
+	// Charts draws them: the main series with its price line, volume, the overlays.
 	c.seriesRects(f)
 	c.fillRects(ops, b.up, c.Theme.Up)
 	c.fillRects(ops, b.down, c.Theme.Down)
@@ -122,11 +121,6 @@ func (c *Chart) drawBody(gtx layout.Context, f *frame) {
 	c.fillRects(ops, b.downBorder, c.Theme.Down)
 	c.drawLine(ops, f)
 	c.drawPF(ops, f)
-	for _, l := range c.data.Lines {
-		if c.shows(l) {
-			c.strokeLine(ops, f, l)
-		}
-	}
 
 	// The dashed price line follows the last bar (priceLineSource: LastBar), in its colour.
 	b.dash = b.dash[:0]
@@ -134,6 +128,13 @@ func (c *Chart) drawBody(gtx layout.Context, f *frame) {
 		y := f.px(f.ps.Y(c.disp.bars[f.lineIdx].Close))
 		b.dash = c.dashedH(b.dash, 0, f.plot.Dx(), y-lw/2, lw, dash.Dashed(float64(lw)))
 		c.fillRects(ops, b.dash, c.barColor(f.lineIdx))
+	}
+
+	c.drawVolume(ops, f)
+	for _, l := range c.data.Lines {
+		if c.shows(l) {
+			c.strokeLine(ops, f, l)
+		}
 	}
 	pc.Pop()
 

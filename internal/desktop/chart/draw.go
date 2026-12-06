@@ -36,6 +36,7 @@ type batch struct {
 	pfOver                         []rect       // what is on top of one of them
 	pfStrokes                      [][4]dash.Pt // one diagonal of each X
 	upVol, downVol, grid, dash     []rect
+	volRest, volCut, volOver       []rect // see drawVolume
 	xs                             []float64
 	cols                           []scale.Column
 	segs                           []dash.Seg
@@ -78,6 +79,69 @@ func (c *Chart) volume(f *frame) {
 	if f.volume {
 		b.upVol, b.downVol = c.histogram(f, &f.vs, func(b *series.Candle) float64 { return b.Volume }, b.upVol, b.downVol)
 	}
+}
+
+// drawVolume draws the volume histogram over the series and the price line, which are in the batch.
+//
+// Its colour is corrected for how Gio blends (see Theme.onBg), and that depends on what is under it. So
+// the columns are cut along the bars and the price line, and each part gets its own correction.
+// Where a column is over its own colour, the browser's result is that colour and nothing is drawn.
+// Lines that aren't rectangles have no such part. Over them the colour is the background's.
+func (c *Chart) drawVolume(ops *op.Ops, f *frame) {
+	c.volume(f)
+	b, th := &c.batch, &c.Theme
+	var line color.NRGBA
+	if len(b.dash) > 0 {
+		line = c.barColor(f.lineIdx)
+	}
+	for _, v := range []struct {
+		cols []rect
+		col  color.NRGBA
+	}{{b.upVol, th.Up}, {b.downVol, th.Down}} {
+		col := withAlpha(v.col, th.VolumeAlpha)
+		b.volRest = append(b.volRest[:0], v.cols...)
+		for _, under := range []struct { // what is on top first
+			rects []rect
+			col   color.NRGBA
+		}{{b.dash, line}, {b.upBorder, th.Up}, {b.downBorder, th.Down}, {b.up, th.Up}, {b.down, th.Down}} {
+			if len(under.rects) == 0 {
+				continue
+			}
+			b.volCut, b.volOver = cutRects(b.volCut[:0], b.volOver[:0], b.volRest, under.rects, f.barReach())
+			b.volRest, b.volCut = b.volCut, b.volRest
+			if under.col != v.col {
+				c.fillRects(ops, b.volOver, theme.ForLinearBlend(col, under.col))
+			}
+		}
+		c.fillRects(ops, b.volRest, th.onBg(col))
+	}
+}
+
+// barReach is more than the width of a bar with all its rectangles, in device pixels.
+func (f *frame) barReach() int { return 2*f.px(f.view.Spacing) + 8 }
+
+// cutRects appends the parts of rs that are outside under to out and those inside it to in. Both
+// go from left to right, except that a rectangle can be up to reach pixels left of an earlier one.
+// The rectangles of under don't overlap, and those of rs don't either.
+func cutRects(out, in, rs, under []rect, reach int) ([]rect, []rect) {
+	from := 0
+	for _, r := range rs {
+		for from < len(under) && under[from].x1 <= r.x0-reach {
+			from++
+		}
+		n := len(in)
+		for _, u := range under[from:] {
+			if u.x0 >= r.x1+reach {
+				break
+			}
+			if u.y1 <= r.y0 || u.y0 >= r.y1 || u.x1 <= r.x0 || u.x0 >= r.x1 {
+				continue
+			}
+			in = append(in, rect{max(r.x0, u.x0), max(r.y0, u.y0), min(r.x1, u.x1), min(r.y1, u.y1)})
+		}
+		out = appendUncovered(out, r, in[n:])
+	}
+	return out, in
 }
 
 // histogram appends a column from 0 to value for each drawn bar to up, or to down if the bar

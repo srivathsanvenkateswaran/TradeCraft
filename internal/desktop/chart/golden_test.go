@@ -11,6 +11,7 @@ import (
 	"image/draw"
 	"image/png"
 	"io/fs"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -28,6 +29,7 @@ import (
 	"gioui.org/op/paint"
 	"gioui.org/unit"
 
+	"tradecraft/internal/desktop/chart/dash"
 	"tradecraft/internal/desktop/chart/fixture"
 	"tradecraft/internal/desktop/chart/scale"
 	"tradecraft/internal/desktop/theme"
@@ -332,6 +334,147 @@ func TestTranslucentPixelsMatchTheBrowser(t *testing.T) {
 			})
 		}
 	}
+}
+
+// tallVolume is a chart of the fixture in which every bar has the same volume, so that the columns
+// fill the bottom of the plot, and the last price is the lowest in view. Then the series, its price
+// line and an overlay line all go through the volume. Some bars open above their close with a gap, so
+// that a hollow candle's colour isn't always its volume's.
+func tallVolume(typ Type, th Theme) *Chart {
+	c := goldenChart(goldenCase{Type: typ, Theme: th})
+	d := *c.data
+	d.Bars = slices.Clone(d.Bars[len(d.Bars)-400:])
+	low := math.Inf(1)
+	for i := range d.Bars {
+		b := &d.Bars[i]
+		if b.Volume = 1; i%3 == 0 {
+			b.Open = b.Close + 300
+			b.High = max(b.High, b.Open)
+		}
+		if i > 250 {
+			low = min(low, d.Bars[i].Low)
+		}
+	}
+	last := &d.Bars[len(d.Bars)-1]
+	last.Close, last.Low = low, low
+	c.SetSeries(&d)
+	c.SetLines([]Overlay{{Label: "flat", Color: theme.Hex("#ff9800"), Width: 4, Values: constant(400, low+1500)}})
+	return c
+}
+
+// Volume is over the main series and its price line and under the overlays, the order in which
+// web/js/chart.js adds them. That stays so after another type and after volume was off. Over a bar
+// or the price line the colour is the one Chrome shows. Over the line of a line chart it isn't quite:
+// there it is the colour that is right over the background, blended in linear light.
+func TestVolumeIsOverTheSeriesAsInTheBrowser(t *testing.T) {
+	over := func(v, under color.NRGBA) color.RGBA { // as Chrome blends
+		mix := func(v, u, a uint8) uint8 {
+			return uint8(math.Round((float64(v)*float64(a) + float64(u)*float64(255-a)) / 255))
+		}
+		return color.RGBA{mix(v.R, under.R, v.A), mix(v.G, under.G, v.A), mix(v.B, under.B, v.A), 255}
+	}
+	overLinear := func(v, under color.NRGBA) color.RGBA { // as Gio does
+		var ops op.Ops
+		paint.FillShape(&ops, under, clip.Rect{Max: image.Pt(8, 8)}.Op())
+		paint.FillShape(&ops, v, clip.Rect{Max: image.Pt(8, 8)}.Op())
+		return renderOps(t, &ops, image.Pt(8, 8)).RGBAAt(4, 4)
+	}
+	opaque := func(c color.NRGBA) color.RGBA { return color.RGBA{c.R, c.G, c.B, 255} }
+	for _, th := range []Theme{Dark, Light} {
+		overLine := map[color.NRGBA]color.RGBA{}
+		for _, v := range []color.NRGBA{withAlpha(th.Up, th.VolumeAlpha), withAlpha(th.Down, th.VolumeAlpha)} {
+			overLine[v] = overLinear(th.onBg(v), th.Accent)
+		}
+		for _, typ := range []Type{Candles, HollowCandles, Bars, Columns, Line} {
+			for _, batch := range []bool{true, false} {
+				t.Run(fmt.Sprintf("%s %s batch=%v", typ.ID(), th.Tokens.Name, batch), func(t *testing.T) {
+					c := tallVolume(Area, th)
+					c.BatchPaths = batch
+					var ops op.Ops
+					layoutChart(t, c, &ops, goldenSize, 2)
+					lines := c.data.Lines
+					c.SetType(typ)
+					c.SetLines(lines)
+					c.ShowVolume = false
+					ops.Reset()
+					layoutChart(t, c, &ops, goldenSize, 2)
+					c.ShowVolume = true
+					ops.Reset()
+					size := layoutChart(t, c, &ops, goldenSize, 2)
+					ops.Reset()
+					paint.FillShape(&ops, c.Theme.Bg, clip.Rect{Max: size}.Op())
+					c.bodyCall.Add(&ops)
+					img := renderOps(t, &ops, size)
+
+					f, b := &c.last, &c.batch
+					layer := func(dst map[image.Point]color.NRGBA, col color.NRGBA, lists ...[]rect) {
+						for _, rs := range lists {
+							for _, r := range rs {
+								for y := max(0, r.y0); y < min(r.y1, f.plot.Dy()); y++ {
+									for x := max(0, r.x0); x < min(r.x1, f.plot.Dx()); x++ {
+										dst[image.Pt(x, y)] = col
+									}
+								}
+							}
+						}
+					}
+					series := map[image.Point]color.NRGBA{} // the bars and the price line, which is over them
+					layer(series, th.Up, b.up, b.upBorder)
+					layer(series, th.Down, b.down, b.downBorder)
+					dashes := map[image.Point]color.NRGBA{}
+					y := f.px(f.ps.Y(c.disp.bars[f.lineIdx].Close)) - 1
+					layer(dashes, c.barColor(f.lineIdx), c.dashedH(nil, 0, f.plot.Dx(), y, 2, dash.Dashed(2)))
+					maps.Copy(series, dashes)
+					volume := map[image.Point]color.NRGBA{}
+					layer(volume, withAlpha(th.Up, th.VolumeAlpha), b.upVol)
+					layer(volume, withAlpha(th.Down, th.VolumeAlpha), b.downVol)
+
+					line := c.data.Lines[0]
+					half, lineY := float64(line.Width)/2*f.ratio, f.ps.Y(line.Values[0])*f.ratio
+					same, other, dashed, overlay, onLine := 0, 0, 0, 0, 0
+					for p, v := range volume {
+						got := img.RGBAAt(p.X, p.Y)
+						if off := math.Abs(float64(p.Y) + 0.5 - lineY); off < half+1 {
+							if off < half-1 && p.X > 4 && float64(p.X) < f.view.X(float64(f.last))*f.ratio-4 {
+								if overlay++; !near(got, opaque(line.Color), 8) {
+									t.Fatalf("pixel %v of the overlay line is %v, want %v", p, got, line.Color)
+								}
+							}
+							continue
+						}
+						under, ok := series[p]
+						if !ok {
+							if got == opaque(th.Accent) {
+								t.Fatalf("pixel %v of the line is over volume", p)
+							}
+							if typ == Line && near(got, overLine[v], 1) {
+								onLine++
+							}
+							continue
+						}
+						if want := over(v, under); !near(got, want, 3) {
+							t.Fatalf("pixel %v, volume %v over %v, is %v, Chrome's is %v", p, v, under, got, want)
+						}
+						if _, ok := dashes[p]; ok {
+							dashed++
+						} else if v == withAlpha(under, v.A) {
+							same++
+						} else {
+							other++
+						}
+					}
+					t.Logf("%d pixels of volume over a bar of its colour, %d of the other, %d over the price line, %d over the line, %d under the overlay", same, other, dashed, onLine, overlay)
+					if typ != Line && same < 200 || typ == HollowCandles && other < 20 || typ == Line && onLine < 200 || typ != Columns && (dashed < 200 || overlay < 2000) {
+						t.Error("too few to tell")
+					}
+				})
+			}
+		}
+	}
+}
+
+func near(a, b color.RGBA, tol uint8) bool {
+	return max(absDiff(a.R, b.R), absDiff(a.G, b.G), absDiff(a.B, b.B)) <= tol
 }
 
 // The fills of Area and Baseline over the plain background are what Chrome shows, in every row:

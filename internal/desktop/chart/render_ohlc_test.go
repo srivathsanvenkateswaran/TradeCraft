@@ -8,7 +8,9 @@ import (
 	"slices"
 	"testing"
 
+	"gioui.org/io/input"
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/unit"
 
 	"tradecraft/internal/desktop/chart/scale"
@@ -430,6 +432,62 @@ func TestMergedColumnsFollowTheTypesColour(t *testing.T) {
 		}
 		if other == 0 {
 			t.Errorf("%s: no column tells the two rules apart", typ.ID())
+		}
+	}
+}
+
+// Volume is cut into what is over the bars and what isn't: each of its pixels is in exactly one
+// part, and in the right one.
+func TestCutRectsDividesTheVolume(t *testing.T) {
+	for _, typ := range []Type{Candles, HollowCandles, Bars, Columns} {
+		for _, ratio := range []float32{1, 1.5, 2} {
+			for _, spacing := range []float64{0.5, 1, 1.4, 2.2, 2.75, 3, 5.4, 10, 41} {
+				c := New(shaper, Dark)
+				c.SetType(typ)
+				bars := fixtureBars(t, 3000)
+				for i := range bars {
+					bars[i].Volume = 9 + float64(i*7%5)
+				}
+				c.SetSeries(&Data{Symbol: "TEST:X", Tf: "1h", Bars: bars})
+				gtx := testContext()
+				gtx.Metric.PxPerDp, gtx.Metric.PxPerSp = ratio, ratio
+				var r input.Router
+				var ops op.Ops
+				layoutIn(c, &r, &ops, gtx)
+				c.view.Spacing = spacing
+				layoutIn(c, &r, &ops, gtx)
+				f, b := &c.last, &c.batch
+				grid := func(dst []uint8, rs []rect) []uint8 { // how many of rs cover each pixel
+					w, h := f.plot.Dx(), f.plot.Dy()
+					if dst = append(dst[:0], make([]uint8, w*h)...); len(rs) == 0 {
+						return dst
+					}
+					for _, r := range rs {
+						for y := max(0, r.y0); y < min(h, r.y1); y++ {
+							for x := max(0, r.x0); x < min(w, r.x1); x++ {
+								dst[y*w+x]++
+							}
+						}
+					}
+					return dst
+				}
+				both := 0
+				for _, vol := range [][]rect{b.upVol, b.downVol} {
+					for _, under := range [][]rect{b.up, b.down, b.upBorder, b.downBorder} {
+						out, in := cutRects(nil, nil, vol, under, f.barReach())
+						v, u, o, i := grid(nil, vol), grid(nil, under), grid(nil, out), grid(nil, in)
+						for k := range v {
+							if v[k] > 1 || o[k]+i[k] != v[k] || i[k] != min(v[k], u[k]) {
+								t.Fatalf("%s at %v dp, %v×: pixel %d is in %d columns and %d bars, in %d parts outside them and %d inside", typ.ID(), spacing, ratio, k, v[k], u[k], o[k], i[k])
+							}
+							both += int(i[k])
+						}
+					}
+				}
+				if both == 0 {
+					t.Errorf("%s at %v dp, %v×: no volume over the bars", typ.ID(), spacing, ratio)
+				}
+			}
 		}
 	}
 }
