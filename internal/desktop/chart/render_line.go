@@ -232,10 +232,15 @@ var octagon = func() (o [8][2]f32.Point) {
 }()
 
 // circle adds a circle to p. Its eight quadratic curves are at most r/319 outside the real one.
-func circle(p *clip.Path, centre f32.Point, r float32) {
-	p.MoveTo(centre.Add(octagon[7][1].Mul(r)))
+func circle(p *clip.Path, centre f32.Point, r float32) { ellipse(p, centre, f32.Pt(r, r)) }
+
+// ellipse adds an ellipse with these radii to p. With one of them negative it goes round the other
+// way.
+func ellipse(p *clip.Path, centre, radii f32.Point) {
+	at := func(q f32.Point) f32.Point { return f32.Pt(centre.X+q.X*radii.X, centre.Y+q.Y*radii.Y) }
+	p.MoveTo(at(octagon[7][1]))
 	for _, q := range octagon {
-		p.QuadTo(centre.Add(q[0].Mul(r)), centre.Add(q[1].Mul(r)))
+		p.QuadTo(at(q[0]), at(q[1]))
 	}
 	p.Close()
 }

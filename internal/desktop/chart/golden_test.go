@@ -540,69 +540,83 @@ func TestLinesAreSolidInBends(t *testing.T) {
 	}
 }
 
-// An O is empty in the middle and an X isn't, at every size, and neither leaves its own cell.
+// Every O that isn't a filled rectangle has a hole and a ring around it, and every X has four arms
+// with gaps between them. Neither leaves its cell.
 func TestPointFigurePixels(t *testing.T) {
-	for _, scale := range []float32{1, 2} {
-		for _, spacing := range []float64{3, 6, 12, 40} {
-			t.Run(fmt.Sprintf("%g dp %g×", spacing, scale), func(t *testing.T) {
+	for _, ratio := range []float32{1, 1.5, 2} {
+		seen := 0 // spacings with X and O; at 1× the boxes are too small for them in the first view
+		for _, spacing := range []float64{0, 2.5, 3, 4, 6, 8, 10, 12, 20, 40} {
+			z := zoom{ratio, spacing}
+			t.Run(z.String(), func(t *testing.T) {
 				c := goldenChart(goldenCase{Type: PointFigure, Theme: Dark})
 				var ops op.Ops
-				layoutChart(t, c, &ops, goldenSize, scale)
-				c.view.Spacing = spacing
-				size := layoutChart(t, c, &ops, goldenSize, scale)
+				size := z.layout(t, c, &ops, goldenSize)
 				f := &c.last
-				if f.view.Spacing != spacing {
-					t.Fatalf("spacing %v", f.view.Spacing)
-				}
 				ops.Reset()
 				paint.FillShape(&ops, c.Theme.Bg, clip.Rect{Max: size}.Op())
 				c.drawPF(&ops, f)
 				img := renderOps(t, &ops, size)
 
-				rgba := func(c color.NRGBA) color.RGBA { return color.RGBA{c.R, c.G, c.B, c.A} }
-				bg, up := rgba(c.Theme.Bg), rgba(c.Theme.Up)
-				near := func(a, b color.RGBA) bool {
-					return max(absDiff(a.R, b.R), absDiff(a.G, b.G), absDiff(a.B, b.B)) <= 2
+				// cover is how much of a pixel has the colour col. Gio blends linear light.
+				linear := func(v uint8) float64 { return math.Pow((float64(v)/255+0.055)/1.055, 2.4) }
+				cover := func(x, y int, col color.NRGBA) float64 {
+					got, bg, full := img.RGBAAt(x, y).R, c.Theme.Bg.R, col.R
+					if col == c.Theme.Up {
+						got, bg, full = img.RGBAAt(x, y).G, c.Theme.Bg.G, col.G
+					}
+					return (linear(got) - linear(bg)) / (linear(full) - linear(bg))
 				}
 				inCell := image.NewGray(image.Rectangle{Max: size})
-				xs, os, rings := 0, 0, 0
+				xs, os, badX, badO := 0, 0, 0, 0
 				for _, cell := range c.batch.pf {
 					r := image.Rect(cell.r.x0, cell.r.y0, cell.r.x1, cell.r.y1)
 					draw.Draw(inCell, r, image.White, image.Point{}, draw.Src)
 					if cell.fill || !r.In(f.plot) {
 						continue
 					}
-					mid := img.RGBAAt((r.Min.X+r.Max.X)/2, (r.Min.Y+r.Max.Y)/2)
+					// The middle is one pixel, or two or four where a side is even.
+					x0, x1 := (r.Min.X+r.Max.X-1)/2, (r.Min.X+r.Max.X)/2
+					y0, y1 := (r.Min.Y+r.Max.Y-1)/2, (r.Min.Y+r.Max.Y)/2
 					if cell.up {
 						xs++
-						if int(mid.G)-int(bg.G) < (int(up.G)-int(bg.G))/2 {
-							t.Fatalf("the middle of the X in %v is %v", r, mid)
+						in := int(math.Round(pfStroke(cell.r, f.ratio))) // where the arms start
+						arm, gap := cover(r.Min.X+in, r.Min.Y+in, Dark.Up), cover(x0, r.Min.Y+in, Dark.Up)
+						if mid := cover(x0, y0, Dark.Up); mid < 0.5 || arm < gap+0.25 {
+							if badX++; badX == 1 {
+								t.Errorf("the X in %v (%v) covers %.2f of its middle, %.2f of an arm and %.2f between two", r, r.Size(), mid, arm, gap)
+							}
 						}
-					} else {
-						os++
-						// With 4 lines inside the O its middle pixel is clear of the ring.
-						if line := int(scale); min(r.Dx(), r.Dy()) >= 7*line {
-							rings++
-							if !near(mid, bg) {
-								t.Fatalf("the middle of the O in %v is %v", r, mid)
-							}
-							if side := img.RGBAAt(r.Min.X+line, (r.Min.Y+r.Max.Y)/2); near(side, bg) {
-								t.Fatalf("the side of the O in %v is %v", r, side)
-							}
+						continue
+					}
+					os++
+					hole := max(cover(x0, y0, Dark.Down), cover(x1, y0, Dark.Down), cover(x0, y1, Dark.Down), cover(x1, y1, Dark.Down))
+					side := 0.0
+					for x := r.Min.X; x < x0; x++ {
+						side = max(side, cover(x, y0, Dark.Down))
+					}
+					if hole > 0.15 || side < 0.5 {
+						if badO++; badO == 1 {
+							t.Errorf("the O in %v (%v) covers %.2f of its middle and %.2f of its side", r, r.Size(), hole, side)
 						}
 					}
+				}
+				if badX+badO > 0 {
+					t.Errorf("%d of %d X and %d of %d O", badX, xs, badO, os)
 				}
 				for y := range f.plot.Dy() {
 					for x := range f.plot.Dx() {
-						if got := img.RGBAAt(x, y); inCell.GrayAt(x, y).Y == 0 && !near(got, bg) {
-							t.Fatalf("pixel (%d,%d) is %v and in no cell", x, y, got)
+						if inCell.GrayAt(x, y).Y == 0 && max(math.Abs(cover(x, y, Dark.Up)), math.Abs(cover(x, y, Dark.Down))) > 0.01 {
+							t.Fatalf("pixel (%d,%d) is %v and in no cell", x, y, img.RGBAAt(x, y))
 						}
 					}
 				}
-				if xs < 20 || os < 20 || spacing >= 12 && rings < 20 {
-					t.Errorf("only %d X and %d O, %d with a middle", xs, os, rings)
+				if xs > 20 && os > 20 {
+					seen++
 				}
 			})
+		}
+		if seen < 4 {
+			t.Errorf("%g×: X and O at only %d spacings", ratio, seen)
 		}
 	}
 }

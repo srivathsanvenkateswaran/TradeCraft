@@ -15,8 +15,9 @@ import (
 	"tradecraft/internal/desktop/chart/scale"
 )
 
-// pfMinSize is the width and height in device pixels that a box needs to be drawn as an X or an O.
-const pfMinSize = 3
+// pfMinSize is the width and height in device pixels that a box needs to be drawn as an X or an O. In
+// a smaller one there is no room for the hole of the O or the gaps between the arms of the X.
+const pfMinSize = 5
 
 // pfCell is one box of a point & figure column. With fill it is filled instead of drawn as an X or
 // an O, and stands for all of the column's boxes in a row that are, since together they are one
@@ -138,12 +139,12 @@ func (c *Chart) drawPF(ops *op.Ops, f *frame) {
 	pfRings(ops, f, b.pf, c.Theme.Down)
 }
 
-// pfStroke is the width of the X and O strokes in a cell: 1 dp in whole pixels. That needs a cell
-// three times as wide and high. In smaller ones, which there are from 2× on, it is a third of the
-// cell, so that something is left of the X after the inset, and the O doesn't fold over.
+// pfStroke is the width of the X and O strokes in a cell: 1 dp in whole pixels, but no more than a
+// fifth of the cell's shorter side. With the inset, that leaves at least two fifths for the hole of
+// the O, and arms for the X that are longer than they are wide.
 func pfStroke(r rect, ratio float64) float64 {
 	line := max(1, math.Round(ratio))
-	return min(line, float64(min(r.x1-r.x0, r.y1-r.y0))/3)
+	return min(line, float64(min(r.x1-r.x0, r.y1-r.y0))/5)
 }
 
 // pfDiagonal is one stroke of an X: the diagonal of the cell without a margin of the stroke's width,
@@ -178,20 +179,7 @@ func pfRings(ops *op.Ops, f *frame, cells []pfCell, col color.NRGBA) {
 		outer := f32.Pt(float32(float64(r.x1-r.x0)-width)/2, float32(float64(r.y1-r.y0)-width)/2)
 		inner := outer.Sub(f32.Pt(float32(width), float32(width)))
 		ellipse(&p, centre, outer)
-		if inner.X > 0 && inner.Y > 0 {
-			ellipse(&p, centre, f32.Pt(-inner.X, inner.Y))
-		}
+		ellipse(&p, centre, f32.Pt(-inner.X, inner.Y))
 	}
 	paint.FillShape(ops, col, clip.Outline{Path: p.End()}.Op())
-}
-
-// ellipse adds an ellipse with these radii to p. With one of them negative it goes round the other
-// way.
-func ellipse(p *clip.Path, centre, radii f32.Point) {
-	at := func(q f32.Point) f32.Point { return f32.Pt(centre.X+q.X*radii.X, centre.Y+q.Y*radii.Y) }
-	p.MoveTo(at(octagon[7][1]))
-	for _, q := range octagon {
-		p.QuadTo(at(q[0]), at(q[1]))
-	}
-	p.Close()
 }

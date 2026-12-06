@@ -80,18 +80,18 @@ func TestPFTinyCellsAreRects(t *testing.T) {
 		t.Errorf("%d bytes of X and O", n)
 	}
 
-	// Boxes of 3 px are the smallest that are drawn as X and O, whatever the rows they round to.
+	// Boxes of 5 px are the smallest that are drawn as X and O, whatever the rows they round to.
 	c = pfChart(1, series.PFColumn{Up: true, Lo: 0, Hi: 40})
 	for _, tc := range []struct {
 		px   float64
 		fill bool
-	}{{2.5, true}, {2.95, true}, {3.05, false}, {3.5, false}} {
+	}{{2.5, true}, {4.95, true}, {5.05, false}, {5.5, false}} {
 		f = frameAt(t, c, 20, 2, 1)
 		rows := float64(f.plotH*(1-scale.MarginTop-scale.MarginBottom) - 1)
 		f.ps = scale.ManualPriceScale(f.plotH, scale.Range{Min: 0, Max: rows / tc.px}, scale.Conv{}, false)
 		cells := pfCells(nil, f, &c.disp)
 		for _, cell := range cells {
-			if cell.fill != tc.fill || !tc.fill && cell.r.y1-cell.r.y0 < 3 {
+			if cell.fill != tc.fill || !tc.fill && cell.r.y1-cell.r.y0 < 5 {
 				t.Errorf("%g px high boxes: cell %+v", tc.px, cell)
 			}
 		}
@@ -127,7 +127,7 @@ func TestPFCellsFollowThePriceScale(t *testing.T) {
 							p := col.Lo + float64(k)*d.box
 							y0, y1 := priceY(f, p+d.box/2), priceY(f, p-d.box/2)
 							r := rect{x, min(y0, y1), x + width, max(y0, y1)}
-							fill := width < 3 || math.Abs(f.ps.Y(p+d.box/2)-f.ps.Y(p-d.box/2))*f.ratio < 3
+							fill := width < 5 || math.Abs(f.ps.Y(p+d.box/2)-f.ps.Y(p-d.box/2))*f.ratio < 5
 							// A filled cell that is cut off ends with a box that is at least partly in the plot.
 							if y0, y1 := f.ps.Y(p+d.box/2), f.ps.Y(p-d.box/2); max(y0, y1) <= 0 || min(y0, y1) >= f.plotH || r.x1 <= 0 || r.x0 >= f.plot.Dx() {
 								joins = false
@@ -168,7 +168,7 @@ func TestPFCellCountIsBounded(t *testing.T) {
 		min, max int // cells of both columns
 	}{
 		{"all of it", auto, 2, 2},
-		{"all of it, log", scale.NewPriceScaleIn(f.plotH, 1, n, 0.01, scale.Conv{Mode: scale.Log}, false), 8, 2 * 130},
+		{"all of it, log", scale.NewPriceScaleIn(f.plotH, 1, n, 0.01, scale.Conv{Mode: scale.Log}, false), 6, 10},
 		{"20 boxes", scale.ManualPriceScale(f.plotH, scale.Range{Min: 5e5, Max: 5e5 + 20}, scale.Conv{}, false), 2 * 28, 2 * 31},
 		{"half a box", scale.ManualPriceScale(f.plotH, scale.Range{Min: 5e5 - 0.2, Max: 5e5 + 0.3}, scale.Conv{}, false), 2, 4},
 		{"above it", scale.ManualPriceScale(f.plotH, scale.Range{Min: 2 * n, Max: 2*n + 20}, scale.Conv{}, false), 0, 0},
@@ -236,7 +236,7 @@ func TestPFFillsDontOverlap(t *testing.T) {
 	}
 }
 
-// The strokes are a pixel per dp, rounded, and a third of the cell where it is too small for that.
+// The strokes are a pixel per dp, rounded, and a fifth of the cell where it is too small for that.
 func TestPFStrokeWidth(t *testing.T) {
 	for _, tc := range []struct {
 		w, h  int
@@ -244,7 +244,7 @@ func TestPFStrokeWidth(t *testing.T) {
 		want  float64
 	}{
 		{10, 20, 1, 1}, {10, 20, 1.25, 1}, {10, 20, 1.5, 2}, {10, 20, 2, 2}, {10, 20, 0.4, 1},
-		{3, 3, 1, 1}, {6, 6, 2, 2}, {5, 20, 2, 5.0 / 3}, {20, 3, 2, 1}, {20, 4, 3, 4.0 / 3},
+		{5, 5, 1, 1}, {5, 5, 2, 1}, {6, 20, 2, 1.2}, {20, 6, 1.5, 1.2}, {10, 10, 2, 2}, {20, 12, 3, 2.4},
 	} {
 		if got := pfStroke(rect{7, 9, 7 + tc.w, 9 + tc.h}, tc.ratio); got != tc.want {
 			t.Errorf("%d×%d at %g×: %v, want %v", tc.w, tc.h, tc.ratio, got, tc.want)
@@ -303,11 +303,11 @@ func benchContext() layout.Context {
 	}
 }
 
-// BenchmarkPointFigure builds the body with the whole fixture in view, and with boxes a quarter
-// of the size, which is about as many X and O as the fixture can have on a screen.
+// BenchmarkPointFigure builds the body with the whole fixture in view, and with boxes two thirds of
+// the size, which is nearly as small as they can get before they are filled.
 func BenchmarkPointFigure(b *testing.B) {
-	for _, part := range []float64{1, 4} {
-		for _, spacing := range []float64{2, 3, 6} {
+	for _, part := range []float64{1, 1.5} {
+		for _, spacing := range []float64{2, 2.5, 3, 6} {
 			c, _ := typeChart(PointFigure, fixtureBars(b, 50000))
 			if part > 1 {
 				cols, box := series.PointFigure(c.data.Bars, c.disp.box/part, pfReversal)
