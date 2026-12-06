@@ -13,6 +13,7 @@ import (
 	"image/color"
 	"math"
 	"slices"
+	"time"
 
 	"gioui.org/f32"
 	"gioui.org/io/key"
@@ -58,10 +59,12 @@ type Chart struct {
 	ShowVolume bool
 
 	shaper *text.Shaper
+	now    func() time.Time // see SetClock
 
 	data    *Data
-	disp    display // data.Bars as the chart type shows them
-	dataVer uint64  // goes up with every change of data or type; the cached body depends on it
+	tf      series.TF // data.Tf, zero if that isn't a timeframe
+	disp    display   // data.Bars as the chart type shows them
+	dataVer uint64    // goes up with every change of data or type; the cached body depends on it
 	weights []scale.Weight
 	marks   scale.TickMarks
 	view    scale.View
@@ -109,7 +112,7 @@ type Chart struct {
 
 // New makes a chart that draws text with shaper.
 func New(shaper *text.Shaper, th Theme) *Chart {
-	return &Chart{Theme: th, shaper: shaper, BatchPaths: true, ShowVolume: true, auto: true}
+	return &Chart{Theme: th, shaper: shaper, now: time.Now, BatchPaths: true, ShowVolume: true, auto: true}
 }
 
 // SetSeries shows a new symbol or timeframe: it replaces the data and resets the view to the
@@ -117,7 +120,10 @@ func New(shaper *text.Shaper, th Theme) *Chart {
 // for other prices can leave the plot empty. The chart type, the mode and whether the scale is
 // inverted stay. The chart keeps d and its slices.
 func (c *Chart) SetSeries(d *Data) {
-	c.data = d
+	c.data, c.tf = d, series.TF{}
+	if d != nil {
+		c.tf, _ = series.ParseTf(d.Tf)
+	}
 	c.reset(c.disp.typ)
 }
 

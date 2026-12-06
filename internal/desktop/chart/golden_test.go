@@ -76,7 +76,8 @@ func goldenCases(types ...Type) []goldenCase {
 	return cases
 }
 
-// goldenChart is a chart of the fixture as gc says. renderChart puts the crosshair on it.
+// goldenChart is a chart of the fixture as gc says, 20 minutes into its last bar, which leaves 40:00.
+// renderChart puts the crosshair on it.
 func goldenChart(gc goldenCase) *Chart {
 	bars, err := fixture.Load()
 	if err != nil {
@@ -90,6 +91,8 @@ func goldenChart(gc goldenCase) *Chart {
 	})
 	c.SetMode(gc.Conv.Mode)
 	c.SetInverted(gc.Inverted)
+	open := time.Unix(bars[len(bars)-1].Time, 0)
+	c.SetClock(func() time.Time { return open.Add(20 * time.Minute) })
 	return c
 }
 
@@ -683,10 +686,12 @@ func TestAxisLabelsMatchTheBrowser(t *testing.T) {
 			axis := func(y, h float64) image.Rectangle { // h dp above and below y
 				return image.Rect(ax+f.px(4), f.px(y-h), ax+f.px(60), f.px(y+h))
 			}
-			lastY := f.ps.Y(c.disp.bars[f.tagIdx].Close)
+			lastY, volY := f.ps.Y(c.disp.bars[f.tagIdx].Close), f.vs.Y(c.disp.bars[f.volIdx].Volume)
 			n, sum := 0, 0.0
 			for _, tick := range f.ticks {
-				if math.Abs(tick.Y-lastY) > 20 && math.Abs(tick.Y-f.hoverY) > 22 && tick.Y > 10 && tick.Y < f.plotH-10 {
+				// The label with the last price has a second row below it.
+				free := (tick.Y < lastY-20 || tick.Y > lastY+f.countdownHeight()+20) && math.Abs(tick.Y-volY) > 20 && math.Abs(tick.Y-f.hoverY) > 22
+				if free && tick.Y > 10 && tick.Y < f.plotH-10 {
 					got := middle(axis(tick.Y, 8))
 					check(tick.Label, got, tick.Y+price)
 					sum += got/r - tick.Y
@@ -712,6 +717,119 @@ func TestAxisLabelsMatchTheBrowser(t *testing.T) {
 			x := f.px(f.view.X(float64(f.hover)))
 			check("crosshair time", middle(image.Rect(x-f.px(59), ay+f.px(4), x-f.px(30), ay+f.px(21)))-float64(ay), timeTag)
 		})
+	}
+}
+
+// The last price's label has two rows of one colour, the first of them on the dashed price line, in every
+// mode and either way up. The countdown is in the second one. The crosshair's label is on top.
+func TestLastPriceLabelPixels(t *testing.T) {
+	for _, mode := range allModes {
+		for _, inverted := range []bool{false, true} {
+			for _, ratio := range []float32{1, 1.5, 2} {
+				t.Run(fmt.Sprintf("mode %d inverted=%v %g×", mode, inverted, ratio), func(t *testing.T) {
+					c := goldenChart(goldenCase{Type: Candles, Theme: Light, Conv: scale.Conv{Mode: mode}, Inverted: inverted})
+					var ops op.Ops
+					size := layoutChart(t, c, &ops, goldenSize, ratio)
+					draw := func(y float32) *image.RGBA { // with the pointer at y
+						c.SetHover(f32.Pt(100, y))
+						ops.Reset()
+						c.Layout(layout.Context{Ops: &ops, Constraints: layout.Exact(size), Metric: unit.Metric{PxPerDp: ratio, PxPerSp: ratio}})
+						return renderOps(t, &ops, size)
+					}
+					f := &c.last
+					img := draw(20)
+					col := c.barColor(f.tagIdx)
+					fill := color.RGBA{col.R, col.G, col.B, 255}
+					row := f.priceTagBox(f.ps.Y(c.disp.bars[f.tagIdx].Close), 0, 0)
+					top, h := row.Min.Y, row.Dy()
+					x := f.plot.Max.X + f.px(5) // left of the text
+					for y := top - 3; y < top+2*h+3; y++ {
+						if in := y >= top && y < top+2*h; (img.RGBAAt(x, y) == fill) != in {
+							t.Errorf("row %d is %v, the label is in %d to %d", y, img.RGBAAt(x, y), top, top+2*h)
+						}
+					}
+					if y := (row.Min.Y + row.Max.Y) / 2; img.RGBAAt(0, y) != fill {
+						t.Errorf("the price line isn't in row %d, the middle of the price's", y)
+					}
+					// The text is white. Its rows are within the label's, with as much room above as in the
+					// first row, give or take the comma and the rounding.
+					ink := func(y0 int) (first, last int) {
+						first = -1
+						for y := y0; y < y0+h; y++ {
+							for dx := range f.px(30) {
+								if p := img.RGBAAt(x+dx, y); p.R > 160 && p.G > 200 {
+									if last = y - y0; first < 0 {
+										first = last
+									}
+								}
+							}
+						}
+						return first, last
+					}
+					p0, _ := ink(top)
+					c0, c1 := ink(top + h)
+					if p0 < 2 || c0 < p0-1 || c0 > p0+f.px(2) || c1 > h-3 {
+						t.Errorf("the price starts in row %d of %d, the countdown is in rows %d to %d", p0, h, c0, c1)
+					}
+
+					// The pointer on the countdown: its label covers that, and the price stays where it is.
+					img = draw(float32(top + h + h/2))
+					cross := f.priceTagBox(f.hoverY, crossPadY, 0)
+					if got := img.RGBAAt(x, (cross.Min.Y+cross.Max.Y)/2); got != (color.RGBA{0x13, 0x17, 0x22, 255}) {
+						t.Errorf("under the pointer the axis is %v", got)
+					}
+					if img.RGBAAt(x, top) != fill || img.RGBAAt(x, cross.Min.Y-1) != fill {
+						t.Error("the last price's label moved away from the crosshair's")
+					}
+				})
+			}
+		}
+	}
+}
+
+// The dot on the hovered bar has the line's colour there, with a ring of the background's that covers the
+// line and the crosshair.
+func TestCrosshairMarkerPixels(t *testing.T) {
+	for _, typ := range []Type{Line, LineMarkers, StepLine, Area, Baseline, Kagi} {
+		for _, ratio := range []float32{1, 1.5, 2} {
+			t.Run(fmt.Sprintf("%s %g×", typ.ID(), ratio), func(t *testing.T) {
+				c := goldenChart(goldenCase{Type: typ, Theme: Light})
+				var ops op.Ops
+				size := layoutChart(t, c, &ops, goldenSize, ratio)
+				img := renderOps(t, &ops, size)
+				f := &c.last
+				pt, r, ok := c.crosshairMarker(f)
+				if !ok {
+					t.Fatal("no marker")
+				}
+				col, bg := c.barColor(f.hover), c.Theme.Bg
+				dot, ring := color.RGBA{col.R, col.G, col.B, 255}, color.RGBA{bg.R, bg.G, bg.B, 255}
+				border := 2 * ratio
+				dots, rings := 0, 0
+				for y := int(pt.Y - 20); y < int(pt.Y+20); y++ {
+					for x := int(pt.X - 20); x < int(pt.X+20); x++ {
+						d := float32(math.Hypot(float64(x)+0.5-float64(pt.X), float64(y)+0.5-float64(pt.Y)))
+						var want color.RGBA
+						switch { // a pixel reaches up to 0.71 from its middle
+						case d < r-0.75:
+							want = dot
+							dots++
+						case d > r+0.75 && d < r+border-0.75:
+							want = ring
+							rings++
+						default:
+							continue
+						}
+						if got := img.RGBAAt(x, y); !near(got, want, 8) {
+							t.Fatalf("pixel (%d,%d), %.2f px from the middle, is %v, want %v", x, y, d, got, want)
+						}
+					}
+				}
+				if dots < 30 || rings < 8 {
+					t.Errorf("only %d pixels in the dot and %d in the ring", dots, rings)
+				}
+			})
+		}
 	}
 }
 

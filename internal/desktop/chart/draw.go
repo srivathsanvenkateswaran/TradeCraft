@@ -312,6 +312,11 @@ func (c *Chart) inkMiddle(gtx layout.Context, s string, w font.Weight) float64 {
 	return float64((m.ascent - m.descent) / 2 * axisFontPx(gtx))
 }
 
+// axisTextWidth is the width of s in the axes' size, in dp.
+func (c *Chart) axisTextWidth(gtx layout.Context, f *frame, s string) float64 {
+	return c.metrics(gtx, s, font.Normal).width * axisFontPx(gtx) / f.ratio
+}
+
 // zeros is s with a 0 for every digit from first on, which the library measures so that labels don't
 // change their size and place with each price.
 func zeros(s string, first rune) string {

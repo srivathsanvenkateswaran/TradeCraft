@@ -15,10 +15,10 @@ import (
 	"tradecraft/internal/desktop/chart/scale"
 )
 
-// preKey is everything a frame's scales and body come from, except the pointer and the price
-// axis' width. Whatever compute or drawBody reads has to be in here or bump Chart.dataVer when
-// it changes, or the chart goes on showing the old body. The shaper is neither: it is set once,
-// in New.
+// preKey is everything a frame's scales and body come from, except the pointer, the price axis'
+// width and the clock, of which only the countdown's form counts. Whatever compute or drawBody
+// reads has to be in here or bump Chart.dataVer when it changes, or the chart goes on showing the
+// old body. The shaper is neither: it is set once, in New.
 type preKey struct {
 	data     uint64 // Chart.dataVer, for all of data and disp
 	view     scale.View
@@ -34,6 +34,9 @@ type preKey struct {
 	manual   scale.Range // zero without one; conv.Log is its formula
 	volume   bool
 	batch    bool // BatchPaths
+	// countdown is what the countdown under the last price is measured as (see countdownSize), or ""
+	// without one.
+	countdown string
 }
 
 // bodyKey is everything the cached body was drawn from.
@@ -61,14 +64,20 @@ func (c *Chart) preKey(gtx layout.Context) preKey {
 	if c.manual != nil {
 		k.manual = *c.manual
 	}
+	// The last frame's countdown is also this frame's, if the rest of the key is the same.
+	if c.lastOK {
+		s, _ := c.countdown(&c.last)
+		k.countdown = countdownSize(s)
+	}
 	return k
 }
 
-// nextFrame is the frame to draw now, in c.last. When only the pointer moved since the last one
-// it keeps that one's scales. It is false when there is nothing to draw.
+// nextFrame is the frame to draw now, in c.last. When only the pointer moved since the last one, or
+// the countdown ticked, it keeps that one's scales. It is false when there is nothing to draw.
 func (c *Chart) nextFrame(gtx layout.Context) bool {
 	// compute can leave an axis width for the next frame, which then needs new scales.
 	settled := c.last.axisW == float64(c.axisW)
+	c.last.now = c.now()
 	if c.lastOK && settled && !c.fresh && c.preKey(gtx) == c.lastPre {
 		c.setHover(&c.last)
 		return true
@@ -98,9 +107,9 @@ func (c *Chart) addBody(gtx layout.Context) {
 	c.bodyCall.Add(gtx.Ops)
 }
 
-// drawBody draws the part of the chart that stays as it is while the pointer moves: grid, series,
-// price line, volume, overlay lines, and both axes' borders and labels. It must not
-// add input ops, or use anything that preKey doesn't cover.
+// drawBody draws the part of the chart that stays as it is while the pointer moves and the countdown
+// ticks: grid, series, price line, volume, overlay lines, and both axes' borders and labels. It must
+// not add input ops, or use anything that preKey doesn't cover.
 func (c *Chart) drawBody(gtx layout.Context, f *frame) {
 	ops := gtx.Ops
 	lw := f.lineWidth()

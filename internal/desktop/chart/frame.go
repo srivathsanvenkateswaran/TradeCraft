@@ -8,8 +8,8 @@ package chart
 import (
 	"image"
 	"math"
+	"time"
 
-	"gioui.org/font"
 	"gioui.org/layout"
 
 	"tradecraft/internal/desktop/chart/scale"
@@ -44,6 +44,7 @@ var timeAxisHeight = func() float64 {
 
 // frame is one frame's scales: everything drawing needs, in dp unless noted.
 type frame struct {
+	now    time.Time // by the chart's clock, for the countdown
 	ratio  float64
 	size   image.Point     // device px
 	plot   image.Rectangle // device px, at the chart's origin
@@ -66,6 +67,7 @@ type frame struct {
 	last    int     // index of the last bar
 	lineIdx int     // the last bar that has a price, which the price line shows, or -1
 	tagIdx  int     // the last one that isn't right of the plot, which the price tag shows, or -1
+	volIdx  int     // the last one of those that has a volume, which the volume label shows, or -1
 	hover   int     // hovered bar, -1 when the crosshair is off
 	hoverY  float64 // crosshair y, dp
 }
@@ -77,7 +79,7 @@ type frame struct {
 // every label, and it can take a few rounds. Layout skips it when preKey says nothing it reads has
 // changed.
 func (c *Chart) compute(gtx layout.Context) (frame, bool) {
-	f := frame{ratio: float64(gtx.Metric.PxPerDp), size: gtx.Constraints.Max, hover: -1}
+	f := frame{now: c.now(), ratio: float64(gtx.Metric.PxPerDp), size: gtx.Constraints.Max, hover: -1}
 	c.ratio = f.ratio
 	if c.data == nil || len(c.disp.bars) == 0 || f.ratio <= 0 {
 		c.lastVisible = 0
@@ -188,9 +190,13 @@ func (c *Chart) computeScales(gtx layout.Context, f *frame) bool {
 	} else {
 		f.ps = scale.NewPriceScaleIn(f.plotH, pmin, pmax, f.minMove, conv, c.inverted)
 	}
-	f.vs = scale.PriceScale{}
+	f.vs, f.volIdx = scale.PriceScale{}, -1
 	if f.volume {
 		f.vs = scale.NewVolumeScale(f.plotH, vmax)
+		f.volIdx = f.hi
+		for f.volIdx >= 0 && !finite(d.bars[f.volIdx].Volume) {
+			f.volIdx--
+		}
 	}
 	f.ticks = f.ps.Ticks(fontSize, f.minMove)
 	f.labels = scale.Labels(c.view, &c.marks, d.times, fontSize, c.data.Time)
@@ -237,8 +243,8 @@ func (c *Chart) setHover(f *frame) {
 func (c *Chart) shows(l Overlay) bool { return len(l.Values) == len(c.disp.bars) }
 
 // priceAxisWidth is PriceAxisWidget.optimalWidth in dp: the widest of the first and last tick
-// labels, the price tag and the crosshair label at the top and bottom of the pane, plus the
-// axis' border, tick and paddings, made even.
+// labels, the labels with the last price, the countdown and the volume, and the crosshair's label at
+// the top and bottom of the pane, plus the axis' border, tick and paddings, made even.
 func (c *Chart) priceAxisWidth(gtx layout.Context, f *frame) int {
 	var labels []string
 	if len(f.ticks) > 0 {
@@ -247,13 +253,19 @@ func (c *Chart) priceAxisWidth(gtx layout.Context, f *frame) int {
 	if f.tagIdx >= 0 {
 		labels = append(labels, f.ps.Conv.PriceLabel(c.disp.bars[f.tagIdx].Close))
 	}
+	if s, ok := c.countdown(f); ok {
+		labels = append(labels, countdownSize(s))
+	}
+	if f.volIdx >= 0 {
+		labels = append(labels, scale.FormatVolume(c.disp.bars[f.volIdx].Volume))
+	}
 	top, bot := f.ps.Price(1), f.ps.Price(f.plotH-2)
 	labels = append(labels,
 		f.ps.Conv.PriceLabel(math.Floor(math.Min(top, bot))+0.11111111111111),
 		f.ps.Conv.PriceLabel(math.Ceil(math.Max(top, bot))-0.11111111111111))
 	w := 0.0
 	for _, s := range labels {
-		w = math.Max(w, float64(c.measure(gtx, s, font.Normal).X)/f.ratio)
+		w = math.Max(w, c.axisTextWidth(gtx, f, zeros(s, '2')))
 	}
 	if w == 0 {
 		w = 34 // DefaultOptimalWidth

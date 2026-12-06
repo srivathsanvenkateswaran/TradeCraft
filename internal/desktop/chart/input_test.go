@@ -34,10 +34,13 @@ func testContext() layout.Context {
 	return layout.Context{Constraints: layout.Exact(image.Pt(1600, 1000)), Metric: unit.Metric{PxPerDp: 2, PxPerSp: 2}}
 }
 
-// layoutIn is layoutFrame with another size, scale or locale, taken from gtx.
+// layoutIn is layoutFrame with another size, scale, locale or time, taken from gtx.
 func layoutIn(c *Chart, r *input.Router, ops *op.Ops, gtx layout.Context) {
 	ops.Reset()
-	gtx.Ops, gtx.Now, gtx.Source = ops, time.Now(), r.Source()
+	gtx.Ops, gtx.Source = ops, r.Source()
+	if gtx.Now.IsZero() {
+		gtx.Now = time.Now()
+	}
 	t := op.Offset(image.Pt(0, top)).Push(ops)
 	c.Layout(gtx)
 	t.Pop()
