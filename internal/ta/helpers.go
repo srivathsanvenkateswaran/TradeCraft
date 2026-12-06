@@ -406,51 +406,66 @@ func Dev(src []float64, n int) []float64 {
 }
 
 // Highest is the highest value of the last n (ta.highest). NaNs inside the window are skipped, and a
-// window of nothing but NaN gives -Inf, as the JS does. O(n) with a monotonic queue.
+// window of nothing but NaN gives -Inf, as the JS does. O(n): see extreme.
 func Highest(src []float64, n int) []float64 { return extreme(src, n, true) }
 
 // Lowest is the lowest value of the last n (ta.lowest); see Highest.
 func Lowest(src []float64, n int) []float64 { return extreme(src, n, false) }
 
+// extreme is the rolling max (high) or min over n values by van Herk/Gil-Werman: split the series into
+// blocks of n, take running extremes forward within each block (g) and backward (h), and the window
+// ending at i is the better of h[i-n+1] and g[i]. NaN counts as -Inf for a max and +Inf for a min,
+// which is exactly the JS rule of skipping NaN and giving -Inf (+Inf) for an all-NaN window.
 func extreme(src []float64, n int, high bool) []float64 {
-	out := nans(len(src))
-	empty := math.Inf(1)
-	if high {
-		empty = math.Inf(-1)
-	}
-	if n <= 0 {
+	l := len(src)
+	out := nans(l)
+	if n <= 0 { // the JS inner loop never runs: every bar gets the empty value
+		empty := math.Inf(1)
+		if high {
+			empty = math.Inf(-1)
+		}
 		for i := range out {
 			out[i] = empty
 		}
 		return out
 	}
-	q := make([]int, 0, min(n, len(src))+1) // indexes of real values, best first
-	head := 0
-	for i, v := range src {
-		if isNum(v) {
-			for len(q) > head {
-				last := src[q[len(q)-1]]
-				if (high && last > v) || (!high && last < v) {
-					break
-				}
-				q = q[:len(q)-1]
+	if n > l {
+		return out
+	}
+	// A min is the max of the negated values, negated back (negation is exact).
+	sgn := 1.0
+	if !high {
+		sgn = -1
+	}
+	inf := math.Inf(-1)
+	g := out                // running max from the start of i's block to i (overwritten below)
+	h := make([]float64, l) // running max from i to the end of i's block
+	for start := 0; start < l; start += n {
+		end := min(start+n, l)
+		run := inf
+		for i := start; i < end; i++ {
+			if v := sgn * src[i]; v > run { // false for NaN
+				run = v
 			}
-			if head > 0 && len(q) == cap(q) { // reclaim the consumed front
-				k := copy(q, q[head:])
-				q, head = q[:k], 0
+			g[i] = run
+		}
+		run = inf
+		for i := end - 1; i >= start; i-- {
+			if v := sgn * src[i]; v > run {
+				run = v
 			}
-			q = append(q, i)
+			h[i] = run
 		}
-		for head < len(q) && q[head] <= i-n {
-			head++
+	}
+	for i := l - 1; i >= n-1; i-- {
+		a := h[i-n+1]
+		if g[i] > a {
+			a = g[i]
 		}
-		if i >= n-1 {
-			if head < len(q) {
-				out[i] = src[q[head]]
-			} else {
-				out[i] = empty
-			}
-		}
+		out[i] = sgn * a
+	}
+	for i := 0; i < n-1; i++ {
+		out[i] = nan
 	}
 	return out
 }
