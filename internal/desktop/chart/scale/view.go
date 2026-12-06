@@ -144,6 +144,23 @@ func WheelPan(deltaX float64) float64 { return -0.8 * deltaX }
 // page by scale (ctrl+wheel, deltaY = -100·ln(scale)). Lightweight Charts treats it as a wheel.
 func PinchDeltaY(scale float64) float64 { return -100 * math.Log(scale) }
 
+// SetLogicalRange shows bars from..to across the plot (setVisibleLogicalRange): the spacing
+// fits to-from+1 bars and the right edge sits at bar to.
+func (v *View) SetLogicalRange(from, to float64) {
+	if v.Width <= 0 || to < from {
+		return
+	}
+	v.Spacing = v.Width / (to - from + 1)
+	v.RightOffset = to - v.base()
+	v.correct()
+}
+
+// Reset is the view web/js/chart.js sets when it renders a new chart: the last 160 bars with
+// 8 bars of space after them.
+func (v *View) Reset() {
+	v.SetLogicalRange(math.Max(0, float64(v.N-160)), float64(v.N+8))
+}
+
 // SetBars tells the view there are now n bars, after bars were appended or the data
 // replaced. As updateTimeScale does, the view follows new bars when the last bar was on
 // screen (shiftVisibleRangeOnNewBar) and otherwise stays where it is.

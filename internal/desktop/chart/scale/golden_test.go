@@ -93,7 +93,7 @@ func TestGoldenTimeLabels(t *testing.T) {
 		var tm TickMarks
 		tm.SetPoints(w, 0)
 		v := View{Width: g.Width, Spacing: g.Spacing, RightOffset: g.RightOffset, N: g.N}
-		got := Labels(v, &tm, times, FontSize)
+		got := Labels(v, &tm, times, FontSize, intradayFmt)
 		// The library draws the regular labels, then the bold ones; compare left to right.
 		sort.Slice(g.TimeLabels, func(i, j int) bool { return g.TimeLabels[i].X < g.TimeLabels[j].X })
 		if len(got) != len(g.TimeLabels) {
@@ -108,7 +108,7 @@ func TestGoldenTimeLabels(t *testing.T) {
 		}
 		// The page asked for the crosshair on the last bar; the chart keeps it on screen.
 		_, hi := v.Visible()
-		if s := CrosshairTime(times[hi]); s != g.Crosshair {
+		if s := CrosshairTime(times[hi], intradayFmt); s != g.Crosshair {
 			t.Errorf("%s: crosshair %q, want %q", g.Name, s, g.Crosshair)
 		}
 	}

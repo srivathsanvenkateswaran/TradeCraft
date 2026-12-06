@@ -91,10 +91,17 @@ func groupThousands(s string) string {
 	return b.String()
 }
 
-// CrosshairTime is the time scale's crosshair label: dateFormat "dd MMM 'yy", then the time
-// three spaces later, because web/js/chart.js sets timeVisible. t is chart time (see Shift).
-func CrosshairTime(t int64) string {
-	return time.Unix(t, 0).UTC().Format("02 Jan '06   15:04")
+// CrosshairTime is the time scale's crosshair label: dateFormat "dd MMM 'yy", then, when the
+// time is visible, the time three spaces later. t is chart time (see Shift).
+func CrosshairTime(t int64, f TimeFormat) string {
+	u := time.Unix(t, 0).UTC()
+	switch {
+	case !f.TimeVisible:
+		return u.Format("02 Jan '06")
+	case f.SecondsVisible:
+		return u.Format("02 Jan '06   15:04:05")
+	}
+	return u.Format("02 Jan '06   15:04")
 }
 
 // Shift is what web/js/chart.js adds to bar times before handing them to the chart: the local

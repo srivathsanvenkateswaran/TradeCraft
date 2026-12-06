@@ -7,6 +7,9 @@ import (
 	"time"
 )
 
+// The golden pages set timeVisible, as web/js/chart.js does for intraday charts.
+var intradayFmt = TimeFormat{TimeVisible: true}
+
 func near(a, b float64) bool { return math.Abs(a-b) < 1e-9 }
 
 func TestZoomKeepsBarUnderCursor(t *testing.T) {
@@ -77,6 +80,17 @@ func TestPanAndVisibleRanges(t *testing.T) {
 	v.Pan(-1e6)
 	if lo, hi := v.Visible(); lo != 98 || hi != 99 {
 		t.Fatalf("after dragging far left, visible %d..%d", lo, hi)
+	}
+}
+
+func TestResetShowsTheLast160Bars(t *testing.T) {
+	v := View{Width: 1014, N: 3000}
+	v.Reset()
+	if !near(v.Spacing, 6) || !near(v.RightOffset, 9) {
+		t.Fatalf("spacing %v, right offset %v", v.Spacing, v.RightOffset)
+	}
+	if lo, hi := v.Visible(); lo != 2840 || hi != 2999 {
+		t.Fatalf("visible %d..%d", lo, hi)
 	}
 }
 
@@ -216,8 +230,14 @@ func TestFormatPrice(t *testing.T) {
 
 func TestCrosshairTimeAndShift(t *testing.T) {
 	ts := time.Date(2026, 12, 6, 0, 0, 0, 0, time.UTC).Unix()
-	if s := CrosshairTime(ts); s != "06 Dec '26   00:00" {
+	if s := CrosshairTime(ts, intradayFmt); s != "06 Dec '26   00:00" {
 		t.Fatalf("crosshair label %q", s)
+	}
+	if s := CrosshairTime(ts, TimeFormat{}); s != "06 Dec '26" {
+		t.Fatalf("daily crosshair label %q", s)
+	}
+	if s := FormatMark(ts+3600, Hour1, TimeFormat{}); s != "6" {
+		t.Fatalf("an hour mark on a chart without times: %q", s)
 	}
 	ist := time.FixedZone("IST", 19800)
 	if Shift(true, time.Now().In(ist)) != 19800 || Shift(false, time.Now().In(ist)) != 0 {
@@ -272,10 +292,10 @@ func TestTimeLabelsStayPutWhilePanning(t *testing.T) {
 		}
 		return m
 	}
-	a := set(Labels(v, &tm, ts, FontSize))
+	a := set(Labels(v, &tm, ts, FontSize, intradayFmt))
 	for step := range 40 {
 		v.Pan(7.3) // pan by a fraction of a bar at a time
-		b := set(Labels(v, &tm, ts, FontSize))
+		b := set(Labels(v, &tm, ts, FontSize, intradayFmt))
 		for i, s := range b {
 			if old, ok := a[i]; ok && old != s {
 				t.Fatalf("step %d: bar %d relabelled %q -> %q", step, i, old, s)
@@ -298,7 +318,7 @@ func TestTimeLabelsBoldTheBiggestBoundary(t *testing.T) {
 	var tm TickMarks
 	tm.SetPoints(w, 0)
 	v := NewView(1000, len(ts))
-	ls := Labels(v, &tm, ts, FontSize)
+	ls := Labels(v, &tm, ts, FontSize, intradayFmt)
 	if len(ls) < 5 {
 		t.Fatalf("labels %v", ls)
 	}
@@ -321,7 +341,7 @@ func TestTimeLabelsBoldTheBiggestBoundary(t *testing.T) {
 	tm = TickMarks{}
 	tm.SetPoints(w, 0)
 	v = View{Width: 1000, Spacing: 100, RightOffset: 1, N: len(ts)}
-	ls = Labels(v, &tm, ts, FontSize)
+	ls = Labels(v, &tm, ts, FontSize, intradayFmt)
 	if len(ls) != 8 {
 		t.Fatalf("labels %v", ls)
 	}

@@ -178,9 +178,13 @@ const FontSize = 11
 // (fontSize+4)·5/8 px each (tickMarkMaxCharacterLength's default).
 func MaxLabelWidth(fontSize float64) float64 { return (fontSize + 4) * 5 }
 
+// TimeFormat is the time scale's timeVisible and secondsVisible. web/js/chart.js shows the
+// time for intraday timeframes and seconds below one minute.
+type TimeFormat struct{ TimeVisible, SecondsVisible bool }
+
 // Labels are the time-axis labels for the view (TimeScale.marks): the built marks that fall
 // in the visible range, formatted, with the highest weight on screen bold.
-func Labels(v View, tm *TickMarks, times []int64, fontSize float64) []TimeLabel {
+func Labels(v View, tm *TickMarks, times []int64, fontSize float64, f TimeFormat) []TimeLabel {
 	if v.N == 0 || v.Spacing <= 0 {
 		return nil
 	}
@@ -191,7 +195,7 @@ func Labels(v View, tm *TickMarks, times []int64, fontSize float64) []TimeLabel 
 		if m.Index < lo || m.Index > hi {
 			continue
 		}
-		out = append(out, TimeLabel{Index: m.Index, X: v.X(float64(m.Index)), Weight: m.Weight, Text: FormatMark(times[m.Index], m.Weight)})
+		out = append(out, TimeLabel{Index: m.Index, X: v.X(float64(m.Index)), Weight: m.Weight, Text: FormatMark(times[m.Index], m.Weight, f)})
 	}
 	if len(out) == 0 {
 		return out
@@ -210,16 +214,18 @@ func Labels(v View, tm *TickMarks, times []int64, fontSize float64) []TimeLabel 
 	return out
 }
 
-// FormatMark is defaultTickMarkFormatter in en-US with timeVisible on and seconds off.
-func FormatMark(t int64, w Weight) string {
+// FormatMark is weightToTickMarkType plus defaultTickMarkFormatter, in en-US.
+func FormatMark(t int64, w Weight, f TimeFormat) string {
 	u := time.Unix(t, 0).UTC()
 	switch {
 	case w == Year:
 		return strconv.Itoa(u.Year())
 	case w == Month:
 		return u.Format("Jan")
-	case w == Day:
+	case w == Day || !f.TimeVisible:
 		return strconv.Itoa(u.Day())
+	case w <= Second && f.SecondsVisible:
+		return u.Format("15:04:05")
 	}
 	return u.Format("15:04")
 }
