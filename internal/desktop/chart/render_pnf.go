@@ -19,6 +19,11 @@ import (
 // a smaller one there is no room for the hole of the O or the gaps between the arms of the X.
 const pfMinSize = 5
 
+// pfMaxDrawn is how many X and O are drawn at most. With more in view all boxes are filled. A frame that
+// pans takes about 0.22 µs for each of them on an Apple M4, so this many leave it under 3 ms. It takes
+// a large window and a stretched price axis to have more.
+const pfMaxDrawn = 12000
+
 // pfCell is one box of a point & figure column. With fill it is filled instead of drawn as an X or
 // an O, and stands for all of the column's boxes in a row that are, since together they are one
 // rectangle.
@@ -36,7 +41,7 @@ func (c pfCell) isO() bool { return !c.up && !c.fill }
 // body, and goes from half a box below its price to half a box above it.
 //
 // However many boxes a column has, only those in the plot that are tall enough for an X or an O are
-// looked at one by one.
+// looked at one by one, and no more than pfMaxDrawn of those.
 func pfCells(dst []pfCell, f *frame, d *display) []pfCell {
 	// Prices are whole numbers of boxes, and the boxes are counted from 0.
 	number := func(price float64) int { return scale.Round(price / d.box) }
@@ -60,6 +65,14 @@ func pfCells(dst []pfCell, f *frame, d *display) []pfCell {
 	if tallest := min(max(0, lo), hi); width >= pfMinSize && tall(tallest) {
 		tallLo = tallest - sort.Search(tallest-lo, func(i int) bool { return !tall(tallest - 1 - i) })
 		tallHi = tallest + sort.Search(hi-tallest, func(i int) bool { return !tall(tallest + 1 + i) })
+	}
+
+	drawn := 0
+	for _, col := range d.cols[f.dlo : f.dhi+1] {
+		drawn += max(0, min(number(col.Hi), tallHi)-max(number(col.Lo), tallLo)+1)
+	}
+	if drawn > pfMaxDrawn {
+		tallLo, tallHi = hi+1, hi
 	}
 
 	w, h := f.plot.Dx(), f.plot.Dy()

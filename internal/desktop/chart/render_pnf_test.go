@@ -295,6 +295,39 @@ func TestPFBodyFollowsItsColours(t *testing.T) {
 	}
 }
 
+// With more X and O in view than are drawn in time, all boxes are filled, and each column is one cell again.
+func TestPFManyCellsAreFilled(t *testing.T) {
+	const n = 400
+	boxes := pfMaxDrawn / n
+	for _, more := range []int{0, 1} {
+		cols := make([]series.PFColumn, n)
+		for i := range cols {
+			cols[i] = series.PFColumn{Up: i%2 == 0, Lo: 1, Hi: float64(boxes)}
+		}
+		cols[0].Hi += float64(more)
+		c := pfChart(1, cols...)
+		gtx := benchContext()
+		c.Layout(gtx)
+		c.view.Spacing, c.view.RightOffset = 2.5, 0
+		gtx.Ops.Reset()
+		c.Layout(gtx)
+		drawn, filled := 0, 0
+		for _, cell := range c.batch.pf {
+			if cell.fill {
+				filled++
+			} else {
+				drawn++
+			}
+		}
+		if more == 0 && (drawn != pfMaxDrawn || filled != 0) {
+			t.Errorf("at the limit: %d X and O and %d filled cells, want %d and 0", drawn, filled, pfMaxDrawn)
+		}
+		if more == 1 && (drawn != 0 || filled != n) {
+			t.Errorf("over the limit: %d X and O and %d filled cells, want 0 and %d", drawn, filled, n)
+		}
+	}
+}
+
 // benchContext is a window of 1440 by 800 dp at 2×.
 func benchContext() layout.Context {
 	return layout.Context{
