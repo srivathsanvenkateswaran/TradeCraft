@@ -50,7 +50,7 @@ jobs:
         run: build/golden/run.sh
       - name: Check the translucent colours, the axis labels, the paint order, the lines, and the X and O
         if: ${{ !cancelled() && steps.compare.outcome != 'skipped' }}
-        run: build/golden/run.sh -run 'TestTranslucentPixelsMatchTheBrowser|TestAxisLabelsMatchTheBrowser|TestVolumeIsOverTheSeriesAsInTheBrowser|TestLinesAreSolidInBends|TestPointFigurePixels'
+        run: build/golden/run.sh -run 'TestTranslucentPixelsMatchTheBrowser|TestAxisLabelsMatchTheBrowser|TestVolumeIsOverTheSeriesAsInTheBrowser|TestLinesAreSolidInBends|TestOverlayLinesLeaveNoHaze|TestPointFigurePixels'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() && steps.compare.outcome == 'failure' }}
         with:

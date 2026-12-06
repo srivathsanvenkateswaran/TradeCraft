@@ -772,6 +772,75 @@ func TestLinesAreSolidInBends(t *testing.T) {
 	}
 }
 
+// An overlay line changes nothing more than 4 dp away from it. With clip.Stroke a long one left a
+// haze of its colour in much of the plot (see strokePieces).
+func TestOverlayLinesLeaveNoHaze(t *testing.T) {
+	for _, th := range []Theme{Dark, Light} {
+		for _, z := range zooms {
+			t.Run(fmt.Sprintf("%s %v", th.Tokens.Name, z), func(t *testing.T) {
+				c := goldenChart(goldenCase{Type: Candles, Theme: th})
+				ema := make([]float64, len(c.disp.bars))
+				for i, b := range c.disp.bars {
+					ema[i] = b.Close
+					if i > 0 {
+						ema[i] = ema[i-1] + (b.Close-ema[i-1])/10
+					}
+				}
+				c.SetLines([]Overlay{{Label: "EMA", Color: theme.Hex("#2962ff"), Width: 2, Values: ema}})
+				var ops op.Ops
+				size := z.layout(t, c, &ops, goldenSize)
+				f := &c.last
+				ops.Reset()
+				paint.FillShape(&ops, th.Bg, clip.Rect{Max: size}.Op())
+				c.strokeLine(&ops, f, c.data.Lines[0])
+				img := renderOps(t, &ops, size)
+
+				at := func(i int) (x, y float64) { return f.view.X(float64(i)) * f.ratio, f.ps.Y(ema[i]) * f.ratio }
+				plain, bars := 0, 0
+				first := f.dlo // the last bar that is left of the column and what is near it
+				away := 4 * f.ratio
+				for x := range f.plot.Dx() {
+					for first < f.dhi {
+						if bx, _ := at(first + 1); bx >= float64(x)-away {
+							break
+						}
+						first++
+					}
+					lo, hi := math.Inf(1), math.Inf(-1) // of the line near the column
+					for i := first; i <= f.dhi; i++ {
+						bx, y := at(i)
+						lo, hi = min(lo, y), max(hi, y)
+						if bx > float64(x+1)+away {
+							break
+						}
+					}
+					for y := range f.plot.Dy() {
+						if float64(y+1) > lo-away && float64(y) < hi+away {
+							continue
+						}
+						plain++
+						if got := img.RGBAAt(x, y); got != (color.RGBA{th.Bg.R, th.Bg.G, th.Bg.B, 255}) {
+							t.Fatalf("pixel (%d,%d) is %v, %.0f px from the line", x, y, got, max(lo-float64(y), float64(y)-hi))
+						}
+					}
+				}
+				for i := f.lo + 1; i < f.hi; i++ {
+					x, y := at(i)
+					// The pixel around a point of the line is inside it, which is at least 2 px wide, at 2×.
+					if p := image.Pt(int(x), int(y)); z.scale == 2 && p.In(f.plot) {
+						if bars++; !near(img.RGBAAt(p.X, p.Y), color.RGBA{0x29, 0x62, 0xff, 255}, 16) {
+							t.Fatalf("pixel %v on the line is %v", p, img.RGBAAt(p.X, p.Y))
+						}
+					}
+				}
+				if plain < 50000 || z.scale == 2 && bars < 100 {
+					t.Errorf("only %d pixels away from the line and %d on it", plain, bars)
+				}
+			})
+		}
+	}
+}
+
 // Every O that isn't a filled rectangle has a hole and a ring around it, and every X has four arms
 // with gaps between them. Neither leaves its cell.
 func TestPointFigurePixels(t *testing.T) {

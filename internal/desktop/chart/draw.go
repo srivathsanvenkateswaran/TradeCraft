@@ -186,30 +186,21 @@ func (c *Chart) histogram(f *frame, ps *scale.PriceScale, value func(*series.Can
 	return up, down
 }
 
+// strokeLine draws the overlay l with the same pieces as the lines of drawLine (see strokePieces),
+// with a gap where it has no value.
 func (c *Chart) strokeLine(ops *op.Ops, f *frame, l Overlay) {
-	r := float32(f.ratio)
-	var p clip.Path
-	p.Begin(ops)
-	pen, drawn := false, false
+	b := &c.batch
+	b.line, b.outline, b.pieces = b.line[:0], b.outline[:0], b.pieces[:0]
 	for i := f.dlo; i <= f.dhi; i++ {
-		v := l.Values[i]
-		if math.IsNaN(v) || math.IsInf(v, 0) {
-			pen = false
-			continue
+		n := len(b.line)
+		for ; i <= f.dhi && finite(l.Values[i]); i++ {
+			b.line = append(b.line, f32.Pt(float32(f.view.X(float64(i))*f.ratio), float32(f.ps.Y(l.Values[i])*f.ratio)))
 		}
-		pt := f32.Pt(float32(f.view.X(float64(i)))*r, float32(f.ps.Y(v))*r)
-		if pen {
-			p.LineTo(pt)
-		} else {
-			p.MoveTo(pt)
-			pen = true
+		if run := b.line[n:]; len(run) > 1 {
+			b.pieces, b.outline = strokePieces(b.pieces, b.outline, run, l.Width*float32(f.ratio))
 		}
-		drawn = true
 	}
-	spec := p.End()
-	if drawn {
-		paint.FillShape(ops, l.Color, clip.Stroke{Path: spec, Width: l.Width * r}.Op())
-	}
+	fillPolygons(ops, f, b.pieces, solid(f.plot.Dy(), l.Color))
 }
 
 // legend is the top-left block of web/js/chart.js's updateLegend: name · tf · source, then

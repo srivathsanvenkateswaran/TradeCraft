@@ -621,3 +621,37 @@ func TestBaselineRow(t *testing.T) {
 		}
 	}
 }
+
+// An overlay is one piece per pair of neighbours that both have a value. A value on its own isn't
+// drawn, and neither is an overlay without any.
+func TestOverlayLineHasGaps(t *testing.T) {
+	c, frame := typeChart(Candles, fixtureBars(t, 400))
+	values := func(without ...int) []float64 {
+		v := make([]float64, 400)
+		for i := range v {
+			v[i] = c.data.Bars[i].Close
+		}
+		for _, i := range without {
+			v[i] = nan
+		}
+		return v
+	}
+	pieces := func(v []float64) int {
+		c.SetLines([]Overlay{{Label: "EMA", Color: Dark.Accent, Width: 2, Values: v}})
+		frame()
+		return len(c.batch.pieces)
+	}
+	all := pieces(values())
+	if want := c.last.dhi - c.last.dlo; all != want {
+		t.Fatalf("%d pieces for %d bars", all, want+1)
+	}
+	if got := pieces(values(350)); got != all-2 {
+		t.Errorf("a gap of one bar leaves %d pieces of %d", got, all)
+	}
+	if got := pieces(values(350, 352)); got != all-4 {
+		t.Errorf("two gaps with a bar between them leave %d pieces of %d", got, all)
+	}
+	if got := pieces(constant(400, math.Inf(1))); got != 0 {
+		t.Errorf("%d pieces without a value", got)
+	}
+}
