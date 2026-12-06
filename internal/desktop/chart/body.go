@@ -174,10 +174,8 @@ func (c *Chart) seriesRects(f *frame) {
 // lineWidth is the width of the grid, crosshair, price and border lines in device pixels.
 func (f *frame) lineWidth() int { return max(1, int(math.Floor(f.ratio))) }
 
-// px is v dp in whole device pixels, rounded as Math.round does: a half goes up, also below zero
-// (math.Round takes it away from zero), which is where the bar at the plot's left edge can have
-// its centre. The conversion keeps Go from fusing the two operations into one.
-func (f *frame) px(v float64) int { return int(math.Floor(float64(v*f.ratio) + 0.5)) }
+// px is v dp in whole device pixels, rounded as the browser does.
+func (f *frame) px(v float64) int { return scale.Round(float64(v * f.ratio)) }
 
 // priceAxis is the area right of the plot, in device pixels.
 func (f *frame) priceAxis() image.Rectangle {

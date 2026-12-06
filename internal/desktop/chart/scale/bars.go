@@ -5,6 +5,20 @@ package scale
 
 import "math"
 
+// Round is JavaScript's Math.round: a half goes up, also below zero, where math.Round takes it
+// away from zero. The bar at the plot's left edge can have its centre there, so everything that
+// puts a bar on a pixel has to round with this.
+//
+// When v is a product, convert it to float64 at the call. Otherwise Go may fuse it with what Round
+// does to it, and a value next to a half can end on the other side.
+func Round(v float64) int {
+	f := math.Floor(v)
+	if v-f >= 0.5 {
+		f++
+	}
+	return int(f)
+}
+
 // CandleWidths are a candle's body and wick widths in device pixels for a bar spacing in
 // CSS pixels and a device pixel ratio (optimalCandlestickWidth plus the renderer's parity
 // fix, so the crosshair sits in the middle of a body).
@@ -41,9 +55,9 @@ func HistogramColumns(xs []float64, spacing, ratio float64, dst []Column) []Colu
 	if math.Ceil(spacing*ratio) <= 1 {
 		gap = 0
 	}
-	col := int(math.Round(spacing*ratio)) - gap
+	col := Round(float64(spacing*ratio)) - gap
 	for _, x := range xs {
-		c := int(math.Round(x * ratio))
+		c := Round(float64(x * ratio))
 		var l, r int
 		if col%2 != 0 {
 			half := (col - 1) / 2
@@ -57,7 +71,7 @@ func HistogramColumns(xs []float64, spacing, ratio float64, dst []Column) []Colu
 	for i := 1; i < len(dst); i++ {
 		cur, prev := &dst[i], &dst[i-1]
 		if cur.Left-prev.Right != gap+1 {
-			if math.Round(xs[i-1]*ratio) > xs[i-1]*ratio {
+			if roundsUp(xs[i-1], ratio) {
 				prev.Right = cur.Left - gap - 1
 			} else {
 				cur.Left = prev.Right + gap + 1
@@ -74,7 +88,7 @@ func HistogramColumns(xs []float64, spacing, ratio float64, dst []Column) []Colu
 	if gap > 0 && minW < 4 {
 		for i := range dst {
 			if dst[i].Right-dst[i].Left+1 > minW {
-				if math.Round(xs[i]*ratio) > xs[i]*ratio {
+				if roundsUp(xs[i], ratio) {
 					dst[i].Right--
 				} else {
 					dst[i].Left++
@@ -83,4 +97,10 @@ func HistogramColumns(xs []float64, spacing, ratio float64, dst []Column) []Colu
 		}
 	}
 	return dst
+}
+
+// roundsUp is whether the pixel a bar centred at x is drawn around is right of x.
+func roundsUp(x, ratio float64) bool {
+	c := float64(x * ratio)
+	return float64(Round(c)) > c
 }

@@ -407,3 +407,34 @@ func TestXHasNoFusedRounding(t *testing.T) {
 		}
 	}
 }
+
+// The wanted values are Math.round's.
+func TestRound(t *testing.T) {
+	for v, want := range map[float64]int{
+		0: 0, 0.5: 1, 1.5: 2, 2.4: 2, -0.4: 0, -0.5: 0, -0.6: -1, -1.5: -1, -3.5: -3, -3.6: -4,
+		0.49999999999999994: 0, // adding 0.5 to this makes it 1
+	} {
+		if got := Round(v); got != want {
+			t.Errorf("Round(%v) = %d, want %d", v, got, want)
+		}
+	}
+}
+
+// A volume column sits on its candle's pixels also where its centre is halfway between two pixels
+// left of the plot: the bar at -3.5 is centred on -3 in the browser.
+func TestHistogramColumnsRoundHalvesAsTheBrowser(t *testing.T) {
+	for _, tc := range []struct {
+		xs             []float64
+		spacing, ratio float64
+		want           []Column
+	}{
+		{[]float64{-3.5, 4.5, 12.5}, 8, 1, []Column{{-6, 0}, {2, 8}, {10, 16}}},
+		{[]float64{-1.75, 2.25, 6.25}, 4, 2, []Column{{-6, -1}, {2, 7}, {10, 15}}},
+		// The columns are 2 wide here, the last step evens them out.
+		{[]float64{-2.5, 0.5, 3.5}, 3, 1, []Column{{-3, -2}, {0, 1}, {3, 4}}},
+	} {
+		if got := HistogramColumns(tc.xs, tc.spacing, tc.ratio, nil); !slices.Equal(got, tc.want) {
+			t.Errorf("centres %v at %g×: %v, want %v", tc.xs, tc.ratio, got, tc.want)
+		}
+	}
+}
