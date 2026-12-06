@@ -22,12 +22,14 @@ import (
 	"time"
 
 	"gioui.org/f32"
+	"gioui.org/font"
 	"gioui.org/gpu/headless"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/unit"
+	"gioui.org/widget"
 
 	"tradecraft/internal/desktop/chart/dash"
 	"tradecraft/internal/desktop/chart/fixture"
@@ -866,6 +868,45 @@ func TestLegendPixels(t *testing.T) {
 					}
 				}
 			}
+		}
+	}
+}
+
+// The text has the pixels of Gio's own label, also where it is cut into more than one path.
+func TestLabelPixelsAreLikeGios(t *testing.T) {
+	const s = "EMA 200 of the average of high, low and close, 1 day"
+	size := image.Pt(800, 60)
+	for _, ratio := range []float32{1, 1.5, 2} {
+		c := New(shaper, Dark)
+		render := func(label func(gtx layout.Context)) *image.RGBA {
+			var ops op.Ops
+			paint.FillShape(&ops, c.Theme.Bg, clip.Rect{Max: size}.Op())
+			at := op.Offset(image.Pt(7, 11)).Push(&ops)
+			label(layout.Context{
+				Ops: &ops, Constraints: layout.Constraints{Max: image.Pt(1<<20, 1<<20)},
+				Metric: unit.Metric{PxPerDp: ratio, PxPerSp: ratio},
+			})
+			at.Pop()
+			return renderOps(t, &ops, size)
+		}
+		got := render(func(gtx layout.Context) {
+			if d := c.label(gtx, gtx.Ops, s, 12, c.Theme.Accent, font.Medium); d.Size.X+7 > size.X {
+				t.Fatalf("%gx: the text is %d px wide", ratio, d.Size.X)
+			}
+		})
+		want := render(func(gtx layout.Context) {
+			m := op.Record(gtx.Ops)
+			paint.ColorOp{Color: c.Theme.Accent}.Add(gtx.Ops)
+			fnt := c.Theme.Font
+			fnt.Weight = font.Medium
+			widget.Label{MaxLines: 1}.Layout(gtx, c.shaper, fnt, 12, s, m.Stop())
+		})
+		if bad, _ := diffImages(want, got, 0); bad > 0 {
+			t.Errorf("%gx: %d pixels differ", ratio, bad)
+		}
+		blank := render(func(layout.Context) {})
+		if ink, _ := diffImages(blank, want, 0); ink < 500 {
+			t.Errorf("%gx: the text has only %d pixels", ratio, ink)
 		}
 	}
 }

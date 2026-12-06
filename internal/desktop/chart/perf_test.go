@@ -59,14 +59,25 @@ func newPanner(tb testing.TB, typ Type, batchPaths bool) *panner {
 	c.Layout(p.gtx)
 	n := len(c.disp.bars)
 	c.SetLogicalRange(float64(n-1280), float64(n-1))
-	for range warmupFrames {
-		p.next()
-	}
-	if c.bodyBuilds != 1+warmupFrames || c.last.hover < 0 || c.lastVisible < min(n, 1250) {
-		tb.Fatalf("%d body builds in %d frames, hovered bar %d, %d bars in view",
-			c.bodyBuilds, 1+warmupFrames, c.last.hover, c.lastVisible)
+	p.run(tb, warmupFrames)
+	if c.last.hover < 0 || c.lastVisible < min(n, 1250) {
+		tb.Fatalf("hovered bar %d, %d bars in view", c.last.hover, c.lastVisible)
 	}
 	return p
+}
+
+// run is how long each of the next n frames took. All of them have to draw the body again.
+func (p *panner) run(tb testing.TB, n int) []time.Duration {
+	tb.Helper()
+	before := p.c.bodyBuilds
+	times := make([]time.Duration, n)
+	for i := range times {
+		times[i] = p.next()
+	}
+	if built := p.c.bodyBuilds - before; built != n {
+		tb.Fatalf("%d of %d frames drew the body again", built, n)
+	}
+	return times
 }
 
 // next lays the chart out after a pan and a move of the pointer by 7 dp, and returns how long the layout
@@ -104,17 +115,17 @@ func percentile(times []time.Duration, p int) time.Duration {
 // TestOpBuildBudget times Layout for each chart type while it pans. How long that takes depends on the
 // machine, so it only runs when TRADECRAFT_PERF_BUDGET says which one it is.
 func TestOpBuildBudget(t *testing.T) {
-	budget, ok := budgets[os.Getenv("TRADECRAFT_PERF_BUDGET")]
+	env := os.Getenv("TRADECRAFT_PERF_BUDGET")
+	if env == "" {
+		t.Skip(`TRADECRAFT_PERF_BUDGET isn't set to "ci" or "mac"`)
+	}
+	budget, ok := budgets[env]
 	if !ok {
-		t.Skip(`TRADECRAFT_PERF_BUDGET isn't "ci" or "mac"`)
+		t.Fatalf(`TRADECRAFT_PERF_BUDGET is %q, not "ci" or "mac"`, env)
 	}
 	for _, typ := range Types {
 		t.Run(typ.ID(), func(t *testing.T) {
-			p := newPanner(t, typ, true)
-			times := make([]time.Duration, timedFrames)
-			for i := range times {
-				times[i] = p.next()
-			}
+			times := newPanner(t, typ, true).run(t, timedFrames)
 			p99, bound := percentile(times, 99), budget[typ == Candles]
 			t.Logf("%s: p50 %v, p95 %v, p99 %v of at most %v", typ.ID(), percentile(times, 50), percentile(times, 95), p99, bound)
 			if p99 > bound {
@@ -154,12 +165,9 @@ func BenchmarkLayoutPanning(b *testing.B) {
 	run := func(name string, typ Type, batchPaths bool) {
 		b.Run(name, func(b *testing.B) {
 			p := newPanner(b, typ, batchPaths)
-			times := make([]time.Duration, 0, b.N)
 			b.ReportAllocs()
 			b.ResetTimer()
-			for range b.N {
-				times = append(times, p.next())
-			}
+			times := p.run(b, b.N)
 			b.StopTimer()
 			for _, at := range []struct {
 				unit string
