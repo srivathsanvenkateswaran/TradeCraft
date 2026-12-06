@@ -4,14 +4,12 @@
 // implemented; elsewhere it reports nothing.
 package pinch
 
-// Event is one step of a pinch: zoom by Factor around window pixel (X, Y).
+// Event is one step of a pinch: zoom by Factor around (X, Y), in device pixels from the
+// top left of the window's content view.
 type Event struct {
 	Factor float64
 	X, Y   float32
 }
 
-// Start does nothing on this platform.
-func Start(wake func()) {}
-
-// Drain returns no events on this platform.
-func Drain() []Event { return nil }
+// Watch does nothing on this platform.
+func Watch(view uintptr, h func(Event)) {}

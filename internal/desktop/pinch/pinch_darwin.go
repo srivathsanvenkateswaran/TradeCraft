@@ -1,7 +1,8 @@
 // Package pinch delivers trackpad pinch (magnify) gestures, which Gio does not report.
 //
 // On macOS it installs an NSEvent local monitor for magnify events. The monitor sees every
-// magnify event in the app before Gio's view does, so it needs no change to Gio.
+// magnify event in the app before Gio's view does, so it needs no change to Gio. Each event
+// goes to the handler registered for the window it happened in.
 package pinch
 
 /*
@@ -9,16 +10,18 @@ package pinch
 #cgo LDFLAGS: -framework AppKit
 #import <AppKit/AppKit.h>
 
-extern void tcPinch(double magnification, double x, double y);
+extern void tcPinch(uintptr_t view, double magnification, double x, double y);
 
 static void tcInstallPinch(void) {
 	dispatch_async(dispatch_get_main_queue(), ^{
 		[NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskMagnify handler:^NSEvent *(NSEvent *e) {
 			NSView *v = e.window.contentView;
-			NSPoint p = v ? [v convertPoint:e.locationInWindow fromView:nil] : e.locationInWindow;
-			CGFloat h = v ? v.bounds.size.height : 0;
-			CGFloat s = e.window ? e.window.backingScaleFactor : 1;
-			tcPinch(e.magnification, p.x * s, (h - p.y) * s);
+			if (v == nil) {
+				return e;
+			}
+			NSPoint p = [v convertPoint:e.locationInWindow fromView:nil];
+			CGFloat s = e.window.backingScaleFactor;
+			tcPinch((uintptr_t)(__bridge void *)v, e.magnification, p.x * s, (v.bounds.size.height - p.y) * s);
 			return e;
 		}];
 	});
@@ -28,44 +31,42 @@ import "C"
 
 import "sync"
 
-// Event is one step of a pinch: zoom by Factor around window pixel (X, Y).
+// Event is one step of a pinch: zoom by Factor around (X, Y), in device pixels from the
+// top left of the window's content view.
 type Event struct {
 	Factor float64
 	X, Y   float32
 }
 
 var (
-	mu      sync.Mutex
-	pending []Event
-	notify  func()
-	once    sync.Once
+	mu       sync.Mutex
+	handlers = map[uintptr]func(Event){}
+	once     sync.Once
 )
 
 //export tcPinch
-func tcPinch(mag, x, y C.double) {
+func tcPinch(view C.uintptr_t, mag, x, y C.double) {
 	mu.Lock()
-	pending = append(pending, Event{Factor: 1 + float64(mag), X: float32(x), Y: float32(y)})
-	f := notify
+	h := handlers[uintptr(view)]
 	mu.Unlock()
-	if f != nil {
-		f()
+	if h != nil {
+		h(Event{Factor: 1 + float64(mag), X: float32(x), Y: float32(y)})
 	}
 }
 
-// Start installs the monitor; wake is called (from the main thread) after each event, typically
-// the window's Invalidate.
-func Start(wake func()) {
+// Watch sends the pinches made in the window whose content view is view (Gio's
+// app.AppKitViewEvent.View) to h, on the main thread. A zero view or nil h stops watching it.
+// The first call installs the monitor.
+func Watch(view uintptr, h func(Event)) {
+	if view == 0 {
+		return
+	}
 	mu.Lock()
-	notify = wake
+	if h == nil {
+		delete(handlers, view)
+	} else {
+		handlers[view] = h
+	}
 	mu.Unlock()
 	once.Do(func() { C.tcInstallPinch() })
-}
-
-// Drain returns and clears the events received since the last call.
-func Drain() []Event {
-	mu.Lock()
-	defer mu.Unlock()
-	out := pending
-	pending = nil
-	return out
 }
