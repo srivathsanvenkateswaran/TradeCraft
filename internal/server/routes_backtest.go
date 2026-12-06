@@ -123,6 +123,12 @@ func scanRoute(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	return Scan(r.Context(), body)
+}
+
+// Scan is POST /api/scan for a decoded body: { symbols, tf, indicators, rules }. tradecraft-cli
+// calls it in-process. Errors carry the status the route answers with (*HTTPError).
+func Scan(ctx context.Context, body *backtest.Object) (any, error) {
 	symbols, ok := backtest.Prop(body, "symbols").([]any)
 	rulesV := backtest.Prop(body, "rules")
 	if backtest.IsNullish(rulesV) {
@@ -140,7 +146,7 @@ func scanRoute(r *http.Request) (any, error) {
 	if v := backtest.Prop(body, "indicators"); backtest.Truthy(v) {
 		indicators = v
 	}
-	ctx := context.WithoutCancel(r.Context())
+	ctx = context.WithoutCancel(ctx)
 	rows := mapLimit(len(symbols), 4, func(k int) scanRow {
 		symbol := symbols[k]
 		pass, passes, close, err := scanOne(ctx, symbol, tf, indicators, rules)
@@ -215,13 +221,20 @@ func backtestRoute(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	return Backtest(r.Context(), body)
+}
+
+// Backtest is POST /api/backtest for a decoded body (backtest.Decode keeps its key order, which
+// decides the settings the quant checks vary). tradecraft-cli calls it in-process. Errors carry the
+// status the route answers with (*HTTPError, or an upstream *httpx.Error).
+func Backtest(ctx context.Context, body *backtest.Object) (any, error) {
 	strategy, isObj := backtest.Prop(body, "strategy").(*backtest.Object)
 	if !backtest.Truthy(backtest.Prop(body, "symbol")) || !isObj {
 		return nil, Errorf(400, "Send { symbol, tf, strategy: { indicators, entryLong, exitLong, ... } }")
 	}
 	tfV := orValue(backtest.Prop(body, "tf"), "1D")
 	tf := backtest.String(tfV)
-	ctx := context.WithoutCancel(r.Context())
+	ctx = context.WithoutCancel(ctx)
 	chart, err := providers.GetCandles(ctx, backtest.String(backtest.Prop(body, "symbol")), tf, limitOf(orValue(backtest.Prop(body, "limit"), 1500.0)))
 	if err != nil {
 		return nil, err
