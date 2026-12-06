@@ -13,7 +13,7 @@ import {
 } from "../lib/series.js";
 import { DrawingLayer, TOOL_BY_ID, constrain45, snapToOHLC } from "./drawings.js";
 import { VolumeProfile, SessionVolumeProfile, RangeVolumeProfile } from "./volume-profile.js";
-import { chartLook } from "../lib/look.js";
+import { chartLook, palette, SERIES_COLOURS } from "../lib/look.js";
 
 const LW = window.LightweightCharts;
 
@@ -160,8 +160,9 @@ export class ChartPane {
     return {
       layout: {
         background: { type: "solid", color: L.bg },
-        textColor: css("--text"),
+        textColor: css("--muted"),
         fontSize: 11,
+        fontFamily: css("--font-num"),
         panes: {
           separatorColor: css("--border"),
           separatorHoverColor: css("--accent-soft"),
@@ -172,6 +173,10 @@ export class ChartPane {
         vertLines: { color: css("--grid"), visible: L.vertGrid },
         horzLines: { color: css("--grid"), visible: L.horzGrid },
       },
+      crosshair: {
+        vertLine: { color: css("--muted"), labelBackgroundColor: css("--panel-2") },
+        horzLine: { color: css("--muted"), labelBackgroundColor: css("--panel-2") },
+      },
       rightPriceScale: { borderColor: css("--border") },
       timeScale: { borderColor: css("--border") },
     };
@@ -181,7 +186,7 @@ export class ChartPane {
     this.chart = LW.createChart(this.chartEl, {
       autoSize: true,
       ...this.themeOptions(),
-      crosshair: { mode: LW.CrosshairMode.Normal },
+      crosshair: { mode: LW.CrosshairMode.Normal, ...this.themeOptions().crosshair },
       timeScale: {
         borderColor: css("--border"),
         rightOffset: 8,
@@ -259,8 +264,8 @@ export class ChartPane {
       this.main = this.chart.addSeries(LW.AreaSeries, {
         ...common,
         lineColor: accent,
-        topColor: "rgba(41,98,255,0.35)",
-        bottomColor: "rgba(41,98,255,0.02)",
+        topColor: `rgba(${palette().accentRgb},0.3)`,
+        bottomColor: `rgba(${palette().accentRgb},0.02)`,
         lineWidth: 2,
       });
     else if (t === "baseline")
@@ -268,10 +273,10 @@ export class ChartPane {
         ...common,
         topLineColor: up,
         bottomLineColor: down,
-        topFillColor1: "rgba(8,153,129,0.25)",
-        topFillColor2: "rgba(8,153,129,0.02)",
-        bottomFillColor1: "rgba(242,54,69,0.02)",
-        bottomFillColor2: "rgba(242,54,69,0.25)",
+        topFillColor1: `rgba(${palette().upRgb},0.25)`,
+        topFillColor2: `rgba(${palette().upRgb},0.02)`,
+        bottomFillColor1: `rgba(${palette().downRgb},0.02)`,
+        bottomFillColor2: `rgba(${palette().downRgb},0.25)`,
       });
     else if (t === "columns")
       this.main = this.chart.addSeries(LW.HistogramSeries, { ...common });
@@ -542,7 +547,7 @@ export class ChartPane {
   renderCompare() {
     for (const s of this.compareSeries.values()) this.chart.removeSeries(s);
     this.compareSeries.clear();
-    const palette = ["#ff9800", "#e91e63", "#00bcd4", "#8bc34a", "#9c27b0"];
+    const palette = SERIES_COLOURS.slice(0, 5);
     this.cfg.compare.forEach((sym, k) => {
       const data = (this.compareData?.[sym] || []).filter(
         (b) => !this.replay || b.time <= this.shown.at(-1)?.time,

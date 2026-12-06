@@ -1,3 +1,7 @@
+import { palette } from "../lib/look.js";
+
+// Point of control line: the one bright mark on the profile.
+const POC = "#5aa9e6";
 // Volume profile for the visible range (TradingView's VPVR). Volume per price row for the bars on
 // screen, split into up and down volume, with the point of control (busiest row) and the value
 // area (the rows around it holding 70% of the volume). Redraws as you scroll or zoom.
@@ -101,16 +105,16 @@ export class VolumeProfile {
       const inVa = k >= prof.vaLow && k <= prof.vaHigh;
       const uw = (prof.up[k] / prof.max) * W,
         dw = (prof.down[k] / prof.max) * W;
-      ctx.fillStyle = inVa ? "rgba(8,153,129,0.45)" : "rgba(8,153,129,0.2)";
+      ctx.fillStyle = inVa ? `rgba(${palette().upRgb},0.45)` : `rgba(${palette().upRgb},0.2)`;
       ctx.fillRect(x0 + W - uw - dw, yTop, uw, h);
-      ctx.fillStyle = inVa ? "rgba(242,54,69,0.45)" : "rgba(242,54,69,0.2)";
+      ctx.fillStyle = inVa ? `rgba(${palette().downRgb},0.45)` : `rgba(${palette().downRgb},0.2)`;
       ctx.fillRect(x0 + W - dw, yTop, dw, h);
     }
     const yPoc = this.series.priceToCoordinate(
       prof.lo + (prof.poc + 0.5) * prof.step,
     );
     if (yPoc != null) {
-      ctx.strokeStyle = "#ff9800";
+      ctx.strokeStyle = POC;
       ctx.lineWidth = 1;
       ctx.setLineDash([4, 3]);
       ctx.beginPath();
@@ -118,7 +122,7 @@ export class VolumeProfile {
       ctx.lineTo(size.width, yPoc);
       ctx.stroke();
       ctx.setLineDash([]);
-      ctx.fillStyle = "#ff9800";
+      ctx.fillStyle = POC;
       ctx.font = "10px -apple-system, Segoe UI, Roboto, sans-serif";
       ctx.textAlign = "right";
       ctx.fillText("POC", size.width - 4, yPoc - 4);
@@ -181,14 +185,14 @@ export class SessionVolumeProfile extends VolumeProfile {
         const inVa = k >= prof.vaLow && k <= prof.vaHigh;
         const uw = (prof.up[k] / prof.max) * W,
           dw = (prof.down[k] / prof.max) * W;
-        ctx.fillStyle = inVa ? "rgba(8,153,129,0.4)" : "rgba(8,153,129,0.16)";
+        ctx.fillStyle = inVa ? `rgba(${palette().upRgb},0.4)` : `rgba(${palette().upRgb},0.16)`;
         ctx.fillRect(x0, yTop, uw, h);
-        ctx.fillStyle = inVa ? "rgba(242,54,69,0.4)" : "rgba(242,54,69,0.16)";
+        ctx.fillStyle = inVa ? `rgba(${palette().downRgb},0.4)` : `rgba(${palette().downRgb},0.16)`;
         ctx.fillRect(x0 + uw, yTop, dw, h);
       }
       const yPoc = this.series.priceToCoordinate(prof.lo + (prof.poc + 0.5) * prof.step);
       if (yPoc != null) {
-        ctx.strokeStyle = "#ff9800";
+        ctx.strokeStyle = POC;
         ctx.lineWidth = 1.5;
         ctx.beginPath();
         ctx.moveTo(x0, yPoc);
@@ -242,7 +246,7 @@ export class RangeVolumeProfile extends VolumeProfile {
     const x0 = xa - spacing / 2,
       span = Math.max(spacing, xz - xa + spacing);
     const W = (span * Math.max(5, Math.min(100, this.p.width))) / 100;
-    ctx.fillStyle = "rgba(41,98,255,0.06)";
+    ctx.fillStyle = `rgba(${palette().accentRgb},0.06)`;
     ctx.fillRect(x0, 0, span, size.height);
     for (let k = 0; k < prof.total.length; k++) {
       const yTop = this.series.priceToCoordinate(prof.lo + (k + 1) * prof.step);
@@ -252,14 +256,14 @@ export class RangeVolumeProfile extends VolumeProfile {
       const inVa = k >= prof.vaLow && k <= prof.vaHigh;
       const uw = (prof.up[k] / prof.max) * W,
         dw = (prof.down[k] / prof.max) * W;
-      ctx.fillStyle = inVa ? "rgba(8,153,129,0.45)" : "rgba(8,153,129,0.18)";
+      ctx.fillStyle = inVa ? `rgba(${palette().upRgb},0.45)` : `rgba(${palette().upRgb},0.18)`;
       ctx.fillRect(x0, yTop, uw, h);
-      ctx.fillStyle = inVa ? "rgba(242,54,69,0.45)" : "rgba(242,54,69,0.18)";
+      ctx.fillStyle = inVa ? `rgba(${palette().downRgb},0.45)` : `rgba(${palette().downRgb},0.18)`;
       ctx.fillRect(x0 + uw, yTop, dw, h);
     }
     const yPoc = this.series.priceToCoordinate(prof.lo + (prof.poc + 0.5) * prof.step);
     if (yPoc != null) {
-      ctx.strokeStyle = "#ff9800";
+      ctx.strokeStyle = POC;
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.moveTo(x0, yPoc);

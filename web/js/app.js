@@ -8,7 +8,7 @@ import {
   compute,
 } from "../lib/indicators.js";
 import { parseTf, toCsv, MAX_BARS } from "../lib/series.js";
-import { LOOK_DEFAULTS } from "../lib/look.js";
+import { LOOK_DEFAULTS, palette } from "../lib/look.js";
 import { initPanels } from "./panels.js";
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -601,10 +601,10 @@ class App {
       <label class="field">After placing a drawing<select id="sStay"><option value="0" ${!s.stayInDrawMode ? "selected" : ""}>Back to cursor</option><option value="1" ${s.stayInDrawMode ? "selected" : ""}>Keep the tool</option></select></label>
       <label class="field">Crosshair across charts<select id="sSync"><option value="0" ${!s.syncCrosshair ? "selected" : ""}>Independent</option><option value="1" ${s.syncCrosshair ? "selected" : ""}>Synced</option></select></label>
     </div><h4>Chart look</h4><div class="form-grid">
-      <label class="field">Up candles<input id="lUp" type="color" value="${look.up || "#089981"}"></label>
-      <label class="field">Down candles<input id="lDown" type="color" value="${look.down || "#f23645"}"></label>
+      <label class="field">Up candles<input id="lUp" type="color" value="${look.up || palette().up}"></label>
+      <label class="field">Down candles<input id="lDown" type="color" value="${look.down || palette().down}"></label>
       <label class="field">Background<select id="lBgOn"><option value="0" ${!look.bg ? "selected" : ""}>Follow the theme</option><option value="1" ${look.bg ? "selected" : ""}>My colour</option></select></label>
-      <label class="field">Background colour<input id="lBg" type="color" value="${look.bg || "#131722"}"></label>
+      <label class="field">Background colour<input id="lBg" type="color" value="${look.bg || palette().bg}"></label>
       <label class="field">Grid lines<select id="lGrid">${[["both", "Both"], ["vert", "Vertical only"], ["horz", "Horizontal only"], ["none", "None"]].map(([v, t]) => `<option value="${v}" ${look.grid === v ? "selected" : ""}>${t}</option>`).join("")}</select></label>
       <label class="field">Candle borders<select id="lBorders"><option value="0" ${!look.borders ? "selected" : ""}>Hide</option><option value="1" ${look.borders ? "selected" : ""}>Show</option></select></label>
       <label class="field">Wicks<select id="lWicks"><option value="1" ${look.wicks ? "selected" : ""}>Show</option><option value="0" ${!look.wicks ? "selected" : ""}>Hide</option></select></label>
@@ -621,8 +621,8 @@ class App {
     card.querySelector("[data-ok]").onclick = () => {
       const lookChanged = (v, def) => (v.toLowerCase() === def ? "" : v);
       s.look = {
-        up: lookChanged($("#lUp").value, "#089981"),
-        down: lookChanged($("#lDown").value, "#f23645"),
+        up: lookChanged($("#lUp").value, palette().up),
+        down: lookChanged($("#lDown").value, palette().down),
         bg: $("#lBgOn").value === "1" ? $("#lBg").value : "",
         grid: $("#lGrid").value,
         borders: $("#lBorders").value === "1",
@@ -823,7 +823,7 @@ class App {
       this.toast(`Alert: ${e.text}`, "alert", 12000);
       this.beep();
       if ("Notification" in window && Notification.permission === "granted")
-        new Notification("Quant Terminal alert", { body: e.text });
+        new Notification("TradeCraft alert", { body: e.text });
       this.panels?.onAlertFired?.(e);
     });
   }
