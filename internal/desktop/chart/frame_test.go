@@ -53,6 +53,16 @@ func TestPriceAxisFitsItsLabels(t *testing.T) {
 	}
 }
 
+// The paddings for the 11 px font, as PriceAxisRendererOptionsProvider works them out.
+func TestPriceAxisPaddings(t *testing.T) {
+	if got, want := float64(axisPadInner), 55.0/12; math.Abs(got-want) > 1e-9 {
+		t.Errorf("paddingInner %v, want %v", got, want)
+	}
+	if got, want := float64(tagPadY), 27.5/12; math.Abs(got-want) > 1e-9 {
+		t.Errorf("paddingTop %v, want %v", got, want)
+	}
+}
+
 // The price tag shows the last visible bar; the price line stays on the last bar.
 func TestTagFollowsTheLastVisibleBar(t *testing.T) {
 	c := testChart()

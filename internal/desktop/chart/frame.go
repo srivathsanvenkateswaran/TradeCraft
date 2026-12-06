@@ -16,7 +16,7 @@ const (
 	fontSize     = scale.FontSize
 	axisBorder   = 1.0
 	axisTick     = 5.0                                  // tickLength
-	axisPadInner = fontSize / 12 * axisTick             // paddingInner and paddingOuter
+	axisPadInner = fontSize / 12.0 * axisTick           // paddingInner and paddingOuter
 	labelOffset  = 5.0                                  // Constants.LabelOffset
 	tagPadY      = 2.5 / 12 * fontSize                  // price label paddingTop and paddingBottom
 	timePadY     = 3.0 / 12 * fontSize                  // time axis paddingTop and paddingBottom
