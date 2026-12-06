@@ -1,9 +1,10 @@
 package main
 
-// Measurement and screenshot hooks. None of this runs unless one of its flags is set: the
-// app's own loop only calls the nil-safe methods below.
+// Measurement and screenshot hooks, and the card for judging text. None of this runs unless one of its
+// flags is set: the app's own loop only calls the nil-safe methods of diag.
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"image"
@@ -14,98 +15,166 @@ import (
 	"runtime/debug"
 	"runtime/pprof"
 	"sort"
+	"sync/atomic"
 	"time"
 
 	"gioui.org/f32"
+	"gioui.org/font"
 	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/op/clip"
+	"gioui.org/op/paint"
+	"gioui.org/unit"
 
 	"tradecraft/internal/desktop/chart"
+	"tradecraft/internal/desktop/chart/scale"
 )
 
-type diagOpts struct {
-	bench, launchNS, crosshair, heapProfile *string
-	zoomOut, timing, memlog, freeAfterLoad  *bool
+// idleWait is how long after the first chart frame -idle starts to measure. Go gives the memory that
+// loading took back to the system in that time.
+const idleWait = 20 * time.Second
+
+type diag struct {
+	launch               time.Time
+	timing, memlog, free bool
+	heapProfile          string
+	cross                bool // whether there is a -crosshair
+	crossX, crossY       float32
+	hovered              int // see hover
+
+	bench, benchHold time.Duration
+	benchBars        int
+	benchOut         bool
+	idle             time.Duration
+
+	firstFrame, firstData bool
+	frames                atomic.Int64 // drawn so far
+	benchStart            time.Time    // zero when the benchmark isn't running
+	sweep, swept          float64      // see pan
+	stats                 frameStats
 }
 
-func diagFlags() *diagOpts {
-	o := &diagOpts{
-		bench:         flag.String("bench", "", "after the chart loads, pan and zoom by script for this long (e.g. 15s), print frame stats and exit. It calls the chart's Pan and ZoomAt each frame; no input events are involved"),
-		zoomOut:       flag.Bool("bench-zoomed-out", false, "with -bench: zoom all the way out first (most bars on screen) and only pan"),
-		timing:        flag.Bool("timing", false, "log the time to the first frame and to the first chart frame"),
-		launchNS:      flag.String("launch-ns", "", "with -timing: the launch time in Unix nanoseconds, to measure startup from (default: process start)"),
-		memlog:        flag.Bool("memlog", false, "log the Go heap after each load"),
-		freeAfterLoad: flag.Bool("free-after-load", false, "call debug.FreeOSMemory after each load, as the first spike did before measuring idle memory"),
-		crosshair:     flag.String("crosshair", "", "put the crosshair at x,y (fractions of the chart area), for screenshots"),
-		heapProfile:   flag.String("heapprofile", "", "write a heap profile to this file after each load"),
+func (d *diag) addFlags(fs *flag.FlagSet) {
+	d.launch = time.Now()
+	fs.DurationVar(&d.bench, "bench", 0, "after the chart loads, pan and zoom by script for this long (e.g. 15s), print frame stats and exit. It calls the chart's Pan and ZoomAt each frame; no input events are involved")
+	fs.BoolVar(&d.benchOut, "bench-zoomed-out", false, "with -bench: zoom all the way out first (most bars on screen) and only pan")
+	fs.IntVar(&d.benchBars, "bench-bars", 0, "with -bench: show this many bars, or all if the chart type has fewer, and only pan")
+	fs.DurationVar(&d.benchHold, "bench-hold", 0, "with -bench: after the stats, leave the chart still for this long, print \"BENCH hold\" and only then exit")
+	fs.DurationVar(&d.idle, "idle", 0, "from 20s after the first chart frame, count the CPU time and the frames of this long (e.g. 10s), print them and exit")
+	fs.BoolVar(&d.timing, "timing", false, "log the time to the first frame and to the first chart frame; -bench and -idle do, too")
+	fs.Func("launch-ns", "with -timing: the launch time in Unix `nanoseconds`, to measure startup from (default: process start)", func(s string) error {
+		var ns int64
+		if _, err := fmt.Sscan(s, &ns); err != nil {
+			return err
+		}
+		d.launch = time.Unix(0, ns)
+		return nil
+	})
+	fs.BoolVar(&d.memlog, "memlog", false, "log the Go heap after each load")
+	fs.BoolVar(&d.free, "free-after-load", false, "call debug.FreeOSMemory after each load, as the first spike did before measuring idle memory")
+	fs.Func("crosshair", "put the crosshair at `x,y` (fractions of the chart area), for screenshots", func(s string) error {
+		if _, err := fmt.Sscanf(s, "%f,%f", &d.crossX, &d.crossY); err != nil {
+			return errors.New("want x,y fractions")
+		}
+		d.cross = true
+		return nil
+	})
+	fs.StringVar(&d.heapProfile, "heapprofile", "", "write a heap profile to this `file` after each load")
+}
+
+// check is whether the flags make sense together. set has the names of those on the command line.
+func (d *diag) check(set map[string]bool) error {
+	for name, ok := range map[string]bool{"bench": d.bench > 0, "bench-bars": d.benchBars > 0, "bench-hold": d.benchHold > 0, "idle": d.idle > 0} {
+		if set[name] && !ok {
+			return fmt.Errorf("-%s has to be more than 0", name)
+		}
 	}
-	return o
+	for _, name := range []string{"bench-bars", "bench-hold", "bench-zoomed-out"} {
+		if set[name] && d.bench == 0 {
+			return fmt.Errorf("-%s only works with -bench", name)
+		}
+	}
+	if d.benchBars > 0 && d.benchOut {
+		return errors.New("-bench-bars and -bench-zoomed-out are two different zooms: use one of them")
+	}
+	if d.idle > 0 {
+		if d.bench > 0 {
+			return errors.New("-idle and -bench can't measure in the same run")
+		}
+		if _, ok := cpuTime(); !ok {
+			return errors.New("-idle can't tell the CPU time on this system")
+		}
+	}
+	return nil
 }
 
 // start is nil when no diagnostic flag is set.
-func (o *diagOpts) start() *diag {
-	d := &diag{launch: time.Now(), crossX: -1, memlog: *o.memlog, free: *o.freeAfterLoad, heapProfile: *o.heapProfile, benchOut: *o.zoomOut, timing: *o.timing}
-	if *o.bench != "" {
-		dur, err := time.ParseDuration(*o.bench)
-		if err != nil {
-			log.Fatalf("-bench: %v", err)
-		}
-		d.bench, d.timing = dur, true
+func (d *diag) start() *diag {
+	if d.bench > 0 || d.idle > 0 {
+		d.timing = true
 	}
-	if *o.launchNS != "" {
-		var ns int64
-		if _, err := fmt.Sscan(*o.launchNS, &ns); err == nil {
-			d.launch = time.Unix(0, ns)
-		}
-	}
-	if *o.crosshair != "" {
-		if _, err := fmt.Sscanf(*o.crosshair, "%f,%f", &d.crossX, &d.crossY); err != nil {
-			log.Fatalf("-crosshair: want x,y fractions, got %q", *o.crosshair)
-		}
-	}
-	if d.bench == 0 && !d.timing && !d.memlog && !d.free && d.heapProfile == "" && d.crossX < 0 {
+	if !d.timing && !d.memlog && !d.free && d.heapProfile == "" && !d.cross {
 		return nil
 	}
 	return d
 }
 
-type diag struct {
-	launch                time.Time
-	timing, memlog, free  bool
-	heapProfile           string
-	crossX, crossY        float32
-	bench                 time.Duration
-	benchOut              bool
-	firstFrame, firstData bool
-	benchStart            time.Time
-	stats                 frameStats
-}
-
-// hover puts the crosshair where -crosshair says, in the chart's local device pixels.
-func (d *diag) hover(u *ui, size image.Point) {
-	if d == nil || d.crossX < 0 {
+// hover puts the crosshair where -crosshair says, as a part of the chart's area. Gio sends the chart a
+// Cancel in its second frame, which hides it, so hover asks for frames until that has passed.
+func (d *diag) hover(u *ui, gtx layout.Context) {
+	if d == nil || !d.cross || u.chart.Data() == nil {
 		return
 	}
+	size := gtx.Constraints.Max
 	u.chart.SetHover(f32.Pt(d.crossX*float32(size.X), d.crossY*float32(size.Y)))
+	if d.hovered < 3 {
+		d.hovered++
+		gtx.Execute(op.InvalidateCmd{})
+	}
 }
 
-// step pans and zooms by script while benchmarking, about what a user dragging and pinching
-// does: a slow sweep left and right while the bar spacing breathes between about 1.3 and
-// 27 px (6 px · e^±1.5), so 40 to 800 bars are on screen. It calls the chart's Pan and ZoomAt
-// directly; no pointer events are involved.
-func (d *diag) step(u *ui, gtx layout.Context) bool {
+// step moves the chart by script while benchmarking. It calls the chart's methods directly; no pointer
+// events are involved. It is false when there is no benchmark running.
+//
+// Without -bench-bars and -bench-zoomed-out it is about what a user dragging and pinching does: a slow
+// sweep left and right while the bar spacing breathes between about 1.3 and 27 px (6 px · e^±1.5), so
+// 40 to 800 bars are on screen.
+func (d *diag) step(u *ui) bool {
 	if d == nil || d.benchStart.IsZero() || u.chart.Data() == nil {
 		return false
 	}
 	t := time.Since(d.benchStart).Seconds()
-	w := u.chart.PlotWidth()
-	u.chart.Pan(math.Sin(t*1.3) * 30)
-	if d.benchOut {
-		u.chart.ZoomAt(w, -1) // stays at the minimum bar spacing
-	} else {
-		target := 6 * math.Exp(1.5*math.Sin(t*0.7))
-		u.chart.ZoomAt(w*0.6, (target/u.chart.Spacing()-1)*10)
+	if d.benchBars > 0 || d.benchOut {
+		d.pan(u.chart, t)
+		return true
 	}
+	u.chart.Pan(math.Sin(t*1.3) * 30)
+	target := 6 * math.Exp(1.5*math.Sin(t*0.7))
+	u.chart.ZoomAt(u.chart.PlotWidth()*0.6, (target/u.chart.Spacing()-1)*10)
 	return true
+}
+
+// pan moves the bars to where they are t seconds into a benchmark that only pans: from the last ones
+// sweep dp towards the first and back, over and over. That is at most 2,800 dp, where it gets up to
+// 30 dp a frame at 60 fps. A type with few bars has less, so that the plot stays full. If all its bars, or
+// nearly all, are in view, they move the other way by a tenth of the plot.
+func (d *diag) pan(c *chart.Chart, t float64) {
+	if d.sweep == 0 {
+		w := c.PlotWidth()
+		bars := len(chart.DisplayBars(c.Type(), c.Data().Bars))
+		show := min(d.benchBars, bars)
+		if d.benchOut {
+			show = int(w / scale.MinSpacing)
+		}
+		c.SetLogicalRange(float64(bars-show), float64(bars-1))
+		d.sweep = min(2800, float64(bars-show)*c.Spacing())
+		if d.sweep < w/10 {
+			d.sweep = -w / 10
+		}
+	}
+	at := d.sweep * (1 - math.Cos(t*1.3)) / 2
+	c.Pan(at - d.swept)
+	d.swept = at
 }
 
 func (d *diag) frameDone(u *ui, build, total time.Duration, benching bool) {
@@ -113,6 +182,7 @@ func (d *diag) frameDone(u *ui, build, total time.Duration, benching bool) {
 		return
 	}
 	now := time.Now()
+	d.frames.Add(1)
 	if !d.firstFrame {
 		d.firstFrame = true
 		if d.timing {
@@ -129,14 +199,46 @@ func (d *diag) frameDone(u *ui, build, total time.Duration, benching bool) {
 			d.stats = frameStats{}
 			u.w.Invalidate()
 		}
+		if d.idle > 0 {
+			go func() {
+				cpu, frames := d.measureIdle(idleWait, d.idle)
+				fmt.Printf("IDLE cpu=%s frames=%d\n", ms(cpu), frames)
+				os.Exit(0)
+			}()
+		}
 	}
 	if benching {
 		d.stats.add(build, total, now, u.chart.VisibleBars())
-		if now.Sub(d.benchStart) >= d.bench {
-			d.stats.report(u.chart.Data())
+		if now.Sub(d.benchStart) < d.bench {
+			u.w.Invalidate()
+			return
+		}
+		d.benchStart = time.Time{}
+		d.stats.report(u.chart.Data())
+		if d.benchHold == 0 {
 			os.Exit(0)
 		}
-		u.w.Invalidate()
+		time.AfterFunc(d.benchHold, func() {
+			fmt.Println("BENCH hold")
+			os.Exit(0)
+		})
+	}
+}
+
+// measureIdle waits and then counts the process' CPU time and the frames it draws over dur.
+func (d *diag) measureIdle(wait, dur time.Duration) (cpu time.Duration, frames int64) {
+	time.Sleep(wait)
+	cpu0, _ := cpuTime()
+	frames0 := d.frames.Load()
+	time.Sleep(dur)
+	cpu1, _ := cpuTime()
+	return cpu1 - cpu0, d.frames.Load() - frames0
+}
+
+// loadFailed ends a run that has nothing to measure now.
+func (d *diag) loadFailed(err error) {
+	if d != nil && (d.bench > 0 || d.idle > 0) {
+		log.Fatalf("nothing to measure: %v", err)
 	}
 }
 
@@ -204,12 +306,45 @@ func (s *frameStats) report(d *chart.Data) {
 	for _, v := range s.visible {
 		minV, maxV = min(minV, v), max(maxV, v)
 	}
-	ms := func(d time.Duration) string { return fmt.Sprintf("%.2fms", float64(d.Microseconds())/1000) }
 	fmt.Printf("BENCH %s %s bars=%d frames=%d fps=%.1f visible=%d..%d\n", d.Symbol, d.Tf, len(d.Bars), len(s.total), fps, minV, maxV)
 	fmt.Printf("BENCH build(layout) p50=%s p95=%s p99=%s max=%s\n", ms(pct(s.build, .5)), ms(pct(s.build, .95)), ms(pct(s.build, .99)), ms(pct(s.build, 1)))
 	fmt.Printf("BENCH frame(layout+submit) p50=%s p95=%s p99=%s max=%s\n", ms(pct(s.total, .5)), ms(pct(s.total, .95)), ms(pct(s.total, .99)), ms(pct(s.total, 1)))
 	fmt.Printf("BENCH interval p50=%s p95=%s p99=%s max=%s\n", ms(pct(s.gaps, .5)), ms(pct(s.gaps, .95)), ms(pct(s.gaps, .99)), ms(pct(s.gaps, 1)))
 	if mb := peakRSSMB(); mb > 0 {
 		fmt.Printf("BENCH peak RSS %.1f MB\n", mb)
+	}
+}
+
+func ms(d time.Duration) string { return fmt.Sprintf("%.2fms", float64(d.Microseconds())/1000) }
+
+// drawSpecimen draws a card in the middle of the chart with the same text in each size and weight, for
+// comparing with the browser's Settings dialog. The card looks like that dialog (.modal-card and
+// .modal-body in web/css/app.css).
+func (u *ui) drawSpecimen(gtx layout.Context) {
+	const (
+		sample     = "The quick brown fox 0123456789"
+		rowH, gap  = 22, 8 // a row, and what is between two sizes
+		nameW      = 96
+		padX, padY = 14, 12
+		width      = padX + nameW + 250 + padX
+		height     = padY + 4*3*rowH + 3*gap + padY
+	)
+	area, size := gtx.Constraints.Max, image.Pt(gtx.Dp(width), gtx.Dp(height))
+	defer op.Offset(image.Pt((area.X-size.X)/2, (area.Y-size.Y)/2)).Push(gtx.Ops).Pop()
+	line, r := max(1, gtx.Dp(1)), gtx.Dp(8)
+	card := image.Rectangle{Max: size}
+	paint.FillShape(gtx.Ops, u.theme.Border, clip.UniformRRect(card, r).Op(gtx.Ops))
+	paint.FillShape(gtx.Ops, u.theme.Tokens.Panel, clip.UniformRRect(card.Inset(line), r-line).Op(gtx.Ops))
+	y := unit.Dp(padY)
+	for _, sp := range []unit.Sp{11, 12, 13, 14} {
+		for _, w := range []struct {
+			name   string
+			weight font.Weight
+		}{{"Regular", font.Normal}, {"Medium", font.Medium}, {"SemiBold", font.SemiBold}} {
+			u.label(gtx, fmt.Sprintf("%g sp %s", sp, w.name), 11, u.theme.Muted, font.Normal, image.Pt(gtx.Dp(padX), gtx.Dp(y)))
+			u.label(gtx, sample, sp, u.theme.Text, w.weight, image.Pt(gtx.Dp(padX+nameW), gtx.Dp(y)))
+			y += rowH
+		}
+		y += gap
 	}
 }
