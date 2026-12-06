@@ -246,3 +246,74 @@ func TestHeadlessSmoke(t *testing.T) {
 		}
 	}
 }
+
+// What the chart draws with translucent colours is what Chrome shows for web/js/chart.js's colours
+// on the same background. The wanted values were read from a screenshot of Lightweight Charts.
+func TestTranslucentPixelsMatchTheBrowser(t *testing.T) {
+	const grid, up, down, other = 1, 2, 4, 8
+	for _, tc := range []struct {
+		name  string
+		theme Theme
+		want  map[uint8]color.RGBA
+	}{
+		{"dark", Dark, map[uint8]color.RGBA{grid: {33, 37, 48, 255}, up: {14, 82, 77, 255}, down: {120, 37, 50, 255}}},
+		{"light", Light, map[uint8]color.RGBA{grid: {233, 235, 241, 255}, up: {144, 209, 198, 255}, down: {249, 164, 171, 255}}},
+	} {
+		for _, batch := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s batch=%v", tc.name, batch), func(t *testing.T) {
+				c := goldenChart(goldenCase{Type: Candles, Theme: tc.theme})
+				c.BatchPaths = batch
+				img := renderChart(t, c, goldenSize, 2)
+
+				// What covers each pixel of the plot. The batch still has the frame's rectangles.
+				f := &c.last
+				over := image.NewGray(f.plot)
+				cover := func(kind uint8, rs ...rect) {
+					for _, r := range rs {
+						r := image.Rect(r.x0, r.y0, r.x1, r.y1).Intersect(f.plot)
+						for y := r.Min.Y; y < r.Max.Y; y++ {
+							for x := r.Min.X; x < r.Max.X; x++ {
+								p := &over.Pix[over.PixOffset(x, y)]
+								if *p&kind != 0 { // two grid lines cross here
+									*p |= other
+								}
+								*p |= kind
+							}
+						}
+					}
+				}
+				cover(grid, c.batch.grid...)
+				cover(up, c.batch.upVol...)
+				cover(down, c.batch.downVol...)
+				cover(other, c.batch.up...)
+				cover(other, c.batch.down...)
+				w, h := f.plot.Dx(), f.plot.Dy()
+				line := f.px(f.ps.Y(c.disp.bars[f.last].Close))
+				x, y := f.px(f.view.X(float64(f.hover))), f.px(f.hoverY)
+				cover(other, rect{0, 0, w, f.px(30)}, // the legend
+					rect{0, line - 2, w, line + 2}, rect{0, y - 2, w, y + 2}, rect{x - 2, 0, x + 2, h})
+
+				seen := map[uint8]int{}
+				for y := range h {
+					for x := range w {
+						kind := over.GrayAt(x, y).Y
+						want, ok := tc.want[kind]
+						if !ok {
+							continue
+						}
+						seen[kind]++
+						got := img.RGBAAt(x, y)
+						if max(absDiff(got.R, want.R), absDiff(got.G, want.G), absDiff(got.B, want.B)) > 1 {
+							t.Fatalf("pixel (%d,%d) of kind %d is %v, the browser's is %v", x, y, kind, got, want)
+						}
+					}
+				}
+				for kind := range tc.want {
+					if seen[kind] < 1000 {
+						t.Errorf("only %d pixels of kind %d", seen[kind], kind)
+					}
+				}
+			})
+		}
+	}
+}

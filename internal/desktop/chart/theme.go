@@ -43,5 +43,9 @@ func ThemeFor(t theme.Tokens) Theme {
 	}
 }
 
+// onBg is what to paint c with over the theme's background. The theme has the browser's colours,
+// and Gio blends translucent ones in another way (see theme.ForLinearBlend).
+func (t *Theme) onBg(c color.NRGBA) color.NRGBA { return theme.ForLinearBlend(c, t.Bg) }
+
 // Dark and Light are the chart's two themes.
 var Dark, Light = ThemeFor(theme.Dark), ThemeFor(theme.Light)

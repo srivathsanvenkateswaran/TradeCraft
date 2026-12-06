@@ -110,11 +110,11 @@ func (c *Chart) drawBody(gtx layout.Context, f *frame) {
 		x := f.px(l.X) - lw/2
 		b.grid = append(b.grid, rect{x, 0, x + lw, f.plot.Dy()})
 	}
-	c.fillRects(ops, b.grid, c.Theme.Grid)
+	c.fillRects(ops, b.grid, c.Theme.onBg(c.Theme.Grid))
 
 	c.volume(f)
-	c.fillRects(ops, b.upVol, withAlpha(c.Theme.Up, c.Theme.VolumeAlpha))
-	c.fillRects(ops, b.downVol, withAlpha(c.Theme.Down, c.Theme.VolumeAlpha))
+	c.fillRects(ops, b.upVol, c.Theme.onBg(withAlpha(c.Theme.Up, c.Theme.VolumeAlpha)))
+	c.fillRects(ops, b.downVol, c.Theme.onBg(withAlpha(c.Theme.Down, c.Theme.VolumeAlpha)))
 	c.candles(f)
 	c.fillRects(ops, b.up, c.Theme.Up)
 	c.fillRects(ops, b.down, c.Theme.Down)
