@@ -1,0 +1,353 @@
+package providers
+
+import (
+	"context"
+	"encoding/json"
+	"math"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"unicode"
+	"unicode/utf8"
+
+	"tradecraft/internal/httpx"
+	"tradecraft/internal/imports"
+	"tradecraft/internal/series"
+)
+
+// link is one source in a fallback chain.
+type link struct {
+	name string
+	fn   func() ([]series.Candle, error)
+}
+
+type chainResult struct {
+	candles   []series.Candle
+	provider  string
+	fallbacks []string
+}
+
+func tryChain(chain []link) (chainResult, error) {
+	var errs []string
+	for _, l := range chain {
+		candles, err := l.fn()
+		if err == nil {
+			if len(candles) > 0 {
+				return chainResult{candles, l.name, errs}, nil
+			}
+			errs = append(errs, l.name+": no data")
+			continue
+		}
+		errs = append(errs, l.name+": "+err.Error())
+	}
+	return chainResult{}, statusError(502, "No source could load this chart. "+strings.Join(errs, " | "))
+}
+
+var cryptoPartsRe = regexp.MustCompile(`^(.+?)(USDT|USDC|FDUSD|USD|BTC|ETH|EUR|BNB)$`)
+
+func cryptoParts(ticker string) (base, quote string) {
+	if m := cryptoPartsRe.FindStringSubmatch(ticker); m != nil {
+		return m[1], m[2]
+	}
+	return ticker, "USDT"
+}
+
+// spreadSide is one side of a spread: a chart, or a constant.
+type spreadSide struct {
+	chart    series.Chart
+	constant float64
+	isConst  bool
+}
+
+func spreadCandles(ctx context.Context, s Symbol, tf string, limit int) (series.Chart, error) {
+	sp := parseSpread(s.ID)
+	var sides [2]spreadSide
+	var errs [2]error
+	var wg sync.WaitGroup
+	for i, x := range []string{sp.a, sp.b} {
+		wg.Go(func() {
+			if isNumStr(x) {
+				sides[i] = spreadSide{constant: jsNumber(x), isConst: true}
+				return
+			}
+			sides[i].chart, errs[i] = GetCandles(ctx, x, tf, limit)
+		})
+	}
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			return series.Chart{}, err
+		}
+	}
+	f := func(x, y float64) float64 {
+		switch sp.op {
+		case "/":
+			return x / y
+		case "*":
+			return x * y
+		case "+":
+			return x + y
+		}
+		return x - y
+	}
+	finite := func(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
+	combine := func(a, b series.Candle, t int64) series.Candle {
+		o, c := f(a.Open, b.Open), f(a.Close, b.Close)
+		hi, lo := math.Inf(-1), math.Inf(1)
+		for _, p := range [4]float64{o, c, f(a.High, b.High), f(a.Low, b.Low)} {
+			if finite(p) {
+				hi, lo = math.Max(hi, p), math.Min(lo, p)
+			}
+		}
+		return series.Candle{Time: t, Open: o, High: hi, Low: lo, Close: c}
+	}
+	k := func(v float64) series.Candle { return series.Candle{Open: v, High: v, Low: v, Close: v} }
+	ra, rb := sides[0], sides[1]
+	var candles []series.Candle
+	switch {
+	case ra.isConst:
+		candles = make([]series.Candle, 0, len(rb.chart.Candles))
+		for _, x := range rb.chart.Candles {
+			candles = append(candles, combine(k(ra.constant), x, x.Time))
+		}
+	case rb.isConst:
+		candles = make([]series.Candle, 0, len(ra.chart.Candles))
+		for _, x := range ra.chart.Candles {
+			candles = append(candles, combine(x, k(rb.constant), x.Time))
+		}
+	default:
+		byTime := make(map[int64]int, len(rb.chart.Candles))
+		for i, x := range rb.chart.Candles {
+			byTime[x.Time] = i
+		}
+		candles = make([]series.Candle, 0, len(ra.chart.Candles))
+		for _, x := range ra.chart.Candles {
+			if j, ok := byTime[x.Time]; ok {
+				candles = append(candles, combine(x, rb.chart.Candles[j], x.Time))
+			}
+		}
+	}
+	kept := candles[:0]
+	for _, c := range candles {
+		if finite(c.Open) && finite(c.Close) {
+			kept = append(kept, c)
+		}
+	}
+	if len(kept) == 0 {
+		return series.Chart{}, statusError(422, "The two symbols have no bars at the same times")
+	}
+	var from []string
+	for _, p := range []string{ra.chart.Provider, rb.chart.Provider} {
+		if p != "" {
+			from = append(from, p)
+		}
+	}
+	provider := strings.Join(from, " + ")
+	if provider == "" {
+		provider = "constant"
+	}
+	return series.Chart{
+		Symbol:   s.ID,
+		Tf:       tf,
+		Provider: provider,
+		Candles:  last(kept, limit),
+		Notes:    []string{"Spread built from both symbols' bars at matching times."},
+	}, nil
+}
+
+// ParseLimit reads a ?limit= value the way the Node app does (Number(x) || 1500), truncated
+// to a whole number of bars.
+func ParseLimit(s string) int {
+	v := jsNumber(s)
+	if math.IsNaN(v) || v == 0 {
+		return 1500
+	}
+	if math.IsInf(v, 1) || v > series.MaxBars {
+		return series.MaxBars
+	}
+	if v < 10 {
+		return 10
+	}
+	return int(v)
+}
+
+func clampLimit(limit int) int {
+	if limit == 0 {
+		limit = 1500
+	}
+	return max(10, min(limit, series.MaxBars))
+}
+
+// GetCandles loads a chart: symbol (anything Resolve accepts), timeframe ("1D" when empty) and
+// the most recent limit bars (1500 when 0), with the source that served it and notes about
+// fallbacks or delays.
+func GetCandles(ctx context.Context, rawSymbol, tf string, limit int) (series.Chart, error) {
+	ctx = detach(ctx)
+	if tf == "" {
+		tf = "1D"
+	}
+	if _, err := series.ParseTf(tf); err != nil {
+		return series.Chart{}, badInput("%s", err.Error())
+	}
+	limit = clampLimit(limit)
+	s, err := Resolve(ctx, rawSymbol)
+	if err != nil {
+		return series.Chart{}, err
+	}
+	if s.Exchange == "SPREAD" {
+		return spreadCandles(ctx, s, tf, limit)
+	}
+	// Your own imported bars (data/imports/<NAME>.csv).
+	if s.Exchange == "CSV" {
+		return imports.CSVCandles(s.Ticker, tf, limit)
+	}
+	if httpx.Offline {
+		raw, err := fixture("btc-1d.json")
+		if err != nil {
+			return series.Chart{}, err
+		}
+		var bars []series.Candle
+		if err := json.Unmarshal(raw, &bars); err != nil {
+			return series.Chart{}, err
+		}
+		return series.Chart{Symbol: s.ID, Tf: tf, Provider: "fixture", Candles: finishTf(bars, "1D", tf, limit), Notes: []string{}}, nil
+	}
+	return cached("candles:"+s.ID+":"+tf+":"+strconv.Itoa(limit), ttlFor(tf), func() (series.Chart, error) {
+		return loadCandles(ctx, s, tf, limit)
+	})
+}
+
+func loadCandles(ctx context.Context, s Symbol, tf string, limit int) (series.Chart, error) {
+	t := s.Ticker
+	notes := []string{}
+	var chain []link
+	add := func(name string, fn func() ([]series.Candle, error)) { chain = append(chain, link{name, fn}) }
+	m, isMetal := metals[t]
+	switch {
+	case s.Exchange == "BINANCE" && strings.HasSuffix(t, ".P"):
+		pair := strings.TrimSuffix(t, ".P")
+		add("Binance futures", func() ([]series.Candle, error) { return binanceCandles(ctx, pair, tf, limit, true) })
+		add("Bybit", func() ([]series.Candle, error) { return bybitCandles(ctx, pair, tf, limit) })
+	case s.Exchange == "BYBIT" && strings.HasSuffix(t, ".P"):
+		add("Bybit", func() ([]series.Candle, error) { return bybitCandles(ctx, strings.TrimSuffix(t, ".P"), tf, limit) })
+	case s.Exchange == "BLOFIN" && strings.HasSuffix(t, ".P"):
+		add("BloFin", func() ([]series.Candle, error) { return blofinCandles(ctx, strings.TrimSuffix(t, ".P"), tf, limit) })
+	case s.Exchange == "BINANCE":
+		base, quote := cryptoParts(t)
+		add("Binance", func() ([]series.Candle, error) { return binanceCandles(ctx, t, tf, limit, false) })
+		if quote == "USDT" || quote == "USDC" || quote == "FDUSD" || quote == "USD" {
+			add("Coinbase", func() ([]series.Candle, error) { return coinbaseCandles(ctx, base+"-USD", tf, limit) })
+			add("Kraken", func() ([]series.Candle, error) { return krakenCandles(ctx, krakenAsset(base)+"USD", tf, limit) })
+		}
+	case s.Exchange == "COINBASE":
+		add("Coinbase", func() ([]series.Candle, error) { return coinbaseCandles(ctx, t, tf, limit) })
+	case s.Exchange == "KRAKEN":
+		add("Kraken", func() ([]series.Candle, error) { return krakenCandles(ctx, t, tf, limit) })
+	case s.Exchange == "DERIV":
+		add("Deriv", func() ([]series.Candle, error) { return derivCandles(ctx, t, tf, limit) })
+	case s.Exchange == "FX" && isMetal:
+		chain = fxChain(ctx, t, tf, limit)
+		add("Yahoo", func() ([]series.Candle, error) { return yahooCandles(ctx, m.yahoo, tf, limit, true) })
+		if m.token != "" {
+			add("Binance", func() ([]series.Candle, error) { return binanceCandles(ctx, m.token+"USDT", tf, limit, false) })
+			add("Coinbase", func() ([]series.Candle, error) { return coinbaseCandles(ctx, m.token+"-USD", tf, limit) })
+		}
+	case s.Exchange == "FX":
+		chain = fxChain(ctx, t, tf, limit)
+		add("Yahoo", func() ([]series.Candle, error) { return yahooCandles(ctx, t+"=X", tf, limit, false) })
+		add("Kraken", func() ([]series.Candle, error) { return krakenCandles(ctx, t, tf, limit) })
+	case s.Exchange == "OANDA":
+		if !hasOanda() {
+			return series.Chart{}, badInput("OANDA symbols need your own OANDA token in data/feeds.json. See the README's own data feed section.")
+		}
+		add("OANDA", func() ([]series.Candle, error) { return oandaCandles(ctx, t, tf, limit) })
+	case s.Exchange == "CME" && isFutureTicker(t):
+		root := strings.TrimSuffix(t, "1!")
+		chain = futuresChain(ctx, root, tf, limit)
+		add("Yahoo (delayed)", func() ([]series.Candle, error) { return yahooCandles(ctx, Futures[root].Yahoo, tf, limit, false) })
+	case s.Exchange == "US":
+		// Your own keys (data/feeds.json) go first; the public sources stay behind them.
+		chain = stockChain(ctx, t, tf, limit)
+		yahoo := func() ([]series.Candle, error) { return yahooCandles(ctx, t, tf, limit, false) }
+		nasdaq := func() ([]series.Candle, error) { return nasdaqCandles(ctx, t, tf, limit) }
+		if series.IsIntraday(tf) {
+			add("Yahoo", yahoo)
+			add("Nasdaq", nasdaq)
+		} else {
+			add("Nasdaq", nasdaq)
+			add("Yahoo", yahoo)
+		}
+	default:
+		add("Yahoo", func() ([]series.Candle, error) { return yahooCandles(ctx, t, tf, limit, false) })
+	}
+	res, err := tryChain(chain)
+	if err != nil {
+		return series.Chart{}, err
+	}
+	// Plain words on the chart; the technical reason stays in the server log and /api/health.
+	var busy []string
+	seen := map[string]bool{}
+	for _, f := range res.fallbacks {
+		if isKeyProvider(f) {
+			why := f
+			if i := strings.Index(f, ":"); i >= 0 {
+				why = strings.TrimLeftFunc(f[i+1:], unicode.IsSpace)
+			}
+			notes = append(notes, upperFirst(why)+", so this chart uses "+res.provider+".")
+			continue
+		}
+		name, _, _ := strings.Cut(f, ":")
+		name = strings.TrimSpace(name)
+		if !seen[name] {
+			seen[name] = true
+			busy = append(busy, name)
+		}
+	}
+	if len(busy) > 0 {
+		notes = append(notes, strings.Join(busy, " and ")+" isn't answering right now, so this chart uses "+res.provider+".")
+	}
+	if res.provider == "Yahoo (delayed)" {
+		notes = append(notes, "Delayed about 10 minutes, because CME charges for live futures data. Your own Polygon futures key in data/feeds.json makes it live.")
+	}
+	if s.Exchange == "CME" && strings.HasPrefix(res.provider, "Polygon ") {
+		notes = append(notes, "Front contract "+res.provider[8:]+" from your Polygon key, not joined to older contracts. Whether it's live depends on your Polygon futures plan.")
+	}
+	if res.provider == "Alpaca (IEX)" {
+		notes = append(notes, "Live from your Alpaca key on the free IEX feed: prices are live, volume counts IEX trades only.")
+	}
+	if res.provider == "OANDA" {
+		notes = append(notes, "OANDA's own prices from your token, not exchange data: volume counts price changes, not contracts or shares.")
+	}
+	if isMetal && res.provider != "Yahoo" && res.provider != "OANDA" {
+		notes = append(notes, "This chart follows "+metalToken(m)+", a token backed by real gold, until Yahoo's gold feed is back.")
+	}
+	if s.Exchange == "US" && res.provider == "Nasdaq" && series.IsIntraday(tf) {
+		notes = append(notes, "Free intraday stock data covers today only and has no volume per bar. Older bars and volume appear when Yahoo is back.")
+	}
+	if res.provider == "Kraken" {
+		notes = append(notes, "Kraken's free feed shows the last 720 bars.")
+	}
+	return series.Chart{Symbol: s.ID, Tf: tf, Provider: res.provider, Candles: res.candles, Notes: notes}, nil
+}
+
+// metalToken is METALS[t].token in a template string: "undefined" for silver, as in the Node app.
+func metalToken(m metal) string {
+	if m.token == "" {
+		return "undefined"
+	}
+	return m.token
+}
+
+func isFutureTicker(t string) bool {
+	_, ok := Futures[strings.TrimSuffix(t, "1!")]
+	return ok
+}
+
+func upperFirst(s string) string {
+	if s == "" {
+		return s
+	}
+	r, n := utf8.DecodeRuneInString(s)
+	return strings.ToUpper(string(r)) + s[n:]
+}

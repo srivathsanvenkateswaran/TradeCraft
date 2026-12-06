@@ -1,0 +1,336 @@
+package providers
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"math"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"tradecraft/internal/jsonx"
+	"tradecraft/internal/series"
+)
+
+// ---------- Yahoo ----------
+
+var yahooDownUntil atomic.Int64 // unix ms
+
+var yahooNative = map[string][2]string{
+	"1m":  {"1m", "7d"},
+	"2m":  {"2m", "60d"},
+	"5m":  {"5m", "60d"},
+	"15m": {"15m", "60d"},
+	"30m": {"30m", "60d"},
+	"1h":  {"60m", "730d"},
+	"1D":  {"1d", "20y"},
+	"1W":  {"1wk", "max"},
+	"1M":  {"1mo", "max"},
+}
+var yahooOrder = []string{"1m", "2m", "5m", "15m", "30m", "1h", "1D", "1W", "1M"}
+
+// YahooAvailable reports false while Yahoo is rate limiting this connection.
+func YahooAvailable() bool { return time.Now().UnixMilli() > yahooDownUntil.Load() }
+
+// yahooFailed rests Yahoo for ten minutes after a 429.
+func yahooFailed(err error) {
+	if errStatus(err) == 429 {
+		yahooDownUntil.Store(time.Now().Add(10 * time.Minute).UnixMilli())
+	}
+}
+
+// optNum is a Yahoo quote cell: a number or null.
+type optNum struct {
+	v  float64
+	ok bool
+}
+
+func (n *optNum) UnmarshalJSON(b []byte) error {
+	if string(b) == "null" {
+		*n = optNum{}
+		return nil
+	}
+	*n = optNum{jsValueNumber(b), true}
+	return nil
+}
+
+func cell(v []optNum, i int) optNum {
+	if i < len(v) {
+		return v[i]
+	}
+	return optNum{}
+}
+
+type yahooChart struct {
+	Chart struct {
+		Result []struct {
+			Meta struct {
+				Gmtoffset            float64  `json:"gmtoffset"`
+				RegularMarketTime    *float64 `json:"regularMarketTime"`
+				CurrentTradingPeriod struct {
+					Regular struct {
+						Start *float64 `json:"start"`
+					} `json:"regular"`
+				} `json:"currentTradingPeriod"`
+			} `json:"meta"`
+			Timestamp  []float64 `json:"timestamp"`
+			Indicators struct {
+				Quote []struct {
+					Open   []optNum `json:"open"`
+					High   []optNum `json:"high"`
+					Low    []optNum `json:"low"`
+					Close  []optNum `json:"close"`
+					Volume []optNum `json:"volume"`
+				} `json:"quote"`
+			} `json:"indicators"`
+		} `json:"result"`
+		Error *struct {
+			Description string `json:"description"`
+		} `json:"error"`
+	} `json:"chart"`
+}
+
+func yahooCandles(ctx context.Context, symbol, tf string, limit int, fresh bool) ([]series.Candle, error) {
+	if !YahooAvailable() {
+		return nil, errors.New("Yahoo is rate limiting this connection (retrying in a few minutes)")
+	}
+	base := series.NativeBase(tf, yahooOrder)
+	if base == "" {
+		return nil, errors.New("Yahoo can't build a " + tf + " chart")
+	}
+	iv := yahooNative[base]
+	var j yahooChart
+	err := getJSON(ctx, "https://query1.finance.yahoo.com/v8/finance/chart/"+encodeURIComponent(symbol)+
+		"?interval="+iv[0]+"&range="+iv[1]+"&includePrePost=false", yahooHeaders, &j)
+	if err != nil {
+		yahooFailed(err)
+		mark("yahoo", false, err)
+		return nil, err
+	}
+	out, err := parseYahooChart(&j, base)
+	if err != nil {
+		return nil, err
+	}
+	mark("yahoo", true, nil)
+	// On US Thanksgiving 2026 Yahoo's GC=F bars stopped at 04:58 UTC while its last trade kept
+	// moving, so gold sat 9 hours behind. A closed market has its last trade inside its last bar.
+	r := j.Chart.Result[0]
+	if fresh && series.IsIntraday(tf) && r.Meta.RegularMarketTime != nil && *r.Meta.RegularMarketTime != 0 &&
+		len(r.Timestamp) > 0 && r.Timestamp[len(r.Timestamp)-1] != 0 &&
+		*r.Meta.RegularMarketTime-r.Timestamp[len(r.Timestamp)-1] > 3600 {
+		return nil, errors.New("Yahoo's chart stopped updating while the price kept moving")
+	}
+	return finishTf(out, base, tf, limit), nil
+}
+
+// parseYahoo reads a Yahoo chart reply into bars at tf.
+func parseYahoo(raw []byte, tf string) ([]series.Candle, error) {
+	var j yahooChart
+	if err := json.Unmarshal(raw, &j); err != nil {
+		return nil, err
+	}
+	return parseYahooChart(&j, tf)
+}
+
+func parseYahooChart(j *yahooChart, tf string) ([]series.Candle, error) {
+	if len(j.Chart.Result) == 0 {
+		if j.Chart.Error != nil && j.Chart.Error.Description != "" {
+			return nil, errors.New(j.Chart.Error.Description)
+		}
+		return nil, errors.New("Yahoo returned no data for that symbol")
+	}
+	r := &j.Chart.Result[0]
+	var q struct{ Open, High, Low, Close, Volume []optNum }
+	if len(r.Indicators.Quote) > 0 {
+		x := r.Indicators.Quote[0]
+		q.Open, q.High, q.Low, q.Close, q.Volume = x.Open, x.High, x.Low, x.Close, x.Volume
+	}
+	off := int64(r.Meta.Gmtoffset)
+	daily := !series.IsIntraday(tf)
+	// Yahoo stamps the forming intraday bar with the latest trade time; snap it to its bar's open,
+	// on the grid of the session start (US hourly bars open at :30).
+	secs := series.MustParseTf(tf).Seconds
+	var anchor int64
+	if s := r.Meta.CurrentTradingPeriod.Regular.Start; s != nil {
+		anchor = int64(*s)
+	}
+	out := make([]series.Candle, 0, len(r.Timestamp))
+	for i, ts := range r.Timestamp {
+		c, o := cell(q.Close, i), cell(q.Open, i)
+		if !c.ok || !o.ok {
+			continue
+		}
+		t := int64(ts)
+		var time int64
+		if daily {
+			time = int64(math.Floor(float64(t+off)/86400)) * 86400
+		} else {
+			time = t - (((t-anchor)%secs)+secs)%secs
+		}
+		vol := cell(q.Volume, i).v
+		if math.IsNaN(vol) {
+			vol = 0
+		}
+		out = append(out, series.Candle{Time: time, Open: o.v, High: cell(q.High, i).v, Low: cell(q.Low, i).v, Close: c.v, Volume: vol})
+	}
+	return dedupe(out), nil
+}
+
+// ---------- India: NSE large caps (Nifty 100) through Yahoo ----------
+// Yahoo's spark endpoint answers without a login cookie and takes 20 symbols per request.
+// The list is the Nifty 50 and Nifty Next 50 (both Tata Motors halves after the demerger), checked
+// against Yahoo on 25 Nov 2026.
+
+var nseSectors = [][2]string{
+	{"Energy", "RELIANCE ONGC COALINDIA IOC BPCL GAIL"},
+	{"Technology", "TCS INFY HCLTECH WIPRO TECHM LTM NAUKRI"},
+	{"Financials", "HDFCBANK ICICIBANK SBIN BAJFINANCE KOTAKBANK AXISBANK BAJAJFINSV INDUSINDBK SBILIFE HDFCLIFE SHRIRAMFIN JIOFIN LICI PFC RECLTD BANKBARODA PNB CANBK CHOLAFIN BAJAJHLDNG ICICIGI ICICIPRULI IRFC"},
+	{"Telecom", "BHARTIARTL"},
+	{"Consumer", "ITC HINDUNILVR TITAN NESTLEIND BRITANNIA TATACONSUM TRENT ETERNAL DMART GODREJCP DABUR MARICO COLPAL UNITDSPR VBL INDHOTEL"},
+	{"Industrials", "LT ADANIENT ADANIPORTS BEL HAL SIEMENS ABB INDIGO IRCTC HAVELLS CGPOWER"},
+	{"Autos", "MARUTI M&M TMPV TMCV EICHERMOT BAJAJ-AUTO HEROMOTOCO TVSMOTOR BOSCHLTD MOTHERSON HYUNDAI"},
+	{"Healthcare", "SUNPHARMA CIPLA DRREDDY APOLLOHOSP DIVISLAB TORNTPHARM ZYDUSLIFE LUPIN"},
+	{"Materials", "ULTRACEMCO ASIANPAINT JSWSTEEL TATASTEEL GRASIM HINDALCO VEDL PIDILITIND AMBUJACEM SHREECEM JINDALSTEL"},
+	{"Utilities", "NTPC POWERGRID ADANIPOWER ADANIGREEN TATAPOWER"},
+	{"Real estate", "DLF LODHA"},
+}
+
+// NSETicker is one stock in the India screener's list.
+type NSETicker struct{ Ticker, Sector string }
+
+// NSETickers is the India screener's list, in sector order.
+var NSETickers = func() []NSETicker {
+	var out []NSETicker
+	for _, s := range nseSectors {
+		for _, t := range strings.Split(s[1], " ") {
+			out = append(out, NSETicker{t, s[0]})
+		}
+	}
+	return out
+}()
+
+// sparkRow is one quote from Yahoo's spark endpoint.
+type sparkRow struct {
+	Yahoo     string  `json:"yahoo"`
+	Name      string  `json:"name"`
+	Price     float64 `json:"price"`
+	ChangePct float64 `json:"changePct"`
+	Volume    float64 `json:"volume"`
+}
+
+func parseSpark(raw []byte) []sparkRow {
+	var j struct {
+		Spark struct {
+			Result []struct {
+				Symbol   string `json:"symbol"`
+				Response []struct {
+					Meta *struct {
+						RegularMarketPrice         *float64 `json:"regularMarketPrice"`
+						RegularMarketChangePercent *float64 `json:"regularMarketChangePercent"`
+						RegularMarketVolume        float64  `json:"regularMarketVolume"`
+						LongName                   string   `json:"longName"`
+						ShortName                  string   `json:"shortName"`
+					} `json:"meta"`
+				} `json:"response"`
+			} `json:"result"`
+		} `json:"spark"`
+	}
+	if json.Unmarshal(raw, &j) != nil {
+		return nil
+	}
+	var out []sparkRow
+	for _, r := range j.Spark.Result {
+		if len(r.Response) == 0 || r.Response[0].Meta == nil {
+			continue
+		}
+		m := r.Response[0].Meta
+		if m.RegularMarketPrice == nil || *m.RegularMarketPrice == 0 || math.IsNaN(*m.RegularMarketPrice) {
+			continue
+		}
+		name := m.LongName
+		if name == "" {
+			name = m.ShortName
+		}
+		chg := 0.0
+		if m.RegularMarketChangePercent != nil {
+			chg = *m.RegularMarketChangePercent
+		}
+		out = append(out, sparkRow{r.Symbol, name, *m.RegularMarketPrice, chg, m.RegularMarketVolume})
+	}
+	return out
+}
+
+// IndiaRow is one row of the India screener.
+type IndiaRow struct {
+	Ticker    string  `json:"ticker"`
+	Symbol    string  `json:"symbol"`
+	Name      string  `json:"name"`
+	Price     jsonx.F `json:"price"`
+	ChangePct jsonx.F `json:"changePct"`
+	Volume    jsonx.F `json:"volume"`
+	Sector    string  `json:"sector"`
+	Live      bool    `json:"live"`
+}
+
+// IndiaScreener is the Nifty 100 with live prices from Yahoo.
+func IndiaScreener(ctx context.Context) ([]IndiaRow, error) {
+	ctx = detach(ctx)
+	if !YahooAvailable() {
+		return nil, errors.New("Yahoo is rate limiting this connection, so Indian stocks are back in a few minutes")
+	}
+	return cached("screener:india", time.Minute, func() ([]IndiaRow, error) {
+		sector := make(map[string]string, len(NSETickers))
+		syms := make([]string, 0, len(NSETickers))
+		for _, r := range NSETickers {
+			k := r.Ticker + ".NS"
+			if _, dup := sector[k]; !dup {
+				syms = append(syms, k)
+			}
+			sector[k] = r.Sector
+		}
+		var chunks [][]string
+		for i := 0; i < len(syms); i += 20 {
+			chunks = append(chunks, syms[i:min(i+20, len(syms))])
+		}
+		parts := make([][]byte, len(chunks))
+		errs := make([]error, len(chunks))
+		var wg sync.WaitGroup
+		for i, c := range chunks {
+			wg.Go(func() {
+				enc := make([]string, len(c))
+				for k, s := range c {
+					enc[k] = encodeURIComponent(s)
+				}
+				parts[i], errs[i] = getRaw(ctx, "https://query1.finance.yahoo.com/v7/finance/spark?symbols="+
+					strings.Join(enc, ",")+"&range=1d&interval=1d", yahooHeaders)
+			})
+		}
+		wg.Wait()
+		for _, err := range errs {
+			if err != nil {
+				yahooFailed(err)
+				mark("yahoo", false, err)
+				return nil, err
+			}
+		}
+		mark("yahoo", true, nil)
+		out := []IndiaRow{}
+		for _, p := range parts {
+			for _, r := range parseSpark(p) {
+				out = append(out, IndiaRow{
+					Ticker:    strings.TrimSuffix(r.Yahoo, ".NS"),
+					Symbol:    "YAHOO:" + r.Yahoo,
+					Name:      r.Name,
+					Price:     jsonx.F(r.Price),
+					ChangePct: jsonx.F(r.ChangePct),
+					Volume:    jsonx.F(r.Volume),
+					Sector:    sector[r.Yahoo],
+					Live:      true,
+				})
+			}
+		}
+		return out, nil
+	})
+}

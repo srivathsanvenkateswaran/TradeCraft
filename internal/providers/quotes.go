@@ -1,0 +1,260 @@
+package providers
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"tradecraft/internal/httpx"
+	"tradecraft/internal/jsonx"
+)
+
+// Quote is the latest price and day change for one symbol, or the reason there is none.
+type Quote struct {
+	Price     float64
+	ChangePct float64
+	Volume    float64
+	Status    json.RawMessage // Nasdaq's market status, when it sent one
+	Error     string
+}
+
+// MarshalJSON writes {price, changePct, volume[, status]} or {error}, as the Node app does.
+func (q Quote) MarshalJSON() ([]byte, error) {
+	if q.Error != "" {
+		return json.Marshal(map[string]string{"error": q.Error})
+	}
+	var b bytes.Buffer
+	b.WriteString(`{"price":`)
+	b.Write(jsonx.Num(q.Price))
+	b.WriteString(`,"changePct":`)
+	b.Write(jsonx.Num(q.ChangePct))
+	b.WriteString(`,"volume":`)
+	b.Write(jsonx.Num(q.Volume))
+	if q.Status != nil {
+		b.WriteString(`,"status":`)
+		b.Write(q.Status)
+	}
+	b.WriteByte('}')
+	return b.Bytes(), nil
+}
+
+// parallel runs fn for each index with at most n at once.
+func parallel(count, n int, fn func(i int)) {
+	sem := make(chan struct{}, n)
+	var wg sync.WaitGroup
+	for i := range count {
+		sem <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-sem }()
+			fn(i)
+		})
+	}
+	wg.Wait()
+}
+
+// GetQuotes is the latest price and day change for a list of symbols (watchlists, paper trading,
+// heatmaps), keyed by resolved id. Symbols that don't resolve are left out.
+func GetQuotes(ctx context.Context, symbols []string) map[string]Quote {
+	ctx = detach(ctx)
+	out := map[string]Quote{}
+	var mu sync.Mutex
+	resolved := make([]*Symbol, len(symbols))
+	parallel(len(symbols), 16, func(i int) {
+		if s, err := Resolve(ctx, symbols[i]); err == nil {
+			resolved[i] = &s
+		}
+	})
+	var binance []string
+	var us []*Symbol
+	for _, r := range resolved {
+		if r == nil {
+			continue
+		}
+		if r.Exchange == "BINANCE" && !strings.HasSuffix(r.Ticker, ".P") {
+			binance = append(binance, r.Ticker)
+		}
+		if r.Exchange == "US" {
+			us = append(us, r)
+		}
+	}
+	if len(binance) > 0 && !httpx.Offline {
+		sort.Strings(binance)
+		list, _ := json.Marshal(binance)
+		raw, err := cached("binance:24h:"+strings.Join(binance, ","), 3*time.Second, func() ([]byte, error) {
+			return binanceGet(ctx, "/api/v3/ticker/24hr?symbols="+encodeURIComponent(string(list)))
+		})
+		if err == nil {
+			var rows []struct {
+				Symbol             string `json:"symbol"`
+				LastPrice          jnum   `json:"lastPrice"`
+				PriceChangePercent jnum   `json:"priceChangePercent"`
+				QuoteVolume        jnum   `json:"quoteVolume"`
+			}
+			if json.Unmarshal(raw, &rows) == nil {
+				for _, r := range rows {
+					out["BINANCE:"+r.Symbol] = Quote{Price: float64(r.LastPrice), ChangePct: float64(r.PriceChangePercent), Volume: float64(r.QuoteVolume)}
+				}
+			}
+		}
+	}
+	if len(us) > 0 && !httpx.Offline {
+		tickers := make([]string, len(us))
+		for i, r := range us {
+			tickers[i] = r.Ticker
+		}
+		if live, err := nasdaqLiveQuotes(ctx, tickers, ""); err == nil {
+			for _, r := range us {
+				if q, ok := live[r.Ticker]; ok {
+					out[r.ID] = q
+				}
+			}
+		}
+	}
+	var todo []*Symbol
+	for _, r := range resolved {
+		if r == nil {
+			continue
+		}
+		if _, ok := out[r.ID]; !ok {
+			todo = append(todo, r)
+		}
+	}
+	parallel(len(todo), 8, func(i int) {
+		r := todo[i]
+		var q Quote
+		chart, err := GetCandles(ctx, r.ID, "1D", 3)
+		if err != nil {
+			q.Error = err.Error()
+		} else if len(chart.Candles) == 0 {
+			q.Error = "Cannot read properties of undefined (reading 'close')"
+		} else {
+			c := chart.Candles
+			lastBar := c[len(c)-1]
+			q.Price, q.Volume = lastBar.Close, lastBar.Volume
+			if len(c) > 1 {
+				prev := c[len(c)-2]
+				q.ChangePct = (lastBar.Close - prev.Close) / prev.Close * 100
+			}
+		}
+		mu.Lock()
+		out[r.ID] = q
+		mu.Unlock()
+	})
+	return out
+}
+
+// Spread is a live bid and ask (GET /api/spread).
+type Spread struct {
+	Symbol    string  `json:"symbol"`
+	Bid       float64 `json:"bid"`
+	Ask       float64 `json:"ask"`
+	SpreadPct float64 `json:"spreadPct"`
+	Source    string  `json:"source"`
+}
+
+// GetSpread is the live bid and ask for the tester's spread setting. Only the crypto exchanges
+// publish one for free.
+func GetSpread(ctx context.Context, rawSymbol string) (Spread, error) {
+	ctx = detach(ctx)
+	s, err := Resolve(ctx, rawSymbol)
+	if err != nil {
+		return Spread{}, err
+	}
+	var bid, ask float64
+	var source string
+	pair := ""
+	if len(s.Ticker) >= 2 { // ticker.slice(0, -2)
+		pair = s.Ticker[:len(s.Ticker)-2]
+	}
+	switch {
+	case s.Exchange == "BINANCE" && strings.HasSuffix(s.Ticker, ".P"):
+		raw, err := binanceFuturesGet(ctx, "/fapi/v1/ticker/bookTicker?symbol="+encodeURIComponent(pair))
+		if err != nil {
+			return Spread{}, err
+		}
+		var r struct{ BidPrice, AskPrice jnum }
+		json.Unmarshal(raw, &r)
+		bid, ask, source = float64(r.BidPrice), float64(r.AskPrice), "Binance futures"
+	case s.Exchange == "BYBIT":
+		var j struct {
+			RetCode jnum   `json:"retCode"`
+			RetMsg  string `json:"retMsg"`
+			Result  struct {
+				List []struct {
+					Bid1Price jnum `json:"bid1Price"`
+					Ask1Price jnum `json:"ask1Price"`
+				} `json:"list"`
+			} `json:"result"`
+		}
+		if err := getJSON(ctx, "https://api.bybit.com/v5/market/tickers?category=linear&symbol="+encodeURIComponent(pair), nil, &j); err != nil {
+			return Spread{}, err
+		}
+		if j.RetCode != 0 {
+			return Spread{}, fmt.Errorf("Bybit: %s", j.RetMsg)
+		}
+		if len(j.Result.List) == 0 {
+			return Spread{}, errors.New("Cannot read properties of undefined (reading 'bid1Price')")
+		}
+		bid, ask, source = float64(j.Result.List[0].Bid1Price), float64(j.Result.List[0].Ask1Price), "Bybit"
+	case s.Exchange == "BLOFIN":
+		var j struct {
+			Code json.RawMessage `json:"code"`
+			Msg  string          `json:"msg"`
+			Data []struct {
+				BidPrice jnum `json:"bidPrice"`
+				AskPrice jnum `json:"askPrice"`
+			} `json:"data"`
+		}
+		if err := getJSON(ctx, "https://openapi.blofin.com/api/v1/market/tickers?instId="+encodeURIComponent(blofinInst(pair)), nil, &j); err != nil {
+			return Spread{}, err
+		}
+		if string(j.Code) != `"0"` {
+			return Spread{}, fmt.Errorf("BloFin: %s", j.Msg)
+		}
+		if len(j.Data) == 0 {
+			return Spread{}, errors.New("Cannot read properties of undefined (reading 'bidPrice')")
+		}
+		bid, ask, source = float64(j.Data[0].BidPrice), float64(j.Data[0].AskPrice), "BloFin"
+	case s.Exchange == "BINANCE":
+		raw, err := binanceGet(ctx, "/api/v3/ticker/bookTicker?symbol="+encodeURIComponent(s.Ticker))
+		if err != nil {
+			return Spread{}, err
+		}
+		var r struct{ BidPrice, AskPrice jnum }
+		json.Unmarshal(raw, &r)
+		bid, ask, source = float64(r.BidPrice), float64(r.AskPrice), "Binance"
+	case s.Exchange == "COINBASE":
+		var r struct{ Bid, Ask jnum }
+		if err := getJSON(ctx, "https://api.exchange.coinbase.com/products/"+encodeURIComponent(s.Ticker)+"/ticker", nil, &r); err != nil {
+			return Spread{}, err
+		}
+		bid, ask, source = float64(r.Bid), float64(r.Ask), "Coinbase"
+	case s.Exchange == "KRAKEN":
+		var j krakenReply
+		if err := getJSON(ctx, "https://api.kraken.com/0/public/Ticker?pair="+encodeURIComponent(s.Ticker), nil, &j); err != nil {
+			return Spread{}, err
+		}
+		if len(j.Error) > 0 {
+			return Spread{}, fmt.Errorf("Kraken: %s", strings.Join(j.Error, ", "))
+		}
+		entries := orderedObject(j.Result)
+		if len(entries) == 0 {
+			return Spread{}, errors.New("Cannot read properties of undefined (reading 'b')")
+		}
+		var r struct{ B, A []jnum }
+		json.Unmarshal(entries[0].Val, &r)
+		bid, ask, source = at(r.B, 0), at(r.A, 0), "Kraken"
+	default:
+		return Spread{}, badInput("A live spread is only published for crypto (Binance, Bybit, BloFin, Coinbase and Kraken). Enter one by hand for this market.")
+	}
+	if !(bid > 0 && ask >= bid) {
+		return Spread{}, fmt.Errorf("%s sent no usable bid and ask", source)
+	}
+	return Spread{Symbol: s.ID, Bid: bid, Ask: ask, SpreadPct: 200 * (ask - bid) / (ask + bid), Source: source}, nil
+}
