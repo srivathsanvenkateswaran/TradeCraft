@@ -145,5 +145,16 @@ func (c Conv) Label(v float64) string {
 	return FormatPrice(c.From(v))
 }
 
+// PriceLabel is Label for the price p (formatPrice). In Log it doesn't go through the logical value,
+// which rounds: 1,000,000 would come back just below a million and read "1,000,000.00" instead of
+// "1.00M".
+func (c Conv) PriceLabel(p float64) string {
+	switch c.mode() {
+	case Percent, Indexed:
+		return c.Label(c.To(p))
+	}
+	return FormatPrice(p)
+}
+
 // Range is a price scale's range in logical units.
 type Range struct{ Min, Max float64 }

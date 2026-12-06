@@ -221,3 +221,29 @@ func TestModesOnDegenerateData(t *testing.T) {
 	// Dragged far out, a log scale's top price overflows; it draws no ticks rather than hanging.
 	done(t, "overflow", func() { ManualPriceScale(600, Range{-500, 500}, Conv{Mode: Log}, false).Ticks(FontSize, 0.01) })
 }
+
+// A price's label is the one its tick has, and in Log the price isn't rounded on the way.
+func TestPriceLabel(t *testing.T) {
+	for _, tc := range []struct {
+		c    Conv
+		p    float64
+		want string
+	}{
+		{Conv{}, 1e6, "1.00M"},
+		{Conv{Mode: Log}, 1e6, "1.00M"},
+		{Conv{Mode: Log}, 50000.25, "50,000.25"},
+		{Conv{Mode: Percent, Base: 80}, 60, "−25.00%"},
+		{Conv{Mode: Percent, Base: 80}, 80, "0.00%"},
+		{Conv{Mode: Indexed, Base: 80}, 60, "75.00"},
+		{Conv{Mode: Percent}, 60, "60.00"}, // no base
+	} {
+		if got := tc.c.PriceLabel(tc.p); got != tc.want {
+			t.Errorf("%+v: %v reads %q, want %q", tc.c, tc.p, got, tc.want)
+		}
+	}
+	for p := 1e-6; p < 1e9; p *= 10 { // where FormatPrice changes its digits
+		if got, want := (Conv{Mode: Log}).PriceLabel(p), FormatPrice(p); got != want {
+			t.Errorf("log: %v reads %q, want %q", p, got, want)
+		}
+	}
+}

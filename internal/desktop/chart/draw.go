@@ -36,6 +36,7 @@ type batch struct {
 	pfOver                         []rect       // what is on top of one of them
 	pfStrokes                      [][4]dash.Pt // one diagonal of each X
 	upVol, downVol, grid, dash     []rect
+	base                           []rect // see baseLine
 	volRest, volCut, volOver       []rect // see drawVolume
 	xs                             []float64
 	cols                           []scale.Column
@@ -84,9 +85,9 @@ func (c *Chart) volume(f *frame) {
 // drawVolume draws the volume histogram over the series and the price line, which are in the batch.
 //
 // Its colour is corrected for how Gio blends (see Theme.onBg), and that depends on what is under it. So
-// the columns are cut along the bars and the price line, and each part gets its own correction.
-// Where a column is over its own colour, the browser's result is that colour and nothing is drawn.
-// Lines that aren't rectangles have no such part. Over them the colour is the background's.
+// the columns are cut along the bars, the price line and the base line, and each part gets its own
+// correction. Where a column is over its own colour, the browser's result is that colour and nothing is
+// drawn. Lines that aren't rectangles have no such part. Over them the colour is the background's.
 func (c *Chart) drawVolume(ops *op.Ops, f *frame) {
 	c.volume(f)
 	b, th := &c.batch, &c.Theme
@@ -103,7 +104,7 @@ func (c *Chart) drawVolume(ops *op.Ops, f *frame) {
 		for _, under := range []struct { // what is on top first
 			rects []rect
 			col   color.NRGBA
-		}{{b.dash, line}, {b.upBorder, th.Up}, {b.downBorder, th.Down}, {b.up, th.Up}, {b.down, th.Down}} {
+		}{{b.dash, line}, {b.upBorder, th.Up}, {b.downBorder, th.Down}, {b.up, th.Up}, {b.down, th.Down}, {b.base, th.BaseLine}} {
 			if len(under.rects) == 0 {
 				continue
 			}

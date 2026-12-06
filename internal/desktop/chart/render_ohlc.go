@@ -15,6 +15,9 @@ import (
 // The wick is in two pieces above and below the body. With borders the body is what is inside
 // them, and a hollow candle that closed at or above its open has none.
 //
+// On an inverted scale the library's wicks end a row earlier, at the high and at the low, and so do
+// these.
+//
 // Lightweight Charts paints one bar after the other. Neighbours overlap where a body is wider than
 // the bar spacing, from 2.5 to 3 dp and under 1 dp, and the later one is on top. Here each colour
 // is one path, so what the next bar covers is cut away instead.
@@ -67,11 +70,15 @@ func (c *Chart) candleRects(f *frame, body, border, wick bool) {
 			x0 := f.px(f.view.X(float64(i))) - wickW/2
 			x1 := x0 + wickW
 			x0, wickEnd = min(max(x0, wickEnd), x1-1), x1
-			if high := f.px(f.ps.Y(bar.High)); high < r.y0 {
-				*dst = appendUncovered(*dst, rect{x0, high, x1, r.y0}, over)
+			y0, y1 := f.px(f.ps.Y(bar.High)), f.px(f.ps.Y(bar.Low))+1
+			if y0 > y1 { // inverted
+				y0, y1 = y1, y0
 			}
-			if low := f.px(f.ps.Y(bar.Low)) + 1; low > r.y1 {
-				*dst = appendUncovered(*dst, rect{x0, r.y1, x1, low}, over)
+			if y0 < r.y0 {
+				*dst = appendUncovered(*dst, rect{x0, y0, x1, r.y0}, over)
+			}
+			if y1 > r.y1 {
+				*dst = appendUncovered(*dst, rect{x0, r.y1, x1, y1}, over)
 			}
 		}
 		if border {
@@ -138,8 +145,9 @@ func (c *Chart) ohlcBarRects(f *frame) {
 	for i := f.dlo; i <= f.dhi; i++ {
 		bar := d.bars[i]
 		x := f.px(f.view.X(float64(i)))
-		r := rect{x - half, f.px(f.ps.Y(bar.High)) - half, x - half + line, 0}
-		r.y1 = max(f.px(f.ps.Y(bar.Low))+half, r.y0+line)
+		high, low := f.px(f.ps.Y(bar.High)), f.px(f.ps.Y(bar.Low))
+		r := rect{x - half, min(high, low) - half, x - half + line, 0}
+		r.y1 = max(max(high, low)+half, r.y0+line)
 		if per == 1 {
 			b.ohlc = append(b.ohlc, r)
 			continue
@@ -186,7 +194,8 @@ func (c *Chart) mergedRects(f *frame) {
 		if d.bars[i-1].Close < from {
 			dst = &c.batch.down
 		}
-		*dst = append(*dst, rect{x, f.px(f.ps.Y(high)), x + 1, f.px(f.ps.Y(low)) + 1})
+		y0, y1 := f.px(f.ps.Y(high)), f.px(f.ps.Y(low))
+		*dst = append(*dst, rect{x, min(y0, y1), x + 1, max(y0, y1) + 1})
 	}
 }
 

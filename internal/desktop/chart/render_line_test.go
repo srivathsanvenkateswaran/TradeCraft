@@ -14,6 +14,7 @@ import (
 	"gioui.org/op"
 
 	"tradecraft/internal/desktop/chart/dash"
+	"tradecraft/internal/desktop/chart/scale"
 	"tradecraft/internal/desktop/theme"
 	"tradecraft/internal/series"
 )
@@ -244,26 +245,33 @@ func TestColumnPixelsMatchLightweightCharts(t *testing.T) {
 		b.Open, b.High, b.Low, b.Close = b.Open-mid, b.High-mid, b.Low-mid, b.Close-mid
 	}
 	c, _ := typeChart(Columns, bars)
-	for _, ratio := range []float32{1, 1.25, 1.5, 2, 3} {
-		for _, spacing := range []float64{0.5, 0.7, 0.9, 1, 1.3, 2, 2.2, 2.5, 3, 4.1, 5, 8, 12.3, 20} {
-			for _, right := range []float64{8, -30.37} {
-				f := frameAt(t, c, spacing, right, ratio)
-				name := fmt.Sprintf("%g dp, %g×, offset %g", spacing, ratio, right)
-				want, got := newCanvas(f), newCanvas(f)
-				lwcColumns(want, f, &c.disp)
-				c.seriesRects(f)
-				for k, rs := range [][]rect{c.batch.up, c.batch.down} {
-					path := newCanvas(f)
-					for _, r := range rs {
-						path.fillRect(1, r.x0, r.y0, r.x1-r.x0, r.y1-r.y0)
-						got.fillRect(uint8(1+k), r.x0, r.y0, r.x1-r.x0, r.y1-r.y0)
+	for _, tc := range []struct {
+		mode     scale.Mode
+		inverted bool
+	}{{scale.Normal, false}, {scale.Normal, true}, {scale.Log, false}, {scale.Percent, true}} {
+		c.SetMode(tc.mode)
+		c.SetInverted(tc.inverted)
+		for _, ratio := range []float32{1, 1.25, 1.5, 2, 3} {
+			for _, spacing := range []float64{0.5, 0.7, 0.9, 1, 1.3, 2, 2.2, 2.5, 3, 4.1, 5, 8, 12.3, 20} {
+				for _, right := range []float64{8, -30.37} {
+					f := frameAt(t, c, spacing, right, ratio)
+					name := fmt.Sprintf("mode %d, inverted %v, %g dp, %g×, offset %g", tc.mode, tc.inverted, spacing, ratio, right)
+					want, got := newCanvas(f), newCanvas(f)
+					lwcColumns(want, f, &c.disp)
+					c.seriesRects(f)
+					for k, rs := range [][]rect{c.batch.up, c.batch.down} {
+						path := newCanvas(f)
+						for _, r := range rs {
+							path.fillRect(1, r.x0, r.y0, r.x1-r.x0, r.y1-r.y0)
+							got.fillRect(uint8(1+k), r.x0, r.y0, r.x1-r.x0, r.y1-r.y0)
+						}
+						if n, sum := bytes.Count(path.pix, []byte{1}), clippedArea(f, rs); n != sum {
+							t.Fatalf("%s: the columns in path %d cover %d pixels with an area of %d: they overlap", name, k, n, sum)
+						}
 					}
-					if n, sum := bytes.Count(path.pix, []byte{1}), clippedArea(f, rs); n != sum {
-						t.Fatalf("%s: the columns in path %d cover %d pixels with an area of %d: they overlap", name, k, n, sum)
+					if i := firstDiff(want.pix, got.pix); i >= 0 {
+						t.Fatalf("%s: pixel (%d,%d) is %d, Lightweight Charts' is %d", name, i%want.w, i/want.w, got.pix[i], want.pix[i])
 					}
-				}
-				if i := firstDiff(want.pix, got.pix); i >= 0 {
-					t.Fatalf("%s: pixel (%d,%d) is %d, Lightweight Charts' is %d", name, i%want.w, i/want.w, got.pix[i], want.pix[i])
 				}
 			}
 		}

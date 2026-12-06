@@ -18,6 +18,7 @@ import (
 // scroll (two fingers sideways, or Shift with a wheel) pans, and a trackpad pinch zooms the
 // way Chrome's ctrl+wheel pinch events do. The crosshair stays on while dragging.
 func (c *Chart) handleInput(gtx layout.Context) {
+	c.handleKeys(gtx)
 	area := clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops)
 	event.Op(gtx.Ops, c)
 	pointer.CursorCrosshair.Add(gtx.Ops)
@@ -73,6 +74,44 @@ func (c *Chart) handleInput(gtx layout.Context) {
 			if dx != 0 {
 				c.view.Pan(scale.WheelPan(dx))
 			}
+		}
+	}
+}
+
+// handleKeys applies the shortcuts of TradingView's price scale menu: ⌥L and ⌥P switch the log and
+// percent scales on and off, ⌥I turns the scale upside down.
+//
+// On macOS ⌥ with a letter types another character (¬, π, and ⌥I starts an accent), but Gio names
+// the key by what it types without ⌥, so the names are the plain letters.
+//
+// The filters need no focus, so they also match while a text field has it.
+func (c *Chart) handleKeys(gtx layout.Context) {
+	toggle := func(m scale.Mode) {
+		if c.mode == m {
+			m = scale.Normal
+		}
+		c.SetMode(m)
+	}
+	for {
+		ev, ok := gtx.Event(
+			key.Filter{Name: "L", Required: key.ModAlt},
+			key.Filter{Name: "P", Required: key.ModAlt},
+			key.Filter{Name: "I", Required: key.ModAlt},
+		)
+		if !ok {
+			return
+		}
+		e, ok := ev.(key.Event)
+		if !ok || e.State != key.Press {
+			continue
+		}
+		switch e.Name {
+		case "L":
+			toggle(scale.Log)
+		case "P":
+			toggle(scale.Percent)
+		case "I":
+			c.SetInverted(!c.inverted)
 		}
 	}
 }

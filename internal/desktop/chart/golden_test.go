@@ -54,7 +54,7 @@ type goldenCase struct {
 	Type     Type
 	Theme    Theme
 	Scale    float32
-	Conv     scale.Conv // not applied until the chart has scale modes, and neither is Inverted
+	Conv     scale.Conv // only its Mode: the chart works out the rest from the bars in view
 	Inverted bool
 }
 
@@ -88,6 +88,8 @@ func goldenChart(gc goldenCase) *Chart {
 		Symbol: fixture.Symbol, Tf: fixture.Tf, Provider: fixture.Provider,
 		Bars: bars, Time: scale.TimeFormat{TimeVisible: true},
 	})
+	c.SetMode(gc.Conv.Mode)
+	c.SetInverted(gc.Inverted)
 	return c
 }
 

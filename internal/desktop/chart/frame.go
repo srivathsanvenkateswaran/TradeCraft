@@ -72,8 +72,10 @@ type frame struct {
 
 // compute works out the frame's scales. The price axis is as wide as its widest label, and
 // the labels depend on the visible bars, which depend on the plot width: so compute lays out
-// with last frame's width and lays out again only if the labels no longer fit. Layout skips it
-// when preKey says nothing it reads has changed.
+// with last frame's width and lays out again only if the labels no longer fit. After the first
+// time the axis only gets wider, so that this ends. In Percent and Indexed another first bar changes
+// every label, and it can take a few rounds. Layout skips it when preKey says nothing it reads has
+// changed.
 func (c *Chart) compute(gtx layout.Context) (frame, bool) {
 	f := frame{ratio: float64(gtx.Metric.PxPerDp), size: gtx.Constraints.Max, hover: -1}
 	c.ratio = f.ratio
@@ -87,17 +89,20 @@ func (c *Chart) compute(gtx layout.Context) (frame, bool) {
 	// A new series is shown from its last 160 bars with the final plot width, so the reset
 	// is redone if the axis width changes.
 	fresh := c.fresh
-	for pass := 0; pass < 2; pass++ {
+	for pass := 0; pass < 5; pass++ {
 		c.fresh = fresh
 		if !c.computeScales(gtx, &f) {
 			return f, false
 		}
 		need := c.priceAxisWidth(gtx, &f)
-		if need > c.axisW || need < c.axisW-axisShrink {
+		if need > c.axisW || pass == 0 && need < c.axisW-axisShrink {
 			c.axisW = need
 			continue
 		}
 		break
+	}
+	if !c.auto && c.manual == nil {
+		c.freeze(&f)
 	}
 	c.setHover(&f)
 	return f, true
@@ -167,7 +172,12 @@ func (c *Chart) computeScales(gtx layout.Context, f *frame) bool {
 		last = d.bars[f.lineIdx].Close
 	}
 	f.minMove = scale.MinMove(scale.Precision(last))
-	f.ps = scale.NewPriceScale(f.plotH, pmin, pmax, f.minMove)
+	if conv := c.conv(f); c.manual != nil && conv.Mode == c.mode {
+		conv.Log = c.manualLog
+		f.ps = scale.ManualPriceScale(f.plotH, *c.manual, conv, c.inverted)
+	} else {
+		f.ps = scale.NewPriceScaleIn(f.plotH, pmin, pmax, f.minMove, conv, c.inverted)
+	}
 	f.vs = scale.PriceScale{}
 	if f.volume {
 		f.vs = scale.NewVolumeScale(f.plotH, vmax)
@@ -175,6 +185,25 @@ func (c *Chart) computeScales(gtx layout.Context, f *frame) bool {
 	f.ticks = f.ps.Ticks(fontSize, f.minMove)
 	f.labels = scale.Labels(c.view, &c.marks, d.times, fontSize, c.data.Time)
 	return true
+}
+
+// conv is the mode the frame is drawn in. Percent and Indexed measure from the close of the first
+// bar in view that has one (Series.firstValue). Without such a bar, or when the close is 0, there
+// is nothing to measure from and the frame shows prices.
+func (c *Chart) conv(f *frame) scale.Conv {
+	if c.mode != scale.Percent && c.mode != scale.Indexed {
+		return scale.Conv{Mode: c.mode}
+	}
+	for _, b := range c.disp.bars[f.lo : f.hi+1] {
+		if !finite(b.Close) {
+			continue
+		}
+		if b.Close == 0 {
+			break
+		}
+		return scale.Conv{Mode: c.mode, Base: b.Close}
+	}
+	return scale.Conv{}
 }
 
 // setHover puts the crosshair of f where the pointer is. It is the only part of a frame that
@@ -200,15 +229,15 @@ func (c *Chart) shows(l Overlay) bool { return len(l.Values) == len(c.disp.bars)
 func (c *Chart) priceAxisWidth(gtx layout.Context, f *frame) int {
 	var labels []string
 	if len(f.ticks) > 0 {
-		labels = append(labels, scale.FormatPrice(f.ticks[0].Price), scale.FormatPrice(f.ticks[len(f.ticks)-1].Price))
+		labels = append(labels, f.ticks[0].Label, f.ticks[len(f.ticks)-1].Label)
 	}
 	if f.tagIdx >= 0 {
-		labels = append(labels, scale.FormatPrice(c.disp.bars[f.tagIdx].Close))
+		labels = append(labels, f.ps.Conv.PriceLabel(c.disp.bars[f.tagIdx].Close))
 	}
 	top, bot := f.ps.Price(1), f.ps.Price(f.plotH-2)
 	labels = append(labels,
-		scale.FormatPrice(math.Floor(math.Min(top, bot))+0.11111111111111),
-		scale.FormatPrice(math.Ceil(math.Max(top, bot))-0.11111111111111))
+		f.ps.Conv.PriceLabel(math.Floor(math.Min(top, bot))+0.11111111111111),
+		f.ps.Conv.PriceLabel(math.Ceil(math.Max(top, bot))-0.11111111111111))
 	w := 0.0
 	for _, s := range labels {
 		w = math.Max(w, float64(c.measure(gtx, s, font.Normal).X)/f.ratio)

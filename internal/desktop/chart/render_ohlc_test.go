@@ -224,6 +224,11 @@ func (c *canvas) fillRect(col uint8, x, y, w, h int) {
 
 // lwcCandles paints with candlesticks-renderer.ts's loops, one after the other, with later bars
 // over earlier ones.
+//
+// It differs in one thing. On an inverted scale the library starts a wick at the high, which is
+// below the body then, and gives it a negative height up to the body's top, and the other one the same
+// way. They go behind the body, where the browser UI's hollow candles let them show through. Here
+// hollow candles stay empty.
 func lwcCandles(c *canvas, f *frame, d *display) {
 	border := d.typ == HollowCandles
 	hr := f.ratio
@@ -237,7 +242,7 @@ func lwcCandles(c *canvas, f *frame, d *display) {
 			if !d.up(i) {
 				col = 2
 			}
-			draw(i, centre(f, i), y(max(b.Open, b.Close)), y(min(b.Open, b.Close)), y(b.High), y(b.Low), col)
+			draw(i, centre(f, i), min(y(b.Open), y(b.Close)), max(y(b.Open), y(b.Close)), y(b.High), y(b.Low), col)
 		}
 	}
 	patch := func(prev *int, left, right int) int {
@@ -249,6 +254,11 @@ func lwcCandles(c *canvas, f *frame, d *display) {
 	each(func(_, x, top, bottom, high, low int, col uint8) {
 		right := x - wick/2 + wick - 1
 		left := patch(&prev, x-wick/2, right)
+		if f.ps.Inverted && border {
+			c.fillRect(col, left, low+1, right-left+1, max(0, top-low-1))
+			c.fillRect(col, left, bottom+1, right-left+1, max(0, high-bottom-1))
+			return
+		}
 		c.fillRect(col, left, high, right-left+1, top-high)
 		c.fillRect(col, left, bottom+1, right-left+1, low-bottom)
 	})
@@ -305,7 +315,7 @@ func lwcBars(c *canvas, f *frame, d *display) {
 		centre := centre(f, i)
 		bodyLeft := centre - half
 		bodyRight := bodyLeft + line - 1
-		bodyTop, bodyBottom := y(b.High)-half, y(b.Low)+half
+		bodyTop, bodyBottom := min(y(b.High), y(b.Low))-half, max(y(b.High), y(b.Low))+half
 		bodyHeight := max(bodyBottom-bodyTop, line)
 		c.fillRect(col, bodyLeft, bodyTop, line, bodyHeight)
 		side := int(math.Ceil(float64(barWidth) * 1.5))
@@ -333,8 +343,18 @@ func lwcBars(c *canvas, f *frame, d *display) {
 // the same all the same.
 func TestOHLCPixelsMatchLightweightCharts(t *testing.T) {
 	bars := fixtureBars(t, 3000)
-	for _, typ := range []Type{Candles, HollowCandles, Bars, Renko} {
+	for _, tc := range []struct {
+		typ      Type
+		mode     scale.Mode
+		inverted bool
+	}{
+		{Candles, scale.Normal, false}, {HollowCandles, scale.Normal, false}, {Bars, scale.Normal, false}, {Renko, scale.Normal, false},
+		{Candles, scale.Normal, true}, {HollowCandles, scale.Log, true}, {Bars, scale.Percent, true}, {Candles, scale.Log, false},
+	} {
+		typ := tc.typ
 		c, _ := typeChart(typ, bars)
+		c.SetMode(tc.mode)
+		c.SetInverted(tc.inverted)
 		for _, ratio := range []float32{1, 1.25, 1.5, 2, 3} {
 			for _, spacing := range []float64{0.5, 0.7, 0.9, 1, 1.3, 2, 2.2, 2.5, 2.8, 3, 3.5, 4.1, 5, 6, 8, 10, 12.3, 20} {
 				for _, right := range []float64{8, -30.37} {
@@ -342,7 +362,7 @@ func TestOHLCPixelsMatchLightweightCharts(t *testing.T) {
 						continue // merged columns, which Lightweight Charts doesn't have
 					}
 					f := frameAt(t, c, spacing, right, ratio)
-					name := fmt.Sprintf("%s at %g dp, %g×, offset %g", typ.ID(), spacing, ratio, right)
+					name := fmt.Sprintf("%s in mode %d, inverted %v, at %g dp, %g×, offset %g", typ.ID(), tc.mode, tc.inverted, spacing, ratio, right)
 					want, got := newCanvas(f), newCanvas(f)
 					if typ == Bars {
 						lwcBars(want, f, &c.disp)

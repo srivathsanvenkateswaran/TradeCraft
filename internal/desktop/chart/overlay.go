@@ -43,10 +43,10 @@ func (c *Chart) drawOverlay(gtx layout.Context, f *frame) {
 	if f.tagIdx >= 0 {
 		tagCol := c.barColor(f.tagIdx)
 		last := c.disp.bars[f.tagIdx].Close
-		c.priceTag(gtx, f, f.ps.Y(last), 0, scale.FormatPrice(last), tagCol, contrast(tagCol))
+		c.priceTag(gtx, f, f.ps.Y(last), 0, f.ps.Conv.PriceLabel(last), tagCol, contrast(tagCol))
 	}
 	if f.hover >= 0 {
-		c.priceTag(gtx, f, f.hoverY, crossPadY, scale.FormatPrice(f.ps.Price(f.hoverY)), c.Theme.CrosshairLabel, contrast(c.Theme.CrosshairLabel))
+		c.priceTag(gtx, f, f.hoverY, crossPadY, f.ps.Conv.PriceLabel(f.ps.Price(f.hoverY)), c.Theme.CrosshairLabel, contrast(c.Theme.CrosshairLabel))
 	}
 	ac.Pop()
 

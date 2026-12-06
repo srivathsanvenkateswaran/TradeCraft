@@ -66,6 +66,15 @@ type Chart struct {
 	fresh   bool // reset the view on the next layout, once the plot width is known
 	hold    hold
 
+	mode     scale.Mode
+	inverted bool
+	auto     bool // fit the price scale to the bars in view
+	// manual is what the price scale shows while auto is off, in the units of mode. It is nil with
+	// auto on, and until a frame has a range to keep (see freeze). manualLog is the log formula the
+	// range was made with, without which it means nothing in Log.
+	manual    *scale.Range
+	manualLog scale.LogFormula
+
 	// Pointer state, in the chart's local device pixels.
 	hover    f32.Point
 	hovering bool
@@ -93,12 +102,13 @@ type Chart struct {
 
 // New makes a chart that draws text with shaper.
 func New(shaper *text.Shaper, th Theme) *Chart {
-	return &Chart{Theme: th, shaper: shaper, BatchPaths: true, ShowVolume: true}
+	return &Chart{Theme: th, shaper: shaper, BatchPaths: true, ShowVolume: true, auto: true}
 }
 
 // SetSeries shows a new symbol or timeframe: it replaces the data and resets the view to the
-// latest bars, as the browser does when it loads a chart. The chart type stays. The chart
-// keeps d and its slices.
+// latest bars, as the browser does when it loads a chart. It turns auto scale on, as a range kept
+// for other prices can leave the plot empty. The chart type, the mode and whether the scale is
+// inverted stay. The chart keeps d and its slices.
 func (c *Chart) SetSeries(d *Data) {
 	c.data = d
 	c.reset(c.disp.typ)
@@ -115,7 +125,8 @@ func (c *Chart) SetLines(lines []Overlay) {
 }
 
 // SetType shows the data as another chart type and resets the view to the latest bars, as the
-// browser does. An overlay needs a value for each bar the new type shows (see DisplayBars).
+// browser does, and turns auto scale on. An overlay needs a value for each bar the new type shows
+// (see DisplayBars).
 func (c *Chart) SetType(t Type) { c.reset(t) }
 
 // Type is the chart type.
@@ -125,6 +136,7 @@ func (c *Chart) Type() Type { return c.disp.typ }
 func (c *Chart) reset(t Type) {
 	c.dataVer++
 	c.fresh, c.hold = true, hold{}
+	c.SetAutoScale(true)
 	var raw []series.Candle
 	var shift int64
 	if c.data != nil {
@@ -133,6 +145,48 @@ func (c *Chart) reset(t Type) {
 	c.disp = buildDisplay(t, raw, shift)
 	c.setWeights(0)
 	c.view.N = len(c.disp.bars)
+}
+
+// SetMode sets what the price axis measures and turns auto scale on. Percent and Indexed measure
+// from the close of the first bar in view. A frame in which that is 0, or no bar in view has one,
+// shows prices.
+func (c *Chart) SetMode(m scale.Mode) {
+	c.mode = m
+	c.SetAutoScale(true)
+}
+
+// Mode is what the price axis measures.
+func (c *Chart) Mode() scale.Mode { return c.mode }
+
+// SetInverted puts low prices at the top. Volume stays the right way up.
+func (c *Chart) SetInverted(on bool) { c.inverted = on }
+
+// Inverted is whether low prices are at the top.
+func (c *Chart) Inverted() bool { return c.inverted }
+
+// SetAutoScale turns fitting the price scale to the bars in view on or off. Off keeps the range that
+// is on screen. If that one is for another mode, type or series than the chart has now, it keeps
+// what the next frame fits.
+func (c *Chart) SetAutoScale(on bool) {
+	if on {
+		c.auto, c.manual, c.manualLog = true, nil, scale.LogFormula{}
+		return
+	}
+	c.auto = false
+	if c.manual == nil && c.lastOK && !c.fresh {
+		c.freeze(&c.last)
+	}
+}
+
+// AutoScale is whether the price scale fits the bars in view.
+func (c *Chart) AutoScale() bool { return c.auto }
+
+// freeze keeps f's price range as the manual one, if it is in the units of the mode.
+func (c *Chart) freeze(f *frame) {
+	if f.ps.Conv.Mode == c.mode {
+		r := f.ps.Range()
+		c.manual, c.manualLog = &r, f.ps.Conv.Log
+	}
 }
 
 // setWeights works out the time weights and marks again from display bar first on.

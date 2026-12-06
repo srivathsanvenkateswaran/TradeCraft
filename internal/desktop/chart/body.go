@@ -28,10 +28,10 @@ type preKey struct {
 	locale   system.Locale
 	theme    Theme
 	typ      Type
-	conv     scale.Conv // this and the next three stay zero until the chart has scale modes
+	conv     scale.Conv // without its base, which comes from data and view
 	inverted bool
 	auto     bool
-	manual   scale.Range
+	manual   scale.Range // zero without one; conv.Log is its formula
 	volume   bool
 	batch    bool // BatchPaths
 }
@@ -43,18 +43,25 @@ type bodyKey struct {
 }
 
 func (c *Chart) preKey(gtx layout.Context) preKey {
-	return preKey{
-		data:    c.dataVer,
-		view:    c.view,
-		size:    gtx.Constraints.Max,
-		ratio:   gtx.Metric.PxPerDp,
-		ratioSp: gtx.Metric.PxPerSp,
-		locale:  gtx.Locale,
-		theme:   c.Theme,
-		typ:     c.disp.typ,
-		volume:  c.ShowVolume,
-		batch:   c.BatchPaths,
+	k := preKey{
+		data:     c.dataVer,
+		view:     c.view,
+		size:     gtx.Constraints.Max,
+		ratio:    gtx.Metric.PxPerDp,
+		ratioSp:  gtx.Metric.PxPerSp,
+		locale:   gtx.Locale,
+		theme:    c.Theme,
+		typ:      c.disp.typ,
+		conv:     scale.Conv{Mode: c.mode, Log: c.manualLog},
+		inverted: c.inverted,
+		auto:     c.auto,
+		volume:   c.ShowVolume,
+		batch:    c.BatchPaths,
 	}
+	if c.manual != nil {
+		k.manual = *c.manual
+	}
+	return k
 }
 
 // nextFrame is the frame to draw now, in c.last. When only the pointer moved since the last one
@@ -112,6 +119,9 @@ func (c *Chart) drawBody(gtx layout.Context, f *frame) {
 	}
 	c.fillRects(ops, b.grid, c.Theme.onBg(c.Theme.Grid))
 
+	c.baseLine(f)
+	c.fillRects(ops, b.base, c.Theme.BaseLine)
+
 	// From here on the order is the one in which web/js/chart.js adds its series, as Lightweight
 	// Charts draws them: the main series with its price line, volume, the overlays.
 	c.seriesRects(f)
@@ -144,9 +154,8 @@ func (c *Chart) drawBody(gtx layout.Context, f *frame) {
 	ac := clip.Rect(f.priceAxis()).Push(ops)
 	tx := ax + f.px(float64(scale.Round(textInset)))
 	for _, t := range f.ticks {
-		s := scale.FormatPrice(t.Price)
-		y := float64(t.Y*f.ratio) + c.inkMiddle(gtx, s, font.Normal)
-		c.axisText(gtx, s, c.Theme.Text, font.Normal, tx, scale.Round(y))
+		y := float64(t.Y*f.ratio) + c.inkMiddle(gtx, t.Label, font.Normal)
+		c.axisText(gtx, t.Label, c.Theme.Text, font.Normal, tx, scale.Round(y))
 	}
 	ac.Pop()
 
@@ -164,6 +173,20 @@ func (c *Chart) drawBody(gtx layout.Context, f *frame) {
 		c.axisText(gtx, l.Text, c.Theme.Text, w, f.px(l.X)-c.measure(gtx, l.Text, w).X/2, ay+scale.Round(y))
 	}
 	tc.Pop()
+}
+
+// baseLine lays out the line at the price that Percent and Indexed measure from in batch's base. It is
+// ported from TradingView Lightweight Charts, Apache-2.0,
+// src/views/pane/series-horizontal-base-line-pane-view.ts, whose defaults web/js/chart.js leaves as
+// they are. In the other modes there is none.
+func (c *Chart) baseLine(f *frame) {
+	b := &c.batch
+	b.base = b.base[:0]
+	if m := f.ps.Conv.Mode; m == scale.Percent || m == scale.Indexed {
+		lw := f.lineWidth()
+		y := f.px(f.ps.Y(f.ps.Conv.Base)) - lw/2
+		b.base = append(b.base, rect{0, y, f.plot.Dx(), y + lw})
+	}
 }
 
 // seriesRects lays out the bars in batch's up, down, upBorder and downBorder, as the chart type
