@@ -12,6 +12,7 @@ import (
 	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
+	"gioui.org/text"
 	"gioui.org/unit"
 	"gioui.org/widget"
 
@@ -200,16 +201,77 @@ func (c *Chart) legend(gtx layout.Context, f *frame) {
 // Gio's shaper caches recent layouts, so re-shaping the same labels each frame is cheap.
 func (c *Chart) text(gtx layout.Context, s string, size unit.Sp, col color.NRGBA, w font.Weight) (op.CallOp, image.Point) {
 	m := op.Record(gtx.Ops)
-	sz := c.label(gtx, gtx.Ops, s, size, col, w)
-	return m.Stop(), sz
+	d := c.label(gtx, gtx.Ops, s, size, col, w)
+	return m.Stop(), d.Size
+}
+
+// axisText draws s in the axes' size, with its baseline from (x, base) on.
+func (c *Chart) axisText(gtx layout.Context, s string, col color.NRGBA, w font.Weight, x, base int) {
+	m := op.Record(gtx.Ops)
+	d := c.label(gtx, gtx.Ops, s, fontSize, col, w)
+	drawAt(gtx.Ops, m.Stop(), image.Pt(x, base-(d.Size.Y-d.Baseline)))
+}
+
+// axisFontPx is the size the axes' text is drawn in, in device pixels.
+func axisFontPx(gtx layout.Context) float64 { return float64(gtx.Sp(fontSize)) }
+
+// textMetrics is what a canvas' measureText gives for a string, in units of the font size. How the
+// axes' labels are placed with it is ported from TradingView Lightweight Charts, Apache-2.0,
+// src/model/text-width-cache.ts.
+type textMetrics struct {
+	width           float64
+	ascent, descent float64 // how far the ink reaches above and below the baseline
+	middle          float64 // how far above the baseline the middle of the em box is (textBaseline "middle")
+}
+
+// metrics measures s. It doesn't depend on the size the text is drawn in, as Gio doesn't hint.
+func (c *Chart) metrics(gtx layout.Context, s string, w font.Weight) textMetrics {
+	const em = 512 // device pixels, enough for the rounding to 1/64 of one not to matter
+	fnt := c.Theme.Font
+	fnt.Weight = w
+	c.shaper.LayoutString(text.Parameters{Font: fnt, PxPerEm: em * 64, MaxLines: 1, MaxWidth: 1 << 20, Locale: gtx.Locale}, s)
+	var m textMetrics
+	top, bottom := math.Inf(1), math.Inf(-1)
+	for g, ok := c.shaper.NextGlyph(); ok; g, ok = c.shaper.NextGlyph() {
+		m.width += float64(g.Advance) / (64 * em)
+		if g.Bounds.Min.Y < g.Bounds.Max.Y {
+			top, bottom = min(top, float64(g.Bounds.Min.Y)/(64*em)), max(bottom, float64(g.Bounds.Max.Y)/(64*em))
+		}
+		if a, d := float64(g.Ascent), float64(g.Descent); a+d > 0 {
+			m.middle = (a/(a+d) - d/(a+d)) / 2
+		}
+	}
+	if top < bottom {
+		m.ascent, m.descent = -top, bottom
+	}
+	return m
+}
+
+// inkMiddle is how far above the baseline the middle of the ink of s is, in device pixels, in the
+// axes' size. A label is centred on a line by having its baseline that far below it, which is
+// TextWidthCache.yMidCorrection. It measures the digits from 2 on as 0.
+func (c *Chart) inkMiddle(gtx layout.Context, s string, w font.Weight) float64 {
+	m := c.metrics(gtx, zeros(s, '2'), w)
+	return float64((m.ascent - m.descent) / 2 * axisFontPx(gtx))
+}
+
+// zeros is s with a 0 for every digit from first on, which the library measures so that labels don't
+// change their size and place with each price.
+func zeros(s string, first rune) string {
+	return strings.Map(func(r rune) rune {
+		if r >= first && r <= '9' {
+			return '0'
+		}
+		return r
+	}, s)
 }
 
 // measure is the size text drawn with text would have, without drawing it.
 func (c *Chart) measure(gtx layout.Context, s string, w font.Weight) image.Point {
-	return c.label(gtx, &c.scratch, s, fontSize, c.Theme.Text, w)
+	return c.label(gtx, &c.scratch, s, fontSize, c.Theme.Text, w).Size
 }
 
-func (c *Chart) label(gtx layout.Context, ops *op.Ops, s string, size unit.Sp, col color.NRGBA, w font.Weight) image.Point {
+func (c *Chart) label(gtx layout.Context, ops *op.Ops, s string, size unit.Sp, col color.NRGBA, w font.Weight) layout.Dimensions {
 	gtx.Ops = ops
 	cm := op.Record(ops)
 	paint.ColorOp{Color: col}.Add(ops)
@@ -217,7 +279,7 @@ func (c *Chart) label(gtx layout.Context, ops *op.Ops, s string, size unit.Sp, c
 	gtx.Constraints = layout.Constraints{Max: image.Pt(1<<20, 1<<20)}
 	fnt := c.Theme.Font
 	fnt.Weight = w
-	return widget.Label{MaxLines: 1}.Layout(gtx, c.shaper, fnt, size, s, mat).Size
+	return widget.Label{MaxLines: 1}.Layout(gtx, c.shaper, fnt, size, s, mat)
 }
 
 func drawAt(ops *op.Ops, call op.CallOp, pt image.Point) {

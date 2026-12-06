@@ -20,14 +20,16 @@ import (
 const (
 	fontSize     = scale.FontSize
 	axisBorder   = 1.0
-	axisTick     = 5.0                                  // tickLength
-	axisPadInner = fontSize / 12.0 * axisTick           // paddingInner and paddingOuter
-	labelOffset  = 5.0                                  // Constants.LabelOffset
-	tagPadY      = 2.5 / 12 * fontSize                  // price label paddingTop and paddingBottom
-	timePadY     = 3.0 / 12 * fontSize                  // time axis paddingTop and paddingBottom
-	timePadX     = 9.0 / 12 * fontSize                  // crosshair time label paddingHorizontal
-	timeBottom   = 4.0 / 12 * fontSize                  // labelBottomOffset
-	textInset    = axisBorder + axisTick + axisPadInner // where axis text starts
+	axisTick     = 5.0                                             // tickLength
+	axisPadInner = fontSize / 12.0 * axisTick                      // paddingInner and paddingOuter
+	labelOffset  = 5.0                                             // Constants.LabelOffset
+	tagPadY      = 2.5 / 12 * fontSize                             // price label paddingTop and paddingBottom
+	crossPadY    = 2.0 / 12 * fontSize                             // what the crosshair's price label has on top of that
+	timePadY     = 3.0 / 12 * fontSize                             // time axis paddingTop and paddingBottom
+	timePadX     = 9.0 / 12 * fontSize                             // crosshair time label paddingHorizontal
+	timeTextY    = axisBorder + axisTick + timePadY + fontSize/2.0 // the middle of the text
+	timeBottom   = 4.0 / 12 * fontSize                             // labelBottomOffset
+	textInset    = axisTick + axisPadInner                         // where a price label's text starts; a tick's is rounded to dp
 	// axisShrink is how much narrower the labels must get before the price axis shrinks,
 	// so it doesn't jitter by a pixel as prices change.
 	axisShrink = 6

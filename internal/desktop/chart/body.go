@@ -141,9 +141,11 @@ func (c *Chart) drawBody(gtx layout.Context, f *frame) {
 	ax := f.plot.Max.X
 	paint.FillShape(ops, c.Theme.Border, clip.Rect{Min: image.Pt(ax, 0), Max: image.Pt(ax+lw, f.plot.Max.Y)}.Op())
 	ac := clip.Rect(f.priceAxis()).Push(ops)
+	tx := ax + f.px(float64(scale.Round(textInset)))
 	for _, t := range f.ticks {
-		call, sz := c.text(gtx, scale.FormatPrice(t.Price), fontSize, c.Theme.Text, font.Normal)
-		drawAt(ops, call, image.Pt(ax+f.px(textInset), f.px(t.Y)-sz.Y/2))
+		s := scale.FormatPrice(t.Price)
+		y := float64(t.Y*f.ratio) + c.inkMiddle(gtx, s, font.Normal)
+		c.axisText(gtx, s, c.Theme.Text, font.Normal, tx, scale.Round(y))
 	}
 	ac.Pop()
 
@@ -151,14 +153,14 @@ func (c *Chart) drawBody(gtx layout.Context, f *frame) {
 	ay := f.plot.Max.Y
 	paint.FillShape(ops, c.Theme.Border, clip.Rect{Min: image.Pt(0, ay), Max: image.Pt(f.size.X, ay+lw)}.Op())
 	tc := clip.Rect(f.timeAxis()).Push(ops)
-	yMid := ay + f.px(axisBorder+axisTick+timePadY+fontSize/2)
 	for _, l := range f.labels {
 		w := font.Normal
 		if l.Bold {
 			w = font.Bold
 		}
-		call, sz := c.text(gtx, l.Text, fontSize, c.Theme.Text, w)
-		drawAt(ops, call, image.Pt(f.px(l.X)-sz.X/2, yMid-sz.Y/2))
+		// Unlike the other labels these have the middle of the em box on the line, whatever the text.
+		y := float64(timeTextY*f.ratio) + float64(c.metrics(gtx, l.Text, w).middle*axisFontPx(gtx))
+		c.axisText(gtx, l.Text, c.Theme.Text, w, f.px(l.X)-c.measure(gtx, l.Text, w).X/2, ay+scale.Round(y))
 	}
 	tc.Pop()
 }

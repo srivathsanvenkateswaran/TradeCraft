@@ -85,6 +85,75 @@ func TestTimeAxisHeight(t *testing.T) {
 	}
 }
 
+// What Chrome's measureText gives for Inter at 11 px. It is the canvas' middle and ink that the axis
+// labels are placed by.
+func TestTextMetricsMatchTheBrowser(t *testing.T) {
+	c := testChart()
+	for _, tc := range []struct {
+		s                              string
+		w                              font.Weight
+		width, ascent, descent, middle float64 // dp
+	}{
+		{"54,000.00", font.Normal, 53.458, 8.110, 1.928, 3.3125},
+		{"15:00", font.Normal, 28.048, 8.110, 0.107, 3.3125},
+		{"Dec", font.Bold, 20.969, 8.003, 0.118, 3.3125},
+	} {
+		m := c.metrics(c.gtx(), tc.s, tc.w)
+		for _, v := range []struct {
+			name      string
+			got, want float64
+		}{{"width", m.width, tc.width}, {"ascent", m.ascent, tc.ascent}, {"descent", m.descent, tc.descent}, {"middle", m.middle, tc.middle}} {
+			if got := v.got * fontSize; math.Abs(got-v.want) > 0.05 {
+				t.Errorf("%q: %s %.3f, Chrome's is %.3f", tc.s, v.name, got, v.want)
+			}
+		}
+	}
+}
+
+// The boxes behind the last price, the crosshair's price and its time, in device pixels. The rows are
+// from screenshots of the browser UI, with a plot of 920 × 572 dp.
+func TestTagBoxesMatchTheBrowser(t *testing.T) {
+	// The pointer was at 229 dp. The browser turns that into a price and back, and ends up just below
+	// it, which matters at 1.5×: there it is half a pixel.
+	const lastY, hoverY = 405.888, 229 - 1e-9
+	for _, tc := range []struct {
+		ratio             float64
+		last, cross, time [2]int // rows
+	}{
+		{1, [2]int{398, 415}, [2]int{220, 239}, [2]int{572, 595}},
+		{1.25, [2]int{498, 517}, [2]int{274, 299}, [2]int{715, 744}},
+		{1.5, [2]int{598, 621}, [2]int{329, 358}, [2]int{858, 893}},
+		{2, [2]int{796, 828}, [2]int{438, 478}, [2]int{1144, 1190}},
+	} {
+		f := &frame{ratio: tc.ratio, plotW: 920, plotH: 572}
+		f.plot = image.Rect(0, 0, f.px(920), f.px(572))
+		last, cross := f.priceTagBox(lastY, 0, 54), f.priceTagBox(hoverY, crossPadY, 54)
+		if got := [2]int{last.Min.Y, last.Max.Y}; got != tc.last {
+			t.Errorf("%v×: the last price is in rows %v, want %v", tc.ratio, got, tc.last)
+		}
+		if got := [2]int{cross.Min.Y, cross.Max.Y}; got != tc.cross {
+			t.Errorf("%v×: the crosshair's price is in rows %v, want %v", tc.ratio, got, tc.cross)
+		}
+		if want := f.px(1 + 5 + 2*55.0/12 + 54); last.Min.X != f.plot.Max.X || last.Dx() != want {
+			t.Errorf("%v×: the last price is in columns %d to %d, want %d from %d on", tc.ratio, last.Min.X, last.Max.X, want, f.plot.Max.X)
+		}
+		x1, box := f.timeTagBox(551.5, 98)
+		if got := [2]int{box.Min.Y, box.Max.Y}; got != tc.time {
+			t.Errorf("%v×: the time is in rows %v, want %v", tc.ratio, got, tc.time)
+		}
+		if want := 494.5; x1 != want || box.Min.X != f.px(want) || box.Max.X != f.px(want+98+16.5) {
+			t.Errorf("%v×: the time is in columns %d to %d, from %v dp", tc.ratio, box.Min.X, box.Max.X, x1)
+		}
+		// At the edges it stays within the plot, give or take the half dp it is drawn on.
+		if x1, _ := f.timeTagBox(3, 98); x1 != 0.5 {
+			t.Errorf("%v×: at the left edge the time starts at %v dp", tc.ratio, x1)
+		}
+		if x1, _ := f.timeTagBox(918, 98); x1 != 805.5 {
+			t.Errorf("%v×: at the right edge the time starts at %v dp", tc.ratio, x1)
+		}
+	}
+}
+
 // The price tag shows the last visible bar; the price line stays on the last bar.
 func TestTagFollowsTheLastVisibleBar(t *testing.T) {
 	c := testChart()

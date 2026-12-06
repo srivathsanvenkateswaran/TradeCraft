@@ -1,3 +1,7 @@
+// The tags are ported from TradingView Lightweight Charts, Apache-2.0,
+// src/renderers/price-axis-view-renderer.ts, src/renderers/time-axis-view-renderer.ts and
+// src/views/price-axis/crosshair-price-axis-view.ts.
+
 package chart
 
 import (
@@ -39,10 +43,10 @@ func (c *Chart) drawOverlay(gtx layout.Context, f *frame) {
 	if f.tagIdx >= 0 {
 		tagCol := c.barColor(f.tagIdx)
 		last := c.disp.bars[f.tagIdx].Close
-		c.priceTag(gtx, f, f.ps.Y(last), scale.FormatPrice(last), tagCol, contrast(tagCol))
+		c.priceTag(gtx, f, f.ps.Y(last), 0, scale.FormatPrice(last), tagCol, contrast(tagCol))
 	}
 	if f.hover >= 0 {
-		c.priceTag(gtx, f, f.hoverY, scale.FormatPrice(f.ps.Price(f.hoverY)), c.Theme.CrosshairLabel, contrast(c.Theme.CrosshairLabel))
+		c.priceTag(gtx, f, f.hoverY, crossPadY, scale.FormatPrice(f.ps.Price(f.hoverY)), c.Theme.CrosshairLabel, contrast(c.Theme.CrosshairLabel))
 	}
 	ac.Pop()
 
@@ -55,32 +59,53 @@ func (c *Chart) drawOverlay(gtx layout.Context, f *frame) {
 	c.legend(gtx, f)
 }
 
-// priceTag is a filled label on the price axis centred on y (dp), as PriceAxisViewRenderer
-// draws the last-value and crosshair labels: border, tick and paddings around the text, the
-// outer corners rounded.
-func (c *Chart) priceTag(gtx layout.Context, f *frame, y float64, s string, bg, fg color.NRGBA) {
-	r := f.ratio
-	call, sz := c.text(gtx, s, fontSize, fg, font.Normal)
-	h := int(math.Round((fontSize + 2*tagPadY) * r))
+// priceTag is a filled label on the price axis centred on y (dp), as PriceAxisViewRenderer draws
+// the last-value and crosshair labels, with pad dp more above and below the text than the former.
+func (c *Chart) priceTag(gtx layout.Context, f *frame, y, pad float64, s string, bg, fg color.NRGBA) {
+	w := c.metrics(gtx, zeros(s, '2'), font.Normal).width * axisFontPx(gtx) / f.ratio
+	box := f.priceTagBox(y, pad, math.Ceil(w))
+	rad := f.px(2)
+	paint.FillShape(gtx.Ops, bg, clip.RRect{Rect: box, NE: rad, SE: rad}.Op(gtx.Ops))
+	base := float64(box.Min.Y+box.Max.Y)/2 + c.inkMiddle(gtx, s, font.Normal)
+	c.axisText(gtx, s, fg, font.Normal, box.Min.X+f.px(textInset), scale.Round(base))
+}
+
+// priceTagBox is the box of a priceTag with a text w dp wide: border, tick and paddings around it.
+func (f *frame) priceTagBox(y, pad, w float64) image.Rectangle {
+	h := f.px(fontSize + 2*(tagPadY+pad))
 	if h%2 != f.lineWidth()%2 {
 		h++
 	}
-	top := int(math.Round(y*r)) - h/2
-	ax := f.plot.Max.X
-	w := int(math.Round((axisBorder+axisTick+2*axisPadInner)*r)) + sz.X
-	rad := int(math.Round(2 * r))
-	paint.FillShape(gtx.Ops, bg, clip.RRect{Rect: image.Rect(ax, top, ax+w, top+h), NE: rad, SE: rad}.Op(gtx.Ops))
-	drawAt(gtx.Ops, call, image.Pt(ax+int(math.Round(textInset*r)), top+(h-sz.Y)/2))
+	top := f.px(y) - h/2
+	return image.Rect(f.plot.Max.X, top, f.plot.Max.X+f.px(axisBorder+axisTick+2*axisPadInner+w), top+h)
 }
 
-// timeTag is the hovered bar's time on the time axis, kept within the plot's width.
+// timeTag is the hovered bar's time on the time axis, as TimeAxisViewRenderer draws it.
 func (c *Chart) timeTag(gtx layout.Context, f *frame) {
-	call, sz := c.text(gtx, scale.CrosshairTime(c.disp.times[f.hover], c.data.Time), fontSize, contrast(c.Theme.CrosshairLabel), font.Normal)
-	w := sz.X + 2*f.px(timePadX)
-	x := f.px(f.view.X(float64(f.hover))) - w/2
-	x = max(0, min(x, f.plot.Dx()-w))
+	s := scale.CrosshairTime(c.disp.times[f.hover], c.data.Time)
+	w := c.metrics(gtx, zeros(s, '1'), font.Normal).width * axisFontPx(gtx) / f.ratio
+	x1, box := f.timeTagBox(f.view.X(float64(f.hover)), float64(scale.Round(w)))
+	rad := f.px(2)
+	paint.FillShape(gtx.Ops, c.Theme.CrosshairLabel, clip.RRect{Rect: box, SE: rad, SW: rad}.Op(gtx.Ops))
+	// Centred by "Apr0" whatever the time is, so that the text doesn't move up and down.
+	base := float64(timeTextY*f.ratio) + c.inkMiddle(gtx, "Apr0", font.Normal)
+	c.axisText(gtx, s, contrast(c.Theme.CrosshairLabel), font.Normal, f.px(x1+timePadX), f.plot.Max.Y+scale.Round(base))
+}
+
+// timeTagBox is the box of the time tag at x dp with a text w dp wide, and its left edge in dp. The
+// box is kept within the plot's width and covers the axis' border.
+func (f *frame) timeTagBox(x, w float64) (x1 float64, box image.Rectangle) {
+	w += 2 * timePadX
+	left := func() float64 { return math.Floor(x-w/2) + 0.5 }
+	x1 = left()
+	if x1 < 0 {
+		x -= x1
+		x1 = left()
+	} else if over := x1 + w - f.plotW; over > 0 {
+		x -= over
+		x1 = left()
+	}
 	ay := f.plot.Max.Y
-	top, bot := ay+f.lineWidth(), ay+f.px(axisBorder+axisTick+fontSize+2*timePadY)
-	paint.FillShape(gtx.Ops, c.Theme.CrosshairLabel, clip.Rect{Min: image.Pt(x, top), Max: image.Pt(x+w, bot)}.Op())
-	drawAt(gtx.Ops, call, image.Pt(x+f.px(timePadX), (top+bot)/2-sz.Y/2))
+	h := f.px(math.Ceil(axisBorder + axisTick + fontSize + 2*timePadY))
+	return x1, image.Rect(f.px(x1), ay, f.px(x1+w), ay+h)
 }

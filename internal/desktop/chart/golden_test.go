@@ -480,6 +480,96 @@ func (z zoom) layout(t *testing.T, c *Chart, ops *op.Ops, size image.Point) imag
 	return px
 }
 
+// The digits on the axes are centred where Chrome has them. Lightweight Charts puts the middle of a
+// price's ink, comma included, on its tick or in the middle of its tag, so the digits are a little
+// higher. Times on the axis have the middle of the font's em box in a fixed place, and the time tag
+// the middle of the ink of "Apr0". Chrome's numbers are for Inter. As in Chrome a baseline is on a
+// whole device pixel, so a label can be half a pixel off.
+func TestAxisLabelsMatchTheBrowser(t *testing.T) {
+	const (
+		price   = -0.91 // dp from the tick or the middle of the tag to the middle of the digits
+		time    = 13.56 // and from the plot's bottom edge
+		timeTag = 13.18
+	)
+	for _, ratio := range []float32{1, 1.25, 1.5, 2} {
+		t.Run(fmt.Sprintf("%g×", ratio), func(t *testing.T) {
+			c := goldenChart(goldenCase{Type: Candles, Theme: Dark})
+			var ops op.Ops
+			size := layoutChart(t, c, &ops, goldenSize, ratio)
+			img := renderOps(t, &ops, size)
+			f := &c.last
+			r := f.ratio
+			// middle is the middle row, in device pixels, of the first glyph in box, which is on an
+			// otherwise plain background. An edge pixel counts for as much of it as it covers.
+			middle := func(box image.Rectangle) float64 {
+				bg := img.RGBAAt(box.Min.X, box.Min.Y)
+				dist := func(x, y int) float64 {
+					p := img.RGBAAt(x, y)
+					return float64(max(absDiff(p.R, bg.R), absDiff(p.G, bg.G), absDiff(p.B, bg.B)))
+				}
+				full, left := 0.0, box.Max.X
+				for x := box.Max.X - 1; x >= box.Min.X; x-- {
+					for y := box.Min.Y; y < box.Max.Y; y++ {
+						d := dist(x, y)
+						if full = max(full, d); d > 60 {
+							left = x
+						}
+					}
+				}
+				top, bottom := math.Inf(1), math.Inf(-1)
+				for y := box.Min.Y; y < box.Max.Y; y++ {
+					row := 0.0
+					for x := left; x < min(box.Max.X, left+f.px(5)); x++ {
+						row = max(row, dist(x, y)/full)
+					}
+					if row > 0.12 {
+						top, bottom = min(top, float64(y+1)-row), max(bottom, float64(y)+row)
+					}
+				}
+				return (top + bottom) / 2
+			}
+			check := func(name string, got, want float64) {
+				t.Helper()
+				if off := got - want*r; math.Abs(off) > 0.5+0.35 {
+					t.Errorf("%s: the digits' middle is at %.2f px, %.2f from where Chrome has it", name, got, off)
+				}
+			}
+			ax := f.plot.Max.X
+			axis := func(y, h float64) image.Rectangle { // h dp above and below y
+				return image.Rect(ax+f.px(4), f.px(y-h), ax+f.px(60), f.px(y+h))
+			}
+			lastY := f.ps.Y(c.disp.bars[f.tagIdx].Close)
+			n, sum := 0, 0.0
+			for _, tick := range f.ticks {
+				if math.Abs(tick.Y-lastY) > 20 && math.Abs(tick.Y-f.hoverY) > 22 && tick.Y > 10 && tick.Y < f.plotH-10 {
+					got := middle(axis(tick.Y, 8))
+					check(tick.Label, got, tick.Y+price)
+					sum += got/r - tick.Y
+					n++
+				}
+			}
+			if mean := sum / float64(n); n < 8 || math.Abs(mean-price) > 0.35 {
+				t.Errorf("the digits of %d ticks are %.2f dp from them on average, want %v", n, mean, price)
+			}
+			for name, tag := range map[string]image.Rectangle{
+				"last price":      f.priceTagBox(lastY, 0, 50),
+				"crosshair price": f.priceTagBox(f.hoverY, crossPadY, 50),
+			} {
+				mid := float64(tag.Min.Y+tag.Max.Y) / 2 / r
+				check(name, middle(axis(mid, 7)), mid+price)
+			}
+			ay := f.plot.Max.Y
+			for _, l := range f.labels {
+				if x := f.px(l.X); !l.Bold && x > f.px(20) && x < ax-f.px(20) && math.Abs(l.X-f.view.X(float64(f.hover))) > 90 {
+					check(l.Text, middle(image.Rect(x-f.px(16), ay+f.px(4), x+f.px(16), ay+f.px(26)))-float64(ay), time)
+				}
+			}
+			x := f.px(f.view.X(float64(f.hover)))
+			check("crosshair time", middle(image.Rect(x-f.px(59), ay+f.px(4), x-f.px(30), ay+f.px(21)))-float64(ay), timeTag)
+		})
+	}
+}
+
 // A line is drawn as pieces that overlap on the inner side of each bend, in one path (see
 // strokePieces). That needs Gio to fill what more than one of them covers. If a new version of Gio
 // fills by another rule, the bends get holes and this fails.
