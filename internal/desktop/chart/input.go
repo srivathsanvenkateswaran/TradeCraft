@@ -1,6 +1,14 @@
+// The axes' drags and clicks follow TradingView Lightweight Charts, Apache-2.0,
+// src/gui/price-axis-widget.ts, src/gui/time-axis-widget.ts and src/gui/mouse-event-handler.ts.
+
 package chart
 
 import (
+	"image"
+	"math"
+	"time"
+
+	"gioui.org/f32"
 	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
@@ -10,21 +18,74 @@ import (
 	"tradecraft/internal/desktop/chart/scale"
 )
 
-// handleInput registers the chart's pointer area and applies this frame's pointer events.
-// Gio reports positions in the chart's local device pixels; the view works in dp.
+const (
+	doubleClick = 500 * time.Millisecond // from the first press to the second (Delay.ResetClick)
+	// clickSlop is how far the pointer can be from a press, in dp across and down together, for it to
+	// be a click and not a drag, and for a second press to make it a double click. The library's
+	// limits are 5 whole pixels, not included.
+	clickSlop = 4
+)
+
+// axisDrag is a press on an axis and what it has become. The zero value is none.
+type axisDrag struct {
+	axis     event.Tag // &Chart.priceAxis or &Chart.timeAxis
+	startPos f32.Point // in the chart's local device pixels
+	double   bool      // the second press of a double click
+	moved    bool      // further than clickSlop: a drag, even if it comes back
+
+	// What the drag started from, and the size and scale of the chart then. They are zero until it
+	// first changes something.
+	prices scale.Range
+	view   scale.View
+	size   image.Point
+	ratio  float64
+}
+
+// axisPress is the last press on an axis that a double click can start with.
+type axisPress struct {
+	axis event.Tag
+	at   time.Duration
+	pos  f32.Point
+}
+
+// addInput registers the chart's pointer areas for the frame in c.last, with their cursors. The axes
+// are within the chart's own area, which so gets their events, too.
+func (c *Chart) addInput(gtx layout.Context) {
+	defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
+	event.Op(gtx.Ops, c)
+	f := &c.last
+	if f.plot.Empty() {
+		return
+	}
+	plot := clip.Rect(f.plot).Push(gtx.Ops)
+	pointer.CursorCrosshair.Add(gtx.Ops)
+	plot.Pop()
+	price := clip.Rect(f.priceAxis()).Push(gtx.Ops)
+	event.Op(gtx.Ops, &c.priceAxis)
+	if c.canStretchPrice() {
+		pointer.CursorNorthSouthResize.Add(gtx.Ops)
+	}
+	price.Pop()
+	axis := clip.Rect(f.timeAxis()).Push(gtx.Ops)
+	event.Op(gtx.Ops, &c.timeAxis)
+	pointer.CursorEastWestResize.Add(gtx.Ops)
+	axis.Pop()
+}
+
+// handleInput applies this frame's events. Gio reports positions in the chart's local device
+// pixels; the view works in dp.
 //
-// The mapping is the browser's (Lightweight Charts' defaults): drag pans, vertical scroll
-// (a mouse wheel, or two fingers up and down on a trackpad) zooms at the pointer, horizontal
-// scroll (two fingers sideways, or Shift with a wheel) pans, and a trackpad pinch zooms the
-// way Chrome's ctrl+wheel pinch events do. The crosshair stays on while dragging.
+// The mapping is the browser's (Lightweight Charts' defaults): dragging the plot pans, and scrolls
+// the prices when auto scale is off. Vertical scroll (a mouse wheel, or two fingers up and down on a
+// trackpad) zooms at the pointer, also with Ctrl, which is how a pinch on a Windows touchpad arrives.
+// Horizontal scroll (two fingers sideways, or Shift with a wheel) pans, and a trackpad pinch zooms
+// the way Chrome's ctrl+wheel pinch events do. The crosshair stays on while the plot is dragged.
+// Dragging an axis stretches it and a double click there resets it.
 func (c *Chart) handleInput(gtx layout.Context) {
 	c.handleKeys(gtx)
-	area := clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops)
-	event.Op(gtx.Ops, c)
-	pointer.CursorCrosshair.Add(gtx.Ops)
-	area.Pop()
+	c.handleAxis(gtx, &c.priceAxis)
+	c.handleAxis(gtx, &c.timeAxis)
 	r := float64(gtx.Metric.PxPerDp)
-	ready := c.ready() && r > 0
 	for {
 		ev, ok := gtx.Event(pointer.Filter{
 			Target:  c,
@@ -39,24 +100,30 @@ func (c *Chart) handleInput(gtx layout.Context) {
 		if !ok {
 			continue
 		}
+		ready := c.ready() && r > 0
 		switch e.Kind {
 		case pointer.Press:
 			c.hover, c.hovering = e.Position, true
-			if e.Buttons.Contain(pointer.ButtonPrimary) {
-				c.dragging, c.dragX = true, e.Position.X
+			if e.Buttons.Contain(pointer.ButtonPrimary) && image.Pt(int(e.Position.X), int(e.Position.Y)).In(c.last.plot) {
+				c.dragging, c.dragPos = true, e.Position
 			}
 		case pointer.Drag:
 			if c.dragging && ready {
-				c.view.Pan(float64(e.Position.X-c.dragX) / r)
+				c.view.Pan(float64(e.Position.X-c.dragPos.X) / r)
+				c.scrollPrice(float64(c.dragPos.Y)/r, float64(e.Position.Y)/r)
 			}
-			c.dragX = e.Position.X
+			c.dragPos = e.Position
 			c.hover, c.hovering = e.Position, true
 		case pointer.Release:
 			c.dragging = false
 			c.hover = e.Position
-		case pointer.Cancel, pointer.Leave:
-			// Cancel carries no position: the pointer was taken away, which is a leave.
-			c.dragging, c.hovering = false, false
+		case pointer.Leave:
+			// A drag goes on outside the chart.
+			c.hovering = false
+		case pointer.Cancel:
+			// Cancel carries no position: the pointer was taken away, which is a leave. Gio also sends
+			// it when the window loses the focus, and then the release of a held key never comes.
+			c.dragging, c.hovering, c.heldKey = false, false, ""
 		case pointer.Move, pointer.Enter:
 			c.hover, c.hovering = e.Position, true
 		case pointer.Scroll:
@@ -78,11 +145,152 @@ func (c *Chart) handleInput(gtx layout.Context) {
 	}
 }
 
-// handleKeys applies the shortcuts of TradingView's price scale menu: ⌥L and ⌥P switch the log and
-// percent scales on and off, ⌥I turns the scale upside down.
+// scrollPrice moves the prices with a drag of the plot from y0 to y1, in dp. It does nothing while
+// auto scale is on.
+func (c *Chart) scrollPrice(y0, y1 float64) {
+	ps := c.last.ps
+	// A range that the last frame couldn't use, because it fell back to prices, stays as it is.
+	if c.manual == nil || !c.lastOK || ps.Conv.Mode != c.mode {
+		return
+	}
+	ps.Inverted = c.inverted
+	*c.manual = ps.ScrollRange(*c.manual, y0, y1)
+}
+
+// handleAxis applies this frame's events on an axis: a drag stretches it, a double click resets it.
+func (c *Chart) handleAxis(gtx layout.Context, axis event.Tag) {
+	for {
+		ev, ok := gtx.Event(pointer.Filter{Target: axis, Kinds: pointer.Press | pointer.Drag | pointer.Release | pointer.Cancel})
+		if !ok {
+			return
+		}
+		e, ok := ev.(pointer.Event)
+		if !ok {
+			continue
+		}
+		if e.Kind == pointer.Press {
+			if e.Buttons == pointer.ButtonPrimary {
+				c.pressAxis(axis, e)
+			}
+			continue
+		}
+		if c.drag.axis != axis {
+			continue
+		}
+		switch e.Kind {
+		case pointer.Drag:
+			c.dragAxis(e.Position)
+		case pointer.Release:
+			d := c.drag
+			c.drag = axisDrag{}
+			if d.double && !d.moved {
+				c.resetAxis(axis)
+			}
+		case pointer.Cancel:
+			c.drag = axisDrag{}
+		}
+	}
+}
+
+func (c *Chart) pressAxis(axis event.Tag, e pointer.Event) {
+	p := c.lastPress
+	c.drag = axisDrag{
+		axis:     axis,
+		startPos: e.Position,
+		double:   p.axis == axis && e.Time-p.at <= doubleClick && c.isClick(p.pos, e.Position),
+	}
+	c.lastPress = axisPress{axis, e.Time, e.Position}
+	if c.drag.double {
+		c.lastPress = axisPress{} // a third press is the first of the next double click
+	}
+}
+
+// isClick is whether two positions are near enough to be the same click.
+func (c *Chart) isClick(a, b f32.Point) bool {
+	d := b.Sub(a)
+	return math.Abs(float64(d.X))+math.Abs(float64(d.Y)) <= clickSlop*c.ratio
+}
+
+// resetAxis is what a double click on an axis does.
+func (c *Chart) resetAxis(axis event.Tag) {
+	if axis == &c.priceAxis {
+		c.SetAutoScale(true)
+	} else if c.ready() {
+		c.view.RestoreDefault()
+		c.hold = hold{}
+	}
+}
+
+// canStretchPrice is whether the price axis can be dragged. The library doesn't do that in Percent
+// and Indexed, where another bar at the left edge changes all the numbers.
+func (c *Chart) canStretchPrice() bool { return c.mode != scale.Percent && c.mode != scale.Indexed }
+
+// canShow is whether r is a range to stretch the prices to. The library has no limits, but without
+// them one drag after another ends where the two prices are the same number, or where their labels
+// are wider than the chart and leave no axis to drag back.
+func (c *Chart) canShow(r scale.Range) bool {
+	const narrowest, highest = 1e-9, 1e15 // of the value, and as a price
+	abs := func(a, b float64) float64 { return max(math.Abs(a), math.Abs(b)) }
+	conv := scale.Conv{Mode: c.mode, Log: c.manualLog}
+	return r.Max-r.Min > narrowest*abs(r.Min, r.Max) && abs(conv.From(r.Min), conv.From(r.Max)) < highest
+}
+
+// dragAxis stretches the pressed axis for the pointer at pos. It always goes by how far that is from
+// the press, so the axis is as it was when the pointer comes back.
+func (c *Chart) dragAxis(pos f32.Point) {
+	d, f := &c.drag, &c.last
+	if !d.moved {
+		if c.isClick(d.startPos, pos) {
+			return
+		}
+		d.moved, c.lastPress = true, axisPress{}
+	}
+	if !c.ready() || f.plot.Empty() {
+		return
+	}
+	price := d.axis == &c.priceAxis
+	if price {
+		if !c.canStretchPrice() || !c.lastOK {
+			return
+		}
+		c.SetAutoScale(false)
+		if c.manual == nil { // the range on screen is for another mode
+			return
+		}
+	}
+	if d.size != f.size || d.ratio != f.ratio {
+		if d.size != (image.Point{}) {
+			// How much a pixel stretches depends on the plot's size. In a new one the drag starts
+			// again from here, or the axis would jump.
+			d.startPos = pos
+		}
+		d.size, d.ratio, d.view = f.size, f.ratio, c.view
+		if price {
+			d.prices = *c.manual
+		}
+	}
+	r := f.ratio
+	if price {
+		if n := d.prices.ScaleAroundCenter(scale.PriceDragCoeff(f.plotH, float64(d.startPos.Y)/r, float64(pos.Y)/r)); c.canShow(n) {
+			*c.manual = n
+		}
+		return
+	}
+	// Only the spacing is from the start: new bars can have changed the offset since.
+	from := d.view
+	from.RightOffset = c.view.RightOffset
+	c.view.Stretch(from, float64(d.startPos.X)/r, float64(pos.X)/r)
+}
+
+// handleKeys applies TradingView's shortcuts for the scales: ⌥L and ⌥P switch the log and percent
+// scales on and off, ⌥I turns the scale upside down, and ⌥R resets the view.
 //
 // On macOS ⌥ with a letter types another character (¬, π, and ⌥I starts an accent), but Gio names
 // the key by what it types without ⌥, so the names are the plain letters.
+//
+// A key that is held arrives as one press after another, and only the first counts. The key's own
+// release has no ⌥ when that was let go first, and the filters don't match it. So the release of ⌥
+// ends it, too, and so does the pointer's Cancel (see handleInput).
 //
 // The filters need no focus, so they also match while a text field has it.
 func (c *Chart) handleKeys(gtx layout.Context) {
@@ -97,14 +305,26 @@ func (c *Chart) handleKeys(gtx layout.Context) {
 			key.Filter{Name: "L", Required: key.ModAlt},
 			key.Filter{Name: "P", Required: key.ModAlt},
 			key.Filter{Name: "I", Required: key.ModAlt},
+			key.Filter{Name: "R", Required: key.ModAlt},
+			key.Filter{Name: key.NameAlt, Optional: key.ModAlt | key.ModCtrl | key.ModShift | key.ModCommand | key.ModSuper},
 		)
 		if !ok {
 			return
 		}
 		e, ok := ev.(key.Event)
-		if !ok || e.State != key.Press {
+		if !ok {
 			continue
 		}
+		if e.State == key.Release {
+			if e.Name == c.heldKey || e.Name == key.NameAlt {
+				c.heldKey = ""
+			}
+			continue
+		}
+		if e.Name == c.heldKey {
+			continue
+		}
+		c.heldKey = e.Name
 		switch e.Name {
 		case "L":
 			toggle(scale.Log)
@@ -112,6 +332,8 @@ func (c *Chart) handleKeys(gtx layout.Context) {
 			toggle(scale.Percent)
 		case "I":
 			c.SetInverted(!c.inverted)
+		case "R":
+			c.ResetView()
 		}
 	}
 }

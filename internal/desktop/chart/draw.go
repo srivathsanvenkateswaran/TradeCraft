@@ -57,6 +57,7 @@ func (c *Chart) Layout(gtx layout.Context) layout.Dimensions {
 		c.addBody(gtx)
 		c.drawOverlay(gtx, &c.last)
 	}
+	c.addInput(gtx)
 	return layout.Dimensions{Size: size}
 }
 

@@ -44,10 +44,12 @@ func TestAltKeysSwitchModes(t *testing.T) {
 	if !c.Inverted() || !c.last.ps.Inverted || c.last.vs.Inverted {
 		t.Fatalf("⌥I: inverted %v, prices drawn so %v, volume %v", c.Inverted(), c.last.ps.Inverted, c.last.vs.Inverted)
 	}
+	send(key.Event{Name: "I", Modifiers: key.ModAlt, State: key.Release})
 	press("I")
 	if c.Inverted() {
 		t.Fatal("⌥I again")
 	}
+	send(key.Event{Name: "I", Modifiers: key.ModAlt, State: key.Release})
 	for _, mods := range []key.Modifiers{0, key.ModShift, key.ModAlt | key.ModShift, key.ModAlt | key.ModCommand, key.ModAlt | key.ModCtrl} {
 		for _, n := range []key.Name{"L", "P", "I"} {
 			send(key.Event{Name: n, Modifiers: mods, State: key.Press})
@@ -55,6 +57,59 @@ func TestAltKeysSwitchModes(t *testing.T) {
 	}
 	if c.Mode() != scale.Normal || c.Inverted() {
 		t.Fatalf("other modifiers: mode %d, inverted %v", c.Mode(), c.Inverted())
+	}
+}
+
+// A key that is held arrives as one press after another.
+func TestHeldKeysToggleOnce(t *testing.T) {
+	down := func(m *mouse, n key.Name) { m.key(n, key.ModAlt, key.Press) }
+	for _, tc := range []struct {
+		name string
+		up   func(m *mouse) // what comes between two presses of ⌥L
+	}{
+		{"L released", func(m *mouse) { m.key("L", key.ModAlt, key.Release) }},
+		// L's release then has no ⌥ and doesn't reach the chart.
+		{"⌥ released first", func(m *mouse) { m.key(key.NameAlt, 0, key.Release); m.key("L", 0, key.Release) }},
+		{"⌥ released first, as on Windows", func(m *mouse) {
+			m.key(key.NameAlt, key.ModShift, key.Release)
+			m.key(key.NameAlt, key.ModAlt|key.ModShift, key.Press)
+		}},
+		// No release comes after the window lost the focus, only Gio's Cancel.
+		{"focus lost", (*mouse).cancel},
+		{"another key", func(m *mouse) { down(m, "I") }},
+	} {
+		c := testChart()
+		m := newMouse(c)
+		for range 5 {
+			down(m, "L")
+			if c.Mode() != scale.Log {
+				t.Fatalf("%s: holding ⌥L changed the mode to %d", tc.name, c.Mode())
+			}
+		}
+		tc.up(m)
+		for range 5 {
+			down(m, "L")
+			if c.Mode() != scale.Normal {
+				t.Fatalf("%s: the second ⌥L left mode %d", tc.name, c.Mode())
+			}
+		}
+	}
+	c := testChart()
+	m := newMouse(c)
+	for range 3 {
+		down(m, "I")
+		if !c.Inverted() {
+			t.Fatal("holding ⌥I turned the scale back")
+		}
+	}
+	m.key("I", key.ModAlt, key.Press)
+	down(m, "P")
+	m.key("I", key.ModAlt, key.Release) // of the key before, while P is held
+	for range 3 {
+		down(m, "P")
+		if c.Mode() != scale.Percent {
+			t.Fatal("holding ⌥P turned percent off")
+		}
 	}
 }
 

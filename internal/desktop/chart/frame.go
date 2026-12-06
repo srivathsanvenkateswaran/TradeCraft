@@ -214,6 +214,9 @@ func (c *Chart) setHover(f *frame) {
 		return
 	}
 	x, y := float64(c.hover.X)/f.ratio, float64(c.hover.Y)/f.ratio
+	if c.dragging { // the crosshair stays on at the plot's edge (PaneWidget._setCrosshairPosition)
+		x, y = max(0, min(x, f.plotW-1)), max(0, min(y, f.plotH-1))
+	}
 	if x >= 0 && x < f.plotW && y >= 0 && y < f.plotH {
 		f.hover = max(0, min(f.view.IndexAt(x), f.last))
 		f.hoverY = y

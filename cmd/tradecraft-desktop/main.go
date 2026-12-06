@@ -217,15 +217,15 @@ func (u *ui) layout(gtx layout.Context) {
 			u.load(b.tf, b.limit)
 		}
 	}
-	// Keyboard: 1..8 pick the toolbar buttons in order.
-	for {
-		ev, ok := gtx.Event(key.Filter{Name: ""})
-		if !ok {
-			break
-		}
-		if e, ok := ev.(key.Event); ok && e.State == key.Press {
-			if k, err := strconv.Atoi(string(e.Name)); err == nil && k >= 1 && k <= len(u.tfButtons) {
-				b := u.tfButtons[k-1]
+	// Keyboard: 1..8 pick the toolbar buttons in order. Other keys are left to the chart.
+	for i := range u.tfButtons {
+		for {
+			ev, ok := gtx.Event(key.Filter{Name: key.Name(strconv.Itoa(i + 1))})
+			if !ok {
+				break
+			}
+			if e, ok := ev.(key.Event); ok && e.State == key.Press {
+				b := &u.tfButtons[i]
 				u.load(b.tf, b.limit)
 			}
 		}

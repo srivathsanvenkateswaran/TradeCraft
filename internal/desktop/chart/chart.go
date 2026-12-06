@@ -5,7 +5,8 @@
 // The geometry lives in the scale subpackage, which has no Gio imports. This package turns it
 // into ops: frame.go computes one frame's scales, body.go draws the part of the chart that is
 // kept from frame to frame, overlay.go what goes on top of it in each frame, and input.go handles
-// the pointer. All coordinates the chart receives or keeps are local to the chart's own area.
+// the pointer and the keys. All coordinates the chart receives or keeps are local to the chart's own
+// area.
 package chart
 
 import (
@@ -14,6 +15,7 @@ import (
 	"slices"
 
 	"gioui.org/f32"
+	"gioui.org/io/key"
 	"gioui.org/op"
 	"gioui.org/text"
 
@@ -78,8 +80,13 @@ type Chart struct {
 	// Pointer state, in the chart's local device pixels.
 	hover    f32.Point
 	hovering bool
-	dragging bool
-	dragX    float32
+	dragging bool // the plot
+	dragPos  f32.Point
+
+	priceAxis, timeAxis byte // their addresses are the input tags of the axes; the chart's is its own
+	drag                axisDrag
+	lastPress           axisPress
+	heldKey             key.Name // the shortcut that is down (see handleKeys)
 
 	axisW       int     // price axis width in dp, kept across frames (see priceAxisWidth)
 	ratio       float64 // device pixels per dp, from the last layout
@@ -135,8 +142,7 @@ func (c *Chart) Type() Type { return c.disp.typ }
 // reset builds the display of the data as type t and resets the view.
 func (c *Chart) reset(t Type) {
 	c.dataVer++
-	c.fresh, c.hold = true, hold{}
-	c.SetAutoScale(true)
+	c.ResetView()
 	var raw []series.Candle
 	var shift int64
 	if c.data != nil {
@@ -145,6 +151,13 @@ func (c *Chart) reset(t Type) {
 	c.disp = buildDisplay(t, raw, shift)
 	c.setWeights(0)
 	c.view.N = len(c.disp.bars)
+}
+
+// ResetView goes back to the latest bars as SetSeries shows them, with auto scale on, when the chart
+// is next laid out. The type, the mode and whether the scale is inverted stay.
+func (c *Chart) ResetView() {
+	c.fresh, c.hold, c.drag = true, hold{}, axisDrag{}
+	c.SetAutoScale(true)
 }
 
 // SetMode sets what the price axis measures and turns auto scale on. Percent and Indexed measure
@@ -170,6 +183,9 @@ func (c *Chart) Inverted() bool { return c.inverted }
 func (c *Chart) SetAutoScale(on bool) {
 	if on {
 		c.auto, c.manual, c.manualLog = true, nil, scale.LogFormula{}
+		if c.drag.axis == &c.priceAxis {
+			c.drag = axisDrag{} // it has the old range, maybe in another mode's units
+		}
 		return
 	}
 	c.auto = false

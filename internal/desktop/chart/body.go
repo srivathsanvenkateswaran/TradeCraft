@@ -69,7 +69,7 @@ func (c *Chart) preKey(gtx layout.Context) preKey {
 func (c *Chart) nextFrame(gtx layout.Context) bool {
 	// compute can leave an axis width for the next frame, which then needs new scales.
 	settled := c.last.axisW == float64(c.axisW)
-	if c.lastOK && settled && c.preKey(gtx) == c.lastPre {
+	if c.lastOK && settled && !c.fresh && c.preKey(gtx) == c.lastPre {
 		c.setHover(&c.last)
 		return true
 	}
