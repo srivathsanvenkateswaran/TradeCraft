@@ -368,8 +368,9 @@ func (c *Chart) ZoomAt(x, s float64) {
 	}
 }
 
-// SetLogicalRange shows display bars from to to across the plot (used by the benchmark). It does
-// nothing until the chart has drawn its data, as the plot's width isn't known before.
+// SetLogicalRange fits the display bars with the indices from and to, and those between them, into
+// the plot (used by the benchmark). It does nothing until the chart has drawn its data, as the plot's
+// width isn't known before.
 func (c *Chart) SetLogicalRange(from, to float64) {
 	if c.ready() {
 		c.view.SetLogicalRange(from, to)
