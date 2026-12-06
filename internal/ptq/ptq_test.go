@@ -1,7 +1,7 @@
 package ptq_test
 
-// Ported from quant-terminal/test/ptq.test.js (the parts that don't need the indicator
-// engine): the server routes against a fake PTQ.
+// Ported from quant-terminal/test/ptq.test.js: the server routes against a fake PTQ. The
+// translation tests are in translate_test.go.
 
 import (
 	"context"
@@ -70,6 +70,12 @@ func (f *fakePTQ) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			map[string]any{"id": "YAHOO:STOCKS:AAPL", "history": map[string]any{"status": "available"}},
 			map[string]any{"id": "YAHOO:FX:EURUSD=X", "history": map[string]any{"status": "missing", "reason": "no data yet"}},
 		}})
+	case p == "/api/strategies" && r.Method == "POST":
+		send(200, body)
+	case p == "/api/backtest/run":
+		send(200, map[string]any{"id": "bt_1", "provenance": "real-engine", "metrics": map[string]any{"netReturnPct": 4.2, "sharpe": 0.6, "trades": 30, "maxDrawdownPct": 5}})
+	case p == "/api/backtest/bt_1/validate":
+		send(200, map[string]any{"verdict": "block", "pboPct": 71, "deflatedSharpe": 0.5, "gates": []any{map[string]any{"key": "pbo", "label": "Overfitting (PBO)", "value": "71%", "pass": false}}})
 	case p == "/api/portfolio":
 		send(200, map[string]any{"connected": false, "positions": []any{}, "message": "No broker connected"})
 	case p == "/api/execution/strategy-arms":

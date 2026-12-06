@@ -8,12 +8,13 @@ import (
 	"regexp"
 	"unicode/utf8"
 
+	"tradecraft/internal/jsonx"
 	"tradecraft/internal/ptq"
 )
 
-// PTQ connector (internal/ptq): reads and fail-safe controls only. There is no route here
-// that arms a strategy or places an order; that stays inside PTQ (`ptq arm-strategy`).
-// POST /api/ptq/check waits for the indicator engine and still goes to the legacy server.
+// PTQ connector (internal/ptq): reads, the strategy check and fail-safe controls only. There
+// is no route here that arms a strategy or places an order; that stays inside PTQ
+// (`ptq arm-strategy`). The check only creates a research strategy in PTQ and backtests it.
 func init() {
 	register(func(s *Server) {
 		// Like the Node app, the reads answer any method.
@@ -22,6 +23,17 @@ func init() {
 		})
 		s.api("/api/ptq/overview", func(r *http.Request) (any, error) {
 			return ptq.Overview(r.Context()), nil
+		})
+		s.api("POST /api/ptq/check", func(r *http.Request) (any, error) {
+			var body map[string]any
+			err := ReadBody(r, 2e6, &body)
+			if err == nil {
+				var reply ptq.CheckReply
+				if reply, err = ptq.Check(r.Context(), body); err == nil {
+					return reply, nil
+				}
+			}
+			return ptqCheckError(err)
 		})
 		s.api("POST /api/ptq/kill-switch", func(r *http.Request) (any, error) {
 			return ptqReply(ptq.EngageKillSwitch(r.Context()))
@@ -45,6 +57,40 @@ func init() {
 }
 
 var ptqDisarmPath = regexp.MustCompile(`^/api/ptq/arms/([^/]+)/disarm$`)
+
+// ptqCheckError is server.js's reply for a failed check: { error, code, problems, notes } with
+// the error's status, or 502 when it has none (body errors keep their 400 or 413).
+func ptqCheckError(err error) (any, error) {
+	reply := struct {
+		Error    string   `json:"error"`
+		Code     string   `json:"code,omitempty"`
+		Problems []string `json:"problems"`
+		Notes    []string `json:"notes"`
+	}{Error: err.Error(), Problems: []string{}, Notes: []string{}}
+	status := 502
+	var pe *ptq.Error
+	var he *HTTPError
+	switch {
+	case errors.As(err, &pe):
+		status, reply.Code = pe.Status, pe.Code
+		if pe.Problems != nil {
+			reply.Problems = pe.Problems
+		}
+		if pe.Notes != nil {
+			reply.Notes = pe.Notes
+		}
+	case errors.As(err, &he):
+		status = he.Status
+	}
+	if status == 0 {
+		status = 502
+	}
+	b, err := jsonx.Marshal(reply)
+	if err != nil {
+		return nil, err
+	}
+	return Raw{Status: status, Body: b}, nil
+}
 
 // ptqReply sends PTQ's answer on, or its error with the status it carries. A reply that is
 // a JSON string goes out as plain text, as the Node app's send() does with strings.
