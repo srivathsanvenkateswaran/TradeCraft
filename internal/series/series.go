@@ -166,3 +166,13 @@ func floorDiv(a, b int64) int64 {
 	}
 	return q
 }
+
+// Chart is a candle reply (GET /api/candles): the resolved symbol, the timeframe, which
+// source served it, the bars, and plain-English notes about fallbacks or delays.
+type Chart struct {
+	Symbol   string   `json:"symbol"`
+	Tf       string   `json:"tf"`
+	Provider string   `json:"provider"`
+	Candles  []Candle `json:"candles"`
+	Notes    []string `json:"notes"`
+}
