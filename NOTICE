@@ -1,0 +1,16 @@
+TradeCraft
+MIT licence (see LICENSE). A Go port of Quant Terminal, copyright (c) 2026 Lewis Jackson,
+also MIT. The original is kept unchanged in quant-terminal/.
+
+This product includes TradingView Lightweight Charts(TM)
+(web/vendor/lightweight-charts.standalone.production.js),
+Copyright (c) 2026 TradingView, Inc., licensed under the Apache License 2.0
+(web/vendor/lightweight-charts.LICENSE). https://www.tradingview.com/
+The chart keeps TradingView's attribution logo, as that licence asks.
+
+TradeCraft is an independent project. It is not affiliated with, endorsed by, or connected
+to TradingView, Inc. or Part-Time Quant. "TradingView" is a trademark of TradingView, Inc.
+
+Market data comes from public endpoints of Binance, Bybit, BloFin, Coinbase, Kraken, Deriv,
+Nasdaq, Yahoo Finance, CoinGecko and Forex Factory, each under its own terms. Use it for your
+own personal analysis. Nothing in this software is financial advice.
