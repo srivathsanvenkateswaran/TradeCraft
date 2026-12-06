@@ -203,3 +203,59 @@ func TestDashesNeverOverlap(t *testing.T) {
 		}
 	}
 }
+
+func finite(p Pt) bool {
+	return !math.IsNaN(p.X) && !math.IsInf(p.X, 0) && !math.IsNaN(p.Y) && !math.IsInf(p.Y, 0)
+}
+
+func TestSplitLargeCoordinatesStayFinite(t *testing.T) {
+	got, ph := Split(nil, Pt{0, 0}, Pt{1e200, 1e200}, Pattern{4e199, 4e199}, 0)
+	if len(got) == 0 {
+		t.Fatal("no segments")
+	}
+	for i, s := range got {
+		if !finite(s.A) || !finite(s.B) {
+			t.Errorf("seg %d not finite: %v", i, s)
+		}
+	}
+	if math.IsNaN(ph) || ph < 0 || ph >= 8e199 {
+		t.Errorf("phase %v", ph)
+	}
+}
+
+func TestSplitPhaseOutSurvivesOverflow(t *testing.T) {
+	p := Pattern{5e307, 5e307}
+	got, ph := Split(nil, Pt{-8e307, 0}, Pt{8e307, 0}, p, 9e307)
+	if math.IsNaN(ph) || ph < 0 || ph >= 1e308 {
+		t.Errorf("phase out = %v, want in [0, 1e308)", ph)
+	}
+	for i, s := range got {
+		if !finite(s.A) || !finite(s.B) {
+			t.Errorf("seg %d not finite: %v", i, s)
+		}
+	}
+}
+
+func TestSplitOddPattern(t *testing.T) {
+	got, ph := Split(nil, Pt{0, 0}, Pt{20, 0}, Pattern{4}, -7)
+	want := []Seg{{Pt{0, 0}, Pt{3, 0}}, {Pt{7, 0}, Pt{11, 0}}, {Pt{15, 0}, Pt{19, 0}}}
+	if len(got) != len(want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("seg %d: got %v, want %v", i, got[i], want[i])
+		}
+	}
+	if !near(ph, 5) {
+		t.Errorf("phase out = %v, want 5", ph)
+	}
+}
+
+func TestQuadVertical(t *testing.T) {
+	got := Quad(Seg{Pt{0, 0}, Pt{0, 10}}, 2)
+	want := [4]Pt{{1, 0}, {1, 10}, {-1, 10}, {-1, 0}}
+	if got != want {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}

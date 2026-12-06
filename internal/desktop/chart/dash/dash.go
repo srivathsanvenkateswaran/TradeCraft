@@ -61,7 +61,8 @@ func (p Pattern) period() (float64, bool) {
 // Split cuts a→b into its "on" pieces, starting phase px into the pattern, and
 // appends them to dst. It returns the phase at b so a polyline continues its
 // pattern across vertices. A solid pattern returns a→b whole and leaves phase
-// alone. A non-finite endpoint or a zero-length segment adds nothing and
+// alone; so does a pattern too fine to expand (more than 2^20 entries over
+// the segment's length). A non-finite endpoint or a zero-length segment adds nothing and
 // leaves phase alone.
 func Split(dst []Seg, a, b Pt, p Pattern, phase float64) ([]Seg, float64) {
 	dx, dy := b.X-a.X, b.Y-a.Y
@@ -110,11 +111,12 @@ func Split(dst []Seg, a, b Pt, p Pattern, phase float64) ([]Seg, float64) {
 		if idx%2 == 0 && step > 0 {
 			s := Seg{a, b}
 			if t > 0 {
-				s.A = Pt{a.X + dx*t/length, a.Y + dy*t/length}
+				f := t / length
+				s.A = Pt{a.X + dx*f, a.Y + dy*f}
 			}
 			if t+step < length {
-				e := t + step
-				s.B = Pt{a.X + dx*e/length, a.Y + dy*e/length}
+				f := (t + step) / length
+				s.B = Pt{a.X + dx*f, a.Y + dy*f}
 			}
 			dst = append(dst, s)
 		}
@@ -129,7 +131,11 @@ func Split(dst []Seg, a, b Pt, p Pattern, phase float64) ([]Seg, float64) {
 		}
 	}
 
-	out := math.Mod(start+length, period)
+	// Reduce both terms first so start+length cannot overflow.
+	out := math.Mod(start, period) + math.Mod(length, period)
+	if out >= period {
+		out -= period
+	}
 	if out < 0 || out >= period {
 		out = 0
 	}
