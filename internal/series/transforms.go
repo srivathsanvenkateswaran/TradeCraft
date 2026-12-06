@@ -10,9 +10,14 @@ import "math"
 // A size of 0 (or NaN, which JS also treats as unset) means RecentATR(bars, 14). Each
 // function returns the size it used, or 0 when there were too few bars to pick one.
 //
-// One departure from series.js: a size that still isn't above zero gives no bars. There,
-// Renko and range bars never return from it, point & figure divides by zero, and Kagi turns
-// on every close.
+// One departure from series.js: stepSize turns down sizes and prices that can't be stepped
+// through, and the function then returns no bars, with the size it computed. That covers
+//   - a size that still isn't above zero: in series.js Renko and range bars never return
+//     from it, point & figure divides by zero, and Kagi turns on every close;
+//   - a size under one ulp of the largest price (the gap to the next float64), where
+//     price + size can round back to price and the same two never return;
+//   - a NaN or infinite price among those the function reads. An infinite one is never
+//     reached; a NaN one series.js mostly skips.
 
 // atrBars is how many bars the default box, range or reversal averages.
 const atrBars = 14
@@ -54,6 +59,32 @@ func RecentATR(bars []Candle, n int) float64 {
 	return or(s/float64(k), float64(bars[len(bars)-1].Close*0.01))
 }
 
+// stepSize picks the size a transform steps by, RecentATR when size is unset, and reports
+// whether the bars can be walked with it. Every transform reads the closes; ohlc says that
+// it reads the opens, highs and lows too. The default size reads the last highs and lows.
+func stepSize(bars []Candle, size float64, ohlc bool) (float64, bool) {
+	atrFrom := len(bars)
+	if or(size, 0) == 0 {
+		size = RecentATR(bars, atrBars)
+		atrFrom = max(len(bars)-atrBars, 1) // the first bar only lends its close
+	}
+	top := 0.0 // the largest absolute price; NaN if any price is
+	for i, b := range bars {
+		top = max(top, math.Abs(b.Close))
+		if ohlc || i >= atrFrom {
+			top = max(top, math.Abs(b.High), math.Abs(b.Low))
+		}
+		if ohlc {
+			top = max(top, math.Abs(b.Open))
+		}
+	}
+	// Comparing with top's ulp, not top+size with top, also covers the smaller prices: a
+	// size of half an ulp can move top and leave its neighbour where it is. For a NaN or
+	// infinite top the ulp is NaN and the comparison false.
+	ulp := math.Nextafter(top, math.Inf(1)) - top
+	return size, size > 0 && size >= ulp
+}
+
 // HeikinAshi averages each bar with the one before it.
 func HeikinAshi(bars []Candle) []Candle {
 	out := make([]Candle, len(bars))
@@ -83,8 +114,8 @@ func Renko(bars []Candle, box float64) ([]Candle, float64) {
 	if len(bars) < 2 {
 		return nil, 0
 	}
-	box = or(box, RecentATR(bars, atrBars))
-	if !(box > 0) {
+	box, ok := stepSize(bars, box, false)
+	if !ok {
 		return nil, box
 	}
 	var out []Candle
@@ -179,8 +210,8 @@ func RangeBars(bars []Candle, size float64) ([]Candle, float64) {
 	if len(bars) == 0 {
 		return nil, 0
 	}
-	size = or(size, RecentATR(bars, atrBars))
-	if !(size > 0) {
+	size, ok := stepSize(bars, size, true)
+	if !ok {
 		return nil, size
 	}
 	var out []Candle
@@ -240,8 +271,8 @@ func Kagi(bars []Candle, reversal float64) ([]KagiPoint, float64) {
 	if len(bars) < 2 {
 		return nil, 0
 	}
-	reversal = or(reversal, RecentATR(bars, atrBars))
-	if !(reversal > 0) {
+	reversal, ok := stepSize(bars, reversal, false)
+	if !ok {
 		return nil, reversal
 	}
 	var pts []KagiPoint
@@ -300,8 +331,8 @@ func PointFigure(bars []Candle, box float64, reversal int) ([]PFColumn, float64)
 	if len(bars) < 2 {
 		return nil, 0
 	}
-	box = or(box, RecentATR(bars, atrBars))
-	if !(box > 0) {
+	box, ok := stepSize(bars, box, false)
+	if !ok {
 		return nil, box
 	}
 	fl := func(v float64) float64 { return float64(math.Floor(v/box+1e-9) * box) }

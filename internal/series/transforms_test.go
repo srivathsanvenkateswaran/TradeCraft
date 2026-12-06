@@ -1,9 +1,11 @@
 package series
 
 import (
+	"fmt"
 	"math"
 	"reflect"
 	"testing"
+	"time"
 )
 
 // closesOnly makes hourly bars that open, trade and close at one price.
@@ -208,6 +210,98 @@ func TestTransformsZeroBox(t *testing.T) {
 	got, box := Renko(moving, math.NaN())
 	if box != wantBox || !reflect.DeepEqual(got, want) {
 		t.Errorf("NaN box: %v %+v, want %v %+v", box, got, wantBox, want)
+	}
+}
+
+// sized runs the four transforms that step by a size and gives each one's row count.
+var sized = []struct {
+	name string
+	run  func(bars []Candle, size float64) (int, float64)
+}{
+	{"renko", func(b []Candle, s float64) (int, float64) { r, s := Renko(b, s); return len(r), s }},
+	{"range", func(b []Candle, s float64) (int, float64) { r, s := RangeBars(b, s); return len(r), s }},
+	{"kagi", func(b []Candle, s float64) (int, float64) { r, s := Kagi(b, s); return len(r), s }},
+	{"pnf", func(b []Candle, s float64) (int, float64) { r, s := PointFigure(b, s, 3); return len(r), s }},
+}
+
+// within returns f's results, or panics if it takes over a second. An endless transform
+// also appends without end, so the whole test binary has to stop, not just this test.
+func within(name string, f func() (int, float64)) (n int, size float64) {
+	done := make(chan struct{})
+	go func() {
+		n, size = f()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return n, size
+	case <-time.After(time.Second):
+		panic(fmt.Sprintf("%s did not return within a second", name))
+	}
+}
+
+// Sizes and prices that can't be stepped through give no bars, and the size comes back.
+func TestTransformsUnusableSteps(t *testing.T) {
+	next := math.Nextafter(100, 200)
+	ulp := next - 100
+	nearlyFlat := closesOnly(100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, next, 100, 100)
+	if box := RecentATR(nearlyFlat, 14); !(box > 0 && box < ulp) {
+		t.Fatalf("the nearly flat bars have an ATR of %v, want it between 0 and %v", box, ulp)
+	}
+	infHigh := closesOnly(100, 103, 99)
+	infHigh[2].High = math.Inf(1)
+	nanLow := closesOnly(100, 103, 99)
+	nanLow[2].Low = math.NaN()
+
+	for _, c := range []struct {
+		name string
+		bars []Candle
+		size float64
+	}{
+		{"1e-15 at 100", closesOnly(100, 101, 99), 1e-15},
+		{"+Inf price", closesOnly(100, math.Inf(1), 100), 1},
+		{"-Inf price", closesOnly(100, math.Inf(-1), 100), 1},
+		{"NaN close", closesOnly(100, math.NaN(), 103, 99), 1},
+		{"NaN first close", closesOnly(math.NaN(), 100, 103, 99), 1},
+		{"default box under one ulp", nearlyFlat, 0},
+		{"+Inf high in the default box", infHigh, 0},
+		{"NaN low in the default box", nanLow, 0},
+		// 128 - 1e-14 is below 128, but 128 + 1e-14 is 128.
+		{"stuck only upwards", closesOnly(128, 128), 1e-14},
+		// Half an ulp moves next either way (ties go to even) but not 100.
+		{"stuck below the largest price", closesOnly(100, next), ulp / 2},
+	} {
+		want := c.size
+		if want == 0 {
+			want = RecentATR(c.bars, 14)
+		}
+		for _, f := range sized {
+			name := f.name + ", " + c.name
+			n, size := within(name, func() (int, float64) { return f.run(c.bars, c.size) })
+			if n != 0 || size != want {
+				t.Errorf("%s: %d rows and size %v, want none and %v", name, n, size, want)
+			}
+		}
+	}
+
+	// One ulp is enough to step by.
+	for _, f := range sized[:2] {
+		if n, _ := within(f.name+", one ulp", func() (int, float64) { return f.run(closesOnly(100, next), ulp) }); n == 0 {
+			t.Errorf("%s: no bars for a size of one ulp", f.name)
+		}
+	}
+	// The first bar's high isn't part of any true range.
+	firstHigh := closesOnly(100, 110, 109) // ATR 5.5, one brick
+	firstHigh[0].High = math.NaN()
+	if b, _ := Renko(firstHigh, 0); len(b) == 0 {
+		t.Error("renko: no bricks for a NaN high on the first bar, which it doesn't read")
+	}
+	// With a size given, only range bars read the highs and lows.
+	for _, f := range sized {
+		n, _ := f.run(infHigh, 1)
+		if (n == 0) != (f.name == "range") {
+			t.Errorf("%s: %d rows for an infinite high with a size of 1", f.name, n)
+		}
 	}
 }
 
