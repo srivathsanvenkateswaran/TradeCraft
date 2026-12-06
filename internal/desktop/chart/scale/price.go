@@ -13,100 +13,214 @@ const (
 	tickMarkDensity               = 2.5
 )
 
-// PriceScale maps prices to y over a pane of height H, with margins as fractions of H.
+// PriceScale maps prices to y over a pane of height H, with margins as fractions of H. Y is
+// linear in Conv's logical values, and Inverted puts the low at the top. MarginTop and
+// MarginBot are the pane's top and bottom either way up.
 type PriceScale struct {
 	H                    float64
-	Min, Max             float64 // the autoscaled price range
+	Min, Max             float64 // the range in logical units
 	MarginTop, MarginBot float64
+	Conv                 Conv
+	Inverted             bool
 }
 
 // NewPriceScale fits lo..hi into a pane of height h with the main scale's margins.
 // minMove is the series' price step; a range narrower than that is widened by 5 steps each
 // side, as Lightweight Charts does for a single-price range, so flat bars sit mid-pane.
 func NewPriceScale(h, lo, hi, minMove float64) PriceScale {
-	return newScale(h, lo, hi, minMove, MarginTop, MarginBottom)
+	return NewPriceScaleIn(h, lo, hi, minMove, Conv{}, false)
+}
+
+// NewPriceScaleIn is NewPriceScale in c's mode. lo and hi are prices. In Log the scale's Conv
+// gets the formula for this range, whatever c.Log was; Percent and Indexed measure from c.Base,
+// and widen a single-price range by 5 points instead of 5 price steps.
+func NewPriceScaleIn(h, lo, hi, minMove float64, c Conv, inverted bool) PriceScale {
+	return newScale(h, lo, hi, minMove, MarginTop, MarginBottom, c, inverted)
+}
+
+// ManualPriceScale shows exactly r, in c's logical units, with the main scale's margins. Pass
+// the Conv of the scale r came from: a log range only means something with its own formula.
+func ManualPriceScale(h float64, r Range, c Conv, inverted bool) PriceScale {
+	return PriceScale{H: h, Min: r.Min, Max: r.Max, MarginTop: MarginTop, MarginBot: MarginBottom, Conv: c, Inverted: inverted}
 }
 
 // NewVolumeScale is the volume histogram's scale: 0..max in the bottom 18% of the pane.
 func NewVolumeScale(h, max float64) PriceScale {
-	return newScale(h, 0, max, 1, VolMarginTop, VolMarginBottom)
+	return newScale(h, 0, max, 1, VolMarginTop, VolMarginBottom, Conv{}, false)
 }
 
-func newScale(h, lo, hi, minMove, top, bot float64) PriceScale {
+// newScale is _recalculatePriceRangeImpl for one range of prices.
+func newScale(h, lo, hi, minMove, top, bot float64, c Conv, inverted bool) PriceScale {
 	if math.IsNaN(lo) || math.IsNaN(hi) || math.IsInf(lo, 0) || math.IsInf(hi, 0) || lo > hi {
 		lo, hi = 0, 0
 	}
 	// Lightweight Charts widens only an exactly flat range. Prices a few ulps apart (flat bars
 	// with an EMA that rounds differently) are flat too, so widen anything narrower than a
 	// billionth of the price.
-	if hi-lo <= math.Max(math.Abs(lo), math.Abs(hi))*1e-9 {
-		mid := lo + (hi-lo)/2
-		// Lightweight Charts widens by 5 price steps; at huge prices that is below the float
-		// spacing, so take at least a billionth of the price.
-		ext := math.Max(5*minMove, math.Abs(mid)*1e-9)
-		if !(ext > 0) {
-			ext = 1e-9
+	flat := hi-lo <= math.Max(math.Abs(lo), math.Abs(hi))*1e-9
+	switch c.mode() {
+	case Percent, Indexed:
+		lo, hi = c.To(lo), c.To(hi)
+		if flat {
+			lo, hi = widen(lo, hi, 1)
 		}
-		lo, hi = mid-ext, mid+ext
+	case Log:
+		if flat {
+			lo, hi = widen(lo, hi, minMove)
+		}
+		c.Log = LogFormulaFor(lo, hi)
+		lo, hi = c.To(lo), c.To(hi)
+	default:
+		if flat {
+			lo, hi = widen(lo, hi, minMove)
+		}
 	}
-	return PriceScale{H: h, Min: lo, Max: hi, MarginTop: top, MarginBot: bot}
+	return PriceScale{H: h, Min: lo, Max: hi, MarginTop: top, MarginBot: bot, Conv: c, Inverted: inverted}
 }
 
-func (s PriceScale) topPx() float64    { return s.MarginTop * s.H }
-func (s PriceScale) botPx() float64    { return s.MarginBot * s.H }
-func (s PriceScale) internal() float64 { return s.H - s.topPx() - s.botPx() }
+// widen is a flat range's middle with 5 steps of minMove each side. At huge values that is below
+// the float spacing, so it takes at least a billionth of the value.
+func widen(lo, hi, minMove float64) (float64, float64) {
+	mid := lo + (hi-lo)/2
+	ext := math.Max(5*minMove, math.Abs(mid)*1e-9)
+	if !(ext > 0) {
+		ext = 1e-9
+	}
+	return mid - ext, mid + ext
+}
+
+// Range is the scale's range in logical units.
+func (s PriceScale) Range() Range { return Range{s.Min, s.Max} }
+
+// lowPx is the margin next to the low: the bottom one, or the top one when inverted.
+func (s PriceScale) lowPx() float64 {
+	if s.Inverted {
+		return s.MarginTop * s.H
+	}
+	return s.MarginBot * s.H
+}
+
+func (s PriceScale) internal() float64 { return s.H - s.MarginTop*s.H - s.MarginBot*s.H }
+
+// flip turns a distance from the low's edge of the pane into a y, and back
+// (invertedCoordinate).
+func (s PriceScale) flip(y float64) float64 {
+	if s.Inverted {
+		return y
+	}
+	return s.H - 1 - y
+}
 
 // Y is the y of price p (priceToCoordinate).
-func (s PriceScale) Y(p float64) float64 {
-	inv := s.botPx() + (s.internal()-1)*(p-s.Min)/(s.Max-s.Min)
-	return s.H - 1 - inv
-}
+func (s PriceScale) Y(p float64) float64 { return s.logicalY(s.Conv.To(p)) }
 
 // Price is the price at y (coordinateToPrice).
-func (s PriceScale) Price(y float64) float64 {
-	inv := s.H - 1 - y
-	return s.Min + (s.Max-s.Min)*((inv-s.botPx())/(s.internal()-1))
+func (s PriceScale) Price(y float64) float64 { return s.Conv.From(s.logicalAt(y)) }
+
+func (s PriceScale) logicalY(v float64) float64 {
+	return s.flip(s.lowPx() + (s.internal()-1)*(v-s.Min)/(s.Max-s.Min))
+}
+
+func (s PriceScale) logicalAt(y float64) float64 {
+	return s.Min + (s.Max-s.Min)*((s.flip(y)-s.lowPx())/(s.internal()-1))
 }
 
 // PriceTick is one horizontal grid line and its label.
 type PriceTick struct {
-	Price, Y float64
+	Price, Logical, Y float64
+	Label             string
 }
 
 // maxTicks bounds the tick loop whatever the range: a pane is never taller than this many
-// label rows.
-const maxTicks = 500
+// label rows. A log scale steps several times per label, so it gets maxLogSteps steps.
+const (
+	maxTicks    = 500
+	maxLogSteps = 10000
+)
 
-// Ticks are the price scale's tick marks (rebuildTickMarks): round prices from the top of the
-// pane down, spaced at least fontSize·2.5 apart, never finer than minMove.
+// Ticks are the price scale's tick marks (rebuildTickMarks) from the highest price down, spaced
+// at least fontSize·2.5 apart. They sit on round prices no finer than minMove, or, in Percent
+// and Indexed, on round percentages or index values no finer than 0.01.
 func (s PriceScale) Ticks(fontSize, minMove float64) []PriceTick {
 	if !(s.H > 2) || !(s.Max > s.Min) {
 		return nil
 	}
-	a, b := s.Price(s.H-1), s.Price(0)
+	markH := math.Ceil(fontSize * tickMarkDensity)
+	minGap := markH
+	switch s.Conv.mode() {
+	case Normal:
+		// The span is picked for H pixels but the marks spread over H-1, so they can end up a
+		// hair under markH apart. Lightweight Charts then drops every second mark in all modes;
+		// on a plain price scale they all stay.
+		minGap = 0
+	case Log:
+		return s.logTicks(markH, minMove)
+	case Percent, Indexed:
+		minMove = 0.01
+	}
+	a, b := s.logicalAt(s.H-1), s.logicalAt(0)
 	high, low := math.Max(a, b), math.Min(a, b)
 	if !(high > low) {
 		return nil
 	}
-	markH := math.Ceil(fontSize * tickMarkDensity)
 	span := TickSpan(high, low, (high-low)*markH/s.H, minMove)
-	// A span below the float spacing at these prices can't step from one tick to the next.
-	if !(span > 0) || span < ulp(math.Max(math.Abs(high), math.Abs(low))) || (high-low)/span > maxTicks {
+	if !canStep(high, low, span) {
 		return nil
 	}
 	var out []PriceTick
 	for k := math.Floor(high / span); ; k-- {
-		p := k * span
-		if !(p > low) || len(out) > maxTicks {
+		v := k * span
+		if !(v > low) || len(out) > maxTicks {
 			break
 		}
-		y := s.Y(p)
-		if y < 0 || y > s.H-1 {
+		y := s.logicalY(v)
+		if y < 0 || y > s.H-1 || len(out) > 0 && math.Abs(y-out[len(out)-1].Y) < minGap {
 			continue
 		}
-		out = append(out, PriceTick{p, y})
+		out = append(out, PriceTick{s.Conv.From(v), v, y, s.Conv.Label(v)})
 	}
 	return out
+}
+
+// logTicks are the ticks of a log scale. They sit on round prices, and equal price steps get
+// wider on screen going down, so after every mark the step is worked out again for the prices
+// below it, and prices too close to the last mark are skipped.
+func (s PriceScale) logTicks(markH, minMove float64) []PriceTick {
+	a, b := s.Price(s.H-1), s.Price(0)
+	high, low := math.Max(a, b), math.Min(a, b)
+	if !(high > low) || math.IsInf(high-low, 0) {
+		return nil
+	}
+	span := TickSpan(high, low, (high-low)*markH/s.H, minMove)
+	if !canStep(high, low, span) {
+		return nil
+	}
+	mod := math.Mod(high, span)
+	if mod < 0 {
+		mod += span
+	}
+	var out []PriceTick
+	p := high - mod
+	for step := 0; p > low && step < maxLogSteps; step++ {
+		v := s.Conv.To(p)
+		y := s.logicalY(v)
+		farEnough := len(out) == 0 || math.Abs(y-out[len(out)-1].Y) >= markH
+		if farEnough && y >= 0 && y <= s.H-1 {
+			out = append(out, PriceTick{p, v, y, FormatPrice(p)})
+			span = TickSpan(p, low, (p-low)*markH/s.H, minMove)
+			if !canStep(p, low, span) {
+				break
+			}
+		}
+		p -= span
+	}
+	return out
+}
+
+// canStep is whether ticks span apart can be stepped from high down to low: a span below the
+// float spacing at these prices never reaches the next tick.
+func canStep(high, low, span float64) bool {
+	return span > 0 && span >= ulp(math.Max(math.Abs(high), math.Abs(low))) && (high-low)/span <= maxTicks
 }
 
 func ulp(x float64) float64 { return math.Nextafter(x, math.Inf(1)) - x }

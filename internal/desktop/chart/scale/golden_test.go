@@ -2,6 +2,7 @@ package scale
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
 	"os"
 	"sort"
@@ -70,15 +71,19 @@ func (g golden) bars() []bar {
 }
 
 func loadGolden(t *testing.T) []golden {
-	raw, err := os.ReadFile("testdata/lwc_golden.json")
+	return loadJSON[[]golden](t, "testdata/lwc_golden.json")
+}
+
+func loadJSON[T any](t *testing.T, path string) (v T) {
+	t.Helper()
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var gs []golden
-	if err := json.Unmarshal(raw, &gs); err != nil {
+	if err := json.Unmarshal(raw, &v); err != nil {
 		t.Fatal(err)
 	}
-	return gs
+	return v
 }
 
 func TestGoldenTimeLabels(t *testing.T) {
@@ -114,27 +119,71 @@ func TestGoldenTimeLabels(t *testing.T) {
 	}
 }
 
+// visiblePrices is the price range of the bars v shows, which the price scale fits.
+func visiblePrices(bs []bar, v View) (pmin, pmax float64) {
+	lo, hi := v.Visible()
+	pmin, pmax = math.Inf(1), math.Inf(-1)
+	for _, b := range bs[lo : hi+1] {
+		pmin, pmax = math.Min(pmin, b.l), math.Max(pmax, b.h)
+	}
+	return pmin, pmax
+}
+
+// checkPriceLabels compares ticks with the price labels the library drew, top down. It draws
+// them at y plus a fraction of a pixel to centre the glyphs.
+func (g golden) checkPriceLabels(t *testing.T, ticks []PriceTick) {
+	t.Helper()
+	if len(ticks) != len(g.PriceLabels) {
+		t.Errorf("%s: %d price labels, want %d\n got %v\nwant %v", g.Name, len(ticks), len(g.PriceLabels), ticks, g.PriceLabels)
+		return
+	}
+	sort.Slice(ticks, func(i, j int) bool { return ticks[i].Y < ticks[j].Y })
+	sort.Slice(g.PriceLabels, func(i, j int) bool { return g.PriceLabels[i].Y < g.PriceLabels[j].Y })
+	for i, want := range g.PriceLabels {
+		if s := ticks[i].Label; s != want.Text || math.Abs(ticks[i].Y-want.Y) > 1 {
+			t.Errorf("%s: price label %d = %q at %.2f, want %q at %.2f", g.Name, i, s, ticks[i].Y, want.Text, want.Y)
+		}
+	}
+}
+
 func TestGoldenPriceLabels(t *testing.T) {
 	for _, g := range loadGolden(t) {
 		bs := g.bars()
 		v := View{Width: g.Width, Spacing: g.Spacing, RightOffset: g.RightOffset, N: g.N}
-		lo, hi := v.Visible()
-		pmin, pmax := math.Inf(1), math.Inf(-1)
-		for _, b := range bs[lo : hi+1] {
-			pmin, pmax = math.Min(pmin, b.l), math.Max(pmax, b.h)
-		}
+		pmin, pmax := visiblePrices(bs, v)
 		minMove := MinMove(Precision(bs[len(bs)-1].c))
-		ticks := NewPriceScale(g.PaneHeight, pmin, pmax, minMove).Ticks(FontSize, minMove)
-		if len(ticks) != len(g.PriceLabels) {
-			t.Errorf("%s: %d price labels, want %d\n got %v\nwant %v", g.Name, len(ticks), len(g.PriceLabels), ticks, g.PriceLabels)
-			continue
-		}
-		// Drawn bottom up, at y plus a fraction of a pixel to centre the glyphs.
-		sort.Slice(g.PriceLabels, func(i, j int) bool { return g.PriceLabels[i].Y < g.PriceLabels[j].Y })
-		for i, want := range g.PriceLabels {
-			if s := FormatPrice(ticks[i].Price); s != want.Text || math.Abs(ticks[i].Y-want.Y) > 1 {
-				t.Errorf("%s: price label %d = %q at %.2f, want %q at %.2f", g.Name, i, s, ticks[i].Y, want.Text, want.Y)
+		g.checkPriceLabels(t, NewPriceScale(g.PaneHeight, pmin, pmax, minMove).Ticks(FontSize, minMove))
+	}
+}
+
+// testdata/lwc_modes_golden.json was recorded by testdata/lwc_modes.html: the price labels of
+// five of the sets above in each price scale mode.
+type modeGolden struct {
+	golden
+	Mode         int  `json:"mode"` // PriceScaleMode, in the same order as Mode
+	InvertScale  bool `json:"invertScale"`
+	LogicalRange struct {
+		From, To float64
+	} `json:"logicalRange"`
+}
+
+func TestGoldenModePriceLabels(t *testing.T) {
+	gs := loadJSON[[]modeGolden](t, "testdata/lwc_modes_golden.json")
+	if len(gs) != 20 {
+		t.Fatalf("%d cases, want 5 sets in 4 modes", len(gs))
+	}
+	for _, g := range gs {
+		t.Run(fmt.Sprintf("%s/mode %d inverted %v", g.Name, g.Mode, g.InvertScale), func(t *testing.T) {
+			bs := g.bars()
+			v := View{Width: g.Width, Spacing: g.Spacing, RightOffset: g.RightOffset, N: g.N}
+			if l, r := v.Logical(); math.Abs(l-g.LogicalRange.From) > 1e-6 || math.Abs(r-g.LogicalRange.To) > 1e-6 {
+				t.Fatalf("visible range %v..%v, want %+v", l, r, g.LogicalRange)
 			}
-		}
+			pmin, pmax := visiblePrices(bs, v)
+			first, _ := v.Strict()
+			c := Conv{Mode: Mode(g.Mode), Base: bs[max(first, 0)].c}
+			minMove := MinMove(Precision(bs[len(bs)-1].c))
+			g.checkPriceLabels(t, NewPriceScaleIn(g.PaneHeight, pmin, pmax, minMove, c, g.InvertScale).Ticks(FontSize, minMove))
+		})
 	}
 }

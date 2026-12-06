@@ -1,0 +1,131 @@
+<!doctype html>
+<!--
+Records the price axis labels Lightweight Charts v5.2.1 (web/vendor) draws in its log, percent,
+indexed-to-100 and inverted modes. Open this file in Chrome, wait for "done", press Download and
+save the file as lwc_modes_golden.json next to it. TestGoldenModePriceLabels reads it.
+-->
+<html lang="en">
+<meta charset="utf-8">
+<title>Lightweight Charts price scale modes</title>
+<style>body { font: 13px sans-serif; } #chart { width: 1100px; height: 600px; }</style>
+<button id="download" disabled>Download</button> <span id="status">recording</span>
+<div id="chart"></div>
+<script src="../../../../../web/vendor/lightweight-charts.standalone.production.js"></script>
+<script>
+"use strict";
+const LW = window.LightweightCharts;
+
+// The same parameters as these sets have in lwc_golden.json.
+const SETS = [
+  { name: "1h default", seed: 42, vol: 40, start: 1772341200, step: 3600, n: 3000, startTicks: 9700000, tick: 0.01 },
+  { name: "1D", seed: 42, vol: 40, start: 1514764800, step: 86400, n: 3000, startTicks: 1500000, tick: 0.01 },
+  { name: "XRP 1h", seed: 42, vol: 6, start: 1772341200, step: 3600, n: 3000, startTicks: 9134, tick: 0.0001 },
+  { name: "sub-cent", seed: 42, vol: 300, start: 1772341200, step: 3600, n: 2000, startTicks: 123456, tick: 1e-8 },
+  { name: "millions", seed: 42, vol: 900000, start: 1772341200, step: 86400, n: 2000, startTicks: 250000000, tick: 0.01 },
+];
+const MODES = [{ mode: 1 }, { mode: 2 }, { mode: 3 }, { mode: 0, invertScale: true }];
+
+// golden.bars() in golden_test.go: a Park-Miller random walk in whole ticks.
+function bars(g) {
+  let s = g.seed, p = g.startTicks;
+  const next = () => (s = (s * 16807) % 2147483647);
+  const out = [];
+  for (let i = 0; i < g.n; i++) {
+    const o = p;
+    p = Math.max(1, p + (next() % (2 * g.vol + 1)) - g.vol);
+    const up = next() % (g.vol + 1), down = next() % (g.vol + 1);
+    const hi = Math.max(o, p) + up, lo = Math.max(1, Math.min(o, p) - down);
+    out.push({ time: g.start + i * g.step, open: o * g.tick, high: hi * g.tick, low: lo * g.tick, close: p * g.tick });
+  }
+  return out;
+}
+
+// fmtPrice and fmtNum from web/js/api.js, with the locale fixed.
+function fmtNum(v) {
+  const a = Math.abs(v);
+  if (a >= 1e12) return `${(v / 1e12).toFixed(2)}T`;
+  if (a >= 1e9) return `${(v / 1e9).toFixed(2)}B`;
+  return `${(v / 1e6).toFixed(2)}M`;
+}
+function fmtPrice(v) {
+  if (v == null || !Number.isFinite(v)) return "—";
+  const a = Math.abs(v);
+  if (a >= 1e6) return fmtNum(v);
+  const d = a >= 100 ? 2 : a >= 1 ? 4 : a >= 0.01 ? 6 : 8;
+  return v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: d });
+}
+
+// Every text drawn, with the canvas it was drawn on. The library draws in CSS pixels.
+let drawn = [];
+const fillText = CanvasRenderingContext2D.prototype.fillText;
+CanvasRenderingContext2D.prototype.fillText = function (text, x, y, ...rest) {
+  drawn.push({ canvas: this.canvas, text, y });
+  return fillText.call(this, text, x, y, ...rest);
+};
+const frame = () => new Promise((r) => requestAnimationFrame(r));
+const painted = async () => { for (let i = 0; i < 4; i++) await frame(); };
+
+async function record(set, scaleOptions) {
+  const el = document.getElementById("chart");
+  // web/js/chart.js's createChart options. The last value label is off so the price axis draws
+  // nothing but its tick labels.
+  const chart = LW.createChart(el, {
+    autoSize: true,
+    layout: { background: { type: "solid", color: "#ffffff" }, textColor: "#131722", fontSize: 11 },
+    crosshair: { mode: LW.CrosshairMode.Normal },
+    timeScale: { rightOffset: 8, timeVisible: true, secondsVisible: false },
+    localization: { priceFormatter: (p) => fmtPrice(p) },
+  });
+  const main = chart.addSeries(LW.CandlestickSeries, { lastValueVisible: false });
+  const data = bars(set);
+  const last = data.at(-1).close;
+  const precision = last >= 100 ? 2 : last >= 1 ? 4 : last >= 0.01 ? 6 : 8;
+  main.applyOptions({ priceFormat: { type: "price", precision, minMove: 1 / 10 ** precision } });
+  main.setData(data);
+  chart.priceScale("right").applyOptions(scaleOptions);
+  await painted();
+
+  // Once the axis width has settled, repaint and keep that paint's price axis texts. The first
+  // table row is the pane, and its last cell the right price axis.
+  drawn = [];
+  chart.applyOptions({});
+  await painted();
+  const axis = el.querySelector("tr").lastElementChild;
+  const labels = new Map();
+  for (const d of drawn) if (axis.contains(d.canvas)) labels.set(`${d.text}|${d.y}`, { text: d.text, y: d.y });
+
+  const ts = chart.timeScale();
+  const { from, to } = ts.getVisibleLogicalRange();
+  const out = {
+    ...set,
+    mode: scaleOptions.mode,
+    invertScale: !!scaleOptions.invertScale,
+    width: ts.width(),
+    paneHeight: chart.panes()[0].getHeight(),
+    spacing: ts.options().barSpacing,
+    rightOffset: ts.scrollPosition(),
+    logicalRange: { from, to },
+    dpr: devicePixelRatio,
+    priceLabels: [...labels.values()],
+  };
+  chart.remove();
+  return out;
+}
+
+(async () => {
+  const cases = [];
+  for (const set of SETS) for (const m of MODES) cases.push(await record(set, m));
+  // One case per line.
+  window.recorded = `[\n${cases.map((c) => JSON.stringify(c)).join(",\n")}\n]\n`;
+  document.getElementById("status").textContent = `done: ${cases.length} cases`;
+  const b = document.getElementById("download");
+  b.disabled = false;
+  b.onclick = () => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([window.recorded], { type: "application/json" }));
+    a.download = "lwc_modes_golden.json";
+    a.click();
+  };
+})().catch((e) => { document.getElementById("status").textContent = `failed: ${e}`; });
+</script>
+</html>
