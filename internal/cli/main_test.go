@@ -35,6 +35,9 @@ func TestMain(m *testing.M) {
 	store.DataDir = dir
 	code := m.Run()
 	os.RemoveAll(dir)
+	if buildDir != "" {
+		os.RemoveAll(buildDir)
+	}
 	os.Exit(code)
 }
 

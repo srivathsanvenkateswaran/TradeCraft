@@ -10,7 +10,6 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -18,6 +17,7 @@ import (
 
 	"tradecraft/internal/alerts"
 	"tradecraft/internal/backtest"
+	"tradecraft/internal/customjs"
 	"tradecraft/internal/jsonx"
 )
 
@@ -57,7 +57,7 @@ func init() {
 		{name: "quote", args: "<symbol>...", summary: "Latest price, day change and volume", run: runQuote},
 		{name: "candles", args: "<symbol>", summary: "OHLCV bars, oldest first",
 			flags: flagSpec{"tf": true, "limit": true, "csv": false},
-			help:  "  --tf TF        timeframe: 1m 5m 15m 1h 4h 1D 1W 1M, or custom like 7m 2h 3D (default 1D)\n  --limit N      the most recent N bars (default 100, up to 50000)\n  --csv          CSV: time,open,high,low,close,volume (Unix seconds), the format the app imports\n  --json         the API's JSON: { symbol, tf, provider, candles, notes }",
+			help:  "  --tf TF        timeframe: 1m 5m 15m 1h 4h 1D 1W 1M, or custom like 7m 2h 3D (default 1D)\n  --limit N      the most recent N bars, at least 1 (default 100, up to 50000)\n  --csv          CSV: time,open,high,low,close,volume (Unix seconds), the format the app imports\n  --json         the API's JSON: { symbol, tf, provider, candles, notes }",
 			run:   runCandles},
 		{name: "indicators", args: "[filter]", summary: "List indicators with their inputs and outputs", run: runIndicators},
 		{name: "compute", args: "<indicator> <symbol>", summary: "Run an indicator on a symbol and show its last values",
@@ -74,7 +74,7 @@ func init() {
 			run:   runScan},
 		{name: "screener", args: "<crypto|stocks|etf|india>", summary: "Screener rows for a market",
 			flags: flagSpec{"limit": true, "sort": true, "asc": false, "filter": true},
-			help:  "  --sort COL     sort by changePct, volume, price or marketCap (largest first)\n  --asc          smallest first\n  --filter TEXT  keep rows whose ticker, name or sector contains TEXT\n  --limit N      rows to show (default 25, 0 for all)",
+			help:  "  --sort COL     sort by changePct, volume, price or marketCap (largest first)\n  --asc          smallest first\n  --filter TEXT  keep rows whose ticker, name or sector contains TEXT\n  --limit N      rows to show (default 25 in a table, all with --json; 0 for all)",
 			run:   runScreener},
 		{name: "news", args: "<symbol>", summary: "Recent headlines for a coin or US stock", flags: flagSpec{"limit": true}, run: runNews},
 		{name: "financials", args: "<symbol>", summary: "Key stats and statements for a US company, market stats for a coin",
@@ -88,7 +88,7 @@ func init() {
 		{name: "alerts", args: "list|log|add|rm", summary: "List, add or remove alerts",
 			flags: flagSpec{"tf": true, "when": true, "match": true, "indicator": true, "i": true, "trigger": true, "message": true, "webhook": true, "watchlist": true, "file": true},
 			help: "  alerts list\n  alerts log                       the last times an alert fired\n  alerts add <symbol> --when 'close crossesAbove 100000' [--tf 1h] [--trigger once|oncePerBar|oncePerBarClose]\n             [--when ...] [--match all|any] [--indicator rsi=rsi,length=14] [--message TEXT] [--webhook URL]\n  alerts add --watchlist NAME --when ...      every symbol on a watchlist\n  alerts add --file alert.json                the body POST /api/alerts takes (docs/api.md)\n  alerts rm <id>...\n\n" +
-				"Headless, alerts are saved to the data folder; the app checks them every 15 s while it runs and reads\nthe file when it starts. To add one to an app that's running now, use --connect.",
+				"Headless, an alert change goes to the TradeCraft app running on the same data folder when there is\none (it checks alerts every 15 s), and into the data folder's alerts.json when there isn't.",
 			run: runAlerts},
 		{name: "mcp", summary: "Run the MCP server on stdin/stdout for AI agents (Claude Code, Codex, ...)", run: runMCP},
 		{name: "version", summary: "Print the version", run: func(e *env, a args) error {
@@ -177,6 +177,10 @@ func Main(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	paths := FindPaths(a.str("root", ""))
+	if paths.Root == "" && (a.str("root", "") != "" || os.Getenv("TRADECRAFT_ROOT") != "") {
+		fmt.Fprintf(stderr, "tradecraft-cli: %s\n", paths.Problem)
+		return 2
+	}
 	e := &env{ctx: ctx, b: pickBackend(a, paths), paths: paths, json: a.on("json"), in: stdin, out: stdout, errOut: stderr}
 	if err := cmd.run(e, a); err != nil {
 		var ue usageError
@@ -273,6 +277,7 @@ type healthReply struct {
 	Version   string                     `json:"version"`
 	Root      string                     `json:"root"`
 	DataDir   string                     `json:"dataDir"`
+	Problem   string                     `json:"problem"`
 	Offline   bool                       `json:"offline"`
 	Providers map[string]json.RawMessage `json:"providers"`
 	Feeds     []string                   `json:"feeds"`
@@ -303,7 +308,11 @@ func runHealth(e *env, a args) error {
 	}
 	fmt.Fprintf(e.out, "TradeCraft %s, %s\n", h.Version, mode)
 	t := newTable(e.out)
-	t.row("Folder", h.Root)
+	if h.Root != "" {
+		t.row("Folder", h.Root)
+	} else {
+		t.row("Folder", "none: "+h.Problem)
+	}
 	if h.DataDir != "" {
 		t.row("Data", h.DataDir)
 	}
@@ -428,18 +437,31 @@ func runQuote(e *env, a args) error {
 	if err != nil {
 		return err
 	}
-	if e.json {
-		return e.printJSON(raw)
-	}
 	var qs map[string]quote
 	if err := json.Unmarshal(raw, &qs); err != nil {
 		return err
 	}
 	keys := make([]string, 0, len(qs))
-	for k := range qs {
+	var failed []string
+	for k, q := range qs {
 		keys = append(keys, k)
+		if q.Error != "" {
+			failed = append(failed, k)
+		}
 	}
 	sort.Strings(keys)
+	sort.Strings(failed)
+	// Exit 1 when any symbol failed, after printing the ones that worked.
+	var fail error
+	if len(failed) > 0 {
+		fail = fmt.Errorf("no quote for %s", strings.Join(failed, ", "))
+	}
+	if e.json {
+		if err := e.printJSON(raw); err != nil {
+			return err
+		}
+		return fail
+	}
 	t := newTable(e.out)
 	t.row("SYMBOL", "PRICE", "CHANGE", "VOLUME")
 	for _, k := range keys {
@@ -451,7 +473,7 @@ func runQuote(e *env, a args) error {
 		t.row(k, fmtNumP(q.Price), fmtPctP(q.ChangePct), fmtBigP(q.Volume))
 	}
 	t.flush()
-	return nil
+	return fail
 }
 
 func runCandles(e *env, a args) error {
@@ -461,6 +483,9 @@ func runCandles(e *env, a args) error {
 	limit, err := a.num("limit", 100)
 	if err != nil {
 		return err
+	}
+	if limit < 1 {
+		return usageError{fmt.Sprintf("--limit must be at least 1, not %d", limit)}
 	}
 	tf := a.str("tf", "1D")
 	if e.json {
@@ -578,7 +603,11 @@ func runCompute(e *env, a args) error {
 	if err != nil {
 		return err
 	}
-	c, err := compute(e.ctx, e.b, e.paths.CustomDir(), a.pos[0], a.pos[1], a.str("tf", "1D"), params, bars, last)
+	c, err := compute(e.ctx, e.b, e.paths, a.pos[0], a.pos[1], a.str("tf", "1D"), params, bars, last)
+	var pe paramError
+	if errors.As(err, &pe) {
+		return usageError{pe.msg}
+	}
 	if err != nil {
 		return err
 	}
@@ -864,9 +893,17 @@ func runScreener(e *env, a args) error {
 	default:
 		return usageError{fmt.Sprintf("unknown universe %q: crypto, stocks, etf or india", universe)}
 	}
-	limit, err := a.num("limit", 25)
+	// Tables show 25 rows by default; --json gives every row unless --limit says otherwise.
+	def := 25
+	if e.json {
+		def = 0
+	}
+	limit, err := a.num("limit", def)
 	if err != nil {
 		return err
+	}
+	if limit < 0 {
+		return usageError{fmt.Sprintf("--limit must be 0 (all) or more, not %d", limit)}
 	}
 	raw, err := e.b.Screener(e.ctx, universe)
 	if err != nil {
@@ -877,6 +914,9 @@ func runScreener(e *env, a args) error {
 		return err
 	}
 	if e.json {
+		if total > len(rows) {
+			fmt.Fprintf(e.errOut, "%d of %d rows (--limit 0 for all)\n", len(rows), total)
+		}
 		if a.str("sort", "") == "" && a.str("filter", "") == "" && limit == 0 {
 			return e.printJSON(raw)
 		}
@@ -1178,11 +1218,13 @@ func runAlerts(e *env, a args) error {
 		if err != nil {
 			return err
 		}
-		raw, err := e.b.AddAlert(e.ctx, body)
+		raw, where, err := addAlert(e.ctx, e.b, body)
 		if err != nil {
 			return err
 		}
-		e.headlessAlertNote()
+		if note := where.note("Added"); note != "" {
+			fmt.Fprintln(e.errOut, note)
+		}
 		if e.json {
 			return e.printJSON(raw)
 		}
@@ -1198,15 +1240,19 @@ func runAlerts(e *env, a args) error {
 		if len(a.pos) < 2 {
 			return usageError{"alerts rm needs an alert id (alerts list shows them)"}
 		}
+		var where WriteResult
 		for _, id := range a.pos[1:] {
-			if _, err := e.b.RemoveAlert(e.ctx, id); err != nil {
+			var err error
+			if _, where, err = removeAlert(e.ctx, e.b, id); err != nil {
 				return err
 			}
 			if !e.json {
 				fmt.Fprintf(e.out, "Removed alert %s\n", id)
 			}
 		}
-		e.headlessAlertNote()
+		if note := where.note("Removed"); note != "" {
+			fmt.Fprintln(e.errOut, note)
+		}
 		if e.json {
 			return e.printValue(map[string]any{"ok": true, "removed": a.pos[1:]})
 		}
@@ -1215,10 +1261,33 @@ func runAlerts(e *env, a args) error {
 	return usageError{fmt.Sprintf("unknown alerts command %q: list, log, add or rm", sub)}
 }
 
-func (e *env) headlessAlertNote() {
-	if e.b.Mode() == "headless" {
-		fmt.Fprintf(e.errOut, "Saved to %s. A TradeCraft app that is already running loads it when it restarts;\nuse --connect to change a running app's alerts.\n", filepath.Join(e.paths.DataDir, "alerts.json"))
+// addAlert adds an alert and says where it went (headless only; connected, it's the app).
+func addAlert(ctx context.Context, b Backend, body []byte) (json.RawMessage, WriteResult, error) {
+	if l, ok := b.(*Local); ok {
+		return l.AddAlertTo(ctx, body)
 	}
+	raw, err := b.AddAlert(ctx, body)
+	return raw, WriteResult{}, err
+}
+
+// removeAlert deletes an alert and says where.
+func removeAlert(ctx context.Context, b Backend, id string) (json.RawMessage, WriteResult, error) {
+	if l, ok := b.(*Local); ok {
+		return l.RemoveAlertFrom(ctx, id)
+	}
+	raw, err := b.RemoveAlert(ctx, id)
+	return raw, WriteResult{}, err
+}
+
+// note tells a headless user where an alert change went: "" when connected (it's obvious).
+func (w WriteResult) note(did string) string {
+	switch {
+	case w.URL != "":
+		return fmt.Sprintf("%s through the TradeCraft app running at %s, which uses this data folder.", did, w.URL)
+	case w.File != "":
+		return fmt.Sprintf("Saved to %s. No TradeCraft app was running on this data folder; the app loads it when it starts.", w.File)
+	}
+	return ""
 }
 
 func alertAddBody(e *env, a args) ([]byte, error) {
@@ -1262,6 +1331,15 @@ func alertAddBody(e *env, a args) ([]byte, error) {
 	return alertBody(symbol, watchlist, a.str("tf", ""), conds, a.str("match", ""), inds, a.str("trigger", ""), a.str("message", ""), a.str("webhook", "")), nil
 }
 
+// runMCP serves MCP on e.in and e.out. Nothing else may write to the protocol stream: custom
+// indicators' console output goes to stderr, and when e.out is the process's stdout, os.Stdout
+// points at stderr while the server runs, so a stray print can't corrupt a JSON-RPC frame.
 func runMCP(e *env, a args) error {
-	return ServeMCP(e.ctx, e.b, e.paths, os.Stdin, os.Stdout)
+	customjs.SetConsole(e.errOut, e.errOut)
+	defer customjs.SetConsole(os.Stdout, os.Stderr)
+	if f, ok := e.out.(*os.File); ok && f == os.Stdout {
+		os.Stdout = os.Stderr
+		defer func() { os.Stdout = f }()
+	}
+	return ServeMCP(e.ctx, e.b, e.paths, e.in, e.out)
 }

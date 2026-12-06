@@ -25,6 +25,7 @@ import (
 	"tradecraft/internal/alerts"
 	"tradecraft/internal/backtest"
 	"tradecraft/internal/customjs"
+	"tradecraft/internal/filelock"
 	"tradecraft/internal/jsonx"
 	"tradecraft/internal/marketinfo"
 	"tradecraft/internal/providers"
@@ -64,101 +65,175 @@ type Backend interface {
 
 // Paths are the project folder and the data folder TradeCraft uses.
 type Paths struct {
-	Root    string // holds web/, custom/ and quant-terminal/test/fixtures
-	DataDir string // watchlists, alerts, feeds.json, imports
+	// Root holds web/, custom/ and quant-terminal/test/fixtures. It is "" when no TradeCraft
+	// checkout was found; then custom indicators aren't loaded.
+	Root string
+	// DataDir holds watchlists, alerts, feeds.json and imports: QT_DATA_DIR, else <Root>/data. It
+	// is "" when neither is known; then nothing is saved.
+	DataDir string
+	// Problem says why Root is "".
+	Problem string
 }
 
-// CustomDir is the custom indicator folder.
-func (p Paths) CustomDir() string { return filepath.Join(p.Root, "custom") }
+// CustomDir is the custom indicator folder, or "" without a checkout.
+func (p Paths) CustomDir() string {
+	if p.Root == "" {
+		return ""
+	}
+	return filepath.Join(p.Root, "custom")
+}
 
-// FindPaths works out the folders the way cmd/tradecraft does: the project root is the first
-// folder from the working directory up that holds web/index.html, and the data folder is
-// QT_DATA_DIR or <root>/data. root (the --root flag or TRADECRAFT_ROOT) wins when set. When the
-// working directory isn't inside a checkout (an AI agent starts the MCP server from anywhere), the
-// folder above the binary is tried next, so bin/tradecraft-cli finds its own checkout.
+// errNoData is why a headless write (or an alert read) can't go ahead.
+func (p Paths) errNoData() error {
+	return fmt.Errorf("there's no TradeCraft data folder to use: %s. Run the tradecraft-cli built in your checkout (bin/tradecraft-cli), or set --root DIR, TRADECRAFT_ROOT or QT_DATA_DIR", p.Problem)
+}
+
+// errNoCustom is why custom indicators aren't available.
+func (p Paths) errNoCustom() error {
+	return fmt.Errorf("custom indicators load from the TradeCraft folder's custom/, and %s. Set --root DIR or TRADECRAFT_ROOT", p.Problem)
+}
+
+// IsCheckout reports whether dir is a TradeCraft checkout: a go.mod declaring `module tradecraft`
+// and web/embed.go. (web/index.html alone matches any web project.)
+func IsCheckout(dir string) bool {
+	if _, err := os.Stat(filepath.Join(dir, "web", "embed.go")); err != nil {
+		return false
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "go.mod"))
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		if f := strings.Fields(line); len(f) == 2 && f[0] == "module" && f[1] == "tradecraft" {
+			return true
+		}
+	}
+	return false
+}
+
+// checkoutAbove is the first TradeCraft checkout from dir up, or "".
+func checkoutAbove(dir string) string {
+	for d := dir; ; d = filepath.Dir(d) {
+		if IsCheckout(d) {
+			return d
+		}
+		if filepath.Dir(d) == d {
+			return ""
+		}
+	}
+}
+
+func absPath(p string) string {
+	if abs, err := filepath.Abs(p); err == nil {
+		return abs
+	}
+	return p
+}
+
+// FindPaths works out the folders. The root is root (the --root flag) or TRADECRAFT_ROOT when set,
+// which must be a checkout; otherwise the checkout the binary sits in (bin/tradecraft-cli), then
+// the one holding the working directory. An AI agent may start the MCP server from any project
+// folder, so the binary's own checkout comes before the working directory, and a folder only
+// counts when IsCheckout says so. The data folder is QT_DATA_DIR, else <root>/data.
 func FindPaths(root string) Paths {
+	var p Paths
 	if root == "" {
 		root = os.Getenv("TRADECRAFT_ROOT")
 	}
-	if root == "" {
-		cwd, _ := os.Getwd()
-		root = findRoot(cwd)
-		if root == "" {
-			if exe, err := os.Executable(); err == nil {
-				if real, err := filepath.EvalSymlinks(exe); err == nil {
-					exe = real
-				}
-				root = findRoot(filepath.Dir(exe))
+	if root != "" {
+		root = absPath(root)
+		if IsCheckout(root) {
+			p.Root = root
+		} else {
+			p.Problem = root + " isn't a TradeCraft checkout (no go.mod with `module tradecraft` next to web/embed.go)"
+		}
+	} else {
+		if exe, err := os.Executable(); err == nil {
+			if real, err := filepath.EvalSymlinks(exe); err == nil {
+				exe = real
+			}
+			p.Root = checkoutAbove(filepath.Dir(exe))
+		}
+		if p.Root == "" {
+			if cwd, err := os.Getwd(); err == nil {
+				p.Root = checkoutAbove(cwd)
 			}
 		}
-		if root == "" {
-			root = cwd
+		if p.Root == "" {
+			p.Problem = "no TradeCraft checkout holds this program or the working directory"
 		}
 	}
-	if abs, err := filepath.Abs(root); err == nil {
-		root = abs
-	}
 	data := os.Getenv("QT_DATA_DIR")
-	if data == "" {
-		data = filepath.Join(root, "data")
+	if data == "" && p.Root != "" {
+		data = filepath.Join(p.Root, "data")
 	}
-	if abs, err := filepath.Abs(data); err == nil {
-		data = abs
+	if data != "" {
+		p.DataDir = absPath(data)
 	}
-	return Paths{Root: root, DataDir: data}
-}
-
-// findRoot is server.ProjectRoot, or "" when no folder from dir up is a TradeCraft checkout.
-func findRoot(dir string) string {
-	r := server.ProjectRoot(dir)
-	if _, err := os.Stat(filepath.Join(r, "web", "index.html")); err != nil {
-		return ""
-	}
-	return r
+	return p
 }
 
 var (
-	customOnce   sync.Once
-	customFolder *customjs.Folder // nil when there is no custom folder
+	customMu     sync.Mutex
+	customLoaded = map[string]*customjs.Folder{} // by folder; nil when there is none
 )
 
-// loadCustom registers the custom/*.js indicators once per process, as the app does at startup.
-// A missing folder is left alone (customjs.Folder.List would create it).
-func loadCustom(dir string) {
-	customOnce.Do(func() {
-		if st, err := os.Stat(dir); err == nil && st.IsDir() {
-			customFolder = customjs.NewFolder(dir)
-			customFolder.LoadAll()
-		}
-	})
+// loadCustom registers the custom/*.js indicators of dir once per process, as the app does at
+// startup, and returns the folder (nil when it doesn't exist; customjs.Folder.List would create it).
+// dir "" (no checkout) loads nothing.
+func loadCustom(dir string) *customjs.Folder {
+	if dir == "" {
+		return nil
+	}
+	customMu.Lock()
+	defer customMu.Unlock()
+	if f, done := customLoaded[dir]; done {
+		return f
+	}
+	var f *customjs.Folder
+	if st, err := os.Stat(dir); err == nil && st.IsDir() {
+		f = customjs.NewFolder(dir)
+		f.LoadAll()
+	}
+	customLoaded[dir] = f
+	return f
 }
 
 // ---------- in-process ----------
 
 // Local runs everything in this process against the app's data folder. It never starts the
-// app's 15-second alert checker: alerts are only listed, added and removed, and a running app
-// keeps checking them.
+// app's 15-second alert checker: alerts are only listed, added and removed. When a TradeCraft app
+// is running on the same data folder, alert changes go to it over HTTP, since it keeps the alerts
+// in memory and would overwrite a file written under it.
 type Local struct {
 	Paths   Paths
 	Version string
+	// FindApp returns the URL of a TradeCraft app serving dataDir, or "". RunningApp when nil.
+	FindApp func(ctx context.Context, dataDir string) string
 
 	setupOnce sync.Once
-	alertMu   sync.Mutex // one read-change-write of data/alerts.json at a time (MCP calls can overlap)
+	custom    *customjs.Folder
+	alertMu   sync.Mutex // one read-change-write of data/alerts.json at a time in this process
 }
 
 // NewLocal points the providers and the store at paths.
 func NewLocal(paths Paths, version string) *Local { return &Local{Paths: paths, Version: version} }
 
+// noDataDir is a folder that can't exist, for the store when there is no data folder: reads find
+// nothing, and nothing lands in the working directory.
+var noDataDir = filepath.Join(os.DevNull, "tradecraft-no-data-folder")
+
 func (l *Local) setup() {
 	l.setupOnce.Do(func() {
 		store.DataDir = l.Paths.DataDir
-		providers.FixtureDir = filepath.Join(l.Paths.Root, "quant-terminal", "test", "fixtures")
+		if store.DataDir == "" {
+			store.DataDir = noDataDir
+		}
+		if l.Paths.Root != "" {
+			providers.FixtureDir = filepath.Join(l.Paths.Root, "quant-terminal", "test", "fixtures")
+		}
+		l.custom = loadCustom(l.Paths.CustomDir())
 	})
-}
-
-func (l *Local) custom() {
-	l.setup()
-	loadCustom(l.Paths.CustomDir())
 }
 
 // Mode is "headless".
@@ -173,12 +248,14 @@ func reply(v any, err error) (json.RawMessage, error) {
 
 // Health reports the folders, the providers' last outcomes, your feeds and the alert count.
 func (l *Local) Health(ctx context.Context) (json.RawMessage, error) {
-	l.custom()
+	l.setup()
 	m := alerts.New()
-	m.Load()
+	if l.Paths.DataDir != "" {
+		m.Load()
+	}
 	custom := []customjs.Entry{}
-	if customFolder != nil {
-		if list, err := customFolder.List(); err == nil {
+	if l.custom != nil {
+		if list, err := l.custom.List(); err == nil {
 			custom = list
 		}
 	}
@@ -199,6 +276,7 @@ func (l *Local) Health(ctx context.Context) (json.RawMessage, error) {
 		"yahoo":     yahoo,
 		"alerts":    m.ActiveCount(),
 		"custom":    custom,
+		"problem":   l.Paths.Problem,
 	}, nil)
 }
 
@@ -223,7 +301,7 @@ func (l *Local) Candles(ctx context.Context, symbol, tf string, limit int) (json
 }
 
 func (l *Local) Indicators(ctx context.Context) (json.RawMessage, error) {
-	l.custom()
+	l.setup()
 	return reply(ta.Summaries(), nil)
 }
 
@@ -244,7 +322,7 @@ func decodeBody(body []byte) (*backtest.Object, error) {
 }
 
 func (l *Local) Backtest(ctx context.Context, body []byte) (json.RawMessage, error) {
-	l.custom()
+	l.setup()
 	o, err := decodeBody(body)
 	if err != nil {
 		return nil, err
@@ -253,7 +331,7 @@ func (l *Local) Backtest(ctx context.Context, body []byte) (json.RawMessage, err
 }
 
 func (l *Local) Scan(ctx context.Context, body []byte) (json.RawMessage, error) {
-	l.custom()
+	l.setup()
 	o, err := decodeBody(body)
 	if err != nil {
 		return nil, err
@@ -305,39 +383,122 @@ func (l *Local) Dividends(ctx context.Context, days int) (json.RawMessage, error
 
 // alertManager reads data/alerts.json fresh for every call, so a long-running MCP server sees
 // what the app (or another process) wrote since.
-func (l *Local) alertManager() *alerts.Manager {
-	l.custom()
+func (l *Local) alertManager() (*alerts.Manager, error) {
+	l.setup()
+	if l.Paths.DataDir == "" {
+		return nil, l.Paths.errNoData()
+	}
 	m := alerts.New()
 	m.Load()
-	return m
+	return m, nil
 }
 
 func (l *Local) Alerts(ctx context.Context) (json.RawMessage, error) {
-	return reply(l.alertManager().List(), nil)
-}
-
-func (l *Local) AlertLog(ctx context.Context) (json.RawMessage, error) {
-	return reply(l.alertManager().History(), nil)
-}
-
-func (l *Local) AddAlert(ctx context.Context, body []byte) (json.RawMessage, error) {
-	o, err := decodeBody(body)
+	m, err := l.alertManager()
 	if err != nil {
 		return nil, err
 	}
-	l.alertMu.Lock()
-	defer l.alertMu.Unlock()
-	m := l.alertManager()
+	return reply(m.List(), nil)
+}
+
+func (l *Local) AlertLog(ctx context.Context) (json.RawMessage, error) {
+	m, err := l.alertManager()
+	if err != nil {
+		return nil, err
+	}
+	return reply(m.History(), nil)
+}
+
+// runningApp is the app serving this data folder, or nil.
+func (l *Local) runningApp(ctx context.Context) *Remote {
+	find := l.FindApp
+	if find == nil {
+		find = RunningApp
+	}
+	if u := find(ctx, l.Paths.DataDir); u != "" {
+		return NewRemote(u)
+	}
+	return nil
+}
+
+// lockAlerts holds data/alerts.json for one read-change-write, against this process's other
+// goroutines and against other processes (other CLI runs, other MCP servers).
+func (l *Local) lockAlerts() (func(), error) {
 	if err := store.Init(); err != nil {
 		return nil, err
 	}
-	return reply(m.Add(o))
+	l.alertMu.Lock()
+	unlock, err := filelock.Lock(filepath.Join(l.Paths.DataDir, "alerts.json.lock"))
+	if err != nil {
+		l.alertMu.Unlock()
+		return nil, fmt.Errorf("locking alerts.json: %w", err)
+	}
+	return func() { unlock(); l.alertMu.Unlock() }, nil
+}
+
+// WriteResult says where an alert change went: to a running app (URL) or into alerts.json (File).
+type WriteResult struct {
+	URL  string
+	File string
+}
+
+func (l *Local) AddAlert(ctx context.Context, body []byte) (json.RawMessage, error) {
+	raw, _, err := l.AddAlertTo(ctx, body)
+	return raw, err
+}
+
+// AddAlertTo adds an alert through the running app on this data folder when there is one, else
+// into alerts.json under a cross-process lock, and says which.
+func (l *Local) AddAlertTo(ctx context.Context, body []byte) (json.RawMessage, WriteResult, error) {
+	o, err := decodeBody(body)
+	if err != nil {
+		return nil, WriteResult{}, err
+	}
+	l.setup()
+	if l.Paths.DataDir == "" {
+		return nil, WriteResult{}, l.Paths.errNoData()
+	}
+	if app := l.runningApp(ctx); app != nil {
+		raw, err := app.AddAlert(ctx, body)
+		return raw, WriteResult{URL: app.Base}, err
+	}
+	unlock, err := l.lockAlerts()
+	if err != nil {
+		return nil, WriteResult{}, err
+	}
+	defer unlock()
+	m, err := l.alertManager()
+	if err != nil {
+		return nil, WriteResult{}, err
+	}
+	raw, err := reply(m.Add(o))
+	return raw, WriteResult{File: store.Path("alerts")}, err
 }
 
 func (l *Local) RemoveAlert(ctx context.Context, id string) (json.RawMessage, error) {
-	l.alertMu.Lock()
-	defer l.alertMu.Unlock()
-	m := l.alertManager()
+	raw, _, err := l.RemoveAlertFrom(ctx, id)
+	return raw, err
+}
+
+// RemoveAlertFrom is AddAlertTo for deleting an alert.
+func (l *Local) RemoveAlertFrom(ctx context.Context, id string) (json.RawMessage, WriteResult, error) {
+	l.setup()
+	if l.Paths.DataDir == "" {
+		return nil, WriteResult{}, l.Paths.errNoData()
+	}
+	if app := l.runningApp(ctx); app != nil {
+		raw, err := app.RemoveAlert(ctx, id)
+		return raw, WriteResult{URL: app.Base}, err
+	}
+	unlock, err := l.lockAlerts()
+	if err != nil {
+		return nil, WriteResult{}, err
+	}
+	defer unlock()
+	m, err := l.alertManager()
+	if err != nil {
+		return nil, WriteResult{}, err
+	}
 	found := false
 	for _, a := range m.List() {
 		if backtest.String(backtest.Prop(a, "id")) == id {
@@ -346,12 +507,12 @@ func (l *Local) RemoveAlert(ctx context.Context, id string) (json.RawMessage, er
 		}
 	}
 	if !found {
-		return nil, fmt.Errorf("No alert with id %s", id)
+		return nil, WriteResult{}, fmt.Errorf("No alert with id %s", id)
 	}
 	if err := m.Remove(id); err != nil {
-		return nil, err
+		return nil, WriteResult{}, err
 	}
-	return json.RawMessage(`{"ok":true}`), nil
+	return json.RawMessage(`{"ok":true}`), WriteResult{File: store.Path("alerts")}, nil
 }
 
 func orInt(v, def int) int {

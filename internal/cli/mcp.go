@@ -6,7 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/url"
+	"os"
 	"strings"
+	"time"
 
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -65,10 +69,26 @@ func addTool[In any](s *mcp.Server, t *mcp.Tool, fn func(ctx context.Context, in
 	})
 }
 
+// rawTool tunes a raw tool's schema and checks.
+type rawTool struct {
+	// schema adjusts the schema generated from the input struct.
+	schema func(*jsonschema.Schema)
+	// check runs on the decoded arguments before the schema is checked, for a clearer message.
+	check func(args map[string]any) error
+}
+
 // addRawTool registers a tool that gets its arguments as sent, so JSON objects keep their key
-// order (a strategy's order decides which settings the quant checks vary). Schema is In's.
-func addRawTool[In any](s *mcp.Server, t *mcp.Tool, fn func(ctx context.Context, args json.RawMessage) (any, error)) {
+// order (a strategy's order decides which settings the quant checks vary). Its schema is In's,
+// and the arguments are checked against it before fn runs, as the SDK does for typed tools.
+func addRawTool[In any](s *mcp.Server, t *mcp.Tool, opts rawTool, fn func(ctx context.Context, args json.RawMessage) (any, error)) {
 	schema, err := jsonschema.For[In](nil)
+	if err != nil {
+		panic(err)
+	}
+	if opts.schema != nil {
+		opts.schema(schema)
+	}
+	resolved, err := schema.Resolve(nil)
 	if err != nil {
 		panic(err)
 	}
@@ -78,7 +98,21 @@ func addRawTool[In any](s *mcp.Server, t *mcp.Tool, fn func(ctx context.Context,
 		if len(args) == 0 || string(args) == "null" {
 			args = json.RawMessage("{}")
 		}
-		v, err := fn(ctx, args)
+		v, err := func() (any, error) {
+			var m map[string]any
+			if err := json.Unmarshal(args, &m); err != nil {
+				return nil, errors.New("the arguments must be a JSON object")
+			}
+			if opts.check != nil {
+				if err := opts.check(m); err != nil {
+					return nil, err
+				}
+			}
+			if err := resolved.Validate(m); err != nil {
+				return nil, fmt.Errorf("invalid arguments: %w", err)
+			}
+			return fn(ctx, args)
+		}()
 		if err != nil {
 			res := &mcp.CallToolResult{}
 			res.SetError(err)
@@ -86,6 +120,80 @@ func addRawTool[In any](s *mcp.Server, t *mcp.Tool, fn func(ctx context.Context,
 		}
 		return toolResult(v)
 	})
+}
+
+// requireList makes a list property non-null with at least one item.
+func requireList(s *jsonschema.Schema, keys ...string) {
+	for _, k := range keys {
+		p := s.Properties[k]
+		p.Type, p.Types = "array", nil
+		p.MinItems = ptr(1)
+	}
+}
+
+// openRules lets rule objects carry keys beyond left, op and right (an alert's drawn line).
+func openRules(s *jsonschema.Schema, keys ...string) {
+	for _, k := range keys {
+		if items := s.Properties[k].Items; items != nil {
+			items.AdditionalProperties = nil
+		}
+	}
+}
+
+// Result caps keep a reply within an agent's context. A capped result says so with "truncated"
+// and the total it was cut from.
+const (
+	maxRows     = 200 // screener and calendar rows
+	maxTrades   = 200 // backtest trades listed
+	maxBars     = 1000
+	allowHooks  = "TRADECRAFT_MCP_ALLOW_WEBHOOKS"
+	hookRefused = "alerts_add takes no webhook: an agent could make the app send requests to any URL. Add the webhook in the app, or start the MCP server with " + allowHooks + "=1"
+)
+
+// lookupIP resolves a webhook's host; a variable so tests can stub DNS.
+var lookupIP = net.DefaultResolver.LookupIPAddr
+
+// checkWebhook refuses a webhook URL that points into this machine or the local network
+// (loopback, private, link-local, unspecified or multicast addresses, by IP or by what the name
+// resolves to), where an MCP client could reach the app's own API or other local services.
+func checkWebhook(ctx context.Context, raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+		return errors.New("webhook must be an http(s) URL")
+	}
+	host := u.Hostname()
+	var ips []net.IP
+	if ip := net.ParseIP(host); ip != nil {
+		ips = []net.IP{ip}
+	} else {
+		if strings.EqualFold(host, "localhost") || strings.HasSuffix(strings.ToLower(host), ".localhost") {
+			return fmt.Errorf("webhook host %s is this machine", host)
+		}
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		addrs, err := lookupIP(ctx, host)
+		if err != nil {
+			return fmt.Errorf("webhook host %s doesn't resolve: %w", host, err)
+		}
+		for _, a := range addrs {
+			ips = append(ips, a.IP)
+		}
+	}
+	for _, ip := range ips {
+		if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
+			ip.IsInterfaceLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() || isSharedOrReserved(ip) {
+			return fmt.Errorf("webhook host %s is a local or private address (%s); use a public URL", host, ip)
+		}
+	}
+	return nil
+}
+
+// isSharedOrReserved covers 100.64.0.0/10 (carrier-grade NAT) and 0.0.0.0/8, which IsPrivate leaves out.
+func isSharedOrReserved(ip net.IP) bool {
+	if v4 := ip.To4(); v4 != nil {
+		return v4[0] == 0 || (v4[0] == 100 && v4[1]&0xc0 == 64)
+	}
+	return false
 }
 
 func clamp(v, def, lo, hi int) int {
@@ -137,7 +245,7 @@ type backtestSchema struct {
 	Limit       int            `json:"limit,omitempty" jsonschema:"bars to test on, 10 to 50000 (default 1500)"`
 	Strategy    map[string]any `json:"strategy" jsonschema:"the strategy as a JSON object (format in the tool description)"`
 	QuantChecks bool           `json:"quantChecks,omitempty" jsonschema:"also run walk-forward, overfitting (PBO), deflated Sharpe, cost stress, nearby settings and Monte Carlo"`
-	MaxTrades   int            `json:"maxTrades,omitempty" jsonschema:"most recent trades to list, 0 to 500 (default 20)"`
+	MaxTrades   int            `json:"maxTrades,omitempty" jsonschema:"most recent trades to list, 0 to 200 (default 20)"`
 }
 
 type backtestArgs struct {
@@ -176,7 +284,7 @@ type screenerIn struct {
 	SortBy    string `json:"sortBy,omitempty" jsonschema:"sort by changePct, volume, price or marketCap, largest first"`
 	Ascending bool   `json:"ascending,omitempty" jsonschema:"smallest first instead"`
 	Query     string `json:"query,omitempty" jsonschema:"keep rows whose ticker, name, sector or industry contains this"`
-	Limit     int    `json:"limit,omitempty" jsonschema:"rows to return, 1 to 500 (default 30)"`
+	Limit     int    `json:"limit,omitempty" jsonschema:"rows to return, 1 to 200 (default 30)"`
 }
 
 type newsIn struct {
@@ -193,7 +301,7 @@ type calendarIn struct {
 	Kind   string `json:"kind,omitempty" jsonschema:"economic (this week's events, the default), earnings or dividends (US, the next trading days)"`
 	Days   int    `json:"days,omitempty" jsonschema:"earnings and dividends: trading days ahead, 1 to 10 (default 5)"`
 	Impact string `json:"impact,omitempty" jsonschema:"economic: only events of this impact (High, Medium, Low, Holiday)"`
-	Limit  int    `json:"limit,omitempty" jsonschema:"rows to return, 1 to 500 (default 100)"`
+	Limit  int    `json:"limit,omitempty" jsonschema:"rows to return, 1 to 200 (default 100)"`
 }
 
 type alertsListIn struct {
@@ -255,13 +363,15 @@ func NewMCPServer(b Backend, paths Paths) *mcp.Server {
 		})
 
 	addTool(s, &mcp.Tool{Name: "get_candles", Annotations: readOnly,
-		Description: "OHLCV bars for a symbol, oldest first, as columns [time, open, high, low, close, volume] and one row per bar, plus the source (provider) and notes such as delays. At most 1000 bars; for longer history use compute_indicator or backtest, which load bars themselves."},
+		Description: "OHLCV bars for a symbol, oldest first, as columns [time, open, high, low, close, volume] and one row per bar, plus the source (provider) and notes such as delays. 100 bars by default and at most 1000: a larger limit returns the last 1000 with truncated true. For longer history use compute_indicator or backtest, which load bars themselves."},
 		func(ctx context.Context, in candlesIn) (any, error) {
-			c, err := loadCandles(ctx, b, in.Symbol, in.Tf, clamp(in.Limit, 100, 1, 1000))
+			c, err := loadCandles(ctx, b, in.Symbol, in.Tf, clamp(in.Limit, 100, 1, maxBars))
 			if err != nil {
 				return nil, err
 			}
-			return compactCandles(c), nil
+			out := compactCandles(c)
+			out.Truncated = in.Limit > maxBars
+			return out, nil
 		})
 
 	addTool(s, &mcp.Tool{Name: "list_indicators", Annotations: local,
@@ -284,12 +394,17 @@ func NewMCPServer(b Backend, paths Paths) *mcp.Server {
 	addTool(s, &mcp.Tool{Name: "compute_indicator", Annotations: readOnly,
 		Description: "Run an indicator on a symbol and return its last values: columns [time, close, <outputs>...] with one row per bar, the inputs used, and any markers (signals, patterns) in those rows. null means no value yet (warm-up)."},
 		func(ctx context.Context, in computeIn) (any, error) {
-			return compute(ctx, b, paths.CustomDir(), in.Indicator, in.Symbol, in.Tf, in.Params,
+			return compute(ctx, b, paths, in.Indicator, in.Symbol, in.Tf, in.Params,
 				clamp(in.Bars, 500, 10, 5000), clamp(in.Last, 30, 1, 500))
 		})
 
 	addRawTool[backtestSchema](s, &mcp.Tool{Name: "backtest", Annotations: readOnly,
-		Description: "Backtest a rule-based strategy on a symbol's past bars and return the stats (net profit %, buy-and-hold %, max drawdown %, trades, win rate, profit factor, Sharpe, Sortino...), the most recent trades and, with quantChecks, the robustness gates. Research only: it places no orders.\n\n" + strategyFormat},
+		Description: "Backtest a rule-based strategy on a symbol's past bars and return the stats (net profit %, buy-and-hold %, max drawdown %, trades, win rate, profit factor, Sharpe, Sortino...), the most recent trades (20 by default, at most 200; totalTrades and truncated say when there were more) and, with quantChecks, the robustness gates. Research only: it places no orders.\n\n" + strategyFormat},
+		rawTool{schema: func(s *jsonschema.Schema) {
+			// A strategy may come as a JSON string; normalizeStrategy reads both.
+			st := s.Properties["strategy"]
+			st.Type, st.Types = "", []string{"object", "string"}
+		}},
 		func(ctx context.Context, raw json.RawMessage) (any, error) {
 			var in backtestArgs
 			if err := json.Unmarshal(raw, &in); err != nil {
@@ -312,15 +427,20 @@ func NewMCPServer(b Backend, paths Paths) *mcp.Server {
 			if err != nil {
 				return nil, err
 			}
-			maxTrades := 20
+			n := 20
 			if in.MaxTrades != nil {
-				maxTrades = max(0, min(*in.MaxTrades, 500))
+				n = max(0, min(*in.MaxTrades, maxTrades))
 			}
-			return summarizeBacktest(res, maxTrades)
+			return summarizeBacktest(res, n)
 		})
 
 	addRawTool[scanSchema](s, &mcp.Tool{Name: "scan", Annotations: readOnly,
 		Description: "Check rules on the latest bar of up to 150 symbols at once. Returns [{symbol, pass, passes (one per rule), close}] or {symbol, error}. Rules use the strategy format: {left, op, right} with indicators defined as in a strategy, e.g. indicators {\"rsi\": {\"id\": \"rsi\", \"params\": {\"length\": 14}}} and rules [{\"left\": \"rsi\", \"op\": \"<\", \"right\": 30}]."},
+		rawTool{schema: func(s *jsonschema.Schema) {
+			requireList(s, "symbols", "rules")
+			s.Properties["symbols"].MaxItems = ptr(150)
+			openRules(s, "rules")
+		}},
 		func(ctx context.Context, raw json.RawMessage) (any, error) {
 			var in scanArgs
 			if err := json.Unmarshal(raw, &in); err != nil {
@@ -329,6 +449,10 @@ func NewMCPServer(b Backend, paths Paths) *mcp.Server {
 			var syms []string
 			if json.Unmarshal(in.Symbols, &syms) != nil || len(syms) == 0 {
 				return nil, errors.New("symbols must be a list of at least one symbol")
+			}
+			var rules []json.RawMessage
+			if json.Unmarshal(in.Rules, &rules) != nil || len(rules) == 0 {
+				return nil, errors.New("rules must be a list of at least one {left, op, right} condition")
 			}
 			tf := in.Tf
 			if tf == "" {
@@ -353,7 +477,7 @@ func NewMCPServer(b Backend, paths Paths) *mcp.Server {
 		})
 
 	addTool(s, &mcp.Tool{Name: "screener", Annotations: readOnly,
-		Description: "Screener rows for a market: ticker, symbol, name, price, changePct, volume, sector (stocks also marketCap, industry). Sort, filter and limit them here; total says how many matched before the limit."},
+		Description: "Screener rows for a market: ticker, symbol, name, price, changePct, volume, sector (stocks also marketCap, industry). Sort, filter and limit them here (30 rows by default, at most 200); total says how many matched and truncated is true when rows were left out."},
 		func(ctx context.Context, in screenerIn) (any, error) {
 			switch in.Universe {
 			case "crypto", "stocks", "etf", "india":
@@ -364,11 +488,11 @@ func NewMCPServer(b Backend, paths Paths) *mcp.Server {
 			if err != nil {
 				return nil, err
 			}
-			rows, total, err := screenerRows(raw, in.SortBy, in.Ascending, in.Query, clamp(in.Limit, 30, 1, 500))
+			rows, total, err := screenerRows(raw, in.SortBy, in.Ascending, in.Query, clamp(in.Limit, 30, 1, maxRows))
 			if err != nil {
 				return nil, err
 			}
-			return map[string]any{"universe": in.Universe, "total": total, "rows": rows}, nil
+			return map[string]any{"universe": in.Universe, "total": total, "truncated": total > len(rows), "rows": rows}, nil
 		})
 
 	addTool(s, &mcp.Tool{Name: "news", Annotations: readOnly,
@@ -402,21 +526,21 @@ func NewMCPServer(b Backend, paths Paths) *mcp.Server {
 		})
 
 	addTool(s, &mcp.Tool{Name: "calendar", Annotations: readOnly,
-		Description: "This week's economic calendar (title, country, date, impact, forecast, previous), or US earnings or dividends for the next trading days."},
+		Description: "This week's economic calendar (title, country, date, impact, forecast, previous), or US earnings or dividends for the next trading days. 100 rows by default, at most 200; total and truncated say when there were more."},
 		func(ctx context.Context, in calendarIn) (any, error) {
 			rows, err := calendarRows(ctx, b, in.Kind, clamp(in.Days, 5, 1, 10), in.Impact)
 			if err != nil {
 				return nil, err
 			}
 			total := len(rows)
-			if lim := clamp(in.Limit, 100, 1, 500); len(rows) > lim {
+			if lim := clamp(in.Limit, 100, 1, maxRows); len(rows) > lim {
 				rows = rows[:lim]
 			}
 			kind := in.Kind
 			if kind == "" {
 				kind = "economic"
 			}
-			return map[string]any{"kind": kind, "total": total, "rows": rows}, nil
+			return map[string]any{"kind": kind, "total": total, "truncated": total > len(rows), "rows": rows}, nil
 		})
 
 	addTool(s, &mcp.Tool{Name: "alerts_list", Annotations: local,
@@ -438,16 +562,42 @@ func NewMCPServer(b Backend, paths Paths) *mcp.Server {
 			return map[string]any{"alerts": list, "history": log}, nil
 		})
 
+	hooks := os.Getenv(allowHooks) == "1"
+	addDesc := "Add a price or indicator alert. It only notifies (desktop pop-up, sound); it never trades. Example: {\"symbol\": \"BTCUSDT\", \"tf\": \"1h\", \"conditions\": [{\"left\": \"close\", \"op\": \"crossesAbove\", \"right\": 100000}], \"trigger\": \"oncePerBarClose\", \"message\": \"BTC closed above 100k\"}. Returns the saved alert with its id."
+	if hooks {
+		addDesc += " A webhook must be a public http(s) URL."
+	}
 	addRawTool[alertAddSchema](s, &mcp.Tool{Name: "alerts_add",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: ptr(false), OpenWorldHint: ptr(false)},
-		Description: "Add a price or indicator alert. It only notifies (desktop pop-up, sound, optional webhook); it never trades. Example: {\"symbol\": \"BTCUSDT\", \"tf\": \"1h\", \"conditions\": [{\"left\": \"close\", \"op\": \"crossesAbove\", \"right\": 100000}], \"trigger\": \"oncePerBarClose\", \"message\": \"BTC closed above 100k\"}. Returns the saved alert with its id."},
+		Description: addDesc},
+		rawTool{
+			schema: func(s *jsonschema.Schema) {
+				requireList(s, "conditions")
+				s.Properties["conditions"].MaxItems = ptr(5)
+				openRules(s, "conditions")
+				if !hooks {
+					delete(s.Properties, "webhook")
+				}
+			},
+			check: func(args map[string]any) error {
+				w, ok := args["webhook"]
+				if !ok || w == nil || w == "" {
+					return nil
+				}
+				if !hooks {
+					return errors.New(hookRefused)
+				}
+				ws, _ := w.(string)
+				return checkWebhook(context.Background(), ws)
+			},
+		},
 		func(ctx context.Context, raw json.RawMessage) (any, error) {
-			res, err := b.AddAlert(ctx, raw)
+			res, where, err := addAlert(ctx, b, raw)
 			if err != nil {
 				return nil, err
 			}
-			if b.Mode() == "headless" {
-				return map[string]any{"alert": res, "note": "Saved in the data folder (" + paths.DataDir + "). A TradeCraft app that is already running reads it when it restarts."}, nil
+			if note := where.note("Added"); note != "" {
+				return map[string]any{"alert": res, "note": note}, nil
 			}
 			return res, nil
 		})
@@ -456,16 +606,33 @@ func NewMCPServer(b Backend, paths Paths) *mcp.Server {
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: ptr(true), IdempotentHint: true, OpenWorldHint: ptr(false)},
 		Description: "Delete one alert by id (alerts_list shows the ids)."},
 		func(ctx context.Context, in alertRemoveIn) (any, error) {
-			if _, err := b.RemoveAlert(ctx, in.ID); err != nil {
+			_, where, err := removeAlert(ctx, b, in.ID)
+			if err != nil {
 				return nil, err
 			}
-			return map[string]any{"ok": true, "removed": in.ID}, nil
+			out := map[string]any{"ok": true, "removed": in.ID}
+			if note := where.note("Removed"); note != "" {
+				out["note"] = note
+			}
+			return out, nil
 		})
 
 	return s
 }
 
 // ServeMCP runs the MCP server on in and out (stdin and stdout) until the client disconnects.
-func ServeMCP(ctx context.Context, b Backend, paths Paths, in io.ReadCloser, out io.WriteCloser) error {
-	return NewMCPServer(b, paths).Run(ctx, &mcp.IOTransport{Reader: in, Writer: out})
+func ServeMCP(ctx context.Context, b Backend, paths Paths, in io.Reader, out io.Writer) error {
+	rc, ok := in.(io.ReadCloser)
+	if !ok {
+		rc = io.NopCloser(in)
+	}
+	wc, ok := out.(io.WriteCloser)
+	if !ok {
+		wc = nopWriteCloser{out}
+	}
+	return NewMCPServer(b, paths).Run(ctx, &mcp.IOTransport{Reader: rc, Writer: wc})
 }
+
+type nopWriteCloser struct{ io.Writer }
+
+func (nopWriteCloser) Close() error { return nil }

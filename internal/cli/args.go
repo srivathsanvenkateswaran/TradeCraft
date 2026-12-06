@@ -89,7 +89,7 @@ func (a args) num(name string, def int) (int, error) {
 	}
 	n, err := strconv.Atoi(s)
 	if err != nil {
-		return 0, fmt.Errorf("--%s must be a whole number, not %q", name, s)
+		return 0, usageError{fmt.Sprintf("--%s must be a whole number, not %q", name, s)}
 	}
 	return n, nil
 }
@@ -121,7 +121,7 @@ func parseParams(list []string) (map[string]any, error) {
 			}
 			k, v, ok := strings.Cut(kv, "=")
 			if !ok || strings.TrimSpace(k) == "" {
-				return nil, fmt.Errorf("parameter %q should be key=value", kv)
+				return nil, usageError{fmt.Sprintf("parameter %q should be key=value", kv)}
 			}
 			out[strings.TrimSpace(k)] = parseValue(strings.TrimSpace(v))
 		}
@@ -164,7 +164,7 @@ func parseRule(s string) (map[string]any, error) {
 			break
 		}
 	}
-	return nil, fmt.Errorf("rule %q should be `left op right`, op one of > < >= <= crossesAbove crossesBelow crosses", s)
+	return nil, usageError{fmt.Sprintf("rule %q should be `left op right`, op one of > < >= <= crossesAbove crossesBelow crosses", s)}
 }
 
 func operand(s string) any {
@@ -175,18 +175,31 @@ func operand(s string) any {
 }
 
 // parseIndicator reads `key=id` with optional params, `fast=ema,length=9` or `fast=ema:length=9`,
-// into the strategy format's { id, params }.
+// into the strategy format's { id, params }. Ids may hold a colon themselves (custom:my-file), so
+// a colon starts the params only when the text after it is a key=value: `x=custom:trend:len=9`.
 func parseIndicator(s string) (string, map[string]any, error) {
-	s = strings.Replace(s, ":", ",", 1)
-	head, rest, _ := strings.Cut(s, ",")
-	key, id, ok := strings.Cut(head, "=")
-	key, id = strings.TrimSpace(key), strings.TrimSpace(id)
-	if !ok || key == "" || id == "" {
-		return "", nil, fmt.Errorf("indicator %q should be key=id[,param=value...], e.g. fast=ema,length=9", s)
+	usage := usageError{fmt.Sprintf("indicator %q should be key=id[,param=value...], e.g. fast=ema,length=9", s)}
+	key, rest, ok := strings.Cut(s, "=")
+	key = strings.TrimSpace(key)
+	if !ok || key == "" {
+		return "", nil, usage
 	}
-	params, err := parseParams([]string{rest})
+	head, params, _ := strings.Cut(rest, ",")
+	parts := strings.Split(head, ":")
+	id := head
+	for i := 1; i < len(parts); i++ {
+		if strings.Contains(parts[i], "=") {
+			id = strings.Join(parts[:i], ":")
+			params = strings.Join(parts[i:], ":") + "," + params
+			break
+		}
+	}
+	if id = strings.TrimSpace(id); id == "" {
+		return "", nil, usage
+	}
+	p, err := parseParams([]string{params})
 	if err != nil {
 		return "", nil, err
 	}
-	return key, map[string]any{"id": id, "params": params}, nil
+	return key, map[string]any{"id": id, "params": p}, nil
 }

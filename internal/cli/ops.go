@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -121,6 +123,8 @@ type Candles struct {
 	Notes    []string `json:"notes,omitempty"`
 	Columns  []string `json:"columns"`
 	Rows     [][]any  `json:"rows"`
+	// Truncated is set when more bars were asked for than get_candles returns.
+	Truncated bool `json:"truncated,omitempty"`
 }
 
 func compactCandles(c *chart) Candles {
@@ -153,10 +157,84 @@ type markerOut struct {
 	Text     string `json:"text,omitempty"`
 }
 
+// paramError is a parameter that doesn't fit the indicator's inputs (a usage error on the command
+// line, a tool error over MCP).
+type paramError struct{ msg string }
+
+func (e paramError) Error() string { return e.msg }
+
+// checkParams checks params against def's inputs (their type, min, max and options, from the
+// indicator's own metadata) and returns them with numbers given as text turned into numbers.
+func checkParams(def ta.Def, params map[string]any) (map[string]any, error) {
+	byKey := map[string]ta.Input{}
+	var keys []string
+	for _, in := range def.Inputs {
+		byKey[in.Key] = in
+		keys = append(keys, in.Key)
+	}
+	bad := func(format string, a ...any) error { return paramError{fmt.Sprintf(format, a...)} }
+	out := make(map[string]any, len(params))
+	for k, v := range params {
+		in, ok := byKey[k]
+		if !ok {
+			if len(keys) == 0 {
+				return nil, bad("%s takes no inputs", def.ID)
+			}
+			return nil, bad("%s has no input %q; its inputs are %s", def.ID, k, strings.Join(keys, ", "))
+		}
+		if v == nil { // null keeps the default
+			out[k] = v
+			continue
+		}
+		switch in.Type {
+		case "int", "float", "time":
+			f, ok := v.(float64)
+			if s, isStr := v.(string); isStr {
+				if g, err := strconv.ParseFloat(strings.TrimSpace(s), 64); err == nil {
+					f, ok = g, true
+				}
+			}
+			if !ok || math.IsNaN(f) || math.IsInf(f, 0) {
+				return nil, bad("%s's %s must be a number, not %s", def.ID, k, describe(v))
+			}
+			if in.Type == "int" && f != math.Trunc(f) {
+				return nil, bad("%s's %s must be a whole number, not %v", def.ID, k, f)
+			}
+			if in.Min != nil && f < *in.Min {
+				return nil, bad("%s's %s must be at least %v, not %v", def.ID, k, *in.Min, f)
+			}
+			if in.Max != nil && f > *in.Max {
+				return nil, bad("%s's %s must be at most %v, not %v", def.ID, k, *in.Max, f)
+			}
+			v = f
+		case "select", "source":
+			opts := in.Options
+			if in.Type == "source" && len(opts) == 0 {
+				opts = ta.PriceFields()
+			}
+			s, ok := v.(string)
+			if !ok || (len(opts) > 0 && !slices.Contains(opts, s)) {
+				return nil, bad("%s's %s must be one of %s, not %s", def.ID, k, strings.Join(opts, ", "), describe(v))
+			}
+		}
+		out[k] = v
+	}
+	return out, nil
+}
+
+func describe(v any) string {
+	if s, ok := v.(string); ok {
+		return strconv.Quote(s)
+	}
+	b, _ := json.Marshal(v)
+	return string(b)
+}
+
 // compute loads bars and runs indicator id on them in this process (there's no compute route in
-// the HTTP API). Custom indicators come from this checkout's custom/ folder.
-func compute(ctx context.Context, b Backend, customDir, id, symbol, tf string, params map[string]any, bars, last int) (*Computed, error) {
-	loadCustom(customDir)
+// the HTTP API). Custom indicators come from the checkout's custom/ folder; customDir is "" when
+// there is no checkout, and then custom: ids are refused.
+func compute(ctx context.Context, b Backend, paths Paths, id, symbol, tf string, params map[string]any, bars, last int) (*Computed, error) {
+	loadCustom(paths.CustomDir())
 	def, ok := ta.Get(id)
 	if !ok {
 		if d, ok2 := ta.Get("custom:" + id); ok2 {
@@ -164,21 +242,14 @@ func compute(ctx context.Context, b Backend, customDir, id, symbol, tf string, p
 		}
 	}
 	if !ok {
+		if paths.Root == "" && strings.HasPrefix(id, "custom:") {
+			return nil, paths.errNoCustom()
+		}
 		return nil, fmt.Errorf("unknown indicator %q (list them with the indicators command or list_indicators tool)", id)
 	}
-	inputs := map[string]bool{}
-	var keys []string
-	for _, in := range def.Inputs {
-		inputs[in.Key] = true
-		keys = append(keys, in.Key)
-	}
-	for k := range params {
-		if !inputs[k] {
-			if len(keys) == 0 {
-				return nil, fmt.Errorf("%s takes no inputs", def.ID)
-			}
-			return nil, fmt.Errorf("%s has no input %q; its inputs are %s", def.ID, k, strings.Join(keys, ", "))
-		}
+	params, err := checkParams(def, params)
+	if err != nil {
+		return nil, err
 	}
 	if bars <= 0 {
 		bars = 500
@@ -280,6 +351,7 @@ type BacktestSummary struct {
 	QuantChecks json.RawMessage `json:"quantChecks,omitempty"`
 	TotalTrades int             `json:"totalTrades"`
 	Trades      []tradeOut      `json:"trades"`
+	Truncated   bool            `json:"truncated,omitempty"` // older trades left out
 	Note        string          `json:"note,omitempty"`
 }
 
@@ -321,6 +393,7 @@ func summarizeBacktest(raw json.RawMessage, maxTrades int) (*BacktestSummary, er
 			tr.EntryPrice, tr.ExitPrice, tr.PnLPct, tr.Bars, tr.EntryReason, tr.ExitReason})
 	}
 	if from > 0 {
+		s.Truncated = true
 		s.Note = fmt.Sprintf("showing the last %d of %d trades", len(s.Trades), len(r.Trades))
 	}
 	return s, nil
