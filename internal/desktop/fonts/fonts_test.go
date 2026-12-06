@@ -26,3 +26,21 @@ func TestWeightsRender(t *testing.T) {
 		t.Fatalf("widths regular %d, semibold %d, bold %d: want each heavier weight wider", r, s, b)
 	}
 }
+
+func TestCollectionHasFourWeights(t *testing.T) {
+	got := map[font.Weight]bool{}
+	for _, f := range Collection() {
+		if f.Font.Typeface != Typeface {
+			t.Errorf("face %v has typeface %q, want %q", f.Font.Weight, f.Font.Typeface, Typeface)
+		}
+		got[f.Font.Weight] = true
+	}
+	for _, w := range []font.Weight{font.Normal, font.Medium, font.SemiBold, font.Bold} {
+		if !got[w] {
+			t.Errorf("collection has no %v face", w)
+		}
+	}
+	if len(Collection()) != 4 {
+		t.Errorf("collection has %d faces, want 4", len(Collection()))
+	}
+}

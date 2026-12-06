@@ -64,8 +64,8 @@ func (c *Chart) draw(gtx layout.Context, f *frame) {
 	c.fillRects(ops, b.grid, c.Theme.Grid)
 
 	c.volume(f)
-	c.fillRects(ops, b.upVol, withAlpha(c.Theme.Up, 0x73))
-	c.fillRects(ops, b.downVol, withAlpha(c.Theme.Down, 0x73))
+	c.fillRects(ops, b.upVol, withAlpha(c.Theme.Up, c.Theme.VolumeAlpha))
+	c.fillRects(ops, b.downVol, withAlpha(c.Theme.Down, c.Theme.VolumeAlpha))
 	c.candles(f)
 	c.fillRects(ops, b.up, c.Theme.Up)
 	c.fillRects(ops, b.down, c.Theme.Down)

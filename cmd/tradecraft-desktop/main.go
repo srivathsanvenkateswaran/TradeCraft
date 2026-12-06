@@ -35,6 +35,7 @@ import (
 	"tradecraft/internal/desktop/chart/scale"
 	"tradecraft/internal/desktop/fonts"
 	"tradecraft/internal/desktop/pinch"
+	"tradecraft/internal/desktop/theme"
 	"tradecraft/internal/providers"
 	"tradecraft/internal/series"
 	"tradecraft/internal/ta"
@@ -123,7 +124,7 @@ func (u *ui) load(tf string, limit int) {
 		}
 		var lines []chart.Line
 		if res, err := ta.Compute("ema", ch.Candles, ta.Params{"length": 21.0}); err == nil {
-			lines = append(lines, chart.Line{Label: "EMA 21", Color: chart.Hex("#2962ff"), Width: 1, Values: res.Series["value"]})
+			lines = append(lines, chart.Line{Label: "EMA 21", Color: theme.Hex("#2962ff"), Width: 1, Values: res.Series["value"]})
 		}
 		t, _ := series.ParseTf(tf)
 		intraday := t.Seconds < 86400
@@ -204,9 +205,9 @@ func (u *ui) applyPinches() {
 }
 
 var (
-	colPanel  = chart.Hex("#2a2e39")
+	colPanel  = theme.Hex("#2a2e39")
 	colWhite  = color.NRGBA{255, 255, 255, 255}
-	colAccent = chart.Hex("#2962ff")
+	colAccent = theme.Hex("#2962ff")
 )
 
 func (u *ui) layout(gtx layout.Context) {

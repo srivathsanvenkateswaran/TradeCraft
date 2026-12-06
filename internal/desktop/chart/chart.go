@@ -10,58 +10,14 @@ package chart
 import (
 	"image/color"
 	"math"
-	"strings"
 
 	"gioui.org/f32"
-	"gioui.org/font"
 	"gioui.org/op"
 	"gioui.org/text"
 
 	"tradecraft/internal/desktop/chart/scale"
 	"tradecraft/internal/series"
 )
-
-// Theme is the dark theme of web/css/app.css and the Lightweight Charts options in web/js/chart.js.
-type Theme struct {
-	Bg, Text, Muted, Border, Grid, Up, Down, Crosshair, CrosshairLabel color.NRGBA
-	Font                                                               font.Font
-}
-
-// Dark is the TradingView-style dark theme the browser UI uses.
-var Dark = Theme{
-	Bg:             Hex("#131722"),
-	Text:           Hex("#d1d4dc"),
-	Muted:          Hex("#787b86"),
-	Border:         Hex("#2a2e39"),
-	Grid:           color.NRGBA{42, 46, 57, 153}, // rgba(42,46,57,0.6)
-	Up:             Hex("#089981"),
-	Down:           Hex("#f23645"),
-	Crosshair:      Hex("#9598a1"),
-	CrosshairLabel: Hex("#131722"),
-}
-
-// Hex parses #rrggbb or #rrggbbaa.
-func Hex(s string) color.NRGBA {
-	s = strings.TrimPrefix(s, "#")
-	var v [4]uint8
-	v[3] = 255
-	for i := 0; i+1 < len(s) && i < 8; i += 2 {
-		var b uint8
-		for _, c := range s[i : i+2] {
-			b <<= 4
-			switch {
-			case c >= '0' && c <= '9':
-				b |= uint8(c - '0')
-			case c >= 'a' && c <= 'f':
-				b |= uint8(c - 'a' + 10)
-			case c >= 'A' && c <= 'F':
-				b |= uint8(c - 'A' + 10)
-			}
-		}
-		v[i/2] = b
-	}
-	return color.NRGBA{v[0], v[1], v[2], v[3]}
-}
 
 // Line is an overlay series (an indicator output) on the main pane, one value per bar, NaN
 // where empty. Like the browser's overlays (lastValueVisible: pane > 0) it gets no axis tag.
