@@ -101,6 +101,9 @@ func isoNow() string { return isoTime(time.Now()) }
 func isoTime(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000Z") }
 
 func mark(name string, ok bool, err error) {
+	if err != nil && isCancel(err) {
+		return // the caller cancelled; that says nothing about the provider
+	}
 	e := HealthEntry{OK: ok, At: isoNow()}
 	if err != nil {
 		e.Error = jsSlice(err.Error(), 200)
