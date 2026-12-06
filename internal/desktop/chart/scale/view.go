@@ -155,6 +155,30 @@ func (v *View) SetLogicalRange(from, to float64) {
 	v.correct()
 }
 
+// Stretch is TimeScale.scaleTo: the spacing at the start of a drag along the time axis, scaled by
+// how far the pointer is from the right edge now against at x0. The right edge stays put, so
+// RightOffset is kept. A pointer on or past the right edge, now or at the start, is ignored.
+func (v *View) Stretch(start View, x0, x float64) {
+	if v.Width <= 0 {
+		return
+	}
+	from := math.Max(0, math.Min(v.Width-x0, v.Width))
+	to := math.Max(0, math.Min(v.Width-x, v.Width))
+	if from == 0 || to == 0 {
+		return
+	}
+	v.Spacing = start.Spacing * to / from
+	v.RightOffset = start.RightOffset
+	v.correct()
+}
+
+// RestoreDefault is TimeScale.restoreDefault: the default spacing and right offset.
+func (v *View) RestoreDefault() {
+	v.Spacing = DefaultSpacing
+	v.RightOffset = DefaultRightOffset
+	v.correct()
+}
+
 // Reset is the view web/js/chart.js sets when it renders a new chart: the last 160 bars with
 // 8 bars of space after them.
 func (v *View) Reset() {
