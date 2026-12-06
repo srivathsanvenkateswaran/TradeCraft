@@ -1,0 +1,168 @@
+// Package series holds the bar type, timeframe parsing and resampling shared by the
+// data providers, the indicator engine and the backtester. It mirrors web/lib/series.js,
+// which the browser uses for the same job.
+package series
+
+import (
+	"fmt"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Candle is one OHLCV bar. Time is UTC seconds at the bar's open.
+type Candle struct {
+	Time   int64   `json:"time"`
+	Open   float64 `json:"open"`
+	High   float64 `json:"high"`
+	Low    float64 `json:"low"`
+	Close  float64 `json:"close"`
+	Volume float64 `json:"volume"`
+}
+
+// MaxBars is the most bars one chart loads.
+const MaxBars = 50000
+
+var unitSec = map[string]int64{"s": 1, "m": 60, "h": 3600, "D": 86400, "W": 604800, "M": 2592000}
+
+// TF is a parsed timeframe: "15m" -> {N: 15, Unit: "m", Seconds: 900}.
+type TF struct {
+	N       int64
+	Unit    string
+	Seconds int64
+}
+
+var tfRe = regexp.MustCompile(`^(\d+)?([smhDWM])$`)
+
+// ParseTf accepts 1s..59s, minutes, hours, D, W and M.
+func ParseTf(tf string) (TF, error) {
+	m := tfRe.FindStringSubmatch(strings.TrimSpace(tf))
+	if m == nil {
+		return TF{}, fmt.Errorf("Bad timeframe %q. Use forms like 1s, 5m, 4h, 1D, 1W, 1M.", tf)
+	}
+	n := int64(1)
+	if m[1] != "" {
+		v, err := strconv.ParseInt(m[1], 10, 64)
+		if err != nil || v < 1 {
+			return TF{}, fmt.Errorf("Bad timeframe %q", tf)
+		}
+		n = v
+	}
+	return TF{N: n, Unit: m[2], Seconds: n * unitSec[m[2]]}, nil
+}
+
+// MustParseTf is ParseTf for timeframes known to be valid.
+func MustParseTf(tf string) TF {
+	t, err := ParseTf(tf)
+	if err != nil {
+		panic(err)
+	}
+	return t
+}
+
+// IsIntraday reports whether tf is shorter than a day. Invalid timeframes are not intraday.
+func IsIntraday(tf string) bool {
+	t, err := ParseTf(tf)
+	return err == nil && t.Seconds < 86400
+}
+
+// BucketStart is the start of the bucket a bar at UTC second t belongs to.
+func BucketStart(t int64, tf TF) int64 {
+	switch tf.Unit {
+	case "M":
+		d := time.Unix(t, 0).UTC()
+		months := int64(d.Year())*12 + int64(d.Month()-1)
+		start := months - months%tf.N
+		return time.Date(int(start/12), time.Month(start%12+1), 1, 0, 0, 0, 0, time.UTC).Unix()
+	case "W":
+		day := floorDiv(t, 86400)
+		monday := day - (day+3)%7 // 1970-01-01 was a Thursday; % truncates like JS
+		week := floorDiv(monday, 7)
+		return (monday - (week%tf.N)*7) * 86400
+	}
+	size := tf.N * unitSec[tf.Unit]
+	return floorDiv(t, size) * size
+}
+
+// Resample merges ascending bars into a larger timeframe.
+func Resample(bars []Candle, tf TF) []Candle {
+	out := make([]Candle, 0, len(bars)/2+1)
+	cur := -1
+	for _, b := range bars {
+		start := BucketStart(b.Time, tf)
+		if cur < 0 || out[cur].Time != start {
+			out = append(out, Candle{Time: start, Open: b.Open, High: b.High, Low: b.Low, Close: b.Close, Volume: b.Volume})
+			cur = len(out) - 1
+			continue
+		}
+		c := &out[cur]
+		if b.High > c.High {
+			c.High = b.High
+		}
+		if b.Low < c.Low {
+			c.Low = b.Low
+		}
+		c.Close = b.Close
+		c.Volume += b.Volume
+	}
+	return out
+}
+
+// NativeBase picks the largest native timeframe that divides the requested one, or "".
+func NativeBase(tf string, natives []string) string {
+	want, err := ParseTf(tf)
+	if err != nil {
+		return ""
+	}
+	for _, n := range natives {
+		if n == tf {
+			return tf
+		}
+	}
+	type cand struct {
+		tf string
+		TF
+	}
+	var cs []cand
+	for _, n := range natives {
+		c, err := ParseTf(n)
+		if err != nil {
+			continue
+		}
+		ok := false
+		switch want.Unit {
+		case "M":
+			if c.Unit == "M" {
+				ok = want.N%c.N == 0
+			} else {
+				ok = c.Seconds <= 86400
+			}
+		case "W":
+			if c.Unit == "W" {
+				ok = want.N%c.N == 0
+			} else {
+				ok = c.Seconds <= 86400 && 86400%c.Seconds == 0
+			}
+		default:
+			ok = c.Unit != "M" && c.Unit != "W" && c.Seconds <= want.Seconds && want.Seconds%c.Seconds == 0
+		}
+		if ok {
+			cs = append(cs, cand{n, c})
+		}
+	}
+	if len(cs) == 0 {
+		return ""
+	}
+	sort.SliceStable(cs, func(i, j int) bool { return cs[i].Seconds > cs[j].Seconds })
+	return cs[0].tf
+}
+
+func floorDiv(a, b int64) int64 {
+	q := a / b
+	if (a%b != 0) && ((a < 0) != (b < 0)) {
+		q--
+	}
+	return q
+}

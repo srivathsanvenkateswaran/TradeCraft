@@ -1,0 +1,11 @@
+# Your own files: layouts, watchlists, alerts, keys. Never committed.
+/data/
+/custom/signal-*.js
+/bin/
+*.tmp
+.DS_Store
+
+# Node reference app
+quant-terminal/node_modules/
+quant-terminal/data/
+quant-terminal/custom/signal-*.js
