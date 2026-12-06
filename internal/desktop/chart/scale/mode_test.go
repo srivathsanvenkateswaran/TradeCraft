@@ -30,10 +30,10 @@ func TestConvRoundTrips(t *testing.T) {
 			prev = v
 		}
 	}
-	// The base itself reads 0% and 100, also when it is negative.
+	// The base itself reads 0% and 100, also when it is negative, and converts back.
 	for _, b := range []float64{97.25, -3} {
-		if ToPercent(b, b) != 0 || ToIndexed(b, b) != 100 {
-			t.Errorf("base %v: %v%%, indexed %v", b, ToPercent(b, b), ToIndexed(b, b))
+		if ToPercent(b, b) != 0 || ToIndexed(b, b) != 100 || FromPercent(0, b) != b || FromIndexed(100, b) != b {
+			t.Errorf("base %v: %v%%, indexed %v, back to %v and %v", b, ToPercent(b, b), ToIndexed(b, b), FromPercent(0, b), FromIndexed(100, b))
 		}
 	}
 	if !near(ToPercent(110, 100), 10) || !near(ToIndexed(110, 100), 110) || !near(ToPercent(-9, -10), 10) {
@@ -140,17 +140,20 @@ func TestPercentLabels(t *testing.T) {
 	}
 }
 
-// A step that would put marks a hair under the mark height apart loses every second mark, as in
-// Lightweight Charts.
-func TestPercentTicksKeepTheirDistance(t *testing.T) {
-	s := NewPriceScaleIn(600, 100, 114.9768, 0.01, Conv{Mode: Percent, Base: 100}, false)
-	ticks := s.Ticks(FontSize, 0.01)
-	if len(ticks) < 5 {
-		t.Fatalf("ticks %v", ticks)
-	}
-	for i := 1; i < len(ticks); i++ {
-		if d := ticks[i].Y - ticks[i-1].Y; d < 28 {
-			t.Errorf("%s and %s are %v apart", ticks[i-1].Label, ticks[i].Label, d)
+// Steps that would put marks just under the mark height apart lose every second mark. The
+// "thinned" golden case has Lightweight Charts' own labels for this in Normal.
+func TestTicksKeepTheirDistance(t *testing.T) {
+	for _, c := range []Conv{{}, {Mode: Percent, Base: 100}, {Mode: Indexed, Base: 100}} {
+		for _, inverted := range []bool{false, true} {
+			ticks := NewPriceScaleIn(600, 100, 114.9768, 0.01, c, inverted).Ticks(FontSize, 0.01)
+			if len(ticks) < 5 {
+				t.Fatalf("%+v: ticks %v", c, ticks)
+			}
+			for i := 1; i < len(ticks); i++ {
+				if d := math.Abs(ticks[i].Y - ticks[i-1].Y); d < 28 {
+					t.Errorf("%+v: %s and %s are %v apart", c, ticks[i-1].Label, ticks[i].Label, d)
+				}
+			}
 		}
 	}
 }

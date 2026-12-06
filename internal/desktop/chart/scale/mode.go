@@ -74,9 +74,12 @@ func FromPercent(v, base float64) float64 {
 	return v/100*base + base
 }
 
-// ToIndexed is ToPercent plus 100, so base reads 100. Lightweight Charts negates the sum, not
-// just the percentage, when base is negative, which fromIndexedTo100 doesn't undo; this does it
-// the way that converts back.
+// ToIndexed is ToPercent plus 100, so base reads 100.
+//
+// This departs from Lightweight Charts when base is negative. Its toIndexedTo100 negates the
+// whole sum, so the base reads -100, and its fromIndexedTo100 turns that into three times the base
+// instead of the base. Here only the percentage is negated: the base reads 100 whatever its
+// sign, and FromIndexed gives the price back, which Price(Y(p)) relies on.
 func ToIndexed(p, base float64) float64 { return ToPercent(p, base) + 100 }
 
 // FromIndexed is the price at index value v.

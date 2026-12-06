@@ -157,7 +157,8 @@ func TestGoldenPriceLabels(t *testing.T) {
 }
 
 // testdata/lwc_modes_golden.json was recorded by testdata/lwc_modes.html: the price labels of
-// five of the sets above in each price scale mode.
+// five of the sets above in each price scale mode, and one more set in normal mode whose labels
+// would be just too close together, so the library draws every second one.
 type modeGolden struct {
 	golden
 	Mode         int  `json:"mode"` // PriceScaleMode, in the same order as Mode
@@ -169,8 +170,8 @@ type modeGolden struct {
 
 func TestGoldenModePriceLabels(t *testing.T) {
 	gs := loadJSON[[]modeGolden](t, "testdata/lwc_modes_golden.json")
-	if len(gs) != 20 {
-		t.Fatalf("%d cases, want 5 sets in 4 modes", len(gs))
+	if len(gs) != 21 {
+		t.Fatalf("%d cases, want 5 sets in 4 modes and the thinned one", len(gs))
 	}
 	for _, g := range gs {
 		t.Run(fmt.Sprintf("%s/mode %d inverted %v", g.Name, g.Mode, g.InvertScale), func(t *testing.T) {

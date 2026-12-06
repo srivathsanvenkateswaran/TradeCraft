@@ -1,7 +1,7 @@
 <!doctype html>
 <!--
 Records the price axis labels Lightweight Charts v5.2.1 (web/vendor) draws in its log, percent,
-indexed-to-100 and inverted modes. Open this file in Chrome, wait for "done", press Download and
+indexed-to-100 and inverted modes, and in normal mode where it drops every second label. Open this file in Chrome, wait for "done", press Download and
 save the file as lwc_modes_golden.json next to it. TestGoldenModePriceLabels reads it.
 -->
 <html lang="en">
@@ -24,6 +24,10 @@ const SETS = [
   { name: "millions", seed: 42, vol: 900000, start: 1772341200, step: 86400, n: 2000, startTicks: 250000000, tick: 0.01 },
 ];
 const MODES = [{ mode: 1 }, { mode: 2 }, { mode: 3 }, { mode: 0, invertScale: true }];
+
+// Normal mode over a range where steps of 0.50 are 27.97 px apart, just under the 28 px a label
+// needs, so the library draws only every second one.
+const THINNED = { name: "thinned", seed: 628, vol: 40, start: 1772341200, step: 3600, n: 400, startTicks: 9700000, tick: 0.01 };
 
 // golden.bars() in golden_test.go: a Park-Miller random walk in whole ticks.
 function bars(g) {
@@ -115,6 +119,7 @@ async function record(set, scaleOptions) {
 (async () => {
   const cases = [];
   for (const set of SETS) for (const m of MODES) cases.push(await record(set, m));
+  cases.push(await record(THINNED, { mode: 0 }));
   // One case per line.
   window.recorded = `[\n${cases.map((c) => JSON.stringify(c)).join(",\n")}\n]\n`;
   document.getElementById("status").textContent = `done: ${cases.length} cases`;

@@ -146,13 +146,7 @@ func (s PriceScale) Ticks(fontSize, minMove float64) []PriceTick {
 		return nil
 	}
 	markH := math.Ceil(fontSize * tickMarkDensity)
-	minGap := markH
 	switch s.Conv.mode() {
-	case Normal:
-		// The span is picked for H pixels but the marks spread over H-1, so they can end up a
-		// hair under markH apart. Lightweight Charts then drops every second mark in all modes;
-		// on a plain price scale they all stay.
-		minGap = 0
 	case Log:
 		return s.logTicks(markH, minMove)
 	case Percent, Indexed:
@@ -174,7 +168,9 @@ func (s PriceScale) Ticks(fontSize, minMove float64) []PriceTick {
 			break
 		}
 		y := s.logicalY(v)
-		if y < 0 || y > s.H-1 || len(out) > 0 && math.Abs(y-out[len(out)-1].Y) < minGap {
+		// The span is picked for H pixels but the marks spread over H-1, so they can end up just
+		// under markH apart. Then every second one is dropped.
+		if y < 0 || y > s.H-1 || len(out) > 0 && math.Abs(y-out[len(out)-1].Y) < markH {
 			continue
 		}
 		out = append(out, PriceTick{s.Conv.From(v), v, y, s.Conv.Label(v)})
