@@ -615,7 +615,7 @@ func TestRSICandleColours(t *testing.T) {
 	bars := btc(t)
 	barColors := mustCompute(t, "rsibars", bars, nil).BarColors
 	rsi := mustCompute(t, "rsi", bars, map[string]any{"maLength": 0}).Get("value")
-	zones := []string{"#1565c0", "#26c6da", "#ef9a9a", "#a5d6a7", "#ff9800", "#d500f9"}
+	zones := []string{"#4a90d9", "#2a98b0", "#c97a87", "#5fa08a", "#c7801c", "#c460a8"}
 	if len(barColors) != len(bars) {
 		t.Fatalf("%d colours for %d bars", len(barColors), len(bars))
 	}
