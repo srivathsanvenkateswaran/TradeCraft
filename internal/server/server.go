@@ -9,10 +9,8 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"log"
 	"net"
 	"net/http"
-	"net/http/httputil"
 	"net/url"
 	"os"
 	"path"
@@ -35,9 +33,6 @@ type Config struct {
 	Web       fs.FS  // the UI files (index.html, css, js, lib, vendor)
 	CustomDir string // folder of custom indicator .js files
 	Root      string // project folder, reported by /api/health
-	// Legacy, when set, is the URL of the Node reference server. API routes TradeCraft
-	// hasn't ported yet are forwarded there, so the app works while the port is in progress.
-	Legacy string
 }
 
 // Server holds the routes and shared state.
@@ -45,7 +40,6 @@ type Server struct {
 	cfg    Config
 	mux    *http.ServeMux
 	events *Hub
-	legacy *httputil.ReverseProxy
 
 	healthMu     sync.Mutex
 	healthExtras []func(map[string]any)
@@ -72,11 +66,6 @@ func New(cfg Config) *Server {
 		cfg.Host = "127.0.0.1"
 	}
 	s := &Server{cfg: cfg, mux: http.NewServeMux(), events: NewHub()}
-	if cfg.Legacy != "" {
-		if u, err := url.Parse(cfg.Legacy); err == nil {
-			s.legacy = legacyProxy(u)
-		}
-	}
 	s.routesCore()
 	areaMu.Lock()
 	for _, f := range areas {
@@ -349,12 +338,7 @@ func (s *Server) routesCore() {
 		serveFile(w, s.cfg.Web, strings.TrimPrefix(r.URL.Path, "/"))
 	})
 
-	// Anything under /api/ that no area claims: the Node reference server during the port, else 404.
 	s.mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
-		if s.legacy != nil {
-			s.legacy.ServeHTTP(w, r)
-			return
-		}
 		sendJSON(w, 404, map[string]string{"error": "Unknown endpoint"})
 	})
 
@@ -415,25 +399,6 @@ func (s *Server) routesCore() {
 }
 
 var webhookRe = regexp.MustCompile(`(?i)^https?://[^\s]+$`)
-
-// legacyProxy forwards to the Node reference server, rewriting Host and Origin so its
-// same-machine checks pass.
-func legacyProxy(target *url.URL) *httputil.ReverseProxy {
-	return &httputil.ReverseProxy{
-		Rewrite: func(pr *httputil.ProxyRequest) {
-			pr.SetURL(target)
-			pr.Out.Host = target.Host
-			if pr.Out.Header.Get("Origin") != "" {
-				pr.Out.Header.Set("Origin", target.Scheme+"://"+target.Host)
-			}
-		},
-		FlushInterval: -1,
-		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			log.Printf("legacy proxy: %v", err)
-			sendJSON(w, 502, map[string]string{"error": "This feature isn't ported to Go yet and the legacy server isn't reachable"})
-		},
-	}
-}
 
 // ProjectRoot finds the folder holding go.mod and web/, starting from dir and walking up.
 func ProjectRoot(dir string) string {

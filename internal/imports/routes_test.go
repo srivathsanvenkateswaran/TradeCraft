@@ -68,8 +68,5 @@ func TestImportRoutes(t *testing.T) {
 	if !found {
 		t.Fatalf("list %v", list)
 	}
-	// The signal import isn't ported yet: with no legacy server it's an unknown endpoint.
-	if st, _ := post("/api/import/signal?name=x", "time,position", true); st != 404 {
-		t.Fatalf("signal route %d", st)
-	}
+	// POST /api/import/signal is tested with the custom indicator routes in internal/server.
 }

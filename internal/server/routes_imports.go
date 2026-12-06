@@ -6,8 +6,8 @@ import (
 	"tradecraft/internal/imports"
 )
 
-// Your own data files (internal/imports): bars chart as CSV:<NAME>. POST /api/import/signal
-// waits for the custom indicator loader and still goes to the legacy server.
+// Your own data files (internal/imports): bars chart as CSV:<NAME>. Signal files become
+// custom indicators, so POST /api/import/signal lives in routes_signal.go.
 func init() {
 	register(func(s *Server) {
 		// Like the Node app, the list answers any method.

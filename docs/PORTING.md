@@ -40,11 +40,24 @@ unchanged, as the reference implementation. TradeCraft is the Go rewrite at the 
 - Request errors return `server.Errorf(status, msg)`.
 - Port the Node tests (`quant-terminal/test/*.test.js`) to Go table tests in the same package.
 
-## Running during the port
+## Status
 
-```bash
-go run ./cmd/tradecraft -dev -legacy http://localhost:3777
-```
+Every route in `quant-terminal/server.js` is served natively by Go. The Node fallback proxy used
+during the port (`-legacy`) has been removed. Checked against the running Node app: replies are
+byte-identical except where the values are live (latest bar, quotes, probe latencies) and where
+Go writes map keys in sorted order (quotes, probe, health, saved state), which the UI reads by key.
 
-`-legacy` forwards API routes not yet ported to the Node reference server, so the app works
-end to end while areas move over. Remove the flag once everything is ported.
+Known differences, all deliberate or upstream:
+
+- Custom indicators run in goja with a 10 s timeout per call (Node has none), and syntax errors
+  are worded by esbuild rather than V8.
+- DELETE /api/custom also unregisters the indicator; Node only removed the file.
+- Strategies sent to PTQ are named "TradeCraft: ..." (`ptq.NamePrefix`).
+- Built-in indicator colours follow the TradeCraft palette (docs/BRAND.md), in both
+  `web/lib/indicators.js` and `internal/ta`.
+
+## Open items
+
+- Offline mode (`QT_OFFLINE=1`) and many tests read fixtures from `quant-terminal/test/fixtures`.
+  Move them under `testdata/` before `quant-terminal/` is ever removed.
+- `alerts` has no Stop() call on shutdown (the process exits anyway).

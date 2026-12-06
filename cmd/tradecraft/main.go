@@ -34,7 +34,6 @@ func main() {
 	port := flag.Int("port", envInt("PORT", 3777), "first port to try")
 	open := flag.Bool("open", os.Getenv("QT_OPEN") == "1", "open the browser once running")
 	dev := flag.Bool("dev", false, "serve the UI from ./web on disk instead of the embedded copy")
-	legacy := flag.String("legacy", os.Getenv("QT_LEGACY_URL"), "Node reference server for routes not yet ported (e.g. http://localhost:3777)")
 	flag.Parse()
 
 	cwd, _ := os.Getwd()
@@ -55,7 +54,6 @@ func main() {
 		Web:       ui,
 		CustomDir: filepath.Join(root, "custom"),
 		Root:      root,
-		Legacy:    *legacy,
 	})
 
 	ln, p, err := listen(*host, *port, 20)
@@ -68,9 +66,6 @@ func main() {
 
 	url := fmt.Sprintf("http://localhost:%d", p)
 	fmt.Printf("\n  TradeCraft %s is running\n\n  Open:  %s\n  Stop:  Ctrl+C\n  Data:  %s\n", server.Version, url, store.DataDir)
-	if *legacy != "" {
-		fmt.Printf("  Legacy: unported routes go to %s\n", *legacy)
-	}
 	if *host != "127.0.0.1" && *host != "localhost" {
 		var lan []string
 		for _, a := range server.LANAddresses() {
