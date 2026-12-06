@@ -62,7 +62,7 @@ func buildDisplay(t Type, raw []series.Candle, shift int64) display {
 	return d
 }
 
-// setRaw updates the display of a type that shows the raw bars, after raw's last bar changed or
+// setRaw updates the display of a type that shows the raw bars, after one of raw's bars changed or
 // one was added.
 func (d *display) setRaw(raw []series.Candle, shift int64) {
 	d.bars = raw

@@ -10,6 +10,7 @@
 package chart
 
 import (
+	"cmp"
 	"image/color"
 	"math"
 	"slices"
@@ -222,6 +223,10 @@ func (c *Chart) setWeights(first int) {
 // line's value for it. The view follows it if the last bar was on screen and otherwise stays
 // where it is.
 //
+// The bars stay in the order of their times. A bar that isn't newer than the last one replaces the
+// bar with its time, with the line values given for it, as in UpdateLastBar. If there is none it is
+// ignored, so live data can't fill a gap: call SetSeries for that.
+//
 // On Renko, line break, range bars, Kagi and point & figure, one raw bar can change any number
 // of display bars, so lineValues is ignored there. Call SetLines with values computed on the new
 // DisplayBars instead.
@@ -230,8 +235,12 @@ func (c *Chart) AppendBar(b series.Candle, lineValues []float64) {
 	if d == nil {
 		return
 	}
-	c.dataVer++
 	n := len(d.Bars)
+	if n > 0 && b.Time <= d.Bars[n-1].Time {
+		c.replaceBar(b, lineValues)
+		return
+	}
+	c.dataVer++
 	d.Bars = append(d.Bars, b)
 	if c.disp.typ.perRawBar() {
 		for i := range d.Lines {
@@ -254,22 +263,30 @@ func (c *Chart) AppendBar(b series.Candle, lineValues []float64) {
 // UpdateLastBar replaces the last raw bar (the forming bar's new price) and the overlays' last
 // values, which are ignored for the same types as in AppendBar. The view does not move, unless
 // the last display bar is on screen and the update adds or removes bars: then it follows.
+//
+// What it does goes by the bar's time, so the last few bars can be given again each time new ones are
+// polled, from the oldest on. A newer bar than the last one is added, as by AppendBar. An older one
+// replaces the bar with its time, or is ignored if there is none. Without any bars it does nothing.
 func (c *Chart) UpdateLastBar(b series.Candle, lineValues []float64) {
-	d := c.data
-	if d == nil || len(d.Bars) == 0 {
-		return
-	}
-	n := len(d.Bars)
-	if b.Time != d.Bars[n-1].Time {
+	if c.data != nil && len(c.data.Bars) > 0 {
 		c.AppendBar(b, lineValues)
+	}
+}
+
+// replaceBar replaces the raw bar that has b's time, and the overlays' values for it that lineValues
+// has. If there is no such bar it does nothing.
+func (c *Chart) replaceBar(b series.Candle, lineValues []float64) {
+	d := c.data
+	k, ok := slices.BinarySearchFunc(d.Bars, b.Time, func(b series.Candle, t int64) int { return cmp.Compare(b.Time, t) })
+	if !ok {
 		return
 	}
 	c.dataVer++
-	d.Bars[n-1] = b
+	d.Bars[k] = b
 	if c.disp.typ.perRawBar() {
 		for i := range d.Lines {
-			if i < len(lineValues) && n-1 < len(d.Lines[i].Values) {
-				d.Lines[i].Values[n-1] = lineValues[i]
+			if i < len(lineValues) && k < len(d.Lines[i].Values) {
+				d.Lines[i].Values[k] = lineValues[i]
 			}
 		}
 	}

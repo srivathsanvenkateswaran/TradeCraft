@@ -1,6 +1,7 @@
 package chart
 
 import (
+	"fmt"
 	"math"
 	"reflect"
 	"slices"
@@ -651,6 +652,141 @@ func TestUpdatesGiveTheSameDisplayAsARebuild(t *testing.T) {
 		}
 		frame()
 		checkMarks(t, c)
+	}
+}
+
+// Polling for live data gives the last few bars again each time, the forming one among them and maybe a
+// new one. They go where they belong, and the chart is the one a new series with the same bars gives.
+func TestReplayedBars(t *testing.T) {
+	const n, replayed = 2000, 5
+	all := fixtureBars(t, n+1)
+	old := slices.Clone(all[:n]) // the last bars as they were before
+	for i := n - replayed; i < n; i++ {
+		b := &old[i]
+		b.Close = b.Open * (1 + 0.01*float64(i%3-1))
+		b.High, b.Low, b.Volume = max(b.Open, b.Close)*1.002, min(b.Open, b.Close)*0.998, b.Volume/2
+	}
+	for _, typ := range Types {
+		for _, pan := range []float64{0, 300} {
+			for _, way := range []struct {
+				name string
+				put  func(c *Chart, b series.Candle)
+			}{
+				{"UpdateLastBar", func(c *Chart, b series.Candle) { c.UpdateLastBar(b, nil) }},
+				{"AppendBar", func(c *Chart, b series.Candle) { c.AppendBar(b, nil) }},
+			} {
+				t.Run(fmt.Sprintf("%s panned %v %s", typ.ID(), pan, way.name), func(t *testing.T) {
+					c, frame := typeChart(typ, slices.Clone(old))
+					c.Pan(pan)
+					frame()
+					lo, hi := c.view.Visible()
+					if live := hi == len(c.disp.bars)-1; live != (pan == 0) {
+						t.Fatalf("visible %d..%d of %d", lo, hi, len(c.disp.bars))
+					}
+					at, right := c.disp.times[lo], c.view.RightOffset
+					raw := slices.Clone(old)
+					for _, end := range []int{n, n, n + 1} { // the same bars twice, then a new one
+						for i := end - replayed; i < end; i++ {
+							builds := c.bodyBuilds
+							way.put(c, all[i])
+							raw = append(raw[:i], append([]series.Candle{all[i]}, raw[min(i+1, len(raw)):]...)...)
+							if !slices.Equal(c.data.Bars, raw) {
+								t.Fatalf("%d bars after bar %d of %d, want %d", len(c.data.Bars), i, end, len(raw))
+							}
+							if want := buildDisplay(typ, raw, 19800); !reflect.DeepEqual(normal(c.disp), normal(want)) {
+								t.Fatalf("after bar %d of %d the display differs from a rebuild", i, end)
+							}
+							frame()
+							if c.bodyBuilds == builds {
+								t.Fatalf("bar %d of %d didn't draw the body again", i, end)
+							}
+							checkMarks(t, c)
+							if pan != 0 {
+								checkSpot(t, c, at, typ.perRawBar() || typ == LineBreak)
+							} else if c.view.RightOffset != right {
+								t.Fatalf("right offset %v -> %v", right, c.view.RightOffset)
+							}
+						}
+						body := dump(&c.body)
+						c.bodyOK, c.lastOK = false, false
+						frame()
+						if dump(&c.body).sum != body.sum {
+							t.Fatal("the cached body isn't what a new one draws")
+						}
+
+						want, _ := typeChart(typ, slices.Clone(all[:end]))
+						if !reflect.DeepEqual(c.disp, want.disp) || !slices.Equal(c.weights[1:], want.weights[1:]) {
+							t.Fatal("not what a new series gives")
+						}
+						if pan != 0 {
+							continue
+						}
+						c.ResetView()
+						want.axisW, want.lastOK = c.axisW, false
+						want.ResetView()
+						for _, c := range []*Chart{c, want} {
+							var r input.Router
+							var ops op.Ops
+							layoutFrame(c, &r, &ops)
+						}
+						if c.view != want.view || dump(&c.body).sum != dump(&want.body).sum {
+							t.Fatal("it looks different than a new series")
+						}
+					}
+				})
+			}
+		}
+	}
+}
+
+// A bar that is older than the last one and isn't there is ignored: live data can't fill gaps.
+func TestUnknownOldBarsAreIgnored(t *testing.T) {
+	for _, typ := range Types {
+		bars := fixtureBars(t, 2000)
+		gone := bars[1997]
+		bars = slices.Delete(bars, 1997, 1998)
+		c, frame := typeChart(typ, slices.Clone(bars))
+		lines := []Overlay{{Values: constant(len(c.disp.bars), 45000)}}
+		c.SetLines(lines)
+		frame()
+		ver, view, builds := c.dataVer, c.view, c.bodyBuilds
+		first := bars[0]
+		first.Time -= 3600
+		between := bars[1998]
+		between.Time--
+		for _, b := range []series.Candle{gone, first, between} {
+			c.UpdateLastBar(b, []float64{1})
+			c.AppendBar(b, []float64{1})
+		}
+		frame()
+		if !slices.Equal(c.data.Bars, bars) || len(lines[0].Values) != len(c.disp.bars) || slices.Contains(lines[0].Values, 1) {
+			t.Errorf("%s: %d bars and %d values of a line, want %d and %d", typ.ID(), len(c.data.Bars), len(c.data.Lines[0].Values), len(bars), len(c.disp.bars))
+		}
+		if c.dataVer != ver || c.view != view || c.bodyBuilds != builds {
+			t.Errorf("%s: it drew the body again", typ.ID())
+		}
+	}
+}
+
+// A replayed bar's line values replace its own, for the types that have one for each raw bar. Without
+// values the old ones stay.
+func TestReplayedBarsUpdateTheirLineValues(t *testing.T) {
+	for _, typ := range []Type{Line, HeikinAshi, Renko} {
+		c, _ := typeChart(typ, fixtureBars(t, 2000))
+		n := len(c.disp.bars)
+		c.SetLines([]Overlay{{Values: make([]float64, n)}, {Values: make([]float64, n)}})
+		c.UpdateLastBar(c.data.Bars[1997], []float64{7})
+		c.AppendBar(c.data.Bars[1998], []float64{8, 9})
+		c.UpdateLastBar(c.data.Bars[1998], nil)
+		want := [2][]float64{make([]float64, n), make([]float64, n)}
+		if typ != Renko {
+			want[0][1997], want[0][1998], want[1][1998] = 7, 8, 9
+		}
+		for i, l := range c.data.Lines {
+			if !slices.Equal(l.Values, want[i]) {
+				t.Errorf("%s: line %d has %d values, the last ones %v", typ.ID(), i, len(l.Values), l.Values[len(l.Values)-3:])
+			}
+		}
 	}
 }
 
