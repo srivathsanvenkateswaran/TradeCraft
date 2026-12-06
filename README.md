@@ -144,6 +144,19 @@ cd examples/rust && cargo run --release
 
 Add `--listen` to either one to print alerts as they fire. Trading real money happens in PTQ (below).
 
+## Command line and AI agents
+
+`tradecraft-cli` runs the same operations from a terminal, and `tradecraft-cli mcp` serves them to AI agents (Claude Code, Codex, Cursor) as MCP tools: search, quotes, bars, indicators, backtests with the quant checks, scans, screeners, news, financials, calendars and alerts. It works without the app running, on the same data folder (alert changes go to the app when it's running on that folder), or against a running app with `--connect http://127.0.0.1:3777`.
+
+```bash
+go build -o bin/tradecraft-cli ./cmd/tradecraft-cli
+bin/tradecraft-cli compute rsi BTCUSDT --tf 4h
+bin/tradecraft-cli backtest BTCUSDT --strategy ema-cross.json --quant-checks   # the JSON from Strategy format above
+claude mcp add tradecraft -- "$PWD/bin/tradecraft-cli" mcp
+```
+
+Every command and tool, and setup for other agents, is in [`docs/cli.md`](docs/cli.md). It reads data and runs research; nothing in it places orders or reaches PTQ.
+
 ## Works with PTQ
 
 If you run [PTQ](https://www.part-timequant.com/) on the same computer (`ptq serve`), TradeCraft finds it automatically:
@@ -163,7 +176,8 @@ TradeCraft never sees your PTQ licence key or your exchange keys, never places a
 | `bin/tradecraft -port 4000` | Start on another port (`PORT=4000` works too) |
 | `bin/tradecraft -host 0.0.0.0` | Let a phone on your home network open it. Only do this on a network you trust |
 | `go run ./cmd/tradecraft -dev` | Serve the UI from `web/` on disk, so edits show on reload |
-| `go test ./...` | Offline tests: indicators, backtester, quant checks, providers, imports, alerts, server |
+| `go build -o bin/tradecraft-cli ./cmd/tradecraft-cli` | Build the command line and MCP server ([`docs/cli.md`](docs/cli.md)) |
+| `go test ./...` | Offline tests: indicators, backtester, quant checks, providers, imports, alerts, server, CLI and MCP |
 | `PTQ_URL=http://127.0.0.1:8787 bin/tradecraft` | Point the PTQ connector somewhere else |
 
 `QT_DATA_DIR` moves the data folder, `QT_OFFLINE=1` serves bundled test data instead of the network, and `QT_TIMEOUT_MS` changes the upstream request timeout (10 seconds by default).
@@ -173,6 +187,7 @@ TradeCraft never sees your PTQ licence key or your exchange keys, never places a
 | Path | What it is |
 |---|---|
 | `cmd/tradecraft` | The binary: flags, port selection, startup |
+| `cmd/tradecraft-cli`, `internal/cli` | The command line and the MCP server for AI agents |
 | `internal/server` | Routes, the same-machine guard, static files, server-sent events |
 | `internal/providers` | Market data from every source, with fallbacks and caching |
 | `internal/ta` | The indicator engine (all 89 built-ins) |
@@ -196,6 +211,6 @@ On an Apple M4 with 50,000 bars, all 89 built-in indicators take 68 ms in Go aga
 
 ## Licence and credits
 
-MIT. TradeCraft is a Go port of [Quant Terminal](https://part-timequant.com/) by Lewis Jackson (MIT); its copyright notice is kept in `LICENSE`. The chart engine is TradingView's open-source [Lightweight Charts](https://github.com/tradingview/lightweight-charts) (Apache 2.0), and the chart keeps TradingView's attribution logo as its licence asks. TradeCraft isn't affiliated with or endorsed by TradingView, Inc. or Part-Time Quant. See `NOTICE`.
+TradeCraft is licensed under either of [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option. It is a Go port of [Quant Terminal](https://part-timequant.com/) by Lewis Jackson, which is MIT-licensed; that copyright notice is kept in `LICENSE-MIT`, and `quant-terminal/` itself stays under its own MIT licence. Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in TradeCraft by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions. The chart engine is TradingView's open-source [Lightweight Charts](https://github.com/tradingview/lightweight-charts) (Apache 2.0), and the chart keeps TradingView's attribution logo as its licence asks. TradeCraft isn't affiliated with or endorsed by TradingView, Inc. or Part-Time Quant. See `NOTICE`.
 
 Nothing here is financial advice.

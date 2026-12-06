@@ -22,6 +22,7 @@ import (
 
 	"tradecraft/internal/httpx"
 	"tradecraft/internal/jsonx"
+	"tradecraft/internal/store"
 )
 
 // Version of the TradeCraft server.
@@ -347,6 +348,7 @@ func (s *Server) routesCore() {
 			"ok":       true,
 			"app":      "tradecraft",
 			"root":     s.cfg.Root,
+			"dataDir":  store.DataDir,
 			"version":  Version,
 			"runtime":  "go",
 			"platform": platform(),

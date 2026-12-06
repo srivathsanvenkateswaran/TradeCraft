@@ -1,3 +1,7 @@
+// Do not rename this file to quant.js. Content blockers match request paths against tracker
+// lists, and EasyPrivacy has a generic "/quant.js" rule (Quantcast). With that name, Firefox
+// plus uBlock Origin blocked this module, and one blocked import stopped the whole app.
+// internal/server/assets_test.go checks every file under web/ against a snapshot of those lists.
 // Quant checks for a strategy tester result: is the backtest real, or luck and overfitting?
 // The methods are the published ones quant desks use (and PTQ runs):
 //   - walk-forward: pick the best settings on the past only, then score them on the next stretch

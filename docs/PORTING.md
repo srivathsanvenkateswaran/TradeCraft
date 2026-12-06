@@ -6,7 +6,7 @@ unchanged, as the reference implementation. TradeCraft is the Go rewrite at the 
 ## What runs where
 
 - **Browser (`web/`)**: the UI. HTML, CSS and ES modules served as static files, embedded in
-  the Go binary. `web/lib/*.js` (indicators, backtest, series, quant) also run in the browser
+  the Go binary. `web/lib/*.js` (indicators, backtest, series, robustness) also run in the browser
   for charting, so they stay JavaScript. No Node anywhere.
 - **Go server**: everything `quant-terminal/server.js` and `quant-terminal/lib/*.js` do, plus
   native Go ports of the parts of `public/lib/*.js` the server uses (indicators, backtest,
