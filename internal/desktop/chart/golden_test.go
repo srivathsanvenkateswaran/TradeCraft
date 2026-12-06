@@ -40,11 +40,7 @@ var (
 	goldenTypes = flag.String("golden-types", "", "with -golden-local: comma-separated chart type IDs to draw instead of the committed cases")
 )
 
-const (
-	goldenTol    = 2     // how far a channel may be off, of 255
-	goldenMaxBad = 0.001 // the part of an image's pixels that may be off by more
-	goldenDir    = "testdata/golden"
-)
+const goldenDir = "testdata/golden"
 
 var goldenSize = image.Pt(1000, 600) // dp
 
@@ -158,12 +154,11 @@ func checkGolden(t *testing.T, name string, got *image.RGBA) {
 		writePNG(t, actual, got)
 		t.Fatal(err)
 	}
-	bad, diff := diffImages(want, got, goldenTol)
-	total := diff.Rect.Dx() * diff.Rect.Dy()
-	t.Logf("%d of %d pixels differ by more than %d", bad, total, goldenTol)
-	if want.Rect != got.Rect || float64(bad) > goldenMaxBad*float64(total) {
+	m := matchGolden(want, got)
+	t.Logf("%d of %d pixels differ by more than %d, at most %d in a tile", m.bad, m.total, goldenTol, m.tile)
+	if !m.ok {
 		writePNG(t, actual, got)
-		writePNG(t, diffFile, diff)
+		writePNG(t, diffFile, m.diff)
 		t.Errorf("%s (%v) doesn't match its golden image (%v)", name, got.Rect.Size(), want.Rect.Size())
 	}
 }
