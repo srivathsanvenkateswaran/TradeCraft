@@ -104,7 +104,7 @@ func (c *Chart) handleInput(gtx layout.Context) {
 		switch e.Kind {
 		case pointer.Press:
 			c.hover, c.hovering = e.Position, true
-			if e.Buttons.Contain(pointer.ButtonPrimary) && image.Pt(int(e.Position.X), int(e.Position.Y)).In(c.last.plot) {
+			if startsDrag(e) && image.Pt(int(e.Position.X), int(e.Position.Y)).In(c.last.plot) {
 				c.dragging, c.dragPos = true, e.Position
 			}
 		case pointer.Drag:
@@ -145,6 +145,12 @@ func (c *Chart) handleInput(gtx layout.Context) {
 	}
 }
 
+// startsDrag is whether a press is the primary button's with no other one down. Gio sends a press for
+// each button, with all that are down then, so with the primary among others it can be a second button
+// in the middle of a drag, which must not start the drag again. And Gio ends a drag when any button is
+// let go.
+func startsDrag(e pointer.Event) bool { return e.Buttons == pointer.ButtonPrimary }
+
 // scrollPrice moves the prices with a drag of the plot from y0 to y1, in dp. It does nothing while
 // auto scale is on.
 func (c *Chart) scrollPrice(y0, y1 float64) {
@@ -154,7 +160,7 @@ func (c *Chart) scrollPrice(y0, y1 float64) {
 		return
 	}
 	ps.Inverted = c.inverted
-	*c.manual = ps.ScrollRange(*c.manual, y0, y1)
+	*c.manual = c.scrolled(*c.manual, ps.ScrollRange(*c.manual, y0, y1))
 }
 
 // handleAxis applies this frame's events on an axis: a drag stretches it, a double click resets it.
@@ -169,7 +175,7 @@ func (c *Chart) handleAxis(gtx layout.Context, axis event.Tag) {
 			continue
 		}
 		if e.Kind == pointer.Press {
-			if e.Buttons == pointer.ButtonPrimary {
+			if startsDrag(e) {
 				c.pressAxis(axis, e)
 			}
 			continue
@@ -225,14 +231,43 @@ func (c *Chart) resetAxis(axis event.Tag) {
 // and Indexed, where another bar at the left edge changes all the numbers.
 func (c *Chart) canStretchPrice() bool { return c.mode != scale.Percent && c.mode != scale.Indexed }
 
-// canShow is whether r is a range to stretch the prices to. The library has no limits, but without
-// them one drag after another ends where the two prices are the same number, or where their labels
-// are wider than the chart and leave no axis to drag back.
-func (c *Chart) canShow(r scale.Range) bool {
-	const narrowest, highest = 1e-9, 1e15 // of the value, and as a price
-	abs := func(a, b float64) float64 { return max(math.Abs(a), math.Abs(b)) }
-	conv := scale.Conv{Mode: c.mode, Log: c.manualLog}
-	return r.Max-r.Min > narrowest*abs(r.Min, r.Max) && abs(conv.From(r.Min), conv.From(r.Max)) < highest
+// Limits for dragging the prices. The library has none, but without them one drag after another ends
+// where both ends of the range are the same number, or where the labels are wider than the chart. On
+// a log scale that is only a few drags away. A range that is past a limit to start with can stay
+// there or be dragged back.
+const (
+	narrowestRange = 1e-9 // half the length, as a part of the value in the middle
+	highestPrice   = 1e15 // at the edges of the plot
+	// plotReach is how far the edges of the plot can be from the middle of the range, in halves of its
+	// length. The larger margin can be at either end.
+	plotReach = 1 + 2*scale.MarginTop/(1-scale.MarginTop-scale.MarginBottom)
+)
+
+// priceLimit is highestPrice in the units of the manual range.
+func (c *Chart) priceLimit() float64 {
+	return scale.Conv{Mode: c.mode, Log: c.manualLog}.To(highestPrice)
+}
+
+// stretched is r with its length multiplied by coeff, or by as much of that as the limits allow.
+func (c *Chart) stretched(r scale.Range, coeff float64) scale.Range {
+	mid, half := math.Abs(r.Min+r.Max)/2, (r.Max-r.Min)/2
+	if !(half > 0) {
+		return r
+	}
+	narrowest := narrowestRange * max(mid, c.last.minMove)
+	widest := (c.priceLimit() - mid) / plotReach
+	return r.ScaleAroundCenter(max(min(1, narrowest/half), min(coeff, max(1, widest/half))))
+}
+
+// scrolled is to, which is from moved up or down, or as far on the way there as the limits allow.
+func (c *Chart) scrolled(from, to scale.Range) scale.Range {
+	mid, half := (from.Min+from.Max)/2, (from.Max-from.Min)/2
+	room := max(0, c.priceLimit()-plotReach*half)
+	m := (to.Min + to.Max) / 2
+	if lim := max(min(mid, -room), min(m, max(mid, room))); lim != m {
+		return from.Shift(lim - mid)
+	}
+	return to
 }
 
 // dragAxis stretches the pressed axis for the pointer at pos. It always goes by how far that is from
@@ -271,9 +306,7 @@ func (c *Chart) dragAxis(pos f32.Point) {
 	}
 	r := f.ratio
 	if price {
-		if n := d.prices.ScaleAroundCenter(scale.PriceDragCoeff(f.plotH, float64(d.startPos.Y)/r, float64(pos.Y)/r)); c.canShow(n) {
-			*c.manual = n
-		}
+		*c.manual = c.stretched(d.prices, scale.PriceDragCoeff(f.plotH, float64(d.startPos.Y)/r, float64(pos.Y)/r))
 		return
 	}
 	// Only the spacing is from the start: new bars can have changed the offset since.

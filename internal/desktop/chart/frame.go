@@ -83,14 +83,17 @@ func (c *Chart) compute(gtx layout.Context) (frame, bool) {
 		c.lastVisible = 0
 		return f, false
 	}
-	if c.axisW == 0 {
+	// The kept width can be more than there is room for now, from a wider window or from longer labels.
+	// Then the labels aren't measured below, so start again.
+	if c.axisW == 0 || f.plotWidth(c.axisW) < minPlot {
 		c.axisW = 60
 	}
 	// A new series is shown from its last 160 bars with the final plot width, so the reset
-	// is redone if the axis width changes.
-	fresh := c.fresh
+	// is redone if the axis width changes. So is fitting the view to the plot: one that is only there
+	// until the axis has its width must not leave its limits on the view.
+	fresh, view, hold := c.fresh, c.view, c.hold
 	for pass := 0; pass < 5; pass++ {
-		c.fresh = fresh
+		c.fresh, c.view, c.hold = fresh, view, hold
 		if !c.computeScales(gtx, &f) {
 			return f, false
 		}
@@ -108,16 +111,23 @@ func (c *Chart) compute(gtx layout.Context) (frame, bool) {
 	return f, true
 }
 
+// minPlot is the smallest plot that is drawn, in device pixels each way.
+const minPlot = 10
+
+// plotWidth is how wide the plot is next to a price axis of axisW dp, in device pixels.
+func (f *frame) plotWidth(axisW int) int { return f.size.X - int(math.Round(float64(axisW)*f.ratio)) }
+
 func (c *Chart) computeScales(gtx layout.Context, f *frame) bool {
 	d := &c.disp
 	n := len(d.bars)
 	r := f.ratio
 	f.axisW = float64(c.axisW)
 	f.axisH = timeAxisHeight
-	pw := f.size.X - int(math.Round(f.axisW*r))
+	pw := f.plotWidth(c.axisW)
 	// ChartWidget rounds the last pane's height up to a whole device pixel.
 	ph := int(math.Ceil(float64(f.size.Y) - f.axisH*r))
-	if pw < 10 || ph < 10 {
+	if pw < minPlot || ph < minPlot {
+		f.plot = image.Rectangle{}
 		return false
 	}
 	f.plot = image.Rect(0, 0, pw, ph)
