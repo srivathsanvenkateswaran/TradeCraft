@@ -53,8 +53,8 @@ Known differences, all deliberate or upstream:
   are worded by esbuild rather than V8.
 - DELETE /api/custom also unregisters the indicator; Node only removed the file.
 - Strategies sent to PTQ are named "TradeCraft: ..." (`ptq.NamePrefix`).
-- Built-in indicator colours follow the TradeCraft palette (docs/BRAND.md), in both
-  `web/lib/indicators.js` and `internal/ta`.
+- The UI matches `quant-terminal/public/` except for the name, the logo, the Help link and the
+  removed Academy ad ribbon (docs/BRAND.md).
 
 ## Open items
 

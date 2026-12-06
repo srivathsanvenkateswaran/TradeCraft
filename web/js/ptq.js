@@ -1,5 +1,5 @@
 // PTQ connector UI: "Check with PTQ" under the strategy tester, and the PTQ tab.
-// TradeCraft only reads from PTQ and can only make it do less (stop, disarm).
+// The terminal only reads from PTQ and can only make it do less (stop, disarm).
 // Arming a strategy to trade happens in PTQ itself, on the command line.
 import { api, esc, fmtPrice, fmtNum, ticker } from "./api.js";
 
@@ -24,33 +24,27 @@ const VERDICT = {
   block: ["down", "Didn't pass PTQ's checks"],
 };
 
-// PTQ is a separate product. The plug marks this as a connection to it.
-const MARK = `<span class="ptq-logo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3v5M15 3v5M6 8h12v4a6 6 0 0 1-12 0zM12 18v3" /></svg>PTQ</span>`;
+const MARK = `<span class="ptq-logo"><span class="ptq-logo-mark"><svg width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M3 12 L7 6 L10 9 L13 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>PTQ</span>`;
 
 function ptqHead(status = "") {
-  return `<div class="ptq-top">${MARK}<span class="ptq-eyebrow">Connector</span>${status ? `<span class="ptq-status">${status}</span>` : ""}</div>`;
+  return `<div class="ptq-top">${MARK}<span class="ptq-eyebrow">Part-Time Quant</span>${status ? `<span class="ptq-status">${status}</span>` : ""}</div>`;
 }
 
-// PTQ's own site, without the campaign tags the status reply adds to it.
-const siteUrl = (st) => String(st.site || "").split("?")[0];
-
 function notConnected(st, tried = false) {
-  const site = siteUrl(st);
-  return `<div class="ptq-box ptq-split">
+  return `<div class="ptq-box ptq-brand ptq-split">
     <div class="ptq-col">
       ${ptqHead()}
-      <h3 class="ptq-title">PTQ isn't connected</h3>
-      <p class="ptq-lead">PTQ is a separate program, not part of TradeCraft. If you run it on this computer, TradeCraft can send it a strategy from the tester and show its account, positions and orders here.</p>
+      <h3 class="ptq-title">Trade it <em>for real.</em></h3>
+      <p class="ptq-lead">The quant checks run on your computer. PTQ takes the same rules further and trades the ones that pass through your own exchange or broker account.</p>
       <div class="ptq-actions">
-        <button class="btn" data-ptq-retry>Connect to PTQ</button>
-        ${site ? `<a class="link" href="${esc(site)}" target="_blank" rel="noopener">Set up PTQ &#8599;</a>` : ""}
+        <div class="ptq-action"><a class="btn ptq" href="${esc(st.site)}" target="_blank" rel="noopener">Trade on PTQ &#8599;</a><span>New to PTQ? Start here.</span></div>
+        <div class="ptq-action"><button class="btn ptq-outline" data-ptq-retry>I already have PTQ</button><span>${tried ? "Not found. Open PTQ on this computer, then try again." : "Connect your PTQ account to this tool."}</span></div>
       </div>
-      ${tried ? '<p class="down">PTQ wasn\'t found. Open it on this computer, then connect again.</p>' : ""}
     </div>
     <ol class="ptq-steps">
-      <li><span>01</span><div><b>Test it here</b><p>Backtest and quant checks in TradeCraft.</p></div></li>
-      <li><span>02</span><div><b>PTQ re-tests it</b><p>On its own engine and price data.</p></div></li>
-      <li><span>03</span><div><b>You arm it in PTQ</b><p>A strategy that passes can trade through your own account, with limits you set.</p></div></li>
+      <li><span>01</span><div><b>Test it here</b><p>Backtest and quant checks in this app.</p></div></li>
+      <li><span>02</span><div><b>PTQ re-tests it</b><p>On its own engine and price data, to see if the result was luck.</p></div></li>
+      <li><span>03</span><div><b>You arm it</b><p>A strategy that passes trades through your own account, with limits you set.</p></div></li>
     </ol>
   </div>`;
 }
@@ -66,10 +60,11 @@ export async function mountPtqCheck(el, ctx, tried = false) {
     };
     return;
   }
-  el.innerHTML = `<div class="ptq-box">
+  el.innerHTML = `<div class="ptq-box ptq-brand">
     ${ptqHead(`<i></i>PTQ ${esc(st.version || "")} connected${st.licensed ? "" : " · no licence found on this computer"}`)}
+    <h3 class="ptq-title">Trade it <em>for real.</em></h3>
     <p class="ptq-lead">Send these rules to your PTQ: it re-tests them on ${esc(ticker(ctx.symbol))} ${esc(ctx.tf)} with its own engine, and a strategy that passes can trade through your own account once you arm it.</p>
-    <div class="ptq-actions"><button class="btn" data-ptq-check>Check with PTQ</button></div>
+    <div class="ptq-actions"><button class="btn ptq" data-ptq-check>Check with PTQ</button></div>
     <div data-ptq-out></div>
   </div>`;
   el.querySelector("[data-ptq-check]").onclick = async (e) => {
@@ -159,8 +154,8 @@ export async function renderPtqTab(el, app, tried = false) {
   const errLine = (x) =>
     x?.error ? `<p class="down">${esc(x.error)}</p>` : "";
   const when = (t) => (t ? new Date(t).toLocaleString() : "—");
-  el.innerHTML = `<div class="tester ptq-tab"><div class="left">
-      <div class="row-flex">${MARK}<span class="ptq-status"><i></i>${esc(st.version || "")} connected · ${esc(st.url)}${st.licensed ? "" : " · no licence on this computer"}</span><span class="spacer"></span><button class="btn small" data-refresh>Refresh</button><a class="btn small" href="${esc(o.links.app)}" target="_blank" rel="noopener">Open PTQ</a></div>
+  el.innerHTML = `<div class="tester ptq-brand ptq-tab"><div class="left">
+      <div class="row-flex">${MARK}<span class="ptq-status"><i></i>${esc(st.version || "")} connected · ${esc(st.url)}${st.licensed ? "" : " · no licence on this computer"}</span><span class="spacer"></span><button class="btn small ptq-ghost" data-refresh>Refresh</button><a class="btn small ptq" href="${esc(o.links.app)}" target="_blank" rel="noopener">Open PTQ</a></div>
       <h4>Trading</h4>
       ${
         ks.engaged

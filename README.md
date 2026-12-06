@@ -183,7 +183,7 @@ TradeCraft never sees your PTQ licence key or your exchange keys, never places a
 | `web/` | The UI, embedded into the binary |
 | `quant-terminal/` | The original Node.js app TradeCraft was ported from, kept as the reference the Go code is tested against |
 
-The browser draws charts with its own copy of the indicator code (`web/lib/`). The Go engine computes the same values for the screener, backtests and alerts, and its tests check it against that JavaScript to floating-point tolerance. See `docs/PORTING.md` for how the port was done and `docs/BRAND.md` for the visual identity.
+The browser draws charts with its own copy of the indicator code (`web/lib/`). The Go engine computes the same values for the screener, backtests and alerts, and its tests check it against that JavaScript to floating-point tolerance. See `docs/PORTING.md` for how the port was done and `docs/BRAND.md` for the name and logo.
 
 On an Apple M4 with 50,000 bars, all 89 built-in indicators take 68 ms in Go against 302 ms in Node, and the quant checks on ten years of daily bars take 14 ms against about 130 ms. Custom JavaScript indicators are the exception: the embedded interpreter is slower than V8, so a custom indicator on 50,000 bars takes tens of milliseconds instead of a few. On the few hundred bars alerts use, it's under a millisecond.
 

@@ -17,7 +17,7 @@ export default {
     },
   ],
   outputs: [
-    { key: "basis", label: "Basis", kind: "line", color: "#4a90d9" },
+    { key: "basis", label: "Basis", kind: "line", color: "#2962ff" },
     { key: "upper", label: "Upper", kind: "line", color: "#787b86" },
     { key: "lower", label: "Lower", kind: "line", color: "#787b86" },
   ],
@@ -43,7 +43,7 @@ export default {
         time: bar.time,
         position: "aboveBar",
         shape: "arrowDown",
-        color: "#e0506a",
+        color: "#f23645",
         text: "Above band",
       }));
     return { basis, upper, lower, markers };

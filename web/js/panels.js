@@ -14,7 +14,6 @@ import { mountPtqCheck, renderPtqTab } from "./ptq.js";
 import { renderNews, renderSeasonals, renderFinancials } from "./research.js";
 import { mountQuantChecks } from "./quantui.js";
 import { makeResizable, LIMITS } from "./resize.js";
-import { palette, SERIES_COLOURS } from "../lib/look.js";
 import { moveSymbol, shownLists } from "./watchlist.js";
 import { syncBrackets } from "./paper.js";
 import {
@@ -841,14 +840,14 @@ export function initPanels(app) {
           time: t.entryTime,
           position: t.side === "long" ? "belowBar" : "aboveBar",
           shape: t.side === "long" ? "arrowUp" : "arrowDown",
-          color: t.side === "long" ? SERIES_COLOURS[0] : SERIES_COLOURS[1],
+          color: t.side === "long" ? "#2962ff" : "#ff6d00",
           text: t.side === "long" ? "Buy" : "Short",
         },
         {
           time: t.exitTime,
           position: t.side === "long" ? "aboveBar" : "belowBar",
           shape: "circle",
-          color: t.pnl >= 0 ? palette().up : palette().down,
+          color: t.pnl >= 0 ? "#089981" : "#f23645",
           text: `${t.pnlPct >= 0 ? "+" : ""}${t.pnlPct.toFixed(1)}%`,
         },
       ]);
@@ -903,15 +902,15 @@ export function initPanels(app) {
       timeScale: { borderVisible: false },
     });
     const eq = equityChart.addSeries(LW.AreaSeries, {
-      lineColor: palette().accent,
-      topColor: `rgba(${palette().accentRgb},.28)`,
-      bottomColor: `rgba(${palette().accentRgb},0)`,
+      lineColor: "#2962ff",
+      topColor: "rgba(41,98,255,.3)",
+      bottomColor: "rgba(41,98,255,0)",
       lineWidth: 2,
       title: "Strategy",
     });
     eq.setData(r.equity.map((e) => ({ time: e.time, value: e.value })));
     const bh = equityChart.addSeries(LW.LineSeries, {
-      color: palette().muted,
+      color: "#787b86",
       lineWidth: 1,
       title: "Buy & hold",
       priceLineVisible: false,
@@ -1170,9 +1169,9 @@ export function initPanels(app) {
     const cap = hm.universe === "us" ? 3 : 8;
     const color = (ch) => {
       const t = Math.max(-1, Math.min(1, ch / cap));
-      const base = [62, 59, 53],
-        up = palette().upRgb.split(",").map(Number),
-        dn = palette().downRgb.split(",").map(Number);
+      const base = [66, 69, 80],
+        up = [8, 153, 129],
+        dn = [242, 54, 69];
       const tgt = t >= 0 ? up : dn,
         k = Math.abs(t);
       return `rgb(${base.map((b, i) => Math.round(b + (tgt[i] - b) * k)).join(",")})`;
@@ -1209,7 +1208,7 @@ export function initPanels(app) {
         ctx.fillStyle = css("--panel");
         ctx.fillRect(g.x, g.y, g.w, g.h);
         ctx.fillStyle = css("--muted");
-        ctx.font = "600 10px IBM Plex Sans, -apple-system, Segoe UI, sans-serif";
+        ctx.font = "600 10px -apple-system, Segoe UI, sans-serif";
         ctx.textBaseline = "top";
         if (g.w > 50)
           ctx.fillText(
@@ -1236,14 +1235,14 @@ export function initPanels(app) {
         ctx.fillStyle = "#fff";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.font = `600 ${fs}px IBM Plex Sans, -apple-system, Segoe UI, sans-serif`;
+        ctx.font = `600 ${fs}px -apple-system, Segoe UI, sans-serif`;
         ctx.fillText(
           t.ticker.replace(/USDT$/, ""),
           t.x + t.w / 2,
           t.y + t.h / 2 - (t.h > 40 ? fs * 0.45 : 0),
         );
         if (t.h > 40) {
-          ctx.font = `${fs * 0.75}px IBM Plex Sans, -apple-system, Segoe UI, sans-serif`;
+          ctx.font = `${fs * 0.75}px -apple-system, Segoe UI, sans-serif`;
           ctx.fillText(
             fmtPct(t.changePct),
             t.x + t.w / 2,
@@ -1577,8 +1576,8 @@ export function initPanels(app) {
     { key: 'slow', label: 'Slow EMA', type: 'int', default: 34 },
   ],
   outputs: [
-    { key: 'fast', label: 'Fast', kind: 'line', color: '#1c9f77' },
-    { key: 'slow', label: 'Slow', kind: 'line', color: '#e0506a' },
+    { key: 'fast', label: 'Fast', kind: 'line', color: '#26a69a' },
+    { key: 'slow', label: 'Slow', kind: 'line', color: '#ef5350' },
   ],
   // bars: [{ time, open, high, low, close, volume }], p: your inputs,
   // ta: sma, ema, rma, wma, hma, rsi, atr, stdev, highest, lowest, crossover, crossunder, source, compute(...)
@@ -1589,7 +1588,7 @@ export function initPanels(app) {
     return {
       fast,
       slow,
-      markers: bars.filter((b, i) => up[i]).map((b) => ({ time: b.time, position: 'belowBar', shape: 'arrowUp', color: '#1c9f77', text: 'Cross' })),
+      markers: bars.filter((b, i) => up[i]).map((b) => ({ time: b.time, position: 'belowBar', shape: 'arrowUp', color: '#26a69a', text: 'Cross' })),
     };
   },
 };

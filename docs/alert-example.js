@@ -15,8 +15,8 @@ export default {
     { key: "rsiLength", label: "RSI length", type: "int", default: 14, min: 1 },
   ],
   outputs: [
-    { key: "buy", label: "Buy signal", kind: "histogram", color: "#1c9f77" },
-    { key: "sell", label: "Sell signal", kind: "histogram", color: "#e0506a" },
+    { key: "buy", label: "Buy signal", kind: "histogram", color: "#26a69a" },
+    { key: "sell", label: "Sell signal", kind: "histogram", color: "#ef5350" },
   ],
   calc(bars, p, ta) {
     const close = ta.source(bars, "close");
@@ -34,7 +34,7 @@ export default {
               time: bar.time,
               position: "belowBar",
               shape: "arrowUp",
-              color: "#1c9f77",
+              color: "#26a69a",
               text: "Buy",
             },
           ]
@@ -44,7 +44,7 @@ export default {
                 time: bar.time,
                 position: "aboveBar",
                 shape: "arrowDown",
-                color: "#e0506a",
+                color: "#ef5350",
                 text: "Sell",
               },
             ]

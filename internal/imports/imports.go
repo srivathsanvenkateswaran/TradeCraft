@@ -283,18 +283,18 @@ export default {
   name: ` + jsonString("Signal: "+name) + `,
   overlay: false,
   inputs: [],
-  outputs: [{ key: "position", label: "Position", kind: "histogram", color: "#4a90d9" }],
+  outputs: [{ key: "position", label: "Position", kind: "histogram", color: "#2962ff" }],
   levels: [0],
   calc(bars) {
     const position = new Array(bars.length).fill(NaN);
-    const colors = new Array(bars.length).fill("#8a8f98");
+    const colors = new Array(bars.length).fill("#787b86");
     let k = -1;
     for (let i = 0; i < bars.length; i++) {
       const end = i + 1 < bars.length ? bars[i + 1].time : bars[i].time + (i ? bars[i].time - bars[i - 1].time : 86400);
       while (k + 1 < T.length && T[k + 1] < end) k++;
       if (k < 0) continue;
       position[i] = P[k];
-      colors[i] = P[k] > 0 ? "#1c9f77" : P[k] < 0 ? "#e0506a" : "#8a8f98";
+      colors[i] = P[k] > 0 ? "#089981" : P[k] < 0 ? "#f23645" : "#787b86";
     }
     return { position, colors };
   },

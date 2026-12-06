@@ -30,7 +30,7 @@ export default {
       out[`macd_${k}_macd`] = m.macd;
       out[`macd_${k}_signal`] = m.signal;
       out[`macd_${k}_hist`] = m.hist;
-      out[`macd_${k}_colors`] = m.colors.map((c) => ["#1c9f77", "rgba(28,159,119,0.45)", "#e0506a", "rgba(224,80,106,0.45)"].indexOf(c));
+      out[`macd_${k}_colors`] = m.colors.map((c) => ["#26a69a", "#b2dfdb", "#ef5350", "#ffcdd2"].indexOf(c));
     }
     for (const [k, args] of Object.entries({ d: [], c: [2, 7], f: [3, 7.5] })) {
       const s = ta.supertrend(bars, ...args);

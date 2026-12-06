@@ -1,4 +1,3 @@
-import { palette } from "../lib/look.js";
 // Drawing tools, rendered as a Lightweight Charts series primitive. Points are stored as
 // { time (UTC seconds), price } so drawings stay put when you change timeframe.
 
@@ -109,12 +108,11 @@ export function snapToOHLC(bar, price) {
   );
 }
 
-// Read from the theme each time, so drawings follow the light/dark switch.
 const COLORS = {
-  get line() { return palette().accent; },
-  get fib() { return palette().muted; },
-  get up() { return `rgba(${palette().upRgb},`; },
-  get down() { return `rgba(${palette().downRgb},`; },
+  line: "#2962ff",
+  fib: "#787b86",
+  up: "rgba(8,153,129,",
+  down: "rgba(242,54,69,",
 };
 
 export class DrawingLayer {
@@ -335,7 +333,7 @@ export class DrawingLayer {
         ctx.fillRect(x1, a.y, w, yt - a.y);
         ctx.fillStyle = COLORS.down + "0.18)";
         ctx.fillRect(x1, a.y, w, ys - a.y);
-        ctx.strokeStyle = COLORS.fib;
+        ctx.strokeStyle = "#787b86";
         line(x1, a.y, x1 + w, a.y);
         ctx.fillStyle = COLORS.up + "1)";
         label(
@@ -352,7 +350,7 @@ export class DrawingLayer {
           "center",
           COLORS.down + "0.9)",
         );
-        ctx.fillStyle = COLORS.fib;
+        ctx.fillStyle = "#787b86";
         label(
           `Entry ${price(a.price)}  R:R ${(d.rr || 2).toFixed(1)}`,
           x1 + 4,

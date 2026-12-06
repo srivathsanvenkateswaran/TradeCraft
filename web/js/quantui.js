@@ -1,12 +1,12 @@
-// The quant checks box under a strategy tester result.
+// The gold "Bonus: quant checks" box under a strategy tester result.
 import { esc, fmtPct } from "./api.js";
 import { quantChecks } from "../lib/quant.js";
 
 export function mountQuantChecks(el, result) {
-  el.innerHTML = `<div class="quant-box">
-    <div class="quant-head"><b>Quant checks</b></div>
+  el.innerHTML = `<div class="gold-box">
+    <div class="gold-head"><span class="gold-badge">Bonus</span><b>Quant checks</b></div>
     <p class="hint-text">The checks quant desks run before they trust a backtest: walk-forward, overfitting (PBO), deflated Sharpe, cost stress, nearby settings, and a Monte Carlo of these trades. It re-runs this strategy about 25 times with nearby settings, here on your computer.</p>
-    <div class="row-flex"><button class="btn" data-run>Run quant checks</button></div>
+    <div class="row-flex"><button class="btn gold" data-run>Run quant checks</button></div>
     <div data-out></div>
   </div>`;
   el.querySelector("[data-run]").onclick = (e) => {
@@ -67,8 +67,8 @@ function render(q) {
                   k = Math.min(1, Math.abs(n) / 100);
                 const bg =
                   n >= 0
-                    ? `color-mix(in srgb, var(--up) ${Math.round((0.12 + 0.55 * k) * 100)}%, transparent)`
-                    : `color-mix(in srgb, var(--down) ${Math.round((0.12 + 0.55 * k) * 100)}%, transparent)`;
+                    ? `rgba(8,153,129,${0.12 + 0.55 * k})`
+                    : `rgba(242,54,69,${0.12 + 0.55 * k})`;
                 return `<td style="background:${bg}" class="${v?.isBase ? "base" : ""}">${fmtPct(n)}</td>`;
               })
               .join("")}</tr>`,

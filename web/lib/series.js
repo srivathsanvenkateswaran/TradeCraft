@@ -331,7 +331,7 @@ export function kagi(bars, reversal = 0) {
     else if (dir === -1 && c - extreme >= R) { push(extremeTime, extreme); lastLow = extreme; dir = 1; extreme = c; extremeTime = b.time; if (c > lastHigh) yang = true; }
   }
   push(extremeTime, extreme);
-  return pts.map((p) => ({ time: p.time, open: p.value, high: p.value, low: p.value, close: p.value, color: p.yang ? '#1c9f77' : '#e0506a', reversal: R }));
+  return pts.map((p) => ({ time: p.time, open: p.value, high: p.value, low: p.value, close: p.value, color: p.yang ? '#089981' : '#f23645', reversal: R }));
 }
 
 // Point & figure from closes: X columns up, O columns down, a box of `box` (default ATR 14) and a

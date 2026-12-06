@@ -8,13 +8,11 @@ import {
   compute,
 } from "../lib/indicators.js";
 import { parseTf, toCsv, MAX_BARS } from "../lib/series.js";
-import { LOOK_DEFAULTS, palette } from "../lib/look.js";
+import { LOOK_DEFAULTS } from "../lib/look.js";
 import { initPanels } from "./panels.js";
 
 const $ = (s, el = document) => el.querySelector(s);
 const TF_QUICK = ["1m", "5m", "15m", "1h", "4h", "1D", "1W"];
-// The indicator registry (shared with the Go engine) still names this group "Quant (bonus)".
-const GROUP_LABELS = { "Quant (bonus)": "Quant" };
 const LAYOUTS = { 1: 1, "2v": 2, "2h": 2, 3: 3, 4: 4, 6: 6, 8: 8, 16: 16 };
 const DEFAULT_WATCHLISTS = {
   Main: [
@@ -485,9 +483,10 @@ class App {
         (groups[d.group || "Other"] ||= []).push(d);
       }
       list.innerHTML = Object.entries(groups)
+        .sort(([g1], [g2]) => (g2 === "Quant (bonus)") - (g1 === "Quant (bonus)"))
         .map(
           ([g, ds]) =>
-            `<div class="group">${esc(GROUP_LABELS[g] || g)}</div>${ds.map((d) => `<div class="item" data-id="${esc(d.id)}"><span>${esc(d.name)}</span><span class="meta">${d.overlay ? "on price" : "own pane"}</span></div>`).join("")}`,
+            `<div class="group ${g === "Quant (bonus)" ? "gold-text" : ""}">${esc(g)}</div>${ds.map((d) => `<div class="item" data-id="${esc(d.id)}"><span>${esc(d.name)}</span><span class="meta">${d.overlay ? "on price" : "own pane"}</span></div>`).join("")}`,
         )
         .join("");
     };
@@ -601,10 +600,10 @@ class App {
       <label class="field">After placing a drawing<select id="sStay"><option value="0" ${!s.stayInDrawMode ? "selected" : ""}>Back to cursor</option><option value="1" ${s.stayInDrawMode ? "selected" : ""}>Keep the tool</option></select></label>
       <label class="field">Crosshair across charts<select id="sSync"><option value="0" ${!s.syncCrosshair ? "selected" : ""}>Independent</option><option value="1" ${s.syncCrosshair ? "selected" : ""}>Synced</option></select></label>
     </div><h4>Chart look</h4><div class="form-grid">
-      <label class="field">Up candles<input id="lUp" type="color" value="${look.up || palette().up}"></label>
-      <label class="field">Down candles<input id="lDown" type="color" value="${look.down || palette().down}"></label>
+      <label class="field">Up candles<input id="lUp" type="color" value="${look.up || "#089981"}"></label>
+      <label class="field">Down candles<input id="lDown" type="color" value="${look.down || "#f23645"}"></label>
       <label class="field">Background<select id="lBgOn"><option value="0" ${!look.bg ? "selected" : ""}>Follow the theme</option><option value="1" ${look.bg ? "selected" : ""}>My colour</option></select></label>
-      <label class="field">Background colour<input id="lBg" type="color" value="${look.bg || palette().bg}"></label>
+      <label class="field">Background colour<input id="lBg" type="color" value="${look.bg || "#131722"}"></label>
       <label class="field">Grid lines<select id="lGrid">${[["both", "Both"], ["vert", "Vertical only"], ["horz", "Horizontal only"], ["none", "None"]].map(([v, t]) => `<option value="${v}" ${look.grid === v ? "selected" : ""}>${t}</option>`).join("")}</select></label>
       <label class="field">Candle borders<select id="lBorders"><option value="0" ${!look.borders ? "selected" : ""}>Hide</option><option value="1" ${look.borders ? "selected" : ""}>Show</option></select></label>
       <label class="field">Wicks<select id="lWicks"><option value="1" ${look.wicks ? "selected" : ""}>Show</option><option value="0" ${!look.wicks ? "selected" : ""}>Hide</option></select></label>
@@ -621,8 +620,8 @@ class App {
     card.querySelector("[data-ok]").onclick = () => {
       const lookChanged = (v, def) => (v.toLowerCase() === def ? "" : v);
       s.look = {
-        up: lookChanged($("#lUp").value, palette().up),
-        down: lookChanged($("#lDown").value, palette().down),
+        up: lookChanged($("#lUp").value, "#089981"),
+        down: lookChanged($("#lDown").value, "#f23645"),
         bg: $("#lBgOn").value === "1" ? $("#lBg").value : "",
         grid: $("#lGrid").value,
         borders: $("#lBorders").value === "1",

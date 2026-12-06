@@ -56,7 +56,7 @@ Each output is one plot. `calc` must return an array for it under the same key.
 | `key` | Yes | Same rules as an input key. Unique in the file |
 | `kind` | No | `line` (default) or `histogram` |
 | `label` | No | The name in the legend and colour settings. Defaults to the key |
-| `color` | No | A colour. Use hex, like `#4a90d9`, so the colour picker in the settings box can show it |
+| `color` | No | A colour. Use hex, like `#2962ff`, so the colour picker in the settings box can show it |
 | `lineWidth` | No | 1 to 4, for lines |
 
 ## calc(bars, p, ta)
