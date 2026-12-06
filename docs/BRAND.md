@@ -70,6 +70,38 @@ Rules:
   `--grid`; axis text in `--muted`; crosshair in `--muted` with a `--panel-2` label; line and
   area charts in `--accent`.
 
+### Indicator palette
+
+Built-in indicators take their default colours from ten hues. Each holds at least 3:1 against
+both chart grounds, so one value serves the dark and the light theme. The values are set in
+`web/lib/indicators.js` and repeated in the Go engine (`internal/ta`); `TestParityWithJS`
+compares the two, so change them together. A user can still recolour any output in the
+indicator's settings.
+
+| Name | Hex | Use |
+|---|---|---|
+| Azure | `#4a90d9` | The main line: moving averages, MACD, %K, band envelopes, VWAP |
+| Amber | `#c7801c` | The second line: signal, %D, basis, slow average, pivot |
+| Violet | `#8f7ae6` | Bounded oscillators (RSI, MFI, %R), outer bands, Ichimoku lagging span |
+| Orchid | `#c460a8` | A third line, or a lone line that isn't directional: ADX, TRIX, Alligator teeth |
+| Moss | `#789626` | Volume and flow lines: CMF, A/D, EOM, DPO, Alligator lips |
+| Cyan | `#2a98b0` | Inner bands, %B, Elder force index |
+| Clay | `#b8714a` | ATR |
+| Slate | `#8a8f98` | Neutral: flat or undecided states |
+| Jade | `#1c9f77` | Bullish only: up trend, +DI, Aroon up, support levels, rising histogram bars |
+| Rose | `#e0506a` | Bearish only: down trend, -DI, Aroon down, resistance levels, falling histogram bars |
+
+- Jade and rose sit between the two themes' `--up` and `--down`. No output uses them unless it
+  means up or down. Their soft forms, `#5fa08a` and `#c97a87`, mark the Ichimoku spans and the
+  middle RSI zones.
+- Histogram bars that are weakening use jade or rose at 45% alpha (MACD); volume bars use 60%.
+- Guppy runs six fast averages from `#63b4cc` to `#277593` and six slow ones from `#dba266` to
+  `#a65f2b`. The MA ribbon takes azure, amber, orchid, violet for 20, 50, 100, 200.
+- Chop Zone: jade, soft jade, cyan, moss from the steepest rise to the shallowest; rose, soft
+  rose, orchid, clay for falls; slate when flat.
+- Every moving average defaults to azure, so two of them on one chart look alike until one is
+  recoloured.
+
 ## Type
 
 - **IBM Plex Sans** (400, 500, 600) for words. Base size 13px, line-height 1.4.
@@ -111,9 +143,13 @@ text colour on hover and the accent when active.
   it isn't the user's.
 - The product is "TradeCraft" in copy, never "the terminal" or "the platform".
 
-## Not ours
+## Other products
 
-The PTQ tab, the gold "bonus" boxes and the Academy ribbon carry Part-Time Quant's own brand
-(Instrument Sans, Fragment Mono, blue pills). They are styled at the bottom of `app.css` and are
-left as they are. The Lightweight Charts logo on each chart is that library's attribution and
-stays visible and unstyled.
+TradeCraft carries its own brand only: no third-party banners, badges or upsells.
+
+- The PTQ tab and the "Check with PTQ" box connect to PTQ, a separate program a user may run on
+  the same computer. They are drawn with TradeCraft's tokens and say plainly that PTQ is not part
+  of TradeCraft. Links there go to PTQ's own pages for setting it up and for the strategy,
+  integrations and autopilot screens.
+- The Lightweight Charts logo on each chart is that library's attribution and stays visible and
+  unstyled.

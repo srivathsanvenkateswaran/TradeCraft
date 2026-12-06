@@ -1,12 +1,12 @@
-// The gold "Bonus: quant checks" box under a strategy tester result.
+// The quant checks box under a strategy tester result.
 import { esc, fmtPct } from "./api.js";
 import { quantChecks } from "../lib/quant.js";
 
 export function mountQuantChecks(el, result) {
-  el.innerHTML = `<div class="gold-box">
-    <div class="gold-head"><span class="gold-badge">Bonus</span><b>Quant checks</b></div>
+  el.innerHTML = `<div class="quant-box">
+    <div class="quant-head"><b>Quant checks</b></div>
     <p class="hint-text">The checks quant desks run before they trust a backtest: walk-forward, overfitting (PBO), deflated Sharpe, cost stress, nearby settings, and a Monte Carlo of these trades. It re-runs this strategy about 25 times with nearby settings, here on your computer.</p>
-    <div class="row-flex"><button class="btn gold" data-run>Run quant checks</button></div>
+    <div class="row-flex"><button class="btn" data-run>Run quant checks</button></div>
     <div data-out></div>
   </div>`;
   el.querySelector("[data-run]").onclick = (e) => {
