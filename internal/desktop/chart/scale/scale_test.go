@@ -395,3 +395,15 @@ func TestHistogramColumnsLeaveEvenGaps(t *testing.T) {
 		}
 	}
 }
+
+// A bar whose centre is halfway between two pixels goes to the same one as in the browser. The
+// values are JavaScript's. On arm64 Go may fuse a product and a difference into one operation,
+// and the result then ends on the other side of the half.
+func TestXHasNoFusedRounding(t *testing.T) {
+	v := View{Width: 924, Spacing: 2.2, RightOffset: 8, N: 50000}
+	for i, want := range map[int]float64{49600: 26.499999999999886, 49770: 400.5, 49990: 884.5} {
+		if got := v.X(float64(i)); got != want {
+			t.Errorf("X(%d) = %v, want %v", i, got, want)
+		}
+	}
+}

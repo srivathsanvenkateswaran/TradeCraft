@@ -41,9 +41,10 @@ func NewView(width float64, n int) View {
 
 func (v View) base() float64 { return float64(v.N - 1) }
 
-// X is the centre of bar i (indexToCoordinate).
+// X is the centre of bar i (indexToCoordinate). The conversion keeps Go from fusing the product
+// into the difference, which would round some bars to other pixels than in JavaScript.
 func (v View) X(i float64) float64 {
-	return v.Width - (v.base()+v.RightOffset-i+0.5)*v.Spacing - 1
+	return v.Width - float64((v.base()+v.RightOffset-i+0.5)*v.Spacing) - 1
 }
 
 // FloatIndex is the fractional bar index at x (coordinateToFloatIndex).
