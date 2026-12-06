@@ -140,6 +140,42 @@ func TestMissingFixture(t *testing.T) {
 	}
 }
 
+// The providers hand out the slice in their cache (httpx.Cached). Live updates to the chart don't change
+// it, nor the room after its end.
+func TestChartHasItsOwnBars(t *testing.T) {
+	w := openWindow(t)
+	w.waitForLoad()
+	bars, err := fixture.LoadFile(fixtureFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bars = bars[:1000]
+	cached, next := bars[:999], bars[999]
+	want := slices.Clone(bars)
+	w.u.fetch = func(context.Context, string, string, int) (series.Chart, error) {
+		return series.Chart{Symbol: "TEST:X", Tf: "1h", Candles: cached}, nil
+	}
+	w.press("3", 0)
+	w.waitForLoad()
+	c := w.u.chart
+	if d := c.Data(); d == nil || !slices.Equal(d.Bars, cached) {
+		t.Fatal("the chart doesn't have the bars")
+	}
+	for _, i := range []int{998, 996} {
+		b := cached[i]
+		b.Close++
+		c.UpdateLastBar(b, nil)
+	}
+	next.Close++
+	c.AppendBar(next, nil)
+	if n := len(c.Data().Bars); n != 1000 || c.Data().Bars[998] == want[998] {
+		t.Fatalf("the chart has %d bars and the old last one", n)
+	}
+	if !slices.Equal(bars, want) {
+		t.Error("the loaded bars changed with the chart")
+	}
+}
+
 // The EMA has a value for each bar that the chart type shows, from those bars, whether the type was
 // there before the data or changed after it.
 func TestOverlayIsOnTheDisplayBars(t *testing.T) {

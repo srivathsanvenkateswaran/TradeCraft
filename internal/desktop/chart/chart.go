@@ -35,11 +35,12 @@ type Overlay struct {
 	Values []float64
 }
 
-// Data is what the chart shows. Once the chart has it, change it only through the chart's methods:
-// the chart draws from what it has recorded and doesn't notice other changes.
+// Data is what the chart shows. Once the chart has it, it and its slices are the chart's, and only the
+// chart's methods may change them: the chart draws from what it has recorded and doesn't notice other
+// changes.
 type Data struct {
 	Symbol, Tf, Provider string
-	Bars                 []series.Candle
+	Bars                 []series.Candle // in the order of their times, which are all different
 	Lines                []Overlay
 	// Shift is added to bar times for the time axis (scale.Shift): the local UTC offset for
 	// intraday charts, as web/js/chart.js does, zero for D and up.
@@ -119,7 +120,10 @@ func New(shaper *text.Shaper, th Theme) *Chart {
 // SetSeries shows a new symbol or timeframe: it replaces the data and resets the view to the
 // latest bars, as the browser does when it loads a chart. It turns auto scale on, as a range kept
 // for other prices can leave the plot empty. The chart type, the mode and whether the scale is
-// inverted stay. The chart keeps d and its slices.
+// inverted stay.
+//
+// The chart takes ownership of d and its slices. AppendBar and UpdateLastBar write to Bars and to the
+// lines' values in place and append to them, so pass a copy of what anything else still uses.
 func (c *Chart) SetSeries(d *Data) {
 	c.data, c.tf = d, series.TF{}
 	if d != nil {
@@ -128,8 +132,8 @@ func (c *Chart) SetSeries(d *Data) {
 	c.reset(c.disp.typ)
 }
 
-// SetLines replaces the overlay lines (Data.Lines). The view stays where it is. The chart keeps
-// lines and their values.
+// SetLines replaces the overlay lines (Data.Lines). The view stays where it is. The chart takes
+// ownership of lines and their values, as SetSeries does of its data.
 func (c *Chart) SetLines(lines []Overlay) {
 	if c.data == nil {
 		return

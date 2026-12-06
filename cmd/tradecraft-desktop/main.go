@@ -244,10 +244,15 @@ func (u *ui) open(o *options) {
 // load starts loading tf over the network.
 func (u *ui) load(tf string, limit int) {
 	symbol, fetch := u.symbol, u.fetch
-	u.start(loadLabel(tf, limit), func(ctx context.Context) (series.Chart, error) { return fetch(ctx, symbol, tf, limit) })
+	u.start(loadLabel(tf, limit), func(ctx context.Context) (series.Chart, error) {
+		ch, err := fetch(ctx, symbol, tf, limit)
+		ch.Candles = slices.Clone(ch.Candles) // these are in the provider's cache, and the chart changes its bars
+		return ch, err
+	})
 }
 
-// start gets bars in the background. A load already running is cancelled and its result dropped.
+// start gets bars in the background, which the chart then owns (see chart.SetSeries). A load already
+// running is cancelled and its result dropped.
 func (u *ui) start(label string, get func(context.Context) (series.Chart, error)) {
 	u.loads.Start(label, func(ctx context.Context) (*chart.Data, error) {
 		ch, err := get(ctx)
