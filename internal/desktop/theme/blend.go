@@ -8,8 +8,13 @@ import (
 // ForLinearBlend is the colour to draw over the opaque bg with a renderer that blends in linear
 // light, as Gio does, to get what a browser shows for c. Browsers blend the gamma-encoded values.
 //
-// Many pairs of colour and alpha give the same result on bg. This is the one with the smallest
-// alpha, so that what else lies under it, such as a grid line, shows through the most.
+// The browser's result, rounded to 8 bits, can be reached exactly from a lowest alpha on: below it
+// some channel would have to be less than 0 or more than 1. The colour has that alpha, rounded up
+// to 8 bits, so that what else lies under it, such as a grid line, shows through. Its channels
+// are rounded too, and where they then miss the result it has the next alpha at which they don't.
+//
+// A slightly lower alpha can still round to the result with a channel cut off at 0 or 255. Those
+// aren't used: measured over other fills than bg, they were further from what Chrome shows.
 func ForLinearBlend(c, bg color.NRGBA) color.NRGBA {
 	if c.A == 0 || c.A == 255 {
 		return c
@@ -17,7 +22,7 @@ func ForLinearBlend(c, bg color.NRGBA) color.NRGBA {
 	a := float64(c.A) / 255
 	under := [3]uint8{bg.R, bg.G, bg.B}
 	var want [3]uint8 // what the browser shows
-	least := 0.0      // below this alpha, a channel can't get from under to want
+	least := 0.0      // below this alpha, some channel can't reach want exactly
 	for i, v := range [3]uint8{c.R, c.G, c.B} {
 		want[i] = uint8(math.Round(float64(v)*a + float64(under[i])*(1-a)))
 		w, u := toLinear(want[i]), toLinear(under[i])
