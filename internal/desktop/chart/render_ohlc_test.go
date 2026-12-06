@@ -1,0 +1,435 @@
+package chart
+
+import (
+	"bytes"
+	"fmt"
+	"image"
+	"math"
+	"slices"
+	"testing"
+
+	"gioui.org/layout"
+	"gioui.org/unit"
+
+	"tradecraft/internal/desktop/chart/scale"
+	"tradecraft/internal/series"
+)
+
+// frameAt is c's frame with a bar spacing in dp, right bars of space after the last bar and
+// ratio device pixels per dp.
+func frameAt(t *testing.T, c *Chart, spacing, right float64, ratio float32) *frame {
+	t.Helper()
+	c.view.Spacing, c.view.RightOffset = spacing, right
+	gtx := c.gtx()
+	gtx.Constraints = layout.Exact(image.Pt(700, 400))
+	gtx.Metric = unit.Metric{PxPerDp: ratio, PxPerSp: ratio}
+	f, ok := c.compute(gtx)
+	if !ok || f.view.Spacing != spacing {
+		t.Fatalf("frame %v with spacing %v, want %v", ok, f.view.Spacing, spacing)
+	}
+	return &f
+}
+
+// mathRound is JavaScript's Math.round, which rounds halves up below zero too.
+func mathRound(v float64) int { return int(math.Floor(v + 0.5)) }
+
+// centre is the device pixel column of bar i.
+func centre(f *frame, i int) int { return mathRound(f.view.X(float64(i)) * f.ratio) }
+
+// priceY is the device pixel row of a price.
+func priceY(f *frame, p float64) int { return mathRound(f.ps.Y(p) * f.ratio) }
+
+func area(rs []rect) int {
+	n := 0
+	for _, r := range rs {
+		n += (r.x1 - r.x0) * (r.y1 - r.y0)
+	}
+	return n
+}
+
+// overlaps is the first two rectangles that share a pixel.
+func overlaps(rs []rect) (a, b rect, found bool) {
+	for i, a := range rs {
+		for _, b := range rs[i+1:] {
+			if max(a.x0, b.x0) < min(a.x1, b.x1) && max(a.y0, b.y0) < min(a.y1, b.y1) {
+				return a, b, true
+			}
+		}
+	}
+	return rect{}, rect{}, false
+}
+
+func TestHollowRectsDontOverlap(t *testing.T) {
+	rs := hollowRects(nil, rect{0, 0, 10, 20}, 1)
+	if len(rs) != 4 {
+		t.Fatalf("%d rects: %v", len(rs), rs)
+	}
+	if a, b, found := overlaps(rs); found {
+		t.Fatalf("%v overlaps %v", a, b)
+	}
+	inner := rect{1, 1, 9, 19}
+	for _, r := range rs {
+		if r.x0 < 0 || r.y0 < 0 || r.x1 > 10 || r.y1 > 20 {
+			t.Errorf("%v is outside the body", r)
+		}
+		if _, _, found := overlaps([]rect{r, inner}); found {
+			t.Errorf("%v is inside the frame", r)
+		}
+	}
+	if got, want := area(rs), 10*20-8*18; got != want { // disjoint, in the frame and as large as it
+		t.Errorf("they cover %d pixels, the frame has %d", got, want)
+	}
+
+	for _, tc := range []struct {
+		name string
+		body rect
+		bw   int
+		want []rect
+	}{
+		{"the sides meet", rect{5, 5, 9, 30}, 2, []rect{{5, 5, 9, 30}}},
+		{"top and bottom meet", rect{0, 5, 10, 8}, 2, []rect{{0, 5, 10, 8}}},
+		// fillRectInnerBorder draws the top and the bottom edge bw thick whatever the height is.
+		{"lower than the border", rect{0, 5, 10, 6}, 2, []rect{{0, 5, 2, 6}, {2, 4, 8, 7}, {8, 5, 10, 6}}},
+	} {
+		if got := hollowRects(nil, tc.body, tc.bw); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// Close against open says whether a body is filled, close against the previous close which
+// colour it has. The bars have no wicks, so up and down hold nothing but the fills.
+func TestHollowCandleKinds(t *testing.T) {
+	oc := [][2]float64{
+		{10, 12}, // hollow, up
+		{8, 10},  // hollow, down
+		{13, 11}, // filled, up
+		{10, 8},  // filled, down
+	}
+	bars := make([]series.Candle, len(oc))
+	for i, p := range oc {
+		bars[i] = series.Candle{Time: int64(i) * 3600, Open: p[0], High: max(p[0], p[1]), Low: min(p[0], p[1]), Close: p[1]}
+	}
+	c, _ := typeChart(HollowCandles, bars)
+	f := frameAt(t, c, 20, 2, 2)
+	c.candleRects(f, true, true, true)
+	width, _ := scale.CandleWidths(20, 2)
+	// bodyOf is bar i's body without bw pixels on each side.
+	bodyOf := func(i, bw int) rect {
+		x := centre(f, i) - width/2
+		return rect{x + bw, priceY(f, bars[i].High) + bw, x + width - bw, priceY(f, bars[i].Low) + 1 - bw}
+	}
+	b := &c.batch
+	for _, tc := range []struct {
+		name      string
+		got, want []rect
+	}{
+		{"up fill", b.up, []rect{bodyOf(2, 2)}},
+		{"down fill", b.down, []rect{bodyOf(3, 2)}},
+		{"up border", b.upBorder, hollowRects(hollowRects(nil, bodyOf(0, 0), 2), bodyOf(2, 0), 2)},
+		{"down border", b.downBorder, hollowRects(hollowRects(nil, bodyOf(1, 0), 2), bodyOf(3, 0), 2)},
+	} {
+		if !slices.Equal(tc.got, tc.want) {
+			t.Errorf("%s: %v, want %v", tc.name, tc.got, tc.want)
+		}
+	}
+}
+
+func TestBarsTicks(t *testing.T) {
+	c, _ := typeChart(Bars, []series.Candle{
+		{Time: 0, Open: 10, High: 20, Low: 5, Close: 15},
+		{Time: 3600, Open: 20, High: 20, Low: 5, Close: 5}, // both ticks at the ends of the bar
+	})
+	f := frameAt(t, c, 12, 2, 2)
+	c.ohlcBarRects(f)
+	y := func(p float64) int { return priceY(f, p) }
+	// barWidth is floor(12·0.3·2) = 7, made even like the 2 px line: 6. The ticks reach
+	// ceil(6·1.5) = 9 px from the centre.
+	x := centre(f, 0)
+	if want := []rect{
+		{x - 9, y(10) - 1, x - 1, y(10) + 1},
+		{x - 1, y(20) - 1, x + 1, y(5) + 1},
+		{x + 1, y(15) - 1, x + 10, y(15) + 1},
+	}; !slices.Equal(c.batch.up, want) {
+		t.Errorf("up bar %v, want %v", c.batch.up, want)
+	}
+	x = centre(f, 1)
+	if want := []rect{
+		{x - 9, y(20) - 1, x - 1, y(20) + 1},
+		{x - 1, y(20) - 1, x + 1, y(5) + 1},
+		{x + 1, y(5) - 1, x + 10, y(5) + 1},
+	}; !slices.Equal(c.batch.down, want) {
+		t.Errorf("down bar %v, want %v", c.batch.down, want)
+	}
+
+	f = frameAt(t, c, 2.9, 2, 2) // under floor(1.5·2) dp there are no ticks
+	c.ohlcBarRects(f)
+	if n := len(c.batch.up) + len(c.batch.down); n != 2 {
+		t.Errorf("%d rects for two bars at 2.9 dp, want no ticks", n)
+	}
+}
+
+var ohlcTypes = []Type{Candles, HollowCandles, Bars, HeikinAshi, Renko, LineBreak, RangeBars}
+
+func TestOHLCFamilyDrawsOnlyVisibleBars(t *testing.T) {
+	for _, typ := range ohlcTypes {
+		c, frame := typeChart(typ, fixtureBars(t, 20000))
+		c.Pan(500) // bars on both sides of the plot
+		frame()
+		f, b := &c.last, &c.batch
+		if f.dlo == 0 || f.dhi == f.last {
+			t.Fatalf("%s: drawn %d..%d of %d, too near the ends", typ.ID(), f.dlo, f.dhi, f.last+1)
+		}
+		n := f.dhi - f.dlo + 1
+		if got := len(b.up) + len(b.down); got < n/2 || got > 3*n {
+			t.Errorf("%s: %d rects for %d bars", typ.ID(), got, n)
+		}
+		if got := len(b.upBorder) + len(b.downBorder); typ == HollowCandles && (got < n || got > 4*n) || typ != HollowCandles && got != 0 {
+			t.Errorf("%s: %d border rects for %d bars", typ.ID(), got, n)
+		}
+		half := int(math.Ceil(f.view.Spacing * f.ratio / 2))
+		left, right := centre(f, f.dlo)-half, centre(f, f.dhi)+half
+		for _, rs := range [][]rect{b.up, b.down, b.upBorder, b.downBorder} {
+			for _, r := range rs {
+				if r.x0 < left || r.x1 > right+1 {
+					t.Fatalf("%s: %v is outside the drawn bars' %d..%d", typ.ID(), r, left, right)
+				}
+			}
+		}
+	}
+}
+
+// canvas is the plot as bars are painted on it: a colour for each pixel, 0 for none.
+type canvas struct {
+	w, h int
+	pix  []uint8
+}
+
+func newCanvas(f *frame) *canvas {
+	return &canvas{f.plot.Dx(), f.plot.Dy(), make([]uint8, f.plot.Dx()*f.plot.Dy())}
+}
+
+// fillRect is CanvasRenderingContext2D.fillRect, which takes negative sizes too.
+func (c *canvas) fillRect(col uint8, x, y, w, h int) {
+	x0, x1 := max(0, min(x, x+w)), min(c.w, max(x, x+w))
+	y0, y1 := max(0, min(y, y+h)), min(c.h, max(y, y+h))
+	for y := y0; y < y1; y++ {
+		for x := x0; x < x1; x++ {
+			c.pix[y*c.w+x] = col
+		}
+	}
+}
+
+// lwcCandles paints with candlesticks-renderer.ts's loops, one after the other, with later bars
+// over earlier ones.
+func lwcCandles(c *canvas, f *frame, d *display) {
+	border := d.typ == HollowCandles
+	hr := f.ratio
+	lw := int(math.Floor(hr))
+	width, wick := scale.CandleWidths(f.view.Spacing, hr)
+	bw := lw
+	each := func(draw func(i, x, top, bottom, high, low int, col uint8)) {
+		for i := f.dlo; i <= f.dhi; i++ {
+			b, y := d.bars[i], func(p float64) int { return priceY(f, p) }
+			col := uint8(1)
+			if !d.up(i) {
+				col = 2
+			}
+			draw(i, centre(f, i), y(max(b.Open, b.Close)), y(min(b.Open, b.Close)), y(b.High), y(b.Low), col)
+		}
+	}
+	patch := func(prev *int, left, right int) int {
+		left = min(max(*prev+1, left), right)
+		*prev = right
+		return left
+	}
+	prev := math.MinInt32
+	each(func(_, x, top, bottom, high, low int, col uint8) {
+		right := x - wick/2 + wick - 1
+		left := patch(&prev, x-wick/2, right)
+		c.fillRect(col, left, high, right-left+1, top-high)
+		c.fillRect(col, left, bottom+1, right-left+1, low-bottom)
+	})
+	if border {
+		prev = math.MinInt32
+		each(func(_, x, top, bottom, _, _ int, col uint8) {
+			right := x - width/2 + width - 1
+			left := patch(&prev, x-width/2, right)
+			w, h := right-left+1, bottom-top+1
+			if f.view.Spacing*hr <= float64(2*bw) {
+				c.fillRect(col, left, top, w, h)
+				return
+			}
+			c.fillRect(col, left+bw, top, w-2*bw, bw)
+			c.fillRect(col, left+bw, top+h-bw, w-2*bw, bw)
+			c.fillRect(col, left, top, bw, h)
+			c.fillRect(col, left+w-bw, top, bw, h)
+		})
+	}
+	if border && width <= 2*bw {
+		return
+	}
+	each(func(i, x, top, bottom, _, _ int, col uint8) {
+		left := x - width/2
+		right := left + width - 1
+		if border {
+			if d.bars[i].Close >= d.bars[i].Open {
+				return
+			}
+			left, top, right, bottom = left+bw, top+bw, right-bw, bottom-bw
+		}
+		if top <= bottom {
+			c.fillRect(col, left, top, right-left+1, bottom-top+1)
+		}
+	})
+}
+
+// lwcBars is bars-renderer.ts with thinBars and openVisible, its defaults.
+func lwcBars(c *canvas, f *frame, d *display) {
+	hr := f.ratio
+	lw := int(math.Floor(hr))
+	barWidth := max(lw, int(math.Floor(math.Floor(f.view.Spacing*0.3*hr))))
+	if barWidth >= 2 && lw%2 != barWidth%2 {
+		barWidth--
+	}
+	line := min(barWidth, lw)
+	for i := f.dlo; i <= f.dhi; i++ {
+		b, y := d.bars[i], func(p float64) int { return priceY(f, p) }
+		col := uint8(1)
+		if !d.up(i) {
+			col = 2
+		}
+		half := line / 2
+		centre := centre(f, i)
+		bodyLeft := centre - half
+		bodyRight := bodyLeft + line - 1
+		bodyTop, bodyBottom := y(b.High)-half, y(b.Low)+half
+		bodyHeight := max(bodyBottom-bodyTop, line)
+		c.fillRect(col, bodyLeft, bodyTop, line, bodyHeight)
+		side := int(math.Ceil(float64(barWidth) * 1.5))
+		if f.view.Spacing < math.Floor(1.5*hr) {
+			continue
+		}
+		tick := func(p float64) (top, height int) {
+			top = max(bodyTop, y(p)-half)
+			bottom := top + line - 1
+			if bottom > bodyTop+bodyHeight-1 {
+				bottom = bodyTop + bodyHeight - 1
+				top = bottom - line + 1
+			}
+			return top, bottom - top + 1
+		}
+		top, h := tick(b.Open)
+		c.fillRect(col, centre-side, top, bodyLeft-(centre-side), h)
+		top, h = tick(b.Close)
+		c.fillRect(col, bodyRight+1, top, centre+side-bodyRight, h)
+	}
+}
+
+// The chart puts each colour in a path of its own, where shapes mustn't overlap. Lightweight
+// Charts paints bar after bar, and neighbours do overlap at some spacings. The pixels have to be
+// the same all the same.
+func TestOHLCPixelsMatchLightweightCharts(t *testing.T) {
+	bars := fixtureBars(t, 3000)
+	for _, typ := range []Type{Candles, HollowCandles, Bars, Renko} {
+		c, _ := typeChart(typ, bars)
+		for _, ratio := range []float32{1, 1.25, 1.5, 2, 3} {
+			for _, spacing := range []float64{0.5, 0.7, 0.9, 1, 1.3, 2, 2.2, 2.5, 2.8, 3, 3.5, 4.1, 5, 6, 8, 10, 12.3, 20} {
+				for _, right := range []float64{8, -30.37} {
+					if spacing*float64(ratio) < 1 {
+						continue // merged columns, which Lightweight Charts doesn't have
+					}
+					f := frameAt(t, c, spacing, right, ratio)
+					name := fmt.Sprintf("%s at %g dp, %g×, offset %g", typ.ID(), spacing, ratio, right)
+					want, got := newCanvas(f), newCanvas(f)
+					if typ == Bars {
+						lwcBars(want, f, &c.disp)
+					} else {
+						lwcCandles(want, f, &c.disp)
+					}
+					c.seriesRects(f)
+					b := &c.batch
+					for k, rs := range [][]rect{b.up, b.down, b.upBorder, b.downBorder} {
+						path := newCanvas(f)
+						for _, r := range rs {
+							path.fillRect(1, r.x0, r.y0, r.x1-r.x0, r.y1-r.y0)
+							got.fillRect(uint8(1+k%2), r.x0, r.y0, r.x1-r.x0, r.y1-r.y0)
+						}
+						if n, sum := bytes.Count(path.pix, []byte{1}), clippedArea(f, rs); n != sum {
+							t.Fatalf("%s: the shapes in path %d cover %d pixels with an area of %d: they overlap", name, k, n, sum)
+						}
+					}
+					for i := range want.pix {
+						if want.pix[i] != got.pix[i] {
+							t.Fatalf("%s: pixel (%d,%d) is %d, Lightweight Charts' is %d", name, i%want.w, i/want.w, got.pix[i], want.pix[i])
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+// clippedArea is how many pixels of the plot rs cover, counting one that two of them cover twice.
+func clippedArea(f *frame, rs []rect) int {
+	n := 0
+	for _, r := range rs {
+		s := image.Rect(r.x0, r.y0, r.x1, r.y1).Intersect(f.plot).Size()
+		n += s.X * s.Y
+	}
+	return n
+}
+
+// A merged column is one bar: its colour follows the type's own rule, which for hollow candles
+// is against the close of the bar before the column.
+func TestMergedColumnsFollowTheTypesColour(t *testing.T) {
+	bars := fixtureBars(t, 3000)
+	for i := range bars { // the fixture's bars open where the one before closed; these have gaps
+		if i%3 == 0 {
+			bars[i].Open = bars[i].High
+		}
+	}
+	for _, typ := range []Type{Candles, HollowCandles, Bars} {
+		c, _ := typeChart(typ, bars)
+		f := frameAt(t, c, 0.5, 8, 1)
+		c.seriesRects(f)
+		up := map[int]bool{} // by column
+		for _, r := range c.batch.up {
+			up[r.x0] = true
+		}
+		for _, r := range c.batch.down {
+			if up[r.x0] {
+				t.Fatalf("%s: column %d is in both colours", typ.ID(), r.x0)
+			}
+			up[r.x0] = false
+		}
+		if n := f.dhi - f.dlo + 1; len(up) < n/2 || len(up) > n/2+1 {
+			t.Fatalf("%s: %d columns for %d bars", typ.ID(), len(up), n)
+		}
+		if n := len(c.batch.upBorder) + len(c.batch.downBorder); n != 0 {
+			t.Errorf("%s: %d borders in merged columns", typ.ID(), n)
+		}
+		other := 0 // columns where the two rules differ
+		for i := f.dlo; i <= f.dhi; {
+			first, x := i, centre(f, i)
+			for i <= f.dhi && centre(f, i) == x {
+				i++
+			}
+			last := c.disp.bars[i-1].Close
+			byOpen, byPrev := last >= c.disp.bars[first].Open, last >= c.disp.bars[first-1].Close
+			want := byOpen
+			if typ == HollowCandles {
+				want = byPrev
+			}
+			if byOpen != byPrev {
+				other++
+			}
+			if up[x] != want {
+				t.Fatalf("%s: column %d (bars %d to %d) up is %v", typ.ID(), x, first, i-1, up[x])
+			}
+		}
+		if other == 0 {
+			t.Errorf("%s: no column tells the two rules apart", typ.ID())
+		}
+	}
+}

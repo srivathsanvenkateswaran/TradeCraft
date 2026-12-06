@@ -115,9 +115,11 @@ func (c *Chart) drawBody(gtx layout.Context, f *frame) {
 	c.volume(f)
 	c.fillRects(ops, b.upVol, c.Theme.onBg(withAlpha(c.Theme.Up, c.Theme.VolumeAlpha)))
 	c.fillRects(ops, b.downVol, c.Theme.onBg(withAlpha(c.Theme.Down, c.Theme.VolumeAlpha)))
-	c.candles(f)
+	c.seriesRects(f)
 	c.fillRects(ops, b.up, c.Theme.Up)
 	c.fillRects(ops, b.down, c.Theme.Down)
+	c.fillRects(ops, b.upBorder, c.Theme.Up)
+	c.fillRects(ops, b.downBorder, c.Theme.Down)
 	for _, l := range c.data.Lines {
 		if c.shows(l) {
 			c.strokeLine(ops, f, l)
@@ -156,11 +158,26 @@ func (c *Chart) drawBody(gtx layout.Context, f *frame) {
 	tc.Pop()
 }
 
+// seriesRects lays out the bars in batch's up, down, upBorder and downBorder, as the chart type
+// draws them. Types that have no renderer yet get candles.
+func (c *Chart) seriesRects(f *frame) {
+	switch c.disp.typ {
+	case HollowCandles:
+		c.candleRects(f, true, true, true)
+	case Bars:
+		c.ohlcBarRects(f)
+	default:
+		c.candleRects(f, true, false, true)
+	}
+}
+
 // lineWidth is the width of the grid, crosshair, price and border lines in device pixels.
 func (f *frame) lineWidth() int { return max(1, int(math.Floor(f.ratio))) }
 
-// px is v dp in whole device pixels.
-func (f *frame) px(v float64) int { return int(math.Round(v * f.ratio)) }
+// px is v dp in whole device pixels, rounded as Math.round does: a half goes up, also below zero
+// (math.Round takes it away from zero), which is where the bar at the plot's left edge can have
+// its centre. The conversion keeps Go from fusing the two operations into one.
+func (f *frame) px(v float64) int { return int(math.Floor(float64(v*f.ratio) + 0.5)) }
 
 // priceAxis is the area right of the plot, in device pixels.
 func (f *frame) priceAxis() image.Rectangle {

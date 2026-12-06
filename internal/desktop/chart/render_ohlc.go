@@ -1,0 +1,222 @@
+// Ported from TradingView Lightweight Charts, Apache-2.0, src/renderers/candlesticks-renderer.ts,
+// src/renderers/bars-renderer.ts, src/renderers/optimal-bar-width.ts and
+// src/helpers/canvas-helpers.ts.
+
+package chart
+
+import (
+	"math"
+
+	"tradecraft/internal/desktop/chart/scale"
+)
+
+// candleRects fills the batch with candles, with Lightweight Charts' pixel rules: bodies and
+// wicks in up and down, borders in upBorder and downBorder. Any of the three can be left out.
+// The wick is in two pieces above and below the body. With borders the body is what is inside
+// them, and a hollow candle that closed at or above its open has none.
+//
+// Lightweight Charts paints one bar after the other. Neighbours overlap where a body is wider than
+// the bar spacing, from 2.5 to 3 dp and under 1 dp, and the later one is on top. Here each colour
+// is one path, so what the next bar covers is cut away instead.
+func (c *Chart) candleRects(f *frame, body, border, wick bool) {
+	b := &c.batch
+	b.clearSeries()
+	if f.view.Spacing*f.ratio < 1 {
+		c.mergedRects(f)
+		return
+	}
+	d := &c.disp
+	bodyW, wickW := scale.CandleWidths(f.view.Spacing, f.ratio)
+	bw := f.lineWidth() // _calculateBorderWidth comes to this for its border of 1 dp
+	hollow := d.typ == HollowCandles
+	bodyAt := func(i int) rect {
+		y0, y1 := f.px(f.ps.Y(d.bars[i].Open)), f.px(f.ps.Y(d.bars[i].Close))
+		x := f.px(f.view.X(float64(i))) - bodyW/2
+		return rect{x, min(y0, y1), x + bodyW, max(y0, y1) + 1}
+	}
+
+	wickEnd, borderEnd := math.MinInt, math.MinInt // where the previous bar's end on the right
+	next := []rect{bodyAt(f.dlo)}
+	for i := f.dlo; i <= f.dhi; i++ {
+		r := next[0]
+		if i < f.dhi {
+			next[0] = bodyAt(i + 1)
+		} else {
+			next = nil
+		}
+		over := next
+		if border || !body {
+			over = nil // borders and wicks each start where the previous bar's end
+		}
+		dst, dstBorder := &b.up, &b.upBorder
+		if !d.up(i) {
+			dst, dstBorder = &b.down, &b.downBorder
+		}
+
+		bar := d.bars[i]
+		if body && !(hollow && bar.Close >= bar.Open) {
+			fill := r
+			if border {
+				fill = rect{r.x0 + bw, r.y0 + bw, r.x1 - bw, r.y1 - bw}
+			}
+			if fill.x0 < fill.x1 && fill.y0 < fill.y1 {
+				*dst = appendUncovered(*dst, fill, over)
+			}
+		}
+		if wick {
+			x0 := f.px(f.view.X(float64(i))) - wickW/2
+			x1 := x0 + wickW
+			x0, wickEnd = min(max(x0, wickEnd), x1-1), x1
+			if high := f.px(f.ps.Y(bar.High)); high < r.y0 {
+				*dst = appendUncovered(*dst, rect{x0, high, x1, r.y0}, over)
+			}
+			if low := f.px(f.ps.Y(bar.Low)) + 1; low > r.y1 {
+				*dst = appendUncovered(*dst, rect{x0, r.y1, x1, low}, over)
+			}
+		}
+		if border {
+			r.x0, borderEnd = min(max(r.x0, borderEnd), r.x1-1), r.x1
+			if f.view.Spacing*f.ratio > float64(2*bw) {
+				*dstBorder = hollowRects(*dstBorder, r, bw)
+			} else {
+				*dstBorder = append(*dstBorder, r)
+			}
+		}
+	}
+}
+
+// hollowRects appends the four sides of body, bw thick, to dst (fillRectInnerBorder). Where they
+// leave nothing open inside it appends the whole body.
+//
+// Like the original it doesn't make the top and bottom thinner for a body that is less than bw
+// high, so a candle that closed where it opened has a line that is thicker than its ends at 2×.
+func hollowRects(dst []rect, body rect, bw int) []rect {
+	w, h := body.x1-body.x0, body.y1-body.y0
+	x0, x1 := body.x0+bw, body.x1-bw // between the left and the right side
+	if h < bw {
+		x0, x1 = min(x0, x1), max(x0, x1)
+		return append(dst,
+			rect{body.x0, body.y0, x0, body.y1},
+			rect{x0, body.y1 - bw, x1, body.y0 + bw},
+			rect{x1, body.y0, body.x1, body.y1})
+	}
+	if w <= 2*bw || h <= 2*bw {
+		return append(dst, body)
+	}
+	return append(dst,
+		rect{body.x0, body.y0, x0, body.y1},
+		rect{x1, body.y0, body.x1, body.y1},
+		rect{x0, body.y0, x1, body.y0 + bw},
+		rect{x0, body.y1 - bw, x1, body.y1})
+}
+
+// ohlcBarRects fills the batch with bars: a thin line from high to low (thinBars), a tick on its
+// left at the open and one on its right at the close. Zoomed out there are no ticks. Those of
+// neighbours overlap at many spacings and the later bar is on top, as in candleRects.
+func (c *Chart) ohlcBarRects(f *frame) {
+	b := &c.batch
+	b.clearSeries()
+	if f.view.Spacing*f.ratio < 1 {
+		c.mergedRects(f)
+		return
+	}
+	d := &c.disp
+	line := f.lineWidth()
+	width := max(line, int(math.Floor(f.view.Spacing*0.3*f.ratio))) // optimalBarWidth
+	if width%2 != line%2 && width >= 2 {
+		width--
+	}
+	half := line / 2
+	side := (3*width + 1) / 2                      // how far the ticks reach: 1.5 widths, rounded up
+	per := 1                                       // rectangles for one bar
+	if f.view.Spacing >= math.Floor(1.5*f.ratio) { // dp against device pixels, as in the original
+		per = 3
+	}
+
+	// Each bar's rectangles, from left to right.
+	b.ohlc = b.ohlc[:0]
+	for i := f.dlo; i <= f.dhi; i++ {
+		bar := d.bars[i]
+		x := f.px(f.view.X(float64(i)))
+		r := rect{x - half, f.px(f.ps.Y(bar.High)) - half, x - half + line, 0}
+		r.y1 = max(f.px(f.ps.Y(bar.Low))+half, r.y0+line)
+		if per == 1 {
+			b.ohlc = append(b.ohlc, r)
+			continue
+		}
+		tick := func(price float64) int { // its top, so that it stays within the line
+			return min(max(r.y0, f.px(f.ps.Y(price))-half), r.y1-line)
+		}
+		open, cl := tick(bar.Open), tick(bar.Close)
+		b.ohlc = append(b.ohlc, rect{x - side, open, r.x0, open + line}, r, rect{r.x1, cl, x + side + 1, cl + line})
+	}
+
+	end := 0 // of the rectangles of bars that start left of where this one ends
+	for k := 0; k < len(b.ohlc); k += per {
+		rs := b.ohlc[k : k+per]
+		for end = max(end, k+per); end < len(b.ohlc) && b.ohlc[end].x0 < rs[per-1].x1; {
+			end += per
+		}
+		dst := &b.up
+		if !d.up(f.dlo + k/per) {
+			dst = &b.down
+		}
+		for _, r := range rs {
+			*dst = appendUncovered(*dst, r, b.ohlc[k+per:end])
+		}
+	}
+}
+
+// mergedRects draws several bars per device pixel column as one line from the highest high to the
+// lowest low, without borders, whatever the type. It has the colour that the type gives a bar from
+// the first open to the last close: for hollow candles that depends on the close before the
+// column, not on the open (see display.up).
+func (c *Chart) mergedRects(f *frame) {
+	d := &c.disp
+	for i := f.dlo; i <= f.dhi; {
+		x := f.px(f.view.X(float64(i)))
+		high, low, from := d.bars[i].High, d.bars[i].Low, d.bars[i].Open
+		if d.typ == HollowCandles && i > 0 {
+			from = d.bars[i-1].Close
+		}
+		for i++; i <= f.dhi && f.px(f.view.X(float64(i))) == x; i++ {
+			high, low = math.Max(high, d.bars[i].High), math.Min(low, d.bars[i].Low)
+		}
+		dst := &c.batch.up
+		if d.bars[i-1].Close < from {
+			dst = &c.batch.down
+		}
+		*dst = append(*dst, rect{x, f.px(f.ps.Y(high)), x + 1, f.px(f.ps.Y(low)) + 1})
+	}
+}
+
+// clearSeries empties the buffers the series is laid out in.
+func (b *batch) clearSeries() {
+	b.up, b.down, b.upBorder, b.downBorder = b.up[:0], b.down[:0], b.upBorder[:0], b.downBorder[:0]
+}
+
+// appendUncovered appends the parts of r that none of over covers to dst, as rectangles that
+// don't overlap.
+func appendUncovered(dst []rect, r rect, over []rect) []rect {
+	for k, o := range over {
+		x0, y0, x1, y1 := max(r.x0, o.x0), max(r.y0, o.y0), min(r.x1, o.x1), min(r.y1, o.y1)
+		if x0 >= x1 || y0 >= y1 {
+			continue
+		}
+		rest := over[k+1:]
+		if r.y0 < y0 {
+			dst = appendUncovered(dst, rect{r.x0, r.y0, r.x1, y0}, rest)
+		}
+		if r.x0 < x0 {
+			dst = appendUncovered(dst, rect{r.x0, y0, x0, y1}, rest)
+		}
+		if x1 < r.x1 {
+			dst = appendUncovered(dst, rect{x1, y0, r.x1, y1}, rest)
+		}
+		if y1 < r.y1 {
+			dst = appendUncovered(dst, rect{r.x0, y1, r.x1, r.y1}, rest)
+		}
+		return dst
+	}
+	return append(dst, r)
+}

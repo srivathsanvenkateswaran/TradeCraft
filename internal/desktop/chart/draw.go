@@ -23,11 +23,13 @@ var nan = math.NaN()
 
 // batch is the chart's reusable drawing buffers.
 type batch struct {
-	up, down, upVol, downVol, grid, dash []rect
-	xs                                   []float64
-	cols                                 []scale.Column
-	segs                                 []dash.Seg
-	spans                                [][2]int
+	up, down, upBorder, downBorder []rect // the series
+	ohlc                           []rect // Bars' lines and ticks, before ohlcBarRects cuts them
+	upVol, downVol, grid, dash     []rect
+	xs                             []float64
+	cols                           []scale.Column
+	segs                           []dash.Seg
+	spans                          [][2]int
 }
 
 // Layout draws the chart into gtx.Constraints.Max and handles its input. The body is drawn
@@ -52,66 +54,6 @@ func (c *Chart) barColor(i int) color.NRGBA {
 		return c.Theme.Up
 	}
 	return c.Theme.Down
-}
-
-// candles fills the candle rectangles for the drawn bars with the candlestick renderer's
-// pixel rules: body and wick widths from scale.CandleWidths, rounded edges, and the wick in
-// two pieces above and below the body, so no rectangle overlaps another.
-func (c *Chart) candles(f *frame) {
-	b := &c.batch
-	b.up, b.down = b.up[:0], b.down[:0]
-	d := &c.disp
-	r := f.ratio
-	py := func(p float64) int { return int(math.Round(f.ps.Y(p) * r)) }
-	if f.view.Spacing*r < 1 {
-		// Several bars per device pixel column: merge each column into one bar.
-		col := math.MinInt
-		var o, h, l, cl float64
-		flush := func() {
-			if col == math.MinInt {
-				return
-			}
-			rr := rect{col, py(h), col + 1, py(l) + 1}
-			if cl >= o {
-				b.up = append(b.up, rr)
-			} else {
-				b.down = append(b.down, rr)
-			}
-		}
-		for i := f.dlo; i <= f.dhi; i++ {
-			bar := d.bars[i]
-			x := int(math.Round(f.view.X(float64(i)) * r))
-			if x != col {
-				flush()
-				col, o, h, l, cl = x, bar.Open, bar.High, bar.Low, bar.Close
-				continue
-			}
-			h, l, cl = math.Max(h, bar.High), math.Min(l, bar.Low), bar.Close
-		}
-		flush()
-		return
-	}
-	body, wick := scale.CandleWidths(f.view.Spacing, r)
-	for i := f.dlo; i <= f.dhi; i++ {
-		bar := d.bars[i]
-		x := int(math.Round(f.view.X(float64(i)) * r))
-		yo, yc := py(bar.Open), py(bar.Close)
-		top, bot := min(yo, yc), max(yo, yc)
-		high, low := py(bar.High), py(bar.Low)
-		dst := &b.up
-		if !d.up(i) {
-			dst = &b.down
-		}
-		left := x - body/2
-		*dst = append(*dst, rect{left, top, left + body, bot + 1})
-		wl := x - wick/2
-		if high < top {
-			*dst = append(*dst, rect{wl, high, wl + wick, top})
-		}
-		if low > bot {
-			*dst = append(*dst, rect{wl, bot + 1, wl + wick, low + 1})
-		}
-	}
 }
 
 // volume lays out the volume histogram on its own scale in the bottom 18% of the pane.
