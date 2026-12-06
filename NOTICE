@@ -12,6 +12,15 @@ Copyright (c) 2026 TradingView, Inc., licensed under the Apache License 2.0
 (web/vendor/lightweight-charts.LICENSE). https://www.tradingview.com/
 The chart keeps TradingView's attribution logo, as that licence asks.
 
+The native desktop chart (internal/desktop/chart) ports algorithms from TradingView
+Lightweight Charts(TM) v5.2.1 (https://github.com/tradingview/lightweight-charts), Copyright
+(c) 2026 TradingView, Inc., licensed under the Apache License 2.0
+(web/vendor/lightweight-charts.LICENSE). Each ported file names its source files in a header.
+
+The desktop app embeds the Inter typeface (internal/desktop/fonts), Copyright (c) 2016 The
+Inter Project Authors, licensed under the SIL Open Font License 1.1
+(internal/desktop/fonts/OFL.txt).
+
 TradeCraft is an independent project. It is not affiliated with, endorsed by, or connected
 to TradingView, Inc. or Part-Time Quant. "TradingView" is a trademark of TradingView, Inc.
 

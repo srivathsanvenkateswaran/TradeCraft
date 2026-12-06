@@ -95,6 +95,7 @@ func Do(ctx context.Context, method, rawURL string, headers Headers, body io.Rea
 	if time.Now().Before(until) {
 		return nil, Upstream(0, "%s isn't reachable from here (trying again in a minute)", host)
 	}
+	parent := ctx
 	ctx, cancel := context.WithTimeout(ctx, Timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, method, rawURL, body)
@@ -108,6 +109,10 @@ func Do(ctx context.Context, method, rawURL string, headers Headers, body io.Rea
 		req.Header.Set(k, v)
 	}
 	res, err := Client.Do(req)
+	if err != nil && parent.Err() != nil {
+		// The caller cancelled or its own deadline passed: the host did nothing wrong.
+		return nil, fmt.Errorf("%s: %w", host, parent.Err())
+	}
 	if err != nil {
 		downMu.Lock()
 		hostDownUntil[host] = time.Now().Add(time.Minute)
@@ -130,6 +135,9 @@ func Do(ctx context.Context, method, rawURL string, headers Headers, body io.Rea
 	downMu.Unlock()
 	if res.StatusCode < 200 || res.StatusCode > 299 {
 		return nil, Upstream(res.StatusCode, "%s returned HTTP %d", host, res.StatusCode)
+	}
+	if err != nil && parent.Err() != nil {
+		return nil, fmt.Errorf("%s: %w", host, parent.Err())
 	}
 	if err != nil {
 		return nil, Upstream(0, "%s couldn't be reached (%s)", host, err.Error())

@@ -3,6 +3,7 @@ package providers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"math"
 	"regexp"
 	"strconv"
@@ -32,6 +33,9 @@ func tryChain(chain []link) (chainResult, error) {
 	var errs []string
 	for _, l := range chain {
 		candles, err := l.fn()
+		if err != nil && isCancel(err) {
+			return chainResult{}, err // the caller gave up; don't try the next source
+		}
 		if err == nil {
 			if len(candles) > 0 {
 				return chainResult{candles, l.name, errs}, nil
@@ -182,8 +186,35 @@ func clampLimit(limit int) int {
 // GetCandles loads a chart: symbol (anything Resolve accepts), timeframe ("1D" when empty) and
 // the most recent limit bars (1500 when 0), with the source that served it and notes about
 // fallbacks or delays.
+//
+// It ignores ctx's cancellation: the HTTP server calls it, and a browser tab closing must not
+// abort a fetch other callers share through the cache. LoadCandles is the cancellable form.
 func GetCandles(ctx context.Context, rawSymbol, tf string, limit int) (series.Chart, error) {
-	ctx = detach(ctx)
+	return getCandles(detach(ctx), rawSymbol, tf, limit)
+}
+
+// LoadCandles is GetCandles for an in-process caller that owns ctx, such as the desktop app:
+// cancelling ctx, or its deadline passing, stops the upstream requests, and the error wraps
+// ctx.Err(). A cancelled request does not mark a host or provider as down. Spread symbols
+// still load both sides through GetCandles, so they finish in the background.
+func LoadCandles(ctx context.Context, rawSymbol, tf string, limit int) (series.Chart, error) {
+	for try := 0; ; try++ {
+		ch, err := getCandles(ctx, rawSymbol, tf, limit)
+		// The cache shares an in-flight fetch between callers. If the caller that started it
+		// cancelled, the others see its cancellation; fetch again unless ctx is done too.
+		if err != nil && isCancel(err) && ctx.Err() == nil && try < 2 {
+			continue
+		}
+		return ch, err
+	}
+}
+
+// isCancel reports whether err comes from a cancelled or expired caller context.
+func isCancel(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+}
+
+func getCandles(ctx context.Context, rawSymbol, tf string, limit int) (series.Chart, error) {
 	if tf == "" {
 		tf = "1D"
 	}

@@ -194,6 +194,7 @@ func getFeed(ctx context.Context, name, rawURL string, headers map[string]string
 	if ok && time.Now().Before(r.until) {
 		return feedError(r.status, r.why)
 	}
+	parent := ctx
 	ctx, cancel := context.WithTimeout(ctx, httpx.Timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
@@ -205,6 +206,9 @@ func getFeed(ctx context.Context, name, rawURL string, headers map[string]string
 		req.Header.Set(k, v)
 	}
 	res, err := httpx.Client.Do(req)
+	if err != nil && parent.Err() != nil {
+		return fmt.Errorf("%s: %w", name, parent.Err()) // the caller cancelled
+	}
 	if err != nil {
 		return feedError(0, name+" couldn't be reached")
 	}
