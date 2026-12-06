@@ -60,9 +60,19 @@ func TestStretchAnchorsTheRightEdge(t *testing.T) {
 	if v.Spacing != 12 || v.RightOffset != start.RightOffset {
 		t.Fatal(v)
 	}
-	v.Stretch(start, 900, 1000) // dragged onto the right edge: ignored
-	if v.Spacing != 12 {
+	// v has moved on from start: the drag is measured from the snapshot, and the right edge is
+	// restored to where the snapshot had it.
+	v.RightOffset = 3
+	v.Stretch(start, 900, 700)
+	if v.Spacing != 6*300/100 || v.RightOffset != start.RightOffset {
 		t.Fatal(v)
+	}
+	// Dragged onto the right edge: ignored, nothing changes.
+	v.RightOffset = 3
+	before := v
+	v.Stretch(start, 900, 1000)
+	if v != before {
+		t.Fatal(v, before)
 	}
 }
 
