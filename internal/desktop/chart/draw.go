@@ -31,6 +31,9 @@ type batch struct {
 	line, outline                  []f32.Point   // see drawLine: the points of the line, and of its pieces
 	pieces, downPieces             [][]f32.Point // and those pieces, which are in outline
 	bands                          []theme.Band
+	pf                             []pfCell     // point & figure's boxes
+	pfOver                         []rect       // what is on top of one of them
+	pfStrokes                      [][4]dash.Pt // one diagonal of each X
 	upVol, downVol, grid, dash     []rect
 	xs                             []float64
 	cols                           []scale.Column

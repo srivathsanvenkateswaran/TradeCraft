@@ -444,3 +444,70 @@ func TestTranslucentPixelsMatchTheBrowserInFills(t *testing.T) {
 		}
 	}
 }
+
+// An O is empty in the middle and an X isn't, at every size, and neither leaves its own cell.
+func TestPointFigurePixels(t *testing.T) {
+	for _, scale := range []float32{1, 2} {
+		for _, spacing := range []float64{3, 6, 12, 40} {
+			t.Run(fmt.Sprintf("%g dp %g×", spacing, scale), func(t *testing.T) {
+				c := goldenChart(goldenCase{Type: PointFigure, Theme: Dark})
+				var ops op.Ops
+				layoutChart(t, c, &ops, goldenSize, scale)
+				c.view.Spacing = spacing
+				size := layoutChart(t, c, &ops, goldenSize, scale)
+				f := &c.last
+				if f.view.Spacing != spacing {
+					t.Fatalf("spacing %v", f.view.Spacing)
+				}
+				ops.Reset()
+				paint.FillShape(&ops, c.Theme.Bg, clip.Rect{Max: size}.Op())
+				c.drawPF(&ops, f)
+				img := renderOps(t, &ops, size)
+
+				rgba := func(c color.NRGBA) color.RGBA { return color.RGBA{c.R, c.G, c.B, c.A} }
+				bg, up := rgba(c.Theme.Bg), rgba(c.Theme.Up)
+				near := func(a, b color.RGBA) bool {
+					return max(absDiff(a.R, b.R), absDiff(a.G, b.G), absDiff(a.B, b.B)) <= 2
+				}
+				inCell := image.NewGray(image.Rectangle{Max: size})
+				xs, os, rings := 0, 0, 0
+				for _, cell := range c.batch.pf {
+					r := image.Rect(cell.r.x0, cell.r.y0, cell.r.x1, cell.r.y1)
+					draw.Draw(inCell, r, image.White, image.Point{}, draw.Src)
+					if cell.fill || !r.In(f.plot) {
+						continue
+					}
+					mid := img.RGBAAt((r.Min.X+r.Max.X)/2, (r.Min.Y+r.Max.Y)/2)
+					if cell.up {
+						xs++
+						if int(mid.G)-int(bg.G) < (int(up.G)-int(bg.G))/2 {
+							t.Fatalf("the middle of the X in %v is %v", r, mid)
+						}
+					} else {
+						os++
+						// With 4 lines inside the O its middle pixel is clear of the ring.
+						if line := int(scale); min(r.Dx(), r.Dy()) >= 7*line {
+							rings++
+							if !near(mid, bg) {
+								t.Fatalf("the middle of the O in %v is %v", r, mid)
+							}
+							if side := img.RGBAAt(r.Min.X+line, (r.Min.Y+r.Max.Y)/2); near(side, bg) {
+								t.Fatalf("the side of the O in %v is %v", r, side)
+							}
+						}
+					}
+				}
+				for y := range f.plot.Dy() {
+					for x := range f.plot.Dx() {
+						if got := img.RGBAAt(x, y); inCell.GrayAt(x, y).Y == 0 && !near(got, bg) {
+							t.Fatalf("pixel (%d,%d) is %v and in no cell", x, y, got)
+						}
+					}
+				}
+				if xs < 20 || os < 20 || spacing >= 12 && rings < 20 {
+					t.Errorf("only %d X and %d O, %d with a middle", xs, os, rings)
+				}
+			})
+		}
+	}
+}
