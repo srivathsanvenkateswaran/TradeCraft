@@ -1,0 +1,173 @@
+package chart
+
+import (
+	"image"
+	"math"
+
+	"gioui.org/font"
+	"gioui.org/io/system"
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/op/clip"
+	"gioui.org/op/paint"
+
+	"tradecraft/internal/desktop/chart/dash"
+	"tradecraft/internal/desktop/chart/scale"
+)
+
+// preKey is everything a frame's scales and body come from, except the pointer and the price
+// axis' width. Whatever compute or drawBody reads has to be in here or bump Chart.dataVer when
+// it changes, or the chart goes on showing the old body. The shaper is neither: it is set once,
+// in New.
+type preKey struct {
+	data     uint64 // Chart.dataVer, for all of data and disp
+	view     scale.View
+	size     image.Point
+	ratio    float32 // device pixels per dp
+	ratioSp  float32 // device pixels per sp, which the text is sized in
+	locale   system.Locale
+	theme    Theme
+	typ      Type
+	conv     scale.Conv // this and the next three stay zero until the chart has scale modes
+	inverted bool
+	auto     bool
+	manual   scale.Range
+	volume   bool
+	batch    bool // BatchPaths
+}
+
+// bodyKey is everything the cached body was drawn from.
+type bodyKey struct {
+	preKey
+	axisW int // price axis width in dp
+}
+
+func (c *Chart) preKey(gtx layout.Context) preKey {
+	return preKey{
+		data:    c.dataVer,
+		view:    c.view,
+		size:    gtx.Constraints.Max,
+		ratio:   gtx.Metric.PxPerDp,
+		ratioSp: gtx.Metric.PxPerSp,
+		locale:  gtx.Locale,
+		theme:   c.Theme,
+		typ:     c.disp.typ,
+		volume:  c.ShowVolume,
+		batch:   c.BatchPaths,
+	}
+}
+
+// nextFrame is the frame to draw now, in c.last. When only the pointer moved since the last one
+// it keeps that one's scales. It is false when there is nothing to draw.
+func (c *Chart) nextFrame(gtx layout.Context) bool {
+	// compute can leave an axis width for the next frame, which then needs new scales.
+	settled := c.last.axisW == float64(c.axisW)
+	if c.lastOK && settled && c.preKey(gtx) == c.lastPre {
+		c.setHover(&c.last)
+		return true
+	}
+	c.scaleBuilds++
+	c.last, c.lastOK = c.compute(gtx)
+	c.lastPre = c.preKey(gtx) // after compute, which fits the view to the plot
+	return c.lastOK
+}
+
+// addBody adds the body for the frame in c.last to gtx.Ops, recording it again if it changed.
+//
+// The recording is in c.body, which only the chart resets, so it is there for any later frame
+// to call. The labels' glyph paths are in op lists of their own that the shaper makes once and
+// never resets, and the recording keeps the ones it calls after the shaper drops them.
+func (c *Chart) addBody(gtx layout.Context) {
+	if k := (bodyKey{c.lastPre, int(c.last.axisW)}); !c.bodyOK || k != c.bodyKey {
+		c.body.Reset()
+		rec := gtx
+		rec.Ops = &c.body
+		m := op.Record(&c.body)
+		c.drawBody(rec, &c.last)
+		c.bodyCall = m.Stop()
+		c.bodyKey, c.bodyOK = k, true
+		c.bodyBuilds++
+	}
+	c.bodyCall.Add(gtx.Ops)
+}
+
+// drawBody draws the part of the chart that stays as it is while the pointer moves: grid,
+// volume, series, overlay lines, the price line, and both axes' borders and labels. It must not
+// add input ops, or use anything that preKey doesn't cover.
+func (c *Chart) drawBody(gtx layout.Context, f *frame) {
+	ops := gtx.Ops
+	lw := f.lineWidth()
+	b := &c.batch
+
+	// ---- plot ----
+	pc := clip.Rect(f.plot).Push(ops)
+	b.grid = b.grid[:0]
+	for _, t := range f.ticks {
+		y := f.px(t.Y) - lw/2
+		b.grid = append(b.grid, rect{0, y, f.plot.Dx(), y + lw})
+	}
+	for _, l := range f.labels {
+		x := f.px(l.X) - lw/2
+		b.grid = append(b.grid, rect{x, 0, x + lw, f.plot.Dy()})
+	}
+	c.fillRects(ops, b.grid, c.Theme.Grid)
+
+	c.volume(f)
+	c.fillRects(ops, b.upVol, withAlpha(c.Theme.Up, c.Theme.VolumeAlpha))
+	c.fillRects(ops, b.downVol, withAlpha(c.Theme.Down, c.Theme.VolumeAlpha))
+	c.candles(f)
+	c.fillRects(ops, b.up, c.Theme.Up)
+	c.fillRects(ops, b.down, c.Theme.Down)
+	for _, l := range c.data.Lines {
+		if c.shows(l) {
+			c.strokeLine(ops, f, l)
+		}
+	}
+
+	// The dashed price line follows the last bar (priceLineSource: LastBar), in its colour.
+	y := f.px(f.ps.Y(c.disp.bars[f.last].Close))
+	b.dash = c.dashedH(b.dash[:0], 0, f.plot.Dx(), y-lw/2, lw, dash.Dashed(float64(lw)))
+	c.fillRects(ops, b.dash, c.barColor(f.last))
+	pc.Pop()
+
+	// ---- price axis ----
+	ax := f.plot.Max.X
+	paint.FillShape(ops, c.Theme.Border, clip.Rect{Min: image.Pt(ax, 0), Max: image.Pt(ax+lw, f.plot.Max.Y)}.Op())
+	ac := clip.Rect(f.priceAxis()).Push(ops)
+	for _, t := range f.ticks {
+		call, sz := c.text(gtx, scale.FormatPrice(t.Price), fontSize, c.Theme.Text, font.Normal)
+		drawAt(ops, call, image.Pt(ax+f.px(textInset), f.px(t.Y)-sz.Y/2))
+	}
+	ac.Pop()
+
+	// ---- time axis ----
+	ay := f.plot.Max.Y
+	paint.FillShape(ops, c.Theme.Border, clip.Rect{Min: image.Pt(0, ay), Max: image.Pt(f.size.X, ay+lw)}.Op())
+	tc := clip.Rect(f.timeAxis()).Push(ops)
+	yMid := ay + f.px(axisBorder+axisTick+timePadY+fontSize/2)
+	for _, l := range f.labels {
+		w := font.Normal
+		if l.Bold {
+			w = font.Bold
+		}
+		call, sz := c.text(gtx, l.Text, fontSize, c.Theme.Text, w)
+		drawAt(ops, call, image.Pt(f.px(l.X)-sz.X/2, yMid-sz.Y/2))
+	}
+	tc.Pop()
+}
+
+// lineWidth is the width of the grid, crosshair, price and border lines in device pixels.
+func (f *frame) lineWidth() int { return max(1, int(math.Floor(f.ratio))) }
+
+// px is v dp in whole device pixels.
+func (f *frame) px(v float64) int { return int(math.Round(v * f.ratio)) }
+
+// priceAxis is the area right of the plot, in device pixels.
+func (f *frame) priceAxis() image.Rectangle {
+	return image.Rect(f.plot.Max.X, 0, f.size.X, f.plot.Max.Y)
+}
+
+// timeAxis is the area below the plot, in device pixels.
+func (f *frame) timeAxis() image.Rectangle {
+	return image.Rect(0, f.plot.Max.Y, f.plot.Max.X, f.size.Y)
+}

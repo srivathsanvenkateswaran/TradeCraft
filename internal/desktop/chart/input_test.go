@@ -25,14 +25,18 @@ const top = 88
 // layoutFrame lays the chart out once through a Gio input router, the way a window frame does,
 // at y = top in a 1600×1088 device-pixel window at 2× scale.
 func layoutFrame(c *Chart, r *input.Router, ops *op.Ops) {
+	layoutIn(c, r, ops, testContext())
+}
+
+// testContext is the context layoutFrame uses, without its ops and input.
+func testContext() layout.Context {
+	return layout.Context{Constraints: layout.Exact(image.Pt(1600, 1000)), Metric: unit.Metric{PxPerDp: 2, PxPerSp: 2}}
+}
+
+// layoutIn is layoutFrame with another size, scale or locale, taken from gtx.
+func layoutIn(c *Chart, r *input.Router, ops *op.Ops, gtx layout.Context) {
 	ops.Reset()
-	gtx := layout.Context{
-		Ops:         ops,
-		Constraints: layout.Exact(image.Pt(1600, 1000)),
-		Metric:      unit.Metric{PxPerDp: 2, PxPerSp: 2},
-		Now:         time.Now(),
-		Source:      r.Source(),
-	}
+	gtx.Ops, gtx.Now, gtx.Source = ops, time.Now(), r.Source()
 	t := op.Offset(image.Pt(0, top)).Push(ops)
 	c.Layout(gtx)
 	t.Pop()
@@ -175,7 +179,7 @@ func TestPinch(t *testing.T) {
 
 func TestAppendAndUpdateBars(t *testing.T) {
 	c := testChart()
-	c.data.Lines = []Overlay{{Label: "EMA", Values: make([]float64, 2000)}}
+	c.SetLines([]Overlay{{Label: "EMA", Values: make([]float64, 2000)}})
 	var r input.Router
 	var ops op.Ops
 	layoutFrame(c, &r, &ops)
@@ -206,5 +210,7 @@ func TestAppendAndUpdateBars(t *testing.T) {
 
 // gtx is a context for calling compute directly, matching layoutFrame's.
 func (c *Chart) gtx() layout.Context {
-	return layout.Context{Ops: new(op.Ops), Constraints: layout.Exact(image.Pt(1600, 1000)), Metric: unit.Metric{PxPerDp: 2, PxPerSp: 2}}
+	gtx := testContext()
+	gtx.Ops = new(op.Ops)
+	return gtx
 }

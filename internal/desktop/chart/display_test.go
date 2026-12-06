@@ -272,7 +272,7 @@ func TestLinesOfAnotherLengthAreSkippedInTheDisplay(t *testing.T) {
 	for i := range far {
 		far[i] = 1e7
 	}
-	c.data.Lines = []Overlay{{Label: "far", Width: 1, Values: far}}
+	c.SetLines([]Overlay{{Label: "far", Width: 1, Values: far}})
 	if f, _ := c.compute(c.gtx()); f.ps.Max != 1e7 {
 		t.Fatalf("the line isn't on the scale: %v", f.ps.Max)
 	}
@@ -281,7 +281,7 @@ func TestLinesOfAnotherLengthAreSkippedInTheDisplay(t *testing.T) {
 	if f, _ := c.compute(c.gtx()); f.ps.Max >= 1e7 {
 		t.Fatal("a line with a value per candle is on the Renko scale")
 	}
-	c.data.Lines[0].Values = far[:len(c.disp.bars)]
+	c.SetLines([]Overlay{{Label: "far", Width: 1, Values: far[:len(c.disp.bars)]}})
 	frame()
 	if f, _ := c.compute(c.gtx()); f.ps.Max != 1e7 {
 		t.Fatal("a line with a value per brick isn't on the Renko scale")
@@ -613,7 +613,7 @@ func TestUpdatesMoveLinesOnlyWithOneValuePerRawBar(t *testing.T) {
 	for _, typ := range []Type{Line, HeikinAshi, Renko} {
 		c, _ := typeChart(typ, fixtureBars(t, 3000))
 		n := len(c.disp.bars)
-		c.data.Lines = []Overlay{{Values: make([]float64, n)}}
+		c.SetLines([]Overlay{{Values: make([]float64, n)}})
 		b := c.data.Bars[2999]
 		b.Time += 3600
 		c.AppendBar(b, []float64{42})

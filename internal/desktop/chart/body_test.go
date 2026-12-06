@@ -1,0 +1,390 @@
+package chart
+
+import (
+	"crypto/sha256"
+	"encoding/binary"
+	"hash"
+	"image"
+	"reflect"
+	"runtime"
+	"slices"
+	"strconv"
+	"testing"
+	"unsafe"
+
+	"gioui.org/font"
+	"gioui.org/io/input"
+	"gioui.org/io/pointer"
+	"gioui.org/io/system"
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/text"
+
+	"tradecraft/internal/desktop/chart/dash"
+	"tradecraft/internal/desktop/fonts"
+	"tradecraft/internal/desktop/theme"
+)
+
+// opsDump is what an op list holds, including the lists its calls reach: the glyph paths of
+// Gio's shaper each have their own. Gio has no public way to read ops back, so this reads the
+// list's fields.
+type opsDump struct {
+	sum   [sha256.Size]byte      // of all op data and strings, the same for lists that draw the same
+	lists map[unsafe.Pointer]int // the lists reached; holding them keeps their addresses unique
+	other int                    // references that are neither lists nor strings, such as event tags
+}
+
+func dump(o *op.Ops) opsDump {
+	d := opsDump{lists: map[unsafe.Pointer]int{}}
+	h := sha256.New()
+	d.add(h, reflect.ValueOf(&o.Internal))
+	h.Sum(d.sum[:0])
+	return d
+}
+
+func (d *opsDump) add(h hash.Hash, list reflect.Value) {
+	num := func(n int) { h.Write(binary.LittleEndian.AppendUint64(nil, uint64(n))) }
+	if i, ok := d.lists[list.UnsafePointer()]; ok {
+		num(i)
+		return
+	}
+	d.lists[list.UnsafePointer()] = len(d.lists)
+	data, refs := list.Elem().FieldByName("data").Bytes(), list.Elem().FieldByName("refs")
+	num(len(data))
+	h.Write(data)
+	num(refs.Len())
+	for i := range refs.Len() {
+		switch ref := refs.Index(i).Elem(); {
+		case ref.Type() == list.Type():
+			d.add(h, ref)
+		case ref.Type() == reflect.TypeFor[*string]():
+			num(ref.Elem().Len())
+			h.Write([]byte(ref.Elem().String()))
+		default:
+			d.other++
+		}
+	}
+}
+
+func (d opsDump) reaches(o *op.Ops) bool {
+	_, ok := d.lists[unsafe.Pointer(&o.Internal)]
+	return ok
+}
+
+// constant is n values of v.
+func constant(n int, v float64) []float64 { return slices.Repeat([]float64{v}, n) }
+
+func TestHoverReusesTheBody(t *testing.T) {
+	c := testChart()
+	var r input.Router
+	var ops op.Ops
+	layoutFrame(c, &r, &ops)
+	b, s := c.bodyBuilds, c.scaleBuilds
+	body := dump(&c.body)
+	if b != 1 || s != 1 {
+		t.Fatalf("the first frame built the body %d times and the scales %d times", b, s)
+	}
+	for x := float32(100); x < 1000; x += 100 {
+		r.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: win(x, 300)})
+		layoutFrame(c, &r, &ops)
+		if !dump(&ops).reaches(&c.body) {
+			t.Fatal("the frame doesn't draw the body")
+		}
+	}
+	if c.bodyBuilds != b || c.scaleBuilds != s {
+		t.Fatalf("hover rebuilt: body %d→%d scales %d→%d", b, c.bodyBuilds, s, c.scaleBuilds)
+	}
+	if dump(&c.body).sum != body.sum {
+		t.Fatal("hovering changed the body's ops")
+	}
+	if body.other != 0 {
+		t.Fatalf("the body has %d event tags or images; input belongs outside it", body.other)
+	}
+}
+
+// Everything that changes what the body shows builds it again, once, and the body on screen is
+// then what a chart with no cache would draw.
+func TestBodyRebuildsOnChange(t *testing.T) {
+	const n = 60 // few enough bars that the time axis shows hours
+	line := func(v float64, w float32) []Overlay {
+		return []Overlay{{Label: "EMA", Color: theme.Hex("#2962ff"), Width: w, Values: constant(n, v)}}
+	}
+	series := func(edit func(d *Data)) func(c *Chart, gtx *layout.Context) {
+		return func(c *Chart, _ *layout.Context) {
+			d := *c.data
+			edit(&d)
+			c.SetSeries(&d)
+		}
+	}
+	for _, tc := range []struct {
+		name   string
+		change func(c *Chart, gtx *layout.Context)
+		same   bool // the ops can come out as they were
+	}{
+		{name: "Pan", change: func(c *Chart, _ *layout.Context) { c.Pan(30) }},
+		{name: "ZoomAt", change: func(c *Chart, _ *layout.Context) { c.ZoomAt(300, 1) }},
+		{name: "Pinch", change: func(c *Chart, _ *layout.Context) { c.Pinch(1.2, 600) }},
+		{name: "SetType", change: func(c *Chart, _ *layout.Context) { c.SetType(HeikinAshi) }},
+		{name: "Theme", change: func(c *Chart, _ *layout.Context) { c.Theme = Light }},
+		{name: "Theme.Up", change: func(c *Chart, _ *layout.Context) { c.Theme.Up = theme.Hex("#ffffff") }},
+		{name: "Theme.VolumeAlpha", change: func(c *Chart, _ *layout.Context) { c.Theme.VolumeAlpha = 0xff }},
+		{name: "Theme.Font", change: func(c *Chart, _ *layout.Context) { c.Theme.Font = font.Font{Typeface: "none"} }, same: true},
+		{name: "ShowVolume", change: func(c *Chart, _ *layout.Context) { c.ShowVolume = false }},
+		{name: "BatchPaths", change: func(c *Chart, _ *layout.Context) { c.BatchPaths = false }},
+		{name: "AppendBar", change: func(c *Chart, _ *layout.Context) {
+			b := c.data.Bars[n-1]
+			b.Time += 3600
+			c.AppendBar(b, []float64{105})
+		}},
+		{name: "UpdateLastBar", change: func(c *Chart, _ *layout.Context) {
+			b := c.data.Bars[n-1]
+			b.Close += 0.3
+			c.UpdateLastBar(b, []float64{105})
+		}},
+		{name: "SetSeries", change: series(func(d *Data) { d.Bars = testBars(n - 10) })},
+		{name: "SetSeries with the same data", change: series(func(*Data) {}), same: true},
+		{name: "SetSeries with another shift", change: series(func(d *Data) { d.Shift = 19800 })},
+		{name: "SetSeries with another time format", change: series(func(d *Data) { d.Time.TimeVisible = false })},
+		{name: "SetLines with other values", change: func(c *Chart, _ *layout.Context) { c.SetLines(line(107, 1)) }},
+		{name: "SetLines with another width", change: func(c *Chart, _ *layout.Context) { c.SetLines(line(105, 3)) }},
+		{name: "SetLines with none", change: func(c *Chart, _ *layout.Context) { c.SetLines(nil) }},
+		{name: "display scale", change: func(_ *Chart, gtx *layout.Context) { gtx.Metric.PxPerDp = 1.5 }},
+		{name: "text scale", change: func(_ *Chart, gtx *layout.Context) { gtx.Metric.PxPerSp = 2.5 }},
+		{name: "locale", change: func(_ *Chart, gtx *layout.Context) {
+			gtx.Locale = system.Locale{Language: "ar", Direction: system.RTL}
+		}, same: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := testChart()
+			d := *c.data
+			d.Bars, d.Lines = testBars(n), line(105, 1)
+			c.SetSeries(&d)
+			gtx := testContext()
+			var r input.Router
+			var ops op.Ops
+			layoutIn(c, &r, &ops, gtx)
+			before, b, s := dump(&c.body), c.bodyBuilds, c.scaleBuilds
+			tc.change(c, &gtx)
+			layoutIn(c, &r, &ops, gtx)
+			after := dump(&c.body)
+			if c.bodyBuilds != b+1 || c.scaleBuilds != s+1 {
+				t.Fatalf("body built %d times and scales %d times, want once", c.bodyBuilds-b, c.scaleBuilds-s)
+			}
+			if !tc.same && after.sum == before.sum {
+				t.Fatal("the body's ops didn't change")
+			}
+			layoutIn(c, &r, &ops, gtx)
+			if c.bodyBuilds != b+1 || c.scaleBuilds != s+1 {
+				t.Fatal("the next frame built it again")
+			}
+			c.bodyOK, c.lastOK = false, false
+			layoutIn(c, &r, &ops, gtx)
+			if dump(&c.body).sum != after.sum {
+				t.Fatal("the cached body isn't what a new one draws")
+			}
+		})
+	}
+}
+
+func TestBodyRebuildsOnScaleAndSize(t *testing.T) {
+	c := testChart()
+	var r input.Router
+	var ops op.Ops
+	layoutFrame(c, &r, &ops)
+	sums := map[[sha256.Size]byte]bool{dump(&c.body).sum: true}
+	step := func(name string, gtx layout.Context) {
+		t.Helper()
+		b := c.bodyBuilds
+		layoutIn(c, &r, &ops, gtx)
+		if c.bodyBuilds != b+1 {
+			t.Fatalf("%s: body built %d times, want once", name, c.bodyBuilds-b)
+		}
+		sum := dump(&c.body).sum
+		if sums[sum] {
+			t.Fatalf("%s: the body is one from before", name)
+		}
+		sums[sum] = true
+	}
+	gtx := testContext()
+	gtx.Metric.PxPerDp, gtx.Metric.PxPerSp = 1, 1
+	step("1×", gtx)
+	gtx.Constraints = layout.Exact(image.Pt(1200, 800))
+	step("1200×800", gtx)
+
+	// With no room for a plot there is only the background, as in a chart without data.
+	small := gtx
+	small.Constraints = layout.Exact(image.Pt(15, 15))
+	b := c.bodyBuilds
+	layoutIn(c, &r, &ops, small)
+	var emptyOps op.Ops
+	layoutIn(New(shaper, Dark), new(input.Router), &emptyOps, small)
+	if got := dump(&ops); c.bodyBuilds != b || got.reaches(&c.body) || got.sum != dump(&emptyOps).sum {
+		t.Fatalf("15×15 px draws more than the background (body built %d times)", c.bodyBuilds-b)
+	}
+	layoutIn(c, &r, &ops, gtx)
+	if !dump(&ops).reaches(&c.body) {
+		t.Fatal("no body after the chart got its size back")
+	}
+}
+
+func TestOverlayFollowsHoverWithoutRebuild(t *testing.T) {
+	c := testChart()
+	var r input.Router
+	var ops op.Ops
+	move := func(x, y float32) (opsDump, int, float64) {
+		r.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: win(x, y)})
+		layoutFrame(c, &r, &ops)
+		fresh, ok := c.compute(c.gtx())
+		if !ok || c.last.hover != fresh.hover || c.last.hoverY != fresh.hoverY {
+			t.Fatalf("at %v,%v the reused frame hovers bar %d at %v, a new one bar %d at %v", x, y, c.last.hover, c.last.hoverY, fresh.hover, fresh.hoverY)
+		}
+		return dump(&ops), c.last.hover, c.last.hoverY
+	}
+	layoutFrame(c, &r, &ops)
+	off, b := dump(&ops), c.bodyBuilds
+	if c.last.hover != -1 {
+		t.Fatalf("hovering bar %d without a pointer", c.last.hover)
+	}
+	d1, i1, _ := move(500, 300)
+	d2, i2, y2 := move(900, 400)
+	if i1 < 0 || i2 <= i1 || y2 != 200 {
+		t.Fatalf("hovered bars %d then %d, y %v", i1, i2, y2)
+	}
+	if d1.sum == off.sum || d2.sum == d1.sum {
+		t.Fatal("the overlay doesn't follow the pointer")
+	}
+	if _, i, _ := move(1590, 400); i != -1 {
+		t.Fatalf("over the price axis the crosshair is on bar %d", i)
+	}
+	r.Queue(pointer.Event{Kind: pointer.Cancel})
+	layoutFrame(c, &r, &ops)
+	if c.last.hover != -1 || dump(&ops).sum != off.sum {
+		t.Fatal("the crosshair stays after the pointer left")
+	}
+	if c.bodyBuilds != b {
+		t.Fatalf("hovering built the body %d times", c.bodyBuilds-b)
+	}
+}
+
+// An axis width that compute left for the next frame is applied then, even when nothing else
+// changed.
+func TestNextFrameAppliesANewAxisWidth(t *testing.T) {
+	c := testChart()
+	var r input.Router
+	var ops op.Ops
+	layoutFrame(c, &r, &ops)
+	b := c.bodyBuilds
+	c.axisW += axisShrink - 2
+	layoutFrame(c, &r, &ops)
+	if c.last.axisW != float64(c.axisW) || c.bodyBuilds != b+1 {
+		t.Fatalf("drawn with an axis of %v dp, not %d; body built %d times", c.last.axisW, c.axisW, c.bodyBuilds-b)
+	}
+}
+
+// The body keeps the glyph paths it was recorded with after the shaper has dropped them from its
+// cache of the last 1000 strings.
+func TestBodyOutlivesTheShaperCache(t *testing.T) {
+	own := text.NewShaper(text.NoSystemFonts(), text.WithCollection(fonts.Collection()))
+	c := testChart()
+	c.shaper = own
+	var r input.Router
+	var ops op.Ops
+	layoutFrame(c, &r, &ops)
+	b, body := c.bodyBuilds, dump(&c.body)
+	if len(body.lists) < 10 {
+		t.Fatalf("the body has %d op lists, no labels?", len(body.lists))
+	}
+	for i := range 3000 {
+		c.measure(c.gtx(), "other "+strconv.Itoa(i), font.Normal)
+		if i%500 == 0 {
+			c.scratch.Reset()
+			runtime.GC()
+		}
+	}
+	r.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: win(500, 300)})
+	layoutFrame(c, &r, &ops)
+	if c.bodyBuilds != b || !dump(&ops).reaches(&c.body) {
+		t.Fatalf("not a replay: body built %d times", c.bodyBuilds-b)
+	}
+	if dump(&c.body).sum != body.sum {
+		t.Fatal("the body changed when the shaper's cache moved on")
+	}
+	// The cache did move on: a new body has the same ops, but with newly shaped paths.
+	c.bodyOK = false
+	layoutFrame(c, &r, &ops)
+	again := dump(&c.body)
+	if again.sum != body.sum {
+		t.Fatal("a new body differs from the replayed one")
+	}
+	for l := range again.lists {
+		if _, ok := body.lists[l]; ok && l != unsafe.Pointer(&c.body.Internal) {
+			t.Fatal("a label's path was still in the shaper's cache; the test proves nothing")
+		}
+	}
+}
+
+func TestSetLines(t *testing.T) {
+	c := New(shaper, Dark)
+	c.SetLines([]Overlay{{Values: []float64{1}}}) // no data: nothing to put them on
+	c = testChart()
+	var r input.Router
+	var ops op.Ops
+	layoutFrame(c, &r, &ops)
+	b, hi, view := c.bodyBuilds, c.last.ps.Max, c.view
+	c.SetLines([]Overlay{{Label: "far", Width: 1, Values: constant(2000, 1000)}})
+	layoutFrame(c, &r, &ops)
+	if c.bodyBuilds != b+1 || c.last.ps.Max <= hi || c.last.ps.Max < 1000 {
+		t.Fatalf("body built %d times, scale up to %v", c.bodyBuilds-b, c.last.ps.Max)
+	}
+	if c.view.RightOffset != view.RightOffset || c.view.Spacing != view.Spacing {
+		t.Fatalf("new lines moved the view: %+v -> %+v", view, c.view)
+	}
+	if len(c.Data().Lines) != 1 || c.Data().Lines[0].Label != "far" {
+		t.Fatalf("lines %+v", c.Data().Lines)
+	}
+}
+
+func TestDashes(t *testing.T) {
+	c := testChart()
+	for _, tc := range []struct {
+		name string
+		got  []rect
+		want []rect
+	}{
+		{"price line at 2×", c.dashedH(nil, 0, 18, 5, 2, dash.Dashed(2)), []rect{{0, 5, 4, 7}, {8, 5, 12, 7}, {16, 5, 18, 7}}},
+		{"crosshair at 1×", c.dashedV(nil, 7, 3, 20, 1, dash.LargeDashed(1)), []rect{{7, 3, 8, 9}, {7, 15, 8, 20}}},
+		{"solid", c.dashedH(nil, 2, 9, 5, 1, nil), []rect{{2, 5, 9, 6}}},
+		{"empty", c.dashedV(nil, 7, 4, 4, 1, dash.Dashed(1)), nil},
+		{"appended", c.dashedH([]rect{{1, 2, 3, 4}}, 0, 2, 0, 1, dash.Dashed(1)), []rect{{1, 2, 3, 4}, {0, 0, 2, 1}}},
+	} {
+		if !slices.Equal(tc.got, tc.want) {
+			t.Errorf("%s: %v, want %v", tc.name, tc.got, tc.want)
+		}
+	}
+	// Every dash of a line as wide as a large window starts and ends on its own pixel.
+	rs := c.dashedH(nil, 0, 5000, 0, 2, dash.LargeDashed(2))
+	for i, r := range rs {
+		if want := (rect{24 * i, 0, min(24*i+12, 5000), 2}); r != want {
+			t.Fatalf("dash %d is %v, want %v", i, r, want)
+		}
+	}
+	if len(rs) != 209 {
+		t.Fatalf("%d dashes", len(rs))
+	}
+}
+
+// Quads that are rectangles draw the same path as fillRects.
+func TestFillQuads(t *testing.T) {
+	var quads, rects, none, empty op.Ops
+	c := testChart()
+	col := theme.Hex("#2962ff")
+	fillQuads(&quads, [][4]dash.Pt{{{X: 1, Y: 2}, {X: 5, Y: 2}, {X: 5, Y: 4}, {X: 1, Y: 4}}, {{X: 7, Y: 2}, {X: 9, Y: 2}, {X: 9, Y: 4}, {X: 7, Y: 4}}}, col)
+	c.fillRects(&rects, []rect{{1, 2, 5, 4}, {7, 2, 9, 4}}, col)
+	if dump(&quads).sum != dump(&rects).sum {
+		t.Fatal("the paths differ")
+	}
+	fillQuads(&none, nil, col)
+	if dump(&none).sum != dump(&empty).sum {
+		t.Fatal("no quads still draw something")
+	}
+}

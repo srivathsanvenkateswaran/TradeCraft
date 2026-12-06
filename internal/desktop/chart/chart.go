@@ -3,8 +3,9 @@
 // both axes, grid, crosshair and legend, with pan and cursor-anchored zoom.
 //
 // The geometry lives in the scale subpackage, which has no Gio imports. This package turns it
-// into ops: frame.go computes one frame's scales, draw.go paints them and input.go handles the
-// pointer. All coordinates the chart receives or keeps are local to the chart's own area.
+// into ops: frame.go computes one frame's scales, body.go draws the part of the chart that is
+// kept from frame to frame, overlay.go what goes on top of it in each frame, and input.go handles
+// the pointer. All coordinates the chart receives or keeps are local to the chart's own area.
 package chart
 
 import (
@@ -30,7 +31,8 @@ type Overlay struct {
 	Values []float64
 }
 
-// Data is what the chart shows.
+// Data is what the chart shows. Once the chart has it, change it only through the chart's methods:
+// the chart draws from what it has recorded and doesn't notice other changes.
 type Data struct {
 	Symbol, Tf, Provider string
 	Bars                 []series.Candle
@@ -57,7 +59,7 @@ type Chart struct {
 
 	data    *Data
 	disp    display // data.Bars as the chart type shows them
-	dataVer uint64  // goes up with every change of data or type
+	dataVer uint64  // goes up with every change of data or type; the cached body depends on it
 	weights []scale.Weight
 	marks   scale.TickMarks
 	view    scale.View
@@ -74,6 +76,17 @@ type Chart struct {
 	ratio       float64 // device pixels per dp, from the last layout
 	lastVisible int
 
+	last    frame  // the last frame Layout computed, kept while only the pointer moves
+	lastPre preKey // what it was computed from
+	lastOK  bool   // whether there was something to draw
+
+	body     op.Ops // the body's recording (see addBody)
+	bodyCall op.CallOp
+	bodyKey  bodyKey // what it was drawn from
+	bodyOK   bool    // whether there is one
+
+	bodyBuilds, scaleBuilds int // how often Layout made them, for tests
+
 	scratch op.Ops // for measuring text
 	batch   batch
 }
@@ -89,6 +102,16 @@ func New(shaper *text.Shaper, th Theme) *Chart {
 func (c *Chart) SetSeries(d *Data) {
 	c.data = d
 	c.reset(c.disp.typ)
+}
+
+// SetLines replaces the overlay lines (Data.Lines). The view stays where it is. The chart keeps
+// lines and their values.
+func (c *Chart) SetLines(lines []Overlay) {
+	if c.data == nil {
+		return
+	}
+	c.dataVer++
+	c.data.Lines = lines
 }
 
 // SetType shows the data as another chart type and resets the view to the latest bars, as the
@@ -124,8 +147,8 @@ func (c *Chart) setWeights(first int) {
 // where it is.
 //
 // On Renko, line break, range bars, Kagi and point & figure, one raw bar can change any number
-// of display bars, so lineValues is ignored there. Set Data.Lines to values computed on the new
-// DisplayBars before the call.
+// of display bars, so lineValues is ignored there. Call SetLines with values computed on the new
+// DisplayBars instead.
 func (c *Chart) AppendBar(b series.Candle, lineValues []float64) {
 	d := c.data
 	if d == nil {
@@ -248,7 +271,7 @@ func nearest(times []int64, t int64) int {
 // has set up for them.
 func (c *Chart) ready() bool { return !c.fresh && len(c.disp.bars) > 0 }
 
-// Data is the chart's data, nil before SetSeries.
+// Data is the chart's data, nil before SetSeries. It is for reading only.
 func (c *Chart) Data() *Data { return c.data }
 
 // SetHover puts the crosshair at pt, in the chart's local device pixels, as if the pointer

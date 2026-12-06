@@ -31,7 +31,7 @@ const (
 // timeAxisHeight is TimeAxisWidget.optimalHeight.
 var timeAxisHeight = math.Ceil(axisBorder + axisTick + fontSize + 2*timePadY + timeBottom)
 
-// frame is one frame's scales: everything draw needs, in dp unless noted.
+// frame is one frame's scales: everything drawing needs, in dp unless noted.
 type frame struct {
 	ratio  float64
 	size   image.Point     // device px
@@ -60,7 +60,8 @@ type frame struct {
 
 // compute works out the frame's scales. The price axis is as wide as its widest label, and
 // the labels depend on the visible bars, which depend on the plot width: so compute lays out
-// with last frame's width and lays out again only if the labels no longer fit.
+// with last frame's width and lays out again only if the labels no longer fit. Layout skips it
+// when preKey says nothing it reads has changed.
 func (c *Chart) compute(gtx layout.Context) (frame, bool) {
 	f := frame{ratio: float64(gtx.Metric.PxPerDp), size: gtx.Constraints.Max, hover: -1}
 	c.ratio = f.ratio
@@ -86,6 +87,7 @@ func (c *Chart) compute(gtx layout.Context) (frame, bool) {
 		}
 		break
 	}
+	c.setHover(&f)
 	return f, true
 }
 
@@ -151,15 +153,21 @@ func (c *Chart) computeScales(gtx layout.Context, f *frame) bool {
 	f.ticks = f.ps.Ticks(fontSize, f.minMove)
 	f.labels = scale.Labels(c.view, &c.marks, d.times, fontSize, c.data.Time)
 	f.tagIdx = f.hi
-
-	if c.hovering {
-		x, y := float64(c.hover.X)/r, float64(c.hover.Y)/r
-		if x >= 0 && x < f.plotW && y >= 0 && y < f.plotH {
-			f.hover = max(0, min(c.view.IndexAt(x), n-1))
-			f.hoverY = y
-		}
-	}
 	return true
+}
+
+// setHover puts the crosshair of f where the pointer is. It is the only part of a frame that
+// depends on the pointer.
+func (c *Chart) setHover(f *frame) {
+	f.hover, f.hoverY = -1, 0
+	if !c.hovering {
+		return
+	}
+	x, y := float64(c.hover.X)/f.ratio, float64(c.hover.Y)/f.ratio
+	if x >= 0 && x < f.plotW && y >= 0 && y < f.plotH {
+		f.hover = max(0, min(f.view.IndexAt(x), f.last))
+		f.hoverY = y
+	}
 }
 
 // shows is whether the overlay l can be drawn: it has a value for each display bar.
