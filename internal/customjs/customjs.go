@@ -33,6 +33,7 @@ package customjs
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -468,25 +469,46 @@ func nilToUndefined(v goja.Value) goja.Value {
 	return v
 }
 
+var (
+	consoleMu  sync.RWMutex
+	consoleOut io.Writer = os.Stdout
+	consoleErr io.Writer = os.Stderr
+)
+
+// SetConsole sets where custom indicators' console output goes: log, info and debug to out, warn
+// and error to errOut. The app keeps stdout and stderr; tradecraft-cli's MCP server sends both to
+// stderr, since its stdout carries the protocol. It applies to indicators already loaded too.
+func SetConsole(out, errOut io.Writer) {
+	consoleMu.Lock()
+	consoleOut, consoleErr = out, errOut
+	consoleMu.Unlock()
+}
+
 // installConsole gives the module console.log and friends, printed like Node prints them: log, info
-// and debug to stdout, warn and error to stderr.
+// and debug to stdout, warn and error to stderr (or where SetConsole says).
 func installConsole(vm *goja.Runtime, file string) {
 	c := vm.NewObject()
-	out := func(w *os.File) func(goja.FunctionCall) goja.Value {
+	out := func(toErr bool) func(goja.FunctionCall) goja.Value {
 		return func(call goja.FunctionCall) goja.Value {
 			parts := make([]string, len(call.Arguments))
 			for i, a := range call.Arguments {
 				parts[i] = a.String()
 			}
+			consoleMu.RLock()
+			w := consoleOut
+			if toErr {
+				w = consoleErr
+			}
 			fmt.Fprintf(w, "[%s] %s\n", file, strings.Join(parts, " "))
+			consoleMu.RUnlock()
 			return goja.Undefined()
 		}
 	}
 	for _, k := range []string{"log", "info", "debug"} {
-		c.Set(k, out(os.Stdout))
+		c.Set(k, out(false))
 	}
 	for _, k := range []string{"warn", "error"} {
-		c.Set(k, out(os.Stderr))
+		c.Set(k, out(true))
 	}
 	vm.Set("console", c)
 }
