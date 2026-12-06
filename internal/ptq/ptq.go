@@ -1,8 +1,8 @@
-// Package ptq is the PTQ connector. Port of quant-terminal/lib/ptq.js (the reads and the
-// fail-safe controls; the strategy translation and checks come with the indicator engine).
+// Package ptq is the PTQ connector. Port of quant-terminal/lib/ptq.js.
 //
 // If you run PTQ (part-timequant.com) on this computer, TradeCraft talks to it directly: it
-// shows what PTQ holds and has armed. PTQ keeps the licence, the engine and your exchange
+// sends a strategy tester strategy to PTQ for its own backtest and luck checks, and shows
+// what PTQ holds and has armed. PTQ keeps the licence, the engine and your exchange
 // keys. TradeCraft never places a live order, never arms a strategy and never sees a key:
 // arming happens inside PTQ, behind PTQ's own consent and risk checks. TradeCraft can only
 // make PTQ do LESS (engage its stop, disarm a strategy).
@@ -91,11 +91,14 @@ func LeaseInfo() Lease {
 // ---------- calls ----------
 
 // Error is a PTQ failure with the HTTP status the terminal answers and a short code
-// (not_running, timeout, licence, credits, ptq, instrument).
+// (not_running, timeout, licence, credits, ptq, instrument, translate). A translate error
+// carries the reasons the strategy can't go to PTQ as written, and the translation notes.
 type Error struct {
-	Msg    string
-	Status int
-	Code   string
+	Msg      string
+	Status   int
+	Code     string
+	Problems []string
+	Notes    []string
 }
 
 func (e *Error) Error() string { return e.Msg }
