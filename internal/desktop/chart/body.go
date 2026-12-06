@@ -1,3 +1,6 @@
+// Where the axes' tick labels go is ported from TradingView Lightweight Charts, Apache-2.0,
+// src/gui/price-axis-widget.ts and src/gui/time-axis-widget.ts.
+
 package chart
 
 import (

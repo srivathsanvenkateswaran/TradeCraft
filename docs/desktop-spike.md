@@ -1,10 +1,17 @@
 # Native desktop spike: Gio chart
 
-`cmd/tradecraft-desktop` is a native window drawn with [Gio](https://gioui.org) v0.10.3. It loads
-bars in-process with `providers.LoadCandles`, computes EMA(21) with `ta.Compute`, and draws the
-chart itself. There is no browser and no JavaScript. It was built to answer one question: is Gio
-fast and light enough to replace the browser UI? It is not the app, but its chart code is meant
-to be the base of stage 1.
+This is the record of the spike, as it was merged in
+[#5](https://github.com/srivathsanvenkateswaran/TradeCraft/pull/5) (commit b33cddb). The code has moved on
+since, so the files, flags, behaviour and numbers below are the spike's and not today's. For the app that
+is being built, read the [design](superpowers/specs/2026-12-06-native-desktop-design.md) and the
+[plan for stage 1a](superpowers/plans/2026-12-06-stage-1a-chart-engine.md), the chart engine that grew
+out of the spike.
+
+The spike's `cmd/tradecraft-desktop` was a native window drawn with [Gio](https://gioui.org) v0.10.3. It
+loaded bars in-process with `providers.LoadCandles`, computed EMA(21) with `ta.Compute`, and drew the
+chart itself, with no browser and no JavaScript. It was built to answer one question: is Gio fast and
+light enough to replace the browser UI? It was not the app, but its chart code was meant to be the base
+of stage 1.
 
 ```bash
 go run ./cmd/tradecraft-desktop                         # BINANCE:BTCUSDT 1W
@@ -12,30 +19,30 @@ go run ./cmd/tradecraft-desktop -tf 1h -limit 50000     # 50,000 bars
 go run ./cmd/tradecraft-desktop -bench 15s              # scripted pan/zoom, prints frame stats, exits
 ```
 
-Toolbar buttons and keys 1 to 8 switch between 1m, 5m, 1h, 4h, 1D, 1W, 50k × 1h and 50k × 1m.
-`-rects` draws one rectangle per candle instead of one path per colour. The measurement and
-screenshot hooks live in `cmd/tradecraft-desktop/diag.go` and only run behind their flags:
+Toolbar buttons and keys 1 to 8 switched between 1m, 5m, 1h, 4h, 1D, 1W, 50k × 1h and 50k × 1m.
+`-rects` drew one rectangle per candle instead of one path per colour. The measurement and
+screenshot hooks were in `cmd/tradecraft-desktop/diag.go` and only ran behind their flags:
 `-bench`, `-bench-zoomed-out`, `-timing` (with `-launch-ns`), `-memlog`, `-heapprofile`,
 `-free-after-load` and `-crosshair x,y`.
 
-## Layout of the code
+## Layout of the spike's code
 
-- `internal/desktop/chart/scale` is the chart's geometry with no Gio imports: the time scale
+- `internal/desktop/chart/scale` was the chart's geometry with no Gio imports: the time scale
   (bar spacing, right offset, zoom and pan limits), the price scale, tick spans, time-mark
-  weights and label selection, candle and histogram widths, and `fmtPrice`. It is ported from
-  Lightweight Charts v5.2.1, the version in `web/vendor`, and each ported file names its sources.
-- `internal/desktop/chart` is the Gio widget. `frame.go` computes one frame's scales,
-  `draw.go` paints them and `input.go` handles the pointer. Every coordinate it receives or
-  keeps is local to the chart's own area.
-- `internal/desktop/fonts` embeds Inter (Regular, SemiBold, Bold) under the OFL.
-- `internal/desktop/pinch` reports macOS trackpad pinches per window.
-- `cmd/tradecraft-desktop` is the window, toolbar and loader.
+  weights and label selection, candle and histogram widths, and `fmtPrice`. It was ported from
+  Lightweight Charts v5.2.1, the version in `web/vendor`, and each ported file named its sources.
+- `internal/desktop/chart` was the Gio widget. `frame.go` computed one frame's scales,
+  `draw.go` painted them and `input.go` handled the pointer. Every coordinate it received or
+  kept was local to the chart's own area.
+- `internal/desktop/fonts` embedded Inter (Regular, SemiBold, Bold) under the OFL.
+- `internal/desktop/pinch` reported macOS trackpad pinches per window.
+- `cmd/tradecraft-desktop` was the window, toolbar and loader.
 
-The chart takes data through three calls: `SetSeries` for a new symbol or timeframe (resets the
-view), `AppendBar` for a new bar (the view follows it only if the last bar was on screen, as
+The chart took data through three calls: `SetSeries` for a new symbol or timeframe (reset the
+view), `AppendBar` for a new bar (the view followed it only if the last bar was on screen, as
 `shiftVisibleRangeOnNewBar` does) and `UpdateLastBar` for the forming bar.
 
-## What the spike draws
+## What the spike drew
 
 - Candles and volume (volume on its own scale in the bottom 18%, bars at 0x73 alpha), with the
   colours from `web/css/app.css` and `web/js/chart.js`: background `#131722`, grid
@@ -83,8 +90,8 @@ same tick values, tags, legend and bold marks. The browser's plot is about 420 p
 ## Measurements
 
 These were taken on an Apple M4 (16 GB) running macOS 26.6 at Retina 2× on a 60 Hz display,
-with the native window at 1280×832 points. Native numbers are for this revision: bundled Inter,
-no system fonts.
+with the native window at 1280×832 points. Native numbers are for the spike's last revision:
+bundled Inter, no system fonts.
 
 **Footprint** is macOS `footprint -p`, the number Activity Monitor and Chrome's Task Manager
 show. **RSS** is `ps -o rss`. **CPU** is the change in `ps -o time` over 8 s, from 4 s to 12 s
