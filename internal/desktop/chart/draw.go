@@ -14,7 +14,7 @@ import (
 	"gioui.org/op/paint"
 	"gioui.org/text"
 	"gioui.org/unit"
-	"gioui.org/widget"
+	"golang.org/x/image/math/fixed"
 
 	"tradecraft/internal/desktop/chart/dash"
 	"tradecraft/internal/desktop/chart/scale"
@@ -287,15 +287,44 @@ func (c *Chart) measure(gtx layout.Context, s string, w font.Weight) image.Point
 	return c.label(gtx, &c.scratch, s, fontSize, c.Theme.Text, w).Size
 }
 
+// label draws s on one line, as widget.Label does: the same glyph paths in the same places. It leaves out
+// two things. One is looking for bitmap glyphs, for which Gio reads each outline of a new text a second
+// time, and the bundled font has none. The other is the text for screen readers, which Gio only has on
+// Android.
 func (c *Chart) label(gtx layout.Context, ops *op.Ops, s string, size unit.Sp, col color.NRGBA, w font.Weight) layout.Dimensions {
-	gtx.Ops = ops
-	cm := op.Record(ops)
-	paint.ColorOp{Color: col}.Add(ops)
-	mat := cm.Stop()
-	gtx.Constraints = layout.Constraints{Max: image.Pt(1<<20, 1<<20)}
 	fnt := c.Theme.Font
 	fnt.Weight = w
-	return widget.Label{MaxLines: 1}.Layout(gtx, c.shaper, fnt, size, s, mat)
+	c.shaper.LayoutString(text.Parameters{
+		Font: fnt, PxPerEm: fixed.I(gtx.Sp(size)), MaxLines: 1, MaxWidth: 1 << 20, Locale: gtx.Locale,
+	}, s)
+	var box image.Rectangle
+	base := 0
+	// Gio puts each path on whole pixels, so a long text has to be cut into the same ones as there.
+	var buf [32]text.Glyph
+	path := buf[:0]
+	for g, ok := c.shaper.NextGlyph(); ok; g, ok = c.shaper.NextGlyph() {
+		r := image.Rect(g.X.Floor(), int(g.Y)-g.Ascent.Ceil(), (g.X + g.Advance).Ceil(), int(g.Y)+g.Descent.Ceil())
+		if box == (image.Rectangle{}) {
+			box, base = r, int(g.Y)
+		}
+		box = box.Union(r)
+		if len(path) == cap(path) {
+			c.fillGlyphs(ops, path, col)
+			path = path[:0]
+		}
+		path = append(path, g)
+	}
+	c.fillGlyphs(ops, path, col)
+	return layout.Dimensions{Size: box.Size(), Baseline: box.Dy() - base}
+}
+
+// fillGlyphs paints glyphs of one line of text as one path.
+func (c *Chart) fillGlyphs(ops *op.Ops, gs []text.Glyph, col color.NRGBA) {
+	if len(gs) == 0 {
+		return
+	}
+	defer op.Affine(f32.AffineId().Offset(f32.Pt(float32(gs[0].X)/64, float32(gs[0].Y)))).Push(ops).Pop()
+	paint.FillShape(ops, col, clip.Outline{Path: c.shaper.Shape(gs)}.Op())
 }
 
 func drawAt(ops *op.Ops, call op.CallOp, pt image.Point) {

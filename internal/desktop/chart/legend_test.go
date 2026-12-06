@@ -5,13 +5,18 @@ import (
 	"image"
 	"image/color"
 	"slices"
+	"strings"
 	"testing"
+	"unsafe"
 
 	"gioui.org/f32"
 	"gioui.org/font"
 	"gioui.org/io/input"
+	"gioui.org/layout"
 	"gioui.org/op"
+	"gioui.org/op/paint"
 	"gioui.org/unit"
+	"gioui.org/widget"
 
 	"tradecraft/internal/desktop/chart/scale"
 	"tradecraft/internal/desktop/theme"
@@ -331,6 +336,44 @@ func BenchmarkOverlay(b *testing.B) {
 					c.drawOverlay(gtx, &c.last)
 				}
 			})
+		}
+	}
+}
+
+// The label takes as much room as Gio's own and draws the same paths.
+func TestLabelIsLikeGios(t *testing.T) {
+	c := testChart()
+	for _, s := range []string{
+		"", " ", "0", "97,123.45", "Sun 06 Dec '26   00:00", "BTCUSDT · 1h · Binance", "−12.5%", "Ťy",
+		strings.Repeat("8", 32), "EMA 200 of the average of high, low and close, 1 day",
+	} {
+		for _, size := range []unit.Sp{fontSize, 12, 13} {
+			for _, w := range []font.Weight{font.Normal, font.SemiBold} {
+				gtx := testContext()
+				gtx.Constraints = layout.Constraints{Max: image.Pt(1<<20, 1<<20)}
+				var got, want op.Ops
+				size1 := c.label(gtx, &got, s, size, c.Theme.Text, w)
+				gtx.Ops = &want
+				m := op.Record(&want)
+				paint.ColorOp{Color: c.Theme.Text}.Add(&want)
+				fnt := c.Theme.Font
+				fnt.Weight = w
+				size2 := widget.Label{MaxLines: 1}.Layout(gtx, c.shaper, fnt, size, s, m.Stop())
+				if size1 != size2 {
+					t.Errorf("%q at %v, %v: %v, Gio's is %v", s, size, w, size1, size2)
+				}
+				// The shaper has one op list for each path, and both lists call it.
+				paths := dump(&got).lists
+				delete(paths, unsafe.Pointer(&got.Internal))
+				for p := range paths {
+					if _, ok := dump(&want).lists[p]; !ok {
+						t.Errorf("%q at %v, %v: draws a path that Gio's doesn't", s, size, w)
+					}
+				}
+				if n := (len([]rune(s)) + 31) / 32; strings.TrimSpace(s) != "" && len(paths) != n {
+					t.Errorf("%q at %v, %v: %d paths, want %d", s, size, w, len(paths), n)
+				}
+			}
 		}
 	}
 }
