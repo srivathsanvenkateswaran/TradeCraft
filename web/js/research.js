@@ -1,6 +1,7 @@
 // News (side tab), Seasonals and Financials (bottom tabs) for the active chart's symbol.
 import { api, esc, fmtPct, fmtPrice, ticker, exchange } from "./api.js";
 import { seasonals } from "../lib/seasonals.js";
+import { SERIES_COLOURS } from "../lib/look.js";
 
 const LW = window.LightweightCharts;
 const css = (n) =>
@@ -38,18 +39,7 @@ export async function renderNews(el, app) {
 
 // ---------- seasonals ----------
 let seasChart = null;
-const PALETTE = [
-  "#2962ff",
-  "#ff9800",
-  "#e91e63",
-  "#00bcd4",
-  "#8bc34a",
-  "#9c27b0",
-  "#795548",
-  "#607d8b",
-  "#cddc39",
-  "#3f51b5",
-];
+const PALETTE = ["#e2a84b", ...SERIES_COLOURS];
 const MONTHS = [
   "Jan",
   "Feb",
@@ -156,8 +146,8 @@ export async function renderSeasonals(el, app, opts = {}) {
     const a = Math.min(1, Math.abs(v) / 15);
     const bg =
       v >= 0
-        ? `rgba(8,153,129,${0.12 + a * 0.55})`
-        : `rgba(242,54,69,${0.12 + a * 0.55})`;
+        ? `color-mix(in srgb, var(--up) ${Math.round((0.12 + a * 0.55) * 100)}%, transparent)`
+        : `color-mix(in srgb, var(--down) ${Math.round((0.12 + a * 0.55) * 100)}%, transparent)`;
     return `<td style="background:${bg}">${v >= 0 ? "+" : ""}${v.toFixed(1)}</td>`;
   };
   el.querySelector("[data-table]").innerHTML =

@@ -1,42 +1,64 @@
+/* TradeCraft. Identity and tokens are documented in docs/BRAND.md; change them there too.
+   Warm graphite or paper ground, one brass accent, IBM Plex Sans for words and IBM Plex Mono
+   for every number. Colour is for data first; the chrome stays quiet. */
+:root {
+  --font-ui: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-num: "IBM Plex Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  --r-1: 3px; /* controls */
+  --r-2: 5px; /* cards, popovers */
+  --r-3: 8px; /* dialogs */
+  --bar-h: 44px;
+  --ctl-h: 28px;
+}
 :root,
 [data-theme="dark"] {
-  --bg: #131722;
-  --panel: #1e222d;
-  --panel-2: #2a2e39;
-  --border: #2a2e39;
-  --text: #d1d4dc;
-  --muted: #787b86;
-  --accent: #2962ff;
-  --accent-soft: rgba(41, 98, 255, 0.18);
-  --up: #089981;
-  --down: #f23645;
-  --hover: #2a2e39;
-  --grid: rgba(42, 46, 57, 0.6);
-  --input: #131722;
-  --shadow: 0 8px 32px rgba(0, 0, 0, 0.45);
+  --bg: #131210;
+  --panel: #1a1917;
+  --panel-2: #24221f;
+  --border: #2b2925;
+  --border-strong: #3b3833;
+  --text: #e6e2d8;
+  --muted: #8f897c;
+  --accent: #e2a84b;
+  --accent-ink: #1a1305;
+  --accent-soft: rgba(226, 168, 75, 0.14);
+  --up: #3fbf93;
+  --down: #eb5e74;
+  --data-ink: #10100e;
+  --warn: #f2803a;
+  --hover: #23211e;
+  --grid: rgba(230, 226, 216, 0.05);
+  --input: #0f0e0c;
+  --shadow: 0 12px 40px rgba(0, 0, 0, 0.55);
+  --scrim: rgba(8, 7, 5, 0.62);
   --gold: #d4a514;
   --gold-soft: rgba(212, 165, 20, 0.16);
-  --scroll: #363a45;
+  --scroll: #3b3833;
   color-scheme: dark;
 }
 [data-theme="light"] {
-  --bg: #ffffff;
-  --panel: #f8f9fd;
-  --panel-2: #eef0f6;
-  --border: #e0e3eb;
-  --text: #131722;
-  --muted: #6a6d78;
-  --accent: #2962ff;
-  --accent-soft: rgba(41, 98, 255, 0.12);
-  --up: #089981;
-  --down: #f23645;
-  --hover: #eef0f6;
-  --grid: rgba(224, 227, 235, 0.7);
+  --bg: #fbf9f4;
+  --panel: #f3f0e9;
+  --panel-2: #e9e5dc;
+  --border: #dedacf;
+  --border-strong: #c9c4b7;
+  --text: #1d1b17;
+  --muted: #6e695e;
+  --accent: #9c6410;
+  --accent-ink: #ffffff;
+  --accent-soft: rgba(156, 100, 16, 0.12);
+  --up: #0b7f5c;
+  --down: #cf3a53;
+  --data-ink: #ffffff;
+  --warn: #c2560a;
+  --hover: #ebe7de;
+  --grid: rgba(29, 27, 23, 0.06);
   --input: #ffffff;
-  --shadow: 0 8px 32px rgba(0, 0, 0, 0.15);
+  --shadow: 0 12px 40px rgba(40, 32, 16, 0.16);
+  --scrim: rgba(40, 36, 28, 0.38);
   --gold: #b8860b;
   --gold-soft: rgba(184, 134, 11, 0.14);
-  --scroll: #c9cdd6;
+  --scroll: #c9c4b7;
   color-scheme: light;
 }
 * {
@@ -62,21 +84,17 @@
 :hover::-webkit-scrollbar-thumb {
   background: var(--scroll);
 }
+::selection {
+  background: var(--accent-soft);
+}
 html,
 body {
   margin: 0;
   height: 100%;
   background: var(--bg);
   color: var(--text);
-  font:
-    13px/1.4 -apple-system,
-    BlinkMacSystemFont,
-    "Segoe UI",
-    Roboto,
-    Ubuntu,
-    "Helvetica Neue",
-    Arial,
-    sans-serif;
+  font: 13px/1.4 var(--font-ui);
+  -webkit-font-smoothing: antialiased;
   overflow: hidden;
 }
 button,
@@ -86,12 +104,21 @@ textarea {
   font: inherit;
   color: inherit;
 }
+input[type="checkbox"],
+input[type="radio"],
+input[type="range"] {
+  accent-color: var(--accent);
+}
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
 svg {
   width: 18px;
   height: 18px;
   fill: none;
   stroke: currentColor;
-  stroke-width: 1.6;
+  stroke-width: 1.5;
   stroke-linecap: round;
   stroke-linejoin: round;
   flex: none;
@@ -114,15 +141,16 @@ svg {
 
 /* top bar */
 .topbar {
-  height: 44px;
+  height: var(--bar-h);
   display: flex;
   align-items: center;
   gap: 2px;
-  padding: 0 8px;
+  padding: 0 8px 0 12px;
   border-bottom: 1px solid var(--border);
-  background: var(--bg);
+  background: var(--panel);
   overflow-x: auto;
   overflow-y: hidden;
+  scrollbar-width: none;
 }
 .topbar::-webkit-scrollbar {
   height: 0;
@@ -130,11 +158,30 @@ svg {
 .brand {
   display: flex;
   align-items: center;
-  padding: 0 8px 0 2px;
+  gap: 8px;
+  padding-right: 12px;
+  flex: none;
+  user-select: none;
+}
+.brand svg {
+  width: 20px;
+  height: 20px;
+  stroke: none;
+  fill: var(--accent);
+}
+.wordmark {
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+.wordmark b {
+  font-weight: 600;
+  color: var(--accent);
 }
 .sep {
   width: 1px;
-  height: 22px;
+  height: 18px;
   background: var(--border);
   margin: 0 6px;
   flex: none;
@@ -143,14 +190,23 @@ svg {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 32px;
-  padding: 0 9px;
+  height: var(--ctl-h);
+  padding: 0 8px;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--r-1);
   background: transparent;
   cursor: pointer;
   white-space: nowrap;
   flex: none;
+}
+.tb svg {
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+}
+.tb:hover svg,
+.tb.on svg {
+  color: inherit;
 }
 a.tb {
   color: inherit;
@@ -162,19 +218,21 @@ a.tb {
 }
 .tb.on {
   color: var(--accent);
+  background: var(--accent-soft);
 }
 .tb.icon {
-  padding: 0 7px;
+  padding: 0 6px;
 }
 select.tb {
   appearance: none;
+  field-sizing: content; /* as wide as the chosen option, not the longest one */
   padding-right: 22px;
   background-image:
     linear-gradient(45deg, transparent 50%, var(--muted) 50%),
     linear-gradient(135deg, var(--muted) 50%, transparent 50%);
   background-position:
-    calc(100% - 12px) 14px,
-    calc(100% - 8px) 14px;
+    calc(100% - 12px) 12px,
+    calc(100% - 8px) 12px;
   background-size: 4px 4px;
   background-repeat: no-repeat;
 }
@@ -185,9 +243,19 @@ select.tb option {
   gap: 5px;
   color: var(--muted);
 }
+/* the symbol reads as a well you type into, because typing anywhere opens the search */
 .symbol-btn {
+  font-family: var(--font-num);
   font-weight: 600;
-  font-size: 14px;
+  font-size: 13px;
+  letter-spacing: 0.02em;
+  padding: 0 10px;
+  background: var(--bg);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.symbol-btn:hover {
+  background: var(--bg);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
 }
 .tf-group {
   display: flex;
@@ -195,35 +263,42 @@ select.tb option {
   flex: none;
 }
 .tf-group button {
-  height: 32px;
-  min-width: 34px;
+  height: var(--ctl-h);
+  min-width: 28px;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--r-1);
   background: transparent;
   cursor: pointer;
-  padding: 0 6px;
+  padding: 0 5px;
+  font-family: var(--font-num);
+  font-size: 12px;
+  color: var(--muted);
 }
 .tf-group button:hover {
   background: var(--hover);
+  color: var(--text);
 }
 .tf-group button.active {
   color: var(--accent);
   background: var(--accent-soft);
+  font-weight: 500;
 }
 .tf-custom {
   width: 46px;
-  height: 28px;
+  height: 26px;
   margin-left: 4px;
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: var(--r-1);
   background: var(--input);
   padding: 0 6px;
   text-align: center;
+  font-family: var(--font-num);
+  font-size: 12px;
   flex: none;
 }
 .status {
-  width: 9px;
-  height: 9px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
   background: var(--muted);
   margin: 0 6px 0 8px;
@@ -233,7 +308,7 @@ select.tb option {
   background: var(--up);
 }
 .status.warn {
-  background: #f7a600;
+  background: var(--warn);
 }
 .status.bad {
   background: var(--down);
@@ -242,40 +317,47 @@ select.tb option {
 /* main layout */
 .main {
   display: flex;
-  height: calc(100% - 44px);
+  height: calc(100% - var(--bar-h));
 }
 .drawbar {
   width: 44px;
   border-right: 1px solid var(--border);
+  background: var(--panel);
   display: flex;
   flex-direction: column;
   align-items: center;
   padding-top: 6px;
   gap: 2px;
   flex: none;
+  overflow-y: auto;
+  scrollbar-width: none;
 }
 .drawbar button {
-  width: 34px;
-  height: 34px;
+  width: 32px;
+  height: 32px;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--r-1);
   background: transparent;
   cursor: pointer;
   display: grid;
   place-items: center;
+  flex: none;
+  color: var(--muted);
 }
 .drawbar button:hover {
   background: var(--hover);
+  color: var(--text);
 }
 .drawbar button.active {
   color: var(--accent);
   background: var(--accent-soft);
 }
 .drawbar hr {
-  width: 24px;
+  width: 20px;
   border: 0;
   border-top: 1px solid var(--border);
   margin: 4px 0;
+  flex: none;
 }
 .center {
   flex: 1;
@@ -296,7 +378,7 @@ select.tb option {
   display: flex;
   flex-direction: column;
   flex: none;
-  background: var(--bg);
+  background: var(--panel);
 }
 
 /* chart panes */
@@ -324,7 +406,7 @@ select.tb option {
 }
 .legend {
   position: absolute;
-  left: 8px;
+  left: 10px;
   top: 6px;
   z-index: 4;
   pointer-events: none;
@@ -346,21 +428,26 @@ select.tb option {
   pointer-events: auto;
   cursor: pointer;
 }
+.legend .ohlc,
+.legend .vals {
+  font-family: var(--font-num);
+  font-size: 11.5px;
+}
 .legend .ohlc span {
   margin-right: 6px;
 }
 .legend .ohlc b {
   font-weight: 400;
   color: var(--muted);
-  margin-right: 2px;
+  margin-right: 3px;
 }
 .legend .ind {
   pointer-events: auto;
-  border-radius: 3px;
+  border-radius: var(--r-1);
   padding: 0 4px 0 2px;
 }
 .legend .ind:hover {
-  background: var(--panel);
+  background: var(--panel-2);
 }
 .legend .ind .name {
   color: var(--muted);
@@ -388,7 +475,7 @@ select.tb option {
   height: 14px;
 }
 .legend .note {
-  color: #f7a600;
+  color: var(--warn);
   font-size: 11px;
   pointer-events: auto;
   white-space: normal;
@@ -415,17 +502,17 @@ select.tb option {
   gap: 4px;
   align-items: center;
   background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-2);
   padding: 4px 6px;
   box-shadow: var(--shadow);
 }
 .replay-bar button,
 .replay-bar select {
-  height: 28px;
+  height: 26px;
   border: 0;
   background: transparent;
-  border-radius: 4px;
+  border-radius: var(--r-1);
   cursor: pointer;
   padding: 0 8px;
 }
@@ -437,36 +524,46 @@ select.tb option {
   padding: 0 6px;
 }
 
-/* tabs and panels */
+/* tabs and panels: small caps labels on a rule, the open one underlined in brass */
 .tabs {
   display: flex;
-  align-items: center;
-  gap: 2px;
+  align-items: stretch;
+  gap: 0;
   border-bottom: 1px solid var(--border);
-  padding: 0 6px;
-  height: 38px;
+  padding: 0 4px;
+  height: 36px;
   flex: none;
+  background: var(--panel);
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+.tabs::-webkit-scrollbar {
+  height: 0;
 }
 .tabs button {
   border: 0;
   background: transparent;
-  height: 30px;
   padding: 0 10px;
   cursor: pointer;
-  border-radius: 4px;
+  border-radius: 0;
   color: var(--muted);
   white-space: nowrap;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  flex: none;
 }
 .tabs button:hover {
-  background: var(--hover);
   color: var(--text);
 }
 .tabs button.active {
   color: var(--text);
-  background: var(--hover);
+  box-shadow: inset 0 -2px 0 var(--accent);
 }
 .tabs .icon {
-  padding: 0 6px;
+  padding: 0 8px;
 }
 .tab-body {
   flex: 1;
@@ -482,13 +579,13 @@ select.tb option {
   background: var(--bg);
 }
 .bottom.collapsed {
-  height: 39px !important;
+  height: 37px !important;
 }
 .bottom, .side { position: relative; }
 .resize-handle { position: absolute; z-index: 5; }
 .resize-y { top: -3px; left: 0; right: 0; height: 6px; cursor: row-resize; }
 .resize-x { left: -3px; top: 0; bottom: 0; width: 6px; cursor: col-resize; }
-.resize-handle:hover, .resizing-x .resize-x, .resizing-y .resize-y { background: rgba(41, 98, 255, 0.45); }
+.resize-handle:hover, .resizing-x .resize-x, .resizing-y .resize-y { background: var(--accent); opacity: 0.45; }
 .bottom.collapsed .resize-y { display: none; }
 body.resizing-y, body.resizing-y * { cursor: row-resize !important; user-select: none; }
 body.resizing-x, body.resizing-x * { cursor: col-resize !important; user-select: none; }
@@ -510,7 +607,7 @@ body.resizing-x, body.resizing-x * { cursor: col-resize !important; user-select:
 .field {
   display: inline-flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
   font-size: 11px;
   color: var(--muted);
 }
@@ -523,17 +620,54 @@ select.in,
 textarea.in,
 .field input,
 .field select {
-  height: 28px;
+  height: var(--ctl-h);
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: var(--r-1);
   background: var(--input);
   padding: 0 7px;
   color: var(--text);
+  font-size: 12.5px;
+}
+input.in:hover,
+select.in:hover,
+textarea.in:hover,
+.field input:hover,
+.field select:hover,
+.search-in:hover,
+.tf-custom:hover {
+  border-color: var(--border-strong);
+}
+input.in:focus,
+select.in:focus,
+textarea.in:focus,
+.field input:focus,
+.field select:focus,
+.rule select:focus,
+.rule input:focus,
+.search-in:focus,
+.tf-custom:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.field input[type="number"],
+input.in[type="number"],
+.rule input.num {
+  font-family: var(--font-num);
+  font-size: 12px;
+}
+.field input[type="color"] {
+  padding: 2px;
+  cursor: pointer;
+}
+.field input[type="checkbox"] {
+  height: auto;
+  min-width: 0;
 }
 textarea.in {
   height: auto;
   padding: 8px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-num);
   font-size: 12px;
   line-height: 1.5;
   width: 100%;
@@ -541,13 +675,15 @@ textarea.in {
   tab-size: 2;
 }
 .btn {
-  height: 28px;
+  height: var(--ctl-h);
   padding: 0 12px;
-  border-radius: 4px;
-  border: 1px solid var(--border);
-  background: var(--panel);
+  border-radius: var(--r-1);
+  border: 1px solid var(--border-strong);
+  background: transparent;
   cursor: pointer;
   white-space: nowrap;
+  font-weight: 500;
+  font-size: 12.5px;
 }
 .btn:hover {
   background: var(--hover);
@@ -555,10 +691,12 @@ textarea.in {
 .btn.primary {
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--accent-ink);
+  font-weight: 600;
 }
 .btn.primary:hover {
-  filter: brightness(1.1);
+  filter: brightness(1.08);
+  background: var(--accent);
 }
 .btn.small {
   height: 24px;
@@ -568,17 +706,30 @@ textarea.in {
 .btn.danger {
   color: var(--down);
 }
+/* the paper-trading buy and sell buttons set their own fill inline; give them ink that reads on it */
+.btn[style*="--up"],
+.btn[style*="--down"] {
+  color: var(--data-ink);
+  font-weight: 600;
+}
 .link {
   color: var(--accent);
   cursor: pointer;
   text-decoration: none;
 }
+.link:hover {
+  text-decoration: underline;
+}
 .hint-text {
   color: var(--muted);
   font-size: 12px;
 }
+code {
+  font-family: var(--font-num);
+  font-size: 0.92em;
+}
 
-/* tables */
+/* tables: quiet header, figures in mono so columns line up */
 table.t {
   width: 100%;
   border-collapse: collapse;
@@ -589,24 +740,37 @@ table.t th {
   top: 0;
   background: var(--bg);
   text-align: right;
+  font-size: 10.5px;
   font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
   color: var(--muted);
-  padding: 6px 8px;
+  padding: 7px 8px 6px;
   border-bottom: 1px solid var(--border);
   cursor: pointer;
   white-space: nowrap;
   z-index: 1;
 }
+table.t th:hover {
+  color: var(--text);
+}
 table.t td {
   text-align: right;
   padding: 5px 8px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
   white-space: nowrap;
+  font-family: var(--font-num);
+  font-size: 11.5px;
 }
 table.t th:first-child,
 table.t td:first-child,
 table.t .l {
   text-align: left;
+}
+table.t td:first-child,
+table.t td.l {
+  font-family: var(--font-ui);
+  font-size: 12px;
 }
 table.t tbody tr {
   cursor: pointer;
@@ -638,25 +802,27 @@ table.t tbody tr:hover {
   background: var(--hover);
 }
 .wl-row.current {
-  background: var(--accent-soft);
+  background: var(--panel-2);
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 .wl-row .sym {
   font-weight: 600;
+  font-size: 12.5px;
+  letter-spacing: 0.01em;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .wl-row .ex {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 10px;
   font-weight: 400;
+  letter-spacing: 0.05em;
 }
-.wl-row .px {
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-}
+.wl-row .px,
 .wl-row .chg {
-  font-variant-numeric: tabular-nums;
+  font-family: var(--font-num);
+  font-size: 12px;
   text-align: right;
 }
 .wl-row .x {
@@ -669,6 +835,9 @@ table.t tbody tr:hover {
 }
 .wl-row:hover .x {
   opacity: 1;
+}
+.wl-row .x:hover {
+  color: var(--down);
 }
 .wl-row .x svg {
   width: 14px;
@@ -691,10 +860,11 @@ table.t tbody tr:hover {
   top: 0;
   z-index: 1;
   padding: 6px 10px;
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 600;
   text-transform: uppercase;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.07em;
+  color: var(--muted);
   background: var(--panel);
   border-bottom: 1px solid var(--border);
   cursor: pointer;
@@ -706,10 +876,10 @@ table.t tbody tr:hover {
 /* cards in side panel */
 .card {
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--r-2);
   padding: 8px 10px;
   margin: 8px;
-  background: var(--panel);
+  background: var(--bg);
 }
 .card .top {
   display: flex;
@@ -726,7 +896,7 @@ table.t tbody tr:hover {
   color: var(--down);
 }
 .impact-Medium {
-  color: #f7a600;
+  color: var(--warn);
 }
 .impact-Low {
   color: var(--muted);
@@ -744,18 +914,20 @@ table.t tbody tr:hover {
 .stat {
   background: var(--panel);
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--r-2);
   padding: 8px 10px;
 }
 .stat .k {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 10.5px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
 }
 .stat .v {
-  font-size: 16px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  margin-top: 2px;
+  font-family: var(--font-num);
+  font-size: 15px;
+  font-weight: 500;
+  margin-top: 3px;
 }
 .tester {
   display: grid;
@@ -791,17 +963,18 @@ table.t tbody tr:hover {
   flex-wrap: wrap;
   background: var(--panel);
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--r-2);
   padding: 5px;
 }
 .rule select,
 .rule input {
   height: 26px;
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: var(--r-1);
   background: var(--input);
   padding: 0 5px;
   max-width: 150px;
+  font-size: 12px;
 }
 .rule input.num {
   width: 70px;
@@ -813,19 +986,23 @@ table.t tbody tr:hover {
   cursor: pointer;
   color: var(--muted);
 }
+.rule .x:hover {
+  color: var(--down);
+}
 h4 {
-  margin: 10px 0 4px;
-  font-size: 12px;
+  margin: 12px 0 5px;
+  font-size: 10.5px;
   font-weight: 600;
   color: var(--muted);
   text-transform: uppercase;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.08em;
 }
 .equity {
   height: 150px;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--r-2);
   position: relative;
+  overflow: hidden;
 }
 .next-step {
   font-size: 12px;
@@ -849,8 +1026,8 @@ h4 {
   z-index: 50;
   pointer-events: none;
   background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-2);
   padding: 6px 9px;
   box-shadow: var(--shadow);
   font-size: 12px;
@@ -860,7 +1037,7 @@ h4 {
 .modal {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.45);
+  background: var(--scrim);
   z-index: 40;
   display: grid;
   place-items: start center;
@@ -872,8 +1049,8 @@ h4 {
   display: flex;
   flex-direction: column;
   background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-3);
   box-shadow: var(--shadow);
   overflow: hidden;
 }
@@ -881,16 +1058,24 @@ h4 {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 14px;
+  padding: 11px 14px;
   border-bottom: 1px solid var(--border);
   font-weight: 600;
-  font-size: 15px;
+  font-size: 14px;
 }
 .modal-head button {
   border: 0;
   background: transparent;
   cursor: pointer;
   color: var(--muted);
+  border-radius: var(--r-1);
+  display: grid;
+  place-items: center;
+  padding: 3px;
+}
+.modal-head button:hover {
+  color: var(--text);
+  background: var(--hover);
 }
 .modal-body {
   padding: 12px 14px;
@@ -902,13 +1087,14 @@ h4 {
   gap: 8px;
   padding: 10px 14px;
   border-top: 1px solid var(--border);
+  background: var(--bg);
 }
 .search-in {
   width: 100%;
-  height: 38px;
-  font-size: 15px;
+  height: 36px;
+  font-size: 14px;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--r-1);
   background: var(--input);
   padding: 0 12px;
   color: var(--text);
@@ -920,13 +1106,16 @@ h4 {
   display: flex;
   justify-content: space-between;
   gap: 10px;
-  padding: 8px 10px;
-  border-radius: 4px;
+  padding: 7px 10px;
+  border-radius: var(--r-1);
   cursor: pointer;
 }
-.list .item:hover,
-.list .item.sel {
+.list .item:hover {
   background: var(--hover);
+}
+.list .item.sel {
+  background: var(--panel-2);
+  box-shadow: inset 2px 0 0 var(--accent);
 }
 .list .item .meta {
   color: var(--muted);
@@ -935,10 +1124,11 @@ h4 {
 }
 .list .group {
   color: var(--muted);
-  font-size: 11px;
+  font-size: 10.5px;
+  font-weight: 600;
   text-transform: uppercase;
-  letter-spacing: 0.05em;
-  padding: 10px 10px 4px;
+  letter-spacing: 0.08em;
+  padding: 12px 10px 4px;
 }
 .form-grid {
   display: grid;
@@ -962,10 +1152,10 @@ h4 {
 }
 .toast {
   background: var(--panel);
-  border: 1px solid var(--border);
-  border-left: 3px solid var(--accent);
-  border-radius: 6px;
-  padding: 10px 12px;
+  border: 1px solid var(--border-strong);
+  border-left: 2px solid var(--accent);
+  border-radius: var(--r-1);
+  padding: 9px 12px;
   box-shadow: var(--shadow);
   max-width: 360px;
   animation: in 0.2s ease-out;
@@ -974,12 +1164,17 @@ h4 {
   border-left-color: var(--down);
 }
 .toast.alert {
-  border-left-color: #f7a600;
+  border-left-color: var(--warn);
 }
 @keyframes in {
   from {
     transform: translateY(8px);
     opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .toast {
+    animation: none;
   }
 }
 
@@ -990,6 +1185,9 @@ h4 {
   .bottom {
     height: 45%;
   }
+  .wordmark {
+    display: none;
+  }
 }
 
 /* PTQ connector */
@@ -997,7 +1195,7 @@ h4 {
 .ptq-head { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; margin-bottom: 4px; }
 .ptq-box p { margin: 6px 0; }
 .ptq-verdict { display: inline-block; margin: 8px 0; padding: 4px 10px; border-radius: 4px; font-weight: 600; background: var(--hover); }
-.ptq-verdict.up { color: var(--up); } .ptq-verdict.down { color: var(--down); } .ptq-verdict.warn { color: #f7a600; }
+.ptq-verdict.up { color: var(--up); } .ptq-verdict.down { color: var(--down); } .ptq-verdict.warn { color: var(--warn); }
 .ptq-arm { margin-top: 10px; border-left: 2px solid var(--accent); padding: 4px 10px; }
 .ptq-arm ol { margin: 6px 0; padding-left: 18px; } .ptq-arm li { margin: 4px 0; }
 .ptq-box code, .ptq-arm code, .tester code { background: var(--hover); padding: 1px 4px; border-radius: 3px; font-size: 12px; }
@@ -1041,7 +1239,7 @@ a.card.news:hover { border-color: var(--accent); }
 .gold-text { color: var(--gold) !important; }
 #tQuant, #tPtq { margin-top: 4px; }
 table.t.heat td { text-align: center; } table.t.heat td.base { outline: 2px solid var(--gold); outline-offset: -2px; font-weight: 700; }
-.ptq-verdict.warn { color: #f7a600; }
+.ptq-verdict.warn { color: var(--warn); }
 /* Academy ribbon, in PTQ's own CTA language (part-timequant.com Academy card) */
 @property --academy-sheen-angle { syntax: "<angle>"; initial-value: 0deg; inherits: false; }
 @keyframes academy-border-sheen { to { --academy-sheen-angle: 360deg; } }
@@ -1056,7 +1254,7 @@ table.t.heat td { text-align: center; } table.t.heat td.base { outline: 2px soli
 .ribbon-terms { flex: none; color: #087ee5; font-size: 12px; }
 .ribbon-x { flex: none; border: 0; background: transparent; color: #5b5f6b; font-size: 18px; cursor: pointer; }
 .ribbon-x:hover { color: #0b0b10; }
-body.has-ribbon .main { height: calc(100% - 90px); }
+body.has-ribbon .main { height: calc(100% - var(--bar-h) - 46px); }
 
 /* PTQ: its own brand, from part-timequant.com's dark appearance (globals.css, 29 Sep 2026):
    near-black ground with rose/cyan/peach glows, glass panels, Instrument Sans with an

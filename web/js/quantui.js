@@ -67,8 +67,8 @@ function render(q) {
                   k = Math.min(1, Math.abs(n) / 100);
                 const bg =
                   n >= 0
-                    ? `rgba(8,153,129,${0.12 + 0.55 * k})`
-                    : `rgba(242,54,69,${0.12 + 0.55 * k})`;
+                    ? `color-mix(in srgb, var(--up) ${Math.round((0.12 + 0.55 * k) * 100)}%, transparent)`
+                    : `color-mix(in srgb, var(--down) ${Math.round((0.12 + 0.55 * k) * 100)}%, transparent)`;
                 return `<td style="background:${bg}" class="${v?.isBase ? "base" : ""}">${fmtPct(n)}</td>`;
               })
               .join("")}</tr>`,

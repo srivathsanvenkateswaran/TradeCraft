@@ -14,6 +14,7 @@ import { mountPtqCheck, renderPtqTab } from "./ptq.js";
 import { renderNews, renderSeasonals, renderFinancials } from "./research.js";
 import { mountQuantChecks } from "./quantui.js";
 import { makeResizable, LIMITS } from "./resize.js";
+import { palette, SERIES_COLOURS } from "../lib/look.js";
 import { moveSymbol, shownLists } from "./watchlist.js";
 import { syncBrackets } from "./paper.js";
 import {
@@ -840,14 +841,14 @@ export function initPanels(app) {
           time: t.entryTime,
           position: t.side === "long" ? "belowBar" : "aboveBar",
           shape: t.side === "long" ? "arrowUp" : "arrowDown",
-          color: t.side === "long" ? "#2962ff" : "#ff6d00",
+          color: t.side === "long" ? SERIES_COLOURS[0] : SERIES_COLOURS[1],
           text: t.side === "long" ? "Buy" : "Short",
         },
         {
           time: t.exitTime,
           position: t.side === "long" ? "aboveBar" : "belowBar",
           shape: "circle",
-          color: t.pnl >= 0 ? "#089981" : "#f23645",
+          color: t.pnl >= 0 ? palette().up : palette().down,
           text: `${t.pnlPct >= 0 ? "+" : ""}${t.pnlPct.toFixed(1)}%`,
         },
       ]);
@@ -902,15 +903,15 @@ export function initPanels(app) {
       timeScale: { borderVisible: false },
     });
     const eq = equityChart.addSeries(LW.AreaSeries, {
-      lineColor: "#2962ff",
-      topColor: "rgba(41,98,255,.3)",
-      bottomColor: "rgba(41,98,255,0)",
+      lineColor: palette().accent,
+      topColor: `rgba(${palette().accentRgb},.28)`,
+      bottomColor: `rgba(${palette().accentRgb},0)`,
       lineWidth: 2,
       title: "Strategy",
     });
     eq.setData(r.equity.map((e) => ({ time: e.time, value: e.value })));
     const bh = equityChart.addSeries(LW.LineSeries, {
-      color: "#787b86",
+      color: palette().muted,
       lineWidth: 1,
       title: "Buy & hold",
       priceLineVisible: false,
@@ -1169,9 +1170,9 @@ export function initPanels(app) {
     const cap = hm.universe === "us" ? 3 : 8;
     const color = (ch) => {
       const t = Math.max(-1, Math.min(1, ch / cap));
-      const base = [66, 69, 80],
-        up = [8, 153, 129],
-        dn = [242, 54, 69];
+      const base = [62, 59, 53],
+        up = palette().upRgb.split(",").map(Number),
+        dn = palette().downRgb.split(",").map(Number);
       const tgt = t >= 0 ? up : dn,
         k = Math.abs(t);
       return `rgb(${base.map((b, i) => Math.round(b + (tgt[i] - b) * k)).join(",")})`;
@@ -1208,7 +1209,7 @@ export function initPanels(app) {
         ctx.fillStyle = css("--panel");
         ctx.fillRect(g.x, g.y, g.w, g.h);
         ctx.fillStyle = css("--muted");
-        ctx.font = "600 10px -apple-system, Segoe UI, sans-serif";
+        ctx.font = "600 10px IBM Plex Sans, -apple-system, Segoe UI, sans-serif";
         ctx.textBaseline = "top";
         if (g.w > 50)
           ctx.fillText(
@@ -1235,14 +1236,14 @@ export function initPanels(app) {
         ctx.fillStyle = "#fff";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.font = `600 ${fs}px -apple-system, Segoe UI, sans-serif`;
+        ctx.font = `600 ${fs}px IBM Plex Sans, -apple-system, Segoe UI, sans-serif`;
         ctx.fillText(
           t.ticker.replace(/USDT$/, ""),
           t.x + t.w / 2,
           t.y + t.h / 2 - (t.h > 40 ? fs * 0.45 : 0),
         );
         if (t.h > 40) {
-          ctx.font = `${fs * 0.75}px -apple-system, Segoe UI, sans-serif`;
+          ctx.font = `${fs * 0.75}px IBM Plex Sans, -apple-system, Segoe UI, sans-serif`;
           ctx.fillText(
             fmtPct(t.changePct),
             t.x + t.w / 2,
@@ -1605,7 +1606,7 @@ export function initPanels(app) {
     }
     bottom.innerHTML = `<div class="tester"><div class="left"><div class="row-flex"><button class="btn primary" id="edNew">New indicator</button></div>
       <h4>Your indicators</h4><div id="edList">${edListHtml(list)}</div>
-      <p class="hint-text">Each indicator is a small JavaScript file in the app's <code>custom</code> folder, in the format in <code>docs/custom-indicators.md</code> (start from <code>docs/indicator-template.js</code>). Each one is checked for format before it's saved. An indicator is a program that runs on your computer with the app's access to your files, so only add code you wrote, your agent wrote, or you've read. You can also ask your AI agent: "add an indicator to Quant Terminal that…" and it will write the file for you.</p></div>
+      <p class="hint-text">Each indicator is a small JavaScript file in the app's <code>custom</code> folder, in the format in <code>docs/custom-indicators.md</code> (start from <code>docs/indicator-template.js</code>). Each one is checked for format before it's saved. An indicator is a program that runs on your computer with the app's access to your files, so only add code you wrote, your agent wrote, or you've read. You can also ask your AI agent: "add an indicator to TradeCraft that…" and it will write the file for you.</p></div>
       <div class="right"><div class="row-flex"><input class="in" id="edName" placeholder="Indicator name" style="flex:1"><button class="btn" id="edSave">Save</button><button class="btn primary" id="edSaveAdd">Save and add to chart</button></div><textarea class="in" id="edCode" spellcheck="false" style="flex:1;min-height:220px"></textarea><div id="edErr" class="down" style="white-space:pre-line"></div></div></div>`;
     const code = $("#edCode");
     code.value = TEMPLATE;
