@@ -59,6 +59,23 @@ type goldenCase struct {
 	Inverted bool
 }
 
+// committedCases is the golden images in testdata/golden: every chart type in both themes at 1× and
+// 2×, and candles in each of the price axis' other modes and upside down.
+func committedCases() []goldenCase {
+	cases := goldenCases(Types[:]...)
+	for _, v := range []struct {
+		name     string
+		mode     scale.Mode
+		inverted bool
+	}{{"log", scale.Log, false}, {"percent", scale.Percent, false}, {"indexed", scale.Indexed, false}, {"inverted", scale.Normal, true}} {
+		cases = append(cases, goldenCase{
+			Name: "candles-dark-2x-" + v.name, Type: Candles, Theme: Dark, Scale: 2,
+			Conv: scale.Conv{Mode: v.mode}, Inverted: v.inverted,
+		})
+	}
+	return cases
+}
+
 // goldenCases is each of types in both themes at 1× and 2×.
 func goldenCases(types ...Type) []goldenCase {
 	var cases []goldenCase
@@ -223,7 +240,7 @@ func TestGolden(t *testing.T) {
 	if *goldenLocal && *update {
 		t.Fatal("-update doesn't work with -golden-local, which never writes golden images")
 	}
-	cases := goldenCases(Candles)
+	cases := committedCases()
 	if *goldenTypes != "" {
 		if !*goldenLocal {
 			t.Fatal("-golden-types only works with -golden-local")
