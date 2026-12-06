@@ -10,8 +10,9 @@ import "math"
 // A size of 0 (or NaN, which JS also treats as unset) means RecentATR(bars, 14). Each
 // function returns the size it used, or 0 when there were too few bars to pick one.
 //
-// One departure from series.js: stepSize turns down sizes and prices that can't be stepped
-// through, and the function then returns no bars, with the size it computed. That covers
+// Departures from series.js: these give no bars, with the size that was computed. Renko and
+// RangeBars do so past MaxStepBars. All four functions that take a size do so when stepSize
+// finds that the bars can't be stepped through, which is
 //   - a size that still isn't above zero: in series.js Renko and range bars never return
 //     from it, point & figure divides by zero, and Kagi turns on every close;
 //   - a size under one ulp of the largest price (the gap to the next float64), where
@@ -21,6 +22,12 @@ import "math"
 
 // atrBars is how many bars the default box, range or reversal averages.
 const atrBars = 14
+
+// MaxStepBars is the most bars Renko and RangeBars return; if there would be more, they
+// return none. A chart with more is unusable, and the default size can get there: when the
+// last 14 bars are nearly flat after a large move, that move is cut into millions of steps.
+// Kagi and PointFigure return at most one row per source bar, so they need no cap.
+const MaxStepBars = 1_000_000
 
 // or is JS's x || y for numbers: y when x is 0 or NaN.
 func or(x, y float64) float64 {
@@ -151,6 +158,9 @@ func Renko(bars []Candle, box float64) ([]Candle, float64) {
 			} else {
 				break
 			}
+			if len(out) > MaxStepBars {
+				return nil, box
+			}
 		}
 	}
 	return out, box
@@ -224,8 +234,9 @@ func RangeBars(bars []Candle, size float64) ([]Candle, float64) {
 		cur.Time = times.stamp(cur.Time)
 		out = append(out, cur)
 	}
+	// feed moves the forming bar to price. It stops when there are too many bars.
 	feed := func(price float64, t int64) {
-		for {
+		for len(out) <= MaxStepBars {
 			if price > cur.High && price-cur.Low >= size {
 				top := cur.Low + size
 				cur.High, cur.Close = top, top
@@ -250,9 +261,15 @@ func RangeBars(bars []Candle, size float64) ([]Candle, float64) {
 		for _, p := range path {
 			feed(p, b.Time)
 		}
+		if len(out) > MaxStepBars {
+			return nil, size
+		}
 		cur.Volume += or(b.Volume, 0)
 	}
 	emit()
+	if len(out) > MaxStepBars {
+		return nil, size
+	}
 	return out, size
 }
 

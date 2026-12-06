@@ -212,13 +212,14 @@ func TestTransformsMatchSeriesJS(t *testing.T) {
 		t.Fatalf("%d results for %d cases", len(js), len(cases))
 	}
 
-	rows := 0
+	rows, largest := 0, 0
 	for i, c := range cases {
 		name := fmt.Sprintf("%s(%s, %v)", c.Fn, c.Set, c.Args)
 		got, want := runGo(t, c.Fn, sets[c.Set], c.Args), js[i]
 		if c.Set == "btc" && len(want) < 100 {
 			t.Errorf("%s: only %d rows, too few to compare anything", name, len(want))
 		}
+		largest = max(largest, len(want))
 		if len(got) != len(want) {
 			t.Errorf("%s: %d rows, JS %d", name, len(got), len(want))
 		}
@@ -230,5 +231,9 @@ func TestTransformsMatchSeriesJS(t *testing.T) {
 			rows++
 		}
 	}
-	t.Logf("%d cases, %d rows identical", len(cases), rows)
+	// series.js has no cap, so a case near it would stop comparing like with like.
+	if largest > series.MaxStepBars/10 {
+		t.Errorf("the largest case has %d rows, too close to the cap of %d", largest, series.MaxStepBars)
+	}
+	t.Logf("%d cases, %d rows identical, the largest case %d", len(cases), rows, largest)
 }

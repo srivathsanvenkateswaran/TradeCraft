@@ -305,6 +305,40 @@ func TestTransformsUnusableSteps(t *testing.T) {
 	}
 }
 
+// A box that is tiny next to the price range gives no bars once there would be too many.
+func TestTransformsBarCap(t *testing.T) {
+	// A fall from 60,000 to 40,000, then 14 bars within 0.0001: the default box is about
+	// 0.0001, so the fall alone is some 200 million bars.
+	closes := []float64{60000, 40000}
+	for i := range 14 {
+		closes = append(closes, 40000+0.0001*float64(i%2))
+	}
+	quiet := closesOnly(closes...)
+	for _, f := range sized[:2] {
+		n, size := within(f.name+", quiet after a fall", func() (int, float64) { return f.run(quiet, 0) })
+		if n != 0 || size != RecentATR(quiet, 14) || !(size > 0 && size < 0.00011) {
+			t.Errorf("%s: %d bars and size %v, want none and the ATR", f.name, n, size)
+		}
+	}
+
+	// The cap itself is allowed, one more is not. Range bars count the one still forming.
+	for _, c := range []struct {
+		to         float64
+		renko, rng int
+	}{
+		{MaxStepBars - 1, MaxStepBars - 1, MaxStepBars},
+		{MaxStepBars, MaxStepBars, 0},
+		{MaxStepBars + 1, 0, 0},
+	} {
+		bars := closesOnly(0, c.to)
+		r, _ := Renko(bars, 1)
+		rb, _ := RangeBars(bars, 1)
+		if len(r) != c.renko || len(rb) != c.rng {
+			t.Errorf("0 to %v by 1: %d bricks and %d range bars, want %d and %d", c.to, len(r), len(rb), c.renko, c.rng)
+		}
+	}
+}
+
 func TestTransformsShortInput(t *testing.T) {
 	bars := closesOnly(100, 103)
 	// Lengths from series.js with a size of 1 (line break: 3 lines, P&F: 3-box reversal).
