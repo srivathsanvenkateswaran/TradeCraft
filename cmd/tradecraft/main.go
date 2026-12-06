@@ -24,6 +24,7 @@ import (
 	"syscall"
 	"time"
 
+	"tradecraft/internal/instance"
 	"tradecraft/internal/server"
 	"tradecraft/internal/store"
 	"tradecraft/web"
@@ -76,6 +77,16 @@ func main() {
 		fmt.Printf("  Also on your network: %s\n", strings.Join(lan, "  "))
 	}
 	fmt.Println()
+
+	// Tell tradecraft-cli that this app owns the data folder, so it sends alert changes here
+	// instead of writing alerts.json under us. Removed on the way out; a crash leaves a stale file
+	// that the CLI recognises (dead pid, or no TradeCraft answering at the URL).
+	if err := instance.Write(store.DataDir, instance.Info{PID: os.Getpid(), Port: p, URL: localURL(*host, p),
+		DataDir: store.DataDir, Version: server.Version, Started: time.Now().UTC().Format(time.RFC3339)}); err != nil {
+		log.Printf("couldn't write %s: %v", instance.File, err)
+	}
+	defer instance.Remove(store.DataDir, os.Getpid())
+
 	if *open {
 		openBrowser(url)
 	}
@@ -97,17 +108,31 @@ func main() {
 	fmt.Println("\n  Stopped.")
 }
 
-// listen takes the first free port from start, trying up to tries more.
+// listen takes the first free port from start, trying up to tries more. It returns the port it
+// got (the system's pick for -port 0).
 func listen(host string, start, tries int) (net.Listener, int, error) {
 	var last error
 	for p := start; p <= start+tries; p++ {
 		ln, err := net.Listen("tcp", net.JoinHostPort(host, strconv.Itoa(p)))
 		if err == nil {
+			if a, ok := ln.Addr().(*net.TCPAddr); ok {
+				p = a.Port
+			}
 			return ln, p, nil
 		}
 		last = err
 	}
 	return nil, 0, last
+}
+
+// localURL is the address this machine reaches the app at: loopback when it listens on every
+// interface.
+func localURL(host string, port int) string {
+	switch host {
+	case "", "0.0.0.0", "::", "[::]":
+		host = "127.0.0.1"
+	}
+	return "http://" + net.JoinHostPort(strings.Trim(host, "[]"), strconv.Itoa(port))
 }
 
 func openBrowser(url string) {
