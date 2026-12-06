@@ -87,14 +87,21 @@ func goldenChart(gc goldenCase) *Chart {
 	return c
 }
 
-// renderChart draws c at size dp and scale device pixels per dp. It lays the chart out once for
-// the view and the plot's size, then again with the crosshair 60% across the plot and 40% down.
+// renderChart draws c at size dp and scale device pixels per dp, with the crosshair on it.
 func renderChart(t *testing.T, c *Chart, size image.Point, scale float32) *image.RGBA {
 	t.Helper()
-	px := image.Pt(int(float32(size.X)*scale), int(float32(size.Y)*scale))
 	var ops op.Ops
+	return renderOps(t, &ops, layoutChart(t, c, &ops, size, scale))
+}
+
+// layoutChart puts what renderChart draws into ops and returns its size in device pixels. It lays
+// the chart out once for the view and the plot's size, then again with the crosshair 60% across
+// the plot and 40% down.
+func layoutChart(t *testing.T, c *Chart, ops *op.Ops, size image.Point, scale float32) image.Point {
+	t.Helper()
+	px := image.Pt(int(float32(size.X)*scale), int(float32(size.Y)*scale))
 	gtx := layout.Context{
-		Ops:         &ops,
+		Ops:         ops,
 		Constraints: layout.Exact(px),
 		Metric:      unit.Metric{PxPerDp: scale, PxPerSp: scale},
 		Now:         time.Unix(0, 0),
@@ -107,7 +114,7 @@ func renderChart(t *testing.T, c *Chart, size image.Point, scale float32) *image
 	c.SetHover(f32.Pt(0.6*float32(plot.Dx()), 0.4*float32(plot.Dy())))
 	ops.Reset()
 	c.Layout(gtx)
-	return renderOps(t, &ops, px)
+	return px
 }
 
 // renderOps draws ops without a window on screen. size is in device pixels.
@@ -203,6 +210,9 @@ func readPNG(path string) (*image.RGBA, error) {
 }
 
 func TestGolden(t *testing.T) {
+	if *goldenLocal && *update {
+		t.Fatal("-update doesn't work with -golden-local, which never writes golden images")
+	}
 	cases := goldenCases(Candles)
 	if *goldenTypes != "" {
 		if !*goldenLocal {
@@ -263,7 +273,13 @@ func TestTranslucentPixelsMatchTheBrowser(t *testing.T) {
 			t.Run(fmt.Sprintf("%s batch=%v", tc.name, batch), func(t *testing.T) {
 				c := goldenChart(goldenCase{Type: Candles, Theme: tc.theme})
 				c.BatchPaths = batch
-				img := renderChart(t, c, goldenSize, 2)
+				var ops op.Ops
+				size := layoutChart(t, c, &ops, goldenSize, 2)
+				// Only the body, without the legend and the crosshair on top of it.
+				ops.Reset()
+				paint.FillShape(&ops, c.Theme.Bg, clip.Rect{Max: size}.Op())
+				c.bodyCall.Add(&ops)
+				img := renderOps(t, &ops, size)
 
 				// What covers each pixel of the plot. The batch still has the frame's rectangles.
 				f := &c.last
@@ -289,9 +305,7 @@ func TestTranslucentPixelsMatchTheBrowser(t *testing.T) {
 				cover(other, c.batch.down...)
 				w, h := f.plot.Dx(), f.plot.Dy()
 				line := f.px(f.ps.Y(c.disp.bars[f.last].Close))
-				x, y := f.px(f.view.X(float64(f.hover))), f.px(f.hoverY)
-				cover(other, rect{0, 0, w, f.px(30)}, // the legend
-					rect{0, line - 2, w, line + 2}, rect{0, y - 2, w, y + 2}, rect{x - 2, 0, x + 2, h})
+				cover(other, rect{0, line - 2, w, line + 2})
 
 				seen := map[uint8]int{}
 				for y := range h {
