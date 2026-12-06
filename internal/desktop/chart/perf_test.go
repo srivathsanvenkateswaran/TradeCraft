@@ -112,7 +112,14 @@ func percentile(times []time.Duration, p int) time.Duration {
 	return times[max(1, len(times)*p/100)-1]
 }
 
-// TestOpBuildBudget times Layout for each chart type while it pans. How long that takes depends on the
+// drawings is the ways to draw rectangles (see Chart.BatchPaths). Every type has some, if only the grid
+// and the price line. The budgets are for both, whichever is the default.
+var drawings = []struct {
+	name       string
+	batchPaths bool
+}{{"paths", true}, {"rects", false}}
+
+// TestOpBuildBudget times Layout for each chart type while it pans, with both drawings. How long that takes depends on the
 // machine, so it only runs when TRADECRAFT_PERF_BUDGET says which one it is.
 func TestOpBuildBudget(t *testing.T) {
 	env := os.Getenv("TRADECRAFT_PERF_BUDGET")
@@ -124,37 +131,41 @@ func TestOpBuildBudget(t *testing.T) {
 		t.Fatalf(`TRADECRAFT_PERF_BUDGET is %q, not "ci" or "mac"`, env)
 	}
 	for _, typ := range Types {
-		t.Run(typ.ID(), func(t *testing.T) {
-			times := newPanner(t, typ, true).run(t, timedFrames)
-			p99, bound := percentile(times, 99), budget[typ == Candles]
-			t.Logf("%s: p50 %v, p95 %v, p99 %v of at most %v", typ.ID(), percentile(times, 50), percentile(times, 95), p99, bound)
-			if p99 > bound {
-				t.Errorf("p99 is %v, over %v", p99, bound)
-			}
-		})
+		for _, drawing := range drawings {
+			t.Run(typ.ID()+"/"+drawing.name, func(t *testing.T) {
+				times := newPanner(t, typ, drawing.batchPaths).run(t, timedFrames)
+				p99, bound := percentile(times, 99), budget[typ == Candles]
+				t.Logf("%s as %s: p50 %v, p95 %v, p99 %v of at most %v", typ.ID(), drawing.name, percentile(times, 50), percentile(times, 95), p99, bound)
+				if p99 > bound {
+					t.Errorf("p99 is %v, over %v", p99, bound)
+				}
+			})
+		}
 	}
 }
 
-// TestBodyReusesItsBuffers is that drawing the body again leaves next to no garbage for any type, as
-// collecting it shows in the slowest frames. The pointer stays where it is, so there is no new text for
+// TestBodyReusesItsBuffers is that drawing the body again leaves next to no garbage for any type and
+// drawing, as collecting it shows in the slowest frames. The pointer stays where it is, so there is no new text for
 // the shaper, which does allocate.
 func TestBodyReusesItsBuffers(t *testing.T) {
 	const frames, most = 50, 16 << 10
 	for _, typ := range Types {
-		p := newPanner(t, typ, true)
-		draw := func() {
-			for range frames {
-				p.pan()
-				p.layout()
+		for _, drawing := range drawings {
+			p := newPanner(t, typ, drawing.batchPaths)
+			draw := func() {
+				for range frames {
+					p.pan()
+					p.layout()
+				}
 			}
-		}
-		draw()
-		var before, after runtime.MemStats
-		runtime.ReadMemStats(&before)
-		draw()
-		runtime.ReadMemStats(&after)
-		if n := (after.TotalAlloc - before.TotalAlloc) / frames; n > most {
-			t.Errorf("%s: %d bytes a frame, over %d", typ.ID(), n, most)
+			draw()
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			draw()
+			runtime.ReadMemStats(&after)
+			if n := (after.TotalAlloc - before.TotalAlloc) / frames; n > most {
+				t.Errorf("%s as %s: %d bytes a frame, over %d", typ.ID(), drawing.name, n, most)
+			}
 		}
 	}
 }
