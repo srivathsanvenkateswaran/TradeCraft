@@ -32,13 +32,13 @@ func MACD(src []float64, fast, slow, signal int) MACDResult {
 		}
 		switch {
 		case v >= 0 && v >= prev:
-			colors[i] = "#26a69a"
+			colors[i] = "#1c9f77"
 		case v >= 0:
-			colors[i] = "#b2dfdb"
+			colors[i] = "rgba(28,159,119,0.45)"
 		case v <= prev:
-			colors[i] = "#ef5350"
+			colors[i] = "#e0506a"
 		default:
-			colors[i] = "#ffcdd2"
+			colors[i] = "rgba(224,80,106,0.45)"
 		}
 	}
 	return MACDResult{MACD: macd, Signal: sig, Hist: hist, Colors: colors}

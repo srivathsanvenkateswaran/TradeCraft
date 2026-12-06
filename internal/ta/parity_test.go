@@ -15,20 +15,21 @@ import (
 	"tradecraft/internal/series"
 )
 
-// TestParityWithJS runs the JS engine (quant-terminal/public/lib/indicators.js) under node and the Go one
-// on the same bars and params, and compares every key of every result: series to 1e-9 relative, and
-// markers, colours, bar colours, breaks and profile settings exactly. It covers every built-in on six
-// bar sets (real daily BTC, 15-minute, hourly, weekly, flat bars with zero volume, the trial bars) with
-// defaults, then sweeps each input on three of them. It also checks the metadata (inputs, outputs,
-// levels and flags) of every built-in, and the GET /api/indicators bytes. Skipped when node isn't installed.
+// TestParityWithJS runs the JS engine the browser loads (web/lib/indicators.js: quant-terminal's
+// public/lib/indicators.js with TradeCraft's indicator colours) under node and the Go one on the same bars
+// and params, and compares every key of every result: series to 1e-9 relative, and markers, colours, bar
+// colours, breaks and profile settings exactly. It covers every built-in on six bar sets (real daily BTC,
+// 15-minute, hourly, weekly, flat bars with zero volume, the trial bars) with defaults, then sweeps each
+// input on three of them. It also checks the metadata (inputs, outputs, levels and flags) of every built-in,
+// and the GET /api/indicators bytes. Skipped when node isn't installed.
 func TestParityWithJS(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node is not installed")
 	}
-	lib, _ := filepath.Abs(filepath.Join(refDir, "public", "lib", "indicators.js"))
+	lib, _ := filepath.Abs(filepath.Join("..", "..", "web", "lib", "indicators.js"))
 	if _, err := os.Stat(lib); err != nil {
-		t.Skip("quant-terminal is not here")
+		t.Skip("web/lib/indicators.js is not here")
 	}
 
 	monday := int64(1767571200) // 2026-01-05 00:00 UTC

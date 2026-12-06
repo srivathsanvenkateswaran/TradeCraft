@@ -126,7 +126,7 @@ export async function renderSeasonals(el, app, opts = {}) {
   });
   if (s.average.length) {
     const avg = seasChart.addSeries(LW.LineSeries, {
-      color: "#9598a1",
+      color: "#8a8f98",
       lineWidth: 2,
       lineStyle: LW.LineStyle.Dashed,
       priceLineVisible: false,
@@ -136,7 +136,7 @@ export async function renderSeasonals(el, app, opts = {}) {
       s.average.map((p) => ({ time: T0 + (p.doy - 1) * 86400, value: p.pct })),
     );
     legend.push(
-      `<span><i style="background:#9598a1"></i>Average of ${s.completeYears} years</span>`,
+      `<span><i style="background:#8a8f98"></i>Average of ${s.completeYears} years</span>`,
     );
   }
   seasChart.timeScale().fitContent();
