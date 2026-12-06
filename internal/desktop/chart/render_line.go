@@ -44,9 +44,8 @@ func (c *Chart) drawLine(ops *op.Ops, f *frame) {
 	h := f.plot.Dy()
 	base, baseRow := f.baseline(d) // used by Baseline only
 
-	var above, below [][]f32.Point // the fills; Area has only the first
-	var corners [][4]dash.Pt
 	b.line, b.outline = b.line[:0], b.outline[:0]
+	b.above, b.below, b.corners = b.above[:0], b.below[:0], b.corners[:0]
 	b.pieces, b.downPieces = b.pieces[:0], b.downPieces[:0] // the line; the second are Kagi's yin lines
 	stroke := func(dst *[][]f32.Point, pts []f32.Point) {
 		*dst, b.outline = strokePieces(*dst, b.outline, pts, float32(width))
@@ -56,14 +55,14 @@ func (c *Chart) drawLine(ops *op.Ops, f *frame) {
 		b.line = linePoints(b.line, g, d, step)
 		pts := b.line[n:]
 		if d.typ == Kagi {
-			up, down := kagiRuns(pts, d.yang[g.dlo:g.dhi+1])
-			for _, run := range up {
+			b.kagiRuns(pts, d.yang[g.dlo:g.dhi+1])
+			for _, run := range b.yang {
 				stroke(&b.pieces, run)
 				if &run[0] != &pts[0] {
-					corners = append(corners, kagiCorner(run[0], run[1], width/2, f.view.Spacing*f.ratio < width))
+					b.corners = append(b.corners, kagiCorner(run[0], run[1], width/2, f.view.Spacing*f.ratio < width))
 				}
 			}
-			for _, run := range down {
+			for _, run := range b.yin {
 				stroke(&b.downPieces, run)
 			}
 			return
@@ -74,10 +73,9 @@ func (c *Chart) drawLine(ops *op.Ops, f *frame) {
 			n := len(b.outline)
 			b.outline = append(b.outline, pts...)
 			b.outline = append(b.outline, f32.Pt(pts[len(pts)-1].X, float32(h)), f32.Pt(pts[0].X, float32(h)))
-			above = append(above, b.outline[n:])
+			b.above = append(b.above, b.outline[n:])
 		case Baseline:
-			up, down := splitAtBase(pts, float32(base))
-			above, below = append(above, up...), append(below, down...)
+			b.splitAtBase(pts, float32(base))
 		}
 	})
 
@@ -88,16 +86,16 @@ func (c *Chart) drawLine(ops *op.Ops, f *frame) {
 		fillPolygons(ops, f, b.pieces, solid(h, th.Up))
 		fillPolygons(ops, f, b.downPieces, solid(h, th.Down))
 		// A line is on top of the one before it. That is wrong now where a yang line starts.
-		fillQuads(ops, corners, th.Up)
+		fillQuads(ops, b.corners, th.Up)
 	case Area:
 		b.bands = theme.GradientBands(b.bands, 0, float64(h), th.AreaTop, th.AreaBottom, th.Bg, 0, h)
-		fillPolygons(ops, f, above, b.bands)
+		fillPolygons(ops, f, b.above, b.bands)
 		fillPolygons(ops, f, b.pieces, solid(h, th.Accent))
 	case Baseline:
 		b.bands = theme.GradientBands(b.bands, 0, base, th.BaseTopFill1, th.BaseTopFill2, th.Bg, 0, baseRow)
 		b.bands = theme.GradientBands(b.bands, base, float64(h), th.BaseBotFill1, th.BaseBotFill2, th.Bg, baseRow, h)
-		fillPolygons(ops, f, above, b.bands)
-		fillPolygons(ops, f, below, b.bands)
+		fillPolygons(ops, f, b.above, b.bands)
+		fillPolygons(ops, f, b.below, b.bands)
 		fillPolygons(ops, f, b.pieces, []theme.Band{{To: baseRow, First: th.Up, Last: th.Up}, {From: baseRow, To: h, First: th.Down, Last: th.Down}})
 	default:
 		fillPolygons(ops, f, b.pieces, solid(h, th.Accent))
@@ -163,8 +161,9 @@ func linePoints(dst []f32.Point, f *frame, d *display, step bool) []f32.Point {
 
 // kagiRuns cuts a Kagi's step line, with the state yang of each of its bars, where the colour
 // changes. That is after the flat piece to the next bar: the piece up or down to a close is in
-// that bar's colour already.
-func kagiRuns(pts []f32.Point, yang []bool) (up, down [][]f32.Point) {
+// that bar's colour already. The parts are in b.yang and b.yin until the next call.
+func (b *batch) kagiRuns(pts []f32.Point, yang []bool) {
+	b.yang, b.yin = b.yang[:0], b.yin[:0]
 	for i := 0; i < len(yang); {
 		first := i
 		for i++; i < len(yang) && yang[i] == yang[first]; i++ {
@@ -172,12 +171,11 @@ func kagiRuns(pts []f32.Point, yang []bool) (up, down [][]f32.Point) {
 		// Bar k has the points 2k-1 to 2k+1: the corner before it, its close and the next corner.
 		run := pts[max(0, 2*first-1):min(2*i, len(pts))]
 		if yang[first] {
-			up = append(up, run)
+			b.yang = append(b.yang, run)
 		} else {
-			down = append(down, run)
+			b.yin = append(b.yin, run)
 		}
 	}
-	return up, down
 }
 
 // kagiCorner is where the line that starts at from, up or down towards to, covers the one before
@@ -245,26 +243,27 @@ func ellipse(p *clip.Path, centre, radii f32.Point) {
 	p.Close()
 }
 
-// splitAtBase is the polygons between a line and baseY: those above it and those below. Each
-// starts and ends on the base, and the base closes it. Where the line crosses the base, one ends
-// and the next starts. Where it lies on the base there is none.
-func splitAtBase(pts []f32.Point, baseY float32) (above, below [][]f32.Point) {
-	var poly []f32.Point
-	side := float32(0) // of the line above the base: 1, below it: -1, not known yet: 0
+// splitAtBase appends the polygons between a line and baseY to b.above and b.below, with their points in
+// b.outline. Each starts and ends on the base, and the base closes it. Where the line crosses the base,
+// one ends and the next starts. Where it lies on the base there is none.
+func (b *batch) splitAtBase(pts []f32.Point, baseY float32) {
+	start := len(b.outline) // of the polygon that the line is at
+	side := float32(0)      // of the line above the base: 1, below it: -1, not known yet: 0
 	add := func(p f32.Point) {
-		if len(poly) == 0 || poly[len(poly)-1] != p {
-			poly = append(poly, p)
+		if n := len(b.outline); n == start || b.outline[n-1] != p {
+			b.outline = append(b.outline, p)
 		}
 	}
 	end := func(x float32) { // ends a polygon at x on the base and starts one there
 		add(f32.Pt(x, baseY))
 		switch {
 		case side > 0:
-			above = append(above, poly)
+			b.above = append(b.above, b.outline[start:])
 		case side < 0:
-			below = append(below, poly)
+			b.below = append(b.below, b.outline[start:])
 		}
-		side, poly = 0, []f32.Point{f32.Pt(x, baseY)}
+		side, start = 0, len(b.outline)
+		add(f32.Pt(x, baseY))
 	}
 	for i, p := range pts {
 		if i == 0 {
@@ -285,7 +284,6 @@ func splitAtBase(pts []f32.Point, baseY float32) (above, below [][]f32.Point) {
 	if side != 0 {
 		end(pts[len(pts)-1].X)
 	}
-	return above, below
 }
 
 // strokePieces appends polygons to dst that together are the line along pts as a canvas strokes

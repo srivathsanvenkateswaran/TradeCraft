@@ -3,6 +3,7 @@ package chart
 import (
 	"image"
 	"os"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -120,6 +121,30 @@ func TestOpBuildBudget(t *testing.T) {
 				t.Errorf("p99 is %v, over %v", p99, bound)
 			}
 		})
+	}
+}
+
+// TestBodyReusesItsBuffers is that drawing the body again leaves next to no garbage for any type, as
+// collecting it shows in the slowest frames. The pointer stays where it is, so there is no new text for
+// the shaper, which does allocate.
+func TestBodyReusesItsBuffers(t *testing.T) {
+	const frames, most = 50, 16 << 10
+	for _, typ := range Types {
+		p := newPanner(t, typ, true)
+		draw := func() {
+			for range frames {
+				p.pan()
+				p.layout()
+			}
+		}
+		draw()
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		draw()
+		runtime.ReadMemStats(&after)
+		if n := (after.TotalAlloc - before.TotalAlloc) / frames; n > most {
+			t.Errorf("%s: %d bytes a frame, over %d", typ.ID(), n, most)
+		}
 	}
 }
 

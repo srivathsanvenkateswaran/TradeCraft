@@ -79,9 +79,10 @@ func TestKagiSegmentColours(t *testing.T) {
 		{"one colour", pts, []bool{true, true, true, true}, [][]f32.Point{pts}, nil},
 		{"one bar", pts[:2], []bool{false}, nil, [][]f32.Point{pts[:2]}},
 	} {
-		up, down := kagiRuns(tc.pts, tc.yang)
-		if !reflect.DeepEqual(up, tc.up) || !reflect.DeepEqual(down, tc.down) {
-			t.Errorf("%s: up %v, down %v, want %v and %v", tc.name, up, down, tc.up, tc.down)
+		var b batch
+		b.kagiRuns(tc.pts, tc.yang)
+		if !reflect.DeepEqual(b.yang, tc.up) || !reflect.DeepEqual(b.yin, tc.down) {
+			t.Errorf("%s: up %v, down %v, want %v and %v", tc.name, b.yang, b.yin, tc.up, tc.down)
 		}
 	}
 }
@@ -134,9 +135,10 @@ func TestSplitAtBase(t *testing.T) {
 		{"flat on the base", []f32.Point{pt(0, 20), pt(10, 20)}, nil, nil},
 		{"below", []f32.Point{pt(0, 25), pt(10, 30)}, nil, [][]f32.Point{{pt(0, 20), pt(0, 25), pt(10, 30), pt(10, 20)}}},
 	} {
-		above, below := splitAtBase(tc.pts, 20)
-		if !reflect.DeepEqual(above, tc.above) || !reflect.DeepEqual(below, tc.below) {
-			t.Errorf("%s: above %v, below %v, want %v and %v", tc.name, above, below, tc.above, tc.below)
+		var b batch
+		b.splitAtBase(tc.pts, 20)
+		if !reflect.DeepEqual(b.above, tc.above) || !reflect.DeepEqual(b.below, tc.below) {
+			t.Errorf("%s: above %v, below %v, want %v and %v", tc.name, b.above, b.below, tc.above, tc.below)
 		}
 	}
 }
