@@ -46,7 +46,8 @@ type frame struct {
 	dhi    int
 
 	ps      scale.PriceScale
-	vs      scale.PriceScale
+	volume  bool             // whether the volume histogram shows
+	vs      scale.PriceScale // its scale, zero when it doesn't
 	minMove float64
 	ticks   []scale.PriceTick
 	labels  []scale.TimeLabel
@@ -63,7 +64,8 @@ type frame struct {
 func (c *Chart) compute(gtx layout.Context) (frame, bool) {
 	f := frame{ratio: float64(gtx.Metric.PxPerDp), size: gtx.Constraints.Max, hover: -1}
 	c.ratio = f.ratio
-	if c.data == nil || len(c.data.Bars) == 0 || f.ratio <= 0 {
+	if c.data == nil || len(c.disp.bars) == 0 || f.ratio <= 0 {
+		c.lastVisible = 0
 		return f, false
 	}
 	if c.axisW == 0 {
@@ -88,8 +90,8 @@ func (c *Chart) compute(gtx layout.Context) (frame, bool) {
 }
 
 func (c *Chart) computeScales(gtx layout.Context, f *frame) bool {
-	d := c.data
-	n := len(d.Bars)
+	d := &c.disp
+	n := len(d.bars)
 	r := f.ratio
 	f.axisW = float64(c.axisW)
 	f.axisH = timeAxisHeight
@@ -118,25 +120,32 @@ func (c *Chart) computeScales(gtx layout.Context, f *frame) bool {
 
 	// Autoscale on the bars in the strict visible range and the overlays there, as the price
 	// scale does; drawing covers one bar more each side.
+	f.volume = c.ShowVolume && !d.typ.PriceOnly()
 	pmin, pmax := math.Inf(1), math.Inf(-1)
 	vmax := 0.0
 	for i := f.lo; i <= f.hi; i++ {
-		b := d.Bars[i]
-		pmin, pmax = math.Min(pmin, b.Low), math.Max(pmax, b.High)
-		vmax = math.Max(vmax, b.Volume)
+		lo, hi := d.span(i)
+		pmin, pmax = math.Min(pmin, lo), math.Max(pmax, hi)
+		vmax = math.Max(vmax, d.bars[i].Volume)
 	}
-	for _, l := range d.Lines {
-		for i := f.lo; i <= f.hi && i < len(l.Values); i++ {
-			if v := l.Values[i]; !math.IsNaN(v) && !math.IsInf(v, 0) {
+	for _, l := range c.data.Lines {
+		if !c.shows(l) {
+			continue
+		}
+		for _, v := range l.Values[f.lo : f.hi+1] {
+			if !math.IsNaN(v) && !math.IsInf(v, 0) {
 				pmin, pmax = math.Min(pmin, v), math.Max(pmax, v)
 			}
 		}
 	}
-	f.minMove = scale.MinMove(scale.Precision(d.Bars[n-1].Close))
+	f.minMove = scale.MinMove(scale.Precision(d.bars[n-1].Close))
 	f.ps = scale.NewPriceScale(f.plotH, pmin, pmax, f.minMove)
-	f.vs = scale.NewVolumeScale(f.plotH, vmax)
+	f.vs = scale.PriceScale{}
+	if f.volume {
+		f.vs = scale.NewVolumeScale(f.plotH, vmax)
+	}
 	f.ticks = f.ps.Ticks(fontSize, f.minMove)
-	f.labels = scale.Labels(c.view, &c.marks, c.times, fontSize, d.Time)
+	f.labels = scale.Labels(c.view, &c.marks, d.times, fontSize, c.data.Time)
 	f.tagIdx = f.hi
 
 	if c.hovering {
@@ -149,6 +158,9 @@ func (c *Chart) computeScales(gtx layout.Context, f *frame) bool {
 	return true
 }
 
+// shows is whether the overlay l can be drawn: it has a value for each display bar.
+func (c *Chart) shows(l Overlay) bool { return len(l.Values) == len(c.disp.bars) }
+
 // priceAxisWidth is PriceAxisWidget.optimalWidth in dp: the widest of the first and last tick
 // labels, the price tag and the crosshair label at the top and bottom of the pane, plus the
 // axis' border, tick and paddings, made even.
@@ -157,7 +169,7 @@ func (c *Chart) priceAxisWidth(gtx layout.Context, f *frame) int {
 	if len(f.ticks) > 0 {
 		labels = append(labels, scale.FormatPrice(f.ticks[0].Price), scale.FormatPrice(f.ticks[len(f.ticks)-1].Price))
 	}
-	labels = append(labels, scale.FormatPrice(c.data.Bars[f.tagIdx].Close))
+	labels = append(labels, scale.FormatPrice(c.disp.bars[f.tagIdx].Close))
 	top, bot := f.ps.Price(1), f.ps.Price(f.plotH-2)
 	labels = append(labels,
 		scale.FormatPrice(math.Floor(math.Min(top, bot))+0.11111111111111),

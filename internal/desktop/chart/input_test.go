@@ -175,7 +175,7 @@ func TestPinch(t *testing.T) {
 
 func TestAppendAndUpdateBars(t *testing.T) {
 	c := testChart()
-	c.data.Lines = []Line{{Label: "EMA", Values: make([]float64, 2000)}}
+	c.data.Lines = []Overlay{{Label: "EMA", Values: make([]float64, 2000)}}
 	var r input.Router
 	var ops op.Ops
 	layoutFrame(c, &r, &ops)

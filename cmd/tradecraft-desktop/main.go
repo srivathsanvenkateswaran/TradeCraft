@@ -122,9 +122,9 @@ func (u *ui) load(tf string, limit int) {
 		if err != nil {
 			return nil, err
 		}
-		var lines []chart.Line
+		var lines []chart.Overlay
 		if res, err := ta.Compute("ema", ch.Candles, ta.Params{"length": 21.0}); err == nil {
-			lines = append(lines, chart.Line{Label: "EMA 21", Color: theme.Hex("#2962ff"), Width: 1, Values: res.Series["value"]})
+			lines = append(lines, chart.Overlay{Label: "EMA 21", Color: theme.Hex("#2962ff"), Width: 1, Values: res.Series["value"]})
 		}
 		t, _ := series.ParseTf(tf)
 		intraday := t.Seconds < 86400

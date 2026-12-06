@@ -97,7 +97,7 @@ func TestFlatAndSingleBarDataDraw(t *testing.T) {
 		for i := range ema {
 			ema[i] = math.Nextafter(0.91337, 1) // an EMA a few ulps off the flat price
 		}
-		c.SetSeries(&Data{Symbol: "X:Y", Tf: "1h", Bars: bars, Lines: []Line{{Label: "EMA", Values: ema, Width: 1}}})
+		c.SetSeries(&Data{Symbol: "X:Y", Tf: "1h", Bars: bars, Lines: []Overlay{{Label: "EMA", Values: ema, Width: 1}}})
 		var r input.Router
 		var ops op.Ops
 		done := make(chan struct{})

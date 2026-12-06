@@ -23,7 +23,7 @@ func (c *Chart) handleInput(gtx layout.Context) {
 	pointer.CursorCrosshair.Add(gtx.Ops)
 	area.Pop()
 	r := float64(gtx.Metric.PxPerDp)
-	ready := c.data != nil && !c.fresh && r > 0
+	ready := c.ready() && r > 0
 	for {
 		ev, ok := gtx.Event(pointer.Filter{
 			Target:  c,

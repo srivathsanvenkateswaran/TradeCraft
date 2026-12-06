@@ -70,11 +70,13 @@ func (c *Chart) draw(gtx layout.Context, f *frame) {
 	c.fillRects(ops, b.up, c.Theme.Up)
 	c.fillRects(ops, b.down, c.Theme.Down)
 	for _, l := range d.Lines {
-		c.strokeLine(ops, f, l)
+		if c.shows(l) {
+			c.strokeLine(ops, f, l)
+		}
 	}
 
 	// The dashed price line follows the last bar (priceLineSource: LastBar), in its colour.
-	last := d.Bars[f.last]
+	last := c.disp.bars[f.last]
 	y := px(f.ps.Y(last.Close))
 	b.dash = hDashes(b.dash[:0], 0, f.plot.Dx(), y-lw/2, lw, 2*lw, 2*lw)
 	c.fillRects(ops, b.dash, c.barColor(f.last))
@@ -100,7 +102,7 @@ func (c *Chart) draw(gtx layout.Context, f *frame) {
 	// The tag shows the last visible bar's close in that bar's colour; overlays on the main
 	// pane get no tag, as in the browser.
 	tagCol := c.barColor(f.tagIdx)
-	c.priceTag(gtx, f, f.ps.Y(d.Bars[f.tagIdx].Close), scale.FormatPrice(d.Bars[f.tagIdx].Close), tagCol, contrast(tagCol))
+	c.priceTag(gtx, f, f.ps.Y(c.disp.bars[f.tagIdx].Close), scale.FormatPrice(c.disp.bars[f.tagIdx].Close), tagCol, contrast(tagCol))
 	if f.hover >= 0 {
 		c.priceTag(gtx, f, f.hoverY, scale.FormatPrice(f.ps.Price(f.hoverY)), c.Theme.CrosshairLabel, contrast(c.Theme.CrosshairLabel))
 	}
@@ -120,7 +122,7 @@ func (c *Chart) draw(gtx layout.Context, f *frame) {
 		drawAt(ops, call, image.Pt(px(l.X)-sz.X/2, yMid-sz.Y/2))
 	}
 	if f.hover >= 0 {
-		call, sz := c.text(gtx, scale.CrosshairTime(c.times[f.hover], d.Time), fontSize, contrast(c.Theme.CrosshairLabel), font.Normal)
+		call, sz := c.text(gtx, scale.CrosshairTime(c.disp.times[f.hover], d.Time), fontSize, contrast(c.Theme.CrosshairLabel), font.Normal)
 		w := sz.X + 2*px(timePadX)
 		x := px(f.view.X(float64(f.hover))) - w/2
 		x = max(0, min(x, f.plot.Dx()-w))
@@ -133,12 +135,12 @@ func (c *Chart) draw(gtx layout.Context, f *frame) {
 	c.legend(gtx, f)
 }
 
-// barColor is the candle colour of bar i: up when it closed at or above its open.
+// barColor is the colour of display bar i.
 func (c *Chart) barColor(i int) color.NRGBA {
-	if b := c.data.Bars[i]; b.Close < b.Open {
-		return c.Theme.Down
+	if c.disp.up(i) {
+		return c.Theme.Up
 	}
-	return c.Theme.Up
+	return c.Theme.Down
 }
 
 // candles fills the candle rectangles for the drawn bars with the candlestick renderer's
@@ -147,7 +149,7 @@ func (c *Chart) barColor(i int) color.NRGBA {
 func (c *Chart) candles(f *frame) {
 	b := &c.batch
 	b.up, b.down = b.up[:0], b.down[:0]
-	d := c.data
+	d := &c.disp
 	r := f.ratio
 	py := func(p float64) int { return int(math.Round(f.ps.Y(p) * r)) }
 	if f.view.Spacing*r < 1 {
@@ -166,7 +168,7 @@ func (c *Chart) candles(f *frame) {
 			}
 		}
 		for i := f.dlo; i <= f.dhi; i++ {
-			bar := d.Bars[i]
+			bar := d.bars[i]
 			x := int(math.Round(f.view.X(float64(i)) * r))
 			if x != col {
 				flush()
@@ -180,13 +182,13 @@ func (c *Chart) candles(f *frame) {
 	}
 	body, wick := scale.CandleWidths(f.view.Spacing, r)
 	for i := f.dlo; i <= f.dhi; i++ {
-		bar := d.Bars[i]
+		bar := d.bars[i]
 		x := int(math.Round(f.view.X(float64(i)) * r))
 		yo, yc := py(bar.Open), py(bar.Close)
 		top, bot := min(yo, yc), max(yo, yc)
 		high, low := py(bar.High), py(bar.Low)
 		dst := &b.up
-		if bar.Close < bar.Open {
+		if !d.up(i) {
 			dst = &b.down
 		}
 		left := x - body/2
@@ -205,7 +207,9 @@ func (c *Chart) candles(f *frame) {
 func (c *Chart) volume(f *frame) {
 	b := &c.batch
 	b.upVol, b.downVol = b.upVol[:0], b.downVol[:0]
-	d := c.data
+	if !f.volume {
+		return
+	}
 	r := f.ratio
 	b.xs = b.xs[:0]
 	for i := f.dlo; i <= f.dhi; i++ {
@@ -217,7 +221,7 @@ func (c *Chart) volume(f *frame) {
 	topBase := base - tick/2
 	botBase := topBase + tick
 	for k, col := range b.cols {
-		bar := d.Bars[f.dlo+k]
+		bar := c.disp.bars[f.dlo+k]
 		y := int(math.Round(f.vs.Y(bar.Volume) * r))
 		var rr rect
 		if y <= topBase {
@@ -233,12 +237,12 @@ func (c *Chart) volume(f *frame) {
 	}
 }
 
-func (c *Chart) strokeLine(ops *op.Ops, f *frame, l Line) {
+func (c *Chart) strokeLine(ops *op.Ops, f *frame, l Overlay) {
 	r := float32(f.ratio)
 	var p clip.Path
 	p.Begin(ops)
 	pen, drawn := false, false
-	for i := f.dlo; i <= f.dhi && i < len(l.Values); i++ {
+	for i := f.dlo; i <= f.dhi; i++ {
 		v := l.Values[i]
 		if math.IsNaN(v) || math.IsInf(v, 0) {
 			pen = false
@@ -285,7 +289,7 @@ func (c *Chart) legend(gtx layout.Context, f *frame) {
 	if i < 0 {
 		i = f.last
 	}
-	bar := d.Bars[i]
+	bar := c.disp.bars[i]
 	x, y := gtx.Dp(8), gtx.Dp(6)
 	rowH := gtx.Dp(20)
 	put := func(s string, size unit.Sp, col color.NRGBA, w font.Weight, gap int) {
@@ -301,7 +305,7 @@ func (c *Chart) legend(gtx layout.Context, f *frame) {
 	col := c.Theme.Text // no previous bar: no change, default colour
 	chg := nan
 	if i > 0 {
-		prev := d.Bars[i-1].Close
+		prev := c.disp.bars[i-1].Close
 		chg = (bar.Close - prev) / prev * 100
 		col = c.Theme.Up
 		if chg < 0 {
@@ -317,13 +321,12 @@ func (c *Chart) legend(gtx layout.Context, f *frame) {
 	}
 	put(scale.FormatPct(chg), 12, col, font.Normal, 0)
 	for _, l := range d.Lines {
+		if !c.shows(l) {
+			continue
+		}
 		x, y = gtx.Dp(8), y+rowH
 		put(l.Label, 12, c.Theme.Muted, font.Normal, gtx.Dp(8))
-		v := nan
-		if i < len(l.Values) {
-			v = l.Values[i]
-		}
-		put(scale.FormatPrice(v), 12, l.Color, font.Normal, 0)
+		put(scale.FormatPrice(l.Values[i]), 12, l.Color, font.Normal, 0)
 	}
 }
 
