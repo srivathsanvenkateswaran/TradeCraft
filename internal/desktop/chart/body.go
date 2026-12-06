@@ -159,7 +159,8 @@ func (c *Chart) drawBody(gtx layout.Context, f *frame) {
 
 	// ---- price axis ----
 	ax := f.plot.Max.X
-	paint.FillShape(ops, c.Theme.Border, clip.Rect{Min: image.Pt(ax, 0), Max: image.Pt(ax+lw, f.plot.Max.Y)}.Op())
+	priceBorder, timeBorder := f.axisBorders()
+	paint.FillShape(ops, c.Theme.Border, clip.Rect(priceBorder).Op())
 	ac := clip.Rect(f.priceAxis()).Push(ops)
 	tx := ax + f.px(float64(scale.Round(textInset)))
 	for _, t := range f.ticks {
@@ -170,7 +171,7 @@ func (c *Chart) drawBody(gtx layout.Context, f *frame) {
 
 	// ---- time axis ----
 	ay := f.plot.Max.Y
-	paint.FillShape(ops, c.Theme.Border, clip.Rect{Min: image.Pt(0, ay), Max: image.Pt(f.size.X, ay+lw)}.Op())
+	paint.FillShape(ops, c.Theme.Border, clip.Rect(timeBorder).Op())
 	tc := clip.Rect(f.timeAxis()).Push(ops)
 	for _, l := range f.labels {
 		w := font.Normal
@@ -223,6 +224,15 @@ func (f *frame) lineWidth() int { return max(1, int(math.Floor(f.ratio))) }
 
 // px is v dp in whole device pixels, rounded as the browser does.
 func (f *frame) px(v float64) int { return scale.Round(float64(v * f.ratio)) }
+
+// axisBorders is the line between the plot and each axis, in device pixels. The one above the
+// time axis stops where the two meet: Lightweight Charts' TimeAxisWidget draws it across its own
+// width, and the PriceAxisStub below the price axis only a square in its corner.
+func (f *frame) axisBorders() (price, time image.Rectangle) {
+	lw := f.lineWidth()
+	ax, ay := f.plot.Max.X, f.plot.Max.Y
+	return image.Rect(ax, 0, ax+lw, ay), image.Rect(0, ay, ax+lw, ay+lw)
+}
 
 // priceAxis is the area right of the plot, in device pixels.
 func (f *frame) priceAxis() image.Rectangle {

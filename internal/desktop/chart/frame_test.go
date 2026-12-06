@@ -257,3 +257,20 @@ func TestFlatAndSingleBarDataDraw(t *testing.T) {
 		}
 	}
 }
+
+// The time axis' border ends at the price axis' border and doesn't go on below the price axis:
+// TimeAxisWidget draws it across its own width, and the stub beside it only a square in its corner.
+func TestAxisBordersMeetInACorner(t *testing.T) {
+	for _, ratio := range []float64{1, 1.5, 2, 3} {
+		f := frame{ratio: ratio, size: image.Pt(int(1000*ratio), int(600*ratio))}
+		f.plot = image.Rect(0, 0, int(924*ratio), int(572*ratio))
+		lw := f.lineWidth()
+		price, time := f.axisBorders()
+		if want := image.Rect(f.plot.Max.X, 0, f.plot.Max.X+lw, f.plot.Max.Y); price != want {
+			t.Errorf("%g×: the price axis' border is %v, want %v", ratio, price, want)
+		}
+		if want := image.Rect(0, f.plot.Max.Y, f.plot.Max.X+lw, f.plot.Max.Y+lw); time != want {
+			t.Errorf("%g×: the time axis' border is %v, want %v", ratio, time, want)
+		}
+	}
+}
