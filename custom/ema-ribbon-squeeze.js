@@ -6,8 +6,8 @@ export default {
     { key: 'slow', label: 'Slow EMA', type: 'int', default: 34 },
   ],
   outputs: [
-    { key: 'fast', label: 'Fast', kind: 'line', color: '#26a69a' },
-    { key: 'slow', label: 'Slow', kind: 'line', color: '#ef5350' },
+    { key: 'fast', label: 'Fast', kind: 'line', color: '#1c9f77' },
+    { key: 'slow', label: 'Slow', kind: 'line', color: '#e0506a' },
   ],
   // bars: [{ time, open, high, low, close, volume }], p: your inputs,
   // ta: sma, ema, rma, wma, hma, rsi, atr, stdev, highest, lowest, crossover, crossunder, source, compute(...)
@@ -18,7 +18,7 @@ export default {
     return {
       fast,
       slow,
-      markers: bars.filter((b, i) => up[i]).map((b) => ({ time: b.time, position: 'belowBar', shape: 'arrowUp', color: '#26a69a', text: 'Cross' })),
+      markers: bars.filter((b, i) => up[i]).map((b) => ({ time: b.time, position: 'belowBar', shape: 'arrowUp', color: '#1c9f77', text: 'Cross' })),
     };
   },
 };

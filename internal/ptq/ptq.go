@@ -36,7 +36,7 @@ var URL = func() string {
 }()
 
 // Site is PTQ's web page.
-const Site = "https://www.part-timequant.com/?utm_source=quant-terminal&utm_medium=app&utm_campaign=ptq-connector"
+const Site = "https://www.part-timequant.com/"
 
 // DefaultTimeout is how long one PTQ call may take unless the caller says otherwise.
 const DefaultTimeout = 20 * time.Second

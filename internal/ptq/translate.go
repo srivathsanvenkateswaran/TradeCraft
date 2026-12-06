@@ -504,7 +504,7 @@ func translate(strategy, tf, name any) (Translation, error) {
 	rand.Read(id)
 	m := Manifest{
 		ID:              "strat_qt_" + hex.EncodeToString(id),
-		Name:            sliceUTF16("Quant Terminal: "+label, 80),
+		Name:            sliceUTF16(NamePrefix+label, 80),
 		Version:         "1.0.0",
 		Status:          "research",
 		Direction:       direction,
@@ -707,3 +707,6 @@ func Check(ctx context.Context, args map[string]any) (CheckReply, error) {
 	}
 	return reply, nil
 }
+
+// NamePrefix starts the name of every strategy TradeCraft sends to PTQ.
+var NamePrefix = "TradeCraft: "

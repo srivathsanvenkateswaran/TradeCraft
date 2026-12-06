@@ -68,7 +68,7 @@ func anyMatch(list []string, re string) bool {
 func TestEMACrossBecomesComposerManifest(t *testing.T) {
 	tr := translate(t, example("EMA cross (9/21)"), "1D", "EMA")
 	m := tr.Manifest
-	if len(tr.Problems) != 0 || m.EntryLogic != "composed" || m.SignalTimeframe != "1d" || m.Name != "Quant Terminal: EMA" {
+	if len(tr.Problems) != 0 || m.EntryLogic != "composed" || m.SignalTimeframe != "1d" || m.Name != "TradeCraft: EMA" {
 		t.Fatalf("%+v", tr)
 	}
 	if got := toJSON(t, m.Composed.Entry.Conditions[0]); got != `{"kind":"comparison","left":{"indicator":"ema","params":{"length":9}},"op":"crosses_above","right":{"indicator":"ema","params":{"length":21}}}` {
@@ -81,7 +81,7 @@ func TestEMACrossBecomesComposerManifest(t *testing.T) {
 		t.Fatal(m.ID)
 	}
 	got := toJSON(t, m)
-	want := `{"id":"` + m.ID + `","name":"Quant Terminal: EMA","version":"1.0.0","status":"research","assetClass":null,"instrument":null,"direction":"long","entryLogic":"composed","creationMode":"composer",` +
+	want := `{"id":"` + m.ID + `","name":"TradeCraft: EMA","version":"1.0.0","status":"research","assetClass":null,"instrument":null,"direction":"long","entryLogic":"composed","creationMode":"composer",` +
 		`"composed":{"entry":{"kind":"group","op":"AND","conditions":[{"kind":"comparison","left":{"indicator":"ema","params":{"length":9}},"op":"crosses_above","right":{"indicator":"ema","params":{"length":21}}}]},` +
 		`"exit":{"kind":"group","op":"AND","conditions":[{"kind":"comparison","left":{"indicator":"ema","params":{"length":9}},"op":"crosses_below","right":{"indicator":"ema","params":{"length":21}}}]}},` +
 		`"signalTimeframe":"1d","session":{"enabled":false,"label":"24/7"},"newsGuard":false,"maxHoldingHours":0,"risk":{"riskPerTradePct":0.5,"stopAtr":2,"maxTradesPerDay":3,"requireBracket":true},` +
@@ -164,7 +164,7 @@ func TestStopLossIsNotSent(t *testing.T) {
 	if strings.Contains(toJSON(t, tr.Manifest), "stopPct") || !anyMatch(tr.Notes, `stop-loss %`) {
 		t.Fatalf("%+v", tr)
 	}
-	if tr.Manifest.Name != "Quant Terminal: strategy" {
+	if tr.Manifest.Name != "TradeCraft: strategy" {
 		t.Fatal(tr.Manifest.Name)
 	}
 }
@@ -233,7 +233,7 @@ func TestCheckCreatesBacktestsAndValidates(t *testing.T) {
 	if body["instrument"] != "BITGET:SPOT:BTCUSDT" || body["assetClass"] != "crypto" || body["status"] != "research" {
 		t.Fatalf("%v", body)
 	}
-	want := `{"strategyId":"` + id + `","strategyName":"Quant Terminal: EMA","instrument":"BITGET:SPOT:BTCUSDT","timeframe":"1d","provenance":"real-engine",` +
+	want := `{"strategyId":"` + id + `","strategyName":"TradeCraft: EMA","instrument":"BITGET:SPOT:BTCUSDT","timeframe":"1d","provenance":"real-engine",` +
 		`"metrics":{"maxDrawdownPct":5,"netReturnPct":4.2,"sharpe":0.6,"trades":30},` +
 		`"validation":{"verdict":"block","gates":[{"key":"pbo","label":"Overfitting (PBO)","value":"71%","pass":false}],"pboPct":71,"deflatedSharpe":0.5},` +
 		`"validationError":null,"notes":[],"links":{"strategy":"` + ptq.URL + `/strategy?strategyId=` + url.QueryEscape(id) + `","autopilot":"` + ptq.URL + `/autopilot","integrations":"` + ptq.URL + `/integrations"}}`

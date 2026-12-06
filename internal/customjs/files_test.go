@@ -11,8 +11,8 @@ import (
 // The real indicator files, run through the loader and compared with the same formulas in Go.
 
 var (
-	emaRibbonFile    = filepath.Join(repoRoot, "custom", "ema-ribbon-squeeze.js")
-	trendSignalsFile = filepath.Join(repoRoot, "custom", "trend-signals.js")
+	emaRibbonFile    = filepath.Join(refDir, "custom", "ema-ribbon-squeeze.js")
+	trendSignalsFile = filepath.Join(refDir, "custom", "trend-signals.js")
 	templateFile     = filepath.Join(refDir, "docs", "indicator-template.js")
 	alertExampleFile = filepath.Join(refDir, "docs", "alert-example.js")
 )

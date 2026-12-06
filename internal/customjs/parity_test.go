@@ -46,7 +46,8 @@ func runNode(t testing.TB, sets map[string][]series.Candle, cases []nodeCase, be
 	if err != nil {
 		return nodeOut{}, false
 	}
-	lib, _ := filepath.Abs(filepath.Join(refDir, "public", "lib", "indicators.js"))
+	// The browser copy: TradeCraft recoloured it, and the Go engine follows it.
+	lib, _ := filepath.Abs(filepath.Join(repoRoot, "web", "lib", "indicators.js"))
 	if _, err := os.Stat(lib); err != nil {
 		return nodeOut{}, false
 	}

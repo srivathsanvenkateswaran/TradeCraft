@@ -106,6 +106,9 @@ console.log(JSON.stringify(cases.map((c) => {
 		t.Fatal(err)
 	}
 	t.Logf("%d cases", len(cases))
+	// The reference names strategies "Quant Terminal: ..."; compare with that prefix.
+	defer func(p string) { NamePrefix = p }(NamePrefix)
+	NamePrefix = "Quant Terminal: "
 	for i, c := range cases {
 		var m map[string]any
 		json.Unmarshal([]byte(c), &m)
@@ -131,8 +134,9 @@ console.log(JSON.stringify(cases.map((c) => {
 				Notes    []string `json:"notes"`
 			}{tr.Manifest, tr.Problems, tr.Notes})
 		}
-		if string(got) != want[i] {
-			t.Errorf("case %s\ngo   %s\nnode %s", c, got, want[i])
+		w := want[i]
+		if string(got) != w {
+			t.Errorf("case %s\ngo   %s\nnode %s", c, got, w)
 		}
 	}
 }
