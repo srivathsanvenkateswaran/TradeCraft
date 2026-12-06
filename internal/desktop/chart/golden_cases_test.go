@@ -1,0 +1,90 @@
+package chart
+
+import (
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+
+	"tradecraft/internal/desktop/chart/scale"
+)
+
+// The list of golden images is here and not with the rest of the golden test, so that every run of the
+// tests checks that they are the ones in testdata (golden_test.go has the golden build tag).
+
+const goldenDir = "testdata/golden"
+
+// goldenCase is one golden image.
+type goldenCase struct {
+	Name     string // the file name without its extension
+	Type     Type
+	Theme    Theme
+	Scale    float32
+	Conv     scale.Conv // only its Mode: the chart works out the rest from the bars in view
+	Inverted bool
+}
+
+// committedCases is the golden images in testdata/golden: every chart type in both themes at 1× and
+// 2×, and candles in each of the price axis' other modes and upside down.
+func committedCases() []goldenCase {
+	cases := goldenCases(Types[:]...)
+	for _, v := range []struct {
+		name     string
+		mode     scale.Mode
+		inverted bool
+	}{{"log", scale.Log, false}, {"percent", scale.Percent, false}, {"indexed", scale.Indexed, false}, {"inverted", scale.Normal, true}} {
+		cases = append(cases, goldenCase{
+			Name: "candles-dark-2x-" + v.name, Type: Candles, Theme: Dark, Scale: 2,
+			Conv: scale.Conv{Mode: v.mode}, Inverted: v.inverted,
+		})
+	}
+	return cases
+}
+
+// goldenCases is each of types in both themes at 1× and 2×.
+func goldenCases(types ...Type) []goldenCase {
+	var cases []goldenCase
+	for _, typ := range types {
+		for _, th := range []struct {
+			name  string
+			theme Theme
+		}{{"dark", Dark}, {"light", Light}} {
+			for _, s := range []float32{1, 2} {
+				cases = append(cases, goldenCase{
+					Name: fmt.Sprintf("%s-%s-%gx", typ.ID(), th.name, s), Type: typ, Theme: th.theme, Scale: s,
+				})
+			}
+		}
+	}
+	return cases
+}
+
+// Each case has its golden image, and there are no others: one that is left over would look as if it was
+// still compared with something.
+func TestGoldenFilesAreTheCommittedCases(t *testing.T) {
+	var want []string
+	for _, gc := range committedCases() {
+		if want = append(want, gc.Name+".png"); slices.Index(want, gc.Name+".png") != len(want)-1 {
+			t.Errorf("two cases are called %s", gc.Name)
+		}
+	}
+	entries, err := os.ReadDir(goldenDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".") { // Finder leaves a .DS_Store
+			continue
+		}
+		if got = append(got, e.Name()); !slices.Contains(want, e.Name()) {
+			t.Errorf("%s/%s is of no case", goldenDir, e.Name())
+		}
+	}
+	for _, name := range want {
+		if !slices.Contains(got, name) {
+			t.Errorf("there is no %s/%s", goldenDir, name)
+		}
+	}
+}

@@ -47,54 +47,7 @@ var (
 	goldenTypes = flag.String("golden-types", "", "with -golden-local: comma-separated chart type IDs to draw instead of the committed cases")
 )
 
-const goldenDir = "testdata/golden"
-
 var goldenSize = image.Pt(1000, 600) // dp
-
-// goldenCase is one golden image.
-type goldenCase struct {
-	Name     string // the file name without its extension
-	Type     Type
-	Theme    Theme
-	Scale    float32
-	Conv     scale.Conv // only its Mode: the chart works out the rest from the bars in view
-	Inverted bool
-}
-
-// committedCases is the golden images in testdata/golden: every chart type in both themes at 1× and
-// 2×, and candles in each of the price axis' other modes and upside down.
-func committedCases() []goldenCase {
-	cases := goldenCases(Types[:]...)
-	for _, v := range []struct {
-		name     string
-		mode     scale.Mode
-		inverted bool
-	}{{"log", scale.Log, false}, {"percent", scale.Percent, false}, {"indexed", scale.Indexed, false}, {"inverted", scale.Normal, true}} {
-		cases = append(cases, goldenCase{
-			Name: "candles-dark-2x-" + v.name, Type: Candles, Theme: Dark, Scale: 2,
-			Conv: scale.Conv{Mode: v.mode}, Inverted: v.inverted,
-		})
-	}
-	return cases
-}
-
-// goldenCases is each of types in both themes at 1× and 2×.
-func goldenCases(types ...Type) []goldenCase {
-	var cases []goldenCase
-	for _, typ := range types {
-		for _, th := range []struct {
-			name  string
-			theme Theme
-		}{{"dark", Dark}, {"light", Light}} {
-			for _, s := range []float32{1, 2} {
-				cases = append(cases, goldenCase{
-					Name: fmt.Sprintf("%s-%s-%gx", typ.ID(), th.name, s), Type: typ, Theme: th.theme, Scale: s,
-				})
-			}
-		}
-	}
-	return cases
-}
 
 // goldenChart is a chart of the fixture as gc says, 20 minutes into its last bar, which leaves 40:00.
 // renderChart puts the crosshair on it.
