@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"tradecraft/internal/httpx"
+	"tradecraft/internal/jsonx"
 )
 
 // Version of the TradeCraft server.
@@ -164,7 +165,7 @@ func writeErr(w http.ResponseWriter, err error) {
 }
 
 func sendJSON(w http.ResponseWriter, status int, v any) {
-	b, err := json.Marshal(v)
+	b, err := jsonx.Marshal(v)
 	if err != nil {
 		status = 500
 		b, _ = json.Marshal(map[string]string{"error": err.Error()})

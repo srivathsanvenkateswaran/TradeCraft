@@ -9,3 +9,5 @@
 quant-terminal/node_modules/
 quant-terminal/data/
 quant-terminal/custom/signal-*.js
+/.claude/
+/.playwright-mcp/
