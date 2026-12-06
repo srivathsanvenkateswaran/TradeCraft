@@ -137,6 +137,31 @@ func TestHollowCandleKinds(t *testing.T) {
 	}
 }
 
+// Each rectangle costs time in every frame that pans, so a candle whose wick is as wide as its body is one
+// and not three.
+func TestThinCandlesAreOneRectangle(t *testing.T) {
+	c, _ := typeChart(Candles, []series.Candle{
+		{Time: 0, Open: 10, High: 20, Low: 5, Close: 15},
+		{Time: 3600, Open: 15, High: 20, Low: 5, Close: 10},
+		{Time: 7200, Open: 10, High: 15, Low: 5, Close: 15}, // a wick on one side
+	})
+	f := frameAt(t, c, 1, 2, 2)
+	if body, wick := scale.CandleWidths(1, 2); body != 2 || wick != 2 {
+		t.Fatalf("body %d px, wick %d px, want 2 for both", body, wick)
+	}
+	c.seriesRects(f)
+	of := func(i int, high, low float64) rect {
+		x := centre(f, i)
+		return rect{x - 1, priceY(f, high), x + 1, priceY(f, low) + 1}
+	}
+	if want := []rect{of(0, 20, 5), of(2, 15, 5)}; !slices.Equal(c.batch.up, want) {
+		t.Errorf("up %v, want %v", c.batch.up, want)
+	}
+	if want := []rect{of(1, 20, 5)}; !slices.Equal(c.batch.down, want) {
+		t.Errorf("down %v, want %v", c.batch.down, want)
+	}
+}
+
 func TestBarsTicks(t *testing.T) {
 	c, _ := typeChart(Bars, []series.Candle{
 		{Time: 0, Open: 10, High: 20, Low: 5, Close: 15},

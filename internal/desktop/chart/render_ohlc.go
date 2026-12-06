@@ -12,7 +12,7 @@ import (
 
 // candleRects fills the batch with candles, with Lightweight Charts' pixel rules: bodies and
 // wicks in up and down, borders in upBorder and downBorder. Any of the three can be left out.
-// The wick is in two pieces above and below the body. With borders the body is what is inside
+// The wick is in two pieces above and below the body, or one with it where it is as wide. With borders the body is what is inside
 // them, and a hollow candle that closed at or above its open has none.
 //
 // On an inverted scale the library's wicks end a row earlier, at the high and at the low, and so do
@@ -32,6 +32,7 @@ func (c *Chart) candleRects(f *frame, body, border, wick bool) {
 	bodyW, wickW := scale.CandleWidths(f.view.Spacing, f.ratio)
 	bw := f.lineWidth() // _calculateBorderWidth comes to this for its border of 1 dp
 	hollow := d.typ == HollowCandles
+	thin := body && wick && !border && wickW == bodyW
 	bodyAt := func(i int) rect {
 		y0, y1 := f.px(f.ps.Y(d.bars[i].Open)), f.px(f.ps.Y(d.bars[i].Close))
 		x := f.px(f.view.X(float64(i))) - bodyW/2
@@ -57,7 +58,7 @@ func (c *Chart) candleRects(f *frame, body, border, wick bool) {
 		}
 
 		bar := d.bars[i]
-		if body && !(hollow && bar.Close >= bar.Open) {
+		if body && !thin && !(hollow && bar.Close >= bar.Open) {
 			fill := r
 			if border {
 				fill = rect{r.x0 + bw, r.y0 + bw, r.x1 - bw, r.y1 - bw}
@@ -73,6 +74,13 @@ func (c *Chart) candleRects(f *frame, body, border, wick bool) {
 			y0, y1 := f.px(f.ps.Y(bar.High)), f.px(f.ps.Y(bar.Low))+1
 			if y0 > y1 { // inverted
 				y0, y1 = y1, y0
+			}
+			if thin { // from the high to the low, and what the body has left of a wick that is cut
+				if r.x0 < x0 {
+					*dst = appendUncovered(*dst, rect{r.x0, r.y0, x0, r.y1}, over)
+				}
+				*dst = appendUncovered(*dst, rect{x0, min(y0, r.y0), x1, max(y1, r.y1)}, over)
+				continue
 			}
 			if y0 < r.y0 {
 				*dst = appendUncovered(*dst, rect{x0, y0, x1, r.y0}, over)
