@@ -130,8 +130,9 @@ func (c *Chart) computeScales(gtx layout.Context, f *frame) bool {
 	pmin, pmax := math.Inf(1), math.Inf(-1)
 	vmax := 0.0
 	for i := f.lo; i <= f.hi; i++ {
-		lo, hi := d.span(i)
-		pmin, pmax = math.Min(pmin, lo), math.Max(pmax, hi)
+		if lo, hi := d.span(i); finite(lo) && finite(hi) {
+			pmin, pmax = math.Min(pmin, lo), math.Max(pmax, hi)
+		}
 		vmax = math.Max(vmax, d.bars[i].Volume)
 	}
 	for _, l := range c.data.Lines {
@@ -143,6 +144,9 @@ func (c *Chart) computeScales(gtx layout.Context, f *frame) bool {
 				pmin, pmax = math.Min(pmin, v), math.Max(pmax, v)
 			}
 		}
+	}
+	if pmin > pmax { // none of the bars in view has a price
+		return false
 	}
 	f.minMove = scale.MinMove(scale.Precision(d.bars[n-1].Close))
 	f.ps = scale.NewPriceScale(f.plotH, pmin, pmax, f.minMove)

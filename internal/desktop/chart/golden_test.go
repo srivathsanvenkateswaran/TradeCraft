@@ -11,6 +11,7 @@ import (
 	"image/draw"
 	"image/png"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -326,6 +327,118 @@ func TestTranslucentPixelsMatchTheBrowser(t *testing.T) {
 					if seen[kind] < 1000 {
 						t.Errorf("only %d pixels of kind %d", seen[kind], kind)
 					}
+				}
+			})
+		}
+	}
+}
+
+// The fills of Area and Baseline over the plain background are what Chrome shows, in every row:
+// a canvas interpolates and blends the gamma-encoded values. The colours in chrome are from
+// screenshots of the browser UI with the same bars, by device pixel row at 2×. They confirm the
+// formula that the other rows are checked with.
+func TestTranslucentPixelsMatchTheBrowserInFills(t *testing.T) {
+	const tol = 2
+	for _, tc := range []struct {
+		typ    Type
+		theme  Theme
+		chrome map[int]color.RGBA
+	}{
+		{Area, Dark, map[int]color.RGBA{300: {24, 42, 92, 255}, 500: {23, 38, 79, 255}, 700: {22, 34, 66, 255}, 900: {21, 29, 53, 255}, 1100: {19, 25, 41, 255}}},
+		{Area, Light, map[int]color.RGBA{300: {199, 214, 255, 255}, 500: {211, 222, 255, 255}, 700: {223, 232, 255, 255}, 900: {236, 241, 255, 255}, 1100: {248, 250, 255, 255}}},
+		{Baseline, Dark, map[int]color.RGBA{260: {18, 29, 38, 255}, 300: {23, 23, 34, 255}, 500: {36, 25, 36, 255}, 700: {48, 27, 38, 255}, 900: {60, 29, 40, 255}}},
+		{Baseline, Light, map[int]color.RGBA{260: {244, 250, 249, 255}, 300: {254, 250, 251, 255}, 500: {254, 240, 241, 255}, 700: {253, 229, 231, 255}, 900: {252, 218, 220, 255}}},
+	} {
+		for _, scale := range []float32{1, 2} {
+			t.Run(fmt.Sprintf("%s %s %g×", tc.typ.ID(), tc.theme.Tokens.Name, scale), func(t *testing.T) {
+				c := goldenChart(goldenCase{Type: tc.typ, Theme: tc.theme})
+				c.ShowVolume = false
+				var ops op.Ops
+				// The browser's time axis is 1 dp higher, and its plot is as high as this one.
+				size := layoutChart(t, c, &ops, goldenSize.Sub(image.Pt(0, 1)), scale)
+				f := &c.last
+				if f.plotH != 572 {
+					t.Fatalf("the plot is %v dp high, the browser's 572", f.plotH)
+				}
+				ops.Reset()
+				paint.FillShape(&ops, c.Theme.Bg, clip.Rect{Max: size}.Op())
+				c.bodyCall.Add(&ops)
+				img := renderOps(t, &ops, size)
+
+				// The fill in each row, as a canvas draws it.
+				h, base := float64(f.plot.Dy()), f.ps.Y(c.disp.base)*f.ratio
+				th := &c.Theme
+				inBrowser := func(y int) color.RGBA {
+					c0, c1, at := th.AreaTop, th.AreaBottom, (float64(y)+0.5)/h
+					if tc.typ == Baseline {
+						if c0, c1, at = th.BaseTopFill1, th.BaseTopFill2, (float64(y)+0.5)/base; at >= 1 {
+							c0, c1, at = th.BaseBotFill1, th.BaseBotFill2, (float64(y)+0.5-base)/(h-base)
+						}
+					}
+					a := (float64(c0.A) + (float64(c1.A)-float64(c0.A))*at) / 255
+					over := func(v, bg uint8) uint8 { return uint8(math.Round(float64(v)*a + float64(bg)*(1-a))) }
+					return color.RGBA{over(c0.R, th.Bg.R), over(c0.G, th.Bg.G), over(c0.B, th.Bg.B), 255}
+				}
+				grid := image.NewGray(f.plot)
+				for _, r := range c.batch.grid {
+					draw.Draw(grid, image.Rect(r.x0, r.y0, r.x1, r.y1), image.White, image.Point{}, draw.Src)
+				}
+				price := f.px(f.ps.Y(c.disp.bars[f.last].Close))
+
+				pts := linePoints(nil, f, &c.disp, false)
+				seen := map[int]bool{}
+				filled, plain, worst, k := 0, 0, uint8(0), 1
+				for x := max(0, int(pts[0].X)+1); x < f.plot.Dx(); x++ {
+					// The line above this column, and how far from its pixels to stay.
+					lo, hi := float32(math.Inf(1)), float32(math.Inf(-1))
+					for k < len(pts) && pts[k].X < float32(x) {
+						k++
+					}
+					last := k == len(pts) || pts[len(pts)-1].X < float32(x+1)
+					for j := max(1, k-1); !last && j <= k+1 && j < len(pts); j++ {
+						lo, hi = min(lo, pts[j-1].Y, pts[j].Y), max(hi, pts[j-1].Y, pts[j].Y)
+					}
+					edge := 3 * scale
+					for y := range f.plot.Dy() {
+						if grid.GrayAt(x, y).Y != 0 || max(y-price, price-y) <= 3 {
+							continue
+						}
+						want, over := color.RGBA{th.Bg.R, th.Bg.G, th.Bg.B, 255}, false
+						if !last {
+							top, bottom := float32(y), float32(y+1)
+							if top < hi+edge && bottom > lo-edge {
+								continue // the line
+							}
+							under, b := top >= hi+edge, float32(base)
+							over = tc.typ == Area && under || tc.typ == Baseline && (under && bottom <= b || !under && top >= b)
+							if tc.typ == Baseline && top < b && bottom > b {
+								continue // the base's own row is only partly filled
+							}
+						} else if x < int(pts[len(pts)-1].X)+int(edge) {
+							continue
+						}
+						got := img.RGBAAt(x, y)
+						if over {
+							want = inBrowser(y)
+							filled++
+							if chrome, ok := tc.chrome[y]; ok && scale == 2 {
+								seen[y] = true
+								if d := max(absDiff(got.R, chrome.R), absDiff(got.G, chrome.G), absDiff(got.B, chrome.B)); d > tol {
+									t.Fatalf("pixel (%d,%d) is %v, Chrome's is %v", x, y, got, chrome)
+								}
+							}
+						} else {
+							plain++
+						}
+						d := max(absDiff(got.R, want.R), absDiff(got.G, want.G), absDiff(got.B, want.B))
+						if worst = max(worst, d); d > tol || !over && d > 1 {
+							t.Fatalf("pixel (%d,%d) is %v, want %v", x, y, got, want)
+						}
+					}
+				}
+				t.Logf("%d pixels of the fill are within %d, %d of the background", filled, worst, plain)
+				if filled < 10000 || plain < 10000 || scale == 2 && len(seen) != len(tc.chrome) {
+					t.Errorf("only %d pixels in the fill, %d outside it and %d of Chrome's %d rows", filled, plain, len(seen), len(tc.chrome))
 				}
 			})
 		}

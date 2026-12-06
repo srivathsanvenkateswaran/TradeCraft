@@ -132,3 +132,74 @@ func TestForLinearBlendEnds(t *testing.T) {
 		}
 	}
 }
+
+// Drawn in bands, the chart's gradients over its background are what a browser shows, row by row.
+func TestGradientBands(t *testing.T) {
+	for _, tk := range []Tokens{Dark, Light} {
+		for _, g := range []struct {
+			name string
+			c    color.NRGBA
+			a, b float64 // alpha at the top and the bottom
+		}{
+			{"area", RGBA(41, 98, 255, 0), 0.35, 0.02},
+			{"above the base", RGBA(8, 153, 129, 0), 0.25, 0.02},
+			{"below the base", RGBA(242, 54, 69, 0), 0.02, 0.25},
+		} {
+			for _, y := range [][2]float64{{0, 1144}, {0, 573}, {292.8, 1144}, {0, 90.4}, {0, 0.7}, {7.6, 9.9}, {0, 0.2}} {
+				c0, c1 := RGBA(g.c.R, g.c.G, g.c.B, g.a), RGBA(g.c.R, g.c.G, g.c.B, g.b)
+				// The rows whose centre is in the gradient.
+				from, to := int(math.Ceil(y[0]-0.5)), int(math.Ceil(y[1]-0.5))
+				bands := GradientBands(nil, y[0], y[1], c0, c1, tk.Bg, from, to)
+				if len(bands) > 8 {
+					t.Errorf("%s %s over %v: %d bands", tk.Name, g.name, y, len(bands))
+				}
+				next, worst := from, 0.0
+				for _, b := range bands {
+					if b.From != next || b.To <= b.From {
+						t.Fatalf("%s %s over %v: rows %d to %d after %d", tk.Name, g.name, y, b.From, b.To, next)
+					}
+					next = b.To
+					for row := b.From; row < b.To; row++ {
+						at := 0.0 // from the first row's centre to the last one's
+						if b.To-b.From > 1 {
+							at = float64(row-b.From) / float64(b.To-b.From-1)
+						}
+						have := inLinearMix(b.First, b.Last, at, tk.Bg)
+						want := inBrowserMix(c0, c1, (float64(row)+0.5-y[0])/(y[1]-y[0]), tk.Bg)
+						for i := range want {
+							worst = max(worst, math.Abs(have[i]-want[i]))
+						}
+					}
+				}
+				if next != to {
+					t.Errorf("%s %s over %v: ends at row %d, not %d", tk.Name, g.name, y, next, to)
+				}
+				if worst > 1 {
+					t.Errorf("%s %s over %v: %.2f from the browser's colour", tk.Name, g.name, y, worst)
+				}
+			}
+		}
+	}
+	if got := GradientBands(nil, 0, 0, Dark.Up, Dark.Down, Dark.Bg, 0, 0); len(got) != 0 {
+		t.Errorf("no rows: %v", got)
+	}
+}
+
+// inBrowserMix is the colour a canvas shows at t between c0 and c1: both the gradient and the
+// blending work on the gamma-encoded values.
+func inBrowserMix(c0, c1 color.NRGBA, t float64, bg color.NRGBA) [3]float64 {
+	mix := func(a, b uint8) float64 { return float64(a) + (float64(b)-float64(a))*t }
+	a := mix(c0.A, c1.A) / 255
+	over := func(c, bg float64) float64 { return c*a + bg*(1-a) }
+	return [3]float64{over(mix(c0.R, c1.R), float64(bg.R)), over(mix(c0.G, c1.G), float64(bg.G)), over(mix(c0.B, c1.B), float64(bg.B))}
+}
+
+// inLinearMix is the colour Gio shows there: it interpolates the premultiplied colours in linear
+// light and blends in linear light.
+func inLinearMix(c0, c1 color.NRGBA, t float64, bg color.NRGBA) [3]float64 {
+	a0, a1 := float64(c0.A)/255, float64(c1.A)/255
+	mix := func(a, b, bg uint8) float64 {
+		return encode(decode(a)*a0*(1-t) + decode(b)*a1*t + decode(bg)*(1-a0*(1-t)-a1*t))
+	}
+	return [3]float64{mix(c0.R, c1.R, bg.R), mix(c0.G, c1.G, bg.G), mix(c0.B, c1.B, bg.B)}
+}

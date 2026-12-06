@@ -120,6 +120,7 @@ func (c *Chart) drawBody(gtx layout.Context, f *frame) {
 	c.fillRects(ops, b.down, c.Theme.Down)
 	c.fillRects(ops, b.upBorder, c.Theme.Up)
 	c.fillRects(ops, b.downBorder, c.Theme.Down)
+	c.drawLine(ops, f)
 	for _, l := range c.data.Lines {
 		if c.shows(l) {
 			c.strokeLine(ops, f, l)
@@ -159,13 +160,18 @@ func (c *Chart) drawBody(gtx layout.Context, f *frame) {
 }
 
 // seriesRects lays out the bars in batch's up, down, upBorder and downBorder, as the chart type
-// draws them. Types that have no renderer yet get candles.
+// draws them. The types that are a line have none, drawLine draws them. Point & figure has no
+// renderer yet and gets candles.
 func (c *Chart) seriesRects(f *frame) {
 	switch c.disp.typ {
 	case HollowCandles:
 		c.candleRects(f, true, true, true)
 	case Bars:
 		c.ohlcBarRects(f)
+	case Columns:
+		c.columnRects(f)
+	case Line, LineMarkers, StepLine, Kagi, Area, Baseline:
+		c.batch.clearSeries()
 	default:
 		c.candleRects(f, true, false, true)
 	}

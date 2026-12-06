@@ -1,0 +1,350 @@
+// Ported from TradingView Lightweight Charts, Apache-2.0, src/renderers/walk-line.ts,
+// src/renderers/line-renderer-base.ts, src/renderers/draw-series-point-markers.ts,
+// src/renderers/area-renderer-base.ts, src/renderers/baseline-renderer-area.ts,
+// src/renderers/baseline-renderer-line.ts, src/renderers/gradient-style-cache.ts and
+// src/renderers/histogram-renderer.ts.
+
+package chart
+
+import (
+	"image/color"
+	"math"
+	"slices"
+
+	"gioui.org/f32"
+	"gioui.org/op"
+	"gioui.org/op/clip"
+	"gioui.org/op/paint"
+
+	"tradecraft/internal/desktop/chart/dash"
+	"tradecraft/internal/desktop/theme"
+	"tradecraft/internal/series"
+)
+
+// Widths and sizes in dp. The first is in web/js/chart.js, which leaves the other two at
+// Lightweight Charts' defaults.
+const (
+	seriesLineWidth   = 2.0
+	baselineLineWidth = 3.0
+	markerRadius      = seriesLineWidth/2 + 2
+)
+
+// drawLine draws the types that are a line through the closes. For the others it does nothing.
+func (c *Chart) drawLine(ops *op.Ops, f *frame) {
+	d, b := &c.disp, &c.batch
+	width := seriesLineWidth * f.ratio
+	switch d.typ {
+	case Line, LineMarkers, StepLine, Kagi, Area:
+	case Baseline:
+		width = baselineLineWidth * f.ratio
+	default:
+		return
+	}
+	step := d.typ == StepLine || d.typ == Kagi
+	h := f.plot.Dy()
+	base, baseRow := f.baseline(d) // used by Baseline only
+
+	var above, below [][]f32.Point // the fills; Area has only the first
+	var corners [][4]dash.Pt
+	b.line, b.outline = b.line[:0], b.outline[:0]
+	b.pieces, b.downPieces = b.pieces[:0], b.downPieces[:0] // the line; the second are Kagi's yin lines
+	stroke := func(dst *[][]f32.Point, pts []f32.Point) {
+		*dst, b.outline = strokePieces(*dst, b.outline, pts, float32(width))
+	}
+	eachRun(f, d, func(g *frame) {
+		n := len(b.line)
+		b.line = linePoints(b.line, g, d, step)
+		pts := b.line[n:]
+		if d.typ == Kagi {
+			up, down := kagiRuns(pts, d.yang[g.dlo:g.dhi+1])
+			for _, run := range up {
+				stroke(&b.pieces, run)
+				if &run[0] != &pts[0] {
+					corners = append(corners, kagiCorner(run[0], run[1], width/2, f.view.Spacing*f.ratio < width))
+				}
+			}
+			for _, run := range down {
+				stroke(&b.downPieces, run)
+			}
+			return
+		}
+		stroke(&b.pieces, pts)
+		switch d.typ {
+		case Area:
+			n := len(b.outline)
+			b.outline = append(b.outline, pts...)
+			b.outline = append(b.outline, f32.Pt(pts[len(pts)-1].X, float32(h)), f32.Pt(pts[0].X, float32(h)))
+			above = append(above, b.outline[n:])
+		case Baseline:
+			up, down := splitAtBase(pts, float32(base))
+			above, below = append(above, up...), append(below, down...)
+		}
+	})
+
+	th := &c.Theme
+	b.bands = b.bands[:0]
+	switch d.typ {
+	case Kagi:
+		fillPolygons(ops, f, b.pieces, solid(h, th.Up))
+		fillPolygons(ops, f, b.downPieces, solid(h, th.Down))
+		// A line is on top of the one before it. That is wrong now where a yang line starts.
+		fillQuads(ops, corners, th.Up)
+	case Area:
+		b.bands = theme.GradientBands(b.bands, 0, float64(h), th.AreaTop, th.AreaBottom, th.Bg, 0, h)
+		fillPolygons(ops, f, above, b.bands)
+		fillPolygons(ops, f, b.pieces, solid(h, th.Accent))
+	case Baseline:
+		b.bands = theme.GradientBands(b.bands, 0, base, th.BaseTopFill1, th.BaseTopFill2, th.Bg, 0, baseRow)
+		b.bands = theme.GradientBands(b.bands, base, float64(h), th.BaseBotFill1, th.BaseBotFill2, th.Bg, baseRow, h)
+		fillPolygons(ops, f, above, b.bands)
+		fillPolygons(ops, f, below, b.bands)
+		fillPolygons(ops, f, b.pieces, []theme.Band{{To: baseRow, First: th.Up, Last: th.Up}, {From: baseRow, To: h, First: th.Down, Last: th.Down}})
+	default:
+		fillPolygons(ops, f, b.pieces, solid(h, th.Accent))
+	}
+	if d.typ == LineMarkers {
+		c.drawMarkers(ops, f)
+	}
+}
+
+// baseline is where Baseline's base price is in device pixels, or the edge of the plot it is
+// beyond, and the first pixel row that has the colours below it. As in a canvas gradient, that
+// depends on the row's centre. Without a base price all of the plot is above the base.
+func (f *frame) baseline(d *display) (y float64, row int) {
+	h := f.plot.Dy()
+	if !finite(d.base) {
+		return float64(h), h
+	}
+	y = min(max(f.ps.Y(d.base)*f.ratio, 0), float64(h))
+	return y, min(int(math.Ceil(y-0.5)), h)
+}
+
+// eachRun calls do for each stretch of drawn bars that have a price, with a copy of f in which
+// only those are drawn (dlo to dhi).
+func eachRun(f *frame, d *display, do func(g *frame)) {
+	g := *f
+	for i := f.dlo; i <= f.dhi; i++ {
+		if !finite(d.bars[i].Close) {
+			continue
+		}
+		g.dlo = i
+		for i < f.dhi && finite(d.bars[i+1].Close) {
+			i++
+		}
+		g.dhi = i
+		do(&g)
+	}
+}
+
+func finite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
+
+// linePoints appends the closes of the drawn bars to dst, in device pixels. They all need to have
+// a price (see eachRun). A step line goes flat to the next bar and then up or down to its close.
+// A single bar is a flat piece as wide as the bar spacing.
+func linePoints(dst []f32.Point, f *frame, d *display, step bool) []f32.Point {
+	x := func(i int) float32 { return float32(f.view.X(float64(i)) * f.ratio) }
+	y := func(i int) float32 { return float32(f.ps.Y(d.bars[i].Close) * f.ratio) }
+	if f.dlo == f.dhi {
+		mid, half := x(f.dlo), float32(f.view.Spacing*f.ratio/2)
+		return append(dst, f32.Pt(mid-half, y(f.dlo)), f32.Pt(mid+half, y(f.dlo)))
+	}
+	prev := y(f.dlo)
+	dst = append(dst, f32.Pt(x(f.dlo), prev))
+	for i := f.dlo + 1; i <= f.dhi; i++ {
+		p := f32.Pt(x(i), y(i))
+		if step {
+			dst = append(dst, f32.Pt(p.X, prev))
+		}
+		dst = append(dst, p)
+		prev = p.Y
+	}
+	return dst
+}
+
+// kagiRuns cuts a Kagi's step line, with the state yang of each of its bars, where the colour
+// changes. That is after the flat piece to the next bar: the piece up or down to a close is in
+// that bar's colour already.
+func kagiRuns(pts []f32.Point, yang []bool) (up, down [][]f32.Point) {
+	for i := 0; i < len(yang); {
+		first := i
+		for i++; i < len(yang) && yang[i] == yang[first]; i++ {
+		}
+		// Bar k has the points 2k-1 to 2k+1: the corner before it, its close and the next corner.
+		run := pts[max(0, 2*first-1):min(2*i, len(pts))]
+		if yang[first] {
+			up = append(up, run)
+		} else {
+			down = append(down, run)
+		}
+	}
+	return up, down
+}
+
+// kagiCorner is where the line that starts at from, up or down towards to, covers the one before
+// it. That is the end of that one's flat piece, and a pixel more, so that it doesn't show through in
+// the middle of the new line. With dense, when the lines are closer than they are wide, it is all
+// of its last piece. half is half the line's width.
+func kagiCorner(from, to f32.Point, half float64, dense bool) [4]dash.Pt {
+	x0, x1 := float64(from.X)-half, float64(from.X)
+	y0, y1 := float64(from.Y), float64(to.Y)
+	if !dense {
+		x1 += min(1, half)
+		y1 = y0 + min(max(y1-y0, -half), half)
+	}
+	return [4]dash.Pt{{X: x0, Y: y0}, {X: x1, Y: y0}, {X: x1, Y: y1}, {X: x0, Y: y1}}
+}
+
+// markerGroups is how many paths n markers have to be spread over, one after the other, so that
+// those in the same path don't overlap: with k paths, every k-th marker is in the same one, and
+// they are a pixel apart.
+func markerGroups(n int, spacingPx, diameterPx float64) int {
+	return max(1, min(n, int(math.Ceil((diameterPx+1)/spacingPx))))
+}
+
+// drawMarkers puts a dot on each close. They are centred on a whole pixel column, as candles are,
+// but not on a row.
+func (c *Chart) drawMarkers(ops *op.Ops, f *frame) {
+	odd := float64(f.lineWidth()%2) / 2
+	r := markerRadius*f.ratio + odd
+	k := markerGroups(f.dhi-f.dlo+1, f.view.Spacing*f.ratio, 2*r)
+	for first := f.dlo; first < f.dlo+k; first++ {
+		var p clip.Path
+		p.Begin(ops)
+		for i := first; i <= f.dhi; i += k {
+			if v := c.disp.bars[i].Close; finite(v) {
+				x := float64(f.px(f.view.X(float64(i)))) + odd
+				circle(&p, f32.Pt(float32(x), float32(f.ps.Y(v)*f.ratio)), float32(r))
+			}
+		}
+		paint.FillShape(ops, c.Theme.Accent, clip.Outline{Path: p.End()}.Op())
+	}
+}
+
+// octagon is the corners of the octagon around a unit circle, each with the point where the side
+// after it touches the circle. Those are the control and end points of the circle's eight arcs.
+var octagon = func() (o [8][2]f32.Point) {
+	for i := range o {
+		a, out := (float64(i)+0.5)*math.Pi/4, 1/math.Cos(math.Pi/8)
+		o[i][0] = f32.Pt(float32(math.Cos(a)*out), float32(math.Sin(a)*out))
+		o[i][1] = f32.Pt(float32(math.Cos(a+math.Pi/8)), float32(math.Sin(a+math.Pi/8)))
+	}
+	return o
+}()
+
+// circle adds a circle to p. Eight quadratic curves are within r/1000 of it.
+func circle(p *clip.Path, centre f32.Point, r float32) {
+	p.MoveTo(centre.Add(octagon[7][1].Mul(r)))
+	for _, q := range octagon {
+		p.QuadTo(centre.Add(q[0].Mul(r)), centre.Add(q[1].Mul(r)))
+	}
+	p.Close()
+}
+
+// splitAtBase is the polygons between a line and baseY: those above it and those below. Each
+// starts and ends on the base, and the base closes it. Where the line crosses the base, one ends
+// and the next starts. Where it lies on the base there is none.
+func splitAtBase(pts []f32.Point, baseY float32) (above, below [][]f32.Point) {
+	var poly []f32.Point
+	side := float32(0) // of the line above the base: 1, below it: -1, not known yet: 0
+	add := func(p f32.Point) {
+		if len(poly) == 0 || poly[len(poly)-1] != p {
+			poly = append(poly, p)
+		}
+	}
+	end := func(x float32) { // ends a polygon at x on the base and starts one there
+		add(f32.Pt(x, baseY))
+		switch {
+		case side > 0:
+			above = append(above, poly)
+		case side < 0:
+			below = append(below, poly)
+		}
+		side, poly = 0, []f32.Point{f32.Pt(x, baseY)}
+	}
+	for i, p := range pts {
+		if i == 0 {
+			add(f32.Pt(p.X, baseY))
+		}
+		up := baseY - p.Y
+		if up*side < 0 {
+			q := pts[i-1]
+			end(q.X + (p.X-q.X)*(baseY-q.Y)/(p.Y-q.Y))
+		}
+		if up == 0 {
+			end(p.X)
+			continue
+		}
+		side = float32(math.Copysign(1, float64(up)))
+		add(p)
+	}
+	if side != 0 {
+		end(pts[len(pts)-1].X)
+	}
+	return above, below
+}
+
+// strokePieces appends polygons to dst that together are the line along pts as a canvas strokes
+// it, with round joins and butt caps (clip.Stroke has round caps). There is one for each straight
+// piece, which includes the join with the piece before it. Their points are appended to buf.
+//
+// One outline around the whole line would be fewer points. But to rasterise a contour Gio adds up
+// what each side covers of every pixel between it and the contour's lowest point, in 16-bit floats.
+// With thousands of sides that isn't quite 0 at the end, and the line leaves a faint haze of its
+// colour below it. Contours of one piece keep what is added up, and where, small.
+//
+// On the inner side of a bend two pieces overlap. They all go round the same way, and Gio fills
+// what a path goes round at all.
+func strokePieces(dst [][]f32.Point, buf, pts []f32.Point, width float32) ([][]f32.Point, []f32.Point) {
+	half := float64(width) / 2
+	// The joins are cut into straight lines that stay within 0.05 px of the arc.
+	arc := 2 * math.Acos(max(0, 1-0.05/half))
+	off := func(p f32.Point, x, y float64) f32.Point { return f32.Pt(p.X+float32(x), p.Y+float32(y)) }
+	a := pts[0]
+	var mx, my float64 // half the width, at a right angle to the previous piece; 0 before the first
+	for _, b := range pts[1:] {
+		if a == b {
+			continue
+		}
+		dx, dy := float64(b.X-a.X), float64(b.Y-a.Y)
+		k := half / math.Sqrt(dx*dx+dy*dy)
+		nx, ny := dy*k, -dx*k
+		start := len(buf)
+		buf = append(buf, off(a, nx, ny), off(b, nx, ny), off(b, -nx, -ny), off(a, -nx, -ny))
+		// The join goes from this piece's corner on the outer side of the bend round a to the
+		// previous piece's corner, and then to a. On one side it comes after the fourth point, on
+		// the other it would have to come before the first, so there it is appended backwards.
+		if turn := mx*dx + my*dy; turn != 0 {
+			angle := math.Atan2(nx*my-ny*mx, nx*mx+ny*my)
+			m := max(1, math.Ceil(math.Abs(angle)/arc))
+			sin, cos := math.Sincos(angle / m)
+			x, y := nx, ny
+			if turn > 0 {
+				x, y = -nx, -ny
+			}
+			join := len(buf)
+			for range int(m) {
+				x, y = x*cos-y*sin, x*sin+y*cos
+				buf = append(buf, off(a, x, y))
+			}
+			buf = append(buf, a)
+			if turn < 0 {
+				slices.Reverse(buf[join:])
+			}
+		}
+		dst = append(dst, buf[start:])
+		a, mx, my = b, nx, ny
+	}
+	return dst, buf
+}
+
+// solid is one colour for a plot h pixels high.
+func solid(h int, col color.NRGBA) []theme.Band {
+	return []theme.Band{{To: h, First: col, Last: col}}
+}
+
+// columnRects fills the batch with columns from 0 to the close.
+func (c *Chart) columnRects(f *frame) {
+	b := &c.batch
+	b.clearSeries()
+	b.up, b.down = c.histogram(f, &f.ps, func(b *series.Candle) float64 { return b.Close }, b.up, b.down)
+}

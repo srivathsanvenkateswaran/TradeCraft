@@ -94,10 +94,13 @@ func (d *display) span(i int) (lo, hi float64) {
 
 // up is whether bar i has the up colour. Hollow candles compare with the previous close, as
 // TradingView does; whether the body is filled is a separate matter of close against open.
+// Baseline compares with its base.
 func (d *display) up(i int) bool {
 	switch {
 	case d.typ == Kagi:
 		return d.yang[i]
+	case d.typ == Baseline:
+		return d.bars[i].Close >= d.base
 	case d.typ == HollowCandles && i > 0:
 		return d.bars[i].Close >= d.bars[i-1].Close
 	}

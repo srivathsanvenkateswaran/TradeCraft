@@ -11,6 +11,7 @@ import (
 	"gioui.org/op/paint"
 
 	"tradecraft/internal/desktop/chart/dash"
+	"tradecraft/internal/desktop/theme"
 )
 
 // rect is a device-pixel rectangle, max exclusive.
@@ -40,6 +41,46 @@ func (c *Chart) fillRects(ops *op.Ops, rs []rect, col color.NRGBA) {
 		p.Close()
 	}
 	paint.FillShape(ops, col, clip.Outline{Path: p.End()}.Op())
+}
+
+// fillPolygons paints closed polygons as one path, with each band's colours in its own rows. Gio
+// rasterises the path once, and each band only adds a rectangle that is filled from the result.
+func fillPolygons(ops *op.Ops, f *frame, polys [][]f32.Point, bands []theme.Band) {
+	lo, hi := float32(math.Inf(1)), float32(math.Inf(-1))
+	var p clip.Path
+	p.Begin(ops)
+	for _, poly := range polys {
+		for i, pt := range poly {
+			lo, hi = min(lo, pt.Y), max(hi, pt.Y)
+			if i == 0 {
+				p.MoveTo(pt)
+			} else {
+				p.LineTo(pt)
+			}
+		}
+		p.Close()
+	}
+	shape := clip.Outline{Path: p.End()}.Op()
+	if !(lo < hi) {
+		return
+	}
+	defer shape.Push(ops).Pop()
+	for _, b := range bands {
+		if b.From >= b.To || float32(b.To) <= lo || float32(b.From) >= hi {
+			continue
+		}
+		rows := clip.Rect{Min: image.Pt(0, b.From), Max: image.Pt(f.plot.Dx(), b.To)}.Push(ops)
+		if b.First == b.Last {
+			paint.ColorOp{Color: b.First}.Add(ops)
+		} else {
+			paint.LinearGradientOp{
+				Stop1: f32.Pt(0, float32(b.From)+0.5), Color1: b.First,
+				Stop2: f32.Pt(0, float32(b.To)-0.5), Color2: b.Last,
+			}.Add(ops)
+		}
+		paint.PaintOp{}.Add(ops)
+		rows.Pop()
+	}
 }
 
 // fillQuads paints quads (see dash.Quad) in one colour, as one path. They must not overlap.

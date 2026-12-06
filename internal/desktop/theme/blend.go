@@ -19,12 +19,24 @@ func ForLinearBlend(c, bg color.NRGBA) color.NRGBA {
 	if c.A == 0 || c.A == 255 {
 		return c
 	}
-	a := float64(c.A) / 255
+	return forResult(gradientAt(c, c, 0, bg), bg)
+}
+
+// gradientAt is what a browser shows at t, 0 to 1, of a gradient from c0 to c1 over the opaque bg. It
+// interpolates and blends the gamma-encoded values.
+func gradientAt(c0, c1 color.NRGBA, t float64, bg color.NRGBA) [3]uint8 {
+	mix := func(a, b uint8) float64 { return float64(a)*(1-t) + float64(b)*t }
+	a := mix(c0.A, c1.A) / 255
+	over := func(c float64, under uint8) uint8 { return uint8(math.Round(c*a + float64(under)*(1-a))) }
+	return [3]uint8{over(mix(c0.R, c1.R), bg.R), over(mix(c0.G, c1.G), bg.G), over(mix(c0.B, c1.B), bg.B)}
+}
+
+// forResult is the colour that gives want when it is blended over the opaque bg in linear light,
+// with the alpha that ForLinearBlend describes.
+func forResult(want [3]uint8, bg color.NRGBA) color.NRGBA {
 	under := [3]uint8{bg.R, bg.G, bg.B}
-	var want [3]uint8 // what the browser shows
-	least := 0.0      // below this alpha, some channel can't reach want exactly
-	for i, v := range [3]uint8{c.R, c.G, c.B} {
-		want[i] = uint8(math.Round(float64(v)*a + float64(under[i])*(1-a)))
+	least := 0.0 // below this alpha, some channel can't reach want exactly
+	for i := range want {
 		w, u := toLinear(want[i]), toLinear(under[i])
 		switch {
 		case w < u:
@@ -40,6 +52,46 @@ func ForLinearBlend(c, bg color.NRGBA) color.NRGBA {
 		}
 	}
 	return color.NRGBA{want[0], want[1], want[2], 255}
+}
+
+// Band is part of a vertical gradient: the pixel rows From to To-1. First is the colour at the
+// centre of the first row and Last at the centre of the last one.
+type Band struct {
+	From, To    int
+	First, Last color.NRGBA
+}
+
+// bandError is how far, of 255, the middle of a band may be from the browser's colour before the
+// band is split. The rounding of its ends comes on top of that.
+const bandError = 0.3
+
+// GradientBands appends the rows from to to-1 of a vertical gradient to dst. It goes from c0 at y0
+// to c1 at y1, which don't have to be whole rows, over the opaque bg.
+//
+// ForLinearBlend on its own makes only the ends of a gradient right. A renderer that also
+// interpolates in linear light, as Gio does, is too light between them. So the gradient is cut
+// into bands that are short enough for the difference not to show, with the right colour at both
+// ends of each. The bands start and end on whole rows and don't share any, so nothing is blended
+// twice where they meet.
+func GradientBands(dst []Band, y0, y1 float64, c0, c1, bg color.NRGBA, from, to int) []Band {
+	if from >= to {
+		return dst
+	}
+	at := func(row int) [3]uint8 {
+		return gradientAt(c0, c1, min(max((float64(row)+0.5-y0)/(y1-y0), 0), 1), bg)
+	}
+	first, last := at(from), at(to-1)
+	if to-from > 2 {
+		for i := range first {
+			middle := encoded((toLinear(first[i]) + toLinear(last[i])) / 2)
+			if middle-(float64(first[i])+float64(last[i]))/2 > bandError {
+				cut := from + (to-from)/2
+				dst = GradientBands(dst, y0, y1, c0, c1, bg, from, cut)
+				return GradientBands(dst, y0, y1, c0, c1, bg, cut, to)
+			}
+		}
+	}
+	return append(dst, Band{from, to, forResult(first, bg), forResult(last, bg)})
 }
 
 // solve finds the channels that, blended over under with alpha in linear light, round to want.
@@ -67,12 +119,13 @@ func toLinear(v uint8) float64 {
 }
 
 // fromLinear encodes linear light as the nearest sRGB channel value.
-func fromLinear(l float64) uint8 {
+func fromLinear(l float64) uint8 { return uint8(math.Round(encoded(l))) }
+
+// encoded is linear light as an sRGB channel value that isn't rounded.
+func encoded(l float64) float64 {
 	l = min(max(l, 0), 1)
 	if l <= 0.0031308 {
-		l *= 12.92
-	} else {
-		l = 1.055*math.Pow(l, 1/2.4) - 0.055
+		return 255 * 12.92 * l
 	}
-	return uint8(math.Round(l * 255))
+	return 255 * (1.055*math.Pow(l, 1/2.4) - 0.055)
 }

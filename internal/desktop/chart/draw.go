@@ -17,14 +17,20 @@ import (
 
 	"tradecraft/internal/desktop/chart/dash"
 	"tradecraft/internal/desktop/chart/scale"
+	"tradecraft/internal/desktop/theme"
+	"tradecraft/internal/series"
 )
 
 var nan = math.NaN()
 
 // batch is the chart's reusable drawing buffers.
 type batch struct {
-	up, down, upBorder, downBorder []rect // the series
-	ohlc                           []rect // Bars' lines and ticks, before ohlcBarRects cuts them
+	up, down, upBorder, downBorder []rect        // the series
+	ohlc                           []rect        // Bars' lines and ticks, before ohlcBarRects cuts them
+	hist                           []rect        // a histogram's columns, before histogram cuts them
+	line, outline                  []f32.Point   // see drawLine: the points of the line, and of its pieces
+	pieces, downPieces             [][]f32.Point // and those pieces, which are in outline
+	bands                          []theme.Band
 	upVol, downVol, grid, dash     []rect
 	xs                             []float64
 	cols                           []scale.Column
@@ -48,8 +54,13 @@ func (c *Chart) Layout(gtx layout.Context) layout.Dimensions {
 	return layout.Dimensions{Size: size}
 }
 
-// barColor is the colour of display bar i.
+// barColor is the colour of display bar i, which its price line and label have too. Where the
+// whole line has one colour it is that.
 func (c *Chart) barColor(i int) color.NRGBA {
+	switch c.disp.typ {
+	case Line, LineMarkers, StepLine, Area:
+		return c.Theme.Accent
+	}
 	if c.disp.up(i) {
 		return c.Theme.Up
 	}
@@ -60,34 +71,51 @@ func (c *Chart) barColor(i int) color.NRGBA {
 func (c *Chart) volume(f *frame) {
 	b := &c.batch
 	b.upVol, b.downVol = b.upVol[:0], b.downVol[:0]
-	if !f.volume {
-		return
+	if f.volume {
+		b.upVol, b.downVol = c.histogram(f, &f.vs, func(b *series.Candle) float64 { return b.Volume }, b.upVol, b.downVol)
 	}
-	r := f.ratio
+}
+
+// histogram appends a column from 0 to value for each drawn bar to up, or to down if the bar
+// closed below its open. Zoomed out, several bars can share a pixel column. The later one is on
+// top then, and what it covers of the others is cut away.
+func (c *Chart) histogram(f *frame, ps *scale.PriceScale, value func(*series.Candle) float64, up, down []rect) ([]rect, []rect) {
+	b := &c.batch
 	b.xs = b.xs[:0]
 	for i := f.dlo; i <= f.dhi; i++ {
 		b.xs = append(b.xs, f.view.X(float64(i)))
 	}
-	b.cols = scale.HistogramColumns(b.xs, f.view.Spacing, r, b.cols)
-	tick := max(1, int(math.Floor(r)))
-	base := int(math.Round(f.vs.Y(0) * r))
-	topBase := base - tick/2
+	b.cols = scale.HistogramColumns(b.xs, f.view.Spacing, f.ratio, b.cols)
+	tick := f.lineWidth()
+	topBase := f.px(ps.Y(0)) - tick/2
 	botBase := topBase + tick
+	b.hist = b.hist[:0]
 	for k, col := range b.cols {
-		bar := c.disp.bars[f.dlo+k]
-		y := int(math.Round(f.vs.Y(bar.Volume) * r))
-		var rr rect
-		if y <= topBase {
-			rr = rect{col.Left, y, col.Right + 1, botBase}
-		} else {
-			rr = rect{col.Left, topBase, col.Right + 1, y - tick/2 + tick}
+		r := rect{col.Left, topBase, col.Right + 1, topBase} // nothing, for a bar without a value
+		if v := value(&c.disp.bars[f.dlo+k]); finite(v) {
+			if y := f.px(ps.Y(v)); y <= topBase {
+				r.y0, r.y1 = y, botBase
+			} else {
+				r.y1 = y - tick/2 + tick
+			}
 		}
-		if bar.Close >= bar.Open {
-			b.upVol = append(b.upVol, rr)
-		} else {
-			b.downVol = append(b.downVol, rr)
-		}
+		b.hist = append(b.hist, r)
 	}
+	for k, r := range b.hist {
+		if r.y0 == r.y1 {
+			continue
+		}
+		end := k + 1
+		for end < len(b.hist) && b.hist[end].x0 < r.x1 {
+			end++
+		}
+		dst := &up
+		if bar := &c.disp.bars[f.dlo+k]; bar.Close < bar.Open {
+			dst = &down
+		}
+		*dst = appendUncovered(*dst, r, b.hist[k+1:end])
+	}
+	return up, down
 }
 
 func (c *Chart) strokeLine(ops *op.Ops, f *frame, l Overlay) {
