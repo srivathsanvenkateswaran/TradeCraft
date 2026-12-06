@@ -20,7 +20,7 @@ import (
 // markers, colours, bar colours, breaks and profile settings exactly. It covers every built-in on six
 // bar sets (real daily BTC, 15-minute, hourly, weekly, flat bars with zero volume, the trial bars) with
 // defaults, then sweeps each input on three of them. It also checks the metadata (inputs, outputs,
-// levels and flags) of every built-in. Skipped when node isn't installed.
+// levels and flags) of every built-in, and the GET /api/indicators bytes. Skipped when node isn't installed.
 func TestParityWithJS(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
@@ -96,6 +96,7 @@ func TestParityWithJS(t *testing.T) {
 	}
 	var js struct {
 		Meta    []map[string]any `json:"meta"`
+		API     string           `json:"api"`
 		Results []map[string]any `json:"results"`
 	}
 	if err := json.Unmarshal(raw, &js); err != nil {
@@ -113,6 +114,11 @@ func TestParityWithJS(t *testing.T) {
 			wb, _ := json.Marshal(w)
 			t.Errorf("metadata of %s differs\n go: %s\n js: %s", builtinDefs[i].ID, gb, wb)
 		}
+	}
+
+	// GET /api/indicators: the same bytes server.js sends for the built-ins.
+	if api, _ := json.Marshal(Summaries()[:builtinCount]); string(api) != js.API {
+		t.Errorf("GET /api/indicators differs from server.js\n go: %.400s\n js: %.400s", api, js.API)
 	}
 
 	var compared, exact, failures int

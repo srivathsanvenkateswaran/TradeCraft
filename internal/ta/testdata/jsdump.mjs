@@ -1,7 +1,8 @@
 // Runs the JS indicator engine for TestParityWithJS.
 //   node jsdump.mjs <path to indicators.js> <input.json> <output.json>
 // input:  { barSets: { name: [bars] }, cases: [{ id, set, params }], meta: true }
-// output: { meta: [defs without calc], results: [{ error } | { keys... }] }
+// output: { meta: [defs without calc], api: GET /api/indicators body for the built-ins,
+//          results: [{ error } | { keys... }] }
 // Numbers that JSON can't hold are written as strings: "NaN", "Infinity", "-Infinity", and
 // "undefined" for holes, so the Go side can tell them apart.
 import { readFileSync, writeFileSync } from "node:fs";
@@ -34,4 +35,13 @@ const results = input.cases.map(({ id, set, params }) => {
   }
 });
 const meta = I.INDICATORS.filter((d) => !d.id.startsWith("custom:")).map(({ calc, ...d }) => d);
-writeFileSync(outFile, JSON.stringify({ meta, results }));
+// server.js's mapping for GET /api/indicators, as the bytes it sends.
+const api = JSON.stringify(
+  I.INDICATORS.filter((d) => !d.id.startsWith("custom:")).map((d) => ({
+    id: d.id,
+    name: d.name,
+    inputs: (d.inputs || []).map(({ key, type, default: def, options }) => ({ key, type, default: def, ...(options ? { options } : {}) })),
+    outputs: (d.outputs || []).map((o) => o.key),
+  })),
+);
+writeFileSync(outFile, JSON.stringify({ meta, api, results }));
