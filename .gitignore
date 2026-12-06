@@ -11,3 +11,6 @@ quant-terminal/data/
 quant-terminal/custom/signal-*.js
 /.claude/
 /.playwright-mcp/
+
+# Images the golden test writes when it fails
+/build/golden/out/
