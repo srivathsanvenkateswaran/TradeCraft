@@ -76,6 +76,53 @@ func TestTagFollowsTheLastVisibleBar(t *testing.T) {
 	}
 }
 
+// Bars at the end without a price are passed over: the price line is on the last bar that has one,
+// and the price tag on the last such bar that isn't right of the plot.
+func TestLastPriceSkipsBarsWithoutOne(t *testing.T) {
+	for _, typ := range []Type{Candles, Line, Baseline, Columns} {
+		c, frame := typeChart(typ, fixtureBars(t, 400))
+		for i := 395; i < 400; i++ {
+			c.data.Bars[i].Close = nan
+		}
+		c.dataVer++
+		frame()
+		f := &c.last
+		if f.hi != 399 || f.tagIdx != 394 || f.lineIdx != 394 {
+			t.Fatalf("%s: tag on bar %d and price line on %d, visible up to %d", typ.ID(), f.tagIdx, f.lineIdx, f.hi)
+		}
+		y := priceY(f, c.data.Bars[394].Close) - f.lineWidth()/2
+		if len(c.batch.dash) == 0 || c.batch.dash[0].y0 != y {
+			t.Errorf("%s: dashes %v, want them in row %d", typ.ID(), c.batch.dash, y)
+		}
+		if want := scale.MinMove(scale.Precision(c.data.Bars[394].Close)); f.minMove != want {
+			t.Errorf("%s: prices move by %v, want %v", typ.ID(), f.minMove, want)
+		}
+
+		c.Pan(300) // the last price is right of the plot
+		frame()
+		if f.hi >= 394 || f.tagIdx != f.hi || f.lineIdx != 394 {
+			t.Errorf("%s: scrolled back, tag on bar %d and price line on %d, visible up to %d", typ.ID(), f.tagIdx, f.lineIdx, f.hi)
+		}
+	}
+}
+
+// Without any price there is neither a price line nor a tag. The chart is still drawn when an
+// overlay has values.
+func TestNoLastPriceWithoutAPrice(t *testing.T) {
+	c, frame := typeChart(Line, fixtureBars(t, 400))
+	for i := range c.data.Bars {
+		c.data.Bars[i].Close = nan
+	}
+	c.SetLines([]Overlay{{Label: "EMA", Width: 1, Values: constant(400, 40000)}})
+	frame()
+	if f := &c.last; !c.lastOK || f.tagIdx != -1 || f.lineIdx != -1 || len(c.batch.dash) != 0 {
+		t.Errorf("drawn %v, tag on bar %d, price line on %d with %d dashes", c.lastOK, f.tagIdx, f.lineIdx, len(c.batch.dash))
+	}
+	if f := &c.last; f.minMove != scale.MinMove(scale.Precision(1)) {
+		t.Errorf("prices move by %v", f.minMove)
+	}
+}
+
 // The price scale fits the strict visible range; the extra bar drawn past each edge doesn't
 // stretch it.
 func TestAutoscaleUsesTheStrictRange(t *testing.T) {

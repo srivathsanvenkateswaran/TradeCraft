@@ -52,10 +52,11 @@ type frame struct {
 	ticks   []scale.PriceTick
 	labels  []scale.TimeLabel
 
-	last   int     // index of the last bar
-	tagIdx int     // the last visible bar, whose close the price tag shows
-	hover  int     // hovered bar, -1 when the crosshair is off
-	hoverY float64 // crosshair y, dp
+	last    int     // index of the last bar
+	lineIdx int     // the last bar that has a price, which the price line shows, or -1
+	tagIdx  int     // the last one that isn't right of the plot, which the price tag shows, or -1
+	hover   int     // hovered bar, -1 when the crosshair is off
+	hoverY  float64 // crosshair y, dp
 }
 
 // compute works out the frame's scales. The price axis is as wide as its widest label, and
@@ -148,7 +149,12 @@ func (c *Chart) computeScales(gtx layout.Context, f *frame) bool {
 	if pmin > pmax { // none of the bars in view has a price
 		return false
 	}
-	f.minMove = scale.MinMove(scale.Precision(d.bars[n-1].Close))
+	f.lineIdx, f.tagIdx = d.lastPriced(n-1), d.lastPriced(f.hi)
+	last := 1.0 // what web/js/chart.js takes without a price
+	if f.lineIdx >= 0 {
+		last = d.bars[f.lineIdx].Close
+	}
+	f.minMove = scale.MinMove(scale.Precision(last))
 	f.ps = scale.NewPriceScale(f.plotH, pmin, pmax, f.minMove)
 	f.vs = scale.PriceScale{}
 	if f.volume {
@@ -156,7 +162,6 @@ func (c *Chart) computeScales(gtx layout.Context, f *frame) bool {
 	}
 	f.ticks = f.ps.Ticks(fontSize, f.minMove)
 	f.labels = scale.Labels(c.view, &c.marks, d.times, fontSize, c.data.Time)
-	f.tagIdx = f.hi
 	return true
 }
 
@@ -185,7 +190,9 @@ func (c *Chart) priceAxisWidth(gtx layout.Context, f *frame) int {
 	if len(f.ticks) > 0 {
 		labels = append(labels, scale.FormatPrice(f.ticks[0].Price), scale.FormatPrice(f.ticks[len(f.ticks)-1].Price))
 	}
-	labels = append(labels, scale.FormatPrice(c.disp.bars[f.tagIdx].Close))
+	if f.tagIdx >= 0 {
+		labels = append(labels, scale.FormatPrice(c.disp.bars[f.tagIdx].Close))
+	}
 	top, bot := f.ps.Price(1), f.ps.Price(f.plotH-2)
 	labels = append(labels,
 		scale.FormatPrice(math.Floor(math.Min(top, bot))+0.11111111111111),

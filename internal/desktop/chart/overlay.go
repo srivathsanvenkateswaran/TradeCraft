@@ -36,9 +36,11 @@ func (c *Chart) drawOverlay(gtx layout.Context, f *frame) {
 	// The tag shows the last visible bar's close in that bar's colour; overlays on the main
 	// pane get no tag, as in the browser.
 	ac := clip.Rect(f.priceAxis()).Push(ops)
-	tagCol := c.barColor(f.tagIdx)
-	last := c.disp.bars[f.tagIdx].Close
-	c.priceTag(gtx, f, f.ps.Y(last), scale.FormatPrice(last), tagCol, contrast(tagCol))
+	if f.tagIdx >= 0 {
+		tagCol := c.barColor(f.tagIdx)
+		last := c.disp.bars[f.tagIdx].Close
+		c.priceTag(gtx, f, f.ps.Y(last), scale.FormatPrice(last), tagCol, contrast(tagCol))
+	}
 	if f.hover >= 0 {
 		c.priceTag(gtx, f, f.hoverY, scale.FormatPrice(f.ps.Price(f.hoverY)), c.Theme.CrosshairLabel, contrast(c.Theme.CrosshairLabel))
 	}

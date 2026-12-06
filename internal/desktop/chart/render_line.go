@@ -231,7 +231,7 @@ var octagon = func() (o [8][2]f32.Point) {
 	return o
 }()
 
-// circle adds a circle to p. Eight quadratic curves are within r/1000 of it.
+// circle adds a circle to p. Its eight quadratic curves are at most r/319 outside the real one.
 func circle(p *clip.Path, centre f32.Point, r float32) {
 	p.MoveTo(centre.Add(octagon[7][1].Mul(r)))
 	for _, q := range octagon {
@@ -292,8 +292,11 @@ func splitAtBase(pts []f32.Point, baseY float32) (above, below [][]f32.Point) {
 // With thousands of sides that isn't quite 0 at the end, and the line leaves a faint haze of its
 // colour below it. Contours of one piece keep what is added up, and where, small.
 //
-// On the inner side of a bend two pieces overlap. They all go round the same way, and Gio fills
-// what a path goes round at all.
+// On the inner side of a bend two pieces overlap. Shapes in one path otherwise never do in this
+// package. The pieces of one opaque line are the exception, and it depends on how Gio v0.10.3
+// fills: they all go round the same way, the stencil adds up what they cover, and the shader
+// (cover.frag) clamps the sum to 1. Where two edges share a pixel the sum can be a little high, as it
+// can with clip.Stroke. TestLinesAreSolidInBends fails if another version of Gio fills differently.
 func strokePieces(dst [][]f32.Point, buf, pts []f32.Point, width float32) ([][]f32.Point, []f32.Point) {
 	half := float64(width) / 2
 	// The joins are cut into straight lines that stay within 0.05 px of the arc.

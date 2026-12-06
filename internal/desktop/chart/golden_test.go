@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -349,14 +350,19 @@ func TestTranslucentPixelsMatchTheBrowserInFills(t *testing.T) {
 		{Baseline, Dark, map[int]color.RGBA{260: {18, 29, 38, 255}, 300: {23, 23, 34, 255}, 500: {36, 25, 36, 255}, 700: {48, 27, 38, 255}, 900: {60, 29, 40, 255}}},
 		{Baseline, Light, map[int]color.RGBA{260: {244, 250, 249, 255}, 300: {254, 250, 251, 255}, 500: {254, 240, 241, 255}, 700: {253, 229, 231, 255}, 900: {252, 218, 220, 255}}},
 	} {
-		for _, scale := range []float32{1, 2} {
-			t.Run(fmt.Sprintf("%s %s %g×", tc.typ.ID(), tc.theme.Tokens.Name, scale), func(t *testing.T) {
+		for _, at := range zooms {
+			t.Run(fmt.Sprintf("%s %s %v", tc.typ.ID(), tc.theme.Tokens.Name, at), func(t *testing.T) {
+				scale := at.scale
 				c := goldenChart(goldenCase{Type: tc.typ, Theme: tc.theme})
 				c.ShowVolume = false
 				var ops op.Ops
 				// The browser's time axis is 1 dp higher, and its plot is as high as this one.
-				size := layoutChart(t, c, &ops, goldenSize.Sub(image.Pt(0, 1)), scale)
+				size := at.layout(t, c, &ops, goldenSize.Sub(image.Pt(0, 1)))
 				f := &c.last
+				chrome := tc.chrome
+				if scale != 2 || at.spacing != 0 && tc.typ == Baseline { // the base is in another row there
+					chrome = nil
+				}
 				if f.plotH != 572 {
 					t.Fatalf("the plot is %v dp high, the browser's 572", f.plotH)
 				}
@@ -388,17 +394,17 @@ func TestTranslucentPixelsMatchTheBrowserInFills(t *testing.T) {
 				pts := linePoints(nil, f, &c.disp, false)
 				seen := map[int]bool{}
 				filled, plain, worst, k := 0, 0, uint8(0), 1
+				edge := 3 * scale
 				for x := max(0, int(pts[0].X)+1); x < f.plot.Dx(); x++ {
 					// The line above this column, and how far from its pixels to stay.
 					lo, hi := float32(math.Inf(1)), float32(math.Inf(-1))
-					for k < len(pts) && pts[k].X < float32(x) {
+					for k < len(pts) && pts[k].X < float32(x)-edge {
 						k++
 					}
-					last := k == len(pts) || pts[len(pts)-1].X < float32(x+1)
-					for j := max(1, k-1); !last && j <= k+1 && j < len(pts); j++ {
+					last := pts[len(pts)-1].X < float32(x+1)
+					for j := k; !last && j < len(pts) && pts[j-1].X < float32(x+1)+edge; j++ {
 						lo, hi = min(lo, pts[j-1].Y, pts[j].Y), max(hi, pts[j-1].Y, pts[j].Y)
 					}
-					edge := 3 * scale
 					for y := range f.plot.Dy() {
 						if grid.GrayAt(x, y).Y != 0 || max(y-price, price-y) <= 3 {
 							continue
@@ -421,7 +427,7 @@ func TestTranslucentPixelsMatchTheBrowserInFills(t *testing.T) {
 						if over {
 							want = inBrowser(y)
 							filled++
-							if chrome, ok := tc.chrome[y]; ok && scale == 2 {
+							if chrome, ok := chrome[y]; ok {
 								seen[y] = true
 								if d := max(absDiff(got.R, chrome.R), absDiff(got.G, chrome.G), absDiff(got.B, chrome.B)); d > tol {
 									t.Fatalf("pixel (%d,%d) is %v, Chrome's is %v", x, y, got, chrome)
@@ -437,8 +443,97 @@ func TestTranslucentPixelsMatchTheBrowserInFills(t *testing.T) {
 					}
 				}
 				t.Logf("%d pixels of the fill are within %d, %d of the background", filled, worst, plain)
-				if filled < 10000 || plain < 10000 || scale == 2 && len(seen) != len(tc.chrome) {
-					t.Errorf("only %d pixels in the fill, %d outside it and %d of Chrome's %d rows", filled, plain, len(seen), len(tc.chrome))
+				if filled < 10000 || plain < 10000 || len(seen) != len(chrome) {
+					t.Errorf("only %d pixels in the fill, %d outside it and %d of Chrome's %d rows", filled, plain, len(seen), len(chrome))
+				}
+			})
+		}
+	}
+}
+
+// zoom is a scale and a bar spacing to draw a chart at.
+type zoom struct {
+	scale   float32
+	spacing float64 // dp, 0 for the one a chart starts with
+}
+
+// zooms is the bar spacing a chart starts with and the smallest one, at 1× and 2×.
+var zooms = []zoom{{1, 0}, {1, scale.MinSpacing}, {2, 0}, {2, scale.MinSpacing}}
+
+func (z zoom) String() string {
+	if z.spacing == 0 {
+		return fmt.Sprintf("%g×", z.scale)
+	}
+	return fmt.Sprintf("%g× %g dp", z.scale, z.spacing)
+}
+
+// layout is layoutChart at z.
+func (z zoom) layout(t *testing.T, c *Chart, ops *op.Ops, size image.Point) image.Point {
+	t.Helper()
+	px := layoutChart(t, c, ops, size, z.scale)
+	if z.spacing != 0 {
+		c.view.Spacing = z.spacing
+		layoutChart(t, c, ops, size, z.scale)
+		if c.last.view.Spacing != z.spacing {
+			t.Fatalf("the bar spacing is %v, want %v", c.last.view.Spacing, z.spacing)
+		}
+	}
+	return px
+}
+
+// A line is drawn as pieces that overlap on the inner side of each bend, in one path (see
+// strokePieces). That needs Gio to fill what more than one of them covers. If a new version of Gio
+// fills by another rule, the bends get holes and this fails.
+func TestLinesAreSolidInBends(t *testing.T) {
+	for _, typ := range []Type{Line, StepLine} {
+		for _, z := range zooms {
+			t.Run(fmt.Sprintf("%s %v", typ.ID(), z), func(t *testing.T) {
+				c := goldenChart(goldenCase{Type: typ, Theme: Dark})
+				var ops op.Ops
+				size := z.layout(t, c, &ops, goldenSize)
+				f := &c.last
+				ops.Reset()
+				paint.FillShape(&ops, Dark.Bg, clip.Rect{Max: size}.Op())
+				c.drawLine(&ops, f)
+				img := renderOps(t, &ops, size)
+
+				// How many pieces cover each of 5 × 5 points in every pixel, from corner to corner.
+				w, h := f.plot.Dx(), f.plot.Dy()
+				cover := make([][25]uint8, w*h)
+				for _, poly := range c.batch.pieces {
+					lo, hi := poly[0], poly[0]
+					for _, p := range poly {
+						lo, hi = f32.Pt(min(lo.X, p.X), min(lo.Y, p.Y)), f32.Pt(max(hi.X, p.X), max(hi.Y, p.Y))
+					}
+					for y := max(0, int(lo.Y)-1); y < min(h, int(hi.Y)+1); y++ {
+						for x := max(0, int(lo.X)-1); x < min(w, int(hi.X)+1); x++ {
+							for k := range 25 {
+								p := f32.Pt(float32(x)+float32(k%5)/4, float32(y)+float32(k/5)/4)
+								if winding(poly, p) != 0 {
+									cover[y*w+x][k]++
+								}
+							}
+						}
+					}
+				}
+				want := color.RGBA{Dark.Accent.R, Dark.Accent.G, Dark.Accent.B, 255}
+				bends, worst := 0, uint8(0)
+				for i, n := range cover {
+					if slices.Min(n[:]) == 0 || slices.Max(n[:]) < 2 { // not inside the line, or not in a bend
+						continue
+					}
+					bends++
+					x, y := i%w, i/w
+					got := img.RGBAAt(x, y)
+					d := max(absDiff(got.R, want.R), absDiff(got.G, want.G), absDiff(got.B, want.B))
+					// A notch in the outline can go between the points. A hole is much darker.
+					if worst = max(worst, d); d > 16 {
+						t.Fatalf("pixel (%d,%d), which pieces cover %v times, is %v, want %v", x, y, n, got, want)
+					}
+				}
+				t.Logf("%d pixels are inside bends, all within %d", bends, worst)
+				if bends < 50 {
+					t.Errorf("only %d pixels are inside bends", bends)
 				}
 			})
 		}

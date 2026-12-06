@@ -92,6 +92,14 @@ func (d *display) span(i int) (lo, hi float64) {
 	return b.Low, b.High
 }
 
+// lastPriced is the last bar up to i that has a price, or -1.
+func (d *display) lastPriced(i int) int {
+	for i >= 0 && !finite(d.bars[i].Close) {
+		i--
+	}
+	return i
+}
+
 // up is whether bar i has the up colour. Hollow candles compare with the previous close, as
 // TradingView does; whether the body is filled is a separate matter of close against open.
 // Baseline compares with its base.

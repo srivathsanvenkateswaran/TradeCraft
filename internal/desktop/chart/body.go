@@ -129,9 +129,12 @@ func (c *Chart) drawBody(gtx layout.Context, f *frame) {
 	}
 
 	// The dashed price line follows the last bar (priceLineSource: LastBar), in its colour.
-	y := f.px(f.ps.Y(c.disp.bars[f.last].Close))
-	b.dash = c.dashedH(b.dash[:0], 0, f.plot.Dx(), y-lw/2, lw, dash.Dashed(float64(lw)))
-	c.fillRects(ops, b.dash, c.barColor(f.last))
+	b.dash = b.dash[:0]
+	if f.lineIdx >= 0 {
+		y := f.px(f.ps.Y(c.disp.bars[f.lineIdx].Close))
+		b.dash = c.dashedH(b.dash, 0, f.plot.Dx(), y-lw/2, lw, dash.Dashed(float64(lw)))
+		c.fillRects(ops, b.dash, c.barColor(f.lineIdx))
+	}
 	pc.Pop()
 
 	// ---- price axis ----
