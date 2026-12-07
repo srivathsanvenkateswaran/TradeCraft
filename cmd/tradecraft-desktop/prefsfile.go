@@ -22,12 +22,16 @@ func (f prefsFile) Load() ([]byte, error) {
 }
 
 // Save writes a temp file next to desktop.json and renames it over it, so the file is whole or as it was.
+// The file is -rw-r--r--, as state.json is; os.CreateTemp makes it for the owner alone.
 func (f prefsFile) Save(b []byte) error {
 	tmp, err := os.CreateTemp(f.dir, prefsName+".tmp-*")
 	if err != nil {
 		return err
 	}
 	_, err = tmp.Write(b)
+	if err == nil {
+		err = tmp.Chmod(0o644)
+	}
 	if err == nil {
 		err = tmp.Sync()
 	}
