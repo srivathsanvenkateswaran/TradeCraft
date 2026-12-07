@@ -90,6 +90,10 @@ const (
 	// and that.
 	wlRowHeight = 30
 	wlCellPad   = 8
+	// wlSymbolRoom is TradeCraft's own: what the symbols' column keeps. When the numbers leave it less,
+	// as prices with eight decimals do in a narrow panel, the Chg column is left out. tradingview.com
+	// wasn't seen in that state.
+	wlSymbolRoom = 72
 	// The button that takes a symbol out of the list is wlRemove square with corners of wlRemoveRadius,
 	// wlRemoveRight from the row's right edge, its icon wlRemoveIcon.
 	wlRemove       = 22
@@ -117,6 +121,12 @@ const (
 	wlChg
 	wlPct
 	wlCols
+)
+
+// wlAllCols is every column, and wlWithoutChg those of a panel that has no room for Chg.
+var (
+	wlAllCols    = []int{wlSymbol, wlLast, wlChg, wlPct}
+	wlWithoutChg = []int{wlSymbol, wlLast, wlPct}
 )
 
 // wlTitles are the columns' titles, as tradingview.com's.
@@ -170,7 +180,9 @@ type watchlist struct {
 	shownFor string
 
 	// The numbers' columns in px, measured for metric; unmeasured is whether they have to be measured
-	// again. dash is how wide the text of a symbol without a quote is, and titleW the titles.
+	// again. dash is how wide the text of a symbol without a quote is, and titleW the titles. shown is
+	// the columns the table has, which are all of them unless the panel has no room for Chg.
+	shown      []int
 	widths     [wlCols]int
 	titleW     [wlCols]int
 	dash       int
@@ -242,8 +254,9 @@ func (s *Shell) initWatchlist() {
 	wl.quotes = map[string]*wlQuote{}
 	wl.add = kit.Button{Kind: kit.Bar, Icon: icons.Plus, Tip: kit.Tip{Name: "Add symbol", Side: kit.Above}}
 	wl.reset.Tip = kit.Tip{Name: "Return to custom watchlist order", Side: kit.Above}
+	wl.shown = wlAllCols
 	wl.table = kit.Table{
-		Cols:   []kit.Col{{}, {Right: true}, {Right: true}, {Right: true}},
+		Cols:   make([]kit.Col, wlCols),
 		SortBy: -1,
 		List:   kit.List{RowHeight: wlRowHeight, Selected: -1, Marked: s.watchMarked},
 	}
@@ -438,7 +451,23 @@ func (wl *watchlist) measure(gtx layout.Context, th *kit.Theme) {
 	pad := gtx.Dp(wlCellPad)
 	for c := wlLast; c < wlCols; c++ {
 		wl.widths[c] = max(widest[c]+pad, wl.titleW[c]+pad+gtx.Dp(wlTitleShift))
-		wl.table.Cols[c].Width = unit.Dp(float32(wl.widths[c]) / max(gtx.Metric.PxPerDp, 1e-6))
+	}
+}
+
+// fit gives the table its columns in a panel of width px: all of them, or without Chg when the symbols
+// would have less than wlSymbolRoom beside the numbers.
+func (wl *watchlist) fit(gtx layout.Context, width int) {
+	wl.shown = wlAllCols
+	if width-wl.widths[wlLast]-wl.widths[wlChg]-wl.widths[wlPct] < gtx.Dp(wlSymbolRoom) {
+		wl.shown = wlWithoutChg
+	}
+	wl.table.Cols = wl.table.Cols[:len(wl.shown)]
+	for k, c := range wl.shown {
+		col := kit.Col{Right: c != wlSymbol}
+		if c != wlSymbol {
+			col.Width = unit.Dp(float32(wl.widths[c]) / max(gtx.Metric.PxPerDp, 1e-6))
+		}
+		wl.table.Cols[k] = col
 	}
 }
 
@@ -728,6 +757,7 @@ func (s *Shell) layoutWatchlist(gtx layout.Context, r image.Rectangle) {
 	gtx.Constraints = layout.Constraints{Max: size}
 	cols := watchColoursOf(th)
 	wl.measure(gtx, th)
+	wl.fit(gtx, size.X)
 
 	s.layoutWatchHeadRow(gtx, size.X)
 	top := gtx.Dp(wlHeadHeight)
@@ -818,7 +848,8 @@ func (s *Shell) layoutWatchTitles(gtx layout.Context, width int, cols watchColou
 	y := (height - line - textH) / 2
 	box := dp(wlSortBox)
 	right := width // where the column ends
-	for c := wlCols - 1; c >= 0; c-- {
+	for k := len(wl.shown) - 1; k >= 0; k-- {
+		c := wl.shown[k]
 		b := &wl.titles[c]
 		b.Label = wlTitles[c]
 		sorted := wl.sortBy == c
@@ -887,6 +918,11 @@ func (s *Shell) layoutWatchCell(gtx layout.Context, sec, i, col int, st kit.RowS
 		return layout.Dimensions{}
 	}
 	sc := wl.secs[sec]
+	edges := wl.table.Edges()
+	if col < 0 || col >= len(wl.shown) || len(edges) == 0 {
+		return layout.Dimensions{}
+	}
+	col = wl.shown[col] // which of the columns it is
 	// The symbol's column starts 8 inside the table's padding, at 16 from the panel's left.
 	indent := dp(wlSymbolLeft) - dp(wlCellPad)
 	if sc.n == 0 { // the line that says the list is empty, over all columns
@@ -898,7 +934,7 @@ func (s *Shell) layoutWatchCell(gtx layout.Context, sec, i, col int, st kit.RowS
 			text = wlEmptySection
 		}
 		lgtx := gtx
-		lgtx.Constraints = layout.Constraints{Max: image.Pt(max(0, wl.table.Edges()[wlCols]-2*dp(wlSymbolLeft)), gtx.Constraints.Max.Y)}
+		lgtx.Constraints = layout.Constraints{Max: image.Pt(max(0, edges[len(edges)-1]-2*dp(wlSymbolLeft)), gtx.Constraints.Max.Y)}
 		defer op.Offset(image.Pt(indent, 0)).Push(gtx.Ops).Pop()
 		d := th.Label(lgtx, text, kit.Roomy, th.Muted)
 		return layout.Dimensions{Size: image.Pt(indent+d.Size.X, d.Size.Y)}

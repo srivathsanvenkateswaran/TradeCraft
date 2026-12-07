@@ -1079,3 +1079,34 @@ func TestALongListName(t *testing.T) {
 		t.Errorf("the name's button is at %v and + at %v", name, add)
 	}
 }
+
+// Numbers that leave the symbols too little room cost the Chg column, which comes back with the room.
+func TestLongNumbersLeaveTheSymbolsRoom(t *testing.T) {
+	ts := watchShell(t, twoLists, 1)
+	side := ts.regions.side
+	ts.setQuotes(map[string]Quote{"BINANCE:BTCUSDT": quote(47884.32, 3.14), "BINANCE:ETHUSDT": quote(0.00002314, -10.36)})
+	ts.w.Frame()
+	if _, ok := findIn(ts.w, side, "Chg"); ok {
+		t.Error("the Chg column is there with prices of eight decimals in a panel of 300")
+	}
+	for _, text := range []string{"Symbol", "Last", "Chg%", "ETHUSDT", "0.00002314", "−10.36%", "47,884.32"} {
+		if _, ok := findIn(ts.w, side, text); !ok {
+			t.Errorf("the panel doesn't show %s", text)
+		}
+	}
+	if _, ok := findIn(ts.w, side, "−0.00000267"); ok {
+		t.Error("the change is drawn without its column")
+	}
+	if e := ts.watchlist.table.Edges(); len(e) != 4 || e[1] < wlSymbolRoom {
+		t.Errorf("the columns are %v, want three and %d for the symbols at least", e, wlSymbolRoom)
+	}
+	// With shorter numbers it is back.
+	ts.setQuotes(sortQuotes)
+	ts.w.Frame()
+	if _, ok := findIn(ts.w, side, "Chg"); !ok {
+		t.Error("the Chg column didn't come back")
+	}
+	if e := ts.watchlist.table.Edges(); len(e) != 5 {
+		t.Errorf("the columns are %v, want four", e)
+	}
+}
