@@ -28,6 +28,7 @@ import (
 	"tradecraft/internal/filelock"
 	"tradecraft/internal/jsonx"
 	"tradecraft/internal/marketinfo"
+	"tradecraft/internal/paths"
 	"tradecraft/internal/providers"
 	"tradecraft/internal/server"
 	"tradecraft/internal/store"
@@ -93,35 +94,11 @@ func (p Paths) errNoCustom() error {
 	return fmt.Errorf("custom indicators load from the TradeCraft folder's custom/, and %s. Set --root DIR or TRADECRAFT_ROOT", p.Problem)
 }
 
-// IsCheckout reports whether dir is a TradeCraft checkout: a go.mod declaring `module tradecraft`
-// and web/embed.go. (web/index.html alone matches any web project.)
-func IsCheckout(dir string) bool {
-	if _, err := os.Stat(filepath.Join(dir, "web", "embed.go")); err != nil {
-		return false
-	}
-	b, err := os.ReadFile(filepath.Join(dir, "go.mod"))
-	if err != nil {
-		return false
-	}
-	for _, line := range strings.Split(string(b), "\n") {
-		if f := strings.Fields(line); len(f) == 2 && f[0] == "module" && f[1] == "tradecraft" {
-			return true
-		}
-	}
-	return false
-}
+// IsCheckout reports whether dir is a TradeCraft checkout (see paths.IsCheckout).
+func IsCheckout(dir string) bool { return paths.IsCheckout(dir) }
 
 // checkoutAbove is the first TradeCraft checkout from dir up, or "".
-func checkoutAbove(dir string) string {
-	for d := dir; ; d = filepath.Dir(d) {
-		if IsCheckout(d) {
-			return d
-		}
-		if filepath.Dir(d) == d {
-			return ""
-		}
-	}
-}
+func checkoutAbove(dir string) string { return paths.CheckoutAbove(dir) }
 
 func absPath(p string) string {
 	if abs, err := filepath.Abs(p); err == nil {
