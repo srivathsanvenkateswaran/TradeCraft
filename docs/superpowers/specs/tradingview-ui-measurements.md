@@ -975,7 +975,8 @@ Not measured, with the value the chart uses:
 - (P) A pane's tags that would overlap are drawn as they are; Lightweight Charts moves them apart.
 - (P) The RSI's fill isn't drawn: a Study has no fill yet.
 - Histogram column widths at three spacings and Parabolic SAR's dots: the widget's AAPL daily chart wasn't zoomed. The chart keeps the volume's column widths and dots of 1.5 dp (browser).
-- The scale of a pane in Percent and Indexed: each pane keeps its own price scale.
+- The scale of a pane in Percent and Indexed: each pane keeps its own price scale, in prices.
+- (P) A pane's smallest height. The chart has none: in a low window an indicator pane can be a few pixels high while the price pane keeps its 10 px minimum. TradingView's minimum wasn't measured.
 
 ---
 

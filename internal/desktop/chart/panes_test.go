@@ -1,6 +1,7 @@
 package chart
 
 import (
+	"bytes"
 	"image"
 	"image/color"
 	"math"
@@ -135,18 +136,31 @@ func TestPanesAreClosedUp(t *testing.T) {
 	}
 }
 
-// A pane's scale fits its studies' values in view, with the price scale's margins, and a histogram's 0. It
-// measures in prices whatever the price pane's mode.
+// A pane's scale fits its studies' values in view, with the price scale's margins, and a histogram's 0 when
+// it has a value in view. It measures in prices the right way up whatever the price pane's mode, and whether
+// that is inverted.
 func TestPaneScaleFitsItsSeries(t *testing.T) {
 	rsi := rsiStudy(2000, 1)
 	hist := Study{ID: "h", Pane: 2, Series: []Series{{Kind: HistogramSeries, Values: rising(2000, 10)}}}
+	// A histogram whose values are all left of the view, beside the RSI: its 0 isn't on the scale.
+	gone := rsiStudy(2000, 3)
+	early := rising(2000, 10)
+	for i := 1000; i < 2000; i++ {
+		early[i] = nan
+	}
+	gone.Series = append(gone.Series, Series{Kind: HistogramSeries, Values: early})
 	c := testChart()
-	c.SetStudies([]Study{rsi, hist})
+	c.SetStudies([]Study{rsi, hist, gone})
 	var r input.Router
 	var ops op.Ops
 	layoutFrame(c, &r, &ops)
-	for _, mode := range []scale.Mode{scale.Normal, scale.Percent} {
+	for _, tc := range []struct {
+		mode     scale.Mode
+		inverted bool
+	}{{scale.Normal, false}, {scale.Percent, false}, {scale.Log, false}, {scale.Normal, true}, {scale.Log, true}} {
+		mode := tc.mode
 		c.SetMode(mode)
+		c.SetInverted(tc.inverted)
 		c.Pan(300)
 		layoutFrame(c, &r, &ops)
 		f := &c.last
@@ -155,15 +169,24 @@ func TestPaneScaleFitsItsSeries(t *testing.T) {
 		for _, v := range rsi.Series[0].Values[f.lo : right+1] {
 			lo, hi = min(lo, v), max(hi, v)
 		}
+		if f.ps.Conv.Mode != mode || f.ps.Inverted != tc.inverted {
+			t.Fatalf("%v inverted %v: the price pane is %v, inverted %v", mode, tc.inverted, f.ps.Conv.Mode, f.ps.Inverted)
+		}
 		p := &f.panes[0]
-		if p.ps.Min != lo || p.ps.Max != hi || p.ps.Conv != (scale.Conv{}) || p.ps.MarginTop != scale.MarginTop || p.ps.H != p.h {
-			t.Errorf("%v: the RSI's scale is %+v, its values in view %v to %v", mode, p.ps, lo, hi)
+		if p.ps.Min != lo || p.ps.Max != hi || p.ps.Conv != (scale.Conv{}) || p.ps.Inverted || p.ps.MarginTop != scale.MarginTop || p.ps.H != p.h {
+			t.Errorf("%v inverted %v: the RSI's scale is %+v, its values in view %v to %v", mode, tc.inverted, p.ps, lo, hi)
+		}
+		if p.ps.Y(hi) >= p.ps.Y(lo) {
+			t.Errorf("%v inverted %v: the RSI's high is at %v, its low at %v", mode, tc.inverted, p.ps.Y(hi), p.ps.Y(lo))
 		}
 		if len(p.ticks) == 0 || p.ticks[0].Label != scale.FormatPrice(p.ticks[0].Price) {
 			t.Errorf("%v: the RSI's ticks are %+v", mode, p.ticks)
 		}
 		if h := &f.panes[1]; h.ps.Min != 0 || h.ps.Max != hist.Series[0].Values[right] {
 			t.Errorf("%v: the histogram's scale is %v to %v", mode, h.ps.Min, h.ps.Max)
+		}
+		if g := &f.panes[2]; g.ps.Min != lo || g.ps.Max != hi {
+			t.Errorf("%v: with a histogram left of the view the scale is %v to %v, want %v to %v", mode, g.ps.Min, g.ps.Max, lo, hi)
 		}
 	}
 }
@@ -179,16 +202,20 @@ func TestPaneLevels(t *testing.T) {
 	withLevels := dump(&c.body).sum
 	f := &c.last
 	g := f.inPane(0)
-	var o op.Ops
-	c.studyLevels(&o, &g, &c.studies[0])
 	lw := f.lineWidth()
 	var rows []int
-	for _, rc := range c.batch.levels {
-		if rc.y1-rc.y0 != lw || rc.x1-rc.x0 > lw {
-			t.Fatalf("a level's dash is %v", rc)
-		}
-		if !slices.Contains(rows, rc.y0) {
-			rows = append(rows, rc.y0)
+	for _, v := range c.studies[0].Levels { // batch's levels has the last level's dashes
+		one := c.studies[0]
+		one.Levels = []float64{v}
+		var o op.Ops
+		c.studyLevels(&o, &g, &one)
+		for _, rc := range c.batch.levels {
+			if rc.y1-rc.y0 != lw || rc.x1-rc.x0 > lw {
+				t.Fatalf("a level's dash is %v", rc)
+			}
+			if !slices.Contains(rows, rc.y0) {
+				rows = append(rows, rc.y0)
+			}
 		}
 	}
 	want := []int{g.px(g.ps.Y(30)) - lw/2, g.px(g.ps.Y(70)) - lw/2}
@@ -198,6 +225,30 @@ func TestPaneLevels(t *testing.T) {
 	if l := c.batch.levels; l[0].x0 != 0 || l[1].x0 != 4*lw {
 		t.Errorf("the dashes start at %d and %d", l[0].x0, l[1].x0)
 	}
+	// With BatchPaths each level is a path of its own: no path reaches from 30 to 70. The separators are a
+	// clip.Rect each in both drawings.
+	c.BatchPaths = true
+	var paths, each op.Ops
+	c.studyLevels(&paths, &g, &c.studies[0])
+	for _, v := range c.studies[0].Levels {
+		one := c.studies[0]
+		one.Levels = []float64{v}
+		c.studyLevels(&each, &g, &one)
+	}
+	if dump(&paths).sum != dump(&each).sum {
+		t.Error("with BatchPaths the levels aren't filled one by one")
+	}
+	c.SetStudies([]Study{rsiStudy(2000, 1), macdStudy(2000, 2)})
+	layoutFrame(c, &r, &ops)
+	gtx := testContext()
+	var seps, want2 op.Ops
+	gtx.Ops = &seps
+	c.drawPanes(gtx, &c.last)
+	fillEach(&want2, c.batch.separators, c.Theme.PaneSeparator)
+	if len(c.batch.separators) != 2 || !bytes.HasSuffix(opsData(&seps), opsData(&want2)) {
+		t.Errorf("with BatchPaths the %d separators aren't a clip.Rect each", len(c.batch.separators))
+	}
+	c.BatchPaths = false
 	if p := dash.Level(float64(lw)); !slices.Equal(p, dash.Pattern{float64(lw), float64(3 * lw)}) {
 		t.Errorf("the pattern is %v, not one in four", p)
 	}
@@ -245,6 +296,24 @@ func TestPaneLastValueTags(t *testing.T) {
 	}
 	if tags = c.paneTags(f, 2, nil); len(tags) != 1 || tags[0].label != "472.00 K" {
 		t.Errorf("the volume pane's tags are %+v", tags)
+	}
+	// A series whose values are all left of the view has no tag, and a pane where no series has one in view
+	// has none at all.
+	early := rising(2000, 10)
+	for i := 1000; i < 2000; i++ {
+		early[i] = nan
+	}
+	beside := rsiStudy(2000, 1)
+	beside.Series = append(beside.Series, Series{Kind: HistogramSeries, Color: Dark.Up, Values: early})
+	alone := Study{ID: "e", Pane: 2, Series: []Series{{Kind: LineSeries, Color: Dark.Up, Values: early}}}
+	c.SetStudies([]Study{beside, alone})
+	layoutFrame(c, &r, &ops)
+	f = &c.last
+	if tags := c.paneTags(f, 0, nil); len(tags) != 1 || tags[0].col != beside.Series[0].Color {
+		t.Errorf("beside a series left of the view the tags are %+v", tags)
+	}
+	if tags := c.paneTags(f, 1, nil); !f.panes[1].empty || len(tags) != 0 {
+		t.Errorf("a pane with no value in view (empty %v) has the tags %+v", f.panes[1].empty, tags)
 	}
 	// A tag that would be partly over the pane's bottom is moved up into it.
 	if y := intoPane(f.panes[0].h-1, f.panes[0].h); y != f.panes[0].h-tagHalf {

@@ -194,10 +194,14 @@ type axisTag struct {
 
 // paneTags appends to dst a tag with the last value in view of each line and histogram of the studies drawn
 // in indicator pane k, in the colour the series has there, as the browser's lastValueVisible for panes
-// above 0. Dots have none. A tag that is partly outside the pane is moved into it.
+// above 0. Dots have none, nor a series without a value in view, nor a pane without a scale. A tag that is
+// partly outside the pane is moved into it.
 func (c *Chart) paneTags(f *frame, k int, dst []axisTag) []axisTag {
 	dst = dst[:0]
 	p := &f.panes[k]
+	if p.empty {
+		return dst
+	}
 	for i := range c.studies {
 		s := &c.studies[i]
 		if !c.drawsOn(s, p.pane) {
@@ -208,7 +212,7 @@ func (c *Chart) paneTags(f *frame, k int, dst []axisTag) []axisTag {
 			if sr.Kind == DotsSeries {
 				continue
 			}
-			for at := min(f.hi, len(sr.Values)-1); at >= 0; at-- {
+			for at := min(f.hi, len(sr.Values)-1); at >= f.lo; at-- {
 				if v := sr.Values[at]; finite(v) {
 					col := sr.Color
 					if sr.Kind == HistogramSeries {

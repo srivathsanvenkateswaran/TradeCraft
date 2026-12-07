@@ -39,8 +39,10 @@ func (c *Chart) drawPanes(gtx layout.Context, f *frame) {
 		t.Pop()
 	}
 	b := &c.batch
+	// A clip.Rect each in both drawings: one path of them would have a stencil as tall as the panes for a
+	// few rows.
 	b.separators = f.separators(b.separators)
-	c.fillRects(ops, b.separators, c.Theme.PaneSeparator)
+	fillEach(ops, b.separators, c.Theme.PaneSeparator)
 }
 
 // axisTicks draws the tick labels of f's price scale on its price axis.
@@ -54,20 +56,18 @@ func (c *Chart) axisTicks(gtx layout.Context, f *frame) {
 
 // studyLevels draws a study's levels as dotted lines across the plot, without a label, under its series
 // (Series.paneViews puts the price lines first). They lie on whole pixel rows, as the last-price line does.
+// Each level is filled on its own, so that with BatchPaths no path reaches from one level to another and
+// has a stencil as tall as the space between them. batch's levels has the last one's dashes.
 func (c *Chart) studyLevels(ops *op.Ops, f *frame, s *Study) {
-	if len(s.Levels) == 0 {
-		return
-	}
 	lw := f.lineWidth()
 	b := &c.batch
-	b.levels = b.levels[:0]
 	for _, v := range s.Levels {
 		if finite(v) {
 			y := f.px(f.ps.Y(v))
-			b.levels = c.dashedH(b.levels, 0, f.plot.Dx(), y-lw/2, lw, dash.Level(float64(lw)))
+			b.levels = c.dashedH(b.levels[:0], 0, f.plot.Dx(), y-lw/2, lw, dash.Level(float64(lw)))
+			c.fillRects(ops, b.levels, c.Theme.Muted)
 		}
 	}
-	c.fillRects(ops, b.levels, c.Theme.Muted)
 }
 
 // crosshairLines appends the crosshair's dashes to dst: the horizontal line in the pane the pointer is in,

@@ -1,6 +1,6 @@
-// That a histogram's 0 is on the price scale, when the histogram has values, is from TradingView
+// That a histogram's 0 is on the price scale, when the histogram has values in view, is from TradingView
 // Lightweight Charts, Apache-2.0, src/model/series.ts (_autoscaleInfoImpl merges the histogram's base
-// into its range).
+// into its range, and has no range without a value in the visible bars).
 
 package chart
 
@@ -190,7 +190,7 @@ func (f *frame) studyDrawn(n int) (lo, hi int) {
 }
 
 // studySpan widens lo..hi to the values of the studies on the pane that are in f's view, which are those
-// in the strict visible range, as the bars are. A histogram's span includes its 0.
+// in the strict visible range, as the bars are. A histogram's span includes its 0 when it has a value there.
 func (c *Chart) studySpan(f *frame, pane int, lo, hi float64) (float64, float64) {
 	_, right := f.view.Strict()
 	for i := range c.studies {
@@ -200,12 +200,13 @@ func (c *Chart) studySpan(f *frame, pane int, lo, hi float64) (float64, float64)
 		}
 		for j := range s.Series {
 			sr := &s.Series[j]
+			seen := false
 			for _, v := range sr.Values[min(f.lo, len(sr.Values)):min(right+1, len(sr.Values))] {
 				if finite(v) {
-					lo, hi = math.Min(lo, v), math.Max(hi, v)
+					lo, hi, seen = math.Min(lo, v), math.Max(hi, v), true
 				}
 			}
-			if sr.Kind == HistogramSeries && len(sr.Values) > 0 {
+			if sr.Kind == HistogramSeries && seen {
 				lo, hi = math.Min(lo, 0), math.Max(hi, 0)
 			}
 		}
