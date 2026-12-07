@@ -149,7 +149,7 @@ func (c *Chart) drawBody(gtx layout.Context, f *frame) {
 	if f.lineIdx >= 0 {
 		y := f.px(f.ps.Y(c.disp.bars[f.lineIdx].Close))
 		b.dash = c.dashedH(b.dash, 0, f.plot.Dx(), y-lw/2, lw, dash.Dashed(float64(lw)))
-		c.fillRects(ops, b.dash, c.barColor(f.lineIdx))
+		c.fillRects(ops, b.dash, c.barColor(f, f.lineIdx))
 	}
 
 	c.drawVolume(ops, f)

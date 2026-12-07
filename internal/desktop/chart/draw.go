@@ -42,6 +42,7 @@ type batch struct {
 	pfRings                        []rect       // the boxes with an O
 	upVol, downVol, grid, dash     []rect
 	base                           []rect // see baseLine
+	level                          []rect // Baseline's base line
 	volRest, volCut, volOver       []rect // see drawVolume
 	xs                             []float64
 	cols                           []scale.Column
@@ -66,14 +67,22 @@ func (c *Chart) Layout(gtx layout.Context) layout.Dimensions {
 	return layout.Dimensions{Size: size}
 }
 
-// barColor is the colour of display bar i, which its price line and label have too. Where the
+// barColor is the colour of display bar i in f, which its price line and label have too. Where the
 // whole line has one colour it is that.
-func (c *Chart) barColor(i int) color.NRGBA {
+//
+// For Baseline it goes by the bar's price against the base's. With the scale inverted that isn't the
+// colour the line has there, which goes by the side of the base on screen. TradingView has both.
+func (c *Chart) barColor(f *frame, i int) color.NRGBA {
+	var up bool
 	switch c.disp.typ {
 	case Line, LineMarkers, StepLine, Area:
 		return c.Theme.Accent
+	case Baseline:
+		up = c.disp.bars[i].Close >= f.basePrice()
+	default:
+		up = c.disp.up(i)
 	}
-	if c.disp.up(i) {
+	if up {
 		return c.Theme.Up
 	}
 	return c.Theme.Down
@@ -99,7 +108,7 @@ func (c *Chart) drawVolume(ops *op.Ops, f *frame) {
 	b, th := &c.batch, &c.Theme
 	var line color.NRGBA
 	if len(b.dash) > 0 {
-		line = c.barColor(f.lineIdx)
+		line = c.barColor(f, f.lineIdx)
 	}
 	for _, v := range []struct {
 		cols []rect

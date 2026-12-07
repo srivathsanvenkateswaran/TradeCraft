@@ -49,7 +49,7 @@ func (c *Chart) drawOverlay(gtx layout.Context, f *frame) {
 				paint.FillShape(ops, col, clip.Outline{Path: p.End()}.Op())
 			}
 			dot(r+float32(crossMarkerBorder*f.ratio), c.Theme.Bg)
-			dot(r, c.barColor(f.hover))
+			dot(r, c.barColor(f, f.hover))
 		}
 		pc.Pop()
 	}

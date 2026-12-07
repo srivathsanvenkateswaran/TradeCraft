@@ -136,16 +136,6 @@ func TestDisplayPerType(t *testing.T) {
 		if typ == PointFigure != slices.Equal(d.cols, cols) {
 			t.Errorf("%s: %d columns", typ.ID(), len(d.cols))
 		}
-		wantBase := 0.0
-		if typ == Baseline {
-			wantBase = raw[2850].Close
-		}
-		if d.base != wantBase {
-			t.Errorf("%s: base %v, want %v", typ.ID(), d.base, wantBase)
-		}
-	}
-	if d := buildDisplay(Baseline, raw[:20], 0); d.base != raw[0].Close {
-		t.Errorf("baseline of 20 bars: base %v, want the first close", d.base)
 	}
 }
 

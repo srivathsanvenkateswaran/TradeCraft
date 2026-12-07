@@ -410,7 +410,7 @@ func TestVolumeIsOverTheSeriesAsInTheBrowser(t *testing.T) {
 					layer(series, th.Down, b.down, b.downBorder)
 					dashes := map[image.Point]color.NRGBA{}
 					y := f.px(f.ps.Y(c.disp.bars[f.lineIdx].Close)) - 1
-					layer(dashes, c.barColor(f.lineIdx), c.dashedH(nil, 0, f.plot.Dx(), y, 2, dash.Dashed(2)))
+					layer(dashes, c.barColor(f, f.lineIdx), c.dashedH(nil, 0, f.plot.Dx(), y, 2, dash.Dashed(2)))
 					maps.Copy(series, dashes)
 					volume := map[image.Point]color.NRGBA{}
 					layer(volume, withAlpha(th.Up, th.VolumeAlpha), b.upVol)
@@ -467,7 +467,8 @@ func near(a, b color.RGBA, tol uint8) bool {
 // The fills of Area and Baseline over the plain background are what Chrome shows, in every row:
 // a canvas interpolates and blends the gamma-encoded values. The colours in chrome are from
 // screenshots of the browser UI with the same bars, by device pixel row at 2×. They confirm the
-// formula that the other rows are checked with.
+// formula that the other rows are checked with. The browser has Baseline's base at the close 150 bars
+// from the end and not in the middle, so for that only the formula is compared with them.
 func TestTranslucentPixelsMatchTheBrowserInFills(t *testing.T) {
 	const tol = 2
 	for _, tc := range []struct {
@@ -489,7 +490,7 @@ func TestTranslucentPixelsMatchTheBrowserInFills(t *testing.T) {
 				size := at.layout(t, c, &ops, goldenSize)
 				f := &c.last
 				chrome := tc.chrome
-				if scale != 2 || at.spacing != 0 && tc.typ == Baseline { // the base is in another row there
+				if scale != 2 || at.spacing != 0 && tc.typ == Baseline { // the browser's base is in another row there
 					chrome = nil
 				}
 				if f.plotH != 572 {
@@ -501,9 +502,10 @@ func TestTranslucentPixelsMatchTheBrowserInFills(t *testing.T) {
 				img := renderOps(t, &ops, size)
 
 				// The fill in each row, as a canvas draws it.
-				h, base := float64(f.plot.Dy()), f.ps.Y(c.disp.base)*f.ratio
+				h := float64(f.plot.Dy())
+				base := h / 2
 				th := &c.Theme
-				inBrowser := func(y int) color.RGBA {
+				inBrowser := func(y int, base float64) color.RGBA {
 					c0, c1, at := th.AreaTop, th.AreaBottom, (float64(y)+0.5)/h
 					if tc.typ == Baseline {
 						if c0, c1, at = th.BaseTopFill1, th.BaseTopFill2, (float64(y)+0.5)/base; at >= 1 {
@@ -514,8 +516,21 @@ func TestTranslucentPixelsMatchTheBrowserInFills(t *testing.T) {
 					over := func(v, bg uint8) uint8 { return uint8(math.Round(float64(v)*a + float64(bg)*(1-a))) }
 					return color.RGBA{over(c0.R, th.Bg.R), over(c0.G, th.Bg.G), over(c0.B, th.Bg.B), 255}
 				}
+				if tc.typ == Baseline {
+					inWeb := f.ps.Y(c.disp.bars[len(c.disp.bars)-150].Close) * f.ratio
+					for y, want := range chrome {
+						if got := inBrowser(y, inWeb); !near(got, want, 1) {
+							t.Errorf("the formula gives %v for row %d with the base at %v, Chrome %v", got, y, inWeb, want)
+						}
+					}
+					chrome = nil
+				}
 				grid := image.NewGray(f.plot)
-				for _, r := range c.batch.grid {
+				lines := c.batch.grid
+				if tc.typ == Baseline {
+					lines = slices.Concat(lines, c.batch.level)
+				}
+				for _, r := range lines {
 					draw.Draw(grid, image.Rect(r.x0, r.y0, r.x1, r.y1), image.White, image.Point{}, draw.Src)
 				}
 				price := f.px(f.ps.Y(c.disp.bars[f.last].Close))
@@ -554,7 +569,7 @@ func TestTranslucentPixelsMatchTheBrowserInFills(t *testing.T) {
 						}
 						got := img.RGBAAt(x, y)
 						if over {
-							want = inBrowser(y)
+							want = inBrowser(y, base)
 							filled++
 							if chrome, ok := chrome[y]; ok {
 								seen[y] = true
@@ -577,6 +592,75 @@ func TestTranslucentPixelsMatchTheBrowserInFills(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// Either way up, Baseline's line is in the up colour above the middle of the plot and in the down colour
+// below it, and the base line is dotted there. The label and the price line of the last price go by the
+// price at the middle.
+func TestBaselinePixels(t *testing.T) {
+	rgba := func(c color.NRGBA) color.RGBA { return color.RGBA{c.R, c.G, c.B, 255} }
+	labels := map[[2]bool]bool{}
+	for _, inverted := range []bool{false, true} {
+		seen := [2]int{}                               // points of the line above and below the middle
+		for _, part := range []float64{0, -0.4, 0.4} { // of the range, by which it is moved
+			c := goldenChart(goldenCase{Type: Baseline, Theme: Light, Inverted: inverted})
+			var ops op.Ops
+			size := layoutChart(t, c, &ops, goldenSize, 2)
+			c.SetAutoScale(false)
+			by := part * (c.manual.Max - c.manual.Min)
+			c.manual.Min, c.manual.Max = c.manual.Min+by, c.manual.Max+by
+			c.hovering = false
+			ops.Reset()
+			c.Layout(layout.Context{Ops: &ops, Constraints: layout.Exact(size), Metric: unit.Metric{PxPerDp: 2, PxPerSp: 2}})
+			img := renderOps(t, &ops, size)
+			f, th := &c.last, &c.Theme
+			mid := float32(f.plot.Dy()) / 2
+			priceRow := float32(f.ps.Y(c.disp.bars[f.lineIdx].Close) * f.ratio)
+			for _, p := range linePoints(nil, f, &c.disp, false) {
+				if p.X < 1000 || p.X > float32(f.plot.Dx()-1) || p.Y < 10 || p.Y > 0.8*float32(f.plot.Dy()) || // the legend, the volume
+					max(p.Y-mid, mid-p.Y) < 10 || max(p.Y-priceRow, priceRow-p.Y) < 4 {
+					continue
+				}
+				want, side := th.Up, 0
+				if p.Y > mid {
+					want, side = th.Down, 1
+				}
+				seen[side]++
+				if got := img.RGBAAt(int(p.X), int(p.Y)); !near(got, rgba(want), 60) { // it can be a corner
+					t.Fatalf("inverted %v, moved %v: the line is %v at %v, want %v", inverted, part, got, p, want)
+				}
+			}
+			x := f.plot.Dx() - 8 // right of the line, where nothing is under the base line
+			for dx := range 8 {
+				want := th.Bg
+				if (x+dx)%4 < 2 {
+					want = th.BaselineLevel
+				}
+				for _, y := range []int{int(mid) - 1, int(mid)} {
+					if got := img.RGBAAt(x+dx, y); !near(got, rgba(want), 2) {
+						t.Errorf("inverted %v, moved %v: the base line's pixel (%d,%d) is %v, want %v", inverted, part, x+dx, y, got, want)
+					}
+				}
+			}
+			above := priceRow < mid // on screen
+			want := th.Down
+			if above != inverted {
+				want = th.Up
+			}
+			labels[[2]bool{inverted, above}] = true
+			if f.labelShows(float64(priceRow)/f.ratio, 0) {
+				if got := img.RGBAAt(f.plot.Max.X+f.px(5), min(max(int(priceRow), 16), f.plot.Dy()-48)); !near(got, rgba(want), 8) {
+					t.Errorf("inverted %v, price above the base line %v: the label is %v, want %v", inverted, above, got, want)
+				}
+			}
+		}
+		if min(seen[0], seen[1]) < 20 {
+			t.Errorf("inverted %v: only looked at %v points", inverted, seen)
+		}
+	}
+	if len(labels) != 4 {
+		t.Errorf("only saw the price in %v", labels)
 	}
 }
 
@@ -720,7 +804,7 @@ func TestLastPriceLabelPixels(t *testing.T) {
 					}
 					f := &c.last
 					img := draw(20)
-					col := c.barColor(f.tagIdx)
+					col := c.barColor(f, f.tagIdx)
 					fill := color.RGBA{col.R, col.G, col.B, 255}
 					row := f.priceTagBox(f.ps.Y(c.disp.bars[f.tagIdx].Close), 0, 0)
 					top, h := row.Min.Y, row.Dy()
@@ -898,7 +982,7 @@ func TestCrosshairMarkerPixels(t *testing.T) {
 				if !ok {
 					t.Fatal("no marker")
 				}
-				col, bg := c.barColor(f.hover), c.Theme.Bg
+				col, bg := c.barColor(f, f.hover), c.Theme.Bg
 				dot, ring := color.RGBA{col.R, col.G, col.B, 255}, color.RGBA{bg.R, bg.G, bg.B, 255}
 				border := 2 * ratio
 				dots, rings := 0, 0
@@ -1055,12 +1139,12 @@ func TestStripsDrawLikeOnePath(t *testing.T) {
 				f, b := &c.last, &c.batch
 				bands := solid(f.plot.Dy(), Dark.Accent)
 				paths := [][][]f32.Point{b.pieces} // the polygons of each path
-				strips := func() { fillPieces(&ops, f, b.pieces, float32(seriesLineWidth*f.ratio), bands) }
+				strips := func() { fillPieces(&ops, f, b.pieces, float32(seriesLineWidth(typ, f.view.Spacing)*f.ratio), bands) }
 				if typ == Area || typ == Baseline {
 					bands = b.bands
 					level := float32(f.plot.Dy())
 					if typ == Baseline {
-						y, _ := f.baseline(&c.disp)
+						y, _ := f.baseline()
 						level = float32(y)
 					}
 					paths = nil

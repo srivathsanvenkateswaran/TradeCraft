@@ -20,28 +20,38 @@ import (
 	"tradecraft/internal/series"
 )
 
-// Widths and sizes in dp. The first is in web/js/chart.js, which leaves the other two at
-// Lightweight Charts' defaults.
+// Widths and sizes in dp. The first is in web/js/chart.js, which leaves the second at Lightweight
+// Charts' default.
 const (
-	seriesLineWidth   = 2.0
-	baselineLineWidth = 3.0
-	markerRadius      = seriesLineWidth/2 + 2
+	lineTypeWidth = 2.0
+	markerRadius  = lineTypeWidth/2 + 2
 )
+
+// seriesLineWidth is how wide the line of type t is at that bar spacing, both in dp.
+//
+// Kagi's gets wider with the spacing, as on TradingView, and is the same for both directions. Seen there
+// were 1 px at a spacing of 3, 2 at 8.75, and 3, 4 and 5 further in, but not where the steps are. Here they
+// are where Lightweight Charts has them for the lines of bars (optimalBarWidth, 0.3 of the spacing rounded
+// down), which agrees with all of that: 2 from 6.7 on, 3 from 10, 4 from 13.3 and 5 from 16.7.
+func seriesLineWidth(t Type, spacing float64) float64 {
+	if t == Kagi {
+		return min(max(1, math.Floor(0.3*spacing)), 5)
+	}
+	return lineTypeWidth
+}
 
 // drawLine draws the types that are a line through the closes. For the others it does nothing.
 func (c *Chart) drawLine(ops *op.Ops, f *frame) {
 	d, b := &c.disp, &c.batch
-	width := seriesLineWidth * f.ratio
 	switch d.typ {
-	case Line, LineMarkers, StepLine, Kagi, Area:
-	case Baseline:
-		width = baselineLineWidth * f.ratio
+	case Line, LineMarkers, StepLine, Kagi, Area, Baseline:
 	default:
 		return
 	}
+	width := seriesLineWidth(d.typ, f.view.Spacing) * f.ratio
 	step := d.typ == StepLine || d.typ == Kagi
 	h := f.plot.Dy()
-	base, baseRow := f.baseline(d) // used by Baseline only
+	base, baseRow := f.baseline() // used by Baseline only
 
 	b.line, b.outline = b.line[:0], b.outline[:0]
 	b.above, b.below, b.corners = b.above[:0], b.below[:0], b.corners[:0]
@@ -93,6 +103,9 @@ func (c *Chart) drawLine(ops *op.Ops, f *frame) {
 		b.bands = theme.GradientBands(b.bands, base, float64(h), th.BaseBotFill1, th.BaseBotFill2, th.Bg, baseRow, h)
 		fillToLevel(ops, f, b.above, float32(base), b.bands)
 		fillToLevel(ops, f, b.below, float32(base), b.bands)
+		lw := f.lineWidth()
+		b.level = c.dashedH(b.level[:0], 0, f.plot.Dx(), f.px(f.plotH/2)-lw/2, lw, dash.Dotted(float64(lw)))
+		c.fillRects(ops, b.level, th.BaselineLevel)
 		fill(b.pieces, []theme.Band{{To: baseRow, First: th.Up, Last: th.Up}, {From: baseRow, To: h, First: th.Down, Last: th.Down}})
 	default:
 		fill(b.pieces, solid(h, th.Accent))
@@ -102,17 +115,16 @@ func (c *Chart) drawLine(ops *op.Ops, f *frame) {
 	}
 }
 
-// baseline is where Baseline's base price is in device pixels, or the edge of the plot it is
-// beyond, and the first pixel row that has the colours below it. As in a canvas gradient, that
-// depends on the row's centre. Without a base price all of the plot is above the base.
-func (f *frame) baseline(d *display) (y float64, row int) {
-	h := f.plot.Dy()
-	if !finite(d.base) {
-		return float64(h), h
-	}
-	y = min(max(f.ps.Y(d.base)*f.ratio, 0), float64(h))
-	return y, min(int(math.Ceil(y-0.5)), h)
+// baseline is where Baseline's base is in device pixels, and the first pixel row that has the colours
+// below it. As in a canvas gradient, that depends on the row's centre. As on TradingView the base is a
+// place and not a price: half way down the plot, wherever the prices are.
+func (f *frame) baseline() (y float64, row int) {
+	y = float64(f.plot.Dy()) / 2
+	return y, int(math.Ceil(y - 0.5))
 }
+
+// basePrice is the price at Baseline's base.
+func (f *frame) basePrice() float64 { return f.ps.Price(f.plotH / 2) }
 
 // eachRun calls do for each stretch of drawn bars that have a price, with a copy of f in which
 // only those are drawn (dlo to dhi).
