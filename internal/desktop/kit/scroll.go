@@ -7,6 +7,7 @@ import (
 	"gioui.org/gesture"
 	"gioui.org/io/event"
 	"gioui.org/io/pointer"
+	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -18,6 +19,9 @@ const (
 	scrollbarRadius = 4
 	leastThumb      = 24 // proposed (P): a long list's thumb would be too small to take hold of
 )
+
+// scrollbarName is what a scrollbar is called for screen readers, and for kittest's FindDescribed.
+const scrollbarName = "Scroll bar"
 
 // Scrollbar is the state of a scrollbar, which the caller keeps between frames. Its zero value is ready.
 //
@@ -98,6 +102,8 @@ func Scroll(gtx layout.Context, th *Theme, sb *Scrollbar, hovered bool, start, e
 
 	size := image.Pt(gtx.Dp(scrollbarWidth), gtx.Constraints.Max.Y)
 	area := clip.Rect{Max: size}.Push(gtx.Ops)
+	semantic.DescriptionOp(scrollbarName).Add(gtx.Ops)
+	semantic.EnabledOp(gtx.Enabled()).Add(gtx.Ops)
 	if gtx.Enabled() {
 		event.Op(gtx.Ops, sb)
 	}

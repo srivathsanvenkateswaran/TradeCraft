@@ -229,6 +229,9 @@ func (b *Button) update(gtx layout.Context) {
 		switch e := ev.(type) {
 		case key.FocusEvent:
 			b.focused, b.key = e.Focus, ""
+			// The focus came by Tab, which the button doesn't see, or back from a popup: the tooltip
+			// goes as for a key.
+			b.keyed = b.keyed || e.Focus
 		case key.Event:
 			b.keyed = true
 			switch {

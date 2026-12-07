@@ -98,8 +98,12 @@ func (h *Host) layoutToasts(gtx layout.Context, th *Theme) {
 		at := image.Pt(window.X-corner-size.X, bottom-size.Y)
 		t.rect = image.Rectangle{Min: at, Max: at.Add(size)}
 		if at.Y < 0 && i < len(kept)-1 {
-			t.rect = image.Rectangle{}
-			continue // the older ones have no room until the newer ones have gone
+			// It and the older ones wait until the newer ones have gone. A short older one that would
+			// fit isn't shown before it: they come in the order they were sent.
+			for j := range kept[:i+1] {
+				kept[j].rect = image.Rectangle{}
+			}
+			break
 		}
 		m = op.Record(gtx.Ops)
 		off := op.Offset(at).Push(gtx.Ops)

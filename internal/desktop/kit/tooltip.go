@@ -66,6 +66,8 @@ type tooltip struct {
 	hide    bool      // HideTip was
 
 	hangs   image.Rectangle // where what it is beside was last
+	located bool            // hangs is of this showing of the tip
+	window  image.Point     // the window's size then
 	last    time.Time       // when a tip showed last
 	hasLast bool
 }
@@ -94,7 +96,7 @@ func (h *Host) hover(gtx layout.Context, a Anchor, beside *Popup, tip Tip) {
 	if t.from != a || t.phase == tipLeaving || t.phase == tipNone {
 		// The pointer came. After another tip, this one is there at once.
 		warm := t.phase == tipShown || t.phase == tipLeaving || t.hasLast && gtx.Now.Sub(t.last) <= tipWarm
-		t.from, t.since, t.tip, t.keys = a, gtx.Now, Tip{}, ""
+		t.from, t.since, t.tip, t.keys, t.located = a, gtx.Now, Tip{}, "", false
 		t.phase = tipWaiting
 		if warm {
 			t.phase, t.start, t.instant = tipShown, gtx.Now, true
@@ -171,16 +173,19 @@ func (h *Host) layoutTip(gtx layout.Context, th *Theme) {
 		gtx.Execute(op.InvalidateCmd{At: now.Add(tipFrame)})
 	}
 
-	// While it fades out it stays where it was: what it was for may be gone.
-	if t.phase == tipShown {
+	// While it fades out it stays where it was: what it was for may be gone. While it shows, what it is for
+	// is looked for once, and again in a window of another size. The lookup reads the whole frame, which a
+	// chart with live prices draws again and again; and what moves away from under the pointer is left by
+	// it, which hides the tip.
+	window := gtx.Constraints.Max
+	if t.phase == tipShown && (!t.located || t.window != window) {
 		if r, ok := h.locate(gtx, t.from); ok {
 			if t.beside != nil {
 				r.Min.X, r.Max.X = t.beside.rect.Min.X, t.beside.rect.Max.X
 			}
-			t.hangs = r
+			t.hangs, t.located, t.window = r, true, window
 		}
 	}
-	window := gtx.Constraints.Max
 	margin := gtx.Dp(tipMargin)
 	cgtx := gtx
 	cgtx.Constraints = layout.Constraints{Max: image.Pt(max(0, window.X-2*margin), max(0, window.Y-2*margin))}

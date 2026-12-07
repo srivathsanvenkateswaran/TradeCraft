@@ -280,6 +280,24 @@ func (w *Window) Find(text string) (image.Rectangle, bool) {
 	return image.Rectangle{}, false
 }
 
+// FindDescribed is where the first thing of the last frame with that description is, whatever it is, if there
+// is one: a scrollbar is "Scroll bar".
+func (w *Window) FindDescribed(name string) (image.Rectangle, bool) {
+	var at image.Rectangle
+	found := false
+	var find func(n input.SemanticNode)
+	find = func(n input.SemanticNode) {
+		if !found && n.Desc.Description == name {
+			at, found = n.Desc.Bounds, true
+		}
+		for _, c := range n.Children {
+			find(c)
+		}
+	}
+	find(w.router.AppendSemantics(nil)[0])
+	return at, found
+}
+
 // FindButton is where the first button of the last frame with that name is, if there is one. A button's
 // name is its label, or its tooltip's name if it has only an icon.
 func (w *Window) FindButton(name string) (image.Rectangle, bool) {

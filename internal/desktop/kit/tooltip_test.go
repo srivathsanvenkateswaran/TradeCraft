@@ -385,21 +385,36 @@ func TestTipIsZero(t *testing.T) {
 	}
 }
 
-// A window with tooltips on its buttons allocates nothing in a frame without the pointer on one.
+// A window with tooltips on its buttons allocates nothing for them in a frame without the pointer on one: no
+// more than the same window whose button has no tooltip, which is what kittest's window and Gio's router
+// allocate for a button. With a tooltip showing, a frame shapes no text anew and doesn't read the frame a
+// second time to find the button: it allocates 3 more, measured, for the card that is drawn above the rest.
 func TestTooltipsCostNothingAtRest(t *testing.T) {
+	plain := row(t, 1, &Host{}, nil, &Button{Kind: Bar, Icon: icons.Indicators})
+	for range 3 {
+		plain.Frame()
+	}
+	base := testing.AllocsPerRun(20, plain.Frame)
+
 	h := &Host{}
 	a := &Button{Kind: Bar, Icon: icons.Indicators, Tip: Tip{Name: "Indicators", Keys: altT, Desc: "Lines worked out from the prices."}}
 	w := row(t, 1, h, nil, a)
 	for range 3 {
 		w.Frame()
 	}
-	if n := testing.AllocsPerRun(20, w.Frame); n > 4 {
-		t.Errorf("%v allocations for a frame at rest", n)
+	if n := testing.AllocsPerRun(20, w.Frame); n > base {
+		t.Errorf("%v allocations for a frame at rest, %v without the tooltip", n, base)
 	}
-	// With the tooltip there, a frame may shape nothing anew.
 	show(w, 30, 20)
-	if n := testing.AllocsPerRun(20, w.Frame); n > 16 {
-		t.Errorf("%v allocations for a frame with a tooltip", n)
+	w.Advance(time.Second)
+	for range 3 {
+		w.Frame()
+	}
+	if _, ok := w.Find("Indicators"); !ok {
+		t.Fatal("no tooltip")
+	}
+	if n := testing.AllocsPerRun(20, w.Frame); n > base+3 {
+		t.Errorf("%v allocations for a frame with a tooltip, %v without", n, base)
 	}
 }
 
@@ -446,5 +461,77 @@ func TestTypingHidesTheTooltip(t *testing.T) {
 	}
 	if f.Text() != "a" {
 		t.Errorf("the field has %q", f.Text())
+	}
+}
+
+// Tab hides the tooltip, as a key does: the focus goes to a button or a field without either of them
+// seeing a key.
+func TestTabHidesTheTooltip(t *testing.T) {
+	h := &Host{GOOS: "darwin"}
+	var fs FocusSet
+	th := NewTheme(theme.Dark, shaper)
+	th.Host = h
+	a := &Button{Kind: Bar, Label: "Indicators", Tip: Tip{Name: "Indicators and more"}}
+	b := &Button{Kind: Bar, Label: "Other"}
+	field := &TextField{Width: 100}
+	w := kittest.New(t, image.Pt(600, 300), 1, func(gtx layout.Context) {
+		bgtx := gtx
+		bgtx.Constraints.Min = image.Point{}
+		x := 10
+		for _, widget := range []layout.Widget{
+			func(gtx layout.Context) layout.Dimensions { return a.Layout(gtx, th) },
+			func(gtx layout.Context) layout.Dimensions { return field.Layout(gtx, th, &fs) },
+			func(gtx layout.Context) layout.Dimensions { return b.Layout(gtx, th) },
+		} {
+			off := op.Offset(image.Pt(x, 10)).Push(gtx.Ops)
+			x += widget(bgtx).Size.X + 10
+			off.Pop()
+		}
+		h.Layout(gtx, th)
+	})
+	shown := func() bool {
+		_, ok := w.Find("Indicators and more")
+		return ok
+	}
+	for _, to := range []string{"its own button", "a field", "another button"} {
+		w.Move(300, 200)
+		w.Advance(time.Second)
+		show(w, 30, 20)
+		if !shown() {
+			t.Fatalf("before Tab to %s: no tooltip", to)
+		}
+		w.Press(key.NameTab, 0)
+		w.Advance(time.Second)
+		if shown() {
+			t.Errorf("the tooltip is there after Tab to %s", to)
+		}
+	}
+	if !b.focused {
+		t.Error("the third Tab isn't at the last button")
+	}
+}
+
+// While a tooltip shows, the frame isn't read again to find its button: it is found when the tooltip comes,
+// and again when the window has another size.
+func TestTooltipLooksForItsButtonOnce(t *testing.T) {
+	h := &Host{GOOS: "darwin"}
+	b := &Button{Kind: Bar, Icon: icons.Indicators, Tip: Tip{Name: "Indicators"}}
+	w, _ := tipWindow(t, 1, h, image.Pt(100, 10), b)
+	show(w, 110, 20)
+	w.Advance(time.Second)
+	at := tipRect(t, w, 1, "Indicators", "")
+	lookups := h.lookups
+	if lookups == 0 {
+		t.Fatal("the button was never looked for")
+	}
+	for range 10 {
+		w.Frame() // as for live prices
+	}
+	if h.lookups != lookups || tipRect(t, w, 1, "Indicators", "") != at {
+		t.Errorf("%d lookups in 10 frames with a tooltip", h.lookups-lookups)
+	}
+	w.Resize(image.Pt(500, 300))
+	if h.lookups != lookups+1 {
+		t.Errorf("%d lookups after the window got another size", h.lookups-lookups)
 	}
 }

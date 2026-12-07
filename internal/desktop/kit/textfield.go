@@ -249,6 +249,7 @@ func (f *TextField) track(gtx layout.Context) {
 	case !focused:
 		gtx.Execute(op.InvalidateCmd{}) // see FocusSet.Typing
 	case !f.coming: // with Tab: as in a browser
+		f.keyed = true // the field saw no key, and the tooltip goes as for one
 		f.asked = requests.Add(1)
 		f.escaped, f.submitted = false, false
 		f.editor.SetCaret(f.editor.Len(), 0)

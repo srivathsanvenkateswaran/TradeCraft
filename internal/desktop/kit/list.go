@@ -281,15 +281,25 @@ func (l *List) layout(
 	for k, s := range l.slots {
 		if s.over && s.row >= 0 {
 			under := s.row
-			if y := int(l.wheelY); l.wheeled && y >= 0 && y < view {
+			switch y := int(l.wheelY); {
+			case l.wheeled && y >= 0 && y < view:
 				under = (off + y) / rowPx
+			case off != l.off && rowPx == l.rowPx:
+				// Move or ScrollTo, or the thumb: the rows went by under a pointer that rests, which is
+				// now over the row that many rows on. Where in its row it is isn't known, so by a part of
+				// a row this is the nearer one, until Gio says which it is, in the next frame.
+				under += int(math.Round(float64(off-l.off) / float64(rowPx)))
 			}
 			l.base = under - k
 		}
 		s.row = -1
 	}
 	l.wheeled = false
-	l.top, l.off, l.rowPx = float64(off)/float64(rowPx), off, rowPx
+	// Without rows the place is kept for when they are back, as after loading them again.
+	if n > 0 {
+		l.top = float64(off) / float64(rowPx)
+	}
+	l.off, l.rowPx = off, rowPx
 	l.first, l.end = min(off/rowPx, n), min((off+view+rowPx-1)/rowPx, n)
 
 	size := image.Pt(width, head+view)

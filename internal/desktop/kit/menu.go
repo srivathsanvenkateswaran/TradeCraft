@@ -2,7 +2,6 @@ package kit
 
 import (
 	"image"
-	"math"
 	"strings"
 
 	"gioui.org/io/event"
@@ -59,7 +58,9 @@ type Menu struct {
 	reveal  int  // the row that the next Layout scrolls to, or -1
 	over    bool // the pointer is over the menu
 	keyedAt uint // the host's frame after the one in which a key moved the highlight, plus 1
-	area    bool // the tag of the handler that scrolls
+	area    bool // the tag of the handler that knows whether the pointer is over the menu
+	wheel   scroller
+	opened  bool // open has run and the menu wasn't drawn since
 }
 
 // menuRow is what the menu keeps for an item.
@@ -121,7 +122,7 @@ func (m *Menu) open(h *Host) {
 		m.popup.Place = RightOf
 	}
 	if m.host != h || !h.IsOpen(&m.popup) {
-		m.hot, m.scroll, m.most, m.reveal, m.hasPick, m.over = -1, 0, 0, -1, false, false
+		m.hot, m.scroll, m.most, m.reveal, m.hasPick, m.over, m.opened = -1, 0, 0, -1, false, false, true
 		for i := range m.Items {
 			if m.Items[i].Picked {
 				m.reveal = i
@@ -236,18 +237,15 @@ func (m *Menu) update(gtx layout.Context) {
 		}
 	}
 	if m.most > 0 {
+		// The wheel goes as far as in a List, on every system.
+		m.scroll = max(0, min(m.scroll+m.wheel.update(gtx, m.scroll, m.most-m.scroll), m.most))
 		for {
-			ev, ok := gtx.Event(pointer.Filter{
-				Target: &m.area, Kinds: pointer.Scroll | pointer.Enter | pointer.Leave | pointer.Cancel,
-				ScrollY: pointer.ScrollRange{Min: -m.scroll, Max: m.most - m.scroll},
-			})
+			ev, ok := gtx.Event(pointer.Filter{Target: &m.area, Kinds: pointer.Enter | pointer.Leave | pointer.Cancel})
 			if !ok {
 				break
 			}
 			if e, ok := ev.(pointer.Event); ok {
 				switch e.Kind {
-				case pointer.Scroll:
-					m.scroll = max(0, min(m.scroll+int(math.Round(float64(e.Scroll.Y))), m.most))
 				case pointer.Enter:
 					m.over = true
 				case pointer.Leave, pointer.Cancel:
@@ -300,6 +298,19 @@ func (m *Menu) update(gtx layout.Context) {
 
 // layout is the popup's content.
 func (m *Menu) layout(gtx layout.Context) layout.Dimensions {
+	if m.opened {
+		m.opened = false
+		// A menu that the keyboard opened has its picked row highlighted, as a select's list has: Down
+		// and Up go on from there. The host has just noted that its button had the focus.
+		if m.popup.back != nil && m.hot < 0 {
+			for i := range m.Items {
+				if m.Items[i].Picked && m.choosable(i) {
+					m.hot = i
+					break
+				}
+			}
+		}
+	}
 	m.update(gtx)
 	if !m.host.IsOpen(&m.popup) { // picked just now
 		return layout.Dimensions{}
@@ -404,6 +415,7 @@ func (m *Menu) card(gtx layout.Context, th *Theme, goos string, h *Host) layout.
 	area := clip.Rect(card.Inset(line)).Push(gtx.Ops)
 	if h != nil && m.most > 0 && gtx.Enabled() {
 		event.Op(gtx.Ops, &m.area)
+		m.wheel.add(gtx.Ops)
 	}
 	rowWidth := size.X - 2*inset
 	for i := range m.Items {

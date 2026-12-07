@@ -141,3 +141,23 @@ func TestToastsTakeNoPresses(t *testing.T) {
 		t.Errorf("%d clicks reached the button under a toast", clicks)
 	}
 }
+
+// A toast that has no room over the newer ones waits, and so do the older ones, also a short one that
+// would fit: they never show out of order.
+func TestToastsThatDontFitWaitInOrder(t *testing.T) {
+	h := &Host{}
+	w := hostWindow(t, 1, h, nil)
+	h.Toast("Oldest", Info)
+	h.Toast(strings.Repeat("A long one that fills most of the window. ", 30), Error)
+	h.Toast("Newest", Info)
+	w.Frame()
+	if len(h.toasts) != 3 || h.toasts[2].rect.Empty() {
+		t.Fatalf("the toasts: %d, the newest at %v", len(h.toasts), h.toasts[2].rect)
+	}
+	if !h.toasts[1].rect.Empty() || !h.toasts[0].rect.Empty() {
+		t.Errorf("the long one is at %v and the oldest at %v, want neither shown", h.toasts[1].rect, h.toasts[0].rect)
+	}
+	if _, ok := w.Find("Oldest"); ok {
+		t.Error("the oldest toast is drawn above a newer one that has no room")
+	}
+}

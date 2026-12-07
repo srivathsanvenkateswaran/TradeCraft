@@ -177,6 +177,7 @@ func (t *Table) layoutHeader(gtx layout.Context, th *Theme, height int) {
 		colour := th.Muted
 		if t.sortable && gtx.Enabled() {
 			semantic.Button.Add(gtx.Ops)
+			semantic.DescriptionOp(col.Title).Add(gtx.Ops)
 			t.titles[c].Add(gtx.Ops)
 			pointer.CursorPointer.Add(gtx.Ops)
 			if t.titles[c].Hovered() {

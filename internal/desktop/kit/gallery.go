@@ -21,6 +21,7 @@ type GalleryPage struct {
 	th       *Theme
 	focus    FocusSet
 	sections []gallerySection
+	table    *Table // the one of the lists' section
 
 	calls []op.CallOp // a row's widgets, for rows
 	dims  []layout.Dimensions
@@ -283,6 +284,7 @@ func (g *GalleryPage) lists() layout.Widget {
 		Cols:   []Col{{Title: "Symbol"}, {Title: "Last", Width: 88, Right: true}, {Title: "Chg%", Width: 72, Right: true}},
 		Header: true, SortBy: -1, List: List{Selected: 2},
 	}
+	g.table = table
 	prices := func(gtx layout.Context) layout.Dimensions {
 		for {
 			c, ok := table.SortClicked(gtx)
@@ -290,6 +292,11 @@ func (g *GalleryPage) lists() layout.Widget {
 				break
 			}
 			table.SortBy, table.Desc = c, table.SortBy != c || !table.Desc
+			// The selection stays with its symbol.
+			selected := ""
+			if table.Selected >= 0 && table.Selected < len(quotes) {
+				selected = quotes[table.Selected].symbol
+			}
 			slices.SortStableFunc(quotes, func(a, b quote) int {
 				if table.Desc {
 					a, b = b, a
@@ -302,6 +309,7 @@ func (g *GalleryPage) lists() layout.Widget {
 				}
 				return cmp.Compare(a.percent, b.percent)
 			})
+			table.Selected = slices.IndexFunc(quotes, func(q quote) bool { return q.symbol == selected })
 		}
 		for {
 			i, ok := table.Clicked(gtx)

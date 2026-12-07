@@ -453,6 +453,19 @@ func TestTallMenuScrolls(t *testing.T) {
 	if len(w.picks) != 1 || w.picks[0] != 10 {
 		t.Errorf("a click on the first row in view after scrolling by 10 rows: picks %v", w.picks)
 	}
+	// The wheel goes as far as in a browser on this system, as a List's does.
+	w.Scroll(x, y, 0, -5000)
+	w2 := newMenuWindow(t, 2, m)
+	w2.open()
+	at := m.popup.Rect().Min.Add(image.Pt(80, 80))
+	w2.Move(float32(at.X), float32(at.Y))
+	w2.Scroll(float32(at.X), float32(at.Y), 0, -5000)
+	w2.Scroll(float32(at.X), float32(at.Y), 0, 64)
+	if want := int(wheelPx(64, 2)); m.scroll != want {
+		t.Errorf("at 2×, after the wheel by 64: scrolled by %d px, want %d", m.scroll, want)
+	}
+	m.Close(w2.h)
+	w.open()
 	// A short menu takes nothing of the wheel.
 	m.Items = m.Items[:3]
 	w.open()
@@ -487,6 +500,10 @@ func TestSelect(t *testing.T) {
 		if !ok || label.Min.X != dp(50+9) || size != image.Pt(dp(9)+text.X+dp(22), dp(32)) {
 			t.Fatalf("at %d× the select shows \"Candles\" %v at %v and is %v", scale, ok, label, size)
 		}
+		// It is a button with the current option as its name.
+		if r, ok := w.FindButton("Candles"); !ok || r.Min != image.Pt(dp(50), dp(10)) || r.Size() != size {
+			t.Errorf("at %d× the select is found as a button at %v: %v", scale, r, ok)
+		}
 		w.Click(float32(dp(60)), float32(dp(20)))
 		if !s.menu.IsOpen(h) || !s.button.Open {
 			t.Fatalf("at %d× a click doesn't open the list", scale)
@@ -512,6 +529,9 @@ func TestSelect(t *testing.T) {
 		if !s.menu.IsOpen(h) || !s.menu.Items[10].Picked {
 			t.Fatalf("at %d× the list doesn't open again with \"Renko\" as the picked row", scale)
 		}
+		if s.menu.hot == 10 {
+			t.Errorf("at %d×, opened with the pointer, the picked row is highlighted", scale)
+		}
 		w.Click(float32(r.Min.X+dp(10)), float32(r.Min.Y+dp(10))) // the row is where it was
 		if s.menu.IsOpen(h) {
 			t.Fatalf("at %d× a click on the picked row leaves the list open", scale)
@@ -522,13 +542,17 @@ func TestSelect(t *testing.T) {
 		if changes != 1 || s.menu.IsOpen(h) {
 			t.Errorf("at %d×, after picking the same and opening and closing: changed %d times, open %v", scale, changes, s.menu.IsOpen(h))
 		}
-		// With the keyboard: Tab to it, Space, Up, Enter, and the focus is back on it.
+		// With the keyboard: Tab to it, Space, and the picked row is the highlighted one; Up goes on from
+		// there, Enter picks, and the focus is back on it.
 		w.Press(key.NameTab, 0)
 		w.Press(key.NameSpace, 0)
+		if s.menu.hot != 10 {
+			t.Errorf("at %d×, opened with the keyboard, row %d is highlighted, want the picked one", scale, s.menu.hot)
+		}
 		w.Press(key.NameUpArrow, 0)
 		w.Press(key.NameReturn, 0)
 		w.Frame()
-		if changes != 2 || s.Value != len(types)-1 || !s.button.focused {
+		if changes != 2 || s.Value != 9 || !s.button.focused {
 			t.Errorf("at %d×, with the keyboard: changed %d times, the value is %d, the select has the focus %v", scale, changes, s.Value, s.button.focused)
 		}
 		// A width of its own.

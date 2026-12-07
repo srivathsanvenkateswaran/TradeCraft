@@ -493,6 +493,10 @@ func TestScrollbarDrag(t *testing.T) {
 			l := &List{RowH: 32, Selected: -1}
 			lw := newListWindow(t, l, n, image.Pt(int(300*scale), int(320*scale)), scale)
 			x := 296 * scale
+			// Screen readers and tests find the bar by its name.
+			if r, ok := lw.FindDescribed("Scroll bar"); !ok || r != image.Rect(int(292*scale), 0, int(300*scale), int(320*scale)) {
+				t.Errorf("%d rows at %gx: the scrollbar is found at %v: %v", n, scale, r, ok)
+			}
 			lw.Drag(x, 5*scale, x, 160*scale, 1)
 			if at := float64(l.off) / float64(n*int(32*scale)-int(320*scale)); at < 0.45 || at > 1 {
 				t.Errorf("%d rows at %gx: a drag to the middle scrolled %.2f of the way", n, scale, at)
@@ -642,6 +646,10 @@ func TestTableSortClick(t *testing.T) {
 	if !slices.Equal(*sorted, []int{1, 0}) || !slices.Equal(*clicked, []int{0}) {
 		t.Errorf("the titles %v and the rows %v were clicked, want 1 and 0, and 0", *sorted, *clicked)
 	}
+	// A title that sorts is a button with its text as its name.
+	if r, ok := w.FindButton("Last"); !ok || !image.Pt(200, 15).In(r) {
+		t.Errorf("the title \"Last\" is a button at %v: %v", r, ok)
+	}
 	if tab.SortBy != -1 || w.Frames() == frames {
 		t.Errorf("the table sorts by %d itself", tab.SortBy)
 	}
@@ -665,6 +673,9 @@ func TestTableSortClick(t *testing.T) {
 
 	// The titles of a table that doesn't ask for their clicks are only text.
 	w, _, _ = tableWindow(t, &Table{SortBy: -1, List: List{Selected: -1}}, false)
+	if _, ok := w.FindButton("Last"); ok {
+		t.Error("a title that does nothing is a button")
+	}
 	w.Move(200, 100)
 	w.Move(200, 15)
 	frames = w.Frames()
@@ -781,5 +792,135 @@ func TestClickOnARowThatIsGone(t *testing.T) {
 	press.Kind, press.Buttons, release.Kind = pointer.Press, pointer.ButtonPrimary, pointer.Release
 	if w.Send(press, release); !slices.Equal(clicks, []int{4}) {
 		t.Errorf("rows %v were clicked, the second time with 3 rows left", clicks)
+	}
+}
+
+// Move and ScrollTo scroll the rows under a pointer that rests. The row that is under it then is the hovered
+// one in that very frame, and not the row that was there before.
+func TestScrollToKeepsTheHoverUnderThePointer(t *testing.T) {
+	l := &List{RowH: 20, Selected: -1}
+	lw := newListWindow(t, l, 100, image.Pt(200, 100), 1)
+	lw.Move(50, 50) // in row 2
+	if got := lw.hovered(); !slices.Equal(got, []int{2}) {
+		t.Fatalf("before: rows %v are hovered", got)
+	}
+	// Every frame's hovered rows: Gio says in the frame after the scroll which row the pointer is over.
+	var hovered [][]int
+	th := NewTheme(theme.Dark, shaper)
+	lw.row = func(gtx layout.Context, i int, st RowState) layout.Dimensions {
+		for len(hovered) <= lw.Frames() {
+			hovered = append(hovered, nil)
+		}
+		if st.Hovered {
+			hovered[lw.Frames()] = append(hovered[lw.Frames()], i)
+		}
+		return ListItem(gtx, th, fmt.Sprint("row ", i), "")
+	}
+	check := func(what string, want int) {
+		t.Helper()
+		if len(hovered) == 0 {
+			t.Fatalf("%s: no frame", what)
+		}
+		if hovered[len(hovered)-1] == nil {
+			t.Errorf("%s: no row is hovered", what)
+		}
+		for _, rows := range hovered {
+			if rows == nil { // a frame before this step
+				continue
+			}
+			if !slices.Equal(rows, []int{want}) {
+				t.Errorf("%s: the frames' hovered rows are %v, want %d in each", what, hovered, want)
+				break
+			}
+		}
+		hovered = nil
+	}
+	l.ScrollTo(30) // rows 26 to 30 are in view, 28 under the pointer
+	lw.Frame()
+	check("ScrollTo", 28)
+	l.Selected = 28
+	l.Move(-10, 100) // to 18, which comes to the top
+	lw.Frame()
+	check("Move by 10 rows up", 20)
+	if l.Hovered() != 20 {
+		t.Errorf("after Move, row %d is hovered", l.Hovered())
+	}
+}
+
+// The list stays where it is scrolled to when the number of rows changes, as far as there are rows, also
+// when they are loaded again and there are none for a frame.
+func TestScrollPositionHoldsWhenTheRowsChange(t *testing.T) {
+	l := &List{RowH: 20, Selected: -1}
+	lw := newListWindow(t, l, 100, image.Pt(200, 100), 1)
+	lw.Move(50, 50)
+	lw.wheel(50, 50, 410, 1) // row 20, 10 px in
+	first := func() int { f, _ := l.InView(); return f }
+	if first() != 20 || l.off != 410 {
+		t.Fatalf("after the wheel: row %d is first, at %d px", first(), l.off)
+	}
+	for _, n := range []int{120, 60, 26} {
+		lw.n = n
+		lw.Frame()
+		if first() != 20 || l.off != 410 {
+			t.Errorf("with %d rows: row %d is first, at %d px", n, first(), l.off)
+		}
+	}
+	// Fewer rows than it is scrolled to: the end is in view.
+	lw.n = 22
+	lw.Frame()
+	if _, end := l.InView(); end != 22 || l.off != 22*20-100 {
+		t.Errorf("with 22 rows: the last in view is %d, at %d px", end-1, l.off)
+	}
+	// Loaded again: no rows for a frame, then all of them. The place is the one from before.
+	lw.n = 100
+	lw.Frame()
+	lw.wheel(50, 50, 70, 1)
+	at := l.off
+	lw.n = 0
+	lw.Frame()
+	lw.n = 100
+	lw.Frame()
+	if l.off != at || first() != at/20 {
+		t.Errorf("after loading again through no rows: at %d px, was at %d", l.off, at)
+	}
+}
+
+// The gallery's table keeps its selection on the same symbol when a click on a title sorts the rows.
+func TestGalleryTableKeepsItsSelection(t *testing.T) {
+	th := NewTheme(theme.Dark, shaper)
+	th.Host = &Host{}
+	page := Gallery(th)
+	w := kittest.New(t, image.Pt(760, 4000), 1, func(gtx layout.Context) {
+		page.Layout(gtx)
+		th.Host.Layout(gtx, th)
+	})
+	selected := func() string {
+		t.Helper()
+		// The selected row is the one whose symbol's text is inside a selected area: found by its place,
+		// level with the row at the table's Selected.
+		title, ok := w.FindButton("Symbol")
+		if !ok {
+			t.Fatal("the gallery's table has no title \"Symbol\"")
+		}
+		for _, text := range w.Texts() {
+			if text.Bounds.Min.X == title.Min.X+8 && text.Bounds.Min.Y > title.Max.Y {
+				row := (text.Bounds.Min.Y - title.Max.Y) / 28
+				if row == page.table.Selected {
+					return text.Text
+				}
+			}
+		}
+		return ""
+	}
+	before := selected()
+	if before != "SOLUSDT" {
+		t.Fatalf("the selected row is %q", before)
+	}
+	for _, title := range []string{"Last", "Last", "Chg%", "Symbol"} {
+		r, _ := w.FindButton(title)
+		w.Click(float32(r.Min.X+r.Dx()/2), float32(r.Min.Y+r.Dy()/2))
+		if got := selected(); got != before {
+			t.Errorf("after a click on %q the selected row is %q, was %q", title, got, before)
+		}
 	}
 }
