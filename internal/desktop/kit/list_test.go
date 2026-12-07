@@ -890,7 +890,10 @@ func TestGalleryTableKeepsItsSelection(t *testing.T) {
 	th := NewTheme(theme.Dark, shaper)
 	th.Host = &Host{}
 	page := Gallery(th)
-	w := kittest.New(t, image.Pt(760, 4000), 1, func(gtx layout.Context) {
+	if !page.Show("list") {
+		t.Fatal("the gallery has no page \"list\"")
+	}
+	w := kittest.New(t, image.Pt(900, 700), 1, func(gtx layout.Context) {
 		page.Layout(gtx)
 		th.Host.Layout(gtx, th)
 	})

@@ -89,7 +89,7 @@ func generate(dir string) ([]byte, error) {
 		}
 		b.WriteString("}}\n")
 	}
-	b.WriteString(")\n\n// all is every icon with its name, for the tests.\nvar all = []struct {\nname string\nicon *Icon\n}{\n")
+	b.WriteString(")\n\n// all is every icon with its name, for All.\nvar all = []struct {\nname string\nicon *Icon\n}{\n")
 	for _, ic := range icons {
 		fmt.Fprintf(&b, "{%q, %s},\n", ic.name, ic.name)
 	}

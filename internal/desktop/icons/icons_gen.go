@@ -220,7 +220,7 @@ var (
 	}}
 )
 
-// all is every icon with its name, for the tests.
+// all is every icon with its name, for All.
 var all = []struct {
 	name string
 	icon *Icon
