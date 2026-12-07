@@ -364,3 +364,20 @@ func TestAMissingHomeNamesTheFlag(t *testing.T) {
 		t.Errorf("runShell with a missing -home: %v", err)
 	}
 }
+
+// Closing the window stops the app as a quit does: from its first moment, a raise is answered 409, so a
+// launch then opens a window of its own instead of exiting into nothing.
+func TestClosingTheWindowCountsAsQuitting(t *testing.T) {
+	home := tempHome(t)
+	d, err := launch(home, 0, offlineData{}, func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.quitting() {
+		t.Fatal("a running window says it is quitting")
+	}
+	d.close()
+	if !d.quitting() {
+		t.Error("after the window closed, the app doesn't say it is quitting")
+	}
+}

@@ -231,6 +231,8 @@ func (d *desktop) quitting() bool { return d.quit.Load() }
 // still under way returns once that one is done. A panic in the first one goes on, and later calls return
 // at once.
 func (d *desktop) close() error {
+	// However the app stops (a quit, the window closed, a signal), a raise from now on is answered 409.
+	d.quit.Store(true)
 	d.startWatchdog()
 	d.stopOnce.Do(func() {
 		defer close(d.stopped)
