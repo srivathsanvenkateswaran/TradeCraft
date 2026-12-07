@@ -42,10 +42,9 @@ func seriesLineWidth(t Type, spacing float64) float64 {
 }
 
 // kagiSnap is whether the line of type t is drawn on whole pixels, and if so how far the middle of it is
-// from the edge of a pixel: half a pixel if the line is an odd number of them wide. Only Kagi's is, as all
-// of it is flat or upright. Elsewhere in a 1 px line each piece would be a pale one of 2 px. It needs a
-// width in whole pixels, and bars that are at least that far apart: closer ones would be on top of each other
-// in some places and not in others.
+// from the edge of a pixel: half a pixel if the line is an odd number of them wide. Only Kagi's is, so that
+// a line of 1 px isn't spread over two and pale. It needs a width in whole pixels, and bars that are at least
+// that far apart: rounding would put closer ones on top of each other in some places and not in others.
 func (f *frame) kagiSnap(t Type) (odd float64, ok bool) {
 	w := seriesLineWidth(t, f.view.Spacing) * f.ratio
 	if t != Kagi || w != math.Floor(w) || f.view.Spacing*f.ratio < w {
