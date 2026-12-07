@@ -137,12 +137,17 @@ func (s *Shell) Pinch(factor float64, x, y float32) {
 	s.cfg.Wake()
 }
 
-// applyPinches zooms the chart for the pinches made over it, at the pinch's x in the chart.
+// applyPinches zooms the chart for the pinches made over it, at the pinch's x in the chart. Under a modal
+// popup they are dropped: they come from the native hook, not through the router, which would give them
+// to nothing there.
 func (s *Shell) applyPinches() {
 	s.pinchMu.Lock()
 	ps := s.pinches
 	s.pinches = nil
 	s.pinchMu.Unlock()
+	if s.host.Modal() {
+		return
+	}
 	r := s.regions.chart
 	for _, p := range ps {
 		if image.Pt(int(p.at.X), int(p.at.Y)).In(r) {
@@ -169,7 +174,12 @@ func (s *Shell) load(symbol, tf string, bars int) {
 		if err != nil {
 			return nil, err
 		}
-		t, _ := series.ParseTf(ch.Tf)
+		// The chart's timeframe is what came back, or what was asked for if that says nothing usable.
+		t, perr := series.ParseTf(ch.Tf)
+		if perr != nil {
+			ch.Tf = tf
+			t, _ = series.ParseTf(tf)
+		}
 		intraday := t.Seconds < 86400
 		return &chart.Data{
 			Symbol: ch.Symbol, Tf: ch.Tf, Provider: ch.Provider, Bars: slices.Clone(ch.Candles),

@@ -21,9 +21,10 @@ var logf = log.Printf
 // A key that isn't set is left out.
 type Prefs struct {
 	Window struct {
-		W    int    `json:"w"` // dp, the size the window has when it isn't maximized or full screen
-		H    int    `json:"h"`
-		Mode string `json:"mode"` // "windowed", "maximized" or "fullscreen"
+		W, H int    // dp, the size the window has when it isn't maximized or full screen: "w" and "h"
+		Mode string // "windowed", "maximized" or "fullscreen": "mode"
+		// Extra is the window's other keys, and those of its keys whose value doesn't fit, as they were.
+		Extra map[string]json.RawMessage
 	}
 	SideW    int   // PR 5
 	SideOpen *bool // PR 5
@@ -34,78 +35,154 @@ type Prefs struct {
 
 // UnmarshalJSON reads a JSON object.
 func (p *Prefs) UnmarshalJSON(b []byte) error {
-	var m map[string]json.RawMessage
-	if err := json.Unmarshal(b, &m); err != nil {
+	m, err := object(b)
+	if err != nil {
 		return err
 	}
-	if m == nil {
-		return errors.New("the preferences are null, not an object")
-	}
 	*p = Prefs{}
-	for k, v := range m {
-		var ok bool
+	p.Extra = readKeys(m, func(k string, v json.RawMessage) bool {
 		switch k {
 		case "window":
-			ok = json.Unmarshal(v, &p.Window) == nil && string(v) != "null"
-			if !ok {
-				p.Window = Prefs{}.Window
-			}
+			return p.readWindow(v)
 		case "sideW":
-			ok = json.Unmarshal(v, &p.SideW) == nil && string(v) != "null"
+			return readValue(v, &p.SideW)
 		case "sideOpen":
-			ok = json.Unmarshal(v, &p.SideOpen) == nil && p.SideOpen != nil
+			return readValue(v, &p.SideOpen)
 		}
-		if !ok {
-			if p.Extra == nil {
-				p.Extra = map[string]json.RawMessage{}
+		return false
+	})
+	return nil
+}
+
+// readWindow reads the window's object, and reports whether v is one.
+func (p *Prefs) readWindow(v json.RawMessage) bool {
+	m, err := object(v)
+	if err != nil {
+		return false
+	}
+	w := &p.Window
+	w.Extra = readKeys(m, func(k string, v json.RawMessage) bool {
+		switch k {
+		case "w":
+			return readValue(v, &w.W)
+		case "h":
+			return readValue(v, &w.H)
+		case "mode":
+			return readValue(v, &w.Mode)
+		}
+		return false
+	})
+	return true
+}
+
+// object is the members of a JSON object.
+func object(b []byte) (map[string]json.RawMessage, error) {
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, err
+	}
+	if m == nil {
+		return nil, errors.New("null isn't an object")
+	}
+	return m, nil
+}
+
+// readKeys calls read for each member of m, and returns those it didn't read, or nil.
+func readKeys(m map[string]json.RawMessage, read func(k string, v json.RawMessage) bool) map[string]json.RawMessage {
+	var extra map[string]json.RawMessage
+	for k, v := range m {
+		if !read(k, v) {
+			if extra == nil {
+				extra = map[string]json.RawMessage{}
 			}
-			p.Extra[k] = v
+			extra[k] = v
 		}
 	}
-	return nil
+	return extra
+}
+
+// readValue reads v into *to, and reports whether it fitted. null doesn't.
+func readValue[T any](v json.RawMessage, to *T) bool {
+	var x T
+	if string(v) == "null" || json.Unmarshal(v, &x) != nil {
+		return false
+	}
+	*to = x
+	return true
 }
 
 // MarshalJSON writes the known keys that are set, then the others in the order of their names.
 func (p Prefs) MarshalJSON() ([]byte, error) {
-	known := map[string]any{}
-	if p.Window.W != 0 || p.Window.H != 0 || p.Window.Mode != "" {
-		known["window"] = p.Window
+	var known []member
+	w := p.Window
+	if w.W != 0 || w.H != 0 || w.Mode != "" || len(w.Extra) > 0 {
+		var wk []member
+		if w.W != 0 {
+			wk = append(wk, member{"w", w.W})
+		}
+		if w.H != 0 {
+			wk = append(wk, member{"h", w.H})
+		}
+		if w.Mode != "" {
+			wk = append(wk, member{"mode", w.Mode})
+		}
+		b, err := writeObject(wk, w.Extra)
+		if err != nil {
+			return nil, err
+		}
+		known = append(known, member{"window", json.RawMessage(b)})
 	}
 	if p.SideW != 0 {
-		known["sideW"] = p.SideW
+		known = append(known, member{"sideW", p.SideW})
 	}
 	if p.SideOpen != nil {
-		known["sideOpen"] = *p.SideOpen
+		known = append(known, member{"sideOpen", *p.SideOpen})
 	}
+	return writeObject(known, p.Extra)
+}
+
+// member is a key and its value.
+type member struct {
+	key string
+	val any
+}
+
+// writeObject writes known in its order, then the keys of extra that known doesn't have, sorted.
+func writeObject(known []member, extra map[string]json.RawMessage) ([]byte, error) {
 	var b bytes.Buffer
 	b.WriteByte('{')
-	add := func(k string, v []byte) {
+	add := func(k string, v any) error {
+		vb, err := json.Marshal(v)
+		if err != nil {
+			return err
+		}
 		if b.Len() > 1 {
 			b.WriteByte(',')
 		}
 		kb, _ := json.Marshal(k)
 		b.Write(kb)
 		b.WriteByte(':')
-		b.Write(v)
+		b.Write(vb)
+		return nil
 	}
-	for _, k := range []string{"window", "sideW", "sideOpen"} {
-		if v, ok := known[k]; ok {
-			vb, err := json.Marshal(v)
-			if err != nil {
-				return nil, err
-			}
-			add(k, vb)
+	has := map[string]bool{}
+	for _, m := range known {
+		has[m.key] = true
+		if err := add(m.key, m.val); err != nil {
+			return nil, err
 		}
 	}
-	keys := make([]string, 0, len(p.Extra))
-	for k := range p.Extra {
-		if _, ok := known[k]; !ok {
+	keys := make([]string, 0, len(extra))
+	for k := range extra {
+		if !has[k] {
 			keys = append(keys, k)
 		}
 	}
 	slices.Sort(keys)
 	for _, k := range keys {
-		add(k, p.Extra[k])
+		if err := add(k, extra[k]); err != nil {
+			return nil, err
+		}
 	}
 	b.WriteByte('}')
 	return b.Bytes(), nil
@@ -162,19 +239,20 @@ func (k *prefsKeeper) change(fn func(p *Prefs) bool) {
 		return
 	}
 	if k.timer == nil {
-		k.timer = time.AfterFunc(prefsDelay, k.flush)
+		k.timer = time.AfterFunc(prefsDelay, func() { k.flush(false) })
 	} else {
 		k.timer.Reset(prefsDelay)
 	}
 }
 
 // flush saves the preferences if they changed since the last save. A save that fails leaves them
-// changed, for the next flush.
-func (k *prefsKeeper) flush() {
+// changed, for the next flush. After close only close's own flush saves: a timer's that was waiting for
+// the lock does nothing.
+func (k *prefsKeeper) flush(closing bool) {
 	k.saving.Lock()
 	defer k.saving.Unlock()
 	k.mu.Lock()
-	if !k.dirty || k.store == nil {
+	if !k.dirty || k.store == nil || k.closed && !closing {
 		k.mu.Unlock()
 		return
 	}
@@ -200,7 +278,7 @@ func (k *prefsKeeper) close() {
 		k.timer.Stop()
 	}
 	k.mu.Unlock()
-	k.flush()
+	k.flush(true)
 }
 
 // Window modes, as Prefs has them.
@@ -225,7 +303,7 @@ func (s *Shell) SetWindow(size image.Point, mode string) {
 		if mode == modeWindowed && size.X > 0 && size.Y > 0 {
 			w.W, w.H = size.X, size.Y
 		}
-		if w == p.Window {
+		if w.W == p.Window.W && w.H == p.Window.H && w.Mode == p.Window.Mode {
 			return false
 		}
 		p.Window = w

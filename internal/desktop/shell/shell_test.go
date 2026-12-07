@@ -17,6 +17,7 @@ import (
 
 	"tradecraft/internal/desktop/chart"
 	"tradecraft/internal/desktop/chart/scale"
+	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/desktop/kit/kittest"
 	"tradecraft/internal/series"
 	"tradecraft/internal/state"
@@ -56,16 +57,32 @@ type fakeData struct {
 	err     error
 	candles []candleCall
 	woke    chan struct{} // the shell's Wake
+	// blocked, when set, makes Candles wait for its context to end and send why on it, then return bars.
+	blocked chan error
+	// answerTf, when set, is the timeframe Candles says it returned; "-" is none.
+	answerTf string
 }
 
-func (f *fakeData) Candles(_ context.Context, symbol, tf string, limit int) (series.Chart, error) {
+func (f *fakeData) Candles(ctx context.Context, symbol, tf string, limit int) (series.Chart, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.candles = append(f.candles, candleCall{symbol, tf, limit})
-	if f.err != nil {
-		return series.Chart{}, f.err
+	blocked, err, bars := f.blocked, f.err, f.bars
+	switch f.answerTf {
+	case "":
+	case "-":
+		tf = ""
+	default:
+		tf = f.answerTf
 	}
-	return series.Chart{Symbol: symbol, Tf: tf, Provider: "Test", Candles: f.bars}, nil
+	f.mu.Unlock()
+	if blocked != nil {
+		<-ctx.Done()
+		blocked <- ctx.Err()
+	}
+	if err != nil {
+		return series.Chart{}, err
+	}
+	return series.Chart{Symbol: symbol, Tf: tf, Provider: "Test", Candles: bars}, nil
 }
 
 func (f *fakeData) Search(context.Context, string) ([]Symbol, error) { return nil, nil }
@@ -329,9 +346,78 @@ func TestCloseLeavesTheStateOpen(t *testing.T) {
 // Close cancels the load in flight: its result never reaches the chart.
 func TestCloseCancelsTheLoad(t *testing.T) {
 	ts := openTestShell(t, "", &memPrefs{}, image.Pt(1280, 800), 1)
+	blocked := make(chan error, 1)
+	ts.data.mu.Lock()
+	ts.data.blocked = blocked
+	ts.data.mu.Unlock()
+	ts.load(defaultSymbol, "1h", defaultBars) // replaces the first load, whose result is dropped
+	for len(ts.data.calls()) < 2 {
+		time.Sleep(time.Millisecond)
+	}
 	ts.Close()
+	select {
+	case err := <-blocked:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("the load ended with %v, want cancelled", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close didn't cancel the load")
+	}
 	if p := ts.loads.Pending(); p != "" {
 		t.Errorf("a load is pending after Close: %q", p)
+	}
+	time.Sleep(10 * time.Millisecond) // for the load's goroutine to hand in what it got
+	ts.w.Frame()
+	if d := ts.chart.Data(); d != nil && d.Tf == "1h" {
+		t.Error("the cancelled load reached the chart")
+	}
+}
+
+// Under a modal popup a pinch over the chart changes nothing: it comes from the native hook, not through
+// the router, which gives nothing under the popup any events.
+func TestPinchUnderAModalIsDropped(t *testing.T) {
+	ts := openTestShell(t, "", &memPrefs{}, image.Pt(2560, 1600), 2)
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	dialog := &kit.Popup{Place: kit.Centered, Modal: true, Content: func(gtx layout.Context) layout.Dimensions {
+		return layout.Dimensions{Size: image.Pt(gtx.Dp(200), gtx.Dp(100))}
+	}}
+	ts.host.Open(dialog)
+	ts.w.Frame()
+	if !ts.host.Modal() {
+		t.Fatal("the dialog isn't open")
+	}
+	before := ts.chart.Spacing()
+	r := ts.regions.chart
+	ts.Pinch(1.25, float32(r.Min.X+r.Max.X)/2, float32(r.Max.Y-40))
+	ts.w.Frame()
+	if ts.chart.Spacing() != before {
+		t.Errorf("a pinch under the dialog zoomed the chart from %v to %v", before, ts.chart.Spacing())
+	}
+	// Nor does it wait for the dialog to close.
+	ts.host.Close(dialog)
+	ts.w.Frame()
+	ts.w.Frame()
+	if ts.chart.Spacing() != before {
+		t.Error("the pinch was applied after the dialog closed")
+	}
+}
+
+// The chart's timeframe is what Data says it returned, or the one asked for when that is empty or isn't one.
+func TestTheLoadsTimeframe(t *testing.T) {
+	for answer, want := range map[string]string{"-": "4h", "bogus": "4h", "1D": "1D"} {
+		ts := openTestShell(t, "", &memPrefs{}, image.Pt(1280, 800), 1)
+		ts.data.mu.Lock()
+		ts.data.answerTf = answer
+		ts.data.mu.Unlock()
+		ts.load(defaultSymbol, "4h", defaultBars)
+		waitForLoad(t, ts.Shell, ts.w, ts.data)
+		d := ts.chart.Data()
+		if d.Tf != want {
+			t.Errorf("answer %q: the chart's tf is %q, want %q", answer, d.Tf, want)
+		}
+		if intraday := want != "1D"; d.Time.TimeVisible != intraday {
+			t.Errorf("answer %q: the time axis shows times: %v", answer, d.Time.TimeVisible)
+		}
 	}
 }
 

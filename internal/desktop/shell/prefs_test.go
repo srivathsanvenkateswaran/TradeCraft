@@ -37,6 +37,32 @@ func TestPrefsRoundTrip(t *testing.T) {
 		t.Errorf("wrote %s", out)
 	}
 
+	// The window's own unknown keys, and its keys with odd values, are kept too.
+	in = `{"window":{"w":"wide","h":600,"mode":"windowed","x":12,"display":{"id":2}}}`
+	if err := json.Unmarshal([]byte(in), &p); err != nil {
+		t.Fatal(err)
+	}
+	if p.Window.W != 0 || p.Window.H != 600 || len(p.Window.Extra) != 3 {
+		t.Fatalf("read the window as %+v", p.Window)
+	}
+	out, _ = json.Marshal(p)
+	if !sameJSON(t, out, in) {
+		t.Errorf("wrote %s, want %s", out, in)
+	}
+	p.Window.W = 1100
+	out, _ = json.Marshal(p)
+	if !sameJSON(t, out, `{"window":{"w":1100,"h":600,"mode":"windowed","x":12,"display":{"id":2}}}`) {
+		t.Errorf("wrote %s", out)
+	}
+	// A window that isn't an object is kept as it was.
+	in = `{"window":[1,2]}`
+	if err := json.Unmarshal([]byte(in), &p); err != nil || p.Window.H != 0 {
+		t.Fatalf("read %+v, %v", p, err)
+	}
+	if out, _ = json.Marshal(p); !sameJSON(t, out, in) {
+		t.Errorf("wrote %s", out)
+	}
+
 	// Nothing set is an empty object.
 	out, _ = json.Marshal(Prefs{})
 	if string(out) != "{}" {
@@ -120,7 +146,7 @@ func TestPrefsSaveFailureIsRetried(t *testing.T) {
 	prefs := &memPrefs{err: errors.New("disk full")}
 	ts := openTestShell(t, "", prefs, image.Pt(1280, 800), 1)
 	ts.SetWindow(image.Pt(900, 600), "windowed")
-	ts.prefs.flush()
+	ts.prefs.flush(false)
 	prefs.mu.Lock()
 	prefs.err = nil
 	prefs.mu.Unlock()
@@ -145,4 +171,23 @@ func sameJSON(t *testing.T, got []byte, want string) bool {
 	ja, _ := json.Marshal(a)
 	jb, _ := json.Marshal(b)
 	return string(ja) == string(jb)
+}
+
+// After close a flush that was waiting for the lock, as the timer's can be, saves nothing.
+func TestNoSaveAfterClose(t *testing.T) {
+	prefs := &memPrefs{}
+	k := openPrefs(prefs)
+	k.change(func(p *Prefs) bool { p.SideW = 300; return true })
+	k.close()
+	if _, saves := prefs.saved(); saves != 1 {
+		t.Fatalf("%d saves at close", saves)
+	}
+	k.mu.Lock()
+	k.dirty = true // as if a change had come in just before close
+	k.mu.Unlock()
+	k.flush(false)
+	k.change(func(p *Prefs) bool { p.SideW = 400; return true })
+	if _, saves := prefs.saved(); saves != 1 {
+		t.Errorf("%d saves after close", saves)
+	}
 }
