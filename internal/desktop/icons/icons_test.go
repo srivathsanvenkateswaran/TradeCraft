@@ -48,7 +48,7 @@ func TestTheShellsIcons(t *testing.T) {
 	want := map[string]*Icon{
 		"Indicators": Indicators, "Settings": Settings, "Moon": Moon, "Close": Close, "Eye": Eye, "EyeOff": EyeOff,
 		"ChevronDown": ChevronDown, "ChevronUp": ChevronUp, "ChevronRight": ChevronRight, "Plus": Plus, "Check": Check,
-		"Calendar": Calendar, "Search": Search, "Help": Help, "Trash": Trash, "More": More,
+		"Calendar": Calendar, "Search": Search, "Help": Help, "Trash": Trash, "More": More, "Star": Star,
 	}
 	got := map[string]*Icon{}
 	for _, named := range all {
@@ -423,4 +423,26 @@ func BenchmarkDraw(b *testing.B) {
 		}
 	}
 	b.ReportMetric(float64(opsLen(gtx.Ops))/float64(len(all)), "bytes/icon")
+}
+
+// DrawFilled is Draw with the inside of the closed subpaths: more is drawn than the stroke, at the same
+// size, and for an icon without a closed subpath only the stroke.
+func TestDrawFilled(t *testing.T) {
+	col := color.NRGBA{A: 255}
+	ops := func(draw func(gtx layout.Context) layout.Dimensions) (int, layout.Dimensions) {
+		gtx := testContext(2)
+		d := draw(gtx)
+		return opsLen(gtx.Ops), d
+	}
+	stroked, size := ops(func(gtx layout.Context) layout.Dimensions { return Star.Draw(gtx, 18, col) })
+	filled, filledSize := ops(func(gtx layout.Context) layout.Dimensions { return Star.DrawFilled(gtx, 18, col) })
+	if filledSize != size || size.Size.X != 36 || size.Size.Y != 36 {
+		t.Errorf("the filled star is %v, the stroked one %v", filledSize.Size, size.Size)
+	}
+	if filled <= stroked {
+		t.Errorf("the filled star has %d bytes of ops, the stroked one %d", filled, stroked)
+	}
+	if _, d := ops(func(gtx layout.Context) layout.Dimensions { return Star.DrawFilled(gtx, 0, col) }); d.Size.X != 0 || d.Size.Y != 0 {
+		t.Errorf("a filled star of no size is %v", d.Size)
+	}
 }
