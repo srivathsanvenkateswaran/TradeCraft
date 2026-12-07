@@ -230,7 +230,9 @@ On an Apple M4 with 50,000 bars, all 89 built-in indicators take 68 ms in Go aga
 
 ## Where it's going
 
-TradeCraft is turning into a native desktop app for macOS, Windows and Linux, written in Go and drawn with [Gio](https://gioui.org), with TradingView's look and feel and no browser or JavaScript in its UI. It is built in stages, each a pull request. Done so far: the chart engine; a lock that makes one process the writer of the data folder, and a Go model of `state.json`; and the widget kit with its gallery. Still to come: the app around the chart (top bar, symbol search, watchlist, indicators and their settings), TradingView's drawing toolbar, multi-chart layouts, the panels, installers, and then the desktop app as the default. The browser UI described above stays. The design is in `docs/superpowers/specs/2026-12-06-native-desktop-design.md`.
+TradeCraft is turning into two things that look and behave exactly like TradingView: a desktop app for macOS, Windows and Linux that matches TradingView Desktop, and a web version you run on your own machine that matches tradingview.com. Both are one interface, written in Go and drawn with [Gio](https://gioui.org): native on the desktop, and compiled to WebAssembly for the browser. The aim is to come as close as a local app can to TradingView's Ultimate plan, with free data where it exists and your own keys where it doesn't.
+
+It is built in stages, each a pull request: the chart, then the app around it, the same app in the browser, TradingView's drawing toolbar, layouts and tabs, the panels, installers, and then the rest of Ultimate's charts and tools. Done so far: the chart engine; a lock that makes one process the writer of the data folder, and a Go model of `state.json`; and the widget kit with its gallery. The web version described above stays until the new one does everything it does. The design is in `docs/superpowers/specs/2026-12-07-parity-design.md` and `2026-12-06-native-desktop-design.md`.
 
 ## Limits
 

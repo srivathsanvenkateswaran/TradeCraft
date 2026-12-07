@@ -2,6 +2,9 @@
 
 Status: draft, revised after design review, 2026-12-06.
 
+Changed by `2026-12-07-parity-design.md`: the same interface also runs in the browser, and the goal is parity
+with TradingView's website and desktop app. Where the two documents differ, that one counts.
+
 ## Why
 
 TradeCraft's server is Go, but its UI is a web page running in the user's browser on top of
