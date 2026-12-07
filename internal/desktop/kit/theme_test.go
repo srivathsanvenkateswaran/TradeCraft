@@ -1,0 +1,96 @@
+package kit
+
+import (
+	"image"
+	"math"
+	"testing"
+
+	"gioui.org/font"
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/text"
+	"gioui.org/unit"
+
+	"tradecraft/internal/desktop/fonts"
+	"tradecraft/internal/desktop/theme"
+)
+
+var shaper = text.NewShaper(text.NoSystemFonts(), text.WithCollection(fonts.Collection()))
+
+// testContext is a context with scale device pixels per dp and sp, and room for size of them.
+func testContext(size image.Point, scale float32) layout.Context {
+	return layout.Context{
+		Ops: new(op.Ops), Constraints: layout.Constraints{Max: size}, Metric: unit.Metric{PxPerDp: scale, PxPerSp: scale},
+	}
+}
+
+var styles = []struct {
+	name string
+	st   TextStyle
+	size float64 // sp
+}{{"Body", Body, 13}, {"Small", Small, 12}, {"Tiny", Tiny, 11}, {"Title", Title, 15}, {"Strong", Strong, 13}}
+
+func TestLabelCutsLongText(t *testing.T) {
+	th := NewTheme(theme.Dark, shaper)
+	const s = "BINANCE:BTCUSDT perpetual"
+	for _, width := range []int{60, 20, 3, 0} {
+		gtx := testContext(image.Pt(width, 100), 1)
+		full := th.Measure(gtx, s, Body)
+		d := th.Label(gtx, s, Body, th.Text)
+		if d.Size.X > width || full.X <= width || d.Size.Y != full.Y {
+			t.Errorf("in %d px the label is %v, the full text %v", width, d.Size, full)
+		}
+		// It is cut inside a word, not before it: the … starts where the next letter doesn't fit.
+		if width == 60 && d.Size.X < 60-12 {
+			t.Errorf("only %d of 60 px are used", d.Size.X)
+		}
+	}
+}
+
+// A label takes the width of its text and a line of 1.4 times its size, as in app.css, with the text in
+// the middle of that.
+func TestLabelSizes(t *testing.T) {
+	th := NewTheme(theme.Dark, shaper)
+	for _, scale := range []float32{1, 1.5, 2} {
+		for _, s := range styles {
+			gtx := testContext(image.Pt(1000, 1000), scale)
+			for _, txt := range []string{"Indicators", "Äg", ""} {
+				d := th.Label(gtx, txt, s.st, th.Text)
+				if m := th.Measure(gtx, txt, s.st); d.Size != m {
+					t.Errorf("%s %q at %gx is %v, but measures %v", s.name, txt, scale, d.Size, m)
+				}
+				if want := int(math.Round(1.4 * s.size * float64(scale))); d.Size.Y != want {
+					t.Errorf("%s %q at %gx is %d px high, want %d", s.name, txt, scale, d.Size.Y, want)
+				}
+				if (d.Size.X == 0) != (txt == "") {
+					t.Errorf("%s %q at %gx is %d px wide", s.name, txt, scale, d.Size.X)
+				}
+			}
+			// Inter's ascent and descent are 0.969 and 0.241 em.
+			d := th.Label(gtx, "Indicators", s.st, th.Text)
+			want := 1.4*s.size*float64(scale) - (1.4+0.969-0.241)/2*s.size*float64(scale)
+			if math.Abs(float64(d.Baseline)-want) > 0.8 {
+				t.Errorf("%s at %gx: the baseline is %d px above the bottom, want %.1f", s.name, scale, d.Baseline, want)
+			}
+		}
+	}
+}
+
+func TestSmallTextUsesSmallWeight(t *testing.T) {
+	const s = "64,000.00 Volume"
+	gtx := testContext(image.Pt(1000, 100), 2)
+	normal, medium := NewTheme(theme.Light, shaper), NewTheme(theme.Light, shaper)
+	if normal.SmallWeight != font.Normal {
+		t.Errorf("the small weight is %v by default", normal.SmallWeight)
+	}
+	medium.SmallWeight = font.Medium
+	for _, st := range styles {
+		a, b := normal.Measure(gtx, s, st.st), medium.Measure(gtx, s, st.st)
+		if wider := b.X > a.X; wider != (st.size < 13) {
+			t.Errorf("%s is %d px wide, and %d with a heavier small weight", st.name, a.X, b.X)
+		}
+	}
+	if b, s2 := normal.Measure(gtx, s, Body), normal.Measure(gtx, s, Strong); s2.X <= b.X {
+		t.Errorf("Strong is %d px wide and Body %d", s2.X, b.X)
+	}
+}

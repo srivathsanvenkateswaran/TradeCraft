@@ -1,8 +1,10 @@
 package theme
 
 import (
+	"fmt"
 	"image/color"
 	"os"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -62,6 +64,45 @@ func TestTokensMatchAppCSS(t *testing.T) {
 			if want := parseColor(t, v); got != want {
 				t.Errorf("%s --%s = %v, app.css says %s (%v)", tk.Name, name, got, v, want)
 			}
+		}
+		if want := fmt.Sprintf("0 8px 32px rgba(0, 0, 0, %v)", tk.ShadowAlpha); css["shadow"] != want {
+			t.Errorf("%s --shadow would be %q, app.css says %q", tk.Name, want, css["shadow"])
+		}
+	}
+}
+
+// Every token has a value in both themes, so that a new one can't be left out of one of them. Those that
+// app.css doesn't have are TradingView's. The dark ones stand in for colours still to be sampled.
+func TestThemesHaveEveryToken(t *testing.T) {
+	for _, tc := range []struct {
+		tokens                                                  Tokens
+		menuBg, toggleOnBg, toggleOnText, tooltipBg, tooltipTxt string
+		shadowAlpha                                             float64
+	}{
+		{Dark, "#1e222d", "#d1d4dc", "#131722", "#363a45", "#d1d4dc", 0.45},
+		{Light, "#ffffff", "#131722", "#ffffff", "#131722", "#ffffff", 0.15},
+	} {
+		tk := tc.tokens
+		for v, i := reflect.ValueOf(tk), 0; i < v.NumField(); i++ {
+			if v.Field(i).IsZero() {
+				t.Errorf("%s has no %s", tk.Name, v.Type().Field(i).Name)
+			}
+		}
+		for _, c := range []struct {
+			name string
+			got  color.NRGBA
+			want string
+		}{
+			{"MenuBg", tk.MenuBg, tc.menuBg}, {"ToggleOnBg", tk.ToggleOnBg, tc.toggleOnBg},
+			{"ToggleOnText", tk.ToggleOnText, tc.toggleOnText}, {"TooltipBg", tk.TooltipBg, tc.tooltipBg},
+			{"TooltipText", tk.TooltipText, tc.tooltipTxt},
+		} {
+			if c.got != Hex(c.want) {
+				t.Errorf("%s %s = %v, want %s", tk.Name, c.name, c.got, c.want)
+			}
+		}
+		if tk.ShadowAlpha != tc.shadowAlpha {
+			t.Errorf("%s ShadowAlpha = %v, want %v", tk.Name, tk.ShadowAlpha, tc.shadowAlpha)
 		}
 	}
 }
