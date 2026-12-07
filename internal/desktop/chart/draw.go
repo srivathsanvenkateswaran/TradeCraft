@@ -30,6 +30,7 @@ type batch struct {
 	up, down, upBorder, downBorder []rect        // the series
 	ohlc                           []rect        // Bars' lines and ticks, before ohlcBarRects cuts them
 	hist                           []rect        // a histogram's columns, before histogram cuts them
+	histGroups                     []colorRects  // a study's histogram's columns, by colour
 	line, outline                  []f32.Point   // see drawLine: the points of the line, and of its pieces
 	pieces, downPieces             [][]f32.Point // and those pieces, which are in outline
 	above, below                   [][]f32.Point // what the fills reach up and down to; Area has only the first
@@ -186,9 +187,27 @@ func (c *Chart) volumeColor(i int) color.NRGBA {
 // Zoomed out, several bars can share a pixel column. The later one is on
 // top then, and what it covers of the others is cut away.
 func (c *Chart) histogram(f *frame, ps *scale.PriceScale, value func(*series.Candle) float64, isUp func(d *display, i int) bool, up, down []rect) ([]rect, []rect) {
+	c.histColumns(f, ps, f.dlo, f.dhi, func(i int) float64 { return value(&c.disp.bars[i]) })
+	b := &c.batch
+	for k, r := range b.hist {
+		if r.y0 == r.y1 {
+			continue
+		}
+		dst := &up
+		if !isUp(&c.disp, f.dlo+k) {
+			dst = &down
+		}
+		*dst = appendUncovered(*dst, r, b.histOver(k))
+	}
+	return up, down
+}
+
+// histColumns lays out a column from 0 to value(i) for i from lo to hi in batch's hist, one for each i,
+// empty where there is no value.
+func (c *Chart) histColumns(f *frame, ps *scale.PriceScale, lo, hi int, value func(i int) float64) {
 	b := &c.batch
 	b.xs = b.xs[:0]
-	for i := f.dlo; i <= f.dhi; i++ {
+	for i := lo; i <= hi; i++ {
 		b.xs = append(b.xs, f.view.X(float64(i)))
 	}
 	b.cols = scale.HistogramColumns(b.xs, f.view.Spacing, f.ratio, b.cols)
@@ -198,7 +217,7 @@ func (c *Chart) histogram(f *frame, ps *scale.PriceScale, value func(*series.Can
 	b.hist = b.hist[:0]
 	for k, col := range b.cols {
 		r := rect{col.Left, topBase, col.Right + 1, topBase} // nothing, for a bar without a value
-		if v := value(&c.disp.bars[f.dlo+k]); finite(v) {
+		if v := value(lo + k); finite(v) {
 			if y := f.px(ps.Y(v)); y <= topBase {
 				r.y0, r.y1 = y, botBase
 			} else {
@@ -207,38 +226,15 @@ func (c *Chart) histogram(f *frame, ps *scale.PriceScale, value func(*series.Can
 		}
 		b.hist = append(b.hist, r)
 	}
-	for k, r := range b.hist {
-		if r.y0 == r.y1 {
-			continue
-		}
-		end := k + 1
-		for end < len(b.hist) && b.hist[end].x0 < r.x1 {
-			end++
-		}
-		dst := &up
-		if !isUp(&c.disp, f.dlo+k) {
-			dst = &down
-		}
-		*dst = appendUncovered(*dst, r, b.hist[k+1:end])
-	}
-	return up, down
 }
 
-// strokeLine draws the overlay l with the same pieces as the lines of drawLine (see strokePieces),
-// with a gap where it has no value.
-func (c *Chart) strokeLine(ops *op.Ops, f *frame, l Overlay) {
-	b := &c.batch
-	b.line, b.outline, b.pieces = b.line[:0], b.outline[:0], b.pieces[:0]
-	for i := f.dlo; i <= f.dhi; i++ {
-		n := len(b.line)
-		for ; i <= f.dhi && finite(l.Values[i]); i++ {
-			b.line = append(b.line, f32.Pt(float32(f.view.X(float64(i))*f.ratio), float32(f.ps.Y(l.Values[i])*f.ratio)))
-		}
-		if run := b.line[n:]; len(run) > 1 {
-			b.pieces, b.outline = strokePieces(b.pieces, b.outline, run, l.Width*float32(f.ratio))
-		}
+// histOver is the columns of batch's hist after column k that are on top of a part of it.
+func (b *batch) histOver(k int) []rect {
+	end := k + 1
+	for end < len(b.hist) && b.hist[end].x0 < b.hist[k].x1 {
+		end++
 	}
-	fillPieces(ops, f, b.pieces, l.Width*float32(f.ratio), solid(f.plot.Dy(), l.Color))
+	return b.hist[k+1 : end]
 }
 
 // text shapes s and returns it as a macro with its size. The macro is in gtx.Ops.

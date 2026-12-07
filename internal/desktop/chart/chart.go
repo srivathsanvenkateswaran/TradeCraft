@@ -27,7 +27,8 @@ import (
 
 // Overlay is a line (an indicator output) on the main pane, with one value per display bar
 // (see DisplayBars), NaN where empty. One with another number of values isn't shown. Like the
-// browser's overlays (lastValueVisible: pane > 0) it gets no axis tag.
+// browser's overlays (lastValueVisible: pane > 0) it gets no axis tag. The chart draws it as a Study
+// with one LineSeries.
 type Overlay struct {
 	Label  string
 	Color  color.NRGBA
@@ -41,7 +42,8 @@ type Overlay struct {
 type Data struct {
 	Symbol, Tf, Provider string
 	Bars                 []series.Candle // in the order of their times, which are all different
-	Lines                []Overlay
+	// Lines are drawn as studies, one for each. SetStudies replaces them, and leaves none.
+	Lines []Overlay
 	// Shift is added to bar times for the time axis (scale.Shift): the local UTC offset for
 	// intraday charts, as web/js/chart.js does, zero for D and up.
 	Shift int64
@@ -82,6 +84,9 @@ type Chart struct {
 	view    scale.View
 	fresh   bool // reset the view on the next layout, once the plot width is known
 	hold    hold
+
+	studies   []Study // see SetStudies
+	fromLines bool    // the studies are data.Lines' (see linesToStudies)
 
 	mode     scale.Mode
 	inverted bool
@@ -131,7 +136,8 @@ func New(shaper *text.Shaper, th Theme) *Chart {
 // SetSeries shows a new symbol or timeframe: it replaces the data and resets the view to the
 // latest bars, as the browser does when it loads a chart. It turns auto scale on, as a range kept
 // for other prices can leave the plot empty. The chart type, the mode and whether the scale is
-// inverted stay.
+// inverted stay. The studies are d.Lines' if it has any or the old ones were lines; otherwise those of
+// SetStudies stay, as Pending, until they are set again for the new bars.
 //
 // The chart takes ownership of d and its slices. AppendBar and UpdateLastBar write to Bars and to the
 // lines' values in place and append to them, so pass a copy of what anything else still uses.
@@ -141,22 +147,30 @@ func (c *Chart) SetSeries(d *Data) {
 		c.tf, _ = series.ParseTf(d.Tf)
 	}
 	c.reset(c.disp.typ)
+	c.newBars()
 }
 
-// SetLines replaces the overlay lines (Data.Lines). The view stays where it is. The chart takes
-// ownership of lines and their values, as SetSeries does of its data.
+// SetLines replaces the overlay lines (Data.Lines), and the studies with one for each of them. The view
+// stays where it is. The chart takes ownership of lines and their values, as SetSeries does of its data.
 func (c *Chart) SetLines(lines []Overlay) {
 	if c.data == nil {
 		return
 	}
 	c.dataVer++
 	c.data.Lines = lines
+	c.linesToStudies()
 }
 
 // SetType shows the data as another chart type and resets the view to the latest bars, as the
 // browser does, and turns auto scale on. An overlay needs a value for each bar the new type shows
-// (see DisplayBars).
-func (c *Chart) SetType(t Type) { c.reset(t) }
+// (see DisplayBars). Studies of SetStudies stay, as Pending if one of the types doesn't show the raw bars
+// as they are, until they are set again for the new type's bars.
+func (c *Chart) SetType(t Type) {
+	if old := c.disp.typ; old != t && (old.rebuilt() || t.rebuilt()) && !c.fromLines {
+		c.studiesPending()
+	}
+	c.reset(t)
+}
 
 // Type is the chart type.
 func (c *Chart) Type() Type { return c.disp.typ }
@@ -253,6 +267,8 @@ func (c *Chart) setWeights(first int) {
 // On Renko, line break, range bars, Kagi and point & figure, one raw bar can change any number
 // of display bars, so lineValues is ignored there. Call SetLines with values computed on the new
 // DisplayBars instead.
+//
+// Studies of SetStudies keep their values, so they have none for a new bar until they are set again.
 func (c *Chart) AppendBar(b series.Candle, lineValues []float64) {
 	d := c.data
 	if d == nil {
@@ -273,6 +289,7 @@ func (c *Chart) AppendBar(b series.Candle, lineValues []float64) {
 			}
 			d.Lines[i].Values = append(d.Lines[i].Values, v)
 		}
+		c.syncLines()
 	}
 	if c.disp.typ.rebuilt() {
 		c.rebuild()

@@ -1,0 +1,183 @@
+package chart
+
+import (
+	"image/color"
+	"math"
+)
+
+// SeriesKind is how a study's series is drawn.
+type SeriesKind uint8
+
+const (
+	// LineSeries is a line through the values, in pieces where there are none.
+	LineSeries SeriesKind = iota
+	// HistogramSeries is a column from 0 to each value.
+	HistogramSeries
+	// DotsSeries is a dot on each value, as Parabolic SAR has.
+	DotsSeries
+)
+
+// Series is one output of a study.
+type Series struct {
+	Kind  SeriesKind
+	Label string
+	Color color.NRGBA
+	Width float32 // of a line, in dp; 1 when 0
+	// Values has one value per display bar (see DisplayBars), NaN where there is none. Values after the
+	// last bar's are drawn where bars would be after it, up to the plot's right edge. With fewer values
+	// than bars the bars at the end have none, as after a live bar that the study hasn't been computed
+	// for yet.
+	Values []float64
+	Colors []color.NRGBA // HistogramSeries: a colour per value, or nil; the zero colour is Color
+	Breaks []bool        // LineSeries: a new piece of line starts at each true
+}
+
+// Study is an indicator as the chart draws it: its series, and how they are scaled.
+type Study struct {
+	ID   string // the indicator's uid
+	Name string // the legend's text
+	// Pane is 0 for the price pane, where the studies are drawn over the bars in their order.
+	Pane         int
+	Series       []Series
+	Levels       []float64
+	NoAutoscale  bool // the price scale doesn't fit the study's values
+	VolumeFormat bool
+	// A study that is hidden, failed (Err) or still being computed (Pending) draws nothing.
+	Hidden  bool
+	Err     string
+	Pending bool
+
+	// exact is for a study made from an Overlay, which is drawn only when it has exactly one value per
+	// display bar, as 1a's overlays were.
+	exact bool
+}
+
+// SetStudies replaces the studies the chart draws, and Data.Lines with them. The view stays where it
+// is. The chart takes ownership of st, its series and their slices, as SetSeries does of its data.
+//
+// The values are for the display bars the chart has now. Studies for bars that are gone stay until the
+// next SetStudies, as Pending: SetSeries does that, and so does SetType to or from a type that doesn't
+// show the raw bars as they are. Live bars (AppendBar, UpdateLastBar) leave the studies as they are.
+func (c *Chart) SetStudies(st []Study) {
+	c.dataVer++
+	c.studies, c.fromLines = st, false
+	if c.data != nil {
+		c.data.Lines = nil
+	}
+}
+
+// Studies is the studies the chart draws. It is for reading only.
+func (c *Chart) Studies() []Study { return c.studies }
+
+// linesToStudies makes the studies from Data.Lines, one for each overlay.
+func (c *Chart) linesToStudies() {
+	var lines []Overlay
+	if c.data != nil {
+		lines = c.data.Lines
+	}
+	c.studies, c.fromLines = nil, len(lines) > 0
+	if len(lines) == 0 {
+		return
+	}
+	c.studies = make([]Study, len(lines))
+	for i, l := range lines {
+		c.studies[i] = Study{
+			Name:   l.Label,
+			Series: []Series{{Kind: LineSeries, Label: l.Label, Color: l.Color, Width: l.Width, Values: l.Values}},
+			exact:  true,
+		}
+	}
+}
+
+// syncLines points the studies made from Data.Lines at the lines' values again, after they were
+// appended to.
+func (c *Chart) syncLines() {
+	if !c.fromLines {
+		return
+	}
+	for i := range c.studies {
+		c.studies[i].Series[0].Values = c.data.Lines[i].Values
+	}
+}
+
+// newBars is what the studies do when the display bars are replaced: those made from Data.Lines are
+// made again, and the others wait for their values (Pending).
+func (c *Chart) newBars() {
+	if c.fromLines || c.data != nil && len(c.data.Lines) > 0 {
+		c.linesToStudies()
+		return
+	}
+	c.studiesPending()
+}
+
+// studiesPending marks the studies as waiting for new values.
+func (c *Chart) studiesPending() {
+	for i := range c.studies {
+		c.studies[i].Pending = true
+	}
+}
+
+// drawsOn is whether s is drawn on the pane.
+func (c *Chart) drawsOn(s *Study, pane int) bool {
+	if s.Pane != pane || s.Hidden || s.Err != "" || s.Pending {
+		return false
+	}
+	if s.exact {
+		for i := range s.Series {
+			if len(s.Series[i].Values) != len(c.disp.bars) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// width is the line's width in dp.
+func (s *Series) width() float32 {
+	if s.Width == 0 {
+		return 1
+	}
+	return s.Width
+}
+
+// breakAt is whether a new piece of line starts at value i.
+func (s *Series) breakAt(i int) bool { return i < len(s.Breaks) && s.Breaks[i] }
+
+// colorAt is the colour of a histogram's column i.
+func (s *Series) colorAt(i int) color.NRGBA {
+	if i < len(s.Colors) && s.Colors[i] != (color.NRGBA{}) {
+		return s.Colors[i]
+	}
+	return s.Color
+}
+
+// studyDrawn is the values of a series with n of them that f draws: from the first bar drawn to one
+// past the plot's right edge, which can be after the last bar. lo > hi when there are none.
+func (f *frame) studyDrawn(n int) (lo, hi int) {
+	_, right := f.view.Strict()
+	return f.dlo, min(right+1, n-1)
+}
+
+// studySpan widens lo..hi to the values of the studies on the pane that are in f's view, which are those
+// in the strict visible range, as the bars are. A histogram's span includes its 0.
+func (c *Chart) studySpan(f *frame, pane int, lo, hi float64) (float64, float64) {
+	_, right := f.view.Strict()
+	for i := range c.studies {
+		s := &c.studies[i]
+		if s.NoAutoscale || !c.drawsOn(s, pane) {
+			continue
+		}
+		for j := range s.Series {
+			sr := &s.Series[j]
+			for _, v := range sr.Values[min(f.lo, len(sr.Values)):min(right+1, len(sr.Values))] {
+				if finite(v) {
+					lo, hi = math.Min(lo, v), math.Max(hi, v)
+				}
+			}
+			if sr.Kind == HistogramSeries {
+				lo, hi = math.Min(lo, 0), math.Max(hi, 0)
+			}
+		}
+	}
+	return lo, hi
+}

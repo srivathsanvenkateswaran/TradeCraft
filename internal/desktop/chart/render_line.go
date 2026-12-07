@@ -271,13 +271,9 @@ func kagiCorner(from, to f32.Point, half, odd float64, dense bool) [4]dash.Pt {
 }
 
 // drawMarkers puts a dot on each close. They are centred on a whole pixel column, as candles are,
-// but not on a row.
-//
-// As in the browser they are one shape, however much they overlap. Gio fills that as it does the bends of
-// a line (see strokePieces).
+// but not on a row (see fillDots).
 func (c *Chart) drawMarkers(ops *op.Ops, f *frame) {
 	odd := float64(f.lineWidth()%2) / 2
-	r := float32(markerRadius*f.ratio + odd)
 	b := &c.batch
 	b.markers = b.markers[:0]
 	for i := f.dlo; i <= f.dhi; i++ {
@@ -286,10 +282,7 @@ func (c *Chart) drawMarkers(ops *op.Ops, f *frame) {
 			b.markers = append(b.markers, f32.Pt(float32(x), float32(f.ps.Y(v)*f.ratio)))
 		}
 	}
-	fillStrips(ops, f, len(b.markers), 0,
-		func(i int) (x0, x1 float32) { return b.markers[i].X - r, b.markers[i].X + r },
-		func(p *clip.Path, i int, _, _ float32) { circle(p, b.markers[i], r) },
-		solid(f.plot.Dy(), c.Theme.Accent))
+	c.fillDots(ops, f, markerRadius, c.Theme.Accent)
 }
 
 // octagon is the corners of the octagon around a unit circle, each with the point where the side

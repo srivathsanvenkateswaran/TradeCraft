@@ -171,14 +171,14 @@ func legendBar(f *frame) int {
 }
 
 // legendRows is the legend for display bar i of f, laid out as TradingView's: the title, the prices with
-// the change, the volume and a row for each overlay. The change is from the previous bar that has a price.
-// The types that only draw the close show no other price. The prices and the change have the colour that
-// the bar is drawn in, so a rise can be red, and the volume has that of its column. What isn't a number is
-// a dash.
+// the change, the volume and a row for each series of a study on the price pane. The change is from the
+// previous bar that has a price. The types that only draw the close show no other price. The prices and
+// the change have the colour that the bar is drawn in, so a rise can be red, and the volume has that of its
+// column. What isn't a number is a dash.
 func (c *Chart) legendRows(f *frame, i int) []legendRow {
 	d, th, bar := c.data, &c.Theme, &c.disp.bars[i]
-	parts := make([]legendPart, 0, 12+2*len(d.Lines)) // of all rows, which are made for every frame
-	rows := make([]legendRow, 0, 3+len(d.Lines))
+	parts := make([]legendPart, 0, 12+2*len(c.studies)) // of all rows, which are made for every frame
+	rows := make([]legendRow, 0, 3+len(c.studies))
 	add := func(ps ...legendPart) {
 		n := len(parts)
 		parts = append(parts, ps...)
@@ -231,9 +231,15 @@ func (c *Chart) legendRows(f *frame, i int) []legendRow {
 		}
 		add(small(name, th.Legend, 8), value(bar.Volume, scale.FormatVolume, vol, 0))
 	}
-	for _, l := range d.Lines {
-		if c.shows(l) {
-			add(small(l.Label, th.Muted, 8), value(l.Values[i], scale.FormatPrice, l.Color, 0))
+	for k := range c.studies {
+		if s := &c.studies[k]; c.drawsOn(s, 0) {
+			for _, sr := range s.Series {
+				v := nan
+				if i < len(sr.Values) {
+					v = sr.Values[i]
+				}
+				add(small(sr.Label, th.Muted, 8), value(v, scale.FormatPrice, sr.Color, 0))
+			}
 		}
 	}
 	return rows

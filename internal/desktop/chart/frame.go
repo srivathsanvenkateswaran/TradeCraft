@@ -159,7 +159,7 @@ func (c *Chart) computeScales(gtx layout.Context, f *frame) Status {
 		return NoPrices
 	}
 
-	// Autoscale on the bars in the strict visible range and the overlays there, as the price
+	// Autoscale on the bars in the strict visible range and the studies' values there, as the price
 	// scale does; drawing covers one bar more each side.
 	f.volume = c.ShowVolume && !d.typ.PriceOnly()
 	pmin, pmax := math.Inf(1), math.Inf(-1)
@@ -172,16 +172,7 @@ func (c *Chart) computeScales(gtx layout.Context, f *frame) Status {
 			vmax = max(vmax, v)
 		}
 	}
-	for _, l := range c.data.Lines {
-		if !c.shows(l) {
-			continue
-		}
-		for _, v := range l.Values[f.lo : f.hi+1] {
-			if finite(v) {
-				pmin, pmax = math.Min(pmin, v), math.Max(pmax, v)
-			}
-		}
-	}
+	pmin, pmax = c.studySpan(f, 0, pmin, pmax)
 	if pmin > pmax { // none of the bars in view has a price
 		return NoPrices
 	}
@@ -245,9 +236,6 @@ func (c *Chart) setHover(f *frame) {
 		f.hoverY = y
 	}
 }
-
-// shows is whether the overlay l can be drawn: it has a value for each display bar.
-func (c *Chart) shows(l Overlay) bool { return len(l.Values) == len(c.disp.bars) }
 
 // priceAxisWidth is PriceAxisWidget.optimalWidth in dp: the widest of the first and last tick
 // labels, the labels with the last price, the countdown and the volume, and the crosshair's label at

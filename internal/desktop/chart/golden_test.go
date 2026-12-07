@@ -1481,7 +1481,7 @@ func TestOverlayLinesLeaveNoHaze(t *testing.T) {
 				f := &c.last
 				ops.Reset()
 				paint.FillShape(&ops, th.Bg, clip.Rect{Max: size}.Op())
-				c.strokeLine(&ops, f, c.data.Lines[0])
+				c.studyLine(&ops, f, &c.studies[0].Series[0])
 				img := goldentest.Render(t, &ops, size)
 
 				at := func(i int) (x, y float64) { return f.view.X(float64(i)) * f.ratio, f.ps.Y(ema[i]) * f.ratio }

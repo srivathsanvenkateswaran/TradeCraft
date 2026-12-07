@@ -110,7 +110,7 @@ func (c *Chart) addBody(gtx layout.Context) {
 }
 
 // drawBody draws the part of the chart that stays as it is while the pointer moves and the countdown
-// ticks: grid, series, price line, volume, overlay lines, and both axes' borders and labels. It must
+// ticks: grid, series, price line, volume, studies, and both axes' borders and labels. It must
 // not add input ops, or use anything that preKey doesn't cover.
 func (c *Chart) drawBody(gtx layout.Context, f *frame) {
 	ops := gtx.Ops
@@ -125,7 +125,7 @@ func (c *Chart) drawBody(gtx layout.Context, f *frame) {
 	c.fillRects(ops, b.percentBase, c.Theme.PercentBase)
 
 	// From here on the order is the one in which the browser UI (web/js/chart.js) adds its series: the
-	// main series with its price line, volume, the overlays. On tradingview.com the order of volume and
+	// main series with its price line, volume, the studies. On tradingview.com the order of volume and
 	// the series wasn't measured.
 	c.seriesRects(f)
 	c.fillRects(ops, b.up, c.Theme.Up)
@@ -145,11 +145,7 @@ func (c *Chart) drawBody(gtx layout.Context, f *frame) {
 	}
 
 	c.drawVolume(ops, f)
-	for _, l := range c.data.Lines {
-		if c.shows(l) {
-			c.strokeLine(ops, f, l)
-		}
-	}
+	c.drawStudies(ops, f)
 	pc.Pop()
 
 	// ---- price axis ----
