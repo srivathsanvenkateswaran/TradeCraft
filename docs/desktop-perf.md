@@ -19,6 +19,10 @@ and compared with them. The limits come from the
 The two in bold miss their limit. [Footprint after panning](#footprint-after-panning) and
 [Idle CPU](#idle-cpu) say why.
 
+The margin under 250 MB is thin. With 1,280 bars in view, area peaks at 242 MB, and line with markers and kagi
+at 240. The same run repeated gave peaks up to 10 MB apart, so another run can go over the limit without any
+change to the app.
+
 ## How it was measured
 
 - Apple M4 with 10 cores and 16 GB, macOS 26.6.2, the built-in display at 2× and 60 Hz, Go 1.27.1, Gio
@@ -129,9 +133,23 @@ What is left is mostly not the chart's. With only 40 candles in view the footpri
 at 1ed9723: about 90 MB of it is memory that Metal holds while the window redraws at 60 fps, and 48 MB the
 window's three buffers.
 
-With `-paths`, area and baseline now take more than at 1ed9723 (325 and 311 MB instead of 263 and 271). Their
-strips are packed next to the candle paths' textures, which are as wide as the plot, and leave much of the
-common texture empty. Nothing uses that combination by default.
+Some peaks are higher than at 1ed9723. These are the ones that rose by more than the 10 MB between repeats, in
+MB:
+
+| | Bars in view | 1ed9723 | dd2f59c |
+| --- | --- | ---: | ---: |
+| baseline, default | zoomed out | 265 | 281 |
+| area, `-paths` | 1,280 | 263 | 325 |
+| area, `-paths` | zoomed out | 285 | 366 |
+| baseline, `-paths` | 1,280 | 271 | 311 |
+| baseline, `-paths` | zoomed out | 291 | 366 |
+| kagi, `-paths` | 1,280 | 260 | 291 |
+| kagi, `-paths` | zoomed out | 292 | 303 |
+| point & figure, `-paths` | 1,280 | 271 | 287 |
+
+With `-paths`, the strips of area and baseline are packed next to the textures of the volume bars' paths,
+which are as wide as the plot, and leave much of the common texture empty. Nothing uses that combination by
+default. I didn't look into why the other rows rose.
 
 ## Footprint after panning
 
