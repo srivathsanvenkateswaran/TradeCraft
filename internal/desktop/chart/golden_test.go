@@ -362,7 +362,7 @@ func TestDottedLinePixels(t *testing.T) {
 							got, on := img.RGBAAt(x, y), y >= y0 && y < y0+lw && x%(4*lw) < lw
 							if on {
 								dots++
-								if !near(got, col, 2) {
+								if !near(got, col, 3) { // as one path, a few pixels are covered a little less
 									t.Fatalf("pixel (%d,%d), a dot, is %v, want %v", x, y, got, col)
 								}
 							} else if gaps++; near(got, col, 40) {
