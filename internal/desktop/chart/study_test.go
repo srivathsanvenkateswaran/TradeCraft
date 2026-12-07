@@ -276,8 +276,9 @@ func TestHiddenAndFailedStudiesDrawNothing(t *testing.T) {
 		if dump(&c.body).sum != dump(&none.body).sum || c.last.ps != none.last.ps {
 			t.Errorf("a %s study is drawn, or on the scale", tc.name)
 		}
-		if rows := c.legendRows(&c.last, 1999); len(rows) != len(none.legendRows(&none.last, 1999)) {
-			t.Errorf("a %s study has a legend row", tc.name)
+		// It keeps its legend row, as on TradingView, without values.
+		if rows := studyTexts(c, 1999); len(rows) != 1 || rows[0][0] != "EMA" || slices.Contains(rows[0], "1,000.00") {
+			t.Errorf("a %s study's legend row is %q", tc.name, rows)
 		}
 	}
 }
@@ -359,13 +360,13 @@ func TestLiveBarsKeepTheStudies(t *testing.T) {
 	}
 }
 
-// The studies' legend rows have each series' value at the bar, and none past its values.
+// A study's legend row has each series' value at the bar, and "∅" past its values.
 func TestLegendOfStudies(t *testing.T) {
 	c, _ := studyChart(5, Study{Name: "BB", Series: []Series{
 		{Label: "Upper", Values: []float64{1, 2, 3, 4, 5}},
 		{Label: "Lower", Values: []float64{1, 2, 3}},
 	}})
-	checkTexts(t, "bar 4", texts(c, 4)[3:], []string{"Upper", "5.00"}, []string{"Lower", "—"})
+	checkTexts(t, "bar 4", studyTexts(c, 4), []string{"BB", "5.00", "∅"})
 }
 
 // A live bar that changes display bars before the last one, as one that changes Renko's box does, leaves

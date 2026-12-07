@@ -674,6 +674,48 @@ TradeCraft's menu lists its 15 types in this order: Bars, Candles, Hollow candle
 | Selected indicator | 1px outline #1848cc (dark) / #2962ff (light) around the row; plot shows selection points | px |
 | Collapse chevron | "Hide indicator legend": 29×21 box at 65,139, radius 3px, 1px border #303030 / #dbdbdb, fill pane colour at 80% | CSS |
 
+### 7.1 Indicator rows, their buttons and the collapse button
+
+2026-12-08 (23:34–23:50 UTC on the 7th), for PR 6's Task 39. Chrome (Playwright MCP), 1280 × 800, pixel ratio 1, not signed in. The chart page still asks for a sign-in before an indicator can be added, so this was measured on TradingView's chart widget, as section 17 was: `https://s.tradingview.com/widgetembed/?symbol=NASDAQ%3AAAPL&interval=D&theme=dark&style=1&studies=MAExp%40tv-basicstudies%1FRSI%40tv-basicstudies&hidesidetoolbar=1&hidetoptoolbar=1`, and the same with `theme=light`. Its legend has the chart page's classes (`legend-…`, `item-… study-…`, `titlesWrapper-…`, `buttons-…`, `toggler-…`), found here by `[class*="…"]`, `aria-label` and `title`. The widget's pane colour is #000000 (dark) and #ffffff (light). In the widget the EMA was hidden and shown again, the legend collapsed and opened, and the volume removed (light pass only); nothing belongs to an account. Values are dark / light, lengths CSS px from the pane's top left corner unless a row says otherwise. The browser was closed after.
+
+| Part | Measure | Seen |
+|---|---|---|
+| Legend's place | each pane has its own legend, 4 from the pane's left edge and 4 from its top (price pane at 1, 40: legend at 5, 44; RSI pane at 1, 528: legend at 5, 532). `max-width: calc(100% - 56px)` in the price pane, `calc(100% - 112px)` in an indicator pane | CSS |
+| Rows | the series' row is 24 high; each indicator's row is 24 high, directly under it and under each other (y 68, 92 for a legend at 44). The widget's volume is one of them ("Vol 29.99 M") | CSS |
+| Where a pane's rows are | the EMA's and the volume's in the price pane's legend; the RSI's alone in the RSI pane's, at that pane's top left | CSS |
+| Name | 13px, weight 400, line-height normal (15 high, in the middle of the row), #dbdbdb / #000000. It starts 5 right of the row's edge: a 1px border, 1px padding, 3px padding | CSS |
+| Inputs ("9", "close") | 13px, 400, #8c8c8c / #636363; the first 3 after the name, the next 4.1 after the first (each is an element of its own, tooltip "Length", "Source") | CSS |
+| Title box | from the row's left edge to 4 after the last input (`padding: 0 4px 0 1px`), 24 high; at rest `background` is the pane colour at 50% and the border transparent | CSS |
+| Values | start 4 after the title box; each 13px, 400, in its plot's colour (EMA #3a78aa in the widget, RSI #8e1599, volume #26a69a), with 4 of padding after it. Their box has the pane colour at 50% too | CSS |
+| A value the bar doesn't have | "∅" in the name's colour (the volume's hidden MA value) | CSS |
+| Row under the pointer | title box: pane colour, opaque, 1px border #303030 / #dbdbdb on its top, left and bottom, radius 4 0 0 4. A box of buttons attaches at its right, over the values, which stay where they are underneath: 114 × 24 for four buttons, pane colour, 1px border on its top, right and bottom, radius 0 4 4 0. Cursor `default` on the row and its buttons | CSS, beh |
+| Buttons | Hide, Settings, Remove, More, in that order (`aria-label`; tooltips "Hide", "Settings", "Remove", "More"). Each 28 × 22 inside the box's border, the last with 1px of margin after it; an 18 × 18 icon in its middle, drawn in #dbdbdb / #000000 | CSS |
+| Button under the pointer | a fill behind the icon, the button's size (`::after`, inset 1px 0), radius 2: #222222 / #f2f2f2; while pressed #303030 / #ebebeb. The icon keeps its colour | CSS, beh |
+| Tooltip | the kit's tooltip (24 high, #303030, 13px), above the button | beh |
+| Hidden indicator | class `disabled`: name and inputs #555555 / #b8b8b8, the values aren't shown, and the first button stays on the row, away from the pointer too: 28 × 24 at the title box's right, its icon a struck-through eye in #dbdbdb / #000000 over the pane colour at 50%, `aria-label` and tooltip "Show". Under the pointer the row has all its buttons | CSS, beh |
+| Indicator that is loading | the row has the three loading dots of section 14.3 after its values (`span.loader`, hidden otherwise) | CSS (the element; not seen running) |
+| Indicator that failed | not seen: the widget's indicators don't fail | |
+| A click on the row | selects the indicator: the title box and the buttons' box get a 1px border #1848cc / #2962ff, and stay as under the pointer | beh |
+| Collapse button | `button.toggler`, under the last row of the price pane: 29 × 21, 5 right of the rows' left edge and 3 below the last row (10, 119 for rows ending at 116; `padding-block: 3px` around it). Fill: pane colour at 80%; 1px border #303030 / #dbdbdb; radius 3. Inside, a 15 × 15 arrow (an 8.4 × 4.6 chevron pointing up) in #dbdbdb / #000000. Tooltip "Hide indicators legend" | CSS |
+| Collapse button under the pointer | an overlay rgba(184,184,184,0.2) / rgba(99,99,99,0.15) over it, and the arrow #f2f2f2 / #000000 | CSS |
+| Collapsed | every indicator row of the pane is gone (the volume's too); the series' row stays. The button moves up to where the first row was (10, 71), its arrow turned to point down in a 19 wide box, followed by the number of hidden rows ("2"), 13px/16px in the arrow's colour with 4 of padding after it: 33.1 × 21. Tooltip "Show indicators legend". The arrow turns in 0.1 s | CSS, beh |
+| Which panes have the button | the price pane, also with one indicator row (seen after removing the volume: 29 × 21 at 10, 95). An indicator pane with one indicator has none (`onlyOneSourceShown`: `display: none`) | CSS, beh |
+| Pointer | only the title boxes, the values, the buttons and the collapse button take the pointer (`pointer-events: none` on the legend, `auto` on those); the rest of the legend's box leaves it to the chart | CSS |
+
+What the chart takes: rows of 24 dp with 13 sp text in these colours and at these offsets, from 4 dp inside each pane, the price pane's after 1a's title, price and volume rows; the row under the pointer with its bordered title box and a box of three buttons (Hide, Settings, Remove) with 18 dp icons of our own; the button's fill under the pointer and pressed; a hidden indicator's grey name with Show beside it; the loading dots for an indicator that waits for its values; the collapse button with its two states, hiding the volume's row and the indicators'; "∅" for a value the bar doesn't have.
+
+Not measured or not followed, with what the chart does:
+
+- (P) An indicator that failed: the error's text after the name, 13 sp in the Down colour, as the browser version shows it.
+- More, the fourth button, is left out until it has something to offer, so the buttons' box is 85 dp wide.
+- The fade at the right of the buttons' box (a 16 px radial gradient over the values, `valuesWrapper::after`) isn't drawn.
+- A click on a row doesn't select the indicator: 1b has no selection.
+- Indicator panes have no collapse button, also with two indicators or more. What TradingView's looks like there wasn't seen.
+- The arrow turns at once, not in 0.1 s.
+- 1a's title, price and volume rows keep the browser version's layout (20 dp rows, 13 sp semibold title, 12 sp values, 8 dp from the left and 6 from the top, cut off 82 dp from the chart's right edge), so the legend's golden images of 1a stay as they are. TradingView has the title at 16px and the values at 13px in one 24px row (section 7), and the volume as an indicator row.
+- The fills at 50% and 80% of the pane colour are drawn with alphas chosen for Gio's blending in linear light (0.78 and 0.97 dark, 0.38 and 0.72 light), which is near what a browser shows over a line or a candle and exact over the background.
+- (browser) The notes under the rows: #f7a600, 11 sp, lines 20 dp apart, wrapped at 420 dp (`.legend .note` of `web/css/app.css`). TradingView has nothing like them.
+
 ---
 
 ## 8. Indicators dialog and indicator settings

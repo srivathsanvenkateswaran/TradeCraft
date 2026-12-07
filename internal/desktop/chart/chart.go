@@ -69,8 +69,18 @@ type Chart struct {
 	// asks for the frames that make them pulse. The app sets it; the chart draws what it has meanwhile.
 	Loading bool
 
+	// Notes are the data provider's notes, drawn under the legend's rows.
+	Notes []string
+	// LegendCollapsed hides the legend's rows on the price pane below the prices: the volume and the
+	// indicators there. The app sets it when LegendEvents reports ActCollapse. Without an indicator on
+	// the price pane there is no button to show them again, and nothing is hidden.
+	LegendCollapsed bool
+
+	leg legendState // see legend.go and legend_input.go
+
 	status       Status    // see Status
-	loadingSince time.Time // the frame's time when Loading was first seen on, zero while it is off
+	loadingSince time.Time // the frame's time when loading dots were first drawn, zero while there are none
+	dots         bool      // whether the frame being laid out has loading dots
 
 	shaper *text.Shaper
 	now    func() time.Time // see SetClock

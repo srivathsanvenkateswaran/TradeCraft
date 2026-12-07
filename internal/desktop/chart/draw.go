@@ -64,10 +64,11 @@ func (c *Chart) Layout(gtx layout.Context) layout.Dimensions {
 	c.handleInput(gtx)
 	paint.FillShape(gtx.Ops, c.Theme.Bg, clip.Rect{Max: size}.Op())
 	c.scratch.Reset()
+	c.dots = false
 	if c.nextFrame(gtx) {
 		c.addBody(gtx)
 		c.drawOverlay(gtx, &c.last)
-	} else if c.status == NoPrices {
+	} else if c.leg.drop(); c.status == NoPrices {
 		c.legendTitleOnly(gtx, &c.last)
 	} else if c.data != nil && (c.status == NoBars || c.status == NothingToShow) {
 		// TradingView keeps the title on a chart with nothing to draw, with "∅" for each value, and the
@@ -76,7 +77,7 @@ func (c *Chart) Layout(gtx layout.Context) layout.Dimensions {
 		f.plot = image.Rectangle{Max: f.size}
 		c.drawLegend(gtx, &f, c.emptyLegendRows())
 	}
-	if !c.Loading {
+	if !c.dots {
 		c.loadingSince = time.Time{}
 	}
 	c.addInput(gtx)

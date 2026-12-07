@@ -38,8 +38,11 @@ type Series struct {
 
 // Study is an indicator as the chart draws it: its series, and how they are scaled.
 type Study struct {
-	ID   string // the indicator's uid
+	ID   string // the indicator's uid; a study without one has no buttons in the legend
 	Name string // the legend's text
+	// Args follows the name in the legend in a quieter colour, as an indicator's inputs do on TradingView
+	// ("9 close" after "EMA").
+	Args string
 	// Pane is 0 for the price pane, where the studies are drawn over the bars in their order.
 	Pane         int
 	Series       []Series

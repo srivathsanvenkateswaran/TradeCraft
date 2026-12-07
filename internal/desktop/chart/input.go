@@ -49,12 +49,14 @@ type axisPress struct {
 }
 
 // addInput registers the chart's pointer areas for the frame in c.last, with their cursors. The axes
-// are within the chart's own area, which so gets their events, too.
+// are within the chart's own area, which so gets their events, too. The legend's rows are on top of it
+// (see addLegendInput).
 func (c *Chart) addInput(gtx layout.Context) {
-	defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
+	whole := clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops)
 	event.Op(gtx.Ops, c)
 	f := &c.last
 	if f.plot.Empty() {
+		whole.Pop()
 		return
 	}
 	// The panes' scales can't be dragged and the lines between them don't move in 1b: those have the
@@ -78,6 +80,8 @@ func (c *Chart) addInput(gtx layout.Context) {
 	event.Op(gtx.Ops, &c.timeAxis)
 	pointer.CursorEastWestResize.Add(gtx.Ops)
 	axis.Pop()
+	whole.Pop()
+	c.addLegendInput(gtx)
 }
 
 // handleInput applies this frame's events. Gio reports positions in the chart's local device
@@ -92,6 +96,7 @@ func (c *Chart) addInput(gtx layout.Context) {
 // Dragging an axis stretches it and a double click there resets it.
 func (c *Chart) handleInput(gtx layout.Context) {
 	c.handleKeys(gtx)
+	c.handleLegend(gtx)
 	c.handleAxis(gtx, &c.priceAxis)
 	c.handleAxis(gtx, &c.timeAxis)
 	r := float64(gtx.Metric.PxPerDp)
@@ -139,20 +144,26 @@ func (c *Chart) handleInput(gtx layout.Context) {
 			c.hover, c.hovering = e.Position, true
 		case pointer.Scroll:
 			c.hover, c.hovering = e.Position, true
-			if !ready {
-				continue
-			}
-			dx, dy := scrollToCSS(float64(e.Scroll.X), r), scrollToCSS(float64(e.Scroll.Y), r)
-			if e.Modifiers.Contain(key.ModShift) && dx == 0 {
-				dx, dy = dy, 0
-			}
-			if dy != 0 {
-				c.view.Zoom(float64(e.Position.X)/r, scale.WheelScale(dy))
-			}
-			if dx != 0 {
-				c.view.Pan(scale.WheelPan(dx))
-			}
+			c.scroll(e, r)
 		}
+	}
+}
+
+// scroll zooms at the pointer for a vertical scroll and pans for a horizontal one, or for a vertical one
+// with Shift. r is the device pixels per dp.
+func (c *Chart) scroll(e pointer.Event, r float64) {
+	if !c.ready() || r <= 0 {
+		return
+	}
+	dx, dy := scrollToCSS(float64(e.Scroll.X), r), scrollToCSS(float64(e.Scroll.Y), r)
+	if e.Modifiers.Contain(key.ModShift) && dx == 0 {
+		dx, dy = dy, 0
+	}
+	if dy != 0 {
+		c.view.Zoom(float64(e.Position.X)/r, scale.WheelScale(dy))
+	}
+	if dx != 0 {
+		c.view.Pan(scale.WheelPan(dx))
 	}
 }
 

@@ -53,7 +53,59 @@ func goldenChart(gc goldenCase) *Chart {
 	c.SetInverted(gc.Inverted)
 	open := time.Unix(bars[len(bars)-1].Time, 0)
 	c.SetClock(func() time.Time { return open.Add(20 * time.Minute) })
+	if gc.Legend {
+		c.SetStudies(legendStudies(c.disp.bars))
+		c.Notes = []string{"Binance is not reachable: these bars are from a fallback source and may be a few minutes behind."}
+	}
 	return c
+}
+
+// legendStudies is the studies of the legend's golden images: an average on the price pane, a hidden one
+// and one that failed after it, and an oscillator and one that waits for its values in a pane below.
+func legendStudies(bars []series.Candle) []Study {
+	ema, osc := make([]float64, len(bars)), make([]float64, len(bars))
+	for i, b := range bars {
+		ema[i], osc[i] = b.Close, 50+25*math.Sin(float64(i)/7)
+		if i > 0 {
+			ema[i] = ema[i-1] + (b.Close-ema[i-1])*2/22
+		}
+	}
+	line := func(col string, vs []float64) []Series {
+		return []Series{{Kind: LineSeries, Color: theme.Hex(col), Values: vs}}
+	}
+	return []Study{
+		{ID: "ema", Name: "EMA", Args: "21 close", Series: line("#2962ff", ema)},
+		{ID: "sma", Name: "SMA", Args: "50 close", Hidden: true, Series: line("#ff6d00", ema)},
+		{ID: "vwap", Name: "VWAP", Err: "Its source indicator is missing"},
+		{ID: "rsi", Name: "RSI", Args: "14 close", Pane: 1, Levels: []float64{30, 70}, Series: line("#7e57c2", osc)},
+		{ID: "atr", Name: "ATR", Args: "14", Pane: 1, Pending: true},
+	}
+}
+
+// renderLegend draws c, which has legendStudies, at size dp and scale device pixels per dp, with the
+// pointer on the Settings button of the first indicator's row. The legend sees the pointer a frame after
+// it has drawn what the pointer is on, so the row comes first.
+func renderLegend(t *testing.T, c *Chart, size image.Point, scale float32) *image.RGBA {
+	t.Helper()
+	var ops op.Ops
+	px := image.Pt(int(float32(size.X)*scale), int(float32(size.Y)*scale))
+	gtx := layout.Context{
+		Ops:         &ops,
+		Constraints: layout.Exact(px),
+		Metric:      unit.Metric{PxPerDp: scale, PxPerSp: scale},
+		Now:         time.Unix(0, 0),
+	}
+	c.Layout(gtx)
+	for _, act := range []LegendAct{actRow, ActSettings} {
+		r, ok := hitOf(c, act, "ema")
+		if !ok {
+			t.Fatalf("the legend has nothing for act %d", act)
+		}
+		c.leg.pos, c.leg.inside = f32.Pt(float32(r.Min.X+r.Max.X)/2, float32(r.Min.Y+r.Max.Y)/2), true
+		ops.Reset()
+		c.Layout(gtx)
+	}
+	return goldentest.Render(t, &ops, px)
 }
 
 // renderChart draws c at size dp and scale device pixels per dp, with the crosshair on it.
@@ -112,7 +164,11 @@ func TestGolden(t *testing.T) {
 			t.Run(gc.Name+"/"+way.name, func(t *testing.T) {
 				c := goldenChart(gc)
 				c.BatchPaths = way.batchPaths
-				goldentest.CheckDrawn(t, goldenDir, gc.Name, way.name, renderChart(t, c, goldenSize, gc.Scale))
+				img := renderChart
+				if gc.Legend {
+					img = renderLegend
+				}
+				goldentest.CheckDrawn(t, goldenDir, gc.Name, way.name, img(t, c, goldenSize, gc.Scale))
 			})
 		}
 	}
