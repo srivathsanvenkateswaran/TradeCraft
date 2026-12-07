@@ -23,6 +23,7 @@ import (
 	"io"
 	"log"
 	"os"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -64,6 +65,10 @@ func main() {
 		os.Exit(2)
 	}
 	u := o.newUI()
+	// Gio's and the chart's buffers grow in steps as more bars come into view, and the old ones are garbage.
+	// By default Go lets that grow to the size of what is in use. Once they have their size there is next to
+	// nothing to collect, so collecting sooner costs little.
+	debug.SetGCPercent(50)
 	go func() {
 		w := new(app.Window)
 		w.Option(app.Title("TradeCraft"), app.Size(unit.Dp(1280), unit.Dp(800)), app.MinSize(unit.Dp(480), unit.Dp(320)))
@@ -181,6 +186,7 @@ type ui struct {
 	tfButtons []tfButton // none with -fixture
 	loads     loader[*chart.Data]
 	shown     string // label of the load on screen
+	loaded    bool   // the next frame is the first with the bars of a load
 	status    string
 	errMsg    string
 
@@ -318,6 +324,12 @@ func (u *ui) run() error {
 			build := time.Since(t0)
 			e.Frame(gtx.Ops)
 			u.diag.frameDone(u, build, time.Since(t0), benching)
+			if u.loaded {
+				// Loading leaves several times the bars' size in garbage. The chart hardly allocates after
+				// that, so it would be long until Go collects it by itself.
+				u.loaded = false
+				go debug.FreeOSMemory()
+			}
 		}
 	}
 }
@@ -336,6 +348,7 @@ func (u *ui) applyLoad() {
 	d := r.val
 	u.errMsg = ""
 	u.shown = r.label
+	u.loaded = true
 	u.chart.SetSeries(d)
 	u.setLines() // now and not with the bars, as the type can have changed since
 	u.status = strconv.Itoa(len(d.Bars)) + " bars in " + r.took.Round(time.Millisecond).String()

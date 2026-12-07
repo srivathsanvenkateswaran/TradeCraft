@@ -12,7 +12,6 @@ import (
 	"math"
 	"os"
 	"runtime"
-	"runtime/debug"
 	"runtime/pprof"
 	"sort"
 	"sync/atomic"
@@ -35,12 +34,12 @@ import (
 const idleWait = 20 * time.Second
 
 type diag struct {
-	launch               time.Time
-	timing, memlog, free bool
-	heapProfile          string
-	cross                bool // whether there is a -crosshair
-	crossX, crossY       float32
-	hovered              int // see hover
+	launch         time.Time
+	timing, memlog bool
+	heapProfile    string
+	cross          bool // whether there is a -crosshair
+	crossX, crossY float32
+	hovered        int // see hover
 
 	bench, benchHold time.Duration
 	benchBars        int
@@ -71,7 +70,6 @@ func (d *diag) addFlags(fs *flag.FlagSet) {
 		return nil
 	})
 	fs.BoolVar(&d.memlog, "memlog", false, "log the Go heap after each load")
-	fs.BoolVar(&d.free, "free-after-load", false, "call debug.FreeOSMemory after each load, as the first spike did before measuring idle memory")
 	fs.Func("crosshair", "put the crosshair at `x,y` (fractions of the chart area), for screenshots", func(s string) error {
 		if _, err := fmt.Sscanf(s, "%f,%f", &d.crossX, &d.crossY); err != nil {
 			return errors.New("want x,y fractions")
@@ -113,7 +111,7 @@ func (d *diag) start() *diag {
 	if d.bench > 0 || d.idle > 0 {
 		d.timing = true
 	}
-	if !d.timing && !d.memlog && !d.free && d.heapProfile == "" && !d.cross {
+	if !d.timing && !d.memlog && d.heapProfile == "" && !d.cross {
 		return nil
 	}
 	return d
@@ -244,7 +242,7 @@ func (d *diag) loadFailed(err error) {
 
 // loaded runs after a load is shown.
 func (d *diag) loaded() {
-	if d == nil || !(d.memlog || d.free || d.heapProfile != "") {
+	if d == nil || !(d.memlog || d.heapProfile != "") {
 		return
 	}
 	go func() {
@@ -258,11 +256,6 @@ func (d *diag) loaded() {
 				_ = pprof.WriteHeapProfile(out)
 				out.Close()
 			}
-		}
-		if d.free {
-			debug.FreeOSMemory()
-			runtime.ReadMemStats(&m)
-			log.Printf("heap after FreeOSMemory: alloc %.1f MB, released %.1f MB", float64(m.HeapAlloc)/1e6, float64(m.HeapReleased)/1e6)
 		}
 	}()
 }
