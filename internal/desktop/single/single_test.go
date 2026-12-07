@@ -163,3 +163,29 @@ func TestStartWaitsForAStartingWriter(t *testing.T) {
 		t.Errorf("Start was done after %v, before the record", d)
 	}
 }
+
+// A desktop app that is quitting answers 409 for a moment before it closes its port and frees the folder.
+// A launch in that moment gets the folder once it is free and doesn't take the app for a headless server.
+func TestStartAfterAWriterThatIsQuitting(t *testing.T) {
+	dir := t.TempDir()
+	holder, err := instance.Acquire(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var conflicts atomic.Int32
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conflicts.Add(1)
+		http.Error(w, `{"error":"TradeCraft is running without a window"}`, http.StatusConflict)
+	}))
+	if err := holder.Announce(instance.Info{URL: ts.URL, DataDir: dir}); err != nil {
+		t.Fatal(err)
+	}
+	quit := time.AfterFunc(300*time.Millisecond, func() { ts.Close(); holder.Release() })
+	defer quit.Stop()
+
+	w, err := Start(dir)
+	if err != nil {
+		t.Fatalf("Start: %v after %d 409s, want the folder once the quitting writer let it go", err, conflicts.Load())
+	}
+	w.Release()
+}

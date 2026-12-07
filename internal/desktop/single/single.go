@@ -32,6 +32,10 @@ var (
 	// lock first and writes the record once it listens, and in between it may load the user's custom
 	// indicators for many seconds. Two launches close together must not end with two windows.
 	startWait = 30 * time.Second
+	// quitWait is how long a writer that answers 409 gets to let the folder go. A desktop app answers so from
+	// the moment it is asked to quit until it closes its port, which takes a few frames; Acquire then waits
+	// for it to free the folder. A headless server keeps the folder, and a launch says so after quitWait.
+	quitWait  = time.Second
 	pollEvery = 100 * time.Millisecond
 )
 
@@ -43,9 +47,11 @@ var client = &http.Client{Transport: &http.Transport{Proxy: nil, DisableKeepAliv
 // is also ErrHeadless when the writer said it has no window. Other errors are instance.Acquire's.
 //
 // A writer that hasn't written its record is waited for, up to startWait, by which time it is either
-// running or hangs.
+// running or hangs. One that answers 409 is given quitWait to let the folder go: a desktop app that is
+// quitting answers so.
 func Start(dataDir string) (*instance.Writer, error) {
 	began := time.Now()
+	var conflict time.Time // the first 409
 	for {
 		w, err := instance.Acquire(dataDir) // which waits two seconds for a record
 		var held *instance.Held
@@ -63,6 +69,13 @@ func Start(dataDir string) (*instance.Writer, error) {
 		case http.StatusOK:
 			return nil, ErrRaised
 		case http.StatusConflict:
+			if conflict.IsZero() {
+				conflict = time.Now()
+			}
+			if time.Since(conflict) < quitWait {
+				time.Sleep(pollEvery)
+				continue
+			}
 			return nil, headless{held}
 		}
 		return nil, held

@@ -45,3 +45,16 @@ func TestAnUnreadRaiseWakesAgain(t *testing.T) {
 		t.Errorf("woken %d more times after the raise was read", m-n)
 	}
 }
+
+// A window that is quitting can't come forward. Raise says so (the server answers 409), so that a launch in
+// the last moments of a quit waits for the folder and opens a window of its own instead of ending.
+func TestRaiseWhileQuittingSaysNoWindow(t *testing.T) {
+	var wakes atomic.Int32
+	r := &raiser{wake: func() { wakes.Add(1) }, every: time.Hour, quitting: func() bool { return true }}
+	if r.Raise() {
+		t.Error("Raise says a quitting window came forward")
+	}
+	if r.Pending() || wakes.Load() != 0 {
+		t.Errorf("pending %v and %d wakes after a Raise while quitting, want neither", r.Pending(), wakes.Load())
+	}
+}

@@ -146,7 +146,7 @@ func open(home paths.Home, writer *instance.Writer, port int, data shell.Data, w
 		return nil, err
 	}
 	d := &desktop{writer: writer, wake: wake, stopped: make(chan struct{}), exit: os.Exit}
-	d.raise.wake = wake
+	d.raise.wake, d.raise.quitting = wake, d.quitting
 	// New starts the alert checker: alerts are evaluated by this process, the folder's writer, and no other.
 	d.srv = server.New(server.Config{
 		Host: host, Web: web.Files, CustomDir: home.CustomDir, Root: home.Root, State: st, Raise: d.raise.Raise,

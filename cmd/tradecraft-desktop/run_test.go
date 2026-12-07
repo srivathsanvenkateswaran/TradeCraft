@@ -182,6 +182,33 @@ func TestShutdownClosesTheWindow(t *testing.T) {
 	}
 }
 
+// A launch while the first window quits doesn't bring that window forward, which is about to close, and end
+// with no window at all: the quitting app answers 409, and the launch takes the folder once it is free.
+func TestALaunchDuringAQuitOpensItsOwnWindow(t *testing.T) {
+	home := tempHome(t)
+	first, err := launch(home, 0, offlineData{}, func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.close()
+	first.askToQuit()
+	if code, body := post(t, first.info.URL+"/api/raise"); code != http.StatusConflict {
+		t.Errorf("POST /api/raise while quitting: %d %s, want 409", code, body)
+	}
+	if first.raise.Pending() {
+		t.Error("a quitting window was asked to come forward")
+	}
+	// The window loop has seen the quit and stops the app a moment later.
+	stopped := time.AfterFunc(200*time.Millisecond, func() { first.close() })
+	defer stopped.Stop()
+
+	second, err := launch(home, 0, offlineData{}, func() {})
+	if err != nil {
+		t.Fatalf("a launch during the quit: %v, want a window of its own", err)
+	}
+	second.close()
+}
+
 // files is every file under dir with its contents.
 func files(t *testing.T, dir string) map[string]string {
 	t.Helper()
