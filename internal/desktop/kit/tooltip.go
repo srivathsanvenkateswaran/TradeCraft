@@ -93,13 +93,16 @@ func (h *Host) goos() string {
 	return goos
 }
 
-// hover tells the host that the pointer is over a, which has tip. What has a tooltip calls it in every
+// Hover tells the host that the pointer is over a, which has tip. What has a tooltip calls it in every
 // frame while the pointer is over it, before the host is laid out. The tooltip shows after the pointer
 // has been there for half a second, or at once when another tooltip was showing just before, and goes
-// when hover isn't called any more.
+// when Hover isn't called any more.
 //
-// With beside, the tip goes beside that popup, level with a: a menu's row. Otherwise it goes where
-// tip.Side says.
+// A Button and an Area call it for their Tip. It is exported for what shows a tooltip without being a
+// button under the pointer, as the shell's info mark in its change-interval box, which takes no press.
+func (h *Host) Hover(gtx layout.Context, a Anchor, tip Tip) { h.hover(gtx, a, nil, tip) }
+
+// hover is Hover for a tip that goes beside a popup, level with a: a menu's row.
 func (h *Host) hover(gtx layout.Context, a Anchor, beside *Popup, tip Tip) {
 	if a == nil || tip.IsZero() {
 		return

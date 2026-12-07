@@ -370,7 +370,7 @@ func (b *Button) read(gtx layout.Context, th *Theme) {
 		}
 		// A button whose menu is open says nothing about itself.
 		if b.hovered && !b.Open && !b.Tip.IsZero() {
-			th.Host.hover(gtx, b, nil, b.Tip)
+			th.Host.Hover(gtx, b, b.Tip)
 		}
 	}
 	b.keyed = false
