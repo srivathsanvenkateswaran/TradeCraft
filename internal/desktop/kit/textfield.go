@@ -44,6 +44,7 @@ type TextField struct {
 
 	changed, escaped, submitted bool
 	submittedText               string
+	keyed                       bool // a key reached the field since Layout last looked: it hides the tooltip
 
 	past          []version // the texts since the last SetText, for undo and redo
 	at            int       // the one in past that the field has
@@ -265,6 +266,7 @@ func (f *TextField) update(gtx layout.Context) {
 	f.track(gtx)
 	mouse := f.readPointer(gtx)
 	actions := f.readKeys(gtx)
+	f.keyed = f.keyed || len(actions) > 0
 	for {
 		ev, ok := f.editor.Update(gtx)
 		if !ok {
@@ -277,6 +279,7 @@ func (f *TextField) update(gtx layout.Context) {
 			f.edited()
 			f.submit()
 		}
+		f.keyed = true // a change, Enter, or the caret or the selection moved
 	}
 	for _, do := range actions {
 		do()
@@ -329,7 +332,7 @@ func (f *TextField) readKeys(gtx layout.Context) (actions []func()) {
 			var do func()
 			switch ev.Name {
 			case key.NameEscape:
-				f.escaped = true
+				f.escaped, f.keyed = true, true
 				gtx.Execute(key.FocusCmd{})
 				continue
 			case key.NameReturn, key.NameEnter:
@@ -591,6 +594,12 @@ func (f *TextField) Layout(gtx layout.Context, th *Theme, fs *FocusSet) layout.D
 	fs.add(gtx, f)
 	f.takeFocus(gtx, fs)
 	f.update(gtx)
+	if f.keyed {
+		f.keyed = false
+		if th.Host != nil {
+			th.Host.HideTip()
+		}
+	}
 	if f.focused || f.coming {
 		fs.granted = max(fs.granted, f.asked) // also for a press and Tab
 	}

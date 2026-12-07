@@ -402,3 +402,49 @@ func TestTooltipsCostNothingAtRest(t *testing.T) {
 		t.Errorf("%v allocations for a frame with a tooltip", n)
 	}
 }
+
+// Typing in a field hides the tooltip of the button the pointer rests on, as every key does, and so does a
+// key that only moves the caret.
+func TestTypingHidesTheTooltip(t *testing.T) {
+	h := &Host{GOOS: "darwin"}
+	var fs FocusSet
+	th := NewTheme(theme.Dark, shaper)
+	th.Host = h
+	b := &Button{Kind: Bar, Label: "Indicators", Tip: Tip{Name: "Indicators, metrics"}}
+	f := &TextField{Width: 160}
+	w := kittest.New(t, image.Pt(400, 300), 1, func(gtx layout.Context) {
+		bgtx := gtx
+		bgtx.Constraints.Min = image.Point{}
+		off := op.Offset(image.Pt(20, 10)).Push(gtx.Ops)
+		b.Layout(bgtx, th)
+		off.Pop()
+		off = op.Offset(image.Pt(20, 100)).Push(gtx.Ops)
+		f.Layout(bgtx, th, &fs)
+		off.Pop()
+		h.Layout(gtx, th)
+	})
+	shown := func() bool { _, ok := w.Find("Indicators, metrics"); return ok }
+	w.Click(40, 110)
+	for _, tc := range []struct {
+		name string
+		key  func()
+	}{
+		{"a letter", func() { w.Type("a") }},
+		{"Left", func() { w.Press(key.NameLeftArrow, 0) }},
+		{"Enter", func() { w.Press(key.NameReturn, 0) }},
+	} {
+		w.Move(200, 250)
+		w.Advance(time.Second)
+		show(w, 30, 20)
+		if !shown() {
+			t.Fatalf("no tooltip before %s", tc.name)
+		}
+		tc.key()
+		if shown() {
+			t.Errorf("the tooltip is there after %s in the field", tc.name)
+		}
+	}
+	if f.Text() != "a" {
+		t.Errorf("the field has %q", f.Text())
+	}
+}
