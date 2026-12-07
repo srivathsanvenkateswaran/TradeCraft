@@ -367,7 +367,9 @@ func (s *Shell) layoutHeader(gtx layout.Context, r image.Rectangle) {
 		t.Pop()
 	}
 	// A button that Tab has reached is moved into view, once, when it gets the focus: after that the
-	// wheel and the arrows move the header as before.
+	// wheel and the arrows move the header as before. It is kept clear of the arrows, which cover the
+	// header's edges while the pointer is over it; at either end there is no arrow, and the clamp to the
+	// header's ends gives the button that room back.
 	var focused *kit.Area
 	reveal := func(a *kit.Area, x, w int) {
 		if !a.Focused() {
@@ -377,7 +379,8 @@ func (s *Shell) layoutHeader(gtx layout.Context, r image.Rectangle) {
 		if h.focused == a {
 			return
 		}
-		if to := max(min(h.scroll, x), x+w-room); to != h.scroll && h.most > 0 {
+		edge := dp(scrollWidth)
+		if to := max(min(h.scroll, x-edge), x+w-room+edge); to != h.scroll && h.most > 0 {
 			h.scroll = max(0, min(to, h.most))
 			gtx.Execute(op.InvalidateCmd{})
 		}

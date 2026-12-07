@@ -410,6 +410,53 @@ func TestTabScrollsTheHeader(t *testing.T) {
 	}
 }
 
+// With the pointer over the header its scroll arrows show, and a button that Tab reaches is moved clear of
+// them, not under them.
+func TestTabRevealsClearOfTheArrows(t *testing.T) {
+	ts := openTestShell(t, "", &memPrefs{}, image.Pt(300, 800), 1)
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	waitForSources(t, ts)
+	ts.w.Move(150, 19)
+	ts.w.Frame()
+	checked := 0
+	// The menu's button, the symbol, seven intervals, the interval menu's button, the chart type.
+	for range 11 {
+		ts.w.Press(key.NameTab, 0)
+		ts.w.Frame()
+		h := &ts.header
+		name := ""
+		switch {
+		case h.symbol.Focused():
+			name = h.symbol.Label
+		case h.more.Focused():
+			name = "Chart interval"
+		default:
+			for _, b := range h.shownTfs {
+				if b.area.Focused() {
+					name = b.area.Label
+				}
+			}
+		}
+		if name == "" {
+			continue
+		}
+		left, right := 52, 300
+		if h.scroll > 0 {
+			left += scrollWidth
+		}
+		if h.scroll < h.most {
+			right -= scrollWidth
+		}
+		if r := button(t, ts.w, name); r.Min.X < left || r.Max.X > right {
+			t.Errorf("the focused %q is at %v with the header at %d of %d, under an arrow (clear is %d to %d)", name, r, h.scroll, h.most, left, right)
+		}
+		checked++
+	}
+	if checked < 9 {
+		t.Errorf("Tab reached %d of the header's buttons", checked)
+	}
+}
+
 func TestHeaderSizes(t *testing.T) {
 	for _, scale := range []int{1, 2} {
 		ts := openTestShell(t, `{"panes":[{"tf":"1h"}]}`, &memPrefs{}, image.Pt(1280*scale, 800*scale), float32(scale))
