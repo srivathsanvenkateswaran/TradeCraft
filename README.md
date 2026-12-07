@@ -40,6 +40,16 @@ cd TradeCraft
 | Seasonals | Each year's path from 1 January, the average year, and a monthly returns table |
 | Also | Compare symbols, log scale, chart image download, CSV export of bars and indicator values in your own format (columns, separator, date pattern, decimals), light and dark themes |
 
+## Desktop app (preview)
+
+A native version of the chart, drawn in Go with [Gio](https://gioui.org) instead of a browser, is being built in stages. For now it is one chart in a window: all 15 chart types in light and dark, log, percent, indexed and inverted scales, the crosshair, the legend, volume, the last price with its bar-close countdown, and panning and zooming with a mouse, wheel or trackpad. To try it with 50,000 hours of BTCUSDT that ship with the source, and no network:
+
+```bash
+go run ./cmd/tradecraft-desktop -fixture internal/desktop/chart/fixture/btcusdt-1h-50k.csv.gz
+```
+
+Without `-fixture` it loads a symbol from the network (`-symbol BINANCE:ETHUSDT -tf 4h`). `T` and `Shift+T` step through the chart types, `K` switches the theme, `⌥R` (Alt+R) resets the view, and `⌥L`, `⌥P` and `⌥I` turn on log, percent and inverted scales. `-h` lists the flags. On macOS and Linux it needs cgo (Xcode's command line tools on a Mac). How fast and how small it is on an Apple M4 is in `docs/desktop-perf.md`.
+
 ## Where the data comes from
 
 All free and public, with automatic fallbacks:
@@ -196,6 +206,7 @@ TradeCraft never sees your PTQ licence key or your exchange keys, never places a
 | `internal/customjs` | Runs your `custom/*.js` indicators in an embedded JavaScript interpreter ([goja](https://github.com/dop251/goja)) |
 | `internal/imports`, `internal/marketinfo`, `internal/ptq` | CSV imports; news, financials and calendars; the PTQ connector |
 | `web/` | The UI, embedded into the binary |
+| `cmd/tradecraft-desktop`, `internal/desktop` | The desktop app (preview): the chart engine, its scales, theme and bundled font, drawn with Gio |
 | `quant-terminal/` | The original Node.js app TradeCraft was ported from, kept as the reference the Go code is tested against |
 
 The browser draws charts with its own copy of the indicator code (`web/lib/`). The Go engine computes the same values for the screener, backtests and alerts, and its tests check it against that JavaScript to floating-point tolerance. See `docs/PORTING.md` for how the port was done and `docs/BRAND.md` for the name and logo.
