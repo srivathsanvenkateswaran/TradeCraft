@@ -1,6 +1,7 @@
 package instance
 
 import (
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -46,7 +47,9 @@ func TestAlive(t *testing.T) {
 func TestDirID(t *testing.T) {
 	dir := t.TempDir()
 	id := DirID(dir)
-	if len(id) != 32 || strings.Contains(id, filepath.Base(dir)) {
+	// The id is 32 hex digits made from the path, so the path itself can't be read from it. A check that the
+	// folder's name isn't in it would fail by chance: t.TempDir names folders 001, 002 and so on.
+	if _, err := hex.DecodeString(id); len(id) != 32 || err != nil {
 		t.Errorf("the id of %s is %q", dir, id)
 	}
 	if again := DirID(filepath.Join(dir, "x", "..") + string(filepath.Separator)); again != id {
