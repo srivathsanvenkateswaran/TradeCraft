@@ -1,0 +1,252 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"image"
+	"log"
+	"math"
+	"net/http"
+	"os"
+	"os/signal"
+	"runtime"
+	"sync/atomic"
+	"syscall"
+	"time"
+
+	"gioui.org/app"
+	"gioui.org/io/system"
+	"gioui.org/op"
+	"gioui.org/unit"
+
+	"tradecraft/internal/desktop/pinch"
+	"tradecraft/internal/desktop/quit"
+	"tradecraft/internal/desktop/shell"
+	"tradecraft/internal/desktop/single"
+	"tradecraft/internal/instance"
+	"tradecraft/internal/paths"
+	"tradecraft/internal/server"
+	"tradecraft/internal/state"
+	"tradecraft/internal/store"
+	"tradecraft/web"
+)
+
+// host is where the app's server listens: this machine only.
+const host = "127.0.0.1"
+
+// runShell opens the app's window on the data folder, as the folder's only writer, with the server in the
+// same process. A second launch on the folder brings the first one's window forward and returns nil; a launch
+// on a folder that a headless server writes shows a window that says so. Otherwise it returns only an error
+// from before the window opens: the window's goroutine ends the process.
+func runShell(o *options) error {
+	home, err := paths.Resolve(o.home, paths.OS())
+	if err != nil {
+		return err
+	}
+	if err := home.Ensure(); err != nil {
+		return err
+	}
+	w := new(app.Window)
+	d, err := launch(home, o.port, providerData{}, w.Invalidate)
+	var held *instance.Held
+	switch {
+	case errors.Is(err, single.ErrRaised):
+		return nil
+	case errors.As(err, &held):
+		runRunning(held) // doesn't return
+	case err != nil:
+		if home.DataDirFromEnv {
+			err = fmt.Errorf("%w (QT_DATA_DIR is set to this folder)", err)
+		}
+		return err
+	}
+
+	// ⌘Q, the Dock's Quit, a logout, Ctrl+C and POST /api/shutdown all end the window loop, so that the
+	// app stops in the same order as when the window is closed. A second Ctrl+C ends a stop that hangs.
+	quit.Hook(d.askToQuit)
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		<-sig
+		signal.Stop(sig)
+		d.askToQuit()
+	}()
+
+	go func() {
+		w.Option(windowOptions(d.shell)...)
+		err := runWindow(w, d)
+		if cerr := d.close(); err == nil {
+			err = cerr
+		}
+		if err != nil {
+			log.Fatal(err)
+		}
+		os.Exit(0)
+	}()
+	app.Main() // doesn't return: the window's goroutine ends the process
+	return nil
+}
+
+// desktop is what runs besides the window: the right to write the data folder, the state, the server and the
+// shell.
+type desktop struct {
+	writer *instance.Writer
+	srv    *server.Server
+	hs     *http.Server
+	shell  *shell.Shell
+	info   instance.Info // what the server announced
+
+	raise raiser
+	quit  atomic.Bool
+	wake  func()
+}
+
+// launch makes this process the writer of home's data folder and starts everything but the window on it.
+// When another process writes the folder, the error is single.Start's: single.ErrRaised when its window
+// came forward, an *instance.Held when it has none. Nothing in the folder is read or written before this
+// process holds its lock. wake is the window's Invalidate.
+func launch(home paths.Home, port int, data shell.Data, wake func()) (*desktop, error) {
+	writer, err := single.Start(home.DataDir)
+	if err != nil {
+		return nil, err
+	}
+	return open(home, writer, port, data, wake)
+}
+
+// open starts the state, the server and the shell on a folder that writer holds. On an error the folder is
+// free again.
+func open(home paths.Home, writer *instance.Writer, port int, data shell.Data, wake func()) (*desktop, error) {
+	store.DataDir = home.DataDir
+	st, err := state.Open(home.DataDir)
+	if err != nil {
+		writer.Release()
+		return nil, err
+	}
+	ln, p, err := server.Listen(host, port, 20)
+	if err != nil {
+		st.Close()
+		writer.Release()
+		return nil, err
+	}
+	d := &desktop{writer: writer, wake: wake}
+	d.raise.wake = wake
+	// New starts the alert checker: alerts are evaluated by this process, the folder's writer, and no other.
+	d.srv = server.New(server.Config{
+		Host: host, Web: web.Files, CustomDir: home.CustomDir, Root: home.Root, State: st, Raise: d.raise.Raise,
+	})
+	d.srv.Shutdown = d.askToQuit
+	d.hs = &http.Server{Handler: d.srv, ReadHeaderTimeout: 10 * time.Second}
+	go func() {
+		if err := d.hs.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
+			log.Printf("the server for the browser stopped: %v", err)
+		}
+	}()
+	// For the others that find the lock held: a second launch asks this URL to raise the window, and
+	// tradecraft-cli sends its alert changes here.
+	d.info = instance.Info{Port: p, URL: server.LocalURL(host, p), DataDir: home.DataDir,
+		Version: server.Version, Started: time.Now().UTC().Format(time.RFC3339)}
+	if err := writer.Announce(d.info); err != nil {
+		log.Printf("couldn't write %s: %v", instance.File, err)
+	}
+	d.shell = shell.New(shell.Config{
+		State: st, Data: data, Prefs: prefsFile{dir: home.DataDir},
+		GOOS: runtime.GOOS, Now: time.Now, Wake: wake, OpenURL: server.OpenBrowser,
+	})
+	return d, nil
+}
+
+// askToQuit asks the window loop to end. It may be called on any goroutine and doesn't block.
+func (d *desktop) askToQuit() {
+	d.quit.Store(true)
+	d.wake()
+}
+
+// quitting is whether askToQuit was called.
+func (d *desktop) quitting() bool { return d.quit.Load() }
+
+// close stops the app: first the shell, the last thing besides the server that changes the state, then the
+// server, which saves the state and frees the folder (Server.Stop's order).
+func (d *desktop) close() error {
+	d.shell.Close()
+	return d.srv.Stop(d.hs, d.writer)
+}
+
+// windowOptions are the window's title, size and mode, as the shell's preferences remember them.
+func windowOptions(sh *shell.Shell) []app.Option {
+	opts := []app.Option{app.Title("TradeCraft"), app.MinSize(unit.Dp(480), unit.Dp(320))}
+	size, mode, ok := sh.WindowSize()
+	if !ok {
+		return append(opts, app.Size(unit.Dp(1280), unit.Dp(800)))
+	}
+	opts = append(opts, app.Size(unit.Dp(size.X), unit.Dp(size.Y)))
+	switch mode {
+	case "maximized":
+		opts = append(opts, app.Maximized.Option())
+	case "fullscreen":
+		opts = append(opts, app.Fullscreen.Option())
+	}
+	return opts
+}
+
+// runWindow is the window's event loop. It returns when the window is closed or when askToQuit was called.
+// Pinches go to the shell from the hook's own thread.
+//
+// Window.Invalidate always brings an event, also for a window that is minimized and draws no frames, so the
+// requests of the server and of the quit hook are looked at after every event.
+func runWindow(w *app.Window, d *desktop) error {
+	var ops op.Ops
+	var view uintptr
+	mode := app.Windowed
+	defer func() { pinch.Watch(view, nil) }()
+	for {
+		e := w.Event()
+		switch e := e.(type) {
+		case app.DestroyEvent:
+			return e.Err
+		case app.ViewEvent:
+			pinch.Watch(view, nil)
+			view = viewHandle(e)
+			pinch.Watch(view, func(p pinch.Event) { d.shell.Pinch(p.Factor, p.X, p.Y) })
+		case app.ConfigEvent:
+			mode = e.Config.Mode
+		case app.FrameEvent:
+			if name, ok := modeName(mode); ok {
+				d.shell.SetWindow(dpSize(e.Size, e.Metric.PxPerDp), name)
+			}
+			gtx := app.NewContext(&ops, e)
+			d.shell.Layout(gtx)
+			e.Frame(gtx.Ops)
+		}
+		if d.quitting() {
+			return nil
+		}
+		if d.raise.Pending() {
+			// Gio runs an action on the main thread and waits for it. Outside a frame, view or stage event
+			// that may deadlock with this goroutine, so it is asked from another one. On Wayland it does
+			// nothing.
+			go w.Perform(system.ActionRaise)
+		}
+	}
+}
+
+// modeName is the shell's name of a window mode. A minimized window isn't remembered.
+func modeName(m app.WindowMode) (string, bool) {
+	switch m {
+	case app.Windowed:
+		return "windowed", true
+	case app.Maximized:
+		return "maximized", true
+	case app.Fullscreen:
+		return "fullscreen", true
+	}
+	return "", false
+}
+
+// dpSize is a size of px in dp, rounded.
+func dpSize(px image.Point, pxPerDp float32) image.Point {
+	if pxPerDp <= 0 {
+		pxPerDp = 1
+	}
+	r := func(v int) int { return int(math.Round(float64(v) / float64(pxPerDp))) }
+	return image.Pt(r(px.X), r(px.Y))
+}

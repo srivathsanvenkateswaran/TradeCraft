@@ -4,6 +4,10 @@
 //	go run ./cmd/tradecraft-desktop                         # the app, on the data folder paths.Resolve finds
 //	go run ./cmd/tradecraft-desktop -home /tmp/tc -port 0   # on another folder
 //
+// The app is its data folder's only writer, and it serves the browser UI on the folder from the same process
+// (http://localhost:3777 or the next free port). Launched again on the folder, it brings the first window
+// forward and exits. run.go has the start and the stop.
+//
 // 1a's flags open 1a's bare window instead: one chart with a row of timeframe buttons, for measurements.
 //
 //	go run ./cmd/tradecraft-desktop -bare                   # BINANCE:BTCUSDT, 1W
@@ -20,29 +24,17 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"image"
 	"io"
-	"log"
-	"math"
 	"os"
-	"runtime"
 	"slices"
 	"strings"
-	"time"
 
-	"gioui.org/app"
 	"gioui.org/font"
-	"gioui.org/op"
-	"gioui.org/unit"
 
 	"tradecraft/internal/desktop/chart"
 	"tradecraft/internal/desktop/chart/fixture"
 	"tradecraft/internal/desktop/chart/scale"
-	"tradecraft/internal/desktop/pinch"
-	"tradecraft/internal/desktop/shell"
 	"tradecraft/internal/desktop/theme"
-	"tradecraft/internal/paths"
-	"tradecraft/internal/state"
 )
 
 func main() {
@@ -61,108 +53,6 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-}
-
-// runShell opens the app's window on the data folder. It returns only an error from before the window
-// opens: closing the window ends the process. Task 21 makes it the folder's only writer and runs the server
-// in the same process.
-func runShell(o *options) error {
-	home, err := paths.Resolve(o.home, paths.OS())
-	if err != nil {
-		return err
-	}
-	if err := home.Ensure(); err != nil {
-		return err
-	}
-	st, err := state.Open(home.DataDir)
-	if err != nil {
-		return err
-	}
-	go func() {
-		w := new(app.Window)
-		sh := shell.New(shell.Config{
-			State: st, Data: providerData{}, Prefs: prefsFile{dir: home.DataDir},
-			GOOS: runtime.GOOS, Now: time.Now, Wake: w.Invalidate,
-		})
-		w.Option(windowOptions(sh)...)
-		err := runWindow(w, sh)
-		sh.Close()
-		if cerr := st.Close(); err == nil {
-			err = cerr
-		}
-		if err != nil {
-			log.Fatal(err)
-		}
-		os.Exit(0)
-	}()
-	app.Main() // doesn't return: the window's goroutine ends the process
-	return nil
-}
-
-// windowOptions are the window's title, size and mode, as the shell's preferences remember them.
-func windowOptions(sh *shell.Shell) []app.Option {
-	opts := []app.Option{app.Title("TradeCraft"), app.MinSize(unit.Dp(480), unit.Dp(320))}
-	size, mode, ok := sh.WindowSize()
-	if !ok {
-		return append(opts, app.Size(unit.Dp(1280), unit.Dp(800)))
-	}
-	opts = append(opts, app.Size(unit.Dp(size.X), unit.Dp(size.Y)))
-	switch mode {
-	case "maximized":
-		opts = append(opts, app.Maximized.Option())
-	case "fullscreen":
-		opts = append(opts, app.Fullscreen.Option())
-	}
-	return opts
-}
-
-// runWindow is the window's event loop. Pinches go to the shell from the hook's own thread.
-func runWindow(w *app.Window, sh *shell.Shell) error {
-	var ops op.Ops
-	var view uintptr
-	mode := app.Windowed
-	for {
-		switch e := w.Event().(type) {
-		case app.DestroyEvent:
-			pinch.Watch(view, nil)
-			return e.Err
-		case app.ViewEvent:
-			pinch.Watch(view, nil)
-			view = viewHandle(e)
-			pinch.Watch(view, func(p pinch.Event) { sh.Pinch(p.Factor, p.X, p.Y) })
-		case app.ConfigEvent:
-			mode = e.Config.Mode
-		case app.FrameEvent:
-			if name, ok := modeName(mode); ok {
-				sh.SetWindow(dpSize(e.Size, e.Metric.PxPerDp), name)
-			}
-			gtx := app.NewContext(&ops, e)
-			sh.Layout(gtx)
-			e.Frame(gtx.Ops)
-		}
-	}
-}
-
-// modeName is the shell's name of a window mode. A minimized window isn't remembered.
-func modeName(m app.WindowMode) (string, bool) {
-	switch m {
-	case app.Windowed:
-		return "windowed", true
-	case app.Maximized:
-		return "maximized", true
-	case app.Fullscreen:
-		return "fullscreen", true
-	}
-	return "", false
-}
-
-// dpSize is a size of px in dp, rounded.
-func dpSize(px image.Point, pxPerDp float32) image.Point {
-	if pxPerDp <= 0 {
-		pxPerDp = 1
-	}
-	r := func(v int) int { return int(math.Round(float64(v) / float64(pxPerDp))) }
-	return image.Pt(r(px.X), r(px.Y))
 }
 
 // options is what the flags say.

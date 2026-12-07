@@ -12,13 +12,10 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
-	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -83,7 +80,7 @@ func run() error {
 		CustomDir: home.CustomDir,
 		Root:      home.Root,
 	})
-	ln, p, err := listen(*host, *port, 20)
+	ln, p, err := server.Listen(*host, *port, 20)
 	if err != nil {
 		return err
 	}
@@ -99,7 +96,7 @@ func run() error {
 	// Tell the others that find the lock held how to reach this process: a second TradeCraft names the
 	// URL, and tradecraft-cli sends its alert changes there. A crash leaves the record, and the next
 	// writer removes it.
-	info := instance.Info{Port: p, URL: localURL(*host, p), DataDir: store.DataDir,
+	info := instance.Info{Port: p, URL: server.LocalURL(*host, p), DataDir: store.DataDir,
 		Version: server.Version, Started: time.Now().UTC().Format(time.RFC3339)}
 	if err := writer.Announce(info); err != nil {
 		log.Printf("couldn't write %s: %v", instance.File, err)
@@ -138,46 +135,8 @@ func run() error {
 	return err
 }
 
-// listen takes the first free port from start, trying up to tries more. It returns the port it
-// got (the system's pick for -port 0).
-func listen(host string, start, tries int) (net.Listener, int, error) {
-	var last error
-	for p := start; p <= start+tries; p++ {
-		ln, err := net.Listen("tcp", net.JoinHostPort(host, strconv.Itoa(p)))
-		if err == nil {
-			if a, ok := ln.Addr().(*net.TCPAddr); ok {
-				p = a.Port
-			}
-			return ln, p, nil
-		}
-		last = err
-	}
-	return nil, 0, last
-}
-
-// localURL is the address this machine reaches the app at: loopback when it listens on every
-// interface.
-func localURL(host string, port int) string {
-	switch host {
-	case "", "0.0.0.0", "::", "[::]":
-		host = "127.0.0.1"
-	}
-	return "http://" + net.JoinHostPort(strings.Trim(host, "[]"), strconv.Itoa(port))
-}
-
 // openBrowser is a variable for the tests.
-var openBrowser = func(url string) {
-	var cmd *exec.Cmd
-	switch runtime.GOOS {
-	case "windows":
-		cmd = exec.Command("cmd", "/c", "start", `""`, url)
-	case "darwin":
-		cmd = exec.Command("open", url)
-	default:
-		cmd = exec.Command("xdg-open", url)
-	}
-	_ = cmd.Start()
-}
+var openBrowser = server.OpenBrowser
 
 func envOr(k, def string) string {
 	if v := os.Getenv(k); v != "" {
