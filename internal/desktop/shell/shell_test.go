@@ -12,8 +12,11 @@ import (
 	"testing"
 	"time"
 
+	"gioui.org/io/key"
 	"gioui.org/layout"
 
+	"tradecraft/internal/desktop/chart"
+	"tradecraft/internal/desktop/chart/scale"
 	"tradecraft/internal/desktop/kit/kittest"
 	"tradecraft/internal/series"
 	"tradecraft/internal/state"
@@ -205,6 +208,27 @@ func TestShellRegions(t *testing.T) {
 	ts := openTestShell(t, "", &memPrefs{}, image.Pt(400, 30), 1)
 	if r := ts.regions; !r.chart.Empty() || r.header != image.Rect(0, 0, 400, 30) {
 		t.Errorf("in a 400 × 30 window the header is %v and the chart %v", r.header, r.chart)
+	}
+	// The chart is laid out there all the same, so its Status is current.
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	if st := ts.chart.Status(); st != chart.TooSmall {
+		t.Errorf("in a 400 × 30 window the chart's status is %v", st)
+	}
+}
+
+// The chart doesn't read its shortcuts: the shell does (Task 23), and never while a text field has the
+// keyboard.
+func TestTheShellTakesTheChartsShortcuts(t *testing.T) {
+	s, w, data := newTestShell(t, "")
+	waitForLoad(t, s, w, data)
+	if s.chart.Shortcuts {
+		t.Fatal("the chart reads its own shortcuts")
+	}
+	for _, k := range []key.Name{"L", "P", "I"} {
+		w.Press(k, key.ModAlt)
+	}
+	if s.chart.Mode() != scale.Normal || s.chart.Inverted() {
+		t.Errorf("after ⌥L, ⌥P and ⌥I the chart is %v, inverted %v", s.chart.Mode(), s.chart.Inverted())
 	}
 }
 

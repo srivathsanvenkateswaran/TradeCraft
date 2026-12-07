@@ -105,6 +105,9 @@ func New(cfg Config) *Shell {
 	s.th.Host = &s.host
 	s.chart = chart.New(shaper, chart.ThemeFor(theme.Dark))
 	s.chart.SetClock(cfg.Now)
+	// The shell reads ⌥L, ⌥P, ⌥I and ⌥R itself (Task 23), so that they don't fire while a text field has
+	// the keyboard.
+	s.chart.Shortcuts = false
 	s.loads.Timeout, s.loads.Wake = loadTimeout, cfg.Wake
 	s.load(defaultSymbol, defaultTf, defaultBars)
 	return s
