@@ -237,3 +237,50 @@ func TestLeavesGarbage(t *testing.T) {
 		t.Errorf("after the frames with %v bars, want %v", got, want)
 	}
 }
+
+// With no flags, or only -home and -port, the app opens the shell. Any of 1a's flags, or -bare, opens 1a's
+// bare window, and it doesn't go with -home or -port.
+func TestFlagsPickTheWindow(t *testing.T) {
+	for _, tc := range []struct {
+		args string
+		bare bool
+		home string
+		port int
+	}{
+		{"", false, "", 3777},
+		{"-home /tmp/tc -port 0", false, "/tmp/tc", 0},
+		{"-port 3790", false, "", 3790},
+		{"-fixture x", true, "", 3777},
+		{"-bare", true, "", 3777},
+		{"-theme light", true, "", 3777},
+		{"-bench 5s", true, "", 3777},
+		{"-specimen", true, "", 3777},
+	} {
+		o := mustParse(t, strings.Fields(tc.args)...)
+		if o.bare != tc.bare || o.home != tc.home || o.port != tc.port {
+			t.Errorf("%q: bare %v, home %q, port %d", tc.args, o.bare, o.home, o.port)
+		}
+	}
+	for _, tc := range []struct {
+		args string
+		want []string
+	}{
+		{"-fixture x -port 0", []string{"-fixture", "-port"}},
+		{"-home /tmp/tc -theme light", []string{"-home", "-theme"}},
+		{"-bare -home /tmp/tc", []string{"-bare", "-home"}},
+		{"-port -1", []string{"-port"}},
+		{"-port 70000", []string{"-port"}},
+		{"-home", []string{"-home"}},
+	} {
+		_, err := parseFlags(strings.Fields(tc.args), io.Discard)
+		if err == nil {
+			t.Errorf("%q: no error", tc.args)
+			continue
+		}
+		for _, s := range tc.want {
+			if !strings.Contains(err.Error(), s) {
+				t.Errorf("%q: %q doesn't name %s", tc.args, err, s)
+			}
+		}
+	}
+}

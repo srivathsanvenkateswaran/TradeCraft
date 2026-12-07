@@ -1,0 +1,343 @@
+package shell
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"image"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"gioui.org/layout"
+
+	"tradecraft/internal/desktop/kit/kittest"
+	"tradecraft/internal/series"
+	"tradecraft/internal/state"
+)
+
+// testStart is kittest's time of a window's first frame: 2026-01-05 12:00 UTC.
+var testStart = time.Date(2026, time.January, 5, 12, 0, 0, 0, time.UTC)
+
+// testBars is n hourly bars whose last one opened at last.
+func testBars(n int, last time.Time) []series.Candle {
+	bars := make([]series.Candle, n)
+	for i := range bars {
+		t := last.Add(-time.Duration(n-1-i) * time.Hour).Unix()
+		p := 100 + float64(i%20)
+		bars[i] = series.Candle{Time: t, Open: p, High: p + 2, Low: p - 2, Close: p + 1, Volume: 10}
+	}
+	return bars
+}
+
+// openBars is 500 bars of which the last is still open at testStart, closedBars 500 that all closed an hour
+// before it.
+var (
+	openBars   = testBars(500, testStart.Add(-30*time.Minute))
+	closedBars = testBars(500, testStart.Add(-2*time.Hour))
+)
+
+// candleCall is what the shell asked fakeData.Candles for.
+type candleCall struct {
+	Symbol, Tf string
+	Limit      int
+}
+
+// fakeData serves its bars for any symbol and records what was asked. Its methods may run on any goroutine.
+type fakeData struct {
+	mu      sync.Mutex
+	bars    []series.Candle
+	err     error
+	candles []candleCall
+	woke    chan struct{} // the shell's Wake
+}
+
+func (f *fakeData) Candles(_ context.Context, symbol, tf string, limit int) (series.Chart, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.candles = append(f.candles, candleCall{symbol, tf, limit})
+	if f.err != nil {
+		return series.Chart{}, f.err
+	}
+	return series.Chart{Symbol: symbol, Tf: tf, Provider: "Test", Candles: f.bars}, nil
+}
+
+func (f *fakeData) Search(context.Context, string) ([]Symbol, error) { return nil, nil }
+func (f *fakeData) Resolve(_ context.Context, raw string) (string, error) {
+	return raw, nil
+}
+func (f *fakeData) Quotes(context.Context, []string) (map[string]Quote, error) { return nil, nil }
+func (f *fakeData) Sources(context.Context) (map[string]Source, error)         { return nil, nil }
+
+// calls is what Candles was asked for so far.
+func (f *fakeData) calls() []candleCall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.candles)
+}
+
+// memPrefs is a PrefsStore in memory.
+type memPrefs struct {
+	mu    sync.Mutex
+	b     []byte
+	saves int
+	err   error // what Save returns
+}
+
+func (m *memPrefs) Load() ([]byte, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.b), nil
+}
+
+func (m *memPrefs) Save(b []byte) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.saves++
+	if m.err != nil {
+		return m.err
+	}
+	m.b = slices.Clone(b)
+	return nil
+}
+
+func (m *memPrefs) saved() ([]byte, int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.b), m.saves
+}
+
+// testShell is what newTestShell made.
+type testShell struct {
+	*Shell
+	w     *kittest.Window
+	data  *fakeData
+	store *state.Store
+	mem   *memPrefs // the PrefsStore
+}
+
+// newTestShell opens a real state.Store on a temp folder holding stateJSON (none when it is ""), and a shell
+// on it with an in-memory PrefsStore and a fakeData that serves openBars, in a 1280 × 800 window at 1×.
+func newTestShell(t *testing.T, stateJSON string) (*Shell, *kittest.Window, *fakeData) {
+	ts := openTestShell(t, stateJSON, &memPrefs{}, image.Pt(1280, 800), 1)
+	return ts.Shell, ts.w, ts.data
+}
+
+func openTestShell(t *testing.T, stateJSON string, prefs *memPrefs, size image.Point, scale float32) *testShell {
+	t.Helper()
+	dir := t.TempDir()
+	if stateJSON != "" {
+		if err := os.WriteFile(filepath.Join(dir, state.File), []byte(stateJSON), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	store, err := state.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	data := &fakeData{bars: openBars, woke: make(chan struct{}, 100)}
+	ts := &testShell{data: data, store: store, mem: prefs}
+	ts.Shell = New(Config{
+		State: store, Data: data, Prefs: prefs, GOOS: "darwin",
+		// The window's time stands still until a test advances it.
+		Now: func() time.Time { return testStart },
+		Wake: func() {
+			select {
+			case data.woke <- struct{}{}:
+			default:
+			}
+		},
+	})
+	t.Cleanup(ts.Close)
+	ts.w = kittest.New(t, size, scale, func(gtx layout.Context) { ts.Layout(gtx) })
+	return ts
+}
+
+// waitForLoad waits until the shell's latest load has woken the window, and lays out the frame that wakes
+// it. A wake from an earlier load that was replaced doesn't count.
+func waitForLoad(t *testing.T, s *Shell, w *kittest.Window, f *fakeData) {
+	t.Helper()
+	for {
+		select {
+		case <-f.woke:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the load didn't wake the window")
+		}
+		w.Frame()
+		if s.loads.Pending() == "" && s.chart.Data() != nil {
+			return
+		}
+	}
+}
+
+// quiet collects what the shell logs during the test, instead of printing it.
+func quiet(t *testing.T) *[]string {
+	var logged []string
+	old := logf
+	logf = func(format string, args ...any) { logged = append(logged, fmt.Sprintf(format, args...)) }
+	t.Cleanup(func() { logf = old })
+	return &logged
+}
+
+func TestShellRegions(t *testing.T) {
+	for _, tc := range []struct {
+		scale  float32
+		size   image.Point
+		header image.Rectangle
+		chart  image.Rectangle
+	}{
+		{1, image.Pt(1280, 800), image.Rect(0, 0, 1280, 38), image.Rect(0, 42, 1280, 800)},
+		{2, image.Pt(2560, 1600), image.Rect(0, 0, 2560, 76), image.Rect(0, 84, 2560, 1600)},
+	} {
+		ts := openTestShell(t, "", &memPrefs{}, tc.size, tc.scale)
+		if r := ts.regions; r.header != tc.header || r.chart != tc.chart {
+			t.Errorf("at %v×: header %v and chart %v, want %v and %v", tc.scale, r.header, r.chart, tc.header, tc.chart)
+		}
+		if r := ts.regions; r.gap != image.Rect(0, tc.header.Max.Y, tc.size.X, tc.chart.Min.Y) {
+			t.Errorf("at %v×: the gap is %v", tc.scale, r.gap)
+		}
+	}
+	// A window lower than the header keeps the chart's rectangle inside it, empty.
+	ts := openTestShell(t, "", &memPrefs{}, image.Pt(400, 30), 1)
+	if r := ts.regions; !r.chart.Empty() || r.header != image.Rect(0, 0, 400, 30) {
+		t.Errorf("in a 400 × 30 window the header is %v and the chart %v", r.header, r.chart)
+	}
+}
+
+// The shell asks for no frame of its own: once the bars are on screen and nothing happens, the only frame
+// that is due is the chart's countdown at the next second, and none when the last bar has closed.
+func TestIdleShellAsksForNoFrames(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		bars      []series.Candle
+		countdown bool
+	}{
+		{"open", openBars, true},
+		{"closed", closedBars, false},
+	} {
+		ts := openTestShell(t, "", &memPrefs{}, image.Pt(1280, 800), 1)
+		ts.data.mu.Lock()
+		ts.data.bars = tc.bars
+		ts.data.mu.Unlock()
+		// The load started in New may have had the open bars; this one has the case's, which are hourly.
+		ts.load(defaultSymbol, "1h", defaultBars)
+		waitForLoad(t, ts.Shell, ts.w, ts.data)
+		for i := range 5 {
+			ts.w.Frame()
+			at, due := ts.w.Wakeup()
+			tick := ts.w.Now().Truncate(time.Second).Add(time.Second)
+			switch {
+			case !due:
+				if tc.countdown {
+					t.Errorf("%s, frame %d: no countdown tick", tc.name, i)
+				}
+			case !tc.countdown:
+				t.Errorf("%s, frame %d: a frame is due at %v", tc.name, i, at)
+			case !at.Equal(tick):
+				t.Errorf("%s, frame %d: a frame is due at %v, not at the countdown's tick %v", tc.name, i, at, tick)
+			}
+		}
+	}
+}
+
+func TestWindowSizeIsRemembered(t *testing.T) {
+	prefs := &memPrefs{}
+	ts := openTestShell(t, "", prefs, image.Pt(1280, 800), 1)
+	if _, _, ok := ts.WindowSize(); ok {
+		t.Fatal("a size before anything was saved")
+	}
+	ts.SetWindow(image.Pt(1100, 700), "windowed")
+	ts.Close()
+	ts = openTestShell(t, "", prefs, image.Pt(1280, 800), 1)
+	if size, mode, ok := ts.WindowSize(); !ok || size != image.Pt(1100, 700) || mode != "windowed" {
+		t.Fatalf("WindowSize is %v %q %v, want 1100×700 windowed", size, mode, ok)
+	}
+
+	// Maximized keeps the last windowed size, to come back to.
+	ts.SetWindow(image.Pt(1512, 945), "maximized")
+	ts.Close()
+	ts = openTestShell(t, "", prefs, image.Pt(1280, 800), 1)
+	if size, mode, ok := ts.WindowSize(); !ok || size != image.Pt(1100, 700) || mode != "maximized" {
+		t.Fatalf("after maximizing WindowSize is %v %q %v, want 1100×700 maximized", size, mode, ok)
+	}
+}
+
+func TestPinchOverTheChartZooms(t *testing.T) {
+	ts := openTestShell(t, "", &memPrefs{}, image.Pt(2560, 1600), 2)
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	before := ts.chart.Spacing()
+	ts.Pinch(1.25, 600, 40) // in the header
+	ts.w.Frame()
+	if ts.chart.Spacing() != before {
+		t.Fatal("a pinch over the header zoomed the chart")
+	}
+	select {
+	case <-ts.data.woke:
+	default:
+		t.Error("Pinch didn't wake the window")
+	}
+	r := ts.regions.chart
+	ts.Pinch(1.25, float32(r.Min.X+r.Max.X)/2, float32(r.Min.Y+r.Max.Y)/2)
+	ts.w.Frame()
+	if ts.chart.Spacing() <= before {
+		t.Fatalf("a pinch over the chart left the spacing at %v (was %v)", ts.chart.Spacing(), before)
+	}
+}
+
+func TestCloseLeavesTheStateOpen(t *testing.T) {
+	ts := openTestShell(t, `{"layout":"1"}`, &memPrefs{}, image.Pt(1280, 800), 1)
+	ts.Close()
+	ts.store.Update("test", func(st *state.State) { s := "2h"; st.Layout = &s })
+	if err := ts.store.Flush(); err != nil {
+		t.Fatalf("after Close the store doesn't write: %v", err)
+	}
+	var got string
+	ts.store.View(func(st *state.State) { got = *st.Layout })
+	if got != "2h" {
+		t.Errorf("layout is %q", got)
+	}
+}
+
+// Close cancels the load in flight: its result never reaches the chart.
+func TestCloseCancelsTheLoad(t *testing.T) {
+	ts := openTestShell(t, "", &memPrefs{}, image.Pt(1280, 800), 1)
+	ts.Close()
+	if p := ts.loads.Pending(); p != "" {
+		t.Errorf("a load is pending after Close: %q", p)
+	}
+}
+
+// The error of a load that fails is kept for the chart area to show (Task 22).
+func TestAFailedLoadKeepsItsError(t *testing.T) {
+	ts := openTestShell(t, "", &memPrefs{}, image.Pt(1280, 800), 1)
+	ts.data.mu.Lock()
+	ts.data.err = errors.New("offline")
+	ts.data.mu.Unlock()
+	ts.load(defaultSymbol, "1h", defaultBars)
+	for ts.loadErr == nil {
+		select {
+		case <-ts.data.woke:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the error was lost")
+		}
+		ts.w.Frame()
+	}
+}
+
+// The first load asks for the chart the browser opens with.
+func TestFirstLoad(t *testing.T) {
+	s, w, data := newTestShell(t, "")
+	waitForLoad(t, s, w, data)
+	if got := data.calls(); len(got) == 0 || got[0] != (candleCall{"BINANCE:BTCUSDT", "1D", 3000}) {
+		t.Errorf("asked for %v", got)
+	}
+	// The chart has its own copy of the bars.
+	d := s.chart.Data()
+	if len(d.Bars) != len(openBars) || &d.Bars[0] == &openBars[0] {
+		t.Error("the chart shares the data's bars")
+	}
+}

@@ -1,0 +1,75 @@
+package shell
+
+import (
+	"image"
+	"image/color"
+
+	"gioui.org/f32"
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/op/clip"
+	"gioui.org/op/paint"
+
+	"tradecraft/internal/desktop/theme"
+)
+
+// regions is where the parts of the window are, in px, top to bottom: the header, the gap of the page
+// colour under it, and the middle row, which is the chart (and from PR 5 the side panel and its rail at
+// the right). From PR 7 the bottom bar is under the chart. Each region is inside the window; in a window
+// too low for them the lower ones are empty.
+type regions struct {
+	header, gap, chart image.Rectangle
+}
+
+// regionsOf is the regions of a window of size px.
+func regionsOf(gtx layout.Context, size image.Point) regions {
+	header := min(gtx.Dp(headerHeight), size.Y)
+	top := min(header+gtx.Dp(headerGap), size.Y)
+	return regions{
+		header: image.Rect(0, 0, size.X, header),
+		gap:    image.Rect(0, header, size.X, top),
+		chart:  image.Rect(0, top, size.X, size.Y),
+	}
+}
+
+// pageColor is TradingView's colour behind its panels, which shows in the gaps between them (measurements
+// file, section 1.1). The theme has no token of that name yet; Border is the closest it has, until Task 17a
+// gives the tokens TradingView's values.
+func pageColor(t theme.Tokens) color.NRGBA { return t.Border }
+
+// layoutRegions draws the regions as s.regions has them. Until Task 24 the header is an empty strip.
+func (s *Shell) layoutRegions(gtx layout.Context) {
+	r := s.regions
+	paint.FillShape(gtx.Ops, s.th.Bg, clip.Rect(r.header).Op())
+	paint.FillShape(gtx.Ops, pageColor(s.th.Tokens), clip.Rect(r.gap).Op())
+	if !r.chart.Empty() {
+		cgtx := gtx
+		cgtx.Constraints = layout.Exact(r.chart.Size())
+		t := op.Offset(r.chart.Min).Push(gtx.Ops)
+		s.chart.Layout(cgtx)
+		t.Pop()
+		roundTopCorners(gtx.Ops, r.chart, gtx.Dp(chartRadius), pageColor(s.th.Tokens))
+	}
+}
+
+// roundTopCorners rounds the top corners of r by radius px, by painting what is outside the rounding in
+// col. A rounded clip around the chart would cost a stencil pass over all of it in every frame.
+func roundTopCorners(ops *op.Ops, r image.Rectangle, radius int, col color.NRGBA) {
+	rad := float32(min(radius, r.Dx()/2, r.Dy()))
+	if rad <= 0 {
+		return
+	}
+	// k puts a cubic Bézier's control points so that it follows a quarter circle.
+	const k = 0.5523
+	corner := func(x0, y0, dx float32) {
+		var p clip.Path
+		p.Begin(ops)
+		p.MoveTo(f32.Pt(x0, y0))
+		p.LineTo(f32.Pt(x0+dx*rad, y0))
+		p.CubeTo(f32.Pt(x0+dx*rad*(1-k), y0), f32.Pt(x0, y0+rad*(1-k)), f32.Pt(x0, y0+rad))
+		p.Close()
+		paint.FillShape(ops, col, clip.Outline{Path: p.End()}.Op())
+	}
+	corner(float32(r.Min.X), float32(r.Min.Y), 1)
+	corner(float32(r.Max.X), float32(r.Min.Y), -1)
+}

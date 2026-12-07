@@ -455,6 +455,31 @@ The shortcut drawer is a 704-wide panel on the right (x 736, full height, paddin
 
 ---
 
+## 13. Layout (regions of the window)
+
+2026-12-07, 16:49–16:51 UTC. Chrome 158 through the Playwright tools, viewport **1280 × 800** CSS px, pixel ratio 1, not signed in, AAPL on 3M with the watchlist panel open, measured in dark, then in light after the main menu's "Dark theme" row, then switched back. Rectangles are `getBoundingClientRect` of the elements named; colours are pixels of a CSS-scale screenshot, read and then deleted. Values are dark / light where they differ.
+
+| Region | Element (selector) | Rectangle x, y, w × h | Fill and edges | Seen |
+|---|---|---|---|---|
+| Main menu button | first `button` of the page | 0, 0, 52 × 38 | pane colour | CSS |
+| Header | `.layout__area--top` | 52, 0, 1228 × 38 | pane colour #000 / #fff; no border, no line under it | CSS, px (600, 37) |
+| Gap under the header | between the header and the panels | y 38 to 42, 4 high, full width | page colour #222222 / #ebebeb (pixels at y 38 to 41) | px |
+| Left drawing toolbar (stage 2) | `.layout__area--left` | 0, 42, 52 × 758 | pane colour | CSS |
+| Gap right of the toolbar | | x 52 to 56, 4 wide | page colour | px (52 to 55, 300 and 500) |
+| Chart area (chart and bottom bar) | `.layout__area--center` | 56, 42, 874 × 758 | | CSS |
+| Chart | `.chart-container` | 56, 42, 874 × 719 | pane colour; top corners rounded about 4 px (pixel (56, 42) is the page colour, (57, 42) and (56, 43) blend), bottom corners square | CSS, px |
+| Bottom bar (PR 7) | `.chart-toolbar.chart-controls-bar` | 56, 761, 874 × 39 | pane colour; `border-top: 1px solid` #222222 / #ebebeb, the page colour, so the line reads as a 1 px gap; content 38 high | CSS, px (600, 761) |
+| Gap left of the right area | | x 930 to 934, 4 wide | page colour | px |
+| Right area (PR 5) | `.layout__area--right` | 934, 42, 346 × 758 | | CSS |
+| Side panel | `.widgetbar-pages` | 933, 42, 302 × 758 | pane colour, radius 4 0 0 (top left) | CSS |
+| Line between panel and rail | | x 1234, 1 wide | page colour | px (1234, 300) |
+| Widget rail | `[data-name="right-toolbar"]` | 1235, 42, 45 × 758 | pane colour | CSS |
+| Page behind the regions | `body` | | #222222 / #ebebeb | CSS |
+
+The same numbers as at 1440 × 900 (sections 2, 6.1, 9 and 11): every region has a fixed size and the chart takes what is left. At 1280 × 800 the chart is 874 × 719 with the toolbar, the panel and the bottom bar shown.
+
+---
+
 ## Not seen
 
 - Toast notifications.
