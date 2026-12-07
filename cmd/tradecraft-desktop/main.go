@@ -66,7 +66,7 @@ func main() {
 	}
 	u := o.newUI()
 	// By default Go lets the garbage grow to the size of what is in use, which is 20 to 30 MB with 50,000
-	// bars. Half of that means one or two collections a second while the chart moves, of about 1 ms each.
+	// bars. With half of that it collects every 1 to 4 seconds while the chart moves, for about 1 ms each time.
 	debug.SetGCPercent(50)
 	go func() {
 		w := new(app.Window)
@@ -335,7 +335,8 @@ func (u *ui) run() error {
 // it is worth giving the memory back at once. That is the first frame of a load or a chart type, after which
 // what it was made from is garbage, and one with a lot more bars than there were before. Gio's buffer for
 // the vertices grows by a quarter at a time and all its smaller versions are garbage, together several times
-// as large as it is. Other frames hardly allocate, so it would be seconds until Go collects that by itself.
+// as large as it is. Other frames allocate only about 60 KB, so it would be 1 to 4 seconds until Go collects
+// that by itself.
 func (u *ui) leavesGarbage(n int) bool {
 	if n <= u.freed*5/4 {
 		return false
