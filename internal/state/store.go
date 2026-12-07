@@ -47,6 +47,7 @@ type Store struct {
 
 	writing sync.Mutex // held while the file is written, and taken before mu
 	toKeep  [][]byte   // old states to save under another name before the next write
+	kept    []byte     // the last one that was saved
 	damaged bool       // the file has no whole state: it needs a write whether or not anything changed
 	spare   []string   // temp files that the next good write makes useless. With damaged, one of them has the state
 
@@ -55,7 +56,7 @@ type Store struct {
 	// parts is the JSON of state's top-level keys. The map and its values are never changed, only
 	// replaced, so that the file can be put together without holding mu.
 	parts map[string]json.RawMessage
-	// replaced is the parts from before a change that replaced a value that didn't fit its type, or nil.
+	// replaced is the parts from before a change that lost a value that didn't fit its type, or nil.
 	// They go to toKeep.
 	replaced map[string]json.RawMessage
 	changes  uint64 // how often Update changed the state
@@ -159,9 +160,8 @@ func (s *Store) patch(patch map[string]json.RawMessage) error {
 	defer s.writing.Unlock()
 	s.mu.Lock()
 	parts, changes, closed := s.parts, s.changes, s.closed
-	if !closed && s.replaced == nil && s.replacesOdd(patch) {
-		s.replaced = parts
-	}
+	odd := oddMembers(s.state)
+	loses := s.replacesOdd(patch)
 	s.mu.Unlock()
 	if closed {
 		return errClosed
@@ -172,6 +172,13 @@ func (s *Store) patch(patch map[string]json.RawMessage) error {
 	// Write first, without mu, so that a slow disk doesn't hold up View and Update. An Update that
 	// comes in meanwhile isn't in this write; it has started its own timer.
 	values, written := patched(parts["drawings"], patch)
+	if loses || odd.lostIn(values, func(key string) bool { return patch[key] != nil }) {
+		s.mu.Lock()
+		if s.replaced == nil {
+			s.replaced = parts
+		}
+		s.mu.Unlock()
+	}
 	if err := s.write(with(parts, written)); err != nil {
 		return err
 	}
@@ -188,8 +195,8 @@ func (s *Store) patch(patch map[string]json.RawMessage) error {
 	return nil
 }
 
-// replacesOdd reports whether patch has a fitting value for a key, or a symbol of the drawings, whose
-// stored value doesn't fit its type. The caller holds mu.
+// replacesOdd reports whether patch has a fitting value for a top-level key whose stored value doesn't
+// fit its type. The caller holds mu.
 func (s *Store) replacesOdd(patch map[string]json.RawMessage) bool {
 	fields, _ := (&State{}).fields()
 	for _, f := range fields {
@@ -197,11 +204,26 @@ func (s *Store) replacesOdd(patch map[string]json.RawMessage) bool {
 			return true
 		}
 	}
-	if s.state.Drawings == nil || len(s.state.Drawings.odd) == 0 {
-		return false
+	return false
+}
+
+// odds is the members of the watchlists and drawings that aren't lists.
+type odds struct{ watchlists, drawings map[string]json.RawMessage }
+
+func oddMembers(st *State) (o odds) {
+	if st.Watchlists != nil {
+		o.watchlists = maps.Clone(st.Watchlists.odd)
 	}
-	sent, _ := members(patch["drawings"])
-	return slices.ContainsFunc(sent, func(m member) bool { return isOdd(s.state.Drawings.odd[m.key]) })
+	if st.Drawings != nil {
+		o.drawings = maps.Clone(st.Drawings.odd)
+	}
+	return o
+}
+
+// lostIn reports whether st, the state after a change, has lost one of them. It looks only at the
+// top-level keys that has names.
+func (o odds) lostIn(st *State, has func(key string) bool) bool {
+	return has("watchlists") && st.Watchlists.lost(o.watchlists) || has("drawings") && st.Drawings.lost(o.drawings)
 }
 
 // patched is a State with the new values of the patch's keys, and their JSON. drawings is the stored
@@ -261,10 +283,11 @@ func (s *Store) update(fn func(*State)) (keys []string) {
 	if s.closed {
 		return nil
 	}
+	odd := oddMembers(s.state)
 	fn(s.state)
 	written := encode(s.state)
 	fields, extra := s.state.fields()
-	replaced := false
+	replaced := odd.lostIn(s.state, func(string) bool { return true })
 	for k, p := range written {
 		switch {
 		case p.err != nil:
@@ -463,8 +486,15 @@ func (s *Store) writeInPlace(text []byte) error {
 		return err
 	}
 	s.damaged = true
-	if err = writeAndClose(f, text, f.Truncate(0)); err != nil && isNew {
-		os.Remove(s.file)
+	if err = writeAndClose(f, text, f.Truncate(0)); err == nil {
+		return nil
+	}
+	// The file may have all of text, if only the sync or the close failed. Open would take that for the
+	// state, so the file goes back to none, or is emptied, and Open takes the temp file.
+	if isNew && os.Remove(s.file) == nil {
+		s.damaged = false
+	} else {
+		os.Truncate(s.file, 0)
 	}
 	return err
 }
@@ -480,13 +510,20 @@ func (s *Store) keepOld() error {
 		if err != nil {
 			return err
 		}
-		s.toKeep = append(s.toKeep, text)
+		// A change that fails and is tried again loses the same state every time.
+		last := s.kept
+		if n := len(s.toKeep); n > 0 {
+			last = s.toKeep[n-1]
+		}
+		if !bytes.Equal(text, last) {
+			s.toKeep = append(s.toKeep, text)
+		}
 	}
 	for len(s.toKeep) > 0 {
 		if err := keepBad(s.file, s.toKeep[0]); err != nil {
 			return err
 		}
-		s.toKeep = s.toKeep[1:]
+		s.kept, s.toKeep = s.toKeep[0], s.toKeep[1:]
 	}
 	return nil
 }

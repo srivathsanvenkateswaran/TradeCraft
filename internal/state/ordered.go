@@ -10,7 +10,8 @@ import (
 // an empty one.
 //
 // A member of the file whose value isn't a V is kept and written back in its place, but Keys, Get and Len
-// don't have it. Set with its key replaces it.
+// don't have it. Set or Rename with its key replaces it. To keep such members, change an object from the
+// file in place, or a Clone of it, and don't build a new one from Keys and Get.
 type Ordered[V any] struct {
 	keys []string // of vals and odd
 	vals map[string]V
@@ -78,6 +79,59 @@ func (o *Ordered[V]) Delete(k string) {
 	}
 }
 
+// Rename gives k's value the key to, in k's place. It does nothing and reports false when there is no k
+// or when to has a value already.
+func (o *Ordered[V]) Rename(k, to string) bool {
+	v, ok := o.Get(k)
+	if _, taken := o.Get(to); !ok || taken {
+		return false
+	}
+	o.keys = slices.DeleteFunc(o.keys, func(x string) bool { return x == to })
+	o.keys[slices.Index(o.keys, k)] = to
+	for _, x := range []string{k, to} {
+		delete(o.vals, x)
+		delete(o.odd, x)
+	}
+	o.vals[to] = v
+	return true
+}
+
+// Move puts k at place i of Keys, or at the nearest place there is. It reports false when there is no k
+// or k is there already.
+func (o *Ordered[V]) Move(k string, i int) bool {
+	others := o.Keys()
+	from := slices.Index(others, k)
+	i = max(0, min(i, len(others)-1))
+	if from < 0 || from == i {
+		return false
+	}
+	others = slices.Delete(others, from, from+1)
+	o.keys = slices.DeleteFunc(o.keys, func(x string) bool { return x == k })
+	at := len(o.keys)
+	if i < len(others) {
+		at = slices.Index(o.keys, others[i])
+	}
+	o.keys = slices.Insert(o.keys, at, k)
+	return true
+}
+
+// lost reports whether a member of odd, which o had before a change, is gone or has a V in its place. One
+// with another odd value isn't lost: whoever wrote that knows what it is.
+func (o *Ordered[V]) lost(odd map[string]json.RawMessage) bool {
+	for k, v := range odd {
+		if !isOdd(v) {
+			continue
+		}
+		if o == nil || o.odd[k] == nil {
+			return true
+		}
+		if _, replaced := o.vals[k]; replaced {
+			return true
+		}
+	}
+	return false
+}
+
 // Len is the number of keys.
 func (o *Ordered[V]) Len() int {
 	if o == nil {
@@ -86,7 +140,8 @@ func (o *Ordered[V]) Len() int {
 	return len(o.vals)
 }
 
-func (o *Ordered[V]) clone(value func(V) V) *Ordered[V] {
+// Clone is a copy of o, with the members that aren't a V. value copies a V.
+func (o *Ordered[V]) Clone(value func(V) V) *Ordered[V] {
 	if o == nil {
 		return nil
 	}

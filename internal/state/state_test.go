@@ -573,6 +573,49 @@ func TestOrdered(t *testing.T) {
 	}
 }
 
+func TestOrderedRenameAndMove(t *testing.T) {
+	const in = `{"watchlists":{"A":["1"],"odd1":1,"B":["2"],"odd2":2,"C":["3"]}}`
+	type lists = Ordered[[]string]
+	for _, c := range []struct {
+		name string
+		do   func(*lists) bool
+		want string // "" for false and no change
+	}{
+		{"rename in place", func(o *lists) bool { return o.Rename("B", "X") }, `{"A":["1"],"odd1":1,"X":["2"],"odd2":2,"C":["3"]}`},
+		{"rename to itself", func(o *lists) bool { return o.Rename("B", "B") }, ""},
+		{"rename to another list", func(o *lists) bool { return o.Rename("B", "A") }, ""},
+		{"rename what isn't there", func(o *lists) bool { return o.Rename("X", "Y") }, ""},
+		{"rename an odd one", func(o *lists) bool { return o.Rename("odd1", "Y") }, ""},
+		{"rename over an odd one", func(o *lists) bool { return o.Rename("C", "odd1") }, `{"A":["1"],"B":["2"],"odd2":2,"odd1":["3"]}`},
+		{"move to the front", func(o *lists) bool { return o.Move("C", 0) }, `{"C":["3"],"A":["1"],"odd1":1,"B":["2"],"odd2":2}`},
+		{"move down", func(o *lists) bool { return o.Move("A", 1) }, `{"odd1":1,"B":["2"],"odd2":2,"A":["1"],"C":["3"]}`},
+		{"move to the end", func(o *lists) bool { return o.Move("A", 2) }, `{"odd1":1,"B":["2"],"odd2":2,"C":["3"],"A":["1"]}`},
+		{"move past the end", func(o *lists) bool { return o.Move("B", 9) }, `{"A":["1"],"odd1":1,"odd2":2,"C":["3"],"B":["2"]}`},
+		{"move to where it is", func(o *lists) bool { return o.Move("B", 1) }, ""},
+		{"move before the front", func(o *lists) bool { return o.Move("A", -1) }, ""},
+		{"move what isn't there", func(o *lists) bool { return o.Move("odd1", 0) }, ""},
+	} {
+		s := parse(t, in)
+		did := c.do(s.Watchlists)
+		want := `{"watchlists":` + c.want + `}`
+		if c.want == "" {
+			want = in
+		}
+		var out bytes.Buffer
+		json.Compact(&out, marshal(t, s))
+		if did != (c.want != "") || out.String() != want {
+			t.Errorf("%s: %v, %s", c.name, did, &out)
+		}
+		if again := parse(t, out.String()).Watchlists; !slices.Equal(again.Keys(), s.Watchlists.Keys()) {
+			t.Errorf("%s: %q", c.name, s.Watchlists.Keys())
+		}
+	}
+	var none *lists
+	if none.Rename("A", "B") || none.Move("A", 0) || none.Clone(slices.Clone) != nil {
+		t.Error("a nil Ordered has something")
+	}
+}
+
 // Windows editors put a byte order mark in front of UTF-8.
 func TestParseSkipsAByteOrderMark(t *testing.T) {
 	if s := parse(t, "\ufeff{\"layout\":\"4\"}"); s.Layout == nil || *s.Layout != "4" {

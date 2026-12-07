@@ -605,6 +605,117 @@ func TestPatchReplacingAnOddValueKeepsACopy(t *testing.T) {
 	}
 }
 
+// Members of the lists and drawings that aren't lists are lost when someone builds the object anew or
+// sends one without them. The store keeps the old state first.
+func TestLosingAnOddMemberKeepsACopy(t *testing.T) {
+	delay(t, time.Hour)
+	const old = `{"watchlists":{"A":["1"],"New format":{"symbols":["2"]},"Empty":null},"drawings":{"X":"odd","Y":[]}}`
+	send := func(body string) func(*Store) {
+		return func(st *Store) { mustPatch(t, st, body) }
+	}
+	edit := func(fn func(*State)) func(*Store) {
+		return func(st *Store) {
+			st.Update("desktop", fn)
+			if err := st.Flush(); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, c := range []struct {
+		name  string
+		do    func(*Store)
+		keeps bool
+	}{
+		{"rebuild the lists", edit(func(s *State) {
+			lists := NewOrdered[[]string]()
+			for _, k := range s.Watchlists.Keys() {
+				v, _ := s.Watchlists.Get(k)
+				lists.Set(k, v)
+			}
+			s.Watchlists = lists
+		}), true},
+		{"remove the drawings", edit(func(s *State) { s.Drawings = nil }), true},
+		{"rename over it", edit(func(s *State) { s.Watchlists.Rename("A", "New format") }), true},
+		{"rename, move, add and delete", edit(func(s *State) {
+			s.Watchlists.Rename("A", "B")
+			s.Watchlists.Set("C", []string{})
+			s.Watchlists.Move("C", 0)
+			s.Watchlists.Delete("B")
+		}), false},
+		{"a copy that is changed", edit(func(s *State) {
+			lists := s.Watchlists.Clone(slices.Clone)
+			lists.Set("A", []string{})
+			s.Watchlists = lists
+		}), false},
+		{"send lists without it", send(`{"watchlists":{"A":["1"]}}`), true},
+		{"send lists with a list for it", send(`{"watchlists":{"A":["1"],"New format":[],"Empty":[]}}`), true},
+		{"send lists with it", send(`{"watchlists":{"New format":{"symbols":["2"]}}}`), false},
+		{"send lists with it changed", send(`{"watchlists":{"New format":{"symbols":["3"]}}}`), false},
+		{"send another symbol", send(`{"drawings":{"Y":[{"id":"1"}]}}`), false},
+		{"send its symbol", send(`{"drawings":{"X":[]}}`), true},
+		{"remove its symbol", send(`{"drawings":{"X":null}}`), true},
+		{"send drawings that are null", send(`{"drawings":null}`), true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			write(t, dir, old)
+			c.do(open(t, dir))
+			got := kept(t, dir)
+			if !c.keeps {
+				if len(got) != 0 {
+					t.Errorf("kept %q", got)
+				}
+			} else if len(got) != 1 || !sameText(old, []byte(got[0])) {
+				t.Errorf("kept %q", got)
+			}
+		})
+	}
+}
+
+// The browser tries a failed save again every few seconds.
+func TestFailingPatchesKeepOneCopy(t *testing.T) {
+	const old = `{"watchlists":["A"],"layout":"1"}`
+	patchLists := func(st *Store) error {
+		return st.Patch("http", patch{"watchlists": json.RawMessage(`{"Main":[]}`)})
+	}
+	for name, failing := range map[string]func(file string) bool{
+		"the state": func(file string) bool { return strings.HasSuffix(file, ".tmp") },
+		"the copy":  func(file string) bool { return strings.Contains(file, ".bad-") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			full := true
+			setVar(t, &syncFile, func(f *os.File) error {
+				if full && failing(f.Name()) {
+					return errDisk
+				}
+				return f.Sync()
+			})
+			dir := t.TempDir()
+			write(t, dir, old)
+			st := open(t, dir)
+			for range 3 {
+				if err := patchLists(st); !errors.Is(err, errDisk) {
+					t.Fatalf("Patch: %v", err)
+				}
+			}
+			full = false
+			if err := patchLists(st); err != nil {
+				t.Fatal(err)
+			}
+			is(t, st, dir, `{"watchlists":{"Main":[]},"layout":"1"}`)
+			if got := kept(t, dir); len(got) != 1 || !sameText(old, []byte(got[0])) {
+				t.Errorf("kept %q", got)
+			}
+			// Another state that gets lost is another copy.
+			mustPatch(t, st, `{"watchlists":["B"]}`)
+			mustPatch(t, st, `{"watchlists":{"Main":[]}}`)
+			if got := kept(t, dir); len(got) != 2 {
+				t.Errorf("kept %q", got)
+			}
+		})
+	}
+}
+
 // ---------- a disk that fails ----------
 
 // setVar sets a package variable for one test. Call it before open, so that the store is closed first.
@@ -753,6 +864,46 @@ func TestWriteInPlaceThatFails(t *testing.T) {
 	}
 }
 
+// The whole text is in the file and only then the disk reports a failure. The patch has failed, so its
+// text mustn't be the state after a crash.
+func TestWriteInPlaceThatFailsAtTheEnd(t *testing.T) {
+	quiet(t)
+	noRename(t)
+	setVar(t, &retryDelay, time.Hour)
+	var bad atomic.Bool
+	setVar(t, &syncFile, func(f *os.File) error {
+		if bad.Load() && filepath.Base(f.Name()) == File {
+			return errDisk
+		}
+		return f.Sync()
+	})
+	const old = `{"layout":"1","x":1}`
+	dir := t.TempDir()
+	write(t, dir, old)
+	st := open(t, dir)
+	bad.Store(true)
+	for range 2 { // the second finds the file damaged already
+		if err := st.Patch("http", patch{"layout": json.RawMessage(`"4"`)}); !errors.Is(err, errDisk) {
+			t.Fatalf("Patch: %v", err)
+		}
+		crashed, err := Open(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !sameText(old, crashed.Raw()) {
+			t.Errorf("after a crash the state is %s", crashed.Raw())
+		}
+	}
+	bad.Store(false)
+	if err := st.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	is(t, st, dir, old)
+	if got := names(t, dir); !slices.Equal(got, []string{File}) {
+		t.Errorf("the folder has %q", got)
+	}
+}
+
 // The same for a first save: there was no file, and there is none after the failure.
 func TestFirstWriteInPlaceThatFails(t *testing.T) {
 	var full atomic.Bool
@@ -761,11 +912,13 @@ func TestFirstWriteInPlaceThatFails(t *testing.T) {
 	dir := t.TempDir()
 	st := open(t, dir)
 	full.Store(true)
-	if err := st.Patch("http", patch{"layout": json.RawMessage(`"4"`)}); err == nil {
-		t.Fatal("no error")
-	}
-	if got := names(t, dir); len(got) != 0 {
-		t.Errorf("the folder has %q", got)
+	for range 2 {
+		if err := st.Patch("http", patch{"layout": json.RawMessage(`"4"`)}); err == nil {
+			t.Fatal("no error")
+		}
+		if got := names(t, dir); len(got) != 0 {
+			t.Errorf("the folder has %q", got)
+		}
 	}
 	full.Store(false)
 }
