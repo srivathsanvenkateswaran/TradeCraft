@@ -26,6 +26,7 @@ import (
 	"tradecraft/internal/backtest"
 	"tradecraft/internal/customjs"
 	"tradecraft/internal/filelock"
+	"tradecraft/internal/instance"
 	"tradecraft/internal/jsonx"
 	"tradecraft/internal/marketinfo"
 	"tradecraft/internal/paths"
@@ -181,12 +182,16 @@ func loadCustom(dir string) *customjs.Folder {
 // Local runs everything in this process against the app's data folder. It never starts the
 // app's 15-second alert checker: alerts are only listed, added and removed. When a TradeCraft app
 // is running on the same data folder, alert changes go to it over HTTP, since it keeps the alerts
-// in memory and would overwrite a file written under it.
+// in memory and would overwrite a file written under it. Without one, a change is made under the data
+// folder's lock (instance.TryAcquire), so that no app starts in the middle of it.
 type Local struct {
 	Paths   Paths
 	Version string
 	// FindApp returns the URL of a TradeCraft app serving dataDir, or "". RunningApp when nil.
 	FindApp func(ctx context.Context, dataDir string) string
+
+	// LockWait is how long an alert change waits for the data folder's lock; 3 s when zero.
+	LockWait time.Duration
 
 	setupOnce sync.Once
 	custom    *customjs.Folder
@@ -398,12 +403,61 @@ func (l *Local) runningApp(ctx context.Context) *Remote {
 	return nil
 }
 
-// lockAlerts holds data/alerts.json for one read-change-write, against this process's other
-// goroutines and against other processes (other CLI runs, other MCP servers).
-func (l *Local) lockAlerts() (func(), error) {
-	if err := store.Init(); err != nil {
-		return nil, err
+const lockPoll = 50 * time.Millisecond // how often a held lock is tried again
+
+// alertWriter finds who makes one alert change: the app on this data folder, or this process, which
+// then holds the folder's lock until it calls unlock. The lock's holder may also be another
+// tradecraft-cli in the middle of its own change, or an app that is still starting, so alertWriter waits
+// up to LockWait for it to finish or to answer. not says what didn't happen if neither comes.
+func (l *Local) alertWriter(ctx context.Context, not string) (app *Remote, unlock func(), err error) {
+	l.setup()
+	dir := l.Paths.DataDir
+	if dir == "" {
+		return nil, nil, l.Paths.errNoData()
 	}
+	if app := l.runningApp(ctx); app != nil {
+		return app, nil, nil
+	}
+	wait := l.LockWait
+	if wait == 0 {
+		wait = 3 * time.Second
+	}
+	waiting, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+	for {
+		w, err := instance.TryAcquire(dir)
+		if err == nil {
+			unlock, err := l.lockAlerts()
+			if err != nil {
+				w.Release()
+				return nil, nil, err
+			}
+			return nil, func() { unlock(); w.Release() }, nil
+		}
+		var held *instance.Held
+		if !errors.As(err, &held) {
+			return nil, nil, err
+		}
+		if held.Known {
+			if ok, _ := instance.Serves(waiting, held.Info.URL, dir, 2*time.Second); ok {
+				return NewRemote(held.Info.URL), nil, nil
+			}
+		}
+		select {
+		case <-time.After(lockPoll):
+		case <-waiting.Done():
+			if err := ctx.Err(); err != nil {
+				return nil, nil, err
+			}
+			return nil, nil, fmt.Errorf("another TradeCraft process holds %s and doesn't answer, so the alert was not %s",
+				filepath.Join(dir, instance.LockFile), not)
+		}
+	}
+}
+
+// lockAlerts holds data/alerts.json for one read-change-write. The data folder's lock already keeps
+// other processes out, except for a tradecraft-cli from before that lock, which only takes this one.
+func (l *Local) lockAlerts() (func(), error) {
 	l.alertMu.Lock()
 	unlock, err := filelock.Lock(filepath.Join(l.Paths.DataDir, "alerts.json.lock"))
 	if err != nil {
@@ -425,23 +479,19 @@ func (l *Local) AddAlert(ctx context.Context, body []byte) (json.RawMessage, err
 }
 
 // AddAlertTo adds an alert through the running app on this data folder when there is one, else
-// into alerts.json under a cross-process lock, and says which.
+// into alerts.json under the data folder's lock, and says which.
 func (l *Local) AddAlertTo(ctx context.Context, body []byte) (json.RawMessage, WriteResult, error) {
 	o, err := decodeBody(body)
 	if err != nil {
 		return nil, WriteResult{}, err
 	}
-	l.setup()
-	if l.Paths.DataDir == "" {
-		return nil, WriteResult{}, l.Paths.errNoData()
-	}
-	if app := l.runningApp(ctx); app != nil {
-		raw, err := app.AddAlert(ctx, body)
-		return raw, WriteResult{URL: app.Base}, err
-	}
-	unlock, err := l.lockAlerts()
+	app, unlock, err := l.alertWriter(ctx, "saved")
 	if err != nil {
 		return nil, WriteResult{}, err
+	}
+	if app != nil {
+		raw, err := app.AddAlert(ctx, body)
+		return raw, WriteResult{URL: app.Base}, err
 	}
 	defer unlock()
 	m, err := l.alertManager()
@@ -459,17 +509,13 @@ func (l *Local) RemoveAlert(ctx context.Context, id string) (json.RawMessage, er
 
 // RemoveAlertFrom is AddAlertTo for deleting an alert.
 func (l *Local) RemoveAlertFrom(ctx context.Context, id string) (json.RawMessage, WriteResult, error) {
-	l.setup()
-	if l.Paths.DataDir == "" {
-		return nil, WriteResult{}, l.Paths.errNoData()
-	}
-	if app := l.runningApp(ctx); app != nil {
-		raw, err := app.RemoveAlert(ctx, id)
-		return raw, WriteResult{URL: app.Base}, err
-	}
-	unlock, err := l.lockAlerts()
+	app, unlock, err := l.alertWriter(ctx, "removed")
 	if err != nil {
 		return nil, WriteResult{}, err
+	}
+	if app != nil {
+		raw, err := app.RemoveAlert(ctx, id)
+		return raw, WriteResult{URL: app.Base}, err
 	}
 	defer unlock()
 	m, err := l.alertManager()
