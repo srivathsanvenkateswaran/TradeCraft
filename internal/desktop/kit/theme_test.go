@@ -29,7 +29,7 @@ var styles = []struct {
 	name string
 	st   TextStyle
 	size float64 // sp
-}{{"Body", Body, 13}, {"Small", Small, 12}, {"Tiny", Tiny, 11}, {"Title", Title, 15}, {"Strong", Strong, 13}}
+}{{"Body", Body, 13}, {"Small", Small, 12}, {"Tiny", Tiny, 11}, {"Title", Title, 15}, {"Strong", Strong, 13}, {"Large", Large, 15}}
 
 func TestLabelCutsLongText(t *testing.T) {
 	th := NewTheme(theme.Dark, shaper)

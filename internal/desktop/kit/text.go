@@ -26,6 +26,7 @@ const (
 	Tiny                    // 11 sp
 	Title                   // 15 sp, semi-bold
 	Strong                  // 13 sp, semi-bold
+	Large                   // 15 sp, in the search field
 )
 
 // lineHeight is app.css's, of the text's size.
@@ -44,6 +45,8 @@ func (th *Theme) face(st TextStyle) (font.Font, unit.Sp) {
 		f.Weight, size = font.SemiBold, 15
 	case Strong:
 		f.Weight = font.SemiBold
+	case Large:
+		size = 15
 	}
 	return f, size
 }

@@ -15,6 +15,7 @@ import (
 // the golden images from.
 type GalleryPage struct {
 	th       *Theme
+	focus    FocusSet
 	sections []gallerySection
 }
 
@@ -34,7 +35,7 @@ const (
 // Gallery is a page with every widget of the kit, drawn with th.
 func Gallery(th *Theme) *GalleryPage {
 	g := &GalleryPage{th: th}
-	g.sections = append(g.sections, gallerySection{"Buttons", g.buttons()})
+	g.sections = append(g.sections, gallerySection{"Buttons", g.buttons()}, gallerySection{"Text fields", g.textFields()})
 	return g
 }
 
@@ -149,5 +150,26 @@ func (g *GalleryPage) buttons() layout.Widget {
 		&Button{Kind: Ghost, Icon: icons.EyeOff, On: true}, &Button{Kind: Ghost, Icon: icons.Trash, Disabled: true},
 		&Button{Kind: Ghost, Icon: icons.Close, Small: true}, &Button{Kind: Ghost, Icon: icons.Close, Small: true, Open: true},
 		&Button{Kind: Ghost, Icon: icons.ChevronDown, Small: true, Disabled: true})
+	return func(gtx layout.Context) layout.Dimensions { return g.rows(gtx, rows) }
+}
+
+// textFields is the section with the text fields. One that is clicked has the focus.
+func (g *GalleryPage) textFields() layout.Widget {
+	field := func(f *TextField, text string) layout.Widget {
+		f.SetText(text)
+		return func(gtx layout.Context) layout.Dimensions { return f.Layout(gtx, g.th, &g.focus) }
+	}
+	rows := []galleryRow{
+		{"Field", galleryGap, []layout.Widget{
+			field(&TextField{Width: 180, Placeholder: "Add symbol"}, ""), field(&TextField{Width: 180}, "BINANCE:BTCUSDT"),
+		}},
+		{"Big", galleryGap, []layout.Widget{
+			field(&TextField{Width: 280, Big: true, Placeholder: "BTC, AAPL, EURUSD"}, ""), field(&TextField{Width: 180, Big: true}, "ETH"),
+		}},
+		{"Centred", galleryGap, []layout.Widget{
+			field(&TextField{Width: 46, Centered: true, Placeholder: "7m"}, ""), field(&TextField{Width: 46, Centered: true}, "2h"),
+		}},
+		{"Numeric", galleryGap, []layout.Widget{field(&TextField{Width: 100, Numeric: true}, "14")}},
+	}
 	return func(gtx layout.Context) layout.Dimensions { return g.rows(gtx, rows) }
 }
