@@ -130,7 +130,7 @@ func TestBodyRebuildsOnChange(t *testing.T) {
 		{name: "SetType", change: func(c *Chart, _ *layout.Context) { c.SetType(HeikinAshi) }},
 		{name: "Theme", change: func(c *Chart, _ *layout.Context) { c.Theme = Light }},
 		{name: "Theme.Up", change: func(c *Chart, _ *layout.Context) { c.Theme.Up = theme.Hex("#ffffff") }},
-		{name: "Theme.VolumeAlpha", change: func(c *Chart, _ *layout.Context) { c.Theme.VolumeAlpha = 0xff }},
+		{name: "Theme.VolumeUp", change: func(c *Chart, _ *layout.Context) { c.Theme.VolumeUp.A = 0xff }},
 		{name: "Theme.Font", change: func(c *Chart, _ *layout.Context) { c.Theme.Font = font.Font{Typeface: "none"} }, same: true},
 		{name: "ShowVolume", change: func(c *Chart, _ *layout.Context) { c.ShowVolume = false }},
 		{name: "BatchPaths", change: func(c *Chart, _ *layout.Context) { c.BatchPaths = true }},

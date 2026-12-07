@@ -23,9 +23,9 @@ import (
 type ButtonKind uint8
 
 const (
-	Plain      ButtonKind = iota // .btn: a line around it, in dialogs and forms
-	Primary                      // .btn.primary: the dialog's main button, in the accent colour
-	Danger                       // .btn.danger: Plain with its text in the down colour
+	Plain      ButtonKind = iota // a line around it and no fill, in dialogs and forms
+	Primary                      // the dialog's main button, in TradingView's inverted fill
+	Danger                       // Plain in the down colour
 	Bar                          // .tb: no fill until hovered, in the top and bottom bars
 	Segment                      // .tf-group button: one of a row of choices, such as the timeframes
 	Tab                          // .tabs button
@@ -142,23 +142,40 @@ type colours struct{ fill, line, content color.NRGBA }
 
 func (b *Button) colours(th *Theme) colours {
 	hot := (b.hovered || b.Open) && !b.Disabled
+	held := hot && b.pressed
 	c := colours{content: th.Text}
 	under := th.Bg // what its content is on, for a disabled button's pale content
 	switch b.Kind {
 	case Plain, Danger:
-		c.fill, c.line = th.Panel, th.Border
-		if hot {
-			c.fill = th.Hover
-		}
-		if b.Kind == Danger {
-			c.content = th.Down
+		switch {
+		case b.chevron: // TradingView's select: a quiet line, and the bars' fill under the pointer
+			c.line = th.Border
+			if hot {
+				c.fill = th.Hover
+			}
+		case b.Kind == Danger:
+			c.line, c.content = th.Down, th.Down
+			if hot {
+				c.fill, c.content = th.Down, color.NRGBA{R: 255, G: 255, B: 255, A: 255}
+			}
+		default: // TradingView's outlined button: it takes the main button's fill under the pointer
+			c.line, c.content = th.Strong, th.Strong
+			if hot {
+				c.fill, c.content = th.ToggleOnBg, th.ToggleOnText
+			}
+			if held {
+				c.fill = th.PrimaryHover
+			}
+			if hot {
+				c.line = c.fill
+			}
 		}
 	case Primary:
-		c.fill = th.Accent
-		if hot {
-			c.fill = brighter(th.Accent)
+		c.fill, c.content = th.ToggleOnBg, th.ToggleOnText
+		if hot && !held { // pressed, TradingView's has the fill it has at rest
+			c.fill = th.PrimaryHover
 		}
-		c.line, c.content = c.fill, color.NRGBA{R: 255, G: 255, B: 255, A: 255}
+		c.line = c.fill
 	case Bar:
 		if hot {
 			c.fill = th.Hover
@@ -169,8 +186,7 @@ func (b *Button) colours(th *Theme) colours {
 	case Segment:
 		switch {
 		case b.On:
-			// The bars it is in have the window's background.
-			c.fill, c.content = theme.ForLinearBlend(th.AccentSoft, th.Bg), th.Accent
+			c.fill, c.content = th.AccentSoft, th.Accent
 		case hot:
 			c.fill = th.Hover
 		}
@@ -186,24 +202,23 @@ func (b *Button) colours(th *Theme) colours {
 		case hot:
 			c.fill = th.Hover
 		}
-	case Ghost, Underlined:
+	case Ghost:
 		if !hot && !b.On {
 			c.content = th.Muted
 		}
+	case Underlined:
+		// The label is the same on every tab. The line under the selected one is drawn by Layout.
 	}
 	if b.Disabled {
 		if c.fill.A == 255 {
 			under = c.fill
 		}
 		c.content = theme.ForLinearBlend(theme.RGBA(c.content.R, c.content.G, c.content.B, disabledAlpha), under)
+		if b.Kind == Plain && !b.chevron {
+			c.line = c.content // the outlined button's line is as pale as its label
+		}
 	}
 	return c
-}
-
-// brighter is CSS's filter: brightness(1.1), which .btn.primary:hover has.
-func brighter(c color.NRGBA) color.NRGBA {
-	up := func(v uint8) uint8 { return uint8(min(255, (int(v)*11+5)/10)) }
-	return color.NRGBA{R: up(c.R), G: up(c.G), B: up(c.B), A: c.A}
 }
 
 // update reads the button's events.
@@ -379,7 +394,7 @@ func (b *Button) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
 	if b.Kind == Underlined {
 		radius = 0
 		if b.On {
-			paint.FillShape(gtx.Ops, c.content, clip.Rect{Min: image.Pt(0, size.Y-gtx.Dp(underlinedLine)), Max: size}.Op())
+			paint.FillShape(gtx.Ops, th.ToggleOnBg, clip.Rect{Min: image.Pt(0, size.Y-gtx.Dp(underlinedLine)), Max: size}.Op())
 		}
 	}
 	if c.fill.A != 0 {
@@ -390,11 +405,7 @@ func (b *Button) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
 	}
 	if b.focused {
 		width := gtx.Dp(focusRing)
-		col := th.Accent
-		if b.Kind == Primary {
-			col = c.content // the accent colour doesn't show on itself
-		}
-		ring(gtx.Ops, r, radius, r.Inset(width), radius-width, col)
+		ring(gtx.Ops, r, radius, r.Inset(width), radius-width, th.Accent)
 	}
 	x := max((size.X-content)/2, 0)
 	if b.chevron {

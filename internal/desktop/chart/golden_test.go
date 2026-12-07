@@ -143,8 +143,9 @@ func TestTranslucentPixelsMatchTheBrowser(t *testing.T) {
 		theme Theme
 		want  map[uint8]color.RGBA
 	}{
-		{"dark", Dark, map[uint8]color.RGBA{grid: {33, 37, 48, 255}, up: {14, 82, 77, 255}, down: {120, 37, 50, 255}}},
-		{"light", Light, map[uint8]color.RGBA{grid: {233, 235, 241, 255}, up: {144, 209, 198, 255}, down: {249, 164, 171, 255}}},
+		// The pixels of tradingview.com's chart: #181818, #13534d and #782a28; #e9e9e9, #92d2cc and #f7a9a7.
+		{"dark", Dark, map[uint8]color.RGBA{grid: {24, 24, 24, 255}, up: {19, 83, 77, 255}, down: {120, 42, 40, 255}}},
+		{"light", Light, map[uint8]color.RGBA{grid: {233, 233, 233, 255}, up: {146, 210, 204, 255}, down: {247, 169, 167, 255}}},
 	} {
 		for _, batch := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s batch=%v", tc.name, batch), func(t *testing.T) {
@@ -255,7 +256,7 @@ func TestVolumeIsOverTheSeriesAsInTheBrowser(t *testing.T) {
 	opaque := func(c color.NRGBA) color.RGBA { return color.RGBA{c.R, c.G, c.B, 255} }
 	for _, th := range []Theme{Dark, Light} {
 		overLine := map[color.NRGBA]color.RGBA{}
-		for _, v := range []color.NRGBA{withAlpha(th.Up, th.VolumeAlpha), withAlpha(th.Down, th.VolumeAlpha)} {
+		for _, v := range []color.NRGBA{th.VolumeUp, th.VolumeDown} {
 			overLine[v] = overLinear(th.onBg(v), th.Accent)
 		}
 		for _, typ := range []Type{Candles, HollowCandles, Bars, Columns, Line} {
@@ -299,8 +300,8 @@ func TestVolumeIsOverTheSeriesAsInTheBrowser(t *testing.T) {
 					layer(dashes, c.barColor(f.lineIdx), c.dashedH(nil, 0, f.plot.Dx(), y, 2, dash.Dashed(2)))
 					maps.Copy(series, dashes)
 					volume := map[image.Point]color.NRGBA{}
-					layer(volume, withAlpha(th.Up, th.VolumeAlpha), b.upVol)
-					layer(volume, withAlpha(th.Down, th.VolumeAlpha), b.downVol)
+					layer(volume, th.VolumeUp, b.upVol)
+					layer(volume, th.VolumeDown, b.downVol)
 
 					line := c.data.Lines[0]
 					half, lineY := float64(line.Width)/2*f.ratio, f.ps.Y(line.Values[0])*f.ratio
@@ -330,7 +331,7 @@ func TestVolumeIsOverTheSeriesAsInTheBrowser(t *testing.T) {
 						}
 						if _, ok := dashes[p]; ok {
 							dashed++
-						} else if v == withAlpha(under, v.A) {
+						} else if (v == th.VolumeUp) == (under == th.Up) { // a rising bar's volume over a rising bar
 							same++
 						} else {
 							other++
@@ -355,7 +356,8 @@ func near(a, b color.RGBA, tol uint8) bool {
 // The fills of Area and Baseline over the plain background are what Chrome shows, in every row:
 // a canvas interpolates and blends the gamma-encoded values. The colours in chrome are from
 // screenshots of the browser UI with the same bars, by device pixel row at 2×. They confirm the
-// formula that the other rows are checked with.
+// formula that the other rows are checked with. There are none for the dark theme: its background is
+// TradingView's black now, and the screenshots were of the browser UI's #131722.
 func TestTranslucentPixelsMatchTheBrowserInFills(t *testing.T) {
 	const tol = 2
 	for _, tc := range []struct {
@@ -363,9 +365,9 @@ func TestTranslucentPixelsMatchTheBrowserInFills(t *testing.T) {
 		theme  Theme
 		chrome map[int]color.RGBA
 	}{
-		{Area, Dark, map[int]color.RGBA{300: {24, 42, 92, 255}, 500: {23, 38, 79, 255}, 700: {22, 34, 66, 255}, 900: {21, 29, 53, 255}, 1100: {19, 25, 41, 255}}},
+		{Area, Dark, nil},
 		{Area, Light, map[int]color.RGBA{300: {199, 214, 255, 255}, 500: {211, 222, 255, 255}, 700: {223, 232, 255, 255}, 900: {236, 241, 255, 255}, 1100: {248, 250, 255, 255}}},
-		{Baseline, Dark, map[int]color.RGBA{260: {18, 29, 38, 255}, 300: {23, 23, 34, 255}, 500: {36, 25, 36, 255}, 700: {48, 27, 38, 255}, 900: {60, 29, 40, 255}}},
+		{Baseline, Dark, nil},
 		{Baseline, Light, map[int]color.RGBA{260: {244, 250, 249, 255}, 300: {254, 250, 251, 255}, 500: {254, 240, 241, 255}, 700: {253, 229, 231, 255}, 900: {252, 218, 220, 255}}},
 	} {
 		for _, at := range zooms {
@@ -645,7 +647,7 @@ func TestLastPriceLabelPixels(t *testing.T) {
 					// The pointer on the countdown: its label covers that, and the price stays where it is.
 					img = draw(float32(top + h + h/2))
 					cross := f.priceTagBox(f.hoverY, crossPadY, 0)
-					if got := img.RGBAAt(x, (cross.Min.Y+cross.Max.Y)/2); !near(got, color.RGBA{0x13, 0x17, 0x22, 255}, 8) {
+					if got := img.RGBAAt(x, (cross.Min.Y+cross.Max.Y)/2); !near(got, color.RGBA{c.Theme.CrosshairLabel.R, c.Theme.CrosshairLabel.G, c.Theme.CrosshairLabel.B, 255}, 8) {
 						t.Errorf("under the pointer the axis is %v", got)
 					}
 					if !near(img.RGBAAt(x, top), fill, 8) || !near(img.RGBAAt(x, cross.Min.Y-1), fill, 8) {
@@ -866,17 +868,28 @@ func TestLinesAreSolidInBends(t *testing.T) {
 	}
 }
 
+// offBlack is the dark theme on a background that isn't black, for the tests that compare how shapes are
+// rasterised. Next to black, one step of 255 is a far smaller part of a pixel than elsewhere: there a
+// renderer's stray coverage of a few thousandths, well away from a shape, is several steps, and more in one
+// large path than in the strips the chart draws. On macOS that is up to 3 steps of blue beside the chart's
+// own markers and lines, and up to 12 beside a line drawn as one path.
+var offBlack = func() Theme {
+	tokens := theme.Dark
+	tokens.Bg = theme.Hex("#131722")
+	return ThemeFor(tokens)
+}()
+
 // The dots of a line with markers are in one path too and overlap when the bars are close. Inside them is
 // their colour and nothing else, outside them nothing.
 func TestMarkersAreSolidWhereTheyOverlap(t *testing.T) {
 	for _, z := range append([]zoom{{1, 2}, {1.5, 4}, {2, 0.95}}, zooms...) {
 		t.Run(z.String(), func(t *testing.T) {
-			c := goldenChart(goldenCase{Type: LineMarkers, Theme: Dark})
+			c := goldenChart(goldenCase{Type: LineMarkers, Theme: offBlack})
 			var ops op.Ops
 			size := z.layout(t, c, &ops, goldenSize)
 			f := &c.last
 			ops.Reset()
-			paint.FillShape(&ops, Dark.Bg, clip.Rect{Max: size}.Op())
+			paint.FillShape(&ops, offBlack.Bg, clip.Rect{Max: size}.Op())
 			c.drawMarkers(&ops, f)
 			img := goldentest.Render(t, &ops, size)
 
@@ -900,10 +913,10 @@ func TestMarkersAreSolidWhereTheyOverlap(t *testing.T) {
 			inside := 0
 			for y := range f.plot.Dy() {
 				for x := range f.plot.Dx() {
-					want := Dark.Bg
+					want := offBlack.Bg
 					switch kind := over.GrayAt(x, y).Y; {
 					case kind&in != 0:
-						want = Dark.Accent
+						want = offBlack.Accent
 						inside++
 					case kind&edge != 0:
 						continue
@@ -927,11 +940,11 @@ func TestStripsDrawLikeOnePath(t *testing.T) {
 	for _, typ := range []Type{Line, StepLine, Area, Baseline} {
 		for _, z := range append([]zoom{{1, 2}, {1.5, 40}, {2, 0.95}}, zooms...) {
 			t.Run(fmt.Sprintf("%s %v", typ.ID(), z), func(t *testing.T) {
-				c := goldenChart(goldenCase{Type: typ, Theme: Dark})
+				c := goldenChart(goldenCase{Type: typ, Theme: offBlack})
 				var ops op.Ops
 				size := z.layout(t, c, &ops, goldenSize)
 				f, b := &c.last, &c.batch
-				bands := solid(f.plot.Dy(), Dark.Accent)
+				bands := solid(f.plot.Dy(), offBlack.Accent)
 				paths := [][][]f32.Point{b.pieces} // the polygons of each path
 				strips := func() { fillPieces(&ops, f, b.pieces, float32(seriesLineWidth*f.ratio), bands) }
 				if typ == Area || typ == Baseline {
@@ -970,7 +983,7 @@ func TestStripsDrawLikeOnePath(t *testing.T) {
 					}
 				}} {
 					ops.Reset()
-					paint.FillShape(&ops, Dark.Bg, clip.Rect{Max: size}.Op())
+					paint.FillShape(&ops, offBlack.Bg, clip.Rect{Max: size}.Op())
 					fill()
 					imgs[i] = goldentest.Render(t, &ops, size)
 				}

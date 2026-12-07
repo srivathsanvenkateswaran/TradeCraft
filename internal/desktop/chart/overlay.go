@@ -40,7 +40,7 @@ func (c *Chart) drawOverlay(gtx layout.Context, f *frame) {
 		b := &c.batch
 		b.dash = c.dashedH(b.dash[:0], 0, f.plot.Dx(), y, lw, p)
 		b.dash = c.dashedV(b.dash, x, 0, f.plot.Dy(), lw, p)
-		c.fillRects(ops, b.dash, c.Theme.Crosshair)
+		c.fillRects(ops, b.dash, c.Theme.onBg(c.Theme.Crosshair))
 		if pt, r, ok := c.crosshairMarker(f); ok {
 			dot := func(r float32, col color.NRGBA) {
 				var p clip.Path

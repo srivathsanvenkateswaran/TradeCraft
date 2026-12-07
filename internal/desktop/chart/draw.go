@@ -92,8 +92,7 @@ func (c *Chart) volume(f *frame) {
 //
 // Its colour is corrected for how Gio blends (see Theme.onBg), and that depends on what is under it. So
 // the columns are cut along the bars, the price line and the base line, and each part gets its own
-// correction. Where a column is over its own colour, the browser's result is that colour and nothing is
-// drawn. Lines that aren't rectangles have no such part. Over them the colour is the background's.
+// correction. Lines that aren't rectangles have no such part. Over them the colour is the background's.
 func (c *Chart) drawVolume(ops *op.Ops, f *frame) {
 	c.volume(f)
 	b, th := &c.batch, &c.Theme
@@ -104,8 +103,7 @@ func (c *Chart) drawVolume(ops *op.Ops, f *frame) {
 	for _, v := range []struct {
 		cols []rect
 		col  color.NRGBA
-	}{{b.upVol, th.Up}, {b.downVol, th.Down}} {
-		col := withAlpha(v.col, th.VolumeAlpha)
+	}{{b.upVol, th.VolumeUp}, {b.downVol, th.VolumeDown}} {
 		b.volRest = append(b.volRest[:0], v.cols...)
 		for _, under := range []struct { // what is on top first
 			rects []rect
@@ -116,11 +114,9 @@ func (c *Chart) drawVolume(ops *op.Ops, f *frame) {
 			}
 			b.volCut, b.volOver = cutRects(b.volCut[:0], b.volOver[:0], b.volRest, under.rects, f.barReach())
 			b.volRest, b.volCut = b.volCut, b.volRest
-			if under.col != v.col {
-				c.fillRects(ops, b.volOver, theme.ForLinearBlend(col, under.col))
-			}
+			c.fillRects(ops, b.volOver, theme.ForLinearBlend(v.col, under.col))
 		}
-		c.fillRects(ops, b.volRest, th.onBg(col))
+		c.fillRects(ops, b.volRest, th.onBg(v.col))
 	}
 }
 

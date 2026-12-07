@@ -9,10 +9,68 @@
 | Plan | Free, and **not signed in**. The Chrome profile the Playwright tools drive had no TradingView session: `<html>` carried `is-not-authenticated is-not-pro`, the main menu offered "Log in" and "Join now", and a sign-up promo ("Join for free") opened twice by itself. Nothing was saved, published or changed on any account. |
 | Browser | Chrome 158 (Playwright MCP), macOS user agent, `mac_os_system` class on `<html>` |
 | Themes | Dark was the starting theme. Light was measured first, dark second; the page was left in dark. |
+| Second pass | 2026-12-07, 17:01–17:04 UTC, same browser and viewport, dark theme, not signed in: the crosshair, and a dialog's buttons under the pointer and pressed. The pixel rows of "Colours" were sampled then from the first pass's screenshots, which aren't kept in the repository. |
 
 How things were seen, per row: **CSS** = `getComputedStyle` / `getBoundingClientRect` through `browser_evaluate`; **px** = pixel sampled from a CSS-scale screenshot (used where colour sits on a pseudo-element or a glass layer); **beh** = hovering, clicking or keys. Coordinates are CSS px from the viewport's top-left. Colour pairs are written dark / light.
 
 TradingView ships its theme as CSS custom properties on `:root` (about 1,050 non-private ones, `--color-*`). Section 1 lists the ones that matter, read in both themes; later sections say which token a component uses wherever the computed value matched one.
+
+---
+
+## Colours
+
+The desktop app's tokens (`internal/desktop/theme`, `theme.Tokens`) and where each was read. `TestTokensAreTheMeasuredOnes` compares the tokens with this table, so a value changes here and there together. Rows below the tokens are the chart's own colours (`internal/desktop/chart/theme.go`).
+
+"Read from" is the custom property (without `--color-`) when the stylesheet has one for it, the element and property of its computed style otherwise, and "px" for a pixel of a screenshot at device pixel ratio 1. Where both are given, they agreed.
+
+| Token | What on tradingview.com | Read from | Light | Dark |
+|---|---|---|---|---|
+| Bg | the chart's background; the top bar, the bottom bar, the scales and the side panels have the same | `pane-bg`; px | #ffffff | #000000 |
+| Page | behind the panels: the 4 px gaps between them | `chart-page-bg`; px | #ebebeb | #222222 |
+| Panel | a dialog's card (indicator settings, Go to, symbol search) | px. Dark is glass, `background-glass-primary` rgba(19, 19, 19, 0.85) with a blur, and shows #101010 over the page and #111111 to #121212 over the scrim; the app draws it opaque | #ffffff | #101010 |
+| Panel2 | a raised surface inside a card: an unselected chip | `background-tertiary` | #f2f2f2 | #222222 |
+| Border | the lines between a menu's sections, around a field and around the "Defaults" select, the top bar's separators | `divider-line-primary`; px | #ebebeb | #303030 |
+| Text | a top-bar button's label and icon, a dialog's title and labels, menu rows, the axis text | `text-primary`; px | #000000 | #b8b8b8 |
+| Muted | secondary labels: section headers in menus and lists, column headers, a field's hint | `text-secondary` | #707070 | #8c8c8c |
+| Strong | the label and the line of an outlined dialog button ("Cancel") | `content-secondary-neutral-bold`, `border-primary-neutral-extra-heavy`; computed style | #000000 | #ffffff |
+| Accent | the focus ring of a field, links, the label of a top-bar button that is on | `focus-outline-color-blue`, `toolbar-button-text-active` | #2962ff | #2962ff |
+| AccentSoft | the fill of a top-bar button that is on | `toolbar-button-background-active` | #e3effd | #132042 |
+| Up | a rising candle's body, the legend's values on a rising bar | `content-primary-success`; px | #089981 | #089981 |
+| Down | a falling candle's body | `content-primary-danger`; px | #f23645 | #f23645 |
+| Hover | a top-bar button under the pointer, and pressed (the same); a menu row, a list row and a watchlist row under the pointer | `toolbar-button-background-hover`, `popup-element-background-hover`; computed style of `::before` | #f2f2f2 | #222222 |
+| Grid | the chart's grid lines, which are dotted, one pixel in four | px: a dot is #e9e9e9 / #181818 and a crossing #d5d5d5 / #2e2e2e, which is this colour once and twice over the background | rgba(34, 34, 34, 0.1) | rgba(242, 242, 242, 0.1) |
+| Input | a text field's fill: none, so the card shows | computed style (transparent); px | #ffffff | #101010 |
+| Scroll | a scrollbar's thumb | `scroll-bg`; not seen drawn | #9c9c9c | #303030 |
+| Selection | selected text | `selection-bg`; not seen drawn | #bbd9fb | #143a87 |
+| MenuBg | a menu's card | px. Dark is glass, rgba(19, 19, 19, 0.75) with a blur, and shows #0e0e0e over the page | #ffffff | #0e0e0e |
+| MenuEdge | the line around a menu's card | px. Dark is an inset 1 px rgba(140, 140, 140, 0.1) under the glass; light has none | #ffffff | #111111 |
+| DialogEdge | the line around a dialog's card | px. Dark is an inset 1 px rgba(140, 140, 140, 0.1) over the card; light has none | #ffffff | #1d1d1d |
+| ToggleOnBg | the inverted fill: the current row of the interval and chart-type menus, the "A" and "L" scale buttons when on, a dialog's main button ("Ok", "Go to"), the selected chip, the line under the selected tab | `container-fill-primary-neutral-extra-bold`; computed style; px | #222222 | #f2f2f2 |
+| ToggleOnText | the text and icon on that fill | `content-secondary-inverse`; computed style | #ffffff | #000000 |
+| PrimaryHover | a dialog's main button under the pointer (pressed, it is ToggleOnBg again); an outlined button while pressed (under the pointer, it is ToggleOnBg) | `container-fill-primary-neutral-bold`; computed style in the dark theme, the property's value in the light one | #464646 | #dbdbdb |
+| TabTrack | the 4 px line under a row of underlined tabs | px | #f2f2f2 | #464646 |
+| TooltipBg | a tooltip's body | `tooltip-bg`; px | #222222 | #303030 |
+| TooltipText | a tooltip's text | `common-tooltip-text` | #f2f2f2 | #f2f2f2 |
+| Scrim | the layer over the page behind symbol search and the Indicators dialog. Indicator settings, Go to and the change-interval box have none | `other-modal-background` | rgba(209, 209, 209, 0.3) | rgba(26, 26, 26, 0.4) |
+| Legend | the legend's title and its "O", "H", "L", "C" labels | px | #000000 | #dbdbdb |
+| Crosshair | the crosshair's dashed lines | px: #cdcdcd over white, #c3c3c3 over a grid dot, #4e4e4e over black, which is `text-tertiary` #9c9c9c at half | rgba(156, 156, 156, 0.5) | rgba(156, 156, 156, 0.5) |
+| CrosshairLabel | the fill of the crosshair's price and time labels; their text is white | px | #000000 | #303030 |
+| ShadowAlpha | a menu's and a dialog's `box-shadow`, the layer `0 3px 9px`: #ebebeb / #000, as an alpha of black over the page | computed style | 0.08 | 1 |
+| ShadowEdgeAlpha | the same shadow's layer `0 0 2px`: #dbdbdb / #000, as an alpha of black over the page | computed style | 0.14 | 1 |
+| VolumeUp | a volume bar under a rising candle: #92d2cc over white, #13534d over black | px | rgba(38, 166, 154, 0.5) | rgba(38, 166, 154, 0.5) |
+| VolumeDown | a volume bar under a falling candle: #f7a9a7 over white, #782a28 over black | px | rgba(239, 83, 80, 0.5) | rgba(239, 83, 80, 0.5) |
+| (scale lines) | between the plot and the price scale, and above the time scale: there are none | px | none | none |
+| (last-price label) | fill in the last candle's colour, white text | px | #089981 | #089981 |
+
+Not measured, and left as they were: a toast (the app keeps its card: Panel, Border, a 3 dp edge in Accent); the base line of a baseline chart and the fill of an area chart (Lightweight Charts' defaults); a disabled button; a danger button under the pointer (the stylesheet has `button-fill_border-secondary-danger-hover` #cc2f3c and `-active` #b22833, not seen drawn).
+
+A dialog's buttons, read in the dark theme with the pointer over them and with the mouse button held (computed style), and the properties their rules name (`.black.primary`, `.black.secondary` and their `:hover` and `:active`):
+
+| Button | Rest | Under the pointer | Pressed |
+|---|---|---|---|
+| Main ("Go to", "Ok") | fill and line #f2f2f2, text #000 | #dbdbdb | #f2f2f2 |
+| Outlined ("Cancel") | no fill, line and text #fff | fill and line #f2f2f2, text #000 | #dbdbdb |
+| Top bar ("Indicators", the interval) | no fill, #b8b8b8 | `::before` #222 | `::before` #222 |
 
 ---
 
@@ -398,7 +456,7 @@ Menu 270.8 wide at x 284.8, same menu surface as §1.4, rows 40px tall (larger t
 
 | Part | Measure | Seen |
 |---|---|---|
-| Bar | y 861, 1034×39 incl. 1px top border (light #ebebeb measured; dark not sampled); content 38px | CSS |
+| Bar | y 861, 1034×39 incl. 1px top border (#ebebeb light, #222222 dark, px); content 38px | CSS |
 | Range buttons | 1D, 5D, 1M, 3M, 6M, YTD, 1Y, 5Y, All; 28–40 wide × 38, padding 0 6px, 14px; tooltips "1 day in 1 minute intervals" etc. | CSS |
 | Separator | 1×22 at y 870 | CSS |
 | Go to | 38×38 calendar icon, tooltip "Go to" | CSS |

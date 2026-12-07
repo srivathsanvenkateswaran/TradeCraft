@@ -81,14 +81,14 @@ func (c *Chart) legendRows(i int) []legendRow {
 	}
 	value := func(v float64, format func(float64) string, col color.NRGBA, gap unit.Dp) legendPart {
 		if !finite(v) {
-			col = th.Text
+			col = th.Legend
 		}
 		return small(format(v), col, gap)
 	}
 
-	add(legendPart{legendTitle(d), th.Text, 13, font.SemiBold, 0})
+	add(legendPart{legendTitle(d), th.Legend, 13, font.SemiBold, 0})
 
-	col, change := th.Text, ""
+	col, change := th.Legend, ""
 	if p := c.disp.lastPriced(i - 1); p >= 0 && finite(bar.Close) {
 		prev := c.disp.bars[p].Close
 		if col = th.Up; bar.Close < prev {
@@ -97,10 +97,10 @@ func (c *Chart) legendRows(i int) []legendRow {
 		change = scale.FormatChange(prev, bar.Close)
 	}
 	prices := [9]legendPart{
-		small("O", th.Text, 2), value(bar.Open, scale.FormatPrice, col, 6),
-		small("H", th.Text, 2), value(bar.High, scale.FormatPrice, col, 6),
-		small("L", th.Text, 2), value(bar.Low, scale.FormatPrice, col, 6),
-		small("C", th.Text, 2), value(bar.Close, scale.FormatPrice, col, 6),
+		small("O", th.Legend, 2), value(bar.Open, scale.FormatPrice, col, 6),
+		small("H", th.Legend, 2), value(bar.High, scale.FormatPrice, col, 6),
+		small("L", th.Legend, 2), value(bar.Low, scale.FormatPrice, col, 6),
+		small("C", th.Legend, 2), value(bar.Close, scale.FormatPrice, col, 6),
 		small(change, col, 0),
 	}
 	if change != "" {
@@ -114,10 +114,11 @@ func (c *Chart) legendRows(i int) []legendRow {
 		if u := scale.VolumeUnit(d.Symbol); u != "" && !strings.HasPrefix(d.Symbol, spreadPrefix) {
 			name += " · " + u
 		}
-		if col = th.Up; bar.Close < bar.Open {
-			col = th.Down
+		// The value has the volume bar's colour without its alpha.
+		if col = withAlpha(th.VolumeUp, 255); bar.Close < bar.Open {
+			col = withAlpha(th.VolumeDown, 255)
 		}
-		add(small(name, th.Text, 8), value(bar.Volume, scale.FormatVolume, col, 0))
+		add(small(name, th.Legend, 8), value(bar.Volume, scale.FormatVolume, col, 0))
 	}
 	for _, l := range d.Lines {
 		if c.shows(l) {

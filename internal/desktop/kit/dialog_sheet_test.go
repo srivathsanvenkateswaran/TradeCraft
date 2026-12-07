@@ -150,11 +150,11 @@ func TestDialogPixels(t *testing.T) {
 						x, y int
 						want color.NRGBA
 					}{
-						{"the selected tab's line", 30, 100, th.Text},
-						{"the tabs' line", width - 30, 100, th.Border},
+						{"the selected tab's line", 30, 100, th.ToggleOnBg},
+						{"the tabs' line", width - 30, 100, th.TabTrack},
 						{"over the tabs' line", width - 30, 96, th.Panel},
 						{"the hovered close button", width - 12 - 30, 24, th.Hover},
-						{"the main button", width - 24, card.Dy()/scale - 37, th.Accent},
+						{"the main button", width - 24, card.Dy()/scale - 37, th.ToggleOnBg},
 					}...)
 				} else {
 					// The thumb of 8 dp is at the card's right edge, somewhere in the body.
@@ -196,14 +196,14 @@ func TestDialogIsCutToItsCard(t *testing.T) {
 			t.Fatalf("at %d×: the card is %v", scale, card)
 		}
 		img := goldentest.Render(t, w.Ops(), size)
-		accent := func(x, y int) bool {
+		button := func(x, y int) bool {
 			c := img.RGBAAt(x, y)
-			return sameColour(color.NRGBA{R: c.R, G: c.G, B: c.B, A: 255}, th.Accent)
+			return sameColour(color.NRGBA{R: c.R, G: c.G, B: c.B, A: 255}, th.ToggleOnBg)
 		}
 		inside, outside := 0, 0
 		for y := range size.Y {
 			for x := range size.X {
-				if accent(x, y) {
+				if button(x, y) {
 					if image.Pt(x, y).In(card) {
 						inside++
 					} else {

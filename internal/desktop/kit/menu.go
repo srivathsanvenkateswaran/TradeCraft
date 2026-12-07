@@ -408,8 +408,8 @@ func (m *Menu) card(gtx layout.Context, th *Theme, goos string, h *Host) layout.
 	Shadow(gtx, th, card, radius)
 	Fill(gtx, card, radius, th.MenuBg)
 	line := max(1, gtx.Dp(1))
-	if th.Name == theme.Dark.Name {
-		Border(gtx, card, radius, th.Border)
+	if th.MenuEdge != th.MenuBg { // the light theme's card has no line
+		Border(gtx, card, radius, th.MenuEdge)
 	}
 
 	area := clip.Rect(card.Inset(line)).Push(gtx.Ops)

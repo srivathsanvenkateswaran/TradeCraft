@@ -25,7 +25,7 @@ func fieldPicture(t *testing.T, tokens theme.Tokens, size image.Point, scale int
 	th := NewTheme(tokens, shaper)
 	var fs FocusSet
 	w := kittest.New(t, size.Mul(scale), float32(scale), func(gtx layout.Context) {
-		paint.Fill(gtx.Ops, th.Panel)
+		paint.Fill(gtx.Ops, th.Panel2) // the field has the card's colour: over another, its edge shows
 		if focus {
 			focus = false
 			f.Focus(gtx)
@@ -169,7 +169,7 @@ func TestFocusAndCaretPixels(t *testing.T) {
 				want := strings.Repeat("p", scale) + strings.Repeat("l", tc.width*scale) + strings.Repeat("i", scale)
 				for x := 7 * scale; x < (9+tc.width)*scale; x++ {
 					switch img.RGBAAt(x, 22*scale) {
-					case rgba(tokens.Panel):
+					case rgba(tokens.Panel2):
 						got.WriteByte('p')
 					case rgba(tc.line):
 						got.WriteByte('l')

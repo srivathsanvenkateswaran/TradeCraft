@@ -53,7 +53,7 @@ func checkLinearBlend(t *testing.T, c, bg color.NRGBA) {
 
 func TestForLinearBlend(t *testing.T) {
 	for _, tk := range []Tokens{Dark, Light} {
-		for _, c := range []color.NRGBA{tk.Grid, tk.AccentSoft, RGBA(242, 54, 69, 0.45), RGBA(8, 153, 129, 0.45)} {
+		for _, c := range []color.NRGBA{tk.Grid, tk.Crosshair, RGBA(242, 54, 69, 0.45), RGBA(8, 153, 129, 0.45)} {
 			checkLinearBlend(t, c, tk.Bg)
 		}
 	}
@@ -106,7 +106,7 @@ func TestForLinearBlendTakesTheLowestAlphaInRange(t *testing.T) {
 		return steps
 	}
 	for _, tk := range []Tokens{Dark, Light} {
-		for _, c := range []color.NRGBA{tk.Grid, tk.AccentSoft, {242, 54, 69, 115}, {8, 153, 129, 115}} {
+		for _, c := range []color.NRGBA{tk.Grid, tk.Crosshair, {242, 54, 69, 115}, {8, 153, 129, 115}} {
 			if check(c, tk.Bg) != 0 {
 				t.Errorf("%s %v: one step below the alpha of %v every channel is still in range", tk.Name, c, ForLinearBlend(c, tk.Bg))
 			}
@@ -150,7 +150,8 @@ func TestGradientBands(t *testing.T) {
 				// The rows whose centre is in the gradient.
 				from, to := int(math.Ceil(y[0]-0.5)), int(math.Ceil(y[1]-0.5))
 				bands := GradientBands(nil, y[0], y[1], c0, c1, tk.Bg, from, to)
-				if len(bands) > 8 {
+				// Over the dark theme's black, a gradient is furthest from the browser's between its ends.
+				if len(bands) > 16 {
 					t.Errorf("%s %s over %v: %d bands", tk.Name, g.name, y, len(bands))
 				}
 				next, worst := from, 0.0

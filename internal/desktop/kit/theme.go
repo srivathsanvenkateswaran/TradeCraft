@@ -1,5 +1,5 @@
-// Package kit is the desktop app's widgets, with the sizes and colours of the browser UI (web/css/app.css)
-// and of TradingView where that has none.
+// Package kit is the desktop app's widgets, with TradingView's colours (package theme) and the sizes of
+// the browser UI (web/css/app.css) where TradingView's weren't measured.
 package kit
 
 import (

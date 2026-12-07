@@ -48,6 +48,9 @@ func texts(c *Chart, i int) [][]string {
 	return rows
 }
 
+// The volume's value has its column's colour without the alpha.
+var volUp, volDown = withAlpha(Dark.VolumeUp, 255), withAlpha(Dark.VolumeDown, 255)
+
 func checkTexts(t *testing.T, name string, got [][]string, want ...[]string) {
 	t.Helper()
 	if !slices.EqualFunc(got, want, slices.Equal[[]string]) {
@@ -62,19 +65,19 @@ func TestLegendRows(t *testing.T) {
 		[]string{"O", "60,013.02", "H", "61,500.00", "L", "40,832.87", "C", "46,694.97", "−13,318.05 (−22.19%)"},
 		[]string{"Vol · BTC", "470.82 K"})
 	rows := c.legendRows(1)
-	if p := rows[0].parts[0]; p.col != Dark.Text || p.size != 13 || p.weight != font.SemiBold {
+	if p := rows[0].parts[0]; p.col != Dark.Legend || p.size != 13 || p.weight != font.SemiBold {
 		t.Errorf("title %+v", p)
 	}
 	for k, p := range rows[1].parts {
 		col, gap := Dark.Down, unit.Dp(6)
 		if k%2 == 0 && k < 8 { // a letter
-			col, gap = Dark.Text, 2
+			col, gap = Dark.Legend, 2
 		}
 		if p.col != col || p.size != 12 || p.weight != font.Normal || k < 8 && p.gapAfter != gap {
 			t.Errorf("prices, part %d: %+v", k, p)
 		}
 	}
-	if p := rows[2].parts; p[0].col != Dark.Text || p[1].col != Dark.Down || p[0].size != 12 || p[1].size != 12 {
+	if p := rows[2].parts; p[0].col != Dark.Legend || p[1].col != volDown || p[0].size != 12 || p[1].size != 12 {
 		t.Errorf("volume %+v", p)
 	}
 }
@@ -87,11 +90,11 @@ func TestLegendFirstBarHasNoChange(t *testing.T) {
 		[]string{"Vol · BTC", "1.23 M"})
 	rows := c.legendRows(0)
 	for _, p := range rows[1].parts {
-		if p.col != Dark.Text {
+		if p.col != Dark.Legend {
 			t.Errorf("%q is %v", p.text, p.col)
 		}
 	}
-	if p := rows[2].parts[1]; p.col != Dark.Up {
+	if p := rows[2].parts[1]; p.col != volUp {
 		t.Errorf("the volume is %v, its column is up", p.col)
 	}
 }
@@ -142,13 +145,13 @@ func TestLegendColours(t *testing.T) {
 		change            string
 		prices, volume    color.NRGBA
 	}{
-		{"up", 100, 101, 110, "+10.00 (+10.00%)", Dark.Up, Dark.Up},
-		{"down", 100, 95, 90, "−10.00 (−10.00%)", Dark.Down, Dark.Down},
-		{"higher than before, lower than its open", 100, 120, 110, "+10.00 (+10.00%)", Dark.Up, Dark.Down},
-		{"lower than before, higher than its open", 100, 80, 90, "−10.00 (−10.00%)", Dark.Down, Dark.Up},
-		{"unchanged", 100, 100, 100, "0.00 (0.00%)", Dark.Up, Dark.Up},
-		{"from 0", 0, 4, 5, "", Dark.Up, Dark.Up}, // there is no percentage
-		{"from a negative price", -20, -20, -10, "+10.00 (+50.00%)", Dark.Up, Dark.Up},
+		{"up", 100, 101, 110, "+10.00 (+10.00%)", Dark.Up, volUp},
+		{"down", 100, 95, 90, "−10.00 (−10.00%)", Dark.Down, volDown},
+		{"higher than before, lower than its open", 100, 120, 110, "+10.00 (+10.00%)", Dark.Up, volDown},
+		{"lower than before, higher than its open", 100, 80, 90, "−10.00 (−10.00%)", Dark.Down, volUp},
+		{"unchanged", 100, 100, 100, "0.00 (0.00%)", Dark.Up, volUp},
+		{"from 0", 0, 4, 5, "", Dark.Up, volUp}, // there is no percentage
+		{"from a negative price", -20, -20, -10, "+10.00 (+50.00%)", Dark.Up, volUp},
 	} {
 		c := legendChart(Candles)
 		c.data.Bars[0].Close, c.data.Bars[1].Open, c.data.Bars[1].Close = tc.prev, tc.open, tc.close
@@ -185,14 +188,14 @@ func TestLegendWithoutPrices(t *testing.T) {
 		[]string{"O", "—", "H", "—", "L", "—", "C", "—"}, []string{"Vol · BTC", "—"})
 	for _, r := range c.legendRows(2) {
 		for _, p := range r.parts {
-			if p.col != Dark.Text {
+			if p.col != Dark.Legend {
 				t.Errorf("no price: %q is %v", p.text, p.col)
 			}
 		}
 	}
 	checkTexts(t, "after the gap", texts(c, 3), title,
 		[]string{"O", "—", "H", "50,000.00", "L", "46,000.00", "C", "48,000.00", "+1,305.03 (+2.79%)"}, []string{"Vol · BTC", "12"})
-	if p := c.legendRows(3)[1].parts; p[1].col != Dark.Text || p[3].col != Dark.Up || p[8].col != Dark.Up {
+	if p := c.legendRows(3)[1].parts; p[1].col != Dark.Legend || p[3].col != Dark.Up || p[8].col != Dark.Up {
 		t.Errorf("after the gap: %+v", p)
 	}
 }
@@ -208,7 +211,7 @@ func TestLegendOverlays(t *testing.T) {
 	for i, want := range [][2]string{{"—", "1.50"}, {"50,000.50", "0.25"}} {
 		checkTexts(t, "overlays", texts(c, i)[3:], []string{"EMA 21", want[0]}, []string{"SMA 9", want[1]})
 	}
-	if p := c.legendRows(0)[3].parts; p[0].col != Dark.Muted || p[1].col != Dark.Text {
+	if p := c.legendRows(0)[3].parts; p[0].col != Dark.Muted || p[1].col != Dark.Legend {
 		t.Errorf("no value: %+v", p)
 	}
 	if p := c.legendRows(1)[3].parts; p[0].col != Dark.Muted || p[1].col != blue {

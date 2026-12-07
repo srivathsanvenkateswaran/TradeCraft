@@ -452,20 +452,28 @@ func TestButtonColours(t *testing.T) {
 			b    Button
 			want colours
 		}{
-			{"Plain", Button{}, colours{th.Panel, th.Border, th.Text}},
-			{"Plain hovered", Button{hovered: true}, colours{th.Hover, th.Border, th.Text}},
-			{"Plain open", Button{Open: true}, colours{th.Hover, th.Border, th.Text}},
-			{"Danger", Button{Kind: Danger}, colours{th.Panel, th.Border, th.Down}},
-			{"Primary", Button{Kind: Primary}, colours{th.Accent, th.Accent, white}},
-			{"Primary hovered", Button{Kind: Primary, hovered: true}, colours{theme.Hex("#2d6cff"), theme.Hex("#2d6cff"), white}},
+			// As measured on a dialog of tradingview.com: the outlined button takes the main one's fill under
+			// the pointer, and each has the other's hovered fill while it is pressed.
+			{"Plain", Button{}, colours{none, th.Strong, th.Strong}},
+			{"Plain hovered", Button{hovered: true}, colours{th.ToggleOnBg, th.ToggleOnBg, th.ToggleOnText}},
+			{"Plain open", Button{Open: true}, colours{th.ToggleOnBg, th.ToggleOnBg, th.ToggleOnText}},
+			{"Plain pressed", Button{hovered: true, pressed: true}, colours{th.PrimaryHover, th.PrimaryHover, th.ToggleOnText}},
+			{"Plain pressed, the pointer gone", Button{pressed: true}, colours{none, th.Strong, th.Strong}},
+			{"a select", Button{chevron: true}, colours{none, th.Border, th.Text}},
+			{"a select hovered", Button{chevron: true, hovered: true}, colours{th.Hover, th.Border, th.Text}},
+			{"Danger", Button{Kind: Danger}, colours{none, th.Down, th.Down}},
+			{"Danger hovered", Button{Kind: Danger, hovered: true}, colours{th.Down, th.Down, white}},
+			{"Primary", Button{Kind: Primary}, colours{th.ToggleOnBg, th.ToggleOnBg, th.ToggleOnText}},
+			{"Primary hovered", Button{Kind: Primary, hovered: true}, colours{th.PrimaryHover, th.PrimaryHover, th.ToggleOnText}},
+			{"Primary pressed", Button{Kind: Primary, hovered: true, pressed: true}, colours{th.ToggleOnBg, th.ToggleOnBg, th.ToggleOnText}},
 			{"Bar", Button{Kind: Bar}, colours{none, none, th.Text}},
 			{"Bar hovered", Button{Kind: Bar, hovered: true}, colours{th.Hover, none, th.Text}},
 			{"Bar open", Button{Kind: Bar, Open: true}, colours{th.Hover, none, th.Text}},
 			{"Bar on", Button{Kind: Bar, On: true}, colours{none, none, th.Accent}},
 			{"Segment", Button{Kind: Segment}, colours{none, none, th.Text}},
 			{"Segment hovered", Button{Kind: Segment, hovered: true}, colours{th.Hover, none, th.Text}},
-			{"Segment on", Button{Kind: Segment, On: true}, colours{theme.ForLinearBlend(th.AccentSoft, th.Bg), none, th.Accent}},
-			{"Segment on and hovered", Button{Kind: Segment, On: true, hovered: true}, colours{theme.ForLinearBlend(th.AccentSoft, th.Bg), none, th.Accent}},
+			{"Segment on", Button{Kind: Segment, On: true}, colours{th.AccentSoft, none, th.Accent}},
+			{"Segment on and hovered", Button{Kind: Segment, On: true, hovered: true}, colours{th.AccentSoft, none, th.Accent}},
 			{"Tab", Button{Kind: Tab}, colours{none, none, th.Muted}},
 			{"Tab hovered", Button{Kind: Tab, hovered: true}, colours{th.Hover, none, th.Text}},
 			{"Tab on", Button{Kind: Tab, On: true}, colours{th.Hover, none, th.Text}},
@@ -476,9 +484,15 @@ func TestButtonColours(t *testing.T) {
 			{"Ghost", Button{Kind: Ghost}, colours{none, none, th.Muted}},
 			{"Ghost hovered", Button{Kind: Ghost, hovered: true}, colours{none, none, th.Text}},
 			{"Ghost on", Button{Kind: Ghost, On: true}, colours{none, none, th.Text}},
+			{"Underlined", Button{Kind: Underlined}, colours{none, none, th.Text}},
+			{"Underlined on", Button{Kind: Underlined, On: true}, colours{none, none, th.Text}},
 			// A disabled button isn't hovered, and its content is pale.
 			{"Plain disabled", Button{Disabled: true, hovered: true, Open: true}, colours{
-				th.Panel, th.Border, theme.ForLinearBlend(theme.RGBA(th.Text.R, th.Text.G, th.Text.B, 0.4), th.Panel),
+				none, theme.ForLinearBlend(theme.RGBA(th.Strong.R, th.Strong.G, th.Strong.B, 0.4), th.Bg),
+				theme.ForLinearBlend(theme.RGBA(th.Strong.R, th.Strong.G, th.Strong.B, 0.4), th.Bg),
+			}},
+			{"Primary disabled", Button{Kind: Primary, Disabled: true}, colours{
+				th.ToggleOnBg, th.ToggleOnBg, theme.ForLinearBlend(theme.RGBA(th.ToggleOnText.R, th.ToggleOnText.G, th.ToggleOnText.B, 0.4), th.ToggleOnBg),
 			}},
 			{"Bar disabled", Button{Kind: Bar, Disabled: true, hovered: true}, colours{
 				none, none, theme.ForLinearBlend(theme.RGBA(th.Text.R, th.Text.G, th.Text.B, 0.4), th.Bg),

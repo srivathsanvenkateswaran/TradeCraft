@@ -1,5 +1,6 @@
-// Package theme holds the colour tokens of web/css/app.css, so the desktop app and the browser
-// UI share one look, and those of TradingView's menus and tooltips. It imports nothing from Gio.
+// Package theme holds the desktop app's colours: TradingView's, as measured on tradingview.com and written
+// down in docs/superpowers/specs/tradingview-ui-measurements.md. The browser UI (web/css/app.css) keeps
+// its own. It imports nothing from Gio.
 package theme
 
 import (
@@ -8,39 +9,77 @@ import (
 	"strings"
 )
 
-// Tokens is one theme's custom properties from app.css, by the same names.
+// Tokens is one theme's colours. Each is a row of the "Colours" table of the measurements file, which says
+// where on tradingview.com it was read.
 type Tokens struct {
-	Name                                                                                             string // "dark" or "light", as settings.theme
-	Bg, Panel, Panel2, Border, Text, Muted, Accent, AccentSoft, Up, Down, Hover, Grid, Input, Scroll color.NRGBA
+	Name string // "dark" or "light", as settings.theme
 
-	// Not in app.css: menus and flyouts, a toggle that is on or the picked row of a menu, and tooltips.
-	MenuBg, ToggleOnBg, ToggleOnText, TooltipBg, TooltipText color.NRGBA
+	Bg     color.NRGBA // the chart, the bars and the panels
+	Page   color.NRGBA // behind the panels: the gaps between them
+	Panel  color.NRGBA // a dialog's card
+	Panel2 color.NRGBA // a raised surface inside a card
+	Border color.NRGBA // separators, and the line around a field or a select
 
-	Scrim color.NRGBA // over the window under a dialog: TradingView's --color-other-modal-background
+	Text, Muted color.NRGBA
+	Strong      color.NRGBA // an outlined button's label and line
 
-	ShadowAlpha float64 // of --shadow's black, 0 to 1
+	Accent     color.NRGBA // the focus ring, links, a bar button that is on
+	AccentSoft color.NRGBA // the fill of the selected one of a row of choices
+	Up, Down   color.NRGBA
+	Hover      color.NRGBA // under the pointer: bar buttons, menu and list rows
+	Grid       color.NRGBA // the chart's grid lines
+	Input      color.NRGBA // a text field's fill
+	Scroll     color.NRGBA // a scrollbar's thumb
+	Selection  color.NRGBA // selected text
+
+	MenuBg, MenuEdge color.NRGBA // a menu's card and the line around it
+	DialogEdge       color.NRGBA // the line around a dialog's card
+
+	// The inverted fill: a toggle that is on, the picked row of a menu, a dialog's main button, the line
+	// under the selected tab.
+	ToggleOnBg, ToggleOnText color.NRGBA
+	PrimaryHover             color.NRGBA // the main button under the pointer, an outlined one while pressed
+	TabTrack                 color.NRGBA // the line under a row of underlined tabs
+
+	TooltipBg, TooltipText color.NRGBA
+
+	Scrim color.NRGBA // over the window under a dialog
+
+	Legend                    color.NRGBA // the chart legend's title and labels
+	Crosshair, CrosshairLabel color.NRGBA // the chart's crosshair lines, and the fill of its labels on the scales
+
+	// A card's shadow is two of black: one 9 dp wide and 3 dp down, and one 2 dp wide around the card.
+	// These are their alphas, 0 to 1.
+	ShadowAlpha, ShadowEdgeAlpha float64
 }
 
-// Dark and Light are the [data-theme] blocks of web/css/app.css. The light theme's other colours are
-// TradingView's. The dark theme's are stand-ins until TradingView's are sampled.
+// Dark and Light are tradingview.com's two themes.
 var (
 	Dark = Tokens{
-		Name: "dark", Bg: Hex("#131722"), Panel: Hex("#1e222d"), Panel2: Hex("#2a2e39"), Border: Hex("#2a2e39"),
-		Text: Hex("#d1d4dc"), Muted: Hex("#787b86"), Accent: Hex("#2962ff"), AccentSoft: RGBA(41, 98, 255, 0.18),
-		Up: Hex("#089981"), Down: Hex("#f23645"), Hover: Hex("#2a2e39"), Grid: RGBA(42, 46, 57, 0.6),
-		Input: Hex("#131722"), Scroll: Hex("#363a45"),
-		MenuBg: Hex("#1e222d"), ToggleOnBg: Hex("#d1d4dc"), ToggleOnText: Hex("#131722"),
-		TooltipBg: Hex("#363a45"), TooltipText: Hex("#d1d4dc"), ShadowAlpha: 0.45,
-		Scrim: RGBA(26, 26, 26, 0.4),
+		Name: "dark", Bg: Hex("#000000"), Page: Hex("#222222"), Panel: Hex("#101010"), Panel2: Hex("#222222"),
+		Border: Hex("#303030"), Text: Hex("#b8b8b8"), Muted: Hex("#8c8c8c"), Strong: Hex("#ffffff"),
+		Accent: Hex("#2962ff"), AccentSoft: Hex("#132042"), Up: Hex("#089981"), Down: Hex("#f23645"),
+		Hover: Hex("#222222"), Grid: RGBA(242, 242, 242, 0.1), Input: Hex("#101010"), Scroll: Hex("#303030"),
+		Selection: Hex("#143a87"),
+		MenuBg:    Hex("#0e0e0e"), MenuEdge: Hex("#111111"), DialogEdge: Hex("#1d1d1d"),
+		ToggleOnBg: Hex("#f2f2f2"), ToggleOnText: Hex("#000000"), PrimaryHover: Hex("#dbdbdb"), TabTrack: Hex("#464646"),
+		TooltipBg: Hex("#303030"), TooltipText: Hex("#f2f2f2"),
+		Scrim:  RGBA(26, 26, 26, 0.4),
+		Legend: Hex("#dbdbdb"), Crosshair: RGBA(156, 156, 156, 0.5), CrosshairLabel: Hex("#303030"),
+		ShadowAlpha: 1, ShadowEdgeAlpha: 1,
 	}
 	Light = Tokens{
-		Name: "light", Bg: Hex("#ffffff"), Panel: Hex("#f8f9fd"), Panel2: Hex("#eef0f6"), Border: Hex("#e0e3eb"),
-		Text: Hex("#131722"), Muted: Hex("#6a6d78"), Accent: Hex("#2962ff"), AccentSoft: RGBA(41, 98, 255, 0.12),
-		Up: Hex("#089981"), Down: Hex("#f23645"), Hover: Hex("#eef0f6"), Grid: RGBA(224, 227, 235, 0.7),
-		Input: Hex("#ffffff"), Scroll: Hex("#c9cdd6"),
-		MenuBg: Hex("#ffffff"), ToggleOnBg: Hex("#131722"), ToggleOnText: Hex("#ffffff"),
-		TooltipBg: Hex("#131722"), TooltipText: Hex("#ffffff"), ShadowAlpha: 0.15,
-		Scrim: RGBA(209, 209, 209, 0.3),
+		Name: "light", Bg: Hex("#ffffff"), Page: Hex("#ebebeb"), Panel: Hex("#ffffff"), Panel2: Hex("#f2f2f2"),
+		Border: Hex("#ebebeb"), Text: Hex("#000000"), Muted: Hex("#707070"), Strong: Hex("#000000"),
+		Accent: Hex("#2962ff"), AccentSoft: Hex("#e3effd"), Up: Hex("#089981"), Down: Hex("#f23645"),
+		Hover: Hex("#f2f2f2"), Grid: RGBA(34, 34, 34, 0.1), Input: Hex("#ffffff"), Scroll: Hex("#9c9c9c"),
+		Selection: Hex("#bbd9fb"),
+		MenuBg:    Hex("#ffffff"), MenuEdge: Hex("#ffffff"), DialogEdge: Hex("#ffffff"),
+		ToggleOnBg: Hex("#222222"), ToggleOnText: Hex("#ffffff"), PrimaryHover: Hex("#464646"), TabTrack: Hex("#f2f2f2"),
+		TooltipBg: Hex("#222222"), TooltipText: Hex("#f2f2f2"),
+		Scrim:  RGBA(209, 209, 209, 0.3),
+		Legend: Hex("#000000"), Crosshair: RGBA(156, 156, 156, 0.5), CrosshairLabel: Hex("#000000"),
+		ShadowAlpha: 0.08, ShadowEdgeAlpha: 0.14,
 	}
 )
 

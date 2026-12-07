@@ -65,7 +65,7 @@ func (t *Tabs) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
 	}
 	size := image.Pt(gtx.Constraints.Max.X, gtx.Dp(underlinedHeight))
 	defer clip.Rect{Max: size}.Push(gtx.Ops).Pop()
-	paint.FillShape(gtx.Ops, th.Border, clip.Rect{Min: image.Pt(0, size.Y-gtx.Dp(underlinedLine)), Max: size}.Op())
+	paint.FillShape(gtx.Ops, th.TabTrack, clip.Rect{Min: image.Pt(0, size.Y-gtx.Dp(underlinedLine)), Max: size}.Op())
 	bgtx := gtx
 	bgtx.Constraints.Min = image.Point{}
 	x := 0

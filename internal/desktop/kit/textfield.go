@@ -23,8 +23,6 @@ import (
 	"gioui.org/text"
 	"gioui.org/unit"
 	"gioui.org/widget"
-
-	"tradecraft/internal/desktop/theme"
 )
 
 // TextField is a line of text to type in. The caller keeps it between frames and sets the exported fields
@@ -98,9 +96,6 @@ type version struct {
 
 // oneLine takes the line breaks out, as a browser does.
 var oneLine = strings.NewReplacer("\r", "", "\n", "")
-
-// selectionAlpha is how much of the accent colour is behind selected text.
-const selectionAlpha = 0.35
 
 // doubleClick is how soon a second press counts as a double click, as in Gio's editor.
 const doubleClick = 200 * time.Millisecond
@@ -659,7 +654,7 @@ func (f *TextField) Layout(gtx layout.Context, th *Theme, fs *FocusSet) layout.D
 	paint.ColorOp{Color: th.Text}.Add(gtx.Ops)
 	ink := m.Stop()
 	m = op.Record(gtx.Ops)
-	paint.ColorOp{Color: theme.ForLinearBlend(theme.RGBA(th.Accent.R, th.Accent.G, th.Accent.B, selectionAlpha), th.Input)}.Add(gtx.Ops)
+	paint.ColorOp{Color: th.Selection}.Add(gtx.Ops)
 	marked := m.Stop()
 	egtx := gtx
 	egtx.Constraints = layout.Exact(f.inner.Size())

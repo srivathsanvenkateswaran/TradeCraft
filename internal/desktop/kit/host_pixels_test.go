@@ -76,11 +76,11 @@ func TestPopupIsNotCutToItsSize(t *testing.T) {
 	h.Layout(gtx, th)
 	img := goldentest.Render(t, gtx.Ops, size)
 	// The card is at (60,50)-(140,100) and its shadow is darkest below it.
-	if got := img.RGBAAt(100, 104).G; got > 245 {
-		t.Errorf("4 px below the card the green is %d: there is no shadow", got)
+	if got := img.RGBAAt(100, 101).G; got > 245 {
+		t.Errorf("2 px below the card the green is %d: there is no shadow", got)
 	}
-	if got := img.RGBAAt(54, 80).G; got > 250 {
-		t.Errorf("6 px left of the card the green is %d: there is no shadow", got)
+	if got := img.RGBAAt(58, 80).G; got > 250 {
+		t.Errorf("2 px left of the card the green is %d: there is no shadow", got)
 	}
 	if got := img.RGBAAt(100, 75); got != (color.RGBA{255, 255, 255, 255}) {
 		t.Errorf("the card is %v", got)
