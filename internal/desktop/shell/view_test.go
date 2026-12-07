@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
+	"strconv"
 	"testing"
 	"time"
 
@@ -13,6 +15,7 @@ import (
 	"gioui.org/layout"
 
 	"tradecraft/internal/desktop/chart"
+	"tradecraft/internal/desktop/chart/scale"
 	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/desktop/theme"
 	"tradecraft/internal/series"
@@ -139,10 +142,24 @@ func TestViewWithABadActive(t *testing.T) {
 }
 
 func TestChangeWritesOnlyWhatChanged(t *testing.T) {
+	// A state with no panes key gets the pane the browser shows for it, then the change (Ruling 1b-Q).
+	// TestTheFirstChangeKeepsTheDefaultIndicators looks at its indicators.
 	ts := openTestShell(t, "", &memPrefs{}, image.Pt(1280, 800), 1)
 	ts.setTf("4h")
+	got := written(t, ts)
+	panes, _ := got["panes"].([]any)
+	if len(got) != 1 || len(panes) != 1 {
+		t.Fatalf("after setTf: %v", got)
+	}
+	pane := panes[0].(map[string]any)
+	if pane["symbol"] != "BINANCE:BTCUSDT" || pane["tf"] != "4h" || pane["type"] != "candles" || len(pane) != 4 {
+		t.Errorf("after setTf: %v", pane)
+	}
+	// An empty list of panes is the default chart without indicators in both: only the change is written.
+	ts = openTestShell(t, `{"panes":[]}`, &memPrefs{}, image.Pt(1280, 800), 1)
+	ts.setTf("4h")
 	if got := written(t, ts); !isJSON(t, got, `{"panes":[{"tf":"4h"}]}`) {
-		t.Errorf("after setTf: %v", got)
+		t.Errorf("after setTf on empty panes: %v", got)
 	}
 
 	ts = openTestShell(t, "", &memPrefs{}, image.Pt(1280, 800), 1)
@@ -166,6 +183,44 @@ func TestChangeWritesOnlyWhatChanged(t *testing.T) {
 	ts.setTf("1h")
 	if got := written(t, ts); !isJSON(t, got, `{"active":1,"panes":[{"symbol":"A:ONE"},{"symbol":"A:TWO","tf":"1h"}]}`) {
 		t.Errorf("with active 1: %v", got)
+	}
+}
+
+// The first change on a state without panes writes the default EMA 21 and RSI with uids in the browser's
+// form, so the chart the window and the browser show keeps them, and both read back what they showed.
+func TestTheFirstChangeKeepsTheDefaultIndicators(t *testing.T) {
+	ts := openTestShell(t, "", &memPrefs{}, image.Pt(1280, 800), 1)
+	before := viewOf(parse(t, "{}")).Indicators
+	ts.setSymbol("US:AAPL")
+	if err := ts.store.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	after := viewOf(parse(t, string(ts.store.Raw()))).Indicators
+	if len(after) != len(before) {
+		t.Fatalf("indicators %v, were %v", ids(after), ids(before))
+	}
+	uid := regexp.MustCompile(`^i[0-9a-z]{9,}$`) // "i", Date.now() in base 36 (8 digits until 2059), a counter
+	seen := map[string]bool{}
+	for i := range after {
+		if *after[i].ID != *before[i].ID || string(after[i].Params) != string(before[i].Params) {
+			t.Errorf("indicator %d is %s %s, was %s %s", i, *after[i].ID, after[i].Params, *before[i].ID, before[i].Params)
+		}
+		if after[i].UID == nil || !uid.MatchString(*after[i].UID) || seen[*after[i].UID] {
+			t.Errorf("indicator %d has uid %v", i, after[i].UID)
+		} else {
+			seen[*after[i].UID] = true
+		}
+	}
+	// The time in the uid is the shell's clock, as Date.now() is the browser's.
+	ms, err := strconv.ParseInt((*after[0].UID)[1:9], 36, 64)
+	if err != nil || ms != testStart.UnixMilli() {
+		t.Errorf("uid %s has the time %d, want %d", *after[0].UID, ms, testStart.UnixMilli())
+	}
+	// The window still shows them, and the next change leaves them as they are.
+	ts.setTf("1h")
+	again := viewOf(parse(t, string(ts.store.Raw()))).Indicators
+	if *again[0].UID != *after[0].UID || len(ts.shown.Indicators) != 2 {
+		t.Errorf("after a second change: %v, shown %v", ids(again), ids(ts.shown.Indicators))
 	}
 }
 
@@ -264,5 +319,80 @@ func TestThemeSwitchKeepsTheHost(t *testing.T) {
 	}
 	if s.th.SmallWeight != font.Medium || s.chart.Theme.SmallWeight != font.Medium {
 		t.Error("the text weights were reset")
+	}
+}
+
+// Only a change of a key the view reads wakes the window; a watchlist's doesn't.
+func TestOnlyChartKeysWakeTheWindow(t *testing.T) {
+	ts := openTestShell(t, "", &memPrefs{}, image.Pt(1280, 800), 1)
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	drainWakes(ts)
+	patch(t, ts, "watchlists", `{"Main":["US:AAPL"]}`)
+	ts.store.Update("http", func(st *state.State) { s := "Main"; st.ActiveWatchlist = &s })
+	if len(ts.data.woke) != 0 || ts.dirty.Load() {
+		t.Error("a watchlist change woke the window")
+	}
+	for _, key := range []string{"panes", "active", "settings"} {
+		js := map[string]string{"panes": `[{"tf":"1h"}]`, "active": `0`, "settings": `{"theme":"light"}`}[key]
+		patch(t, ts, key, js)
+		if len(ts.data.woke) == 0 || !ts.dirty.Load() {
+			t.Errorf("a change of %s didn't wake the window", key)
+		}
+		drainWakes(ts)
+		ts.w.Frame()
+	}
+}
+
+// After Close the shell no longer hears of changes.
+func TestCloseUnsubscribes(t *testing.T) {
+	ts := openTestShell(t, "", &memPrefs{}, image.Pt(1280, 800), 1)
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	ts.Close()
+	drainWakes(ts)
+	patch(t, ts, "panes", `[{"tf":"1h"}]`)
+	if len(ts.data.woke) != 0 || ts.dirty.Load() {
+		t.Error("a change after Close reached the shell")
+	}
+}
+
+// Every sync gives the chart the state's volume setting, whatever else changed.
+func TestVolumeIsAppliedOnEverySync(t *testing.T) {
+	ts := openTestShell(t, `{"settings":{"volume":false}}`, &memPrefs{}, image.Pt(1280, 800), 1)
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	if ts.chart.ShowVolume {
+		t.Fatal("volume shows")
+	}
+	ts.chart.ShowVolume = true // as if something else had turned it on
+	patch(t, ts, "settings", `{"volume":false,"theme":"light"}`)
+	ts.w.Frame()
+	if ts.chart.ShowVolume {
+		t.Error("a theme change left the volume on")
+	}
+	patch(t, ts, "settings", `{"theme":"light"}`)
+	ts.w.Frame()
+	if !ts.chart.ShowVolume {
+		t.Error("without the key the volume is off")
+	}
+}
+
+// The pane's log goes to the chart: on is Log, off goes back to Normal from Log and leaves another mode.
+func TestLogFollowsThePane(t *testing.T) {
+	ts := openTestShell(t, `{"panes":[{"log":true}]}`, &memPrefs{}, image.Pt(1280, 800), 1)
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	if ts.chart.Mode() != scale.Log {
+		t.Fatalf("mode %v", ts.chart.Mode())
+	}
+	patch(t, ts, "panes", `[{"log":false}]`)
+	ts.w.Frame()
+	if ts.chart.Mode() != scale.Normal {
+		t.Errorf("log off: mode %v", ts.chart.Mode())
+	}
+	patch(t, ts, "panes", `[{"log":true}]`)
+	ts.w.Frame()
+	ts.chart.SetMode(scale.Percent) // ⌥P, which the state doesn't keep yet
+	patch(t, ts, "panes", `[{"log":false}]`)
+	ts.w.Frame()
+	if ts.chart.Mode() != scale.Percent {
+		t.Errorf("log off from percent: mode %v", ts.chart.Mode())
 	}
 }

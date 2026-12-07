@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"maps"
 	"slices"
+	"strconv"
+	"sync/atomic"
+	"time"
 
 	"tradecraft/internal/desktop/chart"
 	"tradecraft/internal/desktop/chart/scale"
@@ -24,14 +27,36 @@ const (
 	minBars       = 200
 )
 
-// defaultIndicators is what the browser puts on the chart of a state without panes: EMA 21 and RSI. They
-// have no uid: none is written until the user changes them, and whoever writes them first gives them one.
+// defaultIndicators is what the browser puts on the chart of a state without panes: EMA 21 and RSI. The
+// view's have no uid; change gives them one when it writes the default pane (see defaultPane).
 func defaultIndicators() []state.Indicator {
 	ema, rsi := "ema", "rsi"
 	return []state.Indicator{
 		{ID: &ema, Params: json.RawMessage(`{"length":21}`)},
 		{ID: &rsi, Params: json.RawMessage(`{}`)},
 	}
+}
+
+// defaultPane is the pane the browser shows for a state without panes (web/js/app.js init), with new uids,
+// which is what change writes before its own change when the state has none: so the default indicators
+// that both the window and the browser showed stay on the chart.
+func defaultPane(now time.Time) state.Pane {
+	sym, tf, typ := defaultSymbol, defaultTf, chart.Candles.ID()
+	ind := defaultIndicators()
+	for i := range ind {
+		uid := newUID(now)
+		ind[i].UID = &uid
+	}
+	return state.Pane{Symbol: &sym, TF: &tf, Type: &typ, Indicators: ind}
+}
+
+// uidSeq counts the uids newUID made, as the browser's uidSeq does.
+var uidSeq atomic.Uint64
+
+// newUID is an indicator uid in the browser's form (web/js/chart.js newUid): "i", the time in ms and a
+// counter, both in base 36.
+func newUID(now time.Time) string {
+	return "i" + strconv.FormatInt(now.UnixMilli(), 36) + strconv.FormatUint(uidSeq.Add(1)-1, 36)
 }
 
 // view is what the shell shows of the state, with the defaults filled in.
@@ -140,12 +165,18 @@ func (s *Shell) update(fn func(st *state.State)) {
 	s.sync()
 }
 
-// change changes the pane on screen with fn, making panes[0] when the state has none. Only what fn sets is
-// written: the defaults the view fills in stay out of the file.
+// change changes the pane on screen with fn. Otherwise only what fn sets is written: the defaults the view
+// fills in stay out of the file. When the state has no panes key, panes[0] is first the pane the browser
+// shows then (defaultPane), as the browser writes it on its first save; when it has an empty list,
+// panes[0] starts empty, which both read as the default chart without indicators.
 func (s *Shell) change(fn func(st *state.State, p *state.Pane)) {
+	now := s.cfg.Now()
 	s.update(func(st *state.State) {
 		p := activePane(st)
-		if p < 0 {
+		switch {
+		case st.Panes == nil:
+			st.Panes, p = []state.Pane{defaultPane(now)}, 0
+		case p < 0:
 			st.Panes, p = []state.Pane{{}}, 0
 		}
 		fn(st, &st.Panes[p])
@@ -153,19 +184,37 @@ func (s *Shell) change(fn func(st *state.State, p *state.Pane)) {
 }
 
 // setSymbol shows sym on the chart. As the browser does, it also takes sym out of the pane's compare
-// symbols.
+// symbols. Choosing the symbol on screen again does nothing, as on TradingView, unless its last load
+// failed or brought no bars: then it is a retry.
 func (s *Shell) setSymbol(sym string) {
+	same := sym == s.shown.Symbol
 	s.change(func(_ *state.State, p *state.Pane) {
 		p.Symbol = &sym
 		if p.Compare != nil {
 			p.Compare = slices.DeleteFunc(p.Compare, func(c string) bool { return c == sym })
 		}
 	})
+	if same {
+		s.retry()
+	}
 }
 
-// setTf shows the chart on timeframe tf.
+// setTf shows the chart on timeframe tf. The timeframe on screen again is a retry when its load failed
+// or brought no bars, and does nothing otherwise.
 func (s *Shell) setTf(tf string) {
+	same := tf == s.shown.TF
 	s.change(func(_ *state.State, p *state.Pane) { p.TF = &tf })
+	if same {
+		s.retry()
+	}
+}
+
+// retry loads the chart on screen again when its last load failed or brought no bars and none is in
+// flight.
+func (s *Shell) retry() {
+	if s.emptyLoad && s.loads.Pending() == "" {
+		s.load(s.shown.Symbol, s.shown.TF, s.shown.Bars)
+	}
 }
 
 // setType shows the chart as type t.
@@ -184,12 +233,19 @@ func (s *Shell) setTheme(name string) {
 	})
 }
 
-// stateChanged is what the shell's subscription to the state does: it marks the view as out of date and
-// asks for a frame, which syncs it. It runs on the goroutine that changed the state.
-func (s *Shell) stateChanged(state.Change) {
+// stateChanged is what the shell's subscription to the state does: when a key the view reads changed, it
+// marks the view as out of date and asks for a frame, which syncs it. It runs on the goroutine that
+// changed the state.
+func (s *Shell) stateChanged(c state.Change) {
+	if !slices.ContainsFunc(c.Keys, viewKey) {
+		return
+	}
 	s.dirty.Store(true)
 	s.cfg.Wake()
 }
+
+// viewKey is whether viewOf reads the top-level key.
+func viewKey(key string) bool { return key == "panes" || key == "active" || key == "settings" }
 
 // sync shows what changed in the state since the last sync: a new symbol, timeframe, number of bars or
 // time zone loads the chart again, the rest is applied to what is on screen.

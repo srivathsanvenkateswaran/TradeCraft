@@ -202,9 +202,24 @@ func TestEmptyChartShowsItsTitle(t *testing.T) {
 		if showsText(c, &ops, "100.00", fontSize, font.Normal) {
 			t.Errorf("%s: an axis label is drawn", tc.name)
 		}
+		// Each value is "∅", as on TradingView: O∅ H∅ L∅ C∅ ∅ (∅%).
+		w := c.Theme.SmallWeight
+		if !showsText(c, &ops, "O", 12, w) || !showsText(c, &ops, "∅", 12, w) || !showsText(c, &ops, "∅ (∅%)", 12, w) {
+			t.Errorf("%s: no values row", tc.name)
+		}
+	}
+	// A type that draws only the close has no O, H and L.
+	c := New(shaper, Dark)
+	c.SetSeries(&Data{Symbol: "TEST:X", Tf: "1h"})
+	c.SetType(Line)
+	var lr input.Router
+	var lops op.Ops
+	layoutFrame(c, &lr, &lops)
+	if w := c.Theme.SmallWeight; showsText(c, &lops, "O", 12, w) || !showsText(c, &lops, "∅ (∅%)", 12, w) {
+		t.Error("a line chart's empty legend has the wrong values")
 	}
 	// Without data there is nothing to name.
-	c := New(shaper, Dark)
+	c = New(shaper, Dark)
 	var r input.Router
 	var ops op.Ops
 	layoutFrame(c, &r, &ops)
@@ -236,8 +251,8 @@ func TestLoadingDots(t *testing.T) {
 	if first.sum == still.sum {
 		t.Fatal("no dots")
 	}
-	if when, due := r.WakeupTime(); !due || !when.Equal(at.Add(loadingFrame)) {
-		t.Fatalf("the next frame is due at %v (%v), want %v", when, due, at.Add(loadingFrame))
+	if when, due := r.WakeupTime(); !due || !when.Equal(at.Add(LoadingFrame)) {
+		t.Fatalf("the next frame is due at %v (%v), want %v", when, due, at.Add(LoadingFrame))
 	}
 	at = at.Add(400 * time.Millisecond)
 	if frame().sum == first.sum {

@@ -44,7 +44,7 @@ type loaded struct {
 // are shifted to the local time zone unless the state says UTC.
 func (s *Shell) load(symbol, tf string, bars int) {
 	data, now, utc := s.cfg.Data, s.cfg.Now, s.shown.UTC
-	s.asked, s.loadErr = loadKey{symbol, tf}, nil
+	s.asked, s.loadErr, s.loading = loadKey{symbol, tf}, nil, true
 	if d := s.chart.Data(); d == nil || len(d.Bars) == 0 {
 		s.chart.SetSeries(&chart.Data{Symbol: symbol, Tf: tf})
 	}
@@ -63,6 +63,10 @@ func (s *Shell) load(symbol, tf string, bars int) {
 			ch.Symbol = symbol
 		}
 		kept, dropped := cleanBars(slices.Clone(ch.Candles))
+		if len(kept) == 0 && dropped > 0 {
+			// Bars came, but none can be drawn: that is a fault of the data, not a market without any.
+			return nil, fmt.Errorf("%d bars had no price", dropped)
+		}
 		intraday := t.Seconds < 86400
 		d := &chart.Data{
 			Symbol: ch.Symbol, Tf: ch.Tf, Provider: ch.Provider, Bars: kept,
@@ -89,20 +93,21 @@ func cleanBars(bars []series.Candle) (kept []series.Candle, dropped int) {
 	return kept, len(bars) - len(kept)
 }
 
-// applyLoad shows the latest load's result once it has arrived. A failed load empties the chart but for
-// the asked symbol's title, and the chart area says why. When Data resolved the symbol to another id, the
-// state gets that id.
-func (s *Shell) applyLoad() {
+// applyLoad shows the latest load's result once it has arrived, and reports whether there was one. A
+// failed load empties the chart but for the asked symbol's title, and the chart area says why. When Data
+// resolved the symbol to another id, the state gets that id, if the pane still has the one asked for.
+func (s *Shell) applyLoad() bool {
 	r, ok := s.loads.Take()
 	if !ok {
-		return
+		return false
 	}
 	if r.Err != nil {
-		s.loadErr = r.Err
+		s.loadErr, s.emptyLoad = r.Err, true
 		s.chart.SetSeries(&chart.Data{Symbol: s.asked.symbol, Tf: s.asked.tf})
-		return
+		return true
 	}
 	l := r.Val
+	s.emptyLoad = len(l.data.Bars) == 0
 	if l.dropped > 0 {
 		logf("%s on %s: %d bars without a price were left out", l.data.Symbol, l.data.Tf, l.dropped)
 	}
@@ -110,8 +115,13 @@ func (s *Shell) applyLoad() {
 	if got := l.data.Symbol; got != l.asked && s.shown.Symbol == l.asked {
 		// The shown view has it first, so that the write doesn't load the chart again.
 		s.shown.Symbol, s.asked.symbol = got, got
-		s.change(func(_ *state.State, p *state.Pane) { p.Symbol = &got })
+		s.change(func(_ *state.State, p *state.Pane) {
+			if p.Symbol != nil && *p.Symbol == l.asked {
+				p.Symbol = &got
+			}
+		})
 	}
+	return true
 }
 
 // The chart area's message, from TradingView's card over an empty chart (measurements file, section 14.2):
@@ -126,8 +136,10 @@ const (
 )
 
 // message is what the chart area says, title first, or "" when it has something to show or is loading.
+// It goes by s.loading, which is as of the start of the frame, and the chart's Status, which is as of its
+// Layout in this frame.
 func (s *Shell) message() (title, detail string) {
-	if s.loads.Pending() != "" {
+	if s.loading {
 		return "", ""
 	}
 	if s.loadErr != nil {

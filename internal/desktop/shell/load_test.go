@@ -1,17 +1,49 @@
 package shell
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"image"
 	"math"
 	"slices"
 	"testing"
 	"time"
 
+	"gioui.org/layout"
+
 	"tradecraft/internal/desktop/chart"
+	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/series"
 	"tradecraft/internal/state"
 )
+
+// waitForCall waits until Candles has been asked for c, which the load's goroutine does.
+func waitForCall(t *testing.T, ts *testShell, c candleCall) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !slices.Contains(ts.data.calls(), c) {
+		if time.Now().After(deadline) {
+			t.Fatalf("Candles wasn't asked for %v: %v", c, ts.data.calls())
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// patch is a change from a browser tab: the server's PATCH of the state.
+func patch(t *testing.T, ts *testShell, key, js string) {
+	t.Helper()
+	if err := ts.store.Patch("http", map[string]json.RawMessage{key: json.RawMessage(js)}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// drainWakes forgets the wakes so far.
+func drainWakes(ts *testShell) {
+	for len(ts.data.woke) > 0 {
+		<-ts.data.woke
+	}
+}
 
 // paneSymbol is the symbol of the state's first pane.
 func paneSymbol(ts *testShell) (sym string) {
@@ -34,8 +66,8 @@ func TestStartLoadsTheStatesChart(t *testing.T) {
 	if ts.chart.Type() != chart.Line || ts.chart.ShowVolume || ts.th.Tokens.Name != "light" {
 		t.Errorf("type %v, volume %v, theme %q", ts.chart.Type(), ts.chart.ShowVolume, ts.th.Tokens.Name)
 	}
-	if d := ts.chart.Data(); d.Symbol != "US:AAPL" || d.Shift != 0 || len(d.Bars) != len(openBars) {
-		t.Errorf("the chart has %s with shift %d and %d bars", d.Symbol, d.Shift, len(d.Bars))
+	if d := ts.chart.Data(); d.Symbol != "US:AAPL" || len(d.Bars) != len(openBars) {
+		t.Errorf("the chart has %s with %d bars", d.Symbol, len(d.Bars))
 	}
 	// Opening the state wrote nothing to it.
 	if got := written(t, ts); !isJSON(t, got, `{"panes":[{"symbol":"US:AAPL","tf":"1h","type":"line","log":true}],`+
@@ -125,9 +157,7 @@ func TestLoadingShowsTheDots(t *testing.T) {
 		t.Error("no frame is asked for while the dots pulse")
 	}
 	// Candles reads blocked when it records the call, on the load's goroutine.
-	for !slices.Contains(ts.data.calls(), candleCall{"US:SLOW", "1D", 3000}) {
-		time.Sleep(time.Millisecond)
-	}
+	waitForCall(t, ts, candleCall{"US:SLOW", "1D", 3000})
 	ts.data.mu.Lock()
 	ts.data.blocked, ts.data.bars = nil, nil
 	ts.data.mu.Unlock()
@@ -198,5 +228,186 @@ func TestResolvedSymbolIsWritten(t *testing.T) {
 	}
 	if calls := ts.data.calls(); len(calls) != 2 || calls[1].Symbol != "ethusdt" {
 		t.Errorf("asked for %v", calls)
+	}
+}
+
+// Times are shifted to the local zone for intraday charts unless the state says UTC, and a change of UTC
+// or of the number of bars loads the chart again (Ruling 1b-R's review, item 3).
+func TestUTCAndBarsReload(t *testing.T) {
+	ts := openTestShell(t, `{"panes":[{"symbol":"US:AAPL","tf":"1h"}]}`, &memPrefs{}, image.Pt(1280, 800), 1)
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	cet := time.FixedZone("CET", 3600)
+	ts.cfg.Now = func() time.Time { return testStart.In(cet) } // read by the next load
+	for _, tc := range []struct {
+		key, js string
+		call    candleCall
+		shift   int64
+	}{
+		{"settings", `{"utc":true}`, candleCall{"US:AAPL", "1h", 3000}, 0},
+		{"settings", `{"utc":false}`, candleCall{"US:AAPL", "1h", 3000}, 3600},
+		{"settings", `{"bars":500}`, candleCall{"US:AAPL", "1h", 500}, 3600},
+		{"panes", `[{"symbol":"US:AAPL","tf":"1D"}]`, candleCall{"US:AAPL", "1D", 500}, 0}, // D and up aren't shifted
+	} {
+		n := len(ts.data.calls())
+		patch(t, ts, tc.key, tc.js)
+		ts.w.Frame()
+		waitForLoad(t, ts.Shell, ts.w, ts.data)
+		calls := ts.data.calls()
+		if len(calls) != n+1 || calls[n] != tc.call {
+			t.Errorf("%s: asked for %v", tc.js, calls[n:])
+		}
+		if d := ts.chart.Data(); d.Shift != tc.shift {
+			t.Errorf("%s: shift %d, want %d", tc.js, d.Shift, tc.shift)
+		}
+	}
+}
+
+// After a load that failed or brought no bars, choosing the same symbol or timeframe loads it again; after
+// one that worked, it does nothing, as on TradingView (Ruling 1b-R).
+func TestTheSameChoiceRetriesAFailedLoad(t *testing.T) {
+	ts := openTestShell(t, "", &memPrefs{}, image.Pt(1280, 800), 1)
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	n := len(ts.data.calls())
+	ts.setSymbol("BINANCE:BTCUSDT")
+	ts.setTf("1D")
+	ts.w.Frame()
+	if len(ts.data.calls()) != n || ts.loads.Pending() != "" {
+		t.Fatalf("the chart on screen was loaded again: %v", ts.data.calls()[n:])
+	}
+
+	ts.data.mu.Lock()
+	ts.data.err = errors.New("offline")
+	ts.data.mu.Unlock()
+	ts.setSymbol("US:NOPE")
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	ts.data.mu.Lock()
+	ts.data.err = nil
+	ts.data.mu.Unlock()
+	ts.setSymbol("US:NOPE")
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	if calls := ts.data.calls(); len(calls) != n+2 || calls[n+1] != (candleCall{"US:NOPE", "1D", 3000}) {
+		t.Fatalf("the retry asked for %v", calls[n:])
+	}
+	if _, ok := ts.w.Find("Couldn't load US:NOPE on 1D."); ok || len(ts.chart.Data().Bars) == 0 {
+		t.Error("the retry didn't show the bars")
+	}
+
+	// No bars, then the same timeframe again.
+	ts.data.mu.Lock()
+	ts.data.bars = nil
+	ts.data.mu.Unlock()
+	ts.setTf("4h")
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	ts.data.mu.Lock()
+	ts.data.bars = openBars
+	ts.data.mu.Unlock()
+	ts.setTf("4h")
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	if calls := ts.data.calls(); len(calls) != n+4 || calls[n+3] != (candleCall{"US:NOPE", "4h", 3000}) {
+		t.Fatalf("the retry asked for %v", calls[n:])
+	}
+	if ts.chart.Status() != chart.Ready {
+		t.Errorf("after the retry the chart is %v", ts.chart.Status())
+	}
+	// That worked: the same timeframe again does nothing.
+	ts.setTf("4h")
+	ts.w.Frame()
+	if len(ts.data.calls()) != n+4 {
+		t.Errorf("a third 4h load: %v", ts.data.calls()[n:])
+	}
+}
+
+// Bars came but none has a price: that is the data's fault, and the chart area says so as an error.
+func TestBarsWithoutPricesAreAnError(t *testing.T) {
+	logged := quiet(t)
+	ts := openTestShell(t, "", &memPrefs{}, image.Pt(1280, 800), 1)
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	nan := math.NaN()
+	ts.data.mu.Lock()
+	ts.data.bars = []series.Candle{{Time: 1, Open: nan, High: nan, Low: nan, Close: nan}, {Time: 2, Close: nan}, {Time: 3, Open: math.Inf(1)}}
+	ts.data.mu.Unlock()
+	ts.setSymbol("US:BROKEN")
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	if _, ok := ts.w.Find("Couldn't load US:BROKEN on 1D."); !ok {
+		t.Errorf("no error: %v", ts.w.Texts())
+	}
+	if _, ok := ts.w.Find("3 bars had no price"); !ok {
+		t.Errorf("no reason: %v", ts.w.Texts())
+	}
+	if _, ok := ts.w.Find("No data for this symbol and timeframe."); ok {
+		t.Error("it says there is no data")
+	}
+	_ = logged
+}
+
+// The resolved id is written only to a pane that still has the id that was asked for: a browser tab that
+// changed it meanwhile keeps its change.
+func TestResolvedSymbolLeavesANewerChoice(t *testing.T) {
+	ts := openTestShell(t, `{"panes":[{"symbol":"BINANCE:BTCUSDT"}]}`, &memPrefs{}, image.Pt(1280, 800), 1)
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	ts.data.mu.Lock()
+	ts.data.symbolAs = "BINANCE:ETHUSDT"
+	ts.data.mu.Unlock()
+	ts.setSymbol("ethusdt")
+	deadline := time.Now().Add(5 * time.Second)
+	for ts.loads.Pending() != "" { // done, its result not yet taken
+		if time.Now().After(deadline) {
+			t.Fatal("the load didn't end")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	patch(t, ts, "panes", `[{"symbol":"US:AAPL"}]`)
+	ts.applyLoad() // as a frame does before it syncs the browser's change, when the change came after the sync
+	if sym := paneSymbol(ts); sym != "US:AAPL" {
+		t.Errorf("the state's symbol is %q", sym)
+	}
+}
+
+// From a chart without bars, no frame shows a message for the next load: not even one whose result
+// arrives while the frame is being laid out. The fake answers at once, which makes that likely to happen
+// in some of the rounds if the message went by the loader's state at the time it is drawn.
+func TestNoMessageWhileLoadingFromEmpty(t *testing.T) {
+	ts := openTestShell(t, "", &memPrefs{}, image.Pt(1280, 800), 1)
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	for i := range 100 {
+		ts.data.mu.Lock()
+		ts.data.err = errors.New("offline")
+		ts.data.mu.Unlock()
+		ts.setSymbol(fmt.Sprintf("X:FAIL%d", i))
+		waitForLoad(t, ts.Shell, ts.w, ts.data)
+		ts.data.mu.Lock()
+		ts.data.err = nil
+		ts.data.mu.Unlock()
+		ts.setSymbol(fmt.Sprintf("X:OK%d", i))
+		for range 50 {
+			ts.w.Frame()
+			if texts := ts.w.Texts(); len(texts) != 0 {
+				t.Fatalf("round %d: %v while loading", i, texts)
+			}
+			if len(ts.chart.Data().Bars) > 0 {
+				break
+			}
+		}
+	}
+}
+
+// Under a modal popup the chart is laid out without events and can't ask for frames: the shell asks for
+// the dots' next one.
+func TestTheDotsPulseUnderAModal(t *testing.T) {
+	ts := openTestShell(t, "", &memPrefs{}, image.Pt(1280, 800), 1)
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	dialog := &kit.Popup{Place: kit.Centered, Modal: true, Content: func(gtx layout.Context) layout.Dimensions {
+		return layout.Dimensions{Size: image.Pt(gtx.Dp(200), gtx.Dp(100))}
+	}}
+	ts.host.Open(dialog)
+	ts.w.Frame()
+	ts.data.mu.Lock()
+	ts.data.blocked = make(chan error, 1)
+	ts.data.mu.Unlock()
+	ts.setSymbol("US:SLOW")
+	ts.w.Frame()
+	ts.w.Frame()
+	if at, due := ts.w.Wakeup(); !ts.host.Modal() || !due || !at.Equal(ts.w.Now().Add(chart.LoadingFrame)) {
+		t.Errorf("modal %v; the next frame is due %v at %v", ts.host.Modal(), due, at)
 	}
 }

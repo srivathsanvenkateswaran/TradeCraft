@@ -66,11 +66,11 @@ func (c *Chart) Layout(gtx layout.Context) layout.Dimensions {
 	} else if c.status == NoPrices {
 		c.legendTitleOnly(gtx, &c.last)
 	} else if c.data != nil && (c.status == NoBars || c.status == NothingToShow) {
-		// TradingView keeps the title on a chart with nothing to draw, which has no axes: the plot is all
-		// of it.
+		// TradingView keeps the title on a chart with nothing to draw, with "∅" for each value, and the
+		// chart has no axes: the plot is all of it.
 		f := c.last
 		f.plot = image.Rectangle{Max: f.size}
-		c.legendTitleOnly(gtx, &f)
+		c.drawLegend(gtx, &f, c.emptyLegendRows())
 	}
 	if !c.Loading {
 		c.loadingSince = time.Time{}

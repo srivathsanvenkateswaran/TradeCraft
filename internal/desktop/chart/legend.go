@@ -49,6 +49,25 @@ func (c *Chart) legendTitleOnly(gtx layout.Context, f *frame) {
 	c.drawLegend(gtx, f, []legendRow{{[]legendPart{c.legendTitlePart()}}})
 }
 
+// emptyLegendRows is the legend of a chart with data but no bars to draw, as TradingView's is (measurements
+// file, section 14.1): the title, then its values row with "∅" for each value and for the change.
+func (c *Chart) emptyLegendRows() []legendRow {
+	th := &c.Theme
+	small := func(s string, gap unit.Dp) legendPart { return legendPart{s, th.Text, 12, th.SmallWeight, gap} }
+	var values []legendPart
+	switch c.disp.typ {
+	case Line, LineMarkers, StepLine, Area, Baseline, Columns:
+	default:
+		values = append(values, small("O", 2), small(noValue, 6), small("H", 2), small(noValue, 6),
+			small("L", 2), small(noValue, 6), small("C", 2))
+	}
+	values = append(values, small(noValue, 6), small(noValue+" ("+noValue+"%)", 0))
+	return []legendRow{{[]legendPart{c.legendTitlePart()}}, {values}}
+}
+
+// noValue is what TradingView's legend has for a value it doesn't have.
+const noValue = "∅"
+
 // drawLegend draws rows at the legend's place, and while Loading the dots after the prices, or after the
 // title when there are none.
 func (c *Chart) drawLegend(gtx layout.Context, f *frame, rows []legendRow) {
@@ -73,10 +92,12 @@ const (
 	loadingGap   = 4.0
 	loadingDot   = 4.0
 	loadingPitch = 7.0
-	// loadingFrame is how often the dots are drawn anew: 25 times a second is smooth for a pulse that
-	// slow, and half the frames of the display's rate.
-	loadingFrame = 40 * time.Millisecond
 )
+
+// LoadingFrame is how often the loading dots are drawn anew: 25 times a second is smooth for a pulse that
+// slow, and half the frames of the display's rate. The chart asks for its next frame itself while it is
+// laid out with events; an app that lays it out disabled, under a modal popup, asks for it.
+const LoadingFrame = 40 * time.Millisecond
 
 // loadingDelays is when each dot starts to pulse after the dots appear.
 var loadingDelays = [3]time.Duration{100 * time.Millisecond, 300 * time.Millisecond, 450 * time.Millisecond}
@@ -97,7 +118,7 @@ func (c *Chart) loadingDots(gtx layout.Context, f *frame, x, y int) {
 		r := image.Rect(x0, y-d/2, x0+d, y-d/2+d)
 		paint.FillShape(gtx.Ops, c.Theme.onBg(col), clip.Ellipse(r).Op(gtx.Ops))
 	}
-	gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(loadingFrame)})
+	gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(LoadingFrame)})
 }
 
 // loadingAlpha is a dot's opacity since after the dots appeared, for a dot that starts after delay: the

@@ -26,6 +26,7 @@ import (
 
 	"gioui.org/f32"
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/text"
 
 	"tradecraft/internal/desktop/chart"
@@ -71,6 +72,13 @@ type Shell struct {
 	loads   loader.Loader[*loaded]
 	asked   loadKey // what the latest load asked for
 	loadErr error   // why the latest load failed, which the chart area says
+	// emptyLoad is whether the latest load that ended failed or brought no bars: choosing its symbol or
+	// timeframe again retries it.
+	emptyLoad bool
+	// loading is whether a load was in flight at the start of this frame, before its result was taken:
+	// the chart area's dots and message go by it, so that a result that arrives during the frame doesn't
+	// show a message for a chart it hasn't reached yet.
+	loading bool
 
 	prefs   *prefsKeeper
 	regions regions // of the last Layout
@@ -124,8 +132,15 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	if s.dirty.Load() {
 		s.sync()
 	}
-	s.applyLoad()
-	s.chart.Loading = s.loads.Pending() != ""
+	s.loading = s.loads.Pending() != ""
+	if s.applyLoad() {
+		s.loading = false
+	}
+	s.chart.Loading = s.loading
+	if s.loading {
+		// The chart asks for its dots' next frame too, but not while a modal popup lays it out disabled.
+		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(chart.LoadingFrame)})
+	}
 	s.applyPinches()
 	content := gtx
 	if s.host.Modal() {
