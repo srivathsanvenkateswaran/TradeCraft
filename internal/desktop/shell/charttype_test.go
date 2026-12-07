@@ -166,13 +166,13 @@ func TestChartTypeMenuKeys(t *testing.T) {
 		ts.w.Press(key.NameDownArrow, 0)
 		ts.w.Press(key.NameReturn, 0)
 		ts.w.Frame()
-		if ts.typeMenu.menu.IsOpen(&ts.host) || ts.chart.Type() == chart.Line {
+		// The first Down lands on Line, the picked row, and the second on the row under it.
+		if ts.typeMenu.menu.IsOpen(&ts.host) || ts.chart.Type() != chart.LineMarkers {
 			t.Errorf("after Down, Down, Enter the menu is open: %v, and the chart shows %s", ts.typeMenu.menu.IsOpen(&ts.host), ts.chart.Type().Name())
 		}
 	})
 	// On tradingview.com the first Down goes to the row of the type on screen (measurements file, 5.1).
 	t.Run("the first Down lands on the type on screen", func(t *testing.T) {
-		t.Skip("kit.Menu's first Down goes to its first row; the fix is in the kit branch's closing fixes and arrives with that merge")
 		ts := headerShell(t, `{"panes":[{"type":"line"}]}`)
 		press(t, ts.w, "Line")
 		ts.w.Press(key.NameDownArrow, 0)
