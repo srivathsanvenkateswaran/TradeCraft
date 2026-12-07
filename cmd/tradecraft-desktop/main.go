@@ -65,9 +65,8 @@ func main() {
 		os.Exit(2)
 	}
 	u := o.newUI()
-	// Gio's and the chart's buffers grow in steps as more bars come into view, and the old ones are garbage.
-	// By default Go lets that grow to the size of what is in use. Once they have their size there is next to
-	// nothing to collect, so collecting sooner costs little.
+	// By default Go lets the garbage grow to the size of what is in use, which is 20 to 30 MB with 50,000
+	// bars. Half of that means one or two collections a second while the chart moves, of about 1 ms each.
 	debug.SetGCPercent(50)
 	go func() {
 		w := new(app.Window)
@@ -186,7 +185,7 @@ type ui struct {
 	tfButtons []tfButton // none with -fixture
 	loads     loader[*chart.Data]
 	shown     string // label of the load on screen
-	loaded    bool   // the next frame is the first with the bars of a load
+	freed     int    // see leavesGarbage
 	status    string
 	errMsg    string
 
@@ -287,6 +286,7 @@ func (u *ui) setLines() {
 	if d == nil {
 		return
 	}
+	u.freed = 0
 	var lines []chart.Overlay
 	if res, err := ta.Compute("ema", chart.DisplayBars(u.chart.Type(), d.Bars), ta.Params{"length": 21.0}); err == nil {
 		lines = append(lines, chart.Overlay{Label: "EMA 21", Color: theme.Hex("#2962ff"), Width: 1, Values: res.Series["value"]})
@@ -324,14 +324,24 @@ func (u *ui) run() error {
 			build := time.Since(t0)
 			e.Frame(gtx.Ops)
 			u.diag.frameDone(u, build, time.Since(t0), benching)
-			if u.loaded {
-				// Loading leaves several times the bars' size in garbage. The chart hardly allocates after
-				// that, so it would be long until Go collects it by itself.
-				u.loaded = false
+			if u.leavesGarbage(u.chart.VisibleBars()) {
 				go debug.FreeOSMemory()
 			}
 		}
 	}
+}
+
+// leavesGarbage is whether a frame with n bars in view leaves much more garbage than the others, so that
+// it is worth giving the memory back at once. That is the first frame of a load or a chart type, after which
+// what it was made from is garbage, and one with a lot more bars than there were before. Gio's buffer for
+// the vertices grows by a quarter at a time and all its smaller versions are garbage, together several times
+// as large as it is. Other frames hardly allocate, so it would be seconds until Go collects that by itself.
+func (u *ui) leavesGarbage(n int) bool {
+	if n <= u.freed*5/4 {
+		return false
+	}
+	u.freed = n
+	return true
 }
 
 // applyLoad shows the latest load's result once it arrives.
@@ -348,7 +358,6 @@ func (u *ui) applyLoad() {
 	d := r.val
 	u.errMsg = ""
 	u.shown = r.label
-	u.loaded = true
 	u.chart.SetSeries(d)
 	u.setLines() // now and not with the bars, as the type can have changed since
 	u.status = strconv.Itoa(len(d.Bars)) + " bars in " + r.took.Round(time.Millisecond).String()

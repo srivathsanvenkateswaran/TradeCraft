@@ -5,6 +5,7 @@ import (
 	"flag"
 	"io"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -213,5 +214,26 @@ func TestCrosshairAsksForTheFramesItNeeds(t *testing.T) {
 	}
 	if frames < 3 || frames == 10 {
 		t.Errorf("%d frames with the chart, want at least 3 and then no more", frames)
+	}
+}
+
+// Memory is given back after the first frame of a load or a type and when there are more bars in view than
+// before by a quarter, not while the chart pans.
+func TestLeavesGarbage(t *testing.T) {
+	u := mustParse(t).newUI()
+	var got []int
+	frames := func(ns ...int) {
+		for _, n := range ns {
+			if u.leavesGarbage(n) {
+				got = append(got, n)
+			}
+		}
+	}
+	frames(0, 0, 160, 161, 160, 200, 201, 160, 240, 1280, 1281, 1280, 40)
+	u.chart.SetSeries(&chart.Data{})
+	u.setType(chart.Renko)
+	frames(150, 151)
+	if want := []int{160, 201, 1280, 150}; !slices.Equal(got, want) {
+		t.Errorf("after the frames with %v bars, want %v", got, want)
 	}
 }
