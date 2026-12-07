@@ -283,7 +283,9 @@ func (f *Feed) stream(ctx context.Context, c Conn) (woke bool) {
 			if !ok {
 				return false
 			}
-			silence = f.deps.After(silentFor)
+			// A message shows the socket is alive: the silence starts again, and a ping that is out no
+			// longer has a deadline (its answer is still read, and a failed ping still closes the socket).
+			silence, pongBy = f.deps.After(silentFor), nil
 			if b, ok := ParseKline(m); ok {
 				f.emit(ctx, Update{Bars: []series.Candle{b}, State: Streaming})
 			}

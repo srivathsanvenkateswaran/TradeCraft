@@ -926,3 +926,28 @@ func TestCancellingTheContextStopsTheFeed(t *testing.T) {
 	w.fire()
 	none(t, h.ups, "update")
 }
+
+// Messages that arrive while a ping is out show the socket is alive: the pong's deadline is dropped, so
+// a pong that is slow to be read doesn't close a socket that streams.
+func TestMessagesWhileAPingIsOutKeepTheSocket(t *testing.T) {
+	pings := make(chan context.Context, 10)
+	h := newHarness(t)
+	h.ping = func(ctx context.Context) error {
+		pings <- ctx
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	c, w := h.opened()
+	w.fire()
+	recv(t, pings, "ping")
+	pong := h.wantWait(10 * time.Second)
+	c.send(t, kline1)
+	h.wantUpdate(Update{Bars: []series.Candle{bar1}, State: Streaming})
+	h.wantWait(60 * time.Second)
+	pong.fire()
+	none(t, h.ups, "update")
+	if c.isClosed() {
+		t.Error("a socket that streams while its ping is out was closed at the pong's deadline")
+	}
+	h.stop()
+}
