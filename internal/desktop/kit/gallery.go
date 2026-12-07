@@ -182,6 +182,10 @@ func (g *GalleryPage) textFields() layout.Widget {
 			field(&TextField{Width: 46, Centered: true, Placeholder: "7m"}, ""), field(&TextField{Width: 46, Centered: true}, "2h"),
 		}},
 		{"Numeric", galleryGap, []layout.Widget{field(&TextField{Width: 100, Numeric: true}, "14")}},
+		{"Tall", galleryGap, []layout.Widget{
+			field(&TextField{Width: 193, Tall: true, Centered: true, Caps: true}, "4H"),
+			field(&TextField{Width: 193, Tall: true, Centered: true, Caps: true, Invalid: true}, "4X"),
+		}},
 	}
 	return func(gtx layout.Context) layout.Dimensions { return g.rows(gtx, rows) }
 }

@@ -39,6 +39,13 @@ type TextField struct {
 	Numeric     bool    // takes digits, one sign before them and one decimal point
 	Width       unit.Dp // 0: as wide as the constraints
 
+	// Tall is the change-interval box's field: 48 dp high, corners of 8 dp, 16 sp text. (The kit branch's
+	// Large is TradingView's 34 dp field in dialogs.)
+	Tall bool
+	Caps bool // letters are typed as capitals, as in tradingview.com's change-interval box
+	// Invalid draws the ring in the Down colour, with or without the focus, for a text that is no good.
+	Invalid bool
+
 	editor widget.Editor
 	text   string // the editor's, as of the last change
 
@@ -74,6 +81,10 @@ const (
 	focusRing                   = 2 // TradingView's, measured on the change-interval box
 )
 
+// tradingview-ui-measurements.md 4.1.1: the change-interval box's field, in dp. Its text is 8 dp in from the
+// edge: a line of 1, a margin of 2 and a padding of 5.
+const tallFieldHeight, tallFieldPad, tallFieldRadius = 48, 8, 8
+
 const (
 	maxRunes  = 4000        // that can be typed or pasted
 	maxUndo   = 100         // texts
@@ -105,8 +116,8 @@ const doubleClick = 200 * time.Millisecond
 func (f *TextField) Text() string { return f.text }
 
 // SetText puts s in the place of the text, with the caret at its end. It isn't a change that Changed
-// reports, undo doesn't go back to before it, and a Numeric field takes it as it is. With the text that
-// the field has it only moves the caret.
+// reports, undo doesn't go back to before it, and a Numeric or Caps field takes it as it is. With the
+// text that the field has it only moves the caret.
 func (f *TextField) SetText(s string) {
 	if s = oneLine.Replace(s); s != f.text {
 		f.put(s)
@@ -409,6 +420,16 @@ func (f *TextField) edited() {
 		return
 	}
 	start, end := f.editor.Selection()
+	if f.Caps {
+		if c := strings.Map(unicode.ToUpper, s); c != s && utf8.RuneCountInString(c) == utf8.RuneCountInString(s) {
+			s = c
+			f.put(s)
+			f.editor.SetCaret(start, end)
+			if s == f.text {
+				return
+			}
+		}
+	}
 	if f.Numeric {
 		if n, at := number(s, f.text, start); n != s {
 			s, start, end = n, at, at
@@ -610,6 +631,8 @@ func (f *TextField) Layout(gtx layout.Context, th *Theme, fs *FocusSet) layout.D
 	style, height, pad, radius := Body, unit.Dp(fieldHeight), gtx.Dp(fieldPad), gtx.Dp(fieldRadius)
 	if f.Big {
 		style, height, pad, radius = Large, bigFieldHeight, gtx.Dp(bigFieldPad), gtx.Dp(bigFieldRadius)
+	} else if f.Tall {
+		style, height, pad, radius = Wide, tallFieldHeight, gtx.Dp(tallFieldPad), gtx.Dp(tallFieldRadius)
 	}
 	size := image.Pt(gtx.Constraints.Max.X, gtx.Dp(height))
 	if f.Width > 0 {
@@ -620,9 +643,12 @@ func (f *TextField) Layout(gtx layout.Context, th *Theme, fs *FocusSet) layout.D
 	event.Op(gtx.Ops, f)
 	pointer.CursorText.Add(gtx.Ops)
 	Fill(gtx, r, radius, th.Input)
-	if f.Focused(gtx) {
+	switch {
+	case f.Invalid:
+		ring(gtx.Ops, r, radius, r.Inset(gtx.Dp(focusRing)), radius-gtx.Dp(focusRing), th.Down)
+	case f.Focused(gtx):
 		ring(gtx.Ops, r, radius, r.Inset(gtx.Dp(focusRing)), radius-gtx.Dp(focusRing), th.Accent)
-	} else {
+	default:
 		Border(gtx, r, radius, th.Border)
 	}
 

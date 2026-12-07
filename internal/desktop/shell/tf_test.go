@@ -6,18 +6,22 @@ import (
 )
 
 // A number alone is minutes, written as hours when it is a whole number of them and refused over 1440,
-// as tradingview.com's change-interval box reads it (measurements file, section 2.5).
+// as tradingview.com's change-interval box reads it (measurements file, sections 2.5 and 4.1).
 func TestNormalizeTf(t *testing.T) {
 	for in, want := range map[string]string{
 		"4h": "4h", "4H": "4h", "1d": "1D", "D": "1D", "W": "1W", "M": "1M", "d": "1D", "2w": "2W", "2W": "2W",
 		"240": "4h", "90": "90m", "1440": "24h", "60": "1h", "5": "5m", "59": "59m", "720": "12h",
 		"3M": "3M", "5m": "5m", "30s": "30s", "30S": "30s", " 15m ": "15m", "12M": "12M",
+		// tradingview.com's box: H is 1 hour and S 1 second, a 0 in front changes nothing, and each unit has a limit.
+		"H": "1h", "h": "1h", "S": "1s", "05": "5m", "01D": "1D", "299s": "299s", "24h": "24h", "365D": "365D",
+		"52W": "52W",
 	} {
 		if got, err := normalizeTf(in); err != nil || got != want {
 			t.Errorf("normalizeTf(%q) = %q, %v, want %q", in, got, err, want)
 		}
 	}
-	for _, in := range []string{"", " ", "x", "0m", "0", "1441", "2880", "5.5", "h", "m", "s", "5x", "m5", "-5", "5 m", "99999999999999999999"} {
+	for _, in := range []string{"", " ", "x", "0m", "0", "1441", "2880", "5.5", "m", "5x", "m5", "-5", "5 m", "99999999999999999999",
+		"300s", "25h", "366D", "53W", "13M", "1441m", "0h", "1T", "10R"} {
 		if got, err := normalizeTf(in); err == nil {
 			t.Errorf("normalizeTf(%q) = %q, want an error", in, got)
 		}

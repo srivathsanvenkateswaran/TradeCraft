@@ -18,11 +18,16 @@ var defaultFavourites = []string{"1m", "5m", "15m", "1h", "4h", "1D", "1W"}
 // reads 1440 as 24 hours and says "Not applicable" to 1441.
 const maxMinutes = 1440
 
+// maxOf is the largest number tradingview.com's change-interval box takes with each unit (measurements
+// file, section 4.1): 299S, 1440 minutes, 24H, 365D, 52W and 12M.
+var maxOf = map[string]int64{"s": 299, "m": maxMinutes, "h": 24, "D": 365, "W": 52, "M": 12}
+
 var typedTf = regexp.MustCompile(`^(\d*)([smhdwSMHDW]?)$`)
 
 // normalizeTf is the interval a person typed, in the form the state has: "4H" is "4h", "1d" is "1D" and
 // "D" is "1D". A number alone is minutes, as on tradingview.com: "240" is "4h", "90" is "90m", and over
 // 1440 it is nothing. With a letter, m is minutes and M months; h, s, d and w are the same in either case.
+// Each unit has tradingview.com's limit (maxOf), and a 0 in front of the number changes nothing.
 // It is also what a page address's interval goes through (stage 1c).
 func normalizeTf(s string) (string, error) {
 	m := typedTf.FindStringSubmatch(strings.TrimSpace(s))
@@ -39,15 +44,16 @@ func normalizeTf(s string) (string, error) {
 		if n%60 == 0 {
 			return strconv.Itoa(n/60) + "h", nil
 		}
-		return digits + "m", nil
+		return strconv.Itoa(n) + "m", nil
 	case "d", "D", "w", "W":
 		unit = strings.ToUpper(unit)
 	case "h", "H", "s", "S":
 		unit = strings.ToLower(unit)
 	}
 	if digits == "" {
-		// Only a day, a week and a month have a name of their own.
-		if unit != "D" && unit != "W" && unit != "M" {
+		// A letter alone is one of its unit, as in tradingview.com's box, where H is 1 hour and S 1 second.
+		// A small m alone is nothing: it would be minutes here and a month there.
+		if unit == "m" {
 			return "", fmt.Errorf("%q isn't an interval", s)
 		}
 		digits = "1"
@@ -55,6 +61,9 @@ func normalizeTf(s string) (string, error) {
 	tf, err := series.ParseTf(digits + unit)
 	if err != nil {
 		return "", err
+	}
+	if tf.N > maxOf[tf.Unit] {
+		return "", fmt.Errorf("%q is longer than %d%s", s, maxOf[tf.Unit], tf.Unit)
 	}
 	return tfOf(tf), nil
 }

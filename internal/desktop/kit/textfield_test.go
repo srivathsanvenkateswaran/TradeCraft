@@ -208,12 +208,13 @@ func TestFieldSizes(t *testing.T) {
 		{"with more than there is", TextField{Width: 400}, layout.Constraints{Max: image.Pt(300, 500)}, image.Pt(300, 28)},
 		{"with less than it must have", TextField{Width: 46}, layout.Constraints{Min: image.Pt(80, 0), Max: image.Pt(300, 500)}, image.Pt(80, 28)},
 		{"without room", TextField{Placeholder: "7m"}, layout.Constraints{Max: image.Pt(5, 500)}, image.Pt(5, 28)},
+		{"tall", TextField{Tall: true}, layout.Constraints{Max: image.Pt(193, 500)}, image.Pt(193, 48)},
 	} {
 		for _, scale := range []int{1, 2} {
 			var fs FocusSet
 			gtx := testContext(image.Point{}, float32(scale))
 			gtx.Constraints = layout.Constraints{Min: tc.cons.Min.Mul(scale), Max: tc.cons.Max.Mul(scale)}
-			f := TextField{Placeholder: tc.f.Placeholder, Big: tc.f.Big, Width: tc.f.Width}
+			f := TextField{Placeholder: tc.f.Placeholder, Big: tc.f.Big, Tall: tc.f.Tall, Width: tc.f.Width}
 			if got := f.Layout(gtx, th, &fs).Size; got != tc.want.Mul(scale) {
 				t.Errorf("%s at %dx: %v, want %v", tc.name, scale, got, tc.want.Mul(scale))
 			}
@@ -1345,5 +1346,61 @@ func TestLongText(t *testing.T) {
 	w.Type("!")
 	if !strings.HasPrefix(f.Text(), "!BTC") {
 		t.Errorf("without the focus the field didn't show the start: %q", f.Text())
+	}
+}
+
+// The change-interval box's field: 48 dp high with corners of 8 dp and 16 sp text, as tradingview.com's
+// (measurements file, section 4.1).
+func TestLargeField(t *testing.T) {
+	th := NewTheme(theme.Dark, shaper)
+	for _, scale := range []int{1, 2} {
+		var fs FocusSet
+		gtx := testContext(image.Point{}, float32(scale))
+		gtx.Constraints = layout.Exact(image.Pt(193*scale, 300))
+		f := TextField{Tall: true, Centered: true}
+		f.SetText("4H")
+		if got := f.Layout(gtx, th, &fs).Size; got != image.Pt(193, 48).Mul(scale) {
+			t.Errorf("at %dx: %v", scale, got)
+		}
+		// The text is in the middle of the field: its box is 8 dp from the sides.
+		if f.inner.Min.X != 8*scale || f.inner.Max.X != (193-8)*scale {
+			t.Errorf("at %dx: the text is in %v", scale, f.inner)
+		}
+		if _, size := th.face(Wide); size != 16 {
+			t.Errorf("the text is %v sp", size)
+		}
+	}
+	if tallFieldRadius != 8 {
+		t.Errorf("the corners are %d dp", tallFieldRadius)
+	}
+}
+
+// A Caps field types letters as capitals, wherever the caret is, and undo goes back to the capitals before.
+func TestCapsField(t *testing.T) {
+	f := TextField{Caps: true}
+	w := newForm(t, 1, &f)
+	w.do(f.Focus)
+	w.Type("4h")
+	if f.Text() != "4H" {
+		t.Fatalf("the text is %q", f.Text())
+	}
+	w.Press(key.NameLeftArrow, 0)
+	w.Type("d")
+	if f.Text() != "4DH" {
+		t.Errorf("typed before the H: %q", f.Text())
+	}
+	w.Type("x")
+	if f.Text() != "4DXH" {
+		t.Errorf("the caret didn't stay after the D: %q", f.Text())
+	}
+	w.Press("Z", key.ModShortcut)
+	w.Frame()
+	if f.Text() != "4DH" {
+		t.Errorf("undo: %q", f.Text())
+	}
+	// SetText takes the text as it is.
+	f.SetText("ab")
+	if f.Text() != "ab" {
+		t.Errorf("SetText: %q", f.Text())
 	}
 }

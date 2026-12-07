@@ -83,6 +83,8 @@ type Shell struct {
 	prefs   *prefsKeeper
 	regions regions // of the last Layout
 
+	box intervalBox // interval.go
+
 	pinchMu sync.Mutex
 	pinches []pinchStep
 
@@ -117,6 +119,7 @@ func New(cfg Config) *Shell {
 		cfg.OpenURL = func(string) {}
 	}
 	s := &Shell{cfg: cfg, prefs: openPrefs(cfg.Prefs)}
+	s.onDigit(s.typedInterval) // a digit or "," opens the change-interval box
 	// Only the bundled Inter: the same text on every platform and in a browser, which can't read the
 	// system's fonts.
 	s.shaper = text.NewShaper(text.NoSystemFonts(), text.WithCollection(fonts.Collection()))

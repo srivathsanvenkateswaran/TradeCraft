@@ -204,3 +204,42 @@ func TestCaretKeepsItsWidth(t *testing.T) {
 		}
 	}
 }
+
+// An Invalid field has the ring of 2 dp in the Down colour, with the focus and without it, and a Tall one has
+// corners of 8 dp: its corner pixel is the window's.
+func TestInvalidRing(t *testing.T) {
+	size := image.Pt(240, 64)
+	rgba := func(c color.NRGBA) color.RGBA { return color.RGBA{c.R, c.G, c.B, 255} }
+	for _, tokens := range []theme.Tokens{theme.Dark, theme.Light} {
+		for _, scale := range []int{1, 2} {
+			for _, focus := range []bool{false, true} {
+				f := &TextField{Tall: true, Centered: true, Caps: true, Invalid: true}
+				f.SetText("4X")
+				img := fieldPicture(t, tokens, size, scale, f, focus, nil)
+				var got strings.Builder
+				want := strings.Repeat("p", scale) + strings.Repeat("l", 2*scale) + strings.Repeat("i", scale)
+				for x := 7 * scale; x < 11*scale; x++ {
+					switch img.RGBAAt(x, 32*scale) {
+					case rgba(tokens.Panel):
+						got.WriteByte('p')
+					case rgba(tokens.Down):
+						got.WriteByte('l')
+					case rgba(tokens.Input):
+						got.WriteByte('i')
+					default:
+						got.WriteByte('?')
+					}
+				}
+				if got.String() != want {
+					t.Errorf("%s at %dx, focus %v: the edge is %s, want %s", tokens.Name, scale, focus, got.String(), want)
+				}
+				if c := img.RGBAAt(8*scale, 8*scale); c != rgba(tokens.Panel) {
+					t.Errorf("%s at %dx: the corner is %v, not rounded", tokens.Name, scale, c)
+				}
+				if c := img.RGBAAt(8*scale+8*scale, 8*scale); c != rgba(tokens.Down) {
+					t.Errorf("%s at %dx: the top edge 8 dp from the corner is %v", tokens.Name, scale, c)
+				}
+			}
+		}
+	}
+}

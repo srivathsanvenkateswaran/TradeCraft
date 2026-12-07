@@ -322,7 +322,7 @@ Typed on the chart at 1280 × 800 (beh; the hint under the field is quoted).
 | 1d, 2w, 4h, 30s | 1D, 2W, 4H, 30S | "1 day", "2 weeks", "4 hours", "30 seconds" |
 | 1m, 1M, 3M | 1M, 1M, 3M | "1 month", "1 month", "3 months": the field writes capitals, so a typed m is months and minutes are a number alone |
 
-So a number alone is minutes from 1 to 1440, said as hours when it is a whole number of them. `normalizeTf` follows that; it keeps a small m as minutes for the state's own strings ("5m") and for page addresses, and Task 27's field decides whether it writes capitals first.
+So a number alone is minutes from 1 to 1440, said as hours when it is a whole number of them. `normalizeTf` follows that; it keeps a small m as minutes for the state's own strings ("5m") and for page addresses. Task 27's field writes capitals, so in the box a typed m is months, as here; the other units' limits are in 4.1.1.
 
 ---
 
@@ -365,6 +365,47 @@ Keyboard (beh): ArrowDown moves the selection to the first row and writes its fu
 | Hint under the field | the parsed interval in words ("5 minutes"), 12px/18px, #8c8c8c / #707070 | CSS |
 | Error | invalid input ("5Z") turns the ring #f23645 and the hint into "Not applicable" in #f23645 | beh, px |
 | Input | letters upper-case as typed | beh |
+
+#### 4.1.1 Measured for Task 27
+
+2026-12-07, 18:56–19:01 UTC. Chrome through the Playwright tools, viewport **1280 × 800** CSS px, pixel ratio 1, not signed in, BTCUSDT on 1D, candles. Dark first, light after the main menu's "Dark theme" row, then back. Intervals were chosen through the box and 1D chosen again; a "D" typed by mistake opened symbol search and loaded the symbol D, and BINANCE:BTCUSDT was loaded again; the page was left dark, BTCUSDT, 1D, candles. **CSS** is `getComputedStyle` and `getBoundingClientRect` (the box is `[class*="dialog-yWGN5P58"]`, its parts inside `[class*="dialogInner-"]`), **px** a pixel of a CSS-scale screenshot read in the page and not saved, **beh** typing and clicking. Values are dark / light.
+
+| Part | Measure | Seen |
+|---|---|---|
+| Box | 273 × 193 at 504, 304: the middle of the **window** (at 1440 × 900 above it was 584, 354, the window's middle too). Radius **20** (not 6), padding 40. Dark: rgba(19,19,19,0.85) with `blur(15px) saturate(0.75)`, renders #141516 over the chart; light #fff. Shadow: the menus' three layers (1.4) | CSS, px |
+| Title row | one row 174 wide, in the middle: "Change interval" 700 20px/28px (148 wide in the system font), 8 gap, an 18 × 18 info icon ("i" in a circle) at the title's top + 5, #8c8c8c / #707070. Margin under the row 16 | CSS |
+| Info icon | its tooltip, 310 wide, above it: a sentence on how to type an interval (a number for minutes; or a number and S, H, D, W, M) | beh |
+| Field | 193 × 48 at the box's 40, 84; 1px #303030 / #ebebeb line, radius 8, no fill (renders #161616 dark, #fff light); text 400 16px/24px, centred, #b8b8b8 / #000, 8 in from the edge (1 line, 2 margin, 5 padding) | CSS, px |
+| Focus ring | 2 px #2962ff inside the edge, both themes | px |
+| Error ring | 2 px #f23645 inside the edge, both themes | px |
+| Hint | 3 under the field, 12px/18px, centred; #8c8c8c / #707070, "Not applicable" in #f23645 / #f23645 | CSS |
+| Scrim | none | px |
+
+Behaviour (beh):
+
+| Action | Result |
+|---|---|
+| A digit on the chart | the box opens with the digit, caret at its end, the field has the keyboard |
+| `,` on the chart | the box opens with the interval on screen, **all of it selected**: "1D", "1W", "3M", "5" for 5 minutes, **"240" for 4 hours** (hours as minutes) |
+| A letter on the chart | symbol search, not the box |
+| Enter on an interval | the chart changes to it and the box closes. 120 shows "2h"; **1440 shows 1D** (the hint said "24 hours"); 60S showed "1", 1 minute |
+| Enter on "Not applicable" | **the box closes**, nothing changes |
+| Esc | the box closes, nothing changes, the keyboard goes back to the page |
+| A click outside | the box closes and **the click reaches what is under it**: on the header's Indicators button it opened the Indicators dialog |
+
+What the field takes, typed letter by letter (the field shows capitals; the hint is quoted):
+
+| Unit | Takes | Refuses ("Not applicable") |
+|---|---|---|
+| a number alone (minutes) | 1 to 1440: "90 minutes", "100 minutes"; whole hours as hours: 60 "1 hour", 120 "2 hours", 240 "4 hours", 1440 "24 hours"; a 0 in front: 05 "5 minutes" | 0, 00, 1441, 1.5, -1, +5, 1E2, a full-width digit |
+| S | 1S to **299S** ("299 seconds"; 60S "60 seconds"), S alone "1 second" | 0S, 300S and more |
+| H | 1H to **24H**, H alone "1 hour" | 0H, 25H |
+| D | 1D to **365D**, D alone "1 day", 01D "1 day" | 0D, 366D, 400D, DD, 1DD |
+| W | 1W to **52W**, W alone | 0W, 53W |
+| M | 1M to **12M** (a typed m is months), M alone | 0M, 13M, 1440M |
+| T (ticks) | 1T to 1000T: "1 tick" | 1001T |
+| R (ranges) | 1R, 10R, 100R, 1000R: "10 ranges" | |
+| anything else | | an empty field, a space before or after (" 5", "5 "), 1X, 4X, 1H1, H1 |
 
 ### 4.2 Interval menu (click on the interval button)
 

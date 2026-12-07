@@ -43,7 +43,8 @@ type keys struct {
 	// the first one counts.
 	held key.Name
 	// letter and digit get the letters A to Z and the digits 0 to 9 typed on the window, with or without
-	// Shift: symbol search (Task 26) and the change-interval box (Task 27). Without one, those keys aren't read.
+	// Shift: symbol search (Task 26) and the change-interval box (Task 27). digit gets "," too, without Shift,
+	// which opens the box on tradingview.com as a digit does. Without one, those keys aren't read.
 	letter, digit func(string)
 	// typedTo is the handler that got a letter or digit in this frame. The frame's other letters and digits
 	// go to it too: "1D", "ES1!" or "1INCH" typed faster than a frame stays in one box.
@@ -99,11 +100,14 @@ func (s *Shell) keyFilters() []event.Filter {
 			fs = append(fs, key.Filter{Name: key.Name(r), Optional: key.ModShift})
 		}
 	}
-	if s.keys.letter != nil {
+	// The digit handler gets the letters that follow a digit in the same frame ("1D"), also without a
+	// letter handler.
+	if s.keys.letter != nil || s.keys.digit != nil {
 		add('A', 'Z')
 	}
 	if s.keys.digit != nil {
 		add('0', '9')
+		fs = append(fs, key.Filter{Name: ","})
 	}
 	return fs
 }
@@ -140,7 +144,7 @@ func (s *Shell) key(e key.Event) {
 		switch c := e.Name[0]; {
 		case 'A' <= c && c <= 'Z':
 			to = s.keys.letter
-		case '0' <= c && c <= '9':
+		case '0' <= c && c <= '9' || c == ',':
 			to = s.keys.digit
 		}
 	}
@@ -186,7 +190,7 @@ func (s *Shell) Blur() { s.keys.held = "" }
 // Shift+E is "E" too.
 func (s *Shell) onLetter(fn func(letter string)) { s.keys.letter, s.keys.filters = fn, nil }
 
-// onDigit has fn called with each digit 0 to 9 typed on the window, as onLetter does for letters.
+// onDigit has fn called with each digit 0 to 9 and each "," typed on the window, as onLetter does for letters.
 func (s *Shell) onDigit(fn func(digit string)) { s.keys.digit, s.keys.filters = fn, nil }
 
 // pressOnChart takes the keyboard from a text field when the chart, at r, gets a press, as a click outside
