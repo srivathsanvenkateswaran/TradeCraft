@@ -16,7 +16,15 @@ cd TradeCraft
 
 `start.sh` builds `bin/tradecraft` and opens http://localhost:3777 (or the next free port) in your browser. On a Mac you can double-click `start.command`; on Windows, `start.bat`. Once it's built you can run `bin/tradecraft -open` directly, or copy the binary anywhere: the UI is embedded in it.
 
-Your data is in `data/` and your indicators are in `custom/`, both in the checkout that holds the binary or, if there is none, the one you start it from. A copy outside a checkout uses its own folder when that has a `data` folder or a file named `portable.txt`, and otherwise `TradeCraft` in your user's config folder (`~/Library/Application Support` on a Mac, `%AppData%` on Windows, `~/.config` on Linux). `TRADECRAFT_ROOT` names another folder for both, and `QT_DATA_DIR` one for the data alone. `tradecraft-cli` takes only a checkout as `TRADECRAFT_ROOT`, so with another folder there, give it `QT_DATA_DIR` instead (see [docs/cli.md](docs/cli.md#headless-or-connected)). The `Data:` line at startup says which folder is in use. One TradeCraft process runs per data folder: a second one prints the address of the first (with `-open`, as the start scripts have it, it also opens that in your browser) and stops.
+Your data is in `data/` and your indicators are in `custom/`, both in the checkout that holds the binary or, if there is none, the one you start it from. A copy outside a checkout uses its own folder when that has a `data` folder or a file named `portable.txt`, and otherwise `TradeCraft` in your user's config folder (`~/Library/Application Support` on a Mac, `%AppData%` on Windows, `~/.config` on Linux). `TRADECRAFT_ROOT` names another folder for both, and `QT_DATA_DIR` one for the data alone. `tradecraft-cli` takes only a checkout as `TRADECRAFT_ROOT`, so with another folder there, give it `QT_DATA_DIR` instead (see [docs/cli.md](docs/cli.md#headless-or-connected)). The `Data:` line at startup says which folder is in use. One TradeCraft process runs per data folder: a second one prints the address of the first (with `-open`, as the start scripts have it, it also opens that in your browser) and stops. The desktop app below counts as one of these processes, and a second launch of it brings the first window forward instead.
+
+To use the desktop app (preview) instead of a browser tab, run it from the same checkout. It needs a C toolchain on macOS and Linux (Xcode's command line tools on a Mac):
+
+```bash
+go run ./cmd/tradecraft-desktop
+```
+
+It opens a window on the same `data/` folder and serves the browser version from the same process, on http://localhost:3777 or the next free port, for as long as the window is open. The browser and the window show the same symbol, interval and chart type, and a change in one reaches the other. The app doesn't print that address; it is the `url` in `data/tradecraft-app.json`. If `bin/tradecraft` already runs on the folder, the app shows a small "already running" window instead of a second chart.
 
 Earlier versions looked only at the folder you started them from. A copied binary that you start from a folder outside a checkout used to keep its data in `data` there, and now uses the config folder. To go on with that data, set `TRADECRAFT_ROOT` to the folder that has `data` in it, or move the binary next to `data`.
 
@@ -46,20 +54,35 @@ Earlier versions looked only at the folder you started them from. A copied binar
 
 ## Desktop app (preview)
 
-A native version of TradeCraft, drawn in Go with [Gio](https://gioui.org) instead of a browser, is being built in stages. Started with no flags, it opens on the same data folder as the browser version and serves the browser UI from the same process (http://localhost:3777 or the next free port), so the two show the same symbol, interval and chart type. Its window has TradingView's header so far: the main menu, symbol search, the starred intervals and the interval menu, the chart-type menu with all 15 types, and the change-interval box that opens when you type a digit. Under it is the chart: log, percent, indexed and inverted scales, the crosshair, the legend, volume, the last price with its bar-close countdown, and panning and zooming with a mouse, wheel or trackpad. Both themes use TradingView's current colours, read off tradingview.com.
+A native version of TradeCraft, drawn in Go with [Gio](https://gioui.org) instead of a browser, is being built in stages. Started with no flags it opens its window on the same data folder as the browser version and serves the browser UI from the same process.
 
 ```bash
 go run ./cmd/tradecraft-desktop                         # on the data folder the browser version uses
-go run ./cmd/tradecraft-desktop -home /tmp/tc -port 0   # on another folder, on any free port
+go run ./cmd/tradecraft-desktop -home /tmp/tc -port 0   # on another existing folder, on any free port
 ```
 
-A second launch on the same folder brings the first window forward. The flags of the first stage open its bare window instead: one chart and a row of timeframe buttons, for measuring and benchmarks. To try it with 50,000 hours of BTCUSDT that ship with the source, and no network:
+`-home` takes a folder that exists, and `-port` is the first port to try (3777 by default; 0 is any free one). `-h` lists every flag.
+
+The window has TradingView's header and, under it, the chart:
+
+- The button at the left opens the main menu: Help, which opens this README on GitHub, and a dark-theme switch.
+- The symbol button opens symbol search, and so does typing a letter anywhere in the window. Pick a result with the arrow keys and Enter, or click it.
+- The starred intervals sit next to it. The interval menu lists seconds, minutes, hours and days, and a star in it adds or removes a button in the header. Typing a digit (or a comma) opens the change-interval box: `4h` and Enter. The stars are saved in `state.json` and the browser version keeps them too.
+- The chart-type menu has all 15 types.
+- The dot at the right end says whether the data sources answer; hover it for the list.
+- On the chart: log, percent, indexed and inverted scales, the crosshair, the legend, volume, the last price with its bar-close countdown, and panning and zooming with a mouse, wheel or trackpad. `⌥L`, `⌥P` and `⌥I` (Alt on Windows and Linux) turn on log, percent and inverted scales, and `⌥R` resets the view. Shortcuts never fire while you type in a field.
+
+Both themes use TradingView's current colours, read off tradingview.com. A load that fails or returns no bars says why in the chart area, and the header keeps working. Not in the window yet: live prices, the watchlist, indicators, the drawing toolbar and the bottom bar, which are the rest of stage 1b and the stages after it.
+
+Symbol, interval, chart type, log scale and theme are in `data/state.json`, which the browser version reads and writes too. What only the window remembers, its size and whether it is windowed, maximized or full screen, is in `data/desktop.json`, which the browser never reads.
+
+The flags of the first stage open its bare window instead of the app: one chart and a row of timeframe buttons, for measuring and benchmarks. It doesn't take `-home` or `-port`. To try it with 50,000 hours of BTCUSDT that ship with the source, and no network:
 
 ```bash
 go run ./cmd/tradecraft-desktop -fixture internal/desktop/chart/fixture/btcusdt-1h-50k.csv.gz
 ```
 
-`-bare` opens it on the network (`-symbol BINANCE:ETHUSDT -tf 4h`), and `-theme light` in the light theme. There `T` and `Shift+T` step through the chart types, `K` switches the theme, `⌥R` (Alt+R) resets the view, and `⌥L`, `⌥P` and `⌥I` turn on log, percent and inverted scales. `-h` lists the flags. On macOS and Linux it needs cgo (Xcode's command line tools on a Mac). How fast and how small it is on an Apple M4 is in `docs/desktop-perf.md`.
+`-bare` opens it on the network (`-symbol BINANCE:ETHUSDT -tf 4h`), and `-theme light` in the light theme. There `T` and `Shift+T` step through the chart types and `K` switches the theme. How fast and how small it is on an Apple M4 is in `docs/desktop-perf.md`.
 
 The widgets the app is made from (buttons, text fields, menus, switches, dialogs, lists, tabs, tooltips and toasts, and the icons) are in a gallery window with no chart:
 
@@ -207,6 +230,9 @@ TradeCraft never sees your PTQ licence key or your exchange keys, never places a
 | `bin/tradecraft -host 0.0.0.0` | Let a phone on your home network open it. Only do this on a network you trust |
 | `go run ./cmd/tradecraft -dev` | Serve the UI from `web/` on disk, so edits show on reload |
 | `go build -o bin/tradecraft-cli ./cmd/tradecraft-cli` | Build the command line and MCP server ([`docs/cli.md`](docs/cli.md)) |
+| `go run ./cmd/tradecraft-desktop` | Open the desktop app (preview) on the data folder, and serve the browser version from it |
+| `build/wasm-imports.sh` | Check that the desktop shell imports nothing a browser build can't have; prints nothing when it holds |
+| `GOOS=js GOARCH=wasm go build ./internal/desktop/...` | Build the desktop shell for WebAssembly, as CI does |
 | `go test ./...` | Offline tests: indicators, backtester, quant checks, providers, imports, alerts, server, CLI and MCP |
 | `PTQ_URL=http://127.0.0.1:8787 bin/tradecraft` | Point the PTQ connector somewhere else |
 
@@ -226,10 +252,14 @@ TradeCraft never sees your PTQ licence key or your exchange keys, never places a
 | `internal/customjs` | Runs your `custom/*.js` indicators in an embedded JavaScript interpreter ([goja](https://github.com/dop251/goja)) |
 | `internal/imports`, `internal/marketinfo`, `internal/ptq` | CSV imports; news, financials and calendars; the PTQ connector |
 | `web/` | The UI, embedded into the binary |
-| `cmd/tradecraft-desktop`, `internal/desktop` | The desktop app (preview): the window's frame and header (`shell`), the chart engine and its scales (`chart`), the colour tokens (`theme`), the bundled Inter font (`fonts`), the widget kit (`kit`) and its icons (`icons`), drawn with Gio |
+| `internal/paths`, `internal/state`, `internal/instance`, `internal/filelock` | Where the data folder is; a Go model of `state.json` and the one `Store` that writes it; the record and lock of the process that owns a folder; the file lock under both |
+| `cmd/tradecraft-desktop`, `internal/desktop` | The desktop app (preview), drawn with Gio: the window's content (`shell`), the chart engine and its scales (`chart`), the colour tokens (`theme`), the bundled Inter font (`fonts`), the widget kit (`kit`) and its icons (`icons`), and small native pieces (`single` for one window per folder, `quit`, `pinch`) |
+| `cmd/tradecraft-web` | A stub that links the shell for WebAssembly so CI can check the build. Stage 1c replaces it with the web version |
 | `quant-terminal/` | The original Node.js app TradeCraft was ported from, kept as the reference the Go code is tested against |
 
-The desktop widget kit's sizes, spacings and colours are measured on tradingview.com, not guessed: the numbers, how each was read and what still differs from TradingView (the font, the icons, the glass behind dark dialogs) are in `docs/superpowers/specs/tradingview-ui-measurements.md`, and a test checks the colour tokens against that file. Each gallery page has golden images in both themes at 1× and 2×, which the tests compare against. The icons are the app's own drawings, kept as SVG in `internal/desktop/icons/src` and compiled to Go by `internal/desktop/icons/gen`.
+`internal/desktop/shell` is what the window shows: the header, symbol search, the interval box, the chart-type menu, the shortcuts and the chart under them. It asks for everything through two interfaces. `shell.Data` supplies bars, symbol search, quotes and the data sources' state; the desktop app fills it with direct calls into `internal/providers`, and the web version will fill it with the server's HTTP API. `shell.State` is the saved state (`View`, `Update`, `Subscribe`), which `*state.Store` already is. A small third interface holds what one surface remembers for itself, which is `desktop.json` on the desktop. The shell imports no server, providers, `os` or cgo, so CI compiles it for WebAssembly: the `wasm` job runs `build/wasm-imports.sh`, which lists what it may import (`internal/state`'s types are a known exception), builds `./internal/desktop/...` with `GOOS=js GOARCH=wasm`, and links, vets and starts `cmd/tradecraft-web` under Node. What is native stays in `cmd/tradecraft-desktop`: the lock, the window, the pinch hook and the HTTP server.
+
+The desktop widget kit's sizes, spacings and colours are measured on tradingview.com, not guessed: the numbers, how each was read and what still differs from TradingView (the font, the icons, the glass behind dark dialogs) are in `docs/superpowers/specs/tradingview-ui-measurements.md`, and a test checks the colour tokens against that file. Each gallery page has golden images in both themes at 1× and 2×, and so do the shell's header, menus and dialogs; the tests compare against them. The icons are the app's own drawings, kept as SVG in `internal/desktop/icons/src` and compiled to Go by `internal/desktop/icons/gen`.
 
 The browser draws charts with its own copy of the indicator code (`web/lib/`). The Go engine computes the same values for the screener, backtests and alerts, and its tests check it against that JavaScript to floating-point tolerance. See `docs/PORTING.md` for how the port was done and `docs/BRAND.md` for the name and logo.
 
@@ -239,7 +269,7 @@ On an Apple M4 with 50,000 bars, all 89 built-in indicators take 68 ms in Go aga
 
 TradeCraft is turning into two things that look and behave exactly like TradingView: a desktop app for macOS, Windows and Linux that matches TradingView Desktop, and a web version you run on your own machine that matches tradingview.com. Both are one interface, written in Go and drawn with [Gio](https://gioui.org): native on the desktop, and compiled to WebAssembly for the browser. The aim is to come as close as a local app can to TradingView's Ultimate plan, with free data where it exists and your own keys where it doesn't.
 
-It is built in stages, each a pull request: the chart, then the app around it, the same app in the browser, TradingView's drawing toolbar, layouts and tabs, the panels, installers, and then the rest of Ultimate's charts and tools. Done so far: the chart engine; a lock that makes one process the writer of the data folder, and a Go model of `state.json`; and the widget kit with its gallery. The web version described above stays until the new one does everything it does. The design is in `docs/superpowers/specs/2026-12-07-parity-design.md` and `2026-12-06-native-desktop-design.md`.
+It is built in stages, each a pull request: the chart, then the app around it, the same app in the browser, TradingView's drawing toolbar, layouts and tabs, the panels, installers, and then the rest of Ultimate's charts and tools. Done so far: the chart engine; a lock that makes one process the writer of the data folder, and a Go model of `state.json`; the widget kit with its gallery; and, in stage 1b, the window: a desktop app that starts from the saved state, serves the browser version, keeps one window per data folder, and has TradingView's header, symbol search, the interval box, the chart types and the shortcuts, with the shell building for WebAssembly in CI. Still to do in stage 1b: live prices, the watchlist, indicators and panes, and the bottom bar with Settings and the Mac menu. The web version described above stays until the new one does everything it does. The design is in `docs/superpowers/specs/2026-12-07-parity-design.md` and `2026-12-06-native-desktop-design.md`.
 
 ## Limits
 
