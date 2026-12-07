@@ -15,6 +15,7 @@ import (
 func init() {
 	register(func(s *Server) {
 		m := alerts.Default()
+		m.UseState(s.state)
 		m.OnFire(func(e *backtest.Object) { s.Events().Broadcast("alert", e) })
 		s.OnHealth(func(h map[string]any) { h["alerts"] = m.ActiveCount() })
 		m.Start(15 * time.Second)

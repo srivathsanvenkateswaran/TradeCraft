@@ -69,7 +69,7 @@ type Store struct {
 // Open reads the state of a data folder. No file is an empty state. When the file isn't a JSON object
 // or is empty, and a temp file that an interrupted write left behind is whole, that is the state. Without
 // one the state is empty. In both cases the store's first write first keeps the unreadable file as
-// state.json.bad-<unix seconds>. Open writes nothing.
+// state.json.bad-<unix seconds>. Open logs that, and writes nothing.
 func Open(dataDir string) (*Store, error) {
 	s := &Store{file: filepath.Join(dataDir, File)}
 	b, err := os.ReadFile(s.file)
@@ -83,10 +83,17 @@ func Open(dataDir string) (*Store, error) {
 		s.state, s.toKeep = &State{}, [][]byte{b}
 	}
 	if !missing && (err != nil || len(bytes.TrimSpace(b)) == 0) {
+		from := "TradeCraft starts empty, without your charts, lists and drawings"
 		if st := newestWhole(s.spare); st != nil {
 			s.state, s.damaged = st, true
+			from = "TradeCraft uses the copy that an interrupted save left"
 		} else {
 			s.spare = nil // don't remove what may be a part of the lost state
+		}
+		if err != nil {
+			log.Printf("%s can't be used: %v. %s. The next save keeps the file as %s.bad-<time>", s.file, err, from, File)
+		} else {
+			log.Printf("%s is empty. %s", s.file, from)
 		}
 	}
 	s.parts = partsOf(encode(s.state))
@@ -136,6 +143,13 @@ func (s *Store) Raw() json.RawMessage {
 	parts := s.parts
 	s.mu.Unlock()
 	return join(parts)
+}
+
+// Get is the JSON of one top-level key, or nil when the state doesn't have it.
+func (s *Store) Get(key string) json.RawMessage {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return bytes.Clone(s.parts[key])
 }
 
 // Patch sets top-level keys and writes the file before it returns. A key replaces the stored one,

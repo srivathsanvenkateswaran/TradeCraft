@@ -8,7 +8,8 @@ import (
 	"path/filepath"
 )
 
-// DataDir is the data folder: QT_DATA_DIR, else ./data next to the working directory.
+// DataDir is the data folder. cmd/tradecraft sets it to what internal/paths finds, and the CLI to what
+// cli.FindPaths finds. A program that sets nothing has QT_DATA_DIR, or data in its working directory.
 var DataDir = func() string {
 	if d := os.Getenv("QT_DATA_DIR"); d != "" {
 		return d

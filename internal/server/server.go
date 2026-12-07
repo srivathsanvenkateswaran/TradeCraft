@@ -4,11 +4,13 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -19,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"tradecraft/internal/alerts"
 	"tradecraft/internal/httpx"
 	"tradecraft/internal/instance"
 	"tradecraft/internal/jsonx"
@@ -76,7 +79,9 @@ func New(cfg Config) *Server {
 	}
 	s := &Server{cfg: cfg, mux: http.NewServeMux(), events: NewHub(), state: cfg.State, dataDirID: instance.DirID(store.DataDir)}
 	if s.state == nil {
-		s.state, s.stateErr = state.Open(store.DataDir)
+		if s.state, s.stateErr = state.Open(store.DataDir); s.stateErr != nil {
+			log.Printf("couldn't read your charts, lists and drawings: %v. The file stays as it is, and nothing is saved until TradeCraft is started again and can read it", s.stateErr)
+		}
 	}
 	s.routesCore()
 	areaMu.Lock()
@@ -90,9 +95,40 @@ func New(cfg Config) *Server {
 // Events is the server-sent event hub (alerts pop up in the browser through it).
 func (s *Server) Events() *Hub { return s.events }
 
-// State is the saved layout, watchlists and drawings, or nil when they couldn't be read. Whoever stops
-// the server closes it.
+// State is the saved layout, watchlists and drawings, or nil when they couldn't be read. Stop closes it.
 func (s *Server) State() *state.Store { return s.state }
+
+// Stop ends everything in this process that writes the data folder, saves the state and then frees the
+// folder for the next process. hs is the HTTP server that s answers for, and w the right to write that
+// the process has had since before New. Whatever else changes the state (the desktop's window) has to be
+// closed before.
+//
+// The event streams end first, since hs would wait for them. Then the requests and the alert checker get
+// two seconds together. A request or a webhook that takes longer is left behind, so the process should
+// exit soon after. The error is that the last changes couldn't be saved; the folder is free then too.
+func (s *Server) Stop(hs *http.Server, w *instance.Writer) error {
+	defer w.Release()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	checker := make(chan struct{})
+	go func() {
+		defer close(checker)
+		alerts.Default().Stop()
+	}()
+	s.events.Close()
+	hs.Shutdown(ctx)
+	select {
+	case <-checker:
+	case <-ctx.Done():
+	}
+	if s.state == nil {
+		return nil
+	}
+	if err := s.state.Close(); err != nil {
+		return fmt.Errorf("couldn't save the last changes: %w", err)
+	}
+	return nil
+}
 
 // OnHealth adds fields to /api/health.
 func (s *Server) OnHealth(f func(map[string]any)) {

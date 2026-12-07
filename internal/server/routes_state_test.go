@@ -1,7 +1,9 @@
 package server_test
 
 import (
+	"bytes"
 	"encoding/json"
+	"log"
 	"net/http/httptest"
 	"net/url"
 	"os"
@@ -80,9 +82,15 @@ func TestStateThatCannotBeRead(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(store.DataDir, "state.json"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	var out bytes.Buffer
+	log.SetOutput(&out)
+	defer log.SetOutput(os.Stderr)
 	s := newServer(t, server.Config{})
 	if s.State() != nil {
 		t.Error("State isn't nil")
+	}
+	if line := out.String(); !strings.Contains(line, "state.json") || !strings.Contains(line, "nothing is saved") || strings.Count(line, "\n") != 1 {
+		t.Errorf("the terminal says %q", line)
 	}
 	for _, method := range []string{"GET", "PUT", "PATCH"} {
 		if st, b := send(s, method, "/api/state", "1"); st != 500 || !strings.Contains(errorOf(b), "state.json") {

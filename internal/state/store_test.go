@@ -156,6 +156,23 @@ func TestOpenAFileItCannotRead(t *testing.T) {
 	}
 }
 
+func TestGet(t *testing.T) {
+	st := open(t, t.TempDir())
+	if got := st.Get("watchlists"); got != nil {
+		t.Errorf("no key: %s", got)
+	}
+	mustPatch(t, st, `{"watchlists":{"Main":["A"]}}`)
+	st.Update("desktop", func(s *State) { s.Watchlists.Set("Tech", []string{"B"}) })
+	got := st.Get("watchlists")
+	if string(got) != `{"Main":["A"],"Tech":["B"]}` {
+		t.Errorf("%s", got)
+	}
+	got[0] = 'x'
+	if again := st.Get("watchlists"); again[0] != '{' {
+		t.Error("a caller can change the state through it")
+	}
+}
+
 func TestPatchMergesTopLevelKeys(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, `{"layout":"4","watchlists":{"Main":["A"]},"x-new":1}`)
@@ -408,6 +425,56 @@ func TestOpenKeepsAnUnreadableFile(t *testing.T) {
 				t.Fatalf("kept %q, and the folder has %q", got, names(t, dir))
 			}
 		})
+	}
+}
+
+// Who starts TradeCraft and finds no charts reads in the terminal why, and where the file goes.
+func TestOpenSaysWhenItCannotReadTheFile(t *testing.T) {
+	const whole = `{"layout":"4"}`
+	for _, c := range []struct {
+		name, file, temp string
+		want             []string // in the line, or no line
+	}{
+		{"cut off", `{"panes":[`, "", []string{"isn't valid JSON", "starts empty", File + ".bad-"}},
+		{"no object", `[1]`, "", []string{"isn't a JSON object", "starts empty", File + ".bad-"}},
+		{"cut off, with a whole temp file", `{"panes":[`, whole, []string{"isn't valid JSON", "interrupted save", File + ".bad-"}},
+		{"empty", " ", "", []string{"is empty", "starts empty"}},
+		{"empty, with a whole temp file", "", whole, []string{"is empty", "interrupted save"}},
+		{"good", whole, "", nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			write(t, dir, c.file)
+			if c.temp != "" {
+				if err := os.WriteFile(filepath.Join(dir, File+".1.tmp"), []byte(c.temp), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var out bytes.Buffer
+			log.SetOutput(&out)
+			defer log.SetOutput(os.Stderr)
+			open(t, dir)
+			if c.want == nil {
+				if out.Len() > 0 {
+					t.Errorf("%s", &out)
+				}
+				return
+			}
+			for _, want := range append(c.want, filepath.Join(dir, File)) {
+				if !strings.Contains(out.String(), want) {
+					t.Errorf("%q doesn't say %q", &out, want)
+				}
+			}
+			if strings.Count(out.String(), "\n") != 1 {
+				t.Errorf("%q isn't one line", &out)
+			}
+		})
+	}
+	out := new(bytes.Buffer)
+	log.SetOutput(out)
+	defer log.SetOutput(os.Stderr)
+	if open(t, t.TempDir()); out.Len() > 0 {
+		t.Errorf("a new folder: %s", out)
 	}
 }
 
