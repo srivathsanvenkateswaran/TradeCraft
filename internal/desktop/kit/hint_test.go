@@ -21,11 +21,15 @@ func TestHintHasATooltipAndNoFocus(t *testing.T) {
 	hint := &Hint{Tip: Tip{Name: "All data sources responding"}}
 	next := &Area{}
 	next.Label = "Next"
+	clicks := 0
 	w := kittest.New(t, image.Pt(400, 300), 1, func(gtx layout.Context) {
 		at := op.Offset(image.Pt(100, 20)).Push(gtx.Ops)
 		hint.Layout(gtx, th, image.Pt(38, 38))
 		at.Pop()
 		at = op.Offset(image.Pt(200, 20)).Push(gtx.Ops)
+		for next.Clicked(gtx) {
+			clicks++
+		}
 		next.Layout(gtx, th, image.Pt(38, 38), 6)
 		at.Pop()
 		host.Layout(gtx, th)
@@ -46,7 +50,16 @@ func TestHintHasATooltipAndNoFocus(t *testing.T) {
 	if mid := (tip.Min.X + tip.Max.X) / 2; tip.Min.Y < 58 || mid < 117 || mid > 121 {
 		t.Errorf("the tooltip's text is at %v, the hint at (100,20)-(138,58)", tip)
 	}
-	w.Click(119, 39) // nothing to click
+	// A click on it does nothing but hide the tooltip, as a press does on any tooltip: the pointer is still
+	// over it, and the button after it has neither the focus nor a click.
+	w.Click(119, 39)
+	w.Frame()
+	if !hint.Hovered() || next.Focused() || clicks != 0 {
+		t.Errorf("after a click on the hint: hovered %v, the next button focused %v and clicked %d times", hint.Hovered(), next.Focused(), clicks)
+	}
+	if _, ok := w.Find("All data sources responding"); ok {
+		t.Error("the tooltip is still there after a press on the hint")
+	}
 	w.Move(300, 200)
 	if hint.Hovered() {
 		t.Error("the hint is still hovered")
