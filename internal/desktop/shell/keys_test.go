@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -315,12 +316,44 @@ func TestLettersAndDigitsGoToTheirHandlers(t *testing.T) {
 	}
 }
 
+// Letters and digits typed faster than a frame go to the handler that got the frame's first one: "1D" stays
+// in the change-interval box, "1INCH" and "ES1!" in symbol search.
+func TestTypingFastStaysInOneHandler(t *testing.T) {
+	for _, tc := range []struct {
+		keys            []key.Event
+		letters, digits []string
+	}{
+		{[]key.Event{{Name: "1"}, {Name: "D"}}, nil, []string{"1", "D"}},
+		{[]key.Event{{Name: "1"}, {Name: "I"}, {Name: "N"}, {Name: "C"}, {Name: "H"}}, nil, []string{"1", "I", "N", "C", "H"}},
+		{[]key.Event{{Name: "E"}, {Name: "S"}, {Name: "1"}, {Name: "1", Modifiers: key.ModShift}}, []string{"E", "S", "1", "1"}, nil},
+		{[]key.Event{{Name: "B"}, {Name: "4"}, {Name: "L", Modifiers: key.ModAlt}, {Name: "4"}}, []string{"B", "4", "4"}, nil},
+	} {
+		ks := newKeyShell(t)
+		evs := make([]event.Event, len(tc.keys)) // one Send: no frame between them
+		for i, e := range tc.keys {
+			evs[i] = e
+		}
+		ks.w.Send(evs...)
+		if !slices.Equal(ks.letters, tc.letters) || !slices.Equal(ks.digits, tc.digits) {
+			t.Errorf("%v: letters %q, digits %q; want %q and %q", tc.keys, ks.letters, ks.digits, tc.letters, tc.digits)
+		}
+		// The next frame starts afresh.
+		ks.letters, ks.digits = nil, nil
+		ks.w.Press("7", 0)
+		ks.w.Press("Q", 0)
+		if !slices.Equal(ks.letters, []string{"Q"}) || !slices.Equal(ks.digits, []string{"7"}) {
+			t.Errorf("after %v, one key a frame: letters %q, digits %q", tc.keys, ks.letters, ks.digits)
+		}
+	}
+}
+
 // In a browser Gio reports the Back button as a key and, when something takes it, sends the browser forward
 // again. The keys a browser keeps for itself aren't taken either, nor Tab, with which Gio moves the focus. A
 // key nothing takes asks for no frame.
 func TestBackIsNotTaken(t *testing.T) {
 	ks := newKeyShell(t)
 	ks.cfg.Web = true
+	ks.keys.filters = nil // made again for the page
 	ks.w.Frame()
 	for _, e := range []key.Event{
 		{Name: key.NameBack},
@@ -365,7 +398,8 @@ func TestPressOnTheChartLeavesTheField(t *testing.T) {
 	}
 }
 
-// Every key the shell reads hides a tooltip, as the kit's widgets hide it for theirs. Tab isn't the shell's
+// Every key the shell reads hides a tooltip, as the kit's widgets hide it for theirs, except ⌥ alone, which
+// it reads only for its release. Tab isn't the shell's
 // (TestBackIsNotTaken): Gio moves the focus with it, and a kit widget that gets the focus hides the tooltip
 // (the kit's TestTabHidesTheTooltip, which comes with the kit branch's latest commits).
 func TestKeysHideTheTooltip(t *testing.T) {
@@ -397,5 +431,18 @@ func TestKeysHideTheTooltip(t *testing.T) {
 		if shown() {
 			t.Errorf("the tooltip is there after %s", tc.name)
 		}
+	}
+	ks.w.Move(640, 400)
+	ks.w.Advance(time.Second)
+	ks.w.Move(310, 15)
+	ks.w.Advance(time.Second)
+	ks.send(key.NameAlt, key.ModAlt, key.Press)
+	ks.w.Advance(time.Second)
+	if !shown() {
+		t.Error("⌥ alone hid the tooltip")
+	}
+	ks.send(key.NameAlt, 0, key.Release)
+	if !shown() {
+		t.Error("the release of ⌥ hid the tooltip")
 	}
 }

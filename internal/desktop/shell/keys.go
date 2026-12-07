@@ -45,8 +45,11 @@ type keys struct {
 	// letter and digit get the letters A to Z and the digits 0 to 9 typed on the window, with or without
 	// Shift: symbol search (Task 26) and the change-interval box (Task 27). Without one, those keys aren't read.
 	letter, digit func(string)
-	filters       []event.Filter // what readKeys reads; nil when it has to be made again
-	press         byte           // its address is the tag of the handler for presses on the chart
+	// typedTo is the handler that got a letter or digit in this frame. The frame's other letters and digits
+	// go to it too: "1D", "ES1!" or "1INCH" typed faster than a frame stays in one box.
+	typedTo func(string)
+	filters []event.Filter // what readKeys reads; nil when it has to be made again
+	press   byte           // its address is the tag of the handler for presses on the chart
 }
 
 // readKeys reads the keys the window has for the shell: the shortcuts, letters and digits. It is the first
@@ -68,6 +71,7 @@ func (s *Shell) readKeys(gtx layout.Context) {
 	if s.keys.filters == nil {
 		s.keys.filters = s.keyFilters()
 	}
+	s.keys.typedTo = nil
 	for {
 		ev, ok := gtx.Event(s.keys.filters...)
 		if !ok {
@@ -112,8 +116,12 @@ func (s *Shell) key(e key.Event) {
 		}
 		return
 	}
-	// As every key does on TradingView. The kit's widgets hide the tooltip for the keys they read; the
-	// host can't see those that the shell reads.
+	// ⌥ alone is read only for its release, and leaves a tooltip where it is.
+	if e.Name == key.NameAlt {
+		return
+	}
+	// As every other key does on TradingView. The kit's widgets hide the tooltip for the keys they read;
+	// the host can't see those that the shell reads.
 	s.host.HideTip()
 	for _, b := range bindings {
 		if key.Name(b.Keys.Key) == e.Name && b.Keys.Mods == e.Modifiers && (b.Web || !s.cfg.Web) {
@@ -127,11 +135,18 @@ func (s *Shell) key(e key.Event) {
 	if e.Modifiers&^key.ModShift != 0 || len(e.Name) != 1 {
 		return
 	}
-	switch c := e.Name[0]; {
-	case 'A' <= c && c <= 'Z' && s.keys.letter != nil:
-		s.keys.letter(string(e.Name))
-	case '0' <= c && c <= '9' && s.keys.digit != nil:
-		s.keys.digit(string(e.Name))
+	to := s.keys.typedTo
+	if to == nil {
+		switch c := e.Name[0]; {
+		case 'A' <= c && c <= 'Z':
+			to = s.keys.letter
+		case '0' <= c && c <= '9':
+			to = s.keys.digit
+		}
+	}
+	if to != nil {
+		s.keys.typedTo = to
+		to(string(e.Name))
 	}
 }
 
