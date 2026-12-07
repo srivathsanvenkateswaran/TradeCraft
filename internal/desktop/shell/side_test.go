@@ -10,6 +10,7 @@ import (
 	"gioui.org/layout"
 
 	"tradecraft/internal/desktop/kit"
+	"tradecraft/internal/desktop/theme"
 )
 
 // railName and hiderName are what the rail's button and the tab on the panel's edge are called.
@@ -352,5 +353,80 @@ func TestSideUnderADialog(t *testing.T) {
 	ts.dragStrip(1, -40, 2, false)
 	if w, _ := ts.sidePrefs(); ts.regions.side.Dx() != 300 || w != 0 {
 		t.Errorf("a drag through the dialog made the panel %d wide and the remembered width %d", ts.regions.side.Dx(), w)
+	}
+}
+
+// A drag that goes out of the window's left edge stores no more than a panel that reaches that edge:
+// the window less the rail, the line and the gap.
+func TestADragOutOfTheWindowStoresWhatFits(t *testing.T) {
+	ts := openTestShell(t, "", &memPrefs{}, image.Pt(1280, 800), 1)
+	ts.dragStrip(1, -3000, 5, false)
+	if w, _ := ts.sidePrefs(); w != 1280-45-1-4 {
+		t.Errorf("dragged 3000 dp left, the preferences have the width %d, want 1230", w)
+	}
+	if got := ts.regions.side.Dx(); got != 934 {
+		t.Errorf("the panel is %d wide, want the greatest, 934", got)
+	}
+}
+
+// The rail's button has no fill at rest, the bars' hover fill under the pointer, tradingview.com's
+// #303030 / #ebebeb while its panel is open and #464646 / #dbdbdb when the pointer is over it then.
+func TestRailFillColours(t *testing.T) {
+	for _, tc := range []struct {
+		theme       string
+		open, hot   bool
+		want        string
+		transparent bool
+	}{
+		{"dark", false, false, "", true}, {"dark", false, true, "#222222", false},
+		{"dark", true, false, "#303030", false}, {"dark", true, true, "#464646", false},
+		{"light", false, false, "", true}, {"light", false, true, "#f2f2f2", false},
+		{"light", true, false, "#ebebeb", false}, {"light", true, true, "#dbdbdb", false},
+	} {
+		tokens, _ := theme.ByName(tc.theme)
+		got := railFillColour(kit.NewTheme(tokens, nil), tc.open, tc.hot)
+		if tc.transparent {
+			if got.A != 0 {
+				t.Errorf("%s, open %v, hot %v: the fill is %v, want none", tc.theme, tc.open, tc.hot, got)
+			}
+			continue
+		}
+		if got != theme.Hex(tc.want) {
+			t.Errorf("%s, open %v, hot %v: the fill is %v, want %s", tc.theme, tc.open, tc.hot, got, tc.want)
+		}
+	}
+}
+
+// The button knows the pointer is over it while its panel is open, which is when it has the fourth fill,
+// and its focus ring is around the 38 dp fill, 3 dp inside the 44 dp button.
+func TestTheOpenPanelsButtonUnderThePointer(t *testing.T) {
+	ts := openTestShell(t, "", &memPrefs{}, image.Pt(1280, 800), 1)
+	r := button(t, ts.w, railName)
+	ts.w.Move(float32(r.Min.X+r.Max.X)/2, float32(r.Min.Y+r.Max.Y)/2)
+	if b := &ts.side.watch; !b.On || !b.Hovered() {
+		t.Errorf("the open panel's button under the pointer: on %v, hovered %v", b.On, b.Hovered())
+	}
+	if got := ts.side.watch.RingInset; got != 3 {
+		t.Errorf("the focus ring is %v dp inside the button, want 3", got)
+	}
+}
+
+// While the strip is held the cursor is the strip's wherever the pointer is: over the chart when the
+// panel has stopped at its greatest width, and over the rail when it has stopped at its least. After the
+// release it is what is under the pointer again.
+func TestTheDragKeepsItsCursor(t *testing.T) {
+	ts := openTestShell(t, "", &memPrefs{}, image.Pt(1280, 800), 1)
+	ts.dragStrip(1, -800, 5, true)
+	if c := ts.w.Cursor(); c != pointer.CursorEastWestResize {
+		t.Errorf("held over the chart, past the greatest width, the cursor is %v", c)
+	}
+	ts.w.Send(mouseAt(pointer.Move, 1260, 400, pointer.ButtonPrimary))
+	if c := ts.w.Cursor(); c != pointer.CursorEastWestResize {
+		t.Errorf("held over the rail the cursor is %v", c)
+	}
+	ts.w.Send(mouseAt(pointer.Release, 1260, 400, 0))
+	ts.w.Move(400, 400)
+	if c := ts.w.Cursor(); c == pointer.CursorEastWestResize {
+		t.Error("after the release the cursor is still the strip's over the chart")
 	}
 }

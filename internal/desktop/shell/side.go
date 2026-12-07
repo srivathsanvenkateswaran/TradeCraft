@@ -5,6 +5,7 @@ import (
 	"image/color"
 
 	"gioui.org/f32"
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -50,9 +51,6 @@ type side struct {
 	squeezed bool
 
 	resizer kit.Resizer
-	// moved is whether the drag under way has moved the strip, and wanted the width it asks for then.
-	moved  bool
-	wanted int
 	// laid is the width in dp of the panel that the last frame put the strip on the edge of: 0 with the
 	// panel hidden, when the strip is at the rail's edge.
 	laid int
@@ -92,34 +90,29 @@ func (s *Shell) updateSide(gtx layout.Context, available int) (width int, rail b
 	if sd.hider.Clicked(gtx) {
 		s.setSideOpen(false)
 	}
-	_, _, released := sd.resizer.Update(gtx, sd.laid, available)
-	if sd.resizer.Dragging() || released {
-		// A press that moves nothing isn't a drag: it leaves the width alone.
-		if w := sd.resizer.Wanted(); sd.moved || w != sd.laid {
-			sd.moved, sd.wanted = true, w
-		}
-	}
-	if released {
-		if sd.moved && fits {
-			if sd.wanted <= sideHideAt {
-				// Let go while hidden: closed, as wide as it was before.
-				s.setSideOpen(false)
-			} else {
-				// What was asked for past the greatest width is kept, as on tradingview.com: the panel
-				// has it when the window has the room.
-				s.setSideWidth(max(sideLimits.Min, sd.wanted))
-				if !sd.open || sd.squeezed {
-					s.setSideOpen(true)
-				}
+	rz := &sd.resizer
+	_, _, released := rz.Update(gtx, sd.laid, available)
+	// A press that moves nothing isn't a drag: it leaves the width alone.
+	if released && rz.Moved() && fits {
+		if rz.Wanted() <= sideHideAt {
+			// Let go while hidden: closed, as wide as it was before.
+			s.setSideOpen(false)
+		} else {
+			// What was asked for past the greatest width is kept, as on tradingview.com: the panel has
+			// it when the window has the room. It is never more than a panel that reaches the window's
+			// left edge, which is as far as tradingview.com's pointer can ask for.
+			most := available - railWidth - railLine - rightGap
+			s.setSideWidth(max(sideLimits.Min, min(rz.Wanted(), most)))
+			if !sd.open || sd.squeezed {
+				s.setSideOpen(true)
 			}
 		}
-		sd.moved = false
 	}
 	switch {
 	case !fits:
-	case sd.moved:
-		if sd.wanted > sideHideAt {
-			width = kit.ClampSize(sd.wanted, available, sideLimits)
+	case rz.Dragging() && rz.Moved():
+		if rz.Wanted() > sideHideAt {
+			width = kit.ClampSize(rz.Wanted(), available, sideLimits)
 		}
 	case sd.open && !sd.squeezed:
 		width = sd.width
@@ -198,6 +191,18 @@ func (s *Shell) layoutSide(gtx layout.Context) {
 	}
 }
 
+// layoutDragCursor keeps the strip's cursor over the whole window while the strip is dragged, over
+// everything else: the pointer leaves the strip when the panel is at a limit, and would show the cursor
+// of what is under it then. tradingview.com's strip captures the pointer, so its cursor stays too.
+func (s *Shell) layoutDragCursor(gtx layout.Context) {
+	if !s.side.resizer.Dragging() {
+		return
+	}
+	area := clip.Rect(image.Rectangle{Max: gtx.Constraints.Max}).Push(gtx.Ops)
+	pointer.CursorEastWestResize.Add(gtx.Ops)
+	area.Pop()
+}
+
 // layoutSidePanel draws the panel at r, in px of the window.
 func (s *Shell) layoutSidePanel(gtx layout.Context, r image.Rectangle) {
 	paint.FillShape(gtx.Ops, s.th.Bg, clip.Rect(r).Op())
@@ -214,24 +219,31 @@ func (s *Shell) layoutRail(gtx layout.Context, r image.Rectangle, shown bool) {
 	b.On = shown
 	size := gtx.Dp(railButton)
 	defer op.Offset(image.Pt(r.Min.X+(r.Dx()-size)/2, r.Min.Y+gtx.Dp(railPad))).Push(gtx.Ops).Pop()
-	var fill color.NRGBA
-	switch hot := b.Hovered(); {
-	case shown && hot:
-		fill = th.StarHover // the same step up from Border as a starred row's star has
-	case shown:
-		fill = th.Border
-	case hot:
-		fill = th.Hover
-	}
 	box := image.Rectangle{Max: image.Pt(size, size)}
-	if fill.A != 0 {
+	if fill := railFillColour(th, shown, b.Hovered()); fill.A != 0 {
 		kit.Fill(gtx, box.Inset((size-gtx.Dp(railFill))/2), gtx.Dp(railFillRadius), fill)
 	}
+	// The focus ring is around the fill, as tradingview.com's outline is.
+	b.RingInset = (railButton - railFill) / 2
 	icon := gtx.Dp(railIcon)
 	at := op.Offset(image.Pt((size-icon)/2, (size-icon)/2)).Push(gtx.Ops)
 	icons.Watchlist.Draw(gtx, railIcon, th.Text)
 	at.Pop()
 	b.Layout(gtx, th, box.Max, railFillRadius)
+}
+
+// railFillColour is the fill of a rail button whose panel is open or not, with the pointer over it or not:
+// none at rest, and no alpha means none.
+func railFillColour(th *kit.Theme, open, hot bool) color.NRGBA {
+	switch {
+	case open && hot:
+		return th.StarHover // tradingview.com's #464646 / #dbdbdb, the step that a star under the pointer has
+	case open:
+		return th.Border
+	case hot:
+		return th.Hover
+	}
+	return color.NRGBA{}
 }
 
 // layoutHider draws the tab that hides the panel at panel, in px of the window: on the panel's left edge

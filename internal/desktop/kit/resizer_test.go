@@ -4,6 +4,7 @@ import (
 	"image"
 	"testing"
 
+	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -246,5 +247,63 @@ func TestResizerUnderADialog(t *testing.T) {
 	gtx := testContext(image.Pt(1280, 800), 1).Disabled()
 	if _, changed, released := rw.r.Update(gtx, rw.size, 1280); changed || !released || rw.r.Dragging() {
 		t.Errorf("without events: changed %v, released %v, held %v", changed, released, rw.r.Dragging())
+	}
+}
+
+// Moved says whether a drag asked for another size: a press and a release don't, a drag does, also one
+// that ends where it began, and it holds after the release until the next press.
+func TestResizerMoved(t *testing.T) {
+	rw := newResizerWindow(t, 1, false, 300)
+	x := rw.strip()
+	rw.w.Click(x, 300)
+	if rw.r.Moved() {
+		t.Error("a click on the strip counts as a move")
+	}
+	rw.w.Move(x, 300)
+	rw.w.Send(mouseDown(x, 300))
+	if rw.r.Moved() {
+		t.Error("the press counts as a move")
+	}
+	rw.w.Send(mouseDrag(x-30, 300))
+	rw.w.Send(mouseDrag(x, 300))
+	if !rw.r.Moved() || rw.size != 300 {
+		t.Errorf("dragged out and back: moved %v, the panel is %d", rw.r.Moved(), rw.size)
+	}
+	rw.w.Send(mouseUp(x, 300))
+	if !rw.r.Moved() {
+		t.Error("the move is forgotten at the release")
+	}
+	rw.w.Click(rw.strip(), 300)
+	if rw.r.Moved() {
+		t.Error("the next press didn't forget the last drag's move")
+	}
+}
+
+// The press that starts a drag takes the keyboard's focus, as a press on a button does. A press with
+// another button starts nothing and leaves the focus where it is.
+func TestOnlyThePrimaryPressTakesTheFocus(t *testing.T) {
+	th := NewTheme(theme.Dark, shaper)
+	var area Area
+	r := &Resizer{Limits: Limits{Min: 200, KeepRest: 346, Fallback: 300}}
+	w := kittest.New(t, image.Pt(400, 300), 1, func(gtx layout.Context) {
+		area.Layout(gtx, th, image.Pt(60, 38), 6)
+		r.Update(gtx, 100, 400)
+		defer op.Offset(image.Pt(297, 0)).Push(gtx.Ops).Pop()
+		gtx.Constraints = layout.Exact(image.Pt(5, 300))
+		r.Add(gtx)
+	})
+	w.Press(key.NameTab, 0)
+	if !area.Focused() {
+		t.Fatal("Tab didn't reach the area")
+	}
+	w.Move(299, 150)
+	w.Send(mouse(pointer.Press, 299, 150, pointer.ButtonSecondary))
+	w.Send(mouse(pointer.Release, 299, 150, 0))
+	if !area.Focused() {
+		t.Error("a press with the secondary button took the focus")
+	}
+	w.Click(299, 150)
+	if area.Focused() {
+		t.Error("a press with the primary button left the focus")
 	}
 }

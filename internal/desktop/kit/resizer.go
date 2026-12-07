@@ -41,6 +41,7 @@ type Resizer struct {
 	dragging bool
 	grab     float32 // where in the strip the press was, along the drag, in device pixels
 	wanted   int
+	moved    bool // the drag has asked for another size than the panel had
 	// place is the size of the panel that the last Layout put the strip on the edge of, if placed.
 	place  int
 	placed bool
@@ -83,12 +84,12 @@ func (r *Resizer) read(gtx layout.Context, size int) (moved, released bool) {
 		}
 		switch e.Kind {
 		case pointer.Press:
-			// As a press on a button, it takes the keyboard from a text field.
-			gtx.Execute(key.FocusCmd{})
 			if e.Source == pointer.Mouse && e.Buttons != pointer.ButtonPrimary {
 				break
 			}
-			r.dragging, r.grab, r.wanted = true, at, size
+			// The press that starts a drag takes the keyboard from a text field, as one on a button.
+			gtx.Execute(key.FocusCmd{})
+			r.dragging, r.grab, r.wanted, r.moved = true, at, size, false
 		case pointer.Drag:
 			if !r.dragging {
 				break
@@ -97,6 +98,9 @@ func (r *Resizer) read(gtx layout.Context, size int) (moved, released bool) {
 			// last frame is measured from where the strip was in that frame, so they don't add up.
 			r.wanted = size + int(math.Round(float64((r.grab-at)/gtx.Metric.PxPerDp)))
 			moved = true
+			if r.wanted != size {
+				r.moved = true
+			}
 		case pointer.Release, pointer.Cancel:
 			if r.dragging {
 				r.dragging, released = false, true
@@ -113,6 +117,11 @@ func (r *Resizer) Dragging() bool { return r.dragging }
 // Limits.Min when the strip is dragged into the panel, which a caller may read as closing it. It holds
 // after the release, until the next press.
 func (r *Resizer) Wanted() int { return r.wanted }
+
+// Moved is whether the drag that is under way, or the last one, asked for another size than the panel had:
+// a press and a release with nothing between them didn't. It holds after the release, until the next
+// press, so a caller can tell at the release whether there is something to save.
+func (r *Resizer) Moved() bool { return r.moved }
 
 // Add puts the strip at the origin, as large as the constraints' Max.
 func (r *Resizer) Add(gtx layout.Context) layout.Dimensions {

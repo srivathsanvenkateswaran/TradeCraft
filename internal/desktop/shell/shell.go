@@ -168,6 +168,7 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	}
 	s.layoutRegions(content)
 	s.host.Layout(gtx, s.th)
+	s.layoutDragCursor(gtx)
 	return layout.Dimensions{Size: size}
 }
 

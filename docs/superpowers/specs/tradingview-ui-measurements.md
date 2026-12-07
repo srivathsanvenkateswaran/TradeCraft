@@ -701,6 +701,7 @@ TradeCraft's menu lists its 15 types in this order: Bars, Candles, Hollow candle
 | Cursor | `ew-resize` (the bottom panel's strip has `ns-resize`) | CSS |
 | Under the pointer and while dragged | nothing is drawn: the gap's pixels stay the page colour | px |
 | Dragging | the edge keeps its place under the pointer, 1 px for 1 px | beh |
+| Cursor during a drag | the strip's, wherever the pointer goes: the strip holds the pointer's capture (`hasPointerCapture(1)` is true from the press to the release, 2026-12-07 23:05 UTC), and a browser shows the capturing element's cursor. What is under the pointer then (the chart's canvas with `crosshair`, a watchlist row with `default`) doesn't show its own | CSS, beh |
 
 **The tab that hides the panel** (`.widgetbar-hider`, `title="Hide Tab"`).
 
@@ -713,7 +714,7 @@ TradeCraft's menu lists its 15 types in this order: Bars, Candles, Hollow candle
 
 **TradeCraft beside it** (the shell's golden images `shell`, `shell-side-closed` and `shell-side-hider`, and the numbers above).
 
-The same: the row's widths at 1280 (gap 4, panel 300, line 1, rail 45), the button's box, fill and colours in each state, the tooltip left of the button, the corners, the panel's 200 and the chart's 296, hiding at 50, what is remembered and when, the strip's place, cursor and lack of a picture, the tab's place, size and colours, the rail and the panel going in a window of 600 and the panel staying closed after it.
+The same: the row's widths at 1280 (gap 4, panel 300, line 1, rail 45), the button's box, fill and colours in each state, the tooltip left of the button, the corners, the panel's 200 and the chart's 296, hiding at 50, what is remembered and when (a drag out of the window's left edge stores a panel that reaches that edge, 1230 at 1280, which is as far as a pointer in TradingView's page gets: 1233), the strip's place, its cursor also while it is dragged away from under the pointer, its lack of a picture, the tab's place, size and colours, the rail and the panel going in a window of 600 and the panel staying closed after it.
 
 | Part | Difference | Reason |
 |---|---|---|
