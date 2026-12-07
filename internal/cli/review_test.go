@@ -158,6 +158,31 @@ func stubProbePorts(t *testing.T, ports ...int) {
 	t.Cleanup(func() { probePorts = old })
 }
 
+func TestProbePorts(t *testing.T) {
+	for _, c := range []struct {
+		first, env  string
+		n, from, to int // how many, the first and the last
+	}{
+		{"3777", "", 21, 3777, 3797},
+		{"3777", "3777", 21, 3777, 3797},
+		{"3777", "4000", 42, 3777, 4020},
+		{"3777", "x", 21, 3777, 3797},
+		{"", "", 0, 0, 0}, // as the process tests build it
+	} {
+		old := defaultPort
+		defaultPort = c.first
+		t.Setenv("PORT", c.env)
+		got := appPorts()
+		defaultPort = old
+		if len(got) != c.n || c.n > 0 && (got[0] != c.from || got[c.n-1] != c.to) {
+			t.Errorf("%q, PORT=%s: %v", c.first, c.env, got)
+		}
+	}
+	if defaultPort != "3777" {
+		t.Errorf("the default port is %q", defaultPort)
+	}
+}
+
 func TestRunningApp(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()

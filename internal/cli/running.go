@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"os"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -14,12 +15,18 @@ import (
 // memory and saves the whole list on every change, so an alert written into alerts.json under it
 // is lost at its next save; headless alert changes go to the app instead.
 
+// defaultPort is cmd/tradecraft's. The process tests build tradecraft-cli with an empty one (-ldflags -X),
+// so that it doesn't ask the TradeCraft that whoever runs the tests has open.
+var defaultPort = "3777"
+
 // probePorts are where cmd/tradecraft listens when its running-app file is missing (an older
 // build, or a file removed by hand): 3777 and the 20 ports after it, or after PORT.
 var probePorts = func() []int {
-	starts := []int{3777}
-	if p, err := strconv.Atoi(os.Getenv("PORT")); err == nil && p > 0 && p != 3777 {
-		starts = append(starts, p)
+	var starts []int
+	for _, s := range []string{defaultPort, os.Getenv("PORT")} {
+		if p, err := strconv.Atoi(s); err == nil && p > 0 && !slices.Contains(starts, p) {
+			starts = append(starts, p)
+		}
 	}
 	var out []int
 	for _, s := range starts {
