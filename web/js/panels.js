@@ -1298,16 +1298,8 @@ export function initPanels(app) {
   // fills at the replayed bar's prices, so replay trades never mix with the live paper account.
   const replayPane = () => (app.active?.replay ? app.active : null);
   const freshAccount = () => ({ initial: 100000, cash: 100000, feePct: 0.05, positions: {}, orders: [], history: [] });
-  const paper = () => (replayPane() ? (app.state.replayPaper ||= freshAccount()) : livePaper());
-  const livePaper = () =>
-    (app.state.paper ||= {
-      initial: 100000,
-      cash: 100000,
-      feePct: 0.05,
-      positions: {},
-      orders: [],
-      history: [],
-    });
+  const paper = () => (replayPane() ? (app.state.replayPaper || app.stateDefault("replayPaper", freshAccount())) : livePaper());
+  const livePaper = () => app.state.paper || app.stateDefault("paper", freshAccount());
   const price = (s) => {
     const rp = replayPane();
     if (rp && s === rp.cfg.symbol) return rp.bars[rp.replay.index]?.close;

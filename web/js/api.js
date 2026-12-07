@@ -1,6 +1,7 @@
 // Thin wrapper over the local server. Writes carry the x-qt header the server requires.
-async function req(method, url, body) {
+async function req(method, url, body, init) {
   const res = await fetch(url, {
+    ...init,
     method,
     headers:
       body !== undefined
@@ -20,9 +21,9 @@ async function req(method, url, body) {
 }
 
 export const api = {
-  get: (u) => req("GET", u),
+  get: (u, init) => req("GET", u, undefined, init),
   post: (u, b) => req("POST", u, b ?? {}),
-  put: (u, b) => req("PUT", u, b ?? {}),
+  put: (u, b, init) => req("PUT", u, b ?? {}, init),
   patch: (u, b) => req("PATCH", u, b ?? {}),
   del: (u) => req("DELETE", u),
   candles: (symbol, tf, limit = 3000) =>

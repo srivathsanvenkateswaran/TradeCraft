@@ -33,7 +33,7 @@ jobs:
       - run: go test ./internal/series/... ./internal/desktop/... ./cmd/tradecraft-desktop/...
       - name: Check that the packages that don't draw don't import Gio
         run: |
-          deps=$(go list -deps ./internal/paths ./internal/state ./internal/series ./internal/desktop/chart/scale ./internal/desktop/chart/dash ./internal/desktop/theme ./internal/desktop/chart/fixture)
+          deps=$(go list -deps ./internal/paths ./internal/state ./internal/filelock ./internal/instance ./internal/series ./internal/desktop/chart/scale ./internal/desktop/chart/dash ./internal/desktop/theme ./internal/desktop/chart/fixture)
           test -z "$(echo "$deps" | grep '^gioui.org')"
 
   # The packages that find, read and write the data folder, and the two programs around them. They
@@ -55,6 +55,8 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
+      - name: Test the browser UI's saving
+        run: node --test "web/test/*.test.mjs"
       - run: go vet $PACKAGES
       - run: go test $PACKAGES
       - run: go test -race ./internal/state/...
