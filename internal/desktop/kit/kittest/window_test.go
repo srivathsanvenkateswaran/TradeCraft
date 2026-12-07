@@ -2,6 +2,7 @@ package kittest
 
 import (
 	"image"
+	"slices"
 	"testing"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
+	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -72,7 +74,6 @@ func TestClickReachesAClickable(t *testing.T) {
 	if clicks != 1 {
 		t.Fatalf("%d clicks, want 1", clicks)
 	}
-	w.Frame()
 	w.Click(150, 30) // beside it
 	if clicks != 1 || btn.Hovered() || w.Cursor() != pointer.CursorDefault {
 		t.Fatalf("beside the button: %d clicks, hovered %v, cursor %v", clicks, btn.Hovered(), w.Cursor())
@@ -138,6 +139,9 @@ func TestDragAndScroll(t *testing.T) {
 		{pointer.Release, f32.Pt(110, 60), f32.Point{}},
 		{pointer.Scroll, f32.Pt(30, 40), f32.Pt(-5, 25)},
 	}
+	if w.Frames() != 1+len(want) {
+		t.Errorf("%d frames for %d events and the first one", w.Frames(), len(want))
+	}
 	if len(got) != len(want) {
 		t.Fatalf("%d events, want %d: %v", len(got), len(want), got)
 	}
@@ -185,7 +189,7 @@ func TestTabMovesTheFocus(t *testing.T) {
 			layoutEditor(gtx, &fields[i], image.Rect(0, 40*i, 200, 40*i+30))
 		}
 		if first {
-			gtx.Execute(key.FocusCmd{Tag: &fields[0]}) // its event is still to come when Tab is pressed
+			gtx.Execute(key.FocusCmd{Tag: &fields[0]}) // its event comes with a second frame
 			first = false
 		}
 	})
@@ -215,6 +219,163 @@ func TestPressReachesAKeyFilter(t *testing.T) {
 	if len(got) != 2 || got[0].State != key.Press || got[1].State != key.Release || got[0].Modifiers != key.ModAlt {
 		t.Fatalf("got %v, want a press and a release with Alt", got)
 	}
+	if w.Frames() != 3 {
+		t.Errorf("%d frames, want one for each event that the filter lets through and the first", w.Frames())
+	}
+}
+
+// With Cmd there is no release.
+func TestShortcutIsOneFrame(t *testing.T) {
+	var got []key.Event
+	w := New(t, image.Pt(100, 100), 1, func(gtx layout.Context) {
+		for {
+			e, ok := gtx.Event(key.Filter{Name: "K", Required: key.ModShortcut, Optional: key.ModShift})
+			if !ok {
+				break
+			}
+			got = append(got, e.(key.Event))
+		}
+	})
+	for i, mods := range []key.Modifiers{key.ModShortcut, key.ModShortcut | key.ModShift} {
+		if w.Press("K", mods); len(got) != i+1 || got[i].State != key.Press || w.Frames() != i+2 {
+			t.Errorf("after %d shortcuts: %v in %d frames", i+1, got, w.Frames()-1)
+		}
+	}
+}
+
+// What nothing asked for leads to no frame: a widget that forgets to ask for one isn't drawn.
+func TestNoFrameWithoutAReason(t *testing.T) {
+	var btn widget.Clickable
+	w := New(t, image.Pt(200, 100), 1, func(gtx layout.Context) {
+		at(gtx, image.Rect(10, 10, 110, 50), func(gtx layout.Context) layout.Dimensions {
+			return btn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Dimensions{Size: gtx.Constraints.Min}
+			})
+		})
+	})
+	for _, tc := range []struct {
+		name   string
+		do     func()
+		frames int
+	}{
+		{"a key", func() { w.Press("A", 0) }, 0},
+		{"text without a field", func() { w.Type("a") }, 0},
+		{"time", func() { w.Advance(time.Hour) }, 0},
+		{"a move beside the button", func() { w.Move(150, 80) }, 0},
+		{"a click there", func() { w.Click(160, 80) }, 0},
+		{"a move onto the button", func() { w.Move(50, 30) }, 1},
+		{"a move on it", func() { w.Move(60, 30) }, 0},
+		{"the wheel on it", func() { w.Scroll(60, 30, 0, 10) }, 0},
+		{"a move away", func() { w.Move(150, 80) }, 1},
+		{"a frame", w.Frame, 1},
+		{"another size", func() { w.Resize(image.Pt(300, 100)) }, 1},
+	} {
+		before := w.Frames()
+		if tc.do(); w.Frames()-before != tc.frames {
+			t.Errorf("%s: %d frames, want %d", tc.name, w.Frames()-before, tc.frames)
+		}
+	}
+}
+
+// A frame that asks for another one at once gets it before the next event. Events that are sent together
+// have one frame.
+func TestFramesFollowEachOther(t *testing.T) {
+	tag := new(int)
+	again, events := 0, 0
+	w := New(t, image.Pt(100, 100), 1, func(gtx layout.Context) {
+		for {
+			e, ok := gtx.Event(key.Filter{Name: "A"})
+			if !ok {
+				break
+			}
+			if events++; e.(key.Event).State == key.Press {
+				again = 2
+			}
+		}
+		if again > 0 {
+			again--
+			gtx.Execute(op.InvalidateCmd{})
+		}
+		event.Op(gtx.Ops, tag)
+	})
+	w.Press("A", 0)
+	if w.Frames() != 1+3+1 || events != 2 {
+		t.Errorf("%d events in %d frames, want the first, 3 for the press and 1 for the release", events, w.Frames())
+	}
+	if at, ok := w.Wakeup(); ok {
+		t.Errorf("another frame at %v", at)
+	}
+	w.Send(key.Event{Name: "A", State: key.Release}, key.Event{Name: "A", State: key.Release})
+	if w.Frames() != 6 || events != 4 {
+		t.Errorf("%d events in %d frames, want 4 in 6", events, w.Frames())
+	}
+}
+
+// When the window gets smaller, the focused field is scrolled into what is left, as in Gio's window. One
+// that isn't laid out any more would lose the focus.
+func TestShrinkingKeepsTheFocusInView(t *testing.T) {
+	const rowH, focused = 40, 6
+	var fields [20]widget.Editor
+	list := layout.List{Axis: layout.Vertical}
+	has := false
+	w := New(t, image.Pt(200, 400), 1, func(gtx layout.Context) {
+		has = gtx.Focused(&fields[focused])
+		list.Layout(gtx, len(fields), func(gtx layout.Context, i int) layout.Dimensions {
+			gtx.Constraints = layout.Exact(image.Pt(200, rowH))
+			return fields[i].Layout(gtx, shaper, font.Font{Typeface: fonts.Typeface}, 13, op.CallOp{}, op.CallOp{})
+		})
+	})
+	w.Click(20, focused*rowH+10)
+	if !has {
+		t.Fatal("the click didn't focus the field")
+	}
+	w.Resize(image.Pt(200, 160))
+	w.Frame()
+	top := list.Position.First*rowH + list.Position.Offset
+	if !has || focused*rowH < top || (focused+1)*rowH > top+160 {
+		t.Errorf("focused: %v. The list shows %d to %d, and the field is at %d", has, top, top+160, focused*rowH)
+	}
+}
+
+func TestTexts(t *testing.T) {
+	label := func(gtx layout.Context, s string, r image.Rectangle) {
+		at(gtx, r, func(gtx layout.Context) layout.Dimensions {
+			return widget.Label{}.Layout(gtx, shaper, font.Font{Typeface: fonts.Typeface}, 13, s, op.CallOp{})
+		})
+	}
+	second := true
+	w := New(t, image.Pt(200, 100), 1, func(gtx layout.Context) {
+		m := op.Record(gtx.Ops)
+		label(gtx, "on top", image.Rect(5, 5, 60, 25))
+		op.Defer(gtx.Ops, m.Stop())
+		label(gtx, "outside", image.Rect(10, 120, 100, 140))
+		defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
+		semantic.LabelOp("a group").Add(gtx.Ops)
+		label(gtx, "first", image.Rect(10, 20, 100, 40))
+		if second {
+			label(gtx, "second", image.Rect(10, 50, 100, 70))
+		}
+	})
+	texts := func() (s []string) {
+		for _, t := range w.Texts() {
+			s = append(s, t.Text)
+		}
+		return s
+	}
+	if got, want := texts(), []string{"a group", "first", "second", "on top"}; !slices.Equal(got, want) {
+		t.Errorf("the texts are %q, want %q", got, want)
+	}
+	if r, ok := w.Find("second"); !ok || r != image.Rect(10, 50, 100, 70) {
+		t.Errorf("second is at %v, %v", r, ok)
+	}
+	if r, ok := w.Find("outside"); ok {
+		t.Errorf("found what is outside the window at %v", r)
+	}
+	second = false
+	w.Frame()
+	if r, ok := w.Find("second"); ok {
+		t.Errorf("found what isn't drawn any more at %v", r)
+	}
 }
 
 func TestAdvanceAndWakeup(t *testing.T) {
@@ -239,5 +400,28 @@ func TestAdvanceAndWakeup(t *testing.T) {
 	}
 	if at, ok := w.Wakeup(); ok {
 		t.Fatalf("wakeup at %v after a frame that didn't ask for one", at)
+	}
+}
+
+// Each frame that was asked for in the time that passes is laid out at its own time.
+func TestAdvanceStopsAtEachWakeup(t *testing.T) {
+	var at []time.Duration
+	left := 4
+	w := New(t, image.Pt(100, 100), 1, func(gtx layout.Context) {
+		at = append(at, gtx.Now.Sub(start))
+		if left--; left > 0 {
+			gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(300 * time.Millisecond)})
+		}
+	})
+	w.Advance(299 * time.Millisecond)
+	if len(at) != 1 {
+		t.Fatalf("frames at %v before one is due", at)
+	}
+	w.Advance(701 * time.Millisecond)
+	if want := []time.Duration{0, 300 * time.Millisecond, 600 * time.Millisecond, 900 * time.Millisecond}; !slices.Equal(at, want) {
+		t.Errorf("frames at %v, want %v", at, want)
+	}
+	if got := w.Now().Sub(start); got != time.Second {
+		t.Errorf("it is %v, want 1s", got)
 	}
 }
