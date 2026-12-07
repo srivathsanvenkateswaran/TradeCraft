@@ -128,16 +128,25 @@ func TestDots(t *testing.T) {
 	if !slices.Equal(c.batch.markers, want) {
 		t.Fatalf("dots at %v, want %v", c.batch.markers, want)
 	}
-	// Dots aren't a line: the body is the bars' with the dots and nothing else.
-	lineToo := st
-	lineToo.Series = []Series{st.Series[0], {Kind: LineSeries, Color: red, Values: values}}
-	d, _ := studyChart(len(values), lineToo)
-	if dump(&d.body).sum == dump(&c.body).sum {
-		t.Fatal("the dots draw a line")
+	// The study draws those dots, of 1.5 dp, and nothing else: no line through them.
+	drawn := func(draw func(ops *op.Ops)) [32]byte {
+		var o op.Ops
+		draw(&o)
+		return dump(&o).sum
 	}
-	none, _ := studyChart(len(values))
-	if dump(&none.body).sum == dump(&c.body).sum {
-		t.Fatal("no dots are drawn")
+	study := drawn(func(o *op.Ops) { c.drawStudies(o, f) })
+	dots := func(r float64) func(o *op.Ops) {
+		return func(o *op.Ops) {
+			c.batch.markers = append(c.batch.markers[:0], want...)
+			c.fillDots(o, f, r, red)
+		}
+	}
+	if study != drawn(dots(dotRadius)) || study == drawn(dots(2)) || dotRadius != 1.5 {
+		t.Fatal("the study isn't its dots of 1.5 dp")
+	}
+	c.studies[0].Series[0].Kind = LineSeries
+	if drawn(func(o *op.Ops) { c.drawStudies(o, f) }) == study {
+		t.Fatal("a line draws what dots draw")
 	}
 }
 
@@ -229,6 +238,13 @@ func TestAutoscaleIncludesStudies(t *testing.T) {
 	frame()
 	if ps := c.last.ps; ps.Min > 0 {
 		t.Fatalf("a histogram's 0 isn't on the scale: from %v", ps.Min)
+	}
+	// Without values it has no 0 either (Lightweight Charts has no range for a series without data).
+	hist.Series[0].Values = nil
+	c.SetStudies([]Study{hist})
+	frame()
+	if ps := c.last.ps; ps.Min <= 0 {
+		t.Fatalf("an empty histogram put 0 on the scale: from %v", ps.Min)
 	}
 }
 
@@ -350,4 +366,68 @@ func TestLegendOfStudies(t *testing.T) {
 		{Label: "Lower", Values: []float64{1, 2, 3}},
 	}})
 	checkTexts(t, "bar 4", texts(c, 4)[3:], []string{"Upper", "5.00"}, []string{"Lower", "—"})
+}
+
+// A live bar that changes display bars before the last one, as one that changes Renko's box does, leaves
+// the studies waiting for new values; one that only adds a bar keeps them. Studies computed on bars that
+// were gone by the time they came are taken as Pending.
+func TestLiveBarsThatMoveBarsLeaveStudiesPending(t *testing.T) {
+	c, frame := typeChart(HeikinAshi, fixtureBars(t, 3000))
+	c.SetStudies([]Study{line(constant(len(c.disp.bars), 45000))})
+	gen := c.Generation()
+	b := c.data.Bars[2999]
+	b.Time += 3600
+	c.AppendBar(b, nil)
+	if c.Studies()[0].Pending || c.Generation() != gen {
+		t.Fatal("a new Heikin Ashi bar left the studies pending")
+	}
+
+	c, frame = typeChart(Renko, fixtureBars(t, 3000))
+	c.SetStudies([]Study{line(constant(len(c.disp.bars), 45000))})
+	gen, box := c.Generation(), c.disp.box
+	c.UpdateLastBar(c.data.Bars[2999], nil) // the same bar again: the same bricks
+	if c.Studies()[0].Pending || c.Generation() != gen {
+		t.Fatal("the same bricks left the studies pending")
+	}
+	b = c.data.Bars[2999]
+	b.Time += 3600
+	b.High, b.Low = b.Close*1.3, b.Close*0.7
+	c.AppendBar(b, nil)
+	if c.disp.box == box {
+		t.Fatal("the bar didn't change the box; the test proves nothing")
+	}
+	if !c.Studies()[0].Pending || c.Generation() == gen {
+		t.Fatal("bricks of another box have the old ones' values")
+	}
+	frame()
+	if c.drawsOn(&c.Studies()[0], 0) {
+		t.Fatal("a pending study is drawn")
+	}
+
+	stale := line(constant(len(c.disp.bars), 45000))
+	stale.Generation = gen
+	current := stale
+	current.Generation = c.Generation()
+	c.SetStudies([]Study{stale, current, line(constant(len(c.disp.bars), 45000))})
+	if s := c.Studies(); !s[0].Pending || s[1].Pending || s[2].Pending {
+		t.Fatalf("pending: %v %v %v, want true false false", s[0].Pending, s[1].Pending, s[2].Pending)
+	}
+	c.SetType(Candles)
+	if !c.Studies()[1].Pending {
+		t.Fatal("bricks' values stayed on candles")
+	}
+}
+
+// A live bar with fewer lines than the chart has studies for doesn't fail: the studies follow the lines
+// there are.
+func TestLiveBarWithFewerLines(t *testing.T) {
+	c, _ := studyChart(2000)
+	c.SetLines([]Overlay{{Values: constant(2000, 100)}, {Values: constant(2000, 101)}})
+	c.data.Lines = c.data.Lines[:1]
+	b := c.data.Bars[1999]
+	b.Time += 3600
+	c.AppendBar(b, []float64{7})
+	if v := c.Studies()[0].Series[0].Values; len(v) != 2001 || v[2000] != 7 {
+		t.Fatalf("the line's study has %d values", len(v))
+	}
 }

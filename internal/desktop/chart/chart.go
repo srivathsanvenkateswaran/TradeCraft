@@ -87,6 +87,7 @@ type Chart struct {
 
 	studies   []Study // see SetStudies
 	fromLines bool    // the studies are data.Lines' (see linesToStudies)
+	gen       uint64  // see Generation
 
 	mode     scale.Mode
 	inverted bool
@@ -147,6 +148,7 @@ func (c *Chart) SetSeries(d *Data) {
 		c.tf, _ = series.ParseTf(d.Tf)
 	}
 	c.reset(c.disp.typ)
+	c.gen++
 	c.newBars()
 }
 
@@ -166,8 +168,8 @@ func (c *Chart) SetLines(lines []Overlay) {
 // (see DisplayBars). Studies of SetStudies stay, as Pending if one of the types doesn't show the raw bars
 // as they are, until they are set again for the new type's bars.
 func (c *Chart) SetType(t Type) {
-	if old := c.disp.typ; old != t && (old.rebuilt() || t.rebuilt()) && !c.fromLines {
-		c.studiesPending()
+	if old := c.disp.typ; old != t && (old.rebuilt() || t.rebuilt()) {
+		c.barsReplaced()
 	}
 	c.reset(t)
 }
@@ -362,6 +364,11 @@ func (c *Chart) rebuild() {
 	same := 0 // bars at the start whose times, and so weights, are as they were
 	for same < min(len(old), n) && old[same] == times[same] {
 		same++
+	}
+	// A new last bar, or a new one after it, keeps the studies' values where they were. Any other change
+	// moves bars under them.
+	if same < len(old)-1 {
+		c.barsReplaced()
 	}
 	if same < 2 {
 		same = 0 // the first bar's weight comes from the bar interval

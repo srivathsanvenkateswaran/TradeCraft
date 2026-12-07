@@ -177,8 +177,12 @@ func legendBar(f *frame) int {
 // column. What isn't a number is a dash.
 func (c *Chart) legendRows(f *frame, i int) []legendRow {
 	d, th, bar := c.data, &c.Theme, &c.disp.bars[i]
-	parts := make([]legendPart, 0, 12+2*len(c.studies)) // of all rows, which are made for every frame
-	rows := make([]legendRow, 0, 3+len(c.studies))
+	outputs := 0
+	for k := range c.studies {
+		outputs += len(c.studies[k].Series)
+	}
+	parts := make([]legendPart, 0, 12+2*outputs) // of all rows, which are made for every frame
+	rows := make([]legendRow, 0, 3+outputs)
 	add := func(ps ...legendPart) {
 		n := len(parts)
 		parts = append(parts, ps...)

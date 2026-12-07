@@ -1,3 +1,7 @@
+// That a histogram's 0 is on the price scale, when the histogram has values, is from TradingView
+// Lightweight Charts, Apache-2.0, src/model/series.ts (_autoscaleInfoImpl merges the histogram's base
+// into its range).
+
 package chart
 
 import (
@@ -46,6 +50,9 @@ type Study struct {
 	Hidden  bool
 	Err     string
 	Pending bool
+	// Generation is the chart's Generation of the display bars the values were computed on. With another
+	// one SetStudies takes the study as Pending. 0 takes the values as being for the bars there are.
+	Generation uint64
 
 	// exact is for a study made from an Overlay, which is drawn only when it has exactly one value per
 	// display bar, as 1a's overlays were.
@@ -55,19 +62,39 @@ type Study struct {
 // SetStudies replaces the studies the chart draws, and Data.Lines with them. The view stays where it
 // is. The chart takes ownership of st, its series and their slices, as SetSeries does of its data.
 //
-// The values are for the display bars the chart has now. Studies for bars that are gone stay until the
-// next SetStudies, as Pending: SetSeries does that, and so does SetType to or from a type that doesn't
-// show the raw bars as they are. Live bars (AppendBar, UpdateLastBar) leave the studies as they are.
+// The values are for the display bars of the study's Generation. Studies for bars that are gone stay
+// until the next SetStudies, as Pending (see Generation). A live bar that only adds or changes the last
+// bar leaves the studies as they are: they draw the values they have.
 func (c *Chart) SetStudies(st []Study) {
 	c.dataVer++
 	c.studies, c.fromLines = st, false
+	for i := range st {
+		if g := st[i].Generation; g != 0 && g != c.gen {
+			st[i].Pending = true
+		}
+	}
 	if c.data != nil {
 		c.data.Lines = nil
 	}
 }
 
-// Studies is the studies the chart draws. It is for reading only.
+// Studies is the studies the chart draws. They are the chart's, for reading only: changes go through
+// SetStudies.
 func (c *Chart) Studies() []Study { return c.studies }
+
+// Generation goes up whenever display bars that studies' values were computed on move or go: with
+// SetSeries, with SetType to or from a type that doesn't show the raw bars as they are, and with a live
+// bar (AppendBar, UpdateLastBar) that changes another display bar than the last. The studies of
+// SetStudies are then Pending until they are set again. A computation that takes DisplayBars notes the
+// Generation with them and gives it to its studies, so that values for bars that are gone by the time
+// they come aren't drawn.
+func (c *Chart) Generation() uint64 { return c.gen }
+
+// barsReplaced is what Generation says: the display bars under the studies moved or went.
+func (c *Chart) barsReplaced() {
+	c.gen++
+	c.studiesPending()
+}
 
 // linesToStudies makes the studies from Data.Lines, one for each overlay.
 func (c *Chart) linesToStudies() {
@@ -95,7 +122,7 @@ func (c *Chart) syncLines() {
 	if !c.fromLines {
 		return
 	}
-	for i := range c.studies {
+	for i := range min(len(c.studies), len(c.data.Lines)) {
 		c.studies[i].Series[0].Values = c.data.Lines[i].Values
 	}
 }
@@ -110,8 +137,12 @@ func (c *Chart) newBars() {
 	c.studiesPending()
 }
 
-// studiesPending marks the studies as waiting for new values.
+// studiesPending marks the studies as waiting for new values. Lines' studies are left as they are: they
+// aren't drawn without a value for each display bar.
 func (c *Chart) studiesPending() {
+	if c.fromLines {
+		return
+	}
 	for i := range c.studies {
 		c.studies[i].Pending = true
 	}
@@ -174,7 +205,7 @@ func (c *Chart) studySpan(f *frame, pane int, lo, hi float64) (float64, float64)
 					lo, hi = math.Min(lo, v), math.Max(hi, v)
 				}
 			}
-			if sr.Kind == HistogramSeries {
+			if sr.Kind == HistogramSeries && len(sr.Values) > 0 {
 				lo, hi = math.Min(lo, 0), math.Max(hi, 0)
 			}
 		}
