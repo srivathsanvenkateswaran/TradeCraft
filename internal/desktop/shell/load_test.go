@@ -6,6 +6,7 @@ import (
 	"math"
 	"slices"
 	"testing"
+	"time"
 
 	"tradecraft/internal/desktop/chart"
 	"tradecraft/internal/series"
@@ -122,6 +123,10 @@ func TestLoadingShowsTheDots(t *testing.T) {
 	}
 	if _, due := ts.w.Wakeup(); !due {
 		t.Error("no frame is asked for while the dots pulse")
+	}
+	// Candles reads blocked when it records the call, on the load's goroutine.
+	for !slices.Contains(ts.data.calls(), candleCall{"US:SLOW", "1D", 3000}) {
+		time.Sleep(time.Millisecond)
 	}
 	ts.data.mu.Lock()
 	ts.data.blocked, ts.data.bars = nil, nil
