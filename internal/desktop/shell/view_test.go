@@ -202,6 +202,7 @@ func TestABrowserChangeReachesTheWindow(t *testing.T) {
 		t.Fatal("the change didn't wake the window")
 	}
 	w.Frame()
+	waitForLoad(t, s, w, data) // Candles is called on the load's goroutine, which wakes the window when done
 	calls := data.calls()
 	if last := calls[len(calls)-1]; last != (candleCall{"BINANCE:BTCUSDT", "1h", 3000}) {
 		t.Errorf("asked for %v", calls)
