@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"gioui.org/layout"
+	"gioui.org/op"
 
 	"tradecraft/internal/desktop/chart"
 	"tradecraft/internal/desktop/kit"
@@ -64,6 +65,8 @@ type fakeData struct {
 	// sources and sourcesErr are what Sources returns.
 	sources    map[string]Source
 	sourcesErr error
+	// sourcesGate, when set, makes Sources wait until it is closed or its context ends.
+	sourcesGate chan struct{}
 	// search, when set, is what Search returns; searched is what it was asked for.
 	search   func(ctx context.Context, q string) ([]Symbol, error)
 	searched []string
@@ -115,7 +118,17 @@ func (f *fakeData) Resolve(_ context.Context, raw string) (string, error) {
 	return raw, nil
 }
 func (f *fakeData) Quotes(context.Context, []string) (map[string]Quote, error) { return nil, nil }
-func (f *fakeData) Sources(context.Context) (map[string]Source, error) {
+func (f *fakeData) Sources(ctx context.Context) (map[string]Source, error) {
+	f.mu.Lock()
+	gate := f.sourcesGate
+	f.mu.Unlock()
+	if gate != nil {
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.sources, f.sourcesErr
@@ -159,6 +172,9 @@ func (m *memPrefs) saved() ([]byte, int) {
 	return slices.Clone(m.b), m.saves
 }
 
+// belowStrip is the height of the strip under the shell that testShell.below is laid out in, in px.
+const belowStrip = 40
+
 // testShell is what newTestShell made.
 type testShell struct {
 	*Shell
@@ -168,6 +184,9 @@ type testShell struct {
 	mem   *memPrefs // the PrefsStore
 	// under, when set, is laid out in every frame before the shell, under it: a test's own widgets.
 	under func(gtx layout.Context)
+	// below, when set, is laid out in a strip of belowStrip px under the shell, which then has the rest of
+	// the window: a test's own widgets, where nothing of the shell is over them.
+	below func(gtx layout.Context)
 }
 
 // chartTexts is the labels of the last frame over the chart: the chart area's message, when there is one.
@@ -219,6 +238,13 @@ func openTestShell(t *testing.T, stateJSON string, prefs *memPrefs, size image.P
 	ts.w = kittest.New(t, size, scale, func(gtx layout.Context) {
 		if ts.under != nil {
 			ts.under(gtx)
+		}
+		if ts.below != nil {
+			top := gtx.Constraints.Max.Y - belowStrip
+			at := op.Offset(image.Pt(0, top)).Push(gtx.Ops)
+			ts.below(gtx)
+			at.Pop()
+			gtx.Constraints = layout.Exact(image.Pt(gtx.Constraints.Max.X, top))
 		}
 		ts.Layout(gtx)
 	})

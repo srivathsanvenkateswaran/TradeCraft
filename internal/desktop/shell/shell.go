@@ -130,6 +130,7 @@ func New(cfg Config) *Shell {
 	// the keyboard.
 	s.chart.Shortcuts = false
 	s.loads.Timeout, s.loads.Wake = loadTimeout, cfg.Wake
+	s.header.checks.Timeout, s.header.checks.Wake = sourcesTimeout, cfg.Wake
 	// Changes made elsewhere (a browser tab, the CLI) reach the window at its next frame.
 	s.unsubscribe = cfg.State.Subscribe(s.stateChanged)
 	s.initSearch()
@@ -145,6 +146,7 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	if s.dirty.Load() {
 		s.sync()
 	}
+	s.takeSources()
 	s.loading = s.loads.Pending() != ""
 	if s.applyLoad() {
 		s.loading = false
@@ -198,6 +200,7 @@ func (s *Shell) Close() {
 	s.closeOnce.Do(func() {
 		s.unsubscribe()
 		s.loads.Stop()
+		s.header.checks.Stop()
 		s.search.runs.Stop()
 		s.prefs.close()
 	})

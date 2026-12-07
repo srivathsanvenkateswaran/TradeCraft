@@ -49,8 +49,6 @@ func (s *Shell) load(symbol, tf string, bars int) {
 		s.chart.SetSeries(&chart.Data{Symbol: symbol, Tf: tf})
 	}
 	s.loads.Start(symbol+" "+tf, func(ctx context.Context) (*loaded, error) {
-		// How the data sources are is asked when the load ends, whatever it brought.
-		defer s.checkSources(ctx)
 		ch, err := data.Candles(ctx, symbol, tf, bars)
 		if err != nil {
 			return nil, err
@@ -103,6 +101,8 @@ func (s *Shell) applyLoad() bool {
 	if !ok {
 		return false
 	}
+	// How the data sources are is asked once the load has ended, whatever it brought.
+	s.checkSources()
 	if r.Err != nil {
 		s.loadErr, s.emptyLoad = r.Err, true
 		s.chart.SetSeries(&chart.Data{Symbol: s.asked.symbol, Tf: s.asked.tf})

@@ -7,7 +7,7 @@ import (
 	"math"
 	"slices"
 	"strings"
-	"sync/atomic"
+	"time"
 
 	"gioui.org/f32"
 	"gioui.org/font"
@@ -20,6 +20,7 @@ import (
 	"gioui.org/unit"
 
 	"tradecraft/internal/desktop/kit"
+	"tradecraft/internal/desktop/loader"
 	"tradecraft/internal/desktop/theme"
 )
 
@@ -45,9 +46,10 @@ const (
 	separatorLine  = 22
 	// An interval's button has tfPad at each side of its label. The button that opens the interval menu
 	// is moreWidth wide with a chevron of chevronWidth × chevronHeight, or, when no interval is starred,
-	// the current interval with tfAlonePad at each side.
+	// the current interval with tfAlonePad at each side, tfAloneWidth wide at least.
 	tfPad         = 6
 	tfAlonePad    = 10
+	tfAloneWidth  = 37
 	moreWidth     = 24
 	chevronWidth  = 8
 	chevronHeight = 4
@@ -63,26 +65,22 @@ const (
 const helpURL = "https://github.com/srivathsanvenkateswaran/TradeCraft#readme"
 
 // headerColours are the header's colours the theme has no token for, as measured: TradingView's
-// container-fill-primary-neutral-light and -normal, its switch and its scroll arrows.
+// container-fill-primary-neutral-light and -normal, and its scroll arrows.
 type headerColours struct {
-	pill, pillHover          color.NRGBA // the symbol button and the current interval's button; under the pointer
-	switchTrack, switchThumb color.NRGBA // the Dark theme switch, which is on in the dark theme only
-	pickedStarHover          color.NRGBA // under a star on the picked row
-	scrollFill               color.NRGBA // an arrow's ground, over the header
+	pill, pillHover color.NRGBA // the symbol button and the current interval's button; under the pointer
+	scrollFill      color.NRGBA // an arrow's ground, over the header
 }
 
 func headerColoursOf(name string) headerColours {
 	if name == theme.Light.Name {
 		return headerColours{
 			pill: theme.Hex("#ebebeb"), pillHover: theme.Hex("#dbdbdb"),
-			switchTrack: theme.Hex("#9c9c9c"), switchThumb: theme.Hex("#ffffff"),
-			pickedStarHover: theme.RGBA(99, 99, 99, 0.4), scrollFill: theme.RGBA(19, 19, 19, 0.6),
+			scrollFill: theme.RGBA(19, 19, 19, 0.6),
 		}
 	}
 	return headerColours{
 		pill: theme.Hex("#303030"), pillHover: theme.Hex("#464646"),
-		switchTrack: theme.Hex("#f2f2f2"), switchThumb: theme.Hex("#222222"),
-		pickedStarHover: theme.RGBA(99, 99, 99, 0.4), scrollFill: theme.RGBA(112, 112, 112, 0.6),
+		scrollFill: theme.RGBA(112, 112, 112, 0.6),
 	}
 }
 
@@ -93,9 +91,11 @@ var amber = theme.Hex("#f7a600")
 // intervals, the chart type and, at the right end, the data sources' dot. What comes in later stages
 // isn't there and leaves no gap.
 type header struct {
-	menu, symbol, more, dot kit.Area
-	kind                    kit.Area // the chart-type button (charttype.go)
-	left, right             kit.Area // the arrows of a header wider than the window
+	menu, symbol, more kit.Area
+	kind               kit.Area        // the chart-type button (charttype.go)
+	left, right        kit.Area        // the arrows of a header wider than the window
+	dot                kit.Hint        // the data sources' dot: a tooltip, and no stop for Tab
+	dotRect            image.Rectangle // where the dot's box was drawn last, in px of the window
 
 	tfs      map[string]*tfButton // by interval; a button keeps its place in memory while it is shown or not
 	shownTfs []*tfButton          // of the last layout, left to right
@@ -109,7 +109,13 @@ type header struct {
 	moreTf   string // the interval the menu's button says while nothing is starred
 	onSymbol func() // what a click on the symbol button does: Task 26's symbol search
 
-	sources atomic.Pointer[sourceStatus]
+	// focused is the button that has the keyboard's focus, which is scrolled into view when it gets it.
+	focused *kit.Area
+
+	// checks asks the data sources how they are, after each load; sources is the last answer, if any.
+	checks    loader.Loader[sourceStatus]
+	sources   sourceStatus
+	hasSource bool
 }
 
 // tfButton is an interval's button in the header.
@@ -135,10 +141,13 @@ type sourceStatus struct {
 	tip   string
 }
 
-// status is the data sources' state as of the last load that ended.
+// sourcesTimeout bounds one question to the data sources.
+const sourcesTimeout = 15 * time.Second
+
+// status is the data sources' state as of the last answer.
 func (h *header) status() sourceStatus {
-	if st := h.sources.Load(); st != nil {
-		return *st
+	if h.hasSource {
+		return h.sources
 	}
 	return sourceStatus{sourcesUnknown, "Checking the data sources"}
 }
@@ -146,7 +155,7 @@ func (h *header) status() sourceStatus {
 // statusOf is what Data.Sources' answer means. The sentences are today's browser version's.
 func statusOf(sources map[string]Source, err error) sourceStatus {
 	if err != nil {
-		return sourceStatus{sourcesDown, "The data sources aren't responding."}
+		return sourceStatus{sourcesDown, "The local server is not responding. Is it still running?"}
 	}
 	var failing []string
 	for name, src := range sources {
@@ -161,16 +170,21 @@ func statusOf(sources map[string]Source, err error) sourceStatus {
 	return sourceStatus{sourcesFailing, "Some sources are failing (" + strings.Join(failing, ", ") + "); fallbacks are in use."}
 }
 
-// checkSources asks the data sources how they are and keeps the answer for the dot. A load calls it when
-// it ends, on its own goroutine: the browser asks every 60 s, which here would be a frame a minute in an
-// idle window. The load's wake shows the answer.
-func (s *Shell) checkSources(ctx context.Context) {
-	if ctx.Err() != nil { // the load was replaced or the window closed
-		return
-	}
-	st := statusOf(s.cfg.Data.Sources(ctx))
-	if ctx.Err() == nil {
-		s.header.sources.Store(&st)
+// checkSources asks the data sources how they are, on a goroutine of its own whose wake shows the answer.
+// It is called when a load's result has been shown, so the question doesn't hold the chart back, also
+// when Data answers over HTTP (stage 1c). The browser asks every 60 s instead, which here would be a
+// frame a minute in an idle window.
+func (s *Shell) checkSources() {
+	data := s.cfg.Data
+	s.header.checks.Start("sources", func(ctx context.Context) (sourceStatus, error) {
+		return statusOf(data.Sources(ctx)), nil
+	})
+}
+
+// takeSources keeps the data sources' answer, when one has come.
+func (s *Shell) takeSources() {
+	if r, ok := s.header.checks.Take(); ok {
+		s.header.sources, s.header.hasSource = r.Val, true
 	}
 }
 
@@ -304,7 +318,7 @@ func (s *Shell) layoutHeader(gtx layout.Context, r image.Rectangle) {
 	// The main menu's button.
 	menuW := min(dp(menuButtonWidth), r.Dx())
 	menuRect := image.Rect(0, 0, menuW, height)
-	h.menu.Label, h.menu.Open = "Main menu", s.host.IsOpen(&s.mainMenu.popup)
+	h.menu.Label, h.menu.Open = "Main menu", s.mainMenu.menu.IsOpen(&s.host)
 	barFill(gtx, th, menuRect, &h.menu, false, cols)
 	mark := dp(markSize)
 	Logo(gtx, image.Pt((menuW-mark)/2, (height-mark)/2), mark)
@@ -323,14 +337,14 @@ func (s *Shell) layoutHeader(gtx layout.Context, r image.Rectangle) {
 		x += b.width
 	}
 	moreX, moreW := x, dp(moreWidth)
-	h.more.Open = s.host.IsOpen(&s.tfMenu.popup)
+	h.more.Open = s.tfMenu.menu.IsOpen(&s.host)
 	if len(buttons) == 0 {
 		// Nothing is starred: the button says the interval on screen.
 		if h.moreTf != s.shown.TF || h.more.Label == "" {
 			h.moreTf = s.shown.TF
 			h.more.Label, h.more.Tip = tfLabel(s.shown.TF), kit.Tip{Name: tfName(s.shown.TF)}
 		}
-		moreW = th.Measure(gtx, h.more.Label, kit.Roomy).X + 2*dp(tfAlonePad)
+		moreW = max(th.Measure(gtx, h.more.Label, kit.Roomy).X+2*dp(tfAlonePad), dp(tfAloneWidth))
 	} else {
 		h.more.Label, h.more.Tip = "", kit.Tip{Name: "Chart interval"}
 	}
@@ -352,6 +366,22 @@ func (s *Shell) layoutHeader(gtx layout.Context, r image.Rectangle) {
 		draw()
 		t.Pop()
 	}
+	// A button that Tab has reached is moved into view, once, when it gets the focus: after that the
+	// wheel and the arrows move the header as before.
+	var focused *kit.Area
+	reveal := func(a *kit.Area, x, w int) {
+		if !a.Focused() {
+			return
+		}
+		focused = a
+		if h.focused == a {
+			return
+		}
+		if to := max(min(h.scroll, x), x+w-room); to != h.scroll && h.most > 0 {
+			h.scroll = max(0, min(to, h.most))
+			gtx.Execute(op.InvalidateCmd{})
+		}
+	}
 
 	// The symbol.
 	pill := image.Pt(dp(symbolWidth), dp(symbolHeight))
@@ -371,6 +401,7 @@ func (s *Shell) layoutHeader(gtx layout.Context, r image.Rectangle) {
 		t.Pop()
 		h.symbol.Layout(gtx, th, pill, symbolHeight/2)
 	})
+	reveal(&h.symbol, symbolX, pill.X)
 
 	// The separators: after the symbol and after the intervals.
 	line := image.Rect(0, 0, max(1, dp(1)), dp(separatorLine))
@@ -388,6 +419,7 @@ func (s *Shell) layoutHeader(gtx layout.Context, r image.Rectangle) {
 			barLabel(gtx, th, box, b.area.Label)
 			b.area.Layout(gtx, th, box.Size(), barRadius)
 		})
+		reveal(&b.area, x, w)
 		x += w
 	}
 	at(moreX, 0, func() {
@@ -400,20 +432,25 @@ func (s *Shell) layoutHeader(gtx layout.Context, r image.Rectangle) {
 		}
 		h.more.Layout(gtx, th, box.Size(), barRadius)
 	})
+	reveal(&h.more, moreX, moreW)
 
 	// The chart type.
 	at(typeX, 0, func() { s.layoutTypeButton(gtx, image.Pt(dp(typeButtonWidth), height), cols) })
+	reveal(&h.kind, typeX, dp(typeButtonWidth))
 
 	// The data sources' dot.
 	at(statusX, 0, func() {
-		st := h.status()
-		h.dot.Label, h.dot.Tip = "Data sources", kit.Tip{Name: st.tip}
+		if tip := h.status().tip; h.dot.Tip.Name != tip {
+			h.dot.Tip = kit.Tip{Name: tip}
+		}
 		d := dp(statusDot)
 		box := image.Pt(dp(statusWidth), height)
 		kit.Fill(gtx, image.Rectangle{Max: image.Pt(d, d)}.Add(image.Pt((box.X-d)/2, (height-d)/2)), (d+1)/2, s.statusColour())
-		h.dot.Layout(gtx, th, box, barRadius)
+		h.dot.Layout(gtx, th, box)
+		h.dotRect = image.Rectangle{Max: box}.Add(image.Pt(menuW-h.scroll+statusX, 0))
 	})
 	moved.Pop()
+	h.focused = focused
 
 	// The arrows, over the content's edges.
 	h.left.Label, h.right.Label = "Scroll left", "Scroll right"

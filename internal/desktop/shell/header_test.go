@@ -44,6 +44,20 @@ func headerShell(t *testing.T, stateJSON string) *testShell {
 	return ts
 }
 
+// waitForSources waits for the answer to the question about the data sources that the last load's end
+// asked, and lays out the frame that shows it.
+func waitForSources(t *testing.T, ts *testShell) {
+	t.Helper()
+	for ts.header.checks.Pending() != "" {
+		select {
+		case <-ts.data.woke:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the data sources' answer didn't wake the window")
+		}
+	}
+	ts.w.Frame()
+}
+
 // onTfs is the intervals whose header button is drawn as the current one.
 func (ts *testShell) onTfs() []string {
 	var on []string
@@ -175,6 +189,10 @@ func TestFavouritesFromTheState(t *testing.T) {
 	if _, ok := ts.w.FindButton("Chart interval"); ok {
 		t.Error("with nothing starred there is a button with only a chevron")
 	}
+	// It is 37 dp wide at least, as tradingview.com's: "D" with its 10 dp at each side is less.
+	if r := button(t, ts.w, "D"); r.Dx() != 37 || r.Min.X != 197 {
+		t.Errorf("the lone interval button is at %v, want 37 wide from 197", r)
+	}
 	press(t, ts.w, "D")
 	button(t, ts.w, "45 minutes")
 
@@ -194,7 +212,7 @@ func TestThemeSwitch(t *testing.T) {
 	ts := headerShell(t, "")
 	press(t, ts.w, "Main menu")
 	dark := button(t, ts.w, "Dark theme")
-	if !ts.mainMenu.dark.On {
+	if !ts.mainMenu.menu.Items[mainDark].On {
 		t.Error("in the dark theme the switch is off")
 	}
 	press(t, ts.w, "Dark theme")
@@ -208,8 +226,8 @@ func TestThemeSwitch(t *testing.T) {
 		t.Errorf("after the switch: settings.theme %q, the kit's theme %q, the chart's background %v", saved, ts.th.Tokens.Name, ts.chart.Theme.Bg)
 	}
 	// The menu stays open, as tradingview.com's does, with the switch off.
-	if again := button(t, ts.w, "Dark theme"); again != dark || ts.mainMenu.dark.On {
-		t.Errorf("after the switch the row is at %v (was %v), on %v", again, dark, ts.mainMenu.dark.On)
+	if again := button(t, ts.w, "Dark theme"); again != dark || ts.mainMenu.menu.Items[mainDark].On {
+		t.Errorf("after the switch the row is at %v (was %v), on %v", again, dark, ts.mainMenu.menu.Items[mainDark].On)
 	}
 	press(t, ts.w, "Dark theme")
 	if ts.th.Tokens.Name != "dark" {
@@ -243,6 +261,7 @@ func TestStatusDot(t *testing.T) {
 	ts := openTestShell(t, "", &memPrefs{}, image.Pt(1280, 800), 1)
 	ts.data.setSources(map[string]Source{"binance": {OK: true}, "yahoo": {OK: true}}, nil)
 	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	waitForSources(t, ts)
 	if got := ts.header.status(); got.level != sourcesOK || got.tip != "All data sources responding" {
 		t.Errorf("with every source working the status is %+v", got)
 	}
@@ -250,8 +269,8 @@ func TestStatusDot(t *testing.T) {
 		t.Errorf("the dot is %v, want the up colour", col)
 	}
 	// The dot is 9 dp, in the middle of the box at the header's right end; its tooltip says the status.
-	dot := button(t, ts.w, "Data sources")
-	if dot.Max.X != 1280 || dot.Min.Y != 0 || dot.Max.Y != 38 {
+	dot := ts.header.dotRect
+	if dot != image.Rect(1280-38, 0, 1280, 38) {
 		t.Errorf("the status is at %v", dot)
 	}
 	ts.w.Move(float32(dot.Min.X+dot.Max.X)/2, 19)
@@ -264,6 +283,7 @@ func TestStatusDot(t *testing.T) {
 	ts.data.setSources(map[string]Source{"yahoo": {Error: "timeout"}, "binance": {OK: true}, "stooq": {}}, nil)
 	ts.setTf("1h")
 	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	waitForSources(t, ts)
 	if got := ts.header.status(); got.level != sourcesFailing || got.tip != "Some sources are failing (stooq, yahoo); fallbacks are in use." {
 		t.Errorf("with two sources failing the status is %+v", got)
 	}
@@ -274,11 +294,35 @@ func TestStatusDot(t *testing.T) {
 	ts.data.setSources(nil, errors.New("offline"))
 	ts.setTf("4h")
 	waitForLoad(t, ts.Shell, ts.w, ts.data)
-	if got := ts.header.status(); got.level != sourcesDown {
+	waitForSources(t, ts)
+	if got := ts.header.status(); got.level != sourcesDown || got.tip != "The local server is not responding. Is it still running?" {
 		t.Errorf("when the sources can't be asked the status is %+v", got)
 	}
 	if col := ts.statusColour(); col != ts.th.Down {
 		t.Errorf("the dot is %v, want the down colour", col)
+	}
+}
+
+// The question about the data sources is asked after the load's bars are on screen and doesn't hold them
+// back: with Data over HTTP it is a second round trip.
+func TestSourcesAreAskedAfterTheLoad(t *testing.T) {
+	gate := make(chan struct{})
+	ts := openTestShell(t, "", &memPrefs{}, image.Pt(1280, 800), 1)
+	ts.data.mu.Lock()
+	ts.data.sourcesGate = gate
+	ts.data.mu.Unlock()
+	ts.setTf("1h")
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	if d := ts.chart.Data(); d == nil || d.Tf != "1h" || len(d.Bars) == 0 {
+		t.Fatal("the bars aren't on screen while the data sources are being asked")
+	}
+	if ts.header.checks.Pending() == "" {
+		t.Fatal("the data sources weren't asked when the load ended")
+	}
+	close(gate)
+	waitForSources(t, ts)
+	if got := ts.header.status(); got.level != sourcesOK {
+		t.Errorf("after the answer the status is %+v", got)
 	}
 }
 
@@ -292,7 +336,7 @@ func TestTooltipsOnTheHeader(t *testing.T) {
 		r := button(t, ts.w, tc.name)
 		ts.w.Move(float32(r.Min.X+r.Max.X)/2, float32(r.Min.Y+r.Max.Y)/2)
 		ts.w.Advance(400 * time.Millisecond)
-		if _, ok := ts.w.Find(tc.tip); ok && tc.tip != tc.name {
+		if _, ok := ts.w.Find(tc.tip); ok {
 			t.Errorf("%s: the tooltip is there before its delay", tc.name)
 		}
 		ts.w.Advance(200 * time.Millisecond)
@@ -324,6 +368,48 @@ func TestTabReachesTheHeader(t *testing.T) {
 	button(t, ts.w, "Dark theme")
 }
 
+// Tab goes through the header's buttons and passes the data sources' dot by. In a window narrower than
+// the header, a button that Tab reaches is scrolled into view.
+func TestTabScrollsTheHeader(t *testing.T) {
+	ts := openTestShell(t, "", &memPrefs{}, image.Pt(300, 800), 1)
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	waitForSources(t, ts)
+	if ts.header.most == 0 {
+		t.Fatal("at 300 the header doesn't scroll")
+	}
+	// The menu's button, the symbol, seven intervals, the interval menu's button, the chart type.
+	for range 11 {
+		ts.w.Press(key.NameTab, 0)
+	}
+	ts.w.Frame()
+	if !ts.header.kind.Focused() {
+		t.Fatal("the eleventh Tab didn't reach the chart-type button")
+	}
+	if r := button(t, ts.w, "Candles"); r.Min.X < 52 || r.Max.X > 300 || ts.header.scroll == 0 {
+		t.Errorf("the focused chart-type button is at %v with the header at %d", r, ts.header.scroll)
+	}
+	// Once in view, the wheel moves the header although the button keeps the focus.
+	at := ts.header.scroll
+	ts.w.Move(150, 19)
+	ts.w.Scroll(150, 19, -30, 0)
+	ts.w.Frame()
+	if ts.header.scroll != at-30 || !ts.header.kind.Focused() {
+		t.Errorf("after the wheel the header is at %d, was %d", ts.header.scroll, at)
+	}
+	// The next Tab is the menu's button again: the dot is no stop. Then the symbol, back at the start.
+	// (The pointer leaves first: while it is over the header, the arrows are buttons too.)
+	ts.w.Move(150, 400)
+	ts.w.Press(key.NameTab, 0)
+	if !ts.header.menu.Focused() {
+		t.Error("the twelfth Tab didn't come back to the main menu's button")
+	}
+	ts.w.Press(key.NameTab, 0)
+	ts.w.Frame()
+	if r := button(t, ts.w, "BTCUSDT"); !ts.header.symbol.Focused() || r.Min.X < 52 {
+		t.Errorf("the focused symbol button is at %v", r)
+	}
+}
+
 func TestHeaderSizes(t *testing.T) {
 	for _, scale := range []int{1, 2} {
 		ts := openTestShell(t, `{"panes":[{"tf":"1h"}]}`, &memPrefs{}, image.Pt(1280*scale, 800*scale), float32(scale))
@@ -351,7 +437,7 @@ func TestHeaderSizes(t *testing.T) {
 		if r := button(t, ts.w, "Chart interval"); r != image.Rect(x, 0, x+px(24), px(38)) {
 			t.Errorf("%d×: the menu's button is at %v, want 24 dp wide from %d", scale, r, x)
 		}
-		if r := button(t, ts.w, "Data sources"); r != rect(1280-38, 0, 1280, 38) {
+		if r := ts.header.dotRect; r != rect(1280-38, 0, 1280, 38) {
 			t.Errorf("%d×: the status is at %v", scale, r)
 		}
 		// The symbol's text starts 12 dp inside the pill.
@@ -361,7 +447,7 @@ func TestHeaderSizes(t *testing.T) {
 
 		// The interval menu: 196 dp wide under its button, rows of 32 dp that are 6 dp inside the card.
 		press(t, ts.w, "Chart interval")
-		card := ts.tfMenu.popup.Rect()
+		card := ts.tfMenu.menu.Rect()
 		more := button(t, ts.w, "Chart interval")
 		if card.Dx() != px(196) || card.Min.X != more.Min.X {
 			t.Errorf("%d×: the interval menu is at %v, its button at %v", scale, card, more)
@@ -373,16 +459,13 @@ func TestHeaderSizes(t *testing.T) {
 
 		// The main menu: 260 dp wide to the right of its button, rows of 40 dp, a switch of 38 × 20.
 		press(t, ts.w, "Main menu")
-		card = ts.mainMenu.popup.Rect()
+		card = ts.mainMenu.menu.Rect()
 		if card.Dx() != px(260) || card.Min.X != px(53) {
 			t.Errorf("%d×: the main menu is at %v", scale, card)
 		}
 		row := button(t, ts.w, "Dark theme")
 		if row.Dy() != px(40) || row.Min.X != card.Min.X+px(6) || row.Max.X != card.Max.X-px(6) {
 			t.Errorf("%d×: the row Dark theme is at %v in the card %v", scale, row, card)
-		}
-		if sw := ts.mainMenu.switchRect; sw.Size() != image.Pt(px(38), px(20)) || sw.Max.X != row.Dx()-px(8) {
-			t.Errorf("%d×: the switch is at %v in a row %d wide", scale, sw, row.Dx())
 		}
 	}
 }
@@ -394,7 +477,7 @@ func TestNarrowWindowKeepsTheChart(t *testing.T) {
 		t.Errorf("in a window 600 wide the chart is at %v", r)
 	}
 	// Everything fits at 600: nothing is left out and nothing scrolls.
-	if r := button(t, ts.w, "Data sources"); r.Max.X != 600 {
+	if r := ts.header.dotRect; r.Max.X != 600 {
 		t.Errorf("the status is at %v", r)
 	}
 	if ts.header.most != 0 {
@@ -456,7 +539,7 @@ func TestNarrowWindowKeepsTheChart(t *testing.T) {
 	if ts.header.scroll != most {
 		t.Errorf("after the arrow the header is at %d of %d", ts.header.scroll, most)
 	}
-	if r := button(t, ts.w, "Data sources"); r.Max.X != 300 {
+	if r := ts.header.dotRect; r.Max.X != 300 {
 		t.Errorf("scrolled to the end the status is at %v", r)
 	}
 	if _, ok := ts.w.FindButton("Scroll right"); ok {

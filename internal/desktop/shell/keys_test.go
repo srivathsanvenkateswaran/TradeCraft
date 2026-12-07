@@ -65,15 +65,15 @@ func (ks *keyShell) send(name key.Name, mods key.Modifiers, st key.State) {
 	ks.w.Send(key.Event{Name: name, Modifiers: mods, State: st})
 }
 
-// withField lays a text field out under the header where it has nothing, at (600, 4), and reports from then on whether the shell's
-// FocusSet says that a field is typed in at the start of a frame.
+// withField lays a text field out in the strip under the shell, at (10, 4) of it, and reports from then on
+// whether the shell's FocusSet says that a field is typed in at the start of a frame.
 func (ks *keyShell) withField() (f *kit.TextField, typing func() bool) {
 	f = &kit.TextField{Width: 120}
 	var at bool
-	ks.under = func(gtx layout.Context) {
+	ks.below = func(gtx layout.Context) {
 		at = ks.focus.Typing(gtx)
 		gtx.Constraints.Min = image.Point{}
-		defer op.Offset(image.Pt(600, 4)).Push(gtx.Ops).Pop()
+		defer op.Offset(image.Pt(10, 4)).Push(gtx.Ops).Pop()
 		f.Layout(gtx, ks.th, &ks.focus)
 	}
 	ks.w.Frame()
@@ -148,7 +148,7 @@ func TestNoShortcutWhileTyping(t *testing.T) {
 	ks.pan(t)
 	x, sp := ks.where()
 	_, typing := ks.withField()
-	ks.w.Click(610, 15)
+	ks.w.Click(20, 800-belowStrip+15)
 	if !typing() {
 		t.Fatal("the field didn't get the keyboard")
 	}
@@ -382,7 +382,7 @@ func TestBackIsNotTaken(t *testing.T) {
 func TestPressOnTheChartLeavesTheField(t *testing.T) {
 	ks := newKeyShell(t)
 	_, typing := ks.withField()
-	ks.w.Click(610, 15)
+	ks.w.Click(20, 800-belowStrip+15)
 	if !typing() {
 		t.Fatal("the field didn't get the keyboard")
 	}
@@ -403,9 +403,9 @@ func TestPressOnTheChartLeavesTheField(t *testing.T) {
 func TestKeysHideTheTooltip(t *testing.T) {
 	ks := newKeyShell(t)
 	b := &kit.Button{Kind: kit.Bar, Label: "Indicators", Tip: kit.Tip{Name: "Indicators, metrics"}}
-	ks.under = func(gtx layout.Context) {
+	ks.below = func(gtx layout.Context) {
 		gtx.Constraints.Min = image.Point{}
-		defer op.Offset(image.Pt(700, 2)).Push(gtx.Ops).Pop()
+		defer op.Offset(image.Pt(300, 2)).Push(gtx.Ops).Pop()
 		b.Layout(gtx, ks.th)
 	}
 	ks.w.Frame()
@@ -420,7 +420,7 @@ func TestKeysHideTheTooltip(t *testing.T) {
 	} {
 		ks.w.Move(640, 400)
 		ks.w.Advance(time.Second)
-		ks.w.Move(710, 15)
+		ks.w.Move(310, 800-belowStrip+15)
 		ks.w.Advance(time.Second)
 		if !shown() {
 			t.Fatalf("no tooltip before %s", tc.name)
@@ -432,7 +432,7 @@ func TestKeysHideTheTooltip(t *testing.T) {
 	}
 	ks.w.Move(640, 400)
 	ks.w.Advance(time.Second)
-	ks.w.Move(710, 15)
+	ks.w.Move(310, 800-belowStrip+15)
 	ks.w.Advance(time.Second)
 	ks.send(key.NameAlt, key.ModAlt, key.Press)
 	ks.w.Advance(time.Second)
