@@ -44,30 +44,36 @@ func OS() Env {
 // Resolve finds the home. root is the --root flag, "" when not given. The first of these that applies
 // wins: root, TRADECRAFT_ROOT, a portable copy, the checkout that holds the executable, the checkout
 // that holds the working directory, the user's config folder. QT_DATA_DIR replaces only the data
-// folder. Resolve creates nothing.
+// folder, and is also the home when there is no config folder (a service without HOME). Relative paths
+// are relative to the process's working directory. Resolve creates nothing.
 func Resolve(root string, e Env) (Home, error) {
-	h, err := findRoot(root, e)
+	data := e.Getenv("QT_DATA_DIR")
+	if data != "" {
+		abs, err := filepath.Abs(data)
+		if err != nil {
+			return Home{}, fmt.Errorf("QT_DATA_DIR: %w", err)
+		}
+		data = abs
+	}
+	h, err := findRoot(root, data, e)
 	if err != nil {
 		return Home{}, err
 	}
-	h.DataDir = filepath.Join(h.Root, "data")
-	h.CustomDir = filepath.Join(h.Root, "custom")
-	if d := e.Getenv("QT_DATA_DIR"); d != "" {
-		if h.DataDir, err = e.abs(d); err != nil {
-			return Home{}, fmt.Errorf("QT_DATA_DIR: %w", err)
-		}
-		h.DataDirFromEnv = true
+	h.DataDir, h.DataDirFromEnv = data, data != ""
+	if data == "" {
+		h.DataDir = filepath.Join(h.Root, "data")
 	}
+	h.CustomDir = filepath.Join(h.Root, "custom")
 	return h, nil
 }
 
-func findRoot(root string, e Env) (Home, error) {
+func findRoot(root, data string, e Env) (Home, error) {
 	from := "--root"
 	if root == "" {
 		root, from = e.Getenv("TRADECRAFT_ROOT"), "TRADECRAFT_ROOT"
 	}
 	if root != "" {
-		dir, err := e.abs(root)
+		dir, err := filepath.Abs(root)
 		if err != nil {
 			return Home{}, fmt.Errorf("%s: %w", from, err)
 		}
@@ -94,22 +100,13 @@ func findRoot(root string, e Env) (Home, error) {
 		}
 	}
 	cfg, err := e.UserConfigDir()
+	if err != nil && data != "" {
+		return Home{Kind: Installed, Root: data}, nil
+	}
 	if err != nil {
 		return Home{}, fmt.Errorf("no folder for TradeCraft's data: %w", err)
 	}
 	return Home{Kind: Installed, Root: filepath.Join(cfg, "TradeCraft")}, nil
-}
-
-// abs is filepath.Abs against e's working directory.
-func (e Env) abs(p string) (string, error) {
-	if filepath.IsAbs(p) {
-		return filepath.Clean(p), nil
-	}
-	cwd, err := e.Getwd()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(cwd, p), nil
 }
 
 func isDir(p string) bool {

@@ -95,16 +95,24 @@ func TestResolveFollowsALinkToTheExecutable(t *testing.T) {
 
 func TestDataDirEnv(t *testing.T) {
 	co := checkout(t)
-	rel := filepath.Join("rel", "x")
-	h, err := Resolve("", env(filepath.Join(t.TempDir(), "tradecraft"), co, t.TempDir(), map[string]string{"QT_DATA_DIR": rel}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if h.DataDir != filepath.Join(co, rel) || !filepath.IsAbs(h.DataDir) || !h.DataDirFromEnv {
-		t.Errorf("data folder: %+v", h)
-	}
-	if h.Kind != Checkout || h.Root != co || h.CustomDir != filepath.Join(co, "custom") {
-		t.Errorf("QT_DATA_DIR changed more than the data folder: %+v", h)
+	t.Chdir(co)
+	// store.Init and the CLI make the folder absolute with filepath.Abs. On Windows `\data` is on the
+	// current drive and not below the working directory.
+	for _, dir := range []string{filepath.Join("rel", "x"), `\data`, filepath.Join(co, "abs")} {
+		want, err := filepath.Abs(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h, err := Resolve("", env(filepath.Join(t.TempDir(), "tradecraft"), co, t.TempDir(), map[string]string{"QT_DATA_DIR": dir}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if h.DataDir != want || !filepath.IsAbs(h.DataDir) || !h.DataDirFromEnv {
+			t.Errorf("%s: %+v; want %s", dir, h, want)
+		}
+		if h.Kind != Checkout || h.Root != co || h.CustomDir != filepath.Join(co, "custom") {
+			t.Errorf("QT_DATA_DIR changed more than the data folder: %+v", h)
+		}
 	}
 }
 
@@ -113,9 +121,14 @@ func TestRelativeRoot(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(cwd, "home"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	t.Chdir(cwd)
+	want, err := filepath.Abs("home")
+	if err != nil {
+		t.Fatal(err)
+	}
 	h, err := Resolve("home", env(filepath.Join(t.TempDir(), "tradecraft"), cwd, t.TempDir(), nil))
-	if err != nil || h.Root != filepath.Join(cwd, "home") {
-		t.Fatalf("%+v, %v", h, err)
+	if err != nil || h.Root != want {
+		t.Fatalf("%+v, %v; want %s", h, err, want)
 	}
 }
 
@@ -143,6 +156,13 @@ func TestNoConfigDir(t *testing.T) {
 	e.UserConfigDir = func() (string, error) { return "", errors.New("neither $XDG_CONFIG_HOME nor $HOME are defined") }
 	if h, err := Resolve("", e); err == nil {
 		t.Fatalf("no error, but %+v", h)
+	}
+	// With QT_DATA_DIR the data folder is known all the same.
+	data := t.TempDir()
+	e.Getenv = func(k string) string { return map[string]string{"QT_DATA_DIR": data}[k] }
+	h, err := Resolve("", e)
+	if err != nil || h.DataDir != data || !h.DataDirFromEnv || h.Root != data || h.CustomDir != filepath.Join(data, "custom") {
+		t.Fatalf("with QT_DATA_DIR: %+v, %v", h, err)
 	}
 }
 
