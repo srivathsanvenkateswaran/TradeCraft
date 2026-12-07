@@ -60,6 +60,11 @@ type Chart struct {
 	BatchPaths bool
 	// ShowVolume shows the volume histogram, for the types that have volume.
 	ShowVolume bool
+	// Shortcuts is whether the chart reads ⌥L, ⌥P, ⌥I and ⌥R itself. New sets it; the shell clears it and
+	// calls the methods below for the chart that is active.
+	Shortcuts bool
+
+	status Status // see Status
 
 	shaper *text.Shaper
 	now    func() time.Time // see SetClock
@@ -115,7 +120,7 @@ type Chart struct {
 
 // New makes a chart that draws text with shaper.
 func New(shaper *text.Shaper, th Theme) *Chart {
-	return &Chart{Theme: th, shaper: shaper, now: time.Now, ShowVolume: true, auto: true}
+	return &Chart{Theme: th, shaper: shaper, now: time.Now, ShowVolume: true, Shortcuts: true, auto: true, status: NoData}
 }
 
 // SetSeries shows a new symbol or timeframe: it replaces the data and resets the view to the
@@ -178,6 +183,14 @@ func (c *Chart) ResetView() {
 func (c *Chart) SetMode(m scale.Mode) {
 	c.mode = m
 	c.SetAutoScale(true)
+}
+
+// ToggleMode is what ⌥L and ⌥P do: it sets m, or Normal when m is on already.
+func (c *Chart) ToggleMode(m scale.Mode) {
+	if c.mode == m {
+		m = scale.Normal
+	}
+	c.SetMode(m)
 }
 
 // Mode is what the price axis measures.

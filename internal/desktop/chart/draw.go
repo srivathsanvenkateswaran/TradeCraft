@@ -62,6 +62,8 @@ func (c *Chart) Layout(gtx layout.Context) layout.Dimensions {
 	if c.nextFrame(gtx) {
 		c.addBody(gtx)
 		c.drawOverlay(gtx, &c.last)
+	} else if c.status == NoPrices {
+		c.legendTitleOnly(gtx, &c.last)
 	}
 	c.addInput(gtx)
 	return layout.Dimensions{Size: size}

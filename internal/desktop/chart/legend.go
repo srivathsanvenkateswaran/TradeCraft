@@ -36,8 +36,19 @@ type legendPart struct {
 // legend draws the block at the top left: the symbol, the prices of the hovered bar or the last one,
 // its volume, and the overlays. A row that is too long is cut off, as in the browser.
 func (c *Chart) legend(gtx layout.Context, f *frame) {
+	c.drawLegend(gtx, f, c.legendRows(f, legendBar(f)))
+}
+
+// legendTitleOnly draws the legend's title row alone, which is what TradingView's legend has when no bar
+// in view has a price. f needs its size, ratio and plot, which compute sets before it finds no prices.
+func (c *Chart) legendTitleOnly(gtx layout.Context, f *frame) {
+	c.drawLegend(gtx, f, []legendRow{{[]legendPart{c.legendTitlePart()}}})
+}
+
+// drawLegend draws rows at the legend's place.
+func (c *Chart) drawLegend(gtx layout.Context, f *frame, rows []legendRow) {
 	defer clip.Rect(f.legendArea()).Push(gtx.Ops).Pop()
-	for i, row := range c.legendRows(f, legendBar(f)) {
+	for i, row := range rows {
 		x, y, h := f.px(legendX), f.px(legendY+legendRowH*float64(i)), f.px(legendRowH)
 		for _, p := range row.parts {
 			call, size := c.text(gtx, p.text, p.size, p.col, p.weight)
@@ -88,7 +99,7 @@ func (c *Chart) legendRows(f *frame, i int) []legendRow {
 		return small(format(v), col, gap)
 	}
 
-	add(legendPart{legendTitle(d), th.Text, 13, font.SemiBold, 0})
+	add(c.legendTitlePart())
 
 	col := th.Text
 	if finite(bar.Close) {
@@ -126,6 +137,11 @@ func (c *Chart) legendRows(f *frame, i int) []legendRow {
 		}
 	}
 	return rows
+}
+
+// legendTitlePart is the legend's first row.
+func (c *Chart) legendTitlePart() legendPart {
+	return legendPart{legendTitle(c.data), c.Theme.Text, 13, font.SemiBold, 0}
 }
 
 // spreadPrefix starts the symbol of a spread, "SPREAD:BINANCE:BTCUSDT / BINANCE:ETHUSDT".

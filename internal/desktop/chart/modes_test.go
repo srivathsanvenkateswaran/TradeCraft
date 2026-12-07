@@ -60,6 +60,26 @@ func TestAltKeysSwitchModes(t *testing.T) {
 	}
 }
 
+// ToggleMode is what ⌥L and ⌥P do, for the shell to call.
+func TestToggleMode(t *testing.T) {
+	c := testChart()
+	c.Shortcuts = false
+	var r input.Router
+	var ops op.Ops
+	layoutFrame(c, &r, &ops)
+	for _, tc := range []struct {
+		m, want scale.Mode
+	}{{scale.Log, scale.Log}, {scale.Percent, scale.Percent}, {scale.Percent, scale.Normal}, {scale.Indexed, scale.Indexed},
+		{scale.Log, scale.Log}, {scale.Log, scale.Normal}, {scale.Normal, scale.Normal}} {
+		c.SetAutoScale(false)
+		c.ToggleMode(tc.m)
+		layoutFrame(c, &r, &ops)
+		if c.Mode() != tc.want || c.last.ps.Conv.Mode != tc.want || !c.AutoScale() {
+			t.Fatalf("ToggleMode(%d): mode %d, drawn in %d, auto %v, want %d", tc.m, c.Mode(), c.last.ps.Conv.Mode, c.AutoScale(), tc.want)
+		}
+	}
+}
+
 // A key that is held arrives as one press after another.
 func TestHeldKeysToggleOnce(t *testing.T) {
 	down := func(m *mouse, n key.Name) { m.key(n, key.ModAlt, key.Press) }

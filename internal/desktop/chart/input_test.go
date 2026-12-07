@@ -3,6 +3,7 @@ package chart
 import (
 	"image"
 	"math"
+	"slices"
 	"testing"
 	"time"
 
@@ -305,6 +306,48 @@ func TestAltRResetsTheView(t *testing.T) {
 
 	// Without data there is nothing to do.
 	New(shaper, Dark).ResetView()
+}
+
+// With Shortcuts off the chart reads none of its keys, and whatever is laid out after it gets them.
+func TestShortcutsOff(t *testing.T) {
+	if !New(shaper, Dark).Shortcuts {
+		t.Fatal("New leaves Shortcuts off")
+	}
+	c := testChart()
+	c.Shortcuts = false
+	var r input.Router
+	var ops op.Ops
+	var got []key.Name
+	frame := func() {
+		gtx := testContext()
+		ops.Reset()
+		gtx.Ops, gtx.Source, gtx.Now = &ops, r.Source(), time.Now()
+		c.Layout(gtx)
+		for {
+			ev, ok := gtx.Event(key.Filter{Name: "L", Required: key.ModAlt}, key.Filter{Name: "R", Required: key.ModAlt})
+			if !ok {
+				break
+			}
+			if e, ok := ev.(key.Event); ok && e.State == key.Press {
+				got = append(got, e.Name)
+			}
+		}
+		r.Frame(&ops)
+	}
+	frame()
+	c.Pan(300)
+	frame()
+	v := c.view
+	for _, n := range []key.Name{"L", "R"} {
+		r.Queue(key.Event{Name: n, Modifiers: key.ModAlt, State: key.Press})
+		frame()
+	}
+	if c.Mode() != scale.Normal || c.view != v {
+		t.Fatalf("the chart took its keys: mode %d, view %+v, was %+v", c.Mode(), c.view, v)
+	}
+	if !slices.Equal(got, []key.Name{"L", "R"}) {
+		t.Fatalf("the filter after the chart got %q", got)
+	}
 }
 
 func TestCtrlWheelZoomsAtThePointer(t *testing.T) {
