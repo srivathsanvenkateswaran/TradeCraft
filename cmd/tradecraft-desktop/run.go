@@ -278,6 +278,10 @@ func runWindow(w *app.Window, d *desktop) error {
 			pinch.Watch(view, func(p pinch.Event) { d.shell.Pinch(p.Factor, p.X, p.Y) })
 		case app.ConfigEvent:
 			mode = e.Config.Mode
+			if !e.Config.Focused {
+				// The release of a key that is down now goes to another window.
+				d.shell.Blur()
+			}
 		case app.FrameEvent:
 			if name, ok := modeName(mode); ok {
 				d.shell.SetWindow(dpSize(e.Size, e.Metric.PxPerDp), name)

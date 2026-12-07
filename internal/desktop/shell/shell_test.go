@@ -12,11 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"gioui.org/io/key"
 	"gioui.org/layout"
 
 	"tradecraft/internal/desktop/chart"
-	"tradecraft/internal/desktop/chart/scale"
 	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/desktop/kit/kittest"
 	"tradecraft/internal/series"
@@ -142,6 +140,8 @@ type testShell struct {
 	data  *fakeData
 	store *state.Store
 	mem   *memPrefs // the PrefsStore
+	// under, when set, is laid out in every frame before the shell, under it: a test's own widgets.
+	under func(gtx layout.Context)
 }
 
 // newTestShell opens a real state.Store on a temp folder holding stateJSON (none when it is ""), and a shell
@@ -178,7 +178,12 @@ func openTestShell(t *testing.T, stateJSON string, prefs *memPrefs, size image.P
 		},
 	})
 	t.Cleanup(ts.Close)
-	ts.w = kittest.New(t, size, scale, func(gtx layout.Context) { ts.Layout(gtx) })
+	ts.w = kittest.New(t, size, scale, func(gtx layout.Context) {
+		if ts.under != nil {
+			ts.under(gtx)
+		}
+		ts.Layout(gtx)
+	})
 	return ts
 }
 
@@ -240,19 +245,13 @@ func TestShellRegions(t *testing.T) {
 	}
 }
 
-// The chart doesn't read its shortcuts: the shell does (Task 23), and never while a text field has the
+// The chart doesn't read its shortcuts: the shell does (keys.go), and never while a text field has the
 // keyboard.
 func TestTheShellTakesTheChartsShortcuts(t *testing.T) {
 	s, w, data := newTestShell(t, "")
 	waitForLoad(t, s, w, data)
 	if s.chart.Shortcuts {
 		t.Fatal("the chart reads its own shortcuts")
-	}
-	for _, k := range []key.Name{"L", "P", "I"} {
-		w.Press(k, key.ModAlt)
-	}
-	if s.chart.Mode() != scale.Normal || s.chart.Inverted() {
-		t.Errorf("after ⌥L, ⌥P and ⌥I the chart is %v, inverted %v", s.chart.Mode(), s.chart.Inverted())
 	}
 }
 

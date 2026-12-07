@@ -1,0 +1,197 @@
+package shell
+
+import (
+	"image"
+
+	"gioui.org/io/event"
+	"gioui.org/io/key"
+	"gioui.org/io/pointer"
+	"gioui.org/layout"
+	"gioui.org/op/clip"
+
+	"tradecraft/internal/desktop/chart/scale"
+	"tradecraft/internal/desktop/kit"
+	"tradecraft/internal/state"
+)
+
+// command is what a shortcut does.
+type command uint8
+
+const (
+	cmdLog       command = iota // log scale on or off, saved in the pane's log
+	cmdPercent                  // percent scale on or off
+	cmdInvert                   // the scale upside down or back
+	cmdResetView                // back to the latest bars with auto scale
+)
+
+// bindings is every shortcut of the app: the one table tooltips and menus print from. Web is false for a
+// shortcut that a browser keeps for itself (⌘T, ⌘W, ⌘L, ⌘N and their Ctrl forms); none of 1b's is one.
+var bindings = []struct {
+	Keys kit.Shortcut
+	Cmd  command
+	Web  bool
+}{
+	{kit.Shortcut{Mods: key.ModAlt, Key: "L"}, cmdLog, true},
+	{kit.Shortcut{Mods: key.ModAlt, Key: "P"}, cmdPercent, true},
+	{kit.Shortcut{Mods: key.ModAlt, Key: "I"}, cmdInvert, true},
+	{kit.Shortcut{Mods: key.ModAlt, Key: "R"}, cmdResetView, true},
+}
+
+// keys is what the shell keeps for reading keys.
+type keys struct {
+	// held is the key of the shortcut that is down. AppKit and browsers repeat a held key's press, and only
+	// the first one counts.
+	held key.Name
+	// letter and digit get the letters A to Z and the digits 0 to 9 typed on the window, with or without
+	// Shift: symbol search (Task 26) and the change-interval box (Task 27). Without one, those keys aren't read.
+	letter, digit func(string)
+	filters       []event.Filter // what readKeys reads; nil when it has to be made again
+	press         byte           // its address is the tag of the handler for presses on the chart
+}
+
+// readKeys reads the keys the window has for the shell: the shortcuts, letters and digits. It is the first
+// thing in Layout.
+//
+// It asks the FocusSet once, before the first key, and doesn't again in the frame. A field that gets the
+// focus in the middle of the frame, as symbol search's does at the first letter, gets text from the next
+// frame on; the keys of this one are still the shell's, and its handlers put them in with TextField.Insert.
+// While a field has the focus, or a popup is open, it reads nothing: the field types the letters, the popup
+// takes Esc, and no shortcut fires under a dialog or a menu.
+//
+// It reads one filter per key and none with an empty name, which would take every key. In a browser Gio
+// reports the Back button as a key, and when a filter takes it, sends the browser forward again.
+func (s *Shell) readKeys(gtx layout.Context) {
+	if s.focus.Typing(gtx) || s.host.Any() {
+		s.keys.held = ""
+		return
+	}
+	if s.keys.filters == nil {
+		s.keys.filters = s.keyFilters()
+	}
+	for {
+		ev, ok := gtx.Event(s.keys.filters...)
+		if !ok {
+			return
+		}
+		if e, ok := ev.(key.Event); ok {
+			s.key(e)
+		}
+	}
+}
+
+// keyFilters is what readKeys reads.
+func (s *Shell) keyFilters() []event.Filter {
+	var fs []event.Filter
+	for _, b := range bindings {
+		if b.Web || !s.cfg.Web {
+			fs = append(fs, key.Filter{Name: key.Name(b.Keys.Key), Required: b.Keys.Mods})
+		}
+	}
+	// When ⌥ goes up before the letter, macOS sends the letter's release without ⌥, which the shortcut's
+	// filter doesn't match. The release of ⌥ ends the press then.
+	fs = append(fs, key.Filter{Name: key.NameAlt, Optional: key.ModAlt | key.ModCtrl | key.ModShift | key.ModCommand | key.ModSuper})
+	add := func(from, to rune) {
+		for r := from; r <= to; r++ {
+			fs = append(fs, key.Filter{Name: key.Name(r), Optional: key.ModShift})
+		}
+	}
+	if s.keys.letter != nil {
+		add('A', 'Z')
+	}
+	if s.keys.digit != nil {
+		add('0', '9')
+	}
+	return fs
+}
+
+// key does what e asks for.
+func (s *Shell) key(e key.Event) {
+	if e.State == key.Release {
+		if e.Name == s.keys.held || e.Name == key.NameAlt {
+			s.keys.held = ""
+		}
+		return
+	}
+	// As every key does on TradingView. The kit's widgets hide the tooltip for the keys they read; the
+	// host can't see those that the shell reads.
+	s.host.HideTip()
+	for _, b := range bindings {
+		if key.Name(b.Keys.Key) == e.Name && b.Keys.Mods == e.Modifiers && (b.Web || !s.cfg.Web) {
+			if e.Name != s.keys.held {
+				s.keys.held = e.Name
+				s.run(b.Cmd)
+			}
+			return
+		}
+	}
+	if e.Modifiers&^key.ModShift != 0 || len(e.Name) != 1 {
+		return
+	}
+	switch c := e.Name[0]; {
+	case 'A' <= c && c <= 'Z' && s.keys.letter != nil:
+		s.keys.letter(string(e.Name))
+	case '0' <= c && c <= '9' && s.keys.digit != nil:
+		s.keys.digit(string(e.Name))
+	}
+}
+
+// run does c to the chart on screen.
+func (s *Shell) run(c command) {
+	switch c {
+	case cmdLog:
+		s.chart.ToggleMode(scale.Log)
+		s.setLog(s.chart.Mode() == scale.Log)
+	case cmdPercent:
+		// Percent takes the place of log, also in the state.
+		s.chart.ToggleMode(scale.Percent)
+		s.setLog(false)
+	case cmdInvert:
+		s.chart.SetInverted(!s.chart.Inverted())
+	case cmdResetView:
+		s.chart.ResetView()
+	}
+}
+
+// setLog writes the pane's log, when it changes. Percent and inverted are kept in the chart only, until
+// Task 48 gives them keys in the state.
+func (s *Shell) setLog(on bool) {
+	if on == s.shown.Log {
+		return
+	}
+	s.change(func(_ *state.State, p *state.Pane) { p.Log = &on })
+}
+
+// Blur tells the shell that the window, or the page, lost the keyboard. The release of a key that is down
+// then goes elsewhere, so the shell forgets the held key. On the desktop the window loop calls it when
+// app.ConfigEvent has Focused false. In a browser Gio's Focused is about its hidden text area, not the
+// page, so the page's own blur event calls it (stage 1c).
+func (s *Shell) Blur() { s.keys.held = "" }
+
+// onLetter has fn called with each letter A to Z typed on the window, without a field or popup that takes it.
+// Shift+E is "E" too.
+func (s *Shell) onLetter(fn func(letter string)) { s.keys.letter, s.keys.filters = fn, nil }
+
+// onDigit has fn called with each digit 0 to 9 typed on the window, as onLetter does for letters.
+func (s *Shell) onDigit(fn func(digit string)) { s.keys.digit, s.keys.filters = fn, nil }
+
+// pressOnChart takes the keyboard from a text field when the chart, at r, gets a press, as a click outside
+// a field does on a web page: somebody who clicks the interval field, then the chart, and presses ⌥L gets
+// the log scale. Buttons do the same for their presses. Its handler is above the chart's and lets the
+// press through to it.
+func (s *Shell) pressOnChart(gtx layout.Context, r image.Rectangle) {
+	tag := &s.keys.press
+	for {
+		ev, ok := gtx.Event(pointer.Filter{Target: tag, Kinds: pointer.Press})
+		if !ok {
+			break
+		}
+		if _, ok := ev.(pointer.Event); ok {
+			gtx.Execute(key.FocusCmd{})
+		}
+	}
+	pass := pointer.PassOp{}.Push(gtx.Ops)
+	area := clip.Rect(r).Push(gtx.Ops)
+	event.Op(gtx.Ops, tag)
+	area.Pop()
+	pass.Pop()
+}

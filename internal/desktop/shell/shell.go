@@ -86,6 +86,8 @@ type Shell struct {
 	pinchMu sync.Mutex
 	pinches []pinchStep
 
+	keys keys // keys.go
+
 	closeOnce sync.Once
 }
 
@@ -127,6 +129,7 @@ func New(cfg Config) *Shell {
 
 // Layout lays out a frame: the regions, then the popups over them.
 func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
+	s.readKeys(gtx)
 	size := gtx.Constraints.Max
 	s.regions = regionsOf(gtx, size)
 	if s.dirty.Load() {

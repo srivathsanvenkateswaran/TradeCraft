@@ -453,6 +453,18 @@ Confirmed by pressing them on the chart (macOS; Option = Alt):
 
 The shortcut drawer is a 704-wide panel on the right (x 736, full height, padding 66 80 66 100) with a breadcrumb, title 600 24px/28px, a "Find shortcut" field and collapsible sections: **Chart · Indicators and drawings · Watchlist · Screener · Pine Script® Editor · Trading · Alerts** (167 entries). Chart entries include: Quick search ⌘K; Open indicators /; Open data window ⌥D; Load chart layout . ; Save chart layout ⌘S; Change symbol (any letter); Change interval (any number or ,); Move 1 bar ← / →; Zoom in/out ⌘↑ / ⌘↓; Move further ⌥← / ⌥→; First/last bar ⌥⇧← / ⌥⇧→; Undo ⌘Z; Redo ⌘Y; Toggle maximize chart ⌥↵; Add alert ⌥A; Go to date ⌥G; Text note ⌥N; Save chart image ⌥⌘S; Copy chart image ⇧⌘S; Reset chart view ⌥R; Invert ⌥I; Log ⌥L; Percent ⌥P; Add to watchlist ⌥W; Fullscreen ⇧F; Hide all drawings ⌘⌥H; Trendline ⌥T; Horizontal line ⌥H; Horizontal ray ⌥J.
 
+### 12.1 Keys
+
+Not measured yet (2026-12-07): Task 23 ran without a browser. The shell does what a web page does and what the plan asks, and the owner or a later measuring task checks it on tradingview.com.
+
+| Question | 1b does | Seen |
+|---|---|---|
+| With the cursor in symbol search's field, a click on the chart: does the dialog close? | yes: the dialog is modal, and a press outside a modal popup closes it without reaching the chart | not measured |
+| Does the next ⌥L then toggle the log scale? | yes: no field has the keyboard after the click | not measured |
+| A press on the chart while a field outside a dialog (the interval field) has the cursor | the field gives the keyboard up, as on any web page | not measured |
+| ⌥L held down | toggles once; the next press after the release toggles again | not measured |
+| ⌥L, then Option let go before L | the next ⌥L toggles again | not measured |
+
 ---
 
 ## 13. Layout (regions of the window)
