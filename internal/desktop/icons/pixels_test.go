@@ -123,8 +123,10 @@ func TestCrossingLinesAreSolid(t *testing.T) {
 // cross's lines are in the icon's colour for as many pixels as the stroke is wide, and the pixels next
 // to them are the panel's.
 func TestStraightLinesAreSharp(t *testing.T) {
+	// Within 2: the light theme's line is black, and next to black a step of 255 is so little of a pixel
+	// that Mesa's full pixels of it are {2 2 2}.
 	near := func(a color.RGBA, b color.NRGBA) bool {
-		return max(a.R, b.R)-min(a.R, b.R) <= 1 && max(a.G, b.G)-min(a.G, b.G) <= 1 && max(a.B, b.B)-min(a.B, b.B) <= 1
+		return max(a.R, b.R)-min(a.R, b.R) <= 2 && max(a.G, b.G)-min(a.G, b.G) <= 2 && max(a.B, b.B)-min(a.B, b.B) <= 2
 	}
 	for _, tokens := range []theme.Tokens{theme.Light, theme.Dark} {
 		for _, tc := range []struct {
