@@ -24,7 +24,7 @@ To use the desktop app (preview) instead of a browser tab, run it from the same 
 go run ./cmd/tradecraft-desktop
 ```
 
-It opens a window on the same `data/` folder and serves the browser version from the same process, on http://localhost:3777 or the next free port, for as long as the window is open. The browser and the window show the same symbol, interval and chart type, and a change in one reaches the other. The app doesn't print that address; it is the `url` in `data/tradecraft-app.json`. If `bin/tradecraft` already runs on the folder, the app shows a small "already running" window instead of a second chart.
+It opens a window on the same `data/` folder and serves the browser version from the same process, on http://localhost:3777 or the next free port, for as long as the window is open. The browser and the window show the same symbol, interval and chart type. A change in the browser reaches the window at once; the browser shows the window's changes after a reload, and until then a change in that tab saves its own symbol, interval, type and settings over the window's. The app doesn't print that address; it is the `url` in `data/tradecraft-app.json`. If `bin/tradecraft` already runs on the folder, the app shows a small "already running" window instead of a second chart.
 
 Earlier versions looked only at the folder you started them from. A copied binary that you start from a folder outside a checkout used to keep its data in `data` there, and now uses the config folder. To go on with that data, set `TRADECRAFT_ROOT` to the folder that has `data` in it, or move the binary next to `data`.
 
@@ -70,7 +70,7 @@ The window has TradingView's header and, under it, the chart:
 - The starred intervals sit next to it. The interval menu lists seconds, minutes, hours and days, and a star in it adds or removes a button in the header. Typing a digit (or a comma) opens the change-interval box: `4h` and Enter. The stars are saved in `state.json` and the browser version keeps them too.
 - The chart-type menu has all 15 types.
 - The dot at the right end says whether the data sources answer; hover it for the list.
-- On the chart: log, percent, indexed and inverted scales, the crosshair, the legend, volume, the last price with its bar-close countdown, and panning and zooming with a mouse, wheel or trackpad. `⌥L`, `⌥P` and `⌥I` (Alt on Windows and Linux) turn on log, percent and inverted scales, and `⌥R` resets the view. Shortcuts never fire while you type in a field.
+- On the chart: log, percent and inverted scales, the crosshair, the legend, volume, the last price with its bar-close countdown, and panning and zooming with a mouse, wheel or trackpad. `⌥L`, `⌥P` and `⌥I` (Alt on Windows and Linux) turn on log, percent and inverted scales, and `⌥R` resets the view. Shortcuts never fire while you type in a field.
 
 Both themes use TradingView's current colours, read off tradingview.com. A load that fails or returns no bars says why in the chart area, and the header keeps working. Not in the window yet: live prices, the watchlist, indicators, the drawing toolbar and the bottom bar, which are the rest of stage 1b and the stages after it.
 
