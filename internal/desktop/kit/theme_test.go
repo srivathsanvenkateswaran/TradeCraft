@@ -12,6 +12,7 @@ import (
 	"gioui.org/unit"
 
 	"tradecraft/internal/desktop/fonts"
+	"tradecraft/internal/desktop/kit/kittest"
 	"tradecraft/internal/desktop/theme"
 )
 
@@ -92,5 +93,29 @@ func TestSmallTextUsesSmallWeight(t *testing.T) {
 	}
 	if b, s2 := normal.Measure(gtx, s, Body), normal.Measure(gtx, s, Strong); s2.X <= b.X {
 		t.Errorf("Strong is %d px wide and Body %d", s2.X, b.X)
+	}
+}
+
+// A test finds a label by its whole text, at the place and with the size that Label returns.
+func TestLabelIsFoundWhereItIs(t *testing.T) {
+	th := NewTheme(theme.Dark, shaper)
+	const long = "A name that is longer than its column"
+	var sizes [2]image.Point
+	w := kittest.New(t, image.Pt(400, 200), 2, func(gtx layout.Context) {
+		gtx.Constraints = layout.Constraints{Max: image.Pt(100, 200)}
+		for i, s := range []string{"Volume", long} {
+			at := op.Offset(image.Pt(30, 20+60*i)).Push(gtx.Ops)
+			sizes[i] = th.Label(gtx, s, Body, th.Text).Size
+			at.Pop()
+		}
+	})
+	if got := w.Texts(); len(got) != 2 {
+		t.Errorf("the texts are %v, want two", got)
+	}
+	for i, s := range []string{"Volume", long} {
+		min := image.Pt(30, 20+60*i)
+		if got, ok := w.Find(s); !ok || got != (image.Rectangle{Min: min, Max: min.Add(sizes[i])}) {
+			t.Errorf("%q is at %v, %v, want a size of %v at %v", s, got, ok, sizes[i], min)
+		}
 	}
 }

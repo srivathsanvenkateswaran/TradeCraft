@@ -7,8 +7,11 @@ import (
 	"image/color"
 	"testing"
 
+	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/paint"
+	"gioui.org/text"
+	"gioui.org/widget"
 
 	"tradecraft/internal/desktop/goldentest"
 	"tradecraft/internal/desktop/theme"
@@ -20,16 +23,17 @@ func TestShadowIsLikeTheBrowsers(t *testing.T) {
 	card := image.Rect(60, 60, 340, 220)
 	for _, tc := range []struct {
 		tokens theme.Tokens
+		tol    uint8     // the dark shadow has only 7 steps
 		below  [11]uint8 // every 4 px down from the middle of the card's bottom
 		left   [9]uint8  // every 4 px to the left from the middle of the shadow's side
 		corner [9]uint8  // every 4 px away from the shadow's bottom left corner, starting 4 px inside it
 	}{
 		{
-			theme.Dark, [11]uint8{16, 17, 18, 19, 20, 21, 21, 22, 22, 23, 23},
+			theme.Dark, 1, [11]uint8{16, 17, 18, 19, 20, 21, 21, 22, 22, 23, 23},
 			[9]uint8{18, 19, 20, 21, 21, 22, 22, 23, 23}, [9]uint8{20, 21, 22, 22, 23, 23, 23, 23, 23},
 		},
 		{
-			theme.Light, [11]uint8{230, 233, 237, 241, 244, 247, 249, 251, 253, 254, 254},
+			theme.Light, 2, [11]uint8{230, 233, 237, 241, 244, 247, 249, 251, 253, 254, 254},
 			[9]uint8{237, 241, 244, 247, 249, 251, 253, 254, 254}, [9]uint8{243, 247, 250, 252, 253, 254, 255, 255, 255},
 		},
 	} {
@@ -43,7 +47,7 @@ func TestShadowIsLikeTheBrowsers(t *testing.T) {
 			check := func(where string, want []uint8, at func(i int) image.Point) {
 				for i, w := range want {
 					p := at(i).Mul(scale)
-					if got := img.RGBAAt(p.X, p.Y).G; max(got, w)-min(got, w) > 2 {
+					if got := img.RGBAAt(p.X, p.Y).G; max(got, w)-min(got, w) > tc.tol {
 						t.Errorf("%s at %dx, %s: %v is %d, the browser's is %d", th.Name, scale, where, p, got, w)
 					}
 				}
@@ -129,6 +133,45 @@ func TestTinyShapes(t *testing.T) {
 						t.Fatalf("%s of %v: (%d,%d) is filled: %v", name, r, x, y, on)
 					}
 				}
+			}
+		}
+	}
+}
+
+// The text has the pixels of Gio's own label, also where it is cut off and where it has more than one path.
+func TestLabelPixelsAreLikeGios(t *testing.T) {
+	const s = "EMA 200 of the average of high, low and close, 1 day"
+	th := NewTheme(theme.Dark, shaper)
+	size := image.Pt(800, 60)
+	for _, scale := range []float32{1, 1.5, 2} {
+		for _, width := range []int{780, 150} {
+			render := func(label func(gtx layout.Context)) *image.RGBA {
+				gtx := testContext(image.Pt(width, 1<<20), scale)
+				paint.Fill(gtx.Ops, th.Bg)
+				label(gtx)
+				return goldentest.Render(t, gtx.Ops, size)
+			}
+			var base int
+			got := render(func(gtx layout.Context) {
+				defer op.Offset(image.Pt(7, 11)).Push(gtx.Ops).Pop()
+				d := th.Label(gtx, s, Body, th.Text)
+				base = 11 + d.Size.Y - d.Baseline
+			})
+			want := render(func(gtx layout.Context) {
+				m := op.Record(gtx.Ops)
+				paint.ColorOp{Color: th.Text}.Add(gtx.Ops)
+				col := m.Stop()
+				m = op.Record(gtx.Ops)
+				d := widget.Label{MaxLines: 1, WrapPolicy: text.WrapGraphemes}.Layout(gtx, th.Shaper, th.Font, 13, s, col)
+				call := m.Stop()
+				defer op.Offset(image.Pt(7, base-(d.Size.Y-d.Baseline))).Push(gtx.Ops).Pop()
+				call.Add(gtx.Ops)
+			})
+			if bad, _ := goldentest.Diff(want, got, 0); bad > 0 {
+				t.Errorf("%gx in %d px: %d pixels differ", scale, width, bad)
+			}
+			if ink, _ := goldentest.Diff(render(func(layout.Context) {}), got, 0); ink < 300 {
+				t.Errorf("%gx in %d px: the text has only %d pixels", scale, width, ink)
 			}
 		}
 	}

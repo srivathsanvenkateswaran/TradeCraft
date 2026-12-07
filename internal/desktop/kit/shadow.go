@@ -28,6 +28,10 @@ const (
 // the card covers it. Each is only drawn around the next one, with the alpha in the middle between their
 // edges: on top of each other, most of them would darken a dark background by less than one of its 255
 // steps and so not at all.
+//
+// The colours are right over the window's background and fills like it, such as panels. Over others they
+// are off, as Gio blends in linear light: a solid candle beside the card is up to about 15 of 255 lighter
+// than in the browser, and up to about 20 in the 4 dp just below a card of the dark theme.
 func Shadow(gtx layout.Context, th *Theme, r image.Rectangle, radius int) {
 	const sigma = shadowBlur / 2
 	r = r.Add(image.Pt(0, gtx.Dp(shadowDown)))
