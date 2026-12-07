@@ -53,9 +53,10 @@ func (c *Chart) lastPrice(gtx layout.Context, f *frame) {
 // countdown is the time until the last bar closes, for the row under the last price. There is none
 // when the bar has closed, and when the chart doesn't show the last bar's price: it is scrolled back,
 // or the price is above or below the plot. With the types that are rebuilt it is the raw bar's close
-// that counts. Kagi and point & figure never have one, as on TradingView.
+// that counts. Kagi and point & figure never have one, as on TradingView. Neither has a plot that is too
+// low for both rows, where it would push the price out.
 func (c *Chart) countdown(f *frame) (string, bool) {
-	if c.disp.typ == Kagi || c.disp.typ == PointFigure {
+	if c.disp.typ == Kagi || c.disp.typ == PointFigure || f.plot.Dy() < 2*f.tagRows(0) {
 		return "", false
 	}
 	i := len(c.disp.bars) - 1

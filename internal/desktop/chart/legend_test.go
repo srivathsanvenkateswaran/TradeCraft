@@ -220,7 +220,7 @@ func TestLegendHasTheBarsColour(t *testing.T) {
 					t.Errorf("%s: bar %d is %v", typ.ID(), i, col)
 				}
 			case Baseline:
-				if col == Dark.Up != (c.disp.bars[i].Close >= f.basePrice()) {
+				if col == Dark.Up != (c.disp.bars[i].Close >= f.middlePrice()) {
 					t.Errorf("%s: bar %d is %v", typ.ID(), i, col)
 				}
 			}

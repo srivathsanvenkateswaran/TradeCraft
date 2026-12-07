@@ -456,6 +456,39 @@ func TestLabelsDontOverlap(t *testing.T) {
 	}
 }
 
+// In a plot that is too low for both rows there is no countdown, and the price's row is all in it.
+func TestNoCountdownInATinyPlot(t *testing.T) {
+	for _, ratio := range []float32{1, 1.5, 2} {
+		seen := map[bool]bool{}
+		for h := 18; h < 60; h++ { // dp
+			c := newClockChart("1h", 40*time.Minute)
+			gtx := testContext()
+			gtx.Metric.PxPerDp, gtx.Metric.PxPerSp = ratio, ratio
+			gtx.Constraints = layout.Exact(image.Pt(int(800*ratio), int(math.Ceil((float64(h)+timeAxisHeight)*float64(ratio)))))
+			layoutIn(c.Chart, &c.r, &c.ops, gtx)
+			f := &c.last
+			_, ticks := c.r.WakeupTime()
+			rows, below := f.tagRows(0), 0.0
+			if ticks {
+				rows, below = 2*rows, f.countdownHeight()
+			}
+			fits := f.plot.Dy() >= 2*f.tagRows(0)
+			if seen[ticks] = true; ticks != fits || (c.text() != "") != fits {
+				t.Errorf("%g×, %d px high: countdown %q, next frame %v", ratio, f.plot.Dy(), c.text(), ticks)
+			}
+			for y := -5.0; y <= f.plotH+5; y++ {
+				p, _ := f.placeLabels(y, nan, below)
+				if top := f.priceTagBox(p, 0, 0).Min.Y; top < -2 || top+rows > f.plot.Dy()+2 { // the library lets it stick out a little
+					t.Errorf("%g×, %d px high: a label for %v dp has the rows %d to %d", ratio, f.plot.Dy(), y, top, top+rows)
+				}
+			}
+		}
+		if len(seen) != 2 {
+			t.Errorf("%g×: countdown %v", ratio, seen)
+		}
+	}
+}
+
 // The last price's label is where it would be without the volume, for every pair of places, and the two
 // never overlap where the price's shows. The volume label only moves if they would.
 func TestVolumeLabelGivesWay(t *testing.T) {

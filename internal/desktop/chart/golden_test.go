@@ -528,7 +528,7 @@ func TestTranslucentPixelsMatchTheBrowserInFills(t *testing.T) {
 				grid := image.NewGray(f.plot)
 				lines := c.batch.grid
 				if tc.typ == Baseline {
-					lines = slices.Concat(lines, c.batch.level)
+					lines = slices.Concat(lines, c.batch.middle)
 				}
 				for _, r := range lines {
 					draw.Draw(grid, image.Rect(r.x0, r.y0, r.x1, r.y1), image.White, image.Point{}, draw.Src)
@@ -635,7 +635,7 @@ func TestBaselinePixels(t *testing.T) {
 			for dx := range 8 {
 				want := th.Bg
 				if (x+dx)%4 < 2 {
-					want = th.BaselineLevel
+					want = th.BaselineMiddle
 				}
 				for _, y := range []int{int(mid) - 1, int(mid)} {
 					if got := img.RGBAAt(x+dx, y); !near(got, rgba(want), 2) {
@@ -1144,7 +1144,7 @@ func TestStripsDrawLikeOnePath(t *testing.T) {
 					bands = b.bands
 					level := float32(f.plot.Dy())
 					if typ == Baseline {
-						y, _ := f.baseline()
+						y, _ := f.middle()
 						level = float32(y)
 					}
 					paths = nil

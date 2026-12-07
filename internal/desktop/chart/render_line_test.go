@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"image"
 	"image/color"
 	"math"
 	"reflect"
@@ -11,6 +12,8 @@ import (
 	"testing"
 
 	"gioui.org/f32"
+	"gioui.org/io/input"
+	"gioui.org/layout"
 	"gioui.org/op"
 
 	"tradecraft/internal/desktop/chart/dash"
@@ -619,7 +622,7 @@ func TestLineFamilyBodyFollowsItsColours(t *testing.T) {
 		{"BaseTopFill2", Baseline, func(c *Chart) { c.Theme.BaseTopFill2 = grey }},
 		{"BaseBotFill1", Baseline, func(c *Chart) { c.Theme.BaseBotFill1 = grey }},
 		{"BaseBotFill2", Baseline, func(c *Chart) { c.Theme.BaseBotFill2 = grey }},
-		{"BaselineLevel", Baseline, func(c *Chart) { c.Theme.BaselineLevel = grey }},
+		{"BaselineMiddle", Baseline, func(c *Chart) { c.Theme.BaselineMiddle = grey }},
 		{"the base's price", Baseline, func(c *Chart) { // the last price is under it now
 			c.SetAutoScale(false)
 			c.manual.Min, c.manual.Max = c.manual.Min+5000, c.manual.Max+5000
@@ -648,9 +651,13 @@ func TestBaselineIsInTheMiddle(t *testing.T) {
 	seen := map[[2]bool]int{} // by inverted and whether the last price is above the base's
 	for _, mode := range allModes {
 		for _, inverted := range []bool{false, true} {
-			c, frame := typeChart(Baseline, fixtureBars(t, 3000))
+			c, _ := typeChart(Baseline, fixtureBars(t, 3000))
 			c.SetMode(mode)
 			c.SetInverted(inverted)
+			var r input.Router
+			var ops op.Ops
+			gtx := testContext()
+			frame := func() { layoutIn(c, &r, &ops, gtx) }
 			frame()
 			manual := func(by float64) func() { // moves the prices by that part of the range
 				return func() {
@@ -670,16 +677,21 @@ func TestBaselineIsInTheMiddle(t *testing.T) {
 				{"lower prices", manual(-0.6)},
 				{"higher prices", manual(1.2)},
 				{"reset", c.ResetView},
+				{"another height", func() { gtx.Constraints = layout.Exact(image.Pt(1600, 701)) }},
 			} {
+				before, builds := c.last, c.bodyBuilds
 				step.do()
 				frame()
 				f := &c.last
+				if step.name == "another height" && (f.view != before.view || f.ps.Range() != before.ps.Range() || f.plot.Dy() == before.plot.Dy() || c.bodyBuilds != builds+1) {
+					t.Errorf("mode %d, inverted %v: from %d to %d px, the body was built %d times", mode, inverted, before.plot.Dy(), f.plot.Dy(), c.bodyBuilds-builds)
+				}
 				name := fmt.Sprintf("mode %d, inverted %v, %s", mode, inverted, step.name)
 				h := f.plot.Dy()
-				if y, row := f.baseline(); y != float64(h)/2 || row != (h+1)/2 && row != h/2 {
+				if y, row := f.middle(); y != float64(h)/2 || row != (h+1)/2 && row != h/2 {
 					t.Fatalf("%s: the base is at %v and from row %d on, the plot is %d px high", name, y, row, h)
 				}
-				if y := f.ps.Y(f.basePrice()); math.Abs(y-f.plotH/2) > 1e-6 {
+				if y := f.ps.Y(f.middlePrice()); math.Abs(y-f.plotH/2) > 1e-6 {
 					t.Errorf("%s: the base's price is at %v of %v dp", name, y, f.plotH)
 				}
 				for _, pts := range c.batch.above {
@@ -697,24 +709,26 @@ func TestBaselineIsInTheMiddle(t *testing.T) {
 					}
 				}
 				last := c.disp.bars[f.lineIdx].Close
-				over := last > f.basePrice()
+				over := last > f.middlePrice()
 				seen[[2]bool{inverted, over}]++
 				want := Dark.Down
 				if over {
 					want = Dark.Up
 				}
 				if got := c.barColor(f, f.lineIdx); got != want {
-					t.Errorf("%s: the last price %v is %v, the base is at %v", name, last, got, f.basePrice())
+					t.Errorf("%s: the last price %v is %v, the base is at %v", name, last, got, f.middlePrice())
 				}
 				if above := f.ps.Y(last) < f.plotH/2; above != (over != inverted) {
 					t.Errorf("%s: the last price is above the base %v, on screen %v", name, over, above)
 				}
 				if c.auto {
-					l, lineFrame := typeChart(Line, fixtureBars(t, 3000))
+					l, _ := typeChart(Line, fixtureBars(t, 3000))
 					l.SetMode(mode)
 					l.SetInverted(inverted)
 					l.view, l.fresh = c.view, false
-					if lineFrame(); l.last.ps != f.ps {
+					var r input.Router
+					var ops op.Ops
+					if layoutIn(l, &r, &ops, gtx); l.last.ps != f.ps {
 						t.Errorf("%s: the scale is %v, a line's %v", name, f.ps, l.last.ps)
 					}
 				}
@@ -733,7 +747,7 @@ func TestBaselineIsInTheMiddle(t *testing.T) {
 }
 
 // The base line is dots of 1 dp with as much between them, across the plot.
-func TestBaselineLevelLine(t *testing.T) {
+func TestBaselineMiddleLine(t *testing.T) {
 	for _, ratio := range []float32{1, 1.5, 2} {
 		c, _ := typeChart(Baseline, fixtureBars(t, 400))
 		f := frameAt(t, c, 5, 8, ratio)
@@ -741,18 +755,18 @@ func TestBaselineLevelLine(t *testing.T) {
 		c.drawLine(&ops, f)
 		lw := f.lineWidth()
 		y := mathRound(f.plotH/2*f.ratio) - lw/2
-		for i, r := range c.batch.level {
+		for i, r := range c.batch.middle {
 			x := 2 * i * lw
 			if want := (rect{x, y, min(x+lw, f.plot.Dx()), y + lw}); r != want {
 				t.Fatalf("%g×, dot %d: %v, want %v", ratio, i, r, want)
 			}
 		}
-		if n, w := len(c.batch.level), f.plot.Dx(); n != (w+2*lw-1)/(2*lw) {
+		if n, w := len(c.batch.middle), f.plot.Dx(); n != (w+2*lw-1)/(2*lw) {
 			t.Errorf("%g×: %d dots in %d px", ratio, n, w)
 		}
 	}
-	if Dark.BaselineLevel != theme.Hex("#8c8c8c") || Light.BaselineLevel != theme.Hex("#8c8c8c") {
-		t.Errorf("its colour is %v and %v", Dark.BaselineLevel, Light.BaselineLevel)
+	if Dark.BaselineMiddle != theme.Hex("#8c8c8c") || Light.BaselineMiddle != theme.Hex("#8c8c8c") {
+		t.Errorf("its colour is %v and %v", Dark.BaselineMiddle, Light.BaselineMiddle)
 	}
 }
 
@@ -761,7 +775,7 @@ func TestBaselineRow(t *testing.T) {
 	for h, want := range map[int]int{100: 50, 101: 50, 572: 286, 1145: 572} {
 		f := &frame{}
 		f.plot.Max.Y = h
-		if y, row := f.baseline(); y != float64(h)/2 || row != want {
+		if y, row := f.middle(); y != float64(h)/2 || row != want {
 			t.Errorf("%d px: %v and row %d, want %v and %d", h, y, row, float64(h)/2, want)
 		}
 	}
