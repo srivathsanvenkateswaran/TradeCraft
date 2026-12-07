@@ -2,6 +2,7 @@ package live
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"time"
 
@@ -66,6 +67,10 @@ type Feed struct {
 	deps       Deps
 	out        func(Update)
 
+	// lastPoll is the bars the last poll handed out since the feed started polling, which an equal poll
+	// doesn't hand out again. Only the feed's own goroutine uses it.
+	lastPoll []series.Candle
+
 	cancel  context.CancelFunc
 	done    chan struct{}
 	mu      sync.Mutex // held while out runs, so that Stop knows out won't be called again
@@ -88,8 +93,8 @@ type Feed struct {
 // time the machine was awake, so the 60 s of silence would only start counting after the wake. The silence
 // rule and this one are the desktop's own; the browser is told when the machine wakes.
 //
-// Poll: every p.Every, the last five bars from d.Candles go out together. A poll that fails, or has no
-// bars, sends nothing, and the next tries again.
+// Poll: every p.Every, the last five bars from d.Candles go out together. A poll that fails, has no bars,
+// or has the same bars as the poll before it, sends nothing, and the next tries again.
 func Start(ctx context.Context, symbol, tf string, p Plan, d Deps, out func(Update)) *Feed {
 	if d.Now == nil {
 		d.Now = time.Now
@@ -242,6 +247,7 @@ func (f *Feed) stream(ctx context.Context, c Conn) (woke bool) {
 // hosts are dialled on a goroutine of their own, so that polls go on while a dial waits for its timeout.
 func (f *Feed) pollUntilOpen(ctx context.Context) Conn {
 	f.emit(ctx, Update{State: Polling})
+	f.lastPoll = nil
 	backoff := retryFirst
 	tick, retry := f.deps.After(f.every()), f.deps.After(backoff)
 	var dialled chan Conn // non-nil while the hosts are being dialled
@@ -277,17 +283,20 @@ func (f *Feed) pollUntilOpen(ctx context.Context) Conn {
 // start, as in the browser, since the chart has just been loaded.
 func (f *Feed) poll(ctx context.Context) {
 	f.emit(ctx, Update{State: Polling})
+	f.lastPoll = nil
 	for f.wait(ctx, f.every()) {
 		f.pollOnce(ctx)
 	}
 }
 
-// pollOnce hands out the last bars, unless the poll fails or has none.
+// pollOnce hands out the last bars, unless the poll fails, has none, or has the same as the last poll: a
+// quiet market then costs the chart no frame.
 func (f *Feed) pollOnce(ctx context.Context) {
 	ch, err := f.deps.Candles(ctx, f.symbol, f.tf, pollBars)
-	if err != nil || len(ch.Candles) == 0 {
+	if err != nil || len(ch.Candles) == 0 || slices.Equal(ch.Candles, f.lastPoll) {
 		return
 	}
+	f.lastPoll = slices.Clone(ch.Candles)
 	f.emit(ctx, Update{Bars: ch.Candles, State: Polling})
 }
 

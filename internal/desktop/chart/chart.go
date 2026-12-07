@@ -66,6 +66,14 @@ type Chart struct {
 	// Loading draws TradingView's three loading dots after the legend while the app loads new bars, and
 	// asks for the frames that make them pulse. The app sets it; the chart draws what it has meanwhile.
 	Loading bool
+	// Wake, when set, has Heikin Ashi, Renko, line break, range bars, Kagi and point & figure rebuilt on
+	// a goroutine after AppendBar, UpdateLastBar and ReplaceSeries, which on those types make every
+	// display bar again from all raw bars (decision 17, Ruling 1b-V). The raw bars change at once; the
+	// next Layout starts one rebuild from them, however many updates came before it, and the goroutine
+	// calls Wake when it is done, from its own goroutine; the Layout after that shows the result, and
+	// the old display stays on screen meanwhile. Nil rebuilds them at once. Set it before the first
+	// update and leave it; Close ends what is under way.
+	Wake func()
 
 	status       Status    // see Status
 	loadingSince time.Time // the frame's time when Loading was first seen on, zero while it is off
@@ -118,6 +126,8 @@ type Chart struct {
 
 	bodyBuilds, scaleBuilds int // how often Layout made them, for tests
 
+	rebuilds rebuilds // rebuild.go
+
 	scratch op.Ops // for measuring text
 	batch   batch
 	grid    gridImages
@@ -148,14 +158,21 @@ func (c *Chart) SetSeries(d *Data) {
 // the mode and the manual price range stay. It is for the same symbol and timeframe loaded again, such
 // as after live data found bars missing; a new symbol or timeframe is SetSeries.
 //
-// The chart takes ownership of d and its slices, as with SetSeries.
+// The chart takes ownership of d and its slices, as with SetSeries. With Wake set, Heikin Ashi, Renko,
+// line break, range bars, Kagi and point & figure show the new bars once a goroutine has rebuilt them
+// (see Wake).
 func (c *Chart) ReplaceSeries(d *Data) {
-	if d == nil || c.data == nil {
-		c.SetSeries(d)
+	if d == nil || c.data == nil || len(c.data.Bars) == 0 {
+		c.SetSeries(d) // there is no view to keep
 		return
 	}
-	c.data, c.tf = d, series.TF{}
+	c.data = d
 	c.tf, _ = series.ParseTf(d.Tf)
+	if c.rebuildsAway() {
+		c.dropRebuilds() // one under way has the bars this replaces
+		c.markRebuild()
+		return
+	}
 	c.dataVer++
 	c.rebuild()
 }
@@ -180,6 +197,7 @@ func (c *Chart) Type() Type { return c.disp.typ }
 
 // reset builds the display of the data as type t and resets the view.
 func (c *Chart) reset(t Type) {
+	c.dropRebuilds()
 	c.dataVer++
 	c.ResetView()
 	var raw []series.Candle
@@ -269,7 +287,8 @@ func (c *Chart) setWeights(first int) {
 //
 // On Renko, line break, range bars, Kagi and point & figure, one raw bar can change any number
 // of display bars, so lineValues is ignored there. Call SetLines with values computed on the new
-// DisplayBars instead.
+// DisplayBars instead. With Wake set, those types and Heikin Ashi are rebuilt on a goroutine (see
+// Wake), and the display bars change in a later frame.
 func (c *Chart) AppendBar(b series.Candle, lineValues []float64) {
 	d := c.data
 	if d == nil {
@@ -280,7 +299,6 @@ func (c *Chart) AppendBar(b series.Candle, lineValues []float64) {
 		c.replaceBar(b, lineValues)
 		return
 	}
-	c.dataVer++
 	d.Bars = append(d.Bars, b)
 	if c.disp.typ.perRawBar() {
 		for i := range d.Lines {
@@ -291,6 +309,11 @@ func (c *Chart) AppendBar(b series.Candle, lineValues []float64) {
 			d.Lines[i].Values = append(d.Lines[i].Values, v)
 		}
 	}
+	if c.rebuildsAway() {
+		c.markRebuild()
+		return
+	}
+	c.dataVer++
 	if c.disp.typ.rebuilt() {
 		c.rebuild()
 		return
@@ -321,7 +344,6 @@ func (c *Chart) replaceBar(b series.Candle, lineValues []float64) {
 	if !ok {
 		return
 	}
-	c.dataVer++
 	d.Bars[k] = b
 	if c.disp.typ.perRawBar() {
 		for i := range d.Lines {
@@ -330,6 +352,11 @@ func (c *Chart) replaceBar(b series.Candle, lineValues []float64) {
 			}
 		}
 	}
+	if c.rebuildsAway() {
+		c.markRebuild()
+		return
+	}
+	c.dataVer++
 	if c.disp.typ.rebuilt() {
 		c.rebuild()
 		return
@@ -369,7 +396,13 @@ func (c *Chart) rebuild() {
 	if same < n || n < len(old) {
 		c.setWeights(same)
 	}
+	c.keepView(old)
+}
 
+// keepView puts the view where rebuild says, after the display bars at the times old changed.
+func (c *Chart) keepView(old []int64) {
+	times := c.disp.times
+	n := len(times)
 	v := &c.view
 	// While the display is empty, hold keeps what it had before.
 	if !c.fresh && len(old) > 0 {

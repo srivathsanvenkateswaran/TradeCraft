@@ -5,6 +5,7 @@ import (
 	"image"
 	"math"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -250,9 +251,23 @@ func TestRebuiltTypesTakeTicksOnceASecond(t *testing.T) {
 		t.Fatalf("the ticks were applied %v after the first", ts.w.Now().Sub(testStart))
 	}
 	ts.w.Advance(time.Millisecond)
-	if lastBar(ts) != b || ts.chart.BodyBuilds() != builds+1 {
-		t.Fatalf("1 s after the first tick, the last bar is %+v and the bars were drawn %d times", lastBar(ts), ts.chart.BodyBuilds()-builds)
+	if lastBar(ts) != b {
+		t.Fatalf("1 s after the first tick, the last bar is %+v", lastBar(ts))
 	}
+	// The bricks are made on a goroutine (Ruling 1b-V), which asks for the frame that shows them, unless a
+	// frame at the same moment (the countdown's) has already taken them.
+	if ts.chart.BodyBuilds() == builds {
+		select {
+		case <-ts.data.woke:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the rebuild didn't ask for a frame")
+		}
+		ts.w.Frame()
+	}
+	if got := ts.chart.BodyBuilds() - builds; got != 1 {
+		t.Fatalf("after the rebuild the bars were drawn %d times", got)
+	}
+	drainWakes(ts)
 	// Candles take each tick in its own frame.
 	ts.setType(0)
 	ts.w.Frame()
@@ -268,6 +283,7 @@ func TestRebuiltTypesTakeTicksOnceASecond(t *testing.T) {
 // drawing a jump, at most once in 30 s.
 func TestAGapReloadsTheSeries(t *testing.T) {
 	ts, f := liveShell(t, "", openBars)
+	logged := quiet(t)
 	T := lastBar(ts).Time
 	calls := len(ts.data.calls())
 	hour := int64(3600)
@@ -292,6 +308,10 @@ func TestAGapReloadsTheSeries(t *testing.T) {
 	}
 	if lastBar(ts) != tick {
 		t.Fatalf("the last bar is %+v, not the tick that came after the gap %+v", lastBar(ts), tick)
+	}
+	// The tick's state was taken once, when it came, not again when it went on the reloaded bars.
+	if n := len(slices.DeleteFunc(slices.Clone(*logged), func(l string) bool { return !strings.HasSuffix(l, ": Streaming") })); n != 1 {
+		t.Fatalf("Streaming was logged %d times: %q", n, *logged)
 	}
 
 	// Another gap 5 s later waits: the bar isn't drawn, and the chart is loaded again 30 s after the first.
@@ -332,7 +352,10 @@ func TestGap(t *testing.T) {
 		}
 		return u
 	}
+	second := series.MustParseTf("1s")
 	const T = 1_700_000_000
+	brokenFirst := poll(T, T+3600)
+	brokenFirst.Bars[0].Close = math.NaN()
 	for _, tc := range []struct {
 		name string
 		u    live.Update
@@ -344,14 +367,18 @@ func TestGap(t *testing.T) {
 		{"one bar missing", sock(T + 7200), hour, true},
 		{"February after January", sock(time.Date(2026, time.February, 1, 0, 0, 0, 0, time.UTC).Unix()), month, false},
 		{"March after January", live.Update{Bars: []series.Candle{bar(mar)}, State: live.Streaming}, month, true},
+		{"a second skipped", sock(T + 2), second, false},
+		{"two seconds skipped", sock(T + 3), second, true},
 		{"a poll that reaches back", poll(T-7200, T-3600, T, T+3600, T+7200), hour, false},
 		{"a poll from the next bar on", poll(T+3600, T+7200), hour, true},
+		{"a poll that reaches back with a broken first bar", brokenFirst, hour, false},
 	} {
 		last := int64(T)
 		if tc.tf == month {
 			last = jan
 		}
-		if got := gap(tc.u, last, tc.tf); got != tc.want {
+		kept, _ := cleanBars(slices.Clone(tc.u.Bars))
+		if got := gap(tc.u.State, tc.u.Bars[0].Time, kept, last, tc.tf); got != tc.want {
 			t.Errorf("%s: gap is %v", tc.name, got)
 		}
 	}
@@ -452,5 +479,62 @@ func TestAFeedTurnsTheDotUp(t *testing.T) {
 	ts.w.Frame()
 	if ts.header.status().level != sourcesOK {
 		t.Fatal("the first poll didn't turn the dot Up")
+	}
+	// Sources that fail stay so: the feed working doesn't say they don't.
+	ts.header.sources.Store(&sourceStatus{sourcesFailing, "failing"})
+	f.out(live.Update{State: live.Streaming})
+	ts.w.Frame()
+	if ts.header.status().level != sourcesFailing {
+		t.Fatal("Streaming hid failing sources")
+	}
+}
+
+// A poll of a quiet market brings the bars the chart has: nothing is drawn and nothing is told.
+func TestIdenticalPollsDrawNothing(t *testing.T) {
+	for _, typ := range []string{"", "renko"} {
+		ts, f := liveShell(t, typ, openBars)
+		calls := 0
+		ts.onBars(func() { calls++ })
+		d := ts.chart.Data()
+		same := slices.Clone(d.Bars[len(d.Bars)-5:])
+		builds := ts.chart.BodyBuilds()
+		for range 3 {
+			f.out(live.Update{Bars: same, State: live.Polling})
+			ts.w.Advance(3 * time.Second)
+			ts.w.Frame()
+		}
+		if ts.chart.BodyBuilds() != builds || calls != 0 {
+			t.Errorf("%q: identical polls drew the bars %d times and called onBars %d times", typ, ts.chart.BodyBuilds()-builds, calls)
+		}
+	}
+}
+
+// A feed started while one is running stops that one first.
+func TestStartingAFeedStopsTheOldOne(t *testing.T) {
+	ts, f := liveShell(t, "", openBars)
+	ts.startFeed(ts.chart.Data())
+	if !f.stopped() {
+		t.Fatal("the old feed wasn't stopped")
+	}
+	if feeds := ts.data.liveFeeds(); len(feeds) < 2 || feeds[len(feeds)-1].stopped() {
+		t.Fatal("no new feed runs")
+	}
+}
+
+// Close during a rebuild of Renko's bricks waits for it: nothing asks for a frame once Close has returned.
+func TestCloseDuringARebuild(t *testing.T) {
+	ts, f := liveShell(t, "renko", openBars)
+	f.tick(moved(lastBar(ts), 180))
+	ts.w.Frame()
+	ts.w.Advance(time.Second) // the frame that takes the tick starts the rebuild
+	ts.Close()
+	drainWakes(ts)
+	select {
+	case <-ts.data.woke:
+		t.Fatal("a frame was asked for after Close")
+	case <-time.After(100 * time.Millisecond):
+	}
+	if !f.stopped() {
+		t.Fatal("Close didn't stop the feed")
 	}
 }

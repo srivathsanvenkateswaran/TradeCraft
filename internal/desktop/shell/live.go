@@ -48,8 +48,10 @@ type liveChart struct {
 	hooks  []func()           // see onBars
 }
 
-// startFeed asks Data for a feed that keeps d, a load just applied, up to date.
+// startFeed asks Data for a feed that keeps d, a load just applied, up to date, after stopping any feed
+// there is.
 func (s *Shell) startFeed(d *chart.Data) {
+	s.stopFeed()
 	l := &s.live
 	l.mu.Lock()
 	l.gen++
@@ -116,11 +118,14 @@ func (s *Shell) applyLive(gtx layout.Context) {
 			return
 		}
 	}
-	updates = append(updates, l.queue...)
+	queue := l.queue
 	l.queue = nil
 	l.mu.Unlock()
 	l.held = time.Time{}
-	s.liveBars(gtx, updates)
+	for _, u := range queue {
+		s.liveState(u)
+	}
+	s.liveBars(gtx, append(updates, queue...))
 }
 
 // rebuiltOnUpdate is whether a live update rebuilds every display bar of chart type t from all raw bars:
@@ -128,9 +133,10 @@ func (s *Shell) applyLive(gtx layout.Context) {
 func rebuiltOnUpdate(t chart.Type) bool { return t.PriceOnly() || t == chart.RangeBars }
 
 // liveBars applies updates in the order they came. A socket bar more than a timeframe after the chart's
-// last bar, or a poll whose oldest bar is after it, means bars are missing: that update and those after
-// it wait in missing, and the chart is loaded again (reload). The rest are given to the chart, the last
-// bar for each time, oldest first.
+// last bar (two below a minute, where a second without trades has no bar), or a poll whose oldest bar
+// is after it, means bars are missing: that update and those after it wait in missing, and the chart is
+// loaded again (reload). The rest are given to the chart, the last bar for each time, oldest first,
+// leaving out those the chart has already: a quiet market's polls draw nothing.
 func (s *Shell) liveBars(gtx layout.Context, updates []live.Update) {
 	l := &s.live
 	d := s.chart.Data()
@@ -141,15 +147,15 @@ func (s *Shell) liveBars(gtx layout.Context, updates []live.Update) {
 	last := d.Bars[len(d.Bars)-1].Time
 	var bars []series.Candle
 	for _, u := range updates {
-		s.liveState(u)
-		// Bars without a price are dropped first, so that they count for no gap and no last bar. A poll's
-		// may be Data's cache, which cleanBars would write over.
-		u.Bars, _ = cleanBars(slices.Clone(u.Bars))
-		if len(u.Bars) == 0 {
+		// Bars without a price are dropped, so that they count for no gap and no last bar; a poll's
+		// oldest time still says how far back it reaches. A poll's bars may be Data's cache, which
+		// cleanBars would write over.
+		kept, _ := cleanBars(slices.Clone(u.Bars))
+		if len(kept) == 0 {
 			continue
 		}
 		missing := len(l.missing) > 0
-		if !missing && tfErr == nil && gap(u, last, tf) {
+		if !missing && tfErr == nil && gap(u.State, u.Bars[0].Time, kept, last, tf) {
 			logf("%s on %s: bars are missing after %s UTC, loading the chart again", d.Symbol, d.Tf, time.Unix(last, 0).UTC().Format(time.DateTime))
 			missing = true
 		}
@@ -157,8 +163,8 @@ func (s *Shell) liveBars(gtx layout.Context, updates []live.Update) {
 			l.missing = append(l.missing, u)
 			continue
 		}
-		bars = append(bars, u.Bars...)
-		for _, b := range u.Bars {
+		bars = append(bars, kept...)
+		for _, b := range kept {
 			last = max(last, b.Time)
 		}
 	}
@@ -169,6 +175,10 @@ func (s *Shell) liveBars(gtx layout.Context, updates []live.Update) {
 	slices.Reverse(bars)
 	slices.SortStableFunc(bars, func(a, b series.Candle) int { return cmp.Compare(a.Time, b.Time) })
 	bars = slices.CompactFunc(bars, func(a, b series.Candle) bool { return a.Time == b.Time })
+	bars = slices.DeleteFunc(bars, func(b series.Candle) bool {
+		k, ok := slices.BinarySearchFunc(d.Bars, b.Time, func(c series.Candle, t int64) int { return cmp.Compare(c.Time, t) })
+		return ok && d.Bars[k] == b
+	})
 	if len(bars) == 0 {
 		return
 	}
@@ -178,17 +188,20 @@ func (s *Shell) liveBars(gtx layout.Context, updates []live.Update) {
 	s.barsApplied()
 }
 
-// gap is whether u, which has bars, comes after bars that are missing from a chart whose last bar opened
-// at last.
-func gap(u live.Update, last int64, tf series.TF) bool {
-	if u.State == live.Polling {
-		return u.Bars[0].Time > last // a poll has the last five bars, which reach back to the chart's
+// gap is whether an update with bars kept (those with a price) comes after bars that are missing from a
+// chart whose last bar opened at last. oldest is the time of the update's first bar, with a price or not.
+func gap(state live.State, oldest int64, kept []series.Candle, last int64, tf series.TF) bool {
+	if state == live.Polling {
+		return oldest > last // a poll has the last five bars, which reach back to the chart's
 	}
 	next := last + tf.Seconds
-	if tf.Unit == "M" { // months aren't all as long as ParseTf's
+	switch {
+	case tf.Unit == "M": // months aren't all as long as ParseTf's
 		next = time.Unix(last, 0).UTC().AddDate(0, int(tf.N), 0).Unix()
+	case tf.Seconds < 60: // a second without trades has no bar: one may be skipped
+		next += tf.Seconds
 	}
-	for _, b := range u.Bars {
+	for _, b := range kept {
 		if b.Time > next {
 			return true
 		}
@@ -197,7 +210,8 @@ func gap(u live.Update, last int64, tf series.TF) bool {
 }
 
 // liveState logs each change of the feed's state, and turns the status dot Up when the feed streams or
-// brings its first poll.
+// brings its first poll, unless it says some sources are failing: that comes from Data.Sources, which
+// a working feed doesn't contradict.
 func (s *Shell) liveState(u live.Update) {
 	l := &s.live
 	if !l.stateSeen || u.State != l.state {
@@ -208,7 +222,9 @@ func (s *Shell) liveState(u live.Update) {
 	}
 	if u.State == live.Streaming && len(u.Bars) == 0 || l.pollUp && len(u.Bars) > 0 {
 		l.pollUp = false
-		s.header.sources.Store(&sourceStatus{sourcesOK, "All data sources responding"})
+		if lv := s.header.status().level; lv == sourcesDown || lv == sourcesUnknown {
+			s.header.sources.Store(&sourceStatus{sourcesOK, "All data sources responding"})
+		}
 	}
 }
 

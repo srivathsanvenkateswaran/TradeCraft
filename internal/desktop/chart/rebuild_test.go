@@ -1,0 +1,227 @@
+package chart
+
+import (
+	"slices"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"tradecraft/internal/desktop/chart/fixture"
+	"tradecraft/internal/desktop/chart/scale"
+	"tradecraft/internal/series"
+)
+
+// heldRebuilds counts the rebuilds' goroutines, and holds each until release is called for it.
+type heldRebuilds struct {
+	started atomic.Int32
+	gate    chan struct{}
+}
+
+func holdRebuilds(t *testing.T) *heldRebuilds {
+	h := &heldRebuilds{gate: make(chan struct{}, 100)}
+	rebuildStarted = func() {
+		h.started.Add(1)
+		<-h.gate
+	}
+	t.Cleanup(func() { rebuildStarted = nil })
+	return h
+}
+
+func (h *heldRebuilds) release() { h.gate <- struct{}{} }
+
+// asyncChart is a chart of typ with 5,000 fixture bars that has drawn a frame, rebuilds on a goroutine, and
+// counts its wakes on woke.
+func asyncChart(t *testing.T, typ Type) (c *Chart, frame func(), woke chan struct{}) {
+	c, frame = typeChart(typ, fixtureBars(t, 5000))
+	woke = make(chan struct{}, 10)
+	c.Wake = func() { woke <- struct{}{} }
+	t.Cleanup(c.Close)
+	return c, frame, woke
+}
+
+func waitWake(t *testing.T, woke chan struct{}) {
+	t.Helper()
+	select {
+	case <-woke:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no Wake")
+	}
+}
+
+// noWake is that Wake isn't called within 50 ms.
+func noWake(t *testing.T, woke chan struct{}) {
+	t.Helper()
+	select {
+	case <-woke:
+		t.Fatal("Wake was called")
+	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+// moveLast is the last raw bar with its close moved by k boxes.
+func moveLast(c *Chart, k float64) series.Candle {
+	b := c.data.Bars[len(c.data.Bars)-1]
+	b.Close += k * c.disp.box
+	b.High, b.Low = max(b.High, b.Close), min(b.Low, b.Close)
+	return b
+}
+
+// An update leaves the display on screen as it is; the goroutine's rebuild is shown at the frame its Wake
+// asks for, and is what a rebuild on the UI thread makes. Then nothing asks for a frame.
+func TestRebuildsRunOnAGoroutine(t *testing.T) {
+	for _, typ := range []Type{HeikinAshi, Renko, LineBreak, RangeBars, Kagi, PointFigure} {
+		t.Run(typ.ID(), func(t *testing.T) {
+			h := holdRebuilds(t)
+			c, frame, woke := asyncChart(t, typ)
+			times, builds := c.disp.times, c.bodyBuilds
+			b := moveLast(c, 3)
+			c.UpdateLastBar(b, nil)
+			frame() // starts the rebuild, which waits for release
+			if &c.disp.times[0] != &times[0] || c.bodyBuilds != builds {
+				t.Fatal("the update changed the display on the UI thread")
+			}
+			h.release()
+			waitWake(t, woke)
+			frame()
+			want := buildDisplay(typ, c.data.Bars, c.data.Shift)
+			if !slices.Equal(c.disp.times, want.times) || !slices.Equal(c.disp.bars, want.bars) || c.bodyBuilds != builds+1 {
+				t.Fatalf("the shown display isn't the rebuilt one: %d bars, want %d; drawn %d times", len(c.disp.bars), len(want.bars), c.bodyBuilds-builds)
+			}
+			w := make([]scale.Weight, len(want.times))
+			scale.FillWeights(want.times, w, 0)
+			if !slices.Equal(c.weights, w) {
+				t.Fatal("the weights aren't the rebuilt display's")
+			}
+			frame()
+			noWake(t, woke)
+			if c.bodyBuilds != builds+1 {
+				t.Fatal("a frame with nothing new drew the bars again")
+			}
+		})
+	}
+}
+
+// The updates before a frame go into one rebuild, from the latest bars. At most one runs: updates while
+// it runs start the next at the frame that shows it.
+func TestOneRebuildAtATime(t *testing.T) {
+	h := holdRebuilds(t)
+	c, frame, woke := asyncChart(t, Renko)
+	for k := range 3 {
+		c.UpdateLastBar(moveLast(c, float64(k+1)), nil)
+	}
+	frame()
+	waitStarted(t, h, 1)
+	c.UpdateLastBar(moveLast(c, -2), nil)
+	frame()
+	c.UpdateLastBar(moveLast(c, -1), nil)
+	frame()
+	if n := h.started.Load(); n != 1 {
+		t.Fatalf("%d rebuilds started while the first ran", n)
+	}
+	h.release()
+	waitWake(t, woke)
+	frame() // shows the first, starts the next
+	waitStarted(t, h, 2)
+	h.release()
+	waitWake(t, woke)
+	frame()
+	want := buildDisplay(Renko, c.data.Bars, c.data.Shift)
+	if !slices.Equal(c.disp.bars, want.bars) {
+		t.Fatal("the display isn't made from the latest bars")
+	}
+	frame()
+	noWake(t, woke)
+	if n := h.started.Load(); n != 2 {
+		t.Fatalf("%d rebuilds started", n)
+	}
+}
+
+// waitStarted waits until n rebuilds have started.
+func waitStarted(t *testing.T, h *heldRebuilds, n int32) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); h.started.Load() < n; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d of %d rebuilds started", h.started.Load(), n)
+		}
+	}
+}
+
+// A rebuild that started before a change of type or of series is dropped: its result never shows, and
+// it asks for no frame.
+func TestAStaleRebuildIsDropped(t *testing.T) {
+	for _, change := range []string{"type", "series", "replaced series"} {
+		t.Run(change, func(t *testing.T) {
+			h := holdRebuilds(t)
+			c, frame, woke := asyncChart(t, Renko)
+			c.UpdateLastBar(moveLast(c, 5), nil)
+			frame()
+			waitStarted(t, h, 1)
+			switch change {
+			case "type":
+				c.SetType(Candles)
+			case "series":
+				c.SetSeries(&Data{Symbol: "TEST:Y", Tf: "1h", Bars: testBars(300)})
+			case "replaced series":
+				c.ReplaceSeries(&Data{Symbol: fixture.Symbol, Tf: fixture.Tf, Bars: fixtureBars(t, 4000), Shift: 19800})
+			}
+			frame()
+			want := slices.Clone(c.disp.times)
+			h.release()
+			c.rebuilds.wg.Wait()
+			if change == "replaced series" {
+				waitWake(t, woke) // the dropped one asks for the frame that starts the replaced series' own
+			}
+			frame()
+			if change != "replaced series" {
+				noWake(t, woke)
+				if !slices.Equal(c.disp.times, want) || c.rebuilds.done != nil {
+					t.Fatal("the stale rebuild was shown")
+				}
+				return
+			}
+			// The replaced series' own rebuild comes next, and is the one shown.
+			waitStarted(t, h, 2)
+			h.release()
+			waitWake(t, woke)
+			frame()
+			if got := buildDisplay(Renko, c.data.Bars, c.data.Shift); !slices.Equal(c.disp.times, got.times) {
+				t.Fatal("the display isn't the replaced series'")
+			}
+		})
+	}
+}
+
+// Close during a rebuild waits for its goroutine and leaves Wake uncalled; later updates start none.
+func TestCloseDuringARebuild(t *testing.T) {
+	h := holdRebuilds(t)
+	c, frame, woke := asyncChart(t, Kagi)
+	c.UpdateLastBar(moveLast(c, 4), nil)
+	frame()
+	waitStarted(t, h, 1)
+	closed := make(chan struct{})
+	go func() {
+		c.Close()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+		t.Fatal("Close returned while the rebuild ran")
+	case <-time.After(50 * time.Millisecond):
+	}
+	h.release()
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close didn't return")
+	}
+	if c.rebuilds.running || c.rebuilds.done != nil {
+		t.Fatal("the rebuild is still there after Close")
+	}
+	c.UpdateLastBar(moveLast(c, 1), nil)
+	frame()
+	noWake(t, woke)
+	if n := h.started.Load(); n != 1 {
+		t.Fatalf("%d rebuilds started", n)
+	}
+	c.Close() // again: nothing
+}

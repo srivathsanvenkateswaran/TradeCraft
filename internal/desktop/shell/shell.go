@@ -13,10 +13,12 @@
 // the types from the Store.
 //
 // The shell's methods are called on the goroutine that lays it out, except Pinch, which may be called on
-// any. Nothing that can wait runs there: loads and saves run on goroutines that end with one Config.Wake,
-// and the chart's live feed asks for one frame for the updates that came before it. The shell asks for
-// no frame of its own, but for one at the end of the second for which a chart type that is rebuilt from
-// all raw bars holds live bars, and one when bars found missing may be loaded again.
+// any. Nothing that can wait runs there. These ask for frames, each with one Config.Wake: a load or a
+// reload that ended on its goroutine; the chart's live feed, once for the updates that came
+// before a frame; and the chart, when a goroutine has rebuilt the display of Heikin Ashi, Renko, line
+// break, range bars, Kagi or point & figure after live bars (chart.Chart.Wake). The shell asks for no
+// frame of its own, but for one at the end of the second for which one of the last five types holds live
+// bars, and one when bars found missing may be loaded again.
 package shell
 
 import (
@@ -130,6 +132,8 @@ func New(cfg Config) *Shell {
 	s.shaper = text.NewShaper(text.NoSystemFonts(), text.WithCollection(fonts.Collection()))
 	s.chart = chart.New(s.shaper, chart.ThemeFor(theme.Dark))
 	s.chart.SetClock(cfg.Now)
+	// Renko and the other types rebuilt from all raw bars do that on a goroutine after a live update.
+	s.chart.Wake = cfg.Wake
 	// The shell reads ⌥L, ⌥P, ⌥I and ⌥R itself (Task 23), so that they don't fire while a text field has
 	// the keyboard.
 	s.chart.Shortcuts = false
@@ -198,13 +202,14 @@ func (s *Shell) applyPinches() {
 	}
 }
 
-// Close cancels the load in flight, stops the chart's live feed, stops listening to the state and saves
-// the preferences. It doesn't close the State: whoever made it does. Calling it again does nothing.
+// Close cancels the load in flight, stops the chart's live feed and the chart's rebuild under way, stops
+// listening to the state and saves the preferences. It doesn't close the State: whoever made it does. Calling it again does nothing.
 func (s *Shell) Close() {
 	s.closeOnce.Do(func() {
 		s.unsubscribe()
 		s.loads.Stop()
 		s.stopFeed()
+		s.chart.Close()
 		s.search.runs.Stop()
 		s.prefs.close()
 	})

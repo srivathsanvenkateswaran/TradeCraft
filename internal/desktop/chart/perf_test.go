@@ -1,6 +1,7 @@
 package chart
 
 import (
+	"fmt"
 	"image"
 	"math"
 	"os"
@@ -146,25 +147,29 @@ func TestOpBuildBudget(t *testing.T) {
 	}
 }
 
-// liveUpdateBound is what Task 31 set for one live update on Renko, line break, range bars, Kagi and point &
-// figure, which rebuild every display bar from all raw bars on each (decision 17): the shell applies their
-// updates at most once a second, which is enough to keep the rebuild on the UI thread if one takes less.
+// liveUpdateBound is the most the UI thread may spend on one live update, at the 99th percentile, for
+// every type: UpdateLastBar, and for Heikin Ashi, Renko, line break, range bars, Kagi and point & figure
+// also starting their rebuild (a copy of the raw bars) and showing what the goroutine made (Ruling 1b-V). The frame after it has TestOpBuildBudget's bounds.
 const liveUpdateBound = 2 * time.Millisecond
 
-// TestLiveUpdateTimes times UpdateLastBar on the 50k fixture for the types that are rebuilt from all raw
-// bars, and the frame after it. Every tenth update starts a new bar, the rest move the last one's close.
-// It runs, as TestOpBuildBudget does, only when TRADECRAFT_PERF_BUDGET is set, and logs the times and
-// whether the slowest update is over liveUpdateBound. It doesn't fail: range bars are over it on the
-// reference Mac already (Task 31's report), and moving the rebuild off the UI thread is the owner's call.
+// TestLiveUpdateTimes times live updates on the 50k fixture for every type, with Wake set as the shell
+// sets it: the UI thread's part, which is bounded, and the goroutine's rebuild and the frame after it,
+// which are logged. Every tenth update starts a new bar, the rest move the last one's close. It runs, as
+// TestOpBuildBudget does, only when TRADECRAFT_PERF_BUDGET is set.
 func TestLiveUpdateTimes(t *testing.T) {
 	if os.Getenv("TRADECRAFT_PERF_BUDGET") == "" {
 		t.Skip(`TRADECRAFT_PERF_BUDGET isn't set to "ci" or "mac"`)
 	}
 	const updates = 200
-	for _, typ := range []Type{Renko, LineBreak, RangeBars, Kagi, PointFigure} {
+	for _, typ := range Types {
 		t.Run(typ.ID(), func(t *testing.T) {
 			p := newPanner(t, typ, false)
-			upd := make([]time.Duration, updates)
+			woke := make(chan struct{}, 1)
+			p.c.Wake = func() { woke <- struct{}{} }
+			defer p.c.Close()
+			away := p.c.rebuildsAway()
+			ui := make([]time.Duration, updates)
+			rebuildTimes := make([]time.Duration, 0, updates)
 			frame := make([]time.Duration, updates)
 			b := p.c.data.Bars[len(p.c.data.Bars)-1]
 			for i := range updates {
@@ -176,14 +181,35 @@ func TestLiveUpdateTimes(t *testing.T) {
 				b.High, b.Low = max(b.High, b.Close), min(b.Low, b.Close)
 				start := time.Now()
 				p.c.UpdateLastBar(b, nil)
-				upd[i] = time.Since(start)
+				if away {
+					p.c.takeRebuild() // what the next Layout does first: it starts the rebuild
+				}
+				ui[i] = time.Since(start)
+				if away {
+					sent := time.Now()
+					select {
+					case <-woke:
+					case <-time.After(10 * time.Second):
+						t.Fatal("the rebuild didn't call Wake")
+					}
+					rebuildTimes = append(rebuildTimes, time.Since(sent))
+					start = time.Now()
+					p.c.takeRebuild()
+					ui[i] += time.Since(start)
+				}
 				frame[i] = p.layout()
 			}
-			worst := slices.Max(upd)
-			t.Logf("%s: UpdateLastBar p50 %v, p99 %v, max %v; the frame after it p50 %v, p99 %v, max %v",
-				typ.ID(), percentile(upd, 50), percentile(upd, 99), worst, percentile(frame, 50), percentile(frame, 99), slices.Max(frame))
-			if worst > liveUpdateBound {
-				t.Logf("%s: the slowest update is over %v", typ.ID(), liveUpdateBound)
+			if got := p.c.data.Bars[len(p.c.data.Bars)-1]; got != b {
+				t.Fatalf("the last raw bar is %+v, want %+v", got, b)
+			}
+			line := fmt.Sprintf("%s: UI thread p50 %v, p99 %v, max %v; frame after it p50 %v, p99 %v",
+				typ.ID(), percentile(ui, 50), percentile(ui, 99), slices.Max(ui), percentile(frame, 50), percentile(frame, 99))
+			if away {
+				line += fmt.Sprintf("; rebuild on its goroutine p50 %v, p99 %v, max %v", percentile(rebuildTimes, 50), percentile(rebuildTimes, 99), slices.Max(rebuildTimes))
+			}
+			t.Log(line)
+			if p99 := percentile(ui, 99); p99 > liveUpdateBound {
+				t.Errorf("the UI thread's p99 is %v, over %v", p99, liveUpdateBound)
 			}
 		})
 	}

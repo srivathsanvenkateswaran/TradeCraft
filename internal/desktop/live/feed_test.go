@@ -3,8 +3,10 @@ package live
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"reflect"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -378,12 +380,19 @@ func TestPollsWhenNoHostOpens(t *testing.T) {
 	h.wantDial(spot2)
 	h.wantUpdate(Update{State: Connecting})
 	h.wantUpdate(Update{State: Polling})
-	for range 3 {
+	h.result = func(n int) (series.Chart, error) { // each poll brings a new last bar
+		bars := slices.Clone(fiveBars)
+		bars[4].Close += float64(n)
+		return series.Chart{Candles: bars}, nil
+	}
+	for n := range 3 {
 		w := h.wantWait(3 * time.Second)
 		none(t, h.candles, "call of Candles before the wait ends")
 		w.fire()
 		h.wantCandles("BINANCE:BTCUSDT", "1h")
-		h.wantUpdate(Update{Bars: fiveBars, State: Polling})
+		want := slices.Clone(fiveBars)
+		want[4].Close += float64(n)
+		h.wantUpdate(Update{Bars: want, State: Polling})
 	}
 	none(t, h.dials, "dial") // as in the browser, the feed polls from then on
 	h.stop()
@@ -598,14 +607,26 @@ func TestASilentSocketReconnects(t *testing.T) {
 
 func TestPollPlan(t *testing.T) {
 	h := newHarness(t)
+	moved := slices.Clone(fiveBars)
+	moved[4].Close = 2.05
+	h.result = func(n int) (series.Chart, error) {
+		if n >= 2 {
+			return series.Chart{Candles: moved}, nil
+		}
+		return series.Chart{Candles: fiveBars}, nil
+	}
 	h.start("US:AAPL", "1D", PlanFor("US:AAPL", "Nasdaq", "1D"))
 	h.wantUpdate(Update{State: Polling})
-	for range 2 {
+	for i, want := range [][]series.Candle{fiveBars, nil, moved} {
 		w := h.wantWait(10 * time.Second)
 		none(t, h.candles, "call of Candles before the wait ends")
 		w.fire()
 		h.wantCandles("US:AAPL", "1D")
-		h.wantUpdate(Update{Bars: fiveBars, State: Polling})
+		if want == nil { // the same bars as the poll before: nothing goes out
+			none(t, h.ups, fmt.Sprintf("update of poll %d", i))
+			continue
+		}
+		h.wantUpdate(Update{Bars: want, State: Polling})
 	}
 	none(t, h.dials, "dial")
 	h.stop()

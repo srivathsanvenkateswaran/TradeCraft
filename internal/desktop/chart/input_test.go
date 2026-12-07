@@ -234,14 +234,26 @@ func TestAppendAndUpdateBars(t *testing.T) {
 // edge, the new last bar is on screen. The type, the log scale and a manual price range stay.
 func TestReplaceSeriesKeepsTheView(t *testing.T) {
 	all := fixtureBars(t, 5040)
-	for _, typ := range []Type{Candles, HeikinAshi, Renko} {
+	for _, tc := range []struct {
+		typ   Type
+		async bool // rebuilt on a goroutine (Chart.Wake)
+	}{{Candles, false}, {HeikinAshi, false}, {Renko, false}, {Renko, true}} {
+		typ := tc.typ
 		for _, back := range []bool{true, false} {
 			name := typ.ID() + " at the live edge"
 			if back {
 				name = typ.ID() + " scrolled back"
 			}
+			if tc.async {
+				name += " on a goroutine"
+			}
 			t.Run(name, func(t *testing.T) {
 				c, frame := typeChart(typ, slices.Clone(all[:5000]))
+				woke := make(chan struct{}, 1)
+				if tc.async {
+					c.Wake = func() { woke <- struct{}{} }
+					defer c.Close()
+				}
 				c.SetMode(scale.Log)
 				if back {
 					c.Pan(400)
@@ -260,6 +272,14 @@ func TestReplaceSeriesKeepsTheView(t *testing.T) {
 				at, x := c.disp.times[lo], c.view.X(float64(lo))
 
 				c.ReplaceSeries(&Data{Symbol: fixture.Symbol, Tf: fixture.Tf, Bars: slices.Clone(all[20:]), Shift: 19800, Time: scale.TimeFormat{TimeVisible: true}})
+				if tc.async {
+					frame() // starts the rebuild
+					select {
+					case <-woke:
+					case <-time.After(5 * time.Second):
+						t.Fatal("no Wake")
+					}
+				}
 				frame()
 				if c.Type() != typ || c.Mode() != scale.Log || c.AutoScale() || c.manual == nil || *c.manual != manual {
 					t.Fatalf("type %v, mode %v, auto %v, manual %v (was %v)", c.Type().ID(), c.Mode(), c.AutoScale(), c.manual, manual)
@@ -285,6 +305,20 @@ func TestReplaceSeriesKeepsTheView(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A chart that had no bars has no view to keep: ReplaceSeries shows the bars as SetSeries does.
+func TestReplaceSeriesOnAnEmptyChart(t *testing.T) {
+	c := New(shaper, Dark)
+	c.SetSeries(&Data{Symbol: "TEST:X", Tf: "1h"})
+	var r input.Router
+	var ops op.Ops
+	layoutFrame(c, &r, &ops)
+	c.ReplaceSeries(&Data{Symbol: "TEST:X", Tf: "1h", Bars: testBars(300)})
+	layoutFrame(c, &r, &ops)
+	if lo, hi := c.view.Visible(); lo != 140 || hi != 299 {
+		t.Fatalf("visible %d..%d", lo, hi)
 	}
 }
 
