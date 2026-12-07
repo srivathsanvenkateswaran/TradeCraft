@@ -13,8 +13,10 @@ import (
 	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/layout"
+	"gioui.org/unit"
 
 	"tradecraft/internal/desktop/chart/scale"
+	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/state"
 )
 
@@ -53,7 +55,7 @@ func (ts *testShell) searches() []string {
 }
 
 // searchOpen is whether symbol search is open.
-func (ts *testShell) searchOpen() bool { return ts.host.IsOpen(&ts.search.popup) }
+func (ts *testShell) searchOpen() bool { return ts.search.dialog.IsOpen(&ts.host) }
 
 // typing is whether a text field had the keyboard at the start of a frame that it lays out.
 func (ts *testShell) typing() bool {
@@ -91,7 +93,7 @@ func (ts *testShell) openTyped(t *testing.T, text string) {
 
 // rowAt is where row i of the list is, in px of the window, as long as the list isn't scrolled.
 func (ts *testShell) rowAt(i int, scale int) image.Rectangle {
-	card := ts.search.popup.Rect()
+	card := ts.search.dialog.Rect()
 	top := card.Min.Y + scale*(searchFieldTop+searchFieldH+searchFieldBottom+searchListGap+searchListTop+i*searchRowH)
 	return image.Rect(card.Min.X, top, card.Max.X, top+scale*searchRowH)
 }
@@ -207,8 +209,11 @@ func TestRows(t *testing.T) {
 		px := func(dp int) int { return dp * scale }
 		row := ts.rowAt(0, scale)
 		// The ticker on top, the name under it, the type's pill after the name and the exchange at the right.
+		// The ticker's line is the kit's of 16 sp in the middle of TradingView's 24 dp.
+		gtx := layout.Context{Metric: unit.Metric{PxPerDp: float32(scale), PxPerSp: float32(scale)}}
+		line := ts.th.Measure(gtx, "", kit.Large).Y
 		tk, ok := ts.w.Find("ETHUSDT")
-		if !ok || tk.Min != row.Min.Add(image.Pt(px(20), px(8))) || tk.Dy() != px(24) {
+		if !ok || tk.Min != row.Min.Add(image.Pt(px(20), px(8)+(px(24)-line)/2)) || tk.Dy() != line {
 			t.Errorf("%d×: the ticker is at %v (found %v), the row at %v", scale, tk, ok, row)
 		}
 		name, ok := ts.w.Find("Ethereum / TetherUS")
@@ -216,14 +221,14 @@ func TestRows(t *testing.T) {
 			t.Errorf("%d×: the name is at %v (found %v)", scale, name, ok)
 		}
 		badge, ok := ts.w.Find("CRYPTO")
-		if !ok || badge.Min.X != name.Max.X+px(searchBadgeGap+searchBadgePad) || badge.Dy() != px(12) {
+		if !ok || badge.Min.X != name.Max.X+px(searchBadgeGap+searchBadgePad) || badge.Dy() != ts.th.Measure(gtx, "", kit.Badge).Y {
 			t.Errorf("%d×: the type is at %v (found %v), the name ends at %d", scale, badge, ok, name.Max.X)
 		}
 		exch, ok := ts.w.Find("Binance")
 		if !ok || exch.Max.X != row.Max.X-px(20) || exch.Min.Y != row.Min.Y+px(20) {
 			t.Errorf("%d×: the exchange is at %v (found %v)", scale, exch, ok)
 		}
-		if r, ok := ts.w.Find("ETHA"); !ok || r.Min.Y != row.Min.Y+px(2*searchRowH+8) {
+		if r, ok := ts.w.Find("ETHA"); !ok || r.Min.Y != tk.Min.Y+px(2*searchRowH) {
 			t.Errorf("%d×: the third row's ticker is at %v", scale, r)
 		}
 	}
@@ -532,7 +537,7 @@ func TestSearchSizes(t *testing.T) {
 			}
 			ts := searchShell(t, tc.window.Size().Mul(scale), float32(scale), map[string][]Symbol{"ETH": ethResults})
 			ts.openTyped(t, "eth")
-			card := ts.search.popup.Rect()
+			card := ts.search.dialog.Rect()
 			if card != px(tc.card) {
 				t.Errorf("%d× in %v: the card is at %v, want %v", scale, tc.window.Size(), card, px(tc.card))
 				continue

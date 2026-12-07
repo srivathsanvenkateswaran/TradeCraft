@@ -8,16 +8,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"gioui.org/f32"
-	"gioui.org/font"
 	"gioui.org/io/key"
-	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op"
-	"gioui.org/op/clip"
-	"gioui.org/text"
-	"gioui.org/unit"
-	"golang.org/x/image/math/fixed"
 
 	"tradecraft/internal/desktop/icons"
 	"tradecraft/internal/desktop/kit"
@@ -26,9 +19,10 @@ import (
 )
 
 // Symbol search is tradingview.com's dialog (measurements file, section 3): a field with a magnifier and
-// the results under it. Its title is only for screen readers, as TradingView's is. TradingView's category
-// tabs filter by asset class, which TradeCraft's search can't, so they aren't there; nor are the symbols'
-// logos or the spread calculator. Under the list is TradeCraft's own line about where its data comes from.
+// the results under it, in a kit.Dialog whose title is for screen readers only, as TradingView's is.
+// TradingView's category tabs filter by asset class, which TradeCraft's search can't, so they aren't there;
+// nor are the symbols' logos or the spread calculator. In the dialog's foot is TradeCraft's own line about
+// where its data comes from.
 
 const (
 	// searchPause is how long the field has to stay as it is before its text is searched for. TradingView
@@ -58,8 +52,7 @@ const (
 	searchSmallW = 560
 	searchSmallH = 562
 	searchMargin = 20
-	searchRadius = 20
-	// The field's row: padding 16 20 4 around a field of 40 with no fill and no line.
+	// The field's row: padding 16 20 4 around a field of 40 with no line and no ring.
 	searchPad         = 20
 	searchFieldTop    = 16
 	searchFieldBottom = 4
@@ -67,58 +60,39 @@ const (
 	searchIconBox     = 28 // the magnifier's box, at the field's left edge
 	searchTextLeft    = 32 // from the field's left edge to the text
 	// Clear, at the field's right end while it has text: 28 high, 7 at each side of its word, corners of 8.
-	searchClearH   = 28
-	searchClearPad = 7
-	searchClearGap = 8 // between the text and Clear
+	searchClearH      = 28
+	searchClearPad    = 7
+	searchClearRadius = 8
+	searchClearGap    = 8 // between the text and Clear
 	// The list starts searchListGap under the field's row (TradingView's 8 under its tabs) and has 1 above
-	// its first row and 6 under its last.
-	searchListGap    = 8
-	searchListTop    = 1
-	searchListBottom = 6
-	// A row: 58 high, its text searchRowPad from its sides, the ticker's line on top of the name's. Its fill
-	// is searchRowInset inside it, with corners of searchRowRadius.
+	// its first row.
+	searchListGap = 8
+	searchListTop = 1
+	// A row: 58 high, its text searchRowPad from its sides, the ticker's line of 24 on top of the name's of
+	// 18. Its fill is searchRowInset inside it.
 	searchRowH      = 58
 	searchRowPad    = 20
 	searchRowTop    = 8
 	searchRowInset  = 12
-	searchRowRadius = 8
+	searchTickerBox = 24
 	searchRightGap  = 24 // left of the exchange
-	// The type's pill after the name: 12 high, 3 below the name line's top, 6 after the name, its word
-	// 6 inside it, corners of 3.
+	// The type's pill after the name: 12 high, 3 below the name line's top, 6 after the name, its word 6
+	// inside it, corners of 3.
 	searchBadgeH   = 12
 	searchBadgeTop = 3
 	searchBadgeGap = 6
 	searchBadgePad = 6
 	searchBadgeR   = 3
-	// The foot, TradeCraft's: a line, then the hint searchFootTop under it and searchFootBottom above the
-	// card's bottom.
-	searchFootTop    = 12
-	searchFootBottom = 16
-)
-
-// Text sizes in sp and line heights in dp, measured (section 3).
-const (
-	searchTextSize   = unit.Sp(16) // the field's text and a result's ticker
-	searchTickerLine = 24
-	searchNameSize   = unit.Sp(13) // a result's name and exchange
-	searchNameLine   = 18
-	searchBadgeSize  = unit.Sp(8) // bold, in capitals
-	searchClearSize  = unit.Sp(14)
-	searchClearLine  = 18
-	searchFootSize   = unit.Sp(12) // the hint, as the change-interval box's (section 4.1)
-	searchFootLine   = 18
 )
 
 // searchColours are the dialog's colours the theme has no token for, as measured. The card, the text, the
-// matched part of a ticker and the foot's line are the theme's Panel, Text, Accent and Border.
+// matched part of a ticker and the foot are the theme's.
 type searchColours struct {
-	edge              color.NRGBA // the line around the card; none in the light theme
 	icon, placeholder color.NRGBA
 	clear             color.NRGBA
 	name              color.NRGBA // a result's name and exchange
 	badge, badgeText  color.NRGBA // the type's pill
 	row               color.NRGBA // over the card, under a row that is hovered or highlighted
-	hint              color.NRGBA
 }
 
 func searchColoursOf(name string) searchColours {
@@ -126,26 +100,24 @@ func searchColoursOf(name string) searchColours {
 		return searchColours{
 			icon: theme.Hex("#707070"), placeholder: theme.Hex("#b8b8b8"), clear: theme.Hex("#8c8c8c"),
 			name: theme.Hex("#464646"), badge: theme.RGBA(99, 99, 99, 0.15), badgeText: theme.Hex("#000000"),
-			row: theme.RGBA(0, 0, 0, 0.05), hint: theme.Hex("#707070"),
+			row: theme.RGBA(0, 0, 0, 0.05),
 		}
 	}
 	return searchColours{
-		edge: theme.RGBA(140, 140, 140, 0.1),
 		icon: theme.Hex("#8c8c8c"), placeholder: theme.Hex("#555555"), clear: theme.Hex("#707070"),
 		name: theme.Hex("#b8b8b8"), badge: theme.RGBA(184, 184, 184, 0.2), badgeText: theme.Hex("#b8b8b8"),
-		row: theme.RGBA(255, 255, 255, 0.05), hint: theme.Hex("#8c8c8c"),
+		row: theme.RGBA(255, 255, 255, 0.05),
 	}
 }
 
 // search is the dialog's state, kept while the window is open.
 type search struct {
-	popup kit.Popup
-	field kit.TextField
-	list  kit.List
-	clear kit.Area
+	dialog kit.Dialog
+	field  kit.TextField
+	list   kit.List
+	clear  kit.Area
 
-	title string
-	pick  func(symbol string) // nil: setSymbol
+	pick func(symbol string) // nil: setSymbol
 
 	// results are the rows, for the text resultsFor; the field may say something else since.
 	results    []Symbol
@@ -162,13 +134,22 @@ type search struct {
 }
 
 // initSearch makes the symbol button and a letter typed on the window open symbol search.
+//
+// The dialog's title is hidden, as on tradingview.com, also in its watchlist's "Add symbol" dialog (section
+// 3.5). A caller that wants it shown sets dialog.HideTitle to false: the kit's head, with the title and a
+// close button, is then above the field.
 func (s *Shell) initSearch() {
 	q := &s.search
 	q.runs.Timeout, q.runs.Wake = searchTimeout, s.cfg.Wake
-	// However it closes (a pick, Esc, a click outside), the search in flight stops: it would wake the window
-	// for nothing.
-	q.popup = kit.Popup{Place: kit.Centered, Modal: true, Content: s.layoutSearch, OnClose: q.stop}
-	q.list.Selected = -1
+	q.dialog = kit.Dialog{
+		HideTitle: true, Fitted: true, Margin: searchMargin, Fit: searchSize,
+		Body: s.layoutSearch, Left: s.layoutSearchHint,
+		// However it closes (a pick, Esc, a click outside), the search in flight stops: it would wake the
+		// window for nothing.
+		OnClose: q.stop,
+	}
+	q.field.Size, q.field.Bare, q.field.Caps, q.field.Placeholder = kit.Search, true, true, searchPlaceholder
+	q.list.Selected, q.list.RowHeight, q.list.Inset, q.list.Pad = -1, searchRowH, searchRowInset, searchRowPad
 	s.header.onSymbol = func() { s.openSearch("Symbol search", ticker(s.shown.Symbol), nil) }
 	s.onLetter(s.typedLetter)
 }
@@ -180,13 +161,14 @@ func (s *Shell) initSearch() {
 // at once, as on tradingview.com, whose symbol button opens the dialog with the symbol on the chart.
 func (s *Shell) openSearch(title, initial string, pick func(symbol string)) {
 	q := &s.search
-	q.title, q.pick = title, pick
+	q.pick = pick
 	q.results, q.resultsFor, q.list.Selected = nil, "", -1
 	q.runs.Stop()
 	q.field.SetText(initial)
 	q.due, q.now = time.Time{}, strings.TrimSpace(initial) != ""
 	q.focus, q.selectAll = true, true
-	s.host.Open(&q.popup)
+	q.dialog.Title = title
+	q.dialog.Open(&s.host, nil)
 }
 
 // typedLetter is a letter typed on the window without a field or a popup to take it. The first opens symbol
@@ -194,7 +176,7 @@ func (s *Shell) openSearch(title, initial string, pick func(symbol string)) {
 // same frame, before the field has the keyboard, come here too and go in after it.
 func (s *Shell) typedLetter(letter string) {
 	q := &s.search
-	if !s.host.IsOpen(&q.popup) {
+	if !q.dialog.IsOpen(&s.host) {
 		s.openSearch("Symbol search", "", nil)
 	}
 	q.field.Insert(letter)
@@ -202,7 +184,7 @@ func (s *Shell) typedLetter(letter string) {
 }
 
 // closeSearch closes the dialog. Its OnClose stops the search.
-func (s *Shell) closeSearch() { s.host.Close(&s.search.popup) }
+func (s *Shell) closeSearch() { s.search.dialog.Close(&s.host) }
 
 // stop stops the search in flight and the one that waits for its pause.
 func (q *search) stop() {
@@ -347,71 +329,47 @@ func (s *Shell) searchEvents(gtx layout.Context) {
 	}
 }
 
-// searchSize is the card's size in a window of window px.
+// searchSize is the card's size in a window of window px: tradingview.com's two sizes.
 func searchSize(gtx layout.Context, window image.Point) image.Point {
-	w, h := gtx.Dp(searchWidth), gtx.Dp(searchHeight)
 	if window.X <= gtx.Dp(searchNarrow) {
-		w, h = gtx.Dp(searchSmallW), gtx.Dp(searchSmallH)
+		return image.Pt(gtx.Dp(searchSmallW), gtx.Dp(searchSmallH))
 	}
-	margin := 2 * gtx.Dp(searchMargin)
-	return image.Pt(max(0, min(w, window.X-margin)), max(0, min(h, window.Y-margin)))
+	return image.Pt(gtx.Dp(searchWidth), gtx.Dp(searchHeight))
 }
 
-// layoutSearch is the dialog's card. The host lays it out in the window less its margin of 8 dp.
+// layoutSearch is the dialog's body: the field's row and the results under it. It has all of the card's
+// width and the height above the foot.
 func (s *Shell) layoutSearch(gtx layout.Context) layout.Dimensions {
 	q, th := &s.search, s.th
 	s.searchEvents(gtx)
-	if !s.host.IsOpen(&q.popup) {
-		return layout.Dimensions{}
+	size := gtx.Constraints.Max
+	if !q.dialog.IsOpen(&s.host) {
+		return layout.Dimensions{Size: size}
 	}
 	dp := gtx.Dp
 	cols := searchColoursOf(th.Name)
-	margin := 8 // the host's, in dp
-	size := searchSize(gtx, gtx.Constraints.Max.Add(image.Pt(2*dp(unit.Dp(margin)), 2*dp(unit.Dp(margin)))))
-	size = gtx.Constraints.Constrain(size)
-	card := image.Rectangle{Max: size}
-	radius := dp(searchRadius)
-	kit.Shadow(gtx, th, card, radius, kit.Scrimmed(th))
-	kit.Fill(gtx, card, radius, th.Panel)
-	if cols.edge.A > 0 {
-		kit.Border(gtx, card, radius, theme.ForLinearBlend(cols.edge, th.Panel))
-	}
-	defer clip.UniformRRect(card, radius).Push(gtx.Ops).Pop()
-	// The title, for screen readers only.
-	area := clip.Rect(card).Push(gtx.Ops)
-	semantic.LabelOp(q.title).Add(gtx.Ops)
-	area.Pop()
-
-	pad := dp(searchPad)
-	field := image.Rect(pad, dp(searchFieldTop), size.X-pad, dp(searchFieldTop)+dp(searchFieldH))
+	field := image.Rect(dp(searchPad), dp(searchFieldTop), size.X-dp(searchPad), dp(searchFieldTop)+dp(searchFieldH))
 	s.layoutSearchField(gtx, field, cols)
 
-	// The foot, at the card's bottom.
-	foot := s.wrappedText(gtx, searchHint, searchFootSize, dp(searchFootLine), size.X-2*pad, cols.hint)
-	footTop := size.Y - dp(searchFootBottom) - foot.size.Y
-	foot.add(gtx.Ops, image.Pt(pad, footTop))
-	line := max(1, dp(1))
-	lineY := footTop - dp(searchFootTop) - line
-	kit.Fill(gtx, image.Rect(0, lineY, size.X, lineY+line), 0, th.Border)
-
-	// The results, between the field's row and the foot.
 	top := field.Max.Y + dp(searchFieldBottom) + dp(searchListGap) + dp(searchListTop)
 	lgtx := gtx
-	lgtx.Constraints = layout.Constraints{Max: image.Pt(size.X, max(0, lineY-dp(searchListBottom)-top))}
+	lgtx.Constraints = layout.Constraints{Max: image.Pt(size.X, max(0, size.Y-top))}
 	lth := *th
-	lth.Hover = color.NRGBA{} // the rows draw their own fill, inset
-	q.list.RowHeight = searchRowH
+	lth.Hover = theme.ForLinearBlend(cols.row, th.Panel) // TradingView's rows have a fill of their own
 	t := op.Offset(image.Pt(0, top)).Push(gtx.Ops)
 	q.list.Layout(lgtx, &lth, q.rows(), func(gtx layout.Context, i int, st kit.RowState) layout.Dimensions {
-		return s.layoutSearchRow(gtx, i, st, cols)
+		return s.layoutSearchRow(gtx, i, cols)
 	})
 	t.Pop()
 	return layout.Dimensions{Size: size}
 }
 
-// layoutSearchField draws the field's row in r: the magnifier, the text field and Clear. The field has no
-// line of its own and no ring with the keyboard: the kit's field, which has no fill, draws its line in the
-// card's colour and is cut inside its ring.
+// layoutSearchHint is the dialog's foot: TradeCraft's line about its data, in Small and Muted.
+func (s *Shell) layoutSearchHint(gtx layout.Context) layout.Dimensions {
+	return s.th.Wrapped(gtx, searchHint, kit.Small, s.th.Muted)
+}
+
+// layoutSearchField draws the field's row in r: the magnifier, the text field and Clear.
 func (s *Shell) layoutSearchField(gtx layout.Context, r image.Rectangle, cols searchColours) {
 	q, th := &s.search, s.th
 	dp := gtx.Dp
@@ -422,60 +380,58 @@ func (s *Shell) layoutSearchField(gtx layout.Context, r image.Rectangle, cols se
 
 	right := r.Max.X
 	if q.field.Text() != "" {
-		w := s.measure(gtx, "Clear", searchClearSize, font.Normal) + 2*dp(searchClearPad)
-		h := dp(searchClearH)
-		cr := image.Rect(r.Max.X-w, r.Min.Y+(r.Dy()-h)/2, r.Max.X, r.Min.Y+(r.Dy()+h)/2)
+		word := th.Measure(gtx, "Clear", kit.Roomy)
+		top := r.Min.Y + (r.Dy()-dp(searchClearH))/2
+		cr := image.Rect(r.Max.X-word.X-2*dp(searchClearPad), top, r.Max.X, top+dp(searchClearH))
 		t := op.Offset(cr.Min).Push(gtx.Ops)
 		if q.clear.Hovered() {
-			kit.Fill(gtx, image.Rectangle{Max: cr.Size()}, dp(8), th.Hover)
+			kit.Fill(gtx, image.Rectangle{Max: cr.Size()}, dp(searchClearRadius), th.Hover)
 		}
-		word := s.textLine(gtx, "Clear", searchClearSize, font.Normal, dp(searchClearLine), w, cols.clear)
-		word.add(gtx.Ops, image.Pt(dp(searchClearPad), (h-dp(searchClearLine))/2))
+		w := op.Offset(image.Pt(dp(searchClearPad), (cr.Dy()-word.Y)/2)).Push(gtx.Ops)
+		th.Label(gtx, "Clear", kit.Roomy, cols.clear)
+		w.Pop()
 		q.clear.Label = "Clear"
-		q.clear.Layout(gtx, th, cr.Size(), 8)
+		q.clear.Layout(gtx, th, cr.Size(), searchClearRadius)
 		t.Pop()
 		right = cr.Min.X - dp(searchClearGap)
 	}
 
 	fth := *th
-	fth.Border, fth.Muted = th.Panel, cols.placeholder
-	const kitPad = 13 // the kit's search field has its text 13 dp inside it
-	left := r.Min.X + dp(searchTextLeft) - dp(kitPad)
+	fth.Muted = cols.placeholder
+	left := r.Min.X + dp(searchTextLeft)
 	fgtx := gtx
-	fgtx.Constraints = layout.Constraints{Max: image.Pt(max(0, right+dp(kitPad)-left), r.Dy())}
-	q.field.Size, q.field.Caps, q.field.Placeholder = kit.Search, true, searchPlaceholder
-	m := op.Record(gtx.Ops)
-	d := q.field.Layout(fgtx, &fth, &s.focus)
-	call := m.Stop()
-	at := image.Pt(left, r.Min.Y+(r.Dy()-d.Size.Y)/2)
-	// The cut leaves out the ring: its 2 dp at the top and the bottom, and its rounded left end, which is
-	// within the kit's corner radius of 8 dp. The text starts 13 dp in, the caret half a dp before it.
-	const kitRing, kitCorner = 2, 8
-	cut := clip.Rect(image.Rect(at.X+dp(kitCorner+1), at.Y+dp(kitRing), right, at.Y+d.Size.Y-dp(kitRing))).Push(gtx.Ops)
-	t = op.Offset(at).Push(gtx.Ops)
-	call.Add(gtx.Ops)
+	fgtx.Constraints = layout.Constraints{Max: image.Pt(max(0, right-left), r.Dy())}
+	t = op.Offset(image.Pt(left, r.Min.Y)).Push(gtx.Ops)
+	q.field.Layout(fgtx, &fth, &s.focus)
 	t.Pop()
-	cut.Pop()
 }
 
 // layoutSearchRow draws row i of the list: a result, or the row that opens the typed text. The list gives
-// it the row less 10 dp at each side.
-func (s *Shell) layoutSearchRow(gtx layout.Context, i int, st kit.RowState, cols searchColours) layout.Dimensions {
+// it the row less searchRowPad at each side.
+func (s *Shell) layoutSearchRow(gtx layout.Context, i int, cols searchColours) layout.Dimensions {
 	q, th := &s.search, s.th
 	dp := gtx.Dp
-	const listPad = 10 // the kit's, at the row's sides
 	size := gtx.Constraints.Max
-	if st.Hovered || st.Selected {
-		in := dp(searchRowInset - listPad)
-		kit.Fill(gtx, image.Rect(in, 0, size.X-in, size.Y), dp(searchRowRadius), theme.ForLinearBlend(cols.row, th.Panel))
+	gtx.Constraints.Min = image.Point{}
+	at := func(x, y int, draw func(gtx layout.Context) layout.Dimensions, width int) layout.Dimensions {
+		lgtx := gtx
+		lgtx.Constraints.Max.X = max(0, width)
+		defer op.Offset(image.Pt(x, y)).Push(gtx.Ops).Pop()
+		return draw(lgtx)
 	}
-	x, right := dp(searchRowPad-listPad), size.X-dp(searchRowPad-listPad)
-	tickerLine, nameLine := dp(searchTickerLine), dp(searchNameLine)
+	// Each line is in the middle of its measured box: the ticker's 24, the name's 18.
+	tickerY := dp(searchRowTop) + (dp(searchTickerBox)-th.Measure(gtx, "", kit.Large).Y)/2
+	nameLine := th.Measure(gtx, "", kit.Body).Y
 	if i >= len(q.results) {
-		hint := s.textLine(gtx, "press Enter", searchNameSize, font.Normal, nameLine, right-x, cols.name)
-		hint.add(gtx.Ops, image.Pt(right-hint.size.X, (size.Y-nameLine)/2))
-		open := s.textLine(gtx, "Open "+q.raw(), searchTextSize, font.Normal, tickerLine, max(0, right-hint.size.X-dp(searchRightGap)-x), th.Text)
-		open.add(gtx.Ops, image.Pt(x, (size.Y-tickerLine)/2))
+		hint := th.Measure(gtx, "press Enter", kit.Body)
+		at(size.X-hint.X, (size.Y-nameLine)/2, func(gtx layout.Context) layout.Dimensions {
+			return th.Label(gtx, "press Enter", kit.Body, cols.name)
+		}, hint.X)
+		raw := q.raw()
+		lineY := (size.Y - th.Measure(gtx, "", kit.Large).Y) / 2
+		at(0, lineY, func(gtx layout.Context) layout.Dimensions {
+			return th.Label(gtx, "Open "+raw, kit.Large, th.Text)
+		}, size.X-hint.X-dp(searchRightGap))
 		return layout.Dimensions{Size: size}
 	}
 	r := q.results[i]
@@ -485,14 +441,13 @@ func (s *Shell) layoutSearchRow(gtx layout.Context, i int, st kit.RowState, cols
 	}
 
 	// The exchange, in the middle of the row's height at its right.
-	var exch centred
+	room := size.X
 	if r.Exchange != "" {
-		exch = s.textLine(gtx, r.Exchange, searchNameSize, font.Normal, nameLine, (right-x)/3, cols.name)
-		exch.add(gtx.Ops, image.Pt(right-exch.size.X, (size.Y-nameLine)/2))
-	}
-	room := right - x
-	if exch.size.X > 0 {
-		room -= exch.size.X + dp(searchRightGap)
+		ex := min(th.Measure(gtx, r.Exchange, kit.Body).X, size.X/3)
+		at(size.X-ex, (size.Y-nameLine)/2, func(gtx layout.Context) layout.Dimensions {
+			return th.Label(gtx, r.Exchange, kit.Body, cols.name)
+		}, ex)
+		room -= ex + dp(searchRightGap)
 	}
 
 	// The ticker: all of it in the accent colour when the text is in it, as TradingView's server marks it.
@@ -501,145 +456,48 @@ func (s *Shell) layoutSearchRow(gtx layout.Context, i int, st kit.RowState, cols
 	if query != "" && strings.Contains(strings.ToUpper(tk), strings.ToUpper(query)) {
 		col = th.Accent
 	}
-	sym := s.textLine(gtx, tk, searchTextSize, font.Normal, tickerLine, max(0, room), col)
-	sym.add(gtx.Ops, image.Pt(x, dp(searchRowTop)))
+	at(0, tickerY, func(gtx layout.Context) layout.Dimensions { return th.Label(gtx, tk, kit.Large, col) }, room)
 
 	// The name, with the part that is the text in the accent colour, and the type's pill after it.
-	nameY := dp(searchRowTop) + tickerLine
+	nameY := dp(searchRowTop) + dp(searchTickerBox)
 	badge := strings.ToUpper(r.Type)
 	bw := 0
 	if badge != "" {
-		bw = s.measure(gtx, badge, searchBadgeSize, font.Bold) + 2*dp(searchBadgePad)
+		bw = th.Measure(gtx, badge, kit.Badge).X + 2*dp(searchBadgePad)
 	}
 	nameRoom := room
 	if bw > 0 {
 		nameRoom -= bw + dp(searchBadgeGap)
 	}
-	name := s.highlighted(gtx, r.Name, matchIn(r.Name, query), searchNameSize, font.Normal, nameLine, max(0, nameRoom), cols.name, th.Accent)
-	name.add(gtx.Ops, image.Pt(x, nameY))
+	from, to := matchIn(r.Name, query)
+	name := at(0, nameY, func(gtx layout.Context) layout.Dimensions {
+		return th.Marked(gtx, r.Name, kit.Body, cols.name, from, to, th.Accent)
+	}, nameRoom)
 	if bw > 0 && nameRoom >= 0 {
 		bh := dp(searchBadgeH)
-		bx, by := x+name.size.X, nameY+dp(searchBadgeTop)
-		if name.size.X > 0 {
+		bx, by := name.Size.X, nameY+dp(searchBadgeTop)
+		if name.Size.X > 0 {
 			bx += dp(searchBadgeGap)
 		}
 		kit.Fill(gtx, image.Rect(bx, by, bx+bw, by+bh), dp(searchBadgeR), theme.ForLinearBlend(cols.badge, th.Panel))
-		b := s.textLine(gtx, badge, searchBadgeSize, font.Bold, bh, bw, cols.badgeText)
-		b.add(gtx.Ops, image.Pt(bx+dp(searchBadgePad), by))
+		line := th.Measure(gtx, "", kit.Badge).Y
+		at(bx+dp(searchBadgePad), by+(bh-line)/2, func(gtx layout.Context) layout.Dimensions {
+			return th.Label(gtx, badge, kit.Badge, cols.badgeText)
+		}, bw)
 	}
 	return layout.Dimensions{Size: size}
 }
 
-// matchIn is where q first is in s, ignoring case, in runes [start, end); [0, 0) when it isn't.
-func matchIn(s, q string) [2]int {
+// matchIn is where q first is in s, ignoring case, in runes from to before to; 0 and 0 when it isn't.
+func matchIn(s, q string) (from, to int) {
 	q = strings.TrimSpace(q)
 	if q == "" {
-		return [2]int{}
+		return 0, 0
 	}
 	i := strings.Index(strings.ToUpper(s), strings.ToUpper(q))
 	if i < 0 || len(strings.ToUpper(s)) != len(s) { // a capital of another length: no place to show
-		return [2]int{}
+		return 0, 0
 	}
-	start := utf8.RuneCountInString(s[:i])
-	return [2]int{start, start + utf8.RuneCountInString(q)}
-}
-
-// textLine records str on one line of at most width px, cut off with "…", lineHeight px high with the text
-// in its middle, as a browser draws a line. It is labelled with str for screen readers and kittest.
-func (s *Shell) textLine(gtx layout.Context, str string, size unit.Sp, weight font.Weight, lineHeight, width int, col color.NRGBA) centred {
-	return s.highlighted(gtx, str, [2]int{}, size, weight, lineHeight, width, col, col)
-}
-
-// highlighted is textLine with the runes from match[0] to match[1] in hi.
-func (s *Shell) highlighted(gtx layout.Context, str string, match [2]int, size unit.Sp, weight font.Weight, lineHeight, width int, col, hi color.NRGBA) centred {
-	f := s.th.Font
-	f.Weight = weight
-	s.shaper.LayoutString(text.Parameters{
-		Font: f, PxPerEm: fixed.I(gtx.Sp(size)), MaxWidth: max(width, 1), MaxLines: 1, Truncator: "…", Locale: gtx.Locale,
-	}, str)
-	m := op.Record(gtx.Ops)
-	w := 0
-	var buf [64]text.Glyph
-	part := buf[:0]
-	in, runes, base := false, 0, float32(0)
-	flush := func() {
-		if len(part) > 0 {
-			c := col
-			if in {
-				c = hi
-			}
-			fillGlyphs(gtx.Ops, s.shaper, part, f32.Pt(float32(part[0].X)/64, base), c)
-			part = part[:0]
-		}
-	}
-	first := true
-	for g, ok := s.shaper.NextGlyph(); ok; g, ok = s.shaper.NextGlyph() {
-		if first {
-			first = false
-			a, d := g.Ascent.Ceil(), g.Descent.Ceil()
-			base = float32((lineHeight-a-d)/2 + a)
-			in = runes >= match[0] && runes < match[1]
-		}
-		// A part ends where the match starts or ends, or when the buffer is full.
-		if now := runes >= match[0] && runes < match[1]; now != in || len(part) == cap(part) {
-			flush()
-			in = now
-		}
-		part = append(part, g)
-		if g.Flags&text.FlagClusterBreak != 0 {
-			runes += int(g.Runes)
-		}
-		w = max(w, (g.X + g.Advance).Ceil())
-	}
-	flush()
-	box := image.Pt(min(w, width), lineHeight)
-	area := clip.Rect{Max: box}.Push(gtx.Ops)
-	semantic.LabelOp(str).Add(gtx.Ops)
-	area.Pop()
-	return centred{m.Stop(), box}
-}
-
-// measure is how wide str is in px, on one line.
-func (s *Shell) measure(gtx layout.Context, str string, size unit.Sp, weight font.Weight) int {
-	f := s.th.Font
-	f.Weight = weight
-	s.shaper.LayoutString(text.Parameters{Font: f, PxPerEm: fixed.I(gtx.Sp(size)), MaxWidth: 1 << 20, Locale: gtx.Locale}, str)
-	w := 0
-	for g, ok := s.shaper.NextGlyph(); ok; g, ok = s.shaper.NextGlyph() {
-		w = max(w, (g.X + g.Advance).Ceil())
-	}
-	return w
-}
-
-// wrappedText records str broken between words into lines of at most width px, lineHeight px each, from
-// the left. It is labelled with str.
-func (s *Shell) wrappedText(gtx layout.Context, str string, size unit.Sp, lineHeight, width int, col color.NRGBA) centred {
-	s.shaper.LayoutString(text.Parameters{Font: s.th.Font, PxPerEm: fixed.I(gtx.Sp(size)), MaxWidth: max(width, 1), Locale: gtx.Locale}, str)
-	m := op.Record(gtx.Ops)
-	var line []text.Glyph
-	n, w := 0, 0
-	flush := func() {
-		if len(line) == 0 {
-			return
-		}
-		a, d := line[0].Ascent.Ceil(), line[0].Descent.Ceil()
-		fillGlyphs(gtx.Ops, s.shaper, line, f32.Pt(float32(line[0].X)/64, float32(n*lineHeight+(lineHeight-a-d)/2+a)), col)
-		line = line[:0]
-		n++
-	}
-	for g, ok := s.shaper.NextGlyph(); ok; g, ok = s.shaper.NextGlyph() {
-		line = append(line, g)
-		if g.Bounds.Max.X > g.Bounds.Min.X {
-			w = max(w, (g.X + g.Advance).Ceil())
-		}
-		if g.Flags&text.FlagLineBreak != 0 {
-			flush()
-		}
-	}
-	flush()
-	box := image.Pt(min(w, width), n*lineHeight)
-	area := clip.Rect{Max: box}.Push(gtx.Ops)
-	semantic.LabelOp(str).Add(gtx.Ops)
-	area.Pop()
-	return centred{m.Stop(), box}
+	from = utf8.RuneCountInString(s[:i])
+	return from, from + utf8.RuneCountInString(q)
 }

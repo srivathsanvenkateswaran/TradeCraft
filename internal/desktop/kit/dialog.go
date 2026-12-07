@@ -7,6 +7,7 @@ import (
 	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
+	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -70,6 +71,22 @@ type Dialog struct {
 	Default *Button
 	// NoScrim leaves the window under the dialog as light as it is. Nothing under it gets events all the same.
 	NoScrim bool
+	// HideTitle leaves the head out: the title is for screen readers only and there is no close button, as
+	// in tradingview.com's symbol search. The body starts at the card's top.
+	HideTitle bool
+	// Height, when set, is how high the card is when the window has the room, with the body as high as the
+	// rest. Without it the card is as high as what it holds, at most 78% of the window's height.
+	Height unit.Dp
+	// Margin, when set, is the least room between the card and the window's edges, in place of the share
+	// of the window that the card may take otherwise.
+	Margin unit.Dp
+	// Fit, when set, is the card's largest size in a window of window device pixels, in place of the width
+	// and Height: for a dialog whose size goes by the window's, as symbol search's, which is smaller in a
+	// window 800 dp wide or less. The card keeps Margin from the window's edges all the same, and is as
+	// high as Fit says.
+	Fit func(gtx layout.Context, window image.Point) image.Point
+	// OnClose is called whenever the dialog closes: by Esc, a press beside it, its close button or Close.
+	OnClose func()
 
 	host    *Host
 	popup   Popup
@@ -105,6 +122,9 @@ func (d *Dialog) Close(h *Host) {
 	d.closing = false
 }
 
+// Rect is where the card was drawn last, in pixels of the window.
+func (d *Dialog) Rect() image.Rectangle { return d.popup.Rect() }
+
 // IsOpen is whether the dialog is open.
 func (d *Dialog) IsOpen(h *Host) bool { return h != nil && h.IsOpen(&d.popup) }
 
@@ -121,6 +141,9 @@ func (d *Dialog) Closed(layout.Context) bool {
 func (d *Dialog) onClose() {
 	if !d.closing {
 		d.closed = true
+	}
+	if d.OnClose != nil {
+		d.OnClose()
 	}
 }
 
@@ -140,10 +163,23 @@ func (d *Dialog) layout(gtx layout.Context) layout.Dimensions {
 	if d.Wide {
 		part = dialogWidePart
 	}
-	size := image.Pt(
-		min(gtx.Dp(d.width()), int(math.Round(part*float64(window.X))), gtx.Constraints.Max.X),
+	// The most the window leaves it: a share of it, or all of it less Margin.
+	most := image.Pt(
+		min(int(math.Round(part*float64(window.X))), gtx.Constraints.Max.X),
 		min(int(math.Round(dialogHighPart*float64(window.Y))), gtx.Constraints.Max.Y),
 	)
+	if d.Margin > 0 {
+		room := window.Sub(image.Pt(2*gtx.Dp(d.Margin), 2*gtx.Dp(d.Margin)))
+		most = image.Pt(max(0, min(room.X, gtx.Constraints.Max.X)), max(0, min(room.Y, gtx.Constraints.Max.Y)))
+	}
+	size := image.Pt(min(gtx.Dp(d.width()), most.X), most.Y)
+	switch {
+	case d.Fit != nil:
+		fit := d.Fit(gtx, window)
+		size = image.Pt(min(fit.X, most.X), min(fit.Y, most.Y))
+	case d.Height > 0:
+		size.Y = min(gtx.Dp(d.Height), most.Y)
+	}
 	d.popup.NoScrim = d.NoScrim
 	dims := d.card(gtx, h.th, size.X, size.Y)
 
@@ -179,6 +215,9 @@ func (d *Dialog) width() unit.Dp {
 func (d *Dialog) card(gtx layout.Context, th *Theme, width, maxHeight int) layout.Dimensions {
 	pad := gtx.Dp(dialogPad)
 	top := pad + gtx.Dp(dialogTitle) + gtx.Dp(dialogHeadGap) // of the body
+	if d.HideTitle {
+		top = 0
+	}
 
 	// The foot and the body are drawn into macros: the card is as high as they are.
 	bottom := pad // under the body
@@ -233,9 +272,16 @@ func (d *Dialog) card(gtx layout.Context, th *Theme, width, maxHeight int) layou
 
 	// A window that hasn't room for the head and the foot cuts the card off at the most it may be.
 	r := image.Rectangle{Max: image.Pt(width, min(top+view+bottom, maxHeight))}
+	if d.Height > 0 || d.Fit != nil {
+		r.Max.Y = maxHeight
+	}
 	DialogCard(gtx, th, r, !d.NoScrim)
 	defer clip.Rect(r).Push(gtx.Ops).Pop()
-	d.layoutHead(gtx, th, width)
+	if d.HideTitle {
+		semantic.LabelOp(d.Title).Add(gtx.Ops)
+	} else {
+		d.layoutHead(gtx, th, width)
+	}
 
 	area := clip.Rect{Min: image.Pt(0, top), Max: image.Pt(width, top+view)}.Push(gtx.Ops)
 	if d.most > 0 && gtx.Enabled() {

@@ -505,6 +505,10 @@ So: in a window wider than 800 the card is at most 840 × 680, in one 800 wide o
 | The pause before a search | requests (`symbol_search`, read by wrapping `fetch`) go out 13 to 28 ms after a key; keys 3 to 15 ms apart sent one request for the last text, keys 20 ms or more apart one per key. So the pause is about 20 ms, not the browser version's 180 |
 | Results | up to 50 rows at first, more on scrolling |
 
+### 3.5 The watchlist's "Add symbol" dialog (2026-12-07 20:24 UTC, 1280 × 800, dark, CSS)
+
+Opened by the watchlist's `[data-name="add-symbol-button"]` (tooltip "Add symbol"): `[data-name="watchlist-symbol-search-dialog"]`, the same dialog as symbol search. 220, 60, 840 × 680; the same field row (field 240, 76, 800 × 40, magnifier 28 at 240, input at 272, placeholder "Symbol, ISIN, or CUSIP"), tabs, list from 172 and rows of 835 × 58. **No title is drawn** and there is no close button; the only "Add symbol" text on the page is the button's tooltip (87 × 24). Each row has one more thing at its right: a 28 × 28 button with a plus (16 × 12) after the exchange's logo, at 1007, 188, which adds the symbol.
+
 ## 4. Change-interval box and interval menu
 
 ### 4.1 Box opened by typing a digit on the chart
