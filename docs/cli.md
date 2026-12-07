@@ -15,7 +15,7 @@ Like the app, it reads data and runs research. Nothing in it places an order, ar
 
 The TradeCraft folder is found in this order:
 
-1. `--root DIR` or `TRADECRAFT_ROOT`. It must be a TradeCraft checkout, or the CLI stops with exit code 2.
+1. `--root DIR` or `TRADECRAFT_ROOT`. It must be a TradeCraft checkout, or the CLI stops with exit code 2. The app takes any folder as `TRADECRAFT_ROOT`. For an app that runs on a folder that is no checkout, leave `TRADECRAFT_ROOT` out of the CLI's environment and set `QT_DATA_DIR` to the folder on the app's `Data:` line.
 2. The checkout the binary sits in, so `bin/tradecraft-cli` uses its own checkout wherever you start it. An AI agent starts the MCP server from whatever project it has open, and that project must not stand in for TradeCraft.
 3. The checkout holding the working directory (for `go run ./cmd/tradecraft-cli` inside the repo).
 
