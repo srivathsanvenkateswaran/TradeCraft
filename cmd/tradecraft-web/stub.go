@@ -1,0 +1,124 @@
+//go:build js && wasm
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"sync"
+
+	"tradecraft/internal/desktop/shell"
+	"tradecraft/internal/series"
+	"tradecraft/internal/state"
+)
+
+// errNotConnected is every answer of stubData. The shell shows it where the chart would be.
+var errNotConnected = errors.New("The web version isn't connected yet.")
+
+// stubData is the page's shell.Data until stage 1c asks the server.
+type stubData struct{}
+
+func (stubData) Candles(context.Context, string, string, int) (series.Chart, error) {
+	return series.Chart{}, errNotConnected
+}
+
+func (stubData) Search(context.Context, string) ([]shell.Symbol, error) {
+	return nil, errNotConnected
+}
+
+func (stubData) Resolve(context.Context, string) (string, error) {
+	return "", errNotConnected
+}
+
+func (stubData) Quotes(context.Context, []string) (map[string]shell.Quote, error) {
+	return nil, errNotConnected
+}
+
+func (stubData) Sources(context.Context) (map[string]shell.Source, error) {
+	return nil, errNotConnected
+}
+
+// stubState is an empty state.State in memory: nothing is read and nothing is saved. Stage 1c replaces
+// it with internal/state/remote.
+type stubState struct {
+	mu   sync.Mutex
+	st   *state.State
+	subs []*func(state.Change)
+}
+
+func newStubState() *stubState {
+	st, err := state.Parse([]byte("{}"))
+	if err != nil {
+		panic(err) // "{}" is a state
+	}
+	return &stubState{st: st}
+}
+
+func (s *stubState) View(fn func(*state.State)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	fn(s.st)
+}
+
+// Update changes the state and tells the subscribers which top-level keys changed, as state.Store does.
+func (s *stubState) Update(origin string, fn func(*state.State)) {
+	s.mu.Lock()
+	before := topLevel(s.st)
+	fn(s.st)
+	after := topLevel(s.st)
+	subs := s.subs
+	s.mu.Unlock()
+	var keys []string
+	for k, v := range after {
+		if old, ok := before[k]; !ok || !bytes.Equal(old, v) {
+			keys = append(keys, k)
+		}
+	}
+	for k := range before {
+		if _, ok := after[k]; !ok {
+			keys = append(keys, k)
+		}
+	}
+	if len(keys) == 0 {
+		return
+	}
+	slices.Sort(keys)
+	for _, fn := range subs {
+		(*fn)(state.Change{Origin: origin, Keys: keys})
+	}
+}
+
+func (s *stubState) Subscribe(fn func(state.Change)) (cancel func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sub := &fn
+	s.subs = append(slices.Clone(s.subs), sub)
+	return func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.subs = slices.DeleteFunc(slices.Clone(s.subs), func(x *func(state.Change)) bool { return x == sub })
+	}
+}
+
+// topLevel is the state's JSON by top-level key; nil when it doesn't marshal.
+func topLevel(st *state.State) map[string]json.RawMessage {
+	b, err := st.Marshal()
+	if err != nil {
+		return nil
+	}
+	var m map[string]json.RawMessage
+	if json.Unmarshal(b, &m) != nil {
+		return nil
+	}
+	return m
+}
+
+// noPrefs is a shell.PrefsStore that keeps nothing. Stage 1c keeps the page's preferences in
+// localStorage.
+type noPrefs struct{}
+
+func (noPrefs) Load() ([]byte, error) { return nil, nil }
+func (noPrefs) Save([]byte) error     { return nil }

@@ -81,6 +81,25 @@ jobs:
       - run: go test ./internal/server/... ./internal/cli/... ./cmd/tradecraft/...
         if: ${{ !cancelled() }}
 
+  # The shell compiles for a browser page: nothing native in it, and the stub web page links. Gio's build
+  # dependencies aren't needed, since the browser build uses none of them.
+  wasm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: build/wasm-imports.sh
+      - run: GOOS=js GOARCH=wasm go build ./internal/desktop/...
+      - run: GOOS=js GOARCH=wasm go vet ./internal/desktop/shell/... ./cmd/tradecraft-web/...
+      - run: GOOS=js GOARCH=wasm go build -o "$RUNNER_TEMP/app.wasm" ./cmd/tradecraft-web
+      - name: Print the page's size, raw and gzipped
+        run: ls -l "$RUNNER_TEMP/app.wasm" && gzip -9 -c "$RUNNER_TEMP/app.wasm" | wc -c
+
   # How long the chart's frames take to build while it pans, as paths and as rectangles, against the
   # bounds in perf_test.go.
   perf:
