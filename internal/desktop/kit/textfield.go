@@ -35,6 +35,7 @@ import (
 type TextField struct {
 	Placeholder string  // shown while there is no text
 	Big         bool    // the search field's size
+	Large       bool    // TradingView's size in dialogs: 34 dp high, corners of 8 dp, 14 sp text
 	Centered    bool    // the text is in the middle
 	Numeric     bool    // takes digits, one sign before them and one decimal point
 	Width       unit.Dp // 0: as wide as the constraints
@@ -71,7 +72,10 @@ const (
 	fieldHeight, bigFieldHeight = 28, 38
 	fieldPad, bigFieldPad       = 8, 13
 	fieldRadius, bigFieldRadius = 4, 6
-	focusRing                   = 2 // TradingView's, measured on the change-interval box
+	// tradingview-ui-measurements.md 1.5: 34 dp high with corners of 8, as a Large button. The padding is
+	// proposed (P).
+	largeFieldHeight, largeFieldPad = 34, 10
+	focusRing                       = 2 // TradingView's, measured on the change-interval box
 )
 
 const (
@@ -611,6 +615,8 @@ func (f *TextField) Layout(gtx layout.Context, th *Theme, fs *FocusSet) layout.D
 	style, height, pad, radius := Body, unit.Dp(fieldHeight), gtx.Dp(fieldPad), gtx.Dp(fieldRadius)
 	if f.Big {
 		style, height, pad, radius = Large, bigFieldHeight, gtx.Dp(bigFieldPad), gtx.Dp(bigFieldRadius)
+	} else if f.Large {
+		style, height, pad, radius = Roomy, largeFieldHeight, gtx.Dp(largeFieldPad), gtx.Dp(largeRadius)
 	}
 	size := image.Pt(gtx.Constraints.Max.X, gtx.Dp(height))
 	if f.Width > 0 {

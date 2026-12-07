@@ -34,7 +34,7 @@ func dialogScene(t *testing.T, tokens theme.Tokens, scale int, small bool) (*ima
 	values := []string{"14", "Close", "70", "30", "3", "Same as chart"}
 	fields := make([]layout.Widget, len(names))
 	for i := range names {
-		f := &TextField{}
+		f := &TextField{Large: true}
 		f.SetText(values[i])
 		control := func(gtx layout.Context) layout.Dimensions { return f.Layout(gtx, th, &fs) }
 		fields[i] = func(gtx layout.Context) layout.Dimensions { return Field(gtx, th, names[i], control) }
@@ -172,6 +172,48 @@ func TestDialogPixels(t *testing.T) {
 					}
 				}
 			}
+		}
+	}
+}
+
+// In a window without room for a dialog's head and foot, nothing of the dialog is drawn below its card: the
+// foot's main button, which has no room, is cut off with it.
+func TestDialogIsCutToItsCard(t *testing.T) {
+	for _, scale := range []int{1, 2} {
+		h := &Host{}
+		th := NewTheme(theme.Light, shaper)
+		th.Host = h
+		d := &Dialog{Title: "Settings", Body: (&box{size: image.Pt(1<<20, 200*scale)}).layout, Foot: []*Button{{Kind: Primary, Label: "Ok"}}}
+		size := image.Pt(300, 140).Mul(scale)
+		w := kittest.New(t, size, float32(scale), func(gtx layout.Context) {
+			paint.Fill(gtx.Ops, th.Bg)
+			h.Layout(gtx, th)
+		})
+		d.Open(h)
+		w.Frame()
+		card := d.popup.Rect()
+		if card.Dy() != 109*scale { // 78% of 140
+			t.Fatalf("at %d×: the card is %v", scale, card)
+		}
+		img := goldentest.Render(t, w.Ops(), size)
+		accent := func(x, y int) bool {
+			c := img.RGBAAt(x, y)
+			return sameColour(color.NRGBA{R: c.R, G: c.G, B: c.B, A: 255}, th.Accent)
+		}
+		inside, outside := 0, 0
+		for y := range size.Y {
+			for x := range size.X {
+				if accent(x, y) {
+					if image.Pt(x, y).In(card) {
+						inside++
+					} else {
+						outside++
+					}
+				}
+			}
+		}
+		if inside == 0 || outside != 0 {
+			t.Errorf("at %d×: %d pixels of the main button are in the card and %d outside it", scale, inside, outside)
 		}
 	}
 }

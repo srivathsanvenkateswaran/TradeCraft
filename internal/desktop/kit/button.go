@@ -269,8 +269,14 @@ func (b *Button) update(gtx layout.Context) {
 }
 
 // Clicked is whether the button was clicked. It is true once for each click.
+//
+// It may be asked with a context without events, such as the window's content's while a dialog is open,
+// for a button that is laid out with events, as a dialog's are: the clicks that Layout found are returned,
+// and the button keeps what it knows of the pointer and the focus.
 func (b *Button) Clicked(gtx layout.Context) bool {
-	b.update(gtx)
+	if gtx.Enabled() || b.Disabled {
+		b.update(gtx)
+	}
 	if b.clicks == 0 {
 		return false
 	}
@@ -284,7 +290,15 @@ func (b *Button) Hovered() bool { return b.hovered && !b.Disabled }
 // Layout draws the button. It is as wide as its icon and label with the kind's padding, or as wide as the
 // constraints say, with the label cut off or the content in the middle. Its height is the kind's.
 func (b *Button) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
-	b.update(gtx)
+	// A click that is found here wasn't there for a Clicked before this Layout: that of a caller who asks
+	// with a context without events, or after Layout. It hears of it in the next frame.
+	if was := b.clicks; gtx.Enabled() {
+		if b.update(gtx); b.clicks > was {
+			gtx.Execute(op.InvalidateCmd{})
+		}
+	} else {
+		b.update(gtx)
+	}
 	if th.Host != nil {
 		if b.keyed {
 			th.Host.HideTip()

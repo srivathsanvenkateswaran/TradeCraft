@@ -6,6 +6,7 @@ import (
 	"math"
 
 	"gioui.org/io/event"
+	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -48,10 +49,10 @@ const (
 // it when the window has no room for that: by the wheel, by a scrollbar, and to a field that Tab goes to.
 // A dialog that is opened is at its top.
 //
-// The window's content is laid out without events while a dialog is open (see Host). So what reads the
-// dialog's own widgets does so with the window's context and not with the content's: Clicked of the foot's
-// buttons, and of what the body has if that isn't asked in the body. A button that is asked with a context
-// without events forgets that it is pressed.
+// Enter presses Default when nothing in the dialog takes Enter: a text field does, and a button that has
+// the focus.
+//
+// With From, the button that opened the dialog with the keyboard has the focus again when it closes.
 type Dialog struct {
 	Title string
 	Wide  bool    // 840 dp instead of 380
@@ -64,6 +65,10 @@ type Dialog struct {
 	Fitted bool
 	Foot   []*Button     // right-aligned and drawn Large; none, and no Left: no foot
 	Left   layout.Widget // at the left of the foot (a hint text, a select), or nil
+	// Default is the button that Enter presses, usually the foot's main one, or nil.
+	Default *Button
+	// From is the button that opens the dialog, or nil. The dialog doesn't hang from it.
+	From Anchor
 
 	host    *Host
 	popup   Popup
@@ -87,6 +92,7 @@ func (d *Dialog) Open(h *Host) {
 		d.off, d.closed = 0, false
 	}
 	d.host = h
+	d.popup.From = d.From
 	h.Open(&d.popup)
 }
 
@@ -136,7 +142,22 @@ func (d *Dialog) layout(gtx layout.Context) layout.Dimensions {
 		min(gtx.Dp(d.width()), int(math.Round(part*float64(window.X))), gtx.Constraints.Max.X),
 		min(int(math.Round(dialogHighPart*float64(window.Y))), gtx.Constraints.Max.Y),
 	)
-	return d.card(gtx, h.th, size.X, size.Y, scrimmed(h.th))
+	dims := d.card(gtx, h.th, size.X, size.Y, scrimmed(h.th))
+
+	// Enter that nothing in the dialog has taken: keys go to who asks first, and its fields and buttons
+	// have by now. A menu over the dialog asks after it, so the dialog asks only while it is the top
+	// popup. Under another dialog it has no events.
+	for h.popups[len(h.popups)-1] == &d.popup {
+		ev, ok := gtx.Event(key.Filter{Name: key.NameReturn}, key.Filter{Name: key.NameEnter})
+		if !ok {
+			break
+		}
+		if e, ok := ev.(key.Event); ok && e.State == key.Press && d.Default != nil && !d.Default.Disabled {
+			d.Default.clicks++
+			gtx.Execute(op.InvalidateCmd{}) // for a caller that asks Clicked before the host is laid out
+		}
+	}
+	return dims
 }
 
 // width is how wide the card is when the window has the room.
@@ -213,7 +234,8 @@ func (d *Dialog) card(gtx layout.Context, th *Theme, width, maxHeight int, under
 	}
 	d.off = off
 
-	r := image.Rectangle{Max: image.Pt(width, top+view+bottom)}
+	// A window that hasn't room for the head and the foot cuts the card off at the most it may be.
+	r := image.Rectangle{Max: image.Pt(width, min(top+view+bottom, maxHeight))}
 	radius := gtx.Dp(dialogRadius)
 	shade := *th
 	shade.Bg = under
@@ -222,6 +244,7 @@ func (d *Dialog) card(gtx layout.Context, th *Theme, width, maxHeight int, under
 	if th.Name == theme.Dark.Name { // as a menu's card
 		Border(gtx, r, radius, th.Border)
 	}
+	defer clip.Rect(r).Push(gtx.Ops).Pop()
 	d.layoutHead(gtx, th, width)
 
 	area := clip.Rect{Min: image.Pt(0, top), Max: image.Pt(width, top+view)}.Push(gtx.Ops)

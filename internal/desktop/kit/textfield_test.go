@@ -204,6 +204,7 @@ func TestFieldSizes(t *testing.T) {
 	}{
 		{"as wide as there is room", TextField{}, layout.Constraints{Max: image.Pt(300, 500)}, image.Pt(300, 28)},
 		{"big", TextField{Big: true}, layout.Constraints{Max: image.Pt(300, 500)}, image.Pt(300, 38)},
+		{"large", TextField{Large: true}, layout.Constraints{Max: image.Pt(300, 500)}, image.Pt(300, 34)},
 		{"with a width", TextField{Width: 46}, layout.Constraints{Max: image.Pt(300, 500)}, image.Pt(46, 28)},
 		{"with more than there is", TextField{Width: 400}, layout.Constraints{Max: image.Pt(300, 500)}, image.Pt(300, 28)},
 		{"with less than it must have", TextField{Width: 46}, layout.Constraints{Min: image.Pt(80, 0), Max: image.Pt(300, 500)}, image.Pt(80, 28)},
@@ -213,7 +214,7 @@ func TestFieldSizes(t *testing.T) {
 			var fs FocusSet
 			gtx := testContext(image.Point{}, float32(scale))
 			gtx.Constraints = layout.Constraints{Min: tc.cons.Min.Mul(scale), Max: tc.cons.Max.Mul(scale)}
-			f := TextField{Placeholder: tc.f.Placeholder, Big: tc.f.Big, Width: tc.f.Width}
+			f := TextField{Placeholder: tc.f.Placeholder, Big: tc.f.Big, Large: tc.f.Large, Width: tc.f.Width}
 			if got := f.Layout(gtx, th, &fs).Size; got != tc.want.Mul(scale) {
 				t.Errorf("%s at %dx: %v, want %v", tc.name, scale, got, tc.want.Mul(scale))
 			}

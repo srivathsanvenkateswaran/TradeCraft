@@ -3,6 +3,7 @@ package kit
 import (
 	"fmt"
 	"image"
+	"math"
 	"testing"
 	"time"
 
@@ -385,8 +386,10 @@ func TestDialogFitsASmallWindow(t *testing.T) {
 	for _, size := range []image.Point{{400, 300}, {300, 140}, {200, 100}, {60, 40}} {
 		w.Resize(size)
 		card := d.popup.Rect()
-		if !card.In(image.Rectangle{Max: size}) || card.Empty() {
-			t.Errorf("in a window of %v the card is at %v", size, card)
+		// The card is never higher than 78% of the window. What of it has no room is cut off there: the
+		// pixels are checked in TestDialogIsCutToItsCard.
+		if most := int(math.Round(0.78 * float64(size.Y))); !card.In(image.Rectangle{Max: size}) || card.Empty() || card.Dy() > most {
+			t.Errorf("in a window of %v the card is at %v, want at most %d high", size, card, most)
 		}
 	}
 	asleep(t, w, "with a dialog open")
@@ -482,8 +485,8 @@ func TestDialogAtRest(t *testing.T) {
 	for range 3 {
 		w.Frame()
 	}
-	// The text fields' editors and the host's lookup are the rest.
-	if n := testing.AllocsPerRun(20, w.Frame); n > 24 {
+	// Measured: 14. 2 more are the margin.
+	if n := testing.AllocsPerRun(20, w.Frame); n > 16 {
 		t.Errorf("%v allocations for a frame with a dialog open", n)
 	}
 }
@@ -698,10 +701,8 @@ func TestDialogFromAMenuKeepsItsFocus(t *testing.T) {
 	mw := newMenuWindow(t, 1, m)
 	th := mw.th
 	d = &Dialog{Title: "Rename list", Body: func(gtx layout.Context) layout.Dimensions { return field.Layout(gtx, th, &fs) }}
-	picks := 0
 	mw.each = func(gtx layout.Context) {
-		for len(mw.picks) > picks {
-			picks++
+		if _, ok := m.Picked(gtx); ok {
 			d.Open(mw.h)
 			field.Focus(gtx)
 		}
@@ -753,5 +754,144 @@ func TestDialogFromAMenuKeepsItsFocus(t *testing.T) {
 	mw.Frame()
 	if m.IsOpen(mw.h) || mw.button.focused {
 		t.Errorf("after a click on the button of an open menu: open %v, the button has the focus %v", m.IsOpen(mw.h), mw.button.focused)
+	}
+}
+
+// A caller may read a dialog's buttons with the content's context, which has no events while the dialog is
+// open: the buttons keep their hover, and clicks with the pointer and with the keys reach the caller.
+func TestDialogButtonsReadWithoutEvents(t *testing.T) {
+	cancel, ok := &Button{Label: "Cancel"}, &Button{Kind: Primary, Label: "Ok"}
+	oks, cancels := 0, 0
+	w, h, _ := dialogWindow(t, image.Pt(800, 600), 1, func(gtx layout.Context, th *Theme) {
+		for ok.Clicked(gtx) {
+			oks++
+		}
+		for cancel.Clicked(gtx) {
+			cancels++
+		}
+	})
+	d := &Dialog{Title: "New list", Body: (&box{size: image.Pt(1<<20, 40)}).layout, Foot: []*Button{cancel, ok}}
+	d.Open(h)
+	w.Frame()
+	at, _ := w.FindButton("Ok")
+	w.Move(float32(at.Min.X+5), float32(at.Min.Y+5))
+	w.Frame()
+	if !ok.Hovered() {
+		t.Error("the button under the pointer isn't hovered after another frame")
+	}
+	w.Click(float32(at.Min.X+5), float32(at.Min.Y+5))
+	if oks != 1 {
+		t.Errorf("after a click on Ok: %d clicks", oks)
+	}
+	// Tab to the close button, Cancel, Ok; Enter.
+	for range 3 {
+		w.Press(key.NameTab, 0)
+	}
+	if !ok.focused {
+		t.Fatal("the third Tab isn't at Ok")
+	}
+	w.Press(key.NameReturn, 0)
+	if oks != 2 || cancels != 0 {
+		t.Errorf("after Enter on Ok: %d clicks on it, %d on Cancel", oks, cancels)
+	}
+	asleep(t, w, "after the clicks")
+}
+
+// A dialog that a button opened with the keyboard gives the focus back to it when it closes.
+func TestDialogGivesTheFocusBack(t *testing.T) {
+	opener := &Button{Label: "Open"}
+	var d *Dialog
+	var h *Host
+	w, h, _ := dialogWindow(t, image.Pt(800, 600), 1, func(gtx layout.Context, th *Theme) {
+		for opener.Clicked(gtx) {
+			d.Open(h)
+		}
+		opener.Layout(gtx, th)
+	})
+	d = &Dialog{Title: "Settings", From: opener, Body: (&box{size: image.Pt(1<<20, 40)}).layout}
+	w.Press(key.NameTab, 0)
+	w.Press(key.NameReturn, 0)
+	if !d.IsOpen(h) || opener.focused {
+		t.Fatalf("after Enter on the button: open %v, the button has the focus %v", d.IsOpen(h), opener.focused)
+	}
+	w.Press(key.NameEscape, 0)
+	if d.IsOpen(h) || !opener.focused {
+		t.Errorf("after Esc: open %v, the button has the focus %v", d.IsOpen(h), opener.focused)
+	}
+	// Opened with the pointer, the button doesn't get it.
+	w.Click(10, 10)
+	w.Press(key.NameEscape, 0)
+	if d.IsOpen(h) || opener.focused {
+		t.Errorf("after a click and Esc: open %v, the button has the focus %v", d.IsOpen(h), opener.focused)
+	}
+}
+
+// Enter presses the dialog's default button, unless something in the dialog takes Enter itself.
+func TestDialogDefaultButton(t *testing.T) {
+	var fs FocusSet
+	cancel, del := &Button{Label: "Cancel"}, &Button{Kind: Danger, Label: "Delete"}
+	dels, cancels, submitted := 0, 0, 0
+	w, h, th := dialogWindow(t, image.Pt(800, 600), 1, func(gtx layout.Context, th *Theme) {
+		for del.Clicked(gtx) {
+			dels++
+		}
+		for cancel.Clicked(gtx) {
+			cancels++
+		}
+	})
+	d := &Dialog{Title: "Delete list", Body: (&box{size: image.Pt(1<<20, 40)}).layout, Foot: []*Button{cancel, del}, Default: del}
+	d.Open(h)
+	w.Frame()
+	w.Press(key.NameReturn, 0)
+	if dels != 1 || cancels != 0 {
+		t.Errorf("after Enter in a dialog without a focus: %d clicks on the default button, %d on Cancel", dels, cancels)
+	}
+	w.Press(key.NameEnter, 0)
+	if dels != 2 {
+		t.Errorf("after the keypad's Enter: %d clicks", dels)
+	}
+	asleep(t, w, "after Enter")
+	// Another button with the focus takes Enter.
+	w.Press(key.NameTab, 0)
+	w.Press(key.NameTab, 0)
+	if !cancel.focused {
+		t.Fatal("the second Tab isn't at Cancel")
+	}
+	w.Press(key.NameReturn, 0)
+	if dels != 2 || cancels != 1 {
+		t.Errorf("after Enter on Cancel: %d clicks on the default button, %d on Cancel", dels, cancels)
+	}
+	// A disabled default button isn't pressed.
+	d.Close(h)
+	del.Disabled = true
+	d.Open(h)
+	w.Frame()
+	w.Press(key.NameReturn, 0)
+	if dels != 2 {
+		t.Errorf("Enter clicked a disabled default button")
+	}
+	del.Disabled = false
+	// A text field takes Enter.
+	field := &TextField{}
+	d.Body = func(gtx layout.Context) layout.Dimensions {
+		if _, ok := field.Submitted(gtx); ok {
+			submitted++
+		}
+		return field.Layout(gtx, th, &fs)
+	}
+	w.Frame()
+	card := d.popup.Rect()
+	w.Click(float32(card.Min.X+100), float32(card.Min.Y+75))
+	w.Press(key.NameReturn, 0)
+	if submitted != 1 || dels != 2 {
+		t.Errorf("after Enter in a field: submitted %d times, %d clicks on the default button", submitted, dels)
+	}
+	// Under another dialog it isn't pressed.
+	over := &Dialog{Title: "Sure?", Body: (&box{size: image.Pt(1<<20, 20)}).layout}
+	over.Open(h)
+	w.Frame()
+	w.Press(key.NameReturn, 0)
+	if dels != 2 {
+		t.Errorf("Enter reached the default button of a dialog under another one")
 	}
 }

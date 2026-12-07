@@ -24,11 +24,11 @@ func TestScrimAndOrderPixels(t *testing.T) {
 			return layout.Dimensions{Size: size}
 		}
 	}
-	for _, tc := range []struct {
-		tokens theme.Tokens
-		scrim  color.RGBA // what a browser shows for the background under the scrim
-	}{{theme.Dark, color.RGBA{22, 24, 31, 255}}, {theme.Light, color.RGBA{241, 241, 241, 255}}} {
-		th := NewTheme(tc.tokens, shaper)
+	for _, tokens := range []theme.Tokens{theme.Dark, theme.Light} {
+		th := NewTheme(tokens, shaper)
+		// What a browser shows for the background under the theme's scrim.
+		under := scrimmed(th)
+		scrim := color.RGBA{under.R, under.G, under.B, 255}
 		var h Host
 		size := image.Pt(200, 150)
 		// The red one is opened first and is modal, the green one lies over its right half.
@@ -47,8 +47,8 @@ func TestScrimAndOrderPixels(t *testing.T) {
 			at   image.Point
 			want color.RGBA
 		}{
-			{"the scrim", image.Pt(10, 10), tc.scrim},
-			{"the scrim at the far corner", image.Pt(199, 149), tc.scrim},
+			{"the scrim", image.Pt(10, 10), scrim},
+			{"the scrim at the far corner", image.Pt(199, 149), scrim},
 			{"the modal popup", image.Pt(50, 50), color.RGBA{R: 255, A: 255}},
 			{"the popup above it", image.Pt(100, 70), color.RGBA{G: 255, A: 255}},
 			{"the popup above it, beside the modal one", image.Pt(140, 110), color.RGBA{G: 255, A: 255}},

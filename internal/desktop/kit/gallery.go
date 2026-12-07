@@ -192,6 +192,9 @@ func (g *GalleryPage) textFields() layout.Widget {
 			field(&TextField{Width: 46, Centered: true, Placeholder: "7m"}, ""), field(&TextField{Width: 46, Centered: true}, "2h"),
 		}},
 		{"Numeric", galleryGap, []layout.Widget{field(&TextField{Width: 100, Numeric: true}, "14")}},
+		{"Large", galleryGap, []layout.Widget{
+			field(&TextField{Width: 100, Large: true, Numeric: true}, "14"), field(&TextField{Width: 180, Large: true, Placeholder: "Name"}, ""),
+		}},
 	}
 	return func(gtx layout.Context) layout.Dimensions { return g.rows(gtx, rows) }
 }
@@ -384,8 +387,8 @@ func (g *GalleryPage) menus() layout.Widget {
 func (g *GalleryPage) dialogs() layout.Widget {
 	th := g.th
 	tabs := &Tabs{Labels: []string{"Inputs", "Style", "Visibility"}}
-	length, source := &TextField{Numeric: true}, &Select{Options: []string{"Close", "Open", "High", "Low"}, Kind: Plain}
-	upper, lower := &TextField{Numeric: true}, &TextField{Numeric: true}
+	length, source := &TextField{Numeric: true, Large: true}, &Select{Options: []string{"Close", "Open", "High", "Low"}, Kind: Plain, Large: true}
+	upper, lower := &TextField{Numeric: true, Large: true}, &TextField{Numeric: true, Large: true}
 	length.SetText("14")
 	upper.SetText("70")
 	lower.SetText("30")
