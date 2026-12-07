@@ -137,7 +137,7 @@ func readList(name string) []*backtest.Object {
 var fileMu sync.Mutex
 
 // writeList saves a list the way the Node app's store.write does: JSON.stringify(value, null, 2),
-// through a temp file. (store.Write escapes <, > and &, which the Node files don't.)
+// through a temp file.
 func writeList(name string, list []*backtest.Object) error {
 	vals := make([]any, len(list))
 	for i, o := range list {

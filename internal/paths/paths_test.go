@@ -96,7 +96,7 @@ func TestResolveFollowsALinkToTheExecutable(t *testing.T) {
 func TestDataDirEnv(t *testing.T) {
 	co := checkout(t)
 	t.Chdir(co)
-	// store.Init and the CLI make the folder absolute with filepath.Abs. On Windows `\data` is on the
+	// The CLI makes the folder absolute with filepath.Abs too. On Windows `\data` is on the
 	// current drive and not below the working directory.
 	for _, dir := range []string{filepath.Join("rel", "x"), `\data`, filepath.Join(co, "abs")} {
 		want, err := filepath.Abs(dir)
