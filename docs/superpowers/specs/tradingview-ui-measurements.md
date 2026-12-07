@@ -800,6 +800,7 @@ The same: the head's height, the name's button with its fill, its chevron and ho
 | List menu | The lists are in the menu, with the one on screen picked, and TradeCraft's All lists; Delete list is in it | TradingView switches and deletes lists in a dialog, Open list…, which wasn't seen without an account |
 | List menu | No Share list, Add alert on the list…, Add section, Upload list…; no icons before the entries | Sharing is TradingView's service; alerts and import are stage 4; sections aren't built; the kit's menu rows with icons are the chart-type menu's 40, and the five icons aren't drawn yet |
 | Dialogs | "Create new list", "Rename list", "Make a copy", `Delete the list "X"?` and `Clear the list "X"?` are TradeCraft's wording in the kit's dialog | TradingView's weren't seen without an account |
+| Dialogs | Enter in the dialog that asks before a list is deleted or cleared is Cancel | Proposed, as the safe one: TradingView's wasn't seen |
 | Sections (`###Name` entries) | Not built: such an entry would show as a symbol | Today's browser version has none either (Task 33) |
 | All lists | Every list under a heading of a row's height with its name in capitals and its count; the active list's in the accent colour | TradeCraft's own view; the heading is a row high because the kit's list has rows of one height |
 | Titles | No mark that sorts by flag | No flags |
@@ -809,7 +810,7 @@ The same: the head's height, the name's button with its fill, its chevron and ho
 | Rows | The symbol's text is 0.5 higher at 1× | Whole pixels |
 | Digits | Inter's proportional digits, each in the middle of a box as wide as the widest (9.05 at 14 px, where TradingView's tabular ones have 8.67; a point or a comma is 4.03 in both) | Gio's shaper can't ask a font for its tabular figures |
 | Decimals | From the price's size, so a symbol's last digits of a pip aren't smaller, and a price under 0.01 has 8 decimals, which leaves little of a narrow panel to the symbols | The free data sources don't give the tick size |
-| A narrow panel | When the numbers leave the symbols less than 72, the Chg column is left out | Proposed: TradingView wasn't seen with numbers that long, and without it one price of eight decimals leaves every symbol two letters |
+| A narrow panel | When the numbers leave the symbols less than 72, the Chg column is left out, and it comes back when they leave 88 | Proposed: TradingView wasn't seen with numbers that long, and without it one price of eight decimals leaves every symbol two letters |
 | A price that changes | Not coloured yet | Task 35, with the quotes |
 | Remove button | 4 under the row's top at 1×, not 4.5 | Whole pixels |
 | Right click | No menu | Its entries are flags, compare, notes and sections, none of which is built; Add symbol is the head's + |

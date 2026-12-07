@@ -3,24 +3,19 @@ package shell
 import (
 	"cmp"
 	"context"
-	"image"
 	"image/color"
 	"math"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
-	"gioui.org/f32"
 	"gioui.org/layout"
-	"gioui.org/op"
-	"gioui.org/op/clip"
-	"gioui.org/op/paint"
 	"gioui.org/unit"
 
 	"tradecraft/internal/desktop/icons"
 	"tradecraft/internal/desktop/kit"
-	"tradecraft/internal/desktop/loader"
 	"tradecraft/internal/desktop/theme"
 	"tradecraft/internal/desktop/watch"
 	"tradecraft/internal/state"
@@ -94,6 +89,9 @@ const (
 	// as prices with eight decimals do in a narrow panel, the Chg column is left out. tradingview.com
 	// wasn't seen in that state.
 	wlSymbolRoom = 72
+	// wlSymbolSlack is how much more than that the symbols must have before Chg comes back, so that a
+	// price that ticks between two lengths doesn't make the column come and go.
+	wlSymbolSlack = 16
 	// The button that takes a symbol out of the list is wlRemove square with corners of wlRemoveRadius,
 	// wlRemoveRight from the row's right edge, its icon wlRemoveIcon.
 	wlRemove       = 22
@@ -192,7 +190,9 @@ type watchlist struct {
 
 	named    nameDialog
 	confirm  confirmDialog
-	resolves loader.Loader[string]
+	resolves resolveQueue
+	// noChg is whether the Chg column is left out for want of room.
+	noChg bool
 }
 
 // wlQuote is what a row shows of a symbol's quote: the numbers and their texts, made when the quote
@@ -215,7 +215,8 @@ type wlRow struct {
 
 // wlSec is a list on screen: rows[from:from+n], under a heading in All lists.
 type wlSec struct {
-	list    int // of the view's Lists, or -1 when the state has no list at all
+	list    int    // of the view's Lists, or -1 when the state has no list at all
+	name    string // the list's, "" without one
 	from, n int
 	title   string // the list's name in capitals
 	count   string
@@ -261,7 +262,7 @@ func (s *Shell) initWatchlist() {
 		List:   kit.List{RowHeight: wlRowHeight, Selected: -1, Marked: s.watchMarked},
 	}
 	wl.menu.MinWidth, wl.menu.Gap = wlMenuWidth, wlMenuGap
-	wl.resolves.Timeout, wl.resolves.Wake = resolveTimeout, s.cfg.Wake
+	wl.resolves.init(s.cfg.Wake)
 	wl.named.init(s)
 	wl.confirm.init(s)
 }
@@ -345,7 +346,7 @@ func (s *Shell) rebuildWatchlist() {
 		if !v.ShowAll && l.Name != v.ActiveList {
 			continue
 		}
-		sec := wlSec{list: i, from: len(wl.rows), n: len(l.Symbols), title: strings.ToUpper(l.Name), count: strconv.Itoa(len(l.Symbols))}
+		sec := wlSec{list: i, name: l.Name, from: len(wl.rows), n: len(l.Symbols), title: strings.ToUpper(l.Name), count: strconv.Itoa(len(l.Symbols))}
 		for _, sym := range l.Symbols {
 			wl.rows = append(wl.rows, wlRow{list: i, sym: sym, ticker: ticker(sym), q: wl.quotes[sym]})
 		}
@@ -455,10 +456,18 @@ func (wl *watchlist) measure(gtx layout.Context, th *kit.Theme) {
 }
 
 // fit gives the table its columns in a panel of width px: all of them, or without Chg when the symbols
-// would have less than wlSymbolRoom beside the numbers.
+// would have less than wlSymbolRoom beside the numbers. Chg comes back when they would have wlSymbolSlack
+// more than that.
 func (wl *watchlist) fit(gtx layout.Context, width int) {
+	room := width - wl.widths[wlLast] - wl.widths[wlChg] - wl.widths[wlPct]
+	switch {
+	case room < gtx.Dp(wlSymbolRoom):
+		wl.noChg = true
+	case room >= gtx.Dp(wlSymbolRoom)+gtx.Dp(wlSymbolSlack):
+		wl.noChg = false
+	}
 	wl.shown = wlAllCols
-	if width-wl.widths[wlLast]-wl.widths[wlChg]-wl.widths[wlPct] < gtx.Dp(wlSymbolRoom) {
+	if wl.noChg {
 		wl.shown = wlWithoutChg
 	}
 	wl.table.Cols = wl.table.Cols[:len(wl.shown)]
@@ -476,12 +485,16 @@ func (wl *watchlist) fit(gtx layout.Context, width int) {
 // before the rows are made again: a click is on a row of the last frame.
 func (s *Shell) watchlistEvents(gtx layout.Context) {
 	wl := &s.watchlist
-	if r, ok := wl.resolves.Take(); ok {
+	for {
+		id, err, ok := wl.resolves.take()
+		if !ok {
+			break
+		}
 		switch {
-		case r.Err != nil:
-			s.host.Toast(r.Err.Error(), kit.Failure)
-		case r.Val != "":
-			s.addSymbol(r.Val)
+		case err != nil:
+			s.host.Toast(err.Error(), kit.Failure)
+		case id != "":
+			s.addSymbol(id)
 		}
 	}
 	if i, ok := wl.menu.Picked(gtx); ok && i < len(wl.acts) {
@@ -510,8 +523,9 @@ func (s *Shell) watchlistEvents(gtx layout.Context) {
 		s.removeSymbol(wl.removeOf.list, wl.removeOf.sym)
 	}
 	for _, h := range wl.heads {
-		if h.area.Clicked(gtx) && h.sec < len(wl.secs) && wl.secs[h.sec].list >= 0 && wl.secs[h.sec].list < len(s.shown.Lists) {
-			s.setActiveList(s.shown.Lists[wl.secs[h.sec].list].Name)
+		// The heading is of the last frame's list, whose name the section has: the view may be newer.
+		if h.area.Clicked(gtx) && h.sec < len(wl.secs) && wl.secs[h.sec].list >= 0 {
+			s.setActiveList(wl.secs[h.sec].name)
 		}
 	}
 	for {
@@ -645,7 +659,9 @@ func activeList(st *state.State, lists *state.Ordered[[]string]) string {
 }
 
 // listNameFree is whether a list can be called name: it isn't empty, and the file's watchlists have no
-// member of that name, a list or anything else. Today's browser version refuses such a name too.
+// member of that name, a list or anything else. Today's browser version refuses a name whose member is
+// truthy (a list, an object, a number that isn't 0) and would write over one that is falsy (0, "", false,
+// null); TradeCraft refuses both.
 func listNameFree(lists *state.Ordered[[]string], name string) bool {
 	return name != "" && !lists.Taken(name)
 }
@@ -740,432 +756,72 @@ func (s *Shell) addPicked(sym string) {
 		return
 	}
 	data := s.cfg.Data
-	s.watchlist.resolves.Start(sym, func(ctx context.Context) (string, error) { return data.Resolve(ctx, sym) })
+	s.watchlist.resolves.start(func(ctx context.Context) (string, error) { return data.Resolve(ctx, sym) })
 }
 
-// Drawing.
-
-// layoutWatchlist draws the panel at r, in px of the window: the head, the titles and the rows.
-func (s *Shell) layoutWatchlist(gtx layout.Context, r image.Rectangle) {
-	wl, th := &s.watchlist, s.th
-	if wl.stale { // a change since the events were read, such as a theme's
-		s.rebuildWatchlist()
-	}
-	defer clip.Rect(r).Push(gtx.Ops).Pop()
-	defer op.Offset(r.Min).Push(gtx.Ops).Pop()
-	size := r.Size()
-	gtx.Constraints = layout.Constraints{Max: size}
-	cols := watchColoursOf(th)
-	wl.measure(gtx, th)
-	wl.fit(gtx, size.X)
-
-	s.layoutWatchHeadRow(gtx, size.X)
-	top := gtx.Dp(wlHeadHeight)
-	t := op.Offset(image.Pt(0, top)).Push(gtx.Ops)
-	s.layoutWatchTitles(gtx, size.X, cols)
-	t.Pop()
-	top += gtx.Dp(wlTitlesHeight)
-
-	wl.table.MarkColour = cols.mark
-	tgtx := gtx
-	tgtx.Constraints = layout.Exact(image.Pt(size.X, max(0, size.Y-top)))
-	tgtx.Constraints.Min.Y = 0
-	t = op.Offset(image.Pt(0, top)).Push(gtx.Ops)
-	wl.table.LayoutSections(tgtx, th, wl.kit, func(gtx layout.Context, sec, i, col int, st kit.RowState) layout.Dimensions {
-		return s.layoutWatchCell(gtx, sec, i, col, st, cols)
-	})
-	t.Pop()
+// resolveQueue looks typed symbols up, each on a goroutine of its own, and hands the answers back in the
+// order the symbols were picked: one that is slow keeps those after it waiting, and none is dropped for
+// the next.
+type resolveQueue struct {
+	mu     sync.Mutex
+	queue  []*resolving
+	wake   func()
+	ctx    context.Context
+	cancel context.CancelFunc
 }
 
-// layoutWatchHeadRow draws the panel's head, width px wide: the name's button and +.
-func (s *Shell) layoutWatchHeadRow(gtx layout.Context, width int) {
-	wl, th, v := &s.watchlist, s.th, &s.shown
-	dp := gtx.Dp
-	name := v.ActiveList
-	if v.ShowAll {
-		name = wlAllLists
-	}
-
-	// +, at the right. The kit's bar button is the 34 that TradingView fills of its 38.
-	m := op.Record(gtx.Ops)
-	ad := wl.add.Layout(gtx, th)
-	addCall := m.Stop()
-	addX := width - dp(wlAddRight) - ad.Size.X
-	t := op.Offset(image.Pt(addX, dp(wlNameTop))).Push(gtx.Ops)
-	addCall.Add(gtx.Ops)
-	t.Pop()
-
-	// The name, cut off where + starts.
-	open := wl.menu.IsOpen(&s.host)
-	b := &wl.name
-	b.Label, b.Open = name, open
-	fixed := dp(wlNamePad) + dp(wlNameArrow) + dp(wlNameEnd)
-	room := max(0, addX-dp(wlNameLeft)-dp(wlNameLeft)-fixed)
-	lgtx := gtx
-	lgtx.Constraints = layout.Constraints{Max: image.Pt(room, dp(wlNameHeight))}
-	m = op.Record(gtx.Ops)
-	ld := th.Label(lgtx, name, kit.Heavy, th.Text)
-	label := m.Stop()
-	box := image.Pt(ld.Size.X+fixed, dp(wlNameHeight))
-
-	defer op.Offset(image.Pt(dp(wlNameLeft), dp(wlNameTop))).Push(gtx.Ops).Pop()
-	hot := b.Hovered()
-	if hot || open {
-		kit.Fill(gtx, image.Rectangle{Max: box}, dp(wlNameRadius), th.Hover)
-	}
-	t = op.Offset(image.Pt(dp(wlNamePad), (box.Y-ld.Size.Y)/2)).Push(gtx.Ops)
-	label.Add(gtx.Ops)
-	t.Pop()
-	// The chevron: 8 × 4 in the middle of the button's height, lower under the pointer, and pointing up
-	// while the menu is open.
-	chevron, drop := icons.ChevronDown, 0
-	switch {
-	case open:
-		chevron = icons.ChevronUp
-	case hot:
-		drop = dp(wlChevronDrop)
-	}
-	cx := dp(wlNamePad) + ld.Size.X + dp(wlChevronGap) - dp(wlChevronLeft)
-	cy := (box.Y-dp(wlChevron))/2 + drop
-	t = op.Offset(image.Pt(cx, cy)).Push(gtx.Ops)
-	chevron.Draw(gtx, wlChevron, th.Text)
-	t.Pop()
-	b.Layout(gtx, th, box, wlNameRadius)
+// resolving is one lookup: its answer, once done.
+type resolving struct {
+	id   string
+	err  error
+	done bool
 }
 
-// layoutWatchTitles draws the titles' row, width px wide: Symbol over the rows' symbols, each number's
-// title wlTitleShift left of where its numbers end, the sorted one in the accent colour with its arrow,
-// and at the right, while the rows are sorted, the button that goes back to the list's own order.
-func (s *Shell) layoutWatchTitles(gtx layout.Context, width int, cols watchColours) {
-	wl, th := &s.watchlist, s.th
-	dp := gtx.Dp
-	height := dp(wlTitlesHeight)
-	line := max(1, dp(1))
-	defer clip.Rect{Max: image.Pt(width, height)}.Push(gtx.Ops).Pop()
-	paint.FillShape(gtx.Ops, th.Border, clip.Rect{Min: image.Pt(0, height-line), Max: image.Pt(width, height)}.Op())
-
-	textH := th.Measure(gtx, "", kit.Roomy).Y
-	y := (height - line - textH) / 2
-	box := dp(wlSortBox)
-	right := width // where the column ends
-	for k := len(wl.shown) - 1; k >= 0; k-- {
-		c := wl.shown[k]
-		b := &wl.titles[c]
-		b.Label = wlTitles[c]
-		sorted := wl.sortBy == c
-		col := th.Muted
-		switch hot := b.Hovered(); {
-		case sorted && hot:
-			col = cols.sortedHover
-		case sorted:
-			col = th.Accent
-		case hot:
-			col = th.Text
-		}
-		// Where the title is, and its arrow's box.
-		x := dp(wlSymbolLeft)
-		arrow := x + wl.titleW[c] - dp(wlSortOverlap)
-		if c != wlSymbol {
-			x = right - dp(wlCellPad) - dp(wlTitleShift) - wl.titleW[c]
-			arrow = x + dp(wlSortOverlap) - box
-			right -= wl.widths[c]
-		}
-		t := op.Offset(image.Pt(x, y)).Push(gtx.Ops)
-		lgtx := gtx
-		lgtx.Constraints = layout.Constraints{Max: image.Pt(max(0, width-x), height)}
-		th.Label(lgtx, wlTitles[c], kit.Roomy, col)
-		b.Layout(gtx, th, image.Pt(wl.titleW[c], textH), 0)
-		t.Pop()
-		if sorted {
-			s.drawSortArrow(gtx, image.Pt(arrow, (height-line-box)/2), wl.desc)
-		}
-	}
-
-	if wl.sortBy < 0 {
-		return
-	}
-	b := &wl.reset
-	size := image.Pt(dp(wlResetWidth), dp(wlResetHeight))
-	defer op.Offset(image.Pt(width-size.X, dp(wlResetTop))).Push(gtx.Ops).Pop()
-	col := th.Muted
-	if b.Hovered() {
-		col = th.Text
-		kit.Fill(gtx, image.Rectangle{Max: size}.Inset(dp(wlResetInset)), dp(wlResetRadius), th.Hover)
-	}
-	t := op.Offset(image.Pt((size.X-box)/2, (size.Y-box)/2)).Push(gtx.Ops)
-	icons.Reset.Draw(gtx, wlSortBox, col)
-	t.Pop()
-	b.Layout(gtx, th, size, wlResetRadius)
+func (q *resolveQueue) init(wake func()) {
+	q.wake = wake
+	q.ctx, q.cancel = context.WithCancel(context.Background())
 }
 
-// drawSortArrow draws the sorted title's arrow in its box at at: pointing up for the smallest first, down
-// for the largest first.
-func (s *Shell) drawSortArrow(gtx layout.Context, at image.Point, desc bool) {
-	box := gtx.Dp(wlSortBox)
-	defer op.Offset(at).Push(gtx.Ops).Pop()
-	if desc { // upside down, about the box's middle
-		defer op.Affine(flipped(float32(box))).Push(gtx.Ops).Pop()
-	}
-	icons.ArrowUp.Draw(gtx, wlSortBox, s.th.Accent)
+// start looks a symbol up with fetch, which gets a context that ends after resolveTimeout or at stop.
+func (q *resolveQueue) start(fetch func(context.Context) (string, error)) {
+	r := &resolving{}
+	q.mu.Lock()
+	q.queue = append(q.queue, r)
+	q.mu.Unlock()
+	go func() {
+		ctx, cancel := context.WithTimeout(q.ctx, resolveTimeout)
+		id, err := fetch(ctx)
+		cancel()
+		q.mu.Lock()
+		r.id, r.err, r.done = id, err, true
+		q.mu.Unlock()
+		q.wake()
+	}()
 }
 
-// layoutWatchCell draws a cell of row i of the section sec. The table puts it in its column: the symbol
-// at the left, the numbers at the right.
-func (s *Shell) layoutWatchCell(gtx layout.Context, sec, i, col int, st kit.RowState, cols watchColours) layout.Dimensions {
-	wl, th := &s.watchlist, s.th
-	dp := gtx.Dp
-	if sec < 0 || sec >= len(wl.secs) {
-		return layout.Dimensions{}
+// take is the answer of the oldest lookup, when it has one.
+func (q *resolveQueue) take() (id string, err error, ok bool) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if len(q.queue) == 0 || !q.queue[0].done {
+		return "", nil, false
 	}
-	sc := wl.secs[sec]
-	edges := wl.table.Edges()
-	if col < 0 || col >= len(wl.shown) || len(edges) == 0 {
-		return layout.Dimensions{}
-	}
-	col = wl.shown[col] // which of the columns it is
-	// The symbol's column starts 8 inside the table's padding, at 16 from the panel's left.
-	indent := dp(wlSymbolLeft) - dp(wlCellPad)
-	if sc.n == 0 { // the line that says the list is empty, over all columns
-		if col != wlSymbol {
-			return layout.Dimensions{}
-		}
-		text := wlEmptyList
-		if s.shown.ShowAll {
-			text = wlEmptySection
-		}
-		lgtx := gtx
-		lgtx.Constraints = layout.Constraints{Max: image.Pt(max(0, edges[len(edges)-1]-2*dp(wlSymbolLeft)), gtx.Constraints.Max.Y)}
-		defer op.Offset(image.Pt(indent, 0)).Push(gtx.Ops).Pop()
-		d := th.Label(lgtx, text, kit.Roomy, th.Muted)
-		return layout.Dimensions{Size: image.Pt(indent+d.Size.X, d.Size.Y)}
-	}
-	if i < 0 || i >= sc.n {
-		return layout.Dimensions{}
-	}
-	row := &wl.rows[sc.from+i]
-	if col == wlSymbol {
-		lgtx := gtx
-		lgtx.Constraints.Max.X = max(0, gtx.Constraints.Max.X-indent)
-		defer op.Offset(image.Pt(indent, 0)).Push(gtx.Ops).Pop()
-		d := th.Label(lgtx, row.ticker, kit.Roomy, th.Text)
-		return layout.Dimensions{Size: image.Pt(indent+d.Size.X, d.Size.Y)}
-	}
-	text, colour := wlNoQuote, th.Text
-	if q := row.q; q != nil {
-		text = q.text[col]
-		if col != wlLast {
-			switch q.dir {
-			case 1:
-				colour = cols.up
-			case -1:
-				colour = cols.down
-			}
-		}
-	}
-	d := th.Figures(gtx, text, kit.Roomy, colour, -1, colour)
-	if col == wlPct && st.Hovered {
-		// The remove button, over the number's end: its right edge is wlRemoveRight from the row's, and
-		// the number's is wlCellPad from it.
-		size := dp(wlRemove)
-		b := &wl.remove
-		b.Label = "Remove " + row.ticker
-		wl.removeOf.list, wl.removeOf.sym = s.shown.Lists[row.list].Name, row.sym
-		fill, icon := th.Hover, cols.removeIcon
-		if b.Hovered() {
-			fill, icon = th.StarHover, th.Text
-		}
-		t := op.Offset(image.Pt(d.Size.X+dp(wlCellPad)-dp(wlRemoveRight)-size, (d.Size.Y-size)/2)).Push(gtx.Ops)
-		kit.Fill(gtx, image.Rectangle{Max: image.Pt(size, size)}, dp(wlRemoveRadius), fill)
-		in := (size - dp(wlRemoveIcon)) / 2
-		it := op.Offset(image.Pt(in, in)).Push(gtx.Ops)
-		icons.Close.Draw(gtx, wlRemoveIcon, icon)
-		it.Pop()
-		b.Layout(gtx, th, image.Pt(size, size), wlRemoveRadius)
-		t.Pop()
-	}
-	return d
+	r := q.queue[0]
+	q.queue = q.queue[1:]
+	return r.id, r.err, true
 }
 
-// layoutWatchHead draws the heading of a list in All lists: its name in capitals, in the accent colour for
-// the active list, and the number of its symbols at the right. A click makes the list the active one.
-func (s *Shell) layoutWatchHead(gtx layout.Context, h *wlHead) layout.Dimensions {
-	wl, th := &s.watchlist, s.th
-	dp := gtx.Dp
-	size := gtx.Constraints.Max
-	if h.sec >= len(wl.secs) || wl.secs[h.sec].list < 0 || wl.secs[h.sec].list >= len(s.shown.Lists) {
-		return layout.Dimensions{Size: size}
-	}
-	sc := wl.secs[h.sec]
-	name := s.shown.Lists[sc.list].Name
-	line := max(1, dp(1))
-	fill := th.Bg
-	if h.area.Hovered() {
-		fill = th.Hover
-	}
-	paint.FillShape(gtx.Ops, fill, clip.Rect{Max: size}.Op())
-	paint.FillShape(gtx.Ops, th.Hover, clip.Rect{Max: image.Pt(size.X, line)}.Op())
-	col := th.Muted
-	if name == s.shown.ActiveList {
-		col = th.Accent
-	}
-	textH := th.Measure(gtx, "", kit.Tiny).Y
-	y := line + (size.Y-line-textH)/2
-	count := th.Measure(gtx, sc.count, kit.Tiny).X
-	t := op.Offset(image.Pt(size.X-dp(wlCellPad)-count, y)).Push(gtx.Ops)
-	th.Label(gtx, sc.count, kit.Tiny, th.Muted)
-	t.Pop()
-	lgtx := gtx
-	lgtx.Constraints = layout.Constraints{Max: image.Pt(max(0, size.X-dp(wlSymbolLeft)-2*dp(wlCellPad)-count), size.Y)}
-	t = op.Offset(image.Pt(dp(wlSymbolLeft), y)).Push(gtx.Ops)
-	th.Label(lgtx, sc.title, kit.Tiny, col)
-	t.Pop()
-	h.area.Label = name
-	h.area.Layout(gtx, th, size, 0)
-	return layout.Dimensions{Size: size}
+// pending is how many lookups haven't been taken.
+func (q *resolveQueue) pending() int {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return len(q.queue)
 }
 
-// flipped turns what is drawn in a box of side px upside down, about the box's middle.
-func flipped(side float32) f32.Affine2D {
-	return f32.AffineId().Scale(f32.Pt(0, side/2), f32.Pt(1, -1))
-}
-
-// The dialogs. tradingview.com shows a visitor without an account none of them, so their wording is
-// TradeCraft's and their form the kit's.
-
-// nameKind is what the dialog with a name's field is for.
-type nameKind uint8
-
-const (
-	nameNew    nameKind = iota // a new, empty list
-	nameCopy                   // a new list with the symbols of another
-	nameRename                 // another name for a list
-)
-
-// nameDialog asks for a list's name.
-type nameDialog struct {
-	dialog     kit.Dialog
-	field      kit.TextField
-	cancel, ok kit.Button
-	kind       nameKind
-	list       string // the list that is renamed or copied
-	focus      bool   // the field takes the keyboard at the next layout
-}
-
-func (d *nameDialog) init(s *Shell) {
-	d.cancel = kit.Button{Label: "Cancel"}
-	d.ok = kit.Button{Kind: kit.Primary}
-	d.dialog = kit.Dialog{Body: s.layoutNameDialog, Foot: []*kit.Button{&d.cancel, &d.ok}, Default: &d.ok}
-}
-
-// open opens the dialog for kind; list is the list that is renamed or copied. The field has the name to
-// start from, selected, so that typing replaces it.
-func (d *nameDialog) open(s *Shell, kind nameKind, list string) {
-	d.kind, d.list, d.focus = kind, list, true
-	switch kind {
-	case nameNew:
-		d.dialog.Title, d.ok.Label = "Create new list", "Create"
-		d.field.SetText("")
-	case nameCopy:
-		d.dialog.Title, d.ok.Label = "Make a copy", "Create"
-		d.field.SetText(list + " copy")
-	case nameRename:
-		d.dialog.Title, d.ok.Label = "Rename list", "Rename"
-		d.field.SetText(list)
-	}
-	d.dialog.Open(&s.host, &s.watchlist.name.Button)
-}
-
-// layoutNameDialog is the dialog's body: the field. The main button is off while the name is empty or
-// taken, and Enter in the field presses it.
-func (s *Shell) layoutNameDialog(gtx layout.Context) layout.Dimensions {
-	d := &s.watchlist.named
-	if d.focus {
-		d.focus = false
-		d.field.Focus(gtx)
-	}
-	d.field.Changed(gtx) // reads what was typed since the last frame, so that the button goes by it
-	name := strings.TrimSpace(d.field.Text())
-	free := false
-	s.cfg.State.View(func(st *state.State) {
-		lists := st.Watchlists
-		if lists == nil {
-			lists = watch.Default()
-		}
-		free = listNameFree(lists, name)
-	})
-	if d.ok.Disabled == free {
-		// The foot is laid out before the body: it shows the button as it is now in the next frame.
-		d.ok.Disabled = !free
-		gtx.Execute(op.InvalidateCmd{})
-	}
-	_, entered := d.field.Submitted(gtx)
-	switch {
-	case d.field.Escaped(gtx), d.cancel.Clicked(gtx):
-		d.dialog.Close(&s.host)
-	case (d.ok.Clicked(gtx) || entered) && free:
-		d.dialog.Close(&s.host)
-		switch d.kind {
-		case nameNew:
-			s.newList(name, "")
-		case nameCopy:
-			s.newList(name, d.list)
-		case nameRename:
-			s.renameList(d.list, name)
-		}
-	}
-	if !d.dialog.IsOpen(&s.host) {
-		return layout.Dimensions{}
-	}
-	return d.field.Layout(gtx, s.th, &s.focus)
-}
-
-// confirmKind is what the dialog that asks before a list loses something is for.
-type confirmKind uint8
-
-const (
-	confirmDelete confirmKind = iota
-	confirmClear
-)
-
-// confirmDialog asks before a list is deleted or emptied.
-type confirmDialog struct {
-	dialog     kit.Dialog
-	cancel, ok kit.Button
-	kind       confirmKind
-	list       string
-}
-
-func (d *confirmDialog) init(s *Shell) {
-	d.cancel = kit.Button{Label: "Cancel"}
-	d.ok = kit.Button{Kind: kit.Danger}
-	d.dialog = kit.Dialog{Body: s.layoutConfirmDialog, Foot: []*kit.Button{&d.cancel, &d.ok}}
-}
-
-func (d *confirmDialog) open(s *Shell, kind confirmKind, list string) {
-	d.kind, d.list = kind, list
-	switch kind {
-	case confirmDelete:
-		d.dialog.Title, d.ok.Label = `Delete the list "`+list+`"?`, "Delete"
-	case confirmClear:
-		d.dialog.Title, d.ok.Label = `Clear the list "`+list+`"?`, "Clear"
-	}
-	d.dialog.Open(&s.host, &s.watchlist.name.Button)
-}
-
-// layoutConfirmDialog is the dialog's body, which is empty: the title asks, and the foot's buttons answer.
-func (s *Shell) layoutConfirmDialog(gtx layout.Context) layout.Dimensions {
-	d := &s.watchlist.confirm
-	switch {
-	case d.cancel.Clicked(gtx):
-		d.dialog.Close(&s.host)
-	case d.ok.Clicked(gtx):
-		d.dialog.Close(&s.host)
-		switch d.kind {
-		case confirmDelete:
-			s.deleteList(d.list)
-		case confirmClear:
-			s.clearList(d.list)
-		}
-	}
-	return layout.Dimensions{}
+// stop ends the lookups in flight and forgets them all.
+func (q *resolveQueue) stop() {
+	q.cancel()
+	q.mu.Lock()
+	q.queue = nil
+	q.mu.Unlock()
 }

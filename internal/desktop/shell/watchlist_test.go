@@ -169,12 +169,13 @@ func quote(price, pct float64) Quote { return Quote{Price: price, ChangePct: pct
 // awaitResolve waits until the typed symbol's id has woken the window, and lays out the frame that takes it.
 func (ts *testShell) awaitResolve(t *testing.T) {
 	t.Helper()
-	for ts.watchlist.resolves.Pending() != "" {
+	for end := time.Now().Add(5 * time.Second); ts.watchlist.resolves.pending() > 0; {
 		select {
 		case <-ts.data.woke:
-		case <-time.After(5 * time.Second):
+		case <-time.After(time.Until(end)):
 			t.Fatal("the symbol's id didn't wake the window")
 		}
+		ts.w.Frame()
 	}
 	ts.w.Frame()
 }
@@ -332,6 +333,22 @@ func TestAddASymbol(t *testing.T) {
 	ts.w.Type("x")
 	if got := ts.search.field.Text(); got != "X" {
 		t.Errorf("after a pick, typing x left %q in the field, want X", got)
+	}
+	// The same after a pick with Enter, when the field never lost the keyboard: the text is selected, and
+	// the next symbol replaces it instead of going after it.
+	ts.w.Type("aa") // after the X
+	ts.awaitSearch(t)
+	ts.w.Press(key.NameReturn, 0)
+	ts.awaitResolve(t)
+	ts.w.Type("bbb")
+	if got := ts.search.field.Text(); got != "BBB" {
+		t.Errorf("after a pick with Enter, typing bbb left %q in the field, want BBB", got)
+	}
+	ts.awaitSearch(t)
+	ts.w.Press(key.NameReturn, 0)
+	ts.awaitResolve(t)
+	if got, want := ts.listOf("Main"), []string{"US:AAPL", "BINANCE:ETHUSDT", "XAA", "BBB"}; !slices.Equal(got, want) {
+		t.Errorf("after two symbols typed and entered the list is %q, want %q", got, want)
 	}
 	ts.w.Press(key.NameEscape, 0)
 	if ts.searchOpen() {
@@ -1132,6 +1149,105 @@ func TestTheNameButtonTogglesTheMenu(t *testing.T) {
 	for _, it := range ts.watchlist.menu.Items {
 		if want := it.Label != "" && it.Label != "Create new list…" && it.Label != wlAllLists; it.Disabled != want {
 			t.Errorf("without a list, %q is disabled: %v", it.Label, it.Disabled)
+		}
+	}
+}
+
+// Every typed symbol is looked up and added, in the order they were entered, also when an earlier lookup
+// is still running as the next one is entered. One that fails says so and doesn't hold up the rest.
+func TestTypedSymbolsLandInOrder(t *testing.T) {
+	ts := searchShellOn(t, `{"watchlists":{"Main":["US:AAPL"]}}`, image.Pt(1280, 800), 1, nil)
+	gate := make(chan struct{})
+	ts.data.mu.Lock()
+	ts.data.resolve = func(raw string) (string, error) {
+		switch raw {
+		case "AAA":
+			<-gate
+		case "BAD":
+			return "", errors.New("no data source knows BAD")
+		}
+		return "US:" + raw, nil
+	}
+	ts.data.mu.Unlock()
+	ts.w.Click(centre(button(t, ts.w, "Add symbol")))
+	enter := func(text string) {
+		ts.w.Type(text)
+		ts.awaitSearch(t)
+		ts.w.Press(key.NameReturn, 0)
+		ts.w.Frame()
+	}
+	enter("aaa")
+	enter("bad")
+	enter("bbb")
+	// BBB's lookup ends while AAA's waits: nothing is added before AAA.
+	for end := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		ts.data.mu.Lock()
+		n := len(ts.data.resolved)
+		ts.data.mu.Unlock()
+		if n == 3 {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatalf("Resolve was asked %d times, want 3", n)
+		}
+	}
+	time.Sleep(20 * time.Millisecond)
+	ts.w.Frame()
+	if got := ts.listOf("Main"); got != nil && len(got) != 1 {
+		t.Errorf("before the first lookup ended the list is %q", got)
+	}
+	if n := ts.watchlist.resolves.pending(); n != 3 {
+		t.Errorf("%d lookups are waiting, want 3", n)
+	}
+	close(gate)
+	ts.awaitResolve(t)
+	if got, want := ts.listOf("Main"), []string{"US:AAPL", "US:AAA", "US:BBB"}; !slices.Equal(got, want) {
+		t.Errorf("the list is %q, want %q", got, want)
+	}
+	if _, ok := ts.w.Find("no data source knows BAD"); !ok {
+		t.Error("the lookup that failed has no toast")
+	}
+}
+
+// Enter in the dialog that asks before a delete is Cancel.
+func TestEnterDoesNotDelete(t *testing.T) {
+	ts := watchShell(t, twoLists, 1)
+	for _, entry := range []string{"Delete list", "Clear list"} {
+		ts.pickList(t, entry)
+		ts.w.Frame()
+		ts.w.Press(key.NameReturn, 0)
+		ts.w.Frame()
+		ts.w.Frame()
+		if ts.watchlist.confirm.dialog.IsOpen(&ts.host) {
+			t.Errorf("%s: Enter left the dialog open", entry)
+		}
+		if got := ts.listNames(); !slices.Equal(got, []string{"Main", "Swing"}) || len(ts.listOf("Main")) != 3 {
+			t.Errorf("%s: Enter changed the lists to %q, Main to %q", entry, got, ts.listOf("Main"))
+		}
+	}
+}
+
+// The Chg column goes when the symbols have under 72 dp and comes back only with 16 more, so a price
+// that ticks between two lengths at the edge doesn't make it come and go.
+func TestTheChgColumnDoesNotFlicker(t *testing.T) {
+	ts := watchShell(t, twoLists, 1)
+	wl := &ts.watchlist
+	gtx := layout.Context{Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}}
+	wl.widths = [wlCols]int{0, 80, 80, 60}
+	for _, tc := range []struct {
+		width int
+		noChg bool
+	}{
+		{300, false}, // 80 for the symbols
+		{291, true},  // 71
+		{292, true},  // 72: not enough to come back
+		{307, true},  // 87
+		{308, false}, // 88
+		{292, false}, // 72: enough to stay
+	} {
+		wl.fit(gtx, tc.width)
+		if wl.noChg != tc.noChg || len(wl.table.Cols) != map[bool]int{true: 3, false: 4}[tc.noChg] {
+			t.Errorf("in a panel of %d, Chg is left out: %v (%d columns), want %v", tc.width, wl.noChg, len(wl.table.Cols), tc.noChg)
 		}
 	}
 }

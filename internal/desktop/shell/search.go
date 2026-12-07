@@ -278,8 +278,12 @@ func (s *Shell) searchEvents(gtx layout.Context) {
 		q.focus = false
 		text := q.field.Text()
 		q.field.Focus(gtx)
-		if !q.selectAll {
+		switch {
+		case !q.selectAll:
 			q.field.SetText(text)
+		case q.keep:
+			// After a pick with Enter the field has the keyboard already, and Focus selects nothing then.
+			q.field.SelectAll()
 		}
 	}
 	if q.field.Escaped(gtx) {

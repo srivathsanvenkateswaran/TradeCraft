@@ -211,7 +211,7 @@ func (s *Shell) Close() {
 		s.loads.Stop()
 		s.header.checks.Stop()
 		s.search.runs.Stop()
-		s.watchlist.resolves.Stop()
+		s.watchlist.resolves.stop()
 		s.prefs.close()
 	})
 }
