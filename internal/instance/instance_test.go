@@ -72,3 +72,17 @@ func TestDirID(t *testing.T) {
 		t.Errorf("the symlink has %q, not %q", linked, id)
 	}
 }
+
+func TestPageURL(t *testing.T) {
+	for url, want := range map[string]string{
+		"http://127.0.0.1:3991":    "http://localhost:3991",
+		"http://localhost:3991":    "http://localhost:3991",
+		"http://192.168.1.20:3991": "http://192.168.1.20:3991",
+		"http://[::1]:3991":        "http://[::1]:3991",
+		"":                         "",
+	} {
+		if got := (Info{URL: url}).PageURL(); got != want {
+			t.Errorf("%q opens %q, want %q", url, got, want)
+		}
+	}
+}

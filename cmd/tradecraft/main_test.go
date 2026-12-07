@@ -56,6 +56,14 @@ var openLine = regexp.MustCompile(`Open:\s+http://localhost:(\d+)`)
 func start(t *testing.T, dir string) (cmd *exec.Cmd, port string) {
 	t.Helper()
 	cmd = command(t, dir)
+	port, _ = launch(t, cmd)
+	return cmd, port
+}
+
+// launch starts a server. It returns the port from the address that the server prints, and the lines
+// that come after that one.
+func launch(t *testing.T, cmd *exec.Cmd) (port string, rest <-chan string) {
+	t.Helper()
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.StdoutPipe()
@@ -70,13 +78,19 @@ func start(t *testing.T, dir string) (cmd *exec.Cmd, port string) {
 	defer hung.Stop()
 	for sc := bufio.NewScanner(out); sc.Scan(); {
 		if m := openLine.FindStringSubmatch(sc.Text()); m != nil {
-			go io.Copy(io.Discard, out)
-			return cmd, m[1]
+			lines := make(chan string, 100) // more than it prints
+			go func() {
+				defer close(lines)
+				for sc.Scan() {
+					lines <- sc.Text()
+				}
+			}()
+			return m[1], lines
 		}
 	}
 	cmd.Wait()
 	t.Fatalf("the server printed no address: %s", stderr.String())
-	return nil, ""
+	return "", nil
 }
 
 // runToEnd runs the server on dir, which is expected to stop by itself.
@@ -182,10 +196,29 @@ func TestSecondInterruptEndsAStop(t *testing.T) {
 	}
 }
 
+// Both starts open the same address: the browser keeps the panels' sizes for localhost and 127.0.0.1
+// apart.
 func TestOpenShowsTheRunningServer(t *testing.T) {
 	dir := t.TempDir()
-	_, port := start(t, dir)
-	browser := "browser: http://127.0.0.1:" + port
+	port, rest := launch(t, command(t, dir, "-open"))
+	browser := "browser: http://localhost:" + port
+	opened := ""
+	for opened == "" {
+		select {
+		case line, ok := <-rest:
+			if !ok {
+				t.Fatal("the first server opened nothing")
+			}
+			if strings.HasPrefix(line, "browser:") {
+				opened = line
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("the first server opened nothing")
+		}
+	}
+	if opened != browser {
+		t.Errorf("the first server: %s", opened)
+	}
 	if out, code := runToEnd(t, dir, "-open"); code != 1 || !strings.Contains(out, browser) || !strings.Contains(out, "already running") {
 		t.Errorf("-open: exit %d: %s", code, out)
 	}
@@ -233,5 +266,42 @@ func TestDevNeedsACheckout(t *testing.T) {
 	}
 	if _, err := os.Stat(dir); err == nil {
 		t.Error("a refused start made the data folder")
+	}
+}
+
+// Go puts a binary that is built with "go build ./cmd/tradecraft" into the checkout's root. From its
+// second run on there is a data folder next to it, as there is for a portable copy.
+func TestDevNextToTheDataFolder(t *testing.T) {
+	root := t.TempDir()
+	for name, text := range map[string]string{
+		"go.mod": "module tradecraft\n", "web/embed.go": "package web\n", "web/index.html": "the checkout's page",
+		"data/state.json": "{}",
+	} {
+		file := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := command(t, filepath.Join(root, "data"), "-dev")
+	exe, err := os.ReadFile(cmd.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.Path = filepath.Join(root, filepath.Base(cmd.Path))
+	if err := os.WriteFile(cmd.Path, exe, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd.Env = append(cmd.Env, "TRADECRAFT_ROOT=")
+	port, _ := launch(t, cmd)
+	res, err := http.Get("http://127.0.0.1:" + port + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if b, _ := io.ReadAll(res.Body); string(b) != "the checkout's page" {
+		t.Errorf("%s", b)
 	}
 }

@@ -14,6 +14,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -28,6 +29,16 @@ type Info struct {
 	DataDir string `json:"dataDir"`
 	Version string `json:"version,omitempty"`
 	Started string `json:"started,omitempty"`
+}
+
+// PageURL is URL for a browser: with localhost for 127.0.0.1. A browser keeps the sizes of the page's
+// panels for each of the two apart, so everything that opens the page or names it uses this one. URL is
+// for programs, since localhost can also be ::1, where the app doesn't listen.
+func (i Info) PageURL() string {
+	if rest, ok := strings.CutPrefix(i.URL, "http://127.0.0.1:"); ok {
+		return "http://localhost:" + rest
+	}
+	return i.URL
 }
 
 // Path is the running-app file in dataDir.

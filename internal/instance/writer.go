@@ -44,13 +44,17 @@ type Held struct {
 }
 
 func (h *Held) Error() string {
-	if !h.Known {
+	switch {
+	case !h.Known:
 		return "another TradeCraft process is using " + h.dataDir
-	}
-	if h.silent {
+	case !h.Locked && h.silent:
+		return fmt.Sprintf("an earlier version of TradeCraft seems to be using %s. It is not answering at %s (pid %d)", h.dataDir, h.Info.URL, h.Info.PID)
+	case !h.Locked:
+		return fmt.Sprintf("an earlier version of TradeCraft is already running on this data folder: %s (pid %d). Stop it and start this one again", h.Info.PageURL(), h.Info.PID)
+	case h.silent:
 		return fmt.Sprintf("another TradeCraft process is using %s. It is stopping or not answering at %s (pid %d)", h.dataDir, h.Info.URL, h.Info.PID)
 	}
-	return "TradeCraft is already running on this data folder: " + h.Info.URL
+	return "TradeCraft is already running on this data folder: " + h.Info.PageURL()
 }
 
 // Writer is the right to write a data folder.
@@ -119,7 +123,7 @@ func TryAcquire(dataDir string) (*Writer, error) {
 	}
 	unlock, err := filelock.TryLock(filepath.Join(dataDir, LockFile))
 	if errors.Is(err, filelock.ErrLocked) {
-		info, ok := Holder(dataDir, 0)
+		info, ok := Holder(dataDir)
 		return nil, &Held{Info: info, Known: ok, Locked: true, dataDir: dataDir}
 	}
 	if err != nil {
@@ -181,19 +185,12 @@ func (w *Writer) Release() {
 	writers.Delete(w)
 }
 
-// Holder is the record of the live process that holds dataDir's lock. It waits up to wait for one,
-// since a process takes the lock before it knows its port. Holder looks at the record only, not at
-// the lock: it is for a caller that has found the lock held.
-func Holder(dataDir string, wait time.Duration) (Info, bool) {
-	deadline := time.Now().Add(wait)
-	for {
-		if info, ok := Read(dataDir); ok && Alive(info.PID) {
-			return info, true
-		}
-		left := time.Until(deadline)
-		if left <= 0 {
-			return Info{}, false
-		}
-		time.Sleep(min(pollEvery, left))
+// Holder is the record of the live process that holds dataDir's lock. There is none while that process
+// starts, since it takes the lock before it knows its port. Holder looks at the record only, not at the
+// lock: it is for a caller that has found the lock held.
+func Holder(dataDir string) (Info, bool) {
+	if info, ok := Read(dataDir); ok && Alive(info.PID) {
+		return info, true
 	}
+	return Info{}, false
 }

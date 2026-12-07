@@ -49,8 +49,8 @@ func TestAcquire(t *testing.T) {
 	if d := time.Since(start); d > time.Second {
 		t.Errorf("Acquire under an app that answers took %v", d)
 	}
-	if !strings.Contains(held.Error(), info.URL) {
-		t.Fatal(held.Error())
+	if text := held.Error(); text != "TradeCraft is already running on this data folder: "+info.PageURL() {
+		t.Fatal(text)
 	}
 	w.Release()
 	if _, ok := Read(dir); ok {
@@ -239,9 +239,13 @@ func TestAcquireUnderAnAppWithoutTheLock(t *testing.T) {
 	silent := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-stop }))
 	defer silent.Close()
 	defer close(stop)
-	for _, c := range []struct{ name, url string }{
-		{"answers", healthServer(t, "tradecraft", dir).URL},
-		{"doesn't answer in time", silent.URL},
+	answers := healthServer(t, "tradecraft", dir).URL
+	for _, c := range []struct {
+		name, url string
+		says      []string
+	}{
+		{"answers", answers, []string{"an earlier version of TradeCraft is already running", Info{URL: answers}.PageURL(), "Stop it"}},
+		{"doesn't answer in time", silent.URL, []string{"an earlier version", "not answering", silent.URL}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			info := Info{PID: os.Getpid(), URL: c.url, DataDir: dir}
@@ -253,8 +257,10 @@ func TestAcquireUnderAnAppWithoutTheLock(t *testing.T) {
 				if _, err := take(dir); !errors.As(err, &held) || !held.Known || held.Locked || held.Info != info {
 					t.Fatalf("%s: %v", name, err)
 				}
-				if !strings.Contains(held.Error(), c.url) {
-					t.Errorf("%s: %v", name, held)
+				for _, want := range c.says {
+					if !strings.Contains(held.Error(), want) {
+						t.Errorf("%s: %q doesn't say %q", name, held, want)
+					}
 				}
 				if got, ok := Read(dir); !ok || got != info {
 					t.Errorf("%s left the record as %+v %v", name, got, ok)
@@ -278,7 +284,7 @@ func TestReleaseTwice(t *testing.T) {
 		t.Fatal(err)
 	}
 	first.Release()
-	if _, ok := Holder(dir, 0); !ok {
+	if _, ok := Holder(dir); !ok {
 		t.Error("the second Release took away the next writer's record")
 	}
 	if err := first.Announce(testInfo(dir)); err == nil {
@@ -370,38 +376,20 @@ func TestTheLockOutlivesItsVariable(t *testing.T) {
 	})
 }
 
-func TestHolderWaitsForTheRecord(t *testing.T) {
-	dir := t.TempDir()
-	w := acquire(t, dir)
-	start := time.Now()
-	if info, ok := Holder(dir, 100*time.Millisecond); ok {
-		t.Fatalf("Holder = %+v before Announce", info)
-	}
-	if d := time.Since(start); d < 100*time.Millisecond || d > time.Second {
-		t.Errorf("Holder waited %v, not 100 ms", d)
-	}
-	info := testInfo(dir)
-	announced := make(chan error, 1)
-	go func() {
-		time.Sleep(150 * time.Millisecond)
-		announced <- w.Announce(info)
-	}()
-	if got, ok := Holder(dir, 2*time.Second); !ok || got != info {
-		t.Errorf("Holder = %+v %v", got, ok)
-	}
-	if err := <-announced; err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestHolderIgnoresADeadPid(t *testing.T) {
 	dir := t.TempDir()
 	info := testInfo(dir)
+	if err := Write(dir, info); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := Holder(dir); !ok || got != info {
+		t.Fatalf("Holder = %+v %v", got, ok)
+	}
 	info.PID = 1 << 30
 	if err := Write(dir, info); err != nil {
 		t.Fatal(err)
 	}
-	if got, ok := Holder(dir, 60*time.Millisecond); ok {
+	if got, ok := Holder(dir); ok {
 		t.Fatalf("Holder = %+v", got)
 	}
 }

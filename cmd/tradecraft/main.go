@@ -24,11 +24,9 @@ import (
 	"syscall"
 	"time"
 
-	"tradecraft/internal/alerts"
 	"tradecraft/internal/instance"
 	"tradecraft/internal/paths"
 	"tradecraft/internal/server"
-	"tradecraft/internal/state"
 	"tradecraft/internal/store"
 	"tradecraft/web"
 )
@@ -53,14 +51,14 @@ func run() error {
 	}
 	var ui fs.FS = web.Files
 	if *dev {
-		if home.Kind != paths.Checkout {
-			return fmt.Errorf("-dev needs a source checkout that holds this program or the working directory. TradeCraft's folder here is %s", home.Root)
+		if !paths.IsCheckout(home.Root) { // whatever its Kind: next to a data folder the program is Portable
+			return fmt.Errorf("-dev needs TradeCraft's folder to be a source checkout, and here it is %s", home.Root)
 		}
 		ui = os.DirFS(filepath.Join(home.Root, "web"))
 	}
 
 	// One process at a time writes the data folder. The lock comes before server.New, which reads the
-	// state and starts the alert checker, and is freed after everything that writes has stopped.
+	// state and starts the alert checker. srv.Stop frees it, and the deferred Release does when the start fails.
 	writer, err := instance.Acquire(home.DataDir)
 	if err != nil {
 		var held *instance.Held
@@ -71,7 +69,7 @@ func run() error {
 			}
 		case *open && held.Known:
 			if ok, _ := instance.Serves(context.Background(), held.Info.URL, home.DataDir, 2*time.Second); ok {
-				openBrowser(held.Info.URL)
+				openBrowser(held.Info.PageURL())
 			}
 		}
 		return err
@@ -92,7 +90,6 @@ func run() error {
 	hs := &http.Server{Handler: srv, ReadHeaderTimeout: 10 * time.Second}
 	stop := make(chan struct{}, 1)
 	srv.Shutdown = func() { stop <- struct{}{} }
-	hs.RegisterOnShutdown(srv.Events().Close)
 
 	// From here on Ctrl+C stops the server in order. Until here it ends the process, which may be loading
 	// custom indicators for many seconds and hasn't served anyone yet.
@@ -102,12 +99,13 @@ func run() error {
 	// Tell the others that find the lock held how to reach this process: a second TradeCraft names the
 	// URL, and tradecraft-cli sends its alert changes there. A crash leaves the record, and the next
 	// writer removes it.
-	if err := writer.Announce(instance.Info{Port: p, URL: localURL(*host, p), DataDir: store.DataDir,
-		Version: server.Version, Started: time.Now().UTC().Format(time.RFC3339)}); err != nil {
+	info := instance.Info{Port: p, URL: localURL(*host, p), DataDir: store.DataDir,
+		Version: server.Version, Started: time.Now().UTC().Format(time.RFC3339)}
+	if err := writer.Announce(info); err != nil {
 		log.Printf("couldn't write %s: %v", instance.File, err)
 	}
 
-	url := fmt.Sprintf("http://localhost:%d", p)
+	url := info.PageURL()
 	fmt.Printf("\n  TradeCraft %s is running\n\n  Open:  %s\n  Stop:  Ctrl+C\n  Data:  %s\n", server.Version, url, store.DataDir)
 	if *host != "127.0.0.1" && *host != "localhost" {
 		var lan []string
@@ -131,37 +129,13 @@ func run() error {
 	case <-stop:
 	}
 	signal.Stop(sig) // the next Ctrl+C ends a stop that hangs
-	if cerr := shutDown(hs, srv.State()); err == nil {
+	if cerr := srv.Stop(hs, writer); err == nil {
 		err = cerr
 	}
 	if err == nil {
 		fmt.Println("\n  Stopped.")
 	}
 	return err
-}
-
-// shutDown ends what writes the data folder: the requests and the alert checker, which get two seconds
-// together, and then the state, which is saved.
-func shutDown(hs *http.Server, st *state.Store) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	checker := make(chan struct{})
-	go func() {
-		defer close(checker)
-		alerts.Default().Stop()
-	}()
-	hs.Shutdown(ctx)
-	select {
-	case <-checker:
-	case <-ctx.Done(): // it is waiting for a webhook
-	}
-	if st == nil {
-		return nil
-	}
-	if err := st.Close(); err != nil {
-		return fmt.Errorf("couldn't save the last changes: %w", err)
-	}
-	return nil
 }
 
 // listen takes the first free port from start, trying up to tries more. It returns the port it
