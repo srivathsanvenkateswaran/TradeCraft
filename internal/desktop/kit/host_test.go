@@ -803,3 +803,170 @@ func TestPopupsUnderAModalGetNoEvents(t *testing.T) {
 		t.Errorf("laid out with events: %v, want %v", enabled, want)
 	}
 }
+
+// One popup for two buttons: a click on the second while it hangs from the first moves it there, also when
+// the press and the release come before a frame.
+func TestSharedPopupMovesToTheOtherButton(t *testing.T) {
+	var h Host
+	menu := &Popup{Content: (&box{size: image.Pt(80, 40)}).layout}
+	a, b := &Button{Label: "One"}, &Button{Label: "Two"}
+	w := row(t, 1, &h, func(gtx layout.Context, btn *Button) {
+		for btn.Clicked(gtx) {
+			if h.IsOpen(menu) && menu.From == btn {
+				h.Close(menu)
+				continue
+			}
+			menu.From = btn
+			h.Open(menu)
+		}
+	}, a, b)
+	bx := float32(20 + a.size.X + 10 + 5)
+	w.Click(30, 20)
+	if !h.IsOpen(menu) || menu.Rect().Min != image.Pt(20, 10+28) {
+		t.Fatalf("after a click on the first button the menu is open %v at %v", h.IsOpen(menu), menu.Rect())
+	}
+	w.Move(bx, 20)
+	w.Send(mouseDown(bx, 20), mouseUp(bx, 20))
+	if !h.IsOpen(menu) || menu.Rect().Min != image.Pt(int(bx)-5, 10+28) {
+		t.Errorf("after a click on the second button the menu is open %v at %v", h.IsOpen(menu), menu.Rect())
+	}
+	w.Send(mouseDown(bx, 20), mouseUp(bx, 20))
+	if h.IsOpen(menu) {
+		t.Error("a click on the button the menu hangs from left it open")
+	}
+}
+
+// A popup that is opened again somewhere else keeps the focus where it is.
+func TestMovingAPopupKeepsItsFocus(t *testing.T) {
+	var h Host
+	var fs FocusSet
+	th := NewTheme(theme.Dark, shaper)
+	f := &TextField{Width: 100}
+	p := &Popup{Anchor: image.Rect(50, 50, 60, 60), Content: func(gtx layout.Context) layout.Dimensions { return f.Layout(gtx, th, &fs) }}
+	w := hostWindow(t, 1, &h, nil)
+	h.Open(p)
+	w.Frame()
+	w.Click(float32(p.Rect().Min.X+10), float32(p.Rect().Min.Y+10))
+	w.Type("ab")
+	p.Anchor = image.Rect(150, 100, 160, 110)
+	h.Open(p)
+	w.Frame()
+	if p.Rect().Min != image.Pt(150, 110) {
+		t.Fatalf("the popup is at %v", p.Rect())
+	}
+	w.Type("cd")
+	if f.Text() != "abcd" {
+		t.Errorf("after the popup moved its field has %q, want \"abcd\"", f.Text())
+	}
+}
+
+// Tab goes through what is in a modal popup and nothing else.
+func TestTabStaysInAModalPopup(t *testing.T) {
+	var h Host
+	th := NewTheme(theme.Dark, shaper)
+	under := &Button{Label: "Under"}
+	a, b := &Button{Label: "Cancel"}, &Button{Kind: Primary, Label: "Ok"}
+	dialog := &Popup{Place: Centered, Modal: true, Content: func(gtx layout.Context) layout.Dimensions {
+		d := a.Layout(gtx, th)
+		defer op.Offset(image.Pt(d.Size.X+8, 0)).Push(gtx.Ops).Pop()
+		return layout.Dimensions{Size: image.Pt(d.Size.X+8+b.Layout(gtx, th).Size.X, d.Size.Y)}
+	}}
+	w := hostWindow(t, 1, &h, func(gtx layout.Context) {
+		if h.Modal() {
+			gtx = gtx.Disabled()
+		}
+		under.Layout(gtx, th)
+	})
+	w.Press(key.NameTab, 0)
+	if !under.focused {
+		t.Fatal("Tab doesn't reach the window's button")
+	}
+	h.Open(dialog)
+	w.Frame()
+	var got []string
+	for range 5 {
+		w.Press(key.NameTab, 0)
+		switch {
+		case a.focused && !b.focused && !under.focused:
+			got = append(got, "a")
+		case b.focused && !a.focused && !under.focused:
+			got = append(got, "b")
+		default:
+			got = append(got, "?")
+		}
+	}
+	if want := "a b a b a"; strings.Join(got, " ") != want {
+		t.Errorf("Tab in a dialog goes to %v, want %s", got, want)
+	}
+	w.Press(key.NameTab, key.ModShift)
+	if !b.focused {
+		t.Error("Shift+Tab from the first button doesn't go to the last")
+	}
+}
+
+// A popup that was opened from a button with the keyboard gives the focus back to it when it closes.
+func TestFocusReturnsToTheButton(t *testing.T) {
+	var h Host
+	menu := &Popup{Content: (&box{size: image.Pt(80, 40)}).layout}
+	a, b := &Button{Label: "Menu"}, &Button{Label: "Other"}
+	w := row(t, 1, &h, func(gtx layout.Context, btn *Button) {
+		for btn == a && btn.Clicked(gtx) {
+			if h.IsOpen(menu) {
+				h.Close(menu)
+				continue
+			}
+			menu.From = a
+			h.Open(menu)
+		}
+	}, a, b)
+	w.Press(key.NameTab, 0)
+	w.Press(key.NameReturn, 0)
+	if !h.IsOpen(menu) || a.focused {
+		t.Fatalf("after Enter on the button: the menu is open %v, the button has the focus %v", h.IsOpen(menu), a.focused)
+	}
+	w.Press(key.NameEscape, 0)
+	if h.IsOpen(menu) || !a.focused {
+		t.Errorf("after Esc: the menu is open %v, the button has the focus %v", h.IsOpen(menu), a.focused)
+	}
+	asleep(t, w, "after the focus is back")
+
+	// Closed by a press somewhere else: the press says where the focus is.
+	w.Press(key.NameReturn, 0)
+	w.Click(300, 80)
+	if h.IsOpen(menu) || a.focused {
+		t.Errorf("after a press beside the menu: it is open %v, the button has the focus %v", h.IsOpen(menu), a.focused)
+	}
+	// Opened with the pointer: the button didn't have the focus and doesn't get it.
+	w.Click(30, 20)
+	w.Press(key.NameEscape, 0)
+	if h.IsOpen(menu) || a.focused {
+		t.Errorf("after a click and Esc: the menu is open %v, the button has the focus %v", h.IsOpen(menu), a.focused)
+	}
+
+	// A dialog over the window's content, which has no events while it is open.
+	th := NewTheme(theme.Dark, shaper)
+	under := &Button{Label: "Settings"}
+	dialog := &Popup{Place: Centered, Modal: true, From: under, Content: (&box{size: image.Pt(80, 40)}).layout}
+	w = hostWindow(t, 1, &h, func(gtx layout.Context) {
+		if under.Clicked(gtx) {
+			h.Open(dialog)
+		}
+		if h.Modal() {
+			gtx = gtx.Disabled()
+		}
+		under.Layout(gtx, th)
+	})
+	w.Press(key.NameTab, 0)
+	w.Press(key.NameSpace, 0)
+	if !h.IsOpen(dialog) || under.focused {
+		t.Fatalf("after Space on the button: the dialog is open %v, the button has the focus %v", h.IsOpen(dialog), under.focused)
+	}
+	w.Press(key.NameEscape, 0)
+	if h.IsOpen(dialog) || !under.focused {
+		t.Errorf("after Esc: the dialog is open %v, the button has the focus %v", h.IsOpen(dialog), under.focused)
+	}
+	w.Press(key.NameSpace, 0)
+	if !h.IsOpen(dialog) {
+		t.Error("Space after the dialog closed doesn't open it again: the button doesn't have the focus")
+	}
+}

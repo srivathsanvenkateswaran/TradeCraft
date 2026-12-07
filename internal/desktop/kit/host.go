@@ -46,18 +46,24 @@ type Anchor interface {
 // Popup is something above the window's content: a menu, a dialog. The caller keeps it while it is open and
 // may change its fields between frames.
 type Popup struct {
-	From    Anchor          // the widget it hangs from, or nil
+	// From is the widget it hangs from, or nil. The host finds it among what was laid out with events in
+	// the frame. So a modal popup can't hang from a button of the window's content, which is laid out
+	// without events under it: it would stay where it was last, or go to the window's top left corner.
+	From    Anchor
 	Anchor  image.Rectangle // without From: what it hangs from, in pixels of the window, such as the place of a right click
 	Place   Placement       // Centered and TopCentered hang from nothing
 	Modal   bool            // a scrim under it; presses outside close it and reach nothing else
 	Content layout.Widget   // laid out with Max = the window less an 8 dp margin; it draws its own card
 	OnClose func()          // called once when the host closes it (Esc, a press outside, Close)
 
-	rect    image.Rectangle // where it is in the window
-	hangs   image.Rectangle // where what it hangs from is in the window
-	drawn   uint            // the host's frame it was drawn in last, plus 1; 0 since it was opened
-	drawnAt image.Rectangle // Anchor then
-	scrim   bool            // the tag of the scrim's handler
+	rect      image.Rectangle // where it is in the window
+	hangs     image.Rectangle // where what it hangs from is in the window
+	drawn     uint            // the host's frame it was drawn in last, plus 1; 0 since it was opened
+	drawnAt   image.Rectangle // Anchor then
+	drawnFrom Anchor          // From then
+	fresh     bool            // it wasn't open before, and takes the focus in its next frame
+	back      event.Tag       // what had the focus when it opened, if that is what it hangs from
+	scrim     bool            // the tag of the scrim's handler
 }
 
 // Rect is where the popup was drawn last, in pixels of the window.
@@ -89,7 +95,10 @@ func (p *Popup) anchored() bool { return p.Place != Centered && p.Place != TopCe
 // popup a press reaches nothing else. Under the others it does, as TradingView's menus let a click through.
 //
 // A popup takes the keyboard's focus when it opens, so a text field under it stops typing. A field in it
-// that asks for the focus gets it.
+// that asks for the focus gets it. One that isn't modal has the focus itself, for its keys. A modal one
+// only takes it from what had it, so Tab goes through its fields and buttons and nothing else: what is
+// under it is laid out without events. When a popup closes that was opened from a button with the
+// keyboard, the button has the focus again, unless a press closed it.
 //
 // The host reads Esc after the popups have been laid out, so a text field in one takes it first, and only
 // while a popup is open. What reads keys in the window's content reads none while Any is true, or it would
@@ -107,7 +116,11 @@ type Host struct {
 	popups  []*Popup // bottom to top
 	order   []*Popup // those of a Layout, while it runs
 	changed bool     // a popup was opened or closed since the last frame was asked for
-	frame   uint     // counts Layout
+	// refocus gets the focus at the end of the Layout after the one in which its popup was closed. In that
+	// one it may have no handler: a button under a modal popup doesn't.
+	refocus     event.Tag
+	refocusNext bool
+	frame       uint // counts Layout
 
 	// locator reads a frame's operations to tell where a handler is. Gio tells a widget nothing about
 	// where it is in the window, and its router keeps that to itself except for the handler that has
@@ -119,18 +132,20 @@ type Host struct {
 // Layout on, which asks for the frame after it, for the content to show what has changed.
 //
 // Opening the top popup again where it is changes nothing and asks for no frame, so it may be called in
-// every frame. With another Anchor it counts as opened anew: the press at which a menu is opened somewhere
-// else doesn't close it.
+// every frame. With another Anchor or From it counts as opened anew: the press at which a menu is opened
+// somewhere else doesn't close it. It keeps the focus as it is then, with a field in it that is typed in.
 func (h *Host) Open(p *Popup) {
 	if p == nil {
 		return
 	}
 	i := slices.Index(h.popups, p)
-	if i >= 0 && i == len(h.popups)-1 && p.Anchor == p.drawnAt {
+	if i >= 0 && i == len(h.popups)-1 && p.Anchor == p.drawnAt && p.From == p.drawnFrom {
 		return
 	}
 	if i >= 0 {
 		h.popups = slices.Delete(h.popups, i, i+1)
+	} else {
+		p.fresh, p.back = true, nil
 	}
 	h.popups = append(h.popups, p)
 	p.drawn = 0
@@ -139,6 +154,9 @@ func (h *Host) Open(p *Popup) {
 
 // Close closes p, if it is open, and before it the popups above it, from the top down: those were opened
 // from it, as a select's menu is from a dialog. Each one's OnClose is called.
+//
+// So what opens another popup for something that was chosen in p closes p first. Menu does: it closes at
+// the pick and reports it afterwards.
 func (h *Host) Close(p *Popup) {
 	i := slices.Index(h.popups, p)
 	if i < 0 {
@@ -160,6 +178,9 @@ func (h *Host) closeOne(p *Popup) {
 	}
 	h.popups = slices.Delete(h.popups, i, i+1)
 	h.changed = true
+	if p.back != nil {
+		h.refocus, h.refocusNext, p.back = p.back, false, nil
+	}
 	if p.OnClose != nil {
 		p.OnClose()
 	}
@@ -226,6 +247,7 @@ func (h *Host) pressed(at image.Point) {
 		if p.Modal && closed {
 			return
 		}
+		p.back = nil // the press says where the focus goes
 		h.closeOne(p)
 		if p.Modal {
 			return
@@ -277,16 +299,30 @@ func (h *Host) Layout(gtx layout.Context, th *Theme) {
 		if i < modal {
 			pgtx = gtx.Disabled()
 		}
-		// The popup has the focus from its first frame on, unless something in it asks for it.
-		for {
-			if _, ok := pgtx.Event(key.FocusFilter{Target: p}); !ok {
-				break
+		// A popup that isn't modal has the focus from its first frame on, unless something in it asks
+		// for it. A modal one only takes it away: with the focus it would be a stop for Tab between
+		// its last field and its first.
+		if !p.Modal {
+			for {
+				if _, ok := pgtx.Event(key.FocusFilter{Target: p}); !ok {
+					break
+				}
 			}
 		}
-		if p.drawn == 0 {
-			pgtx.Execute(key.FocusCmd{Tag: p})
+		if p.fresh {
+			p.fresh = false
+			if p.From != nil {
+				if tag, _ := p.From.anchor(); gtx.Focused(tag) {
+					p.back = tag
+				}
+			}
+			if p.Modal {
+				pgtx.Execute(key.FocusCmd{})
+			} else {
+				pgtx.Execute(key.FocusCmd{Tag: p})
+			}
 		}
-		p.drawn, p.drawnAt = h.frame+1, p.Anchor
+		p.drawn, p.drawnAt, p.drawnFrom = h.frame+1, p.Anchor, p.From
 		cgtx := pgtx
 		cgtx.Constraints = layout.Constraints{Max: image.Pt(max(0, window.X-2*margin), max(0, window.Y-2*margin))}
 		m := op.Record(gtx.Ops)
@@ -338,6 +374,15 @@ func (h *Host) Layout(gtx layout.Context, th *Theme) {
 		if e, ok := ev.(key.Event); ok && e.State == key.Press {
 			h.closeOne(h.popups[len(h.popups)-1])
 		}
+	}
+
+	switch {
+	case h.refocus == nil:
+	case !h.refocusNext:
+		h.refocusNext, h.changed = true, true
+	default:
+		gtx.Execute(key.FocusCmd{Tag: h.refocus})
+		h.refocus, h.refocusNext = nil, false
 	}
 
 	h.layoutToasts(gtx, th)

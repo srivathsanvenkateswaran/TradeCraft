@@ -517,3 +517,20 @@ func TestButtonLayoutDoesNotAllocate(t *testing.T) {
 		t.Errorf("%v allocations for a frame of buttons that get no event", n)
 	}
 }
+
+// The keypad's Enter clicks the focused button as Enter does.
+func TestKeypadEnterClicks(t *testing.T) {
+	b := &Button{Label: "Ok"}
+	clicks := 0
+	w := row(t, 1, nil, func(gtx layout.Context, b *Button) {
+		for b.Clicked(gtx) {
+			clicks++
+		}
+	}, b)
+	w.Press(key.NameEnter, 0)
+	w.Press(key.NameTab, 0)
+	w.Press(key.NameEnter, 0)
+	if clicks != 1 {
+		t.Errorf("the keypad's Enter before and with the focus clicked %d times, want 1", clicks)
+	}
+}

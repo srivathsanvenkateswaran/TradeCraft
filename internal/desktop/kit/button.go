@@ -37,7 +37,7 @@ const (
 // Small is for Plain, Primary, Danger and Ghost only.
 //
 // A press on a button takes the keyboard's focus from a text field and doesn't give it to the button. Tab
-// does: a button with the focus has a ring, and Enter and Space click it.
+// does: a button with the focus has a ring, and Enter, the keypad's Enter and Space click it.
 //
 // A popup hangs from a button with Popup.From. The host finds where the button is in the window.
 type Button struct {
@@ -55,7 +55,7 @@ type Button struct {
 	hovered bool
 	pressed bool
 	focused bool
-	key     key.Name // Enter or Space, while it is held on the focused button
+	key     key.Name // Enter, the keypad's Enter or Space, while it is held on the focused button
 	keyed   bool     // a key came since the last Layout
 	clicks  int      // not yet returned by Clicked
 	size    image.Point
@@ -188,6 +188,7 @@ func (b *Button) update(gtx layout.Context) {
 			pointer.Filter{Target: b, Kinds: pointer.Enter | pointer.Leave | pointer.Press | pointer.Release | pointer.Cancel},
 			key.FocusFilter{Target: b},
 			key.Filter{Focus: b, Name: key.NameReturn},
+			key.Filter{Focus: b, Name: key.NameEnter},
 			key.Filter{Focus: b, Name: key.NameSpace},
 		)
 		if !ok {
