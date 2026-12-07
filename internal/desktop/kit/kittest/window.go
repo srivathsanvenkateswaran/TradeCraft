@@ -13,6 +13,7 @@ import (
 	"gioui.org/io/input"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
+	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
@@ -277,4 +278,22 @@ func (w *Window) Find(text string) (image.Rectangle, bool) {
 		}
 	}
 	return image.Rectangle{}, false
+}
+
+// FindButton is where the first button of the last frame with that name is, if there is one. A button's
+// name is its label, or its tooltip's name if it has only an icon.
+func (w *Window) FindButton(name string) (image.Rectangle, bool) {
+	var at image.Rectangle
+	found := false
+	var find func(n input.SemanticNode)
+	find = func(n input.SemanticNode) {
+		if !found && n.Desc.Class == semantic.Button && n.Desc.Description == name {
+			at, found = n.Desc.Bounds, true
+		}
+		for _, c := range n.Children {
+			find(c)
+		}
+	}
+	find(w.router.AppendSemantics(nil)[0])
+	return at, found
 }

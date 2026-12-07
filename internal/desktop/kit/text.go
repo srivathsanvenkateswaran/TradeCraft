@@ -27,6 +27,7 @@ const (
 	Title                   // 15 sp, semi-bold
 	Strong                  // 13 sp, semi-bold
 	Large                   // 15 sp, in the search field
+	Roomy                   // 14 sp, in the menus whose rows have icons
 )
 
 // lineHeight is app.css's, of the text's size.
@@ -47,6 +48,8 @@ func (th *Theme) face(st TextStyle) (font.Font, unit.Sp) {
 		f.Weight = font.SemiBold
 	case Large:
 		size = 15
+	case Roomy:
+		size = 14
 	}
 	return f, size
 }
@@ -117,8 +120,58 @@ func (th *Theme) fillGlyphs(ops *op.Ops, gs []text.Glyph, col color.NRGBA) {
 	if len(gs) == 0 {
 		return
 	}
-	defer op.Affine(f32.AffineId().Offset(f32.Pt(float32(gs[0].X)/64, float32(gs[0].Y)))).Push(ops).Pop()
+	th.fillGlyphsAt(ops, gs, int(gs[0].Y), col)
+}
+
+// fillGlyphsAt paints glyphs of one line of text as one path, with their baseline at y.
+func (th *Theme) fillGlyphsAt(ops *op.Ops, gs []text.Glyph, y int, col color.NRGBA) {
+	if len(gs) == 0 {
+		return
+	}
+	defer op.Affine(f32.AffineId().Offset(f32.Pt(float32(gs[0].X)/64, float32(y)))).Push(ops).Pop()
 	paint.FillShape(ops, col, clip.Outline{Path: th.Shaper.Shape(gs)}.Op())
+}
+
+// Wrapped draws s on as many lines as it needs in gtx.Constraints.Max.X, broken between words, and at
+// every "\n". The lines are as high as Label's, and the result is as wide as the longest of them.
+func (th *Theme) Wrapped(gtx layout.Context, s string, st TextStyle, col color.NRGBA) layout.Dimensions {
+	f, size := th.face(st)
+	height := lineBox(gtx, size)
+	th.Shaper.LayoutString(text.Parameters{
+		Font: f, PxPerEm: fixed.I(gtx.Sp(size)), MaxWidth: max(gtx.Constraints.Max.X, 1), Locale: gtx.Locale,
+	}, s)
+
+	width, line, top, base := 0, 0, -1, 0
+	var buf [32]text.Glyph
+	path := buf[:0]
+	for g, ok := th.Shaper.NextGlyph(); ok; g, ok = th.Shaper.NextGlyph() {
+		if top < 0 {
+			base = g.Ascent.Ceil()
+			top = int(math.Round(float64(height-base-g.Descent.Ceil()) / 2))
+		}
+		// The space that a line was broken at isn't part of its width.
+		if g.Bounds.Max.X > g.Bounds.Min.X {
+			width = max(width, (g.X + g.Advance).Ceil())
+		}
+		path = append(path, g)
+		end := g.Flags&text.FlagLineBreak != 0
+		if end || len(path) == cap(path) {
+			th.fillGlyphsAt(gtx.Ops, path, line*height+top+base, col)
+			path = path[:0]
+		}
+		if end {
+			line++
+		}
+	}
+	if len(path) > 0 {
+		th.fillGlyphsAt(gtx.Ops, path, line*height+top+base, col)
+		line++
+	}
+	size2 := gtx.Constraints.Constrain(image.Pt(min(width, gtx.Constraints.Max.X), line*height))
+	box := clip.Rect{Max: size2}.Push(gtx.Ops)
+	semantic.LabelOp(s).Add(gtx.Ops)
+	box.Pop()
+	return layout.Dimensions{Size: size2, Baseline: size2.Y - top - base}
 }
 
 // Measure is the size of s as Label draws it when it has the room, without drawing it.

@@ -96,6 +96,14 @@ func (p *Popup) anchored() bool { return p.Place != Centered && p.Place != TopCe
 // take the popups' Esc. A popup that Esc closes is still drawn in that frame and gone in the next, which
 // the host asks for.
 type Host struct {
+	// GOOS is the system whose names for keys tooltips and menus print: "darwin" has the glyphs, anything
+	// else words. Empty is runtime.GOOS.
+	GOOS string
+
+	tips   tooltip
+	toasts []toast
+	th     *Theme // of the Layout that is running or ran last, for what a popup's content draws
+
 	popups  []*Popup // bottom to top
 	order   []*Popup // those of a Layout, while it runs
 	changed bool     // a popup was opened or closed since the last frame was asked for
@@ -231,13 +239,23 @@ func (h *Host) pressed(at image.Point) {
 // origin.
 func (h *Host) Layout(gtx layout.Context, th *Theme) {
 	window := gtx.Constraints.Max
+	h.th = th
+	// The wheel is only asked for while there is a tooltip to hide, as each turn of it is a frame then.
+	// The host takes nothing of the distance, so what is under the pointer scrolls as without it.
+	kinds := pointer.Press
+	if h.tips.phase == tipWaiting || h.tips.phase == tipShown {
+		kinds |= pointer.Scroll
+	}
 	for {
-		ev, ok := gtx.Event(pointer.Filter{Target: h, Kinds: pointer.Press})
+		ev, ok := gtx.Event(pointer.Filter{Target: h, Kinds: kinds})
 		if !ok {
 			break
 		}
-		if e, ok := ev.(pointer.Event); ok && e.Kind == pointer.Press {
-			h.pressed(e.Position.Round())
+		if e, ok := ev.(pointer.Event); ok {
+			h.HideTip()
+			if e.Kind == pointer.Press {
+				h.pressed(e.Position.Round())
+			}
 		}
 	}
 
@@ -321,6 +339,9 @@ func (h *Host) Layout(gtx layout.Context, th *Theme) {
 			h.closeOne(h.popups[len(h.popups)-1])
 		}
 	}
+
+	h.layoutToasts(gtx, th)
+	h.layoutTip(gtx, th)
 
 	// The host's handler for presses is above everything and lets every event through.
 	m := op.Record(gtx.Ops)

@@ -48,11 +48,15 @@ type Button struct {
 	On       bool // a toggle that is on, a Bar button whose option is on, the selected Segment or Tab
 	Open     bool // its menu is open: drawn as hovered
 	Disabled bool
+	// Tip is the button's tooltip, which the window's host (Theme.Host) shows. A button without a Label
+	// has the tip's name for screen readers.
+	Tip Tip
 
 	hovered bool
 	pressed bool
 	focused bool
 	key     key.Name // Enter or Space, while it is held on the focused button
+	keyed   bool     // a key came since the last Layout
 	clicks  int      // not yet returned by Clicked
 	size    image.Point
 	dead    bool // the tag of a disabled button's handler
@@ -193,6 +197,7 @@ func (b *Button) update(gtx layout.Context) {
 		case key.FocusEvent:
 			b.focused, b.key = e.Focus, ""
 		case key.Event:
+			b.keyed = true
 			switch {
 			case !b.focused:
 			case e.State == key.Press:
@@ -244,6 +249,16 @@ func (b *Button) Hovered() bool { return b.hovered && !b.Disabled }
 // constraints say, with the label cut off or the content in the middle. Its height is the kind's.
 func (b *Button) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
 	b.update(gtx)
+	if th.Host != nil {
+		if b.keyed {
+			th.Host.HideTip()
+		}
+		// A button whose menu is open says nothing about itself.
+		if b.hovered && !b.Open && !b.Tip.IsZero() {
+			th.Host.Hover(gtx, b, b.Tip)
+		}
+	}
+	b.keyed = false
 	m := b.metrics()
 	c := b.colours(th)
 
@@ -277,8 +292,11 @@ func (b *Button) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
 	semantic.Button.Add(gtx.Ops)
 	semantic.EnabledOp(!b.Disabled && gtx.Enabled()).Add(gtx.Ops)
 	semantic.SelectedOp(b.On).Add(gtx.Ops)
-	if b.Label != "" {
+	switch {
+	case b.Label != "":
 		semantic.DescriptionOp(b.Label).Add(gtx.Ops)
+	case b.Tip.Name != "":
+		semantic.DescriptionOp(b.Tip.Name).Add(gtx.Ops)
 	}
 	switch {
 	case !gtx.Enabled():

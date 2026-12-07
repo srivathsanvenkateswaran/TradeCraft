@@ -3,6 +3,7 @@ package kit
 import (
 	"image"
 
+	"gioui.org/io/key"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/paint"
@@ -38,7 +39,8 @@ const (
 // Gallery is a page with every widget of the kit, drawn with th.
 func Gallery(th *Theme) *GalleryPage {
 	g := &GalleryPage{th: th}
-	g.sections = append(g.sections, gallerySection{"Buttons", g.buttons()}, gallerySection{"Text fields", g.textFields()})
+	g.sections = append(g.sections, gallerySection{"Buttons", g.buttons()}, gallerySection{"Text fields", g.textFields()},
+		gallerySection{"Tooltips", g.tooltips()}, gallerySection{"Toasts", g.toasts()})
 	return g
 }
 
@@ -175,6 +177,48 @@ func (g *GalleryPage) textFields() layout.Widget {
 			field(&TextField{Width: 46, Centered: true, Placeholder: "7m"}, ""), field(&TextField{Width: 46, Centered: true}, "2h"),
 		}},
 		{"Numeric", galleryGap, []layout.Widget{field(&TextField{Width: 100, Numeric: true}, "14")}},
+	}
+	return func(gtx layout.Context) layout.Dimensions { return g.rows(gtx, rows) }
+}
+
+// tooltips is the section with the tooltips as the host draws them, for a Mac's keys and for the others'.
+func (g *GalleryPage) tooltips() layout.Widget {
+	tip := func(t Tip, goos string, opacity float32) layout.Widget {
+		keys := t.Keys.Label(goos)
+		if t.Hint != "" {
+			keys = t.Hint
+		}
+		return func(gtx layout.Context) layout.Dimensions { return g.th.tipCard(gtx, t, keys, opacity) }
+	}
+	alt := func(k string) Shortcut { return Shortcut{Mods: key.ModAlt, Key: k} }
+	trend := Tip{Name: "Trendline", Keys: alt("T"), Desc: "A straight line between two points you click. Use it to mark the direction prices have been moving in."}
+	rows := []galleryRow{
+		{"Name", galleryGap, []layout.Widget{
+			tip(Tip{Name: "Indicators"}, "darwin", 1), tip(Tip{Name: "Go to", Keys: alt("G")}, "darwin", 1),
+			tip(Tip{Name: "Go to", Keys: alt("G")}, "windows", 1),
+			tip(Tip{Name: "Symbol search", Hint: "or just start typing"}, "darwin", 1),
+		}},
+		{"Described", galleryGap, []layout.Widget{
+			tip(trend, "darwin", 1),
+			tip(Tip{Name: "Magnet", Desc: "Snaps what you draw to the nearest price of a bar."}, "darwin", 1),
+		}},
+		{"Fading", galleryGap, []layout.Widget{tip(Tip{Name: "Go to", Keys: alt("G")}, "darwin", 0.5)}},
+	}
+	return func(gtx layout.Context) layout.Dimensions { return g.rows(gtx, rows) }
+}
+
+// toasts is the section with a toast of each kind.
+func (g *GalleryPage) toasts() layout.Widget {
+	toast := func(s string, kind ToastKind) layout.Widget {
+		return func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(toastMaxWidth))
+			return g.th.toastCard(gtx, s, kind)
+		}
+	}
+	rows := []galleryRow{
+		{"Info", galleryGap, []layout.Widget{toast("Added Relative Strength Index", Info)}},
+		{"Error", galleryGap, []layout.Widget{toast("Couldn't save: the folder is read-only, so nothing was written and the list is as it was before.", Error)}},
+		{"Alert", galleryGap, []layout.Widget{toast("BTCUSDT crossed above 100,000", Alert)}},
 	}
 	return func(gtx layout.Context) layout.Dimensions { return g.rows(gtx, rows) }
 }
