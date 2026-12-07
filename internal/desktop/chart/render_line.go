@@ -41,6 +41,19 @@ func seriesLineWidth(t Type, spacing float64) float64 {
 	return lineTypeWidth
 }
 
+// kagiSnap is whether the line of type t is drawn on whole pixels, and if so how far the middle of it is
+// from the edge of a pixel: half a pixel if the line is an odd number of them wide. Only Kagi's is, as all
+// of it is flat or upright. Elsewhere in a 1 px line each piece would be a pale one of 2 px. It needs a
+// width in whole pixels, and bars that are at least that far apart: closer ones would be on top of each other
+// in some places and not in others.
+func (f *frame) kagiSnap(t Type) (odd float64, ok bool) {
+	w := seriesLineWidth(t, f.view.Spacing) * f.ratio
+	if t != Kagi || w != math.Floor(w) || f.view.Spacing*f.ratio < w {
+		return 0, false
+	}
+	return math.Mod(w, 2) / 2, true
+}
+
 // drawLine draws the types that are a line through the closes. For the others it does nothing.
 func (c *Chart) drawLine(ops *op.Ops, f *frame) {
 	d, b := &c.disp, &c.batch
@@ -53,6 +66,7 @@ func (c *Chart) drawLine(ops *op.Ops, f *frame) {
 	step := d.typ == StepLine || d.typ == Kagi
 	h := f.plot.Dy()
 	base, baseRow := f.middle() // used by Baseline only
+	odd, _ := f.kagiSnap(d.typ)
 
 	b.line, b.outline = b.line[:0], b.outline[:0]
 	b.above, b.below, b.corners = b.above[:0], b.below[:0], b.corners[:0]
@@ -68,13 +82,17 @@ func (c *Chart) drawLine(ops *op.Ops, f *frame) {
 		if d.typ == Kagi {
 			b.kagiRuns(pts, d.yang[g.dlo:g.dhi+1])
 			for _, run := range b.yang {
+				n := len(b.pieces)
 				stroke(&b.pieces, run)
+				lengthen(b.pieces[n:], float32(odd))
 				if &run[0] != &pts[0] {
-					b.corners = append(b.corners, kagiCorner(run[0], run[1], width/2, f.view.Spacing*f.ratio < width))
+					b.corners = append(b.corners, kagiCorner(run[0], run[1], width/2, odd, f.view.Spacing*f.ratio < width))
 				}
 			}
 			for _, run := range b.yin {
+				n := len(b.downPieces)
 				stroke(&b.downPieces, run)
+				lengthen(b.downPieces[n:], float32(odd))
 			}
 			return
 		}
@@ -148,10 +166,15 @@ func finite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
 
 // linePoints appends the closes of the drawn bars to dst, in device pixels. They all need to have
 // a price (see eachRun). A step line goes flat to the next bar and then up or down to its close.
-// A single bar is a flat piece as wide as the bar spacing.
+// A single bar is a flat piece as wide as the bar spacing. Kagi's points are rounded as the candles, the
+// crosshair and the price line are (see kagiSnap).
 func linePoints(dst []f32.Point, f *frame, d *display, step bool) []f32.Point {
 	x := func(i int) float32 { return float32(f.view.X(float64(i)) * f.ratio) }
 	y := func(i int) float32 { return float32(f.ps.Y(d.bars[i].Close) * f.ratio) }
+	if odd, ok := f.kagiSnap(d.typ); ok {
+		x = func(i int) float32 { return float32(float64(f.px(f.view.X(float64(i)))) + odd) }
+		y = func(i int) float32 { return float32(float64(f.px(f.ps.Y(d.bars[i].Close))) + odd) }
+	}
 	if f.dlo == f.dhi {
 		mid, half := x(f.dlo), float32(f.view.Spacing*f.ratio/2)
 		return append(dst, f32.Pt(mid-half, y(f.dlo)), f32.Pt(mid+half, y(f.dlo)))
@@ -188,16 +211,40 @@ func (b *batch) kagiRuns(pts []f32.Point, yang []bool) {
 	}
 }
 
+// lengthen makes the line of pieces (see strokePieces) longer by that much at both ends. A line on whole
+// pixels that is an odd number of them wide starts and ends in the middle of one, and this fills it.
+func lengthen(pieces [][]f32.Point, by float32) {
+	if len(pieces) == 0 || by == 0 {
+		return
+	}
+	move := func(p []f32.Point, a, b int, by float32) { // its points a and b, away from the other end
+		d := p[1].Sub(p[0])
+		d = d.Mul(by / float32(math.Hypot(float64(d.X), float64(d.Y))))
+		p[a], p[b] = p[a].Add(d), p[b].Add(d)
+	}
+	move(pieces[0], 0, 3, -by)
+	move(pieces[len(pieces)-1], 1, 2, by)
+}
+
 // kagiCorner is where the line that starts at from, up or down towards to, covers the one before
 // it. That is the end of that one's flat piece, and a pixel more, so that it doesn't show through in
 // the middle of the new line. With dense, when the lines are closer than they are wide, it is all
-// of its last piece. half is half the line's width.
-func kagiCorner(from, to f32.Point, half float64, dense bool) [4]dash.Pt {
+// of its last piece. half is half the line's width, and odd is how much longer lengthen made both lines. If
+// to is from, the new line starts with its flat piece.
+func kagiCorner(from, to f32.Point, half, odd float64, dense bool) [4]dash.Pt {
 	x0, x1 := float64(from.X)-half, float64(from.X)
 	y0, y1 := float64(from.Y), float64(to.Y)
-	if !dense {
-		x1 += min(1, half)
-		y1 = y0 + min(max(y1-y0, -half), half)
+	switch {
+	case dense:
+	case from == to:
+		x0, x1 = x1-odd, x1+odd
+		y0, y1 = y0-half, y0+half
+	default:
+		if x1 += min(1, half); odd > 0 {
+			x1 = float64(from.X) + odd
+		}
+		out := math.Copysign(odd, y1-y0)
+		y0, y1 = y0-out, y0+min(max(y1-y0+out, -half), half)
 	}
 	return [4]dash.Pt{{X: x0, Y: y0}, {X: x1, Y: y0}, {X: x1, Y: y1}, {X: x0, Y: y1}}
 }

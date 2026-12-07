@@ -548,7 +548,11 @@ func TestLineFamilyDrawsOnlyVisibleBars(t *testing.T) {
 			t.Fatalf("%s: drawn %d..%d of %d, too near the ends", typ.ID(), f.dlo, f.dhi, f.last+1)
 		}
 		pts := linePoints(nil, f, &c.disp, false)
-		if len(pts) != f.dhi-f.dlo+1 || pts[0] != at(f, f.dlo, c.disp.bars[f.dlo].Close) || pts[len(pts)-1] != at(f, f.dhi, c.disp.bars[f.dhi].Close) {
+		same := func(p f32.Point, i int) bool { // Kagi's are rounded
+			q := at(f, i, c.disp.bars[i].Close)
+			return p == q || typ == Kagi && p == f32.Pt(float32(math.Round(float64(q.X))), float32(math.Round(float64(q.Y))))
+		}
+		if len(pts) != f.dhi-f.dlo+1 || !same(pts[0], f.dlo) || !same(pts[len(pts)-1], f.dhi) {
 			t.Errorf("%s: %d points for bars %d..%d", typ.ID(), len(pts), f.dlo, f.dhi)
 		}
 	}
@@ -583,7 +587,25 @@ func TestKagiCorner(t *testing.T) {
 		{"short", f32.Pt(50, 100), f32.Pt(50, 99), false, [4]dash.Pt{{X: 48, Y: 100}, {X: 51, Y: 100}, {X: 51, Y: 99}, {X: 48, Y: 99}}},
 		{"dense", f32.Pt(50, 100), f32.Pt(50, 20), true, [4]dash.Pt{{X: 48, Y: 100}, {X: 50, Y: 100}, {X: 50, Y: 20}, {X: 48, Y: 20}}},
 	} {
-		if got := kagiCorner(tc.from, tc.to, 2, tc.dense); got != tc.want {
+		if got := kagiCorner(tc.from, tc.to, 2, 0, tc.dense); got != tc.want {
+			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	// Of lines that are an odd number of pixels wide and on whole ones, it is whole pixels too.
+	for _, tc := range []struct {
+		name  string
+		width float64
+		toY   float32
+		want  [4]float64 // left, start, right, end
+	}{
+		{"1 px up", 1, 20.5, [4]float64{50, 101, 51, 100}},
+		{"1 px down", 1, 140.5, [4]float64{50, 100, 51, 101}},
+		{"1 px flat", 1, 100.5, [4]float64{50, 100, 51, 101}},
+		{"3 px up", 3, 20.5, [4]float64{49, 101, 51, 99}},
+		{"5 px, shorter than its width", 5, 101.5, [4]float64{48, 100, 51, 102}},
+	} {
+		q := kagiCorner(f32.Pt(50.5, 100.5), f32.Pt(50.5, tc.toY), tc.width/2, 0.5, false)
+		if got := [4]float64{q[0].X, q[0].Y, q[2].X, q[2].Y}; got != tc.want {
 			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
 		}
 	}

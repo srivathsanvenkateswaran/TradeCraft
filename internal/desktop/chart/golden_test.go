@@ -1072,6 +1072,94 @@ func TestLinesAreSolidInBends(t *testing.T) {
 	}
 }
 
+// Kagi's lines are on whole pixels: each is as wide as it should be and has no pixels of another colour
+// than its own, also in the corners and where the colour changes. Of lines wider than 1 px the corners are
+// rounded, so there only the pixels away from them are compared.
+func TestKagiIsOnWholePixels(t *testing.T) {
+	widths := map[int]bool{}
+	for _, th := range []Theme{Dark, Light} {
+		for _, z := range []zoom{{1, 0}, {1, 1}, {1, 1.3}, {1, 3.7}, {1, 8.75}, {1, 11.1}, {1, 14.3}, {1, 21}, {1.5, 8.75}, {2, 0}, {2, 1.1}, {2, 12.7}, {2, 30}} {
+			for _, way := range []struct {
+				inverted bool
+				pan      float64
+				flat     float64 // how much of the price range is added at both ends, which leaves steps of 0 and 1 px
+			}{{false, 0, 0}, {true, 0, 0}, {false, 123.4, 0}, {false, 300, 8}} {
+				t.Run(fmt.Sprintf("%s %v %v", th.Tokens.Name, z, way), func(t *testing.T) {
+					c := goldenChart(goldenCase{Type: Kagi, Theme: th, Inverted: way.inverted})
+					var ops op.Ops
+					size := z.layout(t, c, &ops, goldenSize)
+					c.Pan(way.pan)
+					if way.flat > 0 {
+						c.SetAutoScale(false)
+						by := way.flat * (c.manual.Max - c.manual.Min)
+						c.manual.Min, c.manual.Max = c.manual.Min-by, c.manual.Max+by
+					}
+					ops.Reset()
+					c.Layout(layout.Context{Ops: &ops, Constraints: layout.Exact(size), Metric: unit.Metric{PxPerDp: z.scale, PxPerSp: z.scale}})
+					f, d := &c.last, &c.disp
+					ops.Reset()
+					paint.FillShape(&ops, th.Bg, clip.Rect{Max: size}.Op())
+					c.drawLine(&ops, f)
+					img := renderOps(t, &ops, size)
+
+					w := int(seriesLineWidth(Kagi, f.view.Spacing) * f.ratio)
+					widths[w] = true
+					// The same with rectangles, one bar after the other, each from the close before it.
+					want := image.NewRGBA(f.plot)
+					draw.Draw(want, f.plot, image.NewUniform(th.Bg), image.Point{}, draw.Src)
+					corner := image.NewGray(f.plot)
+					col := func(i int) int { return f.px(f.view.X(float64(i))) - w/2 }
+					row := func(i int) int { return f.px(f.ps.Y(d.bars[i].Close)) - w/2 }
+					fill := func(x0, y0, x1, y1, i int) { // from one w × w square to another
+						r := image.Rect(min(x0, x1), min(y0, y1), max(x0, x1)+w, max(y0, y1)+w)
+						draw.Draw(want, r, image.NewUniform(c.barColor(f, i)), image.Point{}, draw.Src)
+						for _, p := range []image.Point{{x0, y0}, {x1, y1}} {
+							draw.Draw(corner, image.Rect(p.X, p.Y, p.X+w, p.Y+w), image.White, image.Point{}, draw.Src)
+						}
+					}
+					for i := f.dlo + 1; i <= f.dhi; i++ {
+						fill(col(i-1), row(i-1), col(i), row(i-1), i-1)
+						fill(col(i), row(i-1), col(i), row(i), i)
+					}
+					lines := 0
+					for y := range f.plot.Dy() {
+						for x := range f.plot.Dx() {
+							if w > 1 && corner.GrayAt(x, y).Y != 0 {
+								continue
+							}
+							got, want := img.RGBAAt(x, y), want.RGBAAt(x, y)
+							// The GPU is off by 0.2% or so of what is covered, which is a lot in a dark channel.
+							if !near(got, want, 12) {
+								t.Fatalf("%d px wide: pixel (%d,%d) is %v, want %v", w, x, y, got, want)
+							}
+							if want != (color.RGBA{th.Bg.R, th.Bg.G, th.Bg.B, 255}) {
+								lines++
+							}
+						}
+					}
+					if lines < 1000 && way.flat == 0 {
+						t.Errorf("only %d pixels of the line", lines)
+					}
+
+					// The last bar ends in the row of its price line.
+					last := f.lineIdx
+					if p := image.Pt(f.px(f.view.X(float64(last))), f.px(f.ps.Y(d.bars[last].Close))); w == 1 && p.In(f.plot) {
+						b := c.barColor(f, last)
+						if got := img.RGBAAt(p.X, p.Y); !near(got, color.RGBA{b.R, b.G, b.B, 255}, 12) {
+							t.Errorf("the end of the line at %v is %v, want %v", p, got, b)
+						}
+					}
+				})
+			}
+		}
+	}
+	for _, w := range []int{1, 2, 3, 4, 5, 6, 10} {
+		if !widths[w] {
+			t.Errorf("no line was %d px wide", w)
+		}
+	}
+}
+
 // The dots of a line with markers are in one path too and overlap when the bars are close. Inside them is
 // their colour and nothing else, outside them nothing.
 func TestMarkersAreSolidWhereTheyOverlap(t *testing.T) {
