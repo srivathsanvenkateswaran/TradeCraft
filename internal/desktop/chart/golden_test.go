@@ -501,7 +501,7 @@ func TestBaselinePixels(t *testing.T) {
 			c.hovering = false
 			ops.Reset()
 			c.Layout(layout.Context{Ops: &ops, Constraints: layout.Exact(size), Metric: unit.Metric{PxPerDp: 2, PxPerSp: 2}})
-			img := renderOps(t, &ops, size)
+			img := goldentest.Render(t, &ops, size)
 			f, th := &c.last, &c.Theme
 			mid := float32(f.plot.Dy()) / 2
 			priceRow := float32(f.ps.Y(c.disp.bars[f.lineIdx].Close) * f.ratio)
@@ -988,7 +988,7 @@ func TestKagiIsOnWholePixels(t *testing.T) {
 					ops.Reset()
 					paint.FillShape(&ops, th.Bg, clip.Rect{Max: size}.Op())
 					c.drawLine(&ops, f)
-					img := renderOps(t, &ops, size)
+					img := goldentest.Render(t, &ops, size)
 
 					w := int(seriesLineWidth(Kagi, f.view.Spacing) * f.ratio)
 					widths[w] = true
