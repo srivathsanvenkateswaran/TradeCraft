@@ -24,6 +24,10 @@ type rebuilds struct {
 	// a new 2.4 MB slice for each rebuild of 50,000 bars costs the UI thread more in allocation than in
 	// copying. The display doesn't keep it, and only one rebuild runs at a time.
 	bars []series.Candle
+	// spare is the display, weights and marks that the last result shown replaced. The next rebuild makes
+	// its own in their slices: Heikin Ashi's display of 50,000 bars allocated 4.4 MB per update. Only the
+	// UI thread uses it, and the goroutine it hands it to.
+	spare *rebuilt
 }
 
 // rebuildStarted, when set, is called by each rebuild's goroutine first. Tests use it to count and hold them.
@@ -55,13 +59,14 @@ func (c *Chart) startRebuild(gen uint64) {
 	// The goroutine gets its own copy of the bars: the chart goes on writing to its own. No goroutine
 	// has r.bars now: the last one ended before running was cleared.
 	r.bars = append(r.bars[:0], c.data.Bars...)
-	typ, raw, shift, wake := c.disp.typ, r.bars, c.data.Shift, c.Wake
+	typ, raw, shift, wake, spare := c.disp.typ, r.bars, c.data.Shift, c.Wake, r.spare
+	r.spare = nil
 	go func() {
 		defer r.wg.Done()
 		if rebuildStarted != nil {
 			rebuildStarted()
 		}
-		res := makeRebuilt(typ, raw, shift)
+		res := makeRebuilt(typ, raw, shift, spare)
 		r.mu.Lock()
 		r.running = false
 		if r.closed {
@@ -80,10 +85,15 @@ func (c *Chart) startRebuild(gen uint64) {
 	}()
 }
 
-// makeRebuilt is what rebuild makes on the UI thread: the display of raw as typ, its weights and marks.
-func makeRebuilt(typ Type, raw []series.Candle, shift int64) *rebuilt {
-	res := &rebuilt{disp: buildDisplay(typ, raw, shift)}
-	res.weights = make([]scale.Weight, len(res.disp.times))
+// makeRebuilt is what rebuild makes on the UI thread: the display of raw as typ, its weights and marks,
+// in into's slices when into isn't nil (see rebuilds.spare).
+func makeRebuilt(typ Type, raw []series.Candle, shift int64, into *rebuilt) *rebuilt {
+	res := into
+	if res == nil {
+		res = &rebuilt{}
+	}
+	res.disp = buildDisplayInto(typ, raw, shift, &res.disp)
+	res.weights = resize(res.weights, len(res.disp.times))
 	scale.FillWeights(res.disp.times, res.weights, 0)
 	res.marks.SetPoints(res.weights, 0)
 	return res
@@ -103,10 +113,17 @@ func (c *Chart) takeRebuild() {
 	gen := r.gen
 	r.mu.Unlock()
 	if res != nil { // dropRebuilds and Close clear done, so it is of the current generation
-		old := c.disp.times
+		old := *res
+		old.disp, old.weights, old.marks = c.disp, c.weights, c.marks
 		c.disp, c.weights, c.marks = res.disp, res.weights, res.marks
 		c.dataVer++
-		c.keepView(old)
+		c.keepView(old.disp.times)
+		// What it replaced is the next rebuild's to make its display in, unless the display shared the raw
+		// bars or its type changed meanwhile.
+		r.spare = nil
+		if old.disp.typ == c.disp.typ && old.disp.typ.rebuilt() {
+			r.spare = &old
+		}
 	}
 	if start {
 		c.startRebuild(gen)

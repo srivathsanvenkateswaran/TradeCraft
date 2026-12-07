@@ -1,6 +1,9 @@
 package series
 
-import "math"
+import (
+	"math"
+	"slices"
+)
 
 // Chart-type transforms, ported line by line from web/lib/series.js so that both UIs draw
 // the same bars. Products that feed an add, a subtract or a comparison are wrapped in
@@ -93,8 +96,12 @@ func stepSize(bars []Candle, size float64, ohlc bool) (float64, bool) {
 }
 
 // HeikinAshi averages each bar with the one before it.
-func HeikinAshi(bars []Candle) []Candle {
-	out := make([]Candle, len(bars))
+func HeikinAshi(bars []Candle) []Candle { return HeikinAshiInto(nil, bars) }
+
+// HeikinAshiInto is HeikinAshi made in dst's array when it is large enough. The transforms' Into forms
+// let a chart that makes them again on every live update reuse the last one's memory.
+func HeikinAshiInto(dst, bars []Candle) []Candle {
+	out := slices.Grow(dst[:0], len(bars))[:len(bars)]
 	for i, b := range bars {
 		cl := (b.Open + b.High + b.Low + b.Close) / 4
 		op := (b.Open + b.Close) / 2
@@ -117,7 +124,10 @@ func brick(t int64, op, cl float64) Candle {
 
 // Renko builds bricks of one box from closes. A turn needs two boxes. It returns the
 // bricks and the box size.
-func Renko(bars []Candle, box float64) ([]Candle, float64) {
+func Renko(bars []Candle, box float64) ([]Candle, float64) { return RenkoInto(nil, bars, box) }
+
+// RenkoInto is Renko made in dst's array (see HeikinAshiInto).
+func RenkoInto(dst, bars []Candle, box float64) ([]Candle, float64) {
 	if len(bars) < 2 {
 		return nil, 0
 	}
@@ -125,7 +135,7 @@ func Renko(bars []Candle, box float64) ([]Candle, float64) {
 	if !ok {
 		return nil, box
 	}
-	var out []Candle
+	out := dst[:0]
 	times := newStamper()
 	base, dir := bars[0].Close, 0
 	push := func(t int64, op, cl float64) {
@@ -168,8 +178,11 @@ func Renko(bars []Candle, box float64) ([]Candle, float64) {
 
 // LineBreak draws a new line when the close passes the last line, or, against the trend,
 // the extreme of the last lines lines (usually 3).
-func LineBreak(bars []Candle, lines int) []Candle {
-	var out []Candle
+func LineBreak(bars []Candle, lines int) []Candle { return LineBreakInto(nil, bars, lines) }
+
+// LineBreakInto is LineBreak made in dst's array (see HeikinAshiInto).
+func LineBreakInto(dst, bars []Candle, lines int) []Candle {
+	out := dst[:0]
 	times := newStamper()
 	for _, b := range bars {
 		if len(out) == 0 {
@@ -217,6 +230,11 @@ func lastLines(out []Candle, n int) []Candle {
 // open, low, high, close, or open, high, low, close when it closed down. The last bar is
 // the one still forming. It returns the bars and the range.
 func RangeBars(bars []Candle, size float64) ([]Candle, float64) {
+	return RangeBarsInto(nil, bars, size)
+}
+
+// RangeBarsInto is RangeBars made in dst's array (see HeikinAshiInto).
+func RangeBarsInto(dst, bars []Candle, size float64) ([]Candle, float64) {
 	if len(bars) == 0 {
 		return nil, 0
 	}
@@ -224,7 +242,7 @@ func RangeBars(bars []Candle, size float64) ([]Candle, float64) {
 	if !ok {
 		return nil, size
 	}
-	var out []Candle
+	out := dst[:0]
 	times := newStamper()
 	start := func(t int64, p float64) Candle {
 		return Candle{Time: t, Open: p, High: p, Low: p, Close: p}

@@ -1,6 +1,7 @@
 package chart
 
 import (
+	"runtime"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -245,4 +246,48 @@ func TestCloseDuringARebuild(t *testing.T) {
 		t.Fatalf("%d rebuilds started", n)
 	}
 	c.Close() // again: nothing
+}
+
+// rebuildAlloc is how many bytes one live update of 50,000 bars as typ allocates through its rebuild on a
+// goroutine: the update, the Layout that starts the rebuild, and the one that shows it. Drawing isn't in it.
+func rebuildAlloc(t *testing.T, typ Type) uint64 {
+	c := New(shaper, Dark)
+	c.SetType(typ)
+	c.SetSeries(&Data{Symbol: fixture.Symbol, Tf: fixture.Tf, Bars: fixtureBars(t, 50000), Time: scale.TimeFormat{TimeVisible: true}})
+	woke := make(chan struct{}, 1)
+	c.Wake = func() { woke <- struct{}{} }
+	defer c.Close()
+	b := c.data.Bars[len(c.data.Bars)-1]
+	update := func() {
+		b.Close *= 1.0001
+		b.High = max(b.High, b.Close)
+		c.UpdateLastBar(b, nil)
+		c.takeRebuild()
+		waitWake(t, woke)
+		c.takeRebuild()
+	}
+	for range 3 { // the first rebuilds have no display of their own to reuse yet
+		update()
+	}
+	const n = 50
+	var m0, m1 runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&m0)
+	for range n {
+		update()
+	}
+	runtime.ReadMemStats(&m1)
+	return (m1.TotalAlloc - m0.TotalAlloc) / n
+}
+
+// A live update on a type rebuilt on a goroutine makes the display again into the slices of the display
+// it replaces, instead of allocating them anew: Heikin Ashi allocated 5.3 MB per update over 50,000 bars.
+func TestRebuildsReuseTheDisplaysSlices(t *testing.T) {
+	for _, typ := range []Type{HeikinAshi, Renko, LineBreak, RangeBars, Kagi, PointFigure} {
+		got := rebuildAlloc(t, typ)
+		t.Logf("%s: %d KB per update", typ.ID(), got/1024)
+		if typ == HeikinAshi && got > 64*1024 {
+			t.Errorf("a Heikin Ashi update allocates %d KB", got/1024)
+		}
+	}
 }
