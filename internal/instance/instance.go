@@ -3,6 +3,8 @@
 // to find an app that is using the same data folder, and sends alert changes to that app instead of
 // writing data/alerts.json under it. A file left behind by a crash is stale: its pid is gone, or the
 // URL doesn't answer as a TradeCraft app on that data folder.
+//
+// It is also the lock that lets one process at a time write a data folder: see Acquire.
 package instance
 
 import (
