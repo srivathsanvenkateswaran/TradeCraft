@@ -2,8 +2,8 @@
 // chart draws each "on" piece of a dashed line as its own quad. The package
 // imports nothing from gioui.org.
 //
-// The presets follow Lightweight Charts v5.2.1 setLineStyle
-// (src/renderers/draw-line.ts via src/helpers/canvas-helpers.ts).
+// The presets are the chart's dotted and dashed lines, in device px for a
+// line w device px wide. Those measured on tradingview.com say so.
 package dash
 
 import "math"
@@ -14,17 +14,18 @@ import "math"
 // negative or non-finite entry, is drawn solid.
 type Pattern []float64
 
-// Dashed is LineStyle.Dashed (the price line).
-func Dashed(w float64) Pattern { return Pattern{2 * w, 2 * w} }
+// PriceLine is the last-price line: dotted one pixel in four, as measured.
+// At device pixel ratio 2 tradingview.com's canvas sets a dash of [2, 6] on
+// a line 2 wide.
+func PriceLine(w float64) Pattern { return Pattern{w, 3 * w} }
 
-// LargeDashed is LineStyle.LargeDashed (the crosshair).
-func LargeDashed(w float64) Pattern { return Pattern{6 * w, 6 * w} }
+// BaselineMiddle is the line in the middle of a Baseline chart: dotted one
+// pixel in five, as measured.
+func BaselineMiddle(w float64) Pattern { return Pattern{w, 4 * w} }
 
-// Dotted is LineStyle.Dotted.
-func Dotted(w float64) Pattern { return Pattern{w, w} }
-
-// SparseDotted is LineStyle.SparseDotted.
-func SparseDotted(w float64) Pattern { return Pattern{w, 4 * w} }
+// Crosshair is the crosshair's lines: dashes and gaps 6 widths long. The
+// measurements give their colour and width but not their dashes.
+func Crosshair(w float64) Pattern { return Pattern{6 * w, 6 * w} }
 
 // Pt is a point in device px.
 type Pt struct{ X, Y float64 }

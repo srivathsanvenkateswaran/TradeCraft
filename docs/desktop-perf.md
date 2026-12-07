@@ -23,6 +23,22 @@ The margin under 250 MB is thin. With 1,280 bars in view, area peaks at 242 MB, 
 at 240. The same run repeated gave peaks up to 10 MB apart, so another run can go over the limit without any
 change to the app.
 
+## After the TradingView corrections
+
+Baseline, Kagi and columns changed after the run above (Baseline's base moved to the middle of the plot, Kagi's
+width follows the zoom, columns are coloured by the previous close). They were measured again on 7 December 2026
+at 21:48, at commit 82c086f, the same way, with the Mac unlocked and kept awake. Peak footprint in MB and build p99
+in ms, as the app draws by default (rectangles):
+
+| | 1,280 bars: build | peak | after | Zoomed out: build | peak |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| baseline | 1.61 | 228 | 124 | 2.03 | 251 |
+| kagi | 1.55 | 234 | 124 | 1.79 | 233 |
+| columns | 1.16 | 207 | 109 | 1.35 | 220 |
+
+All three are within every limit, and Baseline zoomed out fell from 281 to 251 MB. Idle, candles stood at 59 MB
+and used 0.33 ms of CPU in 10 s with no frames.
+
 ## How it was measured
 
 - Apple M4 with 10 cores and 16 GB, macOS 26.6.2, the built-in display at 2× and 60 Hz, Go 1.27.1, Gio

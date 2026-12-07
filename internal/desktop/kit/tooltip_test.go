@@ -2,6 +2,7 @@ package kit
 
 import (
 	"image"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,14 +17,20 @@ import (
 
 var altT = Shortcut{Mods: key.ModAlt, Key: "T"}
 
-// tipRect is where the tooltip with that name and those keys is, from where its texts are.
+// tipRect is where the tooltip with that name is, from where its texts are. keys is what is after the name:
+// a hint in words, or a shortcut's keys with a space between them, each of which is in a box of its own, as
+// TradingView's are: after the name come 8 dp, a line of 1 dp, 8 dp and the boxes, whose text is 6 dp inside
+// them, with a plus sign in 13 dp between two.
 func tipRect(t *testing.T, w *kittest.Window, scale int, name, keys string) image.Rectangle {
 	t.Helper()
 	r, ok := w.Find(name)
 	if !ok {
 		t.Fatalf("no tooltip %q", name)
 	}
-	if keys != "" {
+	line := r
+	switch parts := strings.Fields(keys); {
+	case keys == "":
+	case strings.Contains(keys, "start"): // a hint
 		k, ok := w.Find(keys)
 		if !ok {
 			t.Fatalf("the tooltip %q has no %q", name, keys)
@@ -32,6 +39,29 @@ func tipRect(t *testing.T, w *kittest.Window, scale int, name, keys string) imag
 			t.Errorf("%q is at %v and %q at %v, want them 8 dp apart on a line", name, r, keys, k)
 		}
 		r.Max.X = k.Max.X
+	default:
+		x := r.Max.X + (8+1+8)*scale
+		for i, part := range parts {
+			var k image.Rectangle
+			found := false
+			for _, text := range w.Texts() {
+				if text.Text == part && text.Bounds.Min.X >= r.Max.X && text.Bounds.Min.Y >= line.Min.Y && text.Bounds.Max.Y <= line.Max.Y {
+					k, found = text.Bounds, true
+					break
+				}
+			}
+			if !found {
+				t.Fatalf("the tooltip %q has no key %q on its line", name, part)
+			}
+			if i > 0 {
+				x += 13 * scale
+			}
+			if k.Min.X != x+6*scale {
+				t.Errorf("the key %q of %q is at %v, want its box to begin at %d", part, name, k, x)
+			}
+			x = k.Max.X + 6*scale
+		}
+		r.Max.X = x
 	}
 	return image.Rect(r.Min.X-8*scale, r.Min.Y-3*scale, r.Max.X+8*scale, r.Max.Y+3*scale)
 }
@@ -84,7 +114,7 @@ func TestTooltipShowsAfterTheDelay(t *testing.T) {
 			t.Errorf("%d frames while waiting", w.Frames()-frames)
 		}
 		w.Advance(time.Millisecond)
-		r := tipRect(t, w, scale, "Indicators", "⌥T")
+		r := tipRect(t, w, scale, "Indicators", "⌥ T")
 		if r.Dy() != 24*scale || r.Min.Y != button.Max.Y+4*scale {
 			t.Errorf("at %d× the tooltip is at %v, want 24 dp high and 4 dp below the button at %v", scale, r, button)
 		}
@@ -111,7 +141,7 @@ func TestTooltipShowsAfterTheDelay(t *testing.T) {
 		if w.Frames() != frames {
 			t.Errorf("%d frames with the tooltip there", w.Frames()-frames)
 		}
-		if got := tipRect(t, w, scale, "Indicators", "⌥T"); got != r {
+		if got := tipRect(t, w, scale, "Indicators", "⌥ T"); got != r {
 			t.Errorf("the tooltip moved from %v to %v", r, got)
 		}
 	}
@@ -253,7 +283,7 @@ func TestNextTooltipIsImmediate(t *testing.T) {
 }
 
 func TestTooltipTextPerPlatform(t *testing.T) {
-	for goos, want := range map[string]string{"darwin": "⌥T", "windows": "Alt + T", "linux": "Alt + T"} {
+	for goos, want := range map[string]string{"darwin": "⌥ T", "windows": "Alt T", "linux": "Alt T"} {
 		h := &Host{GOOS: goos}
 		w := row(t, 1, h, nil, &Button{Kind: Bar, Label: "Indicators", Tip: Tip{Name: "Indicators and more", Keys: altT}})
 		show(w, 30, 20)
@@ -275,7 +305,7 @@ func TestTooltipDescription(t *testing.T) {
 		w, th := tipWindow(t, scale, h, image.Pt(10, 100), b)
 		button := image.Rectangle{Min: image.Pt(10, 100).Mul(scale), Max: image.Pt(10, 100).Mul(scale).Add(b.size)}
 		show(w, float32(20*scale), float32(110*scale))
-		name := tipRect(t, w, scale, "Trendline", "⌥T")
+		name := tipRect(t, w, scale, "Trendline", "⌥ T")
 		d, ok := w.Find(desc)
 		if !ok {
 			t.Fatal("no description")
@@ -314,7 +344,7 @@ func TestTooltipStaysInTheWindow(t *testing.T) {
 		h.Layout(gtx, th)
 	})
 	show(w, 30, 20)
-	if r := tipRect(t, w, 1, "Above if there is room", ""); r.Min.Y != 10+32+4 {
+	if r := tipRect(t, w, 1, "Above if there is room", ""); r.Min.Y != 10+34+4 {
 		t.Errorf("a tooltip with no room above is at %v, want below", r)
 	}
 	for _, tc := range []struct {
@@ -323,8 +353,8 @@ func TestTooltipStaysInTheWindow(t *testing.T) {
 		want func(r image.Rectangle) bool
 	}{
 		{"at the bottom", image.Pt(200, 66), func(r image.Rectangle) bool { return r.Max.Y == 66-4 }},
-		{"at the left", image.Pt(0, 10), func(r image.Rectangle) bool { return r.Min.X == 4 && r.Min.Y == 46 }},
-		{"at the right", image.Pt(370, 10), func(r image.Rectangle) bool { return r.Max.X == 396 && r.Min.Y == 46 }},
+		{"at the left", image.Pt(0, 10), func(r image.Rectangle) bool { return r.Min.X == 4 && r.Min.Y == 48 }},
+		{"at the right", image.Pt(370, 10), func(r image.Rectangle) bool { return r.Max.X == 396 && r.Min.Y == 48 }},
 	} {
 		w.Move(399, 99)
 		w.Advance(time.Second)
@@ -385,21 +415,36 @@ func TestTipIsZero(t *testing.T) {
 	}
 }
 
-// A window with tooltips on its buttons allocates nothing in a frame without the pointer on one.
+// A window with tooltips on its buttons allocates nothing for them in a frame without the pointer on one: no
+// more than the same window whose button has no tooltip, which is what kittest's window and Gio's router
+// allocate for a button. With a tooltip showing, a frame shapes no text anew and doesn't read the frame a
+// second time to find the button: it allocates 3 more, measured, for the card that is drawn above the rest.
 func TestTooltipsCostNothingAtRest(t *testing.T) {
+	plain := row(t, 1, &Host{}, nil, &Button{Kind: Bar, Icon: icons.Indicators})
+	for range 3 {
+		plain.Frame()
+	}
+	base := testing.AllocsPerRun(20, plain.Frame)
+
 	h := &Host{}
 	a := &Button{Kind: Bar, Icon: icons.Indicators, Tip: Tip{Name: "Indicators", Keys: altT, Desc: "Lines worked out from the prices."}}
 	w := row(t, 1, h, nil, a)
 	for range 3 {
 		w.Frame()
 	}
-	if n := testing.AllocsPerRun(20, w.Frame); n > 4 {
-		t.Errorf("%v allocations for a frame at rest", n)
+	if n := testing.AllocsPerRun(20, w.Frame); n > base {
+		t.Errorf("%v allocations for a frame at rest, %v without the tooltip", n, base)
 	}
-	// With the tooltip there, a frame may shape nothing anew.
 	show(w, 30, 20)
-	if n := testing.AllocsPerRun(20, w.Frame); n > 16 {
-		t.Errorf("%v allocations for a frame with a tooltip", n)
+	w.Advance(time.Second)
+	for range 3 {
+		w.Frame()
+	}
+	if _, ok := w.Find("Indicators"); !ok {
+		t.Fatal("no tooltip")
+	}
+	if n := testing.AllocsPerRun(20, w.Frame); n > base+3 {
+		t.Errorf("%v allocations for a frame with a tooltip, %v without", n, base)
 	}
 }
 
@@ -446,5 +491,77 @@ func TestTypingHidesTheTooltip(t *testing.T) {
 	}
 	if f.Text() != "a" {
 		t.Errorf("the field has %q", f.Text())
+	}
+}
+
+// Tab hides the tooltip, as a key does: the focus goes to a button or a field without either of them
+// seeing a key.
+func TestTabHidesTheTooltip(t *testing.T) {
+	h := &Host{GOOS: "darwin"}
+	var fs FocusSet
+	th := NewTheme(theme.Dark, shaper)
+	th.Host = h
+	a := &Button{Kind: Bar, Label: "Indicators", Tip: Tip{Name: "Indicators and more"}}
+	b := &Button{Kind: Bar, Label: "Other"}
+	field := &TextField{Width: 100}
+	w := kittest.New(t, image.Pt(600, 300), 1, func(gtx layout.Context) {
+		bgtx := gtx
+		bgtx.Constraints.Min = image.Point{}
+		x := 10
+		for _, widget := range []layout.Widget{
+			func(gtx layout.Context) layout.Dimensions { return a.Layout(gtx, th) },
+			func(gtx layout.Context) layout.Dimensions { return field.Layout(gtx, th, &fs) },
+			func(gtx layout.Context) layout.Dimensions { return b.Layout(gtx, th) },
+		} {
+			off := op.Offset(image.Pt(x, 10)).Push(gtx.Ops)
+			x += widget(bgtx).Size.X + 10
+			off.Pop()
+		}
+		h.Layout(gtx, th)
+	})
+	shown := func() bool {
+		_, ok := w.Find("Indicators and more")
+		return ok
+	}
+	for _, to := range []string{"its own button", "a field", "another button"} {
+		w.Move(300, 200)
+		w.Advance(time.Second)
+		show(w, 30, 20)
+		if !shown() {
+			t.Fatalf("before Tab to %s: no tooltip", to)
+		}
+		w.Press(key.NameTab, 0)
+		w.Advance(time.Second)
+		if shown() {
+			t.Errorf("the tooltip is there after Tab to %s", to)
+		}
+	}
+	if !b.focused {
+		t.Error("the third Tab isn't at the last button")
+	}
+}
+
+// While a tooltip shows, the frame isn't read again to find its button: it is found when the tooltip comes,
+// and again when the window has another size.
+func TestTooltipLooksForItsButtonOnce(t *testing.T) {
+	h := &Host{GOOS: "darwin"}
+	b := &Button{Kind: Bar, Icon: icons.Indicators, Tip: Tip{Name: "Indicators"}}
+	w, _ := tipWindow(t, 1, h, image.Pt(100, 10), b)
+	show(w, 110, 20)
+	w.Advance(time.Second)
+	at := tipRect(t, w, 1, "Indicators", "")
+	lookups := h.lookups
+	if lookups == 0 {
+		t.Fatal("the button was never looked for")
+	}
+	for range 10 {
+		w.Frame() // as for live prices
+	}
+	if h.lookups != lookups || tipRect(t, w, 1, "Indicators", "") != at {
+		t.Errorf("%d lookups in 10 frames with a tooltip", h.lookups-lookups)
+	}
+	w.Resize(image.Pt(500, 300))
+	if h.lookups != lookups+1 {
+		t.Errorf("%d lookups after the window got another size", h.lookups-lookups)
 	}
 }

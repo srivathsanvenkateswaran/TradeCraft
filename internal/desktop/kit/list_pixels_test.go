@@ -32,7 +32,7 @@ func TestScrollbarShowsOnHover(t *testing.T) {
 	for _, scale := range []int{1, 2} {
 		th := NewTheme(theme.Dark, shaper)
 		size := image.Pt(300, 400).Mul(scale)
-		l := &List{RowH: 32, Selected: -1}
+		l := &List{RowHeight: 32, Selected: -1}
 		n := 100
 		w := kittest.New(t, size, float32(scale), func(gtx layout.Context) {
 			paint.Fill(gtx.Ops, th.Bg)
@@ -65,7 +65,7 @@ func TestRowPixels(t *testing.T) {
 	th := NewTheme(theme.Light, shaper)
 	for _, scale := range []int{1, 2} {
 		size := image.Pt(200, 100).Mul(scale)
-		l := &List{RowH: 32, Selected: 1}
+		l := &List{RowHeight: 32, Selected: 1}
 		w := kittest.New(t, size, float32(scale), func(gtx layout.Context) {
 			paint.Fill(gtx.Ops, th.Bg)
 			l.Layout(gtx, th, 3, func(gtx layout.Context, i int, _ RowState) layout.Dimensions { return layout.Dimensions{} })
@@ -86,13 +86,14 @@ func TestRowPixels(t *testing.T) {
 			tab.Layout(gtx, th, 2, func(gtx layout.Context, _, _ int, _ RowState) layout.Dimensions { return layout.Dimensions{} })
 		})
 		img = goldentest.Render(t, w.Ops(), size)
-		pixelAt(t, img, scale, 150, 28, "the header", th.Bg)
-		pixelAt(t, img, scale, 150, 29, "the line below the header", th.Border)
-		pixelAt(t, img, scale, 150, 30, "the first row", th.Bg)
-		pixelAt(t, img, scale, 150, 57, "the line below it", th.Border)
-		pixelAt(t, img, scale, 0, 58, "the selected row's corner", th.Hover)
-		pixelAt(t, img, scale, 150, 84, "the selected row", th.Hover)
-		pixelAt(t, img, scale, 150, 85, "the line below it", th.Border)
+		// The header is 28 dp with its line, and a row 30 dp and its line, as tradingview.com's watchlist.
+		pixelAt(t, img, scale, 150, 26, "the header", th.Bg)
+		pixelAt(t, img, scale, 150, 27, "the line below the header", th.Border)
+		pixelAt(t, img, scale, 150, 28, "the first row", th.Bg)
+		pixelAt(t, img, scale, 150, 58, "the line below it", th.Border)
+		pixelAt(t, img, scale, 0, 59, "the selected row's corner", th.Hover)
+		pixelAt(t, img, scale, 150, 88, "the selected row", th.Hover)
+		pixelAt(t, img, scale, 150, 89, "the line below it", th.Border)
 	}
 }
 

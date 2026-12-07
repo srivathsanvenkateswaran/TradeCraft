@@ -23,38 +23,40 @@ func (s Shortcut) IsZero() bool { return s == Shortcut{} }
 // shortcut that is written with it reads right for both. ⌘ on its own is printed as Ctrl elsewhere. Only a
 // program built for a Mac can print ⌃, as elsewhere Ctrl is key.ModShortcut.
 func (s Shortcut) Label(goos string) string {
+	if goos == "darwin" {
+		return strings.Join(s.Parts(goos), "")
+	}
+	return strings.Join(s.Parts(goos), " + ")
+}
+
+// Parts is the shortcut's keys one by one in the order Label prints them, for a tooltip, which draws each
+// in a box: "⌥" and "T" on a Mac, "Alt" and "T" elsewhere.
+func (s Shortcut) Parts(goos string) []string {
 	if s.IsZero() {
-		return ""
+		return nil
 	}
 	mods := s.Mods
 	command := mods.Contain(key.ModShortcut) || mods.Contain(key.ModCommand)
 	ctrl := mods&^key.ModShortcut&key.ModCtrl != 0
-	var b strings.Builder
+	var parts []string
+	add := func(on bool, mac, others string) {
+		switch {
+		case !on:
+		case goos == "darwin":
+			parts = append(parts, mac)
+		default:
+			parts = append(parts, others)
+		}
+	}
 	if goos == "darwin" {
-		if ctrl {
-			b.WriteString("⌃")
-		}
-		if mods.Contain(key.ModAlt) {
-			b.WriteString("⌥")
-		}
-		if mods.Contain(key.ModShift) {
-			b.WriteString("⇧")
-		}
-		if command {
-			b.WriteString("⌘")
-		}
-		b.WriteString(s.Key)
-		return b.String()
+		add(ctrl, "⌃", "")
+	} else {
+		add(ctrl || command, "", "Ctrl")
 	}
-	if ctrl || command {
-		b.WriteString("Ctrl + ")
+	add(mods.Contain(key.ModAlt), "⌥", "Alt")
+	add(mods.Contain(key.ModShift), "⇧", "Shift")
+	if goos == "darwin" {
+		add(command, "⌘", "")
 	}
-	if mods.Contain(key.ModAlt) {
-		b.WriteString("Alt + ")
-	}
-	if mods.Contain(key.ModShift) {
-		b.WriteString("Shift + ")
-	}
-	b.WriteString(s.Key)
-	return b.String()
+	return append(parts, s.Key)
 }

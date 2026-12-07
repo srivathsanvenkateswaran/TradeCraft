@@ -2,7 +2,6 @@ package kit
 
 import (
 	"image"
-	"math"
 	"slices"
 
 	"gioui.org/f32"
@@ -23,22 +22,17 @@ import (
 type Placement uint8
 
 const (
-	Below       Placement = iota // under its anchor, their left edges in line; above it when there is no room below
-	BelowRight                   // under its anchor, their right edges in line; above it when there is no room below
-	RightOf                      // to the right of its anchor, their tops in line; to its left when there is no room
-	Above                        // over its anchor, their left edges in line; below it when there is no room above
-	Centered                     // in the middle of the window
-	TopCentered                  // a dialog: in the middle from left to right, 9% of the window's height from the top
+	Below      Placement = iota // under its anchor, their left edges in line; above it when there is no room below
+	BelowRight                  // under its anchor, their right edges in line; above it when there is no room below
+	RightOf                     // to the right of its anchor, their tops in line; to its left when there is no room
+	Above                       // over its anchor, their left edges in line; below it when there is no room above
+	Centered                    // in the middle of the window: a dialog
 )
 
-// Lengths of the host, in dp, and what else app.css's .modal has.
-const (
-	popupMargin = 8    // between a popup and the window's edge
-	dialogTop   = 0.09 // of the window's height, above a TopCentered popup
-	scrimAlpha  = 0.45 // of black, under a modal popup
-)
+// popupMargin is between a popup and the window's edge, in dp.
+const popupMargin = 8
 
-// Anchor is a widget of the kit that a popup can hang from: a Button.
+// Anchor is a widget of the kit that a popup can hang from: a Button or an Area.
 type Anchor interface {
 	// anchor is the tag of a handler that the widget adds at its origin in every frame, and its size.
 	anchor() (event.Tag, image.Point)
@@ -51,28 +45,29 @@ type Popup struct {
 	// the frame. So a modal popup can't hang from a button of the window's content, which is laid out
 	// without events under it: it would stay where it was last, or go to the window's top left corner.
 	From    Anchor
-	Anchor  image.Rectangle // without From: what it hangs from, in pixels of the window, such as the place of a right click
-	Place   Placement       // Centered and TopCentered hang from nothing
+	At      image.Rectangle // without From: what it hangs from, in pixels of the window, such as the place of a right click
+	Place   Placement       // Centered hangs from nothing
 	Gap     unit.Dp         // between it and what it hangs from
-	Modal   bool            // a scrim under it; presses outside close it and reach nothing else
+	Modal   bool            // nothing under it gets events: presses outside close it and reach nothing else
+	NoScrim bool            // a modal popup that leaves the window as light as it is, as TradingView's indicator settings
 	Content layout.Widget   // laid out with Max = the window less an 8 dp margin; it draws its own card
 	OnClose func()          // called once when the host closes it (Esc, a press outside, Close)
 
 	rect      image.Rectangle // where it is in the window
 	hangs     image.Rectangle // where what it hangs from is in the window
 	drawn     uint            // the host's frame it was drawn in last, plus 1; 0 since it was opened
-	drawnAt   image.Rectangle // Anchor then
+	drawnAt   image.Rectangle // At then
 	drawnFrom Anchor          // From then
 	fresh     bool            // it wasn't open before, and takes the focus in its next frame
 	back      event.Tag       // what had the focus when it opened, if that is what it hangs from
-	scrim     bool            // the tag of the scrim's handler
+	scrim     bool            // the tag of the handler that keeps the pointer from what is under a modal popup
 }
 
 // Rect is where the popup was drawn last, in pixels of the window.
 func (p *Popup) Rect() image.Rectangle { return p.rect }
 
 // anchored is whether the popup hangs from something.
-func (p *Popup) anchored() bool { return p.Place != Centered && p.Place != TopCentered }
+func (p *Popup) anchored() bool { return p.Place != Centered }
 
 // Host is what a window has above its content: the popups, in the order they were opened. Its zero value
 // is ready. A window has one, which its theme's Host field points to, and lays it out after its content:
@@ -86,9 +81,10 @@ func (p *Popup) anchored() bool { return p.Place != Centered && p.Place != TopCe
 // Layout must not be called while an op.Record of the frame is open: it reads the frame's operations to
 // find the widgets that popups hang from.
 //
-// Under a modal popup nothing gets events. The scrim takes the pointer's, and the host lays the popups
-// under a modal one out without events. The window's content is laid out before the host, so the window
-// does that itself, as above.
+// Under a modal popup nothing gets events. A handler over the whole window takes the pointer's, and the
+// host lays the popups under a modal one out without events. The window's content is laid out before the
+// host, so the window does that itself, as above. The window is dimmed by the theme's scrim, which is
+// TradingView's under symbol search, unless the popup says NoScrim.
 //
 // Esc closes the top popup. A press outside closes the popups that aren't modal, from the top down, until
 // one has the press in it or hangs from what was pressed, or is modal. A modal one is closed by a press
@@ -100,15 +96,17 @@ func (p *Popup) anchored() bool { return p.Place != Centered && p.Place != TopCe
 // that asks for the focus gets it. One that isn't modal has the focus itself, for its keys. A modal one
 // only takes it from what had it, so Tab goes through its fields and buttons and nothing else: what is
 // under it is laid out without events. When a popup closes that was opened from a button with the
-// keyboard, the button has the focus again, unless a press closed it.
+// keyboard, the button has the focus again, unless a press closed it, or was in it or on its button if it
+// isn't modal. If another popup is opened as it closes, the button has the focus when that one closes.
 //
 // The host reads Esc after the popups have been laid out, so a text field in one takes it first, and only
 // while a popup is open. What reads keys in the window's content reads none while Any is true, or it would
 // take the popups' Esc. A popup that Esc closes is still drawn in that frame and gone in the next, which
 // the host asks for.
 type Host struct {
-	// GOOS is the system whose names for keys tooltips and menus print: "darwin" has the glyphs, anything
-	// else words. Empty is runtime.GOOS.
+	// GOOS is the window's system: "darwin" prints keys as glyphs in tooltips and menus, anything else as
+	// words, and gives text fields a Mac's editing keys. Empty is runtime.GOOS. The browser version sets
+	// it, as a program in a browser runs on "js" whatever the machine is.
 	GOOS string
 
 	tips   tooltip
@@ -122,32 +120,46 @@ type Host struct {
 	// one it may have no handler: a button under a modal popup doesn't.
 	refocus     event.Tag
 	refocusNext bool
-	frame       uint // counts Layout
+	// refocusAt is the frame, as frame counts them, in which the caller hears that refocus's popup has
+	// closed: the one a popup has to be opened in to take the focus's return over.
+	refocusAt uint
+	inPopups  bool // Layout is laying the popups out, and hasn't counted its frame yet
+	frame     uint // counts Layout
 
 	// locator reads a frame's operations to tell where a handler is. Gio tells a widget nothing about
 	// where it is in the window, and its router keeps that to itself except for the handler that has
 	// the focus: so this router, which gets no events, gives the focus to the handler that is looked for.
 	locator input.Router
+	lookups uint // how often it did, for tests
 }
 
 // Open puts p on top of the others. One that is open already moves to the top. It is drawn from the next
 // Layout on, which asks for the frame after it, for the content to show what has changed.
 //
 // Opening the top popup again where it is changes nothing and asks for no frame, so it may be called in
-// every frame. With another Anchor or From it counts as opened anew: the press at which a menu is opened
+// every frame. With another At or From it counts as opened anew: the press at which a menu is opened
 // somewhere else doesn't close it. It keeps the focus as it is then, with a field in it that is typed in.
 func (h *Host) Open(p *Popup) {
 	if p == nil {
 		return
 	}
 	i := slices.Index(h.popups, p)
-	if i >= 0 && i == len(h.popups)-1 && p.Anchor == p.drawnAt && p.From == p.drawnFrom {
+	if i >= 0 && i == len(h.popups)-1 && p.At == p.drawnAt && p.From == p.drawnFrom {
 		return
 	}
 	if i >= 0 {
 		h.popups = slices.Delete(h.popups, i, i+1)
 	} else {
+		// What is due to get the focus back from a popup that has just closed, such as the button of a
+		// menu whose pick opens this one, gets it when this one closes: now it would take it from a
+		// field in here. That is for a popup opened in the frame in which the other one's closing is
+		// known. One that comes a frame later, while the focus is still on its way, keeps nothing for
+		// the button, which then doesn't get the focus at all.
 		p.fresh, p.back = true, nil
+		if h.refocus != nil && (h.frame == h.refocusAt || h.inPopups && h.frame+1 == h.refocusAt) {
+			p.back = h.refocus
+		}
+		h.refocus, h.refocusNext = nil, false
 	}
 	h.popups = append(h.popups, p)
 	p.drawn = 0
@@ -182,6 +194,10 @@ func (h *Host) closeOne(p *Popup) {
 	h.changed = true
 	if p.back != nil {
 		h.refocus, h.refocusNext, p.back = p.back, false, nil
+		h.refocusAt = h.frame
+		if h.inPopups { // what closes it here is heard of in the next frame
+			h.refocusAt++
+		}
 	}
 	if p.OnClose != nil {
 		p.OnClose()
@@ -217,6 +233,7 @@ func (h *Host) Any() bool { return len(h.popups) > 0 }
 // op.Record that is still open, or was deferred after the call, isn't found.
 func (h *Host) locate(gtx layout.Context, a Anchor) (image.Rectangle, bool) {
 	tag, size := a.anchor()
+	h.lookups++
 	src := h.locator.Source()
 	for {
 		if _, ok := src.Event(key.FocusFilter{Target: tag}); !ok {
@@ -244,6 +261,11 @@ func (h *Host) pressed(at image.Point) {
 			continue
 		}
 		if at.In(p.rect) || p.anchored() && at.In(p.hangs) {
+			// A press in a menu or on its button says where the focus goes, as one that closes it does:
+			// the button gets no ring for what the pointer did. A dialog still gives the focus back.
+			if !p.Modal {
+				p.back = nil
+			}
 			return
 		}
 		if p.Modal && closed {
@@ -293,6 +315,7 @@ func (h *Host) Layout(gtx layout.Context, th *Theme) {
 			modal = i
 		}
 	}
+	h.inPopups = true
 	for i, p := range h.order {
 		if p.Content == nil || !h.IsOpen(p) {
 			continue
@@ -324,7 +347,7 @@ func (h *Host) Layout(gtx layout.Context, th *Theme) {
 				pgtx.Execute(key.FocusCmd{Tag: p})
 			}
 		}
-		p.drawn, p.drawnAt, p.drawnFrom = h.frame+1, p.Anchor, p.From
+		p.drawn, p.drawnAt, p.drawnFrom = h.frame+1, p.At, p.From
 		cgtx := pgtx
 		cgtx.Constraints = layout.Constraints{Max: image.Pt(max(0, window.X-2*margin), max(0, window.Y-2*margin))}
 		m := op.Record(gtx.Ops)
@@ -335,7 +358,7 @@ func (h *Host) Layout(gtx layout.Context, th *Theme) {
 		}
 		switch {
 		case p.From == nil:
-			p.hangs = p.Anchor
+			p.hangs = p.At
 		case p.anchored():
 			// What it hangs from is in the window's content or in a popup below, which are in the
 			// frame by now. If it isn't there any more, the popup stays where it was.
@@ -350,8 +373,10 @@ func (h *Host) Layout(gtx layout.Context, th *Theme) {
 		if p.Modal {
 			area := clip.Rect{Max: window}.Push(gtx.Ops)
 			event.Op(gtx.Ops, &p.scrim)
-			paint.ColorOp{Color: theme.ForLinearBlend(theme.RGBA(0, 0, 0, scrimAlpha), th.Bg)}.Add(gtx.Ops)
-			paint.PaintOp{}.Add(gtx.Ops)
+			if !p.NoScrim {
+				paint.ColorOp{Color: theme.ForLinearBlend(th.Scrim, th.Bg)}.Add(gtx.Ops)
+				paint.PaintOp{}.Add(gtx.Ops)
+			}
 			area.Pop()
 		}
 		off := op.Offset(p.rect.Min).Push(gtx.Ops)
@@ -366,6 +391,7 @@ func (h *Host) Layout(gtx layout.Context, th *Theme) {
 	}
 	clear(h.order) // not to keep closed popups alive
 	h.order = h.order[:0]
+	h.inPopups = false
 	h.frame++
 
 	for h.Any() {
@@ -438,8 +464,6 @@ func place(pl Placement, anchor image.Rectangle, size, window image.Point, margi
 		}
 	case Centered:
 		at = window.Sub(size).Div(2)
-	case TopCentered:
-		at = image.Pt((window.X-size.X)/2, int(math.Round(dialogTop*float64(window.Y))))
 	}
 	at.X = max(margin, min(at.X, window.X-margin-size.X))
 	at.Y = max(margin, min(at.Y, window.Y-margin-size.Y))

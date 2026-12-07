@@ -9,10 +9,100 @@
 | Plan | Free, and **not signed in**. The Chrome profile the Playwright tools drive had no TradingView session: `<html>` carried `is-not-authenticated is-not-pro`, the main menu offered "Log in" and "Join now", and a sign-up promo ("Join for free") opened twice by itself. Nothing was saved, published or changed on any account. |
 | Browser | Chrome 158 (Playwright MCP), macOS user agent, `mac_os_system` class on `<html>` |
 | Themes | Dark was the starting theme. Light was measured first, dark second; the page was left in dark. |
+| Third pass | 2026-12-07, 17:33–17:41 UTC, same browser and viewport, not signed in, dark and then light (switched with `?theme=` in the URL and put back to dark): the widget kit's gallery beside the same elements here. Section 15 has what it measured and what still differs. The screenshots aren't kept in the repository. |
+| Second pass | 2026-12-07, 17:01–17:04 UTC, same browser and viewport, dark theme, not signed in: the crosshair, and a dialog's buttons under the pointer and pressed. The pixel rows of "Colours" were sampled then from the first pass's screenshots, which aren't kept in the repository. |
+| Third pass | 2026-12-07, 17:57–18:05 UTC, same browser, 1440 × 900, `?symbol=BINANCE:BTCUSDT` on 1D, not signed in, both themes: area and baseline charts, the last-price line, the disabled Undo and Redo buttons, and the grid and the crosshair at device pixel ratio 2 (set through the browser's device emulation). The theme and the chart type were put back to dark and candles. |
 
 How things were seen, per row: **CSS** = `getComputedStyle` / `getBoundingClientRect` through `browser_evaluate`; **px** = pixel sampled from a CSS-scale screenshot (used where colour sits on a pseudo-element or a glass layer); **beh** = hovering, clicking or keys. Coordinates are CSS px from the viewport's top-left. Colour pairs are written dark / light.
 
 TradingView ships its theme as CSS custom properties on `:root` (about 1,050 non-private ones, `--color-*`). Section 1 lists the ones that matter, read in both themes; later sections say which token a component uses wherever the computed value matched one.
+
+---
+
+## Colours
+
+The desktop app's tokens (`internal/desktop/theme`, `theme.Tokens`) and where each was read. `TestTokensAreTheMeasuredOnes` compares the tokens with this table, so a value changes here and there together. Rows below the tokens are the chart's own colours (`internal/desktop/chart/theme.go`).
+
+"Read from" is the custom property (without `--color-`) when the stylesheet has one for it, the element and property of its computed style otherwise, and "px" for a pixel of a screenshot at device pixel ratio 1. Where both are given, they agreed.
+
+| Token | What on tradingview.com | Read from | Light | Dark |
+|---|---|---|---|---|
+| Bg | the chart's background; the top bar, the bottom bar, the scales and the side panels have the same | `pane-bg`; px | #ffffff | #000000 |
+| Page | behind the panels: the 4 px gaps between them | `chart-page-bg`; px | #ebebeb | #222222 |
+| Panel | a dialog's card (indicator settings, Go to, symbol search) | px. Dark is glass, `background-glass-primary` rgba(19, 19, 19, 0.85) with a blur, and shows #101010 over the page and #111111 to #121212 over the scrim; the app draws it opaque | #ffffff | #101010 |
+| Panel2 | a raised surface inside a card: an unselected chip | `background-tertiary` | #f2f2f2 | #222222 |
+| Border | the lines between a menu's sections, around a field and around the "Defaults" select, the top bar's separators | `divider-line-primary`; px | #ebebeb | #303030 |
+| Text | a top-bar button's label and icon, a dialog's title and labels, menu rows, the axis text | `text-primary`; px | #000000 | #b8b8b8 |
+| Muted | secondary labels: section headers in menus and lists, column headers, a field's hint | `text-secondary` | #707070 | #8c8c8c |
+| Strong | the label and the line of an outlined dialog button ("Cancel") | `content-secondary-neutral-bold`, `border-primary-neutral-extra-heavy`; computed style | #000000 | #ffffff |
+| Accent | the focus ring of a field, links, the label of a top-bar button that is on | `focus-outline-color-blue`, `toolbar-button-text-active` | #2962ff | #2962ff |
+| AccentSoft | the fill of a top-bar button that is on | `toolbar-button-background-active` | #e3effd | #132042 |
+| Up | a rising candle's body, the legend's values on a rising bar | `content-primary-success`; px | #089981 | #089981 |
+| Down | a falling candle's body | `content-primary-danger`; px | #f23645 | #f23645 |
+| OnDanger | the label of a danger button on its fill | `button-content-secondary-danger-hover`; not seen drawn | #ffffff | #ffffff |
+| Warning | warnings and alerts: the data-mode letter in the watchlist | `content-primary-warning`; computed style | #ff9800 | #ff9800 |
+| Hover | a top-bar button under the pointer, and pressed (the same); a menu row, a list row and a watchlist row under the pointer | `toolbar-button-background-hover`, `popup-element-background-hover`; computed style of `::before` | #f2f2f2 | #222222 |
+| Grid | the chart's grid lines, 1 px wide and dotted, one pixel in four | px at device pixel ratio 2: a dot is #d3d3d3 / #303030 and a crossing #575757 in the dark theme, which is this colour once and twice over the background. At ratio 1 the lines lie between pixel rows and show half of it on two rows: #e9e9e9 / #181818 | rgba(34, 34, 34, 0.2) | rgba(242, 242, 242, 0.2) |
+| Scroll | a scrollbar's thumb | `scroll-bg`; not seen drawn | #9c9c9c | #303030 |
+| Selection | selected text | `selection-bg`; not seen drawn | #bbd9fb | #143a87 |
+| MenuBg | a menu's card | px. Dark is glass, rgba(19, 19, 19, 0.75) with a blur, and shows #0e0e0e over the page | #ffffff | #0e0e0e |
+| MenuEdge | the line around a menu's card | px. Dark is an inset 1 px rgba(140, 140, 140, 0.1) under the glass; light has none | #ffffff | #111111 |
+| DialogEdge | the line around a dialog's card | px. Dark is an inset 1 px rgba(140, 140, 140, 0.1) over the card; light has none | #ffffff | #1d1d1d |
+| ToggleOnBg | the inverted fill: the current row of the interval and chart-type menus, the "A" and "L" scale buttons when on, a dialog's main button ("Ok", "Go to"), the selected chip, the line under the selected tab | `container-fill-primary-neutral-extra-bold`; computed style; px | #222222 | #f2f2f2 |
+| ToggleOnText | the text and icon on that fill | `content-secondary-inverse`; computed style | #ffffff | #000000 |
+| PrimaryHover | a dialog's main button under the pointer (pressed, it is ToggleOnBg again); an outlined button while pressed (under the pointer, it is ToggleOnBg) | `container-fill-primary-neutral-bold`; computed style in the dark theme, the property's value in the light one | #464646 | #dbdbdb |
+| TabTrack | the 4 px line under a row of underlined tabs | px | #f2f2f2 | #464646 |
+| StarHover | the 24 px box of the star at the right of an interval menu's row, under the pointer | `container-fill-primary-neutral-normal`; computed style | #dbdbdb | #464646 |
+| StarHoverOn | the same box on the menu's current row, over that row's inverted fill | computed style | rgba(99, 99, 99, 0.4) | rgba(99, 99, 99, 0.4) |
+| SwitchOff | the track of a switch that is off (the main menu's "Dark theme" in the light theme). The dark value is proposed (P): no switch was seen off in the dark theme | computed style (light) | #9c9c9c | #636363 |
+| SwitchThumb | a switch's thumb. Light was read on a switch that is off, dark on one that is on; the other state of each is taken to be the same | computed style | #ffffff | #222222 |
+| DisabledBg | the fill of a filled button that is disabled | `background-disabled`; not seen drawn | #ebebeb | #303030 |
+| DisabledText | its label | `text-disabled`; not seen drawn | #b8b8b8 | #555555 |
+| TooltipBg | a tooltip's body | `tooltip-bg`; px | #222222 | #303030 |
+| TooltipText | a tooltip's text | `common-tooltip-text` | #f2f2f2 | #f2f2f2 |
+| TooltipKey | the box of a key in a tooltip, and the line between the name and the keys | computed style of `common-tooltip__hotkey-button` and of the block's `::before` | #636363 | #636363 |
+| Scrim | the layer over the page behind symbol search and the Indicators dialog. Indicator settings, Go to and the change-interval box have none | `other-modal-background` | rgba(209, 209, 209, 0.3) | rgba(26, 26, 26, 0.4) |
+| Legend | the legend's title and its "O", "H", "L", "C" labels | px | #000000 | #dbdbdb |
+| Crosshair | the crosshair's dashed lines, 1 px wide | px at device pixel ratio 2 (dark): opaque #9c9c9c, 2 device pixels wide, which is `text-tertiary`. At ratio 1 it lies between pixel rows and shows half on two rows: #cdcdcd over white, #4e4e4e over black | #9c9c9c | #9c9c9c |
+| CrosshairLabel | the fill of the crosshair's price and time labels; their text is white | px | #000000 | #303030 |
+| ShadowAlpha | a menu's and a dialog's `box-shadow`, the layer `0 3px 9px`: #ebebeb / #000, as an alpha of black over the page | computed style | 0.08 | 1 |
+| ShadowEdgeAlpha | the same shadow's layer `0 0 2px`: #dbdbdb / #000, as an alpha of black over the page | computed style | 0.14 | 1 |
+| BaselineMiddle | the base line of a baseline chart, in the middle of the plot, 1 px, dotted one pixel in five | px: half of it on two rows at ratio 1, #c5c5c5 over white and #464646 over black | #8c8c8c | #8c8c8c |
+| PercentBase | the line at the price that the Percent and Indexed to 100 scales measure from, 1 px and solid | (P): not seen; BaselineMiddle's grey | #8c8c8c | #8c8c8c |
+| AreaTop | an area chart's fill at the top of the plot | px down one column: the alpha falls evenly from 0.243 at row 140 to 0.012 at row 800 of a plot from 42 to 832, the same in both themes | rgba(41, 98, 255, 0.28) | rgba(41, 98, 255, 0.28) |
+| AreaBottom | the same fill at the bottom of the plot | px | rgba(41, 98, 255, 0) | rgba(41, 98, 255, 0) |
+| BaseTopFill1 | a baseline chart's fill above the base, a plot's height above it | px down one column, with the base in the middle of the plot: 0.166 at the plot's top, 0.05 at the base. That is half way from 0.05 to 0.28, so the gradient is taken to be a plot's height long; a chart with the base elsewhere wasn't measured | rgba(8, 153, 129, 0.28) | rgba(8, 153, 129, 0.28) |
+| BaseTopFill2 | the same fill at the base | px | rgba(8, 153, 129, 0.05) | rgba(8, 153, 129, 0.05) |
+| BaseBotFill1 | the fill below the base, at the base | px | rgba(242, 54, 69, 0.05) | rgba(242, 54, 69, 0.05) |
+| BaseBotFill2 | the fill below the base, a plot's height below it: 0.164 at the plot's bottom | px | rgba(242, 54, 69, 0.28) | rgba(242, 54, 69, 0.28) |
+| VolumeUp | a volume bar under a rising candle: #92d2cc over white, #13534d over black | px | rgba(38, 166, 154, 0.5) | rgba(38, 166, 154, 0.5) |
+| VolumeDown | a volume bar under a falling candle: #f7a9a7 over white, #782a28 over black | px | rgba(239, 83, 80, 0.5) | rgba(239, 83, 80, 0.5) |
+
+Also by pixel, and not a colour of their own:
+
+- A text field has no fill (computed style: transparent), so what it is on shows through: #ffffff / #101010 on a dialog's card. The kit draws none and has no token for it.
+- There is no line between the plot and the price scale or above the time scale.
+- The last-price line is 1 px, dotted one pixel in four, in the last bar's colour without alpha: #089981 or #f23645 on candles, #2962ff on an area chart, and on a baseline chart the colour of the side of the base it is on.
+- The last-price label is filled in that colour. Its price is white and its countdown white at 75%: the canvas draws them with `fillStyle` #ffffff and rgba(255, 255, 255, 0.75). At device pixel ratio 1 the thin text's brightest pixels are #fbc7cb and #fbbcc1 on the red label, which is why the pixels alone couldn't settle it.
+- The grid and the last-price line are canvas strokes with a line dash: at device pixel ratio 2, `lineWidth` 2 and `setLineDash([2, 6])`, drawn from x 0 and y 0 of the pane's canvas with no dash offset, so the dots start at the plot's left and top edges. The last-price line lies on whole device pixels (y 907 with a width of 2).
+- Read from the page's canvas calls (`fillText` and `stroke` wrapped through `browser_evaluate` and read back, nothing changed on the page): 2026-12-07, 19:22–19:25 UTC, Chrome (Playwright MCP), 1200 × 677 CSS px at device pixel ratio 2, `?symbol=BINANCE:BTCUSDT&interval=1D`, dark theme, candles, not signed in. The browser was closed after.
+- A line, area or baseline chart's own line is #2962ff, or #089981 above the base and #f23645 below it.
+- A disabled top-bar button (Undo and Redo on load) has its colour, #b8b8b8 / #000, at an opacity of 0.5 (computed style).
+
+Proposed (P), for the owner to judge, because TradingView's wasn't seen:
+
+- A danger button: a line and a label in Down, and under the pointer and pressed a fill of Down with the label in OnDanger. The stylesheet's properties for one are `button-fill_border-secondary-danger-default` #f23645, `-hover` #cc2f3c and `-active` #b22833, with `button-content-secondary-danger-hover` #fff.
+- A toast: the card is Panel with a Border line and a 3 dp left edge in Accent, Down for an error and Warning for an alert.
+
+Not measured: a danger button and a toast (see the proposed list), the line of the Percent and Indexed scales (PercentBase), a baseline chart whose base isn't in the middle of the plot, and whether the volume is drawn over the series' line and bars or under them (the app draws it over them and under the overlays, the order of the browser UI's `web/js/chart.js`).
+
+A dialog's buttons, read in the dark theme with the pointer over them and with the mouse button held (computed style), and the properties their rules name (`.black.primary`, `.black.secondary` and their `:hover` and `:active`):
+
+| Button | Rest | Under the pointer | Pressed |
+|---|---|---|---|
+| Main ("Go to", "Ok") | fill and line #f2f2f2, text #000 | #dbdbdb | #f2f2f2 |
+| Outlined ("Cancel") | no fill, line and text #fff | fill and line #f2f2f2, text #000 | #dbdbdb |
+| Top bar ("Indicators", the interval) | no fill, #b8b8b8 | `::before` #222 | `::before` #222 |
 
 ---
 
@@ -144,7 +234,7 @@ The neutral scale is grey without a blue cast (#000, #131313, #222, #303030, #46
 | Tooltip body | #303030, text #f2f2f2 | #222222, text #f2f2f2 | 13px/18px, padding 3px 8px, radius 2px, max-width 310px, 4 px "ear" pointing at the target | CSS, px |
 | Toast | not seen | not seen | | |
 
-Tooltip timing (beh, MutationObserver on the tooltip's class): the tooltip node is added hidden on `mouseover`, becomes visible **503 ms** later on a cold hover, and **at once** when the pointer moves straight from one tooltipped button to another. Opacity fades in over 0.15s linear. Position: centred under the button, 4 px below the 38 px top bar (button 188–226 → tooltip 143–270, y 42). Watchlist rows use a vertical variant (to the left of the row, two lines: name, then exchange · Real-time · Market open in green).
+Tooltip timing (beh, MutationObserver on the tooltip's class): the tooltip node is added hidden on `mouseover`, becomes visible **503 ms** later on a cold hover (515 ms in an earlier reading the same day; the app uses 500), and **at once** when the pointer moves straight from one tooltipped button to another. Opacity fades in over 0.15s linear. Position: centred under the button, 4 px below the 38 px top bar (button 188–226 → tooltip 143–270, y 42). Watchlist rows use a vertical variant (to the left of the row, two lines: name, then exchange · Real-time · Market open in green).
 
 ### 1.5 Controls
 
@@ -174,7 +264,7 @@ Tooltip timing (beh, MutationObserver on the tooltip's class): the tooltip node 
 
 **Checkbox** (CSS): 18×18, radius 3px, 1px border #222 (light) / #f2f2f2 (dark), transition `background-color 0.25s, border-color 0.25s`.
 
-**Buttons in dialogs** (CSS): height 34px, radius 8px, padding 0 11px, 14px text.
+**Buttons in dialogs** (CSS): height 34px, radius 8px, padding 0 11px, label 16px/24px (the button element itself says 14px; its label span has its own size, see 15.1).
 
 | Kind | Dark | Light |
 |---|---|---|
@@ -566,12 +656,12 @@ TradeCraft's menu lists its 15 types in this order: Bars, Candles, Hollow candle
 |---|---|---|
 | Series row | x 60, y 46, 24px tall | CSS |
 | Logo | 18px circle before the title | px |
-| Title | "Apple Inc · 3M · NASDAQ", 400 16px; three buttons ("Change symbol", "Change interval", exchange), 12px padding between parts with a dot separator | CSS |
+| Title | "Apple Inc · 3M · NASDAQ", 400 16px, #dbdbdb / #000 by pixel (lighter than `text-primary` in the dark theme); three buttons ("Change symbol", "Change interval", exchange), 12px padding between parts with a dot separator | CSS |
 | Status pill "Open" | 13px, #42bda8 (dark) / #056656 (light) on a tinted fill | CSS, px |
 | Other badges | "Indicative data" (pink), "Get primary feed" (filled pink) | px |
-| OHLC | label ("O") 13px in text colour, value 13px in candle colour (#089981 / #f23645); groups about 6px apart; then change "+14.03 (+4.21%)" in the same colour | CSS |
+| OHLC | label ("O") 13px in the title's colour (#dbdbdb / #000, px), value 13px in candle colour (#089981 / #f23645); groups about 6px apart; then change "+14.03 (+4.21%)" in the same colour | CSS |
 | Buy / Sell boxes | 65.4×34, radius 6px, 1px border, 13px: Sell #f23645, Buy #2962ff, on pane colour; spread between them 10px/10px | CSS |
-| Indicator row ("Vol 2.06 B") | y 112, 24px; name 13px text colour, value #26a69a | CSS |
+| Indicator row ("Vol 2.06 B") | y 112, 24px; name 13px in the title's colour (px), value #26a69a | CSS, px |
 | Hover on a row's title | title box gets pane fill + 1px border (#303030 / #dbdbdb), radius 4 0 0 4; a 114×24 button group attaches to its right (radius 0 4 4 0) with Hide, Settings, Remove, More options, each 28×22 with an 18px icon | CSS, beh |
 | Series hover buttons | "Flag symbol" and "More options for Apple Inc", 28×24, shown on hover only | CSS |
 | Selected indicator | 1px outline #1848cc (dark) / #2962ff (light) around the row; plot shows selection points | px |
@@ -613,8 +703,9 @@ TradeCraft's menu lists its 15 types in this order: Bars, Candles, Hollow candle
 
 | Part | Measure | Seen |
 |---|---|---|
-| Bar | y 861, 1034×39 incl. 1px top border (light #ebebeb measured; dark not sampled); content 38px | CSS |
+| Bar | y 861, 1034×39 incl. 1px top border (#ebebeb light, #222222 dark, px); content 38px | CSS |
 | Range buttons | 1D, 5D, 1M, 3M, 6M, YTD, 1Y, 5Y, All; 28–40 wide × 38, padding 0 6px, 14px; tooltips "1 day in 1 minute intervals" etc. | CSS |
+| Range → interval | 1D → 1m, 5D → 5m, 1M → 30m, 3M → 1h, 6M → 2h, YTD → 1D, 1Y → 1D, 5Y → 1W, All → 1M | beh |
 | Separator | 1×22 at y 870 | CSS |
 | Go to | 38×38 calendar icon, tooltip "Go to" | CSS |
 | Clock | "16:33:08 UTC", 14px/18px, 104 wide, tooltip "Timezone" | CSS |
@@ -628,7 +719,7 @@ Go-to dialog (beh): 302×565, radius 20px; title "Go to" 600 20px; tabs Date / C
 
 ## 10. Right-click menus
 
-All use the menu surface of §1.4. Rows 32px tall, full menu width (no side inset, radius 0), hover fill #222 / #f2f2f2 with text #c9c9c9 (dark). A 28px check/icon column starts at x+8 and the label at x+40. Shortcut hints 12px, #636363 / #9c9c9c, right-aligned. Separators 1px #303030 / #ebebeb with 6px margin above and below.
+All use the menu surface of §1.4. Rows 32px tall (plain text menus and selects in the app have 32 dp rows after these; the chart-type menu's rows with icons are 40px, §5), full menu width (no side inset, radius 0), hover fill #222 / #f2f2f2 with text #c9c9c9 (dark). A 28px check/icon column starts at x+8 and the label at x+40. Shortcut hints 12px, #636363 / #9c9c9c, right-aligned. Separators 1px #303030 / #ebebeb with 6px margin above and below.
 
 | Menu | Rows in order (separators as "—") | Width |
 |---|---|---|
@@ -744,6 +835,62 @@ The legend keeps the symbol's title on an empty chart in every case: while loadi
 | Dots | three 4 × 4 circles, 3 apart (7 px pitch); #8c8c8c (dark) / #707070 (light), `--color-default-gray` | CSS |
 | Animation | opacity, 1 s, `ease`, infinite; keyframes 0 % 1, 30 % 0.2, 60 % 0.4, 100 % 1; the three start 0.1 s, 0.3 s and 0.45 s after the dots appear | CSS |
 | Timing | shown from the start of a load to the bars' arrival: about 1 s for MSFT 3M, up to 2.9 s after a symbol change | beh |
+
+---
+
+## 15. The widget kit beside tradingview.com
+
+Each page of the kit's gallery (`go run ./cmd/tradecraft-desktop -gallery`, golden images in `internal/desktop/kit/testdata/golden`) was put beside the same kind of element here in both themes: a top-bar button and its tooltip, the chart-type and interval menus, the chart's right-click menu, the indicator settings of Volume, a text field at rest and with the focus, and symbol search's results. The browser draws at device pixel ratio 1, so the kit's 1× images were compared pixel for pixel and its 2× images against the same lengths doubled.
+
+### 15.1 Measured in this pass (CSS unless marked px)
+
+| Part | Measure |
+|---|---|
+| Tooltip with a shortcut | name 13px/18px with margin 3px 8px; then a line 1×18 in #636363 and 8px; then each key in a box: fill #636363, text #f2f2f2 600 12px/16px, padding 1px 6px, radius 4px, 18px high; a "+" in 13px between two keys, 13px wide; 8px after the last box. "⌥ + G" is two boxes. The same in both themes |
+| Tooltip ear | a triangle 12 wide and 4 high in the tooltip's colour, in the 4px between the tooltip and its button, in the middle of the button |
+| Interval menu (rows without icons) | row 183.6×32 at 6px from the card's edge, text 14px/18px at 8px from the row's edge; section header 24px high, 11px/16px, letter-spacing 0.4px, #8c8c8c / #707070, at the rows' text; 1px line with 6px above and below, as wide as the rows (px: it ends 6px from the card's edges) |
+| Chart-type menu | rows as in section 5; the picked and the hovered fill are the row's whole 40px (px); the line between groups is as wide as the rows (px); shortcut and favourite column 12px/16px |
+| Right-click menu on the chart | another kind of menu: rows 32px apart whose hover fill and separators reach the card's edges, icons in a column at the left, text 14px, shortcuts with a space between the keys ("⌘ V", "⌥ ⇧ B") in #636363 / #9c9c9c (px) |
+| Indicator settings: card | 380 wide at 530,295; title at 20px from the top and left; close button 34×34, 17px from the top and right, 18px icon; tabs 20px under the title's 28px line; foot buttons 16px above the card's bottom and 20px from its right, 12px apart |
+| Indicator settings: tabs | the selected tab's 4px line and the track have ends with a radius of 2px |
+| Indicator settings: form | one row for each input: its name at the left in 14px in the text colour, the field 100×34 at the right |
+| Dialog buttons | "Cancel" 73.9×34 and "Ok" 44.4×34: padding 0 11px inside a 1px line, label 16px/24px (not 14px, which is the button element's own size) |
+| "Defaults" select | 100×34, label 14px at 9px from the left, an 18px chevron icon in #8c8c8c / #707070 that ends 4px from the right |
+| Text field with the focus | 2px #2962ff inside the field's box, radius 8px (px), both themes |
+| Symbol search: a result under the pointer | fill #1e1e1e over the card's #111111 (px), from 12px inside the card's edge, the row's whole 58px |
+
+### 15.2 What the kit now takes from this
+
+Bar buttons (34 dp box, radius 6, 28 dp icon box, 14 sp label, paddings as in section 2); dialog buttons (16 sp label, 12 dp at the sides) and the select's chevron; the dialog's title, close button and foot at the places above; round ends of the tab lines; menus (14 sp labels, 12 sp shortcuts, text 14 dp from the card's edge, 24 dp headers with 0.4 px letter spacing, lines as wide as the rows); tooltips (key boxes, the line before them, the ear).
+
+Since the closing fixes of the kit's pull request, the size a widget has without being told (`kit.Size`, zero value `Regular`) is the measured one: a button, a select and a text field of 34 dp with corners of 8 dp (1.5); the search field of 40 dp and the change-interval field of 48 dp with 16 sp text (1.5, 4.1) as `Search` and `Tall`; a list's rows of 32 dp with corners of 8 dp and names in 14 sp (8.1); a table's rows of 30 dp and a line, under a header of 28 dp with titles in 14 sp (6.1). A text field has no fill (1.5). A top-bar button that is on has the AccentSoft fill ("Colours"). A menu's row can have the interval menu's star or the main menu's switch at its right, and the switch is a widget too (1.5; the star's and the main menu's measures are in the shell's part of this file). A dialog can be without a scrim, as indicator settings, Go to and the change-interval box are (the Scrim row of "Colours").
+
+### 15.3 What still differs, and why
+
+| Difference | Reason |
+|---|---|
+| The font: Inter everywhere; tradingview.com uses the system's (San Francisco on a Mac). Inter's letters are a little wider and read heavier on the dark theme | The app bundles one font so that it looks the same on every system (the design's decision 2) |
+| Icons are the app's own drawings | Nothing is traced from TradingView |
+| A top-bar icon is drawn at 18 dp in its 28 dp box: the glyph is about 13.5 dp where TradingView's is about 19 | The kit's icons are drawn in a box of 24 with a line of 1.6, which is 2 px at 28 dp. Icons in a box of 28 with a line of 1 are needed; `icons` already allows that form |
+| The gallery's menu rows show the same zigzag icon with 2 px lines | The same: a 24-box drawing at 28 dp. The chart types and the drawing tools get their own 28-box icons with their menus |
+| A dialog's close cross is 9 dp wide where TradingView's is about 13 | The same |
+| Forms have the field's name above it in 11 sp muted text, two fields in a row; TradingView has one input in a row with its name at the left in 14 px | `Field` and `Grid` are the browser UI's form. Only a dialog with one input was seen; the form is settled with the indicator settings, which need a dialog with several inputs measured first |
+| The chart's right-click menu is a second kind of menu (fills and lines from edge to edge, keys with spaces in a darker grey); the kit has one kind | Right-click menus come in stage 2 |
+| Symbol search's hovered row is #1e1e1e on the dark card and 12 px inside the card's edges; the kit's list rows use `Hover` (#222222) over the list's whole width | The dark value is a translucent fill over glass; the row's shape belongs to the symbol search dialog |
+| Dark dialogs and menus are opaque; TradingView's are glass with a blur | As in "Colours": Gio has no backdrop blur |
+| No checkbox or chip in the kit | No task of this pull request needs them |
+| (P) `Compact` buttons, selects and fields of 28 dp with corners of 4 dp and 13 sp text, and `Mini` buttons of 24 dp | The browser UI's sizes (`web/css/app.css`). Nothing of these sizes was measured here; they stay for the places that have no room for 34 dp |
+| (P) A text field's text is 10 dp from its edge at 34 dp and 13 dp in the search field | Only the change-interval field's 8 dp was measured (4.1). Symbol search's field has a magnifier before its text and the Indicators dialog's wasn't read |
+| (P) A list's row has 10 dp at its sides, a meta text at its right 10 dp from the name, and a group's heading 4 dp above the row's bottom | The Indicators dialog's rows have padding 0 16 0 4 around a star at their left, which the kit's rows don't have; its group headings weren't measured |
+| (P) A table's cells have 8 dp at their sides, and a sorted column's arrow is 3 dp after its title | The watchlist's columns were measured by where they end, and its sort mark wasn't seen |
+| (P) A switch that is off in the dark theme has a #636363 track, and a disabled switch its track at half opacity | Neither was seen ("Not seen") |
+| A switch's thumb is at its place at once; TradingView's takes 0.25 s | The kit animates nothing but a tooltip's fade |
+| (P) A menu's row keeps 24 dp between its label and its star, its switch or its shortcut; a tick is 18 dp with 6 dp after it; a menu hangs 4 dp from its button unless its caller says otherwise; a long menu shows a 4 dp mark while it scrolls | The chart-type menu's 24 dp before its help mark is the nearest measure. The help mark itself, and a section's fold chevron in the interval menu, aren't in the kit |
+| (P) Tooltip: the next one shows at once within 300 ms of the last; a description is at most 240 dp wide, in 70% of the text's colour; 4 dp from the window's edge at least | TradingView's tooltips have one line (see the row on descriptions), and the warm time wasn't timed |
+| (P) A dialog in a small window is at most 94% of its width (96% for a wide one) and 78% of its height, and 20 dp are over its foot | The browser UI's rule. Symbol search's own rule is in the shell's part of this file; the kit's `Dialog` wasn't put in a small window beside TradingView's |
+| Toast | TradingView showed none; the kit keeps its own card |
+| A tooltip's description lines (the kit's second line) | TradingView's tooltips have one line; the description is the app's own |
+| (P) Segment, Tab, Toggle and Ghost buttons | They are the browser UI's and have no counterpart that was measured here |
 
 ---
 

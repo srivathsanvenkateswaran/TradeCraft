@@ -18,6 +18,10 @@
 //
 // In the bare window T shows the next chart type, Shift+T the previous one, and K switches between the
 // themes. Its measurement and screenshot hooks are in diag.go, behind their own flags. perf.sh runs them.
+//
+// -gallery opens the widget kit's gallery and no chart, and goes with -theme only.
+//
+//	go run ./cmd/tradecraft-desktop -gallery -theme light
 package main
 
 import (
@@ -25,15 +29,22 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"slices"
 	"strings"
 
+	"gioui.org/app"
 	"gioui.org/font"
+	"gioui.org/op"
+	"gioui.org/text"
+	"gioui.org/unit"
 
 	"tradecraft/internal/desktop/chart"
 	"tradecraft/internal/desktop/chart/fixture"
 	"tradecraft/internal/desktop/chart/scale"
+	"tradecraft/internal/desktop/fonts"
+	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/desktop/theme"
 )
 
@@ -45,6 +56,18 @@ func main() {
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%v\nRun it with -h for the flags.\n", err)
 		os.Exit(2)
+	}
+	if o.gallery {
+		go func() {
+			w := new(app.Window)
+			w.Option(app.Title("TradeCraft widgets"), app.Size(unit.Dp(900), unit.Dp(700)), app.MinSize(unit.Dp(480), unit.Dp(320)))
+			if err := runGallery(w, o.theme); err != nil {
+				log.Fatal(err)
+			}
+			os.Exit(0)
+		}()
+		app.Main()
+		return
 	}
 	if o.bare {
 		runBare(o)
@@ -68,6 +91,7 @@ type options struct {
 	inverted, volume bool
 	paths            bool
 	specimen         bool
+	gallery          bool // the widget kit's gallery instead of the chart
 
 	diag diag
 
@@ -111,6 +135,7 @@ func parseFlags(args []string, help io.Writer) (*options, error) {
 		return err
 	})
 	fs.BoolVar(&o.specimen, "specimen", false, "draw a card over the chart with text in the sizes and weights that dialogs will use")
+	fs.BoolVar(&o.gallery, "gallery", false, "show the widget kit's gallery and no chart; goes with -theme only")
 	o.diag.addFlags(fs)
 	fs.BoolVar(&o.bare, "bare", false, "open 1a's bare window, as any of the flags above does")
 	fs.StringVar(&o.home, "home", "", "the `folder` that holds data/ and custom/ (default: found as paths.Resolve says)")
@@ -130,6 +155,20 @@ func parseFlags(args []string, help io.Writer) (*options, error) {
 	}
 	set := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	// -gallery is checked first, so that what is said about another flag beside it names -gallery. The
+	// flags are looked at in the order of their names, so the same line names the same flag every time.
+	if o.gallery {
+		var others []string
+		for name := range set {
+			if name != "gallery" && name != "theme" {
+				others = append(others, name)
+			}
+		}
+		if slices.Sort(others); len(others) > 0 {
+			return nil, fmt.Errorf("-%s doesn't go with -gallery, which shows the widgets and no chart", others[0])
+		}
+		return o, nil
+	}
 	if set["fixture"] && o.fixture == "" {
 		return nil, errors.New("-fixture needs the path of a file")
 	}
@@ -161,6 +200,25 @@ func parseFlags(args []string, help io.Writer) (*options, error) {
 		return nil, fmt.Errorf("%s opens 1a's bare window, which doesn't take %s", strings.Join(bare, " "), strings.Join(own, " "))
 	}
 	return o, nil
+}
+
+// runGallery shows the widget kit's gallery in w until the window is closed.
+func runGallery(w *app.Window, tokens theme.Tokens) error {
+	th := kit.NewTheme(tokens, text.NewShaper(text.NoSystemFonts(), text.WithCollection(fonts.Collection())))
+	th.Host = new(kit.Host)
+	page := kit.Gallery(th)
+	var ops op.Ops
+	for {
+		switch e := w.Event().(type) {
+		case app.DestroyEvent:
+			return e.Err
+		case app.FrameEvent:
+			gtx := app.NewContext(&ops, e)
+			page.Layout(gtx)
+			th.Host.Layout(gtx, th)
+			e.Frame(gtx.Ops)
+		}
+	}
 }
 
 // oneOf is the value whose name is s.

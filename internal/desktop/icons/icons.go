@@ -15,6 +15,7 @@ package icons
 import (
 	"image"
 	"image/color"
+	"iter"
 	"math"
 	"slices"
 
@@ -216,4 +217,15 @@ func (r *rails) move(v float32) float32 {
 		return r.to[i]
 	}
 	return r.to[i-1] + (v-r.from[i-1])*(r.to[i]-r.to[i-1])/(r.from[i]-r.from[i-1])
+}
+
+// All is every icon with its name, in the order of the names.
+func All() iter.Seq2[string, *Icon] {
+	return func(yield func(string, *Icon) bool) {
+		for _, named := range all {
+			if !yield(named.name, named.icon) {
+				return
+			}
+		}
+	}
 }

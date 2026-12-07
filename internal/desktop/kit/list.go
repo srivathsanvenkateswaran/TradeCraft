@@ -34,8 +34,10 @@ type RowState struct{ Hovered, Selected bool }
 // A press on a button that a row has is the button's alone, and the row stays hovered under it. A press on a
 // row takes the keyboard's focus from a text field, as one on a button does.
 type List struct {
-	RowH     unit.Dp // every row has this height; 0 is app.css's: 34 dp, and 28 in a Table
-	Selected int     // -1: none; drawn with the Hover fill
+	// RowHeight is every row's height. 0 is TradingView's: 32 dp, a row of the list of its Indicators
+	// dialog, and 31 dp in a Table, a row of its watchlist with the line below it.
+	RowHeight unit.Dp
+	Selected  int // -1: none; drawn with the Hover fill
 
 	// Heading is whether a row is the heading of a group, for ListGroup: it isn't hovered, selected or
 	// clicked, and Move goes past it. nil: there are none.
@@ -74,17 +76,19 @@ type rowSlot struct {
 	click   gesture.Click
 }
 
-// Lengths of a list, in dp.
+// Lengths of a list, in dp. The row's height and corners are those of the list in TradingView's Indicators
+// dialog (tradingview-ui-measurements.md, 8.1); (P) marks the browser UI's, which weren't measured.
 const (
-	listRowH    = 34 // .list .item: 8 and 8 around a line of 18
-	listPad     = 10 // at a row's sides
-	listRadius  = 4
-	listGap     = 10 // between a row's name and its meta text
-	groupBottom = 4  // under a group's heading
+	listRowHeight = 32
+	listRadius    = 8
+	listPad       = 10 // (P) at a row's sides
+	listGap       = 10 // (P) between a row's name and its meta text
+	groupBottom   = 4  // (P) under a group's heading
 )
 
-// groupSpacing is .list .group's letter-spacing, in em.
-const groupSpacing = 0.05
+// capsSpacing is between the letters of a heading in capitals, in a list and in a menu: TradingView's
+// letter-spacing of 0.4 px at 11 px.
+const capsSpacing unit.Sp = 0.4
 
 // rowLook is what rows look like.
 type rowLook struct {
@@ -98,13 +102,20 @@ type rowLook struct {
 // row draws the content of row i. It has the row's width less 10 dp at each side, at most the row's height,
 // and is put in the middle of that.
 func (l *List) Layout(gtx layout.Context, th *Theme, n int, row func(gtx layout.Context, i int, st RowState) layout.Dimensions) layout.Dimensions {
-	return l.layout(gtx, th, n, rowLook{height: listRowH, pad: listPad, radius: listRadius}, 0, nil, row)
+	return l.layout(gtx, th, n, rowLook{height: listRowHeight, pad: listPad, radius: listRadius}, 0, nil, row)
 }
 
 // Clicked is the row that was clicked, once for each click. It is a row of the last frame, so ask for it
 // before changing what the rows are.
+//
+// It may be asked with a context without events, such as the window's content's while a dialog is open,
+// for a list that is laid out with events, as one in a dialog is: the clicks that Layout found are
+// returned, and the list keeps what it knows of the pointer. A list that is laid out without events
+// forgets its clicks.
 func (l *List) Clicked(gtx layout.Context) (int, bool) {
-	l.update(gtx)
+	if gtx.Enabled() {
+		l.update(gtx)
+	}
 	if len(l.clicks) == 0 {
 		return -1, false
 	}
@@ -231,8 +242,8 @@ func (l *List) layout(
 	row func(gtx layout.Context, i int, st RowState) layout.Dimensions,
 ) layout.Dimensions {
 	height := look.height
-	if l.RowH > 0 {
-		height = l.RowH
+	if l.RowHeight > 0 {
+		height = l.RowHeight
 	}
 	rowPx := max(1, gtx.Dp(height))
 	total := n * rowPx
@@ -244,7 +255,15 @@ func (l *List) layout(
 	for len(l.slots) < view/rowPx+2 {
 		l.slots = append(l.slots, &rowSlot{row: -1})
 	}
-	l.update(gtx)
+	// A click that is found here wasn't there for a Clicked before this Layout: that of a caller who asks
+	// with a context without events. It hears of it in the next frame.
+	if was := len(l.clicks); gtx.Enabled() {
+		if l.update(gtx); len(l.clicks) > was {
+			gtx.Execute(op.InvalidateCmd{})
+		}
+	} else {
+		l.update(gtx)
+	}
 	kept := l.clicks[:0]
 	for _, i := range l.clicks {
 		if i < n {
@@ -281,15 +300,25 @@ func (l *List) layout(
 	for k, s := range l.slots {
 		if s.over && s.row >= 0 {
 			under := s.row
-			if y := int(l.wheelY); l.wheeled && y >= 0 && y < view {
+			switch y := int(l.wheelY); {
+			case l.wheeled && y >= 0 && y < view:
 				under = (off + y) / rowPx
+			case off != l.off && rowPx == l.rowPx:
+				// Move or ScrollTo, or the thumb: the rows went by under a pointer that rests, which is
+				// now over the row that many rows on. Where in its row it is isn't known, so by a part of
+				// a row this is the nearer one, until Gio says which it is, in the next frame.
+				under += int(math.Round(float64(off-l.off) / float64(rowPx)))
 			}
 			l.base = under - k
 		}
 		s.row = -1
 	}
 	l.wheeled = false
-	l.top, l.off, l.rowPx = float64(off)/float64(rowPx), off, rowPx
+	// Without rows the place is kept for when they are back, as after loading them again.
+	if n > 0 {
+		l.top = float64(off) / float64(rowPx)
+	}
+	l.off, l.rowPx = off, rowPx
 	l.first, l.end = min(off/rowPx, n), min((off+view+rowPx-1)/rowPx, n)
 
 	size := image.Pt(width, head+view)
@@ -362,8 +391,8 @@ func (l *List) layoutRow(
 	content.Add(gtx.Ops)
 }
 
-// ListItem is the content of a row with a name and, at its right, a text about it in Small and Muted, or "".
-// A name that has no room is cut off.
+// ListItem is the content of a row with a name in 14 sp, as TradingView's rows have it, and at its right a
+// text about it in Small and Muted, or "". A name that has no room is cut off.
 func ListItem(gtx layout.Context, th *Theme, name, meta string) layout.Dimensions {
 	width := gtx.Constraints.Max.X
 	gtx.Constraints.Min = image.Point{}
@@ -375,7 +404,7 @@ func ListItem(gtx layout.Context, th *Theme, name, meta string) layout.Dimension
 		text = m.Stop()
 		gtx.Constraints.Max.X = max(0, width-right.Size.X-gtx.Dp(listGap))
 	}
-	left := th.Label(gtx, name, Body, th.Text)
+	left := th.Label(gtx, name, Roomy, th.Text)
 	if meta != "" { // on the name's baseline
 		y := left.Size.Y - left.Baseline - (right.Size.Y - right.Baseline)
 		at := op.Offset(image.Pt(width-right.Size.X, y)).Push(gtx.Ops)
@@ -392,14 +421,14 @@ func ListGroup(gtx layout.Context, th *Theme, title string, col color.NRGBA) lay
 	_, sp := th.face(Tiny)
 	y := size.Y - gtx.Dp(groupBottom) - lineBox(gtx, sp)
 	defer op.Offset(image.Pt(0, y)).Push(gtx.Ops).Pop()
-	th.spaced(gtx, title, Tiny, groupSpacing, col)
+	th.spaced(gtx, title, Tiny, col)
 	return layout.Dimensions{Size: size}
 }
 
-// spaced is Label with em of the text's size after each letter, as CSS's letter-spacing.
-func (th *Theme) spaced(gtx layout.Context, s string, st TextStyle, em float32, col color.NRGBA) layout.Dimensions {
+// spaced is Label with capsSpacing after each letter, as CSS's letter-spacing.
+func (th *Theme) spaced(gtx layout.Context, s string, st TextStyle, col color.NRGBA) layout.Dimensions {
 	_, size := th.face(st)
-	space := fixed.Int26_6(math.Round(float64(em) * float64(gtx.Sp(size)) * 64))
+	space := fixed.Int26_6(math.Round(float64(capsSpacing) * float64(gtx.Metric.PxPerSp) * 64))
 	height := lineBox(gtx, size)
 	th.shape(gtx, s, st, max(0, gtx.Constraints.Max.X-(space*fixed.Int26_6(utf8.RuneCountInString(s))).Ceil()))
 

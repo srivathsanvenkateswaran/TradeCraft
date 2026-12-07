@@ -156,7 +156,7 @@ func TestSplitAppends(t *testing.T) {
 
 func TestSplitNoAllocWithCapacity(t *testing.T) {
 	dst := make([]Seg, 0, 6000)
-	p := Dotted(1)
+	p := Pattern{1, 1}
 	n := testing.AllocsPerRun(20, func() {
 		Split(dst[:0], Pt{0, 0}, Pt{3000, 4000}, p, 0)
 	})
@@ -183,7 +183,7 @@ func TestQuad(t *testing.T) {
 func TestDashesNeverOverlap(t *testing.T) {
 	for _, w := range []float64{1, 2} {
 		presets := map[string]Pattern{
-			"dashed": Dashed(w), "large": LargeDashed(w), "dotted": Dotted(w), "sparse": SparseDotted(w),
+			"price line": PriceLine(w), "baseline middle": BaselineMiddle(w), "crosshair": Crosshair(w),
 		}
 		for name, p := range presets {
 			minOff := math.Inf(1)

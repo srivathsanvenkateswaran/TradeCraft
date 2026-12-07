@@ -36,7 +36,7 @@ func (c *Chart) drawOverlay(gtx layout.Context, f *frame) {
 		pc := clip.Rect(f.plot).Push(ops)
 		x := f.px(f.view.X(float64(f.hover))) - lw/2
 		y := f.px(f.hoverY) - lw/2
-		p := dash.LargeDashed(float64(lw))
+		p := dash.Crosshair(float64(lw))
 		b := &c.batch
 		b.dash = c.dashedH(b.dash[:0], 0, f.plot.Dx(), y, lw, p)
 		b.dash = c.dashedV(b.dash, x, 0, f.plot.Dy(), lw, p)
