@@ -109,6 +109,11 @@ func (s *Shell) keyFilters() []event.Filter {
 		add('0', '9')
 		fs = append(fs, key.Filter{Name: ","})
 	}
+	// "^" opens symbol search as a letter does, for Yahoo's indices (^FTSE). AppKit and browsers name the
+	// key "^", with Shift on a U.S. layout; Windows names it "6" with Shift, which the digits' filter reads.
+	if s.keys.letter != nil {
+		fs = append(fs, key.Filter{Name: "^", Optional: key.ModShift})
+	}
 	return fs
 }
 
@@ -139,10 +144,14 @@ func (s *Shell) key(e key.Event) {
 	if e.Modifiers&^key.ModShift != 0 || len(e.Name) != 1 {
 		return
 	}
+	name := string(e.Name)
+	if name == "6" && e.Modifiers == key.ModShift && s.cfg.GOOS == "windows" && !s.cfg.Web {
+		name = "^"
+	}
 	to := s.keys.typedTo
 	if to == nil {
-		switch c := e.Name[0]; {
-		case 'A' <= c && c <= 'Z':
+		switch c := name[0]; {
+		case 'A' <= c && c <= 'Z' || c == '^':
 			to = s.keys.letter
 		case '0' <= c && c <= '9' || c == ',':
 			to = s.keys.digit
@@ -150,7 +159,7 @@ func (s *Shell) key(e key.Event) {
 	}
 	if to != nil {
 		s.keys.typedTo = to
-		to(string(e.Name))
+		to(name)
 	}
 }
 
@@ -186,8 +195,8 @@ func (s *Shell) setLog(on bool) {
 // page, so the page's own blur event calls it (stage 1c).
 func (s *Shell) Blur() { s.keys.held = "" }
 
-// onLetter has fn called with each letter A to Z typed on the window, without a field or popup that takes it.
-// Shift+E is "E" too.
+// onLetter has fn called with each letter A to Z, and "^", typed on the window, without a field or popup that
+// takes it. Shift+E is "E" too.
 func (s *Shell) onLetter(fn func(letter string)) { s.keys.letter, s.keys.filters = fn, nil }
 
 // onDigit has fn called with each digit 0 to 9 and each "," typed on the window, as onLetter does for letters.

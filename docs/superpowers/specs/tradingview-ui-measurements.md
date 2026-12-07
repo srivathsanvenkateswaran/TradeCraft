@@ -330,6 +330,8 @@ So a number alone is minutes from 1 to 1440, said as hours when it is a whole nu
 
 Opened by the symbol button or by typing any letter on the chart (beh: pressing "m" opened it with "m" in the field and results for M already listed).
 
+The first table is from 2026-12-07 16:24–16:38 UTC at 1440 × 900. **3.1 to 3.4** are from 2026-12-07 19:00–19:08 UTC: Chrome 158 through the Playwright tools, viewport 1280 × 800 unless a row says otherwise, pixel ratio 1, not signed in, BTCUSDT on 1D, dark measured first, then light after the main menu's "Dark theme", then switched back. The dialog is found by `[data-name="symbol-search-items-dialog"]`, its rows by `[data-name="symbol-search-dialog-content-item"]`, the symbol button by `#header-toolbar-symbol-search`.
+
 | Part | Measure | Seen |
 |---|---|---|
 | Dialog | 840×680 at 300,110 (centred horizontally, 110 from top); radius 20px; dark glass / white (§1.4) | CSS |
@@ -350,7 +352,68 @@ Opened by the symbol button or by typing any letter on the chart (beh: pressing 
 
 Keyboard (beh): ArrowDown moves the selection to the first row and writes its full ticker ("NASDAQ:AAPL") into the field. Escape closes and returns focus to the chart. Enter (not pressed) would load the selected row.
 
----
+### 3.1 Place and size
+
+| Window | Card (x, y, w × h) | Seen |
+|---|---|---|
+| 1280 × 800 | 220, 60, 840 × 680 | CSS |
+| 900 × 800 | 30, 60, 840 × 680 | CSS |
+| 881 × 800 | 21, 60, 840 × 680 | CSS |
+| 879 × 800 / 850 × 800 / 801 × 800 | 20, 60, 839 / 810 / 761 × 680 | CSS |
+| 800 × 800 / 700 × 800 / 600 × 800 / 500 × 800 | 120 / 70 / 20 / 20, 119, 560 / 560 / 560 / 460 × 562 | CSS |
+| 600 × 700 / 600 × 1000 / 600 × 560 | 20, 69 / 219 / 20, 560 × 562 / 562 / 520 | CSS |
+| 1280 × 600 / 1280 × 500 | 220, 20, 840 × 560 / 460 | CSS |
+
+So: in a window wider than 800 the card is at most 840 × 680, in one 800 wide or less at most 560 × 562, and always 20 from the window's edges at least, in the middle. The rule's breakpoint is between 800 (small card) and 801 (large). Radius 20. Fill rgba(19,19,19,0.85) with `backdrop-filter: blur(15px) saturate(0.75)` / #fff. Shadow `inset 0 0 0 1px rgba(140,140,140,0.1), 0 0 2px #000, 0 3px 9px #000` / `inset 0 0 0 1px transparent, 0 0 2px #dbdbdb, 0 3px 9px #ebebeb`. Scrim (`.backdrop-*`) rgba(26,26,26,0.4) / rgba(209,209,209,0.3), measured again (CSS).
+
+### 3.2 What the dialog holds (1280 × 800, CSS)
+
+| Part | Rectangle and look | Dark / light |
+|---|---|---|
+| Title | none drawn. The page has a node with the text "Symbol search" for screen readers (accessibility snapshot) | |
+| Close button | none; Esc, a pick or a click outside close the dialog | |
+| Field row | 220, 60, 840 × 60, padding 16 20 4 | |
+| Field | 240, 76, 800 × 40, radius 8, padding 6 0, no fill, no border, no outline, no ring while it has the cursor | |
+| Magnifier | a 28 × 28 box at the field's left edge (240, 82), the drawing 20 × 20 in it | #8c8c8c / #707070 |
+| Text | input at 272, 84, 400 16px/24px, `text-transform: uppercase`; caret the text colour; selection #143a87 / #bbd9fb | #b8b8b8 / #000 |
+| Placeholder | "Symbol, ISIN, or CUSIP" | #555555 / #b8b8b8 |
+| Clear | 943, 82, 50 × 28, radius 8, padding 0 7, "Clear" 400 14px/18px; shown only while the field has text | #707070 / #8c8c8c |
+| After Clear | a line 1 × 18 at 999, 87, then the calculator's button 28 × 28 at 1012, 82 (icon 18) | |
+| Category tabs | 220, 120, 840 × 44, padding 8 20; chips from 240, 128 (§1.5) | |
+| Gap under the tabs | 840 × 8 | |
+| List | 220, 172, 840 × 568 (to the card's bottom); rows 835 wide; padding 1 0 6 | |
+| Footer | none | |
+
+### 3.3 A result row (CSS)
+
+| Part | Rectangle (first row) and look | Dark / light |
+|---|---|---|
+| Row | 220, 173, 835 × 58, padding 8 20 | |
+| Logo | 240, 184, 36 × 36, then 16 to the text | |
+| Ticker | 292, 181, line 24, 400 16px/24px; the whole ticker in `em` #2962ff when the server marks it as matching (query "eth": ETHUSD and ETH all blue) | #b8b8b8 / #000, match #2962ff |
+| Name | 292, 205 (under the ticker), line 18, 400 13px/18px; the parts that match in #2962ff ("Eth" of "Ether Futures") | #b8b8b8 / #464646 |
+| Type pill | 6 after the name, 3 below the name line's top: 78 × 12 for "spot crypto", padding 0 4 plus 0 2 inside, radius 3, 700 8px, uppercase | fill rgba(184,184,184,0.2) / rgba(99,99,99,0.15); text #b8b8b8 / #000 |
+| Right column | padding-left 24; the exchange 400 13px/18px in the middle of the row's height (y 193), ending 8 before a 24 × 24 logo whose right edge is the row's padding | #b8b8b8 / #464646 |
+| Highlighted (keys) and hovered | `::before` inset 0 12, radius 8, `linear-gradient` of the state layer: white 5% / black 5% | renders #1d1d1d / #f2f2f2 |
+| No results | the list shows a drawing and "No symbols match your criteria", centred | |
+| Empty field | TradingView lists its own suggestions (53 rows) | |
+
+### 3.4 Behaviour (beh)
+
+| What | Result |
+|---|---|
+| Symbol button | opens the dialog with the chart's ticker ("BTCUSDT") in the field, all selected, and its results listed |
+| A letter on the chart | opens it with that letter in the field, the caret after it (not selected), results listed; the next letter goes after it |
+| Shift+6 (^) on the chart | opens it with "^" in the field |
+| Highlight at the start | none |
+| ArrowDown | the first Down highlights the first row; each Down the next. The field gets the row's full symbol ("BINANCE:BTCUSDT", "OKX:BTCUSDT", "CME:ETH1!"), caret at the end, and no new search is sent |
+| ArrowUp | the row before; at the first row it stays there |
+| Enter, a row highlighted | loads that row's symbol, closes |
+| Enter, nothing highlighted | loads the typed text in capitals ("bitco" opened BITCO, an invalid symbol), even with results listed |
+| Esc with the field typed in | closes at once; the focus goes to the page (`BODY`) |
+| A click outside the card | closes it |
+| The pause before a search | requests (`symbol_search`, read by wrapping `fetch`) go out 13 to 28 ms after a key; keys 3 to 15 ms apart sent one request for the last text, keys 20 ms or more apart one per key. So the pause is about 20 ms, not the browser version's 180 |
+| Results | up to 50 rows at first, more on scrolling |
 
 ## 4. Change-interval box and interval menu
 
@@ -611,7 +674,7 @@ Not measured yet (2026-12-07): Task 23 ran without a browser. The shell does wha
 
 | Question | 1b does | Seen |
 |---|---|---|
-| With the cursor in symbol search's field, a click on the chart: does the dialog close? | yes: the dialog is modal, and a press outside a modal popup closes it without reaching the chart | not measured |
+| With the cursor in symbol search's field, a click on the chart: does the dialog close? | yes: the dialog is modal, and a press outside a modal popup closes it without reaching the chart | beh 2026-12-07 (§3.4): it closes; whether the click also reaches what is under it wasn't seen |
 | Does the next ⌥L then toggle the log scale? | yes: no field has the keyboard after the click | not measured |
 | A press on the chart while a field outside a dialog (the interval field) has the cursor | the field gives the keyboard up, as on any web page | not measured |
 | ⌥L held down | toggles once; the next press after the release toggles again | not measured |

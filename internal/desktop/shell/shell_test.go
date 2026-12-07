@@ -64,6 +64,9 @@ type fakeData struct {
 	// sources and sourcesErr are what Sources returns.
 	sources    map[string]Source
 	sourcesErr error
+	// search, when set, is what Search returns; searched is what it was asked for.
+	search   func(ctx context.Context, q string) ([]Symbol, error)
+	searched []string
 }
 
 // setSources sets what Sources returns from now on.
@@ -98,7 +101,16 @@ func (f *fakeData) Candles(ctx context.Context, symbol, tf string, limit int) (s
 	return series.Chart{Symbol: symbol, Tf: tf, Provider: "Test", Candles: bars}, nil
 }
 
-func (f *fakeData) Search(context.Context, string) ([]Symbol, error) { return nil, nil }
+func (f *fakeData) Search(ctx context.Context, q string) ([]Symbol, error) {
+	f.mu.Lock()
+	f.searched = append(f.searched, q)
+	search := f.search
+	f.mu.Unlock()
+	if search == nil {
+		return nil, nil
+	}
+	return search(ctx, q)
+}
 func (f *fakeData) Resolve(_ context.Context, raw string) (string, error) {
 	return raw, nil
 }

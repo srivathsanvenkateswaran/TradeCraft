@@ -94,6 +94,7 @@ type Shell struct {
 	tfMenu   tfMenu   // intervals.go
 	mainMenu mainMenu // mainmenu.go
 	typeMenu typeMenu // charttype.go
+	search   search   // search.go
 
 	closeOnce sync.Once
 }
@@ -131,6 +132,7 @@ func New(cfg Config) *Shell {
 	s.loads.Timeout, s.loads.Wake = loadTimeout, cfg.Wake
 	// Changes made elsewhere (a browser tab, the CLI) reach the window at its next frame.
 	s.unsubscribe = cfg.State.Subscribe(s.stateChanged)
+	s.initSearch()
 	s.sync() // the theme, and the first load
 	return s
 }
@@ -196,6 +198,7 @@ func (s *Shell) Close() {
 	s.closeOnce.Do(func() {
 		s.unsubscribe()
 		s.loads.Stop()
+		s.search.runs.Stop()
 		s.prefs.close()
 	})
 }
