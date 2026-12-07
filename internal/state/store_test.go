@@ -35,6 +35,20 @@ func file(t *testing.T, dir string) []byte {
 	return b
 }
 
+// stat identifies the state's file, to compare with os.SameFile. On Windows a FileInfo gets its file's
+// identity in its first SameFile, so that happens here, before the file is replaced.
+func stat(t *testing.T, dir string) os.FileInfo {
+	t.Helper()
+	fi, err := os.Stat(filepath.Join(dir, File))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(fi, fi) {
+		t.Fatal("the file has no identity")
+	}
+	return fi
+}
+
 // names is what the folder holds.
 func names(t *testing.T, dir string) []string {
 	t.Helper()
@@ -266,11 +280,11 @@ func TestUpdateWritesLater(t *testing.T) {
 	}
 	is(t, st, dir, `{"layout":"2v","settings":{"theme":"light"}}`)
 	// A write replaces the file, so the same file after another Flush means that it wrote nothing.
-	one, _ := os.Stat(filepath.Join(dir, File))
+	before := stat(t, dir)
 	if err := st.Flush(); err != nil {
 		t.Fatal(err)
 	}
-	if two, _ := os.Stat(filepath.Join(dir, File)); !os.SameFile(one, two) {
+	if !os.SameFile(before, stat(t, dir)) {
 		t.Error("Flush wrote with nothing to write")
 	}
 }
@@ -614,15 +628,30 @@ func TestRenameIsTriedAgain(t *testing.T) {
 	})
 	dir := t.TempDir()
 	write(t, dir, `{"layout":"1"}`)
-	before, err := os.Stat(filepath.Join(dir, File))
-	if err != nil {
-		t.Fatal(err)
-	}
+	before := stat(t, dir)
 	st := open(t, dir)
 	mustPatch(t, st, `{"layout":"4"}`)
 	is(t, st, dir, `{"layout":"4"}`)
-	if after, err := os.Stat(filepath.Join(dir, File)); err != nil || tries != 3 || os.SameFile(before, after) {
-		t.Errorf("%d tries, or the file was written in place (%v)", tries, err)
+	if tries != 3 || os.SameFile(before, stat(t, dir)) {
+		t.Errorf("%d tries, or the file was written in place", tries)
+	}
+}
+
+// On Windows the rename fails for as long as the reader is there, and the store writes in place.
+func TestWriteUnderAReader(t *testing.T) {
+	setVar(t, &renameWait, 50*time.Millisecond)
+	dir := t.TempDir()
+	write(t, dir, `{"layout":"a long name, longer than the next"}`)
+	st := open(t, dir)
+	reader, err := os.Open(filepath.Join(dir, File))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	mustPatch(t, st, `{"layout":"4"}`)
+	is(t, st, dir, `{"layout":"4"}`)
+	if got := names(t, dir); !slices.Equal(got, []string{File}) {
+		t.Errorf("the folder has %q", got)
 	}
 }
 
