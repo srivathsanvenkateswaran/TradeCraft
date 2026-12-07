@@ -2,6 +2,9 @@ package instance
 
 import (
 	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -36,5 +39,36 @@ func TestAlive(t *testing.T) {
 	}
 	if Alive(1 << 30) {
 		t.Error("pid 1<<30 shouldn't exist")
+	}
+}
+
+// A browser tab compares the id with the one it was loaded with, also after the server was started again.
+func TestDirID(t *testing.T) {
+	dir := t.TempDir()
+	id := DirID(dir)
+	if len(id) != 32 || strings.Contains(id, filepath.Base(dir)) {
+		t.Errorf("the id of %s is %q", dir, id)
+	}
+	if again := DirID(filepath.Join(dir, "x", "..") + string(filepath.Separator)); again != id {
+		t.Errorf("another spelling of the folder has %q, not %q", again, id)
+	}
+	if other := DirID(t.TempDir()); other == id {
+		t.Error("two folders have the same id")
+	}
+	t.Chdir(filepath.Dir(dir))
+	if rel := DirID(filepath.Base(dir)); rel != id {
+		t.Errorf("the relative path has %q, not %q", rel, id)
+	}
+	if runtime.GOOS == "windows" {
+		if upper := DirID(strings.ToUpper(dir)); upper != id {
+			t.Errorf("the path in capitals has %q, not %q", upper, id)
+		}
+	}
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(dir, link); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+	if linked := DirID(link); linked != id {
+		t.Errorf("the symlink has %q, not %q", linked, id)
 	}
 }

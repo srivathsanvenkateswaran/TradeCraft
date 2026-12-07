@@ -76,18 +76,18 @@ function merge(stored, patch) {
   }
 }
 
-// One browser tab on `server`. Its PUTs wait until the test lets them through.
+// One browser tab on `server`. Its PATCHes wait until the test lets them through.
 function tab(server, t) {
   const state = structuredClone(server);
-  const puts = [], errors = [];
+  const patches = [], errors = [];
   let ready = async () => {};
   const saver = new Saver({
     state,
     ready: () => ready(),
-    put: (patch, keepalive) => {
+    patch: (patch, keepalive) => {
       const body = structuredClone(patch);
       return new Promise((resolve, reject) =>
-        puts.push({
+        patches.push({
           body,
           keepalive,
           ok() { merge(server, body); resolve(); },
@@ -101,7 +101,7 @@ function tab(server, t) {
     retry: 5000,
   });
   return {
-    state, puts, errors, saver,
+    state, patches, errors, saver,
     setReady: (fn) => (ready = fn),
     tick: async (ms) => { t.mock.timers.tick(ms); await settle(); },
   };
@@ -111,21 +111,21 @@ const settle = () => new Promise((r) => setImmediate(r));
 
 test("a save waits for more edits and sends them once", async (t) => {
   const server = base();
-  const { state, puts, saver, tick } = tab(server, t);
+  const { state, patches, saver, tick } = tab(server, t);
   state.layout = "2v";
   saver.changed();
   await tick(300);
   state.settings.theme = "light";
   saver.changed();
   await tick(300);
-  assert.equal(puts.length, 0);
+  assert.equal(patches.length, 0);
   await tick(100);
-  assert.deepEqual(puts.map((p) => p.body), [{ layout: "2v", settings: { theme: "light" } }]);
-  puts[0].ok();
+  assert.deepEqual(patches.map((p) => p.body), [{ layout: "2v", settings: { theme: "light" } }]);
+  patches[0].ok();
   await settle();
   saver.changed();
   await tick(60000);
-  assert.equal(puts.length, 1, "nothing changed, nothing is sent");
+  assert.equal(patches.length, 1, "nothing changed, nothing is sent");
 });
 
 test("two tabs keep each other's edits", async (t) => {
@@ -138,8 +138,8 @@ test("two tabs keep each other's edits", async (t) => {
   b.state.drawings["US:AAPL"] = [{ id: "b" }];
   b.saver.changed();
   await a.tick(400);
-  a.puts[0].ok();
-  b.puts[0].ok();
+  a.patches[0].ok();
+  b.patches[0].ok();
   await settle();
   const want = base();
   want.watchlists.Main.push("US:AAPL");
@@ -148,171 +148,202 @@ test("two tabs keep each other's edits", async (t) => {
   assert.deepEqual(server, want);
 });
 
-test("an edit during a PUT is sent after it, never beside it", async (t) => {
+test("an edit during a PATCH is sent after it, never beside it", async (t) => {
   const server = base();
-  const { state, puts, saver, tick } = tab(server, t);
+  const { state, patches, saver, tick } = tab(server, t);
   state.layout = "2v";
   saver.changed();
   await tick(400);
   state.layout = "4";
   saver.changed();
   await tick(10000);
-  assert.equal(puts.length, 1);
-  puts[0].ok();
+  assert.equal(patches.length, 1);
+  patches[0].ok();
   await settle();
   await tick(0);
-  assert.deepEqual(puts[1].body, { layout: "4" });
-  puts[1].ok();
+  assert.deepEqual(patches[1].body, { layout: "4" });
+  patches[1].ok();
   await settle();
   await tick(10000);
-  assert.equal(puts.length, 2);
+  assert.equal(patches.length, 2);
   assert.equal(server.layout, "4");
 });
 
-test("a failed PUT is tried again by itself, and said once", async (t) => {
+test("a failed PATCH is tried again by itself, and said once", async (t) => {
   const server = base();
-  const { state, puts, errors, saver, tick } = tab(server, t);
+  const { state, patches, errors, saver, tick } = tab(server, t);
   state.layout = "2v";
   saver.changed();
   await tick(400);
   for (let i = 0; i < 3; i++) {
-    puts[i].fail();
+    patches[i].fail();
     await settle();
-    await tick(5000);
+    await tick(60000);
   }
   assert.deepEqual(errors, ["no server"]);
-  puts[3].ok();
+  patches[3].ok();
   await settle();
   assert.equal(server.layout, "2v");
   await tick(60000);
-  assert.equal(puts.length, 4);
+  assert.equal(patches.length, 4);
 });
 
-test("an edit after a failed PUT goes with what failed", async (t) => {
-  const server = base();
-  const { state, puts, errors, saver, tick } = tab(server, t);
+// A patch that the server refuses (too large, say) would otherwise be sent every 5 seconds for ever.
+test("the tries of a save that keeps failing get further apart, up to a minute", async (t) => {
+  const { state, patches, saver, tick } = tab(base(), t);
+  const failsFor = async (seconds) => {
+    const n = patches.length;
+    patches[n - 1].fail();
+    await settle();
+    await tick(seconds * 1000 - 1);
+    assert.equal(patches.length, n, `nothing is sent before ${seconds} s`);
+    await tick(1);
+    assert.equal(patches.length, n + 1, `it is sent again after ${seconds} s`);
+  };
   state.layout = "2v";
   saver.changed();
   await tick(400);
-  puts[0].fail();
+  for (const seconds of [5, 10, 20, 40, 60, 60]) await failsFor(seconds);
+  // An edit is tried at once all the same: it may be the one that makes the patch small enough.
+  patches.at(-1).fail();
+  await settle();
+  state.layout = "4";
+  saver.changed();
+  await tick(400);
+  assert.deepEqual(patches.at(-1).body, { layout: "4" });
+  patches.at(-1).ok();
+  await settle();
+  state.layout = "1";
+  saver.changed();
+  await tick(400);
+  await failsFor(5);
+});
+
+test("an edit after a failed PATCH goes with what failed", async (t) => {
+  const server = base();
+  const { state, patches, errors, saver, tick } = tab(server, t);
+  state.layout = "2v";
+  saver.changed();
+  await tick(400);
+  patches[0].fail();
   await settle();
   state.settings.theme = "light";
   saver.changed();
   await tick(400);
-  assert.deepEqual(puts[1].body, { layout: "2v", settings: { theme: "light" } });
-  puts[1].fail();
+  assert.deepEqual(patches[1].body, { layout: "2v", settings: { theme: "light" } });
+  patches[1].fail();
   await settle();
   assert.equal(errors.length, 2, "the new edit isn't saved either, so it is said again");
 });
 
 // The server saved the patch and the answer got lost. Going back to the old value is then a change too.
-test("undoing an edit whose PUT failed reaches the server", async (t) => {
+test("undoing an edit whose PATCH failed reaches the server", async (t) => {
   const server = base();
-  const { state, puts, saver, tick } = tab(server, t);
+  const { state, patches, saver, tick } = tab(server, t);
   state.layout = "2v";
   state.drawings["US:AAPL"] = [{ id: "b" }];
   state.drawings["FX:EURUSD"] = [{ id: "c" }];
   saver.changed();
   await tick(400);
-  puts[0].lost();
+  patches[0].lost();
   await settle();
   state.layout = "1";
   state.drawings["US:AAPL"] = [];
   delete state.drawings["FX:EURUSD"];
   saver.changed();
   await tick(400);
-  puts[1].ok();
+  patches[1].ok();
   await settle();
   assert.deepEqual(server, base());
 });
 
 test("leaving sends an edit at once", async (t) => {
   const server = base();
-  const { state, puts, saver, tick } = tab(server, t);
+  const { state, patches, saver, tick } = tab(server, t);
   assert.equal(saver.leave(), true);
-  assert.equal(puts.length, 0);
+  assert.equal(patches.length, 0);
   state.layout = "2v";
   saver.changed();
   assert.equal(saver.leave(), true);
-  assert.equal(puts.length, 1, "in the same turn: the page may be gone in the next one");
-  assert.equal(puts[0].keepalive, true);
+  assert.equal(patches.length, 1, "in the same turn: the page may be gone in the next one");
+  assert.equal(patches[0].keepalive, true);
   assert.equal(saver.leave(), true);
   await tick(400);
-  assert.equal(puts.length, 1, "pagehide after beforeunload sends nothing twice");
+  assert.equal(patches.length, 1, "pagehide after beforeunload sends nothing twice");
 });
 
-test("leaving during a PUT sends only what came after it", async (t) => {
+test("leaving during a PATCH sends only what came after it", async (t) => {
   const server = base();
-  const { state, puts, saver, tick } = tab(server, t);
+  const { state, patches, saver, tick } = tab(server, t);
   state.layout = "2v";
   saver.changed();
   await tick(400);
   state.settings.theme = "light";
   saver.changed();
   assert.equal(saver.leave(), true);
-  assert.deepEqual(puts.map((p) => p.body), [{ layout: "2v" }, { settings: { theme: "light" } }]);
+  assert.deepEqual(patches.map((p) => p.body), [{ layout: "2v" }, { settings: { theme: "light" } }]);
   // The page stays after all, and both fail.
-  puts[0].fail();
-  puts[1].fail();
+  patches[0].fail();
+  patches[1].fail();
   await settle();
-  await tick(5000);
-  assert.deepEqual(puts[2].body, { layout: "2v", settings: { theme: "light" } });
+  await tick(10000);
+  assert.deepEqual(patches[2].body, { layout: "2v", settings: { theme: "light" } });
 });
 
 test("leaving while the save asks the server first", async (t) => {
   const server = base();
-  const { state, puts, saver, tick, setReady } = tab(server, t);
+  const { state, patches, saver, tick, setReady } = tab(server, t);
   let answer;
   setReady(() => new Promise((r) => (answer = r)));
   state.layout = "2v";
   saver.changed();
   await tick(400);
-  assert.equal(puts.length, 0);
+  assert.equal(patches.length, 0);
   saver.leave();
-  assert.equal(puts.length, 1);
+  assert.equal(patches.length, 1);
   answer();
   await settle();
-  assert.equal(puts.length, 1);
+  assert.equal(patches.length, 1);
 });
 
 test("leaving isn't safe with a large patch under way or after a failure", async (t) => {
   const server = base();
-  const { state, puts, saver, tick } = tab(server, t);
+  const { state, patches, saver, tick } = tab(server, t);
   state.strategies = { big: "€".repeat(30000) }; // 90,000 bytes
   saver.changed();
   assert.equal(saver.leave(), false);
-  assert.equal(puts[0].keepalive, false);
-  puts[0].ok();
+  assert.equal(patches[0].keepalive, false);
+  patches[0].ok();
   await settle();
   assert.equal(saver.leave(), true);
   state.layout = "2v";
   saver.changed();
   await tick(400);
-  puts[1].fail();
+  patches[1].fail();
   await settle();
   assert.equal(saver.leave(), false);
   await settle();
-  assert.deepEqual(puts[2].body, { layout: "2v" }, "leaving tries once more");
-  puts[2].ok();
+  assert.deepEqual(patches[2].body, { layout: "2v" }, "leaving tries once more");
+  patches[2].ok();
   await settle();
   assert.equal(saver.leave(), true);
 });
 
 // Browsers refuse keepalive requests that have more than 64 KiB together.
 test("two patches under way share the keepalive limit", async (t) => {
-  const { state, puts, saver, tick } = tab(base(), t);
+  const { state, patches, saver, tick } = tab(base(), t);
   state.strategies = { a: "x".repeat(40000) };
   saver.changed();
   await tick(400);
   state.paper = { a: "x".repeat(40000) };
   saver.changed();
   assert.equal(saver.leave(), false);
-  assert.deepEqual(puts.map((p) => p.keepalive), [true, false]);
+  assert.deepEqual(patches.map((p) => p.keepalive), [true, false]);
 });
 
 test("nothing is sent to a server that isn't ready", async (t) => {
   const server = base();
-  const { state, puts, errors, saver, tick, setReady } = tab(server, t);
+  const { state, patches, errors, saver, tick, setReady } = tab(server, t);
   setReady(async () => { throw new Error("another data folder"); });
   state.layout = "2v";
   saver.changed();
@@ -320,40 +351,58 @@ test("nothing is sent to a server that isn't ready", async (t) => {
   await tick(5000);
   assert.equal(saver.leave(), false);
   await settle();
-  assert.equal(puts.length, 0);
+  assert.equal(patches.length, 0);
   assert.deepEqual(errors, ["another data folder"]);
   setReady(async () => {});
-  await tick(5000);
-  assert.deepEqual(puts[0].body, { layout: "2v" });
+  await tick(60000);
+  assert.deepEqual(patches[0].body, { layout: "2v" });
 });
 
 test("a default that the page fills in isn't a change", async (t) => {
   const server = base();
-  const { state, puts, saver, tick } = tab(server, t);
+  const { state, patches, saver, tick } = tab(server, t);
   state.paper = { cash: 100000 };
   saver.assume("paper", state.paper);
   state.layout = "2v";
   saver.changed();
   await tick(400);
-  assert.deepEqual(puts[0].body, { layout: "2v" });
-  puts[0].ok();
+  assert.deepEqual(patches[0].body, { layout: "2v" });
+  patches[0].ok();
   await settle();
   state.paper.cash = 5;
   saver.changed();
   await tick(400);
-  assert.deepEqual(puts[1].body, { paper: { cash: 5 } });
+  assert.deepEqual(patches[1].body, { paper: { cash: 5 } });
+});
+
+// The server checks the alerts on a watchlist, so it needs the lists that a first run starts with.
+test("defaults that the server needs are sent without an edit", async (t) => {
+  const server = { settings: { theme: "dark" } };
+  const { state, patches, saver, tick } = tab(server, t);
+  state.watchlists = { Main: ["US:AAPL"] };
+  state.activeWatchlist = "Main";
+  saver.assume("watchlists", state.watchlists);
+  saver.assume("activeWatchlist", state.activeWatchlist);
+  saver.unsaved("watchlists", "activeWatchlist");
+  await tick(400);
+  assert.deepEqual(patches.map((p) => p.body), [{ watchlists: { Main: ["US:AAPL"] }, activeWatchlist: "Main" }]);
+  patches[0].ok();
+  await settle();
+  saver.changed();
+  await tick(60000);
+  assert.equal(patches.length, 1);
 });
 
 // Leaving sends the edit while a save asks the server, and the server stops after that.
 test("a failed question with nothing left to send isn't a failure", async (t) => {
-  const { state, puts, errors, saver, tick, setReady } = tab(base(), t);
+  const { state, patches, errors, saver, tick, setReady } = tab(base(), t);
   let refuse;
   setReady(() => new Promise((_, reject) => (refuse = reject)));
   state.layout = "2v";
   saver.changed();
   await tick(400);
   saver.leave();
-  puts[0].ok();
+  patches[0].ok();
   await settle();
   refuse(new Error("no server"));
   await settle();
@@ -361,9 +410,9 @@ test("a failed question with nothing left to send isn't a failure", async (t) =>
   assert.equal(saver.leave(), true);
 });
 
-test("a save that was asking doesn't send beside the PUT of leaving", async (t) => {
+test("a save that was asking doesn't send beside the PATCH of leaving", async (t) => {
   const server = base();
-  const { state, puts, saver, tick, setReady } = tab(server, t);
+  const { state, patches, saver, tick, setReady } = tab(server, t);
   let answer;
   setReady(() => new Promise((r) => (answer = r)));
   state.layout = "2v";
@@ -375,22 +424,24 @@ test("a save that was asking doesn't send beside the PUT of leaving", async (t) 
   answer();
   await settle();
   await tick(400);
-  assert.equal(puts.length, 1);
+  assert.equal(patches.length, 1);
   setReady(async () => {});
-  puts[0].ok();
+  patches[0].ok();
   await settle();
   await tick(0);
-  assert.deepEqual(puts.map((p) => p.body), [{ layout: "2v" }, { layout: "4" }]);
-  puts[1].ok();
+  assert.deepEqual(patches.map((p) => p.body), [{ layout: "2v" }, { layout: "4" }]);
+  patches[1].ok();
   await settle();
   assert.equal(server.layout, "4");
 });
 
 test("which servers get this page's changes", () => {
-  const health = { app: "tradecraft", dataDir: "/d", drawingsBySymbol: true, sameDataDir: true };
-  checkServer(health);
-  assert.throws(() => checkServer({ ...health, sameDataDir: false, dataDir: "/e" }), /another data folder, \/e/);
+  const health = { app: "tradecraft", dataDir: "/d", dataDirId: "d1", drawingsBySymbol: true };
+  checkServer(health, "d1");
+  checkServer({ ...health, dataDir: "/link-to-d" }, "d1");
+  assert.throws(() => checkServer({ ...health, dataDir: "/e", dataDirId: "e1" }, "d1"), /another data folder, \/e/);
   // An earlier version reports neither, also on the same folder.
-  assert.throws(() => checkServer({ app: "tradecraft", dataDir: "/d" }), /earlier version/);
-  assert.throws(() => checkServer(null), /earlier version/);
+  assert.throws(() => checkServer({ app: "tradecraft", dataDir: "/d" }, "d1"), /earlier version/);
+  assert.throws(() => checkServer({ app: "tradecraft", dataDir: "/d" }, undefined), /earlier version/);
+  assert.throws(() => checkServer(null, "d1"), /earlier version/);
 });

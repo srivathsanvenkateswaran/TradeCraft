@@ -2,6 +2,8 @@ package instance
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net"
@@ -65,17 +67,27 @@ func SameDir(a, b string) bool {
 			return os.SameFile(sa, sb)
 		}
 	}
-	norm := func(p string) string {
-		if abs, err := filepath.Abs(p); err == nil {
-			p = abs
-		}
-		if r, err := filepath.EvalSymlinks(p); err == nil {
-			p = r
-		}
-		return filepath.Clean(p)
+	return realPath(a) == realPath(b)
+}
+
+// DirID is an opaque id of a data folder: the first half of the SHA-256 of its absolute path with the
+// symlinks resolved, in hex. It is the same for every process on the folder and through every symlink to
+// it. A folder that was moved has another id, and so has one that is named in another case on a Mac.
+func DirID(dir string) string {
+	sum := sha256.Sum256([]byte("TradeCraft data folder\x00" + realPath(dir)))
+	return hex.EncodeToString(sum[:16])
+}
+
+// realPath is the absolute path of p without symlinks, and in lower case on Windows, which ignores case.
+func realPath(p string) string {
+	if abs, err := filepath.Abs(p); err == nil {
+		p = abs
 	}
-	if runtime.GOOS == "windows" {
-		return strings.EqualFold(norm(a), norm(b))
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		p = r
 	}
-	return norm(a) == norm(b)
+	if p = filepath.Clean(p); runtime.GOOS == "windows" {
+		p = strings.ToLower(p)
+	}
+	return p
 }

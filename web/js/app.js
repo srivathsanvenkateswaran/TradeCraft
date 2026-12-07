@@ -42,9 +42,9 @@ class App {
   async init() {
     // A first run has an empty state. Without an answer nothing is saved: the defaults below would
     // take the place of the user's lists and charts.
-    let state = {}, dataDir, loadError;
+    let state = {}, dataDirId, loadError;
     try {
-      ({ dataDir } = await api.get("/api/health"));
+      ({ dataDirId } = await api.get("/api/health"));
       state = await api.get("/api/state");
     } catch (e) {
       loadError = e;
@@ -88,7 +88,11 @@ class App {
     this.setLayout(this.state.layout, false);
     this.panels = initPanels(this);
     if (loadError) this.toast(`Couldn't load your charts, lists and drawings: ${loadError.message}. Reload the page to try again. Changes in this tab aren't saved.`, "err", 60000);
-    else this.startSaving(dataDir);
+    else {
+      this.startSaving(dataDirId);
+      // The server checks an alert on a watchlist with the lists it has saved, so it needs the default one.
+      if (!state.watchlists) this.saver.unsaved("watchlists", "activeWatchlist");
+    }
     this.bindKeys();
     this.listenAlerts();
     this.checkHealth();
@@ -97,15 +101,15 @@ class App {
 
   // ---------- persistence ----------
   /** From here on persist() sends what differs from the state as it is now, defaults included. */
-  startSaving(dataDir) {
+  startSaving(dataDirId) {
     this.collectPanes();
     const timeout = 30000;
     this.saver = new Saver({
       state: this.state,
-      ready: async () => checkServer(await api.get(`/api/health?dataDir=${encodeURIComponent(dataDir)}`, { timeout })),
+      ready: async () => checkServer(await api.get("/api/health", { timeout }), dataDirId),
       // Not PUT: an earlier version of the server would replace all drawings by the changed ones. It has
       // no PATCH here, which also covers a tab that closes and has no time for `ready`.
-      put: (patch, keepalive) => api.patch("/api/state", patch, { keepalive, timeout }),
+      patch: (patch, keepalive) => api.patch("/api/state", patch, { keepalive, timeout }),
       onError: (e) => this.toast(`Couldn't save, trying again: ${e.message}`, "err", 8000),
     });
     document.addEventListener("visibilitychange", () => {

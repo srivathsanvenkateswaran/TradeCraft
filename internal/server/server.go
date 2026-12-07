@@ -45,8 +45,9 @@ type Server struct {
 	mux    *http.ServeMux
 	events *Hub
 
-	state    *state.Store // nil when it couldn't be opened
-	stateErr error        // why
+	state     *state.Store // nil when it couldn't be opened
+	stateErr  error        // why
+	dataDirID string
 
 	healthMu     sync.Mutex
 	healthExtras []func(map[string]any)
@@ -73,7 +74,7 @@ func New(cfg Config) *Server {
 	if cfg.Host == "" {
 		cfg.Host = "127.0.0.1"
 	}
-	s := &Server{cfg: cfg, mux: http.NewServeMux(), events: NewHub(), state: cfg.State}
+	s := &Server{cfg: cfg, mux: http.NewServeMux(), events: NewHub(), state: cfg.State, dataDirID: instance.DirID(store.DataDir)}
 	if s.state == nil {
 		s.state, s.stateErr = state.Open(store.DataDir)
 	}
@@ -359,19 +360,17 @@ func (s *Server) routesCore() {
 
 	s.api("GET /api/health", func(r *http.Request) (any, error) {
 		h := map[string]any{
-			"ok":       true,
-			"app":      "tradecraft",
-			"root":     s.cfg.Root,
-			"dataDir":  store.DataDir,
-			"version":  Version,
-			"runtime":  "go",
-			"platform": platform(),
+			"ok":      true,
+			"app":     "tradecraft",
+			"root":    s.cfg.Root,
+			"dataDir": store.DataDir,
+			// A page compares this with the one it was loaded with, to see whether its changes belong here.
+			"dataDirId": s.dataDirID,
+			"version":   Version,
+			"runtime":   "go",
+			"platform":  platform(),
 			// PATCH /api/state leaves the drawings of symbols that it doesn't have.
 			"drawingsBySymbol": true,
-		}
-		// A page asks whether the folder it was loaded from is still this server's.
-		if dir := r.URL.Query().Get("dataDir"); dir != "" {
-			h["sameDataDir"] = instance.SameDir(dir, store.DataDir)
 		}
 		s.healthMu.Lock()
 		extras := append([]func(map[string]any){}, s.healthExtras...)

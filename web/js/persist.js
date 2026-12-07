@@ -25,7 +25,7 @@ function changes(sent, now, obj) {
   return Object.keys(out).length ? out : null;
 }
 
-/** patch is the PUT's body, or null when state is as it was in the snapshot `sent`. next is state's snapshot. */
+/** patch is the request's body, or null when state is as it was in the snapshot `sent`. next is state's snapshot. */
 export function changedKeys(sent, state) {
   const next = snapshot(state);
   const keys = changes(sent.keys, next.keys, state);
@@ -33,7 +33,7 @@ export function changedKeys(sent, state) {
   return { patch: keys || drawings ? { ...keys, ...(drawings && { drawings }) } : null, next };
 }
 
-// A PUT that failed may have reached the server all the same, so nobody knows what it has for these
+// A PATCH that failed may have reached the server all the same, so nobody knows what it has for these
 // keys. An empty text equals no value's JSON: they are sent again, whatever they are by then.
 function forget(sent, { drawings, ...keys }) {
   const blank = (obj) => Object.fromEntries(Object.keys(obj || {}).map((k) => [k, ""]));
@@ -41,13 +41,14 @@ function forget(sent, { drawings, ...keys }) {
 }
 
 /**
- * Throws when this page's changes can't go to the server that answered /api/health?dataDir=<the page's>.
- * It may have been started again since the page was loaded, with another data folder, whose lists aren't
- * this tab's, or as an earlier version, which doesn't merge drawings by symbol.
+ * Throws when this page's changes can't go to the server that answered /api/health. It may have been
+ * started again since the page was loaded, with another data folder, whose lists aren't this tab's, or as
+ * an earlier version, which doesn't merge drawings by symbol. dataDirId is the one from when the page was
+ * loaded.
  */
-export function checkServer(health) {
-  if (!health?.drawingsBySymbol) throw new Error("an earlier version of TradeCraft is running, which can't save from this page. Start the newer one again, or reload the page without these changes");
-  if (!health.sameDataDir) throw new Error(`TradeCraft now uses another data folder, ${health.dataDir}. Reload the page to see it`);
+export function checkServer(health, dataDirId) {
+  if (!health?.drawingsBySymbol || !health.dataDirId) throw new Error("an earlier version of TradeCraft is running, which can't save from this page. Start the newer one again, or reload the page without these changes");
+  if (health.dataDirId !== dataDirId) throw new Error(`TradeCraft now uses another data folder, ${health.dataDir}. Reload the page to see it`);
 }
 
 // A browser finishes a keepalive request after its page is gone, but refuses one when the bodies under
@@ -55,20 +56,22 @@ export function checkServer(health) {
 const KEEPALIVE_BYTES = 60000;
 
 /**
- * Sends the changes of one tab's state, one request (PUT) at a time, and tries again until a failed one works.
- *   ready()               resolves when the server can be given this state, and throws when not
- *   put(patch, keepalive) sends a patch
- *   onError(e)            a save failed. Called once for the edits made since the last time
+ * Sends the changes of one tab's state, one PATCH at a time, and tries again until a failed one works,
+ * first after `retry` ms and then after twice the last wait, up to `maxRetry`.
+ *   ready()                 resolves when the server can be given this state, and throws when not
+ *   patch(patch, keepalive) sends one
+ *   onError(e)              a save failed. Called once for the edits made since the last time
  */
 export class Saver {
-  constructor({ state, ready, put, onError, delay = 400, retry = 5000 }) {
-    Object.assign(this, { state, ready, put, onError, delay, retry });
-    this.sent = snapshot(state); // what the server has once the PUTs under way are done
-    this.dirty = false; // there may be changes that no PUT has
+  constructor({ state, ready, patch, onError, delay = 400, retry = 5000, maxRetry = 60000 }) {
+    Object.assign(this, { state, ready, patch, onError, delay, retry, maxRetry });
+    this.wait = retry; // before the next try, if one fails
+    this.sent = snapshot(state); // what the server has once the PATCHes under way are done
+    this.dirty = false; // there may be changes that no PATCH has
     this.saving = false;
     this.failing = false; // the last save failed, and its changes still wait
     this.told = false;
-    this.underway = { all: 0, keepaliveBytes: 0, others: 0 }; // PUTs
+    this.underway = { all: 0, keepaliveBytes: 0, others: 0 }; // PATCHes
   }
 
   /** Something in the state was changed. It is sent after a pause. */
@@ -83,12 +86,18 @@ export class Saver {
     this.sent.keys[key] = JSON.stringify(value);
   }
 
+  /** The page filled in defaults under these top-level keys that the server has to know. They are sent. */
+  unsaved(...keys) {
+    for (const k of keys) delete this.sent.keys[k];
+    this.changed();
+  }
+
   later(ms) {
     clearTimeout(this.timer);
     this.timer = setTimeout(() => this.save(), ms);
   }
 
-  /** Sends the changes now, or after the PUT that is under way. */
+  /** Sends the changes now, or after the PATCH that is under way. */
   async save() {
     if (!this.dirty || this.saving || this.underway.all) return;
     clearTimeout(this.timer);
@@ -112,6 +121,11 @@ export class Saver {
   /**
    * The page may be gone in a moment: sends the changes without waiting for anything. False when they
    * can still get lost, because saving fails or the browser drops the request with the page.
+   *
+   * This is the one place that sends a PATCH while another may be under way. The server takes them in the
+   * order in which it has read them, so if it reads a large first one more slowly than the second, and
+   * both have the same key, the older value stays. Preventing that takes numbered requests and a server
+   * that remembers them, for a window of milliseconds on one machine.
    */
   leave() {
     if (this.failing) this.save();
@@ -133,7 +147,7 @@ export class Saver {
     this.sent = next;
     count(1);
     try {
-      await this.put(patch, keepalive);
+      await this.patch(patch, keepalive);
     } catch (e) {
       this.sent = forget(this.sent, patch);
       this.dirty = true;
@@ -145,7 +159,8 @@ export class Saver {
 
   done(error) {
     this.failing = !!error && this.dirty;
-    if (this.dirty) this.later(error ? this.retry : 0);
+    if (this.dirty) this.later(error ? this.wait : 0);
+    this.wait = error ? Math.min(2 * this.wait, this.maxRetry) : this.retry;
     if (this.failing && !this.told) {
       this.told = true;
       this.onError(error);

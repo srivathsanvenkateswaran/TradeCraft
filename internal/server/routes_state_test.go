@@ -11,6 +11,7 @@ import (
 	"testing/fstest"
 
 	"tradecraft/internal/alerts"
+	"tradecraft/internal/instance"
 	"tradecraft/internal/server"
 	"tradecraft/internal/state"
 	"tradecraft/internal/store"
@@ -45,8 +46,7 @@ func TestStateRoutes(t *testing.T) {
 }
 
 // The browser saves with PATCH, which an earlier TradeCraft doesn't have: its PUT would replace all
-// drawings by the few that are sent. /api/health says the same in advance, and whether the browser's data
-// folder is still the server's.
+// drawings by the few that are sent. /api/health says the same in advance, and which data folder it has.
 func TestWhatTheBrowserAsksBeforeItSaves(t *testing.T) {
 	_, do := testServer(t)
 	for _, body := range []string{`{"drawings":{"A":[]},"layout":"4"}`, `{"drawings":{"B":[]}}`} {
@@ -59,20 +59,16 @@ func TestWhatTheBrowserAsksBeforeItSaves(t *testing.T) {
 		t.Errorf("%s", got)
 	}
 
-	link := filepath.Join(t.TempDir(), "link")
-	if err := os.Symlink(store.DataDir, link); err != nil {
-		t.Logf("no symlinks here: %v", err)
-		link = store.DataDir
+	var h struct {
+		DrawingsBySymbol bool
+		DataDirID        string
 	}
-	for dir, want := range map[string]any{"": nil, store.DataDir: true, link: true, t.TempDir(): false, filepath.Join(link, "gone"): false} {
-		path := "/api/health"
-		if dir != "" {
-			path += "?dataDir=" + url.QueryEscape(dir)
-		}
-		var h map[string]any
-		if _, b := do("GET", path, ""); json.Unmarshal(b, &h) != nil || h["drawingsBySymbol"] != true || h["sameDataDir"] != want {
-			t.Errorf("%s: %s", path, b)
-		}
+	if _, b := do("GET", "/api/health", ""); json.Unmarshal(b, &h) != nil || !h.DrawingsBySymbol || h.DataDirID != instance.DirID(store.DataDir) {
+		t.Errorf("%s", b)
+	}
+	// Any web page can send this, so the server must not look at a path from it.
+	if _, b := do("GET", "/api/health?dataDir="+url.QueryEscape(store.DataDir), ""); strings.Contains(string(b), "sameDataDir") {
+		t.Errorf("%s", b)
 	}
 }
 
