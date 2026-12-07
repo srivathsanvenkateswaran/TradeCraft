@@ -16,42 +16,77 @@ import (
 // ErrRaised is Start's error when the folder's writer has brought its window forward.
 var ErrRaised = errors.New("another TradeCraft window came forward")
 
-// raiseWait is how long the writer gets to answer. Tests shorten it.
-var raiseWait = 2 * time.Second
+// ErrHeadless is in Start's error, with the *instance.Held, when the writer answered that it has no window:
+// a headless tradecraft server.
+var ErrHeadless = errors.New("TradeCraft is running on this data folder without a window")
+
+// headless is the *instance.Held of a writer without a window. Its text is the Held's.
+type headless struct{ *instance.Held }
+
+func (h headless) Unwrap() []error { return []error{h.Held, ErrHeadless} }
+
+// Tests shorten these.
+var (
+	raiseWait = 2 * time.Second // how long the writer gets to answer
+	// startWait is how long a writer that has written no record yet gets to write one. A starting app takes the
+	// lock first and writes the record once it listens, and in between it may load the user's custom
+	// indicators for many seconds. Two launches close together must not end with two windows.
+	startWait = 30 * time.Second
+	pollEvery = 100 * time.Millisecond
+)
 
 // client never goes through a proxy: the writer is on this machine.
 var client = &http.Client{Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true}}
 
 // Start makes this process the writer of dataDir. When another process is, it asks that one to bring its
-// window forward: ErrRaised when it did, the *instance.Held when it has no window or didn't answer. Other
-// errors are instance.Acquire's.
+// window forward: ErrRaised when it did, the *instance.Held when it has no window or didn't answer. The error
+// is also ErrHeadless when the writer said it has no window. Other errors are instance.Acquire's.
+//
+// A writer that hasn't written its record is waited for, up to startWait, by which time it is either
+// running or hangs.
 func Start(dataDir string) (*instance.Writer, error) {
-	w, err := instance.Acquire(dataDir)
-	var held *instance.Held
-	if !errors.As(err, &held) || !held.Known {
-		return w, err
+	began := time.Now()
+	for {
+		w, err := instance.Acquire(dataDir) // which waits two seconds for a record
+		var held *instance.Held
+		if !errors.As(err, &held) {
+			return w, err
+		}
+		if !held.Known {
+			if time.Since(began) < startWait {
+				time.Sleep(pollEvery)
+				continue
+			}
+			return nil, held
+		}
+		switch raise(held.Info) {
+		case http.StatusOK:
+			return nil, ErrRaised
+		case http.StatusConflict:
+			return nil, headless{held}
+		}
+		return nil, held
 	}
-	if raise(held.Info.URL) {
-		return nil, ErrRaised
-	}
-	return nil, held
 }
 
-// raise sends POST /api/raise to the TradeCraft at base. A desktop app answers 200 once it has the
-// request; a headless server answers 409, and a build from before the route 404.
-func raise(base string) bool {
+// raise sends POST /api/raise to the TradeCraft that info describes and returns the answer's status, 0 for
+// none. A desktop app answers 200 once it has the request; a headless server answers 409, and a build from
+// before the route 404.
+func raise(info instance.Info) int {
+	// On Windows the other process may take the foreground only when this one, which has it, allows it.
+	allowForeground(info.PID)
 	ctx, cancel := context.WithTimeout(context.Background(), raiseWait)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/api/raise", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, info.URL+"/api/raise", nil)
 	if err != nil {
-		return false
+		return 0
 	}
 	req.Header.Set("x-qt", "1") // the server takes no write without it
 	res, err := client.Do(req)
 	if err != nil {
-		return false
+		return 0
 	}
 	defer res.Body.Close()
 	io.Copy(io.Discard, io.LimitReader(res.Body, 4<<10))
-	return res.StatusCode == http.StatusOK
+	return res.StatusCode
 }

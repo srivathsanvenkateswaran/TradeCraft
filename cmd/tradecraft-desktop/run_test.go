@@ -6,6 +6,7 @@ import (
 	"errors"
 	"image"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -40,6 +41,14 @@ func (offlineData) Quotes(context.Context, []string) (map[string]shell.Quote, er
 }
 func (offlineData) Sources(context.Context) (map[string]shell.Source, error) { return nil, errOffline }
 
+// slowData is offlineData whose loads take until they are cancelled, so they wake nobody.
+type slowData struct{ offlineData }
+
+func (slowData) Candles(ctx context.Context, _, _ string, _ int) (series.Chart, error) {
+	<-ctx.Done()
+	return series.Chart{}, ctx.Err()
+}
+
 // tempHome is a home in a temp folder, as -home makes it but without QT_DATA_DIR.
 func tempHome(t *testing.T) paths.Home {
 	t.Helper()
@@ -72,7 +81,7 @@ func post(t *testing.T, url string) (int, string) {
 func TestStopOrder(t *testing.T) {
 	home := tempHome(t)
 	var wakes atomic.Int32
-	d, err := launch(home, 0, offlineData{}, func() { wakes.Add(1) })
+	d, err := launch(home, 0, slowData{}, func() { wakes.Add(1) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,13 +93,15 @@ func TestStopOrder(t *testing.T) {
 	if serves, err := instance.Serves(context.Background(), info.URL, home.DataDir, 5*time.Second); err != nil || !serves {
 		t.Fatalf("the server at %s doesn't serve the folder: %v", info.URL, err)
 	}
-	before := wakes.Load()
+	if n := wakes.Load(); n != 0 {
+		t.Fatalf("the window was woken %d times before the raise", n)
+	}
 	if code, body := post(t, info.URL+"/api/raise"); code != 200 || !strings.Contains(body, `"ok":true`) {
 		t.Errorf("POST /api/raise: %d %s", code, body)
 	}
-	// The first load, which fails at once, wakes the window as well.
-	if !d.raise.Pending() || wakes.Load() <= before {
-		t.Error("the raise didn't reach the window")
+	// The load never ends, so the raise is all that wakes the window.
+	if n := wakes.Load(); !d.raise.Pending() || n == 0 {
+		t.Errorf("the raise didn't reach the window: pending false or %d wakes", n)
 	}
 	if _, err := single.Start(home.DataDir); !errors.Is(err, single.ErrRaised) {
 		t.Errorf("a second launch: %v, want ErrRaised", err)
@@ -239,4 +250,78 @@ func TestALaunchBesideAServerWritesNothing(t *testing.T) {
 	if after := files(t, home.Root); !reflect.DeepEqual(after, before) {
 		t.Errorf("the launch changed the folder:\n%v\nwas\n%v", after, before)
 	}
+}
+
+// A stop that hangs after a quit ends the process once stopLimit has passed. One that finishes doesn't.
+func TestAHungStopEndsTheProcess(t *testing.T) {
+	old := stopLimit
+	stopLimit = 200 * time.Millisecond
+	t.Cleanup(func() { stopLimit = old })
+	var logged strings.Builder
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	for _, finishes := range []bool{false, true} {
+		home := tempHome(t)
+		d, err := launch(home, 0, slowData{}, func() {})
+		if err != nil {
+			t.Fatal(err)
+		}
+		exited := make(chan int, 1)
+		d.exit = func(code int) { exited <- code }
+		d.askToQuit()
+		if finishes {
+			if err := d.close(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		select {
+		case code := <-exited:
+			if finishes || code != 1 {
+				t.Errorf("finishes %v: the watchdog ended the process with %d", finishes, code)
+			}
+		case <-time.After(3 * stopLimit):
+			if !finishes {
+				t.Error("a stop that hangs wasn't ended")
+			}
+		}
+		if !finishes {
+			d.close()
+		}
+	}
+	if !strings.Contains(logged.String(), "didn't stop within") {
+		t.Errorf("the watchdog said %q", logged.String())
+	}
+}
+
+// A panic in the window's goroutine stops the app in order before it goes on.
+func TestAPanicStopsTheAppFirst(t *testing.T) {
+	home := tempHome(t)
+	d, err := launch(home, 0, slowData{}, func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logged strings.Builder
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	d.shell.SetWindow(image.Pt(1000, 700), "windowed")
+	got := make(chan any, 1)
+	go func() {
+		defer func() { got <- recover() }()
+		defer d.closeOnPanic()
+		panic("in a frame")
+	}()
+	if p := <-got; p != "in a frame" {
+		t.Errorf("the panic that went on is %v", p)
+	}
+	if !strings.Contains(logged.String(), "in a frame") {
+		t.Errorf("logged %q", logged.String())
+	}
+	if _, err := os.Stat(filepath.Join(home.DataDir, prefsName)); err != nil {
+		t.Errorf("desktop.json: %v", err)
+	}
+	w, err := instance.TryAcquire(home.DataDir)
+	if err != nil {
+		t.Fatalf("the folder isn't free: %v", err)
+	}
+	w.Release()
 }

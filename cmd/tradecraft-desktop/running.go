@@ -34,9 +34,9 @@ const (
 const runningText = "TradeCraft is already running as a server on this data folder."
 
 // runRunning shows the window for a data folder that another process writes and that has no window to bring
-// forward: a headless tradecraft server, or a process that didn't answer. It never starts a second writer. It
-// ends the process with status 1, as the server does when it finds the folder taken.
-func runRunning(held *instance.Held) {
+// forward: a headless tradecraft server (headless), or a process that didn't answer. It never starts a second
+// writer. It ends the process with status 1, as the server does when it finds the folder taken.
+func runRunning(held *instance.Held, headless bool) {
 	fmt.Fprintln(os.Stderr, held)
 	go func() {
 		w := new(app.Window)
@@ -47,7 +47,7 @@ func runRunning(held *instance.Held) {
 			app.MaxSize(unit.Dp(runningW), unit.Dp(runningH)),
 		}
 		w.Option(size...)
-		v := newRunning(held, server.OpenBrowser)
+		v := newRunning(held, headless, server.OpenBrowser)
 		var ops op.Ops
 		for {
 			switch e := w.Event().(type) {
@@ -75,17 +75,18 @@ type running struct {
 	open, quit kit.Button
 }
 
-// newRunning is the window for held. openURL opens a page in the browser.
-func newRunning(held *instance.Held, openURL func(string)) *running {
+// newRunning is the window for held. headless is whether the writer said it has no window (single.ErrHeadless).
+// openURL opens a page in the browser.
+func newRunning(held *instance.Held, headless bool, openURL func(string)) *running {
 	shaper := text.NewShaper(text.NoSystemFonts(), text.WithCollection(fonts.Collection()))
 	r := &running{th: kit.NewTheme(theme.Dark, shaper), openURL: openURL}
 	r.open = kit.Button{Kind: kit.Primary, Label: "Open in browser"}
 	r.quit = kit.Button{Kind: kit.Plain, Label: "Quit"}
-	if held.Known && held.Locked {
+	if headless {
 		r.text, r.url = runningText, held.Info.PageURL()
 	} else {
-		// A process that hasn't said where it is, or a TradeCraft from before the lock: Held's own words,
-		// which name the URL when there is one.
+		// A process that hasn't said where it is or didn't answer, or a TradeCraft from before the lock:
+		// Held's own words, which name the URL when there is one.
 		r.text = sentence(held.Error())
 		if held.Known {
 			r.url = held.Info.PageURL()

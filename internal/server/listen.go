@@ -8,11 +8,11 @@ import (
 	"strings"
 )
 
-// Listen takes the first free port from start, trying up to tries more. It returns the port it got (the
-// system's pick for start 0).
+// Listen takes the first free port from start, trying up to tries more but none past 65535. It returns the port
+// it got (the system's pick for start 0).
 func Listen(host string, start, tries int) (net.Listener, int, error) {
 	var last error
-	for p := start; p <= start+tries; p++ {
+	for p := start; p <= min(start+tries, 65535); p++ {
 		ln, err := net.Listen("tcp", net.JoinHostPort(host, strconv.Itoa(p)))
 		if err == nil {
 			if a, ok := ln.Addr().(*net.TCPAddr); ok {

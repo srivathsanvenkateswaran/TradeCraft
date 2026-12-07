@@ -86,11 +86,18 @@ func TestStartWithAWindowlessHolder(t *testing.T) {
 	if !held.Known || !held.Locked || held.Info.URL != url {
 		t.Errorf("Held %+v, want the holder's record with %s", held, url)
 	}
+	if !errors.Is(err, ErrHeadless) {
+		t.Error("a 409 isn't ErrHeadless")
+	}
+	if err.Error() != held.Error() {
+		t.Errorf("the error says %q, want the Held's %q", err, held)
+	}
 }
 
 // A holder that has written no record (a tradecraft-cli, or an app that is starting or hangs) can't be
 // asked. Start says so once Acquire has waited for a record.
 func TestStartWithASilentHolder(t *testing.T) {
+	short(t, &startWait, 500*time.Millisecond)
 	dir := t.TempDir()
 	hold(t, dir, nil)
 	began := time.Now()
@@ -106,9 +113,7 @@ func TestStartWithASilentHolder(t *testing.T) {
 
 // A holder that takes the connection and doesn't answer is given raiseWait.
 func TestStartWithAHolderThatHangs(t *testing.T) {
-	old := raiseWait
-	raiseWait = 200 * time.Millisecond
-	t.Cleanup(func() { raiseWait = old })
+	short(t, &raiseWait, 200*time.Millisecond)
 	dir := t.TempDir()
 	release := make(chan struct{})
 	hold(t, dir, func(w http.ResponseWriter, r *http.Request) { <-release })
@@ -117,5 +122,44 @@ func TestStartWithAHolderThatHangs(t *testing.T) {
 	var held *instance.Held
 	if !errors.As(err, &held) || !held.Known {
 		t.Fatalf("Start: %v, want *instance.Held with the record", err)
+	}
+	if errors.Is(err, ErrHeadless) {
+		t.Error("a holder that didn't answer is called headless")
+	}
+}
+
+// short sets *v to d for the test.
+func short(t *testing.T, v *time.Duration, d time.Duration) {
+	old := *v
+	*v = d
+	t.Cleanup(func() { *v = old })
+}
+
+// A launch while the first one is still starting (it holds the lock and loads custom indicators before it
+// writes its record) waits for the record and raises the first window, instead of saying the folder is taken.
+func TestStartWaitsForAStartingWriter(t *testing.T) {
+	dir := t.TempDir()
+	holder, err := instance.Acquire(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(holder.Release)
+	var raises atomic.Int32
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raises.Add(1)
+		w.Write([]byte(`{"ok":true}`))
+	}))
+	t.Cleanup(ts.Close)
+	const slow = 3 * time.Second // longer than instance.Acquire waits for a record
+	announced := time.AfterFunc(slow, func() { holder.Announce(instance.Info{URL: ts.URL, DataDir: dir}) })
+	defer announced.Stop()
+
+	began := time.Now()
+	_, err = Start(dir)
+	if !errors.Is(err, ErrRaised) || raises.Load() != 1 {
+		t.Fatalf("Start: %v after %v and %d raises, want ErrRaised once the record is there", err, time.Since(began), raises.Load())
+	}
+	if d := time.Since(began); d < slow {
+		t.Errorf("Start was done after %v, before the record", d)
 	}
 }

@@ -17,10 +17,10 @@ func heldBy(url string) *instance.Held {
 }
 
 // openRunning lays the window out at its size, 1×.
-func openRunning(t *testing.T, held *instance.Held) (w *kittest.Window, opened *[]string, done *bool) {
+func openRunning(t *testing.T, held *instance.Held, headless bool) (w *kittest.Window, opened *[]string, done *bool) {
 	t.Helper()
 	opened, done = new([]string), new(bool)
-	v := newRunning(held, func(url string) { *opened = append(*opened, url) })
+	v := newRunning(held, headless, func(url string) { *opened = append(*opened, url) })
 	w = kittest.New(t, image.Pt(runningW, runningH), 1, func(gtx layout.Context) {
 		if v.Layout(gtx) {
 			*done = true
@@ -40,7 +40,7 @@ func click(t *testing.T, w *kittest.Window, button string) {
 }
 
 func TestRunningWindowOpensTheServersPage(t *testing.T) {
-	w, opened, done := openRunning(t, heldBy("http://127.0.0.1:3790"))
+	w, opened, done := openRunning(t, heldBy("http://127.0.0.1:3790"), true)
 	for _, s := range []string{runningText, "http://localhost:3790"} {
 		r, ok := w.Find(s)
 		if !ok {
@@ -65,7 +65,7 @@ func TestRunningWindowOpensTheServersPage(t *testing.T) {
 }
 
 func TestRunningWindowQuits(t *testing.T) {
-	w, opened, done := openRunning(t, heldBy("http://127.0.0.1:3790"))
+	w, opened, done := openRunning(t, heldBy("http://127.0.0.1:3790"), true)
 	click(t, w, "Quit")
 	if !*done || len(*opened) != 0 {
 		t.Errorf("Quit: done %v, opened %v", *done, *opened)
@@ -85,7 +85,7 @@ func TestRunningWindowWithoutARecord(t *testing.T) {
 	if !errors.As(err, &held) || held.Known {
 		t.Fatalf("TryAcquire: %v", err)
 	}
-	w, _, _ := openRunning(t, held)
+	w, _, _ := openRunning(t, held, false)
 	if _, ok := w.FindButton("Open in browser"); ok {
 		t.Error("Open in browser without a URL")
 	}
@@ -95,5 +95,23 @@ func TestRunningWindowWithoutARecord(t *testing.T) {
 	want := "Another TradeCraft process is using " + dir + "."
 	if _, ok := w.Find(want); !ok {
 		t.Errorf("%q isn't shown: %v", want, w.Texts())
+	}
+}
+
+// A writer whose record is there but that didn't answer the raise isn't called a server: the window says what
+// Acquire found, and the page can still be opened.
+func TestRunningWindowWithAWriterThatDidntAnswer(t *testing.T) {
+	held := heldBy("http://127.0.0.1:3790")
+	w, opened, done := openRunning(t, held, false)
+	if _, ok := w.Find(runningText); ok {
+		t.Error("it says the writer is a server")
+	}
+	want := sentence(held.Error())
+	if _, ok := w.Find(want); !ok {
+		t.Errorf("%q isn't shown: %v", want, w.Texts())
+	}
+	click(t, w, "Open in browser")
+	if len(*opened) != 1 || (*opened)[0] != "http://localhost:3790" || !*done {
+		t.Errorf("Open in browser opened %v and the window is done: %v", *opened, *done)
 	}
 }

@@ -10,6 +10,8 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"runtime/debug"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -53,7 +55,7 @@ func runShell(o *options) error {
 	case errors.Is(err, single.ErrRaised):
 		return nil
 	case errors.As(err, &held):
-		runRunning(held) // doesn't return
+		runRunning(held, errors.Is(err, single.ErrHeadless)) // doesn't return
 	case err != nil:
 		if home.DataDirFromEnv {
 			err = fmt.Errorf("%w (QT_DATA_DIR is set to this folder)", err)
@@ -73,6 +75,7 @@ func runShell(o *options) error {
 	}()
 
 	go func() {
+		defer d.closeOnPanic()
 		w.Option(windowOptions(d.shell)...)
 		err := runWindow(w, d)
 		if cerr := d.close(); err == nil {
@@ -99,7 +102,19 @@ type desktop struct {
 	raise raiser
 	quit  atomic.Bool
 	wake  func()
+
+	watchdog sync.Once
+	stopped  chan struct{}  // closed when close has stopped everything
+	exit     func(code int) // os.Exit; tests replace it
 }
+
+// stopLimit is how long the app may take to stop once it was asked to quit or its window has gone, before
+// the watchdog ends the process. Server.Stop gives requests and the alert checker two seconds, and saving the
+// state takes far less; a stop that takes longer hangs.
+var stopLimit = 10 * time.Second
+
+// rewake is how often a request that the window loop hasn't read yet wakes the window again.
+const rewake = 100 * time.Millisecond
 
 // launch makes this process the writer of home's data folder and starts everything but the window on it.
 // When another process writes the folder, the error is single.Start's: single.ErrRaised when its window
@@ -128,7 +143,7 @@ func open(home paths.Home, writer *instance.Writer, port int, data shell.Data, w
 		writer.Release()
 		return nil, err
 	}
-	d := &desktop{writer: writer, wake: wake}
+	d := &desktop{writer: writer, wake: wake, stopped: make(chan struct{}), exit: os.Exit}
 	d.raise.wake = wake
 	// New starts the alert checker: alerts are evaluated by this process, the folder's writer, and no other.
 	d.srv = server.New(server.Config{
@@ -155,10 +170,51 @@ func open(home paths.Home, writer *instance.Writer, port int, data shell.Data, w
 	return d, nil
 }
 
-// askToQuit asks the window loop to end. It may be called on any goroutine and doesn't block.
+// closeOnPanic is deferred by the window's goroutine: a panic in a frame still stops the app in order, so
+// that the last changes are saved and the folder is free for the next launch. The panic goes on after that,
+// with its stack logged first, since the one it ends with is this function's.
+func (d *desktop) closeOnPanic() {
+	p := recover()
+	if p == nil {
+		return
+	}
+	log.Printf("panic: %v\n%s", p, debug.Stack())
+	d.close()
+	panic(p)
+}
+
+// askToQuit asks the window loop to end. It may be called on any goroutine and doesn't block. From here the
+// app has stopLimit to stop.
 func (d *desktop) askToQuit() {
+	d.startWatchdog()
 	d.quit.Store(true)
 	d.wake()
+}
+
+// startWatchdog ends the process if close hasn't finished within stopLimit. Only the first call counts.
+func (d *desktop) startWatchdog() {
+	d.watchdog.Do(func() {
+		within := stopLimit
+		go func() {
+			limit := time.After(within)
+			tick := time.NewTicker(rewake)
+			defer tick.Stop()
+			for {
+				select {
+				case <-d.stopped:
+					return
+				case <-tick.C:
+					if d.quitting() {
+						d.wake() // until the loop has seen it: see runWindow
+					}
+				case <-limit:
+					log.Printf("TradeCraft didn't stop within %v and ends now; its last changes may not be saved", within)
+					d.exit(1)
+					return
+				}
+			}
+		}()
+	})
 }
 
 // quitting is whether askToQuit was called.
@@ -167,6 +223,8 @@ func (d *desktop) quitting() bool { return d.quit.Load() }
 // close stops the app: first the shell, the last thing besides the server that changes the state, then the
 // server, which saves the state and frees the folder (Server.Stop's order).
 func (d *desktop) close() error {
+	d.startWatchdog()
+	defer close(d.stopped)
 	d.shell.Close()
 	return d.srv.Stop(d.hs, d.writer)
 }
@@ -191,8 +249,10 @@ func windowOptions(sh *shell.Shell) []app.Option {
 // runWindow is the window's event loop. It returns when the window is closed or when askToQuit was called.
 // Pinches go to the shell from the hook's own thread.
 //
-// Window.Invalidate always brings an event, also for a window that is minimized and draws no frames, so the
-// requests of the server and of the quit hook are looked at after every event.
+// The requests of the server and of the quit hook are looked at after every event, not only after a frame: a
+// minimized window draws none. In Gio v0.10.3 Window.Invalidate delivers an event of its own, also to a
+// minimized window, unless it thinks one is on its way. A wake that comes just as the loop has read the last
+// event can be dropped that way, so a request wakes the window again every rewake until the loop has read it.
 func runWindow(w *app.Window, d *desktop) error {
 	var ops op.Ops
 	var view uintptr

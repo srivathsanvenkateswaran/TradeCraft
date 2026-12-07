@@ -1,6 +1,9 @@
 package main
 
-import "sync/atomic"
+import (
+	"sync/atomic"
+	"time"
+)
 
 // raiser is server.Config.Raise for a window. Raise is called on the server's goroutine when a second launch
 // on the same data folder asks for the window: it leaves the request for the window loop and wakes it. The
@@ -10,10 +13,20 @@ type raiser struct {
 	wake    func() // the window's Invalidate
 }
 
-// Raise asks the window loop to bring the window forward. It is true: the loop does it at its next event.
+// Raise asks the window loop to bring the window forward. It is true: the loop does it at its next event. Until
+// the loop has read the request it wakes the window again every rewake, for up to two seconds (see runWindow).
 func (r *raiser) Raise() bool {
 	r.pending.Store(true)
 	r.wake()
+	go func() {
+		for range 20 {
+			time.Sleep(rewake)
+			if !r.pending.Load() {
+				return
+			}
+			r.wake()
+		}
+	}()
 	return true
 }
 

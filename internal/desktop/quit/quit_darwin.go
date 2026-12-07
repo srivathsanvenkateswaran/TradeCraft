@@ -17,6 +17,7 @@ package quit
 #import <objc/message.h>
 
 extern void tcQuitAsked(void);
+extern void tcQuitNotHooked(char *cls);
 
 static NSApplicationTerminateReply tcShouldTerminate(id self, SEL _cmd, NSApplication *app) {
 	tcQuitAsked();
@@ -33,7 +34,12 @@ static int tcAddQuitHook(Class cls) {
 static void tcHookApp(void) {
 	dispatch_async(dispatch_get_main_queue(), ^{
 		id del = NSApp.delegate;
-		if (del == nil || !tcAddQuitHook([del class])) {
+		if (del == nil) {
+			tcQuitNotHooked("");
+			return;
+		}
+		if (!tcAddQuitHook([del class])) {
+			tcQuitNotHooked((char *)class_getName([del class]));
 			return;
 		}
 		[NSApp setDelegate:nil];
@@ -55,10 +61,33 @@ static long tcTryHook(void) {
 	id obj = [[cls alloc] init];
 	return (long)((NSApplicationTerminateReply (*)(id, SEL, id))objc_msgSend)(obj, @selector(applicationShouldTerminate:), nil);
 }
+// tcOwnsMethod is 1 when the class named cls implements sel itself, 0 when it doesn't, -1 when there is no
+// such class.
+static int tcOwnsMethod(const char *cls, const char *sel) {
+	Class c = objc_getClass(cls);
+	if (c == nil) {
+		return -1;
+	}
+	SEL s = sel_registerName(sel);
+	unsigned int n = 0;
+	Method *ms = class_copyMethodList(c, &n);
+	int own = 0;
+	for (unsigned int i = 0; i < n; i++) {
+		if (method_getName(ms[i]) == s) {
+			own = 1;
+		}
+	}
+	free(ms);
+	return own;
+}
 */
 import "C"
 
-import "sync"
+import (
+	"log"
+	"sync"
+	"unsafe"
+)
 
 var (
 	mu     sync.Mutex
@@ -76,6 +105,15 @@ func tcQuitAsked() {
 	}
 }
 
+//export tcQuitNotHooked
+func tcQuitNotHooked(cls *C.char) {
+	if name := C.GoString(cls); name != "" {
+		log.Printf("quitting from the menu ends TradeCraft without saving its last changes: %s has an applicationShouldTerminate: of its own", name)
+	} else {
+		log.Print("quitting from the menu ends TradeCraft without saving its last changes: the application has no delegate to hook")
+	}
+}
+
 // Hook has f called, on the main thread, when the user quits the app. f must not block: it asks the window
 // loop to stop, and the process exits when it has. Call it before app.Main; a later call replaces f.
 func Hook(f func()) {
@@ -90,3 +128,11 @@ const later = C.NSTerminateLater
 
 // tryHook is tcTryHook, for the test.
 func tryHook() int { return int(C.tcTryHook()) }
+
+// ownsMethod is tcOwnsMethod, for the test.
+func ownsMethod(cls, sel string) int {
+	c, s := C.CString(cls), C.CString(sel)
+	defer C.free(unsafe.Pointer(c))
+	defer C.free(unsafe.Pointer(s))
+	return int(C.tcOwnsMethod(c, s))
+}
