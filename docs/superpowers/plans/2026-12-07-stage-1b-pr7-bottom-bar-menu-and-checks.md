@@ -4,20 +4,22 @@
 
 **Goal:** Finish the shell: TradingView's bottom bar (range tabs, Go to, clock, and the `%`, `log` and `auto` toggles), the Settings dialog, the macOS menu bar, a measurement of the whole shell against 1a's limits, and the checklist the owner runs on macOS and Windows.
 
-**Architecture:** The bottom bar is a strip of the shell built from kit buttons; its actions are the ones the chart and the state already have, plus two chart methods to show a time range and to go to a date. `internal/desktop/macmenu` is a small cgo package (a no-op elsewhere) that installs an `NSMenu` and calls back into Go. The measurements reuse 1a's hooks, pointed at the shell.
+**Architecture:** The bottom bar is a strip of the shell built from kit buttons; its actions are the ones the chart and the state already have, plus two chart methods to show a time range and to go to a date. `internal/desktop/macmenu` is a small cgo package (a no-op elsewhere) that installs an `NSMenu` and calls back into Go. The shell doesn't import it: the shell has its own list of commands (`shell.Command`, `Shell.Do`, `Shell.Enabled`), and `cmd/tradecraft-desktop` connects the menu to them, so the shell stays free of cgo and builds for the browser. The measurements reuse 1a's hooks, pointed at the shell.
 
 **Tech Stack:** Go 1.27.1, `gioui.org v0.10.3`, cgo with AppKit on macOS only, the kit.
 
-**Spec:** design "UI building blocks" (macOS menu bar, shortcuts), "Stages / 1b" (bottom bar, exit checklist), "Go/no-go on Gio", "Testing" (performance); TradingView spec section 4 ("Bottom bar", "Price-scale menu"), section 3 (modifier table), gap 23; `web/js/app.js` `openSettings`. Overview: `2026-12-07-stage-1b-overview.md`.
+**Spec:** parity design "How it is built" (the macOS menu bar is native only) and "Exactly like TradingView"; `docs/superpowers/specs/tradingview-ui-measurements.md`; desktop design "UI building blocks" (macOS menu bar, shortcuts), "Stages / 1b" (bottom bar, exit checklist), "Go/no-go on Gio", "Testing" (performance); TradingView spec section 4 ("Bottom bar", "Price-scale menu"), section 3 (modifier table), gap 23; `web/js/app.js` `openSettings`. Overview: `2026-12-07-stage-1b-overview.md`.
 
 ## Global Constraints
 
-The overview's Global Constraints apply. For this PR in particular:
+The overview's Global Constraints and its "Measuring and comparing" section apply. For this PR in particular:
+
+- The shell's import rule (PR 3) holds: nothing in `internal/desktop/shell` imports `internal/desktop/macmenu`, `os` or `internal/paths`. `build/wasm-imports.sh` stays silent and the `wasm` job green.
 
 - Branch `desktop/stage-1b-7-bottom-bar`, cut from `desktop/stage-1b-6-indicators`. Tasks 46 to 49 need PR 3; Task 50 needs PR 3; Task 51 needs every earlier PR.
 - The bottom bar's clock is the one thing in the shell that changes with time alone. It may ask for one frame a second only while the chart is live (a countdown is showing or a feed is streaming) and one a minute otherwise.
 - Nothing in `macmenu` runs on Windows or Linux, and the Windows build stays free of cgo.
-- Values marked (P) are proposed here because the spec records none; Task 52 puts each before the owner.
+- A value marked (browser) or (P) holds only until the task's first step has measured TradingView's. PR 2 measured the bottom bar's height (38 dp and a 1 dp line above) and the range tabs' intervals; they are in the measurements file.
 - Tasks 46 to 49 suit a UI-focused implementer.
 
 ## Review Focus
@@ -51,9 +53,11 @@ type rangeTab struct {
 var rangeTabs []rangeTab
 ```
 
-The bar is under the chart and as wide as the chart; the side panel runs beside both. Height 38 dp (P), `Bg` fill, a 1 dp `Border` line on top. At its left the range tabs as text buttons in Small (hover `Hover`, radius 4, padding 0 8), then the Go to button (Task 47). At its right the clock, then the toggles (Task 48).
+**Step 1 measures** TradingView's bottom bar, both themes: a range tab (padding, radius, text size, weight and colour; hovered, pressed, and whether the one last clicked stays marked), the gap between tabs, each tab's tooltip, the separator before Go to; the clock (text, size, colour, whether it always shows seconds, what a click on it opens and the entries of that menu); the bar's padding at both ends; what the bar does at 600 px. Under "Bottom bar".
 
-Range tabs, as TradingView's (spec section 4). The spec records the `5Y` tooltip; the other intervals and tooltips are TradingView's as far as known and are in Task 52's list to confirm:
+The bar is under the chart and as wide as the chart; the side panel runs beside both. Height 38 dp and a 1 dp `Border` line on top (measured), `Bg` fill. At its left the range tabs as text buttons, then the Go to button (Task 47). At its right the clock, then the toggles (Task 48).
+
+Range tabs, as TradingView's. The intervals are measured; the tooltips are TradingView's as far as known until Step 1 has read each:
 
 | Tab | Interval | Tooltip | From |
 |---|---|---|---|
@@ -69,9 +73,10 @@ Range tabs, as TradingView's (spec section 4). The spec records the `5Y` tooltip
 
 A click writes the interval (`setTf`), loads at least as many bars as the range needs (the range divided by the interval, plus 10%, at least the settings' count, at most `series.MaxBars`), and calls `ShowTimeRange(from, now)` when the load is applied. When the first bar is later than `from`, the view starts at the first bar.
 
-The clock: `HH:MM:SS` and the zone as `UTC+5:30` (`UTC` alone for no offset), in Small `Muted`, in local time, or in UTC when the settings say so. While the chart is live it shows seconds and the bar asks for a frame at the next second; otherwise it shows `HH:MM` and asks for a frame at the next minute. TradingView's clock always shows seconds; the overview lists this under the decisions.
+The clock: `HH:MM:SS` and the zone as `UTC+5:30` (`UTC` alone for no offset), in local time, or in UTC when the settings say so. While the chart is live it shows seconds and the bar asks for a frame at the next second; otherwise it shows `HH:MM` and asks for a frame at the next minute. TradingView's clock always shows seconds; the overview lists this under the decisions, because both designs forbid frames in an idle window. A click on the clock opens a menu, as TradingView's does: TradingView lists the world's time zones, 1b lists the two the time axis can use, `UTC` and `Local time`, the current one picked; picking writes `settings.utc`.
 
-- [ ] **Step 1: Write the failing tests:** chart: `TestShowTimeRange` (bars one hour apart: a range of the last 100 hours shows about 100 bars with the last at the right; a `from` before the first bar starts at the first; called before the first layout it replaces the default 160-bar view); shell: `TestRangeTabsTable` (the nine labels in order, each interval parses with `series.ParseTf`), `TestRangeFrom` (with a fixed clock: `1M` is one calendar month back; `YTD` is 1 January 00:00 local; `All` is zero), `TestClickingARange` (`5Y`: the state's `tf` is `1W`, the load asked for at least 287 bars, the chart shows the bars since five years ago), `TestARangeLongerThanTheData` (the fake has 52 weekly bars: all 52 are in view and no toast), `TestRangeTooltips`, `TestClockFormat` (`11:21:03 UTC+5:30`; `11:21 UTC` when not live and in UTC), `TestClockFrames` (live: `Wakeup` is the next whole second; not live: the next whole minute), `TestBottomBarLayout` (38 dp high, as wide as the chart).
+- [ ] **Step 1: Measure** what the paragraph above lists.
+- [ ] **Step 1b: Write the failing tests:** chart: `TestShowTimeRange` (bars one hour apart: a range of the last 100 hours shows about 100 bars with the last at the right; a `from` before the first bar starts at the first; called before the first layout it replaces the default 160-bar view); shell: `TestRangeTabsTable` (the nine labels in order, each interval parses with `series.ParseTf`), `TestRangeFrom` (with a fixed clock: `1M` is one calendar month back; `YTD` is 1 January 00:00 local; `All` is zero), `TestClickingARange` (`5Y`: the state's `tf` is `1W`, the load asked for at least 287 bars, the chart shows the bars since five years ago), `TestARangeLongerThanTheData` (the fake has 52 weekly bars: all 52 are in view and no toast), `TestRangeTooltips`, `TestClockFormat` (`11:21:03 UTC+5:30`; `11:21 UTC` when not live and in UTC), `TestClockFrames` (live: `Wakeup` is the next whole second; not live: the next whole minute), `TestClockMenu` (click the clock, pick `UTC`: `settings.utc` is true, the clock reads `UTC`, the time axis shifts), `TestBottomBarLayout` (38 dp high and the line, as wide as the chart), `TestBottomBarSizes` (the measured ones at 1× and 2×).
 - [ ] **Step 2 to 4:** run `go test ./internal/desktop/chart/ ./internal/desktop/shell/ -run 'TimeRange|Range|Clock|BottomBar'` (FAIL), implement, run (PASS). `TestIdleShellAsksForNoFrames` changes to allow the clock's minute frame and nothing else.
 - [ ] **Step 5: Commit** `git commit -m "Add the bottom bar with TradingView's range tabs and a clock"`
 
@@ -102,12 +107,16 @@ func (c *Calendar) Picked(gtx layout.Context) (time.Time, bool)
 func (c *Chart) GoToTime(t int64) bool
 ```
 
-The bottom bar's button after the range tabs: `icons.Calendar`, tooltip `Go to`. It opens a dialog titled `Go to` with a date field `YYYY-MM-DD`, a time field `HH:mm` shown for intraday timeframes, a calendar under them, and the buttons `Cancel` and the primary `Go to`. The calendar and the fields follow each other. The calendar (P, TradingView's has the same parts): a header with the month and year between two chevron buttons, a row of weekday letters starting on Monday, six rows of days at 32 dp, days of other months in `Muted`, today ringed in `Border`, the picked day filled with `Accent` and white text. TradingView's dialog has a second tab, `Custom range`; it is left out of 1b.
+**Step 1 measures** TradingView's Go to, both themes: the bar's button (icon size, states, tooltip and shortcut); the dialog's size and place; its tabs; the date field and the time field (format, size, when the time field shows); the calendar (the header and its buttons, the weekday row and which day starts the week, a day's cell size, the days of other months, today, the picked day, hovered); the foot's buttons; what Enter and Esc do; what happens for a date before the first bar and after the last. Under "Go to".
+
+The bottom bar's button after the range tabs: `icons.Calendar`, tooltip `Go to`. It opens a dialog titled `Go to` with a date field `YYYY-MM-DD`, a time field `HH:mm` shown for intraday timeframes, a calendar under them, and the buttons `Cancel` and the primary `Go to`. The calendar and the fields follow each other. The calendar, with the sizes Step 1 finds (32 dp cells (P) until then): a header with the month and year between two chevron buttons, a row of weekday letters, six rows of days, days of other months in `Muted`, today ringed, the picked day filled with `Accent` and white text. TradingView's dialog has a second tab, `Custom range`, which shows the bars between two dates; 1b builds it too if Step 1 confirms it is there for a free account, since `Chart.ShowTimeRange` (Task 46) is all it needs.
 
 `Go to` reads the fields in the time axis' zone (local, or UTC by the setting) and calls `GoToTime`. A date before the first loaded bar loads more bars first (enough to reach it at this interval, at most `series.MaxBars`) and then goes there; if the data still starts later, the chart goes to its first bar and a toast says `The data starts on <date>.` A date after the last bar goes to the last bar. A field that isn't a date marks the field in `Down` and `Go to` does nothing.
 
-- [ ] **Step 1: Write the failing tests:** `TestCalendarMonth` (December 2026: 1 December is a Tuesday in the second column; 31 days; 42 cells), `TestCalendarPick` and `TestCalendarChevrons` (January after December changes the year), `TestGoToTime` (chart: the bar is within half a bar of the plot's middle; before the first bar: false and no change), `TestGoToDialog` (type `2025-07-28`, `Go to`: that day's bar is in the middle), `TestGoToLoadsOlderBars` (the date is 400 bars before the first loaded one: a load for more bars, then the bar is in the middle), `TestGoToBeforeTheData` (the toast, and the first bar is in view), `TestGoToBadDate`.
+- [ ] **Step 1: Measure** what the paragraph above lists.
+- [ ] **Step 1b: Write the failing tests:** `TestCalendarMonth` (December 2026: 1 December is a Tuesday, in the column the measured week start gives it; 31 days; 42 cells), `TestCustomRange` (two dates, `Go to`: `ShowTimeRange` got them, and the chart shows the bars between), `TestGoToSizes` (the measured ones at 1× and 2×), `TestCalendarPick` and `TestCalendarChevrons` (January after December changes the year), `TestGoToTime` (chart: the bar is within half a bar of the plot's middle; before the first bar: false and no change), `TestGoToDialog` (type `2025-07-28`, `Go to`: that day's bar is in the middle), `TestGoToLoadsOlderBars` (the date is 400 bars before the first loaded one: a load for more bars, then the bar is in the middle), `TestGoToBeforeTheData` (the toast, and the first bar is in view), `TestGoToBadDate`.
 - [ ] **Step 2 to 4:** run (FAIL), implement, run (PASS). The calendar joins the gallery and gets one golden case, `kit-calendar` (4 files).
+- [ ] **Step 4b: Compare** the dialog with TradingView's, both themes; fix or list.
 - [ ] **Step 5: Commit** `git commit -m "Add Go to: pick a date and the chart goes there"`
 
 ---
@@ -121,7 +130,9 @@ The bottom bar's button after the range tabs: `icons.Calendar`, tooltip `Go to`.
 **Interfaces:**
 - Consumes: `Chart.SetMode`, `Mode`, `SetInverted`, `SetAutoScale`, `AutoScale`; `change`; `bindings` (Task 23).
 
-The text toggles at the bar's right end are in Small text, the active ones with a `Hover` pill behind them (spec section 4: "the active one has a grey pill background"):
+**Step 1 measures** the three toggles on tradingview.com, both themes: text size, weight and colour off, hovered and on; the pill behind an active one (fill, radius, padding); the gaps; each tooltip with its shortcut; whether `%` and `log` can be on together; what `auto` shows after the price axis was dragged. Under "Scale toggles".
+
+The text toggles at the bar's right end, the active ones with a pill behind them (spec section 4: "the active one has a grey pill background"):
 
 | Toggle | Tooltip | Does | Saved as |
 |---|---|---|---|
@@ -133,7 +144,8 @@ The text toggles at the bar's right end are in Small text, the active ones with 
 
 The design puts the three toggles in stage 2 with the price-scale menu, and exit step 6 of 1b needs log and auto. They are built here as one small widget; the menu stays in stage 2 (overview, decisions).
 
-- [ ] **Step 1: Write the failing tests:** `TestLogToggle` (click: `log: true`, the chart is in log, the pill is drawn; ⌥L turns it off and the pill goes), `TestPercentToggle` (`scale: "percent"`; with `log` on before: `log` is false after), `TestAutoToggle` (drag the price axis: the toggle is off; click it: the chart's auto scale is on), `TestInvertedIsSaved`, `TestScaleFromTheState` (a state with `scale: "percent"` starts in percent; an unknown value is ignored and kept), `TestToggleTooltipsPrintTheShortcut` (`⌥L` on darwin, `Alt + L` on windows).
+- [ ] **Step 1: Measure** what the paragraph above lists.
+- [ ] **Step 1b: Write the failing tests:** `TestLogToggle` (click: `log: true`, the chart is in log, the pill is drawn; ⌥L turns it off and the pill goes), `TestPercentToggle` (`scale: "percent"`; with `log` on before: `log` is false after), `TestAutoToggle` (drag the price axis: the toggle is off; click it: the chart's auto scale is on), `TestInvertedIsSaved`, `TestScaleFromTheState` (a state with `scale: "percent"` starts in percent; an unknown value is ignored and kept), `TestToggleTooltipsPrintTheShortcut` (`⌥L` on darwin, `Alt + L` on windows).
 - [ ] **Step 2 to 4:** run (FAIL), implement, run (PASS).
 - [ ] **Step 5: Commit** `git commit -m "Add the percent, log and auto toggles to the bottom bar"`
 
@@ -143,26 +155,29 @@ The design puts the three toggles in stage 2 with the price-scale menu, and exit
 
 **Files:**
 - Create: `internal/desktop/shell/settings.go`, `internal/desktop/shell/settings_test.go`
-- Modify: `internal/desktop/shell/topbar.go` (the Settings button between Help and Theme), `internal/desktop/shell/golden_cases_test.go`
+- Modify: `internal/desktop/shell/header.go` (the Settings button at the header's right, where TradingView has it), `internal/desktop/shell/shell.go` (`Config.DataDir`), `cmd/tradecraft-desktop/run.go`, `internal/desktop/shell/golden_cases_test.go`
 
 **Interfaces:**
-- Consumes: `kit.Dialog`, `Grid`, `Field`, `TextField` (Numeric), `Select`; `Store.Update`; `icons.Settings`.
-- Produces: `func (s *Shell) openSettings()` (the top bar's button, and the macOS menu's Settings… in Task 50).
+- Consumes: `kit.Dialog`, `Grid`, `Field`, `TextField` (Numeric), `Select`; `State.Update`; `icons.Settings`.
+- Produces: `func (s *Shell) openSettings()` (the header's button, and the macOS menu's Settings… in Task 50); `shell.Config` gains `DataDir string`, the folder to name in the dialog (the desktop command passes `home.DataDir`; the web version, in stage 1c, the server's; empty hides the line).
 
-The fields are the ones of the browser's `openSettings` that the desktop reads in 1b, with the same labels:
+**Step 1 measures** TradingView's chart settings dialog, both themes: the header's settings button (place, icon size, states, tooltip); the dialog's size and place; the title; the list of sections at the left (width, a row, the selected one) and its entries; a setting's row (label, control, gaps); the foot (the template menu, `Cancel`, `Ok`); what Enter and Esc do. Under "Settings".
 
-| Field | Control | Key |
-|---|---|---|
-| `Bars to load per chart` | number, 200 to 50000 | `settings.bars` |
-| `Time axis` | `My local time`, `UTC` | `settings.utc` |
-| `Volume on the price chart` | `Show`, `Hide` | `settings.volume` |
+The dialog has TradingView's form, a list of sections at the left and the section's settings at the right, with the foot `Cancel` and the primary `Ok`. TradingView's sections are Symbol, Status line, Scales and lines, Canvas, Trading, Alerts and Events; 1b has the settings today's browser version has that the Go app reads, in two sections named after where TradingView keeps the like:
 
-Under them, in Small `Muted`: `Everything you save is in <the data folder's path>.` Foot: `Cancel` and the primary `Save`. `Save` writes the three keys, clamps the bars as the browser does (200 to `series.MaxBars`, 3000 for something that isn't a number), and the view's change reloads the chart. The browser's other settings (what happens after placing a drawing, crosshair sync, the chart look) belong to later stages; the dialog doesn't show them and saving leaves their values as they are.
+| Section | Field | Control | Key |
+|---|---|---|---|
+| `Symbol` | `Bars to load per chart` | number, 200 to 50000 | `settings.bars` |
+| `Status line` | `Volume` | checkbox | `settings.volume` |
+
+The time zone isn't in the dialog: on TradingView it is the clock's menu (Task 46). Under the sections, in the measured foot's text style: `Everything you save is in <DataDir>.` `Ok` writes the two keys, clamps the bars (200 to `series.MaxBars`, 3000 for something that isn't a number), and the view's change reloads the chart. Today's other settings (what happens after placing a drawing, crosshair sync, the chart look) belong to later stages; the dialog doesn't show them and saving leaves their values as they are.
 
 Golden cases added: `shell-bottom` (the bottom bar with `log` on and the clock) and `shell-settings`, dark and light at 1× and 2× (8 files).
 
-- [ ] **Step 1: Write the failing tests:** `TestSettingsShowsTheState`, `TestSaveSettings` (5000, UTC, Hide: the three keys; a load for 5000 bars; the volume is hidden; the time axis shifts), `TestBarsAreClamped` (`100` is 200; `99999` is 50000; empty is 3000), `TestOtherSettingsSurvive` (`look`, `csv` and `stayInDrawMode` are unchanged after `Save`), `TestSettingsButton`, `TestCancel`.
+- [ ] **Step 1: Measure** what the paragraph above lists.
+- [ ] **Step 1b: Write the failing tests:** `TestSettingsShowsTheState`, `TestSaveSettings` (5000 and volume off, `Ok`: the two keys; a load for 5000 bars; the volume is hidden), `TestBarsAreClamped` (`100` is 200; `99999` is 50000; empty is 3000), `TestOtherSettingsSurvive` (`look`, `csv`, `utc` and `stayInDrawMode` are unchanged after `Ok`), `TestSettingsButton`, `TestCancel`, `TestDataDirLine` (with `DataDir` `/tmp/x/data` the line names it; with none there is no line), `TestSettingsDialogSizes` (the measured ones at 1× and 2×).
 - [ ] **Step 2 to 4:** run (FAIL), implement, run (PASS); push and take the 12 new images (with Task 47's) from the artifact.
+- [ ] **Step 4b: Compare** the bottom bar, the clock's menu, the Go to dialog and the Settings dialog with TradingView's, both themes, at 1280×800; fix or list.
 - [ ] **Step 5: Commit** `git commit -m "Add the Settings dialog for bars, time zone and volume"`
 
 ---
@@ -170,14 +185,20 @@ Golden cases added: `shell-bottom` (the bottom bar with `log` on and the clock) 
 ### Task 50: The macOS menu bar
 
 **Files:**
-- Create: `internal/desktop/macmenu/menu_darwin.go` (cgo), `internal/desktop/macmenu/menu_other.go`, `internal/desktop/macmenu/menu.go` (the commands), `internal/desktop/macmenu/menu_test.go`, `internal/desktop/shell/menu.go`, `internal/desktop/shell/menu_test.go`, `internal/desktop/kit/edit.go`
+- Create: `internal/desktop/macmenu/menu_darwin.go` (cgo), `internal/desktop/macmenu/menu_other.go`, `internal/desktop/macmenu/menu.go` (the commands), `internal/desktop/macmenu/menu_test.go`, `internal/desktop/shell/commands.go`, `internal/desktop/shell/commands_test.go`, `internal/desktop/kit/edit.go`, `cmd/tradecraft-desktop/menu.go`, `cmd/tradecraft-desktop/menu_test.go`
 - Modify: `cmd/tradecraft-desktop/run.go`, `internal/desktop/kit/focus.go`
 
 **Interfaces:**
-- Consumes: `kit.FocusSet`; `openSettings`; `Data.OpenURL`.
+- Consumes: `kit.FocusSet`; `openSettings`; `Config.OpenURL`.
 - Produces:
 
 ```go
+// package shell: what a menu outside the window can ask of the shell. No menu package is imported here.
+type Command uint8
+const (CmdSettings Command = iota; CmdHelp; CmdUndo; CmdRedo; CmdCut; CmdCopy; CmdPaste; CmdSelectAll)
+func (s *Shell) Do(c Command)           // from any goroutine: runs in the next frame, and wakes the window once
+func (s *Shell) Enabled(c Command) bool // from any goroutine: as of the last frame
+
 package macmenu
 
 type Command uint8
@@ -205,14 +226,14 @@ The menus, the standard set of a Mac app (design "macOS menu bar"):
 
 About, Hide, Hide Others, Show All, Quit, Enter Full Screen, Minimize, Zoom and Bring All to Front use AppKit's own selectors (`orderFrontStandardAboutPanel:`, `hide:`, `hideOtherApplications:`, `unhideAllApplications:`, `terminate:`, `toggleFullScreen:`, `performMiniaturize:`, `performZoom:`, `arrangeInFront:`). Hide Others has no key equivalent: the usual `⌥⌘H` is TradingView's Hide all drawings (spec section 3), which stage 2 needs. Settings…, the Edit items and TradeCraft Help call `handle`. Gio builds its own two-item menu when the app starts (`os_macos.m`); `Install` sets the new main menu on the main queue after the window exists.
 
-Routing. `handle` posts the command to the shell and wakes the window; the next frame runs it. Settings is `openSettings`; Help opens the README; Cut, Copy, Paste and Select All are `FocusSet.Do`, which uses the focused field's editor (`SelectedText` with `clipboard.WriteCmd`, `clipboard.ReadCmd` for the field's tag, deleting the selection, `SetCaret(0, Len())`). `enabled` is true for those four only while a text field has the focus (`FocusSet.Typing`, read from a value the shell updates each frame, since `enabled` is called on the main thread). Undo and Redo are disabled in 1b: the undo stack is stage 2, and Gio's editor undoes its own typing on `⌘Z` when the key reaches it.
+Routing. `cmd/tradecraft-desktop/menu.go` maps `macmenu.Command` to `shell.Command` (About has none: AppKit shows its panel) and installs the menu with `handle` calling `Shell.Do` and `enabled` calling `Shell.Enabled`. `Do` posts the command and wakes the window; the next frame runs it. Settings is `openSettings`; Help opens the README; Cut, Copy, Paste and Select All are `FocusSet.Do`, which uses the focused field's editor (`SelectedText` with `clipboard.WriteCmd`, `clipboard.ReadCmd` for the field's tag, deleting the selection, `SetCaret(0, Len())`). `Enabled` is true for those four only while a text field has the focus (`FocusSet.Typing`, kept in a value the shell updates each frame, since `enabled` is called on the main thread). Undo and Redo are disabled in 1b: the undo stack is stage 2, and Gio's editor undoes its own typing on `⌘Z` when the key reaches it.
 
 To be pinned down in this task, on the owner's Mac, because an agent can't press keys: that the key equivalent of a disabled menu item goes on to the window, so `⌘Z` still undoes typing in a field and `⌘C` with no field focused reaches the chart; and that `⌘C`, `⌘V`, `⌘X` and `⌘A` work in a field through the menu's route. Step 5 is that check. If a disabled item swallows its key, Undo and Redo lose their key equivalents in 1b, and the four others stay enabled always with `Do` doing nothing when no field has the focus.
 
 The design asks 1b to compare these menus with TradingView Desktop's. That needs the app installed and is in Task 52's list.
 
-- [ ] **Step 1: Write the failing tests** (Go side; the menu itself can't be tested without a screen): `macmenu`: `TestCommandTable` (every command has a title and the key equivalent in the table above); `kit`: `TestEditCommands` (a focused field with `hello` and `ell` selected: Copy executes a `clipboard.WriteCmd` with `ell`; Cut also leaves `ho`; Select All selects 5 runes; Paste executes a `clipboard.ReadCmd` for the field; with no field focused each returns false); `shell`: `TestMenuCommandsRunInAFrame` (posting Settings from another goroutine opens the dialog in the next frame and wakes the window once), `TestEditItemsAreEnabledOnlyWhileTyping`, `TestUndoIsDisabledIn1b`.
-- [ ] **Step 2 to 4:** run `go test ./internal/desktop/macmenu/ ./internal/desktop/kit/ ./internal/desktop/shell/ -run 'Command|Edit|Menu|Undo'` (FAIL), implement, run (PASS); `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go vet ./cmd/tradecraft-desktop/ ./internal/desktop/...` passes.
+- [ ] **Step 1: Write the failing tests** (Go side; the menu itself can't be tested without a screen): `macmenu`: `TestCommandTable` (every command has a title and the key equivalent in the table above); `kit`: `TestEditCommands` (a focused field with `hello` and `ell` selected: Copy executes a `clipboard.WriteCmd` with `ell`; Cut also leaves `ho`; Select All selects 5 runes; Paste executes a `clipboard.ReadCmd` for the field; with no field focused each returns false); `shell`: `TestCommandsRunInAFrame` (`Do(CmdSettings)` from another goroutine opens the dialog in the next frame and wakes the window once), `TestEditCommandsAreEnabledOnlyWhileTyping`, `TestUndoIsDisabledIn1b`; `cmd/tradecraft-desktop`: `TestEveryMenuCommandIsMapped` (every `macmenu.Command` but About has a `shell.Command`).
+- [ ] **Step 2 to 4:** run `go test ./internal/desktop/macmenu/ ./internal/desktop/kit/ ./internal/desktop/shell/ ./cmd/tradecraft-desktop/ -run 'Command|Edit|Menu|Undo'` (FAIL), implement, run (PASS); `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go vet ./cmd/tradecraft-desktop/ ./internal/desktop/...` passes, and `build/wasm-imports.sh` is silent.
 - [ ] **Step 5: The owner's key check** (five minutes, on the Mac): `go run ./cmd/tradecraft-desktop -home <temp folder> -port 0`; open symbol search; type `abc`; press `⌘A`, `⌘C`, `⌘V`, `⌘V`, `⌘Z`; the field should read `abc`, then `abcabc`, then `abc`. Choose the same from the Edit menu with the mouse. Report which worked; the implementer applies the fallback above if needed.
 - [ ] **Step 6: Commit** `git commit -m "Add the macOS menu bar: app, Edit, View, Window and Help"`
 
@@ -226,7 +247,7 @@ The design asks 1b to compare these menus with TradingView Desktop's. That needs
 
 **Interfaces:**
 - Consumes: 1a's `diag` (`-bench`, `-bench-bars`, `-bench-hold`, `-idle`), `fixture.LoadFile`.
-- Produces: the flag `-shell`, which with `-fixture` opens the shell on the fixture's bars instead of the bare window: a temporary home, no lock, no server, no feed, no quotes, so a measurement never touches a real data folder or a port. `diag` drives whichever chart is on screen through a two-method interface (`Chart() *chart.Chart`, `ChartRect() image.Rectangle`) that both windows implement.
+- Produces: the flag `-shell`, which with `-fixture` opens the shell on the fixture's bars instead of the bare window: a `shell.Data` that serves the fixture for any symbol, has no feed and no quotes, a `state.Store` on a temporary folder, no lock and no server, so a measurement never touches a real data folder or a port. `diag` drives whichever chart is on screen through a two-method interface (`Chart() *chart.Chart`, `ChartRect() image.Rectangle`) that both windows implement.
 
 What is measured, on the reference Mac with the 50k × 1h fixture, and the bound for each (design, "Stages / 1a / Exit"; the constraint that 1a's limits still hold):
 
@@ -246,6 +267,17 @@ In CI, `TestShellOpBuildBudget` builds the shell's ops while panning (through `k
 - [ ] **Step 2 to 4:** run (FAIL), implement, run (PASS).
 - [ ] **Step 5: Measure.** `perf.sh` gains a `shell` section with the five runs. It needs the Mac unlocked and quiet for about 10 minutes, so ask the owner for a time, as in 1a's Task 21. Record the table in `docs/desktop-perf.md`. A missed bound is reported with its number and investigated before the PR is opened; it is not a reason to change the bound.
 - [ ] **Step 6: Commit** `git commit -m "Measure the whole shell against the stage 1a limits and gate its op-build time in CI"`
+
+---
+
+### Task 51a: The README
+
+**Files:**
+- Modify: `README.md` ("Run it", "What's in it", "How it's built", "Limits", "Where it's going")
+
+- [ ] **Step 1: Write.** "What's in it" gets the bottom bar, Go to and Settings of the desktop app. "Run it" says how to start it on macOS and Windows from a checkout. "How it's built" gains the measured numbers of Task 51 in one line with a link to `docs/desktop-perf.md`. "Limits" says what stage 1b's app doesn't have yet that today's browser version has (drawings, several charts, alerts and the other panels). "Where it's going" marks stage 1b as built and names stage 1c as next.
+- [ ] **Step 2: Check** every command in the changed sections by running it with a temp `-home` and `-port 0`.
+- [ ] **Step 3: Commit** `git commit -m "README: the desktop app after stage 1b"`
 
 ---
 
@@ -277,23 +309,19 @@ Only the owner can do these: they need a person at a Mac and at a Windows machin
 5. Live data: BTCUSDT on 1m for five minutes. The last candle and countdown move, a new candle starts on the minute. Close the laptop's lid for two minutes and open it: the chart catches up without a jump.
 6. Idle: with a closed market symbol (US:AAPL at the weekend) the app's CPU in Activity Monitor stays at 0.0% apart from the clock's minute.
 
-**C. Looks to judge against TradingView** (open tradingview.com beside the app; values marked (P) in the plans)
+**C. Against TradingView** (open tradingview.com beside the app, same theme, same window size)
 
-1. Tooltips: the delay before one shows (500 ms), the pill's size and corner, the dark theme's tooltip colour.
-2. Menus: row height (32 dp), corner radius, the picked row's dark fill; the dark theme's menu and toggle colours (`MenuBg`, `ToggleOnBg`), which the spec left to be sampled.
-3. The change-interval box: where it sits and what it shows. Whether a number alone means minutes (`240` gives 4 hours).
-4. The bottom bar: its height, the range tabs' intervals and tooltips (the table in Task 46), the clock's format, the toggles' pill.
-5. The Go to dialog's calendar.
-6. The colour palette of the indicator settings' Style tab: sample TradingView's 70 colours if `palette_colors.go` says it holds stand-ins.
-7. The indicator settings dialog (tabs Inputs and Style; Defaults, Cancel, Ok) and the legend's buttons (Hide, Settings, Remove; the collapse chevron).
-8. Indicator panes: their share of the height, the legend rows inside each pane.
-9. TradingView Desktop's menu bar against Task 50's table, if TradingView Desktop is installed (the design asks for this comparison in 1b).
+1. Each pull request's description has the list of differences its side-by-side comparisons left, with a reason each. Accept or reject every line: PR 2 (the kit and the colours), PR 3 (header, menus, symbol search, the change-interval box), PR 5 (watchlist), PR 6 (legend, panes, the Indicators and settings dialogs), PR 7 (bottom bar, Go to, Settings).
+2. What a free account can't see, marked in `tradingview-ui-measurements.md`: the volume profiles (Task 44), and anything else a task marked. With a paid account, compare them; otherwise they stay as today's browser version draws them.
+3. Plain text menus (context menus, selects) weren't measured in PR 2 and keep 32 dp rows unless a later task measured them: check one against TradingView's.
+4. The clock shows seconds only while the chart is live (overview, decision 12). TradingView's always does.
+5. TradingView Desktop's menu bar against Task 50's table, if TradingView Desktop is installed (the design asks for this comparison in 1b).
 
-**D. Golden images.** In each pull request's files view, look through the new PNGs: the kit (PR 2), the shell (PR 3), the watchlist (PR 5), indicators and dialogs (PR 6), the bottom bar, settings and calendar (PR 7).
+**D. Golden images.** In each pull request's files view, look through the new PNGs: the kit and the chart in TradingView's colours (PR 2), the shell (PR 3), the watchlist (PR 5), indicators and dialogs (PR 6), the bottom bar, settings and calendar (PR 7).
 
 **E. If the fixture was written by hand.** If Task 2's report says `browser-full.json` was written by hand, replace it: use the browser UI on a temp folder as Task 2's step 1 describes, copy the `state.json` in, and run `go test ./internal/state/`.
 
-**F. The go/no-go on Gio** (design). The owner decides with these in hand: 1a's numbers and Task 51's table; the 1× text result from 1a's Task 22; and the effort of the widget kit against the chart engine. For the last, the controller's ledger gives, for 1a and for PRs 2 to 7 of 1b each, the number of tasks, the review rounds and the working days. Record the decision in the pull request.
+**F. The go/no-go on Gio** (design). Its fallback, Qt, can't run in a browser, so a no here also sends the web version to two interfaces (parity design, "Stages"). Stage 1c has its own go/no-go for the browser after this one. The owner decides with these in hand: whether the `wasm` job stayed green through PRs 3 to 7; 1a's numbers and Task 51's table; the 1× text result from 1a's Task 22; and the effort of the widget kit against the chart engine. For the last, the controller's ledger gives, for 1a and for PRs 2 to 7 of 1b each, the number of tasks, the review rounds and the working days. Record the decision in the pull request.
 
 - [ ] **Step 1:** The controller posts sections A to F as a checklist in PR 7's description and links the other six pull requests.
 - [ ] **Step 2:** The owner works through it; each reject becomes a fix task on the branch it belongs to.

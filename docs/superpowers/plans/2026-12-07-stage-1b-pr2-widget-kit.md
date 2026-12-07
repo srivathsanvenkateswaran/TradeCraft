@@ -8,7 +8,7 @@
 
 **Tech Stack:** Go 1.27.1, `gioui.org v0.10.3`, Inter. No new module dependencies (`gioui.org/x` is not used).
 
-**Spec:** design "UI building blocks", "Rendering and text", "Testing"; TradingView spec sections 1.1 (button, tooltip and flyout measurements), 1.13 (colour tokens), 3 (modifier table, text fields), 5 (icon language). Sizes of everything the browser UI already has come from `web/css/app.css`. Overview: `2026-12-07-stage-1b-overview.md`.
+**Spec:** parity design "Exactly like TradingView" (the colours, Task 17a; the comparison, Task 18); desktop design "UI building blocks", "Rendering and text", "Testing"; TradingView spec sections 1.1 (button, tooltip and flyout measurements), 1.13 (colour tokens), 3 (modifier table, text fields), 5 (icon language). Sizes of everything the browser UI already has come from `web/css/app.css`. Overview: `2026-12-07-stage-1b-overview.md`.
 
 ## Global Constraints
 
@@ -21,6 +21,23 @@ The overview's Global Constraints apply. For this PR in particular:
 - Colours come from `kit.Theme`. Translucent fills over a known background go through `theme.ForLinearBlend`, as the chart's do (1a Ruling T).
 - Icons are our own drawings. Nothing is traced from TradingView.
 - Tasks 11 to 17 each add their widget to the gallery (`kit/gallery.go`) as they go; Task 18 turns the gallery into golden images.
+- Tasks 8 to 17 are built (branch `desktop/stage-1b-2-kit`; at `73b1d06` it has Tasks 8 to 15 and 17, and Task 16 was with its implementer). Their sections below are the plan they were built from and are kept for the record. Where the code differs, the code counts, and "As built" says where. What is left to build is Task 17a, Task 18 and Task 18a.
+
+## As built
+
+What later pull requests have to know, from the branch and its ledger (`.superpowers/sdd/2026-12-07-stage-1b-pr2-widget-kit/progress.md`, the reports' "Fix round" sections, `tv-measured.md`).
+
+- **The host is the theme's.** `kit.Theme` has a field `Host *Host`. A window has one theme and one host; when it switches themes, the new theme gets the old one's host. Widgets that show something above the window reach it through `th.Host`: `Select.Layout(gtx, th)` takes no host, a `Button` with a `Tip` reports its hover by itself.
+- **A popup hangs from a widget, not from a rectangle.** `Popup.From` is a `kit.Anchor`, which a `*Button` is; the host finds the button in the frame's operations. `Popup.Anchor` (a rectangle in window pixels) is for a place that isn't a widget, such as a right click. `Button` has no `Rect()`. `Menu.Open(h, from Anchor)` and `Menu.OpenAt(h, at image.Rectangle)`; `Host.Hover(gtx, a Anchor, tip)`. A modal popup can't hang from a button of the window's content, which is laid out without events under it.
+- **The window lays its content out, the host doesn't.** The shell calls its content with `gtx.Disabled()` while `th.Host.Modal()`, then `th.Host.Layout(gtx, th)`, and reads no key in the content while `th.Host.Any()`.
+- **Presses and the focus.** A press on a button takes the keyboard from a text field and doesn't give it to the button (Ruling 1b-M). A press outside closes the non-modal popups from the top down until one contains it or hangs from what was pressed (Ruling 1b-L).
+- **Text fields.** `FocusSet.Typing` is asked once per frame, before the first key is read; keys read in that frame reach a field through `Insert`. To open a field with a letter in it: `Focus` first, `SetText` after. A list that moves with Up and Down reads them before it calls a method of the field that takes a context. The field has its platform's editing keys and its own undo. It has no 48 dp size and no error ring; PR 3's Task 27 adds them.
+- **Scrolling.** `kit.Scroll(gtx, th, sb *kit.Scrollbar, hovered, start, end)`: the scrollbar's state is the kit's own type, not `widget.Scrollbar`. `List` has `InView()`, and `ListItem` and `ListGroup` draw the usual rows. `Table`'s column widths include 8 dp of padding at each side. It has no marked row and no headings that stay; PR 5's Task 34 adds them.
+- **Text.** `Theme.Label` is one line; `Theme.Wrapped` wraps. Inter has `⌃ ⌥ ⇧ ⌘ ⌫ ↵ ✓`.
+- **Tests.** `kittest.Window` lays out a frame after an event only when Gio's window would (Ruling 1b-F), so some tests call `Frame()` themselves. `Send(events...)` gives it several events before it draws, for typing faster than frames. `Texts()`, `Find(text)` and `FindButton(name)` say what was drawn where, through Gio's semantics; a button's name is its label, or its tooltip's name when it has only an icon. An editor's text isn't among them: read the field's `Text()`. `Resize`, `Frames()` and `Now()` exist too.
+- **Sizes measured on TradingView** replaced the proposed ones in "Sizes and colours" (Ruling 1b-I): the tooltip (shown after about 500 ms, a 150 ms fade, 24 dp high, 4 dp from its button, 13 sp text, padding 3 8, radius 2), the menu with icons (rows 40 dp, padding 2 4, row radius 6, inset 6, icon 28, text 14 sp), the toggle switch (38 × 20, thumb 14), the bottom bar, the range tabs' intervals and the change-interval box. Plain text menus weren't measured and keep 32 dp rows. Task 17a moves these numbers from the ledger into the repository.
+- **The shadow** follows Chrome's rendering of today's `--shadow` (Ruling 1b-C), and icon strokes are rounded to whole device pixels (Ruling 1b-H).
+- **The golden rule** as `goldentest` has it after 1a's last fixes: at most 0.1% of an image's pixels off by more than 2 of 255, and no 32×32 tile with more than 16 pixels off by more than 3.
 
 ## Review Focus
 
@@ -470,6 +487,61 @@ Rows have one height, so the list computes which rows are in view from the scrol
 
 ---
 
+### Task 17a: TradingView's current colours
+
+**Files:**
+- Create: `docs/superpowers/specs/tradingview-ui-measurements.md`, `internal/desktop/theme/measured_test.go`
+- Modify: `internal/desktop/theme/theme.go` (the values of `Dark` and `Light`, and the comments that call them app.css's), `internal/desktop/theme/theme_test.go`, `internal/desktop/chart/theme.go` (the chart's own colours: crosshair, its label, the base line, the area's fill), the tests that name a colour (`internal/desktop/chart/{body,legend,render_line,render_pnf,golden}_test.go`, `internal/desktop/kit/{button,textfield_pixels}_test.go`, `internal/desktop/icons/pixels_test.go`), `internal/desktop/chart/testdata/golden/*.png` (all 64, redrawn)
+
+The parity design moves both themes to TradingView's current colours at the end of the widget kit. Today's tokens are the browser UI's (`web/css/app.css`): its dark theme is TradingView's older blue-grey (`#131722`, `#1e222d`), and TradingView's is now a neutral grey. Ruling 1b-I kept the app's palette until the owner decided; the owner has. `web/css/app.css` and today's browser version keep their colours.
+
+**Interfaces:**
+- Consumes: `theme.Tokens`, `chart.ThemeFor`.
+- Produces: the same names with TradingView's values, and the measurements file every later UI task writes into. A token is added only where two things that share one today have different colours on TradingView; it is named after what it colours, and listed in the task report.
+
+The measurements file starts with: the date, the browser and its version, that the owner's free account was signed in, the window's size and pixel ratio, and how values were read. Then one section per part of the interface, each a table:
+
+```markdown
+## Colours
+
+| Token | What on tradingview.com | Read from | Light | Dark |
+|---|---|---|---|---|
+| Bg | the chart's background | … | #…… | #…… |
+```
+
+"Read from" is the custom property's name when TradingView's stylesheet has one for it, the element and the property of its computed style otherwise, and `pixel (x, y) of a screenshot` for what is drawn on the chart's canvas. The file never holds TradingView's artwork, icons or screenshots: numbers and words only.
+
+- [ ] **Step 1: Measure both themes.** In the owner's Chrome through the Playwright tools (`browser_navigate` to `https://www.tradingview.com/chart/`, `browser_resize` to 1280×800, `browser_evaluate` for computed styles, `browser_take_screenshot` for the canvas), once with TradingView's light theme and once with its dark one, switched with the page's own theme switch. For every field of `theme.Tokens` and every colour in `chart/theme.go`, read the counterpart:
+
+  | Ours | On tradingview.com |
+  |---|---|
+  | `Bg` | the chart's background, and the header's and the bottom bar's if they differ |
+  | `Panel`, `Panel2` | a dialog's card; a hovered or raised surface inside it |
+  | `Border` | the line under the header, a dialog's inner lines |
+  | `Text`, `Muted` | a header button's label; a secondary label (a tooltip's shortcut, the legend's indicator names, axis labels) |
+  | `Accent`, `AccentSoft` | a primary button's fill; the selected row of a list |
+  | `Up`, `Down` | a rising and a falling candle's body, from the chart settings' swatches |
+  | `Hover` | a header button's fill when hovered, and when pressed |
+  | `Grid` | the chart's grid lines, from the chart settings' swatch and a pixel of the canvas |
+  | `Input` | a text field's fill and border, plain and focused |
+  | `Scroll` | a scrollbar's thumb, plain and hovered |
+  | `MenuBg` | a menu's card (the design names `#131313` for the dark one; confirm it) and its border, if any |
+  | `ToggleOnBg`, `ToggleOnText` | the picked row of the chart-type menu; an active toolbar toggle |
+  | `TooltipBg`, `TooltipText` | a tooltip's pill and text |
+  | `ShadowAlpha` | the `box-shadow` of a menu and of a dialog |
+  | the scrim (45% black) | the layer behind an open dialog |
+  | chart: crosshair, its label, base line, area fill, volume bars' opacity, last-price line and label, countdown, axis text | the same things on the canvas, by pixel, and the chart settings' swatches |
+
+  Read each in its plain, hovered, pressed and disabled state where it has them. What can't be read with a free account is written down as such.
+- [ ] **Step 2: Write the measurements file** with "Colours" as above, and copy the ledger's `tv-measured.md` (tooltip, menu with icons, toggle switch, bottom bar, range tabs, change-interval box) into sections of the same form, with its date, 2026-12-07.
+- [ ] **Step 3: Write the failing test** `TestTokensAreTheMeasuredOnes` in `measured_test.go`: it reads the "Colours" table of the measurements file (`../../../docs/superpowers/specs/tradingview-ui-measurements.md`), and every row whose token is a field of `theme.Tokens` must equal `theme.Light`'s and `theme.Dark`'s value. A row with no value fails. Run `go test ./internal/desktop/theme/`. Expected: FAIL for every colour that changed.
+- [ ] **Step 4: Change the tokens** and the chart's own colours. Update the tests that name a colour; `TestThemesHaveEveryToken` keeps its rule that no field is the zero colour.
+- [ ] **Step 5: Run** `go test ./internal/desktop/...`. Expected: PASS, with `build/golden/run.sh` failing only on pixels.
+- [ ] **Step 6: Redraw the chart's golden images.** Push; the `golden` job fails on the 64 chart images and uploads the new ones in `golden-diff` (1a Ruling R). Look at every one, dark and light, next to tradingview.com in the same theme: background, grid, candles, volume, axis text, the crosshair's label, the last-price label. Commit them; the next run is green. The kit has no golden images until Task 18, which draws them in the new colours.
+- [ ] **Step 7: Commit** `git commit -m "Move both themes to TradingView's current colours and record how they were measured"`
+
+---
+
 ### Task 18: The gallery and the kit's golden images
 
 **Files:**
@@ -484,6 +556,19 @@ Golden cases, each in dark and light at 1× and 2×, 900×700 dp: `kit-buttons` 
 
 - [ ] **Step 1: Write** `golden_cases_test.go` and `golden_test.go` (`TestGolden` loops over the cases, puts the gallery page into the named state, renders and calls `goldentest.Check`).
 - [ ] **Step 2: Push.** The `golden` job fails for the 32 missing images and uploads them in the `golden-diff` artifact (1a Ruling R).
-- [ ] **Step 3: Look at every image** next to the browser UI's matching part (the Settings dialog, the indicator list, the top bar) and the sizes table. Fix what is off and push again.
+- [ ] **Step 3: Compare every image, in both themes,** with the same widget on tradingview.com at the same size (overview, "Measuring and comparing"): a header button and its tooltip, the chart-type menu, a dialog with tabs and a form (the chart settings), a list (symbol search's results), a text field plain and focused, a toast if TradingView shows one. For each widget the measurements file has no section for yet, measure it first and add the section. Fix what is off and push again. What stays different goes into the pull request's description with its reason: the font (Inter, where TradingView uses the system's), our own icons, and whatever else is left.
 - [ ] **Step 4: Commit the images** from the artifact as the goldens; the next run is green.
-- [ ] **Step 5: Commit** `git commit -m "Add the widget gallery and its golden images"` and open the pull request into `desktop/stage-1b-1-state` (or `desktop/stage-1a` if PR 1 isn't up yet). The description shows the 8 dark 2× images.
+- [ ] **Step 5: Commit** `git commit -m "Add the widget gallery and its golden images"`.
+
+---
+
+### Task 18a: The README
+
+**Files:**
+- Modify: `README.md` ("How it's built", "Where it's going")
+
+The owner wants the README current before anything merges to `main`.
+
+- [ ] **Step 1: Write.** "How it's built" gains the widget kit (`internal/desktop/kit`, `icons`), that its sizes and colours are measured on tradingview.com and kept in `docs/superpowers/specs/tradingview-ui-measurements.md`, and `go run ./cmd/tradecraft-desktop -gallery` to look at the widgets. "Where it's going" marks the kit as built.
+- [ ] **Step 2: Run** `go run ./cmd/tradecraft-desktop -gallery` and `-gallery -theme light` once each to see that the command in the README works. Expected: a window with the gallery.
+- [ ] **Step 3: Commit** `git commit -m "README: the widget kit and where its measurements are"`, and open the pull request into `desktop/stage-1b-1-state`. The description shows the 8 dark 2× images and the list of differences from TradingView that stay.
