@@ -23,7 +23,7 @@ type Pinger interface {
 
 // Deps is what a feed uses of the world outside it, so that tests can fake each part.
 type Deps struct {
-	Dial    func(ctx context.Context, url string) (Conn, error)                           // Dial below; needed by socket plans only
+	Dial    func(ctx context.Context, url string) (Conn, error)                           // Dial below; nil polls a socket plan
 	Candles func(ctx context.Context, symbol, tf string, limit int) (series.Chart, error) // the poll: shell.Data's Candles
 	After   func(d time.Duration) <-chan time.Time                                        // time.After
 	Now     func() time.Time                                                              // time.Now; nil is time.Now
@@ -152,7 +152,7 @@ func (f *Feed) emit(ctx context.Context, u Update) {
 func (f *Feed) now() time.Time { return f.deps.Now().Round(0) }
 
 func (f *Feed) run(ctx context.Context) {
-	if f.plan.Kind != Socket {
+	if f.plan.Kind != Socket || f.deps.Dial == nil {
 		f.poll(ctx)
 		return
 	}

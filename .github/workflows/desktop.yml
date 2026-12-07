@@ -125,6 +125,8 @@ jobs:
       - run: GOOS=js GOARCH=wasm go vet ./internal/desktop/shell/... ./cmd/tradecraft-web/...
       - name: Start the page's shell in Node, so that a panic at startup fails
         run: PATH="$(go env GOROOT)/lib/wasm:$PATH" GOOS=js GOARCH=wasm go test ./cmd/tradecraft-web/...
+      - name: Run the live feed's tests in Node, as the page will run the feed
+        run: PATH="$(go env GOROOT)/lib/wasm:$PATH" GOOS=js GOARCH=wasm go test ./internal/desktop/live/
       - run: GOOS=js GOARCH=wasm go build -o "$RUNNER_TEMP/app.wasm" ./cmd/tradecraft-web
       - name: Print the page's size, raw and gzipped
         run: ls -l "$RUNNER_TEMP/app.wasm" && gzip -9 -c "$RUNNER_TEMP/app.wasm" | wc -c

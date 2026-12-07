@@ -892,6 +892,22 @@ func TestStopEndsEverything(t *testing.T) {
 	})
 }
 
+// Without a Dial (a page that has no socket yet), a socket plan polls and dials nothing.
+func TestASocketPlanWithoutADialPolls(t *testing.T) {
+	h := newHarness(t)
+	f := Start(context.Background(), "BINANCE:BTCUSDT", "1h", spotPlan(), Deps{
+		Candles: func(context.Context, string, string, int) (series.Chart, error) {
+			return series.Chart{Candles: fiveBars}, nil
+		},
+		After: h.clk.After,
+	}, func(u Update) { h.ups <- u })
+	h.wantUpdate(Update{State: Polling})
+	h.wantWait(3 * time.Second).fire()
+	h.wantUpdate(Update{Bars: fiveBars, State: Polling, Poll: true})
+	f.Stop()
+	<-f.Done()
+}
+
 // Cancelling the context Start was given stops the feed as Stop does.
 func TestCancellingTheContextStopsTheFeed(t *testing.T) {
 	h := newHarness(t)
