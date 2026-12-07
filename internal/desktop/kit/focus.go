@@ -2,6 +2,7 @@ package kit
 
 import (
 	"slices"
+	"time"
 
 	"gioui.org/layout"
 )
@@ -12,16 +13,22 @@ import (
 // A shortcut's key.Filter without a Focus gets its key whatever has the focus. So a window asks Typing
 // before it reads any, at the start of the frame, and reads none while it is true.
 type FocusSet struct {
-	now, last []*TextField // those laid out in this frame so far and in the one before
+	now, last []*TextField // those laid out in the frame of at so far, and in the one before
+	at        time.Time
+	granted   uint64 // the last request for the focus that a field got, see TextField.asked
 }
 
-// add is called by a field in its Layout. When a field comes that is in the list already, a new frame has
-// begun. So a field that is gone is dropped two frames after that, and the focus of such a field is nobody's.
-func (fs *FocusSet) add(f *TextField) {
-	if slices.Contains(fs.now, f) {
-		fs.now, fs.last = fs.last[:0], fs.now
+// add is called by a field in its Layout. A frame is known by its time, as a field may be laid out twice in one,
+// first to measure it. A field that isn't laid out any more is dropped in the second frame after that which
+// has a field. Typing doesn't count it before that either: Gio takes the focus from what isn't laid out.
+func (fs *FocusSet) add(gtx layout.Context, f *TextField) {
+	if !gtx.Now.Equal(fs.at) {
+		clear(fs.last)
+		fs.now, fs.last, fs.at = fs.last[:0], fs.now, gtx.Now
 	}
-	fs.now = append(fs.now, f)
+	if !slices.Contains(fs.now, f) {
+		fs.now = append(fs.now, f)
+	}
 }
 
 // focused is the field that has the focus, or nil.
@@ -38,9 +45,9 @@ func (fs *FocusSet) focused(gtx layout.Context) *TextField {
 
 // Typing is whether a text field has the focus. gtx is the window's, with input.
 //
-// Text goes to a field from the frame after the one in which it got the focus. The keys read in that frame
-// came before it and reach the field only through Insert. So what reads keys asks Typing once, before the
-// first of them, and not again when one has opened a field.
+// A field that Focus was called for has the focus from its Layout on, and text goes to it from the next frame on.
+// The keys that the window reads in the frame before that are still its own, and reach the field through Insert.
+// So what reads keys asks Typing once, before the first of them.
 //
 // A field that loses the focus asks for another frame, in which Typing is false and the shortcuts are read
 // again. One that isn't laid out any more can't, so what takes it away does (the Host does for its popups).

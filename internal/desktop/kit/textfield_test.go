@@ -2,16 +2,19 @@ package kit
 
 import (
 	"image"
+	"io"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+	"unicode"
 
 	"gioui.org/f32"
 	"gioui.org/io/event"
 	"gioui.org/io/input"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
+	"gioui.org/io/transfer"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
@@ -298,43 +301,134 @@ func TestInsertBeforeFocusKeepsTheText(t *testing.T) {
 	}
 }
 
-// A letter that comes right after the frame that asked for the focus, before the next one, is where it
-// belongs: the window takes its place from what the frame before told it.
+// windowOf is Gio's window without a screen, for events that come between two frames that kittest would draw at
+// once. It knows the selection as of the last frame, and moves it itself with the letters after that.
+type windowOf struct {
+	router input.Router
+	ops    op.Ops
+	now    time.Time
+	sel    key.Range
+	layout func(gtx layout.Context)
+}
+
+func (w *windowOf) frame() {
+	w.ops.Reset()
+	w.now = w.now.Add(16 * time.Millisecond)
+	w.layout(layout.Context{
+		Ops: &w.ops, Constraints: layout.Constraints{Max: image.Pt(200, 200)}, Source: w.router.Source(), Now: w.now,
+		Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1},
+	})
+	w.router.Frame(&w.ops)
+	w.sel = w.router.EditorState().Selection.Range
+}
+
+// letter is what a Mac sends for one: the text, and the key after it.
+func (w *windowOf) letter(r rune) {
+	at := min(w.sel.Start, w.sel.End) + 1
+	w.router.Queue(key.EditEvent{Range: w.sel, Text: string(r)}, key.SelectionEvent{Start: at, End: at})
+	w.sel = key.Range{Start: at, End: at}
+	w.router.Queue(key.Event{Name: key.Name(unicode.ToUpper(r)), State: key.Press})
+}
+
+// Typing opens a field, with every way to put frames between the letters. All of them end up in the field, in
+// their order: with a field that is always there, one that comes with the first letter and one in a popup, and
+// whether its events had been read before the keys or not.
+func TestNoLetterIsLostWhenAFieldOpens(t *testing.T) {
+	const word = "ethusd"
+	th := NewTheme(theme.Dark, shaper)
+	for _, where := range []string{"always there", "there when open", "in a popup"} {
+		for _, read := range []bool{false, true} {
+			for frames := range 1 << len(word) {
+				var fs FocusSet
+				var f TextField
+				var h Host
+				open := false
+				p := &Popup{Place: Centered, Modal: true, Content: func(gtx layout.Context) layout.Dimensions {
+					return f.Layout(gtx, th, &fs)
+				}}
+				w := &windowOf{layout: func(gtx layout.Context) {
+					if read {
+						f.Changed(gtx)
+					}
+					for typing := fs.Typing(gtx); !typing; {
+						ev, ok := gtx.Event(key.Filter{Optional: key.ModShift})
+						if !ok {
+							break
+						}
+						if e, ok := ev.(key.Event); ok && e.State == key.Press {
+							if !open {
+								open = true
+								f.Focus(gtx)
+								if where == "in a popup" {
+									h.Open(p)
+								}
+							}
+							f.Insert(strings.ToLower(string(e.Name)))
+						}
+					}
+					if where == "always there" || open && where == "there when open" {
+						f.Layout(gtx, th, &fs)
+					}
+					h.Layout(gtx, th)
+				}}
+				w.frame()
+				for i, r := range word {
+					w.letter(r)
+					if frames>>i&1 == 1 {
+						w.frame()
+					}
+				}
+				w.frame()
+				w.frame()
+				if f.Text() != word {
+					t.Errorf("%s, events read first %v, frames %06b: %q", where, read, frames, f.Text())
+				}
+			}
+		}
+	}
+}
+
+// A letter that comes right after the frame that gave a field the focus replaces what is selected, also when
+// Gio has put the focus off to the end of that frame. Before a field that was laid out already gets the focus,
+// the letter is the window's.
 func TestALetterBeforeTheNextFrame(t *testing.T) {
 	th := NewTheme(theme.Dark, shaper)
 	for _, tc := range []struct {
 		name        string
 		read, drawn bool // when Focus is called, the field has read its events, or has been laid out
 		insert      string
-		want        string
+		want, keys  string
 	}{
-		{name: "at once", want: "H"},
-		{name: "at once, with letters", insert: "T", want: "ETH"},
-		{name: "put off", read: true, want: "H"},
-		{name: "put off, with letters", read: true, insert: "T", want: "ETH"},
-		{name: "after Layout", drawn: true, want: "H"},
+		{name: "at once", want: "h"},
+		{name: "at once, with letters", insert: "t", want: "eth"},
+		{name: "put off", read: true, want: "h"},
+		{name: "put off, with letters", read: true, insert: "t", want: "eth"},
+		{name: "after Layout", drawn: true, want: "e", keys: "H"},
 	} {
-		var router input.Router
-		var ops op.Ops
 		var fs FocusSet
 		var f TextField
-		f.SetText("E")
-		frame := func(start, end func(gtx layout.Context)) {
-			ops.Reset()
-			gtx := layout.Context{
-				Ops: &ops, Constraints: layout.Constraints{Max: image.Pt(200, 200)}, Source: router.Source(),
-				Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1},
+		f.SetText("e")
+		var before, after func(gtx layout.Context)
+		keys := ""
+		w := &windowOf{layout: func(gtx layout.Context) {
+			for typing := fs.Typing(gtx); !typing; {
+				ev, ok := gtx.Event(key.Filter{Optional: key.ModShift})
+				if !ok {
+					break
+				}
+				if e, ok := ev.(key.Event); ok {
+					keys += string(e.Name)
+				}
 			}
-			if start != nil {
-				start(gtx)
+			if before != nil {
+				before(gtx)
 			}
 			f.Layout(gtx, th, &fs)
-			if end != nil {
-				end(gtx)
+			if after != nil {
+				after(gtx)
 			}
-			router.Frame(&ops)
-		}
-		frame(nil, nil)
+		}}
+		w.frame()
 		focus := func(gtx layout.Context) {
 			if tc.read {
 				f.Changed(gtx)
@@ -344,17 +438,131 @@ func TestALetterBeforeTheNextFrame(t *testing.T) {
 				f.Insert(tc.insert)
 			}
 		}
-		if tc.drawn {
-			frame(nil, focus)
-		} else {
-			frame(focus, nil)
+		if before = focus; tc.drawn {
+			before, after = nil, focus
 		}
-		sel := router.EditorState().Selection.Range
-		at := min(sel.Start, sel.End) + 1
-		router.Queue(key.EditEvent{Range: sel, Text: "H"}, key.SelectionEvent{Start: at, End: at})
-		frame(nil, nil)
-		if f.Text() != tc.want {
-			t.Errorf("%s: the text is %q, want %q", tc.name, f.Text(), tc.want)
+		w.frame()
+		before, after = nil, nil
+		w.letter('h')
+		w.frame()
+		if f.Text() != tc.want || keys != tc.keys {
+			t.Errorf("%s: the text is %q and the window got %q, want %q and %q", tc.name, f.Text(), keys, tc.want, tc.keys)
+		}
+	}
+}
+
+// The same when a popup is opened again that was closed with its field's text selected.
+func TestALetterAfterOpeningAgain(t *testing.T) {
+	th := NewTheme(theme.Dark, shaper)
+	var fs FocusSet
+	var f TextField
+	var h Host
+	f.SetText("btc")
+	open := false
+	p := &Popup{Place: Centered, Content: func(gtx layout.Context) layout.Dimensions { return f.Layout(gtx, th, &fs) }}
+	w := &windowOf{layout: func(gtx layout.Context) {
+		if open && !h.IsOpen(p) {
+			h.Open(p)
+			f.Focus(gtx)
+		} else if !open {
+			h.Close(p)
+		}
+		h.Layout(gtx, th)
+	}}
+	open = true
+	w.frame()
+	w.frame()
+	open = false
+	w.frame()
+	w.frame()
+	open = true
+	w.frame()
+	w.letter('e')
+	w.frame()
+	if f.Text() != "e" {
+		t.Errorf("the text is %q", f.Text())
+	}
+}
+
+// The last of several requests for the focus counts, in whatever order the fields are laid out.
+func TestTheLastRequestForTheFocusCounts(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		do   func(w *form, a, b *TextField)
+		want int // 0: a, 1: b
+	}{
+		{"a, b", func(w *form, a, b *TextField) { w.do(func(gtx layout.Context) { a.Focus(gtx); b.Focus(gtx) }) }, 1},
+		{"b, a", func(w *form, a, b *TextField) { w.do(func(gtx layout.Context) { b.Focus(gtx); a.Focus(gtx) }) }, 0},
+		{"a, b, after their events", func(w *form, a, b *TextField) {
+			w.do(func(gtx layout.Context) { a.Changed(gtx); b.Changed(gtx); a.Focus(gtx); b.Focus(gtx) })
+		}, 1},
+		{"b, a, after their events", func(w *form, a, b *TextField) {
+			w.do(func(gtx layout.Context) { a.Changed(gtx); b.Changed(gtx); b.Focus(gtx); a.Focus(gtx) })
+		}, 0},
+		{"b, a, which has it", func(w *form, a, b *TextField) {
+			w.do(a.Focus)
+			w.do(func(gtx layout.Context) { b.Focus(gtx); a.Focus(gtx) })
+		}, 0},
+		{"a, b, which has it", func(w *form, a, b *TextField) {
+			w.do(b.Focus)
+			w.do(func(gtx layout.Context) { a.Focus(gtx); b.Focus(gtx) })
+		}, 1},
+		{"b, which comes later, after a click on a", func(w *form, a, b *TextField) {
+			w.fields = []*TextField{a}
+			w.do(b.Focus)
+			w.Click(50, 24)
+			w.fields = []*TextField{a, b}
+			w.Frame()
+		}, 0},
+		{"b, which comes later, after Tab to a", func(w *form, a, b *TextField) {
+			w.fields = []*TextField{a}
+			w.do(b.Focus)
+			w.Press(key.NameTab, 0)
+			w.fields = []*TextField{a, b}
+			w.Frame()
+		}, 0},
+	} {
+		for _, swapped := range []bool{false, true} {
+			var fields [2]TextField
+			order := []*TextField{&fields[0], &fields[1]}
+			if swapped && strings.Contains(tc.name, "later") {
+				continue
+			} else if swapped {
+				slices.Reverse(order)
+			}
+			w := newForm(t, 1, order...)
+			tc.do(w, &fields[0], &fields[1])
+			w.Advance(20 * time.Millisecond)
+			if !w.ask(fields[tc.want].Focused) {
+				t.Errorf("%s, swapped %v: the other field has the focus, or none", tc.name, swapped)
+			}
+			// The one that didn't get it is like any other: Tab selects its text.
+			other := &fields[1-tc.want]
+			w.do(func(layout.Context) { other.SetText("old") })
+			w.Press(key.NameTab, 0)
+			w.Type("new")
+			if other.Text() != "new" {
+				t.Errorf("%s, swapped %v: after Tab the other field has %q", tc.name, swapped, other.Text())
+			}
+		}
+	}
+}
+
+// A field that is laid out long after it was asked to take the focus doesn't.
+func TestFocusExpires(t *testing.T) {
+	for _, tc := range []struct {
+		wait time.Duration
+		want bool
+	}{{200 * time.Millisecond, true}, {2 * time.Second, false}} {
+		var f TextField
+		f.SetText("BTC")
+		w := newForm(t, 1)
+		w.do(f.Focus)
+		w.Advance(tc.wait)
+		w.fields = []*TextField{&f}
+		w.Frame()
+		if got := w.ask(f.Focused); got != tc.want {
+			t.Errorf("%v later the field has the focus: %v", tc.wait, got)
 		}
 	}
 }
@@ -404,6 +612,10 @@ func TestFocusSetKnowsWhoTypes(t *testing.T) {
 	w.do(b.Focus)
 	w.fields = []*TextField{&a}
 	w.Frame()
+	for range 2 {
+		w.Advance(20 * time.Millisecond)
+		w.Frame()
+	}
 	if w.ask(w.fs.Typing) {
 		t.Error("somebody types in a field that is gone")
 	}
@@ -441,6 +653,43 @@ func TestTypingInTheMiddleOfAFrame(t *testing.T) {
 		w.Frame()
 		if slices.Contains(got, false) {
 			t.Errorf("with the focus on field %d: %v", i, got)
+		}
+	}
+}
+
+// A dialog may lay its fields out twice in a frame, first to measure them. The field with the focus is still
+// known, wherever it is among them.
+func TestTypingWithFieldsLaidOutTwice(t *testing.T) {
+	th := NewTheme(theme.Dark, shaper)
+	for focused := range 3 {
+		for twice := range 3 {
+			var fs FocusSet
+			fields := make([]TextField, 3)
+			n := 0
+			w := kittest.New(t, image.Pt(300, 100), 1, func(gtx layout.Context) {
+				if n++; n == 1 {
+					fields[focused].Focus(gtx)
+				} else if !fs.Typing(gtx) {
+					t.Errorf("field %d has the focus and %d is laid out twice: nobody types in frame %d", focused, twice, n)
+				}
+				for i := range fields {
+					if i == twice {
+						m := op.Record(gtx.Ops)
+						fields[i].Layout(gtx, th, &fs)
+						fields[i].Layout(gtx, th, &fs)
+						m.Stop()
+					}
+					fields[i].Layout(gtx, th, &fs)
+				}
+			})
+			for range 4 {
+				w.Advance(20 * time.Millisecond)
+				w.Frame()
+			}
+			w.Type("x")
+			if fields[focused].Text() != "x" {
+				t.Errorf("field %d, laid out twice with %d, has %q", focused, twice, fields[focused].Text())
+			}
 		}
 	}
 }
@@ -518,6 +767,200 @@ func TestEscKeepsTheText(t *testing.T) {
 	w.do(f.Focus)
 	if w.ask(f.Escaped) {
 		t.Error("the Esc from before the focus is reported")
+	}
+}
+
+// on runs the test as on another system.
+func on(t *testing.T, os string) {
+	was := goos
+	goos = os
+	t.Cleanup(func() { goos = was })
+}
+
+// The keys of Macs, and of Windows and Linux, that Gio's editor doesn't know. | is the caret, and [ and ] are
+// the ends of what is selected.
+func TestEditingKeys(t *testing.T) {
+	const cmd, ctrl, shift = key.ModCommand, key.ModCtrl, key.ModShift
+	for _, tc := range []struct {
+		os   string
+		text string
+		name key.Name
+		mods key.Modifiers
+		want string // with x typed over the selection or at the caret
+	}{
+		{"darwin", "BTC US|DT", key.NameLeftArrow, cmd, "xBTC USDT"},
+		{"darwin", "BTC US|DT", key.NameRightArrow, cmd, "BTC USDTx"},
+		{"darwin", "BTC US|DT", key.NameLeftArrow, cmd | shift, "xDT"},
+		{"darwin", "BTC US|DT", key.NameRightArrow, cmd | shift, "BTC USx"},
+		{"darwin", "BTC [US]DT", key.NameLeftArrow, cmd, "xBTC USDT"},
+		{"darwin", "BTC [US]DT", key.NameRightArrow, cmd | shift, "BTC x"},
+		{"darwin", "BTC US|DT", key.NameDeleteBackward, cmd, "xDT"},
+		{"darwin", "BTC [US]DT", key.NameDeleteBackward, cmd, "BTC xDT"},
+		{"darwin", "|BTC", key.NameDeleteBackward, cmd, "xBTC"},
+		{"windows", "BTC USDT|", key.NameDeleteBackward, ctrl, "BTC x"},
+		{"windows", "BTC USDT  |", key.NameDeleteBackward, ctrl, "BTC x"},
+		{"windows", "BTC [US]DT", key.NameDeleteBackward, ctrl, "BTC xDT"},
+		{"windows", "|BTC", key.NameDeleteBackward, ctrl, "xBTC"},
+		{"linux", "B|TC USDT", key.NameDeleteForward, ctrl, "Bx USDT"},
+		{"linux", "BTC| USDT", key.NameDeleteForward, ctrl, "BTCx"},
+		{"linux", "B[T]C USDT", key.NameDeleteForward, ctrl, "BxC USDT"},
+		{"linux", "BTC|", key.NameDeleteForward, ctrl, "BTCx"},
+	} {
+		on(t, tc.os)
+		plain := strings.NewReplacer("|", "", "[", "", "]", "").Replace(tc.text)
+		end := strings.Index(tc.text, "|")
+		start := end
+		if end < 0 {
+			end = strings.Index(tc.text, "[")
+			start = strings.Index(tc.text, "]") - 1
+		}
+		var f TextField
+		w := newForm(t, 1, &f)
+		w.do(func(gtx layout.Context) { f.Focus(gtx); f.SetText(plain) })
+		w.do(func(layout.Context) { f.editor.SetCaret(start, end) })
+		w.Press(tc.name, tc.mods)
+		deleted := f.Text() != plain
+		if w.ask(f.Changed) != deleted {
+			t.Errorf("%s, %v%v on %s: Changed isn't %v", tc.text, tc.mods, tc.name, tc.os, deleted)
+		}
+		w.Type("x")
+		if f.Text() != tc.want {
+			t.Errorf("%s, %v%v on %s: %q, want %q", tc.text, tc.mods, tc.name, tc.os, f.Text(), tc.want)
+		}
+	}
+}
+
+// A letter that comes before such a key, with no frame between them, is there when the key does its work.
+func TestEditingKeysComeAfterTheLetters(t *testing.T) {
+	on(t, "darwin")
+	for _, tc := range []struct {
+		name key.Name
+		want string
+	}{{key.NameDeleteBackward, "x"}, {key.NameLeftArrow, "xab"}, {key.NameRightArrow, "abx"}} {
+		var f TextField
+		w := newForm(t, 1, &f)
+		w.do(f.Focus)
+		w.Send(
+			key.EditEvent{Text: "a"}, key.SelectionEvent{Start: 1, End: 1},
+			key.EditEvent{Range: key.Range{Start: 1, End: 1}, Text: "b"}, key.SelectionEvent{Start: 2, End: 2},
+			key.Event{Name: tc.name, Modifiers: key.ModCommand, State: key.Press},
+		)
+		w.Type("x")
+		if f.Text() != tc.want {
+			t.Errorf("ab and Command %v: %q, want %q", tc.name, f.Text(), tc.want)
+		}
+	}
+}
+
+func TestUndo(t *testing.T) {
+	for _, os := range []string{"darwin", "windows"} {
+		on(t, os)
+		mod := key.ModCtrl
+		if os == "darwin" {
+			mod = key.ModCommand
+		}
+		f := TextField{}
+		w := newForm(t, 1, &f)
+		undo := func(want string) {
+			t.Helper()
+			was := f.Text()
+			w.Press("Z", mod)
+			if f.Text() != want || w.ask(f.Changed) != (was != want) {
+				t.Errorf("%s: undo made %q of %q, want %q, or Changed is wrong", os, f.Text(), was, want)
+			}
+		}
+		redo := func(want string) {
+			t.Helper()
+			if w.Press("Z", mod|key.ModShift); f.Text() != want {
+				t.Errorf("%s: redo made %q, want %q", os, f.Text(), want)
+			}
+			w.ask(f.Changed)
+		}
+		w.do(f.Focus)
+		undo("")
+		w.Type("a")
+		w.Type("b")
+		w.ask(f.Changed)
+		undo("a")
+		undo("")
+		undo("")
+		redo("a")
+		redo("ab")
+		redo("ab")
+		// The same text again is no step, and another one is where undo ends.
+		w.do(func(layout.Context) { f.SetText("ab") })
+		undo("a")
+		w.Type("c")
+		redo("ac")
+		w.do(func(layout.Context) { f.SetText("BTC") })
+		undo("BTC")
+		// What was selected is selected again.
+		w.do(func(layout.Context) { f.editor.SetCaret(3, 1) })
+		w.Type("x")
+		w.ask(f.Changed)
+		undo("BTC")
+		w.Type("y")
+		if f.Text() != "By" {
+			t.Errorf("%s: after undo and a letter: %q", os, f.Text())
+		}
+		// A long time of typing is forgotten from its start.
+		w.do(func(layout.Context) { f.SetText("") })
+		for range 3 * maxUndo {
+			w.Type("z")
+		}
+		for range 3 * maxUndo {
+			w.Press("Z", mod)
+		}
+		if n := len(f.Text()); n != 2*maxUndo+1 || len(f.past) != maxUndo {
+			t.Errorf("%s: %d letters are left after all undos, of %d texts", os, n, len(f.past))
+		}
+	}
+}
+
+// What a Numeric field refuses is no step for undo.
+func TestUndoInANumericField(t *testing.T) {
+	on(t, "darwin")
+	f := TextField{Numeric: true}
+	w := newForm(t, 1, &f)
+	w.do(f.Focus)
+	for _, s := range []string{"1", ".", "5", ".", "-"} {
+		w.Type(s)
+	}
+	for _, want := range []string{"1.", "1", ""} {
+		if w.Press("Z", key.ModCommand); f.Text() != want {
+			t.Errorf("undo made %q, want %q", f.Text(), want)
+		}
+	}
+}
+
+func TestPaste(t *testing.T) {
+	for _, tc := range []struct {
+		pasted, want string
+	}{
+		{"ETH", "bETHc"},
+		{"BTC\nETH\r\n", "bBTCETHc"},
+		{"", "bc"},
+		{strings.Repeat("z", 10*maxRunes), "b" + strings.Repeat("z", maxRunes-2) + "c"},
+		{"z" + strings.Repeat("€", 10*maxRunes), "bz" + strings.Repeat("€", maxRunes-3) + "c"},
+	} {
+		var f TextField
+		w := newForm(t, 1, &f)
+		w.do(func(gtx layout.Context) { f.Focus(gtx); f.SetText("bac") })
+		w.do(func(layout.Context) { f.editor.SetCaret(1, 2) })
+		w.Press("V", key.ModShortcut)
+		w.Send(transfer.DataEvent{Type: "application/text", Open: func() io.ReadCloser { return io.NopCloser(strings.NewReader(tc.pasted)) }})
+		if f.Text() != tc.want {
+			t.Errorf("after pasting %.20q: %.40q, %d long, want %.40q", tc.pasted, f.Text(), len(f.Text()), tc.want)
+		}
+		if tc.pasted != "" && !w.ask(f.Changed) {
+			t.Errorf("pasting %.20q isn't a change", tc.pasted)
+		}
+	}
+	var f TextField
+	f.SetText("BTC\r\nETH")
+	f.Insert("\nX")
+	if f.Text() != "BTCETHX" {
+		t.Errorf("SetText and Insert keep line breaks: %q", f.Text())
 	}
 }
 
@@ -743,26 +1186,61 @@ func TestPressFocusesTheField(t *testing.T) {
 	}
 }
 
-// The caret is at the same letter whether the press is on the text or above it.
-func TestPressAboveTheTextIsLikeOnIt(t *testing.T) {
-	at := func(x, y float32) string {
-		var f TextField
-		f.SetText("BINANCE:BTCUSDT")
-		w := newForm(t, 1, &f)
-		w.Click(20+x, 10+y)
-		w.Type("|")
-		return f.Text()
-	}
-	seen := map[string]bool{}
-	for x := float32(8); x < 140; x += 5 {
-		on := at(x, 14)
-		seen[on] = true
-		if above := at(x, 2); above != on {
-			t.Errorf("at %g: %q on the text and %q above it", x, on, above)
+// A press above or below the text does what it does on the text, also with Shift and when it is the second or
+// the third.
+func TestPressAroundTheTextIsLikeOnIt(t *testing.T) {
+	const s = "BTC USDT on Binance"
+	for _, tc := range []struct {
+		name string
+		do   func(w *form, x, y float32)
+	}{
+		{"a press", func(w *form, x, y float32) { w.Click(x, y) }},
+		{"a press with Shift", func(w *form, x, y float32) {
+			w.Click(80, 24)
+			w.Advance(time.Second)
+			e := mouseDown(x, y)
+			e.Modifiers, e.Time = key.ModShift, 2*time.Second
+			w.Send(e)
+			w.Send(mouseUp(x, y))
+		}},
+		{"a press with Shift and a selection", func(w *form, x, y float32) {
+			w.Drag(60, 24, 100, 24, 2)
+			w.Advance(time.Second)
+			e := mouseDown(x, y)
+			e.Modifiers, e.Time = key.ModShift, 2*time.Second
+			w.Send(e)
+			w.Send(mouseUp(x, y))
+		}},
+		{"two presses", func(w *form, x, y float32) { w.Click(x, y); w.Click(x, y) }},
+		{"three presses", func(w *form, x, y float32) { w.Click(x, y); w.Click(x, y); w.Click(x, y) }},
+	} {
+		seen := map[[2]int]bool{}
+		for x := float32(28); x < 170; x += 4 {
+			at := func(y float32) [2]int {
+				var f TextField
+				f.SetText(s)
+				w := newForm(t, 1, &f)
+				w.Advance(time.Second) // a press at time 0 isn't a second one
+				tc.do(w, x, y)
+				start, end := f.editor.Selection()
+				return [2]int{start, end}
+			}
+			on := at(24)
+			seen[on] = true
+			if above, below := at(12), at(37); above != on || below != on {
+				t.Errorf("%s at %g: the selection is %v on the text, %v above and %v below it", tc.name, x, on, above, below)
+			}
 		}
-	}
-	if len(seen) < 12 {
-		t.Errorf("the presses had only %d places", len(seen))
+		want := 15
+		switch tc.name {
+		case "two presses":
+			want = 4 // the words
+		case "three presses":
+			want = 1
+		}
+		if len(seen) < want || want < 15 && len(seen) != want {
+			t.Errorf("%s: %d selections, want %d: %v", tc.name, len(seen), want, seen)
+		}
 	}
 }
 
