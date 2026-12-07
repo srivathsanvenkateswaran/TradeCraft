@@ -16,6 +16,10 @@ cd TradeCraft
 
 `start.sh` builds `bin/tradecraft` and opens http://localhost:3777 (or the next free port) in your browser. On a Mac you can double-click `start.command`; on Windows, `start.bat`. Once it's built you can run `bin/tradecraft -open` directly, or copy the binary anywhere: the UI is embedded in it.
 
+Your data is in `data/` and your indicators are in `custom/`, both in the checkout that holds the binary or, if there is none, the one you start it from. A copy outside a checkout uses its own folder when that has a `data` folder or a file named `portable.txt`, and otherwise `TradeCraft` in your user's config folder (`~/Library/Application Support` on a Mac, `%AppData%` on Windows, `~/.config` on Linux). `TRADECRAFT_ROOT` names another folder for both, and `QT_DATA_DIR` one for the data alone. `tradecraft-cli` takes only a checkout as `TRADECRAFT_ROOT`, so with another folder there, give it `QT_DATA_DIR` instead (see [docs/cli.md](docs/cli.md#headless-or-connected)). The `Data:` line at startup says which folder is in use. One TradeCraft process runs per data folder: a second one prints the address of the first (with `-open`, as the start scripts have it, it also opens that in your browser) and stops.
+
+Earlier versions looked only at the folder you started them from. A copied binary that you start from a folder outside a checkout used to keep its data in `data` there, and now uses the config folder. To go on with that data, set `TRADECRAFT_ROOT` to the folder that has `data` in it, or move the binary next to `data`.
+
 ## What's in it
 
 | You get | Notes |
@@ -226,9 +230,7 @@ On an Apple M4 with 50,000 bars, all 89 built-in indicators take 68 ms in Go aga
 
 ## Where it's going
 
-TradeCraft is turning into two things that look and behave exactly like TradingView: a desktop app for macOS, Windows and Linux that matches TradingView Desktop, and a web version you run on your own machine that matches tradingview.com. Both are one interface, written in Go and drawn with [Gio](https://gioui.org): native on the desktop, and compiled to WebAssembly for the browser. The aim is to come as close as a local app can to TradingView's Ultimate plan, with free data where it exists and your own keys where it doesn't.
-
-It is built in stages, each a pull request. Done so far: the chart engine, and the widget kit with its gallery. Still to come: the app around the chart (top bar, symbol search, layouts), the same app in the browser, TradingView's drawing toolbar, tabs, the panels, installers, and then the rest of Ultimate's charts and tools. The web version described above stays until the new one does everything it does. The design is in `docs/superpowers/specs/2026-12-06-native-desktop-design.md`.
+TradeCraft is turning into a native desktop app for macOS, Windows and Linux, written in Go and drawn with [Gio](https://gioui.org), with TradingView's look and feel and no browser or JavaScript in its UI. It is built in stages, each a pull request. Done so far: the chart engine; a lock that makes one process the writer of the data folder, and a Go model of `state.json`; and the widget kit with its gallery. Still to come: the app around the chart (top bar, symbol search, watchlist, indicators and their settings), TradingView's drawing toolbar, multi-chart layouts, the panels, installers, and then the desktop app as the default. The browser UI described above stays. The design is in `docs/superpowers/specs/2026-12-06-native-desktop-design.md`.
 
 ## Limits
 

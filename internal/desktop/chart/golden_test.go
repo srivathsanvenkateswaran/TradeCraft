@@ -383,7 +383,7 @@ func TestVolumeIsOverTheSeriesAsInTheBrowser(t *testing.T) {
 					layer(series, th.Down, b.down, b.downBorder)
 					dashes := map[image.Point]color.NRGBA{}
 					y := f.px(f.ps.Y(c.disp.bars[f.lineIdx].Close)) - 1
-					layer(dashes, c.barColor(f.lineIdx), c.dashedH(nil, 0, f.plot.Dx(), y, 2, dash.Dashed(2)))
+					layer(dashes, c.barColor(f, f.lineIdx), c.dashedH(nil, 0, f.plot.Dx(), y, 2, dash.Dashed(2)))
 					maps.Copy(series, dashes)
 					volume := map[image.Point]color.NRGBA{}
 					layer(volume, th.VolumeUp, b.upVol)
@@ -476,7 +476,8 @@ func TestTranslucentPixelsMatchTheBrowserInFills(t *testing.T) {
 				img := goldentest.Render(t, &ops, size)
 
 				// The fill in each row, as a canvas draws it.
-				h, base := float64(f.plot.Dy()), f.ps.Y(c.disp.base)*f.ratio
+				h := float64(f.plot.Dy())
+				base := h / 2
 				th := &c.Theme
 				inBrowser := func(y int) color.RGBA {
 					c0, c1, at := th.AreaTop, th.AreaBottom, (float64(y)+0.5)/h
@@ -491,7 +492,11 @@ func TestTranslucentPixelsMatchTheBrowserInFills(t *testing.T) {
 					return color.RGBA{over(c0.R, th.Bg.R), over(c0.G, th.Bg.G), over(c0.B, th.Bg.B), 255}
 				}
 				grid := image.NewGray(f.plot)
-				for _, r := range c.batch.grid {
+				lines := c.batch.grid
+				if tc.typ == Baseline {
+					lines = slices.Concat(lines, c.batch.middle)
+				}
+				for _, r := range lines {
 					draw.Draw(grid, image.Rect(r.x0, r.y0, r.x1, r.y1), image.White, image.Point{}, draw.Src)
 				}
 				price := f.px(f.ps.Y(c.disp.bars[f.last].Close))
@@ -553,6 +558,75 @@ func TestTranslucentPixelsMatchTheBrowserInFills(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// Either way up, Baseline's line is in the up colour above the middle of the plot and in the down colour
+// below it, and the base line is dotted there. The label and the price line of the last price go by the
+// price at the middle.
+func TestBaselinePixels(t *testing.T) {
+	rgba := func(c color.NRGBA) color.RGBA { return color.RGBA{c.R, c.G, c.B, 255} }
+	labels := map[[2]bool]bool{}
+	for _, inverted := range []bool{false, true} {
+		seen := [2]int{}                               // points of the line above and below the middle
+		for _, part := range []float64{0, -0.4, 0.4} { // of the range, by which it is moved
+			c := goldenChart(goldenCase{Type: Baseline, Theme: Light, Inverted: inverted})
+			var ops op.Ops
+			size := layoutChart(t, c, &ops, goldenSize, 2)
+			c.SetAutoScale(false)
+			by := part * (c.manual.Max - c.manual.Min)
+			c.manual.Min, c.manual.Max = c.manual.Min+by, c.manual.Max+by
+			c.hovering = false
+			ops.Reset()
+			c.Layout(layout.Context{Ops: &ops, Constraints: layout.Exact(size), Metric: unit.Metric{PxPerDp: 2, PxPerSp: 2}})
+			img := goldentest.Render(t, &ops, size)
+			f, th := &c.last, &c.Theme
+			mid := float32(f.plot.Dy()) / 2
+			priceRow := float32(f.ps.Y(c.disp.bars[f.lineIdx].Close) * f.ratio)
+			for _, p := range linePoints(nil, f, &c.disp, false) {
+				if p.X < 1000 || p.X > float32(f.plot.Dx()-1) || p.Y < 10 || p.Y > 0.8*float32(f.plot.Dy()) || // the legend, the volume
+					max(p.Y-mid, mid-p.Y) < 10 || max(p.Y-priceRow, priceRow-p.Y) < 4 {
+					continue
+				}
+				want, side := th.Up, 0
+				if p.Y > mid {
+					want, side = th.Down, 1
+				}
+				seen[side]++
+				if got := img.RGBAAt(int(p.X), int(p.Y)); !near(got, rgba(want), 60) { // it can be a corner
+					t.Fatalf("inverted %v, moved %v: the line is %v at %v, want %v", inverted, part, got, p, want)
+				}
+			}
+			x := f.plot.Dx() - 8 // right of the line, where nothing is under the base line
+			for dx := range 8 {
+				want := th.Bg
+				if (x+dx)%4 < 2 {
+					want = th.BaselineMiddle
+				}
+				for _, y := range []int{int(mid) - 1, int(mid)} {
+					if got := img.RGBAAt(x+dx, y); !near(got, rgba(want), 2) {
+						t.Errorf("inverted %v, moved %v: the base line's pixel (%d,%d) is %v, want %v", inverted, part, x+dx, y, got, want)
+					}
+				}
+			}
+			above := priceRow < mid // on screen
+			want := th.Down
+			if above != inverted {
+				want = th.Up
+			}
+			labels[[2]bool{inverted, above}] = true
+			if f.labelShows(float64(priceRow)/f.ratio, 0) {
+				if got := img.RGBAAt(f.plot.Max.X+f.px(5), min(max(int(priceRow), 16), f.plot.Dy()-48)); !near(got, rgba(want), 8) {
+					t.Errorf("inverted %v, price above the base line %v: the label is %v, want %v", inverted, above, got, want)
+				}
+			}
+		}
+		if min(seen[0], seen[1]) < 20 {
+			t.Errorf("inverted %v: only looked at %v points", inverted, seen)
+		}
+	}
+	if len(labels) != 4 {
+		t.Errorf("only saw the price in %v", labels)
 	}
 }
 
@@ -696,7 +770,7 @@ func TestLastPriceLabelPixels(t *testing.T) {
 					}
 					f := &c.last
 					img := draw(20)
-					col := c.barColor(f.tagIdx)
+					col := c.barColor(f, f.tagIdx)
 					fill := color.RGBA{col.R, col.G, col.B, 255}
 					row := f.priceTagBox(f.ps.Y(c.disp.bars[f.tagIdx].Close), 0, 0)
 					top, h := row.Min.Y, row.Dy()
@@ -709,23 +783,33 @@ func TestLastPriceLabelPixels(t *testing.T) {
 					if y := (row.Min.Y + row.Max.Y) / 2; !near(img.RGBAAt(0, y), fill, 8) {
 						t.Errorf("the price line isn't in row %d, the middle of the price's", y)
 					}
-					// The text is white. Its rows are within the label's, with as much room above as in the
-					// first row, give or take the comma and the rounding.
-					ink := func(y0 int) (first, last int) {
+					// The price is white, the countdown white at 75%. The text's rows are within the label's,
+					// with as much room above as in the first row, give or take the comma and the rounding.
+					faint := func(v uint8) uint8 { return uint8((3*255 + int(v) + 2) / 4) }
+					ink := func(y0 int, text color.RGBA) (first, last int) {
 						first = -1
+						full := false
 						for y := y0; y < y0+h; y++ {
 							for dx := range f.px(30) {
-								if p := img.RGBAAt(x+dx, y); p.R > 160 && p.G > 200 {
+								p := img.RGBAAt(x+dx, y)
+								full = full || near(p, text, 8)
+								if int(p.G) > int(text.G)+3 {
+									t.Errorf("row %d has a pixel of %v, the text is %v", y, p, text)
+								}
+								if int(p.G)-int(fill.G) > 3*(int(text.G)-int(fill.G))/4 {
 									if last = y - y0; first < 0 {
 										first = last
 									}
 								}
 							}
 						}
+						if !full && ratio == 2 { // in smaller text no pixel has to be all covered
+							t.Errorf("rows %d to %d have no pixel of %v", y0, y0+h, text)
+						}
 						return first, last
 					}
-					p0, _ := ink(top)
-					c0, c1 := ink(top + h)
+					p0, _ := ink(top, color.RGBA{255, 255, 255, 255})
+					c0, c1 := ink(top+h, color.RGBA{faint(fill.R), faint(fill.G), faint(fill.B), 255})
 					if p0 < 2 || c0 < p0-1 || c0 > p0+f.px(2) || c1 > h-3 {
 						t.Errorf("the price starts in row %d of %d, the countdown is in rows %d to %d", p0, h, c0, c1)
 					}
@@ -864,7 +948,7 @@ func TestCrosshairMarkerPixels(t *testing.T) {
 				if !ok {
 					t.Fatal("no marker")
 				}
-				col, bg := c.barColor(f.hover), c.Theme.Bg
+				col, bg := c.barColor(f, f.hover), c.Theme.Bg
 				dot, ring := color.RGBA{col.R, col.G, col.B, 255}, color.RGBA{bg.R, bg.G, bg.B, 255}
 				border := 2 * ratio
 				dots, rings := 0, 0
@@ -966,6 +1050,94 @@ var offBlack = func() Theme {
 	return ThemeFor(tokens)
 }()
 
+// Kagi's lines are on whole pixels: each is as wide as it should be and has no pixels of another colour
+// than its own, also in the corners and where the colour changes. Of lines wider than 1 px the corners are
+// rounded, so there only the pixels away from them are compared.
+func TestKagiIsOnWholePixels(t *testing.T) {
+	widths := map[int]bool{}
+	for _, th := range []Theme{Dark, Light} {
+		for _, z := range []zoom{{1, 0}, {1, 1}, {1, 1.3}, {1, 3.7}, {1, 8.75}, {1, 11.1}, {1, 14.3}, {1, 21}, {1.5, 8.75}, {2, 0}, {2, 1.1}, {2, 12.7}, {2, 30}} {
+			for _, way := range []struct {
+				inverted bool
+				pan      float64
+				flat     float64 // how much of the price range is added at both ends, which leaves steps of 0 and 1 px
+			}{{false, 0, 0}, {true, 0, 0}, {false, 123.4, 0}, {false, 300, 8}} {
+				t.Run(fmt.Sprintf("%s %v %v", th.Tokens.Name, z, way), func(t *testing.T) {
+					c := goldenChart(goldenCase{Type: Kagi, Theme: th, Inverted: way.inverted})
+					var ops op.Ops
+					size := z.layout(t, c, &ops, goldenSize)
+					c.Pan(way.pan)
+					if way.flat > 0 {
+						c.SetAutoScale(false)
+						by := way.flat * (c.manual.Max - c.manual.Min)
+						c.manual.Min, c.manual.Max = c.manual.Min-by, c.manual.Max+by
+					}
+					ops.Reset()
+					c.Layout(layout.Context{Ops: &ops, Constraints: layout.Exact(size), Metric: unit.Metric{PxPerDp: z.scale, PxPerSp: z.scale}})
+					f, d := &c.last, &c.disp
+					ops.Reset()
+					paint.FillShape(&ops, th.Bg, clip.Rect{Max: size}.Op())
+					c.drawLine(&ops, f)
+					img := goldentest.Render(t, &ops, size)
+
+					w := int(seriesLineWidth(Kagi, f.view.Spacing) * f.ratio)
+					widths[w] = true
+					// The same with rectangles, one bar after the other, each from the close before it.
+					want := image.NewRGBA(f.plot)
+					draw.Draw(want, f.plot, image.NewUniform(th.Bg), image.Point{}, draw.Src)
+					corner := image.NewGray(f.plot)
+					col := func(i int) int { return f.px(f.view.X(float64(i))) - w/2 }
+					row := func(i int) int { return f.px(f.ps.Y(d.bars[i].Close)) - w/2 }
+					fill := func(x0, y0, x1, y1, i int) { // from one w × w square to another
+						r := image.Rect(min(x0, x1), min(y0, y1), max(x0, x1)+w, max(y0, y1)+w)
+						draw.Draw(want, r, image.NewUniform(c.barColor(f, i)), image.Point{}, draw.Src)
+						for _, p := range []image.Point{{x0, y0}, {x1, y1}} {
+							draw.Draw(corner, image.Rect(p.X, p.Y, p.X+w, p.Y+w), image.White, image.Point{}, draw.Src)
+						}
+					}
+					for i := f.dlo + 1; i <= f.dhi; i++ {
+						fill(col(i-1), row(i-1), col(i), row(i-1), i-1)
+						fill(col(i), row(i-1), col(i), row(i), i)
+					}
+					lines := 0
+					for y := range f.plot.Dy() {
+						for x := range f.plot.Dx() {
+							if w > 1 && corner.GrayAt(x, y).Y != 0 {
+								continue
+							}
+							got, want := img.RGBAAt(x, y), want.RGBAAt(x, y)
+							// The GPU is off by 0.2% or so of what is covered, which is a lot in a dark channel.
+							if !near(got, want, 12) {
+								t.Fatalf("%d px wide: pixel (%d,%d) is %v, want %v", w, x, y, got, want)
+							}
+							if want != (color.RGBA{th.Bg.R, th.Bg.G, th.Bg.B, 255}) {
+								lines++
+							}
+						}
+					}
+					if lines < 1000 && way.flat == 0 {
+						t.Errorf("only %d pixels of the line", lines)
+					}
+
+					// The last bar ends in the row of its price line.
+					last := f.lineIdx
+					if p := image.Pt(f.px(f.view.X(float64(last))), f.px(f.ps.Y(d.bars[last].Close))); w == 1 && p.In(f.plot) {
+						b := c.barColor(f, last)
+						if got := img.RGBAAt(p.X, p.Y); !near(got, color.RGBA{b.R, b.G, b.B, 255}, 12) {
+							t.Errorf("the end of the line at %v is %v, want %v", p, got, b)
+						}
+					}
+				})
+			}
+		}
+	}
+	for _, w := range []int{1, 2, 3, 4, 5, 6, 10} {
+		if !widths[w] {
+			t.Errorf("no line was %d px wide", w)
+		}
+	}
+}
+
 // The dots of a line with markers are in one path too and overlap when the bars are close. Inside them is
 // their colour and nothing else, outside them nothing.
 func TestMarkersAreSolidWhereTheyOverlap(t *testing.T) {
@@ -1045,12 +1217,12 @@ func TestStripsDrawLikeOnePath(t *testing.T) {
 				f, b := &c.last, &c.batch
 				bands := solid(f.plot.Dy(), offBlack.Accent)
 				paths := [][][]f32.Point{b.pieces} // the polygons of each path
-				strips := func() { fillPieces(&ops, f, b.pieces, float32(seriesLineWidth*f.ratio), bands) }
+				strips := func() { fillPieces(&ops, f, b.pieces, float32(seriesLineWidth(typ, f.view.Spacing)*f.ratio), bands) }
 				if typ == Area || typ == Baseline {
 					bands = b.bands
 					level := float32(f.plot.Dy())
 					if typ == Baseline {
-						y, _ := f.baseline(&c.disp)
+						y, _ := f.middle()
 						level = float32(y)
 					}
 					paths = nil
@@ -1112,7 +1284,7 @@ func TestStripsDrawLikeOnePath(t *testing.T) {
 			bands := solid(f.plot.Dy(), Dark.Accent)
 			var imgs [2]*image.RGBA
 			for i, fill := range []func(){
-				func() { fillPieces(&ops, f, b.pieces, float32(seriesLineWidth*f.ratio), bands) },
+				func() { fillPieces(&ops, f, b.pieces, float32(seriesLineWidth(typ, f.view.Spacing)*f.ratio), bands) },
 				func() {
 					var p clip.Path
 					p.Begin(&ops)

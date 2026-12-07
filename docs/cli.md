@@ -15,7 +15,7 @@ Like the app, it reads data and runs research. Nothing in it places an order, ar
 
 The TradeCraft folder is found in this order:
 
-1. `--root DIR` or `TRADECRAFT_ROOT`. It must be a TradeCraft checkout, or the CLI stops with exit code 2.
+1. `--root DIR` or `TRADECRAFT_ROOT`. It must be a TradeCraft checkout, or the CLI stops with exit code 2. The app takes any folder as `TRADECRAFT_ROOT`. For an app that runs on a folder that is no checkout, leave `TRADECRAFT_ROOT` out of the CLI's environment and set `QT_DATA_DIR` to the folder on the app's `Data:` line.
 2. The checkout the binary sits in, so `bin/tradecraft-cli` uses its own checkout wherever you start it. An AI agent starts the MCP server from whatever project it has open, and that project must not stand in for TradeCraft.
 3. The checkout holding the working directory (for `go run ./cmd/tradecraft-cli` inside the repo).
 
@@ -39,7 +39,9 @@ The running app keeps its alerts in memory and saves the whole list on every cha
 
 The CLI finds the app this way: when the app starts, it writes `tradecraft-app.json` into its data folder with its pid, port and URL, and removes the file when it stops. The CLI trusts the file only when that pid is alive and the URL answers `/api/health` as TradeCraft with the same data folder, so a file left by a crash is ignored. Without a usable file, it asks `/api/health` on ports 3777 to 3797 (and on `PORT` and the 20 ports after it, when `PORT` is set).
 
-With no app running, the change goes into `alerts.json` under a lock file (`alerts.json.lock`, flock on macOS and Linux, LockFileEx on Windows), so several CLI runs and MCP servers adding alerts at once keep every alert. The app reads the file when it starts. An app that starts in the moment between the CLI's check and its write would still miss that one alert.
+With no app running, the CLI takes the data folder's lock, `tradecraft.lock`, changes `alerts.json` and frees the lock again. The app holds the same lock for as long as it runs (flock on macOS and Linux, LockFileEx on Windows). So several CLI runs and MCP servers adding alerts at once keep every alert, and an app that starts in the middle of a change waits for it and then reads the file.
+
+When something else holds the lock, the CLI tries again for up to 3 seconds. If the holder turns out to be an app that has just started, the change goes to that app. If the lock isn't freed and no app answers, the command fails with "another TradeCraft process holds …/tradecraft.lock and doesn't answer, so the alert was not saved", and `alerts.json` stays as it was. An app from before `tradecraft.lock` doesn't hold it; if one is running and doesn't answer, the error names its address instead. The CLI also takes `alerts.json.lock`, the only lock that a `tradecraft-cli` from before `tradecraft.lock` knows.
 
 ## Commands
 

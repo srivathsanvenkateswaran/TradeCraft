@@ -121,8 +121,8 @@ func (c *Chart) drawBody(gtx layout.Context, f *frame) {
 	pc := clip.Rect(f.plot).Push(ops)
 	c.drawGrid(ops, f)
 
-	c.baseLine(f)
-	c.fillRects(ops, b.base, c.Theme.BaseLine)
+	c.percentBaseLine(f)
+	c.fillRects(ops, b.percentBase, c.Theme.PercentBase)
 
 	// From here on the order is the one in which web/js/chart.js adds its series, as Lightweight
 	// Charts draws them: the main series with its price line, volume, the overlays.
@@ -139,7 +139,7 @@ func (c *Chart) drawBody(gtx layout.Context, f *frame) {
 	if f.lineIdx >= 0 {
 		y := f.px(f.ps.Y(c.disp.bars[f.lineIdx].Close))
 		b.dash = c.dashedH(b.dash, 0, f.plot.Dx(), y-lw/2, lw, dash.Dashed(float64(lw)))
-		c.fillRects(ops, b.dash, c.barColor(f.lineIdx))
+		c.fillRects(ops, b.dash, c.barColor(f, f.lineIdx))
 	}
 
 	c.drawVolume(ops, f)
@@ -175,17 +175,16 @@ func (c *Chart) drawBody(gtx layout.Context, f *frame) {
 	tc.Pop()
 }
 
-// baseLine lays out the line at the price that Percent and Indexed measure from in batch's base. It is
-// ported from TradingView Lightweight Charts, Apache-2.0,
-// src/views/pane/series-horizontal-base-line-pane-view.ts, whose defaults web/js/chart.js leaves as
-// they are. In the other modes there is none.
-func (c *Chart) baseLine(f *frame) {
+// percentBaseLine lays out the line at the price that Percent and Indexed measure from in batch's
+// percentBase. It is ported from TradingView Lightweight Charts, Apache-2.0,
+// src/views/pane/series-horizontal-base-line-pane-view.ts. In the other modes there is none.
+func (c *Chart) percentBaseLine(f *frame) {
 	b := &c.batch
-	b.base = b.base[:0]
+	b.percentBase = b.percentBase[:0]
 	if m := f.ps.Conv.Mode; m == scale.Percent || m == scale.Indexed {
 		lw := f.lineWidth()
 		y := f.px(f.ps.Y(f.ps.Conv.Base)) - lw/2
-		b.base = append(b.base, rect{0, y, f.plot.Dx(), y + lw})
+		b.percentBase = append(b.percentBase, rect{0, y, f.plot.Dx(), y + lw})
 	}
 }
 

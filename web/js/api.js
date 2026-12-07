@@ -1,6 +1,17 @@
 // Thin wrapper over the local server. Writes carry the x-qt header the server requires.
-async function req(method, url, body) {
+// With a timeout (ms) a request that has no answer by then fails.
+async function req(method, url, body, { timeout, ...init } = {}) {
+  if (timeout) {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(new Error("the server doesn't answer")), timeout);
+    try {
+      return await req(method, url, body, { ...init, signal: ctl.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
   const res = await fetch(url, {
+    ...init,
     method,
     headers:
       body !== undefined
@@ -20,10 +31,10 @@ async function req(method, url, body) {
 }
 
 export const api = {
-  get: (u) => req("GET", u),
+  get: (u, init) => req("GET", u, undefined, init),
   post: (u, b) => req("POST", u, b ?? {}),
   put: (u, b) => req("PUT", u, b ?? {}),
-  patch: (u, b) => req("PATCH", u, b ?? {}),
+  patch: (u, b, init) => req("PATCH", u, b ?? {}, init),
   del: (u) => req("DELETE", u),
   candles: (symbol, tf, limit = 3000) =>
     req(

@@ -64,7 +64,7 @@ The desktop app's tokens (`internal/desktop/theme`, `theme.Tokens`) and where ea
 | CrosshairLabel | the fill of the crosshair's price and time labels; their text is white | px | #000000 | #303030 |
 | ShadowAlpha | a menu's and a dialog's `box-shadow`, the layer `0 3px 9px`: #ebebeb / #000, as an alpha of black over the page | computed style | 0.08 | 1 |
 | ShadowEdgeAlpha | the same shadow's layer `0 0 2px`: #dbdbdb / #000, as an alpha of black over the page | computed style | 0.14 | 1 |
-| BaseLine | the base line of a baseline chart, 1 px, dotted one pixel in five | px: half of it on two rows at ratio 1, #c5c5c5 over white and #464646 over black | #8c8c8c | #8c8c8c |
+| BaselineMiddle | the base line of a baseline chart, in the middle of the plot, 1 px, dotted one pixel in five | px: half of it on two rows at ratio 1, #c5c5c5 over white and #464646 over black | #8c8c8c | #8c8c8c |
 | AreaTop | an area chart's fill at the top of the plot | px down one column: the alpha falls evenly from 0.243 at row 140 to 0.012 at row 800 of a plot from 42 to 832, the same in both themes | rgba(41, 98, 255, 0.28) | rgba(41, 98, 255, 0.28) |
 | AreaBottom | the same fill at the bottom of the plot | px | rgba(41, 98, 255, 0) | rgba(41, 98, 255, 0) |
 | BaseTopFill1 | a baseline chart's fill above the base, a plot's height above it | px down one column, with the base in the middle of the plot: 0.166 at the plot's top, 0.05 at the base. That is half way from 0.05 to 0.28, so the gradient is taken to be a plot's height long; a chart with the base elsewhere wasn't measured | rgba(8, 153, 129, 0.28) | rgba(8, 153, 129, 0.28) |

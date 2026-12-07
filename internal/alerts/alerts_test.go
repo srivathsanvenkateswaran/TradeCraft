@@ -18,6 +18,7 @@ import (
 	"tradecraft/internal/alerts"
 	"tradecraft/internal/backtest"
 	"tradecraft/internal/series"
+	"tradecraft/internal/state"
 	"tradecraft/internal/store"
 )
 
@@ -232,16 +233,22 @@ func TestOnceFiresOnceWhenChecksOverlap(t *testing.T) {
 	}
 }
 
-func writeState(t *testing.T, s string) {
+// saveLists makes lists the watchlists of st.
+func saveLists(t *testing.T, st *state.Store, lists string) {
 	t.Helper()
-	if err := os.WriteFile(store.Path("state"), []byte(s), 0o644); err != nil {
+	if err := st.Patch("http", map[string]json.RawMessage{"watchlists": json.RawMessage(lists)}); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestWatchlistAlertChecksEverySymbolOnceEach(t *testing.T) {
 	m := setup(t)
-	writeState(t, `{"watchlists":{"Crypto":["BINANCE:BTCUSDT","BINANCE:ETHUSDT","BINANCE:BTCUSDT","FAIL"]}}`)
+	st, err := state.Open(store.DataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.UseState(st)
+	saveLists(t, st, `{"Crypto":["BINANCE:BTCUSDT","BINANCE:ETHUSDT","BINANCE:BTCUSDT","FAIL"]}`)
 	a := add(t, m, `{"watchlist":"Crypto","tf":"1D","left":"close","op":">","right":0}`)
 	if v, _ := a.Get("watchlist"); v != "Crypto" {
 		t.Fatalf("watchlist %v", v)
@@ -265,7 +272,7 @@ func TestWatchlistAlertChecksEverySymbolOnceEach(t *testing.T) {
 		t.Error("a watchlist alert stays on")
 	}
 	// The list is read fresh: a symbol added later fires too.
-	writeState(t, `{"watchlists":{"Crypto":["BINANCE:BTCUSDT","BINANCE:ETHUSDT","NEW"]}}`)
+	saveLists(t, st, `{"Crypto":["BINANCE:BTCUSDT","BINANCE:ETHUSDT","NEW"]}`)
 	evaluate(t, m)
 	if n := len(firedFor(m, a)); n != 3 {
 		t.Errorf("%d fired after adding a symbol", n)

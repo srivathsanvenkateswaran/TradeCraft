@@ -17,9 +17,13 @@ type Theme struct {
 	Bg, Text, Muted, Grid, Up, Down, Accent color.NRGBA
 	Legend                                  color.NRGBA // the legend's title and labels
 	Crosshair, CrosshairLabel               color.NRGBA // the tokens'
-	BaseLine                                color.NRGBA // #8c8c8c in both themes
-	VolumeUp, VolumeDown                    color.NRGBA // rgba(38,166,154,0.5), rgba(239,83,80,0.5): TradingView's volume bars
-	AreaTop, AreaBottom                     color.NRGBA // rgba(41,98,255,0.28) at the plot's top, rgba(41,98,255,0) at its bottom
+	// The dotted line in the middle of a Baseline chart: #8c8c8c in both themes, as measured.
+	BaselineMiddle color.NRGBA
+	// The line at the price that Percent and Indexed measure from: #8c8c8c in both themes, the grey of
+	// BaselineMiddle. TradingView's line in these modes wasn't measured.
+	PercentBase          color.NRGBA
+	VolumeUp, VolumeDown color.NRGBA // rgba(38,166,154,0.5), rgba(239,83,80,0.5): TradingView's volume bars
+	AreaTop, AreaBottom  color.NRGBA // rgba(41,98,255,0.28) at the plot's top, rgba(41,98,255,0) at its bottom
 	// A baseline chart's fills, as measured: rgba(8,153,129,0.28) a plot's height above the base, (…,0.05)
 	// at the base, rgba(242,54,69,0.05) at the base and (…,0.28) a plot's height below it.
 	BaseTopFill1, BaseTopFill2, BaseBotFill1, BaseBotFill2 color.NRGBA
@@ -37,7 +41,8 @@ func ThemeFor(t theme.Tokens) Theme {
 		Legend:         t.Legend,
 		Crosshair:      t.Crosshair,
 		CrosshairLabel: t.CrosshairLabel,
-		BaseLine:       theme.Hex("#8c8c8c"),
+		BaselineMiddle: theme.Hex("#8c8c8c"),
+		PercentBase:    theme.Hex("#8c8c8c"),
 		VolumeUp:       theme.RGBA(38, 166, 154, 0.5),
 		VolumeDown:     theme.RGBA(239, 83, 80, 0.5),
 		AreaTop:        theme.RGBA(41, 98, 255, 0.28),

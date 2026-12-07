@@ -17,3 +17,18 @@ export function shownLists(lists, active, showAll) {
   const names = Object.keys(lists);
   return showAll ? names : names.includes(active) ? [active] : names.slice(0, 1);
 }
+
+// The list that new symbols go to: `active`, or the first one when there is no such list. Two tabs can
+// leave such a name behind: one adds a list, the other saves its own lists over it.
+export function activeList(lists, active) {
+  const names = Object.keys(lists);
+  return names.includes(active) ? active : names[0];
+}
+
+// Add `sym` to the active list. Without any list it makes one.
+export function addSymbol(state, sym) {
+  const name = activeList(state.watchlists, state.activeWatchlist) ?? (state.activeWatchlist || "Main");
+  state.activeWatchlist = name;
+  const list = (state.watchlists[name] ||= []);
+  if (!list.includes(sym)) list.push(sym);
+}

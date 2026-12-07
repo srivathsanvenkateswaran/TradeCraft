@@ -74,7 +74,7 @@ func binaries(t *testing.T) {
 		cliBin = filepath.Join(checkout, "bin", "tradecraft-cli"+exe)
 		appBin = filepath.Join(buildDir, "app", "tradecraft"+exe)
 		for out, pkg := range map[string]string{cliBin: "./cmd/tradecraft-cli", appBin: "./cmd/tradecraft"} {
-			cmd := exec.Command("go", "build", "-o", out, pkg)
+			cmd := exec.Command("go", "build", "-ldflags", "-X tradecraft/internal/cli.defaultPort=", "-o", out, pkg)
 			cmd.Dir = repoRoot
 			if b, err := cmd.CombinedOutput(); err != nil {
 				buildErr = fmt.Errorf("go build %s: %v\n%s", pkg, err, b)
@@ -358,7 +358,7 @@ func TestProcessMCPFromForeignFolder(t *testing.T) {
 
 	text, isErr := s.tool("health", map[string]any{})
 	var h map[string]any
-	if isErr || json.Unmarshal([]byte(text), &h) != nil || !sameDir(fmt.Sprint(h["root"]), checkout) {
+	if isErr || json.Unmarshal([]byte(text), &h) != nil || !instance.SameDir(fmt.Sprint(h["root"]), checkout) {
 		t.Fatalf("health: %s; want root %s", text, checkout)
 	}
 	text, isErr = s.tool("compute_indicator", map[string]any{"indicator": "custom:logger", "symbol": "BTCUSDT", "last": 2})

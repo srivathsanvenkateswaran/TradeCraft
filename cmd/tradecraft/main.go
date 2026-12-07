@@ -25,47 +25,87 @@ import (
 	"time"
 
 	"tradecraft/internal/instance"
+	"tradecraft/internal/paths"
 	"tradecraft/internal/server"
 	"tradecraft/internal/store"
 	"tradecraft/web"
 )
 
 func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
 	host := flag.String("host", envOr("HOST", "127.0.0.1"), "interface to listen on")
 	port := flag.Int("port", envInt("PORT", 3777), "first port to try")
 	open := flag.Bool("open", os.Getenv("QT_OPEN") == "1", "open the browser once running")
-	dev := flag.Bool("dev", false, "serve the UI from ./web on disk instead of the embedded copy")
+	dev := flag.Bool("dev", false, "serve the UI from the source checkout's web folder instead of the embedded copy")
 	flag.Parse()
 
-	cwd, _ := os.Getwd()
-	root := server.ProjectRoot(cwd)
-	if os.Getenv("QT_DATA_DIR") == "" {
-		store.DataDir = filepath.Join(root, "data")
+	home, err := paths.Resolve("", paths.OS())
+	if err != nil {
+		return err
 	}
-	if err := store.Init(); err != nil {
-		log.Fatalf("data folder: %v", err)
-	}
-
 	var ui fs.FS = web.Files
 	if *dev {
-		ui = os.DirFS(filepath.Join(root, "web"))
+		if !paths.IsCheckout(home.Root) { // whatever its Kind: next to a data folder the program is Portable
+			return fmt.Errorf("-dev needs TradeCraft's folder to be a source checkout, and here it is %s", home.Root)
+		}
+		ui = os.DirFS(filepath.Join(home.Root, "web"))
 	}
+
+	// One process at a time writes the data folder. The lock comes before server.New, which reads the
+	// state and starts the alert checker. srv.Stop frees it, and the deferred Release does when the start fails.
+	writer, err := instance.Acquire(home.DataDir)
+	if err != nil {
+		var held *instance.Held
+		switch {
+		case !errors.As(err, &held):
+			if home.DataDirFromEnv {
+				err = fmt.Errorf("%w (QT_DATA_DIR is set to this folder)", err)
+			}
+		case *open && held.Known:
+			if ok, _ := instance.Serves(context.Background(), held.Info.URL, home.DataDir, 2*time.Second); ok {
+				openBrowser(held.Info.PageURL())
+			}
+		}
+		return err
+	}
+	defer writer.Release()
+
+	store.DataDir = home.DataDir
 	srv := server.New(server.Config{
 		Host:      *host,
 		Web:       ui,
-		CustomDir: filepath.Join(root, "custom"),
-		Root:      root,
+		CustomDir: home.CustomDir,
+		Root:      home.Root,
 	})
-
 	ln, p, err := listen(*host, *port, 20)
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 	hs := &http.Server{Handler: srv, ReadHeaderTimeout: 10 * time.Second}
 	stop := make(chan struct{}, 1)
 	srv.Shutdown = func() { stop <- struct{}{} }
 
-	url := fmt.Sprintf("http://localhost:%d", p)
+	// From here on Ctrl+C stops the server in order. Until here it ends the process, which may be loading
+	// custom indicators for many seconds and hasn't served anyone yet.
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
+
+	// Tell the others that find the lock held how to reach this process: a second TradeCraft names the
+	// URL, and tradecraft-cli sends its alert changes there. A crash leaves the record, and the next
+	// writer removes it.
+	info := instance.Info{Port: p, URL: localURL(*host, p), DataDir: store.DataDir,
+		Version: server.Version, Started: time.Now().UTC().Format(time.RFC3339)}
+	if err := writer.Announce(info); err != nil {
+		log.Printf("couldn't write %s: %v", instance.File, err)
+	}
+
+	url := info.PageURL()
 	fmt.Printf("\n  TradeCraft %s is running\n\n  Open:  %s\n  Stop:  Ctrl+C\n  Data:  %s\n", server.Version, url, store.DataDir)
 	if *host != "127.0.0.1" && *host != "localhost" {
 		var lan []string
@@ -77,35 +117,25 @@ func main() {
 		fmt.Printf("  Also on your network: %s\n", strings.Join(lan, "  "))
 	}
 	fmt.Println()
-
-	// Tell tradecraft-cli that this app owns the data folder, so it sends alert changes here
-	// instead of writing alerts.json under us. Removed on the way out; a crash leaves a stale file
-	// that the CLI recognises (dead pid, or no TradeCraft answering at the URL).
-	if err := instance.Write(store.DataDir, instance.Info{PID: os.Getpid(), Port: p, URL: localURL(*host, p),
-		DataDir: store.DataDir, Version: server.Version, Started: time.Now().UTC().Format(time.RFC3339)}); err != nil {
-		log.Printf("couldn't write %s: %v", instance.File, err)
-	}
-	defer instance.Remove(store.DataDir, os.Getpid())
-
 	if *open {
 		openBrowser(url)
 	}
 
-	go func() {
-		if err := hs.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Fatal(err)
-		}
-	}()
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
+	failed := make(chan error, 1)
+	go func() { failed <- hs.Serve(ln) }()
 	select {
+	case err = <-failed:
 	case <-sig:
 	case <-stop:
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	hs.Shutdown(ctx)
-	fmt.Println("\n  Stopped.")
+	signal.Stop(sig) // the next Ctrl+C ends a stop that hangs
+	if cerr := srv.Stop(hs, writer); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		fmt.Println("\n  Stopped.")
+	}
+	return err
 }
 
 // listen takes the first free port from start, trying up to tries more. It returns the port it
@@ -135,7 +165,8 @@ func localURL(host string, port int) string {
 	return "http://" + net.JoinHostPort(strings.Trim(host, "[]"), strconv.Itoa(port))
 }
 
-func openBrowser(url string) {
+// openBrowser is a variable for the tests.
+var openBrowser = func(url string) {
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
 	case "windows":
