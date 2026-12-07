@@ -65,6 +65,7 @@ The desktop app's tokens (`internal/desktop/theme`, `theme.Tokens`) and where ea
 | ShadowAlpha | a menu's and a dialog's `box-shadow`, the layer `0 3px 9px`: #ebebeb / #000, as an alpha of black over the page | computed style | 0.08 | 1 |
 | ShadowEdgeAlpha | the same shadow's layer `0 0 2px`: #dbdbdb / #000, as an alpha of black over the page | computed style | 0.14 | 1 |
 | BaselineMiddle | the base line of a baseline chart, in the middle of the plot, 1 px, dotted one pixel in five | px: half of it on two rows at ratio 1, #c5c5c5 over white and #464646 over black | #8c8c8c | #8c8c8c |
+| PercentBase | the line at the price that the Percent and Indexed to 100 scales measure from, 1 px and solid | (P): not seen; BaselineMiddle's grey | #8c8c8c | #8c8c8c |
 | AreaTop | an area chart's fill at the top of the plot | px down one column: the alpha falls evenly from 0.243 at row 140 to 0.012 at row 800 of a plot from 42 to 832, the same in both themes | rgba(41, 98, 255, 0.28) | rgba(41, 98, 255, 0.28) |
 | AreaBottom | the same fill at the bottom of the plot | px | rgba(41, 98, 255, 0) | rgba(41, 98, 255, 0) |
 | BaseTopFill1 | a baseline chart's fill above the base, a plot's height above it | px down one column, with the base in the middle of the plot: 0.166 at the plot's top, 0.05 at the base. That is half way from 0.05 to 0.28, so the gradient is taken to be a plot's height long; a chart with the base elsewhere wasn't measured | rgba(8, 153, 129, 0.28) | rgba(8, 153, 129, 0.28) |
@@ -78,7 +79,9 @@ Also by pixel, and not a colour of their own:
 
 - There is no line between the plot and the price scale or above the time scale.
 - The last-price line is 1 px, dotted one pixel in four, in the last bar's colour without alpha: #089981 or #f23645 on candles, #2962ff on an area chart, and on a baseline chart the colour of the side of the base it is on.
-- The last-price label is filled in that colour. Its price and its countdown are both white; at device pixel ratio 1 the thin text's brightest pixels are #fbc7cb and #fbbcc1 on the red label, so a dimmer countdown can't be ruled out.
+- The last-price label is filled in that colour. Its price is white and its countdown white at 75%: the canvas draws them with `fillStyle` #ffffff and rgba(255, 255, 255, 0.75). At device pixel ratio 1 the thin text's brightest pixels are #fbc7cb and #fbbcc1 on the red label, which is why the pixels alone couldn't settle it.
+- The grid and the last-price line are canvas strokes with a line dash: at device pixel ratio 2, `lineWidth` 2 and `setLineDash([2, 6])`, drawn from x 0 and y 0 of the pane's canvas with no dash offset, so the dots start at the plot's left and top edges. The last-price line lies on whole device pixels (y 907 with a width of 2).
+- Read from the page's canvas calls (`fillText` and `stroke` wrapped through `browser_evaluate` and read back, nothing changed on the page): 2026-12-07, 19:22–19:25 UTC, Chrome (Playwright MCP), 1200 × 677 CSS px at device pixel ratio 2, `?symbol=BINANCE:BTCUSDT&interval=1D`, dark theme, candles, not signed in. The browser was closed after.
 - A line, area or baseline chart's own line is #2962ff, or #089981 above the base and #f23645 below it.
 - A disabled top-bar button (Undo and Redo on load) has its colour, #b8b8b8 / #000, at an opacity of 0.5 (computed style).
 
@@ -87,7 +90,7 @@ Proposed (P), for the owner to judge, because TradingView's wasn't seen:
 - A danger button: a line and a label in Down, and under the pointer and pressed a fill of Down with the label in OnDanger. The stylesheet's properties for one are `button-fill_border-secondary-danger-default` #f23645, `-hover` #cc2f3c and `-active` #b22833, with `button-content-secondary-danger-hover` #fff.
 - A toast: the card is Panel with a Border line and a 3 dp left edge in Accent, Down for an error and Warning for an alert.
 
-Not measured: a danger button and a toast (see the proposed list), and a baseline chart whose base isn't in the middle of the plot.
+Not measured: a danger button and a toast (see the proposed list), the line of the Percent and Indexed scales (PercentBase), a baseline chart whose base isn't in the middle of the plot, and whether the volume is drawn over the series' line and bars or under them (the app draws it over them and under the overlays, the order of the browser UI's `web/js/chart.js`).
 
 A dialog's buttons, read in the dark theme with the pointer over them and with the mouse button held (computed style), and the properties their rules name (`.black.primary`, `.black.secondary` and their `:hover` and `:active`):
 
