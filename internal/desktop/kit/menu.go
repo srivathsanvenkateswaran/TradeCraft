@@ -305,6 +305,15 @@ func (m *Menu) update(gtx layout.Context) {
 	if m.host == nil || !m.host.IsOpen(&m.popup) {
 		return
 	}
+	// A toggle found after the caller's Toggled in this frame (or by a caller who asks with a context
+	// without events, such as the window's content under a dialog) is heard in the next frame, as
+	// Button's and List's callers hear their clicks.
+	was := len(m.toggled)
+	defer func() {
+		if len(m.toggled) > was {
+			gtx.Execute(op.InvalidateCmd{})
+		}
+	}()
 	m.sync()
 	for i := range m.rows {
 		if !m.choosable(i) {

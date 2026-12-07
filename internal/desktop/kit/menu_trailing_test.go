@@ -277,3 +277,25 @@ func TestMenuWithTrailingControlsAtRest(t *testing.T) {
 		t.Errorf("%d frames in a minute with the menu open", w.Frames()-frames)
 	}
 }
+
+// A caller that asks Toggled with a context without events, such as the window's content under a dialog,
+// hears of a toggle in the frame after the menu found it, as Button's and List's callers do.
+func TestMenuToggledWithoutEvents(t *testing.T) {
+	m := &Menu{Items: []MenuItem{{Label: "Help"}, {Label: "Dark theme", Trailing: TrailingSwitch}}}
+	w := newMenuWindow(t, 1, m)
+	var got []int
+	w.each = func(gtx layout.Context) {
+		for {
+			i, ok := m.Toggled(gtx.Disabled())
+			if !ok {
+				break
+			}
+			got = append(got, i)
+		}
+	}
+	w.open()
+	w.click(t, "Dark theme")
+	if !slices.Equal(got, []int{1}) {
+		t.Errorf("a click on the switch's row was heard as %v", got)
+	}
+}
