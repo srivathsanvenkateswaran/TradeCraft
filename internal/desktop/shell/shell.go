@@ -98,6 +98,8 @@ type Shell struct {
 	typeMenu typeMenu // charttype.go
 	search   search   // search.go
 	side     side     // side.go
+	// watchlist is the side panel's content (watchlist.go).
+	watchlist watchlist
 
 	closeOnce sync.Once
 }
@@ -138,6 +140,7 @@ func New(cfg Config) *Shell {
 	s.unsubscribe = cfg.State.Subscribe(s.stateChanged)
 	s.initSearch()
 	s.initSide()
+	s.initWatchlist()
 	s.sync() // the theme, and the first load
 	return s
 }
@@ -208,6 +211,7 @@ func (s *Shell) Close() {
 		s.loads.Stop()
 		s.header.checks.Stop()
 		s.search.runs.Stop()
+		s.watchlist.resolves.Stop()
 		s.prefs.close()
 	})
 }

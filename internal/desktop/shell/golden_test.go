@@ -31,10 +31,22 @@ var goldenBars = sync.OnceValues(func() ([]series.Candle, error) {
 	return bars[len(bars)-defaultBars:], nil
 })
 
+// goldenLists is the watchlists of the watchlist's scenes, as more keys of the state, and goldenQuotes
+// their prices: some up, some down, one unchanged, one symbol without a quote, and prices of every size.
+const goldenLists = `,"watchlists":{"Main":["BINANCE:BTCUSDT","BINANCE:ETHUSDT","US:AAPL","US:NVDA","FX:EURUSD","BINANCE:SHIBUSDT","US:SPY"],"Swing":["BINANCE:DOGEUSDT","US:TSLA"]},"activeWatchlist":"Main"`
+
+var goldenQuotes = map[string]Quote{
+	"BINANCE:BTCUSDT": {Price: 47884.32, ChangePct: 3.14}, "BINANCE:ETHUSDT": {Price: 1457.9, ChangePct: 1.89},
+	"US:AAPL": {Price: 349.46, ChangePct: 1.04}, "US:NVDA": {Price: 131.2, ChangePct: 0},
+	"FX:EURUSD": {Price: 1.08645, ChangePct: -0.06}, "BINANCE:SHIBUSDT": {Price: 0.00002314, ChangePct: -10.36},
+	"BINANCE:DOGEUSDT": {Price: 0.3141, ChangePct: 7.34}, "US:TSLA": {Price: 368.12, ChangePct: -10.36},
+}
+
 // goldenScene is how a scene of goldenScenes is brought up.
 type goldenScene struct {
-	// pane is the pane's keys besides the symbol and the interval, each with a comma before it.
-	pane string
+	// pane is the pane's keys besides the symbol and the interval, each with a comma before it, and state
+	// the state's besides the panes and the settings.
+	pane, state string
 	// size is the window in dp, goldenSize when zero; crop is the part of it in the picture, all when zero.
 	size, crop image.Point
 	// data changes what the data answers before the first load starts.
@@ -119,6 +131,19 @@ var goldenPoses = map[string]goldenScene{
 		x, y := centre(button(t, ts.w, hiderName))
 		ts.w.Move(x, y)
 	}},
+	"watchlist-menu": {state: goldenLists, pose: func(t *testing.T, ts *testShell, s float32) {
+		ts.setQuotes(goldenQuotes)
+		press(t, ts.w, "Chg%")
+		ts.openListMenu(t)
+		r, _ := findIn(ts.w, ts.watchlist.menu.Rect(), "Rename")
+		ts.w.Move(centre(r))
+	}},
+	"watchlist-dialog": {state: goldenLists + `,"watchlistShowAll":true`, pose: func(t *testing.T, ts *testShell, s float32) {
+		ts.setQuotes(goldenQuotes)
+		ts.pickList(t, "Create new list…")
+		ts.w.Frame()
+		ts.w.Type("Earnings")
+	}},
 	// Half a second into the load, so that the dots are at three different points of their pulse.
 	"loading": {
 		stillLoading: true,
@@ -143,8 +168,8 @@ func renderShell(t *testing.T, gc goldenCase) *image.RGBA {
 	if scene.size != (image.Point{}) {
 		size = scene.size
 	}
-	js := fmt.Sprintf(`{"panes":[{"symbol":%q,"tf":%q%s}],"settings":{"theme":%q,"utc":true}}`,
-		fixture.Symbol, fixture.Tf, scene.pane, gc.Tokens.Name)
+	js := fmt.Sprintf(`{"panes":[{"symbol":%q,"tf":%q%s}],"settings":{"theme":%q,"utc":true}%s}`,
+		fixture.Symbol, fixture.Tf, scene.pane, gc.Tokens.Name, scene.state)
 	now := time.Unix(bars[len(bars)-1].Time, 0).Add(20 * time.Minute)
 	ts := openTestShellWith(t, js, &memPrefs{}, size.Mul(gc.Scale), float32(gc.Scale), func(f *fakeData, cfg *Config) {
 		f.bars, f.provider = bars, fixture.Provider

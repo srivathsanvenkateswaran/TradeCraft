@@ -72,6 +72,9 @@ type fakeData struct {
 	// search, when set, is what Search returns; searched is what it was asked for.
 	search   func(ctx context.Context, q string) ([]Symbol, error)
 	searched []string
+	// resolve, when set, is what Resolve returns; resolved is what it was asked for.
+	resolve  func(raw string) (string, error)
+	resolved []string
 }
 
 // setSources sets what Sources returns from now on.
@@ -120,7 +123,14 @@ func (f *fakeData) Search(ctx context.Context, q string) ([]Symbol, error) {
 	return search(ctx, q)
 }
 func (f *fakeData) Resolve(_ context.Context, raw string) (string, error) {
-	return raw, nil
+	f.mu.Lock()
+	f.resolved = append(f.resolved, raw)
+	resolve := f.resolve
+	f.mu.Unlock()
+	if resolve == nil {
+		return raw, nil
+	}
+	return resolve(raw)
 }
 func (f *fakeData) Quotes(context.Context, []string) (map[string]Quote, error) { return nil, nil }
 func (f *fakeData) Sources(ctx context.Context) (map[string]Source, error) {

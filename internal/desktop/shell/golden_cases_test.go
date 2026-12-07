@@ -40,6 +40,8 @@ var goldenScenes = []string{
 	"loading",          // the first load still running
 	"side-closed",      // the side panel closed, the pointer rested on the rail's button
 	"side-hider",       // the side panel dragged to 420 dp, the pointer on the tab that hides it
+	"watchlist-menu",   // two lists with prices, sorted by Chg%, the list menu open with the pointer on Rename
+	"watchlist-dialog", // All lists, and the dialog for a new list with a name typed
 }
 
 // committedCases is the golden images in testdata/golden: every scene in both themes at 1× and 2×.

@@ -13,6 +13,7 @@ import (
 	"tradecraft/internal/desktop/chart/scale"
 	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/desktop/theme"
+	"tradecraft/internal/desktop/watch"
 	"tradecraft/internal/series"
 	"tradecraft/internal/state"
 )
@@ -74,6 +75,18 @@ type view struct {
 	// Favourites is the starred intervals, when the settings have a list of them (HasFavourites).
 	Favourites    []string
 	HasFavourites bool
+	// Lists is the watchlists in the order today's browser version shows them (watch.Order), or the
+	// default list while the state has none, which isn't written until the user changes a list. ActiveList is the one symbols are
+	// added to and the one shown, unless ShowAll shows them all.
+	Lists      []watchList
+	ActiveList string
+	ShowAll    bool
+}
+
+// watchList is one watchlist of the view.
+type watchList struct {
+	Name    string
+	Symbols []string
 }
 
 // viewOf is the view of s. It shares nothing with s, so it may be kept after State.View returns.
@@ -119,6 +132,13 @@ func viewOf(s *state.State) view {
 		v.UTC = st.UTC != nil && *st.UTC
 	}
 	v.Favourites, v.HasFavourites = favouritesOf(s.Settings)
+	lists := watch.Lists(s) // a copy
+	for _, name := range watch.Order(lists.Keys()) {
+		syms, _ := lists.Get(name)
+		v.Lists = append(v.Lists, watchList{name, syms})
+	}
+	v.ActiveList = activeList(s, lists)
+	v.ShowAll = s.WatchlistShowAll != nil && *s.WatchlistShowAll
 	return v
 }
 
@@ -251,7 +271,13 @@ func (s *Shell) stateChanged(c state.Change) {
 }
 
 // viewKey is whether viewOf reads the top-level key.
-func viewKey(key string) bool { return key == "panes" || key == "active" || key == "settings" }
+func viewKey(key string) bool {
+	switch key {
+	case "panes", "active", "settings", "watchlists", "activeWatchlist", "watchlistShowAll":
+		return true
+	}
+	return false
+}
 
 // sync shows what changed in the state since the last sync: a new symbol, timeframe, number of bars or
 // time zone loads the chart again, the rest is applied to what is on screen.
@@ -261,6 +287,7 @@ func (s *Shell) sync() {
 	s.cfg.State.View(func(st *state.State) { v = viewOf(st) })
 	old, first := s.shown, !s.synced
 	s.shown, s.synced = v, true
+	s.watchlist.stale = true // the lists, the active one or the chart's symbol may have changed
 	if first || v.Theme != old.Theme {
 		s.applyTheme(v.Theme)
 	}

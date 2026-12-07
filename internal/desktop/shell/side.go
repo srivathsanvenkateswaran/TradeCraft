@@ -206,6 +206,7 @@ func (s *Shell) layoutDragCursor(gtx layout.Context) {
 // layoutSidePanel draws the panel at r, in px of the window.
 func (s *Shell) layoutSidePanel(gtx layout.Context, r image.Rectangle) {
 	paint.FillShape(gtx.Ops, s.th.Bg, clip.Rect(r).Op())
+	s.layoutWatchlist(gtx, r)
 }
 
 // layoutRail draws the rail at r, with its button, which is on while the panel shows.

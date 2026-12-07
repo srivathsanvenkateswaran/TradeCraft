@@ -63,6 +63,7 @@ func (s *Shell) layoutRegions(gtx layout.Context) {
 	s.mainMenuEvents(gtx)
 	s.tfMenuEvents(gtx)
 	s.typeMenuEvents(gtx)
+	s.watchlistEvents(gtx)
 	s.layoutHeader(gtx, r.header)
 	paint.FillShape(gtx.Ops, s.th.Page, clip.Rect(r.gap).Op())
 	cgtx := gtx

@@ -212,7 +212,7 @@ func TestRows(t *testing.T) {
 		// The ticker's line is the kit's of 16 sp in the middle of TradingView's 24 dp.
 		gtx := layout.Context{Metric: unit.Metric{PxPerDp: float32(scale), PxPerSp: float32(scale)}}
 		line := ts.th.Measure(gtx, "", kit.Large).Y
-		tk, ok := ts.w.Find("ETHUSDT")
+		tk, ok := findLast(ts.w, "ETHUSDT") // the watchlist, under the dialog, has one too
 		if !ok || tk.Min != row.Min.Add(image.Pt(px(20), px(8)+(px(24)-line)/2)) || tk.Dy() != line {
 			t.Errorf("%d×: the ticker is at %v (found %v), the row at %v", scale, tk, ok, row)
 		}
