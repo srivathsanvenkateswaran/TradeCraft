@@ -20,6 +20,7 @@ weak machines, and both still hold.
 - One interface, written once in Go with Gio, that runs as a native app and in the browser.
 - Feature parity per surface: what TradingView has on both is on both; what only TradingView Desktop has
   (tabs, several windows, the native menu) is only in the desktop app.
+- Both look and behave exactly like TradingView's web app ("Exactly like TradingView" below).
 - The Ultimate plan's chart features, wherever free data and a local program allow.
 - Today's browser version stays usable until the new one can do everything it does.
 
@@ -107,6 +108,32 @@ Firefox and Safari, on macOS and Windows, with typing, paste, an input method fo
 touch screen. If typing or frame rate fails and can't be fixed in Gio or in our code, the web version goes
 back to approach B from that point, and the desktop app isn't affected.
 
+## Exactly like TradingView
+
+The owner's rule: the Go app looks and behaves exactly like TradingView's web app. In practice:
+
+- **tradingview.com is the reference,** not today's browser version. Where today's version differs, the new one
+  follows TradingView: layout, sizes, spacing, colours, text sizes, hover and pressed states, delays and fades,
+  menus and their order, shortcuts, defaults, number and date formats, what a click, drag, scroll or Esc does.
+- **Measured, not guessed.** Before a part is built, it is measured on tradingview.com, without signing in: sizes, colours and
+  timings from the page's own styles, behaviour by trying it. The numbers go into the repository's TradingView
+  spec with the date. What needs a paid or signed-in account and can't be seen is marked, and the owner may
+  check it.
+- **Compared at the end of each stage.** Every screen the stage touched is put next to TradingView's, in light
+  and dark, at the same size. Each difference is fixed or listed in the pull request with its reason. After
+  approval, the golden images keep it that way.
+- **Colours:** both themes change to TradingView's current colours. Its dark theme is now neutral grey (menus
+  `#131313`, for example), and ours is its older blue-grey. This happens at the end of stage 1b's widget kit, and the
+  chart's golden images are redrawn.
+- **Differences that stay:** the name and logo; our own icons, drawn in the same style, never copies; our own
+  wording where TradingView has whole sentences; no TradingView services (sign-in, ideas, ads, upgrade offers),
+  and no empty space where they were; the font, which is Inter everywhere, where TradingView uses each system's
+  own font, which a WebAssembly page can't read. Inter is the closest free match to the Mac's.
+- **In the browser,** things a web page gives for free are built by hand where TradingView has them: its own
+  right-click menus, text fields that work with the clipboard and input methods, a page address that opens
+  the same symbol and interval, the browser's back button and zoom. Screen readers stay behind TradingView, as
+  said under Approaches.
+
 ## Parity, item by item
 
 TradingView's side was read from its pricing, desktop and support pages on 7 December 2026.
@@ -173,6 +200,7 @@ fails, the web version goes to approach B.
 
 - The goal and "web to web, desktop to desktop" (owner, 7 December 2026).
 - Approach A (owner, 7 December 2026).
+- It looks and behaves exactly like TradingView's web app (owner, 7 December 2026).
 - TradingView's look and behaviour, with only the name and logo our own; as little JavaScript as possible;
   pull requests for everything (owner, earlier).
 
@@ -184,6 +212,7 @@ fails, the web version goes to approach B.
 3. Real broker orders stay out.
 4. Stages 8 and 9 come after the release (5) and the switch-over (6).
 5. The limits for the web version.
+6. "Exactly" includes TradingView's current neutral grey dark theme, and Inter stays as the font.
 
 ## Left to the builder
 
