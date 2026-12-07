@@ -584,7 +584,8 @@ func (g *GalleryPage) dialogs() layout.Widget {
 		defaults := &Select{Options: []string{"Defaults", "Reset settings", "Save as default"}, Kind: Plain, Large: true, Width: 100}
 		ok := &Button{Kind: Primary, Label: "Ok"}
 		return &Dialog{
-			Title: "Relative Strength Index",
+			Title:   "Relative Strength Index",
+			NoScrim: true, // as tradingview.com's indicator settings
 			Body: func(gtx layout.Context) layout.Dimensions {
 				tabs.Changed(gtx)
 				bar := tabs.Layout(gtx, th).Size
@@ -611,8 +612,9 @@ func (g *GalleryPage) dialogs() layout.Widget {
 		}
 	}
 	card := func(d *Dialog) layout.Widget {
+		d.NoScrim = true // drawn on the window's background
 		return func(gtx layout.Context) layout.Dimensions {
-			return d.card(gtx, th, min(gtx.Dp(d.width()), gtx.Constraints.Max.X), 1<<20, th.Bg)
+			return d.card(gtx, th, min(gtx.Dp(d.width()), gtx.Constraints.Max.X), 1<<20)
 		}
 	}
 	opens := func(label string, d *Dialog) layout.Widget {

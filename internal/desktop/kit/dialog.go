@@ -2,7 +2,6 @@ package kit
 
 import (
 	"image"
-	"image/color"
 	"math"
 
 	"gioui.org/io/event"
@@ -17,14 +16,13 @@ import (
 )
 
 // Lengths of a dialog, in dp. They are TradingView's (tradingview-ui-measurements.md, 1.4, 1.5, 3 and 8)
-// except those marked (P), which it doesn't give.
+// except those marked (P), which it doesn't give. The card's corners are card.go's.
 const (
-	dialogWidth  = 380 // the indicator settings
-	dialogWide   = 840 // symbol search, the indicators
-	dialogRadius = 20
-	dialogPad    = 20 // left and right of everything, above the title, and under a body without a foot
-	dialogRow    = 34 // the close button, and the foot's buttons
-	dialogGap    = 12 // between the foot's buttons, and between a long title and the close button
+	dialogWidth = 380 // the indicator settings
+	dialogWide  = 840 // symbol search, the indicators
+	dialogPad   = 20  // left and right of everything, above the title, and under a body without a foot
+	dialogRow   = 34  // the close button, and the foot's buttons
+	dialogGap   = 12  // between the foot's buttons, and between a long title and the close button
 	// The close button's box is 17 dp from the card's top and right: 3 dp nearer the edge than the title.
 	dialogCrossOut = 3
 	dialogTitle    = 28 // the title's line
@@ -38,13 +36,14 @@ const (
 	dialogHighPart  = 0.78 // of the window's height, at most
 )
 
-// Dialog is a card in the middle of the window, over a scrim: a head with the title and a close button, a
-// body, and a foot with buttons. The caller keeps it between frames and may change its fields while it is
+// Dialog is a card in the middle of the window: a head with the title and a close button, a body, and a
+// foot with buttons. The window under it is dimmed by the theme's scrim, as under TradingView's symbol
+// search, unless NoScrim is set, as for its indicator settings and Go to. The caller keeps it between frames and may change its fields while it is
 // open.
 //
 // It is a modal popup of the host. While it is open nothing under it gets events, Host.Modal is true, and
 // Tab goes through the close button, the body's fields and buttons and the foot's buttons only. Esc, the
-// close button and a press on the scrim close it; a text field in it takes Esc first.
+// close button and a press beside the card close it; a text field in it takes Esc first.
 //
 // The body is as wide as the card less 20 dp at each side. It is as high as it says, and the dialog scrolls
 // it when the window has no room for that: by the wheel, by a scrollbar, and to a field that Tab goes to.
@@ -70,6 +69,8 @@ type Dialog struct {
 	Default *Button
 	// From is the button that opens the dialog, or nil. The dialog doesn't hang from it.
 	From Anchor
+	// NoScrim leaves the window under the dialog as light as it is. Nothing under it gets events all the same.
+	NoScrim bool
 
 	host    *Host
 	popup   Popup
@@ -93,7 +94,7 @@ func (d *Dialog) Open(h *Host) {
 		d.off, d.closed = 0, false
 	}
 	d.host = h
-	d.popup.From = d.From
+	d.popup.From, d.popup.NoScrim = d.From, d.NoScrim
 	h.Open(&d.popup)
 }
 
@@ -107,7 +108,7 @@ func (d *Dialog) Close(h *Host) {
 // IsOpen is whether the dialog is open.
 func (d *Dialog) IsOpen(h *Host) bool { return h != nil && h.IsOpen(&d.popup) }
 
-// Closed is whether the dialog was closed by Esc, the close button or a press on the scrim, or by the host
+// Closed is whether the dialog was closed by Esc, the close button or a press beside it, or by the host
 // with something under it. It is true once, in the frame after that, and not for Close.
 //
 // It reads no events, so any context will do.
@@ -143,7 +144,8 @@ func (d *Dialog) layout(gtx layout.Context) layout.Dimensions {
 		min(gtx.Dp(d.width()), int(math.Round(part*float64(window.X))), gtx.Constraints.Max.X),
 		min(int(math.Round(dialogHighPart*float64(window.Y))), gtx.Constraints.Max.Y),
 	)
-	dims := d.card(gtx, h.th, size.X, size.Y, scrimmed(h.th))
+	d.popup.NoScrim = d.NoScrim
+	dims := d.card(gtx, h.th, size.X, size.Y)
 
 	// Enter that nothing in the dialog has taken: keys go to who asks first, and its fields and buttons
 	// have by now. A menu over the dialog asks after it, so the dialog asks only while it is the top
@@ -173,16 +175,8 @@ func (d *Dialog) width() unit.Dp {
 	return dialogWidth
 }
 
-// scrimmed is what a browser shows for the window's background under a modal popup's scrim.
-func scrimmed(th *Theme) color.NRGBA {
-	a := float64(th.Scrim.A) / 255
-	mix := func(over, under uint8) uint8 { return uint8(math.Round(float64(over)*a + float64(under)*(1-a))) }
-	return color.NRGBA{R: mix(th.Scrim.R, th.Bg.R), G: mix(th.Scrim.G, th.Bg.G), B: mix(th.Scrim.B, th.Bg.B), A: 255}
-}
-
-// card draws the dialog at the origin, width device pixels wide and at most maxHeight high, with its
-// shadow for a background of under.
-func (d *Dialog) card(gtx layout.Context, th *Theme, width, maxHeight int, under color.NRGBA) layout.Dimensions {
+// card draws the dialog at the origin, width device pixels wide and at most maxHeight high.
+func (d *Dialog) card(gtx layout.Context, th *Theme, width, maxHeight int) layout.Dimensions {
 	pad := gtx.Dp(dialogPad)
 	top := pad + gtx.Dp(dialogTitle) + gtx.Dp(dialogHeadGap) // of the body
 
@@ -239,14 +233,7 @@ func (d *Dialog) card(gtx layout.Context, th *Theme, width, maxHeight int, under
 
 	// A window that hasn't room for the head and the foot cuts the card off at the most it may be.
 	r := image.Rectangle{Max: image.Pt(width, min(top+view+bottom, maxHeight))}
-	radius := gtx.Dp(dialogRadius)
-	shade := *th
-	shade.Bg = under
-	Shadow(gtx, &shade, r, radius)
-	Fill(gtx, r, radius, th.Panel)
-	if th.DialogEdge != th.Panel { // the light theme's card has no line
-		Border(gtx, r, radius, th.DialogEdge)
-	}
+	DialogCard(gtx, th, r, !d.NoScrim)
 	defer clip.Rect(r).Push(gtx.Ops).Pop()
 	d.layoutHead(gtx, th, width)
 

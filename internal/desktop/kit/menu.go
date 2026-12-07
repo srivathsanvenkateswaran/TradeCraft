@@ -81,7 +81,6 @@ func (r *menuRow) anchor() (event.Tag, image.Point) { return r, r.size }
 // Lengths of a menu, in dp. They were measured on TradingView's chart-type and interval menus
 // (tradingview-ui-measurements.md, 4.2 and 5); (P) marks what is proposed.
 const (
-	menuRadius    unit.Dp = 6  // (P) of the card
 	menuInset     unit.Dp = 6  // from the card's edge to the rows
 	menuRowRadius unit.Dp = 6  //
 	menuGap       unit.Dp = 4  // (P) between a menu and what it hangs from
@@ -408,13 +407,8 @@ func (m *Menu) card(gtx layout.Context, th *Theme, goos string, h *Host) layout.
 	m.scroll = max(0, min(m.scroll, m.most))
 
 	card := image.Rectangle{Max: size}
-	radius := gtx.Dp(menuRadius)
-	Shadow(gtx, th, card, radius)
-	Fill(gtx, card, radius, th.MenuBg)
+	MenuCard(gtx, th, card)
 	line := max(1, gtx.Dp(1))
-	if th.MenuEdge != th.MenuBg { // the light theme's card has no line
-		Border(gtx, card, radius, th.MenuEdge)
-	}
 
 	area := clip.Rect(card.Inset(line)).Push(gtx.Ops)
 	if h != nil && m.most > 0 && gtx.Enabled() {

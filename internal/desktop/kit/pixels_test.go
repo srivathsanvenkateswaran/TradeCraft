@@ -36,7 +36,7 @@ func TestShadowIsLikeTheBrowsers(t *testing.T) {
 			size := image.Pt(400, 300).Mul(scale)
 			gtx := testContext(size, float32(scale))
 			paint.Fill(gtx.Ops, th.Bg)
-			Shadow(gtx, th, image.Rectangle{Min: card.Min.Mul(scale), Max: card.Max.Mul(scale)}, 8*scale)
+			Shadow(gtx, th, image.Rectangle{Min: card.Min.Mul(scale), Max: card.Max.Mul(scale)}, 8*scale, th.Bg)
 			img := goldentest.Render(t, gtx.Ops, size)
 			for i := range 14 * scale { // every pixel out from the middle of the bottom and of the left side
 				d := (float64(i) + 0.5) / float64(scale)
@@ -94,7 +94,7 @@ func TestDarkShadowDarkensWhatIsNotTheBackground(t *testing.T) {
 	size := image.Pt(240, 200)
 	gtx := testContext(size, 1)
 	paint.Fill(gtx.Ops, th.Up)
-	Shadow(gtx, th, card, 6)
+	Shadow(gtx, th, card, 6, th.Bg)
 	img := goldentest.Render(t, gtx.Ops, size)
 	green := func(p image.Point) int { return int(img.RGBAAt(p.X, p.Y).G) }
 	if far := img.RGBAAt(5, 5); far != (color.RGBA{th.Up.R, th.Up.G, th.Up.B, 255}) {

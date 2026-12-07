@@ -29,11 +29,8 @@ const (
 	Centered                    // in the middle of the window: a dialog
 )
 
-// Lengths of the host, in dp. The scrim under a modal popup is the
-// theme's, which is TradingView's.
-const (
-	popupMargin = 8 // between a popup and the window's edge
-)
+// popupMargin is between a popup and the window's edge, in dp.
+const popupMargin = 8
 
 // Anchor is a widget of the kit that a popup can hang from: a Button.
 type Anchor interface {
@@ -51,7 +48,8 @@ type Popup struct {
 	Anchor  image.Rectangle // without From: what it hangs from, in pixels of the window, such as the place of a right click
 	Place   Placement       // Centered hangs from nothing
 	Gap     unit.Dp         // between it and what it hangs from
-	Modal   bool            // a scrim under it; presses outside close it and reach nothing else
+	Modal   bool            // nothing under it gets events: presses outside close it and reach nothing else
+	NoScrim bool            // a modal popup that leaves the window as light as it is, as TradingView's indicator settings
 	Content layout.Widget   // laid out with Max = the window less an 8 dp margin; it draws its own card
 	OnClose func()          // called once when the host closes it (Esc, a press outside, Close)
 
@@ -62,7 +60,7 @@ type Popup struct {
 	drawnFrom Anchor          // From then
 	fresh     bool            // it wasn't open before, and takes the focus in its next frame
 	back      event.Tag       // what had the focus when it opened, if that is what it hangs from
-	scrim     bool            // the tag of the scrim's handler
+	scrim     bool            // the tag of the handler that keeps the pointer from what is under a modal popup
 }
 
 // Rect is where the popup was drawn last, in pixels of the window.
@@ -83,9 +81,10 @@ func (p *Popup) anchored() bool { return p.Place != Centered }
 // Layout must not be called while an op.Record of the frame is open: it reads the frame's operations to
 // find the widgets that popups hang from.
 //
-// Under a modal popup nothing gets events. The scrim takes the pointer's, and the host lays the popups
-// under a modal one out without events. The window's content is laid out before the host, so the window
-// does that itself, as above.
+// Under a modal popup nothing gets events. A handler over the whole window takes the pointer's, and the
+// host lays the popups under a modal one out without events. The window's content is laid out before the
+// host, so the window does that itself, as above. The window is dimmed by the theme's scrim, which is
+// TradingView's under symbol search, unless the popup says NoScrim.
 //
 // Esc closes the top popup. A press outside closes the popups that aren't modal, from the top down, until
 // one has the press in it or hangs from what was pressed, or is modal. A modal one is closed by a press
@@ -373,8 +372,10 @@ func (h *Host) Layout(gtx layout.Context, th *Theme) {
 		if p.Modal {
 			area := clip.Rect{Max: window}.Push(gtx.Ops)
 			event.Op(gtx.Ops, &p.scrim)
-			paint.ColorOp{Color: theme.ForLinearBlend(th.Scrim, th.Bg)}.Add(gtx.Ops)
-			paint.PaintOp{}.Add(gtx.Ops)
+			if !p.NoScrim {
+				paint.ColorOp{Color: theme.ForLinearBlend(th.Scrim, th.Bg)}.Add(gtx.Ops)
+				paint.PaintOp{}.Add(gtx.Ops)
+			}
 			area.Pop()
 		}
 		off := op.Offset(p.rect.Min).Push(gtx.Ops)

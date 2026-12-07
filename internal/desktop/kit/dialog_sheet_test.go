@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/color"
 	"image/draw"
+	"math"
 	"testing"
 
 	"gioui.org/layout"
@@ -139,7 +140,7 @@ func TestDialogPixels(t *testing.T) {
 					x, y int
 					want color.NRGBA
 				}{
-					{"the scrim, in the window's corner", -card.Min.X/scale + 2, -card.Min.Y/scale + 2, scrimmed(th)},
+					{"the scrim, in the window's corner", -card.Min.X/scale + 2, -card.Min.Y/scale + 2, Scrimmed(th)},
 					{"the card", 10, 30, th.Panel},
 					{"the card under the head", width / 2, 60, th.Panel},
 				}
@@ -214,6 +215,44 @@ func TestDialogIsCutToItsCard(t *testing.T) {
 		}
 		if inside == 0 || outside != 0 {
 			t.Errorf("at %d×: %d pixels of the main button are in the card and %d outside it", scale, inside, outside)
+		}
+	}
+}
+
+// A dialog with NoScrim leaves the window as it is, and its shadow is the one a browser draws on the
+// window's background, not on the scrim's colour: tradingview.com's indicator settings.
+func TestDialogWithoutAScrimPixels(t *testing.T) {
+	for _, noScrim := range []bool{true, false} {
+		h := &Host{}
+		th := NewTheme(theme.Light, shaper)
+		th.Host = h
+		d := &Dialog{Title: "Settings", NoScrim: noScrim, Body: (&box{size: image.Pt(1<<20, 60)}).layout}
+		size := image.Pt(500, 400)
+		w := kittest.New(t, size, 1, func(gtx layout.Context) {
+			paint.Fill(gtx.Ops, th.Bg)
+			h.Layout(gtx, th)
+		})
+		d.Open(h)
+		w.Frame()
+		if !h.Modal() {
+			t.Fatalf("NoScrim %v: the dialog isn't modal", noScrim)
+		}
+		card := d.popup.Rect()
+		img := goldentest.Render(t, w.Ops(), size)
+		under := Scrimmed(th)
+		if noScrim {
+			under = th.Bg
+		}
+		if c := img.RGBAAt(2, 2); !sameColour(color.NRGBA{R: c.R, G: c.G, B: c.B, A: 255}, under) {
+			t.Errorf("NoScrim %v: the window's corner is %v, want %v", noScrim, c, under)
+		}
+		// The first pixel under the card's bottom edge, in its middle: both layers of the shadow, as in
+		// TestShadowIsLikeTheBrowsers.
+		layer := func(alpha, blur, d float64) float64 { return alpha * math.Erfc(d/(blur/2)/math.Sqrt2) / 2 }
+		a1, a2 := layer(th.ShadowAlpha, shadowBlur, 0.5-shadowDown), layer(th.ShadowEdgeAlpha, edgeBlur, 0.5)
+		want := int(math.Round(float64(under.G) * (1 - a1) * (1 - a2)))
+		if got := int(img.RGBAAt(card.Min.X+card.Dx()/2, card.Max.Y).G); max(got, want)-min(got, want) > 2 {
+			t.Errorf("NoScrim %v: the shadow under the card is %d, a browser's on %v is %d", noScrim, got, under, want)
 		}
 	}
 }

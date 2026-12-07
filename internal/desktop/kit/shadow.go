@@ -2,6 +2,7 @@ package kit
 
 import (
 	"image"
+	"image/color"
 	"math"
 
 	"gioui.org/layout"
@@ -27,18 +28,19 @@ const (
 // edges: on top of each other, most of them would darken a dark background by less than one of its 255
 // steps and so not at all.
 //
-// The colours are right over the window's background and fills like it, such as panels. Over others they
-// are off, as Gio blends in linear light: a solid candle beside the card is lighter than in the browser.
-func Shadow(gtx layout.Context, th *Theme, r image.Rectangle, radius int) {
+// under is the colour the shadow falls on: the window's background, or what its scrim makes of that
+// (Scrimmed). The colours are right over it and fills like it, such as panels. Over others they are off,
+// as Gio blends in linear light: a solid candle beside the card is lighter than in the browser.
+func Shadow(gtx layout.Context, th *Theme, r image.Rectangle, radius int, under color.NRGBA) {
 	// The wide layer's rectangles are 1 dp apart: with more, the light theme's steps can be seen. The
 	// narrow one falls off within 2 dp, so its are a pixel apart.
-	shadowLayer(gtx, th, r, radius, shadowDown, shadowBlur, th.ShadowAlpha, max(1, gtx.Dp(1)))
-	shadowLayer(gtx, th, r, radius, 0, edgeBlur, th.ShadowEdgeAlpha, 1)
+	shadowLayer(gtx, under, r, radius, shadowDown, shadowBlur, th.ShadowAlpha, max(1, gtx.Dp(1)))
+	shadowLayer(gtx, under, r, radius, 0, edgeBlur, th.ShadowEdgeAlpha, 1)
 }
 
-// shadowLayer draws black with the alpha most, blurred over blur dp and moved down, behind a card at r.
-// Its rectangles are step pixels apart.
-func shadowLayer(gtx layout.Context, th *Theme, r image.Rectangle, radius int, down, blur unit.Dp, most float64, step int) {
+// shadowLayer draws black with the alpha most, blurred over blur dp and moved down, behind a card at r
+// that is over under. Its rectangles are step pixels apart.
+func shadowLayer(gtx layout.Context, under color.NRGBA, r image.Rectangle, radius int, down, blur unit.Dp, most float64, step int) {
 	px := float64(gtx.Metric.PxPerDp)
 	sigma := float64(blur) / 2 * px
 	r = r.Add(image.Pt(0, gtx.Dp(down)))
@@ -58,7 +60,7 @@ func shadowLayer(gtx layout.Context, th *Theme, r image.Rectangle, radius int, d
 		col := theme.RGBA(0, 0, 0, alpha)
 		// Over black, every alpha gives the browser's black, and the lowest is none. The shadow keeps its
 		// own there, for what else is under it.
-		if blended := theme.ForLinearBlend(col, th.Bg); blended.A != 0 {
+		if blended := theme.ForLinearBlend(col, under); blended.A != 0 {
 			col = blended
 		}
 		ring(gtx.Ops, outer, outerRadius, inner, innerRadius, col)

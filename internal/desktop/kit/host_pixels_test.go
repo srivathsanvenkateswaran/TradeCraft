@@ -27,7 +27,7 @@ func TestScrimAndOrderPixels(t *testing.T) {
 	for _, tokens := range []theme.Tokens{theme.Dark, theme.Light} {
 		th := NewTheme(tokens, shaper)
 		// What a browser shows for the background under the theme's scrim.
-		under := scrimmed(th)
+		under := Scrimmed(th)
 		scrim := color.RGBA{under.R, under.G, under.B, 255}
 		var h Host
 		size := image.Pt(200, 150)
@@ -67,7 +67,7 @@ func TestPopupIsNotCutToItsSize(t *testing.T) {
 	size := image.Pt(200, 150)
 	card := image.Pt(80, 50)
 	h.Open(&Popup{Place: Centered, Content: func(gtx layout.Context) layout.Dimensions {
-		Shadow(gtx, th, image.Rectangle{Max: card}, 6)
+		Shadow(gtx, th, image.Rectangle{Max: card}, 6, th.Bg)
 		Fill(gtx, image.Rectangle{Max: card}, 6, th.MenuBg)
 		return layout.Dimensions{Size: card}
 	}})
@@ -84,5 +84,28 @@ func TestPopupIsNotCutToItsSize(t *testing.T) {
 	}
 	if got := img.RGBAAt(100, 75); got != (color.RGBA{255, 255, 255, 255}) {
 		t.Errorf("the card is %v", got)
+	}
+}
+
+// A modal popup with NoScrim blocks the window and leaves it as light as it was: tradingview.com's
+// indicator settings and Go to have no scrim.
+func TestModalPopupWithoutAScrimPixels(t *testing.T) {
+	for _, tokens := range []theme.Tokens{theme.Dark, theme.Light} {
+		th := NewTheme(tokens, shaper)
+		var h Host
+		size := image.Pt(200, 150)
+		h.Open(&Popup{Place: Centered, Modal: true, NoScrim: true, Content: func(gtx layout.Context) layout.Dimensions {
+			return layout.Dimensions{Size: image.Pt(80, 60)}
+		}})
+		gtx := testContext(size, 1)
+		paint.Fill(gtx.Ops, th.Bg)
+		h.Layout(gtx, th)
+		img := goldentest.Render(t, gtx.Ops, size)
+		want := color.RGBA{th.Bg.R, th.Bg.G, th.Bg.B, 255}
+		for _, at := range []image.Point{{10, 10}, {199, 149}, {100, 75}} {
+			if got := img.RGBAAt(at.X, at.Y); got != want {
+				t.Errorf("%s: %v is %v, want the window's %v", th.Name, at, got, want)
+			}
+		}
 	}
 }

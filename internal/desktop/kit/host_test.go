@@ -1042,3 +1042,27 @@ func TestOnlyAPopupOpenedAtOnceTakesTheFocusBack(t *testing.T) {
 		t.Errorf("a popup opened a frame later: open %v, it keeps a focus %v, the button has the focus %v", h.IsOpen(later), later.back != nil, a.focused)
 	}
 }
+
+// A modal popup without a scrim is as modal as one with it: a press beside it closes it and reaches
+// nothing under it, and the window's content gets no events.
+func TestModalPopupWithoutAScrimBlocksTheWindow(t *testing.T) {
+	var h Host
+	var u under
+	w := hostWindow(t, 1, &h, u.layout)
+	closed := 0
+	p := &Popup{Place: Centered, Modal: true, NoScrim: true, Content: (&box{size: image.Pt(100, 80)}).layout, OnClose: func() { closed++ }}
+	h.Open(p)
+	w.Frame()
+	if !h.Modal() {
+		t.Fatal("the host has no modal popup")
+	}
+	u.Label = "Under"
+	w.Frame()
+	w.Click(30, 20) // on the button of the window's content
+	if closed != 1 || h.IsOpen(p) {
+		t.Errorf("a press beside it: closed %d times, open %v", closed, h.IsOpen(p))
+	}
+	if u.clicks != 0 {
+		t.Errorf("the click reached the button under it %d times", u.clicks)
+	}
+}

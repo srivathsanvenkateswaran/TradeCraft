@@ -123,7 +123,7 @@ func (th *Theme) toastCard(gtx layout.Context, s string, kind ToastKind) layout.
 	size := image.Pt(edge+padX+text.X+padX+line, line+padY+text.Y+padY+line)
 	r := image.Rectangle{Max: size}
 	radius := gtx.Dp(toastRadius)
-	Shadow(gtx, th, r, radius)
+	Shadow(gtx, th, r, radius, th.Bg)
 	Fill(gtx, r, radius, th.Panel)
 	Border(gtx, r, radius, th.Border)
 	col := th.Accent
