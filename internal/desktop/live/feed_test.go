@@ -70,6 +70,95 @@ type wait struct {
 
 func (w wait) fire() { w.c <- time.Time{} }
 
+// clock is the fake After and Now. The feed has several waits armed at once (silence, the wake check, a
+// poll, a retry), so the test takes each wait by its length, in the order the feed armed those.
+type clock struct {
+	mu      sync.Mutex
+	now     time.Time
+	pending []wait // armed and not yet taken by the test
+	armed   int    // every wait ever armed
+	added   chan struct{}
+}
+
+func newClock() *clock {
+	return &clock{now: time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC), added: make(chan struct{}, 1)}
+}
+
+func (c *clock) After(d time.Duration) <-chan time.Time {
+	ch := make(chan time.Time, 1)
+	c.mu.Lock()
+	c.pending = append(c.pending, wait{d, ch})
+	c.armed++
+	c.mu.Unlock()
+	select {
+	case c.added <- struct{}{}:
+	default:
+	}
+	return ch
+}
+
+func (c *clock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+// advance moves the wall clock on.
+func (c *clock) advance(d time.Duration) {
+	c.mu.Lock()
+	c.now = c.now.Add(d)
+	c.mu.Unlock()
+}
+
+// take returns the first armed wait of length d that the test hasn't taken yet.
+func (c *clock) take(t *testing.T, d time.Duration) wait {
+	t.Helper()
+	timeout := time.After(2 * time.Second)
+	for {
+		c.mu.Lock()
+		for i, w := range c.pending {
+			if w.d == d {
+				c.pending = append(c.pending[:i], c.pending[i+1:]...)
+				c.mu.Unlock()
+				return w
+			}
+		}
+		c.mu.Unlock()
+		select {
+		case <-c.added:
+		case <-timeout:
+			t.Fatalf("no wait of %v", d)
+		}
+	}
+}
+
+// noneOf checks that no wait of length d is armed for a while.
+func (c *clock) noneOf(t *testing.T, d time.Duration) {
+	t.Helper()
+	time.Sleep(50 * time.Millisecond)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, w := range c.pending {
+		if w.d == d {
+			t.Fatalf("unexpected wait of %v", d)
+		}
+	}
+}
+
+// noNewWaits checks that the feed arms no wait for a while.
+func (c *clock) noNewWaits(t *testing.T) {
+	t.Helper()
+	c.mu.Lock()
+	before := c.armed
+	c.mu.Unlock()
+	time.Sleep(50 * time.Millisecond)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.armed != before {
+		t.Fatalf("%d waits armed", c.armed-before)
+	}
+}
+
 type candlesCall struct {
 	symbol, tf string
 	limit      int
@@ -80,7 +169,7 @@ type harness struct {
 	t       *testing.T
 	dials   chan string    // every URL dialled, in order
 	conns   chan *fakeConn // every socket that opened, in order
-	waits   chan wait      // every After, in order
+	clk     *clock
 	candles chan candlesCall
 	ups     chan Update
 	stopped atomic.Bool // set once Stop has returned
@@ -89,7 +178,7 @@ type harness struct {
 	// opens says whether a dial of url opens; nil opens every one. dialBlocks makes Dial wait for its
 	// context instead.
 	opens      func(url string) bool
-	dialBlocks bool
+	dialBlocks atomic.Bool
 	// result answers the nth (from 0) call of Candles; nil gives fiveBars.
 	result      func(n int) (series.Chart, error)
 	candleBlock bool // Candles waits for its context instead
@@ -109,7 +198,7 @@ func newHarness(t *testing.T) *harness {
 		t:       t,
 		dials:   make(chan string, 100),
 		conns:   make(chan *fakeConn, 100),
-		waits:   make(chan wait, 100),
+		clk:     newClock(),
 		candles: make(chan candlesCall, 100),
 		ups:     make(chan Update, 100),
 	}
@@ -120,7 +209,7 @@ func (h *harness) start(symbol, tf string, p Plan) {
 	d := Deps{
 		Dial: func(ctx context.Context, url string) (Conn, error) {
 			h.dials <- url
-			if h.dialBlocks {
+			if h.dialBlocks.Load() {
 				<-ctx.Done()
 				return nil, ctx.Err()
 			}
@@ -144,11 +233,8 @@ func (h *harness) start(symbol, tf string, p Plan) {
 			}
 			return series.Chart{Symbol: symbol, Tf: tf, Candles: fiveBars}, nil
 		},
-		After: func(d time.Duration) <-chan time.Time {
-			c := make(chan time.Time, 1)
-			h.waits <- wait{d, c}
-			return c
-		},
+		After: h.clk.After,
+		Now:   h.clk.Now,
 	}
 	h.feed = Start(context.Background(), symbol, tf, p, d, func(u Update) {
 		if h.stopped.Load() {
@@ -216,11 +302,7 @@ func (h *harness) wantUpdate(want Update) {
 
 func (h *harness) wantWait(d time.Duration) wait {
 	h.t.Helper()
-	w := recv(h.t, h.waits, "wait")
-	if w.d != d {
-		h.t.Fatalf("waits %v, want %v", w.d, d)
-	}
-	return w
+	return h.clk.take(h.t, d)
 }
 
 func (h *harness) wantCandles(symbol, tf string) {
@@ -331,30 +413,150 @@ func TestReconnectsThreeSecondsAfterAClose(t *testing.T) {
 	h.stop()
 }
 
-// A socket whose second host opened starts over from the first after a close, and a socket that no
-// host opens any more falls back to polling, as the browser's startLive does.
-func TestAReconnectThatFailsPolls(t *testing.T) {
-	h := newHarness(t)
-	var down atomic.Bool
-	h.opens = func(url string) bool { return url == spot2 && !down.Load() }
-	h.start("BINANCE:BTCUSDT", "1h", spotPlan())
+// retryPlan is the spot plan with a poll every 4 s, so that its polls aren't taken for the 3 s waits.
+func retryPlan() Plan {
+	p := spotPlan()
+	p.Every = 4 * time.Second
+	return p
+}
+
+// dropped starts a feed on retryPlan whose socket opens on the second host only while up is set, drops
+// that socket with up cleared, and lets the reconnect fail: the feed is polling and has armed its first
+// retry, which it returns.
+func (h *harness) dropped(up *atomic.Bool) wait {
+	h.t.Helper()
+	up.Store(true)
+	h.opens = func(url string) bool { return url == spot2 && up.Load() }
+	h.start("BINANCE:BTCUSDT", "1h", retryPlan())
 	h.wantDial(spot1)
 	h.wantDial(spot2)
 	h.wantUpdate(Update{State: Connecting})
 	h.wantUpdate(Update{State: Streaming})
-	c := recv(t, h.conns, "socket")
+	c := recv(h.t, h.conns, "socket")
 	h.wantWait(60 * time.Second)
 
-	down.Store(true)
+	up.Store(false)
 	close(c.msgs)
 	h.wantUpdate(Update{State: Connecting})
 	h.wantWait(3 * time.Second).fire()
-	h.wantDial(spot1)
+	h.wantDial(spot1) // from the first host again
 	h.wantDial(spot2)
 	h.wantUpdate(Update{State: Polling})
-	h.wantWait(3 * time.Second).fire()
+	return h.wantWait(3 * time.Second)
+}
+
+// Once a socket has opened, a reconnect that no host takes doesn't end in polling for good, as in the
+// browser: the feed polls while it tries the hosts again, and goes back to the socket when one opens
+// (Ruling 1b-U, TradingView reconnects).
+func TestADroppedSocketPollsWhileItRetries(t *testing.T) {
+	h := newHarness(t)
+	var up atomic.Bool
+	retry := h.dropped(&up)
+
+	h.wantWait(4 * time.Second).fire()
 	h.wantCandles("BINANCE:BTCUSDT", "1h")
 	h.wantUpdate(Update{Bars: fiveBars, State: Polling})
+	tick := h.wantWait(4 * time.Second)
+
+	none(t, h.dials, "dial before the retry's wait ends")
+	retry.fire()
+	h.wantDial(spot1)
+	h.wantDial(spot2)
+	retry = h.wantWait(6 * time.Second)
+
+	up.Store(true)
+	retry.fire()
+	h.wantDial(spot1)
+	h.wantDial(spot2)
+	h.wantUpdate(Update{State: Streaming})
+	c := recv(t, h.conns, "socket")
+	h.wantWait(60 * time.Second)
+	tick.fire() // the poll it had armed: polling has stopped
+	none(t, h.candles, "call of Candles after the socket opened")
+	c.send(t, kline1)
+	h.wantUpdate(Update{Bars: []series.Candle{bar1}, State: Streaming})
+	h.clk.noneOf(t, 4*time.Second)
+	h.stop()
+}
+
+// The hosts are tried again after 3 s, then twice as long each time, up to a minute.
+func TestRetriesBackOffToAMinute(t *testing.T) {
+	h := newHarness(t)
+	var up atomic.Bool
+	retry := h.dropped(&up)
+	for _, d := range []time.Duration{6, 12, 24, 48, 60, 60, 60} {
+		retry.fire()
+		h.wantDial(spot1)
+		h.wantDial(spot2)
+		retry = h.wantWait(d * time.Second)
+	}
+	none(t, h.dials, "dial")
+	h.stop()
+}
+
+func TestStopDuringTheRetries(t *testing.T) {
+	t.Run("while waiting to retry", func(t *testing.T) {
+		h := newHarness(t)
+		var up atomic.Bool
+		retry := h.dropped(&up)
+		h.stop()
+		retry.fire()
+		none(t, h.dials, "dial")
+		none(t, h.ups, "update")
+	})
+	t.Run("while a retry dials", func(t *testing.T) {
+		h := newHarness(t)
+		var up atomic.Bool
+		retry := h.dropped(&up)
+		h.dialBlocks.Store(true)
+		retry.fire()
+		h.wantDial(spot1)
+		h.stop() // Done within a second: the dial's goroutine has ended too
+		none(t, h.dials, "dial")
+		none(t, h.ups, "update")
+	})
+	t.Run("while a poll is under way", func(t *testing.T) {
+		h := newHarness(t)
+		var up atomic.Bool
+		h.dropped(&up)
+		h.candleBlock = true
+		h.wantWait(4 * time.Second).fire()
+		h.wantCandles("BINANCE:BTCUSDT", "1h")
+		h.stop()
+		h.clk.noNewWaits(t)
+		none(t, h.ups, "update")
+	})
+}
+
+// A wake from sleep: the wall clock jumped between two of the feed's 5 s reads of it. The socket may look
+// open but the server is long gone, so the feed closes it and dials again at once, without the 3 s wait
+// and without waiting out 60 s of silence.
+func TestAWakeFromSleepReconnectsAtOnce(t *testing.T) {
+	h := newHarness(t)
+	c, _ := h.opened()
+	for range 3 { // an awake machine: each read is about 5 s after the one before
+		h.clk.advance(5 * time.Second)
+		h.wantWait(5 * time.Second).fire()
+	}
+	h.clk.advance(19 * time.Second) // a busy machine, late by 14 s, isn't taken for a sleep
+	h.wantWait(5 * time.Second).fire()
+	none(t, h.ups, "update")
+	if c.isClosed() {
+		t.Fatal("the socket was closed on an awake machine")
+	}
+
+	h.clk.advance(40 * time.Minute)
+	h.wantWait(5 * time.Second).fire()
+	h.wantUpdate(Update{State: Connecting})
+	if !c.isClosed() {
+		t.Error("the socket wasn't closed after the sleep")
+	}
+	h.wantDial(spot1)
+	h.wantUpdate(Update{State: Streaming})
+	h.clk.noneOf(t, 3*time.Second)
+	c2 := recv(t, h.conns, "socket")
+	c2.send(t, kline2)
+	h.wantUpdate(Update{Bars: []series.Candle{bar2}, State: Streaming})
 	h.stop()
 }
 
@@ -435,7 +637,7 @@ func TestPollErrorsAreSkipped(t *testing.T) {
 func TestStopEndsEverything(t *testing.T) {
 	t.Run("while dialling", func(t *testing.T) {
 		h := newHarness(t)
-		h.dialBlocks = true
+		h.dialBlocks.Store(true)
 		h.start("BINANCE:BTCUSDT", "1h", spotPlan())
 		h.wantDial(spot1)
 		h.wantUpdate(Update{State: Connecting})
@@ -484,7 +686,7 @@ func TestStopEndsEverything(t *testing.T) {
 		h.wantCandles("US:AAPL", "1D")
 		h.stop()
 		none(t, h.ups, "update")
-		none(t, h.waits, "wait")
+		h.clk.noNewWaits(t)
 	})
 	t.Run("twice", func(t *testing.T) {
 		h := newHarness(t)
@@ -499,11 +701,7 @@ func TestCancellingTheContextStopsTheFeed(t *testing.T) {
 	h := newHarness(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	f := Start(ctx, "US:AAPL", "1D", PlanFor("US:AAPL", "Nasdaq", "1D"), Deps{
-		After: func(d time.Duration) <-chan time.Time {
-			c := make(chan time.Time, 1)
-			h.waits <- wait{d, c}
-			return c
-		},
+		After: h.clk.After,
 	}, func(u Update) { h.ups <- u })
 	h.wantUpdate(Update{State: Polling})
 	w := h.wantWait(10 * time.Second)
