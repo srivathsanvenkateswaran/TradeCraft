@@ -93,7 +93,7 @@ func (c *Chart) volume(f *frame) {
 	b := &c.batch
 	b.upVol, b.downVol = b.upVol[:0], b.downVol[:0]
 	if f.volume {
-		b.upVol, b.downVol = c.histogram(f, &f.vs, func(b *series.Candle) float64 { return b.Volume }, b.upVol, b.downVol)
+		b.upVol, b.downVol = c.histogram(f, &f.vs, func(b *series.Candle) float64 { return b.Volume }, volumeUp, b.upVol, b.downVol)
 	}
 }
 
@@ -160,10 +160,22 @@ func cutRects(out, in, rs, under []rect, reach int) ([]rect, []rect) {
 	return out, in
 }
 
-// histogram appends a column from 0 to value for each drawn bar to up, or to down if the bar
-// closed below its open. Zoomed out, several bars can share a pixel column. The later one is on
+// volumeUp is whether the volume of bar i has the up colour. That goes by close against open with every
+// type, also where the bar's own colour doesn't.
+func volumeUp(d *display, i int) bool { return !(d.bars[i].Close < d.bars[i].Open) }
+
+// volumeColor is the colour of bar i's volume in labels. Its column is translucent.
+func (c *Chart) volumeColor(i int) color.NRGBA {
+	if volumeUp(&c.disp, i) {
+		return c.Theme.Up
+	}
+	return c.Theme.Down
+}
+
+// histogram appends a column from 0 to value for each drawn bar to up, or to down if isUp says so.
+// Zoomed out, several bars can share a pixel column. The later one is on
 // top then, and what it covers of the others is cut away.
-func (c *Chart) histogram(f *frame, ps *scale.PriceScale, value func(*series.Candle) float64, up, down []rect) ([]rect, []rect) {
+func (c *Chart) histogram(f *frame, ps *scale.PriceScale, value func(*series.Candle) float64, isUp func(d *display, i int) bool, up, down []rect) ([]rect, []rect) {
 	b := &c.batch
 	b.xs = b.xs[:0]
 	for i := f.dlo; i <= f.dhi; i++ {
@@ -194,7 +206,7 @@ func (c *Chart) histogram(f *frame, ps *scale.PriceScale, value func(*series.Can
 			end++
 		}
 		dst := &up
-		if bar := &c.disp.bars[f.dlo+k]; bar.Close < bar.Open {
+		if !isUp(&c.disp, f.dlo+k) {
 			dst = &down
 		}
 		*dst = appendUncovered(*dst, r, b.hist[k+1:end])

@@ -354,9 +354,9 @@ func solid(h int, col color.NRGBA) []theme.Band {
 	return []theme.Band{{To: h, First: col, Last: col}}
 }
 
-// columnRects fills the batch with columns from 0 to the close.
+// columnRects fills the batch with columns from 0 to the close, coloured by the previous close.
 func (c *Chart) columnRects(f *frame) {
 	b := &c.batch
 	b.clearSeries()
-	b.up, b.down = c.histogram(f, &f.ps, func(b *series.Candle) float64 { return b.Close }, b.up, b.down)
+	b.up, b.down = c.histogram(f, &f.ps, func(b *series.Candle) float64 { return b.Close }, (*display).up, b.up, b.down)
 }

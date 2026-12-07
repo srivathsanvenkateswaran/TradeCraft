@@ -82,11 +82,7 @@ func (f *frame) countdownHeight() float64 { return float64(f.tagRows(0)) / f.rat
 // volumeLabel is where the volume label would be, which is the top of the bar's column, in dp, and the
 // column's colour.
 func (c *Chart) volumeLabel(f *frame) (y float64, col color.NRGBA) {
-	b := &c.disp.bars[f.volIdx]
-	if col = c.Theme.Up; b.Close < b.Open {
-		col = c.Theme.Down
-	}
-	return f.vs.Y(b.Volume), col
+	return f.vs.Y(c.disp.bars[f.volIdx].Volume), c.volumeColor(f.volIdx)
 }
 
 // tagHalf is how near to the plot's edge the middle of a label can be, in dp.

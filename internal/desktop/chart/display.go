@@ -99,21 +99,24 @@ func (d *display) lastPriced(i int) int {
 	return i
 }
 
-// up is whether bar i has the up colour. Hollow candles compare with the previous close, as
-// TradingView does; whether the body is filled is a separate matter of close against open.
-// Bars without a close are passed over. Baseline compares with a price that depends on the frame
-// (see Chart.barColor).
+// up is whether bar i is drawn in the up colour. Hollow candles and columns compare with the previous
+// close, as TradingView does; whether a candle's body is filled is a separate matter of close against
+// open. Bars without a close are passed over, and one without anything to compare with is up. Baseline
+// compares with a price that depends on the frame (see Chart.barColor).
 func (d *display) up(i int) bool {
-	if d.typ == Kagi {
+	switch d.typ {
+	case Kagi:
 		return d.yang[i]
+	case PointFigure: // a column of one box opens where it closes
+		return d.cols[i].Up
 	}
-	return d.bars[i].Close >= d.from(i)
+	return !(d.bars[i].Close < d.from(i))
 }
 
 // from is the price that bar i went up or down from, for its colour: the open, or the previous close for
-// hollow candles.
+// hollow candles and columns.
 func (d *display) from(i int) float64 {
-	if d.typ == HollowCandles {
+	if d.typ == HollowCandles || d.typ == Columns {
 		if p := d.lastPriced(i - 1); p >= 0 {
 			return d.bars[p].Close
 		}

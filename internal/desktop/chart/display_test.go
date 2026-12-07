@@ -184,7 +184,18 @@ func TestAutoscaleUsesTheDisplaySpan(t *testing.T) {
 	}
 }
 
-func TestHollowColourUsesPreviousClose(t *testing.T) {
+// Point & figure has the colour of the column as it is drawn, also when that is a single box.
+func TestPointFigureColour(t *testing.T) {
+	cols := []series.PFColumn{{Lo: 10, Hi: 10, Boxes: 1}, {Up: true, Lo: 11, Hi: 13, Boxes: 3}, {Lo: 10, Hi: 12, Boxes: 3}}
+	d := display{typ: PointFigure, cols: cols, bars: series.PFCandles(cols), box: 1}
+	for i, c := range cols {
+		if d.up(i) != c.Up {
+			t.Errorf("column %d: up is %v", i, d.up(i))
+		}
+	}
+}
+
+func TestHollowAndColumnColoursUseThePreviousClose(t *testing.T) {
 	bars := []series.Candle{
 		{Open: 10, Close: 9},  // first bar: against its own open
 		{Open: 12, Close: 11}, // closed down, above the previous close
@@ -193,6 +204,7 @@ func TestHollowColourUsesPreviousClose(t *testing.T) {
 	}
 	for typ, want := range map[Type][]bool{
 		HollowCandles: {false, true, false, true},
+		Columns:       {false, true, false, true},
 		Candles:       {false, false, true, false},
 	} {
 		d := buildDisplay(typ, bars, 0)

@@ -180,6 +180,30 @@ func TestColumnsFromZero(t *testing.T) {
 	}
 }
 
+// Columns are coloured by the close before, and the volume under them by close against open.
+func TestColumnColours(t *testing.T) {
+	bars := closes(10, 14, 12, 13)
+	bars[1].Open, bars[2].Open = 15, 11 // up from 10 but below its open, and down from 14 but above its open
+	c, _ := typeChart(Columns, bars)
+	f := frameAt(t, c, 20, 2, 2)
+	c.seriesRects(f)
+	c.volume(f)
+	b := &c.batch
+	for _, tc := range []struct {
+		name string
+		rs   []rect
+		want []int // the bars
+	}{{"up", b.up, []int{0, 1, 3}}, {"down", b.down, []int{2}}, {"up volume", b.upVol, []int{0, 2, 3}}, {"down volume", b.downVol, []int{1}}} {
+		var got []int
+		for _, r := range tc.rs {
+			got = append(got, f.view.IndexAt(float64(r.x0+r.x1)/2/f.ratio))
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s: bars %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
 // lwcColumns paints with histogram-renderer.ts's loops, one column after the other.
 func lwcColumns(c *canvas, f *frame, d *display) {
 	type item struct {
@@ -239,7 +263,7 @@ func lwcColumns(c *canvas, f *frame, d *display) {
 	for k, cur := range items {
 		b := d.bars[f.dlo+k]
 		col := uint8(1)
-		if b.Close < b.Open {
+		if !d.up(f.dlo + k) {
 			col = 2
 		}
 		y, top, bottom := priceY(f, b.Close), 0, 0
@@ -493,6 +517,8 @@ func TestColourOfTheLastPrice(t *testing.T) {
 		{LineMarkers, 500, 1, Dark.Accent},
 		{StepLine, 500, -1, Dark.Accent},
 		{Area, 500, -1, Dark.Accent},
+		{Columns, 500, 1, Dark.Up},
+		{Columns, -500, -1, Dark.Down},
 	} {
 		last := &bars[299]
 		last.Open, last.Close = base+tc.open, base+tc.close

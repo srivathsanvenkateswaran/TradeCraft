@@ -37,7 +37,7 @@ type legendPart struct {
 // its volume, and the overlays. A row that is too long is cut off, as in the browser.
 func (c *Chart) legend(gtx layout.Context, f *frame) {
 	defer clip.Rect(f.legendArea()).Push(gtx.Ops).Pop()
-	for i, row := range c.legendRows(legendBar(f)) {
+	for i, row := range c.legendRows(f, legendBar(f)) {
 		x, y, h := f.px(legendX), f.px(legendY+legendRowH*float64(i)), f.px(legendRowH)
 		for _, p := range row.parts {
 			call, size := c.text(gtx, p.text, p.size, p.col, p.weight)
@@ -64,10 +64,12 @@ func legendBar(f *frame) int {
 	return f.last
 }
 
-// legendRows is the legend for display bar i, laid out as TradingView's: the title, the prices with the
-// change, the volume and a row for each overlay. The prices go by the change from the previous bar that
-// has one, and the volume has the colour of its column. What isn't a number is a dash.
-func (c *Chart) legendRows(i int) []legendRow {
+// legendRows is the legend for display bar i of f, laid out as TradingView's: the title, the prices with
+// the change, the volume and a row for each overlay. The change is from the previous bar that has a price.
+// The types that only draw the close show no other price. The prices and the change have the colour that
+// the bar is drawn in, so a rise can be red, and the volume has that of its column. What isn't a number is
+// a dash.
+func (c *Chart) legendRows(f *frame, i int) []legendRow {
 	d, th, bar := c.data, &c.Theme, &c.disp.bars[i]
 	parts := make([]legendPart, 0, 12+2*len(d.Lines)) // of all rows, which are made for every frame
 	rows := make([]legendRow, 0, 3+len(d.Lines))
@@ -88,36 +90,35 @@ func (c *Chart) legendRows(i int) []legendRow {
 
 	add(legendPart{legendTitle(d), th.Text, 13, font.SemiBold, 0})
 
-	col, change := th.Text, ""
+	col := th.Text
+	if finite(bar.Close) {
+		col = c.barColor(f, i)
+	}
+	var row [9]legendPart
+	prices := row[:0]
+	switch c.disp.typ {
+	case Line, LineMarkers, StepLine, Area, Baseline, Columns:
+	default:
+		prices = append(prices,
+			small("O", th.Text, 2), value(bar.Open, scale.FormatPrice, col, 6),
+			small("H", th.Text, 2), value(bar.High, scale.FormatPrice, col, 6),
+			small("L", th.Text, 2), value(bar.Low, scale.FormatPrice, col, 6),
+			small("C", th.Text, 2))
+	}
+	prices = append(prices, value(bar.Close, scale.FormatPrice, col, 6))
 	if p := c.disp.lastPriced(i - 1); p >= 0 && finite(bar.Close) {
-		prev := c.disp.bars[p].Close
-		if col = th.Up; bar.Close < prev {
-			col = th.Down
+		if change := scale.FormatChange(c.disp.bars[p].Close, bar.Close); change != "" {
+			prices = append(prices, small(change, col, 0))
 		}
-		change = scale.FormatChange(prev, bar.Close)
 	}
-	prices := [9]legendPart{
-		small("O", th.Text, 2), value(bar.Open, scale.FormatPrice, col, 6),
-		small("H", th.Text, 2), value(bar.High, scale.FormatPrice, col, 6),
-		small("L", th.Text, 2), value(bar.Low, scale.FormatPrice, col, 6),
-		small("C", th.Text, 2), value(bar.Close, scale.FormatPrice, col, 6),
-		small(change, col, 0),
-	}
-	if change != "" {
-		add(prices[:]...)
-	} else {
-		add(prices[:8]...)
-	}
+	add(prices...)
 
 	if c.ShowVolume && !c.disp.typ.PriceOnly() {
 		name := "Vol"
 		if u := scale.VolumeUnit(d.Symbol); u != "" && !strings.HasPrefix(d.Symbol, spreadPrefix) {
 			name += " · " + u
 		}
-		if col = th.Up; bar.Close < bar.Open {
-			col = th.Down
-		}
-		add(small(name, th.Text, 8), value(bar.Volume, scale.FormatVolume, col, 0))
+		add(small(name, th.Text, 8), value(bar.Volume, scale.FormatVolume, c.volumeColor(i), 0))
 	}
 	for _, l := range d.Lines {
 		if c.shows(l) {
