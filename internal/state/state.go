@@ -15,7 +15,7 @@ import (
 //
 // At every level Extra holds the keys that have no field, and also a key that has one when the file's
 // value doesn't fit it ("bars": 3000.5, "layout": null). The field is nil then. Once the field is set,
-// it is written instead of the value in Extra.
+// it is written instead of the value in Extra, and a Store first keeps a copy of the old state.
 type State struct {
 	Layout           *string             // "layout"
 	Panes            []Pane              // "panes"
@@ -155,13 +155,14 @@ func (s *Style) fields() ([]field, *map[string]json.RawMessage) { return nil, &s
 // whatever the object holds, the state has it and Marshal writes it back.
 func Parse(b []byte) (*State, error) {
 	s := &State{}
+	b = bytes.TrimPrefix(b, []byte("\ufeff")) // a byte order mark, which some editors add
 	if len(bytes.TrimSpace(b)) == 0 {
 		return s, nil
 	}
 	if !json.Valid(b) {
 		return nil, errors.New("the state isn't valid JSON")
 	}
-	ms, _, ok := members(b)
+	ms, ok := members(b)
 	if !ok {
 		return nil, errors.New("the state isn't a JSON object")
 	}
@@ -172,11 +173,12 @@ func Parse(b []byte) (*State, error) {
 // Marshal writes the state with a two-space indent and <, > and & unescaped, as the Node app wrote its
 // files. The only error is a raw value that isn't JSON.
 func (s *State) Marshal() ([]byte, error) {
-	b, err := appendRecord(nil, s)
-	if err != nil {
-		return nil, err
+	w := &writer{}
+	w.record(s)
+	if w.err != nil {
+		return nil, w.err
 	}
-	return indent(b)
+	return indent(w.b)
 }
 
 func indent(b []byte) ([]byte, error) {

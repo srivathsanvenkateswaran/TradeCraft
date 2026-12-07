@@ -1,7 +1,9 @@
 package state
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -11,6 +13,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -60,6 +64,28 @@ func delay(t *testing.T, d time.Duration) {
 	old := WriteDelay
 	WriteDelay = d
 	t.Cleanup(func() { WriteDelay = old })
+}
+
+// quiet drops the log of a test that makes writes fail.
+func quiet(t *testing.T) {
+	log.SetOutput(io.Discard)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+}
+
+// kept is the contents of the copies that the store made of old states, sorted.
+func kept(t *testing.T, dir string) []string {
+	t.Helper()
+	files, _ := filepath.Glob(filepath.Join(dir, File+".bad-*"))
+	got := []string{}
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, string(b))
+	}
+	slices.Sort(got)
+	return got
 }
 
 type patch = map[string]json.RawMessage
@@ -122,8 +148,8 @@ func TestPatchMergesTopLevelKeys(t *testing.T) {
 	st := open(t, dir)
 	mustPatch(t, st, `{"watchlists":{"Main":["A","B"]}}`)
 	is(t, st, dir, `{"layout":"4","watchlists":{"Main":["A","B"]},"x-new":1}`)
-	mustPatch(t, st, `{"layout":null,"active":"x","x-new":{"b":1,"a":2}}`)
-	is(t, st, dir, `{"layout":null,"active":"x","watchlists":{"Main":["A","B"]},"x-new":{"b":1,"a":2}}`)
+	mustPatch(t, st, `{"layout":null,"active":null,"x-new":{"b":1,"a":2}}`)
+	is(t, st, dir, `{"layout":null,"active":null,"watchlists":{"Main":["A","B"]},"x-new":{"b":1,"a":2}}`)
 	mustPatch(t, st, `{"layout":"1","active":2}`)
 	is(t, st, dir, `{"layout":"1","active":2,"watchlists":{"Main":["A","B"]},"x-new":{"b":1,"a":2}}`)
 	if got := names(t, dir); !slices.Equal(got, []string{File}) {
@@ -171,8 +197,6 @@ func TestPatchMergesDrawingsPerSymbol(t *testing.T) {
 	is(t, st, dir, `{"drawings":{"A":[]}}`)
 }
 
-// One symbol's odd value makes the whole object unreadable for the Drawings field. The other symbols
-// must survive a patch all the same.
 func TestPatchMergesDrawingsThatDoNotFit(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, `{"drawings":{"A":[{"id":"1"}],"B":"odd"}}`)
@@ -183,9 +207,13 @@ func TestPatchMergesDrawingsThatDoNotFit(t *testing.T) {
 	is(t, st, dir, `{"drawings":{"A":[{"id":"1"}],"C":[]}}`)
 	st.View(func(s *State) {
 		if s.Drawings.Len() != 2 {
-			t.Error("the drawings fit now, but the field is empty")
+			t.Error("the drawings aren't all in the field")
 		}
 	})
+	mustPatch(t, st, `{"drawings":{"A":[]}}`)
+	if got := kept(t, dir); len(got) != 1 || !strings.Contains(got[0], "odd") {
+		t.Errorf("kept %q", got)
+	}
 }
 
 func TestPatchRefusesWhatIsNoJSON(t *testing.T) {
@@ -292,8 +320,7 @@ func TestUpdateThatChangesNothing(t *testing.T) {
 
 // A raw value that isn't JSON would stop every later save. The store leaves that key as it was.
 func TestUpdateWithBrokenRawJSON(t *testing.T) {
-	log.SetOutput(io.Discard)
-	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	quiet(t)
 	delay(t, time.Hour)
 	dir := t.TempDir()
 	write(t, dir, `{"paper":{"cash":1},"layout":"1"}`)
@@ -363,12 +390,8 @@ func TestOpenKeepsAnUnreadableFile(t *testing.T) {
 			}
 			is(t, st, dir, `{"layout":"1"}`)
 			mustPatch(t, st, `{"layout":"2v"}`)
-			bad, _ := filepath.Glob(filepath.Join(dir, File+".bad-*"))
-			if len(bad) != 1 || len(names(t, dir)) != 2 {
-				t.Fatalf("the folder has %q", names(t, dir))
-			}
-			if b, _ := os.ReadFile(bad[0]); string(b) != broken {
-				t.Errorf("kept %q", b)
+			if got := kept(t, dir); !slices.Equal(got, []string{broken}) || len(names(t, dir)) != 2 {
+				t.Fatalf("kept %q, and the folder has %q", got, names(t, dir))
 			}
 		})
 	}
@@ -381,14 +404,7 @@ func TestTwoUnreadableFilesInOneSecond(t *testing.T) {
 		write(t, dir, broken)
 		mustPatch(t, open(t, dir), `{"layout":"1"}`)
 	}
-	bad, _ := filepath.Glob(filepath.Join(dir, File+".bad-*"))
-	got := []string{}
-	for _, f := range bad {
-		b, _ := os.ReadFile(f)
-		got = append(got, string(b))
-	}
-	slices.Sort(got)
-	if !slices.Equal(got, []string{"{1", "{2", "{3"}) {
+	if got := kept(t, dir); !slices.Equal(got, []string{"{1", "{2", "{3"}) {
 		t.Errorf("kept %q", got)
 	}
 }
@@ -441,29 +457,37 @@ func TestPatchAndUpdateTogether(t *testing.T) {
 	is(t, st, dir, string(text))
 }
 
-// An Update that comes in while a Patch is writing isn't in that write, and nothing after it may take
-// it for saved.
+// An Update comes in while a Patch is writing. It isn't held up and isn't in that write, nothing after it
+// may take it for saved, and the patch is merged with what it left.
 func TestUpdateDuringAPatch(t *testing.T) {
 	delay(t, time.Hour)
-	for i := range 40 {
-		dir := t.TempDir()
-		st := open(t, dir)
-		var wg sync.WaitGroup
-		wg.Go(func() {
-			if err := st.Patch("http", patch{"layout": json.RawMessage(`"4"`), "drawings": json.RawMessage(`{"A":[]}`)}); err != nil {
-				t.Error(err)
-			}
+	var once sync.Once
+	var st *Store
+	update := func() {
+		st.Update("desktop", func(s *State) {
+			s.Active = ptr(1)
+			s.Layout = ptr("2v")
+			s.Drawings.Set("A", []Drawing{{ID: ptr("new")}})
+			s.Drawings.Set("C", []Drawing{})
 		})
-		wg.Go(func() {
-			time.Sleep(time.Duration(i) * 50 * time.Microsecond)
-			st.Update("desktop", func(s *State) { s.Active = ptr(1) })
-		})
-		wg.Wait()
-		if err := st.Close(); err != nil {
-			t.Fatal(err)
-		}
-		is(t, st, dir, `{"layout":"4","active":1,"drawings":{"A":[]}}`)
 	}
+	setVar(t, &syncFile, func(f *os.File) error { once.Do(update); return f.Sync() })
+	dir := t.TempDir()
+	write(t, dir, `{"drawings":{"A":[],"B":[]}}`)
+	st = open(t, dir)
+	mustPatch(t, st, `{"layout":"4","drawings":{"B":[{"id":"1"}]}}`)
+	if want := `{"layout":"4","drawings":{"A":[],"B":[{"id":"1"}]}}`; !sameText(want, file(t, dir)) {
+		t.Errorf("the patch wrote %s", file(t, dir))
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	is(t, st, dir, `{"layout":"4","active":1,"drawings":{"A":[{"id":"new"}],"B":[{"id":"1"}],"C":[]}}`)
+}
+
+func sameText(want string, got []byte) bool {
+	same, err := SameJSON([]byte(want), got)
+	return same && err == nil
 }
 
 func TestClose(t *testing.T) {
@@ -483,5 +507,360 @@ func TestClose(t *testing.T) {
 	is(t, st, dir, `{"layout":"4"}`)
 	if err := st.Close(); err != nil {
 		t.Errorf("a second Close: %v", err)
+	}
+}
+
+// A patch of one symbol leaves others alone whose names aren't Unicode.
+func TestPatchBesideHalfAnEmoji(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, `{"drawings":{"\ud83d":[{"id":"1"}],"\ud83e":[{"id":"2"}]},"\ud83d":1,"\ud83e":2}`)
+	st := open(t, dir)
+	mustPatch(t, st, `{"drawings":{"A":[],"\ud83e":[]}}`)
+	for _, b := range [][]byte{file(t, dir), st.Raw()} {
+		var out bytes.Buffer
+		json.Compact(&out, b)
+		if want := `{"drawings":{"\ud83d":[{"id":"1"}],"\ud83e":[],"A":[]},"\ud83d":1,"\ud83e":2}`; out.String() != want {
+			t.Errorf("%s", &out)
+		}
+	}
+}
+
+// ---------- values that don't fit ----------
+
+// A typed value takes the place of one that didn't fit: the store keeps the old state first, once.
+func TestReplacingAnOddValueKeepsACopy(t *testing.T) {
+	delay(t, time.Hour)
+	edit := func(s *State) {
+		if s.Watchlists == nil {
+			s.Watchlists = NewOrdered[[]string]()
+		}
+		s.Watchlists.Set("Old", []string{"X"})
+		s.Active = ptr(1)
+		if s.Settings == nil {
+			s.Settings = &Settings{}
+		}
+		s.Settings.Bars = ptr(500)
+	}
+	for in, keeps := range map[string]bool{
+		`{"watchlists":{"Old":null}}`:            false,
+		`{"watchlists":null,"active":null}`:      false,
+		`{"settings":{"theme":"dark","bars":1}}`: false,
+		`{"watchlists":["A"],"layout":"1"}`:      true,
+		`{"watchlists":{"A":["1"],"Old":"B,C"}}`: true,
+		`{"active":"x","settings":{"bars":1}}`:   true,
+		`{"settings":{"bars":3000.5}}`:           true,
+	} {
+		dir := t.TempDir()
+		write(t, dir, in)
+		st := open(t, dir)
+		for i := range 3 {
+			st.Update("desktop", edit)
+			st.Update("desktop", func(s *State) { s.ActiveWatchlist = ptr(fmt.Sprint(i)) })
+			if err := st.Flush(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		got := kept(t, dir)
+		if !keeps {
+			if len(got) != 0 {
+				t.Errorf("%s: kept %q", in, got)
+			}
+			continue
+		}
+		if len(got) != 1 {
+			t.Errorf("%s: kept %q", in, got)
+		} else if same, _ := SameJSON([]byte(in), []byte(got[0])); !same {
+			t.Errorf("%s: kept %s", in, got[0])
+		}
+	}
+}
+
+func TestPatchReplacingAnOddValueKeepsACopy(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, `{"watchlists":["A"],"active":null}`)
+	st := open(t, dir)
+	mustPatch(t, st, `{"active":1,"layout":"1"}`)
+	if got := kept(t, dir); len(got) != 0 {
+		t.Errorf("kept %q", got)
+	}
+	for range 2 {
+		mustPatch(t, st, `{"watchlists":{"Main":[]}}`)
+	}
+	if got := kept(t, dir); len(got) != 1 || !strings.Contains(got[0], `"A"`) {
+		t.Errorf("kept %q", got)
+	}
+}
+
+// ---------- a disk that fails ----------
+
+// setVar sets a package variable for one test. Call it before open, so that the store is closed first.
+func setVar[T any](t *testing.T, p *T, v T) {
+	old := *p
+	*p = v
+	t.Cleanup(func() { *p = old })
+}
+
+var errDisk = errors.New("the test's disk failed")
+
+// A reader that has the file open makes the rename fail on Windows, for a moment.
+func TestRenameIsTriedAgain(t *testing.T) {
+	tries := 0
+	setVar(t, &renameWait, time.Minute)
+	setVar(t, &rename, func(from, to string) error {
+		if tries++; tries < 3 {
+			return errDisk
+		}
+		return os.Rename(from, to)
+	})
+	dir := t.TempDir()
+	write(t, dir, `{"layout":"1"}`)
+	before, err := os.Stat(filepath.Join(dir, File))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := open(t, dir)
+	mustPatch(t, st, `{"layout":"4"}`)
+	is(t, st, dir, `{"layout":"4"}`)
+	if after, err := os.Stat(filepath.Join(dir, File)); err != nil || tries != 3 || os.SameFile(before, after) {
+		t.Errorf("%d tries, or the file was written in place (%v)", tries, err)
+	}
+}
+
+// noRename makes every rename fail, so that the store writes in place.
+func noRename(t *testing.T) {
+	setVar(t, &renameWait, time.Millisecond)
+	setVar(t, &rename, func(string, string) error { return errDisk })
+}
+
+func TestWriteInPlace(t *testing.T) {
+	noRename(t)
+	dir := t.TempDir()
+	write(t, dir, `{"layout":"a long name, longer than the next"}`)
+	st := open(t, dir)
+	for _, layout := range []string{"1", "a longer name"} {
+		mustPatch(t, st, fmt.Sprintf(`{"layout":%q}`, layout))
+		is(t, st, dir, fmt.Sprintf(`{"layout":%q}`, layout))
+	}
+	if got := names(t, dir); !slices.Equal(got, []string{File}) {
+		t.Errorf("the folder has %q", got)
+	}
+}
+
+// fullDisk cuts state.json to five bytes and fails its write, while *on is true. Temp files are fine.
+func fullDisk(t *testing.T, on *atomic.Bool) {
+	setVar(t, &syncFile, func(f *os.File) error {
+		if on.Load() && filepath.Base(f.Name()) == File {
+			f.Truncate(5)
+			return errDisk
+		}
+		return f.Sync()
+	})
+}
+
+// A write in place fails halfway. The patch has failed, so the old state must be there after a crash,
+// and the next write must repair the file although nothing has changed since.
+func TestWriteInPlaceThatFails(t *testing.T) {
+	quiet(t)
+	const old = `{"layout":"1","x":1}`
+	for name, repair := range map[string]func(*Store) error{
+		"Flush": (*Store).Flush,
+		"Close": (*Store).Close,
+		"timer": nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			var full atomic.Bool
+			noRename(t)
+			fullDisk(t, &full)
+			if repair == nil {
+				setVar(t, &retryDelay, 20*time.Millisecond)
+			} else {
+				setVar(t, &retryDelay, time.Hour)
+			}
+			dir := t.TempDir()
+			write(t, dir, old)
+			st := open(t, dir)
+
+			full.Store(true)
+			for range 2 {
+				if err := st.Patch("http", patch{"layout": json.RawMessage(`"4"`)}); !errors.Is(err, errDisk) {
+					t.Fatalf("Patch: %v", err)
+				}
+			}
+			if same, _ := SameJSON([]byte(old), st.Raw()); !same {
+				t.Errorf("Raw after the failed patch: %s", st.Raw())
+			}
+			if repair != nil {
+				if err := repair(st); !errors.Is(err, errDisk) {
+					t.Errorf("the disk is still full, but the error is %v", err)
+				}
+				if b := file(t, dir); json.Valid(b) {
+					t.Fatalf("the test didn't cut the file: %s", b)
+				}
+				crashed, err := Open(dir) // as if the process had ended here
+				if err != nil {
+					t.Fatal(err)
+				}
+				if same, _ := SameJSON([]byte(old), crashed.Raw()); !same {
+					t.Errorf("after a crash the state is %s", crashed.Raw())
+				}
+			}
+
+			full.Store(false)
+			if repair != nil {
+				if err := repair(st); err != nil {
+					t.Fatal(err)
+				}
+				is(t, st, dir, old)
+			}
+			for end := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+				if same, _ := SameJSON([]byte(old), file(t, dir)); same && len(names(t, dir)) == 1 {
+					break
+				}
+				if time.Now().After(end) {
+					t.Fatalf("never repaired: %s in %q", file(t, dir), names(t, dir))
+				}
+			}
+		})
+	}
+}
+
+// The same for a first save: there was no file, and there is none after the failure.
+func TestFirstWriteInPlaceThatFails(t *testing.T) {
+	var full atomic.Bool
+	noRename(t)
+	fullDisk(t, &full)
+	dir := t.TempDir()
+	st := open(t, dir)
+	full.Store(true)
+	if err := st.Patch("http", patch{"layout": json.RawMessage(`"4"`)}); err == nil {
+		t.Fatal("no error")
+	}
+	if got := names(t, dir); len(got) != 0 {
+		t.Errorf("the folder has %q", got)
+	}
+	full.Store(false)
+}
+
+// An Update whose write fails is written by a later try.
+func TestUpdateIsTriedAgain(t *testing.T) {
+	quiet(t)
+	delay(t, time.Millisecond)
+	setVar(t, &retryDelay, 10*time.Millisecond)
+	var tries atomic.Int32
+	setVar(t, &syncFile, func(f *os.File) error {
+		if tries.Add(1) < 3 {
+			return errDisk
+		}
+		return f.Sync()
+	})
+	dir := t.TempDir()
+	write(t, dir, `{"layout":"1"}`)
+	st := open(t, dir)
+	st.Update("desktop", func(s *State) { s.Layout = ptr("4") })
+	for end := time.Now().Add(10 * time.Second); !strings.Contains(string(file(t, dir)), `"4"`); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("never written")
+		}
+	}
+	if n := tries.Load(); n != 3 {
+		t.Errorf("%d tries", n)
+	}
+}
+
+// When the disk doesn't confirm the new file, the old one must stay.
+func TestSyncErrors(t *testing.T) {
+	for _, c := range []struct {
+		err  error
+		fail bool
+	}{
+		{syscall.ENOSPC, true},
+		{syscall.EIO, true},
+		{syscall.ENOTSUP, false},
+		{syscall.EINVAL, false},
+	} {
+		t.Run(c.err.Error(), func(t *testing.T) {
+			setVar(t, &syncFile, func(f *os.File) error { return &os.PathError{Op: "sync", Path: f.Name(), Err: c.err} })
+			dir := t.TempDir()
+			write(t, dir, `{"layout":"1"}`)
+			st := open(t, dir)
+			err := st.Patch("http", patch{"layout": json.RawMessage(`"4"`)})
+			if (err != nil) != c.fail {
+				t.Errorf("Patch: %v", err)
+			}
+			if c.fail {
+				is(t, st, dir, `{"layout":"1"}`)
+			} else {
+				is(t, st, dir, `{"layout":"4"}`)
+			}
+			if got := names(t, dir); !slices.Equal(got, []string{File}) {
+				t.Errorf("the folder has %q", got)
+			}
+		})
+	}
+}
+
+func TestOpenRecoversFromATempFile(t *testing.T) {
+	const whole = `{"layout":"4"}`
+	for _, c := range []struct {
+		name, file string
+		temps      []string // oldest first
+		want       string
+		kept       []string
+	}{
+		{"an empty file", ``, []string{whole}, whole, []string{}},
+		{"a cut file", `{"lay`, []string{whole}, whole, []string{`{"lay`}},
+		{"the youngest", ``, []string{`{"layout":"1"}`, whole}, whole, []string{}},
+		{"the youngest that is whole", ``, []string{whole, `{"la`, ``}, whole, []string{}},
+		{"none is whole", `{"lay`, []string{`{"l`}, `{}`, []string{`{"lay`}},
+		{"a good file", `{"layout":"2v"}`, []string{whole}, `{"layout":"2v"}`, []string{}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			write(t, dir, c.file)
+			for i, text := range c.temps {
+				pid := 90 - i
+				if i == 0 {
+					pid = os.Getpid() // the store's own name for its temp file
+				}
+				name := filepath.Join(dir, fmt.Sprintf("%s.%d.tmp", File, pid))
+				if err := os.WriteFile(name, []byte(text), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				at := time.Now().Add(time.Duration(i-10) * time.Minute)
+				if err := os.Chtimes(name, at, at); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := names(t, dir)
+			st := open(t, dir)
+			if same, _ := SameJSON([]byte(c.want), st.Raw()); !same {
+				t.Errorf("Raw: %s", st.Raw())
+			}
+			if got := names(t, dir); !slices.Equal(got, before) {
+				t.Errorf("Open changed the folder from %q to %q", before, got)
+			}
+			// The recovered state goes into the file without any change to it.
+			if err := st.Flush(); err != nil {
+				t.Fatal(err)
+			}
+			if c.want == whole {
+				is(t, st, dir, whole)
+			}
+			mustPatch(t, st, `{"active":1}`)
+			if got := kept(t, dir); !slices.Equal(got, c.kept) {
+				t.Errorf("kept %q", got)
+			}
+		})
+	}
+}
+
+// Who deletes state.json wants to start afresh.
+func TestOpenDoesNotRecoverADeletedFile(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, File+".1.tmp"), []byte(`{"layout":"4"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(open(t, dir).Raw()); got != "{}" {
+		t.Errorf("%s", got)
 	}
 }

@@ -57,6 +57,7 @@ jobs:
           node-version: 22
       - run: go vet $PACKAGES
       - run: go test $PACKAGES
+      - run: go test -race ./internal/state/...
 
   # How long the chart's frames take to build while it pans, as paths and as rectangles, against the
   # bounds in perf_test.go.

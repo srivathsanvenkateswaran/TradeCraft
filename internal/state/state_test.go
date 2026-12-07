@@ -155,12 +155,17 @@ func TestRoundTripOfWhatDoesNotFit(t *testing.T) {
 func TestHalfAnEmojiSurvives(t *testing.T) {
 	for _, in := range []string{
 		`{"layout":"\ud83d"}`,
-		`{"layout":"a\\\udE80b"}`,
+		`{"layout":"a\\\ude80b"}`,
 		`{"activeWatchlist":"\ud83dA"}`,
 		`{"panes":[{"compare":["A","\ud83d"]}]}`,
 		`{"watchlists":{"\ud83d":["A"],"\ud83e":["B"]}}`,
 		`{"drawings":{"S":[{"text":"\ud83d"}]}}`,
+		`{"layout":"\ud83d\ud83d"}`,
+		`{"\ud83d":1,"\ud83e":2}`,
+		`{"drawings":{"\ud83d":[],"S":[{"\ude80":1,"\ude81":2}],"\ud83e":[]}}`,
 		"{\"layout\":\"\xff\"}",
+		"{\"layout\":\"\xed\xa0\xbd\xed\xba\x80\"}",
+		"{\"\xfe\":1,\"\xff\":2}",
 	} {
 		var out bytes.Buffer
 		if err := json.Compact(&out, marshal(t, parse(t, in))); err != nil {
@@ -171,9 +176,12 @@ func TestHalfAnEmojiSurvives(t *testing.T) {
 		}
 	}
 	for in, want := range map[string]string{
-		`{"layout":"🚀"}`:       "\U0001F680",
-		`{"layout":"\\ud83d"}`: `\ud83d`,
-		`{"layout":"�"}`:       "�",
+		`{"layout":"\ud83d\uDE80"}`:                 "\U0001F680",
+		`{"layout":"a\ud83d\ude80b"}`:               "a\U0001F680b",
+		`{"layout":"\\ud83d"}`:                      `\ud83d`,
+		`{"layout":"\ufffd"}`:                       "\uFFFD",
+		"{\"layout\":\"\uFFFD\"}":                   "\uFFFD",
+		`{"layout":"\"\\\/\b\f\n\r\t\u0041\u20b9"}`: "\"\\/\b\f\n\r\tA\u20b9",
 	} {
 		if s := parse(t, in); s.Layout == nil || *s.Layout != want {
 			t.Errorf("%s: %v; want %q", in, s.Layout, want)
@@ -557,5 +565,40 @@ func TestOrdered(t *testing.T) {
 	o.Set("b", 4)
 	if !slices.Equal(o.Keys(), []string{"a", "b"}) {
 		t.Errorf("%+v", o)
+	}
+}
+
+// Windows editors put a byte order mark in front of UTF-8.
+func TestParseSkipsAByteOrderMark(t *testing.T) {
+	if s := parse(t, "\ufeff{\"layout\":\"4\"}"); s.Layout == nil || *s.Layout != "4" {
+		t.Errorf("%+v", s)
+	}
+	parse(t, "\ufeff")
+}
+
+// One odd value doesn't hide the others, and stays in its place.
+func TestOddValuesInLists(t *testing.T) {
+	s := parse(t, `{"watchlists":{"A":["1"],"Old":null,"Odd":[1],"B":["2"]}}`)
+	w := s.Watchlists
+	if !slices.Equal(w.Keys(), []string{"A", "B"}) || w.Len() != 2 {
+		t.Fatalf("%q, %d", w.Keys(), w.Len())
+	}
+	if _, ok := w.Get("Old"); ok {
+		t.Error("Get has an odd value")
+	}
+	w.Set("C", []string{"3"})
+	w.Delete("Odd")
+	w.Delete("A")
+	for range 2 { // the same from a clone
+		var out bytes.Buffer
+		json.Compact(&out, marshal(t, s))
+		if want := `{"watchlists":{"Old":null,"Odd":[1],"B":["2"],"C":["3"]}}`; out.String() != want {
+			t.Errorf("%s", &out)
+		}
+		s = s.Clone()
+	}
+	s.Watchlists.Set("Old", []string{})
+	if got := s.Watchlists.Keys(); !slices.Equal(got, []string{"Old", "B", "C"}) {
+		t.Errorf("%q", got)
 	}
 }

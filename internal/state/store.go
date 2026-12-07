@@ -11,7 +11,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -21,8 +23,13 @@ const File = "state.json"
 // WriteDelay is how long Update waits for more changes before it writes, the browser's 400 ms.
 var WriteDelay = 400 * time.Millisecond
 
-// retryDelay is the wait after a write in the background failed (a full disk, say).
-const retryDelay = 10 * time.Second
+// Variables for the tests.
+var (
+	retryDelay = 10 * time.Second // the wait after a write failed (a full disk, say)
+	renameWait = 500 * time.Millisecond
+	rename     = os.Rename
+	syncFile   = (*os.File).Sync
+)
 
 var errClosed = errors.New("the state is closed: TradeCraft is stopping")
 
@@ -39,34 +46,80 @@ type Store struct {
 	file string
 
 	writing sync.Mutex // held while the file is written, and taken before mu
-	bad     []byte     // a file that Parse refused, until it is saved under another name
+	toKeep  [][]byte   // old states to save under another name before the next write
+	damaged bool       // the file has no whole state: it needs a write whether or not anything changed
+	spare   []string   // temp files that the next good write makes useless. With damaged, one of them has the state
 
 	mu    sync.Mutex
 	state *State
 	// parts is the JSON of state's top-level keys. The map and its values are never changed, only
 	// replaced, so that the file can be put together without holding mu.
-	parts   map[string]json.RawMessage
-	changes uint64 // how often Update changed the state
-	saved   uint64 // the value of changes that the file has
-	timer   *time.Timer
-	closed  bool
-	subs    []*func(Change)
+	parts map[string]json.RawMessage
+	// replaced is the parts from before a change that replaced a value that didn't fit its type, or nil.
+	// They go to toKeep.
+	replaced map[string]json.RawMessage
+	changes  uint64 // how often Update changed the state
+	saved    uint64 // the value of changes that the file has
+	timer    *time.Timer
+	closed   bool
+	subs     []*func(Change)
 }
 
-// Open reads the state of a data folder. No file is an empty state. So is a file that isn't a JSON
-// object, and the store's first write first keeps that file as state.json.bad-<unix seconds>. Open
-// writes nothing.
+// Open reads the state of a data folder. No file is an empty state. When the file isn't a JSON object
+// or is empty, and a temp file that an interrupted write left behind is whole, that is the state. Without
+// one the state is empty. In both cases the store's first write first keeps the unreadable file as
+// state.json.bad-<unix seconds>. Open writes nothing.
 func Open(dataDir string) (*Store, error) {
 	s := &Store{file: filepath.Join(dataDir, File)}
 	b, err := os.ReadFile(s.file)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	missing := errors.Is(err, fs.ErrNotExist)
+	if err != nil && !missing {
 		return nil, err
 	}
-	if s.state, err = Parse(b); err != nil {
-		s.state, s.bad = &State{}, b
+	s.spare = tempFiles(dataDir)
+	s.state, err = Parse(b)
+	if err != nil {
+		s.state, s.toKeep = &State{}, [][]byte{b}
 	}
-	s.parts, _ = encode(s.state)
+	if !missing && (err != nil || len(bytes.TrimSpace(b)) == 0) {
+		if st := newestWhole(s.spare); st != nil {
+			s.state, s.damaged = st, true
+		} else {
+			s.spare = nil // don't remove what may be a part of the lost state
+		}
+	}
+	s.parts = partsOf(encode(s.state))
 	return s, nil
+}
+
+// tempFiles is the temp files of the state, which only an interrupted write leaves behind.
+func tempFiles(dataDir string) (files []string) {
+	entries, _ := os.ReadDir(dataDir)
+	for _, e := range entries {
+		if n := e.Name(); strings.HasPrefix(n, File+".") && strings.HasSuffix(n, ".tmp") && e.Type().IsRegular() {
+			files = append(files, filepath.Join(dataDir, n))
+		}
+	}
+	return files
+}
+
+// newestWhole is the state in the youngest of the files that has one, or nil.
+func newestWhole(files []string) (st *State) {
+	var at time.Time
+	for _, name := range files {
+		fi, err := os.Stat(name)
+		if err != nil || (st != nil && !fi.ModTime().After(at)) {
+			continue
+		}
+		b, err := os.ReadFile(name)
+		if err != nil || len(bytes.TrimSpace(b)) == 0 {
+			continue
+		}
+		if x, err := Parse(b); err == nil {
+			st, at = x, fi.ModTime()
+		}
+	}
+	return st
 }
 
 // View calls fn with the state. fn must not change the state, nor keep it or anything in it.
@@ -86,7 +139,8 @@ func (s *Store) Raw() json.RawMessage {
 
 // Patch sets top-level keys and writes the file before it returns. A key replaces the stored one,
 // except drawings: an object there replaces the lists of the symbols it has, a symbol that is null is
-// removed, and other symbols stay. When Patch returns an error it has changed nothing.
+// removed, and other symbols stay. When Patch returns an error, the state is as it was, in memory and
+// for whoever opens the folder next.
 func (s *Store) Patch(origin string, patch map[string]json.RawMessage) error {
 	for k, v := range patch {
 		if !json.Valid(v) {
@@ -105,6 +159,9 @@ func (s *Store) patch(patch map[string]json.RawMessage) error {
 	defer s.writing.Unlock()
 	s.mu.Lock()
 	parts, changes, closed := s.parts, s.changes, s.closed
+	if !closed && s.replaced == nil && s.replacesOdd(patch) {
+		s.replaced = parts
+	}
 	s.mu.Unlock()
 	if closed {
 		return errClosed
@@ -114,53 +171,68 @@ func (s *Store) patch(patch map[string]json.RawMessage) error {
 	}
 	// Write first, without mu, so that a slow disk doesn't hold up View and Update. An Update that
 	// comes in meanwhile isn't in this write; it has started its own timer.
-	values, next := patched(parts, patch)
-	if err := s.write(next); err != nil {
+	values, written := patched(parts["drawings"], patch)
+	if err := s.write(with(parts, written)); err != nil {
 		return err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.changes != changes {
-		values, next = patched(s.parts, patch)
+	if patch["drawings"] != nil && !bytes.Equal(s.parts["drawings"], parts["drawings"]) {
+		values, written = patched(s.parts["drawings"], patch)
 	}
-	fields, extra := s.state.fields()
-	for k, v := range values {
-		setMember(fields, extra, k, v)
+	for k := range patch {
+		takeMember(s.state, values, k)
 	}
-	s.parts = next
+	s.parts = with(s.parts, written)
 	s.saved = changes
 	return nil
 }
 
-// patched is the new values of the patch's keys, and parts with them.
-func patched(parts, patch map[string]json.RawMessage) (values, next map[string]json.RawMessage) {
-	values = make(map[string]json.RawMessage, len(patch))
-	for k, v := range patch {
-		if k == "drawings" {
-			v = mergeDrawings(parts[k], v)
+// replacesOdd reports whether patch has a fitting value for a key, or a symbol of the drawings, whose
+// stored value doesn't fit its type. The caller holds mu.
+func (s *Store) replacesOdd(patch map[string]json.RawMessage) bool {
+	fields, _ := (&State{}).fields()
+	for _, f := range fields {
+		if v, ok := patch[f.key]; ok && isOdd(s.state.Extra[f.key]) && f.read(v) {
+			return true
 		}
-		values[k] = bytes.Clone(v)
 	}
-	// Through a State, because parts has the JSON that the state writes: Update compares with it.
-	st := &State{}
-	fields, extra := st.fields()
-	for k, v := range values {
-		setMember(fields, extra, k, v)
+	if s.state.Drawings == nil || len(s.state.Drawings.odd) == 0 {
+		return false
 	}
-	written, _ := encode(st)
-	next = maps.Clone(parts)
-	maps.Copy(next, written)
-	return values, next
+	sent, _ := members(patch["drawings"])
+	return slices.ContainsFunc(sent, func(m member) bool { return isOdd(s.state.Drawings.odd[m.key]) })
 }
 
-// mergeDrawings works on JSON and not on State.Drawings, which is nil when one symbol's value is odd.
+// patched is a State with the new values of the patch's keys, and their JSON. drawings is the stored
+// drawings.
+func patched(drawings json.RawMessage, patch map[string]json.RawMessage) (*State, map[string]json.RawMessage) {
+	st := &State{}
+	fields, extra := st.fields()
+	for k, v := range patch {
+		if k == "drawings" {
+			v = mergeDrawings(drawings, v)
+		}
+		setMember(fields, extra, k, bytes.Clone(v))
+	}
+	return st, partsOf(encode(st))
+}
+
+// with is parts with those of more added or replaced.
+func with(parts, more map[string]json.RawMessage) map[string]json.RawMessage {
+	out := maps.Clone(parts)
+	maps.Copy(out, more)
+	return out
+}
+
+// mergeDrawings replaces the symbols that sent has in stored and removes those it has as null.
 func mergeDrawings(stored, sent json.RawMessage) json.RawMessage {
-	changes, _, ok := members(sent)
+	changes, ok := members(sent)
 	if !ok {
 		return sent
 	}
 	all := NewOrdered[json.RawMessage]()
-	old, _, _ := members(stored) // none when the stored value isn't an object
+	old, _ := members(stored) // none when the stored value isn't an object
 	for _, m := range old {
 		all.Set(m.key, m.value)
 	}
@@ -190,16 +262,26 @@ func (s *Store) update(fn func(*State)) (keys []string) {
 		return nil
 	}
 	fn(s.state)
-	parts, broken := encode(s.state)
-	if len(broken) > 0 {
-		// Broken raw JSON from fn would make every later write fail. Put back what was there.
-		fields, extra := s.state.fields()
-		for k, err := range broken {
-			log.Printf("state: a change to %q is dropped: %v", k, err)
-			setMember(fields, extra, k, bytes.Clone(s.parts[k]))
+	written := encode(s.state)
+	fields, extra := s.state.fields()
+	replaced := false
+	for k, p := range written {
+		switch {
+		case p.err != nil:
+			// Broken raw JSON from fn would make every later write fail. Put back what was there.
+			log.Printf("state: a change to %q is dropped: %v", k, p.err)
+			p = part{json: s.parts[k]}
+			setMember(fields, extra, k, bytes.Clone(p.json))
+			if written[k] = p; p.json == nil {
+				delete(written, k)
+			}
+		case p.replaced:
+			// Read the key again, without the old values that it replaced.
+			replaced = true
+			setMember(fields, extra, k, bytes.Clone(p.json))
 		}
-		parts, _ = encode(s.state)
 	}
+	parts := partsOf(written)
 	for k, v := range parts {
 		if old, ok := s.parts[k]; !ok || !bytes.Equal(old, v) {
 			keys = append(keys, k)
@@ -214,6 +296,9 @@ func (s *Store) update(fn func(*State)) (keys []string) {
 		return nil
 	}
 	slices.Sort(keys)
+	if replaced && s.replaced == nil {
+		s.replaced = s.parts
+	}
 	s.parts = parts
 	s.changes++
 	if s.timer == nil {
@@ -277,15 +362,8 @@ func (s *Store) saveLater() {
 	if closed {
 		return
 	}
-	err := s.save()
-	if err == nil {
-		return
-	}
-	log.Printf("couldn't save %s, trying again in %v: %v", s.file, retryDelay, err)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.timer == nil && !s.closed {
-		s.timer = time.AfterFunc(retryDelay, s.saveLater)
+	if err := s.save(); err != nil {
+		log.Printf("couldn't save %s, trying again in %v: %v", s.file, retryDelay, err)
 	}
 }
 
@@ -294,48 +372,126 @@ func (s *Store) save() error {
 	s.mu.Lock()
 	parts, changes, saved := s.parts, s.changes, s.saved
 	s.mu.Unlock()
-	if changes == saved {
+	if changes == saved && !s.damaged {
 		return nil
 	}
-	if err := s.write(parts); err != nil {
-		return err
-	}
+	err := s.write(parts)
 	s.mu.Lock()
-	s.saved = changes
-	s.mu.Unlock()
-	return nil
+	defer s.mu.Unlock()
+	if err == nil {
+		s.saved = changes
+	}
+	return err
 }
 
 // ---------- the file ----------
 
-// write replaces the file. The caller holds writing.
+// write replaces the file with parts. When it fails, the file or a temp file still has what the file
+// had, and the timer is set to write the state in memory if it has to be. The caller holds writing.
 func (s *Store) write(parts map[string]json.RawMessage) error {
+	err := s.tryWrite(parts)
+	if err != nil {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if (s.damaged || s.changes != s.saved) && s.timer == nil && !s.closed {
+			s.timer = time.AfterFunc(retryDelay, s.saveLater)
+		}
+	}
+	return err
+}
+
+func (s *Store) tryWrite(parts map[string]json.RawMessage) error {
 	text, err := indent(join(parts))
 	if err != nil {
 		return err
 	}
-	if s.bad != nil {
-		if err := keepBad(s.file, s.bad); err != nil {
-			return fmt.Errorf("couldn't keep the unreadable %s: %w", File, err)
-		}
-		s.bad = nil
+	if err := s.keepOld(); err != nil {
+		return fmt.Errorf("couldn't keep a copy of the old %s: %w", File, err)
 	}
 	tmp := fmt.Sprintf("%s.%d.tmp", s.file, os.Getpid())
+	if slices.Contains(s.spare, tmp) { // left by a process that had our pid, and maybe all there is
+		tmp = fmt.Sprintf("%s.%d-%d.tmp", s.file, os.Getpid(), time.Now().UnixNano())
+	}
 	if err := writeNew(tmp, text, os.O_TRUNC); err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, s.file); err != nil {
-		// Windows refuses to rename over a file another process has open; write in place. The temp
-		// file goes only after that, so that there is a whole copy at any time.
-		if err := os.WriteFile(s.file, text, 0o644); err != nil {
+	if err := renameSoon(tmp, s.file); err != nil {
+		err := s.writeInPlace(text)
+		os.Remove(tmp)
+		if err != nil {
 			return err
 		}
-		os.Remove(tmp)
+	}
+	s.damaged = false
+	for _, name := range s.spare {
+		os.Remove(name)
+	}
+	s.spare = nil
+	return nil
+}
+
+// renameSoon renames, and tries again for a short while when that fails: Windows refuses to rename over
+// a file that someone has open, and most have it open for a moment only.
+func renameSoon(from, to string) error {
+	for end := time.Now().Add(renameWait); ; time.Sleep(min(renameWait, 25*time.Millisecond)) {
+		if err := rename(from, to); err == nil || !time.Now().Before(end) {
+			return err
+		}
+	}
+}
+
+// writeInPlace overwrites the file, for when it can't be renamed over. It can fail halfway, so it first
+// puts what the file has into a temp file, where Open finds it. The caller removes that after success.
+func (s *Store) writeInPlace(text []byte) error {
+	isNew := false
+	if !s.damaged {
+		old, err := os.ReadFile(s.file)
+		isNew = errors.Is(err, fs.ErrNotExist)
+		if err != nil && !isNew {
+			return err
+		}
+		if !isNew {
+			name := fmt.Sprintf("%s.%d.old.tmp", s.file, os.Getpid())
+			if err := writeNew(name, old, os.O_TRUNC); err != nil {
+				return err
+			}
+			s.spare = append(s.spare, name)
+		}
+	}
+	f, err := os.OpenFile(s.file, os.O_WRONLY|os.O_CREATE, 0o644)
+	if err != nil {
+		return err
+	}
+	s.damaged = true
+	if err = writeAndClose(f, text, f.Truncate(0)); err != nil && isNew {
+		os.Remove(s.file)
+	}
+	return err
+}
+
+// keepOld saves the states of toKeep and replaced next to the file.
+func (s *Store) keepOld() error {
+	s.mu.Lock()
+	replaced := s.replaced
+	s.replaced = nil
+	s.mu.Unlock()
+	if replaced != nil {
+		text, err := indent(join(replaced))
+		if err != nil {
+			return err
+		}
+		s.toKeep = append(s.toKeep, text)
+	}
+	for len(s.toKeep) > 0 {
+		if err := keepBad(s.file, s.toKeep[0]); err != nil {
+			return err
+		}
+		s.toKeep = s.toKeep[1:]
 	}
 	return nil
 }
 
-// keepBad saves the bytes of an unreadable file next to it, under a name that is free.
+// keepBad saves b next to the file, under a name that is free.
 func keepBad(file string, b []byte) error {
 	for at := time.Now().Unix(); ; at++ {
 		err := writeNew(fmt.Sprintf("%s.bad-%d", file, at), b, os.O_EXCL)
@@ -351,37 +507,55 @@ func writeNew(name string, b []byte, flag int) error {
 	if err != nil {
 		return err
 	}
-	_, err = f.Write(b)
+	if err := writeAndClose(f, b, nil); err != nil {
+		os.Remove(name)
+		return err
+	}
+	return nil
+}
+
+// writeAndClose writes b unless err is set, and waits until the disk has it.
+func writeAndClose(f *os.File, b []byte, err error) error {
 	if err == nil {
-		f.Sync() // so that a power cut after the rename can't leave an empty file; not every disk can
+		_, err = f.Write(b)
+	}
+	if err == nil {
+		// Some network and FUSE folders can't sync and say so, with EINVAL on Linux.
+		if err = syncFile(f); errors.Is(err, errors.ErrUnsupported) || errors.Is(err, syscall.EINVAL) {
+			err = nil
+		}
 	}
 	if cerr := f.Close(); err == nil {
 		err = cerr
-	}
-	if err != nil {
-		os.Remove(name)
 	}
 	return err
 }
 
 // ---------- the state by top-level key ----------
 
-// encode is the JSON of each top-level key, and the keys whose raw JSON is broken.
-func encode(st *State) (parts map[string]json.RawMessage, broken map[string]error) {
-	parts = map[string]json.RawMessage{}
-	eachMember(st, func(key string, write func([]byte) ([]byte, error)) error {
-		b, err := write(nil)
-		if err != nil {
-			if broken == nil {
-				broken = map[string]error{}
-			}
-			broken[key] = err
-			return nil
-		}
-		parts[key] = b
-		return nil
+// A part is the JSON of one top-level key, with what its writer found.
+type part struct {
+	json     json.RawMessage
+	replaced bool
+	err      error
+}
+
+func encode(st *State) map[string]part {
+	parts := map[string]part{}
+	eachMember(st, func(key string, replaces bool, write func(*writer)) {
+		w := &writer{replaced: replaces}
+		write(w)
+		parts[key] = part{w.b, w.replaced, w.err}
 	})
-	return parts, broken
+	return parts
+}
+
+func partsOf(written map[string]part) map[string]json.RawMessage {
+	parts := make(map[string]json.RawMessage, len(written))
+	for k, p := range written {
+		parts[k] = p.json
+	}
+	return parts
 }
 
 // join is the object with these members: the typed keys in State's order, then the others sorted.
@@ -404,9 +578,10 @@ func join(parts map[string]json.RawMessage) json.RawMessage {
 }
 
 func joinKeys(keys []string, parts map[string]json.RawMessage) json.RawMessage {
-	b := []byte{'{'}
+	w := &writer{b: []byte{'{'}}
 	for _, k := range keys {
-		b = append(appendKey(b, 1, k), parts[k]...)
+		w.key(1, k)
+		w.b = append(w.b, parts[k]...)
 	}
-	return append(b, '}')
+	return append(w.b, '}')
 }
