@@ -53,7 +53,7 @@ func checkLinearBlend(t *testing.T, c, bg color.NRGBA) {
 
 func TestForLinearBlend(t *testing.T) {
 	for _, tk := range []Tokens{Dark, Light} {
-		for _, c := range []color.NRGBA{tk.Grid, tk.AccentSoft, RGBA(242, 54, 69, 0.45), RGBA(8, 153, 129, 0.45)} {
+		for _, c := range []color.NRGBA{tk.Grid, tk.Scrim, RGBA(242, 54, 69, 0.45), RGBA(8, 153, 129, 0.45)} {
 			checkLinearBlend(t, c, tk.Bg)
 		}
 	}
@@ -106,7 +106,7 @@ func TestForLinearBlendTakesTheLowestAlphaInRange(t *testing.T) {
 		return steps
 	}
 	for _, tk := range []Tokens{Dark, Light} {
-		for _, c := range []color.NRGBA{tk.Grid, tk.AccentSoft, {242, 54, 69, 115}, {8, 153, 129, 115}} {
+		for _, c := range []color.NRGBA{tk.Grid, tk.Scrim, {242, 54, 69, 115}, {8, 153, 129, 115}} {
 			if check(c, tk.Bg) != 0 {
 				t.Errorf("%s %v: one step below the alpha of %v every channel is still in range", tk.Name, c, ForLinearBlend(c, tk.Bg))
 			}
@@ -141,16 +141,17 @@ func TestGradientBands(t *testing.T) {
 			c    color.NRGBA
 			a, b float64 // alpha at the top and the bottom
 		}{
-			{"area", RGBA(41, 98, 255, 0), 0.35, 0.02},
-			{"above the base", RGBA(8, 153, 129, 0), 0.25, 0.02},
-			{"below the base", RGBA(242, 54, 69, 0), 0.02, 0.25},
+			{"area", RGBA(41, 98, 255, 0), 0.28, 0},
+			{"above the base", RGBA(8, 153, 129, 0), 0.28, 0.05},
+			{"below the base", RGBA(242, 54, 69, 0), 0.05, 0.28},
 		} {
 			for _, y := range [][2]float64{{0, 1144}, {0, 573}, {292.8, 1144}, {0, 90.4}, {0, 0.7}, {7.6, 9.9}, {0, 0.2}} {
 				c0, c1 := RGBA(g.c.R, g.c.G, g.c.B, g.a), RGBA(g.c.R, g.c.G, g.c.B, g.b)
 				// The rows whose centre is in the gradient.
 				from, to := int(math.Ceil(y[0]-0.5)), int(math.Ceil(y[1]-0.5))
 				bands := GradientBands(nil, y[0], y[1], c0, c1, tk.Bg, from, to)
-				if len(bands) > 8 {
+				// Over the dark theme's black, a gradient is furthest from the browser's between its ends.
+				if len(bands) > 16 {
 					t.Errorf("%s %s over %v: %d bands", tk.Name, g.name, y, len(bands))
 				}
 				next, worst := from, 0.0

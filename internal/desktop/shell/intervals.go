@@ -221,7 +221,7 @@ func (s *Shell) layoutTfMenu(gtx layout.Context) layout.Dimensions {
 	m.scroll = max(0, min(m.scroll, m.most))
 
 	card := image.Rectangle{Max: size}
-	popupCard(gtx, th, card)
+	kit.MenuCard(gtx, th, card)
 	px := max(1, dp(1))
 	defer clip.Rect(card.Inset(px)).Push(gtx.Ops).Pop()
 	if m.most > 0 && gtx.Enabled() {
@@ -317,15 +317,4 @@ func (s *Shell) layoutTfRow(gtx layout.Context, r *tfRow, size image.Point) {
 	t.Pop()
 	r.star.On = r.starred
 	r.star.Layout(gtx, th, image.Pt(box, box), 4)
-}
-
-// popupCard draws a menu's card: its shadow, its fill and, in the dark theme, the line around it, as the
-// kit's menus have them.
-func popupCard(gtx layout.Context, th *kit.Theme, card image.Rectangle) {
-	radius := gtx.Dp(popupRadius)
-	kit.Shadow(gtx, th, card, radius)
-	kit.Fill(gtx, card, radius, th.MenuBg)
-	if th.Name == theme.Dark.Name {
-		kit.Border(gtx, card, radius, th.Border)
-	}
 }

@@ -71,7 +71,7 @@ type intervalBox struct {
 func (s *Shell) typedInterval(k string) {
 	b := &s.box
 	if !s.host.IsOpen(&b.popup) {
-		b.field.Tall, b.field.Centered, b.field.Caps = true, true, true
+		b.field.Size, b.field.Centered, b.field.Caps = kit.Tall, true, true
 		b.popup = kit.Popup{Place: kit.Centered, Content: s.layoutIntervalBox}
 		b.typed, b.start, b.fresh, b.over = "", "", true, false
 		if k == "," {
@@ -133,7 +133,7 @@ func (s *Shell) layoutIntervalBox(gtx layout.Context) layout.Dimensions {
 	size := image.Pt(min(dp(boxWidth), gtx.Constraints.Max.X), min(dp(boxHeight), gtx.Constraints.Max.Y))
 	card := image.Rectangle{Max: size}
 	radius := dp(boxRadius)
-	kit.Shadow(gtx, th, card, radius)
+	kit.Shadow(gtx, th, card, radius, th.Bg) // the box leaves the window undimmed
 	kit.Fill(gtx, card, radius, th.MenuBg)
 	if th.Name == theme.Dark.Name {
 		kit.Border(gtx, card, radius, th.Border)

@@ -14,6 +14,7 @@ type Select struct {
 	Width    unit.Dp    // 0: as wide as the current option needs
 	Tip      Tip
 	Disabled bool
+	Size     Size // as Button's, for a Plain select: Regular is TradingView's in dialogs, 34 dp high
 
 	button  Button
 	menu    Menu
@@ -37,7 +38,7 @@ func (s *Select) update(gtx layout.Context) {
 			s.menu.Items = append(s.menu.Items, MenuItem{Label: o, Picked: i == s.Value})
 		}
 		// The list is at least as wide as the button.
-		s.menu.MinW = unit.Dp(float32(s.button.size.X) / gtx.Metric.PxPerDp)
+		s.menu.MinWidth = unit.Dp(float32(s.button.size.X) / gtx.Metric.PxPerDp)
 		s.menu.Open(h, &s.button)
 	}
 	if i, ok := s.menu.Picked(gtx); ok && i != s.Value && i < len(s.Options) {
@@ -58,7 +59,7 @@ func (s *Select) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
 	s.host = th.Host
 	s.update(gtx)
 	b := &s.button
-	b.Kind, b.Tip, b.Disabled, b.chevron = s.Kind, s.Tip, s.Disabled, true
+	b.Kind, b.Tip, b.Disabled, b.Size, b.chevron = s.Kind, s.Tip, s.Disabled, s.Size, true
 	b.Label = ""
 	if s.Value >= 0 && s.Value < len(s.Options) {
 		b.Label = s.Options[s.Value]

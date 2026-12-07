@@ -80,8 +80,8 @@ type running struct {
 func newRunning(held *instance.Held, headless bool, openURL func(string)) *running {
 	shaper := text.NewShaper(text.NoSystemFonts(), text.WithCollection(fonts.Collection()))
 	r := &running{th: kit.NewTheme(theme.Dark, shaper), openURL: openURL}
-	r.open = kit.Button{Kind: kit.Primary, Label: "Open in browser"}
-	r.quit = kit.Button{Kind: kit.Plain, Label: "Quit"}
+	r.open = kit.Button{Kind: kit.Primary, Size: kit.Compact, Label: "Open in browser"}
+	r.quit = kit.Button{Kind: kit.Plain, Size: kit.Compact, Label: "Quit"}
 	if headless {
 		r.text, r.url = runningText, held.Info.PageURL()
 	} else {

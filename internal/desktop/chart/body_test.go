@@ -33,7 +33,7 @@ import (
 type opsDump struct {
 	sum   [sha256.Size]byte      // of all op data and strings, the same for lists that draw the same
 	lists map[unsafe.Pointer]int // the lists reached; holding them keeps their addresses unique
-	other int                    // references that are neither lists nor strings, such as event tags
+	other int                    // references that are neither lists, strings nor images, such as event tags
 }
 
 func dump(o *op.Ops) opsDump {
@@ -55,13 +55,20 @@ func (d *opsDump) add(h hash.Hash, list reflect.Value) {
 	num(len(data))
 	h.Write(data)
 	num(refs.Len())
-	for i := range refs.Len() {
+	for i := 0; i < refs.Len(); i++ {
 		switch ref := refs.Index(i).Elem(); {
 		case ref.Type() == list.Type():
 			d.add(h, ref)
 		case ref.Type() == reflect.TypeFor[*string]():
 			num(ref.Elem().Len())
 			h.Write([]byte(ref.Elem().String()))
+		case ref.Type() == reflect.TypeFor[*image.RGBA]():
+			// An image op's pixels, then its handle, which tells Gio's texture cache that it is the same.
+			img := (*image.RGBA)(ref.UnsafePointer())
+			num(img.Rect.Dx())
+			num(img.Rect.Dy())
+			h.Write(img.Pix)
+			i++
 		default:
 			d.other++
 		}
@@ -100,7 +107,7 @@ func TestHoverReusesTheBody(t *testing.T) {
 		t.Fatal("hovering changed the body's ops")
 	}
 	if body.other != 0 {
-		t.Fatalf("the body has %d event tags or images; input belongs outside it", body.other)
+		t.Fatalf("the body has %d event tags; input belongs outside it", body.other)
 	}
 }
 
@@ -130,7 +137,7 @@ func TestBodyRebuildsOnChange(t *testing.T) {
 		{name: "SetType", change: func(c *Chart, _ *layout.Context) { c.SetType(HeikinAshi) }},
 		{name: "Theme", change: func(c *Chart, _ *layout.Context) { c.Theme = Light }},
 		{name: "Theme.Up", change: func(c *Chart, _ *layout.Context) { c.Theme.Up = theme.Hex("#ffffff") }},
-		{name: "Theme.VolumeAlpha", change: func(c *Chart, _ *layout.Context) { c.Theme.VolumeAlpha = 0xff }},
+		{name: "Theme.VolumeUp", change: func(c *Chart, _ *layout.Context) { c.Theme.VolumeUp.A = 0xff }},
 		{name: "Theme.Font", change: func(c *Chart, _ *layout.Context) { c.Theme.Font = font.Font{Typeface: "none"} }, same: true},
 		{name: "ShowVolume", change: func(c *Chart, _ *layout.Context) { c.ShowVolume = false }},
 		{name: "BatchPaths", change: func(c *Chart, _ *layout.Context) { c.BatchPaths = true }},
@@ -354,18 +361,19 @@ func TestDashes(t *testing.T) {
 		got  []rect
 		want []rect
 	}{
-		{"price line at 2×", c.dashedH(nil, 0, 18, 5, 2, dash.Dashed(2)), []rect{{0, 5, 4, 7}, {8, 5, 12, 7}, {16, 5, 18, 7}}},
-		{"crosshair at 1×", c.dashedV(nil, 7, 3, 20, 1, dash.LargeDashed(1)), []rect{{7, 3, 8, 9}, {7, 15, 8, 20}}},
+		{"price line at 2×", c.dashedH(nil, 0, 18, 5, 2, dash.PriceLine(2)), []rect{{0, 5, 2, 7}, {8, 5, 10, 7}, {16, 5, 18, 7}}},
+		{"baseline middle at 1×", c.dashedH(nil, 0, 12, 5, 1, dash.BaselineMiddle(1)), []rect{{0, 5, 1, 6}, {5, 5, 6, 6}, {10, 5, 11, 6}}},
+		{"crosshair at 1×", c.dashedV(nil, 7, 3, 20, 1, dash.Crosshair(1)), []rect{{7, 3, 8, 9}, {7, 15, 8, 20}}},
 		{"solid", c.dashedH(nil, 2, 9, 5, 1, nil), []rect{{2, 5, 9, 6}}},
-		{"empty", c.dashedV(nil, 7, 4, 4, 1, dash.Dashed(1)), nil},
-		{"appended", c.dashedH([]rect{{1, 2, 3, 4}}, 0, 2, 0, 1, dash.Dashed(1)), []rect{{1, 2, 3, 4}, {0, 0, 2, 1}}},
+		{"empty", c.dashedV(nil, 7, 4, 4, 1, dash.PriceLine(1)), nil},
+		{"appended", c.dashedH([]rect{{1, 2, 3, 4}}, 0, 2, 0, 1, dash.Crosshair(1)), []rect{{1, 2, 3, 4}, {0, 0, 2, 1}}},
 	} {
 		if !slices.Equal(tc.got, tc.want) {
 			t.Errorf("%s: %v, want %v", tc.name, tc.got, tc.want)
 		}
 	}
 	// Every dash of a line as wide as a large window starts and ends on its own pixel.
-	rs := c.dashedH(nil, 0, 5000, 0, 2, dash.LargeDashed(2))
+	rs := c.dashedH(nil, 0, 5000, 0, 2, dash.Crosshair(2))
 	for i, r := range rs {
 		if want := (rect{24 * i, 0, min(24*i+12, 5000), 2}); r != want {
 			t.Fatalf("dash %d is %v, want %v", i, r, want)
@@ -426,5 +434,85 @@ func TestFillQuads(t *testing.T) {
 	fillPieces(&pieces, f, [][]f32.Point{{{X: 1, Y: 2}, {X: 5, Y: 2}, {X: 5, Y: 4}, {X: 1, Y: 4}}, {{X: 7, Y: 2}, {X: 9, Y: 2}, {X: 9, Y: 4}, {X: 7, Y: 4}}}, 0, solid(50, Dark.Up))
 	if dump(&quads).sum != dump(&pieces).sum {
 		t.Fatal("the paths differ")
+	}
+}
+
+// Each of the grid's two images is made again only when its own length changes: the row image with the
+// plot's width, the column image with its height.
+func TestGridImagesFollowTheirOwnLength(t *testing.T) {
+	c := testChart()
+	var r input.Router
+	var ops op.Ops
+	gtx := testContext()
+	layoutIn(c, &r, &ops, gtx)
+	row, col := c.grid.row.img, c.grid.col.img
+	gtx.Constraints = layout.Exact(image.Pt(1600, 900))
+	layoutIn(c, &r, &ops, gtx)
+	if c.grid.row.img != row || c.grid.col.img == col || c.grid.col.img.Size().Y != c.last.plot.Dy() {
+		t.Fatalf("a lower plot: the row image is new %v, the column image is new %v and %d high in a plot %d high",
+			c.grid.row.img != row, c.grid.col.img != col, c.grid.col.img.Size().Y, c.last.plot.Dy())
+	}
+	row, col = c.grid.row.img, c.grid.col.img
+	gtx.Constraints = layout.Exact(image.Pt(1400, 900))
+	layoutIn(c, &r, &ops, gtx)
+	if c.grid.col.img != col || c.grid.row.img == row || c.grid.row.img.Size().X != c.last.plot.Dx() {
+		t.Fatalf("a narrower plot: the column image is new %v, the row image is new %v and %d wide in a plot %d wide",
+			c.grid.col.img != col, c.grid.row.img != row, c.grid.row.img.Size().X, c.last.plot.Dx())
+	}
+}
+
+// The grid is drawn with the same ops in both drawings: its crossings too are a clip.Rect each, so that
+// BatchPaths doesn't make a path whose stencil is as large as the plot for a few pixels.
+func TestGridIsTheSameInBothDrawings(t *testing.T) {
+	c := testChart()
+	var r input.Router
+	var ops op.Ops
+	layoutFrame(c, &r, &ops)
+	f := c.last
+	var sums [2][sha256.Size]byte
+	for i, batch := range []bool{false, true} {
+		c.BatchPaths = batch
+		var o op.Ops
+		c.drawGrid(&o, &f)
+		sums[i] = dump(&o).sum
+	}
+	crossings := 0
+	for _, rs := range c.batch.gridCross {
+		crossings += len(rs)
+	}
+	if crossings == 0 {
+		t.Fatal("the grid has no crossings to draw")
+	}
+	if sums[0] != sums[1] {
+		t.Fatal("the grid's ops differ with BatchPaths")
+	}
+}
+
+// The grid's images are made again only when the plot's size, the line width or the colours change, not
+// when the chart pans.
+func TestGridImagesAreKeptWhilePanning(t *testing.T) {
+	c := testChart()
+	var r input.Router
+	var ops op.Ops
+	layoutFrame(c, &r, &ops)
+	first := c.grid.row.img
+	for range 5 {
+		c.Pan(7)
+		layoutFrame(c, &r, &ops)
+	}
+	if c.bodyBuilds < 6 || c.grid.row.img != first {
+		t.Fatalf("after %d bodies the images are new: %v", c.bodyBuilds, c.grid.row.img != first)
+	}
+	c.Theme = Light
+	layoutFrame(c, &r, &ops)
+	if c.grid.row.img == first {
+		t.Fatal("the light theme has the dark theme's images")
+	}
+	gtx := testContext()
+	gtx.Constraints = layout.Exact(image.Pt(1200, 1000))
+	before := c.grid.row.img
+	layoutIn(c, &r, &ops, gtx)
+	if c.grid.row.img == before || c.grid.row.img.Size().X != c.last.plot.Dx() {
+		t.Fatalf("the row image is %d wide in a plot %d wide", c.grid.row.img.Size().X, c.last.plot.Dx())
 	}
 }

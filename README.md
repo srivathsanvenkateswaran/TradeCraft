@@ -44,6 +44,32 @@ Earlier versions looked only at the folder you started them from. A copied binar
 | Seasonals | Each year's path from 1 January, the average year, and a monthly returns table |
 | Also | Compare symbols, log scale, chart image download, CSV export of bars and indicator values in your own format (columns, separator, date pattern, decimals), light and dark themes |
 
+## Desktop app (preview)
+
+A native version of TradeCraft, drawn in Go with [Gio](https://gioui.org) instead of a browser, is being built in stages. Started with no flags, it opens on the same data folder as the browser version and serves the browser UI from the same process (http://localhost:3777 or the next free port), so the two show the same symbol, interval and chart type. Its window has TradingView's header so far: the main menu, symbol search, the starred intervals and the interval menu, the chart-type menu with all 15 types, and the change-interval box that opens when you type a digit. Under it is the chart: log, percent, indexed and inverted scales, the crosshair, the legend, volume, the last price with its bar-close countdown, and panning and zooming with a mouse, wheel or trackpad. Both themes use TradingView's current colours, read off tradingview.com.
+
+```bash
+go run ./cmd/tradecraft-desktop                         # on the data folder the browser version uses
+go run ./cmd/tradecraft-desktop -home /tmp/tc -port 0   # on another folder, on any free port
+```
+
+A second launch on the same folder brings the first window forward. The flags of the first stage open its bare window instead: one chart and a row of timeframe buttons, for measuring and benchmarks. To try it with 50,000 hours of BTCUSDT that ship with the source, and no network:
+
+```bash
+go run ./cmd/tradecraft-desktop -fixture internal/desktop/chart/fixture/btcusdt-1h-50k.csv.gz
+```
+
+`-bare` opens it on the network (`-symbol BINANCE:ETHUSDT -tf 4h`), and `-theme light` in the light theme. There `T` and `Shift+T` step through the chart types, `K` switches the theme, `⌥R` (Alt+R) resets the view, and `⌥L`, `⌥P` and `⌥I` turn on log, percent and inverted scales. `-h` lists the flags. On macOS and Linux it needs cgo (Xcode's command line tools on a Mac). How fast and how small it is on an Apple M4 is in `docs/desktop-perf.md`.
+
+The widgets the app is made from (buttons, text fields, menus, switches, dialogs, lists, tabs, tooltips and toasts, and the icons) are in a gallery window with no chart:
+
+```bash
+go run ./cmd/tradecraft-desktop -gallery               # dark
+go run ./cmd/tradecraft-desktop -gallery -theme light
+```
+
+A row of buttons at the top picks the page. The gallery goes with `-theme` and no other flag.
+
 ## Where the data comes from
 
 All free and public, with automatic fallbacks:
@@ -200,7 +226,10 @@ TradeCraft never sees your PTQ licence key or your exchange keys, never places a
 | `internal/customjs` | Runs your `custom/*.js` indicators in an embedded JavaScript interpreter ([goja](https://github.com/dop251/goja)) |
 | `internal/imports`, `internal/marketinfo`, `internal/ptq` | CSV imports; news, financials and calendars; the PTQ connector |
 | `web/` | The UI, embedded into the binary |
+| `cmd/tradecraft-desktop`, `internal/desktop` | The desktop app (preview): the window's frame and header (`shell`), the chart engine and its scales (`chart`), the colour tokens (`theme`), the bundled Inter font (`fonts`), the widget kit (`kit`) and its icons (`icons`), drawn with Gio |
 | `quant-terminal/` | The original Node.js app TradeCraft was ported from, kept as the reference the Go code is tested against |
+
+The desktop widget kit's sizes, spacings and colours are measured on tradingview.com, not guessed: the numbers, how each was read and what still differs from TradingView (the font, the icons, the glass behind dark dialogs) are in `docs/superpowers/specs/tradingview-ui-measurements.md`, and a test checks the colour tokens against that file. Each gallery page has golden images in both themes at 1× and 2×, which the tests compare against. The icons are the app's own drawings, kept as SVG in `internal/desktop/icons/src` and compiled to Go by `internal/desktop/icons/gen`.
 
 The browser draws charts with its own copy of the indicator code (`web/lib/`). The Go engine computes the same values for the screener, backtests and alerts, and its tests check it against that JavaScript to floating-point tolerance. See `docs/PORTING.md` for how the port was done and `docs/BRAND.md` for the name and logo.
 
@@ -210,7 +239,7 @@ On an Apple M4 with 50,000 bars, all 89 built-in indicators take 68 ms in Go aga
 
 TradeCraft is turning into two things that look and behave exactly like TradingView: a desktop app for macOS, Windows and Linux that matches TradingView Desktop, and a web version you run on your own machine that matches tradingview.com. Both are one interface, written in Go and drawn with [Gio](https://gioui.org): native on the desktop, and compiled to WebAssembly for the browser. The aim is to come as close as a local app can to TradingView's Ultimate plan, with free data where it exists and your own keys where it doesn't.
 
-It is built in stages, each a pull request: the chart, then the app around it, the same app in the browser, TradingView's drawing toolbar, layouts and tabs, the panels, installers, and then the rest of Ultimate's charts and tools. The web version described above stays until the new one does everything it does. The design is in `docs/superpowers/specs/2026-12-07-parity-design.md` and `2026-12-06-native-desktop-design.md`.
+It is built in stages, each a pull request: the chart, then the app around it, the same app in the browser, TradingView's drawing toolbar, layouts and tabs, the panels, installers, and then the rest of Ultimate's charts and tools. Done so far: the chart engine; a lock that makes one process the writer of the data folder, and a Go model of `state.json`; and the widget kit with its gallery. The web version described above stays until the new one does everything it does. The design is in `docs/superpowers/specs/2026-12-07-parity-design.md` and `2026-12-06-native-desktop-design.md`.
 
 ## Limits
 

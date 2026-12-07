@@ -30,20 +30,29 @@ func TestButtonSizes(t *testing.T) {
 		b    Button
 		want image.Point
 	}{
-		{"Plain", Button{Label: "Apply"}, image.Pt(text("Apply", Body)+24, 28)},
-		{"Primary", Button{Kind: Primary, Label: "Ok"}, image.Pt(text("Ok", Body)+24, 28)},
-		{"Danger", Button{Kind: Danger, Label: "Delete"}, image.Pt(text("Delete", Body)+24, 28)},
-		{"Small", Button{Label: "Apply", Small: true}, image.Pt(text("Apply", Small)+16, 24)},
-		{"Bar with an icon", Button{Kind: Bar, Icon: icons.Indicators, Label: "Indicators"}, image.Pt(9+18+6+text("Indicators", Body)+9, 32)},
-		{"Bar with text", Button{Kind: Bar, Label: "BTCUSDT"}, image.Pt(text("BTCUSDT", Body)+18, 32)},
-		{"Bar with only an icon", Button{Kind: Bar, Icon: icons.Search}, image.Pt(32, 32)},
+		// The zero value is TradingView's dialog button: 34 dp high, text of 16 sp, 12 dp at each side with the line.
+		{"Plain", Button{Label: "Cancel"}, image.Pt(text("Cancel", wide)+24, 34)},
+		{"Primary", Button{Kind: Primary, Label: "Ok"}, image.Pt(text("Ok", wide)+24, 34)},
+		{"Danger", Button{Kind: Danger, Label: "Delete"}, image.Pt(text("Delete", wide)+24, 34)},
+		{"a button of a field's size is Regular", Button{Label: "Cancel", Size: Tall}, image.Pt(text("Cancel", wide)+24, 34)},
+		// The browser UI's sizes.
+		{"Compact", Button{Label: "Apply", Size: Compact}, image.Pt(text("Apply", Body)+24, 28)},
+		{"a compact Primary", Button{Kind: Primary, Label: "Ok", Size: Compact}, image.Pt(text("Ok", Body)+24, 28)},
+		{"Mini", Button{Label: "Apply", Size: Mini}, image.Pt(text("Apply", Small)+16, 24)},
+		// TradingView's top bar: a box of 34 dp in a bar of 38, an icon in a box of 28, text of 14 sp.
+		{"Bar with an icon", Button{Kind: Bar, Icon: icons.Indicators, Label: "Indicators"}, image.Pt(3+28+4+text("Indicators", Roomy)+8, 34)},
+		{"Bar with text", Button{Kind: Bar, Label: "BTCUSDT"}, image.Pt(text("BTCUSDT", Roomy)+16, 34)},
+		{"Bar with only an icon", Button{Kind: Bar, Icon: icons.Search}, image.Pt(34, 34)},
+		{"a Bar has one size", Button{Kind: Bar, Label: "BTCUSDT", Size: Mini}, image.Pt(text("BTCUSDT", Roomy)+16, 34)},
+		{"a dialog's close button", Button{Kind: Bar, Icon: icons.Close, inDialog: true}, image.Pt(34, 34)},
 		{"Segment", Button{Kind: Segment, Label: "1m"}, image.Pt(34, 32)},
 		{"a long Segment", Button{Kind: Segment, Label: "12 hours"}, image.Pt(text("12 hours", Body)+12, 32)},
 		{"Tab", Button{Kind: Tab, Label: "Inputs"}, image.Pt(text("Inputs", Body)+20, 30)},
 		{"Toggle", Button{Kind: Toggle, Label: "log"}, image.Pt(text("log", Body)+18, 32)},
 		{"Toggle with only an icon", Button{Kind: Toggle, Icon: icons.Eye}, image.Pt(32, 32)},
 		{"Ghost", Button{Kind: Ghost, Icon: icons.Settings}, image.Pt(24, 24)},
-		{"a small Ghost", Button{Kind: Ghost, Icon: icons.Close, Small: true}, image.Pt(18, 18)},
+		{"a mini Ghost", Button{Kind: Ghost, Icon: icons.Close, Size: Mini}, image.Pt(18, 18)},
+		{"a compact Ghost", Button{Kind: Ghost, Icon: icons.Settings, Size: Compact}, image.Pt(24, 24)},
 	} {
 		if got := tc.b.Layout(gtx, th).Size; got != tc.want {
 			t.Errorf("%s is %v, want %v", tc.name, got, tc.want)
@@ -76,7 +85,7 @@ func TestButtonFollowsItsConstraints(t *testing.T) {
 		t.Errorf("with a least width of %d it is %d wide", natural+50, got)
 	}
 	gtx.Constraints = layout.Constraints{Max: image.Pt(60, 2000)}
-	if got := b.Layout(gtx, th).Size; got.X > 60 || got.X < 50 || got.Y != 28 {
+	if got := b.Layout(gtx, th).Size; got.X > 60 || got.X < 50 || got.Y != 34 {
 		t.Errorf("in 60 px it is %v", got)
 	}
 }
@@ -443,7 +452,6 @@ func TestButtonSemantics(t *testing.T) {
 
 // What a button is drawn with, by its state.
 func TestButtonColours(t *testing.T) {
-	white := color.NRGBA{R: 255, G: 255, B: 255, A: 255}
 	for _, tokens := range []theme.Tokens{theme.Dark, theme.Light} {
 		th := NewTheme(tokens, shaper)
 		none := color.NRGBA{}
@@ -452,20 +460,30 @@ func TestButtonColours(t *testing.T) {
 			b    Button
 			want colours
 		}{
-			{"Plain", Button{}, colours{th.Panel, th.Border, th.Text}},
-			{"Plain hovered", Button{hovered: true}, colours{th.Hover, th.Border, th.Text}},
-			{"Plain open", Button{Open: true}, colours{th.Hover, th.Border, th.Text}},
-			{"Danger", Button{Kind: Danger}, colours{th.Panel, th.Border, th.Down}},
-			{"Primary", Button{Kind: Primary}, colours{th.Accent, th.Accent, white}},
-			{"Primary hovered", Button{Kind: Primary, hovered: true}, colours{theme.Hex("#2d6cff"), theme.Hex("#2d6cff"), white}},
+			// As measured on a dialog of tradingview.com: the outlined button takes the main one's fill under
+			// the pointer, and each has the other's hovered fill while it is pressed.
+			{"Plain", Button{}, colours{none, th.Strong, th.Strong}},
+			{"Plain hovered", Button{hovered: true}, colours{th.ToggleOnBg, th.ToggleOnBg, th.ToggleOnText}},
+			{"Plain open", Button{Open: true}, colours{th.ToggleOnBg, th.ToggleOnBg, th.ToggleOnText}},
+			{"Plain pressed", Button{hovered: true, pressed: true}, colours{th.PrimaryHover, th.PrimaryHover, th.ToggleOnText}},
+			{"Plain pressed, the pointer gone", Button{pressed: true}, colours{none, th.Strong, th.Strong}},
+			{"a select", Button{chevron: true}, colours{none, th.Border, th.Text}},
+			{"a select hovered", Button{chevron: true, hovered: true}, colours{th.Hover, th.Border, th.Text}},
+			{"Danger", Button{Kind: Danger}, colours{none, th.Down, th.Down}},
+			{"Danger hovered", Button{Kind: Danger, hovered: true}, colours{th.Down, th.Down, th.OnDanger}},
+			{"Primary", Button{Kind: Primary}, colours{th.ToggleOnBg, th.ToggleOnBg, th.ToggleOnText}},
+			{"Primary hovered", Button{Kind: Primary, hovered: true}, colours{th.PrimaryHover, th.PrimaryHover, th.ToggleOnText}},
+			{"Primary pressed", Button{Kind: Primary, hovered: true, pressed: true}, colours{th.ToggleOnBg, th.ToggleOnBg, th.ToggleOnText}},
 			{"Bar", Button{Kind: Bar}, colours{none, none, th.Text}},
 			{"Bar hovered", Button{Kind: Bar, hovered: true}, colours{th.Hover, none, th.Text}},
 			{"Bar open", Button{Kind: Bar, Open: true}, colours{th.Hover, none, th.Text}},
-			{"Bar on", Button{Kind: Bar, On: true}, colours{none, none, th.Accent}},
+			// A top-bar button that is on has TradingView's toolbar-button-background-active under its label.
+			{"Bar on", Button{Kind: Bar, On: true}, colours{th.AccentSoft, none, th.Accent}},
+			{"Bar on and hovered", Button{Kind: Bar, On: true, hovered: true}, colours{th.AccentSoft, none, th.Accent}},
 			{"Segment", Button{Kind: Segment}, colours{none, none, th.Text}},
 			{"Segment hovered", Button{Kind: Segment, hovered: true}, colours{th.Hover, none, th.Text}},
-			{"Segment on", Button{Kind: Segment, On: true}, colours{theme.ForLinearBlend(th.AccentSoft, th.Bg), none, th.Accent}},
-			{"Segment on and hovered", Button{Kind: Segment, On: true, hovered: true}, colours{theme.ForLinearBlend(th.AccentSoft, th.Bg), none, th.Accent}},
+			{"Segment on", Button{Kind: Segment, On: true}, colours{th.AccentSoft, none, th.Accent}},
+			{"Segment on and hovered", Button{Kind: Segment, On: true, hovered: true}, colours{th.AccentSoft, none, th.Accent}},
 			{"Tab", Button{Kind: Tab}, colours{none, none, th.Muted}},
 			{"Tab hovered", Button{Kind: Tab, hovered: true}, colours{th.Hover, none, th.Text}},
 			{"Tab on", Button{Kind: Tab, On: true}, colours{th.Hover, none, th.Text}},
@@ -476,12 +494,16 @@ func TestButtonColours(t *testing.T) {
 			{"Ghost", Button{Kind: Ghost}, colours{none, none, th.Muted}},
 			{"Ghost hovered", Button{Kind: Ghost, hovered: true}, colours{none, none, th.Text}},
 			{"Ghost on", Button{Kind: Ghost, On: true}, colours{none, none, th.Text}},
+			{"Underlined", Button{Kind: Underlined}, colours{none, none, th.Text}},
+			{"Underlined on", Button{Kind: Underlined, On: true}, colours{none, none, th.Text}},
 			// A disabled button isn't hovered, and its content is pale.
 			{"Plain disabled", Button{Disabled: true, hovered: true, Open: true}, colours{
-				th.Panel, th.Border, theme.ForLinearBlend(theme.RGBA(th.Text.R, th.Text.G, th.Text.B, 0.4), th.Panel),
+				none, theme.ForLinearBlend(theme.RGBA(th.Strong.R, th.Strong.G, th.Strong.B, 0.5), th.Bg),
+				theme.ForLinearBlend(theme.RGBA(th.Strong.R, th.Strong.G, th.Strong.B, 0.5), th.Bg),
 			}},
+			{"Primary disabled", Button{Kind: Primary, Disabled: true, hovered: true}, colours{th.DisabledBg, th.DisabledBg, th.DisabledText}},
 			{"Bar disabled", Button{Kind: Bar, Disabled: true, hovered: true}, colours{
-				none, none, theme.ForLinearBlend(theme.RGBA(th.Text.R, th.Text.G, th.Text.B, 0.4), th.Bg),
+				none, none, theme.ForLinearBlend(theme.RGBA(th.Text.R, th.Text.G, th.Text.B, 0.5), th.Bg),
 			}},
 		} {
 			if got := tc.b.colours(th); got != tc.want {

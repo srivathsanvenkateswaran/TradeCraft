@@ -102,3 +102,43 @@ func TestADisabledAreaTakesNoClick(t *testing.T) {
 		t.Errorf("a disabled area: %d clicks, hovered %v", aw.clicks, aw.area.Hovered())
 	}
 }
+
+// An area in a modal popup is laid out with events while the window's content has none. What asks
+// Clicked there hears of the click that Layout found, in the frame after it, as with a Button.
+func TestAreaIsAskedWithoutEvents(t *testing.T) {
+	th := NewTheme(theme.Dark, shaper)
+	var h Host
+	th.Host = &h
+	var a Area
+	a.Label = "Row"
+	clicks := 0
+	w := kittest.New(t, image.Pt(400, 300), 1, func(gtx layout.Context) {
+		cgtx := gtx
+		if h.Modal() {
+			cgtx = gtx.Disabled()
+		}
+		for a.Clicked(cgtx) {
+			clicks++
+		}
+		h.Layout(gtx, th)
+	})
+	h.Open(&Popup{Place: Centered, Modal: true, Content: func(gtx layout.Context) layout.Dimensions {
+		return a.Layout(gtx, th, image.Pt(120, 40), 6)
+	}})
+	w.Frame()
+	w.Frame()
+	r, ok := w.FindButton("Row")
+	if !ok {
+		t.Fatal("the popup has no area")
+	}
+	w.Move(float32(r.Min.X+5), float32(r.Min.Y+5))
+	w.Frame()
+	if !a.Hovered() {
+		t.Error("the area under the pointer isn't hovered after another frame")
+	}
+	w.Click(float32(r.Min.X+5), float32(r.Min.Y+5))
+	if clicks != 1 {
+		t.Errorf("a click on the area was heard %d times", clicks)
+	}
+	asleep(t, w, "after the click")
+}

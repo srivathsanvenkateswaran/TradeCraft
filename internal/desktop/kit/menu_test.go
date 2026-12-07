@@ -93,7 +93,7 @@ func TestMenuPick(t *testing.T) {
 	}
 	w.open()
 	card := m.popup.Rect()
-	if !m.IsOpen(w.h) || card.Min != image.Pt(100, 20+32+4) {
+	if !m.IsOpen(w.h) || card.Min != image.Pt(100, 20+34+4) {
 		t.Fatalf("after a click on the button the menu is open %v at %v, want 4 dp below the button", m.IsOpen(w.h), card)
 	}
 	asleep(t, w.Window, "with a menu open")
@@ -274,19 +274,24 @@ func TestMenuRowsAndHeaders(t *testing.T) {
 		if !ok {
 			t.Fatalf("at %d×: no header in capitals", scale)
 		}
-		if got := rows[3].Min.Y - rows[2].Max.Y; got != dp(13+28) || head.Min.Y < rows[2].Max.Y+dp(13) || head.Max.Y > rows[3].Min.Y {
-			t.Errorf("at %d× the header is at %v between rows at %v and %v, want a line's 13 dp and its own 28", scale, head, rows[2], rows[3])
+		if got := rows[3].Min.Y - rows[2].Max.Y; got != dp(13+24) || head.Min.Y < rows[2].Max.Y+dp(13) || head.Max.Y > rows[3].Min.Y {
+			t.Errorf("at %d× the header is at %v between rows at %v and %v, want a line's 13 dp and its own 24", scale, head, rows[2], rows[3])
 		}
 		if got := rows[4].Min.Y - rows[3].Max.Y; got != dp(13) {
 			t.Errorf("at %d× the line between the last rows takes %d px, want 13 dp", scale, got)
 		}
-		// The texts: 12 dp from the card's left edge, after the tick's room, and the keys 12 dp from its right.
+		// The texts: 14 dp from the card's left edge, after the tick's room, and the keys 14 dp from its right.
 		label, _ := w.Find("Reset the chart")
 		keys, ok := w.Find("⌘R")
 		if !ok {
 			t.Fatalf("at %d×: no shortcut", scale)
 		}
-		if label.Min.X != card.Min.X+dp(12+18+6) || keys.Max.X != card.Max.X-dp(12) {
+		// The label is 14 sp and the keys 12 sp, as TradingView's.
+		gtx := free(float32(scale))
+		if label.Size() != w.th.Measure(gtx, "Reset the chart", Roomy) || keys.Size() != w.th.Measure(gtx, "⌘R", Small) {
+			t.Errorf("at %d× the label is %v and the keys %v, want 14 sp and 12 sp", scale, label.Size(), keys.Size())
+		}
+		if label.Min.X != card.Min.X+dp(14+18+6) || keys.Max.X != card.Max.X-dp(14) {
 			t.Errorf("at %d× the label is at %v and the keys at %v in the card at %v", scale, label, keys, card)
 		}
 		if mid := label.Min.Y + label.Max.Y - rows[0].Min.Y - rows[0].Max.Y; mid < -1 || mid > 1 {
@@ -294,27 +299,27 @@ func TestMenuRowsAndHeaders(t *testing.T) {
 		}
 	}
 
-	// Without a tick anywhere the labels begin 12 dp from the edge, unless Ticks keeps the room.
+	// Without a tick anywhere the labels begin 14 dp from the edge, as TradingView's, unless Ticks keeps the room.
 	m := &Menu{Items: []MenuItem{{Label: "Lock"}}}
 	w := newMenuWindow(t, 1, m)
 	w.open()
 	label, _ := w.Find("Lock")
-	if got := label.Min.X - m.popup.Rect().Min.X; got != 12 {
-		t.Errorf("without ticks the label begins %d px from the edge, want 12", got)
+	if got := label.Min.X - m.popup.Rect().Min.X; got != 14 {
+		t.Errorf("without ticks the label begins %d px from the edge, want 14", got)
 	}
 	w.Press(key.NameEscape, 0)
 	m.Ticks = true
 	w.open()
 	label, _ = w.Find("Lock")
-	if got := label.Min.X - m.popup.Rect().Min.X; got != 12+18+6 {
-		t.Errorf("with Ticks the label begins %d px from the edge, want 36", got)
+	if got := label.Min.X - m.popup.Rect().Min.X; got != 14+18+6 {
+		t.Errorf("with Ticks the label begins %d px from the edge, want 38", got)
 	}
-	// MinW.
+	// MinWidth.
 	w.Press(key.NameEscape, 0)
-	m.MinW = 240
+	m.MinWidth = 240
 	w.open()
 	if got := m.popup.Rect().Dx(); got != 240 {
-		t.Errorf("with MinW 240 the menu is %d px wide", got)
+		t.Errorf("with MinWidth 240 the menu is %d px wide", got)
 	}
 }
 
@@ -453,6 +458,19 @@ func TestTallMenuScrolls(t *testing.T) {
 	if len(w.picks) != 1 || w.picks[0] != 10 {
 		t.Errorf("a click on the first row in view after scrolling by 10 rows: picks %v", w.picks)
 	}
+	// The wheel goes as far as in a browser on this system, as a List's does.
+	w.Scroll(x, y, 0, -5000)
+	w2 := newMenuWindow(t, 2, m)
+	w2.open()
+	at := m.popup.Rect().Min.Add(image.Pt(80, 80))
+	w2.Move(float32(at.X), float32(at.Y))
+	w2.Scroll(float32(at.X), float32(at.Y), 0, -5000)
+	w2.Scroll(float32(at.X), float32(at.Y), 0, 64)
+	if want := int(wheelPx(64, 2)); m.scroll != want {
+		t.Errorf("at 2×, after the wheel by 64: scrolled by %d px, want %d", m.scroll, want)
+	}
+	m.Close(w2.h)
+	w.open()
 	// A short menu takes nothing of the wheel.
 	m.Items = m.Items[:3]
 	w.open()
@@ -483,16 +501,20 @@ func TestSelect(t *testing.T) {
 			h.Layout(gtx, th)
 		})
 		label, ok := w.Find("Candles")
-		text := th.Measure(free(float32(scale)), "Candles", Body)
-		if !ok || label.Min.X != dp(50+9) || size != image.Pt(dp(9)+text.X+dp(22), dp(32)) {
+		text := th.Measure(free(float32(scale)), "Candles", Roomy)
+		if !ok || label.Min.X != dp(50+8) || size != image.Pt(dp(8)+text.X+dp(22), dp(34)) {
 			t.Fatalf("at %d× the select shows \"Candles\" %v at %v and is %v", scale, ok, label, size)
+		}
+		// It is a button with the current option as its name.
+		if r, ok := w.FindButton("Candles"); !ok || r.Min != image.Pt(dp(50), dp(10)) || r.Size() != size {
+			t.Errorf("at %d× the select is found as a button at %v: %v", scale, r, ok)
 		}
 		w.Click(float32(dp(60)), float32(dp(20)))
 		if !s.menu.IsOpen(h) || !s.button.Open {
 			t.Fatalf("at %d× a click doesn't open the list", scale)
 		}
 		card := s.menu.popup.Rect()
-		if card.Min != image.Pt(dp(50), dp(10+32+4)) || card.Dx() < size.X || !s.menu.Items[1].Picked || s.menu.Items[0].Picked {
+		if card.Min != image.Pt(dp(50), dp(10+34+4)) || card.Dx() < size.X || !s.menu.Items[1].Picked || s.menu.Items[0].Picked {
 			t.Errorf("at %d× the list is at %v under a select of %v", scale, card, size)
 		}
 		r, ok := w.FindButton("Renko")
@@ -512,6 +534,9 @@ func TestSelect(t *testing.T) {
 		if !s.menu.IsOpen(h) || !s.menu.Items[10].Picked {
 			t.Fatalf("at %d× the list doesn't open again with \"Renko\" as the picked row", scale)
 		}
+		if s.menu.hot == 10 {
+			t.Errorf("at %d×, opened with the pointer, the picked row is highlighted", scale)
+		}
 		w.Click(float32(r.Min.X+dp(10)), float32(r.Min.Y+dp(10))) // the row is where it was
 		if s.menu.IsOpen(h) {
 			t.Fatalf("at %d× a click on the picked row leaves the list open", scale)
@@ -522,13 +547,17 @@ func TestSelect(t *testing.T) {
 		if changes != 1 || s.menu.IsOpen(h) {
 			t.Errorf("at %d×, after picking the same and opening and closing: changed %d times, open %v", scale, changes, s.menu.IsOpen(h))
 		}
-		// With the keyboard: Tab to it, Space, Up, Enter, and the focus is back on it.
+		// With the keyboard: Tab to it, Space, and the picked row is the highlighted one; Up goes on from
+		// there, Enter picks, and the focus is back on it.
 		w.Press(key.NameTab, 0)
 		w.Press(key.NameSpace, 0)
+		if s.menu.hot != 10 {
+			t.Errorf("at %d×, opened with the keyboard, row %d is highlighted, want the picked one", scale, s.menu.hot)
+		}
 		w.Press(key.NameUpArrow, 0)
 		w.Press(key.NameReturn, 0)
 		w.Frame()
-		if changes != 2 || s.Value != len(types)-1 || !s.button.focused {
+		if changes != 2 || s.Value != 9 || !s.button.focused {
 			t.Errorf("at %d×, with the keyboard: changed %d times, the value is %d, the select has the focus %v", scale, changes, s.Value, s.button.focused)
 		}
 		// A width of its own.

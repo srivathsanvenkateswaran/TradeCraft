@@ -12,7 +12,6 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
-	"gioui.org/op/paint"
 
 	"tradecraft/internal/desktop/chart/dash"
 	"tradecraft/internal/desktop/chart/scale"
@@ -120,22 +119,14 @@ func (c *Chart) drawBody(gtx layout.Context, f *frame) {
 
 	// ---- plot ----
 	pc := clip.Rect(f.plot).Push(ops)
-	b.grid = b.grid[:0]
-	for _, t := range f.ticks {
-		y := f.px(t.Y) - lw/2
-		b.grid = append(b.grid, rect{0, y, f.plot.Dx(), y + lw})
-	}
-	for _, l := range f.labels {
-		x := f.px(l.X) - lw/2
-		b.grid = append(b.grid, rect{x, 0, x + lw, f.plot.Dy()})
-	}
-	c.fillRects(ops, b.grid, c.Theme.onBg(c.Theme.Grid))
+	c.drawGrid(ops, f)
 
 	c.percentBaseLine(f)
 	c.fillRects(ops, b.percentBase, c.Theme.PercentBase)
 
-	// From here on the order is the one in which web/js/chart.js adds its series, as Lightweight
-	// Charts draws them: the main series with its price line, volume, the overlays.
+	// From here on the order is the one in which the browser UI (web/js/chart.js) adds its series: the
+	// main series with its price line, volume, the overlays. On tradingview.com the order of volume and
+	// the series wasn't measured.
 	c.seriesRects(f)
 	c.fillRects(ops, b.up, c.Theme.Up)
 	c.fillRects(ops, b.down, c.Theme.Down)
@@ -144,11 +135,12 @@ func (c *Chart) drawBody(gtx layout.Context, f *frame) {
 	c.drawLine(ops, f)
 	c.drawPF(ops, f)
 
-	// The dashed price line follows the last bar (priceLineSource: LastBar), in its colour.
+	// The last-price line is at the last bar's close, in its colour, on whole pixel rows: dotted one pixel
+	// in four from the plot's left edge, as on tradingview.com.
 	b.dash = b.dash[:0]
 	if f.lineIdx >= 0 {
 		y := f.px(f.ps.Y(c.disp.bars[f.lineIdx].Close))
-		b.dash = c.dashedH(b.dash, 0, f.plot.Dx(), y-lw/2, lw, dash.Dashed(float64(lw)))
+		b.dash = c.dashedH(b.dash, 0, f.plot.Dx(), y-lw/2, lw, dash.PriceLine(float64(lw)))
 		c.fillRects(ops, b.dash, c.barColor(f, f.lineIdx))
 	}
 
@@ -162,8 +154,6 @@ func (c *Chart) drawBody(gtx layout.Context, f *frame) {
 
 	// ---- price axis ----
 	ax := f.plot.Max.X
-	priceBorder, timeBorder := f.axisBorders()
-	paint.FillShape(ops, c.Theme.Border, clip.Rect(priceBorder).Op())
 	ac := clip.Rect(f.priceAxis()).Push(ops)
 	tx := ax + f.px(float64(scale.Round(textInset)))
 	for _, t := range f.ticks {
@@ -174,7 +164,6 @@ func (c *Chart) drawBody(gtx layout.Context, f *frame) {
 
 	// ---- time axis ----
 	ay := f.plot.Max.Y
-	paint.FillShape(ops, c.Theme.Border, clip.Rect(timeBorder).Op())
 	tc := clip.Rect(f.timeAxis()).Push(ops)
 	for _, l := range f.labels {
 		w := c.Theme.SmallWeight
@@ -189,10 +178,8 @@ func (c *Chart) drawBody(gtx layout.Context, f *frame) {
 }
 
 // percentBaseLine lays out the line at the price that Percent and Indexed measure from in batch's
-// percentBase. It is
-// ported from TradingView Lightweight Charts, Apache-2.0,
-// src/views/pane/series-horizontal-base-line-pane-view.ts, whose defaults web/js/chart.js leaves as
-// they are. In the other modes there is none.
+// percentBase. It is ported from TradingView Lightweight Charts, Apache-2.0,
+// src/views/pane/series-horizontal-base-line-pane-view.ts. In the other modes there is none.
 func (c *Chart) percentBaseLine(f *frame) {
 	b := &c.batch
 	b.percentBase = b.percentBase[:0]
@@ -223,20 +210,11 @@ func (c *Chart) seriesRects(f *frame) {
 	}
 }
 
-// lineWidth is the width of the grid, crosshair, price and border lines in device pixels.
+// lineWidth is the width of the grid, crosshair and price lines in device pixels.
 func (f *frame) lineWidth() int { return max(1, int(math.Floor(f.ratio))) }
 
 // px is v dp in whole device pixels, rounded as the browser does.
 func (f *frame) px(v float64) int { return scale.Round(float64(v * f.ratio)) }
-
-// axisBorders is the line between the plot and each axis, in device pixels. The one above the
-// time axis stops where the two meet: Lightweight Charts' TimeAxisWidget draws it across its own
-// width, and the PriceAxisStub below the price axis only a square in its corner.
-func (f *frame) axisBorders() (price, time image.Rectangle) {
-	lw := f.lineWidth()
-	ax, ay := f.plot.Max.X, f.plot.Max.Y
-	return image.Rect(ax, 0, ax+lw, ay), image.Rect(0, ay, ax+lw, ay+lw)
-}
 
 // priceAxis is the area right of the plot, in device pixels.
 func (f *frame) priceAxis() image.Rectangle {

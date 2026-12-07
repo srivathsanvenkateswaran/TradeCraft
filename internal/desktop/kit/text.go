@@ -21,17 +21,18 @@ import (
 type TextStyle uint8
 
 const (
-	Body    TextStyle = iota // 13 sp
-	Small                    // 12 sp
-	Tiny                     // 11 sp
-	Title                    // 15 sp, semi-bold
-	Strong                   // 13 sp, semi-bold
-	Large                    // 15 sp, in the search field
-	Roomy                    // 14 sp: TradingView's menus, top bar, fields and selects
-	Heading                  // 20 sp, semi-bold: a dialog's title
-	Lead                     // 16 sp, semi-bold: a dialog's tabs
-	Wide                     // 16 sp: a dialog's buttons
-	KeyCap                   // 12 sp, semi-bold: a key in a tooltip
+	Body     TextStyle = iota // 13 sp
+	Small                     // 12 sp
+	Tiny                      // 11 sp
+	Title                     // 15 sp, semi-bold
+	Emphasis                  // 13 sp, semi-bold
+	Roomy                     // 14 sp: TradingView's menus, top bar, fields, selects and list rows
+
+	// The kit's own widgets draw with these.
+	heading // 20 sp, semi-bold: a dialog's title
+	lead    // 16 sp, semi-bold: a dialog's tabs
+	wide    // 16 sp: a dialog's buttons, and the search and tall fields
+	keyCap  // 12 sp, semi-bold: a key in a tooltip
 )
 
 // lineHeight is app.css's, of the text's size.
@@ -48,19 +49,17 @@ func (th *Theme) face(st TextStyle) (font.Font, unit.Sp) {
 		f.Weight, size = th.SmallWeight, 11
 	case Title:
 		f.Weight, size = font.SemiBold, 15
-	case Strong:
+	case Emphasis:
 		f.Weight = font.SemiBold
-	case Large:
-		size = 15
 	case Roomy:
 		size = 14
-	case Heading:
+	case heading:
 		f.Weight, size = font.SemiBold, 20
-	case Lead:
+	case lead:
 		f.Weight, size = font.SemiBold, 16
-	case Wide:
+	case wide:
 		size = 16
-	case KeyCap:
+	case keyCap:
 		f.Weight, size = font.SemiBold, 12
 	}
 	return f, size

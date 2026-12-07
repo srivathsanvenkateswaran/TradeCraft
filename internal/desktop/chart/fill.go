@@ -24,9 +24,7 @@ func (c *Chart) fillRects(ops *op.Ops, rs []rect, col color.NRGBA) {
 		return
 	}
 	if !c.BatchPaths {
-		for _, r := range rs {
-			paint.FillShape(ops, col, clip.Rect{Min: image.Pt(r.x0, r.y0), Max: image.Pt(r.x1, r.y1)}.Op())
-		}
+		fillEach(ops, rs, col)
 		return
 	}
 	var p clip.Path
@@ -42,6 +40,13 @@ func (c *Chart) fillRects(ops *op.Ops, rs []rect, col color.NRGBA) {
 		p.Close()
 	}
 	paint.FillShape(ops, col, clip.Outline{Path: p.End()}.Op())
+}
+
+// fillEach paints rectangles in one colour, one clip.Rect each.
+func fillEach(ops *op.Ops, rs []rect, col color.NRGBA) {
+	for _, r := range rs {
+		paint.FillShape(ops, col, clip.Rect{Min: image.Pt(r.x0, r.y0), Max: image.Pt(r.x1, r.y1)}.Op())
+	}
 }
 
 // stripWidth is how many device pixel columns a path of fillStrips covers.

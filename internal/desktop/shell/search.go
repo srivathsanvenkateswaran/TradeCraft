@@ -371,7 +371,7 @@ func (s *Shell) layoutSearch(gtx layout.Context) layout.Dimensions {
 	size = gtx.Constraints.Constrain(size)
 	card := image.Rectangle{Max: size}
 	radius := dp(searchRadius)
-	kit.Shadow(gtx, th, card, radius)
+	kit.Shadow(gtx, th, card, radius, kit.Scrimmed(th))
 	kit.Fill(gtx, card, radius, th.Panel)
 	if cols.edge.A > 0 {
 		kit.Border(gtx, card, radius, theme.ForLinearBlend(cols.edge, th.Panel))
@@ -400,7 +400,7 @@ func (s *Shell) layoutSearch(gtx layout.Context) layout.Dimensions {
 	lgtx.Constraints = layout.Constraints{Max: image.Pt(size.X, max(0, lineY-dp(searchListBottom)-top))}
 	lth := *th
 	lth.Hover = color.NRGBA{} // the rows draw their own fill, inset
-	q.list.RowH = searchRowH
+	q.list.RowHeight = searchRowH
 	t := op.Offset(image.Pt(0, top)).Push(gtx.Ops)
 	q.list.Layout(lgtx, &lth, q.rows(), func(gtx layout.Context, i int, st kit.RowState) layout.Dimensions {
 		return s.layoutSearchRow(gtx, i, st, cols)
@@ -410,8 +410,8 @@ func (s *Shell) layoutSearch(gtx layout.Context) layout.Dimensions {
 }
 
 // layoutSearchField draws the field's row in r: the magnifier, the text field and Clear. The field has no
-// fill and no line of its own, and no ring with the keyboard: the kit's field is drawn in the card's colour
-// and cut inside its ring.
+// line of its own and no ring with the keyboard: the kit's field, which has no fill, draws its line in the
+// card's colour and is cut inside its ring.
 func (s *Shell) layoutSearchField(gtx layout.Context, r image.Rectangle, cols searchColours) {
 	q, th := &s.search, s.th
 	dp := gtx.Dp
@@ -438,19 +438,19 @@ func (s *Shell) layoutSearchField(gtx layout.Context, r image.Rectangle, cols se
 	}
 
 	fth := *th
-	fth.Input, fth.Border, fth.Muted = th.Panel, th.Panel, cols.placeholder
-	const kitPad = 13 // the kit's big field has its text 13 dp inside it
+	fth.Border, fth.Muted = th.Panel, cols.placeholder
+	const kitPad = 13 // the kit's search field has its text 13 dp inside it
 	left := r.Min.X + dp(searchTextLeft) - dp(kitPad)
 	fgtx := gtx
 	fgtx.Constraints = layout.Constraints{Max: image.Pt(max(0, right+dp(kitPad)-left), r.Dy())}
-	q.field.Big, q.field.Caps, q.field.Placeholder = true, true, searchPlaceholder
+	q.field.Size, q.field.Caps, q.field.Placeholder = kit.Search, true, searchPlaceholder
 	m := op.Record(gtx.Ops)
 	d := q.field.Layout(fgtx, &fth, &s.focus)
 	call := m.Stop()
 	at := image.Pt(left, r.Min.Y+(r.Dy()-d.Size.Y)/2)
 	// The cut leaves out the ring: its 2 dp at the top and the bottom, and its rounded left end, which is
-	// within the kit's corner radius of 6 dp. The text starts 13 dp in, the caret half a dp before it.
-	const kitRing, kitCorner = 2, 6
+	// within the kit's corner radius of 8 dp. The text starts 13 dp in, the caret half a dp before it.
+	const kitRing, kitCorner = 2, 8
 	cut := clip.Rect(image.Rect(at.X+dp(kitCorner+1), at.Y+dp(kitRing), right, at.Y+d.Size.Y-dp(kitRing))).Push(gtx.Ops)
 	t = op.Offset(at).Push(gtx.Ops)
 	call.Add(gtx.Ops)

@@ -120,6 +120,7 @@ type Chart struct {
 
 	scratch op.Ops // for measuring text
 	batch   batch
+	grid    gridImages
 }
 
 // New makes a chart that draws text with shaper.

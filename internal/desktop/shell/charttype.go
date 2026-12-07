@@ -119,7 +119,7 @@ func (s *Shell) toggleTypeMenu(gtx layout.Context) {
 	for _, it := range m.menu.Items {
 		widest = max(widest, s.th.Measure(gtx, it.Label, kit.Roomy).X)
 	}
-	m.menu.MinW = unit.Dp(float32(widest)/gtx.Metric.PxPerDp) + typeMenuRoom
+	m.menu.MinWidth = unit.Dp(float32(widest)/gtx.Metric.PxPerDp) + typeMenuRoom
 	m.menu.Open(&s.host, &s.header.kind.Button)
 }
 

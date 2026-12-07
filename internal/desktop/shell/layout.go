@@ -9,8 +9,6 @@ import (
 	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
-
-	"tradecraft/internal/desktop/theme"
 )
 
 // regions is where the parts of the window are, in px, top to bottom: the header, the gap of the page
@@ -32,11 +30,6 @@ func regionsOf(gtx layout.Context, size image.Point) regions {
 	}
 }
 
-// pageColor is TradingView's colour behind its panels, which shows in the gaps between them (measurements
-// file, section 1.1). The theme has no token of that name yet; Border is the closest it has, until Task 17a
-// gives the tokens TradingView's values.
-func pageColor(t theme.Tokens) color.NRGBA { return t.Border }
-
 // layoutRegions draws the regions as s.regions has them.
 //
 // The chart is laid out in every frame, also when its rectangle is empty or a message covers it: its
@@ -48,7 +41,7 @@ func (s *Shell) layoutRegions(gtx layout.Context) {
 	s.tfMenuEvents(gtx)
 	s.typeMenuEvents(gtx)
 	s.layoutHeader(gtx, r.header)
-	paint.FillShape(gtx.Ops, pageColor(s.th.Tokens), clip.Rect(r.gap).Op())
+	paint.FillShape(gtx.Ops, s.th.Page, clip.Rect(r.gap).Op())
 	cgtx := gtx
 	cgtx.Constraints = layout.Exact(r.chart.Size())
 	t := op.Offset(r.chart.Min).Push(gtx.Ops)
@@ -56,7 +49,7 @@ func (s *Shell) layoutRegions(gtx layout.Context) {
 	t.Pop()
 	s.pressOnChart(gtx, r.chart)
 	s.layoutMessage(gtx)
-	roundTopCorners(gtx.Ops, r.chart, gtx.Dp(chartRadius), pageColor(s.th.Tokens))
+	roundTopCorners(gtx.Ops, r.chart, gtx.Dp(chartRadius), s.th.Page)
 }
 
 // roundTopCorners rounds the top corners of r by radius px, by painting what is outside the rounding in

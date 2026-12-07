@@ -6,8 +6,11 @@ import (
 	"runtime"
 	"time"
 
+	"gioui.org/f32"
 	"gioui.org/layout"
 	"gioui.org/op"
+	"gioui.org/op/clip"
+	"gioui.org/op/paint"
 	"gioui.org/unit"
 )
 
@@ -23,7 +26,8 @@ type Tip struct {
 // IsZero is whether there is nothing to show.
 func (t Tip) IsZero() bool { return t == Tip{} }
 
-// The tooltip's times and lengths, measured on TradingView (tv-measured.md) unless marked (P), proposed.
+// The tooltip's times and lengths, measured on TradingView (tradingview-ui-measurements.md, 1.4 and 15.1) unless
+// marked (P), proposed.
 const (
 	tipDelay      = 500 * time.Millisecond // the pointer rests that long before the tip shows
 	tipFrame      = time.Second / 60       // between the frames of the fade
@@ -34,10 +38,15 @@ const (
 	tipPadX     unit.Dp = 8   // left and right of the text
 	tipPadY     unit.Dp = 3   // above and below it: 24 dp high with one line
 	tipRadius   unit.Dp = 2   //
-	tipKeysGap  unit.Dp = 8   // (P) between the name and the keys
+	tipKeysGap  unit.Dp = 8   // between the name and the line before the keys, and from that to the keys
+	tipLine     unit.Dp = 18  // a line of the name, and how high a key's box is
+	tipKeyPad   unit.Dp = 6   // left and right of a key in its box
+	tipKeyRound unit.Dp = 4   // the box's corners
+	tipPlus     unit.Dp = 13  // the room of the plus sign between two keys
+	tipEar      unit.Dp = 12  // how wide the ear is that points at what the tip is for; it is tipGap high
 	tipMaxWidth unit.Dp = 240 // (P) of the description's lines
 	tipMargin   unit.Dp = 4   // (P) from the window's edge at least
-	tipSoft             = 0.7 // (P) of the text's colour, for the keys and the description
+	tipSoft             = 0.7 // (P) of the text's colour, for a hint and the description
 )
 
 type tipPhase uint8
@@ -55,7 +64,7 @@ type tooltip struct {
 	from   Anchor // what it is for
 	beside *Popup // it goes beside this popup, level with from: a row of a menu
 	tip    Tip
-	keys   string // tip.Keys and tip.Hint as they are printed
+	keys   []string // tip.Keys one by one, as they are printed
 
 	phase   tipPhase
 	since   time.Time // the pointer came onto from
@@ -66,25 +75,34 @@ type tooltip struct {
 	hide    bool      // HideTip was
 
 	hangs   image.Rectangle // where what it is beside was last
+	located bool            // hangs is of this showing of the tip
+	window  image.Point     // the window's size then
 	last    time.Time       // when a tip showed last
 	hasLast bool
 }
 
-// goos is the system whose key names the host prints.
+// goos is runtime.GOOS, the system of a window whose host doesn't say another. Tests change it.
+var goos = runtime.GOOS
+
+// goos is the window's system: the one whose key names the host prints, and whose keys a text field
+// edits with. A widget without a host has the program's.
 func (h *Host) goos() string {
-	if h.GOOS != "" {
+	if h != nil && h.GOOS != "" {
 		return h.GOOS
 	}
-	return runtime.GOOS
+	return goos
 }
 
 // Hover tells the host that the pointer is over a, which has tip. What has a tooltip calls it in every
 // frame while the pointer is over it, before the host is laid out. The tooltip shows after the pointer
 // has been there for half a second, or at once when another tooltip was showing just before, and goes
 // when Hover isn't called any more.
+//
+// A Button and an Area call it for their Tip. It is exported for what shows a tooltip without being a
+// button under the pointer, as the shell's info mark in its change-interval box, which takes no press.
 func (h *Host) Hover(gtx layout.Context, a Anchor, tip Tip) { h.hover(gtx, a, nil, tip) }
 
-// hover is Hover for a tip that goes beside a popup, level with a.
+// hover is Hover for a tip that goes beside a popup, level with a: a menu's row.
 func (h *Host) hover(gtx layout.Context, a Anchor, beside *Popup, tip Tip) {
 	if a == nil || tip.IsZero() {
 		return
@@ -94,7 +112,7 @@ func (h *Host) hover(gtx layout.Context, a Anchor, beside *Popup, tip Tip) {
 	if t.from != a || t.phase == tipLeaving || t.phase == tipNone {
 		// The pointer came. After another tip, this one is there at once.
 		warm := t.phase == tipShown || t.phase == tipLeaving || t.hasLast && gtx.Now.Sub(t.last) <= tipWarm
-		t.from, t.since, t.tip, t.keys = a, gtx.Now, Tip{}, ""
+		t.from, t.since, t.tip, t.keys, t.located = a, gtx.Now, Tip{}, nil, false
 		t.phase = tipWaiting
 		if warm {
 			t.phase, t.start, t.instant = tipShown, gtx.Now, true
@@ -102,13 +120,7 @@ func (h *Host) hover(gtx layout.Context, a Anchor, beside *Popup, tip Tip) {
 	}
 	t.beside = beside
 	if t.tip != tip {
-		t.tip, t.keys = tip, tip.Keys.Label(h.goos())
-		if tip.Hint != "" {
-			if t.keys != "" {
-				t.keys += " "
-			}
-			t.keys += tip.Hint
-		}
+		t.tip, t.keys = tip, tip.Keys.Parts(h.goos())
 	}
 }
 
@@ -171,22 +183,26 @@ func (h *Host) layoutTip(gtx layout.Context, th *Theme) {
 		gtx.Execute(op.InvalidateCmd{At: now.Add(tipFrame)})
 	}
 
-	// While it fades out it stays where it was: what it was for may be gone.
-	if t.phase == tipShown {
+	// While it fades out it stays where it was: what it was for may be gone. While it shows, what it is for
+	// is looked for once, and again in a window of another size. The lookup reads the whole frame, which a
+	// chart with live prices draws again and again; and what moves away from under the pointer is left by
+	// it, which hides the tip.
+	window := gtx.Constraints.Max
+	if t.phase == tipShown && (!t.located || t.window != window) {
 		if r, ok := h.locate(gtx, t.from); ok {
 			if t.beside != nil {
 				r.Min.X, r.Max.X = t.beside.rect.Min.X, t.beside.rect.Max.X
 			}
-			t.hangs = r
+			t.hangs, t.located, t.window = r, true, window
 		}
 	}
-	window := gtx.Constraints.Max
 	margin := gtx.Dp(tipMargin)
 	cgtx := gtx
 	cgtx.Constraints = layout.Constraints{Max: image.Pt(max(0, window.X-2*margin), max(0, window.Y-2*margin))}
 	m := op.Record(gtx.Ops)
 	size := th.tipCard(cgtx, t.tip, t.keys, opacity).Size
 	card := m.Stop()
+	radius := gtx.Dp(tipRadius)
 
 	side := t.tip.Side
 	if t.beside != nil {
@@ -209,8 +225,49 @@ func (h *Host) layoutTip(gtx layout.Context, th *Theme) {
 	off := op.Offset(at).Push(gtx.Ops)
 	card.Add(gtx.Ops)
 	off.Pop()
+	// The ear fills the gap between the tip and what it is for, in the middle of that as far as the tip
+	// reaches. A tip that had no room on its side has it on the side it went to.
+	ear, half := gtx.Dp(tipGap), gtx.Dp(tipEar)/2
+	r := image.Rectangle{Min: at, Max: at.Add(size)}
+	along := func(middle, from, to int) (int, bool) {
+		from, to = from+radius+half, to-radius-half
+		return max(from, min(middle, to)), from <= to
+	}
+	var tip, a, b f32.Point
+	drawn := false
+	switch cx, cy := (t.hangs.Min.X+t.hangs.Max.X)/2, (t.hangs.Min.Y+t.hangs.Max.Y)/2; {
+	case r.Min.Y == t.hangs.Max.Y+ear || r.Max.Y == t.hangs.Min.Y-ear:
+		var x int
+		if x, drawn = along(cx, r.Min.X, r.Max.X); drawn {
+			y, to := r.Min.Y, r.Min.Y-ear
+			if r.Max.Y < t.hangs.Min.Y {
+				y, to = r.Max.Y, r.Max.Y+ear
+			}
+			tip, a, b = pt(x, to), pt(x-half, y), pt(x+half, y)
+		}
+	case r.Min.X == t.hangs.Max.X+ear || r.Max.X == t.hangs.Min.X-ear:
+		var y int
+		if y, drawn = along(cy, r.Min.Y, r.Max.Y); drawn {
+			x, to := r.Min.X, r.Min.X-ear
+			if r.Max.X < t.hangs.Min.X {
+				x, to = r.Max.X, r.Max.X+ear
+			}
+			tip, a, b = pt(to, y), pt(x, y-half), pt(x, y+half)
+		}
+	}
+	if drawn {
+		var p clip.Path
+		p.Begin(gtx.Ops)
+		p.MoveTo(a)
+		p.LineTo(tip)
+		p.LineTo(b)
+		p.Close()
+		paint.FillShape(gtx.Ops, faded(th.TooltipBg, opacity), clip.Outline{Path: p.End()}.Op())
+	}
 	op.Defer(gtx.Ops, m.Stop())
 }
+
+func pt(x, y int) f32.Point { return f32.Pt(float32(x), float32(y)) }
 
 // faded is c with opacity of its alpha.
 func faded(c color.NRGBA, opacity float32) color.NRGBA {
@@ -224,11 +281,13 @@ func mixed(c, bg color.NRGBA, part float32) color.NRGBA {
 	return color.NRGBA{R: mix(c.R, bg.R), G: mix(c.G, bg.G), B: mix(c.B, bg.B), A: 255}
 }
 
-// tipCard draws a tooltip at the origin: the name with the keys after it, and the description below.
-func (th *Theme) tipCard(gtx layout.Context, tip Tip, keys string, opacity float32) layout.Dimensions {
+// tipCard draws a tooltip at the origin: the name, after it a line and the keys, each in a box with a plus
+// sign between two, as TradingView draws them, or the hint in words, and the description below.
+func (th *Theme) tipCard(gtx layout.Context, tip Tip, keys []string, opacity float32) layout.Dimensions {
 	padX, padY := gtx.Dp(tipPadX), gtx.Dp(tipPadY)
 	text := faded(th.TooltipText, opacity)
 	soft := faded(mixed(th.TooltipText, th.TooltipBg, tipSoft), opacity)
+	box := faded(th.TooltipKey, opacity)
 	room := max(0, gtx.Constraints.Max.X-2*padX)
 
 	// The text is drawn into a macro, to know how large the card is before its fill is drawn.
@@ -239,14 +298,43 @@ func (th *Theme) tipCard(gtx layout.Context, tip Tip, keys string, opacity float
 	if tip.Name != "" {
 		size = th.Label(lgtx, tip.Name, Body, text).Size
 	}
-	if keys != "" {
+	if len(keys) > 0 {
+		height := gtx.Dp(tipLine)
+		x := size.X
+		if x > 0 {
+			x += gtx.Dp(tipKeysGap)
+			line := max(1, gtx.Dp(1))
+			Fill(gtx, image.Rect(x, 0, x+line, height), 0, box)
+			x += line + gtx.Dp(tipKeysGap)
+		}
+		pad := gtx.Dp(tipKeyPad)
+		kgtx := gtx
+		kgtx.Constraints = layout.Constraints{Max: image.Pt(1<<20, 1<<20)}
+		for i, k := range keys {
+			if i > 0 {
+				plus := th.Measure(gtx, "+", Body)
+				at := op.Offset(image.Pt(x+(gtx.Dp(tipPlus)-plus.X)/2, (height-plus.Y)/2)).Push(gtx.Ops)
+				th.Label(kgtx, "+", Body, text)
+				at.Pop()
+				x += gtx.Dp(tipPlus)
+			}
+			w := th.Measure(gtx, k, keyCap)
+			Fill(gtx, image.Rect(x, 0, x+w.X+2*pad, height), gtx.Dp(tipKeyRound), box)
+			at := op.Offset(image.Pt(x+pad, (height-w.Y)/2)).Push(gtx.Ops)
+			th.Label(kgtx, k, keyCap, text)
+			at.Pop()
+			x += w.X + 2*pad
+		}
+		size = image.Pt(x, max(size.Y, height))
+	}
+	if tip.Hint != "" {
 		x := size.X
 		if x > 0 {
 			x += gtx.Dp(tipKeysGap)
 		}
 		lgtx.Constraints.Max.X = max(0, room-x)
 		at := op.Offset(image.Pt(x, 0)).Push(gtx.Ops)
-		d := th.Label(lgtx, keys, Body, soft)
+		d := th.Label(lgtx, tip.Hint, Body, soft)
 		at.Pop()
 		size = image.Pt(x+d.Size.X, max(size.Y, d.Size.Y))
 	}

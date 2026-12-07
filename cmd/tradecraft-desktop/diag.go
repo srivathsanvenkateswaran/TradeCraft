@@ -327,7 +327,7 @@ func (u *ui) drawSpecimen(gtx layout.Context) {
 	defer op.Offset(image.Pt((area.X-size.X)/2, (area.Y-size.Y)/2)).Push(gtx.Ops).Pop()
 	line, r := max(1, gtx.Dp(1)), gtx.Dp(8)
 	card := image.Rectangle{Max: size}
-	paint.FillShape(gtx.Ops, u.theme.Border, clip.UniformRRect(card, r).Op(gtx.Ops))
+	paint.FillShape(gtx.Ops, u.theme.Tokens.Border, clip.UniformRRect(card, r).Op(gtx.Ops))
 	paint.FillShape(gtx.Ops, u.theme.Tokens.Panel, clip.UniformRRect(card.Inset(line), r-line).Op(gtx.Ops))
 	y := unit.Dp(padY)
 	for _, sp := range []unit.Sp{11, 12, 13, 14} {

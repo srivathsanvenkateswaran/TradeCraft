@@ -2,7 +2,6 @@ package kit
 
 import (
 	"image"
-	"math"
 	"strings"
 
 	"gioui.org/io/event"
@@ -18,6 +17,20 @@ import (
 	"tradecraft/internal/desktop/theme"
 )
 
+// Trailing is the control a menu's row has at its right end.
+type Trailing uint8
+
+const (
+	TrailingNone Trailing = iota
+	// TrailingStar is a star in a box of 24 dp, as in TradingView's interval menu: it shows while the row
+	// is under the pointer or highlighted, and always while the item is On, when it is filled. A click on
+	// it is a toggle; a click on the rest of the row picks the row.
+	TrailingStar
+	// TrailingSwitch is a switch, as in TradingView's main menu. The row is its control: a click on it,
+	// and Enter, are a toggle and not a pick.
+	TrailingSwitch
+)
+
 // MenuItem is a row of a menu. One with nothing set is a line between the rows.
 type MenuItem struct {
 	Label    string
@@ -28,6 +41,10 @@ type MenuItem struct {
 	Disabled bool
 	Header   string // when set, the item is a section's header and nothing else
 	Tip      Tip    // shown to the right of the menu while the pointer is on the row
+	// Trailing is a star or a switch at the row's right end, and On whether the star is filled or the
+	// switch is on. The menu reports a toggle with Toggled and stays open; the caller changes On.
+	Trailing Trailing
+	On       bool
 }
 
 // separator is whether the item is a line.
@@ -36,31 +53,38 @@ func (it *MenuItem) separator() bool { return it.Label == "" && it.Icon == nil &
 // Menu is a list of rows to choose from, above the window. The caller keeps it and sets Items before it
 // opens it, and may change them while it is open.
 //
-// With icons its rows are those of TradingView's chart-type menu: 40 dp high with the text in 14 sp.
-// Without, they are 32 dp high with the text in 13 sp.
+// With icons its rows are those of TradingView's chart-type menu, 40 dp high. Without, they are those of
+// its interval menu, 32 dp high. The text is 14 sp in both.
 //
-// While it is open, Down and Up move a highlight over the rows that can be chosen, and Tab and Shift+Tab
-// do the same: the focus stays in the menu. Home and End go to the first and the last. Enter picks the
-// highlighted row. Esc and a press beside the menu close it.
+// While it is open, Down and Up move a highlight over the rows that can be chosen. With none highlighted,
+// the first of them goes to the picked row, as in TradingView's chart-type menu. Home and End go to the
+// first and the last row. Tab and Shift+Tab go through the rows too, with a stop at each star on the way:
+// the focus stays in the menu. Enter picks the highlighted row, or toggles its switch or the star that Tab
+// went to. Esc and a press beside the menu close it.
 type Menu struct {
-	Items  []MenuItem
-	Flyout bool    // a toolbar's flyout: rows with icons, to the right of what it hangs from
-	MinW   unit.Dp // it is at least as wide
-	Ticks  bool    // room for a tick at the left of every row, also while none is Checked
-	Gap    unit.Dp // between the menu and what it hangs from; 0 is the default, 4 dp
+	Items    []MenuItem
+	Flyout   bool    // a toolbar's flyout: rows with icons, to the right of what it hangs from
+	MinWidth unit.Dp // it is at least as wide
+	Ticks    bool    // room for a tick at the left of every row, also while none is Checked
+	Gap      unit.Dp // between the menu and what it hangs from; 0 is the default, 4 dp
 
-	popup   Popup
-	host    *Host
-	rows    []menuRow // as many as Items
-	hot     int       // the highlighted row, or -1
-	picked  int       // not yet returned by Picked
-	hasPick bool
-	scroll  int  // how far the rows are moved up, in px
-	most    int  // how far they can be
-	reveal  int  // the row that the next Layout scrolls to, or -1
-	over    bool // the pointer is over the menu
-	keyedAt uint // the host's frame after the one in which a key moved the highlight, plus 1
-	area    bool // the tag of the handler that scrolls
+	popup Popup
+	host  *Host
+	rows  []menuRow // as many as Items
+	hot   int       // the highlighted row, or -1
+	// onTrailing is whether the keyboard is on the highlighted row's star, where Tab took it.
+	onTrailing bool
+	picked     int // not yet returned by Picked
+	hasPick    bool
+	toggled    []int // the items whose star or switch was toggled, not yet returned by Toggled
+	scroll     int   // how far the rows are moved up, in px
+	most       int   // how far they can be
+	reveal     int   // the row that the next Layout scrolls to, or -1
+	over       bool  // the pointer is over the menu
+	keyedAt    uint  // the host's frame after the one in which a key moved the highlight, plus 1
+	area       bool  // the tag of the handler that knows whether the pointer is over the menu
+	wheel      scroller
+	opened     bool // open has run and the menu wasn't drawn since
 }
 
 // menuRow is what the menu keeps for an item.
@@ -68,6 +92,7 @@ type menuRow struct {
 	hovered, pressed bool
 	y, height        int // in the list, in px
 	size             image.Point
+	star             menuStar
 
 	keysFor  Shortcut // what keys is the label of, on goos
 	goos     string
@@ -78,38 +103,60 @@ type menuRow struct {
 
 func (r *menuRow) anchor() (event.Tag, image.Point) { return r, r.size }
 
-// Lengths of a menu, in dp. Those of the rows with icons were measured on TradingView's chart-type menu
-// (tv-measured.md); (P) marks what is proposed.
+// menuStar is the star of a row: a handler of its own above the row's, and what its tooltip hangs from.
+type menuStar struct {
+	hovered, pressed bool
+	size             image.Point // of its box; none while it isn't drawn
+}
+
+func (s *menuStar) anchor() (event.Tag, image.Point) { return s, s.size }
+
+// The names of a star, for its tooltip and for screen readers: TradingView's.
 const (
-	menuRadius    unit.Dp = 6  // (P) of the card
+	starAdd    = "Add to favorites"
+	starRemove = "Remove from favorites"
+)
+
+// Lengths of a menu, in dp. They were measured on TradingView's chart-type, interval and main menus
+// (tradingview-ui-measurements.md, 4.2, 5 and 15.1, and 2.3, 2.4 and 5.1 of the shell's part of it); (P)
+// marks what is proposed.
+const (
 	menuInset     unit.Dp = 6  // from the card's edge to the rows
 	menuRowRadius unit.Dp = 6  //
-	menuGap       unit.Dp = 4  // (P) between a menu and what it hangs from
-	menuRowHeight unit.Dp = 32 // (P) a row without icons, with 12 dp from the card's edge to the text
+	menuGap       unit.Dp = 4  // (P) between a menu and what it hangs from, unless Gap says
+	menuRowHeight unit.Dp = 32 // a row without icons, with 14 dp from the card's edge to the text
 	menuIconRow   unit.Dp = 40
 	menuIcon      unit.Dp = 28
-	menuIconPad   unit.Dp = 4    // left of the icon
-	menuIconGap   unit.Dp = 4    // between the icon and the label
-	menuTextPad   unit.Dp = 6    // left of the label in a row without icons, and right of every row
-	menuTick      unit.Dp = 18   // (P)
-	menuTickGap   unit.Dp = 6    // (P)
-	menuKeysGap   unit.Dp = 24   // (P) between the label and the keys at least
-	menuHeader    unit.Dp = 28   // (P) a section's header
-	menuLine      unit.Dp = 13   // (P) a line with 6 dp above and below it
-	menuThumb     unit.Dp = 4    // (P) the mark that shows how far a long menu is scrolled
-	menuSpacing           = 0.08 // (P) em between a header's letters
+	menuIconPad   unit.Dp = 4  // left of the icon
+	menuIconGap   unit.Dp = 4  // between the icon and the label, which is 42 dp from the card's edge
+	menuTextPad   unit.Dp = 8  // left of the label in a row without icons and of a header, and right of every row
+	menuTick      unit.Dp = 18 // (P)
+	menuTickGap   unit.Dp = 6  // (P)
+	menuKeysGap   unit.Dp = 24 // (P) between the label and the keys or the trailing control, at least
+	menuHeader    unit.Dp = 24 // a section's header
+	menuLine      unit.Dp = 13 // a line with 6 dp above and below it, as wide as the rows
+	menuThumb     unit.Dp = 4  // (P) the mark that shows how far a long menu is scrolled
+
+	menuStarBox    unit.Dp = 24 // the star's box, whose corners are menuStarRadius
+	menuStarRight  unit.Dp = 6  // from the box to the row's right edge
+	menuStarIcon   unit.Dp = 18
+	menuStarRadius unit.Dp = 4
+	menuSwitchPad  unit.Dp = 8 // from a switch to the row's right edge
 )
+
+// menuKeysStyle is the text of a row's shortcut: 12 sp, smaller than the label's 14.
+const menuKeysStyle = Small
 
 // Open opens the menu at from: below it, or to its right if it is a flyout. A menu that is open already
 // moves there.
 func (m *Menu) Open(h *Host, from Anchor) {
-	m.popup.From, m.popup.Anchor = from, image.Rectangle{}
+	m.popup.From, m.popup.At = from, image.Rectangle{}
 	m.open(h)
 }
 
 // OpenAt opens the menu at a place of the window, in px, such as that of a right click.
 func (m *Menu) OpenAt(h *Host, at image.Rectangle) {
-	m.popup.From, m.popup.Anchor = nil, at
+	m.popup.From, m.popup.At = nil, at
 	m.open(h)
 }
 
@@ -125,7 +172,8 @@ func (m *Menu) open(h *Host) {
 		m.popup.Place = RightOf
 	}
 	if m.host != h || !h.IsOpen(&m.popup) {
-		m.hot, m.scroll, m.most, m.reveal, m.hasPick, m.over = -1, 0, 0, -1, false, false
+		m.hot, m.scroll, m.most, m.reveal, m.hasPick, m.over, m.opened = -1, 0, 0, -1, false, false, true
+		m.onTrailing, m.toggled = false, m.toggled[:0]
 		for i := range m.Items {
 			if m.Items[i].Picked {
 				m.reveal = i
@@ -134,7 +182,7 @@ func (m *Menu) open(h *Host) {
 		}
 		m.sync()
 		for i := range m.rows {
-			m.rows[i].hovered, m.rows[i].pressed = false, false
+			m.rows[i].hovered, m.rows[i].pressed, m.rows[i].star = false, false, menuStar{}
 		}
 	}
 	m.host = h
@@ -149,6 +197,18 @@ func (m *Menu) IsOpen(h *Host) bool { return h != nil && h.IsOpen(&m.popup) }
 
 // Rect is where the menu was drawn last, in pixels of the window.
 func (m *Menu) Rect() image.Rectangle { return m.popup.Rect() }
+
+// Toggled is the index of an item whose star or switch was clicked, or toggled with Enter, once for each
+// time. The menu stays open, and the caller changes the item's On.
+func (m *Menu) Toggled(gtx layout.Context) (int, bool) {
+	m.update(gtx)
+	if len(m.toggled) == 0 {
+		return 0, false
+	}
+	i := m.toggled[0]
+	m.toggled = append(m.toggled[:0], m.toggled[1:]...)
+	return i, true
+}
 
 // Picked is the index of the item that was chosen, once. The menu has closed by then, so a dialog that is
 // opened for the pick stays open.
@@ -176,21 +236,63 @@ func (m *Menu) choosable(i int) bool {
 	return !it.Disabled && it.Header == "" && !it.separator()
 }
 
-// move takes the highlight by rows that can be chosen, from the first or the last if there is none.
+// move takes the highlight by rows that can be chosen. With none highlighted it goes to the picked row,
+// or from the first or the last if there is none.
 func (m *Menu) move(by int) {
-	n := len(m.Items)
-	at := m.hot
-	if at < 0 && by < 0 {
-		at = n
+	if m.hot < 0 {
+		for i := range m.Items {
+			if m.Items[i].Picked && m.choosable(i) {
+				m.highlight(i)
+				return
+			}
+		}
+		if by < 0 {
+			m.step(len(m.Items), by)
+			return
+		}
 	}
+	m.step(m.hot, by)
+}
+
+// step highlights the next row that can be chosen after at, going by, round the ends.
+func (m *Menu) step(at, by int) {
+	n := len(m.Items)
 	for range n {
 		at = ((at+by)%n + n) % n
 		if m.choosable(at) {
-			m.hot, m.reveal, m.keyedAt = at, at, m.host.frame+2
+			m.highlight(at)
 			return
 		}
 	}
 }
+
+// highlight is what a key does to row i: it is highlighted, not its star, and scrolled into view.
+func (m *Menu) highlight(i int) {
+	m.hot, m.onTrailing, m.reveal, m.keyedAt = i, false, i, m.host.frame+2
+}
+
+// starred is whether item i has a star that can be clicked.
+func (m *Menu) starred(i int) bool {
+	return i >= 0 && i < len(m.Items) && m.Items[i].Trailing == TrailingStar && m.choosable(i)
+}
+
+// tab is Tab, or Shift+Tab if back: to the next row, with a stop at a star on the way.
+func (m *Menu) tab(back bool) {
+	switch {
+	case !back && !m.onTrailing && m.starred(m.hot):
+		m.onTrailing, m.reveal, m.keyedAt = true, m.hot, m.host.frame+2
+	case !back:
+		m.move(1)
+	case m.onTrailing:
+		m.highlight(m.hot)
+	default:
+		m.move(-1)
+		m.onTrailing = m.starred(m.hot)
+	}
+}
+
+// toggle reports item i's star or switch as toggled. The menu stays open.
+func (m *Menu) toggle(i int) { m.toggled = append(m.toggled, i) }
 
 // pick closes the menu with item i as the choice.
 func (m *Menu) pick(i int) {
@@ -203,14 +305,27 @@ func (m *Menu) update(gtx layout.Context) {
 	if m.host == nil || !m.host.IsOpen(&m.popup) {
 		return
 	}
+	// A toggle found after the caller's Toggled in this frame (or by a caller who asks with a context
+	// without events, such as the window's content under a dialog) is heard in the next frame, as
+	// Button's and List's callers hear their clicks.
+	was := len(m.toggled)
+	defer func() {
+		if len(m.toggled) > was {
+			gtx.Execute(op.InvalidateCmd{})
+		}
+	}()
 	m.sync()
 	for i := range m.rows {
 		if !m.choosable(i) {
 			continue
 		}
 		r := &m.rows[i]
+		// The row and its star are two handlers. The pointer is on the row while it is on either, and the
+		// row is highlighted then.
+		const kinds = pointer.Enter | pointer.Leave | pointer.Press | pointer.Release | pointer.Cancel
+		entered, left := false, false
 		for {
-			ev, ok := gtx.Event(pointer.Filter{Target: r, Kinds: pointer.Enter | pointer.Leave | pointer.Press | pointer.Release | pointer.Cancel})
+			ev, ok := gtx.Event(pointer.Filter{Target: r, Kinds: kinds})
 			if !ok {
 				break
 			}
@@ -220,41 +335,67 @@ func (m *Menu) update(gtx layout.Context) {
 			}
 			switch e.Kind {
 			case pointer.Enter:
-				r.hovered = true
-				// Not when the rows moved under a pointer that rests, after a key scrolled them: the
-				// highlight stays where the key put it.
-				if m.keyedAt != m.host.frame+1 {
-					m.hot = i
-				}
+				r.hovered, entered = true, true
 			case pointer.Leave, pointer.Cancel:
-				r.hovered, r.pressed = false, r.pressed && e.Kind == pointer.Leave
-				if m.hot == i {
-					m.hot = -1
-				}
+				r.hovered, r.pressed, left = false, r.pressed && e.Kind == pointer.Leave, true
 			case pointer.Press:
 				r.pressed = e.Source != pointer.Mouse || e.Buttons == pointer.ButtonPrimary
 			case pointer.Release:
-				if r.pressed && r.hovered {
+				switch {
+				case !r.pressed || !r.hovered:
+				case m.Items[i].Trailing == TrailingSwitch:
+					m.toggle(i)
+				default:
 					m.pick(i)
 					return
 				}
 				r.pressed = false
 			}
 		}
+		for s := &r.star; m.Items[i].Trailing == TrailingStar; {
+			ev, ok := gtx.Event(pointer.Filter{Target: s, Kinds: kinds})
+			if !ok {
+				break
+			}
+			e, ok := ev.(pointer.Event)
+			if !ok {
+				continue
+			}
+			switch e.Kind {
+			case pointer.Enter:
+				s.hovered, entered = true, true
+			case pointer.Leave, pointer.Cancel:
+				s.hovered, s.pressed, left = false, s.pressed && e.Kind == pointer.Leave, true
+			case pointer.Press:
+				s.pressed = e.Source != pointer.Mouse || e.Buttons == pointer.ButtonPrimary
+			case pointer.Release:
+				if s.pressed && s.hovered {
+					m.toggle(i)
+				}
+				s.pressed = false
+			}
+		}
+		switch over := r.hovered || r.star.hovered; {
+		case entered && over:
+			// Not when the rows moved under a pointer that rests, after a key scrolled them: the
+			// highlight stays where the key put it.
+			if m.keyedAt != m.host.frame+1 {
+				m.hot, m.onTrailing = i, false
+			}
+		case left && !over && m.hot == i:
+			m.hot, m.onTrailing = -1, false
+		}
 	}
 	if m.most > 0 {
+		// The wheel goes as far as in a List, on every system.
+		m.scroll = max(0, min(m.scroll+m.wheel.update(gtx, m.scroll, m.most-m.scroll), m.most))
 		for {
-			ev, ok := gtx.Event(pointer.Filter{
-				Target: &m.area, Kinds: pointer.Scroll | pointer.Enter | pointer.Leave | pointer.Cancel,
-				ScrollY: pointer.ScrollRange{Min: -m.scroll, Max: m.most - m.scroll},
-			})
+			ev, ok := gtx.Event(pointer.Filter{Target: &m.area, Kinds: pointer.Enter | pointer.Leave | pointer.Cancel})
 			if !ok {
 				break
 			}
 			if e, ok := ev.(pointer.Event); ok {
 				switch e.Kind {
-				case pointer.Scroll:
-					m.scroll = max(0, min(m.scroll+int(math.Round(float64(e.Scroll.Y))), m.most))
 				case pointer.Enter:
 					m.over = true
 				case pointer.Leave, pointer.Cancel:
@@ -285,19 +426,17 @@ func (m *Menu) update(gtx layout.Context) {
 		case key.NameUpArrow:
 			m.move(-1)
 		case key.NameTab:
-			if e.Modifiers.Contain(key.ModShift) {
-				m.move(-1)
-			} else {
-				m.move(1)
-			}
+			m.tab(e.Modifiers.Contain(key.ModShift))
 		case key.NameHome:
-			m.hot = -1
-			m.move(1)
+			m.step(-1, 1)
 		case key.NameEnd:
-			m.hot = -1
-			m.move(-1)
+			m.step(len(m.Items), -1)
 		case key.NameReturn, key.NameEnter:
-			if m.hot >= 0 && m.hot < len(m.Items) && m.choosable(m.hot) {
+			switch {
+			case m.hot < 0 || m.hot >= len(m.Items) || !m.choosable(m.hot):
+			case m.onTrailing && m.starred(m.hot), m.Items[m.hot].Trailing == TrailingSwitch:
+				m.toggle(m.hot)
+			default:
 				m.pick(m.hot)
 				return
 			}
@@ -307,6 +446,19 @@ func (m *Menu) update(gtx layout.Context) {
 
 // layout is the popup's content.
 func (m *Menu) layout(gtx layout.Context) layout.Dimensions {
+	if m.opened {
+		m.opened = false
+		// A menu that the keyboard opened has its picked row highlighted, as a select's list has: Down
+		// and Up go on from there. The host has just noted that its button had the focus.
+		if m.popup.back != nil && m.hot < 0 {
+			for i := range m.Items {
+				if m.Items[i].Picked && m.choosable(i) {
+					m.hot = i
+					break
+				}
+			}
+		}
+	}
 	m.update(gtx)
 	if !m.host.IsOpen(&m.popup) { // picked just now
 		return layout.Dimensions{}
@@ -336,9 +488,10 @@ func (m *Menu) card(gtx layout.Context, th *Theme, goos string, h *Host) layout.
 	for i := range m.Items {
 		ticks = ticks || m.Items[i].Checked
 	}
-	style, rowHeight := Body, gtx.Dp(menuRowHeight)
+	// The labels are 14 sp and the keys 12 sp, as TradingView's are in both kinds of menu.
+	style, rowHeight := Roomy, gtx.Dp(menuRowHeight)
 	if withIcons {
-		style, rowHeight = Roomy, gtx.Dp(menuIconRow)
+		rowHeight = gtx.Dp(menuIconRow)
 	}
 	inset, right := gtx.Dp(menuInset), gtx.Dp(menuTextPad)
 	// Where a row's parts begin, from the row's left edge.
@@ -373,7 +526,7 @@ func (m *Menu) card(gtx layout.Context, th *Theme, goos string, h *Host) layout.
 				r.height += gtx.Dp(menuLine)
 			}
 			rec := op.Record(gtx.Ops) // only to measure it
-			width = max(width, gtx.Dp(menuTextPad)+th.spaced(gtx, r.header, Tiny, menuSpacing, th.Muted).Size.X+right)
+			width = max(width, gtx.Dp(menuTextPad)+th.spaced(gtx, r.header, Tiny, th.Muted).Size.X+right)
 			rec.Stop()
 		case it.separator():
 			r.height = gtx.Dp(menuLine)
@@ -381,13 +534,17 @@ func (m *Menu) card(gtx layout.Context, th *Theme, goos string, h *Host) layout.
 			r.height = rowHeight
 			w := labelX + th.Measure(gtx, it.Label, style).X + right
 			if r.keys != "" {
-				w += gtx.Dp(menuKeysGap) + th.Measure(gtx, r.keys, style).X
+				w += gtx.Dp(menuKeysGap) + th.Measure(gtx, r.keys, menuKeysStyle).X
+			}
+			if it.Trailing != TrailingNone {
+				// The control and what it has at its right are in the place of the row's right padding.
+				w += gtx.Dp(menuKeysGap) + trailingRect(gtx, it.Trailing, image.Pt(0, rowHeight)).Dx() + trailingPad(gtx, it.Trailing) - right
 			}
 			width = max(width, w)
 		}
 		y += r.height
 	}
-	size := image.Pt(max(width+2*inset, gtx.Dp(m.MinW), gtx.Constraints.Min.X), y+2*inset)
+	size := image.Pt(max(width+2*inset, gtx.Dp(m.MinWidth), gtx.Constraints.Min.X), y+2*inset)
 	size.X = min(size.X, gtx.Constraints.Max.X)
 	size.Y = min(size.Y, gtx.Constraints.Max.Y)
 	view := size.Y - 2*inset // what of the rows shows
@@ -400,17 +557,13 @@ func (m *Menu) card(gtx layout.Context, th *Theme, goos string, h *Host) layout.
 	m.scroll = max(0, min(m.scroll, m.most))
 
 	card := image.Rectangle{Max: size}
-	radius := gtx.Dp(menuRadius)
-	Shadow(gtx, th, card, radius)
-	Fill(gtx, card, radius, th.MenuBg)
+	MenuCard(gtx, th, card)
 	line := max(1, gtx.Dp(1))
-	if th.Name == theme.Dark.Name {
-		Border(gtx, card, radius, th.Border)
-	}
 
 	area := clip.Rect(card.Inset(line)).Push(gtx.Ops)
 	if h != nil && m.most > 0 && gtx.Enabled() {
 		event.Op(gtx.Ops, &m.area)
+		m.wheel.add(gtx.Ops)
 	}
 	rowWidth := size.X - 2*inset
 	for i := range m.Items {
@@ -423,14 +576,17 @@ func (m *Menu) card(gtx layout.Context, th *Theme, goos string, h *Host) layout.
 		at := op.Offset(image.Pt(inset, top)).Push(gtx.Ops)
 		switch {
 		case it.Header != "":
-			m.header(gtx, th, r, i > 0, rowWidth, inset)
+			m.header(gtx, th, r, i > 0, rowWidth)
 		case it.separator():
-			m.rule(gtx, th, (r.height-line)/2, rowWidth, inset)
+			m.rule(gtx, th, (r.height-line)/2, rowWidth)
 		default:
 			r.size = image.Pt(rowWidth, r.height)
 			m.row(gtx, th, i, style, tickX, iconX, labelX, ticks, withIcons)
 			if h != nil && r.hovered && !it.Tip.IsZero() {
 				h.hover(gtx, r, &m.popup, it.Tip)
+			}
+			if h != nil && r.star.hovered && it.Trailing == TrailingStar {
+				h.hover(gtx, &r.star, nil, Tip{Name: starName(it.On), Side: Above})
 			}
 		}
 		at.Pop()
@@ -445,24 +601,50 @@ func (m *Menu) card(gtx layout.Context, th *Theme, goos string, h *Host) layout.
 	return layout.Dimensions{Size: size}
 }
 
-// rule draws a line across the card, y below the origin, which is inset from the card's edge.
-func (m *Menu) rule(gtx layout.Context, th *Theme, y, rowWidth, inset int) {
-	Fill(gtx, image.Rect(-inset, y, rowWidth+inset, y+max(1, gtx.Dp(1))), 0, th.Border)
+// rule draws a line as wide as the rows, y below the origin. TradingView's doesn't reach the card's edges.
+func (m *Menu) rule(gtx layout.Context, th *Theme, y, rowWidth int) {
+	Fill(gtx, image.Rect(0, y, rowWidth, y+max(1, gtx.Dp(1))), 0, th.Border)
 }
 
 // header draws a section's header: a line above it, unless it is the first item, and its name in capitals.
-func (m *Menu) header(gtx layout.Context, th *Theme, r *menuRow, lined bool, rowWidth, inset int) {
+func (m *Menu) header(gtx layout.Context, th *Theme, r *menuRow, lined bool, rowWidth int) {
 	y := 0
 	if lined {
 		y = gtx.Dp(menuLine)
-		m.rule(gtx, th, (y-max(1, gtx.Dp(1)))/2, rowWidth, inset)
+		m.rule(gtx, th, (y-max(1, gtx.Dp(1)))/2, rowWidth)
 	}
 	pad := gtx.Dp(menuTextPad)
 	lgtx := gtx
 	lgtx.Constraints = layout.Constraints{Max: image.Pt(max(0, rowWidth-2*pad), 1<<20)}
 	height := th.Measure(gtx, "", Tiny).Y
 	defer op.Offset(image.Pt(pad, y+(r.height-y-height)/2)).Push(gtx.Ops).Pop()
-	th.spaced(lgtx, r.header, Tiny, menuSpacing, th.Muted)
+	th.spaced(lgtx, r.header, Tiny, th.Muted)
+}
+
+// trailingPad is from a row's trailing control to the row's right edge, in device pixels.
+func trailingPad(gtx layout.Context, kind Trailing) int {
+	if kind == TrailingSwitch {
+		return gtx.Dp(menuSwitchPad)
+	}
+	return gtx.Dp(menuStarRight)
+}
+
+// trailingRect is where a row of size has its trailing control: at its right, in the middle of its height.
+func trailingRect(gtx layout.Context, kind Trailing, size image.Point) image.Rectangle {
+	box := image.Pt(gtx.Dp(menuStarBox), gtx.Dp(menuStarBox))
+	if kind == TrailingSwitch {
+		box = image.Pt(gtx.Dp(switchWidth), gtx.Dp(switchHeight))
+	}
+	min := image.Pt(size.X-trailingPad(gtx, kind)-box.X, (size.Y-box.Y)/2)
+	return image.Rectangle{Min: min, Max: min.Add(box)}
+}
+
+// starName is what a star does when it is clicked.
+func starName(on bool) string {
+	if on {
+		return starRemove
+	}
+	return starAdd
 }
 
 // row draws item i, which can be chosen or is disabled, at the origin.
@@ -481,11 +663,10 @@ func (m *Menu) row(gtx layout.Context, th *Theme, i int, style TextStyle, tickX,
 		fill = th.Hover
 	}
 	area := clip.Rect(rect).Push(gtx.Ops)
-	defer area.Pop()
 	semantic.Button.Add(gtx.Ops)
 	semantic.DescriptionOp(it.Label).Add(gtx.Ops)
 	semantic.EnabledOp(!it.Disabled).Add(gtx.Ops)
-	semantic.SelectedOp(it.Picked || it.Checked).Add(gtx.Ops)
+	semantic.SelectedOp(it.Picked || it.Checked || it.Trailing == TrailingSwitch && it.On).Add(gtx.Ops)
 	if !it.Disabled && gtx.Enabled() {
 		event.Op(gtx.Ops, r)
 		pointer.CursorPointer.Add(gtx.Ops)
@@ -506,13 +687,22 @@ func (m *Menu) row(gtx layout.Context, th *Theme, i int, style TextStyle, tickX,
 		at.Pop()
 	}
 	right := r.size.X - gtx.Dp(menuTextPad)
+	trailing := trailingRect(gtx, it.Trailing, r.size)
+	if it.Trailing != TrailingNone {
+		right = trailing.Min.X - gtx.Dp(menuTextPad)
+	}
+	if it.Trailing == TrailingSwitch {
+		at := op.Offset(trailing.Min).Push(gtx.Ops)
+		drawSwitch(gtx, th, it.On, it.Disabled, fill)
+		at.Pop()
+	}
 	lgtx := gtx
 	if r.keys != "" {
-		w := th.Measure(gtx, r.keys, style)
+		w := th.Measure(gtx, r.keys, menuKeysStyle)
 		right -= w.X
 		at := op.Offset(image.Pt(right, (r.size.Y-w.Y)/2)).Push(gtx.Ops)
 		lgtx.Constraints = layout.Constraints{Max: image.Pt(w.X, 1<<20)}
-		th.Label(lgtx, r.keys, style, keys)
+		th.Label(lgtx, r.keys, menuKeysStyle, keys)
 		at.Pop()
 		right -= gtx.Dp(menuKeysGap)
 	}
@@ -521,4 +711,43 @@ func (m *Menu) row(gtx layout.Context, th *Theme, i int, style TextStyle, tickX,
 	at := op.Offset(image.Pt(labelX, (r.size.Y-height)/2)).Push(gtx.Ops)
 	th.Label(lgtx, it.Label, style, content)
 	at.Pop()
+	area.Pop()
+
+	// The star is beside the row's area and above it, not in it: a click on it isn't a click on the row.
+	r.star.size = image.Point{}
+	if it.Trailing != TrailingStar || !(it.On || !it.Disabled && (r.hovered || r.star.hovered || m.hot == i)) {
+		return
+	}
+	r.star.size = trailing.Size()
+	defer op.Offset(trailing.Min).Push(gtx.Ops).Pop()
+	defer clip.Rect{Max: r.star.size}.Push(gtx.Ops).Pop()
+	semantic.Button.Add(gtx.Ops)
+	semantic.DescriptionOp(starName(it.On)).Add(gtx.Ops)
+	semantic.EnabledOp(!it.Disabled).Add(gtx.Ops)
+	semantic.SelectedOp(it.On).Add(gtx.Ops)
+	if !it.Disabled && gtx.Enabled() {
+		event.Op(gtx.Ops, &r.star)
+		pointer.CursorPointer.Add(gtx.Ops)
+	}
+	// Its colours are TradingView's (2.3 of the shell's part of the measurements): an outline in the muted
+	// colour, filled in the inverted fill's colour when on, and the picked row's text colour on that row.
+	star, box := th.Muted, th.StarHover
+	switch {
+	case it.Picked:
+		star, box = th.ToggleOnText, theme.ForLinearBlend(th.StarHoverOn, th.ToggleOnBg)
+	case it.Disabled:
+		star = content
+	case it.On:
+		star = th.ToggleOnBg
+	}
+	if r.star.hovered || m.hot == i && m.onTrailing {
+		Fill(gtx, image.Rectangle{Max: r.star.size}, gtx.Dp(menuStarRadius), box)
+	}
+	px := gtx.Dp(menuStarIcon)
+	defer op.Offset(r.star.size.Sub(image.Pt(px, px)).Div(2)).Push(gtx.Ops).Pop()
+	if it.On {
+		icons.Star.DrawFilled(gtx, menuStarIcon, star)
+	} else {
+		icons.Star.Draw(gtx, menuStarIcon, star)
+	}
 }

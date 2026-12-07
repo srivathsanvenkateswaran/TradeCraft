@@ -2,7 +2,6 @@ package kit
 
 import (
 	"image"
-	"image/color"
 	"time"
 
 	"gioui.org/layout"
@@ -15,9 +14,9 @@ import (
 type ToastKind uint8
 
 const (
-	Info  ToastKind = iota // the accent colour
-	Error                  // the down colour
-	Alert                  // amber: an alert has fired
+	Info    ToastKind = iota // the accent colour
+	Failure                  // the down colour: something went wrong
+	Alert                    // amber: an alert has fired
 )
 
 // app.css's .toasts and .toast, in dp.
@@ -31,9 +30,6 @@ const (
 	toastEdge     unit.Dp = 3 // the coloured left edge
 	toastRadius   unit.Dp = 6
 )
-
-// alertColour is .toast.alert's, in both themes.
-var alertColour = color.NRGBA{R: 0xf7, G: 0xa6, B: 0x00, A: 0xff}
 
 type toast struct {
 	text  string
@@ -98,8 +94,12 @@ func (h *Host) layoutToasts(gtx layout.Context, th *Theme) {
 		at := image.Pt(window.X-corner-size.X, bottom-size.Y)
 		t.rect = image.Rectangle{Min: at, Max: at.Add(size)}
 		if at.Y < 0 && i < len(kept)-1 {
-			t.rect = image.Rectangle{}
-			continue // the older ones have no room until the newer ones have gone
+			// It and the older ones wait until the newer ones have gone. A short older one that would
+			// fit isn't shown before it: they come in the order they were sent.
+			for j := range kept[:i+1] {
+				kept[j].rect = image.Rectangle{}
+			}
+			break
 		}
 		m = op.Record(gtx.Ops)
 		off := op.Offset(at).Push(gtx.Ops)
@@ -123,15 +123,15 @@ func (th *Theme) toastCard(gtx layout.Context, s string, kind ToastKind) layout.
 	size := image.Pt(edge+padX+text.X+padX+line, line+padY+text.Y+padY+line)
 	r := image.Rectangle{Max: size}
 	radius := gtx.Dp(toastRadius)
-	Shadow(gtx, th, r, radius)
+	Shadow(gtx, th, r, radius, th.Bg)
 	Fill(gtx, r, radius, th.Panel)
 	Border(gtx, r, radius, th.Border)
 	col := th.Accent
 	switch kind {
-	case Error:
+	case Failure:
 		col = th.Down
 	case Alert:
-		col = alertColour
+		col = th.Warning
 	}
 	// The left edge is the card's left end, with its corners. Fill makes only the corners paths: clipped by
 	// a path of the whole card, Mesa left the straight part a little short of full, which shows as a tint of

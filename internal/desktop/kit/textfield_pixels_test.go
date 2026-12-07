@@ -25,7 +25,7 @@ func fieldPicture(t *testing.T, tokens theme.Tokens, size image.Point, scale int
 	th := NewTheme(tokens, shaper)
 	var fs FocusSet
 	w := kittest.New(t, size.Mul(scale), float32(scale), func(gtx layout.Context) {
-		paint.Fill(gtx.Ops, th.Panel)
+		paint.Fill(gtx.Ops, th.Panel2) // the field has no fill: what it is on shows in it
 		if focus {
 			focus = false
 			f.Focus(gtx)
@@ -72,9 +72,9 @@ func TestTextFieldSheet(t *testing.T) {
 		{text: "BTCUSDT", focus: true, do: press(key.NameHome)},
 		{text: long},
 		{text: long, focus: true, do: press(key.NameEnd)},
-		{f: TextField{Big: true, Placeholder: "BTC, AAPL, EURUSD"}},
-		{f: TextField{Big: true, Placeholder: "BTC, AAPL, EURUSD"}, focus: true},
-		{f: TextField{Big: true}, text: "ETH", focus: true, do: press(key.NameEnd)},
+		{f: TextField{Size: Search, Placeholder: "BTC, AAPL, EURUSD"}},
+		{f: TextField{Size: Search, Placeholder: "BTC, AAPL, EURUSD"}, focus: true},
+		{f: TextField{Size: Search}, text: "ETH", focus: true, do: press(key.NameEnd)},
 		{f: TextField{Centered: true, Width: 46, Placeholder: "7m"}},
 		{f: TextField{Centered: true, Width: 46, Placeholder: "7m"}, focus: true},
 		{f: TextField{Centered: true, Width: 46}, text: "2h", focus: true, do: press(key.NameEnd)},
@@ -88,7 +88,7 @@ func TestTextFieldSheet(t *testing.T) {
 		for _, tokens := range []theme.Tokens{theme.Dark, theme.Light} {
 			for _, scale := range []int{2, 1} {
 				st := &states[row]
-				f := &TextField{Placeholder: st.f.Placeholder, Big: st.f.Big, Centered: st.f.Centered, Numeric: st.f.Numeric, Width: st.f.Width}
+				f := &TextField{Placeholder: st.f.Placeholder, Size: st.f.Size, Centered: st.f.Centered, Numeric: st.f.Numeric, Width: st.f.Width}
 				f.SetText(st.text)
 				img := fieldPicture(t, tokens, cell, scale, f, st.focus, st.do)
 				if scale == 1 {
@@ -117,28 +117,26 @@ func ink(img *image.RGBA, scale, height int, fill color.NRGBA) image.Rectangle {
 	return r
 }
 
-// The text is where the placeholder was, in both sizes.
+// The text is where the placeholder was, in every size.
 func TestTextIsWhereThePlaceholderWas(t *testing.T) {
-	size := image.Pt(240, 54)
+	size := image.Pt(240, 64)
 	for _, scale := range []int{1, 2} {
-		for _, big := range []bool{false, true} {
-			placeholder := fieldPicture(t, theme.Dark, size, scale, &TextField{Big: big, Placeholder: "BTCUSDT"}, false, nil)
-			f := &TextField{Big: big}
+		for _, fieldSize := range []Size{Regular, Compact, Search, Tall} {
+			placeholder := fieldPicture(t, theme.Dark, size, scale, &TextField{Size: fieldSize, Placeholder: "BTCUSDT"}, false, nil)
+			f := &TextField{Size: fieldSize}
 			f.SetText("BTCUSDT")
 			text := fieldPicture(t, theme.Dark, size, scale, f, false, nil)
-			height := fieldHeight
-			if big {
-				height = bigFieldHeight
-			}
-			if a, b := ink(placeholder, scale, height, theme.Dark.Input), ink(text, scale, height, theme.Dark.Input); a != b || a.Empty() {
-				t.Errorf("at %dx, big %v: the placeholder is in %v and the text in %v", scale, big, a, b)
+			height := int(f.look().height)
+			if a, b := ink(placeholder, scale, height, theme.Dark.Panel2), ink(text, scale, height, theme.Dark.Panel2); a != b || a.Empty() {
+				t.Errorf("at %dx, size %d: the placeholder is in %v and the text in %v", scale, fieldSize, a, b)
 			}
 		}
 	}
 }
 
-// The focused field has a ring of 2 dp in the accent colour inside its edge, the others a line of 1 dp. The
-// caret is there half of the time, and 1 dp wide at the start of the text.
+// The focused field has a ring of 2 dp in the accent colour inside its edge, the others a line of 1 dp, and
+// inside that what the field is on: it has no fill, as tradingview.com's. The caret is there half of the
+// time, and 1 dp wide at the start of the text, which is 10 dp inside the field.
 func TestFocusAndCaretPixels(t *testing.T) {
 	size := image.Pt(240, 54)
 	rgba := func(c color.NRGBA) color.RGBA { return color.RGBA{c.R, c.G, c.B, 255} }
@@ -166,15 +164,13 @@ func TestFocusAndCaretPixels(t *testing.T) {
 					}
 				})
 				var got strings.Builder
-				want := strings.Repeat("p", scale) + strings.Repeat("l", tc.width*scale) + strings.Repeat("i", scale)
+				want := strings.Repeat("p", scale) + strings.Repeat("l", tc.width*scale) + strings.Repeat("p", scale)
 				for x := 7 * scale; x < (9+tc.width)*scale; x++ {
 					switch img.RGBAAt(x, 22*scale) {
-					case rgba(tokens.Panel):
+					case rgba(tokens.Panel2):
 						got.WriteByte('p')
 					case rgba(tc.line):
 						got.WriteByte('l')
-					case rgba(tokens.Input):
-						got.WriteByte('i')
 					default:
 						got.WriteByte('?')
 					}
@@ -182,8 +178,8 @@ func TestFocusAndCaretPixels(t *testing.T) {
 				if got.String() != want {
 					t.Errorf("%s at %dx, %s: the edge is %s, want %s", tokens.Name, scale, tc.name, got.String(), want)
 				}
-				caret := ink(img, scale, fieldHeight, tokens.Input)
-				if caret.Dx() != tc.caret*scale || tc.caret > 0 && (caret.Min.X != 16*scale || caret.Dy() < 14*scale) {
+				caret := ink(img, scale, int(fieldLooks[Regular].height), tokens.Panel2)
+				if caret.Dx() != tc.caret*scale || tc.caret > 0 && (caret.Min.X != 18*scale || caret.Dy() < 14*scale) {
 					t.Errorf("%s at %dx, %s: the caret is %v", tokens.Name, scale, tc.name, caret)
 				}
 			}
@@ -213,19 +209,17 @@ func TestInvalidRing(t *testing.T) {
 	for _, tokens := range []theme.Tokens{theme.Dark, theme.Light} {
 		for _, scale := range []int{1, 2} {
 			for _, focus := range []bool{false, true} {
-				f := &TextField{Tall: true, Centered: true, Caps: true, Invalid: true}
+				f := &TextField{Size: Tall, Centered: true, Caps: true, Invalid: true}
 				f.SetText("4X")
 				img := fieldPicture(t, tokens, size, scale, f, focus, nil)
 				var got strings.Builder
-				want := strings.Repeat("p", scale) + strings.Repeat("l", 2*scale) + strings.Repeat("i", scale)
+				want := strings.Repeat("p", scale) + strings.Repeat("l", 2*scale) + strings.Repeat("p", scale)
 				for x := 7 * scale; x < 11*scale; x++ {
 					switch img.RGBAAt(x, 32*scale) {
-					case rgba(tokens.Panel):
+					case rgba(tokens.Panel2):
 						got.WriteByte('p')
 					case rgba(tokens.Down):
 						got.WriteByte('l')
-					case rgba(tokens.Input):
-						got.WriteByte('i')
 					default:
 						got.WriteByte('?')
 					}
@@ -233,7 +227,7 @@ func TestInvalidRing(t *testing.T) {
 				if got.String() != want {
 					t.Errorf("%s at %dx, focus %v: the edge is %s, want %s", tokens.Name, scale, focus, got.String(), want)
 				}
-				if c := img.RGBAAt(8*scale, 8*scale); c != rgba(tokens.Panel) {
+				if c := img.RGBAAt(8*scale, 8*scale); c != rgba(tokens.Panel2) {
 					t.Errorf("%s at %dx: the corner is %v, not rounded", tokens.Name, scale, c)
 				}
 				if c := img.RGBAAt(8*scale+8*scale, 8*scale); c != rgba(tokens.Down) {
