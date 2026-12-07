@@ -81,3 +81,24 @@ func TestTokensAreTheMeasuredOnes(t *testing.T) {
 var measuredOnChart = []string{
 	"VolumeUp", "VolumeDown", "BaselineMiddle", "AreaTop", "AreaBottom", "BaseTopFill1", "BaseTopFill2", "BaseBotFill1", "BaseBotFill2",
 }
+
+// The fills of Area and Baseline are the tokens' Accent, Up and Down at the measured alphas, so a token
+// that changes takes its fill with it.
+func TestFillsFollowTheTokens(t *testing.T) {
+	tk := theme.Dark
+	tk.Up, tk.Down, tk.Accent = theme.Hex("#010203"), theme.Hex("#040506"), theme.Hex("#070809")
+	th := ThemeFor(tk)
+	with := func(c color.NRGBA, a float64) color.NRGBA { return theme.RGBA(c.R, c.G, c.B, a) }
+	for name, got := range map[string][2]color.NRGBA{
+		"AreaTop":      {th.AreaTop, with(tk.Accent, 0.28)},
+		"AreaBottom":   {th.AreaBottom, with(tk.Accent, 0)},
+		"BaseTopFill1": {th.BaseTopFill1, with(tk.Up, 0.28)},
+		"BaseTopFill2": {th.BaseTopFill2, with(tk.Up, 0.05)},
+		"BaseBotFill1": {th.BaseBotFill1, with(tk.Down, 0.05)},
+		"BaseBotFill2": {th.BaseBotFill2, with(tk.Down, 0.28)},
+	} {
+		if got[0] != got[1] {
+			t.Errorf("%s is %v, want %v", name, got[0], got[1])
+		}
+	}
+}

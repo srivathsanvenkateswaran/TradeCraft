@@ -20,20 +20,20 @@ type Theme struct {
 	// The dotted line in the middle of a Baseline chart: #8c8c8c in both themes, as measured.
 	BaselineMiddle color.NRGBA
 	// The line at the price that Percent and Indexed measure from: #8c8c8c in both themes, the grey of
-	// BaselineMiddle. TradingView's line in these modes wasn't measured.
+	// BaselineMiddle. TradingView's line in these modes wasn't measured; the measurements file lists it as (P).
 	PercentBase          color.NRGBA
 	VolumeUp, VolumeDown color.NRGBA // rgba(38,166,154,0.5), rgba(239,83,80,0.5): TradingView's volume bars
-	AreaTop, AreaBottom  color.NRGBA // rgba(41,98,255,0.28) at the plot's top, rgba(41,98,255,0) at its bottom
-	// A baseline chart's fills, as measured: rgba(8,153,129,0.28) a plot's height above the base, (…,0.05)
-	// at the base, rgba(242,54,69,0.05) at the base and (…,0.28) a plot's height below it.
+	AreaTop, AreaBottom  color.NRGBA // Accent at 0.28 at the plot's top and at 0 at its bottom
+	// A baseline chart's fills, as measured: Up at 0.28 a plot's height above the base and at 0.05 at the
+	// base, Down at 0.05 at the base and at 0.28 a plot's height below it.
 	BaseTopFill1, BaseTopFill2, BaseBotFill1, BaseBotFill2 color.NRGBA
 	Font                                                   font.Font
 	SmallWeight                                            font.Weight // weight for text under 13 sp, except the time axis' bold marks; font.Normal by default
 }
 
-// ThemeFor builds the chart theme for a set of tokens.
+// ThemeFor builds the chart theme for a set of tokens. The fills of Area and Baseline are the tokens'
+// Accent, Up and Down at the alphas measured on tradingview.com.
 func ThemeFor(t theme.Tokens) Theme {
-	up, down := theme.RGBA(8, 153, 129, 0), theme.RGBA(242, 54, 69, 0)
 	with := func(c color.NRGBA, a float64) color.NRGBA { return theme.RGBA(c.R, c.G, c.B, a) }
 	return Theme{
 		Tokens: t,
@@ -45,12 +45,12 @@ func ThemeFor(t theme.Tokens) Theme {
 		PercentBase:    theme.Hex("#8c8c8c"),
 		VolumeUp:       theme.RGBA(38, 166, 154, 0.5),
 		VolumeDown:     theme.RGBA(239, 83, 80, 0.5),
-		AreaTop:        theme.RGBA(41, 98, 255, 0.28),
-		AreaBottom:     theme.RGBA(41, 98, 255, 0),
-		BaseTopFill1:   with(up, 0.28),
-		BaseTopFill2:   with(up, 0.05),
-		BaseBotFill1:   with(down, 0.05),
-		BaseBotFill2:   with(down, 0.28),
+		AreaTop:        with(t.Accent, 0.28),
+		AreaBottom:     with(t.Accent, 0),
+		BaseTopFill1:   with(t.Up, 0.28),
+		BaseTopFill2:   with(t.Up, 0.05),
+		BaseBotFill1:   with(t.Down, 0.05),
+		BaseBotFill2:   with(t.Down, 0.28),
 		Font:           font.Font{Typeface: fonts.Typeface},
 		SmallWeight:    font.Normal,
 	}

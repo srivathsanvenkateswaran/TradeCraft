@@ -11,30 +11,40 @@ import (
 
 // The grid is drawn as on tradingview.com: lines a lineWidth wide, dotted one pixel in four, in
 // Theme.Grid. A dot is a lineWidth long, and the dots of every line start at the plot's left or top
-// edge. A line is centred on the pixel edge at its tick, as a canvas strokes it, so with an odd width
-// its outer rows are covered by half: at 1× it is two rows at half the colour. Where a dot of a
-// horizontal line and one of a vertical line meet, the colour is laid on twice.
+// edge, as tradingview.com's canvas starts them. A line is centred on the pixel edge at its tick, as a
+// canvas strokes it, so with an odd width its outer rows are covered by half: at 1× it is two rows at half
+// the colour. Where a dot of a horizontal line and one of a vertical line meet, the colour is laid on
+// twice.
+//
+// The dots are opaque: Grid laid over Bg and nothing else. They hide whatever is under them, so the grid
+// has to be the first thing drawn on the plot's background, and a dot over anything else is wrong.
 //
 // One image holds the dots of a horizontal line as wide as the plot, and another those of a vertical
 // one, opaque on the dots and clear between them. Every line paints one of the two at its place, which
-// takes no stencil pass and five ops a line, and the images are made again only when the plot's size,
-// the line width or the colours change. A path with every dot in it would take about a thousand
-// rectangles a frame, and Gio would rasterise it into a stencil texture as large as the plot.
+// takes no stencil pass and five ops a line. Each image is made again only when its own length, the line
+// width or the colours change. A path with every dot in it would take about a thousand rectangles a frame,
+// and Gio would rasterise it into a stencil texture as large as the plot.
 
 // gridPeriod is how many dot lengths one dot and the gap after it take.
 const gridPeriod = 4
 
-// gridKey is what the grid's images are made from.
+// gridKey is what one of the grid's images is made from: its length along the line, the line's width
+// and the colours.
 type gridKey struct {
-	w, h, lw int
+	n, lw    int
 	grid, bg color.NRGBA
+}
+
+// gridImage is the dots of one kind of line, horizontal or vertical, and what they were made from.
+type gridImage struct {
+	key gridKey
+	img paint.ImageOp
+	ok  bool
 }
 
 // gridImages is the dots of a horizontal line (row) and of a vertical one (col).
 type gridImages struct {
-	key      gridKey
-	row, col paint.ImageOp
-	ok       bool
+	row, col gridImage
 }
 
 // gridSpan is the pixel rows (or columns) a grid line at the pixel edge c covers, from and to-1.
@@ -67,33 +77,36 @@ func gridCover(full bool) float64 {
 	return 0.5
 }
 
-// images returns the grid's images for k, making them if k is new.
-func (g *gridImages) images(k gridKey) (row, col paint.ImageOp) {
+// image returns the dots of a line for k, horizontal or not, making them if k is new.
+func (g *gridImage) image(k gridKey, horizontal bool) paint.ImageOp {
 	if g.ok && g.key == k {
-		return g.row, g.col
+		return g.img
 	}
 	from, to := gridSpan(0, k.lw)
 	t := to - from
-	rowImg := image.NewRGBA(image.Rect(0, 0, k.w, t))
-	colImg := image.NewRGBA(image.Rect(0, 0, t, k.h))
+	r := image.Rect(0, 0, t, k.n)
+	if horizontal {
+		r = image.Rect(0, 0, k.n, t)
+	}
+	img := image.NewRGBA(r)
 	for i := range t {
 		c := over(k.grid, gridCover(gridFull(from+i, from, to, k.lw)), k.bg)
 		px := color.RGBA{c.R, c.G, c.B, 255}
-		for x := range k.w {
-			if gridDot(x, k.lw) {
-				rowImg.SetRGBA(x, i, px)
+		for p := range k.n {
+			if !gridDot(p, k.lw) {
+				continue
 			}
-		}
-		for y := range k.h {
-			if gridDot(y, k.lw) {
-				colImg.SetRGBA(i, y, px)
+			if horizontal {
+				img.SetRGBA(p, i, px)
+			} else {
+				img.SetRGBA(i, p, px)
 			}
 		}
 	}
 	g.key, g.ok = k, true
-	g.row, g.col = paint.NewImageOp(rowImg), paint.NewImageOp(colImg)
-	g.row.Filter, g.col.Filter = paint.FilterNearest, paint.FilterNearest
-	return g.row, g.col
+	g.img = paint.NewImageOp(img)
+	g.img.Filter = paint.FilterNearest
+	return g.img
 }
 
 // drawGrid draws the grid of f in the plot, which ops has at its origin, over the theme's background.
@@ -117,7 +130,8 @@ func (c *Chart) drawGrid(ops *op.Ops, f *frame) {
 	}
 
 	th := &c.Theme
-	row, col := c.grid.images(gridKey{w, h, lw, th.Grid, th.Bg})
+	row := c.grid.row.image(gridKey{w, lw, th.Grid, th.Bg}, true)
+	col := c.grid.col.image(gridKey{h, lw, th.Grid, th.Bg}, false)
 	paintAt := func(img paint.ImageOp, x, y int) {
 		t := op.Offset(image.Pt(x, y)).Push(ops)
 		img.Add(ops)
@@ -162,8 +176,10 @@ func (c *Chart) drawGrid(ops *op.Ops, f *frame) {
 			}
 		}
 	}
+	// They are few, so each is a clip.Rect in both drawings: one path of them would have a stencil as large
+	// as the plot.
 	for n, rs := range b.gridCross {
 		first, second := gridCover(n > 0), gridCover(n > 1)
-		c.fillRects(ops, rs, over(th.Grid, second, over(th.Grid, first, th.Bg)))
+		fillEach(ops, rs, over(th.Grid, second, over(th.Grid, first, th.Bg)))
 	}
 }

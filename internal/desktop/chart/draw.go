@@ -42,7 +42,7 @@ type batch struct {
 	pfRings                        []rect       // the boxes with an O
 	upVol, downVol, grid, dash     []rect
 	percentBase                    []rect    // see percentBaseLine
-	middle                         []rect    // the dots of the line in the middle of a Baseline chart
+	middle, middleHalf             []rect    // see baselineMiddle
 	gridCross                      [3][]rect // see drawGrid
 	volRest, volCut, volOver       []rect    // see drawVolume
 	xs                             []float64

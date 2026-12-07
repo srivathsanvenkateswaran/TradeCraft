@@ -768,24 +768,44 @@ func TestBaselineIsInTheMiddle(t *testing.T) {
 	}
 }
 
-// The base line is dots of 1 dp with as much between them, across the plot.
+// The base line is dots of 1 dp with four times as much between them, across the plot. It is centred on
+// the pixel edge in the middle of the plot, so with an odd width (1× and 1.5×) its top and bottom rows are
+// half covered and drawn apart from the rest.
 func TestBaselineMiddleLine(t *testing.T) {
-	for _, ratio := range []float32{1, 1.5, 2} {
+	for _, ratio := range []float32{1, 1.5, 2, 3} {
 		c, _ := typeChart(Baseline, fixtureBars(t, 400))
 		f := frameAt(t, c, 5, 8, ratio)
 		var ops op.Ops
 		c.drawLine(&ops, f)
 		lw := f.lineWidth()
-		y := mathRound(f.plotH/2*f.ratio) - lw/2
-		for i, r := range c.batch.middle {
-			x := 2 * i * lw
-			if want := (rect{x, y, min(x+lw, f.plot.Dx()), y + lw}); r != want {
-				t.Fatalf("%g×, dot %d: %v, want %v", ratio, i, r, want)
+		edge := mathRound(f.plotH / 2 * f.ratio)
+		// The rows from top to bottom-1 are whole, and so are the half rows if there are any.
+		top, bottom := edge-lw/2, edge+lw/2
+		var halves []int
+		if lw%2 == 1 {
+			halves = []int{top - 1, bottom}
+		}
+		dots := func(name string, got []rect, rows ...[2]int) {
+			var want []rect
+			for _, r := range rows {
+				for x := 0; x < f.plot.Dx(); x += 5 * lw {
+					want = append(want, rect{x, r[0], min(x+lw, f.plot.Dx()), r[1]})
+				}
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("%g×, %s: %d dots %v..., want %d %v...", ratio, name, len(got), got[:min(3, len(got))], len(want), want[:min(3, len(want))])
 			}
 		}
-		if n, w := len(c.batch.middle), f.plot.Dx(); n != (w+2*lw-1)/(2*lw) {
-			t.Errorf("%g×: %d dots in %d px", ratio, n, w)
+		if bottom > top {
+			dots("whole", c.batch.middle, [2]int{top, bottom})
+		} else {
+			dots("whole", c.batch.middle)
 		}
+		var half [][2]int
+		for _, y := range halves {
+			half = append(half, [2]int{y, y + 1})
+		}
+		dots("half", c.batch.middleHalf, half...)
 	}
 	if Dark.BaselineMiddle != theme.Hex("#8c8c8c") || Light.BaselineMiddle != theme.Hex("#8c8c8c") {
 		t.Errorf("its colour is %v and %v", Dark.BaselineMiddle, Light.BaselineMiddle)

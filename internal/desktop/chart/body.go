@@ -124,8 +124,9 @@ func (c *Chart) drawBody(gtx layout.Context, f *frame) {
 	c.percentBaseLine(f)
 	c.fillRects(ops, b.percentBase, c.Theme.PercentBase)
 
-	// From here on the order is the one in which web/js/chart.js adds its series, as Lightweight
-	// Charts draws them: the main series with its price line, volume, the overlays.
+	// From here on the order is the one in which the browser UI (web/js/chart.js) adds its series: the
+	// main series with its price line, volume, the overlays. On tradingview.com the order of volume and
+	// the series wasn't measured.
 	c.seriesRects(f)
 	c.fillRects(ops, b.up, c.Theme.Up)
 	c.fillRects(ops, b.down, c.Theme.Down)
@@ -134,11 +135,12 @@ func (c *Chart) drawBody(gtx layout.Context, f *frame) {
 	c.drawLine(ops, f)
 	c.drawPF(ops, f)
 
-	// The dashed price line follows the last bar (priceLineSource: LastBar), in its colour.
+	// The last-price line is at the last bar's close, in its colour, on whole pixel rows: dotted one pixel
+	// in four from the plot's left edge, as on tradingview.com.
 	b.dash = b.dash[:0]
 	if f.lineIdx >= 0 {
 		y := f.px(f.ps.Y(c.disp.bars[f.lineIdx].Close))
-		b.dash = c.dashedH(b.dash, 0, f.plot.Dx(), y-lw/2, lw, dash.Dashed(float64(lw)))
+		b.dash = c.dashedH(b.dash, 0, f.plot.Dx(), y-lw/2, lw, dash.PriceLine(float64(lw)))
 		c.fillRects(ops, b.dash, c.barColor(f, f.lineIdx))
 	}
 
