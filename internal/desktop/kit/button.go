@@ -110,12 +110,16 @@ const (
 	buttonRadius = 4
 	largeRadius  = 8
 	barRadius    = 6
+	// barInset is from a bar button's box to its icon's box of 28 dp, on TradingView: 3 dp, which puts an
+	// icon alone in the middle of the 34 dp.
+	barInset = 3
 )
 
 // A large select's chevron, in dp: TradingView's is an icon of 18 that ends 4 from the edge.
 const (
 	largeChevron      = 18
 	largeChevronRight = 4
+	largeChevronGap   = 2 // between the label's room and the chevron
 )
 
 // An Underlined button, in dp: a line of 24 for its text, 8 under that, and the line of 4.
@@ -150,7 +154,7 @@ func (b *Button) kindMetrics() metrics {
 		// TradingView's top bar (the same file, 2): the box that is filled under the pointer is 34 dp high
 		// in a bar of 38, so two buttons are 4 dp apart. The icon is in a box of 28, which is 3 dp from the
 		// box's edge, and the label 4 dp after it and 8 dp from the edge.
-		return metrics{height: 34, pad: 8, iconPad: 3, lead: 3, iconBox: 28, gap: 4, icon: 18, radius: barRadius, text: Roomy}
+		return metrics{height: 34, pad: 8, iconPad: barInset, lead: barInset, iconBox: 28, gap: 4, icon: 18, radius: barRadius, text: Roomy}
 	case Toggle:
 		return metrics{height: 32, pad: 9, iconPad: 7, icon: 18, text: Body}
 	case Segment:
@@ -389,7 +393,7 @@ func (b *Button) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
 	}
 	chevronPad := gtx.Dp(chevronPad)
 	if b.chevron && b.Large {
-		chevronPad = gtx.Dp(largeChevron) + gtx.Dp(largeChevronRight) + gtx.Dp(2)
+		chevronPad = gtx.Dp(largeChevron) + gtx.Dp(largeChevronRight) + gtx.Dp(largeChevronGap)
 	}
 	// The label is drawn into a macro, to know how wide the button is before its fill is drawn.
 	var label layout.Dimensions

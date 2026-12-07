@@ -300,3 +300,56 @@ func TestTooltipKeysEarAndLinePixels(t *testing.T) {
 		}
 	}
 }
+
+// A bar button's icon of 18 dp is in the middle of its box of 28 dp, which is 3 dp from the button's left
+// edge, alone or before a label. A large select's chevron is an icon of 18 dp that ends 4 dp from its
+// right edge.
+func TestBarIconAndChevronPixels(t *testing.T) {
+	th := NewTheme(theme.Dark, shaper)
+	for _, scale := range []int{1, 2} {
+		alone := &Button{Kind: Bar, Icon: icons.Plus}
+		labelled := &Button{Kind: Bar, Icon: icons.Plus, Label: "Add"}
+		sel := &Select{Options: []string{"Defaults"}, Kind: Plain, Large: true, Width: 120}
+		gtx := testContext(image.Pt(500, 34).Mul(scale), float32(scale))
+		gtx.Constraints.Min = image.Point{}
+		paint.Fill(gtx.Ops, th.Bg)
+		for i, widget := range []layout.Widget{
+			func(gtx layout.Context) layout.Dimensions { return alone.Layout(gtx, th) },
+			func(gtx layout.Context) layout.Dimensions { return labelled.Layout(gtx, th) },
+			func(gtx layout.Context) layout.Dimensions { return sel.Layout(gtx, th) },
+		} {
+			at := op.Offset(image.Pt(i*100*scale, 0)).Push(gtx.Ops)
+			widget(gtx)
+			at.Pop()
+		}
+		img := goldentest.Render(t, gtx.Ops, image.Pt(500, 34).Mul(scale))
+		// ink is the box of what is drawn in the dp from x0 to x1, in dp from x0, apart from the 4 dp at
+		// the top and the bottom, where a select has its line.
+		ink := func(x0, x1 int) (box image.Rectangle) {
+			for y := 4 * scale; y < 30*scale; y++ {
+				for x := x0 * scale; x < x1*scale; x++ {
+					if c := img.RGBAAt(x, y); c.R > 60 {
+						box = box.Union(image.Rect(x-x0*scale, y, x-x0*scale+1, y+1))
+					}
+				}
+			}
+			return box
+		}
+		// The plus is from 5 to 19 of the 24 units of its drawing: 3.75 to 14.25 of 18 dp, less or more by
+		// half its line.
+		for name, x0 := range map[string]int{"alone": 0, "before a label": 100} {
+			box := ink(x0, x0+3+28)
+			// The drawing's 18 dp begin at 8 and 8. Its lines are moved onto pixels, by a pixel at most.
+			want := image.Rect(3+5+3, 5+3+3, 3+5+16, 5+3+16)
+			if box.Min.X < want.Min.X*scale || box.Max.X > want.Max.X*scale || box.Min.Y < want.Min.Y*scale || box.Max.Y > want.Max.Y*scale ||
+				box.Dx() < 9*scale || box.Min.X+box.Max.X < (2*17-1)*scale || box.Min.X+box.Max.X > (2*17+1)*scale {
+				t.Errorf("at %d× the icon %s is drawn in %v, want it in the middle of the box from 3 to 31 dp", scale, name, box)
+			}
+		}
+		// The chevron's lines are from 6 to 18 of 24 units: 4.5 to 13.5 of its 18 dp, which begin at 98.
+		box := ink(200+90, 200+119)
+		if box.Min.X < (98-90+3)*scale || box.Max.X > (116-90-3)*scale || box.Dx() < 7*scale || box.Min.Y+box.Max.Y < 2*14*scale || box.Min.Y+box.Max.Y > 2*20*scale {
+			t.Errorf("at %d× the chevron is drawn in %v of the last 30 dp, want it in the 18 dp that end 4 dp from the edge", scale, box)
+		}
+	}
+}

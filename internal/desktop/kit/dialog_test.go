@@ -73,7 +73,8 @@ func TestDialogLayout(t *testing.T) {
 		}
 		px := func(x, y int) image.Point { return image.Pt(x, y).Mul(scale) }
 		card := d.popup.Rect()
-		// 20 around; the head's row of 34 and 12 under it, the body of 100, 20 over the foot's row of 34.
+		// 20 above the title's line of 28 and 20 under it, the body of 100, 20 over the foot's row of 34 and
+		// 16 under it.
 		// It is in the middle of the window.
 		if want := (image.Rectangle{Min: px(450, 281), Max: px(830, 281+238)}); card != want {
 			t.Errorf("at %d×: the card is at %v, want %v", scale, card, want)

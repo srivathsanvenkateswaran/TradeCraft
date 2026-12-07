@@ -296,7 +296,7 @@ func (g *GalleryPage) tips() layout.Widget {
 	const added, failed, crossed = "Added Relative Strength Index",
 		"Couldn't save: the folder is read-only, so nothing was written and the list is as it was before.",
 		"BTCUSDT crossed above 100,000"
-	hover := &Button{Kind: Bar, Icon: icons.Indicators, Label: "Indicators", Tip: Tip{Name: "Indicators, metrics and strategies", Keys: Shortcut{Key: "/"}}}
+	hover := &Button{Kind: Bar, Icon: icons.Calendar, Label: "Go to", Tip: Tip{Name: "Go to", Keys: alt("G")}}
 	try := []layout.Widget{func(gtx layout.Context) layout.Dimensions { return hover.Layout(gtx, g.th) }}
 	for _, t := range []struct {
 		label, text string

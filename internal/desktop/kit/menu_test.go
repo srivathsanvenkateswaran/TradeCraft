@@ -286,6 +286,11 @@ func TestMenuRowsAndHeaders(t *testing.T) {
 		if !ok {
 			t.Fatalf("at %d×: no shortcut", scale)
 		}
+		// The label is 14 sp and the keys 12 sp, as TradingView's.
+		gtx := free(float32(scale))
+		if label.Size() != w.th.Measure(gtx, "Reset the chart", Roomy) || keys.Size() != w.th.Measure(gtx, "⌘R", Small) {
+			t.Errorf("at %d× the label is %v and the keys %v, want 14 sp and 12 sp", scale, label.Size(), keys.Size())
+		}
 		if label.Min.X != card.Min.X+dp(14+18+6) || keys.Max.X != card.Max.X-dp(14) {
 			t.Errorf("at %d× the label is at %v and the keys at %v in the card at %v", scale, label, keys, card)
 		}

@@ -166,6 +166,19 @@ func parseFlags(args []string, help io.Writer) (*options, error) {
 	}
 	set := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	// -gallery is checked first, so that what is said about another flag beside it names -gallery. The
+	// flags are looked at in the order of their names, so the same line names the same flag every time.
+	if o.gallery {
+		var others []string
+		for name := range set {
+			if name != "gallery" && name != "theme" {
+				others = append(others, name)
+			}
+		}
+		if slices.Sort(others); len(others) > 0 {
+			return nil, fmt.Errorf("-%s doesn't go with -gallery, which shows the widgets and no chart", others[0])
+		}
+	}
 	if set["fixture"] && o.fixture == "" {
 		return nil, errors.New("-fixture needs the path of a file")
 	}
@@ -176,13 +189,6 @@ func parseFlags(args []string, help io.Writer) (*options, error) {
 	}
 	if err := o.diag.check(set); err != nil {
 		return nil, err
-	}
-	if o.gallery {
-		for name := range set {
-			if name != "gallery" && name != "theme" {
-				return nil, fmt.Errorf("-%s doesn't go with -gallery, which shows the widgets and no chart", name)
-			}
-		}
 	}
 	return o, nil
 }

@@ -100,6 +100,9 @@ const (
 	menuSpacing           = 0.036 // em between a header's letters: 0.4 px at 11
 )
 
+// menuKeysStyle is the text of a row's shortcut: 12 sp, smaller than the label's 14.
+const menuKeysStyle = Small
+
 // Open opens the menu at from: below it, or to its right if it is a flyout. A menu that is open already
 // moves there.
 func (m *Menu) Open(h *Host, from Anchor) {
@@ -386,7 +389,7 @@ func (m *Menu) card(gtx layout.Context, th *Theme, goos string, h *Host) layout.
 			r.height = rowHeight
 			w := labelX + th.Measure(gtx, it.Label, style).X + right
 			if r.keys != "" {
-				w += gtx.Dp(menuKeysGap) + th.Measure(gtx, r.keys, Small).X
+				w += gtx.Dp(menuKeysGap) + th.Measure(gtx, r.keys, menuKeysStyle).X
 			}
 			width = max(width, w)
 		}
@@ -514,11 +517,11 @@ func (m *Menu) row(gtx layout.Context, th *Theme, i int, style TextStyle, tickX,
 	right := r.size.X - gtx.Dp(menuTextPad)
 	lgtx := gtx
 	if r.keys != "" {
-		w := th.Measure(gtx, r.keys, Small)
+		w := th.Measure(gtx, r.keys, menuKeysStyle)
 		right -= w.X
 		at := op.Offset(image.Pt(right, (r.size.Y-w.Y)/2)).Push(gtx.Ops)
 		lgtx.Constraints = layout.Constraints{Max: image.Pt(w.X, 1<<20)}
-		th.Label(lgtx, r.keys, Small, keys)
+		th.Label(lgtx, r.keys, menuKeysStyle, keys)
 		at.Pop()
 		right -= gtx.Dp(menuKeysGap)
 	}

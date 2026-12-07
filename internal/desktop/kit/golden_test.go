@@ -7,18 +7,37 @@ import (
 	"testing"
 	"time"
 
-	"gioui.org/layout"
+	"gioui.org/f32"
+	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 
 	"tradecraft/internal/desktop/goldentest"
 	"tradecraft/internal/desktop/kit/kittest"
 )
 
-// goldenSize is the gallery's window in the golden images, in dp.
-var goldenSize = image.Pt(900, 700)
-
-// goldenPoses is what the pointer does on a page before its picture is taken. s is the device pixels per
-// dp. The pages that aren't here are drawn as they open.
+// goldenPoses is what the pointer and the keys do on a page before its picture is taken. s is the device
+// pixels per dp. The pages that aren't here are drawn as they open.
 var goldenPoses = map[string]func(t *testing.T, w *kittest.Window, s float32){
+	// The mouse button is held on the outlined button of the Large row, which is drawn pressed, and then Tab
+	// has gone to the first Plain button, which has the focus's ring.
+	"buttons": func(t *testing.T, w *kittest.Window, s float32) {
+		// The page has two buttons "Cancel": the hovered one of the Plain row, then the Large row's.
+		var cancels []image.Rectangle
+		for _, text := range w.Texts() {
+			if text.Text == "Cancel" {
+				cancels = append(cancels, text.Bounds)
+			}
+		}
+		if len(cancels) != 2 {
+			t.Fatalf("the page has %d buttons \"Cancel\"", len(cancels))
+		}
+		at := f32.Pt(float32(cancels[1].Min.X+cancels[1].Max.X)/2, float32(cancels[1].Min.Y+cancels[1].Max.Y)/2)
+		w.Send(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: at},
+			pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: at})
+		for range 9 { // the eight pages' buttons come first
+			w.Press(key.NameTab, 0)
+		}
+	},
 	// The field with a name in it has the focus. A field's own text isn't among the window's texts, so it
 	// is found from the one before it, which is 180 dp wide and shows what it is for.
 	"fields": func(t *testing.T, w *kittest.Window, s float32) {
@@ -27,19 +46,24 @@ var goldenPoses = map[string]func(t *testing.T, w *kittest.Window, s float32){
 	},
 	// The menu is open below its button, with the pointer on a row.
 	"menu": func(t *testing.T, w *kittest.Window, s float32) {
-		clickButton(t, w, "View")
-		moveToButton(t, w, "Copy price")
+		press(t, w, "View")
+		pointAt(t, w, "Copy price")
 	},
 	// The flyout is open beside its button, with the pointer on a row whose tooltip shows.
 	"flyout": func(t *testing.T, w *kittest.Window, s float32) {
-		clickButton(t, w, "Trendline")
-		moveToButton(t, w, "Ray")
+		press(t, w, "Trendline")
+		pointAt(t, w, "Ray")
 		w.Advance(time.Second)
 	},
 	// The pointer is on a row of the table.
 	"list": func(t *testing.T, w *kittest.Window, s float32) {
 		r := findText(t, w, "NVDA")
 		w.Move(float32(r.Max.X)+20*s, float32(r.Min.Y+r.Max.Y)/2)
+	},
+	// The pointer rests on the bar button, whose tooltip shows below it with its keys and its ear.
+	"tips": func(t *testing.T, w *kittest.Window, s float32) {
+		pointAt(t, w, "Go to")
+		w.Advance(time.Second)
 	},
 }
 
@@ -52,45 +76,18 @@ func findText(t *testing.T, w *kittest.Window, text string) image.Rectangle {
 	return r
 }
 
-func findButton(t *testing.T, w *kittest.Window, name string) (x, y float32) {
-	t.Helper()
-	r, ok := w.FindButton(name)
-	if !ok {
-		t.Fatalf("the page has no button %q", name)
-	}
-	return float32(r.Min.X+r.Max.X) / 2, float32(r.Min.Y+r.Max.Y) / 2
-}
-
-func clickButton(t *testing.T, w *kittest.Window, name string) {
-	t.Helper()
-	x, y := findButton(t, w, name)
-	w.Click(x, y)
-}
-
-func moveToButton(t *testing.T, w *kittest.Window, name string) {
-	t.Helper()
-	x, y := findButton(t, w, name)
-	w.Move(x, y)
-}
-
-// renderGallery draws a case's page in a window of goldenSize.
+// renderGallery draws a case's page in the gallery's window.
 func renderGallery(t *testing.T, gc goldenCase) *image.RGBA {
 	t.Helper()
-	th := NewTheme(gc.Tokens, shaper)
-	th.Host = &Host{GOOS: "darwin"} // the keys' glyphs, wherever the images are drawn
-	page := Gallery(th)
+	w, page, _ := galleryWindow(t, gc.Tokens, gc.Scale)
 	if !page.Show(gc.Page) {
 		t.Fatalf("the gallery has no page %q", gc.Page)
 	}
-	size := goldenSize.Mul(gc.Scale)
-	w := kittest.New(t, size, float32(gc.Scale), func(gtx layout.Context) {
-		page.Layout(gtx)
-		th.Host.Layout(gtx, th)
-	})
+	w.Frame()
 	if pose := goldenPoses[gc.Page]; pose != nil {
 		pose(t, w, float32(gc.Scale))
 	}
-	return goldentest.Render(t, w.Ops(), size)
+	return goldentest.Render(t, w.Ops(), gallerySize.Mul(gc.Scale))
 }
 
 // TestGolden compares every page of the gallery with its golden images. With -golden-local it writes them
