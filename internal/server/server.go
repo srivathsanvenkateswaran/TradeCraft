@@ -14,7 +14,6 @@ import (
 	"net/url"
 	"os"
 	"path"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -22,6 +21,7 @@ import (
 
 	"tradecraft/internal/httpx"
 	"tradecraft/internal/jsonx"
+	"tradecraft/internal/state"
 	"tradecraft/internal/store"
 )
 
@@ -30,10 +30,12 @@ const Version = "0.1.0"
 
 // Config is how the server is set up.
 type Config struct {
-	Host      string // interface to listen on (127.0.0.1 by default)
-	Web       fs.FS  // the UI files (index.html, css, js, lib, vendor)
-	CustomDir string // folder of custom indicator .js files
-	Root      string // project folder, reported by /api/health
+	Host      string       // interface to listen on (127.0.0.1 by default)
+	Web       fs.FS        // the UI files (index.html, css, js, lib, vendor)
+	CustomDir string       // folder of custom indicator .js files
+	Root      string       // project folder, reported by /api/health
+	State     *state.Store // the process's state; nil makes New open one on store.DataDir
+	Raise     func() bool  // brings the app's window forward; nil when there is none
 }
 
 // Server holds the routes and shared state.
@@ -41,6 +43,9 @@ type Server struct {
 	cfg    Config
 	mux    *http.ServeMux
 	events *Hub
+
+	state    *state.Store // nil when it couldn't be opened
+	stateErr error        // why
 
 	healthMu     sync.Mutex
 	healthExtras []func(map[string]any)
@@ -61,12 +66,16 @@ func register(f func(*Server)) {
 	areaMu.Unlock()
 }
 
-// New builds a server with every registered area wired in.
+// New builds a server with every registered area wired in. It starts the alert checker, which writes
+// the data folder, so the caller holds the folder's lock (instance.Acquire) by then.
 func New(cfg Config) *Server {
 	if cfg.Host == "" {
 		cfg.Host = "127.0.0.1"
 	}
-	s := &Server{cfg: cfg, mux: http.NewServeMux(), events: NewHub()}
+	s := &Server{cfg: cfg, mux: http.NewServeMux(), events: NewHub(), state: cfg.State}
+	if s.state == nil {
+		s.state, s.stateErr = state.Open(store.DataDir)
+	}
 	s.routesCore()
 	areaMu.Lock()
 	for _, f := range areas {
@@ -78,6 +87,10 @@ func New(cfg Config) *Server {
 
 // Events is the server-sent event hub (alerts pop up in the browser through it).
 func (s *Server) Events() *Hub { return s.events }
+
+// State is the saved layout, watchlists and drawings, or nil when they couldn't be read. Whoever stops
+// the server closes it.
+func (s *Server) State() *state.Store { return s.state }
 
 // OnHealth adds fields to /api/health.
 func (s *Server) OnHealth(f func(map[string]any)) {
@@ -401,15 +414,3 @@ func (s *Server) routesCore() {
 }
 
 var webhookRe = regexp.MustCompile(`(?i)^https?://[^\s]+$`)
-
-// ProjectRoot finds the folder holding go.mod and web/, starting from dir and walking up.
-func ProjectRoot(dir string) string {
-	for d := dir; ; d = filepath.Dir(d) {
-		if _, err := os.Stat(filepath.Join(d, "web", "index.html")); err == nil {
-			return d
-		}
-		if filepath.Dir(d) == d {
-			return dir
-		}
-	}
-}
