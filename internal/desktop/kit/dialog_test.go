@@ -525,18 +525,18 @@ func TestTabs(t *testing.T) {
 		if c := look(0); c.fill.A != 0 || c.content != th.Text || !tabs.buttons[0].On {
 			t.Errorf("at %d×: the selected tab is drawn with %v", scale, c)
 		}
-		if c := look(1); c.fill.A != 0 || c.content != th.Muted {
+		if c := look(1); c.fill.A != 0 || c.content != th.Text { // TradingView's tabs differ by the line only
 			t.Errorf("at %d×: another tab is drawn with %v", scale, c)
 		}
 		w.Click(float32(second.Min.X+5), float32(second.Min.Y+5))
 		if changes != 1 || tabs.Selected != 1 {
 			t.Fatalf("at %d×: after a click on the second tab: %d changes, tab %d", scale, changes, tabs.Selected)
 		}
-		w.Move(float32(second.Min.X+5), float32(100*scale-2)) // away from it: a hovered tab has the text's colour too
+		w.Move(float32(second.Min.X+5), float32(100*scale-2))
 		if c := look(1); c.content != th.Text || !tabs.buttons[1].On {
 			t.Errorf("at %d×: the clicked tab is drawn with %v", scale, c)
 		}
-		if c := look(0); c.content != th.Muted || tabs.buttons[0].On {
+		if c := look(0); c.content != th.Text || tabs.buttons[0].On {
 			t.Errorf("at %d×: the tab that was selected before is drawn with %v", scale, c)
 		}
 		// A click on the selected tab changes nothing.
@@ -893,5 +893,28 @@ func TestDialogDefaultButton(t *testing.T) {
 	w.Press(key.NameReturn, 0)
 	if dels != 2 {
 		t.Errorf("Enter reached the default button of a dialog under another one")
+	}
+}
+
+// A body may close its own dialog while it is laid out, also when that is the only popup.
+func TestDialogClosedFromItsBody(t *testing.T) {
+	w, h, _ := dialogWindow(t, image.Pt(800, 600), 1, nil)
+	closeIt := false
+	var d *Dialog
+	d = &Dialog{Title: "New list", Default: &Button{Label: "Ok"}, Body: func(gtx layout.Context) layout.Dimensions {
+		if closeIt {
+			d.Close(h)
+		}
+		return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, 40)}
+	}}
+	d.Open(h)
+	w.Frame()
+	closeIt = true
+	w.Frame()
+	if d.IsOpen(h) || h.Any() {
+		t.Errorf("after the body closed it: open %v", d.IsOpen(h))
+	}
+	if _, found := w.Find("New list"); found {
+		t.Error("the dialog is drawn after its body closed it")
 	}
 }

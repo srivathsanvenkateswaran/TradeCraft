@@ -14,7 +14,6 @@ import (
 	"gioui.org/unit"
 
 	"tradecraft/internal/desktop/icons"
-	"tradecraft/internal/desktop/theme"
 )
 
 // Lengths of a dialog, in dp. They are TradingView's (tradingview-ui-measurements.md, 1.4, 1.5, 3 and 8)
@@ -147,7 +146,8 @@ func (d *Dialog) layout(gtx layout.Context) layout.Dimensions {
 	// Enter that nothing in the dialog has taken: keys go to who asks first, and its fields and buttons
 	// have by now. A menu over the dialog asks after it, so the dialog asks only while it is the top
 	// popup. Under another dialog it has no events.
-	for h.popups[len(h.popups)-1] == &d.popup {
+	// Its body may have closed it, and it may have been the only one.
+	for len(h.popups) > 0 && h.popups[len(h.popups)-1] == &d.popup {
 		ev, ok := gtx.Event(key.Filter{Name: key.NameReturn}, key.Filter{Name: key.NameEnter})
 		if !ok {
 			break
@@ -241,8 +241,8 @@ func (d *Dialog) card(gtx layout.Context, th *Theme, width, maxHeight int, under
 	shade.Bg = under
 	Shadow(gtx, &shade, r, radius)
 	Fill(gtx, r, radius, th.Panel)
-	if th.Name == theme.Dark.Name { // as a menu's card
-		Border(gtx, r, radius, th.Border)
+	if th.DialogEdge != th.Panel { // the light theme's card has no line
+		Border(gtx, r, radius, th.DialogEdge)
 	}
 	defer clip.Rect(r).Push(gtx.Ops).Pop()
 	d.layoutHead(gtx, th, width)
