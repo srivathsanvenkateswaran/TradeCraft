@@ -335,7 +335,8 @@ func (g *GalleryPage) tips() layout.Widget {
 }
 
 // icons is the page with every icon, each in a cell of 44 dp: those drawn in a box of 24 in the sizes the
-// kit draws them in, and those drawn in a box of 28 (the chart types) at 28 dp, the one size they are for.
+// kit draws them in, and those drawn in a box of 28 (the chart types and the rail's) at 28 dp, the one size
+// they are for.
 func (g *GalleryPage) icons() layout.Widget {
 	cell := func(ic *icons.Icon, size unit.Dp) layout.Widget {
 		return func(gtx layout.Context) layout.Dimensions {
@@ -355,7 +356,7 @@ func (g *GalleryPage) icons() layout.Widget {
 		}
 		rows = append(rows, row)
 	}
-	types := galleryRow{caption: "Chart types"}
+	types := galleryRow{caption: "28 dp box"}
 	for _, ic := range icons.All() {
 		if ic.Box() == 28 {
 			types.widgets = append(types.widgets, cell(ic, 28))
