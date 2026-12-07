@@ -35,7 +35,7 @@ type RowState struct{ Hovered, Selected bool }
 // row takes the keyboard's focus from a text field, as one on a button does.
 type List struct {
 	// RowHeight is every row's height. 0 is TradingView's: 32 dp, a row of the list of its Indicators
-	// dialog, and 31 dp in a Table, a row of its watchlist with the line below it.
+	// dialog, and 30 dp in a Table, a row of its watchlist with its line.
 	RowHeight unit.Dp
 	Selected  int // -1: none; drawn with the Hover fill
 	// Inset is how far inside the row's sides the fill of a hovered or selected row is, and Pad how far
@@ -46,6 +46,10 @@ type List struct {
 	// Heading is whether a row is the heading of a group, for ListGroup: it isn't hovered, selected or
 	// clicked, and Move goes past it. nil: there are none.
 	Heading func(i int) bool
+	// Marked is whether a row has a line around it, as the row of the chart's symbol has in TradingView's
+	// watchlist. nil: none has. MarkColour is the line's colour, the theme's Muted when it isn't set.
+	Marked     func(i int) bool
+	MarkColour color.NRGBA
 
 	top      float64 // how many rows are above what is in view
 	goal     int     // the row that ScrollTo asked for, plus 1
@@ -64,6 +68,13 @@ type List struct {
 
 	wheelY  float32 // where the pointer was when the wheel turned, from the top of the first row in view
 	wheeled bool    // it has turned since the last Layout
+
+	// sect is the sections of the last LayoutSections, nil after a Layout. heads are theirs, kept only
+	// while the list is laid out. stuck is the tag of the handler under the heading that stays at the top,
+	// which keeps the pointer from the rows under it.
+	sect  []section
+	heads []Section
+	stuck bool
 
 	// Of the last Layout:
 	first, end int  // the rows in view
@@ -94,11 +105,45 @@ const (
 // letter-spacing of 0.4 px at 11 px.
 const capsSpacing unit.Sp = 0.4
 
+// The line around a marked row, in dp: TradingView's watchlist draws 2 px with corners of 6 just inside
+// the row (tradingview-ui-measurements.md, 6.4).
+const (
+	markWidth  = 2
+	markRadius = 6
+)
+
 // rowLook is what rows look like.
 type rowLook struct {
 	height, pad, radius unit.Dp
 	inset               unit.Dp // of the fill, at the sides
-	line                bool    // below each row
+	// line is a line of 1 dp at the top of each row and under the last one, which is how TradingView's
+	// watchlist has them: each row's content is under its line.
+	line bool
+}
+
+// Section is a part of a list that LayoutSections lays out: rows under a heading.
+type Section struct {
+	Rows int
+	// Head draws the heading, in a box as large as a row. It is drawn at the section's top, and at the
+	// list's top while the section's rows are under it, so it fills its box with the colour behind the
+	// list. nil: the section has no heading.
+	Head layout.Widget
+	// Plain is for rows that aren't hovered, selected or clicked, such as a line that says the section is
+	// empty.
+	Plain bool
+}
+
+// section is what the list keeps of a Section: where it starts among all rows, counting headings.
+type section struct {
+	start, rows int
+	head, plain bool
+}
+
+func (s section) len() int {
+	if s.head {
+		return s.rows + 1
+	}
+	return s.rows
 }
 
 // Layout draws the rows in view of n. The list has all of the width and is as high as its rows, or as
@@ -107,11 +152,80 @@ type rowLook struct {
 // row draws the content of row i. It has the row's width less Pad (10 dp) at each side, at most the row's height,
 // and is put in the middle of that.
 func (l *List) Layout(gtx layout.Context, th *Theme, n int, row func(gtx layout.Context, i int, st RowState) layout.Dimensions) layout.Dimensions {
+	l.sect = nil
+	return l.layout(gtx, th, n, l.look(), 0, nil, row)
+}
+
+// look is what a List's rows look like; a Table has its own.
+func (l *List) look() rowLook {
 	pad := unit.Dp(listPad)
 	if l.Pad > 0 {
 		pad = l.Pad
 	}
-	return l.layout(gtx, th, n, rowLook{height: listRowHeight, pad: pad, radius: listRadius, inset: l.Inset}, 0, nil, row)
+	return rowLook{height: listRowHeight, pad: pad, radius: listRadius, inset: l.Inset}
+}
+
+// LayoutSections is Layout for rows in sections, each under a heading that stays at the list's top while
+// its rows scroll under it, until the next section's heading pushes it out. A heading is as high as a row.
+//
+// row draws row i of a section, as Layout's does. Clicked, Hovered, Selected, Marked, ScrollTo, Move and
+// InView count every heading and row from the list's top: SectionOf and FlatOf go between the two. The
+// list's own Heading isn't asked.
+func (l *List) LayoutSections(gtx layout.Context, th *Theme, sections []Section, row func(gtx layout.Context, section, i int, st RowState) layout.Dimensions) layout.Dimensions {
+	n := l.setSections(sections)
+	d := l.layout(gtx, th, n, l.look(), 0, nil, func(gtx layout.Context, flat int, st RowState) layout.Dimensions {
+		sec, i := l.SectionOf(flat)
+		return row(gtx, sec, i, st)
+	})
+	l.heads = nil
+	return d
+}
+
+// setSections makes sections those of the list and returns how many rows they have with their headings.
+// Whoever calls it sets heads to nil after the layout.
+func (l *List) setSections(sections []Section) (n int) {
+	if l.sect == nil {
+		l.sect = []section{}
+	}
+	l.sect = l.sect[:0]
+	for _, s := range sections {
+		sec := section{start: n, rows: max(s.Rows, 0), head: s.Head != nil, plain: s.Plain}
+		l.sect = append(l.sect, sec)
+		n += sec.len()
+	}
+	l.heads = sections
+	return n
+}
+
+// SectionOf is the section and the row in it that is at flat, counted from the list's top with the
+// headings, as of the last LayoutSections. A heading is row -1 of its section. Past the end both are -1.
+func (l *List) SectionOf(flat int) (section, i int) {
+	for k, s := range l.sect {
+		if flat >= s.start && flat < s.start+s.len() {
+			i = flat - s.start
+			if s.head {
+				i--
+			}
+			return k, i
+		}
+	}
+	return -1, -1
+}
+
+// FlatOf is where row i of a section is, counted from the list's top with the headings, as of the last
+// LayoutSections; -1 for the section's heading. It is -1 for a row that isn't there.
+func (l *List) FlatOf(section, i int) int {
+	if section < 0 || section >= len(l.sect) {
+		return -1
+	}
+	s := l.sect[section]
+	if i < -1 || i >= s.rows || i == -1 && !s.head {
+		return -1
+	}
+	if s.head {
+		i++
+	}
+	return s.start + i
 }
 
 // Clicked is the row that was clicked, once for each click. It is a row of the last frame, so ask for it
@@ -179,7 +293,25 @@ func (l *List) Move(delta, n int) {
 // are headings, they come into view with it.
 func (l *List) ScrollTo(i int) { l.goal = max(i, 0) + 1 }
 
-func (l *List) heading(i int) bool { return l.Heading != nil && l.Heading(i) }
+// heading is whether row i isn't one to hover, select or click: a heading, or a row of a plain section.
+func (l *List) heading(i int) bool {
+	if l.sect != nil {
+		sec, k := l.SectionOf(i)
+		return sec < 0 || k < 0 || l.sect[sec].plain
+	}
+	return l.Heading != nil && l.Heading(i)
+}
+
+// headOf is the section whose heading is at flat, or -1.
+func (l *List) headOf(flat int) int {
+	if l.sect == nil {
+		return -1
+	}
+	if sec, k := l.SectionOf(flat); sec >= 0 && k < 0 {
+		return sec
+	}
+	return -1
+}
 
 // update reads the events of the rows.
 func (l *List) update(gtx layout.Context) {
@@ -198,6 +330,12 @@ func (l *List) update(gtx layout.Context) {
 		}
 		if e, ok := ev.(pointer.Event); ok {
 			l.over = e.Kind == pointer.Enter
+		}
+	}
+	// The handler under the heading that stays is only in the rows' way.
+	for {
+		if _, ok := gtx.Event(pointer.Filter{Target: &l.stuck, Kinds: pointer.Press | pointer.Release}); !ok {
+			break
 		}
 	}
 	// A row has no use for the wheel, only for where the pointer is then. It doesn't ask when there is
@@ -256,6 +394,9 @@ func (l *List) layout(
 	}
 	rowPx := max(1, gtx.Dp(height))
 	total := n * rowPx
+	if look.line && n > 0 {
+		total += max(1, gtx.Dp(1)) // the line under the last row
+	}
 	width := gtx.Constraints.Max.X
 	view := max(0, min(max(total, gtx.Constraints.Min.Y-head), gtx.Constraints.Max.Y-head))
 	most := max(0, total-view) // how far it can scroll
@@ -339,6 +480,17 @@ func (l *List) layout(
 	if header != nil {
 		header(gtx)
 	}
+	// The heading that stays: that of the section the first row in view is of, once its own place is
+	// above the list's top. The next section's heading pushes it up and out.
+	stuck, stuckY := -1, 0
+	if l.heads != nil && l.first < l.end {
+		if sec, _ := l.SectionOf(l.first); sec >= 0 && l.sect[sec].head && l.sect[sec].start*rowPx < off {
+			stuck = sec
+			if sec+1 < len(l.sect) && l.sect[sec+1].head {
+				stuckY = min(0, l.sect[sec+1].start*rowPx-off-rowPx)
+			}
+		}
+	}
 	rows := clip.Rect{Min: image.Pt(0, head), Max: size}.Push(gtx.Ops)
 	for i := l.first; i < l.end; i++ {
 		k := (i - l.base) % len(l.slots)
@@ -347,8 +499,31 @@ func (l *List) layout(
 		}
 		s := l.slots[k]
 		s.row, s.heading = i, l.heading(i)
+		if sec := l.headOf(i); sec >= 0 && l.heads != nil {
+			s.over = false    // a heading has no handler of the row's: the pointer isn't heard of here
+			if sec != stuck { // the one that stays is drawn once, below
+				at := op.Offset(image.Pt(0, head+i*rowPx-off)).Push(gtx.Ops)
+				l.layoutHead(gtx, image.Pt(width, rowPx), l.heads[sec].Head)
+				at.Pop()
+			}
+			continue
+		}
 		at := op.Offset(image.Pt(0, head+i*rowPx-off)).Push(gtx.Ops)
 		l.layoutRow(gtx, th, look, image.Pt(width, rowPx), s, row)
+		at.Pop()
+	}
+	if look.line && n > 0 {
+		y := head + n*rowPx - off
+		paint.FillShape(gtx.Ops, th.Hover, clip.Rect{Min: image.Pt(0, y), Max: image.Pt(width, y+max(1, gtx.Dp(1)))}.Op())
+	}
+	if stuck >= 0 {
+		at := op.Offset(image.Pt(0, head+stuckY)).Push(gtx.Ops)
+		under := clip.Rect{Max: image.Pt(width, rowPx)}.Push(gtx.Ops)
+		if gtx.Enabled() {
+			event.Op(gtx.Ops, &l.stuck)
+		}
+		under.Pop()
+		l.layoutHead(gtx, image.Pt(width, rowPx), l.heads[stuck].Head)
 		at.Pop()
 	}
 	rows.Pop()
@@ -367,6 +542,7 @@ func (l *List) layoutRow(
 	row func(gtx layout.Context, i int, st RowState) layout.Dimensions,
 ) {
 	st := RowState{Hovered: s.over && !s.heading, Selected: s.row == l.Selected && !s.heading}
+	whole := size
 	defer clip.Rect{Max: size}.Push(gtx.Ops).Pop()
 	if !s.heading {
 		semantic.SelectedOp(st.Selected).Add(gtx.Ops)
@@ -386,19 +562,39 @@ func (l *List) layoutRow(
 		in := gtx.Dp(look.inset)
 		Fill(gtx, image.Rect(in, 0, size.X-in, size.Y), gtx.Dp(look.radius), th.Hover)
 	}
+	top := 0
 	if look.line {
-		line := max(1, gtx.Dp(1))
-		paint.FillShape(gtx.Ops, th.Border, clip.Rect{Min: image.Pt(0, size.Y-line), Max: size}.Op())
-		size.Y -= line
+		// TradingView's border-table has the values of the fill under the pointer in both themes.
+		top = max(1, gtx.Dp(1))
+		paint.FillShape(gtx.Ops, th.Hover, clip.Rect{Max: image.Pt(size.X, top)}.Op())
+		size.Y -= top
 	}
 	pad := gtx.Dp(look.pad)
-	gtx.Constraints = layout.Constraints{Max: image.Pt(max(0, size.X-2*pad), size.Y)}
-	gtx.Constraints.Min.X = gtx.Constraints.Max.X
+	cgtx := gtx
+	cgtx.Constraints = layout.Constraints{Max: image.Pt(max(0, size.X-2*pad), size.Y)}
+	cgtx.Constraints.Min.X = cgtx.Constraints.Max.X
 	m := op.Record(gtx.Ops)
-	d := row(gtx, s.row, st)
+	d := row(cgtx, s.row, st)
 	content := m.Stop()
-	defer op.Offset(image.Pt(pad, (size.Y-d.Size.Y)/2)).Push(gtx.Ops).Pop()
+	at := op.Offset(image.Pt(pad, top+(size.Y-d.Size.Y)/2)).Push(gtx.Ops)
 	content.Add(gtx.Ops)
+	at.Pop()
+	if l.Marked != nil && !s.heading && l.Marked(s.row) {
+		col := l.MarkColour
+		if col == (color.NRGBA{}) {
+			col = th.Muted
+		}
+		outer := image.Rectangle{Min: image.Pt(0, top), Max: whole}
+		w, r := gtx.Dp(markWidth), gtx.Dp(markRadius)
+		ring(gtx.Ops, outer, r, outer.Inset(w), max(0, r-w), col)
+	}
+}
+
+// layoutHead draws a section's heading in a box of size.
+func (l *List) layoutHead(gtx layout.Context, size image.Point, head layout.Widget) {
+	defer clip.Rect{Max: size}.Push(gtx.Ops).Pop()
+	gtx.Constraints = layout.Exact(size)
+	head(gtx)
 }
 
 // ListItem is the content of a row with a name in 14 sp, as TradingView's rows have it, and at its right a

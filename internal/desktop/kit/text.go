@@ -4,6 +4,7 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"unicode/utf8"
 
 	"gioui.org/f32"
 	"gioui.org/font"
@@ -29,6 +30,7 @@ const (
 	Roomy                     // 14 sp: TradingView's menus, top bar, fields, selects and list rows
 	Large                     // 16 sp: a symbol in symbol search's rows
 	Badge                     // 8 sp, bold: a pill with a word in capitals, such as a symbol's type
+	Heavy                     // 14 sp, semi-bold: the name in the head of TradingView's side panel
 
 	// The kit's own widgets draw with these.
 	heading // 20 sp, semi-bold: a dialog's title
@@ -59,6 +61,8 @@ func (th *Theme) face(st TextStyle) (font.Font, unit.Sp) {
 		size = 16
 	case Badge:
 		f.Weight, size = font.Bold, 8
+	case Heavy:
+		f.Weight, size = font.SemiBold, 14
 	case heading:
 		f.Weight, size = font.SemiBold, 20
 	case lead:
@@ -276,4 +280,134 @@ func (th *Theme) Measure(gtx layout.Context, s string, st TextStyle) image.Point
 		width = max(width, (g.X + g.Advance).Ceil())
 	}
 	return image.Pt(width, lineBox(gtx, size))
+}
+
+// Figures draws the number s on one line with every digit in a box as wide as the font's widest digit, so
+// that a number is as wide as another with the same signs and as many digits, and a column of them keeps
+// its width while they change. tradingview.com has its font's tabular figures for this; Gio's shaper can't
+// ask a font for them, so each of Inter's proportional digits is put in the middle of its box, and what
+// is between the digits has the width it has alone, without the font's kerning.
+//
+// The runes from from on are drawn in mark, as the digits of a price that have just changed are; a
+// negative from marks none. The text isn't cut off: it is as wide as MeasureFigures says.
+func (th *Theme) Figures(gtx layout.Context, s string, st TextStyle, col color.NRGBA, from int, mark color.NRGBA) layout.Dimensions {
+	_, size := th.face(st)
+	height := lineBox(gtx, size)
+	fig := th.figureWidths(gtx, s, st)
+	th.shape(gtx, s, st, 1<<20)
+
+	var buf [32]text.Glyph
+	path := buf[:0]
+	top, base, started := 0, 0, false
+	marked := false
+	flush := func() {
+		c := col
+		if marked {
+			c = mark
+		}
+		th.fillGlyphsAt(gtx.Ops, path, top+base, c)
+		path = path[:0]
+	}
+	var pen fixed.Int26_6
+	rest, runes := s, 0
+	for g, ok := th.Shaper.NextGlyph(); ok; g, ok = th.Shaper.NextGlyph() {
+		if !started {
+			started, base = true, g.Ascent.Ceil()
+			top = int(math.Round(float64(height-base-g.Descent.Ceil()) / 2))
+		}
+		if in := from >= 0 && runes >= from; in != marked {
+			flush()
+			marked = in
+		}
+		g.X, pen, rest, runes = fig.place(g, pen, rest, runes)
+		if path = append(path, g); len(path) == cap(path) {
+			flush()
+		}
+	}
+	flush()
+
+	width := pen.Ceil()
+	box := clip.Rect{Max: image.Pt(width, height)}.Push(gtx.Ops)
+	semantic.LabelOp(s).Add(gtx.Ops)
+	box.Pop()
+	return layout.Dimensions{Size: image.Pt(width, height), Baseline: height - top - base}
+}
+
+// MeasureFigures is how wide Figures draws s, in device pixels.
+func (th *Theme) MeasureFigures(gtx layout.Context, s string, st TextStyle) int {
+	fig := th.figureWidths(gtx, s, st)
+	th.shape(gtx, s, st, 1<<20)
+	var pen fixed.Int26_6
+	rest, runes := s, 0
+	for g, ok := th.Shaper.NextGlyph(); ok; g, ok = th.Shaper.NextGlyph() {
+		_, pen, rest, runes = fig.place(g, pen, rest, runes)
+	}
+	return pen.Ceil()
+}
+
+// figures is how wide the characters of numbers are alone, in one font at one size: what Figures places
+// them by. cell is the widest digit.
+type figures struct {
+	font  font.Font
+	px    fixed.Int26_6
+	cell  fixed.Int26_6
+	alone map[rune]fixed.Int26_6
+}
+
+// figureWidths is the widths for a style, with every character of s in them. It shapes what it doesn't
+// know yet, so it is called before s is shaped.
+func (th *Theme) figureWidths(gtx layout.Context, s string, st TextStyle) *figures {
+	f, size := th.face(st)
+	px := fixed.I(gtx.Sp(size))
+	if th.figs == nil { // a theme that NewTheme didn't make
+		th.figs = &figures{}
+	}
+	fig := th.figs
+	if fig.alone == nil || fig.font != f || fig.px != px {
+		*fig = figures{font: f, px: px, alone: map[rune]fixed.Int26_6{}}
+		for r := '0'; r <= '9'; r++ {
+			fig.cell = max(fig.cell, fig.width(th, gtx, st, r))
+		}
+	}
+	for _, r := range s {
+		fig.width(th, gtx, st, r)
+	}
+	return fig
+}
+
+// width is how wide r is alone.
+func (fig *figures) width(th *Theme, gtx layout.Context, st TextStyle, r rune) fixed.Int26_6 {
+	if w, ok := fig.alone[r]; ok {
+		return w
+	}
+	th.shape(gtx, string(r), st, 1<<20)
+	var w fixed.Int26_6
+	for g, ok := th.Shaper.NextGlyph(); ok; g, ok = th.Shaper.NextGlyph() {
+		w += g.Advance
+	}
+	fig.alone[r] = w
+	return w
+}
+
+// place puts one glyph of a number whose text from this glyph on is rest: at pen, or, a digit, in the
+// middle of a box of cell from there. It returns the glyph's place, where the next one goes, and the text
+// and the number of runes after it.
+func (fig *figures) place(g text.Glyph, pen fixed.Int26_6, rest string, runes int) (x, next fixed.Int26_6, after string, n int) {
+	if g.Flags&text.FlagClusterBreak == 0 || g.Runes != 1 || rest == "" {
+		// Part of a cluster of several glyphs or runes, which numbers don't have: as the font has it.
+		for i := 0; i < int(g.Runes) && rest != ""; i++ {
+			_, size := utf8.DecodeRuneInString(rest)
+			rest = rest[size:]
+		}
+		return pen, pen + g.Advance, rest, runes + int(g.Runes)
+	}
+	r, size := utf8.DecodeRuneInString(rest)
+	alone, ok := fig.alone[r]
+	if !ok {
+		alone = g.Advance
+	}
+	if r >= '0' && r <= '9' {
+		return pen + (fig.cell-alone)/2, pen + fig.cell, rest[size:], runes + 1
+	}
+	return pen, pen + alone, rest[size:], runes + 1
 }

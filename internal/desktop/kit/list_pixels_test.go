@@ -86,14 +86,53 @@ func TestRowPixels(t *testing.T) {
 			tab.Layout(gtx, th, 2, func(gtx layout.Context, _, _ int, _ RowState) layout.Dimensions { return layout.Dimensions{} })
 		})
 		img = goldentest.Render(t, w.Ops(), size)
-		// The header is 28 dp with its line, and a row 30 dp and its line, as tradingview.com's watchlist.
+		// The header is 28 dp with its line, and a row 30 dp: its line and 29 for the cells, as
+		// tradingview.com's watchlist. The lines have the colour of the fill under the pointer.
 		pixelAt(t, img, scale, 150, 26, "the header", th.Bg)
 		pixelAt(t, img, scale, 150, 27, "the line below the header", th.Border)
-		pixelAt(t, img, scale, 150, 28, "the first row", th.Bg)
-		pixelAt(t, img, scale, 150, 58, "the line below it", th.Border)
-		pixelAt(t, img, scale, 0, 59, "the selected row's corner", th.Hover)
-		pixelAt(t, img, scale, 150, 88, "the selected row", th.Hover)
-		pixelAt(t, img, scale, 150, 89, "the line below it", th.Border)
+		pixelAt(t, img, scale, 150, 28, "the line above the first row", th.Hover)
+		pixelAt(t, img, scale, 150, 29, "the first row", th.Bg)
+		pixelAt(t, img, scale, 150, 57, "the first row's last line of pixels", th.Bg)
+		pixelAt(t, img, scale, 0, 58, "the selected row's corner", th.Hover)
+		pixelAt(t, img, scale, 150, 87, "the selected row", th.Hover)
+		pixelAt(t, img, scale, 150, 88, "the line under the last row", th.Hover)
+		pixelAt(t, img, scale, 150, 89, "what is under the table", th.Bg)
+	}
+}
+
+// A marked row has a line of 2 dp around its cells, with round corners, and no fill.
+func TestMarkedRow(t *testing.T) {
+	for _, tokens := range []theme.Tokens{theme.Dark, theme.Light} {
+		th := NewTheme(tokens, shaper)
+		own := color.NRGBA{R: 0x22, G: 0x22, B: 0x22, A: 0xff}
+		for _, scale := range []int{1, 2} {
+			size := image.Pt(200, 100).Mul(scale)
+			tab := &Table{Cols: []Col{{}}, SortBy: -1, List: List{Selected: -1, Marked: func(i int) bool { return i == 1 }}}
+			w := kittest.New(t, size, float32(scale), func(gtx layout.Context) {
+				paint.Fill(gtx.Ops, th.Bg)
+				tab.Layout(gtx, th, 3, func(gtx layout.Context, _, _ int, _ RowState) layout.Dimensions { return layout.Dimensions{} })
+			})
+			img := goldentest.Render(t, w.Ops(), size)
+			// The second row is from 30 to 60: its line at 30, the mark from 31 to 60.
+			pixelAt(t, img, scale, 100, 30, "the line above the marked row", th.Hover)
+			pixelAt(t, img, scale, 100, 31, "the mark's top", th.Muted)
+			pixelAt(t, img, scale, 100, 32, "the mark's top, second line", th.Muted)
+			pixelAt(t, img, scale, 100, 33, "inside the mark", th.Bg)
+			pixelAt(t, img, scale, 100, 45, "the middle of the marked row", th.Bg)
+			pixelAt(t, img, scale, 0, 45, "the mark's left side", th.Muted)
+			pixelAt(t, img, scale, 1, 45, "the mark's left side, second line", th.Muted)
+			pixelAt(t, img, scale, 2, 45, "inside the mark's left side", th.Bg)
+			pixelAt(t, img, scale, 199, 45, "the mark's right side", th.Muted)
+			pixelAt(t, img, scale, 100, 59, "the mark's bottom", th.Muted)
+			pixelAt(t, img, scale, 100, 60, "the line under the marked row", th.Hover)
+			pixelAt(t, img, scale, 0, 31, "the mark's corner, which is round", th.Bg)
+			pixelAt(t, img, scale, 100, 15, "a row that isn't marked", th.Bg)
+			pixelAt(t, img, scale, 0, 15, "its left edge", th.Bg)
+
+			tab.MarkColour = own
+			w.Frame()
+			pixelAt(t, goldentest.Render(t, w.Ops(), size), scale, 100, 31, "the mark in a colour of the caller's", own)
+		}
 	}
 }
 

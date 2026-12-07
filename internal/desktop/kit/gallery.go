@@ -334,13 +334,13 @@ func (g *GalleryPage) tips() layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions { return g.rows(gtx, rows) }
 }
 
-// icons is the page with every icon, each in a cell of 44 dp: those drawn in a box of 24 in the sizes the
+// icons is the page with every icon, each in a cell of 40 dp: those drawn in a box of 24 in the sizes the
 // kit draws them in, and those drawn in a box of 28 (the chart types and the rail's) at 28 dp, the one size
 // they are for.
 func (g *GalleryPage) icons() layout.Widget {
 	cell := func(ic *icons.Icon, size unit.Dp) layout.Widget {
 		return func(gtx layout.Context) layout.Dimensions {
-			cell := image.Pt(gtx.Dp(44), gtx.Dp(size))
+			cell := image.Pt(gtx.Dp(40), gtx.Dp(size))
 			defer op.Offset(image.Pt((cell.X-gtx.Dp(size))/2, 0)).Push(gtx.Ops).Pop()
 			ic.Draw(gtx, size, g.th.Text)
 			return layout.Dimensions{Size: cell}
