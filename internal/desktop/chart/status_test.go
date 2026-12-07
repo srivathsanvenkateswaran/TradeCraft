@@ -5,6 +5,7 @@ import (
 	"math"
 	"slices"
 	"testing"
+	"time"
 	"unsafe"
 
 	"gioui.org/font"
@@ -169,5 +170,112 @@ func TestLegendTitleShowsWithoutPrices(t *testing.T) {
 	// corner at the same scale, and cuts them off at the same area.
 	if f := &c.last; f.ratio != priced.ratio || f.legendArea() != priced.legendArea() || f.legendArea().Empty() {
 		t.Fatalf("ratio %v, legend area %v; with prices %v, %v", f.ratio, f.legendArea(), priced.ratio, priced.legendArea())
+	}
+}
+
+// An empty chart keeps its title, as TradingView's legend does while a symbol loads, for a symbol that
+// doesn't exist and for an interval without data (measurements file, section 14.1). It has no axes.
+func TestEmptyChartShowsItsTitle(t *testing.T) {
+	const title = "X · 1h · TEST"
+	for _, tc := range []struct {
+		name string
+		set  func(c *Chart)
+		want Status
+	}{
+		{"no bars", func(c *Chart) { c.SetSeries(&Data{Symbol: "TEST:X", Tf: "1h"}) }, NoBars},
+		{"nothing to show", func(c *Chart) {
+			c.SetSeries(&Data{Symbol: "TEST:X", Tf: "1h", Bars: testBars(1)})
+			c.SetType(Renko)
+		}, NothingToShow},
+	} {
+		c := New(shaper, Dark)
+		tc.set(c)
+		var r input.Router
+		var ops op.Ops
+		layoutFrame(c, &r, &ops)
+		if c.Status() != tc.want {
+			t.Fatalf("%s: status %v", tc.name, c.Status())
+		}
+		if !showsText(c, &ops, title, 13, font.SemiBold) {
+			t.Errorf("%s: no title", tc.name)
+		}
+		if showsText(c, &ops, "100.00", fontSize, font.Normal) {
+			t.Errorf("%s: an axis label is drawn", tc.name)
+		}
+	}
+	// Without data there is nothing to name.
+	c := New(shaper, Dark)
+	var r input.Router
+	var ops op.Ops
+	layoutFrame(c, &r, &ops)
+	if c.Status() != NoData || showsText(c, &ops, " · ", 13, font.SemiBold) {
+		t.Errorf("without data: status %v", c.Status())
+	}
+}
+
+// While Loading is on, the legend has TradingView's three dots after it, whose opacity changes, so the
+// chart asks for a frame a little later. Without it, it asks for none.
+func TestLoadingDots(t *testing.T) {
+	c := New(shaper, Dark)
+	c.SetSeries(&Data{Symbol: "TEST:X", Tf: "1h"})
+	var r input.Router
+	var ops op.Ops
+	at := time.Date(2026, 1, 5, 12, 0, 0, 0, time.UTC)
+	frame := func() opsDump {
+		gtx := testContext()
+		gtx.Now = at
+		layoutIn(c, &r, &ops, gtx)
+		return dump(&ops)
+	}
+	still := frame()
+	if _, due := r.WakeupTime(); due {
+		t.Fatal("an empty chart that isn't loading asks for a frame")
+	}
+	c.Loading = true
+	first := frame()
+	if first.sum == still.sum {
+		t.Fatal("no dots")
+	}
+	if when, due := r.WakeupTime(); !due || !when.Equal(at.Add(loadingFrame)) {
+		t.Fatalf("the next frame is due at %v (%v), want %v", when, due, at.Add(loadingFrame))
+	}
+	at = at.Add(400 * time.Millisecond)
+	if frame().sum == first.sum {
+		t.Error("the dots look the same 400 ms later")
+	}
+	r.WakeupTime() // reading it clears it
+	c.Loading = false
+	if frame().sum != still.sum {
+		t.Error("the dots stay after the load")
+	}
+	if _, due := r.WakeupTime(); due {
+		t.Error("a frame is asked for after the load")
+	}
+}
+
+// loadingAlpha follows TradingView's keyframes: 1 at 0 %, 0.2 at 30 %, 0.4 at 60 %, 1 at 100 % of a
+// second, after the dot's delay; before it, 1.
+func TestLoadingAlpha(t *testing.T) {
+	ms := time.Millisecond
+	for _, tc := range []struct {
+		since, delay time.Duration
+		want         float64
+	}{
+		{0, 100 * ms, 1},
+		{99 * ms, 100 * ms, 1},
+		{100 * ms, 100 * ms, 1},
+		{400 * ms, 100 * ms, 0.2},
+		{700 * ms, 100 * ms, 0.4},
+		{1100 * ms, 100 * ms, 1},
+		{1400 * ms, 100 * ms, 0.2},
+		{750 * ms, 450 * ms, 0.2},
+	} {
+		if got := loadingAlpha(tc.since, tc.delay); math.Abs(got-tc.want) > 1e-6 {
+			t.Errorf("%v after the start with a delay of %v: %v, want %v", tc.since, tc.delay, got, tc.want)
+		}
+	}
+	// Between two keyframes it eases from one to the other.
+	if a := loadingAlpha(250*ms, 100*ms); a <= 0.2 || a >= 1 {
+		t.Errorf("half way to 30 %%: %v", a)
 	}
 }

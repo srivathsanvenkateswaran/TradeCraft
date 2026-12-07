@@ -3,11 +3,15 @@ package chart
 import (
 	"image"
 	"image/color"
+	"math"
 	"strings"
+	"time"
 
 	"gioui.org/font"
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/op/clip"
+	"gioui.org/op/paint"
 	"gioui.org/unit"
 
 	"tradecraft/internal/desktop/chart/scale"
@@ -45,9 +49,11 @@ func (c *Chart) legendTitleOnly(gtx layout.Context, f *frame) {
 	c.drawLegend(gtx, f, []legendRow{{[]legendPart{c.legendTitlePart()}}})
 }
 
-// drawLegend draws rows at the legend's place.
+// drawLegend draws rows at the legend's place, and while Loading the dots after the prices, or after the
+// title when there are none.
 func (c *Chart) drawLegend(gtx layout.Context, f *frame, rows []legendRow) {
 	defer clip.Rect(f.legendArea()).Push(gtx.Ops).Pop()
+	dotsRow := min(1, len(rows)-1)
 	for i, row := range rows {
 		x, y, h := f.px(legendX), f.px(legendY+legendRowH*float64(i)), f.px(legendRowH)
 		for _, p := range row.parts {
@@ -55,7 +61,75 @@ func (c *Chart) drawLegend(gtx layout.Context, f *frame, rows []legendRow) {
 			drawAt(gtx.Ops, call, image.Pt(x, y+(h-size.Y)/2))
 			x += size.X + gtx.Dp(p.gapAfter)
 		}
+		if i == dotsRow && c.Loading {
+			c.loadingDots(gtx, f, x, y+h/2)
+		}
 	}
+}
+
+// The loading dots, from TradingView's legend (measurements file, section 14.3): three 4 dp circles 3 dp
+// apart, 4 dp after the text, each pulsing in opacity once a second from its own delay.
+const (
+	loadingGap   = 4.0
+	loadingDot   = 4.0
+	loadingPitch = 7.0
+	// loadingFrame is how often the dots are drawn anew: 25 times a second is smooth for a pulse that
+	// slow, and half the frames of the display's rate.
+	loadingFrame = 40 * time.Millisecond
+)
+
+// loadingDelays is when each dot starts to pulse after the dots appear.
+var loadingDelays = [3]time.Duration{100 * time.Millisecond, 300 * time.Millisecond, 450 * time.Millisecond}
+
+// loadingDots draws the dots from x on, centred on y, as they are at the frame's time, and asks for the
+// frame that moves them on.
+func (c *Chart) loadingDots(gtx layout.Context, f *frame, x, y int) {
+	if c.loadingSince.IsZero() {
+		c.loadingSince = gtx.Now
+	}
+	since := gtx.Now.Sub(c.loadingSince)
+	d := f.px(loadingDot)
+	x += f.px(loadingGap)
+	for i, delay := range loadingDelays {
+		col := c.Theme.LoadingDots
+		col.A = uint8(math.Round(255 * loadingAlpha(since, delay)))
+		x0 := x + f.px(loadingPitch*float64(i))
+		r := image.Rect(x0, y-d/2, x0+d, y-d/2+d)
+		paint.FillShape(gtx.Ops, c.Theme.onBg(col), clip.Ellipse(r).Op(gtx.Ops))
+	}
+	gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(loadingFrame)})
+}
+
+// loadingAlpha is a dot's opacity since after the dots appeared, for a dot that starts after delay: the
+// keyframes 0 % 1, 30 % 0.2, 60 % 0.4, 100 % 1 of a second, each step eased with CSS's ease. Before its
+// delay a dot is opaque, as CSS draws an element whose animation hasn't started.
+func loadingAlpha(since, delay time.Duration) float64 {
+	if since < delay {
+		return 1
+	}
+	p := float64((since-delay)%time.Second) / float64(time.Second)
+	keys := [...]struct{ at, v float64 }{{0, 1}, {0.3, 0.2}, {0.6, 0.4}, {1, 1}}
+	for i := 1; i < len(keys); i++ {
+		if a, b := keys[i-1], keys[i]; p <= b.at {
+			return a.v + (b.v-a.v)*cssEase((p-a.at)/(b.at-a.at))
+		}
+	}
+	return 1
+}
+
+// cssEase is CSS's ease, cubic-bezier(0.25, 0.1, 0.25, 1), at progress x from 0 to 1.
+func cssEase(x float64) float64 {
+	bez := func(t, p1, p2 float64) float64 { u := 1 - t; return 3*u*u*t*p1 + 3*u*t*t*p2 + t*t*t }
+	// The curve's x grows with t, so halving finds the t of x.
+	lo, hi := 0.0, 1.0
+	for range 30 {
+		if m := (lo + hi) / 2; bez(m, 0.25, 0.25) < x {
+			lo = m
+		} else {
+			hi = m
+		}
+	}
+	return bez((lo+hi)/2, 0.1, 1)
 }
 
 // legendArea is the part of the chart the legend can cover, in device pixels. It is never over an axis,

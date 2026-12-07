@@ -61,12 +61,17 @@ type fakeData struct {
 	blocked chan error
 	// answerTf, when set, is the timeframe Candles says it returned; "-" is none.
 	answerTf string
+	// symbolAs, when set, is the symbol Candles says it returned: the id it resolved the asked one to.
+	symbolAs string
 }
 
 func (f *fakeData) Candles(ctx context.Context, symbol, tf string, limit int) (series.Chart, error) {
 	f.mu.Lock()
 	f.candles = append(f.candles, candleCall{symbol, tf, limit})
 	blocked, err, bars := f.blocked, f.err, f.bars
+	if f.symbolAs != "" {
+		symbol = f.symbolAs
+	}
 	switch f.answerTf {
 	case "":
 	case "-":
@@ -178,7 +183,8 @@ func openTestShell(t *testing.T, stateJSON string, prefs *memPrefs, size image.P
 }
 
 // waitForLoad waits until the shell's latest load has woken the window, and lays out the frame that wakes
-// it. A wake from an earlier load that was replaced doesn't count.
+// it. A wake from an earlier load that was replaced doesn't count. The load is over when nothing is
+// pending before the frame: its result is then waiting, and the frame takes it.
 func waitForLoad(t *testing.T, s *Shell, w *kittest.Window, f *fakeData) {
 	t.Helper()
 	for {
@@ -187,8 +193,9 @@ func waitForLoad(t *testing.T, s *Shell, w *kittest.Window, f *fakeData) {
 		case <-time.After(5 * time.Second):
 			t.Fatal("the load didn't wake the window")
 		}
+		done := s.loads.Pending() == ""
 		w.Frame()
-		if s.loads.Pending() == "" && s.chart.Data() != nil {
+		if done {
 			return
 		}
 	}
@@ -368,7 +375,8 @@ func TestCloseCancelsTheLoad(t *testing.T) {
 	}
 	time.Sleep(10 * time.Millisecond) // for the load's goroutine to hand in what it got
 	ts.w.Frame()
-	if d := ts.chart.Data(); d != nil && d.Tf == "1h" {
+	// The chart shows the asked-for title while it loads, but no bars of the cancelled load.
+	if d := ts.chart.Data(); d != nil && d.Tf == "1h" && len(d.Bars) > 0 {
 		t.Error("the cancelled load reached the chart")
 	}
 }

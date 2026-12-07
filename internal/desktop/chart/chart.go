@@ -63,8 +63,12 @@ type Chart struct {
 	// Shortcuts is whether the chart reads ⌥L, ⌥P, ⌥I and ⌥R itself. New sets it; the shell clears it and
 	// calls the methods below for the chart that is active.
 	Shortcuts bool
+	// Loading draws TradingView's three loading dots after the legend while the app loads new bars, and
+	// asks for the frames that make them pulse. The app sets it; the chart draws what it has meanwhile.
+	Loading bool
 
-	status Status // see Status
+	status       Status    // see Status
+	loadingSince time.Time // the frame's time when Loading was first seen on, zero while it is off
 
 	shaper *text.Shaper
 	now    func() time.Time // see SetClock

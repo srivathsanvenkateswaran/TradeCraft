@@ -17,6 +17,7 @@ type Theme struct {
 	Crosshair, CrosshairLabel                              color.NRGBA // #9598a1, #131722 in both themes (Lightweight Charts' defaults)
 	PercentBase                                            color.NRGBA // the line at the price that Percent and Indexed measure from: #b2b5be in both themes (Lightweight Charts' default)
 	BaselineMiddle                                         color.NRGBA // the dotted line in the middle of a Baseline chart: #8c8c8c in both themes, as on TradingView
+	LoadingDots                                            color.NRGBA // the legend's loading dots: TradingView's --color-default-gray, #8c8c8c dark and #707070 light
 	VolumeAlpha                                            uint8       // 0x73
 	AreaTop, AreaBottom                                    color.NRGBA // rgba(41,98,255,0.35), rgba(41,98,255,0.02)
 	BaseTopFill1, BaseTopFill2, BaseBotFill1, BaseBotFill2 color.NRGBA // rgba(8,153,129,0.25), (…,0.02), rgba(242,54,69,0.02), (…,0.25)
@@ -35,6 +36,7 @@ func ThemeFor(t theme.Tokens) Theme {
 		CrosshairLabel: theme.Hex("#131722"),
 		PercentBase:    theme.Hex("#b2b5be"),
 		BaselineMiddle: theme.Hex("#8c8c8c"),
+		LoadingDots:    loadingDotsColour(t),
 		VolumeAlpha:    0x73,
 		AreaTop:        theme.RGBA(41, 98, 255, 0.35),
 		AreaBottom:     theme.RGBA(41, 98, 255, 0.02),
@@ -45,6 +47,14 @@ func ThemeFor(t theme.Tokens) Theme {
 		Font:           font.Font{Typeface: fonts.Typeface},
 		SmallWeight:    font.Normal,
 	}
+}
+
+// loadingDotsColour is the colour of the legend's loading dots in the theme (measurements file, section 14.3).
+func loadingDotsColour(t theme.Tokens) color.NRGBA {
+	if t.Name == "light" {
+		return theme.Hex("#707070")
+	}
+	return theme.Hex("#8c8c8c")
 }
 
 // onBg is what to paint c with over the theme's background. The theme has the browser's colours,

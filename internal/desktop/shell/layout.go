@@ -50,6 +50,7 @@ func (s *Shell) layoutRegions(gtx layout.Context) {
 	t := op.Offset(r.chart.Min).Push(gtx.Ops)
 	s.chart.Layout(cgtx)
 	t.Pop()
+	s.layoutMessage(gtx)
 	roundTopCorners(gtx.Ops, r.chart, gtx.Dp(chartRadius), pageColor(s.th.Tokens))
 }
 

@@ -480,6 +480,46 @@ The same numbers as at 1440 × 900 (sections 2, 6.1, 9 and 11): every region has
 
 ---
 
+## 14. Chart area messages
+
+2026-12-07, 17:12–17:20 UTC. Chrome through the Playwright tools, viewport **1280 × 800** CSS px, pixel ratio 1, not signed in. States brought up by URL (`/chart/?symbol=NASDAQ%3AZZQQXY` for a symbol that doesn't exist, `?symbol=ECONOMICS%3AUSGDP&interval=1` for a symbol with no data on the interval), by typing a symbol on the chart and pressing Enter (a load with a chart on screen), and by loading the page with a `MutationObserver`-style poll every 40 ms (a load with nothing on screen). Measured in dark, then in light after the main menu's "Dark theme" row, then switched back. Rectangles are `getBoundingClientRect`; colours are `getComputedStyle` or pixels of a CSS-scale screenshot, read and then deleted. Values are dark / light where they differ.
+
+### 14.1 What the chart shows in each state
+
+| State | Chart area | Legend | Seen |
+|---|---|---|---|
+| Loading, with a chart on screen | The old chart stays as it was, axes, legend and all, until the new bars arrive (60 ms after Enter the header said MSFT and the chart still drew AAPL; at 210 ms it drew MSFT). No spinner, no text, no dimming | Three loading dots (14.3) after the values while the series loads | px, CSS, beh |
+| Loading, nothing on screen yet | Empty pane colour: no axes, no grid, no text, no spinner | Title row with the requested id and interval ("NASDAQ:MSFT · 3M"), each value "∅" ("O∅ H∅ L∅ C∅ ∅ (∅%)"), then the three dots | px, CSS |
+| Symbol doesn't exist | Empty pane, no axes, no grid; the message card (14.2) in the middle | Title kept ("NASDAQ:ZZQQXY · 3M"), values "∅", a red pill "Invalid symbol" after the title: fill #f23645 in both themes, white 12px text, 18 high, radius 100px | CSS, px |
+| No data on the interval | Empty pane; the card: title "Interval is not supported", a sentence, a button "Switch to a 12M" | Title kept ("United States GDP · 1 · World Bank"), values "∅", a red "!" mark | CSS, px |
+| Page can't reach the data at all (the data socket refused) | Its page-loading spinner ("space loader") in the middle of the chart, which stays: 64 × 64, a 52 px ring 1 px #303030, a 27 px planet and a 15 px satellite #f2f2f2 (dark) spinning in 0.9 s. It is the page's boot spinner, not a symbol load's | No legend | CSS, beh |
+| Offline after the page loaded | A page-wide banner above the header ("You're offline…", 30 high); the chart on screen stays | Unchanged | px |
+
+The legend keeps the symbol's title on an empty chart in every case: while loading, for a symbol that doesn't exist and for an interval without data.
+
+### 14.2 The message card (`[data-name="error-card"]`)
+
+| Part | Value | Seen |
+|---|---|---|
+| Where | centred in the pane less the price scale and the time axis: in a 874 × 719 chart, centred in its 822 × 691 top-left part (`errorCardRendererContainer`); the card's centre was (467, 387.5) | CSS |
+| Card | padding 12; content `max-width: 640px`, `text-align: center`, a column | CSS |
+| Icon | 120 × 120 picture (TradingView's artwork, a different one per case), margin-bottom 12, colour #b8b8b8 / #000000; hidden below 440 px of height | CSS |
+| Title | 18px, weight 600, line height 24, margin-bottom 12; #b8b8b8 / #000000 | CSS |
+| Text | 16px, weight 400, line height 24, wraps at the 640 width, each line centred; #b8b8b8 / #000000 | CSS |
+| Button | margin-top 20; 34 high, padding 0 11, radius 8, 16px text: fill #f2f2f2 text #000000 (dark) / fill #222222 text #ffffff (light) | CSS |
+| Sentences | "This symbol doesn't exist" / "Try picking another one for your analysis, and you'll see the data here." / button "Change symbol"; "Interval is not supported" / "Intervals less than 12M are not supported for this symbol. Please change the interval to any available one." / button "Switch to a 12M" | CSS |
+
+### 14.3 Loading dots in the legend (`.loader-quatTGAC`)
+
+| Part | Value | Seen |
+|---|---|---|
+| Place | after the legend's values, margin-left 4, padding-right 4; 22 × 4 box, vertically in the middle of the 24 high row (y 56 in the row 46 to 70) | CSS |
+| Dots | three 4 × 4 circles, 3 apart (7 px pitch); #8c8c8c (dark) / #707070 (light), `--color-default-gray` | CSS |
+| Animation | opacity, 1 s, `ease`, infinite; keyframes 0 % 1, 30 % 0.2, 60 % 0.4, 100 % 1; the three start 0.1 s, 0.3 s and 0.45 s after the dots appear | CSS |
+| Timing | shown from the start of a load to the bars' arrival: about 1 s for MSFT 3M, up to 2.9 s after a symbol change | beh |
+
+---
+
 ## Not seen
 
 - Toast notifications.

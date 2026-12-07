@@ -18,11 +18,10 @@
 package shell
 
 import (
-	"context"
 	"image"
 	"runtime"
-	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"gioui.org/f32"
@@ -30,19 +29,10 @@ import (
 	"gioui.org/text"
 
 	"tradecraft/internal/desktop/chart"
-	"tradecraft/internal/desktop/chart/scale"
 	"tradecraft/internal/desktop/fonts"
 	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/desktop/loader"
 	"tradecraft/internal/desktop/theme"
-	"tradecraft/internal/series"
-)
-
-// What the first chart is until the shell reads the state (Task 22): the browser's defaults.
-const (
-	defaultSymbol = "BINANCE:BTCUSDT"
-	defaultTf     = "1D"
-	defaultBars   = 3000
 )
 
 // loadTimeout bounds one chart load; 50 pages of 1m bars take 10 to 15 s.
@@ -65,13 +55,22 @@ type Config struct {
 type Shell struct {
 	cfg Config
 
-	th    *kit.Theme
-	host  kit.Host
-	focus kit.FocusSet // every text field of the window is laid out with it (Tasks 23 to 27)
-	chart *chart.Chart
+	shaper *text.Shaper
+	th     *kit.Theme // the state's theme; a theme switch makes a new one with the same Host
+	host   kit.Host
+	focus  kit.FocusSet // every text field of the window is laid out with it (Tasks 23 to 27)
+	chart  *chart.Chart
 
-	loads   loader.Loader[*chart.Data]
-	loadErr error // why the last load failed; Task 22 shows it
+	// shown is the view of the state as the window shows it, as of the last sync; synced is whether
+	// there was one. dirty is set by the state's subscription and read in the next frame.
+	shown       view
+	synced      bool
+	dirty       atomic.Bool
+	unsubscribe func()
+
+	loads   loader.Loader[*loaded]
+	asked   loadKey // what the latest load asked for
+	loadErr error   // why the latest load failed, which the chart area says
 
 	prefs   *prefsKeeper
 	regions regions // of the last Layout
@@ -105,16 +104,16 @@ func New(cfg Config) *Shell {
 	s := &Shell{cfg: cfg, prefs: openPrefs(cfg.Prefs)}
 	// Only the bundled Inter: the same text on every platform and in a browser, which can't read the
 	// system's fonts.
-	shaper := text.NewShaper(text.NoSystemFonts(), text.WithCollection(fonts.Collection()))
-	s.th = kit.NewTheme(theme.Dark, shaper)
-	s.th.Host = &s.host
-	s.chart = chart.New(shaper, chart.ThemeFor(theme.Dark))
+	s.shaper = text.NewShaper(text.NoSystemFonts(), text.WithCollection(fonts.Collection()))
+	s.chart = chart.New(s.shaper, chart.ThemeFor(theme.Dark))
 	s.chart.SetClock(cfg.Now)
 	// The shell reads ⌥L, ⌥P, ⌥I and ⌥R itself (Task 23), so that they don't fire while a text field has
 	// the keyboard.
 	s.chart.Shortcuts = false
 	s.loads.Timeout, s.loads.Wake = loadTimeout, cfg.Wake
-	s.load(defaultSymbol, defaultTf, defaultBars)
+	// Changes made elsewhere (a browser tab, the CLI) reach the window at its next frame.
+	s.unsubscribe = cfg.State.Subscribe(s.stateChanged)
+	s.sync() // the theme, and the first load
 	return s
 }
 
@@ -122,7 +121,11 @@ func New(cfg Config) *Shell {
 func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	size := gtx.Constraints.Max
 	s.regions = regionsOf(gtx, size)
+	if s.dirty.Load() {
+		s.sync()
+	}
 	s.applyLoad()
+	s.chart.Loading = s.loads.Pending() != ""
 	s.applyPinches()
 	content := gtx
 	if s.host.Modal() {
@@ -161,47 +164,12 @@ func (s *Shell) applyPinches() {
 	}
 }
 
-// Close cancels the load in flight and saves the preferences. It doesn't close the State: whoever made it
-// does. Calling it again does nothing.
+// Close cancels the load in flight, stops listening to the state and saves the preferences. It doesn't
+// close the State: whoever made it does. Calling it again does nothing.
 func (s *Shell) Close() {
 	s.closeOnce.Do(func() {
+		s.unsubscribe()
 		s.loads.Stop()
 		s.prefs.close()
 	})
-}
-
-// load starts loading bars of symbol on tf. The load before it is cancelled and its result dropped. The
-// chart gets a copy of the bars (see chart.SetSeries), because Data may hand out its cache's.
-func (s *Shell) load(symbol, tf string, bars int) {
-	data, now := s.cfg.Data, s.cfg.Now
-	s.loads.Start(symbol+" "+tf, func(ctx context.Context) (*chart.Data, error) {
-		ch, err := data.Candles(ctx, symbol, tf, bars)
-		if err != nil {
-			return nil, err
-		}
-		// The chart's timeframe is what came back, or what was asked for if that says nothing usable.
-		t, perr := series.ParseTf(ch.Tf)
-		if perr != nil {
-			ch.Tf = tf
-			t, _ = series.ParseTf(tf)
-		}
-		intraday := t.Seconds < 86400
-		return &chart.Data{
-			Symbol: ch.Symbol, Tf: ch.Tf, Provider: ch.Provider, Bars: slices.Clone(ch.Candles),
-			Shift: scale.Shift(intraday, now()),
-			Time:  scale.TimeFormat{TimeVisible: intraday, SecondsVisible: t.Seconds < 60},
-		}, nil
-	})
-}
-
-// applyLoad shows the latest load's result once it has arrived.
-func (s *Shell) applyLoad() {
-	r, ok := s.loads.Take()
-	if !ok {
-		return
-	}
-	if s.loadErr = r.Err; r.Err != nil {
-		return
-	}
-	s.chart.SetSeries(r.Val)
 }
