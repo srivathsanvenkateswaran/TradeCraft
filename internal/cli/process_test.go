@@ -358,7 +358,7 @@ func TestProcessMCPFromForeignFolder(t *testing.T) {
 
 	text, isErr := s.tool("health", map[string]any{})
 	var h map[string]any
-	if isErr || json.Unmarshal([]byte(text), &h) != nil || !sameDir(fmt.Sprint(h["root"]), checkout) {
+	if isErr || json.Unmarshal([]byte(text), &h) != nil || !instance.SameDir(fmt.Sprint(h["root"]), checkout) {
 		t.Fatalf("health: %s; want root %s", text, checkout)
 	}
 	text, isErr = s.tool("compute_indicator", map[string]any{"indicator": "custom:logger", "symbol": "BTCUSDT", "last": 2})

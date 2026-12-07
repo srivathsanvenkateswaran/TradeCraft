@@ -6,11 +6,16 @@ package filelock
 
 import (
 	"errors"
+	"fmt"
 	"os"
 )
 
 // ErrLocked is TryLock's error when the lock is held.
 var ErrLocked = errors.New("filelock: another process holds the lock")
+
+// ErrNoLocks is the error of Lock and TryLock on a file system without locks, as some network drives
+// are.
+var ErrNoLocks = errors.New("filelock: the file system has no file locks")
 
 // Lock creates path if needed and waits until this process holds an exclusive lock on it. The
 // returned func releases it. Two Locks on the same path exclude each other within one process too.
@@ -27,6 +32,9 @@ func open(path string, lock func(*os.File) error) (unlock func(), err error) {
 	}
 	if err := lock(f); err != nil {
 		f.Close()
+		if noLocks(err) {
+			err = fmt.Errorf("%w: %w", ErrNoLocks, err)
+		}
 		return nil, err
 	}
 	return func() {

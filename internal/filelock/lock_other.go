@@ -9,4 +9,6 @@ func lock(f *os.File) error { return nil }
 
 func tryLock(f *os.File) error { return nil }
 
+func noLocks(err error) bool { return false }
+
 func unlockFile(f *os.File) {}

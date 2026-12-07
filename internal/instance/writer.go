@@ -1,8 +1,10 @@
 package instance
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"sync"
@@ -20,6 +22,9 @@ const (
 	startWait = 2 * time.Second       // how long Acquire gives a holder to announce itself or to finish
 	pollEvery = 50 * time.Millisecond // how often the lock and the record are looked at meanwhile
 )
+
+// probeWait is how long an app without the lock gets to answer. Tests shorten it.
+var probeWait = 2 * time.Second
 
 // Held is the error of Acquire and TryAcquire when the data folder has a writer.
 type Held struct {
@@ -66,35 +71,54 @@ func Acquire(dataDir string) (*Writer, error) {
 }
 
 // TryAcquire is Acquire without the wait, for a caller that has its own.
+//
+// Builds from before the lock only write the record. So when the lock is free but the record's pid is
+// alive, TryAcquire asks the record's URL, for up to two seconds. If that is a TradeCraft on this
+// folder, or if it doesn't answer in time, the folder has a writer. Otherwise the record was left by a
+// crash and its pid has gone to another program.
 func TryAcquire(dataDir string) (*Writer, error) {
 	if err := os.MkdirAll(dataDir, 0o755); err != nil {
 		return nil, err
 	}
-	file := filepath.Join(dataDir, LockFile)
-	unlock, err := filelock.TryLock(file)
+	unlock, err := filelock.TryLock(filepath.Join(dataDir, LockFile))
 	if errors.Is(err, filelock.ErrLocked) {
 		info, ok := Holder(dataDir, 0)
 		return nil, &Held{Info: info, Known: ok, dataDir: dataDir}
 	}
 	if err != nil {
-		return nil, fmt.Errorf("locking %s: %w", file, err)
+		return nil, lockError(dataDir, err)
 	}
-	// A record that is here now was left by a crash. Its pid may belong to another program by now, and
-	// then Holder would take the record for ours until Announce.
-	os.Remove(Path(dataDir))
+	if info, ok := Read(dataDir); ok && Alive(info.PID) {
+		if serves, err := Serves(context.Background(), info.URL, dataDir, probeWait); serves || err != nil {
+			unlock()
+			return nil, &Held{Info: info, Known: true, dataDir: dataDir}
+		}
+	}
+	// Left here, a crashed app's record would be Holder's answer until Announce.
+	if err := removeFile(Path(dataDir)); err != nil {
+		log.Printf("couldn't remove the record of an earlier TradeCraft: %v", err)
+	}
 	w := &Writer{dataDir: dataDir, unlock: unlock}
 	writers.Store(w, struct{}{})
 	return w, nil
 }
 
-// Announce records how to reach this process, for the others that find the lock held. info.PID must
-// be this process's.
+func lockError(dataDir string, err error) error {
+	if errors.Is(err, filelock.ErrNoLocks) {
+		return fmt.Errorf("the file system of %s has no file locks, which TradeCraft needs to keep two processes from writing there at once. Move the data folder to another disk (%w)", dataDir, err)
+	}
+	return fmt.Errorf("locking %s: %w", filepath.Join(dataDir, LockFile), err)
+}
+
+// Announce records how to reach this process, for the others that find the lock held. It fills in
+// info.PID.
 func (w *Writer) Announce(info Info) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.unlock == nil {
 		return errors.New("this process has given up the data folder")
 	}
+	info.PID = os.Getpid()
 	return Write(w.dataDir, info)
 }
 
@@ -105,7 +129,9 @@ func (w *Writer) Release() {
 	if w.unlock == nil {
 		return
 	}
-	Remove(w.dataDir, os.Getpid())
+	if err := Remove(w.dataDir, os.Getpid()); err != nil {
+		log.Printf("couldn't remove this process's record: %v", err)
+	}
 	w.unlock()
 	w.unlock = nil
 	writers.Delete(w)

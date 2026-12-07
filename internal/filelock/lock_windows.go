@@ -3,6 +3,7 @@
 package filelock
 
 import (
+	"errors"
 	"os"
 
 	"golang.org/x/sys/windows"
@@ -16,6 +17,10 @@ func tryLock(f *os.File) error {
 		return ErrLocked
 	}
 	return err
+}
+
+func noLocks(err error) bool {
+	return errors.Is(err, errors.ErrUnsupported) || err == windows.ERROR_INVALID_FUNCTION
 }
 
 // lockFileEx locks the file's first byte, which needn't exist.

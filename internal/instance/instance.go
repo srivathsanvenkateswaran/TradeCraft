@@ -9,9 +9,12 @@ package instance
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 // File is the running-app file's name in the data folder.
@@ -60,8 +63,24 @@ func Read(dataDir string) (Info, bool) {
 
 // Remove deletes the file when it is still pid's (a second app on the same folder may have
 // replaced it).
-func Remove(dataDir string, pid int) {
+func Remove(dataDir string, pid int) error {
 	if info, ok := Read(dataDir); ok && info.PID == pid {
-		os.Remove(Path(dataDir))
+		return removeFile(Path(dataDir))
+	}
+	return nil
+}
+
+// removeFile deletes file if it is there. Windows refuses while another process reads the file, which
+// takes a moment, so removeFile tries for a fifth of a second.
+func removeFile(file string) error {
+	for try := 1; ; try++ {
+		err := os.Remove(file)
+		if err == nil || errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if try == 10 {
+			return err
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }

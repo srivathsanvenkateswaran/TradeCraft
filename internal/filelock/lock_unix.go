@@ -3,6 +3,7 @@
 package filelock
 
 import (
+	"errors"
 	"os"
 
 	"golang.org/x/sys/unix"
@@ -17,6 +18,9 @@ func tryLock(f *os.File) error {
 	}
 	return err
 }
+
+// noLocks: errors.ErrUnsupported is ENOTSUP, EOPNOTSUPP and ENOSYS.
+func noLocks(err error) bool { return errors.Is(err, errors.ErrUnsupported) || err == unix.ENOLCK }
 
 func flock(f *os.File, how int) error {
 	for {
