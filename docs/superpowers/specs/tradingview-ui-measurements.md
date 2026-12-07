@@ -241,6 +241,89 @@ Common button facts (CSS):
 | Gaps | none between adjacent buttons; groups split by the 9px separators |
 | Tooltips | see §1.4 (text = the label in this table, below the button, 500 ms) |
 
+### 2.1 Header: the controls 1b builds
+
+2026-12-07, 18:04–18:55 UTC. Chrome through the Playwright tools, viewport **1280 × 800** and **600 × 800** CSS px, pixel ratio 1, not signed in, BTCUSDT on 1D, candles. Dark first, light after the main menu's "Dark theme" row, then back. Four intervals were starred to see the buttons and unstarred again; the page was left as it was found (dark, BTCUSDT, 1D, candles, nothing starred). **CSS** is `getComputedStyle` and `getBoundingClientRect`; **rule** is a rule of the page's style sheets, read through `document.styleSheets` (for states that can't be held while reading), with its custom properties resolved on `:root` in each theme; **beh** is hovering, clicking or typing. Values are dark / light.
+
+| Element (selector) | State | Property | Value | Seen |
+|---|---|---|---|---|
+| Header (`.layout__area--top`) | | rectangle | 52, 0, 1228 × 38; no padding, no line | CSS |
+| Main menu button (first `button`) | rest | box, content | 52 × 38; a 28 × 28 picture at 12, 5 (three lines when not signed in, the account's picture of 28 × 28 with radius 50% when signed in: rule `.userPic`) | CSS, rule |
+| | hover, pressed | fill | `::before` inset 2 px, radius 6 px, #222222 / #f2f2f2 | CSS |
+| | menu open | fill | `::before` inset 0, no radius: the whole 52 × 38, #222222 / #f2f2f2 | CSS |
+| | | tooltip | none | beh |
+| Symbol button (`#header-toolbar-symbol-search`) | rest | box | 128 × 28 at 56, 5 (width 128 and margin 0 4 px by rule); radius 14 px; fill #303030 / #ebebeb (`--color-container-fill-primary-neutral-light`) | CSS, rule |
+| | | content | the ticker only, no magnifier: 600 14px/18px, tabular figures, #b8b8b8 / #000000, 12 px from the left edge; cut off with an 18 px fade. The right 34 px hold "Switch data type", a 32 × 28 action of TradingView's own | CSS |
+| | hover | fill | #464646 / #dbdbdb (`…-neutral-normal`) | CSS, rule |
+| | pressed | fill | as at rest (rule `:active`) | rule |
+| | | tooltip | "Symbol search", no keys; 107 × 24 at 66, 37: centred under the pill, 4 px below it | beh |
+| Separator (`.separatorWrap`) | | box | 9 × 38 with padding 0 4 px; the line 1 × 22 at y 8, #303030 / #ebebeb | CSS |
+| Interval button, starred (`#header-toolbar-intervals button[role=radio]`) | rest | box | its text + 2 × 6 px wide ("30s" 36.5, "5m" 32.7, "1h" 28.8, "W" 25.4, "D" 22.0), 38 high, no gap to the next; text 400 14px, #b8b8b8 / #000000 | CSS |
+| | hover, pressed | fill | `::before` inset 2 px, radius 6 px, #222222 / #f2f2f2; text unchanged; transition `background-color 0.06s` | CSS |
+| | current | fill | the same shape in #303030 / #ebebeb; text unchanged | CSS |
+| | current, hover | fill | #464646 / #dbdbdb | rule |
+| | | label | "30s", "5m", "1h", and "D", "W", "M" for one day, week, month; "3M" for three months | beh |
+| | | tooltip | the interval in words ("30 seconds", "1 day"), centred under the button at y 42 | beh |
+| | | order | by length, shortest first, whatever the order of starring | beh |
+| Extra interval button | | when | the interval on screen, when it isn't starred, has a button after the starred ones. It stays there after a starred one is chosen, until another unstarred one replaces it; it is gone after a reload | beh |
+| Interval menu button, with starred intervals | rest | box | 24 × 38; a chevron of 8 × 4 with 8 px at its sides; tooltip "Chart interval" | CSS |
+| | menu open | fill | the whole 24 × 38, #222222 / #f2f2f2, and the chevron upside down | CSS, px |
+| Interval menu button, nothing starred | | box | the current interval's label with padding 0 10 px ("D": 37 wide, the group's least width); tooltip the interval in words | CSS |
+| TradingView's starting set | | | nothing starred | beh |
+
+### 2.2 Header narrower than its content
+
+| What | Value | Seen |
+|---|---|---|
+| Items | none is removed. Buttons with a label (Indicators, Alert, Replay) lose the label first; the right group then follows the left one | beh at 1280, 1000, 800, 600, 420 |
+| Scrolling | the content keeps its width (1239 px at 600) and moves sideways: by a horizontal wheel, 1 px per px; a vertical wheel does nothing | beh |
+| Arrows | while the pointer is over the header, a 24 × 38 button at each edge that has more behind it (the left one from x 52). Fill #707070 at 60% / #131313 at 60%; a white arrow in a 10 × 20 box. A click moved the content from 120 to its end at 526 | CSS, beh |
+| Main menu button | stays at the left | beh |
+| Chart | keeps the width the panels leave it: 544 at 600 (the side panel is hidden there) | CSS |
+
+### 2.3 Interval menu, beyond §4.2
+
+| Part | Value | Seen |
+|---|---|---|
+| Place | its left edge at the left edge of the button that opened it (358.4 with four starred intervals); from y 0 because it is higher than the window | CSS |
+| Card | 195.65 wide (least 140), padding 6 px 0, rows 6 px inside it | CSS |
+| Row | 32 high; text 14px/18px, 8 px from the row's left edge, the interval in words ("5 minutes", "1 day") | CSS |
+| Star | a 24 × 24 button with radius 4 px, 6 px from the row's right edge, an 18 px icon. Unstarred: an outline, #8c8c8c / #707070, shown only while the row is hovered. Starred: filled, #f2f2f2 / #222222, always shown. On the current row #000000 / #ffffff. Under the pointer its box is #464646 / #dbdbdb, on the current row rgba(99,99,99,0.4) | CSS |
+| Star tooltip | "Add to favorites" / "Remove from favorites", above the star, 4 px from it | beh |
+| Starring | works without an account; the menu stays open; the header gets or loses the button at once | beh |
+| A click on a row | changes the interval and closes the menu | beh |
+| Section title | 24 high, 11px/16px capitals, letter-spacing 0.4 px, #8c8c8c / #707070, 8 px from the row's left edge; an 18 px chevron at the right folds the section | CSS |
+| Line between sections | 13 high, 1 px in its middle, as wide as the rows, #303030 / #ebebeb | CSS |
+| Default minutes | 1, 3, 5, 15, 30, 45. The 2 and 10 of §4.2 carry a "Remove" button: they were custom intervals of that browser profile | CSS |
+
+### 2.4 Main menu
+
+| Part | Value | Seen |
+|---|---|---|
+| Place | 260 wide (least 260, most 320) at x 53, y 0: to the right of its button, from the window's top | CSS, rule |
+| Card | padding 6 px 0; rows 248 wide, 6 px inside it; the menu surface of §1.4 | CSS |
+| Content, not signed in | TradingView's wordmark (34 high), a line, Home, Help, What's new, a line, Dark theme (switch), Drawings panel (switch), Language, Keyboard shortcuts (⌘ /), Get desktop app, a line, Log in, Join now | CSS |
+| Row | 40 high, radius 6 px, fill #222222 / #f2f2f2 under the pointer; a 28 × 28 icon box 4 px from the row's left edge; text 14px/18px starting 36 px from it | CSS |
+| Switch | 38 × 20, its right edge 8 px from the row's; thumb 14 at 3, 3 (off) or 21, 3 (on). On, in the dark theme: track #f2f2f2, thumb #222222. Off, in the light theme: track #9c9c9c, thumb #ffffff. These are its only two states | CSS |
+| A click on Dark theme | switches the theme and leaves the menu open | beh |
+| Line | 13 high, 1 px, #303030 / #ebebeb | CSS |
+
+### 2.5 A number alone in the change-interval box
+
+Typed on the chart at 1280 × 800 (beh; the hint under the field is quoted).
+
+| Typed | Field | Hint |
+|---|---|---|
+| 1, 5, 7, 45, 59, 61, 90, 100 | as typed | "1 minute", "5 minutes", … "61 minutes", "90 minutes", "100 minutes" |
+| 60, 120, 240, 720 | as typed | "1 hour", "2 hours", "4 hours", "12 hours" |
+| 1440 | 1440 | "24 hours" (not "1 day") |
+| 1441, 2880, 10080, 43200 | as typed | "Not applicable" |
+| 5.5 | 5.5 | "Not applicable" |
+| 1d, 2w, 4h, 30s | 1D, 2W, 4H, 30S | "1 day", "2 weeks", "4 hours", "30 seconds" |
+| 1m, 1M, 3M | 1M, 1M, 3M | "1 month", "1 month", "3 months": the field writes capitals, so a typed m is months and minutes are a number alone |
+
+So a number alone is minutes from 1 to 1440, said as hours when it is a whole number of them. `normalizeTf` follows that; it keeps a small m as minutes for the state's own strings ("5m") and for page addresses, and Task 27's field decides whether it writes capitals first.
+
 ---
 
 ## 3. Symbol search dialog
@@ -539,6 +622,7 @@ The legend keeps the symbol's title on an empty chart in every case: while loadi
 - Toggle "off" in the dark theme.
 - Keyboard focus ring on toolbar buttons.
 - A rendered scrollbar thumb (scrollbars are overlay and appear only while scrolling; tokens in §1.2).
-- Favourites in the Indicators dialog and interval favourites beyond the current one (needs a signed-in account).
+- Favourites in the Indicators dialog (needs a signed-in account). Interval favourites were seen without one: section 2.1.
+- Where the interval menu sits under its button when it fits in the window (it never did: it is 1,290 px high), and the main menu button with an account's picture.
 - Whether seconds/tick intervals and Volume footprint / TPO need a paid plan (not clicked).
 - Panel resizing by drag.

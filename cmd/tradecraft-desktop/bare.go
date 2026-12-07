@@ -30,6 +30,7 @@ import (
 	"tradecraft/internal/desktop/fonts"
 	"tradecraft/internal/desktop/loader"
 	"tradecraft/internal/desktop/pinch"
+	"tradecraft/internal/desktop/shell"
 	"tradecraft/internal/desktop/theme"
 	"tradecraft/internal/providers"
 	"tradecraft/internal/series"
@@ -284,11 +285,6 @@ func (u *ui) applyPinches() {
 	}
 }
 
-var (
-	colWhite  = color.NRGBA{255, 255, 255, 255}
-	colAccent = theme.Hex("#2962ff")
-)
-
 func (u *ui) layout(gtx layout.Context) {
 	for i := range u.tfButtons {
 		b := &u.tfButtons[i]
@@ -366,7 +362,7 @@ func (u *ui) toolbar(gtx layout.Context) layout.Dimensions {
 	paint.FillShape(gtx.Ops, u.theme.Bg, clip.Rect{Max: size}.Op())
 	paint.FillShape(gtx.Ops, u.theme.Border, clip.Rect{Min: image.Pt(0, h-max(1, gtx.Dp(1))), Max: size}.Op())
 	x := gtx.Dp(10)
-	logo(gtx, image.Pt(x, (h-gtx.Dp(22))/2), gtx.Dp(22))
+	shell.Logo(gtx, image.Pt(x, (h-gtx.Dp(22))/2), gtx.Dp(22))
 	x += gtx.Dp(22) + gtx.Dp(10)
 	tick := u.symbol
 	if k := strings.IndexByte(tick, ':'); k >= 0 {
@@ -430,17 +426,4 @@ func (u *ui) label(gtx layout.Context, s string, size unit.Sp, col color.NRGBA, 
 	f := u.theme.Font
 	f.Weight = w
 	return widget.Label{MaxLines: 1}.Layout(gtx, u.shaper, f, size, s, mat).Size
-}
-
-// logo is docs/BRAND.md's mark: a T whose stem is a candlestick, white on a #2962ff tile.
-func logo(gtx layout.Context, at image.Point, size int) {
-	s := float32(size) / 32
-	r := func(x, y, w, h, rad float32) clip.RRect {
-		rr := int(rad * s)
-		return clip.RRect{Rect: image.Rect(at.X+int(x*s), at.Y+int(y*s), at.X+int((x+w)*s), at.Y+int((y+h)*s)), NW: rr, NE: rr, SW: rr, SE: rr}
-	}
-	paint.FillShape(gtx.Ops, colAccent, r(0, 0, 32, 32, 7).Op(gtx.Ops))
-	paint.FillShape(gtx.Ops, colWhite, r(6, 6, 20, 4.5, 1.5).Op(gtx.Ops))
-	paint.FillShape(gtx.Ops, colWhite, r(15, 9, 2, 18, 1).Op(gtx.Ops))
-	paint.FillShape(gtx.Ops, colWhite, r(12, 14, 8, 8, 1.5).Op(gtx.Ops))
 }

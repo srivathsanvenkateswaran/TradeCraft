@@ -1,0 +1,482 @@
+package shell
+
+import (
+	"context"
+	"image"
+	"image/color"
+	"math"
+	"slices"
+	"strings"
+	"sync/atomic"
+
+	"gioui.org/f32"
+	"gioui.org/font"
+	"gioui.org/io/event"
+	"gioui.org/io/pointer"
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/op/clip"
+	"gioui.org/op/paint"
+	"gioui.org/unit"
+
+	"tradecraft/internal/desktop/kit"
+	"tradecraft/internal/desktop/theme"
+)
+
+// The header's lengths in dp, measured on tradingview.com (measurements file, sections 2 and 2.1 to 2.4).
+// TradingView's px are the shell's dp.
+const (
+	// menuButtonWidth is the main menu's button, as high as the header; markSize is the picture in it,
+	// which on TradingView is the account's.
+	menuButtonWidth = 52
+	markSize        = 28
+	// A button's fill under the pointer is barInset inside its box, with corners of barRadius. Buttons
+	// touch, so two fills are 4 apart.
+	barInset  = 2
+	barRadius = 6
+	// The symbol button is a pill of symbolWidth × symbolHeight with symbolMargin at its sides and its
+	// text symbolPad inside it.
+	symbolWidth  = 128
+	symbolHeight = 28
+	symbolMargin = 4
+	symbolPad    = 12
+	// A separator is separatorWidth wide with a line of 1 × separatorLine in its middle.
+	separatorWidth = 9
+	separatorLine  = 22
+	// An interval's button has tfPad at each side of its label. The button that opens the interval menu
+	// is moreWidth wide with a chevron of chevronWidth × chevronHeight, or, when no interval is starred,
+	// the current interval with tfAlonePad at each side.
+	tfPad         = 6
+	tfAlonePad    = 10
+	moreWidth     = 24
+	chevronWidth  = 8
+	chevronHeight = 4
+	// scrollWidth is an arrow at the edge of a header that is wider than the window.
+	scrollWidth = 24
+	// The data sources' dot is statusDot across, in the middle of a box of statusWidth at the right end.
+	// TradingView has nothing like it; the box is as wide as one of its icon buttons.
+	statusWidth = 38
+	statusDot   = 9
+)
+
+// helpURL is what Help opens: the README, as today's browser version's Help does.
+const helpURL = "https://github.com/srivathsanvenkateswaran/TradeCraft#readme"
+
+// headerColours are the header's colours the theme has no token for, as measured: TradingView's
+// container-fill-primary-neutral-light and -normal, its switch and its scroll arrows.
+type headerColours struct {
+	pill, pillHover          color.NRGBA // the symbol button and the current interval's button; under the pointer
+	switchTrack, switchThumb color.NRGBA // the Dark theme switch, which is on in the dark theme only
+	pickedStarHover          color.NRGBA // under a star on the picked row
+	scrollFill               color.NRGBA // an arrow's ground, over the header
+}
+
+func headerColoursOf(name string) headerColours {
+	if name == theme.Light.Name {
+		return headerColours{
+			pill: theme.Hex("#ebebeb"), pillHover: theme.Hex("#dbdbdb"),
+			switchTrack: theme.Hex("#9c9c9c"), switchThumb: theme.Hex("#ffffff"),
+			pickedStarHover: theme.RGBA(99, 99, 99, 0.4), scrollFill: theme.RGBA(19, 19, 19, 0.6),
+		}
+	}
+	return headerColours{
+		pill: theme.Hex("#303030"), pillHover: theme.Hex("#464646"),
+		switchTrack: theme.Hex("#f2f2f2"), switchThumb: theme.Hex("#222222"),
+		pickedStarHover: theme.RGBA(99, 99, 99, 0.4), scrollFill: theme.RGBA(112, 112, 112, 0.6),
+	}
+}
+
+// amber is the status dot while some data source fails, as in today's browser version.
+var amber = theme.Hex("#f7a600")
+
+// header is the top bar: the main menu's button, which stays at the left, and after it the symbol, the
+// intervals and, at the right end, the data sources' dot. What comes in later stages isn't there and
+// leaves no gap.
+type header struct {
+	menu, symbol, more, dot kit.Area
+	left, right             kit.Area // the arrows of a header wider than the window
+
+	tfs      map[string]*tfButton // by interval; a button keeps its place in memory while it is shown or not
+	shownTfs []*tfButton          // of the last layout, left to right
+	// extra is the last interval chosen that isn't starred. It has a button after the starred ones until
+	// another takes its place, as on tradingview.com, which forgets it when the page is loaded again.
+	extra string
+
+	scroll, most int  // how far the content is moved to the left, and how far it can be, in px
+	over         bool // the pointer is over the header right of the menu's button; also the handler's tag
+
+	moreTf   string // the interval the menu's button says while nothing is starred
+	onSymbol func() // what a click on the symbol button does: Task 26's symbol search
+
+	sources atomic.Pointer[sourceStatus]
+}
+
+// tfButton is an interval's button in the header.
+type tfButton struct {
+	tf    string
+	area  kit.Area
+	width int // of the last layout, in px
+}
+
+// sourceLevel is what the data sources' dot says.
+type sourceLevel uint8
+
+const (
+	sourcesUnknown sourceLevel = iota // not asked yet
+	sourcesOK
+	sourcesFailing // some fail, and fallbacks are in use
+	sourcesDown    // they couldn't be asked
+)
+
+// sourceStatus is the data sources' state and the dot's tooltip.
+type sourceStatus struct {
+	level sourceLevel
+	tip   string
+}
+
+// status is the data sources' state as of the last load that ended.
+func (h *header) status() sourceStatus {
+	if st := h.sources.Load(); st != nil {
+		return *st
+	}
+	return sourceStatus{sourcesUnknown, "Checking the data sources"}
+}
+
+// statusOf is what Data.Sources' answer means. The sentences are today's browser version's.
+func statusOf(sources map[string]Source, err error) sourceStatus {
+	if err != nil {
+		return sourceStatus{sourcesDown, "The data sources aren't responding."}
+	}
+	var failing []string
+	for name, src := range sources {
+		if !src.OK {
+			failing = append(failing, name)
+		}
+	}
+	if len(failing) == 0 {
+		return sourceStatus{sourcesOK, "All data sources responding"}
+	}
+	slices.Sort(failing)
+	return sourceStatus{sourcesFailing, "Some sources are failing (" + strings.Join(failing, ", ") + "); fallbacks are in use."}
+}
+
+// checkSources asks the data sources how they are and keeps the answer for the dot. A load calls it when
+// it ends, on its own goroutine: the browser asks every 60 s, which here would be a frame a minute in an
+// idle window. The load's wake shows the answer.
+func (s *Shell) checkSources(ctx context.Context) {
+	if ctx.Err() != nil { // the load was replaced or the window closed
+		return
+	}
+	st := statusOf(s.cfg.Data.Sources(ctx))
+	if ctx.Err() == nil {
+		s.header.sources.Store(&st)
+	}
+}
+
+// statusColour is the dot's colour.
+func (s *Shell) statusColour() color.NRGBA {
+	switch s.header.status().level {
+	case sourcesOK:
+		return s.th.Up
+	case sourcesFailing:
+		return amber
+	case sourcesDown:
+		return s.th.Down
+	}
+	return s.th.Muted
+}
+
+// tfButtons is the header's interval buttons for the state on screen: the starred ones in the order of
+// their length, then the extra one.
+func (s *Shell) tfButtons() []*tfButton {
+	h := &s.header
+	favs := s.favourites()
+	// The interval on screen has a button, whoever chose it: a row of the menu, the change-interval box
+	// or a browser tab.
+	if !slices.Contains(favs, s.shown.TF) {
+		h.extra = s.shown.TF
+	}
+	if h.tfs == nil {
+		h.tfs = map[string]*tfButton{}
+	}
+	shown := h.shownTfs[:0]
+	add := func(tf string) {
+		b := h.tfs[tf]
+		if b == nil {
+			b = &tfButton{tf: tf}
+			b.area.Label, b.area.Tip = tfLabel(tf), kit.Tip{Name: tfName(tf)}
+			h.tfs[tf] = b
+		}
+		b.area.On = tf == s.shown.TF
+		shown = append(shown, b)
+	}
+	for _, tf := range favs {
+		add(tf)
+	}
+	if h.extra != "" && !slices.Contains(favs, h.extra) && len(favs) > 0 {
+		add(h.extra)
+	}
+	h.shownTfs = shown
+	return shown
+}
+
+// headerEvents does what the clicks and the wheel on the header ask for, before it is drawn.
+func (s *Shell) headerEvents(gtx layout.Context) {
+	h := &s.header
+	for h.menu.Clicked(gtx) {
+		s.toggleMainMenu()
+	}
+	for h.symbol.Clicked(gtx) {
+		if h.onSymbol != nil {
+			h.onSymbol()
+		}
+	}
+	for h.more.Clicked(gtx) {
+		s.toggleTfMenu()
+	}
+	picked := ""
+	for _, b := range h.shownTfs {
+		for b.area.Clicked(gtx) {
+			picked = b.tf
+		}
+	}
+	if picked != "" {
+		s.setTf(picked)
+	}
+	// An arrow moves the header by what shows of it between the arrows.
+	page := max(1, s.regions.header.Dx()-gtx.Dp(menuButtonWidth)-2*gtx.Dp(scrollWidth))
+	for h.left.Clicked(gtx) {
+		h.scroll -= page
+	}
+	for h.right.Clicked(gtx) {
+		h.scroll += page
+	}
+	if !gtx.Enabled() {
+		h.over = false
+		return
+	}
+	for {
+		ev, ok := gtx.Event(pointer.Filter{
+			Target: &h.over, Kinds: pointer.Enter | pointer.Leave | pointer.Cancel | pointer.Scroll,
+			ScrollX: pointer.ScrollRange{Min: -h.scroll, Max: h.most - h.scroll},
+		})
+		if !ok {
+			break
+		}
+		e, ok := ev.(pointer.Event)
+		if !ok {
+			continue
+		}
+		switch e.Kind {
+		case pointer.Enter:
+			h.over = true
+		case pointer.Leave, pointer.Cancel:
+			h.over = false
+		case pointer.Scroll:
+			h.scroll += int(math.Round(float64(e.Scroll.X)))
+		}
+	}
+}
+
+// layoutHeader draws the header in r, which is at the window's top left.
+//
+// Narrower than its content it does what tradingview.com's does: nothing is left out, the content moves
+// sideways with the wheel, and while the pointer is over it an arrow at each edge that has more behind it
+// moves it by a page. The main menu's button stays where it is.
+func (s *Shell) layoutHeader(gtx layout.Context, r image.Rectangle) {
+	h, th := &s.header, s.th
+	paint.FillShape(gtx.Ops, th.Bg, clip.Rect(r).Op())
+	s.headerEvents(gtx)
+	if r.Empty() {
+		return
+	}
+	defer clip.Rect(r).Push(gtx.Ops).Pop()
+	cols := headerColoursOf(th.Name)
+	height := r.Dy()
+	dp := gtx.Dp
+	bold := *th
+	bold.Font.Weight = font.SemiBold
+
+	// The main menu's button.
+	menuW := min(dp(menuButtonWidth), r.Dx())
+	menuRect := image.Rect(0, 0, menuW, height)
+	h.menu.Label, h.menu.Open = "Main menu", s.host.IsOpen(&s.mainMenu.popup)
+	barFill(gtx, th, menuRect, &h.menu, false, cols)
+	mark := dp(markSize)
+	Logo(gtx, image.Pt((menuW-mark)/2, (height-mark)/2), mark)
+	h.menu.Layout(gtx, th, menuRect.Size(), barRadius)
+
+	// Where the rest is, from the content's left edge.
+	room := r.Dx() - menuW
+	buttons := s.tfButtons()
+	symbolX := dp(symbolMargin)
+	x := symbolX + dp(symbolWidth) + dp(symbolMargin)
+	separatorX := x
+	x += dp(separatorWidth)
+	tfX := x
+	for _, b := range buttons {
+		b.width = th.Measure(gtx, b.area.Label, kit.Roomy).X + 2*dp(tfPad)
+		x += b.width
+	}
+	moreX, moreW := x, dp(moreWidth)
+	h.more.Open = s.host.IsOpen(&s.tfMenu.popup)
+	if len(buttons) == 0 {
+		// Nothing is starred: the button says the interval on screen.
+		if h.moreTf != s.shown.TF || h.more.Label == "" {
+			h.moreTf = s.shown.TF
+			h.more.Label, h.more.Tip = tfLabel(s.shown.TF), kit.Tip{Name: tfName(s.shown.TF)}
+		}
+		moreW = th.Measure(gtx, h.more.Label, kit.Roomy).X + 2*dp(tfAlonePad)
+	} else {
+		h.more.Label, h.more.Tip = "", kit.Tip{Name: "Chart interval"}
+	}
+	x += moreW
+	content := x + dp(statusWidth)
+	h.most = max(0, content-room)
+	h.scroll = max(0, min(h.scroll, h.most))
+	statusX := max(room, content) - dp(statusWidth)
+
+	strip := image.Rect(menuW, 0, r.Dx(), height)
+	defer clip.Rect(strip).Push(gtx.Ops).Pop()
+	moved := op.Offset(image.Pt(menuW-h.scroll, 0)).Push(gtx.Ops)
+	at := func(x, y int, draw func()) {
+		t := op.Offset(image.Pt(x, y)).Push(gtx.Ops)
+		draw()
+		t.Pop()
+	}
+
+	// The symbol.
+	pill := image.Pt(dp(symbolWidth), dp(symbolHeight))
+	at(symbolX, (height-pill.Y)/2, func() {
+		name := ticker(s.shown.Symbol)
+		h.symbol.Label, h.symbol.Tip = name, kit.Tip{Name: "Symbol search"}
+		fill := cols.pill
+		if h.symbol.Hovered() && !h.symbol.Pressed() { // pressed, TradingView's has the fill it has at rest
+			fill = cols.pillHover
+		}
+		kit.Fill(gtx, image.Rectangle{Max: pill}, pill.Y/2, fill)
+		lgtx := gtx
+		lgtx.Constraints = layout.Constraints{Max: image.Pt(max(0, pill.X-2*dp(symbolPad)), pill.Y)}
+		line := bold.Measure(gtx, "", kit.Roomy).Y
+		t := op.Offset(image.Pt(dp(symbolPad), (pill.Y-line)/2)).Push(gtx.Ops)
+		bold.Label(lgtx, name, kit.Roomy, th.Text)
+		t.Pop()
+		h.symbol.Layout(gtx, th, pill, symbolHeight/2)
+	})
+
+	// The separator.
+	line := image.Rect(0, 0, max(1, dp(1)), dp(separatorLine))
+	paint.FillShape(gtx.Ops, th.Border, clip.Rect(line.Add(image.Pt(separatorX+(dp(separatorWidth)-line.Dx())/2, (height-line.Dy())/2))).Op())
+
+	// The intervals, and the button that opens their menu.
+	x = tfX
+	for _, b := range buttons {
+		w := b.width
+		at(x, 0, func() {
+			box := image.Rect(0, 0, w, height)
+			barFill(gtx, th, box, &b.area, b.area.On, cols)
+			barLabel(gtx, th, box, b.area.Label)
+			b.area.Layout(gtx, th, box.Size(), barRadius)
+		})
+		x += w
+	}
+	at(moreX, 0, func() {
+		box := image.Rect(0, 0, moreW, height)
+		barFill(gtx, th, box, &h.more, false, cols)
+		if h.more.Label != "" {
+			barLabel(gtx, th, box, h.more.Label)
+		} else {
+			chevron(gtx, box, h.more.Open, th.Text)
+		}
+		h.more.Layout(gtx, th, box.Size(), barRadius)
+	})
+
+	// The data sources' dot.
+	at(statusX, 0, func() {
+		st := h.status()
+		h.dot.Label, h.dot.Tip = "Data sources", kit.Tip{Name: st.tip}
+		d := dp(statusDot)
+		box := image.Pt(dp(statusWidth), height)
+		kit.Fill(gtx, image.Rectangle{Max: image.Pt(d, d)}.Add(image.Pt((box.X-d)/2, (height-d)/2)), (d+1)/2, s.statusColour())
+		h.dot.Layout(gtx, th, box, barRadius)
+	})
+	moved.Pop()
+
+	// The arrows, over the content's edges.
+	h.left.Label, h.right.Label = "Scroll left", "Scroll right"
+	arrow := image.Pt(dp(scrollWidth), height)
+	if h.over && h.scroll > 0 {
+		at(menuW, 0, func() { scrollArrow(gtx, th, &h.left, arrow, -1, cols.scrollFill) })
+	}
+	if h.over && h.scroll < h.most {
+		at(r.Dx()-arrow.X, 0, func() { scrollArrow(gtx, th, &h.right, arrow, 1, cols.scrollFill) })
+	}
+	// What says that the pointer is over the header, and takes the wheel, is on top of the buttons and
+	// the arrows and lets everything through to them.
+	if gtx.Enabled() {
+		pass := pointer.PassOp{}.Push(gtx.Ops)
+		over := clip.Rect(strip).Push(gtx.Ops)
+		event.Op(gtx.Ops, &h.over)
+		over.Pop()
+		pass.Pop()
+	}
+}
+
+// barFill draws what is behind a header button in box: nothing; the fill under the pointer; the whole box
+// while its menu is open; or, for the interval on screen (on), the symbol button's fill, which is a step
+// stronger under the pointer as that one's is.
+func barFill(gtx layout.Context, th *kit.Theme, box image.Rectangle, a *kit.Area, on bool, cols headerColours) {
+	inner, radius := box.Inset(gtx.Dp(barInset)), gtx.Dp(barRadius)
+	switch {
+	case a.Open:
+		paint.FillShape(gtx.Ops, th.Hover, clip.Rect(box).Op())
+	case on && a.Hovered():
+		kit.Fill(gtx, inner, radius, cols.pillHover)
+	case on:
+		kit.Fill(gtx, inner, radius, cols.pill)
+	case a.Hovered():
+		kit.Fill(gtx, inner, radius, th.Hover)
+	}
+}
+
+// barLabel draws a header button's text in the middle of box.
+func barLabel(gtx layout.Context, th *kit.Theme, box image.Rectangle, text string) {
+	size := th.Measure(gtx, text, kit.Roomy)
+	defer op.Offset(image.Pt(box.Min.X+(box.Dx()-size.X)/2, box.Min.Y+(box.Dy()-size.Y)/2)).Push(gtx.Ops).Pop()
+	gtx.Constraints = layout.Constraints{Max: size}
+	th.Label(gtx, text, kit.Roomy, th.Text)
+}
+
+// chevron draws the mark of a button that opens a menu in the middle of box: a V, upside down while the
+// menu is open.
+func chevron(gtx layout.Context, box image.Rectangle, open bool, col color.NRGBA) {
+	w, h := float32(gtx.Dp(chevronWidth)), float32(gtx.Dp(chevronHeight))
+	left, top := float32(box.Min.X)+(float32(box.Dx())-w)/2, float32(box.Min.Y)+(float32(box.Dy())-h)/2
+	tip, ends := top+h, top
+	if open {
+		tip, ends = top, top+h
+	}
+	stroke(gtx, col, 1.2, f32.Pt(left, ends), f32.Pt(left+w/2, tip), f32.Pt(left+w, ends))
+}
+
+// stroke draws a line through pts, width dp wide, with round ends and joins.
+func stroke(gtx layout.Context, col color.NRGBA, width unit.Dp, pts ...f32.Point) {
+	var p clip.Path
+	p.Begin(gtx.Ops)
+	p.MoveTo(pts[0])
+	for _, pt := range pts[1:] {
+		p.LineTo(pt)
+	}
+	paint.FillShape(gtx.Ops, col, clip.Stroke{Path: p.End(), Width: max(1, float32(width)*gtx.Metric.PxPerDp)}.Op())
+}
+
+// scrollArrow draws an arrow button of size at the origin, pointing left (dir -1) or right (1).
+func scrollArrow(gtx layout.Context, th *kit.Theme, a *kit.Area, size image.Point, dir float32, fill color.NRGBA) {
+	paint.FillShape(gtx.Ops, fill, clip.Rect{Max: size}.Op())
+	// TradingView's arrow is 10 × 20 of which the stroke is about 5 × 10, in white in both themes.
+	w, h := float32(gtx.Dp(5)), float32(gtx.Dp(10))
+	cx, cy := float32(size.X)/2, float32(size.Y)/2
+	stroke(gtx, color.NRGBA{R: 255, G: 255, B: 255, A: 255}, 1.5,
+		f32.Pt(cx-dir*w/2, cy-h/2), f32.Pt(cx+dir*w/2, cy), f32.Pt(cx-dir*w/2, cy+h/2))
+	a.Layout(gtx, th, size, 0)
+}

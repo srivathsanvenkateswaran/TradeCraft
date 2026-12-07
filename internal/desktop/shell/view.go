@@ -70,6 +70,9 @@ type view struct {
 	Volume     bool
 	Bars       int
 	UTC        bool
+	// Favourites is the starred intervals, when the settings have a list of them (HasFavourites).
+	Favourites    []string
+	HasFavourites bool
 }
 
 // viewOf is the view of s. It shares nothing with s, so it may be kept after State.View returns.
@@ -113,6 +116,7 @@ func viewOf(s *state.State) view {
 		}
 		v.UTC = st.UTC != nil && *st.UTC
 	}
+	v.Favourites, v.HasFavourites = favouritesOf(s.Settings)
 	return v
 }
 

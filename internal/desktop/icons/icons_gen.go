@@ -200,6 +200,18 @@ var (
 		20.9, 14,
 		20.2499, 14.0189, 19.6675, 14.4072, 19.4, 15,
 	}}
+	Star = &Icon{box: 24, stroke: 1.6, verbs: "MLLLLLLLLLZ", coords: []float32{
+		12, 4.1,
+		14.29, 9.54,
+		20.18, 10.04,
+		15.71, 13.91,
+		17.05, 19.66,
+		12, 16.6,
+		6.95, 19.66,
+		8.29, 13.91,
+		3.82, 10.04,
+		9.71, 9.54,
+	}}
 	Trash = &Icon{box: 24, stroke: 1.6, verbs: "MLMLLLMLCLCLMLML", coords: []float32{
 		4, 7,
 		20, 7,
@@ -240,5 +252,6 @@ var all = []struct {
 	{"Plus", Plus},
 	{"Search", Search},
 	{"Settings", Settings},
+	{"Star", Star},
 	{"Trash", Trash},
 }

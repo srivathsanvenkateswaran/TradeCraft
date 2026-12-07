@@ -88,6 +88,10 @@ type Shell struct {
 
 	keys keys // keys.go
 
+	header   header   // header.go
+	tfMenu   tfMenu   // intervals.go
+	mainMenu mainMenu // mainmenu.go
+
 	closeOnce sync.Once
 }
 

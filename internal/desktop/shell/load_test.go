@@ -132,7 +132,7 @@ func TestFailedLoadSaysWhy(t *testing.T) {
 	ts.data.mu.Unlock()
 	ts.setTf("4h")
 	waitForLoad(t, ts.Shell, ts.w, ts.data)
-	if texts := ts.w.Texts(); len(texts) != 0 {
+	if texts := ts.chartTexts(); len(texts) != 0 {
 		t.Errorf("a message over a chart with bars: %v", texts)
 	}
 }
@@ -150,8 +150,8 @@ func TestLoadingShowsTheDots(t *testing.T) {
 	ts.data.mu.Unlock()
 	ts.setSymbol("US:SLOW")
 	ts.w.Frame()
-	if !ts.chart.Loading || ts.chart.Data().Symbol != "BINANCE:BTCUSDT" || len(ts.w.Texts()) != 0 {
-		t.Errorf("while loading: dots %v, chart %s, texts %v", ts.chart.Loading, ts.chart.Data().Symbol, ts.w.Texts())
+	if !ts.chart.Loading || ts.chart.Data().Symbol != "BINANCE:BTCUSDT" || len(ts.chartTexts()) != 0 {
+		t.Errorf("while loading: dots %v, chart %s, texts %v", ts.chart.Loading, ts.chart.Data().Symbol, ts.chartTexts())
 	}
 	if _, due := ts.w.Wakeup(); !due {
 		t.Error("no frame is asked for while the dots pulse")
@@ -177,8 +177,8 @@ func TestLoadingShowsTheDots(t *testing.T) {
 	ts.data.mu.Unlock()
 	ts.setSymbol("US:SLOW")
 	ts.w.Frame()
-	if !ts.chart.Loading || ts.chart.Data().Symbol != "US:SLOW" || len(ts.w.Texts()) != 0 {
-		t.Errorf("loading from empty: dots %v, chart %s, texts %v", ts.chart.Loading, ts.chart.Data().Symbol, ts.w.Texts())
+	if !ts.chart.Loading || ts.chart.Data().Symbol != "US:SLOW" || len(ts.chartTexts()) != 0 {
+		t.Errorf("loading from empty: dots %v, chart %s, texts %v", ts.chart.Loading, ts.chart.Data().Symbol, ts.chartTexts())
 	}
 }
 
@@ -381,7 +381,7 @@ func TestNoMessageWhileLoadingFromEmpty(t *testing.T) {
 		ts.setSymbol(fmt.Sprintf("X:OK%d", i))
 		for range 50 {
 			ts.w.Frame()
-			if texts := ts.w.Texts(); len(texts) != 0 {
+			if texts := ts.chartTexts(); len(texts) != 0 {
 				t.Fatalf("round %d: %v while loading", i, texts)
 			}
 			if len(ts.chart.Data().Bars) > 0 {

@@ -37,13 +37,16 @@ func regionsOf(gtx layout.Context, size image.Point) regions {
 // gives the tokens TradingView's values.
 func pageColor(t theme.Tokens) color.NRGBA { return t.Border }
 
-// layoutRegions draws the regions as s.regions has them. Until Task 24 the header is an empty strip.
+// layoutRegions draws the regions as s.regions has them.
 //
 // The chart is laid out in every frame, also when its rectangle is empty or a message covers it: its
 // Status changes only in its Layout, and what the shell shows over it is read from Status after that.
 func (s *Shell) layoutRegions(gtx layout.Context) {
 	r := s.regions
-	paint.FillShape(gtx.Ops, s.th.Bg, clip.Rect(r.header).Op())
+	// The menus' clicks first: what they change shows in this frame's header and chart.
+	s.mainMenuEvents(gtx)
+	s.tfMenuEvents(gtx)
+	s.layoutHeader(gtx, r.header)
 	paint.FillShape(gtx.Ops, pageColor(s.th.Tokens), clip.Rect(r.gap).Op())
 	cgtx := gtx
 	cgtx.Constraints = layout.Exact(r.chart.Size())

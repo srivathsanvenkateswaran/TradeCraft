@@ -61,6 +61,16 @@ type fakeData struct {
 	answerTf string
 	// symbolAs, when set, is the symbol Candles says it returned: the id it resolved the asked one to.
 	symbolAs string
+	// sources and sourcesErr are what Sources returns.
+	sources    map[string]Source
+	sourcesErr error
+}
+
+// setSources sets what Sources returns from now on.
+func (f *fakeData) setSources(m map[string]Source, err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.sources, f.sourcesErr = m, err
 }
 
 func (f *fakeData) Candles(ctx context.Context, symbol, tf string, limit int) (series.Chart, error) {
@@ -93,7 +103,11 @@ func (f *fakeData) Resolve(_ context.Context, raw string) (string, error) {
 	return raw, nil
 }
 func (f *fakeData) Quotes(context.Context, []string) (map[string]Quote, error) { return nil, nil }
-func (f *fakeData) Sources(context.Context) (map[string]Source, error)         { return nil, nil }
+func (f *fakeData) Sources(context.Context) (map[string]Source, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.sources, f.sourcesErr
+}
 
 // calls is what Candles was asked for so far.
 func (f *fakeData) calls() []candleCall {
@@ -142,6 +156,18 @@ type testShell struct {
 	mem   *memPrefs // the PrefsStore
 	// under, when set, is laid out in every frame before the shell, under it: a test's own widgets.
 	under func(gtx layout.Context)
+}
+
+// chartTexts is the labels of the last frame over the chart: the chart area's message, when there is one.
+// The header's are left out.
+func (ts *testShell) chartTexts() []kittest.Text {
+	var texts []kittest.Text
+	for _, x := range ts.w.Texts() {
+		if x.Bounds.Overlaps(ts.regions.chart) {
+			texts = append(texts, x)
+		}
+	}
+	return texts
 }
 
 // newTestShell opens a real state.Store on a temp folder holding stateJSON (none when it is ""), and a shell
