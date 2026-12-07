@@ -417,8 +417,8 @@ func TestAxisWidthMatchesTheBrowser(t *testing.T) {
 }
 
 // Where the labels are when they would overlap or stick out of the plot, as middles of their first
-// rows in a plot of 572 dp. The last price is the one that stays, and the volume label gives way to it
-// on the side it is on. At the edge the price label moves as well.
+// rows in a plot of 572 dp. The last price only moves to be next to the plot with all its rows. The volume
+// label gives way to it on the side it is on, past the plot's edge if there is no room.
 func TestLabelsDontOverlap(t *testing.T) {
 	const h = 11 + 55.0/12 // a label's height in dp
 	for _, tc := range []struct {
@@ -442,15 +442,41 @@ func TestLabelsDontOverlap(t *testing.T) {
 		{"at the top", 3, nan, 16, 7, nan},
 		{"only the countdown would be left", -10, nan, 16, 7, nan},
 		{"above the plot", -24, nan, 16, -24, nan},
-		{"pushed past the bottom", 560, 571, 0, 572 - 1.5*h, 572 - h/2},
-		{"pushed past the bottom with a countdown", 540, 571, 16, 556 - 1.5*h, 572 - h/2},
-		{"pushed past the top", 12, 8, 16, -1 + 1.5*h, -1 + h/2},
+		{"pushed past the bottom", 560, 571, 0, 560, 560 + h},
+		{"pushed past the bottom with a countdown", 549, 560, 16, 549, 565 + h},
+		{"both at the bottom", 570, 571, 16, 549, 565 + h},
+		{"pushed past the top", 12, 8, 16, 12, 12 - h},
 	} {
 		f := &frame{ratio: 2, plotH: 572}
 		p, v := f.placeLabels(tc.price, tc.volume, tc.countdown)
 		same := func(a, b float64) bool { return math.Abs(a-b) < 1e-9 || math.IsNaN(a) && math.IsNaN(b) }
 		if !same(p, tc.wantPrice) || !same(v, tc.wantVolume) {
 			t.Errorf("%s: price at %v and volume at %v, want %v and %v", tc.name, p, v, tc.wantPrice, tc.wantVolume)
+		}
+	}
+}
+
+// The last price's label is where it would be without the volume, for every pair of places, and the two
+// never overlap where the price's shows. The volume label only moves if they would.
+func TestVolumeLabelGivesWay(t *testing.T) {
+	f := &frame{ratio: 2, plotH: 100}
+	for _, below := range []float64{0, 16} {
+		for price := -10.0; price <= 110; price += 0.5 {
+			alone, _ := f.placeLabels(price, nan, below)
+			for volume := 0.0; volume <= 100; volume += 0.5 {
+				_, free := f.placeLabels(nan, volume, 0)
+				p, v := f.placeLabels(price, volume, below)
+				if p != alone {
+					t.Fatalf("the price at %v moves from %v to %v for the volume at %v", price, alone, p, volume)
+				}
+				clear := func(v float64) bool { return v <= p-tagHeight+1e-9 || v >= p+below+tagHeight-1e-9 }
+				if !clear(v) {
+					t.Fatalf("the price's label is at %v with %v below, the volume's at %v", p, below, v)
+				}
+				if v != free && (clear(free) && (free < p) == (volume <= price)) {
+					t.Fatalf("price %v, volume %v: the volume's label moves from %v to %v", price, volume, free, v)
+				}
+			}
 		}
 	}
 }

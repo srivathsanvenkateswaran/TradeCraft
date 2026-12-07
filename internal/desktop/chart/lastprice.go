@@ -1,4 +1,4 @@
-// Where the labels go is ported from TradingView Lightweight Charts, Apache-2.0,
+// How the labels are kept next to the plot is ported from TradingView Lightweight Charts, Apache-2.0,
 // src/gui/price-axis-widget.ts.
 
 package chart
@@ -96,10 +96,11 @@ func (f *frame) labelShows(y, below float64) bool { return y > -tagHalf-below &&
 // rows in dp, when they would be at price and volume. The label with the price has below dp more under
 // its first row. NaN is for a label that isn't there.
 //
-// This is PriceAxisWidget._fixLabelOverlap for two labels, the first of which can be higher. One that
-// is partly above or below the plot is moved until all of it is next to it. Where the two would
-// overlap, the volume goes above the price or below it, whichever side it is on. If there is no room
-// left on that side, both move. The crosshair's label is never moved and is on top of them.
+// One that is partly above or below the plot is moved until all of it is next to it. After that the price
+// stays where it is, and where the two would overlap the volume goes right above or below it, whichever
+// side it is on. If there is no room left there, it goes over the plot's edge, where the axis cuts it off.
+// This is TradingView's rule: PriceAxisWidget._fixLabelOverlap would move both. The crosshair's label is
+// never moved and is on top of them.
 func (f *frame) placeLabels(price, volume, below float64) (p, v float64) {
 	into := func(y, below float64) float64 {
 		if !f.labelShows(y, below) {
@@ -111,24 +112,10 @@ func (f *frame) placeLabels(price, volume, below float64) (p, v float64) {
 		return max(y, tagHalf)
 	}
 	p, v = into(price, below), into(volume, 0)
-	if volume <= price {
-		if v > p-tagHeight {
-			v = p - tagHeight
-			room := f.plotH/2 - (p - tagHeight/2)
-			if edge := v - tagHeight/2; edge < 0 && room > 0 {
-				by := min(-1-edge, room)
-				p, v = p+by, v+by
-			}
-		}
-		return p, v
-	}
-	if v < p+below+tagHeight {
-		v = p + below + tagHeight
-		room := p - tagHeight/2 - f.plotH/2
-		if edge := v + tagHeight/2; edge > f.plotH && room > 0 {
-			by := min(edge-f.plotH, room)
-			p, v = p-by, v-by
-		}
+	if above, under := p-tagHeight, p+below+tagHeight; volume <= price && v > above {
+		v = above
+	} else if volume > price && v < under {
+		v = under
 	}
 	return p, v
 }
