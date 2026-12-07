@@ -27,7 +27,7 @@ func TestScrimAndOrderPixels(t *testing.T) {
 	for _, tc := range []struct {
 		tokens theme.Tokens
 		scrim  color.RGBA // what a browser shows for the background under the scrim
-	}{{theme.Dark, color.RGBA{10, 13, 19, 255}}, {theme.Light, color.RGBA{140, 140, 140, 255}}} {
+	}{{theme.Dark, color.RGBA{22, 24, 31, 255}}, {theme.Light, color.RGBA{241, 241, 241, 255}}} {
 		th := NewTheme(tc.tokens, shaper)
 		var h Host
 		size := image.Pt(200, 150)

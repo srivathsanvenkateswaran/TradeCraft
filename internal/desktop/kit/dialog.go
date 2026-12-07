@@ -1,0 +1,320 @@
+package kit
+
+import (
+	"image"
+	"image/color"
+	"math"
+
+	"gioui.org/io/event"
+	"gioui.org/io/pointer"
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/op/clip"
+	"gioui.org/unit"
+
+	"tradecraft/internal/desktop/icons"
+	"tradecraft/internal/desktop/theme"
+)
+
+// Lengths of a dialog, in dp. They are TradingView's (tradingview-ui-measurements.md, 1.4, 1.5, 3 and 8)
+// except those marked (P), which it doesn't give.
+const (
+	dialogWidth  = 380 // the indicator settings
+	dialogWide   = 840 // symbol search, the indicators
+	dialogRadius = 20
+	dialogPad    = 20 // around the head, the body and the foot
+	dialogRow    = 34 // the close button, and the foot's buttons
+	dialogGap    = 12 // between the foot's buttons, and between a long title and the close button
+	// The close button's cross ends where the body does, so its box ends 8 dp nearer the edge (P).
+	dialogCrossOut = 8
+	dialogHeadGap  = 12 // under the head (P)
+	dialogFootGap  = 20 // over the foot (P)
+
+	// app.css's, for a window that is too small (P): TradingView's rule wasn't measured.
+	dialogWidthPart = 0.94 // of the window's width, at most
+	dialogWidePart  = 0.96
+	dialogHighPart  = 0.78 // of the window's height, at most
+)
+
+// Dialog is a card in the middle of the window, over a scrim: a head with the title and a close button, a
+// body, and a foot with buttons. The caller keeps it between frames and may change its fields while it is
+// open.
+//
+// It is a modal popup of the host. While it is open nothing under it gets events, Host.Modal is true, and
+// Tab goes through the close button, the body's fields and buttons and the foot's buttons only. Esc, the
+// close button and a press on the scrim close it; a text field in it takes Esc first.
+//
+// The body is as wide as the card less 20 dp at each side. It is as high as it says, and the dialog scrolls
+// it when the window has no room for that: by the wheel, by a scrollbar, and to a field that Tab goes to.
+// A dialog that is opened is at its top.
+//
+// The window's content is laid out without events while a dialog is open (see Host). So what reads the
+// dialog's own widgets does so with the window's context and not with the content's: Clicked of the foot's
+// buttons, and of what the body has if that isn't asked in the body. A button that is asked with a context
+// without events forgets that it is pressed.
+type Dialog struct {
+	Title string
+	Wide  bool    // 840 dp instead of 380
+	Width unit.Dp // another width than those two, or 0
+	// Body draws the body, gtx.Constraints.Max.X wide.
+	Body layout.Widget
+	// Fitted is for a body that scrolls itself, such as a field over a List. It gets all of the card's width,
+	// for rows from edge to edge, and in Max.Y the room there is in the window. It stays within that, and the
+	// dialog doesn't scroll it.
+	Fitted bool
+	Foot   []*Button     // right-aligned and drawn Large; none, and no Left: no foot
+	Left   layout.Widget // at the left of the foot (a hint text, a select), or nil
+
+	host    *Host
+	popup   Popup
+	close   Button
+	closed  bool // by something else than Close, and Closed hasn't said so yet
+	closing bool // Close is running
+
+	scroller scroller
+	bar      Scrollbar
+	over     bool // the pointer is over the body; its address is the tag of that handler
+	off      int  // how far the body is scrolled, in device pixels
+	most     int  // how far it can be
+}
+
+// Open opens the dialog above everything else that h has.
+func (d *Dialog) Open(h *Host) {
+	if d.popup.Content == nil {
+		d.popup = Popup{Place: Centered, Modal: true, Content: d.layout, OnClose: d.onClose}
+	}
+	if !h.IsOpen(&d.popup) {
+		d.off, d.closed = 0, false
+	}
+	d.host = h
+	h.Open(&d.popup)
+}
+
+// Close closes the dialog, and before it what was opened from it, such as the list of a select.
+func (d *Dialog) Close(h *Host) {
+	d.closing = true
+	h.Close(&d.popup)
+	d.closing = false
+}
+
+// IsOpen is whether the dialog is open.
+func (d *Dialog) IsOpen(h *Host) bool { return h != nil && h.IsOpen(&d.popup) }
+
+// Closed is whether the dialog was closed by Esc, the close button or a press on the scrim, or by the host
+// with something under it. It is true once, in the frame after that, and not for Close.
+//
+// It reads no events, so any context will do.
+func (d *Dialog) Closed(layout.Context) bool {
+	closed := d.closed
+	d.closed = false
+	return closed
+}
+
+func (d *Dialog) onClose() {
+	if !d.closing {
+		d.closed = true
+	}
+}
+
+// layout is the popup's content.
+func (d *Dialog) layout(gtx layout.Context) layout.Dimensions {
+	h := d.host
+	for d.close.Clicked(gtx) {
+		h.Close(&d.popup)
+	}
+	if !h.IsOpen(&d.popup) {
+		return layout.Dimensions{}
+	}
+	// The host gives a popup the window less its margin.
+	margin := gtx.Dp(popupMargin)
+	window := gtx.Constraints.Max.Add(image.Pt(2*margin, 2*margin))
+	part := dialogWidthPart
+	if d.Wide {
+		part = dialogWidePart
+	}
+	size := image.Pt(
+		min(gtx.Dp(d.width()), int(math.Round(part*float64(window.X))), gtx.Constraints.Max.X),
+		min(int(math.Round(dialogHighPart*float64(window.Y))), gtx.Constraints.Max.Y),
+	)
+	return d.card(gtx, h.th, size.X, size.Y, scrimmed(h.th))
+}
+
+// width is how wide the card is when the window has the room.
+func (d *Dialog) width() unit.Dp {
+	switch {
+	case d.Width > 0:
+		return d.Width
+	case d.Wide:
+		return dialogWide
+	}
+	return dialogWidth
+}
+
+// scrimmed is what a browser shows for the window's background under a modal popup's scrim.
+func scrimmed(th *Theme) color.NRGBA {
+	a := float64(th.Scrim.A) / 255
+	mix := func(over, under uint8) uint8 { return uint8(math.Round(float64(over)*a + float64(under)*(1-a))) }
+	return color.NRGBA{R: mix(th.Scrim.R, th.Bg.R), G: mix(th.Scrim.G, th.Bg.G), B: mix(th.Scrim.B, th.Bg.B), A: 255}
+}
+
+// card draws the dialog at the origin, width device pixels wide and at most maxHeight high, with its
+// shadow for a background of under.
+func (d *Dialog) card(gtx layout.Context, th *Theme, width, maxHeight int, under color.NRGBA) layout.Dimensions {
+	pad := gtx.Dp(dialogPad)
+	top := pad + gtx.Dp(dialogRow) + gtx.Dp(dialogHeadGap) // of the body
+
+	// The foot and the body are drawn into macros: the card is as high as they are.
+	bottom := pad // under the body
+	var foot op.CallOp
+	if len(d.Foot) > 0 || d.Left != nil {
+		m := op.Record(gtx.Ops)
+		bottom = gtx.Dp(dialogFootGap) + d.layoutFoot(gtx, th, max(0, width-2*pad)) + pad
+		foot = m.Stop()
+	}
+	room := max(0, maxHeight-top-bottom)
+	bgtx := gtx
+	bgtx.Constraints = layout.Constraints{Min: image.Pt(max(0, width-2*pad), 0), Max: image.Pt(max(0, width-2*pad), 1<<20)}
+	left := pad
+	if d.Fitted {
+		left = 0
+		bgtx.Constraints = layout.Constraints{Min: image.Pt(width, 0), Max: image.Pt(width, room)}
+	}
+	content := 0
+	m := op.Record(gtx.Ops)
+	if d.Body != nil {
+		content = d.Body(bgtx).Size.Y
+	}
+	body := m.Stop()
+	view := min(content, room)
+	d.most = content - view
+
+	for gtx.Enabled() {
+		ev, ok := gtx.Event(pointer.Filter{Target: &d.over, Kinds: pointer.Enter | pointer.Leave | pointer.Cancel})
+		if !ok {
+			break
+		}
+		if e, ok := ev.(pointer.Event); ok {
+			d.over = e.Kind == pointer.Enter
+		}
+	}
+	off := min(d.off, d.most)
+	var bar op.CallOp
+	if d.most > 0 {
+		off = max(0, min(off+d.scroller.update(gtx, off, d.most-off), d.most))
+		sgtx := gtx
+		sgtx.Constraints = layout.Constraints{Max: image.Pt(width, view)}
+		m := op.Record(gtx.Ops)
+		Scroll(sgtx, th, &d.bar, d.over, float32(off)/float32(content), float32(off+view)/float32(content))
+		bar = m.Stop()
+		off = max(0, min(off+int(math.Round(float64(d.bar.ScrollDistance())*float64(content))), d.most))
+	}
+	if d.most == 0 || !gtx.Enabled() {
+		d.over = false // its handler isn't there
+	}
+	d.off = off
+
+	r := image.Rectangle{Max: image.Pt(width, top+view+bottom)}
+	radius := gtx.Dp(dialogRadius)
+	shade := *th
+	shade.Bg = under
+	Shadow(gtx, &shade, r, radius)
+	Fill(gtx, r, radius, th.Panel)
+	if th.Name == theme.Dark.Name { // as a menu's card
+		Border(gtx, r, radius, th.Border)
+	}
+	d.layoutHead(gtx, th, width)
+
+	area := clip.Rect{Min: image.Pt(0, top), Max: image.Pt(width, top+view)}.Push(gtx.Ops)
+	if d.most > 0 && gtx.Enabled() {
+		event.Op(gtx.Ops, &d.over)
+		d.scroller.add(gtx.Ops)
+	}
+	at := op.Offset(image.Pt(left, top-off)).Push(gtx.Ops)
+	body.Add(gtx.Ops)
+	at.Pop()
+	if d.most > 0 {
+		at = op.Offset(image.Pt(width-gtx.Dp(scrollbarWidth), top)).Push(gtx.Ops)
+		bar.Add(gtx.Ops)
+		at.Pop()
+	}
+	area.Pop()
+
+	if bottom > pad {
+		at = op.Offset(image.Pt(pad, top+view+gtx.Dp(dialogFootGap))).Push(gtx.Ops)
+		foot.Add(gtx.Ops)
+		at.Pop()
+	}
+	return layout.Dimensions{Size: r.Size()}
+}
+
+// layoutHead draws the title and the close button at the top of a card that is width device pixels wide.
+func (d *Dialog) layoutHead(gtx layout.Context, th *Theme, width int) {
+	pad, row := gtx.Dp(dialogPad), gtx.Dp(dialogRow)
+	b := &d.close
+	b.Kind, b.Large, b.Icon = Bar, true, icons.Close
+	if b.Tip.Name == "" {
+		b.Tip = Tip{Name: "Close"}
+	}
+	bgtx := gtx
+	bgtx.Constraints = layout.Constraints{Max: image.Pt(width, row)}
+	right := width - pad + gtx.Dp(dialogCrossOut)
+	m := op.Record(gtx.Ops)
+	cross := b.Layout(bgtx, th).Size
+	button := m.Stop()
+	at := op.Offset(image.Pt(right-cross.X, pad+(row-cross.Y)/2)).Push(gtx.Ops)
+	button.Add(gtx.Ops)
+	at.Pop()
+
+	tgtx := gtx
+	tgtx.Constraints = layout.Constraints{Max: image.Pt(max(0, right-cross.X-gtx.Dp(dialogGap)-pad), row)}
+	_, sp := th.face(Heading)
+	at = op.Offset(image.Pt(pad, pad+(row-lineBox(gtx, sp))/2)).Push(gtx.Ops)
+	th.Label(tgtx, d.Title, Heading, th.Text)
+	at.Pop()
+}
+
+// layoutFoot draws what Left is and the buttons in a row of width device pixels, and returns how high that
+// is.
+func (d *Dialog) layoutFoot(gtx layout.Context, th *Theme, width int) int {
+	gap := gtx.Dp(dialogGap)
+	// The buttons are drawn from the left, to know how wide they are together.
+	bgtx := gtx
+	bgtx.Constraints = layout.Constraints{Max: image.Pt(width, 1<<20)}
+	m := op.Record(gtx.Ops)
+	var buttons image.Point
+	for _, b := range d.Foot {
+		if b == nil {
+			continue
+		}
+		if buttons.X > 0 {
+			buttons.X += gap
+		}
+		b.Large = true
+		at := op.Offset(image.Pt(buttons.X, 0)).Push(gtx.Ops)
+		size := b.Layout(bgtx, th).Size
+		at.Pop()
+		buttons.X += size.X
+		buttons.Y = max(buttons.Y, size.Y)
+	}
+	row := m.Stop()
+
+	var left image.Point
+	var hint op.CallOp
+	if d.Left != nil {
+		lgtx := gtx
+		lgtx.Constraints = layout.Constraints{Max: image.Pt(max(0, width-buttons.X-gap), 1<<20)}
+		m := op.Record(gtx.Ops)
+		left = d.Left(lgtx).Size
+		hint = m.Stop()
+	}
+	height := max(buttons.Y, left.Y)
+	if d.Left != nil {
+		at := op.Offset(image.Pt(0, (height-left.Y)/2)).Push(gtx.Ops)
+		hint.Add(gtx.Ops)
+		at.Pop()
+	}
+	at := op.Offset(image.Pt(width-buttons.X, (height-buttons.Y)/2)).Push(gtx.Ops)
+	row.Add(gtx.Ops)
+	at.Pop()
+	return height
+}

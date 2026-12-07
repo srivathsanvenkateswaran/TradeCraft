@@ -31,11 +31,11 @@ const (
 	TopCentered                  // a dialog: in the middle from left to right, 9% of the window's height from the top
 )
 
-// Lengths of the host, in dp, and what else app.css's .modal has.
+// Lengths of the host, in dp, and what else app.css's .modal has. The scrim under a modal popup is the
+// theme's, which is TradingView's.
 const (
 	popupMargin = 8    // between a popup and the window's edge
 	dialogTop   = 0.09 // of the window's height, above a TopCentered popup
-	scrimAlpha  = 0.45 // of black, under a modal popup
 )
 
 // Anchor is a widget of the kit that a popup can hang from: a Button.
@@ -350,7 +350,7 @@ func (h *Host) Layout(gtx layout.Context, th *Theme) {
 		if p.Modal {
 			area := clip.Rect{Max: window}.Push(gtx.Ops)
 			event.Op(gtx.Ops, &p.scrim)
-			paint.ColorOp{Color: theme.ForLinearBlend(theme.RGBA(0, 0, 0, scrimAlpha), th.Bg)}.Add(gtx.Ops)
+			paint.ColorOp{Color: theme.ForLinearBlend(th.Scrim, th.Bg)}.Add(gtx.Ops)
 			paint.PaintOp{}.Add(gtx.Ops)
 			area.Pop()
 		}

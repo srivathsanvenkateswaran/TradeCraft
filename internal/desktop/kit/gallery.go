@@ -46,6 +46,7 @@ func Gallery(th *Theme) *GalleryPage {
 		gallerySection{"Tooltips", g.tooltips()}, gallerySection{"Toasts", g.toasts()},
 		gallerySection{"Menus and selects", g.menus()})
 	g.sections = append(g.sections, gallerySection{"Lists", g.lists()})
+	g.sections = append(g.sections, gallerySection{"Dialogs, tabs and forms", g.dialogs()})
 	return g
 }
 
@@ -157,6 +158,14 @@ func (g *GalleryPage) buttons() layout.Widget {
 		&Button{Kind: Toggle, Label: "auto", Open: true}, &Button{Kind: Toggle, Label: "inv", Disabled: true},
 		&Button{Kind: Toggle, Icon: icons.Eye}, &Button{Kind: Toggle, Icon: icons.EyeOff, On: true},
 		&Button{Kind: Toggle, Icon: icons.Trash, Open: true}, &Button{Kind: Toggle, Icon: icons.More, Disabled: true})
+	add("Large", galleryGap,
+		&Button{Label: "Cancel", Large: true}, &Button{Kind: Primary, Label: "Ok", Large: true},
+		&Button{Label: "Defaults", Large: true, Open: true}, &Button{Kind: Danger, Label: "Delete", Large: true},
+		&Button{Kind: Primary, Label: "Ok", Large: true, Disabled: true}, &Button{Kind: Bar, Icon: icons.Close, Large: true},
+		&Button{Kind: Bar, Icon: icons.Close, Large: true, Open: true})
+	add("Underlined", 24,
+		&Button{Kind: Underlined, Label: "Inputs", On: true}, &Button{Kind: Underlined, Label: "Style"},
+		&Button{Kind: Underlined, Label: "Visibility", Open: true}, &Button{Kind: Underlined, Label: "Alerts", Disabled: true})
 	add("Ghost", 4,
 		&Button{Kind: Ghost, Icon: icons.Eye}, &Button{Kind: Ghost, Icon: icons.Settings, Open: true},
 		&Button{Kind: Ghost, Icon: icons.EyeOff, On: true}, &Button{Kind: Ghost, Icon: icons.Trash, Disabled: true},
@@ -358,5 +367,58 @@ func (g *GalleryPage) menus() layout.Widget {
 			sel(&Select{Options: options, Width: 140}), sel(&Select{Options: options, Disabled: true}),
 		}},
 	}
+	return func(gtx layout.Context) layout.Dimensions { return g.rows(gtx, rows) }
+}
+
+// dialogs is the section with dialogs as they are drawn when open, on the window's background instead of a
+// scrim: one with tabs over a form, and a short one that asks a question. Their tabs, fields and buttons
+// work; nothing closes them.
+func (g *GalleryPage) dialogs() layout.Widget {
+	th := g.th
+	tabs := &Tabs{Labels: []string{"Inputs", "Style", "Visibility"}}
+	length, source := &TextField{Numeric: true}, &Select{Options: []string{"Close", "Open", "High", "Low"}, Kind: Plain}
+	upper, lower := &TextField{Numeric: true}, &TextField{Numeric: true}
+	length.SetText("14")
+	upper.SetText("70")
+	lower.SetText("30")
+	field := func(label string, f *TextField) layout.Widget {
+		control := func(gtx layout.Context) layout.Dimensions { return f.Layout(gtx, th, &g.focus) }
+		return func(gtx layout.Context) layout.Dimensions { return Field(gtx, th, label, control) }
+	}
+	pick := func(gtx layout.Context) layout.Dimensions { return source.Layout(gtx, th) }
+	fields := []layout.Widget{
+		field("Length", length),
+		func(gtx layout.Context) layout.Dimensions { return Field(gtx, th, "Source", pick) },
+		field("Upper band", upper), field("Lower band", lower),
+	}
+	defaults := &Select{Options: []string{"Defaults", "Reset settings", "Save as default"}, Kind: Plain, Large: true, Width: 100}
+	settings := &Dialog{
+		Title: "Relative Strength Index",
+		Body: func(gtx layout.Context) layout.Dimensions {
+			tabs.Changed(gtx)
+			bar := tabs.Layout(gtx, th).Size
+			gap := gtx.Dp(16)
+			defer op.Offset(image.Pt(0, bar.Y+gap)).Push(gtx.Ops).Pop()
+			if tabs.Selected != 0 {
+				return layout.Dimensions{Size: image.Pt(bar.X, bar.Y+gap+th.Label(gtx, "Nothing to set here.", Small, th.Muted).Size.Y)}
+			}
+			return layout.Dimensions{Size: image.Pt(bar.X, bar.Y+gap+Grid(gtx, fields...).Size.Y)}
+		},
+		Foot: []*Button{{Label: "Cancel"}, {Kind: Primary, Label: "Ok"}},
+		Left: func(gtx layout.Context) layout.Dimensions { return defaults.Layout(gtx, th) },
+	}
+	ask := &Dialog{
+		Title: "Delete list",
+		Body: func(gtx layout.Context) layout.Dimensions {
+			return th.Wrapped(gtx, "Delete the list Crypto and its 12 symbols? This can't be undone.", Body, th.Text)
+		},
+		Foot: []*Button{{Label: "Cancel"}, {Kind: Danger, Label: "Delete"}},
+	}
+	card := func(d *Dialog, width unit.Dp) layout.Widget {
+		return func(gtx layout.Context) layout.Dimensions {
+			return d.card(gtx, th, min(gtx.Dp(width), gtx.Constraints.Max.X), 1<<20, th.Bg)
+		}
+	}
+	rows := []galleryRow{{"Dialog", 24, []layout.Widget{card(settings, dialogWidth), card(ask, 248)}}}
 	return func(gtx layout.Context) layout.Dimensions { return g.rows(gtx, rows) }
 }

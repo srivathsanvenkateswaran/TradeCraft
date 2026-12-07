@@ -16,6 +16,8 @@ type Tokens struct {
 	// Not in app.css: menus and flyouts, a toggle that is on or the picked row of a menu, and tooltips.
 	MenuBg, ToggleOnBg, ToggleOnText, TooltipBg, TooltipText color.NRGBA
 
+	Scrim color.NRGBA // over the window under a dialog: TradingView's --color-other-modal-background
+
 	ShadowAlpha float64 // of --shadow's black, 0 to 1
 }
 
@@ -29,6 +31,7 @@ var (
 		Input: Hex("#131722"), Scroll: Hex("#363a45"),
 		MenuBg: Hex("#1e222d"), ToggleOnBg: Hex("#d1d4dc"), ToggleOnText: Hex("#131722"),
 		TooltipBg: Hex("#363a45"), TooltipText: Hex("#d1d4dc"), ShadowAlpha: 0.45,
+		Scrim: RGBA(26, 26, 26, 0.4),
 	}
 	Light = Tokens{
 		Name: "light", Bg: Hex("#ffffff"), Panel: Hex("#f8f9fd"), Panel2: Hex("#eef0f6"), Border: Hex("#e0e3eb"),
@@ -37,6 +40,7 @@ var (
 		Input: Hex("#ffffff"), Scroll: Hex("#c9cdd6"),
 		MenuBg: Hex("#ffffff"), ToggleOnBg: Hex("#131722"), ToggleOnText: Hex("#ffffff"),
 		TooltipBg: Hex("#131722"), TooltipText: Hex("#ffffff"), ShadowAlpha: 0.15,
+		Scrim: RGBA(209, 209, 209, 0.3),
 	}
 )
 

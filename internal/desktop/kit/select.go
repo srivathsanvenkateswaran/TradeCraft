@@ -14,6 +14,7 @@ type Select struct {
 	Width    unit.Dp    // 0: as wide as the current option needs
 	Tip      Tip
 	Disabled bool
+	Large    bool // as Button's: 34 dp high, in a dialog
 
 	button  Button
 	menu    Menu
@@ -58,7 +59,7 @@ func (s *Select) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
 	s.host = th.Host
 	s.update(gtx)
 	b := &s.button
-	b.Kind, b.Tip, b.Disabled, b.chevron = s.Kind, s.Tip, s.Disabled, true
+	b.Kind, b.Tip, b.Disabled, b.Large, b.chevron = s.Kind, s.Tip, s.Disabled, s.Large, true
 	b.Label = ""
 	if s.Value >= 0 && s.Value < len(s.Options) {
 		b.Label = s.Options[s.Value]

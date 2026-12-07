@@ -23,14 +23,15 @@ import (
 type ButtonKind uint8
 
 const (
-	Plain   ButtonKind = iota // .btn: a line around it, in dialogs and forms
-	Primary                   // .btn.primary: the dialog's main button, in the accent colour
-	Danger                    // .btn.danger: Plain with its text in the down colour
-	Bar                       // .tb: no fill until hovered, in the top and bottom bars
-	Segment                   // .tf-group button: one of a row of choices, such as the timeframes
-	Tab                       // .tabs button
-	Toggle                    // TradingView's: dark while on
-	Ghost                     // an icon without a fill, muted until hovered, in legend and list rows
+	Plain      ButtonKind = iota // .btn: a line around it, in dialogs and forms
+	Primary                      // .btn.primary: the dialog's main button, in the accent colour
+	Danger                       // .btn.danger: Plain with its text in the down colour
+	Bar                          // .tb: no fill until hovered, in the top and bottom bars
+	Segment                      // .tf-group button: one of a row of choices, such as the timeframes
+	Tab                          // .tabs button
+	Toggle                       // TradingView's: dark while on
+	Ghost                        // an icon without a fill, muted until hovered, in legend and list rows
+	Underlined                   // a tab of TradingView's dialogs: its label over a line while it is on
 )
 
 // Button is a button of any kind. The caller keeps it between frames and sets the exported fields before
@@ -43,10 +44,13 @@ const (
 //
 // A popup hangs from a button with Popup.From. The host finds where the button is in the window.
 type Button struct {
-	Kind     ButtonKind
-	Label    string
-	Icon     *icons.Icon
-	Small    bool
+	Kind  ButtonKind
+	Label string
+	Icon  *icons.Icon
+	Small bool
+	// Large is TradingView's size in dialogs, for every kind but Underlined: 34 dp high, corners of 8 dp,
+	// 14 sp text. A Dialog draws its foot's buttons that way.
+	Large    bool
 	On       bool // a toggle that is on, a Bar button whose option is on, the selected Segment or Tab
 	Open     bool // its menu is open: drawn as hovered
 	Disabled bool
@@ -95,9 +99,25 @@ const (
 	chevronHeight = 4
 	chevronRight  = 4
 )
-const buttonRadius = 4
+const (
+	buttonRadius = 4
+	largeRadius  = 8
+)
+
+// An Underlined button, in dp: a line of 24 for its text, 8 under that, and the line of 4.
+const (
+	underlinedHeight = 36
+	underlinedText   = 24
+	underlinedLine   = 4
+)
 
 func (b *Button) metrics() metrics {
+	if b.Kind == Underlined {
+		return metrics{height: underlinedHeight, icon: 18, text: Lead}
+	}
+	if b.Large {
+		return metrics{height: 34, pad: 11, iconPad: 8, icon: 18, text: Roomy}
+	}
 	switch b.Kind {
 	case Bar, Toggle:
 		return metrics{height: 32, pad: 9, iconPad: 7, icon: 18, text: Body}
@@ -166,7 +186,7 @@ func (b *Button) colours(th *Theme) colours {
 		case hot:
 			c.fill = th.Hover
 		}
-	case Ghost:
+	case Ghost, Underlined:
 		if !hot && !b.On {
 			c.content = th.Muted
 		}
@@ -336,6 +356,15 @@ func (b *Button) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
 	}
 	r := image.Rectangle{Max: size}
 	radius := gtx.Dp(buttonRadius)
+	if b.Large {
+		radius = gtx.Dp(largeRadius)
+	}
+	if b.Kind == Underlined {
+		radius = 0
+		if b.On {
+			paint.FillShape(gtx.Ops, c.content, clip.Rect{Min: image.Pt(0, size.Y-gtx.Dp(underlinedLine)), Max: size}.Op())
+		}
+	}
 	if c.fill.A != 0 {
 		Fill(gtx, r, radius, c.fill)
 	}
@@ -376,6 +405,9 @@ func (b *Button) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
 	baseline := 0
 	if b.Label != "" {
 		y := (size.Y - label.Size.Y) / 2
+		if b.Kind == Underlined {
+			y = (gtx.Dp(underlinedText) - label.Size.Y) / 2
+		}
 		at := op.Offset(image.Pt(x, y)).Push(gtx.Ops)
 		text.Add(gtx.Ops)
 		at.Pop()

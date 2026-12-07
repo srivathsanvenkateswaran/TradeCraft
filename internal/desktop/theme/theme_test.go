@@ -105,6 +105,10 @@ func TestThemesHaveEveryToken(t *testing.T) {
 			t.Errorf("%s ShadowAlpha = %v, want %v", tk.Name, tk.ShadowAlpha, tc.shadowAlpha)
 		}
 	}
+	// TradingView's rgba(26, 26, 26, 0.4) and rgba(209, 209, 209, 0.3).
+	if Dark.Scrim != (color.NRGBA{26, 26, 26, 102}) || Light.Scrim != (color.NRGBA{209, 209, 209, 77}) {
+		t.Errorf("the scrims are %v and %v", Dark.Scrim, Light.Scrim)
+	}
 }
 
 func TestRGBARounding(t *testing.T) {
