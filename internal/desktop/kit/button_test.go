@@ -6,7 +6,10 @@ import (
 	"testing"
 
 	"gioui.org/f32"
+	"gioui.org/io/input"
+	"gioui.org/io/key"
 	"gioui.org/io/pointer"
+	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op"
 
@@ -78,14 +81,12 @@ func TestButtonFollowsItsConstraints(t *testing.T) {
 	}
 }
 
-// row lays buttons out in a row from (20, 10), 10 px apart, in a window of 400 × 100. With a host, the
-// frame is attached to it and it is laid out after them.
+// row lays buttons out in a row from (20, 10), 10 px apart, in a window of 400 × 100. With a host, it is
+// laid out after them.
 func row(t *testing.T, scale float32, h *Host, each func(gtx layout.Context, b *Button), buttons ...*Button) *kittest.Window {
 	th := NewTheme(theme.Dark, shaper)
+	th.Host = h
 	return kittest.New(t, image.Pt(400, 100), scale, func(gtx layout.Context) {
-		if h != nil {
-			gtx = h.Attach(gtx)
-		}
 		bgtx := gtx
 		bgtx.Constraints.Min = image.Point{}
 		x := 20
@@ -111,7 +112,7 @@ func TestClickAndHover(t *testing.T) {
 			clicks[b]++
 		}
 	}, a, b)
-	bx := float32(20 + a.Rect().Dx() + 10 + 5) // inside the second
+	bx := float32(20 + a.size.X + 10 + 5) // inside the second
 	if a.Hovered() || b.Hovered() || w.Cursor() != pointer.CursorDefault {
 		t.Error("a button is hovered before the pointer came")
 	}
@@ -240,87 +241,203 @@ func TestButtonWithoutEvents(t *testing.T) {
 	}
 }
 
-func TestButtonReportsItsRect(t *testing.T) {
-	for _, scale := range []float32{1, 2} {
-		var h Host
-		a, b := &Button{Label: "Apply"}, &Button{Kind: Bar, Icon: icons.Indicators, Label: "Indicators"}
-		w := row(t, scale, &h, nil, a, b)
-		gtx := free(scale)
-		th := NewTheme(theme.Dark, shaper)
-		sa, sb := (&Button{Label: "Apply"}).Layout(gtx, th).Size, (&Button{Kind: Bar, Icon: icons.Indicators, Label: "Indicators"}).Layout(gtx, th).Size
-		ra := image.Rectangle{Min: image.Pt(20, 10), Max: image.Pt(20, 10).Add(sa)}
-		rb := image.Rectangle{Min: image.Pt(20+sa.X+10, 10), Max: image.Pt(20+sa.X+10, 10).Add(sb)}
+// A window's content is laid out without events while a dialog is open. A button that the pointer is over
+// then works when the dialog has closed.
+func TestButtonWorksAfterAModal(t *testing.T) {
+	var h Host
+	b := &Button{Label: "Apply"}
+	clicks := 0
+	th := NewTheme(theme.Dark, shaper)
+	w := kittest.New(t, image.Pt(400, 300), 1, func(gtx layout.Context) {
+		cgtx := gtx
+		if h.Modal() {
+			cgtx = gtx.Disabled()
+		}
+		for b.Clicked(cgtx) {
+			clicks++
+		}
+		at := op.Offset(image.Pt(20, 10)).Push(gtx.Ops)
+		b.Layout(cgtx, th)
+		at.Pop()
+		h.Layout(gtx, th)
+	})
+	w.Move(30, 20)
+	h.Open(&Popup{Place: Centered, Modal: true, Content: (&box{size: image.Pt(100, 100)}).layout})
+	w.Frame()
+	if b.Hovered() {
+		t.Error("under a dialog the button is hovered")
+	}
+	w.Press(key.NameEscape, 0)
+	if h.Any() {
+		t.Fatal("the dialog is open")
+	}
+	if !b.Hovered() || w.Cursor() != pointer.CursorPointer {
+		t.Errorf("after the dialog, with the pointer where it was: hovered %v, cursor %v", b.Hovered(), w.Cursor())
+	}
+	w.Click(30, 20)
+	if clicks != 1 {
+		t.Errorf("a click after the dialog: %d clicks", clicks)
+	}
 
-		// Before the pointer comes, only the size is known.
-		if a.Rect() != (image.Rectangle{Max: sa}) || b.Rect() != (image.Rectangle{Max: sb}) {
-			t.Errorf("%gx, before the pointer came: %v and %v", scale, a.Rect(), b.Rect())
+	// A dialog that its own content closes, as at a click on Ok, isn't drawn in that frame: the button is
+	// laid out without events and with nothing over it.
+	closeIt := false
+	var p *Popup
+	p = &Popup{Place: Centered, Modal: true, Content: func(gtx layout.Context) layout.Dimensions {
+		if closeIt {
+			h.Close(p)
 		}
-		w.Move(float32(ra.Min.X)+3, 14)
-		if a.Rect() != ra {
-			t.Errorf("%gx: the first is at %v, want %v", scale, a.Rect(), ra)
-		}
-		frames := w.Frames()
-		w.Move(float32(ra.Min.X)+7, 19)
-		if w.Frames() != frames {
-			t.Errorf("%gx: %d frames for a move inside a button", scale, w.Frames()-frames)
-		}
-		// Straight on to its neighbour, and back.
-		w.Move(float32(rb.Max.X)-2, float32(rb.Max.Y)-2)
-		if b.Rect() != rb || a.Rect() != ra {
-			t.Errorf("%gx: the second is at %v, want %v; the first at %v", scale, b.Rect(), rb, a.Rect())
-		}
-		w.Move(float32(ra.Min.X)+1, 12)
-		w.Move(300, 90)
-		if a.Rect() != ra || b.Rect() != rb {
-			t.Errorf("%gx, after the pointer left: %v and %v", scale, a.Rect(), b.Rect())
-		}
-		if _, ok := w.Wakeup(); ok {
-			t.Errorf("%gx: a frame is asked for with the pointer at rest", scale)
-		}
-		frames = w.Frames()
-		w.Move(310, 95)
-		if w.Frames() != frames {
-			t.Errorf("%gx: %d frames for a move over nothing", scale, w.Frames()-frames)
-		}
+		return layout.Dimensions{Size: image.Pt(100, 100)}
+	}}
+	h.Open(p)
+	w.Frame()
+	closeIt = true
+	w.Frame()
+	if h.Any() || !b.Hovered() {
+		t.Fatalf("after the dialog closed itself: open %v, the button hovered %v", h.Any(), b.Hovered())
+	}
+	w.Click(30, 20)
+	if clicks != 2 {
+		t.Errorf("a click after the dialog closed itself: %d clicks, want 2", clicks)
 	}
 }
 
-// A finger presses without having been there before, and a button may have moved under a pointer at rest:
-// the press says where the button is too.
-func TestPressSaysWhereTheButtonIs(t *testing.T) {
-	var h Host
+// A disabled button takes the presses, as a browser's does: what is under it gets none.
+func TestDisabledButtonTakesPresses(t *testing.T) {
+	below, above := &Button{Label: "A wide button below"}, &Button{Label: "Above", Disabled: true}
+	clicks := 0
+	th := NewTheme(theme.Dark, shaper)
+	w := kittest.New(t, image.Pt(400, 100), 1, func(gtx layout.Context) {
+		gtx.Constraints.Min = image.Point{}
+		for below.Clicked(gtx) {
+			clicks++
+		}
+		defer op.Offset(image.Pt(20, 10)).Push(gtx.Ops).Pop()
+		below.Layout(gtx, th)
+		above.Layout(gtx, th)
+	})
+	w.Click(30, 20)
+	if clicks != 0 || below.Hovered() {
+		t.Errorf("under a disabled button: %d clicks, hovered %v", clicks, below.Hovered())
+	}
+	w.Click(float32(20+below.size.X-5), 20)
+	if clicks != 1 {
+		t.Errorf("beside the disabled button: %d clicks", clicks)
+	}
+}
+
+// A press on a button takes the focus from a text field, as in a browser, and doesn't give it to the button.
+func TestPressTakesTheFocusFromAField(t *testing.T) {
+	var fs FocusSet
+	f := &TextField{Width: 100}
 	b := &Button{Label: "Apply"}
 	th := NewTheme(theme.Dark, shaper)
-	at := image.Pt(40, 30)
-	clicked := image.Rectangle{}
+	var focused, typing bool
 	w := kittest.New(t, image.Pt(400, 100), 1, func(gtx layout.Context) {
-		gtx = h.Attach(gtx)
-		bgtx := gtx
-		bgtx.Constraints.Min = image.Point{}
-		if b.Clicked(gtx) {
-			clicked = b.Rect()
-		}
-		off := op.Offset(at).Push(gtx.Ops)
-		b.Layout(bgtx, th)
-		off.Pop()
-		h.Layout(gtx, th)
+		gtx.Constraints.Min = image.Point{}
+		typing, focused = fs.Typing(gtx), gtx.Focused(b)
+		f.Layout(gtx, th, &fs)
+		defer op.Offset(image.Pt(200, 10)).Push(gtx.Ops).Pop()
+		b.Layout(gtx, th)
 	})
-	size := b.Rect().Size()
-	// The press and the release come before a frame.
-	touch := pointer.Event{Kind: pointer.Press, Source: pointer.Touch, Position: f32.Pt(45, 35)}
-	release := touch
-	release.Kind = pointer.Release
-	w.Send(touch, release)
-	if want := (image.Rectangle{Min: at, Max: at.Add(size)}); clicked != want {
-		t.Errorf("at the click of a finger the button is at %v, want %v", clicked, want)
+	w.Click(10, 10)
+	w.Type("btc")
+	if !typing || f.Text() != "btc" {
+		t.Fatalf("the field has %q, typing %v", f.Text(), typing)
 	}
-
-	w.Move(45, 35)
-	at = image.Pt(30, 25)
+	w.Send(pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: f32.Pt(210, 20)})
 	w.Frame()
-	w.Click(45, 35)
-	if want := (image.Rectangle{Min: at, Max: at.Add(size)}); clicked != want {
-		t.Errorf("after it moved under the pointer the button is at %v, want %v", clicked, want)
+	if typing || focused {
+		t.Errorf("after a press on the button: the field types %v, the button has the focus %v", typing, focused)
+	}
+	w.Type("x")
+	if f.Text() != "btc" {
+		t.Errorf("the field has %q", f.Text())
+	}
+}
+
+// Tab reaches the buttons in their order. Enter and Space click the one with the focus.
+func TestTabReachesButtons(t *testing.T) {
+	a, b, off := &Button{Label: "Cancel"}, &Button{Kind: Primary, Label: "Ok"}, &Button{Label: "Off", Disabled: true}
+	clicks := map[*Button]int{}
+	var focused *Button
+	w := row(t, 1, nil, func(gtx layout.Context, b *Button) {
+		for b.Clicked(gtx) {
+			clicks[b]++
+		}
+		if b == a {
+			focused = nil
+		}
+		if gtx.Focused(b) {
+			focused = b
+		}
+	}, a, off, b)
+	w.Press(key.NameReturn, 0)
+	if len(clicks) != 0 {
+		t.Errorf("Enter without the focus clicked: %v", clicks)
+	}
+	w.Press(key.NameTab, 0)
+	w.Frame()
+	if focused != a || !a.focused {
+		t.Fatalf("after Tab the first button doesn't have the focus")
+	}
+	w.Press(key.NameReturn, 0)
+	w.Press(key.NameSpace, 0)
+	w.Press(key.NameTab, 0) // past the disabled one
+	w.Frame()
+	if focused != b || a.focused || !b.focused {
+		t.Fatalf("after two Tabs the last button doesn't have the focus")
+	}
+	w.Press(key.NameSpace, 0)
+	if clicks[a] != 2 || clicks[b] != 1 || clicks[off] != 0 {
+		t.Errorf("Enter and Space on the first and Space on the last: %d, %d, and %d for the disabled one", clicks[a], clicks[b], clicks[off])
+	}
+	// A key that went down on another button doesn't click this one.
+	w.Send(key.Event{Name: key.NameSpace, State: key.Press})
+	w.Press(key.NameTab, key.ModShift)
+	w.Send(key.Event{Name: key.NameSpace, State: key.Release})
+	if clicks[a] != 2 || clicks[b] != 1 {
+		t.Errorf("a key let go on another button clicked: %d, %d", clicks[a], clicks[b])
+	}
+	// A click takes the focus away again.
+	w.Click(30, 20)
+	w.Frame()
+	if focused != nil || a.focused || b.focused {
+		t.Error("after a click a button has the focus")
+	}
+}
+
+// What a screen reader, and a test, is told about a button.
+func TestButtonSemantics(t *testing.T) {
+	th := NewTheme(theme.Dark, shaper)
+	gtx := free(1)
+	var r input.Router
+	gtx.Source = r.Source()
+	on, off := &Button{Kind: Toggle, Label: "log", On: true}, &Button{Label: "Apply", Disabled: true}
+	on.Layout(gtx, th)
+	at := op.Offset(image.Pt(100, 0)).Push(gtx.Ops)
+	off.Layout(gtx, th)
+	at.Pop()
+	r.Frame(gtx.Ops)
+	var got []input.SemanticDesc
+	var walk func(n input.SemanticNode)
+	walk = func(n input.SemanticNode) {
+		if n.Desc.Class == semantic.Button {
+			got = append(got, n.Desc)
+		}
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	walk(r.AppendSemantics(nil)[0])
+	if len(got) != 2 {
+		t.Fatalf("%d buttons, want 2: %+v", len(got), got)
+	}
+	if d := got[0]; d.Description != "log" || !d.Selected || d.Disabled || d.Bounds != (image.Rectangle{Max: on.size}) {
+		t.Errorf("the toggle that is on: %+v", d)
+	}
+	if d := got[1]; d.Description != "Apply" || d.Selected || !d.Disabled || d.Bounds.Min != image.Pt(100, 0) {
+		t.Errorf("the disabled button: %+v", d)
 	}
 }
 
@@ -377,18 +494,26 @@ func TestButtonColours(t *testing.T) {
 func TestButtonLayoutDoesNotAllocate(t *testing.T) {
 	th := NewTheme(theme.Dark, shaper)
 	gtx := free(2)
+	var r input.Router
+	gtx.Source = r.Source()
 	buttons := []*Button{
 		{Label: "Apply"}, {Kind: Primary, Label: "Ok", Disabled: true}, {Kind: Bar, Icon: icons.Indicators, Label: "Indicators"},
 		{Kind: Segment, Label: "1m", On: true}, {Kind: Ghost, Icon: icons.Close},
 	}
 	draw := func() {
 		gtx.Ops.Reset()
+		x := 0
 		for _, b := range buttons {
-			b.Layout(gtx, th)
+			at := op.Offset(image.Pt(x, 0)).Push(gtx.Ops)
+			x += b.Layout(gtx, th).Size.X
+			at.Pop()
 		}
 	}
-	draw()
+	for range 3 {
+		draw()
+		r.Frame(gtx.Ops)
+	}
 	if n := testing.AllocsPerRun(50, draw); n != 0 {
-		t.Errorf("%v allocations for a frame of buttons without events", n)
+		t.Errorf("%v allocations for a frame of buttons that get no event", n)
 	}
 }

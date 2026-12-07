@@ -34,7 +34,7 @@ func TestScrimAndOrderPixels(t *testing.T) {
 		// The red one is opened first and is modal, the green one lies over its right half.
 		h.Open(&Popup{Anchor: image.Rect(40, 0, 40, 40), Modal: true, Content: fill(red, image.Pt(80, 60))})
 		h.Open(&Popup{Anchor: image.Rect(80, 0, 80, 60), Content: fill(green, image.Pt(80, 60))})
-		gtx := h.Attach(testContext(size, 1))
+		gtx := testContext(size, 1)
 		paint.Fill(gtx.Ops, th.Bg)
 		h.Layout(gtx, th)
 		img := goldentest.Render(t, gtx.Ops, size)
@@ -57,5 +57,32 @@ func TestScrimAndOrderPixels(t *testing.T) {
 				t.Errorf("%s, %s at %v is %v, want %v", th.Name, c.what, c.at, got, c.want)
 			}
 		}
+	}
+}
+
+// A popup's content draws its shadow outside its size. The host doesn't cut that off.
+func TestPopupIsNotCutToItsSize(t *testing.T) {
+	th := NewTheme(theme.Light, shaper)
+	var h Host
+	size := image.Pt(200, 150)
+	card := image.Pt(80, 50)
+	h.Open(&Popup{Place: Centered, Content: func(gtx layout.Context) layout.Dimensions {
+		Shadow(gtx, th, image.Rectangle{Max: card}, 6)
+		Fill(gtx, image.Rectangle{Max: card}, 6, th.MenuBg)
+		return layout.Dimensions{Size: card}
+	}})
+	gtx := testContext(size, 1)
+	paint.Fill(gtx.Ops, th.Bg)
+	h.Layout(gtx, th)
+	img := goldentest.Render(t, gtx.Ops, size)
+	// The card is at (60,50)-(140,100) and its shadow is darkest below it.
+	if got := img.RGBAAt(100, 104).G; got > 245 {
+		t.Errorf("4 px below the card the green is %d: there is no shadow", got)
+	}
+	if got := img.RGBAAt(54, 80).G; got > 250 {
+		t.Errorf("6 px left of the card the green is %d: there is no shadow", got)
+	}
+	if got := img.RGBAAt(100, 75); got != (color.RGBA{255, 255, 255, 255}) {
+		t.Errorf("the card is %v", got)
 	}
 }

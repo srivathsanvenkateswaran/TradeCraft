@@ -17,6 +17,9 @@ type GalleryPage struct {
 	th       *Theme
 	focus    FocusSet
 	sections []gallerySection
+
+	calls []op.CallOp // a row's widgets, for rows
+	dims  []layout.Dimensions
 }
 
 type gallerySection struct {
@@ -77,9 +80,11 @@ func (g *GalleryPage) rows(gtx layout.Context, rows []galleryRow) layout.Dimensi
 			size.Y += gtx.Dp(galleryGap)
 		}
 		// The widgets are drawn into macros, to know how high the row is.
-		var calls [16]op.CallOp
-		var dims [16]layout.Dimensions
-		widgets := row.widgets[:min(len(row.widgets), len(calls))]
+		widgets := row.widgets
+		if len(g.calls) < len(widgets) {
+			g.calls, g.dims = make([]op.CallOp, len(widgets)), make([]layout.Dimensions, len(widgets))
+		}
+		calls, dims := g.calls, g.dims
 		height := th.Measure(gtx, row.caption, Small).Y
 		for j, w := range widgets {
 			wgtx := gtx

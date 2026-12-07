@@ -2,11 +2,14 @@ package kit
 
 import (
 	"image"
+	"maps"
 	"slices"
+	"strings"
 	"testing"
 
 	"gioui.org/f32"
 	"gioui.org/io/event"
+	"gioui.org/io/input"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
@@ -31,8 +34,8 @@ func (b *box) layout(gtx layout.Context) layout.Dimensions {
 // hostWindow is a window of 400 × 300 with a host. content is laid out before the host, at the origin.
 func hostWindow(t *testing.T, scale float32, h *Host, content func(gtx layout.Context)) *kittest.Window {
 	th := NewTheme(theme.Dark, shaper)
+	th.Host = h
 	return kittest.New(t, image.Pt(400, 300), scale, func(gtx layout.Context) {
-		gtx = h.Attach(gtx)
 		if content != nil {
 			cgtx := gtx
 			cgtx.Constraints.Min = image.Point{}
@@ -92,10 +95,6 @@ func TestPopupIsAboveTheContent(t *testing.T) {
 	w.Click(25, 12)
 	if below.clicks != 0 || below.Hovered() || !h.IsOpen(p) {
 		t.Errorf("a click on the popup beside its button: %d clicks below, hovered %v, open %v", below.clicks, below.Hovered(), h.IsOpen(p))
-	}
-	// A button in a popup knows where it is in the window.
-	if got, want := inside.Rect().Min, image.Pt(50, 10); got != want {
-		t.Errorf("the popup's button is at %v, want %v", got, want)
 	}
 	if w.Cursor() != pointer.CursorDefault {
 		t.Errorf("over the popup beside its button the cursor is %v", w.Cursor())
@@ -185,38 +184,61 @@ func TestPressOutside(t *testing.T) {
 	}
 }
 
-// A press closes one popup: the top one, also when it is inside one below that.
-func TestPressOutsideClosesOnePopup(t *testing.T) {
+// A press closes the popups that aren't modal from the top down, until one has the press in it or is
+// modal. A dialog is closed by a press on its scrim only when nothing is above it.
+func TestPressOutsideClosesTheMenusAboveIt(t *testing.T) {
 	var h Host
 	var closed []string
-	dialog := &Popup{Place: Centered, Modal: true, Content: (&box{size: image.Pt(300, 200)}).layout, OnClose: func() { closed = append(closed, "dialog") }}
-	menu := &Popup{Anchor: image.Rect(100, 100, 150, 120), Content: (&box{size: image.Pt(80, 60)}).layout, OnClose: func() { closed = append(closed, "menu") }}
-	other := 0
+	mk := func(name string, p *Popup) *Popup {
+		p.OnClose = func() { closed = append(closed, name) }
+		return p
+	}
+	dialog := mk("dialog", &Popup{Place: Centered, Modal: true, Content: (&box{size: image.Pt(300, 200)}).layout})     // (50,50)-(350,250)
+	menu := mk("menu", &Popup{Anchor: image.Rect(100, 100, 150, 120), Content: (&box{size: image.Pt(80, 60)}).layout}) // (100,120)-(180,180)
+	sub := mk("sub", &Popup{Anchor: image.Rect(100, 130, 180, 150), Place: RightOf, Content: (&box{size: image.Pt(60, 60)}).layout})
 	w := hostWindow(t, 1, &h, nil)
+	open := func() {
+		closed = closed[:0]
+		h.Open(dialog)
+		h.Open(menu)
+		h.Open(sub)
+		w.Frame()
+	}
+	for _, tc := range []struct {
+		name string
+		x, y float32
+		want []string
+	}{
+		{"in the submenu", 200, 150, nil},
+		{"on the row the submenu hangs from", 120, 140, nil},
+		{"in the menu beside that row", 120, 170, []string{"sub"}},
+		{"on the button the menu hangs from", 120, 110, []string{"sub"}},
+		{"in the dialog", 300, 220, []string{"sub", "menu"}},
+		{"on the scrim", 10, 10, []string{"sub", "menu"}},
+	} {
+		open()
+		w.Click(tc.x, tc.y)
+		if !slices.Equal(closed, tc.want) {
+			t.Errorf("a press %s closed %v, want %v", tc.name, closed, tc.want)
+		}
+	}
+	h.CloseAll()
+	closed = closed[:0]
 	h.Open(dialog)
+	w.Frame()
+	w.Click(10, 10)
+	if !slices.Equal(closed, []string{"dialog"}) {
+		t.Errorf("a press on the scrim of a dialog with nothing above it closed %v", closed)
+	}
+
+	// Any button of the mouse closes. What an OnClose opens at the press stays open.
+	other := 0
+	menu.OnClose = func() { h.Open(&Popup{Content: (&box{size: image.Pt(10, 10)}).layout, OnClose: func() { other++ }}) }
 	h.Open(menu)
 	w.Frame()
-	w.Click(300, 200) // in the dialog
-	if !slices.Equal(closed, []string{"menu"}) {
-		t.Fatalf("a press in the dialog beside its menu closed %v", closed)
-	}
-	h.Open(menu)
-	w.Frame()
-	w.Click(10, 10) // outside both
-	if !slices.Equal(closed, []string{"menu", "menu"}) || !h.IsOpen(dialog) {
-		t.Fatalf("a press outside both closed %v", closed)
-	}
-	// Any button of the mouse closes it. A popup that opens at a press isn't closed by that press.
-	menu.OnClose = func() {
-		closed = append(closed, "menu")
-		h.Open(&Popup{Content: (&box{size: image.Pt(10, 10)}).layout, OnClose: func() { other++ }})
-	}
-	h.Open(menu)
-	w.Frame()
-	right := pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonSecondary, Position: f32.Pt(10, 10)}
-	w.Send(right)
-	if len(closed) != 3 || other != 0 || !h.Any() {
-		t.Errorf("a press of the other button closed %v, and the popup that opened then %d times", closed, other)
+	w.Send(pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonSecondary, Position: f32.Pt(300, 250)})
+	if h.IsOpen(menu) || other != 0 || !h.Any() {
+		t.Errorf("a press of the other button: the menu is open %v, the popup that opened then was closed %d times", h.IsOpen(menu), other)
 	}
 }
 
@@ -285,15 +307,21 @@ func TestOpenAndClose(t *testing.T) {
 	if !slices.Equal(closed, []string{"a"}) {
 		t.Errorf("Esc closed %v, want the one that was opened again", closed)
 	}
+	// Closing one closes what was opened from it, which is above it.
 	h.Close(b)
 	h.Close(b)
-	if !slices.Equal(closed, []string{"a", "b"}) || h.Modal() || !h.Any() {
-		t.Errorf("after Close: closed %v, modal %v", closed, h.Modal())
+	if !slices.Equal(closed, []string{"a", "c", "b"}) || h.Any() {
+		t.Errorf("after Close of the lower one: closed %v", closed)
 	}
+	h.Open(c)
 	h.Open(a)
 	h.Open(b)
+	h.Close(b)
+	if !slices.Equal(closed, []string{"a", "c", "b", "b"}) || h.Modal() || !h.IsOpen(a) {
+		t.Errorf("after Close of the top one: closed %v, modal %v", closed, h.Modal())
+	}
 	h.CloseAll()
-	if !slices.Equal(closed, []string{"a", "b", "b", "a", "c"}) || h.Any() {
+	if !slices.Equal(closed, []string{"a", "c", "b", "b", "a", "c"}) || h.Any() {
 		t.Errorf("CloseAll closed %v, from the top down", closed)
 	}
 	// A popup without OnClose, and one that opens another when it closes.
@@ -312,7 +340,7 @@ func TestPopupsStayInTheWindow(t *testing.T) {
 		s := func(v int) int { return int(float32(v) * scale) }
 		window := image.Pt(400, 300)
 		var h Host
-		w := kittest.New(t, window, scale, func(gtx layout.Context) { h.Layout(h.Attach(gtx), NewTheme(theme.Dark, shaper)) })
+		w := kittest.New(t, window, scale, func(gtx layout.Context) { h.Layout(gtx, NewTheme(theme.Dark, shaper)) })
 		margin := s(8)
 		inside := image.Rectangle{Min: image.Pt(margin, margin), Max: window.Sub(image.Pt(margin, margin))}
 		open := func(p *Popup) image.Rectangle {
@@ -456,29 +484,74 @@ func TestOpeningAgainAsksForNoFrame(t *testing.T) {
 		t.Errorf("%d frames for 2, another one asked for: %v", w.Frames()-frames, ok)
 	}
 	w.Click(20, 20)
-	if !h.IsOpen(p) || !h.IsOpen(below) {
-		t.Error("a popup that is opened in every frame was closed for good, or the one below it was closed")
+	if !h.IsOpen(p) {
+		t.Error("a popup that is opened in every frame was closed for good")
 	}
 }
 
-// A popup that was closed in a frame isn't drawn in it any more, and one that was opened is.
-func TestClosedPopupIsGoneAtOnce(t *testing.T) {
+// A popup that its content closes isn't drawn in that frame. One that Esc closes is gone in the next, which
+// follows at once.
+func TestClosedPopupIsGone(t *testing.T) {
 	var h Host
-	laid := 0
 	th := NewTheme(theme.Dark, shaper)
-	p := &Popup{Place: Centered, Content: func(gtx layout.Context) layout.Dimensions {
-		laid++
-		return th.Label(gtx, "In the popup", Body, th.Text)
+	closeIt := false
+	var p *Popup
+	p = &Popup{Place: Centered, Content: func(gtx layout.Context) layout.Dimensions {
+		d := th.Label(gtx, "In the popup", Body, th.Text)
+		if closeIt {
+			h.Close(p)
+			d.Size.X++ // if it were drawn, it would be this wide
+		}
+		return d
 	}}
 	w := hostWindow(t, 1, &h, nil)
 	h.Open(p)
 	w.Frame()
-	if _, ok := w.Find("In the popup"); !ok || laid == 0 {
+	if _, ok := w.Find("In the popup"); !ok {
 		t.Fatal("an open popup isn't drawn")
 	}
-	w.Send(key.Event{Name: key.NameEscape, State: key.Press})
+	w.Press(key.NameEscape, 0)
 	if _, ok := w.Find("In the popup"); ok {
 		t.Error("the popup is still drawn after Esc")
+	}
+	h.Open(p)
+	w.Frame()
+	closeIt = true
+	frames, was := w.Frames(), p.Rect()
+	w.Frame()
+	if _, ok := w.Find("In the popup"); ok || w.Frames() != frames+2 || p.Rect() != was {
+		t.Errorf("after its content closed it the popup is drawn: %v, after %d frames, at %v and before at %v", ok, w.Frames()-frames, p.Rect(), was)
+	}
+}
+
+// A popup whose content closes one below it doesn't keep the one above it from being drawn.
+func TestClosingALowerPopupSkipsNone(t *testing.T) {
+	var h Host
+	th := NewTheme(theme.Dark, shaper)
+	label := func(s string) layout.Widget {
+		return func(gtx layout.Context) layout.Dimensions { return th.Label(gtx, s, Body, th.Text) }
+	}
+	closeIt := false
+	first := &Popup{Place: Centered, Content: label("first")}
+	second := &Popup{Anchor: image.Rect(10, 10, 20, 20), Content: func(gtx layout.Context) layout.Dimensions {
+		if closeIt {
+			closeIt = false
+			h.closeOne(first)
+		}
+		return label("second")(gtx)
+	}}
+	third := &Popup{Anchor: image.Rect(200, 10, 220, 20), Content: label("third")}
+	w := hostWindow(t, 1, &h, nil)
+	h.Open(first)
+	h.Open(second)
+	h.Open(third)
+	w.Frame()
+	closeIt = true
+	w.Frame()
+	for _, s := range []string{"second", "third"} {
+		if _, ok := w.Find(s); !ok {
+			t.Errorf("after the first popup was closed, %q isn't drawn", s)
+		}
 	}
 }
 
@@ -487,13 +560,246 @@ func TestHostLayoutDoesNotAllocate(t *testing.T) {
 	th := NewTheme(theme.Dark, shaper)
 	h.Open(&Popup{Place: TopCentered, Modal: true, Content: (&box{size: image.Pt(300, 200)}).layout})
 	h.Open(&Popup{Anchor: image.Rect(100, 100, 150, 120), Content: (&box{size: image.Pt(80, 60)}).layout})
-	gtx := h.Attach(testContext(image.Pt(800, 600), 2))
+	gtx := testContext(image.Pt(800, 600), 2)
+	var r input.Router
+	gtx.Source = r.Source()
 	draw := func() {
 		gtx.Ops.Reset()
 		h.Layout(gtx, th)
 	}
-	draw()
+	for range 3 {
+		draw()
+		r.Frame(gtx.Ops)
+	}
 	if n := testing.AllocsPerRun(50, draw); n != 0 {
 		t.Errorf("%v allocations for a frame of popups without events", n)
+	}
+}
+
+// A popup hangs from a button wherever the button is in that frame: without the pointer ever having been
+// there, inside other layouts, in another popup, and after the window has changed.
+func TestPopupHangsFromAButton(t *testing.T) {
+	for _, scale := range []float32{1, 2} {
+		var h Host
+		th := NewTheme(theme.Dark, shaper)
+		th.Host = &h
+		left, right, inMenu := &Button{Label: "Left"}, &Button{Kind: Bar, Label: "Right"}, &Button{Label: "More"}
+		shown := true
+		px := func(dp int) int { return int(float32(dp) * scale) }
+		w := kittest.New(t, image.Pt(400, 300), scale, func(gtx layout.Context) {
+			layout.Inset{Top: 10, Left: 20, Right: 30}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints.Min.Y = 0
+				return layout.Flex{}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return left.Layout(gtx, th) }),
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						return layout.Dimensions{Size: image.Pt(gtx.Constraints.Min.X, 0)}
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						if !shown {
+							return layout.Dimensions{}
+						}
+						return right.Layout(gtx, th)
+					}),
+				)
+			})
+			h.Layout(gtx, th)
+		})
+		leftAt := image.Pt(px(20), px(10))
+		rightAt := func(window int) image.Point { return image.Pt(window-px(30)-right.size.X, px(10)) }
+
+		// A button that the pointer never came to.
+		menu := &Popup{From: left, Content: func(gtx layout.Context) layout.Dimensions {
+			defer op.Offset(image.Pt(7, 9)).Push(gtx.Ops).Pop()
+			inMenu.Layout(gtx, th)
+			return layout.Dimensions{Size: image.Pt(120, 80)}
+		}}
+		h.Open(menu)
+		frames := w.Frames()
+		w.Frame()
+		if got, want := menu.Rect().Min, leftAt.Add(image.Pt(0, left.size.Y)); got != want {
+			t.Errorf("%gx: the menu of a button that the pointer never came to is at %v, want %v", scale, got, want)
+		}
+		if w.Frames() != frames+2 { // the one that shows it and the one that opening asks for
+			t.Errorf("%gx: %d frames to open a menu at a button", scale, w.Frames()-frames)
+		}
+		// A press on the button isn't outside its menu.
+		w.Click(float32(leftAt.X)+3, float32(leftAt.Y)+3)
+		if !h.IsOpen(menu) {
+			t.Errorf("%gx: a press on the button closed its menu", scale)
+		}
+
+		// A button in a popup, with BelowRight from a button at the right.
+		sub := &Popup{From: inMenu, Place: RightOf, Content: (&box{size: image.Pt(50, 30)}).layout}
+		other := &Popup{From: right, Place: BelowRight, Content: (&box{size: image.Pt(70, 30)}).layout}
+		h.Open(sub)
+		h.Open(other)
+		w.Frame()
+		if got, want := sub.Rect().Min, menu.Rect().Min.Add(image.Pt(7+inMenu.size.X, 9)); got != want {
+			t.Errorf("%gx: the popup of a button in a popup is at %v, want %v", scale, got, want)
+		}
+		if got, want := other.Rect().Max, rightAt(400).Add(image.Pt(right.size.X, 0)); got.X != want.X || got.Y != want.Y+right.size.Y+30 {
+			t.Errorf("%gx: the popup of the button at the right ends at %v, the button's top right is %v", scale, got, want)
+		}
+
+		// The window gets narrower: the popup is at the button in the same frame.
+		frames = w.Frames()
+		w.Resize(image.Pt(330, 300))
+		if got, want := other.Rect().Max.X, rightAt(330).X+right.size.X; got != want || w.Frames() != frames+1 {
+			t.Errorf("%gx: in a narrower window the popup ends at %d, want %d, after %d frames", scale, got, want, w.Frames()-frames)
+		}
+		// The button is gone: the popup stays where it was.
+		was := other.Rect()
+		shown = false
+		w.Frame()
+		if other.Rect() != was {
+			t.Errorf("%gx: without its button the popup moved from %v to %v", scale, was, other.Rect())
+		}
+		if _, ok := w.Wakeup(); ok {
+			t.Errorf("%gx: a frame is asked for with popups at rest", scale)
+		}
+	}
+}
+
+// probe is a handler at its origin, for the host to find.
+type probe struct {
+	tag  bool
+	size image.Point
+}
+
+func (p *probe) anchor() (event.Tag, image.Point) { return &p.tag, p.size }
+
+func (p *probe) layout(gtx layout.Context) layout.Dimensions {
+	defer clip.Rect{Max: p.size}.Push(gtx.Ops).Pop()
+	event.Op(gtx.Ops, &p.tag)
+	return layout.Dimensions{Size: p.size}
+}
+
+// The host finds a handler through a router of its own that gets the frame's operations and gives the
+// handler the focus. This fails if another Gio no longer says where the focused handler is.
+func TestLocateFindsAHandlerInTheFrame(t *testing.T) {
+	var h Host
+	gtx := testContext(image.Pt(800, 600), 1)
+	plain, nested, inMacro, deferred, missing, unused := &probe{size: image.Pt(10, 20)}, &probe{size: image.Pt(30, 40)},
+		&probe{size: image.Pt(5, 6)}, &probe{size: image.Pt(7, 8)}, &probe{}, &probe{size: image.Pt(1, 1)}
+
+	plain.layout(gtx)
+	a := op.Offset(image.Pt(100, 50)).Push(gtx.Ops)
+	cut := clip.Rect{Max: image.Pt(300, 300)}.Push(gtx.Ops)
+	b := op.Offset(image.Pt(11, 22)).Push(gtx.Ops)
+	nested.layout(gtx)
+	b.Pop()
+	cut.Pop()
+	a.Pop()
+
+	m := op.Record(gtx.Ops)
+	inMacro.layout(gtx)
+	call := m.Stop()
+	c := op.Offset(image.Pt(400, 300)).Push(gtx.Ops)
+	call.Add(gtx.Ops)
+	c.Pop()
+
+	m = op.Record(gtx.Ops)
+	deferred.layout(gtx)
+	call = m.Stop()
+	d := op.Offset(image.Pt(60, 500)).Push(gtx.Ops)
+	op.Defer(gtx.Ops, call)
+	d.Pop()
+
+	m = op.Record(gtx.Ops) // recorded and never added
+	unused.layout(gtx)
+	m.Stop()
+
+	for _, tc := range []struct {
+		name  string
+		p     *probe
+		want  image.Rectangle
+		found bool
+	}{
+		{"at the origin", plain, image.Rect(0, 0, 10, 20), true},
+		{"under two offsets and a clip", nested, image.Rect(111, 72, 141, 112), true},
+		{"in a macro", inMacro, image.Rect(400, 300, 405, 306), true},
+		{"deferred", deferred, image.Rect(60, 500, 67, 508), true},
+		{"not laid out", missing, image.Rectangle{}, false},
+		{"in a macro that isn't added", unused, image.Rectangle{}, false},
+		{"again, after others", nested, image.Rect(111, 72, 141, 112), true},
+	} {
+		if got, found := h.locate(gtx, tc.p); got != tc.want || found != tc.found {
+			t.Errorf("%s: %v, found %v; want %v, %v", tc.name, got, found, tc.want, tc.found)
+		}
+	}
+	// In the next frame a handler that is gone isn't found where it was.
+	gtx.Ops.Reset()
+	plain.layout(gtx)
+	if _, found := h.locate(gtx, nested); found {
+		t.Error("a handler of the frame before is found")
+	}
+	if got, found := h.locate(gtx, plain); !found || got != image.Rect(0, 0, 10, 20) {
+		t.Errorf("in the next frame: %v, found %v", got, found)
+	}
+}
+
+// A text field under a popup stops typing when the popup opens. A field in the popup that asks for the
+// focus gets it.
+func TestAPopupTakesTheFocus(t *testing.T) {
+	var h Host
+	var fs FocusSet
+	th := NewTheme(theme.Dark, shaper)
+	below, inside := &TextField{Width: 100}, &TextField{Width: 100}
+	ask := false
+	w := hostWindow(t, 1, &h, func(gtx layout.Context) { below.Layout(gtx, th, &fs) })
+	menu := &Popup{Anchor: image.Rect(200, 100, 260, 120), Content: (&box{size: image.Pt(80, 60)}).layout}
+	dialog := &Popup{Place: Centered, Modal: true, Content: func(gtx layout.Context) layout.Dimensions {
+		if ask {
+			ask = false
+			inside.Focus(gtx)
+		}
+		return inside.Layout(gtx, th, &fs)
+	}}
+	w.Click(10, 10)
+	w.Type("BTC")
+	if below.Text() != "BTC" {
+		t.Fatalf("the field has %q", below.Text())
+	}
+	h.Open(menu)
+	w.Frame()
+	w.Type("leak")
+	if below.Text() != "BTC" {
+		t.Errorf("with a menu open the field under it has %q", below.Text())
+	}
+	// The menu keeps the focus it took: the frames after its first don't take it again from a field.
+	w.Click(10, 10) // closes the menu, and the field has the press
+	w.Type("USDT")
+	was := below.Text()
+	if !strings.Contains(was, "USDT") || h.Any() {
+		t.Errorf("after the menu closed at a press on the field, it has %q", was)
+	}
+
+	ask = true
+	h.Open(dialog)
+	w.Frame()
+	w.Type("eth")
+	if inside.Text() != "eth" || below.Text() != was {
+		t.Errorf("a field that asks for the focus in its popup's first frame has %q, the one below %q", inside.Text(), below.Text())
+	}
+}
+
+// The popups under a modal one are laid out without events.
+func TestPopupsUnderAModalGetNoEvents(t *testing.T) {
+	var h Host
+	enabled := map[string]bool{}
+	mk := func(name string, modal bool) *Popup {
+		return &Popup{Place: Centered, Modal: modal, Content: func(gtx layout.Context) layout.Dimensions {
+			enabled[name] = gtx.Enabled()
+			return layout.Dimensions{Size: image.Pt(50, 50)}
+		}}
+	}
+	w := hostWindow(t, 1, &h, nil)
+	h.Open(mk("menu", false))
+	h.Open(mk("dialog", true))
+	h.Open(mk("confirm", true))
+	h.Open(mk("select", false))
+	w.Frame()
+	if want := map[string]bool{"menu": false, "dialog": false, "confirm": true, "select": true}; !maps.Equal(enabled, want) {
+		t.Errorf("laid out with events: %v, want %v", enabled, want)
 	}
 }

@@ -4,9 +4,10 @@ import (
 	"image"
 	"image/color"
 
-	"gioui.org/f32"
 	"gioui.org/io/event"
+	"gioui.org/io/key"
 	"gioui.org/io/pointer"
+	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -35,7 +36,10 @@ const (
 //
 // Small is for Plain, Primary, Danger and Ghost only.
 //
-// It doesn't take the keyboard's focus, so a click on it leaves a text field typing.
+// A press on a button takes the keyboard's focus from a text field and doesn't give it to the button. Tab
+// does: a button with the focus has a ring, and Enter and Space click it.
+//
+// A popup hangs from a button with Popup.From. The host finds where the button is in the window.
 type Button struct {
 	Kind     ButtonKind
 	Label    string
@@ -47,20 +51,23 @@ type Button struct {
 
 	hovered bool
 	pressed bool
-	clicks  int // not yet returned by Clicked
+	focused bool
+	key     key.Name // Enter or Space, while it is held on the focused button
+	clicks  int      // not yet returned by Clicked
 	size    image.Point
-	origin  image.Point // of its coordinates in the window, see Rect
-
-	// probe is the tag of a handler that is there while the pointer is over the button. Its first event
-	// is where the pointer is, which the host is told in the same event (Host.follow). probing is whether
-	// the host's is still awaited.
-	probe   bool
-	probing bool
-	probeAt f32.Point
+	dead    bool // the tag of a disabled button's handler
 }
 
-// disabledAlpha is how much of a disabled button's text and icon shows. TradingView's are pale like this;
-// app.css has no rule for it.
+// anchor is the button for a popup that hangs from it.
+func (b *Button) anchor() (event.Tag, image.Point) {
+	if b.Disabled {
+		return &b.dead, b.size
+	}
+	return b, b.size
+}
+
+// disabledAlpha is how much of a disabled button's text and icon shows. Proposed (P): app.css has no rule
+// for a disabled button and tv-measured.md no number; TradingView's are pale.
 const disabledAlpha = 0.4
 
 // metrics are a kind's lengths in dp.
@@ -163,68 +170,59 @@ func brighter(c color.NRGBA) color.NRGBA {
 	return color.NRGBA{R: up(c.R), G: up(c.G), B: up(c.B), A: c.A}
 }
 
-// update reads the pointer's events.
+// update reads the button's events.
 func (b *Button) update(gtx layout.Context) {
 	if b.Disabled {
 		b.clicks = 0
 	}
 	if b.Disabled || !gtx.Enabled() {
-		b.hovered, b.pressed, b.probing = false, false, false
+		b.hovered, b.pressed, b.focused, b.key = false, false, false, ""
 		return
 	}
-	h := hostOf(gtx)
 	for {
-		ev, ok := gtx.Event(pointer.Filter{
-			Target: b, Kinds: pointer.Enter | pointer.Leave | pointer.Press | pointer.Release | pointer.Cancel,
-		})
+		ev, ok := gtx.Event(
+			pointer.Filter{Target: b, Kinds: pointer.Enter | pointer.Leave | pointer.Press | pointer.Release | pointer.Cancel},
+			key.FocusFilter{Target: b},
+			key.Filter{Focus: b, Name: key.NameReturn},
+			key.Filter{Focus: b, Name: key.NameSpace},
+		)
 		if !ok {
 			break
 		}
-		e, ok := ev.(pointer.Event)
-		if !ok {
-			continue
-		}
-		switch e.Kind {
-		case pointer.Enter:
-			b.hovered = true
-		case pointer.Leave:
-			b.hovered = false
-		case pointer.Cancel:
-			b.hovered, b.pressed = false, false
-		case pointer.Press:
-			if h != nil {
-				if at, ok := h.pressedAt(gtx, e.Position); ok {
-					b.origin = at
-				}
-			}
-			if e.Source == pointer.Mouse && e.Buttons != pointer.ButtonPrimary {
-				break
-			}
-			b.pressed = true
-		case pointer.Release:
-			if b.pressed && b.hovered {
+		switch e := ev.(type) {
+		case key.FocusEvent:
+			b.focused, b.key = e.Focus, ""
+		case key.Event:
+			switch {
+			case !b.focused:
+			case e.State == key.Press:
+				b.key = e.Name
+			case b.key == e.Name:
+				b.key = ""
 				b.clicks++
 			}
-			b.pressed = false
-		}
-	}
-	if h == nil || !b.hovered {
-		b.probing = false
-		return
-	}
-	h.follow(b)
-	for {
-		ev, ok := gtx.Event(pointer.Filter{Target: &b.probe, Kinds: pointer.Enter})
-		if !ok {
-			break
-		}
-		if e, ok := ev.(pointer.Event); ok && e.Kind == pointer.Enter {
-			b.probeAt, b.probing = e.Position, true
-		}
-	}
-	if b.probing {
-		if at, ok := h.enteredAt(gtx, b, b.probeAt); ok {
-			b.origin, b.probing = at, false
+		case pointer.Event:
+			switch e.Kind {
+			case pointer.Enter:
+				b.hovered = true
+			case pointer.Leave:
+				b.hovered = false
+			case pointer.Cancel:
+				b.hovered, b.pressed = false, false
+			case pointer.Press:
+				// As in a browser, where a click on a button takes the focus from a field. The button
+				// doesn't get it: a ring around every button that was clicked would be in the way.
+				gtx.Execute(key.FocusCmd{})
+				if e.Source == pointer.Mouse && e.Buttons != pointer.ButtonPrimary {
+					break
+				}
+				b.pressed = true
+			case pointer.Release:
+				if b.pressed && b.hovered {
+					b.clicks++
+				}
+				b.pressed = false
+			}
 		}
 	}
 }
@@ -241,15 +239,6 @@ func (b *Button) Clicked(gtx layout.Context) bool {
 
 // Hovered is whether the pointer is over the button, which isn't disabled.
 func (b *Button) Hovered() bool { return b.hovered && !b.Disabled }
-
-// Rect is where the button was laid out, in pixels of the window, for a popup to open at.
-//
-// Its place is known when the pointer has come to it or pressed it, in a window that has a Host that the
-// frame is attached to. Before that, and without one, the rectangle is at the origin. If the button has
-// moved since without the pointer, it is still where the button was.
-func (b *Button) Rect() image.Rectangle {
-	return image.Rectangle{Min: b.origin, Max: b.origin.Add(b.size)}
-}
 
 // Layout draws the button. It is as wide as its icon and label with the kind's padding, or as wide as the
 // constraints say, with the label cut off or the content in the middle. Its height is the kind's.
@@ -285,11 +274,25 @@ func (b *Button) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
 	b.size = size
 
 	area := clip.Rect{Max: size}.Push(gtx.Ops)
-	if !b.Disabled {
+	semantic.Button.Add(gtx.Ops)
+	semantic.EnabledOp(!b.Disabled && gtx.Enabled()).Add(gtx.Ops)
+	semantic.SelectedOp(b.On).Add(gtx.Ops)
+	if b.Label != "" {
+		semantic.DescriptionOp(b.Label).Add(gtx.Ops)
+	}
+	switch {
+	case !gtx.Enabled():
+		// No handler: one that is there without having asked for events isn't told that the pointer is
+		// over it, also not when it asks again. So a button under a dialog would be dead after it.
+	case b.Disabled:
+		// It takes the presses, as a browser's does, so that they don't reach what is under it. It has
+		// another tag for the reason above, and its own area: Gio leaves an area out of what it tells
+		// screen readers when its handler asks for no presses.
+		inner := clip.Rect{Max: size}.Push(gtx.Ops)
+		event.Op(gtx.Ops, &b.dead)
+		inner.Pop()
+	default:
 		event.Op(gtx.Ops, b)
-		if b.hovered && hostOf(gtx) != nil {
-			event.Op(gtx.Ops, &b.probe)
-		}
 		pointer.CursorPointer.Add(gtx.Ops)
 	}
 	r := image.Rectangle{Max: size}
@@ -299,6 +302,14 @@ func (b *Button) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
 	}
 	if c.line.A != 0 && c.line != c.fill {
 		Border(gtx, r, radius, c.line)
+	}
+	if b.focused {
+		width := gtx.Dp(focusRing)
+		col := th.Accent
+		if b.Kind == Primary {
+			col = c.content // the accent colour doesn't show on itself
+		}
+		ring(gtx.Ops, r, radius, r.Inset(width), radius-width, col)
 	}
 	x := max((size.X-content)/2, 0)
 	if b.Icon != nil {

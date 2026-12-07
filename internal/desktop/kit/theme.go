@@ -16,6 +16,10 @@ type Theme struct {
 	Shaper      *text.Shaper
 	Font        font.Font
 	SmallWeight font.Weight // for text under 13 sp, as chart.Theme has it
+
+	// Host is the window's, for the widgets that show something above the window: tooltips, menus. A
+	// window has one theme. When it switches themes, the new one gets the old one's host.
+	Host *Host
 }
 
 // NewTheme is the kit's theme for a set of tokens. shaper has the fonts of package fonts.

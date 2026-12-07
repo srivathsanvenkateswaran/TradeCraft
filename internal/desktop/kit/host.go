@@ -7,6 +7,7 @@ import (
 
 	"gioui.org/f32"
 	"gioui.org/io/event"
+	"gioui.org/io/input"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
@@ -36,72 +37,81 @@ const (
 	scrimAlpha  = 0.45 // of black, under a modal popup
 )
 
+// Anchor is a widget of the kit that a popup can hang from: a Button.
+type Anchor interface {
+	// anchor is the tag of a handler that the widget adds at its origin in every frame, and its size.
+	anchor() (event.Tag, image.Point)
+}
+
 // Popup is something above the window's content: a menu, a dialog. The caller keeps it while it is open and
 // may change its fields between frames.
 type Popup struct {
-	Anchor  image.Rectangle // what it hangs from, in pixels of the window; not used by Centered and TopCentered
-	Place   Placement
-	Modal   bool          // a scrim under it; presses outside close it and reach nothing else
-	Content layout.Widget // laid out with Max = the window less an 8 dp margin; it draws its own card
-	OnClose func()        // called once when the host closes it (Esc, a press outside, Close)
+	From    Anchor          // the widget it hangs from, or nil
+	Anchor  image.Rectangle // without From: what it hangs from, in pixels of the window, such as the place of a right click
+	Place   Placement       // Centered and TopCentered hang from nothing
+	Modal   bool            // a scrim under it; presses outside close it and reach nothing else
+	Content layout.Widget   // laid out with Max = the window less an 8 dp margin; it draws its own card
+	OnClose func()          // called once when the host closes it (Esc, a press outside, Close)
 
 	rect    image.Rectangle // where it is in the window
+	hangs   image.Rectangle // where what it hangs from is in the window
 	drawn   uint            // the host's frame it was drawn in last, plus 1; 0 since it was opened
-	drawnAt image.Rectangle // its anchor then
-	call    op.CallOp       // its content in this frame
+	drawnAt image.Rectangle // Anchor then
 	scrim   bool            // the tag of the scrim's handler
 }
 
 // Rect is where the popup was drawn last, in pixels of the window.
 func (p *Popup) Rect() image.Rectangle { return p.rect }
 
-// anchored is whether the popup hangs from its anchor.
+// anchored is whether the popup hangs from something.
 func (p *Popup) anchored() bool { return p.Place != Centered && p.Place != TopCentered }
 
 // Host is what a window has above its content: the popups, in the order they were opened. Its zero value
-// is ready. The window attaches each frame to it, lays out its content and then the host:
+// is ready. A window has one, which its theme's Host field points to, and lays it out after its content:
 //
-//	gtx = host.Attach(gtx)
+//	if host.Modal() {
+//		gtx = gtx.Disabled()
+//	}
 //	content(gtx)
-//	host.Layout(gtx, th)
+//	host.Layout(windowGtx, th)
 //
-// Esc closes the top popup, and so does a press outside it. A press on the top popup's anchor doesn't: the
-// button that opened a menu closes it at its click, instead of the menu closing at the press and opening
-// again at the click. Under a modal popup a press reaches nothing else. Under the others it does, as
-// TradingView's menus let a click through.
+// Layout must not be called while an op.Record of the frame is open: it reads the frame's operations to
+// find the widgets that popups hang from.
 //
-// The host reads Esc after the window's content has been laid out, and only while a popup is open. So
-// what reads keys in the content reads none while Any is true, or it would take the popups' Esc.
+// Under a modal popup nothing gets events. The scrim takes the pointer's, and the host lays the popups
+// under a modal one out without events. The window's content is laid out before the host, so the window
+// does that itself, as above.
 //
-// The host also tells the widgets where they are. Gio gives a widget the pointer's place relative to itself
-// and nothing about where it is in the window, which a button has to know to open a menu below itself. The
-// host gets the same events for the whole window, and the difference of the two places is the widget's.
-// So a widget knows its place once the pointer has come to it, and not before.
+// Esc closes the top popup. A press outside closes the popups that aren't modal, from the top down, until
+// one has the press in it or hangs from what was pressed, or is modal. A modal one is closed by a press
+// outside it when it is the top one. The button that opened a menu isn't outside it: it closes the menu
+// at its click, instead of the menu closing at the press and opening again at the click. Under a modal
+// popup a press reaches nothing else. Under the others it does, as TradingView's menus let a click through.
+//
+// A popup takes the keyboard's focus when it opens, so a text field under it stops typing. A field in it
+// that asks for the focus gets it.
+//
+// The host reads Esc after the popups have been laid out, so a text field in one takes it first, and only
+// while a popup is open. What reads keys in the window's content reads none while Any is true, or it would
+// take the popups' Esc. A popup that Esc closes is still drawn in that frame and gone in the next, which
+// the host asks for.
 type Host struct {
-	popups  []*Popup       // bottom to top
-	changed bool           // a popup was opened or closed since the last frame was asked for
-	values  map[string]any // for Attach
-	frame   uint           // counts Layout
+	popups  []*Popup // bottom to top
+	order   []*Popup // those of a Layout, while it runs
+	changed bool     // a popup was opened or closed since the last frame was asked for
+	frame   uint     // counts Layout
 
-	pressAt    f32.Point    // the last press, in the window
-	pressFrame uint         // the frame it was read in, plus 1
-	presses    [8]f32.Point // those since the last Layout, which haven't closed anything yet
-	nPresses   int
-
-	// The widget under the pointer, and the handler that says where the pointer is. Each widget gets one
-	// that Gio hasn't seen in the frame before, because a new handler under the pointer is told so.
-	following, wantFollow any
-	enter                 [2]bool // the handlers' tags, used in turn
-	enterTag              int
-	enterAt               f32.Point
-	entered               bool
+	// locator reads a frame's operations to tell where a handler is. Gio tells a widget nothing about
+	// where it is in the window, and its router keeps that to itself except for the handler that has
+	// the focus: so this router, which gets no events, gives the focus to the handler that is looked for.
+	locator input.Router
 }
 
 // Open puts p on top of the others. One that is open already moves to the top. It is drawn from the next
 // Layout on, which asks for the frame after it, for the content to show what has changed.
 //
 // Opening the top popup again where it is changes nothing and asks for no frame, so it may be called in
-// every frame. With another anchor it counts as opened anew: the press at which a menu is opened somewhere
+// every frame. With another Anchor it counts as opened anew: the press at which a menu is opened somewhere
 // else doesn't close it.
 func (h *Host) Open(p *Popup) {
 	if p == nil {
@@ -119,8 +129,23 @@ func (h *Host) Open(p *Popup) {
 	h.changed = true
 }
 
-// Close closes p, if it is open, and calls its OnClose.
+// Close closes p, if it is open, and before it the popups above it, from the top down: those were opened
+// from it, as a select's menu is from a dialog. Each one's OnClose is called.
 func (h *Host) Close(p *Popup) {
+	i := slices.Index(h.popups, p)
+	if i < 0 {
+		return
+	}
+	for n := len(h.popups) - 1; n > i; n-- {
+		if n < len(h.popups) && h.popups[n] != p {
+			h.closeOne(h.popups[n])
+		}
+	}
+	h.closeOne(p)
+}
+
+// closeOne closes p alone.
+func (h *Host) closeOne(p *Popup) {
 	i := slices.Index(h.popups, p)
 	if i < 0 {
 		return
@@ -136,7 +161,7 @@ func (h *Host) Close(p *Popup) {
 func (h *Host) CloseAll() {
 	for i := len(h.popups) - 1; i >= 0; i-- {
 		if i < len(h.popups) {
-			h.Close(h.popups[i])
+			h.closeOne(h.popups[i])
 		}
 	}
 }
@@ -157,101 +182,47 @@ func (h *Host) Modal() bool {
 // Any is whether a popup is open.
 func (h *Host) Any() bool { return len(h.popups) > 0 }
 
-const hostKey = "tradecraft/kit.Host"
-
-// Attach returns gtx with the host in it, where the widgets that are laid out with it find the host. The
-// window's content and the host itself are laid out with what it returns.
-func (h *Host) Attach(gtx layout.Context) layout.Context {
-	if gtx.Values == nil {
-		if h.values == nil {
-			h.values = map[string]any{hostKey: h}
-		}
-		gtx.Values = h.values
-	} else {
-		gtx.Values[hostKey] = h
-	}
-	return gtx
-}
-
-// hostOf is the host that gtx was attached to, or nil.
-func hostOf(gtx layout.Context) *Host {
-	h, _ := gtx.Values[hostKey].(*Host)
-	return h
-}
-
-// follow is called by a widget in every frame in which the pointer is over it. At the end of the first of
-// them the host adds a handler that Gio hasn't seen in the frame before, as the widget does in that frame:
-// a new handler under the pointer is told so, and both are told in the same event.
-func (h *Host) follow(who any) { h.wantFollow = who }
-
-// enteredAt is where the origin of who's own coordinates is in the window, when at is where the handler
-// that who added with follow was told the pointer is. It is known a frame after that.
-func (h *Host) enteredAt(gtx layout.Context, who any, at f32.Point) (image.Point, bool) {
-	h.readPointer(gtx)
-	if h.following != who || !h.entered {
-		return image.Point{}, false
-	}
-	return h.enterAt.Sub(at).Round(), true
-}
-
-// pressedAt is where the origin of a widget's own coordinates is in the window, when it read a press at at
-// in this frame.
-func (h *Host) pressedAt(gtx layout.Context, at f32.Point) (image.Point, bool) {
-	h.readPointer(gtx)
-	if h.pressFrame != h.frame+1 {
-		return image.Point{}, false
-	}
-	return h.pressAt.Sub(at).Round(), true
-}
-
-// readPointer reads what the host's handlers were told.
-func (h *Host) readPointer(gtx layout.Context) {
+// locate is where a is in the window, if it was laid out in this frame before the call. What is inside an
+// op.Record that is still open, or was deferred after the call, isn't found.
+func (h *Host) locate(gtx layout.Context, a Anchor) (image.Rectangle, bool) {
+	tag, size := a.anchor()
+	src := h.locator.Source()
 	for {
-		ev, ok := gtx.Event(pointer.Filter{Target: h, Kinds: pointer.Press})
-		if !ok {
+		if _, ok := src.Event(key.FocusFilter{Target: tag}); !ok {
 			break
 		}
-		if e, ok := ev.(pointer.Event); ok && e.Kind == pointer.Press {
-			h.pressAt, h.pressFrame = e.Position, h.frame+1
-			if h.nPresses < len(h.presses) {
-				h.presses[h.nPresses] = e.Position
-				h.nPresses++
-			}
-		}
 	}
-	if h.following == nil {
-		return
+	src.Execute(key.FocusCmd{Tag: tag})
+	h.locator.Frame(gtx.Ops)
+	if !src.Focused(tag) {
+		return image.Rectangle{}, false
 	}
-	for {
-		ev, ok := gtx.Event(pointer.Filter{Target: &h.enter[h.enterTag], Kinds: pointer.Enter})
-		if !ok {
-			break
-		}
-		if e, ok := ev.(pointer.Event); ok && e.Kind == pointer.Enter {
-			h.enterAt, h.entered = e.Position, true
-		}
-	}
+	at := h.locator.EditorState().Selection.Transform.Transform(f32.Point{}).Round()
+	return image.Rectangle{Min: at, Max: at.Add(size)}, true
 }
 
-// closeTop closes the top popup.
-func (h *Host) closeTop() {
-	if n := len(h.popups); n > 0 {
-		h.Close(h.popups[n-1])
-	}
-}
-
-// pressed closes the top one of the popups that were on screen at a press at at, unless the press is on it
-// or on what it hangs from.
+// pressed closes the popups that a press at at closes.
 func (h *Host) pressed(at image.Point) {
+	closed := false
 	for i := len(h.popups) - 1; i >= 0; i-- {
+		if i >= len(h.popups) { // an OnClose closed more
+			continue
+		}
 		p := h.popups[i]
 		if p.drawn != h.frame { // opened since the frame before
 			continue
 		}
-		if !at.In(p.rect) && !(p.anchored() && at.In(p.Anchor)) {
-			h.Close(p)
+		if at.In(p.rect) || p.anchored() && at.In(p.hangs) {
+			return
 		}
-		return
+		if p.Modal && closed {
+			return
+		}
+		h.closeOne(p)
+		if p.Modal {
+			return
+		}
+		closed = true
 	}
 }
 
@@ -259,46 +230,67 @@ func (h *Host) pressed(at image.Point) {
 // close them. It is called after the window's content, with the whole window as constraints and at its
 // origin.
 func (h *Host) Layout(gtx layout.Context, th *Theme) {
-	gtx = h.Attach(gtx) // for the popups' contents
 	window := gtx.Constraints.Max
-	h.readPointer(gtx)
-	for _, at := range h.presses[:h.nPresses] {
-		h.pressed(at.Round())
-	}
-	h.nPresses = 0
-
-	// The contents are laid out first: a text field in one takes Esc before the host does.
-	margin := gtx.Dp(popupMargin)
-	cgtx := gtx
-	cgtx.Constraints = layout.Constraints{Max: image.Pt(max(0, window.X-2*margin), max(0, window.Y-2*margin))}
-	for i := 0; i < len(h.popups); i++ { // a content may open and close popups
-		p := h.popups[i]
-		if p.Content == nil || p.drawn == h.frame+1 {
-			continue
-		}
-		p.drawn, p.drawnAt = h.frame+1, p.Anchor
-		m := op.Record(gtx.Ops)
-		size := cgtx.Constraints.Constrain(p.Content(cgtx).Size)
-		p.call = m.Stop()
-		at := place(p.Place, p.Anchor, size, window, margin, 0)
-		p.rect = image.Rectangle{Min: at, Max: at.Add(size)}
-	}
-	for h.Any() {
-		ev, ok := gtx.Event(key.Filter{Name: key.NameEscape})
+	for {
+		ev, ok := gtx.Event(pointer.Filter{Target: h, Kinds: pointer.Press})
 		if !ok {
 			break
 		}
-		if e, ok := ev.(key.Event); ok && e.State == key.Press {
-			h.closeTop()
+		if e, ok := ev.(pointer.Event); ok && e.Kind == pointer.Press {
+			h.pressed(e.Position.Round())
 		}
 	}
 
-	// What is still open is drawn, each popup above everything before it.
-	for _, p := range h.popups {
-		if p.drawn != h.frame+1 {
+	// Each popup is drawn above everything before it. A content may open and close popups: those of the
+	// start are gone through, and one that is opened is drawn in the next frame.
+	margin := gtx.Dp(popupMargin)
+	h.order = append(h.order[:0], h.popups...)
+	modal := -1 // the top one that is
+	for i, p := range h.order {
+		if p.Modal {
+			modal = i
+		}
+	}
+	for i, p := range h.order {
+		if p.Content == nil || !h.IsOpen(p) {
 			continue
 		}
+		pgtx := gtx
+		if i < modal {
+			pgtx = gtx.Disabled()
+		}
+		// The popup has the focus from its first frame on, unless something in it asks for it.
+		for {
+			if _, ok := pgtx.Event(key.FocusFilter{Target: p}); !ok {
+				break
+			}
+		}
+		if p.drawn == 0 {
+			pgtx.Execute(key.FocusCmd{Tag: p})
+		}
+		p.drawn, p.drawnAt = h.frame+1, p.Anchor
+		cgtx := pgtx
+		cgtx.Constraints = layout.Constraints{Max: image.Pt(max(0, window.X-2*margin), max(0, window.Y-2*margin))}
 		m := op.Record(gtx.Ops)
+		size := cgtx.Constraints.Constrain(p.Content(cgtx).Size)
+		content := m.Stop()
+		if !h.IsOpen(p) { // its content closed it
+			continue
+		}
+		switch {
+		case p.From == nil:
+			p.hangs = p.Anchor
+		case p.anchored():
+			// What it hangs from is in the window's content or in a popup below, which are in the
+			// frame by now. If it isn't there any more, the popup stays where it was.
+			if r, ok := h.locate(gtx, p.From); ok {
+				p.hangs = r
+			}
+		}
+		at := place(p.Place, p.hangs, size, window, margin, 0)
+		p.rect = image.Rectangle{Min: at, Max: at.Add(size)}
+
+		m = op.Record(gtx.Ops)
 		if p.Modal {
 			area := clip.Rect{Max: window}.Push(gtx.Ops)
 			event.Op(gtx.Ops, &p.scrim)
@@ -306,31 +298,35 @@ func (h *Host) Layout(gtx layout.Context, th *Theme) {
 			paint.PaintOp{}.Add(gtx.Ops)
 			area.Pop()
 		}
-		at := op.Offset(p.rect.Min).Push(gtx.Ops)
-		area := clip.Rect{Max: p.rect.Size()}.Push(gtx.Ops)
-		event.Op(gtx.Ops, p) // what is under the popup gets nothing through it
-		p.call.Add(gtx.Ops)
+		off := op.Offset(p.rect.Min).Push(gtx.Ops)
+		// What is under the popup gets nothing through it. The content isn't cut to the popup's size:
+		// its shadow is outside.
+		area := clip.Rect{Max: size}.Push(gtx.Ops)
+		event.Op(gtx.Ops, p)
 		area.Pop()
-		at.Pop()
+		content.Add(gtx.Ops)
+		off.Pop()
 		op.Defer(gtx.Ops, m.Stop())
 	}
-
-	if h.wantFollow != h.following {
-		h.following, h.entered = h.wantFollow, false
-		h.enterTag ^= 1
-		h.readPointer(gtx) // asks for the new handler's events
-	}
-	h.wantFollow = nil
+	clear(h.order) // not to keep closed popups alive
+	h.order = h.order[:0]
 	h.frame++
 
-	// The host's handlers are above everything and let every event through.
+	for h.Any() {
+		ev, ok := gtx.Event(key.Filter{Name: key.NameEscape})
+		if !ok {
+			break
+		}
+		if e, ok := ev.(key.Event); ok && e.State == key.Press {
+			h.closeOne(h.popups[len(h.popups)-1])
+		}
+	}
+
+	// The host's handler for presses is above everything and lets every event through.
 	m := op.Record(gtx.Ops)
 	pass := pointer.PassOp{}.Push(gtx.Ops)
 	area := clip.Rect{Max: window}.Push(gtx.Ops)
 	event.Op(gtx.Ops, h)
-	if h.following != nil {
-		event.Op(gtx.Ops, &h.enter[h.enterTag])
-	}
 	area.Pop()
 	pass.Pop()
 	op.Defer(gtx.Ops, m.Stop())
