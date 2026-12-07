@@ -104,7 +104,9 @@ type desktop struct {
 	wake  func()
 
 	watchdog sync.Once
-	stopped  chan struct{}  // closed when close has stopped everything
+	stopOnce sync.Once
+	stopErr  error
+	stopped  chan struct{}  // closed when close has stopped everything, or panicked
 	exit     func(code int) // os.Exit; tests replace it
 }
 
@@ -222,11 +224,18 @@ func (d *desktop) quitting() bool { return d.quit.Load() }
 
 // close stops the app: first the shell, the last thing besides the server that changes the state, then the
 // server, which saves the state and frees the folder (Server.Stop's order).
+//
+// Only the first call stops anything; a later one returns the first one's error. A call while the first is
+// still under way returns once that one is done. A panic in the first one goes on, and later calls return
+// at once.
 func (d *desktop) close() error {
 	d.startWatchdog()
-	defer close(d.stopped)
-	d.shell.Close()
-	return d.srv.Stop(d.hs, d.writer)
+	d.stopOnce.Do(func() {
+		defer close(d.stopped)
+		d.shell.Close()
+		d.stopErr = d.srv.Stop(d.hs, d.writer)
+	})
+	return d.stopErr
 }
 
 // windowOptions are the window's title, size and mode, as the shell's preferences remember them.

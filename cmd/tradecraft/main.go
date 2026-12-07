@@ -41,6 +41,11 @@ func run() error {
 	open := flag.Bool("open", os.Getenv("QT_OPEN") == "1", "open the browser once running")
 	dev := flag.Bool("dev", false, "serve the UI from the source checkout's web folder instead of the embedded copy")
 	flag.Parse()
+	portSet := false
+	flag.Visit(func(f *flag.Flag) { portSet = portSet || f.Name == "port" })
+	if err := checkPort(*port, portSet, os.Getenv("PORT")); err != nil {
+		return err
+	}
 
 	home, err := paths.Resolve("", paths.OS())
 	if err != nil {
@@ -137,6 +142,17 @@ func run() error {
 
 // openBrowser is a variable for the tests.
 var openBrowser = server.OpenBrowser
+
+// checkPort says what is wrong when port, from -port when flagSet and else from PORT (env), isn't a port.
+func checkPort(port int, flagSet bool, env string) error {
+	if port >= 0 && port <= 65535 {
+		return nil
+	}
+	if !flagSet && env != "" {
+		return fmt.Errorf("PORT is set to %s, which isn't a port: ports go from 0 to 65535", env)
+	}
+	return fmt.Errorf("-port %d isn't a port: ports go from 0 to 65535", port)
+}
 
 func envOr(k, def string) string {
 	if v := os.Getenv(k); v != "" {

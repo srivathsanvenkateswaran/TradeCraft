@@ -114,6 +114,9 @@ func TestStopOrder(t *testing.T) {
 	if err := d.close(); err != nil {
 		t.Fatal(err)
 	}
+	if err := d.close(); err != nil { // the window's goroutine after a panic in close, say
+		t.Errorf("a second close: %v", err)
+	}
 
 	b, err := os.ReadFile(filepath.Join(home.DataDir, prefsName))
 	if err != nil {

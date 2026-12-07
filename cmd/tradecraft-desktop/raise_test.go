@@ -8,7 +8,7 @@ import (
 
 func TestRaiseAsksTheWindow(t *testing.T) {
 	var wakes atomic.Int32
-	r := &raiser{wake: func() { wakes.Add(1) }}
+	r := &raiser{wake: func() { wakes.Add(1) }, every: time.Hour} // no wake again within the test
 	if r.Pending() {
 		t.Fatal("pending before Raise")
 	}
@@ -24,26 +24,24 @@ func TestRaiseAsksTheWindow(t *testing.T) {
 	if r.Pending() {
 		t.Error("still pending after the loop saw it")
 	}
-	time.Sleep(3 * rewake)
-	if n := wakes.Load(); n != 1 {
-		t.Errorf("the window was woken %d more times after the loop read the raise, want none", n-1)
-	}
 }
 
-// A wake that Gio drops is made up for: until the loop reads the raise, the window is woken again.
+// A wake that Gio drops is made up for: until the loop reads the raise, the window is woken again, and after
+// that it isn't.
 func TestAnUnreadRaiseWakesAgain(t *testing.T) {
+	const every = 5 * time.Millisecond
 	var wakes atomic.Int32
-	r := &raiser{wake: func() { wakes.Add(1) }}
+	r := &raiser{wake: func() { wakes.Add(1) }, every: every}
 	r.Raise()
-	time.Sleep(3*rewake + rewake/2)
-	if n := wakes.Load(); n < 3 {
-		t.Errorf("woken %d times in three and a half rewakes, want at least 3", n)
+	for deadline := time.Now().Add(5 * time.Second); wakes.Load() < 3; time.Sleep(every) {
+		if time.Now().After(deadline) {
+			t.Fatalf("woken %d times in 5 s while the raise was unread", wakes.Load())
+		}
 	}
 	r.Pending()
-	time.Sleep(2 * rewake) // a wake that was under way
 	n := wakes.Load()
-	time.Sleep(2 * rewake)
-	if wakes.Load() != n {
-		t.Error("still waking after the raise was read")
+	time.Sleep(20 * every)
+	if m := wakes.Load(); m > n+1 { // one may have been under way
+		t.Errorf("woken %d more times after the raise was read", m-n)
 	}
 }

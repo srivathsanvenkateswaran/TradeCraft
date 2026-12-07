@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"net"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -39,6 +40,21 @@ func TestListenStopsAtTheLastPort(t *testing.T) {
 		t.Fatalf("Listen took port %d", p)
 	} else if !strings.Contains(err.Error(), "65535") {
 		t.Errorf("the error %q isn't about port 65535", err)
+	}
+}
+
+// A start that isn't a port is an error, not a nil listener.
+func TestListenRefusesWhatIsntAPort(t *testing.T) {
+	for _, start := range []int{-1, 65536, 70000} {
+		ln, p, err := server.Listen("127.0.0.1", start, 20)
+		if err == nil || ln != nil || p != 0 {
+			if ln != nil {
+				ln.Close()
+			}
+			t.Errorf("start %d: %v, %d, %v; want an error", start, ln, p, err)
+		} else if !strings.Contains(err.Error(), strconv.Itoa(start)) {
+			t.Errorf("start %d: the error %q doesn't name it", start, err)
+		}
 	}
 }
 
