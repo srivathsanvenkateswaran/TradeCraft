@@ -7,6 +7,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io/fs"
@@ -62,11 +63,20 @@ func run() error {
 	// state and starts the alert checker, and is freed after everything that writes has stopped.
 	writer, err := instance.Acquire(home.DataDir)
 	if err != nil {
+		var held *instance.Held
+		switch {
+		case !errors.As(err, &held):
+			if home.DataDirFromEnv {
+				err = fmt.Errorf("%w (QT_DATA_DIR is set to this folder)", err)
+			}
+		case *open && held.Known:
+			if ok, _ := instance.Serves(context.Background(), held.Info.URL, home.DataDir, 2*time.Second); ok {
+				openBrowser(held.Info.URL)
+			}
+		}
 		return err
 	}
 	defer writer.Release()
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 
 	store.DataDir = home.DataDir
 	srv := server.New(server.Config{
@@ -82,6 +92,12 @@ func run() error {
 	hs := &http.Server{Handler: srv, ReadHeaderTimeout: 10 * time.Second}
 	stop := make(chan struct{}, 1)
 	srv.Shutdown = func() { stop <- struct{}{} }
+	hs.RegisterOnShutdown(srv.Events().Close)
+
+	// From here on Ctrl+C stops the server in order. Until here it ends the process, which may be loading
+	// custom indicators for many seconds and hasn't served anyone yet.
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 
 	// Tell the others that find the lock held how to reach this process: a second TradeCraft names the
 	// URL, and tradecraft-cli sends its alert changes there. A crash leaves the record, and the next
@@ -114,6 +130,7 @@ func run() error {
 	case <-sig:
 	case <-stop:
 	}
+	signal.Stop(sig) // the next Ctrl+C ends a stop that hangs
 	if cerr := shutDown(hs, srv.State()); err == nil {
 		err = cerr
 	}
@@ -174,7 +191,8 @@ func localURL(host string, port int) string {
 	return "http://" + net.JoinHostPort(strings.Trim(host, "[]"), strconv.Itoa(port))
 }
 
-func openBrowser(url string) {
+// openBrowser is a variable for the tests.
+var openBrowser = func(url string) {
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
 	case "windows":

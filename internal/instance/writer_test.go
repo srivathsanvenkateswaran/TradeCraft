@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -36,12 +37,17 @@ func TestAcquire(t *testing.T) {
 	dir := t.TempDir()
 	w := acquire(t, dir)
 	info := testInfo(dir)
+	info.URL = healthServer(t, "tradecraft", dir).URL
 	if err := w.Announce(info); err != nil {
 		t.Fatal(err)
 	}
 	var held *Held
-	if _, err := Acquire(dir); !errors.As(err, &held) || !held.Known || held.Info != info {
+	start := time.Now()
+	if _, err := Acquire(dir); !errors.As(err, &held) || !held.Known || !held.Locked || held.Info != info {
 		t.Fatalf("second Acquire: %v", err)
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Errorf("Acquire under an app that answers took %v", d)
 	}
 	if !strings.Contains(held.Error(), info.URL) {
 		t.Fatal(held.Error())
@@ -86,10 +92,52 @@ func TestAcquireWaitsForAShortWriter(t *testing.T) {
 	acquire(t, dir)
 }
 
+// An app that stops has closed its port and finishes its requests. Whoever starts in that time gets the
+// folder after it.
+func TestAcquireWaitsForAnAppThatStops(t *testing.T) {
+	dir := t.TempDir()
+	w := acquire(t, dir)
+	app := healthServer(t, "tradecraft", dir)
+	if err := w.Announce(Info{URL: app.URL, DataDir: dir}); err != nil {
+		t.Fatal(err)
+	}
+	app.Close()
+	time.AfterFunc(startWait+200*time.Millisecond, w.Release) // longer than a holder without a record gets
+	acquire(t, dir)
+}
+
+func TestAcquireUnderAnAppThatDoesNotListen(t *testing.T) {
+	old := stopWait
+	stopWait = 200 * time.Millisecond
+	t.Cleanup(func() { stopWait = old })
+	dir := t.TempDir()
+	w := acquire(t, dir)
+	app := healthServer(t, "tradecraft", dir)
+	app.Close()
+	if err := w.Announce(Info{URL: app.URL, DataDir: dir}); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	_, err := Acquire(dir)
+	if d := time.Since(start); d < stopWait || d > time.Second {
+		t.Errorf("Acquire took %v", d)
+	}
+	var held *Held
+	if !errors.As(err, &held) || !held.Known {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"stopping or not answering", app.URL, dir} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("%q doesn't say %q", err, want)
+		}
+	}
+}
+
 func TestAcquireWaitsForTheRecord(t *testing.T) {
 	dir := t.TempDir()
 	w := acquire(t, dir)
 	info := testInfo(dir)
+	info.URL = healthServer(t, "tradecraft", dir).URL
 	announced := make(chan error, 1)
 	time.AfterFunc(150*time.Millisecond, func() { announced <- w.Announce(info) })
 	var held *Held
@@ -202,7 +250,7 @@ func TestAcquireUnderAnAppWithoutTheLock(t *testing.T) {
 			}
 			for name, take := range map[string]func(string) (*Writer, error){"Acquire": Acquire, "TryAcquire": TryAcquire} {
 				var held *Held
-				if _, err := take(dir); !errors.As(err, &held) || !held.Known || held.Info != info {
+				if _, err := take(dir); !errors.As(err, &held) || !held.Known || held.Locked || held.Info != info {
 					t.Fatalf("%s: %v", name, err)
 				}
 				if !strings.Contains(held.Error(), c.url) {
@@ -250,16 +298,31 @@ func TestAnnounceSetsThePid(t *testing.T) {
 	}
 }
 
-func TestAFileSystemWithoutLocks(t *testing.T) {
+// The error names the folder once, however often the system's error does.
+func TestFolderError(t *testing.T) {
 	dir := t.TempDir()
-	err := lockError(dir, fmt.Errorf("%w: operation not supported", filelock.ErrNoLocks))
-	for _, want := range []string{dir, "no file locks", "Move the data folder"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("%q doesn't say %q", err, want)
+	lock := filepath.Join(dir, LockFile)
+	above := filepath.Dir(dir)
+	prefix := "TradeCraft can't use its data folder " + dir + ": "
+	for _, c := range []struct {
+		err  error
+		want string
+	}{
+		{&fs.PathError{Op: "open", Path: lock, Err: fs.ErrPermission}, "permission denied"},
+		{&fs.PathError{Op: "mkdir", Path: dir, Err: fs.ErrPermission}, "permission denied"},
+		{&fs.PathError{Op: "mkdir", Path: above, Err: fs.ErrPermission}, "mkdir " + above + ": permission denied"},
+		{fmt.Errorf("%w: operation not supported", filelock.ErrNoLocks), "its file system has no file locks"},
+	} {
+		err := folderError(dir, c.err)
+		if !strings.HasPrefix(err.Error(), prefix) || !strings.HasPrefix(err.Error()[len(prefix):], c.want) {
+			t.Errorf("%v: %q", c.err, err)
 		}
-	}
-	if err := lockError(dir, os.ErrPermission); !errors.Is(err, os.ErrPermission) || strings.Contains(err.Error(), "Move") {
-		t.Errorf("another error: %v", err)
+		if n := strings.Count(err.Error(), dir); n != 1 {
+			t.Errorf("%q names the folder %d times", err, n)
+		}
+		if !errors.Is(err, fs.ErrPermission) && !errors.Is(err, filelock.ErrNoLocks) {
+			t.Errorf("%q doesn't wrap its cause", err)
+		}
 	}
 }
 
@@ -371,8 +434,8 @@ func TestAKilledWriterLeavesNoLock(t *testing.T) {
 	}
 
 	var held *Held
-	if _, err := Acquire(dir); !errors.As(err, &held) || held.Info.PID != cmd.Process.Pid {
-		t.Fatalf("Acquire while the helper runs: %v", err)
+	if _, err := TryAcquire(dir); !errors.As(err, &held) || held.Info.PID != cmd.Process.Pid {
+		t.Fatalf("TryAcquire while the helper runs: %v", err)
 	}
 	kill()
 	if info, ok := Read(dir); !ok || info.PID != cmd.Process.Pid {

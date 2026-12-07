@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sync"
@@ -19,24 +22,33 @@ import (
 const LockFile = "tradecraft.lock"
 
 const (
-	startWait = 2 * time.Second       // how long Acquire gives a holder to announce itself or to finish
-	pollEvery = 50 * time.Millisecond // how often the lock and the record are looked at meanwhile
+	startWait = 2 * time.Second        // how long Acquire gives a holder to announce itself or to finish
+	pollEvery = 50 * time.Millisecond  // how often the lock and the record are looked at meanwhile
+	dialWait  = 500 * time.Millisecond // how long a holder gets to accept a connection
 )
 
-// probeWait is how long an app without the lock gets to answer. Tests shorten it.
-var probeWait = 2 * time.Second
+// Tests shorten these.
+var (
+	probeWait = 2 * time.Second // how long an app without the lock gets to answer
+	stopWait  = 4 * time.Second // how long Acquire waits for an app that has closed its port. cmd/tradecraft stops in two
+)
 
 // Held is the error of Acquire and TryAcquire when the data folder has a writer.
 type Held struct {
-	Info  Info // the writer's record
-	Known bool // whether Info could be read
+	Info   Info // the writer's record
+	Known  bool // whether Info could be read
+	Locked bool // false for an app from before the lock, which only has the record
 
+	silent  bool // nobody answers at Info.URL
 	dataDir string
 }
 
 func (h *Held) Error() string {
 	if !h.Known {
 		return "another TradeCraft process is using " + h.dataDir
+	}
+	if h.silent {
+		return fmt.Sprintf("another TradeCraft process is using %s. It is stopping or not answering at %s (pid %d)", h.dataDir, h.Info.URL, h.Info.PID)
 	}
 	return "TradeCraft is already running on this data folder: " + h.Info.URL
 }
@@ -56,18 +68,43 @@ var writers sync.Map // *Writer to struct{}
 // Acquire makes this process the writer of dataDir until Release or until the process ends, however
 // it ends. It makes the folder if needed. The error is a *Held when the folder has a writer already.
 //
-// A holder without a record is either an app that is still starting or a tradecraft-cli that will be
-// done in a moment. Acquire waits up to two seconds for the record or the lock.
+// A holder that accepts connections is running, and Acquire returns at once. One that doesn't is
+// stopping: an app closes its port before it finishes its requests and saves. A holder without a record is
+// either an app that is still starting or a tradecraft-cli that will be done in a moment. Acquire waits
+// for both, up to stopWait and startWait.
 func Acquire(dataDir string) (*Writer, error) {
-	deadline := time.Now().Add(startWait)
+	start, wait := time.Now(), startWait
 	for {
 		w, err := TryAcquire(dataDir)
 		var held *Held
-		if !errors.As(err, &held) || held.Known || !time.Now().Before(deadline) {
+		if !errors.As(err, &held) || held.Known && !held.Locked {
 			return w, err
+		}
+		if held.Known {
+			if listens(held.Info.URL) {
+				return nil, held
+			}
+			held.silent, wait = true, stopWait
+		}
+		if time.Since(start) >= wait {
+			return nil, held
 		}
 		time.Sleep(pollEvery)
 	}
+}
+
+// listens reports whether something accepts connections at the URL's host and port.
+func listens(base string) bool {
+	u, err := url.Parse(base)
+	if err != nil {
+		return false
+	}
+	conn, err := net.DialTimeout("tcp", u.Host, dialWait)
+	if err != nil {
+		return false
+	}
+	conn.Close()
+	return true
 }
 
 // TryAcquire is Acquire without the wait, for a caller that has its own.
@@ -78,20 +115,20 @@ func Acquire(dataDir string) (*Writer, error) {
 // crash and its pid has gone to another program.
 func TryAcquire(dataDir string) (*Writer, error) {
 	if err := os.MkdirAll(dataDir, 0o755); err != nil {
-		return nil, err
+		return nil, folderError(dataDir, err)
 	}
 	unlock, err := filelock.TryLock(filepath.Join(dataDir, LockFile))
 	if errors.Is(err, filelock.ErrLocked) {
 		info, ok := Holder(dataDir, 0)
-		return nil, &Held{Info: info, Known: ok, dataDir: dataDir}
+		return nil, &Held{Info: info, Known: ok, Locked: true, dataDir: dataDir}
 	}
 	if err != nil {
-		return nil, lockError(dataDir, err)
+		return nil, folderError(dataDir, err)
 	}
 	if info, ok := Read(dataDir); ok && Alive(info.PID) {
 		if serves, err := Serves(context.Background(), info.URL, dataDir, probeWait); serves || err != nil {
 			unlock()
-			return nil, &Held{Info: info, Known: true, dataDir: dataDir}
+			return nil, &Held{Info: info, Known: true, silent: !serves, dataDir: dataDir}
 		}
 	}
 	// Left here, a crashed app's record would be Holder's answer until Announce.
@@ -103,11 +140,18 @@ func TryAcquire(dataDir string) (*Writer, error) {
 	return w, nil
 }
 
-func lockError(dataDir string, err error) error {
+// folderError says why the folder or the lock in it couldn't be made. It names the folder, so the path
+// in the system's error is left out when it says nothing more.
+func folderError(dataDir string, err error) error {
+	const text = "TradeCraft can't use its data folder"
 	if errors.Is(err, filelock.ErrNoLocks) {
-		return fmt.Errorf("the file system of %s has no file locks, which TradeCraft needs to keep two processes from writing there at once. Move the data folder to another disk (%w)", dataDir, err)
+		return fmt.Errorf("%s %s: its file system has no file locks, which TradeCraft needs to keep two processes from writing there at once. Move the data folder to another disk (%w)", text, dataDir, err)
 	}
-	return fmt.Errorf("locking %s: %w", filepath.Join(dataDir, LockFile), err)
+	var pe *fs.PathError
+	if errors.As(err, &pe) && (pe.Path == dataDir || pe.Path == filepath.Join(dataDir, LockFile)) {
+		err = pe.Err
+	}
+	return fmt.Errorf("%s %s: %w", text, dataDir, err)
 }
 
 // Announce records how to reach this process, for the others that find the lock held. It fills in

@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -18,9 +20,10 @@ import (
 	"tradecraft/internal/instance"
 )
 
-// With TRADECRAFT_TEST_MAIN=1 the test binary is the server.
+// With TRADECRAFT_TEST_MAIN=1 the test binary is the server, which prints what it would open.
 func TestMain(m *testing.M) {
 	if os.Getenv("TRADECRAFT_TEST_MAIN") == "1" {
+		openBrowser = func(url string) { fmt.Println("browser:", url) }
 		main()
 		return
 	}
@@ -90,6 +93,119 @@ func runToEnd(t *testing.T, dir string, args ...string) (out string, code int) {
 	return string(b), cmd.ProcessState.ExitCode()
 }
 
+// stop asks the server to stop and returns once it has closed its port.
+func stop(t *testing.T, cmd *exec.Cmd, port string) {
+	t.Helper()
+	if runtime.GOOS == "windows" { // which has no signal to send here
+		req, _ := http.NewRequest("POST", "http://127.0.0.1:"+port+"/api/shutdown", nil)
+		req.Header.Set("x-qt", "1")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+	} else {
+		cmd.Process.Signal(os.Interrupt)
+	}
+	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		conn, err := net.Dial("tcp", "127.0.0.1:"+port)
+		if err != nil {
+			return
+		}
+		conn.Close()
+	}
+	t.Fatal("the server still listens")
+}
+
+// idle opens a connection that sends nothing, for which a stopping server waits its two seconds.
+func idle(t *testing.T, port string) {
+	t.Helper()
+	conn, err := net.Dial("tcp", "127.0.0.1:"+port)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	// The server knows of the connection once it has answered a later one.
+	res, err := http.Get("http://127.0.0.1:" + port + "/api/health")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+}
+
+// Stopping and starting again at once works, whatever the browser has open.
+func TestRestart(t *testing.T) {
+	t.Run("with an event stream", func(t *testing.T) {
+		dir := t.TempDir()
+		first, port := start(t, dir)
+		res, err := http.Get("http://127.0.0.1:" + port + "/api/events")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		began := time.Now()
+		stop(t, first, port)
+		start(t, dir)
+		if err := first.Wait(); err != nil {
+			t.Errorf("the first server: %v", err)
+		}
+		if d := time.Since(began); d > 1500*time.Millisecond {
+			t.Errorf("the stream held up the restart for %v", d)
+		}
+	})
+	t.Run("with an idle connection", func(t *testing.T) {
+		dir := t.TempDir()
+		first, port := start(t, dir)
+		idle(t, port)
+		stop(t, first, port)
+		if _, ok := instance.Read(dir); !ok {
+			t.Error("the first server has stopped already, so this tests nothing")
+		}
+		start(t, dir)
+		if err := first.Wait(); err != nil {
+			t.Errorf("the first server: %v", err)
+		}
+	})
+}
+
+func TestSecondInterruptEndsAStop(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows can't send a process an interrupt")
+	}
+	first, port := start(t, t.TempDir())
+	idle(t, port)
+	stop(t, first, port)
+	began := time.Now()
+	first.Process.Signal(os.Interrupt)
+	if err := first.Wait(); err == nil || time.Since(began) > time.Second {
+		t.Errorf("%v after %v", err, time.Since(began))
+	}
+}
+
+func TestOpenShowsTheRunningServer(t *testing.T) {
+	dir := t.TempDir()
+	_, port := start(t, dir)
+	browser := "browser: http://127.0.0.1:" + port
+	if out, code := runToEnd(t, dir, "-open"); code != 1 || !strings.Contains(out, browser) || !strings.Contains(out, "already running") {
+		t.Errorf("-open: exit %d: %s", code, out)
+	}
+	if out, _ := runToEnd(t, dir); strings.Contains(out, "browser:") {
+		t.Errorf("without -open: %s", out)
+	}
+}
+
+func TestDataFolderThatCannotBeUsed(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "data")
+	if err := os.WriteFile(file, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, code := runToEnd(t, file)
+	if code != 1 || !strings.HasPrefix(out, "TradeCraft can't use its data folder "+file+": ") ||
+		!strings.Contains(out, "QT_DATA_DIR") || strings.Count(out, file) != 1 {
+		t.Errorf("exit %d: %s", code, out)
+	}
+}
+
 func TestSecondServerRefuses(t *testing.T) {
 	dir := t.TempDir()
 	first, port := start(t, dir)
@@ -100,17 +216,7 @@ func TestSecondServerRefuses(t *testing.T) {
 	first.Process.Kill() // a crash: no Release
 	first.Wait()
 	third, port := start(t, dir)
-	if runtime.GOOS == "windows" { // which has no signal to send here
-		req, _ := http.NewRequest("POST", "http://127.0.0.1:"+port+"/api/shutdown", nil)
-		req.Header.Set("x-qt", "1")
-		res, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		res.Body.Close()
-	} else {
-		third.Process.Signal(os.Interrupt)
-	}
+	stop(t, third, port)
 	if err := third.Wait(); err != nil {
 		t.Fatalf("a clean stop: %v", err)
 	}
