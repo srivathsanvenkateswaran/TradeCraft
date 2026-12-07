@@ -33,7 +33,7 @@ jobs:
       - run: go test ./internal/series/... ./internal/desktop/... ./cmd/tradecraft-desktop/...
       - name: Check that the packages that don't draw don't import Gio
         run: |
-          deps=$(go list -deps ./internal/paths ./internal/series ./internal/desktop/chart/scale ./internal/desktop/chart/dash ./internal/desktop/theme ./internal/desktop/chart/fixture)
+          deps=$(go list -deps ./internal/paths ./internal/state ./internal/series ./internal/desktop/chart/scale ./internal/desktop/chart/dash ./internal/desktop/theme ./internal/desktop/chart/fixture)
           test -z "$(echo "$deps" | grep '^gioui.org')"
 
   # The packages that find, read and write the data folder, and the two programs around them. They
@@ -43,8 +43,8 @@ jobs:
     timeout-minutes: 20
     env:
       PACKAGES: >-
-        ./internal/paths/... ./internal/filelock/... ./internal/instance/... ./internal/server/...
-        ./internal/cli/... ./cmd/tradecraft/...
+        ./internal/paths/... ./internal/state/... ./internal/filelock/... ./internal/instance/...
+        ./internal/server/... ./internal/cli/... ./cmd/tradecraft/...
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

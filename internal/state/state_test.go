@@ -1,0 +1,561 @@
+package state
+
+import (
+	"bytes"
+	"encoding/json"
+	"math"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func read(t *testing.T, name string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("testdata", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func parse(t *testing.T, in string) *State {
+	t.Helper()
+	s, err := Parse([]byte(in))
+	if err != nil {
+		t.Fatalf("%s: %v", in, err)
+	}
+	return s
+}
+
+func marshal(t *testing.T, s *State) []byte {
+	t.Helper()
+	b, err := s.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// roundTrip checks that in comes out of Parse and Marshal as the same JSON.
+func roundTrip(t *testing.T, name string, in []byte) {
+	t.Helper()
+	s, err := Parse(in)
+	if err != nil {
+		t.Errorf("%s: %v", name, err)
+		return
+	}
+	out, err := s.Marshal()
+	want := in
+	if len(bytes.TrimSpace(in)) == 0 {
+		want = []byte("{}")
+	}
+	if same, cmpErr := SameJSON(want, out); err != nil || cmpErr != nil || !same {
+		t.Errorf("%s: not the same after a round trip (%v, %v)\n%s", name, err, cmpErr, out)
+	}
+}
+
+type object = map[string]any
+
+func decode(t *testing.T, in []byte) object {
+	t.Helper()
+	var v object
+	if err := json.Unmarshal(in, &v); err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+// levels calls fn for every object of a decoded state that has an Extra, with the level's name.
+// Drawings without a style get an empty one first.
+func levels(s object, fn func(level string, o object)) {
+	fn("state", s)
+	fn("settings", s["settings"].(object))
+	for _, p := range s["panes"].([]any) {
+		fn("pane", p.(object))
+		for _, i := range p.(object)["indicators"].([]any) {
+			fn("indicator", i.(object))
+		}
+	}
+	for _, list := range s["drawings"].(object) {
+		for _, d := range list.([]any) {
+			d := d.(object)
+			fn("drawing", d)
+			if d["style"] == nil {
+				d["style"] = object{}
+			}
+			fn("style", d["style"].(object))
+			for _, p := range d["points"].([]any) {
+				fn("point", p.(object))
+			}
+		}
+	}
+}
+
+// withUnknownKeys adds "x-unknown" to the state, every pane, every indicator, the settings, every
+// drawing, every point and every drawing's style (making an empty style where there is none).
+func withUnknownKeys(t *testing.T, in []byte) []byte {
+	t.Helper()
+	s := decode(t, in)
+	levels(s, func(_ string, o object) {
+		o["x-unknown"] = json.RawMessage(`{"a":[1,{"b":null}],"n":1e21}`)
+	})
+	out, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func TestRoundTrip(t *testing.T) {
+	full := read(t, "browser-full.json")
+	for name, in := range map[string][]byte{
+		"the browser's file":          full,
+		"unknown keys at every level": withUnknownKeys(t, full),
+		"empty file":                  nil,
+		"blank file":                  []byte(" \n"),
+		"empty object":                []byte("{}"),
+		"wrong types":                 []byte(`{"active":"x","panes":{"0":1},"settings":null,"layout":null,"watchlists":{"A":[1]},"drawings":{"S":[{"points":"no","rr":"2"}]}}`),
+	} {
+		roundTrip(t, name, in)
+	}
+}
+
+// Values that don't fit their field, at every level. Each must come back as it was, also a null where
+// Go's own decoder would leave "", 0 or an empty element.
+func TestRoundTripOfWhatDoesNotFit(t *testing.T) {
+	for _, in := range []string{
+		`{"active":1.5,"activeWatchlist":3,"watchlistShowAll":"yes","paper":null,"replayPaper":null,"strategies":null}`,
+		`{"active":-1,"layout":7,"panes":null,"watchlists":null,"drawings":null}`,
+		`{"active":1e400,"settings":[]}`,
+		`{"panes":[null]}`,
+		`{"panes":[{"symbol":"A"},3]}`,
+		`{"panes":[{"symbol":null,"tf":5,"type":[],"indicators":null,"compare":["A",null],"log":null}]}`,
+		`{"panes":[{"indicators":[null]}]}`,
+		`{"panes":[{"indicators":[{"uid":1,"id":null,"params":null,"tf":null,"hidden":0,"colors":null}]}]}`,
+		`{"settings":{"theme":null,"volume":1,"bars":3000.5,"utc":null,"stayInDrawMode":"","syncCrosshair":{},"syncSymbol":[],"syncReplay":2}}`,
+		`{"settings":{"bars":12345678901234567890}}`,
+		`{"watchlists":{"A":["X",null]}}`,
+		`{"watchlists":{"A":null,"B":["X"]}}`,
+		`{"watchlists":[]}`,
+		`{"drawings":{"S":null}}`,
+		`{"drawings":{"S":[null]}}`,
+		`{"drawings":{"S":[{"id":4,"type":null,"points":[null],"text":null,"color":1,"rr":null,"style":null}]}}`,
+		`{"drawings":{"S":[{"points":[{"time":null,"price":"1"},{"time":1.5e-7,"price":-0.25}],"style":[1]}]}}`,
+		`{"":1,"a b":{"c":""},"<&>":"<b> & \"q\" \\ \u0001"}`,
+	} {
+		roundTrip(t, in, []byte(in))
+	}
+}
+
+// A string cut in the middle of an emoji is JSON, and JSON.stringify writes it, but it has no Go
+// string. SameJSON can't see the difference, so this compares bytes.
+func TestHalfAnEmojiSurvives(t *testing.T) {
+	for _, in := range []string{
+		`{"layout":"\ud83d"}`,
+		`{"layout":"a\\\udE80b"}`,
+		`{"activeWatchlist":"\ud83dA"}`,
+		`{"panes":[{"compare":["A","\ud83d"]}]}`,
+		`{"watchlists":{"\ud83d":["A"],"\ud83e":["B"]}}`,
+		`{"drawings":{"S":[{"text":"\ud83d"}]}}`,
+		"{\"layout\":\"\xff\"}",
+	} {
+		var out bytes.Buffer
+		if err := json.Compact(&out, marshal(t, parse(t, in))); err != nil {
+			t.Fatal(err)
+		}
+		if out.String() != in {
+			t.Errorf("%s came back as %s", in, &out)
+		}
+	}
+	for in, want := range map[string]string{
+		`{"layout":"🚀"}`:       "\U0001F680",
+		`{"layout":"\\ud83d"}`: `\ud83d`,
+		`{"layout":"�"}`:       "�",
+	} {
+		if s := parse(t, in); s.Layout == nil || *s.Layout != want {
+			t.Errorf("%s: %v; want %q", in, s.Layout, want)
+		}
+	}
+}
+
+func has(o object, keys ...string) (missing []string) {
+	for _, k := range keys {
+		if _, ok := o[k]; !ok {
+			missing = append(missing, k)
+		}
+	}
+	return missing
+}
+
+func TestFixtureCoversWhatTheBrowserWrites(t *testing.T) {
+	s := decode(t, read(t, "browser-full.json"))
+	want := func(what string, o object, keys ...string) {
+		t.Helper()
+		if m := has(o, keys...); m != nil {
+			t.Errorf("%s: no %s", what, strings.Join(m, ", "))
+		}
+	}
+	want("state", s, "layout", "panes", "active", "watchlists", "activeWatchlist", "watchlistShowAll",
+		"drawings", "settings", "paper", "replayPaper", "strategies")
+	want("settings", s["settings"].(object), "theme", "volume", "bars", "utc", "stayInDrawMode",
+		"syncCrosshair", "syncSymbol", "syncReplay", "look", "csv")
+	// The tester's settings are saved with each strategy, not in "settings".
+	if len(s["strategies"].(object)) == 0 {
+		t.Error("no strategy")
+	}
+	for name, v := range s["strategies"].(object) {
+		want("strategy "+name, v.(object), "intrabar", "exitMatch")
+	}
+	for _, k := range []string{"paper", "replayPaper"} {
+		want(k, s[k].(object), "cash", "positions", "orders", "history")
+	}
+	if n := len(s["watchlists"].(object)); n < 2 {
+		t.Errorf("%d watchlists", n)
+	}
+	want("a pane", s["panes"].([]any)[0].(object), "symbol", "tf", "type", "indicators", "compare", "log")
+
+	seen := map[string]object{"indicator": {}, "drawing": {}}
+	types := object{}
+	levels(s, func(level string, o object) {
+		if level == "indicator" {
+			want(level, o, "uid", "id", "params")
+		}
+		if level == "drawing" {
+			want(level, o, "id", "type", "points")
+			types[o["type"].(string)] = true
+		}
+		for k := range o {
+			if seen[level] != nil {
+				seen[level][k] = true
+			}
+		}
+	})
+	want("the indicators", seen["indicator"], "tf", "hidden", "colors")
+	want("the drawings", seen["drawing"], "text", "color", "rr")
+	want("the drawings' types", types, "trend", "ray", "extended", "hline", "hray", "vline", "channel",
+		"rect", "fib", "measure", "long", "short", "text")
+}
+
+func TestWithUnknownKeysReachesEveryLevel(t *testing.T) {
+	count := map[string]int{}
+	levels(decode(t, withUnknownKeys(t, read(t, "browser-full.json"))), func(level string, o object) {
+		if o["x-unknown"] == nil {
+			t.Errorf("a %s without x-unknown", level)
+		}
+		count[level]++
+	})
+	for _, level := range []string{"state", "pane", "indicator", "settings", "drawing", "point", "style"} {
+		if count[level] == 0 {
+			t.Errorf("no %s", level)
+		}
+	}
+}
+
+func TestTypedFields(t *testing.T) {
+	in := read(t, "browser-full.json")
+	s, err := Parse(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := s.Panes[0]
+	if *s.Layout != "4" || *s.Active != 0 || len(s.Panes) != 4 || !*s.WatchlistShowAll || *s.ActiveWatchlist != "Crypto" {
+		t.Errorf("state: %+v", s)
+	}
+	if *p.Symbol != "BINANCE:BTCUSDT" || *p.TF != "4h" || *p.Type != "heikin" || !*p.Log || !slices.Equal(p.Compare, []string{"BINANCE:ETHUSDT"}) {
+		t.Errorf("pane: %+v", p)
+	}
+	if i := p.Indicators[0]; *i.ID != "ema" || *i.UID == "" || i.Params == nil || i.Colors == nil {
+		t.Errorf("EMA: %+v", i)
+	}
+	if i := p.Indicators[1]; *i.ID != "rsi" || !*i.Hidden {
+		t.Errorf("hidden RSI: %+v", i)
+	}
+	if i := p.Indicators[3]; *i.ID != "rsi" || *i.TF != "1D" {
+		t.Errorf("RSI on 1D: %+v", i)
+	}
+	if c := s.Settings; *c.Theme != "light" || *c.Volume || *c.Bars != 2500 || !*c.UTC || !*c.StayInDrawMode ||
+		!*c.SyncCrosshair || !*c.SyncSymbol || !*c.SyncReplay || c.Extra["look"] == nil || c.Extra["csv"] == nil {
+		t.Errorf("settings: %+v", c)
+	}
+	if got := s.Watchlists.Keys(); !slices.Equal(got, []string{"Main", "Swing", "Crypto"}) {
+		t.Errorf("watchlists: %q", got)
+	}
+	ds, ok := s.Drawings.Get("BINANCE:BTCUSDT")
+	if !ok || len(ds) != 14 {
+		t.Fatalf("drawings: %+v", ds)
+	}
+	if d := ds[0]; *d.ID != "old1" || *d.Type != "long" || *d.Color != "#9c27b0" || *d.RR != 3.5 ||
+		*d.Points[0].Time != 1796000000 || *d.Points[0].Price != 64000 {
+		t.Errorf("drawing: %+v", d)
+	}
+	if text := ds[13].Text; text == nil || !strings.HasPrefix(*text, `Breakout <retest> & "hold"`) {
+		t.Errorf("note: %+v", ds[13])
+	}
+	if s.Paper == nil || s.ReplayPaper == nil || s.Strategies == nil {
+		t.Error("an account or the strategies are missing")
+	}
+	if s.Extra != nil || p.Extra != nil || ds[0].Extra != nil || ds[0].Points[0].Extra != nil {
+		t.Error("a key the browser writes today landed in Extra")
+	}
+}
+
+func TestAbsentStaysAbsent(t *testing.T) {
+	roundTrip(t, "one pane", []byte(`{"panes":[{"symbol":"X"}]}`))
+}
+
+func TestEmptyStaysEmpty(t *testing.T) {
+	for _, in := range []string{
+		`{"panes":[],"watchlists":{},"drawings":{},"settings":{},"strategies":{}}`,
+		`{"panes":[{"indicators":[],"compare":[]}]}`,
+		`{"panes":[{"indicators":[{"params":{},"colors":{}}]}]}`,
+		`{"watchlists":{"A":[]},"drawings":{"S":[],"T":[{"points":[],"style":{},"text":""}]}}`,
+	} {
+		roundTrip(t, in, []byte(in))
+	}
+}
+
+func TestKeyOrderOfListsSurvives(t *testing.T) {
+	s := parse(t, `{"watchlists":{"Zed":["A"],"Main":["B"],"Alpha":[]}}`)
+	s.Watchlists.Set("New", []string{"C"})
+	s.Watchlists.Delete("Main")
+	out := marshal(t, s)
+	z, a, n := bytes.Index(out, []byte(`"Zed"`)), bytes.Index(out, []byte(`"Alpha"`)), bytes.Index(out, []byte(`"New"`))
+	if !(z >= 0 && z < a && a < n) || bytes.Contains(out, []byte(`"Main"`)) {
+		t.Fatalf("%s", out)
+	}
+}
+
+// Raw values keep their own key order: strategies are listed in it, and a strategy's order decides
+// which settings the quant checks vary.
+func TestKeyOrderInRawValuesSurvives(t *testing.T) {
+	const raw = `{"Z":{"b":1,"a":2},"A":{}}`
+	for _, key := range []string{"strategies", "paper", "replayPaper", "x-new"} {
+		var out bytes.Buffer
+		json.Compact(&out, marshal(t, parse(t, `{"`+key+`":`+raw+`}`)))
+		if !strings.Contains(out.String(), raw) {
+			t.Errorf("%s: %s", key, &out)
+		}
+	}
+}
+
+// As in JSON.parse, the last of two equal keys counts, also when only one of them fits the field.
+func TestRepeatedKeys(t *testing.T) {
+	for in, want := range map[string]string{
+		`{"active":1,"active":"x"}`:                     `{"active":"x"}`,
+		`{"active":"x","active":1}`:                     `{"active":1}`,
+		`{"watchlists":{"A":["1"],"B":[],"A":["2"]}}`:   `{"watchlists":{"A":["2"],"B":[]}}`,
+		`{"panes":[{"symbol":"A","symbol":"B","x":1}]}`: `{"panes":[{"symbol":"B","x":1}]}`,
+	} {
+		if same, err := SameJSON([]byte(want), marshal(t, parse(t, in))); err != nil || !same {
+			t.Errorf("%s: %s", in, marshal(t, parse(t, in)))
+		}
+	}
+	if got := parse(t, `{"watchlists":{"A":["1"],"B":[],"A":["2"]}}`).Watchlists.Keys(); !slices.Equal(got, []string{"A", "B"}) {
+		t.Errorf("order: %q", got)
+	}
+}
+
+// Setting a field whose key was kept in Extra writes the key once, with the new value.
+func TestAFieldBeatsExtra(t *testing.T) {
+	s := parse(t, `{"active":"x","settings":{"bars":3000.5}}`)
+	one, bars := 1, 5000
+	s.Active, s.Settings.Bars = &one, &bars
+	var out bytes.Buffer
+	json.Compact(&out, marshal(t, s))
+	if out.String() != `{"active":1,"settings":{"bars":5000}}` {
+		t.Errorf("%s", &out)
+	}
+}
+
+func TestMarshalFormat(t *testing.T) {
+	s := parse(t, `{"x-b":1,"x-a":[],"layout":"<&>","panes":[{"log":true,"symbol":"A"}]}`)
+	want := `{
+  "layout": "<&>",
+  "panes": [
+    {
+      "symbol": "A",
+      "log": true
+    }
+  ],
+  "x-a": [],
+  "x-b": 1
+}`
+	if got := string(marshal(t, s)); got != want {
+		t.Errorf("%s", got)
+	}
+	if got := string(marshal(t, &State{})); got != "{}" {
+		t.Errorf("empty: %s", got)
+	}
+}
+
+// JSON has no NaN. JSON.stringify writes null, and one bad number must not stop the rest from being
+// saved.
+func TestMarshalNaN(t *testing.T) {
+	nan := math.NaN()
+	s := &State{Drawings: NewOrdered[[]Drawing]()}
+	s.Drawings.Set("S", []Drawing{{Points: []Point{{Price: &nan}}}})
+	if same, err := SameJSON([]byte(`{"drawings":{"S":[{"points":[{"price":null}]}]}}`), marshal(t, s)); err != nil || !same {
+		t.Errorf("%s", marshal(t, s))
+	}
+}
+
+func TestMarshalRefusesBrokenRawJSON(t *testing.T) {
+	for _, s := range []*State{
+		{Paper: json.RawMessage(`{`)},
+		{Extra: map[string]json.RawMessage{"x": json.RawMessage(`1,"y":2`)}},
+		{Panes: []Pane{{Indicators: []Indicator{{Params: json.RawMessage(`}`)}}}}},
+	} {
+		if out, err := s.Marshal(); err == nil {
+			t.Errorf("no error, but %s", out)
+		}
+	}
+}
+
+func TestParseRejectsWhatIsNoObject(t *testing.T) {
+	for _, in := range []string{`[1]`, `"x"`, `{"a":`, `{} {}`, `null`, `{"a":1,}`} {
+		if s, err := Parse([]byte(in)); err == nil {
+			t.Errorf("%s: no error, but %+v", in, s)
+		}
+	}
+}
+
+func TestParseKeepsNothingOfItsInput(t *testing.T) {
+	in := []byte(`{"layout":"4","paper":{"cash":1},"x":[1]}`)
+	s, err := Parse(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := marshal(t, s)
+	for i := range in {
+		in[i] = '!'
+	}
+	if got := marshal(t, s); !bytes.Equal(got, want) {
+		t.Errorf("%s", got)
+	}
+}
+
+func TestSameJSON(t *testing.T) {
+	for _, c := range []struct {
+		a, b string
+		want bool
+	}{
+		{`{"a":1.0,"b":[1,2]}`, `{"b":[1, 2], "a":1}`, true},
+		{`[1,2]`, `[2,1]`, false},
+		{`[1,2]`, `[1,2,3]`, false},
+		{`1e2`, `100`, true},
+		{`0.1`, `0.10000000000000001`, true},
+		{`"1"`, `1`, false},
+		{`1e400`, `1e400`, true},
+		{`1e400`, `2e400`, false},
+		{`{"a":null}`, `{}`, false},
+		{`{"a":null}`, `{"b":null}`, false},
+		{`null`, `false`, false},
+		{`{}`, `[]`, false},
+		{`"<"`, `"<"`, true},
+	} {
+		if got, err := SameJSON([]byte(c.a), []byte(c.b)); err != nil || got != c.want {
+			t.Errorf("%s and %s: %v, %v", c.a, c.b, got, err)
+		}
+	}
+	for _, bad := range []string{``, `{`, `1 2`} {
+		if _, err := SameJSON([]byte(bad), []byte(`{}`)); err == nil {
+			t.Errorf("%q: no error", bad)
+		}
+		if _, err := SameJSON([]byte(`{}`), []byte(bad)); err == nil {
+			t.Errorf("%q as the second: no error", bad)
+		}
+	}
+}
+
+func TestClone(t *testing.T) {
+	s, err := Parse(withUnknownKeys(t, read(t, "browser-full.json")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := marshal(t, s)
+	c := s.Clone()
+	if !reflect.DeepEqual(s, c) {
+		t.Fatal("the clone isn't equal")
+	}
+	if got := marshal(t, c); !bytes.Equal(got, before) {
+		t.Fatalf("the clone is written as %s", got)
+	}
+	shared(t, "State", reflect.ValueOf(s).Elem(), reflect.ValueOf(c).Elem())
+
+	*c.Panes[0].Symbol = "Y"
+	c.Watchlists.Set("Main", nil)
+	c.Watchlists.Delete("Swing")
+	c.Extra["x-unknown"][0] = '!'
+	delete(c.Settings.Extra, "look")
+	if got := marshal(t, s); !bytes.Equal(got, before) {
+		t.Errorf("a change to the clone reached the original: %s", got)
+	}
+	if empty := parse(t, `{"panes":[],"watchlists":{}}`).Clone(); empty.Panes == nil || empty.Watchlists == nil || empty.Drawings != nil {
+		t.Errorf("%+v", empty)
+	}
+	var none *State
+	if none.Clone() != nil {
+		t.Error("the clone of nil isn't nil")
+	}
+}
+
+// shared fails when a and b hold the same memory anywhere, or when a field of the fixture is nil and
+// so says nothing about Clone.
+func shared(t *testing.T, path string, a, b reflect.Value) {
+	t.Helper()
+	switch a.Kind() {
+	case reflect.Pointer:
+		if !a.IsNil() {
+			if a.Pointer() == b.Pointer() {
+				t.Errorf("%s is shared", path)
+			}
+			shared(t, path, a.Elem(), b.Elem())
+		}
+	case reflect.Slice:
+		if a.Len() > 0 && a.Pointer() == b.Pointer() {
+			t.Errorf("%s is shared", path)
+		}
+		for i := range a.Len() {
+			shared(t, path+"[]", a.Index(i), b.Index(i))
+		}
+	case reflect.Map:
+		if a.Len() > 0 && a.Pointer() == b.Pointer() {
+			t.Errorf("%s is shared", path)
+		}
+		for _, k := range a.MapKeys() {
+			shared(t, path+"."+k.String(), a.MapIndex(k), b.MapIndex(k))
+		}
+	case reflect.Struct:
+		for i := range a.NumField() {
+			f := a.Type().Field(i)
+			if path == "State" && a.Field(i).IsZero() {
+				t.Errorf("the fixture has no %s", f.Name)
+			}
+			shared(t, path+"."+f.Name, a.Field(i), b.Field(i))
+		}
+	}
+}
+
+func TestOrdered(t *testing.T) {
+	var none *Ordered[int]
+	if _, ok := none.Get("a"); ok || none.Len() != 0 || len(none.Keys()) != 0 {
+		t.Error("a nil Ordered isn't empty")
+	}
+	o := NewOrdered[int]()
+	o.Set("b", 1)
+	o.Set("a", 2)
+	o.Set("b", 3)
+	o.Delete("c")
+	if v, ok := o.Get("b"); !ok || v != 3 || o.Len() != 2 || !slices.Equal(o.Keys(), []string{"b", "a"}) {
+		t.Errorf("%+v", o)
+	}
+	o.Keys()[0] = "x"
+	o.Delete("b")
+	o.Set("b", 4)
+	if !slices.Equal(o.Keys(), []string{"a", "b"}) {
+		t.Errorf("%+v", o)
+	}
+}
