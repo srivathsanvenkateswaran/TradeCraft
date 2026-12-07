@@ -38,7 +38,7 @@ func legendChart(typ Type) *Chart {
 // texts is what each row of the legend for bar i says.
 func texts(c *Chart, i int) [][]string {
 	var rows [][]string
-	for _, r := range c.legendRows(i) {
+	for _, r := range c.legendRows(&c.last, i) {
 		var row []string
 		for _, p := range r.parts {
 			row = append(row, p.text)
@@ -61,7 +61,7 @@ func TestLegendRows(t *testing.T) {
 		[]string{"BTCUSDT · 1W · Binance"},
 		[]string{"O", "60,013.02", "H", "61,500.00", "L", "40,832.87", "C", "46,694.97", "−13,318.05 (−22.19%)"},
 		[]string{"Vol · BTC", "470.82 K"})
-	rows := c.legendRows(1)
+	rows := c.legendRows(&c.last, 1)
 	if p := rows[0].parts[0]; p.col != Dark.Text || p.size != 13 || p.weight != font.SemiBold {
 		t.Errorf("title %+v", p)
 	}
@@ -85,9 +85,9 @@ func TestLegendFirstBarHasNoChange(t *testing.T) {
 		[]string{"BTCUSDT · 1W · Binance"},
 		[]string{"O", "59,000.00", "H", "60,500.00", "L", "58,000.00", "C", "60,013.02"},
 		[]string{"Vol · BTC", "1.23 M"})
-	rows := c.legendRows(0)
-	for _, p := range rows[1].parts {
-		if p.col != Dark.Text {
+	rows := c.legendRows(&c.last, 0)
+	for k, p := range rows[1].parts { // the bar is up
+		if want := (map[bool]color.NRGBA{true: Dark.Up, false: Dark.Text})[k%2 == 1]; p.col != want {
 			t.Errorf("%q is %v", p.text, p.col)
 		}
 	}
@@ -104,18 +104,18 @@ func TestLegendNoVolumeRowForPriceOnly(t *testing.T) {
 		case Renko, LineBreak, Kagi, PointFigure:
 			want = 2
 		}
-		if n := len(c.legendRows(5)); n != want {
+		if n := len(c.legendRows(&c.last, 5)); n != want {
 			t.Errorf("%s: %d rows, want %d", typ.ID(), n, want)
 		}
 		c.ShowVolume = false
-		if n := len(c.legendRows(5)); n != 2 {
+		if n := len(c.legendRows(&c.last, 5)); n != 2 {
 			t.Errorf("%s: %d rows with volume off, want 2", typ.ID(), n)
 		}
 	}
 }
 
 // The values are the display bars', and the change is from one display bar to the next. The types that
-// are a line have all four prices too, as in the browser.
+// only draw the close show that alone and without a letter, as on TradingView. Kagi has all four there.
 func TestLegendShowsDisplayBars(t *testing.T) {
 	for _, typ := range Types {
 		c, _ := typeChart(typ, fixtureBars(t, 500))
@@ -126,6 +126,10 @@ func TestLegendShowsDisplayBars(t *testing.T) {
 				"O", scale.FormatPrice(b.Open), "H", scale.FormatPrice(b.High), "L", scale.FormatPrice(b.Low),
 				"C", scale.FormatPrice(b.Close), scale.FormatChange(p.Close, b.Close),
 			}
+			switch typ {
+			case Line, LineMarkers, StepLine, Area, Baseline, Columns:
+				want = want[7:]
+			}
 			if got := texts(c, i)[1]; !slices.Equal(got, want) {
 				t.Errorf("%s bar %d: %q, want %q", typ.ID(), i, got, want)
 			}
@@ -133,41 +137,101 @@ func TestLegendShowsDisplayBars(t *testing.T) {
 	}
 }
 
-// The prices go by the change from the previous close and the volume by close against open, as its
-// column does.
+// The prices and the change have the colour that the type draws the bar in, whichever way the change
+// goes. The volume goes by close against open, as its column does.
 func TestLegendColours(t *testing.T) {
+	up, down, line := Dark.Up, Dark.Down, Dark.Accent
 	for _, tc := range []struct {
 		name              string
 		prev, open, close float64
 		change            string
-		prices, volume    color.NRGBA
+		candles, hollow   color.NRGBA // candles and bars, hollow candles and columns
 	}{
-		{"up", 100, 101, 110, "+10.00 (+10.00%)", Dark.Up, Dark.Up},
-		{"down", 100, 95, 90, "−10.00 (−10.00%)", Dark.Down, Dark.Down},
-		{"higher than before, lower than its open", 100, 120, 110, "+10.00 (+10.00%)", Dark.Up, Dark.Down},
-		{"lower than before, higher than its open", 100, 80, 90, "−10.00 (−10.00%)", Dark.Down, Dark.Up},
-		{"unchanged", 100, 100, 100, "0.00 (0.00%)", Dark.Up, Dark.Up},
-		{"from 0", 0, 4, 5, "", Dark.Up, Dark.Up}, // there is no percentage
-		{"from a negative price", -20, -20, -10, "+10.00 (+50.00%)", Dark.Up, Dark.Up},
+		{"up", 100, 101, 110, "+10.00 (+10.00%)", up, up},
+		{"down", 100, 95, 90, "−10.00 (−10.00%)", down, down},
+		{"higher than before, lower than its open", 100, 120, 110, "+10.00 (+10.00%)", down, up},
+		{"lower than before, higher than its open", 100, 80, 90, "−10.00 (−10.00%)", up, down},
+		{"unchanged", 100, 100, 100, "0.00 (0.00%)", up, up},
+		{"from 0", 0, 4, 5, "", up, up}, // there is no percentage
+		{"from a negative price", -20, -20, -10, "+10.00 (+50.00%)", up, up},
 	} {
-		c := legendChart(Candles)
-		c.data.Bars[0].Close, c.data.Bars[1].Open, c.data.Bars[1].Close = tc.prev, tc.open, tc.close
-		rows := c.legendRows(1)
-		parts := rows[1].parts
-		for _, k := range []int{1, 3, 5, 7} {
-			if parts[k].col != tc.prices {
-				t.Errorf("%s: %q is %v", tc.name, parts[k].text, parts[k].col)
+		for typ, want := range map[Type]color.NRGBA{
+			Candles: tc.candles, Bars: tc.candles, HollowCandles: tc.hollow, Columns: tc.hollow,
+			Line: line, LineMarkers: line, StepLine: line, Area: line,
+		} {
+			name := typ.ID() + ", " + tc.name
+			c := legendChart(typ)
+			c.data.Bars[0].Close, c.data.Bars[1].Open, c.data.Bars[1].Close = tc.prev, tc.open, tc.close
+			rows := c.legendRows(&c.last, 1)
+			changes := 0
+			for _, p := range rows[1].parts {
+				switch p.text {
+				case "O", "H", "L", "C":
+					if p.col != Dark.Text {
+						t.Errorf("%s: %q is %v", name, p.text, p.col)
+					}
+					continue
+				case tc.change:
+					changes++
+				}
+				if p.col != want {
+					t.Errorf("%s: %q is %v, want %v", name, p.text, p.col, want)
+				}
+			}
+			if changes != 1 && tc.change != "" || strings.Contains(rows[1].parts[len(rows[1].parts)-1].text, "%") != (tc.change != "") {
+				t.Errorf("%s: %+v, the change is %q", name, rows[1].parts, tc.change)
+			}
+			volume := up
+			if tc.close < tc.open {
+				volume = down
+			}
+			if got := rows[2].parts[1].col; got != volume {
+				t.Errorf("%s: the volume is %v", name, got)
 			}
 		}
-		if got := rows[2].parts[1].col; got != tc.volume {
-			t.Errorf("%s: the volume is %v", tc.name, got)
-		}
-		if tc.change == "" {
-			if len(parts) != 8 {
-				t.Errorf("%s: %+v", tc.name, parts[8:])
+	}
+}
+
+// With every type, the legend of a bar has the colour that the last price would have if the bar was the
+// last one.
+func TestLegendHasTheBarsColour(t *testing.T) {
+	for _, typ := range Types {
+		c, _ := typeChart(typ, fixtureBars(t, 3000))
+		f := &c.last
+		seen := map[color.NRGBA]int{}
+		for i := f.lo; i <= f.hi; i++ {
+			col := c.barColor(f, i)
+			seen[col]++
+			parts := c.legendRows(f, i)[1].parts
+			if got := parts[len(parts)-1].col; got != col {
+				t.Errorf("%s: the change of bar %d is %v, the bar %v", typ.ID(), i, got, col)
 			}
-		} else if p := parts[len(parts)-1]; p.text != tc.change || p.col != tc.prices {
-			t.Errorf("%s: change %+v", tc.name, p)
+			switch typ {
+			case HeikinAshi, Renko, LineBreak, RangeBars:
+				if b := c.disp.bars[i]; col == Dark.Up != (b.Close >= b.Open) {
+					t.Errorf("%s: bar %d is %v", typ.ID(), i, col)
+				}
+			case Kagi:
+				if col == Dark.Up != c.disp.yang[i] {
+					t.Errorf("%s: bar %d is %v", typ.ID(), i, col)
+				}
+			case PointFigure:
+				if col == Dark.Up != c.disp.cols[i].Up {
+					t.Errorf("%s: bar %d is %v", typ.ID(), i, col)
+				}
+			case Baseline:
+				if col == Dark.Up != (c.disp.bars[i].Close >= f.middlePrice()) {
+					t.Errorf("%s: bar %d is %v", typ.ID(), i, col)
+				}
+			}
+		}
+		want := 2
+		switch typ {
+		case Line, LineMarkers, StepLine, Area:
+			want = 1
+		}
+		if len(seen) != want {
+			t.Errorf("%s: colours %v", typ.ID(), seen)
 		}
 	}
 }
@@ -183,7 +247,7 @@ func TestLegendWithoutPrices(t *testing.T) {
 	c.SetSeries(c.data)
 	checkTexts(t, "no price", texts(c, 2), title,
 		[]string{"O", "—", "H", "—", "L", "—", "C", "—"}, []string{"Vol · BTC", "—"})
-	for _, r := range c.legendRows(2) {
+	for _, r := range c.legendRows(&c.last, 2) {
 		for _, p := range r.parts {
 			if p.col != Dark.Text {
 				t.Errorf("no price: %q is %v", p.text, p.col)
@@ -192,7 +256,7 @@ func TestLegendWithoutPrices(t *testing.T) {
 	}
 	checkTexts(t, "after the gap", texts(c, 3), title,
 		[]string{"O", "—", "H", "50,000.00", "L", "46,000.00", "C", "48,000.00", "+1,305.03 (+2.79%)"}, []string{"Vol · BTC", "12"})
-	if p := c.legendRows(3)[1].parts; p[1].col != Dark.Text || p[3].col != Dark.Up || p[8].col != Dark.Up {
+	if p := c.legendRows(&c.last, 3)[1].parts; p[1].col != Dark.Text || p[3].col != Dark.Up || p[8].col != Dark.Up {
 		t.Errorf("after the gap: %+v", p)
 	}
 }
@@ -208,10 +272,10 @@ func TestLegendOverlays(t *testing.T) {
 	for i, want := range [][2]string{{"—", "1.50"}, {"50,000.50", "0.25"}} {
 		checkTexts(t, "overlays", texts(c, i)[3:], []string{"EMA 21", want[0]}, []string{"SMA 9", want[1]})
 	}
-	if p := c.legendRows(0)[3].parts; p[0].col != Dark.Muted || p[1].col != Dark.Text {
+	if p := c.legendRows(&c.last, 0)[3].parts; p[0].col != Dark.Muted || p[1].col != Dark.Text {
 		t.Errorf("no value: %+v", p)
 	}
-	if p := c.legendRows(1)[3].parts; p[0].col != Dark.Muted || p[1].col != blue {
+	if p := c.legendRows(&c.last, 1)[3].parts; p[0].col != Dark.Muted || p[1].col != blue {
 		t.Errorf("%+v", p)
 	}
 }
@@ -236,7 +300,7 @@ func TestLegendSmallWeight(t *testing.T) {
 	c := legendChart(Candles)
 	c.Theme.SmallWeight = font.Medium
 	c.SetLines([]Overlay{{Label: "EMA", Values: []float64{1, 2}}})
-	for k, r := range c.legendRows(1) {
+	for k, r := range c.legendRows(&c.last, 1) {
 		for _, p := range r.parts {
 			if want := (map[bool]font.Weight{true: font.Medium, false: font.SemiBold})[p.size < 13]; p.weight != want || p.size < 13 != (k > 0) {
 				t.Errorf("row %d: %+v", k, p)

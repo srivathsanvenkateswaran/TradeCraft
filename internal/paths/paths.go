@@ -1,0 +1,148 @@
+// Package paths says where TradeCraft keeps its files, for every binary: the home folder that holds
+// data/ (layouts, watchlists, drawings, alerts) and custom/ (the user's indicators).
+package paths
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// Kind is the rule that found the home.
+type Kind uint8
+
+const (
+	Root      Kind = iota // the --root flag or TRADECRAFT_ROOT
+	Portable              // portable.txt or a data folder next to the executable
+	Checkout              // a source checkout holding the executable or the working directory
+	Installed             // os.UserConfigDir()/TradeCraft
+)
+
+// Home is the folder that holds data/ and custom/.
+type Home struct {
+	Kind           Kind
+	Root           string // absolute
+	DataDir        string // absolute: QT_DATA_DIR when set, else Root/data
+	CustomDir      string // Root/custom
+	DataDirFromEnv bool
+}
+
+// Env is what Resolve reads from the process. Tests fill it in.
+type Env struct {
+	Getenv        func(string) string
+	Executable    func() (string, error)
+	Getwd         func() (string, error)
+	UserConfigDir func() (string, error)
+}
+
+// OS is the environment of this process.
+func OS() Env {
+	return Env{Getenv: os.Getenv, Executable: os.Executable, Getwd: os.Getwd, UserConfigDir: os.UserConfigDir}
+}
+
+// Resolve finds the home. root is the --root flag, "" when not given. The first of these that applies
+// wins: root, TRADECRAFT_ROOT, a portable copy, the checkout that holds the executable, the checkout
+// that holds the working directory, the user's config folder. QT_DATA_DIR replaces only the data
+// folder, and is also the home when there is no config folder (a service without HOME). Relative paths
+// are relative to the process's working directory. Resolve creates nothing.
+func Resolve(root string, e Env) (Home, error) {
+	data := e.Getenv("QT_DATA_DIR")
+	if data != "" {
+		abs, err := filepath.Abs(data)
+		if err != nil {
+			return Home{}, fmt.Errorf("QT_DATA_DIR: %w", err)
+		}
+		data = abs
+	}
+	h, err := findRoot(root, data, e)
+	if err != nil {
+		return Home{}, err
+	}
+	h.DataDir, h.DataDirFromEnv = data, data != ""
+	if data == "" {
+		h.DataDir = filepath.Join(h.Root, "data")
+	}
+	h.CustomDir = filepath.Join(h.Root, "custom")
+	return h, nil
+}
+
+func findRoot(root, data string, e Env) (Home, error) {
+	from := "--root"
+	if root == "" {
+		root, from = e.Getenv("TRADECRAFT_ROOT"), "TRADECRAFT_ROOT"
+	}
+	if root != "" {
+		dir, err := filepath.Abs(root)
+		if err != nil {
+			return Home{}, fmt.Errorf("%s: %w", from, err)
+		}
+		if !isDir(dir) {
+			return Home{}, fmt.Errorf("%s: there is no folder %s", from, dir)
+		}
+		return Home{Kind: Root, Root: dir}, nil
+	}
+	if exe, err := e.Executable(); err == nil {
+		if real, err := filepath.EvalSymlinks(exe); err == nil {
+			exe = real
+		}
+		dir := filepath.Dir(exe)
+		if _, err := os.Stat(filepath.Join(dir, "portable.txt")); err == nil || isDir(filepath.Join(dir, "data")) {
+			return Home{Kind: Portable, Root: dir}, nil
+		}
+		if co := CheckoutAbove(dir); co != "" {
+			return Home{Kind: Checkout, Root: co}, nil
+		}
+	}
+	if cwd, err := e.Getwd(); err == nil {
+		if co := CheckoutAbove(cwd); co != "" {
+			return Home{Kind: Checkout, Root: co}, nil
+		}
+	}
+	cfg, err := e.UserConfigDir()
+	if err != nil && data != "" {
+		return Home{Kind: Installed, Root: data}, nil
+	}
+	if err != nil {
+		return Home{}, fmt.Errorf("no folder for TradeCraft's data: %w", err)
+	}
+	return Home{Kind: Installed, Root: filepath.Join(cfg, "TradeCraft")}, nil
+}
+
+func isDir(p string) bool {
+	fi, err := os.Stat(p)
+	return err == nil && fi.IsDir()
+}
+
+// Ensure creates the data folder.
+func (h Home) Ensure() error { return os.MkdirAll(h.DataDir, 0o755) }
+
+// IsCheckout reports whether dir is a TradeCraft checkout: a go.mod declaring `module tradecraft`
+// and web/embed.go. (web/index.html alone matches any web project.)
+func IsCheckout(dir string) bool {
+	if _, err := os.Stat(filepath.Join(dir, "web", "embed.go")); err != nil {
+		return false
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "go.mod"))
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		if f := strings.Fields(line); len(f) == 2 && f[0] == "module" && f[1] == "tradecraft" {
+			return true
+		}
+	}
+	return false
+}
+
+// CheckoutAbove is the first TradeCraft checkout from dir up, or "".
+func CheckoutAbove(dir string) string {
+	for d := dir; ; d = filepath.Dir(d) {
+		if IsCheckout(d) {
+			return d
+		}
+		if filepath.Dir(d) == d {
+			return ""
+		}
+	}
+}

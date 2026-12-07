@@ -41,7 +41,8 @@ type batch struct {
 	pfStrokes                      [][4]dash.Pt // one diagonal of each X
 	pfRings                        []rect       // the boxes with an O
 	upVol, downVol, grid, dash     []rect
-	base                           []rect // see baseLine
+	percentBase                    []rect // see percentBaseLine
+	middle                         []rect // the dots of the line in the middle of a Baseline chart
 	volRest, volCut, volOver       []rect // see drawVolume
 	xs                             []float64
 	cols                           []scale.Column
@@ -66,14 +67,22 @@ func (c *Chart) Layout(gtx layout.Context) layout.Dimensions {
 	return layout.Dimensions{Size: size}
 }
 
-// barColor is the colour of display bar i, which its price line and label have too. Where the
+// barColor is the colour of display bar i in f, which its price line and label have too. Where the
 // whole line has one colour it is that.
-func (c *Chart) barColor(i int) color.NRGBA {
+//
+// For Baseline it goes by the bar's price against the base's. With the scale inverted that isn't the
+// colour the line has there, which goes by the side of the base on screen. TradingView has both.
+func (c *Chart) barColor(f *frame, i int) color.NRGBA {
+	var up bool
 	switch c.disp.typ {
 	case Line, LineMarkers, StepLine, Area:
 		return c.Theme.Accent
+	case Baseline:
+		up = c.disp.bars[i].Close >= f.middlePrice()
+	default:
+		up = c.disp.up(i)
 	}
-	if c.disp.up(i) {
+	if up {
 		return c.Theme.Up
 	}
 	return c.Theme.Down
@@ -84,22 +93,22 @@ func (c *Chart) volume(f *frame) {
 	b := &c.batch
 	b.upVol, b.downVol = b.upVol[:0], b.downVol[:0]
 	if f.volume {
-		b.upVol, b.downVol = c.histogram(f, &f.vs, func(b *series.Candle) float64 { return b.Volume }, b.upVol, b.downVol)
+		b.upVol, b.downVol = c.histogram(f, &f.vs, func(b *series.Candle) float64 { return b.Volume }, volumeUp, b.upVol, b.downVol)
 	}
 }
 
 // drawVolume draws the volume histogram over the series and the price line, which are in the batch.
 //
 // Its colour is corrected for how Gio blends (see Theme.onBg), and that depends on what is under it. So
-// the columns are cut along the bars, the price line and the base line, and each part gets its own
-// correction. Where a column is over its own colour, the browser's result is that colour and nothing is
+// the columns are cut along the bars, the price line and the line of percentBaseLine, and each part gets its
+// own correction. The line in the middle of a Baseline chart is above all columns. Where a column is over its own colour, the browser's result is that colour and nothing is
 // drawn. Lines that aren't rectangles have no such part. Over them the colour is the background's.
 func (c *Chart) drawVolume(ops *op.Ops, f *frame) {
 	c.volume(f)
 	b, th := &c.batch, &c.Theme
 	var line color.NRGBA
 	if len(b.dash) > 0 {
-		line = c.barColor(f.lineIdx)
+		line = c.barColor(f, f.lineIdx)
 	}
 	for _, v := range []struct {
 		cols []rect
@@ -110,7 +119,7 @@ func (c *Chart) drawVolume(ops *op.Ops, f *frame) {
 		for _, under := range []struct { // what is on top first
 			rects []rect
 			col   color.NRGBA
-		}{{b.dash, line}, {b.upBorder, th.Up}, {b.downBorder, th.Down}, {b.up, th.Up}, {b.down, th.Down}, {b.base, th.BaseLine}} {
+		}{{b.dash, line}, {b.upBorder, th.Up}, {b.downBorder, th.Down}, {b.up, th.Up}, {b.down, th.Down}, {b.percentBase, th.PercentBase}} {
 			if len(under.rects) == 0 {
 				continue
 			}
@@ -151,10 +160,22 @@ func cutRects(out, in, rs, under []rect, reach int) ([]rect, []rect) {
 	return out, in
 }
 
-// histogram appends a column from 0 to value for each drawn bar to up, or to down if the bar
-// closed below its open. Zoomed out, several bars can share a pixel column. The later one is on
+// volumeUp is whether the volume of bar i has the up colour. That goes by close against open with every
+// type, also where the bar's own colour doesn't.
+func volumeUp(d *display, i int) bool { return !(d.bars[i].Close < d.bars[i].Open) }
+
+// volumeColor is the colour of bar i's volume in labels. Its column is translucent.
+func (c *Chart) volumeColor(i int) color.NRGBA {
+	if volumeUp(&c.disp, i) {
+		return c.Theme.Up
+	}
+	return c.Theme.Down
+}
+
+// histogram appends a column from 0 to value for each drawn bar to up, or to down if isUp says so.
+// Zoomed out, several bars can share a pixel column. The later one is on
 // top then, and what it covers of the others is cut away.
-func (c *Chart) histogram(f *frame, ps *scale.PriceScale, value func(*series.Candle) float64, up, down []rect) ([]rect, []rect) {
+func (c *Chart) histogram(f *frame, ps *scale.PriceScale, value func(*series.Candle) float64, isUp func(d *display, i int) bool, up, down []rect) ([]rect, []rect) {
 	b := &c.batch
 	b.xs = b.xs[:0]
 	for i := f.dlo; i <= f.dhi; i++ {
@@ -185,7 +206,7 @@ func (c *Chart) histogram(f *frame, ps *scale.PriceScale, value func(*series.Can
 			end++
 		}
 		dst := &up
-		if bar := &c.disp.bars[f.dlo+k]; bar.Close < bar.Open {
+		if !isUp(&c.disp, f.dlo+k) {
 			dst = &down
 		}
 		*dst = appendUncovered(*dst, r, b.hist[k+1:end])

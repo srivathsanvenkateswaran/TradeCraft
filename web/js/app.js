@@ -10,6 +10,8 @@ import {
 import { parseTf, toCsv, MAX_BARS } from "../lib/series.js";
 import { LOOK_DEFAULTS } from "../lib/look.js";
 import { initPanels } from "./panels.js";
+import { checkServer, Saver } from "./persist.js";
+import { activeList } from "./watchlist.js";
 
 const $ = (s, el = document) => el.querySelector(s);
 const TF_QUICK = ["1m", "5m", "15m", "1h", "4h", "1D", "1W"];
@@ -34,15 +36,18 @@ class App {
     this.tool = "cursor";
     this.prices = {};
     this.priceListeners = new Set();
-    this.saveTimer = null;
+    this.saver = null;
   }
 
   async init() {
-    let state = {};
+    // A first run has an empty state. Without an answer nothing is saved: the defaults below would
+    // take the place of the user's lists and charts.
+    let state = {}, dataDirId, loadError;
     try {
+      ({ dataDirId } = await api.get("/api/health"));
       state = await api.get("/api/state");
-    } catch {
-      /* first run */
+    } catch (e) {
+      loadError = e;
     }
     this.state = {
       layout: "1",
@@ -65,6 +70,7 @@ class App {
       strategies: {},
       ...state,
     };
+    this.state.activeWatchlist = activeList(this.state.watchlists, this.state.activeWatchlist);
     this.settings = {
       theme: "dark",
       volume: true,
@@ -81,6 +87,12 @@ class App {
     this.buildDrawbar();
     this.setLayout(this.state.layout, false);
     this.panels = initPanels(this);
+    if (loadError) this.toast(`Couldn't load your charts, lists and drawings: ${loadError.message}. Reload the page to try again. Changes in this tab aren't saved.`, "err", 60000);
+    else {
+      this.startSaving(dataDirId);
+      // The server checks an alert on a watchlist with the lists it has saved, so it needs the default one.
+      if (!state.watchlists) this.saver.unsaved("watchlists", "activeWatchlist");
+    }
     this.bindKeys();
     this.listenAlerts();
     this.checkHealth();
@@ -88,17 +100,40 @@ class App {
   }
 
   // ---------- persistence ----------
-  persist() {
+  /** From here on persist() sends what differs from the state as it is now, defaults included. */
+  startSaving(dataDirId) {
+    this.collectPanes();
+    const timeout = 30000;
+    this.saver = new Saver({
+      state: this.state,
+      ready: async () => checkServer(await api.get("/api/health", { timeout }), dataDirId),
+      // Not PUT: an earlier version of the server would replace all drawings by the changed ones. It has
+      // no PATCH here, which also covers a tab that closes and has no time for `ready`.
+      patch: (patch, keepalive) => api.patch("/api/state", patch, { keepalive, timeout }),
+      onError: (e) => this.toast(`Couldn't save, trying again: ${e.message}`, "err", 8000),
+    });
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") this.saver.save();
+    });
+    addEventListener("pagehide", () => this.saver.leave());
+    addEventListener("beforeunload", (e) => {
+      if (!this.saver.leave()) e.preventDefault(); // the browser asks whether to leave
+    });
+  }
+  collectPanes() {
     this.state.panes = this.panes.map((p) => p.cfg);
     this.state.active = this.panes.indexOf(this.active);
-    clearTimeout(this.saveTimer);
-    this.saveTimer = setTimeout(
-      () =>
-        api
-          .put("/api/state", this.state)
-          .catch((e) => this.toast(`Couldn't save: ${e.message}`, "err")),
-      400,
-    );
+  }
+  persist() {
+    this.collectPanes();
+    if (this.saver) this.saver.changed();
+    else this.toast("Not saved: your charts, lists and drawings couldn't be loaded. Reload the page to try again.", "err");
+  }
+  /** A value for a key that has none. Until it is changed it isn't saved, so that looking at the paper
+   * account in one tab doesn't reset the account of another. */
+  stateDefault(key, value) {
+    this.saver?.assume(key, value);
+    return (this.state[key] = value);
   }
   getDrawings(symbol) {
     return structuredClone(this.state.drawings[symbol] || []);

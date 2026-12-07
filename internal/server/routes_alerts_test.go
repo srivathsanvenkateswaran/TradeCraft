@@ -8,8 +8,32 @@ import (
 	"testing"
 	"time"
 
+	"tradecraft/internal/server"
+	"tradecraft/internal/state"
 	"tradecraft/internal/store"
 )
+
+// The checker looks at the lists in memory, which a file that isn't written yet doesn't have.
+func TestAlertOnAWatchlistOfTheProcess(t *testing.T) {
+	srv, do := testServer(t)
+	st := srv.Config.Handler.(*server.Server).State()
+	if code, b := do("POST", "/api/alerts", `{"watchlist":"Main","tf":"1D","left":"close","op":">","right":1}`); code != 200 {
+		t.Fatalf("%d %s", code, b)
+	}
+	st.Update("desktop", func(s *state.State) {
+		s.Watchlists = state.NewOrdered[[]string]()
+		s.Watchlists.Set("Main", []string{"BINANCE:BTCUSDT", "US:AAPL"})
+	})
+	if code, b := do("POST", "/api/alerts/check", ""); code != 200 {
+		t.Fatalf("%d %s", code, b)
+	}
+	if _, b := do("GET", "/api/alerts/log", ""); strings.Count(string(b), `"alertId"`) != 2 {
+		t.Errorf("%s", b)
+	}
+	if err := st.Close(); err != nil {
+		t.Error(err)
+	}
+}
 
 // Ported from the alert tests in quant-terminal/test/server.test.js, through the real server.
 func TestAlertRoutes(t *testing.T) {

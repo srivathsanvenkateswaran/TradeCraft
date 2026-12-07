@@ -6,7 +6,7 @@
 //	  message: 'BTC broke 100k' }
 //
 // Give watchlist: 'Main' instead of a symbol and the alert checks every symbol on that list (read
-// fresh from the saved state each time, so edits to the list count). "Only once" then means once
+// fresh from the state each time, so edits to the list count). "Only once" then means once
 // per symbol. Up to five conditions can be given as conditions: [...] with match 'all' or 'any'.
 //
 // Alerts are kept as the JSON objects the Node app keeps (backtest.Object, keys in order), so
@@ -28,6 +28,7 @@ import (
 	"tradecraft/internal/backtest"
 	"tradecraft/internal/providers"
 	"tradecraft/internal/series"
+	"tradecraft/internal/state"
 	"tradecraft/internal/store"
 )
 
@@ -67,6 +68,7 @@ type Manager struct {
 	log       []*backtest.Object
 	listeners map[int]func(*backtest.Object)
 	nextID    int
+	state     *state.Store // has the watchlists
 
 	flightMu sync.Mutex
 	flight   *flight
@@ -137,7 +139,7 @@ func readList(name string) []*backtest.Object {
 var fileMu sync.Mutex
 
 // writeList saves a list the way the Node app's store.write does: JSON.stringify(value, null, 2),
-// through a temp file. (store.Write escapes <, > and &, which the Node files don't.)
+// through a temp file.
 func writeList(name string, list []*backtest.Object) error {
 	vals := make([]any, len(list))
 	for i, o := range list {
@@ -543,21 +545,31 @@ func (m *Manager) candles(ctx context.Context, symbol, tf string, limit int) ([]
 	return c.Candles, err
 }
 
-// watchlists reads the saved watchlists, fresh each time.
-func watchlists() any {
-	raw := store.ReadRaw("state")
-	if raw == nil {
+// UseState says which state has the watchlists. Without one, or with nil, an alert on a watchlist checks
+// nothing.
+func (m *Manager) UseState(st *state.Store) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.state = st
+}
+
+// watchlists is the watchlists as they are now.
+func (m *Manager) watchlists() any {
+	m.mu.Lock()
+	st := m.state
+	m.mu.Unlock()
+	if st == nil {
 		return nil
 	}
-	v, err := backtest.Decode(raw)
+	v, err := backtest.Decode(st.Get("watchlists"))
 	if err != nil {
 		return nil
 	}
-	return backtest.Prop(v, "watchlists")
+	return v
 }
 
 func (m *Manager) evaluateOnce(ctx context.Context) error {
-	lists := watchlists()
+	lists := m.watchlists()
 	type group struct {
 		key    string
 		alerts []*backtest.Object

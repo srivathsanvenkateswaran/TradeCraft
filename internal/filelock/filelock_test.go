@@ -1,6 +1,7 @@
 package filelock
 
 import (
+	"errors"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -40,5 +41,30 @@ func TestLockExcludes(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("second Lock never got the lock")
+	}
+}
+
+func TestTryLock(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "x.lock")
+	unlock, err := TryLock(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := TryLock(path); !errors.Is(err, ErrLocked) {
+		t.Fatalf("second TryLock: %v", err)
+	}
+	unlock()
+	again, err := TryLock(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again()
+}
+
+// A path that can't be opened is an error of its own, not a lock that someone holds.
+func TestTryLockWithoutAFolder(t *testing.T) {
+	_, err := TryLock(filepath.Join(t.TempDir(), "missing", "x.lock"))
+	if err == nil || errors.Is(err, ErrLocked) {
+		t.Fatalf("TryLock in a missing folder: %v", err)
 	}
 }

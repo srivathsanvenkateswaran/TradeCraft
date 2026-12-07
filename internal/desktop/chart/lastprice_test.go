@@ -2,6 +2,7 @@ package chart
 
 import (
 	"image"
+	"image/color"
 	"math"
 	"slices"
 	"testing"
@@ -124,7 +125,8 @@ func TestNoCountdownWhenThePriceIsOutOfView(t *testing.T) {
 	}
 }
 
-// The last bar of Renko and the other types that are rebuilt counts down to the raw bar's close.
+// The last bar of Renko and the other types that are rebuilt counts down to the raw bar's close. Kagi and
+// point & figure have no countdown, and don't draw a frame each second for one.
 func TestCountdownInEveryTypeAndMode(t *testing.T) {
 	for _, typ := range Types {
 		for _, mode := range allModes {
@@ -137,9 +139,32 @@ func TestCountdownInEveryTypeAndMode(t *testing.T) {
 				var r input.Router
 				var ops op.Ops
 				layoutFrame(c, &r, &ops)
-				if _, ok := r.WakeupTime(); !ok || !showsAxisText(c, &ops, "00:01") {
-					t.Errorf("%s, mode %d, inverted %v: no countdown", typ.ID(), mode, inverted)
+				want := typ != Kagi && typ != PointFigure
+				shown := showsAxisText(c, &ops, "00:01")
+				if _, ok := r.WakeupTime(); ok != want || shown != want {
+					t.Errorf("%s, mode %d, inverted %v: countdown %v, next frame %v, want %v", typ.ID(), mode, inverted, shown, ok, want)
 				}
+			}
+		}
+	}
+}
+
+// The countdown is white at 75%, as Chrome would blend it with the label, and the price is all white.
+func TestCountdownColour(t *testing.T) {
+	for _, tc := range []struct {
+		bg   color.NRGBA
+		want [3]float64 // three quarters white and one quarter the label
+	}{
+		{Dark.Up, [3]float64{193.25, 229.5, 223.5}},
+		{Dark.Down, [3]float64{251.75, 204.75, 208.5}},
+		{Dark.Accent, [3]float64{201.5, 215.75, 255}},
+	} {
+		col := countdownColor(tc.bg)
+		a := float64(col.A) / 255
+		for i, v := range [3][2]uint8{{col.R, tc.bg.R}, {col.G, tc.bg.G}, {col.B, tc.bg.B}} {
+			linear := linearOf(v[0])*a + linearOf(v[1])*(1-a) // how Gio blends
+			if got := encodedOf(linear); math.Abs(got-tc.want[i]) > 1.2 {
+				t.Errorf("over %v the countdown is drawn with %v: channel %d comes to %.1f, want %.1f", tc.bg, col, i, got, tc.want[i])
 			}
 		}
 	}
@@ -151,7 +176,7 @@ func axisNeeds(c *Chart, f *frame, s string) float64 {
 }
 
 func TestAxisFitsCountdownAndVolume(t *testing.T) {
-	c := newClockChart("2W", 12*24*time.Hour)
+	c := newClockChart("2W", (12*24+11)*time.Hour)
 	for i := range c.data.Bars { // prices that are narrower than the other two
 		b := &c.data.Bars[i]
 		b.Open, b.High, b.Low, b.Close = 2, 2, 2, 2
@@ -248,11 +273,12 @@ func TestCountdownFormChanges(t *testing.T) {
 		text string
 		new  bool
 	}{
-		{10*day + time.Second, "10d 00h", false},
-		{10 * day, "10d 00h", false},
-		{10*day - time.Second, "9d 23h", true},
-		{5 * day, "5d 00h", false},
-		{day, "1d 00h", false},
+		{10*day + time.Second, "10d 1h", false},
+		{10 * day, "10d 0h", false},
+		{10*day - 59*time.Minute, "10d 0h", false},
+		{10*day - time.Hour, "9d 23h", true},
+		{5 * day, "5d 0h", true},
+		{day, "1d 0h", false},
 		{day - time.Second, "23:59:59", true},
 		{time.Hour, "01:00:00", false},
 		{time.Hour - time.Second, "59:59", true},
@@ -391,8 +417,8 @@ func TestAxisWidthMatchesTheBrowser(t *testing.T) {
 }
 
 // Where the labels are when they would overlap or stick out of the plot, as middles of their first
-// rows in a plot of 572 dp. The last price is the one that stays, and the volume label gives way to it
-// on the side it is on. At the edge the price label moves as well.
+// rows in a plot of 572 dp. The last price only moves to be next to the plot with all its rows. The volume
+// label gives way to it on the side it is on, past the plot's edge if there is no room.
 func TestLabelsDontOverlap(t *testing.T) {
 	const h = 11 + 55.0/12 // a label's height in dp
 	for _, tc := range []struct {
@@ -416,15 +442,74 @@ func TestLabelsDontOverlap(t *testing.T) {
 		{"at the top", 3, nan, 16, 7, nan},
 		{"only the countdown would be left", -10, nan, 16, 7, nan},
 		{"above the plot", -24, nan, 16, -24, nan},
-		{"pushed past the bottom", 560, 571, 0, 572 - 1.5*h, 572 - h/2},
-		{"pushed past the bottom with a countdown", 540, 571, 16, 556 - 1.5*h, 572 - h/2},
-		{"pushed past the top", 12, 8, 16, -1 + 1.5*h, -1 + h/2},
+		{"pushed past the bottom", 560, 571, 0, 560, 560 + h},
+		{"pushed past the bottom with a countdown", 549, 560, 16, 549, 565 + h},
+		{"both at the bottom", 570, 571, 16, 549, 565 + h},
+		{"pushed past the top", 12, 8, 16, 12, 12 - h},
 	} {
 		f := &frame{ratio: 2, plotH: 572}
 		p, v := f.placeLabels(tc.price, tc.volume, tc.countdown)
 		same := func(a, b float64) bool { return math.Abs(a-b) < 1e-9 || math.IsNaN(a) && math.IsNaN(b) }
 		if !same(p, tc.wantPrice) || !same(v, tc.wantVolume) {
 			t.Errorf("%s: price at %v and volume at %v, want %v and %v", tc.name, p, v, tc.wantPrice, tc.wantVolume)
+		}
+	}
+}
+
+// In a plot that is too low for both rows there is no countdown, and the price's row is all in it.
+func TestNoCountdownInATinyPlot(t *testing.T) {
+	for _, ratio := range []float32{1, 1.5, 2} {
+		seen := map[bool]bool{}
+		for h := 18; h < 60; h++ { // dp
+			c := newClockChart("1h", 40*time.Minute)
+			gtx := testContext()
+			gtx.Metric.PxPerDp, gtx.Metric.PxPerSp = ratio, ratio
+			gtx.Constraints = layout.Exact(image.Pt(int(800*ratio), int(math.Ceil((float64(h)+timeAxisHeight)*float64(ratio)))))
+			layoutIn(c.Chart, &c.r, &c.ops, gtx)
+			f := &c.last
+			_, ticks := c.r.WakeupTime()
+			rows, below := f.tagRows(0), 0.0
+			if ticks {
+				rows, below = 2*rows, f.countdownHeight()
+			}
+			fits := f.plot.Dy() >= 2*f.tagRows(0)
+			if seen[ticks] = true; ticks != fits || (c.text() != "") != fits {
+				t.Errorf("%g×, %d px high: countdown %q, next frame %v", ratio, f.plot.Dy(), c.text(), ticks)
+			}
+			for y := -5.0; y <= f.plotH+5; y++ {
+				p, _ := f.placeLabels(y, nan, below)
+				if top := f.priceTagBox(p, 0, 0).Min.Y; top < -2 || top+rows > f.plot.Dy()+2 { // the library lets it stick out a little
+					t.Errorf("%g×, %d px high: a label for %v dp has the rows %d to %d", ratio, f.plot.Dy(), y, top, top+rows)
+				}
+			}
+		}
+		if len(seen) != 2 {
+			t.Errorf("%g×: countdown %v", ratio, seen)
+		}
+	}
+}
+
+// The last price's label is where it would be without the volume, for every pair of places, and the two
+// never overlap where the price's shows. The volume label only moves if they would.
+func TestVolumeLabelGivesWay(t *testing.T) {
+	f := &frame{ratio: 2, plotH: 100}
+	for _, below := range []float64{0, 16} {
+		for price := -10.0; price <= 110; price += 0.5 {
+			alone, _ := f.placeLabels(price, nan, below)
+			for volume := 0.0; volume <= 100; volume += 0.5 {
+				_, free := f.placeLabels(nan, volume, 0)
+				p, v := f.placeLabels(price, volume, below)
+				if p != alone {
+					t.Fatalf("the price at %v moves from %v to %v for the volume at %v", price, alone, p, volume)
+				}
+				clear := func(v float64) bool { return v <= p-tagHeight+1e-9 || v >= p+below+tagHeight-1e-9 }
+				if !clear(v) {
+					t.Fatalf("the price's label is at %v with %v below, the volume's at %v", p, below, v)
+				}
+				if v != free && (clear(free) && (free < p) == (volume <= price)) {
+					t.Fatalf("price %v, volume %v: the volume's label moves from %v to %v", price, volume, free, v)
+				}
+			}
 		}
 	}
 }

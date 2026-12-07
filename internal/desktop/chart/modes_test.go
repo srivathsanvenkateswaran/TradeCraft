@@ -511,16 +511,16 @@ func TestBaseLineInPercentAndIndexed(t *testing.T) {
 			y := priceY(f, c.disp.bars[f.lo].Close)
 			want = []rect{{0, y - 1, f.plot.Dx(), y + 1}}
 		}
-		if !slices.Equal(c.batch.base, want) {
-			t.Errorf("mode %d: %v, want %v", mode, c.batch.base, want)
+		if !slices.Equal(c.batch.percentBase, want) {
+			t.Errorf("mode %d: %v, want %v", mode, c.batch.percentBase, want)
 		}
 		for i := range c.data.Bars {
 			c.data.Bars[i].Close = 0
 		}
 		c.dataVer++
 		frame()
-		if len(c.batch.base) != 0 {
-			t.Errorf("mode %d: %v without a base", mode, c.batch.base)
+		if len(c.batch.percentBase) != 0 {
+			t.Errorf("mode %d: %v without a base", mode, c.batch.percentBase)
 		}
 	}
 }
