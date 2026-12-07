@@ -72,7 +72,7 @@ func (s *Shell) layoutMainMenu(gtx layout.Context) layout.Dimensions {
 	dp := gtx.Dp
 	inset, rowH, lineH := dp(popupInset), dp(mainRowHeight), dp(popupLine)
 	size := image.Pt(min(dp(mainMenuWidth), gtx.Constraints.Max.X), 2*rowH+lineH+2*inset)
-	popupCard(gtx, th, image.Rectangle{Max: size})
+	kit.MenuCard(gtx, th, image.Rectangle{Max: size})
 	row := image.Pt(size.X-2*inset, rowH)
 
 	t := op.Offset(image.Pt(inset, inset)).Push(gtx.Ops)

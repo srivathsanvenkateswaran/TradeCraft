@@ -215,8 +215,8 @@ func TestNoShortcutUnderADialogOrMenu(t *testing.T) {
 	ks := newKeyShell(t)
 	box := func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{Size: image.Pt(200, 100)} }
 	for _, p := range []*kit.Popup{
-		{Place: kit.TopCentered, Modal: true, Content: box},
-		{Anchor: image.Rect(100, 100, 140, 120), Place: kit.Below, Content: box},
+		{Place: kit.Centered, Modal: true, Content: box},
+		{At: image.Rect(100, 100, 140, 120), Place: kit.Below, Content: box},
 	} {
 		ks.host.Open(p)
 		ks.w.Frame()
