@@ -293,13 +293,18 @@ func TestAGapReloadsTheSeries(t *testing.T) {
 	tick := moved(series.Candle{Time: T + 5*hour, Open: 120, High: 120, Low: 120, Close: 120}, 121)
 	f.tick(tick)
 	ts.w.Frame()
-	if got := ts.data.calls(); len(got) != calls+1 || got[calls] != (candleCall{liveSymbol, "1h", defaultBars}) {
-		t.Fatalf("asked for %v", got[calls:])
+	first := ts.live.reloaded
+	if !first.Equal(ts.w.Now()) {
+		t.Fatal("the gap didn't load the chart again")
 	}
 	if lastBar(ts).Time != T {
 		t.Fatal("the bar after the gap was drawn before the reload")
 	}
 	waitForReload(t, ts)
+	// The reload's Candles call runs on its goroutine, which has ended now.
+	if got := ts.data.calls(); len(got) != calls+1 || got[calls] != (candleCall{liveSymbol, "1h", defaultBars}) {
+		t.Fatalf("asked for %v", got[calls:])
+	}
 	bars := ts.chart.Data().Bars
 	for k := int64(1); k <= 5; k++ {
 		if _, ok := slices.BinarySearchFunc(bars, T+k*hour, func(b series.Candle, t int64) int { return int(b.Time - t) }); !ok {
@@ -320,18 +325,25 @@ func TestAGapReloadsTheSeries(t *testing.T) {
 	later := moved(series.Candle{Time: T + 10*hour, Open: 130, High: 130, Low: 130, Close: 130}, 131)
 	f.tick(later)
 	ts.w.Frame()
-	if got := len(ts.data.calls()); got != calls+1 {
-		t.Fatalf("a second gap 5 s later loaded the chart again (%d loads)", got-calls)
+	if !ts.live.reloaded.Equal(first) {
+		t.Fatal("a second gap 5 s later loaded the chart again")
 	}
 	if lastBar(ts) != tick {
 		t.Fatal("the bar after the second gap was drawn")
 	}
 	drainWakes(ts)
-	ts.w.Advance(25 * time.Second)
-	if got := len(ts.data.calls()); got != calls+2 {
-		t.Fatalf("30 s after the first reload, %d loads", got-calls)
+	ts.w.Advance(25*time.Second - time.Millisecond)
+	if !ts.live.reloaded.Equal(first) {
+		t.Fatal("the chart was loaded again before 30 s had passed")
+	}
+	ts.w.Advance(time.Millisecond)
+	if !ts.live.reloaded.Equal(first.Add(reloadEvery)) {
+		t.Fatalf("30 s after the first reload, the last one started at %v", ts.live.reloaded)
 	}
 	waitForReload(t, ts)
+	if got := len(ts.data.calls()); got != calls+2 {
+		t.Fatalf("%d loads", got-calls)
+	}
 	if lastBar(ts) != later {
 		t.Fatalf("the last bar is %+v, want %+v", lastBar(ts), later)
 	}
