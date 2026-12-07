@@ -311,7 +311,8 @@ func TestBoxSizes(t *testing.T) {
 		ts.w.Press("4", 0)
 		dp := func(v int) int { return v * scale }
 		r := ts.box.popup.Rect()
-		want := image.Rectangle{Min: image.Pt(dp(1280)-dp(273), dp(800)-dp(193)).Div(2)}
+		// At 1× it is at 504, 304, as measured: the odd pixel is before the box.
+		want := image.Rectangle{Min: image.Pt(dp(1280)-dp(273)+1, dp(800)-dp(193)+1).Div(2)}
 		want.Max = want.Min.Add(image.Pt(dp(273), dp(193)))
 		if r != want {
 			t.Errorf("at %d×: the box is at %v, want %v", scale, r, want)

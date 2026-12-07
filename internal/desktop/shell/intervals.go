@@ -29,9 +29,12 @@ var tfSections = []struct {
 	{"Days", []string{"1D", "1W", "1M"}},
 }
 
-// The interval menu's card is tfMenuWidth dp wide at least, as tradingview.com's (measurements file,
-// section 2.3). Its rows, stars and titles are the kit's.
-const tfMenuWidth = 196
+// The interval menu's card is tfMenuWidth dp wide at least and tfMenuGap under the header, as
+// tradingview.com's (measurements file, section 2.3). Its rows, stars and titles are the kit's.
+const (
+	tfMenuWidth = 196
+	tfMenuGap   = 2
+)
 
 // favouritesOf is the starred intervals of a state's settings, in the order of their length, and whether
 // the settings have a list of them. What isn't an interval is left out, and one that is there twice
@@ -114,7 +117,8 @@ func (m *tfMenu) build() {
 			m.tfs = append(m.tfs, tf)
 		}
 	}
-	m.menu.MinWidth = tfMenuWidth
+	// Flush: in a window too low for it, it has the window's whole height, as tradingview.com's.
+	m.menu.MinWidth, m.menu.Gap, m.menu.Flush = tfMenuWidth, tfMenuGap, true
 }
 
 // mark makes the row of the interval on screen the picked one and fills the stars of the starred ones.

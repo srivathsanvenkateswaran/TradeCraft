@@ -232,25 +232,28 @@ func TestMainMenuKeys(t *testing.T) {
 	}
 }
 
-// A menu higher than the window scrolls with the wheel and keeps its rows inside the window. It opens
-// with the interval on screen in view.
+// A menu higher than the window scrolls with the wheel. It opens with the interval on screen in view.
 func TestIntervalMenuScrolls(t *testing.T) {
-	// With the room it needs it is 4 dp under the header, as high as its rows, and all of them show.
-	ts := openTestShell(t, "", &memPrefs{}, image.Pt(800, 900), 1)
-	waitForLoad(t, ts.Shell, ts.w, ts.data)
-	press(t, ts.w, "Chart interval")
-	if card := ts.tfMenu.menu.Rect(); card.Min.Y != 42 || card.Dy() != 19*32+4*24+3*13+12 {
-		t.Errorf("in a window 900 high the menu is at %v", card)
+	// With the room it needs it is 2 dp under the header, as tradingview.com's in a window that it fits in,
+	// as high as its rows, and all of them show. It needs no margin to the window's bottom for that.
+	for _, height := range []int{900, 40 + 19*32 + 4*24 + 3*13 + 12} {
+		ts := openTestShell(t, "", &memPrefs{}, image.Pt(800, height), 1)
+		waitForLoad(t, ts.Shell, ts.w, ts.data)
+		press(t, ts.w, "Chart interval")
+		if card := ts.tfMenu.menu.Rect(); card.Min.Y != 40 || card.Dy() != 19*32+4*24+3*13+12 {
+			t.Errorf("in a window %d high the menu is at %v", height, card)
+		}
+		button(t, ts.w, "1 second")
+		button(t, ts.w, "1 month")
 	}
-	button(t, ts.w, "1 second")
-	button(t, ts.w, "1 month")
 
-	ts = openTestShell(t, `{"panes":[{"tf":"1D"}]}`, &memPrefs{}, image.Pt(800, 400), 1)
+	// Too high for the window, it has all of the window's height, over the header, as tradingview.com's.
+	ts := openTestShell(t, `{"panes":[{"tf":"1D"}]}`, &memPrefs{}, image.Pt(800, 400), 1)
 	waitForLoad(t, ts.Shell, ts.w, ts.data)
 	press(t, ts.w, "Chart interval")
 	ts.w.Frame()
 	card := ts.tfMenu.menu.Rect()
-	if card.Max.Y > 400-8 || card.Min.Y < 8 {
+	if card.Min.Y != 0 || card.Max.Y != 400 {
 		t.Fatalf("the menu is at %v in a window 400 high", card)
 	}
 	// 1 day, the interval on screen, is near the end of a list that doesn't fit: it shows, the start doesn't.

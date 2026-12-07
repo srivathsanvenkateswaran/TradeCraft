@@ -21,6 +21,7 @@ import (
 
 	"tradecraft/internal/desktop/chart"
 	"tradecraft/internal/desktop/chart/scale"
+	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/series"
 	"tradecraft/internal/state"
 )
@@ -127,7 +128,7 @@ func (s *Shell) applyLoad() bool {
 }
 
 // The chart area's message, from TradingView's card over an empty chart (measurements file, section 14.2):
-// a title, and a line of text under it, centred in the chart.
+// a title, a line of text under it and a button under that, centred in the chart.
 const (
 	msgTitleSize = unit.Sp(18)
 	msgTextSize  = unit.Sp(16)
@@ -135,32 +136,43 @@ const (
 	msgGap       = unit.Dp(12) // under the title
 	msgMaxWidth  = unit.Dp(640)
 	msgPadding   = unit.Dp(12) // the card's, around the text
+	msgButtonGap = unit.Dp(20) // between the text and the button
 )
 
+// changeSymbol is the button under the message: TradingView's words.
+const changeSymbol = "Change symbol"
+
 // message is what the chart area says, title first, or "" when it has something to show or is loading.
-// It goes by s.loading, which is as of the start of the frame, and the chart's Status, which is as of its
-// Layout in this frame.
-func (s *Shell) message() (title, detail string) {
+// another is whether another symbol may help, which the button under the message then offers. It goes by
+// s.loading, which is as of the start of the frame, and the chart's Status, which is as of its Layout in
+// this frame.
+func (s *Shell) message() (title, detail string, another bool) {
 	if s.loading {
-		return "", ""
+		return "", "", false
 	}
 	if s.loadErr != nil {
-		return fmt.Sprintf("Couldn't load %s on %s.", s.asked.symbol, s.asked.tf), s.loadErr.Error()
+		return fmt.Sprintf("Couldn't load %s on %s.", s.asked.symbol, s.asked.tf), s.loadErr.Error(), true
 	}
 	switch s.chart.Status() {
 	case chart.NoBars:
-		return "No data for this symbol and timeframe.", ""
+		return "No data for this symbol and timeframe.", "", true
 	case chart.NothingToShow:
-		return "This chart type's box size is too small for these bars.", ""
+		return "This chart type's box size is too small for these bars.", "", false
 	}
-	return "", ""
+	return "", "", false
 }
 
 // layoutMessage draws the message over the chart, which has been laid out in this frame so that its
 // Status is current.
 func (s *Shell) layoutMessage(gtx layout.Context) {
-	title, detail := s.message()
+	title, detail, another := s.message()
 	r := s.regions.chart
+	// The button's clicks are read also when it isn't drawn any more, so that none is left for later.
+	for s.msgButton.Clicked(gtx) {
+		if another && s.header.onSymbol != nil {
+			s.header.onSymbol()
+		}
+	}
 	if title == "" || r.Empty() {
 		return
 	}
@@ -176,11 +188,31 @@ func (s *Shell) layoutMessage(gtx layout.Context) {
 		body = s.centredText(gtx, detail, msgTextSize, font.Normal, width, line)
 		height += gtx.Dp(msgGap) + body.size.Y
 	}
+	// The button, as under tradingview.com's message for a symbol that doesn't exist: the kit's main
+	// button, which is its 34 dp with the inverted fill.
+	var button op.CallOp
+	var buttonSize image.Point
+	if another {
+		s.msgButton.Kind, s.msgButton.Label = kit.Primary, changeSymbol
+		bgtx := gtx
+		bgtx.Constraints = layout.Constraints{Max: image.Pt(width, r.Dy())}
+		m := op.Record(gtx.Ops)
+		buttonSize = s.msgButton.Layout(bgtx, s.th).Size
+		button = m.Stop()
+		height += gtx.Dp(msgButtonGap) + buttonSize.Y
+	}
 	y := r.Min.Y + (r.Dy()-height)/2
 	head.add(gtx.Ops, image.Pt(r.Min.X+(r.Dx()-head.size.X)/2, y))
+	y += head.size.Y
 	if detail != "" {
-		y += head.size.Y + gtx.Dp(msgGap)
+		y += gtx.Dp(msgGap)
 		body.add(gtx.Ops, image.Pt(r.Min.X+(r.Dx()-body.size.X)/2, y))
+		y += body.size.Y
+	}
+	if another {
+		t := op.Offset(image.Pt(r.Min.X+(r.Dx()-buttonSize.X)/2, y+gtx.Dp(msgButtonGap))).Push(gtx.Ops)
+		button.Add(gtx.Ops)
+		t.Pop()
 	}
 }
 

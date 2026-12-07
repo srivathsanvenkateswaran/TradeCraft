@@ -95,7 +95,8 @@ func (m *typeMenu) build() {
 			m.types = append(m.types, t)
 		}
 	}
-	m.menu.Gap = typeMenuGap
+	// Flush: in a window too low for it, it has the window's whole height, as tradingview.com's.
+	m.menu.Gap, m.menu.Flush = typeMenuGap, true
 }
 
 // mark makes the row of the type on screen the picked one.

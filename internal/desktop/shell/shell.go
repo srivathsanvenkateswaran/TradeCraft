@@ -79,6 +79,8 @@ type Shell struct {
 	// the chart area's dots and message go by it, so that a result that arrives during the frame doesn't
 	// show a message for a chart it hasn't reached yet.
 	loading bool
+	// msgButton is the button under the chart area's message, which opens symbol search.
+	msgButton kit.Button
 
 	prefs   *prefsKeeper
 	regions regions // of the last Layout

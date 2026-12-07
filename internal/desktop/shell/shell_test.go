@@ -67,6 +67,8 @@ type fakeData struct {
 	sourcesErr error
 	// sourcesGate, when set, makes Sources wait until it is closed or its context ends.
 	sourcesGate chan struct{}
+	// provider, when set, is where Candles says the bars are from, instead of "Test".
+	provider string
 	// search, when set, is what Search returns; searched is what it was asked for.
 	search   func(ctx context.Context, q string) ([]Symbol, error)
 	searched []string
@@ -82,7 +84,10 @@ func (f *fakeData) setSources(m map[string]Source, err error) {
 func (f *fakeData) Candles(ctx context.Context, symbol, tf string, limit int) (series.Chart, error) {
 	f.mu.Lock()
 	f.candles = append(f.candles, candleCall{symbol, tf, limit})
-	blocked, err, bars := f.blocked, f.err, f.bars
+	blocked, err, bars, provider := f.blocked, f.err, f.bars, f.provider
+	if provider == "" {
+		provider = "Test"
+	}
 	if f.symbolAs != "" {
 		symbol = f.symbolAs
 	}
@@ -101,7 +106,7 @@ func (f *fakeData) Candles(ctx context.Context, symbol, tf string, limit int) (s
 	if err != nil {
 		return series.Chart{}, err
 	}
-	return series.Chart{Symbol: symbol, Tf: tf, Provider: "Test", Candles: bars}, nil
+	return series.Chart{Symbol: symbol, Tf: tf, Provider: provider, Candles: bars}, nil
 }
 
 func (f *fakeData) Search(ctx context.Context, q string) ([]Symbol, error) {
@@ -210,6 +215,13 @@ func newTestShell(t *testing.T, stateJSON string) (*Shell, *kittest.Window, *fak
 
 func openTestShell(t *testing.T, stateJSON string, prefs *memPrefs, size image.Point, scale float32) *testShell {
 	t.Helper()
+	return openTestShellWith(t, stateJSON, prefs, size, scale, nil)
+}
+
+// openTestShellWith is openTestShell after setup, when it isn't nil, has changed the data and the shell's
+// Config: the first load starts in New, so what it is to find has to be there before.
+func openTestShellWith(t *testing.T, stateJSON string, prefs *memPrefs, size image.Point, scale float32, setup func(*fakeData, *Config)) *testShell {
+	t.Helper()
 	dir := t.TempDir()
 	if stateJSON != "" {
 		if err := os.WriteFile(filepath.Join(dir, state.File), []byte(stateJSON), 0o644); err != nil {
@@ -223,7 +235,7 @@ func openTestShell(t *testing.T, stateJSON string, prefs *memPrefs, size image.P
 	t.Cleanup(func() { store.Close() })
 	data := &fakeData{bars: openBars, woke: make(chan struct{}, 100)}
 	ts := &testShell{data: data, store: store, mem: prefs}
-	ts.Shell = New(Config{
+	cfg := Config{
 		State: store, Data: data, Prefs: prefs, GOOS: "darwin",
 		// The window's time stands still until a test advances it.
 		Now: func() time.Time { return testStart },
@@ -233,7 +245,11 @@ func openTestShell(t *testing.T, stateJSON string, prefs *memPrefs, size image.P
 			default:
 			}
 		},
-	})
+	}
+	if setup != nil {
+		setup(data, &cfg)
+	}
+	ts.Shell = New(cfg)
 	t.Cleanup(ts.Close)
 	ts.w = kittest.New(t, size, scale, func(gtx layout.Context) {
 		if ts.under != nil {
@@ -311,6 +327,24 @@ func TestShellRegions(t *testing.T) {
 
 // The chart doesn't read its shortcuts: the shell does (keys.go), and never while a text field has the
 // keyboard.
+// A top corner of the chart is rounded where the page colour is beside it, and square at the window's
+// edge, as tradingview.com's regions are: its toolbar's corner at the window's left edge and its rail's at
+// the right edge are square, the chart's corners between the gaps are round.
+func TestCornersAtTheWindowsEdgeAreSquare(t *testing.T) {
+	for _, tc := range []struct {
+		chart       image.Rectangle
+		left, right bool
+	}{
+		{image.Rect(0, 42, 1280, 800), false, false}, // PR 3: the chart is as wide as the window
+		{image.Rect(56, 42, 930, 761), true, true},   // tradingview.com's, between the toolbar and the panel
+		{image.Rect(0, 42, 930, 761), false, true},   // PR 5: a side panel and no toolbar
+	} {
+		if left, right := roundedCorners(tc.chart, 1280); left != tc.left || right != tc.right {
+			t.Errorf("the chart at %v has round corners left %v, right %v", tc.chart, left, right)
+		}
+	}
+}
+
 func TestTheShellTakesTheChartsShortcuts(t *testing.T) {
 	s, w, data := newTestShell(t, "")
 	waitForLoad(t, s, w, data)

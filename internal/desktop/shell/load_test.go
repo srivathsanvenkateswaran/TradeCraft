@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"gioui.org/io/key"
 	"image"
 	"math"
 	"slices"
@@ -100,8 +101,9 @@ func TestFailedLoadSaysWhy(t *testing.T) {
 	if c := (title.Min.X + title.Max.X) / 2; math.Abs(float64(c-mid)) > 1 || title.Max.Y > detail.Min.Y {
 		t.Errorf("the title is at %v and the error at %v in the chart %v", title, detail, r)
 	}
-	if top, bottom := title.Min.Y-r.Min.Y, r.Max.Y-detail.Max.Y; math.Abs(float64(top-bottom)) > 1 {
-		t.Errorf("the message is %d from the chart's top and %d from its bottom", top, bottom)
+	change := button(t, ts.w, "Change symbol")
+	if top, bottom := title.Min.Y-r.Min.Y, r.Max.Y-change.Max.Y; math.Abs(float64(top-bottom)) > 1 {
+		t.Errorf("the message is %d from the chart's top and its button %d from the chart's bottom", top, bottom)
 	}
 	if d := ts.chart.Data(); d.Symbol != "US:NOPE" || len(d.Bars) != 0 || ts.chart.Status() != chart.NoBars {
 		t.Errorf("the chart has %q with %d bars, status %v", d.Symbol, len(d.Bars), ts.chart.Status())
@@ -134,6 +136,57 @@ func TestFailedLoadSaysWhy(t *testing.T) {
 	waitForLoad(t, ts.Shell, ts.w, ts.data)
 	if texts := ts.chartTexts(); len(texts) != 0 {
 		t.Errorf("a message over a chart with bars: %v", texts)
+	}
+}
+
+// Under the message of a load that failed or brought no bars is a button that opens symbol search, as under
+// tradingview.com's message for a symbol that doesn't exist: 20 dp under the text, 34 dp high, in the
+// middle. A chart type that has nothing to draw of bars that are there has no such button.
+func TestTheMessageOffersAnotherSymbol(t *testing.T) {
+	for _, scale := range []int{1, 2} {
+		ts := openTestShell(t, "", &memPrefs{}, image.Pt(1280, 800).Mul(scale), float32(scale))
+		waitForLoad(t, ts.Shell, ts.w, ts.data)
+		if _, ok := ts.w.FindButton("Change symbol"); ok {
+			t.Fatal("the button shows over a chart with bars")
+		}
+		ts.data.mu.Lock()
+		ts.data.err = errors.New("no route to host")
+		ts.data.mu.Unlock()
+		ts.setSymbol("US:NOPE")
+		waitForLoad(t, ts.Shell, ts.w, ts.data)
+		detail, _ := ts.w.Find("no route to host")
+		b := button(t, ts.w, "Change symbol")
+		r := ts.regions.chart
+		if b.Min.Y != detail.Max.Y+20*scale || b.Dy() != 34*scale || math.Abs(float64(b.Min.X+b.Max.X-r.Min.X-r.Max.X)) > 2 {
+			t.Errorf("at %d× the button is at %v, the text at %v, the chart at %v", scale, b, detail, r)
+		}
+		ts.w.Click(centre(b))
+		if !ts.searchOpen() {
+			t.Errorf("at %d× a click on the button didn't open symbol search", scale)
+		}
+		ts.w.Press(key.NameEscape, 0)
+
+		// No bars: the button is under the one line.
+		ts.data.mu.Lock()
+		ts.data.err, ts.data.bars = nil, nil
+		ts.data.mu.Unlock()
+		ts.setSymbol("US:EMPTY")
+		waitForLoad(t, ts.Shell, ts.w, ts.data)
+		line, _ := ts.w.Find("No data for this symbol and timeframe.")
+		if b := button(t, ts.w, "Change symbol"); b.Min.Y != line.Max.Y+20*scale {
+			t.Errorf("at %d× the button is at %v, the line at %v", scale, b, line)
+		}
+
+		// While the next load runs there is neither message nor button.
+		blocked := make(chan error, 1)
+		ts.data.mu.Lock()
+		ts.data.blocked = blocked
+		ts.data.mu.Unlock()
+		ts.setSymbol("US:SLOW")
+		ts.w.Frame()
+		if _, ok := ts.w.FindButton("Change symbol"); ok {
+			t.Errorf("at %d× the button shows while loading", scale)
+		}
 	}
 }
 

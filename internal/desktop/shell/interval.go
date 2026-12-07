@@ -17,7 +17,6 @@ import (
 
 	"tradecraft/internal/desktop/icons"
 	"tradecraft/internal/desktop/kit"
-	"tradecraft/internal/desktop/theme"
 	"tradecraft/internal/series"
 )
 
@@ -25,7 +24,6 @@ import (
 const (
 	boxWidth, boxHeight = 273, 193
 	boxPad              = 40 // around the title, the field and the hint
-	boxRadius           = 20
 	boxTitleLine        = 28 // the title's line: 20 sp bold
 	boxTitleSize        = 20
 	boxInfo             = 18 // the info icon after the title, 8 from it
@@ -132,12 +130,7 @@ func (s *Shell) layoutIntervalBox(gtx layout.Context) layout.Dimensions {
 	dp := gtx.Dp
 	size := image.Pt(min(dp(boxWidth), gtx.Constraints.Max.X), min(dp(boxHeight), gtx.Constraints.Max.Y))
 	card := image.Rectangle{Max: size}
-	radius := dp(boxRadius)
-	kit.Shadow(gtx, th, card, radius, th.Bg) // the box leaves the window undimmed
-	kit.Fill(gtx, card, radius, th.MenuBg)
-	if th.Name == theme.Dark.Name {
-		kit.Border(gtx, card, radius, th.Border)
-	}
+	kit.DialogCard(gtx, th, card, false) // the box leaves the window undimmed
 	pad := dp(boxPad)
 	inner := max(0, size.X-2*pad)
 

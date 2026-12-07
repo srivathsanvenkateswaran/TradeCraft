@@ -8,8 +8,8 @@ import (
 	"tradecraft/internal/desktop/theme"
 )
 
-// The main menu is mainMenuWidth dp wide and mainMenuGap from its button's right edge, as
-// tradingview.com's (measurements file, section 2.4). Its rows and its switch are the kit's.
+// The main menu is mainMenuWidth dp wide and mainMenuGap from its button's right edge, from the window's
+// top, as tradingview.com's (measurements file, section 2.4). Its rows and its switch are the kit's.
 const (
 	mainMenuWidth = 260
 	mainMenuGap   = 1
@@ -42,6 +42,7 @@ func (s *Shell) toggleMainMenu() {
 			mainDark: {Label: "Dark theme", Icon: icons.Moon, Trailing: kit.TrailingSwitch},
 		}
 		m.menu.Flyout, m.menu.MinWidth, m.menu.Gap = true, mainMenuWidth, mainMenuGap
+		m.menu.Flush = true // from the window's top, where its button is
 	}
 	m.menu.Items[mainDark].On = s.shown.Theme == theme.Dark.Name
 	m.menu.Open(&s.host, &s.header.menu.Button)

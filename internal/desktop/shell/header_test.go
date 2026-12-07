@@ -460,7 +460,8 @@ func TestHeaderSizes(t *testing.T) {
 		// The main menu: 260 dp wide to the right of its button, rows of 40 dp, a switch of 38 × 20.
 		press(t, ts.w, "Main menu")
 		card = ts.mainMenu.menu.Rect()
-		if card.Dx() != px(260) || card.Min.X != px(53) {
+		// From the window's top, as tradingview.com's.
+		if card.Dx() != px(260) || card.Min != image.Pt(px(53), 0) {
 			t.Errorf("%d×: the main menu is at %v", scale, card)
 		}
 		row := button(t, ts.w, "Dark theme")
