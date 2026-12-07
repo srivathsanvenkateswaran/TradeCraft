@@ -33,7 +33,7 @@ import (
 type opsDump struct {
 	sum   [sha256.Size]byte      // of all op data and strings, the same for lists that draw the same
 	lists map[unsafe.Pointer]int // the lists reached; holding them keeps their addresses unique
-	other int                    // references that are neither lists nor strings, such as event tags
+	other int                    // references that are neither lists, strings nor images, such as event tags
 }
 
 func dump(o *op.Ops) opsDump {
@@ -55,13 +55,20 @@ func (d *opsDump) add(h hash.Hash, list reflect.Value) {
 	num(len(data))
 	h.Write(data)
 	num(refs.Len())
-	for i := range refs.Len() {
+	for i := 0; i < refs.Len(); i++ {
 		switch ref := refs.Index(i).Elem(); {
 		case ref.Type() == list.Type():
 			d.add(h, ref)
 		case ref.Type() == reflect.TypeFor[*string]():
 			num(ref.Elem().Len())
 			h.Write([]byte(ref.Elem().String()))
+		case ref.Type() == reflect.TypeFor[*image.RGBA]():
+			// An image op's pixels, then its handle, which tells Gio's texture cache that it is the same.
+			img := (*image.RGBA)(ref.UnsafePointer())
+			num(img.Rect.Dx())
+			num(img.Rect.Dy())
+			h.Write(img.Pix)
+			i++
 		default:
 			d.other++
 		}
@@ -100,7 +107,7 @@ func TestHoverReusesTheBody(t *testing.T) {
 		t.Fatal("hovering changed the body's ops")
 	}
 	if body.other != 0 {
-		t.Fatalf("the body has %d event tags or images; input belongs outside it", body.other)
+		t.Fatalf("the body has %d event tags; input belongs outside it", body.other)
 	}
 }
 
@@ -426,5 +433,34 @@ func TestFillQuads(t *testing.T) {
 	fillPieces(&pieces, f, [][]f32.Point{{{X: 1, Y: 2}, {X: 5, Y: 2}, {X: 5, Y: 4}, {X: 1, Y: 4}}, {{X: 7, Y: 2}, {X: 9, Y: 2}, {X: 9, Y: 4}, {X: 7, Y: 4}}}, 0, solid(50, Dark.Up))
 	if dump(&quads).sum != dump(&pieces).sum {
 		t.Fatal("the paths differ")
+	}
+}
+
+// The grid's images are made again only when the plot's size, the line width or the colours change, not
+// when the chart pans.
+func TestGridImagesAreKeptWhilePanning(t *testing.T) {
+	c := testChart()
+	var r input.Router
+	var ops op.Ops
+	layoutFrame(c, &r, &ops)
+	first := c.grid.row
+	for range 5 {
+		c.Pan(7)
+		layoutFrame(c, &r, &ops)
+	}
+	if c.bodyBuilds < 6 || c.grid.row != first {
+		t.Fatalf("after %d bodies the images are new: %v", c.bodyBuilds, c.grid.row != first)
+	}
+	c.Theme = Light
+	layoutFrame(c, &r, &ops)
+	if c.grid.row == first {
+		t.Fatal("the light theme has the dark theme's images")
+	}
+	gtx := testContext()
+	gtx.Constraints = layout.Exact(image.Pt(1200, 1000))
+	before := c.grid.row
+	layoutIn(c, &r, &ops, gtx)
+	if c.grid.row == before || c.grid.row.Size().X != c.last.plot.Dx() {
+		t.Fatalf("the row image is %d wide in a plot %d wide", c.grid.row.Size().X, c.last.plot.Dx())
 	}
 }

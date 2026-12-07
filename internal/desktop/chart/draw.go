@@ -41,8 +41,9 @@ type batch struct {
 	pfStrokes                      [][4]dash.Pt // one diagonal of each X
 	pfRings                        []rect       // the boxes with an O
 	upVol, downVol, grid, dash     []rect
-	base                           []rect // see baseLine
-	volRest, volCut, volOver       []rect // see drawVolume
+	base                           []rect    // see baseLine
+	gridCross                      [3][]rect // see drawGrid
+	volRest, volCut, volOver       []rect    // see drawVolume
 	xs                             []float64
 	cols                           []scale.Column
 	segs                           []dash.Seg

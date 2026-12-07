@@ -119,16 +119,7 @@ func (c *Chart) drawBody(gtx layout.Context, f *frame) {
 
 	// ---- plot ----
 	pc := clip.Rect(f.plot).Push(ops)
-	b.grid = b.grid[:0]
-	for _, t := range f.ticks {
-		y := f.px(t.Y) - lw/2
-		b.grid = append(b.grid, rect{0, y, f.plot.Dx(), y + lw})
-	}
-	for _, l := range f.labels {
-		x := f.px(l.X) - lw/2
-		b.grid = append(b.grid, rect{x, 0, x + lw, f.plot.Dy()})
-	}
-	c.fillRects(ops, b.grid, c.Theme.onBg(c.Theme.Grid))
+	c.drawGrid(ops, f)
 
 	c.baseLine(f)
 	c.fillRects(ops, b.base, c.Theme.BaseLine)

@@ -143,9 +143,10 @@ func TestTranslucentPixelsMatchTheBrowser(t *testing.T) {
 		theme Theme
 		want  map[uint8]color.RGBA
 	}{
-		// The pixels of tradingview.com's chart: #303030, #13534d and #782a28; #d3d3d3, #92d2cc and #f7a9a7.
-		{"dark", Dark, map[uint8]color.RGBA{grid: {48, 48, 48, 255}, up: {19, 83, 77, 255}, down: {120, 42, 40, 255}}},
-		{"light", Light, map[uint8]color.RGBA{grid: {211, 211, 211, 255}, up: {146, 210, 204, 255}, down: {247, 169, 167, 255}}},
+		// The pixels of tradingview.com's chart: #13534d and #782a28; #92d2cc and #f7a9a7. The grid is dotted
+		// and has a test of its own, TestGridPixels; its lines are left out here.
+		{"dark", Dark, map[uint8]color.RGBA{up: {19, 83, 77, 255}, down: {120, 42, 40, 255}}},
+		{"light", Light, map[uint8]color.RGBA{up: {146, 210, 204, 255}, down: {247, 169, 167, 255}}},
 	} {
 		for _, batch := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s batch=%v", tc.name, batch), func(t *testing.T) {
@@ -203,6 +204,91 @@ func TestTranslucentPixelsMatchTheBrowser(t *testing.T) {
 				for kind := range tc.want {
 					if seen[kind] < 1000 {
 						t.Errorf("only %d pixels of kind %d", seen[kind], kind)
+					}
+				}
+			})
+		}
+	}
+}
+
+// TestGridPixels is that the grid has tradingview.com's pixels at 1× and 2×: lines 1 dp wide, dotted one
+// pixel in four from the plot's left and top edges. At 2× a dot is #303030 / #d3d3d3 and, where dots of a
+// horizontal and a vertical line meet, #575757 in the dark theme. At 1× a line lies on the edge between two
+// pixel rows and shows half its colour on both, #181818 / #e9e9e9. The other crossings weren't measured;
+// they are Grid laid over the background twice, as a canvas does: #b0b0b0 at 2× in the light theme,
+// #2e2e2e / #d5d5d5 at 1×.
+func TestGridPixels(t *testing.T) {
+	type want struct{ dot, cross color.RGBA }
+	gray := func(v uint8) color.RGBA { return color.RGBA{v, v, v, 255} }
+	for _, tc := range []struct {
+		theme Theme
+		scale int
+		want  want
+	}{
+		{Dark, 2, want{gray(0x30), gray(0x57)}},
+		{Light, 2, want{gray(0xd3), gray(0xb0)}},
+		{Dark, 1, want{gray(0x18), gray(0x2e)}},
+		{Light, 1, want{gray(0xe9), gray(0xd5)}},
+	} {
+		for _, batch := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s %dx batch=%v", tc.theme.Tokens.Name, tc.scale, batch), func(t *testing.T) {
+				c := goldenChart(goldenCase{Type: Candles, Theme: tc.theme})
+				c.BatchPaths = batch
+				var ops op.Ops
+				size := layoutChart(t, c, &ops, goldenSize, float32(tc.scale))
+				f := &c.last
+				// Only the grid, over the background.
+				ops.Reset()
+				paint.FillShape(&ops, c.Theme.Bg, clip.Rect{Max: size}.Op())
+				pc := clip.Rect(f.plot).Push(&ops)
+				c.drawGrid(&ops, f)
+				pc.Pop()
+				img := goldentest.Render(t, &ops, size)
+
+				// The rows of horizontal lines and the columns of vertical ones: the two on either side of
+				// the tick's pixel edge.
+				w, h := f.plot.Dx(), f.plot.Dy()
+				rows, cols := make([]bool, h), make([]bool, w)
+				mark := func(on []bool, edge int) {
+					for _, p := range []int{edge - 1, edge} {
+						if p >= 0 && p < len(on) {
+							on[p] = true
+						}
+					}
+				}
+				for _, tk := range f.ticks {
+					mark(rows, f.px(tk.Y))
+				}
+				for _, l := range f.labels {
+					mark(cols, f.px(l.X))
+				}
+				dot := func(p int) bool { return p%(4*tc.scale) < tc.scale }
+
+				bg := color.RGBA{c.Theme.Bg.R, c.Theme.Bg.G, c.Theme.Bg.B, 255}
+				seen := map[string]int{}
+				for y := range h {
+					for x := range w {
+						horizontal, vertical := rows[y] && dot(x), cols[x] && dot(y)
+						exp, kind := bg, "gap"
+						switch {
+						case horizontal && vertical:
+							exp, kind = tc.want.cross, "crossing"
+						case horizontal || vertical:
+							exp, kind = tc.want.dot, "dot"
+						case !rows[y] && !cols[x]:
+							kind = "background"
+						}
+						seen[kind]++
+						got := img.RGBAAt(x, y)
+						if max(absDiff(got.R, exp.R), absDiff(got.G, exp.G), absDiff(got.B, exp.B)) > 1 {
+							t.Fatalf("pixel (%d,%d), a %s, is %v, want %v", x, y, kind, got, exp)
+						}
+					}
+				}
+				t.Logf("pixels: %v", seen)
+				for kind, least := range map[string]int{"dot": 1000, "gap": 3000, "crossing": 4, "background": 100000} {
+					if seen[kind] < least {
+						t.Errorf("only %d pixels of kind %s", seen[kind], kind)
 					}
 				}
 			})
