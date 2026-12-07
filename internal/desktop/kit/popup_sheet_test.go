@@ -74,7 +74,7 @@ func popupScene(t *testing.T, tokens theme.Tokens, scale int, flyout bool) *imag
 		w.Move(float32(r.Min.X+dp(30)), float32(r.Min.Y+dp(20)))
 		w.Advance(time.Second)
 		h.Toast("Added Relative Strength Index", Info)
-		h.Toast("Couldn't save: the folder is read-only.", Error)
+		h.Toast("Couldn't save: the folder is read-only.", Failure)
 		w.Frame()
 	} else {
 		w.Click(float32(dp(100)), float32(dp(20)))
@@ -170,7 +170,7 @@ func TestToastAndTipPixels(t *testing.T) {
 			gtx := testContext(image.Pt(400, 200).Mul(scale), float32(scale))
 			paint.Fill(gtx.Ops, th.Bg)
 			y := 20
-			for _, kind := range []ToastKind{Info, Error, Alert} {
+			for _, kind := range []ToastKind{Info, Failure, Alert} {
 				at := op.Offset(image.Pt(20, y).Mul(scale)).Push(gtx.Ops)
 				th.toastCard(gtx, "Added", kind)
 				at.Pop()
@@ -310,7 +310,7 @@ func TestBarIconAndChevronPixels(t *testing.T) {
 	for _, scale := range []int{1, 2} {
 		alone := &Button{Kind: Bar, Icon: icons.Plus}
 		labelled := &Button{Kind: Bar, Icon: icons.Plus, Label: "Add"}
-		sel := &Select{Options: []string{"Defaults"}, Kind: Plain, Large: true, Width: 120}
+		sel := &Select{Options: []string{"Defaults"}, Kind: Plain, Width: 120}
 		gtx := testContext(image.Pt(500, 34).Mul(scale), float32(scale))
 		gtx.Constraints.Min = image.Point{}
 		paint.Fill(gtx.Ops, th.Bg)

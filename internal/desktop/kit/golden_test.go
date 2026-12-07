@@ -18,10 +18,10 @@ import (
 // goldenPoses is what the pointer and the keys do on a page before its picture is taken. s is the device
 // pixels per dp. The pages that aren't here are drawn as they open.
 var goldenPoses = map[string]func(t *testing.T, w *kittest.Window, s float32){
-	// The mouse button is held on the outlined button of the Large row, which is drawn pressed, and then Tab
-	// has gone to the first Plain button, which has the focus's ring.
+	// The mouse button is held on the outlined button of the Compact row, which is drawn pressed, and then
+	// Tab has gone to the first Plain button, which has the focus's ring.
 	"buttons": func(t *testing.T, w *kittest.Window, s float32) {
-		// The page has two buttons "Cancel": the hovered one of the Plain row, then the Large row's.
+		// The page has two buttons "Cancel": the hovered one of the Plain row, then the Compact row's.
 		var cancels []image.Rectangle
 		for _, text := range w.Texts() {
 			if text.Text == "Cancel" {

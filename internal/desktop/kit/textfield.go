@@ -4,7 +4,6 @@ import (
 	"image"
 	"io"
 	"math"
-	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -31,14 +30,19 @@ import (
 // While it has the focus it takes the keys that edit text, the arrows up and down too. A list that moves
 // with those reads them in the frame before it calls any method of the field that has a context.
 type TextField struct {
-	Placeholder string  // shown while there is no text
-	Big         bool    // the search field's size
-	Large       bool    // TradingView's size in dialogs: 34 dp high, corners of 8 dp, 14 sp text
-	Centered    bool    // the text is in the middle
-	Numeric     bool    // takes digits, one sign before them and one decimal point
-	Width       unit.Dp // 0: as wide as the constraints
+	Placeholder string // shown while there is no text
+	// Size is Regular, TradingView's field in dialogs, 34 dp high with 14 sp text; Search, its search
+	// field; Tall, the field of its change-interval box; or Compact, the browser UI's of 28 dp.
+	Size     Size
+	Centered bool    // the text is in the middle
+	Numeric  bool    // takes digits, one sign before them and one decimal point
+	Caps     bool    // letters are typed as capitals, as in tradingview.com's change-interval box
+	Width    unit.Dp // 0: as wide as the constraints
+	// Invalid draws the ring in the Down colour, with or without the focus, for a text that is no good.
+	Invalid bool
 
 	editor widget.Editor
+	host   *Host  // the window's, as of the last Layout: it says which system's keys the field has
 	text   string // the editor's, as of the last change
 
 	changed, escaped, submitted bool
@@ -65,25 +69,37 @@ type TextField struct {
 	dragFrom  int  // the end of the selection that stays
 }
 
-// Lengths in dp. pad is app.css's padding and the line of 1 dp.
-const (
-	fieldHeight, bigFieldHeight = 28, 38
-	fieldPad, bigFieldPad       = 8, 13
-	fieldRadius, bigFieldRadius = 4, 6
-	// tradingview-ui-measurements.md 1.5: 34 dp high with corners of 8, as a Large button. The padding is
-	// proposed (P).
-	largeFieldHeight, largeFieldPad = 34, 10
-	focusRing                       = 2 // TradingView's, measured on the change-interval box
-)
+// fieldLook is a size of field, in dp. pad is from the field's edge to its text, with the line of 1 dp.
+type fieldLook struct {
+	height, pad, radius unit.Dp
+	text                TextStyle
+}
+
+// The sizes of a field. The heights, the corners and the text are TradingView's
+// (tradingview-ui-measurements.md, 1.5) except Compact's, which is app.css's. Of the paddings only Tall's
+// was measured: a line of 1, a margin of 2 and a padding of 5. The others are proposed (P).
+var fieldLooks = [...]fieldLook{
+	Regular: {height: 34, pad: 10, radius: 8, text: Roomy},
+	Compact: {height: 28, pad: 8, radius: 4, text: Body},
+	Search:  {height: 40, pad: 13, radius: 8, text: wide},
+	Tall:    {height: 48, pad: 8, radius: 8, text: wide},
+}
+
+// look is the field's lengths.
+func (f *TextField) look() fieldLook {
+	if f.Size == Mini || int(f.Size) >= len(fieldLooks) {
+		return fieldLooks[Compact]
+	}
+	return fieldLooks[f.Size]
+}
+
+const focusRing = 2 // dp: TradingView's, measured on the change-interval box
 
 const (
 	maxRunes  = 4000        // that can be typed or pasted
 	maxUndo   = 100         // texts
 	focusWait = time.Second // how long Focus waits for the field to be laid out
 )
-
-// goos is runtime.GOOS, for the keys that Macs have otherwise. Tests change it.
-var goos = runtime.GOOS
 
 // requests counts the requests for the focus in all windows, to know which came last.
 var requests atomic.Uint64
@@ -104,8 +120,8 @@ const doubleClick = 200 * time.Millisecond
 func (f *TextField) Text() string { return f.text }
 
 // SetText puts s in the place of the text, with the caret at its end. It isn't a change that Changed
-// reports, undo doesn't go back to before it, and a Numeric field takes it as it is. With the text that
-// the field has it only moves the caret.
+// reports, undo doesn't go back to before it, and a Numeric or Caps field takes it as it is. With the
+// text that the field has it only moves the caret.
 func (f *TextField) SetText(s string) {
 	if s = oneLine.Replace(s); s != f.text {
 		f.put(s)
@@ -292,7 +308,8 @@ func (f *TextField) update(gtx layout.Context) {
 // readKeys reads the keys that the editor doesn't know or does something else with, and what is pasted. It
 // returns what they do, for after the editor has read the letters, which may have come before them.
 func (f *TextField) readKeys(gtx layout.Context) (actions []func()) {
-	mac, mod := goos == "darwin", key.ModCtrl
+	// The window's system, not the program's: in a browser on a Mac the program runs on "js".
+	mac, mod := f.host.goos() == "darwin", key.ModCtrl
 	if mac {
 		mod = key.ModCommand
 	}
@@ -409,6 +426,16 @@ func (f *TextField) edited() {
 		return
 	}
 	start, end := f.editor.Selection()
+	if f.Caps {
+		if c := strings.Map(unicode.ToUpper, s); c != s && utf8.RuneCountInString(c) == utf8.RuneCountInString(s) {
+			s = c
+			f.put(s)
+			f.editor.SetCaret(start, end)
+			if s == f.text {
+				return
+			}
+		}
+	}
 	if f.Numeric {
 		if n, at := number(s, f.text, start); n != s {
 			s, start, end = n, at, at
@@ -591,6 +618,7 @@ func (f *TextField) runeAt(x int) (place, letter int) {
 
 // Layout draws the field and adds it to fs, the window's.
 func (f *TextField) Layout(gtx layout.Context, th *Theme, fs *FocusSet) layout.Dimensions {
+	f.host = th.Host
 	fs.add(gtx, f)
 	f.takeFocus(gtx, fs)
 	f.update(gtx)
@@ -607,13 +635,9 @@ func (f *TextField) Layout(gtx layout.Context, th *Theme, fs *FocusSet) layout.D
 		f.editor.SetCaret(0, 0) // a long text is shown from its start, as in a browser
 	}
 
-	style, height, pad, radius := Body, unit.Dp(fieldHeight), gtx.Dp(fieldPad), gtx.Dp(fieldRadius)
-	if f.Big {
-		style, height, pad, radius = Large, bigFieldHeight, gtx.Dp(bigFieldPad), gtx.Dp(bigFieldRadius)
-	} else if f.Large {
-		style, height, pad, radius = Roomy, largeFieldHeight, gtx.Dp(largeFieldPad), gtx.Dp(largeRadius)
-	}
-	size := image.Pt(gtx.Constraints.Max.X, gtx.Dp(height))
+	look := f.look()
+	style, pad, radius := look.text, gtx.Dp(look.pad), gtx.Dp(look.radius)
+	size := image.Pt(gtx.Constraints.Max.X, gtx.Dp(look.height))
 	if f.Width > 0 {
 		size.X = max(gtx.Constraints.Min.X, min(gtx.Dp(f.Width), gtx.Constraints.Max.X))
 	}
@@ -621,10 +645,13 @@ func (f *TextField) Layout(gtx layout.Context, th *Theme, fs *FocusSet) layout.D
 	defer clip.Rect(r).Push(gtx.Ops).Pop()
 	event.Op(gtx.Ops, f)
 	pointer.CursorText.Add(gtx.Ops)
-	Fill(gtx, r, radius, th.Input)
-	if f.Focused(gtx) {
+	// The field has no fill, as TradingView's: what it is on shows through.
+	switch {
+	case f.Invalid:
+		ring(gtx.Ops, r, radius, r.Inset(gtx.Dp(focusRing)), radius-gtx.Dp(focusRing), th.Down)
+	case f.Focused(gtx):
 		ring(gtx.Ops, r, radius, r.Inset(gtx.Dp(focusRing)), radius-gtx.Dp(focusRing), th.Accent)
-	} else {
+	default:
 		Border(gtx, r, radius, th.Border)
 	}
 

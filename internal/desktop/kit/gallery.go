@@ -184,14 +184,21 @@ func (g *GalleryPage) buttons() layout.Widget {
 	// Open draws a button as hovered.
 	add("Plain", galleryGap,
 		&Button{Label: "Defaults"}, &Button{Label: "Cancel", Open: true}, &Button{Label: "Apply", Disabled: true},
-		&Button{Label: "Add", Icon: icons.Plus}, &Button{Label: "Rename", Small: true},
-		&Button{Label: "Add", Icon: icons.Plus, Small: true, Open: true}, &Button{Label: "Rename", Small: true, Disabled: true})
+		&Button{Label: "Add", Icon: icons.Plus})
 	add("Primary", galleryGap,
 		&Button{Kind: Primary, Label: "Ok"}, &Button{Kind: Primary, Label: "Ok", Open: true},
-		&Button{Kind: Primary, Label: "Ok", Disabled: true}, &Button{Kind: Primary, Label: "Create", Small: true})
+		&Button{Kind: Primary, Label: "Ok", Disabled: true})
 	add("Danger", galleryGap,
 		&Button{Kind: Danger, Label: "Delete"}, &Button{Kind: Danger, Label: "Delete", Open: true},
-		&Button{Kind: Danger, Label: "Delete", Disabled: true}, &Button{Kind: Danger, Label: "Remove", Small: true})
+		&Button{Kind: Danger, Label: "Delete", Disabled: true})
+	add("Compact", galleryGap,
+		&Button{Label: "Cancel", Size: Compact}, &Button{Kind: Primary, Label: "Ok", Size: Compact},
+		&Button{Kind: Danger, Label: "Delete", Size: Compact}, &Button{Label: "Add", Icon: icons.Plus, Size: Compact, Open: true},
+		&Button{Label: "Apply", Size: Compact, Disabled: true})
+	add("Mini", galleryGap,
+		&Button{Label: "Rename", Size: Mini}, &Button{Label: "Add", Icon: icons.Plus, Size: Mini, Open: true},
+		&Button{Label: "Rename", Size: Mini, Disabled: true}, &Button{Kind: Primary, Label: "Create", Size: Mini},
+		&Button{Kind: Danger, Label: "Remove", Size: Mini})
 	add("Bar", 2,
 		&Button{Kind: Bar, Label: "BTCUSDT"}, &Button{Kind: Bar, Icon: icons.Indicators, Label: "Indicators"},
 		&Button{Kind: Bar, Icon: icons.Indicators, Label: "Indicators", Open: true},
@@ -211,27 +218,22 @@ func (g *GalleryPage) buttons() layout.Widget {
 		&Button{Kind: Toggle, Label: "auto", Open: true}, &Button{Kind: Toggle, Label: "inv", Disabled: true},
 		&Button{Kind: Toggle, Icon: icons.Eye}, &Button{Kind: Toggle, Icon: icons.EyeOff, On: true},
 		&Button{Kind: Toggle, Icon: icons.Trash, Open: true}, &Button{Kind: Toggle, Icon: icons.More, Disabled: true})
-	add("Large", galleryGap,
-		&Button{Label: "Cancel", Large: true}, &Button{Kind: Primary, Label: "Ok", Large: true},
-		&Button{Label: "Defaults", Large: true, Open: true}, &Button{Kind: Danger, Label: "Delete", Large: true},
-		&Button{Kind: Primary, Label: "Ok", Large: true, Disabled: true}, &Button{Kind: Bar, Icon: icons.Close, Large: true},
-		&Button{Kind: Bar, Icon: icons.Close, Large: true, Open: true})
 	add("Underlined", 24,
 		&Button{Kind: Underlined, Label: "Inputs", On: true}, &Button{Kind: Underlined, Label: "Style"},
 		&Button{Kind: Underlined, Label: "Visibility", Open: true}, &Button{Kind: Underlined, Label: "Alerts", Disabled: true})
 	add("Ghost", 4,
 		&Button{Kind: Ghost, Icon: icons.Eye}, &Button{Kind: Ghost, Icon: icons.Settings, Open: true},
 		&Button{Kind: Ghost, Icon: icons.EyeOff, On: true}, &Button{Kind: Ghost, Icon: icons.Trash, Disabled: true},
-		&Button{Kind: Ghost, Icon: icons.Close, Small: true}, &Button{Kind: Ghost, Icon: icons.Close, Small: true, Open: true},
-		&Button{Kind: Ghost, Icon: icons.ChevronDown, Small: true, Disabled: true})
+		&Button{Kind: Ghost, Icon: icons.Close, Size: Mini}, &Button{Kind: Ghost, Icon: icons.Close, Size: Mini, Open: true},
+		&Button{Kind: Ghost, Icon: icons.ChevronDown, Size: Mini, Disabled: true})
 	return func(gtx layout.Context) layout.Dimensions { return g.rows(gtx, rows) }
 }
 
 // form is the fields of an indicator's settings, for two columns.
 func (g *GalleryPage) form() []layout.Widget {
 	th := g.th
-	length, upper, lower := &TextField{Numeric: true, Large: true}, &TextField{Numeric: true, Large: true}, &TextField{Numeric: true, Large: true}
-	source := &Select{Options: []string{"Close", "Open", "High", "Low"}, Kind: Plain, Large: true}
+	length, upper, lower := &TextField{Numeric: true}, &TextField{Numeric: true}, &TextField{Numeric: true}
+	source := &Select{Options: []string{"Close", "Open", "High", "Low"}, Kind: Plain}
 	length.SetText("14")
 	upper.SetText("70")
 	lower.SetText("30")
@@ -257,18 +259,19 @@ func (g *GalleryPage) textFields() layout.Widget {
 	form := g.form()
 	rows := []galleryRow{
 		{"Field", galleryGap, []layout.Widget{
-			field(&TextField{Width: 180, Placeholder: "Add symbol"}, ""), field(&TextField{Width: 180}, "BINANCE:BTCUSDT"),
+			field(&TextField{Width: 100, Numeric: true}, "14"), field(&TextField{Width: 180, Placeholder: "Name"}, ""),
+			field(&TextField{Width: 180}, "My watchlist"),
 		}},
-		{"Big", galleryGap, []layout.Widget{
-			field(&TextField{Width: 280, Big: true, Placeholder: "BTC, AAPL, EURUSD"}, ""), field(&TextField{Width: 180, Big: true}, "ETH"),
+		{"Search", galleryGap, []layout.Widget{
+			field(&TextField{Width: 280, Size: Search, Placeholder: "BTC, AAPL, EURUSD"}, ""), field(&TextField{Width: 180, Size: Search}, "ETH"),
 		}},
-		{"Centred", galleryGap, []layout.Widget{
-			field(&TextField{Width: 46, Centered: true, Placeholder: "7m"}, ""), field(&TextField{Width: 46, Centered: true}, "2h"),
+		{"Tall", galleryGap, []layout.Widget{
+			field(&TextField{Width: 193, Size: Tall, Centered: true, Caps: true}, "4H"),
+			field(&TextField{Width: 193, Size: Tall, Centered: true, Caps: true, Invalid: true}, "4X"),
 		}},
-		{"Numeric", galleryGap, []layout.Widget{field(&TextField{Width: 100, Numeric: true}, "14")}},
-		{"Large", galleryGap, []layout.Widget{
-			field(&TextField{Width: 100, Large: true, Numeric: true}, "14"), field(&TextField{Width: 180, Large: true, Placeholder: "Name"}, ""),
-			field(&TextField{Width: 180, Large: true}, "My watchlist"),
+		{"Compact", galleryGap, []layout.Widget{
+			field(&TextField{Width: 180, Size: Compact, Placeholder: "Add symbol"}, ""), field(&TextField{Width: 180, Size: Compact}, "BINANCE:BTCUSDT"),
+			field(&TextField{Width: 46, Size: Compact, Centered: true, Placeholder: "7m"}, ""), field(&TextField{Width: 46, Size: Compact, Centered: true}, "2h"),
 		}},
 		{"Form", galleryGap, []layout.Widget{func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(galleryForm))
@@ -301,7 +304,7 @@ func (g *GalleryPage) tips() layout.Widget {
 	for _, t := range []struct {
 		label, text string
 		kind        ToastKind
-	}{{"Info toast", added, Info}, {"Error toast", failed, Error}, {"Alert toast", crossed, Alert}} {
+	}{{"Info toast", added, Info}, {"Error toast", failed, Failure}, {"Alert toast", crossed, Alert}} {
 		b := &Button{Label: t.label}
 		try = append(try, func(gtx layout.Context) layout.Dimensions {
 			for b.Clicked(gtx) {
@@ -324,7 +327,7 @@ func (g *GalleryPage) tips() layout.Widget {
 		}},
 		{"Fading", galleryGap, []layout.Widget{tip(Tip{Name: "Go to", Keys: alt("G")}, "darwin", 0.5)}},
 		{"Info", galleryGap, []layout.Widget{toast(added, Info)}},
-		{"Error", galleryGap, []layout.Widget{toast(failed, Error)}},
+		{"Error", galleryGap, []layout.Widget{toast(failed, Failure)}},
 		{"Alert", galleryGap, []layout.Widget{toast(crossed, Alert)}},
 		{"Try them", galleryGap, try},
 	}
@@ -434,15 +437,15 @@ func (g *GalleryPage) lists() layout.Widget {
 			q := &quotes[row]
 			switch col {
 			case 0:
-				return g.th.Label(gtx, q.symbol, Small, g.th.Text)
+				return g.th.Label(gtx, q.symbol, Roomy, g.th.Text)
 			case 1:
-				return g.th.Label(gtx, q.last, Small, g.th.Text)
+				return g.th.Label(gtx, q.last, Roomy, g.th.Text)
 			}
 			colour := g.th.Up
 			if q.percent < 0 {
 				colour = g.th.Down
 			}
-			return g.th.Label(gtx, q.change, Small, colour)
+			return g.th.Label(gtx, q.change, Roomy, colour)
 		})
 	}
 	rows := []galleryRow{{"List, table", 24, []layout.Widget{groups, prices}}}
@@ -601,7 +604,7 @@ func (g *GalleryPage) dialogs() layout.Widget {
 	settings := func() *Dialog {
 		tabs := &Tabs{Labels: []string{"Inputs", "Style", "Visibility"}}
 		fields := g.form()
-		defaults := &Select{Options: []string{"Defaults", "Reset settings", "Save as default"}, Kind: Plain, Large: true, Width: 100}
+		defaults := &Select{Options: []string{"Defaults", "Reset settings", "Save as default"}, Kind: Plain, Width: 100}
 		ok := &Button{Kind: Primary, Label: "Ok"}
 		return &Dialog{
 			Title:   "Relative Strength Index",
@@ -639,11 +642,10 @@ func (g *GalleryPage) dialogs() layout.Widget {
 	}
 	opens := func(label string, d *Dialog) layout.Widget {
 		b := &Button{Label: label}
-		d.From = b
 		return func(gtx layout.Context) layout.Dimensions {
 			if h := th.Host; h != nil {
 				for b.Clicked(gtx) {
-					d.Open(h)
+					d.Open(h, b)
 				}
 				for _, f := range d.Foot {
 					for f.Clicked(gtx) {

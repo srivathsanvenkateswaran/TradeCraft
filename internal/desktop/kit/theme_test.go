@@ -29,7 +29,7 @@ var styles = []struct {
 	name string
 	st   TextStyle
 	size float64 // sp
-}{{"Body", Body, 13}, {"Small", Small, 12}, {"Tiny", Tiny, 11}, {"Title", Title, 15}, {"Strong", Strong, 13}, {"Large", Large, 15}, {"Roomy", Roomy, 14}, {"Wide", Wide, 16}}
+}{{"Body", Body, 13}, {"Small", Small, 12}, {"Tiny", Tiny, 11}, {"Title", Title, 15}, {"Emphasis", Emphasis, 13}, {"Roomy", Roomy, 14}, {"wide", wide, 16}}
 
 func TestLabelCutsLongText(t *testing.T) {
 	th := NewTheme(theme.Dark, shaper)
@@ -91,7 +91,7 @@ func TestSmallTextUsesSmallWeight(t *testing.T) {
 			t.Errorf("%s is %d px wide, and %d with a heavier small weight", st.name, a.X, b.X)
 		}
 	}
-	if b, s2 := normal.Measure(gtx, s, Body), normal.Measure(gtx, s, Strong); s2.X <= b.X {
+	if b, s2 := normal.Measure(gtx, s, Body), normal.Measure(gtx, s, Emphasis); s2.X <= b.X {
 		t.Errorf("Strong is %d px wide and Body %d", s2.X, b.X)
 	}
 }

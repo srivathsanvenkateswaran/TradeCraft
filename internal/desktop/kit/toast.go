@@ -14,9 +14,9 @@ import (
 type ToastKind uint8
 
 const (
-	Info  ToastKind = iota // the accent colour
-	Error                  // the down colour
-	Alert                  // amber: an alert has fired
+	Info    ToastKind = iota // the accent colour
+	Failure                  // the down colour: something went wrong
+	Alert                    // amber: an alert has fired
 )
 
 // app.css's .toasts and .toast, in dp.
@@ -128,7 +128,7 @@ func (th *Theme) toastCard(gtx layout.Context, s string, kind ToastKind) layout.
 	Border(gtx, r, radius, th.Border)
 	col := th.Accent
 	switch kind {
-	case Error:
+	case Failure:
 		col = th.Down
 	case Alert:
 		col = th.Warning

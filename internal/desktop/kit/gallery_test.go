@@ -166,12 +166,12 @@ func TestGalleryIsDeadUnderADialog(t *testing.T) {
 // A bar button's label is where TradingView's is: 3 dp, the icon's box of 28 and 4 dp from the left, and
 // 8 dp from the right. A large select's is 9 dp from the left in 14 sp, and leaves the chevron its room:
 // 2 dp, the icon of 18 and 4 dp.
-func TestBarAndLargeSelectLabels(t *testing.T) {
+func TestBarAndDialogSelectLabels(t *testing.T) {
 	th := NewTheme(theme.Dark, shaper)
 	for _, scale := range []int{1, 2} {
 		bar := &Button{Kind: Bar, Icon: icons.Indicators, Label: "Indicators"}
 		text := &Button{Kind: Bar, Label: "BTCUSDT"}
-		sel := &Select{Options: []string{"Defaults"}, Kind: Plain, Large: true}
+		sel := &Select{Options: []string{"Defaults"}, Kind: Plain}
 		var sizes [3]image.Point
 		w := kittest.New(t, image.Pt(600, 100).Mul(scale), float32(scale), func(gtx layout.Context) {
 			gtx.Constraints.Min = image.Point{}

@@ -71,7 +71,7 @@ func TestSwitchIsAskedWithoutEvents(t *testing.T) {
 		gtx.Constraints.Min = image.Point{}
 		return s.Layout(gtx, th)
 	}}
-	d.Open(h)
+	d.Open(h, nil)
 	w.Frame()
 	w.Frame()
 	r, ok := w.FindButton("Logarithmic")

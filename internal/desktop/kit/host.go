@@ -32,7 +32,7 @@ const (
 // popupMargin is between a popup and the window's edge, in dp.
 const popupMargin = 8
 
-// Anchor is a widget of the kit that a popup can hang from: a Button.
+// Anchor is a widget of the kit that a popup can hang from: a Button or an Area.
 type Anchor interface {
 	// anchor is the tag of a handler that the widget adds at its origin in every frame, and its size.
 	anchor() (event.Tag, image.Point)
@@ -45,7 +45,7 @@ type Popup struct {
 	// the frame. So a modal popup can't hang from a button of the window's content, which is laid out
 	// without events under it: it would stay where it was last, or go to the window's top left corner.
 	From    Anchor
-	Anchor  image.Rectangle // without From: what it hangs from, in pixels of the window, such as the place of a right click
+	At      image.Rectangle // without From: what it hangs from, in pixels of the window, such as the place of a right click
 	Place   Placement       // Centered hangs from nothing
 	Gap     unit.Dp         // between it and what it hangs from
 	Modal   bool            // nothing under it gets events: presses outside close it and reach nothing else
@@ -56,7 +56,7 @@ type Popup struct {
 	rect      image.Rectangle // where it is in the window
 	hangs     image.Rectangle // where what it hangs from is in the window
 	drawn     uint            // the host's frame it was drawn in last, plus 1; 0 since it was opened
-	drawnAt   image.Rectangle // Anchor then
+	drawnAt   image.Rectangle // At then
 	drawnFrom Anchor          // From then
 	fresh     bool            // it wasn't open before, and takes the focus in its next frame
 	back      event.Tag       // what had the focus when it opened, if that is what it hangs from
@@ -104,8 +104,9 @@ func (p *Popup) anchored() bool { return p.Place != Centered }
 // take the popups' Esc. A popup that Esc closes is still drawn in that frame and gone in the next, which
 // the host asks for.
 type Host struct {
-	// GOOS is the system whose names for keys tooltips and menus print: "darwin" has the glyphs, anything
-	// else words. Empty is runtime.GOOS.
+	// GOOS is the window's system: "darwin" prints keys as glyphs in tooltips and menus, anything else as
+	// words, and gives text fields a Mac's editing keys. Empty is runtime.GOOS. The browser version sets
+	// it, as a program in a browser runs on "js" whatever the machine is.
 	GOOS string
 
 	tips   tooltip
@@ -136,14 +137,14 @@ type Host struct {
 // Layout on, which asks for the frame after it, for the content to show what has changed.
 //
 // Opening the top popup again where it is changes nothing and asks for no frame, so it may be called in
-// every frame. With another Anchor or From it counts as opened anew: the press at which a menu is opened
+// every frame. With another At or From it counts as opened anew: the press at which a menu is opened
 // somewhere else doesn't close it. It keeps the focus as it is then, with a field in it that is typed in.
 func (h *Host) Open(p *Popup) {
 	if p == nil {
 		return
 	}
 	i := slices.Index(h.popups, p)
-	if i >= 0 && i == len(h.popups)-1 && p.Anchor == p.drawnAt && p.From == p.drawnFrom {
+	if i >= 0 && i == len(h.popups)-1 && p.At == p.drawnAt && p.From == p.drawnFrom {
 		return
 	}
 	if i >= 0 {
@@ -346,7 +347,7 @@ func (h *Host) Layout(gtx layout.Context, th *Theme) {
 				pgtx.Execute(key.FocusCmd{Tag: p})
 			}
 		}
-		p.drawn, p.drawnAt, p.drawnFrom = h.frame+1, p.Anchor, p.From
+		p.drawn, p.drawnAt, p.drawnFrom = h.frame+1, p.At, p.From
 		cgtx := pgtx
 		cgtx.Constraints = layout.Constraints{Max: image.Pt(max(0, window.X-2*margin), max(0, window.Y-2*margin))}
 		m := op.Record(gtx.Ops)
@@ -357,7 +358,7 @@ func (h *Host) Layout(gtx layout.Context, th *Theme) {
 		}
 		switch {
 		case p.From == nil:
-			p.hangs = p.Anchor
+			p.hangs = p.At
 		case p.anchored():
 			// What it hangs from is in the window's content or in a popup below, which are in the
 			// frame by now. If it isn't there any more, the popup stays where it was.

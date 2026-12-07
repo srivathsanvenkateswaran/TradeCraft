@@ -43,7 +43,6 @@ The desktop app's tokens (`internal/desktop/theme`, `theme.Tokens`) and where ea
 | Warning | warnings and alerts: the data-mode letter in the watchlist | `content-primary-warning`; computed style | #ff9800 | #ff9800 |
 | Hover | a top-bar button under the pointer, and pressed (the same); a menu row, a list row and a watchlist row under the pointer | `toolbar-button-background-hover`, `popup-element-background-hover`; computed style of `::before` | #f2f2f2 | #222222 |
 | Grid | the chart's grid lines, 1 px wide and dotted, one pixel in four | px at device pixel ratio 2: a dot is #d3d3d3 / #303030 and a crossing #575757 in the dark theme, which is this colour once and twice over the background. At ratio 1 the lines lie between pixel rows and show half of it on two rows: #e9e9e9 / #181818 | rgba(34, 34, 34, 0.2) | rgba(242, 242, 242, 0.2) |
-| Input | a text field's fill: none, so the card shows | computed style (transparent); px | #ffffff | #101010 |
 | Scroll | a scrollbar's thumb | `scroll-bg`; not seen drawn | #9c9c9c | #303030 |
 | Selection | selected text | `selection-bg`; not seen drawn | #bbd9fb | #143a87 |
 | MenuBg | a menu's card | px. Dark is glass, rgba(19, 19, 19, 0.75) with a blur, and shows #0e0e0e over the page | #ffffff | #0e0e0e |
@@ -81,6 +80,7 @@ The desktop app's tokens (`internal/desktop/theme`, `theme.Tokens`) and where ea
 
 Also by pixel, and not a colour of their own:
 
+- A text field has no fill (computed style: transparent), so what it is on shows through: #ffffff / #101010 on a dialog's card. The kit draws none and has no token for it.
 - There is no line between the plot and the price scale or above the time scale.
 - The last-price line is 1 px, dotted one pixel in four, in the last bar's colour without alpha: #089981 or #f23645 on candles, #2962ff on an area chart, and on a baseline chart the colour of the side of the base it is on.
 - The last-price label is filled in that colour. Its price is white and its countdown white at 75%: the canvas draws them with `fillStyle` #ffffff and rgba(255, 255, 255, 0.75). At device pixel ratio 1 the thin text's brightest pixels are #fbc7cb and #fbbcc1 on the red label, which is why the pixels alone couldn't settle it.
@@ -571,6 +571,8 @@ Each page of the kit's gallery (`go run ./cmd/tradecraft-desktop -gallery`, gold
 
 Bar buttons (34 dp box, radius 6, 28 dp icon box, 14 sp label, paddings as in section 2); dialog buttons (16 sp label, 12 dp at the sides) and the select's chevron; the dialog's title, close button and foot at the places above; round ends of the tab lines; menus (14 sp labels, 12 sp shortcuts, text 14 dp from the card's edge, 24 dp headers with 0.4 px letter spacing, lines as wide as the rows); tooltips (key boxes, the line before them, the ear).
 
+Since the closing fixes of the kit's pull request, the size a widget has without being told (`kit.Size`, zero value `Regular`) is the measured one: a button, a select and a text field of 34 dp with corners of 8 dp (1.5); the search field of 40 dp and the change-interval field of 48 dp with 16 sp text (1.5, 4.1) as `Search` and `Tall`; a list's rows of 32 dp with corners of 8 dp and names in 14 sp (8.1); a table's rows of 30 dp and a line, under a header of 28 dp with titles in 14 sp (6.1). A text field has no fill (1.5). A top-bar button that is on has the AccentSoft fill ("Colours"). A menu's row can have the interval menu's star or the main menu's switch at its right, and the switch is a widget too (1.5; the star's and the main menu's measures are in the shell's part of this file). A dialog can be without a scrim, as indicator settings, Go to and the change-interval box are (the Scrim row of "Colours").
+
 ### 13.3 What still differs, and why
 
 | Difference | Reason |
@@ -582,12 +584,21 @@ Bar buttons (34 dp box, radius 6, 28 dp icon box, 14 sp label, paddings as in se
 | A dialog's close cross is 9 dp wide where TradingView's is about 13 | The same |
 | Forms have the field's name above it in 11 sp muted text, two fields in a row; TradingView has one input in a row with its name at the left in 14 px | `Field` and `Grid` are the browser UI's form. Only a dialog with one input was seen; the form is settled with the indicator settings, which need a dialog with several inputs measured first |
 | The chart's right-click menu is a second kind of menu (fills and lines from edge to edge, keys with spaces in a darker grey); the kit has one kind | Right-click menus come in stage 2 |
-| Symbol search's hovered row is #1e1e1e on the dark card; the kit's list rows use `Hover` (#222222), with corners of 4 dp | The dark value is a translucent fill over glass; the row's shape belongs to the symbol search dialog |
+| Symbol search's hovered row is #1e1e1e on the dark card and 12 px inside the card's edges; the kit's list rows use `Hover` (#222222) over the list's whole width | The dark value is a translucent fill over glass; the row's shape belongs to the symbol search dialog |
 | Dark dialogs and menus are opaque; TradingView's are glass with a blur | As in "Colours": Gio has no backdrop blur |
-| No checkbox, toggle switch or chip in the kit | No task of this pull request needs them |
+| No checkbox or chip in the kit | No task of this pull request needs them |
+| (P) `Compact` buttons, selects and fields of 28 dp with corners of 4 dp and 13 sp text, and `Mini` buttons of 24 dp | The browser UI's sizes (`web/css/app.css`). Nothing of these sizes was measured here; they stay for the places that have no room for 34 dp |
+| (P) A text field's text is 10 dp from its edge at 34 dp and 13 dp in the search field | Only the change-interval field's 8 dp was measured (4.1). Symbol search's field has a magnifier before its text and the Indicators dialog's wasn't read |
+| (P) A list's row has 10 dp at its sides, a meta text at its right 10 dp from the name, and a group's heading 4 dp above the row's bottom | The Indicators dialog's rows have padding 0 16 0 4 around a star at their left, which the kit's rows don't have; its group headings weren't measured |
+| (P) A table's cells have 8 dp at their sides, and a sorted column's arrow is 3 dp after its title | The watchlist's columns were measured by where they end, and its sort mark wasn't seen |
+| (P) A switch that is off in the dark theme has a #636363 track, and a disabled switch its track at half opacity | Neither was seen ("Not seen") |
+| A switch's thumb is at its place at once; TradingView's takes 0.25 s | The kit animates nothing but a tooltip's fade |
+| (P) A menu's row keeps 24 dp between its label and its star, its switch or its shortcut; a tick is 18 dp with 6 dp after it; a menu hangs 4 dp from its button unless its caller says otherwise; a long menu shows a 4 dp mark while it scrolls | The chart-type menu's 24 dp before its help mark is the nearest measure. The help mark itself, and a section's fold chevron in the interval menu, aren't in the kit |
+| (P) Tooltip: the next one shows at once within 300 ms of the last; a description is at most 240 dp wide, in 70% of the text's colour; 4 dp from the window's edge at least | TradingView's tooltips have one line (see the row on descriptions), and the warm time wasn't timed |
+| (P) A dialog in a small window is at most 94% of its width (96% for a wide one) and 78% of its height, and 20 dp are over its foot | The browser UI's rule. Symbol search's own rule is in the shell's part of this file; the kit's `Dialog` wasn't put in a small window beside TradingView's |
 | Toast | TradingView showed none; the kit keeps its own card |
 | A tooltip's description lines (the kit's second line) | TradingView's tooltips have one line; the description is the app's own |
-| Segment, Tab, Toggle, Ghost and the small buttons | They are the browser UI's and have no counterpart that was measured here |
+| (P) Segment, Tab, Toggle and Ghost buttons | They are the browser UI's and have no counterpart that was measured here |
 
 ---
 

@@ -30,7 +30,6 @@ type Tokens struct {
 	Warning    color.NRGBA // an alert's edge
 	Hover      color.NRGBA // under the pointer: bar buttons, menu and list rows
 	Grid       color.NRGBA // the chart's grid lines
-	Input      color.NRGBA // a text field's fill
 	Scroll     color.NRGBA // a scrollbar's thumb
 	Selection  color.NRGBA // selected text
 
@@ -69,7 +68,7 @@ var (
 		Name: "dark", Bg: Hex("#000000"), Page: Hex("#222222"), Panel: Hex("#101010"), Panel2: Hex("#222222"),
 		Border: Hex("#303030"), Text: Hex("#b8b8b8"), Muted: Hex("#8c8c8c"), Strong: Hex("#ffffff"),
 		Accent: Hex("#2962ff"), AccentSoft: Hex("#132042"), Up: Hex("#089981"), Down: Hex("#f23645"),
-		Hover: Hex("#222222"), Grid: RGBA(242, 242, 242, 0.2), Input: Hex("#101010"), Scroll: Hex("#303030"),
+		Hover: Hex("#222222"), Grid: RGBA(242, 242, 242, 0.2), Scroll: Hex("#303030"),
 		Selection: Hex("#143a87"), OnDanger: Hex("#ffffff"), Warning: Hex("#ff9800"),
 		DisabledBg: Hex("#303030"), DisabledText: Hex("#555555"),
 		MenuBg: Hex("#0e0e0e"), MenuEdge: Hex("#111111"), DialogEdge: Hex("#1d1d1d"),
@@ -84,7 +83,7 @@ var (
 		Name: "light", Bg: Hex("#ffffff"), Page: Hex("#ebebeb"), Panel: Hex("#ffffff"), Panel2: Hex("#f2f2f2"),
 		Border: Hex("#ebebeb"), Text: Hex("#000000"), Muted: Hex("#707070"), Strong: Hex("#000000"),
 		Accent: Hex("#2962ff"), AccentSoft: Hex("#e3effd"), Up: Hex("#089981"), Down: Hex("#f23645"),
-		Hover: Hex("#f2f2f2"), Grid: RGBA(34, 34, 34, 0.2), Input: Hex("#ffffff"), Scroll: Hex("#9c9c9c"),
+		Hover: Hex("#f2f2f2"), Grid: RGBA(34, 34, 34, 0.2), Scroll: Hex("#9c9c9c"),
 		Selection: Hex("#bbd9fb"), OnDanger: Hex("#ffffff"), Warning: Hex("#ff9800"),
 		DisabledBg: Hex("#ebebeb"), DisabledText: Hex("#b8b8b8"),
 		MenuBg: Hex("#ffffff"), MenuEdge: Hex("#ffffff"), DialogEdge: Hex("#ffffff"),

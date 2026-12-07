@@ -172,7 +172,7 @@ func TestPlaceholder(t *testing.T) {
 	f := TextField{Placeholder: "BTC, AAPL"}
 	w := newForm(t, 1, &f)
 	at, ok := w.Find("BTC, AAPL")
-	if !ok || at.Min.X != 28 || !at.In(image.Rect(20, 10, 220, 38)) {
+	if !ok || at.Min.X != 30 || !at.In(image.Rect(20, 10, 220, 44)) {
 		t.Errorf("the placeholder is at %v, %v", at, ok)
 	}
 	w.do(f.Focus)
@@ -202,19 +202,23 @@ func TestFieldSizes(t *testing.T) {
 		cons layout.Constraints
 		want image.Point
 	}{
-		{"as wide as there is room", TextField{}, layout.Constraints{Max: image.Pt(300, 500)}, image.Pt(300, 28)},
-		{"big", TextField{Big: true}, layout.Constraints{Max: image.Pt(300, 500)}, image.Pt(300, 38)},
-		{"large", TextField{Large: true}, layout.Constraints{Max: image.Pt(300, 500)}, image.Pt(300, 34)},
-		{"with a width", TextField{Width: 46}, layout.Constraints{Max: image.Pt(300, 500)}, image.Pt(46, 28)},
-		{"with more than there is", TextField{Width: 400}, layout.Constraints{Max: image.Pt(300, 500)}, image.Pt(300, 28)},
-		{"with less than it must have", TextField{Width: 46}, layout.Constraints{Min: image.Pt(80, 0), Max: image.Pt(300, 500)}, image.Pt(80, 28)},
-		{"without room", TextField{Placeholder: "7m"}, layout.Constraints{Max: image.Pt(5, 500)}, image.Pt(5, 28)},
+		// The zero value is tradingview.com's field in dialogs, and Search and Tall its two larger ones
+		// (measurements file, 1.5). Compact is the browser UI's.
+		{"as wide as there is room", TextField{}, layout.Constraints{Max: image.Pt(300, 500)}, image.Pt(300, 34)},
+		{"search", TextField{Size: Search}, layout.Constraints{Max: image.Pt(300, 500)}, image.Pt(300, 40)},
+		{"tall", TextField{Size: Tall}, layout.Constraints{Max: image.Pt(193, 500)}, image.Pt(193, 48)},
+		{"compact", TextField{Size: Compact}, layout.Constraints{Max: image.Pt(300, 500)}, image.Pt(300, 28)},
+		{"a button's size is Compact", TextField{Size: Mini}, layout.Constraints{Max: image.Pt(300, 500)}, image.Pt(300, 28)},
+		{"with a width", TextField{Width: 46}, layout.Constraints{Max: image.Pt(300, 500)}, image.Pt(46, 34)},
+		{"with more than there is", TextField{Width: 400}, layout.Constraints{Max: image.Pt(300, 500)}, image.Pt(300, 34)},
+		{"with less than it must have", TextField{Width: 46}, layout.Constraints{Min: image.Pt(80, 0), Max: image.Pt(300, 500)}, image.Pt(80, 34)},
+		{"without room", TextField{Placeholder: "7m"}, layout.Constraints{Max: image.Pt(5, 500)}, image.Pt(5, 34)},
 	} {
 		for _, scale := range []int{1, 2} {
 			var fs FocusSet
 			gtx := testContext(image.Point{}, float32(scale))
 			gtx.Constraints = layout.Constraints{Min: tc.cons.Min.Mul(scale), Max: tc.cons.Max.Mul(scale)}
-			f := TextField{Placeholder: tc.f.Placeholder, Big: tc.f.Big, Large: tc.f.Large, Width: tc.f.Width}
+			f := TextField{Placeholder: tc.f.Placeholder, Size: tc.f.Size, Width: tc.f.Width}
 			if got := f.Layout(gtx, th, &fs).Size; got != tc.want.Mul(scale) {
 				t.Errorf("%s at %dx: %v, want %v", tc.name, scale, got, tc.want.Mul(scale))
 			}
@@ -1346,5 +1350,100 @@ func TestLongText(t *testing.T) {
 	w.Type("!")
 	if !strings.HasPrefix(f.Text(), "!BTC") {
 		t.Errorf("without the focus the field didn't show the start: %q", f.Text())
+	}
+}
+
+// The change-interval box's field: 48 dp high with corners of 8 dp and 16 sp text, as tradingview.com's
+// (measurements file, section 4.1).
+func TestTallField(t *testing.T) {
+	th := NewTheme(theme.Dark, shaper)
+	for _, scale := range []int{1, 2} {
+		var fs FocusSet
+		gtx := testContext(image.Point{}, float32(scale))
+		gtx.Constraints = layout.Exact(image.Pt(193*scale, 300))
+		f := TextField{Size: Tall, Centered: true}
+		f.SetText("4H")
+		if got := f.Layout(gtx, th, &fs).Size; got != image.Pt(193, 48).Mul(scale) {
+			t.Errorf("at %dx: %v", scale, got)
+		}
+		// The text is in the middle of the field: its box is 8 dp from the sides.
+		if f.inner.Min.X != 8*scale || f.inner.Max.X != (193-8)*scale {
+			t.Errorf("at %dx: the text is in %v", scale, f.inner)
+		}
+		if _, size := th.face(wide); size != 16 {
+			t.Errorf("the text is %v sp", size)
+		}
+	}
+	if got := fieldLooks[Tall].radius; got != 8 {
+		t.Errorf("the corners are %v dp", got)
+	}
+}
+
+// A Caps field types letters as capitals, wherever the caret is, and undo goes back to the capitals before.
+func TestCapsField(t *testing.T) {
+	f := TextField{Caps: true}
+	w := newForm(t, 1, &f)
+	w.do(f.Focus)
+	w.Type("4h")
+	if f.Text() != "4H" {
+		t.Fatalf("the text is %q", f.Text())
+	}
+	w.Press(key.NameLeftArrow, 0)
+	w.Type("d")
+	if f.Text() != "4DH" {
+		t.Errorf("typed before the H: %q", f.Text())
+	}
+	w.Type("x")
+	if f.Text() != "4DXH" {
+		t.Errorf("the caret didn't stay after the D: %q", f.Text())
+	}
+	w.Press("Z", key.ModShortcut)
+	w.Frame()
+	if f.Text() != "4DH" {
+		t.Errorf("undo: %q", f.Text())
+	}
+	// SetText takes the text as it is.
+	f.SetText("ab")
+	if f.Text() != "ab" {
+		t.Errorf("SetText: %q", f.Text())
+	}
+}
+
+// A field has the keys of its window's system, which the host says, and not of the one the program was
+// built for: in a browser on a Mac that is "js", and the field still has a Mac's keys.
+func TestFieldHasItsWindowsKeys(t *testing.T) {
+	on(t, "js")
+	for _, tc := range []struct {
+		goos string
+		mods key.Modifiers
+		want string
+	}{
+		{"darwin", key.ModCommand, "xBTC USDT"}, // Cmd+Left goes to the start, which only a Mac has
+		{"windows", key.ModCommand, "BTC USxDT"},
+		{"", key.ModCommand, "BTC USxDT"}, // the program's system
+	} {
+		h := &Host{GOOS: tc.goos}
+		th := NewTheme(theme.Dark, shaper)
+		th.Host = h
+		var f TextField
+		var fs FocusSet
+		var once func(gtx layout.Context)
+		w := kittest.New(t, image.Pt(400, 300), 1, func(gtx layout.Context) {
+			if once != nil {
+				once(gtx)
+				once = nil
+			}
+			f.Layout(gtx, th, &fs)
+			h.Layout(gtx, th)
+		})
+		once = func(gtx layout.Context) { f.Focus(gtx); f.SetText("BTC USDT") }
+		w.Frame()
+		once = func(layout.Context) { f.editor.SetCaret(6, 6) }
+		w.Frame()
+		w.Press(key.NameLeftArrow, tc.mods)
+		w.Type("x")
+		if f.Text() != tc.want {
+			t.Errorf("on %q, %v+Left and x: %q, want %q", tc.goos, tc.mods, f.Text(), tc.want)
+		}
 	}
 }

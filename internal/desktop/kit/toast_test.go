@@ -35,7 +35,7 @@ func TestToastExpires(t *testing.T) {
 	}
 
 	// Each goes at its own time.
-	h.ToastFor("Couldn't save", Error, 10*time.Second)
+	h.ToastFor("Couldn't save", Failure, 10*time.Second)
 	w.Frame()
 	w.Advance(2 * time.Second)
 	h.Toast("Click the bar to anchor it to.", Info)
@@ -60,7 +60,7 @@ func TestToastsStack(t *testing.T) {
 		h := &Host{}
 		w := hostWindow(t, float32(scale), h, nil)
 		h.Toast("One", Info)
-		h.Toast("Two", Error)
+		h.Toast("Two", Failure)
 		w.Frame()
 		w.Advance(time.Second)
 		h.Toast("Three", Alert)
@@ -96,7 +96,7 @@ func TestLongToastWraps(t *testing.T) {
 	h := &Host{}
 	w := hostWindow(t, 1, h, nil)
 	long := "Couldn't save: " + strings.Repeat("the folder is read-only and ", 4) + "nothing was written."
-	h.Toast(long, Error)
+	h.Toast(long, Failure)
 	w.Frame()
 	r := h.toasts[0].rect
 	if r.Dx() > 360 || r.Dx() < 300 || r.Dy() < 2+20+3*18 || r.Min.Y < 0 {
@@ -148,7 +148,7 @@ func TestToastsThatDontFitWaitInOrder(t *testing.T) {
 	h := &Host{}
 	w := hostWindow(t, 1, h, nil)
 	h.Toast("Oldest", Info)
-	h.Toast(strings.Repeat("A long one that fills most of the window. ", 30), Error)
+	h.Toast(strings.Repeat("A long one that fills most of the window. ", 30), Failure)
 	h.Toast("Newest", Info)
 	w.Frame()
 	if len(h.toasts) != 3 || h.toasts[2].rect.Empty() {

@@ -52,7 +52,8 @@ const (
 // Enter presses Default when nothing in the dialog takes Enter: a text field does, and a button that has
 // the focus.
 //
-// With From, the button that opened the dialog with the keyboard has the focus again when it closes.
+// The button that opened the dialog with the keyboard, which Open is told, has the focus again when it
+// closes.
 type Dialog struct {
 	Title string
 	Wide  bool    // 840 dp instead of 380
@@ -63,12 +64,10 @@ type Dialog struct {
 	// for rows from edge to edge, and in Max.Y the room there is in the window. It stays within that, and the
 	// dialog doesn't scroll it.
 	Fitted bool
-	Foot   []*Button     // right-aligned and drawn Large; none, and no Left: no foot
+	Foot   []*Button     // right-aligned, in the Regular size; none, and no Left: no foot
 	Left   layout.Widget // at the left of the foot (a hint text, a select), or nil
 	// Default is the button that Enter presses, usually the foot's main one, or nil.
 	Default *Button
-	// From is the button that opens the dialog, or nil. The dialog doesn't hang from it.
-	From Anchor
 	// NoScrim leaves the window under the dialog as light as it is. Nothing under it gets events all the same.
 	NoScrim bool
 
@@ -85,8 +84,9 @@ type Dialog struct {
 	most     int  // how far it can be
 }
 
-// Open opens the dialog above everything else that h has.
-func (d *Dialog) Open(h *Host) {
+// Open opens the dialog above everything else that h has. from is the button that opens it, as for
+// Menu.Open, or nil; the dialog doesn't hang from it.
+func (d *Dialog) Open(h *Host, from Anchor) {
 	if d.popup.Content == nil {
 		d.popup = Popup{Place: Centered, Modal: true, Content: d.layout, OnClose: d.onClose}
 	}
@@ -94,7 +94,7 @@ func (d *Dialog) Open(h *Host) {
 		d.off, d.closed = 0, false
 	}
 	d.host = h
-	d.popup.From, d.popup.NoScrim = d.From, d.NoScrim
+	d.popup.From, d.popup.NoScrim = from, d.NoScrim
 	h.Open(&d.popup)
 }
 
@@ -264,7 +264,7 @@ func (d *Dialog) card(gtx layout.Context, th *Theme, width, maxHeight int) layou
 func (d *Dialog) layoutHead(gtx layout.Context, th *Theme, width int) {
 	pad, row := gtx.Dp(dialogPad), gtx.Dp(dialogRow)
 	b := &d.close
-	b.Kind, b.Large, b.Icon = Bar, true, icons.Close
+	b.Kind, b.inDialog, b.Icon = Bar, true, icons.Close
 	if b.Tip.Name == "" {
 		b.Tip = Tip{Name: "Close"}
 	}
@@ -280,9 +280,9 @@ func (d *Dialog) layoutHead(gtx layout.Context, th *Theme, width int) {
 
 	tgtx := gtx
 	tgtx.Constraints = layout.Constraints{Max: image.Pt(max(0, right-cross.X-gtx.Dp(dialogGap)-pad), row)}
-	_, sp := th.face(Heading)
+	_, sp := th.face(heading)
 	at = op.Offset(image.Pt(pad, pad+(gtx.Dp(dialogTitle)-lineBox(gtx, sp))/2)).Push(gtx.Ops)
-	th.Label(tgtx, d.Title, Heading, th.Text)
+	th.Label(tgtx, d.Title, heading, th.Text)
 	at.Pop()
 }
 
@@ -302,7 +302,7 @@ func (d *Dialog) layoutFoot(gtx layout.Context, th *Theme, width int) int {
 		if buttons.X > 0 {
 			buttons.X += gap
 		}
-		b.Large = true
+		b.Size = Regular
 		at := op.Offset(image.Pt(buttons.X, 0)).Push(gtx.Ops)
 		size := b.Layout(bgtx, th).Size
 		at.Pop()

@@ -81,21 +81,25 @@ type tooltip struct {
 	hasLast bool
 }
 
-// goos is the system whose key names the host prints.
+// goos is runtime.GOOS, the system of a window whose host doesn't say another. Tests change it.
+var goos = runtime.GOOS
+
+// goos is the window's system: the one whose key names the host prints, and whose keys a text field
+// edits with. A widget without a host has the program's.
 func (h *Host) goos() string {
-	if h.GOOS != "" {
+	if h != nil && h.GOOS != "" {
 		return h.GOOS
 	}
-	return runtime.GOOS
+	return goos
 }
 
-// Hover tells the host that the pointer is over a, which has tip. What has a tooltip calls it in every
+// hover tells the host that the pointer is over a, which has tip. What has a tooltip calls it in every
 // frame while the pointer is over it, before the host is laid out. The tooltip shows after the pointer
 // has been there for half a second, or at once when another tooltip was showing just before, and goes
-// when Hover isn't called any more.
-func (h *Host) Hover(gtx layout.Context, a Anchor, tip Tip) { h.hover(gtx, a, nil, tip) }
-
-// hover is Hover for a tip that goes beside a popup, level with a.
+// when hover isn't called any more.
+//
+// With beside, the tip goes beside that popup, level with a: a menu's row. Otherwise it goes where
+// tip.Side says.
 func (h *Host) hover(gtx layout.Context, a Anchor, beside *Popup, tip Tip) {
 	if a == nil || tip.IsZero() {
 		return
@@ -311,10 +315,10 @@ func (th *Theme) tipCard(gtx layout.Context, tip Tip, keys []string, opacity flo
 				at.Pop()
 				x += gtx.Dp(tipPlus)
 			}
-			w := th.Measure(gtx, k, KeyCap)
+			w := th.Measure(gtx, k, keyCap)
 			Fill(gtx, image.Rect(x, 0, x+w.X+2*pad, height), gtx.Dp(tipKeyRound), box)
 			at := op.Offset(image.Pt(x+pad, (height-w.Y)/2)).Push(gtx.Ops)
-			th.Label(kgtx, k, KeyCap, text)
+			th.Label(kgtx, k, keyCap, text)
 			at.Pop()
 			x += w.X + 2*pad
 		}

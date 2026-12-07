@@ -72,7 +72,7 @@ func (lw *listWindow) wheel(x, y, px, scale float32) {
 }
 
 func TestListDrawsOnlyRowsInView(t *testing.T) {
-	l := &List{RowH: 32, Selected: -1}
+	l := &List{RowHeight: 32, Selected: -1}
 	for _, scale := range []float32{1, 1.5, 2} {
 		lw := newListWindow(t, l, 10_000, image.Pt(int(300*scale), int(320*scale)), scale)
 		for _, to := range []int{0, 5, 4321, 9_999} {
@@ -103,12 +103,12 @@ func TestListSize(t *testing.T) {
 	for _, tc := range []struct {
 		n, min, max, want int
 		rowH              int
-	}{{0, 0, 300, 0, 32}, {3, 0, 300, 96, 32}, {30, 0, 300, 300, 32}, {3, 200, 300, 200, 32}, {2, 0, 300, 68, 0}} {
+	}{{0, 0, 300, 0, 32}, {3, 0, 300, 96, 32}, {30, 0, 300, 300, 32}, {3, 200, 300, 200, 32}, {2, 0, 300, 64, 0}} {
 		gtx := testContext(image.Pt(200, tc.max), 1)
 		gtx.Constraints.Min.Y = tc.min
-		l := List{RowH: 32, Selected: -1}
+		l := List{RowHeight: 32, Selected: -1}
 		if tc.rowH == 0 {
-			l.RowH = 0
+			l.RowHeight = 0
 		}
 		var inner image.Point
 		got := l.Layout(gtx, th, tc.n, func(gtx layout.Context, i int, st RowState) layout.Dimensions {
@@ -125,7 +125,7 @@ func TestListSize(t *testing.T) {
 }
 
 func TestListClickAndHover(t *testing.T) {
-	l := &List{RowH: 32, Selected: 2}
+	l := &List{RowHeight: 32, Selected: 2}
 	lw := newListWindow(t, l, 5, image.Pt(300, 320), 1)
 	if l.Hovered() != -1 || len(lw.hovered()) != 0 {
 		t.Errorf("row %d is hovered before the pointer came", l.Hovered())
@@ -169,7 +169,7 @@ func TestListClickAndHover(t *testing.T) {
 // Nothing is drawn when nothing changes: not while the pointer moves within a row, or over a list without
 // hovered rows, and not for a wheel that has nothing to scroll.
 func TestListDrawsNoFrameWithoutAChange(t *testing.T) {
-	l := &List{RowH: 32, Selected: -1}
+	l := &List{RowHeight: 32, Selected: -1}
 	lw := newListWindow(t, l, 5, image.Pt(300, 320), 1)
 	count := func(what string, want int, do func()) {
 		t.Helper()
@@ -197,7 +197,7 @@ func TestListDrawsNoFrameWithoutAChange(t *testing.T) {
 }
 
 func TestListMoveScrolls(t *testing.T) {
-	l := &List{RowH: 32}
+	l := &List{RowHeight: 32}
 	lw := newListWindow(t, l, 100, image.Pt(300, 320), 1)
 	inView := func(row int) {
 		t.Helper()
@@ -244,7 +244,7 @@ func TestListMoveScrolls(t *testing.T) {
 // Headings aren't hovered, clicked or selected, and the one above a row that Move goes to is shown with it.
 func TestListHeadings(t *testing.T) {
 	heading := func(i int) bool { return i%10 == 0 }
-	l := &List{RowH: 32, Selected: 0, Heading: heading}
+	l := &List{RowHeight: 32, Selected: 0, Heading: heading}
 	lw := newListWindow(t, l, 30, image.Pt(300, 160), 1)
 	if lw.states[0].Selected {
 		t.Error("a heading is drawn as selected")
@@ -275,7 +275,7 @@ func TestListHeadings(t *testing.T) {
 
 func TestWheelScrollsTheList(t *testing.T) {
 	for _, scale := range []float32{1, 2} {
-		l := &List{RowH: 32, Selected: -1}
+		l := &List{RowHeight: 32, Selected: -1}
 		lw := newListWindow(t, l, 100, image.Pt(int(300*scale), int(320*scale)), scale)
 		lw.Move(50, 40*scale)
 		lw.wheel(50, 40*scale, 80*scale, scale)
@@ -306,7 +306,7 @@ func TestWheelScrollsTheList(t *testing.T) {
 
 // A press whose row the wheel moves away before the release isn't a click on the row that came there.
 func TestWheelDuringAPress(t *testing.T) {
-	l := &List{RowH: 32, Selected: -1}
+	l := &List{RowHeight: 32, Selected: -1}
 	lw := newListWindow(t, l, 100, image.Pt(300, 320), 1)
 	lw.Move(50, 40)
 	e := pointer.Event{Source: pointer.Mouse, Position: f32.Pt(50, 40)}
@@ -329,6 +329,8 @@ func TestWheelDistance(t *testing.T) {
 		{"windows", 120, 1, 100}, {"windows", 120, 1.5, 150}, {"windows", -30, 1, -25},
 		{"linux", 10, 1, 100}, {"linux", -10, 2, -200}, // a notch on X11
 		{"linux", 100, 2, 200}, {"linux", 3.5, 2, 7}, // Wayland
+		// In a browser Gio passes the wheel event's CSS pixels times the scale: 10 is 10, not X11's notch.
+		{"js", 10, 1, 10}, {"js", -10, 2, -10}, {"js", 100, 2, 100}, {"js", 3.5, 1, 3.5},
 	} {
 		if got := wheelPxOn(tc.goos, tc.d, tc.scale); math.Abs(float64(got-tc.want)) > 1e-3 {
 			t.Errorf("%s: %g at %gx is %g px, want %g", tc.goos, tc.d, tc.scale, got, tc.want)
@@ -338,7 +340,7 @@ func TestWheelDistance(t *testing.T) {
 
 // What a list doesn't need of a wheel's turn is for what it is in, as in a browser.
 func TestWheelGoesOnOutsideTheList(t *testing.T) {
-	l := &List{RowH: 32, Selected: -1}
+	l := &List{RowHeight: 32, Selected: -1}
 	th := NewTheme(theme.Dark, shaper)
 	tag := new(int)
 	outer := float32(0)
@@ -369,7 +371,7 @@ func TestWheelGoesOnOutsideTheList(t *testing.T) {
 // When the focus goes to a button in a row that is partly out of view, that comes into view.
 func TestFocusScrollsTheList(t *testing.T) {
 	var buttons [20]Button
-	l := &List{RowH: 40, Selected: -1}
+	l := &List{RowHeight: 40, Selected: -1}
 	lw := newListWindow(t, l, 20, image.Pt(300, 170), 1)
 	th := NewTheme(theme.Dark, shaper)
 	lw.row = func(gtx layout.Context, i int, st RowState) layout.Dimensions {
@@ -391,10 +393,10 @@ func TestFocusScrollsTheList(t *testing.T) {
 
 // A press on a button in a row isn't a click on the row. The row stays hovered.
 func TestButtonInARow(t *testing.T) {
-	del := &Button{Kind: Ghost, Icon: icons.Close, Small: true}
+	del := &Button{Kind: Ghost, Icon: icons.Close, Size: Mini}
 	deleted := 0
 	th := NewTheme(theme.Dark, shaper)
-	l := &List{RowH: 32, Selected: -1}
+	l := &List{RowHeight: 32, Selected: -1}
 	lw := newListWindow(t, l, 5, image.Pt(300, 320), 1)
 	lw.row = func(gtx layout.Context, i int, st RowState) layout.Dimensions {
 		d := ListItem(gtx, th, "BTCUSDT", "")
@@ -427,7 +429,7 @@ func TestPressOnARowTakesTheFocus(t *testing.T) {
 	th := NewTheme(theme.Dark, shaper)
 	var f TextField
 	var fs FocusSet
-	l := &List{RowH: 32, Selected: -1}
+	l := &List{RowHeight: 32, Selected: -1}
 	first := true
 	w := kittest.New(t, image.Pt(300, 320), 1, func(gtx layout.Context) {
 		if first {
@@ -450,7 +452,7 @@ func TestPressOnARowTakesTheFocus(t *testing.T) {
 
 // Without events, as under a dialog, nothing is hovered, and afterwards the list works again.
 func TestListUnderADialog(t *testing.T) {
-	l := &List{RowH: 32, Selected: -1}
+	l := &List{RowHeight: 32, Selected: -1}
 	th := NewTheme(theme.Dark, shaper)
 	disabled, clicks := false, 0
 	w := kittest.New(t, image.Pt(300, 320), 1, func(gtx layout.Context) {
@@ -490,7 +492,7 @@ func TestListUnderADialog(t *testing.T) {
 func TestScrollbarDrag(t *testing.T) {
 	for _, n := range []int{20, 100, 5000} {
 		for _, scale := range []float32{1, 2} {
-			l := &List{RowH: 32, Selected: -1}
+			l := &List{RowHeight: 32, Selected: -1}
 			lw := newListWindow(t, l, n, image.Pt(int(300*scale), int(320*scale)), scale)
 			x := 296 * scale
 			// Screen readers and tests find the bar by its name.
@@ -521,7 +523,7 @@ func TestScrollbarDrag(t *testing.T) {
 // A drag keeps the thumb where it was taken: there and back is where it started. A press beside the thumb
 // brings its middle there.
 func TestScrollbarPress(t *testing.T) {
-	l := &List{RowH: 32, Selected: -1}
+	l := &List{RowHeight: 32, Selected: -1}
 	lw := newListWindow(t, l, 100, image.Pt(300, 320), 1) // a thumb of 32 px, with 288 to go for 2880
 	send := func(kind pointer.Kind, y float32) {
 		e := pointer.Event{Kind: kind, Source: pointer.Mouse, Position: f32.Pt(296, y)}
@@ -551,7 +553,7 @@ func TestScrollbarPress(t *testing.T) {
 
 // Another scale, as on another screen, leaves the same rows in view.
 func TestListKeepsItsPlaceAtAnotherScale(t *testing.T) {
-	l := &List{RowH: 32, Selected: -1}
+	l := &List{RowHeight: 32, Selected: -1}
 	lw := newListWindow(t, l, 100, image.Pt(300, 320), 1)
 	l.ScrollTo(50)
 	lw.Frame()
@@ -772,7 +774,7 @@ func TestListItemCutsTheName(t *testing.T) {
 // A click whose row is gone by the time of the frame that reads it isn't reported after that frame's Layout.
 func TestClickOnARowThatIsGone(t *testing.T) {
 	th := NewTheme(theme.Dark, shaper)
-	l := &List{RowH: 32, Selected: -1}
+	l := &List{RowHeight: 32, Selected: -1}
 	n := 5
 	var clicks []int
 	w := kittest.New(t, image.Pt(300, 320), 1, func(gtx layout.Context) {
@@ -798,7 +800,7 @@ func TestClickOnARowThatIsGone(t *testing.T) {
 // Move and ScrollTo scroll the rows under a pointer that rests. The row that is under it then is the hovered
 // one in that very frame, and not the row that was there before.
 func TestScrollToKeepsTheHoverUnderThePointer(t *testing.T) {
-	l := &List{RowH: 20, Selected: -1}
+	l := &List{RowHeight: 20, Selected: -1}
 	lw := newListWindow(t, l, 100, image.Pt(200, 100), 1)
 	lw.Move(50, 50) // in row 2
 	if got := lw.hovered(); !slices.Equal(got, []int{2}) {
@@ -850,7 +852,7 @@ func TestScrollToKeepsTheHoverUnderThePointer(t *testing.T) {
 // The list stays where it is scrolled to when the number of rows changes, as far as there are rows, also
 // when they are loaded again and there are none for a frame.
 func TestScrollPositionHoldsWhenTheRowsChange(t *testing.T) {
-	l := &List{RowH: 20, Selected: -1}
+	l := &List{RowHeight: 20, Selected: -1}
 	lw := newListWindow(t, l, 100, image.Pt(200, 100), 1)
 	lw.Move(50, 50)
 	lw.wheel(50, 50, 410, 1) // row 20, 10 px in
@@ -959,7 +961,7 @@ func TestListInADialogIsAskedWithoutEvents(t *testing.T) {
 			return th.Label(gtx, fmt.Sprintf("%c%d", 'a'+col, row), Small, th.Text)
 		})
 	}}
-	d.Open(h)
+	d.Open(h, nil)
 	open = true
 	w.Frame()
 	w.Frame()

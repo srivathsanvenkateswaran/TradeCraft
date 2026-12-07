@@ -185,6 +185,8 @@ func wheelPxOn(goos string, d, pxPerDp float32) float32 {
 		return d
 	case "windows": // 120 for a notch at any scale, where Chrome scrolls 100 px
 		return d * 100 / 120 * pxPerDp
+	case "js": // the browser's own distance in CSS pixels, which Gio has multiplied by the scale
+		return d
 	}
 	// Wayland's distance, with 100 for a notch, isn't scaled. A notch on X11 is 10.
 	if d == 10 || d == -10 {

@@ -37,8 +37,6 @@ const (
 // Button is a button of any kind. The caller keeps it between frames and sets the exported fields before
 // Layout.
 //
-// Small is for Plain, Primary, Danger and Ghost only.
-//
 // A press on a button takes the keyboard's focus from a text field and doesn't give it to the button. Tab
 // does: a button with the focus has a ring, and Enter, the keypad's Enter and Space click it.
 //
@@ -47,10 +45,9 @@ type Button struct {
 	Kind  ButtonKind
 	Label string
 	Icon  *icons.Icon
-	Small bool
-	// Large is TradingView's size in dialogs, for every kind but Underlined: 34 dp high, corners of 8 dp,
-	// 14 sp text. A Dialog draws its foot's buttons that way.
-	Large    bool
+	// Size is for Plain, Primary, Danger and Ghost; the other kinds have one size. Regular, the zero value,
+	// is TradingView's button in dialogs: 34 dp high with corners of 8 dp and a label of 16 sp.
+	Size     Size
 	On       bool // a toggle that is on, a Bar button whose option is on, the selected Segment or Tab
 	Open     bool // its menu is open: drawn as hovered
 	Disabled bool
@@ -59,6 +56,9 @@ type Button struct {
 	Tip Tip
 
 	chevron bool // a Select's: the label is at the left and a small triangle at the right
+	// inDialog is for a Bar button with only an icon in a dialog's head: its corners are 8 dp, as those of
+	// the dialog's other buttons.
+	inDialog bool
 
 	hovered bool
 	pressed bool
@@ -115,7 +115,7 @@ const (
 	barInset = 3
 )
 
-// A large select's chevron, in dp: TradingView's is an icon of 18 that ends 4 from the edge.
+// The chevron of a select of TradingView's size, in dp: an icon of 18 that ends 4 from the edge.
 const (
 	largeChevron      = 18
 	largeChevronRight = 4
@@ -140,15 +140,25 @@ func (b *Button) metrics() metrics {
 	return m
 }
 
+// measured is whether the button has the size of TradingView's buttons in dialogs.
+func (b *Button) measured() bool {
+	switch b.Kind {
+	case Plain, Primary, Danger:
+		return b.Size != Compact && b.Size != Mini
+	}
+	return b.inDialog
+}
+
 func (b *Button) kindMetrics() metrics {
 	if b.Kind == Underlined {
-		return metrics{height: underlinedHeight, icon: 18, text: Lead}
+		return metrics{height: underlinedHeight, icon: 18, text: lead}
 	}
-	if b.Large {
+	if b.measured() {
 		// TradingView's dialog buttons (tradingview-ui-measurements.md, 1.5 and 8.2): the label is 16 sp
 		// and 12 dp from the edge, a select's 14 sp and 9 dp.
-		return metrics{height: 34, pad: 12, iconPad: 8, icon: 18, radius: largeRadius, text: Wide, selectText: Roomy, selectPad: 9}
+		return metrics{height: 34, pad: 12, iconPad: 8, icon: 18, radius: largeRadius, text: wide, selectText: Roomy, selectPad: 9}
 	}
+	// The rest is the browser UI's (P), but the Bar.
 	switch b.Kind {
 	case Bar:
 		// TradingView's top bar (the same file, 2): the box that is filled under the pointer is 34 dp high
@@ -162,12 +172,12 @@ func (b *Button) kindMetrics() metrics {
 	case Tab:
 		return metrics{height: 30, pad: 10, iconPad: 6, icon: 18, text: Body}
 	case Ghost:
-		if b.Small {
+		if b.Size == Mini {
 			return metrics{height: 18, pad: 2, iconPad: 2, icon: 14, text: Small}
 		}
 		return metrics{height: 24, pad: 3, iconPad: 3, icon: 18, text: Body}
 	}
-	if b.Small {
+	if b.Size == Mini {
 		return metrics{height: 24, pad: 8, iconPad: 5, icon: 14, text: Small}
 	}
 	return metrics{height: 28, pad: 12, iconPad: 5, icon: 18, text: Body}
@@ -213,11 +223,11 @@ func (b *Button) colours(th *Theme) colours {
 		}
 		c.line = c.fill
 	case Bar:
-		if hot {
+		switch {
+		case b.On: // TradingView's toolbar-button-background-active and -text-active
+			c.fill, c.content = th.AccentSoft, th.Accent
+		case hot:
 			c.fill = th.Hover
-		}
-		if b.On {
-			c.content = th.Accent
 		}
 	case Segment:
 		switch {
@@ -443,7 +453,7 @@ func (b *Button) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
 		}
 	}
 	chevronPad := gtx.Dp(chevronPad)
-	if b.chevron && b.Large {
+	if b.chevron && b.measured() {
 		chevronPad = gtx.Dp(largeChevron) + gtx.Dp(largeChevronRight) + gtx.Dp(largeChevronGap)
 	}
 	// The label is drawn into a macro, to know how wide the button is before its fill is drawn.
@@ -494,7 +504,7 @@ func (b *Button) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
 		muted = theme.ForLinearBlend(theme.RGBA(muted.R, muted.G, muted.B, disabledAlpha), th.Bg)
 	}
 	switch {
-	case b.chevron && b.Large:
+	case b.chevron && b.measured():
 		px := gtx.Dp(largeChevron)
 		at := op.Offset(image.Pt(size.X-gtx.Dp(largeChevronRight)-px, (size.Y-px)/2)).Push(gtx.Ops)
 		icons.ChevronDown.Draw(gtx, largeChevron, muted)

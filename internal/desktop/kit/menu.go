@@ -127,16 +127,15 @@ const (
 	menuRowHeight unit.Dp = 32 // a row without icons, with 14 dp from the card's edge to the text
 	menuIconRow   unit.Dp = 40
 	menuIcon      unit.Dp = 28
-	menuIconPad   unit.Dp = 4     // left of the icon
-	menuIconGap   unit.Dp = 4     // between the icon and the label, which is 42 dp from the card's edge
-	menuTextPad   unit.Dp = 8     // left of the label in a row without icons and of a header, and right of every row
-	menuTick      unit.Dp = 18    // (P)
-	menuTickGap   unit.Dp = 6     // (P)
-	menuKeysGap   unit.Dp = 24    // (P) between the label and the keys or the trailing control, at least
-	menuHeader    unit.Dp = 24    // a section's header
-	menuLine      unit.Dp = 13    // a line with 6 dp above and below it, as wide as the rows
-	menuThumb     unit.Dp = 4     // (P) the mark that shows how far a long menu is scrolled
-	menuSpacing           = 0.036 // em between a header's letters: 0.4 px at 11
+	menuIconPad   unit.Dp = 4  // left of the icon
+	menuIconGap   unit.Dp = 4  // between the icon and the label, which is 42 dp from the card's edge
+	menuTextPad   unit.Dp = 8  // left of the label in a row without icons and of a header, and right of every row
+	menuTick      unit.Dp = 18 // (P)
+	menuTickGap   unit.Dp = 6  // (P)
+	menuKeysGap   unit.Dp = 24 // (P) between the label and the keys or the trailing control, at least
+	menuHeader    unit.Dp = 24 // a section's header
+	menuLine      unit.Dp = 13 // a line with 6 dp above and below it, as wide as the rows
+	menuThumb     unit.Dp = 4  // (P) the mark that shows how far a long menu is scrolled
 
 	menuStarBox    unit.Dp = 24 // the star's box, whose corners are menuStarRadius
 	menuStarRight  unit.Dp = 6  // from the box to the row's right edge
@@ -151,13 +150,13 @@ const menuKeysStyle = Small
 // Open opens the menu at from: below it, or to its right if it is a flyout. A menu that is open already
 // moves there.
 func (m *Menu) Open(h *Host, from Anchor) {
-	m.popup.From, m.popup.Anchor = from, image.Rectangle{}
+	m.popup.From, m.popup.At = from, image.Rectangle{}
 	m.open(h)
 }
 
 // OpenAt opens the menu at a place of the window, in px, such as that of a right click.
 func (m *Menu) OpenAt(h *Host, at image.Rectangle) {
-	m.popup.From, m.popup.Anchor = nil, at
+	m.popup.From, m.popup.At = nil, at
 	m.open(h)
 }
 
@@ -518,7 +517,7 @@ func (m *Menu) card(gtx layout.Context, th *Theme, goos string, h *Host) layout.
 				r.height += gtx.Dp(menuLine)
 			}
 			rec := op.Record(gtx.Ops) // only to measure it
-			width = max(width, gtx.Dp(menuTextPad)+th.spaced(gtx, r.header, Tiny, menuSpacing, th.Muted).Size.X+right)
+			width = max(width, gtx.Dp(menuTextPad)+th.spaced(gtx, r.header, Tiny, th.Muted).Size.X+right)
 			rec.Stop()
 		case it.separator():
 			r.height = gtx.Dp(menuLine)
@@ -610,7 +609,7 @@ func (m *Menu) header(gtx layout.Context, th *Theme, r *menuRow, lined bool, row
 	lgtx.Constraints = layout.Constraints{Max: image.Pt(max(0, rowWidth-2*pad), 1<<20)}
 	height := th.Measure(gtx, "", Tiny).Y
 	defer op.Offset(image.Pt(pad, y+(r.height-y-height)/2)).Push(gtx.Ops).Pop()
-	th.spaced(lgtx, r.header, Tiny, menuSpacing, th.Muted)
+	th.spaced(lgtx, r.header, Tiny, th.Muted)
 }
 
 // trailingPad is from a row's trailing control to the row's right edge, in device pixels.

@@ -32,8 +32,8 @@ func TestScrimAndOrderPixels(t *testing.T) {
 		var h Host
 		size := image.Pt(200, 150)
 		// The red one is opened first and is modal, the green one lies over its right half.
-		h.Open(&Popup{Anchor: image.Rect(40, 0, 40, 40), Modal: true, Content: fill(red, image.Pt(80, 60))})
-		h.Open(&Popup{Anchor: image.Rect(80, 0, 80, 60), Content: fill(green, image.Pt(80, 60))})
+		h.Open(&Popup{At: image.Rect(40, 0, 40, 40), Modal: true, Content: fill(red, image.Pt(80, 60))})
+		h.Open(&Popup{At: image.Rect(80, 0, 80, 60), Content: fill(green, image.Pt(80, 60))})
 		gtx := testContext(size, 1)
 		paint.Fill(gtx.Ops, th.Bg)
 		h.Layout(gtx, th)

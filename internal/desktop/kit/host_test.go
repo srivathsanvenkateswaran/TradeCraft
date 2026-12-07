@@ -65,7 +65,7 @@ func TestPopupIsAboveTheContent(t *testing.T) {
 	inside := &Button{Label: "Inside"}
 	clicks := 0
 	th := NewTheme(theme.Dark, shaper)
-	p := &Popup{Anchor: image.Rect(10, 0, 20, 8), Content: func(gtx layout.Context) layout.Dimensions {
+	p := &Popup{At: image.Rect(10, 0, 20, 8), Content: func(gtx layout.Context) layout.Dimensions {
 		for inside.Clicked(gtx) {
 			clicks++
 		}
@@ -152,7 +152,7 @@ func TestPressOutside(t *testing.T) {
 		below := under{Button: Button{Label: "Below"}}
 		closed := 0
 		p := &Popup{
-			Anchor: image.Rect(200, 100, 260, 120), Modal: modal,
+			At: image.Rect(200, 100, 260, 120), Modal: modal,
 			Content: (&box{size: image.Pt(100, 80)}).layout, OnClose: func() { closed++ },
 		}
 		w := hostWindow(t, 1, &h, below.layout)
@@ -193,9 +193,9 @@ func TestPressOutsideClosesTheMenusAboveIt(t *testing.T) {
 		p.OnClose = func() { closed = append(closed, name) }
 		return p
 	}
-	dialog := mk("dialog", &Popup{Place: Centered, Modal: true, Content: (&box{size: image.Pt(300, 200)}).layout})     // (50,50)-(350,250)
-	menu := mk("menu", &Popup{Anchor: image.Rect(100, 100, 150, 120), Content: (&box{size: image.Pt(80, 60)}).layout}) // (100,120)-(180,180)
-	sub := mk("sub", &Popup{Anchor: image.Rect(100, 130, 180, 150), Place: RightOf, Content: (&box{size: image.Pt(60, 60)}).layout})
+	dialog := mk("dialog", &Popup{Place: Centered, Modal: true, Content: (&box{size: image.Pt(300, 200)}).layout}) // (50,50)-(350,250)
+	menu := mk("menu", &Popup{At: image.Rect(100, 100, 150, 120), Content: (&box{size: image.Pt(80, 60)}).layout}) // (100,120)-(180,180)
+	sub := mk("sub", &Popup{At: image.Rect(100, 130, 180, 150), Place: RightOf, Content: (&box{size: image.Pt(60, 60)}).layout})
 	w := hostWindow(t, 1, &h, nil)
 	open := func() {
 		closed = closed[:0]
@@ -256,7 +256,7 @@ func TestPopupOpenedAtAPressStaysOpen(t *testing.T) {
 			}
 			if e, ok := ev.(pointer.Event); ok && e.Buttons == pointer.ButtonSecondary {
 				at := e.Position.Round()
-				menu.Anchor = image.Rectangle{Min: at, Max: at}
+				menu.At = image.Rectangle{Min: at, Max: at}
 				h.Open(menu)
 			}
 		}
@@ -353,12 +353,12 @@ func TestPopupsStayInTheWindow(t *testing.T) {
 
 		// Below an anchor at the bottom edge there is no room: it opens above.
 		anchor := image.Rect(100, 270, 160, 296)
-		if got, want := open(&Popup{Anchor: anchor, Content: content.layout}), image.Rect(100, 180, 220, 270); got != want {
+		if got, want := open(&Popup{At: anchor, Content: content.layout}), image.Rect(100, 180, 220, 270); got != want {
 			t.Errorf("%gx, below an anchor at the bottom: %v, want %v", scale, got, want)
 		}
 		// At the right edge it is moved to the left.
 		anchor = image.Rect(340, 10, 396, 40)
-		got := open(&Popup{Anchor: anchor, Content: content.layout})
+		got := open(&Popup{At: anchor, Content: content.layout})
 		if got.Max.X > 400-margin || got.Min.Y != 40 || got.Size() != content.size {
 			t.Errorf("%gx, below an anchor at the right: %v", scale, got)
 		}
@@ -367,7 +367,7 @@ func TestPopupsStayInTheWindow(t *testing.T) {
 		}
 		// One that is wider and higher than the window gets the window less the margin.
 		big := &box{size: image.Pt(1000, 1000)}
-		got = open(&Popup{Anchor: anchor, Content: big.layout})
+		got = open(&Popup{At: anchor, Content: big.layout})
 		if want := (layout.Constraints{Max: window.Sub(image.Pt(2*margin, 2*margin))}); big.got != want || got != inside {
 			t.Errorf("%gx, too large a popup: constraints %v, want %v; at %v, want %v", scale, big.got, want, got, inside)
 		}
@@ -380,13 +380,13 @@ func TestPopupsStayInTheWindow(t *testing.T) {
 				image.Rect(0, 0, 30, 20), image.Rect(370, 0, 400, 20), image.Rect(0, 280, 30, 300), image.Rect(370, 280, 400, 300),
 				image.Rect(180, 140, 220, 160), image.Rect(-50, -50, -10, -10), image.Rect(500, 400, 520, 420),
 			} {
-				if got := open(&Popup{Anchor: anchor, Place: place, Content: content.layout}); !got.In(inside) || got.Size() != content.size {
+				if got := open(&Popup{At: anchor, Place: place, Content: content.layout}); !got.In(inside) || got.Size() != content.size {
 					t.Errorf("%gx, placement %d at %v: %v isn't inside %v", scale, place, anchor, got, inside)
 				}
 			}
 		}
 		// The window gets smaller: the popup comes along.
-		p := &Popup{Anchor: image.Rect(300, 200, 340, 220), Content: content.layout}
+		p := &Popup{At: image.Rect(300, 200, 340, 220), Content: content.layout}
 		open(p)
 		w.Resize(image.Pt(260, 200))
 		if got := p.Rect(); !got.In(image.Rect(margin, margin, 260-margin, 200-margin)) {
@@ -472,7 +472,7 @@ func TestHostAsksForNoFramesWhenNothingChanges(t *testing.T) {
 // A content may open its popup in every frame in which it should be open.
 func TestOpeningAgainAsksForNoFrame(t *testing.T) {
 	var h Host
-	p := &Popup{Anchor: image.Rect(100, 100, 150, 120), Content: (&box{size: image.Pt(80, 60)}).layout}
+	p := &Popup{At: image.Rect(100, 100, 150, 120), Content: (&box{size: image.Pt(80, 60)}).layout}
 	below := &Popup{Place: Centered, Content: (&box{size: image.Pt(30, 30)}).layout}
 	h.Open(below)
 	w := hostWindow(t, 1, &h, func(layout.Context) { h.Open(p) })
@@ -532,14 +532,14 @@ func TestClosingALowerPopupSkipsNone(t *testing.T) {
 	}
 	closeIt := false
 	first := &Popup{Place: Centered, Content: label("first")}
-	second := &Popup{Anchor: image.Rect(10, 10, 20, 20), Content: func(gtx layout.Context) layout.Dimensions {
+	second := &Popup{At: image.Rect(10, 10, 20, 20), Content: func(gtx layout.Context) layout.Dimensions {
 		if closeIt {
 			closeIt = false
 			h.closeOne(first)
 		}
 		return label("second")(gtx)
 	}}
-	third := &Popup{Anchor: image.Rect(200, 10, 220, 20), Content: label("third")}
+	third := &Popup{At: image.Rect(200, 10, 220, 20), Content: label("third")}
 	w := hostWindow(t, 1, &h, nil)
 	h.Open(first)
 	h.Open(second)
@@ -558,7 +558,7 @@ func TestHostLayoutDoesNotAllocate(t *testing.T) {
 	var h Host
 	th := NewTheme(theme.Dark, shaper)
 	h.Open(&Popup{Place: Centered, Modal: true, Content: (&box{size: image.Pt(300, 200)}).layout})
-	h.Open(&Popup{Anchor: image.Rect(100, 100, 150, 120), Content: (&box{size: image.Pt(80, 60)}).layout})
+	h.Open(&Popup{At: image.Rect(100, 100, 150, 120), Content: (&box{size: image.Pt(80, 60)}).layout})
 	gtx := testContext(image.Pt(800, 600), 2)
 	var r input.Router
 	gtx.Source = r.Source()
@@ -746,7 +746,7 @@ func TestAPopupTakesTheFocus(t *testing.T) {
 	below, inside := &TextField{Width: 100}, &TextField{Width: 100}
 	ask := false
 	w := hostWindow(t, 1, &h, func(gtx layout.Context) { below.Layout(gtx, th, &fs) })
-	menu := &Popup{Anchor: image.Rect(200, 100, 260, 120), Content: (&box{size: image.Pt(80, 60)}).layout}
+	menu := &Popup{At: image.Rect(200, 100, 260, 120), Content: (&box{size: image.Pt(80, 60)}).layout}
 	dialog := &Popup{Place: Centered, Modal: true, Content: func(gtx layout.Context) layout.Dimensions {
 		if ask {
 			ask = false
@@ -821,12 +821,12 @@ func TestSharedPopupMovesToTheOtherButton(t *testing.T) {
 	}, a, b)
 	bx := float32(20 + a.size.X + 10 + 5)
 	w.Click(30, 20)
-	if !h.IsOpen(menu) || menu.Rect().Min != image.Pt(20, 10+28) {
+	if !h.IsOpen(menu) || menu.Rect().Min != image.Pt(20, 10+34) {
 		t.Fatalf("after a click on the first button the menu is open %v at %v", h.IsOpen(menu), menu.Rect())
 	}
 	w.Move(bx, 20)
 	w.Send(mouseDown(bx, 20), mouseUp(bx, 20))
-	if !h.IsOpen(menu) || menu.Rect().Min != image.Pt(int(bx)-5, 10+28) {
+	if !h.IsOpen(menu) || menu.Rect().Min != image.Pt(int(bx)-5, 10+34) {
 		t.Errorf("after a click on the second button the menu is open %v at %v", h.IsOpen(menu), menu.Rect())
 	}
 	w.Send(mouseDown(bx, 20), mouseUp(bx, 20))
@@ -841,13 +841,13 @@ func TestMovingAPopupKeepsItsFocus(t *testing.T) {
 	var fs FocusSet
 	th := NewTheme(theme.Dark, shaper)
 	f := &TextField{Width: 100}
-	p := &Popup{Anchor: image.Rect(50, 50, 60, 60), Content: func(gtx layout.Context) layout.Dimensions { return f.Layout(gtx, th, &fs) }}
+	p := &Popup{At: image.Rect(50, 50, 60, 60), Content: func(gtx layout.Context) layout.Dimensions { return f.Layout(gtx, th, &fs) }}
 	w := hostWindow(t, 1, &h, nil)
 	h.Open(p)
 	w.Frame()
 	w.Click(float32(p.Rect().Min.X+10), float32(p.Rect().Min.Y+10))
 	w.Type("ab")
-	p.Anchor = image.Rect(150, 100, 160, 110)
+	p.At = image.Rect(150, 100, 160, 110)
 	h.Open(p)
 	w.Frame()
 	if p.Rect().Min != image.Pt(150, 110) {

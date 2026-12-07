@@ -35,12 +35,12 @@ func dialogScene(t *testing.T, tokens theme.Tokens, scale int, small bool) (*ima
 	values := []string{"14", "Close", "70", "30", "3", "Same as chart"}
 	fields := make([]layout.Widget, len(names))
 	for i := range names {
-		f := &TextField{Large: true}
+		f := &TextField{}
 		f.SetText(values[i])
 		control := func(gtx layout.Context) layout.Dimensions { return f.Layout(gtx, th, &fs) }
 		fields[i] = func(gtx layout.Context) layout.Dimensions { return Field(gtx, th, names[i], control) }
 	}
-	defaults := &Select{Options: []string{"Defaults"}, Kind: Plain, Large: true, Width: 100}
+	defaults := &Select{Options: []string{"Defaults"}, Kind: Plain, Width: 100}
 	d := &Dialog{
 		Title: "Relative Strength Index",
 		Body: func(gtx layout.Context) layout.Dimensions {
@@ -77,7 +77,7 @@ func dialogScene(t *testing.T, tokens theme.Tokens, scale int, small bool) (*ima
 		Fill(gtx, image.Rect(dp(size.X/scale-70), dp(120), dp(size.X/scale-40), dp(300)), 0, th.Down)
 		h.Layout(gtx, th)
 	})
-	d.Open(h)
+	d.Open(h, nil)
 	w.Frame()
 	card := d.popup.Rect()
 	if small {
@@ -190,7 +190,7 @@ func TestDialogIsCutToItsCard(t *testing.T) {
 			paint.Fill(gtx.Ops, th.Bg)
 			h.Layout(gtx, th)
 		})
-		d.Open(h)
+		d.Open(h, nil)
 		w.Frame()
 		card := d.popup.Rect()
 		if card.Dy() != 109*scale { // 78% of 140
@@ -232,7 +232,7 @@ func TestDialogWithoutAScrimPixels(t *testing.T) {
 			paint.Fill(gtx.Ops, th.Bg)
 			h.Layout(gtx, th)
 		})
-		d.Open(h)
+		d.Open(h, nil)
 		w.Frame()
 		if !h.Modal() {
 			t.Fatalf("NoScrim %v: the dialog isn't modal", noScrim)

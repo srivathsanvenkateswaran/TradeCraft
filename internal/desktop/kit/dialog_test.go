@@ -66,7 +66,7 @@ func TestDialogLayout(t *testing.T) {
 			Foot: []*Button{cancel, ok},
 			Left: func(gtx layout.Context) layout.Dimensions { return th.Label(gtx, "A hint", Small, th.Muted) },
 		}
-		d.Open(h)
+		d.Open(h, nil)
 		w.Frame()
 		if !d.IsOpen(h) || !h.Modal() {
 			t.Fatalf("at %d×: open %v, modal %v", scale, d.IsOpen(h), h.Modal())
@@ -96,7 +96,7 @@ func TestDialogLayout(t *testing.T) {
 		gtx := testContext(image.Pt(1<<20, 1<<20), float32(scale))
 		title := find("Symbol search")
 		// 20 sp semi-bold on a line of 28, 20 dp from the card's top, as TradingView's.
-		if title.Min != card.Min.Add(px(20, 20)) || title.Size() != th.Measure(gtx, "Symbol search", Heading) || title.Dy() != 28*scale {
+		if title.Min != card.Min.Add(px(20, 20)) || title.Size() != th.Measure(gtx, "Symbol search", heading) || title.Dy() != 28*scale {
 			t.Errorf("at %d×: the title is at %v in a card at %v", scale, title, card.Min)
 		}
 		// The close button is 34 dp square and 17 dp from the card's top and right, as TradingView's.
@@ -111,7 +111,7 @@ func TestDialogLayout(t *testing.T) {
 			t.Errorf("at %d×: the body is at %v in a card at %v", scale, at, card.Min)
 		}
 		okAt, cancelAt, hint := button("Ok"), button("Cancel"), find("A hint")
-		if okAt.Max != card.Max.Sub(px(20, 16)) || okAt.Dy() != 34*scale || !ok.Large {
+		if okAt.Max != card.Max.Sub(px(20, 16)) || okAt.Dy() != 34*scale {
 			t.Errorf("at %d×: Ok is at %v in a card that ends at %v", scale, okAt, card.Max)
 		}
 		if cancelAt.Max.X != okAt.Min.X-12*scale || cancelAt.Min.Y != okAt.Min.Y {
@@ -156,7 +156,7 @@ func TestDialogCloses(t *testing.T) {
 	var gtx layout.Context // Closed reads no events
 	open := func() {
 		t.Helper()
-		d.Open(h)
+		d.Open(h, nil)
 		w.Frame()
 		if !d.IsOpen(h) || d.Closed(gtx) {
 			t.Fatalf("after Open: open %v", d.IsOpen(h))
@@ -216,7 +216,7 @@ func TestDialogCloses(t *testing.T) {
 	// Closed is about the dialog that is open now, not about the last time.
 	open()
 	w.Press(key.NameEscape, 0)
-	d.Open(h)
+	d.Open(h, nil)
 	w.Frame()
 	if d.Closed(gtx) {
 		t.Error("a dialog that was opened again says it was closed")
@@ -262,7 +262,7 @@ func TestDialogBlocksTheWindow(t *testing.T) {
 	if !scrim.Hovered() || h.Modal() {
 		t.Fatalf("without a dialog: hovered %v, modal %v", scrim.Hovered(), h.Modal())
 	}
-	d.Open(h)
+	d.Open(h, nil)
 	w.Frame()
 	if !h.Modal() {
 		t.Error("with a dialog open the host isn't modal")
@@ -300,7 +300,7 @@ func TestTabStaysInADialog(t *testing.T) {
 		Title: "New list", Foot: []*Button{cancel, ok},
 		Body: func(gtx layout.Context) layout.Dimensions { return field.Layout(gtx, th, &fs) },
 	}
-	d.Open(h)
+	d.Open(h, nil)
 	w.Frame()
 	var got string
 	for range 9 {
@@ -329,7 +329,7 @@ func TestDialogFitsASmallWindow(t *testing.T) {
 	w, h, th := dialogWindow(t, image.Pt(1280, 800), 1, nil)
 	ok := &Button{Kind: Primary, Label: "Ok"}
 	d := &Dialog{Title: "Settings", Body: rows(th, 20, 20), Foot: []*Button{ok}}
-	d.Open(h)
+	d.Open(h, nil)
 	w.Frame()
 	// 78% of 800 is 624: all of the body's 400 is in view.
 	card := d.popup.Rect()
@@ -399,7 +399,7 @@ func TestDialogFitsASmallWindow(t *testing.T) {
 	w.Resize(image.Pt(400, 300))
 	w.Scroll(x, y, 0, 60)
 	d.Close(h)
-	d.Open(h)
+	d.Open(h, nil)
 	w.Frame()
 	if d.off != 0 {
 		t.Errorf("opened again, the body is scrolled by %d", d.off)
@@ -418,7 +418,7 @@ func TestDialogScrollsToTheFocus(t *testing.T) {
 		at.Pop()
 		return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, 528)}
 	}}
-	d.Open(h)
+	d.Open(h, nil)
 	w.Frame()
 	w.Press(key.NameTab, 0) // the close button
 	w.Press(key.NameTab, 0)
@@ -439,7 +439,7 @@ func TestDialogBodyThatFitsItself(t *testing.T) {
 	w, h, _ := dialogWindow(t, image.Pt(400, 300), 1, nil)
 	body := &box{size: image.Pt(1<<20, 1<<20)}
 	d := &Dialog{Title: "Symbol search", Body: body.layout, Fitted: true}
-	d.Open(h)
+	d.Open(h, nil)
 	w.Frame()
 	// All of the card's width, and 234 less the head and the 20 under the body.
 	if want := (layout.Constraints{Min: image.Pt(376, 0), Max: image.Pt(376, 234-68-20)}); body.got != want {
@@ -475,7 +475,7 @@ func TestDialogAtRest(t *testing.T) {
 			return layout.Dimensions{Size: size}
 		},
 	}
-	d.Open(h)
+	d.Open(h, nil)
 	w.Frame()
 	asleep(t, w, "with a dialog open")
 	frames := w.Frames()
@@ -519,7 +519,7 @@ func TestTabs(t *testing.T) {
 		first, second := at("Inputs"), at("Style")
 		// Each is as wide as its label, 24 dp apart.
 		gtx := testContext(image.Pt(1<<20, 1<<20), float32(scale))
-		if first.Min != (image.Point{}) || first.Size() != image.Pt(th.Measure(gtx, "Inputs", Lead).X, 36*scale) || second.Min.X != first.Max.X+24*scale {
+		if first.Min != (image.Point{}) || first.Size() != image.Pt(th.Measure(gtx, "Inputs", lead).X, 36*scale) || second.Min.X != first.Max.X+24*scale {
 			t.Errorf("at %d×: the tabs are at %v and %v", scale, first, second)
 		}
 		look := func(i int) colours { return tabs.buttons[i].colours(th) }
@@ -580,7 +580,7 @@ func TestTabsInADialog(t *testing.T) {
 		}
 	})
 	d := &Dialog{Title: "Settings", Body: func(gtx layout.Context) layout.Dimensions { return tabs.Layout(gtx, th) }}
-	d.Open(h)
+	d.Open(h, nil)
 	w.Frame()
 	style, _ := w.FindButton("Style")
 	w.Click(float32(style.Min.X+5), float32(style.Min.Y+5))
@@ -674,7 +674,7 @@ func TestDialogFootButtons(t *testing.T) {
 		}
 		h.Layout(gtx, th)
 	})
-	d.Open(h)
+	d.Open(h, nil)
 	w.Frame()
 	at, _ := w.FindButton("Ok")
 	w.Move(float32(at.Min.X+5), float32(at.Min.Y+5))
@@ -704,7 +704,7 @@ func TestDialogFromAMenuKeepsItsFocus(t *testing.T) {
 	d = &Dialog{Title: "Rename list", Body: func(gtx layout.Context) layout.Dimensions { return field.Layout(gtx, th, &fs) }}
 	mw.each = func(gtx layout.Context) {
 		if _, ok := m.Picked(gtx); ok {
-			d.Open(mw.h)
+			d.Open(mw.h, nil)
 			field.Focus(gtx)
 		}
 	}
@@ -772,7 +772,7 @@ func TestDialogButtonsReadWithoutEvents(t *testing.T) {
 		}
 	})
 	d := &Dialog{Title: "New list", Body: (&box{size: image.Pt(1<<20, 40)}).layout, Foot: []*Button{cancel, ok}}
-	d.Open(h)
+	d.Open(h, nil)
 	w.Frame()
 	at, _ := w.FindButton("Ok")
 	w.Move(float32(at.Min.X+5), float32(at.Min.Y+5))
@@ -805,11 +805,11 @@ func TestDialogGivesTheFocusBack(t *testing.T) {
 	var h *Host
 	w, h, _ := dialogWindow(t, image.Pt(800, 600), 1, func(gtx layout.Context, th *Theme) {
 		for opener.Clicked(gtx) {
-			d.Open(h)
+			d.Open(h, opener)
 		}
 		opener.Layout(gtx, th)
 	})
-	d = &Dialog{Title: "Settings", From: opener, Body: (&box{size: image.Pt(1<<20, 40)}).layout}
+	d = &Dialog{Title: "Settings", Body: (&box{size: image.Pt(1<<20, 40)}).layout}
 	w.Press(key.NameTab, 0)
 	w.Press(key.NameReturn, 0)
 	if !d.IsOpen(h) || opener.focused {
@@ -841,7 +841,7 @@ func TestDialogDefaultButton(t *testing.T) {
 		}
 	})
 	d := &Dialog{Title: "Delete list", Body: (&box{size: image.Pt(1<<20, 40)}).layout, Foot: []*Button{cancel, del}, Default: del}
-	d.Open(h)
+	d.Open(h, nil)
 	w.Frame()
 	w.Press(key.NameReturn, 0)
 	if dels != 1 || cancels != 0 {
@@ -865,7 +865,7 @@ func TestDialogDefaultButton(t *testing.T) {
 	// A disabled default button isn't pressed.
 	d.Close(h)
 	del.Disabled = true
-	d.Open(h)
+	d.Open(h, nil)
 	w.Frame()
 	w.Press(key.NameReturn, 0)
 	if dels != 2 {
@@ -889,7 +889,7 @@ func TestDialogDefaultButton(t *testing.T) {
 	}
 	// Under another dialog it isn't pressed.
 	over := &Dialog{Title: "Sure?", Body: (&box{size: image.Pt(1<<20, 20)}).layout}
-	over.Open(h)
+	over.Open(h, nil)
 	w.Frame()
 	w.Press(key.NameReturn, 0)
 	if dels != 2 {
@@ -908,7 +908,7 @@ func TestDialogClosedFromItsBody(t *testing.T) {
 		}
 		return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, 40)}
 	}}
-	d.Open(h)
+	d.Open(h, nil)
 	w.Frame()
 	closeIt = true
 	w.Frame()

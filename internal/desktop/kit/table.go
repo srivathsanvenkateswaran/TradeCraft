@@ -3,7 +3,6 @@ package kit
 import (
 	"image"
 
-	"gioui.org/font"
 	"gioui.org/gesture"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
@@ -22,7 +21,8 @@ type Col struct {
 	Right bool    // right-aligned (numbers)
 }
 
-// Table is a List whose rows have cells in columns, with a line below each row. Its RowH is 28 dp if it is 0.
+// Table is a List whose rows have cells in columns, with a line below each row. Its RowHeight is 31 dp if
+// it is 0: the 30 dp of a row of TradingView's watchlist and the line.
 //
 // The titles can be clicked when the caller asks for it with SortClicked, and then show the pointer. The
 // caller sorts the rows and sets SortBy and Desc, which put an arrow after the column's title.
@@ -39,12 +39,14 @@ type Table struct {
 	sortClicks []int // not yet returned by SortClicked
 }
 
-// Lengths of a table, in dp.
+// Lengths of a table, in dp. The heights are those of TradingView's watchlist
+// (tradingview-ui-measurements.md, 6.1), whose titles are 14 px in the muted colour; (P) marks the
+// browser UI's, which weren't measured.
 const (
-	tableRowH    = 28 // table.t td: 5 and 5 around a line of 17, and the line below
-	tableHeaderH = 30 // table.t th: the same with 6 and 6
-	cellPad      = 8
-	sortGap      = 3 // between a title and its arrow
+	tableRowHeight    = 31 // a row of 30 and the line below it
+	tableHeaderHeight = 28 // with the line below the titles
+	cellPad           = 8  // (P)
+	sortGap           = 3  // (P) between a title and its arrow
 )
 
 // Layout draws the header and the rows in view of n. The table has all of the width and is as high as its
@@ -64,9 +66,9 @@ func (t *Table) Layout(gtx layout.Context, th *Theme, n int, cell func(gtx layou
 	t.columns(gtx, gtx.Constraints.Max.X)
 	head := 0
 	if t.Header {
-		head = gtx.Dp(tableHeaderH)
+		head = gtx.Dp(tableHeaderHeight)
 	}
-	return t.layout(gtx, th, n, rowLook{height: tableRowH, line: true}, head,
+	return t.layout(gtx, th, n, rowLook{height: tableRowHeight, line: true}, head,
 		func(gtx layout.Context) {
 			if t.Header {
 				t.layoutHeader(gtx, th, head)
@@ -177,8 +179,6 @@ func (t *Table) layoutHeader(gtx layout.Context, th *Theme, height int) {
 	line := max(1, gtx.Dp(1))
 	width := gtx.Constraints.Max.X
 	paint.FillShape(gtx.Ops, th.Border, clip.Rect{Min: image.Pt(0, height-line), Max: image.Pt(width, height)}.Op())
-	medium := *th
-	medium.SmallWeight = font.Medium
 	for c, col := range t.Cols {
 		if col.Title == "" {
 			continue
@@ -203,11 +203,11 @@ func (t *Table) layoutHeader(gtx layout.Context, th *Theme, height int) {
 			if t.Desc {
 				arrow = "↓"
 			}
-			arrowWidth = gtx.Dp(sortGap) + medium.Measure(gtx, arrow, Small).X
+			arrowWidth = gtx.Dp(sortGap) + th.Measure(gtx, arrow, Roomy).X
 			lgtx.Constraints.Max.X = max(0, lgtx.Constraints.Max.X-arrowWidth)
 		}
 		m := op.Record(gtx.Ops)
-		d := medium.Label(lgtx, col.Title, Small, colour)
+		d := th.Label(lgtx, col.Title, Roomy, colour)
 		title := m.Stop()
 		x := t.cellX(gtx, c, d.Size.X+arrowWidth)
 		at := op.Offset(image.Pt(x, (height-line-d.Size.Y)/2)).Push(gtx.Ops)
@@ -215,7 +215,7 @@ func (t *Table) layoutHeader(gtx layout.Context, th *Theme, height int) {
 		if arrow != "" {
 			after := op.Offset(image.Pt(d.Size.X+gtx.Dp(sortGap), 0)).Push(gtx.Ops)
 			lgtx.Constraints.Max.X = arrowWidth
-			medium.Label(lgtx, arrow, Small, colour)
+			th.Label(lgtx, arrow, Roomy, colour)
 			after.Pop()
 		}
 		at.Pop()
