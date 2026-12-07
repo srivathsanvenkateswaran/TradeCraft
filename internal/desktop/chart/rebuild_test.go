@@ -2,6 +2,7 @@ package chart
 
 import (
 	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -11,19 +12,29 @@ import (
 	"tradecraft/internal/series"
 )
 
-// heldRebuilds counts the rebuilds' goroutines, and holds each until release is called for it.
+// heldRebuilds counts the rebuilds' goroutines, and holds each until release is called for it, or until
+// the test ends.
 type heldRebuilds struct {
 	started atomic.Int32
 	gate    chan struct{}
+	free    chan struct{} // closed when the test ends, so that Close in a cleanup doesn't wait for ever
+	once    sync.Once
 }
 
+// freeHeld lets every held rebuild go; asyncChart's cleanup calls it before Close. Nil when none are held.
+var freeHeld func()
+
 func holdRebuilds(t *testing.T) *heldRebuilds {
-	h := &heldRebuilds{gate: make(chan struct{}, 100)}
+	h := &heldRebuilds{gate: make(chan struct{}, 100), free: make(chan struct{})}
 	rebuildStarted = func() {
 		h.started.Add(1)
-		<-h.gate
+		select {
+		case <-h.gate:
+		case <-h.free:
+		}
 	}
-	t.Cleanup(func() { rebuildStarted = nil })
+	freeHeld = func() { h.once.Do(func() { close(h.free) }) }
+	t.Cleanup(func() { freeHeld(); rebuildStarted, freeHeld = nil, nil })
 	return h
 }
 
@@ -34,8 +45,18 @@ func (h *heldRebuilds) release() { h.gate <- struct{}{} }
 func asyncChart(t *testing.T, typ Type) (c *Chart, frame func(), woke chan struct{}) {
 	c, frame = typeChart(typ, fixtureBars(t, 5000))
 	woke = make(chan struct{}, 10)
-	c.Wake = func() { woke <- struct{}{} }
-	t.Cleanup(c.Close)
+	c.Wake = func() {
+		select {
+		case woke <- struct{}{}:
+		default:
+		}
+	}
+	t.Cleanup(func() {
+		if freeHeld != nil { // a test that failed may have left one held
+			freeHeld()
+		}
+		c.Close()
+	})
 	return c, frame, woke
 }
 

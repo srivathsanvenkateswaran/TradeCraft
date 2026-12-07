@@ -222,8 +222,10 @@ func (s *Shell) liveState(u live.Update) {
 	}
 	if u.State == live.Streaming && len(u.Bars) == 0 || l.pollUp && len(u.Bars) > 0 {
 		l.pollUp = false
-		if lv := s.header.status().level; lv == sourcesDown || lv == sourcesUnknown {
-			s.header.sources.Store(&sourceStatus{sourcesOK, "All data sources responding"})
+		// A sources check that ends on its load's goroutine meanwhile keeps what it found.
+		was := s.header.sources.Load()
+		if was == nil || was.level == sourcesDown || was.level == sourcesUnknown {
+			s.header.sources.CompareAndSwap(was, &sourceStatus{sourcesOK, "All data sources responding"})
 		}
 	}
 }
