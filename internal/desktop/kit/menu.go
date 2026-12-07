@@ -67,6 +67,7 @@ type Menu struct {
 	MinWidth unit.Dp // it is at least as wide
 	Ticks    bool    // room for a tick at the left of every row, also while none is Checked
 	Gap      unit.Dp // between the menu and what it hangs from; 0 is the default, 4 dp
+	Flush    bool    // it keeps no margin to the window's edges (Popup.Flush)
 
 	popup Popup
 	host  *Host
@@ -164,7 +165,7 @@ func (m *Menu) open(h *Host) {
 	if m.popup.Content == nil {
 		m.popup.Content = m.layout
 	}
-	m.popup.Place, m.popup.Gap = Below, menuGap
+	m.popup.Place, m.popup.Gap, m.popup.Flush = Below, menuGap, m.Flush
 	if m.Gap != 0 {
 		m.popup.Gap = m.Gap
 	}

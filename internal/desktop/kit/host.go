@@ -50,7 +50,8 @@ type Popup struct {
 	Gap     unit.Dp         // between it and what it hangs from
 	Modal   bool            // nothing under it gets events: presses outside close it and reach nothing else
 	NoScrim bool            // a modal popup that leaves the window as light as it is, as TradingView's indicator settings
-	Content layout.Widget   // laid out with Max = the window less an 8 dp margin; it draws its own card
+	Flush   bool            // it keeps no margin to the window's edges, as the menus of TradingView's top bar
+	Content layout.Widget   // laid out with Max = the window less an 8 dp margin, or all of it if Flush; it draws its own card
 	OnClose func()          // called once when the host closes it (Esc, a press outside, Close)
 
 	rect      image.Rectangle // where it is in the window
@@ -307,7 +308,6 @@ func (h *Host) Layout(gtx layout.Context, th *Theme) {
 
 	// Each popup is drawn above everything before it. A content may open and close popups: those of the
 	// start are gone through, and one that is opened is drawn in the next frame.
-	margin := gtx.Dp(popupMargin)
 	h.order = append(h.order[:0], h.popups...)
 	modal := -1 // the top one that is
 	for i, p := range h.order {
@@ -348,6 +348,10 @@ func (h *Host) Layout(gtx layout.Context, th *Theme) {
 			}
 		}
 		p.drawn, p.drawnAt, p.drawnFrom = h.frame+1, p.At, p.From
+		margin := gtx.Dp(popupMargin)
+		if p.Flush {
+			margin = 0
+		}
 		cgtx := pgtx
 		cgtx.Constraints = layout.Constraints{Max: image.Pt(max(0, window.X-2*margin), max(0, window.Y-2*margin))}
 		m := op.Record(gtx.Ops)
@@ -463,7 +467,8 @@ func place(pl Placement, anchor image.Rectangle, size, window image.Point, margi
 			at.X = left
 		}
 	case Centered:
-		at = window.Sub(size).Div(2)
+		// The odd pixel is before it, where TradingView's change-interval box has it.
+		at = image.Pt((window.X-size.X+1)/2, (window.Y-size.Y+1)/2)
 	}
 	at.X = max(margin, min(at.X, window.X-margin-size.X))
 	at.Y = max(margin, min(at.Y, window.Y-margin-size.Y))

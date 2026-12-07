@@ -95,7 +95,8 @@ func (m *typeMenu) build() {
 			m.types = append(m.types, t)
 		}
 	}
-	m.menu.Gap = typeMenuGap
+	// Flush: in a window too low for it, it has the window's whole height, as tradingview.com's.
+	m.menu.Gap, m.menu.Flush = typeMenuGap, true
 }
 
 // mark makes the row of the type on screen the picked one.
@@ -124,10 +125,15 @@ func (s *Shell) toggleTypeMenu(gtx layout.Context) {
 }
 
 // typeMenuEvents shows the chart as the type that was picked in the menu. It runs before the header is
-// drawn, so that the frame shows the new type's icon.
+// drawn, so that the frame shows the new type's icon. The type the state has picked again writes nothing;
+// Candles picked over a type the desktop doesn't know, which shows as candles, writes them.
 func (s *Shell) typeMenuEvents(gtx layout.Context) {
 	m := &s.typeMenu
-	if i, ok := m.menu.Picked(gtx); ok && i < len(m.types) && m.types[i] != noType && m.types[i] != s.shown.Type {
+	had := s.shown.TypeID
+	if had == "" {
+		had = chart.Candles.ID() // the default, which a pane without a type shows
+	}
+	if i, ok := m.menu.Picked(gtx); ok && i < len(m.types) && m.types[i] != noType && m.types[i].ID() != had {
 		s.setType(m.types[i])
 	}
 	// Another window or the browser may change the type while the menu is open.

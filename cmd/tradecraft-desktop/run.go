@@ -41,7 +41,9 @@ const host = "127.0.0.1"
 // on a folder that a headless server writes shows a window that says so. Otherwise it returns only an error
 // from before the window opens: the window's goroutine ends the process.
 func runShell(o *options) error {
-	home, err := paths.Resolve(o.home, paths.OS())
+	env := paths.OS()
+	env.RootFlag = "-home"
+	home, err := paths.Resolve(o.home, env)
 	if err != nil {
 		return err
 	}
@@ -146,7 +148,7 @@ func open(home paths.Home, writer *instance.Writer, port int, data shell.Data, w
 		return nil, err
 	}
 	d := &desktop{writer: writer, wake: wake, stopped: make(chan struct{}), exit: os.Exit}
-	d.raise.wake = wake
+	d.raise.wake, d.raise.quitting = wake, d.quitting
 	// New starts the alert checker: alerts are evaluated by this process, the folder's writer, and no other.
 	d.srv = server.New(server.Config{
 		Host: host, Web: web.Files, CustomDir: home.CustomDir, Root: home.Root, State: st, Raise: d.raise.Raise,
@@ -229,6 +231,8 @@ func (d *desktop) quitting() bool { return d.quit.Load() }
 // still under way returns once that one is done. A panic in the first one goes on, and later calls return
 // at once.
 func (d *desktop) close() error {
+	// However the app stops (a quit, the window closed, a signal), a raise from now on is answered 409.
+	d.quit.Store(true)
 	d.startWatchdog()
 	d.stopOnce.Do(func() {
 		defer close(d.stopped)

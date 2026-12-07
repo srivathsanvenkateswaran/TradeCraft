@@ -222,10 +222,11 @@ func (s *Shell) liveState(u live.Update) {
 	}
 	if u.State == live.Streaming && len(u.Bars) == 0 || l.pollUp && len(u.Bars) > 0 {
 		l.pollUp = false
-		// A sources check that ends on its load's goroutine meanwhile keeps what it found.
-		was := s.header.sources.Load()
-		if was == nil || was.level == sourcesDown || was.level == sourcesUnknown {
-			s.header.sources.CompareAndSwap(was, &sourceStatus{sourcesOK, "All data sources responding"})
+		// A check's Failing stays: the feed's source working doesn't say the others do. A check that
+		// ends later has the last word (takeSources).
+		h := &s.header
+		if lv := h.status().level; lv == sourcesDown || lv == sourcesUnknown {
+			h.sources, h.hasSource = sourceStatus{sourcesOK, "All data sources responding"}, true
 		}
 	}
 }

@@ -3,10 +3,11 @@
 # no cgo. Run it from the repository's root. It prints nothing when the rule holds, and fails with what
 # breaks it otherwise.
 #
-# What the shell may be made of, of this module, is a list: allowed below. internal/state is on it as a
-# known exception. Its Store reads and writes state.json, but the shell uses only state's types and its
-# own State interface, and the last check fails if a file of the shell calls into the Store. Stage 1c may
-# split the types from the Store.
+# What the shell may be made of, of this module, is a list: allowed below. None of those packages may
+# import os, syscall, net/http or runtime/cgo itself. internal/state is on the list, and free of that rule,
+# as a known exception (Ruling 1b-P). Its Store reads and writes state.json, but the shell uses only
+# state's types and its own State interface, and the last check fails if a file of the shell calls into
+# the Store. Stage 1c may split the types from the Store.
 set -eu
 shell=./internal/desktop/shell
 web=./cmd/tradecraft-web
@@ -32,12 +33,17 @@ list() {
 }
 
 # In the browser.
-js_imports=$(list js/wasm -f '{{join .Imports "\n"}}' "$shell") || exit 1
+# Each of this module's packages that the shell is built from, with what it imports itself: "path imp imp ...".
+js_imports=$(list js/wasm -deps -f '{{.ImportPath}} {{join .Imports " "}}' "$shell") || exit 1
 js_deps=$(list js/wasm -deps "$shell") || exit 1
 js_ignored=$(list js/wasm -f '{{join .IgnoredGoFiles "\n"}}' "$shell") || exit 1
 web_deps=$(list js/wasm -deps "$web") || exit 1
 
-report "the shell imports" "$(echo "$js_imports" | grep -E '^(os|os/.*|net/http|syscall|runtime/cgo)$' || true)"
+# No file or process access and no cgo in the shell or in any package of this module it is built from,
+# internal/state excepted (see above). Each line is "package: the import".
+report "imported by the shell or a package of this module under it" "$(echo "$js_imports" |
+	awk '$1 ~ /^tradecraft\// && $1 != "tradecraft/internal/state" { for (i = 2; i <= NF; i++) print $1 ": " $i }' |
+	grep -E ': (os|os/.*|net/http|syscall|runtime/cgo)$' || true)"
 report "the shell is made of" "$(echo "$js_deps" | grep '^tradecraft/' | grep -Ev "$allowed" || true)"
 report "the shell is made of" "$(echo "$js_deps" | grep -E '^(net|net/http|os/exec|io/ioutil)$' || true)"
 report "the web page is made of" "$(echo "$web_deps" | grep -E '^tradecraft/internal/(server|providers|paths|instance|store|customjs|cli)$' || true)"

@@ -49,12 +49,21 @@ func (s *Shell) layoutRegions(gtx layout.Context) {
 	t.Pop()
 	s.pressOnChart(gtx, r.chart)
 	s.layoutMessage(gtx)
-	roundTopCorners(gtx.Ops, r.chart, gtx.Dp(chartRadius), s.th.Page)
+	left, right := roundedCorners(r.chart, gtx.Constraints.Max.X)
+	roundTopCorners(gtx.Ops, r.chart, gtx.Dp(chartRadius), s.th.Page, left, right)
 }
 
-// roundTopCorners rounds the top corners of r by radius px, by painting what is outside the rounding in
-// col. A rounded clip around the chart would cost a stencil pass over all of it in every frame.
-func roundTopCorners(ops *op.Ops, r image.Rectangle, radius int, col color.NRGBA) {
+// roundedCorners is which of the top corners of the chart at r, in a window width px wide, are rounded:
+// those with the page colour beside them. A corner at the window's edge is square, as the corners of
+// tradingview.com's toolbar and rail there are (measurements file, section 13).
+func roundedCorners(r image.Rectangle, width int) (left, right bool) {
+	return r.Min.X > 0, r.Max.X < width
+}
+
+// roundTopCorners rounds the top corners of r that left and right name by radius px, by painting what is
+// outside the rounding in col. A rounded clip around the chart would cost a stencil pass over all of it in
+// every frame.
+func roundTopCorners(ops *op.Ops, r image.Rectangle, radius int, col color.NRGBA, left, right bool) {
 	rad := float32(min(radius, r.Dx()/2, r.Dy()))
 	if rad <= 0 {
 		return
@@ -70,6 +79,10 @@ func roundTopCorners(ops *op.Ops, r image.Rectangle, radius int, col color.NRGBA
 		p.Close()
 		paint.FillShape(ops, col, clip.Outline{Path: p.End()}.Op())
 	}
-	corner(float32(r.Min.X), float32(r.Min.Y), 1)
-	corner(float32(r.Max.X), float32(r.Min.Y), -1)
+	if left {
+		corner(float32(r.Min.X), float32(r.Min.Y), 1)
+	}
+	if right {
+		corner(float32(r.Max.X), float32(r.Min.Y), -1)
+	}
 }

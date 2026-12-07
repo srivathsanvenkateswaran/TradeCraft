@@ -260,6 +260,19 @@ func TestTypeFromTheBrowserIsShown(t *testing.T) {
 	if ts.header.kind.Tip.Name != "Candles" {
 		t.Errorf("with an unknown type the tooltip is %q", ts.header.kind.Tip.Name)
 	}
+	// Picking Candles then writes them: the state's type isn't the one on screen. The menu is still open.
+	if !ts.typeMenu.menu.IsOpen(&ts.host) {
+		t.Fatal("the menu closed when the type changed")
+	}
+	card := ts.typeMenu.menu.Rect()
+	if ts.typeMenu.menu.Items[1].Label != "Candles" {
+		t.Fatalf("the second row is %q", ts.typeMenu.menu.Items[1].Label)
+	}
+	ts.w.Click(float32(card.Min.X+60), float32(card.Min.Y+6+40+20))
+	ts.w.Frame()
+	if got := ts.stateType(); got != "candles" {
+		t.Errorf("after picking Candles over an unknown type the state has %q", got)
+	}
 }
 
 func TestTheMenuHangsFromItsButton(t *testing.T) {

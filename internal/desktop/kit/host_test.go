@@ -429,6 +429,48 @@ func TestPlacements(t *testing.T) {
 	}
 }
 
+// A popup that doesn't divide the window's room evenly has the odd pixel before it, as tradingview.com's
+// change-interval box has: 273 × 193 in a window of 1280 × 800 is at 504, 304.
+func TestCenteredRoundsUp(t *testing.T) {
+	if got, want := place(Centered, image.Rectangle{}, image.Pt(273, 193), image.Pt(1280, 800), 8, 0), image.Pt(504, 304); got != want {
+		t.Errorf("the box is at %v, want %v", got, want)
+	}
+	if got, want := place(Centered, image.Rectangle{}, image.Pt(840, 680), image.Pt(1280, 800), 8, 0), image.Pt(220, 60); got != want {
+		t.Errorf("symbol search is at %v, want %v", got, want)
+	}
+}
+
+// A flush popup keeps no margin to the window's edges: it hangs where its anchor says, also at the
+// window's top, and one that is too high gets the window's whole height.
+func TestFlushPopupsReachTheWindowsEdges(t *testing.T) {
+	for _, scale := range []float32{1, 2} {
+		window := image.Pt(400, 300)
+		var h Host
+		w := kittest.New(t, window, scale, func(gtx layout.Context) { h.Layout(gtx, NewTheme(theme.Dark, shaper)) })
+		open := func(p *Popup) image.Rectangle {
+			h.CloseAll()
+			h.Open(p)
+			w.Frame()
+			return p.Rect()
+		}
+		// To the right of a button in the window's top left corner, from the window's top.
+		small := &box{size: image.Pt(120, 90)}
+		anchor := image.Rect(0, 0, 52, 38)
+		if got, want := open(&Popup{At: anchor, Place: RightOf, Flush: true, Content: small.layout}), image.Rect(52, 0, 172, 90); got != want {
+			t.Errorf("%gx, flush at the top: %v, want %v", scale, got, want)
+		}
+		if got := open(&Popup{At: anchor, Place: RightOf, Content: small.layout}); got.Min.Y == 0 {
+			t.Errorf("%gx, a popup that isn't flush is at the window's top: %v", scale, got)
+		}
+		// Too high for the window: all of the window's height, over its anchor.
+		big := &box{size: image.Pt(120, 1000)}
+		got := open(&Popup{At: image.Rect(100, 0, 140, 38), Flush: true, Content: big.layout})
+		if want := image.Rect(100, 0, 220, 300); got != want || big.got.Max != window {
+			t.Errorf("%gx, a high flush popup: %v, want %v; it got %v", scale, got, want, big.got.Max)
+		}
+	}
+}
+
 func TestHostAsksForNoFramesWhenNothingChanges(t *testing.T) {
 	var h Host
 	p := &Popup{Place: Centered, Content: (&box{size: image.Pt(100, 100)}).layout}

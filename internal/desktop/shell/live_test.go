@@ -68,7 +68,8 @@ func (f *fakeData) setBars(bars []series.Candle) {
 const liveSymbol = "BINANCE:BTCUSDT"
 
 // liveShell is a shell whose chart of liveSymbol on 1h, of chart type typ ("" for candles), has loaded
-// bars, and the feed that Data gave it. Nothing is waiting to wake the window.
+// bars, and the feed that Data gave it. The data sources' answer has been shown, and nothing is waiting to
+// wake the window.
 func liveShell(t *testing.T, typ string, bars []series.Candle) (*testShell, *fakeFeed) {
 	t.Helper()
 	quiet(t)
@@ -80,6 +81,7 @@ func liveShell(t *testing.T, typ string, bars []series.Candle) (*testShell, *fak
 	ts.data.setBars(bars)
 	ts.load(liveSymbol, "1h", defaultBars)
 	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	waitForSources(t, ts)
 	feeds := ts.data.liveFeeds()
 	if len(feeds) == 0 || len(ts.chart.Data().Bars) != len(bars) {
 		t.Fatalf("%d feeds, %d bars on the chart", len(feeds), len(ts.chart.Data().Bars))
@@ -469,7 +471,8 @@ func TestPriceOfTheChartsSymbol(t *testing.T) {
 // The data sources' dot turns Up when the socket streams, and when a poll brings its first bars.
 func TestAFeedTurnsTheDotUp(t *testing.T) {
 	ts, f := liveShell(t, "", openBars)
-	down := func() { ts.header.sources.Store(&sourceStatus{sourcesDown, "down"}) }
+	set := func(st sourceStatus) { ts.header.sources, ts.header.hasSource = st, true }
+	down := func() { set(sourceStatus{sourcesDown, "down"}) }
 	down()
 	f.out(live.Update{State: live.Connecting})
 	ts.w.Frame()
@@ -493,7 +496,7 @@ func TestAFeedTurnsTheDotUp(t *testing.T) {
 		t.Fatal("the first poll didn't turn the dot Up")
 	}
 	// Sources that fail stay so: the feed working doesn't say they don't.
-	ts.header.sources.Store(&sourceStatus{sourcesFailing, "failing"})
+	set(sourceStatus{sourcesFailing, "failing"})
 	f.out(live.Update{State: live.Streaming})
 	ts.w.Frame()
 	if ts.header.status().level != sourcesFailing {

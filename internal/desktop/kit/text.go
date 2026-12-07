@@ -27,6 +27,8 @@ const (
 	Title                     // 15 sp, semi-bold
 	Emphasis                  // 13 sp, semi-bold
 	Roomy                     // 14 sp: TradingView's menus, top bar, fields, selects and list rows
+	Large                     // 16 sp: a symbol in symbol search's rows
+	Badge                     // 8 sp, bold: a pill with a word in capitals, such as a symbol's type
 
 	// The kit's own widgets draw with these.
 	heading // 20 sp, semi-bold: a dialog's title
@@ -53,6 +55,10 @@ func (th *Theme) face(st TextStyle) (font.Font, unit.Sp) {
 		f.Weight = font.SemiBold
 	case Roomy:
 		size = 14
+	case Large:
+		size = 16
+	case Badge:
+		f.Weight, size = font.Bold, 8
 	case heading:
 		f.Weight, size = font.SemiBold, 20
 	case lead:
@@ -84,6 +90,12 @@ func (th *Theme) shape(gtx layout.Context, s string, st TextStyle, maxWidth int)
 // It draws the glyphs of widget.Label in the same places. It doesn't use that because its text for screen
 // readers, which kittest finds labels by, has the bounds of the constraints and not of the text.
 func (th *Theme) Label(gtx layout.Context, s string, st TextStyle, col color.NRGBA) layout.Dimensions {
+	return th.Marked(gtx, s, st, col, 0, 0, col)
+}
+
+// Marked is Label with the runes from from to before to in mark, such as the part of a name that matches
+// what was searched for. A cut-off text's "…" is in col.
+func (th *Theme) Marked(gtx layout.Context, s string, st TextStyle, col color.NRGBA, from, to int, mark color.NRGBA) layout.Dimensions {
 	_, size := th.face(st)
 	height := lineBox(gtx, size)
 	maxWidth := gtx.Constraints.Max.X
@@ -91,20 +103,36 @@ func (th *Theme) Label(gtx layout.Context, s string, st TextStyle, col color.NRG
 
 	m := op.Record(gtx.Ops)
 	width, textHeight, base := 0, 0, 0
-	// The same glyphs in other paths give other pixels, so a long text is cut where widget.Label cuts it.
+	// The same glyphs in other paths give other pixels, so a long text is cut where widget.Label cuts it:
+	// a path ends after 32 glyphs, and where the mark starts or ends.
 	var buf [32]text.Glyph
 	path := buf[:0]
+	runes, marked := 0, false
+	paint := func() {
+		c := col
+		if marked {
+			c = mark
+		}
+		th.fillGlyphs(gtx.Ops, path, c)
+		path = path[:0]
+	}
 	for g, ok := th.Shaper.NextGlyph(); ok; g, ok = th.Shaper.NextGlyph() {
 		if textHeight == 0 {
 			textHeight, base = g.Ascent.Ceil()+g.Descent.Ceil(), g.Ascent.Ceil()
 		}
+		if in := runes >= from && runes < to && g.Flags&text.FlagTruncator == 0; in != marked {
+			paint()
+			marked = in
+		}
 		width = max(width, (g.X + g.Advance).Ceil())
+		if g.Flags&text.FlagClusterBreak != 0 {
+			runes += int(g.Runes)
+		}
 		if path = append(path, g); len(path) == cap(path) {
-			th.fillGlyphs(gtx.Ops, path, col)
-			path = path[:0]
+			paint()
 		}
 	}
-	th.fillGlyphs(gtx.Ops, path, col)
+	paint()
 	glyphs := m.Stop()
 
 	top := int(math.Round(float64(height-textHeight) / 2)) // half of what the line has over the text is above it
@@ -139,8 +167,62 @@ func (th *Theme) fillGlyphsAt(ops *op.Ops, gs []text.Glyph, y int, col color.NRG
 	if len(gs) == 0 {
 		return
 	}
-	defer op.Affine(f32.AffineId().Offset(f32.Pt(float32(gs[0].X)/64, float32(y)))).Push(ops).Pop()
+	th.paintGlyphs(ops, gs, f32.Pt(float32(gs[0].X)/64, float32(y)), col)
+}
+
+// paintGlyphs paints glyphs of one line of text as one path, the first one's origin at at.
+func (th *Theme) paintGlyphs(ops *op.Ops, gs []text.Glyph, at f32.Point, col color.NRGBA) {
+	defer op.Affine(f32.AffineId().Offset(at)).Push(ops).Pop()
 	paint.FillShape(ops, col, clip.Outline{Path: th.Shaper.Shape(gs)}.Op())
+}
+
+// Centred draws s at size in the theme's font of weight, broken between words into lines of at most
+// gtx.Constraints.Max.X, each line centred in a box as wide as the longest one. The lines are lineHeight
+// device pixels apart, with the text in the middle of each, for a size that none of the TextStyles has,
+// such as a message over the chart. The box is labelled with s for screen readers and kittest.
+func (th *Theme) Centred(gtx layout.Context, s string, size unit.Sp, weight font.Weight, lineHeight int, col color.NRGBA) layout.Dimensions {
+	f := th.Font
+	f.Weight = weight
+	th.Shaper.LayoutString(text.Parameters{
+		Font: f, PxPerEm: fixed.I(gtx.Sp(size)), MaxWidth: max(gtx.Constraints.Max.X, 1), Locale: gtx.Locale,
+	}, s)
+	type line struct {
+		glyphs       []text.Glyph
+		start, end   fixed.Int26_6 // the x of its first glyph, and where its last visible one ends
+		ascent, desc int
+	}
+	var lines []line
+	cur := line{}
+	for g, ok := th.Shaper.NextGlyph(); ok; g, ok = th.Shaper.NextGlyph() {
+		if len(cur.glyphs) == 0 {
+			cur.start, cur.ascent, cur.desc = g.X, g.Ascent.Ceil(), g.Descent.Ceil()
+		}
+		cur.glyphs = append(cur.glyphs, g)
+		// The space a line was broken at isn't part of its width.
+		if g.Bounds.Max.X > g.Bounds.Min.X {
+			cur.end = g.X + g.Advance
+		}
+		if g.Flags&text.FlagLineBreak != 0 {
+			lines, cur = append(lines, cur), line{}
+		}
+	}
+	if len(cur.glyphs) > 0 {
+		lines = append(lines, cur)
+	}
+	width := 0
+	for _, l := range lines {
+		width = max(width, (l.end - l.start).Ceil())
+	}
+	for i, l := range lines {
+		top := int(math.Round(float64(lineHeight-l.ascent-l.desc) / 2))
+		x := float32(width-(l.end-l.start).Ceil()) / 2
+		th.paintGlyphs(gtx.Ops, l.glyphs, f32.Pt(x, float32(i*lineHeight+top+l.ascent)), col)
+	}
+	box := image.Pt(width, len(lines)*lineHeight)
+	area := clip.Rect{Max: box}.Push(gtx.Ops)
+	semantic.LabelOp(s).Add(gtx.Ops)
+	area.Pop()
+	return layout.Dimensions{Size: box}
 }
 
 // Wrapped draws s on as many lines as it needs in gtx.Constraints.Max.X, broken between words, and at

@@ -83,6 +83,8 @@ type Shell struct {
 	// the chart area's dots and message go by it, so that a result that arrives during the frame doesn't
 	// show a message for a chart it hasn't reached yet.
 	loading bool
+	// msgButton is the button under the chart area's message, which opens symbol search.
+	msgButton kit.Button
 
 	live liveChart // live.go
 
@@ -139,6 +141,7 @@ func New(cfg Config) *Shell {
 	s.chart.Shortcuts = false
 	s.loads.Timeout, s.loads.Wake = loadTimeout, cfg.Wake
 	s.live.reloads.Timeout, s.live.reloads.Wake = loadTimeout, cfg.Wake
+	s.header.checks.Timeout, s.header.checks.Wake = sourcesTimeout, cfg.Wake
 	// Changes made elsewhere (a browser tab, the CLI) reach the window at its next frame.
 	s.unsubscribe = cfg.State.Subscribe(s.stateChanged)
 	s.initSearch()
@@ -154,6 +157,7 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	if s.dirty.Load() {
 		s.sync()
 	}
+	s.takeSources()
 	s.loading = s.loads.Pending() != ""
 	if s.applyLoad() {
 		s.loading = false
@@ -202,15 +206,18 @@ func (s *Shell) applyPinches() {
 	}
 }
 
-// Close cancels the load in flight, stops the chart's live feed and the chart's rebuild under way, stops
-// listening to the state and saves the preferences. It doesn't close the State: whoever made it does. Calling it again does nothing.
+// Close stops the chart's live feed, cancels the load, the sources check and the search in flight, stops
+// the chart's rebuild under way, stops listening to the state and saves the preferences. Everything that
+// asks Data stops here, the feed first, so that the caller can stop the server after. It doesn't close
+// the State: whoever made it does. Calling it again does nothing.
 func (s *Shell) Close() {
 	s.closeOnce.Do(func() {
 		s.unsubscribe()
-		s.loads.Stop()
 		s.stopFeed()
-		s.chart.Close()
+		s.loads.Stop()
+		s.header.checks.Stop()
 		s.search.runs.Stop()
+		s.chart.Close()
 		s.prefs.close()
 	})
 }

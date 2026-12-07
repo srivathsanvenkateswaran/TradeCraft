@@ -40,6 +40,10 @@ type TextField struct {
 	Width    unit.Dp // 0: as wide as the constraints
 	// Invalid draws the ring in the Down colour, with or without the focus, for a text that is no good.
 	Invalid bool
+	// Bare is a field that is part of a row that shows it, as tradingview.com's symbol search field is: no
+	// line and no ring with the focus, and its text from its left edge, where the caller puts it (after
+	// an icon). It keeps its Size's height and text.
+	Bare bool
 
 	editor widget.Editor
 	host   *Host  // the window's, as of the last Layout: it says which system's keys the field has
@@ -637,6 +641,9 @@ func (f *TextField) Layout(gtx layout.Context, th *Theme, fs *FocusSet) layout.D
 
 	look := f.look()
 	style, pad, radius := look.text, gtx.Dp(look.pad), gtx.Dp(look.radius)
+	if f.Bare {
+		pad = 0
+	}
 	size := image.Pt(gtx.Constraints.Max.X, gtx.Dp(look.height))
 	if f.Width > 0 {
 		size.X = max(gtx.Constraints.Min.X, min(gtx.Dp(f.Width), gtx.Constraints.Max.X))
@@ -649,6 +656,7 @@ func (f *TextField) Layout(gtx layout.Context, th *Theme, fs *FocusSet) layout.D
 	switch {
 	case f.Invalid:
 		ring(gtx.Ops, r, radius, r.Inset(gtx.Dp(focusRing)), radius-gtx.Dp(focusRing), th.Down)
+	case f.Bare:
 	case f.Focused(gtx):
 		ring(gtx.Ops, r, radius, r.Inset(gtx.Dp(focusRing)), radius-gtx.Dp(focusRing), th.Accent)
 	default:

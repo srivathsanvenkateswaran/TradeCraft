@@ -258,6 +258,7 @@ What is measured, on the reference Mac with the 50k × 1h fixture, and the bound
 | Panning candles at 1,280 bars, no indicators | build p99 at most 1.5 ms, frame p99 at most 8 ms, 59 fps or more, at most 250 MB |
 | Panning candles with EMA 21, an RSI pane and a MACD pane | build p99 at most 3.0 ms, frame p99 at most 8 ms, at most 250 MB |
 | Fully zoomed out, no indicators | at most 300 MB |
+| Shell idle for 10 s on a live symbol on 1D (BINANCE:BTCUSDT, network on), no indicators: the last bar is open, so the bar-close countdown asks for a frame a second | recorded, no bound: frames, CPU and footprint at 20 s and 30 s, in the table next to the fixture's idle run. The fixture's last bar is closed, so its run never shows this cost. PR 3's whole-branch review measured 172 to 192 MB and 20 to 30 ms of CPU per 10 s here, and the same for 1a's bare window (`-bare -symbol BINANCE:BTCUSDT -tf 1D`); measure that window beside it too |
 
 In CI, `TestShellOpBuildBudget` builds the shell's ops while panning (through `kittest`, no GPU) and fails over 3.0 ms p99 for candles alone and 6.0 ms with the three indicators, read from `TRADECRAFT_PERF_BUDGET` as the chart's test does; the `perf` job runs it.
 
@@ -265,7 +266,7 @@ In CI, `TestShellOpBuildBudget` builds the shell's ops while panning (through `k
 
 - [ ] **Step 1: Write the failing tests:** `TestShellFlag` (`-shell -fixture f` opens the shell and no server; `-shell` without `-fixture` is an error), `TestShellOpBuildBudget`, `TestMeasuredShellTouchesNothing` (after a `-shell -fixture` start and stop, the fake home is the only folder written to and no listener was opened).
 - [ ] **Step 2 to 4:** run (FAIL), implement, run (PASS).
-- [ ] **Step 5: Measure.** `perf.sh` gains a `shell` section with the five runs. It needs the Mac unlocked and quiet for about 10 minutes, so ask the owner for a time, as in 1a's Task 21. Record the table in `docs/desktop-perf.md`. A missed bound is reported with its number and investigated before the PR is opened; it is not a reason to change the bound.
+- [ ] **Step 5: Measure.** `perf.sh` gains a `shell` section with the six runs (the live idle run against a temp `-home` and `-port 0`, like the others never on the owner's data folder). It needs the Mac unlocked and quiet for about 10 minutes, so ask the owner for a time, as in 1a's Task 21. Record the table in `docs/desktop-perf.md`. A missed bound is reported with its number and investigated before the PR is opened; it is not a reason to change the bound.
 - [ ] **Step 6: Commit** `git commit -m "Measure the whole shell against the stage 1a limits and gate its op-build time in CI"`
 
 ---
@@ -321,7 +322,7 @@ Only the owner can do these: they need a person at a Mac and at a Windows machin
 
 **E. If the fixture was written by hand.** If Task 2's report says `browser-full.json` was written by hand, replace it: use the browser UI on a temp folder as Task 2's step 1 describes, copy the `state.json` in, and run `go test ./internal/state/`.
 
-**F. The go/no-go on Gio** (design). Its fallback, Qt, can't run in a browser, so a no here also sends the web version to two interfaces (parity design, "Stages"). Stage 1c has its own go/no-go for the browser after this one. The owner decides with these in hand: whether the `wasm` job stayed green through PRs 3 to 7; 1a's numbers and Task 51's table; the 1× text result from 1a's Task 22; and the effort of the widget kit against the chart engine. For the last, the controller's ledger gives, for 1a and for PRs 2 to 7 of 1b each, the number of tasks, the review rounds and the working days. Record the decision in the pull request.
+**F. The go/no-go on Gio** (design). Its fallback, Qt, can't run in a browser, so a no here also sends the web version to two interfaces (parity design, "Stages"). Stage 1c has its own go/no-go for the browser after this one. The owner decides with these in hand: whether the `wasm` job stayed green through PRs 3 to 7; 1a's numbers and Task 51's table, with the live idle run beside the fixture's (the cost of an open bar is the number a user sees); the 1× text result from 1a's Task 22; and the effort of the widget kit against the chart engine. For the last, the controller's ledger gives, for 1a and for PRs 2 to 7 of 1b each, the number of tasks, the review rounds and the working days. Record the decision in the pull request.
 
 - [ ] **Step 1:** The controller posts sections A to F as a checklist in PR 7's description and links the other six pull requests.
 - [ ] **Step 2:** The owner works through it; each reject becomes a fix task on the branch it belongs to.
