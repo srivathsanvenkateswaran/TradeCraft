@@ -160,7 +160,8 @@ func TestMenuPixels(t *testing.T) {
 	}
 }
 
-// A toast's left edge has its kind's colour, and a tooltip its fill.
+// A toast's left edge has its kind's colour, and a tooltip its fill. The edge's colour is exact across its
+// width: a light background mustn't show through it, as it did when the edge was cut by a path of the card.
 func TestToastAndTipPixels(t *testing.T) {
 	for _, tokens := range []theme.Tokens{theme.Dark, theme.Light} {
 		for _, scale := range []int{1, 2} {
@@ -188,7 +189,8 @@ func TestToastAndTipPixels(t *testing.T) {
 				want color.NRGBA
 			}{
 				{"an info toast's edge", 21, 40, th.Accent}, {"an error toast's edge", 21, 90, th.Down},
-				{"an alert toast's edge", 21, 140, alertColour}, {"a toast", 28, 24, th.Panel},
+				{"an alert toast's edge", 21, 140, alertColour}, {"an alert toast's edge, outside", 20, 140, alertColour},
+				{"an alert toast's edge, inside", 22, 140, alertColour}, {"a toast", 28, 24, th.Panel},
 				{"a tooltip", 253, 32, th.TooltipBg}, {"a tooltip's bottom", 253, 20 + 23, th.TooltipBg},
 			} {
 				if got := px(tc.x, tc.y); !sameColour(got, tc.want) {

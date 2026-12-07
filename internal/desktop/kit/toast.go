@@ -8,7 +8,6 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
-	"gioui.org/op/paint"
 	"gioui.org/unit"
 )
 
@@ -134,10 +133,12 @@ func (th *Theme) toastCard(gtx layout.Context, s string, kind ToastKind) layout.
 	case Alert:
 		col = alertColour
 	}
-	// The left edge follows the card's corners.
-	round := clip.UniformRRect(r, radius).Push(gtx.Ops)
-	paint.FillShape(gtx.Ops, col, clip.Rect{Max: image.Pt(edge, size.Y)}.Op())
-	round.Pop()
+	// The left edge is the card's left end, with its corners. Fill makes only the corners paths: clipped by
+	// a path of the whole card, Mesa left the straight part a little short of full, which shows as a tint of
+	// the background on a light one.
+	left := clip.Rect{Max: image.Pt(edge, size.Y)}.Push(gtx.Ops)
+	Fill(gtx, r, radius, col)
+	left.Pop()
 	at := op.Offset(image.Pt(edge+padX, line+padY)).Push(gtx.Ops)
 	content.Add(gtx.Ops)
 	at.Pop()
