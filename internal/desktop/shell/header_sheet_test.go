@@ -14,8 +14,9 @@ import (
 
 // TestHeaderSheets writes pictures of the header to put next to tradingview.com's, with -golden-local: in
 // both themes at 1× and 2×, the top left 640 × 330 dp of a 1280 × 800 window with the interval menu open
-// and a row under the pointer, with the main menu open, and (640 × 720 dp) with the chart-type menu open and
-// a row under the pointer, and the header of a window 300 dp wide, scrolled, with its arrows. They are for looking at and aren't compared with anything.
+// and a row under the pointer, with the main menu open, and (640 × 720 dp) with the chart-type menu open
+// and a row under the pointer, and the header of a window 300 dp wide, scrolled, with its arrows. They are
+// for looking at and aren't compared with anything.
 //
 //	GOLDEN_OUT=/tmp/out go test -tags golden ./internal/desktop/shell -run TestHeaderSheets -golden-local
 func TestHeaderSheets(t *testing.T) {

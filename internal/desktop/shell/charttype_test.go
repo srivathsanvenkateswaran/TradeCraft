@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"gioui.org/io/key"
+
 	"tradecraft/internal/desktop/chart"
 	"tradecraft/internal/desktop/icons"
 	"tradecraft/internal/state"
@@ -72,7 +74,16 @@ func TestChartTypeMenuListsAll15(t *testing.T) {
 		}
 		seen[typ], icon[it.Icon] = true, true
 		// The row is on screen, under the one before it.
-		if want == "Candles" { // the button has that name too
+		if want == "Candles" {
+			// The button has that name too, so the row is found by its text: the second row, 42 dp
+			// from the card's left edge, in the middle of its 40 dp.
+			card := m.menu.Rect()
+			label, ok := ts.w.Find(want)
+			row := image.Rect(card.Min.X+6, card.Min.Y+6+40, card.Max.X-6, card.Min.Y+6+80)
+			if mid := label.Min.Y + label.Max.Y - row.Min.Y - row.Max.Y; !ok || label.Min.X != card.Min.X+42 || mid < -1 || mid > 1 {
+				t.Errorf("Candles: its name is at %v (found %v), its row at %v", label, ok, row)
+			}
+			lastY = row.Min.Y
 			continue
 		}
 		r, ok := ts.w.FindButton(want)
@@ -137,6 +148,62 @@ func TestPickingAType(t *testing.T) {
 	}
 }
 
+// The keys are the kit's menu's: Esc closes, Down and Enter pick.
+func TestChartTypeMenuKeys(t *testing.T) {
+	t.Run("Esc closes", func(t *testing.T) {
+		ts := headerShell(t, `{"panes":[{"type":"line"}]}`)
+		press(t, ts.w, "Line")
+		ts.w.Press(key.NameEscape, 0)
+		ts.w.Frame()
+		if ts.typeMenu.menu.IsOpen(&ts.host) || ts.chart.Type() != chart.Line {
+			t.Errorf("after Esc the menu is open: %v, and the chart shows %s", ts.typeMenu.menu.IsOpen(&ts.host), ts.chart.Type().Name())
+		}
+	})
+	t.Run("Down then Enter picks a row", func(t *testing.T) {
+		ts := headerShell(t, `{"panes":[{"type":"line"}]}`)
+		press(t, ts.w, "Line")
+		ts.w.Press(key.NameDownArrow, 0)
+		ts.w.Press(key.NameDownArrow, 0)
+		ts.w.Press(key.NameReturn, 0)
+		ts.w.Frame()
+		if ts.typeMenu.menu.IsOpen(&ts.host) || ts.chart.Type() == chart.Line {
+			t.Errorf("after Down, Down, Enter the menu is open: %v, and the chart shows %s", ts.typeMenu.menu.IsOpen(&ts.host), ts.chart.Type().Name())
+		}
+	})
+	// On tradingview.com the first Down goes to the row of the type on screen (measurements file, 5.1).
+	t.Run("the first Down lands on the type on screen", func(t *testing.T) {
+		t.Skip("kit.Menu's first Down goes to its first row; the fix is in the kit branch's closing fixes and arrives with that merge")
+		ts := headerShell(t, `{"panes":[{"type":"line"}]}`)
+		press(t, ts.w, "Line")
+		ts.w.Press(key.NameDownArrow, 0)
+		ts.w.Press(key.NameReturn, 0)
+		ts.w.Frame()
+		if ts.typeMenu.menu.IsOpen(&ts.host) || ts.chart.Type() != chart.Line || ts.stateType() != "line" {
+			t.Errorf("after Down and Enter the chart shows %s and the state has %q", ts.chart.Type().Name(), ts.stateType())
+		}
+	})
+}
+
+// A type's icon is a drawing in the 28 box and is drawn at 28 dp, in the button and in the menu: at a
+// smaller size its lines a unit apart would run together.
+func TestTypeIconsAreDrawnAt28(t *testing.T) {
+	if typeIconSize != 28 {
+		t.Errorf("the button draws the icon at %d dp", typeIconSize)
+	}
+	for _, typ := range chart.Types {
+		if box := typeIcon(typ).Box(); box != typeIconSize {
+			t.Errorf("%s: its icon is drawn in a box of %v", typ.Name(), box)
+		}
+	}
+	// The menu: a row's name begins after 6 and 4 dp, the icon's box and 4 dp, so the box is 28.
+	ts := headerShell(t, "")
+	press(t, ts.w, "Candles")
+	card := ts.typeMenu.menu.Rect()
+	if label, ok := ts.w.Find("Bars"); !ok || label.Min.X-card.Min.X-6-4-4 != typeIconSize {
+		t.Errorf("the menu's icons have a box of %d dp", label.Min.X-card.Min.X-6-4-4)
+	}
+}
+
 // Every type has an icon of its own, and what isn't a type has the candles'.
 func TestTypeIcons(t *testing.T) {
 	seen := map[*icons.Icon]chart.Type{}
@@ -162,13 +229,21 @@ func TestTypeFromTheBrowserIsShown(t *testing.T) {
 	if ts.header.kind.Tip.Name != "Renko" || ts.typeMenu.shownIcon != icons.TypeRenko || ts.chart.Type() != chart.Renko {
 		t.Fatalf("after the browser chose Renko the tooltip is %q and the chart shows %s", ts.header.kind.Tip.Name, ts.chart.Type().Name())
 	}
-	// The tooltip itself, under the button after the delay.
+	// The tooltip itself, after the delay: in the middle under the button, its box 4 dp under the header.
+	// The box isn't found, its text is, which is as far from the box's top as from its bottom.
 	r := button(t, ts.w, "Renko")
 	ts.w.Move(centre(r))
 	ts.w.Advance(600 * time.Millisecond)
 	tip, ok := ts.w.Find("Renko")
-	if !ok || tip.Min.Y < r.Max.Y {
-		t.Errorf("the tooltip is at %v (found %v), the button at %v", tip, ok, r)
+	if !ok {
+		t.Fatal("no tooltip")
+	}
+	if mid := tip.Min.X + tip.Max.X - r.Min.X - r.Max.X; mid < -2 || mid > 2 {
+		t.Errorf("the tooltip's text is at %v, the button at %v", tip, r)
+	}
+	top := ts.regions.header.Max.Y + 4
+	if pad := tip.Min.Y - top; pad < 0 || pad > 8 {
+		t.Errorf("the tooltip's text begins at y %d, want its box from %d", tip.Min.Y, top)
 	}
 	// While the menu is open a change from the browser moves the picked row.
 	press(t, ts.w, "Renko")

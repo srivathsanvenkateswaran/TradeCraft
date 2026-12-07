@@ -54,7 +54,9 @@ var typeIcons = [len(chart.Types)]*icons.Icon{
 	chart.PointFigure:   icons.TypePnf,
 }
 
-// typeIcon is the icon of chart type t, in the 28 box.
+// typeIcon is the icon of chart type t, in the 28 box. It is drawn at 28 dp only (typeIconSize in the
+// button, the kit's rows with icons in the menu): a candle's solid body and Kagi's thick line are lines a
+// unit apart, which would run together at a smaller size.
 func typeIcon(t chart.Type) *icons.Icon {
 	if int(t) >= len(typeIcons) {
 		return icons.TypeCandles

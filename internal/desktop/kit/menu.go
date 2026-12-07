@@ -47,7 +47,7 @@ type Menu struct {
 	Flyout bool    // a toolbar's flyout: rows with icons, to the right of what it hangs from
 	MinW   unit.Dp // it is at least as wide
 	Ticks  bool    // room for a tick at the left of every row, also while none is Checked
-	Gap    unit.Dp // between the menu and what it hangs from, when it isn't the usual 4 dp
+	Gap    unit.Dp // between the menu and what it hangs from; 0 is the default, 4 dp
 
 	popup   Popup
 	host    *Host

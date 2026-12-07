@@ -90,8 +90,8 @@ func headerColoursOf(name string) headerColours {
 var amber = theme.Hex("#f7a600")
 
 // header is the top bar: the main menu's button, which stays at the left, and after it the symbol, the
-// intervals, the chart type and, at the right end, the data sources' dot. What comes in later stages isn't there and
-// leaves no gap.
+// intervals, the chart type and, at the right end, the data sources' dot. What comes in later stages
+// isn't there and leaves no gap.
 type header struct {
 	menu, symbol, more, dot kit.Area
 	kind                    kit.Area // the chart-type button (charttype.go)
