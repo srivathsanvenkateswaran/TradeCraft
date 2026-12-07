@@ -153,10 +153,10 @@ func (b *Button) colours(th *Theme) colours {
 			if hot {
 				c.fill = th.Hover
 			}
-		case b.Kind == Danger:
+		case b.Kind == Danger: // proposed (P): TradingView's danger button wasn't seen, see the measurements file
 			c.line, c.content = th.Down, th.Down
 			if hot {
-				c.fill, c.content = th.Down, color.NRGBA{R: 255, G: 255, B: 255, A: 255}
+				c.fill, c.content = th.Down, th.OnDanger
 			}
 		default: // TradingView's outlined button: it takes the main button's fill under the pointer
 			c.line, c.content = th.Strong, th.Strong
@@ -209,7 +209,9 @@ func (b *Button) colours(th *Theme) colours {
 	case Underlined:
 		// The label is the same on every tab. The line under the selected one is drawn by Layout.
 	}
-	if b.Disabled {
+	if b.Disabled && b.Kind == Primary {
+		c.fill, c.line, c.content = th.DisabledBg, th.DisabledBg, th.DisabledText
+	} else if b.Disabled {
 		if c.fill.A == 255 {
 			under = c.fill
 		}

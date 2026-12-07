@@ -872,7 +872,8 @@ func TestLinesAreSolidInBends(t *testing.T) {
 // rasterised. Next to black, one step of 255 is a far smaller part of a pixel than elsewhere: there a
 // renderer's stray coverage of a few thousandths, well away from a shape, is several steps, and more in one
 // large path than in the strips the chart draws. On macOS that is up to 3 steps of blue beside the chart's
-// own markers and lines, and up to 12 beside a line drawn as one path.
+// own markers, up to 10 beside its lines, and up to 12 beside a line drawn as one path. Each test has one
+// run on the dark theme itself with a bound for that.
 var offBlack = func() Theme {
 	tokens := theme.Dark
 	tokens.Bg = theme.Hex("#131722")
@@ -882,14 +883,26 @@ var offBlack = func() Theme {
 // The dots of a line with markers are in one path too and overlap when the bars are close. Inside them is
 // their colour and nothing else, outside them nothing.
 func TestMarkersAreSolidWhereTheyOverlap(t *testing.T) {
+	type run struct {
+		name  string
+		theme Theme
+		tol   uint8
+		z     zoom
+	}
+	// Once on the dark theme itself, where what a renderer leaves beside a shape may be 3 steps.
+	runs := []run{{"dark 2×", Dark, 3, zoom{2, 0}}}
 	for _, z := range append([]zoom{{1, 2}, {1.5, 4}, {2, 0.95}}, zooms...) {
-		t.Run(z.String(), func(t *testing.T) {
-			c := goldenChart(goldenCase{Type: LineMarkers, Theme: offBlack})
+		runs = append(runs, run{z.String(), offBlack, 2, z})
+	}
+	for _, r := range runs {
+		z, th, tol := r.z, r.theme, r.tol
+		t.Run(r.name, func(t *testing.T) {
+			c := goldenChart(goldenCase{Type: LineMarkers, Theme: th})
 			var ops op.Ops
 			size := z.layout(t, c, &ops, goldenSize)
 			f := &c.last
 			ops.Reset()
-			paint.FillShape(&ops, offBlack.Bg, clip.Rect{Max: size}.Op())
+			paint.FillShape(&ops, th.Bg, clip.Rect{Max: size}.Op())
 			c.drawMarkers(&ops, f)
 			img := goldentest.Render(t, &ops, size)
 
@@ -913,15 +926,15 @@ func TestMarkersAreSolidWhereTheyOverlap(t *testing.T) {
 			inside := 0
 			for y := range f.plot.Dy() {
 				for x := range f.plot.Dx() {
-					want := offBlack.Bg
+					want := th.Bg
 					switch kind := over.GrayAt(x, y).Y; {
 					case kind&in != 0:
-						want = offBlack.Accent
+						want = th.Accent
 						inside++
 					case kind&edge != 0:
 						continue
 					}
-					if got := img.RGBAAt(x, y); !near(got, color.RGBA{want.R, want.G, want.B, 255}, 2) {
+					if got := img.RGBAAt(x, y); !near(got, color.RGBA{want.R, want.G, want.B, 255}, tol) {
 						t.Fatalf("pixel (%d,%d) is %v, want %v", x, y, got, want)
 					}
 				}
@@ -1000,6 +1013,67 @@ func TestStripsDrawLikeOnePath(t *testing.T) {
 				t.Logf("all pixels are within %d", worst)
 			})
 		}
+	}
+	// Once on the dark theme itself, beside the line. On macOS about one pixel in 700 there has up to 10
+	// steps of blue from the strips, 3 px and more from the line, which the eye can't find on black. This
+	// is the bound that keeps it so: within 12, and fewer than one pixel in 200.
+	for _, typ := range []Type{Line, StepLine} {
+		t.Run(typ.ID()+" dark 2×", func(t *testing.T) {
+			c := goldenChart(goldenCase{Type: typ, Theme: Dark})
+			var ops op.Ops
+			size := zoom{2, 0}.layout(t, c, &ops, goldenSize)
+			f, b := &c.last, &c.batch
+			bands := solid(f.plot.Dy(), Dark.Accent)
+			var imgs [2]*image.RGBA
+			for i, fill := range []func(){
+				func() { fillPieces(&ops, f, b.pieces, float32(seriesLineWidth*f.ratio), bands) },
+				func() {
+					var p clip.Path
+					p.Begin(&ops)
+					for _, poly := range b.pieces {
+						addPolygon(&p, poly)
+					}
+					shape := clip.Outline{Path: p.End()}.Op().Push(&ops)
+					for _, band := range bands {
+						paintBand(&ops, 0, f.plot.Dx(), band)
+					}
+					shape.Pop()
+				},
+			} {
+				ops.Reset()
+				paint.FillShape(&ops, Dark.Bg, clip.Rect{Max: size}.Op())
+				fill()
+				imgs[i] = goldentest.Render(t, &ops, size)
+			}
+			bg := color.RGBA{Dark.Bg.R, Dark.Bg.G, Dark.Bg.B, 255}
+			away, onLine, stray := 0, 0, 0
+			for y := range f.plot.Dy() {
+				for x := range f.plot.Dx() {
+					// Beside the line is where nothing within 2 px is more than faintly coloured: the line's
+					// own antialiased edge isn't.
+					beside := true
+					for dy := -2; dy <= 2 && beside; dy++ {
+						for dx := -2; dx <= 2 && beside; dx++ {
+							beside = near(imgs[1].RGBAAt(x+dx, y+dy), bg, 16) || !image.Pt(x+dx, y+dy).In(imgs[1].Rect)
+						}
+					}
+					if !beside {
+						onLine++
+						continue
+					}
+					away++
+					if got := imgs[0].RGBAAt(x, y); got != bg {
+						if stray++; !near(got, bg, 12) {
+							t.Fatalf("pixel (%d,%d) beside the line is %v, in one path %v", x, y, got, imgs[1].RGBAAt(x, y))
+						}
+					}
+				}
+			}
+			t.Logf("%d of %d pixels beside the line aren't the background", stray, away)
+			if away < 100000 || onLine < 1000 || stray*200 > away {
+				t.Errorf("%d pixels beside the line, %d of them not the background, and %d on it", away, stray, onLine)
+			}
+		})
 	}
 }
 

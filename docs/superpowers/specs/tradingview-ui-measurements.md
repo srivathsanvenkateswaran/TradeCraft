@@ -37,6 +37,8 @@ The desktop app's tokens (`internal/desktop/theme`, `theme.Tokens`) and where ea
 | AccentSoft | the fill of a top-bar button that is on | `toolbar-button-background-active` | #e3effd | #132042 |
 | Up | a rising candle's body, the legend's values on a rising bar | `content-primary-success`; px | #089981 | #089981 |
 | Down | a falling candle's body | `content-primary-danger`; px | #f23645 | #f23645 |
+| OnDanger | the label of a danger button on its fill | `button-content-secondary-danger-hover`; not seen drawn | #ffffff | #ffffff |
+| Warning | warnings and alerts: the data-mode letter in the watchlist | `content-primary-warning`; computed style | #ff9800 | #ff9800 |
 | Hover | a top-bar button under the pointer, and pressed (the same); a menu row, a list row and a watchlist row under the pointer | `toolbar-button-background-hover`, `popup-element-background-hover`; computed style of `::before` | #f2f2f2 | #222222 |
 | Grid | the chart's grid lines, which are dotted, one pixel in four | px: a dot is #e9e9e9 / #181818 and a crossing #d5d5d5 / #2e2e2e, which is this colour once and twice over the background | rgba(34, 34, 34, 0.1) | rgba(242, 242, 242, 0.1) |
 | Input | a text field's fill: none, so the card shows | computed style (transparent); px | #ffffff | #101010 |
@@ -49,6 +51,8 @@ The desktop app's tokens (`internal/desktop/theme`, `theme.Tokens`) and where ea
 | ToggleOnText | the text and icon on that fill | `content-secondary-inverse`; computed style | #ffffff | #000000 |
 | PrimaryHover | a dialog's main button under the pointer (pressed, it is ToggleOnBg again); an outlined button while pressed (under the pointer, it is ToggleOnBg) | `container-fill-primary-neutral-bold`; computed style in the dark theme, the property's value in the light one | #464646 | #dbdbdb |
 | TabTrack | the 4 px line under a row of underlined tabs | px | #f2f2f2 | #464646 |
+| DisabledBg | the fill of a filled button that is disabled | `background-disabled`; not seen drawn | #ebebeb | #303030 |
+| DisabledText | its label | `text-disabled`; not seen drawn | #b8b8b8 | #555555 |
 | TooltipBg | a tooltip's body | `tooltip-bg`; px | #222222 | #303030 |
 | TooltipText | a tooltip's text | `common-tooltip-text` | #f2f2f2 | #f2f2f2 |
 | Scrim | the layer over the page behind symbol search and the Indicators dialog. Indicator settings, Go to and the change-interval box have none | `other-modal-background` | rgba(209, 209, 209, 0.3) | rgba(26, 26, 26, 0.4) |
@@ -59,10 +63,16 @@ The desktop app's tokens (`internal/desktop/theme`, `theme.Tokens`) and where ea
 | ShadowEdgeAlpha | the same shadow's layer `0 0 2px`: #dbdbdb / #000, as an alpha of black over the page | computed style | 0.14 | 1 |
 | VolumeUp | a volume bar under a rising candle: #92d2cc over white, #13534d over black | px | rgba(38, 166, 154, 0.5) | rgba(38, 166, 154, 0.5) |
 | VolumeDown | a volume bar under a falling candle: #f7a9a7 over white, #782a28 over black | px | rgba(239, 83, 80, 0.5) | rgba(239, 83, 80, 0.5) |
-| (scale lines) | between the plot and the price scale, and above the time scale: there are none | px | none | none |
-| (last-price label) | fill in the last candle's colour, white text | px | #089981 | #089981 |
 
-Not measured, and left as they were: a toast (the app keeps its card: Panel, Border, a 3 dp edge in Accent); the base line of a baseline chart and the fill of an area chart (Lightweight Charts' defaults); a disabled button; a danger button under the pointer (the stylesheet has `button-fill_border-secondary-danger-hover` #cc2f3c and `-active` #b22833, not seen drawn).
+Also by pixel, and not a colour of their own: there is no line between the plot and the price scale or above the time scale; the last-price label is filled in the last candle's colour (#089981 on a rising one) with white text.
+
+Proposed (P), for the owner to judge, because TradingView's wasn't seen:
+
+- A danger button: a line and a label in Down, and under the pointer and pressed a fill of Down with the label in OnDanger. The stylesheet's properties for one are `button-fill_border-secondary-danger-default` #f23645, `-hover` #cc2f3c and `-active` #b22833, with `button-content-secondary-danger-hover` #fff.
+- A toast: the card is Panel with a Border line and a 3 dp left edge in Accent, Down for an error and Warning for an alert.
+- A disabled button without a fill: its label at 40%.
+
+Not measured, and left as they were: the base line of a baseline chart and the fills of an area and a baseline chart (Lightweight Charts' defaults).
 
 A dialog's buttons, read in the dark theme with the pointer over them and with the mouse button held (computed style), and the properties their rules name (`.black.primary`, `.black.secondary` and their `:hover` and `:active`):
 
@@ -202,7 +212,7 @@ The neutral scale is grey without a blue cast (#000, #131313, #222, #303030, #46
 | Tooltip body | #303030, text #f2f2f2 | #222222, text #f2f2f2 | 13px/18px, padding 3px 8px, radius 2px, max-width 310px, 4 px "ear" pointing at the target | CSS, px |
 | Toast | not seen | not seen | | |
 
-Tooltip timing (beh, MutationObserver on the tooltip's class): the tooltip node is added hidden on `mouseover`, becomes visible **503 ms** later on a cold hover, and **at once** when the pointer moves straight from one tooltipped button to another. Opacity fades in over 0.15s linear. Position: centred under the button, 4 px below the 38 px top bar (button 188–226 → tooltip 143–270, y 42). Watchlist rows use a vertical variant (to the left of the row, two lines: name, then exchange · Real-time · Market open in green).
+Tooltip timing (beh, MutationObserver on the tooltip's class): the tooltip node is added hidden on `mouseover`, becomes visible **503 ms** later on a cold hover (515 ms in an earlier reading the same day; the app uses 500), and **at once** when the pointer moves straight from one tooltipped button to another. Opacity fades in over 0.15s linear. Position: centred under the button, 4 px below the 38 px top bar (button 188–226 → tooltip 143–270, y 42). Watchlist rows use a vertical variant (to the left of the row, two lines: name, then exchange · Real-time · Market open in green).
 
 ### 1.5 Controls
 
@@ -409,12 +419,12 @@ Menu 270.8 wide at x 284.8, same menu surface as §1.4, rows 40px tall (larger t
 |---|---|---|
 | Series row | x 60, y 46, 24px tall | CSS |
 | Logo | 18px circle before the title | px |
-| Title | "Apple Inc · 3M · NASDAQ", 400 16px; three buttons ("Change symbol", "Change interval", exchange), 12px padding between parts with a dot separator | CSS |
+| Title | "Apple Inc · 3M · NASDAQ", 400 16px, #dbdbdb / #000 by pixel (lighter than `text-primary` in the dark theme); three buttons ("Change symbol", "Change interval", exchange), 12px padding between parts with a dot separator | CSS |
 | Status pill "Open" | 13px, #42bda8 (dark) / #056656 (light) on a tinted fill | CSS, px |
 | Other badges | "Indicative data" (pink), "Get primary feed" (filled pink) | px |
-| OHLC | label ("O") 13px in text colour, value 13px in candle colour (#089981 / #f23645); groups about 6px apart; then change "+14.03 (+4.21%)" in the same colour | CSS |
+| OHLC | label ("O") 13px in the title's colour (#dbdbdb / #000, px), value 13px in candle colour (#089981 / #f23645); groups about 6px apart; then change "+14.03 (+4.21%)" in the same colour | CSS |
 | Buy / Sell boxes | 65.4×34, radius 6px, 1px border, 13px: Sell #f23645, Buy #2962ff, on pane colour; spread between them 10px/10px | CSS |
-| Indicator row ("Vol 2.06 B") | y 112, 24px; name 13px text colour, value #26a69a | CSS |
+| Indicator row ("Vol 2.06 B") | y 112, 24px; name 13px in the title's colour (px), value #26a69a | CSS, px |
 | Hover on a row's title | title box gets pane fill + 1px border (#303030 / #dbdbdb), radius 4 0 0 4; a 114×24 button group attaches to its right (radius 0 4 4 0) with Hide, Settings, Remove, More options, each 28×22 with an 18px icon | CSS, beh |
 | Series hover buttons | "Flag symbol" and "More options for Apple Inc", 28×24, shown on hover only | CSS |
 | Selected indicator | 1px outline #1848cc (dark) / #2962ff (light) around the row; plot shows selection points | px |
@@ -458,6 +468,7 @@ Menu 270.8 wide at x 284.8, same menu surface as §1.4, rows 40px tall (larger t
 |---|---|---|
 | Bar | y 861, 1034×39 incl. 1px top border (#ebebeb light, #222222 dark, px); content 38px | CSS |
 | Range buttons | 1D, 5D, 1M, 3M, 6M, YTD, 1Y, 5Y, All; 28–40 wide × 38, padding 0 6px, 14px; tooltips "1 day in 1 minute intervals" etc. | CSS |
+| Range → interval | 1D → 1m, 5D → 5m, 1M → 30m, 3M → 1h, 6M → 2h, YTD → 1D, 1Y → 1D, 5Y → 1W, All → 1M | beh |
 | Separator | 1×22 at y 870 | CSS |
 | Go to | 38×38 calendar icon, tooltip "Go to" | CSS |
 | Clock | "16:33:08 UTC", 14px/18px, 104 wide, tooltip "Timezone" | CSS |
@@ -471,7 +482,7 @@ Go-to dialog (beh): 302×565, radius 20px; title "Go to" 600 20px; tabs Date / C
 
 ## 10. Right-click menus
 
-All use the menu surface of §1.4. Rows 32px tall, full menu width (no side inset, radius 0), hover fill #222 / #f2f2f2 with text #c9c9c9 (dark). A 28px check/icon column starts at x+8 and the label at x+40. Shortcut hints 12px, #636363 / #9c9c9c, right-aligned. Separators 1px #303030 / #ebebeb with 6px margin above and below.
+All use the menu surface of §1.4. Rows 32px tall (plain text menus and selects in the app have 32 dp rows after these; the chart-type menu's rows with icons are 40px, §5), full menu width (no side inset, radius 0), hover fill #222 / #f2f2f2 with text #c9c9c9 (dark). A 28px check/icon column starts at x+8 and the label at x+40. Shortcut hints 12px, #636363 / #9c9c9c, right-aligned. Separators 1px #303030 / #ebebeb with 6px margin above and below.
 
 | Menu | Rows in order (separators as "—") | Width |
 |---|---|---|

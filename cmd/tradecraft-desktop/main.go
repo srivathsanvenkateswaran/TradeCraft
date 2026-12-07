@@ -515,7 +515,7 @@ func (u *ui) toolbar(gtx layout.Context) layout.Dimensions {
 	h := gtx.Dp(44)
 	size := image.Pt(gtx.Constraints.Max.X, h)
 	paint.FillShape(gtx.Ops, u.theme.Bg, clip.Rect{Max: size}.Op())
-	paint.FillShape(gtx.Ops, u.theme.Border, clip.Rect{Min: image.Pt(0, h-max(1, gtx.Dp(1))), Max: size}.Op())
+	paint.FillShape(gtx.Ops, u.theme.Tokens.Border, clip.Rect{Min: image.Pt(0, h-max(1, gtx.Dp(1))), Max: size}.Op())
 	x := gtx.Dp(10)
 	logo(gtx, image.Pt(x, (h-gtx.Dp(22))/2), gtx.Dp(22))
 	x += gtx.Dp(22) + gtx.Dp(10)
@@ -525,7 +525,7 @@ func (u *ui) toolbar(gtx layout.Context) layout.Dimensions {
 	}
 	x += u.label(gtx, tick, 13, u.theme.Text, font.SemiBold, image.Pt(x, (h-gtx.Dp(18))/2)).X + gtx.Dp(12)
 	if len(u.tfButtons) > 0 {
-		paint.FillShape(gtx.Ops, u.theme.Border, clip.Rect{Min: image.Pt(x, gtx.Dp(10)), Max: image.Pt(x+max(1, gtx.Dp(1)), h-gtx.Dp(10))}.Op())
+		paint.FillShape(gtx.Ops, u.theme.Tokens.Border, clip.Rect{Min: image.Pt(x, gtx.Dp(10)), Max: image.Pt(x+max(1, gtx.Dp(1)), h-gtx.Dp(10))}.Op())
 	}
 	x += gtx.Dp(6)
 	for i := range u.tfButtons {

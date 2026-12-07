@@ -3,7 +3,11 @@ package chart
 import (
 	"image/color"
 	"math"
+	"reflect"
 	"testing"
+
+	"tradecraft/internal/desktop/theme"
+	"tradecraft/internal/desktop/theme/themetest"
 )
 
 // Every translucent colour of both themes, drawn over the background in linear light as Gio does,
@@ -44,3 +48,30 @@ func TestTranslucentColoursMatchTheBrowser(t *testing.T) {
 		}
 	}
 }
+
+// Every row of the measurements file's "Colours" table is a token of the theme or a colour of the chart's
+// own, so a row can't outlive what it describes. The chart's own have their row's values, and each that
+// was measured on tradingview.com has a row.
+func TestTokensAreTheMeasuredOnes(t *testing.T) {
+	rows, names := themetest.Colours(t)
+	tokens := reflect.TypeOf(theme.Tokens{})
+	for _, name := range names {
+		if _, ok := tokens.FieldByName(name); ok {
+			continue // package theme's test compares these
+		}
+		if _, ok := reflect.TypeOf(Theme{}).FieldByName(name); !ok {
+			t.Errorf("the table's row %s is neither a token nor a colour of the chart", name)
+			continue
+		}
+		themetest.Check(t, "light "+name, reflect.ValueOf(Light).FieldByName(name).Interface(), rows[name].Light)
+		themetest.Check(t, "dark "+name, reflect.ValueOf(Dark).FieldByName(name).Interface(), rows[name].Dark)
+	}
+	for _, name := range measuredOnChart {
+		if _, ok := rows[name]; !ok {
+			t.Errorf("the table has no row %s", name)
+		}
+	}
+}
+
+// measuredOnChart are the chart's own colours that were read on tradingview.com.
+var measuredOnChart = []string{"VolumeUp", "VolumeDown"}

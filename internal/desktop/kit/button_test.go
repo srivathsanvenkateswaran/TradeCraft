@@ -443,7 +443,6 @@ func TestButtonSemantics(t *testing.T) {
 
 // What a button is drawn with, by its state.
 func TestButtonColours(t *testing.T) {
-	white := color.NRGBA{R: 255, G: 255, B: 255, A: 255}
 	for _, tokens := range []theme.Tokens{theme.Dark, theme.Light} {
 		th := NewTheme(tokens, shaper)
 		none := color.NRGBA{}
@@ -462,7 +461,7 @@ func TestButtonColours(t *testing.T) {
 			{"a select", Button{chevron: true}, colours{none, th.Border, th.Text}},
 			{"a select hovered", Button{chevron: true, hovered: true}, colours{th.Hover, th.Border, th.Text}},
 			{"Danger", Button{Kind: Danger}, colours{none, th.Down, th.Down}},
-			{"Danger hovered", Button{Kind: Danger, hovered: true}, colours{th.Down, th.Down, white}},
+			{"Danger hovered", Button{Kind: Danger, hovered: true}, colours{th.Down, th.Down, th.OnDanger}},
 			{"Primary", Button{Kind: Primary}, colours{th.ToggleOnBg, th.ToggleOnBg, th.ToggleOnText}},
 			{"Primary hovered", Button{Kind: Primary, hovered: true}, colours{th.PrimaryHover, th.PrimaryHover, th.ToggleOnText}},
 			{"Primary pressed", Button{Kind: Primary, hovered: true, pressed: true}, colours{th.ToggleOnBg, th.ToggleOnBg, th.ToggleOnText}},
@@ -491,9 +490,7 @@ func TestButtonColours(t *testing.T) {
 				none, theme.ForLinearBlend(theme.RGBA(th.Strong.R, th.Strong.G, th.Strong.B, 0.4), th.Bg),
 				theme.ForLinearBlend(theme.RGBA(th.Strong.R, th.Strong.G, th.Strong.B, 0.4), th.Bg),
 			}},
-			{"Primary disabled", Button{Kind: Primary, Disabled: true}, colours{
-				th.ToggleOnBg, th.ToggleOnBg, theme.ForLinearBlend(theme.RGBA(th.ToggleOnText.R, th.ToggleOnText.G, th.ToggleOnText.B, 0.4), th.ToggleOnBg),
-			}},
+			{"Primary disabled", Button{Kind: Primary, Disabled: true, hovered: true}, colours{th.DisabledBg, th.DisabledBg, th.DisabledText}},
 			{"Bar disabled", Button{Kind: Bar, Disabled: true, hovered: true}, colours{
 				none, none, theme.ForLinearBlend(theme.RGBA(th.Text.R, th.Text.G, th.Text.B, 0.4), th.Bg),
 			}},

@@ -10,11 +10,11 @@ import (
 )
 
 // Theme is the chart's colours: the app's tokens, which are TradingView's, and for what wasn't measured
-// there the values web/js/chart.js and Lightweight Charts' defaults fix for both themes.
+// there the values web/js/chart.js and Lightweight Charts' defaults fix for both themes. There is no
+// colour for a line between the plot and its scales: TradingView draws none.
 type Theme struct {
 	Tokens                                                 theme.Tokens
 	Bg, Text, Muted, Grid, Up, Down, Accent                color.NRGBA
-	Border                                                 color.NRGBA // between the plot and its scales. TradingView has no line there: the background's colour
 	Legend                                                 color.NRGBA // the legend's title and labels
 	Crosshair, CrosshairLabel                              color.NRGBA // the tokens'
 	BaseLine                                               color.NRGBA // #b2b5be in both themes (Lightweight Charts' default)
@@ -32,7 +32,6 @@ func ThemeFor(t theme.Tokens) Theme {
 	return Theme{
 		Tokens: t,
 		Bg:     t.Bg, Text: t.Text, Muted: t.Muted, Grid: t.Grid, Up: t.Up, Down: t.Down, Accent: t.Accent,
-		Border:         t.Bg,
 		Legend:         t.Legend,
 		Crosshair:      t.Crosshair,
 		CrosshairLabel: t.CrosshairLabel,

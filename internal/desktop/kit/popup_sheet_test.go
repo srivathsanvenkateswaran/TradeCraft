@@ -189,8 +189,8 @@ func TestToastAndTipPixels(t *testing.T) {
 				want color.NRGBA
 			}{
 				{"an info toast's edge", 21, 40, th.Accent}, {"an error toast's edge", 21, 90, th.Down},
-				{"an alert toast's edge", 21, 140, alertColour}, {"an alert toast's edge, outside", 20, 140, alertColour},
-				{"an alert toast's edge, inside", 22, 140, alertColour}, {"a toast", 28, 24, th.Panel},
+				{"an alert toast's edge", 21, 140, th.Warning}, {"an alert toast's edge, outside", 20, 140, th.Warning},
+				{"an alert toast's edge, inside", 22, 140, th.Warning}, {"a toast", 28, 24, th.Panel},
 				{"a tooltip", 253, 32, th.TooltipBg}, {"a tooltip's bottom", 253, 20 + 23, th.TooltipBg},
 			} {
 				if got := px(tc.x, tc.y); !sameColour(got, tc.want) {

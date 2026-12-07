@@ -26,6 +26,8 @@ type Tokens struct {
 	Accent     color.NRGBA // the focus ring, links, a bar button that is on
 	AccentSoft color.NRGBA // the fill of the selected one of a row of choices
 	Up, Down   color.NRGBA
+	OnDanger   color.NRGBA // a danger button's label on its fill of Down
+	Warning    color.NRGBA // an alert's edge
 	Hover      color.NRGBA // under the pointer: bar buttons, menu and list rows
 	Grid       color.NRGBA // the chart's grid lines
 	Input      color.NRGBA // a text field's fill
@@ -40,6 +42,8 @@ type Tokens struct {
 	ToggleOnBg, ToggleOnText color.NRGBA
 	PrimaryHover             color.NRGBA // the main button under the pointer, an outlined one while pressed
 	TabTrack                 color.NRGBA // the line under a row of underlined tabs
+
+	DisabledBg, DisabledText color.NRGBA // a filled button that is disabled
 
 	TooltipBg, TooltipText color.NRGBA
 
@@ -60,8 +64,9 @@ var (
 		Border: Hex("#303030"), Text: Hex("#b8b8b8"), Muted: Hex("#8c8c8c"), Strong: Hex("#ffffff"),
 		Accent: Hex("#2962ff"), AccentSoft: Hex("#132042"), Up: Hex("#089981"), Down: Hex("#f23645"),
 		Hover: Hex("#222222"), Grid: RGBA(242, 242, 242, 0.1), Input: Hex("#101010"), Scroll: Hex("#303030"),
-		Selection: Hex("#143a87"),
-		MenuBg:    Hex("#0e0e0e"), MenuEdge: Hex("#111111"), DialogEdge: Hex("#1d1d1d"),
+		Selection: Hex("#143a87"), OnDanger: Hex("#ffffff"), Warning: Hex("#ff9800"),
+		DisabledBg: Hex("#303030"), DisabledText: Hex("#555555"),
+		MenuBg: Hex("#0e0e0e"), MenuEdge: Hex("#111111"), DialogEdge: Hex("#1d1d1d"),
 		ToggleOnBg: Hex("#f2f2f2"), ToggleOnText: Hex("#000000"), PrimaryHover: Hex("#dbdbdb"), TabTrack: Hex("#464646"),
 		TooltipBg: Hex("#303030"), TooltipText: Hex("#f2f2f2"),
 		Scrim:  RGBA(26, 26, 26, 0.4),
@@ -73,8 +78,9 @@ var (
 		Border: Hex("#ebebeb"), Text: Hex("#000000"), Muted: Hex("#707070"), Strong: Hex("#000000"),
 		Accent: Hex("#2962ff"), AccentSoft: Hex("#e3effd"), Up: Hex("#089981"), Down: Hex("#f23645"),
 		Hover: Hex("#f2f2f2"), Grid: RGBA(34, 34, 34, 0.1), Input: Hex("#ffffff"), Scroll: Hex("#9c9c9c"),
-		Selection: Hex("#bbd9fb"),
-		MenuBg:    Hex("#ffffff"), MenuEdge: Hex("#ffffff"), DialogEdge: Hex("#ffffff"),
+		Selection: Hex("#bbd9fb"), OnDanger: Hex("#ffffff"), Warning: Hex("#ff9800"),
+		DisabledBg: Hex("#ebebeb"), DisabledText: Hex("#b8b8b8"),
+		MenuBg: Hex("#ffffff"), MenuEdge: Hex("#ffffff"), DialogEdge: Hex("#ffffff"),
 		ToggleOnBg: Hex("#222222"), ToggleOnText: Hex("#ffffff"), PrimaryHover: Hex("#464646"), TabTrack: Hex("#f2f2f2"),
 		TooltipBg: Hex("#222222"), TooltipText: Hex("#f2f2f2"),
 		Scrim:  RGBA(209, 209, 209, 0.3),

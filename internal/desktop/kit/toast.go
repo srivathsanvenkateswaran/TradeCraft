@@ -2,7 +2,6 @@ package kit
 
 import (
 	"image"
-	"image/color"
 	"time"
 
 	"gioui.org/layout"
@@ -31,9 +30,6 @@ const (
 	toastEdge     unit.Dp = 3 // the coloured left edge
 	toastRadius   unit.Dp = 6
 )
-
-// alertColour is .toast.alert's, in both themes.
-var alertColour = color.NRGBA{R: 0xf7, G: 0xa6, B: 0x00, A: 0xff}
 
 type toast struct {
 	text  string
@@ -135,7 +131,7 @@ func (th *Theme) toastCard(gtx layout.Context, s string, kind ToastKind) layout.
 	case Error:
 		col = th.Down
 	case Alert:
-		col = alertColour
+		col = th.Warning
 	}
 	// The left edge is the card's left end, with its corners. Fill makes only the corners paths: clipped by
 	// a path of the whole card, Mesa left the straight part a little short of full, which shows as a tint of

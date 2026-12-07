@@ -68,19 +68,75 @@ func TestShadowIsLikeTheBrowsers(t *testing.T) {
 }
 
 // Over the dark theme's black a shadow can't show. It still darkens what else is under it, such as a candle
-// beside a menu.
+// beside a menu: by its own alpha, blended in linear light as Gio does. A browser blends the encoded values
+// and is darker there.
 func TestDarkShadowDarkensWhatIsNotTheBackground(t *testing.T) {
 	th := NewTheme(theme.Dark, shaper)
-	size := image.Pt(100, 100)
+	decode := func(v uint8) float64 {
+		if x := float64(v) / 255; x > 0.04045 {
+			return math.Pow((x+0.055)/1.055, 2.4)
+		}
+		return float64(v) / 255 / 12.92
+	}
+	encode := func(l float64) int {
+		if l > 0.0031308 {
+			return int(math.Round(255 * (1.055*math.Pow(l, 1/2.4) - 0.055)))
+		}
+		return int(math.Round(255 * 12.92 * l))
+	}
+	// want is the fill's green d px outside the card's edge; down is 1 below the card.
+	want := func(d, down float64) int {
+		layer := func(alpha, blur, d float64) float64 { return alpha * math.Erfc(d/(blur/2)/math.Sqrt2) / 2 }
+		a1, a2 := layer(th.ShadowAlpha, shadowBlur, d-shadowDown*down), layer(th.ShadowEdgeAlpha, edgeBlur, d)
+		return encode(decode(th.Up.G) * (1 - a1) * (1 - a2))
+	}
+	card := image.Rect(60, 60, 180, 140)
+	size := image.Pt(240, 200)
 	gtx := testContext(size, 1)
 	paint.Fill(gtx.Ops, th.Up)
-	Shadow(gtx, th, image.Rect(30, 30, 70, 60), 6)
+	Shadow(gtx, th, card, 6)
 	img := goldentest.Render(t, gtx.Ops, size)
+	green := func(p image.Point) int { return int(img.RGBAAt(p.X, p.Y).G) }
 	if far := img.RGBAAt(5, 5); far != (color.RGBA{th.Up.R, th.Up.G, th.Up.B, 255}) {
 		t.Errorf("far from the card the fill is %v", far)
 	}
-	if near := int(img.RGBAAt(50, 61).G); near > int(th.Up.G)*3/4 { // a browser's is about a third: Gio blends in linear light
-		t.Errorf("2 px below the card the fill's green is %d of %d", near, th.Up.G)
+	nearer := map[string]int{} // a corner's green at the last distance
+	for _, i := range []int{0, 1, 2, 4, 6, 9, 12} {
+		d := float64(i) + 0.5
+		for _, c := range []struct {
+			where string
+			at    image.Point
+			want  int
+		}{
+			{"below", image.Pt(120, 140+i), want(d, 1)},
+			{"left", image.Pt(59-i, 100), want(d, 0)},
+			{"above", image.Pt(120, 59-i), want(d, -1)},
+		} {
+			// Within 4: a rectangle of the shadow has the alpha of its middle, and next to black a step
+			// of alpha is several of 255.
+			if got := green(c.at); max(got, c.want)-min(got, c.want) > 4 {
+				t.Errorf("%s, %d px out: %v is %d, want %d", c.where, i, c.at, got, c.want)
+			}
+		}
+		// Out from a corner the shadow is no darker than as far out from a side, and not lighter than the
+		// fill. It gets lighter on the way.
+		for _, c := range []struct {
+			where string
+			at    image.Point
+			side  int
+		}{
+			{"the top left corner", image.Pt(59-i, 59-i), want(d, -1)},
+			{"the bottom right corner", image.Pt(180+i, 140+i), want(d, 1)},
+		} {
+			got := green(c.at)
+			if got < c.side-4 || got > int(th.Up.G) {
+				t.Errorf("%s, %d px out: %v is %d, beside a side %d", c.where, i, c.at, got, c.side)
+			}
+			if got < nearer[c.where]-1 {
+				t.Errorf("%s, %d px out: %d is darker than %d nearer the card", c.where, i, got, nearer[c.where])
+			}
+			nearer[c.where] = got
+		}
 	}
 }
 

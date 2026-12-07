@@ -123,10 +123,8 @@ func TestCrossingLinesAreSolid(t *testing.T) {
 // cross's lines are in the icon's colour for as many pixels as the stroke is wide, and the pixels next
 // to them are the panel's.
 func TestStraightLinesAreSharp(t *testing.T) {
-	// Within 2: the light theme's line is black, and next to black a step of 255 is so little of a pixel
-	// that Mesa's full pixels of it are {2 2 2}.
-	near := func(a color.RGBA, b color.NRGBA) bool {
-		return max(a.R, b.R)-min(a.R, b.R) <= 2 && max(a.G, b.G)-min(a.G, b.G) <= 2 && max(a.B, b.B)-min(a.B, b.B) <= 2
+	near := func(a color.RGBA, b color.NRGBA, tol uint8) bool {
+		return max(a.R, b.R)-min(a.R, b.R) <= tol && max(a.G, b.G)-min(a.G, b.G) <= tol && max(a.B, b.B)-min(a.B, b.B) <= tol
 	}
 	for _, tokens := range []theme.Tokens{theme.Light, theme.Dark} {
 		for _, tc := range []struct {
@@ -143,11 +141,13 @@ func TestStraightLinesAreSharp(t *testing.T) {
 					return img.RGBAAt(4+i, 4+tc.px*3/8)
 				}
 				for i := tc.first - 2; i < tc.first+tc.wide+2; i++ {
-					want, what := tokens.Panel, "the panel"
+					want, what, tol := tokens.Panel, "the panel", uint8(1)
 					if i >= tc.first && i < tc.first+tc.wide {
-						want, what = tokens.Text, "the line"
+						// Within 2: the light theme's line is black, and next to black a step of 255 is so
+						// little of a pixel that Mesa's full pixels of it are {2 2 2}.
+						want, what, tol = tokens.Text, "the line", 2
 					}
-					if got := at(i); !near(got, want) {
+					if got := at(i); !near(got, want, tol) {
 						t.Errorf("%s at %d px, down %v: pixel %d is %v, want %s's %v", tokens.Name, tc.px, down, i, got, what, want)
 					}
 				}
