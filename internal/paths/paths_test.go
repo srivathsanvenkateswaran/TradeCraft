@@ -150,6 +150,28 @@ func TestRootMustExist(t *testing.T) {
 	}
 }
 
+// The error about a missing folder names what gave it: the caller's flag, or TRADECRAFT_ROOT.
+func TestRootErrorNamesTheFlag(t *testing.T) {
+	plain := t.TempDir()
+	missing := filepath.Join(plain, "missing")
+	for _, c := range []struct {
+		flag, root string
+		vars       map[string]string
+		want       string
+	}{
+		{"-home", missing, nil, "-home: "},
+		{"", missing, nil, "--root: "},
+		{"-home", "", map[string]string{"TRADECRAFT_ROOT": missing}, "TRADECRAFT_ROOT: "},
+	} {
+		e := env(filepath.Join(plain, "tradecraft"), plain, plain, c.vars)
+		e.RootFlag = c.flag
+		_, err := Resolve(c.root, e)
+		if err == nil || !strings.HasPrefix(err.Error(), c.want) {
+			t.Errorf("flag %q, root %q: the error is %v, want it to start with %q", c.flag, c.root, err, c.want)
+		}
+	}
+}
+
 func TestNoConfigDir(t *testing.T) {
 	plain := t.TempDir()
 	e := env(filepath.Join(plain, "tradecraft"), plain, "", nil)

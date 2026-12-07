@@ -355,3 +355,12 @@ func TestAPanicStopsTheAppFirst(t *testing.T) {
 	}
 	w.Release()
 }
+
+// A -home that isn't a folder is named as -home in the error, the flag that was given. Nothing opens.
+func TestAMissingHomeNamesTheFlag(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing")
+	err := runShell(&options{home: missing})
+	if err == nil || !strings.HasPrefix(err.Error(), "-home: ") || !strings.Contains(err.Error(), missing) {
+		t.Errorf("runShell with a missing -home: %v", err)
+	}
+}

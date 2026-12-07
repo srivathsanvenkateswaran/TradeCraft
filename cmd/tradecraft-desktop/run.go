@@ -41,7 +41,9 @@ const host = "127.0.0.1"
 // on a folder that a headless server writes shows a window that says so. Otherwise it returns only an error
 // from before the window opens: the window's goroutine ends the process.
 func runShell(o *options) error {
-	home, err := paths.Resolve(o.home, paths.OS())
+	env := paths.OS()
+	env.RootFlag = "-home"
+	home, err := paths.Resolve(o.home, env)
 	if err != nil {
 		return err
 	}
