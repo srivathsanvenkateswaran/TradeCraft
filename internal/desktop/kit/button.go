@@ -340,9 +340,11 @@ func (b *Button) Clicked(gtx layout.Context) bool {
 // Hovered is whether the pointer is over the button, which isn't disabled.
 func (b *Button) Hovered() bool { return b.hovered && !b.Disabled }
 
-// Layout draws the button. It is as wide as its icon and label with the kind's padding, or as wide as the
-// constraints say, with the label cut off or the content in the middle. Its height is the kind's.
-func (b *Button) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
+// read, reach and ring are what Button.Layout and Area.Layout share: everything of a button but its
+// picture.
+
+// read reads the button's events at the start of a Layout and tells the host about its tooltip.
+func (b *Button) read(gtx layout.Context, th *Theme) {
 	// A click that is found here wasn't there for a Clicked before this Layout: that of a caller who asks
 	// with a context without events, or after Layout. It hears of it in the next frame.
 	if was := b.clicks; gtx.Enabled() {
@@ -358,10 +360,59 @@ func (b *Button) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
 		}
 		// A button whose menu is open says nothing about itself.
 		if b.hovered && !b.Open && !b.Tip.IsZero() {
-			th.Host.Hover(gtx, b, b.Tip)
+			th.Host.hover(gtx, b, nil, b.Tip)
 		}
 	}
 	b.keyed = false
+}
+
+// reach makes size at the origin the button's area: what screen readers are told about it, its handler
+// and the pointer's cursor over it. The caller draws the button in the area and pops it.
+func (b *Button) reach(gtx layout.Context, size image.Point) clip.Stack {
+	b.size = size
+	area := clip.Rect{Max: size}.Push(gtx.Ops)
+	semantic.Button.Add(gtx.Ops)
+	semantic.EnabledOp(!b.Disabled && gtx.Enabled()).Add(gtx.Ops)
+	semantic.SelectedOp(b.On).Add(gtx.Ops)
+	switch {
+	case b.Label != "":
+		semantic.DescriptionOp(b.Label).Add(gtx.Ops)
+	case b.Tip.Name != "":
+		semantic.DescriptionOp(b.Tip.Name).Add(gtx.Ops)
+	}
+	switch {
+	case !gtx.Enabled():
+		// No handler: one that is there without having asked for events isn't told that the pointer is
+		// over it, also not when it asks again. So a button under a dialog would be dead after it.
+	case b.Disabled:
+		// It takes the presses, as a browser's does, so that they don't reach what is under it. It has
+		// another tag for the reason above, and its own area: Gio leaves an area out of what it tells
+		// screen readers when its handler asks for no presses.
+		inner := clip.Rect{Max: size}.Push(gtx.Ops)
+		event.Op(gtx.Ops, &b.dead)
+		inner.Pop()
+	default:
+		event.Op(gtx.Ops, b)
+		pointer.CursorPointer.Add(gtx.Ops)
+	}
+	return area
+}
+
+// ring draws the ring of a button that has the keyboard's focus, inside its edge, with corners of
+// radius device pixels.
+func (b *Button) ring(gtx layout.Context, th *Theme, radius int) {
+	if !b.focused {
+		return
+	}
+	r := image.Rectangle{Max: b.size}
+	width := gtx.Dp(focusRing)
+	ring(gtx.Ops, r, radius, r.Inset(width), radius-width, th.Accent)
+}
+
+// Layout draws the button. It is as wide as its icon and label with the kind's padding, or as wide as the
+// constraints say, with the label cut off or the content in the middle. Its height is the kind's.
+func (b *Button) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
+	b.read(gtx, th)
 	m := b.metrics()
 	c := b.colours(th)
 
@@ -416,33 +467,7 @@ func (b *Button) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
 	}
 	size := image.Pt(max(content+padLeft+padRight, gtx.Dp(m.minWidth), gtx.Constraints.Min.X), gtx.Dp(m.height))
 	size.X = min(size.X, max(gtx.Constraints.Max.X, 0))
-	b.size = size
-
-	area := clip.Rect{Max: size}.Push(gtx.Ops)
-	semantic.Button.Add(gtx.Ops)
-	semantic.EnabledOp(!b.Disabled && gtx.Enabled()).Add(gtx.Ops)
-	semantic.SelectedOp(b.On).Add(gtx.Ops)
-	switch {
-	case b.Label != "":
-		semantic.DescriptionOp(b.Label).Add(gtx.Ops)
-	case b.Tip.Name != "":
-		semantic.DescriptionOp(b.Tip.Name).Add(gtx.Ops)
-	}
-	switch {
-	case !gtx.Enabled():
-		// No handler: one that is there without having asked for events isn't told that the pointer is
-		// over it, also not when it asks again. So a button under a dialog would be dead after it.
-	case b.Disabled:
-		// It takes the presses, as a browser's does, so that they don't reach what is under it. It has
-		// another tag for the reason above, and its own area: Gio leaves an area out of what it tells
-		// screen readers when its handler asks for no presses.
-		inner := clip.Rect{Max: size}.Push(gtx.Ops)
-		event.Op(gtx.Ops, &b.dead)
-		inner.Pop()
-	default:
-		event.Op(gtx.Ops, b)
-		pointer.CursorPointer.Add(gtx.Ops)
-	}
+	area := b.reach(gtx, size)
 	r := image.Rectangle{Max: size}
 	radius := gtx.Dp(m.radius)
 	if b.Kind == Underlined {
@@ -457,10 +482,7 @@ func (b *Button) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
 	if c.line.A != 0 && c.line != c.fill {
 		Border(gtx, r, radius, c.line)
 	}
-	if b.focused {
-		width := gtx.Dp(focusRing)
-		ring(gtx.Ops, r, radius, r.Inset(width), radius-width, th.Accent)
-	}
+	b.ring(gtx, th, radius)
 	// The content is in the middle of what the paddings leave, which is the button's middle when they are
 	// the same.
 	x := max(padLeft+(size.X-padLeft-padRight-content)/2, 0)
