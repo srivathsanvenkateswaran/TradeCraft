@@ -35,7 +35,7 @@ jobs:
       - run: go test -race ./internal/desktop/shell/... ./internal/desktop/loader/...
       - name: Check that the packages that don't draw don't import Gio
         run: |
-          deps=$(go list -deps ./internal/paths ./internal/state ./internal/filelock ./internal/instance ./internal/series ./internal/desktop/chart/scale ./internal/desktop/chart/dash ./internal/desktop/theme ./internal/desktop/chart/fixture)
+          deps=$(go list -deps ./internal/paths ./internal/state ./internal/filelock ./internal/instance ./internal/series ./internal/desktop/chart/scale ./internal/desktop/chart/dash ./internal/desktop/theme ./internal/desktop/chart/fixture ./internal/desktop/watch)
           test -z "$(echo "$deps" | grep '^gioui.org')"
 
   # The packages that find, read and write the data folder, and the two programs around them. They
