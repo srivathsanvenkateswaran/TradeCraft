@@ -45,7 +45,7 @@ func noPrices(n int) []series.Candle {
 
 func TestStatus(t *testing.T) {
 	if s := New(shaper, Dark).Status(); s != NoData {
-		t.Fatalf("before a layout: %d, want NoData", s)
+		t.Fatalf("before a layout: %v, want NoData", s)
 	}
 	data := func(typ Type, bars []series.Candle) func(c *Chart) {
 		return func(c *Chart) {
@@ -81,12 +81,12 @@ func TestStatus(t *testing.T) {
 		}
 		layoutIn(c, &r, &ops, gtx)
 		if got := c.Status(); got != tc.want {
-			t.Errorf("%s: %d, want %d", tc.name, got, tc.want)
+			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
 		}
 		// A frame that is kept from the last one keeps its status.
 		layoutIn(c, &r, &ops, gtx)
 		if got := c.Status(); got != tc.want {
-			t.Errorf("%s, the next frame: %d, want %d", tc.name, got, tc.want)
+			t.Errorf("%s, the next frame: %v, want %v", tc.name, got, tc.want)
 		}
 	}
 
@@ -111,11 +111,19 @@ func TestStatus(t *testing.T) {
 	} {
 		tc.set()
 		if c.Status() == tc.want {
-			t.Fatalf("the status is %d before the layout", tc.want)
+			t.Fatalf("the status is %v before the layout", tc.want)
 		}
 		layoutFrame(c, &r, &ops)
 		if c.Status() != tc.want {
-			t.Fatalf("%d, want %d", c.Status(), tc.want)
+			t.Fatalf("%v, want %v", c.Status(), tc.want)
+		}
+	}
+}
+
+func TestStatusString(t *testing.T) {
+	for s, want := range map[Status]string{Ready: "Ready", NothingToShow: "NothingToShow", TooSmall: "TooSmall", TooSmall + 1: "Status(6)"} {
+		if got := s.String(); got != want {
+			t.Errorf("%d: %q, want %q", uint8(s), got, want)
 		}
 	}
 }
@@ -143,12 +151,13 @@ func TestLegendTitleShowsWithoutPrices(t *testing.T) {
 	var ops op.Ops
 	layoutFrame(c, &r, &ops)
 	if c.Status() != Ready || !showsText(c, &ops, title, 13, font.SemiBold) {
-		t.Fatalf("with prices: status %d, no title", c.Status())
+		t.Fatalf("with prices: status %v, no title", c.Status())
 	}
+	priced := c.last
 	c.SetSeries(&Data{Symbol: "TEST:X", Tf: "1h", Provider: "test", Bars: noPrices(500)})
 	layoutFrame(c, &r, &ops)
 	if c.Status() != NoPrices {
-		t.Fatalf("status %d", c.Status())
+		t.Fatalf("status %v", c.Status())
 	}
 	if !showsText(c, &ops, title, 13, font.SemiBold) {
 		t.Fatal("no title without prices")
@@ -156,8 +165,9 @@ func TestLegendTitleShowsWithoutPrices(t *testing.T) {
 	if showsText(c, &ops, "—", 12, c.Theme.SmallWeight) {
 		t.Fatal("the price row is drawn too")
 	}
-	// The title is where it is with prices: inside the plot, which is the whole chart but the axes.
-	if f := &c.last; f.plot.Empty() || f.legendArea().Empty() {
-		t.Fatalf("plot %v, legend area %v", f.plot, f.legendArea())
+	// The title is where it is with prices: the legend draws its rows at the same offset from the chart's
+	// corner at the same scale, and cuts them off at the same area.
+	if f := &c.last; f.ratio != priced.ratio || f.legendArea() != priced.legendArea() || f.legendArea().Empty() {
+		t.Fatalf("ratio %v, legend area %v; with prices %v, %v", f.ratio, f.legendArea(), priced.ratio, priced.legendArea())
 	}
 }

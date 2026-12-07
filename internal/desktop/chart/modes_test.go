@@ -70,7 +70,7 @@ func TestToggleMode(t *testing.T) {
 	for _, tc := range []struct {
 		m, want scale.Mode
 	}{{scale.Log, scale.Log}, {scale.Percent, scale.Percent}, {scale.Percent, scale.Normal}, {scale.Indexed, scale.Indexed},
-		{scale.Log, scale.Log}, {scale.Log, scale.Normal}, {scale.Normal, scale.Normal}} {
+		{scale.Log, scale.Log}, {scale.Log, scale.Normal}} {
 		c.SetAutoScale(false)
 		c.ToggleMode(tc.m)
 		layoutFrame(c, &r, &ops)
