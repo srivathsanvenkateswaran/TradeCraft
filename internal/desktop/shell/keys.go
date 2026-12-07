@@ -111,6 +111,8 @@ func (s *Shell) keyFilters() []event.Filter {
 	}
 	// "^" opens symbol search as a letter does, for Yahoo's indices (^FTSE). AppKit and browsers name the
 	// key "^", with Shift on a U.S. layout; Windows names it "6" with Shift, which the digits' filter reads.
+	// key() takes Windows' Shift+6 for "^" on every layout: Gio doesn't say which one is in use, so on a
+	// layout where Shift+6 is another character it opens symbol search with "^" too.
 	if s.keys.letter != nil {
 		fs = append(fs, key.Filter{Name: "^", Optional: key.ModShift})
 	}
@@ -132,7 +134,12 @@ func (s *Shell) key(e key.Event) {
 	// As every other key does on TradingView. The kit's widgets hide the tooltip for the keys they read;
 	// the host can't see those that the shell reads.
 	s.host.HideTip()
+	// A frame whose letters or digits have gone to a handler is typing: a shortcut in it is a key pressed
+	// with the burst, not a command. ⌥L in the burst that opens symbol search doesn't switch the scale.
 	for _, b := range bindings {
+		if s.keys.typedTo != nil {
+			break
+		}
 		if key.Name(b.Keys.Key) == e.Name && b.Keys.Mods == e.Modifiers && (b.Web || !s.cfg.Web) {
 			if e.Name != s.keys.held {
 				s.keys.held = e.Name

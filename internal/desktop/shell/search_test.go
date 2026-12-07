@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"errors"
 	"image"
 	"slices"
 	"strings"
@@ -360,7 +361,11 @@ func TestALetterOpensSearch(t *testing.T) {
 	}
 	// At once, without the pause.
 	for ts.search.runs.Pending() != "" {
-		<-ts.data.woke
+		select {
+		case <-ts.data.woke:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the search for E didn't wake the window")
+		}
 	}
 	ts.w.Frame()
 	if got := ts.searches(); !slices.Equal(got, []string{"E"}) {
@@ -404,19 +409,26 @@ func TestCaretOpensSearch(t *testing.T) {
 
 // keystrokes is what a window gets for letters typed faster than it draws, in a system's order: on macOS
 // AppKit's insertText comes before the key's press (Gio's keyDown), on Windows WM_KEYDOWN before WM_CHAR.
-// The text of a key is small and its name a capital. from is where the window's own editor state has its
-// caret while no field has the keyboard.
+// The text of a key is small and its name a capital. A shifted key is named as each system names it: "!" is
+// "!" with Shift on macOS (charactersIgnoringModifiers keeps Shift) and "1" with Shift on Windows (the
+// virtual key). from is where the window's own editor state has its caret while no field has the keyboard.
 func keystrokes(mac bool, from int, letters string) []event.Event {
 	var evs []event.Event
 	at := from
 	for _, r := range letters {
-		name := key.Name(strings.ToUpper(string(r)))
+		name, mods := key.Name(strings.ToUpper(string(r))), key.Modifiers(0)
+		if r == '!' {
+			mods = key.ModShift
+			if !mac {
+				name = "1"
+			}
+		}
 		edit := []event.Event{
 			key.EditEvent{Range: key.Range{Start: at, End: at}, Text: string(r)},
 			key.SnippetEvent{Start: 0, End: at + 1},
 			key.SelectionEvent{Start: at + 1, End: at + 1},
 		}
-		press := key.Event{Name: name, State: key.Press}
+		press := key.Event{Name: name, Modifiers: mods, State: key.Press}
 		if mac {
 			evs = append(evs, edit...)
 			evs = append(evs, press)
@@ -424,7 +436,7 @@ func keystrokes(mac bool, from int, letters string) []event.Event {
 			evs = append(evs, press)
 			evs = append(evs, edit...)
 		}
-		evs = append(evs, key.Event{Name: name, State: key.Release})
+		evs = append(evs, key.Event{Name: name, Modifiers: mods, State: key.Release})
 		at++
 	}
 	return evs
@@ -432,7 +444,11 @@ func keystrokes(mac bool, from int, letters string) []event.Event {
 
 // Review Focus 3: the first letter opens symbol search, and those typed before the field has the keyboard
 // land in it, none lost or doubled, and none is taken as a shortcut: a digit among them doesn't open the
-// change-interval box.
+// change-interval box, and ⌥L among them doesn't switch the scale.
+//
+// Not covered: punctuation in the frame that opens the dialog. The shell reads letters, digits and "^"
+// only, so "!" typed in that frame is lost on macOS (its text comes before any field has the keyboard),
+// and on Windows Shift+1 goes in as "1". Here "!" comes after the field has the keyboard.
 func TestTypingFastKeepsEveryLetter(t *testing.T) {
 	tf := ""
 	check := func(t *testing.T, what string, ts *testShell, want string) {
@@ -453,6 +469,12 @@ func TestTypingFastKeepsEveryLetter(t *testing.T) {
 	check(t, "E, T, H", ts, "ETH")
 	ts.w.Type("USDT")
 	check(t, "then USDT", ts, "ETHUSDT")
+
+	// ⌥L pressed with the burst is part of it, not a command.
+	ts = searchShell(t, image.Pt(1280, 800), 1, nil)
+	ts.w.Send(key.Event{Name: "E", State: key.Press}, key.Event{Name: "L", Modifiers: key.ModAlt, State: key.Press},
+		key.Event{Name: "T", State: key.Press})
+	check(t, "E, ⌥L, T", ts, "ET")
 
 	// As macOS and Windows deliver them, with their text, and a digit among them.
 	for _, mac := range []bool{true, false} {
@@ -532,5 +554,91 @@ func TestSearchSizes(t *testing.T) {
 	ts.w.Frame()
 	if r, ok := ts.w.Find(searchPlaceholder); !ok || r.Min.X != 272 {
 		t.Errorf("the placeholder is at %v (found %v), want x 272", r, ok)
+	}
+}
+
+// However the dialog closes, the search in flight is cancelled and nothing waits for its pause.
+func TestClosingStopsTheSearch(t *testing.T) {
+	for _, how := range []string{"click outside", "Esc", "pick"} {
+		ts := searchShell(t, image.Pt(1280, 800), 1, map[string][]Symbol{"ETH": ethResults})
+		ts.openTyped(t, "eth")
+		cancelled := make(chan error, 1)
+		ts.data.mu.Lock()
+		ts.data.search = func(ctx context.Context, q string) ([]Symbol, error) {
+			<-ctx.Done()
+			cancelled <- ctx.Err()
+			return nil, ctx.Err()
+		}
+		ts.data.mu.Unlock()
+		ts.w.Type("u")
+		ts.w.Advance(searchPause) // the search for ETHU starts, and blocks
+		if ts.search.runs.Pending() != "ETHU" {
+			t.Fatalf("%s: no search in flight: %q", how, ts.search.runs.Pending())
+		}
+		switch how {
+		case "click outside":
+			ts.w.Click(100, 600)
+		case "Esc":
+			ts.w.Press(key.NameEscape, 0)
+		case "pick":
+			ts.w.Click(centre(ts.rowAt(0, 1)))
+		}
+		if ts.searchOpen() {
+			t.Fatalf("%s: the dialog is open", how)
+		}
+		select {
+		case err := <-cancelled:
+			if err == nil {
+				t.Errorf("%s: the search ended without its context's error", how)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s: the search in flight wasn't cancelled", how)
+		}
+		if ts.search.runs.Pending() != "" || !ts.search.due.IsZero() || ts.search.now {
+			t.Errorf("%s: a search is left: pending %q, due %v, now %v", how, ts.search.runs.Pending(), ts.search.due, ts.search.now)
+		}
+	}
+	// Typed and closed before the pause has passed: nothing is searched for.
+	ts := searchShell(t, image.Pt(1280, 800), 1, nil)
+	ts.openSearch("Symbol search", "", nil)
+	ts.w.Frame()
+	ts.w.Type("x")
+	ts.w.Click(100, 600)
+	ts.w.Advance(time.Second)
+	if got := ts.searches(); len(got) > 0 {
+		t.Errorf("searched for %q after the dialog closed", got)
+	}
+}
+
+// A row written into the field by an arrow isn't searched for, and neither is what was typed before it,
+// whose pause hadn't passed: the highlight stays.
+func TestAnArrowDropsTheSearchThatWaits(t *testing.T) {
+	ts := searchShell(t, image.Pt(1280, 800), 1, map[string][]Symbol{"ETH": ethResults})
+	ts.openTyped(t, "eth")
+	before := ts.searches()
+	ts.w.Type("x") // ETHX waits for the pause
+	ts.w.Press(key.NameDownArrow, 0)
+	ts.w.Advance(time.Second)
+	if got := ts.searches(); !slices.Equal(got, before) {
+		t.Errorf("searched for %q after the arrow", got[len(before):])
+	}
+	if ts.search.list.Selected != 0 || ts.search.field.Text() != "BINANCE:ETHUSDT" {
+		t.Errorf("row %d is highlighted and the field has %q", ts.search.list.Selected, ts.search.field.Text())
+	}
+}
+
+// A search that fails is logged, and the dialog offers the typed text as when nothing matches.
+func TestAFailedSearchIsLogged(t *testing.T) {
+	logged := quiet(t)
+	ts := searchShell(t, image.Pt(1280, 800), 1, nil)
+	ts.data.mu.Lock()
+	ts.data.search = func(context.Context, string) ([]Symbol, error) { return nil, errors.New("no network") }
+	ts.data.mu.Unlock()
+	ts.openTyped(t, "eth")
+	if !slices.ContainsFunc(*logged, func(l string) bool { return strings.Contains(l, `"ETH"`) && strings.Contains(l, "no network") }) {
+		t.Errorf("the failure isn't logged: %q", *logged)
+	}
+	if _, ok := ts.w.Find("Open ETH"); !ok {
+		t.Error("the dialog doesn't offer to open ETH")
 	}
 }

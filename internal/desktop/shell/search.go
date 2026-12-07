@@ -165,7 +165,9 @@ type search struct {
 func (s *Shell) initSearch() {
 	q := &s.search
 	q.runs.Timeout, q.runs.Wake = searchTimeout, s.cfg.Wake
-	q.popup = kit.Popup{Place: kit.Centered, Modal: true, Content: s.layoutSearch}
+	// However it closes (a pick, Esc, a click outside), the search in flight stops: it would wake the window
+	// for nothing.
+	q.popup = kit.Popup{Place: kit.Centered, Modal: true, Content: s.layoutSearch, OnClose: q.stop}
 	q.list.Selected = -1
 	s.header.onSymbol = func() { s.openSearch("Symbol search", ticker(s.shown.Symbol), nil) }
 	s.onLetter(s.typedLetter)
@@ -199,10 +201,11 @@ func (s *Shell) typedLetter(letter string) {
 	q.selectAll, q.now = false, true
 }
 
-// closeSearch closes the dialog and stops its search.
-func (s *Shell) closeSearch() {
-	q := &s.search
-	s.host.Close(&q.popup)
+// closeSearch closes the dialog. Its OnClose stops the search.
+func (s *Shell) closeSearch() { s.host.Close(&s.search.popup) }
+
+// stop stops the search in flight and the one that waits for its pause.
+func (q *search) stop() {
 	q.runs.Stop()
 	q.due, q.now = time.Time{}, false
 }
@@ -254,7 +257,9 @@ func (q *search) chosen() string {
 //
 // Down and Up are read first, before anything of the field that takes a context: its editor takes them
 // while it has the keyboard. As on tradingview.com, the first Down highlights the first row, Up stops at
-// it, and the highlighted row's symbol is written in the field, which doesn't search for it.
+// it, and the highlighted row's symbol is written in the field, which doesn't search for it: the search
+// that waited for the pause, or was in flight, for what was typed before is dropped too, and the highlight
+// stays.
 func (s *Shell) searchEvents(gtx layout.Context) {
 	q := &s.search
 	for {
@@ -269,6 +274,7 @@ func (s *Shell) searchEvents(gtx layout.Context) {
 			}
 			q.list.Move(delta, len(q.results))
 			q.field.SetText(q.results[q.list.Selected].ID)
+			q.stop()
 		}
 	}
 	if q.focus {
@@ -328,6 +334,11 @@ func (s *Shell) searchEvents(gtx layout.Context) {
 	// never replaces what a newer one shows.
 	if r, ok := q.runs.Take(); ok && r.Label == text {
 		q.results, q.resultsFor = nil, text
+		// TradingView has no state of its own for a search that failed (section 3): the dialog says what it
+		// says when nothing matches, here the row that opens the text, and the log says why.
+		if r.Err != nil {
+			logf("symbol search for %q: %v", text, r.Err)
+		}
 		if r.Err == nil && len(r.Val) > 0 {
 			q.results = r.Val[:min(len(r.Val), searchMost)]
 		}
