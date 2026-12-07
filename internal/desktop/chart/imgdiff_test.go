@@ -10,7 +10,8 @@ const (
 	goldenTol     = 2     // how far a channel may be off, of 255
 	goldenMaxBad  = 0.001 // the part of an image's pixels that may be off by more
 	goldenTile    = 32    // the side of a tile, in pixels
-	goldenTileBad = 16    // how many pixels of a tile may be off by more than goldenTol
+	goldenTileTol = 4     // how far a channel may be off in a tile
+	goldenTileBad = 16    // how many pixels of a tile may be off by more than that
 )
 
 // badPixel marks a bad pixel in a diff. The others are dimmed and can't have this colour.
@@ -20,17 +21,22 @@ var badPixel = color.RGBA{255, 0, 0, 255}
 type goldenMatch struct {
 	ok         bool
 	bad, total int // pixels
-	tile       int // the most bad pixels in one tile
+	tile       int // the most pixels in one tile that are off by more than goldenTileTol
 	diff       *image.RGBA
 }
 
 // matchGolden applies the two limits: one for the whole image, and one for each tile, which a
 // wrong or missing label goes over although it is a small part of the image.
+//
+// The second has more tolerance. How Gio rasterises a path depends a little on where in its texture the
+// path is, and so on what else is drawn. That is off by 3 for up to 27 pixels of one label, and by more
+// than 4 for at most 5.
 func matchGolden(want, got *image.RGBA) goldenMatch {
 	var m goldenMatch
 	m.bad, m.diff = diffImages(want, got, goldenTol)
 	m.total = m.diff.Rect.Dx() * m.diff.Rect.Dy()
-	m.tile = worstTile(m.diff)
+	_, diff := diffImages(want, got, goldenTileTol)
+	m.tile = worstTile(diff)
 	m.ok = want.Rect == got.Rect && float64(m.bad) <= goldenMaxBad*float64(m.total) && m.tile <= goldenTileBad
 	return m
 }
@@ -147,6 +153,13 @@ func TestMatchGolden(t *testing.T) {
 	patch := func(r image.Rectangle) func(img *image.RGBA) {
 		return func(img *image.RGBA) { fill(img, r) }
 	}
+	off := func(by uint8) func(img *image.RGBA) { // a patch of 48 pixels
+		return func(img *image.RGBA) {
+			for i := range 48 {
+				img.SetRGBA(100+i%8, 100+i/8, color.RGBA{by, by, by, 0})
+			}
+		}
+	}
 	for _, tc := range []struct {
 		name   string
 		change func(img *image.RGBA)
@@ -161,6 +174,8 @@ func TestMatchGolden(t *testing.T) {
 		{"a digit in the last corner", patch(image.Rect(995, 592, 1000, 600)), false},
 		{"16 pixels in one place", patch(image.Rect(100, 100, 104, 104)), true},
 		{"17 pixels in one place", patch(image.Rect(100, 100, 117, 101)), false},
+		{"many in one place, off by 4", off(4), true},
+		{"many in one place, off by 5", off(5), false},
 	} {
 		got := image.NewRGBA(size)
 		tc.change(got)
