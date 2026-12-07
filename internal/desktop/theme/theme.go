@@ -43,6 +43,11 @@ type Tokens struct {
 	PrimaryHover             color.NRGBA // the main button under the pointer, an outlined one while pressed
 	TabTrack                 color.NRGBA // the line under a row of underlined tabs
 
+	// The star at the right of a menu's row: its box under the pointer, and that box on the picked row.
+	StarHover, StarHoverOn color.NRGBA
+	// A switch: its track while it is off, and its thumb. On, the track is ToggleOnBg.
+	SwitchOff, SwitchThumb color.NRGBA
+
 	DisabledBg, DisabledText color.NRGBA // a filled button that is disabled
 
 	TooltipBg, TooltipText color.NRGBA
@@ -69,6 +74,7 @@ var (
 		DisabledBg: Hex("#303030"), DisabledText: Hex("#555555"),
 		MenuBg: Hex("#0e0e0e"), MenuEdge: Hex("#111111"), DialogEdge: Hex("#1d1d1d"),
 		ToggleOnBg: Hex("#f2f2f2"), ToggleOnText: Hex("#000000"), PrimaryHover: Hex("#dbdbdb"), TabTrack: Hex("#464646"),
+		StarHover: Hex("#464646"), StarHoverOn: RGBA(99, 99, 99, 0.4), SwitchOff: Hex("#636363"), SwitchThumb: Hex("#222222"),
 		TooltipBg: Hex("#303030"), TooltipText: Hex("#f2f2f2"), TooltipKey: Hex("#636363"),
 		Scrim:  RGBA(26, 26, 26, 0.4),
 		Legend: Hex("#dbdbdb"), Crosshair: Hex("#9c9c9c"), CrosshairLabel: Hex("#303030"),
@@ -83,6 +89,7 @@ var (
 		DisabledBg: Hex("#ebebeb"), DisabledText: Hex("#b8b8b8"),
 		MenuBg: Hex("#ffffff"), MenuEdge: Hex("#ffffff"), DialogEdge: Hex("#ffffff"),
 		ToggleOnBg: Hex("#222222"), ToggleOnText: Hex("#ffffff"), PrimaryHover: Hex("#464646"), TabTrack: Hex("#f2f2f2"),
+		StarHover: Hex("#dbdbdb"), StarHoverOn: RGBA(99, 99, 99, 0.4), SwitchOff: Hex("#9c9c9c"), SwitchThumb: Hex("#ffffff"),
 		TooltipBg: Hex("#222222"), TooltipText: Hex("#f2f2f2"), TooltipKey: Hex("#636363"),
 		Scrim:  RGBA(209, 209, 209, 0.3),
 		Legend: Hex("#000000"), Crosshair: Hex("#9c9c9c"), CrosshairLabel: Hex("#000000"),

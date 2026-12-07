@@ -451,7 +451,8 @@ func (g *GalleryPage) lists() layout.Widget {
 
 // menus is the page with the menus. Its first button opens one below itself, with a header, a ticked row,
 // a picked row and shortcuts, and the select beside it a list. The second column has menus as they are drawn
-// when open, with the pointer on a row, and the selects of a form.
+// when open, with the pointer on a row: one with stars, one with icons and one with switches. Under them are
+// the selects of a form and switches on their own.
 func (g *GalleryPage) menus() layout.Widget {
 	menu := func(m *Menu, hot int) layout.Widget {
 		m.sync()
@@ -485,7 +486,15 @@ func (g *GalleryPage) menus() layout.Widget {
 		view.Open = plain.IsOpen(h)
 		return view.Layout(gtx, g.th)
 	}
-	pick := &Menu{Items: []MenuItem{{Label: "1 minute"}, {Label: "5 minutes"}, {Label: "1 hour", Picked: true}, {Label: "1 day"}}, MinW: 140}
+	pick := &Menu{MinWidth: 196, Items: []MenuItem{
+		{Header: "Minutes"}, {Label: "1 minute", Trailing: TrailingStar}, {Label: "5 minutes", Trailing: TrailingStar, On: true},
+		{Header: "Hours"}, {Label: "1 hour", Trailing: TrailingStar, On: true, Picked: true}, {Label: "4 hours", Trailing: TrailingStar},
+	}}
+	main := &Menu{Flyout: true, MinWidth: 260, Items: []MenuItem{
+		{Label: "Help", Icon: icons.Help}, {},
+		{Label: "Dark theme", Icon: icons.Moon, Trailing: TrailingSwitch, On: true},
+		{Label: "Drawings panel", Icon: icons.Indicators, Trailing: TrailingSwitch},
+	}}
 	types := &Menu{Items: []MenuItem{
 		{Label: "Bars", Icon: icons.Indicators}, {Label: "Candles", Icon: icons.Indicators, Picked: true},
 		{Label: "Hollow candles", Icon: icons.Indicators}, {}, {Label: "Line", Icon: icons.Indicators},
@@ -496,11 +505,22 @@ func (g *GalleryPage) menus() layout.Widget {
 	}
 	options := []string{"Candles", "Bars", "Line"}
 	left := []galleryRow{{"Opens one", 2, []layout.Widget{opener, sel(&Select{Options: options, Kind: Bar})}}}
+	toggle := func(s *Switch) layout.Widget {
+		return func(gtx layout.Context) layout.Dimensions {
+			s.Changed(gtx)
+			return s.Layout(gtx, g.th)
+		}
+	}
 	right := []galleryRow{
 		{"Drawn open", 24, []layout.Widget{menu(pick, 1), menu(types, 2)}},
+		{"Main menu", 24, []layout.Widget{menu(main, 2)}},
 		{"Select", galleryGap, []layout.Widget{
 			sel(&Select{Options: options, Value: 1}), sel(&Select{Options: options, Width: 140}),
 			sel(&Select{Options: options, Disabled: true}),
+		}},
+		{"Switch", galleryGap, []layout.Widget{
+			toggle(&Switch{Label: "Off"}), toggle(&Switch{Label: "On", On: true}),
+			toggle(&Switch{Label: "Off, disabled", Disabled: true}), toggle(&Switch{Label: "On, disabled", On: true, Disabled: true}),
 		}},
 	}
 	return func(gtx layout.Context) layout.Dimensions { return g.columns(gtx, left, right) }

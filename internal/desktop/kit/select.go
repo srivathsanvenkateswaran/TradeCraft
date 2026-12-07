@@ -38,7 +38,7 @@ func (s *Select) update(gtx layout.Context) {
 			s.menu.Items = append(s.menu.Items, MenuItem{Label: o, Picked: i == s.Value})
 		}
 		// The list is at least as wide as the button.
-		s.menu.MinW = unit.Dp(float32(s.button.size.X) / gtx.Metric.PxPerDp)
+		s.menu.MinWidth = unit.Dp(float32(s.button.size.X) / gtx.Metric.PxPerDp)
 		s.menu.Open(h, &s.button)
 	}
 	if i, ok := s.menu.Picked(gtx); ok && i != s.Value && i < len(s.Options) {

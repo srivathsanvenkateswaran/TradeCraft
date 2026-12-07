@@ -314,12 +314,12 @@ func TestMenuRowsAndHeaders(t *testing.T) {
 	if got := label.Min.X - m.popup.Rect().Min.X; got != 14+18+6 {
 		t.Errorf("with Ticks the label begins %d px from the edge, want 38", got)
 	}
-	// MinW.
+	// MinWidth.
 	w.Press(key.NameEscape, 0)
-	m.MinW = 240
+	m.MinWidth = 240
 	w.open()
 	if got := m.popup.Rect().Dx(); got != 240 {
-		t.Errorf("with MinW 240 the menu is %d px wide", got)
+		t.Errorf("with MinWidth 240 the menu is %d px wide", got)
 	}
 }
 
@@ -346,7 +346,7 @@ func TestFlyoutRows(t *testing.T) {
 		// The label is after the icon's 28 dp, also in a row without one.
 		label, _ := w.Find("Trendline")
 		other, _ := w.Find("Info line")
-		if label.Min.X != row.Min.X+dp(4+28+8) || other.Min.X != label.Min.X {
+		if label.Min.X != row.Min.X+dp(4+28+4) || other.Min.X != label.Min.X {
 			t.Errorf("at %d× the labels begin at %d and %d in rows from %d", scale, label.Min.X, other.Min.X, row.Min.X)
 		}
 

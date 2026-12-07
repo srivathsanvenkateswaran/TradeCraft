@@ -53,6 +53,10 @@ The desktop app's tokens (`internal/desktop/theme`, `theme.Tokens`) and where ea
 | ToggleOnText | the text and icon on that fill | `content-secondary-inverse`; computed style | #ffffff | #000000 |
 | PrimaryHover | a dialog's main button under the pointer (pressed, it is ToggleOnBg again); an outlined button while pressed (under the pointer, it is ToggleOnBg) | `container-fill-primary-neutral-bold`; computed style in the dark theme, the property's value in the light one | #464646 | #dbdbdb |
 | TabTrack | the 4 px line under a row of underlined tabs | px | #f2f2f2 | #464646 |
+| StarHover | the 24 px box of the star at the right of an interval menu's row, under the pointer | `container-fill-primary-neutral-normal`; computed style | #dbdbdb | #464646 |
+| StarHoverOn | the same box on the menu's current row, over that row's inverted fill | computed style | rgba(99, 99, 99, 0.4) | rgba(99, 99, 99, 0.4) |
+| SwitchOff | the track of a switch that is off (the main menu's "Dark theme" in the light theme). The dark value is proposed (P): no switch was seen off in the dark theme | computed style (light) | #9c9c9c | #636363 |
+| SwitchThumb | a switch's thumb. Light was read on a switch that is off, dark on one that is on; the other state of each is taken to be the same | computed style | #ffffff | #222222 |
 | DisabledBg | the fill of a filled button that is disabled | `background-disabled`; not seen drawn | #ebebeb | #303030 |
 | DisabledText | its label | `text-disabled`; not seen drawn | #b8b8b8 | #555555 |
 | TooltipBg | a tooltip's body | `tooltip-bg`; px | #222222 | #303030 |

@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/color"
 	"image/draw"
+	"math"
 	"testing"
 	"time"
 
@@ -350,6 +351,77 @@ func TestBarIconAndChevronPixels(t *testing.T) {
 		box := ink(200+90, 200+119)
 		if box.Min.X < (98-90+3)*scale || box.Max.X > (116-90-3)*scale || box.Dx() < 7*scale || box.Min.Y+box.Max.Y < 2*14*scale || box.Min.Y+box.Max.Y > 2*20*scale {
 			t.Errorf("at %d× the chevron is drawn in %v of the last 30 dp, want it in the 18 dp that end 4 dp from the edge", scale, box)
+		}
+	}
+}
+
+// A row's star has tradingview.com's colours (measurements file, 2.3 of the shell's part): filled in the
+// inverted fill's colour when starred, in the picked row's text colour on that row, and its box of 24 dp
+// has StarHover under the pointer, or StarHoverOn over the picked row's fill.
+func TestMenuStarPixels(t *testing.T) {
+	// What a browser shows for a translucent colour over an opaque one.
+	over := func(c, bg color.NRGBA) color.NRGBA {
+		a := float64(c.A) / 255
+		mix := func(c, bg uint8) uint8 { return uint8(math.Round(float64(c)*a + float64(bg)*(1-a))) }
+		return color.NRGBA{R: mix(c.R, bg.R), G: mix(c.G, bg.G), B: mix(c.B, bg.B), A: 255}
+	}
+	for _, tokens := range []theme.Tokens{theme.Dark, theme.Light} {
+		for _, scale := range []int{1, 2} {
+			th := NewTheme(tokens, shaper)
+			m := &Menu{MinWidth: 196, Items: []MenuItem{
+				{Label: "1 minute", Trailing: TrailingStar},
+				{Label: "5 minutes", Trailing: TrailingStar, On: true},
+				{Label: "15 minutes", Trailing: TrailingStar, On: true, Picked: true},
+				{Label: "1 hour", Trailing: TrailingStar},
+				{Label: "1 day", Trailing: TrailingStar, Picked: true},
+			}}
+			m.sync()
+			m.hot = 3
+			m.rows[3].star.hovered, m.rows[4].star.hovered = true, true
+			gtx := testContext(image.Pt(300, 300).Mul(scale), float32(scale))
+			paint.Fill(gtx.Ops, th.Bg)
+			at := op.Offset(image.Pt(20, 20).Mul(scale)).Push(gtx.Ops)
+			m.card(gtx, th, "darwin", nil)
+			at.Pop()
+			img := goldentest.Render(t, gtx.Ops, image.Pt(300, 300).Mul(scale))
+			// The star's box is 6 dp from the row's right edge, which is 6 dp from the card's.
+			px := func(row, x, y int) color.NRGBA { // dp in the box of that row's star
+				c := img.RGBAAt((20+196-6-6-24+x)*scale+scale/2, (20+6+32*row+4+y)*scale+scale/2)
+				return color.NRGBA{R: c.R, G: c.G, B: c.B, A: c.A}
+			}
+			for _, tc := range []struct {
+				name      string
+				row, x, y int
+				want      color.NRGBA
+			}{
+				{"a row at rest has no star", 0, 12, 12, th.MenuBg},
+				{"a starred row's star is filled", 1, 12, 12, th.ToggleOnBg},
+				{"a starred row's box has no fill", 1, 2, 12, th.MenuBg},
+				{"the picked row's star is filled", 2, 12, 12, th.ToggleOnText},
+				{"the picked row's box has no fill", 2, 2, 12, th.ToggleOnBg},
+				{"a star that isn't on is an outline", 3, 12, 12, th.StarHover},
+				{"the box under the pointer", 3, 2, 12, th.StarHover},
+				{"the row beside that box", 3, -2, 12, th.Hover},
+				{"the box's round corner", 3, 0, 0, th.Hover},
+				{"the box under the pointer on the picked row", 4, 2, 12, over(th.StarHoverOn, th.ToggleOnBg)},
+			} {
+				// Within 4: a filled path's pixels aren't quite full, which shows as a few steps of 255 where
+				// black is drawn on the picked row's light fill.
+				near := func(a, b uint8) bool { return max(a, b)-min(a, b) <= 4 }
+				if got := px(tc.row, tc.x, tc.y); !near(got.R, tc.want.R) || !near(got.G, tc.want.G) || !near(got.B, tc.want.B) {
+					t.Errorf("%s at %d×, %s, at (%d, %d) of row %d: %v, want %v", tokens.Name, scale, tc.name, tc.x, tc.y, tc.row, got, tc.want)
+				}
+			}
+			// The outline is the muted colour somewhere on the star's top spike.
+			found := false
+			for y := 3; y < 9 && !found; y++ {
+				for x := 9; x < 15 && !found; x++ {
+					found = sameColour(px(0+3, x, y), th.Muted)
+				}
+			}
+			if !found && scale == 2 {
+				t.Errorf("%s at %d×: the outlined star has no pixel in the muted colour", tokens.Name, scale)
+			}
 		}
 	}
 }

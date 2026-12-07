@@ -247,3 +247,46 @@ func TestLabelPixelsAreLikeGios(t *testing.T) {
 		}
 	}
 }
+
+// A switch's colours are tradingview.com's (measurements file, 1.5 and 2.4): the track is the inverted
+// fill while it is on and SwitchOff while it is off, and the thumb of 14 dp is 3 dp from the track's left
+// end while it is off and from its right end while it is on.
+func TestSwitchPixels(t *testing.T) {
+	for _, tokens := range []theme.Tokens{theme.Dark, theme.Light} {
+		for _, scale := range []int{1, 2} {
+			for _, on := range []bool{false, true} {
+				th := NewTheme(tokens, shaper)
+				size := image.Pt(60, 40).Mul(scale)
+				gtx := testContext(size, float32(scale))
+				paint.Fill(gtx.Ops, th.MenuBg)
+				at := op.Offset(image.Pt(10, 10).Mul(scale)).Push(gtx.Ops)
+				(&Switch{On: on}).Layout(gtx, th)
+				at.Pop()
+				img := goldentest.Render(t, gtx.Ops, size)
+				px := func(x, y int) color.NRGBA { // dp in the switch, the middle of that dp
+					c := img.RGBAAt((10+x)*scale+scale/2, (10+y)*scale+scale/2)
+					return color.NRGBA{R: c.R, G: c.G, B: c.B, A: 255}
+				}
+				track, thumbX, trackX := th.SwitchOff, 3+7, 21+7
+				if on {
+					track, thumbX, trackX = th.ToggleOnBg, 21+7, 3+7
+				}
+				for _, c := range []struct {
+					what string
+					x, y int
+					want color.NRGBA
+				}{
+					{"the thumb's middle", thumbX, 10, th.SwitchThumb},
+					{"the track beside the thumb", trackX, 10, track},
+					{"the track above the thumb", thumbX, 1, track},
+					{"the track's round end", 0, 0, th.MenuBg},
+					{"beside the track", 39, 10, th.MenuBg},
+				} {
+					if got := px(c.x, c.y); !sameColour(got, c.want) {
+						t.Errorf("%s at %d×, on %v, %s at (%d, %d): %v, want %v", tokens.Name, scale, on, c.what, c.x, c.y, got, c.want)
+					}
+				}
+			}
+		}
+	}
+}
