@@ -1110,3 +1110,28 @@ func TestLongNumbersLeaveTheSymbolsRoom(t *testing.T) {
 		t.Errorf("the columns are %v, want four", e)
 	}
 }
+
+// The name's button opens the list menu and closes it again, and the menu's entries that need a list are
+// off in a state that has none.
+func TestTheNameButtonTogglesTheMenu(t *testing.T) {
+	ts := watchShell(t, twoLists, 1)
+	ts.openListMenu(t)
+	ts.w.Click(centre(button(t, ts.w, "Main")))
+	ts.w.Frame()
+	if ts.watchlist.menu.IsOpen(&ts.host) {
+		t.Error("a second click on the name's button left the menu open")
+	}
+	ts.openListMenu(t)
+	ts.w.Press(key.NameEscape, 0)
+	if ts.watchlist.menu.IsOpen(&ts.host) {
+		t.Error("Esc left the menu open")
+	}
+
+	ts = watchShell(t, `{"watchlists":{}}`, 1)
+	ts.openListMenu(t)
+	for _, it := range ts.watchlist.menu.Items {
+		if want := it.Label != "" && it.Label != "Create new list…" && it.Label != wlAllLists; it.Disabled != want {
+			t.Errorf("without a list, %q is disabled: %v", it.Label, it.Disabled)
+		}
+	}
+}
