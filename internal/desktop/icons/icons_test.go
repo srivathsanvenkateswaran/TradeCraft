@@ -1,11 +1,8 @@
 package icons
 
 import (
-	"bytes"
 	"image/color"
 	"math"
-	"os"
-	"os/exec"
 	"reflect"
 	"testing"
 
@@ -22,29 +19,6 @@ func opsLen(ops *op.Ops) int {
 
 func testContext(scale float32) layout.Context {
 	return layout.Context{Ops: new(op.Ops), Metric: unit.Metric{PxPerDp: scale, PxPerSp: scale}}
-}
-
-// icons_gen.go is what the generator writes from src today: nobody changed a drawing without running
-// go generate, or the table by hand.
-func TestGeneratedFileIsCurrent(t *testing.T) {
-	goTool, err := exec.LookPath("go")
-	if err != nil {
-		t.Skip("there is no go command to run the generator with")
-	}
-	cmd := exec.Command(goTool, "run", "./gen", "-out", "-")
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	got, err := cmd.Output()
-	if err != nil {
-		t.Fatalf("go run ./gen: %v\n%s", err, stderr.Bytes())
-	}
-	want, err := os.ReadFile("icons_gen.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(got, want) {
-		t.Error("icons_gen.go isn't what the generator writes from src: run go generate ./internal/desktop/icons")
-	}
 }
 
 func TestEveryIconDraws(t *testing.T) {
@@ -125,11 +99,13 @@ func TestTablesAreWellFormed(t *testing.T) {
 
 // fitted is an icon's points in pixels at a size, and its stroke width.
 func fitted(ic *Icon, px int) ([]f32.Point, float32) {
-	return ic.fit(nil, px)
+	pts, width, _ := ic.fit(nil, px)
+	return pts, width
 }
 
 func TestStraightLinesAreOnThePixelGrid(t *testing.T) {
 	// A cross whose lines are at 12, and a diagonal.
+	// The width is a whole number of pixels, and the lines are where that many pixels are covered fully.
 	cross := &Icon{box: 24, stroke: 1.6, verbs: "MLMLML", coords: []float32{12, 5, 12, 19, 5, 12, 19, 12, 3, 3, 8, 9}}
 	frac := func(v float32) float32 { return v - float32(math.Floor(float64(v))) }
 	for _, tc := range []struct {
@@ -137,23 +113,21 @@ func TestStraightLinesAreOnThePixelGrid(t *testing.T) {
 		width  float32
 		centre bool // whether the lines are on pixel centres, and not between two pixels
 	}{
-		{14, 1, true},      // 0.93 px, drawn as 1
-		{18, 1.2, true},    // the bar's icon at 1×
-		{28, 2, false},     // 1.87 px, drawn as 2
-		{27, 2, false},     // 18 dp at 1.5×: 1.8 px
-		{36, 2.4, false},   // 18 dp at 2×
-		{56, 4, false},     // 28 dp at 2×: 3.73 px
-		{42, 3, true},      // 28 dp at 1.5×: 2.8 px
-		{45, 3, true},      // 18 dp at 2.5×
-		{23, 1.5333, true}, // 18 dp at 1.25×: one pixel and a fringe
-		{24, 1.6, true},    // the box itself
-		{25, 1.6667, true}, // a third short of 2 px
-		{26, 2, false},     // 1.73 px: a little over a quarter short
-		{1, 1, true},       // too small to show anything, and still drawn
+		{14, 1, true},  // 0.93 px
+		{18, 1, true},  // the bar's icon at 1×: 1.2 px
+		{28, 2, false}, // 1.87 px
+		{27, 2, false}, // 18 dp at 1.5×: 1.8 px
+		{36, 2, false}, // 18 dp at 2×: 2.4 px
+		{56, 4, false}, // 28 dp at 2×: 3.73 px
+		{42, 3, true},  // 28 dp at 1.5×: 2.8 px
+		{45, 3, true},  // 18 dp at 2.5×
+		{22, 1, true},  // 1.47 px: just under the tie
+		{23, 2, false}, // 1.53 px: just over it
+		{1, 1, true},   // too small to show anything, and still drawn
 		{240, 16, false},
 	} {
 		pts, width := fitted(cross, tc.px)
-		if math.Abs(float64(width-tc.width)) > 1e-3 {
+		if width != tc.width {
 			t.Errorf("at %d px the stroke is %v wide, want %v", tc.px, width, tc.width)
 		}
 		want := float32(0)
@@ -251,6 +225,174 @@ func TestDrawOfNoSize(t *testing.T) {
 	gtx := testContext(1)
 	if d := Close.Draw(gtx, 0, color.NRGBA{A: 255}); d.Size.X != 0 || d.Size.Y != 0 || opsLen(gtx.Ops) != 0 {
 		t.Errorf("an icon of 0 dp is %v", d.Size)
+	}
+}
+
+// The drawings the shell uses keep every straight line on the grid at the sizes it draws them: none
+// has two lines so close that they would land on one pixel, which leaves one of them blurred and the
+// icon lopsided.
+func TestEveryLineOfTheIconsIsPlaced(t *testing.T) {
+	for _, named := range all {
+		for _, px := range []int{14, 18, 21, 27, 28, 36, 42, 56} {
+			if _, _, unplaced := named.icon.fit(nil, px); unplaced != 0 {
+				t.Errorf("%s at %d px: %d of its straight lines have no pixels of their own", named.name, px, unplaced)
+			}
+		}
+	}
+}
+
+// contours are the pieces of a stroke.
+type contours [][]f32.Point
+
+// covers is whether p is inside one of the pieces.
+func (c contours) covers(p f32.Point) bool {
+	for _, poly := range c {
+		in := false
+		for i, a := range poly {
+			b := poly[(i+1)%len(poly)]
+			if (a.Y > p.Y) != (b.Y > p.Y) && p.X < a.X+(p.Y-a.Y)*(b.X-a.X)/(b.Y-a.Y) {
+				in = !in
+			}
+		}
+		if in {
+			return true
+		}
+	}
+	return false
+}
+
+// area is twice the area of a piece, above 0 one way round and below it the other.
+func area(poly []f32.Point) float64 {
+	sum := 0.0
+	for i, a := range poly {
+		b := poly[(i+1)%len(poly)]
+		sum += float64(a.X)*float64(b.Y) - float64(b.X)*float64(a.Y)
+	}
+	return sum
+}
+
+// centreLines is an icon's lines at a size as straight pieces, a closed one with the piece that closes it.
+func centreLines(ic *Icon, px int) (lines [][]f32.Point, width float32) {
+	pts, width := fitted(ic, px)
+	var line []f32.Point
+	i := 0
+	for v := 0; v < len(ic.verbs); v++ {
+		switch ic.verbs[v] {
+		case 'M':
+			if len(line) > 1 {
+				lines = append(lines, line)
+			}
+			line = []f32.Point{pts[i]}
+			i++
+		case 'L':
+			line = appendPoint(line, pts[i])
+			i++
+		case 'C':
+			line = flatten(line, pts[i], pts[i+1], pts[i+2])
+			i += 3
+		case 'Z':
+			lines = append(lines, append(line, line[0]))
+			line = line[:1:1]
+		}
+	}
+	if len(line) > 1 {
+		lines = append(lines, line)
+	}
+	return lines, width
+}
+
+// distance is how far p is from the nearest of the lines.
+func distance(lines [][]f32.Point, p f32.Point) float64 {
+	best := math.Inf(1)
+	for _, line := range lines {
+		for i := 0; i+1 < len(line); i++ {
+			a, b := line[i], line[i+1]
+			dx, dy := float64(b.X-a.X), float64(b.Y-a.Y)
+			t := 0.0
+			if l := dx*dx + dy*dy; l > 0 {
+				t = min(1, max(0, (float64(p.X-a.X)*dx+float64(p.Y-a.Y)*dy)/l))
+			}
+			best = min(best, math.Hypot(float64(p.X-a.X)-t*dx, float64(p.Y-a.Y)-t*dy))
+		}
+	}
+	return best
+}
+
+// checkStroke checks what Draw fills for an icon at a size against what a stroke is: every point
+// nearer the icon's lines than half the width, and none further away. That holds along the lines, in
+// the bends, at the round ends and where a line turns back. The pieces all go round the same way, which
+// the fill needs where they overlap (see strokeLine).
+func checkStroke(t *testing.T, name string, ic *Icon, px int) {
+	t.Helper()
+	var got contours
+	outlineIcon(outline{record: (*[][]f32.Point)(&got)}, ic, px)
+	lines, width := centreLines(ic, px)
+	if len(got) == 0 || len(lines) == 0 {
+		t.Errorf("%s at %d px draws nothing", name, px)
+		return
+	}
+	for _, poly := range got {
+		if len(poly) < 3 || area(poly) <= 0 {
+			t.Errorf("%s at %d px: a piece of %d points goes round with the area %v", name, px, len(poly), area(poly)/2)
+			return
+		}
+	}
+	half := float64(width) / 2
+	const slack = 0.08 // the round parts are straight pieces up to roundness inside the circle
+	bad := 0
+	step := float32(px) / 97 // not a divisor of anything, so the points aren't on the lines' edges
+	for y := -float32(width); y < float32(px)+width && bad < 5; y += step {
+		for x := -float32(width); x < float32(px)+width && bad < 5; x += step {
+			p := f32.Pt(x, y)
+			d := distance(lines, p)
+			switch in := got.covers(p); {
+			case d < half-slack && !in:
+				bad++
+				t.Errorf("%s at %d px: %v is %.3f from a line of the width %v and isn't filled", name, px, p, d, width)
+			case d > half+slack && in:
+				bad++
+				t.Errorf("%s at %d px: %v is %.3f from the lines of the width %v and is filled", name, px, p, d, width)
+			}
+		}
+	}
+}
+
+func TestTheStrokeIsWhatIsNearTheLines(t *testing.T) {
+	for _, named := range all {
+		for _, px := range []int{14, 18, 28, 36, 56, 240} {
+			checkStroke(t, named.name, named.icon, px)
+		}
+	}
+}
+
+// A line that goes back the way it came has a round end where it turns, whatever its slope: an arrow
+// whose head is one subpath, out along a barb and back.
+func TestALineThatTurnsBackHasARoundEnd(t *testing.T) {
+	n := 0
+	for x := float32(2); x <= 8; x++ {
+		for y := float32(2); y <= 8; y++ {
+			// Down the shaft from (14, 5) to (14, 23), up the left barb and back, up the right one.
+			arrow := &Icon{box: 28, stroke: 1, verbs: "MLLLL", coords: []float32{14, 5, 14, 23, 14 - x, 23 - y, 14, 23, 14 + x, 23 - y}}
+			for _, px := range []int{28, 42, 56, 280} {
+				checkStroke(t, "an arrow", arrow, px)
+				n++
+			}
+		}
+	}
+	for _, ic := range []*Icon{
+		{box: 24, stroke: 1.6, verbs: "MLZ", coords: []float32{5, 5, 9, 10}},                   // there and back by closing
+		{box: 24, stroke: 1.6, verbs: "MLLL", coords: []float32{4, 12, 20, 12, 4, 12, 20, 12}}, // twice
+		{box: 24, stroke: 1.6, verbs: "MLL", coords: []float32{3, 3, 20, 21, 11.5, 12}},        // back along a part
+		{box: 24, stroke: 1.6, verbs: "MLL", coords: []float32{12, 4, 12, 20, 12.001, 4}},      // very nearly back
+		{box: 24, stroke: 1.6, verbs: "MCL", coords: []float32{4, 20, 4, 10, 10, 4, 20, 4, 12, 4}},
+	} {
+		for _, px := range []int{14, 18, 28, 36, 56, 97} {
+			checkStroke(t, ic.verbs, ic, px)
+			n++
+		}
+	}
+	if n < 200 {
+		t.Fatalf("%d cases", n)
 	}
 }
 

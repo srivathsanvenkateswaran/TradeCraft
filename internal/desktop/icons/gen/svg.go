@@ -144,29 +144,52 @@ func (ic *icon) readRoot(attrs map[string]string) error {
 	return nil
 }
 
-// check refuses what can't be an icon of this family: a point outside the box, where Draw's square
-// ends, and a segment without length, which has no direction to stroke along.
+// check refuses what can't be an icon of this family: a line that leaves the box, where Draw's square
+// ends; a segment without length, which has no direction to stroke along; and a subpath that has no
+// segment at all, such as "M5 5" or "M12 17z", which would draw nothing.
 func (ic *icon) check() error {
+	const slack = 1e-6 // what the sums of an arc may be off by
+	inside := func(p point) error {
+		if p.x < -slack || p.y < -slack || p.x > ic.box+slack || p.y > ic.box+slack {
+			return fmt.Errorf("(%.4g, %.4g) is outside the box of %g", p.x, p.y, ic.box)
+		}
+		return nil
+	}
 	var at, start point
-	for _, s := range ic.segs {
+	drawn := true // whether the subpath has a segment
+	for i, s := range ic.segs {
 		end := at
 		switch s.verb {
 		case move:
-			start, end = s.pts[0], s.pts[0]
+			if !drawn {
+				return fmt.Errorf("the subpath at (%g, %g) draws nothing", start.x, start.y)
+			}
+			start, end, drawn = s.pts[0], s.pts[0], false
 		case line:
 			end = s.pts[0]
 		case cubic:
 			end = s.pts[2]
+			// A curve can leave the box between ends that are inside it.
+			for t := 1; t < 32; t++ {
+				if err := inside(bezier(at, s.pts[0], s.pts[1], end, float64(t)/32)); err != nil {
+					return err
+				}
+			}
 		case closePath:
 			end = start
 		}
-		if end.x < 0 || end.y < 0 || end.x > ic.box || end.y > ic.box {
-			return fmt.Errorf("(%g, %g) is outside the box of %g", end.x, end.y, ic.box)
+		if err := inside(end); err != nil {
+			return err
 		}
 		empty := s.verb == line && end == at ||
 			s.verb == cubic && s.pts[0] == at && s.pts[1] == at && end == at
 		if empty {
 			return fmt.Errorf("a segment at (%g, %g) has no length", at.x, at.y)
+		}
+		// Closing draws a line only from somewhere else than the start.
+		drawn = drawn || s.verb == line || s.verb == cubic || s.verb == closePath && end != at
+		if last := i == len(ic.segs)-1; last && !drawn {
+			return fmt.Errorf("the subpath at (%g, %g) draws nothing", start.x, start.y)
 		}
 		at = end
 	}

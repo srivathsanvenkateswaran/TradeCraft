@@ -119,36 +119,35 @@ func TestCrossingLinesAreSolid(t *testing.T) {
 	}
 }
 
-// A horizontal or vertical line covers whole pixels: at 18 px the cross's lines are one pixel in full
-// colour with a faint one on either side, and at 28 px two pixels and nothing else.
+// A horizontal or vertical line covers whole pixels, on the light panel and on the dark one: the
+// cross's lines are in the icon's colour for as many pixels as the stroke is wide, and the pixels next
+// to them are the panel's.
 func TestStraightLinesAreSharp(t *testing.T) {
-	for _, tc := range []struct {
-		px, first, full int   // the first pixel of the vertical line that is in full colour, and how many are
-		fringe          uint8 // the least the pixels next to them keep of the background
-	}{{18, 9, 1, 225}, {28, 13, 2, 250}, {36, 17, 2, 190}, {56, 26, 4, 250}} {
-		img := drawOne(t, Plus, tc.px, black, white)
-		// A row and a column between the icon's edge and its middle, where the lines' round ends aren't:
-		// across the vertical line and the horizontal one.
-		for _, down := range []bool{false, true} {
-			at := func(i int) uint8 {
-				if down {
-					return img.RGBAAt(4+tc.px*3/8, 4+i).G
+	near := func(a color.RGBA, b color.NRGBA) bool {
+		return max(a.R, b.R)-min(a.R, b.R) <= 1 && max(a.G, b.G)-min(a.G, b.G) <= 1 && max(a.B, b.B)-min(a.B, b.B) <= 1
+	}
+	for _, tokens := range []theme.Tokens{theme.Light, theme.Dark} {
+		for _, tc := range []struct {
+			px, first, wide int // the first pixel of the vertical line, and how many it is wide
+		}{{14, 7, 1}, {18, 9, 1}, {28, 13, 2}, {36, 17, 2}, {42, 20, 3}, {56, 26, 4}} {
+			img := drawOne(t, Plus, tc.px, tokens.Text, tokens.Panel)
+			// A row and a column between the icon's edge and its middle, where the lines' round ends
+			// aren't: across the vertical line and the horizontal one.
+			for _, down := range []bool{false, true} {
+				at := func(i int) color.RGBA {
+					if down {
+						return img.RGBAAt(4+tc.px*3/8, 4+i)
+					}
+					return img.RGBAAt(4+i, 4+tc.px*3/8)
 				}
-				return img.RGBAAt(4+i, 4+tc.px*3/8).G
-			}
-			for i := tc.first; i < tc.first+tc.full; i++ {
-				if got := at(i); got > 3 {
-					t.Errorf("at %d px, down %v: pixel %d of the line is %d, want black", tc.px, down, i, got)
-				}
-			}
-			for _, i := range []int{tc.first - 1, tc.first + tc.full} {
-				if got := at(i); got < tc.fringe {
-					t.Errorf("at %d px, down %v: pixel %d next to the line is %d, want %d or lighter", tc.px, down, i, got, tc.fringe)
-				}
-			}
-			for _, i := range []int{tc.first - 2, tc.first + tc.full + 1} {
-				if got := at(i); got != 255 {
-					t.Errorf("at %d px, down %v: pixel %d, the second from the line, is %d", tc.px, down, i, got)
+				for i := tc.first - 2; i < tc.first+tc.wide+2; i++ {
+					want, what := tokens.Panel, "the panel"
+					if i >= tc.first && i < tc.first+tc.wide {
+						want, what = tokens.Text, "the line"
+					}
+					if got := at(i); !near(got, want) {
+						t.Errorf("%s at %d px, down %v: pixel %d is %v, want %s's %v", tokens.Name, tc.px, down, i, got, what, want)
+					}
 				}
 			}
 		}

@@ -38,6 +38,36 @@ func appendPoint(line []f32.Point, p f32.Point) []f32.Point {
 	return append(line, p)
 }
 
+// outline is what the pieces of a stroke are drawn into: a clip.Path, or, in the tests, a record of them.
+// It is no interface, which would move Draw's path to the heap.
+type outline struct {
+	path   *clip.Path
+	record *[][]f32.Point
+}
+
+func (o outline) MoveTo(to f32.Point) {
+	if o.record != nil {
+		*o.record = append(*o.record, []f32.Point{to})
+		return
+	}
+	o.path.MoveTo(to)
+}
+
+func (o outline) LineTo(to f32.Point) {
+	if o.record != nil {
+		last := len(*o.record) - 1
+		(*o.record)[last] = append((*o.record)[last], to)
+		return
+	}
+	o.path.LineTo(to)
+}
+
+func (o outline) Close() {
+	if o.record == nil {
+		o.path.Close()
+	}
+}
+
 // strokeLine adds to p the outline of the line along pts, width wide, with round joins and round
 // caps, or without ends if it is closed.
 //
@@ -51,7 +81,7 @@ func appendPoint(line []f32.Point, p f32.Point) []f32.Point {
 // On the inner side of a bend two pieces overlap, and so do lines that cross. That depends on how
 // Gio v0.10.3 fills: the pieces all go round the same way, the stencil adds up what they cover and
 // the shader clamps the sum to 1. TestCrossingLinesAreSolid fails if another version fills differently.
-func strokeLine(p *clip.Path, pts []f32.Point, closed bool, width float32) {
+func strokeLine(p outline, pts []f32.Point, closed bool, width float32) {
 	n := len(pts)
 	if closed && n > 1 && pts[n-1] == pts[0] {
 		n--
@@ -93,8 +123,11 @@ func strokeLine(p *clip.Path, pts []f32.Point, closed bool, width float32) {
 		nx, ny := normal(a, b)
 		// Which way the line turns at a: to the side the normals are on if above 0. The join is on the
 		// other side, a slice of the circle around a between the two pieces' corners.
-		turn := mx*float64(b.X-a.X) + my*float64(b.Y-a.Y)
-		back := joined && turn == 0 && mx*nx+my*ny < 0 // the line goes back the way it came
+		dx, dy := float64(b.X-a.X), float64(b.Y-a.Y)
+		turn := mx*dx + my*dy
+		// The line goes back the way it came, as nearly as its numbers can say. There is no side for a
+		// join to be on: this piece starts with a cap, which is the round end of the piece before too.
+		back := joined && math.Abs(turn) < 1e-6*half*math.Hypot(dx, dy) && mx*nx+my*ny < 0
 		switch {
 		case !joined || back:
 			// A cap: half a circle around a, away from b.
@@ -112,7 +145,7 @@ func strokeLine(p *clip.Path, pts []f32.Point, closed bool, width float32) {
 		p.LineTo(at(b, nx, ny))
 		p.LineTo(at(b, -nx, -ny))
 		p.LineTo(at(a, -nx, -ny))
-		if joined && turn > 0 {
+		if joined && !back && turn > 0 {
 			arc(a, -nx, -ny, math.Atan2(nx*my-ny*mx, nx*mx+ny*my))
 			p.LineTo(a)
 		}

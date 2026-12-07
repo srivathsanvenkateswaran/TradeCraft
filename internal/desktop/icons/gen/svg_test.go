@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"math"
+	"os"
 	"strings"
 	"testing"
 )
@@ -289,6 +291,18 @@ func TestParseElements(t *testing.T) {
 			from = s.pts[2]
 		}
 	})
+	t.Run("on the edge of the box", func(t *testing.T) {
+		// A circle that touches the box all round, whose quarters come out a hair off.
+		for _, src := range []string{
+			head + `<circle cx="12" cy="12" r="12"/></svg>`,
+			head + `<path d="M0 12a12 12 0 1 0 24 0a12 12 0 1 0-24 0z"/></svg>`,
+			head + `<path d="M4 4l5 5zM0 0h24v24H0z"/></svg>`,
+		} {
+			if _, err := parseSVG("x.svg", []byte(src)); err != nil {
+				t.Error(err)
+			}
+		}
+	})
 	t.Run("the 28 box", func(t *testing.T) {
 		ic, err := parseSVG("x.svg", []byte(`<svg viewBox="0 0 28 28" stroke-width="1"><path d="M4.5 4.5h19"/></svg>`))
 		if err != nil || ic.box != 28 || ic.stroke != 1 {
@@ -297,26 +311,33 @@ func TestParseElements(t *testing.T) {
 	})
 	t.Run("errors", func(t *testing.T) {
 		for name, src := range map[string]string{
-			"another box":           `<svg viewBox="0 0 16 16" stroke-width="1.6"><path d="M1 1h2"/></svg>`,
-			"the other box's width": `<svg viewBox="0 0 28 28" stroke-width="1.6"><path d="M1 1h2"/></svg>`,
-			"no stroke width":       `<svg viewBox="0 0 24 24"><path d="M1 1h2"/></svg>`,
-			"nothing drawn":         `<svg viewBox="0 0 24 24" stroke-width="1.6"></svg>`,
-			"a transform":           head + `<path transform="rotate(45)" d="M1 1h2"/></svg>`,
-			"a fill":                head + `<path fill="red" d="M1 1h2"/></svg>`,
-			"a group":               head + `<g><path d="M1 1h2"/></g></svg>`,
-			"an ellipse":            head + `<ellipse cx="5" cy="5" rx="2" ry="3"/></svg>`,
-			"a bad path":            head + `<path d="M1 1t2 2"/></svg>`,
-			"no path data":          head + `<path/></svg>`,
-			"a bad number":          head + `<circle cx="a" cy="5" r="2"/></svg>`,
-			"no radius":             head + `<circle cx="5" cy="5"/></svg>`,
-			"an odd polyline":       head + `<polyline points="1 2 3"/></svg>`,
-			"a short polyline":      head + `<polyline points="1 2"/></svg>`,
-			"an oval corner":        head + `<rect x="1" y="1" width="8" height="8" rx="2" ry="3"/></svg>`,
-			"text between":          head + `hello<path d="M1 1h2"/></svg>`,
-			"outside the box":       head + `<path d="M1 1h30"/></svg>`,
-			"a point":               head + `<path d="M5 5h0"/></svg>`,
-			"not svg":               `<html></html>`,
-			"not XML":               `<svg viewBox="0 0 24 24" stroke-width="1.6"><path d="M1 1h2">`,
+			"another box":            `<svg viewBox="0 0 16 16" stroke-width="1.6"><path d="M1 1h2"/></svg>`,
+			"the other box's width":  `<svg viewBox="0 0 28 28" stroke-width="1.6"><path d="M1 1h2"/></svg>`,
+			"no stroke width":        `<svg viewBox="0 0 24 24"><path d="M1 1h2"/></svg>`,
+			"nothing drawn":          `<svg viewBox="0 0 24 24" stroke-width="1.6"></svg>`,
+			"a transform":            head + `<path transform="rotate(45)" d="M1 1h2"/></svg>`,
+			"a fill":                 head + `<path fill="red" d="M1 1h2"/></svg>`,
+			"a group":                head + `<g><path d="M1 1h2"/></g></svg>`,
+			"an ellipse":             head + `<ellipse cx="5" cy="5" rx="2" ry="3"/></svg>`,
+			"a bad path":             head + `<path d="M1 1t2 2"/></svg>`,
+			"no path data":           head + `<path/></svg>`,
+			"a bad number":           head + `<circle cx="a" cy="5" r="2"/></svg>`,
+			"no radius":              head + `<circle cx="5" cy="5"/></svg>`,
+			"an odd polyline":        head + `<polyline points="1 2 3"/></svg>`,
+			"a short polyline":       head + `<polyline points="1 2"/></svg>`,
+			"an oval corner":         head + `<rect x="1" y="1" width="8" height="8" rx="2" ry="3"/></svg>`,
+			"text between":           head + `hello<path d="M1 1h2"/></svg>`,
+			"outside the box":        head + `<path d="M1 1h30"/></svg>`,
+			"a point":                head + `<path d="M5 5h0"/></svg>`,
+			"a lone move":            head + `<path d="M5 5"/></svg>`,
+			"a move before another":  head + `<path d="M5 5M6 6h4"/></svg>`,
+			"a closed point":         head + `<path d="M12 17z"/></svg>`,
+			"a closed point, then":   head + `<path d="M12 17zM6 6h4"/></svg>`,
+			"an arc to its start":    head + `<path d="M5 5a2 2 0 1 0 0 0"/></svg>`,
+			"a curve out of the box": head + `<path d="M2 12C2-6 22-6 22 12"/></svg>`,
+			"a point just outside":   head + `<path d="M1 1h23.001"/></svg>`,
+			"not svg":                `<html></html>`,
+			"not XML":                `<svg viewBox="0 0 24 24" stroke-width="1.6"><path d="M1 1h2">`,
 		} {
 			_, err := parseSVG("bad.svg", []byte(src))
 			if err == nil {
@@ -348,5 +369,21 @@ func TestGoName(t *testing.T) {
 		if got, err := goName(file); err == nil {
 			t.Errorf("%s is named %s", file, got)
 		}
+	}
+}
+
+// icons_gen.go is what the generator writes from src today: nobody changed a drawing without running
+// go generate, or the table by hand. The test reads the drawings itself, so a changed one runs it again.
+func TestGeneratedFileIsCurrent(t *testing.T) {
+	got, err := generate("../src")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.ReadFile("../icons_gen.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Error("icons_gen.go isn't what the generator writes from src: run go generate ./internal/desktop/icons")
 	}
 }
