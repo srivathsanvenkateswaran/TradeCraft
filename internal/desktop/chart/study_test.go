@@ -134,7 +134,7 @@ func TestDots(t *testing.T) {
 		draw(&o)
 		return dump(&o).sum
 	}
-	study := drawn(func(o *op.Ops) { c.drawStudies(o, f) })
+	study := drawn(func(o *op.Ops) { c.drawStudies(o, f, 0) })
 	dots := func(r float64) func(o *op.Ops) {
 		return func(o *op.Ops) {
 			c.batch.markers = append(c.batch.markers[:0], want...)
@@ -145,7 +145,7 @@ func TestDots(t *testing.T) {
 		t.Fatal("the study isn't its dots of 1.5 dp")
 	}
 	c.studies[0].Series[0].Kind = LineSeries
-	if drawn(func(o *op.Ops) { c.drawStudies(o, f) }) == study {
+	if drawn(func(o *op.Ops) { c.drawStudies(o, f, 0) }) == study {
 		t.Fatal("a line draws what dots draw")
 	}
 }

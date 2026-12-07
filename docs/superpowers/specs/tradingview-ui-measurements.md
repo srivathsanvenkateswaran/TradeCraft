@@ -948,6 +948,37 @@ Header: 38 high, the 4 dp gap in #222222 / #ebebeb, the pill at 56, 5 of 128 × 
 
 ---
 
+## 17. Indicator panes
+
+2026-12-08 (22:44–22:47 UTC on the 7th), for PR 6's Task 38. Chrome (Playwright MCP), 1280 × 800, not signed in. The chart page (`/chart/`) still asks for a sign-in before an indicator can be added, so the panes were measured on TradingView's own chart widget, which adds indicators for a guest: `https://s.tradingview.com/widgetembed/?symbol=NASDAQ%3AAAPL&interval=D&theme=dark&style=1&studies=RSI%40tv-basicstudies%1FMACD%40tv-basicstudies&hidesidetoolbar=1&hidetoptoolbar=1`, and the same with `theme=light` and RSI alone. It is the chart page's engine (its panes, separators and axes have the same class names and tokens), with the widget's own toolbars hidden. Its canvases are drawn at ratio 2 (a 1214 px wide pane has a 2428 px canvas); lengths are CSS px unless marked. Nothing was changed on an account; the browser was closed after.
+
+| Part | Measure | Seen |
+|---|---|---|
+| Heights, RSI and MACD | price pane 365, separator 1, RSI 182, separator 1, MACD 182, time axis 28 (canvases at y 40, 406, 589, 771) | CSS (`getBoundingClientRect` of the panes' canvases) |
+| Heights, RSI alone | price pane 487, separator 1, RSI 243 | CSS |
+| Share | each indicator pane has half the price pane's height: 1 to 0.5, so 729 px for panes split 365, 182, 182 and 730 split 487, 243, as Lightweight Charts' ChartWidget rounds them (every pane but the last rounded, the last the rest). The browser version has 0.28 | from the heights |
+| Separator | `div.paneSeparator-…`, 1 px high, across the plot and the price axis (1278 wide), `background-color` #222222 (dark) / #ebebeb (light): the page colour | CSS |
+| Separator under the pointer | a 7 px handle (`top: -3px`) that gets `cursor: row-resize` and the fill `--color-overlay-accent-1-light` when hovered; dragging resizes the panes | the page's stylesheet; not tried |
+| Price axis | one per pane, all 64 wide in this state: the axis is as wide for every pane | CSS (`div[data-name="price-axis-A"]` canvases) |
+| Last-value tags | each pane's axis has a tag in the series' colour (the RSI's in its purple, 34 device rows = 17 px high), and MACD's are in their colours too | px |
+| RSI levels | two lines across the pane (device rows 153 and 272 of 364), 2 device px thick at ratio 2, dashed 2 on and 6 off from x 0 (dotted one pixel in four), no label; #3b2d45 over the fill's #10021a in the dark theme | px |
+| RSI fill | a purple fill behind the RSI from device row 95 to 332 of 364, wider than the two levels; #10021a over #000 in the dark theme and #f5e7ff over #fff in the light one. Which values it spans wasn't read | px |
+| RSI line | 2 device px at ratio 2 (1 px), #8f15a3 at its middle | px |
+| Crosshair, pointer in the RSI pane | the price pane's top canvas has only the vertical line (2 columns, dashed); the RSI pane's has the horizontal and vertical lines; only the RSI pane's axis has the crosshair's tag | px of the panes' top canvases after a pointer move inside the page |
+| Cursor | crosshair over every pane | CSS |
+
+What the chart takes: panes in the proportion 1 to 0.5, rounded as above; a 1 dp separator in the page colour (Page token) across the plot and the axis; one axis width for all panes; a last-value tag per line and histogram in its colour; levels dotted one pixel in four (`dash.Level`) in Muted, the browser version's colour, since TradingView's (the RSI's own grey over its band) belongs to the indicator's style; the crosshair's vertical line in every pane and its horizontal line and tag in the pane under the pointer.
+
+Not measured, with the value the chart uses:
+
+- (browser) The colour of an indicator's level line: Muted.
+- (P) A pane's tags that would overlap are drawn as they are; Lightweight Charts moves them apart.
+- (P) The RSI's fill isn't drawn: a Study has no fill yet.
+- Histogram column widths at three spacings and Parabolic SAR's dots: the widget's AAPL daily chart wasn't zoomed. The chart keeps the volume's column widths and dots of 1.5 dp (browser).
+- The scale of a pane in Percent and Indexed: each pane keeps its own price scale.
+
+---
+
 ## Not seen
 
 - Toast notifications.
@@ -959,4 +990,4 @@ Header: 38 high, the 4 dp gap in #222222 / #ebebeb, the pill at 56, 5 of 128 × 
 - The main menu button with an account's picture.
 - Whether seconds/tick intervals and Volume footprint / TPO need a paid plan (not clicked).
 - Panel resizing by drag.
-- An indicator's plot on the price pane (2026-12-08, for PR 6's Task 37). Not signed in, the Indicators dialog lists the built-in "Exponential moving average" (`data-id="STD;EMA"`) but lays a "You'll need a free account" card over the list, and a click adds nothing. Until a signed-in measurement (PR 6's Task 38 Step 1), the chart draws studies with the browser version's options (web/js/chart.js `renderIndicators`): a line's width is the output's `lineWidth` or 1 dp, with round joins and butt ends as Lightweight Charts strokes it; dots are circles of 1.5 dp radius; a histogram rises from 0 with the volume's column widths.
+- An indicator's plot on the price pane (2026-12-08, for PR 6's Task 37). Not signed in, the Indicators dialog lists the built-in "Exponential moving average" (`data-id="STD;EMA"`) but lays a "You'll need a free account" card over the list, and a click adds nothing. Task 38 measured the panes on TradingView's chart widget (section 17), but not a plot on the price pane; until then the chart draws studies with the browser version's options (web/js/chart.js `renderIndicators`): a line's width is the output's `lineWidth` or 1 dp, with round joins and butt ends as Lightweight Charts strokes it; dots are circles of 1.5 dp radius; a histogram rises from 0 with the volume's column widths.

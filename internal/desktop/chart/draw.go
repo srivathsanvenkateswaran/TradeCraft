@@ -44,6 +44,8 @@ type batch struct {
 	pfRings                        []rect       // the boxes with an O
 	upVol, downVol, grid, dash     []rect
 	percentBase                    []rect    // see percentBaseLine
+	levels, separators             []rect    // see studyLevels and drawPanes
+	tags                           []axisTag // see paneTags
 	middle, middleHalf             []rect    // see baselineMiddle
 	gridCross                      [3][]rect // see drawGrid
 	volRest, volCut, volOver       []rect    // see drawVolume

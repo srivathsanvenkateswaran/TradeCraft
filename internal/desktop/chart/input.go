@@ -57,9 +57,17 @@ func (c *Chart) addInput(gtx layout.Context) {
 	if f.plot.Empty() {
 		return
 	}
-	plot := clip.Rect(f.plot).Push(gtx.Ops)
-	pointer.CursorCrosshair.Add(gtx.Ops)
-	plot.Pop()
+	// The panes' scales can't be dragged and the lines between them don't move in 1b: those have the
+	// default cursor.
+	for i := 0; i <= len(f.panes); i++ {
+		r := f.plot
+		if i > 0 {
+			r = f.panes[i-1].rect
+		}
+		plot := clip.Rect(r).Push(gtx.Ops)
+		pointer.CursorCrosshair.Add(gtx.Ops)
+		plot.Pop()
+	}
 	price := clip.Rect(f.priceAxis()).Push(gtx.Ops)
 	event.Op(gtx.Ops, &c.priceAxis)
 	if c.canStretchPrice() {
@@ -76,10 +84,11 @@ func (c *Chart) addInput(gtx layout.Context) {
 // pixels; the view works in dp.
 //
 // The mapping is the browser's (Lightweight Charts' defaults): dragging the plot pans, and scrolls
-// the prices when auto scale is off. Vertical scroll (a mouse wheel, or two fingers up and down on a
-// trackpad) zooms at the pointer, also with Ctrl, which is how a pinch on a Windows touchpad arrives.
-// Horizontal scroll (two fingers sideways, or Shift with a wheel) pans, and a trackpad pinch zooms
-// the way Chrome's ctrl+wheel pinch events do. The crosshair stays on while the plot is dragged.
+// the prices when auto scale is off. Dragging an indicator pane pans too. Vertical scroll (a mouse
+// wheel, or two fingers up and down on a trackpad) zooms at the pointer, also with Ctrl, which is how
+// a pinch on a Windows touchpad arrives. Horizontal scroll (two fingers sideways, or Shift with a
+// wheel) pans, and a trackpad pinch zooms the way Chrome's ctrl+wheel pinch events do, in any pane.
+// The crosshair stays on while a pane is dragged.
 // Dragging an axis stretches it and a double click there resets it.
 func (c *Chart) handleInput(gtx layout.Context) {
 	c.handleKeys(gtx)
@@ -104,13 +113,15 @@ func (c *Chart) handleInput(gtx layout.Context) {
 		switch e.Kind {
 		case pointer.Press:
 			c.hover, c.hovering = e.Position, true
-			if startsDrag(e) && image.Pt(int(e.Position.X), int(e.Position.Y)).In(c.last.plot) {
-				c.dragging, c.dragPos = true, e.Position
+			if pane := c.last.paneAt(e.Position.Y); startsDrag(e) && pane >= 0 && e.Position.X >= 0 && e.Position.X < float32(c.last.plot.Max.X) {
+				c.dragging, c.dragPane, c.dragPos = true, pane, e.Position
 			}
 		case pointer.Drag:
 			if c.dragging && ready {
 				c.view.Pan(float64(e.Position.X-c.dragPos.X) / r)
-				c.scrollPrice(float64(c.dragPos.Y)/r, float64(e.Position.Y)/r)
+				if c.dragPane == 0 { // the indicator panes' scales always fit their values
+					c.scrollPrice(float64(c.dragPos.Y)/r, float64(e.Position.Y)/r)
+				}
 			}
 			c.dragPos = e.Position
 			c.hover, c.hovering = e.Position, true

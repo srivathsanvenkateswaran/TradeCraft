@@ -69,7 +69,14 @@ type frame struct {
 	tagIdx  int     // the last one that isn't right of the plot, which the price tag shows, or -1
 	volIdx  int     // the last one of those that has a volume, which the volume label shows, or -1
 	hover   int     // hovered bar, -1 when the crosshair is off
-	hoverY  float64 // crosshair y, dp
+	hoverY  float64 // crosshair y, dp from the top of the hovered pane
+	// hoverPane is the pane the crosshair's horizontal line is in: 0 for the price pane, k+1 for panes[k].
+	hoverPane int
+
+	// panes are the indicator panes under the price pane, whose plot is plot.
+	panes []paneFrame
+	// gridSlot is which of the grid's column images drawGrid uses: 0 for the price pane, k+1 for panes[k].
+	gridSlot int
 }
 
 // compute works out the frame's scales. The price axis is as wide as its widest label, and
@@ -131,14 +138,20 @@ func (c *Chart) computeScales(gtx layout.Context, f *frame) Status {
 	f.axisW = float64(c.axisW)
 	f.axisH = timeAxisHeight
 	pw := f.plotWidth(c.axisW)
-	// ChartWidget rounds the last pane's height up to a whole device pixel.
-	ph := int(math.Ceil(float64(f.size.Y) - f.axisH*r))
+	// The panes share what the time axis leaves, less a separator above each indicator pane. ChartWidget
+	// rounds the last pane's height up to a whole device pixel.
+	c.paneNums = c.paneNumbers(c.paneNums)
+	panes := len(c.paneNums)
+	avail := float64(f.size.Y) - f.axisH*r - float64(panes*f.separator())
+	c.paneHs = paneHeights(c.paneHs, avail, panes, paneStretch)
+	ph := c.paneHs[0]
+	f.plot, f.panes = image.Rectangle{}, nil
 	if pw < minPlot || ph < minPlot {
-		f.plot = image.Rectangle{}
 		return TooSmall
 	}
 	f.plot = image.Rect(0, 0, pw, ph)
 	f.plotW, f.plotH = float64(pw)/r, float64(ph)/r
+	c.layoutPanes(f, c.paneNums, c.paneHs)
 
 	c.view.N = n
 	held := c.hold.view == c.view
@@ -197,6 +210,7 @@ func (c *Chart) computeScales(gtx layout.Context, f *frame) Status {
 		}
 	}
 	f.ticks = f.ps.Ticks(fontSize, f.minMove)
+	c.paneScales(f)
 	f.labels = scale.Labels(c.view, &c.marks, d.times, fontSize, c.data.Time)
 	return Ready
 }
@@ -221,25 +235,36 @@ func (c *Chart) conv(f *frame) scale.Conv {
 }
 
 // setHover puts the crosshair of f where the pointer is. It is the only part of a frame that
-// depends on the pointer.
+// depends on the pointer. The crosshair is on in any pane, and its horizontal line is in that one. While
+// the plot is dragged it stays on at the edge of the pane the drag started in
+// (PaneWidget._setCrosshairPosition).
 func (c *Chart) setHover(f *frame) {
-	f.hover, f.hoverY = -1, 0
+	f.hover, f.hoverY, f.hoverPane = -1, 0, -1
 	if !c.hovering {
 		return
 	}
-	x, y := float64(c.hover.X)/f.ratio, float64(c.hover.Y)/f.ratio
-	if c.dragging { // the crosshair stays on at the plot's edge (PaneWidget._setCrosshairPosition)
-		x, y = max(0, min(x, f.plotW-1)), max(0, min(y, f.plotH-1))
+	x := float64(c.hover.X) / f.ratio
+	pane := f.paneAt(c.hover.Y)
+	if c.dragging {
+		pane = min(c.dragPane, len(f.panes))
 	}
-	if x >= 0 && x < f.plotW && y >= 0 && y < f.plotH {
+	if pane < 0 {
+		return
+	}
+	y, h := (float64(c.hover.Y)-float64(f.paneTop(pane)))/f.ratio, f.paneHeight(pane)
+	if c.dragging {
+		x, y = max(0, min(x, f.plotW-1)), max(0, min(y, h-1))
+	}
+	if x >= 0 && x < f.plotW && y >= 0 && y < h {
 		f.hover = max(0, min(f.view.IndexAt(x), f.last))
-		f.hoverY = y
+		f.hoverY, f.hoverPane = y, pane
 	}
 }
 
 // priceAxisWidth is PriceAxisWidget.optimalWidth in dp: the widest of the first and last tick
 // labels, the labels with the last price, the countdown and the volume, and the crosshair's label at
-// the top and bottom of the pane, plus the axis' border, tick and paddings, made even.
+// the top and bottom of the pane, of the price pane and of every indicator pane, which share the axis'
+// width (ChartWidget's _adjustSizeImpl), plus the axis' border, tick and paddings, made even.
 func (c *Chart) priceAxisWidth(gtx layout.Context, f *frame) int {
 	var labels []string
 	if len(f.ticks) > 0 {
@@ -258,6 +283,20 @@ func (c *Chart) priceAxisWidth(gtx layout.Context, f *frame) int {
 	labels = append(labels,
 		f.ps.Conv.PriceLabel(math.Floor(math.Min(top, bot))+0.11111111111111),
 		f.ps.Conv.PriceLabel(math.Ceil(math.Max(top, bot))-0.11111111111111))
+	for k := range f.panes {
+		p := &f.panes[k]
+		if len(p.ticks) > 0 {
+			labels = append(labels, p.ticks[0].Label, p.ticks[len(p.ticks)-1].Label)
+		}
+		c.batch.tags = c.paneTags(f, k, c.batch.tags)
+		for _, t := range c.batch.tags {
+			labels = append(labels, t.label)
+		}
+		if !p.empty {
+			top, bot := p.ps.Price(1), p.ps.Price(p.h-2)
+			labels = append(labels, p.label(math.Floor(math.Min(top, bot))+0.11111111111111), p.label(math.Ceil(math.Max(top, bot))-0.11111111111111))
+		}
+	}
 	w := 0.0
 	for _, s := range labels {
 		w = math.Max(w, c.axisTextWidth(gtx, f, zeros(s, '2')))

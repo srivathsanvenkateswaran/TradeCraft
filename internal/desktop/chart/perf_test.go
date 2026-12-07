@@ -2,6 +2,7 @@ package chart
 
 import (
 	"image"
+	"image/color"
 	"math"
 	"os"
 	"runtime"
@@ -43,9 +44,9 @@ type panner struct {
 
 // newPanner is a panner for the whole fixture in a window of 1280 by 832 dp at 2×, after its warm-up
 // frames. It shows about the last 1,280 bars, or all there are for a type with fewer. There are a few
-// less than that when the price axis gets wider, which leaves the bar spacing as it is. With studies the
-// price pane has those of priceStudies.
-func newPanner(tb testing.TB, typ Type, batchPaths, studies bool) *panner {
+// less than that when the price axis gets wider, which leaves the bar spacing as it is. The chart has the
+// studies of studies.
+func newPanner(tb testing.TB, typ Type, batchPaths bool, studies studySet) *panner {
 	tb.Helper()
 	c := New(shaper, Dark)
 	c.BatchPaths = batchPaths
@@ -54,8 +55,11 @@ func newPanner(tb testing.TB, typ Type, batchPaths, studies bool) *panner {
 		Symbol: fixture.Symbol, Tf: fixture.Tf, Provider: fixture.Provider,
 		Bars: fixtureBars(tb, 50000), Time: scale.TimeFormat{TimeVisible: true},
 	})
-	if studies {
+	switch studies {
+	case onPrice:
 		c.SetStudies(priceStudies(c.disp.bars))
+	case inPanes:
+		c.SetStudies(paneStudies(c.disp.bars))
 	}
 	p := &panner{c: c, gtx: layout.Context{
 		Ops:         new(op.Ops),
@@ -119,6 +123,79 @@ func percentile(times []time.Duration, p int) time.Duration {
 	return times[max(1, len(times)*p/100)-1]
 }
 
+// studySet is which studies a panner's chart has.
+type studySet uint8
+
+const (
+	noStudies studySet = iota
+	onPrice            // priceStudies
+	inPanes            // paneStudies
+)
+
+// paneStudies is a chart with indicators in panes: EMA 21 and Bollinger Bands on the price pane, RSI 14 with
+// its levels in a pane and MACD's line, signal and histogram in another, roughly computed on bars.
+func paneStudies(bars []series.Candle) []Study {
+	all := priceStudies(bars)
+	st := []Study{all[0], all[2]}
+	n := len(bars)
+	ema := func(src []float64, length int) []float64 {
+		vs := make([]float64, n)
+		k := 2 / float64(length+1)
+		for i, v := range src {
+			if vs[i] = v; i > 0 {
+				vs[i] = vs[i-1] + k*(v-vs[i-1])
+			}
+		}
+		return vs
+	}
+	closes := make([]float64, n)
+	gain, loss := make([]float64, n), make([]float64, n)
+	for i, b := range bars {
+		closes[i] = b.Close
+		if i > 0 {
+			d := b.Close - bars[i-1].Close
+			gain[i], loss[i] = max(d, 0), max(-d, 0)
+		}
+	}
+	up, down := ema(gain, 27), ema(loss, 27) // Wilder's 14 is an EMA of 27
+	rsi := make([]float64, n)
+	for i := range rsi {
+		rsi[i] = nan
+		if i >= 14 && up[i]+down[i] > 0 {
+			rsi[i] = 100 * up[i] / (up[i] + down[i])
+		}
+	}
+	fast, slow := ema(closes, 12), ema(closes, 26)
+	macd := make([]float64, n)
+	for i := range macd {
+		macd[i] = fast[i] - slow[i]
+	}
+	signal := ema(macd, 9)
+	hist := make([]float64, n)
+	cols := make([]color.NRGBA, n)
+	for i := range hist {
+		hist[i] = macd[i] - signal[i]
+		switch rising := i > 0 && hist[i] >= hist[i-1]; {
+		case hist[i] >= 0 && rising:
+			cols[i] = theme.Hex("#26a69a")
+		case hist[i] >= 0:
+			cols[i] = theme.Hex("#b2dfdb")
+		case rising:
+			cols[i] = theme.Hex("#ffcdd2")
+		default:
+			cols[i] = theme.Hex("#ff5252")
+		}
+	}
+	return append(st,
+		Study{ID: "rsi", Name: "RSI 14", Pane: 1, Levels: []float64{30, 70},
+			Series: []Series{{Kind: LineSeries, Label: "RSI", Color: theme.Hex("#7e57c2"), Values: rsi}}},
+		Study{ID: "macd", Name: "MACD 12 26 9", Pane: 2, Series: []Series{
+			{Kind: HistogramSeries, Label: "Histogram", Color: theme.Hex("#26a69a"), Values: hist, Colors: cols},
+			{Kind: LineSeries, Label: "MACD", Color: theme.Hex("#2962ff"), Values: macd},
+			{Kind: LineSeries, Label: "Signal", Color: theme.Hex("#ff6d00"), Values: signal},
+		}})
+}
+
 // priceStudies is what a price pane with several indicators has: EMA 21 and EMA 50, Bollinger Bands'
 // three lines and Parabolic SAR's dots, roughly computed on bars.
 func priceStudies(bars []series.Candle) []Study {
@@ -163,25 +240,20 @@ func priceStudies(bars []series.Candle) []Study {
 	}
 }
 
-// panCases is what the budget is measured for: every chart type, and candles with priceStudies, which has
-// the bound of the other types.
-var panCases = func() (cs []struct {
+// panCase is a chart that the budget is measured for.
+type panCase struct {
 	name    string
 	typ     Type
-	studies bool
-}) {
+	studies studySet
+}
+
+// panCases is what the budget is measured for: every chart type, candles with priceStudies and candles with
+// paneStudies. Those with studies have the bound of the other types.
+var panCases = func() (cs []panCase) {
 	for _, typ := range Types {
-		cs = append(cs, struct {
-			name    string
-			typ     Type
-			studies bool
-		}{typ.ID(), typ, false})
+		cs = append(cs, panCase{typ.ID(), typ, noStudies})
 	}
-	return append(cs, struct {
-		name    string
-		typ     Type
-		studies bool
-	}{"candles-studies", Candles, true})
+	return append(cs, panCase{"candles-studies", Candles, onPrice}, panCase{"candles-panes", Candles, inPanes})
 }()
 
 // drawings is the ways to draw rectangles (see Chart.BatchPaths). Every type has some, if only the grid
@@ -206,7 +278,7 @@ func TestOpBuildBudget(t *testing.T) {
 		for _, drawing := range drawings {
 			t.Run(pc.name+"/"+drawing.name, func(t *testing.T) {
 				times := newPanner(t, pc.typ, drawing.batchPaths, pc.studies).run(t, timedFrames)
-				p99, bound := percentile(times, 99), budget[pc.typ == Candles && !pc.studies]
+				p99, bound := percentile(times, 99), budget[pc.typ == Candles && pc.studies == noStudies]
 				t.Logf("%s as %s: p50 %v, p95 %v, p99 %v of at most %v", pc.name, drawing.name, percentile(times, 50), percentile(times, 95), p99, bound)
 				if p99 > bound {
 					t.Errorf("p99 is %v, over %v", p99, bound)
@@ -245,7 +317,7 @@ func TestBodyReusesItsBuffers(t *testing.T) {
 // BenchmarkLayoutPanning is the same frames for each of panCases, and for candles drawn as paths instead
 // of rectangles (see Chart.BatchPaths).
 func BenchmarkLayoutPanning(b *testing.B) {
-	run := func(name string, typ Type, batchPaths, studies bool) {
+	run := func(name string, typ Type, batchPaths bool, studies studySet) {
 		b.Run(name, func(b *testing.B) {
 			p := newPanner(b, typ, batchPaths, studies)
 			b.ReportAllocs()
@@ -263,5 +335,5 @@ func BenchmarkLayoutPanning(b *testing.B) {
 	for _, pc := range panCases {
 		run(pc.name, pc.typ, false, pc.studies)
 	}
-	run("candles-paths", Candles, true, false)
+	run("candles-paths", Candles, true, noStudies)
 }

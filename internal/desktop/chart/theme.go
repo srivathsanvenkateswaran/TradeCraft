@@ -21,7 +21,9 @@ type Theme struct {
 	BaselineMiddle color.NRGBA
 	// The line at the price that Percent and Indexed measure from: #8c8c8c in both themes, the grey of
 	// BaselineMiddle. TradingView's line in these modes wasn't measured; the measurements file lists it as (P).
-	PercentBase          color.NRGBA
+	PercentBase color.NRGBA
+	// PaneSeparator is the line between two panes: TradingView's page colour, #222222 and #ebebeb, as measured.
+	PaneSeparator        color.NRGBA
 	LoadingDots          color.NRGBA // the legend's loading dots: TradingView's --color-default-gray, the tokens' Muted
 	VolumeUp, VolumeDown color.NRGBA // rgba(38,166,154,0.5), rgba(239,83,80,0.5): TradingView's volume bars
 	AreaTop, AreaBottom  color.NRGBA // Accent at 0.28 at the plot's top and at 0 at its bottom
@@ -44,6 +46,7 @@ func ThemeFor(t theme.Tokens) Theme {
 		CrosshairLabel: t.CrosshairLabel,
 		BaselineMiddle: theme.Hex("#8c8c8c"),
 		PercentBase:    theme.Hex("#8c8c8c"),
+		PaneSeparator:  t.Page,
 		LoadingDots:    t.Muted,
 		VolumeUp:       theme.RGBA(38, 166, 154, 0.5),
 		VolumeDown:     theme.RGBA(239, 83, 80, 0.5),

@@ -110,7 +110,7 @@ func (c *Chart) addBody(gtx layout.Context) {
 }
 
 // drawBody draws the part of the chart that stays as it is while the pointer moves and the countdown
-// ticks: grid, series, price line, volume, studies, and both axes' borders and labels. It must
+// ticks: grid, series, price line, volume, studies, the indicator panes, and both axes' labels. It must
 // not add input ops, or use anything that preKey doesn't cover.
 func (c *Chart) drawBody(gtx layout.Context, f *frame) {
 	ops := gtx.Ops
@@ -145,21 +145,19 @@ func (c *Chart) drawBody(gtx layout.Context, f *frame) {
 	}
 
 	c.drawVolume(ops, f)
-	c.drawStudies(ops, f)
+	c.drawStudies(ops, f, 0)
 	pc.Pop()
 
 	// ---- price axis ----
-	ax := f.plot.Max.X
 	ac := clip.Rect(f.priceAxis()).Push(ops)
-	tx := ax + f.px(float64(scale.Round(textInset)))
-	for _, t := range f.ticks {
-		y := float64(t.Y*f.ratio) + c.inkMiddle(gtx, t.Label, c.Theme.SmallWeight)
-		c.axisText(gtx, t.Label, c.Theme.Text, c.Theme.SmallWeight, tx, scale.Round(y))
-	}
+	c.axisTicks(gtx, f)
 	ac.Pop()
 
+	// ---- indicator panes ----
+	c.drawPanes(gtx, f)
+
 	// ---- time axis ----
-	ay := f.plot.Max.Y
+	ay := f.bottom()
 	tc := clip.Rect(f.timeAxis()).Push(ops)
 	for _, l := range f.labels {
 		w := c.Theme.SmallWeight
@@ -212,12 +210,12 @@ func (f *frame) lineWidth() int { return max(1, int(math.Floor(f.ratio))) }
 // px is v dp in whole device pixels, rounded as the browser does.
 func (f *frame) px(v float64) int { return scale.Round(float64(v * f.ratio)) }
 
-// priceAxis is the area right of the plot, in device pixels.
+// priceAxis is the area right of the plot, in device pixels: the price pane's part of the price axis.
 func (f *frame) priceAxis() image.Rectangle {
 	return image.Rect(f.plot.Max.X, 0, f.size.X, f.plot.Max.Y)
 }
 
-// timeAxis is the area below the plot, in device pixels.
+// timeAxis is the area below the plot and the panes, in device pixels.
 func (f *frame) timeAxis() image.Rectangle {
-	return image.Rect(0, f.plot.Max.Y, f.plot.Max.X, f.size.Y)
+	return image.Rect(0, f.bottom(), f.plot.Max.X, f.size.Y)
 }

@@ -101,7 +101,8 @@ type Chart struct {
 	// Pointer state, in the chart's local device pixels.
 	hover    f32.Point
 	hovering bool
-	dragging bool // the plot
+	dragging bool // a pane
+	dragPane int  // which one, numbered as frame.hoverPane
 	dragPos  f32.Point
 
 	priceAxis, timeAxis byte // their addresses are the input tags of the axes; the chart's is its own
@@ -127,6 +128,11 @@ type Chart struct {
 	scratch op.Ops // for measuring text
 	batch   batch
 	grid    gridImages
+
+	// The indicator panes' buffers, which frames share (see compute).
+	paneBuf  []paneFrame
+	paneNums []int
+	paneHs   []int
 }
 
 // New makes a chart that draws text with shaper.

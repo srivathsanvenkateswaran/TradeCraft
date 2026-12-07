@@ -22,15 +22,16 @@ type colorRects struct {
 	rects []rect
 }
 
-// drawStudies draws the studies of the price pane over the bars and the volume, each one's series in
-// their order, as the browser adds them. A translucent colour is the one the browser shows over the
-// background (Theme.onBg); over a bar it is a little off.
-func (c *Chart) drawStudies(ops *op.Ops, f *frame) {
+// drawStudies draws the studies of a pane, in the price pane over the bars and the volume, each one's levels
+// and then its series in their order, as the browser adds them. A translucent colour is the one the browser
+// shows over the background (Theme.onBg); over a bar it is a little off.
+func (c *Chart) drawStudies(ops *op.Ops, f *frame, pane int) {
 	for i := range c.studies {
 		s := &c.studies[i]
-		if !c.drawsOn(s, 0) {
+		if !c.drawsOn(s, pane) {
 			continue
 		}
+		c.studyLevels(ops, f, s)
 		for j := range s.Series {
 			switch sr := &s.Series[j]; sr.Kind {
 			case HistogramSeries:
