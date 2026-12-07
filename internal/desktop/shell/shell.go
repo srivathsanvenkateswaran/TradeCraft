@@ -5,7 +5,12 @@
 // It gets everything from outside through small interfaces: Data for bars, search and quotes, State for
 // the saved state, PrefsStore for what one surface remembers for itself. So it imports neither the server
 // nor the data sources nor os, has no cgo, and compiles for GOOS=js GOARCH=wasm. What is native (the lock,
-// the window, the trackpad's pinch) is the caller's.
+// the window, the trackpad's pinch) is the caller's, and every file here builds for the browser.
+//
+// What it may be made of is a list in build/wasm-imports.sh, which CI runs. internal/state is on it as a
+// known exception: its Store reads and writes state.json, but the shell uses only state's types and its
+// own State interface, never state.Open or the Store, and the script fails if it does. Stage 1c may split
+// the types from the Store.
 //
 // The shell's methods are called on the goroutine that lays it out, except Pinch, which may be called on
 // any. Nothing that can wait runs there: loads and saves run on goroutines that end with one Config.Wake.

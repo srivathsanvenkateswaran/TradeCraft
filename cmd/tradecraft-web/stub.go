@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"slices"
 	"sync"
 
@@ -64,16 +65,24 @@ func (s *stubState) View(fn func(*state.State)) {
 }
 
 // Update changes the state and tells the subscribers which top-level keys changed, as state.Store does.
+// A change that leaves a raw value that isn't JSON is undone, as state.Store undoes it.
 func (s *stubState) Update(origin string, fn func(*state.State)) {
 	s.mu.Lock()
-	before := topLevel(s.st)
+	old := s.st.Clone()
+	before, _ := topLevel(old) // it marshals: a change after which it doesn't is undone below
 	fn(s.st)
-	after := topLevel(s.st)
+	after, err := topLevel(s.st)
+	if err != nil {
+		s.st = old
+		s.mu.Unlock()
+		log.Printf("web: a change to the state is dropped: %v", err)
+		return
+	}
 	subs := s.subs
 	s.mu.Unlock()
 	var keys []string
 	for k, v := range after {
-		if old, ok := before[k]; !ok || !bytes.Equal(old, v) {
+		if was, ok := before[k]; !ok || !bytes.Equal(was, v) {
 			keys = append(keys, k)
 		}
 	}
@@ -103,17 +112,17 @@ func (s *stubState) Subscribe(fn func(state.Change)) (cancel func()) {
 	}
 }
 
-// topLevel is the state's JSON by top-level key; nil when it doesn't marshal.
-func topLevel(st *state.State) map[string]json.RawMessage {
+// topLevel is the state's JSON by top-level key. The only error is a raw value that isn't JSON.
+func topLevel(st *state.State) (map[string]json.RawMessage, error) {
 	b, err := st.Marshal()
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	var m map[string]json.RawMessage
-	if json.Unmarshal(b, &m) != nil {
-		return nil
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, err
 	}
-	return m
+	return m, nil
 }
 
 // noPrefs is a shell.PrefsStore that keeps nothing. Stage 1c keeps the page's preferences in

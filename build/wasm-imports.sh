@@ -1,9 +1,68 @@
 #!/bin/sh
-# The shell and what it is made of must run in a browser: no server, no providers, no files, no cgo.
+# The shell and what it is made of must run in a browser: no server, no providers, no network, no files,
+# no cgo. Run it from the repository's root. It prints nothing when the rule holds, and fails with what
+# breaks it otherwise.
+#
+# What the shell may be made of, of this module, is a list: allowed below. internal/state is on it as a
+# known exception. Its Store reads and writes state.json, but the shell uses only state's types and its
+# own State interface, and the last check fails if a file of the shell calls into the Store. Stage 1c may
+# split the types from the Store.
 set -eu
-export GOOS=js GOARCH=wasm
-direct=$(go list -f '{{join .Imports "\n"}}' ./internal/desktop/shell | grep -E '^(os|os/.*|net/http|syscall|tradecraft/internal/(server|providers|paths|instance|store|customjs|cli))$' || true)
-deps=$(go list -deps ./internal/desktop/shell ./cmd/tradecraft-web | grep -E '^tradecraft/internal/(server|providers|paths|instance|store|customjs|cli)$' || true)
-# cgo is off for js, so this one asks as a Mac would: no file of the shell itself imports "C".
-cgo=$(GOOS=darwin GOARCH=arm64 CGO_ENABLED=1 go list -f '{{join .CgoFiles " "}}' ./internal/desktop/shell)
-[ -z "$direct$deps$cgo" ] || { echo "not allowed in the browser build:"; echo "$direct"; echo "$deps"; echo "$cgo"; exit 1; }
+shell=./internal/desktop/shell
+web=./cmd/tradecraft-web
+
+allowed='^tradecraft/internal/(series|state|jsonx|ta|desktop/(shell|chart|chart/scale|chart/dash|kit|icons|theme|fonts|loader|live|watch|indicators))$'
+
+bad=""
+report() { # report heading lines: keeps the lines, if there are any, under the heading
+	[ -z "$2" ] || bad="$bad$1:
+$2
+"
+}
+
+# list GOOS/GOARCH args: go list for that system, with cgo for a desktop one. A go list that fails stops
+# the check (its errors are on stderr), so nothing is let through unread.
+list() {
+	target=$1
+	shift
+	cgo=1
+	[ "$target" != js/wasm ] || cgo=0
+	out=$(GOOS=${target%/*} GOARCH=${target#*/} CGO_ENABLED=$cgo go list "$@") || { echo "go list $* failed for $target" >&2; exit 1; }
+	printf '%s\n' "$out"
+}
+
+# In the browser.
+js_imports=$(list js/wasm -f '{{join .Imports "\n"}}' "$shell") || exit 1
+js_deps=$(list js/wasm -deps "$shell") || exit 1
+js_ignored=$(list js/wasm -f '{{join .IgnoredGoFiles "\n"}}' "$shell") || exit 1
+web_deps=$(list js/wasm -deps "$web") || exit 1
+
+report "the shell imports" "$(echo "$js_imports" | grep -E '^(os|os/.*|net/http|syscall|runtime/cgo)$' || true)"
+report "the shell is made of" "$(echo "$js_deps" | grep '^tradecraft/' | grep -Ev "$allowed" || true)"
+report "the shell is made of" "$(echo "$js_deps" | grep -E '^(net|net/http|os/exec|io/ioutil)$' || true)"
+report "the web page is made of" "$(echo "$web_deps" | grep -E '^tradecraft/internal/(server|providers|paths|instance|store|customjs|cli)$' || true)"
+# Every file of the shell is built for the browser. What is native goes in the caller.
+report "the shell's files that a browser doesn't build" "$(echo "$js_ignored" | grep -v '_test\.go$' || true)"
+
+# On each desktop system, as it builds there with cgo: the same list, and no file of the shell or of this
+# module's packages under it imports "C".
+for target in darwin/arm64 linux/amd64 windows/amd64; do
+	native=$(list "$target" -deps -f '{{.ImportPath}} {{join .CgoFiles " "}}' "$shell") || exit 1
+	report "the shell is made of, on $target" "$(echo "$native" | awk '$1 ~ /^tradecraft\// { print $1 }' | grep -Ev "$allowed" || true)"
+	report "cgo files, on $target" "$(echo "$native" | awk '$1 ~ /^tradecraft\// && NF > 1' || true)"
+done
+
+# The shell uses internal/state's types, not its file-backed Store. Comments are left out; state is
+# imported under its own name so that the calls can be found.
+store=""
+for f in "$shell"/*.go; do
+	case $f in *_test.go) continue ;; esac
+	hits=$(sed 's#//.*##' "$f" |
+		grep -nE '(^|[^A-Za-z0-9_])state\.(Open|Store|File|WriteDelay)([^A-Za-z0-9_]|$)|^[[:space:]]*(import[[:space:]]+)?[A-Za-z_.][A-Za-z0-9_]*[[:space:]]+"tradecraft/internal/state"' |
+		grep -vE '^[0-9]+:[[:space:]]*import[[:space:]]+"tradecraft/internal/state"' || true)
+	[ -z "$hits" ] || store="${store:+$store
+}$(echo "$hits" | sed "s#^#$f:#")"
+done
+report "the shell uses state's Store (or imports state under another name)" "$store"
+
+[ -z "$bad" ] || { echo "not allowed in the browser build:"; printf '%s' "$bad"; exit 1; }

@@ -20,10 +20,7 @@ import (
 func main() {
 	go func() {
 		w := new(app.Window)
-		sh := shell.New(shell.Config{
-			State: newStubState(), Data: stubData{}, Prefs: noPrefs{},
-			Web: true, Wake: w.Invalidate,
-		})
+		sh := newShell(w.Invalidate)
 		w.Option(app.Title("TradeCraft"))
 		var ops op.Ops
 		for {
@@ -39,4 +36,12 @@ func main() {
 		}
 	}()
 	app.Main()
+}
+
+// newShell is the page's shell on the stubs. wake is the window's Invalidate.
+func newShell(wake func()) *shell.Shell {
+	return shell.New(shell.Config{
+		State: newStubState(), Data: stubData{}, Prefs: noPrefs{},
+		Web: true, Wake: wake,
+	})
 }
