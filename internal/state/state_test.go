@@ -151,7 +151,7 @@ func TestRoundTripOfWhatDoesNotFit(t *testing.T) {
 }
 
 // A string cut in the middle of an emoji is JSON, and JSON.stringify writes it, but it has no Go
-// string. SameJSON can't see the difference, so this compares bytes.
+// string. This compares bytes, not values.
 func TestHalfAnEmojiSurvives(t *testing.T) {
 	for _, in := range []string{
 		`{"layout":"\ud83d"}`,
@@ -462,6 +462,11 @@ func TestSameJSON(t *testing.T) {
 		{`{"a":null}`, `{"b":null}`, false},
 		{`null`, `false`, false},
 		{`{}`, `[]`, false},
+		{`[]`, `{}`, false},
+		{` [1] `, `[1]`, true},
+		{`true`, `true`, true},
+		{`{"\ud83d":1,"\ud83e":2}`, `{"\ud83e":2,"\ud83d":1}`, true},
+		{`"\ud83d"`, `"\ud83e"`, false},
 		{`"<"`, `"<"`, true},
 	} {
 		if got, err := SameJSON([]byte(c.a), []byte(c.b)); err != nil || got != c.want {
