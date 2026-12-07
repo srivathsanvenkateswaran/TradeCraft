@@ -3,19 +3,13 @@
 package chart
 
 import (
-	"errors"
 	"flag"
 	"fmt"
 	"image"
 	"image/color"
 	"image/draw"
-	"image/png"
-	"io/fs"
 	"maps"
 	"math"
-	"os"
-	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -23,7 +17,6 @@ import (
 
 	"gioui.org/f32"
 	"gioui.org/font"
-	"gioui.org/gpu/headless"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -34,18 +27,12 @@ import (
 	"tradecraft/internal/desktop/chart/dash"
 	"tradecraft/internal/desktop/chart/fixture"
 	"tradecraft/internal/desktop/chart/scale"
+	"tradecraft/internal/desktop/goldentest"
 	"tradecraft/internal/desktop/theme"
 	"tradecraft/internal/series"
 )
 
-// The golden images are drawn by Mesa's software renderer on linux/amd64, in the image that
-// build/golden/Dockerfile describes. Other GPUs and drivers antialias differently, so elsewhere
-// TestGolden can only write pictures to look at (-golden-local).
-var (
-	update      = flag.Bool("update", false, "write the golden images instead of comparing with them")
-	goldenLocal = flag.Bool("golden-local", false, "write the images to $GOLDEN_OUT on any platform and don't compare them")
-	goldenTypes = flag.String("golden-types", "", "with -golden-local: comma-separated chart type IDs to draw instead of the committed cases")
-)
+var goldenTypes = flag.String("golden-types", "", "with -golden-local: comma-separated chart type IDs to draw instead of the committed cases")
 
 var goldenSize = image.Pt(1000, 600) // dp
 
@@ -73,7 +60,7 @@ func goldenChart(gc goldenCase) *Chart {
 func renderChart(t *testing.T, c *Chart, size image.Point, scale float32) *image.RGBA {
 	t.Helper()
 	var ops op.Ops
-	return renderOps(t, &ops, layoutChart(t, c, &ops, size, scale))
+	return goldentest.Render(t, &ops, layoutChart(t, c, &ops, size, scale))
 }
 
 // layoutChart puts what renderChart draws into ops and returns its size in device pixels. It lays
@@ -99,106 +86,10 @@ func layoutChart(t *testing.T, c *Chart, ops *op.Ops, size image.Point, scale fl
 	return px
 }
 
-// renderOps draws ops without a window on screen. size is in device pixels.
-func renderOps(t *testing.T, ops *op.Ops, size image.Point) *image.RGBA {
-	t.Helper()
-	w, err := headless.NewWindow(size.X, size.Y)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer w.Release()
-	if err := w.Frame(ops); err != nil {
-		t.Fatal(err)
-	}
-	img := image.NewRGBA(image.Rectangle{Max: size})
-	if err := w.Screenshot(img); err != nil {
-		t.Fatal(err)
-	}
-	return img
-}
-
-// checkGolden compares got with the golden image of that name. drawn is how it was drawn (see drawings).
-// If they don't match, or there is no golden image yet, the test fails and leaves
-// <name>.<drawn>.actual.png in goldenOut, with <name>.<drawn>.diff.png if there was something to compare
-// with.
-func checkGolden(t *testing.T, name, drawn string, got *image.RGBA) {
-	t.Helper()
-	golden := filepath.Join(goldenDir, name+".png")
-	if *goldenLocal {
-		writePNG(t, filepath.Join(goldenOut(), name+".png"), got)
-		return
-	}
-	if *update {
-		writePNG(t, golden, got)
-		return
-	}
-	actual := filepath.Join(goldenOut(), name+"."+drawn+".actual.png")
-	diffFile := filepath.Join(goldenOut(), name+"."+drawn+".diff.png")
-	for _, f := range []string{actual, diffFile} { // from an earlier run
-		if err := os.Remove(f); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			t.Fatal(err)
-		}
-	}
-	want, err := readPNG(golden)
-	if err != nil {
-		writePNG(t, actual, got)
-		t.Fatal(err)
-	}
-	m := matchGolden(want, got)
-	t.Logf("%d of %d pixels differ by more than %d, at most %d in a tile by more than %d", m.bad, m.total, goldenTol, m.tile, goldenTileTol)
-	if !m.ok {
-		writePNG(t, actual, got)
-		writePNG(t, diffFile, m.diff)
-		t.Errorf("%s (%v) doesn't match its golden image (%v)", name, got.Rect.Size(), want.Rect.Size())
-	}
-}
-
-// goldenOut is where images that aren't golden go: $GOLDEN_OUT, an absolute path, or
-// build/golden/out in the repository.
-func goldenOut() string {
-	if dir := os.Getenv("GOLDEN_OUT"); dir != "" {
-		return dir
-	}
-	return filepath.Join("..", "..", "..", "build", "golden", "out")
-}
-
-func writePNG(t *testing.T, path string, img image.Image) {
-	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	f, err := os.Create(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := errors.Join(png.Encode(f, img), f.Close()); err != nil {
-		t.Fatal(err)
-	}
-	t.Logf("wrote %s", path)
-}
-
-func readPNG(path string) (*image.RGBA, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	img, err := png.Decode(f)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
-	}
-	rgba := image.NewRGBA(img.Bounds())
-	draw.Draw(rgba, rgba.Rect, img, rgba.Rect.Min, draw.Src)
-	return rgba, nil
-}
-
 func TestGolden(t *testing.T) {
-	if *goldenLocal && *update {
-		t.Fatal("-update doesn't work with -golden-local, which never writes golden images")
-	}
 	cases := committedCases()
 	if *goldenTypes != "" {
-		if !*goldenLocal {
+		if !goldentest.Local() {
 			t.Fatal("-golden-types only works with -golden-local")
 		}
 		var types []Type
@@ -211,14 +102,9 @@ func TestGolden(t *testing.T) {
 		}
 		cases = goldenCases(types...)
 	}
-	if platform := runtime.GOOS + "/" + runtime.GOARCH; platform != "linux/amd64" && !*goldenLocal {
-		if *update {
-			t.Fatalf("golden images come from linux/amd64, not %s: use build/golden/run.sh -update", platform)
-		}
-		t.Skipf("golden images are for linux/amd64, not %s: use build/golden/run.sh, or -golden-local to look at the images", platform)
-	}
+	goldentest.Require(t)
 	ways := drawings // both have to match the same image
-	if *goldenLocal || *update {
+	if !goldentest.Comparing() {
 		ways = ways[:1] // what is written is drawn as the app draws it
 	}
 	for _, gc := range cases {
@@ -226,7 +112,7 @@ func TestGolden(t *testing.T) {
 			t.Run(gc.Name+"/"+way.name, func(t *testing.T) {
 				c := goldenChart(gc)
 				c.BatchPaths = way.batchPaths
-				checkGolden(t, gc.Name, way.name, renderChart(t, c, goldenSize, gc.Scale))
+				goldentest.CheckDrawn(t, goldenDir, gc.Name, way.name, renderChart(t, c, goldenSize, gc.Scale))
 			})
 		}
 	}
@@ -237,7 +123,7 @@ func TestHeadlessSmoke(t *testing.T) {
 	size := image.Pt(64, 64)
 	var ops op.Ops
 	paint.FillShape(&ops, theme.Hex("#2962ff"), clip.Rect{Max: size}.Op())
-	img := renderOps(t, &ops, size)
+	img := goldentest.Render(t, &ops, size)
 	want := color.RGBA{0x29, 0x62, 0xff, 0xff}
 	for y := range size.Y {
 		for x := range size.X {
@@ -270,7 +156,7 @@ func TestTranslucentPixelsMatchTheBrowser(t *testing.T) {
 				ops.Reset()
 				paint.FillShape(&ops, c.Theme.Bg, clip.Rect{Max: size}.Op())
 				c.bodyCall.Add(&ops)
-				img := renderOps(t, &ops, size)
+				img := goldentest.Render(t, &ops, size)
 
 				// What covers each pixel of the plot. The batch still has the frame's rectangles.
 				f := &c.last
@@ -364,7 +250,7 @@ func TestVolumeIsOverTheSeriesAsInTheBrowser(t *testing.T) {
 		var ops op.Ops
 		paint.FillShape(&ops, under, clip.Rect{Max: image.Pt(8, 8)}.Op())
 		paint.FillShape(&ops, v, clip.Rect{Max: image.Pt(8, 8)}.Op())
-		return renderOps(t, &ops, image.Pt(8, 8)).RGBAAt(4, 4)
+		return goldentest.Render(t, &ops, image.Pt(8, 8)).RGBAAt(4, 4)
 	}
 	opaque := func(c color.NRGBA) color.RGBA { return color.RGBA{c.R, c.G, c.B, 255} }
 	for _, th := range []Theme{Dark, Light} {
@@ -391,7 +277,7 @@ func TestVolumeIsOverTheSeriesAsInTheBrowser(t *testing.T) {
 					ops.Reset()
 					paint.FillShape(&ops, c.Theme.Bg, clip.Rect{Max: size}.Op())
 					c.bodyCall.Add(&ops)
-					img := renderOps(t, &ops, size)
+					img := goldentest.Render(t, &ops, size)
 
 					f, b := &c.last, &c.batch
 					layer := func(dst map[image.Point]color.NRGBA, col color.NRGBA, lists ...[]rect) {
@@ -460,6 +346,8 @@ func TestVolumeIsOverTheSeriesAsInTheBrowser(t *testing.T) {
 	}
 }
 
+func absDiff(a, b uint8) uint8 { return max(a, b) - min(a, b) }
+
 func near(a, b color.RGBA, tol uint8) bool {
 	return max(absDiff(a.R, b.R), absDiff(a.G, b.G), absDiff(a.B, b.B)) <= tol
 }
@@ -498,7 +386,7 @@ func TestTranslucentPixelsMatchTheBrowserInFills(t *testing.T) {
 				ops.Reset()
 				paint.FillShape(&ops, c.Theme.Bg, clip.Rect{Max: size}.Op())
 				c.bodyCall.Add(&ops)
-				img := renderOps(t, &ops, size)
+				img := goldentest.Render(t, &ops, size)
 
 				// The fill in each row, as a canvas draws it.
 				h, base := float64(f.plot.Dy()), f.ps.Y(c.disp.base)*f.ratio
@@ -626,7 +514,7 @@ func TestAxisLabelsMatchTheBrowser(t *testing.T) {
 			c := goldenChart(goldenCase{Type: Candles, Theme: Dark})
 			var ops op.Ops
 			size := layoutChart(t, c, &ops, goldenSize, ratio)
-			img := renderOps(t, &ops, size)
+			img := goldentest.Render(t, &ops, size)
 			f := &c.last
 			r := f.ratio
 			// middle is the middle row, in device pixels, of the first glyph in box, which is on an
@@ -716,7 +604,7 @@ func TestLastPriceLabelPixels(t *testing.T) {
 						c.SetHover(f32.Pt(100, y))
 						ops.Reset()
 						c.Layout(layout.Context{Ops: &ops, Constraints: layout.Exact(size), Metric: unit.Metric{PxPerDp: ratio, PxPerSp: ratio}})
-						return renderOps(t, &ops, size)
+						return goldentest.Render(t, &ops, size)
 					}
 					f := &c.last
 					img := draw(20)
@@ -786,7 +674,7 @@ func TestLegendPixels(t *testing.T) {
 			ops.Reset()
 			paint.FillShape(&ops, c.Theme.Bg, clip.Rect{Max: size}.Op())
 			c.legend(layout.Context{Ops: &ops, Metric: unit.Metric{PxPerDp: ratio, PxPerSp: ratio}}, f)
-			return renderOps(t, &ops, size), f
+			return goldentest.Render(t, &ops, size), f
 		}
 		ink := func(img *image.RGBA, rows image.Rectangle) (box image.Rectangle) {
 			for y := rows.Min.Y; y < rows.Max.Y; y++ {
@@ -849,7 +737,7 @@ func TestLabelPixelsAreLikeGios(t *testing.T) {
 				Metric: unit.Metric{PxPerDp: ratio, PxPerSp: ratio},
 			})
 			at.Pop()
-			return renderOps(t, &ops, size)
+			return goldentest.Render(t, &ops, size)
 		}
 		got := render(func(gtx layout.Context) {
 			if d := c.label(gtx, gtx.Ops, s, 12, c.Theme.Accent, font.Medium); d.Size.X+7 > size.X {
@@ -863,11 +751,11 @@ func TestLabelPixelsAreLikeGios(t *testing.T) {
 			fnt.Weight = font.Medium
 			widget.Label{MaxLines: 1}.Layout(gtx, c.shaper, fnt, 12, s, m.Stop())
 		})
-		if bad, _ := diffImages(want, got, 0); bad > 0 {
+		if bad, _ := goldentest.Diff(want, got, 0); bad > 0 {
 			t.Errorf("%gx: %d pixels differ", ratio, bad)
 		}
 		blank := render(func(layout.Context) {})
-		if ink, _ := diffImages(blank, want, 0); ink < 500 {
+		if ink, _ := goldentest.Diff(blank, want, 0); ink < 500 {
 			t.Errorf("%gx: the text has only %d pixels", ratio, ink)
 		}
 	}
@@ -882,7 +770,7 @@ func TestCrosshairMarkerPixels(t *testing.T) {
 				c := goldenChart(goldenCase{Type: typ, Theme: Light})
 				var ops op.Ops
 				size := layoutChart(t, c, &ops, goldenSize, ratio)
-				img := renderOps(t, &ops, size)
+				img := goldentest.Render(t, &ops, size)
 				f := &c.last
 				pt, r, ok := c.crosshairMarker(f)
 				if !ok {
@@ -933,7 +821,7 @@ func TestLinesAreSolidInBends(t *testing.T) {
 				ops.Reset()
 				paint.FillShape(&ops, Dark.Bg, clip.Rect{Max: size}.Op())
 				c.drawLine(&ops, f)
-				img := renderOps(t, &ops, size)
+				img := goldentest.Render(t, &ops, size)
 
 				// How many pieces cover each of 5 × 5 points in every pixel, from corner to corner.
 				w, h := f.plot.Dx(), f.plot.Dy()
@@ -990,7 +878,7 @@ func TestMarkersAreSolidWhereTheyOverlap(t *testing.T) {
 			ops.Reset()
 			paint.FillShape(&ops, Dark.Bg, clip.Rect{Max: size}.Op())
 			c.drawMarkers(&ops, f)
-			img := renderOps(t, &ops, size)
+			img := goldentest.Render(t, &ops, size)
 
 			odd := float64(f.lineWidth()%2) / 2
 			r := markerRadius*f.ratio + odd
@@ -1069,7 +957,7 @@ func TestStripsDrawLikeOnePath(t *testing.T) {
 					ops.Reset()
 					paint.FillShape(&ops, Dark.Bg, clip.Rect{Max: size}.Op())
 					fill()
-					imgs[i] = renderOps(t, &ops, size)
+					imgs[i] = goldentest.Render(t, &ops, size)
 				}
 				worst := 0
 				for y := range f.plot.Dy() {
@@ -1108,7 +996,7 @@ func TestOverlayLinesLeaveNoHaze(t *testing.T) {
 				ops.Reset()
 				paint.FillShape(&ops, th.Bg, clip.Rect{Max: size}.Op())
 				c.strokeLine(&ops, f, c.data.Lines[0])
-				img := renderOps(t, &ops, size)
+				img := goldentest.Render(t, &ops, size)
 
 				at := func(i int) (x, y float64) { return f.view.X(float64(i)) * f.ratio, f.ps.Y(ema[i]) * f.ratio }
 				plain, bars := 0, 0
@@ -1191,7 +1079,7 @@ func TestBrokenBarsLeaveNoMark(t *testing.T) {
 					ops.Reset()
 					paint.FillShape(&ops, c.Theme.Bg, clip.Rect{Max: size}.Op())
 					c.bodyCall.Add(&ops)
-					img := renderOps(t, &ops, size)
+					img := goldentest.Render(t, &ops, size)
 
 					f := &c.last
 					lw, w := f.lineWidth(), f.plot.Dx()
@@ -1240,7 +1128,7 @@ func TestPointFigurePixels(t *testing.T) {
 				ops.Reset()
 				paint.FillShape(&ops, c.Theme.Bg, clip.Rect{Max: size}.Op())
 				c.drawPF(&ops, f)
-				img := renderOps(t, &ops, size)
+				img := goldentest.Render(t, &ops, size)
 
 				// cover is how much of a pixel has the colour col. Gio blends linear light.
 				linear := func(v uint8) float64 { return math.Pow((float64(v)/255+0.055)/1.055, 2.4) }
