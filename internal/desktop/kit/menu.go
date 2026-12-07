@@ -47,6 +47,7 @@ type Menu struct {
 	Flyout bool    // a toolbar's flyout: rows with icons, to the right of what it hangs from
 	MinW   unit.Dp // it is at least as wide
 	Ticks  bool    // room for a tick at the left of every row, also while none is Checked
+	Gap    unit.Dp // between the menu and what it hangs from, when it isn't the usual 4 dp
 
 	popup   Popup
 	host    *Host
@@ -88,7 +89,7 @@ const (
 	menuIconRow   unit.Dp = 40
 	menuIcon      unit.Dp = 28
 	menuIconPad   unit.Dp = 4    // left of the icon
-	menuIconGap   unit.Dp = 8    // (P) between the icon and the label
+	menuIconGap   unit.Dp = 4    // between the icon and the label
 	menuTextPad   unit.Dp = 6    // left of the label in a row without icons, and right of every row
 	menuTick      unit.Dp = 18   // (P)
 	menuTickGap   unit.Dp = 6    // (P)
@@ -117,6 +118,9 @@ func (m *Menu) open(h *Host) {
 		m.popup.Content = m.layout
 	}
 	m.popup.Place, m.popup.Gap = Below, menuGap
+	if m.Gap != 0 {
+		m.popup.Gap = m.Gap
+	}
 	if m.Flyout {
 		m.popup.Place = RightOf
 	}
@@ -142,6 +146,9 @@ func (m *Menu) Close(h *Host) { h.Close(&m.popup) }
 
 // IsOpen is whether the menu is open.
 func (m *Menu) IsOpen(h *Host) bool { return h != nil && h.IsOpen(&m.popup) }
+
+// Rect is where the menu was drawn last, in pixels of the window.
+func (m *Menu) Rect() image.Rectangle { return m.popup.Rect() }
 
 // Picked is the index of the item that was chosen, once. The menu has closed by then, so a dialog that is
 // opened for the pick stays open.

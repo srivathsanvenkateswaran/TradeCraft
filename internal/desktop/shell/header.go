@@ -90,10 +90,11 @@ func headerColoursOf(name string) headerColours {
 var amber = theme.Hex("#f7a600")
 
 // header is the top bar: the main menu's button, which stays at the left, and after it the symbol, the
-// intervals and, at the right end, the data sources' dot. What comes in later stages isn't there and
+// intervals, the chart type and, at the right end, the data sources' dot. What comes in later stages isn't there and
 // leaves no gap.
 type header struct {
 	menu, symbol, more, dot kit.Area
+	kind                    kit.Area // the chart-type button (charttype.go)
 	left, right             kit.Area // the arrows of a header wider than the window
 
 	tfs      map[string]*tfButton // by interval; a button keeps its place in memory while it is shown or not
@@ -234,6 +235,9 @@ func (s *Shell) headerEvents(gtx layout.Context) {
 	for h.more.Clicked(gtx) {
 		s.toggleTfMenu()
 	}
+	for h.kind.Clicked(gtx) {
+		s.toggleTypeMenu(gtx)
+	}
 	picked := ""
 	for _, b := range h.shownTfs {
 		for b.area.Clicked(gtx) {
@@ -331,6 +335,10 @@ func (s *Shell) layoutHeader(gtx layout.Context, r image.Rectangle) {
 		h.more.Label, h.more.Tip = "", kit.Tip{Name: "Chart interval"}
 	}
 	x += moreW
+	typeSeparatorX := x
+	x += dp(separatorWidth)
+	typeX := x
+	x += dp(typeButtonWidth)
 	content := x + dp(statusWidth)
 	h.most = max(0, content-room)
 	h.scroll = max(0, min(h.scroll, h.most))
@@ -364,9 +372,11 @@ func (s *Shell) layoutHeader(gtx layout.Context, r image.Rectangle) {
 		h.symbol.Layout(gtx, th, pill, symbolHeight/2)
 	})
 
-	// The separator.
+	// The separators: after the symbol and after the intervals.
 	line := image.Rect(0, 0, max(1, dp(1)), dp(separatorLine))
-	paint.FillShape(gtx.Ops, th.Border, clip.Rect(line.Add(image.Pt(separatorX+(dp(separatorWidth)-line.Dx())/2, (height-line.Dy())/2))).Op())
+	for _, x := range [...]int{separatorX, typeSeparatorX} {
+		paint.FillShape(gtx.Ops, th.Border, clip.Rect(line.Add(image.Pt(x+(dp(separatorWidth)-line.Dx())/2, (height-line.Dy())/2))).Op())
+	}
 
 	// The intervals, and the button that opens their menu.
 	x = tfX
@@ -390,6 +400,9 @@ func (s *Shell) layoutHeader(gtx layout.Context, r image.Rectangle) {
 		}
 		h.more.Layout(gtx, th, box.Size(), barRadius)
 	})
+
+	// The chart type.
+	at(typeX, 0, func() { s.layoutTypeButton(gtx, image.Pt(dp(typeButtonWidth), height), cols) })
 
 	// The data sources' dot.
 	at(statusX, 0, func() {

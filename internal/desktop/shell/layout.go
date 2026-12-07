@@ -46,6 +46,7 @@ func (s *Shell) layoutRegions(gtx layout.Context) {
 	// The menus' clicks first: what they change shows in this frame's header and chart.
 	s.mainMenuEvents(gtx)
 	s.tfMenuEvents(gtx)
+	s.typeMenuEvents(gtx)
 	s.layoutHeader(gtx, r.header)
 	paint.FillShape(gtx.Ops, pageColor(s.th.Tokens), clip.Rect(r.gap).Op())
 	cgtx := gtx

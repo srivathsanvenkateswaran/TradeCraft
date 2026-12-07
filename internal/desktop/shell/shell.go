@@ -91,6 +91,7 @@ type Shell struct {
 	header   header   // header.go
 	tfMenu   tfMenu   // intervals.go
 	mainMenu mainMenu // mainmenu.go
+	typeMenu typeMenu // charttype.go
 
 	closeOnce sync.Once
 }

@@ -399,6 +399,34 @@ Menu 270.8 wide at x 284.8, same menu surface as §1.4, rows 40px tall (larger t
 | Current type | #f2f2f2 fill, #000 text and icon (by the interval menu's pattern; light measured) | #222 fill, #fff text and icon (px) |
 | Hover | #222 | #f2f2f2, plus a "?" help icon and a star at the right (px) |
 
+### 5.1 Chart type: the button and the menu, measured for Task 25
+
+2026-12-07, 18:53–18:57 UTC. Chrome through the Playwright tools, viewport **1280 × 800** and **1280 × 1100** CSS px, pixel ratio 1, not signed in, BTCUSDT on 1D, candles, nothing starred (so the button is at x 281; with AAPL on 3M in section 2 it was at 284.8). Dark first, light after the main menu's "Dark theme" row, then back. Line was picked once and candles again; the page was left dark, on candles. **CSS** is `getComputedStyle` and `getBoundingClientRect`, **beh** is hovering, clicking or keys. Values are dark / light.
+
+| Element (selector) | State | Property | Value | Seen |
+|---|---|---|---|---|
+| Button (`#header-toolbar-chart-styles button`) | rest | box | 38 × 38 at 281, 0, straight after the separator that follows the intervals; a 28 × 28 icon (`viewBox 0 0 28 28`) at 5, 5 in it; colour #b8b8b8 / #000000 | CSS |
+| | | content | the icon of the type on screen, no text. `aria-label` and tooltip are the type's name ("Candles", "Line") | CSS, beh |
+| | hover, pressed | fill | `::before` inset 2 px, radius 6 px, #222222 / #f2f2f2 | CSS |
+| | menu open | fill | `::before` inset 0, no radius: the whole 38 × 38, #222222 / #f2f2f2; no tooltip | CSS |
+| | | tooltip | the type's name, no keys: "Candles" 67 × 24 at 266, 42 and "Line" 43 × 24 at 278, 42: centred under the button, 4 px below the header; after about a second of hovering | beh |
+| Menu (`[role=treegrid]`) | fits the window (1100 high) | place | 281, 40: its left edge at the button's, 2 px under the header | CSS |
+| | higher than the window (800) | place | from y 0, over the header, as high as the window, and it scrolls | CSS |
+| | | size | 270.78 × 917: padding 6 px, 21 rows of 40, 5 lines of 13. As wide as its longest name ("Time price opportunity", 146.78) and 124 more: 6 + 4 + the icon's 28 + 4 + the name + 74 + 4 + 6 | CSS |
+| | | card | radius 6 px; fill rgba(19,19,19,0.75) over a blur of 11 px / #ffffff; shadow `0 0 2px, 0 3px 9px` in #000000 / #dbdbdb and #ebebeb; an inner 1 px line rgba(140,140,140,0.1) in dark only | CSS |
+| Row (`[role=row]`) | rest | box | 258.78 × 40 at the card's x + 6, padding 2 px 4 px, radius 6 px; icon 28 × 28 at the card's x + 10; name 14px/18px, 400, at x + 42; #b8b8b8 / #000000 | CSS |
+| | hover | fill | #222222 / #f2f2f2; text and icon unchanged | CSS |
+| | the type on screen | fill, content | #f2f2f2 with #000000 text and icon / #222222 with #ffffff | CSS |
+| | right end | actions | 74 wide: 24 empty, a help mark of 18 × 18 ("Click here to learn more"), 4, a star button of 24 × 24 with radius 4 px ("Add to favorites"), 4. Both show only while the row is hovered (opacity 0 otherwise) | CSS |
+| Line between groups (`[role=separator]`) | | box | 258.78 × 13, as wide as the rows; the line 1 px in its middle, #303030 / #ebebeb | CSS |
+| Order and groups | | | as in section 5 above, unchanged | beh |
+| A click on a row | | | changes the type, closes the menu; the button shows the new type's icon and name | beh |
+| A second click on the button | | | closes the menu | beh |
+| Esc | | | closes the menu | beh |
+| Down | | | moves the keyboard focus to the row of the type on screen; the menu itself has the focus when it opens | beh |
+
+TradeCraft's menu lists its 15 types in this order: Bars, Candles, Hollow candles | Line, Line with markers, Step line | Area, Baseline | Columns | Heikin Ashi, Renko, Line break, Kagi, Point & figure, Range. TradingView's fifth group (Volume footprint, Time price opportunity, Session volume profile) and its Volume candles, HLC area and High-low have no TradeCraft type. TradeCraft's range bars are called "Range" here, as TradingView's.
+
 ---
 
 ## 6. Right sidebar and watchlist

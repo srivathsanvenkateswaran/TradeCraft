@@ -341,7 +341,7 @@ func TestFlyoutRows(t *testing.T) {
 		// The label is after the icon's 28 dp, also in a row without one.
 		label, _ := w.Find("Trendline")
 		other, _ := w.Find("Info line")
-		if label.Min.X != row.Min.X+dp(4+28+8) || other.Min.X != label.Min.X {
+		if label.Min.X != row.Min.X+dp(4+28+4) || other.Min.X != label.Min.X {
 			t.Errorf("at %d× the labels begin at %d and %d in rows from %d", scale, label.Min.X, other.Min.X, row.Min.X)
 		}
 
