@@ -12,12 +12,14 @@ import (
 	"testing"
 	"unsafe"
 
+	"gioui.org/f32"
 	"gioui.org/font"
 	"gioui.org/io/input"
 	"gioui.org/io/pointer"
 	"gioui.org/io/system"
 	"gioui.org/layout"
 	"gioui.org/op"
+	"gioui.org/op/clip"
 	"gioui.org/text"
 
 	"tradecraft/internal/desktop/chart/dash"
@@ -374,19 +376,52 @@ func TestDashes(t *testing.T) {
 	}
 }
 
-// Quads that are rectangles draw the same path as fillRects.
-func TestFillQuads(t *testing.T) {
-	var quads, rects, none, empty op.Ops
-	c := testChart()
-	c.BatchPaths = true
-	col := theme.Hex("#2962ff")
-	fillQuads(&quads, [][4]dash.Pt{{{X: 1, Y: 2}, {X: 5, Y: 2}, {X: 5, Y: 4}, {X: 1, Y: 4}}, {{X: 7, Y: 2}, {X: 9, Y: 2}, {X: 9, Y: 4}, {X: 7, Y: 4}}}, col)
-	c.fillRects(&rects, []rect{{1, 2, 5, 4}, {7, 2, 9, 4}}, col)
-	if dump(&quads).sum != dump(&rects).sum {
-		t.Fatal("the paths differ")
+// A shape is in the path of each strip that it is in, and in no other.
+func TestFillStrips(t *testing.T) {
+	const w = stripWidth
+	f := &frame{plot: image.Rect(0, 0, 3*w+10, 50)}
+	for _, tc := range []struct {
+		name   string
+		shapes [][2]float32
+		reach  float32
+		want   [][]int // by strip, without the empty ones
+	}{
+		{name: "none"},
+		{name: "outside the plot", shapes: [][2]float32{{-9, 0}, {3*w + 10, 3*w + 20}}},
+		{name: "inside a strip", shapes: [][2]float32{{-3, 3}, {3, 9}, {w, w + 5}, {3*w + 5, 3*w + 20}}, want: [][]int{{0, 1}, {2}, {3}}},
+		{name: "up to an edge", shapes: [][2]float32{{w - 5, w}, {w, w + 5}}, want: [][]int{{0}, {1}}},
+		{name: "over an edge", shapes: [][2]float32{{w - 5, w + 0.5}, {w - 0.5, w + 5}, {2*w + 1, 2*w + 2}}, want: [][]int{{0, 1}, {0, 1}, {2}}},
+		{name: "over a whole strip", shapes: [][2]float32{{5, 2*w + 5}, {w + 1, w + 2}}, want: [][]int{{0}, {0, 1}, {0}}},
+		{name: "one further left than the one before", shapes: [][2]float32{{w + 2, w + 9}, {w - 1, w + 6}}, reach: 3, want: [][]int{{1}, {0, 1}}},
+	} {
+		var ops op.Ops
+		var got, want []int
+		fillStrips(&ops, f, len(tc.shapes), tc.reach, func(i int) (x0, x1 float32) { return tc.shapes[i][0], tc.shapes[i][1] }, func(p *clip.Path, i int) {
+			if p.Pos() == (f32.Point{}) { // the first of a path
+				got = append(got, -1)
+			}
+			got = append(got, i)
+			addPolygon(p, []f32.Point{{X: 1, Y: 1}, {X: 2, Y: 1}, {X: 2, Y: 2}})
+		}, solid(50, Dark.Up))
+		for _, strip := range tc.want {
+			want = append(append(want, -1), strip...)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: %v, want %v", tc.name, got, want)
+		}
+		if len(tc.want) == 0 && len(opsData(&ops)) != 0 {
+			t.Errorf("%s: draws something", tc.name)
+		}
 	}
-	fillQuads(&none, nil, col)
-	if dump(&none).sum != dump(&empty).sum {
-		t.Fatal("no quads still draw something")
+}
+
+// Quads draw the same as the polygons with their corners.
+func TestFillQuads(t *testing.T) {
+	var quads, pieces op.Ops
+	f := &frame{plot: image.Rect(0, 0, 200, 50)}
+	fillQuads(&quads, f, [][4]dash.Pt{{{X: 1, Y: 2}, {X: 5, Y: 2}, {X: 5, Y: 4}, {X: 1, Y: 4}}, {{X: 7, Y: 2}, {X: 9, Y: 2}, {X: 9, Y: 4}, {X: 7, Y: 4}}}, 0, Dark.Up)
+	fillPieces(&pieces, f, [][]f32.Point{{{X: 1, Y: 2}, {X: 5, Y: 2}, {X: 5, Y: 4}, {X: 1, Y: 4}}, {{X: 7, Y: 2}, {X: 9, Y: 2}, {X: 9, Y: 4}, {X: 7, Y: 4}}}, 0, solid(50, Dark.Up))
+	if dump(&quads).sum != dump(&pieces).sum {
+		t.Fatal("the paths differ")
 	}
 }

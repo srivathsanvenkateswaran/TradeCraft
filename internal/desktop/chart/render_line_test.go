@@ -87,26 +87,6 @@ func TestKagiSegmentColours(t *testing.T) {
 	}
 }
 
-func TestMarkerGroups(t *testing.T) {
-	for _, tc := range []struct {
-		n                 int
-		spacing, diameter float64
-		want              int
-	}{
-		{100, 12, 6, 1},
-		{100, 7, 6, 1},
-		{100, 6.9, 6, 2},
-		{100, 1, 6, 7},
-		{100, 0.5, 6, 14},
-		{3, 0.5, 6, 3}, // a path for each marker is enough
-		{0, 0.5, 6, 1},
-	} {
-		if got := markerGroups(tc.n, tc.spacing, tc.diameter); got != tc.want {
-			t.Errorf("%d markers %g wide every %g px: %d groups, want %d", tc.n, tc.diameter, tc.spacing, got, tc.want)
-		}
-	}
-}
-
 func TestSplitAtBase(t *testing.T) {
 	pt := f32.Pt
 	for _, tc := range []struct {

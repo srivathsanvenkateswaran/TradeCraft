@@ -14,7 +14,6 @@ import (
 	"gioui.org/f32"
 	"gioui.org/op"
 	"gioui.org/op/clip"
-	"gioui.org/op/paint"
 
 	"tradecraft/internal/desktop/chart/dash"
 	"tradecraft/internal/desktop/theme"
@@ -50,6 +49,7 @@ func (c *Chart) drawLine(ops *op.Ops, f *frame) {
 	stroke := func(dst *[][]f32.Point, pts []f32.Point) {
 		*dst, b.outline = strokePieces(*dst, b.outline, pts, float32(width))
 	}
+	fill := func(pieces [][]f32.Point, bands []theme.Band) { fillPieces(ops, f, pieces, float32(width), bands) }
 	eachRun(f, d, func(g *frame) {
 		n := len(b.line)
 		b.line = linePoints(b.line, g, d, step)
@@ -83,22 +83,22 @@ func (c *Chart) drawLine(ops *op.Ops, f *frame) {
 	b.bands = b.bands[:0]
 	switch d.typ {
 	case Kagi:
-		fillPolygons(ops, f, b.pieces, solid(h, th.Up))
-		fillPolygons(ops, f, b.downPieces, solid(h, th.Down))
+		fill(b.pieces, solid(h, th.Up))
+		fill(b.downPieces, solid(h, th.Down))
 		// A line is on top of the one before it. That is wrong now where a yang line starts.
-		fillQuads(ops, b.corners, th.Up)
+		fillQuads(ops, f, b.corners, float32(width), th.Up)
 	case Area:
 		b.bands = theme.GradientBands(b.bands, 0, float64(h), th.AreaTop, th.AreaBottom, th.Bg, 0, h)
 		fillPolygons(ops, f, b.above, b.bands)
-		fillPolygons(ops, f, b.pieces, solid(h, th.Accent))
+		fill(b.pieces, solid(h, th.Accent))
 	case Baseline:
 		b.bands = theme.GradientBands(b.bands, 0, base, th.BaseTopFill1, th.BaseTopFill2, th.Bg, 0, baseRow)
 		b.bands = theme.GradientBands(b.bands, base, float64(h), th.BaseBotFill1, th.BaseBotFill2, th.Bg, baseRow, h)
 		fillPolygons(ops, f, b.above, b.bands)
 		fillPolygons(ops, f, b.below, b.bands)
-		fillPolygons(ops, f, b.pieces, []theme.Band{{To: baseRow, First: th.Up, Last: th.Up}, {From: baseRow, To: h, First: th.Down, Last: th.Down}})
+		fill(b.pieces, []theme.Band{{To: baseRow, First: th.Up, Last: th.Up}, {From: baseRow, To: h, First: th.Down, Last: th.Down}})
 	default:
-		fillPolygons(ops, f, b.pieces, solid(h, th.Accent))
+		fill(b.pieces, solid(h, th.Accent))
 	}
 	if d.typ == LineMarkers {
 		c.drawMarkers(ops, f)
@@ -192,30 +192,26 @@ func kagiCorner(from, to f32.Point, half float64, dense bool) [4]dash.Pt {
 	return [4]dash.Pt{{X: x0, Y: y0}, {X: x1, Y: y0}, {X: x1, Y: y1}, {X: x0, Y: y1}}
 }
 
-// markerGroups is how many paths n markers have to be spread over, one after the other, so that
-// those in the same path don't overlap: with k paths, every k-th marker is in the same one, and
-// they are a pixel apart.
-func markerGroups(n int, spacingPx, diameterPx float64) int {
-	return max(1, min(n, int(math.Ceil((diameterPx+1)/spacingPx))))
-}
-
 // drawMarkers puts a dot on each close. They are centred on a whole pixel column, as candles are,
 // but not on a row.
+//
+// As in the browser they are one shape, however much they overlap. Gio fills that as it does the bends of
+// a line (see strokePieces).
 func (c *Chart) drawMarkers(ops *op.Ops, f *frame) {
 	odd := float64(f.lineWidth()%2) / 2
-	r := markerRadius*f.ratio + odd
-	k := markerGroups(f.dhi-f.dlo+1, f.view.Spacing*f.ratio, 2*r)
-	for first := f.dlo; first < f.dlo+k; first++ {
-		var p clip.Path
-		p.Begin(ops)
-		for i := first; i <= f.dhi; i += k {
-			if v := c.disp.bars[i].Close; finite(v) {
-				x := float64(f.px(f.view.X(float64(i)))) + odd
-				circle(&p, f32.Pt(float32(x), float32(f.ps.Y(v)*f.ratio)), float32(r))
-			}
+	r := float32(markerRadius*f.ratio + odd)
+	b := &c.batch
+	b.markers = b.markers[:0]
+	for i := f.dlo; i <= f.dhi; i++ {
+		if v := c.disp.bars[i].Close; finite(v) {
+			x := float64(f.px(f.view.X(float64(i)))) + odd
+			b.markers = append(b.markers, f32.Pt(float32(x), float32(f.ps.Y(v)*f.ratio)))
 		}
-		paint.FillShape(ops, c.Theme.Accent, clip.Outline{Path: p.End()}.Op())
 	}
+	fillStrips(ops, f, len(b.markers), 0,
+		func(i int) (x0, x1 float32) { return b.markers[i].X - r, b.markers[i].X + r },
+		func(p *clip.Path, i int) { circle(p, b.markers[i], r) },
+		solid(f.plot.Dy(), c.Theme.Accent))
 }
 
 // octagon is the corners of the octagon around a unit circle, each with the point where the side

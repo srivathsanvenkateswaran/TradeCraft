@@ -50,15 +50,10 @@ func fillPolygons(ops *op.Ops, f *frame, polys [][]f32.Point, bands []theme.Band
 	var p clip.Path
 	p.Begin(ops)
 	for _, poly := range polys {
-		for i, pt := range poly {
+		for _, pt := range poly {
 			lo, hi = min(lo, pt.Y), max(hi, pt.Y)
-			if i == 0 {
-				p.MoveTo(pt)
-			} else {
-				p.LineTo(pt)
-			}
 		}
-		p.Close()
+		addPolygon(&p, poly)
 	}
 	shape := clip.Outline{Path: p.End()}.Op()
 	if !(lo < hi) {
@@ -66,39 +61,109 @@ func fillPolygons(ops *op.Ops, f *frame, polys [][]f32.Point, bands []theme.Band
 	}
 	defer shape.Push(ops).Pop()
 	for _, b := range bands {
-		if b.From >= b.To || float32(b.To) <= lo || float32(b.From) >= hi {
-			continue
+		if b.From < b.To && float32(b.To) > lo && float32(b.From) < hi {
+			paintBand(ops, 0, f.plot.Dx(), b)
 		}
-		rows := clip.Rect{Min: image.Pt(0, b.From), Max: image.Pt(f.plot.Dx(), b.To)}.Push(ops)
-		if b.First == b.Last {
-			paint.ColorOp{Color: b.First}.Add(ops)
-		} else {
-			paint.LinearGradientOp{
-				Stop1: f32.Pt(0, float32(b.From)+0.5), Color1: b.First,
-				Stop2: f32.Pt(0, float32(b.To)-0.5), Color2: b.Last,
-			}.Add(ops)
-		}
-		paint.PaintOp{}.Add(ops)
-		rows.Pop()
 	}
 }
 
-// fillQuads paints quads (see dash.Quad) in one colour, as one path. They must not overlap.
-func fillQuads(ops *op.Ops, qs [][4]dash.Pt, col color.NRGBA) {
-	if len(qs) == 0 {
-		return
+// stripWidth is how many device pixel columns a path of fillStrips covers.
+const stripWidth = 128
+
+// fillStrips paints n shapes that go from left to right in paths of stripWidth columns each, with each
+// band's colour in its own rows. Shape i covers the columns across(i), and add adds it to a path. It can
+// start up to reach pixels left of an earlier one.
+//
+// Gio rasterises every path into a texture as large as the path's bounds. A line from one side of the plot
+// to the other has the bounds of nearly all of it, but the part of it in a strip is only as tall as the
+// prices move there. The pixels are the same as with one path: a strip is cut at whole columns, and a
+// shape on an edge is in the paths on both sides of it.
+func fillStrips(ops *op.Ops, f *frame, n int, reach float32, across func(i int) (x0, x1 float32), add func(p *clip.Path, i int), bands []theme.Band) {
+	from := 0       // the shapes before it end left of the strip
+	var p clip.Path // it is on the heap because of add, so there is one for all strips
+	for left := 0; left < f.plot.Dx(); left += stripWidth {
+		right := min(left+stripWidth, f.plot.Dx())
+		empty := true
+		for i := from; i < n; i++ {
+			x0, x1 := across(i)
+			if x0 >= float32(right)+reach {
+				break
+			}
+			if x1 <= float32(left) {
+				if i == from {
+					from++
+				}
+				continue
+			}
+			if x0 >= float32(right) {
+				continue
+			}
+			if empty {
+				p.Begin(ops)
+				empty = false
+			}
+			add(&p, i)
+		}
+		if empty {
+			continue
+		}
+		shape := clip.Outline{Path: p.End()}.Op().Push(ops)
+		for _, b := range bands {
+			if b.From < b.To {
+				paintBand(ops, left, right, b)
+			}
+		}
+		shape.Pop()
 	}
-	pt := func(p dash.Pt) f32.Point { return f32.Pt(float32(p.X), float32(p.Y)) }
-	var p clip.Path
-	p.Begin(ops)
-	for _, q := range qs {
-		p.MoveTo(pt(q[0]))
-		p.LineTo(pt(q[1]))
-		p.LineTo(pt(q[2]))
-		p.LineTo(pt(q[3]))
-		p.Close()
+}
+
+// paintBand paints the rows of b from column x0 to x1.
+func paintBand(ops *op.Ops, x0, x1 int, b theme.Band) {
+	defer clip.Rect{Min: image.Pt(x0, b.From), Max: image.Pt(x1, b.To)}.Push(ops).Pop()
+	if b.First == b.Last {
+		paint.ColorOp{Color: b.First}.Add(ops)
+	} else {
+		paint.LinearGradientOp{
+			Stop1: f32.Pt(0, float32(b.From)+0.5), Color1: b.First,
+			Stop2: f32.Pt(0, float32(b.To)-0.5), Color2: b.Last,
+		}.Add(ops)
 	}
-	paint.FillShape(ops, col, clip.Outline{Path: p.End()}.Op())
+	paint.PaintOp{}.Add(ops)
+}
+
+// fillPieces paints the pieces of lines of this width (see strokePieces).
+func fillPieces(ops *op.Ops, f *frame, pieces [][]f32.Point, width float32, bands []theme.Band) {
+	fillStrips(ops, f, len(pieces), width, func(i int) (x0, x1 float32) {
+		x0, x1 = pieces[i][0].X, pieces[i][0].X
+		for _, pt := range pieces[i][1:] {
+			x0, x1 = min(x0, pt.X), max(x1, pt.X)
+		}
+		return x0, x1
+	}, func(p *clip.Path, i int) { addPolygon(p, pieces[i]) }, bands)
+}
+
+// fillQuads paints quads (see dash.Quad) in one colour. They must not overlap, and go from left to right
+// but for reach pixels (see fillStrips).
+func fillQuads(ops *op.Ops, f *frame, qs [][4]dash.Pt, reach float32, col color.NRGBA) {
+	fillStrips(ops, f, len(qs), reach, func(i int) (x0, x1 float32) {
+		q := &qs[i]
+		return float32(min(q[0].X, q[1].X, q[2].X, q[3].X)), float32(max(q[0].X, q[1].X, q[2].X, q[3].X))
+	}, func(p *clip.Path, i int) {
+		var pts [4]f32.Point
+		for k, pt := range qs[i] {
+			pts[k] = f32.Pt(float32(pt.X), float32(pt.Y))
+		}
+		addPolygon(p, pts[:])
+	}, solid(f.plot.Dy(), col))
+}
+
+// addPolygon adds a closed polygon to p.
+func addPolygon(p *clip.Path, pts []f32.Point) {
+	p.MoveTo(pts[0])
+	for _, pt := range pts[1:] {
+		p.LineTo(pt)
+	}
+	p.Close()
 }
 
 // dashedH appends the dashes of a horizontal line from x0 to x1, w thick from y down, to dst.

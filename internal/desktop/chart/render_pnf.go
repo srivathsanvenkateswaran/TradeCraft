@@ -3,13 +3,11 @@ package chart
 import (
 	"image/color"
 	"math"
-	"slices"
 	"sort"
 
 	"gioui.org/f32"
 	"gioui.org/op"
 	"gioui.org/op/clip"
-	"gioui.org/op/paint"
 
 	"tradecraft/internal/desktop/chart/dash"
 	"tradecraft/internal/desktop/chart/scale"
@@ -147,9 +145,15 @@ func (c *Chart) drawPF(ops *op.Ops, f *frame) {
 				b.pfStrokes = append(b.pfStrokes, pfDiagonal(cell.r, pfStroke(cell.r, f.ratio), rising))
 			}
 		}
-		fillQuads(ops, b.pfStrokes, c.Theme.Up)
+		fillQuads(ops, f, b.pfStrokes, float32(f.barReach()), c.Theme.Up)
 	}
-	pfRings(ops, f, b.pf, c.Theme.Down)
+	b.pfRings = b.pfRings[:0]
+	for _, cell := range b.pf {
+		if cell.isO() {
+			b.pfRings = append(b.pfRings, cell.r)
+		}
+	}
+	pfRings(ops, f, b.pfRings, c.Theme.Down)
 }
 
 // pfStroke is the width of the X and O strokes in a cell: 1 dp in whole pixels, but no more than a
@@ -171,28 +175,21 @@ func pfDiagonal(r rect, width float64, rising bool) [4]dash.Pt {
 	return dash.Quad(dash.Seg{A: dash.Pt{X: x0, Y: y0}, B: dash.Pt{X: x1, Y: y1}}, width)
 }
 
-// pfRings paints the O of each falling cell that isn't filled, as one path. The middle of the stroke
-// is the ellipse in the cell without a margin of the stroke's width, as for the X, so neighbours stay
-// that far apart.
+// pfRings paints an O in each cell. The middle of the stroke is the ellipse in the cell without a margin
+// of the stroke's width, as for the X, so neighbours stay that far apart.
 //
 // Gio adds up how often and in which direction a path goes round a pixel, and fills it if that isn't
 // 0. The inner edge goes round the other way than the outer one, which leaves the middle empty.
-func pfRings(ops *op.Ops, f *frame, cells []pfCell, col color.NRGBA) {
-	if !slices.ContainsFunc(cells, pfCell.isO) {
-		return
-	}
-	var p clip.Path
-	p.Begin(ops)
-	for _, cell := range cells {
-		if !cell.isO() {
-			continue
-		}
-		r, width := cell.r, pfStroke(cell.r, f.ratio)
+func pfRings(ops *op.Ops, f *frame, cells []rect, col color.NRGBA) {
+	fillStrips(ops, f, len(cells), 0, func(i int) (x0, x1 float32) {
+		return float32(cells[i].x0), float32(cells[i].x1)
+	}, func(p *clip.Path, i int) {
+		r := cells[i]
+		width := pfStroke(r, f.ratio)
 		centre := f32.Pt(float32(r.x0+r.x1)/2, float32(r.y0+r.y1)/2)
 		outer := f32.Pt(float32(float64(r.x1-r.x0)-width)/2, float32(float64(r.y1-r.y0)-width)/2)
 		inner := outer.Sub(f32.Pt(float32(width), float32(width)))
-		ellipse(&p, centre, outer)
-		ellipse(&p, centre, f32.Pt(-inner.X, inner.Y))
-	}
-	paint.FillShape(ops, col, clip.Outline{Path: p.End()}.Op())
+		ellipse(p, centre, outer)
+		ellipse(p, centre, f32.Pt(-inner.X, inner.Y))
+	}, solid(f.plot.Dy(), col))
 }

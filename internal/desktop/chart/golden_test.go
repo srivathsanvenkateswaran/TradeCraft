@@ -978,6 +978,97 @@ func TestLinesAreSolidInBends(t *testing.T) {
 	}
 }
 
+// The dots of a line with markers are in one path too and overlap when the bars are close. Inside them is
+// their colour and nothing else, outside them nothing.
+func TestMarkersAreSolidWhereTheyOverlap(t *testing.T) {
+	for _, z := range append([]zoom{{1, 2}, {1.5, 4}, {2, 0.95}}, zooms...) {
+		t.Run(z.String(), func(t *testing.T) {
+			c := goldenChart(goldenCase{Type: LineMarkers, Theme: Dark})
+			var ops op.Ops
+			size := z.layout(t, c, &ops, goldenSize)
+			f := &c.last
+			ops.Reset()
+			paint.FillShape(&ops, Dark.Bg, clip.Rect{Max: size}.Op())
+			c.drawMarkers(&ops, f)
+			img := renderOps(t, &ops, size)
+
+			odd := float64(f.lineWidth()%2) / 2
+			r := markerRadius*f.ratio + odd
+			const in, edge = 1, 2
+			over := image.NewGray(f.plot)
+			for _, m := range c.batch.markers {
+				for y := max(0, int(float64(m.Y)-r)-2); y < min(f.plot.Dy(), int(float64(m.Y)+r)+3); y++ {
+					for x := max(0, int(float64(m.X)-r)-2); x < min(f.plot.Dx(), int(float64(m.X)+r)+3); x++ {
+						p := &over.Pix[over.PixOffset(x, y)]
+						switch d := math.Hypot(float64(x)+0.5-float64(m.X), float64(y)+0.5-float64(m.Y)); {
+						case d < r-1:
+							*p |= in
+						case d < r+1:
+							*p |= edge
+						}
+					}
+				}
+			}
+			inside := 0
+			for y := range f.plot.Dy() {
+				for x := range f.plot.Dx() {
+					want := Dark.Bg
+					switch kind := over.GrayAt(x, y).Y; {
+					case kind&in != 0:
+						want = Dark.Accent
+						inside++
+					case kind&edge != 0:
+						continue
+					}
+					if got := img.RGBAAt(x, y); !near(got, color.RGBA{want.R, want.G, want.B, 255}, 2) {
+						t.Fatalf("pixel (%d,%d) is %v, want %v", x, y, got, want)
+					}
+				}
+			}
+			if inside < 1000 {
+				t.Errorf("only %d pixels are inside markers", inside)
+			}
+		})
+	}
+}
+
+// A line in strips has the pixels of the same line in one path, but for how exactly the GPU rasterises the
+// two (see fillStrips). Where two strips meet there is no gap and nothing is covered twice.
+func TestStripsDrawLikeOnePath(t *testing.T) {
+	for _, typ := range []Type{Line, StepLine} {
+		for _, z := range append([]zoom{{1, 2}, {1.5, 40}, {2, 0.95}}, zooms...) {
+			t.Run(fmt.Sprintf("%s %v", typ.ID(), z), func(t *testing.T) {
+				c := goldenChart(goldenCase{Type: typ, Theme: Dark})
+				var ops op.Ops
+				size := z.layout(t, c, &ops, goldenSize)
+				f := &c.last
+				bands := solid(f.plot.Dy(), Dark.Accent)
+				var imgs [2]*image.RGBA
+				for i, fill := range []func(){
+					func() { fillPolygons(&ops, f, c.batch.pieces, bands) },
+					func() { fillPieces(&ops, f, c.batch.pieces, float32(seriesLineWidth*f.ratio), bands) },
+				} {
+					ops.Reset()
+					paint.FillShape(&ops, Dark.Bg, clip.Rect{Max: size}.Op())
+					fill()
+					imgs[i] = renderOps(t, &ops, size)
+				}
+				worst := 0
+				for y := range f.plot.Dy() {
+					for x := range f.plot.Dx() {
+						want, got := imgs[0].RGBAAt(x, y), imgs[1].RGBAAt(x, y)
+						d := int(max(absDiff(got.R, want.R), absDiff(got.G, want.G), absDiff(got.B, want.B)))
+						if worst = max(worst, d); d > 24 {
+							t.Fatalf("pixel (%d,%d), %d from a strip's edge, is %v, in one path %v", x, y, (x+stripWidth/2)%stripWidth-stripWidth/2, got, want)
+						}
+					}
+				}
+				t.Logf("all pixels are within %d", worst)
+			})
+		}
+	}
+}
+
 // An overlay line changes nothing more than 4 dp away from it. With clip.Stroke a long one left a
 // haze of its colour in much of the plot (see strokePieces).
 func TestOverlayLinesLeaveNoHaze(t *testing.T) {

@@ -34,10 +34,12 @@ type batch struct {
 	above, below                   [][]f32.Point // the fills, also in outline; Area has only the first
 	yang, yin                      [][]f32.Point // see kagiRuns, parts of line
 	corners                        [][4]dash.Pt  // see kagiCorner
+	markers                        []f32.Point   // where the dots of LineMarkers are
 	bands                          []theme.Band
 	pf                             []pfCell     // point & figure's boxes
 	pfOver                         []rect       // what is on top of one of them
 	pfStrokes                      [][4]dash.Pt // one diagonal of each X
+	pfRings                        []rect       // the boxes with an O
 	upVol, downVol, grid, dash     []rect
 	base                           []rect // see baseLine
 	volRest, volCut, volOver       []rect // see drawVolume
@@ -205,7 +207,7 @@ func (c *Chart) strokeLine(ops *op.Ops, f *frame, l Overlay) {
 			b.pieces, b.outline = strokePieces(b.pieces, b.outline, run, l.Width*float32(f.ratio))
 		}
 	}
-	fillPolygons(ops, f, b.pieces, solid(f.plot.Dy(), l.Color))
+	fillPieces(ops, f, b.pieces, l.Width*float32(f.ratio), solid(f.plot.Dy(), l.Color))
 }
 
 // text shapes s and returns it as a macro with its size. The macro is in gtx.Ops.
