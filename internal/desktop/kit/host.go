@@ -100,7 +100,8 @@ func (p *Popup) anchored() bool { return p.Place != Centered && p.Place != TopCe
 // that asks for the focus gets it. One that isn't modal has the focus itself, for its keys. A modal one
 // only takes it from what had it, so Tab goes through its fields and buttons and nothing else: what is
 // under it is laid out without events. When a popup closes that was opened from a button with the
-// keyboard, the button has the focus again, unless a press closed it.
+// keyboard, the button has the focus again, unless a press closed it, or was in it or on its button if it
+// isn't modal. If another popup is opened as it closes, the button has the focus when that one closes.
 //
 // The host reads Esc after the popups have been laid out, so a text field in one takes it first, and only
 // while a popup is open. What reads keys in the window's content reads none while Any is true, or it would
@@ -128,6 +129,7 @@ type Host struct {
 	// where it is in the window, and its router keeps that to itself except for the handler that has
 	// the focus: so this router, which gets no events, gives the focus to the handler that is looked for.
 	locator input.Router
+	lookups uint // how often it did, for tests
 }
 
 // Open puts p on top of the others. One that is open already moves to the top. It is drawn from the next
@@ -147,7 +149,11 @@ func (h *Host) Open(p *Popup) {
 	if i >= 0 {
 		h.popups = slices.Delete(h.popups, i, i+1)
 	} else {
-		p.fresh, p.back = true, nil
+		// What is due to get the focus back from a popup that has just closed, such as the button of a
+		// menu whose pick opens this one, gets it when this one closes: now it would take it from a
+		// field in here.
+		p.fresh, p.back = true, h.refocus
+		h.refocus, h.refocusNext = nil, false
 	}
 	h.popups = append(h.popups, p)
 	p.drawn = 0
@@ -217,6 +223,7 @@ func (h *Host) Any() bool { return len(h.popups) > 0 }
 // op.Record that is still open, or was deferred after the call, isn't found.
 func (h *Host) locate(gtx layout.Context, a Anchor) (image.Rectangle, bool) {
 	tag, size := a.anchor()
+	h.lookups++
 	src := h.locator.Source()
 	for {
 		if _, ok := src.Event(key.FocusFilter{Target: tag}); !ok {
@@ -244,6 +251,11 @@ func (h *Host) pressed(at image.Point) {
 			continue
 		}
 		if at.In(p.rect) || p.anchored() && at.In(p.hangs) {
+			// A press in a menu or on its button says where the focus goes, as one that closes it does:
+			// the button gets no ring for what the pointer did. A dialog still gives the focus back.
+			if !p.Modal {
+				p.back = nil
+			}
 			return
 		}
 		if p.Modal && closed {

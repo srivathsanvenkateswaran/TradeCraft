@@ -686,3 +686,72 @@ func TestDialogFootButtons(t *testing.T) {
 	}
 	asleep(t, w, "after Ok")
 }
+
+// A dialog that is opened for a menu's pick keeps the focus that its field asks for, also when the menu
+// was opened with the keyboard and its button is due to get the focus back. The button gets it when the
+// dialog closes.
+func TestDialogFromAMenuKeepsItsFocus(t *testing.T) {
+	var fs FocusSet
+	m := &Menu{Items: []MenuItem{{Label: "Rename…"}, {Label: "Delete"}}}
+	field := &TextField{}
+	var d *Dialog
+	mw := newMenuWindow(t, 1, m)
+	th := mw.th
+	d = &Dialog{Title: "Rename list", Body: func(gtx layout.Context) layout.Dimensions { return field.Layout(gtx, th, &fs) }}
+	picks := 0
+	mw.each = func(gtx layout.Context) {
+		for len(mw.picks) > picks {
+			picks++
+			d.Open(mw.h)
+			field.Focus(gtx)
+		}
+	}
+	typed := func(how string) {
+		t.Helper()
+		if !d.IsOpen(mw.h) {
+			t.Fatalf("%s: the dialog isn't open", how)
+		}
+		field.SetText("")
+		mw.Type("abc")
+		if field.Text() != "abc" || mw.button.focused {
+			t.Errorf("%s: the field has %q, the button has the focus %v", how, field.Text(), mw.button.focused)
+		}
+	}
+
+	mw.Press(key.NameTab, 0)
+	mw.Press(key.NameReturn, 0)
+	mw.Press(key.NameDownArrow, 0)
+	mw.Press(key.NameReturn, 0)
+	typed("a pick with the keyboard")
+	d.Close(mw.h)
+	mw.Frame()
+	if !mw.button.focused {
+		t.Error("after the dialog, the button that opened the menu with the keyboard hasn't the focus")
+	}
+	asleep(t, mw.Window, "after the dialog")
+
+	// A pick with the pointer in a menu that the keyboard opened.
+	mw.Press(key.NameReturn, 0)
+	if !m.IsOpen(mw.h) {
+		t.Fatal("Enter on the button doesn't open the menu")
+	}
+	mw.click(t, "Rename…")
+	typed("a pick with the pointer")
+	d.Close(mw.h)
+	mw.Frame()
+	if mw.button.focused {
+		t.Error("after a pick with the pointer the button has the focus")
+	}
+
+	// A click on its own button closes a menu that the keyboard opened, and is no focus for the button.
+	mw.Press(key.NameTab, 0)
+	if !mw.button.focused {
+		t.Fatal("Tab doesn't reach the button")
+	}
+	mw.Press(key.NameReturn, 0)
+	mw.open()
+	mw.Frame()
+	if m.IsOpen(mw.h) || mw.button.focused {
+		t.Errorf("after a click on the button of an open menu: open %v, the button has the focus %v", m.IsOpen(mw.h), mw.button.focused)
+	}
+}
