@@ -106,6 +106,19 @@ var goldenPoses = map[string]goldenScene{
 		f.sources = map[string]Source{fixture.Provider: {Error: "no such host"}}
 		f.err = errors.New("Binance didn't answer: Get \"https://api.binance.com/api/v3/klines\": dial tcp: lookup api.binance.com: no such host")
 	}},
+	// A click hides the button's tooltip until the pointer has left it, so the pointer comes back.
+	"side-closed": {pose: func(t *testing.T, ts *testShell, s float32) {
+		press(t, ts.w, railName)
+		x, y := centre(button(t, ts.w, railName))
+		ts.w.Move(x-200*s, y+200*s)
+		ts.w.Move(x, y)
+		ts.w.Advance(time.Second)
+	}},
+	"side-hider": {pose: func(t *testing.T, ts *testShell, s float32) {
+		ts.dragStrip(s, -120, 2, false)
+		x, y := centre(button(t, ts.w, hiderName))
+		ts.w.Move(x, y)
+	}},
 	// Half a second into the load, so that the dots are at three different points of their pulse.
 	"loading": {
 		stillLoading: true,

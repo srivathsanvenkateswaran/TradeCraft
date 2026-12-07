@@ -26,8 +26,8 @@ type Prefs struct {
 		// Extra is the window's other keys, and those of its keys whose value doesn't fit, as they were.
 		Extra map[string]json.RawMessage
 	}
-	SideW    int   // PR 5
-	SideOpen *bool // PR 5
+	SideW    int   // the side panel's width in dp as the user dragged it, 0 for none yet: "sideW" (side.go)
+	SideOpen *bool // whether the side panel is open, which it is when this is nil: "sideOpen"
 	// Extra is the keys this build doesn't know, and known keys whose value doesn't fit, as they were. A
 	// known key that is set is written instead of its value here.
 	Extra map[string]json.RawMessage

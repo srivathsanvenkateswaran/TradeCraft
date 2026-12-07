@@ -15,6 +15,8 @@
 
 The shell's pass: 2026-12-07, 20:42–20:56 UTC, Chrome through the Playwright tools, 1280 × 800 (and 1280 × 1400 for the menus' places), pixel ratio 1, not signed in, `?symbol=BINANCE:BTCUSDT&interval=60`, dark and then light after the main menu's "Dark theme" row. Seven intervals were starred and Heikin Ashi was picked for the pictures; the page was left dark, on BTCUSDT, 1D, candles, with nothing starred and the log scale off. Section 16 has what it compared and what still differs; sections 2.1, 2.3, 2.4, 12.1 and 13 have what it measured. The screenshots aren't kept in the repository.
 
+The right panel's pass: 2026-12-07, 22:04–22:20 UTC, Chrome through the Playwright tools, 1280 × 800 (and 1920, and 320 to 1000 wide for the limits), pixel ratio 1, not signed in, `?symbol=BINANCE:BTCUSDT&interval=D`, dark and then light with `&theme=light` in the URL and back with `&theme=dark`. The panel was dragged, closed and opened; it was left open at 300, on BTCUSDT, 1D, dark. Section 6.3 has what it measured and what still differs. The screenshots aren't kept.
+
 How things were seen, per row: **CSS** = `getComputedStyle` / `getBoundingClientRect` through `browser_evaluate`; **px** = pixel sampled from a CSS-scale screenshot (used where colour sits on a pseudo-element or a glass layer); **beh** = hovering, clicking or keys. Coordinates are CSS px from the viewport's top-left. Colour pairs are written dark / light.
 
 TradingView ships its theme as CSS custom properties on `:root` (about 1,050 non-private ones, `--color-*`). Section 1 lists the ones that matter, read in both themes; later sections say which token a component uses wherever the computed value matched one.
@@ -649,11 +651,84 @@ TradeCraft's menu lists its 15 types in this order: Bars, Candles, Hollow candle
 | Current symbol row | 2px outline, about 4px radius, #8c8c8c / #222, no fill (px) |
 | Selected row (right-click or multi-select) | fill #142e61 token / #bbd9fb measured |
 | Details pane | split handle 5px at y 470 (page colour); symbol header 600 14px; description 12px/22px; price 600 28px/36px with "USD" 12px/16px; "Market open" 13px/18px #089981; labels 12px/16px #707070 / #8c8c8c |
-| Resizing | handle exists (5px between watchlist and details); dragging not tried; panel width drag not tried |
+| Resizing | handle exists (5px between watchlist and details); dragging not tried. The panel's width: section 6.3 |
 
 ### 6.2 Row context menu (beh, right-click on TSLA)
 
 252 wide. Rows 32px: Flag/Unflag TSLA (shortcut ⌥ ↵) · a 28px row of flag colours · separator · Add TSLA to watchlist · Add TSLA to compare · Add note for TSLA · separator · Add section · Add symbol.
+
+### 6.3 Right panel: the rail, the panel's width and what hides it
+
+2026-12-07, 22:04–22:20 UTC, 1280 × 800 unless a row says otherwise, not signed in. Values are dark / light. The rectangles of the row's parts are in section 13.
+
+**The rail** (`[data-name="right-toolbar"]`, in `.widgetbar-tabs`: 45 wide, pane colour, `padding: 2px 0`).
+
+| What | Value | Seen |
+|---|---|---|
+| Buttons, top to bottom | Watchlist, details, and news (`base`) · Alerts (`alerts`) · Object tree and data window (`object_tree`) · a filler that takes the room left · AI Copilot · Screeners · Pine Screener · Pine Editor · Calendars · Community · Notifications · Chats · Products · a line of 33 × 1 (#303030 / #ebebeb) · Help. The first three open a page of the panel; the others open dialogs or TradingView's pages | CSS, `data-name` and `aria-label` |
+| TradeCraft has now | the first only, as Watchlist. Alerts and the object tree come with stages 4 and 2; the rest are TradingView's services | |
+| A button | 44 × 44 at x 1235.5 (in the middle of the 45), the first at y 44, the next 46 lower (`margin-top: 2px`). `cursor: default`. `tabindex="-1"` | CSS |
+| Its icon | an `svg` of 44 × 44 filled with `currentColor` #b8b8b8 / #000000; the drawing is about 22 × 23 in the middle (`getBBox` of the first: 11, 10, 22 × 23) | CSS |
+| Its fill | `::before`, 38 × 38 (`inset: 3px`), radius 8. None at rest. Under the pointer #222222 / #f2f2f2. The open panel's button (`aria-pressed="true"`) #303030 / #ebebeb, and #464646 / #dbdbdb under the pointer; pressed is the same as under the pointer. `transition: background-color 0.06s` | CSS, by moving the pointer onto it in steps |
+| Tooltip | the button's name and no key: "Alerts" is 54 × 24 at 1178, 100, so it ends 3 left of the button and is level with its middle; #303030. After about half a second | CSS |
+| Shortcut | none: no key in the tooltip and no hotkey attribute | CSS |
+| Line between panel and rail | x 1234, 1 wide, the page colour: the right `border` of `.widgetbar-pages` | CSS, px |
+| Top left corner | square while the panel is open, round 4 while it is closed, when the gap is beside it | CSS `border-start-start-radius` |
+
+**The panel** (`.widgetbar-pages`: content 300, with a 1 px `border-inline` in the page colour; the left one lies in the gap, so the content starts at 934).
+
+| What | Value | Seen |
+|---|---|---|
+| Width when first opened | 300 | CSS; `localStorage` `tradingview.widgetbar.layout-settings` has `settings.width` 300 |
+| Least width | 200: the content stops at 200 while the pointer goes on towards the rail | beh, dragging in steps of 2 |
+| Dragged to 50 or less | the panel hides (`.hidden`, width 1): at 52 asked for it is still 200, at 50 it is gone. Going back out with the button still down shows it again at 200 | beh |
+| Let go while hidden | it stays closed, the button isn't pressed. Which width it has when it is opened again wasn't told apart: it was 200 before the drag and 200 after | beh |
+| Greatest width | what leaves `.layout__area--center` 296 wide: 878 at 1280 (56 + 296 + 4 + 878 + 1 + 45), 1518 at 1920 | beh |
+| What is remembered | the width asked for, at least 200 but not cut to the greatest: dragged to x 100 in a 1280 window it shows 878 and stores 1133, and in a 1920 window it is then 1133. A closed panel adds `"minimized": true` and keeps the width | `localStorage` after each release |
+| When it is saved | at the release, and at a click on a rail button | `localStorage` |
+| Opened again | as wide as it was | beh |
+| A double click on its edge | nothing | beh |
+| Clicking the open panel's rail button | closes it: the chart area is 56 to 1231, then the 4 gap, then the rail | beh, CSS |
+| Window narrower than panel + 296 | the panel shrinks so that the chart area keeps 296 (window 700: 298; 660: 258; 602: 200). The stored width stays | beh, `page.setViewportSize` |
+| Window too narrow for 200 | at 601 the panel closes and the rail stays; it stays closed when the window is wide again, and nothing is stored, so a reload opens it. A click on the rail's button at 601 opens nothing and stores `minimized` | beh |
+| Window 600 or narrower | neither rail nor panel (`.js-hidden`): the chart area goes to the window's edge. At 601 both are back, the panel closed | beh |
+
+**The strip** (`.widgetbar-handle`).
+
+| What | Value | Seen |
+|---|---|---|
+| Place | 5 wide, the whole height, from 3 left of the panel's content to 2 into it (931 to 936); with the panel closed 1232 to 1237 | CSS |
+| Cursor | `ew-resize` (the bottom panel's strip has `ns-resize`) | CSS |
+| Under the pointer and while dragged | nothing is drawn: the gap's pixels stay the page colour | px |
+| Dragging | the edge keeps its place under the pointer, 1 px for 1 px | beh |
+
+**The tab that hides the panel** (`.widgetbar-hider`, `title="Hide Tab"`).
+
+| What | Value | Seen |
+|---|---|---|
+| Place | 9 × 27 at 931, 715: 3 left of the panel's content, `bottom: 58px`. Above the strip. Gone while the panel is closed | CSS |
+| Drawing | a box of 8 × 26 with round corners of about 3, filled in the pane colour #000000 / #ffffff with a 1 px line in the page colour #222222 / #ebebeb; an arrow pointing at the rail, 2 × 7 at 3.5, 10, a 1 px line in #b8b8b8 in both themes | CSS (`fill`, `stroke`, `getBBox`), px |
+| Under the pointer | fill #f2f2f2 / #222222, line #dbdbdb / #464646, arrow #000000 / #ffffff. The computed styles say so; a screenshot taken then showed the resting colours | CSS |
+| A click | closes the panel | beh |
+
+**TradeCraft beside it** (the shell's golden images `shell`, `shell-side-closed` and `shell-side-hider`, and the numbers above).
+
+The same: the row's widths at 1280 (gap 4, panel 300, line 1, rail 45), the button's box, fill and colours in each state, the tooltip left of the button, the corners, the panel's 200 and the chart's 296, hiding at 50, what is remembered and when, the strip's place, cursor and lack of a picture, the tab's place, size and colours, the rail and the panel going in a window of 600 and the panel staying closed after it.
+
+| Part | Difference | Reason |
+|---|---|---|
+| Rail | One button | The other panels come with their stages; the rest are TradingView's services |
+| The button's name | "Watchlist" | The panel has no details or news |
+| Icons | The list and the tab's arrow are our drawings | Nothing is traced |
+| Button at 1× | Starts at 1235, not 1235.5 | Whole pixels; at 2× it is in the middle |
+| Tooltip | 4 from the button, with the kit's ear | The kit's tooltip, measured in section 15 |
+| Pointer over a button | The hand | The kit's buttons |
+| Widest panel | 934 at 1280, where TradingView's is 878; the panel closes for lack of room only under 546, which the rule for 600 covers | No drawing toolbar yet (stage 2), whose 56 the chart has |
+| Closed panel's strip | 1 further left (1231 to 1236) | It is where the edge of a panel without a width would be, so a drag out of it is measured like any other |
+| Let go while hidden | Opens again as wide as before the drag | Not told apart on TradingView (above) |
+| The tab's tooltip | The kit's, above the tab | TradingView's is the browser's `title` |
+| Motion | No 0.06 s fade of the fill | No frames for decoration |
+| Tab key | Reaches the rail's button and the tab | The kit's buttons |
 
 ---
 
@@ -926,7 +1001,7 @@ Header: 38 high, the 4 dp gap in #222222 / #ebebeb, the pill at 56, 5 of 128 × 
 
 | Part | Difference | Reason |
 |---|---|---|
-| Window | No drawing toolbar at the left, no side panel and rail at the right, no bottom bar: the chart goes from edge to edge under the header | stage 2, PR 5 and PR 7 of stage 1b |
+| Window | No drawing toolbar at the left and no bottom bar: the chart starts at the window's left edge and ends at its bottom. The side panel and its rail are section 6.3's | stage 2 and PR 7 of stage 1b |
 | Header | Only the main menu, the symbol, the intervals and the chart type. No Compare, Indicators, Alert, Replay, Undo, Redo, layouts, Save, quick search, Settings, fullscreen, snapshot, publish, Trade or Upgrade; so the intervals start at x 197, not 235 | later pull requests and stages; Trade, Upgrade and publish are TradingView's services |
 | Header | A dot for the data sources at the right end | TradeCraft's own (decision 25) |
 | Main menu's button | TradeCraft's mark; TradingView has three lines and a red badge, or the account's picture | the name and logo are ours |

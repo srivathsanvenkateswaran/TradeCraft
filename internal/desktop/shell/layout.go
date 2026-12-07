@@ -9,25 +9,48 @@ import (
 	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
+	"gioui.org/unit"
 )
 
-// regions is where the parts of the window are, in px, top to bottom: the header, the gap of the page
-// colour under it, and the middle row, which is the chart (and from PR 5 the side panel and its rail at
-// the right). From PR 7 the bottom bar is under the chart. Each region is inside the window; in a window
-// too low for them the lower ones are empty.
+// regions is where the parts of the window are, in px: the header, the gap of the page colour under it,
+// and the middle row, which is the chart, a gap, the side panel, the line of the page colour after it and
+// the rail at the window's right edge. From PR 7 the bottom bar is under the chart. Each region is inside
+// the window; in a window too low for them the lower ones are empty. A closed panel and its line are
+// empty, and so is the whole right-hand side with its gap in a window too narrow for the rail.
 type regions struct {
-	header, gap, chart image.Rectangle
+	header, gap, chart            image.Rectangle
+	sideGap, side, sideLine, rail image.Rectangle
 }
 
-// regionsOf is the regions of a window of size px.
-func regionsOf(gtx layout.Context, size image.Point) regions {
+// regionsOf is the regions of a window of size px, with a side panel of side dp, 0 for none, and the rail
+// or not.
+func regionsOf(gtx layout.Context, size image.Point, side int, rail bool) regions {
 	header := min(gtx.Dp(headerHeight), size.Y)
 	top := min(header+gtx.Dp(headerGap), size.Y)
-	return regions{
+	r := regions{
 		header: image.Rect(0, 0, size.X, header),
 		gap:    image.Rect(0, header, size.X, top),
 		chart:  image.Rect(0, top, size.X, size.Y),
 	}
+	if !rail {
+		return r
+	}
+	// From the right edge, each part as wide as what is left allows.
+	x := size.X
+	take := func(dp unit.Dp) image.Rectangle {
+		left := max(0, x-gtx.Dp(dp))
+		part := image.Rect(left, top, x, size.Y)
+		x = left
+		return part
+	}
+	r.rail = take(railWidth)
+	if side > 0 {
+		r.sideLine = take(railLine)
+		r.side = take(unit.Dp(side))
+	}
+	r.sideGap = take(rightGap)
+	r.chart.Max.X = x
+	return r
 }
 
 // layoutRegions draws the regions as s.regions has them.
@@ -49,6 +72,7 @@ func (s *Shell) layoutRegions(gtx layout.Context) {
 	t.Pop()
 	s.pressOnChart(gtx, r.chart)
 	s.layoutMessage(gtx)
+	s.layoutSide(gtx)
 	left, right := roundedCorners(r.chart, gtx.Constraints.Max.X)
 	roundTopCorners(gtx.Ops, r.chart, gtx.Dp(chartRadius), s.th.Page, left, right)
 }

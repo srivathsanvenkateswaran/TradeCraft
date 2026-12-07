@@ -302,8 +302,9 @@ func TestShellRegions(t *testing.T) {
 		header image.Rectangle
 		chart  image.Rectangle
 	}{
-		{1, image.Pt(1280, 800), image.Rect(0, 0, 1280, 38), image.Rect(0, 42, 1280, 800)},
-		{2, image.Pt(2560, 1600), image.Rect(0, 0, 2560, 76), image.Rect(0, 84, 2560, 1600)},
+		// The chart ends where the gap before the side panel starts (side_test.go has the rest of the row).
+		{1, image.Pt(1280, 800), image.Rect(0, 0, 1280, 38), image.Rect(0, 42, 930, 800)},
+		{2, image.Pt(2560, 1600), image.Rect(0, 0, 2560, 76), image.Rect(0, 84, 1860, 1600)},
 	} {
 		ts := openTestShell(t, "", &memPrefs{}, tc.size, tc.scale)
 		if r := ts.regions; r.header != tc.header || r.chart != tc.chart {

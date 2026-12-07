@@ -470,6 +470,26 @@ var (
 		18.5, 7.5,
 		23.5, 7.5,
 	}}
+	Watchlist = &Icon{box: 28, stroke: 1, verbs: "MLLLZMLLLZMLLLZMLMLML", coords: []float32{
+		3.5, 4.5,
+		7.5, 4.5,
+		7.5, 8.5,
+		3.5, 8.5,
+		3.5, 11.5,
+		7.5, 11.5,
+		7.5, 15.5,
+		3.5, 15.5,
+		3.5, 18.5,
+		7.5, 18.5,
+		7.5, 22.5,
+		3.5, 22.5,
+		11.5, 6.5,
+		24.5, 6.5,
+		11.5, 13.5,
+		24.5, 13.5,
+		11.5, 20.5,
+		24.5, 20.5,
+	}}
 )
 
 // all is every icon with its name, for All.
@@ -509,4 +529,5 @@ var all = []struct {
 	{"TypeRange", TypeRange},
 	{"TypeRenko", TypeRenko},
 	{"TypeStep", TypeStep},
+	{"Watchlist", Watchlist},
 }

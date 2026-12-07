@@ -1,6 +1,6 @@
 // Package shell is TradeCraft's window content around the chart, the same on the desktop and in a browser
-// page: the header, the chart and, in later pull requests, the side panel and the bottom bar, laid out as
-// tradingview.com lays them out.
+// page: the header, the chart, the side panel with its rail and, in a later pull request, the bottom bar,
+// laid out as tradingview.com lays them out.
 //
 // It gets everything from outside through small interfaces: Data for bars, search and quotes, State for
 // the saved state, PrefsStore for what one surface remembers for itself. So it imports neither the server
@@ -97,6 +97,7 @@ type Shell struct {
 	mainMenu mainMenu // mainmenu.go
 	typeMenu typeMenu // charttype.go
 	search   search   // search.go
+	side     side     // side.go
 
 	closeOnce sync.Once
 }
@@ -136,6 +137,7 @@ func New(cfg Config) *Shell {
 	// Changes made elsewhere (a browser tab, the CLI) reach the window at its next frame.
 	s.unsubscribe = cfg.State.Subscribe(s.stateChanged)
 	s.initSearch()
+	s.initSide()
 	s.sync() // the theme, and the first load
 	return s
 }
@@ -144,7 +146,8 @@ func New(cfg Config) *Shell {
 func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	s.readKeys(gtx)
 	size := gtx.Constraints.Max
-	s.regions = regionsOf(gtx, size)
+	side, rail := s.updateSide(gtx, int(float32(size.X)/max(gtx.Metric.PxPerDp, 1e-6)))
+	s.regions = regionsOf(gtx, size, side, rail)
 	if s.dirty.Load() {
 		s.sync()
 	}
