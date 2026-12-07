@@ -1,0 +1,209 @@
+//go:build golden
+
+package kit
+
+import (
+	"image"
+	"image/color"
+	"image/draw"
+	"testing"
+	"time"
+
+	"gioui.org/io/key"
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/op/paint"
+
+	"tradecraft/internal/desktop/goldentest"
+	"tradecraft/internal/desktop/icons"
+	"tradecraft/internal/desktop/kit/kittest"
+	"tradecraft/internal/desktop/theme"
+)
+
+// popupScene is a window of 560 × 380 dp with a top bar and a left toolbar, in which the pointer and the
+// keys have left something open above the content.
+func popupScene(t *testing.T, tokens theme.Tokens, scale int, flyout bool) *image.RGBA {
+	h := &Host{GOOS: "darwin"}
+	th := NewTheme(tokens, shaper)
+	th.Host = h
+	alt := func(k string) Shortcut { return Shortcut{Mods: key.ModAlt, Key: k} }
+	indicators := &Button{Kind: Bar, Icon: icons.Indicators, Label: "Indicators", Tip: Tip{Name: "Indicators, metrics and strategies", Keys: Shortcut{Key: "/"}}}
+	types := &Select{Kind: Bar, Options: []string{"Bars", "Candles", "Hollow candles", "Line", "Area", "Renko"}, Value: 1}
+	search := &Button{Kind: Bar, Icon: icons.Search, Tip: Tip{Name: "Symbol search", Hint: "or just start typing"}}
+	lines := &Button{Kind: Bar, Icon: icons.Indicators, Tip: Tip{Name: "Trendline", Keys: alt("T"), Side: RightOf,
+		Desc: "A straight line between two points you click. Use it to mark the direction prices have been moving in."}}
+	menu := &Menu{Flyout: true, Items: []MenuItem{
+		{Header: "Lines"},
+		{Label: "Trendline", Icon: icons.Indicators, Keys: alt("T"), Tip: Tip{Name: "Trendline", Keys: alt("T"), Desc: "A straight line between two points you click."}},
+		{Label: "Ray", Icon: icons.Indicators, Tip: Tip{Name: "Ray", Desc: "A line that starts at one point and goes on through a second one to the edge of the chart."}},
+		{Label: "Horizontal line", Icon: icons.Indicators, Keys: alt("H")},
+		{Header: "Channels"},
+		{Label: "Parallel channel", Icon: icons.Indicators},
+	}}
+	size := image.Pt(560, 380).Mul(scale)
+	dp := func(v int) int { return v * scale }
+	w := kittest.New(t, size, float32(scale), func(gtx layout.Context) {
+		paint.Fill(gtx.Ops, th.Bg)
+		for lines.Clicked(gtx) {
+			menu.Open(h, lines)
+		}
+		lines.Open = menu.IsOpen(h)
+		bgtx := gtx
+		bgtx.Constraints.Min = image.Point{}
+		x := dp(52)
+		for _, widget := range []layout.Widget{
+			func(gtx layout.Context) layout.Dimensions { return search.Layout(gtx, th) },
+			func(gtx layout.Context) layout.Dimensions { return types.Layout(gtx, th) },
+			func(gtx layout.Context) layout.Dimensions { return indicators.Layout(gtx, th) },
+		} {
+			at := op.Offset(image.Pt(x, dp(4))).Push(gtx.Ops)
+			x += widget(bgtx).Size.X + dp(2)
+			at.Pop()
+		}
+		at := op.Offset(image.Pt(dp(8), dp(60))).Push(gtx.Ops)
+		lines.Layout(bgtx, th)
+		at.Pop()
+		Fill(gtx, image.Rect(0, dp(40), size.X, dp(41)), 0, th.Border)
+		Fill(gtx, image.Rect(dp(48), dp(41), dp(49), size.Y), 0, th.Border)
+		h.Layout(gtx, th)
+	})
+	if flyout {
+		w.Click(float32(dp(20)), float32(dp(70)))
+		r, _ := w.FindButton("Ray")
+		w.Move(float32(r.Min.X+dp(30)), float32(r.Min.Y+dp(20)))
+		w.Advance(time.Second)
+		h.Toast("Added Relative Strength Index", Info)
+		h.Toast("Couldn't save: the folder is read-only.", Error)
+		w.Frame()
+	} else {
+		w.Click(float32(dp(100)), float32(dp(20)))
+		w.Press(key.NameDownArrow, 0)
+		r, _ := w.FindButton("Indicators")
+		w.Move(float32(r.Min.X+dp(20)), float32(dp(20)))
+		w.Advance(time.Second)
+		h.Toast("BTCUSDT crossed above 100,000", Alert)
+		w.Frame()
+	}
+	return goldentest.Render(t, w.Ops(), size)
+}
+
+// TestPopupSheet writes a picture of tooltips, a select's list, a flyout and toasts where the host puts
+// them, to look at, with -golden-local: the dark theme above the light one, 2× on the left and 1× with every
+// pixel doubled on the right, first with a select open and then with a flyout.
+//
+//	GOLDEN_OUT=/tmp/out go test -tags golden ./internal/desktop/kit -run TestPopupSheet -golden-local
+func TestPopupSheet(t *testing.T) {
+	if !goldentest.Local() {
+		t.Skip("the sheet is for looking at: run with -golden-local")
+	}
+	const gap = 12
+	var cells []*image.RGBA
+	for _, flyout := range []bool{false, true} {
+		for _, tokens := range []theme.Tokens{theme.Dark, theme.Light} {
+			for _, scale := range []int{2, 1} {
+				img := popupScene(t, tokens, scale, flyout)
+				if scale == 1 {
+					img = enlarge(img, 2)
+				}
+				cells = append(cells, img)
+			}
+		}
+	}
+	cell := cells[0].Rect.Size()
+	sheet := image.NewRGBA(image.Rectangle{Max: image.Pt(2*cell.X+3*gap, 4*cell.Y+5*gap)})
+	draw.Draw(sheet, sheet.Rect, image.NewUniform(color.RGBA{128, 128, 128, 255}), image.Point{}, draw.Src)
+	for i, c := range cells {
+		at := image.Pt(gap+i%2*(cell.X+gap), gap+i/2*(cell.Y+gap))
+		draw.Draw(sheet, c.Rect.Add(at), c, image.Point{}, draw.Src)
+	}
+	goldentest.Check(t, "testdata/golden", "popup-sheet", sheet)
+}
+
+// The picked row of a menu is the dark one, the highlighted one has the hover colour, and a header has a
+// line above it.
+func TestMenuPixels(t *testing.T) {
+	for _, tokens := range []theme.Tokens{theme.Dark, theme.Light} {
+		for _, scale := range []int{1, 2} {
+			th := NewTheme(tokens, shaper)
+			m := &Menu{Items: []MenuItem{{Label: "Bars"}, {Label: "Candles", Picked: true}, {Label: "Line"}, {Header: "More"}, {Label: "Renko"}}}
+			m.sync()
+			m.hot = 2
+			gtx := testContext(image.Pt(300, 300).Mul(scale), float32(scale))
+			paint.Fill(gtx.Ops, th.Bg)
+			at := op.Offset(image.Pt(20, 20).Mul(scale)).Push(gtx.Ops)
+			size := m.card(gtx, th, "darwin", nil).Size
+			at.Pop()
+			img := goldentest.Render(t, gtx.Ops, image.Pt(300, 300).Mul(scale))
+			px := func(x, y int) color.NRGBA {
+				c := img.RGBAAt((20+x)*scale, (20+y)*scale)
+				return color.NRGBA{R: c.R, G: c.G, B: c.B, A: c.A}
+			}
+			for _, tc := range []struct {
+				name string
+				x, y int // dp in the card
+				want color.NRGBA
+			}{
+				{"the card", 3, 20, th.MenuBg},
+				{"a row", 9, 6 + 16, th.MenuBg},
+				{"the picked row", 9, 6 + 32 + 4, th.ToggleOnBg},
+				{"the picked row's right end", size.X/scale - 9, 6 + 32 + 28, th.ToggleOnBg},
+				{"beside the picked row", 3, 6 + 32 + 16, th.MenuBg},
+				{"the highlighted row", 9, 6 + 64 + 4, th.Hover},
+				{"the line above the header", size.X / scale / 2, 6 + 96 + 6, th.Border},
+				{"above the line", size.X / scale / 2, 6 + 96 + 4, th.MenuBg},
+			} {
+				if got := px(tc.x, tc.y); !sameColour(got, tc.want) {
+					t.Errorf("%s at %d×, %s at (%d, %d): %v, want %v", tokens.Name, scale, tc.name, tc.x, tc.y, got, tc.want)
+				}
+			}
+		}
+	}
+}
+
+// A toast's left edge has its kind's colour, and a tooltip its fill.
+func TestToastAndTipPixels(t *testing.T) {
+	for _, tokens := range []theme.Tokens{theme.Dark, theme.Light} {
+		for _, scale := range []int{1, 2} {
+			th := NewTheme(tokens, shaper)
+			gtx := testContext(image.Pt(400, 200).Mul(scale), float32(scale))
+			paint.Fill(gtx.Ops, th.Bg)
+			y := 20
+			for _, kind := range []ToastKind{Info, Error, Alert} {
+				at := op.Offset(image.Pt(20, y).Mul(scale)).Push(gtx.Ops)
+				th.toastCard(gtx, "Added", kind)
+				at.Pop()
+				y += 50
+			}
+			at := op.Offset(image.Pt(250, 20).Mul(scale)).Push(gtx.Ops)
+			th.tipCard(gtx, Tip{Name: "Indicators"}, "", 1)
+			at.Pop()
+			img := goldentest.Render(t, gtx.Ops, image.Pt(400, 200).Mul(scale))
+			px := func(x, y int) color.NRGBA {
+				c := img.RGBAAt(x*scale, y*scale)
+				return color.NRGBA{R: c.R, G: c.G, B: c.B, A: c.A}
+			}
+			for _, tc := range []struct {
+				name string
+				x, y int
+				want color.NRGBA
+			}{
+				{"an info toast's edge", 21, 40, th.Accent}, {"an error toast's edge", 21, 90, th.Down},
+				{"an alert toast's edge", 21, 140, alertColour}, {"a toast", 28, 24, th.Panel},
+				{"a tooltip", 253, 32, th.TooltipBg}, {"a tooltip's bottom", 253, 20 + 23, th.TooltipBg},
+			} {
+				if got := px(tc.x, tc.y); !sameColour(got, tc.want) {
+					t.Errorf("%s at %d×, %s: %v, want %v", tokens.Name, scale, tc.name, got, tc.want)
+				}
+			}
+			if got := px(253, 20+25); sameColour(got, th.TooltipBg) {
+				t.Errorf("%s at %d×: the tooltip is more than 24 dp high", tokens.Name, scale)
+			}
+		}
+	}
+}
+
+// sameColour is whether the renderer may have drawn want as got: its rounding is off by one at times.
+func sameColour(got, want color.NRGBA) bool {
+	near := func(a, b uint8) bool { return max(a, b)-min(a, b) <= 1 }
+	return near(got.R, want.R) && near(got.G, want.G) && near(got.B, want.B)
+}

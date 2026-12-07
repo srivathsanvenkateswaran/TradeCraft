@@ -43,7 +43,8 @@ const (
 func Gallery(th *Theme) *GalleryPage {
 	g := &GalleryPage{th: th}
 	g.sections = append(g.sections, gallerySection{"Buttons", g.buttons()}, gallerySection{"Text fields", g.textFields()},
-		gallerySection{"Tooltips", g.tooltips()}, gallerySection{"Toasts", g.toasts()})
+		gallerySection{"Tooltips", g.tooltips()}, gallerySection{"Toasts", g.toasts()},
+		gallerySection{"Menus and selects", g.menus()})
 	g.sections = append(g.sections, gallerySection{"Lists", g.lists()})
 	return g
 }
@@ -317,5 +318,45 @@ func (g *GalleryPage) lists() layout.Widget {
 		})
 	}
 	rows := []galleryRow{{"List, table", 24, []layout.Widget{groups, prices}}}
+	return func(gtx layout.Context) layout.Dimensions { return g.rows(gtx, rows) }
+}
+
+// menus is the section with the menus as they are drawn when open, and the selects that open one.
+func (g *GalleryPage) menus() layout.Widget {
+	menu := func(m *Menu, hot int) layout.Widget {
+		m.sync()
+		m.hot = hot // as with the pointer on that row
+		return func(gtx layout.Context) layout.Dimensions { return m.card(gtx, g.th, "darwin", nil) }
+	}
+	cmd := func(k string) Shortcut { return Shortcut{Mods: key.ModShortcut, Key: k} }
+	plain := &Menu{Items: []MenuItem{
+		{Label: "Reset chart view", Keys: Shortcut{Mods: key.ModAlt, Key: "R"}}, {Label: "Copy price", Keys: cmd("C")},
+		{Label: "Paste", Keys: cmd("V"), Disabled: true}, {},
+		{Label: "Lock vertical cursor line", Checked: true}, {Label: "Show countdown"},
+		{Header: "Scale"}, {Label: "Logarithmic", Checked: true}, {Label: "Settings…"},
+	}}
+	pick := &Menu{Items: []MenuItem{{Label: "1 minute"}, {Label: "5 minutes"}, {Label: "1 hour", Picked: true}, {Label: "1 day"}}, MinW: 140}
+	types := &Menu{Items: []MenuItem{
+		{Label: "Bars", Icon: icons.Indicators}, {Label: "Candles", Icon: icons.Indicators, Picked: true},
+		{Label: "Hollow candles", Icon: icons.Indicators}, {}, {Label: "Line", Icon: icons.Indicators},
+		{Label: "Renko", Icon: icons.Indicators, Disabled: true},
+	}}
+	flyout := &Menu{Flyout: true, Items: []MenuItem{
+		{Header: "Lines"}, {Label: "Trendline", Icon: icons.Indicators, Keys: Shortcut{Mods: key.ModAlt, Key: "T"}},
+		{Label: "Ray", Icon: icons.Indicators}, {Label: "Horizontal line", Icon: icons.Indicators, Keys: Shortcut{Mods: key.ModAlt, Key: "H"}},
+		{Header: "Channels"}, {Label: "Parallel channel", Icon: icons.Indicators},
+	}}
+	sel := func(s *Select) layout.Widget {
+		return func(gtx layout.Context) layout.Dimensions { return s.Layout(gtx, g.th) }
+	}
+	options := []string{"Candles", "Bars", "Line"}
+	rows := []galleryRow{
+		{"Menu", 24, []layout.Widget{menu(plain, 1), menu(pick, 1)}},
+		{"With icons", 24, []layout.Widget{menu(types, 2), menu(flyout, 2)}},
+		{"Select", galleryGap, []layout.Widget{
+			sel(&Select{Options: options, Kind: Bar}), sel(&Select{Options: options, Value: 1}),
+			sel(&Select{Options: options, Width: 140}), sel(&Select{Options: options, Disabled: true}),
+		}},
+	}
 	return func(gtx layout.Context) layout.Dimensions { return g.rows(gtx, rows) }
 }

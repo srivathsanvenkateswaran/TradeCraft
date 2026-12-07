@@ -14,6 +14,7 @@ import (
 	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
+	"gioui.org/unit"
 
 	"tradecraft/internal/desktop/theme"
 )
@@ -52,6 +53,7 @@ type Popup struct {
 	From    Anchor
 	Anchor  image.Rectangle // without From: what it hangs from, in pixels of the window, such as the place of a right click
 	Place   Placement       // Centered and TopCentered hang from nothing
+	Gap     unit.Dp         // between it and what it hangs from
 	Modal   bool            // a scrim under it; presses outside close it and reach nothing else
 	Content layout.Widget   // laid out with Max = the window less an 8 dp margin; it draws its own card
 	OnClose func()          // called once when the host closes it (Esc, a press outside, Close)
@@ -341,7 +343,7 @@ func (h *Host) Layout(gtx layout.Context, th *Theme) {
 				p.hangs = r
 			}
 		}
-		at := place(p.Place, p.hangs, size, window, margin, 0)
+		at := place(p.Place, p.hangs, size, window, margin, gtx.Dp(p.Gap))
 		p.rect = image.Rectangle{Min: at, Max: at.Add(size)}
 
 		m = op.Record(gtx.Ops)

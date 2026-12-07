@@ -4,6 +4,7 @@ import (
 	"image"
 	"image/color"
 
+	"gioui.org/f32"
 	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
@@ -11,6 +12,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
+	"gioui.org/op/paint"
 	"gioui.org/unit"
 
 	"tradecraft/internal/desktop/icons"
@@ -52,6 +54,8 @@ type Button struct {
 	// has the tip's name for screen readers.
 	Tip Tip
 
+	chevron bool // a Select's: the label is at the left and a small triangle at the right
+
 	hovered bool
 	pressed bool
 	focused bool
@@ -83,6 +87,14 @@ type metrics struct {
 }
 
 const buttonGap = 6 // dp between the icon and the label
+
+// select.tb in app.css: 22 dp right of the label, with a triangle of 8 × 4 dp that ends 4 dp from the edge.
+const (
+	chevronPad    = 22
+	chevronWidth  = 8
+	chevronHeight = 4
+	chevronRight  = 4
+)
 const buttonRadius = 4
 
 func (b *Button) metrics() metrics {
@@ -279,13 +291,21 @@ func (b *Button) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
 	var text op.CallOp
 	if b.Label != "" {
 		lgtx := gtx
-		lgtx.Constraints = layout.Constraints{Max: image.Pt(max(0, gtx.Constraints.Max.X-2*pad-icon-gap), 1<<20)}
+		room := gtx.Constraints.Max.X - 2*pad - icon - gap
+		if b.chevron {
+			room += pad - gtx.Dp(chevronPad)
+		}
+		lgtx.Constraints = layout.Constraints{Max: image.Pt(max(0, room), 1<<20)}
 		rec := op.Record(gtx.Ops)
 		label = th.Label(lgtx, b.Label, m.text, c.content)
 		text = rec.Stop()
 	}
 	content := icon + gap + label.Size.X
-	size := image.Pt(max(content+2*pad, gtx.Dp(m.minWidth), gtx.Constraints.Min.X), gtx.Dp(m.height))
+	padRight := pad
+	if b.chevron {
+		padRight = gtx.Dp(chevronPad)
+	}
+	size := image.Pt(max(content+pad+padRight, gtx.Dp(m.minWidth), gtx.Constraints.Min.X), gtx.Dp(m.height))
 	size.X = min(size.X, max(gtx.Constraints.Max.X, 0))
 	b.size = size
 
@@ -331,6 +351,22 @@ func (b *Button) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
 		ring(gtx.Ops, r, radius, r.Inset(width), radius-width, col)
 	}
 	x := max((size.X-content)/2, 0)
+	if b.chevron {
+		x = pad
+		w, h := gtx.Dp(chevronWidth), gtx.Dp(chevronHeight)
+		left, top := float32(size.X-gtx.Dp(chevronRight)-w), float32((size.Y-h)/2)
+		var p clip.Path
+		p.Begin(gtx.Ops)
+		p.MoveTo(f32.Pt(left, top))
+		p.LineTo(f32.Pt(left+float32(w), top))
+		p.LineTo(f32.Pt(left+float32(w)/2, top+float32(h)))
+		p.Close()
+		muted := th.Muted
+		if b.Disabled {
+			muted = theme.ForLinearBlend(theme.RGBA(muted.R, muted.G, muted.B, disabledAlpha), th.Bg)
+		}
+		paint.FillShape(gtx.Ops, muted, clip.Outline{Path: p.End()}.Op())
+	}
 	if b.Icon != nil {
 		at := op.Offset(image.Pt(x, (size.Y-icon)/2)).Push(gtx.Ops)
 		b.Icon.Draw(gtx, m.icon, c.content)
