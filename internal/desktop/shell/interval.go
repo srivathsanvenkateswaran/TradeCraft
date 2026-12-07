@@ -7,8 +7,13 @@ import (
 	"unicode"
 
 	"gioui.org/font"
+	"gioui.org/io/event"
+	"gioui.org/io/key"
+	"gioui.org/io/pointer"
+	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op"
+	"gioui.org/op/clip"
 
 	"tradecraft/internal/desktop/icons"
 	"tradecraft/internal/desktop/kit"
@@ -30,6 +35,9 @@ const (
 	boxHintLine         = 18 // the hint's line: 12 sp
 )
 
+// intervalField is the field's name for screen readers.
+const intervalField = "Interval"
+
 // notApplicable is what the hint says for a text that isn't an interval, in the Down colour.
 const notApplicable = "Not applicable"
 
@@ -44,7 +52,12 @@ const intervalInfo = "A number is minutes: 5 is five minutes. A number and a let
 type intervalBox struct {
 	popup kit.Popup
 	field kit.TextField
-	info  kit.Area
+	// info is what the info icon's tooltip hangs from. It is Disabled, so that it takes neither the focus nor
+	// a press, as the icon on tradingview.com, and the field keeps the keyboard; over is the hover handler's
+	// tag, which shows the tooltip.
+	info kit.Area
+	over bool
+	tab  bool // the tag of the handler that keeps Tab in the field
 	// typed is what was typed on the window since the box opened, before its field was laid out: the digit
 	// that opened it and the keys of the same frame. start is the text it opens with selected, the interval
 	// on screen, when "," opened it.
@@ -53,26 +66,22 @@ type intervalBox struct {
 }
 
 // typedInterval is the shell's handler for the digits and "," typed on the window (keys.go). The first one
-// opens the box; those of the same frame, letters too, go into it after the first.
+// opens the box; those of the same frame, letters too, go into it after the first. They all come before the
+// box is laid out: the shell reads no keys while a popup is open, and the field has them from then on.
 func (s *Shell) typedInterval(k string) {
 	b := &s.box
 	if !s.host.IsOpen(&b.popup) {
 		b.field.Tall, b.field.Centered, b.field.Caps = true, true, true
 		b.popup = kit.Popup{Place: kit.Centered, Content: s.layoutIntervalBox}
-		b.typed, b.start, b.fresh = "", "", true
+		b.typed, b.start, b.fresh, b.over = "", "", true, false
 		if k == "," {
 			b.start = boxText(s.shown.TF)
 		}
 		s.host.Open(&b.popup)
 	}
-	if k == "," {
-		return
-	}
-	if b.fresh {
+	if k != "," {
 		b.typed += k
-		return
 	}
-	b.field.Insert(k)
 }
 
 // layoutIntervalBox is the box's popup content.
@@ -103,6 +112,22 @@ func (s *Shell) layoutIntervalBox(gtx layout.Context) layout.Dimensions {
 	}
 	tf, valid := boxInterval(b.field.Text())
 	b.field.Invalid = !valid
+	// Tab and Shift+Tab stay in the field: the box has nothing else that takes the focus, and the window
+	// under it, which isn't disabled, isn't the box's.
+	for {
+		if _, ok := gtx.Event(key.Filter{Name: key.NameTab, Optional: key.ModShift}); !ok {
+			break
+		}
+	}
+	for {
+		ev, ok := gtx.Event(pointer.Filter{Target: &b.over, Kinds: pointer.Enter | pointer.Leave | pointer.Cancel})
+		if !ok {
+			break
+		}
+		if e, ok := ev.(pointer.Event); ok {
+			b.over = e.Kind == pointer.Enter
+		}
+	}
 
 	dp := gtx.Dp
 	size := image.Pt(min(dp(boxWidth), gtx.Constraints.Max.X), min(dp(boxHeight), gtx.Constraints.Max.Y))
@@ -123,22 +148,36 @@ func (s *Shell) layoutIntervalBox(gtx layout.Context) layout.Dimensions {
 	title.add(gtx.Ops, image.Pt(x, pad))
 	at := op.Offset(image.Pt(x+title.size.X+dp(boxInfoGap), pad+(dp(boxTitleLine)-icon)/2)).Push(gtx.Ops)
 	icons.Help.Draw(gtx, boxInfo, th.Muted)
-	b.info.Label, b.info.Tip = "About intervals", kit.Tip{Desc: intervalInfo, Side: kit.Above}
+	b.info.Label, b.info.Disabled = "About intervals", true
 	b.info.Layout(gtx, th, image.Pt(icon, icon), boxInfo/2)
+	area := clip.Rect{Max: image.Pt(icon, icon)}.Push(gtx.Ops)
+	event.Op(gtx.Ops, &b.over)
+	area.Pop()
+	if b.over && gtx.Enabled() {
+		th.Host.Hover(gtx, &b.info.Button, kit.Tip{Desc: intervalInfo, Side: kit.Above})
+	}
 	at.Pop()
 
 	y := pad + dp(boxTitleLine) + dp(boxFieldGap)
 	at = op.Offset(image.Pt(pad, y)).Push(gtx.Ops)
 	fgtx := gtx
 	fgtx.Constraints = layout.Constraints{Min: image.Pt(inner, 0), Max: image.Pt(inner, size.Y)}
-	y += b.field.Layout(fgtx, th, &s.focus).Size.Y + dp(boxHintGap)
+	// The field's name for screen readers is on its whole rectangle.
+	m := op.Record(gtx.Ops)
+	field := b.field.Layout(fgtx, th, &s.focus).Size
+	drawn := m.Stop()
+	area = clip.Rect{Max: field}.Push(gtx.Ops)
+	semantic.DescriptionOp(intervalField).Add(gtx.Ops)
+	drawn.Add(gtx.Ops)
+	area.Pop()
+	y += field.Y + dp(boxHintGap)
 	at.Pop()
 
 	hint, col := tfName(tf), th.Muted
 	if !valid {
 		hint, col = notApplicable, th.Down
 	}
-	m := op.Record(gtx.Ops)
+	m = op.Record(gtx.Ops)
 	lgtx := gtx
 	lgtx.Constraints = layout.Constraints{Max: image.Pt(inner, dp(boxHintLine))}
 	d := th.Label(lgtx, hint, kit.Small, col)

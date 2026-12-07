@@ -15,13 +15,15 @@ func TestNormalizeTf(t *testing.T) {
 		// tradingview.com's box: H is 1 hour and S 1 second, a 0 in front changes nothing, and each unit has a limit.
 		"H": "1h", "h": "1h", "S": "1s", "05": "5m", "01D": "1D", "299s": "299s", "24h": "24h", "365D": "365D",
 		"52W": "52W",
+		// Minutes with an m are written as the number alone is.
+		"60m": "1h", "1440m": "24h", "120m": "2h", "90m": "90m", "05m": "5m", "1M": "1M",
 	} {
 		if got, err := normalizeTf(in); err != nil || got != want {
 			t.Errorf("normalizeTf(%q) = %q, %v, want %q", in, got, err, want)
 		}
 	}
 	for _, in := range []string{"", " ", "x", "0m", "0", "1441", "2880", "5.5", "m", "5x", "m5", "-5", "5 m", "99999999999999999999",
-		"300s", "25h", "366D", "53W", "13M", "1441m", "0h", "1T", "10R"} {
+		"300s", "25h", "366D", "53W", "13M", "1441m", "0h", "1T", "10R", "60M"} {
 		if got, err := normalizeTf(in); err == nil {
 			t.Errorf("normalizeTf(%q) = %q, want an error", in, got)
 		}

@@ -421,7 +421,8 @@ func (f *TextField) edited() {
 	}
 	start, end := f.editor.Selection()
 	if f.Caps {
-		if c := strings.Map(unicode.ToUpper, s); c != s && utf8.RuneCountInString(c) == utf8.RuneCountInString(s) {
+		// Letter for letter, so the selection stays where it is.
+		if c := strings.Map(unicode.ToUpper, s); c != s {
 			s = c
 			f.put(s)
 			f.editor.SetCaret(start, end)

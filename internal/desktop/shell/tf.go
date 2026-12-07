@@ -27,6 +27,7 @@ var typedTf = regexp.MustCompile(`^(\d*)([smhdwSMHDW]?)$`)
 // normalizeTf is the interval a person typed, in the form the state has: "4H" is "4h", "1d" is "1D" and
 // "D" is "1D". A number alone is minutes, as on tradingview.com: "240" is "4h", "90" is "90m", and over
 // 1440 it is nothing. With a letter, m is minutes and M months; h, s, d and w are the same in either case.
+// Minutes are minutes with or without the m: "60m" is "1h" as "60" is, and "1441m" is nothing.
 // Each unit has tradingview.com's limit (maxOf), and a 0 in front of the number changes nothing.
 // It is also what a page address's interval goes through (stage 1c).
 func normalizeTf(s string) (string, error) {
@@ -36,7 +37,8 @@ func normalizeTf(s string) (string, error) {
 	}
 	digits, unit := m[1], m[2]
 	switch unit {
-	case "":
+	case "", "m":
+		// A small m alone is nothing: it would be minutes here and a month in tradingview.com's box.
 		n, err := strconv.Atoi(digits)
 		if err != nil || n < 1 || n > maxMinutes {
 			return "", fmt.Errorf("%q isn't a number of minutes from 1 to %d", s, maxMinutes)
@@ -52,10 +54,6 @@ func normalizeTf(s string) (string, error) {
 	}
 	if digits == "" {
 		// A letter alone is one of its unit, as in tradingview.com's box, where H is 1 hour and S 1 second.
-		// A small m alone is nothing: it would be minutes here and a month there.
-		if unit == "m" {
-			return "", fmt.Errorf("%q isn't an interval", s)
-		}
 		digits = "1"
 	}
 	tf, err := series.ParseTf(digits + unit)

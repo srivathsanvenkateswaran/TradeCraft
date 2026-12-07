@@ -421,8 +421,8 @@ So: in a window wider than 800 the card is at most 840 × 680, in one 800 wide o
 
 | Part | Measure | Seen |
 |---|---|---|
-| Dialog | 273×193 at 584,354 (centre of the chart area), padding 40px, radius 20px, dialog surface | CSS |
-| Scrim | none (chart stays undimmed) | px |
+| Dialog | 273×193 at 584,354 in the 1440 × 900 viewport: the middle of the window (504, 304 at 1280 × 800, 4.1.1), padding 40px, radius 20px, dialog surface | CSS |
+| Scrim | none (chart stays undimmed); a click outside closes the box and reaches what is under it (4.1.1) | px |
 | Title | "Change interval", 700 20px/28px, with an 18px info icon (#707070 light) after it | CSS |
 | Field | large field 193×48, radius 8px, centred 16px/24px text, focus ring 2px #2962ff | CSS, px |
 | Hint under the field | the parsed interval in words ("5 minutes"), 12px/18px, #8c8c8c / #707070 | CSS |

@@ -159,6 +159,32 @@ func TestTypeAndEnter(t *testing.T) {
 	}
 }
 
+// The info icon shows its tooltip under the pointer and takes nothing else: a click on it, Tab and
+// Shift+Tab leave the keyboard with the field, as on tradingview.com, where the icon isn't a button.
+func TestTheFieldKeepsTheKeyboard(t *testing.T) {
+	ts := boxShell(t, `{"panes":[{"tf":"1D"}]}`, 1)
+	ts.w.Press("4", 0)
+	info := button(t, ts.w, "About intervals")
+	ts.w.Click(float32(info.Min.X+info.Max.X)/2, float32(info.Min.Y+info.Max.Y)/2)
+	ts.w.Type("h")
+	if got := ts.box.field.Text(); got != "4H" || !ts.boxOpen() {
+		t.Fatalf("after a click on the info icon: %q, open %v", got, ts.boxOpen())
+	}
+	for _, mods := range []key.Modifiers{0, key.ModShift} {
+		ts.w.Press(key.NameTab, mods)
+		ts.w.Press(key.NameDeleteBackward, 0)
+		ts.w.Type("d")
+		if got := ts.box.field.Text(); got != "4D" {
+			t.Errorf("after Tab with %v: %q", mods, got)
+		}
+	}
+	// Enter still reaches the field.
+	ts.w.Press(key.NameReturn, 0)
+	if got := ts.stateTf(); got != "4D" || ts.boxOpen() {
+		t.Errorf("Enter: tf %q, open %v", got, ts.boxOpen())
+	}
+}
+
 // 1440 minutes is "24 hours" in the box and the chart is on 1D, as on tradingview.com.
 func TestEnterOn1440ChoosesADay(t *testing.T) {
 	ts := boxShell(t, `{"panes":[{"tf":"1h"}]}`, 1)
@@ -277,7 +303,8 @@ func TestCommaOpensTheBox(t *testing.T) {
 }
 
 // The box's place and parts, in dp, as tradingview.com measures them (section 4.1): 273 × 193 in the middle of
-// the window; the title's line 40 from the top, the field 16 under it, and the hint's line 3 under the field.
+// the window; the title's line 40 from the top, the field 193 × 48 16 under it, and the hint's line 3 under
+// the field.
 func TestBoxSizes(t *testing.T) {
 	for _, scale := range []int{1, 2} {
 		ts := boxShell(t, `{"panes":[{"tf":"1D"}]}`, scale)
@@ -303,6 +330,10 @@ func TestBoxSizes(t *testing.T) {
 		// The title and the icon are in the middle together.
 		if d := (title.Min.X - r.Min.X) - (r.Max.X - info.Max.X); d < -1 || d > 1 {
 			t.Errorf("at %d×: the title's row is off the middle by %d px", scale, d)
+		}
+		field, ok := ts.w.FindDescribed(intervalField)
+		if want := image.Rect(dp(40), dp(84), dp(40+193), dp(84+48)).Add(r.Min); !ok || field != want {
+			t.Errorf("at %d×: the field is at %v, want %v", scale, field, want)
 		}
 		hint, _ := ts.w.Find("4 minutes")
 		line := r.Min.Y + dp(40+28+16+48+3)
