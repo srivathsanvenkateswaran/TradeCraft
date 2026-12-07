@@ -449,7 +449,11 @@ func TestUpdateDuringAPatch(t *testing.T) {
 		dir := t.TempDir()
 		st := open(t, dir)
 		var wg sync.WaitGroup
-		wg.Go(func() { mustPatch(t, st, `{"layout":"4","drawings":{"A":[]}}`) })
+		wg.Go(func() {
+			if err := st.Patch("http", patch{"layout": json.RawMessage(`"4"`), "drawings": json.RawMessage(`{"A":[]}`)}); err != nil {
+				t.Error(err)
+			}
+		})
 		wg.Go(func() {
 			time.Sleep(time.Duration(i) * 50 * time.Microsecond)
 			st.Update("desktop", func(s *State) { s.Active = ptr(1) })
