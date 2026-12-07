@@ -1,0 +1,153 @@
+package kit
+
+import (
+	"image"
+
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/op/paint"
+	"gioui.org/unit"
+
+	"tradecraft/internal/desktop/icons"
+)
+
+// GalleryPage shows the kit's widgets in their states, one section for each, to look at them and to draw
+// the golden images from.
+type GalleryPage struct {
+	th       *Theme
+	sections []gallerySection
+}
+
+type gallerySection struct {
+	name   string
+	layout layout.Widget
+}
+
+// Lengths of the page, in dp.
+const (
+	galleryPad     = 16 // around the page
+	galleryGap     = 8  // between the widgets of a row, and between rows
+	galleryCaption = 76 // the column with the rows' names
+	gallerySpace   = 20 // above a section's name
+)
+
+// Gallery is a page with every widget of the kit, drawn with th.
+func Gallery(th *Theme) *GalleryPage {
+	g := &GalleryPage{th: th}
+	g.sections = append(g.sections, gallerySection{"Buttons", g.buttons()})
+	return g
+}
+
+// Layout draws the page on the window's background, from the top left corner.
+func (g *GalleryPage) Layout(gtx layout.Context) layout.Dimensions {
+	th := g.th
+	paint.Fill(gtx.Ops, th.Bg)
+	pad := gtx.Dp(galleryPad)
+	inner := gtx
+	inner.Constraints = layout.Constraints{Max: image.Pt(max(0, gtx.Constraints.Max.X-2*pad), 1<<20)}
+	y := pad
+	for i, s := range g.sections {
+		if i > 0 {
+			y += gtx.Dp(gallerySpace)
+		}
+		at := op.Offset(image.Pt(pad, y)).Push(gtx.Ops)
+		y += th.Label(inner, s.name, Strong, th.Text).Size.Y + gtx.Dp(galleryGap)
+		at.Pop()
+		at = op.Offset(image.Pt(pad, y)).Push(gtx.Ops)
+		y += s.layout(inner).Size.Y
+		at.Pop()
+	}
+	return layout.Dimensions{Size: gtx.Constraints.Constrain(image.Pt(gtx.Constraints.Max.X, y+pad))}
+}
+
+// galleryRow is a caption and the widgets after it, in a row.
+type galleryRow struct {
+	caption string
+	gap     unit.Dp // between the widgets
+	widgets []layout.Widget
+}
+
+// rows lays rows out below each other. In each, the widgets' middles are on one line.
+func (g *GalleryPage) rows(gtx layout.Context, rows []galleryRow) layout.Dimensions {
+	th := g.th
+	size := image.Point{}
+	for i, row := range rows {
+		if i > 0 {
+			size.Y += gtx.Dp(galleryGap)
+		}
+		// The widgets are drawn into macros, to know how high the row is.
+		var calls [16]op.CallOp
+		var dims [16]layout.Dimensions
+		widgets := row.widgets[:min(len(row.widgets), len(calls))]
+		height := th.Measure(gtx, row.caption, Small).Y
+		for j, w := range widgets {
+			wgtx := gtx
+			wgtx.Constraints.Min = image.Point{}
+			m := op.Record(gtx.Ops)
+			dims[j] = w(wgtx)
+			calls[j] = m.Stop()
+			height = max(height, dims[j].Size.Y)
+		}
+		at := op.Offset(image.Pt(0, size.Y+(height-th.Measure(gtx, row.caption, Small).Y)/2)).Push(gtx.Ops)
+		th.Label(gtx, row.caption, Small, th.Muted)
+		at.Pop()
+		x := gtx.Dp(galleryCaption)
+		for j := range widgets {
+			at := op.Offset(image.Pt(x, size.Y+(height-dims[j].Size.Y)/2)).Push(gtx.Ops)
+			calls[j].Add(gtx.Ops)
+			at.Pop()
+			x += dims[j].Size.X + gtx.Dp(row.gap)
+		}
+		size.X = max(size.X, x)
+		size.Y += height
+	}
+	return layout.Dimensions{Size: size}
+}
+
+// buttons is the section with every kind of button: as it is, hovered, on and disabled.
+func (g *GalleryPage) buttons() layout.Widget {
+	var rows []galleryRow
+	add := func(caption string, gap unit.Dp, buttons ...*Button) {
+		row := galleryRow{caption: caption, gap: gap}
+		for _, b := range buttons {
+			row.widgets = append(row.widgets, func(gtx layout.Context) layout.Dimensions { return b.Layout(gtx, g.th) })
+		}
+		rows = append(rows, row)
+	}
+	// Open draws a button as hovered.
+	add("Plain", galleryGap,
+		&Button{Label: "Defaults"}, &Button{Label: "Cancel", Open: true}, &Button{Label: "Apply", Disabled: true},
+		&Button{Label: "Add", Icon: icons.Plus}, &Button{Label: "Rename", Small: true},
+		&Button{Label: "Add", Icon: icons.Plus, Small: true, Open: true}, &Button{Label: "Rename", Small: true, Disabled: true})
+	add("Primary", galleryGap,
+		&Button{Kind: Primary, Label: "Ok"}, &Button{Kind: Primary, Label: "Ok", Open: true},
+		&Button{Kind: Primary, Label: "Ok", Disabled: true}, &Button{Kind: Primary, Label: "Create", Small: true})
+	add("Danger", galleryGap,
+		&Button{Kind: Danger, Label: "Delete"}, &Button{Kind: Danger, Label: "Delete", Open: true},
+		&Button{Kind: Danger, Label: "Delete", Disabled: true}, &Button{Kind: Danger, Label: "Remove", Small: true})
+	add("Bar", 2,
+		&Button{Kind: Bar, Label: "BTCUSDT"}, &Button{Kind: Bar, Icon: icons.Indicators, Label: "Indicators"},
+		&Button{Kind: Bar, Icon: icons.Indicators, Label: "Indicators", Open: true},
+		&Button{Kind: Bar, Icon: icons.Calendar, Label: "Go to", On: true},
+		&Button{Kind: Bar, Icon: icons.Indicators, Label: "Indicators", Disabled: true},
+		&Button{Kind: Bar, Icon: icons.Search}, &Button{Kind: Bar, Icon: icons.Moon, Open: true},
+		&Button{Kind: Bar, Icon: icons.Settings, On: true}, &Button{Kind: Bar, Icon: icons.Help, Disabled: true})
+	add("Segment", 1,
+		&Button{Kind: Segment, Label: "1m"}, &Button{Kind: Segment, Label: "5m", Open: true},
+		&Button{Kind: Segment, Label: "15m", On: true}, &Button{Kind: Segment, Label: "1h"},
+		&Button{Kind: Segment, Label: "4h", Disabled: true}, &Button{Kind: Segment, Label: "1D"})
+	add("Tab", 2,
+		&Button{Kind: Tab, Label: "Inputs", On: true}, &Button{Kind: Tab, Label: "Style"},
+		&Button{Kind: Tab, Label: "Visibility", Open: true}, &Button{Kind: Tab, Label: "Alerts", Disabled: true})
+	add("Toggle", 2,
+		&Button{Kind: Toggle, Label: "%"}, &Button{Kind: Toggle, Label: "log", On: true},
+		&Button{Kind: Toggle, Label: "auto", Open: true}, &Button{Kind: Toggle, Label: "inv", Disabled: true},
+		&Button{Kind: Toggle, Icon: icons.Eye}, &Button{Kind: Toggle, Icon: icons.EyeOff, On: true},
+		&Button{Kind: Toggle, Icon: icons.Trash, Open: true}, &Button{Kind: Toggle, Icon: icons.More, Disabled: true})
+	add("Ghost", 4,
+		&Button{Kind: Ghost, Icon: icons.Eye}, &Button{Kind: Ghost, Icon: icons.Settings, Open: true},
+		&Button{Kind: Ghost, Icon: icons.EyeOff, On: true}, &Button{Kind: Ghost, Icon: icons.Trash, Disabled: true},
+		&Button{Kind: Ghost, Icon: icons.Close, Small: true}, &Button{Kind: Ghost, Icon: icons.Close, Small: true, Open: true},
+		&Button{Kind: Ghost, Icon: icons.ChevronDown, Small: true, Disabled: true})
+	return func(gtx layout.Context) layout.Dimensions { return g.rows(gtx, rows) }
+}
