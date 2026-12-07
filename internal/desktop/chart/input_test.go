@@ -16,6 +16,7 @@ import (
 	"gioui.org/text"
 	"gioui.org/unit"
 
+	"tradecraft/internal/desktop/chart/fixture"
 	"tradecraft/internal/desktop/chart/scale"
 	"tradecraft/internal/desktop/fonts"
 	"tradecraft/internal/series"
@@ -225,6 +226,65 @@ func TestAppendAndUpdateBars(t *testing.T) {
 	layoutFrame(c, &r, &ops)
 	if lo, hi := c.view.Visible(); lo != 140 || hi != 299 {
 		t.Fatalf("new series visible %d..%d", lo, hi)
+	}
+}
+
+// A reloaded series (live data found bars missing) keeps the view: scrolled back, the bar that was at the
+// left edge is there again though 40 bars were added at the end and 20 left out at the start; at the live
+// edge, the new last bar is on screen. The type, the log scale and a manual price range stay.
+func TestReplaceSeriesKeepsTheView(t *testing.T) {
+	all := fixtureBars(t, 5040)
+	for _, typ := range []Type{Candles, HeikinAshi, Renko} {
+		for _, back := range []bool{true, false} {
+			name := typ.ID() + " at the live edge"
+			if back {
+				name = typ.ID() + " scrolled back"
+			}
+			t.Run(name, func(t *testing.T) {
+				c, frame := typeChart(typ, slices.Clone(all[:5000]))
+				c.SetMode(scale.Log)
+				if back {
+					c.Pan(400)
+				}
+				frame()
+				c.SetAutoScale(false)
+				manual := *c.manual
+				lastShows := func() bool {
+					_, hi := c.view.Visible()
+					return hi == len(c.disp.bars)-1
+				}
+				if lastShows() == back {
+					t.Fatalf("the last bar shows: %v", lastShows())
+				}
+				lo, _ := c.view.Visible()
+				at, x := c.disp.times[lo], c.view.X(float64(lo))
+
+				c.ReplaceSeries(&Data{Symbol: fixture.Symbol, Tf: fixture.Tf, Bars: slices.Clone(all[20:]), Shift: 19800, Time: scale.TimeFormat{TimeVisible: true}})
+				frame()
+				if c.Type() != typ || c.Mode() != scale.Log || c.AutoScale() || c.manual == nil || *c.manual != manual {
+					t.Fatalf("type %v, mode %v, auto %v, manual %v (was %v)", c.Type().ID(), c.Mode(), c.AutoScale(), c.manual, manual)
+				}
+				if len(c.data.Bars) != 5020 {
+					t.Fatalf("%d bars", len(c.data.Bars))
+				}
+				if !back {
+					if !lastShows() {
+						t.Fatal("the new last bar isn't on screen")
+					}
+					return
+				}
+				i := nearest(c.disp.times, at)
+				if typ != Renko && c.disp.times[i] != at {
+					t.Fatalf("the bar at %d is gone", at)
+				}
+				if got := c.view.X(float64(i)); math.Abs(got-x) > 1e-6 {
+					t.Fatalf("the bar at the left edge moved from x %v to %v", x, got)
+				}
+				if lastShows() {
+					t.Fatal("the view went to the last bar")
+				}
+			})
+		}
 	}
 }
 

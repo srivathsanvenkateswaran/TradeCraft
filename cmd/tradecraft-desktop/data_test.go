@@ -1,10 +1,13 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"reflect"
 	"testing"
+	"time"
 
+	"tradecraft/internal/desktop/live"
 	"tradecraft/internal/desktop/shell"
 	"tradecraft/internal/providers"
 )
@@ -75,5 +78,33 @@ func TestShellTypesReadTheRoutesJSON(t *testing.T) {
 	var src shell.Source
 	if err := json.Unmarshal(b, &src); err != nil || src != (shell.Source{Error: "down"}) {
 		t.Errorf("%s read as %+v, %v", b, src, err)
+	}
+}
+
+// Live follows live.PlanFor: Binance's own BTCUSDT on 1h dials the spot host's kline stream. The dial waits
+// until the feed is stopped, so nothing reaches the network.
+func TestLiveUsesThePlan(t *testing.T) {
+	urls := make(chan string, 1)
+	dial := func(ctx context.Context, url string) (live.Conn, error) {
+		urls <- url
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	f := providerData{dial: dial}.Live("BINANCE:BTCUSDT", "Binance", "1h", func(live.Update) {})
+	defer func() {
+		f.Stop()
+		select {
+		case <-f.Done():
+		case <-time.After(5 * time.Second):
+			t.Error("the feed didn't end")
+		}
+	}()
+	select {
+	case got := <-urls:
+		if want := "wss://stream.binance.com:9443/ws/btcusdt@kline_1h"; got != want {
+			t.Errorf("dialled %s, want %s", got, want)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("nothing was dialled")
 	}
 }

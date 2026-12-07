@@ -67,6 +67,9 @@ type fakeData struct {
 	// search, when set, is what Search returns; searched is what it was asked for.
 	search   func(ctx context.Context, q string) ([]Symbol, error)
 	searched []string
+	// feeds is what Live returned, in order (live_test.go); with noLive it returns nil.
+	feeds  []*fakeFeed
+	noLive bool
 }
 
 // setSources sets what Sources returns from now on.

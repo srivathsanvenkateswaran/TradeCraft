@@ -143,6 +143,23 @@ func (c *Chart) SetSeries(d *Data) {
 	c.reset(c.disp.typ)
 }
 
+// ReplaceSeries swaps in a reloaded series without moving the view: the first bar in view is found
+// again by its time, and a view that had the last bar on screen follows the new last bar. The type,
+// the mode and the manual price range stay. It is for the same symbol and timeframe loaded again, such
+// as after live data found bars missing; a new symbol or timeframe is SetSeries.
+//
+// The chart takes ownership of d and its slices, as with SetSeries.
+func (c *Chart) ReplaceSeries(d *Data) {
+	if d == nil || c.data == nil {
+		c.SetSeries(d)
+		return
+	}
+	c.data, c.tf = d, series.TF{}
+	c.tf, _ = series.ParseTf(d.Tf)
+	c.dataVer++
+	c.rebuild()
+}
+
 // SetLines replaces the overlay lines (Data.Lines). The view stays where it is. The chart takes
 // ownership of lines and their values, as SetSeries does of its data.
 func (c *Chart) SetLines(lines []Overlay) {
@@ -389,6 +406,10 @@ func (c *Chart) ready() bool { return !c.fresh && len(c.disp.bars) > 0 }
 
 // Data is the chart's data, nil before SetSeries. It is for reading only.
 func (c *Chart) Data() *Data { return c.data }
+
+// BodyBuilds is how many frames have drawn the bars again, for tests: a frame that only moves the
+// crosshair or the countdown reuses them.
+func (c *Chart) BodyBuilds() int { return c.bodyBuilds }
 
 // SetHover puts the crosshair at pt, in the chart's local device pixels, as if the pointer
 // were there (for screenshots).

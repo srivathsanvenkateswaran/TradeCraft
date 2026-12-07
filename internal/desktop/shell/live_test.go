@@ -1,0 +1,456 @@
+package shell
+
+import (
+	"errors"
+	"image"
+	"math"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"tradecraft/internal/desktop/live"
+	"tradecraft/internal/series"
+)
+
+// fakeFeed is a feed that a test drives by calling out itself.
+type fakeFeed struct {
+	symbol, provider, tf string
+	out                  func(live.Update)
+	done                 chan struct{}
+	stop                 sync.Once
+}
+
+func (f *fakeFeed) Stop()                 { f.stop.Do(func() { close(f.done) }) }
+func (f *fakeFeed) Done() <-chan struct{} { return f.done }
+
+// stopped is whether Stop was called.
+func (f *fakeFeed) stopped() bool {
+	select {
+	case <-f.done:
+		return true
+	default:
+		return false
+	}
+}
+
+// tick sends one socket bar.
+func (f *fakeFeed) tick(b series.Candle) {
+	f.out(live.Update{Bars: []series.Candle{b}, State: live.Streaming})
+}
+
+func (f *fakeData) Live(symbol, provider, tf string, out func(live.Update)) Feed {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.noLive {
+		return nil
+	}
+	feed := &fakeFeed{symbol: symbol, provider: provider, tf: tf, out: out, done: make(chan struct{})}
+	f.feeds = append(f.feeds, feed)
+	return feed
+}
+
+// liveFeeds is what Live returned so far.
+func (f *fakeData) liveFeeds() []*fakeFeed {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.feeds)
+}
+
+// setBars sets what Candles returns from now on.
+func (f *fakeData) setBars(bars []series.Candle) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.bars = bars
+}
+
+const liveSymbol = "BINANCE:BTCUSDT"
+
+// liveShell is a shell whose chart of liveSymbol on 1h, of chart type typ ("" for candles), has loaded
+// bars, and the feed that Data gave it. Nothing is waiting to wake the window.
+func liveShell(t *testing.T, typ string, bars []series.Candle) (*testShell, *fakeFeed) {
+	t.Helper()
+	quiet(t)
+	pane := `{"symbol":"` + liveSymbol + `","tf":"1h"`
+	if typ != "" {
+		pane += `,"type":"` + typ + `"`
+	}
+	ts := openTestShell(t, `{"panes":[`+pane+`}]}`, &memPrefs{}, image.Pt(1280, 800), 1)
+	ts.data.setBars(bars)
+	ts.load(liveSymbol, "1h", defaultBars)
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	feeds := ts.data.liveFeeds()
+	if len(feeds) == 0 || len(ts.chart.Data().Bars) != len(bars) {
+		t.Fatalf("%d feeds, %d bars on the chart", len(feeds), len(ts.chart.Data().Bars))
+	}
+	drainWakes(ts)
+	return ts, feeds[len(feeds)-1]
+}
+
+// lastBar is the chart's last raw bar.
+func lastBar(ts *testShell) series.Candle {
+	d := ts.chart.Data()
+	return d.Bars[len(d.Bars)-1]
+}
+
+// wakes is how many frames were asked for since the last call.
+func wakes(ts *testShell) int {
+	n := len(ts.data.woke)
+	drainWakes(ts)
+	return n
+}
+
+// waitForReload waits until a reload has ended and lays out the frame that takes it.
+func waitForReload(t *testing.T, ts *testShell) {
+	t.Helper()
+	for {
+		select {
+		case <-ts.data.woke:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the reload didn't wake the window")
+		}
+		done := ts.live.reloads.Pending() == ""
+		ts.w.Frame()
+		if done {
+			return
+		}
+	}
+}
+
+// moved is b with another close, a high and low that fit it, and the volume up.
+func moved(b series.Candle, close float64) series.Candle {
+	b.Close, b.High, b.Low, b.Volume = close, max(b.High, close), min(b.Low, close), b.Volume+1
+	return b
+}
+
+func TestAFeedStartsAfterTheLoad(t *testing.T) {
+	ts, f := liveShell(t, "", openBars)
+	if f.symbol != liveSymbol || f.provider != "Test" || f.tf != "1h" {
+		t.Errorf("Live got %q, %q, %q", f.symbol, f.provider, f.tf)
+	}
+	n := len(ts.data.liveFeeds())
+
+	// A failed load and an empty one start none.
+	ts.data.mu.Lock()
+	ts.data.err = errors.New("no such symbol")
+	ts.data.mu.Unlock()
+	ts.load(liveSymbol, "4h", defaultBars)
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	if !f.stopped() {
+		t.Error("the feed wasn't stopped when the next load started")
+	}
+	ts.data.mu.Lock()
+	ts.data.err = nil
+	ts.data.mu.Unlock()
+	ts.data.setBars(nil)
+	ts.load(liveSymbol, "1h", defaultBars)
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	if got := len(ts.data.liveFeeds()); got != n {
+		t.Errorf("%d feeds after a failed and an empty load, want %d", got, n)
+	}
+}
+
+func TestNoFeedIsFine(t *testing.T) {
+	ts := openTestShell(t, "", &memPrefs{}, image.Pt(1280, 800), 1)
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	ts.data.mu.Lock()
+	ts.data.noLive = true
+	ts.data.mu.Unlock()
+	ts.load(liveSymbol, "1h", defaultBars)
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	if len(ts.chart.Data().Bars) != len(openBars) || ts.live.feed != nil {
+		t.Fatalf("%d bars, feed %v", len(ts.chart.Data().Bars), ts.live.feed)
+	}
+	ts.load(liveSymbol, "4h", defaultBars)
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	ts.Close()
+}
+
+func TestATickUpdatesTheLastBar(t *testing.T) {
+	ts, f := liveShell(t, "", openBars)
+	n := len(ts.chart.Data().Bars)
+	b := moved(lastBar(ts), 150)
+	f.tick(b)
+	if got := wakes(ts); got != 1 {
+		t.Fatalf("a tick asked for %d frames", got)
+	}
+	ts.w.Frame()
+	if got := lastBar(ts); got != b || len(ts.chart.Data().Bars) != n {
+		t.Fatalf("the last bar is %+v of %d, want %+v of %d", got, len(ts.chart.Data().Bars), b, n)
+	}
+	if got := wakes(ts); got != 0 {
+		t.Fatalf("applying the tick asked for %d more frames", got)
+	}
+}
+
+func TestANewBarIsAppended(t *testing.T) {
+	ts, f := liveShell(t, "", openBars)
+	n := len(ts.chart.Data().Bars)
+	b := lastBar(ts)
+	b.Time += 3600
+	b = moved(b, 99)
+	f.tick(b)
+	ts.w.Frame()
+	if got := lastBar(ts); got != b || len(ts.chart.Data().Bars) != n+1 {
+		t.Fatalf("the last bar is %+v of %d, want %+v of %d", got, len(ts.chart.Data().Bars), b, n+1)
+	}
+}
+
+// A feed that brings nothing costs nothing: no frame is asked for, and none is drawn.
+func TestAQuietFeedAsksForNoFrames(t *testing.T) {
+	ts, _ := liveShell(t, "", closedBars)
+	frames := ts.w.Frames()
+	ts.w.Advance(10 * time.Minute)
+	if _, due := ts.w.Wakeup(); due || wakes(ts) != 0 || ts.w.Frames() != frames {
+		t.Fatalf("a frame is due: %v; %d frames were drawn", due, ts.w.Frames()-frames)
+	}
+}
+
+// Ticks that come between two frames are applied in one: the bars are drawn again once.
+func TestTicksOutsideAFrameAreCoalesced(t *testing.T) {
+	ts, f := liveShell(t, "", openBars)
+	b := lastBar(ts)
+	for i := range 5 {
+		b = moved(b, 100+float64(i))
+		f.tick(b)
+	}
+	if got := wakes(ts); got != 1 {
+		t.Fatalf("five ticks asked for %d frames", got)
+	}
+	builds := ts.chart.BodyBuilds()
+	ts.w.Frame()
+	if got := ts.chart.BodyBuilds() - builds; got != 1 || lastBar(ts) != b {
+		t.Fatalf("the bars were drawn %d times; the last bar is %+v, want %+v", got, lastBar(ts), b)
+	}
+}
+
+// Renko is rebuilt from all raw bars on every update, so it takes live bars at most once a second: three
+// ticks in 300 ms are applied in one frame, 1 s after the first.
+func TestRebuiltTypesTakeTicksOnceASecond(t *testing.T) {
+	ts, f := liveShell(t, "renko", openBars)
+	was := lastBar(ts)
+	builds := ts.chart.BodyBuilds()
+	b := moved(was, 130)
+	f.tick(b)
+	if got := wakes(ts); got != 1 {
+		t.Fatalf("the first tick asked for %d frames", got)
+	}
+	ts.w.Frame()
+	for _, c := range []float64{140, 150} {
+		ts.w.Advance(100 * time.Millisecond)
+		b = moved(b, c)
+		f.tick(b)
+		ts.w.Advance(50 * time.Millisecond)
+	}
+	if got := wakes(ts); got != 0 {
+		t.Errorf("the ticks after the first asked for %d frames", got)
+	}
+	ts.w.Advance(999*time.Millisecond - 300*time.Millisecond)
+	if lastBar(ts) != was || ts.chart.BodyBuilds() != builds {
+		t.Fatalf("the ticks were applied %v after the first", ts.w.Now().Sub(testStart))
+	}
+	ts.w.Advance(time.Millisecond)
+	if lastBar(ts) != b || ts.chart.BodyBuilds() != builds+1 {
+		t.Fatalf("1 s after the first tick, the last bar is %+v and the bars were drawn %d times", lastBar(ts), ts.chart.BodyBuilds()-builds)
+	}
+	// Candles take each tick in its own frame.
+	ts.setType(0)
+	ts.w.Frame()
+	b = moved(b, 160)
+	f.tick(b)
+	ts.w.Frame()
+	if lastBar(ts) != b {
+		t.Fatal("candles didn't take the tick at once")
+	}
+}
+
+// Bars that come after a gap (the machine slept, or the network dropped) load the chart again instead of
+// drawing a jump, at most once in 30 s.
+func TestAGapReloadsTheSeries(t *testing.T) {
+	ts, f := liveShell(t, "", openBars)
+	T := lastBar(ts).Time
+	calls := len(ts.data.calls())
+	hour := int64(3600)
+	at := func(k int64) time.Time { return time.Unix(T+k*hour, 0) }
+
+	ts.data.setBars(testBars(500, at(5)))
+	tick := moved(series.Candle{Time: T + 5*hour, Open: 120, High: 120, Low: 120, Close: 120}, 121)
+	f.tick(tick)
+	ts.w.Frame()
+	if got := ts.data.calls(); len(got) != calls+1 || got[calls] != (candleCall{liveSymbol, "1h", defaultBars}) {
+		t.Fatalf("asked for %v", got[calls:])
+	}
+	if lastBar(ts).Time != T {
+		t.Fatal("the bar after the gap was drawn before the reload")
+	}
+	waitForReload(t, ts)
+	bars := ts.chart.Data().Bars
+	for k := int64(1); k <= 5; k++ {
+		if _, ok := slices.BinarySearchFunc(bars, T+k*hour, func(b series.Candle, t int64) int { return int(b.Time - t) }); !ok {
+			t.Fatalf("no bar at %v after the reload", at(k))
+		}
+	}
+	if lastBar(ts) != tick {
+		t.Fatalf("the last bar is %+v, not the tick that came after the gap %+v", lastBar(ts), tick)
+	}
+
+	// Another gap 5 s later waits: the bar isn't drawn, and the chart is loaded again 30 s after the first.
+	ts.data.setBars(testBars(500, at(10)))
+	ts.w.Advance(5 * time.Second)
+	later := moved(series.Candle{Time: T + 10*hour, Open: 130, High: 130, Low: 130, Close: 130}, 131)
+	f.tick(later)
+	ts.w.Frame()
+	if got := len(ts.data.calls()); got != calls+1 {
+		t.Fatalf("a second gap 5 s later loaded the chart again (%d loads)", got-calls)
+	}
+	if lastBar(ts) != tick {
+		t.Fatal("the bar after the second gap was drawn")
+	}
+	drainWakes(ts)
+	ts.w.Advance(25 * time.Second)
+	if got := len(ts.data.calls()); got != calls+2 {
+		t.Fatalf("30 s after the first reload, %d loads", got-calls)
+	}
+	waitForReload(t, ts)
+	if lastBar(ts) != later {
+		t.Fatalf("the last bar is %+v, want %+v", lastBar(ts), later)
+	}
+}
+
+// A poll whose oldest bar is after the chart's last one has missed bars too.
+func TestGap(t *testing.T) {
+	hour := series.MustParseTf("1h")
+	month := series.MustParseTf("1M")
+	jan := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC).Unix()
+	mar := time.Date(2026, time.March, 1, 0, 0, 0, 0, time.UTC).Unix()
+	bar := func(t int64) series.Candle { return series.Candle{Time: t} }
+	sock := func(t int64) live.Update { return live.Update{Bars: []series.Candle{bar(t)}, State: live.Streaming} }
+	poll := func(ts ...int64) live.Update {
+		u := live.Update{State: live.Polling}
+		for _, t := range ts {
+			u.Bars = append(u.Bars, bar(t))
+		}
+		return u
+	}
+	const T = 1_700_000_000
+	for _, tc := range []struct {
+		name string
+		u    live.Update
+		tf   series.TF
+		want bool
+	}{
+		{"the same bar", sock(T), hour, false},
+		{"the next bar", sock(T + 3600), hour, false},
+		{"one bar missing", sock(T + 7200), hour, true},
+		{"February after January", sock(time.Date(2026, time.February, 1, 0, 0, 0, 0, time.UTC).Unix()), month, false},
+		{"March after January", live.Update{Bars: []series.Candle{bar(mar)}, State: live.Streaming}, month, true},
+		{"a poll that reaches back", poll(T-7200, T-3600, T, T+3600, T+7200), hour, false},
+		{"a poll from the next bar on", poll(T+3600, T+7200), hour, true},
+	} {
+		last := int64(T)
+		if tc.tf == month {
+			last = jan
+		}
+		if got := gap(tc.u, last, tc.tf); got != tc.want {
+			t.Errorf("%s: gap is %v", tc.name, got)
+		}
+	}
+}
+
+func TestBrokenTicksAreDropped(t *testing.T) {
+	ts, f := liveShell(t, "", openBars)
+	was, builds := lastBar(ts), ts.chart.BodyBuilds()
+	f.tick(moved(was, math.NaN()))
+	ts.w.Frame()
+	if lastBar(ts) != was || ts.chart.BodyBuilds() != builds {
+		t.Fatalf("a NaN close changed the chart: %+v", lastBar(ts))
+	}
+	if _, ok := ts.price(liveSymbol); ok {
+		t.Error("a NaN close gave the symbol a price")
+	}
+	// Nor does a broken bar after a gap load the chart again.
+	calls := len(ts.data.calls())
+	far := moved(was, math.NaN())
+	far.Time += 5 * 3600
+	f.tick(far)
+	ts.w.Frame()
+	if got := len(ts.data.calls()); got != calls || len(ts.live.missing) != 0 {
+		t.Errorf("a broken bar after a gap: %d loads, %d updates kept", got-calls, len(ts.live.missing))
+	}
+}
+
+func TestChangingTheSymbolStopsTheFeed(t *testing.T) {
+	ts, f := liveShell(t, "", openBars)
+	patch(t, ts, "panes", `[{"symbol":"BINANCE:ETHUSDT","tf":"1h"}]`)
+	ts.w.Frame()
+	select {
+	case <-f.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the feed wasn't stopped")
+	}
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	// What the old feed sends now goes nowhere.
+	was := lastBar(ts)
+	drainWakes(ts)
+	f.tick(moved(was, 300))
+	ts.w.Frame()
+	if lastBar(ts) != was || wakes(ts) != 0 {
+		t.Error("the stopped feed's tick reached the chart")
+	}
+	feeds := ts.data.liveFeeds()
+	if g := feeds[len(feeds)-1]; g == f || g.symbol != "BINANCE:ETHUSDT" {
+		t.Fatalf("the new chart's feed is for %q", g.symbol)
+	}
+	ts.Close()
+	if !feeds[len(feeds)-1].stopped() {
+		t.Error("Close didn't stop the feed")
+	}
+}
+
+func TestPriceOfTheChartsSymbol(t *testing.T) {
+	ts, f := liveShell(t, "", openBars)
+	if _, ok := ts.price(liveSymbol); ok {
+		t.Error("a price before the feed brought one")
+	}
+	calls := 0
+	ts.onBars(func() { calls++ })
+	f.tick(moved(lastBar(ts), 123.5))
+	ts.w.Frame()
+	if p, ok := ts.price(liveSymbol); !ok || p != 123.5 {
+		t.Errorf("price %v, %v", p, ok)
+	}
+	if _, ok := ts.price("BINANCE:ETHUSDT"); ok {
+		t.Error("another symbol has a price")
+	}
+	if calls != 1 {
+		t.Errorf("onBars was called %d times", calls)
+	}
+}
+
+// The data sources' dot turns Up when the socket streams, and when a poll brings its first bars.
+func TestAFeedTurnsTheDotUp(t *testing.T) {
+	ts, f := liveShell(t, "", openBars)
+	down := func() { ts.header.sources.Store(&sourceStatus{sourcesDown, "down"}) }
+	down()
+	f.out(live.Update{State: live.Connecting})
+	ts.w.Frame()
+	if ts.header.status().level != sourcesDown {
+		t.Fatal("Connecting turned the dot Up")
+	}
+	f.out(live.Update{State: live.Streaming})
+	ts.w.Frame()
+	if ts.header.status().level != sourcesOK {
+		t.Fatal("Streaming didn't turn the dot Up")
+	}
+	down()
+	f.out(live.Update{State: live.Polling})
+	ts.w.Frame()
+	if ts.header.status().level != sourcesDown {
+		t.Fatal("Polling without bars turned the dot Up")
+	}
+	f.out(live.Update{State: live.Polling, Bars: []series.Candle{lastBar(ts)}})
+	ts.w.Frame()
+	if ts.header.status().level != sourcesOK {
+		t.Fatal("the first poll didn't turn the dot Up")
+	}
+}

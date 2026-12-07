@@ -2,6 +2,7 @@ package chart
 
 import (
 	"image"
+	"math"
 	"os"
 	"runtime"
 	"slices"
@@ -15,6 +16,7 @@ import (
 
 	"tradecraft/internal/desktop/chart/fixture"
 	"tradecraft/internal/desktop/chart/scale"
+	"tradecraft/internal/series"
 )
 
 const (
@@ -141,6 +143,49 @@ func TestOpBuildBudget(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// liveUpdateBound is what Task 31 set for one live update on Renko, line break, range bars, Kagi and point &
+// figure, which rebuild every display bar from all raw bars on each (decision 17): the shell applies their
+// updates at most once a second, which is enough to keep the rebuild on the UI thread if one takes less.
+const liveUpdateBound = 2 * time.Millisecond
+
+// TestLiveUpdateTimes times UpdateLastBar on the 50k fixture for the types that are rebuilt from all raw
+// bars, and the frame after it. Every tenth update starts a new bar, the rest move the last one's close.
+// It runs, as TestOpBuildBudget does, only when TRADECRAFT_PERF_BUDGET is set, and logs the times and
+// whether the slowest update is over liveUpdateBound. It doesn't fail: range bars are over it on the
+// reference Mac already (Task 31's report), and moving the rebuild off the UI thread is the owner's call.
+func TestLiveUpdateTimes(t *testing.T) {
+	if os.Getenv("TRADECRAFT_PERF_BUDGET") == "" {
+		t.Skip(`TRADECRAFT_PERF_BUDGET isn't set to "ci" or "mac"`)
+	}
+	const updates = 200
+	for _, typ := range []Type{Renko, LineBreak, RangeBars, Kagi, PointFigure} {
+		t.Run(typ.ID(), func(t *testing.T) {
+			p := newPanner(t, typ, false)
+			upd := make([]time.Duration, updates)
+			frame := make([]time.Duration, updates)
+			b := p.c.data.Bars[len(p.c.data.Bars)-1]
+			for i := range updates {
+				if i%10 == 9 {
+					b = series.Candle{Time: b.Time + 3600, Open: b.Close, High: b.Close, Low: b.Close, Close: b.Close, Volume: 1}
+				}
+				// A walk of up to 0.2% a tick, so that bricks and boxes come and go.
+				b.Close *= 1 + 0.002*math.Sin(float64(i))
+				b.High, b.Low = max(b.High, b.Close), min(b.Low, b.Close)
+				start := time.Now()
+				p.c.UpdateLastBar(b, nil)
+				upd[i] = time.Since(start)
+				frame[i] = p.layout()
+			}
+			worst := slices.Max(upd)
+			t.Logf("%s: UpdateLastBar p50 %v, p99 %v, max %v; the frame after it p50 %v, p99 %v, max %v",
+				typ.ID(), percentile(upd, 50), percentile(upd, 99), worst, percentile(frame, 50), percentile(frame, 99), slices.Max(frame))
+			if worst > liveUpdateBound {
+				t.Logf("%s: the slowest update is over %v", typ.ID(), liveUpdateBound)
+			}
+		})
 	}
 }
 

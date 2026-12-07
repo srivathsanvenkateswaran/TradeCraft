@@ -118,7 +118,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - run: TRADECRAFT_PERF_BUDGET=ci go test ./internal/desktop/chart -run TestOpBuildBudget -count=1 -v
+      - run: TRADECRAFT_PERF_BUDGET=ci go test ./internal/desktop/chart -run 'TestOpBuildBudget|TestLiveUpdateTimes' -count=1 -v
 
   golden:
     runs-on: ubuntu-24.04

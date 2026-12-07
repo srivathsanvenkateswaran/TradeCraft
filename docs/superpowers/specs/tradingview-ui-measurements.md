@@ -894,6 +894,21 @@ Since the closing fixes of the kit's pull request, the size a widget has without
 
 ---
 
+## 16. Live data: updates and a dropped connection
+
+2026-12-07, 20:37–20:42 UTC. Chrome through the Playwright tools, viewport 1280 × 800, not signed in, `BINANCE:BTCUSDT` on 1m (the legend says "Indicative data" without an account). The page's `WebSocket` was wrapped before load to keep a handle on its sockets (`wss://data.tradingview.com/socket.io/websocket`, `wss://pushstream.tradingview.com/…`). A drop was made by closing the data socket from the page, and a lost network by `context.setOffline(true)` plus closing both sockets. Legend, header and every text matching /connect|offline|lost|reconnect|network|problem/ were read every 0.3 to 2 s.
+
+| What | Seen | How |
+|---|---|---|
+| The data socket closes while the network is up | Nothing changes on screen: the legend keeps its title, status words and last values, the header and the page title stay; no dots, no mark, no toast. A new data socket opened 3.7 to 5.7 s later and the values moved again | beh, DOM |
+| The network is lost (offline) | The same for the first seconds; between 8 and 10 s after, the page-wide "You're offline…" banner (section 14.1) shows. Legend and header unchanged throughout | beh, DOM |
+| The network comes back | Banner gone and a new data socket open within 1.5 s; the forming bar's values moved on from where they stopped, with no mark in the legend | beh, DOM |
+| How often the last price moves | The page title (price and change) changed 59 times in 70 s: median 1.17 s apart, 0.12 s at the least, 3.0 s at the most | `document.title` read every 20 ms |
+
+So while reconnecting TradingView shows nothing in its legend or header. TradeCraft's status dot (decision 25) is its own and only turns back Up when a feed streams or polls again.
+
+---
+
 ## Not seen
 
 - Toast notifications.

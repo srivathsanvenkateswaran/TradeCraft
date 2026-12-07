@@ -13,8 +13,10 @@
 // the types from the Store.
 //
 // The shell's methods are called on the goroutine that lays it out, except Pinch, which may be called on
-// any. Nothing that can wait runs there: loads and saves run on goroutines that end with one Config.Wake.
-// The shell asks for no frame of its own.
+// any. Nothing that can wait runs there: loads and saves run on goroutines that end with one Config.Wake,
+// and the chart's live feed asks for one frame for the updates that came before it. The shell asks for
+// no frame of its own, but for one at the end of the second for which a chart type that is rebuilt from
+// all raw bars holds live bars, and one when bars found missing may be loaded again.
 package shell
 
 import (
@@ -80,6 +82,8 @@ type Shell struct {
 	// show a message for a chart it hasn't reached yet.
 	loading bool
 
+	live liveChart // live.go
+
 	prefs   *prefsKeeper
 	regions regions // of the last Layout
 
@@ -130,6 +134,7 @@ func New(cfg Config) *Shell {
 	// the keyboard.
 	s.chart.Shortcuts = false
 	s.loads.Timeout, s.loads.Wake = loadTimeout, cfg.Wake
+	s.live.reloads.Timeout, s.live.reloads.Wake = loadTimeout, cfg.Wake
 	// Changes made elsewhere (a browser tab, the CLI) reach the window at its next frame.
 	s.unsubscribe = cfg.State.Subscribe(s.stateChanged)
 	s.initSearch()
@@ -149,6 +154,7 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	if s.applyLoad() {
 		s.loading = false
 	}
+	s.applyLive(gtx)
 	s.chart.Loading = s.loading
 	if s.loading {
 		// The chart asks for its dots' next frame too, but not while a modal popup lays it out disabled.
@@ -192,12 +198,13 @@ func (s *Shell) applyPinches() {
 	}
 }
 
-// Close cancels the load in flight, stops listening to the state and saves the preferences. It doesn't
-// close the State: whoever made it does. Calling it again does nothing.
+// Close cancels the load in flight, stops the chart's live feed, stops listening to the state and saves
+// the preferences. It doesn't close the State: whoever made it does. Calling it again does nothing.
 func (s *Shell) Close() {
 	s.closeOnce.Do(func() {
 		s.unsubscribe()
 		s.loads.Stop()
+		s.stopFeed()
 		s.search.runs.Stop()
 		s.prefs.close()
 	})
