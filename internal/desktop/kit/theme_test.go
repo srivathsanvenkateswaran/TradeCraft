@@ -119,3 +119,32 @@ func TestLabelIsFoundWhereItIs(t *testing.T) {
 		}
 	}
 }
+
+// Centred breaks text between words into lines lineHeight apart, each as wide as its words, in a box as
+// wide as the longest, which is found under the whole text.
+func TestCentredText(t *testing.T) {
+	th := NewTheme(theme.Dark, shaper)
+	const s = "The data source didn't answer for this symbol"
+	gtx := testContext(image.Pt(1000, 1000), 1)
+	one := th.Centred(gtx, s, 16, font.Normal, 24, th.Text).Size
+	if one.Y != 24 || one.X < 200 {
+		t.Fatalf("with room it is %v, want one line 24 high", one)
+	}
+	gtx = testContext(image.Pt(one.X*2/3, 1000), 1)
+	two := th.Centred(gtx, s, 16, font.Normal, 24, th.Text).Size
+	if two.Y != 48 || two.X > one.X*2/3 || two.X < one.X/3 {
+		t.Errorf("in %d px it is %v, want two lines 48 high", one.X*2/3, two)
+	}
+	if e := th.Centred(testContext(image.Pt(1000, 1000), 1), "", 16, font.Normal, 24, th.Text).Size; e.X != 0 {
+		t.Errorf("no text is %v", e)
+	}
+	var at image.Point
+	w := kittest.New(t, image.Pt(400, 200), 1, func(gtx layout.Context) {
+		gtx.Constraints = layout.Constraints{Max: image.Pt(200, 200)}
+		defer op.Offset(image.Pt(30, 20)).Push(gtx.Ops).Pop()
+		at = th.Centred(gtx, s, 18, font.SemiBold, 24, th.Text).Size
+	})
+	if got, ok := w.Find(s); !ok || got != image.Rect(30, 20, 30+at.X, 20+at.Y) {
+		t.Errorf("the text is found at %v, %v, want %v at (30,20)", got, ok, at)
+	}
+}

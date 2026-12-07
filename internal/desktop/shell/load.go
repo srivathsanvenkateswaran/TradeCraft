@@ -4,20 +4,13 @@ import (
 	"context"
 	"fmt"
 	"image"
-	"image/color"
 	"math"
 	"slices"
 
-	"gioui.org/f32"
 	"gioui.org/font"
-	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op"
-	"gioui.org/op/clip"
-	"gioui.org/op/paint"
-	"gioui.org/text"
 	"gioui.org/unit"
-	"golang.org/x/image/math/fixed"
 
 	"tradecraft/internal/desktop/chart"
 	"tradecraft/internal/desktop/chart/scale"
@@ -228,57 +221,11 @@ func (c centred) add(ops *op.Ops, at image.Point) {
 }
 
 // centredText records s broken between words into lines of at most width px, each line centred in the
-// box, which is as wide as the longest line, and lineHeight px high. It is labelled with s for screen
-// readers and kittest.
+// box, which is as wide as the longest line, and lineHeight px high (kit's Centred).
 func (s *Shell) centredText(gtx layout.Context, str string, size unit.Sp, weight font.Weight, width, lineHeight int) centred {
-	f := s.th.Font
-	f.Weight = weight
-	s.shaper.LayoutString(text.Parameters{
-		Font: f, PxPerEm: fixed.I(gtx.Sp(size)), MaxWidth: width, Locale: gtx.Locale,
-	}, str)
-	type line struct {
-		glyphs       []text.Glyph
-		start, end   fixed.Int26_6 // the x of its first glyph, and where its last visible one ends
-		ascent, desc int
-	}
-	var lines []line
-	cur := line{}
-	for g, ok := s.shaper.NextGlyph(); ok; g, ok = s.shaper.NextGlyph() {
-		if len(cur.glyphs) == 0 {
-			cur.start, cur.ascent, cur.desc = g.X, g.Ascent.Ceil(), g.Descent.Ceil()
-		}
-		cur.glyphs = append(cur.glyphs, g)
-		// The space a line was broken at isn't part of its width.
-		if g.Bounds.Max.X > g.Bounds.Min.X {
-			cur.end = g.X + g.Advance
-		}
-		if g.Flags&text.FlagLineBreak != 0 {
-			lines, cur = append(lines, cur), line{}
-		}
-	}
-	if len(cur.glyphs) > 0 {
-		lines = append(lines, cur)
-	}
-	boxW := 0
-	for _, l := range lines {
-		boxW = max(boxW, (l.end - l.start).Ceil())
-	}
-	col := s.th.Text
+	cgtx := gtx
+	cgtx.Constraints = layout.Constraints{Max: image.Pt(width, 1<<20)}
 	m := op.Record(gtx.Ops)
-	for i, l := range lines {
-		top := int(math.Round(float64(lineHeight-l.ascent-l.desc) / 2))
-		x := float32(boxW-(l.end-l.start).Ceil()) / 2
-		fillGlyphs(gtx.Ops, s.shaper, l.glyphs, f32.Pt(x, float32(i*lineHeight+top+l.ascent)), col)
-	}
-	box := image.Pt(boxW, len(lines)*lineHeight)
-	area := clip.Rect{Max: box}.Push(gtx.Ops)
-	semantic.LabelOp(str).Add(gtx.Ops)
-	area.Pop()
-	return centred{m.Stop(), box}
-}
-
-// fillGlyphs paints glyphs as one path, the first one's origin at at.
-func fillGlyphs(ops *op.Ops, shaper *text.Shaper, gs []text.Glyph, at f32.Point, col color.NRGBA) {
-	defer op.Affine(f32.AffineId().Offset(at)).Push(ops).Pop()
-	paint.FillShape(ops, col, clip.Outline{Path: shaper.Shape(gs)}.Op())
+	d := s.th.Centred(cgtx, str, size, weight, lineHeight, s.th.Text)
+	return centred{m.Stop(), d.Size}
 }

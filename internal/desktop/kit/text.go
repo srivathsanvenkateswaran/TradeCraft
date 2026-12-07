@@ -167,8 +167,62 @@ func (th *Theme) fillGlyphsAt(ops *op.Ops, gs []text.Glyph, y int, col color.NRG
 	if len(gs) == 0 {
 		return
 	}
-	defer op.Affine(f32.AffineId().Offset(f32.Pt(float32(gs[0].X)/64, float32(y)))).Push(ops).Pop()
+	th.paintGlyphs(ops, gs, f32.Pt(float32(gs[0].X)/64, float32(y)), col)
+}
+
+// paintGlyphs paints glyphs of one line of text as one path, the first one's origin at at.
+func (th *Theme) paintGlyphs(ops *op.Ops, gs []text.Glyph, at f32.Point, col color.NRGBA) {
+	defer op.Affine(f32.AffineId().Offset(at)).Push(ops).Pop()
 	paint.FillShape(ops, col, clip.Outline{Path: th.Shaper.Shape(gs)}.Op())
+}
+
+// Centred draws s at size in the theme's font of weight, broken between words into lines of at most
+// gtx.Constraints.Max.X, each line centred in a box as wide as the longest one. The lines are lineHeight
+// device pixels apart, with the text in the middle of each, for a size that none of the TextStyles has,
+// such as a message over the chart. The box is labelled with s for screen readers and kittest.
+func (th *Theme) Centred(gtx layout.Context, s string, size unit.Sp, weight font.Weight, lineHeight int, col color.NRGBA) layout.Dimensions {
+	f := th.Font
+	f.Weight = weight
+	th.Shaper.LayoutString(text.Parameters{
+		Font: f, PxPerEm: fixed.I(gtx.Sp(size)), MaxWidth: max(gtx.Constraints.Max.X, 1), Locale: gtx.Locale,
+	}, s)
+	type line struct {
+		glyphs       []text.Glyph
+		start, end   fixed.Int26_6 // the x of its first glyph, and where its last visible one ends
+		ascent, desc int
+	}
+	var lines []line
+	cur := line{}
+	for g, ok := th.Shaper.NextGlyph(); ok; g, ok = th.Shaper.NextGlyph() {
+		if len(cur.glyphs) == 0 {
+			cur.start, cur.ascent, cur.desc = g.X, g.Ascent.Ceil(), g.Descent.Ceil()
+		}
+		cur.glyphs = append(cur.glyphs, g)
+		// The space a line was broken at isn't part of its width.
+		if g.Bounds.Max.X > g.Bounds.Min.X {
+			cur.end = g.X + g.Advance
+		}
+		if g.Flags&text.FlagLineBreak != 0 {
+			lines, cur = append(lines, cur), line{}
+		}
+	}
+	if len(cur.glyphs) > 0 {
+		lines = append(lines, cur)
+	}
+	width := 0
+	for _, l := range lines {
+		width = max(width, (l.end - l.start).Ceil())
+	}
+	for i, l := range lines {
+		top := int(math.Round(float64(lineHeight-l.ascent-l.desc) / 2))
+		x := float32(width-(l.end-l.start).Ceil()) / 2
+		th.paintGlyphs(gtx.Ops, l.glyphs, f32.Pt(x, float32(i*lineHeight+top+l.ascent)), col)
+	}
+	box := image.Pt(width, len(lines)*lineHeight)
+	area := clip.Rect{Max: box}.Push(gtx.Ops)
+	semantic.LabelOp(s).Add(gtx.Ops)
+	area.Pop()
+	return layout.Dimensions{Size: box}
 }
 
 // Wrapped draws s on as many lines as it needs in gtx.Constraints.Max.X, broken between words, and at
