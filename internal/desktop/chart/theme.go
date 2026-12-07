@@ -15,7 +15,8 @@ type Theme struct {
 	Tokens                                                 theme.Tokens
 	Bg, Text, Muted, Border, Grid, Up, Down, Accent        color.NRGBA
 	Crosshair, CrosshairLabel                              color.NRGBA // #9598a1, #131722 in both themes (Lightweight Charts' defaults)
-	BaseLine                                               color.NRGBA // #b2b5be in both themes (Lightweight Charts' default)
+	PercentBase                                            color.NRGBA // the line at the price that Percent and Indexed measure from: #b2b5be in both themes (Lightweight Charts' default)
+	BaselineMiddle                                         color.NRGBA // the dotted line in the middle of a Baseline chart: #8c8c8c in both themes, as on TradingView
 	VolumeAlpha                                            uint8       // 0x73
 	AreaTop, AreaBottom                                    color.NRGBA // rgba(41,98,255,0.35), rgba(41,98,255,0.02)
 	BaseTopFill1, BaseTopFill2, BaseBotFill1, BaseBotFill2 color.NRGBA // rgba(8,153,129,0.25), (…,0.02), rgba(242,54,69,0.02), (…,0.25)
@@ -32,7 +33,8 @@ func ThemeFor(t theme.Tokens) Theme {
 		Bg:     t.Bg, Text: t.Text, Muted: t.Muted, Border: t.Border, Grid: t.Grid, Up: t.Up, Down: t.Down, Accent: t.Accent,
 		Crosshair:      theme.Hex("#9598a1"),
 		CrosshairLabel: theme.Hex("#131722"),
-		BaseLine:       theme.Hex("#b2b5be"),
+		PercentBase:    theme.Hex("#b2b5be"),
+		BaselineMiddle: theme.Hex("#8c8c8c"),
 		VolumeAlpha:    0x73,
 		AreaTop:        theme.RGBA(41, 98, 255, 0.35),
 		AreaBottom:     theme.RGBA(41, 98, 255, 0.02),

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"image"
 	"image/color"
 	"math"
 	"reflect"
@@ -11,6 +12,8 @@ import (
 	"testing"
 
 	"gioui.org/f32"
+	"gioui.org/io/input"
+	"gioui.org/layout"
 	"gioui.org/op"
 
 	"tradecraft/internal/desktop/chart/dash"
@@ -48,6 +51,39 @@ func TestStepPoints(t *testing.T) {
 	}
 	if got := linePoints(nil, f, &c.disp, false); !slices.Equal(got, []f32.Point{p1, p2, p3}) {
 		t.Errorf("line: %v, want %v", got, []f32.Point{p1, p2, p3})
+	}
+}
+
+// The types' lines are 2 dp wide at any spacing, except Kagi's.
+func TestSeriesLineWidth(t *testing.T) {
+	for _, typ := range lineTypes {
+		for _, tc := range []struct{ spacing, kagi float64 }{
+			{0.5, 1}, {3, 1}, {8.75, 2}, {10.5, 3}, {14, 4}, {17, 5}, {100, 5}, // the second and third were seen on TradingView
+		} {
+			want := 2.0
+			if typ == Kagi {
+				want = tc.kagi
+			}
+			if got := seriesLineWidth(typ, tc.spacing); got != want {
+				t.Errorf("%s, %v dp a bar: %v dp wide, want %v", typ.ID(), tc.spacing, got, want)
+			}
+		}
+	}
+	// Both directions of Kagi are drawn that wide.
+	c, _ := typeChart(Kagi, fixtureBars(t, 5000))
+	f := frameAt(t, c, 14, 3, 2)
+	var ops op.Ops
+	c.drawLine(&ops, f)
+	for i, pieces := range [][][]f32.Point{c.batch.pieces, c.batch.downPieces} {
+		if len(pieces) == 0 {
+			t.Fatalf("direction %d isn't in view", i)
+		}
+		for _, p := range pieces {
+			a, b := p[0], p[3] // the two sides of the line
+			if w := math.Hypot(float64(a.X-b.X), float64(a.Y-b.Y)); math.Abs(w-8) > 1e-3 {
+				t.Fatalf("direction %d has a piece %v px wide, want 8", i, w)
+			}
+		}
 	}
 }
 
@@ -147,6 +183,30 @@ func TestColumnsFromZero(t *testing.T) {
 	}
 }
 
+// Columns are coloured by the close before, and the volume under them by close against open.
+func TestColumnColours(t *testing.T) {
+	bars := closes(10, 14, 12, 13)
+	bars[1].Open, bars[2].Open = 15, 11 // up from 10 but below its open, and down from 14 but above its open
+	c, _ := typeChart(Columns, bars)
+	f := frameAt(t, c, 20, 2, 2)
+	c.seriesRects(f)
+	c.volume(f)
+	b := &c.batch
+	for _, tc := range []struct {
+		name string
+		rs   []rect
+		want []int // the bars
+	}{{"up", b.up, []int{0, 1, 3}}, {"down", b.down, []int{2}}, {"up volume", b.upVol, []int{0, 2, 3}}, {"down volume", b.downVol, []int{1}}} {
+		var got []int
+		for _, r := range tc.rs {
+			got = append(got, f.view.IndexAt(float64(r.x0+r.x1)/2/f.ratio))
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s: bars %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
 // lwcColumns paints with histogram-renderer.ts's loops, one column after the other.
 func lwcColumns(c *canvas, f *frame, d *display) {
 	type item struct {
@@ -206,7 +266,7 @@ func lwcColumns(c *canvas, f *frame, d *display) {
 	for k, cur := range items {
 		b := d.bars[f.dlo+k]
 		col := uint8(1)
-		if b.Close < b.Open {
+		if !d.up(f.dlo + k) {
 			col = 2
 		}
 		y, top, bottom := priceY(f, b.Close), 0, 0
@@ -447,28 +507,26 @@ func strokeDistance(pts []f32.Point, p f32.Point, width float32) float64 {
 }
 
 // The price line and the label on the price axis have the colour of the line, as series-bar-
-// colorer.ts has it.
+// colorer.ts has it. For Baseline see TestBaselineIsInTheMiddle.
 func TestColourOfTheLastPrice(t *testing.T) {
 	bars := fixtureBars(t, 300)
-	base := bars[150].Close
+	base := bars[298].Close
 	for _, tc := range []struct {
-		typ   Type
-		close float64
-		want  color.NRGBA
+		typ         Type
+		open, close float64 // of the last bar, from the close before it
+		want        color.NRGBA
 	}{
-		{Line, base + 1, Dark.Accent},
-		{LineMarkers, base + 1, Dark.Accent},
-		{StepLine, base - 1, Dark.Accent},
-		{Area, base - 1, Dark.Accent},
-		{Baseline, base, Dark.Up},
-		{Baseline, base - 0.01, Dark.Down},
-		{Columns, base + 1, Dark.Down}, // opened above that
-		{Columns, base + 1000, Dark.Up},
+		{Line, 500, 1, Dark.Accent},
+		{LineMarkers, 500, 1, Dark.Accent},
+		{StepLine, 500, -1, Dark.Accent},
+		{Area, 500, -1, Dark.Accent},
+		{Columns, 500, 1, Dark.Up},
+		{Columns, -500, -1, Dark.Down},
 	} {
 		last := &bars[299]
-		last.Open, last.Close = base+500, tc.close
+		last.Open, last.Close = base+tc.open, base+tc.close
 		c, _ := typeChart(tc.typ, bars)
-		if got := c.barColor(c.last.last); got != tc.want {
+		if got := c.barColor(&c.last, c.last.last); got != tc.want {
 			t.Errorf("%s: %v, want %v", tc.typ.ID(), got, tc.want)
 		}
 	}
@@ -490,7 +548,11 @@ func TestLineFamilyDrawsOnlyVisibleBars(t *testing.T) {
 			t.Fatalf("%s: drawn %d..%d of %d, too near the ends", typ.ID(), f.dlo, f.dhi, f.last+1)
 		}
 		pts := linePoints(nil, f, &c.disp, false)
-		if len(pts) != f.dhi-f.dlo+1 || pts[0] != at(f, f.dlo, c.disp.bars[f.dlo].Close) || pts[len(pts)-1] != at(f, f.dhi, c.disp.bars[f.dhi].Close) {
+		same := func(p f32.Point, i int) bool { // Kagi's are rounded
+			q := at(f, i, c.disp.bars[i].Close)
+			return p == q || typ == Kagi && p == f32.Pt(float32(math.Round(float64(q.X))), float32(math.Round(float64(q.Y))))
+		}
+		if len(pts) != f.dhi-f.dlo+1 || !same(pts[0], f.dlo) || !same(pts[len(pts)-1], f.dhi) {
 			t.Errorf("%s: %d points for bars %d..%d", typ.ID(), len(pts), f.dlo, f.dhi)
 		}
 	}
@@ -525,7 +587,25 @@ func TestKagiCorner(t *testing.T) {
 		{"short", f32.Pt(50, 100), f32.Pt(50, 99), false, [4]dash.Pt{{X: 48, Y: 100}, {X: 51, Y: 100}, {X: 51, Y: 99}, {X: 48, Y: 99}}},
 		{"dense", f32.Pt(50, 100), f32.Pt(50, 20), true, [4]dash.Pt{{X: 48, Y: 100}, {X: 50, Y: 100}, {X: 50, Y: 20}, {X: 48, Y: 20}}},
 	} {
-		if got := kagiCorner(tc.from, tc.to, 2, tc.dense); got != tc.want {
+		if got := kagiCorner(tc.from, tc.to, 2, 0, tc.dense); got != tc.want {
+			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	// Of lines that are an odd number of pixels wide and on whole ones, it is whole pixels too.
+	for _, tc := range []struct {
+		name  string
+		width float64
+		toY   float32
+		want  [4]float64 // left, start, right, end
+	}{
+		{"1 px up", 1, 20.5, [4]float64{50, 101, 51, 100}},
+		{"1 px down", 1, 140.5, [4]float64{50, 100, 51, 101}},
+		{"1 px flat", 1, 100.5, [4]float64{50, 100, 51, 101}},
+		{"3 px up", 3, 20.5, [4]float64{49, 101, 51, 99}},
+		{"5 px, shorter than its width", 5, 101.5, [4]float64{48, 100, 51, 102}},
+	} {
+		q := kagiCorner(f32.Pt(50.5, 100.5), f32.Pt(50.5, tc.toY), tc.width/2, 0.5, false)
+		if got := [4]float64{q[0].X, q[0].Y, q[2].X, q[2].Y}; got != tc.want {
 			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
 		}
 	}
@@ -564,10 +644,10 @@ func TestLineFamilyBodyFollowsItsColours(t *testing.T) {
 		{"BaseTopFill2", Baseline, func(c *Chart) { c.Theme.BaseTopFill2 = grey }},
 		{"BaseBotFill1", Baseline, func(c *Chart) { c.Theme.BaseBotFill1 = grey }},
 		{"BaseBotFill2", Baseline, func(c *Chart) { c.Theme.BaseBotFill2 = grey }},
-		{"the base", Baseline, func(c *Chart) { // a new bar moves it on by one
-			b := c.data.Bars[len(c.data.Bars)-1]
-			b.Time += 3600
-			c.AppendBar(b, nil)
+		{"BaselineMiddle", Baseline, func(c *Chart) { c.Theme.BaselineMiddle = grey }},
+		{"the base's price", Baseline, func(c *Chart) { // the last price is under it now
+			c.SetAutoScale(false)
+			c.manual.Min, c.manual.Max = c.manual.Min+5000, c.manual.Max+5000
 		}},
 	} {
 		c, frame := typeChart(tc.typ, fixtureBars(t, 300))
@@ -586,24 +666,139 @@ func TestLineFamilyBodyFollowsItsColours(t *testing.T) {
 	}
 }
 
+// Baseline's base is at half the plot's height, whatever the scale is, and the line and the fills have the
+// colours of the side of it that they are on. The tag and the price line go by the price there instead,
+// which is another thing when the scale is inverted. The scale doesn't depend on the base.
+func TestBaselineIsInTheMiddle(t *testing.T) {
+	seen := map[[2]bool]int{} // by inverted and whether the last price is above the base's
+	for _, mode := range allModes {
+		for _, inverted := range []bool{false, true} {
+			c, _ := typeChart(Baseline, fixtureBars(t, 3000))
+			c.SetMode(mode)
+			c.SetInverted(inverted)
+			var r input.Router
+			var ops op.Ops
+			gtx := testContext()
+			frame := func() { layoutIn(c, &r, &ops, gtx) }
+			frame()
+			manual := func(by float64) func() { // moves the prices by that part of the range
+				return func() {
+					c.SetAutoScale(false)
+					by := by * (c.manual.Max - c.manual.Min)
+					c.manual.Min, c.manual.Max = c.manual.Min+by, c.manual.Max+by
+				}
+			}
+			for _, step := range []struct {
+				name string
+				do   func()
+			}{
+				{"at first", func() {}},
+				{"panned", func() { c.Pan(1234) }},
+				{"zoomed", func() { c.ZoomAt(300, -5) }},
+				{"at the end", c.ResetView},
+				{"lower prices", manual(-0.6)},
+				{"higher prices", manual(1.2)},
+				{"reset", c.ResetView},
+				{"another height", func() { gtx.Constraints = layout.Exact(image.Pt(1600, 701)) }},
+			} {
+				before, builds := c.last, c.bodyBuilds
+				step.do()
+				frame()
+				f := &c.last
+				if step.name == "another height" && (f.view != before.view || f.ps.Range() != before.ps.Range() || f.plot.Dy() == before.plot.Dy() || c.bodyBuilds != builds+1) {
+					t.Errorf("mode %d, inverted %v: from %d to %d px, the body was built %d times", mode, inverted, before.plot.Dy(), f.plot.Dy(), c.bodyBuilds-builds)
+				}
+				name := fmt.Sprintf("mode %d, inverted %v, %s", mode, inverted, step.name)
+				h := f.plot.Dy()
+				if y, row := f.middle(); y != float64(h)/2 || row != (h+1)/2 && row != h/2 {
+					t.Fatalf("%s: the base is at %v and from row %d on, the plot is %d px high", name, y, row, h)
+				}
+				if y := f.ps.Y(f.middlePrice()); math.Abs(y-f.plotH/2) > 1e-6 {
+					t.Errorf("%s: the base's price is at %v of %v dp", name, y, f.plotH)
+				}
+				for _, pts := range c.batch.above {
+					for _, p := range pts {
+						if float64(p.Y) > float64(h)/2 {
+							t.Fatalf("%s: the upper fill has a point at %v of %d", name, p, h)
+						}
+					}
+				}
+				for _, pts := range c.batch.below {
+					for _, p := range pts {
+						if float64(p.Y) < float64(h)/2 {
+							t.Fatalf("%s: the lower fill has a point at %v of %d", name, p, h)
+						}
+					}
+				}
+				last := c.disp.bars[f.lineIdx].Close
+				over := last > f.middlePrice()
+				seen[[2]bool{inverted, over}]++
+				want := Dark.Down
+				if over {
+					want = Dark.Up
+				}
+				if got := c.barColor(f, f.lineIdx); got != want {
+					t.Errorf("%s: the last price %v is %v, the base is at %v", name, last, got, f.middlePrice())
+				}
+				if above := f.ps.Y(last) < f.plotH/2; above != (over != inverted) {
+					t.Errorf("%s: the last price is above the base %v, on screen %v", name, over, above)
+				}
+				if c.auto {
+					l, _ := typeChart(Line, fixtureBars(t, 3000))
+					l.SetMode(mode)
+					l.SetInverted(inverted)
+					l.view, l.fresh = c.view, false
+					var r input.Router
+					var ops op.Ops
+					if layoutIn(l, &r, &ops, gtx); l.last.ps != f.ps {
+						t.Errorf("%s: the scale is %v, a line's %v", name, f.ps, l.last.ps)
+					}
+				}
+				// The cached body is what a new one draws.
+				cached := dump(&c.body).sum
+				c.bodyOK, c.lastOK = false, false
+				if frame(); dump(&c.body).sum != cached {
+					t.Errorf("%s: the cached body isn't what a new one draws", name)
+				}
+			}
+		}
+	}
+	if len(seen) != 4 {
+		t.Errorf("only saw %v", seen)
+	}
+}
+
+// The base line is dots of 1 dp with as much between them, across the plot.
+func TestBaselineMiddleLine(t *testing.T) {
+	for _, ratio := range []float32{1, 1.5, 2} {
+		c, _ := typeChart(Baseline, fixtureBars(t, 400))
+		f := frameAt(t, c, 5, 8, ratio)
+		var ops op.Ops
+		c.drawLine(&ops, f)
+		lw := f.lineWidth()
+		y := mathRound(f.plotH/2*f.ratio) - lw/2
+		for i, r := range c.batch.middle {
+			x := 2 * i * lw
+			if want := (rect{x, y, min(x+lw, f.plot.Dx()), y + lw}); r != want {
+				t.Fatalf("%g×, dot %d: %v, want %v", ratio, i, r, want)
+			}
+		}
+		if n, w := len(c.batch.middle), f.plot.Dx(); n != (w+2*lw-1)/(2*lw) {
+			t.Errorf("%g×: %d dots in %d px", ratio, n, w)
+		}
+	}
+	if Dark.BaselineMiddle != theme.Hex("#8c8c8c") || Light.BaselineMiddle != theme.Hex("#8c8c8c") {
+		t.Errorf("its colour is %v and %v", Dark.BaselineMiddle, Light.BaselineMiddle)
+	}
+}
+
+// The row that has the lower colours is the first whose middle isn't above the base.
 func TestBaselineRow(t *testing.T) {
-	c, _ := typeChart(Baseline, fixtureBars(t, 300))
-	f := frameAt(t, c, 10, 8, 2)
-	h := f.plot.Dy()
-	for _, tc := range []struct {
-		y       float64 // dp
-		wantY   float64
-		wantRow int
-	}{
-		{100.1, 200.2, 200}, // the centre of row 200 is below the base
-		{100.3, 200.6, 201},
-		{-30, 0, 0},
-		{5000, float64(h), h},
-		{nan, float64(h), h}, // the bar it comes from has no price
-	} {
-		c.disp.base = f.ps.Price(tc.y)
-		if y, row := f.baseline(&c.disp); math.Abs(y-tc.wantY) > 1e-6 || row != tc.wantRow {
-			t.Errorf("base at %v dp: %v and row %d, want %v and %d", tc.y, y, row, tc.wantY, tc.wantRow)
+	for h, want := range map[int]int{100: 50, 101: 50, 572: 286, 1145: 572} {
+		f := &frame{}
+		f.plot.Max.Y = h
+		if y, row := f.middle(); y != float64(h)/2 || row != want {
+			t.Errorf("%d px: %v and row %d, want %v and %d", h, y, row, float64(h)/2, want)
 		}
 	}
 }

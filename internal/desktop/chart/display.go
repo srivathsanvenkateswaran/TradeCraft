@@ -9,9 +9,6 @@ const (
 	pfReversal     = 3
 )
 
-// baselineBars is how many bars back from the end Baseline takes its base price.
-const baselineBars = 150
-
 // display is what the chart shows for one type: the raw bars, or the ones a transform makes
 // from them. The view, the scales, the crosshair and the overlays all count display bars.
 //
@@ -24,7 +21,6 @@ type display struct {
 	yang  []bool            // Kagi: the state of the line that ends at the point
 	cols  []series.PFColumn // PointFigure
 	box   float64           // Renko brick, range, Kagi reversal or P&F box; 0 otherwise
-	base  float64           // Baseline's base price
 }
 
 // buildDisplay makes the display of the raw bars. Types that show the raw bars share raw.
@@ -58,7 +54,6 @@ func buildDisplay(t Type, raw []series.Candle, shift int64) display {
 	for i, b := range d.bars {
 		d.times[i] = b.Time + shift
 	}
-	d.setBase()
 	return d
 }
 
@@ -68,13 +63,6 @@ func (d *display) setRaw(raw []series.Candle, shift int64) {
 	d.bars = raw
 	for i := len(d.times); i < len(raw); i++ {
 		d.times = append(d.times, raw[i].Time+shift)
-	}
-	d.setBase()
-}
-
-func (d *display) setBase() {
-	if d.typ == Baseline && len(d.bars) > 0 {
-		d.base = d.bars[max(0, len(d.bars)-baselineBars)].Close
 	}
 }
 
@@ -111,23 +99,24 @@ func (d *display) lastPriced(i int) int {
 	return i
 }
 
-// up is whether bar i has the up colour. Hollow candles compare with the previous close, as
-// TradingView does; whether the body is filled is a separate matter of close against open.
-// Baseline compares with its base. Bars without a close are passed over.
+// up is whether bar i is drawn in the up colour. Hollow candles and columns compare with the previous
+// close, as TradingView does; whether a candle's body is filled is a separate matter of close against
+// open. Bars without a close are passed over, and one without anything to compare with is up. Baseline
+// compares with a price that depends on the frame (see Chart.barColor).
 func (d *display) up(i int) bool {
-	switch {
-	case d.typ == Kagi:
+	switch d.typ {
+	case Kagi:
 		return d.yang[i]
-	case d.typ == Baseline:
-		return d.bars[i].Close >= d.base
+	case PointFigure: // a column of one box opens where it closes
+		return d.cols[i].Up
 	}
-	return d.bars[i].Close >= d.from(i)
+	return !(d.bars[i].Close < d.from(i))
 }
 
 // from is the price that bar i went up or down from, for its colour: the open, or the previous close for
-// hollow candles.
+// hollow candles and columns.
 func (d *display) from(i int) float64 {
-	if d.typ == HollowCandles {
+	if d.typ == HollowCandles || d.typ == Columns {
 		if p := d.lastPriced(i - 1); p >= 0 {
 			return d.bars[p].Close
 		}
