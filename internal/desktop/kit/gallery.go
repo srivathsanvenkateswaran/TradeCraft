@@ -1,7 +1,10 @@
 package kit
 
 import (
+	"cmp"
 	"image"
+	"slices"
+	"strings"
 
 	"gioui.org/io/key"
 	"gioui.org/layout"
@@ -41,6 +44,7 @@ func Gallery(th *Theme) *GalleryPage {
 	g := &GalleryPage{th: th}
 	g.sections = append(g.sections, gallerySection{"Buttons", g.buttons()}, gallerySection{"Text fields", g.textFields()},
 		gallerySection{"Tooltips", g.tooltips()}, gallerySection{"Toasts", g.toasts()})
+	g.sections = append(g.sections, gallerySection{"Lists", g.lists()})
 	return g
 }
 
@@ -220,5 +224,98 @@ func (g *GalleryPage) toasts() layout.Widget {
 		{"Error", galleryGap, []layout.Widget{toast("Couldn't save: the folder is read-only, so nothing was written and the list is as it was before.", Error)}},
 		{"Alert", galleryGap, []layout.Widget{toast("BTCUSDT crossed above 100,000", Alert)}},
 	}
+	return func(gtx layout.Context) layout.Dimensions { return g.rows(gtx, rows) }
+}
+
+// lists is the section with a list in groups and a table. They work: the wheel scrolls them, a click on a
+// row selects it, and one on a title sorts by that column.
+func (g *GalleryPage) lists() layout.Widget {
+	names := []string{
+		"QUANT", "Quant Composite", "Regime Filter",
+		"MOVING AVERAGES", "Exponential Moving Average (EMA)", "Hull Moving Average (HMA)", "Simple Moving Average (SMA)",
+		"MOMENTUM", "Moving Average Convergence Divergence (MACD)", "Relative Strength Index (RSI)", "Stochastic",
+	}
+	heading := func(i int) bool { return strings.ToUpper(names[i]) == names[i] }
+	list := &List{Selected: 4, Heading: heading}
+	groups := func(gtx layout.Context) layout.Dimensions {
+		for {
+			i, ok := list.Clicked(gtx)
+			if !ok {
+				break
+			}
+			list.Selected = i
+		}
+		gtx.Constraints = layout.Constraints{Max: image.Pt(gtx.Dp(300), gtx.Dp(252))}
+		return list.Layout(gtx, g.th, len(names), func(gtx layout.Context, i int, _ RowState) layout.Dimensions {
+			if heading(i) {
+				return ListGroup(gtx, g.th, names[i], g.th.Muted)
+			}
+			meta := "own pane"
+			if i > 3 && i < 7 {
+				meta = "on price"
+			}
+			return ListItem(gtx, g.th, names[i], meta)
+		})
+	}
+
+	type quote struct {
+		symbol, last, change string
+		price, percent       float64
+	}
+	quotes := []quote{
+		{"BTCUSDT", "67,000.50", "+1.23%", 67000.5, 1.23}, {"ETHUSDT", "3,512.08", "-0.50%", 3512.08, -0.5},
+		{"SOLUSDT", "171.45", "+4.87%", 171.45, 4.87}, {"AAPL", "228.12", "+0.31%", 228.12, 0.31},
+		{"NVDA", "124.96", "-2.08%", 124.96, -2.08}, {"SPY", "571.30", "+0.12%", 571.3, 0.12},
+		{"QQQ", "489.77", "-0.04%", 489.77, -0.04}, {"EURUSD", "1.0842", "-0.11%", 1.0842, -0.11},
+		{"GBPUSD", "1.2967", "+0.06%", 1.2967, 0.06}, {"XRPUSDT", "0.5312", "+0.94%", 0.5312, 0.94},
+	}
+	table := &Table{
+		Cols:   []Col{{Title: "Symbol"}, {Title: "Last", Width: 88, Right: true}, {Title: "Chg%", Width: 72, Right: true}},
+		Header: true, SortBy: -1, List: List{Selected: 2},
+	}
+	prices := func(gtx layout.Context) layout.Dimensions {
+		for {
+			c, ok := table.SortClicked(gtx)
+			if !ok {
+				break
+			}
+			table.SortBy, table.Desc = c, table.SortBy != c || !table.Desc
+			slices.SortStableFunc(quotes, func(a, b quote) int {
+				if table.Desc {
+					a, b = b, a
+				}
+				switch c {
+				case 0:
+					return cmp.Compare(a.symbol, b.symbol)
+				case 1:
+					return cmp.Compare(a.price, b.price)
+				}
+				return cmp.Compare(a.percent, b.percent)
+			})
+		}
+		for {
+			i, ok := table.Clicked(gtx)
+			if !ok {
+				break
+			}
+			table.Selected = i
+		}
+		gtx.Constraints = layout.Constraints{Max: image.Pt(gtx.Dp(300), gtx.Dp(252))}
+		return table.Layout(gtx, g.th, len(quotes), func(gtx layout.Context, row, col int, _ RowState) layout.Dimensions {
+			q := &quotes[row]
+			switch col {
+			case 0:
+				return g.th.Label(gtx, q.symbol, Small, g.th.Text)
+			case 1:
+				return g.th.Label(gtx, q.last, Small, g.th.Text)
+			}
+			colour := g.th.Up
+			if q.percent < 0 {
+				colour = g.th.Down
+			}
+			return g.th.Label(gtx, q.change, Small, colour)
+		})
+	}
+	rows := []galleryRow{{"List, table", 24, []layout.Widget{groups, prices}}}
 	return func(gtx layout.Context) layout.Dimensions { return g.rows(gtx, rows) }
 }

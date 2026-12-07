@@ -1,0 +1,432 @@
+package kit
+
+import (
+	"image"
+	"image/color"
+	"math"
+	"unicode/utf8"
+
+	"gioui.org/gesture"
+	"gioui.org/io/event"
+	"gioui.org/io/key"
+	"gioui.org/io/pointer"
+	"gioui.org/io/semantic"
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/op/clip"
+	"gioui.org/op/paint"
+	"gioui.org/text"
+	"gioui.org/unit"
+	"golang.org/x/image/math/fixed"
+)
+
+// RowState is how a row is shown. The list draws the row's fill; the content may depend on it too, such as
+// a button that is there while the row is hovered.
+type RowState struct{ Hovered, Selected bool }
+
+// List is rows of one height, one below the other. It lays out only those in view, so what a frame costs
+// depends on the list's height and not on the number of rows. The caller keeps it between frames.
+//
+// It scrolls by the wheel, by its scrollbar, and to what ScrollTo and Move say. What it draws changes only
+// with the hovered row, the scroll position and what the caller gives it: a pointer that moves within a row
+// causes no frame.
+//
+// A press on a button that a row has is the button's alone, and the row stays hovered under it. A press on a
+// row takes the keyboard's focus from a text field, as one on a button does.
+type List struct {
+	RowH     unit.Dp // every row has this height; 0 is app.css's: 34 dp, and 28 in a Table
+	Selected int     // -1: none; drawn with the Hover fill
+
+	// Heading is whether a row is the heading of a group, for ListGroup: it isn't hovered, selected or
+	// clicked, and Move goes past it. nil: there are none.
+	Heading func(i int) bool
+
+	top      float64 // how many rows are above what is in view
+	goal     int     // the row that ScrollTo asked for, plus 1
+	scroller scroller
+	bar      Scrollbar
+	over     bool // the pointer is over the list; its address is the tag of that handler
+
+	// Each row in view has one of the slots, whose addresses are the tags of the rows' handlers. Row i has
+	// slot i-base, counted round and round. When the wheel moves another row under the pointer, base changes
+	// so that this row gets the hovered slot. Otherwise Gio would only tell in the next frame which row is
+	// hovered now, and until then the fill would move away with the old one.
+	slots   []*rowSlot
+	base    int
+	pressed int   // the row the last press was on
+	clicks  []int // not yet returned by Clicked
+
+	wheelY  float32 // where the pointer was when the wheel turned, from the top of the first row in view
+	wheeled bool    // it has turned since the last Layout
+
+	// Of the last Layout:
+	first, end int  // the rows in view
+	off        int  // how far it is scrolled, in device pixels
+	rowPx      int  // a row's height
+	scrolls    bool // not all rows are in view
+}
+
+// rowSlot is what the list knows of one of the rows in view.
+type rowSlot struct {
+	row     int // -1: none
+	heading bool
+	over    bool
+	click   gesture.Click
+}
+
+// Lengths of a list, in dp.
+const (
+	listRowH    = 34 // .list .item: 8 and 8 around a line of 18
+	listPad     = 10 // at a row's sides
+	listRadius  = 4
+	listGap     = 10 // between a row's name and its meta text
+	groupBottom = 4  // under a group's heading
+)
+
+// groupSpacing is .list .group's letter-spacing, in em.
+const groupSpacing = 0.05
+
+// rowLook is what rows look like.
+type rowLook struct {
+	height, pad, radius unit.Dp
+	line                bool // below each row
+}
+
+// Layout draws the rows in view of n. The list has all of the width and is as high as its rows, or as
+// gtx.Constraints.Max.Y if that is less.
+//
+// row draws the content of row i. It has the row's width less 10 dp at each side, at most the row's height,
+// and is put in the middle of that.
+func (l *List) Layout(gtx layout.Context, th *Theme, n int, row func(gtx layout.Context, i int, st RowState) layout.Dimensions) layout.Dimensions {
+	return l.layout(gtx, th, n, rowLook{height: listRowH, pad: listPad, radius: listRadius}, 0, nil, row)
+}
+
+// Clicked is the row that was clicked, once for each click. It is a row of the last frame, so ask for it
+// before changing what the rows are.
+func (l *List) Clicked(gtx layout.Context) (int, bool) {
+	l.update(gtx)
+	if len(l.clicks) == 0 {
+		return -1, false
+	}
+	i := l.clicks[0]
+	l.clicks = append(l.clicks[:0], l.clicks[1:]...)
+	return i, true
+}
+
+// Hovered is the row the pointer is over, or -1.
+func (l *List) Hovered() int {
+	for _, s := range l.slots {
+		if s.over && !s.heading {
+			return s.row
+		}
+	}
+	return -1
+}
+
+// InView is the rows that the last frame had, from first to before end. What changes only other rows
+// needs no frame.
+func (l *List) InView() (first, end int) { return l.first, l.end }
+
+// Move moves Selected by delta of n rows, as the arrow keys do, up to the first and the last, and scrolls it
+// into view. From none it goes to the first. It is for before the frame's Layout.
+func (l *List) Move(delta, n int) {
+	i := max(min(l.Selected, n-1), -1)
+	step := 1
+	if delta < 0 {
+		step, delta = -1, -delta
+	}
+	for ; delta > 0; delta-- {
+		next := i + step
+		for next >= 0 && next < n && l.heading(next) {
+			next += step
+		}
+		if next < 0 || next >= n {
+			break
+		}
+		i = next
+	}
+	for i < 0 || i < n && l.heading(i) {
+		i++
+	}
+	if i >= n { // there is nothing to select
+		return
+	}
+	l.Selected = i
+	l.ScrollTo(i)
+}
+
+// ScrollTo scrolls row i into view in the next Layout, no further than needed for that. If the rows above it
+// are headings, they come into view with it.
+func (l *List) ScrollTo(i int) { l.goal = max(i, 0) + 1 }
+
+func (l *List) heading(i int) bool { return l.Heading != nil && l.Heading(i) }
+
+// update reads the events of the rows.
+func (l *List) update(gtx layout.Context) {
+	if !gtx.Enabled() {
+		l.over, l.wheeled, l.pressed, l.clicks = false, false, -1, l.clicks[:0]
+		for _, s := range l.slots {
+			s.over, s.click = false, gesture.Click{}
+		}
+		return
+	}
+	const enterLeave = pointer.Enter | pointer.Leave | pointer.Cancel
+	for {
+		ev, ok := gtx.Event(pointer.Filter{Target: &l.over, Kinds: enterLeave})
+		if !ok {
+			break
+		}
+		if e, ok := ev.(pointer.Event); ok {
+			l.over = e.Kind == pointer.Enter
+		}
+	}
+	// A row has no use for the wheel, only for where the pointer is then. It doesn't ask when there is
+	// nothing to scroll, as each event it gets is a frame.
+	kinds := enterLeave
+	if l.scrolls {
+		kinds |= pointer.Scroll
+	}
+	for _, s := range l.slots {
+		for {
+			ev, ok := gtx.Event(pointer.Filter{Target: s, Kinds: kinds})
+			if !ok {
+				break
+			}
+			e, ok := ev.(pointer.Event)
+			switch {
+			case !ok:
+			case e.Kind != pointer.Scroll:
+				s.over = e.Kind == pointer.Enter
+			case s.row < 0:
+			case e.Source == pointer.Mouse:
+				l.wheelY, l.wheeled = float32(s.row*l.rowPx-l.off)+e.Position.Y, true
+			default:
+				// The focus went to something in a row that is partly out of view. Gio scrolls until that
+				// row's part in view is full of it, which isn't all of it.
+				l.ScrollTo(s.row)
+			}
+		}
+		for {
+			e, ok := s.click.Update(gtx.Source)
+			if !ok {
+				break
+			}
+			switch e.Kind {
+			case gesture.KindPress:
+				gtx.Execute(key.FocusCmd{})
+				l.pressed = s.row
+			case gesture.KindClick:
+				// The wheel may have brought another row under the pointer.
+				if s.row >= 0 && s.row == l.pressed && !s.heading {
+					l.clicks = append(l.clicks, s.row)
+				}
+			}
+		}
+	}
+}
+
+// layout draws the list below a header of head device pixels, which stays while the rows scroll.
+func (l *List) layout(
+	gtx layout.Context, th *Theme, n int, look rowLook, head int, header func(gtx layout.Context),
+	row func(gtx layout.Context, i int, st RowState) layout.Dimensions,
+) layout.Dimensions {
+	height := look.height
+	if l.RowH > 0 {
+		height = l.RowH
+	}
+	rowPx := max(1, gtx.Dp(height))
+	total := n * rowPx
+	width := gtx.Constraints.Max.X
+	view := max(0, min(max(total, gtx.Constraints.Min.Y-head), gtx.Constraints.Max.Y-head))
+	most := max(0, total-view) // how far it can scroll
+	l.scrolls = most > 0 && view > 0
+
+	for len(l.slots) < view/rowPx+2 {
+		l.slots = append(l.slots, &rowSlot{row: -1})
+	}
+	l.update(gtx)
+	kept := l.clicks[:0]
+	for _, i := range l.clicks {
+		if i < n {
+			kept = append(kept, i)
+		}
+	}
+	l.clicks = kept
+
+	was := min(int(math.Round(l.top*float64(rowPx))), most)
+	off := was + l.scroller.update(gtx, was, most-was)
+	if l.goal > 0 && n > 0 {
+		i := min(l.goal, n) - 1
+		above := i
+		for above > 0 && l.heading(above-1) {
+			above--
+		}
+		off = max(min(off, above*rowPx), (i+1)*rowPx-view)
+		off = min(off, i*rowPx) // a view that isn't as high as a row
+	}
+	l.goal = 0
+	off = max(0, min(off, most))
+
+	var bar op.CallOp
+	if l.scrolls {
+		bgtx := gtx
+		bgtx.Constraints = layout.Constraints{Max: image.Pt(width, view)}
+		m := op.Record(gtx.Ops)
+		Scroll(bgtx, th, &l.bar, l.over, float32(off)/float32(total), float32(off+view)/float32(total))
+		bar = m.Stop()
+		off = max(0, min(off+int(math.Round(float64(l.bar.ScrollDistance())*float64(total))), most))
+	}
+
+	// The hovered slot goes to the row that is under the pointer now.
+	for k, s := range l.slots {
+		if s.over && s.row >= 0 {
+			under := s.row
+			if y := int(l.wheelY); l.wheeled && y >= 0 && y < view {
+				under = (off + y) / rowPx
+			}
+			l.base = under - k
+		}
+		s.row = -1
+	}
+	l.wheeled = false
+	l.top, l.off, l.rowPx = float64(off)/float64(rowPx), off, rowPx
+	l.first, l.end = min(off/rowPx, n), min((off+view+rowPx-1)/rowPx, n)
+
+	size := image.Pt(width, head+view)
+	area := clip.Rect{Max: size}.Push(gtx.Ops)
+	if l.scrolls && gtx.Enabled() {
+		event.Op(gtx.Ops, &l.over)
+		l.scroller.add(gtx.Ops)
+	}
+	if header != nil {
+		header(gtx)
+	}
+	rows := clip.Rect{Min: image.Pt(0, head), Max: size}.Push(gtx.Ops)
+	for i := l.first; i < l.end; i++ {
+		k := (i - l.base) % len(l.slots)
+		if k < 0 {
+			k += len(l.slots)
+		}
+		s := l.slots[k]
+		s.row, s.heading = i, l.heading(i)
+		at := op.Offset(image.Pt(0, head+i*rowPx-off)).Push(gtx.Ops)
+		l.layoutRow(gtx, th, look, image.Pt(width, rowPx), s, row)
+		at.Pop()
+	}
+	rows.Pop()
+	if l.scrolls {
+		at := op.Offset(image.Pt(width-gtx.Dp(scrollbarWidth), head)).Push(gtx.Ops)
+		bar.Add(gtx.Ops)
+		at.Pop()
+	}
+	area.Pop()
+	return layout.Dimensions{Size: size}
+}
+
+// layoutRow draws the row that s has.
+func (l *List) layoutRow(
+	gtx layout.Context, th *Theme, look rowLook, size image.Point, s *rowSlot,
+	row func(gtx layout.Context, i int, st RowState) layout.Dimensions,
+) {
+	st := RowState{Hovered: s.over && !s.heading, Selected: s.row == l.Selected && !s.heading}
+	defer clip.Rect{Max: size}.Push(gtx.Ops).Pop()
+	if !s.heading {
+		semantic.SelectedOp(st.Selected).Add(gtx.Ops)
+	}
+	if gtx.Enabled() {
+		event.Op(gtx.Ops, s)
+		if !s.heading {
+			pointer.CursorPointer.Add(gtx.Ops)
+		}
+		// The handler for clicks is under the content and not around it, so a button in the row hides it.
+		// Text doesn't: only handlers hide others.
+		under := clip.Rect{Max: size}.Push(gtx.Ops)
+		s.click.Add(gtx.Ops)
+		under.Pop()
+	}
+	if st.Hovered || st.Selected {
+		Fill(gtx, image.Rectangle{Max: size}, gtx.Dp(look.radius), th.Hover)
+	}
+	if look.line {
+		line := max(1, gtx.Dp(1))
+		paint.FillShape(gtx.Ops, th.Border, clip.Rect{Min: image.Pt(0, size.Y-line), Max: size}.Op())
+		size.Y -= line
+	}
+	pad := gtx.Dp(look.pad)
+	gtx.Constraints = layout.Constraints{Max: image.Pt(max(0, size.X-2*pad), size.Y)}
+	gtx.Constraints.Min.X = gtx.Constraints.Max.X
+	m := op.Record(gtx.Ops)
+	d := row(gtx, s.row, st)
+	content := m.Stop()
+	defer op.Offset(image.Pt(pad, (size.Y-d.Size.Y)/2)).Push(gtx.Ops).Pop()
+	content.Add(gtx.Ops)
+}
+
+// ListItem is the content of a row with a name and, at its right, a text about it in Small and Muted, or "".
+// A name that has no room is cut off.
+func ListItem(gtx layout.Context, th *Theme, name, meta string) layout.Dimensions {
+	width := gtx.Constraints.Max.X
+	gtx.Constraints.Min = image.Point{}
+	var right layout.Dimensions
+	var text op.CallOp
+	if meta != "" {
+		m := op.Record(gtx.Ops)
+		right = th.Label(gtx, meta, Small, th.Muted)
+		text = m.Stop()
+		gtx.Constraints.Max.X = max(0, width-right.Size.X-gtx.Dp(listGap))
+	}
+	left := th.Label(gtx, name, Body, th.Text)
+	if meta != "" { // on the name's baseline
+		y := left.Size.Y - left.Baseline - (right.Size.Y - right.Baseline)
+		at := op.Offset(image.Pt(width-right.Size.X, y)).Push(gtx.Ops)
+		text.Add(gtx.Ops)
+		at.Pop()
+	}
+	return layout.Dimensions{Size: image.Pt(width, left.Size.Y), Baseline: left.Baseline}
+}
+
+// ListGroup is the content of a row that is a group's heading: Tiny with its letters apart, at the bottom of
+// the row. title is in capitals, and col is Muted except for a group that stands out.
+func ListGroup(gtx layout.Context, th *Theme, title string, col color.NRGBA) layout.Dimensions {
+	size := gtx.Constraints.Max
+	_, sp := th.face(Tiny)
+	y := size.Y - gtx.Dp(groupBottom) - lineBox(gtx, sp)
+	defer op.Offset(image.Pt(0, y)).Push(gtx.Ops).Pop()
+	th.spaced(gtx, title, Tiny, groupSpacing, col)
+	return layout.Dimensions{Size: size}
+}
+
+// spaced is Label with em of the text's size after each letter, as CSS's letter-spacing.
+func (th *Theme) spaced(gtx layout.Context, s string, st TextStyle, em float32, col color.NRGBA) layout.Dimensions {
+	_, size := th.face(st)
+	space := fixed.Int26_6(math.Round(float64(em) * float64(gtx.Sp(size)) * 64))
+	height := lineBox(gtx, size)
+	th.shape(gtx, s, st, max(0, gtx.Constraints.Max.X-(space*fixed.Int26_6(utf8.RuneCountInString(s))).Ceil()))
+
+	width, base := 0, 0
+	var moved fixed.Int26_6
+	var buf [32]text.Glyph
+	path := buf[:0]
+	for g, ok := th.Shaper.NextGlyph(); ok; g, ok = th.Shaper.NextGlyph() {
+		if base == 0 {
+			ascent, descent := g.Ascent.Ceil(), g.Descent.Ceil()
+			base = int(math.Round(float64(height-ascent-descent)/2)) + ascent
+		}
+		g.X += moved
+		if g.Flags&text.FlagClusterBreak != 0 {
+			moved += space
+		}
+		width = max(width, (g.X + g.Advance + space).Ceil())
+		if path = append(path, g); len(path) == cap(path) {
+			th.fillGlyphsAt(gtx.Ops, path, base, col)
+			path = path[:0]
+		}
+	}
+	th.fillGlyphsAt(gtx.Ops, path, base, col)
+
+	box := clip.Rect{Max: image.Pt(width, height)}.Push(gtx.Ops)
+	semantic.LabelOp(s).Add(gtx.Ops)
+	box.Pop()
+	outer := gtx.Constraints.Constrain(image.Pt(width, height))
+	return layout.Dimensions{Size: outer, Baseline: outer.Y - base}
+}
