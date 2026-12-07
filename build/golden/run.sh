@@ -8,7 +8,7 @@
 #   build/golden/run.sh -rest          run every other test of the packages. CI does so after TestHeadlessSmoke
 #                                      and TestGolden, so a new test that draws needs no entry anywhere
 #   build/golden/run.sh -pkg "a b"     only for these packages, such as ./internal/desktop/kit. Without it, for
-#                                      those of chart, kit and shell whose tests use goldentest
+#                                      those of chart, icons, kit and shell whose tests use goldentest
 set -eu
 
 usage() {
@@ -44,7 +44,7 @@ done
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
 if [ -z "$pkgs" ]; then
-	for pkg in ./internal/desktop/chart ./internal/desktop/kit ./internal/desktop/shell; do
+	for pkg in ./internal/desktop/chart ./internal/desktop/icons ./internal/desktop/kit ./internal/desktop/shell; do
 		# The others don't exist yet, or have no tests that draw. Those don't know the flag -update.
 		if grep -qs internal/desktop/goldentest "$root/$pkg"/*_test.go; then
 			pkgs="$pkgs $pkg"
