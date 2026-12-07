@@ -158,3 +158,46 @@ func TestHeadlessWriteGoesToAHolderThatAnswers(t *testing.T) {
 		t.Error("alerts.json was written under the app")
 	}
 }
+
+// An app from before the lock has only its record. The error doesn't blame the lock when it hangs.
+func TestHeadlessWriteUnderAHungAppWithoutTheLock(t *testing.T) {
+	l, dir := lockLocal(t)
+	l.LockWait = 100 * time.Millisecond
+	done := make(chan struct{})
+	app := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-done }))
+	defer app.Close()
+	defer close(done)
+	if err := instance.Write(dir, instance.Info{PID: os.Getpid(), URL: app.URL, DataDir: dir}); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := l.AddAlertTo(context.Background(), []byte(btcAbove1))
+	if err == nil || strings.Contains(err.Error(), instance.LockFile) || !strings.Contains(err.Error(), app.URL) || !strings.Contains(err.Error(), "not saved") {
+		t.Error(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "alerts.json")); err == nil {
+		t.Error("alerts.json was written under the app")
+	}
+}
+
+// An MCP server's calls run at once. They queue, so that none of them runs out of LockWait because of
+// the others.
+func TestParallelHeadlessWritesOfOneProcess(t *testing.T) {
+	l, dir := lockLocal(t)
+	l.LockWait = time.Millisecond
+	const n = 100
+	errs := make(chan error, n)
+	for range n {
+		go func() {
+			_, _, err := l.AddAlertTo(context.Background(), []byte(btcAbove1))
+			errs <- err
+		}()
+	}
+	for range n {
+		if err := <-errs; err != nil {
+			t.Error(err)
+		}
+	}
+	if got := len(alertsInFile(t, dir)); got != n {
+		t.Errorf("%d alerts after %d parallel adds", got, n)
+	}
+}

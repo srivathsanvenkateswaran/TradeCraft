@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net/http"
 	"net/url"
 	"os"
@@ -195,7 +196,7 @@ type Local struct {
 
 	setupOnce sync.Once
 	custom    *customjs.Folder
-	alertMu   sync.Mutex // one read-change-write of data/alerts.json at a time in this process
+	alertMu   sync.Mutex // one change of data/alerts.json at a time in this process
 }
 
 // NewLocal points the providers and the store at paths.
@@ -403,34 +404,49 @@ func (l *Local) runningApp(ctx context.Context) *Remote {
 	return nil
 }
 
-const lockPoll = 50 * time.Millisecond // how often a held lock is tried again
+const lockPoll = 50 * time.Millisecond // how often a held lock is tried again, on average
 
 // alertWriter finds who makes one alert change: the app on this data folder, or this process, which
-// then holds the folder's lock until it calls unlock. The lock's holder may also be another
-// tradecraft-cli in the middle of its own change, or an app that is still starting, so alertWriter waits
-// up to LockWait for it to finish or to answer. not says what didn't happen if neither comes.
+// then holds the folder's lock until it calls unlock. not says what didn't happen if neither can.
 func (l *Local) alertWriter(ctx context.Context, not string) (app *Remote, unlock func(), err error) {
 	l.setup()
-	dir := l.Paths.DataDir
-	if dir == "" {
+	if l.Paths.DataDir == "" {
 		return nil, nil, l.Paths.errNoData()
 	}
 	if app := l.runningApp(ctx); app != nil {
 		return app, nil, nil
 	}
-	wait := l.LockWait
+	// This process's own changes queue here, and only the first in the queue waits for the lock.
+	l.alertMu.Lock()
+	app, release, err := l.holderOrLock(ctx, not)
+	if release == nil {
+		l.alertMu.Unlock()
+		return app, nil, err
+	}
+	return nil, func() { release(); l.alertMu.Unlock() }, nil
+}
+
+// holderOrLock takes the data folder's lock or finds the app that holds it. The holder may also be
+// another tradecraft-cli in the middle of its own change, or an app that is starting or stopping, so
+// holderOrLock waits up to LockWait for it to finish or to answer.
+func (l *Local) holderOrLock(ctx context.Context, not string) (app *Remote, release func(), err error) {
+	dir, wait := l.Paths.DataDir, l.LockWait
 	if wait == 0 {
 		wait = 3 * time.Second
 	}
 	waiting, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	for {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
 		w, err := instance.TryAcquire(dir)
 		if err == nil {
-			unlock, err := l.lockAlerts()
+			// For a tradecraft-cli from before the data folder's lock, which only takes this one.
+			unlock, err := filelock.Lock(filepath.Join(dir, "alerts.json.lock"))
 			if err != nil {
 				w.Release()
-				return nil, nil, err
+				return nil, nil, fmt.Errorf("locking alerts.json: %w", err)
 			}
 			return nil, func() { unlock(); w.Release() }, nil
 		}
@@ -444,27 +460,18 @@ func (l *Local) alertWriter(ctx context.Context, not string) (app *Remote, unloc
 			}
 		}
 		select {
-		case <-time.After(lockPoll):
+		case <-time.After(lockPoll/2 + rand.N(lockPoll)): // at random, so that processes don't keep meeting
 		case <-waiting.Done():
 			if err := ctx.Err(); err != nil {
 				return nil, nil, err
 			}
-			return nil, nil, fmt.Errorf("another TradeCraft process holds %s and doesn't answer, so the alert was not %s",
-				filepath.Join(dir, instance.LockFile), not)
+			who := "another TradeCraft process holds " + filepath.Join(dir, instance.LockFile)
+			if !held.Locked {
+				who = fmt.Sprintf("a TradeCraft app is using %s at %s", dir, held.Info.URL)
+			}
+			return nil, nil, fmt.Errorf("%s and doesn't answer, so the alert was not %s", who, not)
 		}
 	}
-}
-
-// lockAlerts holds data/alerts.json for one read-change-write. The data folder's lock already keeps
-// other processes out, except for a tradecraft-cli from before that lock, which only takes this one.
-func (l *Local) lockAlerts() (func(), error) {
-	l.alertMu.Lock()
-	unlock, err := filelock.Lock(filepath.Join(l.Paths.DataDir, "alerts.json.lock"))
-	if err != nil {
-		l.alertMu.Unlock()
-		return nil, fmt.Errorf("locking alerts.json: %w", err)
-	}
-	return func() { unlock(); l.alertMu.Unlock() }, nil
 }
 
 // WriteResult says where an alert change went: to a running app (URL) or into alerts.json (File).
