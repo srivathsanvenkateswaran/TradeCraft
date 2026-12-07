@@ -299,7 +299,13 @@ func (d *Dialog) card(gtx layout.Context, th *Theme, width, maxHeight int) layou
 	area.Pop()
 
 	if hasFoot {
-		at = op.Offset(image.Pt(pad, top+view+gtx.Dp(dialogFootGap))).Push(gtx.Ops)
+		// In a card of a set height the body's part is as high as the rest, so the foot is at the bottom
+		// however short the body is.
+		slot := view
+		if d.Height > 0 || d.Fit != nil {
+			slot = room
+		}
+		at = op.Offset(image.Pt(pad, top+slot+gtx.Dp(dialogFootGap))).Push(gtx.Ops)
 		foot.Add(gtx.Ops)
 		at.Pop()
 	}
