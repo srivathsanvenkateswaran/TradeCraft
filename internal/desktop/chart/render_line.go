@@ -89,8 +89,9 @@ func (c *Chart) drawLine(ops *op.Ops, f *frame) {
 		fillToLevel(ops, f, b.above, float32(h), b.bands)
 		fill(b.pieces, solid(h, th.Accent))
 	case Baseline:
-		b.bands = theme.GradientBands(b.bands, 0, base, th.BaseTopFill1, th.BaseTopFill2, th.Bg, 0, baseRow)
-		b.bands = theme.GradientBands(b.bands, base, float64(h), th.BaseBotFill1, th.BaseBotFill2, th.Bg, baseRow, h)
+		// TradingView's gradients are a plot's height long each way from the base, wherever the base is.
+		b.bands = theme.GradientBands(b.bands, base-float64(h), base, th.BaseTopFill1, th.BaseTopFill2, th.Bg, 0, baseRow)
+		b.bands = theme.GradientBands(b.bands, base, base+float64(h), th.BaseBotFill1, th.BaseBotFill2, th.Bg, baseRow, h)
 		fillToLevel(ops, f, b.above, float32(base), b.bands)
 		fillToLevel(ops, f, b.below, float32(base), b.bands)
 		fill(b.pieces, []theme.Band{{To: baseRow, First: th.Up, Last: th.Up}, {From: baseRow, To: h, First: th.Down, Last: th.Down}})

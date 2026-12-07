@@ -27,9 +27,9 @@ func TestTranslucentColoursMatchTheBrowser(t *testing.T) {
 	}
 	for _, th := range []Theme{Dark, Light} {
 		for name, c := range map[string]color.NRGBA{
-			"Grid": th.Grid, "Crosshair": th.Crosshair,
+			"Grid":      th.Grid,
 			"up volume": th.VolumeUp, "down volume": th.VolumeDown,
-			"AreaTop": th.AreaTop, "AreaBottom": th.AreaBottom,
+			"AreaTop":      th.AreaTop,
 			"BaseTopFill1": th.BaseTopFill1, "BaseTopFill2": th.BaseTopFill2,
 			"BaseBotFill1": th.BaseBotFill1, "BaseBotFill2": th.BaseBotFill2,
 		} {
@@ -74,4 +74,6 @@ func TestTokensAreTheMeasuredOnes(t *testing.T) {
 }
 
 // measuredOnChart are the chart's own colours that were read on tradingview.com.
-var measuredOnChart = []string{"VolumeUp", "VolumeDown"}
+var measuredOnChart = []string{
+	"VolumeUp", "VolumeDown", "BaseLine", "AreaTop", "AreaBottom", "BaseTopFill1", "BaseTopFill2", "BaseBotFill1", "BaseBotFill2",
+}

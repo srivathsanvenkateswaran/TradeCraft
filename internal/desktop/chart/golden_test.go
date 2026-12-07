@@ -143,9 +143,9 @@ func TestTranslucentPixelsMatchTheBrowser(t *testing.T) {
 		theme Theme
 		want  map[uint8]color.RGBA
 	}{
-		// The pixels of tradingview.com's chart: #181818, #13534d and #782a28; #e9e9e9, #92d2cc and #f7a9a7.
-		{"dark", Dark, map[uint8]color.RGBA{grid: {24, 24, 24, 255}, up: {19, 83, 77, 255}, down: {120, 42, 40, 255}}},
-		{"light", Light, map[uint8]color.RGBA{grid: {233, 233, 233, 255}, up: {146, 210, 204, 255}, down: {247, 169, 167, 255}}},
+		// The pixels of tradingview.com's chart: #303030, #13534d and #782a28; #d3d3d3, #92d2cc and #f7a9a7.
+		{"dark", Dark, map[uint8]color.RGBA{grid: {48, 48, 48, 255}, up: {19, 83, 77, 255}, down: {120, 42, 40, 255}}},
+		{"light", Light, map[uint8]color.RGBA{grid: {211, 211, 211, 255}, up: {146, 210, 204, 255}, down: {247, 169, 167, 255}}},
 	} {
 		for _, batch := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s batch=%v", tc.name, batch), func(t *testing.T) {
@@ -353,11 +353,10 @@ func near(a, b color.RGBA, tol uint8) bool {
 	return max(absDiff(a.R, b.R), absDiff(a.G, b.G), absDiff(a.B, b.B)) <= tol
 }
 
-// The fills of Area and Baseline over the plain background are what Chrome shows, in every row:
-// a canvas interpolates and blends the gamma-encoded values. The colours in chrome are from
-// screenshots of the browser UI with the same bars, by device pixel row at 2×. They confirm the
-// formula that the other rows are checked with. There are none for the dark theme: its background is
-// TradingView's black now, and the screenshots were of the browser UI's #131722.
+// The fills of Area and Baseline over the plain background are what a browser shows for TradingView's
+// gradients, in every row: a canvas interpolates and blends the gamma-encoded values. The formula was
+// confirmed against screenshots of the browser UI, by device pixel row at 2×, when the chart had that UI's
+// colours; with TradingView's there are no such rows.
 func TestTranslucentPixelsMatchTheBrowserInFills(t *testing.T) {
 	const tol = 2
 	for _, tc := range []struct {
@@ -366,9 +365,9 @@ func TestTranslucentPixelsMatchTheBrowserInFills(t *testing.T) {
 		chrome map[int]color.RGBA
 	}{
 		{Area, Dark, nil},
-		{Area, Light, map[int]color.RGBA{300: {199, 214, 255, 255}, 500: {211, 222, 255, 255}, 700: {223, 232, 255, 255}, 900: {236, 241, 255, 255}, 1100: {248, 250, 255, 255}}},
+		{Area, Light, nil},
 		{Baseline, Dark, nil},
-		{Baseline, Light, map[int]color.RGBA{260: {244, 250, 249, 255}, 300: {254, 250, 251, 255}, 500: {254, 240, 241, 255}, 700: {253, 229, 231, 255}, 900: {252, 218, 220, 255}}},
+		{Baseline, Light, nil},
 	} {
 		for _, at := range zooms {
 			t.Run(fmt.Sprintf("%s %s %v", tc.typ.ID(), tc.theme.Tokens.Name, at), func(t *testing.T) {
@@ -396,8 +395,9 @@ func TestTranslucentPixelsMatchTheBrowserInFills(t *testing.T) {
 				inBrowser := func(y int) color.RGBA {
 					c0, c1, at := th.AreaTop, th.AreaBottom, (float64(y)+0.5)/h
 					if tc.typ == Baseline {
-						if c0, c1, at = th.BaseTopFill1, th.BaseTopFill2, (float64(y)+0.5)/base; at >= 1 {
-							c0, c1, at = th.BaseBotFill1, th.BaseBotFill2, (float64(y)+0.5-base)/(h-base)
+						// Each gradient is a plot's height long, to the base and from it.
+						if c0, c1, at = th.BaseTopFill1, th.BaseTopFill2, (float64(y)+0.5-(base-h))/h; at >= 1 {
+							c0, c1, at = th.BaseBotFill1, th.BaseBotFill2, (float64(y)+0.5-base)/h
 						}
 					}
 					a := (float64(c0.A) + (float64(c1.A)-float64(c0.A))*at) / 255

@@ -9,18 +9,20 @@ import (
 	"tradecraft/internal/desktop/theme"
 )
 
-// Theme is the chart's colours: the app's tokens, which are TradingView's, and for what wasn't measured
-// there the values web/js/chart.js and Lightweight Charts' defaults fix for both themes. There is no
+// Theme is the chart's colours: the app's tokens and the chart's own, all as measured on tradingview.com
+// (the "Colours" table of the measurements file). There is no
 // colour for a line between the plot and its scales: TradingView draws none.
 type Theme struct {
-	Tokens                                                 theme.Tokens
-	Bg, Text, Muted, Grid, Up, Down, Accent                color.NRGBA
-	Legend                                                 color.NRGBA // the legend's title and labels
-	Crosshair, CrosshairLabel                              color.NRGBA // the tokens'
-	BaseLine                                               color.NRGBA // #b2b5be in both themes (Lightweight Charts' default)
-	VolumeUp, VolumeDown                                   color.NRGBA // rgba(38,166,154,0.5), rgba(239,83,80,0.5): TradingView's volume bars
-	AreaTop, AreaBottom                                    color.NRGBA // rgba(41,98,255,0.35), rgba(41,98,255,0.02)
-	BaseTopFill1, BaseTopFill2, BaseBotFill1, BaseBotFill2 color.NRGBA // rgba(8,153,129,0.25), (…,0.02), rgba(242,54,69,0.02), (…,0.25)
+	Tokens                                  theme.Tokens
+	Bg, Text, Muted, Grid, Up, Down, Accent color.NRGBA
+	Legend                                  color.NRGBA // the legend's title and labels
+	Crosshair, CrosshairLabel               color.NRGBA // the tokens'
+	BaseLine                                color.NRGBA // #8c8c8c in both themes
+	VolumeUp, VolumeDown                    color.NRGBA // rgba(38,166,154,0.5), rgba(239,83,80,0.5): TradingView's volume bars
+	AreaTop, AreaBottom                     color.NRGBA // rgba(41,98,255,0.28) at the plot's top, rgba(41,98,255,0) at its bottom
+	// A baseline chart's fills, as measured: rgba(8,153,129,0.28) a plot's height above the base, (…,0.05)
+	// at the base, rgba(242,54,69,0.05) at the base and (…,0.28) a plot's height below it.
+	BaseTopFill1, BaseTopFill2, BaseBotFill1, BaseBotFill2 color.NRGBA
 	Font                                                   font.Font
 	SmallWeight                                            font.Weight // weight for text under 13 sp, except the time axis' bold marks; font.Normal by default
 }
@@ -35,15 +37,15 @@ func ThemeFor(t theme.Tokens) Theme {
 		Legend:         t.Legend,
 		Crosshair:      t.Crosshair,
 		CrosshairLabel: t.CrosshairLabel,
-		BaseLine:       theme.Hex("#b2b5be"),
+		BaseLine:       theme.Hex("#8c8c8c"),
 		VolumeUp:       theme.RGBA(38, 166, 154, 0.5),
 		VolumeDown:     theme.RGBA(239, 83, 80, 0.5),
-		AreaTop:        theme.RGBA(41, 98, 255, 0.35),
-		AreaBottom:     theme.RGBA(41, 98, 255, 0.02),
-		BaseTopFill1:   with(up, 0.25),
-		BaseTopFill2:   with(up, 0.02),
-		BaseBotFill1:   with(down, 0.02),
-		BaseBotFill2:   with(down, 0.25),
+		AreaTop:        theme.RGBA(41, 98, 255, 0.28),
+		AreaBottom:     theme.RGBA(41, 98, 255, 0),
+		BaseTopFill1:   with(up, 0.28),
+		BaseTopFill2:   with(up, 0.05),
+		BaseBotFill1:   with(down, 0.05),
+		BaseBotFill2:   with(down, 0.28),
 		Font:           font.Font{Typeface: fonts.Typeface},
 		SmallWeight:    font.Normal,
 	}

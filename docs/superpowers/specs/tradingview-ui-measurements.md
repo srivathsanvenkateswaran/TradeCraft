@@ -11,6 +11,7 @@
 | Themes | Dark was the starting theme. Light was measured first, dark second; the page was left in dark. |
 | Third pass | 2026-12-07, 17:33–17:41 UTC, same browser and viewport, not signed in, dark and then light (switched with `?theme=` in the URL and put back to dark): the widget kit's gallery beside the same elements here. Section 13 has what it measured and what still differs. The screenshots aren't kept in the repository. |
 | Second pass | 2026-12-07, 17:01–17:04 UTC, same browser and viewport, dark theme, not signed in: the crosshair, and a dialog's buttons under the pointer and pressed. The pixel rows of "Colours" were sampled then from the first pass's screenshots, which aren't kept in the repository. |
+| Third pass | 2026-12-07, 17:57–18:05 UTC, same browser, 1440 × 900, `?symbol=BINANCE:BTCUSDT` on 1D, not signed in, both themes: area and baseline charts, the last-price line, the disabled Undo and Redo buttons, and the grid and the crosshair at device pixel ratio 2 (set through the browser's device emulation). The theme and the chart type were put back to dark and candles. |
 
 How things were seen, per row: **CSS** = `getComputedStyle` / `getBoundingClientRect` through `browser_evaluate`; **px** = pixel sampled from a CSS-scale screenshot (used where colour sits on a pseudo-element or a glass layer); **beh** = hovering, clicking or keys. Coordinates are CSS px from the viewport's top-left. Colour pairs are written dark / light.
 
@@ -41,7 +42,7 @@ The desktop app's tokens (`internal/desktop/theme`, `theme.Tokens`) and where ea
 | OnDanger | the label of a danger button on its fill | `button-content-secondary-danger-hover`; not seen drawn | #ffffff | #ffffff |
 | Warning | warnings and alerts: the data-mode letter in the watchlist | `content-primary-warning`; computed style | #ff9800 | #ff9800 |
 | Hover | a top-bar button under the pointer, and pressed (the same); a menu row, a list row and a watchlist row under the pointer | `toolbar-button-background-hover`, `popup-element-background-hover`; computed style of `::before` | #f2f2f2 | #222222 |
-| Grid | the chart's grid lines, which are dotted, one pixel in four | px: a dot is #e9e9e9 / #181818 and a crossing #d5d5d5 / #2e2e2e, which is this colour once and twice over the background | rgba(34, 34, 34, 0.1) | rgba(242, 242, 242, 0.1) |
+| Grid | the chart's grid lines, 1 px wide and dotted, one pixel in four | px at device pixel ratio 2: a dot is #d3d3d3 / #303030 and a crossing #575757 in the dark theme, which is this colour once and twice over the background. At ratio 1 the lines lie between pixel rows and show half of it on two rows: #e9e9e9 / #181818 | rgba(34, 34, 34, 0.2) | rgba(242, 242, 242, 0.2) |
 | Input | a text field's fill: none, so the card shows | computed style (transparent); px | #ffffff | #101010 |
 | Scroll | a scrollbar's thumb | `scroll-bg`; not seen drawn | #9c9c9c | #303030 |
 | Selection | selected text | `selection-bg`; not seen drawn | #bbd9fb | #143a87 |
@@ -59,22 +60,34 @@ The desktop app's tokens (`internal/desktop/theme`, `theme.Tokens`) and where ea
 | TooltipKey | the box of a key in a tooltip, and the line between the name and the keys | computed style of `common-tooltip__hotkey-button` and of the block's `::before` | #636363 | #636363 |
 | Scrim | the layer over the page behind symbol search and the Indicators dialog. Indicator settings, Go to and the change-interval box have none | `other-modal-background` | rgba(209, 209, 209, 0.3) | rgba(26, 26, 26, 0.4) |
 | Legend | the legend's title and its "O", "H", "L", "C" labels | px | #000000 | #dbdbdb |
-| Crosshair | the crosshair's dashed lines | px: #cdcdcd over white, #c3c3c3 over a grid dot, #4e4e4e over black, which is `text-tertiary` #9c9c9c at half | rgba(156, 156, 156, 0.5) | rgba(156, 156, 156, 0.5) |
+| Crosshair | the crosshair's dashed lines, 1 px wide | px at device pixel ratio 2 (dark): opaque #9c9c9c, 2 device pixels wide, which is `text-tertiary`. At ratio 1 it lies between pixel rows and shows half on two rows: #cdcdcd over white, #4e4e4e over black | #9c9c9c | #9c9c9c |
 | CrosshairLabel | the fill of the crosshair's price and time labels; their text is white | px | #000000 | #303030 |
 | ShadowAlpha | a menu's and a dialog's `box-shadow`, the layer `0 3px 9px`: #ebebeb / #000, as an alpha of black over the page | computed style | 0.08 | 1 |
 | ShadowEdgeAlpha | the same shadow's layer `0 0 2px`: #dbdbdb / #000, as an alpha of black over the page | computed style | 0.14 | 1 |
+| BaseLine | the base line of a baseline chart, 1 px, dotted one pixel in five | px: half of it on two rows at ratio 1, #c5c5c5 over white and #464646 over black | #8c8c8c | #8c8c8c |
+| AreaTop | an area chart's fill at the top of the plot | px down one column: the alpha falls evenly from 0.243 at row 140 to 0.012 at row 800 of a plot from 42 to 832, the same in both themes | rgba(41, 98, 255, 0.28) | rgba(41, 98, 255, 0.28) |
+| AreaBottom | the same fill at the bottom of the plot | px | rgba(41, 98, 255, 0) | rgba(41, 98, 255, 0) |
+| BaseTopFill1 | a baseline chart's fill above the base, a plot's height above it | px down one column, with the base in the middle of the plot: 0.166 at the plot's top, 0.05 at the base. That is half way from 0.05 to 0.28, so the gradient is taken to be a plot's height long; a chart with the base elsewhere wasn't measured | rgba(8, 153, 129, 0.28) | rgba(8, 153, 129, 0.28) |
+| BaseTopFill2 | the same fill at the base | px | rgba(8, 153, 129, 0.05) | rgba(8, 153, 129, 0.05) |
+| BaseBotFill1 | the fill below the base, at the base | px | rgba(242, 54, 69, 0.05) | rgba(242, 54, 69, 0.05) |
+| BaseBotFill2 | the fill below the base, a plot's height below it: 0.164 at the plot's bottom | px | rgba(242, 54, 69, 0.28) | rgba(242, 54, 69, 0.28) |
 | VolumeUp | a volume bar under a rising candle: #92d2cc over white, #13534d over black | px | rgba(38, 166, 154, 0.5) | rgba(38, 166, 154, 0.5) |
 | VolumeDown | a volume bar under a falling candle: #f7a9a7 over white, #782a28 over black | px | rgba(239, 83, 80, 0.5) | rgba(239, 83, 80, 0.5) |
 
-Also by pixel, and not a colour of their own: there is no line between the plot and the price scale or above the time scale; the last-price label is filled in the last candle's colour (#089981 on a rising one) with white text.
+Also by pixel, and not a colour of their own:
+
+- There is no line between the plot and the price scale or above the time scale.
+- The last-price line is 1 px, dotted one pixel in four, in the last bar's colour without alpha: #089981 or #f23645 on candles, #2962ff on an area chart, and on a baseline chart the colour of the side of the base it is on.
+- The last-price label is filled in that colour. Its price and its countdown are both white; at device pixel ratio 1 the thin text's brightest pixels are #fbc7cb and #fbbcc1 on the red label, so a dimmer countdown can't be ruled out.
+- A line, area or baseline chart's own line is #2962ff, or #089981 above the base and #f23645 below it.
+- A disabled top-bar button (Undo and Redo on load) has its colour, #b8b8b8 / #000, at an opacity of 0.5 (computed style).
 
 Proposed (P), for the owner to judge, because TradingView's wasn't seen:
 
 - A danger button: a line and a label in Down, and under the pointer and pressed a fill of Down with the label in OnDanger. The stylesheet's properties for one are `button-fill_border-secondary-danger-default` #f23645, `-hover` #cc2f3c and `-active` #b22833, with `button-content-secondary-danger-hover` #fff.
 - A toast: the card is Panel with a Border line and a 3 dp left edge in Accent, Down for an error and Warning for an alert.
-- A disabled button without a fill: its label at 40%.
 
-Not measured, and left as they were: the base line of a baseline chart and the fills of an area and a baseline chart (Lightweight Charts' defaults).
+Not measured: a danger button and a toast (see the proposed list), and a baseline chart whose base isn't in the middle of the plot.
 
 A dialog's buttons, read in the dark theme with the pointer over them and with the mouse button held (computed style), and the properties their rules name (`.black.primary`, `.black.secondary` and their `:hover` and `:active`):
 

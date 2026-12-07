@@ -78,9 +78,9 @@ func (b *Button) anchor() (event.Tag, image.Point) {
 	return b, b.size
 }
 
-// disabledAlpha is how much of a disabled button's text and icon shows. Proposed (P): app.css has no rule
-// for a disabled button and tv-measured.md no number; TradingView's are pale.
-const disabledAlpha = 0.4
+// disabledAlpha is how much of a disabled button's text and icon shows: the opacity of tradingview.com's
+// disabled Undo and Redo buttons.
+const disabledAlpha = 0.5
 
 // metrics are a kind's lengths in dp.
 type metrics struct {

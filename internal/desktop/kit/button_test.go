@@ -492,12 +492,12 @@ func TestButtonColours(t *testing.T) {
 			{"Underlined on", Button{Kind: Underlined, On: true}, colours{none, none, th.Text}},
 			// A disabled button isn't hovered, and its content is pale.
 			{"Plain disabled", Button{Disabled: true, hovered: true, Open: true}, colours{
-				none, theme.ForLinearBlend(theme.RGBA(th.Strong.R, th.Strong.G, th.Strong.B, 0.4), th.Bg),
-				theme.ForLinearBlend(theme.RGBA(th.Strong.R, th.Strong.G, th.Strong.B, 0.4), th.Bg),
+				none, theme.ForLinearBlend(theme.RGBA(th.Strong.R, th.Strong.G, th.Strong.B, 0.5), th.Bg),
+				theme.ForLinearBlend(theme.RGBA(th.Strong.R, th.Strong.G, th.Strong.B, 0.5), th.Bg),
 			}},
 			{"Primary disabled", Button{Kind: Primary, Disabled: true, hovered: true}, colours{th.DisabledBg, th.DisabledBg, th.DisabledText}},
 			{"Bar disabled", Button{Kind: Bar, Disabled: true, hovered: true}, colours{
-				none, none, theme.ForLinearBlend(theme.RGBA(th.Text.R, th.Text.G, th.Text.B, 0.4), th.Bg),
+				none, none, theme.ForLinearBlend(theme.RGBA(th.Text.R, th.Text.G, th.Text.B, 0.5), th.Bg),
 			}},
 		} {
 			if got := tc.b.colours(th); got != tc.want {
