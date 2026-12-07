@@ -65,6 +65,25 @@ func TestParamsLabel(t *testing.T) {
 	}
 }
 
+func TestALabelCycleReadsOneRound(t *testing.T) {
+	a := spec("a", "sma", map[string]any{"length": 5.0, "source": "ind:b:value"})
+	b := spec("b", "sma", map[string]any{"length": 7.0, "source": "ind:a:value"})
+	self := spec("s", "sma", map[string]any{"source": "ind:s:value"})
+	all := []Spec{a, b, self}
+	for _, c := range []struct {
+		sp   Spec
+		want string
+	}{
+		{a, "5 on SMA 7 on SMA"},
+		{b, "7 on SMA 5 on SMA"},
+		{self, "20 on SMA"},
+	} {
+		if got := ParamsLabel(Registry{}, c.sp, all, "1h"); got != c.want {
+			t.Errorf("ParamsLabel(%s) = %q, want %q", c.sp.UID, got, c.want)
+		}
+	}
+}
+
 func TestJSNumbers(t *testing.T) {
 	for v, want := range map[float64]string{21: "21", 2.5: "2.5", 0.1: "0.1", 1e21: "1e+21", 1.5e-7: "1.5e-7", -3: "-3"} {
 		if got := jsString(v); got != want {

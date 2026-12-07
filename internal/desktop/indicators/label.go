@@ -34,7 +34,7 @@ func ShortName(d ta.Def) string {
 // The brief's signature has no lib: the label needs each input's type and default, and in the shell the
 // definitions come from shell.Data, which ta's registry doesn't hold for a custom indicator.
 func ParamsLabel(lib Lib, sp Spec, all []Spec, chartTf string) string {
-	return paramsLabel(lib, sp, all, chartTf, map[string]bool{})
+	return paramsLabel(lib, sp, all, chartTf, map[string]bool{sp.UID: true})
 }
 
 func paramsLabel(lib Lib, sp Spec, all []Spec, chartTf string, seen map[string]bool) string {
@@ -79,11 +79,12 @@ func paramsLabel(lib Lib, sp Spec, all []Spec, chartTf string, seen map[string]b
 		switch {
 		case !found:
 			label += " on (missing)"
-		case seen[sp.UID]:
-			// Two indicators built on each other: the browser would recurse until its stack ran out.
+		case seen[parent.UID]:
+			// Indicators built on each other read one round: the browser would recurse until its
+			// stack ran out.
 			label += " on " + ShortName(pd)
 		default:
-			seen[sp.UID] = true
+			seen[parent.UID] = true
 			label += " on " + ShortName(pd) + " " + paramsLabel(lib, parent, all, chartTf, seen)
 		}
 	}

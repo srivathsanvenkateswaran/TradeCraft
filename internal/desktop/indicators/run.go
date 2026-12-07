@@ -1,9 +1,11 @@
 package indicators
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 
 	"tradecraft/internal/series"
@@ -45,7 +47,8 @@ type Result struct {
 	Name  string // "EMA 21", "SMA 5 on RSI 14 14", "RSI 14 14 (1D)"; "" when not Known
 	// Pane is 0 for the price pane and 1 on for the panes below it, numbered in the order the
 	// indicators were computed. It is -1 when the indicator draws nothing: not known, hidden, failed,
-	// waiting, or with nothing to draw. A hidden indicator's Lines are still there for the legend.
+	// waiting, or with nothing to draw. A hidden indicator's Lines are still there for the legend. One
+	// built on another indicator shares its pane, and draws no levels, even when that one is hidden.
 	Pane         int
 	Lines        []Line
 	Colors       []string // histogram colours by bar
@@ -63,7 +66,9 @@ type Result struct {
 	Pending      bool // waiting for another timeframe's bars
 }
 
-// MTF gives the bars of another timeframe: ready false while they are loading.
+// MTF gives the bars of another timeframe: ready false while they are loading. Asked for a timeframe
+// it hasn't loaded, it starts that load and answers ready false, as chart.js's loadMtf does; the caller
+// runs again when the bars have come.
 type MTF func(tf string) (bars []series.Candle, err error, ready bool)
 
 const missingSource = "Its source indicator is missing"
@@ -72,19 +77,53 @@ const missingSource = "Its source indicator is missing"
 // indicator whose source is another's output ("ind:<uid>:<key>") is computed after it. One with a TF
 // other than the chart's is computed on mtf's bars and mapped back with MapToChart. A calc that fails
 // or panics gives that indicator Err and the others still run. Results are in the specs' order.
-func Run(lib Lib, specs []Spec, bars []series.Candle, chartTf string, mtf MTF) []Result {
+//
+// Run stops before the next indicator once ctx is done (a newer run has started) and returns ctx's
+// error with no results. each, when not nil, is called after every indicator; the browser build uses
+// it to yield to the page.
+func Run(ctx context.Context, lib Lib, specs []Spec, bars []series.Candle, chartTf string, mtf MTF, each func()) ([]Result, error) {
 	out := make([]Result, len(specs))
 	computed := map[string]*ta.Result{} // chart.js's indResults, by uid
 	paneOf := map[string]int{}
 	paneIdx := 0
+	// A hidden indicator draws nothing, but one built on it goes to the pane it would have had, as on
+	// TradingView: paneFor gives that pane the first time it is asked for, and the same one after.
+	type hiddenSpec struct {
+		overlay bool
+		sp      Spec
+	}
+	hidden := map[string]hiddenSpec{}
+	var paneFor func(uid string, depth int) (int, bool)
+	paneFor = func(uid string, depth int) (int, bool) {
+		if p, ok := paneOf[uid]; ok {
+			return p, true
+		}
+		h, ok := hidden[uid]
+		if !ok || depth > len(specs) {
+			return 0, false
+		}
+		var p int
+		if puid, _, ok := h.sp.parentRef(); ok {
+			if pp, ok := paneFor(puid, depth+1); ok {
+				paneOf[uid] = pp
+				return pp, true
+			}
+		}
+		if !h.overlay {
+			paneIdx++
+			p = paneIdx
+		}
+		paneOf[uid] = p
+		return p, true
+	}
 	n := len(bars)
-	for _, i := range order(specs) {
+	one := func(i int) {
 		sp := specs[i]
 		r := &out[i]
 		r.Spec, r.Pane = sp, -1
 		d, ok := lib.Get(sp.ID)
 		if !ok {
-			continue
+			return
 		}
 		r.Known = true
 		r.Name = ShortName(d)
@@ -94,23 +133,26 @@ func Run(lib Lib, specs []Spec, bars []series.Candle, chartTf string, mtf MTF) [
 		r.NoAutoscale, r.VolumeFormat = d.NoAutoscale, d.VolumeFormat
 		if n == 0 {
 			computed[sp.UID] = ta.NewResult()
-			continue
+			return
 		}
 		res, pending, err := compute(lib, sp, bars, chartTf, mtf, computed)
 		delete(computed, sp.UID)
 		switch {
 		case pending:
 			r.Pending = true
-			continue
+			return
 		case err != nil:
 			r.Err = err.Error()
-			continue
+			return
 		}
 		computed[sp.UID] = res
 		r.Lines, r.Extend = lines(d, sp, res, n)
 		r.Colors, r.Breaks = res.Colors, res.Breaks
 		if sp.Hidden {
-			continue
+			if len(r.Lines) > 0 {
+				hidden[sp.UID] = hiddenSpec{overlay: d.Overlay, sp: sp}
+			}
+			return
 		}
 		if sp.TF == "" {
 			r.Markers, r.BarColors = res.Markers, res.BarColors
@@ -120,11 +162,11 @@ func Run(lib Lib, specs []Spec, bars []series.Candle, chartTf string, mtf MTF) [
 			if len(r.Markers) > 0 || r.BarColors != nil || r.Profile != nil || r.Session != nil || r.Range != nil {
 				r.Pane = 0
 			}
-			continue
+			return
 		}
 		parentPane, onParent := -1, false
 		if uid, _, ok := sp.parentRef(); ok {
-			parentPane, onParent = paneOf[uid]
+			parentPane, onParent = paneFor(uid, 0)
 		}
 		switch {
 		case onParent:
@@ -137,10 +179,19 @@ func Run(lib Lib, specs []Spec, bars []series.Candle, chartTf string, mtf MTF) [
 		}
 		paneOf[sp.UID] = r.Pane
 		if !onParent {
-			r.Levels = d.Levels
+			r.Levels = slices.Clone(d.Levels)
 		}
 	}
-	return out
+	for _, i := range order(specs) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		one(i)
+		if each != nil {
+			each()
+		}
+	}
+	return out, nil
 }
 
 // order is the order to compute specs in: by how many indicators each is built on, a stable sort as

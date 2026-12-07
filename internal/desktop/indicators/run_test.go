@@ -1,6 +1,7 @@
 package indicators
 
 import (
+	"context"
 	"errors"
 	"math"
 	"reflect"
@@ -62,13 +63,22 @@ func spec(uid, id string, params map[string]any) Spec {
 	return Spec{UID: uid, ID: id, Params: params}
 }
 
+// run is Run with no deadline and no hook.
+func run(lib Lib, specs []Spec, bars []series.Candle, chartTf string, mtf MTF) []Result {
+	res, err := Run(context.Background(), lib, specs, bars, chartTf, mtf, nil)
+	if err != nil {
+		panic(err)
+	}
+	return res
+}
+
 func noMTF(string) ([]series.Candle, error, bool) {
 	return nil, errors.New("no other timeframes here"), true
 }
 
 func TestComputeMatchesTa(t *testing.T) {
 	bars := testBars(300, 1_700_000_000, 3600)
-	res := Run(Registry{}, []Spec{spec("e", "ema", map[string]any{"length": 21.0})}, bars, "1h", noMTF)
+	res := run(Registry{}, []Spec{spec("e", "ema", map[string]any{"length": 21.0})}, bars, "1h", noMTF)
 	if len(res) != 1 {
 		t.Fatalf("%d results", len(res))
 	}
@@ -93,7 +103,7 @@ func TestTheSpecsColourWins(t *testing.T) {
 	bars := testBars(100, 0, 60)
 	sp := spec("r", "rsi", nil)
 	sp.Colors = map[string]string{"ma": "#123456"}
-	r := Run(Registry{}, []Spec{sp}, bars, "1m", noMTF)[0]
+	r := run(Registry{}, []Spec{sp}, bars, "1m", noMTF)[0]
 	if c := lineOf(t, r, "ma").Color; c != "#123456" {
 		t.Errorf("ma colour %q", c)
 	}
@@ -141,7 +151,7 @@ func xLib() *fakeLib {
 func TestRunUsesTheLib(t *testing.T) {
 	lib := xLib()
 	bars := testBars(10, 0, 60)
-	res := Run(lib, []Spec{spec("a", "x", nil), spec("b", "ema", nil)}, bars, "1m", noMTF)
+	res := run(lib, []Spec{spec("a", "x", nil), spec("b", "ema", nil)}, bars, "1m", noMTF)
 	if got := lineOf(t, res[0], "value").Values; !sameFloats(got, []float64{0, 1, 2, 3, 4, 5, 6, 7, 8, 9}) {
 		t.Errorf("x: %v", got)
 	}
@@ -167,7 +177,7 @@ func TestOrderFollowsSources(t *testing.T) {
 		spec("s", "sma", map[string]any{"length": 5.0, "source": "ind:r:value"}),
 		spec("r", "rsi", map[string]any{"length": 14.0}),
 	}
-	res := Run(Registry{}, specs, bars, "1h", noMTF)
+	res := run(Registry{}, specs, bars, "1h", noMTF)
 	if res[0].Spec.UID != "s" || res[1].Spec.UID != "r" {
 		t.Fatalf("results aren't in the specs' order")
 	}
@@ -187,7 +197,7 @@ func TestOrderFollowsSources(t *testing.T) {
 		spec("a", "sma", map[string]any{"source": "ind:b:value"}),
 		spec("b", "sma", map[string]any{"source": "ind:a:value"}),
 	}
-	for _, r := range Run(Registry{}, loop, bars, "1h", noMTF) {
+	for _, r := range run(Registry{}, loop, bars, "1h", noMTF) {
 		if r.Err != "Its source indicator is missing" || r.Pane != -1 || len(r.Lines) != 0 {
 			t.Errorf("%s: err %q pane %d lines %d", r.Spec.UID, r.Err, r.Pane, len(r.Lines))
 		}
@@ -200,7 +210,7 @@ func TestIndicatorOnIndicator(t *testing.T) {
 		spec("r", "rsi", map[string]any{"length": 14.0}),
 		spec("s", "sma", map[string]any{"length": 5.0, "source": "ind:r:value"}),
 	}
-	res := Run(Registry{}, specs, bars, "1h", noMTF)
+	res := run(Registry{}, specs, bars, "1h", noMTF)
 	close := make([]float64, len(bars))
 	for i, b := range bars {
 		close[i] = b.Close
@@ -216,7 +226,7 @@ func TestIndicatorOnIndicator(t *testing.T) {
 	}
 
 	// An RSI of the RSI sits in its pane without drawing the levels a second time.
-	rr := Run(Registry{}, append(specs[:1:1], spec("rr", "rsi", map[string]any{"source": "ind:r:value"})), bars, "1h", noMTF)
+	rr := run(Registry{}, append(specs[:1:1], spec("rr", "rsi", map[string]any{"source": "ind:r:value"})), bars, "1h", noMTF)
 	if rr[1].Pane != 1 || rr[1].Levels != nil {
 		t.Errorf("RSI of RSI: pane %d levels %v", rr[1].Pane, rr[1].Levels)
 	}
@@ -230,7 +240,7 @@ func TestMissingSource(t *testing.T) {
 		spec("b", "sma", map[string]any{"source": "ind:gone:value"}),
 		spec("c", "ema", nil),
 	}
-	res := Run(Registry{}, specs, bars, "1m", noMTF)
+	res := run(Registry{}, specs, bars, "1m", noMTF)
 	for _, r := range res[1:3] {
 		if r.Err != "Its source indicator is missing" || r.Pane != -1 || !r.Known {
 			t.Errorf("%s: err %q pane %d", r.Spec.UID, r.Err, r.Pane)
@@ -248,7 +258,7 @@ func TestPanes(t *testing.T) {
 	bars := testBars(200, 0, 3600)
 	panes := func(specs ...Spec) []int {
 		var out []int
-		for _, r := range Run(Registry{}, specs, bars, "1h", noMTF) {
+		for _, r := range run(Registry{}, specs, bars, "1h", noMTF) {
 			out = append(out, r.Pane)
 		}
 		return out
@@ -269,20 +279,48 @@ func TestPanes(t *testing.T) {
 	if got := panes(hidden, spec("m", "macd", nil)); !slices.Equal(got, []int{-1, 1}) {
 		t.Errorf("after a hidden RSI: %v", got)
 	}
-	// Built on a hidden indicator, an overlay goes where its own kind goes, as in the browser: the
-	// hidden one has no pane to share.
-	if got := panes(hidden, spec("s", "sma", map[string]any{"source": "ind:h:value"})); !slices.Equal(got, []int{-1, 0}) {
-		t.Errorf("SMA of a hidden RSI: %v", got)
+	// Built on a hidden indicator, one goes to the pane the hidden one would have had, as on
+	// TradingView (the browser version puts an overlay on the price pane instead), and draws no levels.
+	hiddenMACD := spec("hm", "macd", nil)
+	hiddenMACD.Hidden = true
+	hiddenEMA := spec("he", "ema", nil)
+	hiddenEMA.Hidden = true
+	onRSI := spec("s", "sma", map[string]any{"source": "ind:h:value"})
+	for _, c := range []struct {
+		name  string
+		specs []Spec
+		want  []int
+	}{
+		{"SMA of a hidden RSI", []Spec{hidden, onRSI}, []int{-1, 1}},
+		{"EMA of a hidden MACD's hist", []Spec{hiddenMACD, spec("e", "ema", map[string]any{"source": "ind:hm:hist"})}, []int{-1, 1}},
+		{"SMA of a hidden EMA", []Spec{hiddenEMA, spec("s", "sma", map[string]any{"source": "ind:he:value"})}, []int{-1, 0}},
+		// Panes are numbered in the order of computing: the MACD is computed before the two built on
+		// the RSI, and the RSI's pane is given out when the first of them asks for it.
+		{"two on one hidden RSI share its pane", []Spec{hidden, onRSI, spec("s2", "ema", map[string]any{"source": "ind:h:value"}), spec("m", "macd", nil)}, []int{-1, 2, 2, 1}},
+		{"an own-pane indicator first", []Spec{hidden, spec("m", "macd", nil), onRSI}, []int{-1, 1, 2}},
+		{"on a hidden one built on a visible RSI", []Spec{spec("r", "rsi", nil), func() Spec {
+			x := spec("hs", "sma", map[string]any{"source": "ind:r:value"})
+			x.Hidden = true
+			return x
+		}(), spec("e", "ema", map[string]any{"source": "ind:hs:value"})}, []int{1, -1, 1}},
+	} {
+		if got := panes(c.specs...); !slices.Equal(got, c.want) {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
+	}
+	rr := run(Registry{}, []Spec{hidden, spec("rr", "rsi", map[string]any{"source": "ind:h:value"})}, bars, "1h", noMTF)
+	if rr[1].Pane != 1 || rr[1].Levels != nil {
+		t.Errorf("RSI of a hidden RSI: pane %d levels %v", rr[1].Pane, rr[1].Levels)
 	}
 	// The hidden one is still computed: its values are there for the legend.
-	r := Run(Registry{}, []Spec{hidden}, bars, "1h", noMTF)[0]
+	r := run(Registry{}, []Spec{hidden}, bars, "1h", noMTF)[0]
 	if len(r.Lines) != 2 || len(r.Lines[0].Values) != len(bars) {
 		t.Errorf("hidden RSI lines: %+v", r.Lines)
 	}
 }
 
 func TestUnknownIndicator(t *testing.T) {
-	res := Run(Registry{}, []Spec{spec("i1", "custom:gone", map[string]any{"x": 1.0}), spec("r", "rsi", nil)}, testBars(50, 0, 60), "1m", noMTF)
+	res := run(Registry{}, []Spec{spec("i1", "custom:gone", map[string]any{"x": 1.0}), spec("r", "rsi", nil)}, testBars(50, 0, 60), "1m", noMTF)
 	r := res[0]
 	if r.Known || r.Pane != -1 || r.Err != "" || r.Pending || r.Lines != nil || r.Spec.ID != "custom:gone" {
 		t.Errorf("unknown: %+v", r)
@@ -300,7 +338,7 @@ func TestACalcThatFails(t *testing.T) {
 		return nil, errors.New("length must be positive")
 	}
 	lib.calc["boom"] = func([]series.Candle, map[string]any) (*ta.Result, error) { panic("index out of range") }
-	res := Run(lib, []Spec{spec("b", "bad", nil), spec("p", "boom", nil), spec("x", "x", nil)}, testBars(10, 0, 60), "1m", noMTF)
+	res := run(lib, []Spec{spec("b", "bad", nil), spec("p", "boom", nil), spec("x", "x", nil)}, testBars(10, 0, 60), "1m", noMTF)
 	if res[0].Err != "length must be positive" || res[0].Pane != -1 {
 		t.Errorf("bad: err %q pane %d", res[0].Err, res[0].Pane)
 	}
@@ -336,7 +374,7 @@ func TestHigherTimeframe(t *testing.T) {
 	}
 	sp := spec("r", "rsi", map[string]any{"length": 14.0, "source": "close", "maLength": 14.0})
 	sp.TF = "4h"
-	r := Run(Registry{}, []Spec{sp}, hour, "1h", mtf)[0]
+	r := run(Registry{}, []Spec{sp}, hour, "1h", mtf)[0]
 	if !slices.Equal(asked, []string{"4h"}) {
 		t.Errorf("asked for %v", asked)
 	}
@@ -380,7 +418,7 @@ func TestMarkersAndBarColoursOnlyOnTheChartsTimeframe(t *testing.T) {
 	other := spec("c", "m", nil)
 	other.TF = "4h"
 	mtf := func(string) ([]series.Candle, error, bool) { return fourHours(bars), nil, true }
-	res := Run(lib, []Spec{plain, sameTf, other}, bars, "1h", mtf)
+	res := run(lib, []Spec{plain, sameTf, other}, bars, "1h", mtf)
 	if len(res[0].Markers) != 1 || res[0].BarColors[1] != "#ff0000" || res[0].Pane != 0 {
 		t.Errorf("no TF: %+v", res[0])
 	}
@@ -397,7 +435,7 @@ func TestLowerTimeframeIsAnError(t *testing.T) {
 	mtf := func(string) ([]series.Candle, error, bool) { called = true; return nil, nil, true }
 	sp := spec("r", "rsi", nil)
 	sp.TF = "1h"
-	r := Run(Registry{}, []Spec{sp}, testBars(50, 0, 4*3600), "4h", mtf)[0]
+	r := run(Registry{}, []Spec{sp}, testBars(50, 0, 4*3600), "4h", mtf)[0]
 	if r.Err != "Pick a timeframe at or above the chart's (4h)" || r.Pane != -1 {
 		t.Errorf("err %q pane %d", r.Err, r.Pane)
 	}
@@ -419,7 +457,7 @@ func TestPendingUntilTheBarsCome(t *testing.T) {
 		}
 		return fourHours(bars), loadErr, true
 	}
-	res := Run(Registry{}, []Spec{sp, child}, bars, "1h", mtf)
+	res := run(Registry{}, []Spec{sp, child}, bars, "1h", mtf)
 	if r := res[0]; !r.Pending || r.Err != "" || r.Pane != -1 || r.Lines != nil {
 		t.Errorf("loading: %+v", r)
 	}
@@ -427,7 +465,7 @@ func TestPendingUntilTheBarsCome(t *testing.T) {
 		t.Errorf("child while loading: %q", res[1].Err)
 	}
 	ready = true
-	res = Run(Registry{}, []Spec{sp, child}, bars, "1h", mtf)
+	res = run(Registry{}, []Spec{sp, child}, bars, "1h", mtf)
 	if r := res[0]; r.Pending || r.Err != "" || r.Pane != 1 || len(r.Lines) != 2 {
 		t.Errorf("loaded: %+v", r)
 	}
@@ -435,14 +473,14 @@ func TestPendingUntilTheBarsCome(t *testing.T) {
 		t.Errorf("child once loaded: err %q pane %d", res[1].Err, res[1].Pane)
 	}
 	loadErr = errors.New("No data for 4h")
-	if r := Run(Registry{}, []Spec{sp}, bars, "1h", mtf)[0]; r.Err != "No data for 4h" || r.Pending {
+	if r := run(Registry{}, []Spec{sp}, bars, "1h", mtf)[0]; r.Err != "No data for 4h" || r.Pending {
 		t.Errorf("failed load: %+v", r)
 	}
 }
 
 func TestNoBarsComputesNothing(t *testing.T) {
 	lib := xLib()
-	r := Run(lib, []Spec{spec("a", "x", nil)}, nil, "1h", noMTF)[0]
+	r := run(lib, []Spec{spec("a", "x", nil)}, nil, "1h", noMTF)[0]
 	if !r.Known || r.Pane != -1 || r.Lines != nil || r.Name != "X" || slices.Contains(lib.asked, "compute x") {
 		t.Errorf("no bars: %+v, asked %v", r, lib.asked)
 	}
@@ -450,7 +488,7 @@ func TestNoBarsComputesNothing(t *testing.T) {
 
 func TestExtendedLines(t *testing.T) {
 	bars := testBars(120, 0, 86400)
-	r := Run(Registry{}, []Spec{spec("i", "ichimoku", nil)}, bars, "1D", noMTF)[0]
+	r := run(Registry{}, []Spec{spec("i", "ichimoku", nil)}, bars, "1D", noMTF)[0]
 	if r.Err != "" || r.Extend <= 0 {
 		t.Fatalf("ichimoku: err %q extend %d", r.Err, r.Extend)
 	}
@@ -471,12 +509,47 @@ func TestExtendedLines(t *testing.T) {
 
 func TestHistogramsKeepTheirColours(t *testing.T) {
 	bars := testBars(100, 0, 3600)
-	r := Run(Registry{}, []Spec{spec("m", "macd", nil)}, bars, "1h", noMTF)[0]
+	r := run(Registry{}, []Spec{spec("m", "macd", nil)}, bars, "1h", noMTF)[0]
 	raw, _ := ta.Compute("macd", bars, nil)
 	if l := lineOf(t, r, "hist"); l.Kind != "histogram" {
 		t.Errorf("hist kind %q", l.Kind)
 	}
 	if !reflect.DeepEqual(r.Colors, raw.Colors) {
 		t.Errorf("histogram colours differ")
+	}
+}
+
+func TestLevelsAreACopy(t *testing.T) {
+	r := run(Registry{}, []Spec{spec("r", "rsi", nil)}, testBars(50, 0, 60), "1m", noMTF)[0]
+	r.Levels[0] = -1
+	if d, _ := ta.Get("rsi"); d.Levels[0] != 30 {
+		t.Errorf("the registry's levels changed: %v", d.Levels)
+	}
+}
+
+func TestRunStopsWhenTheContextEnds(t *testing.T) {
+	lib := xLib()
+	specs := []Spec{spec("a", "x", nil), spec("b", "x", nil), spec("c", "x", nil)}
+	ctx, cancel := context.WithCancel(context.Background())
+	calls := 0
+	res, err := Run(ctx, lib, specs, testBars(10, 0, 60), "1m", noMTF, func() {
+		calls++
+		if calls == 1 {
+			cancel()
+		}
+	})
+	if !errors.Is(err, context.Canceled) || res != nil {
+		t.Errorf("res %v err %v", res, err)
+	}
+	if computes := slices.Index(lib.asked, "compute x"); computes < 0 || slices.Contains(lib.asked[computes+1:], "compute x") {
+		t.Errorf("computed after the cancel: %v", lib.asked)
+	}
+	if calls != 1 {
+		t.Errorf("hook called %d times", calls)
+	}
+
+	calls = 0
+	if _, err := Run(context.Background(), lib, specs, testBars(10, 0, 60), "1m", noMTF, func() { calls++ }); err != nil || calls != 3 {
+		t.Errorf("err %v, hook called %d times for 3 indicators", err, calls)
 	}
 }
