@@ -14,7 +14,7 @@ import { mountPtqCheck, renderPtqTab } from "./ptq.js";
 import { renderNews, renderSeasonals, renderFinancials } from "./research.js";
 import { mountQuantChecks } from "./quantui.js";
 import { makeResizable, LIMITS } from "./resize.js";
-import { moveSymbol, shownLists } from "./watchlist.js";
+import { addSymbol, moveSymbol, shownLists } from "./watchlist.js";
 import { syncBrackets } from "./paper.js";
 import {
   backtest,
@@ -275,9 +275,6 @@ export function initPanels(app) {
 
   // ======================= WATCHLIST =======================
   let quotes = {};
-  function wlSymbols() {
-    return app.state.watchlists[app.state.activeWatchlist] || [];
-  }
   const showAll = () => !!app.state.watchlistShowAll;
   function renderWatchlist() {
     const names = Object.keys(app.state.watchlists);
@@ -312,8 +309,7 @@ export function initPanels(app) {
         const r = await api.get(
           `/api/resolve?symbol=${encodeURIComponent(e.target.value.trim())}`,
         );
-        const list = wlSymbols();
-        if (!list.includes(r.id)) list.push(r.id);
+        addSymbol(app.state, r.id);
         e.target.value = "";
         app.persist();
         drawRows();

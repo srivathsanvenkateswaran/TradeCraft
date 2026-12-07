@@ -1,6 +1,6 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { snapshot, changedKeys, Saver } from "../js/persist.js";
+import { snapshot, changedKeys, checkServer, Saver } from "../js/persist.js";
 
 const base = () => ({
   layout: "1",
@@ -342,4 +342,55 @@ test("a default that the page fills in isn't a change", async (t) => {
   saver.changed();
   await tick(400);
   assert.deepEqual(puts[1].body, { paper: { cash: 5 } });
+});
+
+// Leaving sends the edit while a save asks the server, and the server stops after that.
+test("a failed question with nothing left to send isn't a failure", async (t) => {
+  const { state, puts, errors, saver, tick, setReady } = tab(base(), t);
+  let refuse;
+  setReady(() => new Promise((_, reject) => (refuse = reject)));
+  state.layout = "2v";
+  saver.changed();
+  await tick(400);
+  saver.leave();
+  puts[0].ok();
+  await settle();
+  refuse(new Error("no server"));
+  await settle();
+  assert.deepEqual(errors, []);
+  assert.equal(saver.leave(), true);
+});
+
+test("a save that was asking doesn't send beside the PUT of leaving", async (t) => {
+  const server = base();
+  const { state, puts, saver, tick, setReady } = tab(server, t);
+  let answer;
+  setReady(() => new Promise((r) => (answer = r)));
+  state.layout = "2v";
+  saver.changed();
+  await tick(400);
+  saver.leave();
+  state.layout = "4";
+  saver.changed();
+  answer();
+  await settle();
+  await tick(400);
+  assert.equal(puts.length, 1);
+  setReady(async () => {});
+  puts[0].ok();
+  await settle();
+  await tick(0);
+  assert.deepEqual(puts.map((p) => p.body), [{ layout: "2v" }, { layout: "4" }]);
+  puts[1].ok();
+  await settle();
+  assert.equal(server.layout, "4");
+});
+
+test("which servers get this page's changes", () => {
+  const health = { app: "tradecraft", dataDir: "/d", drawingsBySymbol: true, sameDataDir: true };
+  checkServer(health);
+  assert.throws(() => checkServer({ ...health, sameDataDir: false, dataDir: "/e" }), /another data folder, \/e/);
+  // An earlier version reports neither, also on the same folder.
+  assert.throws(() => checkServer({ app: "tradecraft", dataDir: "/d" }), /earlier version/);
+  assert.throws(() => checkServer(null), /earlier version/);
 });

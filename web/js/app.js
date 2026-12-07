@@ -10,7 +10,8 @@ import {
 import { parseTf, toCsv, MAX_BARS } from "../lib/series.js";
 import { LOOK_DEFAULTS } from "../lib/look.js";
 import { initPanels } from "./panels.js";
-import { Saver } from "./persist.js";
+import { checkServer, Saver } from "./persist.js";
+import { activeList } from "./watchlist.js";
 
 const $ = (s, el = document) => el.querySelector(s);
 const TF_QUICK = ["1m", "5m", "15m", "1h", "4h", "1D", "1W"];
@@ -69,6 +70,7 @@ class App {
       strategies: {},
       ...state,
     };
+    this.state.activeWatchlist = activeList(this.state.watchlists, this.state.activeWatchlist);
     this.settings = {
       theme: "dark",
       volume: true,
@@ -97,15 +99,13 @@ class App {
   /** From here on persist() sends what differs from the state as it is now, defaults included. */
   startSaving(dataDir) {
     this.collectPanes();
-    const signal = () => AbortSignal.timeout(30000);
+    const timeout = 30000;
     this.saver = new Saver({
       state: this.state,
-      // The server may have been started again with another data folder, whose lists aren't this tab's.
-      ready: async () => {
-        const now = (await api.get("/api/health", { signal: signal() })).dataDir;
-        if (now !== dataDir) throw new Error(`TradeCraft now uses another data folder, ${now}. Reload the page to see it`);
-      },
-      put: (patch, keepalive) => api.put("/api/state", patch, { keepalive, signal: signal() }),
+      ready: async () => checkServer(await api.get(`/api/health?dataDir=${encodeURIComponent(dataDir)}`, { timeout })),
+      // Not PUT: an earlier version of the server would replace all drawings by the changed ones. It has
+      // no PATCH here, which also covers a tab that closes and has no time for `ready`.
+      put: (patch, keepalive) => api.patch("/api/state", patch, { keepalive, timeout }),
       onError: (e) => this.toast(`Couldn't save, trying again: ${e.message}`, "err", 8000),
     });
     document.addEventListener("visibilitychange", () => {

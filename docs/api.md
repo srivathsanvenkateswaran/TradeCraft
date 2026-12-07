@@ -15,7 +15,7 @@ The API reads data and runs research. Placing real orders isn't part of it; that
 
 | Request | Returns |
 |---|---|
-| `GET /api/health` | `{ ok, app, version, root, dataDir, providers, feeds, alerts }`: is it running, its folders, which sources answer, which of your own keys are set |
+| `GET /api/health` | `{ ok, app, version, root, dataDir, providers, feeds, alerts }`: is it running, its folders, which sources answer, which of your own keys are set. With `?dataDir=` also `sameDataDir`: is that its data folder |
 | `GET /api/resolve?symbol=btc` | `{ id, exchange, ticker }`: what a typed symbol means |
 | `GET /api/search?q=apple` | Up to 30 `{ symbol, name, type, exchange }` matches |
 | `GET /api/candles?symbol=BTCUSDT&tf=1h&limit=500` | `{ symbol, tf, provider, candles: [{ time, open, high, low, close, volume }], notes }`, oldest first. `limit` is 10 to 20000 (default 1500) |

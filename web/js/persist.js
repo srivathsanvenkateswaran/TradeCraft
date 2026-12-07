@@ -40,12 +40,22 @@ function forget(sent, { drawings, ...keys }) {
   return { keys: { ...sent.keys, ...blank(keys) }, drawings: { ...sent.drawings, ...blank(drawings) } };
 }
 
+/**
+ * Throws when this page's changes can't go to the server that answered /api/health?dataDir=<the page's>.
+ * It may have been started again since the page was loaded, with another data folder, whose lists aren't
+ * this tab's, or as an earlier version, which doesn't merge drawings by symbol.
+ */
+export function checkServer(health) {
+  if (!health?.drawingsBySymbol) throw new Error("an earlier version of TradeCraft is running, which can't save from this page. Start the newer one again, or reload the page without these changes");
+  if (!health.sameDataDir) throw new Error(`TradeCraft now uses another data folder, ${health.dataDir}. Reload the page to see it`);
+}
+
 // A browser finishes a keepalive request after its page is gone, but refuses one when the bodies under
 // way have more than 64 KiB together. This stays a little below.
 const KEEPALIVE_BYTES = 60000;
 
 /**
- * Sends the changes of one tab's state, one PUT at a time, and tries again until a failed one works.
+ * Sends the changes of one tab's state, one request (PUT) at a time, and tries again until a failed one works.
  *   ready()               resolves when the server can be given this state, and throws when not
  *   put(patch, keepalive) sends a patch
  *   onError(e)            a save failed. Called once for the edits made since the last time
@@ -56,7 +66,7 @@ export class Saver {
     this.sent = snapshot(state); // what the server has once the PUTs under way are done
     this.dirty = false; // there may be changes that no PUT has
     this.saving = false;
-    this.failing = false; // the last save failed
+    this.failing = false; // the last save failed, and its changes still wait
     this.told = false;
     this.underway = { all: 0, keepaliveBytes: 0, others: 0 }; // PUTs
   }
@@ -86,6 +96,11 @@ export class Saver {
     let error;
     try {
       await this.ready();
+      // leave() may have sent the changes meanwhile. Its end looks at what came after them.
+      if (this.underway.all) {
+        this.saving = false;
+        return;
+      }
       await this.send();
     } catch (e) {
       error = e;
@@ -129,9 +144,9 @@ export class Saver {
   }
 
   done(error) {
-    this.failing = !!error;
+    this.failing = !!error && this.dirty;
     if (this.dirty) this.later(error ? this.retry : 0);
-    if (error && !this.told) {
+    if (this.failing && !this.told) {
       this.told = true;
       this.onError(error);
     }

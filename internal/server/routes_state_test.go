@@ -1,7 +1,9 @@
 package server_test
 
 import (
+	"encoding/json"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -42,6 +44,38 @@ func TestStateRoutes(t *testing.T) {
 	}
 }
 
+// The browser saves with PATCH, which an earlier TradeCraft doesn't have: its PUT would replace all
+// drawings by the few that are sent. /api/health says the same in advance, and whether the browser's data
+// folder is still the server's.
+func TestWhatTheBrowserAsksBeforeItSaves(t *testing.T) {
+	_, do := testServer(t)
+	for _, body := range []string{`{"drawings":{"A":[]},"layout":"4"}`, `{"drawings":{"B":[]}}`} {
+		if st, b := do("PATCH", "/api/state", body); st != 200 || string(b) != `{"ok":true}` {
+			t.Fatalf("%d %s", st, b)
+		}
+	}
+	_, got := do("GET", "/api/state", "")
+	if same, _ := state.SameJSON([]byte(`{"layout":"4","drawings":{"A":[],"B":[]}}`), got); !same {
+		t.Errorf("%s", got)
+	}
+
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(store.DataDir, link); err != nil {
+		t.Logf("no symlinks here: %v", err)
+		link = store.DataDir
+	}
+	for dir, want := range map[string]any{"": nil, store.DataDir: true, link: true, t.TempDir(): false, filepath.Join(link, "gone"): false} {
+		path := "/api/health"
+		if dir != "" {
+			path += "?dataDir=" + url.QueryEscape(dir)
+		}
+		var h map[string]any
+		if _, b := do("GET", path, ""); json.Unmarshal(b, &h) != nil || h["drawingsBySymbol"] != true || h["sameDataDir"] != want {
+			t.Errorf("%s: %s", path, b)
+		}
+	}
+}
+
 // A state that can't be read is not an empty one: the browser would save its defaults over it.
 func TestStateThatCannotBeRead(t *testing.T) {
 	oldDir := store.DataDir
@@ -54,7 +88,7 @@ func TestStateThatCannotBeRead(t *testing.T) {
 	if s.State() != nil {
 		t.Error("State isn't nil")
 	}
-	for _, method := range []string{"GET", "PUT"} {
+	for _, method := range []string{"GET", "PUT", "PATCH"} {
 		if st, b := send(s, method, "/api/state", "1"); st != 500 || !strings.Contains(errorOf(b), "state.json") {
 			t.Errorf("%s: %d %s", method, st, b)
 		}

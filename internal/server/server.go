@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"tradecraft/internal/httpx"
+	"tradecraft/internal/instance"
 	"tradecraft/internal/jsonx"
 	"tradecraft/internal/state"
 	"tradecraft/internal/store"
@@ -365,6 +366,12 @@ func (s *Server) routesCore() {
 			"version":  Version,
 			"runtime":  "go",
 			"platform": platform(),
+			// PATCH /api/state leaves the drawings of symbols that it doesn't have.
+			"drawingsBySymbol": true,
+		}
+		// A page asks whether the folder it was loaded from is still this server's.
+		if dir := r.URL.Query().Get("dataDir"); dir != "" {
+			h["sameDataDir"] = instance.SameDir(dir, store.DataDir)
 		}
 		s.healthMu.Lock()
 		extras := append([]func(map[string]any){}, s.healthExtras...)
