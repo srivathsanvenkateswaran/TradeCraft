@@ -41,12 +41,12 @@ func TestFlagsBuildTheChart(t *testing.T) {
 		args string
 		want settings
 	}{
-		{"", settings{chart.Candles, "dark", scale.Normal, false, true, true, font.Normal}},
-		{"-type renko -theme light -scale log -inverted", settings{chart.Renko, "light", scale.Log, true, true, true, font.Normal}},
-		{"-type pnf -scale percent -volume=false -rects", settings{chart.PointFigure, "dark", scale.Percent, false, false, false, font.Normal}},
-		{"-theme dark -scale indexed -small-text-weight medium", settings{chart.Candles, "dark", scale.Indexed, false, true, true, font.Medium}},
-		{"-scale normal -small-text-weight semibold -theme light", settings{chart.Candles, "light", scale.Normal, false, true, true, font.SemiBold}},
-		{"-small-text-weight regular", settings{chart.Candles, "dark", scale.Normal, false, true, true, font.Normal}},
+		{"", settings{chart.Candles, "dark", scale.Normal, false, true, false, font.Normal}},
+		{"-type renko -theme light -scale log -inverted", settings{chart.Renko, "light", scale.Log, true, true, false, font.Normal}},
+		{"-type pnf -scale percent -volume=false -paths", settings{chart.PointFigure, "dark", scale.Percent, false, false, true, font.Normal}},
+		{"-theme dark -scale indexed -small-text-weight medium", settings{chart.Candles, "dark", scale.Indexed, false, true, false, font.Medium}},
+		{"-scale normal -small-text-weight semibold -theme light", settings{chart.Candles, "light", scale.Normal, false, true, false, font.SemiBold}},
+		{"-small-text-weight regular", settings{chart.Candles, "dark", scale.Normal, false, true, false, font.Normal}},
 	} {
 		u := mustParse(t, strings.Fields(tc.args)...).newUI()
 		c := u.chart

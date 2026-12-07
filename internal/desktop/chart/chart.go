@@ -55,7 +55,8 @@ type Chart struct {
 	// BatchPaths draws each colour's candles and volume bars as one path. Gio then rasterises
 	// the path into a stencil texture as big as its bounds (the whole plot), which costs GPU
 	// memory while the chart moves. When false, each rectangle is its own pixel-aligned
-	// clip.Rect, which Gio draws without a stencil pass but with more CPU.
+	// clip.Rect, which Gio draws without a stencil pass. That is the default, as it takes less memory
+	// and less time to lay out (docs/desktop-perf.md), though more to submit.
 	BatchPaths bool
 	// ShowVolume shows the volume histogram, for the types that have volume.
 	ShowVolume bool
@@ -114,7 +115,7 @@ type Chart struct {
 
 // New makes a chart that draws text with shaper.
 func New(shaper *text.Shaper, th Theme) *Chart {
-	return &Chart{Theme: th, shaper: shaper, now: time.Now, BatchPaths: true, ShowVolume: true, auto: true}
+	return &Chart{Theme: th, shaper: shaper, now: time.Now, ShowVolume: true, auto: true}
 }
 
 // SetSeries shows a new symbol or timeframe: it replaces the data and resets the view to the

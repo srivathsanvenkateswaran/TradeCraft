@@ -131,7 +131,7 @@ func TestBodyRebuildsOnChange(t *testing.T) {
 		{name: "Theme.VolumeAlpha", change: func(c *Chart, _ *layout.Context) { c.Theme.VolumeAlpha = 0xff }},
 		{name: "Theme.Font", change: func(c *Chart, _ *layout.Context) { c.Theme.Font = font.Font{Typeface: "none"} }, same: true},
 		{name: "ShowVolume", change: func(c *Chart, _ *layout.Context) { c.ShowVolume = false }},
-		{name: "BatchPaths", change: func(c *Chart, _ *layout.Context) { c.BatchPaths = false }},
+		{name: "BatchPaths", change: func(c *Chart, _ *layout.Context) { c.BatchPaths = true }},
 		{name: "AppendBar", change: func(c *Chart, _ *layout.Context) {
 			b := c.data.Bars[n-1]
 			b.Time += 3600
@@ -378,6 +378,7 @@ func TestDashes(t *testing.T) {
 func TestFillQuads(t *testing.T) {
 	var quads, rects, none, empty op.Ops
 	c := testChart()
+	c.BatchPaths = true
 	col := theme.Hex("#2962ff")
 	fillQuads(&quads, [][4]dash.Pt{{{X: 1, Y: 2}, {X: 5, Y: 2}, {X: 5, Y: 4}, {X: 1, Y: 4}}, {{X: 7, Y: 2}, {X: 9, Y: 2}, {X: 9, Y: 4}, {X: 7, Y: 4}}}, col)
 	c.fillRects(&rects, []rect{{1, 2, 5, 4}, {7, 2, 9, 4}}, col)

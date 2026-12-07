@@ -117,10 +117,11 @@ func renderOps(t *testing.T, ops *op.Ops, size image.Point) *image.RGBA {
 	return img
 }
 
-// checkGolden compares got with the golden image of that name. If they don't match, or there is
-// no golden image yet, the test fails and leaves <name>.actual.png in goldenOut, with
-// <name>.diff.png if there was something to compare with.
-func checkGolden(t *testing.T, name string, got *image.RGBA) {
+// checkGolden compares got with the golden image of that name. drawn is how it was drawn (see drawings).
+// If they don't match, or there is no golden image yet, the test fails and leaves
+// <name>.<drawn>.actual.png in goldenOut, with <name>.<drawn>.diff.png if there was something to compare
+// with.
+func checkGolden(t *testing.T, name, drawn string, got *image.RGBA) {
 	t.Helper()
 	golden := filepath.Join(goldenDir, name+".png")
 	if *goldenLocal {
@@ -131,8 +132,8 @@ func checkGolden(t *testing.T, name string, got *image.RGBA) {
 		writePNG(t, golden, got)
 		return
 	}
-	actual := filepath.Join(goldenOut(), name+".actual.png")
-	diffFile := filepath.Join(goldenOut(), name+".diff.png")
+	actual := filepath.Join(goldenOut(), name+"."+drawn+".actual.png")
+	diffFile := filepath.Join(goldenOut(), name+"."+drawn+".diff.png")
 	for _, f := range []string{actual, diffFile} { // from an earlier run
 		if err := os.Remove(f); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			t.Fatal(err)
@@ -216,10 +217,18 @@ func TestGolden(t *testing.T) {
 		}
 		t.Skipf("golden images are for linux/amd64, not %s: use build/golden/run.sh, or -golden-local to look at the images", platform)
 	}
+	ways := drawings // both have to match the same image
+	if *goldenLocal || *update {
+		ways = ways[:1] // what is written is drawn as the app draws it
+	}
 	for _, gc := range cases {
-		t.Run(gc.Name, func(t *testing.T) {
-			checkGolden(t, gc.Name, renderChart(t, goldenChart(gc), goldenSize, gc.Scale))
-		})
+		for _, way := range ways {
+			t.Run(gc.Name+"/"+way.name, func(t *testing.T) {
+				c := goldenChart(gc)
+				c.BatchPaths = way.batchPaths
+				checkGolden(t, gc.Name, way.name, renderChart(t, c, goldenSize, gc.Scale))
+			})
+		}
 	}
 }
 

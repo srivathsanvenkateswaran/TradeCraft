@@ -89,7 +89,7 @@ type options struct {
 	smallWeight      font.Weight
 	mode             scale.Mode
 	inverted, volume bool
-	rects            bool
+	paths            bool
 	specimen         bool
 
 	diag diag
@@ -124,7 +124,7 @@ func parseFlags(args []string, help io.Writer) (*options, error) {
 	})
 	fs.BoolVar(&o.inverted, "inverted", false, "put low prices at the top")
 	fs.BoolVar(&o.volume, "volume", true, "show the volume; -volume=false hides it")
-	fs.BoolVar(&o.rects, "rects", false, "draw each candle and volume bar as its own rectangle instead of one path per colour (less GPU memory, more CPU)")
+	fs.BoolVar(&o.paths, "paths", false, "draw the candles and volume bars as one path per colour instead of a rectangle each (more GPU memory, slower to lay out)")
 	fs.Func("small-text-weight", "weight of the text under 13 sp, for judging it on a 1× display: `regular`, medium or semibold (default regular)", func(s string) (err error) {
 		o.smallWeight, err = oneOf(s, []string{"regular", "medium", "semibold"}, []font.Weight{font.Normal, font.Medium, font.SemiBold})
 		return err
@@ -210,7 +210,7 @@ func (o *options) newUI() *ui {
 	u.theme = chart.ThemeFor(o.theme)
 	u.theme.SmallWeight = o.smallWeight
 	u.chart = chart.New(u.shaper, u.theme)
-	u.chart.BatchPaths = !o.rects
+	u.chart.BatchPaths = o.paths
 	u.chart.ShowVolume = o.volume
 	u.chart.SetType(o.typ)
 	u.chart.SetMode(o.mode)

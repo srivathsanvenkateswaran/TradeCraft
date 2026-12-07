@@ -8,7 +8,7 @@
 # pointer out of them and don't run anything heavy next to them. Ctrl-C stops it and the app.
 #
 # The runs are: candles without anything moving; for each type, panning with 1,280 bars on screen and
-# panning fully zoomed out, both with paths and with rectangles (-rects).
+# panning fully zoomed out, both with rectangles and with paths (-paths).
 #
 # Build is the time to lay out a frame, frame that and submitting it to the GPU, both for -bench's
 # window, toolbar included. Footprint is what footprint -p gives, the number in Activity Monitor, in MB of
@@ -131,7 +131,7 @@ idle() {
 	number 'IDLE cpu=@ms frames=.*'
 	cpu=$n
 	number 'IDLE cpu=.*ms frames=@'
-	row candles idle paths - - - - "$first at 20 s, $mb at 29 s" - "$cpu ms, $n frames"
+	row candles idle rects - - - - "$first at 20 s, $mb at 29 s" - "$cpu ms, $n frames"
 }
 
 # pan measures one run: the type, its name in the table, the flags for it, and whether the app waits after
@@ -139,8 +139,8 @@ idle() {
 pan() {
 	type=$1 name=$2 drawn=$3 holds=$4
 	shift 4
-	if [ "$drawn" = rects ]; then
-		set -- "$@" -rects
+	if [ "$drawn" = paths ]; then
+		set -- "$@" -paths
 	fi
 	last='^BENCH interval'
 	if [ "$holds" = yes ]; then
@@ -188,7 +188,7 @@ if [ $# -gt 0 ]; then
 	types=$*
 fi
 for type in $types; do
-	for drawn in paths rects; do
+	for drawn in rects paths; do
 		pan "$type" 'panning, 1,280 bars' "$drawn" yes -bench-bars 1280
 		pan "$type" 'panning, zoomed out' "$drawn" no -bench-zoomed-out
 	done

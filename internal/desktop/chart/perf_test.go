@@ -113,11 +113,11 @@ func percentile(times []time.Duration, p int) time.Duration {
 }
 
 // drawings is the ways to draw rectangles (see Chart.BatchPaths). Every type has some, if only the grid
-// and the price line. The budgets are for both, whichever is the default.
+// and the price line. The budgets are for both. The first is the default.
 var drawings = []struct {
 	name       string
 	batchPaths bool
-}{{"paths", true}, {"rects", false}}
+}{{"rects", false}, {"paths", true}}
 
 // TestOpBuildBudget times Layout for each chart type while it pans, with both drawings. How long that takes depends on the
 // machine, so it only runs when TRADECRAFT_PERF_BUDGET says which one it is.
@@ -170,8 +170,8 @@ func TestBodyReusesItsBuffers(t *testing.T) {
 	}
 }
 
-// BenchmarkLayoutPanning is the same frames for each chart type, and for candles drawn as rectangles
-// instead of paths (see Chart.BatchPaths).
+// BenchmarkLayoutPanning is the same frames for each chart type, and for candles drawn as paths instead
+// of rectangles (see Chart.BatchPaths).
 func BenchmarkLayoutPanning(b *testing.B) {
 	run := func(name string, typ Type, batchPaths bool) {
 		b.Run(name, func(b *testing.B) {
@@ -189,7 +189,7 @@ func BenchmarkLayoutPanning(b *testing.B) {
 		})
 	}
 	for _, typ := range Types {
-		run(typ.ID(), typ, true)
+		run(typ.ID(), typ, false)
 	}
-	run("candles-rects", Candles, false)
+	run("candles-paths", Candles, true)
 }
