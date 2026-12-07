@@ -64,6 +64,7 @@ type view struct {
 	Pane       int // index into state.Panes of the chart on screen
 	Symbol, TF string
 	Type       chart.Type
+	TypeID     string // the pane's type as the state has it, "" for none; Type is candles for an unknown one
 	Log        bool
 	Indicators []state.Indicator
 	Theme      string // "dark" or "light"
@@ -97,7 +98,8 @@ func viewOf(s *state.State) view {
 			v.TF = *pane.TF
 		}
 		if pane.Type != nil {
-			v.Type, _ = chart.ParseType(*pane.Type)
+			v.TypeID = *pane.Type
+			v.Type, _ = chart.ParseType(v.TypeID)
 		}
 		v.Log = pane.Log != nil && *pane.Log
 		v.Indicators = cloneIndicators(pane.Indicators)
