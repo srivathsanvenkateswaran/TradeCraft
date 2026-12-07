@@ -40,7 +40,7 @@ type List struct {
 	Selected  int // -1: none; drawn with the Hover fill
 	// Inset is how far inside the row's sides the fill of a hovered or selected row is, and Pad how far
 	// its content is. 0 and 0 are TradingView's Indicators dialog's: the fill from side to side, the
-	// content 10 dp in. Its symbol search's rows have 12 and 20.
+	// content 10 dp in. Its symbol search's rows have 12 and 20. A Table ignores both.
 	Inset, Pad unit.Dp
 
 	// Heading is whether a row is the heading of a group, for ListGroup: it isn't hovered, selected or
