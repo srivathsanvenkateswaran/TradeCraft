@@ -301,3 +301,21 @@ func TestExchange(t *testing.T) {
 		}
 	}
 }
+
+// Order is JavaScript's order of an object's keys: whole numbers first, by size, then the rest as they are.
+func TestOrder(t *testing.T) {
+	for _, tc := range []struct{ in, want []string }{
+		{[]string{"Main", "Swing"}, []string{"Main", "Swing"}},
+		{[]string{"Main", "2024", "7", "007", "0", "-1", "1.5", "4294967294", "4294967295", "99999999999"},
+			[]string{"0", "7", "2024", "4294967294", "Main", "007", "-1", "1.5", "4294967295", "99999999999"}},
+		{nil, []string{}},
+	} {
+		in := slices.Clone(tc.in)
+		if got := Order(tc.in); !slices.Equal(got, tc.want) {
+			t.Errorf("Order(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+		if !slices.Equal(tc.in, in) {
+			t.Errorf("Order changed its argument to %q", tc.in)
+		}
+	}
+}

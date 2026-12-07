@@ -58,6 +58,23 @@ func FormatChange(v float64) string {
 	return "-" + FormatPrice(-v)
 }
 
+// FormatChangeAs is a price's change written as the price is: with as many decimals as last, which is the
+// price's FormatPrice, and FormatChange's sign. tradingview.com's watchlist shows a change so: 7,222.54
+// and −74.53, 1.08645 and −0.00063. For a price in the short form, or without a value, it is FormatChange.
+func FormatChangeAs(v float64, last string) string {
+	_, frac, ok := strings.Cut(last, ".")
+	if math.IsNaN(v) || math.IsInf(v, 0) || !ok || strings.Trim(frac, "0123456789") != "" {
+		return FormatChange(v)
+	}
+	r, _ := new(big.Rat).SetString(strconv.FormatFloat(math.Abs(v), 'g', -1, 64))
+	whole, frac, _ := strings.Cut(round(r, len(frac)), ".")
+	sign := "+"
+	if v < 0 {
+		sign = "-"
+	}
+	return sign + group(whole) + "." + frac
+}
+
 // FormatPct is api.js fmtPct: "+1.23%", "-0.50%", "+0.00%".
 func FormatPct(v float64) string {
 	if math.IsNaN(v) || math.IsInf(v, 0) {

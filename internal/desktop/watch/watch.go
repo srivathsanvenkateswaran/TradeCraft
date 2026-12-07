@@ -8,7 +8,9 @@
 package watch
 
 import (
+	"cmp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"tradecraft/internal/state"
@@ -142,6 +144,47 @@ func DeleteList(l *state.Ordered[[]string], name string) (next string, ok bool) 
 	}
 	l.Delete(name)
 	return l.Keys()[0], true
+}
+
+// Order is names in the order today's browser version shows them, which is JavaScript's order of an
+// object's keys: those that are whole numbers first, the smallest first, then the others as they are. A
+// state.Ordered keeps the file's order, where a list called "2024" is wherever it was made.
+func Order(names []string) []string {
+	out := make([]string, 0, len(names))
+	for _, n := range names {
+		if _, ok := arrayIndex(n); ok {
+			out = append(out, n)
+		}
+	}
+	slices.SortFunc(out, func(a, b string) int {
+		x, _ := arrayIndex(a)
+		y, _ := arrayIndex(b)
+		return cmp.Compare(x, y)
+	})
+	for _, n := range names {
+		if _, ok := arrayIndex(n); !ok {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// arrayIndex is the number a key is when JavaScript counts it as an array index: digits without a
+// leading zero, below 2³²−1.
+func arrayIndex(key string) (uint64, bool) {
+	if key == "" || len(key) > 10 || key[0] == '0' && len(key) > 1 {
+		return 0, false
+	}
+	n, err := strconv.ParseUint(key, 10, 64)
+	if err != nil || n >= 1<<32-1 {
+		return 0, false
+	}
+	for _, c := range key {
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+	}
+	return n, true
 }
 
 // Exchange is the part of a symbol's id before the first colon, or the whole id without one (api.js

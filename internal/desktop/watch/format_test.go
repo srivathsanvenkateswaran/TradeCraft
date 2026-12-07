@@ -127,3 +127,27 @@ func TestFormatPct(t *testing.T) {
 		}
 	}
 }
+
+// A change has its price's decimals, as tradingview.com's watchlist shows it.
+func TestFormatChangeAs(t *testing.T) {
+	for _, tc := range []struct {
+		v          float64
+		last, want string
+	}{
+		{-74.4291, "7,222.54", "-74.43"},
+		{1.5905, "23.26", "+1.59"},
+		{-0.000634, "1.08645", "-0.00063"},
+		{1455.578, "47,884.32", "+1,455.58"},
+		{0, "100.00", "+0.00"},
+		{-0.004, "100.00", "-0.00"},
+		{12.5, "0.00001234", "+12.50000000"},
+		{25000, "1.25M", "+25,000.00"}, // the short form has no decimals to go by
+		{1.5, "—", "+1.50"},
+		{math.NaN(), "100.00", "—"},
+		{math.Inf(1), "100.00", "—"},
+	} {
+		if got := FormatChangeAs(tc.v, tc.last); got != tc.want {
+			t.Errorf("FormatChangeAs(%v, %q) = %q, want %q", tc.v, tc.last, got, tc.want)
+		}
+	}
+}
