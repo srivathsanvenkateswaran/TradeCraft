@@ -160,7 +160,7 @@ func TestLiveUpdateTimes(t *testing.T) {
 	if os.Getenv("TRADECRAFT_PERF_BUDGET") == "" {
 		t.Skip(`TRADECRAFT_PERF_BUDGET isn't set to "ci" or "mac"`)
 	}
-	const updates = 200
+	const updates = 500
 	for _, typ := range Types {
 		t.Run(typ.ID(), func(t *testing.T) {
 			p := newPanner(t, typ, false)

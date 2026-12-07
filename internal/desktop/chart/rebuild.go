@@ -1,7 +1,6 @@
 package chart
 
 import (
-	"slices"
 	"sync"
 
 	"tradecraft/internal/desktop/chart/scale"
@@ -21,6 +20,10 @@ type rebuilds struct {
 	done    *rebuilt // a result for Layout to show
 	closed  bool
 	wg      sync.WaitGroup
+	// bars is the copy of the raw bars the last rebuild was made from. The next one copies into it again:
+	// a new 2.4 MB slice for each rebuild of 50,000 bars costs the UI thread more in allocation than in
+	// copying. The display doesn't keep it, and only one rebuild runs at a time.
+	bars []series.Candle
 }
 
 // rebuildStarted, when set, is called by each rebuild's goroutine first. Tests use it to count and hold them.
@@ -49,8 +52,10 @@ func (c *Chart) markRebuild() {
 // to wg for it; gen is its generation.
 func (c *Chart) startRebuild(gen uint64) {
 	r := &c.rebuilds
-	// The goroutine gets its own copy of the bars: the chart goes on writing to its own.
-	typ, raw, shift, wake := c.disp.typ, slices.Clone(c.data.Bars), c.data.Shift, c.Wake
+	// The goroutine gets its own copy of the bars: the chart goes on writing to its own. No goroutine
+	// has r.bars now: the last one ended before running was cleared.
+	r.bars = append(r.bars[:0], c.data.Bars...)
+	typ, raw, shift, wake := c.disp.typ, r.bars, c.data.Shift, c.Wake
 	go func() {
 		defer r.wg.Done()
 		if rebuildStarted != nil {
