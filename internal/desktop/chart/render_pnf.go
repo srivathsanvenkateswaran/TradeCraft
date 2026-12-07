@@ -183,7 +183,7 @@ func pfDiagonal(r rect, width float64, rising bool) [4]dash.Pt {
 func pfRings(ops *op.Ops, f *frame, cells []rect, col color.NRGBA) {
 	fillStrips(ops, f, len(cells), 0, func(i int) (x0, x1 float32) {
 		return float32(cells[i].x0), float32(cells[i].x1)
-	}, func(p *clip.Path, i int) {
+	}, func(p *clip.Path, i int, _, _ float32) {
 		r := cells[i]
 		width := pfStroke(r, f.ratio)
 		centre := f32.Pt(float32(r.x0+r.x1)/2, float32(r.y0+r.y1)/2)

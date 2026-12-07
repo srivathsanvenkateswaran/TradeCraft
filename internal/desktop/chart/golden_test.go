@@ -145,7 +145,7 @@ func checkGolden(t *testing.T, name, drawn string, got *image.RGBA) {
 		t.Fatal(err)
 	}
 	m := matchGolden(want, got)
-	t.Logf("%d of %d pixels differ by more than %d, at most %d in a tile", m.bad, m.total, goldenTol, m.tile)
+	t.Logf("%d of %d pixels differ by more than %d, at most %d in a tile by more than %d", m.bad, m.total, goldenTol, m.tile, goldenTileTol)
 	if !m.ok {
 		writePNG(t, actual, got)
 		writePNG(t, diffFile, m.diff)
@@ -1032,22 +1032,40 @@ func TestMarkersAreSolidWhereTheyOverlap(t *testing.T) {
 	}
 }
 
-// A line in strips has the pixels of the same line in one path, but for how exactly the GPU rasterises the
-// two (see fillStrips). Where two strips meet there is no gap and nothing is covered twice.
+// Lines and fills in strips have the pixels of the same shape in one path, but for how exactly the GPU
+// rasterises the two (see fillStrips). Where two strips meet there is no gap and nothing is covered twice.
 func TestStripsDrawLikeOnePath(t *testing.T) {
-	for _, typ := range []Type{Line, StepLine} {
+	for _, typ := range []Type{Line, StepLine, Area, Baseline} {
 		for _, z := range append([]zoom{{1, 2}, {1.5, 40}, {2, 0.95}}, zooms...) {
 			t.Run(fmt.Sprintf("%s %v", typ.ID(), z), func(t *testing.T) {
 				c := goldenChart(goldenCase{Type: typ, Theme: Dark})
 				var ops op.Ops
 				size := z.layout(t, c, &ops, goldenSize)
-				f := &c.last
+				f, b := &c.last, &c.batch
 				bands := solid(f.plot.Dy(), Dark.Accent)
+				level := float32(f.plot.Dy())
+				if typ == Baseline {
+					y, _ := f.baseline(&c.disp)
+					level = float32(y)
+				}
+				shapes, strips := b.pieces, func() { fillPieces(&ops, f, b.pieces, float32(seriesLineWidth*f.ratio), bands) }
+				if len(b.above) > 0 {
+					shapes, strips = nil, func() { fillToLevel(&ops, f, b.above, level, bands) }
+					for _, pts := range b.above {
+						shapes = append(shapes, append(slices.Clone(pts), f32.Pt(pts[len(pts)-1].X, level), f32.Pt(pts[0].X, level)))
+					}
+				}
 				var imgs [2]*image.RGBA
-				for i, fill := range []func(){
-					func() { fillPolygons(&ops, f, c.batch.pieces, bands) },
-					func() { fillPieces(&ops, f, c.batch.pieces, float32(seriesLineWidth*f.ratio), bands) },
-				} {
+				for i, fill := range []func(){strips, func() {
+					var p clip.Path
+					p.Begin(&ops)
+					for _, s := range shapes {
+						addPolygon(&p, s)
+					}
+					shape := clip.Outline{Path: p.End()}.Op()
+					defer clip.Rect(f.plot).Push(&ops).Pop()
+					paint.FillShape(&ops, Dark.Accent, shape)
+				}} {
 					ops.Reset()
 					paint.FillShape(&ops, Dark.Bg, clip.Rect{Max: size}.Op())
 					fill()
@@ -1056,10 +1074,10 @@ func TestStripsDrawLikeOnePath(t *testing.T) {
 				worst := 0
 				for y := range f.plot.Dy() {
 					for x := range f.plot.Dx() {
-						want, got := imgs[0].RGBAAt(x, y), imgs[1].RGBAAt(x, y)
+						got, want := imgs[0].RGBAAt(x, y), imgs[1].RGBAAt(x, y)
 						d := int(max(absDiff(got.R, want.R), absDiff(got.G, want.G), absDiff(got.B, want.B)))
 						if worst = max(worst, d); d > 24 {
-							t.Fatalf("pixel (%d,%d), %d from a strip's edge, is %v, in one path %v", x, y, (x+stripWidth/2)%stripWidth-stripWidth/2, got, want)
+							t.Fatalf("pixel (%d,%d), %d right of its strip's edge, is %v, in one path %v", x, y, x%stripWidth, got, want)
 						}
 					}
 				}

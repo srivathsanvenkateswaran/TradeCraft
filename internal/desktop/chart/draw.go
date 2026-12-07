@@ -31,7 +31,7 @@ type batch struct {
 	hist                           []rect        // a histogram's columns, before histogram cuts them
 	line, outline                  []f32.Point   // see drawLine: the points of the line, and of its pieces
 	pieces, downPieces             [][]f32.Point // and those pieces, which are in outline
-	above, below                   [][]f32.Point // the fills, also in outline; Area has only the first
+	above, below                   [][]f32.Point // what the fills reach up and down to; Area has only the first
 	yang, yin                      [][]f32.Point // see kagiRuns, parts of line
 	corners                        [][4]dash.Pt  // see kagiCorner
 	markers                        []f32.Point   // where the dots of LineMarkers are

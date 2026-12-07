@@ -531,25 +531,21 @@ func TestKagiCorner(t *testing.T) {
 	}
 }
 
-// A gradient's bands share one path, however many there are. A band outside the shape draws
-// nothing.
+// A gradient's bands share one path in each strip, however many there are.
 func TestBandsShareThePath(t *testing.T) {
 	c, _ := typeChart(Area, fixtureBars(t, 5000))
 	f := frameAt(t, c, 0.5, 8, 2)
 	pts := linePoints(nil, f, &c.disp, false)
 	size := func(bands []theme.Band) int {
 		var ops op.Ops
-		fillPolygons(&ops, f, [][]f32.Point{pts}, bands)
+		fillToLevel(&ops, f, [][]f32.Point{pts}, float32(f.plot.Dy()), bands)
 		return len(opsData(&ops))
 	}
-	h := f.plot.Dy()
+	h, strips := f.plot.Dy(), f.plot.Dx()/stripWidth+1
 	one := size(theme.GradientBands(nil, 0, float64(h), Dark.Up, Dark.Up, Dark.Bg, 0, h))
 	bands := theme.GradientBands(nil, 0, float64(h), Dark.AreaTop, Dark.AreaBottom, Dark.Bg, 0, h)
-	if many := size(bands); len(bands) < 4 || one < 20000 || many > one+len(bands)*60 {
+	if many := size(bands); len(bands) < 4 || one < 20000 || many > one+strips*len(bands)*60 {
 		t.Errorf("%d bytes with one band, %d with %d", one, many, len(bands))
-	}
-	if got := size(append(bands, theme.Band{From: 5 * h, To: 6 * h})); got != size(bands) {
-		t.Errorf("a band below the shape draws something: %d bytes, %d without it", got, size(bands))
 	}
 }
 

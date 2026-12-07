@@ -396,7 +396,10 @@ func TestFillStrips(t *testing.T) {
 	} {
 		var ops op.Ops
 		var got, want []int
-		fillStrips(&ops, f, len(tc.shapes), tc.reach, func(i int) (x0, x1 float32) { return tc.shapes[i][0], tc.shapes[i][1] }, func(p *clip.Path, i int) {
+		fillStrips(&ops, f, len(tc.shapes), tc.reach, func(i int) (x0, x1 float32) { return tc.shapes[i][0], tc.shapes[i][1] }, func(p *clip.Path, i int, left, right float32) {
+			if s := tc.shapes[i]; s[0] >= right || s[1] <= left || int(left)%w != 0 || right <= left {
+				t.Errorf("%s: shape %d is in the strip from %v to %v", tc.name, i, left, right)
+			}
 			if p.Pos() == (f32.Point{}) { // the first of a path
 				got = append(got, -1)
 			}

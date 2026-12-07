@@ -70,10 +70,7 @@ func (c *Chart) drawLine(ops *op.Ops, f *frame) {
 		stroke(&b.pieces, pts)
 		switch d.typ {
 		case Area:
-			n := len(b.outline)
-			b.outline = append(b.outline, pts...)
-			b.outline = append(b.outline, f32.Pt(pts[len(pts)-1].X, float32(h)), f32.Pt(pts[0].X, float32(h)))
-			b.above = append(b.above, b.outline[n:])
+			b.above = append(b.above, pts)
 		case Baseline:
 			b.splitAtBase(pts, float32(base))
 		}
@@ -89,13 +86,13 @@ func (c *Chart) drawLine(ops *op.Ops, f *frame) {
 		fillQuads(ops, f, b.corners, float32(width), th.Up)
 	case Area:
 		b.bands = theme.GradientBands(b.bands, 0, float64(h), th.AreaTop, th.AreaBottom, th.Bg, 0, h)
-		fillPolygons(ops, f, b.above, b.bands)
+		fillToLevel(ops, f, b.above, float32(h), b.bands)
 		fill(b.pieces, solid(h, th.Accent))
 	case Baseline:
 		b.bands = theme.GradientBands(b.bands, 0, base, th.BaseTopFill1, th.BaseTopFill2, th.Bg, 0, baseRow)
 		b.bands = theme.GradientBands(b.bands, base, float64(h), th.BaseBotFill1, th.BaseBotFill2, th.Bg, baseRow, h)
-		fillPolygons(ops, f, b.above, b.bands)
-		fillPolygons(ops, f, b.below, b.bands)
+		fillToLevel(ops, f, b.above, float32(base), b.bands)
+		fillToLevel(ops, f, b.below, float32(base), b.bands)
 		fill(b.pieces, []theme.Band{{To: baseRow, First: th.Up, Last: th.Up}, {From: baseRow, To: h, First: th.Down, Last: th.Down}})
 	default:
 		fill(b.pieces, solid(h, th.Accent))
@@ -210,7 +207,7 @@ func (c *Chart) drawMarkers(ops *op.Ops, f *frame) {
 	}
 	fillStrips(ops, f, len(b.markers), 0,
 		func(i int) (x0, x1 float32) { return b.markers[i].X - r, b.markers[i].X + r },
-		func(p *clip.Path, i int) { circle(p, b.markers[i], r) },
+		func(p *clip.Path, i int, _, _ float32) { circle(p, b.markers[i], r) },
 		solid(f.plot.Dy(), c.Theme.Accent))
 }
 
@@ -240,7 +237,7 @@ func ellipse(p *clip.Path, centre, radii f32.Point) {
 }
 
 // splitAtBase appends the polygons between a line and baseY to b.above and b.below, with their points in
-// b.outline. Each starts and ends on the base, and the base closes it. Where the line crosses the base,
+// b.outline. Each starts and ends on the base, and the base closes it (see fillToLevel). Where the line crosses the base,
 // one ends and the next starts. Where it lies on the base there is none.
 func (b *batch) splitAtBase(pts []f32.Point, baseY float32) {
 	start := len(b.outline) // of the polygon that the line is at
@@ -292,10 +289,11 @@ func (b *batch) splitAtBase(pts []f32.Point, baseY float32) {
 // colour below it. Contours of one piece keep what is added up, and where, small.
 //
 // On the inner side of a bend two pieces overlap. Shapes in one path otherwise never do in this
-// package. The pieces of one opaque line are the exception, and it depends on how Gio v0.10.3
-// fills: they all go round the same way, the stencil adds up what they cover, and the shader
-// (cover.frag) clamps the sum to 1. Where two edges share a pixel the sum can be a little high, as it
-// can with clip.Stroke. TestLinesAreSolidInBends fails if another version of Gio fills differently.
+// package. The pieces of one opaque line are the exception, and so are its dots (see drawMarkers). It
+// depends on how Gio v0.10.3 fills: they all go round the same way, the stencil adds up what they cover,
+// and the shader (cover.frag) clamps the sum to 1. Where two edges share a pixel the sum can be a little
+// high, as it can with clip.Stroke. TestLinesAreSolidInBends and TestMarkersAreSolidWhereTheyOverlap fail
+// if another version of Gio fills differently.
 func strokePieces(dst [][]f32.Point, buf, pts []f32.Point, width float32) ([][]f32.Point, []f32.Point) {
 	half := float64(width) / 2
 	// The joins are cut into straight lines that stay within 0.05 px of the arc.

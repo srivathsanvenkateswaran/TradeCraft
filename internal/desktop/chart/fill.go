@@ -4,6 +4,7 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"sort"
 
 	"gioui.org/f32"
 	"gioui.org/op"
@@ -43,42 +44,22 @@ func (c *Chart) fillRects(ops *op.Ops, rs []rect, col color.NRGBA) {
 	paint.FillShape(ops, col, clip.Outline{Path: p.End()}.Op())
 }
 
-// fillPolygons paints closed polygons as one path, with each band's colours in its own rows. Gio
-// rasterises the path once, and each band only adds a rectangle that is filled from the result.
-func fillPolygons(ops *op.Ops, f *frame, polys [][]f32.Point, bands []theme.Band) {
-	lo, hi := float32(math.Inf(1)), float32(math.Inf(-1))
-	var p clip.Path
-	p.Begin(ops)
-	for _, poly := range polys {
-		for _, pt := range poly {
-			lo, hi = min(lo, pt.Y), max(hi, pt.Y)
-		}
-		addPolygon(&p, poly)
-	}
-	shape := clip.Outline{Path: p.End()}.Op()
-	if !(lo < hi) {
-		return
-	}
-	defer shape.Push(ops).Pop()
-	for _, b := range bands {
-		if b.From < b.To && float32(b.To) > lo && float32(b.From) < hi {
-			paintBand(ops, 0, f.plot.Dx(), b)
-		}
-	}
-}
-
 // stripWidth is how many device pixel columns a path of fillStrips covers.
 const stripWidth = 128
 
 // fillStrips paints n shapes that go from left to right in paths of stripWidth columns each, with each
-// band's colour in its own rows. Shape i covers the columns across(i), and add adds it to a path. It can
-// start up to reach pixels left of an earlier one.
+// band's colours in its own rows. Shape i covers the columns across(i), and can start up to reach pixels
+// left of an earlier one. add adds what there is of it between the columns left and right to a path. It may
+// add more, up to all of the shape.
 //
 // Gio rasterises every path into a texture as large as the path's bounds. A line from one side of the plot
 // to the other has the bounds of nearly all of it, but the part of it in a strip is only as tall as the
-// prices move there. The pixels are the same as with one path: a strip is cut at whole columns, and a
-// shape on an edge is in the paths on both sides of it.
-func fillStrips(ops *op.Ops, f *frame, n int, reach float32, across func(i int) (x0, x1 float32), add func(p *clip.Path, i int), bands []theme.Band) {
+// prices move there. Gio packs the textures of a frame into one, and that works best when all are about as
+// wide: next to one as wide as the plot much of it stays empty, and its size changes from frame to frame.
+//
+// The pixels are the same as with one path. A strip is cut at whole columns, and a shape on an edge is in
+// the paths on both sides of it. A band only adds a rectangle that is filled from the texture.
+func fillStrips(ops *op.Ops, f *frame, n int, reach float32, across func(i int) (x0, x1 float32), add func(p *clip.Path, i int, left, right float32), bands []theme.Band) {
 	from := 0       // the shapes before it end left of the strip
 	var p clip.Path // it is on the heap because of add, so there is one for all strips
 	for left := 0; left < f.plot.Dx(); left += stripWidth {
@@ -102,7 +83,7 @@ func fillStrips(ops *op.Ops, f *frame, n int, reach float32, across func(i int) 
 				p.Begin(ops)
 				empty = false
 			}
-			add(&p, i)
+			add(&p, i, float32(left), float32(right))
 		}
 		if empty {
 			continue
@@ -139,7 +120,28 @@ func fillPieces(ops *op.Ops, f *frame, pieces [][]f32.Point, width float32, band
 			x0, x1 = min(x0, pt.X), max(x1, pt.X)
 		}
 		return x0, x1
-	}, func(p *clip.Path, i int) { addPolygon(p, pieces[i]) }, bands)
+	}, func(p *clip.Path, i int, _, _ float32) { addPolygon(p, pieces[i]) }, bands)
+}
+
+// fillToLevel paints what is between each of lines and the row y. Their points go from left to right, as
+// the lines do.
+func fillToLevel(ops *op.Ops, f *frame, lines [][]f32.Point, y float32, bands []theme.Band) {
+	fillStrips(ops, f, len(lines), 0, func(i int) (x0, x1 float32) {
+		return lines[i][0].X, lines[i][len(lines[i])-1].X
+	}, func(p *clip.Path, i int, left, right float32) {
+		// From the last point that isn't right of the strip's left edge to the first that isn't left of its
+		// right edge.
+		pts := lines[i]
+		a := sort.Search(len(pts), func(k int) bool { return pts[k].X > left })
+		b := sort.Search(len(pts), func(k int) bool { return pts[k].X >= right })
+		pts = pts[max(0, a-1):min(b+1, len(pts))]
+		p.MoveTo(f32.Pt(pts[0].X, y))
+		for _, pt := range pts {
+			p.LineTo(pt)
+		}
+		p.LineTo(f32.Pt(pts[len(pts)-1].X, y))
+		p.Close()
+	}, bands)
 }
 
 // fillQuads paints quads (see dash.Quad) in one colour. They must not overlap, and go from left to right
@@ -148,7 +150,7 @@ func fillQuads(ops *op.Ops, f *frame, qs [][4]dash.Pt, reach float32, col color.
 	fillStrips(ops, f, len(qs), reach, func(i int) (x0, x1 float32) {
 		q := &qs[i]
 		return float32(min(q[0].X, q[1].X, q[2].X, q[3].X)), float32(max(q[0].X, q[1].X, q[2].X, q[3].X))
-	}, func(p *clip.Path, i int) {
+	}, func(p *clip.Path, i int, _, _ float32) {
 		var pts [4]f32.Point
 		for k, pt := range qs[i] {
 			pts[k] = f32.Pt(float32(pt.X), float32(pt.Y))
