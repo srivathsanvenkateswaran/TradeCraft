@@ -351,6 +351,113 @@ func TestAGapReloadsTheSeries(t *testing.T) {
 	}
 }
 
+// A socket that drops and opens again in a later bar: the feed's poll after the open gives the bar that was
+// forming at the drop its close, and the bars missed meanwhile, without loading the chart again.
+func TestAReconnectGivesTheBarBeforeLastItsClose(t *testing.T) {
+	const hour = int64(3600)
+	for _, missed := range []int64{0, 3} { // bars that opened and closed while the socket was down
+		ts, f := liveShell(t, "", openBars)
+		T := lastBar(ts).Time
+		calls := len(ts.data.calls())
+		stale := moved(lastBar(ts), 111) // the last tick before the drop
+		f.tick(stale)
+		ts.w.Frame()
+
+		f.out(live.Update{State: live.Connecting})
+		f.out(live.Update{State: live.Streaming})
+		// What the feed's poll brings, as its Candles(…, 5) returns it: the last five bars, the last forming.
+		var polled []series.Candle
+		for k := missed - 3; k <= missed+1; k++ {
+			p := 140 + float64(k)
+			polled = append(polled, series.Candle{Time: T + k*hour, Open: p, High: p + 2, Low: p - 2, Close: p + 1, Volume: 5})
+		}
+		f.out(live.Update{Bars: polled, State: live.Streaming, Poll: true})
+		next := moved(polled[4], 150.5)
+		f.tick(next)
+		ts.w.Frame()
+
+		if ts.live.reloads.Pending() != "" || !ts.live.reloaded.IsZero() || len(ts.data.calls()) != calls {
+			t.Fatalf("%d bars missed: the chart was loaded again", missed)
+		}
+		d := ts.chart.Data().Bars
+		if got, want := d[len(d)-int(missed)-2:], append(slices.Clone(polled[3-missed:4]), next); !slices.Equal(got, want) {
+			t.Fatalf("%d bars missed: the last bars are %+v, want %+v", missed, got, want)
+		}
+	}
+}
+
+// A window that draws no frames, minimized, while a socket ticks: what waits for the next frame is one
+// update per bar, not one per tick, and that frame draws the last price.
+func TestTicksWithoutFramesKeepOneUpdatePerBar(t *testing.T) {
+	ts, f := liveShell(t, "", openBars)
+	n := len(ts.chart.Data().Bars)
+	b := lastBar(ts)
+	next := b
+	next.Time += 3600
+	var last series.Candle
+	for i := range 200_000 {
+		bar := b
+		if i >= 100_000 {
+			bar = next
+		}
+		last = moved(bar, 100+float64(i%97))
+		f.tick(last)
+		if i == 150_000 { // a poll isn't merged with a tick, nor a tick with it
+			f.out(live.Update{Bars: []series.Candle{last}, State: live.Streaming, Poll: true})
+		}
+	}
+	ts.live.mu.Lock()
+	queued := len(ts.live.queue)
+	ts.live.mu.Unlock()
+	if queued != 4 {
+		t.Fatalf("%d updates wait after 200,000 ticks on two bars and a poll, want 4", queued)
+	}
+	if got := wakes(ts); got != 1 {
+		t.Fatalf("the ticks asked for %d frames", got)
+	}
+	ts.w.Frame()
+	if got := lastBar(ts); got != last || len(ts.chart.Data().Bars) != n+1 {
+		t.Fatalf("the last bar is %+v of %d, want %+v of %d", got, len(ts.chart.Data().Bars), last, n+1)
+	}
+}
+
+// While the reload that bars found missing keeps failing, the ticks that came after the gap wait in
+// missing, one per bar, however many come; the reload that works draws the last.
+func TestMissingKeepsOneUpdatePerBar(t *testing.T) {
+	ts, f := liveShell(t, "", openBars)
+	T := lastBar(ts).Time
+	ts.data.mu.Lock()
+	ts.data.err = errors.New("offline")
+	ts.data.mu.Unlock()
+	after := series.Candle{Time: T + 5*3600, Open: 120, High: 120, Low: 120, Close: 120}
+	var last series.Candle
+	for i := range 200_000 {
+		last = moved(after, 120+float64(i%97))
+		f.tick(last)
+		if i%200 == 199 { // a frame every 200 ticks
+			ts.w.Frame()
+			if i == 199 {
+				waitForReload(t, ts) // the first reload fails
+			}
+		}
+	}
+	if len(ts.live.missing) != 1 {
+		t.Fatalf("missing holds %d updates after 200,000 ticks of one bar", len(ts.live.missing))
+	}
+	if lastBar(ts).Time != T {
+		t.Fatal("a bar after the gap was drawn")
+	}
+	ts.data.mu.Lock()
+	ts.data.err = nil
+	ts.data.mu.Unlock()
+	ts.data.setBars(testBars(500, time.Unix(T+5*3600, 0)))
+	ts.w.Advance(reloadEvery)
+	waitForReload(t, ts)
+	if lastBar(ts) != last {
+		t.Fatalf("the last bar is %+v, want the last tick %+v", lastBar(ts), last)
+	}
+}
+
 // A poll whose oldest bar is after the chart's last one has missed bars too.
 func TestGap(t *testing.T) {
 	hour := series.MustParseTf("1h")
@@ -360,7 +467,7 @@ func TestGap(t *testing.T) {
 	bar := func(t int64) series.Candle { return series.Candle{Time: t} }
 	sock := func(t int64) live.Update { return live.Update{Bars: []series.Candle{bar(t)}, State: live.Streaming} }
 	poll := func(ts ...int64) live.Update {
-		u := live.Update{State: live.Polling}
+		u := live.Update{State: live.Polling, Poll: true}
 		for _, t := range ts {
 			u.Bars = append(u.Bars, bar(t))
 		}
@@ -370,6 +477,8 @@ func TestGap(t *testing.T) {
 	const T = 1_700_000_000
 	brokenFirst := poll(T, T+3600)
 	brokenFirst.Bars[0].Close = math.NaN()
+	reopened := poll(T-3600, T, T+3600, T+7200, T+10800) // the poll after a socket opens
+	reopened.State = live.Streaming
 	for _, tc := range []struct {
 		name string
 		u    live.Update
@@ -386,13 +495,14 @@ func TestGap(t *testing.T) {
 		{"a poll that reaches back", poll(T-7200, T-3600, T, T+3600, T+7200), hour, false},
 		{"a poll from the next bar on", poll(T+3600, T+7200), hour, true},
 		{"a poll that reaches back with a broken first bar", brokenFirst, hour, false},
+		{"the poll after a socket opened, over bars the socket missed", reopened, hour, false},
 	} {
 		last := int64(T)
 		if tc.tf == month {
 			last = jan
 		}
 		kept, _ := cleanBars(slices.Clone(tc.u.Bars))
-		if got := gap(tc.u.State, tc.u.Bars[0].Time, kept, last, tc.tf); got != tc.want {
+		if got := gap(tc.u.Poll, tc.u.Bars[0].Time, kept, last, tc.tf); got != tc.want {
 			t.Errorf("%s: gap is %v", tc.name, got)
 		}
 	}
@@ -469,38 +579,62 @@ func TestPriceOfTheChartsSymbol(t *testing.T) {
 }
 
 // The data sources' dot turns Up when the socket streams, and when a poll brings its first bars.
-func TestAFeedTurnsTheDotUp(t *testing.T) {
+// The dot is the data sources' answer, asked again at each change of the feed's state. Only the first
+// poll after the feed started polling turns a red dot green on its own; an open socket doesn't.
+func TestTheDotFollowsTheFeed(t *testing.T) {
 	ts, f := liveShell(t, "", openBars)
 	set := func(st sourceStatus) { ts.header.sources, ts.header.hasSource = st, true }
-	down := func() { set(sourceStatus{sourcesDown, "down"}) }
-	down()
-	f.out(live.Update{State: live.Connecting})
-	ts.w.Frame()
-	if ts.header.status().level != sourcesDown {
+	level := func() sourceLevel { return ts.header.status().level }
+	// change sends u and checks whether it started a check of the sources, then shows its answer.
+	change := func(u live.Update, check bool) {
+		t.Helper()
+		gate := make(chan struct{}) // holds the check, so that it is seen under way
+		ts.data.mu.Lock()
+		ts.data.sourcesGate = gate
+		ts.data.mu.Unlock()
+		f.out(u)
+		ts.w.Frame()
+		if started := ts.header.checks.Pending() != ""; started != check {
+			t.Fatalf("%v: a check started: %v, want %v", u.State, started, check)
+		}
+		close(gate)
+		waitForSources(t, ts)
+	}
+	ts.data.setSources(nil, errors.New("offline"))
+	set(sourceStatus{sourcesDown, "down"})
+	change(live.Update{State: live.Connecting}, false) // the feed's first state: the load has just asked
+	if level() != sourcesDown {
 		t.Fatal("Connecting turned the dot Up")
 	}
-	f.out(live.Update{State: live.Streaming})
-	ts.w.Frame()
-	if ts.header.status().level != sourcesOK {
-		t.Fatal("Streaming didn't turn the dot Up")
+	change(live.Update{State: live.Streaming}, true)
+	if level() != sourcesDown {
+		t.Fatal("Streaming turned the dot Up")
 	}
-	down()
-	f.out(live.Update{State: live.Polling})
-	ts.w.Frame()
-	if ts.header.status().level != sourcesDown {
+	change(live.Update{State: live.Streaming, Bars: []series.Candle{moved(lastBar(ts), 150)}}, false)
+	change(live.Update{State: live.Polling}, true)
+	if level() != sourcesDown {
 		t.Fatal("Polling without bars turned the dot Up")
 	}
-	f.out(live.Update{State: live.Polling, Bars: []series.Candle{lastBar(ts)}})
-	ts.w.Frame()
-	if ts.header.status().level != sourcesOK {
+	change(live.Update{State: live.Polling, Poll: true, Bars: []series.Candle{lastBar(ts)}}, false)
+	if level() != sourcesOK {
 		t.Fatal("the first poll didn't turn the dot Up")
 	}
-	// Sources that fail stay so: the feed working doesn't say they don't.
-	set(sourceStatus{sourcesFailing, "failing"})
-	f.out(live.Update{State: live.Streaming})
-	ts.w.Frame()
-	if ts.header.status().level != sourcesFailing {
-		t.Fatal("Streaming hid failing sources")
+	set(sourceStatus{sourcesDown, "down"})
+	change(live.Update{State: live.Polling, Poll: true, Bars: []series.Candle{moved(lastBar(ts), 160)}}, false)
+	if level() != sourcesDown {
+		t.Fatal("a second poll turned the dot Up")
+	}
+
+	// A check's answer is what the dot shows, and Failing stays when a poll brings bars.
+	ts.data.setSources(map[string]Source{"binance": {OK: true}, "yahoo": {Error: "timeout"}}, nil)
+	change(live.Update{State: live.Connecting}, true)
+	if level() != sourcesFailing {
+		t.Fatalf("the dot is %v after a check that found a source failing", level())
+	}
+	change(live.Update{State: live.Polling}, true)
+	change(live.Update{State: live.Polling, Poll: true, Bars: []series.Candle{moved(lastBar(ts), 170)}}, false)
+	if level() != sourcesFailing {
+		t.Fatal("a poll hid failing sources")
 	}
 }
 

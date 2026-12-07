@@ -40,6 +40,7 @@ type liveChart struct {
 	// while nothing waits.
 	held time.Time
 	// missing is what came after bars were found missing, kept until a reload brings what is before it.
+	// Like queue, it keeps one socket update per bar time (addUpdate).
 	missing  []live.Update
 	reloads  loader.Loader[*loaded]
 	reloaded time.Time // when the last reload started
@@ -67,7 +68,7 @@ func (s *Shell) startFeed(d *chart.Data) {
 		}
 		// One frame takes everything that came before it: a queue that wasn't empty has asked for it.
 		wake := len(l.queue) == 0
-		l.queue = append(l.queue, u)
+		l.queue = addUpdate(l.queue, u)
 		l.mu.Unlock()
 		if wake {
 			s.cfg.Wake()
@@ -76,6 +77,20 @@ func (s *Shell) startFeed(d *chart.Data) {
 	if f := s.cfg.Data.Live(d.Symbol, d.Provider, d.Tf, out); f != nil {
 		l.feed = f
 	}
+}
+
+// addUpdate appends u to us, or puts it in place of the last one when both are a socket's bar of the same
+// time in the same state: only the latest price of a bar counts. So a window that draws no frames (one
+// that is minimized) keeps one update per bar however many ticks come, and not one per tick.
+func addUpdate(us []live.Update, u live.Update) []live.Update {
+	if n := len(us); n > 0 {
+		last := us[n-1]
+		if !u.Poll && !last.Poll && last.State == u.State && len(last.Bars) == 1 && len(u.Bars) == 1 && last.Bars[0].Time == u.Bars[0].Time {
+			us[n-1] = u
+			return us
+		}
+	}
+	return append(us, u)
 }
 
 // stopFeed stops the chart's feed and forgets what it brought. A new load or Close calls it. Stop is called
@@ -133,8 +148,8 @@ func (s *Shell) applyLive(gtx layout.Context) {
 func rebuiltOnUpdate(t chart.Type) bool { return t.PriceOnly() || t == chart.RangeBars }
 
 // liveBars applies updates in the order they came. A socket bar more than a timeframe after the chart's
-// last bar (two below a minute, where a second without trades has no bar), or a poll whose oldest bar
-// is after it, means bars are missing: that update and those after it wait in missing, and the chart is
+// last bar (two below a minute, where a second without trades has no bar), or a poll (the feed's polls,
+// and the one after a socket opens) whose oldest bar is after it, means bars are missing: that update and those after it wait in missing, and the chart is
 // loaded again (reload). The rest are given to the chart, the last bar for each time, oldest first,
 // leaving out those the chart has already: a quiet market's polls draw nothing.
 func (s *Shell) liveBars(gtx layout.Context, updates []live.Update) {
@@ -155,12 +170,12 @@ func (s *Shell) liveBars(gtx layout.Context, updates []live.Update) {
 			continue
 		}
 		missing := len(l.missing) > 0
-		if !missing && tfErr == nil && gap(u.State, u.Bars[0].Time, kept, last, tf) {
+		if !missing && tfErr == nil && gap(u.Poll, u.Bars[0].Time, kept, last, tf) {
 			logf("%s on %s: bars are missing after %s UTC, loading the chart again", d.Symbol, d.Tf, time.Unix(last, 0).UTC().Format(time.DateTime))
 			missing = true
 		}
 		if missing {
-			l.missing = append(l.missing, u)
+			l.missing = addUpdate(l.missing, u)
 			continue
 		}
 		bars = append(bars, kept...)
@@ -190,8 +205,9 @@ func (s *Shell) liveBars(gtx layout.Context, updates []live.Update) {
 
 // gap is whether an update with bars kept (those with a price) comes after bars that are missing from a
 // chart whose last bar opened at last. oldest is the time of the update's first bar, with a price or not.
-func gap(state live.State, oldest int64, kept []series.Candle, last int64, tf series.TF) bool {
-	if state == live.Polling {
+// poll is whether the bars are a poll's rather than a socket message's.
+func gap(poll bool, oldest int64, kept []series.Candle, last int64, tf series.TF) bool {
+	if poll {
 		return oldest > last // a poll has the last five bars, which reach back to the chart's
 	}
 	next := last + tf.Seconds
@@ -209,21 +225,25 @@ func gap(state live.State, oldest int64, kept []series.Candle, last int64, tf se
 	return false
 }
 
-// liveState logs each change of the feed's state, and turns the status dot Up when the feed streams or
-// brings its first poll, unless it says some sources are failing: that comes from Data.Sources, which
-// a working feed doesn't contradict.
+// liveState logs each change of the feed's state. After the first, which comes just after the load has
+// asked, it asks the data sources how they are again: the feed's state changes when the connection does.
+// It turns the status dot Up when the first poll since the feed started polling brings bars: a poll goes
+// through the sources the check asks about. A check's Failing stays, since one source working doesn't
+// say the others do, and a check that ends later has the last word (takeSources). An open socket doesn't
+// turn the dot Up: Binance's stream says nothing of the other sources.
 func (s *Shell) liveState(u live.Update) {
 	l := &s.live
 	if !l.stateSeen || u.State != l.state {
 		if d := s.chart.Data(); d != nil {
 			logf("%s on %s: %v", d.Symbol, d.Tf, u.State)
 		}
+		if l.stateSeen {
+			s.checkSources()
+		}
 		l.state, l.stateSeen, l.pollUp = u.State, true, u.State == live.Polling
 	}
-	if u.State == live.Streaming && len(u.Bars) == 0 || l.pollUp && len(u.Bars) > 0 {
+	if l.pollUp && len(u.Bars) > 0 {
 		l.pollUp = false
-		// A check's Failing stays: the feed's source working doesn't say the others do. A check that
-		// ends later has the last word (takeSources).
 		h := &s.header
 		if lv := h.status().level; lv == sourcesDown || lv == sourcesUnknown {
 			h.sources, h.hasSource = sourceStatus{sourcesOK, "All data sources responding"}, true
