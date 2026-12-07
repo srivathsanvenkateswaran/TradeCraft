@@ -53,7 +53,14 @@ const (
 // cell draws the content of a cell. It has at most the column's width less the padding and the row's height,
 // and is put at the column's left or right, in the middle of the row.
 func (t *Table) Layout(gtx layout.Context, th *Theme, n int, cell func(gtx layout.Context, row, col int, st RowState) layout.Dimensions) layout.Dimensions {
-	t.updateTitles(gtx)
+	// As in List's layout: a click found here is heard of in the next frame.
+	if was := len(t.sortClicks); gtx.Enabled() {
+		if t.updateTitles(gtx); len(t.sortClicks) > was {
+			gtx.Execute(op.InvalidateCmd{})
+		}
+	} else {
+		t.updateTitles(gtx)
+	}
 	t.columns(gtx, gtx.Constraints.Max.X)
 	head := 0
 	if t.Header {
@@ -82,9 +89,12 @@ func (t *Table) Layout(gtx layout.Context, th *Theme, n int, cell func(gtx layou
 }
 
 // SortClicked is the column whose title was clicked, once for each click. A column without a title has none.
+// As Clicked, it may be asked with a context without events for a table that is laid out with them.
 func (t *Table) SortClicked(gtx layout.Context) (col int, ok bool) {
 	t.sortable = true
-	t.updateTitles(gtx)
+	if gtx.Enabled() {
+		t.updateTitles(gtx)
+	}
 	if len(t.sortClicks) == 0 {
 		return -1, false
 	}

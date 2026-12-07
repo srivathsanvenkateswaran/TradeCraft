@@ -927,3 +927,59 @@ func TestGalleryTableKeepsItsSelection(t *testing.T) {
 		}
 	}
 }
+
+// A list in a dialog is laid out with events while the window's content has none. What asks Clicked and
+// SortClicked there, as symbol search does for its results, hears of the clicks that Layout found, in
+// the frame after them.
+func TestListInADialogIsAskedWithoutEvents(t *testing.T) {
+	tab := &Table{SortBy: -1, Header: true, Cols: []Col{{Title: "Symbol"}, {Title: "Last", Width: 80, Right: true}}, List: List{Selected: -1}}
+	var clicked, sorted []int
+	open := false
+	w, h, th := dialogWindow(t, image.Pt(800, 600), 1, func(gtx layout.Context, th *Theme) {
+		if open && gtx.Enabled() {
+			t.Fatal("the window's content has events under the dialog")
+		}
+		for {
+			i, ok := tab.Clicked(gtx)
+			if !ok {
+				break
+			}
+			clicked = append(clicked, i)
+		}
+		for {
+			c, ok := tab.SortClicked(gtx)
+			if !ok {
+				break
+			}
+			sorted = append(sorted, c)
+		}
+	})
+	d := &Dialog{Title: "Symbols", Fitted: true, Body: func(gtx layout.Context) layout.Dimensions {
+		return tab.Layout(gtx, th, 5, func(gtx layout.Context, row, col int, _ RowState) layout.Dimensions {
+			return th.Label(gtx, fmt.Sprintf("%c%d", 'a'+col, row), Small, th.Text)
+		})
+	}}
+	d.Open(h)
+	open = true
+	w.Frame()
+	w.Frame()
+	row, ok := w.Find("a2")
+	if !ok {
+		t.Fatal("the dialog has no row a2")
+	}
+	w.Move(float32(row.Min.X+2), float32(row.Min.Y+2))
+	w.Frame()
+	if tab.Hovered() != 2 {
+		t.Errorf("row %d is hovered after a frame without events for Clicked, want 2", tab.Hovered())
+	}
+	w.Click(float32(row.Min.X+2), float32(row.Min.Y+2))
+	if !slices.Equal(clicked, []int{2}) {
+		t.Errorf("a click on row 2 was heard as %v", clicked)
+	}
+	title, _ := w.FindButton("Last")
+	w.Click(float32(title.Min.X+title.Dx()/2), float32(title.Min.Y+title.Dy()/2))
+	if !slices.Equal(sorted, []int{1}) || !slices.Equal(clicked, []int{2}) {
+		t.Errorf("a click on a title was heard as %v, with the rows %v", sorted, clicked)
+	}
+	asleep(t, w, "after the clicks")
+}

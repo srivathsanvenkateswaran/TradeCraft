@@ -103,8 +103,15 @@ func (l *List) Layout(gtx layout.Context, th *Theme, n int, row func(gtx layout.
 
 // Clicked is the row that was clicked, once for each click. It is a row of the last frame, so ask for it
 // before changing what the rows are.
+//
+// It may be asked with a context without events, such as the window's content's while a dialog is open,
+// for a list that is laid out with events, as one in a dialog is: the clicks that Layout found are
+// returned, and the list keeps what it knows of the pointer. A list that is laid out without events
+// forgets its clicks.
 func (l *List) Clicked(gtx layout.Context) (int, bool) {
-	l.update(gtx)
+	if gtx.Enabled() {
+		l.update(gtx)
+	}
 	if len(l.clicks) == 0 {
 		return -1, false
 	}
@@ -244,7 +251,15 @@ func (l *List) layout(
 	for len(l.slots) < view/rowPx+2 {
 		l.slots = append(l.slots, &rowSlot{row: -1})
 	}
-	l.update(gtx)
+	// A click that is found here wasn't there for a Clicked before this Layout: that of a caller who asks
+	// with a context without events. It hears of it in the next frame.
+	if was := len(l.clicks); gtx.Enabled() {
+		if l.update(gtx); len(l.clicks) > was {
+			gtx.Execute(op.InvalidateCmd{})
+		}
+	} else {
+		l.update(gtx)
+	}
 	kept := l.clicks[:0]
 	for _, i := range l.clicks {
 		if i < n {
