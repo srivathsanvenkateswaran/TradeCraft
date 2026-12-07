@@ -54,8 +54,8 @@ const stripWidth = 128
 //
 // Gio rasterises every path into a texture as large as the path's bounds. A line from one side of the plot
 // to the other has the bounds of nearly all of it, but the part of it in a strip is only as tall as the
-// prices move there. Gio packs the textures of a frame into one, and that works best when all are about as
-// wide: next to one as wide as the plot much of it stays empty, and its size changes from frame to frame.
+// prices move there. Gio packs the textures of a frame into one, and next to one as wide as the plot half
+// of it can stay empty. So the fills are cut into strips as well, though that makes them no smaller.
 //
 // The pixels are the same as with one path. A strip is cut at whole columns, and a shape on an edge is in
 // the paths on both sides of it. A band only adds a rectangle that is filled from the texture.
