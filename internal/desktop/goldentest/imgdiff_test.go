@@ -94,8 +94,8 @@ func TestMatchGolden(t *testing.T) {
 		{"a digit in the last corner", patch(image.Rect(995, 592, 1000, 600)), false},
 		{"16 pixels in one place", patch(image.Rect(100, 100, 104, 104)), true},
 		{"17 pixels in one place", patch(image.Rect(100, 100, 117, 101)), false},
-		{"many in one place, off by 4", off(4), true},
-		{"many in one place, off by 5", off(5), false},
+		{"many in one place, off by 3", off(3), true},
+		{"many in one place, off by 4", off(4), false},
 	} {
 		got := image.NewRGBA(size)
 		tc.change(got)

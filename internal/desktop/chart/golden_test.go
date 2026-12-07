@@ -921,7 +921,8 @@ func TestMarkersAreSolidWhereTheyOverlap(t *testing.T) {
 }
 
 // Lines and fills in strips have the pixels of the same shape in one path, but for how exactly the GPU
-// rasterises the two (see fillStrips). Where two strips meet there is no gap and nothing is covered twice.
+// rasterises the two (see fillStrips). Where two strips meet there is no gap. Nothing is painted twice
+// there either, which shows in the fills, as they are translucent.
 func TestStripsDrawLikeOnePath(t *testing.T) {
 	for _, typ := range []Type{Line, StepLine, Area, Baseline} {
 		for _, z := range append([]zoom{{1, 2}, {1.5, 40}, {2, 0.95}}, zooms...) {
@@ -931,28 +932,42 @@ func TestStripsDrawLikeOnePath(t *testing.T) {
 				size := z.layout(t, c, &ops, goldenSize)
 				f, b := &c.last, &c.batch
 				bands := solid(f.plot.Dy(), Dark.Accent)
-				level := float32(f.plot.Dy())
-				if typ == Baseline {
-					y, _ := f.baseline(&c.disp)
-					level = float32(y)
-				}
-				shapes, strips := b.pieces, func() { fillPieces(&ops, f, b.pieces, float32(seriesLineWidth*f.ratio), bands) }
-				if len(b.above) > 0 {
-					shapes, strips = nil, func() { fillToLevel(&ops, f, b.above, level, bands) }
-					for _, pts := range b.above {
-						shapes = append(shapes, append(slices.Clone(pts), f32.Pt(pts[len(pts)-1].X, level), f32.Pt(pts[0].X, level)))
+				paths := [][][]f32.Point{b.pieces} // the polygons of each path
+				strips := func() { fillPieces(&ops, f, b.pieces, float32(seriesLineWidth*f.ratio), bands) }
+				if typ == Area || typ == Baseline {
+					bands = b.bands
+					level := float32(f.plot.Dy())
+					if typ == Baseline {
+						y, _ := f.baseline(&c.disp)
+						level = float32(y)
+					}
+					paths = nil
+					for _, lines := range [][][]f32.Point{b.above, b.below} {
+						var polys [][]f32.Point
+						for _, pts := range lines {
+							polys = append(polys, append(slices.Clone(pts), f32.Pt(pts[len(pts)-1].X, level), f32.Pt(pts[0].X, level)))
+						}
+						paths = append(paths, polys)
+					}
+					strips = func() {
+						fillToLevel(&ops, f, b.above, level, bands)
+						fillToLevel(&ops, f, b.below, level, bands)
 					}
 				}
 				var imgs [2]*image.RGBA
 				for i, fill := range []func(){strips, func() {
-					var p clip.Path
-					p.Begin(&ops)
-					for _, s := range shapes {
-						addPolygon(&p, s)
+					for _, polys := range paths {
+						var p clip.Path
+						p.Begin(&ops)
+						for _, poly := range polys {
+							addPolygon(&p, poly)
+						}
+						shape := clip.Outline{Path: p.End()}.Op().Push(&ops)
+						for _, band := range bands {
+							paintBand(&ops, 0, f.plot.Dx(), band)
+						}
+						shape.Pop()
 					}
-					shape := clip.Outline{Path: p.End()}.Op()
-					defer clip.Rect(f.plot).Push(&ops).Pop()
-					paint.FillShape(&ops, Dark.Accent, shape)
 				}} {
 					ops.Reset()
 					paint.FillShape(&ops, Dark.Bg, clip.Rect{Max: size}.Op())
@@ -964,7 +979,7 @@ func TestStripsDrawLikeOnePath(t *testing.T) {
 					for x := range f.plot.Dx() {
 						got, want := imgs[0].RGBAAt(x, y), imgs[1].RGBAAt(x, y)
 						d := int(max(absDiff(got.R, want.R), absDiff(got.G, want.G), absDiff(got.B, want.B)))
-						if worst = max(worst, d); d > 24 {
+						if worst = max(worst, d); d > 8 {
 							t.Fatalf("pixel (%d,%d), %d right of its strip's edge, is %v, in one path %v", x, y, x%stripWidth, got, want)
 						}
 					}

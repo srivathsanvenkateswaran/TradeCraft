@@ -29,8 +29,9 @@ import (
 	"tradecraft/internal/desktop/chart/scale"
 )
 
-// idleWait is how long after the first chart frame -idle starts to measure. Go gives the memory that
-// loading took back to the system in that time.
+// idleWait is how long after the first chart frame -idle starts to measure. The app gives the memory that
+// loading took back by itself right after that frame (see leavesGarbage), so the wait isn't for that. It keeps
+// the CPU time of this and of the rest of the start out of the measurement.
 const idleWait = 20 * time.Second
 
 type diag struct {

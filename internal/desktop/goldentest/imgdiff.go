@@ -13,7 +13,7 @@ const (
 	goldenTol     = 2     // how far a channel may be off, of 255
 	goldenMaxBad  = 0.001 // the part of an image's pixels that may be off by more
 	goldenTile    = 32    // the side of a tile, in pixels
-	goldenTileTol = 4     // how far a channel may be off in a tile
+	goldenTileTol = 3     // how far a channel may be off in a tile
 	goldenTileBad = 16    // how many pixels of a tile may be off by more than that
 )
 
@@ -32,8 +32,8 @@ type goldenMatch struct {
 // wrong or missing label goes over although it is a small part of the image.
 //
 // The second has more tolerance. How Gio rasterises a path depends a little on where in its texture the
-// path is, and so on what else is drawn. That is off by 3 for up to 27 pixels of one label, and by more
-// than 4 for at most 5.
+// path is, and so on what else is drawn. That is off by 3 for up to 27 pixels of a tile, in a label or in the
+// plot, as for Kagi's line, and by more than 3 for at most 6.
 func matchGolden(want, got *image.RGBA) goldenMatch {
 	var m goldenMatch
 	m.bad, m.diff = Diff(want, got, goldenTol)
