@@ -12,6 +12,7 @@ import (
 	"gioui.org/op"
 
 	"tradecraft/internal/desktop/chart/scale"
+	"tradecraft/internal/desktop/theme"
 )
 
 // tagHeight is the height that the labels of the price axis are kept apart by, in dp. What is drawn
@@ -52,8 +53,11 @@ func (c *Chart) lastPrice(gtx layout.Context, f *frame) {
 // countdown is the time until the last bar closes, for the row under the last price. There is none
 // when the bar has closed, and when the chart doesn't show the last bar's price: it is scrolled back,
 // or the price is above or below the plot. With the types that are rebuilt it is the raw bar's close
-// that counts.
+// that counts. Kagi and point & figure never have one, as on TradingView.
 func (c *Chart) countdown(f *frame) (string, bool) {
+	if c.disp.typ == Kagi || c.disp.typ == PointFigure {
+		return "", false
+	}
 	i := len(c.disp.bars) - 1
 	if i < 0 || f.tagIdx != i || !f.labelShows(f.ps.Y(c.disp.bars[i].Close), f.countdownHeight()) {
 		return "", false
@@ -64,6 +68,13 @@ func (c *Chart) countdown(f *frame) (string, bool) {
 // countdownSize is the text that a countdown is measured as. It only changes with the countdown's
 // form, so that the label and the axis keep their width while the seconds tick.
 func countdownSize(s string) string { return zeros(s, '1') }
+
+// countdownColor is what to draw the countdown with on a label of the colour bg: the price's colour at
+// 75%, as on TradingView.
+func countdownColor(bg color.NRGBA) color.NRGBA {
+	text := contrast(bg)
+	return theme.ForLinearBlend(theme.RGBA(text.R, text.G, text.B, 0.75), bg)
+}
 
 // countdownHeight is how much higher the last price's label is with a countdown, in dp.
 func (f *frame) countdownHeight() float64 { return float64(f.tagRows(0)) / f.ratio }

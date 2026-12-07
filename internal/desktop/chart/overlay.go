@@ -104,13 +104,13 @@ func (c *Chart) priceTag(gtx layout.Context, f *frame, y, pad float64, s, countd
 	rad := f.px(2)
 	paint.FillShape(gtx.Ops, bg, clip.RRect{Rect: box, NE: rad, SE: rad}.Op(gtx.Ops))
 	// The text is placed by the middle of size's ink.
-	put := func(s, size string, row image.Rectangle) {
+	put := func(s, size string, col color.NRGBA, row image.Rectangle) {
 		base := float64(row.Min.Y+row.Max.Y)/2 + c.inkMiddle(gtx, size, c.Theme.SmallWeight)
-		c.axisText(gtx, s, contrast(bg), c.Theme.SmallWeight, row.Min.X+f.px(textInset), scale.Round(base))
+		c.axisText(gtx, s, col, c.Theme.SmallWeight, row.Min.X+f.px(textInset), scale.Round(base))
 	}
-	put(s, s, row)
+	put(s, s, contrast(bg), row)
 	if countdown != "" {
-		put(countdown, size, row.Add(image.Pt(0, row.Dy())))
+		put(countdown, size, countdownColor(bg), row.Add(image.Pt(0, row.Dy())))
 	}
 }
 

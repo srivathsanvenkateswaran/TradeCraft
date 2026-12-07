@@ -2,6 +2,7 @@ package chart
 
 import (
 	"image"
+	"image/color"
 	"math"
 	"slices"
 	"testing"
@@ -124,7 +125,8 @@ func TestNoCountdownWhenThePriceIsOutOfView(t *testing.T) {
 	}
 }
 
-// The last bar of Renko and the other types that are rebuilt counts down to the raw bar's close.
+// The last bar of Renko and the other types that are rebuilt counts down to the raw bar's close. Kagi and
+// point & figure have no countdown, and don't draw a frame each second for one.
 func TestCountdownInEveryTypeAndMode(t *testing.T) {
 	for _, typ := range Types {
 		for _, mode := range allModes {
@@ -137,9 +139,32 @@ func TestCountdownInEveryTypeAndMode(t *testing.T) {
 				var r input.Router
 				var ops op.Ops
 				layoutFrame(c, &r, &ops)
-				if _, ok := r.WakeupTime(); !ok || !showsAxisText(c, &ops, "00:01") {
-					t.Errorf("%s, mode %d, inverted %v: no countdown", typ.ID(), mode, inverted)
+				want := typ != Kagi && typ != PointFigure
+				shown := showsAxisText(c, &ops, "00:01")
+				if _, ok := r.WakeupTime(); ok != want || shown != want {
+					t.Errorf("%s, mode %d, inverted %v: countdown %v, next frame %v, want %v", typ.ID(), mode, inverted, shown, ok, want)
 				}
+			}
+		}
+	}
+}
+
+// The countdown is white at 75%, as Chrome would blend it with the label, and the price is all white.
+func TestCountdownColour(t *testing.T) {
+	for _, tc := range []struct {
+		bg   color.NRGBA
+		want [3]float64 // three quarters white and one quarter the label
+	}{
+		{Dark.Up, [3]float64{193.25, 229.5, 223.5}},
+		{Dark.Down, [3]float64{251.75, 204.75, 208.5}},
+		{Dark.Accent, [3]float64{201.5, 215.75, 255}},
+	} {
+		col := countdownColor(tc.bg)
+		a := float64(col.A) / 255
+		for i, v := range [3][2]uint8{{col.R, tc.bg.R}, {col.G, tc.bg.G}, {col.B, tc.bg.B}} {
+			linear := linearOf(v[0])*a + linearOf(v[1])*(1-a) // how Gio blends
+			if got := encodedOf(linear); math.Abs(got-tc.want[i]) > 1.2 {
+				t.Errorf("over %v the countdown is drawn with %v: channel %d comes to %.1f, want %.1f", tc.bg, col, i, got, tc.want[i])
 			}
 		}
 	}
@@ -151,7 +176,7 @@ func axisNeeds(c *Chart, f *frame, s string) float64 {
 }
 
 func TestAxisFitsCountdownAndVolume(t *testing.T) {
-	c := newClockChart("2W", 12*24*time.Hour)
+	c := newClockChart("2W", (12*24+11)*time.Hour)
 	for i := range c.data.Bars { // prices that are narrower than the other two
 		b := &c.data.Bars[i]
 		b.Open, b.High, b.Low, b.Close = 2, 2, 2, 2
@@ -248,11 +273,12 @@ func TestCountdownFormChanges(t *testing.T) {
 		text string
 		new  bool
 	}{
-		{10*day + time.Second, "10d 00h", false},
-		{10 * day, "10d 00h", false},
-		{10*day - time.Second, "9d 23h", true},
-		{5 * day, "5d 00h", false},
-		{day, "1d 00h", false},
+		{10*day + time.Second, "10d 1h", false},
+		{10 * day, "10d 0h", false},
+		{10*day - 59*time.Minute, "10d 0h", false},
+		{10*day - time.Hour, "9d 23h", true},
+		{5 * day, "5d 0h", true},
+		{day, "1d 0h", false},
 		{day - time.Second, "23:59:59", true},
 		{time.Hour, "01:00:00", false},
 		{time.Hour - time.Second, "59:59", true},

@@ -10,7 +10,8 @@ import (
 // Countdown is the time left until the bar that opened at open (Unix seconds) closes: the open
 // plus the timeframe, and for months the first day of the month N months on, in UTC. It is
 // false once now is not before the close. Under an hour it reads MM:SS, under a day HH:MM:SS,
-// otherwise "Nd HHh".
+// otherwise "6d 10h" with the hours rounded up, as TradingView has it. So a bit more than 3d 23h left is
+// "4d 0h".
 func Countdown(now time.Time, open int64, tf series.TF) (string, bool) {
 	o := time.Unix(open, 0).UTC()
 	var closeAt time.Time
@@ -29,5 +30,6 @@ func Countdown(now time.Time, open int64, tf series.TF) (string, bool) {
 	case r < 86400:
 		return fmt.Sprintf("%02d:%02d:%02d", r/3600, r%3600/60, r%60), true
 	}
-	return fmt.Sprintf("%dd %02dh", r/86400, r%86400/3600), true
+	h := (r + 3599) / 3600
+	return fmt.Sprintf("%dd %dh", h/24, h%24), true
 }

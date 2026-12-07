@@ -72,12 +72,38 @@ func TestCountdown(t *testing.T) {
 	if s, _ := Countdown(time.Date(2026, 12, 6, 12, 38, 57, 0, time.UTC), wOpen, w1); s != "11:21:03" {
 		t.Fatal(s)
 	} // spec section 4's sample
-	if s, _ := Countdown(time.Date(2026, 12, 1, 18, 0, 0, 0, time.UTC), wOpen, w1); s != "5d 06h" {
+	if s, _ := Countdown(time.Date(2026, 12, 1, 18, 0, 0, 0, time.UTC), wOpen, w1); s != "5d 6h" {
 		t.Fatal(s)
 	}
 	m1 := series.MustParseTf("1M")
-	if s, _ := Countdown(time.Date(2027, 2, 27, 0, 0, 0, 0, time.UTC), time.Date(2027, 2, 1, 0, 0, 0, 0, time.UTC).Unix(), m1); s != "2d 00h" {
+	if s, _ := Countdown(time.Date(2027, 2, 27, 0, 0, 0, 0, time.UTC), time.Date(2027, 2, 1, 0, 0, 0, 0, time.UTC).Unix(), m1); s != "2d 0h" {
 		t.Fatal(s)
+	}
+}
+
+// From a day on the hours are rounded up, so the text is never less than the time left. The first two
+// were seen on TradingView.
+func TestCountdownRoundsHoursUp(t *testing.T) {
+	const day = 24 * time.Hour
+	open := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	end := open.Add(14 * day)
+	for _, tc := range []struct {
+		left time.Duration
+		want string
+	}{
+		{6*day + 9*time.Hour + 27*time.Minute, "6d 10h"},
+		{4*day + 6*time.Hour + 21*time.Minute, "4d 7h"},
+		{10 * day, "10d 0h"},
+		{3*day + 23*time.Hour + 10*time.Minute, "4d 0h"},
+		{day + 23*time.Hour + time.Second, "2d 0h"},
+		{day + 23*time.Hour, "1d 23h"},
+		{day + time.Second, "1d 1h"},
+		{day, "1d 0h"},
+		{day - time.Second, "23:59:59"},
+	} {
+		if got, _ := Countdown(end.Add(-tc.left), open.Unix(), series.MustParseTf("2W")); got != tc.want {
+			t.Errorf("%v left: %q, want %q", tc.left, got, tc.want)
+		}
 	}
 }
 

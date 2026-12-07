@@ -733,23 +733,33 @@ func TestLastPriceLabelPixels(t *testing.T) {
 					if y := (row.Min.Y + row.Max.Y) / 2; !near(img.RGBAAt(0, y), fill, 8) {
 						t.Errorf("the price line isn't in row %d, the middle of the price's", y)
 					}
-					// The text is white. Its rows are within the label's, with as much room above as in the
-					// first row, give or take the comma and the rounding.
-					ink := func(y0 int) (first, last int) {
+					// The price is white, the countdown white at 75%. The text's rows are within the label's,
+					// with as much room above as in the first row, give or take the comma and the rounding.
+					faint := func(v uint8) uint8 { return uint8((3*255 + int(v) + 2) / 4) }
+					ink := func(y0 int, text color.RGBA) (first, last int) {
 						first = -1
+						full := false
 						for y := y0; y < y0+h; y++ {
 							for dx := range f.px(30) {
-								if p := img.RGBAAt(x+dx, y); p.R > 160 && p.G > 200 {
+								p := img.RGBAAt(x+dx, y)
+								full = full || near(p, text, 8)
+								if int(p.G) > int(text.G)+3 {
+									t.Errorf("row %d has a pixel of %v, the text is %v", y, p, text)
+								}
+								if int(p.G)-int(fill.G) > 3*(int(text.G)-int(fill.G))/4 {
 									if last = y - y0; first < 0 {
 										first = last
 									}
 								}
 							}
 						}
+						if !full && ratio == 2 { // in smaller text no pixel has to be all covered
+							t.Errorf("rows %d to %d have no pixel of %v", y0, y0+h, text)
+						}
 						return first, last
 					}
-					p0, _ := ink(top)
-					c0, c1 := ink(top + h)
+					p0, _ := ink(top, color.RGBA{255, 255, 255, 255})
+					c0, c1 := ink(top+h, color.RGBA{faint(fill.R), faint(fill.G), faint(fill.B), 255})
 					if p0 < 2 || c0 < p0-1 || c0 > p0+f.px(2) || c1 > h-3 {
 						t.Errorf("the price starts in row %d of %d, the countdown is in rows %d to %d", p0, h, c0, c1)
 					}
