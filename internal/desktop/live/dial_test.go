@@ -93,3 +93,45 @@ func TestCloseDoesntWaitForTheServer(t *testing.T) {
 		t.Errorf("Close took %v", d)
 	}
 }
+
+// Dial's sockets answer the feed's ping: the pong comes from a server that reads, while the client reads
+// too; a server that reads nothing gives none.
+func TestDialsSocketsPing(t *testing.T) {
+	block := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer c.CloseNow()
+		if r.URL.Path == "/deaf" {
+			<-block
+			return
+		}
+		c.Read(r.Context()) // answers pings until the client closes
+	}))
+	defer srv.Close()
+	defer close(block)
+
+	ping := func(path string) error {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		c, err := Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		go c.Read(ctx) // the feed's reader, which reads the pong
+		p, ok := c.(Pinger)
+		if !ok {
+			t.Fatal("Dial's socket isn't a Pinger")
+		}
+		return p.Ping(ctx)
+	}
+	if err := ping("/ws"); err != nil {
+		t.Errorf("a server that reads didn't answer the ping: %v", err)
+	}
+	if err := ping("/deaf"); err == nil {
+		t.Error("a server that reads nothing answered the ping")
+	}
+}

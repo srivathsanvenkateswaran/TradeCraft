@@ -15,6 +15,12 @@ type Conn interface {
 	Close()                                   // returns at once; a Read under way returns an error
 }
 
+// Pinger is a Conn that can ask the server whether it is there. Dial's sockets can; a browser's WebSocket
+// can't, and its feed takes a silent socket for dead.
+type Pinger interface {
+	Ping(ctx context.Context) error // nil once the server's pong has been read
+}
+
 // Deps is what a feed uses of the world outside it, so that tests can fake each part.
 type Deps struct {
 	Dial    func(ctx context.Context, url string) (Conn, error)                           // Dial below; needed by socket plans only
@@ -48,13 +54,17 @@ func (s State) String() string {
 type Update struct {
 	Bars  []series.Candle // one for a socket message, up to five for a poll; nil for a change of State only
 	State State
+	// Poll is whether Bars are the last bars Candles returned rather than a socket's message: the bars of
+	// a poll while Polling, and of the poll made each time a socket opens, before it is read.
+	Poll bool
 }
 
 const (
 	reconnectAfter = 3 * time.Second  // after an open socket closes, as the browser waits
 	retryFirst     = 3 * time.Second  // after a reconnect that no host took, the hosts are tried again after this,
 	retryMost      = 60 * time.Second // doubling each time up to this
-	silentFor      = 60 * time.Second // an open socket that says nothing for this long is taken for dead
+	silentFor      = 60 * time.Second // an open socket that says nothing for this long is pinged,
+	pingWait       = 10 * time.Second // and taken for dead if the pong doesn't come within this
 	wakeTick       = 5 * time.Second  // how often an open socket's feed reads the wall clock,
 	wakeGap        = 4 * wakeTick     // and the wall-clock gap between two reads that means the machine slept
 	pollBars       = 5                // the bars a poll asks for, as the browser asks
@@ -81,12 +91,15 @@ type Feed struct {
 // feed's goroutine: a change of state as it happens, and the bars as they arrive. Once Stop has returned
 // it isn't called again (see Stop for what out must not do). A ctx that is done stops the feed too.
 //
-// Socket: Hosts are dialled in order with Stream, and the first that opens is read. When none opens at
-// the start, the feed polls from then on, as the browser does. An open socket that closes, fails a read,
-// or says nothing for 60 s is closed, and after 3 s the feed starts over from the first host. If then no
-// host opens, the feed polls and tries the hosts again after 3 s, 6 s, 12 s and so on up to a minute
-// apart, and goes back to the socket when one opens: TradingView's chart reconnects its socket, where the
-// browser version polls for good.
+// Socket: Hosts are dialled in order with Stream, and the first that opens is read. Each time one opens,
+// the last five bars are asked for once before it is read and go out as a poll (Update.Poll): the bar that
+// was forming when the last socket dropped gets its close, and bars missed meanwhile show as a gap. An
+// open socket that closes or fails a read is closed, and after 3 s the feed starts over from the first
+// host. One that says nothing for 60 s is pinged if it is a Pinger, and closed in the same way when the
+// pong doesn't come within 10 s or it isn't one: a quiet pair on a long interval can go a minute without
+// a trade. Whenever no host opens, at the start or after a drop, the feed polls and tries the hosts again
+// after 3 s, 6 s, 12 s and so on up to a minute apart, and goes back to the socket when one opens:
+// TradingView's chart reconnects its socket, where the browser version polls for good.
 //
 // While a socket is open the feed also reads the wall clock every 5 s. A gap of more than 20 s between two
 // reads means the machine slept, and the socket is closed and dialled again at once: the timers measure
@@ -146,11 +159,14 @@ func (f *Feed) run(ctx context.Context) {
 	f.emit(ctx, Update{State: Connecting})
 	c := f.open(ctx)
 	if c == nil {
-		f.poll(ctx) // no socket ever opened: poll for good, as the browser does
-		return
+		c = f.pollUntilOpen(ctx)
 	}
-	for {
+	for c != nil {
 		f.emit(ctx, Update{State: Streaming})
+		if f.repair(ctx); ctx.Err() != nil {
+			c.Close()
+			return
+		}
 		woke := f.stream(ctx, c)
 		if ctx.Err() != nil {
 			return
@@ -162,10 +178,20 @@ func (f *Feed) run(ctx context.Context) {
 		if c = f.open(ctx); c == nil {
 			c = f.pollUntilOpen(ctx)
 		}
-		if c == nil {
-			return
-		}
 	}
+}
+
+// repair hands out the last bars once, as a poll, when a socket has just opened: the socket only brings
+// bars from now on. It is done before the socket is read, so that the socket's bars, which are newer,
+// come after it. A poll that fails or has no bars sends nothing.
+func (f *Feed) repair(ctx context.Context) {
+	pctx, cancel := context.WithTimeout(ctx, pingWait) // the socket isn't read meanwhile
+	defer cancel()
+	ch, err := f.deps.Candles(pctx, f.symbol, f.tf, pollBars)
+	if err != nil || len(ch.Candles) == 0 {
+		return
+	}
+	f.emit(ctx, Update{Bars: ch.Candles, State: Streaming, Poll: true})
 }
 
 // open dials the plan's hosts in order and returns the first socket that opens, or nil.
@@ -189,9 +215,9 @@ func (f *Feed) open(ctx context.Context) Conn {
 	return nil
 }
 
-// stream hands out c's bars until c closes, fails a read, or says nothing for silentFor, the machine is
-// found to have slept, or ctx is done. It closes c, returns once the goroutine reading c has ended, and
-// says whether it stopped for a sleep.
+// stream hands out c's bars until c closes, fails a read, or says nothing for silentFor and doesn't
+// answer a ping (see Start), the machine is found to have slept, or ctx is done. It closes c, returns once
+// the goroutines reading and pinging c have ended, and says whether it stopped for a sleep.
 func (f *Feed) stream(ctx context.Context, c Conn) (woke bool) {
 	rctx, cancel := context.WithCancel(ctx)
 	msgs := make(chan []byte)
@@ -209,20 +235,43 @@ func (f *Feed) stream(ctx context.Context, c Conn) (woke bool) {
 			}
 		}
 	}()
+	// pinged is non-nil while a ping is out, and gets its answer. The ping runs on a goroutine of its own:
+	// the pong is read by the reader above, which must not wait for this loop meanwhile.
+	var pinged chan error
 	defer func() {
 		cancel()
 		c.Close()
 		for range msgs { // until the reader has ended
 		}
+		if pinged != nil {
+			<-pinged
+		}
 	}()
 
 	silence := f.deps.After(silentFor)
+	var pongBy <-chan time.Time // armed while a ping is out
 	last, tick := f.now(), f.deps.After(wakeTick)
 	for {
 		select {
 		case <-ctx.Done():
 			return false
 		case <-silence:
+			p, ok := c.(Pinger)
+			if !ok {
+				return false
+			}
+			if pinged != nil { // a message re-armed the silence while a ping was out
+				continue
+			}
+			pinged, pongBy = make(chan error, 1), f.deps.After(pingWait)
+			go func(pinged chan<- error) { pinged <- p.Ping(rctx) }(pinged)
+		case err := <-pinged:
+			pinged, pongBy = nil, nil
+			if err != nil {
+				return false
+			}
+			silence = f.deps.After(silentFor)
+		case <-pongBy:
 			return false
 		case <-tick:
 			now := f.now()
@@ -297,7 +346,7 @@ func (f *Feed) pollOnce(ctx context.Context) {
 		return
 	}
 	f.lastPoll = slices.Clone(ch.Candles)
-	f.emit(ctx, Update{Bars: ch.Candles, State: Polling})
+	f.emit(ctx, Update{Bars: ch.Candles, State: Polling, Poll: true})
 }
 
 // every is how often to poll: the plan's Every, or 10 s for a Plan that PlanFor didn't make, rather than

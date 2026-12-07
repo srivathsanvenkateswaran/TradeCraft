@@ -39,6 +39,9 @@ func (w wsConn) Read(ctx context.Context) ([]byte, error) {
 	}
 }
 
+// Ping sends a ping and waits for the pong, which a Read under way reads: the feed always has one.
+func (w wsConn) Ping(ctx context.Context) error { return w.c.Ping(ctx) }
+
 // Close closes the socket without the close handshake, which would wait up to 5 s for a server that may
 // be gone (the network that dropped is why the feed closes it).
 func (w wsConn) Close() { w.c.CloseNow() }

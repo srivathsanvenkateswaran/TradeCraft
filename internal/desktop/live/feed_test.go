@@ -45,6 +45,14 @@ func (c *fakeConn) Read(ctx context.Context) ([]byte, error) {
 
 func (c *fakeConn) Close() { c.once.Do(func() { close(c.closed) }) }
 
+// pingConn is a fakeConn that answers pings with ping.
+type pingConn struct {
+	*fakeConn
+	ping func(ctx context.Context) error
+}
+
+func (c pingConn) Ping(ctx context.Context) error { return c.ping(ctx) }
+
 func (c *fakeConn) isClosed() bool {
 	select {
 	case <-c.closed:
@@ -181,6 +189,8 @@ type harness struct {
 	// context instead.
 	opens      func(url string) bool
 	dialBlocks atomic.Bool
+	// ping, when set, makes the sockets Pingers that answer with it.
+	ping func(ctx context.Context) error
 	// result answers the nth (from 0) call of Candles; nil gives fiveBars.
 	result      func(n int) (series.Chart, error)
 	candleBlock bool // Candles waits for its context instead
@@ -220,6 +230,9 @@ func (h *harness) start(symbol, tf string, p Plan) {
 			}
 			c := newFakeConn()
 			h.conns <- c
+			if h.ping != nil {
+				return pingConn{c, h.ping}, nil
+			}
 			return c, nil
 		},
 		Candles: func(ctx context.Context, symbol, tf string, limit int) (series.Chart, error) {
@@ -314,6 +327,13 @@ func (h *harness) wantCandles(symbol, tf string) {
 	}
 }
 
+// wantRepair takes the poll the feed makes when a socket of the spot plan has opened.
+func (h *harness) wantRepair() {
+	h.t.Helper()
+	h.wantCandles("BINANCE:BTCUSDT", "1h")
+	h.wantUpdate(Update{Bars: fiveBars, State: Streaming, Poll: true})
+}
+
 const (
 	spot1  = "wss://stream.binance.com:9443/ws/btcusdt@kline_1h"
 	spot2  = "wss://data-stream.binance.vision/ws/btcusdt@kline_1h"
@@ -336,6 +356,7 @@ func (h *harness) opened() (*fakeConn, wait) {
 	h.wantDial(spot1)
 	h.wantUpdate(Update{State: Connecting})
 	h.wantUpdate(Update{State: Streaming})
+	h.wantRepair()
 	return recv(h.t, h.conns, "socket"), h.wantWait(60 * time.Second)
 }
 
@@ -364,6 +385,7 @@ func TestSecondHostWhenTheFirstFails(t *testing.T) {
 	h.wantDial(spot2)
 	h.wantUpdate(Update{State: Connecting})
 	h.wantUpdate(Update{State: Streaming})
+	h.wantRepair()
 	c := recv(t, h.conns, "socket")
 	h.wantWait(60 * time.Second)
 	c.send(t, kline1)
@@ -372,29 +394,85 @@ func TestSecondHostWhenTheFirstFails(t *testing.T) {
 	h.stop()
 }
 
-func TestPollsWhenNoHostOpens(t *testing.T) {
+// No host opens at the start: the feed polls, and tries the hosts again as it does after a drop, where
+// the browser polls for good.
+func TestPollsAndRetriesWhenNoHostOpensAtFirst(t *testing.T) {
 	h := newHarness(t)
-	h.opens = func(string) bool { return false }
-	h.start("BINANCE:BTCUSDT", "1h", spotPlan())
-	h.wantDial(spot1)
-	h.wantDial(spot2)
-	h.wantUpdate(Update{State: Connecting})
-	h.wantUpdate(Update{State: Polling})
+	var up atomic.Bool
+	h.opens = func(string) bool { return up.Load() }
 	h.result = func(n int) (series.Chart, error) { // each poll brings a new last bar
 		bars := slices.Clone(fiveBars)
 		bars[4].Close += float64(n)
 		return series.Chart{Candles: bars}, nil
 	}
+	h.start("BINANCE:BTCUSDT", "1h", retryPlan())
+	h.wantDial(spot1)
+	h.wantDial(spot2)
+	h.wantUpdate(Update{State: Connecting})
+	h.wantUpdate(Update{State: Polling})
+	retry := h.wantWait(3 * time.Second)
 	for n := range 3 {
-		w := h.wantWait(3 * time.Second)
+		w := h.wantWait(4 * time.Second)
 		none(t, h.candles, "call of Candles before the wait ends")
 		w.fire()
 		h.wantCandles("BINANCE:BTCUSDT", "1h")
 		want := slices.Clone(fiveBars)
 		want[4].Close += float64(n)
-		h.wantUpdate(Update{Bars: want, State: Polling})
+		h.wantUpdate(Update{Bars: want, State: Polling, Poll: true})
 	}
-	none(t, h.dials, "dial") // as in the browser, the feed polls from then on
+	none(t, h.dials, "dial before the retry's wait ends")
+	retry.fire()
+	h.wantDial(spot1)
+	h.wantDial(spot2)
+	retry = h.wantWait(6 * time.Second)
+
+	up.Store(true)
+	retry.fire()
+	h.wantDial(spot1)
+	h.wantUpdate(Update{State: Streaming})
+	h.wantCandles("BINANCE:BTCUSDT", "1h")
+	want := slices.Clone(fiveBars)
+	want[4].Close += 3
+	h.wantUpdate(Update{Bars: want, State: Streaming, Poll: true})
+	c := recv(t, h.conns, "socket")
+	h.wantWait(60 * time.Second)
+	c.send(t, kline1)
+	h.wantUpdate(Update{Bars: []series.Candle{bar1}, State: Streaming})
+	h.stop()
+}
+
+// Each time a socket opens, the first time or after a drop, the last five bars are asked for once before
+// it is read: the bar that was forming at the drop gets its close. A poll that fails sends nothing, and
+// the socket is read all the same.
+func TestEachSocketThatOpensIsFollowedByAPoll(t *testing.T) {
+	h := newHarness(t)
+	h.result = func(n int) (series.Chart, error) {
+		if n == 0 {
+			return series.Chart{}, errors.New("rate limited")
+		}
+		return series.Chart{Candles: fiveBars}, nil
+	}
+	h.start("BINANCE:BTCUSDT", "1h", spotPlan())
+	h.wantDial(spot1)
+	h.wantUpdate(Update{State: Connecting})
+	h.wantUpdate(Update{State: Streaming})
+	h.wantCandles("BINANCE:BTCUSDT", "1h")
+	c := recv(t, h.conns, "socket")
+	h.wantWait(60 * time.Second)
+	c.send(t, kline1)
+	h.wantUpdate(Update{Bars: []series.Candle{bar1}, State: Streaming}) // the failed poll sent nothing
+
+	close(c.msgs)
+	h.wantUpdate(Update{State: Connecting})
+	h.wantWait(3 * time.Second).fire()
+	h.wantDial(spot1)
+	h.wantUpdate(Update{State: Streaming})
+	h.wantRepair()
+	c2 := recv(t, h.conns, "socket")
+	h.wantWait(60 * time.Second)
+	c2.send(t, kline2)
+	h.wantUpdate(Update{Bars: []series.Candle{bar2}, State: Streaming})
+	none(t, h.candles, "call of Candles while streaming")
 	h.stop()
 }
 
@@ -415,6 +493,7 @@ func TestReconnectsThreeSecondsAfterAClose(t *testing.T) {
 	w.fire()
 	h.wantDial(spot1) // from the first host again
 	h.wantUpdate(Update{State: Streaming})
+	h.wantRepair()
 	c2 := recv(t, h.conns, "socket")
 	h.wantWait(60 * time.Second)
 	c2.send(t, kline2)
@@ -441,6 +520,7 @@ func (h *harness) dropped(up *atomic.Bool) wait {
 	h.wantDial(spot2)
 	h.wantUpdate(Update{State: Connecting})
 	h.wantUpdate(Update{State: Streaming})
+	h.wantRepair()
 	c := recv(h.t, h.conns, "socket")
 	h.wantWait(60 * time.Second)
 
@@ -464,7 +544,7 @@ func TestADroppedSocketPollsWhileItRetries(t *testing.T) {
 
 	h.wantWait(4 * time.Second).fire()
 	h.wantCandles("BINANCE:BTCUSDT", "1h")
-	h.wantUpdate(Update{Bars: fiveBars, State: Polling})
+	h.wantUpdate(Update{Bars: fiveBars, State: Polling, Poll: true})
 	tick := h.wantWait(4 * time.Second)
 
 	none(t, h.dials, "dial before the retry's wait ends")
@@ -478,6 +558,7 @@ func TestADroppedSocketPollsWhileItRetries(t *testing.T) {
 	h.wantDial(spot1)
 	h.wantDial(spot2)
 	h.wantUpdate(Update{State: Streaming})
+	h.wantRepair()
 	c := recv(t, h.conns, "socket")
 	h.wantWait(60 * time.Second)
 	tick.fire() // the poll it had armed: polling has stopped
@@ -562,6 +643,7 @@ func TestAWakeFromSleepReconnectsAtOnce(t *testing.T) {
 	}
 	h.wantDial(spot1)
 	h.wantUpdate(Update{State: Streaming})
+	h.wantRepair()
 	h.clk.noneOf(t, 3*time.Second)
 	c2 := recv(t, h.conns, "socket")
 	c2.send(t, kline2)
@@ -569,9 +651,9 @@ func TestAWakeFromSleepReconnectsAtOnce(t *testing.T) {
 	h.stop()
 }
 
-// The laptop sleeps, or the network drops without a word: the socket stays open and says nothing. After
-// 60 s of silence the feed closes it and reconnects as it does after a close. Each message starts the
-// 60 s again.
+// The network drops without a word: the socket stays open and says nothing. After 60 s of silence the feed
+// closes a socket it can't ping (the browser's) and reconnects as it does after a close. Each message
+// starts the 60 s again.
 func TestASilentSocketReconnects(t *testing.T) {
 	h := newHarness(t)
 	c, w1 := h.opened()
@@ -598,10 +680,75 @@ func TestASilentSocketReconnects(t *testing.T) {
 	w.fire()
 	h.wantDial(spot1)
 	h.wantUpdate(Update{State: Streaming})
+	h.wantRepair()
 	c2 := recv(t, h.conns, "socket")
 	h.wantWait(60 * time.Second)
 	c2.send(t, kline2)
 	h.wantUpdate(Update{Bars: []series.Candle{bar2}, State: Streaming})
+	h.stop()
+}
+
+// A socket that can be pinged (Dial's) is pinged after 60 s of silence instead: a quiet pair on a long
+// interval can go a minute without a trade. It stays open while the server answers, and is closed as a
+// silent one is when the ping fails or no pong comes within 10 s.
+func TestASilentSocketIsPinged(t *testing.T) {
+	pings := make(chan context.Context, 10)
+	answers := make(chan error, 10)
+	h := newHarness(t)
+	h.ping = func(ctx context.Context) error {
+		pings <- ctx
+		select {
+		case err := <-answers:
+			return err
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	c, w := h.opened()
+
+	// The server answers: the socket stays open, and the silence is counted from the pong.
+	w.fire()
+	recv(t, pings, "ping")
+	h.wantWait(10 * time.Second)
+	answers <- nil
+	w = h.wantWait(60 * time.Second)
+	none(t, h.ups, "update")
+	if c.isClosed() {
+		t.Fatal("a socket that answered the ping was closed")
+	}
+	c.send(t, kline1) // and it is still read
+	h.wantUpdate(Update{Bars: []series.Candle{bar1}, State: Streaming})
+	w = h.wantWait(60 * time.Second)
+
+	// The ping fails.
+	w.fire()
+	recv(t, pings, "ping")
+	h.wantWait(10 * time.Second)
+	answers <- errClosed
+	h.wantUpdate(Update{State: Connecting})
+	if !c.isClosed() {
+		t.Error("a socket whose ping failed wasn't closed")
+	}
+	h.wantWait(3 * time.Second).fire()
+	h.wantDial(spot1)
+	h.wantUpdate(Update{State: Streaming})
+	h.wantRepair()
+	c2 := recv(t, h.conns, "socket")
+	w = h.wantWait(60 * time.Second)
+
+	// No pong comes: 10 s later the socket is closed, and the ping is given up.
+	w.fire()
+	ping := recv(t, pings, "ping")
+	h.wantWait(10 * time.Second).fire()
+	h.wantUpdate(Update{State: Connecting})
+	if !c2.isClosed() {
+		t.Error("a socket that didn't answer the ping wasn't closed")
+	}
+	select {
+	case <-ping.Done():
+	case <-time.After(time.Second):
+		t.Error("the unanswered ping wasn't given up")
+	}
 	h.stop()
 }
 
@@ -626,7 +773,7 @@ func TestPollPlan(t *testing.T) {
 			none(t, h.ups, fmt.Sprintf("update of poll %d", i))
 			continue
 		}
-		h.wantUpdate(Update{Bars: want, State: Polling})
+		h.wantUpdate(Update{Bars: want, State: Polling, Poll: true})
 	}
 	none(t, h.dials, "dial")
 	h.stop()
@@ -651,7 +798,7 @@ func TestPollErrorsAreSkipped(t *testing.T) {
 	}
 	h.wantWait(3 * time.Second).fire()
 	h.wantCandles("KRAKEN:XBTUSD", "1h")
-	h.wantUpdate(Update{Bars: fiveBars, State: Polling}) // the first update is the third poll's
+	h.wantUpdate(Update{Bars: fiveBars, State: Polling, Poll: true}) // the first update is the third poll's
 	h.stop()
 }
 
@@ -664,6 +811,34 @@ func TestStopEndsEverything(t *testing.T) {
 		h.wantUpdate(Update{State: Connecting})
 		h.stop()
 		none(t, h.dials, "dial")
+		none(t, h.ups, "update")
+	})
+	t.Run("during the poll after the socket opened", func(t *testing.T) {
+		h := newHarness(t)
+		h.candleBlock = true
+		h.start("BINANCE:BTCUSDT", "1h", spotPlan())
+		h.wantDial(spot1)
+		h.wantUpdate(Update{State: Connecting})
+		h.wantUpdate(Update{State: Streaming})
+		h.wantCandles("BINANCE:BTCUSDT", "1h")
+		c := recv(t, h.conns, "socket")
+		h.stop()
+		if !c.isClosed() {
+			t.Error("the socket is still open")
+		}
+		none(t, h.ups, "update")
+		h.clk.noneOf(t, 60*time.Second) // the socket wasn't read
+	})
+	t.Run("while a ping is out", func(t *testing.T) {
+		h := newHarness(t)
+		h.ping = func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }
+		c, w := h.opened()
+		w.fire()
+		h.wantWait(10 * time.Second)
+		h.stop() // Done within a second: the ping's goroutine has ended too
+		if !c.isClosed() {
+			t.Error("the socket is still open")
+		}
 		none(t, h.ups, "update")
 	})
 	t.Run("while reading", func(t *testing.T) {
