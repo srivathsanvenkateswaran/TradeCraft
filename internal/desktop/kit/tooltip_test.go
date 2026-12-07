@@ -2,6 +2,7 @@ package kit
 
 import (
 	"image"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,14 +17,20 @@ import (
 
 var altT = Shortcut{Mods: key.ModAlt, Key: "T"}
 
-// tipRect is where the tooltip with that name and those keys is, from where its texts are.
+// tipRect is where the tooltip with that name is, from where its texts are. keys is what is after the name:
+// a hint in words, or a shortcut's keys with a space between them, each of which is in a box of its own, as
+// TradingView's are: after the name come 8 dp, a line of 1 dp, 8 dp and the boxes, whose text is 6 dp inside
+// them, with a plus sign in 13 dp between two.
 func tipRect(t *testing.T, w *kittest.Window, scale int, name, keys string) image.Rectangle {
 	t.Helper()
 	r, ok := w.Find(name)
 	if !ok {
 		t.Fatalf("no tooltip %q", name)
 	}
-	if keys != "" {
+	line := r
+	switch parts := strings.Fields(keys); {
+	case keys == "":
+	case strings.Contains(keys, "start"): // a hint
 		k, ok := w.Find(keys)
 		if !ok {
 			t.Fatalf("the tooltip %q has no %q", name, keys)
@@ -32,6 +39,29 @@ func tipRect(t *testing.T, w *kittest.Window, scale int, name, keys string) imag
 			t.Errorf("%q is at %v and %q at %v, want them 8 dp apart on a line", name, r, keys, k)
 		}
 		r.Max.X = k.Max.X
+	default:
+		x := r.Max.X + (8+1+8)*scale
+		for i, part := range parts {
+			var k image.Rectangle
+			found := false
+			for _, text := range w.Texts() {
+				if text.Text == part && text.Bounds.Min.X >= r.Max.X && text.Bounds.Min.Y >= line.Min.Y && text.Bounds.Max.Y <= line.Max.Y {
+					k, found = text.Bounds, true
+					break
+				}
+			}
+			if !found {
+				t.Fatalf("the tooltip %q has no key %q on its line", name, part)
+			}
+			if i > 0 {
+				x += 13 * scale
+			}
+			if k.Min.X != x+6*scale {
+				t.Errorf("the key %q of %q is at %v, want its box to begin at %d", part, name, k, x)
+			}
+			x = k.Max.X + 6*scale
+		}
+		r.Max.X = x
 	}
 	return image.Rect(r.Min.X-8*scale, r.Min.Y-3*scale, r.Max.X+8*scale, r.Max.Y+3*scale)
 }
@@ -84,7 +114,7 @@ func TestTooltipShowsAfterTheDelay(t *testing.T) {
 			t.Errorf("%d frames while waiting", w.Frames()-frames)
 		}
 		w.Advance(time.Millisecond)
-		r := tipRect(t, w, scale, "Indicators", "⌥T")
+		r := tipRect(t, w, scale, "Indicators", "⌥ T")
 		if r.Dy() != 24*scale || r.Min.Y != button.Max.Y+4*scale {
 			t.Errorf("at %d× the tooltip is at %v, want 24 dp high and 4 dp below the button at %v", scale, r, button)
 		}
@@ -111,7 +141,7 @@ func TestTooltipShowsAfterTheDelay(t *testing.T) {
 		if w.Frames() != frames {
 			t.Errorf("%d frames with the tooltip there", w.Frames()-frames)
 		}
-		if got := tipRect(t, w, scale, "Indicators", "⌥T"); got != r {
+		if got := tipRect(t, w, scale, "Indicators", "⌥ T"); got != r {
 			t.Errorf("the tooltip moved from %v to %v", r, got)
 		}
 	}
@@ -253,7 +283,7 @@ func TestNextTooltipIsImmediate(t *testing.T) {
 }
 
 func TestTooltipTextPerPlatform(t *testing.T) {
-	for goos, want := range map[string]string{"darwin": "⌥T", "windows": "Alt + T", "linux": "Alt + T"} {
+	for goos, want := range map[string]string{"darwin": "⌥ T", "windows": "Alt T", "linux": "Alt T"} {
 		h := &Host{GOOS: goos}
 		w := row(t, 1, h, nil, &Button{Kind: Bar, Label: "Indicators", Tip: Tip{Name: "Indicators and more", Keys: altT}})
 		show(w, 30, 20)
@@ -275,7 +305,7 @@ func TestTooltipDescription(t *testing.T) {
 		w, th := tipWindow(t, scale, h, image.Pt(10, 100), b)
 		button := image.Rectangle{Min: image.Pt(10, 100).Mul(scale), Max: image.Pt(10, 100).Mul(scale).Add(b.size)}
 		show(w, float32(20*scale), float32(110*scale))
-		name := tipRect(t, w, scale, "Trendline", "⌥T")
+		name := tipRect(t, w, scale, "Trendline", "⌥ T")
 		d, ok := w.Find(desc)
 		if !ok {
 			t.Fatal("no description")
@@ -314,7 +344,7 @@ func TestTooltipStaysInTheWindow(t *testing.T) {
 		h.Layout(gtx, th)
 	})
 	show(w, 30, 20)
-	if r := tipRect(t, w, 1, "Above if there is room", ""); r.Min.Y != 10+32+4 {
+	if r := tipRect(t, w, 1, "Above if there is room", ""); r.Min.Y != 10+34+4 {
 		t.Errorf("a tooltip with no room above is at %v, want below", r)
 	}
 	for _, tc := range []struct {
@@ -323,8 +353,8 @@ func TestTooltipStaysInTheWindow(t *testing.T) {
 		want func(r image.Rectangle) bool
 	}{
 		{"at the bottom", image.Pt(200, 66), func(r image.Rectangle) bool { return r.Max.Y == 66-4 }},
-		{"at the left", image.Pt(0, 10), func(r image.Rectangle) bool { return r.Min.X == 4 && r.Min.Y == 46 }},
-		{"at the right", image.Pt(370, 10), func(r image.Rectangle) bool { return r.Max.X == 396 && r.Min.Y == 46 }},
+		{"at the left", image.Pt(0, 10), func(r image.Rectangle) bool { return r.Min.X == 4 && r.Min.Y == 48 }},
+		{"at the right", image.Pt(370, 10), func(r image.Rectangle) bool { return r.Max.X == 396 && r.Min.Y == 48 }},
 	} {
 		w.Move(399, 99)
 		w.Advance(time.Second)

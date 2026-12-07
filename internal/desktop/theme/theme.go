@@ -46,6 +46,7 @@ type Tokens struct {
 	DisabledBg, DisabledText color.NRGBA // a filled button that is disabled
 
 	TooltipBg, TooltipText color.NRGBA
+	TooltipKey             color.NRGBA // a key's box in a tooltip, and the line before the keys
 
 	Scrim color.NRGBA // over the window under a dialog
 
@@ -68,7 +69,7 @@ var (
 		DisabledBg: Hex("#303030"), DisabledText: Hex("#555555"),
 		MenuBg: Hex("#0e0e0e"), MenuEdge: Hex("#111111"), DialogEdge: Hex("#1d1d1d"),
 		ToggleOnBg: Hex("#f2f2f2"), ToggleOnText: Hex("#000000"), PrimaryHover: Hex("#dbdbdb"), TabTrack: Hex("#464646"),
-		TooltipBg: Hex("#303030"), TooltipText: Hex("#f2f2f2"),
+		TooltipBg: Hex("#303030"), TooltipText: Hex("#f2f2f2"), TooltipKey: Hex("#636363"),
 		Scrim:  RGBA(26, 26, 26, 0.4),
 		Legend: Hex("#dbdbdb"), Crosshair: RGBA(156, 156, 156, 0.5), CrosshairLabel: Hex("#303030"),
 		ShadowAlpha: 1, ShadowEdgeAlpha: 1,
@@ -82,7 +83,7 @@ var (
 		DisabledBg: Hex("#ebebeb"), DisabledText: Hex("#b8b8b8"),
 		MenuBg: Hex("#ffffff"), MenuEdge: Hex("#ffffff"), DialogEdge: Hex("#ffffff"),
 		ToggleOnBg: Hex("#222222"), ToggleOnText: Hex("#ffffff"), PrimaryHover: Hex("#464646"), TabTrack: Hex("#f2f2f2"),
-		TooltipBg: Hex("#222222"), TooltipText: Hex("#f2f2f2"),
+		TooltipBg: Hex("#222222"), TooltipText: Hex("#f2f2f2"), TooltipKey: Hex("#636363"),
 		Scrim:  RGBA(209, 209, 209, 0.3),
 		Legend: Hex("#000000"), Crosshair: RGBA(156, 156, 156, 0.5), CrosshairLabel: Hex("#000000"),
 		ShadowAlpha: 0.08, ShadowEdgeAlpha: 0.14,

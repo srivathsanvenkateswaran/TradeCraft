@@ -1,6 +1,7 @@
 package kit
 
 import (
+	"slices"
 	"testing"
 
 	"gioui.org/io/key"
@@ -26,6 +27,26 @@ func TestShortcutLabels(t *testing.T) {
 			if got := tc.s.Label(goos); got != tc.others {
 				t.Errorf("%+v on %s is %q, want %q", tc.s, goos, got, tc.others)
 			}
+		}
+	}
+}
+
+// The keys one by one, as a tooltip prints them: each in its own box.
+func TestShortcutParts(t *testing.T) {
+	for _, tc := range []struct {
+		s           Shortcut
+		mac, others []string
+	}{
+		{Shortcut{key.ModAlt, "T"}, []string{"⌥", "T"}, []string{"Alt", "T"}},
+		{Shortcut{key.ModShortcut | key.ModShift, "⌫"}, []string{"⇧", "⌘", "⌫"}, []string{"Ctrl", "Shift", "⌫"}},
+		{Shortcut{0, "/"}, []string{"/"}, []string{"/"}},
+		{Shortcut{}, nil, nil},
+	} {
+		if got := tc.s.Parts("darwin"); !slices.Equal(got, tc.mac) {
+			t.Errorf("%+v on darwin is %q, want %q", tc.s, got, tc.mac)
+		}
+		if got := tc.s.Parts("linux"); !slices.Equal(got, tc.others) {
+			t.Errorf("%+v on linux is %q, want %q", tc.s, got, tc.others)
 		}
 	}
 }

@@ -176,7 +176,7 @@ func TestToastAndTipPixels(t *testing.T) {
 				y += 50
 			}
 			at := op.Offset(image.Pt(250, 20).Mul(scale)).Push(gtx.Ops)
-			th.tipCard(gtx, Tip{Name: "Indicators"}, "", 1)
+			th.tipCard(gtx, Tip{Name: "Indicators"}, nil, 1)
 			at.Pop()
 			img := goldentest.Render(t, gtx.Ops, image.Pt(400, 200).Mul(scale))
 			px := func(x, y int) color.NRGBA {
@@ -208,4 +208,95 @@ func TestToastAndTipPixels(t *testing.T) {
 func sameColour(got, want color.NRGBA) bool {
 	near := func(a, b uint8) bool { return max(a, b)-min(a, b) <= 1 }
 	return near(got.R, want.R) && near(got.G, want.G) && near(got.B, want.B)
+}
+
+// A tooltip's keys are in boxes after a line, both in the key colour, and an ear in the tooltip's colour
+// fills the gap to the button it is for, in the middle of the button. A menu's line between two groups of
+// rows is as wide as the rows, and the lines under a row of tabs have round ends.
+func TestTooltipKeysEarAndLinePixels(t *testing.T) {
+	for _, tokens := range []theme.Tokens{theme.Dark, theme.Light} {
+		for _, scale := range []int{1, 2} {
+			h := &Host{GOOS: "darwin"}
+			b := &Button{Kind: Bar, Icon: icons.Indicators, Tip: Tip{Name: "Indicators", Keys: altT}}
+			th := NewTheme(tokens, shaper)
+			th.Host = h
+			size := image.Pt(300, 120).Mul(scale)
+			w := kittest.New(t, size, float32(scale), func(gtx layout.Context) {
+				paint.Fill(gtx.Ops, th.Bg)
+				bgtx := gtx
+				bgtx.Constraints.Min = image.Point{}
+				off := op.Offset(image.Pt(100, 10).Mul(scale)).Push(gtx.Ops)
+				b.Layout(bgtx, th)
+				off.Pop()
+				h.Layout(gtx, th)
+			})
+			show(w, float32(110*scale), float32(20*scale))
+			tip := tipRect(t, w, scale, "Indicators", "⌥ T")
+			name, _ := w.Find("Indicators")
+			img := goldentest.Render(t, w.Ops(), size)
+			px := func(x, y int) color.NRGBA {
+				c := img.RGBAAt(x, y)
+				return color.NRGBA{R: c.R, G: c.G, B: c.B, A: c.A}
+			}
+			middle := (100*scale + 100*scale + b.size.X) / 2
+			for _, tc := range []struct {
+				name string
+				x, y int
+				want color.NRGBA
+			}{
+				{"the ear", middle, tip.Min.Y - scale, th.TooltipBg},
+				{"beside the ear", middle - 7*scale, tip.Min.Y - scale, th.Bg},
+				{"the line before the keys", name.Max.X + 8*scale, tip.Min.Y + 12*scale, th.TooltipKey},
+				{"after the line", name.Max.X + 12*scale, tip.Min.Y + 12*scale, th.TooltipBg},
+				{"the first key's box", name.Max.X + 19*scale, tip.Min.Y + 12*scale, th.TooltipKey},
+				{"the last key's box", tip.Max.X - 10*scale, tip.Min.Y + 12*scale, th.TooltipKey},
+				{"after the keys", tip.Max.X - 4*scale, tip.Min.Y + 12*scale, th.TooltipBg},
+			} {
+				if got := px(tc.x, tc.y); !sameColour(got, tc.want) {
+					t.Errorf("%s at %d×, %s at (%d, %d): %v, want %v", tokens.Name, scale, tc.name, tc.x, tc.y, got, tc.want)
+				}
+			}
+
+			// A menu's line, and the tabs' lines.
+			m := &Menu{Items: []MenuItem{{Label: "Bars"}, {}, {Label: "Line"}}}
+			tabs := &Tabs{Labels: []string{"Inputs", "Style"}}
+			gtx := testContext(image.Pt(300, 200).Mul(scale), float32(scale))
+			paint.Fill(gtx.Ops, th.Bg)
+			at := op.Offset(image.Pt(20, 20).Mul(scale)).Push(gtx.Ops)
+			card := m.card(gtx, th, "darwin", nil).Size
+			at.Pop()
+			tgtx := gtx
+			tgtx.Constraints.Max.X = 200 * scale
+			at = op.Offset(image.Pt(20, 150).Mul(scale)).Push(gtx.Ops)
+			bar := tabs.Layout(tgtx, th).Size
+			at.Pop()
+			img = goldentest.Render(t, gtx.Ops, image.Pt(300, 200).Mul(scale))
+			ruleY := (20 + 6 + 32 + 6) * scale
+			right, bottom := 20*scale+card.X, 150*scale+bar.Y
+			for _, tc := range []struct {
+				name string
+				x, y int
+				want color.NRGBA
+			}{
+				{"the menu's line", (20 + 6 + 2) * scale, ruleY, th.Border},
+				{"the menu's line at its end", right - 8*scale, ruleY, th.Border},
+				{"left of the menu's line", (20 + 3) * scale, ruleY, th.MenuBg},
+				{"right of the menu's line", right - 4*scale, ruleY, th.MenuBg},
+				{"the selected tab's line", 30 * scale, bottom - 2*scale, th.ToggleOnBg},
+				{"the tabs' line", 210 * scale, bottom - 2*scale, th.TabTrack},
+			} {
+				if got := px(tc.x, tc.y); !sameColour(got, tc.want) {
+					t.Errorf("%s at %d×, %s at (%d, %d): %v, want %v", tokens.Name, scale, tc.name, tc.x, tc.y, got, tc.want)
+				}
+			}
+			// The corners of the lines are cut: at 2× the pixel in the corner is the background's.
+			if scale == 2 {
+				for _, c := range []image.Point{{20 * scale, bottom - 1}, {220*scale - 1, bottom - 1}, {20 * scale, bottom - 4*scale}} {
+					if got := px(c.X, c.Y); sameColour(got, th.ToggleOnBg) || sameColour(got, th.TabTrack) {
+						t.Errorf("%s: the tabs' line has a square corner at %v: %v", tokens.Name, c, got)
+					}
+				}
+			}
+		}
+	}
 }

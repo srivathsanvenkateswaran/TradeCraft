@@ -85,9 +85,16 @@ const disabledAlpha = 0.4
 // metrics are a kind's lengths in dp.
 type metrics struct {
 	height, pad, iconPad unit.Dp // iconPad: at the sides of a button with only an icon
-	minWidth             unit.Dp
-	icon                 unit.Dp
-	text                 TextStyle
+	// lead is left of an icon that has a label, where that isn't pad. iconBox is the square the icon is in
+	// the middle of, where it is larger than the icon. gap is between that and the label.
+	lead, iconBox, gap unit.Dp
+	minWidth           unit.Dp
+	icon               unit.Dp
+	radius             unit.Dp
+	text               TextStyle
+	// selectText is a select's, where it isn't text; selectPad is left of its label, where it isn't pad.
+	selectText TextStyle
+	selectPad  unit.Dp
 }
 
 const buttonGap = 6 // dp between the icon and the label
@@ -102,6 +109,13 @@ const (
 const (
 	buttonRadius = 4
 	largeRadius  = 8
+	barRadius    = 6
+)
+
+// A large select's chevron, in dp: TradingView's is an icon of 18 that ends 4 from the edge.
+const (
+	largeChevron      = 18
+	largeChevronRight = 4
 )
 
 // An Underlined button, in dp: a line of 24 for its text, 8 under that, and the line of 4.
@@ -112,14 +126,32 @@ const (
 )
 
 func (b *Button) metrics() metrics {
+	m := b.kindMetrics()
+	if m.gap == 0 {
+		m.gap = buttonGap
+	}
+	if m.radius == 0 && b.Kind != Underlined {
+		m.radius = buttonRadius
+	}
+	return m
+}
+
+func (b *Button) kindMetrics() metrics {
 	if b.Kind == Underlined {
 		return metrics{height: underlinedHeight, icon: 18, text: Lead}
 	}
 	if b.Large {
-		return metrics{height: 34, pad: 11, iconPad: 8, icon: 18, text: Roomy}
+		// TradingView's dialog buttons (tradingview-ui-measurements.md, 1.5 and 8.2): the label is 16 sp
+		// and 12 dp from the edge, a select's 14 sp and 9 dp.
+		return metrics{height: 34, pad: 12, iconPad: 8, icon: 18, radius: largeRadius, text: Wide, selectText: Roomy, selectPad: 9}
 	}
 	switch b.Kind {
-	case Bar, Toggle:
+	case Bar:
+		// TradingView's top bar (the same file, 2): the box that is filled under the pointer is 34 dp high
+		// in a bar of 38, so two buttons are 4 dp apart. The icon is in a box of 28, which is 3 dp from the
+		// box's edge, and the label 4 dp after it and 8 dp from the edge.
+		return metrics{height: 34, pad: 8, iconPad: 3, lead: 3, iconBox: 28, gap: 4, icon: 18, radius: barRadius, text: Roomy}
+	case Toggle:
 		return metrics{height: 32, pad: 9, iconPad: 7, icon: 18, text: Body}
 	case Segment:
 		return metrics{height: 32, pad: 6, iconPad: 6, minWidth: 34, icon: 18, text: Body}
@@ -329,37 +361,56 @@ func (b *Button) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
 	m := b.metrics()
 	c := b.colours(th)
 
+	style := m.text
 	pad := gtx.Dp(m.pad)
+	if b.chevron {
+		if m.selectText != 0 {
+			style = m.selectText
+		}
+		if m.selectPad != 0 {
+			pad = gtx.Dp(m.selectPad)
+		}
+	}
+	padLeft := pad
 	if b.Label == "" {
 		pad = gtx.Dp(m.iconPad)
+		padLeft = pad
 	}
+	// icon is the square the icon is in the middle of.
 	icon, gap := 0, 0
 	if b.Icon != nil {
-		icon = gtx.Dp(m.icon)
+		icon = gtx.Dp(max(m.icon, m.iconBox))
 		if b.Label != "" {
-			gap = gtx.Dp(buttonGap)
+			gap = gtx.Dp(m.gap)
+			if m.lead != 0 {
+				padLeft = gtx.Dp(m.lead)
+			}
 		}
+	}
+	chevronPad := gtx.Dp(chevronPad)
+	if b.chevron && b.Large {
+		chevronPad = gtx.Dp(largeChevron) + gtx.Dp(largeChevronRight) + gtx.Dp(2)
 	}
 	// The label is drawn into a macro, to know how wide the button is before its fill is drawn.
 	var label layout.Dimensions
 	var text op.CallOp
 	if b.Label != "" {
 		lgtx := gtx
-		room := gtx.Constraints.Max.X - 2*pad - icon - gap
+		room := gtx.Constraints.Max.X - padLeft - pad - icon - gap
 		if b.chevron {
-			room += pad - gtx.Dp(chevronPad)
+			room += pad - chevronPad
 		}
 		lgtx.Constraints = layout.Constraints{Max: image.Pt(max(0, room), 1<<20)}
 		rec := op.Record(gtx.Ops)
-		label = th.Label(lgtx, b.Label, m.text, c.content)
+		label = th.Label(lgtx, b.Label, style, c.content)
 		text = rec.Stop()
 	}
 	content := icon + gap + label.Size.X
 	padRight := pad
 	if b.chevron {
-		padRight = gtx.Dp(chevronPad)
+		padRight = chevronPad
 	}
-	size := image.Pt(max(content+pad+padRight, gtx.Dp(m.minWidth), gtx.Constraints.Min.X), gtx.Dp(m.height))
+	size := image.Pt(max(content+padLeft+padRight, gtx.Dp(m.minWidth), gtx.Constraints.Min.X), gtx.Dp(m.height))
 	size.X = min(size.X, max(gtx.Constraints.Max.X, 0))
 	b.size = size
 
@@ -389,14 +440,11 @@ func (b *Button) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
 		pointer.CursorPointer.Add(gtx.Ops)
 	}
 	r := image.Rectangle{Max: size}
-	radius := gtx.Dp(buttonRadius)
-	if b.Large {
-		radius = gtx.Dp(largeRadius)
-	}
+	radius := gtx.Dp(m.radius)
 	if b.Kind == Underlined {
-		radius = 0
 		if b.On {
-			paint.FillShape(gtx.Ops, th.ToggleOnBg, clip.Rect{Min: image.Pt(0, size.Y-gtx.Dp(underlinedLine)), Max: size}.Op())
+			// The line's ends are round, as those of the bar's line under it are.
+			Fill(gtx, image.Rectangle{Min: image.Pt(0, size.Y-gtx.Dp(underlinedLine)), Max: size}, gtx.Dp(underlinedLine)/2, th.ToggleOnBg)
 		}
 	}
 	if c.fill.A != 0 {
@@ -409,9 +457,23 @@ func (b *Button) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
 		width := gtx.Dp(focusRing)
 		ring(gtx.Ops, r, radius, r.Inset(width), radius-width, th.Accent)
 	}
-	x := max((size.X-content)/2, 0)
+	// The content is in the middle of what the paddings leave, which is the button's middle when they are
+	// the same.
+	x := max(padLeft+(size.X-padLeft-padRight-content)/2, 0)
 	if b.chevron {
-		x = pad
+		x = padLeft
+	}
+	muted := th.Muted
+	if b.Disabled {
+		muted = theme.ForLinearBlend(theme.RGBA(muted.R, muted.G, muted.B, disabledAlpha), th.Bg)
+	}
+	switch {
+	case b.chevron && b.Large:
+		px := gtx.Dp(largeChevron)
+		at := op.Offset(image.Pt(size.X-gtx.Dp(largeChevronRight)-px, (size.Y-px)/2)).Push(gtx.Ops)
+		icons.ChevronDown.Draw(gtx, largeChevron, muted)
+		at.Pop()
+	case b.chevron:
 		w, h := gtx.Dp(chevronWidth), gtx.Dp(chevronHeight)
 		left, top := float32(size.X-gtx.Dp(chevronRight)-w), float32((size.Y-h)/2)
 		var p clip.Path
@@ -420,14 +482,11 @@ func (b *Button) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
 		p.LineTo(f32.Pt(left+float32(w), top))
 		p.LineTo(f32.Pt(left+float32(w)/2, top+float32(h)))
 		p.Close()
-		muted := th.Muted
-		if b.Disabled {
-			muted = theme.ForLinearBlend(theme.RGBA(muted.R, muted.G, muted.B, disabledAlpha), th.Bg)
-		}
 		paint.FillShape(gtx.Ops, muted, clip.Outline{Path: p.End()}.Op())
 	}
 	if b.Icon != nil {
-		at := op.Offset(image.Pt(x, (size.Y-icon)/2)).Push(gtx.Ops)
+		px := gtx.Dp(m.icon)
+		at := op.Offset(image.Pt(x+(icon-px)/2, (size.Y-px)/2)).Push(gtx.Ops)
 		b.Icon.Draw(gtx, m.icon, c.content)
 		at.Pop()
 		x += icon + gap

@@ -78,26 +78,26 @@ type menuRow struct {
 
 func (r *menuRow) anchor() (event.Tag, image.Point) { return r, r.size }
 
-// Lengths of a menu, in dp. Those of the rows with icons were measured on TradingView's chart-type menu
-// (tv-measured.md); (P) marks what is proposed.
+// Lengths of a menu, in dp. They were measured on TradingView's chart-type and interval menus
+// (tradingview-ui-measurements.md, 4.2 and 5); (P) marks what is proposed.
 const (
 	menuRadius    unit.Dp = 6  // (P) of the card
 	menuInset     unit.Dp = 6  // from the card's edge to the rows
 	menuRowRadius unit.Dp = 6  //
 	menuGap       unit.Dp = 4  // (P) between a menu and what it hangs from
-	menuRowHeight unit.Dp = 32 // (P) a row without icons, with 12 dp from the card's edge to the text
+	menuRowHeight unit.Dp = 32 // a row without icons, with 14 dp from the card's edge to the text
 	menuIconRow   unit.Dp = 40
 	menuIcon      unit.Dp = 28
-	menuIconPad   unit.Dp = 4    // left of the icon
-	menuIconGap   unit.Dp = 8    // (P) between the icon and the label
-	menuTextPad   unit.Dp = 6    // left of the label in a row without icons, and right of every row
-	menuTick      unit.Dp = 18   // (P)
-	menuTickGap   unit.Dp = 6    // (P)
-	menuKeysGap   unit.Dp = 24   // (P) between the label and the keys at least
-	menuHeader    unit.Dp = 28   // (P) a section's header
-	menuLine      unit.Dp = 13   // (P) a line with 6 dp above and below it
-	menuThumb     unit.Dp = 4    // (P) the mark that shows how far a long menu is scrolled
-	menuSpacing           = 0.08 // (P) em between a header's letters
+	menuIconPad   unit.Dp = 4     // left of the icon
+	menuIconGap   unit.Dp = 8     // (P) between the icon and the label
+	menuTextPad   unit.Dp = 8     // left of the label in a row without icons and of a header, and right of every row
+	menuTick      unit.Dp = 18    // (P)
+	menuTickGap   unit.Dp = 6     // (P)
+	menuKeysGap   unit.Dp = 24    // (P) between the label and the keys at least
+	menuHeader    unit.Dp = 24    // a section's header
+	menuLine      unit.Dp = 13    // a line with 6 dp above and below it, as wide as the rows
+	menuThumb     unit.Dp = 4     // (P) the mark that shows how far a long menu is scrolled
+	menuSpacing           = 0.036 // em between a header's letters: 0.4 px at 11
 )
 
 // Open opens the menu at from: below it, or to its right if it is a flyout. A menu that is open already
@@ -340,9 +340,10 @@ func (m *Menu) card(gtx layout.Context, th *Theme, goos string, h *Host) layout.
 	for i := range m.Items {
 		ticks = ticks || m.Items[i].Checked
 	}
-	style, rowHeight := Body, gtx.Dp(menuRowHeight)
+	// The labels are 14 sp and the keys 12 sp, as TradingView's are in both kinds of menu.
+	style, rowHeight := Roomy, gtx.Dp(menuRowHeight)
 	if withIcons {
-		style, rowHeight = Roomy, gtx.Dp(menuIconRow)
+		rowHeight = gtx.Dp(menuIconRow)
 	}
 	inset, right := gtx.Dp(menuInset), gtx.Dp(menuTextPad)
 	// Where a row's parts begin, from the row's left edge.
@@ -385,7 +386,7 @@ func (m *Menu) card(gtx layout.Context, th *Theme, goos string, h *Host) layout.
 			r.height = rowHeight
 			w := labelX + th.Measure(gtx, it.Label, style).X + right
 			if r.keys != "" {
-				w += gtx.Dp(menuKeysGap) + th.Measure(gtx, r.keys, style).X
+				w += gtx.Dp(menuKeysGap) + th.Measure(gtx, r.keys, Small).X
 			}
 			width = max(width, w)
 		}
@@ -428,9 +429,9 @@ func (m *Menu) card(gtx layout.Context, th *Theme, goos string, h *Host) layout.
 		at := op.Offset(image.Pt(inset, top)).Push(gtx.Ops)
 		switch {
 		case it.Header != "":
-			m.header(gtx, th, r, i > 0, rowWidth, inset)
+			m.header(gtx, th, r, i > 0, rowWidth)
 		case it.separator():
-			m.rule(gtx, th, (r.height-line)/2, rowWidth, inset)
+			m.rule(gtx, th, (r.height-line)/2, rowWidth)
 		default:
 			r.size = image.Pt(rowWidth, r.height)
 			m.row(gtx, th, i, style, tickX, iconX, labelX, ticks, withIcons)
@@ -450,17 +451,17 @@ func (m *Menu) card(gtx layout.Context, th *Theme, goos string, h *Host) layout.
 	return layout.Dimensions{Size: size}
 }
 
-// rule draws a line across the card, y below the origin, which is inset from the card's edge.
-func (m *Menu) rule(gtx layout.Context, th *Theme, y, rowWidth, inset int) {
-	Fill(gtx, image.Rect(-inset, y, rowWidth+inset, y+max(1, gtx.Dp(1))), 0, th.Border)
+// rule draws a line as wide as the rows, y below the origin. TradingView's doesn't reach the card's edges.
+func (m *Menu) rule(gtx layout.Context, th *Theme, y, rowWidth int) {
+	Fill(gtx, image.Rect(0, y, rowWidth, y+max(1, gtx.Dp(1))), 0, th.Border)
 }
 
 // header draws a section's header: a line above it, unless it is the first item, and its name in capitals.
-func (m *Menu) header(gtx layout.Context, th *Theme, r *menuRow, lined bool, rowWidth, inset int) {
+func (m *Menu) header(gtx layout.Context, th *Theme, r *menuRow, lined bool, rowWidth int) {
 	y := 0
 	if lined {
 		y = gtx.Dp(menuLine)
-		m.rule(gtx, th, (y-max(1, gtx.Dp(1)))/2, rowWidth, inset)
+		m.rule(gtx, th, (y-max(1, gtx.Dp(1)))/2, rowWidth)
 	}
 	pad := gtx.Dp(menuTextPad)
 	lgtx := gtx
@@ -513,11 +514,11 @@ func (m *Menu) row(gtx layout.Context, th *Theme, i int, style TextStyle, tickX,
 	right := r.size.X - gtx.Dp(menuTextPad)
 	lgtx := gtx
 	if r.keys != "" {
-		w := th.Measure(gtx, r.keys, style)
+		w := th.Measure(gtx, r.keys, Small)
 		right -= w.X
 		at := op.Offset(image.Pt(right, (r.size.Y-w.Y)/2)).Push(gtx.Ops)
 		lgtx.Constraints = layout.Constraints{Max: image.Pt(w.X, 1<<20)}
-		th.Label(lgtx, r.keys, style, keys)
+		th.Label(lgtx, r.keys, Small, keys)
 		at.Pop()
 		right -= gtx.Dp(menuKeysGap)
 	}

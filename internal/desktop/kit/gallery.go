@@ -282,10 +282,7 @@ func (g *GalleryPage) textFields() layout.Widget {
 // and for the others'. Its last row has a button with a tooltip, and three that each show a toast.
 func (g *GalleryPage) tips() layout.Widget {
 	tip := func(t Tip, goos string, opacity float32) layout.Widget {
-		keys := t.Keys.Label(goos)
-		if t.Hint != "" {
-			keys = t.Hint
-		}
+		keys := t.Keys.Parts(goos)
 		return func(gtx layout.Context) layout.Dimensions { return g.th.tipCard(gtx, t, keys, opacity) }
 	}
 	toast := func(s string, kind ToastKind) layout.Widget {

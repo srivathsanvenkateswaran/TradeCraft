@@ -22,13 +22,15 @@ const (
 	dialogWidth  = 380 // the indicator settings
 	dialogWide   = 840 // symbol search, the indicators
 	dialogRadius = 20
-	dialogPad    = 20 // around the head, the body and the foot
+	dialogPad    = 20 // left and right of everything, above the title, and under a body without a foot
 	dialogRow    = 34 // the close button, and the foot's buttons
 	dialogGap    = 12 // between the foot's buttons, and between a long title and the close button
-	// The close button's cross ends where the body does, so its box ends 8 dp nearer the edge (P).
-	dialogCrossOut = 8
-	dialogHeadGap  = 12 // under the head (P)
+	// The close button's box is 17 dp from the card's top and right: 3 dp nearer the edge than the title.
+	dialogCrossOut = 3
+	dialogTitle    = 28 // the title's line
+	dialogHeadGap  = 20 // under the title
 	dialogFootGap  = 20 // over the foot (P)
+	dialogFootPad  = 16 // under the foot
 
 	// app.css's, for a window that is too small (P): TradingView's rule wasn't measured.
 	dialogWidthPart = 0.94 // of the window's width, at most
@@ -182,14 +184,15 @@ func scrimmed(th *Theme) color.NRGBA {
 // shadow for a background of under.
 func (d *Dialog) card(gtx layout.Context, th *Theme, width, maxHeight int, under color.NRGBA) layout.Dimensions {
 	pad := gtx.Dp(dialogPad)
-	top := pad + gtx.Dp(dialogRow) + gtx.Dp(dialogHeadGap) // of the body
+	top := pad + gtx.Dp(dialogTitle) + gtx.Dp(dialogHeadGap) // of the body
 
 	// The foot and the body are drawn into macros: the card is as high as they are.
 	bottom := pad // under the body
 	var foot op.CallOp
-	if len(d.Foot) > 0 || d.Left != nil {
+	hasFoot := len(d.Foot) > 0 || d.Left != nil
+	if hasFoot {
 		m := op.Record(gtx.Ops)
-		bottom = gtx.Dp(dialogFootGap) + d.layoutFoot(gtx, th, max(0, width-2*pad)) + pad
+		bottom = gtx.Dp(dialogFootGap) + d.layoutFoot(gtx, th, max(0, width-2*pad)) + gtx.Dp(dialogFootPad)
 		foot = m.Stop()
 	}
 	room := max(0, maxHeight-top-bottom)
@@ -262,7 +265,7 @@ func (d *Dialog) card(gtx layout.Context, th *Theme, width, maxHeight int, under
 	}
 	area.Pop()
 
-	if bottom > pad {
+	if hasFoot {
 		at = op.Offset(image.Pt(pad, top+view+gtx.Dp(dialogFootGap))).Push(gtx.Ops)
 		foot.Add(gtx.Ops)
 		at.Pop()
@@ -284,14 +287,14 @@ func (d *Dialog) layoutHead(gtx layout.Context, th *Theme, width int) {
 	m := op.Record(gtx.Ops)
 	cross := b.Layout(bgtx, th).Size
 	button := m.Stop()
-	at := op.Offset(image.Pt(right-cross.X, pad+(row-cross.Y)/2)).Push(gtx.Ops)
+	at := op.Offset(image.Pt(right-cross.X, pad-gtx.Dp(dialogCrossOut))).Push(gtx.Ops)
 	button.Add(gtx.Ops)
 	at.Pop()
 
 	tgtx := gtx
 	tgtx.Constraints = layout.Constraints{Max: image.Pt(max(0, right-cross.X-gtx.Dp(dialogGap)-pad), row)}
 	_, sp := th.face(Heading)
-	at = op.Offset(image.Pt(pad, pad+(row-lineBox(gtx, sp))/2)).Push(gtx.Ops)
+	at = op.Offset(image.Pt(pad, pad+(gtx.Dp(dialogTitle)-lineBox(gtx, sp))/2)).Push(gtx.Ops)
 	th.Label(tgtx, d.Title, Heading, th.Text)
 	at.Pop()
 }

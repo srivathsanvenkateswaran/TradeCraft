@@ -144,22 +144,22 @@ func TestDialogPixels(t *testing.T) {
 					{"the card under the head", width / 2, 60, th.Panel},
 				}
 				if !small {
-					// The tabs are from 66 to 102, with the line in their last 4 dp.
+					// The tabs are from 68 to 104, with the line in their last 4 dp.
 					checks = append(checks, []struct {
 						name string
 						x, y int
 						want color.NRGBA
 					}{
-						{"the selected tab's line", 30, 100, th.ToggleOnBg},
-						{"the tabs' line", width - 30, 100, th.TabTrack},
-						{"over the tabs' line", width - 30, 96, th.Panel},
+						{"the selected tab's line", 30, 102, th.ToggleOnBg},
+						{"the tabs' line", width - 30, 102, th.TabTrack},
+						{"over the tabs' line", width - 30, 98, th.Panel},
 						{"the hovered close button", width - 12 - 30, 24, th.Hover},
 						{"the main button", width - 24, card.Dy()/scale - 37, th.ToggleOnBg},
 					}...)
 				} else {
 					// The thumb of 8 dp is at the card's right edge, somewhere in the body.
 					found := false
-					for y := 66; y < card.Dy()/scale-74; y++ {
+					for y := 68; y < card.Dy()/scale-70; y++ {
 						found = found || sameColour(px(width-4, y), th.Scroll)
 					}
 					if !found {

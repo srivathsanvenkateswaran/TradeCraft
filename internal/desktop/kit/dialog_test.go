@@ -75,7 +75,7 @@ func TestDialogLayout(t *testing.T) {
 		card := d.popup.Rect()
 		// 20 around; the head's row of 34 and 12 under it, the body of 100, 20 over the foot's row of 34.
 		// It is in the middle of the window.
-		if want := (image.Rectangle{Min: px(450, 280), Max: px(830, 280+240)}); card != want {
+		if want := (image.Rectangle{Min: px(450, 281), Max: px(830, 281+238)}); card != want {
 			t.Errorf("at %d×: the card is at %v, want %v", scale, card, want)
 		}
 		find := func(text string) image.Rectangle {
@@ -94,23 +94,23 @@ func TestDialogLayout(t *testing.T) {
 		}
 		gtx := testContext(image.Pt(1<<20, 1<<20), float32(scale))
 		title := find("Symbol search")
-		// 20 sp semi-bold on a line of 28, in the middle of the row.
-		if title.Min != card.Min.Add(px(20, 23)) || title.Size() != th.Measure(gtx, "Symbol search", Heading) || title.Dy() != 28*scale {
+		// 20 sp semi-bold on a line of 28, 20 dp from the card's top, as TradingView's.
+		if title.Min != card.Min.Add(px(20, 20)) || title.Size() != th.Measure(gtx, "Symbol search", Heading) || title.Dy() != 28*scale {
 			t.Errorf("at %d×: the title is at %v in a card at %v", scale, title, card.Min)
 		}
-		// The close button is 34 dp square, and its cross of 18 ends where the body does.
+		// The close button is 34 dp square and 17 dp from the card's top and right, as TradingView's.
 		cross := button("Close")
-		if cross.Size() != px(34, 34) || cross.Max.X != card.Max.X-12*scale || cross.Min.Y != card.Min.Y+20*scale {
+		if cross.Size() != px(34, 34) || cross.Max.X != card.Max.X-17*scale || cross.Min.Y != card.Min.Y+17*scale {
 			t.Errorf("at %d×: the close button is at %v in a card at %v", scale, cross, card)
 		}
 		if want := 340 * scale; got.Min.X != want || got.Max.X != want || got.Min.Y != 0 || got.Max.Y < 1<<20 {
 			t.Errorf("at %d×: the body gets %v, want %d wide and any height", scale, got, want)
 		}
-		if at := find("Body").Min; at != card.Min.Add(px(20, 66)) {
+		if at := find("Body").Min; at != card.Min.Add(px(20, 68)) {
 			t.Errorf("at %d×: the body is at %v in a card at %v", scale, at, card.Min)
 		}
 		okAt, cancelAt, hint := button("Ok"), button("Cancel"), find("A hint")
-		if okAt.Max != card.Max.Sub(px(20, 20)) || okAt.Dy() != 34*scale || !ok.Large {
+		if okAt.Max != card.Max.Sub(px(20, 16)) || okAt.Dy() != 34*scale || !ok.Large {
 			t.Errorf("at %d×: Ok is at %v in a card that ends at %v", scale, okAt, card.Max)
 		}
 		if cancelAt.Max.X != okAt.Min.X-12*scale || cancelAt.Min.Y != okAt.Min.Y {
@@ -132,7 +132,7 @@ func TestDialogLayout(t *testing.T) {
 		}
 		d.Wide, d.Width, d.Foot, d.Left = false, 0, nil, nil
 		w.Frame()
-		if card := d.popup.Rect(); card.Size() != px(380, 240-54) {
+		if card := d.popup.Rect(); card.Size() != px(380, 238-50) {
 			t.Errorf("at %d×: without a foot the card is %v", scale, card.Size())
 		}
 		if _, found := w.FindButton("Ok"); found {
@@ -332,7 +332,7 @@ func TestDialogFitsASmallWindow(t *testing.T) {
 	w.Frame()
 	// 78% of 800 is 624: all of the body's 400 is in view.
 	card := d.popup.Rect()
-	if card.Dy() != 66+400+74 || d.most != 0 {
+	if card.Dy() != 68+400+70 || d.most != 0 {
 		t.Fatalf("in 1280 × 800 the card is %v and scrolls by %d", card, d.most)
 	}
 	// The window shrinks while the dialog is open.
@@ -341,7 +341,7 @@ func TestDialogFitsASmallWindow(t *testing.T) {
 	if want := image.Rect(12, 33, 388, 267); card != want {
 		t.Fatalf("in 400 × 300 the card is at %v, want %v: 94%% wide and 78%% high", card, want)
 	}
-	view := image.Rect(card.Min.X, card.Min.Y+66, card.Max.X, card.Max.Y-74)
+	view := image.Rect(card.Min.X, card.Min.Y+68, card.Max.X, card.Max.Y-70)
 	row := func(i int) image.Rectangle {
 		r, _ := w.Find(fmt.Sprintf("Row %d", i))
 		return r
@@ -349,7 +349,7 @@ func TestDialogFitsASmallWindow(t *testing.T) {
 	foot := func(when string) {
 		t.Helper()
 		r, found := w.FindButton("Ok")
-		if !found || r.Max != card.Max.Sub(image.Pt(20, 20)) {
+		if !found || r.Max != card.Max.Sub(image.Pt(20, 16)) {
 			t.Errorf("%s the foot's button is at %v in a card at %v", when, r, card)
 		}
 	}
@@ -378,7 +378,7 @@ func TestDialogFitsASmallWindow(t *testing.T) {
 	// With room for everything again nothing is scrolled.
 	w.Scroll(x, y, 0, 60)
 	w.Resize(image.Pt(1280, 800))
-	if got := row(0).Min; d.off != 0 || got != d.popup.Rect().Min.Add(image.Pt(20, 66)) {
+	if got := row(0).Min; d.off != 0 || got != d.popup.Rect().Min.Add(image.Pt(20, 68)) {
 		t.Errorf("back in a large window: scrolled by %d, the first row at %v", d.off, got)
 	}
 
@@ -423,7 +423,7 @@ func TestDialogScrollsToTheFocus(t *testing.T) {
 	w.Press(key.NameTab, 0)
 	w.Press(key.NameTab, 0)
 	card := d.popup.Rect()
-	view := card.Dy() - 66 - 74
+	view := card.Dy() - 68 - 70
 	if !last.focused {
 		t.Fatal("the third Tab isn't at the second field")
 	}
@@ -441,7 +441,7 @@ func TestDialogBodyThatFitsItself(t *testing.T) {
 	d.Open(h)
 	w.Frame()
 	// All of the card's width, and 234 less the head and the 20 under the body.
-	if want := (layout.Constraints{Min: image.Pt(376, 0), Max: image.Pt(376, 234-66-20)}); body.got != want {
+	if want := (layout.Constraints{Min: image.Pt(376, 0), Max: image.Pt(376, 234-68-20)}); body.got != want {
 		t.Errorf("the body gets %v, want %v", body.got, want)
 	}
 	if card := d.popup.Rect(); card.Dy() != 234 || d.most != 0 {
@@ -449,7 +449,7 @@ func TestDialogBodyThatFitsItself(t *testing.T) {
 	}
 	body.size.Y = 50
 	w.Frame()
-	if card := d.popup.Rect(); card.Dy() != 66+50+20 {
+	if card := d.popup.Rect(); card.Dy() != 68+50+20 {
 		t.Errorf("with a body of 50 the card is %d high", card.Dy())
 	}
 }

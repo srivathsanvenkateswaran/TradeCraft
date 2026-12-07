@@ -9,6 +9,7 @@
 | Plan | Free, and **not signed in**. The Chrome profile the Playwright tools drive had no TradingView session: `<html>` carried `is-not-authenticated is-not-pro`, the main menu offered "Log in" and "Join now", and a sign-up promo ("Join for free") opened twice by itself. Nothing was saved, published or changed on any account. |
 | Browser | Chrome 158 (Playwright MCP), macOS user agent, `mac_os_system` class on `<html>` |
 | Themes | Dark was the starting theme. Light was measured first, dark second; the page was left in dark. |
+| Third pass | 2026-12-07, 17:33–17:41 UTC, same browser and viewport, not signed in, dark and then light (switched with `?theme=` in the URL and put back to dark): the widget kit's gallery beside the same elements here. Section 13 has what it measured and what still differs. The screenshots aren't kept in the repository. |
 | Second pass | 2026-12-07, 17:01–17:04 UTC, same browser and viewport, dark theme, not signed in: the crosshair, and a dialog's buttons under the pointer and pressed. The pixel rows of "Colours" were sampled then from the first pass's screenshots, which aren't kept in the repository. |
 
 How things were seen, per row: **CSS** = `getComputedStyle` / `getBoundingClientRect` through `browser_evaluate`; **px** = pixel sampled from a CSS-scale screenshot (used where colour sits on a pseudo-element or a glass layer); **beh** = hovering, clicking or keys. Coordinates are CSS px from the viewport's top-left. Colour pairs are written dark / light.
@@ -55,6 +56,7 @@ The desktop app's tokens (`internal/desktop/theme`, `theme.Tokens`) and where ea
 | DisabledText | its label | `text-disabled`; not seen drawn | #b8b8b8 | #555555 |
 | TooltipBg | a tooltip's body | `tooltip-bg`; px | #222222 | #303030 |
 | TooltipText | a tooltip's text | `common-tooltip-text` | #f2f2f2 | #f2f2f2 |
+| TooltipKey | the box of a key in a tooltip, and the line between the name and the keys | computed style of `common-tooltip__hotkey-button` and of the block's `::before` | #636363 | #636363 |
 | Scrim | the layer over the page behind symbol search and the Indicators dialog. Indicator settings, Go to and the change-interval box have none | `other-modal-background` | rgba(209, 209, 209, 0.3) | rgba(26, 26, 26, 0.4) |
 | Legend | the legend's title and its "O", "H", "L", "C" labels | px | #000000 | #dbdbdb |
 | Crosshair | the crosshair's dashed lines | px: #cdcdcd over white, #c3c3c3 over a grid dot, #4e4e4e over black, which is `text-tertiary` #9c9c9c at half | rgba(156, 156, 156, 0.5) | rgba(156, 156, 156, 0.5) |
@@ -242,7 +244,7 @@ Tooltip timing (beh, MutationObserver on the tooltip's class): the tooltip node 
 
 **Checkbox** (CSS): 18×18, radius 3px, 1px border #222 (light) / #f2f2f2 (dark), transition `background-color 0.25s, border-color 0.25s`.
 
-**Buttons in dialogs** (CSS): height 34px, radius 8px, padding 0 11px, 14px text.
+**Buttons in dialogs** (CSS): height 34px, radius 8px, padding 0 11px, label 16px/24px (the button element itself says 14px; its label span has its own size, see 13.1).
 
 | Kind | Dark | Light |
 |---|---|---|
@@ -521,6 +523,51 @@ Confirmed by pressing them on the chart (macOS; Option = Alt):
 | Cmd+/ | opens the "Keyboard shortcuts" help drawer |
 
 The shortcut drawer is a 704-wide panel on the right (x 736, full height, padding 66 80 66 100) with a breadcrumb, title 600 24px/28px, a "Find shortcut" field and collapsible sections: **Chart · Indicators and drawings · Watchlist · Screener · Pine Script® Editor · Trading · Alerts** (167 entries). Chart entries include: Quick search ⌘K; Open indicators /; Open data window ⌥D; Load chart layout . ; Save chart layout ⌘S; Change symbol (any letter); Change interval (any number or ,); Move 1 bar ← / →; Zoom in/out ⌘↑ / ⌘↓; Move further ⌥← / ⌥→; First/last bar ⌥⇧← / ⌥⇧→; Undo ⌘Z; Redo ⌘Y; Toggle maximize chart ⌥↵; Add alert ⌥A; Go to date ⌥G; Text note ⌥N; Save chart image ⌥⌘S; Copy chart image ⇧⌘S; Reset chart view ⌥R; Invert ⌥I; Log ⌥L; Percent ⌥P; Add to watchlist ⌥W; Fullscreen ⇧F; Hide all drawings ⌘⌥H; Trendline ⌥T; Horizontal line ⌥H; Horizontal ray ⌥J.
+
+---
+
+## 13. The widget kit beside tradingview.com
+
+Each page of the kit's gallery (`go run ./cmd/tradecraft-desktop -gallery`, golden images in `internal/desktop/kit/testdata/golden`) was put beside the same kind of element here in both themes: a top-bar button and its tooltip, the chart-type and interval menus, the chart's right-click menu, the indicator settings of Volume, a text field at rest and with the focus, and symbol search's results. The browser draws at device pixel ratio 1, so the kit's 1× images were compared pixel for pixel and its 2× images against the same lengths doubled.
+
+### 13.1 Measured in this pass (CSS unless marked px)
+
+| Part | Measure |
+|---|---|
+| Tooltip with a shortcut | name 13px/18px with margin 3px 8px; then a line 1×18 in #636363 and 8px; then each key in a box: fill #636363, text #f2f2f2 600 12px/16px, padding 1px 6px, radius 4px, 18px high; a "+" in 13px between two keys, 13px wide; 8px after the last box. "⌥ + G" is two boxes. The same in both themes |
+| Tooltip ear | a triangle 12 wide and 4 high in the tooltip's colour, in the 4px between the tooltip and its button, in the middle of the button |
+| Interval menu (rows without icons) | row 183.6×32 at 6px from the card's edge, text 14px/18px at 8px from the row's edge; section header 24px high, 11px/16px, letter-spacing 0.4px, #8c8c8c / #707070, at the rows' text; 1px line with 6px above and below, as wide as the rows (px: it ends 6px from the card's edges) |
+| Chart-type menu | rows as in section 5; the picked and the hovered fill are the row's whole 40px (px); the line between groups is as wide as the rows (px); shortcut and favourite column 12px/16px |
+| Right-click menu on the chart | another kind of menu: rows 32px apart whose hover fill and separators reach the card's edges, icons in a column at the left, text 14px, shortcuts with a space between the keys ("⌘ V", "⌥ ⇧ B") in #636363 / #9c9c9c (px) |
+| Indicator settings: card | 380 wide at 530,295; title at 20px from the top and left; close button 34×34, 17px from the top and right, 18px icon; tabs 20px under the title's 28px line; foot buttons 16px above the card's bottom and 20px from its right, 12px apart |
+| Indicator settings: tabs | the selected tab's 4px line and the track have ends with a radius of 2px |
+| Indicator settings: form | one row for each input: its name at the left in 14px in the text colour, the field 100×34 at the right |
+| Dialog buttons | "Cancel" 73.9×34 and "Ok" 44.4×34: padding 0 11px inside a 1px line, label 16px/24px (not 14px, which is the button element's own size) |
+| "Defaults" select | 100×34, label 14px at 9px from the left, an 18px chevron icon in #8c8c8c / #707070 that ends 4px from the right |
+| Text field with the focus | 2px #2962ff inside the field's box, radius 8px (px), both themes |
+| Symbol search: a result under the pointer | fill #1e1e1e over the card's #111111 (px), from 12px inside the card's edge, the row's whole 58px |
+
+### 13.2 What the kit now takes from this
+
+Bar buttons (34 dp box, radius 6, 28 dp icon box, 14 sp label, paddings as in section 2); dialog buttons (16 sp label, 12 dp at the sides) and the select's chevron; the dialog's title, close button and foot at the places above; round ends of the tab lines; menus (14 sp labels, 12 sp shortcuts, text 14 dp from the card's edge, 24 dp headers with 0.4 px letter spacing, lines as wide as the rows); tooltips (key boxes, the line before them, the ear).
+
+### 13.3 What still differs, and why
+
+| Difference | Reason |
+|---|---|
+| The font: Inter everywhere; tradingview.com uses the system's (San Francisco on a Mac). Inter's letters are a little wider and read heavier on the dark theme | The app bundles one font so that it looks the same on every system (the design's decision 2) |
+| Icons are the app's own drawings | Nothing is traced from TradingView |
+| A top-bar icon is drawn at 18 dp in its 28 dp box: the glyph is about 13.5 dp where TradingView's is about 19 | The kit's icons are drawn in a box of 24 with a line of 1.6, which is 2 px at 28 dp. Icons in a box of 28 with a line of 1 are needed; `icons` already allows that form |
+| The gallery's menu rows show the same zigzag icon with 2 px lines | The same: a 24-box drawing at 28 dp. The chart types and the drawing tools get their own 28-box icons with their menus |
+| A dialog's close cross is 9 dp wide where TradingView's is about 13 | The same |
+| Forms have the field's name above it in 11 sp muted text, two fields in a row; TradingView has one input in a row with its name at the left in 14 px | `Field` and `Grid` are the browser UI's form. Only a dialog with one input was seen; the form is settled with the indicator settings, which need a dialog with several inputs measured first |
+| The chart's right-click menu is a second kind of menu (fills and lines from edge to edge, keys with spaces in a darker grey); the kit has one kind | Right-click menus come in stage 2 |
+| Symbol search's hovered row is #1e1e1e on the dark card; the kit's list rows use `Hover` (#222222), with corners of 4 dp | The dark value is a translucent fill over glass; the row's shape belongs to the symbol search dialog |
+| Dark dialogs and menus are opaque; TradingView's are glass with a blur | As in "Colours": Gio has no backdrop blur |
+| No checkbox, toggle switch or chip in the kit | No task of this pull request needs them |
+| Toast | TradingView showed none; the kit keeps its own card |
+| A tooltip's description lines (the kit's second line) | TradingView's tooltips have one line; the description is the app's own |
+| Segment, Tab, Toggle, Ghost and the small buttons | They are the browser UI's and have no counterpart that was measured here |
 
 ---
 

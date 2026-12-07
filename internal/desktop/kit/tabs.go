@@ -6,7 +6,6 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
-	"gioui.org/op/paint"
 )
 
 // tabsGap is between two tabs, in dp: TradingView's, as the tabs' text, their height and their lines are
@@ -65,7 +64,7 @@ func (t *Tabs) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
 	}
 	size := image.Pt(gtx.Constraints.Max.X, gtx.Dp(underlinedHeight))
 	defer clip.Rect{Max: size}.Push(gtx.Ops).Pop()
-	paint.FillShape(gtx.Ops, th.TabTrack, clip.Rect{Min: image.Pt(0, size.Y-gtx.Dp(underlinedLine)), Max: size}.Op())
+	Fill(gtx, image.Rectangle{Min: image.Pt(0, size.Y-gtx.Dp(underlinedLine)), Max: size}, gtx.Dp(underlinedLine)/2, th.TabTrack)
 	bgtx := gtx
 	bgtx.Constraints.Min = image.Point{}
 	x := 0

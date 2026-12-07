@@ -93,7 +93,7 @@ func TestMenuPick(t *testing.T) {
 	}
 	w.open()
 	card := m.popup.Rect()
-	if !m.IsOpen(w.h) || card.Min != image.Pt(100, 20+32+4) {
+	if !m.IsOpen(w.h) || card.Min != image.Pt(100, 20+34+4) {
 		t.Fatalf("after a click on the button the menu is open %v at %v, want 4 dp below the button", m.IsOpen(w.h), card)
 	}
 	asleep(t, w.Window, "with a menu open")
@@ -274,19 +274,19 @@ func TestMenuRowsAndHeaders(t *testing.T) {
 		if !ok {
 			t.Fatalf("at %d×: no header in capitals", scale)
 		}
-		if got := rows[3].Min.Y - rows[2].Max.Y; got != dp(13+28) || head.Min.Y < rows[2].Max.Y+dp(13) || head.Max.Y > rows[3].Min.Y {
-			t.Errorf("at %d× the header is at %v between rows at %v and %v, want a line's 13 dp and its own 28", scale, head, rows[2], rows[3])
+		if got := rows[3].Min.Y - rows[2].Max.Y; got != dp(13+24) || head.Min.Y < rows[2].Max.Y+dp(13) || head.Max.Y > rows[3].Min.Y {
+			t.Errorf("at %d× the header is at %v between rows at %v and %v, want a line's 13 dp and its own 24", scale, head, rows[2], rows[3])
 		}
 		if got := rows[4].Min.Y - rows[3].Max.Y; got != dp(13) {
 			t.Errorf("at %d× the line between the last rows takes %d px, want 13 dp", scale, got)
 		}
-		// The texts: 12 dp from the card's left edge, after the tick's room, and the keys 12 dp from its right.
+		// The texts: 14 dp from the card's left edge, after the tick's room, and the keys 14 dp from its right.
 		label, _ := w.Find("Reset the chart")
 		keys, ok := w.Find("⌘R")
 		if !ok {
 			t.Fatalf("at %d×: no shortcut", scale)
 		}
-		if label.Min.X != card.Min.X+dp(12+18+6) || keys.Max.X != card.Max.X-dp(12) {
+		if label.Min.X != card.Min.X+dp(14+18+6) || keys.Max.X != card.Max.X-dp(14) {
 			t.Errorf("at %d× the label is at %v and the keys at %v in the card at %v", scale, label, keys, card)
 		}
 		if mid := label.Min.Y + label.Max.Y - rows[0].Min.Y - rows[0].Max.Y; mid < -1 || mid > 1 {
@@ -294,20 +294,20 @@ func TestMenuRowsAndHeaders(t *testing.T) {
 		}
 	}
 
-	// Without a tick anywhere the labels begin 12 dp from the edge, unless Ticks keeps the room.
+	// Without a tick anywhere the labels begin 14 dp from the edge, as TradingView's, unless Ticks keeps the room.
 	m := &Menu{Items: []MenuItem{{Label: "Lock"}}}
 	w := newMenuWindow(t, 1, m)
 	w.open()
 	label, _ := w.Find("Lock")
-	if got := label.Min.X - m.popup.Rect().Min.X; got != 12 {
-		t.Errorf("without ticks the label begins %d px from the edge, want 12", got)
+	if got := label.Min.X - m.popup.Rect().Min.X; got != 14 {
+		t.Errorf("without ticks the label begins %d px from the edge, want 14", got)
 	}
 	w.Press(key.NameEscape, 0)
 	m.Ticks = true
 	w.open()
 	label, _ = w.Find("Lock")
-	if got := label.Min.X - m.popup.Rect().Min.X; got != 12+18+6 {
-		t.Errorf("with Ticks the label begins %d px from the edge, want 36", got)
+	if got := label.Min.X - m.popup.Rect().Min.X; got != 14+18+6 {
+		t.Errorf("with Ticks the label begins %d px from the edge, want 38", got)
 	}
 	// MinW.
 	w.Press(key.NameEscape, 0)
@@ -496,8 +496,8 @@ func TestSelect(t *testing.T) {
 			h.Layout(gtx, th)
 		})
 		label, ok := w.Find("Candles")
-		text := th.Measure(free(float32(scale)), "Candles", Body)
-		if !ok || label.Min.X != dp(50+9) || size != image.Pt(dp(9)+text.X+dp(22), dp(32)) {
+		text := th.Measure(free(float32(scale)), "Candles", Roomy)
+		if !ok || label.Min.X != dp(50+8) || size != image.Pt(dp(8)+text.X+dp(22), dp(34)) {
 			t.Fatalf("at %d× the select shows \"Candles\" %v at %v and is %v", scale, ok, label, size)
 		}
 		// It is a button with the current option as its name.
@@ -509,7 +509,7 @@ func TestSelect(t *testing.T) {
 			t.Fatalf("at %d× a click doesn't open the list", scale)
 		}
 		card := s.menu.popup.Rect()
-		if card.Min != image.Pt(dp(50), dp(10+32+4)) || card.Dx() < size.X || !s.menu.Items[1].Picked || s.menu.Items[0].Picked {
+		if card.Min != image.Pt(dp(50), dp(10+34+4)) || card.Dx() < size.X || !s.menu.Items[1].Picked || s.menu.Items[0].Picked {
 			t.Errorf("at %d× the list is at %v under a select of %v", scale, card, size)
 		}
 		r, ok := w.FindButton("Renko")

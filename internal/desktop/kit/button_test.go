@@ -34,9 +34,14 @@ func TestButtonSizes(t *testing.T) {
 		{"Primary", Button{Kind: Primary, Label: "Ok"}, image.Pt(text("Ok", Body)+24, 28)},
 		{"Danger", Button{Kind: Danger, Label: "Delete"}, image.Pt(text("Delete", Body)+24, 28)},
 		{"Small", Button{Label: "Apply", Small: true}, image.Pt(text("Apply", Small)+16, 24)},
-		{"Bar with an icon", Button{Kind: Bar, Icon: icons.Indicators, Label: "Indicators"}, image.Pt(9+18+6+text("Indicators", Body)+9, 32)},
-		{"Bar with text", Button{Kind: Bar, Label: "BTCUSDT"}, image.Pt(text("BTCUSDT", Body)+18, 32)},
-		{"Bar with only an icon", Button{Kind: Bar, Icon: icons.Search}, image.Pt(32, 32)},
+		// TradingView's top bar: a box of 34 dp in a bar of 38, an icon in a box of 28, text of 14 sp.
+		{"Bar with an icon", Button{Kind: Bar, Icon: icons.Indicators, Label: "Indicators"}, image.Pt(3+28+4+text("Indicators", Roomy)+8, 34)},
+		{"Bar with text", Button{Kind: Bar, Label: "BTCUSDT"}, image.Pt(text("BTCUSDT", Roomy)+16, 34)},
+		{"Bar with only an icon", Button{Kind: Bar, Icon: icons.Search}, image.Pt(34, 34)},
+		// TradingView's dialog buttons: 34 dp high, text of 16 sp, 12 dp at each side with the line.
+		{"Large", Button{Label: "Cancel", Large: true}, image.Pt(text("Cancel", Wide)+24, 34)},
+		{"a large Primary", Button{Kind: Primary, Label: "Ok", Large: true}, image.Pt(text("Ok", Wide)+24, 34)},
+		{"a large Bar with only an icon", Button{Kind: Bar, Icon: icons.Close, Large: true}, image.Pt(34, 34)},
 		{"Segment", Button{Kind: Segment, Label: "1m"}, image.Pt(34, 32)},
 		{"a long Segment", Button{Kind: Segment, Label: "12 hours"}, image.Pt(text("12 hours", Body)+12, 32)},
 		{"Tab", Button{Kind: Tab, Label: "Inputs"}, image.Pt(text("Inputs", Body)+20, 30)},
