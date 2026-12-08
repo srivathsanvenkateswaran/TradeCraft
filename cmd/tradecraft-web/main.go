@@ -61,7 +61,10 @@ func run() {
 	watchPresence(present, st)
 	watchLeaving(st)
 	watchFocus(sh)
-	forwardKeys(js.Global(), gioTextArea())
+	area := gioTextArea()
+	forwardKeys(js.Global(), area)
+	cancelBrowserUndo(js.Global())
+	commitCompositions(js.Global(), area)
 	watchClipboard(js.Global(), sh)
 	events{
 		origin:     "http:" + id,

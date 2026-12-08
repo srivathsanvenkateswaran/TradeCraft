@@ -19,11 +19,14 @@ type Key struct {
 // Gio listens for keys on its hidden text area, which has the browser's focus only while a text field of
 // the app has the keyboard. Every other key goes to the window, and the app hears of it only through the
 // copy. What is cancelled is what tradingview.com cancels (tradingview-ui-measurements.md, 26), and
-// nothing with ⌘ or Ctrl, which are the browser's and the system's.
+// nothing with ⌘ or Ctrl, which are the browser's and the system's, but undo and redo in a text field.
 func Forward(k Key) (key string, forward, cancel bool) {
 	switch {
-	case k.OnTextArea: // Gio has it already
-		return "", false, false
+	case k.OnTextArea:
+		// Gio has it already. The browser's own undo and redo are cancelled: the app's field has its
+		// own, and the browser's would change Gio's text area under it, which Gio takes for typing.
+		undo := (k.Meta || k.Ctrl) && !k.Alt && (k.Code == "KeyZ" || k.Code == "KeyY")
+		return "", false, undo
 	case k.Meta || k.Ctrl: // ⌘T, ⌘L, ⌘R, zoom, Ctrl+Tab; Ctrl with Alt is AltGr on Windows
 		return "", false, false
 	}
@@ -87,4 +90,27 @@ func ForwardShift(key string, shift bool) bool {
 		return false
 	}
 	return shift
+}
+
+// Hide is whether Gio must not hear of a key that is on its way to its text area. Gio makes a key press
+// of everything the text area gets, and cancels the browser's action for Tab, Enter, Esc, Backspace, the
+// arrows and the Page keys whatever is held with them.
+//
+// So a key that an input method is working on is hidden: the Enter that commits a composition would
+// pick a symbol, and Backspace would delete in the field as well as in the composition. And so is Ctrl
+// or ⌘ with Tab, Page Up or Page Down, which go from tab to tab and are the browser's.
+func Hide(k Key) bool {
+	if !k.OnTextArea {
+		return false
+	}
+	if k.Composing || k.Key == "Process" {
+		return true
+	}
+	if k.Ctrl || k.Meta {
+		switch k.Key {
+		case "Tab", "PageUp", "PageDown":
+			return true
+		}
+	}
+	return false
 }

@@ -77,6 +77,7 @@ type TextField struct {
 	askedAt   time.Time // the frame of that call to Focus
 	coming    bool      // the command for the focus was sent in the frame comingAt: Tab's focus comes without
 	comingAt  time.Time
+	grabbed   bool // grab was called, and Layout hasn't told the window since where the caret is (tellCaret)
 
 	inner     image.Rectangle // where the editor is in the field
 	size      image.Point     // the field's, as of the last Layout
@@ -259,6 +260,7 @@ func (f *TextField) takeFocus(gtx layout.Context, fs *FocusSet) {
 func (f *TextField) grab(gtx layout.Context) {
 	gtx.Execute(key.FocusCmd{Tag: &f.editor})
 	showKeyboard(gtx)
+	f.grabbed = true
 }
 
 // comes remembers that the field asks for the focus in this frame, and gets it with the next one at the latest.
@@ -440,8 +442,10 @@ func (f *TextField) readKeys(gtx layout.Context) (actions []func()) {
 		nil,
 		nil,
 		nil,
+		nil,
+		nil,
 	}
-	const spare = len(filters) - 4
+	const spare = len(filters) - 6
 	if mac {
 		filters[spare] = key.Filter{Focus: e, Name: key.NameLeftArrow, Required: mod, Optional: key.ModShift}
 		filters[spare+1] = key.Filter{Focus: e, Name: key.NameRightArrow, Required: mod, Optional: key.ModShift}
@@ -449,6 +453,10 @@ func (f *TextField) readKeys(gtx layout.Context) (actions []func()) {
 	if f.Stepper && f.Numeric {
 		filters[spare+2] = key.Filter{Focus: e, Name: key.NameUpArrow}
 		filters[spare+3] = key.Filter{Focus: e, Name: key.NameDownArrow}
+	}
+	if arrowsCollapse {
+		filters[spare+4] = key.Filter{Focus: e, Name: key.NameLeftArrow}
+		filters[spare+5] = key.Filter{Focus: e, Name: key.NameRightArrow}
 	}
 	for {
 		ev, ok := gtx.Event(filters[:]...)
@@ -486,8 +494,14 @@ func (f *TextField) readKeys(gtx layout.Context) (actions []func()) {
 				do = func() { f.undo(shift) }
 			case key.NameLeftArrow:
 				do = func() { f.moveTo(0, shift) }
+				if ev.Modifiers == 0 {
+					do = func() { f.collapse(-1) }
+				}
 			case key.NameRightArrow:
 				do = func() { f.moveTo(f.editor.Len(), shift) }
+				if ev.Modifiers == 0 {
+					do = func() { f.collapse(1) }
+				}
 			case key.NameDeleteBackward:
 				do = func() { f.remove(wordStart) }
 				if mac {
@@ -531,6 +545,24 @@ func (f *TextField) moveTo(to int, extend bool) {
 		end = to
 	}
 	f.editor.SetCaret(to, end)
+}
+
+// collapse is an arrow key without a modifier in a page: with a selection the caret goes to its left end
+// (-1) or its right one (1), as in a browser's field, and without one it moves by a letter, as the editor
+// moves it. The field reads the key itself in either case, since what is selected is only known after the
+// editor has read the keys before it: ⌘A and the arrow may come in one frame.
+func (f *TextField) collapse(to int) {
+	start, end := f.editor.Selection()
+	if start == end {
+		f.editor.MoveCaret(to, to)
+		f.editor.SetCaret(f.editor.Selection()) // the editor scrolls to the caret
+		return
+	}
+	at := min(start, end)
+	if to > 0 {
+		at = max(start, end)
+	}
+	f.editor.SetCaret(at, at)
 }
 
 // remove deletes what is selected, or what is between the caret and the place that to says.
@@ -889,6 +921,12 @@ func (f *TextField) Layout(gtx layout.Context, th *Theme, fs *FocusSet) layout.D
 		f.layoutSteps(gtx, th, size)
 	}
 	fs.laidOut(gtx, f)
+	if f.grabbed {
+		f.grabbed = false
+		if !f.Focused(gtx) { // or the editor has heard of the focus, and said where its caret is
+			tellCaret(gtx, &f.editor)
+		}
+	}
 
 	return layout.Dimensions{Size: size, Baseline: size.Y - top - ascent}
 }

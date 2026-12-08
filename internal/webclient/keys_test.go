@@ -55,6 +55,16 @@ func TestForward(t *testing.T) {
 		{"in a field", Key{Key: "e", Code: "KeyE", OnTextArea: true}, "", false, false},
 		{"escape in a field", Key{Key: "Escape", Code: "Escape", OnTextArea: true}, "", false, false},
 		{"option L in a field", Key{Key: "¬", Code: "KeyL", Alt: true, OnTextArea: true}, "", false, false},
+		// The field's undo is the app's; the browser's own would undo in Gio's text area.
+		{"undo in a field", Key{Key: "z", Code: "KeyZ", Meta: true, OnTextArea: true}, "", false, true},
+		{"redo in a field", Key{Key: "Z", Code: "KeyZ", Meta: true, Shift: true, OnTextArea: true}, "", false, true},
+		{"undo in a field on Windows", Key{Key: "z", Code: "KeyZ", Ctrl: true, OnTextArea: true}, "", false, true},
+		{"redo in a field on Windows", Key{Key: "y", Code: "KeyY", Ctrl: true, OnTextArea: true}, "", false, true},
+		{"select all in a field", Key{Key: "a", Code: "KeyA", Meta: true, OnTextArea: true}, "", false, false},
+		{"paste in a field", Key{Key: "v", Code: "KeyV", Meta: true, OnTextArea: true}, "", false, false},
+		{"a new tab from a field", Key{Key: "t", Code: "KeyT", Meta: true, OnTextArea: true}, "", false, false},
+		{"z in a field", Key{Key: "z", Code: "KeyZ", OnTextArea: true}, "", false, false},
+		{"undo with no field", Key{Key: "z", Code: "KeyZ", Meta: true}, "", false, false},
 		{"an input method", Key{Key: "Process", Code: "KeyK"}, "", false, false},
 		{"a dead key", Key{Key: "Dead", Code: "Equal"}, "", false, false},
 		{"composing", Key{Key: "k", Code: "KeyK", Composing: true}, "", false, false},
@@ -78,6 +88,35 @@ func TestForwardShift(t *testing.T) {
 	} {
 		if got := ForwardShift(c.key, c.shift); got != c.want {
 			t.Errorf("ForwardShift(%q, %v) = %v", c.key, c.shift, got)
+		}
+	}
+}
+
+func TestHide(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		in   Key
+		want bool
+	}{
+		{"control tab in a field", Key{Key: "Tab", Code: "Tab", Ctrl: true, OnTextArea: true}, true},
+		{"control shift tab in a field", Key{Key: "Tab", Code: "Tab", Ctrl: true, Shift: true, OnTextArea: true}, true},
+		{"control page down in a field", Key{Key: "PageDown", Code: "PageDown", Ctrl: true, OnTextArea: true}, true},
+		{"command page up in a field", Key{Key: "PageUp", Code: "PageUp", Meta: true, OnTextArea: true}, true},
+		{"tab in a field", Key{Key: "Tab", Code: "Tab", OnTextArea: true}, false},
+		{"shift tab in a field", Key{Key: "Tab", Code: "Tab", Shift: true, OnTextArea: true}, false},
+		{"command left in a field, the line's start", Key{Key: "ArrowLeft", Code: "ArrowLeft", Meta: true, OnTextArea: true}, false},
+		{"control backspace in a field", Key{Key: "Backspace", Code: "Backspace", Ctrl: true, OnTextArea: true}, false},
+		{"control tab on the window, which Gio doesn't hear", Key{Key: "Tab", Code: "Tab", Ctrl: true}, false},
+		// An input method's keys.
+		{"the Enter that commits a composition", Key{Key: "Enter", Code: "Enter", Composing: true, OnTextArea: true}, true},
+		{"backspace in a composition", Key{Key: "Backspace", Code: "Backspace", Composing: true, OnTextArea: true}, true},
+		{"a key the input method took, in Chrome on Windows", Key{Key: "Process", Code: "KeyK", OnTextArea: true}, true},
+		{"enter in a field", Key{Key: "Enter", Code: "Enter", OnTextArea: true}, false},
+		{"a letter in a field", Key{Key: "k", Code: "KeyK", OnTextArea: true}, false},
+		{"composing on the window", Key{Key: "k", Code: "KeyK", Composing: true}, false},
+	} {
+		if got := Hide(c.in); got != c.want {
+			t.Errorf("%s: %v", c.name, got)
 		}
 	}
 }

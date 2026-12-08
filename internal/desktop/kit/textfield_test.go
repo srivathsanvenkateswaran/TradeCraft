@@ -1668,3 +1668,87 @@ func TestReplaceWaitsForTheFocus(t *testing.T) {
 		t.Errorf("a field that is gone has %q selected", got)
 	}
 }
+
+// In a page an arrow with nothing else held puts the caret at that end of the selection, as a browser's
+// own field does: after ⌘A the right arrow goes to the text's end. Gio's editor moves one letter on from
+// the end that moved last, which after ⌘A is the first.
+func TestAnArrowLeavesTheSelectionAtItsEnd(t *testing.T) {
+	was := arrowsCollapse
+	arrowsCollapse = true
+	t.Cleanup(func() { arrowsCollapse = was })
+	for _, tc := range []struct {
+		text string // [ and ] are the ends of the selection, | the caret without one
+		name key.Name
+		mods key.Modifiers
+		want string // with x typed after the key
+	}{
+		{"[abc]", key.NameRightArrow, 0, "abcx"},
+		{"[abc]", key.NameLeftArrow, 0, "xabc"},
+		{"a[b]c", key.NameRightArrow, 0, "abxc"},
+		{"a[b]c", key.NameLeftArrow, 0, "axbc"},
+		// Without a selection, and with Shift, the editor's own.
+		{"ab|c", key.NameRightArrow, 0, "abcx"},
+		{"ab|c", key.NameLeftArrow, 0, "axbc"},
+		{"a[b]c", key.NameRightArrow, key.ModShift, "abxc"},
+	} {
+		for _, backwards := range []bool{false, true} { // which end of the selection moved last
+			plain := strings.NewReplacer("|", "", "[", "", "]", "").Replace(tc.text)
+			start, end := strings.Index(tc.text, "["), strings.Index(tc.text, "]")-1
+			if start < 0 {
+				start = strings.Index(tc.text, "|")
+				end = start
+			}
+			if backwards {
+				start, end = end, start
+			}
+			var f TextField
+			w := newForm(t, 1, &f)
+			w.do(func(gtx layout.Context) { f.Focus(gtx); f.SetText(plain) })
+			w.do(func(layout.Context) { f.editor.SetCaret(start, end) })
+			w.Press(tc.name, tc.mods)
+			if w.ask(f.Changed) {
+				t.Errorf("%s, %v%v: the arrow changed the text", tc.text, tc.mods, tc.name)
+			}
+			w.Type("x")
+			want := tc.want
+			if tc.mods == key.ModShift && backwards {
+				want = "ax" // the end that moves is the b's right one, and the c is selected too
+			}
+			if f.Text() != want {
+				t.Errorf("%s (backwards %v), %v%v and x: %q, want %q", tc.text, backwards, tc.mods, tc.name, f.Text(), want)
+			}
+		}
+	}
+
+	// Select all and the arrow before a frame, as keys pressed one right after the other come.
+	var g TextField
+	gw := newForm(t, 1, &g)
+	gw.do(func(gtx layout.Context) { g.Focus(gtx); g.SetText("abc") })
+	gw.Send(key.Event{Name: "A", Modifiers: key.ModShortcut, State: key.Press}, key.Event{Name: key.NameRightArrow, State: key.Press})
+	gw.Type("x")
+	if g.Text() != "abcx" {
+		t.Errorf("select all and the right arrow in one frame, then x: %q, want %q", g.Text(), "abcx")
+	}
+	// Emoji and letters with marks are moved over whole.
+	gw.do(func(layout.Context) { g.SetText("e\u0301👍🏽") })
+	gw.Press(key.NameLeftArrow, 0)
+	gw.Type("x")
+	gw.Press(key.NameLeftArrow, 0)
+	gw.Press(key.NameLeftArrow, 0)
+	gw.Type("y")
+	if g.Text() != "ye\u0301x👍🏽" {
+		t.Errorf("the left arrow over an emoji and an accented letter: %q", g.Text())
+	}
+
+	// On the desktop the keys are the editor's.
+	arrowsCollapse = false
+	var f TextField
+	w := newForm(t, 1, &f)
+	w.do(func(gtx layout.Context) { f.Focus(gtx); f.SetText("abc") })
+	w.do(func(layout.Context) { f.editor.SetCaret(0, 3) })
+	w.Press(key.NameRightArrow, 0)
+	w.Type("x")
+	if f.Text() != "axbc" {
+		t.Errorf("on the desktop, select all, the right arrow and x: %q, want Gio's %q", f.Text(), "axbc")
+	}
+}
