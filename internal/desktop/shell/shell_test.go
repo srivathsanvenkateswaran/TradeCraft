@@ -82,6 +82,9 @@ type fakeData struct {
 	quotes func(syms []string) (map[string]Quote, error)
 	asked  [][]string
 	quoted chan []string
+	// answer, when set, is asked for each request's bars, and whether the symbol's first bar is among
+	// them (series.Chart.Reached), instead of bars; it runs on the request's goroutine, without the lock.
+	answer func(ctx context.Context, symbol, tf string, limit int) ([]series.Candle, bool, error)
 	// feeds is what Live returned, in order (live_test.go); with noLive it returns nil.
 	feeds  []*fakeFeed
 	noLive bool
@@ -145,7 +148,7 @@ func (f *fakeData) setSources(m map[string]Source, err error) {
 func (f *fakeData) Candles(ctx context.Context, symbol, tf string, limit int) (series.Chart, error) {
 	f.mu.Lock()
 	f.candles = append(f.candles, candleCall{symbol, tf, limit})
-	blocked, err, bars, provider := f.blocked, f.err, f.bars, f.provider
+	blocked, err, bars, provider, answer := f.blocked, f.err, f.bars, f.provider, f.answer
 	if provider == "" {
 		provider = "Test"
 	}
@@ -178,10 +181,14 @@ func (f *fakeData) Candles(ctx context.Context, symbol, tf string, limit int) (s
 			return series.Chart{}, ctx.Err()
 		}
 	}
+	reached := false
+	if answer != nil {
+		bars, reached, err = answer(ctx, symbol, tf, limit)
+	}
 	if err != nil {
 		return series.Chart{}, err
 	}
-	return series.Chart{Symbol: symbol, Tf: tf, Provider: provider, Candles: bars}, nil
+	return series.Chart{Symbol: symbol, Tf: tf, Provider: provider, Candles: bars, Reached: reached}, nil
 }
 
 func (f *fakeData) Search(ctx context.Context, q string) ([]Symbol, error) {
@@ -288,6 +295,8 @@ type testShell struct {
 	below func(gtx layout.Context)
 	// seenQuotes is the watchlist's quotes when awaitQuotes last returned.
 	seenQuotes unsafe.Pointer
+	// layoutTook is how long the shell's Layout took in the last frame (perf_test.go).
+	layoutTook time.Duration
 }
 
 // chartTexts is the labels of the last frame over the chart: the chart area's message, when there is one.
@@ -333,6 +342,8 @@ func openTestShellWith(t *testing.T, stateJSON string, prefs *memPrefs, size ima
 	ts := &testShell{data: data, store: store, mem: prefs}
 	cfg := Config{
 		State: store, Data: data, Prefs: prefs, GOOS: "darwin",
+		// The fake's bars say nothing true of a symbol's history; history_test.go's shells learn it.
+		noHistory: true,
 		// The window's time stands still until a test advances it.
 		Now: func() time.Time { return testStart },
 		Wake: func() {
@@ -358,7 +369,9 @@ func openTestShellWith(t *testing.T, stateJSON string, prefs *memPrefs, size ima
 			at.Pop()
 			gtx.Constraints = layout.Exact(image.Pt(gtx.Constraints.Max.X, top))
 		}
+		start := time.Now()
 		ts.Layout(gtx)
+		ts.layoutTook = time.Since(start)
 	})
 	return ts
 }
@@ -399,8 +412,9 @@ func TestShellRegions(t *testing.T) {
 		chart  image.Rectangle
 	}{
 		// The chart ends where the gap before the side panel starts (side_test.go has the rest of the row).
-		{1, image.Pt(1280, 800), image.Rect(0, 0, 1280, 38), image.Rect(0, 42, 930, 800)},
-		{2, image.Pt(2560, 1600), image.Rect(0, 0, 2560, 76), image.Rect(0, 84, 1860, 1600)},
+		// and where the bottom bar starts (bottombar_test.go).
+		{1, image.Pt(1280, 800), image.Rect(0, 0, 1280, 38), image.Rect(0, 42, 930, 761)},
+		{2, image.Pt(2560, 1600), image.Rect(0, 0, 2560, 76), image.Rect(0, 84, 1860, 1522)},
 	} {
 		ts := openTestShell(t, "", &memPrefs{}, tc.size, tc.scale)
 		if r := ts.regions; r.header != tc.header || r.chart != tc.chart {
@@ -450,8 +464,22 @@ func TestTheShellTakesTheChartsShortcuts(t *testing.T) {
 	}
 }
 
-// The shell asks for no frame of its own: once the bars are on screen and nothing happens, the only frame
-// that is due is the chart's countdown at the next second, and none when the last bar has closed.
+// clockFrames is how many frames the bottom bar's clock asks for while the window's time goes on by d and
+// the chart isn't live: one at each whole minute.
+func clockFrames(w *kittest.Window, d time.Duration) int {
+	now := w.Now()
+	return int(now.Add(d).Truncate(time.Minute).Sub(now.Truncate(time.Minute)) / time.Minute)
+}
+
+// isClockTick is whether at is when the clock of a chart that isn't live asks for its next frame: the next
+// whole minute.
+func isClockTick(w *kittest.Window, at time.Time) bool {
+	return at.Equal(w.Now().Truncate(time.Minute).Add(time.Minute))
+}
+
+// The shell asks for no frame of its own but the clock's: once the bars are on screen and nothing happens,
+// the only frame that is due is at the next second, which the chart's countdown and the clock both ask
+// for, and when the last bar has closed the clock's at the next minute.
 func TestIdleShellAsksForNoFrames(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
@@ -475,13 +503,21 @@ func TestIdleShellAsksForNoFrames(t *testing.T) {
 			tick := ts.w.Now().Truncate(time.Second).Add(time.Second)
 			switch {
 			case !due:
-				if tc.countdown {
-					t.Errorf("%s, frame %d: no countdown tick", tc.name, i)
-				}
+				t.Errorf("%s, frame %d: no frame is due, not the clock's either", tc.name, i)
 			case !tc.countdown:
-				t.Errorf("%s, frame %d: a frame is due at %v", tc.name, i, at)
+				if !isClockTick(ts.w, at) {
+					t.Errorf("%s, frame %d: a frame is due at %v, not at the clock's next minute", tc.name, i, at)
+				}
 			case !at.Equal(tick):
 				t.Errorf("%s, frame %d: a frame is due at %v, not at the countdown's tick %v", tc.name, i, at, tick)
+			}
+		}
+		// Idle for ten minutes, the window draws the clock's frames and no others.
+		if !tc.countdown {
+			frames, clock := ts.w.Frames(), clockFrames(ts.w, 10*time.Minute)
+			ts.w.Advance(10 * time.Minute)
+			if got := ts.w.Frames() - frames; got != clock {
+				t.Errorf("%s: %d frames in ten idle minutes, want the clock's %d", tc.name, got, clock)
 			}
 		}
 	}
@@ -602,6 +638,45 @@ func TestPinchUnderAModalIsDropped(t *testing.T) {
 	ts.w.Frame()
 	if ts.chart.Spacing() != before {
 		t.Error("the pinch was applied after the dialog closed")
+	}
+}
+
+// A pinch over a card that floats on the chart, or over a menu, is the popup's, which does nothing with it.
+// Beside them, and where they were once they have closed, it zooms the chart.
+func TestPinchOverAPopupIsDropped(t *testing.T) {
+	ts := openTestShell(t, "", &memPrefs{}, image.Pt(2560, 1600), 2)
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	pinch := func(x, y int) (zoomed bool) {
+		t.Helper()
+		if !image.Pt(x, y).In(ts.regions.chart) {
+			t.Fatalf("(%d, %d) isn't over the chart at %v", x, y, ts.regions.chart)
+		}
+		before := ts.chart.Spacing()
+		ts.Pinch(1.25, float32(x), float32(y))
+		ts.w.Frame()
+		return ts.chart.Spacing() != before
+	}
+	ts.openChartSettings()
+	ts.w.Frame()
+	card := ts.chartSettings.dialog.Rect()
+	x, y := (card.Min.X+card.Max.X)/2, (card.Min.Y+card.Max.Y)/2
+	if pinch(x, y) {
+		t.Error("a pinch over the Settings card zoomed the chart under it")
+	}
+	if !pinch(x, card.Max.Y+40) {
+		t.Error("a pinch under the card's bottom edge left the chart as it was")
+	}
+	ts.chartSettings.dialog.Close(&ts.host)
+	ts.w.Frame()
+	if !pinch(x, y) {
+		t.Error("a pinch where the card was left the chart as it was")
+	}
+
+	ts.toggleMainMenu()
+	ts.w.Frame()
+	menu := ts.mainMenu.menu.Rect()
+	if x, y := (menu.Min.X+menu.Max.X)/2, menu.Max.Y-10; pinch(x, y) {
+		t.Error("a pinch over the main menu zoomed the chart under it")
 	}
 }
 

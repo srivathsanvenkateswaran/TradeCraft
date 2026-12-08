@@ -471,9 +471,10 @@ func TestChangesThatEndAnAxisDrag(t *testing.T) {
 			m.drag(at.X-60, at.Y-60)
 			tc.change(c)
 			m.frame()
-			view, ps := c.view, c.last.ps
+			// A new mode leaves auto scale as the drag put it (TestModeKeepsAManualRange).
+			view, ps, auto := c.view, c.last.ps, c.AutoScale()
 			m.drag(at.X-100, at.Y-100)
-			moved := c.view != view || c.last.ps != ps || !c.AutoScale()
+			moved := c.view != view || c.last.ps != ps || c.AutoScale() != auto
 			if ends := tc.time || at.X == axisX; moved == ends {
 				t.Errorf("%s, dragged from %v: the chart moved: %v", tc.name, at, moved)
 			}

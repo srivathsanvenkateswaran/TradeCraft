@@ -1,6 +1,6 @@
 // Package shell is TradeCraft's window content around the chart, the same on the desktop and in a browser
-// page: the header, the chart, the side panel with its rail and, in a later pull request, the bottom bar,
-// laid out as tradingview.com lays them out.
+// page: the header, the chart, the bottom bar under it and the side panel with its rail, laid out as
+// tradingview.com lays them out.
 //
 // It gets everything from outside through small interfaces: Data for bars, search and quotes, State for
 // the saved state, PrefsStore for what one surface remembers for itself. So it imports neither the server
@@ -19,7 +19,9 @@
 // Ashi, Renko, line break, range bars, Kagi or point & figure after live bars (chart.Chart.Wake). The
 // shell asks for no frame of its own, but for one at the end of the second for which one of the last
 // five types holds live bars, one when bars found missing may be loaded again, and one when a changed
-// price in the watchlist is to be coloured.
+// price in the watchlist is to be coloured. The bottom bar's clock asks for one at the next whole
+// second while the chart is live, and at the next whole minute otherwise. A probe for a symbol's first
+// bar (history.go) asks for one when it has its answer, once for a symbol.
 package shell
 
 import (
@@ -54,11 +56,15 @@ type Config struct {
 	Now     func() time.Time // time.Now when nil
 	Wake    func()           // the window's Invalidate, safe to call from any goroutine
 	OpenURL func(url string) // the system's browser, or a new tab; nil does nothing
+	// DataDir is the folder that everything is saved in, which the Settings dialog names: the desktop's data
+	// folder, or the server's for a page. Empty leaves the line out.
+	DataDir string
 	// Visible is whether the window can be seen: not minimised and not covered. The watchlist asks for no
 	// quotes while it can't. It is called on a goroutine of the shell's; nil is always.
 	Visible func() bool
 
 	quoteTicker newTicker // the watchlist's refresh of its quotes; time.NewTicker's when nil. Tests give a fake
+	noHistory   bool      // nothing is learned of a symbol's history (history.go): tests whose bars say nothing true of it
 }
 
 // Shell is the window's content. Make it with New, lay it out in every frame with Layout, and Close it
@@ -81,9 +87,10 @@ type Shell struct {
 	dirty       atomic.Bool
 	unsubscribe func()
 
-	loads   loader.Loader[*loaded]
-	asked   loadKey // what the latest load asked for
-	loadErr error   // why the latest load failed, which the chart area says
+	loads     loader.Loader[*loaded]
+	asked     loadKey // what the latest load asked for
+	askedBars int     // and for how many bars
+	loadErr   error   // why the latest load failed, which the chart area says
 	// emptyLoad is whether the latest load that ended failed or brought no bars: choosing its symbol or
 	// timeframe again retries it.
 	emptyLoad bool
@@ -105,17 +112,25 @@ type Shell struct {
 	pinches []pinchStep
 
 	keys keys // keys.go
+	// cmds is what the macOS menu bar asks for (commands.go).
+	cmds commands
 
-	header   header   // header.go
-	tfMenu   tfMenu   // intervals.go
-	mainMenu mainMenu // mainmenu.go
-	typeMenu typeMenu // charttype.go
-	search   search   // search.go
-	side     side     // side.go
+	header   header    // header.go
+	tfMenu   tfMenu    // intervals.go
+	mainMenu mainMenu  // mainmenu.go
+	typeMenu typeMenu  // charttype.go
+	search   search    // search.go
+	side     side      // side.go
+	bottom   bottomBar // bottombar.go
+	scaleTip scaleTip  // the tooltip of the price axis' A or L under the pointer (scaletoggles.go)
+	ranges   ranges    // ranges.go
 	// watchlist is the side panel's content (watchlist.go).
 	watchlist watchlist
 	picker    picker      // picker.go
 	settings  indSettings // indsettings.go
+	// chartSettings is the chart's Settings dialog (settings.go), the header's gear and ⌘,.
+	chartSettings chartSettingsDialog
+	goTo          goToDialog // goto.go
 
 	studies studies // studies.go
 	// defaultUIDs are the uids of the default indicators of a state without panes (see defaultPane).
@@ -162,6 +177,7 @@ func New(cfg Config) *Shell {
 	s.loads.Timeout, s.loads.Wake = loadTimeout, cfg.Wake
 	s.live.reloads.Timeout, s.live.reloads.Wake = loadTimeout, cfg.Wake
 	s.header.checks.Timeout, s.header.checks.Wake = sourcesTimeout, cfg.Wake
+	s.ranges.hist.probe.Timeout, s.ranges.hist.probe.Wake = probeTimeout, cfg.Wake
 	// Changes made elsewhere (a browser tab, the CLI) reach the window at its next frame.
 	s.unsubscribe = cfg.State.Subscribe(s.stateChanged)
 	s.initSearch()
@@ -170,6 +186,8 @@ func New(cfg Config) *Shell {
 	s.initPicker()
 	s.initSettings()
 	s.initStudies()
+	s.initChartSettings()
+	s.initGoTo()
 	s.sync() // the theme, and the first load
 	return s
 }
@@ -177,6 +195,7 @@ func New(cfg Config) *Shell {
 // Layout lays out a frame: the regions, then the popups over them.
 func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	s.readKeys(gtx)
+	s.runCommands(gtx)
 	size := gtx.Constraints.Max
 	side, rail := s.updateSide(gtx, int(float32(size.X)/max(gtx.Metric.PxPerDp, 1e-6)))
 	s.regions = regionsOf(gtx, size, side, rail)
@@ -184,6 +203,7 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 		s.sync()
 	}
 	s.takeSources()
+	s.takeProbe()
 	s.loading = s.loads.Pending() != ""
 	if s.applyLoad() {
 		s.loading = false
@@ -219,9 +239,9 @@ func (s *Shell) Pinch(factor float64, x, y float32) {
 	s.cfg.Wake()
 }
 
-// applyPinches zooms the chart for the pinches made over it, at the pinch's x in the chart. Under a modal
-// popup they are dropped: they come from the native hook, not through the router, which would give them
-// to nothing there.
+// applyPinches zooms the chart for the pinches made over it, at the pinch's x in the chart. Those over a
+// popup, and all of them under a modal one, are dropped: they come from the native hook, not through the
+// router, which would give the chart nothing there.
 func (s *Shell) applyPinches() {
 	s.pinchMu.Lock()
 	ps := s.pinches
@@ -232,23 +252,49 @@ func (s *Shell) applyPinches() {
 	}
 	r := s.regions.chart
 	for _, p := range ps {
-		if image.Pt(int(p.at.X), int(p.at.Y)).In(r) {
+		if at := image.Pt(int(p.at.X), int(p.at.Y)); at.In(r) && !s.host.Covers(at) {
 			s.chart.Pinch(p.factor, p.at.X-float32(r.Min.X))
 		}
 	}
 }
 
-// Close stops the chart's live feed, cancels the load, the sources check, the search, the indicators'
-// run and the watchlist's symbol checks and quote requests in flight, stops the chart's rebuild under
-// way, stops listening to the state and saves the preferences. Everything that asks Data stops here, the
-// feed first, so that the caller can stop the server after. It doesn't close the State: whoever made it
-// does. Calling it again does nothing.
+// keepOpenSettings closes the chart's and an indicator's settings as their Ok does. Both write what was
+// changed only when they close, and the chart has been showing it: a window that goes keeps it, as
+// tradingview.com keeps a change from when it is made.
+func (s *Shell) keepOpenSettings() {
+	s.closeSettings(true)
+	s.chartSettings.dialog.Close(&s.host)
+}
+
+// Chart is the chart on screen. The desktop's measurement hooks (cmd/tradecraft-desktop/diag.go) pan and
+// zoom it by script; nothing else outside the shell should change it.
+func (s *Shell) Chart() *chart.Chart { return s.chart }
+
+// ChartRect is where the chart was laid out in the last frame, in px of the window.
+func (s *Shell) ChartRect() image.Rectangle { return s.regions.chart }
+
+// Settled is whether the chart shows what the state asks for: it has bars, and no load and no run of the
+// indicators is under way, due, or done with a result that the next frame would take. The measurement
+// hooks start measuring then, with the indicators drawn.
+func (s *Shell) Settled() bool {
+	st := &s.studies
+	return s.chart.Data() != nil && !s.loads.Busy() && !s.dirty.Load() && !st.runs.Busy() && !st.due && !st.rerun.Load()
+}
+
+// Close keeps what an open settings dialog shows on the chart (keepOpenSettings). Then it stops the chart's
+// live feed, cancels the load, the sources check, the search, the indicators' run and the watchlist's symbol
+// checks and quote requests in flight, stops the chart's rebuild under way, stops listening to the state and
+// saves the preferences. Everything that asks Data stops here, the feed first, so that the caller can stop
+// the server after. It doesn't close the State: whoever made it does, and only after this, which may write
+// it. Calling it again does nothing.
 func (s *Shell) Close() {
 	s.closeOnce.Do(func() {
 		s.unsubscribe()
+		s.keepOpenSettings() // before the stops: a number of bars that is kept starts a load
 		s.stopFeed()
 		s.loads.Stop()
 		s.header.checks.Stop()
+		s.ranges.hist.probe.Stop()
 		s.search.runs.Stop()
 		s.stopStudies()
 		s.watchlist.resolves.stop()

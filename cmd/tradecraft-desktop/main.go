@@ -19,6 +19,14 @@
 // In the bare window T shows the next chart type, Shift+T the previous one, and K switches between the
 // themes. Its measurement and screenshot hooks are in diag.go, behind their own flags. perf.sh runs them.
 //
+// -shell opens the app's whole window on the fixture instead, for measurements: no server, no lock, its state
+// in a temp folder that it removes when it stops (measured.go). -idle and -timing also measure the app itself,
+// beside -home or -port.
+//
+//	go run ./cmd/tradecraft-desktop -shell -fixture internal/desktop/chart/fixture/btcusdt-1h-50k.csv.gz \
+//	    -indicators ema:21,rsi,macd -bench 15s -bench-bars 1280
+//	go run ./cmd/tradecraft-desktop -home /tmp/tc -port 0 -idle 10s
+//
 // -gallery opens the widget kit's gallery and no chart, and goes with -theme only.
 //
 //	go run ./cmd/tradecraft-desktop -gallery -theme light
@@ -69,6 +77,9 @@ func main() {
 		app.Main()
 		return
 	}
+	if o.shell {
+		runMeasured(o)
+	}
 	if o.bare {
 		runBare(o)
 	}
@@ -98,6 +109,9 @@ type options struct {
 	bare bool   // 1a's window: -bare, or any of 1a's flags
 	home string // -home: the folder that holds data/, "" for paths.Resolve's rules
 	port int    // -port: the first port the server tries, 0 for any
+
+	shell      bool                // -shell: the app's window on the fixture, for measurements (measured.go)
+	indicators []measuredIndicator // -indicators: on the measured shell's chart
 }
 
 // parseFlags reads the command line without the program's name. With -h it prints the flags to help and
@@ -140,6 +154,11 @@ func parseFlags(args []string, help io.Writer) (*options, error) {
 	fs.BoolVar(&o.bare, "bare", false, "open 1a's bare window, as any of the flags above does")
 	fs.StringVar(&o.home, "home", "", "the `folder` that holds data/ and custom/ (default: found as paths.Resolve says)")
 	fs.IntVar(&o.port, "port", 3777, "the first `port` the server tries; 0 for any free one")
+	fs.BoolVar(&o.shell, "shell", false, "with -fixture: open the app's window instead of the bare one, on the fixture's bars, with no server, no lock and its state in a temp folder, for measurements")
+	fs.Func("indicators", "with -shell: the indicators on the chart, as `id[:length],...` (e.g. ema:21,rsi,macd)", func(s string) (err error) {
+		o.indicators, err = parseIndicators(s)
+		return err
+	})
 
 	err := fs.Parse(args)
 	if errors.Is(err, flag.ErrHelp) {
@@ -186,20 +205,57 @@ func parseFlags(args []string, help io.Writer) (*options, error) {
 	if o.port < 0 || o.port > 65535 {
 		return nil, fmt.Errorf("-port %d isn't a port", o.port)
 	}
-	// Every flag but the app's own is 1a's and opens the bare window.
-	var bare, own []string
+	if o.shell {
+		return o, checkShell(set)
+	}
+	if set["indicators"] {
+		return nil, errors.New("-indicators only works with -shell")
+	}
+	// Every flag but the app's own is 1a's and opens the bare window, except the measurements of idle time
+	// and of the start, which beside the app's own flags measure the app.
+	var bare, own, either []string
 	fs.Visit(func(f *flag.Flag) {
-		if f.Name == "home" || f.Name == "port" {
-			own = append(own, "-"+f.Name)
-		} else {
-			bare = append(bare, "-"+f.Name)
+		switch name := "-" + f.Name; {
+		case f.Name == "home" || f.Name == "port":
+			own = append(own, name)
+		case appMeasures[f.Name]:
+			either = append(either, name)
+		default:
+			bare = append(bare, name)
 		}
 	})
+	if len(own) == 0 {
+		bare = append(bare, either...)
+	}
 	o.bare = len(bare) > 0
 	if o.bare && len(own) > 0 {
 		return nil, fmt.Errorf("%s opens 1a's bare window, which doesn't take %s", strings.Join(bare, " "), strings.Join(own, " "))
 	}
 	return o, nil
+}
+
+// appMeasures is the measurement flags that go with the app's window as well as with 1a's.
+var appMeasures = map[string]bool{"idle": true, "timing": true, "launch-ns": true}
+
+// shellTakes is the flags that go with -shell besides 1a's measurement flags: the shell has no place for
+// the others, and it has no data folder or server for -home and -port.
+var shellTakes = map[string]bool{"shell": true, "fixture": true, "indicators": true, "type": true, "theme": true, "volume": true}
+
+// checkShell is whether the flags in set go with -shell, which the window then opens.
+func checkShell(set map[string]bool) error {
+	if !set["fixture"] {
+		return errors.New("-shell needs -fixture: it measures the shell on the fixture's bars")
+	}
+	var others []string
+	for name := range set {
+		if !shellTakes[name] && !shellMeasures[name] {
+			others = append(others, name)
+		}
+	}
+	if slices.Sort(others); len(others) > 0 {
+		return fmt.Errorf("-%s doesn't go with -shell", others[0])
+	}
+	return nil
 }
 
 // runGallery shows the widget kit's gallery in w until the window is closed.

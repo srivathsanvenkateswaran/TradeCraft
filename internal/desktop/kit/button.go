@@ -56,6 +56,8 @@ type Button struct {
 	Tip Tip
 
 	chevron bool // a Select's: the label is at the left and a small triangle at the right
+	// spaceOnly is for a checkbox, which Space flips and Enter doesn't, as a browser's.
+	spaceOnly bool
 	// inDialog is for a Bar button with only an icon in a dialog's head: its corners are 8 dp, as those of
 	// the dialog's other buttons.
 	inDialog bool
@@ -279,14 +281,19 @@ func (b *Button) update(gtx layout.Context) {
 		b.hovered, b.pressed, b.focused, b.key = false, false, false, ""
 		return
 	}
+	filters := [...]event.Filter{
+		pointer.Filter{Target: b, Kinds: pointer.Enter | pointer.Leave | pointer.Press | pointer.Release | pointer.Cancel},
+		key.FocusFilter{Target: b},
+		key.Filter{Focus: b, Name: key.NameSpace},
+		key.Filter{Focus: b, Name: key.NameReturn},
+		key.Filter{Focus: b, Name: key.NameEnter},
+	}
+	n := len(filters)
+	if b.spaceOnly {
+		n -= 2
+	}
 	for {
-		ev, ok := gtx.Event(
-			pointer.Filter{Target: b, Kinds: pointer.Enter | pointer.Leave | pointer.Press | pointer.Release | pointer.Cancel},
-			key.FocusFilter{Target: b},
-			key.Filter{Focus: b, Name: key.NameReturn},
-			key.Filter{Focus: b, Name: key.NameEnter},
-			key.Filter{Focus: b, Name: key.NameSpace},
-		)
+		ev, ok := gtx.Event(filters[:n]...)
 		if !ok {
 			break
 		}

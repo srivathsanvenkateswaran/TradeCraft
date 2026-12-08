@@ -22,20 +22,25 @@ import (
 // reads has to be in here or bump Chart.dataVer when it changes, or the chart goes on showing the
 // old body. The shaper is neither: it is set once, in New.
 type preKey struct {
-	data     uint64 // Chart.dataVer, for all of data and disp
-	view     scale.View
-	size     image.Point
-	ratio    float32 // device pixels per dp
-	ratioSp  float32 // device pixels per sp, which the text is sized in
-	locale   system.Locale
-	theme    Theme
-	typ      Type
-	conv     scale.Conv // without its base, which comes from data and view
-	inverted bool
-	auto     bool
-	manual   scale.Range // zero without one; conv.Log is its formula
-	volume   bool
-	batch    bool // BatchPaths
+	data      uint64 // Chart.dataVer, for all of data and disp
+	view      scale.View
+	size      image.Point
+	ratio     float32 // device pixels per dp
+	ratioSp   float32 // device pixels per sp, which the text is sized in
+	locale    system.Locale
+	theme     Theme
+	typ       Type
+	conv      scale.Conv // without its base, which comes from data and view
+	inverted  bool
+	auto      bool
+	manual    scale.Range // zero without one; conv.Log is its formula
+	panes     uint32      // scaleState.ver, for the indicator panes' scales
+	volume    bool
+	margins   Margins
+	noVert    bool // NoVertGrid
+	noHorz    bool // NoHorzGrid
+	legendVol bool // LegendVolume
+	batch     bool // BatchPaths
 	// countdown is what the countdown under the last price is measured as (see countdownSize), or ""
 	// without one.
 	countdown string
@@ -49,19 +54,24 @@ type bodyKey struct {
 
 func (c *Chart) preKey(gtx layout.Context) preKey {
 	k := preKey{
-		data:     c.dataVer,
-		view:     c.view,
-		size:     gtx.Constraints.Max,
-		ratio:    gtx.Metric.PxPerDp,
-		ratioSp:  gtx.Metric.PxPerSp,
-		locale:   gtx.Locale,
-		theme:    c.Theme,
-		typ:      c.disp.typ,
-		conv:     scale.Conv{Mode: c.mode, Log: c.manualLog},
-		inverted: c.inverted,
-		auto:     c.auto,
-		volume:   c.ShowVolume,
-		batch:    c.BatchPaths,
+		data:      c.dataVer,
+		view:      c.view,
+		size:      gtx.Constraints.Max,
+		ratio:     gtx.Metric.PxPerDp,
+		ratioSp:   gtx.Metric.PxPerSp,
+		locale:    gtx.Locale,
+		theme:     c.Theme,
+		typ:       c.disp.typ,
+		conv:      scale.Conv{Mode: c.mode, Log: c.manualLog},
+		inverted:  c.inverted,
+		auto:      c.auto,
+		panes:     c.modes.ver,
+		volume:    c.ShowVolume,
+		margins:   c.margins(),
+		noVert:    c.NoVertGrid,
+		noHorz:    c.NoHorzGrid,
+		legendVol: c.LegendVolume,
+		batch:     c.BatchPaths,
 	}
 	if c.manual != nil {
 		k.manual = *c.manual
@@ -80,7 +90,7 @@ func (c *Chart) nextFrame(gtx layout.Context) bool {
 	// compute can leave an axis width for the next frame, which then needs new scales.
 	settled := c.last.axisW == float64(c.axisW)
 	c.last.now = c.now()
-	if c.lastOK && settled && !c.fresh && c.preKey(gtx) == c.lastPre {
+	if c.lastOK && settled && !c.fresh && !c.ranged.on && c.preKey(gtx) == c.lastPre {
 		c.setHover(&c.last)
 		return true
 	}

@@ -47,11 +47,13 @@ const (
 	hiderOut    = 3
 	hiderBottom = 58
 
-	// The rest is measured for the parts that later pull requests add, and not used yet.
+	// bottomBarHeight is "Bottom bar": 38 and a 1 line of the page colour above them. bottombar.go has
+	// what is in the bar.
+	bottomBarHeight = 39
+
+	// The rest is measured for the parts that later stages add, and not used yet.
 
 	// leftToolbarWidth and leftGap are "Left drawing toolbar" and "Gap right of the toolbar" (stage 2).
 	leftToolbarWidth = 52
 	leftGap          = 4
-	// bottomBarHeight is "Bottom bar": 38 and a 1 line of the page colour above them (PR 7).
-	bottomBarHeight = 39
 )

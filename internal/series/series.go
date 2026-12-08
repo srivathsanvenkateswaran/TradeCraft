@@ -175,4 +175,8 @@ type Chart struct {
 	Provider string   `json:"provider"`
 	Candles  []Candle `json:"candles"`
 	Notes    []string `json:"notes"`
+	// Reached is whether the symbol's first bar is among Candles: the source ran out of bars before it
+	// had as many as were asked for. False says nothing: a source that sends a fixed number of bars at
+	// most, or doesn't say where it ends, leaves it so.
+	Reached bool `json:"reached,omitempty"`
 }

@@ -655,6 +655,7 @@ class App {
     card.querySelector("[data-ok]").onclick = () => {
       const lookChanged = (v, def) => (v.toLowerCase() === def ? "" : v);
       s.look = {
+        ...s.look, // what this form doesn't show: the margins, which the desktop app's Settings has
         up: lookChanged($("#lUp").value, "#089981"),
         down: lookChanged($("#lDown").value, "#f23645"),
         bg: $("#lBgOn").value === "1" ? $("#lBg").value : "",

@@ -71,7 +71,7 @@ func (c *Chart) drawLine(ops *op.Ops, f *frame) {
 	b.above, b.below, b.corners = b.above[:0], b.below[:0], b.corners[:0]
 	b.pieces, b.downPieces = b.pieces[:0], b.downPieces[:0] // the line; the second are Kagi's yin lines
 	stroke := func(dst *[][]f32.Point, pts []f32.Point) {
-		*dst, b.outline = strokePieces(*dst, b.outline, pts, float32(width))
+		*dst, b.outline = strokePieces(*dst, b.outline, pts, float32(width), 1, 0)
 	}
 	fill := func(pieces [][]f32.Point, bands []theme.Band) { fillPieces(ops, f, pieces, float32(width), bands) }
 	eachRun(f, d, func(g *frame) {
@@ -354,21 +354,32 @@ func (b *batch) splitAtBase(pts []f32.Point, baseY float32) {
 }
 
 // strokePieces appends polygons to dst that together are the line along pts as a canvas strokes
-// it, with round joins and butt caps (clip.Stroke has round caps). There is one for each straight
-// piece, which includes the join with the piece before it. Their points are appended to buf.
+// it, with round joins and butt caps (clip.Stroke has round caps). Their points are appended to buf.
 //
-// One outline around the whole line would be fewer points. But to rasterise a contour Gio adds up
+// With most at 1 there is one for each straight piece, which includes the join with the piece before it:
+// the two corners at its start, the two at its end, and the join. With more, up to that many pieces are one
+// polygon, which has the line's one side, then its other side backwards, then the join with the polygon
+// before it. Where the line bends only a little it has one point on each side, where the pieces' sides
+// meet, which is within 0.05 px of the round join. At a sharper bend it has the join on the outer side, and
+// on the inner side it goes straight from one piece's corner to the next one's. That is 40% fewer sides
+// for the lines of indicators: Gio encodes each side of a path again in every frame that moves the chart,
+// 128 bytes each, and with an EMA, an RSI and a MACD that was 5 MB a frame of 1,280 bars. A polygon stays
+// within one of fillStrips' strips if it can, since one that doesn't is in two paths.
+//
+// One outline around the whole line would be fewer points still. But to rasterise a contour Gio adds up
 // what each side covers of every pixel between it and the contour's lowest point, in 16-bit floats.
-// With thousands of sides that isn't quite 0 at the end, and the line leaves a faint haze of its
-// colour below it. Contours of one piece keep what is added up, and where, small.
+// That isn't quite 0 at the end, and the line leaves a faint haze of its colour below it, down to where
+// the contour ends: 1 or 2 of 255 with 8 pieces, more with thousands. So a polygon of several pieces is
+// one whose pixels are all within near pixels of the line beside them: it is that narrow or that flat,
+// with half the line's width (TestOverlayLinesLeaveNoHaze).
 //
-// On the inner side of a bend two pieces overlap. Shapes in one path otherwise never do in this
-// package. The pieces of one opaque line are the exception, and so are its dots (see drawMarkers). It
-// depends on how Gio v0.10.3 fills: they all go round the same way, the stencil adds up what they cover,
-// and the shader (cover.frag) clamps the sum to 1. Where two edges share a pixel the sum can be a little
-// high, as it can with clip.Stroke. TestLinesAreSolidInBends and TestMarkersAreSolidWhereTheyOverlap fail
-// if another version of Gio fills differently.
-func strokePieces(dst [][]f32.Point, buf, pts []f32.Point, width float32) ([][]f32.Point, []f32.Point) {
+// On the inner side of a sharper bend two pieces overlap, of one polygon or of two. Shapes in one path
+// otherwise never do in this package. The pieces of one opaque line are the exception, and so are its dots
+// (see drawMarkers). It depends on how Gio v0.10.3 fills: they all go round the same way, the stencil adds
+// up what they cover, and the shader (cover.frag) clamps the sum to 1. Where two edges share a pixel the
+// sum can be a little high, as it can with clip.Stroke. TestLinesAreSolidInBends and
+// TestMarkersAreSolidWhereTheyOverlap fail if another version of Gio fills differently.
+func strokePieces(dst [][]f32.Point, buf, pts []f32.Point, width float32, most int, near float32) ([][]f32.Point, []f32.Point) {
 	half := float64(width) / 2
 	// The joins are cut into straight lines that stay within 0.05 px of the arc. A join whose arc is at
 	// most 0.05 px long is left out: what it would fill is thinner than that. Both are compared by the
@@ -377,32 +388,111 @@ func strokePieces(dst [][]f32.Point, buf, pts []f32.Point, width float32) ([][]f
 	sq := half * half
 	oneStep := sq * math.Cos(arc)                    // the dot product of the normals within one step
 	tiny := sq * math.Sin(min(0.05/half, math.Pi/2)) // their cross product where the arc is 0.05 px
+	// The corner that the outer sides of two pieces meet in is half the width over the cosine of half the
+	// angle away from the bend. It stands for the join where that is at most 0.05 px outside the arc.
+	meet := 1 / (1 + 0.05/half)
+	gentle := sq * (2*meet*meet - 1)
+	most = min(most, maxContour)
 	off := func(p f32.Point, x, y float64) f32.Point { return f32.Pt(p.X+float32(x), p.Y+float32(y)) }
+	// strip is the strip of fillStrips that all of the piece from a to b is in with its joins, or -1.
+	strip := func(a, b f32.Point) int {
+		lo, hi := float64(min(a.X, b.X))-1.1*half, float64(max(a.X, b.X))+1.1*half
+		if k := math.Floor(lo / stripWidth); k == math.Floor(hi/stripWidth) {
+			return int(k)
+		}
+		return -1
+	}
+	var (
+		start   = -1           // of the polygon that isn't ended yet in buf, where its one side is
+		sideBuf [128]f32.Point // its other side, from its start on
+		side    = sideBuf[:0]
+		n       int           // the pieces in it
+		lo, hi  f32.Point     // the least and the most of its pieces' ends
+		in      int           // the strip it is in, see strip
+		joinBuf [64]f32.Point // its join with the polygon before it
+		join    = joinBuf[:0]
+		mx, my  float64 // half the width, at a right angle to the previous piece; 0 before the first
+		before  float64 // the previous piece's length
+		taken   float64 // how much of it the bend at its start takes on the inner side
+	)
 	a := pts[0]
-	var mx, my float64 // half the width, at a right angle to the previous piece; 0 before the first
 	for _, b := range pts[1:] {
 		if a == b {
 			continue
 		}
 		dx, dy := float64(b.X-a.X), float64(b.Y-a.Y)
-		k := half / math.Sqrt(dx*dx+dy*dy)
+		length := math.Sqrt(dx*dx + dy*dy)
+		k := half / length
 		nx, ny := dy*k, -dx*k
-		start := len(buf)
-		buf = append(buf, off(a, nx, ny), off(b, nx, ny), off(b, -nx, -ny), off(a, -nx, -ny))
-		// The join goes from this piece's corner on the outer side of the bend round a to the
-		// previous piece's corner, and then to a. On one side it comes after the fourth point, on
-		// the other it would have to come before the first, so there it is appended backwards.
 		cross, dot := nx*my-ny*mx, nx*mx+ny*my
-		if turn := mx*dx + my*dy; turn != 0 && !(dot > 0 && math.Abs(cross) <= tiny) {
+		turn := mx*dx + my*dy
+		l, h := f32.Pt(min(lo.X, b.X), min(lo.Y, b.Y)), f32.Pt(max(hi.X, b.X), max(hi.Y, b.Y))
+		if n > 0 && n < most && in >= 0 && strip(a, b) == in && float64(min(h.X-l.X, h.Y-l.Y))+half <= float64(near) {
+			lo, hi = l, h
+			// The sides of two pieces meet half the width times the tangent of half the angle from the
+			// bend, before it on the inner side. Both pieces have to be that long, after what the bend
+			// before took.
+			if reach := half * math.Abs(cross) / (sq + dot); dot >= gentle && reach <= length && taken+reach <= before {
+				s := sq / (sq + dot)
+				x, y := (mx+nx)*s, (my+ny)*s
+				buf[len(buf)-1], side[len(side)-1] = off(a, x, y), off(a, -x, -y)
+				buf, side = append(buf, off(b, nx, ny)), append(side, off(b, -nx, -ny))
+				n++
+				a, mx, my, before, taken = b, nx, ny, length, reach
+				continue
+			}
+			// A sharper bend. On the inner side the polygon goes from the previous piece's corner to this
+			// one's, which leaves out a triangle with a that both pieces cover, if they are long enough
+			// to: each corner is in the other piece, the sine of the angle times half the width along it.
+			steps := 0
+			if dot < oneStep {
+				steps = int(max(1, math.Ceil(math.Abs(math.Atan2(cross, dot))/arc))) - 1
+			}
+			if reach := math.Abs(cross) / half; turn != 0 && reach <= length && taken+reach <= before && len(side)+steps+2 <= len(sideBuf) {
+				// The join goes round a from the previous piece's corner on the outer side to this one's.
+				// That is the left side when the line turns right.
+				if steps > 0 {
+					sign := 1.0
+					if turn > 0 {
+						sign = -1
+					}
+					sin, cos := math.Sincos(-math.Atan2(cross, dot) / float64(steps+1))
+					x, y := sign*mx, sign*my
+					for range steps {
+						x, y = x*cos-y*sin, x*sin+y*cos
+						if turn > 0 {
+							side = append(side, off(a, x, y))
+						} else {
+							buf = append(buf, off(a, x, y))
+						}
+					}
+				}
+				buf, side = append(buf, off(a, nx, ny), off(b, nx, ny)), append(side, off(a, -nx, -ny), off(b, -nx, -ny))
+				n++
+				a, mx, my, before, taken = b, nx, ny, length, reach
+				continue
+			}
+		}
+		if start >= 0 {
+			buf = append(appendBackwards(buf, side), join...)
+			dst = append(dst, buf[start:])
+		}
+		start, join = len(buf), join[:0]
+		buf, side = append(buf, off(a, nx, ny), off(b, nx, ny)), append(side[:0], off(a, -nx, -ny), off(b, -nx, -ny))
+		n, in = 1, strip(a, b)
+		lo, hi = f32.Pt(min(a.X, b.X), min(a.Y, b.Y)), f32.Pt(max(a.X, b.X), max(a.Y, b.Y))
+		// The join goes from this piece's corner on the outer side of the bend round a to the
+		// previous piece's corner, and then to a. On one side it comes after the polygon's last point, on
+		// the other it would have to come before the first, so there it is appended backwards.
+		if turn != 0 && !(dot > 0 && math.Abs(cross) <= tiny) {
 			sign := 1.0
 			if turn > 0 {
 				sign = -1
 			}
-			join := len(buf)
 			if dot >= oneStep {
 				// One step turns this piece's normal into the previous one's. The polygon goes straight
 				// from there to its far corner at a and not by a, which adds a sliver of the two pieces.
-				buf = append(buf, off(a, sign*mx, sign*my))
+				join = append(join, off(a, sign*mx, sign*my))
 			} else {
 				angle := math.Atan2(cross, dot)
 				m := max(1, math.Ceil(math.Abs(angle)/arc))
@@ -410,19 +500,36 @@ func strokePieces(dst [][]f32.Point, buf, pts []f32.Point, width float32) ([][]f
 				x, y := sign*nx, sign*ny
 				for range int(m) {
 					x, y = x*cos-y*sin, x*sin+y*cos
-					buf = append(buf, off(a, x, y))
+					join = append(join, off(a, x, y))
 				}
-				buf = append(buf, a)
+				join = append(join, a)
 			}
 			if turn < 0 {
-				slices.Reverse(buf[join:])
+				slices.Reverse(join)
 			}
 		}
+		a, mx, my, before, taken = b, nx, ny, length, 0
+	}
+	if start >= 0 {
+		buf = append(appendBackwards(buf, side), join...)
 		dst = append(dst, buf[start:])
-		a, mx, my = b, nx, ny
 	}
 	return dst, buf
 }
+
+// appendBackwards appends pts to dst from the last to the first.
+func appendBackwards(dst, pts []f32.Point) []f32.Point {
+	for i := len(pts) - 1; i >= 0; i-- {
+		dst = append(dst, pts[i])
+	}
+	return dst
+}
+
+// maxContour is the most pieces of a line that strokePieces makes one polygon of.
+const maxContour = 8
+
+// nearLine is how far from a line a polygon of several of its pieces may reach, in dp (see strokePieces).
+const nearLine = 4
 
 // solid is one colour for a plot h pixels high.
 func solid(h int, col color.NRGBA) []theme.Band {

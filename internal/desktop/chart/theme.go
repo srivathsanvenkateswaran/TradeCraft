@@ -45,8 +45,11 @@ type Theme struct {
 	// rgba(99,99,99,0.15), and its arrow is then LegendToggleArrow: #f2f2f2 and #000000.
 	LegendToggleHover, LegendToggleArrow color.NRGBA
 	LegendNote                           color.NRGBA // the provider's notes: #f7a600, the browser version's
-	Font                                 font.Font
-	SmallWeight                          font.Weight // weight for text under 13 sp, except the time axis' bold marks; font.Normal by default
+	// The A and L buttons on the price axis, off: the letter, #dbdbdb and #000000, and the line around it,
+	// #464646 and #ebebeb. The other states are the tokens' and the legend buttons' (scalebuttons.go).
+	ScaleButtonText, ScaleButtonBorder color.NRGBA
+	Font                               font.Font
+	SmallWeight                        font.Weight // weight for text under 13 sp, except the time axis' bold marks; font.Normal by default
 }
 
 // ThemeFor builds the chart theme for a set of tokens. The fills of Area and Baseline are the tokens'
@@ -87,6 +90,8 @@ func ThemeFor(t theme.Tokens) Theme {
 		LegendToggleHover: theme.ForLinearBlend(pick(theme.RGBA(184, 184, 184, 0.2), theme.RGBA(99, 99, 99, 0.15)), t.Bg),
 		LegendToggleArrow: pick(theme.Hex("#f2f2f2"), theme.Hex("#000000")),
 		LegendNote:        theme.Hex("#f7a600"),
+		ScaleButtonText:   pick(theme.Hex("#dbdbdb"), theme.Hex("#000000")),
+		ScaleButtonBorder: pick(theme.Hex("#464646"), theme.Hex("#ebebeb")),
 		Font:              font.Font{Typeface: fonts.Typeface},
 		SmallWeight:       font.Normal,
 	}

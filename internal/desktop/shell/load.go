@@ -28,6 +28,8 @@ type loaded struct {
 	asked   string
 	data    *chart.Data
 	dropped int // bars cleanBars dropped
+	// reached is whether the source said that the symbol's first bar is among the bars (history.go).
+	reached bool
 }
 
 // load starts loading bars of symbol on tf. The load before it is cancelled and its result dropped. The
@@ -38,10 +40,24 @@ type loaded struct {
 // are shifted to the local time zone unless the state says UTC.
 //
 // The chart's live feed stops here, and the next starts when the bars are on screen (applyLoad).
+//
+// A time that Go to waits to show is dropped by a load of another symbol or interval.
+//
+// No range tab is marked from here on: the load's bars are shown as a new chart's are. A range that waits
+// for another symbol or interval than this load's is dropped; one that waits for this load is shown when
+// its bars come (applyLoad).
 func (s *Shell) load(symbol, tf string, bars int) {
 	s.stopFeed()
 	utc := s.shown.UTC
-	s.asked, s.loadErr, s.loading = loadKey{symbol, tf}, nil, true
+	s.asked, s.askedBars, s.loadErr, s.loading = loadKey{symbol, tf}, bars, nil, true
+	if r := &s.ranges; r.pendingFor != s.asked {
+		r.pending = nil
+	}
+	s.ranges.active = nil
+	if g := &s.goTo; g.wait.key != s.asked || g.wait.bars != bars {
+		g.wait = goToWait{}
+	}
+	s.stopProbe(symbol)
 	s.forgetMTF(symbol)
 	if d := s.chart.Data(); d == nil || len(d.Bars) == 0 {
 		s.chart.SetSeries(&chart.Data{Symbol: symbol, Tf: tf})
@@ -81,7 +97,7 @@ func (s *Shell) fetch(ctx context.Context, symbol, tf string, bars int, utc bool
 	if !utc {
 		d.Shift = scale.Shift(intraday, now())
 	}
-	return &loaded{asked: symbol, data: d, dropped: dropped}, nil
+	return &loaded{asked: symbol, data: d, dropped: dropped, reached: ch.Reached}, nil
 }
 
 // cleanBars is bars without those whose open, high, low or close isn't a finite number (1a Ruling KK):
@@ -110,7 +126,10 @@ func (s *Shell) applyLoad() bool {
 	s.checkSources()
 	// New bars, or none: the indicators are computed again.
 	s.studies.due = true
+	waiting := s.ranges.pending
+	s.ranges.pending = nil
 	if r.Err != nil {
+		s.goTo.wait = goToWait{}
 		s.loadErr, s.emptyLoad = r.Err, true
 		s.chart.SetSeries(&chart.Data{Symbol: s.asked.symbol, Tf: s.asked.tf})
 		return true
@@ -121,10 +140,25 @@ func (s *Shell) applyLoad() bool {
 	if l.dropped > 0 {
 		logf("%s on %s: %d bars without a price were left out", l.data.Symbol, l.data.Tf, l.dropped)
 	}
-	s.chart.SetSeries(l.data)
+	if s.goToKeepsView(l) {
+		s.chart.ReplaceSeries(l.data)
+	} else {
+		s.chart.SetSeries(l.data)
+	}
 	if len(l.data.Bars) > 0 {
 		s.startFeed(l.data)
+		s.learnFromLoad(l)
+		switch {
+		case waiting == nil:
+		case s.rangeTf(waiting) != s.asked.tf:
+			// All's load has told the history, and with it that All belongs on another interval: go on to
+			// it, as a click on tradingview.com's All would have at once.
+			s.showRange(waiting)
+		default:
+			s.applyRange(waiting)
+		}
 	}
+	s.goToLoaded(l)
 	if got := l.data.Symbol; got != l.asked && s.shown.Symbol == l.asked {
 		// The shown view has it first, so that the write doesn't load the chart again.
 		s.shown.Symbol, s.asked.symbol = got, got

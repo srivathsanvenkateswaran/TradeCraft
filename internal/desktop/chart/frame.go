@@ -105,9 +105,9 @@ func (c *Chart) compute(gtx layout.Context) (frame, bool) {
 	// A new series is shown from its last 160 bars with the final plot width, so the reset
 	// is redone if the axis width changes. So is fitting the view to the plot: one that is only there
 	// until the axis has its width must not leave its limits on the view.
-	fresh, view, hold := c.fresh, c.view, c.hold
+	fresh, ranged, view, hold := c.fresh, c.ranged, c.view, c.hold
 	for pass := 0; pass < 5; pass++ {
-		c.fresh, c.view, c.hold = fresh, view, hold
+		c.fresh, c.ranged, c.view, c.hold = fresh, ranged, view, hold
 		if c.status = c.computeScales(gtx, &f); c.status != Ready {
 			return f, false
 		}
@@ -165,6 +165,11 @@ func (c *Chart) computeScales(gtx layout.Context, f *frame) Status {
 		c.view.Reset()
 		c.fresh = false
 	}
+	// A range waits for the bars it was asked for, while those are still being made (ReplaceSeries).
+	if c.ranged.on && !c.rebuilding() {
+		c.showRange()
+		c.ranged = timeRange{}
+	}
 	f.view = c.view
 	f.lo, f.hi = c.view.Visible()
 	f.dlo, f.dhi = c.view.Drawn()
@@ -208,6 +213,8 @@ func (c *Chart) computeScales(gtx layout.Context, f *frame) Status {
 	} else {
 		f.ps = scale.NewPriceScaleIn(f.plotH, pmin, pmax, f.minMove, conv, c.inverted)
 	}
+	m := c.margins()
+	f.ps.MarginTop, f.ps.MarginBot = m.Top, m.Bottom
 	c.markerScaleMargins(f, manual)
 	f.vs, f.volIdx = scale.PriceScale{}, -1
 	if f.volume {

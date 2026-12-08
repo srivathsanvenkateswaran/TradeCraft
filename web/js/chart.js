@@ -13,7 +13,7 @@ import {
 } from "../lib/series.js";
 import { DrawingLayer, TOOL_BY_ID, constrain45, snapToOHLC } from "./drawings.js";
 import { VolumeProfile, SessionVolumeProfile, RangeVolumeProfile } from "./volume-profile.js";
-import { chartLook } from "../lib/look.js";
+import { chartLook, legendVolume } from "../lib/look.js";
 
 const LW = window.LightweightCharts;
 
@@ -172,7 +172,7 @@ export class ChartPane {
         vertLines: { color: css("--grid"), visible: L.vertGrid },
         horzLines: { color: css("--grid"), visible: L.horzGrid },
       },
-      rightPriceScale: { borderColor: css("--border") },
+      rightPriceScale: { borderColor: css("--border"), scaleMargins: L.scaleMargins },
       timeScale: { borderColor: css("--border") },
     };
   }
@@ -752,7 +752,7 @@ export class ChartPane {
     const name = `${ticker(this.cfg.symbol)} · ${this.cfg.tf} · ${this.provider || exchange(this.cfg.symbol)}`;
     let html = `<div class="row"><span class="title" data-act="symbol">${esc(name)}</span>`;
     if (b)
-      html += `<span class="ohlc ${cls}"><span><b>O</b>${fmtPrice(b.open)}</span><span><b>H</b>${fmtPrice(b.high)}</span><span><b>L</b>${fmtPrice(b.low)}</span><span><b>C</b>${fmtPrice(b.close)}</span><span>${fmtPct(chg)}</span></span>`;
+      html += `<span class="ohlc ${cls}"><span><b>O</b>${fmtPrice(b.open)}</span><span><b>H</b>${fmtPrice(b.high)}</span><span><b>L</b>${fmtPrice(b.low)}</span><span><b>C</b>${fmtPrice(b.close)}</span><span>${fmtPct(chg)}</span>${legendVolume(this.app.settings.look, b)}</span>`;
     html += "</div>";
     for (const sym of this.cfg.compare) {
       html += `<div class="row ind" data-compare="${esc(sym)}"><span class="name">${esc(ticker(sym))} (compare)</span><span class="acts"><button data-act="rmcompare" title="Remove">${ICON.x}</button></span></div>`;

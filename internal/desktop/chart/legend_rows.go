@@ -364,21 +364,7 @@ func (c *Chart) valueText(gtx layout.Context, s string, size unit.Sp, col color.
 	fnt := c.Theme.Font
 	fnt.Weight = w
 	params := text.Parameters{Font: fnt, PxPerEm: fixed.I(gtx.Sp(size)), MaxLines: 1, MaxWidth: 1 << 20, Locale: gtx.Locale}
-	key := spaceKey{params.PxPerEm, w}
-	space, ok := c.spaces[key]
-	if !ok {
-		c.shaper.LayoutString(params, " ")
-		for g, more := c.shaper.NextGlyph(); more; g, more = c.shaper.NextGlyph() {
-			space = g.ID
-			break
-		}
-		for _, more := c.shaper.NextGlyph(); more; _, more = c.shaper.NextGlyph() {
-		}
-		if c.spaces == nil {
-			c.spaces = map[spaceKey]text.GlyphID{}
-		}
-		c.spaces[key] = space
-	}
+	space := c.spaceGlyph(params)
 	c.shaper.LayoutString(params, s)
 	var box image.Rectangle
 	for g, more := c.shaper.NextGlyph(); more; g, more = c.shaper.NextGlyph() {

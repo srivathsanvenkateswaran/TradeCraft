@@ -315,3 +315,21 @@ func (w *Window) FindButton(name string) (image.Rectangle, bool) {
 	find(w.router.AppendSemantics(nil)[0])
 	return at, found
 }
+
+// FindButtonIn is FindButton among the buttons that are inside r: for a name that something outside a
+// dialog has too.
+func (w *Window) FindButtonIn(name string, r image.Rectangle) (image.Rectangle, bool) {
+	var at image.Rectangle
+	found := false
+	var find func(n input.SemanticNode)
+	find = func(n input.SemanticNode) {
+		if !found && n.Desc.Class == semantic.Button && n.Desc.Description == name && n.Desc.Bounds.In(r) {
+			at, found = n.Desc.Bounds, true
+		}
+		for _, c := range n.Children {
+			find(c)
+		}
+	}
+	find(w.router.AppendSemantics(nil)[0])
+	return at, found
+}

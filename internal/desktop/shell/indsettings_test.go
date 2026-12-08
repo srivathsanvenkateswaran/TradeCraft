@@ -37,7 +37,14 @@ func settingsOf(t *testing.T, ts *testShell, uid string) image.Rectangle {
 // pressButton clicks the middle of the button called name.
 func pressButton(t *testing.T, ts *testShell, name string) {
 	t.Helper()
-	r, ok := ts.w.FindButton(name)
+	// In the open dialog first: the bottom bar has buttons called 1D and 1M too.
+	r, ok := image.Rectangle{}, false
+	if d := &ts.settings.dialog; d.IsOpen(&ts.host) {
+		r, ok = ts.w.FindButtonIn(name, d.Rect())
+	}
+	if !ok {
+		r, ok = ts.w.FindButton(name)
+	}
 	if !ok {
 		t.Fatalf("no button %q", name)
 	}
@@ -48,7 +55,8 @@ func pressButton(t *testing.T, ts *testShell, name string) {
 // pressText clicks the text.
 func pressText(t *testing.T, ts *testShell, text string) {
 	t.Helper()
-	r, ok := ts.w.Find(text)
+	// The last one drawn: an open list's row over the bottom bar's tab of the same name.
+	r, ok := findLast(ts.w, text)
 	if !ok {
 		t.Fatalf("no text %q among %v", text, ts.w.Texts())
 	}
@@ -1224,5 +1232,44 @@ func TestALongLabelOnATimeRow(t *testing.T) {
 	one, _ := ts.w.Find("Timeframe")
 	if label.Dy() < 2*one.Dy() || label.Max.X > pick.Min.X {
 		t.Errorf("the long label is at %v (a line is %d high), the field's column starts at %d", label, one.Dy(), pick.Min.X)
+	}
+}
+
+// A window that closes with an indicator's settings open keeps what the chart shows, in one write, with the
+// number in a field that is being typed in taken as when the field is left. An untouched dialog writes
+// nothing.
+func TestClosingTheWindowKeepsAnIndicatorsSettings(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		do     func(t *testing.T, ts *testShell)
+		length float64
+		writes int
+	}{
+		{"a number shown on the chart", func(t *testing.T, ts *testShell) {
+			typeIn(t, ts, "Length", "34")
+			ts.w.Press(key.NameReturn, 0)
+			waitForStudies(t, ts)
+			if got := studyByID(t, ts.chart, "e1").Args; !strings.HasPrefix(got, "34") {
+				t.Fatalf("the chart shows the EMA with %q", got)
+			}
+		}, 34, 1},
+		{"a number being typed", func(t *testing.T, ts *testShell) { typeIn(t, ts, "Length", "55") }, 55, 1},
+		{"no number", func(t *testing.T, ts *testShell) { typeIn(t, ts, "Length", "-") }, 21, 0},
+		{"nothing", func(*testing.T, *testShell) {}, 21, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ts := openStudies(t, emaAndRSI, nil)
+			settingsOf(t, ts, "e1")
+			writes := 0
+			defer ts.store.Subscribe(func(state.Change) { writes++ })()
+			tc.do(t, ts)
+			if writes != 0 {
+				t.Fatalf("%d writes before the window closed", writes)
+			}
+			ts.Close()
+			if got := paramsOf(t, ts, 0)["length"]; got != tc.length || writes != tc.writes {
+				t.Errorf("after the window closed the length is %v in %d writes, want %v in %d", got, writes, tc.length, tc.writes)
+			}
+		})
 	}
 }

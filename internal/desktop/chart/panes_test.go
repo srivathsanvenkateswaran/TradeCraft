@@ -174,7 +174,7 @@ func TestPaneScaleFitsItsSeries(t *testing.T) {
 			t.Fatalf("%v inverted %v: the price pane is %v, inverted %v", mode, tc.inverted, f.ps.Conv.Mode, f.ps.Inverted)
 		}
 		p := &f.panes[0]
-		if p.ps.Min != lo || p.ps.Max != hi || p.ps.Conv != (scale.Conv{}) || p.ps.Inverted || p.ps.MarginTop != scale.MarginTop || p.ps.H != p.h {
+		if p.ps.Min != lo || p.ps.Max != hi || p.ps.Conv != (scale.Conv{}) || p.ps.Inverted || p.ps.MarginTop != DefaultMargins.Top || p.ps.MarginBot != DefaultMargins.Bottom || p.ps.H != p.h {
 			t.Errorf("%v inverted %v: the RSI's scale is %+v, its values in view %v to %v", mode, tc.inverted, p.ps, lo, hi)
 		}
 		if p.ps.Y(hi) >= p.ps.Y(lo) {
@@ -194,6 +194,24 @@ func TestPaneScaleFitsItsSeries(t *testing.T) {
 
 // A study's levels are lines across its pane at their values, dotted one pixel in four as on tradingview.com,
 // in the theme's Muted, under its series.
+// An indicator pane's scale has the chart's margins, as on TradingView, where Canvas › Margins holds for
+// every pane (measured 10% and about 8.5% in the MACD's pane: measurements file, 20.3).
+func TestPaneScalesTakeTheChartsMargins(t *testing.T) {
+	c := testChart()
+	c.SetStudies([]Study{rsiStudy(2000, 1)})
+	var r input.Router
+	var ops op.Ops
+	for _, m := range []Margins{DefaultMargins, {Top: 0.3, Bottom: 0}, {Top: 0.5, Bottom: 0.5}} {
+		c.Margins = m
+		layoutFrame(c, &r, &ops)
+		f := &c.last
+		want := c.margins()
+		if p := &f.panes[0]; p.ps.MarginTop != want.Top || p.ps.MarginBot != want.Bottom {
+			t.Errorf("with margins %+v the RSI's pane has %v and %v, want %+v", m, p.ps.MarginTop, p.ps.MarginBot, want)
+		}
+	}
+}
+
 func TestPaneLevels(t *testing.T) {
 	c := testChart()
 	c.SetStudies([]Study{rsiStudy(2000, 1)})

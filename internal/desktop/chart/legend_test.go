@@ -1217,3 +1217,48 @@ func TestAHeldButtonKeepsThePointer(t *testing.T) {
 		t.Errorf("after letting go on Remove the pointer is on act %d (%v)", act, ok)
 	}
 }
+
+// With LegendVolume the prices' line ends with the bar's volume, as tradingview.com's Status line › Volume
+// shows it: "Vol" and the number after the change. The volume's own row stays as it is.
+func TestLegendVolumeInThePricesLine(t *testing.T) {
+	c := legendChart(Candles)
+	c.LegendVolume = true
+	checkTexts(t, "second bar", texts(c, 1),
+		[]string{"BTCUSDT · 1W · Binance"},
+		[]string{"O", "60,013.02", "H", "61,500.00", "L", "40,832.87", "C", "46,694.97", "−13,318.05 (−22.19%)", "Vol", "470.82 K"},
+		[]string{"Vol · BTC", "470.82 K"})
+	rows := c.legendRows(&c.last, 1)
+	p := rows[1].parts
+	if n := len(p); p[n-3].gapAfter != 6 || p[n-2].col != Dark.Legend || p[n-2].gapAfter != legendVolGap || p[n-2].perBar || p[n-1].col != Dark.Down || !p[n-1].perBar {
+		t.Errorf("the volume's parts are %+v and %+v after a change with a gap of %v", p[n-2], p[n-1], p[n-3].gapAfter)
+	}
+	// It is there without the volume bars too, and not on a type that has no volume.
+	c.ShowVolume = false
+	if got := texts(c, 1); len(got) != 2 || got[1][len(got[1])-2] != "Vol" {
+		t.Errorf("without the volume bars the legend says %q", got)
+	}
+	c, _ = typeChart(Renko, fixtureBars(t, 500))
+	c.LegendVolume = true
+	for _, row := range texts(c, 5) {
+		for _, s := range row {
+			if s == "Vol" {
+				t.Errorf("a chart without volume says %q", row)
+			}
+		}
+	}
+}
+
+// Switching LegendVolume draws the legend again.
+func TestLegendVolumeRedrawsTheLegend(t *testing.T) {
+	c := testChart()
+	var r input.Router
+	var ops op.Ops
+	layoutFrame(c, &r, &ops)
+	layoutFrame(c, &r, &ops)
+	builds := c.leg.builds
+	c.LegendVolume = true
+	layoutFrame(c, &r, &ops)
+	if c.leg.builds == builds {
+		t.Error("the legend wasn't drawn again when its volume was switched on")
+	}
+}

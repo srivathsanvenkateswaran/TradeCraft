@@ -25,7 +25,7 @@ const (
 )
 
 // drawOverlay draws what goes on top of the body in every frame: the crosshair with its labels,
-// the labels with the last price and the volume, and the legend.
+// the labels with the last price and the volume, the price axis' buttons and the legend.
 func (c *Chart) drawOverlay(gtx layout.Context, f *frame) {
 	ops := gtx.Ops
 
@@ -62,6 +62,7 @@ func (c *Chart) drawOverlay(gtx layout.Context, f *frame) {
 		tc.Pop()
 	}
 
+	c.drawScaleButtons(gtx, f)
 	c.legend(gtx, f)
 }
 
@@ -101,7 +102,7 @@ func (c *Chart) priceTag(gtx layout.Context, f *frame, y, pad float64, s, countd
 	// The text is placed by the middle of size's ink.
 	put := func(s, size string, col color.NRGBA, row image.Rectangle) {
 		base := float64(row.Min.Y+row.Max.Y)/2 + c.inkMiddle(gtx, size, c.Theme.SmallWeight)
-		c.axisText(gtx, s, col, c.Theme.SmallWeight, row.Min.X+f.px(textInset), scale.Round(base))
+		c.axisValue(gtx, s, col, c.Theme.SmallWeight, row.Min.X+f.px(textInset), scale.Round(base))
 	}
 	put(s, s, contrast(bg), row)
 	if countdown != "" {

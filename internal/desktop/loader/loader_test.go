@@ -143,3 +143,33 @@ func TestLoaderStop(t *testing.T) {
 	}
 	l.Stop() // twice, and with nothing running
 }
+
+// Busy is whether a load is in flight or has a result that wasn't taken yet.
+func TestLoaderBusy(t *testing.T) {
+	woke := make(chan struct{}, 1)
+	l := &Loader[string]{Wake: func() { woke <- struct{}{} }}
+	if l.Busy() {
+		t.Error("busy before any load")
+	}
+	release := make(chan struct{})
+	l.Start("1W", func(context.Context) (string, error) {
+		<-release
+		return "486 bars", nil
+	})
+	if !l.Busy() {
+		t.Error("not busy with a load in flight")
+	}
+	close(release)
+	<-woke
+	if l.Pending() != "" || !l.Busy() {
+		t.Errorf("pending %q and busy %v with a result to take", l.Pending(), l.Busy())
+	}
+	if _, ok := l.Take(); !ok || l.Busy() {
+		t.Errorf("took a result: %v, busy after: %v", ok, l.Busy())
+	}
+	l.Start("1D", func(context.Context) (string, error) { return "", nil })
+	l.Stop()
+	if l.Busy() {
+		t.Error("busy after Stop")
+	}
+}

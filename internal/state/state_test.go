@@ -285,7 +285,8 @@ func TestTypedFields(t *testing.T) {
 		t.Errorf("RSI on 1D: %+v", i)
 	}
 	if c := s.Settings; *c.Theme != "light" || *c.Volume || *c.Bars != 2500 || !*c.UTC || !*c.StayInDrawMode ||
-		!*c.SyncCrosshair || !*c.SyncSymbol || !*c.SyncReplay || c.Extra["look"] == nil || c.Extra["csv"] == nil {
+		!*c.SyncCrosshair || !*c.SyncSymbol || !*c.SyncReplay || c.Look == nil || *c.Look.Grid != "horz" ||
+		c.Look.Extra["wicks"] == nil || c.Extra["csv"] == nil {
 		t.Errorf("settings: %+v", c)
 	}
 	if got := s.Watchlists.Keys(); !slices.Equal(got, []string{"Main", "Swing", "Crypto"}) {
@@ -663,4 +664,42 @@ func TestOrderedTaken(t *testing.T) {
 	if none.Taken("Main") || NewOrdered[[]string]().Taken("Main") {
 		t.Error("an object without members has Main taken")
 	}
+}
+
+// A pane's scale and inverted are the desktop's keys. Values that don't fit them stay in the file as they
+// are, and an absent key stays absent.
+func TestPaneScaleAndInverted(t *testing.T) {
+	const in = `{"panes":[{"scale":"percent","inverted":true},{"scale":7,"inverted":"yes"},{"log":true}]}`
+	s := parse(t, in)
+	if p := s.Panes[0]; p.Scale == nil || *p.Scale != "percent" || p.Inverted == nil || !*p.Inverted || p.Extra != nil {
+		t.Errorf("pane 0: %+v", p)
+	}
+	if p := s.Panes[1]; p.Scale != nil || p.Inverted != nil || string(p.Extra["scale"]) != "7" || string(p.Extra["inverted"]) != `"yes"` {
+		t.Errorf("pane 1: %+v", p)
+	}
+	if p := s.Panes[2]; p.Scale != nil || p.Inverted != nil {
+		t.Errorf("pane 2: %+v", p)
+	}
+	if out := marshal(t, s); !sameJSON(t, out, in) {
+		t.Errorf("written as %s", out)
+	}
+	c := s.Clone()
+	*c.Panes[0].Scale, *c.Panes[0].Inverted = "x", false
+	if *s.Panes[0].Scale != "percent" || !*s.Panes[0].Inverted {
+		t.Error("the clone shares the pane's scale or inverted")
+	}
+	s.Panes[0].Scale, s.Panes[0].Inverted = nil, nil
+	if out := marshal(t, s); !sameJSON(t, out, `{"panes":[{},{"scale":7,"inverted":"yes"},{"log":true}]}`) {
+		t.Errorf("without them the state is written as %s", out)
+	}
+}
+
+// sameJSON is SameJSON of got and want, which have to be JSON.
+func sameJSON(t *testing.T, got []byte, want string) bool {
+	t.Helper()
+	same, err := SameJSON(got, []byte(want))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return same
 }

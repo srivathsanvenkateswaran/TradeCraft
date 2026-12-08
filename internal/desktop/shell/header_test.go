@@ -396,7 +396,7 @@ func TestTabScrollsTheHeader(t *testing.T) {
 	if ts.header.scroll != at-30 || !ts.header.kind.Focused() {
 		t.Errorf("after the wheel the header is at %d, was %d", ts.header.scroll, at)
 	}
-	// The next Tab is the Indicators button, the header's last, which comes into view.
+	// The next Tab is the Indicators button, which comes into view.
 	// (The pointer leaves first: while it is over the header, the arrows are buttons too.)
 	ts.w.Move(150, 400)
 	ts.w.Press(key.NameTab, 0)
@@ -404,10 +404,25 @@ func TestTabScrollsTheHeader(t *testing.T) {
 	if r := button(t, ts.w, "Indicators"); !ts.header.inds.Focused() || r.Min.X < 52 || r.Max.X > 300 {
 		t.Errorf("the twelfth Tab: the Indicators button is at %v, focused %v", r, ts.header.inds.Focused())
 	}
-	// Then the menu's button again: the dot is no stop. Then the symbol, back at the start.
+	// Settings is the header's last stop, at its right end.
+	ts.w.Press(key.NameTab, 0)
+	ts.w.Frame()
+	if r := button(t, ts.w, settingsName); !ts.header.settings.Focused() || r.Max.X > 300 {
+		t.Errorf("the thirteenth Tab didn't bring the Settings button into view: focused %v, at %v", ts.header.settings.Focused(), r)
+	}
+	// The dot is no stop: the next two Tabs are the bottom bar's, which in a window this narrow has the
+	// ranges' menu button and the clock. Then the menu's button again and the symbol, back at the start.
+	ts.w.Press(key.NameTab, 0)
+	if !ts.bottom.more.Focused() {
+		t.Error("the fourteenth Tab didn't reach the bottom bar's Date Range button")
+	}
+	ts.w.Press(key.NameTab, 0)
+	if !ts.bottom.clock.Focused() {
+		t.Error("the fifteenth Tab didn't reach the clock")
+	}
 	ts.w.Press(key.NameTab, 0)
 	if !ts.header.menu.Focused() {
-		t.Error("the thirteenth Tab didn't come back to the main menu's button")
+		t.Error("the sixteenth Tab didn't come back to the main menu's button")
 	}
 	ts.w.Press(key.NameTab, 0)
 	ts.w.Frame()
@@ -527,8 +542,8 @@ func TestHeaderSizes(t *testing.T) {
 func TestNarrowWindowKeepsTheChart(t *testing.T) {
 	ts := openTestShell(t, "", &memPrefs{}, image.Pt(700, 800), 1)
 	waitForLoad(t, ts.Shell, ts.w, ts.data)
-	// At 700 the rail and the side panel show too (PR 5): the chart has what they leave.
-	if r, side := ts.regions.chart, ts.regions.sideGap; r.Min != image.Pt(0, 42) || r.Max.Y != 800 || r.Max.X != side.Min.X || side.Empty() {
+	// At 700 the rail and the side panel show too (PR 5): the chart has what they leave, down to the bottom bar.
+	if r, side := ts.regions.chart, ts.regions.sideGap; r.Min != image.Pt(0, 42) || r.Max.Y != 761 || r.Max.X != side.Min.X || side.Empty() {
 		t.Errorf("in a window 700 wide the chart is at %v, the side panel's gap at %v", r, side)
 	}
 	// Everything fits at 700: nothing is left out and nothing scrolls.
@@ -543,7 +558,7 @@ func TestNarrowWindowKeepsTheChart(t *testing.T) {
 	// does: by the wheel, and by an arrow at the edge that shows while the pointer is over the header.
 	ts.w.Resize(image.Pt(300, 800))
 	ts.w.Frame()
-	if r := ts.regions.chart; r != image.Rect(0, 42, 300, 800) {
+	if r := ts.regions.chart; r != image.Rect(0, 42, 300, 761) {
 		t.Errorf("in a window 300 wide the chart is at %v", r)
 	}
 	if r := button(t, ts.w, "Main menu"); r != image.Rect(0, 0, 52, 38) {
@@ -589,13 +604,16 @@ func TestNarrowWindowKeepsTheChart(t *testing.T) {
 	if ts.header.scroll != 40 {
 		t.Errorf("a vertical wheel moved the header to %d", ts.header.scroll)
 	}
-	// An arrow moves the header by what shows between the arrows: twice to the end.
+	// An arrow moves the header by what shows between the arrows, 200 here: the second click is at the end.
 	press(t, ts.w, "Scroll right")
 	ts.w.Frame()
+	if want := min(240, most); ts.header.scroll != want {
+		t.Errorf("after the arrow the header is at %d, want %d", ts.header.scroll, want)
+	}
 	press(t, ts.w, "Scroll right")
 	ts.w.Frame()
 	if ts.header.scroll != most {
-		t.Errorf("after the arrow the header is at %d of %d", ts.header.scroll, most)
+		t.Errorf("after the second arrow the header is at %d of %d", ts.header.scroll, most)
 	}
 	if r := ts.header.dotRect; r.Max.X != 300 {
 		t.Errorf("scrolled to the end the status is at %v", r)

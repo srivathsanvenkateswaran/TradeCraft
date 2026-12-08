@@ -82,10 +82,14 @@ func TestSidePanelLayout(t *testing.T) {
 		if sum != 1280*scale {
 			t.Errorf("at %d×: the parts are %d wide together", scale, sum)
 		}
-		for name, got := range map[string]image.Rectangle{"chart": r.chart, "gap": r.sideGap, "panel": r.side, "line": r.sideLine, "rail": r.rail} {
+		for name, got := range map[string]image.Rectangle{"gap": r.sideGap, "panel": r.side, "line": r.sideLine, "rail": r.rail} {
 			if got.Min.Y != 42*scale || got.Max.Y != 800*scale {
 				t.Errorf("at %d×: the %s is at %v, want from under the header's gap to the window's bottom", scale, name, got)
 			}
+		}
+		// The chart ends where the bottom bar starts, which is as wide as the chart.
+		if r.chart.Min.Y != 42*scale || r.chart.Max.Y != 761*scale || r.bottom != image.Rect(r.chart.Min.X, 761*scale, r.chart.Max.X, 800*scale) {
+			t.Errorf("at %d×: the chart is at %v and the bottom bar at %v", scale, r.chart, r.bottom)
 		}
 		if r.chart.Min.X != 0 || r.sideGap.Min.X != r.chart.Max.X || r.side.Min.X != r.sideGap.Max.X ||
 			r.sideLine.Min.X != r.side.Max.X || r.rail.Min.X != r.sideLine.Max.X || r.rail.Max.X != 1280*scale {
