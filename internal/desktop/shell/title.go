@@ -13,7 +13,7 @@ import (
 )
 
 // What a page's address asks for, and what the page is told for its title (measurements file, section 28). The
-// desktop app has no Initial and no OnTitle, and nothing here runs for it.
+// desktop app has no Initial and no OnTitle, and for it the functions here return at once.
 
 // titleEvery is how often the title changes with the price, at most. On tradingview.com it did every 0.4
 // to 2 s.
@@ -24,6 +24,9 @@ const titleEvery = time.Second
 // and an interval that isn't one is ignored, with a toast once the first load has ended: until then a page
 // shows its loading screen.
 func (s *Shell) openInitial() {
+	if s.cfg.Initial.Symbol == "" && s.cfg.Initial.TF == "" {
+		return
+	}
 	sym, tf := strings.ToUpper(strings.TrimSpace(s.cfg.Initial.Symbol)), ""
 	if raw := strings.TrimSpace(s.cfg.Initial.TF); raw != "" {
 		var err error
@@ -68,8 +71,9 @@ type toldTitle struct {
 	fed float64
 }
 
-// tellTitle tells OnTitle the title of the chart on screen when it isn't what it was told last. A title in which only the numbers changed waits until titleEvery has passed since the last
-// call: due is then when the window should have a frame for it, and zero otherwise.
+// tellTitle tells OnTitle the title of the chart on screen when it isn't what it was told last. A title in
+// which only the numbers changed waits until titleEvery has passed since the last call: due is then when the
+// window should have a frame for it, and zero otherwise.
 //
 // The price is the watchlist's for the symbol, the latest of its quotes and the chart's feed, once the chart
 // has bars. Only without one is it the last bar's close: after a market's close a quote goes on, with a change

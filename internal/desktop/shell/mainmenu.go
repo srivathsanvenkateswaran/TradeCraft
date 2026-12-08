@@ -56,8 +56,8 @@ func (s *Shell) toggleMainMenu() {
 }
 
 // mainMenuEvents does what the main menu's rows ask for, before the header is drawn. Help opens the README
-// and Classic version today's page; the menu has closed by then. The theme's row switches the theme and leaves the menu open, as
-// tradingview.com's does.
+// and Classic version today's page; the menu has closed by then. The theme's row switches the theme and
+// leaves the menu open, as tradingview.com's does.
 func (s *Shell) mainMenuEvents(gtx layout.Context) {
 	m := &s.mainMenu
 	if m.menu.Items == nil {
