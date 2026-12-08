@@ -40,7 +40,8 @@ func init() {
 				Params map[string]any `json:"params"`
 				Bars   [][]*float64   `json:"bars"`
 			}
-			if err := ReadBody(r, 20e6, &body); err != nil {
+			// The longest chart, series.MaxBars bars of at most about 137 bytes each, is under 7 MB.
+			if err := ReadBody(r, 8e6, &body); err != nil {
 				return nil, err
 			}
 			// Only custom ones: a built-in one has no limit on its time or on what its settings make it

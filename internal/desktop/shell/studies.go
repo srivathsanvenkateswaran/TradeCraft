@@ -36,8 +36,6 @@ const (
 	// mtfMaxAge is how old another timeframe's bars may be while live bars come before they are fetched
 	// again, as in the browser.
 	mtfMaxAge = 60 * time.Second
-	// runTimeout bounds one run: a custom indicator that a server computes may not answer.
-	runTimeout = loadTimeout
 	// defsRetryMost is the longest wait before the list of indicators is asked for again after it couldn't
 	// be read.
 	defsRetryMost = time.Minute
@@ -45,6 +43,10 @@ const (
 
 // defsRetryFirst is the first of those waits. Each is twice the one before it. Tests make it short.
 var defsRetryFirst = 3 * time.Second
+
+// runTimeout bounds one run, and one question for the list of indicators: a custom indicator that a server
+// computes may not answer. Tests make it short.
+var runTimeout = loadTimeout
 
 // studies is the shell's part that runs the indicators.
 type studies struct {
@@ -143,7 +145,11 @@ func (s *Shell) initStudies() {
 	st.ctx, st.cancel = context.WithCancel(context.Background())
 	// The list is asked for at once, since the picker and addIndicator's toast read it. What goes wrong is
 	// said by the first run that needs it.
-	go s.indicatorDefs(st.ctx, false)
+	go func() {
+		ctx, cancel := context.WithTimeout(st.ctx, runTimeout)
+		defer cancel()
+		s.indicatorDefs(ctx, false)
+	}()
 	for i := range s.defaultUIDs {
 		s.defaultUIDs[i] = s.nextUID()
 	}
@@ -355,6 +361,11 @@ func (s *Shell) indicatorDefs(ctx context.Context, report bool) map[string]ta.De
 		case <-ctx.Done():
 			st.defsMu.Lock()
 			defer st.defsMu.Unlock()
+			// A run whose time ran out goes without the list. When the question it waited for has its
+			// answer after all, that starts a run.
+			if !errors.Is(ctx.Err(), context.Canceled) {
+				st.defsMissed = true
+			}
 			return st.defs
 		}
 		st.defsMu.Lock()
@@ -440,7 +451,7 @@ func (s *Shell) retryDefs() {
 	}
 }
 
-// defsByID is list by id and in its order, without those whose id an earlier one has.
+// byID is list by id and in its order, without those whose id an earlier one has.
 func byID(list []ta.Def) (map[string]ta.Def, []ta.Def) {
 	defs := make(map[string]ta.Def, len(list))
 	inOrder := make([]ta.Def, 0, len(list))

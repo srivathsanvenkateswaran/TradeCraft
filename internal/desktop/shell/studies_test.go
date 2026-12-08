@@ -1288,3 +1288,43 @@ func TestAPartDoesntReplaceTheWholeList(t *testing.T) {
 	p.fail.Store(false)
 	awaitStudies(t, ts, "e1")
 }
+
+// slowListData is fakeData whose first question for the list of indicators gets its answer only when
+// release is closed, whatever its context says, as a server that holds one request.
+type slowListData struct {
+	*fakeData
+	first   sync.Once
+	release chan struct{}
+}
+
+func (d *slowListData) Indicators(ctx context.Context) ([]ta.Def, error) {
+	d.first.Do(func() { <-d.release })
+	return d.fakeData.Indicators(ctx)
+}
+
+// A run that stopped waiting for somebody else's question for the list starts again when the list comes.
+func TestAListThatComesAfterARunGaveUpStartsARun(t *testing.T) {
+	quiet(t)
+	old := runTimeout
+	runTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { runTimeout = old })
+	d := &slowListData{release: make(chan struct{})}
+	ts := openTestShellWith(t, customOnAChart, &memPrefs{}, image.Pt(1280, 800), 1, func(f *fakeData, cfg *Config) {
+		f.noLive = true
+		f.defs = func() []ta.Def { return append(ta.All(), customX) }
+		f.compute = func(_ context.Context, id string, bars []series.Candle, params map[string]any) (*ta.Result, error) {
+			if id == customX.ID {
+				return ta.NewResult().Set("value", make([]float64, len(bars))), nil
+			}
+			return ta.Compute(id, bars, params)
+		}
+		d.fakeData = f
+		cfg.Data = d
+	})
+	waitForStudies(t, ts) // the run's time ran out while the startup question had no answer
+	if got := studyIDs(ts); slices.Contains(got, "x1") {
+		t.Fatalf("without the list the chart has %v", got)
+	}
+	close(d.release)
+	awaitStudies(t, ts, "e1", "x1")
+}

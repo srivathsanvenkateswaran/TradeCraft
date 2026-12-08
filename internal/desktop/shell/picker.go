@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"context"
 	"image"
 	"slices"
 	"strings"
@@ -303,7 +304,9 @@ func (s *Shell) pickerDefs() {
 	if !fresh && p.triedFor != want+1 {
 		p.triedFor = want + 1
 		go func() {
-			s.indicatorDefs(st.ctx, true)
+			ctx, cancel := context.WithTimeout(st.ctx, runTimeout)
+			defer cancel()
+			s.indicatorDefs(ctx, true)
 			s.cfg.Wake()
 		}()
 	}
