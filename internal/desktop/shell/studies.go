@@ -463,8 +463,7 @@ func studiesOf(lib indicators.Lib, specs []indicators.Spec, res []indicators.Res
 			Hidden: r.Spec.Hidden, Err: r.Err, Pending: r.Pending, Generation: gen,
 		}
 		for _, l := range r.Lines {
-			sr := chart.Series{Label: l.Label, Width: float32(l.Width), Values: l.Values}
-			sr.Color, _ = colors.parse(l.Color)
+			sr := chart.Series{Label: l.Label, Width: float32(l.Width), Values: l.Values, Color: outputColor(l.Color, l.Kind, colors)}
 			switch {
 			case l.Kind == "histogram":
 				sr.Kind = chart.HistogramSeries
@@ -486,8 +485,10 @@ func studiesOf(lib indicators.Lib, specs []indicators.Spec, res []indicators.Res
 		if len(r.Markers) > 0 {
 			st.Markers = make([]chart.Marker, len(r.Markers))
 			for k, m := range r.Markers {
-				st.Markers[k] = chart.Marker{Time: m.Time, Position: m.Position, Shape: m.Shape, Text: m.Text}
-				st.Markers[k].Color, _ = colors.parse(m.Color)
+				// A marker without a colour is drawn in the line's default, (P): the browser hands
+				// Lightweight Charts none, and its canvas keeps whatever it drew last.
+				st.Markers[k] = chart.Marker{Time: m.Time, Position: m.Position, Shape: m.Shape, Text: m.Text,
+					Color: outputColor(m.Color, "", colors)}
 			}
 		}
 		st.Profile = profileOf(r)

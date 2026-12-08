@@ -566,9 +566,9 @@ func TestColourOfAHistogram(t *testing.T) {
 	if hist.Min.X != name.Max.X+20 || line.Min.X != hist.Min.X || line.Min.Y != hist.Min.Y+50 || name.Min.X != card.Min.X+20 {
 		t.Errorf("Histogram is at %v, its colour at %v, the MACD's at %v", name, hist, line)
 	}
-	semi := newSettingsOutput(ts.settings.def.Outputs[0], "", theme.Dark.Text)
+	semi := newSettingsOutput(ts.settings.def.Outputs[0], "")
 	semi.out.Color = "rgba(38,166,154,0.6)"
-	semi = newSettingsOutput(semi.out, "", theme.Dark.Text)
+	semi = newSettingsOutput(semi.out, "")
 	if _, write := semi.written(); write || kit.HexColor(semi.color) != "#26a69a" {
 		t.Errorf("an output of rgba(38,166,154,0.6): written %v, shown %s", write, kit.HexColor(semi.color))
 	}

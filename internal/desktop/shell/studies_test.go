@@ -760,21 +760,32 @@ func TestHiddenIndicatorsKeepTheirPane(t *testing.T) {
 
 func TestCSSColors(t *testing.T) {
 	for s, want := range map[string]color.NRGBA{
-		"#2962ff":               {0x29, 0x62, 0xff, 255},
-		"#FFB74D":               {0xff, 0xb7, 0x4d, 255},
-		"#f00":                  {255, 0, 0, 255},
-		"#f008":                 {255, 0, 0, 0x88},
-		"#26a69a80":             {0x26, 0xa6, 0x9a, 0x80},
-		"rgba(38,166,154,0.6)":  {38, 166, 154, 153},
-		"rgb( 1, 2, 3 )":        {1, 2, 3, 255},
-		"RGBA(255, 0, 0, 1.5)":  {255, 0, 0, 255},
-		"rgba(300, -1, 0, 0.5)": {255, 0, 0, 128},
+		"#2962ff":                {0x29, 0x62, 0xff, 255},
+		"#FFB74D":                {0xff, 0xb7, 0x4d, 255},
+		"#f00":                   {255, 0, 0, 255},
+		"#f008":                  {255, 0, 0, 0x88},
+		"#26a69a80":              {0x26, 0xa6, 0x9a, 0x80},
+		"rgba(38,166,154,0.6)":   {38, 166, 154, 153},
+		"rgb( 1, 2, 3 )":         {1, 2, 3, 255},
+		"RGBA(255, 0, 0, 1.5)":   {255, 0, 0, 255},
+		"rgba(300, -1, 0, 0.5)":  {255, 0, 0, 128},
+		"red":                    {255, 0, 0, 255},
+		" DarkSlateGrey ":        {0x2f, 0x4f, 0x4f, 255},
+		"transparent":            {},
+		"rgb(0 128 255 / 50%)":   {0, 128, 255, 128},
+		"rgb(100%, 50%, 0%)":     {255, 128, 0, 255},
+		"rgba(1 2 3)":            {1, 2, 3, 255},
+		"hsl(120, 100%, 25%)":    {0, 128, 0, 255},
+		"hsla(0, 100%, 50%, .5)": {255, 0, 0, 128},
+		"hsl(0.5turn 100% 50%)":  {0, 255, 255, 255},
+		"hsl(-120deg 100% 50%)":  {0, 0, 255, 255},
 	} {
 		if got, ok := cssColor(s); !ok || got != want {
 			t.Errorf("%s is %v (%v), want %v", s, got, ok, want)
 		}
 	}
-	for _, s := range []string{"", "red", "#12", "#12345", "#gggggg", "rgb(1,2)", "rgba(1,2,3,4,5)", "rgb(a,b,c)"} {
+	for _, s := range []string{"", "reddish", "#12", "#12345", "#gggggg", "#123456789", "rgb(1,2)", "rgba(1,2,3,4,5)", "rgb(a,b,c)",
+		"rgb(1 2 3 4)", "rgb(1 2 3 /)", "hsl(x, 1%, 1%)", "hwb(0 0% 0%)", "rgb(1,2,3"} {
 		if got, ok := cssColor(s); ok {
 			t.Errorf("%q is %v", s, got)
 		}
@@ -1020,5 +1031,42 @@ func TestRebuiltBricksStartARunAtOnce(t *testing.T) {
 	if ema.Pending || ema.Generation != ts.chart.Generation() {
 		t.Fatalf("%v after the last run the EMA is pending %v, of generation %d; the chart's is %d",
 			ts.w.Now().Sub(ran), ema.Pending, ema.Generation, ts.chart.Generation())
+	}
+}
+
+// A custom indicator's colours are what a browser takes: a CSS name, hsl(), and the hex and rgb() forms;
+// an output without one is drawn in Lightweight Charts' default colour for its kind, as the browser
+// draws it, and so is its legend value. The settings dialog shows the colour the chart draws.
+func TestCustomIndicatorColours(t *testing.T) {
+	mine := ta.Def{ID: "custom:mine", Name: "Mine", Outputs: []ta.Output{
+		{Key: "a", Color: "red"}, {Key: "b"}, {Key: "c", Color: "#ff9800"}, {Key: "d", Color: "hsl(120, 100%, 25%)"},
+		{Key: "e", Color: "RebeccaPurple"}, {Key: "f", Kind: "histogram"}, {Key: "g", Color: "rgb(0 128 255 / 50%)"},
+	}}
+	js := `{"panes":[{"symbol":"A:ONE","tf":"1h","indicators":[{"uid":"m1","id":"custom:mine","params":{}}]}],"settings":{"volume":false}}`
+	ts := openStudies(t, js, func(f *fakeData) {
+		f.defs = func() []ta.Def { return append(ta.All(), mine) }
+		f.compute = func(_ context.Context, id string, bars []series.Candle, p map[string]any) (*ta.Result, error) {
+			r := ta.NewResult()
+			for _, o := range mine.Outputs {
+				r.Series[o.Key] = slices.Repeat([]float64{1}, len(bars))
+			}
+			return r, nil
+		}
+	})
+	want := []color.NRGBA{
+		{255, 0, 0, 255}, {0x21, 0x96, 0xf3, 255}, {0xff, 0x98, 0x00, 255}, {0, 128, 0, 255},
+		{0x66, 0x33, 0x99, 255}, {0x26, 0xa6, 0x9a, 255}, {0, 128, 255, 128},
+	}
+	m := studyByID(t, ts.chart, "m1")
+	for i, sr := range m.Series {
+		if sr.Color != want[i] {
+			t.Errorf("output %s is drawn in %v, want %v", mine.Outputs[i].Key, sr.Color, want[i])
+		}
+	}
+	settingsOf(t, ts, "m1")
+	for i, o := range ts.settings.outputs {
+		if want := want[i]; o.color != want {
+			t.Errorf("the settings show output %s in %v, want %v", o.out.Key, o.color, want)
+		}
 	}
 }

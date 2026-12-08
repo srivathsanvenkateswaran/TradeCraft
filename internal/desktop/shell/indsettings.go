@@ -237,7 +237,7 @@ func (s *Shell) openSettings(uid string) {
 	}
 	st.tf.Value = slices.Index(st.tfs, sp.TF)
 	for _, o := range def.Outputs {
-		st.outputs = append(st.outputs, newSettingsOutput(o, sp.Colors[o.Key], s.th.Text))
+		st.outputs = append(st.outputs, newSettingsOutput(o, sp.Colors[o.Key]))
 	}
 	st.openKey = st.result().key
 
@@ -339,13 +339,14 @@ func builtOn(x indicators.Spec, uid string, all []indicators.Spec) bool {
 	return false
 }
 
-// newSettingsOutput is the row of output o, with the colour the state has for it or its own.
-func newSettingsOutput(o ta.Output, saved string, fallback color.NRGBA) *settingsOutput {
-	r := &settingsOutput{out: o, color: fallback}
+// newSettingsOutput is the row of output o, with the colour the state has for it or the one the chart
+// draws it in without one (outputDefault).
+func newSettingsOutput(o ta.Output, saved string) *settingsOutput {
+	r := &settingsOutput{out: o, color: outputDefault(o)}
 	if c, ok := cssColor(saved); ok {
 		r.color, r.saved = c, saved
-	} else if c, ok := cssColor(o.Color); ok {
-		r.color, r.own = c, c.A == 255
+	} else {
+		r.own = r.color.A == 255
 	}
 	return r
 }
@@ -502,7 +503,7 @@ func (s *Shell) resetForm() {
 		st.inputs[i] = s.newSettingsInput(in, none, all, lib)
 	}
 	for i, o := range st.def.Outputs {
-		st.outputs[i] = newSettingsOutput(o, "", s.th.Text)
+		st.outputs[i] = newSettingsOutput(o, "")
 	}
 	st.tf.Value = 0
 	st.palette.Close(&s.host)
