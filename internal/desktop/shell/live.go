@@ -285,6 +285,8 @@ func (s *Shell) applyReload(r loader.Result[*loaded]) bool {
 	if r.Val.dropped > 0 {
 		logf("%s on %s: %d bars without a price were left out", d.Symbol, d.Tf, r.Val.dropped)
 	}
+	// The bars were shifted for the zone the chart had when the reload started; it may have another now.
+	d.Shift = s.zoneShift(d)
 	s.chart.ReplaceSeries(d)
 	s.barsApplied()
 	return true

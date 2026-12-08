@@ -505,3 +505,17 @@ func TestARangeAcrossDaylightSaving(t *testing.T) {
 		t.Errorf("in UTC 1M starts %v, want %v", got, want)
 	}
 }
+
+// A change of the chart's height leaves the mark: the range still fills the plot from side to side.
+func TestTheMarkAndTheChartsHeight(t *testing.T) {
+	daily := stepBars(3000, 24*time.Hour, time.Date(2026, time.January, 5, 0, 0, 0, 0, time.UTC))
+	ts := rangeShell(t, "", daily)
+	press(t, ts.w, "1Y")
+	ts.w.Frame()
+	ts.w.Frame()
+	ts.w.Resize(image.Pt(1280, 600))
+	ts.w.Frame()
+	if got := ts.activeRange(); got != "1Y" || ts.chart.VisibleBars() != 366 {
+		t.Errorf("in a lower window %q is marked with %d bars in view, want 1Y with 366", got, ts.chart.VisibleBars())
+	}
+}

@@ -23,6 +23,28 @@ type link struct {
 	fn   func() ([]series.Candle, error)
 }
 
+// depth is what a source says of how far back its bars go, through the context its request has.
+type depth struct {
+	// ranOut: the source had no more bars to send, so the oldest bar it sent is the symbol's first. A
+	// page that came back full, or a source's own cap, leaves it false.
+	ranOut bool
+}
+
+type depthKey struct{}
+
+// trackDepth is ctx with a depth for the sources to write to.
+func trackDepth(ctx context.Context) (context.Context, *depth) {
+	d := &depth{}
+	return context.WithValue(ctx, depthKey{}, d), d
+}
+
+// ranOut notes that the source of ctx's request had no older bars.
+func ranOut(ctx context.Context) {
+	if d, ok := ctx.Value(depthKey{}).(*depth); ok {
+		d.ranOut = true
+	}
+}
+
 type chainResult struct {
 	candles   []series.Candle
 	provider  string
@@ -250,6 +272,7 @@ func getCandles(ctx context.Context, rawSymbol, tf string, limit int) (series.Ch
 }
 
 func loadCandles(ctx context.Context, s Symbol, tf string, limit int) (series.Chart, error) {
+	ctx, depth := trackDepth(ctx)
 	t := s.Ticker
 	notes := []string{}
 	var chain []link
@@ -312,6 +335,14 @@ func loadCandles(ctx context.Context, s Symbol, tf string, limit int) (series.Ch
 	default:
 		add("Yahoo", func() ([]series.Candle, error) { return yahooCandles(ctx, t, tf, limit, false) })
 	}
+	// What a source that failed said of its depth isn't the serving source's.
+	for i := range chain {
+		fn := chain[i].fn
+		chain[i].fn = func() ([]series.Candle, error) {
+			depth.ranOut = false
+			return fn()
+		}
+	}
 	res, err := tryChain(chain)
 	if err != nil {
 		return series.Chart{}, err
@@ -359,7 +390,9 @@ func loadCandles(ctx context.Context, s Symbol, tf string, limit int) (series.Ch
 	if res.provider == "Kraken" {
 		notes = append(notes, "Kraken's free feed shows the last 720 bars.")
 	}
-	return series.Chart{Symbol: s.ID, Tf: tf, Provider: res.provider, Candles: res.candles, Notes: notes}, nil
+	// The first bar is among the bars when the source ran out and none were cut off for the limit.
+	reached := depth.ranOut && len(res.candles) < limit
+	return series.Chart{Symbol: s.ID, Tf: tf, Provider: res.provider, Candles: res.candles, Notes: notes, Reached: reached}, nil
 }
 
 // metalToken is METALS[t].token in a template string: "undefined" for silver, as in the Node app.

@@ -1273,10 +1273,12 @@ func TestMarkersAreSolidWhereTheyOverlap(t *testing.T) {
 		tol   uint8
 		z     zoom
 	}
-	// Once on the dark theme itself, where what a renderer leaves beside a shape may be 3 steps.
+	// What a renderer leaves beside a shape may be 3 steps: on the dark theme itself, and on the other
+	// ground too since the prices have TradingView's margins, with which Mesa leaves one such pixel
+	// (blue 37 for 34) beside a dot at 2× with bars 0.5 dp apart.
 	runs := []run{{"dark 2×", Dark, 3, zoom{2, 0}}}
 	for _, z := range append([]zoom{{1, 2}, {1.5, 4}, {2, 0.95}}, zooms...) {
-		runs = append(runs, run{z.String(), offBlack, 2, z})
+		runs = append(runs, run{z.String(), offBlack, 3, z})
 	}
 	for _, r := range runs {
 		z, th, tol := r.z, r.theme, r.tol

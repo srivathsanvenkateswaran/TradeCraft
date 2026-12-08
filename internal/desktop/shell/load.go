@@ -28,9 +28,8 @@ type loaded struct {
 	asked   string
 	data    *chart.Data
 	dropped int // bars cleanBars dropped
-	// want is how many bars were asked for and got how many the source answered with: fewer on a daily or
-	// longer interval is a history that ends there (history.go).
-	want, got int
+	// reached is whether the source said that the symbol's first bar is among the bars (history.go).
+	reached bool
 }
 
 // load starts loading bars of symbol on tf. The load before it is cancelled and its result dropped. The
@@ -92,7 +91,7 @@ func (s *Shell) fetch(ctx context.Context, symbol, tf string, bars int, utc bool
 	if !utc {
 		d.Shift = scale.Shift(intraday, now())
 	}
-	return &loaded{asked: symbol, data: d, dropped: dropped, want: bars, got: len(ch.Candles)}, nil
+	return &loaded{asked: symbol, data: d, dropped: dropped, reached: ch.Reached}, nil
 }
 
 // cleanBars is bars without those whose open, high, low or close isn't a finite number (1a Ruling KK):
@@ -135,7 +134,13 @@ func (s *Shell) applyLoad() bool {
 	if len(l.data.Bars) > 0 {
 		s.startFeed(l.data)
 		s.learnFromLoad(l)
-		if waiting != nil {
+		switch {
+		case waiting == nil:
+		case s.rangeTf(waiting) != s.asked.tf:
+			// All's load has told the history, and with it that All belongs on another interval: go on to
+			// it, as a click on tradingview.com's All would have at once.
+			s.showRange(waiting)
+		default:
 			s.applyRange(waiting)
 		}
 	}

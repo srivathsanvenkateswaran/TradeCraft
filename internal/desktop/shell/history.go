@@ -10,18 +10,18 @@ import (
 
 // tradingview.com shows a range tab only for a symbol whose history reaches back to the range's start,
 // and puts All on the interval of the shortest range that covers the whole history (measurements file,
-// section 9.1). It knows each symbol's first bar. TradeCraft's data sources don't say, so the shell learns
-// it from what they answer:
+// section 9.1). It knows each symbol's first bar. TradeCraft's data sources say it with the bars they
+// send, when they can (series.Chart.Reached), and the shell learns it from what they answer:
 //
-//   - A load on 1D or a longer interval that brings fewer bars than it asked for has reached the first
-//     bar. The default chart, 3,000 daily bars, tells this for any symbol younger than about eight years.
-//   - A load that brings all it asked for says only that the history is at least that long, which
-//     settles it when that is five years, the longest range.
+//   - A load whose source reached the first bar has it as its first bar, as fine as the load's interval.
+//     The default chart, 3,000 daily bars, tells this for any symbol younger than about eight years.
+//   - A load that didn't says only that the history is at least that long, which settles it when that is
+//     five years, the longest range.
 //   - Otherwise one request for probeBars weekly bars, 5Y's own, gives the first bar to the week.
 //
-// Loads within the day teach nothing: a short answer there is how deep the source goes (60 days of 30m
-// bars), not how old the symbol is. Until a symbol's history is known, all nine tabs show and All is on
-// 1M.
+// A source that sends a fixed number of bars at most, or bars within the day only as deep as it keeps
+// them, doesn't say that it reached anything, and teaches nothing. Until a symbol's history is known, all
+// nine tabs show and All is on 1M.
 
 const (
 	// historySlack is how much later than a range's start the first bar may be for the range's tab to
@@ -37,14 +37,25 @@ const (
 
 // history is what is known of how far back a symbol's bars go.
 type history struct {
-	first int64 // the time of the first bar, or of a bar at or after it that is five years back
+	// first is when the first bar opened, when exact; otherwise a bar the history reaches back to at
+	// least, five years ago or more.
+	first int64
 	known bool
+	exact bool
+	// grain is the length in seconds of the bar that first is of: the first trade is in it, so up to that
+	// long after first. 0 is a day's bar or finer.
+	grain int64
 }
 
-// reaches is whether the bars go back to from, give or take historySlack. An unknown history reaches
-// everything.
+// give is how much later than a range's start first may be for the history to count as reaching it:
+// historySlack, less what a bar longer than a day may have opened before the first trade.
+func (h history) give() int64 {
+	return max(0, historySlack-max(0, h.grain-86400))
+}
+
+// reaches is whether the bars go back to from, give or take. An unknown history reaches everything.
 func (h history) reaches(from time.Time) bool {
-	return !h.known || h.first <= from.Unix()+historySlack
+	return !h.known || h.first <= from.Unix()+h.give()
 }
 
 // shows is whether the bar has the tab at now.
@@ -68,18 +79,23 @@ func (h history) allTf(now time.Time) string {
 	return all
 }
 
-// shallow is whether a source answers with a fixed number of bars at most, however old the symbol is, so
-// that a short answer of its says nothing of the first bar: Coinbase has 1,500 daily bars and Kraken 720
-// of any interval (internal/providers). The names are those a chart's Provider has.
-func shallow(provider string) bool {
-	return provider == "Coinbase" || provider == "Kraken"
-}
-
 // probed is a probe's answer.
 type probed struct {
 	symbol, resolved string
 	first            int64
 	exact, ok        bool // exact: the first bar itself; ok: there were bars
+}
+
+// better is whether h is better knowledge than old: a first bar beats a bar the history only reaches,
+// among first bars the one from the shorter bars, and among equals the earlier.
+func (h history) better(old history) bool {
+	switch {
+	case !old.known, h.exact != old.exact:
+		return !old.known || h.exact
+	case h.exact && h.grain != old.grain:
+		return h.grain < old.grain
+	}
+	return h.first < old.first
 }
 
 // histories is what the shell has learned of its symbols' histories, and the probe under way. Everything
@@ -94,12 +110,17 @@ type histories struct {
 // historyOf is what is known of the history of the symbol on screen.
 func (s *Shell) historyOf() history { return s.ranges.hist.of[s.shown.Symbol] }
 
-// learn takes what a load or a probe said of symbol's history: its first bar at first when exact, and
-// otherwise a bar the history reaches back to at least, which says enough when it is five years back.
-func (s *Shell) learn(symbol string, first int64, exact bool) {
+// learn takes what bars of tf said of symbol's history: its first bar at first when exact, and otherwise
+// a bar the history reaches back to at least, which says enough when it is five years back. The best
+// knowledge is kept (history.better).
+func (s *Shell) learn(symbol string, first int64, tf string, exact bool) {
 	h := &s.ranges.hist
 	if s.cfg.noHistory || symbol == "" {
 		return
+	}
+	got := history{first: first, known: true, exact: exact}
+	if t, err := series.ParseTf(tf); err == nil && t.Seconds > 86400 {
+		got.grain = t.Seconds
 	}
 	if !exact {
 		longest := time.Time{}
@@ -109,17 +130,18 @@ func (s *Shell) learn(symbol string, first int64, exact bool) {
 				longest = t.From(now)
 			}
 		}
-		if first > longest.Unix()+historySlack {
+		if first > longest.Unix() {
 			return
 		}
+		got.grain = 0
 	}
-	if old, ok := h.of[symbol]; ok && old.first <= first {
+	if !got.better(h.of[symbol]) {
 		return
 	}
 	if h.of == nil {
 		h.of = map[string]history{}
 	}
-	h.of[symbol] = history{first: first, known: true}
+	h.of[symbol] = got
 }
 
 // learnFromLoad takes what a load's answer says of the history, and starts a probe when the history of
@@ -128,11 +150,9 @@ func (s *Shell) learnFromLoad(l *loaded) {
 	if s.cfg.noHistory || len(l.data.Bars) == 0 {
 		return
 	}
-	if tf, err := series.ParseTf(l.data.Tf); err == nil && tf.Seconds >= 86400 {
-		first, exact := l.data.Bars[0].Time, l.got < l.want && !shallow(l.data.Provider)
-		s.learn(l.asked, first, exact)
-		s.learn(l.data.Symbol, first, exact)
-	}
+	first := l.data.Bars[0].Time
+	s.learn(l.asked, first, l.data.Tf, l.reached)
+	s.learn(l.data.Symbol, first, l.data.Tf, l.reached)
 	h := &s.ranges.hist
 	symbol := l.data.Symbol
 	if h.of[symbol].known || h.asked[symbol] || h.probing == symbol && h.probe.Pending() != "" {
@@ -147,8 +167,7 @@ func (s *Shell) learnFromLoad(l *loaded) {
 		}
 		for _, b := range ch.Candles {
 			if b.Time > 0 {
-				return probed{symbol: symbol, resolved: ch.Symbol, first: b.Time, ok: true,
-					exact: len(ch.Candles) < probeBars && !shallow(ch.Provider)}, nil
+				return probed{symbol: symbol, resolved: ch.Symbol, first: b.Time, ok: true, exact: ch.Reached}, nil
 			}
 		}
 		return probed{symbol: symbol}, nil
@@ -169,8 +188,8 @@ func (s *Shell) takeProbe() {
 	}
 	h.asked[p.symbol] = true
 	if p.ok {
-		s.learn(p.symbol, p.first, p.exact)
-		s.learn(p.resolved, p.first, p.exact)
+		s.learn(p.symbol, p.first, probeTf, p.exact)
+		s.learn(p.resolved, p.first, probeTf, p.exact)
 	}
 }
 

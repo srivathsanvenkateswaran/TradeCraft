@@ -81,9 +81,9 @@ type fakeData struct {
 	quotes func(syms []string) (map[string]Quote, error)
 	asked  [][]string
 	quoted chan []string
-	// answer, when set, is asked for each request's bars and their source instead of bars and provider;
-	// it runs on the request's goroutine, without the lock.
-	answer func(ctx context.Context, symbol, tf string, limit int) ([]series.Candle, string, error)
+	// answer, when set, is asked for each request's bars, and whether the symbol's first bar is among
+	// them (series.Chart.Reached), instead of bars; it runs on the request's goroutine, without the lock.
+	answer func(ctx context.Context, symbol, tf string, limit int) ([]series.Candle, bool, error)
 	// feeds is what Live returned, in order (live_test.go); with noLive it returns nil.
 	feeds  []*fakeFeed
 	noLive bool
@@ -118,13 +118,14 @@ func (f *fakeData) Candles(ctx context.Context, symbol, tf string, limit int) (s
 		<-ctx.Done()
 		blocked <- ctx.Err()
 	}
+	reached := false
 	if answer != nil {
-		bars, provider, err = answer(ctx, symbol, tf, limit)
+		bars, reached, err = answer(ctx, symbol, tf, limit)
 	}
 	if err != nil {
 		return series.Chart{}, err
 	}
-	return series.Chart{Symbol: symbol, Tf: tf, Provider: provider, Candles: bars}, nil
+	return series.Chart{Symbol: symbol, Tf: tf, Provider: provider, Candles: bars, Reached: reached}, nil
 }
 
 func (f *fakeData) Search(ctx context.Context, q string) ([]Symbol, error) {

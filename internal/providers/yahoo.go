@@ -122,7 +122,27 @@ func yahooCandles(ctx context.Context, symbol, tf string, limit int, fresh bool)
 		*r.Meta.RegularMarketTime-r.Timestamp[len(r.Timestamp)-1] > 3600 {
 		return nil, errors.New("Yahoo's chart stopped updating while the price kept moving")
 	}
+	if yahooRanOut(base, out, time.Now()) {
+		ranOut(ctx)
+	}
 	return finishTf(out, base, tf, limit), nil
+}
+
+// yahooRanOut is whether bars of the native interval base, as Yahoo sent them at now, start with the
+// symbol's first bar: weekly and monthly bars are asked for with range=max, and daily ones with 20 years,
+// which a first bar well inside them hasn't filled. Bars within the day are as deep as Yahoo goes, which
+// says nothing of the symbol.
+func yahooRanOut(base string, bars []series.Candle, now time.Time) bool {
+	if len(bars) == 0 {
+		return false
+	}
+	switch base {
+	case "1W", "1M":
+		return true
+	case "1D":
+		return bars[0].Time > now.AddDate(-20, 0, 60).Unix()
+	}
+	return false
 }
 
 // parseYahoo reads a Yahoo chart reply into bars at tf.

@@ -1,7 +1,6 @@
 package shell
 
 import (
-	"image"
 	"time"
 
 	"tradecraft/internal/desktop/chart"
@@ -146,7 +145,7 @@ type ranges struct {
 	// goes when they change: the user has moved the chart.
 	active          *rangeTab
 	spacing, offset float64
-	plot            image.Point // the chart's size then: the range fills another size no more
+	width           int // the chart's width then, in px: the range fills another width no more
 	settle          bool
 
 	hist histories // history.go
@@ -207,11 +206,15 @@ func (s *Shell) rangeTf(t *rangeTab) string {
 func (t *rangeTab) isAll() bool { return t.Days == 0 && !t.Hides && t.From(time.Time{}).IsZero() }
 
 // needBars is how many bars the tab's range needs on tf: the tab's count, and for All the time since the
-// first bar when that is known.
+// first bar when that is known. A bar that the history only reaches back to is no first bar: All then
+// asks for all there can be.
 func (s *Shell) needBars(t *rangeTab, tf string, least int) int {
 	now := s.rangeNow()
-	if h := s.historyOf(); t.isAll() && h.known {
+	if h := s.historyOf(); t.isAll() && h.exact {
 		return barsIn(now.Unix()-h.first+historySlack, tf, least)
+	}
+	if t.isAll() {
+		return series.MaxBars
 	}
 	return t.bars(now, least)
 }
@@ -246,7 +249,7 @@ func (s *Shell) applyRange(t *rangeTab) {
 }
 
 // watchRange takes the mark from the active tab once the chart's time scale isn't where the range put it:
-// the user has moved it, or the chart has another size, which the range was fitted to. It runs after the
+// the user has moved it, or the chart has another width, which the range was fitted to. It runs after the
 // chart's layout, which is when a range is put on the scale and when the pointer moves it. A range that
 // still waits for a layout that can show it, in a window too small for a plot, keeps its mark meanwhile.
 func (s *Shell) watchRange() {
@@ -254,14 +257,14 @@ func (s *Shell) watchRange() {
 	if r.active == nil {
 		return
 	}
-	spacing, offset, plot := s.chart.Spacing(), s.chart.RightOffset(), s.regions.chart.Size()
+	spacing, offset, width := s.chart.Spacing(), s.chart.RightOffset(), s.regions.chart.Dx()
 	if r.settle {
 		if !s.chart.RangePending() {
-			r.spacing, r.offset, r.plot, r.settle = spacing, offset, plot, false
+			r.spacing, r.offset, r.width, r.settle = spacing, offset, width, false
 		}
 		return
 	}
-	if spacing != r.spacing || offset != r.offset || plot != r.plot {
+	if spacing != r.spacing || offset != r.offset || width != r.width {
 		r.active = nil
 	}
 }

@@ -343,11 +343,7 @@ func (s *Shell) showZone() {
 		s.load(s.shown.Symbol, s.shown.TF, s.rangeBars(s.shown.Symbol, s.shown.TF, s.shown.Bars))
 		return
 	}
-	var shift int64
-	if t, err := series.ParseTf(d.Tf); err == nil && !s.shown.UTC {
-		shift = scale.Shift(t.Seconds < 86400, s.cfg.Now())
-	}
-	s.chart.SetShift(shift)
+	s.chart.SetShift(s.zoneShift(d))
 }
 
 // applyTheme gives the kit and the chart the theme called name. The kit's new theme keeps the window's

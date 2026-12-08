@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"gioui.org/io/key"
+
 	"tradecraft/internal/series"
 )
 
@@ -68,7 +70,7 @@ func TestTabsByHistory(t *testing.T) {
 
 // historyShell is a shell that learns its symbols' histories, on stateJSON, whose data answers through
 // answer. Its first chart is on screen.
-func historyShell(t *testing.T, stateJSON string, size image.Point, answer func(ctx context.Context, symbol, tf string, limit int) ([]series.Candle, string, error)) *testShell {
+func historyShell(t *testing.T, stateJSON string, size image.Point, answer func(ctx context.Context, symbol, tf string, limit int) ([]series.Candle, bool, error)) *testShell {
 	t.Helper()
 	quiet(t)
 	ts := openTestShellWith(t, stateJSON, &memPrefs{}, size, 1, func(f *fakeData, cfg *Config) {
@@ -101,14 +103,14 @@ func (ts *testShell) awaitProbe(t *testing.T) {
 	ts.w.Frame()
 }
 
-// A daily load that brings fewer bars than it asked for has reached the symbol's first bar: the tabs for
-// more history go, All goes to the interval of the shortest range that covers it all, and nothing more is
+// A load whose source says it reached the symbol's first bar (series.Chart.Reached) tells the history: the
+// tabs for more history go, All goes to the interval of the shortest range that covers it all, and nothing more is
 // asked of the data.
 func TestAShortDailyLoadTeachesTheHistory(t *testing.T) {
 	// 300 daily bars to 5 January 2026: from 12 March 2025.
 	daily := stepBars(300, 24*time.Hour, time.Date(2026, time.January, 5, 0, 0, 0, 0, time.UTC))
-	ts := historyShell(t, "", image.Pt(1280, 800), func(context.Context, string, string, int) ([]series.Candle, string, error) {
-		return daily, "Binance", nil
+	ts := historyShell(t, "", image.Pt(1280, 800), func(context.Context, string, string, int) ([]series.Candle, bool, error) {
+		return daily, true, nil
 	})
 	if got := ts.shownTabs(); got != "1D 5D 1M 3M 6M YTD All" {
 		t.Errorf("the tabs are %q, want those 300 days reach", got)
@@ -144,27 +146,27 @@ func TestAShortDailyLoadTeachesTheHistory(t *testing.T) {
 	}
 }
 
-// A load that brings all it asked for hasn't reached the first bar unless it reaches back five years, and
-// one within the day says how deep the source is, not how old the symbol. Then one request for 288 weekly
-// bars tells, once for a symbol; until it has answered, all nine tabs show.
+// A load that didn't reach the first bar says only that the history is at least as long, which settles it
+// when that is five years. Otherwise one request for 288 weekly bars tells, once for a symbol; until it
+// has answered, all nine tabs show.
 func TestAProbeFindsTheFirstBar(t *testing.T) {
 	gate := make(chan struct{})
 	hourly := stepBars(3000, time.Hour, testStart.Add(-30*time.Minute))
 	weekly := stepBars(100, 7*24*time.Hour, testMonday) // from February 2024
 	old := stepBars(288, 7*24*time.Hour, testMonday)    // all that was asked for: five and a half years
-	answer := func(ctx context.Context, symbol, tf string, limit int) ([]series.Candle, string, error) {
+	answer := func(ctx context.Context, symbol, tf string, limit int) ([]series.Candle, bool, error) {
 		if tf != probeTf || limit != probeBars {
-			return hourly, "Binance", nil
+			return hourly, false, nil
 		}
 		select {
 		case <-gate:
 		case <-ctx.Done():
-			return nil, "", ctx.Err()
+			return nil, false, ctx.Err()
 		}
 		if symbol == "BINANCE:OLDUSDT" {
-			return old, "Binance", nil
+			return old, false, nil
 		}
-		return weekly, "Binance", nil
+		return weekly, true, nil
 	}
 	ts := historyShell(t, hourly1h, image.Pt(1280, 800), answer)
 	ts.w.Frame()
@@ -221,13 +223,13 @@ const hourly1h = `{"panes":[{"tf":"1h"}]}`
 func TestAnotherSymbolEndsTheProbe(t *testing.T) {
 	ended := make(chan error, 4)
 	hourly := stepBars(3000, time.Hour, testStart.Add(-30*time.Minute))
-	answer := func(ctx context.Context, symbol, tf string, limit int) ([]series.Candle, string, error) {
+	answer := func(ctx context.Context, symbol, tf string, limit int) ([]series.Candle, bool, error) {
 		if tf != probeTf || limit != probeBars {
-			return hourly, "Binance", nil
+			return hourly, false, nil
 		}
 		<-ctx.Done()
 		ended <- ctx.Err()
-		return nil, "", ctx.Err()
+		return nil, false, ctx.Err()
 	}
 	ts := historyShell(t, hourly1h, image.Pt(1280, 800), answer)
 	ts.w.Frame()
@@ -251,49 +253,170 @@ func TestAnotherSymbolEndsTheProbe(t *testing.T) {
 	}
 }
 
-// Coinbase and Kraken answer with at most 1,500 and 720 daily bars however old the symbol is: a short
-// answer of theirs is no first bar, and all nine tabs stay.
-func TestASourceWithLittleDepthTeachesNothing(t *testing.T) {
-	for _, provider := range []string{"Coinbase", "Kraken"} {
-		daily := stepBars(720, 24*time.Hour, time.Date(2026, time.January, 5, 0, 0, 0, 0, time.UTC))
-		weekly := stepBars(103, 7*24*time.Hour, testMonday)
-		ts := historyShell(t, "", image.Pt(1280, 800), func(_ context.Context, _, tf string, _ int) ([]series.Candle, string, error) {
-			if tf == probeTf {
-				return weekly, provider, nil
-			}
-			return daily, provider, nil
-		})
-		ts.awaitProbe(t)
-		if got := ts.shownTabs(); got != allNine {
-			t.Errorf("%s: the tabs are %q, want all nine", provider, got)
+// A source that sends a fixed number of bars at most, as Coinbase's 1,500 and Kraken's 720 daily bars,
+// doesn't say that it reached the first bar: its short answers teach nothing, and all nine tabs stay.
+func TestAnAnswerThatDidntReachTeachesNothing(t *testing.T) {
+	daily := stepBars(720, 24*time.Hour, time.Date(2026, time.January, 5, 0, 0, 0, 0, time.UTC))
+	weekly := stepBars(103, 7*24*time.Hour, testMonday)
+	ts := historyShell(t, "", image.Pt(1280, 800), func(_ context.Context, _, tf string, _ int) ([]series.Candle, bool, error) {
+		if tf == probeTf {
+			return weekly, false, nil
 		}
-		// The symbol isn't asked about again.
-		ts.setTf("1h")
-		waitForLoad(t, ts.Shell, ts.w, ts.data)
-		ts.w.Frame()
-		if n := ts.probes(); n != 1 {
-			t.Errorf("%s: %d probes, want 1", provider, n)
+		return daily, false, nil
+	})
+	ts.awaitProbe(t)
+	if got := ts.shownTabs(); got != allNine {
+		t.Errorf("the tabs are %q, want all nine", got)
+	}
+	// The symbol isn't asked about again.
+	ts.setTf("1h")
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	ts.w.Frame()
+	if n := ts.probes(); n != 1 {
+		t.Errorf("%d probes, want 1", n)
+	}
+}
+
+// Bars within the day tell the history too when their source reached the first bar, and then no probe is
+// sent.
+func TestAnHourlyLoadThatReachedTeaches(t *testing.T) {
+	hourly := stepBars(500, time.Hour, testStart.Add(-30*time.Minute)) // three weeks
+	ts := historyShell(t, hourly1h, image.Pt(1280, 800), func(context.Context, string, string, int) ([]series.Candle, bool, error) {
+		return hourly, true, nil
+	})
+	ts.w.Frame()
+	// Three weeks reach the year's start, which was four days ago.
+	if got := ts.shownTabs(); got != "1D 5D 1M YTD All" {
+		t.Errorf("the tabs are %q, want 1D 5D 1M YTD All", got)
+	}
+	if n := ts.probes(); n != 0 {
+		t.Errorf("%d probes for a history the load had told", n)
+	}
+}
+
+// What is known of a first bar is as fine as the bars it came from: a weekly bar opened up to six days
+// before the symbol's first trade and a monthly one up to thirty. The finer knowledge is kept, and a tab
+// isn't shown on the strength of a coarse bar's early date.
+func TestTheFinerFirstBarIsKept(t *testing.T) {
+	ts := historyShell(t, "", image.Pt(1280, 800), func(context.Context, string, string, int) ([]series.Candle, bool, error) {
+		return stepBars(3000, 24*time.Hour, time.Date(2026, time.January, 5, 0, 0, 0, 0, time.UTC)), false, nil
+	})
+	day := func(y int, m time.Month, d int) int64 { return time.Date(y, m, d, 0, 0, 0, 0, time.UTC).Unix() }
+	const sym = "TEST:NEW"
+	ts.learn(sym, day(2025, time.October, 6), "1W", true) // the week of the first trade
+	ts.learn(sym, day(2025, time.October, 1), "1M", true) // its month: earlier, and coarser
+	if h := ts.ranges.hist.of[sym]; h.first != day(2025, time.October, 6) {
+		t.Errorf("after a monthly bar the first bar is %v, want the weekly bar's 6 October", time.Unix(h.first, 0).UTC())
+	}
+	ts.learn(sym, day(2025, time.October, 9), "1D", true) // the day itself: later, and finer
+	if h := ts.ranges.hist.of[sym]; h.first != day(2025, time.October, 9) {
+		t.Errorf("after a daily bar the first bar is %v, want its 9 October", time.Unix(h.first, 0).UTC())
+	}
+	ts.learn(sym, day(2025, time.October, 6), "1W", true)
+	ts.learn(sym, day(2020, time.January, 1), "1D", false) // a bar the history reaches at least: no first bar
+	if h := ts.ranges.hist.of[sym]; h.first != day(2025, time.October, 9) || !h.exact {
+		t.Errorf("coarser or weaker knowledge replaced the daily first bar: %+v", h)
+	}
+
+	// 3M's start is 5 October for a clock at 5 January. A daily first bar five days after it has the tab,
+	// as tradingview.com's edge allows; a weekly bar five days after it may be a first trade eleven days
+	// after, and hasn't; a weekly bar on the day after it has.
+	now := testStart
+	threeM := tabOf(t, "3M")
+	for _, tc := range []struct {
+		first int64
+		tf    string
+		shown bool
+	}{
+		{day(2025, time.October, 10), "1D", true},
+		{day(2025, time.October, 10), "1W", false},
+		{day(2025, time.October, 6), "1W", true},
+		{day(2025, time.October, 5), "1M", true},
+		{day(2025, time.October, 6), "1M", false},
+	} {
+		h := history{first: tc.first, known: true, exact: true, grain: series.MustParseTf(tc.tf).Seconds}
+		if got := h.shows(threeM, now); got != tc.shown {
+			t.Errorf("a first %s bar of %v shows 3M: %v, want %v", tc.tf, time.Unix(tc.first, 0).UTC().Format("2 Jan"), got, tc.shown)
 		}
 	}
 }
 
+// A bar that the history reaches back to at least, five years or more ago, isn't the first bar: All then
+// asks for as many monthly bars as a chart can have, whatever the settings' count is.
+func TestAllOnAnOldSymbolAsksForEverything(t *testing.T) {
+	old := stepBars(288, 7*24*time.Hour, testMonday)
+	ts := historyShell(t, `{"settings":{"bars":200}}`, image.Pt(1280, 800), func(_ context.Context, _, tf string, limit int) ([]series.Candle, bool, error) {
+		if tf == probeTf && limit == probeBars {
+			return old, false, nil
+		}
+		return stepBars(200, 24*time.Hour, time.Date(2026, time.January, 5, 0, 0, 0, 0, time.UTC)), false, nil
+	})
+	ts.awaitProbe(t)
+	if h := ts.historyOf(); !h.known || h.exact {
+		t.Fatalf("the history is %+v, want known and not exact", h)
+	}
+	press(t, ts.w, "All")
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	calls := ts.data.calls()
+	if last := calls[len(calls)-1]; last.Tf != "1M" || last.Limit != series.MaxBars {
+		t.Errorf("All asked for %d bars on %s, want %d on 1M", last.Limit, last.Tf, series.MaxBars)
+	}
+}
+
+// The probe's answer changes the tabs once the narrow bar's menu has closed, not under the pointer.
+func TestTheOpenRangesMenuKeepsItsRows(t *testing.T) {
+	gate := make(chan struct{})
+	hourly := stepBars(3000, time.Hour, testStart.Add(-30*time.Minute))
+	weekly := stepBars(100, 7*24*time.Hour, testMonday)
+	ts := historyShell(t, hourly1h, image.Pt(300, 800), func(ctx context.Context, _, tf string, limit int) ([]series.Candle, bool, error) {
+		if tf != probeTf || limit != probeBars {
+			return hourly, false, nil
+		}
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return nil, false, ctx.Err()
+		}
+		return weekly, true, nil
+	})
+	press(t, ts.w, moreRangesName)
+	m := &ts.bottom.rangeMenu
+	if !m.IsOpen(&ts.host) || len(m.Items) != 9 {
+		t.Fatalf("the menu is open: %v, with %d rows", m.IsOpen(&ts.host), len(m.Items))
+	}
+	close(gate)
+	ts.awaitProbe(t)
+	ts.w.Frame()
+	if len(m.Items) != 9 || !m.IsOpen(&ts.host) {
+		t.Errorf("the open menu has %d rows after the probe's answer, want its 9", len(m.Items))
+	}
+	ts.w.Press(key.NameEscape, 0)
+	ts.w.Frame()
+	if len(m.Items) != 8 {
+		t.Errorf("the closed menu has %d rows, want 8: no 5Y", len(m.Items))
+	}
+}
+
 // With the history unknown, All is on 1M and asks for as many bars as a chart can have. The monthly
-// load's short answer then tells the history.
+// load reaches the first bar and so tells the history; All then goes on to the interval that fits it, as
+// a click on tradingview.com's All would have at once.
 func TestAllTeachesTheHistory(t *testing.T) {
 	monthly := make([]series.Candle, 20) // from June 2024
 	for i := range monthly {
 		at := time.Date(2026, time.January-time.Month(len(monthly)-1-i), 1, 0, 0, 0, 0, time.UTC).Unix()
 		monthly[i] = series.Candle{Time: at, Open: 5, High: 6, Low: 4, Close: 5, Volume: 1}
 	}
-	failing := true
-	ts := historyShell(t, hourly1h, image.Pt(1280, 800), func(_ context.Context, _, tf string, limit int) ([]series.Candle, string, error) {
+	weekly := stepBars(84, 7*24*time.Hour, testMonday)
+	ts := historyShell(t, hourly1h, image.Pt(1280, 800), func(_ context.Context, _, tf string, limit int) ([]series.Candle, bool, error) {
 		switch {
-		case tf == probeTf && limit == probeBars && failing:
-			return nil, "", context.DeadlineExceeded // the probe fails: nothing is known
+		case tf == probeTf && limit == probeBars:
+			return nil, false, context.DeadlineExceeded // the probe fails: nothing is known
 		case tf == "1M":
-			return monthly, "Yahoo", nil
+			return monthly, true, nil
+		case tf == "1W":
+			return weekly, true, nil
 		}
-		return stepBars(3000, time.Hour, testStart.Add(-30*time.Minute)), "Yahoo", nil
+		return stepBars(3000, time.Hour, testStart.Add(-30*time.Minute)), false, nil
 	})
 	ts.awaitProbe(t)
 	if got := ts.shownTabs(); got != allNine {
@@ -306,20 +429,37 @@ func TestAllTeachesTheHistory(t *testing.T) {
 	if i < 0 || calls[i].Limit != series.MaxBars {
 		t.Fatalf("All asked %+v, want %d monthly bars", calls, series.MaxBars)
 	}
+	// 20 months don't reach 5Y: All is 5Y's 1W, and the chart goes there.
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
 	ts.w.Frame()
-	if got := ts.shownTabs(); got != "1D 5D 1M 3M 6M YTD 1Y All" {
-		t.Errorf("after All's 20 monthly bars the tabs are %q, want all but 5Y", got)
+	if tf := ts.stateTf(); tf != "1W" {
+		t.Errorf("after All the state's interval is %q, want 1W", tf)
 	}
-	if got := ts.chart.VisibleBars(); got != 20 {
-		t.Errorf("All shows %d bars, want 20", got)
+	if got := ts.shownTabs(); got != "1D 5D 1M 3M 6M YTD 1Y All" {
+		t.Errorf("the tabs are %q, want all but 5Y", got)
+	}
+	if got := ts.chart.VisibleBars(); got != 84 || ts.activeRange() != "All" {
+		t.Errorf("All shows %d bars with %q marked, want 84 weekly bars and All", got, ts.activeRange())
+	}
+	monthlies, weeklies := 0, 0
+	for _, c := range ts.data.calls() {
+		switch {
+		case c.Tf == "1M":
+			monthlies++
+		case c.Tf == "1W" && c.Limit != probeBars:
+			weeklies++
+		}
+	}
+	if monthlies != 1 || weeklies != 1 {
+		t.Errorf("%d monthly and %d weekly loads, want one of each", monthlies, weeklies)
 	}
 }
 
 // In a narrow bar the menu has the rows of the tabs the history reaches, and All's row says its interval.
 func TestTheRangesMenuFollowsTheHistory(t *testing.T) {
 	daily := stepBars(300, 24*time.Hour, time.Date(2026, time.January, 5, 0, 0, 0, 0, time.UTC))
-	ts := historyShell(t, "", image.Pt(300, 800), func(context.Context, string, string, int) ([]series.Candle, string, error) {
-		return daily, "Binance", nil
+	ts := historyShell(t, "", image.Pt(300, 800), func(context.Context, string, string, int) ([]series.Candle, bool, error) {
+		return daily, true, nil
 	})
 	press(t, ts.w, moreRangesName)
 	var rows []string

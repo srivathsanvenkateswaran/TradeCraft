@@ -11,6 +11,8 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 
+	"tradecraft/internal/desktop/chart"
+	"tradecraft/internal/desktop/chart/scale"
 	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/desktop/live"
 	"tradecraft/internal/state"
@@ -179,6 +181,13 @@ func (s *Shell) markZones() {
 // for each tab that shows, the marked one as the picked row.
 func (s *Shell) followHistory() {
 	b := &s.bottom
+	// While the narrow bar's menu is open its rows stay: what was learned shows when it has closed.
+	if b.menuOf != nil && b.rangeMenu.IsOpen(&s.host) {
+		for row, i := range b.menuOf {
+			b.rangeMenu.Items[row].Picked = s.ranges.active == &rangeTabs[i]
+		}
+		return
+	}
 	h, now := s.historyOf(), s.zoneNow()
 	changed := b.menuOf == nil
 	for i := range rangeTabs {
@@ -252,6 +261,28 @@ func (s *Shell) bottomBarEvents(gtx layout.Context) {
 	// A browser tab may change the zone while the menu is open.
 	if b.zoneMenu.IsOpen(&s.host) {
 		s.markZones()
+	}
+	s.followZone()
+}
+
+// zoneShift is by how much the times of d's bars are moved for the zone the chart shows now: the local
+// zone's offset now for bars within the day, and nothing for longer bars and in UTC (scale.Shift).
+func (s *Shell) zoneShift(d *chart.Data) int64 {
+	if s.shown.UTC {
+		return 0
+	}
+	return scale.Shift(d.Time.TimeVisible, s.cfg.Now())
+}
+
+// followZone moves the bars on screen when the local zone's offset isn't the one they were loaded with:
+// the clock has gone over a change to or from daylight saving time, and the chart goes with it.
+func (s *Shell) followZone() {
+	d := s.chart.Data()
+	if d == nil || len(d.Bars) == 0 || s.loads.Pending() != "" {
+		return
+	}
+	if shift := s.zoneShift(d); shift != d.Shift {
+		s.chart.SetShift(shift)
 	}
 }
 

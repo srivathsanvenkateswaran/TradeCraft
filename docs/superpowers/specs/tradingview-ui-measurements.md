@@ -1011,15 +1011,15 @@ The bar is `.chart-toolbar.chart-controls-bar`, 56, 761, 874 × 39 beside the op
 | Part | TradeCraft | Reason |
 |---|---|---|
 | Sizes, colours, tooltips, the mark and when it goes, a range's start, the menu button of a narrow bar, a zone pick leaving the chart where it is | as measured | |
-| Tabs by the history, and All's interval and tooltip | TradingView's rule, with a week's give at a range's start. The first bar is learned: a load on 1D or longer that brings fewer bars than it asked for has reached it, and otherwise one request for 288 weekly bars tells it to the week. Until then all nine tabs show and All is on 1M | the data sources don't say where a history starts |
-| A symbol served by Coinbase or Kraken | all nine tabs always | they answer with 1,500 and 720 daily bars at most, so a short answer isn't a first bar |
+| Tabs by the history, and All's interval and tooltip | TradingView's rule, with a week's give at a range's start, less what a weekly or monthly first bar may have opened before the first trade. The first bar is learned: a load whose source ran out of bars has it (`series.Chart.Reached`), and otherwise one request for 288 weekly bars tells it to the week. Until then all nine tabs show and All is on 1M | the data sources have no list of where each history starts |
+| A symbol whose source doesn't say that it ran out | all nine tabs always, All on 1M | Coinbase sends 1,500 daily bars at most and Kraken 720, whatever the symbol's age; Deriv, OANDA, the keyed stock and futures feeds, spreads and imported files don't say either |
 | The mark and the window's size | the mark goes when the chart gets another size | the range no longer fills the plot; TradingView wasn't tried |
 | The narrow bar's menu | the marked range's row is the picked one | TradingView's menu wasn't checked for a mark |
 | The space after the last bar | 9 bars, as after a new chart's 160 bars, not 10 | stage 1a's time scale has today's browser version's `rightOffset` |
 | A day | of the chart's time zone, UTC or local, not of the exchange's | TradeCraft has no exchange time zones or sessions |
 | The clock's seconds | only while the chart is live | no frames in an idle window (decision 12) |
 | The clock's menu | two rows, `UTC` and `(UTC+5:30) Local time` with the local offset; the kit's menu, whose rows are 6 inside the card with corners of 6 | the time axis has those two zones; the kit has TradingView's newer menu for every menu |
-| The local time zone | the offset the system had when the app started, for the clock, the menu's row and the axis; after a change to or from daylight saving time the clock is right at once and the chart's bars with the next load | Go reads the system's zone once, and the chart shifts its bars by one offset |
+| The local time zone | the zone the system had when the app started. A change to or from daylight saving time moves the clock and the chart's bars together, in the frame after it; a zone changed in the system's settings is seen after a restart | Go reads the system's zone once |
 | The price scale after a tab | auto scale comes back on when the tab changes the interval; TradingView keeps a scale set by hand | every load shows a new series, which 1a starts with auto scale on |
 | Separator and Go to | not in the bar yet, and the tabs give way to the menu button by the room there is without them | Task 47 |
 | Tab and clock widths | Inter's, a few px from TradingView's | Inter is the font |

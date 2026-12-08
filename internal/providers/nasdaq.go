@@ -192,6 +192,10 @@ func nasdaqCandles(ctx context.Context, ticker, tf string, limit int) ([]series.
 	if daily == nil {
 		daily = []series.Candle{}
 	}
+	// Bars that start well inside the ten years asked for start with the symbol's first.
+	if len(daily) > 0 && daily[0].Time > from.AddDate(0, 0, 60).Unix() {
+		ranOut(ctx)
+	}
 	if tf == "1D" {
 		return last(daily, limit), nil
 	}

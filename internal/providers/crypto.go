@@ -174,12 +174,14 @@ func binanceCandles(ctx context.Context, ticker, tf string, limit int, futures b
 			return nil, err
 		}
 		if len(rows) == 0 {
+			ranOut(ctx)
 			break
 		}
 		pages = append(pages, rows)
 		got += len(rows)
 		endTime = jsNumString(firstTime - 1)
 		if len(rows) < n {
+			ranOut(ctx)
 			break
 		}
 	}
@@ -283,6 +285,7 @@ func bybitCandles(ctx context.Context, ticker, tf string, limit int) ([]series.C
 			return nil, fmt.Errorf("Bybit: %s", j.RetMsg)
 		}
 		if len(j.Result.List) == 0 {
+			ranOut(ctx)
 			break
 		}
 		var lastTime float64
@@ -295,12 +298,14 @@ func bybitCandles(ctx context.Context, ticker, tf string, limit int) ([]series.C
 			return nil, notJSON(u)
 		}
 		if len(rows) == 0 {
+			ranOut(ctx)
 			break
 		}
 		pages = append(pages, reverse(rows))
 		got += len(rows)
 		end = jsNumString(lastTime - 1)
 		if len(rows) < n {
+			ranOut(ctx)
 			break
 		}
 	}
@@ -360,6 +365,7 @@ func blofinCandles(ctx context.Context, pair, tf string, limit int) ([]series.Ca
 			return nil, notJSON(u)
 		}
 		if len(rows) == 0 {
+			ranOut(ctx)
 			break
 		}
 		pages = append(pages, reverse(rows))
@@ -409,6 +415,8 @@ func coinbaseCandles(ctx context.Context, product, tf string, limit int) (out []
 			return nil, err
 		}
 		if len(rows) == 0 {
+			// A window without bars before the cap of 1,500: the product is no older.
+			ranOut(ctx)
 			break
 		}
 		pages = append(pages, reverse(rows))
@@ -503,6 +511,9 @@ func krakenPairs(ctx context.Context) map[string]string {
 	return m
 }
 
+// krakenRows is how many bars Kraken's OHLC answers with at most.
+const krakenRows = 720
+
 func krakenCandles(ctx context.Context, pair, tf string, limit int) ([]series.Candle, error) {
 	base := series.NativeBase(tf, krakenOrder)
 	if base == "" {
@@ -529,12 +540,15 @@ func krakenCandles(ctx context.Context, pair, tf string, limit int) ([]series.Ca
 			return nil, errors.New("Cannot read properties of undefined (reading 'map')")
 		}
 		// [time, open, high, low, close, vwap, volume, count]
-		return scanCandles(rows, u, 1, 6, make([]series.Candle, 0, 720))
+		return scanCandles(rows, u, 1, 6, make([]series.Candle, 0, krakenRows))
 	}()
 	if err != nil {
 		mark("kraken", false, err)
 		return nil, err
 	}
 	mark("kraken", true, nil)
+	if len(out) < krakenRows {
+		ranOut(ctx) // Kraken sends its last 720 bars of an interval, or all there are
+	}
 	return finishTf(out, base, tf, limit), nil
 }
