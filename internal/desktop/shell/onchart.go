@@ -64,18 +64,28 @@ type toldChart struct {
 	last, before float64
 	title        string
 	at           time.Time
+	// fed is the last bar's close, as the last frame or tellHidden had it.
+	fed float64
 }
 
 // tellChart tells OnChart of the chart on screen when its symbol, its interval or its title isn't what it was
 // told last. A title in which only the numbers changed waits until titleEvery has passed since the last
 // call: due is then when the window should have a frame for it, and zero otherwise.
+//
+// The price is the watchlist's for the symbol, the latest of its quotes and the chart's feed, once the chart
+// has bars. Only without one is it the last bar's close: after a market's close a quote goes on, with a change
+// that counts from that close, and the two together would say that nothing has changed.
 func (s *Shell) tellChart(now time.Time) (due time.Time) {
 	if s.cfg.OnChart == nil {
 		return time.Time{}
 	}
-	last, before := math.NaN(), math.NaN()
+	last, before, fed := math.NaN(), math.NaN(), math.NaN()
 	if d := s.chart.Data(); d != nil && d.Symbol == s.shown.Symbol && len(d.Bars) > 0 {
-		last = d.Bars[len(d.Bars)-1].Close
+		fed = d.Bars[len(d.Bars)-1].Close
+		last = fed
+		if p, ok := s.price(d.Symbol); ok {
+			last = p
+		}
 	}
 	if q := s.watchlist.quotes[s.shown.Symbol]; q != nil {
 		before = q.price / (1 + q.pct/100)
@@ -83,12 +93,14 @@ func (s *Shell) tellChart(now time.Time) (due time.Time) {
 	t := &s.told
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	t.fed = fed
 	return t.tell(s.cfg.OnChart, now, s.shown.Symbol, s.shown.TF, last, before)
 }
 
 // tellHidden keeps the title current in a window that can't be seen, which draws no frames: last is the price
-// that the live feed of symbol has just brought, on its goroutine. tradingview.com's title goes on in a hidden
-// tab too.
+// that the live feed of symbol has just brought, on its goroutine, which changes nothing when it is the one
+// before again. A price that comes within a second of the last is dropped: the next one is later.
+// tradingview.com's title goes on in a hidden tab too.
 func (s *Shell) tellHidden(symbol string, last float64) {
 	if s.cfg.OnChart == nil || s.cfg.Visible == nil || s.cfg.Visible() || math.IsNaN(last) || math.IsInf(last, 0) {
 		return
@@ -96,8 +108,8 @@ func (s *Shell) tellHidden(symbol string, last float64) {
 	t := &s.told
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.symbol == symbol {
-		t.tell(s.cfg.OnChart, s.cfg.Now(), symbol, t.tf, last, t.before) // one that came too soon is dropped: the next has the later price
+	if t.symbol == symbol && last != t.fed && t.tell(s.cfg.OnChart, s.cfg.Now(), symbol, t.tf, last, t.before).IsZero() {
+		t.fed = last
 	}
 }
 

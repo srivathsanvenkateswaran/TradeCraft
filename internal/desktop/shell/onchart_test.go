@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"tradecraft/internal/desktop/live"
+	"tradecraft/internal/series"
 	"tradecraft/internal/state"
 )
 
@@ -259,6 +260,33 @@ func TestTheTitleGoesOnInAHiddenPage(t *testing.T) {
 	feed.tick(moved(bar, bar.Close*2))
 	if got := o.take(); len(got) != 0 {
 		t.Errorf("the feed of the chart before told %q", got)
+	}
+}
+
+// After a market's close the quote goes on, with its change counted from the close, and the chart's bars stay:
+// the title has the quote's price and change, not the close with that change.
+func TestTheTitleAfterTheClose(t *testing.T) {
+	ts, feed, o, visible := pageShell(t)
+	bar := lastBar(ts)
+	ts.setQuotes(map[string]Quote{liveSymbol: {Price: bar.Close * 0.99, ChangePct: -1}})
+	ts.w.Advance(2 * titleEvery)
+	ts.w.Frame()
+	want := "BINANCE:BTCUSDT 1h " + titleOf(liveSymbol, bar.Close*0.99, bar.Close)
+	if got := o.take(); len(got) == 0 || got[len(got)-1] != want || !strings.HasSuffix(want, " ▼ −1% TradeCraft") {
+		t.Errorf("told %q, want %q", got, want)
+	}
+	// A poll that brings the same bars again changes nothing, also in a hidden page.
+	poll := live.Update{Bars: []series.Candle{bar}, State: live.Polling, Poll: true}
+	for _, shown := range []bool{true, false} {
+		visible.Store(shown)
+		ts.w.Advance(2 * titleEvery)
+		feed.out(poll)
+		if shown {
+			ts.w.Frame()
+		}
+		if got := o.take(); len(got) != 0 {
+			t.Errorf("shown %v: a poll without news told %q", shown, got)
+		}
 	}
 }
 

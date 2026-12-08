@@ -2049,6 +2049,48 @@ The page's own zoom stayed at 1 in all of them.
 
 ---
 
+## 28. Address and title (2026-12-08, 22:30–22:38 UTC, 1280 × 800, for stage 1c's Task W7)
+
+`https://www.tradingview.com/chart/`, Chrome (Playwright MCP), dark, not signed in. The page's calls of `history.pushState` and `replaceState` and every change of its `<title>` were recorded from before its scripts ran. The symbol was changed three times by typing it and Enter, the interval twice or three times the same way. What the page's scripts say was read from the 125 that it had loaded. The chart was put back to BINANCE:BTCUSDT on 1h, and `tradingview.chart.lastUsedTimeBasedResolution` in `localStorage` to `1D`. A signed-in account's page wasn't seen.
+
+**The address**
+
+| | |
+|---|---|
+| Names and spellings | `?symbol=BINANCE%3ABTCUSDT&interval=240`: minutes as a number, `D`, `1D` and `1W` |
+| After three symbols and then the intervals, opened as `/chart/` | still `/chart/`; `history.length` 2 before and after |
+| The same, opened as `/chart/?symbol=BINANCE%3ABTCUSDT&interval=240` | still that address, which is no longer the chart's; `history.length` 3 before and after |
+| Calls of `pushState`, `replaceState` | one `replaceState` with the page's own address while it loads, and none after that. Nothing in the scripts puts `symbol` or `interval` in an address |
+| Back, after the changes | leaves the page at once. The browser asks first, because the chart has changes that aren't saved |
+| `/chart/` after an address was opened | shows that address's symbol and interval: opening an address changes the saved chart |
+| One of the two left out | stays as the saved chart has it |
+| `symbol=A&symbol=KO` | KO, the last one |
+| `symbol=aapl`, `symbol=btcusdt` | found, as when typed |
+| `symbol=NOPE%3AXYZXYZ` | "This symbol doesn't exist", the card that a typed one gets (section 14.2); the title is `XYZXYZ` |
+| `interval=zz` | ignored: the chart stays on the interval it had. No message was seen 5 s after the page opened |
+| `interval=4h` | not read as 4 hours: the chart had an error, "Something went wrong…" |
+
+**The title**
+
+| | |
+|---|---|
+| Form | `BTCUSDT 47,447.47 ▲ +0.04%`, `ETHUSDT 1,433.74 ▼ −0.64%` |
+| Parts | the symbol without its exchange, the last price as the price scale writes it, the arrow, the change in percent, and the layout's name when it has one (from the script; a visitor's has none). Single spaces between them, and no "TradingView" |
+| The change | the day's, whatever the interval: KO had +0.74% on 1h, 4h, 1D and 15m. At most 2 decimals without a 0 at the end: `+0.4%`. The minus is U+2212. A change of 0 is `0%` without an arrow (from the script) |
+| While it loads | "Live stock, index, futures, Forex and Bitcoin charts on TradingView", then the symbol alone, then all of it |
+| Another symbol | the symbol alone at once, the price 0.3 to 0.6 s later |
+| How often | when a quote comes: 12 changes in 12 s of BTCUSDT, 0.2 to 1.7 s apart |
+| A hidden tab | goes on. `document.hidden` and `visibilityState` were faked and no animation frame was given to the page, because Chrome under Playwright counts a tab behind another one, and a minimised window, as shown: 36 changes in 60 s |
+
+**What TradeCraft's page does.** `/app?symbol=…&interval=…` with the same names; the interval in any spelling that the interval box takes, so TradingView's too. The address's chart is saved, the last of two counts, a symbol is taken as a typed one, and Back leaves the page: as here. The title has the same form and parts, with "TradeCraft" where the layout's name is, changes with the price once a second at most, and goes on in a hidden tab.
+
+- **Differs: the address follows the chart**, with `replaceState`, in TradeCraft's spelling of the interval. Here it stays as the page was opened. Copying it or reloading then opens the chart on screen, which stage 1c's design asks for. Like TradingView's it adds nothing to the history.
+- **Differs: an interval that isn't one** is ignored with a message.
+- **Differs: the title's change after a stock market's close.** TradeCraft's quotes have the price after hours and its change from the close (AAPL 353.15 ▼ −0.25%), which is what its watchlist shows; TradingView's title kept the close and the day's change (AAPL 354.05 ▲ +1.31%). For crypto TradeCraft's change is that of the last 24 hours, as in its watchlist, and TradingView's is not: BTCUSDT had ▲ +0.22% there and ▼ −0.86% here a few minutes later. What TradingView counts from wasn't looked into.
+- **A hidden page draws no frames**, so a symbol that is changed elsewhere meanwhile shows in its title and its address when the page is shown again, with the chart. Until then the title goes on with the old symbol's price. The day's change counts from the last quote before the page was hidden, since a hidden page asks for none.
+
+---
+
 ## Not seen
 
 - Toast notifications.
