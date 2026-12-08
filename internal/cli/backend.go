@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/rand/v2"
 	"net/http"
 	"net/url"
 	"os"
@@ -26,8 +27,10 @@ import (
 	"tradecraft/internal/backtest"
 	"tradecraft/internal/customjs"
 	"tradecraft/internal/filelock"
+	"tradecraft/internal/instance"
 	"tradecraft/internal/jsonx"
 	"tradecraft/internal/marketinfo"
+	"tradecraft/internal/paths"
 	"tradecraft/internal/providers"
 	"tradecraft/internal/server"
 	"tradecraft/internal/store"
@@ -93,35 +96,11 @@ func (p Paths) errNoCustom() error {
 	return fmt.Errorf("custom indicators load from the TradeCraft folder's custom/, and %s. Set --root DIR or TRADECRAFT_ROOT", p.Problem)
 }
 
-// IsCheckout reports whether dir is a TradeCraft checkout: a go.mod declaring `module tradecraft`
-// and web/embed.go. (web/index.html alone matches any web project.)
-func IsCheckout(dir string) bool {
-	if _, err := os.Stat(filepath.Join(dir, "web", "embed.go")); err != nil {
-		return false
-	}
-	b, err := os.ReadFile(filepath.Join(dir, "go.mod"))
-	if err != nil {
-		return false
-	}
-	for _, line := range strings.Split(string(b), "\n") {
-		if f := strings.Fields(line); len(f) == 2 && f[0] == "module" && f[1] == "tradecraft" {
-			return true
-		}
-	}
-	return false
-}
+// IsCheckout reports whether dir is a TradeCraft checkout (see paths.IsCheckout).
+func IsCheckout(dir string) bool { return paths.IsCheckout(dir) }
 
 // checkoutAbove is the first TradeCraft checkout from dir up, or "".
-func checkoutAbove(dir string) string {
-	for d := dir; ; d = filepath.Dir(d) {
-		if IsCheckout(d) {
-			return d
-		}
-		if filepath.Dir(d) == d {
-			return ""
-		}
-	}
-}
+func checkoutAbove(dir string) string { return paths.CheckoutAbove(dir) }
 
 func absPath(p string) string {
 	if abs, err := filepath.Abs(p); err == nil {
@@ -204,16 +183,20 @@ func loadCustom(dir string) *customjs.Folder {
 // Local runs everything in this process against the app's data folder. It never starts the
 // app's 15-second alert checker: alerts are only listed, added and removed. When a TradeCraft app
 // is running on the same data folder, alert changes go to it over HTTP, since it keeps the alerts
-// in memory and would overwrite a file written under it.
+// in memory and would overwrite a file written under it. Without one, a change is made under the data
+// folder's lock (instance.TryAcquire), so that no app starts in the middle of it.
 type Local struct {
 	Paths   Paths
 	Version string
 	// FindApp returns the URL of a TradeCraft app serving dataDir, or "". RunningApp when nil.
 	FindApp func(ctx context.Context, dataDir string) string
 
+	// LockWait is how long an alert change waits for the data folder's lock; 3 s when zero.
+	LockWait time.Duration
+
 	setupOnce sync.Once
 	custom    *customjs.Folder
-	alertMu   sync.Mutex // one read-change-write of data/alerts.json at a time in this process
+	alertMu   sync.Mutex // one change of data/alerts.json at a time in this process
 }
 
 // NewLocal points the providers and the store at paths.
@@ -421,19 +404,74 @@ func (l *Local) runningApp(ctx context.Context) *Remote {
 	return nil
 }
 
-// lockAlerts holds data/alerts.json for one read-change-write, against this process's other
-// goroutines and against other processes (other CLI runs, other MCP servers).
-func (l *Local) lockAlerts() (func(), error) {
-	if err := store.Init(); err != nil {
-		return nil, err
+const lockPoll = 50 * time.Millisecond // how often a held lock is tried again, on average
+
+// alertWriter finds who makes one alert change: the app on this data folder, or this process, which
+// then holds the folder's lock until it calls unlock. not says what didn't happen if neither can.
+func (l *Local) alertWriter(ctx context.Context, not string) (app *Remote, unlock func(), err error) {
+	l.setup()
+	if l.Paths.DataDir == "" {
+		return nil, nil, l.Paths.errNoData()
 	}
+	if app := l.runningApp(ctx); app != nil {
+		return app, nil, nil
+	}
+	// This process's own changes queue here, and only the first in the queue waits for the lock.
 	l.alertMu.Lock()
-	unlock, err := filelock.Lock(filepath.Join(l.Paths.DataDir, "alerts.json.lock"))
-	if err != nil {
+	app, release, err := l.holderOrLock(ctx, not)
+	if release == nil {
 		l.alertMu.Unlock()
-		return nil, fmt.Errorf("locking alerts.json: %w", err)
+		return app, nil, err
 	}
-	return func() { unlock(); l.alertMu.Unlock() }, nil
+	return nil, func() { release(); l.alertMu.Unlock() }, nil
+}
+
+// holderOrLock takes the data folder's lock or finds the app that holds it. The holder may also be
+// another tradecraft-cli in the middle of its own change, or an app that is starting or stopping, so
+// holderOrLock waits up to LockWait for it to finish or to answer.
+func (l *Local) holderOrLock(ctx context.Context, not string) (app *Remote, release func(), err error) {
+	dir, wait := l.Paths.DataDir, l.LockWait
+	if wait == 0 {
+		wait = 3 * time.Second
+	}
+	waiting, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
+		w, err := instance.TryAcquire(dir)
+		if err == nil {
+			// For a tradecraft-cli from before the data folder's lock, which only takes this one.
+			unlock, err := filelock.Lock(filepath.Join(dir, "alerts.json.lock"))
+			if err != nil {
+				w.Release()
+				return nil, nil, fmt.Errorf("locking alerts.json: %w", err)
+			}
+			return nil, func() { unlock(); w.Release() }, nil
+		}
+		var held *instance.Held
+		if !errors.As(err, &held) {
+			return nil, nil, err
+		}
+		if held.Known {
+			if ok, _ := instance.Serves(waiting, held.Info.URL, dir, 2*time.Second); ok {
+				return NewRemote(held.Info.URL), nil, nil
+			}
+		}
+		select {
+		case <-time.After(lockPoll/2 + rand.N(lockPoll)): // at random, so that processes don't keep meeting
+		case <-waiting.Done():
+			if err := ctx.Err(); err != nil {
+				return nil, nil, err
+			}
+			who := "another TradeCraft process holds " + filepath.Join(dir, instance.LockFile)
+			if !held.Locked {
+				who = fmt.Sprintf("a TradeCraft app is using %s at %s", dir, held.Info.URL)
+			}
+			return nil, nil, fmt.Errorf("%s and doesn't answer, so the alert was not %s", who, not)
+		}
+	}
 }
 
 // WriteResult says where an alert change went: to a running app (URL) or into alerts.json (File).
@@ -448,23 +486,19 @@ func (l *Local) AddAlert(ctx context.Context, body []byte) (json.RawMessage, err
 }
 
 // AddAlertTo adds an alert through the running app on this data folder when there is one, else
-// into alerts.json under a cross-process lock, and says which.
+// into alerts.json under the data folder's lock, and says which.
 func (l *Local) AddAlertTo(ctx context.Context, body []byte) (json.RawMessage, WriteResult, error) {
 	o, err := decodeBody(body)
 	if err != nil {
 		return nil, WriteResult{}, err
 	}
-	l.setup()
-	if l.Paths.DataDir == "" {
-		return nil, WriteResult{}, l.Paths.errNoData()
-	}
-	if app := l.runningApp(ctx); app != nil {
-		raw, err := app.AddAlert(ctx, body)
-		return raw, WriteResult{URL: app.Base}, err
-	}
-	unlock, err := l.lockAlerts()
+	app, unlock, err := l.alertWriter(ctx, "saved")
 	if err != nil {
 		return nil, WriteResult{}, err
+	}
+	if app != nil {
+		raw, err := app.AddAlert(ctx, body)
+		return raw, WriteResult{URL: app.Base}, err
 	}
 	defer unlock()
 	m, err := l.alertManager()
@@ -482,17 +516,13 @@ func (l *Local) RemoveAlert(ctx context.Context, id string) (json.RawMessage, er
 
 // RemoveAlertFrom is AddAlertTo for deleting an alert.
 func (l *Local) RemoveAlertFrom(ctx context.Context, id string) (json.RawMessage, WriteResult, error) {
-	l.setup()
-	if l.Paths.DataDir == "" {
-		return nil, WriteResult{}, l.Paths.errNoData()
-	}
-	if app := l.runningApp(ctx); app != nil {
-		raw, err := app.RemoveAlert(ctx, id)
-		return raw, WriteResult{URL: app.Base}, err
-	}
-	unlock, err := l.lockAlerts()
+	app, unlock, err := l.alertWriter(ctx, "removed")
 	if err != nil {
 		return nil, WriteResult{}, err
+	}
+	if app != nil {
+		raw, err := app.RemoveAlert(ctx, id)
+		return raw, WriteResult{URL: app.Base}, err
 	}
 	defer unlock()
 	m, err := l.alertManager()

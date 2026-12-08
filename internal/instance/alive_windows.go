@@ -2,7 +2,11 @@
 
 package instance
 
-import "golang.org/x/sys/windows"
+import (
+	"errors"
+
+	"golang.org/x/sys/windows"
+)
 
 const stillActive = 259 // STILL_ACTIVE
 
@@ -22,3 +26,6 @@ func Alive(pid int) bool {
 	}
 	return code == stillActive
 }
+
+// refused reports whether err says that nothing listens at the address.
+func refused(err error) bool { return errors.Is(err, windows.WSAECONNREFUSED) }

@@ -1,0 +1,468 @@
+{
+  "active": 0,
+  "activeWatchlist": "Crypto",
+  "drawings": {
+    "BINANCE:BTCUSDT": [
+      {
+        "id": "old1",
+        "type": "long",
+        "points": [
+          {
+            "time": 1796000000,
+            "price": 64000
+          },
+          {
+            "time": 1796200000,
+            "price": 62500
+          }
+        ],
+        "color": "#9c27b0",
+        "rr": 3.5
+      },
+      {
+        "id": "imxdbxr7n4",
+        "type": "trend",
+        "points": [
+          {
+            "time": 1794614400,
+            "price": 65210.49677843102
+          },
+          {
+            "time": 1794873600,
+            "price": 32625.122298440394
+          }
+        ]
+      },
+      {
+        "id": "imxdbxs1d5",
+        "type": "ray",
+        "points": [
+          {
+            "time": 1794787200,
+            "price": 54304.91079984301
+          },
+          {
+            "time": 1795046400,
+            "price": 40171.067312234845
+          }
+        ]
+      },
+      {
+        "id": "imxdbxsvh6",
+        "type": "extended",
+        "points": [
+          {
+            "time": 1794974400,
+            "price": 43468.96412601008
+          },
+          {
+            "time": 1795233600,
+            "price": 47866.15987771039
+          }
+        ]
+      },
+      {
+        "id": "imxdbxtp37",
+        "type": "rect",
+        "points": [
+          {
+            "time": 1795147200,
+            "price": 65297.9001790938
+          },
+          {
+            "time": 1795406400,
+            "price": 55404.209737768084
+          }
+        ]
+      },
+      {
+        "id": "imxdbxuiq8",
+        "type": "fib",
+        "points": [
+          {
+            "time": 1795334400,
+            "price": 54304.91079984301
+          },
+          {
+            "time": 1795593600,
+            "price": 32633.01745217716
+          }
+        ]
+      },
+      {
+        "id": "imxdbxvcv9",
+        "type": "measure",
+        "points": [
+          {
+            "time": 1795521600,
+            "price": 43468.96412601008
+          },
+          {
+            "time": 1795780800,
+            "price": 40171.067312234845
+          }
+        ]
+      },
+      {
+        "id": "imxdbxw6ga",
+        "type": "long",
+        "points": [
+          {
+            "time": 1795694400,
+            "price": 65297.9001790938
+          },
+          {
+            "time": 1795953600,
+            "price": 47866.15987771039
+          }
+        ]
+      },
+      {
+        "id": "imxdbxx00b",
+        "type": "short",
+        "points": [
+          {
+            "time": 1795881600,
+            "price": 54304.91079984301
+          },
+          {
+            "time": 1796140800,
+            "price": 55404.209737768084
+          }
+        ]
+      },
+      {
+        "id": "imxdbxxu2c",
+        "type": "hline",
+        "points": [
+          {
+            "time": 1795132800,
+            "price": 16300.57608871884
+          }
+        ]
+      },
+      {
+        "id": "imxdbxyavd",
+        "type": "hray",
+        "points": [
+          {
+            "time": 1795392000,
+            "price": 10804.081399093446
+          }
+        ]
+      },
+      {
+        "id": "imxdbxyrie",
+        "type": "vline",
+        "points": [
+          {
+            "time": 1795651200,
+            "price": 5307.586709468048
+          }
+        ]
+      },
+      {
+        "id": "imxdbxz83f",
+        "type": "channel",
+        "points": [
+          {
+            "time": 1794744000,
+            "price": 43468.96412601008
+          },
+          {
+            "time": 1795262400,
+            "price": 54304.91079984301
+          },
+          {
+            "time": 1794873600,
+            "price": 21640.02807292637
+          }
+        ]
+      },
+      {
+        "id": "imxdby0elg",
+        "type": "text",
+        "points": [
+          {
+            "time": 1796169600,
+            "price": 76133.84685292673
+          }
+        ],
+        "text": "Breakout \u003cretest\u003e \u0026 \"hold\"\u2028₹ 🚀"
+      }
+    ],
+    "BINANCE:SOLUSDT": [
+      {
+        "id": "imxdbybi6h",
+        "type": "trend",
+        "points": [
+          {
+            "time": 1794902400,
+            "price": 79.89716055987707
+          },
+          {
+            "time": 1795982400,
+            "price": 64.40275785826768
+          }
+        ]
+      }
+    ]
+  },
+  "layout": "4",
+  "panes": [
+    {
+      "symbol": "BINANCE:BTCUSDT",
+      "tf": "4h",
+      "type": "heikin",
+      "indicators": [
+        {
+          "uid": "imxdbxnkf0",
+          "id": "ema",
+          "params": {
+            "length": 50,
+            "source": "close"
+          },
+          "colors": {
+            "value": "#ff9800"
+          }
+        },
+        {
+          "uid": "imxdbxnkf1",
+          "id": "rsi",
+          "params": {},
+          "hidden": true
+        },
+        {
+          "uid": "imxdbxqd52",
+          "id": "sma",
+          "params": {
+            "length": 20,
+            "source": "ind:imxdbxnkf1:value"
+          },
+          "colors": {
+            "value": "#2962ff"
+          }
+        },
+        {
+          "uid": "imxdbxqfx3",
+          "id": "rsi",
+          "params": {
+            "length": 14,
+            "source": "close",
+            "maLength": 14
+          },
+          "colors": {
+            "value": "#7e57c2",
+            "ma": "#f7c600"
+          },
+          "tf": "1D"
+        }
+      ],
+      "compare": [
+        "BINANCE:ETHUSDT"
+      ],
+      "log": true
+    },
+    {
+      "symbol": "BINANCE:SOLUSDT",
+      "tf": "4h",
+      "type": "heikin",
+      "indicators": [],
+      "compare": [],
+      "log": true
+    },
+    {
+      "symbol": "BINANCE:BTCUSDT",
+      "tf": "1h",
+      "type": "heikin",
+      "indicators": [],
+      "compare": [],
+      "log": true
+    },
+    {
+      "symbol": "BINANCE:BTCUSDT",
+      "tf": "15m",
+      "type": "heikin",
+      "indicators": [],
+      "compare": [],
+      "log": true
+    }
+  ],
+  "paper": {
+    "initial": 100000,
+    "cash": 98999.5,
+    "feePct": 0.05,
+    "positions": {
+      "BINANCE:BTCUSDT": {
+        "qty": 0.021447021995207878,
+        "avg": 46626.52
+      }
+    },
+    "orders": [
+      {
+        "id": "o1796651571863s",
+        "symbol": "BINANCE:BTCUSDT",
+        "side": "sell",
+        "type": "stop",
+        "price": 45693.98959999999,
+        "qty": 0.021447021995207878,
+        "oco": "oco1796651571863",
+        "bracket": true,
+        "parent": null,
+        "note": "stop loss"
+      },
+      {
+        "id": "o1796651571863t",
+        "symbol": "BINANCE:BTCUSDT",
+        "side": "sell",
+        "type": "limit",
+        "price": 48491.580799999996,
+        "qty": 0.021447021995207878,
+        "oco": "oco1796651571863",
+        "bracket": true,
+        "parent": null,
+        "note": "take profit"
+      },
+      {
+        "id": "o1796651572715",
+        "symbol": "BINANCE:BTCUSDT",
+        "side": "buy",
+        "type": "limit",
+        "price": 10000,
+        "qty": 0.1
+      }
+    ],
+    "history": [
+      {
+        "time": 1796651571863,
+        "symbol": "BINANCE:BTCUSDT",
+        "side": "buy",
+        "qty": 0.021447021995207878,
+        "price": 46626.52,
+        "fee": 0.5,
+        "realized": -0.5,
+        "note": ""
+      }
+    ]
+  },
+  "replayPaper": {
+    "initial": 100000,
+    "cash": 98999.5,
+    "feePct": 0.05,
+    "positions": {
+      "BINANCE:BTCUSDT": {
+        "qty": 0.02154389126194851,
+        "avg": 46416.87
+      }
+    },
+    "orders": [],
+    "history": [
+      {
+        "time": 1796558400000,
+        "symbol": "BINANCE:BTCUSDT",
+        "side": "buy",
+        "qty": 0.02154389126194851,
+        "price": 46416.87,
+        "fee": 0.5,
+        "realized": -0.5,
+        "note": ""
+      }
+    ]
+  },
+  "settings": {
+    "theme": "light",
+    "volume": false,
+    "bars": 2500,
+    "utc": true,
+    "stayInDrawMode": true,
+    "syncCrosshair": true,
+    "look": {
+      "up": "#26a69a",
+      "down": "#ef5350",
+      "bg": "#101418",
+      "grid": "horz",
+      "borders": true,
+      "wicks": false,
+      "priceLine": false
+    },
+    "syncSymbol": true,
+    "csv": {
+      "time": "custom",
+      "pattern": "DD/MM/YYYY HH:mm",
+      "utc": false,
+      "delimiter": "\t",
+      "decimals": 2,
+      "decimalComma": true,
+      "header": false,
+      "off": [
+        "volume"
+      ]
+    },
+    "syncReplay": true
+  },
+  "strategies": {
+    "My EMA cross": {
+      "indicators": {
+        "ema_9": {
+          "id": "ema",
+          "params": {
+            "length": 9
+          }
+        },
+        "ema_21": {
+          "id": "ema",
+          "params": {
+            "length": 21
+          }
+        }
+      },
+      "entryLong": [
+        {
+          "left": "ema_9.value",
+          "op": "crossesAbove",
+          "right": "ema_21.value"
+        }
+      ],
+      "exitLong": [
+        {
+          "left": "ema_9.value",
+          "op": "crossesBelow",
+          "right": "ema_21.value"
+        }
+      ],
+      "entryShort": [],
+      "exitShort": [],
+      "direction": "long",
+      "stopLossPct": 2.5,
+      "takeProfitPct": 0,
+      "trailingStopPct": 0,
+      "exitMatch": "any",
+      "maxBarsInTrade": 0,
+      "initialCapital": 10000,
+      "positionPct": 100,
+      "feePct": 0.1,
+      "slippagePct": 0.05,
+      "spreadPct": 0,
+      "intrabar": "ohlc"
+    }
+  },
+  "watchlistShowAll": true,
+  "watchlists": {
+    "Main": [
+      "BINANCE:BTCUSDT",
+      "BINANCE:ETHUSDT",
+      "BINANCE:SOLUSDT",
+      "US:AAPL",
+      "US:NVDA",
+      "US:SPY",
+      "US:QQQ",
+      "FX:EURUSD"
+    ],
+    "Swing": [
+      "BINANCE:DOGEUSDT"
+    ],
+    "Crypto": [
+      "BINANCE:XRPUSDT"
+    ]
+  }
+}

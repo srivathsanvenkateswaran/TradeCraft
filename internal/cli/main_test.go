@@ -17,6 +17,7 @@ import (
 var (
 	repoRoot string
 	testData string
+	appPorts func() []int // probePorts of the program
 )
 
 func TestMain(m *testing.M) {
@@ -24,6 +25,9 @@ func TestMain(m *testing.M) {
 	os.Setenv("QT_OFFLINE", "1")
 	os.Unsetenv("TRADECRAFT_URL")
 	os.Unsetenv("TRADECRAFT_ROOT")
+	// No test looks for an app on the ports where the user's own may listen.
+	appPorts = probePorts
+	probePorts = func() []int { return nil }
 	wd, _ := os.Getwd()
 	repoRoot = filepath.Clean(filepath.Join(wd, "..", ".."))
 	dir, err := os.MkdirTemp("", "tradecraft-cli-test")

@@ -3,13 +3,19 @@
 // to find an app that is using the same data folder, and sends alert changes to that app instead of
 // writing data/alerts.json under it. A file left behind by a crash is stale: its pid is gone, or the
 // URL doesn't answer as a TradeCraft app on that data folder.
+//
+// It is also the lock that lets one process at a time write a data folder: see Acquire.
 package instance
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
+	"time"
 )
 
 // File is the running-app file's name in the data folder.
@@ -23,6 +29,16 @@ type Info struct {
 	DataDir string `json:"dataDir"`
 	Version string `json:"version,omitempty"`
 	Started string `json:"started,omitempty"`
+}
+
+// PageURL is URL for a browser: with localhost for 127.0.0.1. A browser keeps the sizes of the page's
+// panels for each of the two apart, so everything that opens the page or names it uses this one. URL is
+// for programs, since localhost can also be ::1, where the app doesn't listen.
+func (i Info) PageURL() string {
+	if rest, ok := strings.CutPrefix(i.URL, "http://127.0.0.1:"); ok {
+		return "http://localhost:" + rest
+	}
+	return i.URL
 }
 
 // Path is the running-app file in dataDir.
@@ -58,8 +74,24 @@ func Read(dataDir string) (Info, bool) {
 
 // Remove deletes the file when it is still pid's (a second app on the same folder may have
 // replaced it).
-func Remove(dataDir string, pid int) {
+func Remove(dataDir string, pid int) error {
 	if info, ok := Read(dataDir); ok && info.PID == pid {
-		os.Remove(Path(dataDir))
+		return removeFile(Path(dataDir))
+	}
+	return nil
+}
+
+// removeFile deletes file if it is there. Windows refuses while another process reads the file, which
+// takes a moment, so removeFile tries for a fifth of a second.
+func removeFile(file string) error {
+	for try := 1; ; try++ {
+		err := os.Remove(file)
+		if err == nil || errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if try == 10 {
+			return err
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }

@@ -14,7 +14,7 @@ import { mountPtqCheck, renderPtqTab } from "./ptq.js";
 import { renderNews, renderSeasonals, renderFinancials } from "./research.js";
 import { mountQuantChecks } from "./quantui.js";
 import { makeResizable, LIMITS } from "./resize.js";
-import { moveSymbol, shownLists } from "./watchlist.js";
+import { addSymbol, moveSymbol, shownLists } from "./watchlist.js";
 import { syncBrackets } from "./paper.js";
 import {
   backtest,
@@ -275,9 +275,6 @@ export function initPanels(app) {
 
   // ======================= WATCHLIST =======================
   let quotes = {};
-  function wlSymbols() {
-    return app.state.watchlists[app.state.activeWatchlist] || [];
-  }
   const showAll = () => !!app.state.watchlistShowAll;
   function renderWatchlist() {
     const names = Object.keys(app.state.watchlists);
@@ -312,8 +309,7 @@ export function initPanels(app) {
         const r = await api.get(
           `/api/resolve?symbol=${encodeURIComponent(e.target.value.trim())}`,
         );
-        const list = wlSymbols();
-        if (!list.includes(r.id)) list.push(r.id);
+        addSymbol(app.state, r.id);
         e.target.value = "";
         app.persist();
         drawRows();
@@ -1298,16 +1294,8 @@ export function initPanels(app) {
   // fills at the replayed bar's prices, so replay trades never mix with the live paper account.
   const replayPane = () => (app.active?.replay ? app.active : null);
   const freshAccount = () => ({ initial: 100000, cash: 100000, feePct: 0.05, positions: {}, orders: [], history: [] });
-  const paper = () => (replayPane() ? (app.state.replayPaper ||= freshAccount()) : livePaper());
-  const livePaper = () =>
-    (app.state.paper ||= {
-      initial: 100000,
-      cash: 100000,
-      feePct: 0.05,
-      positions: {},
-      orders: [],
-      history: [],
-    });
+  const paper = () => (replayPane() ? (app.state.replayPaper || app.stateDefault("replayPaper", freshAccount())) : livePaper());
+  const livePaper = () => app.state.paper || app.stateDefault("paper", freshAccount());
   const price = (s) => {
     const rp = replayPane();
     if (rp && s === rp.cfg.symbol) return rp.bars[rp.replay.index]?.close;

@@ -16,6 +16,10 @@ cd TradeCraft
 
 `start.sh` builds `bin/tradecraft` and opens http://localhost:3777 (or the next free port) in your browser. On a Mac you can double-click `start.command`; on Windows, `start.bat`. Once it's built you can run `bin/tradecraft -open` directly, or copy the binary anywhere: the UI is embedded in it.
 
+Your data is in `data/` and your indicators are in `custom/`, both in the checkout that holds the binary or, if there is none, the one you start it from. A copy outside a checkout uses its own folder when that has a `data` folder or a file named `portable.txt`, and otherwise `TradeCraft` in your user's config folder (`~/Library/Application Support` on a Mac, `%AppData%` on Windows, `~/.config` on Linux). `TRADECRAFT_ROOT` names another folder for both, and `QT_DATA_DIR` one for the data alone. `tradecraft-cli` takes only a checkout as `TRADECRAFT_ROOT`, so with another folder there, give it `QT_DATA_DIR` instead (see [docs/cli.md](docs/cli.md#headless-or-connected)). The `Data:` line at startup says which folder is in use. One TradeCraft process runs per data folder: a second one prints the address of the first (with `-open`, as the start scripts have it, it also opens that in your browser) and stops.
+
+Earlier versions looked only at the folder you started them from. A copied binary that you start from a folder outside a checkout used to keep its data in `data` there, and now uses the config folder. To go on with that data, set `TRADECRAFT_ROOT` to the folder that has `data` in it, or move the binary next to `data`.
+
 ## What's in it
 
 | You get | Notes |

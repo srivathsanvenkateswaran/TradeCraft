@@ -4,24 +4,28 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
 	"time"
 
+	"tradecraft/internal/alerts"
 	"tradecraft/internal/httpx"
+	"tradecraft/internal/instance"
 	"tradecraft/internal/jsonx"
+	"tradecraft/internal/state"
 	"tradecraft/internal/store"
 )
 
@@ -30,10 +34,12 @@ const Version = "0.1.0"
 
 // Config is how the server is set up.
 type Config struct {
-	Host      string // interface to listen on (127.0.0.1 by default)
-	Web       fs.FS  // the UI files (index.html, css, js, lib, vendor)
-	CustomDir string // folder of custom indicator .js files
-	Root      string // project folder, reported by /api/health
+	Host      string       // interface to listen on (127.0.0.1 by default)
+	Web       fs.FS        // the UI files (index.html, css, js, lib, vendor)
+	CustomDir string       // folder of custom indicator .js files
+	Root      string       // project folder, reported by /api/health
+	State     *state.Store // the process's state; nil makes New open one on store.DataDir
+	Raise     func() bool  // brings the app's window forward; nil when there is none
 }
 
 // Server holds the routes and shared state.
@@ -41,6 +47,10 @@ type Server struct {
 	cfg    Config
 	mux    *http.ServeMux
 	events *Hub
+
+	state     *state.Store // nil when it couldn't be opened
+	stateErr  error        // why
+	dataDirID string
 
 	healthMu     sync.Mutex
 	healthExtras []func(map[string]any)
@@ -61,12 +71,18 @@ func register(f func(*Server)) {
 	areaMu.Unlock()
 }
 
-// New builds a server with every registered area wired in.
+// New builds a server with every registered area wired in. It starts the alert checker, which writes
+// the data folder, so the caller holds the folder's lock (instance.Acquire) by then.
 func New(cfg Config) *Server {
 	if cfg.Host == "" {
 		cfg.Host = "127.0.0.1"
 	}
-	s := &Server{cfg: cfg, mux: http.NewServeMux(), events: NewHub()}
+	s := &Server{cfg: cfg, mux: http.NewServeMux(), events: NewHub(), state: cfg.State, dataDirID: instance.DirID(store.DataDir)}
+	if s.state == nil {
+		if s.state, s.stateErr = state.Open(store.DataDir); s.stateErr != nil {
+			log.Printf("couldn't read your charts, lists and drawings: %v. The file stays as it is, and nothing is saved until TradeCraft is started again and can read it", s.stateErr)
+		}
+	}
 	s.routesCore()
 	areaMu.Lock()
 	for _, f := range areas {
@@ -78,6 +94,41 @@ func New(cfg Config) *Server {
 
 // Events is the server-sent event hub (alerts pop up in the browser through it).
 func (s *Server) Events() *Hub { return s.events }
+
+// State is the saved layout, watchlists and drawings, or nil when they couldn't be read. Stop closes it.
+func (s *Server) State() *state.Store { return s.state }
+
+// Stop ends everything in this process that writes the data folder, saves the state and then frees the
+// folder for the next process. hs is the HTTP server that s answers for, and w the right to write that
+// the process has had since before New. Whatever else changes the state (the desktop's window) has to be
+// closed before.
+//
+// The event streams end first, since hs would wait for them. Then the requests and the alert checker get
+// two seconds together. A request or a webhook that takes longer is left behind, so the process should
+// exit soon after. The error is that the last changes couldn't be saved; the folder is free then too.
+func (s *Server) Stop(hs *http.Server, w *instance.Writer) error {
+	defer w.Release()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	checker := make(chan struct{})
+	go func() {
+		defer close(checker)
+		alerts.Default().Stop()
+	}()
+	s.events.Close()
+	hs.Shutdown(ctx)
+	select {
+	case <-checker:
+	case <-ctx.Done():
+	}
+	if s.state == nil {
+		return nil
+	}
+	if err := s.state.Close(); err != nil {
+		return fmt.Errorf("couldn't save the last changes: %w", err)
+	}
+	return nil
+}
 
 // OnHealth adds fields to /api/health.
 func (s *Server) OnHealth(f func(map[string]any)) {
@@ -345,13 +396,17 @@ func (s *Server) routesCore() {
 
 	s.api("GET /api/health", func(r *http.Request) (any, error) {
 		h := map[string]any{
-			"ok":       true,
-			"app":      "tradecraft",
-			"root":     s.cfg.Root,
-			"dataDir":  store.DataDir,
-			"version":  Version,
-			"runtime":  "go",
-			"platform": platform(),
+			"ok":      true,
+			"app":     "tradecraft",
+			"root":    s.cfg.Root,
+			"dataDir": store.DataDir,
+			// A page compares this with the one it was loaded with, to see whether its changes belong here.
+			"dataDirId": s.dataDirID,
+			"version":   Version,
+			"runtime":   "go",
+			"platform":  platform(),
+			// PATCH /api/state leaves the drawings of symbols that it doesn't have.
+			"drawingsBySymbol": true,
 		}
 		s.healthMu.Lock()
 		extras := append([]func(map[string]any){}, s.healthExtras...)
@@ -401,15 +456,3 @@ func (s *Server) routesCore() {
 }
 
 var webhookRe = regexp.MustCompile(`(?i)^https?://[^\s]+$`)
-
-// ProjectRoot finds the folder holding go.mod and web/, starting from dir and walking up.
-func ProjectRoot(dir string) string {
-	for d := dir; ; d = filepath.Dir(d) {
-		if _, err := os.Stat(filepath.Join(d, "web", "index.html")); err == nil {
-			return d
-		}
-		if filepath.Dir(d) == d {
-			return dir
-		}
-	}
-}
