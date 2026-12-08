@@ -11,6 +11,7 @@ import (
 	"gioui.org/op"
 	"gioui.org/unit"
 
+	"tradecraft/internal/desktop/chart"
 	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/desktop/live"
 	"tradecraft/internal/series"
@@ -558,4 +559,72 @@ func TestTheRangesMenuShowsTheMark(t *testing.T) {
 			t.Errorf("row %d is still picked after a pan", i)
 		}
 	}
+}
+
+// The indicators are computed on the bars' own times (UTC), so another zone, from the clock's menu or a
+// daylight saving change, moves the shown times only: no load, no new run of the indicators, and their
+// lines, markers and session profile stay on the chart as they were.
+func TestTheIndicatorsFollowTheZone(t *testing.T) {
+	quiet(t)
+	zone := time.FixedZone("", -5*3600)
+	ts := openTestShellWith(t, `{"panes":[{"symbol":"A:ONE","tf":"1h","indicators":[`+
+		`{"uid":"e1","id":"ema","params":{"length":21}},{"uid":"f1","id":"fractals","params":{}},`+
+		`{"uid":"v1","id":"svp","params":{}}]}],"settings":{"volume":false}}`,
+		&memPrefs{}, image.Pt(1280, 800), 1, func(f *fakeData, cfg *Config) {
+			cfg.Now = func() time.Time { return testStart.In(zone) }
+		})
+	waitForStudies(t, ts)
+	if shift := ts.chart.Data().Shift; shift != -5*3600 {
+		t.Fatalf("the chart's shift is %d, want -18000", shift)
+	}
+	before := func() (gen uint64, loads, runs int, studies []chart.Study) {
+		return ts.chart.Generation(), len(ts.data.calls()), len(ts.data.computes()), ts.chart.Studies()
+	}
+	check := func(how string, gen uint64, loads, runs int, studies []chart.Study) {
+		t.Helper()
+		waitForStudies(t, ts)
+		if g := ts.chart.Generation(); g != gen {
+			t.Errorf("%s: the chart's Generation went from %d to %d", how, gen, g)
+		}
+		if n := len(ts.data.calls()); n != loads {
+			t.Errorf("%s: %d more loads", how, n-loads)
+		}
+		if n := len(ts.data.computes()); n != runs {
+			t.Errorf("%s: the indicators were computed %d more times", how, n-runs)
+		}
+		now := ts.chart.Studies()
+		if len(now) != len(studies) {
+			t.Fatalf("%s: %d studies, were %d", how, len(now), len(studies))
+		}
+		for i := range now {
+			s, was := now[i], studies[i]
+			if s.Pending || len(s.Markers) != len(was.Markers) || (s.Profile == nil) != (was.Profile == nil) ||
+				len(s.Series) != len(was.Series) || (len(s.Series) > 0 && &s.Series[0].Values[0] != &was.Series[0].Values[0]) {
+				t.Errorf("%s: %s is pending %v with %d markers, was %d", how, s.ID, s.Pending, len(s.Markers), len(was.Markers))
+			}
+		}
+	}
+	if s := ts.chart.Studies(); len(s) != 3 || len(s[1].Markers) == 0 || s[2].Profile == nil {
+		t.Fatalf("the studies are %v; want an EMA, fractals with markers and a session profile", studyNames(ts.chart))
+	}
+
+	// The clock's menu: UTC.
+	gen, loads, runs, studies := before()
+	ts.setUTC(true)
+	ts.w.Frame()
+	if shift := ts.chart.Data().Shift; shift != 0 {
+		t.Errorf("in UTC the chart's shift is %d", shift)
+	}
+	check("UTC", gen, loads, runs, studies)
+
+	// Back to the local time, and then daylight saving moves the local offset.
+	gen, loads, runs, studies = before()
+	ts.setUTC(false)
+	ts.w.Frame()
+	zone = time.FixedZone("", -4*3600)
+	ts.w.Frame()
+	if shift := ts.chart.Data().Shift; shift != -4*3600 {
+		t.Errorf("after the change the chart's shift is %d, want -14400", shift)
+	}
+	check("daylight saving", gen, loads, runs, studies)
 }

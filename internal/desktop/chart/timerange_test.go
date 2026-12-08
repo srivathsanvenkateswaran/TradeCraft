@@ -1,7 +1,9 @@
 package chart
 
 import (
+	"runtime"
 	"testing"
+	"time"
 
 	"gioui.org/io/input"
 	"gioui.org/op"
@@ -87,5 +89,69 @@ func TestRangePending(t *testing.T) {
 	}
 	if lo, _ := c.view.Visible(); lo != 1900 {
 		t.Errorf("the first bar in view is %d, want 1900", lo)
+	}
+}
+
+// Studies, markers and profiles key on the bars' own times, which a shift leaves as they are: SetShift
+// moves no Generation, leaves no study pending, and places no marker and splits no session again. A
+// rebuild that was under way is dropped, and the display is made from the raw bars with the new times.
+func TestSetShiftKeepsStudiesMarkersAndProfiles(t *testing.T) {
+	c := testChart()
+	bars := c.Data().Bars
+	n := len(bars)
+	c.SetStudies([]Study{
+		line(constant(n, 45000)),
+		markerStudy(Marker{Time: bars[n-10].Time, Position: "aboveBar", Shape: "circle"}),
+		{ID: "svp", Name: "SVP", Profile: &Profile{Kind: Sessions, Period: "Day", Rows: 24, Width: 70, ValueArea: 70}},
+	})
+	var r input.Router
+	var ops op.Ops
+	layoutFrame(c, &r, &ops)
+	gen, marks, splits, builds := c.Generation(), c.markState.builds, c.profiles.splits, c.profiles.builds
+	placed := c.markState.marks[0].bar
+
+	c.SetShift(19800)
+	layoutFrame(c, &r, &ops)
+	if c.Generation() != gen {
+		t.Errorf("the shift moved the Generation from %d to %d", gen, c.Generation())
+	}
+	for _, s := range c.Studies() {
+		if s.Pending {
+			t.Errorf("%s is pending after the shift", s.ID)
+		}
+	}
+	if c.markState.builds != marks || c.markState.marks[0].bar != placed {
+		t.Errorf("the markers were placed %d more times, the marker on bar %d (was %d)", c.markState.builds-marks, c.markState.marks[0].bar, placed)
+	}
+	if c.profiles.splits != splits || c.profiles.builds != builds {
+		t.Errorf("the shift split the sessions %d more times and set the profiles up %d more", c.profiles.splits-splits, c.profiles.builds-builds)
+	}
+	if c.disp.times[n-1] != bars[n-1].Time+19800 {
+		t.Error("the bars' shown times didn't move")
+	}
+
+	// A Renko rebuild under way when the zone changes is dropped; the shift's own display has the new bar.
+	held := holdRebuilds(t)
+	c, frame, woke := asyncChart(t, Renko)
+	frame()
+	b := c.data.Bars[len(c.data.Bars)-1]
+	b.Time += 3600
+	b.High, b.Low = b.Close*1.3, b.Close*0.7
+	c.AppendBar(b, nil)
+	frame() // starts the rebuild, which waits
+	for held.started.Load() == 0 {
+		runtime.Gosched()
+	}
+	c.SetShift(3600)
+	held.release()
+	select { // a dropped rebuild may still wake the window
+	case <-woke:
+	case <-time.After(time.Second):
+	}
+	frame()
+	want := buildDisplay(Renko, c.data.Bars, 3600)
+	if len(c.disp.bars) != len(want.bars) || c.disp.times[len(c.disp.times)-1] != want.times[len(want.times)-1] {
+		t.Errorf("after the shift Renko has %d bricks ending at %d, want %d ending at %d",
+			len(c.disp.bars), c.disp.times[len(c.disp.times)-1], len(want.bars), want.times[len(want.times)-1])
 	}
 }
