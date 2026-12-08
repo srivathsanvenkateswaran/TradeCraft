@@ -1,6 +1,7 @@
 package webclient
 
 import (
+	"strings"
 	"unicode"
 	"unicode/utf8"
 )
@@ -25,7 +26,8 @@ func Forward(k Key) (key string, forward, cancel bool) {
 	case k.OnTextArea:
 		// Gio has it already. The browser's own undo and redo are cancelled: the app's field has its
 		// own, and the browser's would change Gio's text area under it, which Gio takes for typing.
-		undo := (k.Meta || k.Ctrl) && !k.Alt && (k.Code == "KeyZ" || k.Code == "KeyY")
+		// They are known by the key's character: on a German keyboard Z is where Y is on others.
+		undo := (k.Meta || k.Ctrl) && !k.Alt && (strings.EqualFold(k.Key, "z") || strings.EqualFold(k.Key, "y"))
 		return "", false, undo
 	case k.Meta || k.Ctrl: // ⌘T, ⌘L, ⌘R, zoom, Ctrl+Tab; Ctrl with Alt is AltGr on Windows
 		return "", false, false

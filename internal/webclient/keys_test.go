@@ -60,6 +60,8 @@ func TestForward(t *testing.T) {
 		{"redo in a field", Key{Key: "Z", Code: "KeyZ", Meta: true, Shift: true, OnTextArea: true}, "", false, true},
 		{"undo in a field on Windows", Key{Key: "z", Code: "KeyZ", Ctrl: true, OnTextArea: true}, "", false, true},
 		{"redo in a field on Windows", Key{Key: "y", Code: "KeyY", Ctrl: true, OnTextArea: true}, "", false, true},
+		{"undo in a field on a German keyboard", Key{Key: "z", Code: "KeyY", Meta: true, OnTextArea: true}, "", false, true},
+		{"command option Z in a field", Key{Key: "Ω", Code: "KeyZ", Meta: true, Alt: true, OnTextArea: true}, "", false, false},
 		{"select all in a field", Key{Key: "a", Code: "KeyA", Meta: true, OnTextArea: true}, "", false, false},
 		{"paste in a field", Key{Key: "v", Code: "KeyV", Meta: true, OnTextArea: true}, "", false, false},
 		{"a new tab from a field", Key{Key: "t", Code: "KeyT", Meta: true, OnTextArea: true}, "", false, false},
