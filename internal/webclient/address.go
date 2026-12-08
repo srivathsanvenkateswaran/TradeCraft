@@ -32,10 +32,3 @@ func ParseAddress(query string) (symbol, interval string) {
 	}
 	return last("symbol"), last("interval")
 }
-
-// FormatAddress is the page's address that opens symbol on the interval tf:
-// "/app?symbol=BINANCE%3ABTCUSDT&interval=4h". The names are tradingview.com's, the interval is TradeCraft's
-// own spelling.
-func FormatAddress(symbol, tf string) string {
-	return "/app?symbol=" + url.QueryEscape(symbol) + "&interval=" + url.QueryEscape(tf)
-}

@@ -5,7 +5,6 @@ package main
 import (
 	"context"
 	"slices"
-	"strings"
 	"syscall/js"
 	"testing"
 	"time"
@@ -25,19 +24,17 @@ func entries() (urls []string, at int) {
 	return urls, h.Get("at").Int()
 }
 
-// barPage is a page of the fake browser's with Gio's window open and an addressBar. With keep false the
-// history is left to Gio.
-func barPage(t *testing.T, keep bool) *addressBar {
+// openedPage is a page of the fake browser's with Gio's window open. With keep false the history is left to Gio.
+func openedPage(t *testing.T, keep bool) {
 	t.Helper()
 	browser := js.Global().Call("eval", fakeBrowser)
 	t.Cleanup(func() { browser.Call("close") })
-	b := &addressBar{window: js.Global()}
-	if got, want := b.query(), "?symbol=US%3AKO&interval=240"; got != want {
+	if got, want := pageQuery(js.Global()), "?symbol=US%3AKO&interval=240"; got != want {
 		t.Fatalf("the query is %q", got)
 	}
 	started := func() {}
 	if keep {
-		started = b.keepHistory()
+		started = keepHistory(js.Global())
 	}
 	w := new(app.Window)
 	w.Option(app.CustomRenderer(true), app.Size(400, 300)) // no WebGL
@@ -59,19 +56,18 @@ func barPage(t *testing.T, keep bool) *addressBar {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the window didn't open")
 	}
-	return b
 }
 
-func TestTheAddressFollowsTheChart(t *testing.T) {
-	b := barPage(t, true)
-	b.show("US:KO", "4h", "KO")
-	b.show("US:KO", "4h", "KO 97.05 TradeCraft")
-	b.show("YAHOO:^FTSE", "1D", `<b>FTSE</b>`)
+// The address stays as the page was opened, whatever the chart shows since, and the page has one entry in the
+// history, so Back leaves it at once.
+func TestTheAddressStaysAsItWasOpened(t *testing.T) {
+	openedPage(t, true)
+	setTitle(js.Global(), "KO 97.05 TradeCraft")
+	setTitle(js.Global(), `<b>FTSE</b>`)
 	if got := js.Global().Get("document").Get("title").String(); got != "<b>FTSE</b>" {
 		t.Errorf("the title is %q", got)
 	}
-	// The page's one entry has the address, so Back leaves the page at once.
-	if urls, at := entries(); at != 1 || !slices.Equal(urls, []string{"http://before/", "/app?symbol=YAHOO%3A%5EFTSE&interval=1D"}) {
+	if urls, at := entries(); at != 1 || !slices.Equal(urls, []string{"http://before/", "/app?symbol=US%3AKO&interval=240"}) {
 		t.Errorf("the history is %q, at %d", urls, at)
 	}
 	js.Global().Get("history").Call("back")
@@ -80,23 +76,21 @@ func TestTheAddressFollowsTheChart(t *testing.T) {
 	}
 }
 
-// Somebody added a # to the address, and the chart changed since: Back goes back within the page, once, and
-// the address there is that of the chart on screen.
+// Somebody added a # to the address: Back goes back within the page, once. Gio doesn't hear of it, which would
+// go back once more.
 func TestBackWithinThePage(t *testing.T) {
-	b := barPage(t, true)
-	b.show("US:KO", "4h", "KO")
+	openedPage(t, true)
 	history := js.Global().Get("history")
-	history.Call("pushState", nil, "", "/app?symbol=US%3AKO&interval=4h#x") // the browser's own again
-	b.show("US:AAPL", "4h", "AAPL")
+	history.Call("pushState", nil, "", "/app?symbol=US%3AKO&interval=240#x") // the browser's own again
 	history.Call("back")
-	if urls, at := entries(); at != 1 || urls[1] != "/app?symbol=US%3AAAPL&interval=4h" {
+	if urls, at := entries(); at != 1 || urls[1] != "/app?symbol=US%3AKO&interval=240" || urls[2] != urls[1]+"#x" {
 		t.Errorf("the history is %q, at %d", urls, at)
 	}
 }
 
 // What keepHistory is for: Gio alone adds an entry. When this fails Gio has changed, and keepHistory may go.
 func TestGioAddsAnEntryToTheHistory(t *testing.T) {
-	barPage(t, false)
+	openedPage(t, false)
 	if urls, at := entries(); at != 2 || len(urls) != 3 {
 		t.Errorf("the history is %q, at %d", urls, at)
 	}
@@ -143,22 +137,20 @@ func TestWhatAnAddressSaves(t *testing.T) {
 		"GET /api/state":  `{"panes":[{"symbol":"BINANCE:ETHUSDT","tf":"1h"}]}`,
 	}
 	for _, c := range []struct {
-		srv                fakeServer
-		query, told, saved string
+		srv                 fakeServer
+		query, title, saved string
 	}{
-		{loaded, "", "BINANCE:ETHUSDT 1h ETHUSDT", ""},
-		{loaded, "?symbol=BINANCE%3AETHUSDT&interval=60", "BINANCE:ETHUSDT 1h ETHUSDT", ""},
-		{loaded, "?symbol=US%3AAAPL&interval=240", "US:AAPL 4h AAPL", `{"panes":[{"symbol":"US:AAPL","tf":"4h"}]}`},
-		{loaded, "?symbol=%3Cimg%20src%3Dx%3E", "<IMG SRC=X> 1h <IMG SRC=X>", `{"panes":[{"symbol":"<IMG SRC=X>","tf":"1h"}]}`},
-		{fakeServer{}, "?symbol=US%3AAAPL&interval=240", "US:AAPL 4h AAPL", ""},
+		{loaded, "", "ETHUSDT", ""},
+		{loaded, "?symbol=BINANCE%3AETHUSDT&interval=60", "ETHUSDT", ""},
+		{loaded, "?symbol=US%3AAAPL&interval=240", "AAPL", `{"panes":[{"symbol":"US:AAPL","tf":"4h"}]}`},
+		{loaded, "?symbol=%3Cimg%20src%3Dx%3E", "<IMG SRC=X>", `{"panes":[{"symbol":"<IMG SRC=X>","tf":"1h"}]}`},
+		{fakeServer{}, "?symbol=US%3AAAPL&interval=240", "AAPL", ""},
 	} {
 		srv := savedBy{c.srv, make(chan string, 10)}
-		told := ""
-		sh, st := open(&webclient.Client{Fetch: srv}, "darwin", c.query, func(symbol, tf, title string) {
-			told = strings.Join([]string{symbol, tf, title}, " ")
-		}, func() {})
-		if told != c.told {
-			t.Errorf("%q: told %q", c.query, told)
+		title := ""
+		sh, st := open(&webclient.Client{Fetch: srv}, "darwin", c.query, func(s string) { title = s }, func() {})
+		if title != c.title {
+			t.Errorf("%q: the title is %q", c.query, title)
 		}
 		st.Save()
 		got := ""

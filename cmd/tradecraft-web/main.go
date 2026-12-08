@@ -52,15 +52,14 @@ func run() {
 	present := webclient.NewPresence(nil, nil)
 	client := &webclient.Client{Fetch: fetcher{id: id}, Dial: dial, Now: present.Now}
 	w := new(app.Window)
-	bar := &addressBar{window: js.Global()}
 	nav := js.Global().Get("navigator")
 	goos := webclient.PlatformOf(text(nav.Get("platform")), text(nav.Get("userAgent")))
 	// The program's own system is "js": text fields take the visitor's editing keys, ⌘Z on a Mac.
 	kit.SetPlatform(goos)
-	sh, st := open(client, goos, bar.query(), bar.show, w.Invalidate)
+	sh, st := open(client, goos, pageQuery(js.Global()), func(title string) { setTitle(js.Global(), title) }, w.Invalidate)
 	// Gio sets the title when its window opens: it is to set the one there is.
 	w.Option(app.Title(js.Global().Get("document").Get("title").String()))
-	started := sync.OnceFunc(bar.keepHistory())
+	started := sync.OnceFunc(keepHistory(js.Global()))
 
 	keepTheme(st)
 	watchPresence(present, st)
@@ -124,10 +123,10 @@ func watchInput(window, canvas js.Value, sh inputUser) {
 }
 
 // open asks the server for the state, which it waits for, and makes the shell on it. goos is the
-// visitor's system, query what the page's address asks for, onChart what is told of the chart on screen, and
-// wake the window's Invalidate. When the state didn't load, the shell shows the defaults, or the address's
+// visitor's system, query what the page's address asks for, onTitle what is told the page's title, and wake
+// the window's Invalidate. When the state didn't load, the shell shows the defaults, or the address's
 // chart, and says so, and the store saves nothing.
-func open(client *webclient.Client, goos, query string, onChart func(symbol, tf, title string), wake func()) (*shell.Shell, *remote.Store) {
+func open(client *webclient.Client, goos, query string, onTitle func(title string), wake func()) (*shell.Shell, *remote.Store) {
 	// The shell is made after the store, and a save can't fail before there is a shell to change the
 	// state. A message that came early all the same is kept for it.
 	var sh *shell.Shell
@@ -146,7 +145,7 @@ func open(client *webclient.Client, goos, query string, onChart func(symbol, tf,
 	cfg := shell.Config{
 		State: st, Data: client, Prefs: localPrefs{}, GOOS: goos,
 		Web: true, Now: time.Now, Wake: wake, OpenURL: openURL, DataDir: st.DataDir(),
-		Visible: pageVisible, OnChart: onChart,
+		Visible: pageVisible, OnTitle: onTitle,
 	}
 	cfg.Initial.Symbol, cfg.Initial.TF = webclient.ParseAddress(query)
 	sh = shell.New(cfg)

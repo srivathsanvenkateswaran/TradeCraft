@@ -2,56 +2,27 @@
 
 package main
 
-import (
-	"syscall/js"
+import "syscall/js"
 
-	"tradecraft/internal/webclient"
-)
+// The page's address opens its symbol and interval when the page loads (webclient.ParseAddress), and stays as
+// it is after that, whatever the chart shows, as on tradingview.com (measurements file, section 28).
 
-// addressBar is the page's address and title in the browser: the address opens the chart on screen, also
-// after a reload, and the title has its price. A change of the address adds nothing to the browser's
-// history, so Back leaves the page, as on tradingview.com (measurements file, section 28).
-type addressBar struct {
-	window js.Value
-	addr   string // of the chart on screen; "" before there is one
-}
+// pageQuery is what the page was opened with, "?symbol=…&interval=…" or "".
+func pageQuery(window js.Value) string { return text(window.Get("location").Get("search")) }
 
-// query is what the page was opened with, "?symbol=…&interval=…" or "".
-func (b *addressBar) query() string { return text(b.window.Get("location").Get("search")) }
+// setTitle sets the tab's title, as text: nothing of it becomes markup.
+func setTitle(window js.Value, title string) { window.Get("document").Set("title", title) }
 
-// show is the shell's OnChart. Both are set as text: nothing of them becomes markup.
-func (b *addressBar) show(symbol, tf, title string) {
-	b.window.Get("document").Set("title", title)
-	if addr := webclient.FormatAddress(symbol, tf); addr != b.addr {
-		b.addr = addr
-		b.put()
-	}
-}
-
-// put writes the address over the one there is.
-func (b *addressBar) put() {
-	if b.addr == "" {
-		return
-	}
-	defer func() { recover() }() // Safari refuses more than 100 changes in a short time
-	b.window.Get("history").Call("replaceState", nil, "", b.addr)
-}
-
-// keepHistory leaves the browser's history to the browser. Gio adds an entry to it when its window opens, and
-// goes back once more when Back has reached the entry before. With that entry there would be a Back in a tab
-// that has nowhere to go back to, and the entry left behind has the address that the page was opened with: a
-// Forward to it would open that chart again. So Gio's entry isn't made, and Gio doesn't hear of Back. Call it
-// before the window opens, and started once it has.
-func (b *addressBar) keepHistory() (started func()) {
-	history := b.window.Get("history")
+// keepHistory leaves the browser's history to the browser, so that Back leaves the page at once. Gio adds an
+// entry to it when its window opens, and goes back once more when Back has reached the entry before. With that
+// entry a tab that has nowhere to go back to would have a Back, and the page would be in the history twice. So
+// Gio's entry isn't made, and Gio doesn't hear of a Back within the page, which there is only after somebody
+// has added a # to the address. Call it before the window opens, and started once it has.
+func keepHistory(window js.Value) (started func()) {
+	history := window.Get("history")
 	none := js.FuncOf(func(js.Value, []js.Value) any { return nil })
 	history.Set("pushState", none) // on the object, in front of the browser's own
-	// Within the page the browser goes back only after somebody has added a # to its address. The entry
-	// there may have an older chart's address.
-	listenTo(b.window, "popstate", func(e js.Value) {
-		e.Call("stopImmediatePropagation")
-		b.put()
-	})
+	listenTo(window, "popstate", func(e js.Value) { e.Call("stopImmediatePropagation") })
 	return func() {
 		history.Delete("pushState")
 		none.Release()

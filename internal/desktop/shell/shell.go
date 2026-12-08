@@ -22,7 +22,7 @@
 // price in the watchlist is to be coloured. The bottom bar's clock asks for one at the next whole
 // second while the chart is live, and at the next whole minute otherwise. A probe for a symbol's first
 // bar (history.go) asks for one when it has its answer, once for a symbol. A page's title asks for one when
-// a new price has waited for its second to end (onchart.go).
+// a new price has waited for its second to end (title.go).
 package shell
 
 import (
@@ -67,11 +67,10 @@ type Config struct {
 	// state, as if it had been chosen, when the state has another. The interval may be spelled in any way
 	// that the change-interval box takes, tradingview.com's "240" and "D" among them.
 	Initial struct{ Symbol, TF string }
-	// OnChart is told the symbol and the interval of the chart on screen and a title for the page, by New and
-	// then in a frame whenever one of them has changed, for a new price at most once a second. While
-	// Visible is false the live feed's goroutine calls it with new prices. Calls never overlap, and it must
-	// not call the shell.
-	OnChart func(symbol, tf, title string)
+	// OnTitle is told a title for the page, with the chart's symbol and its price, by New and then in a frame
+	// whenever it has changed, for a new price at most once a second. While Visible is false the live feed's
+	// goroutine calls it with new prices. Calls never overlap, and it must not call the shell.
+	OnTitle func(title string)
 
 	quoteTicker newTicker // the watchlist's refresh of its quotes; time.NewTicker's when nil. Tests give a fake
 	noHistory   bool      // nothing is learned of a symbol's history (history.go): tests whose bars say nothing true of it
@@ -112,7 +111,7 @@ type Shell struct {
 	msgButton kit.Button
 
 	live liveChart // live.go
-	told toldChart // onchart.go
+	told toldTitle // title.go
 
 	prefs   *prefsKeeper
 	regions regions // of the last Layout
@@ -209,7 +208,7 @@ func New(cfg Config) *Shell {
 	if !s.synced {
 		s.sync() // the theme, and the first load
 	}
-	s.tellChart(cfg.Now())
+	s.tellTitle(cfg.Now())
 	return s
 }
 
@@ -250,7 +249,7 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	s.layoutDragCursor(gtx)
 	// What the frame changed (the legend's buttons, the state) starts its run now, not a frame later.
 	s.runStudies(gtx)
-	if due := s.tellChart(gtx.Now); !due.IsZero() {
+	if due := s.tellTitle(gtx.Now); !due.IsZero() {
 		gtx.Execute(op.InvalidateCmd{At: due})
 	}
 	return layout.Dimensions{Size: size}

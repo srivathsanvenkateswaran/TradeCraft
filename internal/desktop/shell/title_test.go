@@ -17,16 +17,16 @@ import (
 	"tradecraft/internal/state"
 )
 
-// told is the calls of a shell's OnChart, each as "symbol tf title".
+// told is the titles that a shell's OnTitle was told.
 type told struct {
 	mu    sync.Mutex
 	calls []string
 }
 
-func (o *told) on(symbol, tf, title string) {
+func (o *told) on(title string) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	o.calls = append(o.calls, symbol+" "+tf+" "+title)
+	o.calls = append(o.calls, title)
 }
 
 // take is the calls since the last take.
@@ -117,7 +117,7 @@ func TestABadInitialIntervalIsIgnored(t *testing.T) {
 	}
 }
 
-// pageShell is a shell with an OnChart and one live chart of BINANCE:BTCUSDT on 1h, and the chart's feed. Its
+// pageShell is a shell with an OnTitle and one live chart of BINANCE:BTCUSDT on 1h, and the chart's feed. Its
 // clock is the window's. visible is its Config.Visible.
 func pageShell(t *testing.T) (ts *testShell, feed *fakeFeed, o *told, visible *atomic.Bool) {
 	t.Helper()
@@ -125,7 +125,7 @@ func pageShell(t *testing.T) (ts *testShell, feed *fakeFeed, o *told, visible *a
 	o, visible = &told{}, new(atomic.Bool)
 	visible.Store(true)
 	ts = openTestShellWith(t, `{"panes":[{"symbol":"`+liveSymbol+`","tf":"1h"}]}`, &memPrefs{}, image.Pt(1280, 800), 1, func(_ *fakeData, cfg *Config) {
-		cfg.Web, cfg.OnChart, cfg.Visible = true, o.on, visible.Load
+		cfg.Web, cfg.OnTitle, cfg.Visible = true, o.on, visible.Load
 		cfg.quoteTicker = newFakeTicker().make
 		cfg.Now = func() time.Time {
 			if ts == nil || ts.w == nil {
@@ -148,11 +148,11 @@ func hold(ts *testShell, tf string) chan struct{} {
 	return gate
 }
 
-func TestOnChartFollowsTheChart(t *testing.T) {
+func TestTheTitleFollowsTheChart(t *testing.T) {
 	ts, feed, o, _ := pageShell(t)
 	bar := lastBar(ts)
 	// New tells of the symbol, and the first price doesn't wait.
-	if got := o.take(); !slices.Equal(got, []string{"BINANCE:BTCUSDT 1h BTCUSDT", "BINANCE:BTCUSDT 1h " + titleOf(liveSymbol, bar.Close, math.NaN())}) {
+	if got := o.take(); !slices.Equal(got, []string{"BTCUSDT", titleOf(liveSymbol, bar.Close, math.NaN())}) {
 		t.Errorf("New and the load told %q", got)
 	}
 	ts.w.Advance(titleEvery)
@@ -166,11 +166,11 @@ func TestOnChartFollowsTheChart(t *testing.T) {
 		ts.w.Frame()
 		ts.w.Advance(50 * time.Millisecond)
 	}
-	if got := o.take(); !slices.Equal(got, []string{"BINANCE:BTCUSDT 1h " + titleOf(liveSymbol, bar.Close+1, math.NaN())}) {
+	if got := o.take(); !slices.Equal(got, []string{titleOf(liveSymbol, bar.Close+1, math.NaN())}) {
 		t.Errorf("ten prices told %q", got)
 	}
 	ts.w.Advance(titleEvery)
-	if got := o.take(); !slices.Equal(got, []string{"BINANCE:BTCUSDT 1h " + titleOf(liveSymbol, bar.Close+10, math.NaN())}) {
+	if got := o.take(); !slices.Equal(got, []string{titleOf(liveSymbol, bar.Close+10, math.NaN())}) {
 		t.Errorf("the end of the second told %q", got)
 	}
 	// Another symbol is told once, right away and without the old one's price, however little time has
@@ -178,34 +178,34 @@ func TestOnChartFollowsTheChart(t *testing.T) {
 	gate := hold(ts, "1h")
 	ts.setSymbol("US:KO")
 	ts.w.Frame()
-	if got := o.take(); !slices.Equal(got, []string{"US:KO 1h KO"}) {
+	if got := o.take(); !slices.Equal(got, []string{"KO"}) {
 		t.Errorf("another symbol told %q", got)
 	}
 	close(gate)
 	waitForLoad(t, ts.Shell, ts.w, ts.data)
-	if got := o.take(); len(got) != 1 || !strings.HasPrefix(got[0], "US:KO 1h KO ") {
+	if got := o.take(); len(got) != 1 || !strings.HasPrefix(got[0], "KO ") {
 		t.Errorf("its bars told %q", got)
 	}
-	// Another interval keeps the price.
+	// Another interval keeps the price, and the title.
 	ts.setTf("4h")
 	ts.w.Frame()
-	if got := o.take(); len(got) != 1 || !strings.HasPrefix(got[0], "US:KO 4h KO 1") {
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	if got := o.take(); len(got) != 0 {
 		t.Errorf("another interval told %q", got)
 	}
-	waitForLoad(t, ts.Shell, ts.w, ts.data)
 	// A change made elsewhere is told as well.
 	defer close(hold(ts, "1D"))
 	if err := ts.store.Patch("http", map[string]json.RawMessage{"panes": json.RawMessage(`[{"symbol":"US:AAPL","tf":"1D"}]`)}); err != nil {
 		t.Fatal(err)
 	}
 	ts.w.Frame()
-	if got := o.take(); !slices.Equal(got, []string{"US:AAPL 1D AAPL"}) {
+	if got := o.take(); !slices.Equal(got, []string{"AAPL"}) {
 		t.Errorf("a change from elsewhere told %q", got)
 	}
 }
 
 // A symbol that the data resolves to another id is told as that, and one without bars has no price.
-func TestOnChartWithASymbolThatResolvesOrDoesnt(t *testing.T) {
+func TestTheTitleOfASymbolThatResolvesOrDoesnt(t *testing.T) {
 	ts, _, o, _ := pageShell(t)
 	o.take()
 	ts.data.mu.Lock()
@@ -215,7 +215,7 @@ func TestOnChartWithASymbolThatResolvesOrDoesnt(t *testing.T) {
 	ts.w.Frame()
 	waitForLoad(t, ts.Shell, ts.w, ts.data)
 	ts.w.Advance(2 * titleEvery)
-	if got := o.take(); len(got) == 0 || !strings.HasPrefix(got[len(got)-1], "US:AAPL 1h AAPL 1") {
+	if got := o.take(); len(got) == 0 || !strings.HasPrefix(got[len(got)-1], "AAPL 1") {
 		t.Errorf("a symbol that resolves told %q", got)
 	}
 	ts.data.mu.Lock()
@@ -225,7 +225,7 @@ func TestOnChartWithASymbolThatResolvesOrDoesnt(t *testing.T) {
 	ts.w.Frame()
 	waitForLoad(t, ts.Shell, ts.w, ts.data)
 	ts.w.Advance(2 * titleEvery)
-	if got := o.take(); !slices.Equal(got, []string{"NOPE:XYZ 1h XYZ"}) {
+	if got := o.take(); !slices.Equal(got, []string{"XYZ"}) {
 		t.Errorf("a symbol that doesn't resolve told %q", got)
 	}
 }
@@ -271,7 +271,7 @@ func TestTheTitleAfterTheClose(t *testing.T) {
 	ts.setQuotes(map[string]Quote{liveSymbol: {Price: bar.Close * 0.99, ChangePct: -1}})
 	ts.w.Advance(2 * titleEvery)
 	ts.w.Frame()
-	want := "BINANCE:BTCUSDT 1h " + titleOf(liveSymbol, bar.Close*0.99, bar.Close)
+	want := titleOf(liveSymbol, bar.Close*0.99, bar.Close)
 	if got := o.take(); len(got) == 0 || got[len(got)-1] != want || !strings.HasSuffix(want, " ▼ −1% TradeCraft") {
 		t.Errorf("told %q, want %q", got, want)
 	}
@@ -291,7 +291,7 @@ func TestTheTitleAfterTheClose(t *testing.T) {
 }
 
 // The day's change in the title is the quote's of the chart's symbol, which is asked for also when it is in
-// no list and when the panel is closed. Without an OnChart it isn't.
+// no list and when the panel is closed. Without an OnTitle it isn't.
 func TestTheTitlesQuote(t *testing.T) {
 	for _, page := range []bool{true, false} {
 		o, ft := &told{}, newFakeTicker()
@@ -302,7 +302,7 @@ func TestTheTitlesQuote(t *testing.T) {
 				return map[string]Quote{"US:XOM": {Price: f.bars[len(f.bars)-1].Close, ChangePct: -1.5}, "US:KO": {Price: 1}}, nil
 			}
 			if page {
-				cfg.OnChart = o.on
+				cfg.OnTitle = o.on
 			}
 		})
 		waitForLoad(t, ts.Shell, ts.w, ts.data)

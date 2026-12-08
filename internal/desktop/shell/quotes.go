@@ -402,7 +402,7 @@ func (s *Shell) applyQuotes(now time.Time, quotes map[string]*wlQuote) {
 func (s *Shell) watchQuotes(now time.Time, open bool) {
 	wl := &s.watchlist
 	wl.now = now
-	if !open && s.cfg.OnChart == nil {
+	if !open && s.cfg.OnTitle == nil {
 		wl.feed.stop()
 		return
 	}

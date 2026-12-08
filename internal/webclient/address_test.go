@@ -28,20 +28,3 @@ func TestParseAddress(t *testing.T) {
 		}
 	}
 }
-
-func TestFormatAddressRoundTrips(t *testing.T) {
-	if got, want := FormatAddress("BINANCE:BTCUSDT", "4h"), "/app?symbol=BINANCE%3ABTCUSDT&interval=4h"; got != want {
-		t.Errorf("%s, want %s", got, want)
-	}
-	for _, sym := range []string{"BINANCE:BTCUSDT", "US:AAPL", "SPREAD:BINANCE:BTCUSDT / BINANCE:ETHUSDT",
-		"SPREAD:US:A + US:B", "YAHOO:^FTSE", "YAHOO:GC=F", "CME:NQ1!", "US:BRK.B", `A&interval=1m#"<b>`} {
-		addr := FormatAddress(sym, "1D")
-		path, query, _ := strings.Cut(addr, "?")
-		if s, tf := ParseAddress(query); s != sym || tf != "1D" || path != "/app" {
-			t.Errorf("%s: %s %q %q", addr, path, s, tf)
-		}
-		if strings.ContainsAny(addr, " #\"<>") {
-			t.Errorf("%s isn't an address", addr)
-		}
-	}
-}

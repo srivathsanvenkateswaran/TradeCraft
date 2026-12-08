@@ -13,8 +13,8 @@ import (
 	"tradecraft/internal/state"
 )
 
-// What a page's address asks for, and what the page is told for its address and its title (measurements
-// file, section 28). The desktop app has no Initial and no OnChart, and nothing here runs for it.
+// What a page's address asks for, and what the page is told for its title (measurements file, section 28). The
+// desktop app has no Initial and no OnTitle, and nothing here runs for it.
 
 // titleEvery is how often the title changes with the price, at most. On tradingview.com it did every 0.4
 // to 2 s.
@@ -55,11 +55,11 @@ func (s *Shell) openInitial() {
 	})
 }
 
-// toldChart is what Config.OnChart was told last. The frames use it, and the live feed's goroutine while the
+// toldTitle is what Config.OnTitle was told last. The frames use it, and the live feed's goroutine while the
 // window can't be seen.
-type toldChart struct {
-	mu         sync.Mutex
-	symbol, tf string
+type toldTitle struct {
+	mu     sync.Mutex
+	symbol string
 	// last is the price in the title and before the one that the day's change counts from; NaN for none.
 	last, before float64
 	title        string
@@ -68,15 +68,14 @@ type toldChart struct {
 	fed float64
 }
 
-// tellChart tells OnChart of the chart on screen when its symbol, its interval or its title isn't what it was
-// told last. A title in which only the numbers changed waits until titleEvery has passed since the last
+// tellTitle tells OnTitle the title of the chart on screen when it isn't what it was told last. A title in which only the numbers changed waits until titleEvery has passed since the last
 // call: due is then when the window should have a frame for it, and zero otherwise.
 //
 // The price is the watchlist's for the symbol, the latest of its quotes and the chart's feed, once the chart
 // has bars. Only without one is it the last bar's close: after a market's close a quote goes on, with a change
 // that counts from that close, and the two together would say that nothing has changed.
-func (s *Shell) tellChart(now time.Time) (due time.Time) {
-	if s.cfg.OnChart == nil {
+func (s *Shell) tellTitle(now time.Time) (due time.Time) {
+	if s.cfg.OnTitle == nil {
 		return time.Time{}
 	}
 	last, before, fed := math.NaN(), math.NaN(), math.NaN()
@@ -94,7 +93,7 @@ func (s *Shell) tellChart(now time.Time) (due time.Time) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.fed = fed
-	return t.tell(s.cfg.OnChart, now, s.shown.Symbol, s.shown.TF, last, before)
+	return t.tell(s.cfg.OnTitle, now, s.shown.Symbol, last, before)
 }
 
 // tellHidden keeps the title current in a window that can't be seen, which draws no frames: last is the price
@@ -102,20 +101,20 @@ func (s *Shell) tellChart(now time.Time) (due time.Time) {
 // before again. A price that comes within a second of the last is dropped: the next one is later.
 // tradingview.com's title goes on in a hidden tab too.
 func (s *Shell) tellHidden(symbol string, last float64) {
-	if s.cfg.OnChart == nil || s.cfg.Visible == nil || s.cfg.Visible() || math.IsNaN(last) || math.IsInf(last, 0) {
+	if s.cfg.OnTitle == nil || s.cfg.Visible == nil || s.cfg.Visible() || math.IsNaN(last) || math.IsInf(last, 0) {
 		return
 	}
 	t := &s.told
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.symbol == symbol && last != t.fed && t.tell(s.cfg.OnChart, s.cfg.Now(), symbol, t.tf, last, t.before).IsZero() {
+	if t.symbol == symbol && last != t.fed && t.tell(s.cfg.OnTitle, s.cfg.Now(), symbol, last, t.before).IsZero() {
 		t.fed = last
 	}
 }
 
-// tell is tellChart with what the chart has. The caller holds mu.
-func (t *toldChart) tell(on func(symbol, tf, title string), now time.Time, symbol, tf string, last, before float64) (due time.Time) {
-	if symbol == t.symbol && tf == t.tf {
+// tell is tellTitle with what the chart has. The caller holds mu.
+func (t *toldTitle) tell(on func(title string), now time.Time, symbol string, last, before float64) (due time.Time) {
+	if symbol == t.symbol {
 		if sameNumber(last, t.last) && sameNumber(before, t.before) {
 			return time.Time{}
 		}
@@ -124,13 +123,13 @@ func (t *toldChart) tell(on func(symbol, tf, title string), now time.Time, symbo
 		}
 	}
 	title := titleOf(symbol, last, before)
-	same := symbol == t.symbol && tf == t.tf && title == t.title
-	t.symbol, t.tf, t.last, t.before, t.title = symbol, tf, last, before, title
+	same := title == t.title
+	t.symbol, t.last, t.before, t.title = symbol, last, before, title
 	if same {
 		return time.Time{}
 	}
 	t.at = now
-	on(symbol, tf, title)
+	on(title)
 	return time.Time{}
 }
 
@@ -159,9 +158,9 @@ func titleOf(symbol string, last, before float64) string {
 }
 
 // withChart is syms and the chart's symbol, whose quote has the day's change for the title. Without an
-// OnChart it is syms.
+// OnTitle it is syms.
 func (s *Shell) withChart(syms []string) []string {
-	if s.cfg.OnChart == nil || slices.Contains(syms, s.shown.Symbol) {
+	if s.cfg.OnTitle == nil || slices.Contains(syms, s.shown.Symbol) {
 		return syms
 	}
 	return append(slices.Clip(syms), s.shown.Symbol)
