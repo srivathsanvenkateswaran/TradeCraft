@@ -29,18 +29,59 @@ func (c *Chart) fillRects(ops *op.Ops, rs []rect, col color.NRGBA) {
 	}
 	var p clip.Path
 	p.Begin(ops)
-	for _, r := range rs {
-		if r.x1 <= r.x0 || r.y1 <= r.y0 {
-			continue
-		}
-		p.MoveTo(f32.Pt(float32(r.x0), float32(r.y0)))
-		p.LineTo(f32.Pt(float32(r.x1), float32(r.y0)))
-		p.LineTo(f32.Pt(float32(r.x1), float32(r.y1)))
-		p.LineTo(f32.Pt(float32(r.x0), float32(r.y1)))
-		p.Close()
+	for len(rs) > 0 {
+		n := addColumns(&p, rs)
+		rs = rs[n:]
 	}
 	paint.FillShape(ops, col, clip.Outline{Path: p.End()}.Op())
 }
+
+// addColumns adds the first rectangles of rs to p as one contour, and is how many those are. Columns side by
+// side that stand on the same row, or hang from it, have one outline around them, with 2 sides for each
+// column where a rectangle has 4. A histogram is mostly such columns. Any other rectangle is a contour of its
+// own. The pixels are the same: every side is on the edge of a pixel.
+func addColumns(p *clip.Path, rs []rect) int {
+	a := rs[0]
+	if a.x1 <= a.x0 || a.y1 <= a.y0 {
+		return 1
+	}
+	stands, hangs := 1, 1 // how many stand on a's lowest row, and hang from its highest
+	for stands < len(rs) && rs[stands].y1 == a.y1 && rs[stands].follows(rs[stands-1]) {
+		stands++
+	}
+	for hangs < len(rs) && rs[hangs].y0 == a.y0 && rs[hangs].follows(rs[hangs-1]) {
+		hangs++
+	}
+	pt := func(x, y int) f32.Point { return f32.Pt(float32(x), float32(y)) }
+	n := max(stands, hangs)
+	end := rs[n-1].x1
+	if stands >= hangs {
+		p.MoveTo(pt(a.x0, a.y1))
+		for i, r := range rs[:n] {
+			p.LineTo(pt(r.x0, r.y0))
+			if i == n-1 || rs[i+1].y0 != r.y0 {
+				p.LineTo(pt(r.x1, r.y0))
+			}
+		}
+		p.LineTo(pt(end, a.y1))
+	} else {
+		// From right to left, so that the contour goes round the same way.
+		p.MoveTo(pt(end, a.y0))
+		for i := n - 1; i >= 0; i-- {
+			r := rs[i]
+			p.LineTo(pt(r.x1, r.y1))
+			if i == 0 || rs[i-1].y1 != r.y1 {
+				p.LineTo(pt(r.x0, r.y1))
+			}
+		}
+		p.LineTo(pt(a.x0, a.y0))
+	}
+	p.Close()
+	return n
+}
+
+// follows is whether r isn't empty and starts in the column where q ends.
+func (r rect) follows(q rect) bool { return r.x0 == q.x1 && r.x0 < r.x1 && r.y0 < r.y1 }
 
 // fillEach paints rectangles in one colour, one clip.Rect each.
 func fillEach(ops *op.Ops, rs []rect, col color.NRGBA) {

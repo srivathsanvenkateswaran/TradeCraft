@@ -10,6 +10,7 @@ import (
 	"image/draw"
 	"maps"
 	"math"
+	"math/rand/v2"
 	"slices"
 	"strings"
 	"testing"
@@ -298,6 +299,62 @@ func TestGolden(t *testing.T) {
 					img = renderInPane
 				}
 				goldentest.CheckDrawn(t, goldenDir, gc.Name, way.name, img(t, c, goldenSize, gc.Scale))
+			})
+		}
+	}
+}
+
+// A path of rectangles has the pixels of the rectangles one by one, opaque and translucent: columns that stand
+// on a row or hang from it, side by side or not, and rectangles anywhere.
+func TestRectsAsAPathHaveTheSamePixels(t *testing.T) {
+	size := image.Pt(600, 400)
+	rnd := rand.New(rand.NewPCG(1, 2))
+	columns := func(below bool) (rs []rect) { // of one colour of a histogram: some are another colour's
+		for x := 3; x < 590; {
+			w := 1 + rnd.IntN(4)
+			h := []int{1, 40 + rnd.IntN(4), rnd.IntN(190)}[rnd.IntN(3)]
+			r := rect{x, 200 - h, x + w, 202}
+			if below {
+				r = rect{x, 200, x + w, 202 + h}
+			}
+			if rnd.IntN(3) > 0 {
+				rs = append(rs, r)
+			}
+			if x += w; rnd.IntN(4) == 0 {
+				x += rnd.IntN(3)
+			}
+		}
+		return rs
+	}
+	var mixed, apart []rect
+	for _, r := range columns(false) {
+		if mixed = append(mixed, r); rnd.IntN(2) == 0 { // the next one hangs, as a histogram's that crosses 0
+			mixed[len(mixed)-1] = rect{r.x0, 200, r.x1, 402 - r.y0}
+		}
+	}
+	for x := 1; x < 590; x += 1 + rnd.IntN(3) {
+		y := rnd.IntN(380)
+		apart = append(apart, rect{x, y, x + 1, y + rnd.IntN(400-y)}) // some have no height
+	}
+	for _, tc := range []struct {
+		name string
+		rs   []rect
+	}{{"standing", columns(false)}, {"hanging", columns(true)}, {"both", mixed}, {"apart", apart}} {
+		for _, col := range []color.NRGBA{Dark.Up, {76, 250, 234, 23}} {
+			t.Run(fmt.Sprint(tc.name, " ", col.A), func(t *testing.T) {
+				var imgs [2]*image.RGBA
+				for i, batch := range []bool{false, true} {
+					c := New(shaper, Dark)
+					c.BatchPaths = batch
+					var ops op.Ops
+					paint.FillShape(&ops, Dark.Bg, clip.Rect{Max: size}.Op())
+					c.fillRects(&ops, tc.rs, col)
+					imgs[i] = goldentest.Render(t, &ops, size)
+				}
+				// On black a stencil that isn't quite 0 can be 1 of 255 in a few pixels.
+				if n, _ := goldentest.Diff(imgs[0], imgs[1], 1); n > 0 {
+					t.Errorf("%d pixels differ", n)
+				}
 			})
 		}
 	}
