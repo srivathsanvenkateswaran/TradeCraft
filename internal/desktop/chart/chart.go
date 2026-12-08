@@ -67,6 +67,10 @@ type Chart struct {
 	// NoVertGrid and NoHorzGrid leave out the grid's vertical lines, at the time axis' labels, and its
 	// horizontal ones, at the prices'.
 	NoVertGrid, NoHorzGrid bool
+	// LegendVolume ends the legend's line of prices with the bar's volume, "Vol 6.97 K", as
+	// tradingview.com's Settings › Status line › Volume does. The volume's bars and its own legend row
+	// don't depend on it.
+	LegendVolume bool
 	// VolumeHidden keeps the volume's legend row while ShowVolume is off, greyed and with Show, as
 	// TradingView keeps a hidden volume's. Without it a volume that isn't shown has no row: it was removed.
 	VolumeHidden bool
@@ -185,7 +189,8 @@ var DefaultMargins = Margins{Top: 0.10, Bottom: 0.08}
 // MaxMargin is the most that Settings takes for either margin on tradingview.com.
 const MaxMargin = 0.5
 
-// margins is Margins within what leaves room for prices: each from 0 to MaxMargin.
+// margins is Margins with each from 0 to MaxMargin. Both at 50% leave the prices no height: they are one
+// line in the plot's middle, as on tradingview.com and in Lightweight Charts with the same margins.
 func (c *Chart) margins() Margins {
 	in := func(v float64) float64 {
 		if !(v > 0) { // also NaN
@@ -193,11 +198,7 @@ func (c *Chart) margins() Margins {
 		}
 		return min(v, MaxMargin)
 	}
-	m := Margins{Top: in(c.Margins.Top), Bottom: in(c.Margins.Bottom)}
-	if m.Top+m.Bottom > 0.9 { // both at their most would leave nothing
-		m.Top, m.Bottom = 0.45, 0.45
-	}
-	return m
+	return Margins{Top: in(c.Margins.Top), Bottom: in(c.Margins.Bottom)}
 }
 
 // New makes a chart that draws text with shaper.

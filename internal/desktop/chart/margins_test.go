@@ -106,3 +106,36 @@ func TestGridLinesCanBeHidden(t *testing.T) {
 		t.Errorf("without either: %d horizontal and %d vertical", h2, v2)
 	}
 }
+
+// Both margins at their most, 50% each, are taken as tradingview.com takes them: the prices are one line
+// in the plot's middle, and the chart still draws.
+func TestBothMarginsAtTheirMost(t *testing.T) {
+	c := testChart()
+	c.ShowVolume = false
+	c.Margins = Margins{Top: 0.5, Bottom: 0.5}
+	if got := c.margins(); got != (Margins{Top: 0.5, Bottom: 0.5}) {
+		t.Fatalf("the margins in use are %+v, want 50%% and 50%%", got)
+	}
+	var r input.Router
+	var ops op.Ops
+	layoutFrame(c, &r, &ops)
+	f := computed(t, c)
+	lo, hi := math.Inf(1), math.Inf(-1)
+	for i := f.lo; i <= f.hi; i++ {
+		l, h := c.disp.span(i)
+		lo, hi = math.Min(lo, l), math.Max(hi, h)
+	}
+	yl, yh := f.ps.Y(lo), f.ps.Y(hi)
+	if math.IsNaN(yl) || math.IsNaN(yh) || math.Abs(yl-yh) > 1 || math.Abs(yl-f.plotH/2) > 2 {
+		t.Errorf("the lowest price is at y %v and the highest at %v, want both in the middle of %v", yl, yh, f.plotH)
+	}
+	if len(f.ticks) > 50 {
+		t.Errorf("%d price labels", len(f.ticks))
+	}
+	// The scale can still be dragged without the range becoming something that is no number.
+	c.SetAutoScale(false)
+	layoutFrame(c, &r, &ops)
+	if s := c.stretched(f.ps.Range(), 2); math.IsNaN(s.Min) || math.IsNaN(s.Max) {
+		t.Errorf("a stretched range is %+v", s)
+	}
+}

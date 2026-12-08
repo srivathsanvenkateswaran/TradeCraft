@@ -120,7 +120,7 @@ func (c *Chart) legendMain(gtx layout.Context, f *frame, rows []legendRow) int {
 	title := c.partPiece(gtx, &rows[0].parts[0])
 	textX := x0 + f.px(legendPad)
 	titleEnd := textX + title.size.X + f.px(legendTitlePad)
-	var buf [10]piece
+	var buf [12]piece
 	values := buf[:0]
 	width := 0
 	if len(rows) > 1 {
@@ -254,6 +254,9 @@ func legendBar(f *frame) int {
 	return f.last
 }
 
+// legendVolGap is between "Vol" and the volume in the line of prices (LegendVolume), in dp.
+const legendVolGap unit.Dp = 4
+
 // legendRows is what the legend says of display bar i of f besides the indicators: the title, the prices
 // with the change, and the volume's name and value, which are drawn as an indicator's row is (legendRow). The
 // change is from the previous bar that has a price. The types that only draw the close show no other
@@ -287,7 +290,7 @@ func (c *Chart) legendRows(f *frame, i int) []legendRow {
 	if finite(bar.Close) {
 		col = c.barColor(f, i)
 	}
-	var row [9]legendPart
+	var row [11]legendPart
 	prices := row[:0]
 	switch c.disp.typ {
 	case Line, LineMarkers, StepLine, Area, Baseline, Columns:
@@ -305,6 +308,12 @@ func (c *Chart) legendRows(f *frame, i int) []legendRow {
 			part.perBar = true
 			prices = append(prices, part)
 		}
+	}
+	if c.LegendVolume && !c.disp.typ.PriceOnly() {
+		prices[len(prices)-1].gapAfter = legendValueStep
+		// A word and not a letter: a space's width before the number, 4 dp (P; TradingView writes "Vol 6.97 K",
+		// and the gap wasn't measured).
+		prices = append(prices, small("Vol", th.Legend, legendVolGap), value(bar.Volume, scale.FormatVolume, col, 0))
 	}
 	add(prices...)
 
@@ -367,6 +376,7 @@ type legendKey struct {
 	typ       Type
 	volume    bool
 	volumeOff bool
+	inPrices  bool // LegendVolume
 	loading   bool
 	collapsed bool
 	bar       int
@@ -388,7 +398,7 @@ func (c *Chart) legend(gtx layout.Context, f *frame) {
 	key := legendKey{
 		data: c.dataVer, size: f.size, plot: f.plot, panes: len(f.panes),
 		ratio: gtx.Metric.PxPerDp, ratioSp: gtx.Metric.PxPerSp, locale: gtx.Locale,
-		theme: c.Theme, typ: c.disp.typ, volume: c.ShowVolume, volumeOff: c.VolumeHidden, loading: c.Loading, collapsed: c.LegendCollapsed,
+		theme: c.Theme, typ: c.disp.typ, volume: c.ShowVolume, volumeOff: c.VolumeHidden, inPrices: c.LegendVolume, loading: c.Loading, collapsed: c.LegendCollapsed,
 		bar: bar, barCol: c.barColor(f, bar), hover: l.hover, press: l.press,
 	}
 	// The rows can move under a pointer that doesn't: when one is removed, or grows. Then what the pointer

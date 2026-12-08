@@ -68,7 +68,10 @@ type Look struct {
 	// "marginTop" and "marginBottom": how much of a pane's height stays free above and under the prices,
 	// in percent.
 	MarginTop, MarginBottom *int
-	Extra                   map[string]json.RawMessage
+	// "legendVolume": the legend's line of prices ends with the bar's volume, as with TradingView's
+	// Settings › Status line › Volume.
+	LegendVolume *bool
+	Extra        map[string]json.RawMessage
 }
 
 // Drawing is one drawing on a symbol's price chart.
@@ -147,6 +150,7 @@ func (l *Look) fields() ([]field, *map[string]json.RawMessage) {
 		optional("grid", &l.Grid, stringCodec),
 		optional("marginTop", &l.MarginTop, intCodec),
 		optional("marginBottom", &l.MarginBottom, intCodec),
+		optional("legendVolume", &l.LegendVolume, boolCodec),
 	}, &l.Extra
 }
 
@@ -256,7 +260,8 @@ func (l *Look) clone() *Look {
 		return nil
 	}
 	return &Look{Grid: clonePtr(l.Grid), MarginTop: clonePtr(l.MarginTop), MarginBottom: clonePtr(l.MarginBottom),
-		Extra: cloneExtra(l.Extra)}
+		LegendVolume: clonePtr(l.LegendVolume),
+		Extra:        cloneExtra(l.Extra)}
 }
 
 func (d Drawing) clone() Drawing {

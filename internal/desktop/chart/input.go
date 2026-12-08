@@ -325,6 +325,9 @@ const (
 // length. The larger margin can be at either end.
 func (c *Chart) plotReach() float64 {
 	m := c.margins()
+	if m.Top+m.Bottom >= 1 { // no height for the range: it can't be made longer
+		return math.Inf(1)
+	}
 	return 1 + 2*max(m.Top, m.Bottom)/(1-m.Top-m.Bottom)
 }
 
