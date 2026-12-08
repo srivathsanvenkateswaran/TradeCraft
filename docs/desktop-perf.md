@@ -210,13 +210,13 @@ BINANCE:BTCUSDT 1D from the network: the app itself on a temp `-home` with `-por
 
 | Run | Limit | Measured |
 | --- | --- | --- |
-| Idle for 10 s, the side panel on the watchlist, EMA 21 and RSI on the chart | at most 1 frame (the clock's minute), under 1 ms of CPU | |
-| The same, footprint 20 s and 29 s after the chart was drawn | 150 MB | |
-| Panning candles, 1,280 bars in view, no indicators | build p99 1.5 ms, frame p99 8 ms, 59 fps or more, peak 250 MB | |
-| Panning candles, 1,280 bars in view, EMA 21, an RSI pane and a MACD pane | build p99 3.0 ms, frame p99 8 ms, peak 250 MB | |
-| Panning fully zoomed out, no indicators | peak 300 MB | |
-| Idle for 10 s on BINANCE:BTCUSDT 1D, live, no indicators, the side panel closed: frames, CPU, footprint at 20 s and 29 s | none, recorded | |
-| 1a's bare window, the same | none, recorded | |
+| Idle for 10 s, the side panel on the watchlist, EMA 21 and RSI on the chart | at most 1 frame (the clock's minute), under 1 ms of CPU | 0 frames, 0.71 ms |
+| The same, footprint 20 s and 29 s after the chart was drawn | 150 MB | 83 MB and 83 MB |
+| Panning candles, 1,280 bars in view, no indicators | build p99 1.5 ms, frame p99 8 ms, 59 fps or more, peak 250 MB | build 0.98 ms, frame 5.30 ms, 60.0 fps, peak 209 MB |
+| Panning candles, 1,280 bars in view, EMA 21, an RSI pane and a MACD pane | build p99 3.0 ms, frame p99 8 ms, peak 250 MB | build 1.71 ms, frame 7.26 ms, 60.0 fps, peak 243 MB |
+| Panning fully zoomed out, no indicators | peak 300 MB | 211 MB (build 1.07 ms, frame 5.89 ms, 60.0 fps) |
+| Idle for 10 s on BINANCE:BTCUSDT 1D, live, no indicators, the side panel closed: frames, CPU, footprint at 20 s and 29 s | none, recorded | 15 frames, 154.60 ms, 188 MB and 188 MB |
+| 1a's bare window, the same | none, recorded | 10 frames, 92.23 ms, 150 MB and 150 MB |
 
 The fixture's last bar has closed, so its idle run has the bottom bar's clock at most, one frame a minute. On
 a live symbol the last bar is open, and the countdown to its close asks for a frame a second; the live runs
@@ -225,9 +225,27 @@ the numbers. PR 3's review measured 172 to 192 MB and 20 to 30 ms of CPU in 10 s
 the bare window alike.
 
 `cmd/tradecraft-desktop/perf.sh shell` makes the six runs and prints the table's numbers. Build, frame, fps and
-footprint are measured as for 1a above, and build is the whole window's layout. The app's window doesn't set
-the garbage collector to half of what is in use, nor give memory back after a load, as 1a's bare window does
-(`debug.SetGCPercent(50)` and `leavesGarbage` in `bare.go`).
+footprint are measured as for 1a above, and build is the whole window's layout. The numbers are one run at
+commit 8e38ec9 on an Apple M4 with macOS 26.6.2, at a load average of 2 to 3 from other apps.
+
+The indicator pan is the run nearest its limits. In five more runs at a load of 3 to 4 its frame p99 was 7.22
+to 7.46 ms and its peak 226 to 244 MB; at a load of 5 to 7 the p99 went to 8.4 ms and once to 11 ms, with a
+median of 6.6 ms throughout. Three things brought it there from a 277 MB peak and a 7.84 ms p99:
+
+- The price axis's labels of the last values and the countdown are painted glyph by glyph from kept paths
+  (`axisValue`). Each was a new text in every frame of a pan, and Gio builds a new path for a text it hasn't
+  drawn: 386 to 461 KB of garbage a frame, now 27 to 36 KB.
+- An indicator's line has up to 8 straight pieces in one polygon where they are within 4 dp of each other
+  (`strokePieces`), a third fewer sides. Gio encodes every side of a path again in each frame that moves the
+  chart, 128 bytes a side: 5 MB a frame for the five lines before.
+- The app's window lets Go's garbage grow to 35% of what is in use (`collectSooner`) and gives memory back
+  after a load and after a large zoom out (`garbage` in `garbage.go`). 1a's bare window has 50% and
+  `leavesGarbage` in `bare.go`.
+
+The live window's 15 frames are the 10 of the countdown, which the bottom bar's clock shares, and one for each
+of the 5 bars that Binance's socket sent in the 10 seconds, each with another close or volume. A bar that
+repeats the last one asks for no frame. Both windows use 9 to 10 ms of CPU a frame, so the app's 62 ms more
+are its 5 more frames.
 
 In CI the `perf` job runs `TestShellOpBuildBudget` (`internal/desktop/shell/perf_test.go`) with
 `TRADECRAFT_PERF_BUDGET=ci`: the shell's layout in a 1280 × 832 dp window at 2× while the chart pans over
