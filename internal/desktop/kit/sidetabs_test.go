@@ -21,6 +21,7 @@ func TestSideTabs(t *testing.T) {
 		th := NewTheme(theme.Dark, shaper)
 		tabs := &SideTabs{Labels: []string{"Symbol", "Status line", "Canvas"}, Icons: []*icons.Icon{icons.TypeCandles, icons.Watchlist, icons.Settings}}
 		changes := 0
+		after := &Button{Label: "After"}
 		var size image.Point
 		w := kittest.New(t, image.Pt(300, 200).Mul(scale), float32(scale), func(gtx layout.Context) {
 			if tabs.Changed(gtx) {
@@ -29,6 +30,9 @@ func TestSideTabs(t *testing.T) {
 			gtx.Constraints = layout.Constraints{Max: image.Pt(206*scale, 200*scale)}
 			defer op.Offset(image.Pt(20, 8).Mul(scale)).Push(gtx.Ops).Pop()
 			size = tabs.Layout(gtx, th).Size
+			defer op.Offset(image.Pt(0, 150*scale)).Push(gtx.Ops).Pop()
+			gtx.Constraints.Min = image.Point{}
+			after.Layout(gtx, th)
 		})
 		if size != image.Pt(206, 120).Mul(scale) {
 			t.Errorf("at %d× the tabs are %v, want 206 × 120 dp", scale, size)
@@ -57,12 +61,30 @@ func TestSideTabs(t *testing.T) {
 		if tabs.Selected != 1 || changes != 1 {
 			t.Errorf("at %d×, after a click on the selected row: selected %d, %d changes", scale, tabs.Selected, changes)
 		}
-		w.Press(key.NameTab, 0) // the first row
+		// The column is one stop for Tab, as tradingview.com's: the arrows move a ring through the rows
+		// without selecting, and Enter or Space selects the row with the ring.
 		w.Press(key.NameTab, 0)
-		w.Press(key.NameTab, 0)
-		w.Press(key.NameSpace, 0)
+		if tabs.Focused() != 1 {
+			t.Errorf("at %d× Tab put the ring on row %d, want the selected one", scale, tabs.Focused())
+		}
+		w.Press(key.NameDownArrow, 0)
+		if tabs.Focused() != 2 || tabs.Selected != 1 || changes != 1 {
+			t.Errorf("at %d×, after the down arrow: ring on %d, selected %d, %d changes", scale, tabs.Focused(), tabs.Selected, changes)
+		}
+		w.Press(key.NameDownArrow, 0) // the last row stays
+		w.Press(key.NameReturn, 0)
 		if tabs.Selected != 2 || changes != 2 {
-			t.Errorf("at %d×, after Tab to the third row and Space: selected %d, %d changes", scale, tabs.Selected, changes)
+			t.Errorf("at %d×, after Enter on the third row: selected %d, %d changes", scale, tabs.Selected, changes)
+		}
+		w.Press(key.NameUpArrow, 0)
+		w.Press(key.NameUpArrow, 0)
+		w.Press(key.NameSpace, 0)
+		if tabs.Selected != 0 || changes != 3 {
+			t.Errorf("at %d×, after Space on the first row: selected %d, %d changes", scale, tabs.Selected, changes)
+		}
+		w.Press(key.NameTab, 0)
+		if tabs.Focused() != -1 || !after.Focused() {
+			t.Errorf("at %d× a second Tab stayed in the column, on row %d", scale, tabs.Focused())
 		}
 	}
 }

@@ -50,9 +50,13 @@ type Popup struct {
 	Gap     unit.Dp         // between it and what it hangs from
 	Modal   bool            // nothing under it gets events: presses outside close it and reach nothing else
 	NoScrim bool            // a modal popup that leaves the window as light as it is, as TradingView's indicator settings
-	Flush   bool            // it keeps no margin to the window's edges, as the menus of TradingView's top bar
-	Content layout.Widget   // laid out with Max = the window less an 8 dp margin, or all of it if Flush; it draws its own card
-	OnClose func()          // called once when the host closes it (Esc, a press outside, Close)
+	// Stay keeps a popup that isn't modal open at a press beside it, which reaches what it is on: a card
+	// that floats over a window in use, as tradingview.com's chart Settings. What was opened after it,
+	// such as a list of one of its selects, closes at such a press as ever.
+	Stay    bool
+	Flush   bool          // it keeps no margin to the window's edges, as the menus of TradingView's top bar
+	Content layout.Widget // laid out with Max = the window less an 8 dp margin, or all of it if Flush; it draws its own card
+	OnClose func()        // called once when the host closes it (Esc, a press outside, Close)
 	// KeepTop is for a Centered popup whose height changes while it is open: its top stays where it was
 	// in its first frame, unless it has to move up into the window, from where it doesn't come down again.
 	// When the window's size changes the popup is in its middle again.
@@ -278,6 +282,9 @@ func (h *Host) pressed(at image.Point) {
 		}
 		if p.Modal && closed {
 			return
+		}
+		if p.Stay {
+			continue
 		}
 		p.back = nil // the press says where the focus goes
 		h.closeOne(p)

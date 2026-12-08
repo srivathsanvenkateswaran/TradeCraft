@@ -90,6 +90,11 @@ type Dialog struct {
 	// window 800 dp wide or less. The card keeps Margin from the window's edges all the same, and is as
 	// high as Fit says.
 	Fit func(gtx layout.Context, window image.Point) image.Point
+	// Floating is a dialog that isn't modal, as tradingview.com's chart Settings: the window under it isn't
+	// dimmed and gets its events, Host.Modal stays false, and a press beside the card reaches what is
+	// there and leaves the dialog open. Esc, while nothing was opened after it, and the close button close
+	// it. Tab isn't kept inside it.
+	Floating bool
 	// KeepTop keeps the card's top where it was when the dialog opened while its height changes, as
 	// TradingView's indicator settings when another tab is shown, instead of putting its middle in the
 	// window's again. It still moves up into the window when it has to, and is in the window's middle
@@ -122,6 +127,7 @@ func (d *Dialog) Open(h *Host, from Anchor) {
 	}
 	d.host = h
 	d.popup.From, d.popup.NoScrim, d.popup.KeepTop = from, d.NoScrim, d.KeepTop
+	d.popup.Modal, d.popup.Stay = !d.Floating, d.Floating
 	h.Open(&d.popup)
 }
 
@@ -291,7 +297,7 @@ func (d *Dialog) card(gtx layout.Context, th *Theme, width, maxHeight int) layou
 	if d.Radius > 0 {
 		radius = d.Radius
 	}
-	dialogCard(gtx, th, r, gtx.Dp(radius), !d.NoScrim)
+	dialogCard(gtx, th, r, gtx.Dp(radius), !d.NoScrim && !d.Floating)
 	defer clip.Rect(r).Push(gtx.Ops).Pop()
 	if d.HideTitle {
 		semantic.LabelOp(d.Title).Add(gtx.Ops)

@@ -58,9 +58,9 @@ func TestCheckbox(t *testing.T) {
 		}
 		w.Press(key.NameTab, 0)
 		w.Press(key.NameSpace, 0)
-		w.Press(key.NameReturn, 0)
+		w.Press(key.NameSpace, 0)
 		if c.Value || changes != 4 {
-			t.Errorf("at %d×, after Space and Enter: %v, %d changes", scale, c.Value, changes)
+			t.Errorf("at %d×, after Space twice: %v, %d changes", scale, c.Value, changes)
 		}
 		c.Disabled = true
 		w.Frame()
@@ -68,5 +68,26 @@ func TestCheckbox(t *testing.T) {
 		if c.Value || changes != 4 {
 			t.Errorf("at %d×, disabled, after a click: %v, %d changes", scale, c.Value, changes)
 		}
+	}
+}
+
+// Enter doesn't flip a checkbox, as on tradingview.com, where Space does.
+func TestCheckboxTakesSpaceNotEnter(t *testing.T) {
+	th := NewTheme(theme.Dark, shaper)
+	c := &Checkbox{Label: "Volume"}
+	w := kittest.New(t, image.Pt(300, 100), 1, func(gtx layout.Context) {
+		c.Changed(gtx)
+		gtx.Constraints.Min = image.Point{}
+		c.Layout(gtx, th)
+	})
+	w.Press(key.NameTab, 0)
+	w.Press(key.NameReturn, 0)
+	w.Press(key.NameEnter, 0)
+	if c.Value {
+		t.Error("Enter flipped the checkbox")
+	}
+	w.Press(key.NameSpace, 0)
+	if !c.Value {
+		t.Error("Space didn't flip the checkbox")
 	}
 }

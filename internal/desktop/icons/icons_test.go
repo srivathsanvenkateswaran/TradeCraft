@@ -62,7 +62,7 @@ func TestTheShellsIcons(t *testing.T) {
 		// (Task 34).
 		"ArrowUp": ArrowUp, "Reset": Reset,
 		// The Settings dialog's sections, beside the candles for Symbol (Task 49).
-		"TabCanvas": TabCanvas,
+		"TabStatus": TabStatus, "TabCanvas": TabCanvas,
 	}
 	got := map[string]*Icon{}
 	for _, named := range all {

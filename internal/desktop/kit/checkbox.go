@@ -28,8 +28,8 @@ var checkboxTickPoints = [3]f32.Point{{X: 4.5, Y: 8.5}, {X: 7.5, Y: 11.5}, {X: 1
 // Checkbox is TradingView's: a box of 18 dp that is filled and ticked while Value is set, and its label
 // after it. The caller keeps it between frames.
 //
-// A click on the box or the label flips it, and so do Enter and Space when Tab has given it the focus,
-// which it shows with a ring.
+// A click on the box or the label flips it, and so does Space when Tab has given it the focus, which it
+// shows with a ring. Enter doesn't, as on tradingview.com.
 type Checkbox struct {
 	Label    string
 	Value    bool
@@ -41,11 +41,14 @@ type Checkbox struct {
 
 // update flips the checkbox for each click.
 func (c *Checkbox) update(gtx layout.Context) {
-	c.area.Disabled = c.Disabled
+	c.area.Disabled, c.area.spaceOnly = c.Disabled, true
 	for c.area.Clicked(gtx) {
 		c.Value, c.changed = !c.Value, true
 	}
 }
+
+// Focused is whether the checkbox has the keyboard's focus, as of its last Layout.
+func (c *Checkbox) Focused() bool { return c.area.Focused() }
 
 // Changed is whether the checkbox was flipped since it was asked last. Value is the new state. It may be
 // asked with a context without events for a checkbox that is laid out with them, as a Button's Clicked.
@@ -99,6 +102,6 @@ func (c *Checkbox) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
 		size.X += gap + label.X
 	}
 	a := &c.area
-	a.Label, a.Disabled, a.On = c.Label, c.Disabled, c.Value
+	a.Label, a.Disabled, a.On, a.spaceOnly = c.Label, c.Disabled, c.Value, true
 	return a.Layout(gtx, th, size, checkboxRadius)
 }
