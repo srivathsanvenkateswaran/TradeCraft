@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"maps"
 	"math"
 	"slices"
 	"sync"
@@ -9,7 +10,12 @@ import (
 
 	"gioui.org/layout"
 	"gioui.org/op"
+	"gioui.org/text"
+	"gioui.org/unit"
 
+	"tradecraft/internal/desktop/fonts"
+	"tradecraft/internal/desktop/kit"
+	"tradecraft/internal/desktop/theme"
 	"tradecraft/internal/desktop/watch"
 )
 
@@ -55,9 +61,25 @@ type quoteFeed struct {
 	want    chan []string // the symbols, when they change; the goroutine takes the newest
 	cancel  context.CancelFunc
 
+	metric unit.Metric // the last one setMetric was given
+
 	mu    sync.Mutex
 	run   uint                // the goroutine that may hand over; one that was stopped may still be ending
 	batch map[string]*wlQuote // handed over and not yet taken, nil for none
+	// shared is the window's metric, which the goroutine measures the texts with.
+	shared unit.Metric
+}
+
+// setMetric is the window's px per dp and sp, which the goroutine measures the numbers' texts with, so
+// that the UI thread doesn't.
+func (f *quoteFeed) setMetric(m unit.Metric) {
+	if m == f.metric {
+		return
+	}
+	f.metric = m
+	f.mu.Lock()
+	f.shared = m
+	f.mu.Unlock()
 }
 
 // show has the quotes of syms fetched, right away when the goroutine starts or syms are others than it
@@ -114,8 +136,9 @@ func (f *quoteFeed) take() (map[string]*wlQuote, bool) {
 func (f *quoteFeed) fetchLoop(ctx context.Context, data Data, run uint, syms []string, want <-chan []string, last map[string]*wlQuote) {
 	tick, stop := f.ticker(quoteEvery)
 	defer stop()
+	measure := f.measurer()
 	for {
-		if next, ok := fetchQuotes(ctx, data, syms, want, last); ok {
+		if next, ok := fetchQuotes(ctx, data, syms, want, last, measure); ok {
 			last = next
 			f.mu.Lock()
 			current := f.run == run
@@ -139,9 +162,9 @@ func (f *quoteFeed) fetchLoop(ctx context.Context, data Data, run uint, syms []s
 // fetchQuotes asks data for the quotes of syms and makes what the rows show of them. It reports false when nothing
 // is to be handed over: the request failed, the goroutine is ending, newer symbols are waiting, or every
 // value is the one last has.
-func fetchQuotes(ctx context.Context, data Data, syms []string, want <-chan []string, last map[string]*wlQuote) (map[string]*wlQuote, bool) {
+func fetchQuotes(ctx context.Context, data Data, syms []string, want <-chan []string, last map[string]*wlQuote, measure func(*wlQuote)) (map[string]*wlQuote, bool) {
 	if len(syms) == 0 {
-		return makeQuotes(nil, nil, last)
+		return nil, false
 	}
 	rctx, cancel := context.WithTimeout(ctx, quoteTimeout)
 	reply, err := data.Quotes(rctx, syms)
@@ -149,33 +172,61 @@ func fetchQuotes(ctx context.Context, data Data, syms []string, want <-chan []st
 	if err != nil || ctx.Err() != nil || len(want) > 0 {
 		return nil, false
 	}
-	return makeQuotes(syms, reply, last)
+	return makeQuotes(syms, reply, last, measure)
 }
 
-// makeQuotes is what the rows show of the reply to a request for syms: a quote for each symbol that has
-// one without an error. A quote whose price and change are those of last's is last's, so that its texts
-// and widths are kept. changed is whether anything differs from last.
-func makeQuotes(syms []string, reply map[string]Quote, last map[string]*wlQuote) (next map[string]*wlQuote, changed bool) {
-	next = make(map[string]*wlQuote, len(syms))
+// measurer is what measures the texts of a new quote on the goroutine, with a shaper of its own: the
+// UI thread's isn't safe to share. It measures them for the window's metric as setMetric last had it, and
+// does nothing before there is one; the UI thread measures what it finds measured for another metric.
+func (f *quoteFeed) measurer() func(*wlQuote) {
+	var th *kit.Theme
+	return func(q *wlQuote) {
+		f.mu.Lock()
+		m := f.shared
+		f.mu.Unlock()
+		if m == (unit.Metric{}) {
+			return
+		}
+		if th == nil {
+			th = kit.NewTheme(theme.Dark, text.NewShaper(text.NoSystemFonts(), text.WithCollection(fonts.Collection())))
+		}
+		q.measure(th, m)
+	}
+}
+
+// measure sets the widths of q's texts in px for the metric m.
+func (q *wlQuote) measure(th *kit.Theme, m unit.Metric) {
+	gtx := layout.Context{Metric: m}
+	for c := wlLast; c < wlCols; c++ {
+		q.width[c] = th.MeasureFigures(gtx, q.text[c], kit.Roomy)
+	}
+	q.measured = m
+}
+
+// makeQuotes is last with the reply to a request for syms: each of syms has the quote the reply has for
+// it, and none when the reply has none or an error. The quotes of symbols that weren't asked for are
+// kept, so that a list shown again has its prices at once. A quote whose price and change are those of
+// last's is last's, so that its texts and widths are kept; measure, when it isn't nil, measures a new
+// one's texts. changed is whether anything differs from last. last isn't changed.
+func makeQuotes(syms []string, reply map[string]Quote, last map[string]*wlQuote, measure func(*wlQuote)) (next map[string]*wlQuote, changed bool) {
+	next = make(map[string]*wlQuote, len(last)+len(syms))
+	maps.Copy(next, last)
 	for _, sym := range syms {
 		q, ok := reply[sym]
-		if !ok || q.Err != "" {
-			continue
-		}
 		old := last[sym]
-		if old != nil && old.price == q.Price && old.pct == q.ChangePct {
-			next[sym] = old
-			continue
-		}
-		next[sym] = newWlQuote(q, old)
-		changed = true
-	}
-	if len(next) != len(last) {
-		changed = true
-	}
-	for sym := range last {
-		if _, ok := next[sym]; !ok {
-			changed = true
+		switch {
+		case !ok || q.Err != "":
+			if old != nil {
+				delete(next, sym)
+				changed = true
+			}
+		case old != nil && old.price == q.Price && old.pct == q.ChangePct:
+		default:
+			n := newWlQuote(q, old)
+			if measure != nil {
+				measure(n)
+			}
+			next[sym], changed = n, true
 		}
 	}
 	return next, changed
@@ -193,11 +244,12 @@ type wlQuote struct {
 	flashFrom int
 	rose, lit bool
 
-	// The UI thread's, set after the quote is handed over: when the flash is due, and the texts' widths
-	// in px for epoch.
+	// The texts' widths in px for the metric measured, set by the goroutine before it hands the quote over
+	// and by the UI thread for another metric.
+	width    [wlCols]int
+	measured unit.Metric
+	// The UI thread's, set after the quote is handed over: when the flash is due.
 	flashAt time.Time
-	width   [wlCols]int
-	epoch   uint
 }
 
 // newWlQuote is what a row shows of q, after old, which the row showed before it (nil for none). The day's
@@ -257,7 +309,19 @@ func (w *wlQuote) marked(now time.Time) int {
 // wlFlashDelay from now, and the window is asked for a frame then (Shell.layoutWatchlist).
 func (s *Shell) applyQuotes(now time.Time, quotes map[string]*wlQuote) {
 	wl := &s.watchlist
-	for _, q := range quotes {
+	// A symbol whose quote is gone has no price either, until the chart's feed brings one: its row has
+	// dashes, also when an older price of the feed is in the map.
+	for sym := range wl.quotes {
+		if quotes[sym] == nil {
+			s.forgetPrice(sym)
+		}
+	}
+	for sym, q := range quotes {
+		// A new price of a quote is the symbol's price from now on, until the chart's feed has a newer one:
+		// the browser's onPrice.
+		if q != wl.quotes[sym] {
+			s.setPrice(sym, q.price)
+		}
 		if q.flashFrom >= 0 && !q.lit && q.flashAt.IsZero() {
 			q.flashAt = now.Add(wlFlashDelay)
 			if wl.flashDue.IsZero() || q.flashAt.Before(wl.flashDue) {
@@ -364,12 +428,19 @@ func feedQuote(p float64, q, shown *wlQuote) *wlQuote {
 	return f
 }
 
-// price is the last price the chart's live feed delivered for symbol. It stands in for PR 4's
-// Shell.price (internal/desktop/shell/live.go on desktop/stage-1b-4-live), which this branch doesn't have
-// yet: merging that branch defines price twice, and the build fails until this one and wlFeedPrices are
-// deleted, and PR 4's frames that bring bars (Shell.onBars) set the watchlist stale. Until then only
-// tests set a price.
+// price is the last price the chart's live feed or a quote delivered for symbol; setPrice gives it one and
+// forgetPrice takes it away.
+// They stand in for PR 4's Shell.price and its map (internal/desktop/shell/live.go on
+// desktop/stage-1b-4-live), which this branch doesn't have yet: merging that branch defines price twice,
+// and the build fails until these three and wlFeedPrices are deleted. The merge then gives PR 4's map
+// the setter and the forgetting that applyQuotes uses, has its frames that bring bars (Shell.onBars) set the watchlist stale, and rewrites the
+// tests that set wlFeedPrices (TestTheChartsFeedPriceWins and TestAQuoteAfterTheFeedWins in
+// quotes_test.go) to bring the chart's bars instead. Until then only those tests give the feed a price.
 func (s *Shell) price(symbol string) (float64, bool) {
 	p, ok := s.watchlist.wlFeedPrices[symbol]
 	return p, ok
 }
+
+func (s *Shell) setPrice(symbol string, p float64) { s.watchlist.wlFeedPrices[symbol] = p }
+
+func (s *Shell) forgetPrice(symbol string) { delete(s.watchlist.wlFeedPrices, symbol) }

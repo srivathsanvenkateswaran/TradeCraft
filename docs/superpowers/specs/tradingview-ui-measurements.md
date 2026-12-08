@@ -21,6 +21,8 @@ The watchlist's pass: 2026-12-07, 22:52–23:03 UTC, Chrome through the Playwrig
 
 The watchlist's dragging pass: 2026-12-08, 00:01–00:04 UTC, Chrome through the Playwright tools, 1280 × 800, pixel ratio 1, not signed in, the page as it opens (BINANCE:BTCUSDT, 1D), dark, then light with `?theme=light` and back with `?theme=dark`. A visitor's list can be reordered: FX:GBPUSD was dragged above FX:EURUSD and back, so the list was left as it was; the other drags were let go over the row itself, the chart or after Esc. Apart from two timestamps `localStorage` was as before. Section 6.5 has what it measured. The screenshots, read by pixel, aren't kept.
 
+The watchlist's second dragging pass: 2026-12-08, 00:37–00:50 UTC, the same browser, not signed in, dark, 1280 × 800 and 1280 × 450 (where the list shows 126 px of rows), to see what the first pass hadn't tried: a release under the last row, the scroll near the list's edges, a drop on sorted rows. A visitor's reordering isn't kept: a reload shows the default list in its order, which it did at the end of the pass. Section 6.5 has what it measured.
+
 How things were seen, per row: **CSS** = `getComputedStyle` / `getBoundingClientRect` through `browser_evaluate`; **px** = pixel sampled from a CSS-scale screenshot (used where colour sits on a pseudo-element or a glass layer); **beh** = hovering, clicking or keys. Coordinates are CSS px from the viewport's top-left. Colour pairs are written dark / light.
 
 TradingView ships its theme as CSS custom properties on `:root` (about 1,050 non-private ones, `--color-*`). Section 1 lists the ones that matter, read in both themes; later sections say which token a component uses wherever the computed value matched one.
@@ -53,6 +55,8 @@ The desktop app's tokens (`internal/desktop/theme`, `theme.Tokens`) and where ea
 | Grid | the chart's grid lines, 1 px wide and dotted, one pixel in four | px at device pixel ratio 2: a dot is #d3d3d3 / #303030 and a crossing #575757 in the dark theme, which is this colour once and twice over the background. At ratio 1 the lines lie between pixel rows and show half of it on two rows: #e9e9e9 / #181818 | rgba(34, 34, 34, 0.2) | rgba(242, 242, 242, 0.2) |
 | Scroll | a scrollbar's thumb | `scroll-bg`; not seen drawn | #9c9c9c | #303030 |
 | Selection | selected text | `selection-bg`; not seen drawn | #bbd9fb | #143a87 |
+| RowSelected | a watchlist row that is selected (a right click), and the row being dragged with its picture (section 6.5) | computed style (2026-12-08) | #bbd9fb | #142e61 |
+| DropRing | the fill inside the ring at the left end of the watchlist's drop mark (section 6.5) | computed style of `::before` (2026-12-08) | #ffffff | #222222 |
 | MenuBg | a menu's card | px. Dark is glass, rgba(19, 19, 19, 0.75) with a blur, and shows #0e0e0e over the page | #ffffff | #0e0e0e |
 | MenuEdge | the line around a menu's card | px. Dark is an inset 1 px rgba(140, 140, 140, 0.1) under the glass; light has none | #ffffff | #111111 |
 | DialogEdge | the line around a dialog's card | px. Dark is an inset 1 px rgba(140, 140, 140, 0.1) over the card; light has none | #ffffff | #1d1d1d |
@@ -824,7 +828,7 @@ The same: the head's height, the name's button with its fill, its chevron and ho
 
 ### 6.5 Watchlist, dragging
 
-2026-12-08, 00:01–00:04 UTC, the default list of a visitor, dark / light. Found by `[data-symbol-full]` rows, the drop mark `[class*="dropTarget-"]` and the picture under the pointer, the `position: fixed` element with `z-index: 100`. Mouse moves of one px at a time, 60 to 250 ms apart.
+2026-12-08, 00:01–00:04 UTC and 00:37–00:50 UTC, the default list of a visitor, dark / light. Found by `[data-symbol-full]` rows, the drop mark `[class*="dropTarget-"]` and the picture under the pointer, the `position: fixed` element with `z-index: 100`. Mouse moves of one px at a time, 60 to 250 ms apart.
 
 | What | Value | Seen |
 |---|---|---|
@@ -833,7 +837,10 @@ The same: the head's height, the name's button with its fill, its chevron and ho
 | What follows the pointer | a box 300 wide (the panel's width) and 28.5 high whose top left corner is at the pointer, filled #142e61 / #bbd9fb, with the ticker (GBPUSD, no exchange) 400 14px in the text colour #b8b8b8 / #000000, `padding: 6px 16px`; the box and its text at `opacity: 0.5` together. It isn't cut to the panel: it goes over the rail and out of the window, and over the chart | CSS, px (#0a1731 over the dark pane, half of #142e61) |
 | The drop mark | a line of 2, #2962ff in both themes, across the panel's 300 from its left edge, on the line between two rows: 262.5 to 264.5 for rows that meet at 263. At its left end a ring: 10 × 10 (6 inside a border of 2 in #2962ff, radius 5), filled #222222 / #ffffff, its middle on the line | CSS (`::before`: `top: -4px`, `left: 0`), px |
 | Where the mark goes | over a row's upper half, above the row; over its lower half, below it. Over the row being dragged there is none. Over a section's heading: its lower half puts the mark above the section's first row, its upper half above the heading, at the end of the section before | beh, in steps of 4 and 2 px over three rows and the FOREX heading |
-| A drop | the symbol goes where the mark is; the list is saved at once; the chart's symbol doesn't change (the release isn't a click) | beh |
+| A drop | the symbol goes where the mark is; the chart's symbol doesn't change (the release isn't a click). A visitor's list is back in its own order after a reload | beh |
+| Under the last row | at the scroll's end, in the 5 px between the last row and the list's bottom edge: the mark stays where it last was (below the last row), and a release drops nothing | beh, at 1280 × 800 |
+| Near the list's top or bottom edge | the rows scroll: from about 200 ms after the pointer got within 10 px of the edge, inside the list, by 1 px a frame for each px it is into that band at 60 frames a second (9 px from the edge 61 px/s, 8 122, 6 243, 4 367, 2 486, at the edge 609). They stop when the pointer leaves the band and at the scroll's end. Over the titles above the list, and over the strip under it, nothing scrolls | beh, `scrollTop` sampled at each animation frame, at 1280 × 450 |
+| A drop on sorted rows | the mark goes between the rows as they are shown. The drop gives the whole list the order it is shown in, every section, with the symbol where the mark was, and ends the sorting: the button that undoes it goes, and the title is grey again | beh: sorted by Last, TVC:DJI dropped on TVC:DXY's upper half; the list then was VIX, DJI, DXY, SPX, NDQ, NFLX, AAPL, TSLA, SILVER, USOIL, GOLD, … |
 | Leaving the panel | over the chart the mark stays where it last was and the picture follows the pointer. A release there drops nothing | beh |
 | Esc | ends the drag: the picture and the mark go, the row keeps its selected fill, a release after it drops nothing, and moving on doesn't start another drag | beh |
 | Cursor | none of its own: what is under the pointer shows its cursor (`default` over the rows, `crosshair` over the chart) | CSS |
@@ -843,11 +850,12 @@ The same: the head's height, the name's button with its fill, its chevron and ho
 | Part | Difference | Reason |
 |---|---|---|
 | The picture | 28 high, not 28.5 | Whole dp |
-| Sorted rows | A drop puts the symbol before the row under the mark in the list's own order, and the rows stay sorted | Not tried on tradingview.com |
-| All lists | Over a list's heading the mark goes under the list's last row, and a drop puts the symbol at that list's end | TradeCraft's own view; today's browser version drops onto a list this way |
-| Under the last row | The mark stays where it was and a release there drops nothing, as outside the panel | Not tried on tradingview.com |
+| All lists | A list's heading is a heading of tradingview.com's sections: its upper half drops at the end of the list above, its lower half at the top of its own list. The first heading has no list above, so both its halves are the top of its list. Over the line of an empty list the drop goes into that list | TradeCraft's lists are tradingview.com's sections here; its first section's heading has unsectioned rows above it, which a TradeCraft list can't have |
+| All lists | Over the row of the dragged symbol in another list nothing is marked, and a drop next to it puts the symbol in that row's place | The list can't have the symbol twice |
+| A drop on sorted rows | Each list on screen takes the order it is shown in; in All lists that is every list, as tradingview.com's every section | TradeCraft's lists are its sections |
+| Under the last row | Also with room under it, which tradingview.com's list has only 5 px of | |
 | The row being dragged | Its fill is the selected row's, but a row isn't selected after the drop | TradeCraft's rows have no selection |
-| Scrolling while dragging | The list doesn't scroll by itself when the pointer nears its top or bottom; the wheel scrolls it | Not tried on tradingview.com with a list that long |
+| Scrolling while dragging | The band is 10 dp at the bottom too; tradingview.com's strip under the list covers its last 2 px | TradeCraft's list has no strip under it |
 
 ---
 

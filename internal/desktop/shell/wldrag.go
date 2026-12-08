@@ -2,9 +2,9 @@ package shell
 
 import (
 	"image"
-	"image/color"
 	"math"
 	"slices"
+	"time"
 
 	"gioui.org/f32"
 	"gioui.org/io/event"
@@ -16,7 +16,6 @@ import (
 	"gioui.org/op/paint"
 
 	"tradecraft/internal/desktop/kit"
-	"tradecraft/internal/desktop/theme"
 	"tradecraft/internal/desktop/watch"
 	"tradecraft/internal/state"
 )
@@ -26,11 +25,12 @@ import (
 // the release is a click. While it is dragged the row has the fill of a selected row, a picture of it with
 // its ticker follows the pointer, and a line with a ring at its left end marks where it would go: above the
 // row under the pointer when the pointer is over its upper half, below it over the lower half. A release
-// puts it there with watch.Move. Esc ends the drag, and a release outside the rows drops nothing; the mark
-// stays where it was while the pointer is outside them, as on tradingview.com.
+// puts it there with watch.Move. Esc ends the drag, and a release outside the rows, or under the last one,
+// drops nothing; the mark stays where it was while the pointer is there. Near the rows' top or bottom edge
+// they scroll. A drop on sorted rows gives the lists on screen the order they are shown in and ends the
+// sorting. All of it is as on tradingview.com.
 //
-// In All lists, a release over a list's heading, or over the line that says a list is empty, puts the
-// symbol at that list's end, as today's browser version does.
+// In All lists a list's heading is a heading of tradingview.com's sections (dropAt).
 
 // The drag's lengths in dp, measured (section 6.5).
 const (
@@ -48,6 +48,17 @@ const (
 
 // wlGhostOpacity is the picture's: it and its text are half seen.
 const wlGhostOpacity = 0.5
+
+// The scroll of the rows while a dragged row is near their top or bottom edge, measured (section 6.5):
+// within wlScrollZone of the edge, from wlScrollDelay after the pointer got there, at wlScrollRate dp a
+// second for each dp it is into that band (tradingview.com moves 1 px a frame for each px, at 60 frames a
+// second). wlScrollFrame is how often a frame is asked for meanwhile.
+const (
+	wlScrollZone  = 10
+	wlScrollDelay = 200 * time.Millisecond
+	wlScrollRate  = 60
+	wlScrollFrame = time.Second / 60
+)
 
 // wlDrag is a press on a row that may become a drag.
 type wlDrag struct {
@@ -68,6 +79,9 @@ type wlDrag struct {
 	// for the picture.
 	origin image.Point
 	width  int
+	// zoneAt is when the pointer came near the rows' top or bottom edge, and scrolled when the rows were
+	// last scrolled for it; zero while it isn't there.
+	zoneAt, scrolled time.Time
 }
 
 // wlDrop is a place to drop a symbol: before the symbol before in the list called list, or at its end
@@ -77,19 +91,6 @@ type wlDrop struct {
 	ok           bool
 	list, before string
 	mark         int
-}
-
-// dragColours are the drag's colours, as measured.
-type dragColours struct {
-	row      color.NRGBA // the fill of the row being dragged and of its picture
-	ringFill color.NRGBA // inside the mark's ring
-}
-
-func dragColoursOf(th *kit.Theme) dragColours {
-	if th.Name == theme.Light.Name {
-		return dragColours{row: theme.Hex("#bbd9fb"), ringFill: theme.Hex("#ffffff")}
-	}
-	return dragColours{row: theme.Hex("#142e61"), ringFill: theme.Hex("#222222")}
 }
 
 // dragEvents reads the press, the moves and the release of a drag, and Esc while one is under way. It runs
@@ -135,7 +136,7 @@ func (s *Shell) dragEvents(gtx layout.Context) {
 				d.at = e.Position
 				d.drop, d.over = wl.dropAt(gtx, d.at)
 				if d.over && d.drop.ok {
-					s.moveSymbol(d.list, d.sym, d.drop.list, d.drop.before)
+					s.dropSymbol(d.list, d.sym, d.drop)
 				}
 			}
 			d.swallow = d.dragged
@@ -197,7 +198,15 @@ func (wl *watchlist) flatOf(sec, i int) int {
 }
 
 // dropAt is where a release at p, in px from the rows' top left, would put the dragged symbol, and whether
-// p is over the rows. Outside them it is the drop there was before, which stays marked.
+// p is over the rows. Outside them, and under the last row, it is the drop there was before, which stays
+// marked, as on tradingview.com.
+//
+// Over a row, it is above the row for the row's upper half and below it for the lower half. Over the row
+// being dragged there is none, nor over the same symbol's row in another list of All lists: the symbol
+// would join it there. Over a list's heading in All lists it is as over a heading of tradingview.com's
+// sections: the upper half is the end of the list above, the lower half the top of the heading's own
+// list. The first heading has no list above, and both its halves are the top of its list. Over the line
+// that says a list is empty, it is that list.
 func (wl *watchlist) dropAt(gtx layout.Context, p f32.Point) (drop wlDrop, over bool) {
 	d := &wl.drag
 	if p.X < 0 || p.X >= float32(d.width) {
@@ -208,25 +217,38 @@ func (wl *watchlist) dropAt(gtx layout.Context, p f32.Point) (drop wlDrop, over 
 		return d.drop, false
 	}
 	sc := wl.secs[sec]
-	if i < 0 || sc.n == 0 { // a heading, or the line of an empty list: its end
-		return wlDrop{ok: true, list: sc.name, mark: wl.flatOf(sec, sc.n)}, true
-	}
-	if i >= sc.n {
+	rowPx := max(1, gtx.Dp(wlRowHeight))
+	upper := (int(p.Y)+wl.table.Offset())%rowPx < rowPx/2
+	switch {
+	case i < 0 && upper && sec > 0 && wl.secs[sec-1].list >= 0: // the end of the list above
+		return wlDrop{ok: true, list: wl.secs[sec-1].name, mark: wl.flatOf(sec, -1)}, true
+	case i < 0 || sc.n == 0: // the top of its own list
+		return wl.dropBefore(sec, 0), true
+	case i >= sc.n:
 		return d.drop, false
 	}
-	row := wl.rows[sc.from+i]
-	if sc.name == d.list && row.sym == d.sym { // over itself: nowhere
+	if wl.rows[sc.from+i].sym == d.sym {
 		return wlDrop{}, true
 	}
-	rowPx := max(1, gtx.Dp(wlRowHeight))
-	if (int(p.Y)+wl.table.Offset())%rowPx < rowPx/2 {
-		return wlDrop{ok: true, list: sc.name, before: row.sym, mark: wl.flatOf(sec, i)}, true
+	if upper {
+		return wl.dropBefore(sec, i), true
 	}
-	drop = wlDrop{ok: true, list: sc.name, mark: wl.flatOf(sec, i+1)}
-	if i+1 < sc.n {
-		drop.before = wl.rows[sc.from+i+1].sym
+	return wl.dropBefore(sec, i+1), true
+}
+
+// dropBefore is the place before row i of section sec, or after its last row when i is its row count.
+// In another list than the dragged row's, a row of the dragged symbol doesn't count: the symbol takes
+// its place there.
+func (wl *watchlist) dropBefore(sec, i int) wlDrop {
+	d, sc := &wl.drag, wl.secs[sec]
+	drop := wlDrop{ok: true, list: sc.name, mark: wl.flatOf(sec, i)}
+	for k := i; k < sc.n; k++ {
+		if sym := wl.rows[sc.from+k].sym; sym != d.sym || sc.name == d.list {
+			drop.before = sym
+			break
+		}
 	}
-	return drop, true
+	return drop
 }
 
 // draggedRow is where the dragged row is among the rows with the headings, -1 when it isn't on screen.
@@ -272,7 +294,7 @@ func (s *Shell) layoutDrag(gtx layout.Context, size, origin image.Point) {
 	ring := gtx.Dp(wlMarkRing)
 	box := image.Rectangle{Max: image.Pt(ring, ring)}.Add(image.Pt(0, top+line/2-ring/2))
 	paint.FillShape(gtx.Ops, th.Accent, clip.Ellipse(box).Op(gtx.Ops))
-	paint.FillShape(gtx.Ops, dragColoursOf(th).ringFill, clip.Ellipse(box.Inset(line)).Op(gtx.Ops))
+	paint.FillShape(gtx.Ops, th.DropRing, clip.Ellipse(box.Inset(line)).Op(gtx.Ops))
 }
 
 // layoutDragGhost draws the picture of the dragged row under the pointer, over the window's content.
@@ -287,7 +309,7 @@ func (s *Shell) layoutDragGhost(gtx layout.Context) {
 	defer op.Offset(at).Push(gtx.Ops).Pop()
 	defer clip.Rect{Max: size}.Push(gtx.Ops).Pop()
 	defer paint.PushOpacity(gtx.Ops, wlGhostOpacity).Pop()
-	paint.Fill(gtx.Ops, dragColoursOf(th).row)
+	paint.Fill(gtx.Ops, th.RowSelected)
 	lgtx := gtx
 	lgtx.Constraints = layout.Constraints{Max: image.Pt(max(0, size.X-2*gtx.Dp(wlGhostPad)), size.Y)}
 	textH := th.Measure(gtx, "", kit.Roomy).Y
@@ -295,22 +317,97 @@ func (s *Shell) layoutDragGhost(gtx layout.Context) {
 	th.Label(lgtx, d.ticker, kit.Roomy, th.Text)
 }
 
+// autoScroll scrolls the rows while the pointer of a drag is near their top or bottom edge, as on
+// tradingview.com: within wlScrollZone of the edge, inside the rows, from wlScrollDelay after it got there,
+// wlScrollRate dp a second for each dp it is into that band. view is the rows' height in px. It runs
+// before the rows are laid out, and asks for the frames of the scroll, and for none once the rows can't
+// go further, or the pointer leaves the band.
+func (s *Shell) autoScroll(gtx layout.Context, view int) {
+	wl := &s.watchlist
+	d := &wl.drag
+	zone, y := float32(gtx.Dp(wlScrollZone)), d.at.Y
+	var depth float32 // into the band, in px; towards the start when below zero
+	switch {
+	case !d.dragging || d.at.X < 0 || d.at.X >= float32(d.width):
+	case y >= 0 && y < zone:
+		depth = -(zone - y)
+	case y < float32(view) && y > float32(view)-zone:
+		depth = y - (float32(view) - zone)
+	}
+	back, on := wl.table.CanScroll()
+	if depth == 0 || depth < 0 && !back || depth > 0 && !on {
+		d.zoneAt, d.scrolled = time.Time{}, time.Time{}
+		return
+	}
+	if d.zoneAt.IsZero() {
+		d.zoneAt = gtx.Now
+	}
+	start := d.zoneAt.Add(wlScrollDelay)
+	if gtx.Now.Before(start) {
+		gtx.Execute(op.InvalidateCmd{At: start})
+		return
+	}
+	from := d.scrolled
+	if from.Before(start) {
+		from = start
+	}
+	wl.table.ScrollBy(depth * wlScrollRate * float32(gtx.Now.Sub(from).Seconds()))
+	d.scrolled = gtx.Now
+	gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(wlScrollFrame)})
+}
+
+// dropSymbol puts the dragged symbol sym of the list called from where drop says. When the rows are sorted,
+// the lists on screen take the order they are shown in first, and the sorting ends, as on
+// tradingview.com: the mark was between rows of that order.
+func (s *Shell) dropSymbol(from, sym string, drop wlDrop) {
+	wl := &s.watchlist
+	var shown map[string][]string
+	if wl.sortBy >= 0 {
+		shown = map[string][]string{}
+		for _, sc := range wl.secs {
+			if sc.list < 0 {
+				continue
+			}
+			order := make([]string, sc.n)
+			for i := range sc.n {
+				order[i] = wl.rows[sc.from+i].sym
+			}
+			shown[sc.name] = order
+		}
+		wl.sortBy, wl.desc, wl.stale = -1, false, true
+	}
+	s.moveSymbol(from, sym, drop.list, drop.before, shown)
+}
+
 // moveSymbol takes sym out of the list called from and puts it into the list called to, before the symbol
-// before, or at its end when before is "" (watch.Move). It does nothing when from no longer has sym, which
-// a browser tab may have changed, or when nothing would move.
-func (s *Shell) moveSymbol(from, sym, to, before string) {
+// before, or at its end when before is "" (watch.Move). Each list of orders, when there are some, first
+// takes the order it has there, if it still has those symbols. It does nothing when from no longer has
+// sym, which a browser tab may have changed, or when nothing would change.
+func (s *Shell) moveSymbol(from, sym, to, before string, orders map[string][]string) {
 	s.update(func(st *state.State) {
 		lists := watch.Lists(st)
-		src, ok := lists.Get(from)
-		if !ok || !slices.Contains(src, sym) {
+		if src, ok := lists.Get(from); !ok || !slices.Contains(src, sym) {
 			return
 		}
-		if !watch.Move(lists, from, sym, to, before) {
-			return
+		changed := false
+		for name, order := range orders {
+			if syms, ok := lists.Get(name); ok && !slices.Equal(syms, order) && sameSymbols(syms, order) {
+				lists.Set(name, slices.Clone(order))
+				changed = true
+			}
 		}
-		if now, _ := lists.Get(to); from == to && slices.Equal(now, src) {
-			return
+		src, _ := lists.Get(from)
+		if watch.Move(lists, from, sym, to, before) {
+			now, _ := lists.Get(to)
+			changed = changed || from != to || !slices.Equal(now, src)
 		}
-		st.Watchlists = lists
+		if changed {
+			st.Watchlists = lists
+		}
 	})
+}
+
+// sameSymbols is whether a and b have the same symbols, each as often.
+func sameSymbols(a, b []string) bool {
+	return len(a) == len(b) && slices.Equal(slices.Sorted(slices.Values(a)), slices.Sorted(slices.Values(b)))
 }

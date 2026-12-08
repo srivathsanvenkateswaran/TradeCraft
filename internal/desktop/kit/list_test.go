@@ -1237,3 +1237,28 @@ func TestListOffsetAndArrow(t *testing.T) {
 		t.Errorf("the cursor over a row with Arrow is %v, want the arrow", c)
 	}
 }
+
+// ScrollBy scrolls by device pixels, no further than the ends, which CanScroll tells.
+func TestListScrollBy(t *testing.T) {
+	l := &List{Selected: -1}
+	lw := newListWindow(t, l, 100, image.Pt(300, 320), 1)
+	if back, on := l.CanScroll(); back || !on {
+		t.Errorf("at the top CanScroll is %v, %v", back, on)
+	}
+	l.ScrollBy(45.5)
+	lw.Frame()
+	if got := l.Offset(); got != 46 && got != 45 {
+		t.Errorf("after ScrollBy(45.5) the list is scrolled by %d", got)
+	}
+	l.ScrollBy(1e6)
+	lw.Frame()
+	most := 100*listRowHeight - 320
+	if back, on := l.CanScroll(); l.Offset() != most || !back || on {
+		t.Errorf("past the end the list is scrolled by %d (CanScroll %v, %v), want %d", l.Offset(), back, on, most)
+	}
+	l.ScrollBy(-1e6)
+	lw.Frame()
+	if l.Offset() != 0 {
+		t.Errorf("past the start the list is scrolled by %d", l.Offset())
+	}
+}

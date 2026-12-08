@@ -21,6 +21,7 @@ func (s *Shell) layoutWatchlist(gtx layout.Context, r image.Rectangle) {
 	if wl.stale { // a change since the events were read, such as a theme's
 		s.rebuildWatchlist()
 	}
+	wl.feed.setMetric(gtx.Metric)
 	wl.feed.show(wl.syms, wl.quotes)
 	s.flashFrame(gtx)
 	defer clip.Rect(r).Push(gtx.Ops).Pop()
@@ -39,18 +40,21 @@ func (s *Shell) layoutWatchlist(gtx layout.Context, r image.Rectangle) {
 	top += gtx.Dp(wlTitlesHeight)
 
 	wl.table.MarkColour = cols.mark
-	wl.table.Selected, wl.table.SelectedFill = -1, dragColoursOf(th).row
+	wl.table.Selected, wl.table.SelectedFill = -1, th.RowSelected
+	if d := &wl.drag; d.dragging {
+		if wl.table.Selected = wl.draggedRow(); wl.table.Selected < 0 {
+			// Gone from the lists meanwhile (another tab), or from the screen. The drag ends as with Esc:
+			// the button is still down, and its release is no click.
+			d.dragging, d.drop = false, wlDrop{}
+		}
+	}
 	// What is under the pointer has its own cursor during a drag, as on tradingview.com, whose rows'
 	// is the arrow.
 	wl.table.Arrow = wl.drag.dragging
-	if wl.drag.dragging {
-		if wl.table.Selected = wl.draggedRow(); wl.table.Selected < 0 { // gone from the lists meanwhile
-			wl.drag = wlDrag{}
-		}
-	}
 	tgtx := gtx
 	tgtx.Constraints = layout.Exact(image.Pt(size.X, max(0, size.Y-top)))
 	tgtx.Constraints.Min.Y = 0
+	s.autoScroll(tgtx, size.Y-top)
 	t = op.Offset(image.Pt(0, top)).Push(gtx.Ops)
 	wl.table.LayoutSections(tgtx, th, wl.kit, func(gtx layout.Context, sec, i, col int, st kit.RowState) layout.Dimensions {
 		return s.layoutWatchCell(gtx, sec, i, col, st, cols)

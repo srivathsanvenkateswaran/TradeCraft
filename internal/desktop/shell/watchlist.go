@@ -182,7 +182,6 @@ type watchlist struct {
 	titleW     [wlCols]int
 	dash       int
 	metric     unit.Metric
-	epoch      uint // changes with metric: a quote's widths are of one epoch
 	unmeasured bool
 
 	// quotes is what the goroutine handed over last, by symbol: the rows' prices (quotes.go). fed is the
@@ -254,7 +253,7 @@ const (
 func (s *Shell) initWatchlist() {
 	wl := &s.watchlist
 	wl.sortBy, wl.stale = -1, true
-	wl.fed, wl.seen = map[string]*wlQuote{}, map[string]bool{} // quotes is nil until the first ones come
+	wl.fed, wl.seen, wl.wlFeedPrices = map[string]*wlQuote{}, map[string]bool{}, map[string]float64{} // quotes is nil until the first ones come
 	wl.feed = quoteFeed{data: s.cfg.Data, wake: s.cfg.Wake, ticker: s.cfg.quoteTicker}
 	if wl.feed.ticker == nil {
 		wl.feed.ticker = realTicker
@@ -371,7 +370,6 @@ func (wl *watchlist) compare(a, b wlRow) int {
 func (wl *watchlist) measure(gtx layout.Context, th *kit.Theme) {
 	if wl.metric != gtx.Metric {
 		wl.metric, wl.unmeasured = gtx.Metric, true
-		wl.epoch++
 		wl.dash = th.MeasureFigures(gtx, wlNoQuote, kit.Roomy)
 		for c, title := range wlTitles {
 			wl.titleW[c] = th.Measure(gtx, title, kit.Roomy).X
@@ -390,11 +388,8 @@ func (wl *watchlist) measure(gtx layout.Context, th *kit.Theme) {
 			}
 			continue
 		}
-		if q.epoch != wl.epoch {
-			q.epoch = wl.epoch
-			for c := wlLast; c < wlCols; c++ {
-				q.width[c] = th.MeasureFigures(gtx, q.text[c], kit.Roomy)
-			}
+		if q.measured != wl.metric { // the goroutine measures for the metric it was given (quoteFeed.setMetric)
+			q.measure(th, wl.metric)
 		}
 		for c := wlLast; c < wlCols; c++ {
 			widest[c] = max(widest[c], q.width[c])

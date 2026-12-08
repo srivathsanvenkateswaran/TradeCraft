@@ -3,6 +3,7 @@ package shell
 import (
 	"context"
 	"errors"
+	"fmt"
 	"image"
 	"reflect"
 	"slices"
@@ -10,16 +11,24 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"gioui.org/layout"
+	"gioui.org/unit"
+
+	"tradecraft/internal/desktop/kit"
+	"tradecraft/internal/desktop/theme"
 )
 
-// setQuotes gives the panel quotes as the goroutine would, at the window's time: a symbol that isn't in
-// quotes has none from then on.
+// setQuotes gives the panel quotes as the goroutine would for a request for the symbols on screen and
+// those of quotes, at the window's time: a symbol on screen that isn't in quotes has none from then on.
 func (ts *testShell) setQuotes(quotes map[string]Quote) {
-	syms := make([]string, 0, len(quotes))
+	syms := slices.Clone(ts.watchlist.syms)
 	for sym := range quotes {
-		syms = append(syms, sym)
+		if !slices.Contains(syms, sym) {
+			syms = append(syms, sym)
+		}
 	}
-	next, _ := makeQuotes(syms, quotes, ts.watchlist.quotes)
+	next, _ := makeQuotes(syms, quotes, ts.watchlist.quotes, nil)
 	ts.applyQuotes(ts.w.Now(), next)
 }
 
@@ -471,16 +480,24 @@ func TestTheChartsFeedPriceWins(t *testing.T) {
 func TestMakeQuotes(t *testing.T) {
 	last, changed := makeQuotes([]string{"A", "B", "C"}, map[string]Quote{
 		"A": quote(1, 1), "B": {Err: "no"}, "D": quote(4, 4),
-	}, nil)
+	}, nil, nil)
 	if !changed || len(last) != 1 || last["A"] == nil {
 		t.Fatalf("the first quotes are %v (changed %v), want A's alone", last, changed)
 	}
-	next, changed := makeQuotes([]string{"A"}, map[string]Quote{"A": quote(1, 1)}, last)
+	next, changed := makeQuotes([]string{"A"}, map[string]Quote{"A": quote(1, 1)}, last, nil)
 	if changed || next["A"] != last["A"] {
 		t.Errorf("the same quote is a new one (changed %v)", changed)
 	}
-	if _, changed := makeQuotes([]string{"A"}, nil, last); !changed {
-		t.Error("a quote that is gone isn't a change")
+	// A symbol that wasn't asked for keeps its quote; one that was and has none loses it.
+	next, changed = makeQuotes([]string{"E"}, map[string]Quote{"E": quote(5, 5)}, last, nil)
+	if !changed || next["A"] != last["A"] || next["E"] == nil || len(last) != 1 {
+		t.Errorf("after a request for E alone the quotes are %v (changed %v), want A's kept and last unchanged", next, changed)
+	}
+	if next, changed := makeQuotes([]string{"A"}, nil, last, nil); !changed || next["A"] != nil {
+		t.Error("a quote that is gone from the answer is kept")
+	}
+	if next, changed := makeQuotes([]string{"A"}, map[string]Quote{"A": {Err: "no"}}, last, nil); !changed || next["A"] != nil {
+		t.Error("a quote with an error is kept")
 	}
 	if firstDiff("1.08", "1.09") != 3 || firstDiff("9.99", "10.00") != 0 || firstDiff("1.0", "1.0") != 3 || firstDiff("−1.5", "−1.6") != 3 {
 		t.Error("firstDiff counts other than runes")
@@ -520,4 +537,131 @@ func (h hangingQuotes) Quotes(ctx context.Context, _ []string) (map[string]Quote
 	<-ctx.Done()
 	h.ended <- ctx.Err()
 	return nil, ctx.Err()
+}
+
+// The newer of the chart's feed and a quote wins, as the browser's onPrice has it: a feed price doesn't
+// hold a row once a quote brings a new price.
+func TestAQuoteAfterTheFeedWins(t *testing.T) {
+	reply := &changingQuotes{m: map[string]Quote{"BINANCE:BTCUSDT": quote(47000, -2)}}
+	ts, ft := quoteShell(t, twoLists, reply.reply)
+	ts.asked(t)
+	ts.awaitQuotes(t)
+	ts.setPrice("BINANCE:BTCUSDT", 48000) // the feed
+	ts.watchlist.stale = true
+	ts.w.Frame()
+	if got := ts.rowTexts(t, "BTCUSDT"); len(got) < 2 || got[1] != "48,000.00" {
+		t.Fatalf("with the feed's price the row says %q", got)
+	}
+	// The chart has left the symbol; the next quote's price is the newer one.
+	reply.set(map[string]Quote{"BINANCE:BTCUSDT": quote(47500, -1)})
+	ft.tick(5 * time.Second)
+	ts.asked(t)
+	ts.awaitQuotes(t)
+	if got := ts.rowTexts(t, "BTCUSDT"); !slices.Equal(got, []string{"BTCUSDT", "47,500.00", "−479.80", "−1.00%"}) {
+		t.Errorf("after a new quote the row says %q, want the quote's price", got)
+	}
+	// And a newer price of the feed wins again.
+	ts.setPrice("BINANCE:BTCUSDT", 47600)
+	ts.watchlist.stale = true
+	ts.w.Frame()
+	if got := ts.rowTexts(t, "BTCUSDT"); len(got) < 2 || got[1] != "47,600.00" {
+		t.Errorf("after the feed's new price the row says %q", got)
+	}
+	// A quote that goes away takes the price with it: dashes, until the feed brings one.
+	reply.set(map[string]Quote{})
+	ft.tick(5 * time.Second)
+	ts.asked(t)
+	ts.awaitQuotes(t)
+	if got := ts.rowTexts(t, "BTCUSDT"); !slices.Equal(got, []string{"BTCUSDT", "—", "—", "—"}) {
+		t.Errorf("without a quote the row says %q, want dashes", got)
+	}
+}
+
+// A list shown again has the prices it had at once, before its quotes are asked for again.
+func TestAListShownAgainHasItsPrices(t *testing.T) {
+	gate := make(chan struct{})
+	var gated atomic.Bool
+	ts, _ := quoteShell(t, twoLists, func(syms []string) (map[string]Quote, error) {
+		if gated.Load() {
+			<-gate
+		}
+		return fixedQuotes(map[string]Quote{
+			"BINANCE:BTCUSDT": quote(47000, -2), "BINANCE:DOGEUSDT": quote(0.3141, 7.34),
+		})(syms)
+	})
+	t.Cleanup(func() { close(gate) })
+	ts.asked(t)
+	ts.awaitQuotes(t)
+	ts.pickList(t, "Swing")
+	ts.asked(t)
+	ts.awaitQuotes(t)
+	if got := ts.rowTexts(t, "DOGEUSDT"); len(got) < 2 || got[1] != "0.3141" {
+		t.Fatalf("Swing's row says %q", got)
+	}
+	gated.Store(true) // Main's next answer doesn't come
+	ts.pickList(t, "Main")
+	ts.asked(t)
+	if got := ts.rowTexts(t, "BTCUSDT"); !slices.Equal(got, []string{"BTCUSDT", "47,000.00", "−959.18", "−2.00%"}) {
+		t.Errorf("Main shown again says %q before its quotes came, want the prices it had", got)
+	}
+}
+
+// The goroutine measures the numbers' texts for the window's metric, with its own shaper, so that the UI
+// thread doesn't; they are as wide as the UI thread measures them.
+func TestQuotesAreMeasuredOnTheGoroutine(t *testing.T) {
+	gate := make(chan struct{})
+	answer := fixedQuotes(map[string]Quote{
+		"BINANCE:BTCUSDT": quote(47000, -2), "BINANCE:ETHUSDT": quote(1500.25, 1.5), "US:AAPL": quote(350, 0),
+	})
+	ts, _ := quoteShell(t, twoLists, func(syms []string) (map[string]Quote, error) {
+		<-gate // until no frame is due
+		return answer(syms)
+	})
+	ts.asked(t)
+	close(gate)
+	// What the goroutine handed over, before a frame of the UI thread has seen it.
+	for end := time.Now().Add(5 * time.Second); !ts.handedOver(); time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("no quotes were handed over")
+		}
+	}
+	f := &ts.watchlist.feed
+	f.mu.Lock()
+	batch := f.batch
+	f.mu.Unlock()
+	if len(batch) != 3 {
+		t.Fatalf("%d quotes were handed over, want 3", len(batch))
+	}
+	gtx := layout.Context{Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}}
+	for sym, q := range batch {
+		if q.measured != gtx.Metric {
+			t.Errorf("%s's texts were measured for %v, want the window's %v", sym, q.measured, gtx.Metric)
+		}
+		for c := wlLast; c < wlCols; c++ {
+			if want := ts.th.MeasureFigures(gtx, q.text[c], kit.Roomy); q.width[c] != want {
+				t.Errorf("%s's %q is %d px wide as the goroutine measured it, want %d", sym, q.text[c], q.width[c], want)
+			}
+		}
+	}
+
+	// 500 changed prices cost the UI thread no measuring.
+	syms := make([]string, 500)
+	reply := map[string]Quote{}
+	for i := range syms {
+		syms[i] = fmt.Sprintf("S%03d", i)
+		reply[syms[i]] = quote(float64(1000+i)+0.25, 1)
+	}
+	measured := 0
+	next, _ := makeQuotes(syms, reply, nil, func(q *wlQuote) {
+		measured++
+		q.measure(kit.NewTheme(theme.Dark, ts.shaper), gtx.Metric)
+	})
+	if measured != 500 {
+		t.Fatalf("%d of 500 quotes were measured", measured)
+	}
+	for _, q := range next {
+		if q.measured != gtx.Metric {
+			t.Fatal("a quote of the batch wasn't measured")
+		}
+	}
 }

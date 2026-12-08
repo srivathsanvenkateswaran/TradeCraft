@@ -32,6 +32,9 @@ type Tokens struct {
 	Grid       color.NRGBA // the chart's grid lines
 	Scroll     color.NRGBA // a scrollbar's thumb
 	Selection  color.NRGBA // selected text
+	// RowSelected is a watchlist row that is selected, as the row being dragged is, and DropRing the fill
+	// inside the ring at the end of the line that marks where a dragged row would go.
+	RowSelected, DropRing color.NRGBA
 
 	MenuBg, MenuEdge color.NRGBA // a menu's card and the line around it
 	DialogEdge       color.NRGBA // the line around a dialog's card
@@ -70,6 +73,7 @@ var (
 		Accent: Hex("#2962ff"), AccentSoft: Hex("#132042"), Up: Hex("#089981"), Down: Hex("#f23645"),
 		Hover: Hex("#222222"), Grid: RGBA(242, 242, 242, 0.2), Scroll: Hex("#303030"),
 		Selection: Hex("#143a87"), OnDanger: Hex("#ffffff"), Warning: Hex("#ff9800"),
+		RowSelected: Hex("#142e61"), DropRing: Hex("#222222"),
 		DisabledBg: Hex("#303030"), DisabledText: Hex("#555555"),
 		MenuBg: Hex("#0e0e0e"), MenuEdge: Hex("#111111"), DialogEdge: Hex("#1d1d1d"),
 		ToggleOnBg: Hex("#f2f2f2"), ToggleOnText: Hex("#000000"), PrimaryHover: Hex("#dbdbdb"), TabTrack: Hex("#464646"),
@@ -85,6 +89,7 @@ var (
 		Accent: Hex("#2962ff"), AccentSoft: Hex("#e3effd"), Up: Hex("#089981"), Down: Hex("#f23645"),
 		Hover: Hex("#f2f2f2"), Grid: RGBA(34, 34, 34, 0.2), Scroll: Hex("#9c9c9c"),
 		Selection: Hex("#bbd9fb"), OnDanger: Hex("#ffffff"), Warning: Hex("#ff9800"),
+		RowSelected: Hex("#bbd9fb"), DropRing: Hex("#ffffff"),
 		DisabledBg: Hex("#ebebeb"), DisabledText: Hex("#b8b8b8"),
 		MenuBg: Hex("#ffffff"), MenuEdge: Hex("#ffffff"), DialogEdge: Hex("#ffffff"),
 		ToggleOnBg: Hex("#222222"), ToggleOnText: Hex("#ffffff"), PrimaryHover: Hex("#464646"), TabTrack: Hex("#f2f2f2"),

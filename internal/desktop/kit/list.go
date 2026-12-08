@@ -85,6 +85,7 @@ type List struct {
 	// Of the last Layout:
 	first, end int  // the rows in view
 	off        int  // how far it is scrolled, in device pixels
+	most       int  // how far it can be scrolled
 	rowPx      int  // a row's height
 	scrolls    bool // not all rows are in view
 }
@@ -266,6 +267,18 @@ func (l *List) Hovered() int {
 // Offset is how far the list is scrolled, in device pixels, as of the last Layout: row i's top is i rows
 // down from the list's top, less that.
 func (l *List) Offset() int { return l.off }
+
+// ScrollBy scrolls the list by px device pixels in the next Layout, towards its end for a positive px, no
+// further than its ends. It is for before the frame's Layout.
+func (l *List) ScrollBy(px float32) {
+	if l.rowPx > 0 {
+		l.top = max(0, l.top+float64(px)/float64(l.rowPx))
+	}
+}
+
+// CanScroll is whether the list can scroll towards its start and towards its end from where the last
+// Layout put it.
+func (l *List) CanScroll() (back, on bool) { return l.off > 0, l.off < l.most }
 
 // InView is the rows that the last frame had, from first to before end. What changes only other rows
 // needs no frame.
@@ -478,7 +491,7 @@ func (l *List) layout(
 	if n > 0 {
 		l.top = float64(off) / float64(rowPx)
 	}
-	l.off, l.rowPx = off, rowPx
+	l.off, l.rowPx, l.most = off, rowPx, most
 	l.first, l.end = min(off/rowPx, n), min((off+view+rowPx-1)/rowPx, n)
 
 	size := image.Pt(width, head+view)
