@@ -27,9 +27,9 @@ const (
 	legendButtonH = 22.0
 	legendButtonR = 2.0 // of the fill under a button
 	legendIcon    = 18.0
-	legendButtons = 3 // Hide, Settings, Remove
-	// The box of the buttons: after the last one 1 dp of margin and the border.
-	legendButtonsW = legendButtons*legendButtonW + 2
+	legendButtons = 3 // Hide, Settings, Remove; the volume's row has no Settings
+	// The box of the buttons is n buttons wide, then 1 dp of margin after the last one and the border.
+	legendBoxExtra = 2
 
 	toggleX      = 5.0 // from the rows' left edge
 	toggleGap    = 3.0 // above and below the button
@@ -46,11 +46,13 @@ const (
 
 // rowSpec is a row of the legend that is laid out as an indicator's: the volume's, or a study's.
 type rowSpec struct {
-	id      string       // what its LegendEvents have as Study; without one the row has no buttons
-	parts   []legendPart // the name, the inputs if args, and then the values
-	args    bool
-	hidden  bool // the first button is Show, and stays on the row
-	loading bool // loading dots follow
+	id     string       // what its LegendEvents have as Study; without one the row has no buttons
+	parts  []legendPart // the name, the inputs if args, and then the values
+	args   bool
+	hidden bool // the first button is Show, and stays on the row
+	// noSettings leaves Settings out of the buttons: the volume's row, whose volume has no settings yet.
+	noSettings bool
+	loading    bool // loading dots follow
 }
 
 // hasRow is whether s has a row in the legend. Every study has one, also while it is hidden, failed or
@@ -166,11 +168,22 @@ func (c *Chart) legendRow(gtx layout.Context, f *frame, spec *rowSpec, area imag
 	if spec.loading {
 		end += f.px(loadingGap + 2*loadingPitch + loadingDot + legendValueGap)
 	}
+	var actsBuf [legendButtons]legendAction
+	acts := actsBuf[:0]
+	eye := icons.Eye
+	if spec.hidden {
+		eye = icons.EyeOff
+	}
+	acts = append(acts, legendAction{ActHide, eye})
+	if !spec.noSettings {
+		acts = append(acts, legendAction{ActSettings, icons.Settings})
+	}
+	acts = append(acts, legendAction{ActRemove, icons.Close})
 	buttons := image.Rectangle{}
 	switch {
 	case spec.id == "":
 	case hovered:
-		buttons = image.Rect(titleEnd, y, titleEnd+f.px(legendButtonsW), y+h)
+		buttons = image.Rect(titleEnd, y, titleEnd+f.px(legendButtonW*float64(len(acts))+legendBoxExtra), y+h)
 	case spec.hidden:
 		buttons = image.Rect(titleEnd, y, titleEnd+f.px(legendButtonW), y+h)
 	}
@@ -212,14 +225,6 @@ func (c *Chart) legendRow(gtx layout.Context, f *frame, spec *rowSpec, area imag
 		in := image.Rect(buttons.Min.X, buttons.Min.Y+line, buttons.Max.X-line, buttons.Max.Y-line)
 		paint.FillShape(ops, th.Bg, clip.RRect{Rect: in, NE: rad - line, SE: rad - line}.Op(ops))
 	}
-	eye := icons.Eye
-	if spec.hidden {
-		eye = icons.EyeOff
-	}
-	acts := [legendButtons]struct {
-		act  LegendAct
-		icon *icons.Icon
-	}{{ActHide, eye}, {ActSettings, icons.Settings}, {ActRemove, icons.Close}}
 	for k, b := range acts {
 		r := image.Rect(titleEnd+f.px(legendButtonW*float64(k)), y, titleEnd+f.px(legendButtonW*float64(k+1)), y+h)
 		if r.Min.X >= buttons.Max.X {
@@ -229,6 +234,12 @@ func (c *Chart) legendRow(gtx layout.Context, f *frame, spec *rowSpec, area imag
 		c.legendButton(gtx, f, t, r, b.icon, legendIcon, th.Legend)
 		l.hit(t, r.Intersect(area))
 	}
+}
+
+// legendAction is a button of a legend row: what it reports and its icon.
+type legendAction struct {
+	act  LegendAct
+	icon *icons.Icon
 }
 
 // legendButton draws a button of a row in r, a row high: under the pointer it has a fill, which is 1 dp

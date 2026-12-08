@@ -754,3 +754,29 @@ func TestTheListIsAskedForOnce(t *testing.T) {
 		t.Errorf("one change asked Data.Indicators %d times", got)
 	}
 }
+
+// TradingView's Volume is the overlay on the price pane: with it off (removed on its legend row), the
+// dialog's Volume turns it on again instead of adding a pane, and says so. With it on, Volume adds the
+// indicator in its own pane, as the browser does.
+func TestPickerVolumeTurnsTheOverlayOn(t *testing.T) {
+	ts := openPicker(t, image.Pt(1280, 800), 1, nil)
+	ts.setVolume(false, false)
+	ts.w.Frame()
+	ts.w.Type("volume")
+	ts.w.Frame()
+	ts.clickText(t, "Volume")
+	if got := stateIDs(t, ts); len(got) != 0 {
+		t.Errorf("with the volume off the dialog's Volume added %v", got)
+	}
+	if v := ts.shown.Volume; !v || !ts.chart.ShowVolume {
+		t.Errorf("after the dialog's Volume the volume is shown %v, on the chart %v", v, ts.chart.ShowVolume)
+	}
+	if _, ok := ts.w.Find("Added Volume"); !ok {
+		t.Error("no toast")
+	}
+	ts.w.Frame()
+	ts.clickText(t, "Volume")
+	if got := stateIDs(t, ts); !slices.Equal(got, []string{"volume"}) {
+		t.Errorf("with the volume on the dialog's Volume added %v", got)
+	}
+}

@@ -436,6 +436,14 @@ func (s *Shell) pickerAdd(i int) {
 		return
 	}
 	d := p.rows[i].def
+	if d.ID == "volume" && !s.shown.Volume {
+		// TradingView's Volume is the overlay, which Remove on its row turned off: it comes back. The
+		// browser adds a pane of volume either way; with the overlay on, so does this.
+		s.setVolume(true, false)
+		s.host.Toast("Added "+s.defName(d.ID), kit.Info)
+		p.list.Selected, p.focus = i, true
+		return
+	}
 	uid := s.addIndicator(d.ID)
 	if slices.ContainsFunc(d.Inputs, func(in ta.Input) bool { return in.Type == "time" }) {
 		p.dialog.Close(&s.host)

@@ -1080,16 +1080,25 @@ func TestRowsMoveUnderAStillPointer(t *testing.T) {
 	}
 }
 
-// The volume's row has an indicator's buttons, which report LegendVolume.
+// The volume's row has Hide and Remove, which report LegendVolume, in a box as wide as two buttons. It
+// has no Settings: the volume has no settings in TradeCraft yet (its dialog is a difference for the PR).
 func TestVolumeRowHasButtons(t *testing.T) {
 	c, m := legendMouse()
-	for _, act := range []LegendAct{ActHide, ActSettings, ActRemove} {
+	var boxes []image.Rectangle
+	for _, act := range []LegendAct{ActHide, ActRemove} {
 		onto(t, m, actRow, LegendVolume)
 		r := onto(t, m, act, LegendVolume)
+		boxes = append(boxes, r)
 		m.click(middle(r))
 		if ev := c.LegendEvents(); !slices.Equal(ev, []LegendEvent{{act, LegendVolume}}) {
 			t.Errorf("button %d of the volume's row reports %v", act, ev)
 		}
+	}
+	if _, ok := hitOf(c, ActSettings, LegendVolume); ok {
+		t.Error("the volume's row has a Settings button that does nothing")
+	}
+	if f := &c.last; boxes[1].Min.X != boxes[0].Max.X {
+		t.Errorf("Remove is at %v after Hide at %v, want right after it (%d px a button)", boxes[1], boxes[0], f.px(legendButtonW))
 	}
 	onto(t, m, ActHide, LegendVolume)
 	if tip := c.LegendTip(); tip != "Hide" {

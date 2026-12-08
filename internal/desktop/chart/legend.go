@@ -435,7 +435,7 @@ func (c *Chart) drawFullLegend(gtx layout.Context, f *frame, bar int) {
 	cl := clip.Rect(area).Push(gtx.Ops)
 	if !collapsed {
 		if volume != nil {
-			c.legendRow(gtx, f, &rowSpec{id: LegendVolume, parts: volume, hidden: !c.ShowVolume}, area, y)
+			c.legendRow(gtx, f, &rowSpec{id: LegendVolume, parts: volume, hidden: !c.ShowVolume, noSettings: true}, area, y)
 			y += f.px(legendRowH)
 		}
 		y = c.studyRows(gtx, f, 0, bar, area, y)
