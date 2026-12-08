@@ -68,7 +68,6 @@ func (c *Chart) Layout(gtx layout.Context) layout.Dimensions {
 	c.scratch.Reset()
 	c.dots = false
 	if c.nextFrame(gtx) {
-		c.drawVisibleProfiles(gtx, &c.last)
 		c.addBody(gtx)
 		c.drawOverlay(gtx, &c.last)
 	} else if c.leg.hits, c.leg.ok = c.leg.hits[:0], false; c.status == NoPrices {

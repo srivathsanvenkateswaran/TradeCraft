@@ -1,6 +1,7 @@
 // The volume profiles are ported from the browser UI's web/js/volume-profile.js (VolumeProfile,
 // SessionVolumeProfile and RangeVolumeProfile), which Lightweight Charts draws as primitives of the main
 // series with zOrder "bottom": before the grid (src/gui/pane-widget.ts, v5.2.1), under everything else.
+// Here they come right after the grid, whose dots are opaque (see drawPlotGrid).
 
 package chart
 
@@ -351,8 +352,8 @@ func (c *Chart) fillProfile(ops *op.Ops, f *frame, kind ProfileKind, reach float
 	}
 }
 
-// drawProfiles draws the session and fixed range profiles of the drawn studies, in their order, for the body.
-// They are under the grid, as the library draws its primitives with zOrder "bottom" first.
+// drawProfiles draws the session and fixed range profiles of the drawn studies, in their order, for the body,
+// before everything but the grid.
 func (c *Chart) drawProfiles(ops *op.Ops, f *frame) {
 	for k := range c.profiles.list {
 		e := &c.profiles.list[k]
@@ -365,9 +366,9 @@ func (c *Chart) drawProfiles(ops *op.Ops, f *frame) {
 	}
 }
 
-// drawVisibleProfiles draws the visible range's profiles in every frame, before the body and so under it:
-// they change as the view moves, and are computed again only when the bars in view change. The point of
-// control has its name at the plot's right edge in 10 px text, as the browser writes it.
+// drawVisibleProfiles draws the visible range's profiles in every frame, between the body's grid and the rest
+// of it (see addBody): they change as the view moves, and are computed again only when the bars in view
+// change. The point of control has its name at the plot's right edge in 10 px text, as the browser writes it.
 func (c *Chart) drawVisibleProfiles(gtx layout.Context, f *frame) {
 	var pc clip.Stack
 	clipped := false

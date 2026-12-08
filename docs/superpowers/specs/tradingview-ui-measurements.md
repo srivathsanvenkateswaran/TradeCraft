@@ -1223,12 +1223,12 @@ What the chart takes: nothing of the above. TradingView's built-ins draw Pine sh
 | Down volume | `rgba(242,54,69,…)`, same alphas, at the right edge | `rgba(242,54,69,…)`, same alphas, after the up volume | `rgba(242,54,69,…)`, same alphas, after the up volume |
 | Point of control | `#ff9800` dashed 4 on, 3 off, 1 wide, across the plot, with "POC" in 10 px at 4 from the right edge, its baseline 4 above the line | `#ff9800` 1.5 wide across the session | `#ff9800` 1.5 wide across the range |
 | Band | none | none | `rgba(41,98,255,0.06)` over the range, the pane's full height |
-| Order | under everything, the grid included (primitives with zOrder `bottom`) | the same | the same |
+| Order | under everything, the grid included (primitives with zOrder `bottom`); the chart draws them right after the grid (below) | the same | the same |
 
 What the chart does otherwise:
 
 - On an upside-down scale the browser draws each row 1 px high, as it takes a row's top from its upper price. The chart draws the rows from whichever of their two prices is higher on screen.
-- The grid's dots are drawn opaque (the chart's `grid.go`), so where a dot crosses a profile it shows the grid over the background, not over the profile.
+- The grid's dots are drawn opaque (the chart's `grid.go`), so the profiles are drawn over the grid rather than under it, which would leave holes at the dots. Where a dot crosses a profile, the profile over the grid comes within a few levels of the browser's grid over the profile.
 - The visible range's profile is drawn under the session and fixed range ones whatever the order of the indicators.
 
 ---

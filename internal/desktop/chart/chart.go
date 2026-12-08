@@ -137,8 +137,10 @@ type Chart struct {
 
 	body     op.Ops // the body's recording (see addBody)
 	bodyCall op.CallOp
-	bodyKey  bodyKey // what it was drawn from
-	bodyOK   bool    // whether there is one
+	gridCall op.CallOp // the part of bodyCall before the visible range's profiles
+	restCall op.CallOp // and the part after them
+	bodyKey  bodyKey   // what it was drawn from
+	bodyOK   bool      // whether there is one
 
 	bodyBuilds, scaleBuilds int // how often Layout made them, for tests
 

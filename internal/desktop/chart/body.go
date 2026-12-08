@@ -90,7 +90,8 @@ func (c *Chart) nextFrame(gtx layout.Context) bool {
 	return c.lastOK
 }
 
-// addBody adds the body for the frame in c.last to gtx.Ops, recording it again if it changed.
+// addBody adds the body for the frame in c.last to gtx.Ops, recording it again if it changed, with the
+// visible range's volume profiles between the price pane's grid and the rest (drawVisibleProfiles).
 //
 // The recording is in c.body, which only the chart resets, so it is there for any later frame
 // to call. The labels' glyph paths are in op lists of their own that the shaper makes once and
@@ -101,17 +102,36 @@ func (c *Chart) addBody(gtx layout.Context) {
 		rec := gtx
 		rec.Ops = &c.body
 		m := op.Record(&c.body)
+		g := op.Record(&c.body)
+		c.drawPlotGrid(rec, &c.last)
+		c.gridCall = g.Stop()
+		c.gridCall.Add(&c.body)
+		r := op.Record(&c.body)
 		c.drawBody(rec, &c.last)
+		c.restCall = r.Stop()
+		c.restCall.Add(&c.body)
 		c.bodyCall = m.Stop()
 		c.bodyKey, c.bodyOK = k, true
 		c.bodyBuilds++
 	}
-	c.bodyCall.Add(gtx.Ops)
+	c.gridCall.Add(gtx.Ops)
+	c.drawVisibleProfiles(gtx, &c.last)
+	c.restCall.Add(gtx.Ops)
+}
+
+// drawPlotGrid draws the price pane's grid, the first part of the body. The grid's dots are opaque (see
+// grid.go), so it is drawn on the background and the volume profiles over it. The library draws the
+// profiles first and its translucent grid over them; where a dot crosses a profile the two orders differ by
+// a little, and drawing the profiles under opaque dots would leave holes in them.
+func (c *Chart) drawPlotGrid(gtx layout.Context, f *frame) {
+	defer clip.Rect(f.plot).Push(gtx.Ops).Pop()
+	c.drawGrid(gtx.Ops, f)
 }
 
 // drawBody draws the part of the chart that stays as it is while the pointer moves and the countdown
-// ticks: the session and fixed range volume profiles, grid, series, price line, markers, volume, studies, the indicator panes, and both axes' labels. It must
-// not add input ops, or use anything that preKey doesn't cover.
+// ticks, after the price pane's grid (drawPlotGrid): the session and fixed range volume profiles, series,
+// price line, markers, volume, studies, the indicator panes, and both axes' labels. It must not add input
+// ops, or use anything that preKey doesn't cover.
 func (c *Chart) drawBody(gtx layout.Context, f *frame) {
 	ops := gtx.Ops
 	lw := f.lineWidth()
@@ -120,7 +140,6 @@ func (c *Chart) drawBody(gtx layout.Context, f *frame) {
 	// ---- plot ----
 	pc := clip.Rect(f.plot).Push(ops)
 	c.drawProfiles(ops, f)
-	c.drawGrid(ops, f)
 
 	c.percentBaseLine(f)
 	c.fillRects(ops, b.percentBase, c.Theme.PercentBase)
