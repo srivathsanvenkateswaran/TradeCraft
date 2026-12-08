@@ -61,7 +61,8 @@ const (
 const localZoneName = "Local time"
 
 // bottomBar is the bar under the chart: the range tabs and Go to at its left and the clock at its right.
-// The scale's toggles are Task 48.
+// tradingview.com has nothing for the price scale in it: A and L are at the foot of the price axis
+// (scaletoggles.go).
 type bottomBar struct {
 	tabs []kit.Area // one for each of rangeTabs
 	// goTo is the button after the tabs (goto.go). A bar too narrow for the tabs has it as the last row

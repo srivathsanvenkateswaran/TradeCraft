@@ -16,6 +16,7 @@ import (
 
 	"gioui.org/io/key"
 
+	"tradecraft/internal/desktop/chart"
 	"tradecraft/internal/desktop/chart/fixture"
 	"tradecraft/internal/desktop/goldentest"
 	"tradecraft/internal/series"
@@ -267,6 +268,17 @@ var goldenPoses = map[string]goldenScene{
 		waitForStudies(t, ts)
 		r := ts.regions.chart
 		ts.w.Move(float32(r.Min.X)+30*s, float32(r.Min.Y)+60*s) // the third row: the title, the volume, the EMA
+	}},
+	// L is on and under the pointer, which has rested there: its tooltip shows. A is on.
+	"scale": {pane: studiesPane + `,"log":true`, pose: func(t *testing.T, ts *testShell, s float32) {
+		waitForStudies(t, ts)
+		ts.w.Move(ts.scaleButton(t, 0, chart.ScaleLog))
+		ts.w.Advance(time.Second)
+	}},
+	// A click hides the tooltip: the pane's A is off and under the pointer, its L off.
+	"scale-pane": {pane: studiesPane, pose: func(t *testing.T, ts *testShell, s float32) {
+		waitForStudies(t, ts)
+		ts.w.Click(ts.scaleButton(t, 1, chart.ScaleAuto))
 	}},
 	"indicators-ma": {pose: func(t *testing.T, ts *testShell, s float32) {
 		ts.awaitDefs(t, 1)

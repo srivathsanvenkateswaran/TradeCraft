@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"tradecraft/internal/desktop/chart"
-	"tradecraft/internal/desktop/chart/scale"
 	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/desktop/theme"
 	"tradecraft/internal/desktop/watch"
@@ -72,6 +71,10 @@ type view struct {
 	Type       chart.Type
 	TypeID     string // the pane's type as the state has it, "" for none; Type is candles for an unknown one
 	Log        bool
+	// Scale is the pane's scale when it is one the desktop knows, scalePercent, and "" otherwise. Log
+	// wins over it (mode). Inverted is whether the price scale is upside down.
+	Scale      string
+	Inverted   bool
 	Indicators []state.Indicator
 	Theme      string // "dark" or "light"
 	Volume     bool
@@ -128,6 +131,10 @@ func viewOf(s *state.State) view {
 			v.Type, _ = chart.ParseType(v.TypeID)
 		}
 		v.Log = pane.Log != nil && *pane.Log
+		if pane.Scale != nil && *pane.Scale == scalePercent {
+			v.Scale = scalePercent
+		}
+		v.Inverted = pane.Inverted != nil && *pane.Inverted
 		v.Indicators = cloneIndicators(pane.Indicators)
 	}
 	if st := s.Settings; st != nil {
@@ -334,13 +341,11 @@ func (s *Shell) sync() {
 	if first || !sameIndicators(v.Indicators, old.Indicators) {
 		s.studies.due = true
 	}
-	if first || v.Log != old.Log {
-		switch {
-		case v.Log:
-			s.chart.SetMode(scale.Log)
-		case s.chart.Mode() == scale.Log:
-			s.chart.SetMode(scale.Normal)
-		}
+	if mode := v.mode(); (first || mode != old.mode()) && s.chart.Mode() != mode {
+		s.chart.SetMode(mode)
+	}
+	if (first || v.Inverted != old.Inverted) && s.chart.Inverted() != v.Inverted {
+		s.chart.SetInverted(v.Inverted)
 	}
 	if v.Volume {
 		s.studies.volumeRow = false

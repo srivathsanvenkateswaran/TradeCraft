@@ -122,6 +122,7 @@ type Shell struct {
 	search   search    // search.go
 	side     side      // side.go
 	bottom   bottomBar // bottombar.go
+	scaleTip scaleTip  // the tooltip of the price axis' A or L under the pointer (scaletoggles.go)
 	ranges   ranges    // ranges.go
 	// watchlist is the side panel's content (watchlist.go).
 	watchlist watchlist

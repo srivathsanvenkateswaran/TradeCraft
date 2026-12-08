@@ -37,7 +37,11 @@ type Pane struct {
 	Indicators       []Indicator
 	Compare          []string
 	Log              *bool
-	Extra            map[string]json.RawMessage
+	// "scale" and "inverted" are the desktop's: what the price scale measures besides prices, "percent",
+	// and whether it is upside down. Today's browser version keeps them without reading them.
+	Scale    *string
+	Inverted *bool
+	Extra    map[string]json.RawMessage
 }
 
 // Indicator is one indicator on a chart.
@@ -117,6 +121,8 @@ func (p *Pane) fields() ([]field, *map[string]json.RawMessage) {
 		array("indicators", &p.Indicators, recordCodec[Indicator]()),
 		array("compare", &p.Compare, stringCodec),
 		optional("log", &p.Log, boolCodec),
+		optional("scale", &p.Scale, stringCodec),
+		optional("inverted", &p.Inverted, boolCodec),
 	}, &p.Extra
 }
 
@@ -237,7 +243,7 @@ func (s *State) Clone() *State {
 func (p Pane) clone() Pane {
 	return Pane{Symbol: clonePtr(p.Symbol), TF: clonePtr(p.TF), Type: clonePtr(p.Type),
 		Indicators: cloneSlice(p.Indicators, Indicator.clone), Compare: slices.Clone(p.Compare),
-		Log: clonePtr(p.Log), Extra: cloneExtra(p.Extra)}
+		Log: clonePtr(p.Log), Scale: clonePtr(p.Scale), Inverted: clonePtr(p.Inverted), Extra: cloneExtra(p.Extra)}
 }
 
 func (i Indicator) clone() Indicator {

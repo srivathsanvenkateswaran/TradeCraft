@@ -1148,7 +1148,7 @@ What the shell takes, and what it leaves: TradeCraft's built-in indicators are T
 | Go to | 38×38 calendar icon, tooltip "Go to" | CSS |
 | Clock | "16:33:08 UTC", 14px/18px, 104 wide, tooltip "Timezone" | CSS |
 | ADJ | "Adjust data for dividends" toggle | CSS |
-| %, log, auto | not in the bottom bar. Two 20×22 buttons "A" (Auto) and "L" (Logarithmic) sit at the bottom of the price scale (x 1038 and 1062, y 807): radius 4px, 1px border, on = filled #f2f2f2 text #000 (dark) / #222 text #fff (light), off = border #464646 (dark) / #ebebeb (light). No percent button was shown. | CSS |
+| %, log, auto | not in the bottom bar. Two 20×22 buttons "A" (Auto) and "L" (Logarithmic) sit at the bottom of the price scale (x 1038 and 1062, y 807): radius 4px, 1px border, on = filled #f2f2f2 text #000 (dark) / #222 text #fff (light), off = border #464646 (dark) / #ebebeb (light). No percent button was shown. Section 9.3 has them in full. | CSS |
 | Bottom panel tabs | none on this layout (bottom area 0 px tall) | CSS |
 
 Go-to dialog (beh): 302×565, radius 20px; title "Go to" 600 20px; tabs Date / Custom range; date field 150×34 + time field 64 wide (disabled, #f2f2f2); month header with prev/next 34×34 buttons radius 8px; weekday labels 14px #707070; day cells 34×34 radius 8px, today filled #222 with #fff text (light); future days #b8b8b8; footer Cancel and Go to.
@@ -1337,6 +1337,63 @@ Chrome through the Playwright tools, not signed in, BTCUSDT on 1D and 1h and AAP
 | The icons | TradeCraft's calendar, clock and chevrons | its own icons |
 
 ---
+
+### 9.3 Scale toggles, measured for PR 7 (2026-12-08, 08:32–09:10 UTC, 1280 × 800, CSS unless marked)
+
+Not signed in, BINANCE:BTCUSDT on 1D, dark; the light values are the stylesheet's rules for `.chart-widget__bottom--themed-light`, read with the widget's class switched and put back. The scale's state was read from `TradingViewApi.activeChart().getPanes()[i].getMainSourcePriceScale()` (`getMode`: 0 prices, 1 log, 2 percent; `isAutoScale`, `isInverted`, `getVisiblePriceRange`) and from the buttons' `activated` class.
+
+**The bottom bar has no `%`, `log` or `auto`.** Its buttons at 1280 × 800 are the range tabs, Go to and the clock, on BTCUSDT and on NASDAQ:AAPL. AAPL had no `ADJ` button either for a visitor (section 9 saw one at 1440 × 900 on a signed-in account). The scale's two buttons are on the price axis: `A` and `L`. There is no button for percent and none for the inverted scale.
+
+| Element | State | Property | Value (dark / light) | Seen |
+|---|---|---|---|---|
+| Strip | `.price-axis__modeButtons`, one in every pane's `.price-axis` | place | at the foot of the pane's part of the axis: `position: absolute; bottom: 0; margin-inline: 1px; width: calc(100% - 2px)`, 30 high, `z-index: 3` over the axis' labels. In an axis 80 wide of a pane 691 high: 851, 703, 78 × 30 | CSS |
+| | | fill | inline `background`: the chart's background, #000000 / #ffffff | CSS |
+| | shown | | only while the pointer is on that pane's part of the price axis, the strip included (the class `price-axis__modeButtons_hidden`, `visibility: hidden`, comes off). Hidden with the pointer on the plot, on the time axis and in the corner under the price axis. Seen shown in an axis from 691 down to 103 high; a lower one wasn't tried | beh |
+| Buttons | `button[aria-label="Toggle auto scale"]` `A`, `button[aria-label="Toggle log scale"]` `L` | box | 20 × 22 each: `width: 20px; padding: 1px 0; border: 1px solid; border-radius: 4px`. Two halves of the strip, `padding: 4px`, the first `justify-content: flex-end; padding-inline-end: 2px`, the second `flex-start; padding-inline-start: 2px`: the buttons are 4 apart about the axis' middle, 4 over the pane's lower edge. A at 868, 707 and L at 892, 707 | CSS |
+| | | text | 400 14px/18px, tabular figures, centred; `cursor: default` | CSS |
+| | off | colours | text #dbdbdb / #000000, line #464646 / #ebebeb, no fill | CSS |
+| | off, under the pointer | fill | #222222 / #f2f2f2 | CSS, beh |
+| | off, pressed | fill | #303030 / #ebebeb (`:active`) | CSS |
+| | on (class `priceScaleModeButton_activated`) | colours | fill and line #f2f2f2 / #222222, text #000000 / #ffffff | CSS |
+| | on, under the pointer | fill and line | #dbdbdb / #464646; pressed the same (the `:hover` rule comes after `:active`) | CSS, beh |
+| Tooltips | `data-tooltip` | text | `Auto (fits data to screen)` and `Logarithmic`. No keys in either | CSS |
+| | | place | the common tooltip, 24 high, over the button with its lower edge 4 above it, centred on it: 169 wide at 793, 679 for A, 89 wide at 857, 679 for L | beh |
+
+**What they do** (beh):
+
+| Action | Result |
+|---|---|
+| Click on `A` | auto scale off: the range on screen stays (36,282..93,084 before and after). Again: on. Each click toggles |
+| Drag of the price axis | auto scale off, `A` drawn off. A double click on the axis turns it on again |
+| Click on `L`, or ⌥L | log on or off. **Auto scale stays as it is.** With auto off the range's two ends stay where they are on screen: 34,186..95,266 became 36,053..98,600 in log, which is the inner range (without the 10% and 8% margins) converted end by end, as Lightweight Charts' `PriceScale.setMode` does; back in prices it was 34,186..95,266 again |
+| ⌥P | percent on or off. On turns **auto scale on**. Off leaves it on. `L` and `A` are the only buttons in percent too |
+| ⌥L in percent, ⌥P in log | the one replaces the other (mode 1 and 2). ⌥P again after that goes to prices, not back to log |
+| Drag of the price axis in percent, double click there | nothing: the range stays and auto stays on |
+| Click on `A` in percent | `A` is drawn off and `isAutoScale` is false; the axis still shows percent and still can't be dragged. A second click: auto on **and the scale back in prices** (mode 0) |
+| ⌥L from percent with `A` off | log with auto off, on the range that fits |
+| ⌥I | the main scale upside down or back. No button shows it |
+| ⌥A | Add alert (the shortcuts list). Nothing for a visitor; auto scale has no key |
+| ⌥L, ⌥P, ⌥I with an RSI pane, also after a click in that pane | the price pane's scale only. The RSI pane's stays in mode 0 |
+| The RSI pane's own `A` and `L` | its own scale: `L` put it in log (4.03..95.09 became 9.31..110.16) and left the price pane alone; `A` fixed its range; a drag of its part of the axis turned its auto off and a double click on again |
+
+Two clicks within about 300 ms on a button gave results that didn't repeat (a double click on the axis is reset); they were read again with 900 ms between clicks, which is what the table has.
+
+**What TradeCraft takes from this, and what still differs.**
+
+| Part | TradeCraft | Reason |
+|---|---|---|
+| Where the switches are | `A` and `L` at the foot of each pane's part of the price axis while the pointer is on it; nothing in the bottom bar. The plan had `%`, `log` and `auto` at the bar's right | tradingview.com has them there |
+| Sizes, colours, tooltips, when they show | as measured | |
+| `L`, ⌥L, ⌥P, auto scale across them, `A` in percent | as measured: `Chart.SetMode` keeps auto scale and a range set by hand between prices and log, and turns auto on for percent. Stage 1a turned auto on at every change of mode | |
+| Indicator panes | their own `A` and `L`, for their own scale. `A` off keeps the range on screen; the pane's part of the axis can't be dragged | Stage 2 (decision 16) |
+| Saved | the price pane's log as `log`, percent as `scale: "percent"`, the inverted scale as `inverted: true`; auto scale and an indicator pane's scale are not | The state has a pane per chart, not per indicator pane; tradingview.com keeps a layout's scales in its account |
+| A pane too low for the strip | no buttons in a pane under 30 high | not seen on tradingview.com, whose lowest pane tried was 103 |
+| A press on a button | never reaches the axis: two quick clicks are two clicks | tradingview.com's quick clicks didn't repeat |
+| Settings › Scales and lines › Scale modes (A and L) | not built: the buttons show on the pointer, tradingview.com's default | the Settings dialog has no Scales and lines section (section 23.9); the row wasn't opened in this pass |
+| The buttons while a pane is dragged | hidden | not tried on tradingview.com |
+| ⌥R and a new symbol | every pane's auto scale on again | ⌥R on tradingview.com wasn't tried with a pane's `A` off |
+| `ADJ` | not built | TradeCraft's data has no switch between adjusted and unadjusted prices |
+| Letter widths | Inter's | Inter is the font |
 
 ## 10. Right-click menus
 

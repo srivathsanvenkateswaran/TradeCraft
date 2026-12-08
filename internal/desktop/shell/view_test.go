@@ -384,7 +384,8 @@ func TestVolumeIsAppliedOnEverySync(t *testing.T) {
 	}
 }
 
-// The pane's log goes to the chart: on is Log, off goes back to Normal from Log and leaves another mode.
+// The pane's log goes to the chart: on is Log, off goes back to Normal, or to percent when the pane has
+// that as its scale.
 func TestLogFollowsThePane(t *testing.T) {
 	ts := openTestShell(t, `{"panes":[{"log":true}]}`, &memPrefs{}, image.Pt(1280, 800), 1)
 	waitForLoad(t, ts.Shell, ts.w, ts.data)
@@ -396,13 +397,19 @@ func TestLogFollowsThePane(t *testing.T) {
 	if ts.chart.Mode() != scale.Normal {
 		t.Errorf("log off: mode %v", ts.chart.Mode())
 	}
-	patch(t, ts, "panes", `[{"log":true}]`)
+	// Percent is the pane's scale (scaletoggles.go): log off beside it leaves the chart in percent, and
+	// without it the chart shows prices.
+	patch(t, ts, "panes", `[{"log":true,"scale":"percent"}]`)
 	ts.w.Frame()
-	ts.chart.SetMode(scale.Percent) // ⌥P, which the state doesn't keep yet
-	patch(t, ts, "panes", `[{"log":false}]`)
+	patch(t, ts, "panes", `[{"log":false,"scale":"percent"}]`)
 	ts.w.Frame()
 	if ts.chart.Mode() != scale.Percent {
-		t.Errorf("log off from percent: mode %v", ts.chart.Mode())
+		t.Errorf("log off beside percent: mode %v", ts.chart.Mode())
+	}
+	patch(t, ts, "panes", `[{"log":false}]`)
+	ts.w.Frame()
+	if ts.chart.Mode() != scale.Normal {
+		t.Errorf("percent gone: mode %v", ts.chart.Mode())
 	}
 }
 

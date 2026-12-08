@@ -59,6 +59,8 @@ var goldenScenes = []string{
 	"settings-style",        // the same on Style
 	"settings-palette",      // the colour popup of the RSI's line, the pointer on a swatch
 	"studies",               // an EMA 21 and an RSI on the chart, the pointer on the EMA's row of the legend
+	"scale",                 // the log scale on: A and L at the foot of the price axis, the pointer rested on L
+	"scale-pane",            // the RSI pane's A just clicked off, the pointer still on it
 }
 
 // The plan's names for the dialogs' images are other scenes here: its shell-picker is indicators-ma, its
