@@ -268,7 +268,7 @@ go build -o bin/tradecraft ./cmd/tradecraft
 bin/tradecraft                    # then open http://localhost:3777/app
 ```
 
-The start scripts do the first two steps, in this order. A `tradecraft` built without the first one still answers at `/app`, with a page that says how to build it. It needs a browser with WebAssembly and WebGL: a current Chrome, Firefox or Safari.
+The start scripts do the first two steps, in this order. When the page can't be built, for example without a network the first time, they stop and print the command that starts TradeCraft without it. A `tradecraft` built without the first one still answers at `/app`, with a page that says how to build it. It needs a browser with WebAssembly and WebGL: a current Chrome, Firefox or Safari.
 
 ## Commands
 
