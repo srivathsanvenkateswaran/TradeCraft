@@ -4,6 +4,7 @@ import (
 	"context"
 	"image"
 	"math"
+	"runtime"
 	"testing"
 	"time"
 
@@ -95,7 +96,8 @@ func TestGoToButton(t *testing.T) {
 		if !ok || tip.Max.Y > got.Min.Y || tip.Max.Y < got.Min.Y-px(12) {
 			t.Errorf("at %v× the tooltip is at %v (%v), want just over the button at %v", scale, tip, ok, got)
 		}
-		for _, k := range []string{"⌥", "G"} {
+		// The keys are printed as the system the tests run on prints them: ⌥ and G on a Mac, Alt and G elsewhere.
+		for _, k := range goToKeys.Parts(runtime.GOOS) {
 			if r, ok := ts.w.Find(k); !ok || r.Min.X < tip.Max.X || r.Max.Y > got.Min.Y {
 				t.Errorf("at %v× the tooltip has no key %s after its name", scale, k)
 			}
