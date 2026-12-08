@@ -28,6 +28,7 @@ var nan = math.NaN()
 // batch is the chart's reusable drawing buffers.
 type batch struct {
 	up, down, upBorder, downBorder []rect        // the series
+	colored, coloredBorder         []colorRects  // bars in the colours studies give them (Study.BarColors)
 	ohlc                           []rect        // Bars' lines and ticks, before ohlcBarRects cuts them
 	hist                           []rect        // a histogram's columns, before histogram cuts them
 	histGroups                     []colorRects  // a study's histogram's columns, by colour
@@ -90,7 +91,12 @@ func (c *Chart) Layout(gtx layout.Context) layout.Dimensions {
 //
 // For Baseline it goes by the bar's price against the base's. With the scale inverted that isn't the
 // colour the line has there, which goes by the side of the base on screen. TradingView has both.
+//
+// A colour a study gives the bar is its colour, as the library's last value takes the bar's own colour.
 func (c *Chart) barColor(f *frame, i int) color.NRGBA {
+	if col := c.barCol(i); col != (color.NRGBA{}) {
+		return col
+	}
 	var up bool
 	switch c.disp.typ {
 	case Line, LineMarkers, StepLine, Area:
@@ -133,17 +139,27 @@ func (c *Chart) drawVolume(ops *op.Ops, f *frame) {
 		col  color.NRGBA
 	}{{b.upVol, th.VolumeUp}, {b.downVol, th.VolumeDown}} {
 		b.volRest = append(b.volRest[:0], v.cols...)
-		for _, under := range []struct { // what is on top first
-			rects []rect
-			col   color.NRGBA
-		}{{b.dash, line}, {b.upBorder, th.Up}, {b.downBorder, th.Down}, {b.up, th.Up}, {b.down, th.Down}, {b.percentBase, th.PercentBase}} {
-			if len(under.rects) == 0 {
-				continue
+		over := func(rects []rect, col color.NRGBA) {
+			if len(rects) == 0 {
+				return
 			}
-			b.volCut, b.volOver = cutRects(b.volCut[:0], b.volOver[:0], b.volRest, under.rects, f.barReach())
+			b.volCut, b.volOver = cutRects(b.volCut[:0], b.volOver[:0], b.volRest, rects, f.barReach())
 			b.volRest, b.volCut = b.volCut, b.volRest
-			c.fillRects(ops, b.volOver, theme.ForLinearBlend(v.col, under.col))
+			c.fillRects(ops, b.volOver, theme.ForLinearBlend(v.col, col))
 		}
+		// What is on top first.
+		over(b.dash, line)
+		for _, g := range b.coloredBorder {
+			over(g.rects, th.onBg(g.col))
+		}
+		over(b.upBorder, th.Up)
+		over(b.downBorder, th.Down)
+		for _, g := range b.colored {
+			over(g.rects, th.onBg(g.col))
+		}
+		over(b.up, th.Up)
+		over(b.down, th.Down)
+		over(b.percentBase, th.PercentBase)
 		c.fillRects(ops, b.volRest, th.onBg(v.col))
 	}
 }

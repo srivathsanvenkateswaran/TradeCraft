@@ -186,6 +186,7 @@ func (c *Chart) computeScales(gtx layout.Context, f *frame) Status {
 		}
 	}
 	pmin, pmax = c.studySpan(f, 0, pmin, pmax)
+	c.placeMarks()
 	if pmin > pmax { // none of the bars in view has a price
 		return NoPrices
 	}
@@ -201,6 +202,7 @@ func (c *Chart) computeScales(gtx layout.Context, f *frame) Status {
 	} else {
 		f.ps = scale.NewPriceScaleIn(f.plotH, pmin, pmax, f.minMove, conv, c.inverted)
 	}
+	c.markerScaleMargins(f)
 	f.vs, f.volIdx = scale.PriceScale{}, -1
 	if f.volume {
 		f.vs = scale.NewVolumeScale(f.plotH, vmax)

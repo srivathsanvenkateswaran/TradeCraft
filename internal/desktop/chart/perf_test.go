@@ -60,6 +60,8 @@ func newPanner(tb testing.TB, typ Type, batchPaths bool, studies studySet) *pann
 		c.SetStudies(priceStudies(c.disp.bars))
 	case inPanes:
 		c.SetStudies(paneStudies(c.disp.bars))
+	case withMarkers:
+		c.SetStudies(append(priceStudies(c.disp.bars), markerStudies(c.disp.bars)))
 	}
 	p := &panner{c: c, gtx: layout.Context{
 		Ops:         new(op.Ops),
@@ -127,10 +129,39 @@ func percentile(times []time.Duration, p int) time.Duration {
 type studySet uint8
 
 const (
-	noStudies studySet = iota
-	onPrice            // priceStudies
-	inPanes            // paneStudies
+	noStudies   studySet = iota
+	onPrice              // priceStudies
+	inPanes              // paneStudies
+	withMarkers          // priceStudies and markerStudies
 )
+
+// markerStudies is a study with markers on two bars in five, about 510 of the 1,280 bars in view, half of
+// them with a text, in all positions and shapes and in two colours, as candle patterns and crosses have, and
+// every seventh bar in another colour.
+func markerStudies(bars []series.Candle) Study {
+	green, red, orange := theme.Hex("#26a69a"), theme.Hex("#ef5350"), theme.Hex("#ff9800")
+	st := Study{ID: "patterns", Name: "Patterns", BarColors: make([]color.NRGBA, len(bars))}
+	shapes := []string{"arrowUp", "arrowDown", "circle", "square"}
+	texts := []string{"Doji", "Engulfing", "Cross up", "Hammer"}
+	for i, b := range bars {
+		if i%7 == 0 {
+			st.BarColors[i] = orange
+		}
+		if k := i % 5; k == 0 || k == 3 {
+			m := Marker{Time: b.Time, Position: "belowBar", Shape: shapes[i%4], Color: green}
+			if i%3 == 0 {
+				m.Position, m.Color = "aboveBar", red
+			} else if i%11 == 0 {
+				m.Position = "inBar"
+			}
+			if i%2 == 0 {
+				m.Text = texts[i/2%4]
+			}
+			st.Markers = append(st.Markers, m)
+		}
+	}
+	return st
+}
 
 // paneStudies is a chart with indicators in panes: EMA 21 and Bollinger Bands on the price pane, RSI 14 with
 // its levels in a pane and MACD's line, signal and histogram in another, roughly computed on bars.
@@ -248,12 +279,14 @@ type panCase struct {
 }
 
 // panCases is what the budget is measured for: every chart type, candles with priceStudies and candles with
-// paneStudies. Those with studies have the bound of the other types.
+// paneStudies, and candles with priceStudies and markerStudies. Those with studies have the bound of the other
+// types.
 var panCases = func() (cs []panCase) {
 	for _, typ := range Types {
 		cs = append(cs, panCase{typ.ID(), typ, noStudies})
 	}
-	return append(cs, panCase{"candles-studies", Candles, onPrice}, panCase{"candles-panes", Candles, inPanes})
+	return append(cs, panCase{"candles-studies", Candles, onPrice}, panCase{"candles-panes", Candles, inPanes},
+		panCase{"candles-markers", Candles, withMarkers})
 }()
 
 // drawings is the ways to draw rectangles (see Chart.BatchPaths). Every type has some, if only the grid

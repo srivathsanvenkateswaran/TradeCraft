@@ -44,9 +44,16 @@ type Study struct {
 	// ("9 close" after "EMA").
 	Args string
 	// Pane is 0 for the price pane, where the studies are drawn over the bars in their order.
-	Pane         int
-	Series       []Series
-	Levels       []float64
+	Pane   int
+	Series []Series
+	Levels []float64
+	// Markers are shapes over, under and on the price pane's bars, whatever the study's pane, as
+	// Lightweight Charts' series markers of the main series (see markers.go).
+	Markers []Marker
+	// BarColors is a colour per display bar for candles, hollow candles and bars, body, border and wick
+	// together, in the price pane (Pine's barcolor). The zero colour keeps the bar's own. A later study's
+	// colour wins over an earlier one's.
+	BarColors    []color.NRGBA
 	NoAutoscale  bool // the price scale doesn't fit the study's values
 	VolumeFormat bool
 	// A study that is hidden, failed (Err) or still being computed (Pending) draws nothing.

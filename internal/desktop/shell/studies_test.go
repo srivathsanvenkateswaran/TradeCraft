@@ -748,3 +748,59 @@ func TestTheBrowserReadsWhatTheShellWrites(t *testing.T) {
 		t.Errorf("the shell writes\n%s\nand %s has\n%s", got, browserFile, want)
 	}
 }
+
+// MA Cross's markers and RSI Candle Colours' bar colours reach the chart as the engine gives them, in their
+// colours. With a tf, even the chart's own, they don't: the browser takes them only from an indicator
+// without one.
+func TestMarkersComeFromTheEngine(t *testing.T) {
+	ts := openStudies(t, `{"panes":[{"symbol":"A:ONE","tf":"1h","indicators":[`+
+		`{"uid":"m1","id":"macross","params":{}},{"uid":"b1","id":"rsibars","params":{}},`+
+		`{"uid":"m2","id":"macross","params":{},"tf":"1h"},{"uid":"b2","id":"rsibars","params":{},"tf":"1h"}]}],`+
+		`"settings":{"volume":false}}`, nil)
+	want, _ := ta.Compute("macross", openBars, map[string]any{})
+	if len(want.Markers) == 0 {
+		t.Fatal("MA Cross has no markers on the test bars")
+	}
+	m1 := studyByID(t, ts.chart, "m1")
+	if len(m1.Markers) != len(want.Markers) {
+		t.Fatalf("MA Cross has %d markers on the chart, the engine %d", len(m1.Markers), len(want.Markers))
+	}
+	for k, m := range m1.Markers {
+		w := want.Markers[k]
+		col, _ := cssColor(w.Color)
+		if m.Time != w.Time || m.Position != w.Position || m.Shape != w.Shape || m.Text != w.Text || m.Color != col {
+			t.Errorf("marker %d is %+v, want %+v", k, m, w)
+		}
+	}
+	bars, _ := ta.Compute("rsibars", openBars, map[string]any{})
+	b1 := studyByID(t, ts.chart, "b1")
+	if len(b1.BarColors) != len(bars.BarColors) {
+		t.Fatalf("%d bar colours on the chart, %d from the engine", len(b1.BarColors), len(bars.BarColors))
+	}
+	coloured := 0
+	for i, c := range bars.BarColors {
+		want := color.NRGBA{}
+		if c != "" {
+			want, _ = cssColor(c)
+			coloured++
+		}
+		if b1.BarColors[i] != want {
+			t.Fatalf("bar %d is %v, want %v (%q)", i, b1.BarColors[i], want, c)
+		}
+	}
+	if coloured == 0 {
+		t.Fatal("RSI Candle Colours colours no bar")
+	}
+	for _, uid := range []string{"m2", "b2"} {
+		if s := studyByID(t, ts.chart, uid); s.Markers != nil || s.BarColors != nil {
+			t.Errorf("%s with a tf has %d markers and %d bar colours", uid, len(s.Markers), len(s.BarColors))
+		}
+	}
+
+	// Hidden, they are gone too.
+	ts.toggleIndicator("m1")
+	waitForStudies(t, ts)
+	if s := studyByID(t, ts.chart, "m1"); s.Markers != nil {
+		t.Errorf("a hidden MA Cross has %d markers", len(s.Markers))
+	}
+}

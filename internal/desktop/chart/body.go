@@ -110,7 +110,7 @@ func (c *Chart) addBody(gtx layout.Context) {
 }
 
 // drawBody draws the part of the chart that stays as it is while the pointer moves and the countdown
-// ticks: grid, series, price line, volume, studies, the indicator panes, and both axes' labels. It must
+// ticks: grid, series, price line, markers, volume, studies, the indicator panes, and both axes' labels. It must
 // not add input ops, or use anything that preKey doesn't cover.
 func (c *Chart) drawBody(gtx layout.Context, f *frame) {
 	ops := gtx.Ops
@@ -130,8 +130,14 @@ func (c *Chart) drawBody(gtx layout.Context, f *frame) {
 	c.seriesRects(f)
 	c.fillRects(ops, b.up, c.Theme.Up)
 	c.fillRects(ops, b.down, c.Theme.Down)
+	for _, g := range b.colored {
+		c.fillRects(ops, g.rects, c.Theme.onBg(g.col))
+	}
 	c.fillRects(ops, b.upBorder, c.Theme.Up)
 	c.fillRects(ops, b.downBorder, c.Theme.Down)
+	for _, g := range b.coloredBorder {
+		c.fillRects(ops, g.rects, c.Theme.onBg(g.col))
+	}
 	c.drawLine(ops, f)
 	c.drawPF(ops, f)
 
@@ -144,6 +150,8 @@ func (c *Chart) drawBody(gtx layout.Context, f *frame) {
 		c.fillRects(ops, b.dash, c.barColor(f, f.lineIdx))
 	}
 
+	// The markers are the main series', drawn with it (zOrder "normal"), so before the volume and the studies.
+	c.drawSeriesMarkers(gtx, f)
 	c.drawVolume(ops, f)
 	c.drawStudies(ops, f, 0)
 	pc.Pop()

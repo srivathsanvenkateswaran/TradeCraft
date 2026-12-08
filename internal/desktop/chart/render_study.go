@@ -117,19 +117,8 @@ func (c *Chart) studyHistogram(ops *op.Ops, f *frame, s *Series) {
 		if r.y0 == r.y1 {
 			continue
 		}
-		col, g := s.colorAt(lo+k), 0
-		for g < len(groups) && groups[g].col != col {
-			g++
-		}
-		if g == len(groups) {
-			if g < cap(groups) {
-				groups = groups[:g+1]
-				groups[g].col, groups[g].rects = col, groups[g].rects[:0]
-			} else {
-				groups = append(groups, colorRects{col: col})
-			}
-		}
-		groups[g].rects = appendUncovered(groups[g].rects, r, b.histOver(k))
+		dst := colorGroup(&groups, s.colorAt(lo+k))
+		*dst = appendUncovered(*dst, r, b.histOver(k))
 	}
 	b.histGroups = groups
 	for _, g := range groups {

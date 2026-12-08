@@ -373,9 +373,10 @@ func (s *Shell) forgetMTF() {
 	clear(st.mtf)
 }
 
-// studiesOf turns a run's results into the chart's studies, in the specs' order. An indicator the list
-// doesn't have isn't one: it has no row and draws nothing, as in the browser. One that is hidden, failed,
-// waiting or has nothing to draw keeps the pane it would have (wouldBePanes), where its row stays.
+// studiesOf turns a run's results into the chart's studies, with their markers and bar colours, in the
+// specs' order. An indicator the list doesn't have isn't one: it has no row and draws nothing, as in the
+// browser. One that is hidden, failed, waiting or has nothing to draw keeps the pane it would have
+// (wouldBePanes), where its row stays.
 func studiesOf(lib indicators.Lib, specs []indicators.Spec, res []indicators.Result, tf string, gen uint64) []chart.Study {
 	panes := wouldBePanes(lib, specs, res)
 	colors := colorCache{}
@@ -409,6 +410,23 @@ func studiesOf(lib indicators.Lib, specs []indicators.Spec, res []indicators.Res
 				sr.Kind, sr.Breaks = chart.LineSeries, r.Breaks
 			}
 			st.Series = append(st.Series, sr)
+		}
+		// Run gives markers and bar colours only to an indicator that is drawn and has no tf, not even the
+		// chart's, as the browser takes them.
+		if len(r.Markers) > 0 {
+			st.Markers = make([]chart.Marker, len(r.Markers))
+			for k, m := range r.Markers {
+				st.Markers[k] = chart.Marker{Time: m.Time, Position: m.Position, Shape: m.Shape, Text: m.Text}
+				st.Markers[k].Color, _ = colors.parse(m.Color)
+			}
+		}
+		if r.BarColors != nil {
+			st.BarColors = make([]color.NRGBA, len(r.BarColors))
+			for k, c := range r.BarColors {
+				if c != "" { // null in the browser: the bar keeps its colour
+					st.BarColors[k], _ = colors.parse(c)
+				}
+			}
 		}
 		out = append(out, st)
 	}

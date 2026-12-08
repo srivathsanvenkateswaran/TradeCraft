@@ -1093,6 +1093,26 @@ Not measured, with the value the chart uses:
 - The scale of a pane in Percent and Indexed: each pane keeps its own price scale, in prices.
 - (P) A pane's smallest height. The chart has none: in a low window an indicator pane can be a few pixels high while the price pane keeps its 10 px minimum. TradingView's minimum wasn't measured.
 
+## 18. Indicator shapes
+
+2026-12-08 (01:57–02:10 UTC), for PR 6's Task 43. Chrome (Playwright MCP), 1280 × 800, not signed in, on TradingView's chart widget as in section 17: `https://s.tradingview.com/widgetembed/?symbol=NASDAQ%3AAAPL&interval=D&theme=dark&style=1&studies=WilliamsFractal%40tv-basicstudies%1FPivotPointsHighLow%40tv-basicstudies&hidesidetoolbar=1&hidetoptoolbar=1`. The bar spacing was set through the page's own `chartWidget.model().timeScale().setBarSpacing()` and put back to 6; the main pane's canvas (drawn at ratio 2) was read with `getImageData`, each shape found by its pixels over or under a bar's high or low (`priceToCoordinate`, `indexToCoordinate`). Lengths are CSS px. Dark theme only. Nothing was changed on an account; the browser was closed after.
+
+| Part | Measure | Seen |
+|---|---|---|
+| Williams Fractal's shapes | small chevrons (Pine `plotshape`, `size.small`) 10 wide and 6.5 high (20 × 13 device px) at bar spacings 3 and 6, the same at both: the size doesn't follow the bar spacing. At 20 they look the same size in a screenshot; the scan found none centred on a bar there | px |
+| Their place | not a fixed gap from the bar: the nearest above or below a bar were most often 20.4–21 and 32.3–32.7 px away, others 40–65. Pine places a shape of `location.abovebar` with an offset from its own bar's high | px |
+| Their colour | drawn translucent: the strongest pixel of a green one is #004000 to #185818, of a red one #800000 over #000000 | px |
+| Pivots High Low's labels | a box 40 × 16 with a pointer to the bar, its text inside, 0.5 to 2 px from the high or the low; #e3effd in the dark theme | px |
+| Stacking | not seen: neither indicator puts two shapes on one bar | — |
+
+What the chart takes: nothing of the above. TradingView's built-ins draw Pine shapes and labels; TradeCraft's indicators (`internal/ta`, and the custom ones, whose result format is the browser version's) return Lightweight Charts' series markers (`aboveBar`, `belowBar`, `inBar`; `arrowUp`, `arrowDown`, `circle`, `square`), so the chart draws them as Lightweight Charts v5.2.1 does (`src/plugins/series-markers/`), which is what the browser version shows:
+
+- (browser) A marker is `ceiledEven(ceiledOdd(s))` dp high for a bar spacing `s` held between 12 and 30: 10 at spacings 3 and 6, 18 at 20. An arrow is `ceiledOdd(max(size, 12))` wide with a stem `ceiledOdd(size / 2)` wide, as high as it is wide less one; a circle is `ceiledOdd(0.8 · max(size, 12))` across and a square `ceiledOdd(0.7 · max(size, 12))`.
+- (browser) Gap: `max(ceiledOdd(0.1 · s), 3)` dp between the bar's high or low and the marker, and between markers stacked on one bar: 3 at every spacing up to 30.
+- (browser) Text: the chart's 11 px font, in the marker's colour, centred on the bar, its middle 0.6 of its height beyond the shape (above an `aboveBar` shape; under the shape and its gap otherwise). A marker with a text takes 1.2 of the text's height more of its stack.
+- (browser) The price scale keeps 1.5 markers and two gaps, 21 dp at spacing 6, above and below the prices when there are markers on that side, and half that on both sides when they are all in the bars.
+- (P) Light theme not measured; the shapes take the indicator's colours in both.
+
 ---
 
 ## Not seen
