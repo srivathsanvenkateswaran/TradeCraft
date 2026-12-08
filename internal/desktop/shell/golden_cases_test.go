@@ -38,6 +38,8 @@ var goldenScenes = []string{
 	"empty",            // a load that brought no bars
 	"failed",           // a load that failed
 	"loading",          // the first load still running
+	"indicators",       // the Indicators dialog as it opens, the pointer on a row
+	"indicators-ma",    // the dialog with "ma" in its field, the second match marked
 }
 
 // committedCases is the golden images in testdata/golden: every scene in both themes at 1× and 2×.

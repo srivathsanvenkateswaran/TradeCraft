@@ -112,6 +112,21 @@ var goldenPoses = map[string]goldenScene{
 		data:         func(f *fakeData) { f.blocked = make(chan error, 1) },
 		pose:         func(t *testing.T, ts *testShell, s float32) { ts.w.Advance(500 * time.Millisecond) },
 	},
+	"indicators": {pose: func(t *testing.T, ts *testShell, s float32) {
+		ts.awaitDefs(t, 1)
+		press(t, ts.w, "Indicators")
+		ts.w.Frame()
+		r, _ := ts.w.Find("Aroon")
+		ts.w.Move(centre(r))
+	}},
+	"indicators-ma": {pose: func(t *testing.T, ts *testShell, s float32) {
+		ts.awaitDefs(t, 1)
+		press(t, ts.w, "Indicators")
+		ts.w.Frame()
+		ts.w.Type("ma")
+		ts.w.Press(key.NameDownArrow, 0)
+		ts.w.Press(key.NameDownArrow, 0)
+	}},
 }
 
 // renderShell draws a case: the window on the fixture's bars as BINANCE:BTCUSDT on 1h, 20 minutes into the

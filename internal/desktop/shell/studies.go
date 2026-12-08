@@ -69,6 +69,10 @@ type studies struct {
 	defs     map[string]ta.Def
 	defsOK   bool
 	defsAsOf uint64
+	// defsList is the same list in the order Data gave it, for the Indicators dialog, and defsVersion counts
+	// the lists there have been.
+	defsList    []ta.Def
+	defsVersion uint64
 
 	// Bars of other timeframes, by symbol and timeframe, for the chart that was loaded last.
 	mtfMu sync.Mutex
@@ -289,13 +293,16 @@ func (s *Shell) indicatorDefs(ctx context.Context, report bool) map[string]ta.De
 		return st.defs
 	}
 	defs := make(map[string]ta.Def, len(list))
+	inOrder := make([]ta.Def, 0, len(list))
 	for _, d := range list {
 		if _, ok := defs[d.ID]; !ok {
 			defs[d.ID] = d
+			inOrder = append(inOrder, d)
 		}
 	}
 	if !st.defsOK || want >= st.defsAsOf {
 		st.defs, st.defsOK, st.defsAsOf = defs, true, want
+		st.defsList, st.defsVersion = inOrder, st.defsVersion+1
 	}
 	return st.defs
 }

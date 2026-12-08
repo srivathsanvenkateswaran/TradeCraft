@@ -97,6 +97,7 @@ type Shell struct {
 	mainMenu mainMenu // mainmenu.go
 	typeMenu typeMenu // charttype.go
 	search   search   // search.go
+	picker   picker   // picker.go
 
 	studies studies // studies.go
 	// defaultUIDs are the uids of the default indicators of a state without panes (see defaultPane).
@@ -143,6 +144,7 @@ func New(cfg Config) *Shell {
 	// Changes made elsewhere (a browser tab, the CLI) reach the window at its next frame.
 	s.unsubscribe = cfg.State.Subscribe(s.stateChanged)
 	s.initSearch()
+	s.initPicker()
 	s.initStudies()
 	s.sync() // the theme, and the first load
 	return s

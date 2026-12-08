@@ -761,6 +761,64 @@ Not measured or not followed, with what the chart does:
 | Checkbox row | 18px box, 8px gap, 14px label |
 | Footer | "Defaults" dropdown 100×34 at the left; Cancel and Ok at the right, 12px apart |
 
+### 8.5 The Indicators dialog, measured for Task 41
+
+2026-12-08, 01:41–02:05 UTC. Chrome through the Playwright tools, 1280 × 800 unless a row says otherwise, pixel ratio 1, not signed in (`<html>` had `is-not-authenticated`), `?symbol=BINANCE:BTCUSDT&interval=D`, dark and then light with `?theme=light`. The dialog is `[data-name="indicators-dialog"]`, its rows `[data-role="list-item"]`, the header's button `[data-name="open-indicators-dialog"]`. A guest's click on a row opens a sign-up card and adds nothing, so what a click does was tried on TradingView's chart widget (`s.tradingview.com/widgetembed/`), which has the same dialog without the column at the left. Nothing was changed on an account; the browser was closed after. Values are dark / light. Where this differs from 8.1, this is the later reading.
+
+| Element | State | Property | Value | Seen |
+|---|---|---|---|---|
+| Header button | rest | box, content | 110.8 × 38, after the chart type's button and a 9 px separator; padding 0 10 0 5; a 28 × 28 icon at 5, 5; the word "Indicators" 4 after it, 400 14px, #b8b8b8 / #000000, 63.8 wide | CSS |
+| | | tooltip | "Indicators, metrics, and strategies" with the key `/` (`data-tooltip-hotkey`) | CSS |
+| | | after it | a 24 × 38 button with a chevron of 8 × 4, "Favorite indicators and indicators templates" | CSS |
+| `/` on the chart | | | opens the dialog, the field with the cursor | beh |
+| Card | 1280 × 800 | rectangle | 220, 81, 840 × 638: in the middle both ways | CSS |
+| | 1280 × 600 / 1280 × 500 | | 220, 20, 840 × 560 / 460: 20 from the top and the bottom at least | CSS |
+| | 880 × 800 / 879 × 800 | | 20, 81, 840 × 638 | CSS |
+| | 820 × 800 / 769 × 800 | | 10, 81, 800 / 749 × 638: 10 from the sides at least; the column at the left still has its names | CSS |
+| | 768 / 767 / 700 / 600 / 480 × 800 | | 10, 81, 748 / 747 / 680 / 580 / 460 × 638; the column at the left has only its icons (78 wide) | CSS |
+| | 600 × 560 | | 10, 20, 580 × 520 | CSS |
+| | resized while open | | keeps its top left corner; it is placed when it opens | beh |
+| | | look | radius 12; rgba(19,19,19,0.85) with `backdrop-filter: blur(15px) saturate(0.75)` / #ffffff; the shadow of symbol search's card (3.1) | CSS |
+| Title | | | "Indicators, metrics, and strategies" at 240, 101, line 28, 600 20px/28px, #b8b8b8 / #000000; the head is 68 high | CSS |
+| Close button | | | 34 × 34 at 1009, 98, an 18 × 18 cross; radius 8 | CSS |
+| Field | | box | 240, 149, 800 × 40, radius 8, a line of 1 px #303030 / #ebebeb, no fill; no ring while it has the cursor after a click on the header's button | CSS |
+| | | magnifier | a 28 × 28 box at 249, 155, the drawing 20 × 20, #8c8c8c / #707070 | CSS |
+| | | text | input at 279, 152, 758 × 34, padding 0 5 0 2, 400 16px/24px, #b8b8b8 / #000000; placeholder "Search" #8c8c8c / #707070 | CSS |
+| | with text | clear | an 18 × 18 cross at 1014, 160, #8c8c8c / #707070 | CSS |
+| Column at the left | | box | 220, 189, 230 × 530, padding 8 10 16 20: its entries are 200 wide from x 240. No line at its right | CSS |
+| | | groups | Personal (My scripts, Purchased), Built-in (Technicals, Fundamentals), Community (Editors' picks, Top, Trending, Marketplace); 8 between groups | CSS |
+| | | group title | a row of 30 with padding 7 0 7 12; 400 11px/16px, uppercase, letter-spacing 0.4px, #8c8c8c / #707070 | CSS |
+| | | entry | 200 × 40, radius 8, padding 0 8; a 28 × 28 icon at 8, 6; the name at 44, 400 14px/18px, #b8b8b8 / #000000 | CSS |
+| | on screen | | fill #303030 / #ebebeb, the name 600 | CSS |
+| | hover | | fill #222222 / #f2f2f2 | CSS |
+| | window 768 wide or less | | 78 wide, padding 20 10 8 20: entries of 48 × 40 with the icon at 10, 6 and no name; no titles; from the second group on a row of 21 with a line of 1 px in its middle before the group; 8 between groups (My scripts at y 209, Technicals at 278) | CSS |
+| | field has text | | no entry is marked | beh |
+| Chips | Technicals | row | 450, 189, 610 × 52, padding 16 32 8 40: Indicators, Strategies, Profiles, Patterns, Options from 490, 205, each 28 high, radius 14, a line of 1 px in its fill's colour and padding 0 11, 4 apart, 400 14px | CSS |
+| | on | | fill #f2f2f2 / #222222, text #000000 / #ffffff; the same under the pointer | CSS |
+| | off | | fill #222222 / #f2f2f2, text #b8b8b8 / #000000 | CSS |
+| | off, hover | | fill #303030 / #ebebeb, text #ffffff / #000000 | CSS |
+| | My scripts, or the field has text | | no chips | beh |
+| | window 768 wide or less | | the chips start 46 right of the column, the headings 42, the rows' names 40 | CSS |
+| List | | box | 450, 241, 610 × 478 (to the card's bottom), scrolls; rows are 580 wide at x 460 (margin 0 15 0 10), so they end 20 before the card's edge | CSS |
+| | | heading | a row of 32 with padding 8 99 8 40: "Script name" at 490, 249, 400 11px/16px, uppercase, letter-spacing 0.4px, #8c8c8c / #707070. It scrolls with the rows. Patterns has "Chart patterns" and "Candlestick patterns" as headings between its rows | CSS |
+| | | row | 580 × 32, radius 8, padding 0 16 0 4; the name at 490, 400 14px, #b8b8b8 / #000000 | CSS |
+| | hover | | fill #222222 / #f2f2f2; a 22 × 22 star at the row's left (464), #808080, "Add to favorites"; a 22 × 22 "Show description" button at its right (1002), #555555 / #dbdbdb | CSS |
+| | | order | by name, whatever the case of the letters | beh |
+| | Technicals | counts | Indicators 127, Profiles 8, Patterns 64 (19 chart patterns, 45 candlestick patterns) | beh |
+| Field has text | "ma" | list | from 450, 189 (no chips): a heading of 40 for each collection with matches ("Technicals" at 490, 205; then "Fundamentals", "Community"), rows of 32 under it | CSS |
+| | | matching | names that have the text, and names whose words start with its letters ("Moving average ribbon", "Exponential moving average"); the matched letters #2962ff | CSS |
+| | | order | names that start with the text first (also by their words' letters), the rest after | beh |
+| | "zzzqq" | | a drawing and "No indicators matched your criteria" at 480, 508, 546 × 24, 400 16px/24px, #b8b8b8, in the middle of the right part | CSS |
+| Keys | Down, Down | | the first Down marks the first row, the second the second; the marked row has the fill #132042 / #e3effd and the class `selected`; the field keeps the cursor and its text | beh |
+| | Esc with text in the field | | closes the dialog at once | beh |
+| A click on a row | guest, chart page | | opens "You'll need a free account"; adds nothing | beh |
+| | chart widget | | adds the indicator; the dialog stays open; the row keeps the selected fill (#132042) after the pointer has left; no toast. A second click adds a second one | beh |
+| My scripts | guest | | no chips; in the middle "No personal scripts, yet" 600 18px/24px at y 453, a sentence 400 16px/24px 12 under it, and a "Create script" button | CSS |
+
+Not seen: favourites and their entry in the column (they need an account); a row of My scripts; the scrollbar's thumb; whether Enter adds the marked row (on the widget Enter on a marked "Momentum" added nothing that the legend showed, after two indicators had been added by clicks).
+
+What the shell takes, and what it leaves: TradeCraft's built-in indicators are Technicals and its custom ones My scripts; Purchased, Fundamentals, the community's entries and the chips Strategies and Options have nothing in TradeCraft and aren't there. Profiles has the three volume profiles and Patterns the candlestick patterns. The title and the tooltip say "Indicators". No favourites, no description button and no drawing over "No indicators matched your criteria". In a list with a text in the field every heading is a row of 32 with 8 over the first, where TradingView's are 40. Letters matched by the words' first letters aren't coloured. The list's scrollbar is at the rows' right edge. Enter adds the marked row. The toast "Added <name>" is the browser version's.
+
 ---
 
 ## 9. Bottom bar

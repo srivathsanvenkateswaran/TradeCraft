@@ -54,6 +54,8 @@ func TestTheShellsIcons(t *testing.T) {
 		"TypeLine": TypeLine, "TypeLinemarkers": TypeLinemarkers, "TypeStep": TypeStep, "TypeArea": TypeArea,
 		"TypeBaseline": TypeBaseline, "TypeColumns": TypeColumns, "TypeRenko": TypeRenko,
 		"TypeLinebreak": TypeLinebreak, "TypeRange": TypeRange, "TypeKagi": TypeKagi, "TypePnf": TypePnf,
+		// The Indicators button and dialog (Task 41).
+		"IndicatorsBar": IndicatorsBar, "Scripts": Scripts,
 	}
 	got := map[string]*Icon{}
 	for _, named := range all {

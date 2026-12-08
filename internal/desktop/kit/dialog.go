@@ -65,6 +65,11 @@ type Dialog struct {
 	// for rows from edge to edge, and in Max.Y the room there is in the window. It stays within that, and the
 	// dialog doesn't scroll it.
 	Fitted bool
+	// Flush is for a Fitted body in a dialog without a foot: it reaches the card's bottom edge, as the list
+	// of tradingview.com's Indicators dialog does, instead of ending 20 dp above it.
+	Flush bool
+	// Radius is the card's corners when they aren't DialogRadius: tradingview.com's Indicators dialog has 12.
+	Radius unit.Dp
 	Foot   []*Button     // right-aligned, in the Regular size; none, and no Left: no foot
 	Left   layout.Widget // at the left of the foot (a hint text, a select), or nil
 	// Default is the button that Enter presses, usually the foot's main one, or nil.
@@ -227,6 +232,8 @@ func (d *Dialog) card(gtx layout.Context, th *Theme, width, maxHeight int) layou
 		m := op.Record(gtx.Ops)
 		bottom = gtx.Dp(dialogFootGap) + d.layoutFoot(gtx, th, max(0, width-2*pad)) + gtx.Dp(dialogFootPad)
 		foot = m.Stop()
+	} else if d.Fitted && d.Flush {
+		bottom = 0
 	}
 	room := max(0, maxHeight-top-bottom)
 	bgtx := gtx
@@ -275,7 +282,11 @@ func (d *Dialog) card(gtx layout.Context, th *Theme, width, maxHeight int) layou
 	if d.Height > 0 || d.Fit != nil {
 		r.Max.Y = maxHeight
 	}
-	DialogCard(gtx, th, r, !d.NoScrim)
+	radius := DialogRadius
+	if d.Radius > 0 {
+		radius = d.Radius
+	}
+	dialogCard(gtx, th, r, gtx.Dp(radius), !d.NoScrim)
 	defer clip.Rect(r).Push(gtx.Ops).Pop()
 	if d.HideTitle {
 		semantic.LabelOp(d.Title).Add(gtx.Ops)

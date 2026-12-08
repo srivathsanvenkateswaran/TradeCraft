@@ -18,10 +18,11 @@ import (
 type command uint8
 
 const (
-	cmdLog       command = iota // log scale on or off, saved in the pane's log
-	cmdPercent                  // percent scale on or off
-	cmdInvert                   // the scale upside down or back
-	cmdResetView                // back to the latest bars with auto scale
+	cmdLog        command = iota // log scale on or off, saved in the pane's log
+	cmdPercent                   // percent scale on or off
+	cmdInvert                    // the scale upside down or back
+	cmdResetView                 // back to the latest bars with auto scale
+	cmdIndicators                // the Indicators dialog
 )
 
 // bindings is every shortcut of the app: the one table tooltips and menus print from. Web is false for a
@@ -35,7 +36,11 @@ var bindings = []struct {
 	{kit.Shortcut{Mods: key.ModAlt, Key: "P"}, cmdPercent, true},
 	{kit.Shortcut{Mods: key.ModAlt, Key: "I"}, cmdInvert, true},
 	{kit.Shortcut{Mods: key.ModAlt, Key: "R"}, cmdResetView, true},
+	{indicatorsKeys, cmdIndicators, true},
 }
+
+// indicatorsKeys opens the Indicators dialog, as on tradingview.com.
+var indicatorsKeys = kit.Shortcut{Key: "/"}
 
 // keys is what the shell keeps for reading keys.
 type keys struct {
@@ -184,6 +189,8 @@ func (s *Shell) run(c command) {
 		s.chart.SetInverted(!s.chart.Inverted())
 	case cmdResetView:
 		s.chart.ResetView()
+	case cmdIndicators:
+		s.openPicker()
 	}
 }
 
