@@ -95,6 +95,12 @@ func TestAcquireWaitsForAShortWriter(t *testing.T) {
 // An app that stops has closed its port and finishes its requests. Whoever starts in that time gets the
 // folder after it.
 func TestAcquireWaitsForAnAppThatStops(t *testing.T) {
+	// On Windows a connection to a closed port on this machine can take about 2 s to be refused, so the
+	// usual wait for an app that stops could pass before the release below. The test is about waiting, not
+	// about how long.
+	old := stopWait
+	stopWait = 10 * time.Second
+	t.Cleanup(func() { stopWait = old })
 	dir := t.TempDir()
 	w := acquire(t, dir)
 	app := healthServer(t, "tradecraft", dir)
