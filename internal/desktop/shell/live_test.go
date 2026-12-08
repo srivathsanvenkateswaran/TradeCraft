@@ -201,6 +201,64 @@ func TestANewBarIsAppended(t *testing.T) {
 	}
 }
 
+// A socket that sends the bar it sent last again, as Binance does every 2 seconds when nothing was traded,
+// asks for no frame and leaves nothing to apply. After a poll the same bar is taken again: the poll's bars
+// may be older.
+func TestARepeatedTickAsksForNoFrame(t *testing.T) {
+	ts, f := liveShell(t, "", openBars)
+	b := moved(lastBar(ts), 150)
+	f.tick(b)
+	ts.w.Frame()
+	drainWakes(ts)
+	queued := func() int {
+		ts.live.mu.Lock()
+		defer ts.live.mu.Unlock()
+		return len(ts.live.queue)
+	}
+	frames := ts.w.Frames()
+	for range 5 {
+		f.tick(b)
+	}
+	if got := wakes(ts); got != 0 || queued() != 0 || ts.w.Frames() != frames {
+		t.Fatalf("the same bar again asked for %d frames and left %d updates", got, queued())
+	}
+	// The same bar in another state is the state's change.
+	f.out(live.Update{Bars: []series.Candle{b}, State: live.Polling})
+	if got := wakes(ts); got != 1 || queued() != 1 {
+		t.Fatalf("the bar in another state asked for %d frames and left %d updates", got, queued())
+	}
+	ts.w.Frame()
+	f.tick(b)
+	ts.w.Frame()
+	drainWakes(ts)
+	old := lastBar(ts)
+	old.Close--
+	f.out(live.Update{Bars: []series.Candle{old}, State: live.Streaming, Poll: true})
+	ts.w.Frame()
+	if lastBar(ts) != old {
+		t.Fatalf("the poll's bar isn't on the chart: %+v", lastBar(ts))
+	}
+	drainWakes(ts)
+	f.tick(b)
+	if got := wakes(ts); got != 1 {
+		t.Fatalf("the bar after a poll asked for %d frames", got)
+	}
+	ts.w.Frame()
+	if lastBar(ts) != b {
+		t.Fatalf("the last bar is %+v, want %+v", lastBar(ts), b)
+	}
+	// Another bar asks for a frame as before.
+	b = moved(b, 151)
+	f.tick(b)
+	if got := wakes(ts); got != 1 {
+		t.Fatalf("a new price asked for %d frames", got)
+	}
+	ts.w.Frame()
+	if lastBar(ts) != b {
+		t.Fatalf("the last bar is %+v, want %+v", lastBar(ts), b)
+	}
+}
+
 // A feed that brings nothing costs nothing: no frame is asked for, and none is drawn but the bottom bar's
 // clock's, one a minute.
 func TestAQuietFeedAsksForNoFrames(t *testing.T) {
