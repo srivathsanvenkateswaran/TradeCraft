@@ -25,3 +25,39 @@ func (c *Chart) SetShift(shift int64) {
 		c.hold.time += by
 	}
 }
+
+// GoToTime puts the bar at or after t in the middle of the plot and keeps the bar spacing, as
+// tradingview.com's Go to does. t is a time of Data.Bars, in seconds. It reports false, and changes
+// nothing, when t is before the first bar or after the last. It applies at the next layout, when the
+// plot's width is known, in place of a range that waited for it. The price scale stays as it is.
+func (c *Chart) GoToTime(t int64) bool {
+	times := c.disp.times
+	if c.data == nil || len(times) == 0 {
+		return false
+	}
+	if at := t + c.data.Shift; at < times[0] || at > times[len(times)-1] {
+		return false
+	}
+	c.ranged = timeRange{on: true, from: t, middle: true}
+	return true
+}
+
+// FitTimeRange is ShowTimeRange without the space after the range's last bar: the bars from the first
+// at or after from to the last at or before to fill the plot, as the range of tradingview.com's Go to
+// does.
+func (c *Chart) FitTimeRange(from, to int64) {
+	c.ranged = timeRange{on: true, from: from, to: to, tight: true}
+}
+
+// VisibleTimes is the times of the first and the last bar in view as of the last layout, in the time of
+// Data.Bars, and false while no bar is in view.
+func (c *Chart) VisibleTimes() (from, to int64, ok bool) {
+	if !c.ready() || c.data == nil {
+		return 0, 0, false
+	}
+	lo, hi := c.view.Visible()
+	if lo > hi {
+		return 0, 0, false
+	}
+	return c.disp.times[lo] - c.data.Shift, c.disp.times[hi] - c.data.Shift, true
+}

@@ -297,10 +297,13 @@ func (c *Chart) ResetView() {
 	c.SetAutoScale(true)
 }
 
-// timeRange is what ShowTimeRange was asked for and the next layout shows.
+// timeRange is what ShowTimeRange, FitTimeRange or GoToTime was asked for and the next layout shows.
 type timeRange struct {
 	on       bool
 	from, to int64
+	// tight leaves out the space after the range's last bar (FitTimeRange); middle puts the bar at or
+	// after from in the plot's middle instead of fitting a range (GoToTime).
+	tight, middle bool
 }
 
 // ShowTimeRange fits the bars from the first at or after from to the last at or before to into the
@@ -323,9 +326,23 @@ func (c *Chart) showRange() {
 	}
 	times := c.disp.times
 	first, _ := slices.BinarySearch(times, c.ranged.from+shift)
+	if c.ranged.middle {
+		if first < len(times) {
+			c.hold, c.drag = hold{}, axisDrag{}
+			v := &c.view
+			// The bar's centre at half the plot's width (scale.View.X).
+			v.RightOffset = float64(first-(v.N-1)) - 0.5 + (v.Width/2-1)/v.Spacing
+			v.SetWidth(v.Width) // keeps the offset within its limits
+		}
+		return
+	}
 	after, _ := slices.BinarySearch(times, c.ranged.to+shift+1)
 	if last := after - 1; first <= last {
 		c.hold, c.drag = hold{}, axisDrag{}
+		if c.ranged.tight {
+			c.view.SetLogicalRange(float64(first), float64(last))
+			return
+		}
 		c.view.SetLogicalRange(float64(first), float64(last+1)+scale.DefaultRightOffset)
 	}
 }
