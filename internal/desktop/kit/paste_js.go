@@ -22,6 +22,15 @@ func clipboardKeys(e *widget.Editor) [3]event.Filter {
 	}
 }
 
+// redoKey is Ctrl+Y in a page for somebody whose system isn't a Mac, where every field of the browser's has
+// it for redo, beside Ctrl+Shift+Z. On a Mac ⌘Y is the browser's.
+func redoKey(e *widget.Editor, mac bool) event.Filter {
+	if mac {
+		return nil
+	}
+	return key.Filter{Focus: e, Name: "Y", Required: key.ModCtrl}
+}
+
 // showKeyboard gives Gio's text area the browser's focus at the end of this frame, with the command that
 // gives a field the keyboard. The browser sends what is typed to the element with its focus, and nothing
 // the browser does comes between a frame's start and its end.

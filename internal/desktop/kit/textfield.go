@@ -432,6 +432,7 @@ func (f *TextField) readKeys(gtx layout.Context) (actions []func()) {
 	filters := [...]event.Filter{
 		// Before the editor reads them, which would ask Gio for the clipboard.
 		clipboard[0], clipboard[1], clipboard[2],
+		redoKey(e, mac),
 		key.Filter{Focus: e, Name: key.NameEscape},
 		key.Filter{Focus: e, Name: key.NameReturn, Required: key.ModShift}, // the editor types a space
 		key.Filter{Focus: e, Name: key.NameEnter, Required: key.ModShift},
@@ -492,6 +493,8 @@ func (f *TextField) readKeys(gtx layout.Context) (actions []func()) {
 				do = f.submit
 			case "Z":
 				do = func() { f.undo(shift) }
+			case "Y": // a page's redoKey
+				do = func() { f.undo(true) }
 			case key.NameLeftArrow:
 				do = func() { f.moveTo(0, shift) }
 				if ev.Modifiers == 0 {

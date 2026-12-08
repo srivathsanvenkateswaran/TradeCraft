@@ -423,3 +423,23 @@ func TestAltInThePage(t *testing.T) {
 		t.Errorf("the app heard %q with Alt, want L", p.shorts)
 	}
 }
+
+// Ctrl+Y is redo in a field on Windows and Linux, as in every field there. ⌘Y on a Mac is the browser's.
+func TestRedoWithY(t *testing.T) {
+	p := newPage(t, "windows", "")
+	p.typed("ab")
+	p.do("key", "z", "KeyZ", "ctrl")
+	p.want("undo", "a")
+	if !p.do("key", "y", "KeyY", "ctrl").Bool() {
+		t.Error("the browser has its own redo")
+	}
+	p.want("Ctrl+Y on Windows", "ab")
+
+	p = newPage(t, "darwin", "")
+	p.typed("ab")
+	p.do("key", "z", "KeyZ", "meta")
+	if p.do("key", "y", "KeyY", "meta").Bool() {
+		t.Error("Command Y is cancelled")
+	}
+	p.want("Command Y on a Mac", "a")
+}

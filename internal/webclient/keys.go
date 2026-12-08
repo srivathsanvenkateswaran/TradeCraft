@@ -22,7 +22,7 @@ type Key struct {
 // Gio listens for keys on its hidden text area, which has the browser's focus only while a text field of
 // the app has the keyboard. Every other key goes to the window, and the app hears of it only through the
 // copy. What is cancelled is what tradingview.com cancels (tradingview-ui-measurements.md, 26), and
-// nothing with ⌘ or Ctrl, which are the browser's and the system's, but undo and redo in a text field.
+// nothing with ⌘ or Ctrl, which are the browser's and the system's, but a text field's editing keys.
 //
 // The app knows its keys by the letters A to Z, and a keyboard for another alphabet has none: there the key
 // with у is E, by its place (latin). In a text field that goes only for the editing keys, and what is typed
@@ -92,7 +92,8 @@ func editingKey(k Key) (key string, forward, cancel bool) {
 	name = strings.ToLower(name)
 	again := !strings.EqualFold(name, k.Key)
 	switch {
-	case name == "z", name == "y":
+	case name == "z":
+	case name == "y" && k.Ctrl && !k.Shift: // ⌘Y is the browser's, its history in Chrome
 	case name == "a" && again && !k.Shift: // a Latin A selects all in Gio; with Shift it is Chrome's
 	default:
 		return "", false, false
