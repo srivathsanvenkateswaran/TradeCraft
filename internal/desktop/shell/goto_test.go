@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"errors"
 	"image"
 	"math"
 	"runtime"
@@ -15,6 +16,7 @@ import (
 
 	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/series"
+	"tradecraft/internal/state"
 )
 
 // Go to, tried as a user would: through the bar's button, the keyboard and the dialog's fields
@@ -293,6 +295,11 @@ func TestGoToLoadsOlderBars(t *testing.T) {
 	if n := len(ts.chart.Data().Bars); n != 500 {
 		t.Fatalf("the chart has %d bars, want the 500 of the settings", n)
 	}
+	// The zoom and a price scale set by hand stay through the load, as on tradingview.com.
+	ts.chart.ZoomAt(600, 2.5)
+	ts.chart.SetAutoScale(false)
+	ts.w.Frame()
+	spacing := ts.chart.Spacing()
 	target := day0.AddDate(0, 0, -899)
 	ts.openGoToByKey(t)
 	ts.overtype(target.Format("20060102"))
@@ -308,6 +315,12 @@ func TestGoToLoadsOlderBars(t *testing.T) {
 		t.Fatalf("the loads were %+v, want a second one of the daily chart for 900 bars or some more", calls)
 	}
 	ts.wantMiddle(t, "a date 400 bars before the first loaded", target)
+	if got := ts.chart.Spacing(); got != spacing {
+		t.Errorf("after the load the bar spacing is %v, was %v", got, spacing)
+	}
+	if ts.chart.AutoScale() {
+		t.Error("after the load auto scale is back on")
+	}
 }
 
 // A date before the symbol's first bar goes to the first bar, as on tradingview.com, which says nothing
@@ -424,6 +437,10 @@ func TestGoToBadDate(t *testing.T) {
 	for _, text := range []string{"2025-13-45", "2025-07-2", "", "abc"} {
 		ts.openGoToByKey(t)
 		ts.overtype("20250728")
+		if text == "" { // an emptied field
+			ts.w.Press("A", key.ModShortcut)
+			ts.w.Press(key.NameDeleteBackward, 0)
+		}
 		ts.overtype(text)
 		ts.w.Press(key.NameReturn, 0)
 		ts.w.Frame()
@@ -484,5 +501,180 @@ func TestCustomRange(t *testing.T) {
 	ts.w.Frame()
 	if !ts.goToIsOpen() {
 		t.Error("a range that ends before it starts closed the dialog")
+	}
+}
+
+// lastInMiddle is whether the chart's last bar, of whatever type it draws, is in the plot's middle: the
+// room after it is half the plot's.
+func (ts *testShell) lastInMiddle() bool {
+	want := (ts.chart.PlotWidth()/2-1)/ts.chart.Spacing() - 0.5
+	return math.Abs(ts.chart.RightOffset()-want) < 0.01
+}
+
+// On the types that are drawn from prices alone, whose first and last bricks aren't at the times of the
+// first and last bars, a date before the data still goes to the first one drawn and today to the last.
+func TestGoToOnBricks(t *testing.T) {
+	for _, typ := range []string{"renko", "linebreak", "kagi", "pnf"} {
+		ts := clockShell(t, `{"panes":[{"tf":"1D","type":"`+typ+`"}]}`, time.UTC, stepBars(400, 24*time.Hour, day0), image.Pt(1280, 800), 1)
+		ts.w.Frame()
+		ts.openGoToByKey(t)
+		ts.overtype("20100105")
+		ts.w.Press(key.NameReturn, 0)
+		ts.w.Frame()
+		ts.w.Frame()
+		if at := ts.chart.IndexAt(float32(ts.chart.PlotWidth()/2)) + 0.5; math.Abs(at) > 0.01 {
+			t.Errorf("%s: a date before the data leaves bar %.2f in the plot's middle, want the first", typ, at)
+		}
+		ts.openGoToByKey(t)
+		ts.overtype("20260105")
+		ts.w.Press(key.NameReturn, 0)
+		ts.w.Frame()
+		ts.w.Frame()
+		if !ts.lastInMiddle() {
+			t.Errorf("%s: today leaves the chart %.2f bars after its last bar, want that bar in the middle", typ, ts.chart.RightOffset())
+		}
+	}
+}
+
+// monthBars is n monthly bars, each at its month's first day, the last one in last's month.
+func monthBars(n int, last time.Time) []series.Candle {
+	bars := make([]series.Candle, n)
+	for i := range bars {
+		d := time.Date(last.Year(), last.Month()-time.Month(n-1-i), 1, 0, 0, 0, 0, time.UTC)
+		p := 100 + float64(i%20)
+		bars[i] = series.Candle{Time: d.Unix(), Open: p, High: p + 2, Low: p - 2, Close: p + 1, Volume: 10}
+	}
+	return bars
+}
+
+// A month's last day is in that month's bar, whatever the month's length.
+func TestGoToOnMonthlyBars(t *testing.T) {
+	ts := clockShell(t, `{"panes":[{"tf":"1M"}]}`, time.UTC, monthBars(300, day0), image.Pt(1280, 800), 1)
+	for text, want := range map[string]time.Time{
+		"20250131": date(2025, 1, 1), "20250731": date(2025, 7, 1), "20250228": date(2025, 2, 1), "20250301": date(2025, 3, 1),
+	} {
+		ts.openGoToByKey(t)
+		ts.overtype(text)
+		ts.w.Press(key.NameReturn, 0)
+		ts.w.Frame()
+		ts.w.Frame()
+		ts.wantMiddle(t, text, want)
+	}
+}
+
+// Go to while the chart is loading goes when the bars are there; the dialog doesn't just close. With a
+// chart that failed to load there is nowhere to go: the main button is off and the dialog stays.
+func TestGoToWhileLoading(t *testing.T) {
+	ts := dailyShell(t, stepBars(400, 24*time.Hour, day0))
+	gate := make(chan struct{})
+	ts.data.mu.Lock()
+	ts.data.tfBars = map[string][]series.Candle{"1h": closedBars}
+	ts.data.gates = map[string]chan struct{}{"1h": gate}
+	ts.data.mu.Unlock()
+	ts.store.Update("test", func(st *state.State) { tf := "1h"; st.Panes[0].TF = &tf })
+	ts.w.Frame()
+	if ts.loads.Pending() == "" {
+		t.Fatal("the hourly chart isn't loading")
+	}
+	ts.openGoToByKey(t)
+	ts.overtype("20260103")
+	ts.w.Press(key.NameTab, 0)
+	ts.w.Frame()
+	ts.overtype("1445")
+	ts.w.Press(key.NameReturn, 0)
+	ts.w.Frame()
+	if ts.goToIsOpen() {
+		t.Fatal("Enter left the dialog open")
+	}
+	close(gate)
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	ts.w.Frame()
+	ts.wantMiddle(t, "a time asked for while the hourly bars loaded", time.Date(2026, 1, 3, 14, 0, 0, 0, time.UTC))
+
+	// A chart that failed to load.
+	quiet(t)
+	failed := openTestShellWith(t, daily, &memPrefs{}, image.Pt(1280, 800), 1, func(f *fakeData, _ *Config) { f.err = errors.New("no such symbol") })
+	waitForLoad(t, failed.Shell, failed.w, failed.data)
+	failed.openGoToByKey(t)
+	failed.w.Frame()
+	failed.w.Press(key.NameReturn, 0)
+	failed.w.Frame()
+	failed.w.Frame()
+	if !failed.goToIsOpen() {
+		t.Error("Enter closed the dialog over a chart with nothing to go to")
+	}
+}
+
+// On daily bars the time is no field: it says 00:00, and a time gone to on an hourly chart before
+// doesn't count.
+func TestGoToOnDailyBarsHasNoTime(t *testing.T) {
+	ts := clockShell(t, `{"panes":[{"tf":"1h"}],"settings":{"utc":true}}`, time.UTC, closedBars, image.Pt(1280, 800), 1)
+	ts.openGoToByKey(t)
+	if _, ok := ts.w.Find("00:00"); ok {
+		t.Error("on hourly bars the time is drawn as a text, not a field")
+	}
+	ts.overtype("20260103")
+	ts.w.Press(key.NameTab, 0)
+	ts.w.Frame()
+	ts.overtype("1445")
+	ts.w.Press(key.NameReturn, 0)
+	ts.w.Frame()
+	ts.data.mu.Lock()
+	ts.data.tfBars = map[string][]series.Candle{"1D": stepBars(400, 24*time.Hour, day0)}
+	ts.data.mu.Unlock()
+	ts.store.Update("test", func(st *state.State) { tf := "1D"; st.Panes[0].TF = &tf })
+	ts.w.Frame()
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	ts.openGoToByKey(t)
+	ts.w.Frame()
+	if _, ok := ts.w.Find("00:00"); !ok {
+		t.Error("on daily bars the dialog doesn't show 00:00 in place of the time field")
+	}
+	// Tab from the date goes by the time to the calendar's head: typing there changes no field.
+	ts.w.Press(key.NameReturn, 0)
+	ts.w.Frame()
+	ts.w.Frame()
+	ts.wantMiddle(t, "the date of an hourly Go to, on daily bars", date(2026, 1, 3))
+}
+
+// Older bars for Go to on Renko, whose bricks are made again on a goroutine: the date waits for them and
+// is in view when they are there, with the bar spacing as it was.
+func TestGoToLoadsOlderBarsOnRenko(t *testing.T) {
+	all := stepBars(5000, 24*time.Hour, day0)
+	quiet(t)
+	ts := openTestShellWith(t, `{"panes":[{"tf":"1D","type":"renko"}],"settings":{"bars":500,"utc":true}}`, &memPrefs{}, image.Pt(1280, 800), 1, func(f *fakeData, _ *Config) {
+		f.answer = func(_ context.Context, _, _ string, limit int) ([]series.Candle, bool, error) {
+			return all[len(all)-min(limit, len(all)):], limit >= len(all), nil
+		}
+	})
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	ts.w.Frame()
+	spacing := ts.chart.Spacing()
+	target := day0.AddDate(0, 0, -899)
+	ts.openGoToByKey(t)
+	ts.overtype(target.Format("20060102"))
+	ts.w.Press(key.NameReturn, 0)
+	ts.w.Frame()
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	for i := 0; ts.chart.RangePending(); i++ {
+		if i == 50 {
+			t.Fatal("the date still waits for the new bricks")
+		}
+		select {
+		case <-ts.data.woke:
+		case <-time.After(100 * time.Millisecond):
+		}
+		ts.w.Frame()
+	}
+	ts.w.Frame()
+	if n := len(ts.chart.Data().Bars); n < 900 {
+		t.Fatalf("the chart has %d bars, want those that reach the date", n)
+	}
+	from, to, ok := ts.chart.VisibleTimes()
+	if !ok || from > target.Unix() || to < target.Unix() || to >= day0.Unix() {
+		t.Errorf("the chart shows %s to %s, want the bricks around %s", time.Unix(from, 0).UTC().Format("2006-01-02"), time.Unix(to, 0).UTC().Format("2006-01-02"), target.Format("2006-01-02"))
+	}
+	if got := ts.chart.Spacing(); got != spacing {
+		t.Errorf("the bar spacing is %v, was %v", got, spacing)
 	}
 }

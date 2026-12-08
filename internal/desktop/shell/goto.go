@@ -133,6 +133,24 @@ func maskTime(now string) string {
 	return d
 }
 
+// maskedCaret is where the caret goes in masked, the form of typed, when it was after caret runes of
+// typed: after as many digits as it had before it, and at the end when it was at the end.
+func maskedCaret(typed, masked string, caret int) int {
+	runes := []rune(typed)
+	if caret >= len(runes) {
+		return len(masked)
+	}
+	n := len(digits(string(runes[:max(0, caret)]), len(runes)))
+	for i := 0; i < len(masked) && n > 0; i++ {
+		if masked[i] >= '0' && masked[i] <= '9' {
+			if n--; n == 0 {
+				return i + 1
+			}
+		}
+	}
+	return 0
+}
+
 // parseDate is the day that a complete YYYY-MM-DD names, at midnight UTC. As tradingview.com's field,
 // it takes a day up to 31 in any month and counts on into the next: 2025-02-30 is 2 March.
 func parseDate(s string) (time.Time, bool) {
@@ -181,8 +199,8 @@ func looseTime(s string) (int, bool) {
 // the row's own back.
 func (r *dateRow) update(gtx layout.Context) (changed bool) {
 	if r.date.Changed(gtx) {
-		if masked := maskDate(r.dateWas, r.date.Text()); masked != r.date.Text() {
-			r.date.SetText(masked)
+		if typed, masked := r.date.Text(), maskDate(r.dateWas, r.date.Text()); masked != typed {
+			r.date.SetTextCaret(masked, maskedCaret(typed, masked, r.date.Caret()))
 		}
 		r.dateWas = r.date.Text()
 		if d, ok := parseDate(r.dateWas); ok && !d.Equal(r.day) {
@@ -190,8 +208,8 @@ func (r *dateRow) update(gtx layout.Context) (changed bool) {
 		}
 	}
 	if r.clock.Changed(gtx) {
-		if masked := maskTime(r.clock.Text()); masked != r.clock.Text() {
-			r.clock.SetText(masked)
+		if typed, masked := r.clock.Text(), maskTime(r.clock.Text()); masked != typed {
+			r.clock.SetTextCaret(masked, maskedCaret(typed, masked, r.clock.Caret()))
 		}
 		r.clockWas = r.clock.Text()
 		if m, ok := parseTime(r.clockWas); ok && m != r.mins {
@@ -219,8 +237,11 @@ func (r *dateRow) focused(gtx layout.Context) bool {
 
 // goToWait is a time, or a range, that waits for a load of older bars.
 type goToWait struct {
-	on       bool
-	key      loadKey
+	on  bool
+	key loadKey
+	// bars is how many bars the load it waits for asked for. Another load of the same chart, such as one
+	// for a new bar count from the settings, isn't the one, and drops the wait.
+	bars     int
 	ranged   bool
 	from, to int64
 }
@@ -341,10 +362,13 @@ func (s *Shell) showGoToTab() {
 	g.focus = &g.single.date
 }
 
-// goToReady is whether Go to has somewhere to go: no day after today, and a range that doesn't end
-// before it starts.
+// goToReady is whether Go to has somewhere to go: a chart with bars, or one that is loading; no day
+// after today; and a range that doesn't end before it starts.
 func (s *Shell) goToReady() bool {
 	g, today := &s.goTo, s.today()
+	if d := s.chart.Data(); s.loads.Pending() == "" && (d == nil || len(d.Bars) == 0 || s.loadErr != nil) {
+		return false
+	}
 	if g.tabs.Selected == goToRange {
 		return !g.to.day.After(today) && s.timeOf(&g.from) <= s.timeOf(&g.to)
 	}
@@ -512,17 +536,22 @@ func (s *Shell) goToGo() {
 
 // goToTime shows the time, or the range, that w has. When it starts before the bars on screen and the
 // source may have older ones, those are loaded first: as many as reach back to it on this interval,
-// series.MaxBars at most.
+// series.MaxBars at most. While the chart is loading, it waits for that load's bars.
 func (s *Shell) goToTime(w goToWait) {
+	if s.loads.Pending() != "" {
+		w.on, w.key, w.bars = true, s.asked, s.askedBars
+		s.goTo.wait = w
+		return
+	}
 	d := s.chart.Data()
-	if d == nil || len(d.Bars) == 0 || s.loads.Pending() != "" || s.loadErr != nil {
+	if d == nil || len(d.Bars) == 0 || s.loadErr != nil {
 		return
 	}
 	if w.from < d.Bars[0].Time && !s.goTo.loadedAll && s.askedBars < series.MaxBars {
 		need := barsIn(s.cfg.Now().Unix()-w.from, d.Tf, s.askedBars)
 		need = min(need+goToSpare, series.MaxBars)
 		if need > s.askedBars {
-			w.on, w.key = true, loadKey{s.shown.Symbol, s.shown.TF}
+			w.on, w.key, w.bars = true, loadKey{s.shown.Symbol, s.shown.TF}, need
 			s.goTo.wait = w
 			s.load(s.shown.Symbol, s.shown.TF, need)
 			return
@@ -531,11 +560,21 @@ func (s *Shell) goToTime(w goToWait) {
 	s.showTime(w)
 }
 
+// goToKeepsView is whether the load that has just ended brought older bars of the chart on screen for
+// Go to: those take the place of the ones there with the view as it is (chart.ReplaceSeries), so that
+// the zoom and a price scale set by hand stay, as on tradingview.com.
+func (s *Shell) goToKeepsView(l *loaded) bool {
+	w, d := &s.goTo.wait, s.chart.Data()
+	return w.on && w.key == s.asked && d != nil && len(d.Bars) > 0 && len(l.data.Bars) > 0 &&
+		d.Symbol == l.data.Symbol && d.Tf == l.data.Tf
+}
+
 // showTime puts the chart on the time, or the range, of w with the bars it has.
 //
 // A time is shown by the bar it is in, in the plot's middle; a time that no bar has, as a day the market
 // was closed, by the next bar; a time before the first bar by the first, and one after the last by the
-// last. tradingview.com says nothing when the data starts later than the date, and neither does this.
+// last (chart.GoToNearest, which goes by the bars the chart draws: on Renko those aren't the data's).
+// tradingview.com says nothing when the data starts later than the date, and neither does this.
 //
 // A range is shown from the first bar at or after its start to the first at or after its end.
 func (s *Shell) showTime(w goToWait) {
@@ -544,31 +583,25 @@ func (s *Shell) showTime(w goToWait) {
 		return
 	}
 	bars := d.Bars
-	first, last := bars[0].Time, bars[len(bars)-1].Time
 	// after is the index of the first bar later than t.
 	after := func(t int64) int { return sort.Search(len(bars), func(i int) bool { return bars[i].Time > t }) }
 	if w.ranged {
-		to := last
+		to := bars[len(bars)-1].Time
 		if i := after(w.to - 1); i < len(bars) {
 			to = bars[i].Time
 		}
 		s.chart.FitTimeRange(w.from, to)
 		return
 	}
+	// The bar the time is in is the last one at or before it, when that opened in the time's own bucket of
+	// the interval: the day, the week from its Monday, the month whatever its length.
 	t := w.from
-	var length int64
-	if tf, err := series.ParseTf(d.Tf); err == nil {
-		length = tf.Seconds
+	if i := after(t) - 1; i >= 0 {
+		if tf, err := series.ParseTf(d.Tf); err == nil && bars[i].Time >= series.BucketStart(t, tf) {
+			t = bars[i].Time
+		}
 	}
-	switch i := after(t) - 1; {
-	case i < 0:
-		t = first
-	case i == len(bars)-1:
-		t = last
-	case t-bars[i].Time < length:
-		t = bars[i].Time
-	}
-	s.chart.GoToTime(t)
+	s.chart.GoToNearest(t)
 }
 
 // goToLoaded is called with a load's bars on screen: it notes whether they are all there are, and shows
@@ -579,6 +612,8 @@ func (s *Shell) goToLoaded(l *loaded) {
 	w := g.wait
 	g.wait = goToWait{}
 	if w.on && w.key == s.asked {
-		s.showTime(w)
+		// Again from the start: a load that Go to found under way may not reach the date.
+		w.on = false
+		s.goToTime(w)
 	}
 }

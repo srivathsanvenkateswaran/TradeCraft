@@ -54,7 +54,7 @@ func (s *Shell) load(symbol, tf string, bars int) {
 		r.pending = nil
 	}
 	s.ranges.active = nil
-	if g := &s.goTo; g.wait.key != s.asked {
+	if g := &s.goTo; g.wait.key != s.asked || g.wait.bars != bars {
 		g.wait = goToWait{}
 	}
 	s.stopProbe(symbol)
@@ -140,7 +140,11 @@ func (s *Shell) applyLoad() bool {
 	if l.dropped > 0 {
 		logf("%s on %s: %d bars without a price were left out", l.data.Symbol, l.data.Tf, l.dropped)
 	}
-	s.chart.SetSeries(l.data)
+	if s.goToKeepsView(l) {
+		s.chart.ReplaceSeries(l.data)
+	} else {
+		s.chart.SetSeries(l.data)
+	}
 	if len(l.data.Bars) > 0 {
 		s.startFeed(l.data)
 		s.learnFromLoad(l)

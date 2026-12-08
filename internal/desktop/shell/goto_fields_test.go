@@ -1,11 +1,15 @@
 package shell
 
 import (
+	"context"
 	"image"
 	"testing"
 	"time"
 
 	"gioui.org/io/key"
+
+	"tradecraft/internal/series"
+	"tradecraft/internal/state"
 )
 
 // The dialog's sizes, as measured on tradingview.com (measurements file, section 9.2): a card of 302 dp,
@@ -73,6 +77,8 @@ func TestGoToMasks(t *testing.T) {
 		{"2025-07-0", "2025-07-04", "2025-07-04"}, {"2025-07-04", "2025-07-041", "2025-07-04"},
 		// Deleting: the dash goes alone, and doesn't come back.
 		{"2025-07-", "2025-07", "2025-07"}, {"2025-07", "2025-0", "2025-0"}, {"2025-", "2025", "2025"},
+		// A digit deleted before a dash leaves the dash.
+		{"2025-0", "2025-", "2025-"}, {"2025-07-0", "2025-07-", "2025-07-"},
 		// Letters and dashes typed are left out; the digits get theirs.
 		{"", "20250704", "2025-07-04"}, {"2", "2x", "2"}, {"2025-07-", "2025-07-9", "2025-07-9"}, {"", "2025-7-4", "2025-74-"},
 	} {
@@ -234,5 +240,86 @@ func TestCustomRangeByTheCalendar(t *testing.T) {
 	ts.w.Frame()
 	if from, to, ok := ts.chart.VisibleTimes(); !ok || from != date(2025, 8, 5).Unix() || to != date(2025, 8, 29).Unix() {
 		t.Errorf("the chart shows %d to %d, want 5 to 29 August 2025", from, to)
+	}
+}
+
+// A digit typed in the middle of a date leaves the caret after it, though the field writes the text
+// again with its dashes.
+func TestGoToCaretStaysWhereItTyped(t *testing.T) {
+	for _, tc := range []struct {
+		typed, masked string
+		caret, want   int
+	}{
+		{"2025", "2025-", 4, 5},             // at the end: after the dash
+		{"2025-071-04", "2025-07-10", 8, 9}, // a 1 typed before the last dash
+		{"12025-07-04", "1202-50-70", 1, 1},
+		{"2025x-07", "2025-07-", 5, 4},
+		{"", "", 0, 0},
+	} {
+		if got := maskedCaret(tc.typed, tc.masked, tc.caret); got != tc.want {
+			t.Errorf("maskedCaret(%q, %q, %d) = %d, want %d", tc.typed, tc.masked, tc.caret, got, tc.want)
+		}
+	}
+	ts := dailyShell(t, stepBars(400, 24*time.Hour, day0))
+	g := &ts.goTo
+	ts.openGoToByKey(t)
+	ts.overtype("20250704")
+	for range 3 {
+		ts.w.Press(key.NameLeftArrow, 0)
+	}
+	ts.w.Type("1")
+	ts.w.Frame()
+	if got, caret := g.single.date.Text(), g.single.date.Caret(); got != "2025-07-10" || caret != 9 {
+		t.Fatalf("a 1 typed before the last dash: the field has %q with the caret at %d, want 2025-07-10 and 9", got, caret)
+	}
+	// The next digit goes where the caret is, not to the end.
+	ts.w.Type("2")
+	ts.w.Frame()
+	if got := g.single.date.Text(); got != "2025-07-12" {
+		t.Errorf("a 2 typed after it: the field has %q, want 2025-07-12", got)
+	}
+}
+
+// A Go to that waits for older bars is dropped by another load of the same chart, such as one for the
+// settings' new bar count: its fewer bars aren't the ones the date needs.
+func TestAnotherLoadDropsTheWaitingGoTo(t *testing.T) {
+	all := stepBars(5000, 24*time.Hour, day0)
+	gate := make(chan struct{})
+	held := false
+	quiet(t)
+	ts := openTestShellWith(t, `{"panes":[{"tf":"1D"}],"settings":{"bars":500,"utc":true}}`, &memPrefs{}, image.Pt(1280, 800), 1, func(f *fakeData, _ *Config) {
+		f.answer = func(ctx context.Context, _, _ string, limit int) ([]series.Candle, bool, error) {
+			if limit > 1000 && !held {
+				held = true
+				select {
+				case <-gate:
+				case <-ctx.Done():
+					return nil, false, ctx.Err()
+				}
+			}
+			return all[len(all)-min(limit, len(all)):], false, nil
+		}
+	})
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	ts.openGoToByKey(t)
+	ts.overtype(day0.AddDate(0, 0, -899).Format("20060102"))
+	ts.w.Press(key.NameReturn, 0)
+	ts.w.Frame()
+	if !ts.goTo.wait.on {
+		t.Fatal("Go to doesn't wait for older bars")
+	}
+	ts.store.Update("test", func(st *state.State) { n := 600; st.Settings.Bars = &n })
+	ts.w.Frame()
+	close(gate)
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	ts.w.Frame()
+	if ts.goTo.wait.on {
+		t.Error("the wait outlived the other load")
+	}
+	if n := len(ts.chart.Data().Bars); n != 600 {
+		t.Fatalf("the chart has %d bars, want the settings' 600", n)
+	}
+	if from, to, _ := ts.chart.VisibleTimes(); to != day0.Unix() || from == all[len(all)-600].Time {
+		t.Errorf("the chart shows %d to %d: want a new chart's latest bars, not the first of the 600", from, to)
 	}
 }

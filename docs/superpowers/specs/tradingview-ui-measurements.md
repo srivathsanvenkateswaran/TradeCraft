@@ -1319,13 +1319,16 @@ Chrome through the Playwright tools, not signed in, BTCUSDT on 1D and 1h and AAP
 - A date before the bars on screen loads older bars and goes there (seen within 0.8 s). A date before the first bar there is, or before what a visitor's plan has of an interval (1h starts on 1 January 2026), goes to the first bar, in the plot's middle with nothing left of it, and says nothing.
 - A date after today can be typed and can't be gone to: the main button is off.
 - Custom range: it opens with the range the chart shows. The calendar picks the first day and then, with the keyboard in the second date field, the last; while it picks the last, the days before the first can't be picked, and while it picks the first, those after the last. A range that ends before it starts turns the main button off. Go to shows the bars from the first at or after the start to the first at or after the end, filling the plot, with no room after them.
-- Not tried: what Go to does to a marked range tab (9.1 has the rule for a chart that is moved), and the dialog on a chart type without time bars.
+- A marked range tab loses its mark (09:43 UTC the same day: `1Y` marked, Go to 2026-06-01, a day inside the range; no tab was marked after). The bar spacing stayed at the range's 2.096.
+- The load of older bars keeps the view: zoomed to a spacing of 2.305, Go to 2019-03-05, years before the bars on screen, left the spacing at 2.305 with that day in the middle, and auto scale as it was.
+- End in the grid does nothing when the month's last day can't be picked (the ring on 1 December, the 9th to the 31st after today); Home went from the 8th to the 1st.
+- Not tried: the dialog on a chart type without time bars (Renko and the like), and Go to while the chart is loading.
 
 **What TradeCraft's Go to takes from this, and what still differs.**
 
 | Part | TradeCraft | Reason |
 |---|---|---|
-| The button, the line, ⌥G, the tooltip, the menu's row, the card's sizes, the tabs, the fields' masks, the calendar with its months and years, its keyboard, Enter, Esc, the press beside the card, where a date goes, the zone, the range | as measured | |
+| The button, the line, ⌥G, the tooltip, the menu's row, the card's sizes, the tabs, the fields' masks, the calendar with its months and years, its keyboard, Enter, Esc, the press beside the card, where a date goes, the zone, the range, a marked tab losing its mark, the zoom and the price scale kept through a load of older bars | as measured | |
 | The card's place | the window's middle | TradingView's 5 and 8.5 off the middle looks like its layout's doing, not a choice |
 | The time field's list of quarter hours | none: the time is typed | the kit has no field with a list; one use doesn't pay for it yet |
 | A day counted on from a short month | 2025-02-30 is 2 March, as measured; a fourth digit typed in the middle of the text is put in its place and the dashes set again | TradingView leaves such a text as typed |
@@ -1333,7 +1336,9 @@ Chrome through the Playwright tools, not signed in, BTCUSDT on 1D and 1h and AAP
 | The date kept | while the app runs; the tab last used too | TradingView keeps the date for the browser tab's session and the dialog's tab for good; TradeCraft's state has no key for either |
 | Tab | isn't kept inside the dialog | as the chart's Settings (23.9): a card that isn't modal |
 | Older bars | as many as reach the date on this interval and 300 more, `series.MaxBars` (50,000) at most; none when the source has said the bars are all it has, or brought fewer than were asked for | TradeCraft loads a count of bars, not a range of time |
-| A marked range tab | loses its mark, as after any move of the chart | not tried on TradingView |
+| Go to while the chart is loading | waits for the bars and goes then; over a chart that failed to load the main button is off | not tried on TradingView |
+| Renko, line break, Kagi, point & figure | the first brick at or after the date; the first one for a date before the data and the last for one after | not tried on TradingView |
+| Older bars on Heikin Ashi, Renko and the other types made again from all bars | the view is kept as on the other types, and the date shows once the new bars are made | |
 | The icons | TradeCraft's calendar, clock and chevrons | its own icons |
 
 ---
