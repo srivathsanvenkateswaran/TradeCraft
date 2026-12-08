@@ -59,6 +59,8 @@ func TestTheShellsIcons(t *testing.T) {
 		// The watchlist's titles: the mark of the sorted one, and what goes back to the list's own order
 		// (Task 34).
 		"ArrowUp": ArrowUp, "Reset": Reset,
+		// The Settings dialog's sections, beside the candles for Symbol (Task 49).
+		"TabStatus": TabStatus, "TabCanvas": TabCanvas,
 	}
 	got := map[string]*Icon{}
 	for _, named := range all {

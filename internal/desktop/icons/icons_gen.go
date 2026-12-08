@@ -229,6 +229,32 @@ var (
 		3.82, 10.04,
 		9.71, 9.54,
 	}}
+	TabCanvas = &Icon{box: 28, stroke: 1, verbs: "MLLLZMLMLMLML", coords: []float32{
+		4.5, 5.5,
+		23.5, 5.5,
+		23.5, 22.5,
+		4.5, 22.5,
+		4.5, 11.5,
+		23.5, 11.5,
+		4.5, 16.5,
+		23.5, 16.5,
+		11.5, 5.5,
+		11.5, 22.5,
+		17.5, 5.5,
+		17.5, 22.5,
+	}}
+	TabStatus = &Icon{box: 28, stroke: 1, verbs: "MLLLZMLLLZML", coords: []float32{
+		4.5, 9.5,
+		23.5, 9.5,
+		23.5, 18.5,
+		4.5, 18.5,
+		7.5, 12.5,
+		10.5, 12.5,
+		10.5, 15.5,
+		7.5, 15.5,
+		13.5, 14,
+		20.5, 14,
+	}}
 	Trash = &Icon{box: 24, stroke: 1.6, verbs: "MLMLLLMLCLCLMLML", coords: []float32{
 		4, 7,
 		20, 7,
@@ -532,6 +558,8 @@ var all = []struct {
 	{"Search", Search},
 	{"Settings", Settings},
 	{"Star", Star},
+	{"TabCanvas", TabCanvas},
+	{"TabStatus", TabStatus},
 	{"Trash", Trash},
 	{"TypeArea", TypeArea},
 	{"TypeBars", TypeBars},
