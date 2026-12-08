@@ -82,15 +82,22 @@ func TestABlurWaitsForTheRelease(t *testing.T) {
 	if blur(area) {
 		t.Error("a blur while the button is down isn't held")
 	}
-	if !blur(window) {
-		t.Error("the window's own blur is held")
-	}
 	want("the button is down", 0)
 	mouse(window, "mouseup")
 	want("the button is up", 1)
 	mouse(target, "mousedown")
 	mouse(window, "mouseup")
 	want("a press that blurred nothing", 0)
+
+	// The window itself goes: there may be no release.
+	mouse(target, "mousedown")
+	blur(area)
+	if !blur(window) {
+		t.Error("the window's own blur is held")
+	}
+	want("the window went with the button down", 1)
+	mouse(window, "mouseup")
+	want("a release after the window went", 0)
 
 	touches(target, "touchstart", 1)
 	touches(target, "touchstart", 2)

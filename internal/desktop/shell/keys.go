@@ -203,6 +203,10 @@ func (s *Shell) run(c command) {
 // page, so the page's own blur event calls it (stage 1c).
 func (s *Shell) Blur() { s.keys.held = "" }
 
+// InField is whether a text field has the keyboard, as of the last frame. A page that gets the browser's
+// focus back asks it, between frames.
+func (s *Shell) InField() bool { return s.focus.HasField() }
+
 // Selected is the selected text of the text field that has the keyboard, "" without one: what a page's
 // copy and cut events put on the clipboard. A page calls it from the browser's event, between frames.
 func (s *Shell) Selected() string { return s.focus.Selected() }

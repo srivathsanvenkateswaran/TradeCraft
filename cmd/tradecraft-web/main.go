@@ -98,6 +98,7 @@ func run() {
 type inputUser interface {
 	clipboardUser
 	Blur()
+	InField() bool
 	Pinch(factor float64, x, y float32)
 }
 
@@ -105,7 +106,7 @@ type inputUser interface {
 // the fingers. canvas is the element that Gio's canvas is in.
 func watchInput(window, canvas js.Value, sh inputUser) {
 	area := gioTextArea()
-	watchFocus(window, sh)
+	watchFocus(window, area, sh)
 	forwardKeys(window, area)
 	cancelBrowserUndo(window)
 	commitCompositions(window, area)

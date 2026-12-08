@@ -121,6 +121,14 @@ func (fs *FocusSet) laidOut(gtx layout.Context, f *TextField) {
 	fs.mu.Unlock()
 }
 
+// HasField is whether a text field had the focus when the last frame ended. It is for a page whose window
+// gets the browser's focus back, and is called between frames; in a frame it is Typing that is asked.
+func (fs *FocusSet) HasField() bool {
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	return fs.typing != nil
+}
+
 // Selected is the selected text of the field that has the focus, and "" when none has it or nothing is
 // selected. It is for a page's copy and cut events and is called between frames, not in one.
 func (fs *FocusSet) Selected() string {

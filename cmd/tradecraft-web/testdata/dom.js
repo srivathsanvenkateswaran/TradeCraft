@@ -39,7 +39,7 @@
     getBoundingClientRect() { return { left: 0, top: 0, width: 400, height: 300 }; }
     getContext() { return null; }
     dispatchEvent(e) {
-      e.target = this;
+      e.target = this === win ? g : this;
       const path = [];
       for (let n = this; n; n = n.parent) path.push(n);
       const call = (n, at) => {

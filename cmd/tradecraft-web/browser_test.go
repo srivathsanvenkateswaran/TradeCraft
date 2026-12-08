@@ -8,6 +8,7 @@ package main
 import (
 	_ "embed"
 	"image"
+	"slices"
 	"syscall/js"
 	"testing"
 	"time"
@@ -49,6 +50,7 @@ func (p *fakePage) Replace(text string) {
 	p.focus.Replace(text)
 	p.window.Invalidate()
 }
+func (p *fakePage) InField() bool                   { return p.focus.HasField() }
 func (p *fakePage) Blur()                           { p.blurs++ }
 func (p *fakePage) Pinch(float64, float32, float32) {}
 
@@ -201,4 +203,81 @@ func TestAnInputMethodInThePage(t *testing.T) {
 	p.want("given up", "x日本y")
 	p.typed("z")
 	p.want("typed after that", "x日本yz")
+}
+
+// The page's window or tab loses the focus and gets it back: the field that had the keyboard has it still.
+func TestTypingAfterTheWindowComesBack(t *testing.T) {
+	p := newPage(t, "darwin", "")
+	focused := func(when, want string) {
+		t.Helper()
+		if got := p.browser.Call("focused").String(); got != want {
+			t.Errorf("%s: the browser's focus is on the %s, want the %s", when, got, want)
+		}
+	}
+	p.typed("ab")
+	p.do("leave")
+	if p.blurs != 1 {
+		t.Errorf("the app heard %d times that the page lost the keyboard, want once", p.blurs)
+	}
+	p.do("comeBack")
+	focused("back", "textarea")
+	p.typed("c")
+	p.want("with the keyboard", "abc")
+
+	// No frame between coming back and the letter.
+	p.do("leave")
+	p.browser.Call("comeBack")
+	p.do("key", "d", "KeyD")
+	p.want("and a letter at once", "abcd")
+
+	// A click on the field brings the window back.
+	p.do("leave")
+	p.browser.Call("comeBack")
+	p.do("press", 190, 17)
+	p.do("release", 190, 17)
+	focused("back with a click on the field", "textarea")
+	p.typed("e")
+	p.want("with a click on the field", "abcde")
+
+	// A click on the chart does, which takes the keyboard from the field. It is a whole click, and what is
+	// typed after it is the app's.
+	p.do("leave")
+	p.chart = nil
+	p.browser.Call("comeBack")
+	p.do("press", 200, 200)
+	p.do("release", 200, 200)
+	focused("back with a click on the chart", "body")
+	if len(p.chart) < 2 || p.chart[0] != pointer.Press || p.chart[1] != pointer.Release {
+		t.Errorf("the chart heard %v, want a press and its release first", p.chart)
+	}
+	p.do("key", "¬", "KeyL", "alt")
+	p.want("with a click on the chart", "abcde")
+	if !slices.Equal(p.shorts, []string{"L"}) {
+		t.Errorf("the app heard the shortcuts %q, want L", p.shorts)
+	}
+
+	// The app's field lost the keyboard before, so the page's has nothing to get back.
+	p.do("leave")
+	p.do("comeBack")
+	focused("back with no field", "body")
+}
+
+// The window loses the focus while the mouse's button is down in the field. That press is over, whether or
+// not its release ever comes, and the field has the keyboard when the window is back.
+func TestTheWindowLeavesUnderAPress(t *testing.T) {
+	p := newPage(t, "darwin", "")
+	p.typed("ab")
+	p.do("press", 190, 17)
+	p.do("leave")
+	p.do("comeBack")
+	p.typed("c")
+	p.want("back", "abc")
+
+	// The press took the keyboard from the field, and Gio hears of that when the window goes.
+	p.chart = nil
+	p.do("press", 200, 200)
+	p.do("leave")
+	if want := []pointer.Kind{pointer.Press, pointer.Cancel}; !slices.Equal(p.chart, want) {
+		t.Errorf("the chart heard %v, want %v", p.chart, want)
+	}
 }
