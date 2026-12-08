@@ -1,12 +1,14 @@
 package shell
 
 import (
+	"context"
 	"errors"
 	"image"
 	"testing"
 	"time"
 
 	"tradecraft/internal/desktop/kit"
+	"tradecraft/internal/series"
 )
 
 // A toast from outside the frame, as the page's "Couldn't save", shows at the next frame, which it asks
@@ -55,12 +57,18 @@ func TestLoadedOnceTheFirstLoadIsShown(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			quiet(t)
+			release := make(chan struct{})
 			ts := openTestShellWith(t, "", &memPrefs{}, image.Pt(1280, 800), 1, func(f *fakeData, _ *Config) {
-				f.err = tc.err
+				f.answer = func(context.Context, string, string, int) ([]series.Candle, bool, error) {
+					<-release
+					return openBars, false, tc.err
+				}
 			})
+			ts.w.Frame()
 			if ts.Loaded() {
-				t.Fatal("Loaded before the first frame")
+				t.Fatal("Loaded while the first load is under way")
 			}
+			close(release)
 			waitForLoad(t, ts.Shell, ts.w, ts.data)
 			if !ts.Loaded() {
 				t.Fatal("not Loaded after the frame that took the load's result")
