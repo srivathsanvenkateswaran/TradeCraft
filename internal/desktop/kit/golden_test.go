@@ -34,7 +34,7 @@ var goldenPoses = map[string]func(t *testing.T, w *kittest.Window, s float32){
 		at := f32.Pt(float32(cancels[1].Min.X+cancels[1].Max.X)/2, float32(cancels[1].Min.Y+cancels[1].Max.Y)/2)
 		w.Send(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: at},
 			pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: at})
-		for range 9 { // the eight pages' buttons come first
+		for range 10 { // the nine pages' buttons come first
 			w.Press(key.NameTab, 0)
 		}
 	},

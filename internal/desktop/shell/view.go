@@ -4,13 +4,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"maps"
+	"math"
 	"slices"
 	"strconv"
 	"sync/atomic"
 	"time"
 
 	"tradecraft/internal/desktop/chart"
-	"tradecraft/internal/desktop/chart/scale"
 	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/desktop/theme"
 	"tradecraft/internal/desktop/watch"
@@ -71,11 +71,20 @@ type view struct {
 	Type       chart.Type
 	TypeID     string // the pane's type as the state has it, "" for none; Type is candles for an unknown one
 	Log        bool
+	// Scale is the pane's scale when it is one the desktop knows, scalePercent, and "" otherwise. Log
+	// wins over it (mode). Inverted is whether the price scale is upside down.
+	Scale      string
+	Inverted   bool
 	Indicators []state.Indicator
 	Theme      string // "dark" or "light"
 	Volume     bool
 	Bars       int
 	UTC        bool
+	// The chart look's part that the desktop reads: which of the grid's lines show, and how much of a
+	// pane's height stays free above and under the prices, in percent.
+	VertGrid, HorzGrid      bool
+	MarginTop, MarginBottom int
+	LegendVolume            bool // the volume's value in the legend's line of prices
 	// Favourites is the starred intervals, when the settings have a list of them (HasFavourites).
 	Favourites    []string
 	HasFavourites bool
@@ -101,6 +110,9 @@ func viewOf(s *state.State) view {
 	v := view{
 		Symbol: defaultSymbol, TF: defaultTf, Type: chart.Candles,
 		Theme: defaultTheme, Volume: true, Bars: defaultBars,
+		VertGrid: true, HorzGrid: true,
+		MarginTop:    int(math.Round(chart.DefaultMargins.Top * 100)),
+		MarginBottom: int(math.Round(chart.DefaultMargins.Bottom * 100)),
 	}
 	if s.Panes == nil {
 		v.Indicators = defaultIndicators()
@@ -119,6 +131,10 @@ func viewOf(s *state.State) view {
 			v.Type, _ = chart.ParseType(v.TypeID)
 		}
 		v.Log = pane.Log != nil && *pane.Log
+		if pane.Scale != nil && *pane.Scale == scalePercent {
+			v.Scale = scalePercent
+		}
+		v.Inverted = pane.Inverted != nil && *pane.Inverted
 		v.Indicators = cloneIndicators(pane.Indicators)
 	}
 	if st := s.Settings; st != nil {
@@ -134,6 +150,18 @@ func viewOf(s *state.State) view {
 			v.Bars = min(max(*st.Bars, minBars), series.MaxBars)
 		}
 		v.UTC = st.UTC != nil && *st.UTC
+		if look := st.Look; look != nil {
+			if look.Grid != nil {
+				v.VertGrid, v.HorzGrid = gridLines(*look.Grid)
+			}
+			v.LegendVolume = look.LegendVolume != nil && *look.LegendVolume
+			if look.MarginTop != nil {
+				v.MarginTop = min(max(*look.MarginTop, 0), maxMarginPercent)
+			}
+			if look.MarginBottom != nil {
+				v.MarginBottom = min(max(*look.MarginBottom, 0), maxMarginPercent)
+			}
+		}
 	}
 	v.Favourites, v.HasFavourites = favouritesOf(s.Settings)
 	lists := watch.Lists(s) // a copy
@@ -297,6 +325,9 @@ func (s *Shell) sync() {
 			}
 		}
 	})
+	if s.chartSettings.previewing {
+		s.chartSettings.draft.preview(&v) // what the Settings dialog has, until it closes
+	}
 	old, first := s.shown, !s.synced
 	s.shown, s.synced = v, true
 	s.watchlist.stale = true // the lists, the active one or the chart's symbol may have changed
@@ -310,21 +341,35 @@ func (s *Shell) sync() {
 	if first || !sameIndicators(v.Indicators, old.Indicators) {
 		s.studies.due = true
 	}
-	if first || v.Log != old.Log {
-		switch {
-		case v.Log:
-			s.chart.SetMode(scale.Log)
-		case s.chart.Mode() == scale.Log:
-			s.chart.SetMode(scale.Normal)
-		}
+	if mode := v.mode(); (first || mode != old.mode()) && s.chart.Mode() != mode {
+		s.chart.SetMode(mode)
+	}
+	if (first || v.Inverted != old.Inverted) && s.chart.Inverted() != v.Inverted {
+		s.chart.SetInverted(v.Inverted)
 	}
 	if v.Volume {
 		s.studies.volumeRow = false
 	}
 	s.chart.ShowVolume, s.chart.VolumeHidden = v.Volume, !v.Volume && s.studies.volumeRow
-	if first || v.Symbol != old.Symbol || v.TF != old.TF || v.Bars != old.Bars || v.UTC != old.UTC {
-		s.load(v.Symbol, v.TF, v.Bars)
+	s.applyLook(v)
+	switch {
+	case first || v.Symbol != old.Symbol || v.TF != old.TF || v.Bars != old.Bars:
+		s.load(v.Symbol, v.TF, s.rangeBars(v.Symbol, v.TF, v.Bars))
+	case v.UTC != old.UTC:
+		s.showZone()
 	}
+}
+
+// showZone shows the chart in the time zone the view has now. The bars on screen get their times moved
+// and stay as they are, with the view, the price scale and a range's mark, as tradingview.com's do when a
+// zone is picked. A chart that is still loading, or has nothing, is loaded again in the new zone.
+func (s *Shell) showZone() {
+	d := s.chart.Data()
+	if d == nil || len(d.Bars) == 0 || s.loads.Pending() != "" || s.loadErr != nil {
+		s.load(s.shown.Symbol, s.shown.TF, s.rangeBars(s.shown.Symbol, s.shown.TF, s.shown.Bars))
+		return
+	}
+	s.chart.SetShift(s.zoneShift(d))
 }
 
 // applyTheme gives the kit and the chart the theme called name. The kit's new theme keeps the window's
@@ -334,6 +379,7 @@ func (s *Shell) applyTheme(name string) {
 	if !ok {
 		tokens = theme.Dark
 	}
+	s.cmds.dark.Store(tokens.Name == theme.Dark.Name) // the menu bar's check mark
 	th := kit.NewTheme(tokens, s.shaper)
 	if s.th != nil {
 		th.SmallWeight = s.th.SmallWeight

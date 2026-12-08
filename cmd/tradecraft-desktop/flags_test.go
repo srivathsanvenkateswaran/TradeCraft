@@ -3,18 +3,28 @@ package main
 import (
 	"errors"
 	"flag"
+	"image"
 	"io"
+	"io/fs"
+	"log"
 	"math"
+	"net"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"gioui.org/font"
+	"gioui.org/layout"
 
 	"tradecraft/internal/desktop/chart"
 	"tradecraft/internal/desktop/chart/fixture"
 	"tradecraft/internal/desktop/chart/scale"
+	"tradecraft/internal/desktop/kit/kittest"
+	"tradecraft/internal/instance"
+	"tradecraft/internal/state"
 )
 
 // fixtureFile is the checked-in fixture, as -fixture would name it from here.
@@ -255,6 +265,11 @@ func TestFlagsPickTheWindow(t *testing.T) {
 		{"-theme light", true, "", 3777},
 		{"-bench 5s", true, "", 3777},
 		{"-specimen", true, "", 3777},
+		// The measurements of idle time and of the start go with either window.
+		{"-idle 10s", true, "", 3777},
+		{"-home /tmp/tc -port 0 -idle 10s", false, "/tmp/tc", 0},
+		{"-timing -port 0", false, "", 0},
+		{"-shell -fixture x", false, "", 3777},
 	} {
 		o := mustParse(t, strings.Fields(tc.args)...)
 		if o.bare != tc.bare || o.home != tc.home || o.port != tc.port {
@@ -271,6 +286,8 @@ func TestFlagsPickTheWindow(t *testing.T) {
 		{"-port -1", []string{"-port"}},
 		{"-port 70000", []string{"-port"}},
 		{"-home", []string{"-home"}},
+		{"-home /tmp/tc -idle 10s -bench 5s", []string{"-bench", "-idle"}},
+		{"-port 0 -bench 5s", []string{"-bench", "-port"}},
 	} {
 		_, err := parseFlags(strings.Fields(tc.args), io.Discard)
 		if err == nil {
@@ -304,5 +321,247 @@ func TestGalleryFlag(t *testing.T) {
 		if _, err := parseFlags(strings.Fields(args), io.Discard); err == nil || !strings.Contains(err.Error(), "-gallery") {
 			t.Errorf("%q: %v", args, err)
 		}
+	}
+}
+
+// noServer makes the test fail if anything takes a data folder's lock or opens a listener.
+func noServer(t *testing.T) {
+	t.Helper()
+	oldListen, oldLock := listen, lockFolder
+	listen = func(host string, port, tries int) (net.Listener, int, error) {
+		t.Errorf("a listener was opened on %s:%d", host, port)
+		return nil, 0, errors.New("no listeners in this test")
+	}
+	lockFolder = func(dir string) (*instance.Writer, error) {
+		t.Errorf("%s was locked", dir)
+		return nil, errors.New("no locks in this test")
+	}
+	t.Cleanup(func() { listen, lockFolder = oldListen, oldLock })
+}
+
+// openTestMeasured opens the measured shell that o says in a window of 1280 by 800 dp at 2×, and lays
+// out frames until it has settled.
+func openTestMeasured(t *testing.T, o *options) (*measuredShell, *kittest.Window) {
+	t.Helper()
+	log.SetOutput(io.Discard)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	woke := make(chan struct{}, 1)
+	m, err := openMeasured(o, func() {
+		select {
+		case woke <- struct{}{}:
+		default:
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { m.close() })
+	w := kittest.New(t, image.Pt(2560, 1600), 2, func(gtx layout.Context) { m.shell.Layout(gtx) })
+	deadline := time.After(20 * time.Second)
+	for !m.shell.Settled() {
+		select {
+		case <-woke:
+		case <-time.After(10 * time.Millisecond):
+		case <-deadline:
+			t.Fatal("the measured shell didn't settle")
+		}
+		w.Frame()
+	}
+	return m, w
+}
+
+// -shell opens the shell instead of 1a's bare window: on the fixture's bars, with no server and no lock,
+// as the chart type, theme, volume and indicators that the flags say. It needs -fixture, and doesn't go
+// with the flags of 1a's window that the shell has no place for, nor with the app's own.
+func TestShellFlag(t *testing.T) {
+	noServer(t)
+	bars, err := fixture.LoadFile(fixtureFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := mustParse(t, "-shell", "-fixture", fixtureFile)
+	if !o.shell || o.bare || len(o.indicators) > 0 {
+		t.Errorf("-shell -fixture: shell %v, bare %v, indicators %v", o.shell, o.bare, o.indicators)
+	}
+	m, _ := openTestMeasured(t, o)
+	c := m.shell.Chart()
+	if d := c.Data(); d.Symbol != fixture.Symbol || d.Tf != fixture.Tf || !slices.Equal(d.Bars, bars) {
+		t.Errorf("the chart has %s %s and %d bars, not the fixture", d.Symbol, d.Tf, len(d.Bars))
+	}
+	if c.Type() != chart.Candles || c.Theme.Tokens.Name != "dark" || !c.ShowVolume || len(c.Studies()) > 0 {
+		t.Errorf("%s in the %s theme, volume %v, %d indicators", c.Type().ID(), c.Theme.Tokens.Name, c.ShowVolume, len(c.Studies()))
+	}
+
+	o = mustParse(t, strings.Fields("-shell -fixture "+fixtureFile+" -type renko -theme light -volume=false -indicators ema:21,rsi,macd -bench 5s -bench-bars 1280")...)
+	if want := []measuredIndicator{{"ema", 21}, {"rsi", 0}, {"macd", 0}}; !slices.Equal(o.indicators, want) {
+		t.Errorf("-indicators is %v, want %v", o.indicators, want)
+	}
+	m, _ = openTestMeasured(t, o)
+	c = m.shell.Chart()
+	if c.Type() != chart.Renko || c.Theme.Tokens.Name != "light" || c.ShowVolume {
+		t.Errorf("%s in the %s theme, volume %v", c.Type().ID(), c.Theme.Tokens.Name, c.ShowVolume)
+	}
+	var names []string
+	for _, st := range c.Studies() {
+		names = append(names, st.Name)
+	}
+	if want := []string{"EMA", "RSI", "MACD"}; !slices.Equal(names, want) {
+		t.Errorf("indicators %q, want %q", names, want)
+	}
+	var params []string
+	m.state.View(func(st *state.State) {
+		for _, ind := range st.Panes[0].Indicators {
+			params = append(params, string(ind.Params))
+		}
+	})
+	if want := []string{`{"length":21}`, `{}`, `{}`}; !slices.Equal(params, want) {
+		t.Errorf("the indicators' params are %q, want %q", params, want)
+	}
+
+	for _, tc := range []struct {
+		args string
+		want []string
+	}{
+		{"-shell", []string{"-shell", "-fixture"}},
+		{"-shell -bench 5s", []string{"-shell", "-fixture"}},
+		{"-shell -fixture x -home /tmp/tc", []string{"-shell", "-home"}},
+		{"-shell -fixture x -port 0", []string{"-shell", "-port"}},
+		{"-shell -fixture x -bare", []string{"-shell", "-bare"}},
+		{"-shell -fixture x -paths", []string{"-shell", "-paths"}},
+		{"-shell -fixture x -scale log", []string{"-shell", "-scale"}},
+		{"-shell -fixture x -inverted", []string{"-shell", "-inverted"}},
+		{"-shell -fixture x -specimen", []string{"-shell", "-specimen"}},
+		{"-shell -fixture x -small-text-weight medium", []string{"-shell", "-small-text-weight"}},
+		{"-shell -fixture x -memlog", []string{"-shell", "-memlog"}},
+		{"-shell -fixture x -heapprofile h", []string{"-shell", "-heapprofile"}},
+		{"-fixture x -indicators rsi", []string{"-indicators", "-shell"}},
+		{"-shell -fixture x -indicators ema:x", []string{"-indicators", "ema:x"}},
+		{"-shell -fixture x -indicators ema:0", []string{"-indicators", "ema:0"}},
+		{"-shell -fixture x -indicators rsi,,macd", []string{"-indicators"}},
+		{"-shell -fixture x -indicators nosuch", []string{"-indicators", "nosuch"}},
+	} {
+		_, err := parseFlags(strings.Fields(tc.args), io.Discard)
+		if err == nil {
+			t.Errorf("%q: no error", tc.args)
+			continue
+		}
+		for _, s := range tc.want {
+			if !strings.Contains(err.Error(), s) {
+				t.Errorf("%q: %q doesn't name %s", tc.args, err, s)
+			}
+		}
+	}
+}
+
+// A measured shell writes its state in a folder of its own under the system's temp folder, removes it when
+// it stops, and touches no data folder, config folder or working directory, nor takes a lock or opens a
+// listener.
+func TestMeasuredShellTouchesNothing(t *testing.T) {
+	noServer(t)
+	fixturePath, err := filepath.Abs(fixtureFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake, elsewhere := t.TempDir(), t.TempDir()
+	// The fake home: where temp folders go.
+	for _, name := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(name, fake)
+	}
+	// Everything that could name a data folder points elsewhere, and the test runs there.
+	for _, name := range []string{"HOME", "USERPROFILE", "XDG_CONFIG_HOME", "APPDATA", "LOCALAPPDATA"} {
+		t.Setenv(name, filepath.Join(elsewhere, "home"))
+	}
+	t.Setenv("QT_DATA_DIR", filepath.Join(elsewhere, "data"))
+	t.Setenv("TRADECRAFT_ROOT", filepath.Join(elsewhere, "root"))
+	t.Chdir(elsewhere)
+
+	m, _ := openTestMeasured(t, mustParse(t, "-shell", "-fixture", fixturePath, "-indicators", "ema:21,rsi"))
+	if err := m.state.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	written := tree(t, fake)
+	if len(written) != 2 || written[0] != filepath.Base(m.dir) || written[1] != filepath.Join(filepath.Base(m.dir), state.File) {
+		t.Errorf("while it runs, the fake home has %q, want its folder with %s", written, state.File)
+	}
+	if err := m.close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := tree(t, fake); len(got) > 0 {
+		t.Errorf("after it stopped, the fake home has %q", got)
+	}
+	if got := tree(t, elsewhere); len(got) > 0 {
+		t.Errorf("it wrote %q outside the fake home", got)
+	}
+}
+
+// tree is every file and folder under dir, relative to it, sorted.
+func tree(t *testing.T, dir string) []string {
+	t.Helper()
+	var out []string
+	err := filepath.WalkDir(dir, func(path string, _ fs.DirEntry, err error) error {
+		if err != nil || path == dir {
+			return err
+		}
+		rel, _ := filepath.Rel(dir, path)
+		out = append(out, rel)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// The hooks drive the measured shell's chart as they drive the bare window's: the benchmark starts with the
+// first frame in which the shell has settled, shows 1,280 bars and pans over them, and ends the window
+// through end once it is over.
+func TestBenchDrivesTheShell(t *testing.T) {
+	noServer(t)
+	o := mustParse(t, "-shell", "-fixture", fixtureFile, "-indicators", "rsi", "-bench", "1s", "-bench-bars", "1280")
+	m, w := openTestMeasured(t, o)
+	// The report goes to standard output, which the test doesn't show.
+	null, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout := os.Stdout
+	os.Stdout = null
+	t.Cleanup(func() { os.Stdout = stdout; null.Close() })
+	d := o.diag.start()
+	woken, ended := 0, make(chan struct{}, 1)
+	d.attach(func() { woken++ }, func() { ended <- struct{}{} })
+	c := m.shell.Chart()
+	frame := func() bool {
+		benching := d.step(m.shell)
+		w.Frame()
+		d.frameDone(m.shell, time.Millisecond, 2*time.Millisecond, benching)
+		return benching
+	}
+	if frame() || d.benchStart.IsZero() || woken != 1 {
+		t.Fatalf("the benchmark didn't start with the settled shell's frame (woken %d times)", woken)
+	}
+	at := c.IndexAt(0)
+	moved := false
+	for i := 0; ; i++ {
+		select {
+		case <-ended:
+			if !moved {
+				t.Error("the chart didn't pan")
+			}
+			return
+		default:
+		}
+		if i > 1000 {
+			t.Fatal("the benchmark didn't end")
+		}
+		if !frame() {
+			t.Fatal("a frame wasn't benchmarked")
+		}
+		if n := c.VisibleBars(); n < 1280*85/100 || n > 1282 {
+			t.Fatalf("%d bars in view", n)
+		}
+		moved = moved || c.IndexAt(0) != at
+		time.Sleep(5 * time.Millisecond)
 	}
 }

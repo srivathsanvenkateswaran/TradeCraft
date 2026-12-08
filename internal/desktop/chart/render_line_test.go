@@ -427,6 +427,7 @@ func winding(poly []f32.Point, p f32.Point) int {
 // round it the same way, so that none cancels another.
 func TestStrokePieces(t *testing.T) {
 	bars := fixtureBars(t, 400)
+	merged := 0 // the pieces that are in a polygon with the one before them
 	for _, step := range []bool{false, true} {
 		for _, spacing := range []float32{0.5, 1, 2.3, 5.47, 11} {
 			for _, width := range []float32{2, 3, 4, 6} {
@@ -438,46 +439,78 @@ func TestStrokePieces(t *testing.T) {
 					}
 					pts = append(pts, p)
 				}
-				polys, _ := strokePieces(nil, nil, pts, width)
 				lo, hi := f32.Pt(1e6, 1e6), f32.Pt(-1e6, -1e6)
 				for _, p := range pts {
 					lo = f32.Pt(min(lo.X, p.X), min(lo.Y, p.Y))
 					hi = f32.Pt(max(hi.X, p.X), max(hi.Y, p.Y))
 				}
-				for y := lo.Y - width; y < hi.Y+width; y += 0.37 {
-					for x := lo.X - width; x < hi.X+width; x += 0.37 {
-						p := f32.Pt(x, y)
-						d := strokeDistance(pts, p, width)
-						if in := inside(t, polys, p); math.Abs(d) > 0.06 && in != (d < 0) {
-							t.Fatalf("step %v, spacing %g, width %g: %v is inside is %v, its distance from the edge %.2f", step, spacing, width, p, in, d)
+				each, _ := strokePieces(nil, nil, pts, width, 1, 0)
+				for _, most := range []int{1, 3, maxContour} {
+					polys, _ := strokePieces(nil, nil, pts, width, most, 1000)
+					if most == 1 && len(polys) != len(pts)-1 {
+						t.Fatalf("step %v, spacing %g, width %g: %d polygons for %d pieces", step, spacing, width, len(polys), len(pts)-1)
+					}
+					if len(polys) > len(each) || len(polys)*most < len(each) {
+						t.Fatalf("step %v, spacing %g, width %g: %d polygons of at most %d pieces for %d", step, spacing, width, len(polys), most, len(each))
+					}
+					merged += len(each) - len(polys)
+					for y := lo.Y - width; y < hi.Y+width; y += 0.37 {
+						for x := lo.X - width; x < hi.X+width; x += 0.37 {
+							p := f32.Pt(x, y)
+							d := strokeDistance(pts, p, width)
+							if in := inside(t, polys, p, most); math.Abs(d) > 0.06 && in != (d < 0) {
+								t.Fatalf("step %v, spacing %g, width %g, %d in one: %v is inside is %v, its distance from the edge %.2f", step, spacing, width, most, p, in, d)
+							}
 						}
 					}
 				}
 			}
 		}
 	}
-	// Points in the same place and flat pieces, as step lines of equal prices have.
-	same := []f32.Point{{X: 1, Y: 5}, {X: 1, Y: 5}, {X: 4, Y: 5}, {X: 4, Y: 5}, {X: 9, Y: 5}, {X: 9, Y: 5}}
-	got, _ := strokePieces(nil, nil, same, 2)
-	if !inside(t, got, f32.Pt(5, 5.9)) || inside(t, got, f32.Pt(5, 6.1)) || inside(t, got, f32.Pt(0.9, 5)) || inside(t, got, f32.Pt(9.1, 5)) {
-		t.Errorf("pieces of a flat line: %v", got)
+	// Across the edge of a strip no two pieces are one polygon.
+	edge := []f32.Point{{X: stripWidth - 9, Y: 5}, {X: stripWidth - 4, Y: 5}, {X: stripWidth + 4, Y: 5}, {X: stripWidth + 9, Y: 5}}
+	if got, _ := strokePieces(nil, nil, edge, 2, maxContour, 1000); len(got) != 3 {
+		t.Errorf("%d polygons across the edge of a strip, want 3", len(got))
 	}
-	if got, _ := strokePieces(nil, nil, same[:2], 2); len(got) != 0 {
-		t.Errorf("pieces of a point: %v", got)
+	if got, _ := strokePieces(nil, nil, edge[:2], 2, maxContour, 1000); len(got) != 1 {
+		t.Errorf("%d polygons for a piece", len(got))
+	}
+	// A polygon of several pieces is narrow or flat: with half the line's width it is within near pixels.
+	far := []f32.Point{{X: 10, Y: 5}, {X: 13, Y: 6}, {X: 16, Y: 5}, {X: 19, Y: 6}, {X: 22, Y: 5}, {X: 25, Y: 14}, {X: 28, Y: 23}, {X: 31, Y: 32}}
+	for near, want := range map[float32]int{0: 7, 1.9: 7, 2.1: 4, 7.1: 3, 13.1: 2, 1000: 1} {
+		if got, _ := strokePieces(nil, nil, far, 2, maxContour, near); len(got) != want {
+			t.Errorf("%d polygons within %g px of the line, want %d", len(got), near, want)
+		}
+	}
+	if merged < 200 {
+		t.Errorf("only %d pieces are in a polygon with the one before them", merged)
+	}
+	// Points in the same place and flat pieces, as step lines of equal prices have.
+	same := []f32.Point{{X: 11, Y: 5}, {X: 11, Y: 5}, {X: 14, Y: 5}, {X: 14, Y: 5}, {X: 19, Y: 5}, {X: 19, Y: 5}}
+	for most, want := range map[int]int{1: 2, maxContour: 1} {
+		got, _ := strokePieces(nil, nil, same, 2, most, 8)
+		if !inside(t, got, f32.Pt(15, 5.9), most) || inside(t, got, f32.Pt(15, 6.1), most) || inside(t, got, f32.Pt(10.9, 5), most) || inside(t, got, f32.Pt(19.1, 5), most) || len(got) != want {
+			t.Errorf("%d in one: pieces of a flat line: %v", most, got)
+		}
+		if got, _ := strokePieces(nil, nil, same[:2], 2, most, 8); len(got) != 0 {
+			t.Errorf("%d in one: pieces of a point: %v", most, got)
+		}
 	}
 }
 
-// inside is whether p is in any of polys.
-func inside(t *testing.T, polys [][]f32.Point, p f32.Point) bool {
+// inside is whether p is in any of polys. None goes round it the other way, and one of a single straight
+// piece goes round it once: a polygon of several pieces covers the inner side of a sharp bend twice, and more
+// often where the pieces are shorter than the line is wide.
+func inside(t *testing.T, polys [][]f32.Point, p f32.Point, most int) bool {
 	t.Helper()
 	in := false
 	for _, poly := range polys {
-		switch winding(poly, p) {
-		case 0:
-		case 1:
+		switch w := winding(poly, p); {
+		case w == 0:
+		case w == 1, w > 1 && most > 1:
 			in = true
 		default:
-			t.Fatalf("%v goes round %v %d times", poly, p, winding(poly, p))
+			t.Fatalf("%v goes round %v %d times", poly, p, w)
 		}
 	}
 	return in
@@ -826,6 +859,8 @@ func TestBaselineRow(t *testing.T) {
 // An overlay is one piece per pair of neighbours that both have a value. A value on its own isn't
 // drawn, and neither is an overlay without any.
 func TestOverlayLineHasGaps(t *testing.T) {
+	contourPieces = 1 // a polygon for each piece
+	defer func() { contourPieces = maxContour }()
 	c, frame := typeChart(Candles, fixtureBars(t, 400))
 	values := func(without ...int) []float64 {
 		v := make([]float64, 400)

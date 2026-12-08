@@ -17,6 +17,9 @@ import (
 	"testing"
 	"time"
 
+	"gioui.org/layout"
+
+	"tradecraft/internal/desktop/kit/kittest"
 	"tradecraft/internal/desktop/live"
 	"tradecraft/internal/desktop/shell"
 	"tradecraft/internal/desktop/single"
@@ -156,6 +159,43 @@ func TestStopOrder(t *testing.T) {
 			t.Errorf("the last change to the state wasn't saved: active %v", s.Active)
 		}
 	})
+}
+
+// What the open Settings dialog shows on the chart is in state.json after the app has stopped: the shell
+// writes it before the server closes the state.
+func TestStoppingSavesTheOpenSettings(t *testing.T) {
+	home := tempHome(t)
+	d, err := launch(home, 0, slowData{}, func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.close()
+	w := kittest.New(t, image.Pt(1280, 800), 1, func(gtx layout.Context) { d.shell.Layout(gtx) })
+	d.shell.Do(shell.CmdSettings)
+	w.Frame()
+	w.Frame()
+	click(t, w, "Canvas")
+	w.Frame()
+	click(t, w, "Vertical grid lines")
+	w.Frame()
+	if err := d.close(); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(home.DataDir, state.File))
+	if err != nil {
+		t.Fatalf("the state wasn't saved: %v", err)
+	}
+	var saved struct {
+		Settings struct {
+			Look struct{ Grid string }
+		}
+	}
+	if err := json.Unmarshal(b, &saved); err != nil {
+		t.Fatal(err)
+	}
+	if saved.Settings.Look.Grid != "horz" {
+		t.Errorf("settings.look.grid is %q in state.json, want horz: %s", saved.Settings.Look.Grid, b)
+	}
 }
 
 // POST /api/shutdown asks the window to close, which stops the app.

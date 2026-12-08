@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"context"
 	"errors"
 	"image"
 	"math"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"tradecraft/internal/desktop/live"
+	"tradecraft/internal/desktop/loader"
 	"tradecraft/internal/series"
 )
 
@@ -199,13 +201,78 @@ func TestANewBarIsAppended(t *testing.T) {
 	}
 }
 
-// A feed that brings nothing costs nothing: no frame is asked for, and none is drawn.
+// A socket that sends the bar it sent last again, as Binance does every 2 seconds when nothing was traded,
+// asks for no frame and leaves nothing to apply. After a poll the same bar is taken again: the poll's bars
+// may be older.
+func TestARepeatedTickAsksForNoFrame(t *testing.T) {
+	ts, f := liveShell(t, "", openBars)
+	// Each change of the feed's state below asks the data sources how they are, and the answer wakes the
+	// window on its own goroutine, at any later line. Here no answer comes, so every wake is the feed's.
+	ts.data.mu.Lock()
+	ts.data.sourcesGate = make(chan struct{})
+	ts.data.mu.Unlock()
+	b := moved(lastBar(ts), 150)
+	f.tick(b)
+	ts.w.Frame()
+	drainWakes(ts)
+	queued := func() int {
+		ts.live.mu.Lock()
+		defer ts.live.mu.Unlock()
+		return len(ts.live.queue)
+	}
+	frames := ts.w.Frames()
+	for range 5 {
+		f.tick(b)
+	}
+	if got := wakes(ts); got != 0 || queued() != 0 || ts.w.Frames() != frames {
+		t.Fatalf("the same bar again asked for %d frames and left %d updates", got, queued())
+	}
+	// The same bar in another state is the state's change.
+	f.out(live.Update{Bars: []series.Candle{b}, State: live.Polling})
+	if got := wakes(ts); got != 1 || queued() != 1 {
+		t.Fatalf("the bar in another state asked for %d frames and left %d updates", got, queued())
+	}
+	ts.w.Frame()
+	f.tick(b)
+	ts.w.Frame()
+	drainWakes(ts)
+	old := lastBar(ts)
+	old.Close--
+	f.out(live.Update{Bars: []series.Candle{old}, State: live.Streaming, Poll: true})
+	ts.w.Frame()
+	if lastBar(ts) != old {
+		t.Fatalf("the poll's bar isn't on the chart: %+v", lastBar(ts))
+	}
+	drainWakes(ts)
+	f.tick(b)
+	if got := wakes(ts); got != 1 {
+		t.Fatalf("the bar after a poll asked for %d frames", got)
+	}
+	ts.w.Frame()
+	if lastBar(ts) != b {
+		t.Fatalf("the last bar is %+v, want %+v", lastBar(ts), b)
+	}
+	// Another bar asks for a frame as before.
+	b = moved(b, 151)
+	f.tick(b)
+	if got := wakes(ts); got != 1 {
+		t.Fatalf("a new price asked for %d frames", got)
+	}
+	ts.w.Frame()
+	if lastBar(ts) != b {
+		t.Fatalf("the last bar is %+v, want %+v", lastBar(ts), b)
+	}
+}
+
+// A feed that brings nothing costs nothing: no frame is asked for, and none is drawn but the bottom bar's
+// clock's, one a minute.
 func TestAQuietFeedAsksForNoFrames(t *testing.T) {
 	ts, _ := liveShell(t, "", closedBars)
 	frames := ts.w.Frames()
+	clock := clockFrames(ts.w, 10*time.Minute)
 	ts.w.Advance(10 * time.Minute)
-	if _, due := ts.w.Wakeup(); due || wakes(ts) != 0 || ts.w.Frames() != frames {
-		t.Fatalf("a frame is due: %v; %d frames were drawn", due, ts.w.Frames()-frames)
+	if at, due := ts.w.Wakeup(); due && !isClockTick(ts.w, at) || wakes(ts) != 0 || ts.w.Frames() != frames+clock {
+		t.Fatalf("a frame is due at %v (%v); %d frames were drawn, of which %d the clock's", at, due, ts.w.Frames()-frames, clock)
 	}
 }
 
@@ -691,5 +758,68 @@ func TestCloseDuringARebuild(t *testing.T) {
 	}
 	if !f.stopped() {
 		t.Fatal("Close didn't stop the feed")
+	}
+}
+
+// A reload that was started before the time zone changed brings bars shifted for the old zone. They are
+// shown in the zone the chart has now.
+func TestAReloadTakesTheZoneOfNow(t *testing.T) {
+	ist := time.FixedZone("", 5*3600+1800)
+	ts := clockShell(t, hourly, ist, closedBars, image.Pt(1280, 800), 1)
+	if shift := ts.chart.Data().Shift; shift != 19800 {
+		t.Fatalf("the chart's shift is %d, want 19800", shift)
+	}
+	// The reload's bars, fetched while the chart was in local time.
+	l, err := ts.fetch(context.Background(), ts.shown.Symbol, "1h", defaultBars, false)
+	if err != nil || l.data.Shift != 19800 {
+		t.Fatalf("the fetch: shift %d, %v", l.data.Shift, err)
+	}
+	ts.setUTC(true)
+	ts.w.Frame()
+	if shift := ts.chart.Data().Shift; shift != 0 {
+		t.Fatalf("in UTC the chart's shift is %d", shift)
+	}
+	if !ts.applyReload(loader.Result[*loaded]{Val: l}) {
+		t.Fatal("the reload wasn't applied")
+	}
+	ts.w.Frame()
+	if shift := ts.chart.Data().Shift; shift != 0 {
+		t.Errorf("after the reload the chart's shift is %d, want UTC's 0", shift)
+	}
+}
+
+// When the local zone's offset changes while the app runs, as at a change to daylight saving time, the
+// chart's bars move with the clock, without a load.
+func TestTheChartFollowsTheClocksOffset(t *testing.T) {
+	quiet(t)
+	zone := time.FixedZone("", -5*3600)
+	ts := openTestShellWith(t, hourly, &memPrefs{}, image.Pt(1280, 800), 1, func(f *fakeData, cfg *Config) {
+		f.bars = closedBars
+		cfg.Now = func() time.Time { return testStart.In(zone) }
+	})
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	if shift := ts.chart.Data().Shift; shift != -5*3600 {
+		t.Fatalf("the chart's shift is %d, want -18000", shift)
+	}
+	ts.w.Drag(400, 300, 480, 300, 4)
+	spacing, offset, loads := ts.chart.Spacing(), ts.chart.RightOffset(), len(ts.data.calls())
+	zone = time.FixedZone("", -4*3600)
+	ts.w.Frame()
+	if got := ts.clockText(t); got != "08:00 UTC-4" {
+		t.Errorf("the clock says %q, want 08:00 UTC-4", got)
+	}
+	if shift := ts.chart.Data().Shift; shift != -4*3600 {
+		t.Errorf("the chart's shift is %d, want -14400", shift)
+	}
+	if n := len(ts.data.calls()); n != loads || ts.chart.Spacing() != spacing || ts.chart.RightOffset() != offset {
+		t.Errorf("%d more loads, the view at %v and %v, was %v and %v", n-loads, ts.chart.Spacing(), ts.chart.RightOffset(), spacing, offset)
+	}
+	// A daily chart has no shift in any zone, and in UTC the offset doesn't count.
+	ts.setUTC(true)
+	ts.w.Frame()
+	zone = time.FixedZone("", 3600)
+	ts.w.Frame()
+	if shift := ts.chart.Data().Shift; shift != 0 {
+		t.Errorf("in UTC the chart's shift is %d", shift)
 	}
 }

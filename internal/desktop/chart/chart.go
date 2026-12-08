@@ -19,6 +19,7 @@ import (
 	"gioui.org/f32"
 	"gioui.org/io/key"
 	"gioui.org/op"
+	"gioui.org/op/clip"
 	"gioui.org/text"
 
 	"tradecraft/internal/desktop/chart/scale"
@@ -62,11 +63,21 @@ type Chart struct {
 	BatchPaths bool
 	// ShowVolume shows the volume histogram, for the types that have volume.
 	ShowVolume bool
+	// Margins is how much of the plot stays free above and under the prices. New sets DefaultMargins.
+	Margins Margins
+	// NoVertGrid and NoHorzGrid leave out the grid's vertical lines, at the time axis' labels, and its
+	// horizontal ones, at the prices'.
+	NoVertGrid, NoHorzGrid bool
+	// LegendVolume ends the legend's line of prices with the bar's volume, "Vol 6.97 K", as
+	// tradingview.com's Settings › Status line › Volume does. The volume's bars and its own legend row
+	// don't depend on it.
+	LegendVolume bool
 	// VolumeHidden keeps the volume's legend row while ShowVolume is off, greyed and with Show, as
 	// TradingView keeps a hidden volume's. Without it a volume that isn't shown has no row: it was removed.
 	VolumeHidden bool
-	// Shortcuts is whether the chart reads ⌥L, ⌥P, ⌥I and ⌥R itself. New sets it; the shell clears it and
-	// calls the methods below for the chart that is active.
+	// Shortcuts is whether the chart reads ⌥L, ⌥P, ⌥I and ⌥R itself, and does itself what a click on the
+	// price pane's A or L asks for. New sets it; the shell clears it, calls the methods below for the
+	// chart that is active and takes the clicks from ScaleEvents.
 	Shortcuts bool
 	// Loading draws TradingView's three loading dots after the legend while the app loads new bars, and
 	// asks for the frames that make them pulse. The app sets it; the chart draws what it has meanwhile.
@@ -87,8 +98,10 @@ type Chart struct {
 	// the price pane there is no button to show them again, and nothing is hidden.
 	LegendCollapsed bool
 
-	leg    legendState               // see legend.go, legend_rows.go and legend_input.go
-	spaces map[spaceKey]text.GlyphID // see valueText
+	leg        legendState               // see legend.go, legend_rows.go and legend_input.go
+	modes      scaleState                // the A and L buttons on the price axis (scalebuttons.go)
+	spaces     map[spaceKey]text.GlyphID // see spaceGlyph
+	glyphPaths map[glyphAt]clip.PathSpec // see glyphPath
 
 	status       Status    // see Status
 	loadingSince time.Time // the frame's time when loading dots were first drawn, zero while there are none
@@ -105,7 +118,8 @@ type Chart struct {
 	weights []scale.Weight
 	marks   scale.TickMarks
 	view    scale.View
-	fresh   bool // reset the view on the next layout, once the plot width is known
+	fresh   bool      // reset the view on the next layout, once the plot width is known
+	ranged  timeRange // the times to show from the next layout on (see ShowTimeRange)
 	hold    hold
 
 	studies   []Study      // see SetStudies
@@ -136,6 +150,7 @@ type Chart struct {
 	heldKey             key.Name // the shortcut that is down (see handleKeys)
 	pick                barPick  // see PickBar
 
+	counting    bool    // see Counting
 	axisW       int     // price axis width in dp, kept across frames (see priceAxisWidth)
 	ratio       float64 // device pixels per dp, from the last layout
 	lastVisible int
@@ -166,9 +181,33 @@ type Chart struct {
 	paneHs   []int
 }
 
+// Margins is the part of the plot's height that stays free above the highest price in view and under the
+// lowest, each from 0 to 1: Lightweight Charts' scaleMargins. A price scale that is dragged keeps them
+// around its range.
+type Margins struct{ Top, Bottom float64 }
+
+// DefaultMargins is tradingview.com's: Settings › Canvas › Margins starts at 10% and 8%
+// (tradingview-ui-measurements.md, 19). Lightweight Charts' own are 20% and 10%.
+var DefaultMargins = Margins{Top: 0.10, Bottom: 0.08}
+
+// MaxMargin is the most that Settings takes for either margin on tradingview.com.
+const MaxMargin = 0.5
+
+// margins is Margins with each from 0 to MaxMargin. Both at 50% leave the prices no height: they are one
+// line in the plot's middle, as on tradingview.com and in Lightweight Charts with the same margins.
+func (c *Chart) margins() Margins {
+	in := func(v float64) float64 {
+		if !(v > 0) { // also NaN
+			return 0
+		}
+		return min(v, MaxMargin)
+	}
+	return Margins{Top: in(c.Margins.Top), Bottom: in(c.Margins.Bottom)}
+}
+
 // New makes a chart that draws text with shaper.
 func New(shaper *text.Shaper, th Theme) *Chart {
-	return &Chart{Theme: th, shaper: shaper, now: time.Now, ShowVolume: true, Shortcuts: true, auto: true, status: NoData}
+	return &Chart{Theme: th, shaper: shaper, now: time.Now, ShowVolume: true, Margins: DefaultMargins, Shortcuts: true, auto: true, status: NoData}
 }
 
 // SetSeries shows a new symbol or timeframe: it replaces the data and resets the view to the
@@ -254,19 +293,90 @@ func (c *Chart) reset(t Type) {
 	c.view.N = len(c.disp.bars)
 }
 
-// ResetView goes back to the latest bars as SetSeries shows them, with auto scale on, when the chart
-// is next laid out. The type, the mode and whether the scale is inverted stay.
+// ResetView goes back to the latest bars as SetSeries shows them, with auto scale on in every pane, when
+// the chart is next laid out. The type, the mode and whether the scale is inverted stay. A range that
+// ShowTimeRange left for that layout is forgotten.
 func (c *Chart) ResetView() {
-	c.fresh, c.hold, c.drag = true, hold{}, axisDrag{}
+	c.fresh, c.ranged, c.hold, c.drag = true, timeRange{}, hold{}, axisDrag{}
 	c.SetAutoScale(true)
+	c.autoPaneScales()
 }
 
-// SetMode sets what the price axis measures and turns auto scale on. Percent and Indexed measure
-// from the close of the first bar in view. A frame in which that is 0, or no bar in view has one,
-// shows prices.
+// timeRange is what ShowTimeRange, FitTimeRange or GoToTime was asked for and the next layout shows.
+type timeRange struct {
+	on       bool
+	from, to int64
+	// tight leaves out the space after the range's last bar (FitTimeRange); middle puts the bar at or
+	// after from in the plot's middle instead of fitting a range (GoToTime), and nearest makes that the
+	// last bar for a time after it (GoToNearest).
+	tight, middle, nearest bool
+}
+
+// ShowTimeRange fits the bars from the first at or after from to the last at or before to into the
+// plot, with the space after them that a new chart has after its last bar. The times are those of
+// Data.Bars, in seconds. It applies at the next layout, when the plot's width is known: called for
+// data that hasn't been laid out yet, the range is shown instead of the default view. A range with
+// no bar in it changes nothing. The price scale stays as it is.
+//
+// The time scale's limits hold: bars are at least scale.MinSpacing wide, so of a range with more
+// bars than fit the plot the latest are shown.
+func (c *Chart) ShowTimeRange(from, to int64) {
+	c.ranged = timeRange{on: true, from: from, to: to}
+}
+
+// showRange puts the view on c.ranged, once the view has the plot's width.
+func (c *Chart) showRange() {
+	var shift int64
+	if c.data != nil {
+		shift = c.data.Shift
+	}
+	times := c.disp.times
+	first, _ := slices.BinarySearch(times, c.ranged.from+shift)
+	if c.ranged.middle {
+		if c.ranged.nearest {
+			first = min(first, len(times)-1)
+		}
+		if first >= 0 && first < len(times) {
+			c.hold, c.drag = hold{}, axisDrag{}
+			v := &c.view
+			// The bar's centre at half the plot's width (scale.View.X).
+			v.RightOffset = float64(first-(v.N-1)) - 0.5 + (v.Width/2-1)/v.Spacing
+			v.SetWidth(v.Width) // keeps the offset within its limits
+		}
+		return
+	}
+	after, _ := slices.BinarySearch(times, c.ranged.to+shift+1)
+	if last := after - 1; first <= last {
+		c.hold, c.drag = hold{}, axisDrag{}
+		if c.ranged.tight {
+			c.view.SetLogicalRange(float64(first), float64(last))
+			return
+		}
+		c.view.SetLogicalRange(float64(first), float64(last+1)+scale.DefaultRightOffset)
+	}
+}
+
+// SetMode sets what the price axis measures. Percent and Indexed measure from the close of the first
+// bar in view; a frame in which that is 0, or no bar in view has one, shows prices. Both always fit, so
+// they turn auto scale on.
+//
+// Prices and the log scale leave auto scale as it is, and a range set by hand stays where it is on
+// screen, as in Lightweight Charts (PriceScale.setMode) and on tradingview.com. The mode the chart has
+// already changes nothing.
 func (c *Chart) SetMode(m scale.Mode) {
+	old := c.mode
+	if m == old {
+		return
+	}
 	c.mode = m
-	c.SetAutoScale(true)
+	if m == scale.Percent || m == scale.Indexed {
+		c.SetAutoScale(true)
+		return
+	}
+	if c.drag.axis == &c.priceAxis {
+		c.drag = axisDrag{} // it has the old range, in the other mode's units
+	}
+	c.manual, c.manualLog = convertRange(c.manual, c.manualLog, old, m)
 }
 
 // ToggleMode is what ⌥L and ⌥P do: it sets m, or Normal when m is on already.
@@ -548,6 +658,16 @@ func (c *Chart) VisibleBars() int { return c.lastVisible }
 
 // Spacing is the bar spacing in dp.
 func (c *Chart) Spacing() float64 { return c.view.Spacing }
+
+// RightOffset is how many bars lie between the last bar and the plot's right edge. With Spacing it
+// says where the time scale is: both stay as they are while new bars arrive with the last bar on
+// screen, and one of them changes when the user pans or zooms, with ResetView and with
+// ShowTimeRange.
+func (c *Chart) RightOffset() float64 { return c.view.RightOffset }
+
+// Counting is whether the last layout drew the countdown under the last price, which has the chart
+// ask for a frame every second.
+func (c *Chart) Counting() bool { return c.counting }
 
 // IndexAt is the fractional display bar index at x, in the chart's local device pixels, as of
 // the last layout, or NaN when there are no bars or they haven't been laid out yet.

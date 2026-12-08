@@ -37,7 +37,11 @@ type Pane struct {
 	Indicators       []Indicator
 	Compare          []string
 	Log              *bool
-	Extra            map[string]json.RawMessage
+	// "scale" and "inverted" are the desktop's: what the price scale measures besides prices, "percent",
+	// and whether it is upside down. Today's browser version keeps them without reading them.
+	Scale    *string
+	Inverted *bool
+	Extra    map[string]json.RawMessage
 }
 
 // Indicator is one indicator on a chart.
@@ -57,7 +61,21 @@ type Settings struct {
 	Bars                                                  *int
 	UTC                                                   *bool // "utc"
 	StayInDrawMode, SyncCrosshair, SyncSymbol, SyncReplay *bool
-	Extra                                                 map[string]json.RawMessage // look, csv and anything newer
+	Look                                                  *Look                      // "look"
+	Extra                                                 map[string]json.RawMessage // csv and anything newer
+}
+
+// Look is the part of the chart look that the desktop app reads. The candle colours, the background, the
+// borders, the wicks and the last-price line are the browser's so far, and stay in Extra.
+type Look struct {
+	Grid *string // "grid": both, vert, horz or none
+	// "marginTop" and "marginBottom": how much of a pane's height stays free above and under the prices,
+	// in percent.
+	MarginTop, MarginBottom *int
+	// "legendVolume": the legend's line of prices ends with the bar's volume, as with TradingView's
+	// Settings › Status line › Volume.
+	LegendVolume *bool
+	Extra        map[string]json.RawMessage
 }
 
 // Drawing is one drawing on a symbol's price chart.
@@ -103,6 +121,8 @@ func (p *Pane) fields() ([]field, *map[string]json.RawMessage) {
 		array("indicators", &p.Indicators, recordCodec[Indicator]()),
 		array("compare", &p.Compare, stringCodec),
 		optional("log", &p.Log, boolCodec),
+		optional("scale", &p.Scale, stringCodec),
+		optional("inverted", &p.Inverted, boolCodec),
 	}, &p.Extra
 }
 
@@ -127,7 +147,17 @@ func (s *Settings) fields() ([]field, *map[string]json.RawMessage) {
 		optional("syncCrosshair", &s.SyncCrosshair, boolCodec),
 		optional("syncSymbol", &s.SyncSymbol, boolCodec),
 		optional("syncReplay", &s.SyncReplay, boolCodec),
+		optional("look", &s.Look, recordCodec[Look]()),
 	}, &s.Extra
+}
+
+func (l *Look) fields() ([]field, *map[string]json.RawMessage) {
+	return []field{
+		optional("grid", &l.Grid, stringCodec),
+		optional("marginTop", &l.MarginTop, intCodec),
+		optional("marginBottom", &l.MarginBottom, intCodec),
+		optional("legendVolume", &l.LegendVolume, boolCodec),
+	}, &l.Extra
 }
 
 func (d *Drawing) fields() ([]field, *map[string]json.RawMessage) {
@@ -213,7 +243,7 @@ func (s *State) Clone() *State {
 func (p Pane) clone() Pane {
 	return Pane{Symbol: clonePtr(p.Symbol), TF: clonePtr(p.TF), Type: clonePtr(p.Type),
 		Indicators: cloneSlice(p.Indicators, Indicator.clone), Compare: slices.Clone(p.Compare),
-		Log: clonePtr(p.Log), Extra: cloneExtra(p.Extra)}
+		Log: clonePtr(p.Log), Scale: clonePtr(p.Scale), Inverted: clonePtr(p.Inverted), Extra: cloneExtra(p.Extra)}
 }
 
 func (i Indicator) clone() Indicator {
@@ -227,7 +257,17 @@ func (s *Settings) clone() *Settings {
 	}
 	return &Settings{Theme: clonePtr(s.Theme), Volume: clonePtr(s.Volume), Bars: clonePtr(s.Bars), UTC: clonePtr(s.UTC),
 		StayInDrawMode: clonePtr(s.StayInDrawMode), SyncCrosshair: clonePtr(s.SyncCrosshair),
-		SyncSymbol: clonePtr(s.SyncSymbol), SyncReplay: clonePtr(s.SyncReplay), Extra: cloneExtra(s.Extra)}
+		SyncSymbol: clonePtr(s.SyncSymbol), SyncReplay: clonePtr(s.SyncReplay), Look: s.Look.clone(),
+		Extra: cloneExtra(s.Extra)}
+}
+
+func (l *Look) clone() *Look {
+	if l == nil {
+		return nil
+	}
+	return &Look{Grid: clonePtr(l.Grid), MarginTop: clonePtr(l.MarginTop), MarginBottom: clonePtr(l.MarginBottom),
+		LegendVolume: clonePtr(l.LegendVolume),
+		Extra:        cloneExtra(l.Extra)}
 }
 
 func (d Drawing) clone() Drawing {

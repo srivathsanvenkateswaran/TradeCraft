@@ -38,6 +38,11 @@ var (
 		12, 15,
 		18, 9,
 	}}
+	ChevronLeft = &Icon{box: 24, stroke: 1.6, verbs: "MLL", coords: []float32{
+		15, 6,
+		9, 12,
+		15, 18,
+	}}
 	ChevronRight = &Icon{box: 24, stroke: 1.6, verbs: "MLL", coords: []float32{
 		9, 6,
 		15, 12,
@@ -47,6 +52,16 @@ var (
 		6, 15,
 		12, 9,
 		18, 15,
+	}}
+	Clock = &Icon{box: 24, stroke: 1.6, verbs: "MCCCCZMLL", coords: []float32{
+		20, 12,
+		20, 16.4183, 16.4183, 20, 12, 20,
+		7.5817, 20, 4, 16.4183, 4, 12,
+		4, 7.5817, 7.5817, 4, 12, 4,
+		16.4183, 4, 20, 7.5817, 20, 12,
+		12, 7.5,
+		12, 12,
+		15, 14,
 	}}
 	Close = &Icon{box: 24, stroke: 1.6, verbs: "MLML", coords: []float32{
 		6, 6,
@@ -247,6 +262,32 @@ var (
 		8.29, 13.91,
 		3.82, 10.04,
 		9.71, 9.54,
+	}}
+	TabCanvas = &Icon{box: 28, stroke: 1, verbs: "MLLLZMLMLMLML", coords: []float32{
+		4.5, 5.5,
+		23.5, 5.5,
+		23.5, 22.5,
+		4.5, 22.5,
+		4.5, 11.5,
+		23.5, 11.5,
+		4.5, 16.5,
+		23.5, 16.5,
+		11.5, 5.5,
+		11.5, 22.5,
+		17.5, 5.5,
+		17.5, 22.5,
+	}}
+	TabStatus = &Icon{box: 28, stroke: 1, verbs: "MLLLZMLLLZML", coords: []float32{
+		4.5, 9.5,
+		23.5, 9.5,
+		23.5, 18.5,
+		4.5, 18.5,
+		7.5, 12.5,
+		10.5, 12.5,
+		10.5, 15.5,
+		7.5, 15.5,
+		13.5, 14,
+		20.5, 14,
 	}}
 	Trash = &Icon{box: 24, stroke: 1.6, verbs: "MLMLLLMLCLCLMLML", coords: []float32{
 		4, 7,
@@ -537,8 +578,10 @@ var all = []struct {
 	{"Calendar", Calendar},
 	{"Check", Check},
 	{"ChevronDown", ChevronDown},
+	{"ChevronLeft", ChevronLeft},
 	{"ChevronRight", ChevronRight},
 	{"ChevronUp", ChevronUp},
+	{"Clock", Clock},
 	{"Close", Close},
 	{"EyeOff", EyeOff},
 	{"Eye", Eye},
@@ -553,6 +596,8 @@ var all = []struct {
 	{"Search", Search},
 	{"Settings", Settings},
 	{"Star", Star},
+	{"TabCanvas", TabCanvas},
+	{"TabStatus", TabStatus},
 	{"Trash", Trash},
 	{"TypeArea", TypeArea},
 	{"TypeBars", TypeBars},

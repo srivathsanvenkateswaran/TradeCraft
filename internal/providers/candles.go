@@ -21,6 +21,32 @@ import (
 type link struct {
 	name string
 	fn   func() ([]series.Candle, error)
+	// standIn is a source that serves another instrument than the one asked for (a -USD pair for a USDT
+	// one, PAXG for gold, gold futures for spot gold, another exchange's perpetual, a futures contract
+	// for the continuous series): its bars say nothing of the asked symbol's history.
+	standIn bool
+}
+
+// depth is what a source says of how far back its bars go, through the context its request has.
+type depth struct {
+	// ranOut: the source had no more bars to send, so the oldest bar it sent is the symbol's first. A
+	// page that came back full, or a source's own cap, leaves it false.
+	ranOut bool
+}
+
+type depthKey struct{}
+
+// trackDepth is ctx with a depth for the sources to write to.
+func trackDepth(ctx context.Context) (context.Context, *depth) {
+	d := &depth{}
+	return context.WithValue(ctx, depthKey{}, d), d
+}
+
+// ranOut notes that the source of ctx's request had no older bars.
+func ranOut(ctx context.Context) {
+	if d, ok := ctx.Value(depthKey{}).(*depth); ok {
+		d.ranOut = true
+	}
 }
 
 type chainResult struct {
@@ -250,16 +276,21 @@ func getCandles(ctx context.Context, rawSymbol, tf string, limit int) (series.Ch
 }
 
 func loadCandles(ctx context.Context, s Symbol, tf string, limit int) (series.Chart, error) {
+	ctx, depth := trackDepth(ctx)
 	t := s.Ticker
 	notes := []string{}
 	var chain []link
-	add := func(name string, fn func() ([]series.Candle, error)) { chain = append(chain, link{name, fn}) }
+	add := func(name string, fn func() ([]series.Candle, error)) { chain = append(chain, link{name: name, fn: fn}) }
+	// standIn adds a source of another instrument (link.standIn).
+	standIn := func(name string, fn func() ([]series.Candle, error)) {
+		chain = append(chain, link{name: name, fn: fn, standIn: true})
+	}
 	m, isMetal := metals[t]
 	switch {
 	case s.Exchange == "BINANCE" && strings.HasSuffix(t, ".P"):
 		pair := strings.TrimSuffix(t, ".P")
 		add("Binance futures", func() ([]series.Candle, error) { return binanceCandles(ctx, pair, tf, limit, true) })
-		add("Bybit", func() ([]series.Candle, error) { return bybitCandles(ctx, pair, tf, limit) })
+		standIn("Bybit", func() ([]series.Candle, error) { return bybitCandles(ctx, pair, tf, limit) })
 	case s.Exchange == "BYBIT" && strings.HasSuffix(t, ".P"):
 		add("Bybit", func() ([]series.Candle, error) { return bybitCandles(ctx, strings.TrimSuffix(t, ".P"), tf, limit) })
 	case s.Exchange == "BLOFIN" && strings.HasSuffix(t, ".P"):
@@ -268,8 +299,8 @@ func loadCandles(ctx context.Context, s Symbol, tf string, limit int) (series.Ch
 		base, quote := cryptoParts(t)
 		add("Binance", func() ([]series.Candle, error) { return binanceCandles(ctx, t, tf, limit, false) })
 		if quote == "USDT" || quote == "USDC" || quote == "FDUSD" || quote == "USD" {
-			add("Coinbase", func() ([]series.Candle, error) { return coinbaseCandles(ctx, base+"-USD", tf, limit) })
-			add("Kraken", func() ([]series.Candle, error) { return krakenCandles(ctx, krakenAsset(base)+"USD", tf, limit) })
+			standIn("Coinbase", func() ([]series.Candle, error) { return coinbaseCandles(ctx, base+"-USD", tf, limit) })
+			standIn("Kraken", func() ([]series.Candle, error) { return krakenCandles(ctx, krakenAsset(base)+"USD", tf, limit) })
 		}
 	case s.Exchange == "COINBASE":
 		add("Coinbase", func() ([]series.Candle, error) { return coinbaseCandles(ctx, t, tf, limit) })
@@ -279,15 +310,15 @@ func loadCandles(ctx context.Context, s Symbol, tf string, limit int) (series.Ch
 		add("Deriv", func() ([]series.Candle, error) { return derivCandles(ctx, t, tf, limit) })
 	case s.Exchange == "FX" && isMetal:
 		chain = fxChain(ctx, t, tf, limit)
-		add("Yahoo", func() ([]series.Candle, error) { return yahooCandles(ctx, m.yahoo, tf, limit, true) })
+		standIn("Yahoo", func() ([]series.Candle, error) { return yahooCandles(ctx, m.yahoo, tf, limit, true) })
 		if m.token != "" {
-			add("Binance", func() ([]series.Candle, error) { return binanceCandles(ctx, m.token+"USDT", tf, limit, false) })
-			add("Coinbase", func() ([]series.Candle, error) { return coinbaseCandles(ctx, m.token+"-USD", tf, limit) })
+			standIn("Binance", func() ([]series.Candle, error) { return binanceCandles(ctx, m.token+"USDT", tf, limit, false) })
+			standIn("Coinbase", func() ([]series.Candle, error) { return coinbaseCandles(ctx, m.token+"-USD", tf, limit) })
 		}
 	case s.Exchange == "FX":
 		chain = fxChain(ctx, t, tf, limit)
 		add("Yahoo", func() ([]series.Candle, error) { return yahooCandles(ctx, t+"=X", tf, limit, false) })
-		add("Kraken", func() ([]series.Candle, error) { return krakenCandles(ctx, t, tf, limit) })
+		standIn("Kraken", func() ([]series.Candle, error) { return krakenCandles(ctx, t, tf, limit) })
 	case s.Exchange == "OANDA":
 		if !hasOanda() {
 			return series.Chart{}, badInput("OANDA symbols need your own OANDA token in data/feeds.json. See the README's own data feed section.")
@@ -295,8 +326,11 @@ func loadCandles(ctx context.Context, s Symbol, tf string, limit int) (series.Ch
 		add("OANDA", func() ([]series.Candle, error) { return oandaCandles(ctx, t, tf, limit) })
 	case s.Exchange == "CME" && isFutureTicker(t):
 		root := strings.TrimSuffix(t, "1!")
-		chain = futuresChain(ctx, root, tf, limit)
-		add("Yahoo (delayed)", func() ([]series.Candle, error) { return yahooCandles(ctx, Futures[root].Yahoo, tf, limit, false) })
+		// Polygon's front contract and Yahoo's continuous series aren't TradingView's back-adjusted 1!.
+		for _, l := range futuresChain(ctx, root, tf, limit) {
+			standIn(l.name, l.fn)
+		}
+		standIn("Yahoo (delayed)", func() ([]series.Candle, error) { return yahooCandles(ctx, Futures[root].Yahoo, tf, limit, false) })
 	case s.Exchange == "US":
 		// Your own keys (data/feeds.json) go first; the public sources stay behind them.
 		chain = stockChain(ctx, t, tf, limit)
@@ -311,6 +345,19 @@ func loadCandles(ctx context.Context, s Symbol, tf string, limit int) (series.Ch
 		}
 	default:
 		add("Yahoo", func() ([]series.Candle, error) { return yahooCandles(ctx, t, tf, limit, false) })
+	}
+	// What a source that failed said of its depth isn't the serving source's, and a stand-in's says
+	// nothing of the asked symbol.
+	for i := range chain {
+		fn, standIn := chain[i].fn, chain[i].standIn
+		chain[i].fn = func() ([]series.Candle, error) {
+			depth.ranOut = false
+			bars, err := fn()
+			if standIn {
+				depth.ranOut = false
+			}
+			return bars, err
+		}
 	}
 	res, err := tryChain(chain)
 	if err != nil {
@@ -359,7 +406,9 @@ func loadCandles(ctx context.Context, s Symbol, tf string, limit int) (series.Ch
 	if res.provider == "Kraken" {
 		notes = append(notes, "Kraken's free feed shows the last 720 bars.")
 	}
-	return series.Chart{Symbol: s.ID, Tf: tf, Provider: res.provider, Candles: res.candles, Notes: notes}, nil
+	// The first bar is among the bars when the source ran out and none were cut off for the limit.
+	reached := depth.ranOut && len(res.candles) < limit
+	return series.Chart{Symbol: s.ID, Tf: tf, Provider: res.provider, Candles: res.candles, Notes: notes, Reached: reached}, nil
 }
 
 // metalToken is METALS[t].token in a template string: "undefined" for silver, as in the Node app.

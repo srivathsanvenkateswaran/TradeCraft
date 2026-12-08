@@ -25,11 +25,17 @@ const (
 )
 
 // liveChart is the chart's feed and what has come from it. The feed's callback puts updates in queue and
-// asks for a frame; the frame takes them (applyLive). Everything but mu, gen and queue is the UI thread's.
+// asks for a frame; the frame takes them (applyLive). Everything but mu and what it guards (gen, queue, said
+// and saidIt) is the UI thread's.
 type liveChart struct {
 	mu    sync.Mutex
 	gen   uint64        // the feed whose updates queue takes; updates of an older one are dropped
 	queue []live.Update // what came since the last frame took it
+	// said is the last update the feed's callback took, if it was a socket's bar: the same bar in the same
+	// state again changes nothing, and asks for no frame (startFeed).
+	said      series.Candle
+	saidState live.State
+	saidIt    bool
 
 	feed      Feed // nil when the chart has none
 	state     live.State
@@ -57,7 +63,7 @@ func (s *Shell) startFeed(d *chart.Data) {
 	l.mu.Lock()
 	l.gen++
 	gen := l.gen
-	l.queue = nil
+	l.queue, l.saidIt = nil, false
 	l.mu.Unlock()
 	l.stateSeen, l.pollUp = false, false
 	out := func(u live.Update) {
@@ -65,6 +71,17 @@ func (s *Shell) startFeed(d *chart.Data) {
 		if l.gen != gen {
 			l.mu.Unlock()
 			return
+		}
+		// Binance sends a bar every 2 seconds, traded or not. One that is the last one again would only
+		// cost a frame: liveBars finds the chart has it. After a poll or a reload it may differ from the
+		// chart's, so those forget it.
+		socket := !u.Poll && len(u.Bars) == 1
+		if socket && l.saidIt && u.State == l.saidState && u.Bars[0] == l.said {
+			l.mu.Unlock()
+			return
+		}
+		if l.saidIt = socket; socket {
+			l.said, l.saidState = u.Bars[0], u.State
 		}
 		// One frame takes everything that came before it: a queue that wasn't empty has asked for it.
 		wake := len(l.queue) == 0
@@ -103,7 +120,7 @@ func (s *Shell) stopFeed() {
 	}
 	l.mu.Lock()
 	l.gen++
-	l.queue = nil
+	l.queue, l.saidIt = nil, false
 	l.mu.Unlock()
 	l.held, l.missing, l.reloaded = time.Time{}, nil, time.Time{}
 	l.reloads.Stop()
@@ -158,7 +175,14 @@ func (s *Shell) liveBars(gtx layout.Context, updates []live.Update) {
 	if d == nil || len(d.Bars) == 0 {
 		return
 	}
-	tf, tfErr := series.ParseTf(d.Tf)
+	// The interval is parsed for updates only: series.ParseTf matches a regular expression, which a frame
+	// without live bars, as most are, has no use for (it costs allocations, more after each garbage
+	// collection).
+	var tf series.TF
+	var tfErr error
+	if len(updates) > 0 {
+		tf, tfErr = series.ParseTf(d.Tf)
+	}
 	last := d.Bars[len(d.Bars)-1].Time
 	var bars []series.Candle
 	for _, u := range updates {
@@ -251,7 +275,8 @@ func (s *Shell) liveState(u live.Update) {
 	}
 }
 
-// reload loads the chart on screen again, with the same symbol, timeframe and count, unless one is under
+// reload loads the chart on screen again, with the same symbol, timeframe and count, which is a range's
+// when a range tab asked for more bars than the settings have, unless one is under
 // way or one started less than reloadEvery ago: then it asks for the frame at which it may.
 func (s *Shell) reload(gtx layout.Context) {
 	l := &s.live
@@ -263,7 +288,7 @@ func (s *Shell) reload(gtx layout.Context) {
 		return
 	}
 	l.reloaded = gtx.Now
-	symbol, tf, bars, utc := s.asked.symbol, s.asked.tf, s.shown.Bars, s.shown.UTC
+	symbol, tf, bars, utc := s.asked.symbol, s.asked.tf, s.askedBars, s.shown.UTC
 	l.reloads.Start(symbol+" "+tf, func(ctx context.Context) (*loaded, error) {
 		return s.fetch(ctx, symbol, tf, bars, utc)
 	})
@@ -284,7 +309,12 @@ func (s *Shell) applyReload(r loader.Result[*loaded]) bool {
 	if r.Val.dropped > 0 {
 		logf("%s on %s: %d bars without a price were left out", d.Symbol, d.Tf, r.Val.dropped)
 	}
+	// The bars were shifted for the zone the chart had when the reload started; it may have another now.
+	d.Shift = s.zoneShift(d)
 	s.chart.ReplaceSeries(d)
+	s.live.mu.Lock()
+	s.live.saidIt = false // the socket's last bar isn't on the chart any more
+	s.live.mu.Unlock()
 	s.barsApplied()
 	return true
 }

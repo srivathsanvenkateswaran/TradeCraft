@@ -45,7 +45,12 @@ func (c *Chart) drawStudies(ops *op.Ops, f *frame, pane int) {
 	}
 }
 
-// studyLine draws a LineSeries with the same pieces as the lines of drawLine (see strokePieces). A value
+// contourPieces is how many straight pieces of a study's line are one polygon at most. A test sets it to 1
+// to count the pieces.
+var contourPieces = maxContour
+
+// studyLine draws a LineSeries with the pieces of the lines of drawLine, several in a polygon where the
+// line bends little (see strokePieces). A value
 // that isn't a number ends a piece, and so does a break, which starts the next one. The browser gets the
 // same picture from transparent points (lineData). A piece of one point isn't drawn.
 func (c *Chart) studyLine(ops *op.Ops, f *frame, s *Series) {
@@ -55,7 +60,7 @@ func (c *Chart) studyLine(ops *op.Ops, f *frame, s *Series) {
 	start := 0 // of the piece in b.line
 	end := func() {
 		if run := b.line[start:]; len(run) > 1 {
-			b.pieces, b.outline = strokePieces(b.pieces, b.outline, run, width)
+			b.pieces, b.outline = strokePieces(b.pieces, b.outline, run, width, contourPieces, float32(nearLine*f.ratio))
 		}
 		start = len(b.line)
 	}

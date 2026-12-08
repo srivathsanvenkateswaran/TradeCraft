@@ -90,6 +90,18 @@ type Dialog struct {
 	// window 800 dp wide or less. The card keeps Margin from the window's edges all the same, and is as
 	// high as Fit says.
 	Fit func(gtx layout.Context, window image.Point) image.Point
+	// Floating is a dialog that isn't modal, as tradingview.com's chart Settings: the window under it isn't
+	// dimmed and gets its events, Host.Modal stays false, and a press beside the card reaches what is
+	// there and leaves the dialog open. Esc, while nothing was opened after it, and the close button close
+	// it. Tab isn't kept inside it.
+	Floating bool
+	// Light is a dialog that isn't modal and goes at a press beside it, as tradingview.com's Go to: the
+	// window under it isn't dimmed, Host.Modal stays false, and a press beside the card closes the dialog
+	// and reaches what is there, as under a menu. Tab isn't kept inside it.
+	Light bool
+	// EnterDefault has Enter press Default also while a button of the head or the foot has the focus, as
+	// in tradingview.com's Go to, where Enter goes wherever the focus is. Space presses the focused button.
+	EnterDefault bool
 	// KeepTop keeps the card's top where it was when the dialog opened while its height changes, as
 	// TradingView's indicator settings when another tab is shown, instead of putting its middle in the
 	// window's again. It still moves up into the window when it has to, and is in the window's middle
@@ -122,6 +134,7 @@ func (d *Dialog) Open(h *Host, from Anchor) {
 	}
 	d.host = h
 	d.popup.From, d.popup.NoScrim, d.popup.KeepTop = from, d.NoScrim, d.KeepTop
+	d.popup.Modal, d.popup.Stay = !d.Floating && !d.Light, d.Floating
 	h.Open(&d.popup)
 }
 
@@ -291,7 +304,7 @@ func (d *Dialog) card(gtx layout.Context, th *Theme, width, maxHeight int) layou
 	if d.Radius > 0 {
 		radius = d.Radius
 	}
-	dialogCard(gtx, th, r, gtx.Dp(radius), !d.NoScrim)
+	dialogCard(gtx, th, r, gtx.Dp(radius), !d.NoScrim && !d.Floating && !d.Light)
 	defer clip.Rect(r).Push(gtx.Ops).Pop()
 	if d.HideTitle {
 		semantic.LabelOp(d.Title).Add(gtx.Ops)
@@ -332,7 +345,7 @@ func (d *Dialog) card(gtx layout.Context, th *Theme, width, maxHeight int) layou
 func (d *Dialog) layoutHead(gtx layout.Context, th *Theme, width int) {
 	pad, row := gtx.Dp(dialogPad), gtx.Dp(dialogRow)
 	b := &d.close
-	b.Kind, b.inDialog, b.Icon = Bar, true, icons.Close
+	b.Kind, b.inDialog, b.Icon, b.spaceOnly = Bar, true, icons.Close, d.EnterDefault
 	if b.Tip.Name == "" {
 		b.Tip = Tip{Name: "Close"}
 	}
@@ -370,7 +383,7 @@ func (d *Dialog) layoutFoot(gtx layout.Context, th *Theme, width int) int {
 		if buttons.X > 0 {
 			buttons.X += gap
 		}
-		b.Size = Regular
+		b.Size, b.spaceOnly = Regular, d.EnterDefault
 		at := op.Offset(image.Pt(buttons.X, 0)).Push(gtx.Ops)
 		size := b.Layout(bgtx, th).Size
 		at.Pop()

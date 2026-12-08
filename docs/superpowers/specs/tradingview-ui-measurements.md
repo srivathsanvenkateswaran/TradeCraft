@@ -23,6 +23,10 @@ The watchlist's dragging pass: 2026-12-08, 00:01–00:04 UTC, Chrome through the
 
 The watchlist's second dragging pass: 2026-12-08, 00:37–00:50 UTC, the same browser, not signed in, dark, 1280 × 800 and 1280 × 450 (where the list shows 126 px of rows), to see what the first pass hadn't tried: a release under the last row, the scroll near the list's edges, a drop on sorted rows. A visitor's reordering isn't kept: a reload shows the default list in its order, which it did at the end of the pass. Section 6.5 has what it measured.
 
+The bottom bar's pass: 2026-12-08, 04:07–04:16 UTC and 04:28 UTC, Chrome through the Playwright tools, 1280 × 800 (and 240 to 900 wide for where the tabs give way), pixel ratio 1, not signed in, `?symbol=BINANCE:BTCUSDT&interval=D`, dark, then light with `&theme=light` in the URL and back with `&theme=dark`. Every range tab was clicked, on BTCUSDT, on NASDAQ:AAPL while its market was closed and on BINANCE:WIFUSDT, which has less than five years of bars; the chart was dragged and zoomed; the time zone was set to Kolkata and back to UTC. The page was left on BTCUSDT, 1D, UTC, dark, candles, with no tab marked; `tradingview.chart.lastUsedTimeBasedResolution` in `localStorage` was put back to `1D`, and the rest of `localStorage` was as before but for timestamps. What the chart showed was read from the page's own `TradingViewApi.activeChart()` (`resolution`, `getVisibleRange`, `getVisibleBarsRange`, `getTimeScale().barSpacing`). A sign-up promo opened once by itself and went with a reload. Section 9.1 has what it measured and what still differs. No screenshots were taken.
+
+The Settings dialog's pass: 2026-12-08, 04:48–04:54 UTC, Chrome through the Playwright tools, 1280 × 800, pixel ratio 1, not signed in, `?symbol=BINANCE:BTCUSDT&interval=D`, dark, then light with `&theme=light` in the URL and back with `&theme=dark`. The chart's Settings dialog opens for a visitor. Every section was opened; "Chart values" on Status line was cleared and ticked to see what Cancel, the close button, Esc and Enter keep; the margins were typed over and put back; Template › Apply defaults was chosen once and then Cancel. The page was left on BTCUSDT, 1D, dark, with every setting as it was: `tradingview.chartproperties.mainSeriesProperties` in `localStorage` was the same string as before, `tradingview.properties_dialog.last_page_id`, which the dialog adds, was removed, and the rest was as before but for timestamps. What the price scale showed was read from the page's own `TradingViewApi.activeChart().getPanes()[0].getRightPriceScales()[0].getVisiblePriceRange()`. No screenshots were taken. Section 23 has what it measured and what TradeCraft's dialog leaves out.
+
 The drawing toolbar's pass: 2026-12-08, 11:38–12:11 UTC, Chrome through the Playwright tools, 1280 × 800, pixel ratio 1, not signed in, `?symbol=BINANCE:BTCUSDT&interval=D`, dark, then light with `&theme=light` and back with `&theme=dark`. The page's column, flyouts, tooltips, favourites, Measure, Zoom in, cursor modes and axes were measured here (section 24). A visitor can't arm a drawing tool on this page, so the stage 2 tools were drawn on TradingView's chart widget, in both themes (section 25). Every drawing was removed, the magnet and the toggles were left as found, and `localStorage` was compared with a copy taken at the start. The screenshots aren't kept.
 
 How things were seen, per row: **CSS** = `getComputedStyle` / `getBoundingClientRect` through `browser_evaluate`; **px** = pixel sampled from a CSS-scale screenshot (used where colour sits on a pseudo-element or a glass layer); **beh** = hovering, clicking or keys. Coordinates are CSS px from the viewport's top-left. Colour pairs are written dark / light.
@@ -1146,12 +1150,264 @@ What the shell takes, and what it leaves: TradeCraft's built-in indicators are T
 | Go to | 38×38 calendar icon, tooltip "Go to" | CSS |
 | Clock | "16:33:08 UTC", 14px/18px, 104 wide, tooltip "Timezone" | CSS |
 | ADJ | "Adjust data for dividends" toggle | CSS |
-| %, log, auto | not in the bottom bar. Two 20×22 buttons "A" (Auto) and "L" (Logarithmic) sit at the bottom of the price scale (x 1038 and 1062, y 807): radius 4px, 1px border, on = filled #f2f2f2 text #000 (dark) / #222 text #fff (light), off = border #464646 (dark) / #ebebeb (light). No percent button was shown. | CSS |
+| %, log, auto | not in the bottom bar. Two 20×22 buttons "A" (Auto) and "L" (Logarithmic) sit at the bottom of the price scale (x 1038 and 1062, y 807): radius 4px, 1px border, on = filled #f2f2f2 text #000 (dark) / #222 text #fff (light), off = border #464646 (dark) / #ebebeb (light). No percent button was shown. Section 9.3 has them in full. | CSS |
 | Bottom panel tabs | none on this layout (bottom area 0 px tall) | CSS |
 
 Go-to dialog (beh): 302×565, radius 20px; title "Go to" 600 20px; tabs Date / Custom range; date field 150×34 + time field 64 wide (disabled, #f2f2f2); month header with prev/next 34×34 buttons radius 8px; weekday labels 14px #707070; day cells 34×34 radius 8px, today filled #222 with #fff text (light); future days #b8b8b8; footer Cancel and Go to.
 
+### 9.1 The range tabs and the clock, measured for PR 7 (2026-12-08, 1280 × 800, CSS unless marked)
+
+The bar is `.chart-toolbar.chart-controls-bar`, 56, 761, 874 × 39 beside the open side panel. Values are dark / light. The section above was read at 1440 × 900 on AAPL; where the two differ, this one is the later.
+
+| Element | State | Property | Value | Seen |
+|---|---|---|---|---|
+| Bar | | fill, line | `background` #000000 / #ffffff; `border-top: 1px solid` #222222 / #ebebeb, the page colour; content 38 high | CSS |
+| Tabs' group | `[data-name="date-ranges-tabs"]` | place | 64, 762, 286.9 × 38: `margin-left: 8px`, so the first tab starts 8 after the bar's left edge; the tabs touch | CSS |
+| A tab | `[data-name="date-range-tab-1D"]` and `-5D`, `-1M`, `-3M`, `-6M`, `-YTD`, `-12M`, `-60M`, `-ALL` | box | its text and `padding: 0 6px`, 38 high: 30.7, 30.7, 32.8, 32.8, 32.8, 39.8, 29.7, 29.7 and 28.1 wide with TradingView's font | CSS |
+| | rest | text | 400 14px, #b8b8b8 / #000000, tabular figures; no fill | CSS |
+| | under the pointer | fill | `::before` inset 2, radius 6: #222222 / #f2f2f2. `transition: background-color 0.06s` | CSS, beh |
+| | pressed | fill | as under the pointer | beh |
+| | marked: the one last clicked (class `isActive`) | fill | #303030 / #ebebeb; under the pointer #464646 / #dbdbdb. The text keeps its colour and weight | CSS, beh |
+| | the mark goes | | when the chart is dragged, zoomed, put on another interval or another symbol. A click on the marked tab keeps it | beh |
+| | tooltip | text | `1 day in 1 minute intervals`, `5 days in 5 minutes intervals`, `1 month in 30 minutes intervals`, `3 months in 1 hour intervals`, `6 months in 2 hours intervals`, `Year to day in 1 day intervals`, `1 year in 1 day intervals`, `5 years in 1 week intervals`, `All data in 1 month intervals` (also the `aria-label`) | CSS |
+| | | place | over the tab, 24 high, its bottom 4 above the bar's content (y 734 to 758), centred on the tab; 10 from the window's left edge at the least (1D's is at 10) | beh |
+| Separator | `hr` after the tabs | | `margin: 8px 4px`, `border-left: 1px solid` #303030 / #ebebeb, 22 high: at 354.9, 770 | CSS |
+| Go to | `[data-name="go-to-date"]` | box | 38 × 38 at 359.9, 762, a 28 icon in its middle; tooltip `Go to` (Task 47) | CSS |
+| Clock | `[data-name="time-zone-menu"]` | box | its text and `padding: 0 6px`, 38 high, ending 4 before the bar's right edge: 821.8, 762, 104.2 × 38 for `04:07:07 UTC`, 142.8 wide for `09:43:34 UTC+5:30` | CSS |
+| | | text | `HH:MM:SS` and the zone, always with seconds: `UTC`, or `UTC+5:30` for a zone picked in the menu. 400 14px/18px, #b8b8b8 / #000000, tabular figures | CSS |
+| | under the pointer, pressed | fill | `::before` inset 2, radius 6: #222222 / #f2f2f2 | CSS, beh |
+| | menu open (class `isOpened`) | fill | `::before` inset 0, no radius: the whole 104 × 38, #222222 / #f2f2f2 | CSS |
+| | tooltip | | `Timezone`, 77 × 24 at 835, 734: over the clock, centred | beh |
+| Nothing else | | | BTCUSDT has no `ADJ` toggle, and no percent, log or auto toggle is in the bar (section 9) | CSS |
+
+**What a tab shows** (beh, at 04:07 UTC on Tuesday 8 December 2026, chart in UTC; `getVisibleBarsRange` is the first and the last bar in view):
+
+| Tab | Interval | BTCUSDT: first bar in view | AAPL, market closed: first bar in view |
+|---|---|---|---|
+| 1D | 1m | 8 Dec 00:00: today from midnight | 7 Dec 14:30: the whole of the last trading day |
+| 5D | 5m | 4 Dec 00:00: five days with today | 1 Dec 14:30: five trading days |
+| 1M | 30m | 8 Nov 00:00 | 9 Nov 14:30 (the 8th was a Sunday) |
+| 3M | 1h | 3 Oct 11:00: 1,587 bars, all that fit at the least bar spacing | |
+| 6M | 2h | 29 Jul 18:00: 1,587 bars again | |
+| YTD | 1D | 1 Jan | |
+| 1Y | 1D | 8 Dec 2025 | 8 Dec 2025 |
+| 5Y | 1W | 6 Dec 2021: the week that 8 Dec 2021 is in | |
+| All | 1M | Aug 2017, its first bar | |
+
+- A range starts at midnight of its first day and runs to the last bar. The last bar is always in view, with **10 bars** of empty space after it: `getVisibleRange().to` is 10 bars after the last bar on every tab (04:17 for a last 1m bar of 04:07, 18 Dec for a last daily bar of 8 Dec).
+- The bar spacing is the plot's width divided by the range's bars and those 10: 1Y on AAPL, 247 bars, is 3.103 of a plot 798 wide. It is 0.5 at the least, so 3M and 6M show their latest 1,587 bars and not the whole range.
+- **A range the data can't fill.** A tab for more history than the symbol has isn't shown: WIFUSDT, with bars from March 2024, has no 5Y tab. Its 1Y tab, clicked nine months after an earlier first bar, showed the bars from the first one, fitted to the plot as any range, with no message. All on WIFUSDT switched to 1W, not 1M: its interval goes by how much history there is. The table below has the rule.
+- A click on a tab whose interval the chart has already (YTD after 1Y) changes the range and loads nothing new.
+- After another symbol is chosen no tab is marked and the bar spacing stays.
+
+**Tabs by the symbol's history** (beh, 04:54–05:00 UTC the same day, read by the task's reviewer at 1200 × 677; the first bar is the first in view after a click on All):
+
+| Symbol | First bar | Tabs shown | All goes to |
+|---|---|---|---|
+| CBOE:VXN2027 | 29 Oct 2026 | 1D 5D 1M All | 1h |
+| BINANCE:BTCUSDH2027 | 9 Oct 2026 | 1D 5D 1M All | 1h |
+| CBOE:VXM2027 | 22 Sep 2026 (77 days) | 1D 5D 1M All | 1h |
+| CME:MBTF2027 | 9 Sep 2026 (90 days) | 1D 5D 1M 3M All | 2h |
+| CBOE:VXK2027, VXJ2027, VXH2027 | 27 Aug, 28 Jul, 29 Jun 2026 | 1D 5D 1M 3M All | 2h |
+| CBOE:VXG2027, VXF2027 | 26 May, 20 Apr 2026 | 1D 5D 1M 3M 6M All | 1D |
+| BINANCE:INITUSDT, TRUMPUSDT, PENGUUSDT, WIFUSDT; CME:MBTZ2026 | Apr 2025 back to Mar 2024 | all but 5Y | 1W |
+| BINANCE:BTCUSDT, NASDAQ:AAPL | 2017, 1980 | all nine | 1M |
+
+- A tab shows when the history reaches back to its range's start, and All always. YTD goes by 1 January. The edge isn't exact to the day: MBTF2027's first bar is a day after 3M's start and has 3M; VXM2027's is two weeks after and hasn't. No symbol younger than a month was found, so 1D, 5D and 1M weren't seen hidden.
+- All goes to the interval of the first of 3M, 6M, 1Y and 5Y that the history doesn't reach: the shortest range that covers all of it. Past five years it is 1M.
+- All's tooltip says the interval: `All data in 1 week intervals` on WIFUSDT, `All data in 1 hour intervals` on VXN2027 (05:02 UTC).
+
+**A pick in the clock's menu and the chart** (beh, 05:01 UTC, BTCUSDT): with 1M marked, picking Kolkata left the tab marked, the same first and last bar in view and the same bar spacing (0.5435). After a drag, a zoom and auto scale turned off, picking UTC left the bars in view, the spacing (0.5978), auto off and the price range as they were. Only the axis's labels and the clock change.
+
+**The clock's menu** (`.context-menu` over the clock, CSS and beh):
+
+| Element | Property | Value |
+|---|---|---|
+| Card | place | left edge in line with the clock's; from the window's top to the bar's content, 812.8, 0, 264.2 × 762 at 1280 × 800, and scrolled inside. TradingView's glass card: #131313 at 75% over a blur / #ffffff, radius 6 |
+| Rows | | 99: `UTC`, `Exchange`, then 97 cities from `(UTC-10) Honolulu` to `(UTC+13:45) Chatham Islands`, each with its offset now in brackets |
+| A row | box | 32 high, as wide as the card, 400 14px, #b8b8b8 / #000000. Under the pointer: the whole row #222222 / #f2f2f2, square, text #c9c9c9 / #000000 |
+| | tick | the current zone's row has a tick in a 28 box that starts 8 from the card's left edge (the tick itself is 16 × 12); every label starts 42 from that edge and has 20 at its right |
+| A pick | | closes the menu, the clock says the zone (`09:43:34 UTC+5:30` for Kolkata) and the time axis moves to it. Opened again, the menu isn't scrolled to the ticked row |
+
+**A narrow bar** (beh, the viewport from 240 to 900 wide). The tabs, the separator and Go to are shown while the bar is 456 wide or more, and at 452 or less they are one button, `[data-name="date-ranges-menu"]`: `Date Range` and a chevron of 8 × 4 in a box of 24, `padding: 0 6px`, 110.9 × 38 at the tabs' place. Tabs and clock together are 450 wide, so about 4 are left between them at the least. The button's menu is over it, 2 above the bar (68, 415, 229.3 × 345): a row of 32 for each range with the tooltip's words, a line, and `Go to…`. The clock stays at every width.
+
+**What TradeCraft's bar takes from this, and what still differs.**
+
+| Part | TradeCraft | Reason |
+|---|---|---|
+| Sizes, colours, tooltips, the mark and when it goes, a range's start, the menu button of a narrow bar, a zone pick leaving the chart where it is | as measured | |
+| Tabs by the history, and All's interval and tooltip | TradingView's rule, with a week's give at a range's start, less what a weekly or monthly first bar may have opened before the first trade. The first bar is learned: a load whose source ran out of bars has it (`series.Chart.Reached`), and otherwise one request for 288 weekly bars tells it to the week. Until then all nine tabs show and All is on 1M | the data sources have no list of where each history starts |
+| A symbol whose source doesn't say that it ran out | all nine tabs always, All on 1M | Coinbase sends 1,500 daily bars at most and Kraken 720, whatever the symbol's age; Deriv, OANDA, the keyed stock and futures feeds, spreads and imported files don't say either |
+| The mark and the window's size | the mark goes when the chart gets another size | the range no longer fills the plot; TradingView wasn't tried |
+| The narrow bar's menu | the marked range's row is the picked one | TradingView's menu wasn't checked for a mark |
+| The space after the last bar | 9 bars, as after a new chart's 160 bars, not 10 | stage 1a's time scale has today's browser version's `rightOffset` |
+| A day | of the chart's time zone, UTC or local, not of the exchange's | TradeCraft has no exchange time zones or sessions |
+| The local time zone | the zone the system had when the app started. A change to or from daylight saving time moves the clock and the chart's bars together, in the frame after it; a zone changed in the system's settings is seen after a restart | Go reads the system's zone once |
+| The price scale after a tab | auto scale comes back on when the tab changes the interval; TradingView keeps a scale set by hand | every load shows a new series, which 1a starts with auto scale on |
+| The clock's seconds | only while the chart is live | no frames in an idle window (decision 12) |
+| The clock's menu | two rows, `UTC` and `(UTC+5:30) Local time` with the local offset; the kit's menu, whose rows are 6 inside the card with corners of 6 | the time axis has those two zones; the kit has TradingView's newer menu for every menu |
+| Separator and Go to | as measured (9.2); the tabs give way to the menu button when they, the line and Go to have less than 4 beside the clock | |
+| Tab and clock widths | Inter's, a few px from TradingView's | Inter is the font |
+
+### 9.2 Go to, measured for PR 7 (2026-12-08, 07:11–07:53 UTC, 1280 × 800, CSS unless marked)
+
+Chrome through the Playwright tools, not signed in, BTCUSDT on 1D and 1h and AAPL on 1D, the chart in UTC, dark and then light after the main menu's "Dark theme" row. Values are dark / light. Where it differs from the line "Go-to dialog" in section 9, this is the later. The page was left dark, on BTCUSDT, 1D; the session's `goToDateTabLastPickedDate` and the key `tradingview.GoToDialog.activeTab` that the dialog had written were removed. A sign-up card that the page puts over a visitor's chart after some minutes was taken out of the page's tree to go on.
+
+**The bar's button** (`[data-name="go-to-date"]`).
+
+| Element | Property | Value | Seen |
+|---|---|---|---|
+| Line before it | `hr` | `margin: 8px 4px`, 1 wide, 22 high, #303030 / #ebebeb: 4 after the last tab | CSS |
+| Button | box | 38 × 38 at 359.9, 762: 4 after the line; an icon of 28 in its middle, #b8b8b8 / #000000 | CSS |
+| | under the pointer, pressed | `::before` inset 2, radius 6, #222222 / #f2f2f2. It has no look of its own while the dialog is open | CSS, beh |
+| | tooltip | `Go to` and the keys `⌥` `G`, 129 × 24 at 314, 734: over the button, centred | beh |
+| | ⌥G | opens the dialog; with the dialog open it stays open | beh |
+| Narrow bar | | the button goes with the tabs (section 9.1); the Date Range menu ends with a line and `Go to…` | beh |
+
+**The card** (`[data-name="go-to-date-dialog"]`).
+
+| Element | Property | Value | Seen |
+|---|---|---|---|
+| Card | size | 302 × 565 on the Date tab, 302 × 615 on Custom range; its top stays where it was | CSS |
+| | place | 494, 126 at 1280 × 800, 574, 176 at 1440 × 900, 354, 76 at 1000 × 700: 5 right of and 8.5 below the window's middle at every size | CSS |
+| | look | TradingView's dialog card: #131313 at 85% over a blur / #ffffff, radius 20, the dialogs' shadow. The window isn't dimmed | CSS |
+| | beside it | nothing covers the window: a press beside the card closes it and reaches what is there (a drag moved the chart) | beh |
+| Head | | 68 high: `Go to` 600 20px/28px from 20, 20; the close button 34 × 34, 17 from the top and the right | CSS |
+| Tabs | `#go-to-date-tabs` | 32 high under the head, from 20: `Date` and `Custom range`, 600 16px/24px, 24 apart, a line of 4 under the selected one, #f2f2f2 / #222222 | CSS |
+| Date field | box | 150 × 34, 17 under the tabs, radius 8, `1px solid` #303030 / #ebebeb; with the keyboard a ring of 2, #2962ff | CSS |
+| | text | 400 14px, tabular figures, 8 from the edge, #b8b8b8 / #000000; placeholder `YYYY-MM-DD` | CSS |
+| | icon | a calendar in a box of 28, 3 inside the right edge, #8c8c8c / #707070 | CSS |
+| Time field | box | 100 × 34, 12 after the date field, with a clock of the same kind | CSS |
+| | bars of a day or longer | disabled: `00:00`, fill #222222 / #f2f2f2, text #555555 / #707070 | CSS |
+| | shorter bars | a field; with the keyboard its text is selected and a list of the 96 quarter hours opens under it (100 × 231, rows of 32, the nearest one marked #f2f2f2). Down and Up move the mark, Enter takes it and closes the list; the next Enter goes | beh |
+| Range's second row | | the same two fields, 16 under the first | CSS |
+| Calendar | place | 262 wide, 17 under the fields; 25 between its grid and the foot | CSS |
+| Foot | | 66 high: `Cancel` (outlined) and `Go to` (the main button), 34 high, 12 apart, 16 from the bottom, ending 20 from the right edge | CSS |
+| | `Go to`, nowhere to go | #303030 / #ebebeb with text #555555 / #b8b8b8, and it does nothing | CSS, beh |
+
+**The calendar.**
+
+| Element | Property | Value | Seen |
+|---|---|---|---|
+| Head | steps | two buttons of 34 × 34, radius 8, 3 from the calendar's sides, a chevron in each (#b8b8b8 / #000000). Under the pointer #222222 / #f2f2f2 with the chevron #ffffff / #000000. A step to a page with nothing to pick is disabled: #555555 / #b8b8b8 | CSS |
+| | middle | a button with `December 2026`, 400 16px/24px, as wide as its text and 12 at each side, in the head's middle; under the pointer as the steps | CSS |
+| | | it shows the year's months (`2026`), then twenty years (`2020 - 2039`), then the days again | beh |
+| Bar | | 262 × 22, 12 under the head, radius 6, #222222 / #f9f9f9 | CSS |
+| | days | `Mo Tu We Th Fr Sa Su`, 400 14px/18px, #8c8c8c / #707070, set out with equal room around each (`space-around`). The week starts on Monday | CSS |
+| | months, years | the word `Months` or `Years` in its middle | CSS |
+| Days | grid | 12 under the bar: cells of 34 × 34, radius 8, 4 apart; 226 high, six rows, whatever the month has. The days of other months aren't shown | CSS |
+| | a day | its number, 400 16px/24px, #b8b8b8 / #000000 | CSS |
+| | under the pointer | #222222 / #f2f2f2, number #ffffff / #000000 | CSS |
+| | picked | #f2f2f2 / #222222, number #000000 / #ffffff; the same under the pointer | CSS |
+| | today | a line under the number, 20 × 2, radius 1, 7 from the cell's left and 27 from its top, in the number's colour | CSS |
+| | after today | #555555 / #b8b8b8, can't be picked | CSS, beh |
+| | a range | its two ends as a picked day, the days between #222222 / #f2f2f2 with #ffffff / #000000 | CSS |
+| | keyboard's ring | 2 wide, #2962ff, 2 outside the cell with corners of 12; not shown for a click | CSS |
+| Months | grid | three in a row, 3 apart, rows 64 apart, 34 high: `Jan` to `Dec`. The picked day's month #222222 / #f2f2f2 | CSS |
+| Years | grid | four in a row, 3 apart, rows 48 apart: twenty years from one that 20 divides. A year after this one is disabled | CSS |
+
+**What it does** (beh).
+
+- It opens with the keyboard in the date field, the caret after the text. The first time it has today and `00:00`; after that the date and time it went to last (kept in the tab's session storage, so until the tab closes), not what was typed and cancelled. It opens on the tab it had last (kept in local storage).
+- The date field takes digits and writes them as `YYYY-MM-DD`: a dash follows the fourth and the sixth digit as they are typed (`2025` is `2025-`), eight digits at most; Backspace takes the dash alone. A complete date moves the calendar to its month and picks its day. `2025-02-30` becomes `2025-03-02`; `2025-13-45` and `0000-00-00` are no dates. Any year is taken (1800 was).
+- A text that is no date changes nothing: when the field is left its date is back, and Enter goes to the date the dialog had.
+- The time field writes digits as `HH:mm`, the colon before the third. Left with `7` it has `07:00`.
+- A click on a day picks it, writes it into the field and goes nowhere. A click on a year shows its months, on a month its days; neither picks.
+- Tab goes: close, the tabs (one stop), the date, the time when it is a field, the step back, the middle button, the step on, the grid (one stop), Cancel, Go to. In the grid the arrows move a ring by a day and by a week, into the next month too and not onto a day that can't be picked; Home goes to the month's first day; Space picks. In the months and years the arrows move by one and by a row, and Space opens.
+- Enter is Go to wherever the keyboard is, on Cancel too. Esc closes; so does Cancel. A click on the bar's button while the dialog is open closes it at the press and opens it at the click.
+- Go to closes the dialog and puts the date's bar in the plot's middle with the bar spacing as it was: of 133 bars in view it is the 67th, of 134 the 68th.
+- The fields are read in the chart's time zone: `14:30` with the chart in UTC went to the bar of 14:00 UTC, in a browser whose own zone is five and a half hours ahead.
+- A time inside a bar goes to that bar. A day without a bar (a Saturday on AAPL) goes to the next bar, the Monday's. A day after the last bar, such as today before the market opens, goes to the last bar.
+- A date before the bars on screen loads older bars and goes there (seen within 0.8 s). A date before the first bar there is, or before what a visitor's plan has of an interval (1h starts on 1 January 2026), goes to the first bar, in the plot's middle with nothing left of it, and says nothing.
+- A date after today can be typed and can't be gone to: the main button is off.
+- Custom range: it opens with the range the chart shows. The calendar picks the first day and then, with the keyboard in the second date field, the last; while it picks the last, the days before the first can't be picked, and while it picks the first, those after the last. A range that ends before it starts turns the main button off. Go to shows the bars from the first at or after the start to the first at or after the end, filling the plot, with no room after them.
+- A marked range tab loses its mark (09:43 UTC the same day: `1Y` marked, Go to 2026-06-01, a day inside the range; no tab was marked after). The bar spacing stayed at the range's 2.096.
+- The load of older bars keeps the view: zoomed to a spacing of 2.305, Go to 2019-03-05, years before the bars on screen, left the spacing at 2.305 with that day in the middle, and auto scale as it was.
+- End in the grid does nothing when the month's last day can't be picked (the ring on 1 December, the 9th to the 31st after today); Home went from the 8th to the 1st.
+- Not tried: the dialog on a chart type without time bars (Renko and the like), and Go to while the chart is loading.
+
+**What TradeCraft's Go to takes from this, and what still differs.**
+
+| Part | TradeCraft | Reason |
+|---|---|---|
+| The button, the line, ⌥G, the tooltip, the menu's row, the card's sizes, the tabs, the fields' masks, the calendar with its months and years, its keyboard, Enter, Esc, the press beside the card, where a date goes, the zone, the range, a marked tab losing its mark, the zoom and the price scale kept through a load of older bars | as measured | |
+| The card's place | the window's middle | TradingView's 5 and 8.5 off the middle looks like its layout's doing, not a choice |
+| The time field's list of quarter hours | none: the time is typed | the kit has no field with a list; one use doesn't pay for it yet |
+| A day counted on from a short month | 2025-02-30 is 2 March, as measured; a fourth digit typed in the middle of the text is put in its place and the dashes set again | TradingView leaves such a text as typed |
+| Tabular figures in the fields | Inter's own digits | the kit's field has one way to draw text |
+| The date kept | while the app runs; the tab last used too | TradingView keeps the date for the browser tab's session and the dialog's tab for good; TradeCraft's state has no key for either |
+| Tab | isn't kept inside the dialog | as the chart's Settings (23.9): a card that isn't modal |
+| Older bars | as many as reach the date on this interval and 300 more, `series.MaxBars` (50,000) at most; none when the source has said the bars are all it has, or brought fewer than were asked for | TradeCraft loads a count of bars, not a range of time |
+| Go to while the chart is loading | waits for the bars and goes then; over a chart that failed to load the main button is off | not tried on TradingView |
+| Renko, line break, Kagi, point & figure | the first brick at or after the date; the first one for a date before the data and the last for one after | not tried on TradingView |
+| Older bars on Heikin Ashi, Renko and the other types made again from all bars | the view is kept as on the other types, and the date shows once the new bars are made | |
+| The icons | TradeCraft's calendar, clock and chevrons | its own icons |
+
 ---
+
+### 9.3 Scale toggles, measured for PR 7 (2026-12-08, 08:32–09:10 UTC, 1280 × 800, CSS unless marked)
+
+Not signed in, BINANCE:BTCUSDT on 1D, dark; the light values are the stylesheet's rules for `.chart-widget__bottom--themed-light`, read with the widget's class switched and put back. The scale's state was read from `TradingViewApi.activeChart().getPanes()[i].getMainSourcePriceScale()` (`getMode`: 0 prices, 1 log, 2 percent; `isAutoScale`, `isInverted`, `getVisiblePriceRange`) and from the buttons' `activated` class.
+
+**The bottom bar has no `%`, `log` or `auto`.** Its buttons at 1280 × 800 are the range tabs, Go to and the clock, on BTCUSDT and on NASDAQ:AAPL. AAPL had no `ADJ` button either for a visitor (section 9 saw one at 1440 × 900 on a signed-in account). The scale's two buttons are on the price axis: `A` and `L`. There is no button for percent and none for the inverted scale.
+
+| Element | State | Property | Value (dark / light) | Seen |
+|---|---|---|---|---|
+| Strip | `.price-axis__modeButtons`, one in every pane's `.price-axis` | place | at the foot of the pane's part of the axis: `position: absolute; bottom: 0; margin-inline: 1px; width: calc(100% - 2px)`, 30 high, `z-index: 3` over the axis' labels. In an axis 80 wide of a pane 691 high: 851, 703, 78 × 30 | CSS |
+| | | fill | inline `background`: the chart's background, #000000 / #ffffff | CSS |
+| | shown | | only while the pointer is on that pane's part of the price axis, the strip included (the class `price-axis__modeButtons_hidden`, `visibility: hidden`, comes off). Hidden with the pointer on the plot, on the time axis and in the corner under the price axis. Seen shown in an axis from 691 down to 103 high; a lower one wasn't tried | beh |
+| Buttons | `button[aria-label="Toggle auto scale"]` `A`, `button[aria-label="Toggle log scale"]` `L` | box | 20 × 22 each: `width: 20px; padding: 1px 0; border: 1px solid; border-radius: 4px`. Two halves of the strip, `padding: 4px`, the first `justify-content: flex-end; padding-inline-end: 2px`, the second `flex-start; padding-inline-start: 2px`: the buttons are 4 apart about the axis' middle, 4 over the pane's lower edge. A at 868, 707 and L at 892, 707 | CSS |
+| | | text | 400 14px/18px, tabular figures, centred; `cursor: default` | CSS |
+| | off | colours | text #dbdbdb / #000000, line #464646 / #ebebeb, no fill | CSS |
+| | off, under the pointer | fill | #222222 / #f2f2f2 | CSS, beh |
+| | off, pressed | fill | #303030 / #ebebeb (`:active`) | CSS |
+| | on (class `priceScaleModeButton_activated`) | colours | fill and line #f2f2f2 / #222222, text #000000 / #ffffff | CSS |
+| | on, under the pointer | fill and line | #dbdbdb / #464646; pressed the same (the `:hover` rule comes after `:active`) | CSS, beh |
+| Tooltips | `data-tooltip` | text | `Auto (fits data to screen)` and `Logarithmic`. No keys in either | CSS |
+| | | place | the common tooltip, 24 high, over the button with its lower edge 4 above it, centred on it: 169 wide at 793, 679 for A, 89 wide at 857, 679 for L | beh |
+
+**What they do** (beh):
+
+| Action | Result |
+|---|---|
+| Click on `A` | auto scale off: the range on screen stays (36,282..93,084 before and after). Again: on. Each click toggles |
+| Drag of the price axis | auto scale off, `A` drawn off. A double click on the axis turns it on again |
+| Click on `L`, or ⌥L | log on or off. **Auto scale stays as it is.** With auto off the range's two ends stay where they are on screen: 34,186..95,266 became 36,053..98,600 in log, which is the inner range (without the 10% and 8% margins) converted end by end, as Lightweight Charts' `PriceScale.setMode` does; back in prices it was 34,186..95,266 again |
+| ⌥P | percent on or off. On turns **auto scale on**. Off leaves it on. `L` and `A` are the only buttons in percent too |
+| ⌥L in percent, ⌥P in log | the one replaces the other (mode 1 and 2). ⌥P again after that goes to prices, not back to log |
+| Drag of the price axis in percent, double click there | nothing: the range stays and auto stays on |
+| Click on `A` in percent | `A` is drawn off and `isAutoScale` is false; the axis still shows percent and still can't be dragged. The range is then fixed: a pan moves it only by the new base, and a drag of the plot up 100 scrolled it (35,975..92,297 to 27,813..84,135; the task's reviewer, 09:45–09:50 UTC). A second click: auto on **and the scale back in prices** (mode 0) |
+| ⌥L from percent with `A` off | log with auto off, on the range that fits |
+| ⌥I | the main scale upside down or back. No button shows it |
+| ⌥A | Add alert (the shortcuts list). Nothing for a visitor; auto scale has no key |
+| ⌥L, ⌥P, ⌥I with an RSI pane, also after a click in that pane | the price pane's scale only. The RSI pane's stays in mode 0 |
+| A press on the strip between `A` and `L` (890, 487 with an RSI pane), dragged up 100 | the axis': auto off and the scale stretched, 36,278..93,089 to 49,739..79,078. The buttons stay shown (the reviewer) |
+| The plot dragged, the pointer brought over the axis | the buttons show (the reviewer) |
+| ⌥R with the RSI pane's `A` off, and with the price pane's | both on again (the reviewer) |
+| Right click on the price axis | the scale's menu, 270 × 480 at the pointer, rows 32 high: ✓ Auto (fits data to screen) · Lock price to bar ratio · Scale price chart only · Invert scale ⌥I — ✓ Regular · Percent ⌥P · Indexed to 100 · Logarithmic ⌥L — Move scale to left — Labels › · Lines › · ✓ Plus button — More settings… It is where percent, indexed and the inverted scale are reached with the mouse (the reviewer) |
+| The RSI pane's own `A` and `L` | its own scale: `L` put it in log (4.03..95.09 became 9.31..110.16) and left the price pane alone; `A` fixed its range; a drag of its part of the axis turned its auto off and a double click on again |
+
+Two clicks within about 300 ms on a button gave results that didn't repeat; they were read again with 900 ms between clicks, which is what the table has.
+
+**What TradeCraft takes from this, and what still differs.**
+
+| Part | TradeCraft | Reason |
+|---|---|---|
+| Where the switches are | `A` and `L` at the foot of each pane's part of the price axis while the pointer is on it; nothing in the bottom bar. The plan had `%`, `log` and `auto` at the bar's right | tradingview.com has them there |
+| Sizes, colours, tooltips, when they show, also during a drag of the plot | as measured | |
+| `L`, ⌥L, ⌥P, auto scale across them, `A` in percent | as measured: `Chart.SetMode` keeps auto scale and a range set by hand between prices and log, and turns auto on for percent. Stage 1a turned auto on at every change of mode | |
+| Indicator panes | their own `A` and `L`, for their own scale. `A` off keeps the range on screen; the pane's part of the axis can't be dragged | Stage 2 (decision 16) |
+| Touch | the buttons need a pointer that hovers, and percent and the inverted scale need ⌥ keys | for stage 1c's page on a touch screen: nothing shows them there yet |
+| Saved | the price pane's log as `log`, percent as `scale: "percent"`, the inverted scale as `inverted: true`; auto scale and an indicator pane's scale are not | The state has a pane per chart, not per indicator pane; tradingview.com keeps a layout's scales in its account |
+| A pane too low for the strip | no buttons in a pane under 30 high | not seen on tradingview.com, whose lowest pane tried was 103 |
+| A press on the strip | on a button it is the button's and never the axis', so two quick clicks are two clicks (tradingview.com's quick clicks didn't repeat); beside the buttons it is the axis', as measured, in the price pane only: in an indicator pane it does nothing | an indicator pane's part of the axis can't be dragged yet (the row Indicator panes) |
+| The strip's fill | as wide as the axis, not 1 inside it at each side | a label here starts at the axis' first pixel, which tradingview.com's axis leaves free |
+| Percent, Indexed to 100 and Invert scale by mouse; the rest of the price scale's right-click menu | not built: ⌥P and ⌥I until then, and indexed not at all | Stage 2, with the price-scale menu (decision 11) |
+| Settings › Scales and lines › Scale modes (A and L) | not built: the buttons show on the pointer, tradingview.com's default | the Settings dialog has no Scales and lines section (section 23.9); the row wasn't opened in this pass |
+| ⌥R | every pane's auto scale on again, as on tradingview.com | |
+| A new symbol or interval | every pane's auto scale on again | every load shows a new series, which 1a starts with auto scale on (section 9.1) |
+| `ADJ` | not built | TradeCraft's data has no switch between adjusted and unadjusted prices |
+| Letter widths | Inter's | Inter is the font |
 
 ## 10. Right-click menus
 
@@ -1357,8 +1613,8 @@ Header: 38 high, the 4 dp gap in #222222 / #ebebeb, the pill at 56, 5 of 128 × 
 
 | Part | Difference | Reason |
 |---|---|---|
-| Window | No drawing toolbar at the left and no bottom bar: the chart starts at the window's left edge and ends at its bottom. The side panel and its rail are section 6.3's | stage 2 and PR 7 of stage 1b |
-| Header | Only the main menu, the symbol, the intervals, the chart type and Indicators (PR 6). No Compare, Alert, Replay, Undo, Redo, layouts, Save, quick search, Settings, fullscreen, snapshot, publish, Trade or Upgrade; so the intervals start at x 197, not 235 | later pull requests and stages; Trade, Upgrade and publish are TradingView's services |
+| Window | No drawing toolbar at the left: the chart starts at the window's left edge. The side panel and its rail are section 6.3's and the bottom bar section 9.1's | stage 2 |
+| Header | Only the main menu, the symbol, the intervals, the chart type, Indicators (PR 6) and Settings (PR 7, section 23). No Compare, Alert, Replay, Undo, Redo, layouts, Save, quick search, fullscreen, snapshot, publish, Trade or Upgrade; so the intervals start at x 197, not 235 | later pull requests and stages; Trade, Upgrade and publish are TradingView's services |
 | Header | A dot for the data sources at the right end | TradeCraft's own (decision 25) |
 | Main menu's button | TradeCraft's mark; TradingView has three lines and a red badge, or the account's picture | the name and logo are ours |
 | Symbol pill | No "Switch data type" action at its right end; the pill keeps the 128 width | TradingView's feature |
@@ -1489,8 +1745,7 @@ The values can't be compared with TradingView's, whose bars are other bars. They
 |---|---|---|---|
 | Decimals | RSI 43.48 | 2 decimals for the RSI and the other scores and percentages (Ruling 1b-AD; only the RSI's measured, the others follow it, `indicators.Precision`); the symbol's precision for the rest. TradingView takes each built-in's own format, which may differ for some | a table of the desktop's, since TradeCraft's definitions have no format |
 | Inputs in the legend | "MACD 12 26 close 9" | "MACD 12 26 9 close": the source among the inputs in the order of TradeCraft's definition | the definitions' order, shared with the browser version |
-| Scale margins | about 10% of the pane above the highest value and 8.5% below the lowest, in both panes and at both heights (MACD's pane: 26 and 21 of 243, 34 and 29 of 343) | 20% and 10%, Lightweight Charts' defaults, as the browser version and 1a | Changing them moves every bar of every golden image and 1a's pixel tests against the browser. It needs the owner's word, and a pass of its own |
-| Tick labels in an indicator pane | RSI's axis has 10.00 to 70.00 in steps of 10 | 20.00 to 80.00 in steps of 20 | follows from the margins: with 30% of the pane as margin a step of 10 is under the smallest distance between labels |
+| Scale margins | about 10% of the pane above the highest value and 8.5% below the lowest, in both panes and at both heights (MACD's pane: 26 and 21 of 243, 34 and 29 of 343) | since PR 7 (Ruling 1b-AC, section 23.8) every pane has Settings › Canvas › Margins, 10% and 8% at the start; until then Lightweight Charts' 20% and 10% | 8% where the widget showed about 8.5%: the Settings dialog's own field says 8 |
 | RSI's lines | one line; its smoothing average is off until switched on | the RSI and its 14-bar average, with two values and two tags | TradeCraft's RSI has `maLength` 14 by default, as in the browser version |
 | Order of the bands' values | basis, upper, lower | upper, basis, lower | the order of the outputs in TradeCraft's definition |
 | RSI's band | a fill between 30 and 70 (#10021a over #000, #f5e7ff over #fff) and dashed lines at 70 and 30 | dotted lines at 30, 50 and 70 in Muted, no fill | section 17: a study has no fill yet; the levels are the definition's |
@@ -1511,6 +1766,206 @@ The values can't be compared with TradingView's, whose bars are other bars. They
 | How often the last price moves | The page title (price and change) changed 59 times in 70 s: median 1.17 s apart, 0.12 s at the least, 3.0 s at the most | `document.title` read every 20 ms |
 
 So while reconnecting TradingView shows nothing in its legend or header. TradeCraft's status dot (decision 25) is its own and only turns back Up when a feed streams or polls again.
+
+---
+
+## 22. The macOS menu bar (TradingView Desktop)
+
+2026-12-08, for Task 50. TradingView Desktop (the Electron app in `/Applications/TradingView.app`) wasn't running, and it wasn't launched: the menu was read from its bundle, read-only, with `grep -a` over `Contents/Resources/app.asar`, where `MainMenuService.buildTopBarMenu` builds it (on macOS only, through `setupDarwinTopBarUpdates`). Nothing was seen on screen.
+
+| Menu | Items, in order | How |
+|---|---|---|
+| TradingView (role `appMenu`) | Settings… `⌘,` (U+2026) · — · Zoom N% ▸ (Zoom + `⌘numadd`, Zoom - `⌘-`, Reset to 100% `⌘0`) · — · New tab `⌘T` · New window `⌘N` · Undo «closed tab» `⇧⌘T` (only when there is one) · Open link from clipboard · — · Color theme ▸ System, Dark, Light (checkboxes) · — · Quit `⌘Q` | template |
+| Edit (role `editMenu`) | Undo · Redo · — · Cut · Copy · Paste · Select all | template; keys are Electron's role defaults: `⌘Z`, `⇧⌘Z`, `⌘X`, `⌘C`, `⌘V`, `⌘A` |
+| Window (role `window`) | Hide TradingView · Hide others · Minimize | template; Electron's role defaults: `⌘H`, `⌥⌘H`, `⌘M` |
+| View (role `viewMenu`) | Toggle full screen | template; Electron's role default `⌃⌘F` |
+
+The order of the menus is the template's: Window before View. There is no About item and no Help menu. Settings…, the zoom items, New tab, New window and Quit have `registerAccelerator: false`: the menu shows the key without registering it, and a click that came from the key is ignored (`filterMenuAccelerator`).
+
+TradeCraft's menu bar (`internal/desktop/macmenu`) is this one with TradeCraft's name: TradeCraft (Settings… `⌘,` · — · Color theme ▸ Dark, Light · — · Quit `⌘Q`), Edit as above, Window (Hide TradeCraft `⌘H` · Hide others · Minimize `⌘M`), View (Toggle full screen `⌃⌘F`). The Window menu is `NSApp.windowsMenu`, as Electron's `window` role makes it.
+
+| Part | Difference | Reason |
+|---|---|---|
+| App menu | No Zoom ▸ (Zoom +, Zoom -, Reset to 100%) | TradeCraft has no page zoom: unbuilt tools aren't shown |
+| App menu | No New tab, New window, undo of a closed tab, Open link from clipboard | TradeCraft has one window and no tabs or chart links |
+| Color theme | Dark and Light only, no System | TradeCraft doesn't follow the system's appearance |
+| Hide others | No `⌥⌘H` | Stage 2 gives that key to Hide all drawings (decision 19) |
+| Edit menu | Never greyed, and acts on the text field with the keyboard; without one it does nothing. Undo and Redo are the field's own undo | AppKit takes the key of a disabled item and drops it (`TestADisabledItemTakesItsKey`); the undo stack is stage 2's |
+| Window list, AutoFill, Dictation, Emoji & Symbols | What macOS adds by itself to the Window and Edit menus wasn't seen in either app | read from code only; Task 52 compares the live menus |
+| App menu's bold title | The process's name: `tradecraft-desktop` under `go run` | the bundle's name comes with packaging |
+
+The design's earlier table for this menu (an app menu with About TradeCraft, Settings…, Hide TradeCraft, Hide Others, Show All and Quit TradeCraft; View with Enter Full Screen; Window with Minimize, Zoom and Bring All to Front; a Help menu with TradeCraft Help) is superseded by TradingView Desktop's: no About, no Show All, no Zoom or Bring All to Front, no Help menu, Hide and Hide others in the Window menu, "Quit" and "Toggle full screen" as TradingView labels them, and the theme's items added.
+
+---
+
+## 23. The chart's Settings dialog (2026-12-08, 1280 × 800, CSS unless marked)
+
+Found by `[data-name="series-properties-dialog"]`; its card is that element's parent. Colours are dark / light.
+
+### 23.1 The header's button
+
+| Element | Property | Value | How |
+|---|---|---|---|
+| `#header-toolbar-properties` | place | in the header's right group, between Quick search and Fullscreen mode; 38 × 38, as high as the header | CSS |
+| | icon | an `svg` of 28 × 28 in the middle (5 from each edge); the drawing in it is 21 × 18 | CSS |
+| | under the pointer | the bar buttons' fill: #222222, corners 6, 2 inside the box | CSS (`::before`) |
+| | tooltip | `Settings`, no key | beh |
+| | a click | opens the dialog on the section it was last on (`tradingview.properties_dialog.last_page_id`), Symbol the first time | beh |
+
+### 23.2 The card
+
+| Element | Property | Value | How |
+|---|---|---|---|
+| Card | size | 750 wide; as high as its head (68), the selected section and its foot (66); at most the window less 20 above and under (760 of 800), and the section scrolls inside it then | CSS |
+| | place | in the window's middle when it opens. Its top then stays where it is for every section: a higher one grows the card downwards (1280 × 1400: the top at 419 for Symbol 562 high, Canvas 958 and Events 498). Only a section that would pass the window's bottom moves the top up, to 20 from the window's top at the least, and it stays there for a shorter section (1280 × 800, after the merge with the indicators' pull request, 05:55 UTC) | beh |
+| | fill, corners | rgba(19, 19, 19, 0.85) over a blur / #ffffff; 20 | CSS |
+| | shadow | the dialogs' (section 1.4) | CSS |
+| | lines | none between the head, the sections and the foot, and none between the two columns | CSS |
+| Head | | 68 high: the title 20 from the left and the top, in a line of 28; the close button 34 × 34, 17 from the top and the right | CSS |
+| Title | text | `Settings`, 20 px / 28 px, 600, #b8b8b8 / #000000 | CSS |
+| Page under the dialog | | not dimmed and in use: nothing covers it (`elementsFromPoint` beside the card is the page's own toolbar), a press beside the card leaves the dialog open, and the chart can be dragged with the dialog open (the review's pass, 05:47–05:55 UTC) | beh |
+
+### 23.3 The sections' column (`[role=tablist]`, "square-vertical-tabs")
+
+| Element | Property | Value | How |
+|---|---|---|---|
+| Column | box | 236 wide with padding 8 10 0 20: the tabs are 206 wide, 20 from the card's left, and start 8 under the head | CSS |
+| Tabs | entries | Symbol, Status line, Scales and lines, Canvas, Trading, Alerts, Events (`id` symbol, legend, scales, canvas, trading, alerts, events) | DOM |
+| A tab | box | 206 × 40, corners 8, padding 0 16 0 12 | CSS |
+| | icon | a box of 28 × 28, 12 from the tab's left, with 4 after it | CSS |
+| | label | 14 px / 18 px, 400; the selected one's 600 | CSS |
+| | at rest | no fill; text and icon #b8b8b8 / #000000 | CSS |
+| | selected | fill #222222 / #f2f2f2; text and icon #ffffff / #000000 | CSS |
+| | under the pointer | the selected one's fill and colour | beh |
+
+### 23.4 A section's settings
+
+The section is an inline grid of two columns in a box with padding 16 20 16 10, which starts where the sections' column ends: the settings are from 246 to 730 of the card (484 wide), and the first row is 16 under the head. The first column is as wide as its widest cell, the second has the rest.
+
+| Element | Property | Value | How |
+|---|---|---|---|
+| Heading of a part | row | across both columns, 32 high | CSS |
+| | text | 11 px, 400, capitals (`text-transform: uppercase`), #8c8c8c / #707070, in the row's middle | CSS |
+| Row | height | 50: padding 8 above and under a control of 34 | CSS |
+| | first cell | the label, or a checkbox with its label, with 20 of padding at its right: the controls start 20 after the widest label of the section | CSS |
+| | label | 14 px, 400, #b8b8b8 / #000000, in the middle of the 34 | CSS |
+| A row that is only a checkbox | | across both columns | CSS |
+| Between two parts | | an empty row of 16 | CSS |
+| Hint under a row | text | 13 px / 18 px, #8c8c8c / #707070 | CSS |
+| Checkbox | box | 18 × 18, corners 3; its label 8 after it, 14 px | CSS |
+| | on | fill and line #f2f2f2 / #222222; the tick is a stroke of 2 in #222222 / #ffffff through (1, 4), (4, 7), (10, 1) of a box of 11 × 9 that is 3.5 from the checkbox's left and 4.5 from its top | CSS |
+| | off | no fill, a line of 1 in #f2f2f2 / #222222 | CSS |
+| | under the pointer | as at rest | beh |
+| Select | box | 34 high, 100, 150 or 180 wide by what it holds; line 1 px #303030 / #ebebeb, corners 8; under the pointer the line is #808080 / #a8a8a8 | CSS |
+| | text | 14 px / 18 px, 8 from the left edge; a caret of 18 in a box of 20 × 28, 3 from the right edge, #8c8c8c / #707070 | CSS |
+| | disabled | text #555555 / #707070 | CSS |
+| | list | opens under the select, or over it when there is no room: a card with corners 10, rows of 32 | CSS |
+| Number | box | 100 × 34, line 1 px #303030 / #ebebeb, corners 8; under the pointer #707070 / #a8a8a8, and two step buttons of 22 × 14 at its right; with the focus a ring of 2 in #2962ff | CSS |
+| | text | 14 px, `inputmode="numeric"` | CSS |
+| | unit | `%` or `bars`, 14 px, #b8b8b8 / #000000, 9 after the box | CSS |
+| Colour button | box | 34 × 34 (75 wide with a line's thickness), line 1 px #555555 / #dbdbdb, corners 6; the swatch 24 × 24 with corners 3 | CSS |
+
+### 23.5 The foot
+
+| Element | Property | Value | How |
+|---|---|---|---|
+| Foot | box | 66 high: padding 16 20 | CSS |
+| `Template` (`[data-name="theme-select"]`) | box | a select of 100 × 34 at the left | CSS |
+| | list | `Apply defaults`, `Save as…`: a card of 120.67 × 76 with corners 10, right over the button, rows of 32 with 14 px text | beh |
+| `Cancel` (`name="cancel"`) | | 73.88 × 34, line 1 px #ffffff / #000000 and text of that colour, corners 8, padding 0 11 | CSS |
+| `Ok` (`name="submit"`) | | 44.41 × 34, fill #f2f2f2 / #222222, text #000000 / #ffffff, corners 8; 12 after Cancel and 20 from the card's right | CSS |
+
+### 23.6 What it does (beh)
+
+| Action | Result |
+|---|---|
+| A checkbox or a select is changed | the chart shows it at once, while the dialog is open |
+| A number is typed | nothing changes while it is typed. When the field is left, or at Enter, the number is taken: `70` becomes `50`, an empty field goes back to the number it had. A point isn't accepted (`12.5` types as `125`). Top 50 and Bottom 50 are both taken: the scale becomes −16,046,614 to 16,081,717 and the prices a flat line |
+| `Cancel` | the dialog closes and the chart is as it was when the dialog opened, also after Apply defaults |
+| `Ok` | the dialog closes and the changes stay |
+| The close button | the changes stay |
+| Esc | the dialog closes and the changes stay. With a list open (Template's, a select's) Esc closes only the list. In a number field that was typed in, the first Esc drops what was typed, without applying it, and leaves the field; the second closes the dialog |
+| Enter | closes nothing. In a number field it takes the number; on a checkbox it does nothing (Space flips it); on a section's tab it selects the section. With the close button holding the focus, as it does when the dialog opens, Enter presses that button |
+| Tab | the sections' column is one stop (a roving tabindex) |
+| A press beside the card | the dialog stays open |
+| Template › Apply defaults | every section is back at its defaults at once, with no question; the dialog stays open, and Cancel still puts back what was there before |
+| The dialog opened again | on the section it was closed on |
+
+### 23.7 The sections' rows
+
+Controls: ☑ a checkbox ticked at the start, ☐ one that isn't, [x] a select showing x, (n) a number, ■ a colour button.
+
+| Section | Part | Rows |
+|---|---|---|
+| Symbol | Candles | ☐ Color bars based on previous close · ☑ Body ■■ · ☑ Borders ■■ · ☑ Wick ■■ |
+| | Data modification | Precision [Default] · Timezone [UTC] (99 entries: UTC, Exchange, then the zones as `(UTC-10) Honolulu`) |
+| Status line | Instrument | ☑ Logo · ☑ Title [Name] · ☑ Open market status · ☑ Chart values · ☑ Bar change values · ☐ Volume · ☐ Last day change values · ☑ Buy/sell buttons (hint: Displays buy and sell buttons directly on the chart) |
+| | Indicators | ☑ Titles, under it ☑ Inputs · ☑ Values · ☑ Background |
+| Scales and lines | Price Scale | Currency and Unit [Visible on mouse over] · Scale modes (A and L) [Visible on mouse over] · ☐ Lock price to bar ratio (n, disabled) · Scales placement [Auto] |
+| | Price labels & lines | ☑ No overlapping labels · ☑ Plus button · ☑ Countdown to bar close · Symbol [Value, Line] ■ [Value according to scale] · Indicators and financials [Value] · High and low [Hidden] ■ · Bid and ask [Hidden] ■■ |
+| | Time Scale | ☑ Day of week on labels · Date format [Mon 29 Sep '97] · Time hours format [24-hours] · ☐ Save chart left edge position when changing interval |
+| Canvas | Chart basic styles | Background [Solid] ■ · ☑ Vertical grid lines ■ · ☑ Horizontal grid lines ■ · Cursor lines ■ · Watermark [Replay mode] ■ |
+| | Scales | Text ■ [12] · Lines ■ |
+| | Buttons | Navigation [Visible on mouse over] · Pane [Visible on mouse over] |
+| | Margins | Top (10) % · Bottom (8) % · Right (10) bars |
+| Trading | general | ☑ Buy/sell buttons · ☐ One-click trading · ☐ Execution sound [Alarm Clock] · ☐ Show only rejection notifications |
+| | appearance | ☑ Positions and orders, under it ☑ Reverse position button and Trading controls [Visible on mouse over] · ☑ Project order for market orders · ☑ Profit and loss value, under it ☑ Positions [Money] and ☑ Brackets [Money] · ☑ Execution marks, under it ☐ Execution labels · ☑ Extended price lines across the entire chart width · Order and position alignment [Right] · ☐ Orders, executions, and positions in chart snapshots |
+| Alerts | Chart line visibility | ☑ Alert lines ■ · ☑ Only active alerts |
+| | Notifications | ☑ Alert volume · ☑ Automatically hide toasts |
+| Events | Events | ☐ Ideas [All ideas] · ☑ Economic events, under it ☑ Only future events and ☐ Events breaks ■ · ☑ Latest news · ☐ News notification |
+
+### 23.8 The margins (Ruling 1b-AC)
+
+| What | Seen | How |
+|---|---|---|
+| Top 10, Bottom 8 | with the highest price in view at 87,395.67 and the lowest at 40,832.87, the scale showed 36,282.13 to 93,084.10 in a pane of 691 px: 10.0% of the pane's height above the highest and 8.0% under the lowest (0.1001 and 0.0801 of the scale's span of 56,801.97) | `getVisiblePriceRange` |
+| Top 0, Bottom 0 | 40,832.87 to 87,395.67: the prices from edge to edge | the same |
+| Top 20 | 20.0% above | the same |
+| The fields | take whole numbers when they are left or at Enter; under 0 becomes 0 and over 50 becomes 50, for Top and for Bottom; a point isn't accepted and an empty field goes back to the number it had (section 23.6) | beh |
+
+So the margins are Lightweight Charts' `scaleMargins` in percent, 0.10 and 0.08 at the start where the library's own are 0.2 and 0.1. TradeCraft's chart has them as its default from this pass on (`chart.DefaultMargins`), and both the desktop app and today's browser version read `settings.look.marginTop` and `settings.look.marginBottom` by the same rule: a whole number from 0 to 50, anything else the default. Both take 50 and 50, where the prices are one line, as on TradingView.
+
+### 23.9 TradeCraft's dialog, and what it leaves out
+
+It has TradingView's form and sizes with the sections and rows that TradeCraft has a setting for. A row is there only if it does something today.
+
+| Section | Part | Row | Saved as |
+|---|---|---|---|
+| Symbol | Data modification | Timezone [UTC, (UTC+5:30) Local time] | `settings.utc` |
+| | | Bars to load per chart (number, 200 to 50000) | `settings.bars` |
+| Status line | Instrument | ☐ Volume: the bar's volume at the end of the legend's line of prices, `Vol 6.97 K`, as `legendProperties.showVolume` | `settings.look.legendVolume` |
+| Canvas | Chart basic styles | ☑ Vertical grid lines · ☑ Horizontal grid lines | `settings.look.grid`: both, vert, horz, none |
+| | Margins | Top (10) % · Bottom (8) % | `settings.look.marginTop`, `settings.look.marginBottom` |
+
+Left out, with the reason:
+
+| Section or row | Reason |
+|---|---|
+| Symbol › Candles: Color bars based on previous close, Body, Borders, Wick and their colours | the Go chart draws candles one way so far. Today's browser version has `look.up`, `look.down`, `look.borders` and `look.wicks`; they stay in the state untouched and come with the chart styles of stage 2, with the colour popup of the indicators' pull request |
+| Symbol › Precision | a price's decimals come from its size (a difference that stays, design) |
+| Timezone: Exchange and the 97 zones | the time axis has UTC and the local time, as the clock's menu has (section 9.1) |
+| Status line: Logo, Title, Open market status, Chart values, Bar change values, Last day change values, Buy/sell buttons; Indicators: Titles, Inputs, Values, Background | the legend has no switch for any of them yet. The volume bars and the `Vol` row are the Volume indicator's, as on TradingView: the legend's row hides or removes them, and this dialog leaves `settings.volume` alone |
+| Scales and lines, the whole section | none of its rows has something to switch in 1b: the scale's menus, the plus button, the lines of the last price, of high and low and of bid and ask, and the time axis' formats are stage 2's price-scale work; the countdown is always shown |
+| Canvas: Background, the grid lines' colours, Cursor lines, Watermark; Scales: Text, Lines; Buttons: Navigation, Pane | colours need the colour popup; the rest has nothing to switch yet. `look.bg` stays in the state untouched |
+| Canvas › Margins › Right (bars) | the space after the last bar is the chart's own 9 bars (section 9.1's differences); making it a setting belongs with that |
+| Trading, Alerts, Events | TradeCraft has no trading on the chart, and its alerts and events are stage 4's |
+| Template › Save as… | there are no templates to save to |
+
+What differs in the rows it has:
+
+| Part | Difference | Reason |
+|---|---|---|
+| Bars to load per chart | TradeCraft's own row; TradingView has none. It isn't shown on the chart until the changes are kept | it is how much history a chart loads from the free data sources, and each change loads the chart again |
+| Under the sections | `Everything you save is in <folder>.` in the hints' text style, 13 sp in lines of 18 | TradeCraft's own line: the browser version's Settings says where the data is |
+| Section icons | our own drawings; Symbol has the candles of the chart-type menu | TradingView's are its artwork |
+| Bars to load per chart | the number is taken as the margins' are (left or Enter, 200 to 50000, an empty field back to its number) | TradingView's rule for a number field |
+| Tab | goes on from the dialog's last button into the window under it, and comes back | the dialog isn't modal, so that the window stays in use; whether TradingView keeps Tab inside wasn't tried |
+| Shortcuts | a letter or a digit typed while the dialog is open opens nothing | no shortcut while a popup is open (departures table); TradingView's wasn't tried |
+| A disabled checkbox | (P) the box and its tick at half strength over the card, the label in the disabled text colour | TradingView's wasn't seen; no checkbox of this dialog is ever disabled |
+| Card | can't be dragged by its head | no dialog of the kit can yet |
+| Template's list | opens under the button | the kit's lists open under their button when there is room |
+| The section it opens on | the one it was last on in this run, Symbol after a start | TradingView keeps it in the browser's storage |
+| Cancel and Ok | the kit's dialog buttons, with 16 sp text and 12 dp at the label's sides; this dialog's have 14 px and 11 | the kit has one size for every dialog's buttons, from section 1.5 |
 
 ---
 
