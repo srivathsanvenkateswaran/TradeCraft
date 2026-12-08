@@ -57,6 +57,7 @@ func (c *Chart) addInput(gtx layout.Context) {
 	f := &c.last
 	if f.plot.Empty() {
 		whole.Pop()
+		c.addLegendInput(gtx) // the title of a chart with nothing to draw
 		return
 	}
 	// The panes' scales can't be dragged and the lines between them don't move in 1b: those have the

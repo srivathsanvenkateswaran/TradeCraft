@@ -369,6 +369,19 @@ func (b *batch) splitAtBase(pts []f32.Point, baseY float32) {
 // high, as it can with clip.Stroke. TestLinesAreSolidInBends and TestMarkersAreSolidWhereTheyOverlap fail
 // if another version of Gio fills differently.
 func strokePieces(dst [][]f32.Point, buf, pts []f32.Point, width float32) ([][]f32.Point, []f32.Point) {
+	return strokeLine(dst, buf, pts, width, false)
+}
+
+// mergedPieces is how many straight pieces one polygon of strokeLine has at most with merge. More would be
+// fewer points still, but a contour has to stay small (see strokePieces).
+const mergedPieces = 8
+
+// strokeLine is strokePieces. With merge, a piece that bends so little from the one before it that it
+// needs no join becomes part of that one's polygon: two more points instead of four, and the corners
+// between them are the earlier piece's, which is within 0.05 px of the line's edge. An indicator's smooth
+// line is mostly such pieces. Its polygons don't have a piece's four points first then, which lengthen
+// needs.
+func strokeLine(dst [][]f32.Point, buf, pts []f32.Point, width float32, merge bool) ([][]f32.Point, []f32.Point) {
 	half := float64(width) / 2
 	// The joins are cut into straight lines that stay within 0.05 px of the arc. A join whose arc is at
 	// most 0.05 px long is left out: what it would fill is thinner than that. Both are compared by the
@@ -380,6 +393,9 @@ func strokePieces(dst [][]f32.Point, buf, pts []f32.Point, width float32) ([][]f
 	off := func(p f32.Point, x, y float64) f32.Point { return f32.Pt(p.X+float32(x), p.Y+float32(y)) }
 	a := pts[0]
 	var mx, my float64 // half the width, at a right angle to the previous piece; 0 before the first
+	// The last polygon while more pieces can be merged into it: where it starts in buf, and how many
+	// points it has along the line's first side, after which a merged piece's two points go.
+	last, side := -1, 0
 	for _, b := range pts[1:] {
 		if a == b {
 			continue
@@ -387,7 +403,15 @@ func strokePieces(dst [][]f32.Point, buf, pts []f32.Point, width float32) ([][]f
 		dx, dy := float64(b.X-a.X), float64(b.Y-a.Y)
 		k := half / math.Sqrt(dx*dx+dy*dy)
 		nx, ny := dy*k, -dx*k
+		if merge && last >= 0 && side <= mergedPieces && nx*mx+ny*my > 0 && math.Abs(nx*my-ny*mx) <= tiny {
+			buf = slices.Insert(buf, last+side, off(b, nx, ny), off(b, -nx, -ny))
+			dst[len(dst)-1] = buf[last:]
+			side++
+			a, mx, my = b, nx, ny
+			continue
+		}
 		start := len(buf)
+		last, side = start, 2
 		buf = append(buf, off(a, nx, ny), off(b, nx, ny), off(b, -nx, -ny), off(a, -nx, -ny))
 		// The join goes from this piece's corner on the outer side of the bend round a to the
 		// previous piece's corner, and then to a. On one side it comes after the fourth point, on
@@ -400,7 +424,8 @@ func strokePieces(dst [][]f32.Point, buf, pts []f32.Point, width float32) ([][]f
 			}
 			join := len(buf)
 			if dot >= oneStep {
-				// One step turns this piece's normal into the previous one's.
+				// One step turns this piece's normal into the previous one's. The polygon goes straight
+				// from there to its far corner at a and not by a, which adds a sliver of the two pieces.
 				buf = append(buf, off(a, sign*mx, sign*my))
 			} else {
 				angle := math.Atan2(cross, dot)
@@ -411,8 +436,8 @@ func strokePieces(dst [][]f32.Point, buf, pts []f32.Point, width float32) ([][]f
 					x, y = x*cos-y*sin, x*sin+y*cos
 					buf = append(buf, off(a, x, y))
 				}
+				buf = append(buf, a)
 			}
-			buf = append(buf, a)
 			if turn < 0 {
 				slices.Reverse(buf[join:])
 			}

@@ -33,6 +33,7 @@ type batch struct {
 	histGroups                     []colorRects  // a study's histogram's columns, by colour
 	line, outline                  []f32.Point   // see drawLine: the points of the line, and of its pieces
 	pieces, downPieces             [][]f32.Point // and those pieces, which are in outline
+	straight                       int           // how many straight pieces a study's line in pieces has (see studyLine)
 	above, below                   [][]f32.Point // what the fills reach up and down to; Area has only the first
 	yang, yin                      [][]f32.Point // see kagiRuns, parts of line
 	corners                        [][4]dash.Pt  // see kagiCorner
@@ -68,14 +69,15 @@ func (c *Chart) Layout(gtx layout.Context) layout.Dimensions {
 	if c.nextFrame(gtx) {
 		c.addBody(gtx)
 		c.drawOverlay(gtx, &c.last)
-	} else if c.leg.drop(); c.status == NoPrices {
-		c.legendTitleOnly(gtx, &c.last)
+	} else if c.leg.hits, c.leg.ok = c.leg.hits[:0], false; c.status == NoPrices {
+		// TradingView's legend has its title when no bar in view has a price.
+		c.legendStatic(gtx, &c.last, []legendRow{{[]legendPart{c.legendTitlePart()}}})
 	} else if c.data != nil && (c.status == NoBars || c.status == NothingToShow) {
 		// TradingView keeps the title on a chart with nothing to draw, with "∅" for each value, and the
 		// chart has no axes: the plot is all of it.
 		f := c.last
 		f.plot = image.Rectangle{Max: f.size}
-		c.drawLegend(gtx, &f, c.emptyLegendRows())
+		c.legendStatic(gtx, &f, c.emptyLegendRows())
 	}
 	if !c.dots {
 		c.loadingSince = time.Time{}

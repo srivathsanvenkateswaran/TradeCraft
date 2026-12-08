@@ -5,32 +5,41 @@ import (
 	"image/color"
 	"math"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
-	"gioui.org/f32"
 	"gioui.org/font"
 	"gioui.org/io/system"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
-	"gioui.org/text"
 	"gioui.org/unit"
-	"golang.org/x/image/math/fixed"
 
 	"tradecraft/internal/desktop/chart/scale"
-	"tradecraft/internal/desktop/icons"
 )
 
-// Where the legend is, in dp, from .legend in web/css/app.css.
+// Where the legend is and how large its rows and text are, in dp and sp, as measured on tradingview.com
+// (measurements file, sections 7 and 7.1).
 const (
-	legendX     = 8.0
-	legendY     = 6.0
-	legendRowH  = 20.0
-	legendRight = 82.0 // what a row leaves free at the chart's right edge: its max-width is 90 less than the chart's
+	legendX         = 4.0   // the legend's box from its pane's left edge and from its top
+	legendRight     = 8.0   // what a row leaves free at the plot's right edge
+	legendPaneRight = 112.0 // and that much more in an indicator pane
+	legendRowH      = 24.0
+	legendValuesH   = 18.5 // the line of the prices when they don't fit beside the title
+	legendPad       = 5.0  // from a row's left edge to its text: a 1 dp border, then 1 and 3 dp of padding
+	legendTitlePad  = 4.0  // after the title's or the name's text, inside its box
+	legendValueGap  = 4.0  // before a row's first value and after its last
+	legendValueStep = 6.0  // between two values
+	legendLetterGap = 1.0  // between "O" and its price
+	legendRadius    = 4.0  // of the box of the row under the pointer
+	legendTitleText = 16   // sp
+	legendText      = 13   // sp
 )
+
+// LegendVolume is the Study of the LegendEvents of the volume's row, which has the buttons of an
+// indicator's row. The app maps them to ShowVolume, and to the volume's settings.
+const LegendVolume = "$volume"
 
 // legendRow is a line of the legend.
 type legendRow struct{ parts []legendPart }
@@ -42,56 +51,123 @@ type legendPart struct {
 	size     unit.Sp
 	weight   font.Weight
 	gapAfter unit.Dp
+	// perBar is for a value that is another one for each bar. It is drawn by valueText.
+	perBar bool
 }
 
-// legendTitleOnly draws the legend's title row alone, which is what TradingView's legend has when no bar
-// in view has a price. f needs its size, ratio and plot, which compute sets before it finds no prices.
-func (c *Chart) legendTitleOnly(gtx layout.Context, f *frame) {
-	c.drawLegend(gtx, f, []legendRow{{[]legendPart{c.legendTitlePart()}}})
+// piece is a part as it is drawn: its recording and its size.
+type piece struct {
+	call op.CallOp
+	size image.Point
+}
+
+// partPiece shapes a part.
+func (c *Chart) partPiece(gtx layout.Context, p *legendPart) piece {
+	if p.perBar {
+		call, size := c.valueText(gtx, p.text, p.size, p.col, p.weight)
+		return piece{call, size}
+	}
+	call, size := c.text(gtx, p.text, p.size, p.col, p.weight)
+	return piece{call, size}
+}
+
+// legendStatic draws the legend of a chart that has nothing to draw: rows, which are the title and
+// maybe the line of values, as emptyLegendRows has them. The title still takes a click.
+func (c *Chart) legendStatic(gtx layout.Context, f *frame, rows []legendRow) {
+	l := &c.leg
+	l.hits, l.ok = l.hits[:0], false
+	c.legendMain(gtx, f, rows)
 }
 
 // emptyLegendRows is the legend of a chart with data but no bars to draw, as TradingView's is (measurements
-// file, section 14.1): the title, then its values row with "∅" for each value and for the change.
+// file, section 14.1): the title, then its values with "∅" for each value and for the change.
 func (c *Chart) emptyLegendRows() []legendRow {
 	th := &c.Theme
 	small := func(s string, gap unit.Dp) legendPart {
-		return legendPart{text: s, col: th.Legend, size: 12, weight: th.SmallWeight, gapAfter: gap}
+		return legendPart{text: s, col: th.Legend, size: legendText, weight: font.Normal, gapAfter: gap}
 	}
 	var values []legendPart
 	switch c.disp.typ {
 	case Line, LineMarkers, StepLine, Area, Baseline, Columns:
 	default:
-		values = append(values, small("O", 2), small(noValue, 6), small("H", 2), small(noValue, 6),
-			small("L", 2), small(noValue, 6), small("C", 2))
+		values = append(values, small("O", legendLetterGap), small(noValue, legendValueStep), small("H", legendLetterGap), small(noValue, legendValueStep),
+			small("L", legendLetterGap), small(noValue, legendValueStep), small("C", legendLetterGap))
 	}
-	values = append(values, small(noValue, 6), small(noValue+" ("+noValue+"%)", 0))
+	values = append(values, small(noValue, legendValueStep), small(noValue+" ("+noValue+"%)", 0))
 	return []legendRow{{[]legendPart{c.legendTitlePart()}}, {values}}
 }
 
 // noValue is what TradingView's legend has for a value it doesn't have.
 const noValue = "∅"
 
-// drawLegend draws rows at the legend's place, and while Loading the dots after the prices, or after the
-// title when there are none. title is where the first row's text is.
-func (c *Chart) drawLegend(gtx layout.Context, f *frame, rows []legendRow) (title image.Rectangle) {
-	defer clip.Rect(f.legendArea()).Push(gtx.Ops).Pop()
-	dotsRow := min(1, len(rows)-1)
-	for i, row := range rows {
-		x, y, h := f.px(legendX), f.px(legendY+legendRowH*float64(i)), f.px(legendRowH)
-		x0 := x
-		for _, p := range row.parts {
-			call, size := c.text(gtx, p.text, p.size, p.col, p.weight)
-			drawAt(gtx.Ops, call, image.Pt(x, y+(h-size.Y)/2))
-			x += size.X + gtx.Dp(p.gapAfter)
-		}
-		if i == 0 {
-			title = image.Rect(x0, y, x, y+h)
-		}
-		if i == dotsRow && c.Loading {
-			c.loadingDots(gtx, f, x, y+h/2)
+// legendMain draws the legend's first rows in the price pane: the title in rows[0], and the values in
+// rows[1], if there are any, beside it when they fit in the legend's area and on a line of their own under
+// it when they don't. While Loading the dots follow the values, or the title without any. It notes the
+// title's text as the target of ActTitle and returns where the rows end.
+//
+// Behind the text is a veil of the pane's colour, as behind an indicator's row, and under the pointer the
+// title is in a box with a border, with a fill behind its text.
+func (c *Chart) legendMain(gtx layout.Context, f *frame, rows []legendRow) int {
+	th, l, ops := &c.Theme, &c.leg, gtx.Ops
+	area := f.legendArea()
+	defer clip.Rect(area).Push(ops).Pop()
+	x0, y, h := f.px(legendX), f.px(legendX), f.px(legendRowH)
+	put := func(p piece, x, y, h int) int {
+		drawAt(ops, p.call, image.Pt(x, y+(h-p.size.Y)/2))
+		return x + p.size.X
+	}
+
+	title := c.partPiece(gtx, &rows[0].parts[0])
+	textX := x0 + f.px(legendPad)
+	titleEnd := textX + title.size.X + f.px(legendTitlePad)
+	var buf [10]piece
+	values := buf[:0]
+	width := 0
+	if len(rows) > 1 {
+		for k := range rows[1].parts {
+			p := &rows[1].parts[k]
+			values = append(values, c.partPiece(gtx, p))
+			width += values[k].size.X + gtx.Dp(p.gapAfter)
 		}
 	}
-	return title
+	// Where the values are: beside the title, or under it.
+	vx, vy, vh, bottom := titleEnd+f.px(legendValueGap), y, h, y+h
+	if len(values) > 0 && vx+width > area.Max.X {
+		vx, vy, vh = x0+f.px(legendValueGap), y+h, f.px(legendRowH+legendValuesH)-h
+		bottom = vy + vh
+	}
+
+	box := image.Rect(x0, y, titleEnd, y+h)
+	t := legendTarget{act: ActTitle, ok: true}
+	if l.hover == t {
+		line, rad := f.lineWidth(), f.px(legendRadius)
+		paint.FillShape(ops, th.LegendBorder, clip.UniformRRect(box, rad).Op(ops))
+		paint.FillShape(ops, th.Bg, clip.UniformRRect(box.Inset(line), rad-line).Op(ops))
+		fill := th.LegendButtonHover
+		if l.press == t {
+			fill = th.LegendButtonDown
+		}
+		in := image.Rect(x0+f.px(2), y+f.px(2), titleEnd-f.px(2), y+h-f.px(2))
+		paint.FillShape(ops, fill, clip.UniformRRect(in, f.px(3)).Op(ops))
+	} else {
+		paint.FillShape(ops, th.LegendVeil, clip.Rect(box).Op())
+	}
+	put(title, textX, y, h)
+	l.hit(t, image.Rect(textX, y, textX+title.size.X, y+h).Intersect(area))
+
+	x := titleEnd
+	if len(values) > 0 {
+		veil := image.Rect(vx-f.px(legendValueGap), vy, vx+width+f.px(legendValueGap), vy+vh)
+		paint.FillShape(ops, th.LegendVeil, clip.Rect(veil).Op())
+		x = vx
+		for k, v := range values {
+			x = put(v, x, vy, vh) + gtx.Dp(rows[1].parts[k].gapAfter)
+		}
+	}
+	if c.Loading {
+		c.loadingDots(gtx, f, x, vy+vh/2)
+	}
+	return bottom
 }
 
 // The loading dots, from TradingView's legend (measurements file, section 14.3): three 4 dp circles 3 dp
@@ -161,10 +237,10 @@ func cssEase(x float64) float64 {
 	return bez((lo+hi)/2, 0.1, 1)
 }
 
-// legendArea is the part of the chart the legend can cover, in device pixels. It is never over an axis,
-// which the browser's is when the price axis is wide.
+// legendArea is the part of the price pane the legend can cover, in device pixels: the plot up to 8 dp
+// from its right edge, where TradingView's legend ends.
 func (f *frame) legendArea() image.Rectangle {
-	return image.Rect(0, 0, f.size.X-f.px(legendRight), f.size.Y).Intersect(f.plot)
+	return image.Rect(0, 0, f.plot.Max.X-f.px(legendRight), f.size.Y).Intersect(f.plot)
 }
 
 // legendBar is the bar the legend is for: the hovered one, or the last one that has a price.
@@ -178,11 +254,11 @@ func legendBar(f *frame) int {
 	return f.last
 }
 
-// legendRows is the legend's first rows for display bar i of f: the title, the prices with the change, and
-// the volume. The indicators' rows come after them (studyRow). The change is from the
-// previous bar that has a price. The types that only draw the close show no other price. The prices and
-// the change have the colour that the bar is drawn in, so a rise can be red, and the volume has that of its
-// column. What isn't a number is a dash.
+// legendRows is what the legend says of display bar i of f besides the indicators: the title, the prices
+// with the change, and the volume's name and value, which are drawn as an indicator's row is (legendRow). The
+// change is from the previous bar that has a price. The types that only draw the close show no other
+// price. The prices and the change have the colour that the bar is drawn in, so a rise can be red, and the
+// volume has that of its column. What isn't a number is a dash.
 func (c *Chart) legendRows(f *frame, i int) []legendRow {
 	d, th, bar := c.data, &c.Theme, &c.disp.bars[i]
 	parts := make([]legendPart, 0, 12) // of all rows
@@ -193,13 +269,15 @@ func (c *Chart) legendRows(f *frame, i int) []legendRow {
 		rows = append(rows, legendRow{parts[n:]})
 	}
 	small := func(s string, col color.NRGBA, gap unit.Dp) legendPart {
-		return legendPart{text: s, col: col, size: 12, weight: th.SmallWeight, gapAfter: gap}
+		return legendPart{text: s, col: col, size: legendText, weight: font.Normal, gapAfter: gap}
 	}
 	value := func(v float64, format func(float64) string, col color.NRGBA, gap unit.Dp) legendPart {
 		if !finite(v) {
 			col = th.Legend
 		}
-		return small(format(v), col, gap)
+		p := small(format(v), col, gap)
+		p.perBar = true
+		return p
 	}
 
 	add(c.legendTitlePart())
@@ -214,15 +292,17 @@ func (c *Chart) legendRows(f *frame, i int) []legendRow {
 	case Line, LineMarkers, StepLine, Area, Baseline, Columns:
 	default:
 		prices = append(prices,
-			small("O", th.Legend, 2), value(bar.Open, scale.FormatPrice, col, 6),
-			small("H", th.Legend, 2), value(bar.High, scale.FormatPrice, col, 6),
-			small("L", th.Legend, 2), value(bar.Low, scale.FormatPrice, col, 6),
-			small("C", th.Legend, 2))
+			small("O", th.Legend, legendLetterGap), value(bar.Open, scale.FormatPrice, col, legendValueStep),
+			small("H", th.Legend, legendLetterGap), value(bar.High, scale.FormatPrice, col, legendValueStep),
+			small("L", th.Legend, legendLetterGap), value(bar.Low, scale.FormatPrice, col, legendValueStep),
+			small("C", th.Legend, legendLetterGap))
 	}
-	prices = append(prices, value(bar.Close, scale.FormatPrice, col, 6))
+	prices = append(prices, value(bar.Close, scale.FormatPrice, col, legendValueStep))
 	if p := c.disp.lastPriced(i - 1); p >= 0 && finite(bar.Close) {
 		if change := scale.FormatChange(c.disp.bars[p].Close, bar.Close); change != "" {
-			prices = append(prices, small(change, col, 0))
+			part := small(change, col, 0)
+			part.perBar = true
+			prices = append(prices, part)
 		}
 	}
 	add(prices...)
@@ -237,14 +317,14 @@ func (c *Chart) legendRows(f *frame, i int) []legendRow {
 		if volumeUp(&c.disp, i) {
 			vol = withAlpha(th.VolumeUp, 255)
 		}
-		add(small(name, th.Legend, 8), value(bar.Volume, scale.FormatVolume, vol, 0))
+		add(small(name, th.Legend, 0), value(bar.Volume, scale.FormatVolume, vol, 0))
 	}
 	return rows
 }
 
-// legendTitlePart is the legend's first row.
+// legendTitlePart is the legend's title.
 func (c *Chart) legendTitlePart() legendPart {
-	return legendPart{text: legendTitle(c.data), col: c.Theme.Legend, size: 13, weight: font.SemiBold}
+	return legendPart{text: legendTitle(c.data), col: c.Theme.Legend, size: legendTitleText, weight: font.Normal}
 }
 
 // spreadPrefix starts the symbol of a spread, "SPREAD:BINANCE:BTCUSDT / BINANCE:ETHUSDT".
@@ -268,36 +348,6 @@ func legendTitle(d *Data) string {
 	return name + " · " + d.Tf + " · " + from
 }
 
-// The indicators' rows, the button that hides them and the notes, in dp. The rows and the button are
-// TradingView's (measurements file, section 7.1); the notes are the browser version's (.legend .note of
-// web/css/app.css).
-const (
-	studyRowH     = 24.0
-	studyRowX     = 4.0 // a row's box from its pane's left edge, and the first row's from the pane's top
-	studyNamePad  = 5.0 // from the box's edge to the name: a 1 dp border, then 1 and 3 dp of padding
-	studyArgsGap  = 3.0 // between the name and the inputs
-	studyTitlePad = 4.0 // after them, inside the box
-	studyValueGap = 4.0 // before the first value and after each one
-	studyText     = 13  // sp
-	studyRadius   = 4.0 // of the hovered row's box
-	studyButtonW  = 28.0
-	studyButtonH  = 22.0
-	studyButtonR  = 2.0 // of the fill under a button
-	studyIcon     = 18.0
-
-	toggleX       = 5.0 // from the rows' left edge
-	toggleGap     = 3.0 // above and below the button
-	toggleW       = 29.0
-	toggleH       = 21.0
-	toggleRadius  = 3.0
-	toggleIcon    = 15.0
-	toggleArrowW  = 19.0 // the arrow's part of the button while the rows are hidden, before their number
-	toggleNumPad  = 4.0  // after the number
-	noteText      = 11   // sp
-	noteWidth     = 420.0
-	legendButtons = 3 // Hide, Settings, Remove
-)
-
 // legendKey is everything the legend's recording was drawn from, except the notes, which are compared
 // with the ones it has. What a row shows of a study changes only with SetStudies, which bumps dataVer.
 type legendKey struct {
@@ -319,10 +369,10 @@ type legendKey struct {
 	press     legendTarget
 }
 
-// legend draws the legend: the block at the top left of the price pane with the symbol, the prices of the
-// hovered bar or the last one, its volume, a row for each indicator on the price pane, the button that
-// hides those and the notes; and at the top left of each indicator pane a row for each of its indicators.
-// A row that is too long is cut off, as in the browser.
+// legend draws the legend: at the top left of the price pane the title, the prices of the hovered bar or
+// the last one, a row for the volume and for each indicator on the price pane, the button that hides those
+// rows, and the notes; and at the top left of each indicator pane a row for each of its indicators. A row
+// that is too long is cut off.
 //
 // It is drawn from a recording that is made again only when what it shows changes: the bar, the data, the
 // row or button under the pointer. Shaping its text is most of what a frame costs otherwise.
@@ -335,7 +385,10 @@ func (c *Chart) legend(gtx layout.Context, f *frame) {
 		theme: c.Theme, typ: c.disp.typ, volume: c.ShowVolume, loading: c.Loading, collapsed: c.LegendCollapsed,
 		bar: bar, barCol: c.barColor(f, bar), hover: l.hover, press: l.press,
 	}
-	if !l.ok || key != l.key || !slices.Equal(l.notes, c.Notes) {
+	// The rows can move under a pointer that doesn't: when one is removed, or grows. Then what the pointer
+	// is on is another row or button, which is drawn as that in the same frame. A row under the pointer
+	// has its buttons, one of which the pointer can be on, so this can take three rounds.
+	for round := 0; !l.ok || key != l.key || !slices.Equal(l.notes, c.Notes); round++ {
 		l.ops.Reset()
 		rec := gtx
 		rec.Ops = &l.ops
@@ -346,6 +399,10 @@ func (c *Chart) legend(gtx layout.Context, f *frame) {
 		// Loading dots move with the clock, so a legend that has some is drawn for every frame.
 		l.key, l.notes, l.ok = key, append(l.notes[:0], c.Notes...), !c.dots
 		l.builds++
+		if round == 2 || !l.retarget() {
+			break
+		}
+		key.hover = l.hover
 	}
 	l.call.Add(gtx.Ops)
 }
@@ -353,316 +410,41 @@ func (c *Chart) legend(gtx layout.Context, f *frame) {
 // drawFullLegend draws what legend says, for display bar bar, and notes in c.leg.hits where its rows and
 // buttons are.
 func (c *Chart) drawFullLegend(gtx layout.Context, f *frame, bar int) {
-	l := &c.leg
 	rows := c.legendRows(f, bar)
-	onPrice := 0
+	// The rows the button hides: the volume's and the indicators' on the price pane.
+	var volume []legendPart
+	folded := 0
+	if len(rows) > 2 {
+		volume, folded = rows[2].parts, 1
+	}
 	for k := range c.studies {
 		if s := &c.studies[k]; s.Pane == 0 && c.hasRow(s) {
-			onPrice++
+			folded++
 		}
 	}
-	// What the button hides: the volume's row and the indicators'. TradingView's volume is an indicator.
-	collapsed, folded := c.LegendCollapsed && onPrice > 0, onPrice+max(0, len(rows)-2)
-	if collapsed {
-		rows = rows[:min(2, len(rows))]
-	}
+	collapsed := c.LegendCollapsed && folded > 0
 	area := f.legendArea()
-	l.hit(legendTarget{act: ActTitle, ok: true}, c.drawLegend(gtx, f, rows).Intersect(area))
+	y := c.legendMain(gtx, f, rows[:2])
 
 	cl := clip.Rect(area).Push(gtx.Ops)
-	y := f.px(legendY + legendRowH*float64(len(rows)))
 	if !collapsed {
+		if volume != nil {
+			c.legendRow(gtx, f, &rowSpec{id: LegendVolume, parts: volume}, area, y)
+			y += f.px(legendRowH)
+		}
 		y = c.studyRows(gtx, f, 0, bar, area, y)
 	}
-	if onPrice > 0 {
+	if folded > 0 {
 		y = c.legendToggle(gtx, f, area, y, collapsed, folded)
 	}
-	for _, note := range c.Notes {
-		lines := c.wrapped(gtx, note, noteText, c.Theme.LegendNote, f.px(noteWidth), f.px(legendRowH), image.Pt(f.px(legendX), y))
-		y += lines * f.px(legendRowH)
-	}
+	c.legendNotes(gtx, f, area, y)
 	cl.Pop()
 
 	for k := range f.panes {
 		p := &f.panes[k]
-		area := p.rect.Intersect(image.Rect(0, 0, f.size.X-f.px(legendRight), f.size.Y))
+		area := p.rect.Intersect(image.Rect(0, 0, f.plot.Max.X-f.px(legendRight+legendPaneRight), f.size.Y))
 		cl := clip.Rect(area).Push(gtx.Ops)
-		c.studyRows(gtx, f, p.pane, bar, area, p.rect.Min.Y+f.px(studyRowX))
+		c.studyRows(gtx, f, p.pane, bar, area, p.rect.Min.Y+f.px(legendX))
 		cl.Pop()
 	}
-}
-
-// hasRow is whether s has a row in the legend. Every study has one, also while it is hidden, failed or
-// waiting for its values, except an overlay line that isn't drawn for want of a value for each bar.
-func (c *Chart) hasRow(s *Study) bool {
-	if s.exact {
-		for i := range s.Series {
-			if len(s.Series[i].Values) != len(c.disp.bars) {
-				return false
-			}
-		}
-	}
-	return true
-}
-
-// studyRows draws a row for each study of the pane from y down, within area, and returns where they end.
-func (c *Chart) studyRows(gtx layout.Context, f *frame, pane, bar int, area image.Rectangle, y int) int {
-	n := 0
-	for k := range c.studies {
-		if s := &c.studies[k]; s.Pane == pane && c.hasRow(s) {
-			c.studyRow(gtx, f, s, bar, area, y+f.px(studyRowH*float64(n)))
-			n++
-		}
-	}
-	return y + f.px(studyRowH*float64(n))
-}
-
-// studyParts appends to dst what s's row says for display bar bar: the name, the inputs if it has any,
-// and then each series' value in its colour, or "∅" without one, as TradingView has it. A study that
-// failed has its error for the values, and one that is hidden or waits for its values has none.
-func (c *Chart) studyParts(dst []legendPart, s *Study, bar int) []legendPart {
-	th := &c.Theme
-	part := func(str string, col color.NRGBA) legendPart {
-		return legendPart{text: str, col: col, size: studyText, weight: font.Normal}
-	}
-	nameCol, argsCol := th.Legend, th.LegendArgs
-	if s.Hidden {
-		nameCol, argsCol = th.LegendOff, th.LegendOff
-	}
-	dst = append(dst, part(s.Name, nameCol))
-	if s.Args != "" {
-		dst = append(dst, part(s.Args, argsCol))
-	}
-	switch {
-	case s.Hidden:
-	case s.Err != "":
-		dst = append(dst, part(s.Err, th.Down))
-	case s.Pending:
-	default:
-		format := scale.FormatPrice
-		if s.VolumeFormat {
-			format = scale.FormatVolume
-		}
-		for k := range s.Series {
-			sr := &s.Series[k]
-			if bar >= len(sr.Values) || !finite(sr.Values[bar]) {
-				dst = append(dst, part(noValue, th.Legend))
-				continue
-			}
-			col := sr.Color
-			if sr.Kind == HistogramSeries {
-				col = sr.colorAt(bar)
-			}
-			dst = append(dst, part(format(sr.Values[bar]), withAlpha(col, 255)))
-		}
-	}
-	return dst
-}
-
-// studyRow draws s's row for display bar bar with its top at y: what studyParts says, and the loading
-// dots for a study that waits for its values. A hidden study has the button that shows it again.
-//
-// Under the pointer the name is in a box with a border, and the buttons Hide, Settings and Remove are in
-// another one beside it, over the values. A study without an ID has no buttons.
-func (c *Chart) studyRow(gtx layout.Context, f *frame, s *Study, bar int, area image.Rectangle, y int) {
-	th, l, ops := &c.Theme, &c.leg, gtx.Ops
-	x0, h := f.px(studyRowX), f.px(studyRowH)
-	hovered := s.ID != "" && l.hover.ok && l.hover.study == s.ID
-	loading := s.Pending && !s.Hidden && s.Err == ""
-
-	// The texts are laid out before anything is drawn, as their fill goes under them.
-	type piece struct {
-		call op.CallOp
-		size image.Point
-	}
-	var partBuf [8]legendPart
-	var buf [8]piece
-	pieces := buf[:0]
-	for _, p := range c.studyParts(partBuf[:0], s, bar) {
-		call, size := c.text(gtx, p.text, p.size, p.col, p.weight)
-		pieces = append(pieces, piece{call, size})
-	}
-	put := func(p piece, x int) int {
-		drawAt(ops, p.call, image.Pt(x, y+(h-p.size.Y)/2))
-		return x + p.size.X
-	}
-	name, values := pieces[0], pieces[1:]
-	titleEnd := x0 + f.px(studyNamePad) + name.size.X
-	var args piece
-	if s.Args != "" {
-		args, values = values[0], values[1:]
-		titleEnd += f.px(studyArgsGap) + args.size.X
-	}
-	titleEnd += f.px(studyTitlePad)
-	gap := f.px(studyValueGap)
-	end := titleEnd
-	if len(values) > 0 {
-		end += gap
-		for _, v := range values {
-			end += v.size.X + gap
-		}
-	}
-	if loading {
-		end += f.px(loadingGap + 2*loadingPitch + loadingDot + studyValueGap)
-	}
-	buttons := image.Rectangle{}
-	switch {
-	case hovered:
-		buttons = image.Rect(titleEnd, y, titleEnd+f.px(studyButtonW*legendButtons+1), y+h)
-	case s.Hidden && s.ID != "":
-		buttons = image.Rect(titleEnd, y, titleEnd+f.px(studyButtonW), y+h)
-	}
-	row := image.Rect(x0, y, max(end, buttons.Max.X), y+h)
-
-	// The fills: a veil of the pane's colour under the text, and under the pointer the title's box.
-	title := image.Rect(x0, y, titleEnd, y+h)
-	line, rad := f.lineWidth(), f.px(studyRadius)
-	if hovered {
-		paint.FillShape(ops, th.LegendVeil, clip.Rect(image.Rect(titleEnd, y, row.Max.X, y+h)).Op())
-		paint.FillShape(ops, th.LegendBorder, clip.RRect{Rect: title, NW: rad, SW: rad}.Op(ops))
-		in := image.Rect(title.Min.X+line, title.Min.Y+line, title.Max.X, title.Max.Y-line)
-		paint.FillShape(ops, th.Bg, clip.RRect{Rect: in, NW: rad - line, SW: rad - line}.Op(ops))
-	} else {
-		paint.FillShape(ops, th.LegendVeil, clip.Rect(row).Op())
-	}
-
-	x := put(name, x0+f.px(studyNamePad))
-	if s.Args != "" {
-		put(args, x+f.px(studyArgsGap))
-	}
-	x = titleEnd + gap
-	for _, v := range values {
-		x = put(v, x) + gap
-	}
-	if loading {
-		c.loadingDots(gtx, f, titleEnd, y+h/2)
-	}
-
-	if s.ID == "" {
-		return
-	}
-	l.hit(legendTarget{act: actRow, study: s.ID, ok: true}, row.Intersect(area))
-	if buttons.Empty() {
-		return
-	}
-	if hovered {
-		paint.FillShape(ops, th.LegendBorder, clip.RRect{Rect: buttons, NE: rad, SE: rad}.Op(ops))
-		in := image.Rect(buttons.Min.X, buttons.Min.Y+line, buttons.Max.X-line, buttons.Max.Y-line)
-		paint.FillShape(ops, th.Bg, clip.RRect{Rect: in, NE: rad - line, SE: rad - line}.Op(ops))
-	}
-	eye := icons.Eye
-	if s.Hidden {
-		eye = icons.EyeOff
-	}
-	acts := [legendButtons]struct {
-		act  LegendAct
-		icon *icons.Icon
-	}{{ActHide, eye}, {ActSettings, icons.Settings}, {ActRemove, icons.Close}}
-	for k, b := range acts {
-		r := image.Rect(titleEnd+f.px(studyButtonW*float64(k)), y, titleEnd+f.px(studyButtonW*float64(k+1)), y+h)
-		if r.Min.X >= buttons.Max.X {
-			break // a hidden study's row has only the first until the pointer is on it
-		}
-		t := legendTarget{act: b.act, study: s.ID, ok: true}
-		c.legendButton(gtx, f, t, r, b.icon, studyIcon, th.Legend)
-		l.hit(t, r.Intersect(area))
-	}
-}
-
-// legendButton draws a button of a row in r, a row high: under the pointer it has a fill, which is 1 dp
-// less high than the row at each end, and another one while it is pressed.
-func (c *Chart) legendButton(gtx layout.Context, f *frame, t legendTarget, r image.Rectangle, ic *icons.Icon, size float64, col color.NRGBA) {
-	th, l := &c.Theme, &c.leg
-	if l.hover == t {
-		fill := th.LegendButtonHover
-		if l.press == t {
-			fill = th.LegendButtonDown
-		}
-		top := r.Min.Y + (r.Dy()-f.px(studyButtonH))/2
-		in := image.Rect(r.Min.X, top, r.Max.X, top+f.px(studyButtonH))
-		paint.FillShape(gtx.Ops, fill, clip.UniformRRect(in, f.px(studyButtonR)).Op(gtx.Ops))
-	}
-	px := f.px(size)
-	o := op.Offset(image.Pt(r.Min.X+(r.Dx()-px)/2, r.Min.Y+(r.Dy()-px)/2)).Push(gtx.Ops)
-	ic.Draw(gtx, unit.Dp(size), col)
-	o.Pop()
-}
-
-// legendToggle draws the button under the price pane's rows that hides them and shows them again, 3 dp
-// below y, and returns where what follows it starts. While the rows are hidden its arrow points down and
-// it says how many there are.
-func (c *Chart) legendToggle(gtx layout.Context, f *frame, area image.Rectangle, y int, collapsed bool, folded int) int {
-	th, l, ops := &c.Theme, &c.leg, gtx.Ops
-	t := legendTarget{act: ActCollapse, ok: true}
-	x, top, h := f.px(studyRowX+toggleX), y+f.px(toggleGap), f.px(toggleH)
-	line := f.lineWidth()
-	w, arrowW, icon := f.px(toggleW), f.px(toggleW)-2*line, icons.ChevronUp
-	var num op.CallOp
-	var numSize image.Point
-	if collapsed {
-		num, numSize = c.text(gtx, strconv.Itoa(folded), studyText, th.Legend, font.Normal)
-		arrowW, icon = f.px(toggleArrowW), icons.ChevronDown
-		w = 2*line + arrowW + numSize.X + f.px(toggleNumPad)
-	}
-	r := image.Rect(x, top, x+w, top+h)
-	shape := clip.UniformRRect(r, f.px(toggleRadius))
-	paint.FillShape(ops, th.LegendToggle, shape.Op(ops))
-	arrow := th.Legend
-	if l.hover == t {
-		paint.FillShape(ops, th.LegendToggleHover, shape.Op(ops))
-		arrow = th.LegendToggleArrow
-	}
-	// The border is the half of a line twice its width that is inside the button.
-	in := shape.Push(ops)
-	paint.FillShape(ops, th.LegendBorder, clip.Stroke{Path: shape.Path(ops), Width: float32(2 * line)}.Op())
-	in.Pop()
-
-	px := f.px(toggleIcon)
-	o := op.Offset(image.Pt(x+line+(arrowW-px)/2, top+(h-px)/2)).Push(ops)
-	icon.Draw(gtx, toggleIcon, arrow)
-	o.Pop()
-	if collapsed {
-		drawAt(ops, num, image.Pt(x+line+arrowW, top+(h-numSize.Y)/2))
-	}
-	l.hit(t, r.Intersect(area))
-	return top + h + f.px(toggleGap)
-}
-
-// wrapped draws s from at down on as many lines as it needs to stay within width, broken between words,
-// each line lineH high with its text in the middle, and returns how many lines there are.
-func (c *Chart) wrapped(gtx layout.Context, s string, size unit.Sp, col color.NRGBA, width, lineH int, at image.Point) int {
-	fnt := c.Theme.Font
-	fnt.Weight = c.Theme.SmallWeight
-	c.shaper.LayoutString(text.Parameters{Font: fnt, PxPerEm: fixed.I(gtx.Sp(size)), MaxWidth: max(width, 1), Locale: gtx.Locale}, s)
-	defer op.Offset(at).Push(gtx.Ops).Pop()
-	line, top, base := 0, -1, 0
-	var buf [32]text.Glyph
-	path := buf[:0]
-	flush := func() {
-		if len(path) > 0 {
-			o := op.Affine(f32.AffineId().Offset(f32.Pt(float32(path[0].X)/64, float32(line*lineH+top+base)))).Push(gtx.Ops)
-			paint.FillShape(gtx.Ops, col, clip.Outline{Path: c.shaper.Shape(path)}.Op())
-			o.Pop()
-			path = path[:0]
-		}
-	}
-	for g, ok := c.shaper.NextGlyph(); ok; g, ok = c.shaper.NextGlyph() {
-		if top < 0 {
-			base = g.Ascent.Ceil()
-			top = (lineH - base - g.Descent.Ceil()) / 2
-		}
-		path = append(path, g)
-		end := g.Flags&text.FlagLineBreak != 0
-		if end || len(path) == cap(path) {
-			flush()
-		}
-		if end {
-			line++
-		}
-	}
-	if len(path) > 0 {
-		flush()
-		line++
-	}
-	return line
 }

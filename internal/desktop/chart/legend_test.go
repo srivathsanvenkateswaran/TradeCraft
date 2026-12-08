@@ -62,6 +62,21 @@ func studyRowParts(c *Chart, i int) [][]legendPart {
 	return rows
 }
 
+// showsValue is showsText for a value that is another one for each bar, which the legend paints glyph by
+// glyph (valueText): whether o draws each of its glyphs in size, at the place between two pixels it has
+// in a value drawn alone.
+func showsValue(c *Chart, o *op.Ops, s string, size unit.Sp) bool {
+	gtx := c.gtx()
+	c.valueText(gtx, s, size, c.Theme.Text, font.Normal)
+	want, got := dump(gtx.Ops), dump(o)
+	for l := range want.lists {
+		if _, ok := got.lists[l]; !ok && l != unsafe.Pointer(&gtx.Ops.Internal) {
+			return false
+		}
+	}
+	return len(want.lists) > 1
+}
+
 // studyTexts is the texts of studyRowParts.
 func studyTexts(c *Chart, i int) [][]string {
 	var rows [][]string
@@ -92,19 +107,20 @@ func TestLegendRows(t *testing.T) {
 		[]string{"O", "60,013.02", "H", "61,500.00", "L", "40,832.87", "C", "46,694.97", "−13,318.05 (−22.19%)"},
 		[]string{"Vol · BTC", "470.82 K"})
 	rows := c.legendRows(&c.last, 1)
-	if p := rows[0].parts[0]; p.col != Dark.Legend || p.size != 13 || p.weight != font.SemiBold {
+	if p := rows[0].parts[0]; p.col != Dark.Legend || p.size != 16 || p.weight != font.Normal || p.perBar {
 		t.Errorf("title %+v", p)
 	}
 	for k, p := range rows[1].parts {
-		col, gap := Dark.Down, unit.Dp(6)
+		col, gap, value := Dark.Down, unit.Dp(6), true
 		if k%2 == 0 && k < 8 { // a letter
-			col, gap = Dark.Legend, 2
+			col, gap, value = Dark.Legend, 1, false
 		}
-		if p.col != col || p.size != 12 || p.weight != font.Normal || k < 8 && p.gapAfter != gap {
+		// A value is painted glyph by glyph (valueText), a letter as one path.
+		if p.col != col || p.size != 13 || p.weight != font.Normal || k < 8 && p.gapAfter != gap || p.perBar != value {
 			t.Errorf("prices, part %d: %+v", k, p)
 		}
 	}
-	if p := rows[2].parts; p[0].col != Dark.Legend || p[1].col != volDown || p[0].size != 12 || p[1].size != 12 {
+	if p := rows[2].parts; p[0].col != Dark.Legend || p[1].col != volDown || p[0].size != 13 || p[1].size != 13 || p[0].perBar || !p[1].perBar {
 		t.Errorf("volume %+v", p)
 	}
 }
@@ -327,13 +343,17 @@ func TestLegendTitleAndUnit(t *testing.T) {
 	}
 }
 
+// The legend's text is 16 sp for the title and 13 sp for the rest, in the regular weight as TradingView's:
+// none of it is the small text that SmallWeight is for.
 func TestLegendSmallWeight(t *testing.T) {
 	c := legendChart(Candles)
 	c.Theme.SmallWeight = font.Medium
 	c.SetLines([]Overlay{{Label: "EMA", Values: []float64{1, 2}}})
-	for k, r := range c.legendRows(&c.last, 1) {
+	rows := c.legendRows(&c.last, 1)
+	rows = append(rows, legendRow{studyRowParts(c, 1)[0]})
+	for k, r := range rows {
 		for _, p := range r.parts {
-			if want := (map[bool]font.Weight{true: font.Medium, false: font.SemiBold})[p.size < 13]; p.weight != want || p.size < 13 != (k > 0) {
+			if want := (map[bool]unit.Sp{true: 16, false: 13})[k == 0]; p.weight != font.Normal || p.size != want {
 				t.Errorf("row %d: %+v", k, p)
 			}
 		}
@@ -375,34 +395,35 @@ func TestLegendBar(t *testing.T) {
 	check("scrolled back", n-2)
 }
 
-// A row is at most 90 dp narrower than the chart (.legend in web/css/app.css) and starts 8 dp from the
-// left, so on a chart 300 dp wide it is cut off at 218. It isn't drawn over an axis either.
+// A row ends 8 dp before the plot's right edge, as TradingView's legend does, and so never on the price
+// axis. An indicator pane's rows end 112 dp before that.
 func TestLegendArea(t *testing.T) {
 	c := testChart()
+	rsi := rsiStudy(2000, 1)
+	rsi.Args = "14 close, smoothed over 9"
+	c.SetStudies([]Study{rsi})
 	var r input.Router
 	var ops op.Ops
 	gtx := testContext()
-	for _, tc := range []struct {
-		size image.Point // dp
-		want int         // dp
-	}{{image.Pt(300, 200), 218}, {image.Pt(800, 500), 718}} {
+	for _, size := range []image.Point{{X: 300, Y: 200}, {X: 800, Y: 500}} { // dp
 		for _, ratio := range []float32{1, 1.5, 2} {
 			gtx.Metric = unit.Metric{PxPerDp: ratio, PxPerSp: ratio}
-			gtx.Constraints.Max = image.Pt(int(float32(tc.size.X)*ratio), int(float32(tc.size.Y)*ratio))
+			gtx.Constraints.Max = image.Pt(int(float32(size.X)*ratio), int(float32(size.Y)*ratio))
 			layoutIn(c, &r, &ops, gtx)
-			if got, want := c.last.legendArea(), image.Rect(0, 0, int(float32(tc.want)*ratio), c.last.plot.Max.Y); got != want {
-				t.Errorf("%v at %g×: %v, want %v", tc.size, ratio, got, want)
+			f := &c.last
+			if got, want := f.legendArea(), image.Rect(0, 0, f.plot.Max.X-f.px(8), f.plot.Max.Y); got != want || got.Empty() {
+				t.Errorf("%v at %g×: %v, want %v", size, ratio, got, want)
+			}
+			row, ok := hitOf(c, actRow, "rsi")
+			if limit := f.plot.Max.X - f.px(120); !ok || row.Max.X > limit || size.X == 300 && row.Max.X != limit {
+				t.Errorf("%v at %g×: the pane's row is %v (%v), the limit %d", size, ratio, row, ok, limit)
 			}
 		}
 	}
 	f := c.last
-	f.plot.Max.X = 1000 // a wide axis
-	if got := f.legendArea(); got != f.plot {
-		t.Errorf("next to a wide axis: %v", got)
-	}
-	f.size.X, f.plot.Max.X = 100, 40
+	f.size.X, f.plot.Max.X = 100, 8
 	if got := f.legendArea(); !got.Empty() {
-		t.Errorf("in 50 dp: %v", got)
+		t.Errorf("in a plot of 4 dp: %v", got)
 	}
 }
 
@@ -526,7 +547,7 @@ func TestStudyRows(t *testing.T) {
 		[]string{"EMA", "21 close", "2,999.00"},
 		[]string{"MACD", "12 26 close 9", scale.FormatPrice(macd.Series[0].Values[1999]), scale.FormatPrice(macd.Series[1].Values[1999]), scale.FormatPrice(macd.Series[2].Values[1999])},
 		[]string{"OBV", "∅"})
-	if !showsText(c, &m.ops, "2,999.00", 13, font.Normal) || !showsText(c, &m.ops, "21 close", 13, font.Normal) {
+	if !showsValue(c, &m.ops, "2,999.00", 13) || !showsText(c, &m.ops, "21 close", 13, font.Normal) {
 		t.Error("the last bar's row isn't drawn in 13 sp")
 	}
 
@@ -537,7 +558,7 @@ func TestStudyRows(t *testing.T) {
 	}
 	rows := studyRowParts(c, legendBar(&c.last))
 	want := scale.FormatPrice(1000 + float64(bar))
-	if got := rows[0][2].text; got != want || !showsText(c, &m.ops, want, 13, font.Normal) {
+	if got := rows[0][2].text; got != want || !showsValue(c, &m.ops, want, 13) {
 		t.Errorf("at bar %d the EMA's value is %q, want %q, drawn", bar, got, want)
 	}
 	if p := rows[0]; p[0].col != Dark.Legend || p[1].col != Dark.LegendArgs || p[2].col != theme.Hex("#2962ff") {
@@ -557,8 +578,9 @@ func TestStudyRows(t *testing.T) {
 	}
 }
 
-// Each pane's studies have their rows in that pane: the price pane's after its three rows, 24 dp each, and
-// an indicator pane's from 4 dp below its top, as measured on TradingView.
+// Each pane's studies have their rows in that pane: the price pane's after the title's row and the
+// volume's, 24 dp each from 4 dp below the pane's top, and an indicator pane's from 4 dp below its top, as
+// measured on TradingView.
 func TestRowsAreInTheirPane(t *testing.T) {
 	rsi, macd := rsiStudy(2000, 1), macdStudy(2000, 2)
 	c, _ := legendMouse(emaStudy(2000), rsi, macd, Study{ID: "e2", Name: "SMA", Series: []Series{{Values: rising(2000, 900)}}})
@@ -570,8 +592,9 @@ func TestRowsAreInTheirPane(t *testing.T) {
 		id   string
 		x, y int
 	}{
-		{"e1", f.px(4), f.px(6 + 3*20)},
-		{"e2", f.px(4), f.px(6 + 3*20 + 24)},
+		{LegendVolume, f.px(4), f.px(4 + 24)},
+		{"e1", f.px(4), f.px(4 + 2*24)},
+		{"e2", f.px(4), f.px(4 + 3*24)},
 		{"rsi", f.px(4), f.panes[0].rect.Min.Y + f.px(4)},
 		{"macd", f.px(4), f.panes[1].rect.Min.Y + f.px(4)},
 	} {
@@ -581,7 +604,7 @@ func TestRowsAreInTheirPane(t *testing.T) {
 		}
 	}
 	// The button that hides the rows is under the price pane's last one, and the other panes have none.
-	if r, ok := hitOf(c, ActCollapse, ""); !ok || r != image.Rect(f.px(9), f.px(6+3*20+2*24+3), f.px(9+29), f.px(6+3*20+2*24+3+21)) {
+	if r, ok := hitOf(c, ActCollapse, ""); !ok || r != image.Rect(f.px(9), f.px(4+4*24+3), f.px(9+29), f.px(4+4*24+3+21)) {
 		t.Errorf("the collapse button is at %v (%v)", r, ok)
 	}
 	n := 0
@@ -684,14 +707,19 @@ func TestHoverShowsTheButtons(t *testing.T) {
 	}
 	rest := dump(&m.ops).sum
 	for _, id := range []string{"e1", "rsi"} {
-		row := onto(t, m, actRow, id)
+		onto(t, m, actRow, id)
+		row, _ := hitOf(c, actRow, id)
+		f := &c.last
 		if n := buttons(); n != 3 || c.last.hover >= 0 {
 			t.Fatalf("%s: %d buttons with the pointer on the row, hovered bar %d", id, n, c.last.hover)
 		}
 		if dump(&m.ops).sum == rest {
 			t.Errorf("%s: the row looks the same under the pointer", id)
 		}
-		f := &c.last
+		// The buttons' box is 86 dp wide: three buttons, 1 dp of margin and the border.
+		if hide, _ := hitOf(c, ActHide, id); id == "rsi" && row.Max.X-hide.Min.X != f.px(86) {
+			t.Errorf("%s: the buttons' box is %d px wide", id, row.Max.X-hide.Min.X)
+		}
 		x := -1
 		for _, act := range []LegendAct{ActHide, ActSettings, ActRemove} {
 			r, _ := hitOf(c, act, id)
@@ -719,12 +747,13 @@ func TestHoverShowsTheButtons(t *testing.T) {
 	if n := buttons(); n != 0 || c.last.hover < 0 {
 		t.Errorf("back on the plot: %d buttons, hovered bar %d", n, c.last.hover)
 	}
-	// A line of 1a has a row and no buttons.
+	// A line of 1a has a row and no buttons: the title, the volume's row and the collapse button are all
+	// that takes the pointer.
 	lines := testChart()
 	lines.SetLines([]Overlay{{Label: "EMA", Color: theme.Hex("#2962ff"), Values: rising(2000, 100)}})
 	lm := newMouse(lines)
-	lm.hover(40, float32(lines.last.px(6+3*20+12)))
-	if len(lines.leg.hits) != 2 || lines.last.hover < 0 {
+	lm.hover(40, float32(lines.last.px(4+2*24+12)))
+	if len(lines.leg.hits) != 3 || lines.last.hover < 0 {
 		t.Errorf("a line's row takes the pointer: %+v, hovered bar %d", lines.leg.hits, lines.last.hover)
 	}
 }
@@ -750,7 +779,7 @@ func TestLegendButtonsReportEvents(t *testing.T) {
 		}
 	}
 	title, ok := hitOf(c, ActTitle, "")
-	if !ok || title.Min != image.Pt(c.last.px(8), c.last.px(6)) || title.Dy() != c.last.px(20) {
+	if !ok || title.Min != image.Pt(c.last.px(9), c.last.px(4)) || title.Dy() != c.last.px(24) {
 		t.Fatalf("the title is at %v (%v)", title, ok)
 	}
 	m.click(middle(title))
@@ -811,8 +840,11 @@ func TestCollapse(t *testing.T) {
 	f := &c.last
 	open := onto(t, m, ActCollapse, "")
 	shown := dump(&m.ops).sum
-	if !showsText(c, &m.ops, "Vol", 12, font.Normal) {
+	if !showsText(c, &m.ops, "Vol", 13, font.Normal) {
 		t.Fatal("no volume row")
+	}
+	if tip := c.LegendTip(); tip != "Hide indicators legend" {
+		t.Errorf("the tooltip is %q", tip)
 	}
 	m.click(middle(open))
 	if ev := c.LegendEvents(); !slices.Equal(ev, []LegendEvent{{Act: ActCollapse}}) {
@@ -824,14 +856,14 @@ func TestCollapse(t *testing.T) {
 
 	c.LegendCollapsed = true
 	m.frame()
-	if _, ok := hitOf(c, actRow, "e1"); ok || showsText(c, &m.ops, "Vol", 12, font.Normal) || showsText(c, &m.ops, "21 close", 13, font.Normal) {
+	if _, ok := hitOf(c, actRow, "e1"); ok || showsText(c, &m.ops, "Vol", 13, font.Normal) || showsText(c, &m.ops, "21 close", 13, font.Normal) {
 		t.Error("collapsed, the price pane still has the volume's row or the indicator's")
 	}
 	if _, ok := hitOf(c, actRow, "rsi"); !ok {
 		t.Error("collapsed, the indicator pane lost its row")
 	}
 	shut, ok := hitOf(c, ActCollapse, "")
-	if !ok || shut.Min != image.Pt(f.px(9), f.px(6+2*20+3)) || shut.Dy() != f.px(21) || shut.Dx() <= f.px(1+19+4+1) {
+	if !ok || shut.Min != image.Pt(f.px(9), f.px(4+24+3)) || shut.Dy() != f.px(21) || shut.Dx() <= f.px(1+19+4+1) {
 		t.Errorf("collapsed, the button is at %v (%v)", shut, ok)
 	}
 	if !showsText(c, &m.ops, "2", 13, font.Normal) || dump(&m.ops).sum == shown {
@@ -851,12 +883,24 @@ func TestCollapse(t *testing.T) {
 		t.Errorf("shown again, the button is at %v, was at %v", r, open)
 	}
 
-	// Without an indicator on the price pane there is no button, and nothing to hide.
+	// With the volume's row alone the button is there, and its tooltip says "indicator", as TradingView's.
 	c.SetStudies([]Study{rsiStudy(2000, 1)})
+	m.frame()
+	only := onto(t, m, ActCollapse, "")
+	if tip := c.LegendTip(); only.Min.Y != f.px(4+2*24+3) || tip != "Hide indicator legend" {
+		t.Errorf("with the volume alone the button is at %v, its tooltip %q", only, tip)
+	}
 	c.LegendCollapsed = true
 	m.frame()
-	if _, ok := hitOf(c, ActCollapse, ""); ok || !showsText(c, &m.ops, "Vol", 12, font.Normal) {
-		t.Error("without an indicator on the price pane there is a button, or the volume's row is hidden")
+	onto(t, m, ActCollapse, "")
+	if tip := c.LegendTip(); tip != "Show indicator legend" || showsText(c, &m.ops, "Vol", 13, font.Normal) {
+		t.Errorf("collapsed with the volume alone: tooltip %q", tip)
+	}
+	// Without a row on the price pane there is no button, and nothing is hidden.
+	c.ShowVolume = false
+	m.frame()
+	if _, ok := hitOf(c, ActCollapse, ""); ok {
+		t.Error("without a row on the price pane there is a button")
 	}
 }
 
@@ -1001,5 +1045,135 @@ func BenchmarkLegend(b *testing.B) {
 				c.legend(gtx, f)
 			}
 		})
+	}
+}
+
+// When a row goes and the next one moves up under a pointer that doesn't move, that row is the one under
+// the pointer in the next frame, with its buttons, and a click there is for it.
+func TestRowsMoveUnderAStillPointer(t *testing.T) {
+	// The second row has the first one's title and two values, so that away from the pointer it reaches
+	// to where the first one's Remove is.
+	second := emaStudy(2000)
+	second.ID = "e2"
+	second.Series = append(second.Series, second.Series[0])
+	c, m := legendMouse(emaStudy(2000), second)
+	onto(t, m, actRow, "e1")
+	r := onto(t, m, ActRemove, "e1")
+	c.SetStudies([]Study{second}) // as the app does after Remove, with no event from the pointer
+	m.frame()
+	if act, at, ok := c.LegendHover(); !ok || act != ActRemove || c.leg.hover.study != "e2" || at != r {
+		t.Fatalf("after the row above went, the pointer is on act %d of %q at %v (%v), want Remove of e2 at %v", act, c.leg.hover.study, at, ok, r)
+	}
+	if _, due := m.r.WakeupTime(); due {
+		t.Error("the legend asks for another frame")
+	}
+	m.click(middle(r))
+	if ev := c.LegendEvents(); !slices.Equal(ev, []LegendEvent{{ActRemove, "e2"}}) {
+		t.Errorf("a click there reports %v", ev)
+	}
+	// With no row left there, nothing is under the pointer.
+	c.SetStudies(nil)
+	m.frame()
+	if c.leg.hover.ok {
+		t.Errorf("with the rows gone the pointer is on %+v", c.leg.hover)
+	}
+}
+
+// The volume's row has an indicator's buttons, which report LegendVolume.
+func TestVolumeRowHasButtons(t *testing.T) {
+	c, m := legendMouse()
+	for _, act := range []LegendAct{ActHide, ActSettings, ActRemove} {
+		onto(t, m, actRow, LegendVolume)
+		r := onto(t, m, act, LegendVolume)
+		m.click(middle(r))
+		if ev := c.LegendEvents(); !slices.Equal(ev, []LegendEvent{{act, LegendVolume}}) {
+			t.Errorf("button %d of the volume's row reports %v", act, ev)
+		}
+	}
+	onto(t, m, ActHide, LegendVolume)
+	if tip := c.LegendTip(); tip != "Hide" {
+		t.Errorf("the tooltip is %q", tip)
+	}
+	c.ShowVolume = false
+	m.frame()
+	if _, ok := hitOf(c, actRow, LegendVolume); ok || len(c.leg.hits) != 1 {
+		t.Errorf("with the volume off the legend takes the pointer at %+v", c.leg.hits)
+	}
+}
+
+// The prices are beside the title while they fit in the legend's width, and on a line of 18.5 dp under
+// it when they don't, as TradingView's are. The rows under them move down by that.
+func TestPricesWrapUnderTheTitle(t *testing.T) {
+	c := testChart()
+	var r input.Router
+	for _, tc := range []struct {
+		width int     // dp
+		row   float64 // where the volume's row starts, dp
+	}{{800, 4 + 24}, {300, 4 + 24 + 18.5}} {
+		for _, ratio := range []float32{1, 1.5, 2} {
+			layoutAt(c, &r, int(float32(tc.width)*ratio), int(500*ratio), ratio)
+			f := &c.last
+			if row, ok := hitOf(c, actRow, LegendVolume); !ok || row.Min.Y != f.px(tc.row) {
+				t.Errorf("%d dp wide at %g×: the volume's row is at %v (%v), want it %d down", tc.width, ratio, row, ok, f.px(tc.row))
+			}
+		}
+	}
+}
+
+// The title is in a box under the pointer, and takes a click on its text only, also on a chart that has
+// no bars to draw.
+func TestTitleTakesAClick(t *testing.T) {
+	c, m := legendMouse()
+	rest := dump(&m.ops).sum
+	title := onto(t, m, ActTitle, "")
+	if dump(&m.ops).sum == rest || c.last.hover >= 0 {
+		t.Error("the title looks the same under the pointer, or the crosshair is on")
+	}
+	m.hover(float32(title.Max.X+c.last.px(40)), float32(title.Min.Y+10))
+	if c.leg.hover.ok || c.last.hover < 0 {
+		t.Errorf("beside the title's text the pointer is on %+v, hovered bar %d", c.leg.hover, c.last.hover)
+	}
+
+	for _, d := range []*Data{
+		{Symbol: "TEST:X", Tf: "1h", Provider: "test"}, // no bars
+		{Symbol: "TEST:X", Tf: "1h", Provider: "test", Bars: []series.Candle{{Time: 1700000000, Open: nan, High: nan, Low: nan, Close: nan}}}, // no prices
+	} {
+		c.SetSeries(d)
+		m.frame()
+		if c.Status() == Ready {
+			t.Fatalf("a chart of %d bars is ready", len(d.Bars))
+		}
+		title, ok := hitOf(c, ActTitle, "")
+		if !ok || len(c.leg.hits) != 1 {
+			t.Fatalf("status %v: the legend's targets are %+v", c.Status(), c.leg.hits)
+		}
+		m.click(middle(title))
+		if ev := c.LegendEvents(); !slices.Equal(ev, []LegendEvent{{Act: ActTitle}}) {
+			t.Errorf("status %v: a click on the title reports %v", c.Status(), ev)
+		}
+	}
+}
+
+// While a button is held, the pointer stays on it for the legend wherever it is dragged, and letting go
+// elsewhere reports nothing.
+func TestAHeldButtonKeepsThePointer(t *testing.T) {
+	c, m := legendMouse(emaStudy(2000))
+	onto(t, m, actRow, "e1")
+	settings := onto(t, m, ActSettings, "e1")
+	remove, _ := hitOf(c, ActRemove, "e1")
+	m.press(middle(settings))
+	for _, to := range [][2]float32{{float32(remove.Min.X + 5), float32(remove.Min.Y + 5)}, {700, 500}} {
+		m.drag(to[0], to[1])
+		if act, _, ok := c.LegendHover(); !ok || act != ActSettings || c.leg.press.act != ActSettings {
+			t.Errorf("dragged to %v, the pointer is on act %d (%v)", to, act, ok)
+		}
+	}
+	m.drag(float32(remove.Min.X+5), float32(remove.Min.Y+5))
+	m.release(float32(remove.Min.X+5), float32(remove.Min.Y+5))
+	if ev := c.LegendEvents(); len(ev) != 0 {
+		t.Errorf("let go on another button, it reports %v", ev)
+	}
+	if act, _, ok := c.LegendHover(); !ok || act != ActRemove {
+		t.Errorf("after letting go on Remove the pointer is on act %d (%v)", act, ok)
 	}
 }

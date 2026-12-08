@@ -76,7 +76,8 @@ type Chart struct {
 	// the price pane there is no button to show them again, and nothing is hidden.
 	LegendCollapsed bool
 
-	leg legendState // see legend.go and legend_input.go
+	leg    legendState               // see legend.go, legend_rows.go and legend_input.go
+	spaces map[spaceKey]text.GlyphID // see valueText
 
 	status       Status    // see Status
 	loadingSince time.Time // the frame's time when loading dots were first drawn, zero while there are none

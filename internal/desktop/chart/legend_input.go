@@ -17,7 +17,8 @@ type LegendAct uint8
 const (
 	// ActTitle is a click on the symbol in the legend's first row.
 	ActTitle LegendAct = iota
-	// ActHide is an indicator's first button: Hide, or Show for a hidden one.
+	// ActHide is the first button of an indicator's row, or of the volume's: Hide, or Show for a hidden
+	// indicator.
 	ActHide
 	ActSettings
 	ActRemove
@@ -32,7 +33,7 @@ const (
 // indicator, opens its settings, or sets LegendCollapsed.
 type LegendEvent struct {
 	Act   LegendAct
-	Study string // the study's ID; "" for ActTitle and ActCollapse
+	Study string // the study's ID, or LegendVolume; "" for ActTitle and ActCollapse
 }
 
 // legendTarget is a part of the legend that takes the pointer: the title, an indicator's row or one of
@@ -66,6 +67,7 @@ type legendState struct {
 	key    legendKey
 	notes  []string
 	ok     bool
+	folded int // how many rows the collapse button hides, as it was last drawn
 	builds int // how often it was made, for tests
 }
 
@@ -76,10 +78,16 @@ func (l *legendState) hit(t legendTarget, r image.Rectangle) {
 	}
 }
 
-// drop forgets the legend's recording and targets, for a frame that draws another legend.
-func (l *legendState) drop() {
-	l.hits, l.ok = l.hits[:0], false
-	l.inside, l.hover, l.press = false, legendTarget{}, legendTarget{}
+// retarget sets hover to what the pointer is on in the legend as it was last drawn, and says whether that
+// is something else than before.
+func (l *legendState) retarget() bool {
+	t := legendTarget{}
+	if h, ok := l.at(l.pos); ok && l.inside {
+		t = h.legendTarget
+	}
+	changed := t != l.hover
+	l.hover = t
+	return changed
 }
 
 // at is the target at p: the last one drawn there, which is a button rather than the row it is on.
@@ -136,10 +144,15 @@ func (c *Chart) LegendTip() string {
 	case ActRemove:
 		return "Remove"
 	case ActCollapse:
+		// TradingView's says "indicator" for one row and "indicators" for more.
+		tip := "Hide indicator"
 		if c.LegendCollapsed {
-			return "Show indicators legend"
+			tip = "Show indicator"
 		}
-		return "Hide indicators legend"
+		if c.leg.folded > 1 {
+			tip += "s"
+		}
+		return tip + " legend"
 	}
 	return ""
 }
@@ -177,7 +190,15 @@ func (c *Chart) handleLegend(gtx layout.Context) {
 		}
 		switch e.Kind {
 		case pointer.Leave:
-			l.inside = false
+			// While a button is held the pointer stays on it for the legend, as it does for the plot
+			// that is dragged.
+			if !l.press.ok {
+				l.inside = false
+			}
+		case pointer.Drag:
+			if !l.press.ok {
+				l.pos, l.inside = e.Position, true
+			}
 		case pointer.Cancel:
 			l.inside, l.press = false, legendTarget{}
 		case pointer.Press:
@@ -186,11 +207,11 @@ func (c *Chart) handleLegend(gtx layout.Context) {
 				l.press = h.legendTarget
 			}
 		case pointer.Release:
-			l.pos = e.Position
-			if h, ok := l.at(e.Position); ok && l.press.ok && h.legendTarget == l.press && l.press.act != actRow {
+			h, ok := l.at(e.Position)
+			if ok && l.press.ok && h.legendTarget == l.press && l.press.act != actRow {
 				l.events = append(l.events, LegendEvent{Act: l.press.act, Study: l.press.study})
 			}
-			l.press = legendTarget{}
+			l.pos, l.inside, l.press = e.Position, ok, legendTarget{}
 		case pointer.Scroll:
 			l.pos, l.inside = e.Position, true
 			c.scroll(e, float64(gtx.Metric.PxPerDp))
@@ -198,8 +219,5 @@ func (c *Chart) handleLegend(gtx layout.Context) {
 			l.pos, l.inside = e.Position, true
 		}
 	}
-	l.hover = legendTarget{}
-	if h, ok := l.at(l.pos); ok && l.inside {
-		l.hover = h.legendTarget
-	}
+	l.retarget()
 }
