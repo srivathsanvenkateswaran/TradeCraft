@@ -22,6 +22,7 @@
     }
     preventDefault() { if (this.cancelable) this.defaultPrevented = true; }
     stopPropagation() { this.stopped = true; }
+    stopImmediatePropagation() { this.stopped = this.ended = true; }
     getModifierState(m) { return !!{ Alt: this.altKey, Control: this.ctrlKey, Shift: this.shiftKey, Meta: this.metaKey }[m]; }
   }
 
@@ -44,6 +45,7 @@
       for (let n = this; n; n = n.parent) path.push(n);
       const call = (n, at) => {
         for (const l of [...n.listeners]) {
+          if (e.ended) return;
           if (l.type === e.type && (at === "target" || l.capture === (at === "capture"))) l.fn.call(n, e);
         }
       };
@@ -91,8 +93,24 @@
   define("InputEvent", FakeEvent);
   define("KeyboardEvent", FakeEvent);
   define("devicePixelRatio", 1);
-  define("history", { pushState() {} });
-  define("location", { href: "http://localhost/app" });
+  // The tab's history: a page before, and the page, opened with an address. A Back within the page is told with
+  // popstate, and one that goes on to the page before leaves this one.
+  class History {
+    entries = ["http://before/", "/app?symbol=US%3AKO&interval=240"];
+    at = 1;
+    pushState(_, __, url) { this.entries = [...this.entries.slice(0, ++this.at), url]; }
+    replaceState(_, __, url) { this.entries[this.at] = url; }
+    back() {
+      if (this.at > 0 && --this.at > 0) win.dispatchEvent(new FakeEvent("popstate"));
+    }
+  }
+  define("history", new History());
+  define("location", {
+    assigned: [],
+    get href() { return g.history.entries[g.history.at]; },
+    get search() { return this.href.replace(/^[^?]*/, ""); },
+    assign(url) { this.assigned.push(url); },
+  });
   define("requestAnimationFrame", (fn) => setTimeout(() => { if (open) fn(0); }, 4));
 
   const send = (target, type, fields) => {

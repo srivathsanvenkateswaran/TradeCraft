@@ -1,0 +1,364 @@
+package shell
+
+import (
+	"encoding/json"
+	"image"
+	"math"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"tradecraft/internal/desktop/live"
+	"tradecraft/internal/state"
+)
+
+// told is the calls of a shell's OnChart, each as "symbol tf title".
+type told struct {
+	mu    sync.Mutex
+	calls []string
+}
+
+func (o *told) on(symbol, tf, title string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.calls = append(o.calls, symbol+" "+tf+" "+title)
+}
+
+// take is the calls since the last take.
+func (o *told) take() []string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	c := o.calls
+	o.calls = nil
+	return c
+}
+
+// initialShell is a shell on stateJSON whose page's address asked for sym and tf.
+func initialShell(t *testing.T, stateJSON, sym, tf string) (ts *testShell, changes *atomic.Int32) {
+	t.Helper()
+	changes = new(atomic.Int32)
+	ts = openTestShellWith(t, stateJSON, &memPrefs{}, image.Pt(1280, 800), 1, func(_ *fakeData, cfg *Config) {
+		cfg.Initial.Symbol, cfg.Initial.TF = sym, tf
+		cfg.State.Subscribe(func(state.Change) { changes.Add(1) })
+	})
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	return ts, changes
+}
+
+const twoPanes = `{"active":1,"panes":[{"symbol":"US:KO","tf":"1W"},` +
+	`{"symbol":"BINANCE:BTCUSDT","tf":"1D","type":"line","compare":["US:AAPL","US:KO"]}]}`
+
+func TestInitialOpensTheAddressesChart(t *testing.T) {
+	ts, changes := initialShell(t, twoPanes, "US:AAPL", "240")
+	if got := ts.data.calls(); !slices.Equal(got, []candleCall{{"US:AAPL", "4h", 3000}}) {
+		t.Errorf("loaded %v", got)
+	}
+	// The pane on screen has it, as if the symbol had been chosen, and nothing else is different.
+	if got := written(t, ts)["panes"]; !isJSON(t, got, `[{"symbol":"US:KO","tf":"1W"},{"symbol":"US:AAPL","tf":"4h","type":"line","compare":["US:KO"]}]`) {
+		t.Errorf("saved %v", got)
+	}
+	if n := changes.Load(); n != 1 {
+		t.Errorf("the state changed %d times", n)
+	}
+}
+
+// What the address leaves out stays as it is saved, and a symbol is taken as a typed one is.
+func TestInitialWithOneOfTheTwo(t *testing.T) {
+	for _, c := range []struct {
+		sym, tf string
+		want    candleCall
+	}{
+		{" aapl ", "", candleCall{"AAPL", "1D", 3000}},
+		{"", "W", candleCall{"BINANCE:BTCUSDT", "1W", 3000}},
+		{"BINANCE:BTCUSDT", "5", candleCall{"BINANCE:BTCUSDT", "5m", 3000}},
+	} {
+		ts, _ := initialShell(t, twoPanes, c.sym, c.tf)
+		if got := ts.data.calls(); !slices.Equal(got, []candleCall{c.want}) {
+			t.Errorf("%q %q: loaded %v", c.sym, c.tf, got)
+		}
+	}
+}
+
+func TestInitialThatEqualsTheStateWritesNothing(t *testing.T) {
+	for _, c := range []struct{ state, sym, tf string }{
+		{twoPanes, "BINANCE:BTCUSDT", "1D"},
+		{twoPanes, "binance:btcusdt", "D"},
+		{twoPanes, "", ""},
+		{"", "BINANCE:BTCUSDT", "1D"}, // the default chart of a state without any
+		{"", "", ""},
+	} {
+		_, changes := initialShell(t, c.state, c.sym, c.tf)
+		if n := changes.Load(); n != 0 {
+			t.Errorf("%q %q: the state changed %d times", c.sym, c.tf, n)
+		}
+	}
+}
+
+func TestABadInitialIntervalIsIgnored(t *testing.T) {
+	ts, changes := initialShell(t, twoPanes, "", "zz")
+	if _, ok := ts.w.Find("The page's address has an interval that isn't one: zz"); !ok {
+		t.Errorf("no toast: %v", ts.w.Texts())
+	}
+	if got := ts.data.calls(); changes.Load() != 0 || !slices.Equal(got, []candleCall{{"BINANCE:BTCUSDT", "1D", 3000}}) {
+		t.Errorf("%d changes, loaded %v", changes.Load(), got)
+	}
+	// The symbol beside it counts, and a long one is cut.
+	ts, _ = initialShell(t, twoPanes, "US:AAPL", strings.Repeat("z", 150))
+	if _, ok := ts.w.Find("The page's address has an interval that isn't one: " + strings.Repeat("z", 20) + "…"); !ok {
+		t.Errorf("no toast: %v", ts.w.Texts())
+	}
+	if got := ts.data.calls(); !slices.Equal(got, []candleCall{{"US:AAPL", "1D", 3000}}) {
+		t.Errorf("loaded %v", got)
+	}
+}
+
+// pageShell is a shell with an OnChart and one live chart of BINANCE:BTCUSDT on 1h, and the chart's feed. Its
+// clock is the window's. visible is its Config.Visible.
+func pageShell(t *testing.T) (ts *testShell, feed *fakeFeed, o *told, visible *atomic.Bool) {
+	t.Helper()
+	quiet(t)
+	o, visible = &told{}, new(atomic.Bool)
+	visible.Store(true)
+	ts = openTestShellWith(t, `{"panes":[{"symbol":"`+liveSymbol+`","tf":"1h"}]}`, &memPrefs{}, image.Pt(1280, 800), 1, func(_ *fakeData, cfg *Config) {
+		cfg.Web, cfg.OnChart, cfg.Visible = true, o.on, visible.Load
+		cfg.quoteTicker = newFakeTicker().make
+		cfg.Now = func() time.Time {
+			if ts == nil || ts.w == nil {
+				return testStart
+			}
+			return ts.w.Now()
+		}
+	})
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	feeds := ts.data.liveFeeds()
+	return ts, feeds[len(feeds)-1], o, visible
+}
+
+// hold has the data answer no load of the interval tf until the test closes the channel.
+func hold(ts *testShell, tf string) chan struct{} {
+	gate := make(chan struct{})
+	ts.data.mu.Lock()
+	defer ts.data.mu.Unlock()
+	ts.data.gates = map[string]chan struct{}{tf: gate}
+	return gate
+}
+
+func TestOnChartFollowsTheChart(t *testing.T) {
+	ts, feed, o, _ := pageShell(t)
+	bar := lastBar(ts)
+	// New tells of the symbol, and the first price doesn't wait.
+	if got := o.take(); !slices.Equal(got, []string{"BINANCE:BTCUSDT 1h BTCUSDT", "BINANCE:BTCUSDT 1h " + titleOf(liveSymbol, bar.Close, math.NaN())}) {
+		t.Errorf("New and the load told %q", got)
+	}
+	ts.w.Advance(titleEvery)
+	ts.w.Frame()
+	if got := o.take(); len(got) != 0 {
+		t.Errorf("nothing changed, and it told %q", got)
+	}
+	// The first of ten prices within a second is told at once, and the last when the second is over.
+	for i := range 10 {
+		feed.tick(moved(bar, bar.Close+float64(i+1)))
+		ts.w.Frame()
+		ts.w.Advance(50 * time.Millisecond)
+	}
+	if got := o.take(); !slices.Equal(got, []string{"BINANCE:BTCUSDT 1h " + titleOf(liveSymbol, bar.Close+1, math.NaN())}) {
+		t.Errorf("ten prices told %q", got)
+	}
+	ts.w.Advance(titleEvery)
+	if got := o.take(); !slices.Equal(got, []string{"BINANCE:BTCUSDT 1h " + titleOf(liveSymbol, bar.Close+10, math.NaN())}) {
+		t.Errorf("the end of the second told %q", got)
+	}
+	// Another symbol is told once, right away and without the old one's price, however little time has
+	// passed; its own price comes with its bars.
+	gate := hold(ts, "1h")
+	ts.setSymbol("US:KO")
+	ts.w.Frame()
+	if got := o.take(); !slices.Equal(got, []string{"US:KO 1h KO"}) {
+		t.Errorf("another symbol told %q", got)
+	}
+	close(gate)
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	if got := o.take(); len(got) != 1 || !strings.HasPrefix(got[0], "US:KO 1h KO ") {
+		t.Errorf("its bars told %q", got)
+	}
+	// Another interval keeps the price.
+	ts.setTf("4h")
+	ts.w.Frame()
+	if got := o.take(); len(got) != 1 || !strings.HasPrefix(got[0], "US:KO 4h KO 1") {
+		t.Errorf("another interval told %q", got)
+	}
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	// A change made elsewhere is told as well.
+	defer close(hold(ts, "1D"))
+	if err := ts.store.Patch("http", map[string]json.RawMessage{"panes": json.RawMessage(`[{"symbol":"US:AAPL","tf":"1D"}]`)}); err != nil {
+		t.Fatal(err)
+	}
+	ts.w.Frame()
+	if got := o.take(); !slices.Equal(got, []string{"US:AAPL 1D AAPL"}) {
+		t.Errorf("a change from elsewhere told %q", got)
+	}
+}
+
+// A symbol that the data resolves to another id is told as that, and one without bars has no price.
+func TestOnChartWithASymbolThatResolvesOrDoesnt(t *testing.T) {
+	ts, _, o, _ := pageShell(t)
+	o.take()
+	ts.data.mu.Lock()
+	ts.data.symbolAs = "US:AAPL"
+	ts.data.mu.Unlock()
+	ts.setSymbol("AAPL")
+	ts.w.Frame()
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	ts.w.Advance(2 * titleEvery)
+	if got := o.take(); len(got) == 0 || !strings.HasPrefix(got[len(got)-1], "US:AAPL 1h AAPL 1") {
+		t.Errorf("a symbol that resolves told %q", got)
+	}
+	ts.data.mu.Lock()
+	ts.data.symbolAs, ts.data.err = "", os.ErrNotExist
+	ts.data.mu.Unlock()
+	ts.setSymbol("NOPE:XYZ")
+	ts.w.Frame()
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	ts.w.Advance(2 * titleEvery)
+	if got := o.take(); !slices.Equal(got, []string{"NOPE:XYZ 1h XYZ"}) {
+		t.Errorf("a symbol that doesn't resolve told %q", got)
+	}
+}
+
+// The window draws no frames while it can't be seen, and the title follows the price all the same.
+func TestTheTitleGoesOnInAHiddenPage(t *testing.T) {
+	ts, feed, o, visible := pageShell(t)
+	bar := lastBar(ts)
+	ts.setQuotes(map[string]Quote{liveSymbol: {Price: bar.Close, ChangePct: 0}})
+	ts.w.Advance(2 * titleEvery)
+	ts.w.Frame()
+	o.take()
+	frames := ts.w.Frames()
+	feed.tick(moved(bar, bar.Close*1.01))
+	if got := o.take(); len(got) != 0 {
+		t.Errorf("a price without a frame in a page that is shown told %q", got)
+	}
+	visible.Store(false)
+	feed.tick(moved(bar, bar.Close*1.02))
+	if got := o.take(); len(got) != 1 || !strings.HasSuffix(got[0], " ▲ +2% TradeCraft") {
+		t.Errorf("a price in a hidden page told %q", got)
+	}
+	feed.tick(moved(bar, bar.Close*1.03)) // within the second
+	feed.out(live.Update{State: live.Polling})
+	feed.tick(moved(bar, math.NaN()))
+	if got := o.take(); len(got) != 0 || ts.w.Frames() != frames {
+		t.Errorf("told %q, and %d frames", got, ts.w.Frames()-frames)
+	}
+	ts.setSymbol("US:KO") // which stops the feed
+	ts.w.Frame()
+	o.take()
+	feed.tick(moved(bar, bar.Close*2))
+	if got := o.take(); len(got) != 0 {
+		t.Errorf("the feed of the chart before told %q", got)
+	}
+}
+
+// The day's change in the title is the quote's of the chart's symbol, which is asked for also when it is in
+// no list and when the panel is closed. Without an OnChart it isn't.
+func TestTheTitlesQuote(t *testing.T) {
+	for _, page := range []bool{true, false} {
+		o, ft := &told{}, newFakeTicker()
+		ts := openTestShellWith(t, `{"panes":[{"symbol":"US:XOM","tf":"1h"}],"watchlists":{"Main":["US:KO"]}}`, &memPrefs{}, image.Pt(1280, 800), 1, func(f *fakeData, cfg *Config) {
+			cfg.quoteTicker = ft.make
+			f.quoted = make(chan []string, 64)
+			f.quotes = func(syms []string) (map[string]Quote, error) {
+				return map[string]Quote{"US:XOM": {Price: f.bars[len(f.bars)-1].Close, ChangePct: -1.5}, "US:KO": {Price: 1}}, nil
+			}
+			if page {
+				cfg.OnChart = o.on
+			}
+		})
+		waitForLoad(t, ts.Shell, ts.w, ts.data)
+		want := []string{"US:KO"}
+		if page {
+			want = []string{"US:KO", "US:XOM"}
+		}
+		if got := ts.asked(t); !slices.Equal(got, want) {
+			t.Errorf("page %v, the panel open: asked for %v", page, got)
+		}
+		press(t, ts.w, "Watchlist") // closes the panel
+		if !page {
+			ts.w.Frame()
+			if ts.watchlist.feed.running {
+				t.Error("the quotes go on without a panel or a title")
+			}
+			continue
+		}
+		if got := ts.asked(t); !slices.Equal(got, []string{"US:XOM"}) {
+			t.Errorf("the panel closed: asked for %v", got)
+		}
+		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+			ts.w.Advance(titleEvery)
+			ts.w.Frame()
+			if got := o.take(); len(got) > 0 && strings.HasSuffix(got[len(got)-1], " ▼ −1.5% TradeCraft") {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("the title never had the day's change")
+			}
+		}
+	}
+}
+
+func TestTitleOf(t *testing.T) {
+	none := math.NaN()
+	for _, c := range []struct {
+		symbol       string
+		last, before float64
+		want         string
+	}{
+		{"BINANCE:BTCUSDT", 47447.47, 47428.5, "BTCUSDT 47,447.47 ▲ +0.04% TradeCraft"},
+		{"BINANCE:ETHUSDT", 1433.74, 1442.97, "ETHUSDT 1,433.74 ▼ −0.64% TradeCraft"},
+		{"BINANCE:BTCUSDT", 100.4, 100, "BTCUSDT 100.40 ▲ +0.4% TradeCraft"}, // no 0 at the end of a change
+		{"BINANCE:BTCUSDT", 103, 100, "BTCUSDT 103.00 ▲ +3% TradeCraft"},
+		{"US:KO", 97.05, 97.05, "KO 97.05 0% TradeCraft"},
+		{"US:KO", 97.0501, 97.05, "KO 97.0501 0% TradeCraft"}, // rounds to nothing: no arrow
+		{"US:KO", 97.0499, 97.05, "KO 97.0499 0% TradeCraft"},
+		{"US:KO", 97.05, none, "KO 97.05 TradeCraft"},
+		{"US:KO", 97.05, 0, "KO 97.05 TradeCraft"},
+		{"US:KO", none, 96, "KO"},
+		{"US:KO", none, none, "KO"},
+		{"SPREAD:BINANCE:BTCUSDT / BINANCE:ETHUSDT", 33.1, none, "BTCUSDT/ETHUSDT 33.10 TradeCraft"},
+		{"SPREAD:US:A - US:B", -3.5, none, "A-B −3.50 TradeCraft"},
+	} {
+		if got := titleOf(c.symbol, c.last, c.before); got != c.want {
+			t.Errorf("%s %v %v: %q, want %q", c.symbol, c.last, c.before, got, c.want)
+		}
+	}
+}
+
+func TestClassicVersionEntry(t *testing.T) {
+	for _, web := range []bool{true, false} {
+		var opened []string
+		ts := openTestShellWith(t, "", &memPrefs{}, image.Pt(1280, 800), 1, func(_ *fakeData, cfg *Config) {
+			cfg.Web, cfg.OpenURL = web, func(u string) { opened = append(opened, u) }
+		})
+		waitForLoad(t, ts.Shell, ts.w, ts.data)
+		press(t, ts.w, "Main menu")
+		if _, ok := ts.w.FindButton("Classic version"); ok != web {
+			t.Errorf("web %v: the entry is there: %v", web, ok)
+		}
+		if web {
+			press(t, ts.w, "Classic version")
+			if !slices.Equal(opened, []string{"/"}) {
+				t.Errorf("it opened %v", opened)
+			}
+			press(t, ts.w, "Main menu")
+		}
+		// The theme's row does what it did, wherever it is.
+		was := ts.shown.Theme
+		press(t, ts.w, "Dark theme")
+		if ts.shown.Theme == was {
+			t.Errorf("web %v: the theme's row did nothing", web)
+		}
+	}
+}

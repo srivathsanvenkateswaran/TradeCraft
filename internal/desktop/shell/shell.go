@@ -21,7 +21,8 @@
 // five types holds live bars, one when bars found missing may be loaded again, and one when a changed
 // price in the watchlist is to be coloured. The bottom bar's clock asks for one at the next whole
 // second while the chart is live, and at the next whole minute otherwise. A probe for a symbol's first
-// bar (history.go) asks for one when it has its answer, once for a symbol.
+// bar (history.go) asks for one when it has its answer, once for a symbol. A page's title asks for one when
+// a new price has waited for its second to end (onchart.go).
 package shell
 
 import (
@@ -52,16 +53,25 @@ type Config struct {
 	Data    Data
 	Prefs   PrefsStore       // nil keeps nothing
 	GOOS    string           // whose key names are printed: runtime.GOOS on the desktop, the visitor's system in a browser; runtime.GOOS when ""
-	Web     bool             // in a browser page (stage 1c reads it)
+	Web     bool             // in a browser page: the main menu has the classic version
 	Now     func() time.Time // time.Now when nil
 	Wake    func()           // the window's Invalidate, safe to call from any goroutine
-	OpenURL func(url string) // the system's browser, or a new tab; nil does nothing
+	OpenURL func(url string) // the system's browser, or a new tab; a path is the server's own page, in the same tab; nil does nothing
 	// DataDir is the folder that everything is saved in, which the Settings dialog names: the desktop's data
 	// folder, or the server's for a page. Empty leaves the line out.
 	DataDir string
 	// Visible is whether the window can be seen: not minimised and not covered. The watchlist asks for no
 	// quotes while it can't. It is called on a goroutine of the shell's; nil is always.
 	Visible func() bool
+	// Initial is the chart that a page's address asks for, "" for what it leaves out: New puts it in the
+	// state, as if it had been chosen, when the state has another. The interval may be spelled in any way
+	// that the change-interval box takes, tradingview.com's "240" and "D" among them.
+	Initial struct{ Symbol, TF string }
+	// OnChart is told the symbol and the interval of the chart on screen and a title for the page, by New and
+	// then in a frame whenever one of them has changed, for a new price at most once a second. While
+	// Visible is false the live feed's goroutine calls it with new prices. Calls never overlap, and it must
+	// not call the shell.
+	OnChart func(symbol, tf, title string)
 
 	quoteTicker newTicker // the watchlist's refresh of its quotes; time.NewTicker's when nil. Tests give a fake
 	noHistory   bool      // nothing is learned of a symbol's history (history.go): tests whose bars say nothing true of it
@@ -102,6 +112,7 @@ type Shell struct {
 	msgButton kit.Button
 
 	live liveChart // live.go
+	told toldChart // onchart.go
 
 	prefs   *prefsKeeper
 	regions regions // of the last Layout
@@ -194,7 +205,11 @@ func New(cfg Config) *Shell {
 	s.initStudies()
 	s.initChartSettings()
 	s.initGoTo()
-	s.sync() // the theme, and the first load
+	s.openInitial()
+	if !s.synced {
+		s.sync() // the theme, and the first load
+	}
+	s.tellChart(cfg.Now())
 	return s
 }
 
@@ -235,6 +250,9 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	s.layoutDragCursor(gtx)
 	// What the frame changed (the legend's buttons, the state) starts its run now, not a frame later.
 	s.runStudies(gtx)
+	if due := s.tellChart(gtx.Now); !due.IsZero() {
+		gtx.Execute(op.InvalidateCmd{At: due})
+	}
 	return layout.Dimensions{Size: size}
 }
 

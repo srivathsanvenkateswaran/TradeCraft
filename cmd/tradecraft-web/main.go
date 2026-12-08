@@ -6,8 +6,8 @@
 //
 // Its data is the server's HTTP API (internal/webclient), its state the server's, of which it keeps a
 // copy (internal/state/remote), and its preferences are in the browser's localStorage. The files here are
-// what touches the browser: fetch.go, events.go, socket.go, prefs.go, page.go, keys.go, clipboard.go and
-// gesture.go.
+// what touches the browser: fetch.go, events.go, socket.go, prefs.go, page.go, address.go, keys.go,
+// clipboard.go and gesture.go.
 //
 // A page runs on one thread. A callback of the browser's returns to it only when no goroutine can run,
 // and nothing the browser does for the page (an answer to a fetch, a timer, a message) happens before
@@ -19,6 +19,7 @@ import (
 	"crypto/rand"
 	"fmt"
 	"strings"
+	"sync"
 	"syscall/js"
 	"time"
 
@@ -51,12 +52,15 @@ func run() {
 	present := webclient.NewPresence(nil, nil)
 	client := &webclient.Client{Fetch: fetcher{id: id}, Dial: dial, Now: present.Now}
 	w := new(app.Window)
-	w.Option(app.Title("TradeCraft"))
+	bar := &addressBar{window: js.Global()}
 	nav := js.Global().Get("navigator")
 	goos := webclient.PlatformOf(text(nav.Get("platform")), text(nav.Get("userAgent")))
 	// The program's own system is "js": text fields take the visitor's editing keys, ⌘Z on a Mac.
 	kit.SetPlatform(goos)
-	sh, st := open(client, goos, w.Invalidate)
+	sh, st := open(client, goos, bar.query(), bar.show, w.Invalidate)
+	// Gio sets the title when its window opens: it is to set the one there is.
+	w.Option(app.Title(js.Global().Get("document").Get("title").String()))
+	started := sync.OnceFunc(bar.keepHistory())
 
 	keepTheme(st)
 	watchPresence(present, st)
@@ -74,7 +78,9 @@ func run() {
 	ready := false
 	var ops op.Ops
 	for {
-		switch e := w.Event().(type) {
+		ev := w.Event()
+		started()
+		switch e := ev.(type) {
 		case app.DestroyEvent:
 			sh.Close()
 			return
@@ -118,9 +124,10 @@ func watchInput(window, canvas js.Value, sh inputUser) {
 }
 
 // open asks the server for the state, which it waits for, and makes the shell on it. goos is the
-// visitor's system and wake the window's Invalidate. When the state didn't load, the shell shows the
-// defaults and says so, and the store saves nothing.
-func open(client *webclient.Client, goos string, wake func()) (*shell.Shell, *remote.Store) {
+// visitor's system, query what the page's address asks for, onChart what is told of the chart on screen, and
+// wake the window's Invalidate. When the state didn't load, the shell shows the defaults, or the address's
+// chart, and says so, and the store saves nothing.
+func open(client *webclient.Client, goos, query string, onChart func(symbol, tf, title string), wake func()) (*shell.Shell, *remote.Store) {
 	// The shell is made after the store, and a save can't fail before there is a shell to change the
 	// state. A message that came early all the same is kept for it.
 	var sh *shell.Shell
@@ -136,11 +143,13 @@ func open(client *webclient.Client, goos string, wake func()) (*shell.Shell, *re
 		Transport: client,
 		OnError:   func(err error) { say(saveErrText(err)) },
 	})
-	sh = shell.New(shell.Config{
+	cfg := shell.Config{
 		State: st, Data: client, Prefs: localPrefs{}, GOOS: goos,
-		Web: true, Now: time.Now, Wake: wake, OpenURL: openTab, DataDir: st.DataDir(),
-		Visible: pageVisible,
-	})
+		Web: true, Now: time.Now, Wake: wake, OpenURL: openURL, DataDir: st.DataDir(),
+		Visible: pageVisible, OnChart: onChart,
+	}
+	cfg.Initial.Symbol, cfg.Initial.TF = webclient.ParseAddress(query)
+	sh = shell.New(cfg)
 	if err := st.LoadErr(); err != nil {
 		sh.Toast(fmt.Sprintf(loadErrText, err), kit.Failure, loadErrToast)
 	}

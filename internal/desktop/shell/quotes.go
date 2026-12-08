@@ -396,17 +396,21 @@ func (s *Shell) applyQuotes(now time.Time, quotes map[string]*wlQuote) {
 	wl.quotes, wl.stale = quotes, true
 }
 
-// watchQuotes takes what the goroutine handed over, and stops it while the panel is closed. It runs
-// before the panel's events; layoutWatchlist has the goroutine fetch for the rows it shows.
+// watchQuotes takes what the goroutine handed over, and stops it while the panel is closed, unless a page's
+// title needs the quote of the chart's symbol: then it goes on for that one. It runs before the panel's
+// events; layoutWatchlist has the goroutine fetch for the rows it shows.
 func (s *Shell) watchQuotes(now time.Time, open bool) {
 	wl := &s.watchlist
 	wl.now = now
-	if !open {
+	if !open && s.cfg.OnChart == nil {
 		wl.feed.stop()
 		return
 	}
 	if q, ok := wl.feed.take(); ok {
 		s.applyQuotes(now, q)
+	}
+	if !open {
+		wl.feed.show(s.withChart(nil), s.withChart(wl.all), wl.quotes)
 	}
 }
 

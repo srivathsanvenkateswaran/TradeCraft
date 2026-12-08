@@ -90,6 +90,9 @@ func (s *Shell) startFeed(d *chart.Data) {
 		if wake {
 			s.cfg.Wake()
 		}
+		if n := len(u.Bars); n > 0 {
+			s.tellHidden(d.Symbol, u.Bars[n-1].Close)
+		}
 	}
 	if f := s.cfg.Data.Live(d.Symbol, d.Provider, d.Tf, out); f != nil {
 		l.feed = f

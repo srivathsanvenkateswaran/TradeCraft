@@ -245,14 +245,17 @@ func (s *Shell) change(fn func(st *state.State, p *state.Pane)) {
 // failed or brought no bars: then it is a retry.
 func (s *Shell) setSymbol(sym string) {
 	same := sym == s.shown.Symbol
-	s.change(func(_ *state.State, p *state.Pane) {
-		p.Symbol = &sym
-		if p.Compare != nil {
-			p.Compare = slices.DeleteFunc(p.Compare, func(c string) bool { return c == sym })
-		}
-	})
+	s.change(func(_ *state.State, p *state.Pane) { putSymbol(p, sym) })
 	if same {
 		s.retry()
+	}
+}
+
+// putSymbol makes sym the pane's symbol, and takes it out of its compare symbols.
+func putSymbol(p *state.Pane, sym string) {
+	p.Symbol = &sym
+	if p.Compare != nil {
+		p.Compare = slices.DeleteFunc(p.Compare, func(c string) bool { return c == sym })
 	}
 }
 

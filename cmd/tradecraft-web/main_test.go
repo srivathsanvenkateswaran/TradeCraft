@@ -41,7 +41,7 @@ func (f fakeServer) Do(_ context.Context, r webclient.Request) (int, []byte, err
 func openPage(t *testing.T, srv fakeServer) (*shell.Shell, *kittest.Window) {
 	t.Helper()
 	woke := make(chan struct{}, 1)
-	sh, _ := open(&webclient.Client{Fetch: srv}, "darwin", func() {
+	sh, _ := open(&webclient.Client{Fetch: srv}, "darwin", "", nil, func() {
 		select {
 		case woke <- struct{}{}:
 		default:
@@ -339,7 +339,7 @@ func TestWhatThePageSaysOfTheStoresErrors(t *testing.T) {
 		"GET /api/state":  `{}`,
 	}
 	woke := make(chan struct{}, 1)
-	sh, st := open(&webclient.Client{Fetch: srv}, "darwin", func() {
+	sh, st := open(&webclient.Client{Fetch: srv}, "darwin", "", nil, func() {
 		select {
 		case woke <- struct{}{}:
 		default:

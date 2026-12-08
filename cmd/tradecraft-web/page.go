@@ -3,6 +3,7 @@
 package main
 
 import (
+	"strings"
 	"syscall/js"
 	"time"
 
@@ -115,8 +116,13 @@ func keepTheme(st *remote.Store) {
 	})
 }
 
-// openTab is the shell's OpenURL: a new tab, which gets no handle on this one.
-func openTab(url string) {
+// openURL is the shell's OpenURL: the server's own page in this tab, for a path, and any other in a new one,
+// which gets no handle on this one.
+func openURL(url string) {
 	defer func() { recover() }() // a browser that refuses
+	if strings.HasPrefix(url, "/") {
+		js.Global().Get("location").Call("assign", url)
+		return
+	}
 	js.Global().Call("open", url, "_blank", "noopener,noreferrer")
 }

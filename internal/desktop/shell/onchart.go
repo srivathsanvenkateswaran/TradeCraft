@@ -1,0 +1,156 @@
+package shell
+
+import (
+	"math"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"tradecraft/internal/desktop/chart/scale"
+	"tradecraft/internal/desktop/kit"
+	"tradecraft/internal/state"
+)
+
+// What a page's address asks for, and what the page is told for its address and its title (measurements
+// file, section 28). The desktop app has no Initial and no OnChart, and nothing here runs for it.
+
+// titleEvery is how often the title changes with the price, at most. On tradingview.com it did every 0.4
+// to 2 s.
+const titleEvery = time.Second
+
+// openInitial puts what Config.Initial asks for in the state, before the first load, so that only that chart
+// is loaded. A symbol is taken as one typed in symbol search is. What the state has already isn't written,
+// and an interval that isn't one is ignored, with a toast.
+func (s *Shell) openInitial() {
+	sym, tf := strings.ToUpper(strings.TrimSpace(s.cfg.Initial.Symbol)), ""
+	if raw := strings.TrimSpace(s.cfg.Initial.TF); raw != "" {
+		var err error
+		if tf, err = normalizeTf(raw); err != nil {
+			if r := []rune(raw); len(r) > 20 {
+				raw = string(r[:20]) + "…"
+			}
+			s.Toast("The page's address has an interval that isn't one: "+raw, kit.Failure, 0)
+		}
+	}
+	var v view
+	s.cfg.State.View(func(st *state.State) { v = viewOf(st) })
+	if sym == v.Symbol {
+		sym = ""
+	}
+	if tf == v.TF {
+		tf = ""
+	}
+	if sym == "" && tf == "" {
+		return
+	}
+	s.change(func(_ *state.State, p *state.Pane) {
+		if sym != "" {
+			putSymbol(p, sym)
+		}
+		if tf != "" {
+			p.TF = &tf
+		}
+	})
+}
+
+// toldChart is what Config.OnChart was told last. The frames use it, and the live feed's goroutine while the
+// window can't be seen.
+type toldChart struct {
+	mu         sync.Mutex
+	symbol, tf string
+	// last is the price in the title and before the one that the day's change counts from; NaN for none.
+	last, before float64
+	title        string
+	at           time.Time
+}
+
+// tellChart tells OnChart of the chart on screen when its symbol, its interval or its title isn't what it was
+// told last. A title in which only the numbers changed waits until titleEvery has passed since the last
+// call: due is then when the window should have a frame for it, and zero otherwise.
+func (s *Shell) tellChart(now time.Time) (due time.Time) {
+	if s.cfg.OnChart == nil {
+		return time.Time{}
+	}
+	last, before := math.NaN(), math.NaN()
+	if d := s.chart.Data(); d != nil && d.Symbol == s.shown.Symbol && len(d.Bars) > 0 {
+		last = d.Bars[len(d.Bars)-1].Close
+	}
+	if q := s.watchlist.quotes[s.shown.Symbol]; q != nil {
+		before = q.price / (1 + q.pct/100)
+	}
+	t := &s.told
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.tell(s.cfg.OnChart, now, s.shown.Symbol, s.shown.TF, last, before)
+}
+
+// tellHidden keeps the title current in a window that can't be seen, which draws no frames: last is the price
+// that the live feed of symbol has just brought, on its goroutine. tradingview.com's title goes on in a hidden
+// tab too.
+func (s *Shell) tellHidden(symbol string, last float64) {
+	if s.cfg.OnChart == nil || s.cfg.Visible == nil || s.cfg.Visible() || math.IsNaN(last) || math.IsInf(last, 0) {
+		return
+	}
+	t := &s.told
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.symbol == symbol {
+		t.tell(s.cfg.OnChart, s.cfg.Now(), symbol, t.tf, last, t.before) // one that came too soon is dropped: the next has the later price
+	}
+}
+
+// tell is tellChart with what the chart has. The caller holds mu.
+func (t *toldChart) tell(on func(symbol, tf, title string), now time.Time, symbol, tf string, last, before float64) (due time.Time) {
+	if symbol == t.symbol && tf == t.tf {
+		if sameNumber(last, t.last) && sameNumber(before, t.before) {
+			return time.Time{}
+		}
+		if next := t.at.Add(titleEvery); !math.IsNaN(t.last) && now.Before(next) {
+			return next
+		}
+	}
+	title := titleOf(symbol, last, before)
+	same := symbol == t.symbol && tf == t.tf && title == t.title
+	t.symbol, t.tf, t.last, t.before, t.title = symbol, tf, last, before, title
+	if same {
+		return time.Time{}
+	}
+	t.at = now
+	on(symbol, tf, title)
+	return time.Time{}
+}
+
+// titleOf is the title of a page that shows symbol: tradingview.com's, "BTCUSDT 47,447.47 ▲ +0.04%", with
+// TradeCraft's name where that has the layout's. The change is the day's, in at most 2 decimals; one of 0 has
+// no arrow. last is the last price and before the one the change counts from, each NaN for none: without a
+// price the title is the symbol alone.
+func titleOf(symbol string, last, before float64) string {
+	title := ticker(symbol)
+	if math.IsNaN(last) {
+		return title
+	}
+	title += " " + scale.FormatValue(last)
+	if pct := math.Round((last/before-1)*1e4) / 1e2; !math.IsNaN(pct) && !math.IsInf(pct, 0) {
+		number := strconv.FormatFloat(math.Abs(pct), 'f', -1, 64) + "%"
+		switch {
+		case pct > 0:
+			title += " ▲ +" + number
+		case pct < 0:
+			title += " ▼ −" + number
+		default:
+			title += " " + number
+		}
+	}
+	return title + " TradeCraft"
+}
+
+// withChart is syms and the chart's symbol, whose quote has the day's change for the title. Without an
+// OnChart it is syms.
+func (s *Shell) withChart(syms []string) []string {
+	if s.cfg.OnChart == nil || slices.Contains(syms, s.shown.Symbol) {
+		return syms
+	}
+	return append(slices.Clip(syms), s.shown.Symbol)
+}
