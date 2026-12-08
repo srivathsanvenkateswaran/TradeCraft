@@ -302,19 +302,12 @@ func (f *TextField) stepRects(gtx layout.Context, size image.Point) (up, down im
 func (f *TextField) stepping() bool { return f.Stepper && f.Numeric && f.hovered }
 
 // Blurred is whether the field lost the keyboard's focus since it was asked last: to a press elsewhere, to
-// Tab, or to Blur. A form that takes a field's text when the user leaves it asks this.
+// Tab, or to Esc. A form that takes a field's text when the user leaves it asks this.
 func (f *TextField) Blurred(gtx layout.Context) bool {
 	f.update(gtx)
 	blurred := f.blurred
 	f.blurred = false
 	return blurred
-}
-
-// Blur gives the keyboard's focus up, if the field has it.
-func (f *TextField) Blur(gtx layout.Context) {
-	if f.Focused(gtx) || f.coming {
-		gtx.Execute(key.FocusCmd{})
-	}
 }
 
 // Escaped is whether Esc was pressed in the field, once. It has given up the focus then, and nothing else
