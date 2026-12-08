@@ -67,6 +67,7 @@ func TestKeysAreForwardedToGiosTextArea(t *testing.T) {
 		{"option L on a Mac", "keydown", map[string]any{"key": "¬", "code": "KeyL", "altKey": true}, []string{"keydown l KeyL altKey"}, true},
 		{"its release isn't cancelled", "keyup", map[string]any{"key": "¬", "code": "KeyL", "altKey": true}, []string{"keyup l KeyL altKey"}, false},
 		{"held", "keydown", map[string]any{"key": "¬", "code": "KeyL", "altKey": true, "repeat": true}, []string{"keydown l KeyL altKey repeat"}, true},
+		{"option's release with command down", "keyup", map[string]any{"key": "Alt", "code": "AltLeft", "metaKey": true}, []string{"keyup Alt AltLeft metaKey"}, false},
 		{"shift tab", "keydown", map[string]any{"key": "Tab", "code": "Tab", "shiftKey": true}, []string{"keydown Tab Tab shiftKey"}, true},
 		{"a slash typed with shift", "keydown", map[string]any{"key": "/", "code": "Digit7", "shiftKey": true}, []string{"keydown / Digit7"}, true},
 		{"command T", "keydown", map[string]any{"key": "t", "code": "KeyT", "metaKey": true}, nil, false},

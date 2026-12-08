@@ -13,7 +13,14 @@ func TestForward(t *testing.T) {
 		{"a capital", Key{Key: "E", Code: "KeyE", Shift: true}, "E", true, false},
 		{"a digit", Key{Key: "4", Code: "Digit4"}, "4", true, false},
 		{"a digit of the number pad", Key{Key: "4", Code: "Numpad4"}, "4", true, false},
-		{"a held letter", Key{Key: "e", Code: "KeyE", Repeat: true}, "e", true, false},
+		// ⌥L held, and ⌥ let go first, goes on as a plain l.
+		{"a letter that repeats", Key{Key: "l", Code: "KeyL", Repeat: true}, "", false, false},
+		{"a digit that repeats", Key{Key: "4", Code: "Digit4", Repeat: true}, "", false, false},
+		{"a caret that repeats", Key{Key: "^", Code: "Digit6", Shift: true, Repeat: true}, "", false, false},
+		{"a comma that repeats", Key{Key: ",", Code: "Comma", Repeat: true}, "", false, true},
+		{"an arrow that repeats", Key{Key: "ArrowDown", Code: "ArrowDown", Repeat: true}, "ArrowDown", true, true},
+		{"backspace that repeats", Key{Key: "Backspace", Code: "Backspace", Repeat: true}, "Backspace", true, true},
+		{"option L held", Key{Key: "¬", Code: "KeyL", Alt: true, Repeat: true}, "l", true, true},
 		// Letters of other alphabets are known by where their key is. An accented letter at a digit's
 		// place, as on a French keyboard, has no letter there.
 		{"a Cyrillic letter", Key{Key: "у", Code: "KeyE"}, "e", true, false},
@@ -51,6 +58,9 @@ func TestForward(t *testing.T) {
 		{"alt L with a Cyrillic letter", Key{Key: "д", Code: "KeyL", Alt: true}, "l", true, true},
 		{"alt alone, for its release", Key{Key: "Alt", Code: "AltLeft", Alt: true}, "Alt", true, false},
 		{"alt's release", Key{Key: "Alt", Code: "AltLeft"}, "Alt", true, false},
+		// ⌥L, then ⌘ pressed before both are let go: the shortcut has to end all the same.
+		{"alt's release with command down", Key{Key: "Alt", Code: "AltLeft", Meta: true}, "Alt", true, false},
+		{"alt's release with control down", Key{Key: "Alt", Code: "AltLeft", Ctrl: true}, "Alt", true, false},
 		// Alt with the left arrow is the Back button on Windows and Linux.
 		{"alt left", Key{Key: "ArrowLeft", Code: "ArrowLeft", Alt: true}, "", false, false},
 		{"alt and a sign", Key{Key: "÷", Code: "Slash", Alt: true}, "", false, false},

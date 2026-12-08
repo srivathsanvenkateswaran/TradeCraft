@@ -31,6 +31,8 @@ func Forward(k Key) (key string, forward, cancel bool) {
 	switch {
 	case k.OnTextArea:
 		return editingKey(k)
+	case k.Key == "Alt": // its release ends a shortcut that is held, whatever else is down by then
+		return k.Key, true, false
 	case k.Meta || k.Ctrl: // ⌘T, ⌘L, ⌘R, zoom, Ctrl+Tab; Ctrl with Alt is AltGr on Windows
 		return "", false, false
 	}
@@ -41,17 +43,12 @@ func Forward(k Key) (key string, forward, cancel bool) {
 		if c, ok := letterOrDigit(k.Code); ok && !k.Shift && shell.PageHasAlt(strings.ToUpper(c)) {
 			return c, true, true
 		}
-		if k.Key == "Alt" {
-			return k.Key, true, false
-		}
 		return "", false, false
 	}
 	if k.Composing || k.Key == "Process" || k.Key == "Dead" {
 		return "", false, false // an input method is at work
 	}
 	switch k.Key {
-	case "Alt": // its release ends a shortcut that is held
-		return k.Key, true, false
 	case "Tab", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Backspace", "Delete":
 		return k.Key, true, true
 	case " ": // the page must not scroll
@@ -62,16 +59,21 @@ func Forward(k Key) (key string, forward, cancel bool) {
 	case "/", ",":
 		// The Indicators dialog and the change-interval box, by the character, so on any layout.
 		// Cancelled, as on tradingview.com: Firefox would open its quick find over the chart.
-		return k.Key, true, true
+		key, forward, cancel = k.Key, true, true
 	case "'":
 		return "", false, true // Firefox's quick find of links; the app has no use for the key
 	case "^": // symbol search, for an index
-		return k.Key, true, false
+		key, forward = k.Key, true
+	default:
+		key, forward = latin(k)
 	}
-	if name, ok := latin(k); ok {
-		return name, true, false
+	if k.Repeat {
+		// A key that types something opens a box when it is pressed, and what it repeats after that is
+		// typed into the box. One that repeats with no box open was pressed for something else: of ⌥L
+		// held, with ⌥ let go first, a plain l is left, and it would open symbol search.
+		return "", false, cancel
 	}
-	return "", false, false
+	return key, forward, cancel
 }
 
 // editingKey is Forward for a key on the text area, which Gio hears without the page: select all, undo and
