@@ -173,8 +173,8 @@ func TestASleepIsTimeAway(t *testing.T) {
 	before = p.Now()
 	pass(3 * time.Second)
 	sleep(-time.Hour)
-	if got := p.Shown(); got != 0 {
-		t.Errorf("Shown after the clock was set back: %v", got)
+	if got := p.Shown(); got != 3*time.Second {
+		t.Errorf("Shown after the clock was set back: %v, want the 3 s that the monotonic clock has", got)
 	}
 	if jump := p.Now().Sub(before); jump != -time.Hour {
 		t.Errorf("the feed's clock moved %v", jump)
@@ -182,6 +182,34 @@ func TestASleepIsTimeAway(t *testing.T) {
 	pass(5 * time.Second)
 	if got := p.Tick(); got != 5*time.Second {
 		t.Errorf("the tick after it: %v", got)
+	}
+	// A clock set back by more than the page was hidden doesn't hide a long absence.
+	p.Hidden()
+	pass(10 * time.Minute)
+	sleep(-15 * time.Minute)
+	if got := p.Shown(); got != 10*time.Minute {
+		t.Errorf("Shown after 10 minutes with the clock set back 15: %v", got)
+	}
+	// Slept with the page in front, and hidden after the wake before the next tick: Hidden has the sleep,
+	// and Shown only the time after it.
+	pass(5 * time.Second)
+	p.Tick()
+	pass(2 * time.Second)
+	sleep(time.Hour)
+	pass(time.Second)
+	if got := p.Hidden(); got != time.Hour+3*time.Second {
+		t.Errorf("Hidden right after an hour's sleep: %v", got)
+	}
+	if got := p.Hidden(); got != 0 {
+		t.Errorf("Hidden again: %v", got)
+	}
+	pass(4 * time.Second)
+	if got := p.Tick(); got != 0 {
+		t.Errorf("the tick while hidden: %v", got)
+	}
+	pass(3 * time.Second)
+	if got := p.Shown(); got != 7*time.Second {
+		t.Errorf("Shown: %v", got)
 	}
 }
 

@@ -60,13 +60,14 @@ type visitor struct {
 	chose map[string]map[string]bool
 	last  map[string]string
 	// For the tally parts, whose values are never chosen twice. acked has "<part>=<value>" for the values
-	// that a PATCH brought to the server and that were answered with ok. failedAt has, for a part of a
-	// PATCH that got an error, how many PATCHes there were by then: one made after that may send the part
-	// again without knowing better. sawOlder has the same count for a part of which an answer from the
-	// server had an older value of the page's own: the next PATCH may put the newer one there again.
+	// that a PATCH brought to the server and that were answered with ok. failedAt has, for a part of every
+	// PATCH that got an error, how many PATCHes there were by then: the next one may send the part again
+	// without knowing better. sawOlder has the same counts for a part of which answers from the server had
+	// an older value of the page's own: the next PATCH may put the newer one there again. Both have every
+	// count, since the PATCH that one allows may still be on its way when the next comes.
 	acked    map[string]bool
-	failedAt map[string]int
-	sawOlder map[string]int
+	failedAt map[string][]int
+	sawOlder map[string][]int
 }
 
 // flown is a PATCH on its way. It arrives or is dropped, and is answered after that.
@@ -175,7 +176,7 @@ func newWorld(t *testing.T, seed uint64) *world {
 	w.clock.tr = w.tr
 	for i := range 2 {
 		v := &visitor{origin: fmt.Sprintf("http:p%d", i), up: true, chose: map[string]map[string]bool{}, last: map[string]string{},
-			acked: map[string]bool{}, failedAt: map[string]int{}, sawOlder: map[string]int{}}
+			acked: map[string]bool{}, failedAt: map[string][]int{}, sawOlder: map[string][]int{}}
 		v.s = Open(context.Background(), Options{Transport: link{w, i}, After: w.clock.After})
 		if err := v.s.LoadErr(); err != nil {
 			t.Fatal(err)
@@ -297,9 +298,8 @@ func (w *world) arrive(f *flown, drop bool) {
 		if value == "" {
 			continue
 		}
-		at, failed := v.failedAt[id]
-		since, older := v.sawOlder[id]
-		failed, older = failed && w.firstWith(f.page, id, at) == made, older && w.firstWith(f.page, id, since) == made
+		first := func(at int) bool { return w.firstWith(f.page, id, at) == made }
+		failed, older := slices.ContainsFunc(v.failedAt[id], first), slices.ContainsFunc(v.sawOlder[id], first)
 		if v.acked[id+"="+value] && !failed && !older && has[id] != value && !by(has[id], who) {
 			w.fail("page %d sends %s again, which the server had taken, over the later %s of someone else", f.page, value, has[id])
 		}
@@ -333,7 +333,7 @@ func (w *world) answerPatch(f *flown, lost bool) {
 		switch {
 		case value == "":
 		case err != nil:
-			v.failedAt[id] = len(w.patches)
+			v.failedAt[id] = append(v.failedAt[id], len(w.patches))
 		case f.arrived:
 			v.acked[id+"="+value] = true
 		}
@@ -353,7 +353,7 @@ func (w *world) answerGet(a *asked, fails bool) {
 	if v := w.pages[a.page]; err == nil {
 		for id, value := range tallies(a.reply, a.keys) {
 			if by(value, fmt.Sprintf("p%d", a.page)) && value != v.last[id] {
-				v.sawOlder[id] = len(w.patches)
+				v.sawOlder[id] = append(v.sawOlder[id], len(w.patches))
 			}
 		}
 	}
@@ -619,8 +619,9 @@ func run(t *testing.T, seed uint64) []string {
 // ciSeeds are the seeds of every run of the tests. Besides the first few they are ones that fail when a
 // rule about two PATCHes at a time is taken out, which few seeds get to: 78 and 82 when the page sends
 // again without asking the server, 142 when a doubt about a part that nobody has any more stays, 370 and
-// 480 when two at a time aren't noticed at all.
-var ciSeeds = []uint64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 78, 82, 142, 370, 480}
+// 480 when two at a time aren't noticed at all. In 41231 the page sees its older value twice before its
+// PATCH against it arrives, which is right.
+var ciSeeds = []uint64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 78, 82, 142, 370, 480, 41231}
 
 // TestPagesAndTheDesktopConverge runs ciSeeds. TRADECRAFT_SEEDS=from-to runs others, by hand:
 //

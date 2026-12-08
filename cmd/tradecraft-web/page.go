@@ -40,7 +40,7 @@ func watchPresence(present *webclient.Presence, st *remote.Store) {
 	}
 	listenTo(doc, "visibilitychange", func(js.Value) {
 		if doc.Get("hidden").Bool() {
-			present.Hidden()
+			st.Returned(present.Hidden())
 			st.Save()
 			return
 		}

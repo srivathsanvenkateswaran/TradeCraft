@@ -799,7 +799,8 @@ func TestAnOddValueDoesntComeBack(t *testing.T) {
 }
 
 // OnError hears two kinds of error, and the page words them differently: a save that failed and is tried
-// again, and a server that isn't the page's, whether a save or a Resync found that.
+// again, also because the server is another one, and a Resync that found another server with nothing to
+// save.
 func TestOnErrorSaysWhenTheServerIsAnother(t *testing.T) {
 	other := Health{DataDirID: "e1", DataDir: "/e", DrawingsBySymbol: true}
 	const says = "TradeCraft now uses another data folder, /e. Reload the page to see it"
@@ -817,9 +818,19 @@ func TestOnErrorSaysWhenTheServerIsAnother(t *testing.T) {
 			s.Resync()
 		}
 		view(s) // waits for the store's goroutines
-		if len(got) != 1 || !OtherServer(got[0]) || got[0].Error() != says {
+		if len(got) != 1 || OtherServer(got[0]) != (found != "by a save") || got[0].Error() != says {
 			t.Errorf("found %s: %v", found, got)
 		}
+		if found != "by a save" {
+			continue
+		}
+		// The page's own server is back: the edit arrives.
+		srv.mu.Lock()
+		srv.health = Health{DataDirID: "d1", DataDir: "/d", DrawingsBySymbol: true}
+		srv.mu.Unlock()
+		clock.Advance(5 * sec)
+		sent(t, srv, `{"layout":"2v"}`)
+		srv.Let(1)
 	}
 	if OtherServer(errors.New("Failed to fetch")) || OtherServer(nil) {
 		t.Error("an error of the network counts as another server")

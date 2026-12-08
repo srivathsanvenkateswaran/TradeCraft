@@ -291,6 +291,11 @@ func (s *Store) done(err error) {
 	}
 	s.mu.Unlock()
 	if say {
+		// A save that found another server has failed like any other, and is tried again. Without the mark
+		// the page says so (see OtherServer).
+		if foreign := (errForeign{}); errors.As(err, &foreign) {
+			err = foreign.error
+		}
 		s.o.OnError(err)
 	}
 }

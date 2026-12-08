@@ -151,8 +151,9 @@ func open(client *webclient.Client, goos string, wake func()) (*shell.Shell, *re
 }
 
 // saveErrText is what the page says of an error the store reports. A save that failed is tried again, in
-// today's page's words. A server that isn't the page's any more is neither a save nor tried again, and
-// the error says what to do, so it is shown as it is, with a capital letter.
+// today's page's words, also when it failed because the server isn't the page's any more. Such a server
+// found with nothing to save is no failed save, and the error says what to do, so it is shown as it is,
+// with a capital letter.
 func saveErrText(err error) string {
 	if remote.OtherServer(err) {
 		text := err.Error()

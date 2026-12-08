@@ -45,8 +45,8 @@ type Options struct {
 	// After calls f once, d from now, unless stop was called first. It must not call f before it returns.
 	// nil is time.AfterFunc.
 	After func(d time.Duration, f func()) (stop func())
-	// OnError is called when a save failed, once for the edits made since the last time, and when a save or
-	// a Resync found that the server isn't the page's any more (OtherServer).
+	// OnError is called when a save failed, once for the edits made since the last time, and when a Resync
+	// found that the server isn't the page's any more (OtherServer).
 	OnError  func(err error)
 	Delay    time.Duration // 400 ms when 0: the pause after an edit
 	Retry    time.Duration // 5 s when 0: before the first new try
@@ -392,9 +392,10 @@ func (s *Store) fetch() {
 // errForeign is an answer of /api/health that isn't the server the page was loaded from.
 type errForeign struct{ error }
 
-// OtherServer is whether an error that OnError was given says that the server isn't the one the page was
-// loaded from: it has another data folder, or is an earlier version. Nothing is tried again then, and
-// the error's text says what to do. Any other error is a save that failed and is tried again.
+// OtherServer is whether an error that OnError was given says that a Resync found a server that isn't the
+// one the page was loaded from: it has another data folder, or is an earlier version. No edit waits for
+// it, and the error's text says what to do. Any other error is a save that failed and is tried again,
+// also when it failed because the server is another one.
 func OtherServer(err error) bool { return errors.As(err, new(errForeign)) }
 
 func (s *Store) fetchAll() {
@@ -597,12 +598,14 @@ func (s *Store) take(all bool, want map[string]string, got parts, from uint64) {
 // under a page that still has the newer one. Then the server took them in the other order. Anything else
 // the server has is either the page's value or a change from elsewhere, which came after both.
 //
-// What can still go wrong, each in the few milliseconds around two PATCHes at a time:
+// What can still go wrong after two PATCHes at a time, usually within milliseconds of them, and for longer
+// while requests fail:
 //   - Someone else changes the part after the server has answered the page's question and before the
-//     page's value arrives again. That change is overwritten: for the page its own edit is unsent then,
-//     and an unsent edit wins.
-//   - Someone else sets the part to the very text of the page's older PATCH after both arrived. The page
-//     takes that for its own older value and puts its newer one over it.
+//     page's value arrives again, which another PATCH under way or a failing /api/health puts off. That
+//     change is overwritten: for the page its own edit is unsent then, and an unsent edit wins.
+//   - Someone else sets the part to the very text of the page's older PATCH after both arrived and before
+//     the page's question is answered, which is asked again after 5 to 60 s when it fails. The page takes
+//     that for its own older value and puts its newer one over it.
 //   - A page that is gone can't ask.
 func (s *Store) olderOfTwo(id part, theirs json.RawMessage, has bool) bool {
 	texts, ok := s.doubt[id]
