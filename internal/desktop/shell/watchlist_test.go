@@ -1030,18 +1030,23 @@ func TestAFrameAfterACollectionCostsTheSame(t *testing.T) {
 		runtime.ReadMemStats(&after)
 		return after.Mallocs - before.Mallocs
 	}
-	frame() // the counter's own first use
-	usual := frame()
-	for i := range 10 {
-		if got := frame(); got != usual {
-			t.Fatalf("frame %d allocates %d times, the one before %d: the test can't count", i, got, usual)
+	// The count is the whole program's (runtime.MemStats), so now and then it has an allocation or a few
+	// of another goroutine or of the runtime in it: about one frame in some thousands, after a collection
+	// or not. What a frame costs is therefore the least of ten, which such a stray can't lower. A cost
+	// that every frame after a collection has, as the two allocations of a sync.Pool set up again, is in
+	// all ten and so in their least.
+	least := func(before func()) uint64 {
+		n := ^uint64(0)
+		for range 10 {
+			before()
+			n = min(n, frame())
 		}
+		return n
 	}
-	for i := range 10 {
-		runtime.GC()
-		if got := frame(); got != usual {
-			t.Fatalf("collection %d: the frame after it allocates %d times, any other %d", i, got, usual)
-		}
+	frame() // the counter's own first use
+	usual := least(func() {})
+	if after := least(runtime.GC); after != usual {
+		t.Fatalf("the frame after a collection allocates %d times, any other %d", after, usual)
 	}
 }
 
