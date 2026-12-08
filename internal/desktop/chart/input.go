@@ -263,10 +263,10 @@ func (c *Chart) scroll(e pointer.Event, r float64) {
 	}
 }
 
-// startsDrag is whether a press is a finger's, or the primary button's with no other one down. Gio sends a press for
-// each button, with all that are down then, so with the primary among others it can be a second button
-// in the middle of a drag, which must not start the drag again. And Gio ends a drag when any button is
-// let go.
+// startsDrag is whether a press is a finger's, or the primary button's with no other one down. Gio sends
+// a press for each button, with all that are down then, so with the primary among others it can be a
+// second button in the middle of a drag, which must not start the drag again. And Gio ends a drag when
+// any button is let go.
 func startsDrag(e pointer.Event) bool {
 	return e.Source == pointer.Touch || e.Buttons == pointer.ButtonPrimary
 }
