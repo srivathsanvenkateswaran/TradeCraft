@@ -2007,6 +2007,50 @@ Sections 24 and 25 (the drawing toolbar and its tools) are on `main` and not on 
 
 ---
 
+## 27. Wheel and pinch (2026-12-08, 21:20–21:23 UTC, 1280 × 800, for stage 1c's Task W6)
+
+`https://www.tradingview.com/chart/?symbol=BINANCE%3ABTCUSDT&interval=60`, Chrome 158 (Playwright MCP) at device pixel ratio 1, dark, not signed in. The bar spacing and the right offset (the bars between the last one and the right edge, negative when scrolled back) were read from the page's own `TradingViewApi.activeChart().getTimeScale()`, whose plot was 794 px wide. Before each row they were set to 10 px and −100. The wheel's events were made in the page (`new WheelEvent`, at x 400 of the plot); the touches came from CDP's `Input.dispatchTouchEvent`, in 10 steps. The default view was put back.
+
+Chrome sends a trackpad's pinch as wheel events with `ctrlKey` and `deltaY = −100 · ln(scale)`, with `deltaX` 0: so it did for CDP's `Input.synthesizePinchGesture` with a trackpad, tried on TradeCraft's page. A pinch to twice the size is a `deltaY` of −69 in all, over many events.
+
+| Wheel event | Spacing | Right offset | |
+|---|---|---|---|
+| `deltaY` −50, with `ctrlKey` or without | 10.5 | −100 | +1 % for each 10 of `deltaY` |
+| `deltaY` 50, `ctrlKey` | 9.5 | −100 | |
+| `deltaY` −5, with or without | 10.05 | −100 | 10 of them: 10.511 |
+| `deltaY` −100 and −200, with or without | 11 | −100 | 10 % for an event at most |
+| `deltaY` −50, `metaKey` | 10.5 | −101.976 | the bar under the pointer stays, within 0.1 of a bar |
+| `deltaX` 30, with `ctrlKey` or without | 10 | −97.6 | a pan of 0.8 px for each px |
+| `deltaX` 30, `deltaY` −50, with or without | 10.5 | −97.714 | both |
+| `deltaX` 15 or less, `deltaY` −50, `ctrlKey` | 10.5 | −100 | no pan |
+| `deltaX` 20 and more, `deltaY` −50, `ctrlKey` | 10.5 | −98.476 and on | pans |
+| `deltaX` 50, `deltaY` 10 or less | 10 | −96 | no zoom |
+| `deltaX` 50, `deltaY` 20 and more | 9.8 and on | −95.918 and on | zooms too |
+
+- Every one of them is cancelled.
+- The wheel and the pinch zoom around the plot's **right edge**: the right offset stays, also with the last bar in view (offset 10). With `⌘` the wheel zooms around the pointer.
+- The smaller of the two directions is left out when it is under about a third of the other (between 0.3 and 0.4 for `deltaX`, between 0.2 and 0.4 for `deltaY`).
+
+| Touch | Spacing | Right offset | |
+|---|---|---|---|
+| One finger, 100 px to the right | 10 | −110 | pans 1 px for each px |
+| Two fingers, 200 px apart to 400, their middle at 300 | 25.937 | −130.454 | 1.1 to the power of 10: each step of 0.1 of the distance at the start is 10 %. The bar in the middle stays, within 0.2 of a bar |
+| Two fingers, 400 px apart to 200 | 5.987 | −66.993 | 0.95 to the power of 10 |
+| Two fingers, 200 apart, 100 px to the right | 10 | −100 | nothing |
+| Two fingers above each other, 200 apart to 400 | 25.937 | −130.454 | the distance counts, not its direction |
+
+The page's own zoom stayed at 1 in all of them.
+
+**What TradeCraft does.** How far an event zooms and pans is the same: 1 % for each 10 of `deltaY`, 10 % at most, 0.8 px for each px of `deltaX`.
+
+- **Differs: the wheel and a pinch zoom around the pointer**, in the page as on the desktop, where it was so before this was measured. Changing it is one decision for both.
+- **Differs: Ctrl with the wheel never pans in the page**, as the plan has it. TradingView pans by a `deltaX` that is large enough with Ctrl as without. No browser's pinch has a `deltaX`, so this is only about Ctrl held with a sideways scroll. On the desktop that scroll pans, as before.
+- **Differs: a scroll that is nearly straight** pans and zooms by both its parts.
+- **Differs: two fingers hold the chart**, as the plan has it: twice the distance is twice the spacing, in however many steps, and the chart follows their middle. TradingView's go further (2.6 times in 10 steps for twice the distance), depend on the number of steps, and don't pan.
+- `⌘` with the wheel does what the wheel does.
+
+---
+
 ## Not seen
 
 - Toast notifications.
