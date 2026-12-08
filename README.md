@@ -109,6 +109,8 @@ go run ./cmd/tradecraft-desktop -fixture internal/desktop/chart/fixture/btcusdt-
 
 `-bare` opens it on the network (`-symbol BINANCE:ETHUSDT -tf 4h`), and `-theme light` in the light theme. There `T` and `Shift+T` step through the chart types and `K` switches the theme. How fast and how small it is on an Apple M4 is in `docs/desktop-perf.md`.
 
+`-shell` with `-fixture` opens the app's whole window on the same bars instead, for measuring it: it starts no server, takes no lock, and keeps its state in a temp folder that it removes when it closes. `-indicators ema:21,rsi,macd` puts indicators on its chart. `cmd/tradecraft-desktop/perf.sh shell` measures it against the first stage's limits; the numbers are in `docs/desktop-perf.md` under "Stage 1b shell".
+
 The widgets the app is made from (buttons, text fields, menus, switches, dialogs, lists, tabs, tooltips and toasts, and the icons) are in a gallery window with no chart:
 
 ```bash

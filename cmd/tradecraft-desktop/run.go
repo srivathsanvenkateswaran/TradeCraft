@@ -37,6 +37,13 @@ import (
 // host is where the app's server listens: this machine only.
 const host = "127.0.0.1"
 
+// listen and lockFolder are server.Listen and single.Start. Tests replace them to see that the measured
+// shell does neither.
+var (
+	listen     = server.Listen
+	lockFolder = single.Start
+)
+
 // runShell opens the app's window on the data folder, as the folder's only writer, with the server in the
 // same process. A second launch on the folder brings the first one's window forward and returns nil; a launch
 // on a folder that a headless server writes shows a window that says so. Otherwise it returns only an error
@@ -71,6 +78,9 @@ func runShell(o *options) error {
 	quit.Hook(d.askToQuit)
 	// The menu bar's Quit is AppKit's terminate:, which the hook above holds until the app has stopped.
 	installMenu(d.shell)
+	// -idle and -timing: an idle measurement stops the app as a quit does.
+	d.diag = o.diag.start()
+	d.diag.attach(w.Invalidate, d.askToQuit)
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 	go func() {
@@ -102,6 +112,7 @@ type desktop struct {
 	srv    *server.Server
 	hs     *http.Server
 	shell  *shell.Shell
+	diag   *diag         // nil unless -idle or -timing is set
 	info   instance.Info // what the server announced
 	// shown is shell once it is made: the server may call CustomChanged before, from a request.
 	shown atomic.Pointer[shell.Shell]
@@ -133,7 +144,7 @@ const rewake = 100 * time.Millisecond
 // came forward, an *instance.Held when it has none. Nothing in the folder is read or written before this
 // process holds its lock. wake is the window's Invalidate.
 func launch(home paths.Home, port int, data shell.Data, wake func()) (*desktop, error) {
-	writer, err := single.Start(home.DataDir)
+	writer, err := lockFolder(home.DataDir)
 	if err != nil {
 		return nil, err
 	}
@@ -149,7 +160,7 @@ func open(home paths.Home, writer *instance.Writer, port int, data shell.Data, w
 		writer.Release()
 		return nil, err
 	}
-	ln, p, err := server.Listen(host, port, 20)
+	ln, p, err := listen(host, port, 20)
 	if err != nil {
 		st.Close()
 		writer.Release()
@@ -310,12 +321,15 @@ func runWindow(w *app.Window, d *desktop) error {
 				d.shell.Blur()
 			}
 		case app.FrameEvent:
+			t0 := time.Now()
 			if name, ok := modeName(mode); ok {
 				d.shell.SetWindow(dpSize(e.Size, e.Metric.PxPerDp), name)
 			}
 			gtx := app.NewContext(&ops, e)
 			d.shell.Layout(gtx)
+			build := time.Since(t0)
 			e.Frame(gtx.Ops)
+			d.diag.frameDone(d.shell, build, time.Since(t0), false)
 		}
 		if d.quitting() {
 			return nil

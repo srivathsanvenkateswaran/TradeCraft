@@ -131,8 +131,8 @@ jobs:
       - name: Print the page's size, raw and gzipped
         run: ls -l "$RUNNER_TEMP/app.wasm" && gzip -9 -c "$RUNNER_TEMP/app.wasm" | wc -c
 
-  # How long the chart's frames take to build while it pans, as paths and as rectangles, against the
-  # bounds in perf_test.go.
+  # How long the chart's frames take to build while it pans, as paths and as rectangles, and the whole
+  # shell's with the chart in it, against the bounds in each package's perf_test.go.
   perf:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -144,6 +144,8 @@ jobs:
         with:
           go-version-file: go.mod
       - run: TRADECRAFT_PERF_BUDGET=ci go test ./internal/desktop/chart -run 'TestOpBuildBudget|TestLiveUpdateTimes' -count=1 -v
+      - run: TRADECRAFT_PERF_BUDGET=ci go test ./internal/desktop/shell -run 'TestShellOpBuildBudget' -count=1 -v
+        if: ${{ !cancelled() }}
 
   golden:
     runs-on: ubuntu-24.04

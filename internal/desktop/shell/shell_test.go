@@ -295,6 +295,8 @@ type testShell struct {
 	below func(gtx layout.Context)
 	// seenQuotes is the watchlist's quotes when awaitQuotes last returned.
 	seenQuotes unsafe.Pointer
+	// layoutTook is how long the shell's Layout took in the last frame (perf_test.go).
+	layoutTook time.Duration
 }
 
 // chartTexts is the labels of the last frame over the chart: the chart area's message, when there is one.
@@ -367,7 +369,9 @@ func openTestShellWith(t *testing.T, stateJSON string, prefs *memPrefs, size ima
 			at.Pop()
 			gtx.Constraints = layout.Exact(image.Pt(gtx.Constraints.Max.X, top))
 		}
+		start := time.Now()
 		ts.Layout(gtx)
+		ts.layoutTook = time.Since(start)
 	})
 	return ts
 }

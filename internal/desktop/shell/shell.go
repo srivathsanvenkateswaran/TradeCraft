@@ -258,6 +258,21 @@ func (s *Shell) applyPinches() {
 	}
 }
 
+// Chart is the chart on screen. The desktop's measurement hooks (cmd/tradecraft-desktop/diag.go) pan and
+// zoom it by script; nothing else outside the shell should change it.
+func (s *Shell) Chart() *chart.Chart { return s.chart }
+
+// ChartRect is where the chart was laid out in the last frame, in px of the window.
+func (s *Shell) ChartRect() image.Rectangle { return s.regions.chart }
+
+// Settled is whether the chart shows what the state asks for: it has bars, and no load and no run of the
+// indicators is under way, due, or done with a result that the next frame would take. The measurement
+// hooks start measuring then, with the indicators drawn.
+func (s *Shell) Settled() bool {
+	st := &s.studies
+	return s.chart.Data() != nil && !s.loads.Busy() && !s.dirty.Load() && !st.runs.Busy() && !st.due && !st.rerun.Load()
+}
+
 // Close stops the chart's live feed, cancels the load, the sources check, the search, the indicators'
 // run and the watchlist's symbol checks and quote requests in flight, stops the chart's rebuild under
 // way, stops listening to the state and saves the preferences. Everything that asks Data stops here, the

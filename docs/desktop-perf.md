@@ -199,3 +199,37 @@ A still chart draws no frames, and the process used 0.41 ms of CPU in 10 s, 0.00
 1ed9723 it was 0.48 ms, and two more runs without `footprint` gave 0.30 and 0.49 ms. A Go program that does
 nothing but sleep and read its own CPU time uses 0.06 to 0.15 ms in 10 s. So part of it is Go's runtime and
 the measurement itself. I didn't look for the rest.
+
+## Stage 1b shell
+
+Stage 1a's limits hold with the whole window around the chart: the header, the bottom bar, the side panel with
+its rail, and indicators in panes. The window is the app's own, opened by `-shell` on the fixture: its data
+serves the 50,000 one-hour bars for any symbol and has no live feed and no quotes, its state is in a temp
+folder that it removes when it closes, and it takes no lock and starts no server. The last two rows are on
+BINANCE:BTCUSDT 1D from the network: the app itself on a temp `-home` with `-port 0`, and 1a's bare window.
+
+| Run | Limit | Measured |
+| --- | --- | --- |
+| Idle for 10 s, the side panel on the watchlist, EMA 21 and RSI on the chart | at most 1 frame (the clock's minute), under 1 ms of CPU | |
+| The same, footprint 20 s and 29 s after the chart was drawn | 150 MB | |
+| Panning candles, 1,280 bars in view, no indicators | build p99 1.5 ms, frame p99 8 ms, 59 fps or more, peak 250 MB | |
+| Panning candles, 1,280 bars in view, EMA 21, an RSI pane and a MACD pane | build p99 3.0 ms, frame p99 8 ms, peak 250 MB | |
+| Panning fully zoomed out, no indicators | peak 300 MB | |
+| Idle for 10 s on BINANCE:BTCUSDT 1D, live, no indicators, the side panel closed: frames, CPU, footprint at 20 s and 29 s | none, recorded | |
+| 1a's bare window, the same | none, recorded | |
+
+The fixture's last bar has closed, so its idle run has the bottom bar's clock at most, one frame a minute. On
+a live symbol the last bar is open, and the countdown to its close asks for a frame a second; the live runs
+record what that costs. Their side panel is closed so that the watchlist's quotes, every 5 seconds, aren't in
+the numbers. PR 3's review measured 172 to 192 MB and 20 to 30 ms of CPU in 10 s there, for the app and for
+the bare window alike.
+
+`cmd/tradecraft-desktop/perf.sh shell` makes the six runs and prints the table's numbers. Build, frame, fps and
+footprint are measured as for 1a above, and build is the whole window's layout. The app's window doesn't set
+the garbage collector to half of what is in use, nor give memory back after a load, as 1a's bare window does
+(`debug.SetGCPercent(50)` and `leavesGarbage` in `bare.go`).
+
+In CI the `perf` job runs `TestShellOpBuildBudget` (`internal/desktop/shell/perf_test.go`) with
+`TRADECRAFT_PERF_BUDGET=ci`: the shell's layout in a 1280 × 832 dp window at 2× while the chart pans over
+1,280 bars, without a GPU. It fails over twice the bounds, 3.0 ms p99 for candles alone and 6.0 ms with the
+three indicators. With `TRADECRAFT_PERF_BUDGET=mac` the bounds are 1.5 and 3.0 ms.
