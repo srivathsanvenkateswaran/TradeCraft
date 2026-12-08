@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image/color"
 	"math"
+	"reflect"
 	"slices"
 	"strconv"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"gioui.org/io/input"
 	"gioui.org/op"
 
+	"tradecraft/internal/desktop/chart/scale"
 	"tradecraft/internal/desktop/theme"
 	"tradecraft/internal/series"
 	"tradecraft/internal/ta"
@@ -633,6 +635,33 @@ func TestSessionsAreSplitWhenTheTimesChange(t *testing.T) {
 	if want := ta.ProfileSessions(c.disp.bars, "day"); !slices.Equal(c.profiles.list[0].spans, want) {
 		t.Errorf("after new bars the sessions are wrong")
 	}
+	// A rebuilt type has other display bars: Renko's bricks are split anew, and again when a live bar
+	// changes its box (rebuilt on the UI thread here, without Wake).
+	c.SetType(Renko)
+	c.SetStudies(st(24))
+	layoutFrame(c, &r, &ops)
+	if c.profiles.splits != splits+2 {
+		t.Errorf("Renko's bricks were split into sessions %d times", c.profiles.splits-splits-1)
+	}
+	if want := ta.ProfileSessions(c.disp.bars, "day"); !slices.Equal(c.profiles.list[0].spans, want) {
+		t.Errorf("Renko's sessions are %v, want %v", c.profiles.list[0].spans, want)
+	}
+	gen, box := c.Generation(), c.disp.box
+	b := c.data.Bars[len(c.data.Bars)-1]
+	b.Time += 3600
+	b.High, b.Low = b.Close*1.5, b.Close*0.5
+	c.AppendBar(b, nil)
+	c.SetStudies(st(24))
+	layoutFrame(c, &r, &ops)
+	if c.disp.box == box || c.Generation() == gen {
+		t.Fatal("the bar didn't change Renko's box; the test proves nothing")
+	}
+	if c.profiles.splits != splits+3 {
+		t.Errorf("bricks of another box were split %d times", c.profiles.splits-splits-2)
+	}
+	if want := ta.ProfileSessions(c.disp.bars, "day"); !slices.Equal(c.profiles.list[0].spans, want) {
+		t.Errorf("after another box the sessions are %v, want %v", c.profiles.list[0].spans, want)
+	}
 }
 
 // A frame where only the pointer moved lays out no profile: the visible range's is recorded once for what it
@@ -656,5 +685,43 @@ func TestVisibleProfileIsRecorded(t *testing.T) {
 	layoutFrame(c, &r, &ops)
 	if c.profiles.layouts != layouts+1 {
 		t.Errorf("a pan laid the profile out %d times", c.profiles.layouts-layouts)
+	}
+	// Another theme, and a live tick that changes the data, lay it out again; the pointer still doesn't.
+	c.Theme = Light
+	layoutFrame(c, &r, &ops)
+	if c.profiles.layouts != layouts+2 {
+		t.Errorf("another theme laid the profile out %d times", c.profiles.layouts-layouts-1)
+	}
+	last := c.data.Bars[len(c.data.Bars)-1]
+	last.Close, last.Volume = last.Close+1, last.Volume+100
+	c.UpdateLastBar(last, nil)
+	layoutFrame(c, &r, &ops)
+	if c.profiles.layouts != layouts+3 {
+		t.Errorf("a live tick laid the profile out %d times", c.profiles.layouts-layouts-2)
+	}
+	c.SetHover(f32.Pt(150, 120))
+	layoutFrame(c, &r, &ops)
+	if c.profiles.layouts != layouts+3 {
+		t.Error("the pointer laid the profile out after the theme and the tick")
+	}
+}
+
+// The visible profile's key compares a price scale by its numbers' bits: one with a NaN in it (a Percent
+// scale without a base) equals itself, so the profile isn't laid out again in every frame.
+func TestVisibleKeyWithANaN(t *testing.T) {
+	ps := scale.PriceScale{H: 300, Min: 1, Max: 2, Conv: scale.Conv{Mode: scale.Percent, Base: math.NaN()}}
+	a := visKey{lo: 1, hi: 9, ps: scaleKeyOf(ps)}
+	b := a
+	if a != b {
+		t.Error("a key with a NaN isn't equal to itself")
+	}
+	other := ps
+	other.Max = 3
+	if a == (visKey{lo: 1, hi: 9, ps: scaleKeyOf(other)}) {
+		t.Error("keys of two scales are equal")
+	}
+	// scaleKeyOf names every field: one added to the scale has to be added there too.
+	if n, m, l := reflect.TypeFor[scale.PriceScale]().NumField(), reflect.TypeFor[scale.Conv]().NumField(), reflect.TypeFor[scale.LogFormula]().NumField(); n != 9 || m != 3 || l != 2 {
+		t.Errorf("PriceScale has %d fields, Conv %d, LogFormula %d: scaleKeyOf has 9, 3 and 2", n, m, l)
 	}
 }

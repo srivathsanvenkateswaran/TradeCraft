@@ -440,12 +440,29 @@ func (c *Chart) drawProfiles(ops *op.Ops, f *frame) {
 type visKey struct {
 	lo, hi  int
 	data    uint64 // Chart.dataVer, with the studies
-	ps      scale.PriceScale
+	ps      scaleKey
 	plot    image.Rectangle
 	ratio   float64
 	ratioSp float32
 	locale  system.Locale
 	theme   Theme
+}
+
+// scaleKey is a price scale as visKey compares it: its numbers by their bits, so that one with a NaN, as a
+// Percent scale's base can be, equals itself and doesn't have the profile laid out in every frame.
+type scaleKey struct {
+	nums     [10]uint64
+	mode     scale.Mode
+	inverted bool
+}
+
+func scaleKeyOf(ps scale.PriceScale) scaleKey {
+	b := math.Float64bits
+	return scaleKey{
+		nums: [10]uint64{b(ps.H), b(ps.Min), b(ps.Max), b(ps.MarginTop), b(ps.MarginBot), b(ps.Above), b(ps.Below),
+			b(ps.Conv.Base), b(ps.Conv.Log.LogicalOffset), b(ps.Conv.Log.CoordOffset)},
+		mode: ps.Conv.Mode, inverted: ps.Inverted,
+	}
 }
 
 // addVisibleProfiles adds the visible range's profiles to gtx.Ops, between the body's grid and the rest of it
@@ -462,7 +479,7 @@ func (c *Chart) addVisibleProfiles(gtx layout.Context, f *frame) {
 		ps.visOK = false
 		return
 	}
-	k := visKey{f.lo, f.hi, c.dataVer, f.ps, f.plot, f.ratio, gtx.Metric.PxPerSp, gtx.Locale, c.Theme}
+	k := visKey{f.lo, f.hi, c.dataVer, scaleKeyOf(f.ps), f.plot, f.ratio, gtx.Metric.PxPerSp, gtx.Locale, c.Theme}
 	if !ps.visOK || k != ps.visKey {
 		c.visOps.Reset()
 		rec := gtx

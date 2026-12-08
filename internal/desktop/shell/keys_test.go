@@ -265,6 +265,7 @@ func TestAltReleasedFirst(t *testing.T) {
 	for _, letters := range []bool{false, true} {
 		ts := openTestShell(t, "", &memPrefs{}, image.Pt(1280, 800), 1)
 		waitForLoad(t, ts.Shell, ts.w, ts.data)
+		waitForStudies(t, ts) // the default EMA and RSI land before the keys, as in newKeyShell
 		ks := &keyShell{testShell: ts}
 		if letters {
 			ks.onLetter(func(l string) { ks.letters = append(ks.letters, l) })

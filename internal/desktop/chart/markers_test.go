@@ -485,7 +485,7 @@ func TestALiveTickDoesntPlaceTheMarkersAgain(t *testing.T) {
 		next.Time += 3600
 		c.AppendBar(next, nil)
 		layoutFrame(c, &r, &ops)
-		if typ == Candles && c.markState.builds != builds {
+		if c.markState.builds != builds {
 			t.Errorf("%s: a new bar placed every marker again", typ.Name())
 		}
 		if got := []int{c.markState.marks[0].bar, c.markState.marks[1].bar}; got[0] != n-1 || got[1] != n {
@@ -585,5 +585,38 @@ func TestMarkerExtentCoversTheShape(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// A change of display bars' times that isn't a new bar after the last places every marker again: Renko's
+// last brick made anew from a moved close, and another chart type. placeMarks' shortcut, which places only
+// the markers on the old last bar, is for new bars after it alone.
+func TestMovedBarsPlaceTheMarkersAgain(t *testing.T) {
+	const n = 400
+	bars := testBars(n)
+	c := markerChart(Renko, n, markerStudy(Marker{Time: bars[n/2].Time, Position: "aboveBar", Shape: "circle"}))
+	var r input.Router
+	var ops op.Ops
+	layoutFrame(c, &r, &ops)
+	builds, times := c.markState.builds, slices.Clone(c.disp.times)
+	last := c.data.Bars[n-1]
+	last.Close -= 3 * c.disp.box // the last bricks turn
+	last.Low = min(last.Low, last.Close)
+	c.UpdateLastBar(last, nil)
+	layoutFrame(c, &r, &ops)
+	same := 0
+	for same < min(len(times), len(c.disp.times)) && times[same] == c.disp.times[same] {
+		same++
+	}
+	if same >= len(times) {
+		t.Fatal("the tick didn't change a brick's time; the test proves nothing")
+	}
+	if c.markState.builds != builds+1 {
+		t.Errorf("bricks that moved placed the markers %d times, want once", c.markState.builds-builds)
+	}
+	c.SetType(Candles)
+	layoutFrame(c, &r, &ops)
+	if c.markState.builds != builds+2 {
+		t.Errorf("another type placed the markers %d times, want once", c.markState.builds-builds-1)
 	}
 }
