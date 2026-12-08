@@ -22,8 +22,9 @@ const imeKeyCode = 229
 // nothing for it.
 //
 // The listener is on the capture phase, so it hears the copy too, on its way to the text area, and leaves
-// it alone as it does every key that is the text area's, but for two kinds: the browser's own undo is
-// cancelled, and an input method's keys and those that switch tabs are kept from Gio (webclient.Hide).
+// it alone as it does every key that is the text area's, but for these: the browser's own undo is
+// cancelled, an input method's keys and those that switch tabs are kept from Gio (webclient.Hide), and
+// select all, undo and redo on a keyboard for another alphabet are sent again with the Latin letter.
 func forwardKeys(window js.Value, area func() js.Value) {
 	forward := func(e js.Value) {
 		to := area()
@@ -40,7 +41,6 @@ func forwardKeys(window js.Value, area func() js.Value) {
 		}
 		if webclient.Hide(k) {
 			e.Call("stopPropagation") // on its way to the text area, where Gio would take it
-			return
 		}
 		name, send, cancel := webclient.Forward(k)
 		kind := text(e.Get("type"))
@@ -54,6 +54,8 @@ func forwardKeys(window js.Value, area func() js.Value) {
 		init.Set("key", name)
 		init.Set("code", k.Code)
 		init.Set("altKey", k.Alt)
+		init.Set("ctrlKey", k.Ctrl)
+		init.Set("metaKey", k.Meta)
 		init.Set("shiftKey", webclient.ForwardShift(name, k.Shift))
 		init.Set("repeat", k.Repeat)
 		init.Set("cancelable", true)

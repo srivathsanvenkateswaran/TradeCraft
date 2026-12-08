@@ -21,14 +21,14 @@ type Key struct {
 // the app has the keyboard. Every other key goes to the window, and the app hears of it only through the
 // copy. What is cancelled is what tradingview.com cancels (tradingview-ui-measurements.md, 26), and
 // nothing with ⌘ or Ctrl, which are the browser's and the system's, but undo and redo in a text field.
+//
+// The app knows its keys by the letters A to Z, and a keyboard for another alphabet has none: there the key
+// with у is E, by its place (latin). In a text field that goes only for the editing keys, and what is typed
+// is what the keyboard says.
 func Forward(k Key) (key string, forward, cancel bool) {
 	switch {
 	case k.OnTextArea:
-		// Gio has it already. The browser's own undo and redo are cancelled: the app's field has its
-		// own, and the browser's would change Gio's text area under it, which Gio takes for typing.
-		// They are known by the key's character: on a German keyboard Z is where Y is on others.
-		undo := (k.Meta || k.Ctrl) && !k.Alt && (strings.EqualFold(k.Key, "z") || strings.EqualFold(k.Key, "y"))
-		return "", false, undo
+		return editingKey(k)
 	case k.Meta || k.Ctrl: // ⌘T, ⌘L, ⌘R, zoom, Ctrl+Tab; Ctrl with Alt is AltGr on Windows
 		return "", false, false
 	}
@@ -65,10 +65,58 @@ func Forward(k Key) (key string, forward, cancel bool) {
 	case "^": // symbol search, for an index
 		return k.Key, true, false
 	}
-	if r, size := utf8.DecodeRuneInString(k.Key); size > 0 && size == len(k.Key) && (unicode.IsLetter(r) || unicode.IsDigit(r)) {
-		return k.Key, true, false
+	if name, ok := latin(k); ok {
+		return name, true, false
 	}
 	return "", false, false
+}
+
+// editingKey is Forward for a key on the text area, which Gio hears without the page: select all, undo and
+// redo are the ones to do something about.
+//
+// The browser's own undo and redo are cancelled: the app's field has its own, and the browser's would change
+// Gio's text area under it, which Gio takes for typing. They are known by the key's character: on a German
+// keyboard Z is where Y is on others. And a key with a letter of another alphabet is sent again as the
+// Latin one, which is the only one that Gio and the field know. The browser's own select all would be one of
+// the text area and not of the field.
+func editingKey(k Key) (key string, forward, cancel bool) {
+	if k.Composing || !(k.Meta || k.Ctrl) || k.Alt { // Ctrl with Alt is AltGr on Windows
+		return "", false, false
+	}
+	name, _ := latin(k)
+	name = strings.ToLower(name)
+	again := !strings.EqualFold(name, k.Key)
+	switch {
+	case name == "z", name == "y":
+	case name == "a" && again && !k.Shift: // a Latin A selects all in Gio; with Shift it is Chrome's
+	default:
+		return "", false, false
+	}
+	if !again {
+		return "", false, true
+	}
+	return name, true, true
+}
+
+// latin is the letter or digit that a key types, as it is if it is a Latin one. One of another alphabet is the
+// Latin letter or the digit at the key's place, or itself where that has none.
+func latin(k Key) (string, bool) {
+	if k.Key == "" {
+		return "", false
+	}
+	for _, r := range k.Key { // two on one key of an Arabic keyboard
+		if r < utf8.RuneSelf && len(k.Key) > 1 || !unicode.IsLetter(r) && !unicode.IsDigit(r) && !unicode.IsMark(r) {
+			return "", false // "Shift", or a sign
+		}
+	}
+	if k.Key[0] < utf8.RuneSelf {
+		return k.Key, true
+	}
+	first, _ := utf8.DecodeRuneInString(k.Key)
+	if c, ok := letterOrDigit(k.Code); ok && (c[0] >= 'a' || unicode.IsDigit(first)) {
+		return c, true // é on a French keyboard is at the place of 2, and isn't a 2
+	}
+	return k.Key, true
 }
 
 // letterOrDigit is the letter or digit of a key's place on the keyboard, from the DOM event's code:
@@ -99,8 +147,9 @@ func ForwardShift(key string, shift bool) bool {
 // arrows and the Page keys whatever is held with them.
 //
 // So a key that an input method is working on is hidden: the Enter that commits a composition would
-// pick a symbol, and Backspace would delete in the field as well as in the composition. And so is Ctrl
-// or ⌘ with Tab, Page Up or Page Down, which go from tab to tab and are the browser's.
+// pick a symbol, and Backspace would delete in the field as well as in the composition. So is Ctrl or ⌘
+// with Tab, Page Up or Page Down, which go from tab to tab and are the browser's, and a key that Forward
+// sends again under another name.
 func Hide(k Key) bool {
 	if !k.OnTextArea {
 		return false
@@ -114,5 +163,6 @@ func Hide(k Key) bool {
 			return true
 		}
 	}
-	return false
+	_, again, _ := Forward(k)
+	return again
 }

@@ -158,6 +158,15 @@ func (p *fakePage) want(when, text string) {
 	}
 }
 
+// shortcut is the key that select all has in Gio's editor: Command or Ctrl, by navigator.platform, which is
+// the system's that the test runs on.
+func shortcut() string {
+	if key.ModShortcut == key.ModCommand {
+		return "meta"
+	}
+	return "ctrl"
+}
+
 func TestTypingInThePage(t *testing.T) {
 	p := newPage(t, "darwin", "")
 	p.typed("abc")
@@ -231,7 +240,7 @@ func TestAnInputMethodInThePage(t *testing.T) {
 			p.want("given up in the text", "x日本yzé蚊t")
 
 			// Over a selection.
-			p.do("key", "a", "KeyA", "meta")
+			p.do("key", "a", "KeyA", shortcut())
 			p.do("compose", "ab")
 			p.do("commit", "c", safari)
 			p.typed("d")
@@ -372,4 +381,29 @@ func TestTypingOverASelection(t *testing.T) {
 	p.do("commit", "é", false)
 	p.typed("t")
 	p.want("an accent over everything", "ét")
+}
+
+// On a keyboard for another alphabet the editing keys have its letters, and are known by their place. What
+// is typed is what the keyboard says.
+func TestAnotherAlphabetInThePage(t *testing.T) {
+	mod, goos := shortcut(), "windows"
+	if mod == "meta" {
+		goos = "darwin"
+	}
+	p := newPage(t, goos, "")
+	p.do("key", "ф", "KeyA")
+	p.do("key", "я", "KeyZ")
+	p.want("typed", "фя")
+	if !p.do("key", "я", "KeyZ", mod).Bool() {
+		t.Error("the browser has its own undo")
+	}
+	p.want("undo", "ф")
+	p.do("key", "Я", "KeyZ", mod+" shift")
+	p.want("redo", "фя")
+	p.do("key", "ф", "KeyA", mod)
+	if got := p.Selected(); got != "фя" {
+		t.Errorf("after select all %q is selected", got)
+	}
+	p.do("key", "у", "KeyE")
+	p.want("typed over it", "у")
 }
