@@ -1,12 +1,14 @@
 package server_test
 
 import (
+	"bufio"
 	"errors"
 	"io"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -90,4 +92,60 @@ func TestStop(t *testing.T) {
 		t.Fatalf("the folder isn't free: %v", err)
 	}
 	w2.Release()
+}
+
+// A page that stopped reading its event stream holds up neither a change of the state nor Stop.
+func TestAStuckStreamHoldsNothingUp(t *testing.T) {
+	oldDir := store.DataDir
+	store.DataDir = t.TempDir()
+	t.Cleanup(func() { store.DataDir = oldDir })
+	w, err := instance.Acquire(store.DataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Release()
+	s := server.New(server.Config{Web: fstest.MapFS{"index.html": {Data: []byte("ok")}}})
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hs := &http.Server{Handler: s}
+	go hs.Serve(ln)
+	c, err := net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	io.WriteString(c, "GET /api/events HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+	if line, err := bufio.NewReaderSize(c, 16).ReadString('\n'); err != nil || !strings.Contains(line, "200") {
+		t.Fatal(line, err)
+	}
+
+	// More than the connection's buffers hold, so that the stream's handler is stuck in a write.
+	for range 1000 {
+		s.Events().Broadcast("alert", strings.Repeat(" ", 50_000))
+	}
+	changed := make(chan struct{})
+	go func() {
+		defer close(changed)
+		for i := range 1000 {
+			s.State().Update("desktop", func(st *state.State) { st.Active = &i })
+		}
+	}()
+	select {
+	case <-changed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the stream holds up a change")
+	}
+	began := time.Now()
+	if err := s.Stop(hs, w); err != nil {
+		t.Error(err)
+	}
+	if d := time.Since(began); d > 1500*time.Millisecond {
+		t.Errorf("the stream held up the stop for %v", d)
+	}
+	b, _ := os.ReadFile(filepath.Join(store.DataDir, state.File))
+	if same, _ := state.SameJSON([]byte(`{"active":999}`), b); !same {
+		t.Errorf("saved %s", b)
+	}
 }

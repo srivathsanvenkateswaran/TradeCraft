@@ -44,6 +44,7 @@ func init() {
 				}
 				return nil, err
 			}
+			s.customChanged()
 			id := customjs.IDFor(file)
 			return struct {
 				OK       bool             `json:"ok"`

@@ -53,6 +53,7 @@ type Server struct {
 
 	state     *state.Store // nil when it couldn't be opened
 	stateErr  error        // why
+	unwatch   func()       // ends the state events; nil without a state
 	dataDirID string
 
 	healthMu     sync.Mutex
@@ -86,6 +87,9 @@ func New(cfg Config) *Server {
 			log.Printf("couldn't read your charts, lists and drawings: %v. The file stays as it is, and nothing is saved until TradeCraft is started again and can read it", s.stateErr)
 		}
 	}
+	if s.state != nil {
+		s.unwatch = s.state.Subscribe(s.stateChanged)
+	}
 	s.routesCore()
 	areaMu.Lock()
 	for _, f := range areas {
@@ -95,7 +99,8 @@ func New(cfg Config) *Server {
 	return s
 }
 
-// Events is the server-sent event hub (alerts pop up in the browser through it).
+// Events is the server-sent event hub. Alerts pop up in the browser through it, and the pages hear of
+// changes to the state and the custom indicators.
 func (s *Server) Events() *Hub { return s.events }
 
 // State is the saved layout, watchlists and drawings, or nil when they couldn't be read. Stop closes it.
@@ -118,6 +123,9 @@ func (s *Server) Stop(hs *http.Server, w *instance.Writer) error {
 		defer close(checker)
 		alerts.Default().Stop()
 	}()
+	if s.unwatch != nil {
+		s.unwatch()
+	}
 	s.events.Close()
 	hs.Shutdown(ctx)
 	select {
