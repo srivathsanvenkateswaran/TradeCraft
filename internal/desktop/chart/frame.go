@@ -187,6 +187,7 @@ func (c *Chart) computeScales(gtx layout.Context, f *frame) Status {
 	}
 	pmin, pmax = c.studySpan(f, 0, pmin, pmax)
 	c.placeMarks()
+	c.syncProfiles()
 	if pmin > pmax { // none of the bars in view has a price
 		return NoPrices
 	}

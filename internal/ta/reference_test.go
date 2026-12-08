@@ -1090,6 +1090,29 @@ func TestVolumeProfileConservesVolume(t *testing.T) {
 	}
 }
 
+// VolumeProfileInto gives what VolumeProfileOf gives, in the slices the profile has when they are long
+// enough, so that a chart can compute one in every frame without garbage.
+func TestVolumeProfileIntoReusesItsSlices(t *testing.T) {
+	bars := btc(t)
+	var p Profile
+	for _, span := range [][2]int{{0, 200}, {200, 260}, {300, 301}, {0, 0}} {
+		sample := bars[len(bars)-400+span[0] : len(bars)-400+span[1]]
+		want := VolumeProfileOf(sample, 24, 70)
+		ok := VolumeProfileInto(&p, sample, 24, 70)
+		if ok != (want != nil) {
+			t.Fatalf("bars %v: ok %v, VolumeProfileOf %v", span, ok, want)
+		}
+		if ok && !reflect.DeepEqual(p, *want) {
+			t.Errorf("bars %v: %+v, want %+v", span, p, *want)
+		}
+	}
+	sample := bars[len(bars)-200:]
+	VolumeProfileInto(&p, sample, 24, 70)
+	if n := testing.AllocsPerRun(20, func() { VolumeProfileInto(&p, sample, 24, 70) }); n != 0 {
+		t.Errorf("%v allocations with slices long enough", n)
+	}
+}
+
 // Markov regime: states follow the trailing-return rule, odds are probabilities, and no bar uses a
 // transition that hadn't happened yet.
 func TestMarkovRegimeNeverLooksAhead(t *testing.T) {

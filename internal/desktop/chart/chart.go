@@ -99,10 +99,11 @@ type Chart struct {
 	fresh   bool // reset the view on the next layout, once the plot width is known
 	hold    hold
 
-	studies   []Study   // see SetStudies
-	markState markState // the studies' markers and bar colours (see markers.go)
-	fromLines bool      // the studies are data.Lines' (see linesToStudies)
-	gen       uint64    // see Generation
+	studies   []Study      // see SetStudies
+	markState markState    // the studies' markers and bar colours (see markers.go)
+	profiles  profileState // their volume profiles (see profile.go)
+	fromLines bool         // the studies are data.Lines' (see linesToStudies)
+	gen       uint64       // see Generation
 
 	mode     scale.Mode
 	inverted bool

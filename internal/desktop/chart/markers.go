@@ -142,9 +142,9 @@ type markGroup struct {
 // its pane.
 func drawsMarks(s *Study) bool { return !s.Hidden && s.Err == "" && !s.Pending }
 
-// marksChanged says that the markers have to be placed again: the studies or what they draw changed, or the
-// display bars' times did.
-func (c *Chart) marksChanged() { c.markState.dirty = true }
+// marksChanged says that the markers have to be placed again, and the profiles set up again: the studies or
+// what they draw changed, or the display bars' times did.
+func (c *Chart) marksChanged() { c.markState.dirty, c.profiles.dirty = true, true }
 
 // placeMarks puts the drawn studies' markers on display bars and takes their bar colours, after
 // marksChanged. When the only change is new bars after the last, only the markers on the old last bar,

@@ -1208,6 +1208,28 @@ What the chart takes: nothing of the above. TradingView's built-ins draw Pine sh
 - (browser) The price scale keeps 1.5 markers and two gaps, 21 dp at spacing 6, above and below the prices when there are markers on that side, and half that on both sides when they are all in the bars.
 - (P) Light theme not measured; the shapes take the indicator's colours in both.
 
+## 19. Volume profiles
+
+2026-12-08, for PR 6's Task 44. Not measured: TradingView offers its volume profiles (Visible Range, Session and Fixed Range) to paid plans only, and the owner's account is free. The owner may compare the three drawings with TradingView's with a paid account. Until then the chart draws them as the browser version does (`web/js/volume-profile.js`), and every value below is (browser). Lengths are dp (the file's CSS px).
+
+| Part | Visible range (`vpvr`) | Session (`svp`) | Fixed range (`frvp`) |
+|---|---|---|---|
+| Bars | those in view (the strict visible range), again whenever it changes | each session's: days on intraday charts, months on daily ones, years on slower ones for `Auto`; or `Day`, `Week`, `Month` | from the first bar at or after Start to the last at or before End; no End is the last bar, no Start the last 150 bars |
+| Where | against the plot's right edge | from half a bar before the session's first bar | from half a bar before the range's first bar |
+| Width of the busiest row | `Width` % of the plot, 5 to 80 | `Width` % of the session, 5 to 100; a session is at least one bar spacing wide | `Width` % of the range, 5 to 100 |
+| Rows | `Rows`, 4 to 200, each a dp less high than its price range and at least 1 | the same | the same |
+| Up volume | `rgba(8,153,129,0.45)` in the value area, 0.2 outside, left of the down volume | `rgba(8,153,129,0.4)`, 0.16 outside, first from the left | `rgba(8,153,129,0.45)`, 0.18 outside, first from the left |
+| Down volume | `rgba(242,54,69,…)`, same alphas, at the right edge | `rgba(242,54,69,…)`, same alphas, after the up volume | `rgba(242,54,69,…)`, same alphas, after the up volume |
+| Point of control | `#ff9800` dashed 4 on, 3 off, 1 wide, across the plot, with "POC" in 10 px at 4 from the right edge, its baseline 4 above the line | `#ff9800` 1.5 wide across the session | `#ff9800` 1.5 wide across the range |
+| Band | none | none | `rgba(41,98,255,0.06)` over the range, the pane's full height |
+| Order | under everything, the grid included (primitives with zOrder `bottom`) | the same | the same |
+
+What the chart does otherwise:
+
+- On an upside-down scale the browser draws each row 1 px high, as it takes a row's top from its upper price. The chart draws the rows from whichever of their two prices is higher on screen.
+- The grid's dots are drawn opaque (the chart's `grid.go`), so where a dot crosses a profile it shows the grid over the background, not over the profile.
+- The visible range's profile is drawn under the session and fixed range ones whatever the order of the indicators.
+
 ---
 
 ## Not seen

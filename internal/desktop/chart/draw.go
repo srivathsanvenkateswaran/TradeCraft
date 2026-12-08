@@ -54,6 +54,7 @@ type batch struct {
 	cols                           []scale.Column
 	segs                           []dash.Seg
 	spans                          [][2]int
+	prof                           [profParts][]frect // see layoutProfile
 }
 
 // Layout draws the chart into gtx.Constraints.Max and handles its input. The body is drawn
@@ -67,6 +68,7 @@ func (c *Chart) Layout(gtx layout.Context) layout.Dimensions {
 	c.scratch.Reset()
 	c.dots = false
 	if c.nextFrame(gtx) {
+		c.drawVisibleProfiles(gtx, &c.last)
 		c.addBody(gtx)
 		c.drawOverlay(gtx, &c.last)
 	} else if c.leg.hits, c.leg.ok = c.leg.hits[:0], false; c.status == NoPrices {

@@ -60,7 +60,24 @@ func goldenChart(gc goldenCase) *Chart {
 	if gc.Markers {
 		c.SetStudies(markerGoldenStudies(c.disp.bars))
 	}
+	if gc.Profile != "" {
+		c.SetStudies([]Study{profileGoldenStudy(gc.Profile, c.disp.bars)})
+	}
 	return c
+}
+
+// profileGoldenStudy is the volume profile of the profiles' golden images with its default settings: of
+// the bars in view, of each day, or of the bars from 100 to 30 before the last, which are in view.
+func profileGoldenStudy(kind string, bars []series.Candle) Study {
+	p := Profile{Kind: Visible, Rows: 24, Width: 30, ValueArea: 70}
+	switch kind {
+	case "sessions":
+		p = Profile{Kind: Sessions, Period: "Auto", Rows: 24, Width: 70, ValueArea: 70}
+	case "fixed":
+		n := len(bars)
+		p = Profile{Kind: FixedRange, From: bars[n-100].Time, To: bars[n-30].Time, Rows: 24, Width: 70, ValueArea: 70}
+	}
+	return Study{ID: "vp", Name: "Volume profile", Profile: &p}
 }
 
 // markerGoldenStudies is the studies of the markers' golden images, on the last 150 bars, which are in view:

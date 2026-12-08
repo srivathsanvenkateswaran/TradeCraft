@@ -62,6 +62,8 @@ func newPanner(tb testing.TB, typ Type, batchPaths bool, studies studySet) *pann
 		c.SetStudies(paneStudies(c.disp.bars))
 	case withMarkers:
 		c.SetStudies(append(priceStudies(c.disp.bars), markerStudies(c.disp.bars)))
+	case withProfiles:
+		c.SetStudies(append(priceStudies(c.disp.bars), profileStudies(c.disp.bars)...))
 	}
 	p := &panner{c: c, gtx: layout.Context{
 		Ops:         new(op.Ops),
@@ -129,11 +131,22 @@ func percentile(times []time.Duration, p int) time.Duration {
 type studySet uint8
 
 const (
-	noStudies   studySet = iota
-	onPrice              // priceStudies
-	inPanes              // paneStudies
-	withMarkers          // priceStudies and markerStudies
+	noStudies    studySet = iota
+	onPrice               // priceStudies
+	inPanes               // paneStudies
+	withMarkers           // priceStudies and markerStudies
+	withProfiles          // priceStudies and profileStudies
 )
+
+// profileStudies is the three volume profiles with their default settings: of the bars in view, of each
+// day, which puts about 54 in view, and of the last 600 bars.
+func profileStudies(bars []series.Candle) []Study {
+	return []Study{
+		{ID: "vpvr", Name: "VPVR", Profile: &Profile{Kind: Visible, Rows: 24, Width: 30, ValueArea: 70}},
+		{ID: "svp", Name: "SVP", Profile: &Profile{Kind: Sessions, Period: "Auto", Rows: 24, Width: 70, ValueArea: 70}},
+		{ID: "frvp", Name: "FRVP", Profile: &Profile{Kind: FixedRange, From: bars[len(bars)-600].Time, Rows: 24, Width: 70, ValueArea: 70}},
+	}
+}
 
 // markerStudies is a study with markers on two bars in five, about 510 of the 1,280 bars in view, half of
 // them with a text, in all positions and shapes and in two colours, as candle patterns and crosses have, and
@@ -279,14 +292,14 @@ type panCase struct {
 }
 
 // panCases is what the budget is measured for: every chart type, candles with priceStudies and candles with
-// paneStudies, and candles with priceStudies and markerStudies. Those with studies have the bound of the other
+// paneStudies, and candles with priceStudies and markerStudies or profileStudies. Those with studies have the bound of the other
 // types.
 var panCases = func() (cs []panCase) {
 	for _, typ := range Types {
 		cs = append(cs, panCase{typ.ID(), typ, noStudies})
 	}
 	return append(cs, panCase{"candles-studies", Candles, onPrice}, panCase{"candles-panes", Candles, inPanes},
-		panCase{"candles-markers", Candles, withMarkers})
+		panCase{"candles-markers", Candles, withMarkers}, panCase{"candles-profiles", Candles, withProfiles})
 }()
 
 // drawings is the ways to draw rectangles (see Chart.BatchPaths). Every type has some, if only the grid

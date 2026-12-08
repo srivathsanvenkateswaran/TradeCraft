@@ -110,7 +110,7 @@ func (c *Chart) addBody(gtx layout.Context) {
 }
 
 // drawBody draws the part of the chart that stays as it is while the pointer moves and the countdown
-// ticks: grid, series, price line, markers, volume, studies, the indicator panes, and both axes' labels. It must
+// ticks: the session and fixed range volume profiles, grid, series, price line, markers, volume, studies, the indicator panes, and both axes' labels. It must
 // not add input ops, or use anything that preKey doesn't cover.
 func (c *Chart) drawBody(gtx layout.Context, f *frame) {
 	ops := gtx.Ops
@@ -119,6 +119,7 @@ func (c *Chart) drawBody(gtx layout.Context, f *frame) {
 
 	// ---- plot ----
 	pc := clip.Rect(f.plot).Push(ops)
+	c.drawProfiles(ops, f)
 	c.drawGrid(ops, f)
 
 	c.percentBaseLine(f)

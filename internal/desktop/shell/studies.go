@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"image"
 	"image/color"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -482,6 +483,7 @@ func studiesOf(lib indicators.Lib, specs []indicators.Spec, res []indicators.Res
 				st.Markers[k].Color, _ = colors.parse(m.Color)
 			}
 		}
+		st.Profile = profileOf(r)
 		if r.BarColors != nil {
 			st.BarColors = make([]color.NRGBA, len(r.BarColors))
 			for k, c := range r.BarColors {
@@ -493,6 +495,33 @@ func studiesOf(lib indicators.Lib, specs []indicators.Spec, res []indicators.Res
 		out = append(out, st)
 	}
 	return out
+}
+
+// profileOf is the volume profile a result asks the chart for, or nil. Run gives one only to an indicator
+// that is drawn. Rows are truncated as the browser's rows | 0 does it, and a time that isn't a number is
+// 0, as its from || 0.
+func profileOf(r *indicators.Result) *chart.Profile {
+	switch {
+	case r.Profile != nil:
+		p := r.Profile
+		return &chart.Profile{Kind: chart.Visible, Rows: jsInt(p.Rows), Width: p.Width, ValueArea: p.ValueArea}
+	case r.Session != nil:
+		p := r.Session
+		return &chart.Profile{Kind: chart.Sessions, Period: p.Period, Rows: jsInt(p.Rows), Width: p.Width, ValueArea: p.ValueArea}
+	case r.Range != nil:
+		p := r.Range
+		return &chart.Profile{Kind: chart.FixedRange, From: int64(jsInt(p.From)), To: int64(jsInt(p.To)),
+			Rows: jsInt(p.Rows), Width: p.Width, ValueArea: p.ValueArea}
+	}
+	return nil
+}
+
+// jsInt is v truncated towards 0, and 0 for what isn't a finite number or is too large to be a time.
+func jsInt(v float64) int {
+	if math.IsNaN(v) || math.Abs(v) > 1<<52 {
+		return 0
+	}
+	return int(v)
 }
 
 // wouldBePanes is the chart pane of each result. A drawn one has the pane Run gave it. One that isn't

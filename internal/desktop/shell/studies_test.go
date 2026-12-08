@@ -935,3 +935,48 @@ func TestMarkersComeFromTheEngine(t *testing.T) {
 		t.Errorf("a hidden MA Cross has %d markers", len(s.Markers))
 	}
 }
+
+// The volume profiles in the state give the chart their profiles, with the settings their indicators
+// return, on the price pane whatever else they have.
+func TestProfilesFromTheState(t *testing.T) {
+	ts := openStudies(t, `{"panes":[{"symbol":"A:ONE","tf":"1h","indicators":[`+
+		`{"uid":"v1","id":"vpvr","params":{}},`+
+		`{"uid":"s1","id":"svp","params":{"period":"Week","rows":12}},`+
+		`{"uid":"f1","id":"frvp","params":{"from":1767600000,"to":1767700000,"width":50}},`+
+		`{"uid":"f2","id":"frvp","params":{}},`+
+		`{"uid":"v2","id":"vpvr","params":{},"hidden":true}]}],"settings":{"volume":false}}`, nil)
+	for _, v := range []struct {
+		uid  string
+		want *chart.Profile
+	}{
+		{"v1", &chart.Profile{Kind: chart.Visible, Rows: 24, Width: 30, ValueArea: 70}},
+		{"s1", &chart.Profile{Kind: chart.Sessions, Period: "Week", Rows: 12, Width: 70, ValueArea: 70}},
+		{"f1", &chart.Profile{Kind: chart.FixedRange, From: 1767600000, To: 1767700000, Rows: 24, Width: 50, ValueArea: 70}},
+		{"f2", &chart.Profile{Kind: chart.FixedRange, Rows: 24, Width: 70, ValueArea: 70}},
+		{"v2", nil},
+	} {
+		s := studyByID(t, ts.chart, v.uid)
+		if (s.Profile == nil) != (v.want == nil) || s.Profile != nil && *s.Profile != *v.want {
+			t.Errorf("%s has the profile %+v, want %+v", v.uid, s.Profile, v.want)
+		}
+		if s.Pane != 0 {
+			t.Errorf("%s is on pane %d", v.uid, s.Pane)
+		}
+	}
+}
+
+// A fixed range profile added from the Indicators dialog starts at the bar that is clicked.
+func TestAnAddedFixedRangeStartsAtTheClickedBar(t *testing.T) {
+	ts := openStudies(t, emaAndRSI, nil)
+	uid := ts.addIndicator("frvp")
+	ts.picker.pickAnchor(uid)
+	ts.w.Frame()
+	waitForStudies(t, ts)
+	x, y, at := barAt(t, ts, 440)
+	ts.w.Click(x, y)
+	ts.w.Frame()
+	waitForStudies(t, ts)
+	if p := studyByID(t, ts.chart, uid).Profile; p == nil || p.Kind != chart.FixedRange || p.From != at || p.To != 0 {
+		t.Errorf("the profile is %+v, want a fixed range from %d to the last bar", p, at)
+	}
+}

@@ -53,7 +53,9 @@ type Study struct {
 	// BarColors is a colour per display bar for candles, hollow candles and bars, body, border and wick
 	// together, in the price pane (Pine's barcolor). The zero colour keeps the bar's own. A later study's
 	// colour wins over an earlier one's.
-	BarColors    []color.NRGBA
+	BarColors []color.NRGBA
+	// Profile is a volume profile behind the price pane's bars, whatever the study's pane (see profile.go).
+	Profile      *Profile
 	NoAutoscale  bool // the price scale doesn't fit the study's values
 	VolumeFormat bool
 	// A study that is hidden, failed (Err) or still being computed (Pending) draws nothing.
