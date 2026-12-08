@@ -981,11 +981,16 @@ func TestRowsOutOfViewCostNothing(t *testing.T) {
 			syms[i] = `"` + id + `"`
 			quotes[id] = quote(100+float64(i), float64(i%7)-3)
 		}
-		ts := watchShell(t, `{"watchlists":{"Main":[`+strings.Join(syms, ",")+`]}}`, 1)
+		ts, ft := quoteShell(t, `{"watchlists":{"Main":[`+strings.Join(syms, ",")+`]}}`, fixedQuotes(nil))
 		ts.setQuotes(quotes)
 		for range 3 {
 			ts.w.Frame()
 		}
+		// The quotes' goroutine is idle, waiting for a tick: what it allocates isn't counted with the frame.
+		ts.asked(t)
+		ft.tick(5 * time.Second)
+		ts.asked(t)
+		ft.tick(5 * time.Second)
 		if got := len(ts.tickers()); got < 20 || got > 30 {
 			t.Fatalf("%d rows are drawn of %d, want those in view", got, n)
 		}
