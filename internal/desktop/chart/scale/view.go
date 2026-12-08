@@ -143,6 +143,7 @@ const leastPart = 1.0 / 3
 
 // WheelDirection is the distances of a wheel event that count: both, or only the larger one when the other
 // is small beside it, so that a scroll along one axis with a finger that isn't quite straight does one thing.
+// The desktop app's events on Windows and X11 have one direction each, and nothing is left out of them.
 func WheelDirection(deltaX, deltaY float64) (dx, dy float64) {
 	switch x, y := math.Abs(deltaX), math.Abs(deltaY); {
 	case x < leastPart*y:

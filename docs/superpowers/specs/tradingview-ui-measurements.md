@@ -2042,9 +2042,10 @@ Chrome sends a trackpad's pinch as wheel events with `ctrlKey` and `deltaY = −
 
 The page's own zoom stayed at 1 in all of them.
 
-**What TradeCraft does**, on the desktop and in the page alike, is the same for the wheel and a trackpad's pinch: how far an event zooms and pans, the right edge that stays, the smaller direction that is left out (under a third of the other), and Ctrl, which changes nothing. Safari's pinch events and the Mac's native pinch zoom as a wheel event of `−100 · ln(scale)` does.
+**What TradeCraft does**, on the desktop and in the page alike, is the same for the wheel and a trackpad's pinch: how far an event zooms and pans, the right edge that stays, and Ctrl, which changes nothing. The smaller direction of an event is left out when it is under a third of the other in the page and in the desktop app on a Mac and on Wayland. Safari's pinch events and the Mac's native pinch zoom as a wheel event of `−100 · ln(scale)` does.
 
 - **The zoom around the pointer** is with `⌘` on a Mac, in the desktop app and in the page, as here, and with Ctrl in the desktop app on Linux, where no pinch arrives as a scroll. There is none on Windows, nor in a page on Windows or Linux: a trackpad's pinch arrives there as a wheel event with Ctrl, and the event doesn't say whether the key is down. What TradingView does on Windows and Linux hasn't been measured.
+- **Differs: the smaller direction in the desktop app on Windows and on X11.** There each event that Gio passes on has one direction, so there is none to leave out, and a trackpad scroll that isn't quite straight pans and zooms, unless the system keeps it straight. Not tried on either.
 - **Differs: how far two fingers zoom.** They zoom around the middle they came down with and don't pan, as here, and when one lifts the other goes on dragging. But twice the distance is twice the spacing, in however many steps. TradingView's factor depends on the number of events (2.6 times in 10 steps).
 
 ---

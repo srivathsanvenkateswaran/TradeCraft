@@ -377,7 +377,8 @@ file and neither drawn nor hit-tested, in both UIs.
 Gio hides whether a scroll came from a wheel or a trackpad and passes no gesture phase or
 momentum, so vertical scroll always zooms and horizontal scroll always pans, the same mapping
 TradingView uses for the wheel. When one direction is under about a third of the other, only the
-larger one counts. Until 2026-12-08 this design had the zoom anchored at the pointer; measured on
+larger one counts. On Windows and X11 that does nothing, because Gio passes on each direction as an
+event of its own there. Until 2026-12-08 this design had the zoom anchored at the pointer; measured on
 tradingview.com it is the right edge, and the pointer only with `⌘`
 (`tradingview-ui-measurements.md`, section 27).
 
