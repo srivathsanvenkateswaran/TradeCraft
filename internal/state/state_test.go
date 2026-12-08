@@ -3,6 +3,7 @@ package state
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -702,4 +703,105 @@ func sameJSON(t *testing.T, got []byte, want string) bool {
 		t.Fatal(err)
 	}
 	return same
+}
+
+func TestPartsAndMergeRoundTrip(t *testing.T) {
+	full := withUnknownKeys(t, read(t, "browser-full.json"))
+	from := parse(t, string(full))
+	keys, drawings, err := from.Parts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := keys["drawings"]; ok || len(drawings) < 2 {
+		t.Fatalf("the drawings are by symbol only: %d symbols", len(drawings))
+	}
+	for k, v := range keys {
+		if !json.Valid(v) || bytes.ContainsAny(v, "\n") {
+			t.Errorf("%s: %s", k, v)
+		}
+	}
+	patch := maps.Clone(keys)
+	patch["drawings"] = Join(drawings)
+	to := &State{}
+	if err := to.Merge(patch); err != nil {
+		t.Fatal(err)
+	}
+	if !sameJSON(t, marshal(t, to), string(full)) {
+		t.Error("the parts, merged into an empty state, aren't the state")
+	}
+	// Merge keeps nothing of the patch.
+	for _, v := range patch {
+		for i := range v {
+			v[i] = 'x'
+		}
+	}
+	if !sameJSON(t, marshal(t, to), string(full)) {
+		t.Error("the state shares bytes with the patch")
+	}
+
+	// Drawings go symbol by symbol: null removes one, a list replaces one, the others stay where they are.
+	st := parse(t, `{"layout":"1","mine":[1],"drawings":{"A":[{"id":"a"}],"B":[],"C":[{"id":"c"}]}}`)
+	merge := func(body string) {
+		t.Helper()
+		var p map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(body), &p); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.Merge(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	merge(`{"drawings":{"B":null,"C":[],"D":[{"id":"d"}]}}`)
+	if got := string(marshalCompact(t, st)); got != `{"layout":"1","drawings":{"A":[{"id":"a"}],"C":[],"D":[{"id":"d"}]},"mine":[1]}` {
+		t.Errorf("%s", got)
+	}
+	if st.Drawings.Len() != 3 {
+		t.Errorf("the drawings are typed: %v", st.Drawings.Keys())
+	}
+	// null is a value, as it is for Store.Patch; a nil value removes the key.
+	merge(`{"layout":null,"mine":null}`)
+	if got := string(marshalCompact(t, st)); st.Layout != nil || got != `{"drawings":{"A":[{"id":"a"}],"C":[],"D":[{"id":"d"}]},"layout":null,"mine":null}` {
+		t.Errorf("%s", got)
+	}
+	if err := st.Merge(map[string]json.RawMessage{"layout": nil, "mine": nil, "drawings": nil, "never": nil}); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(marshalCompact(t, st)); got != `{}` || st.Drawings != nil {
+		t.Errorf("%s", got)
+	}
+	// Spaces in what was sent don't stay.
+	merge("{\"mine\" : { \"a\" : [ 1 , 2 ] },\n\"paper\": { \"cash\": 1 }}")
+	if got := string(marshalCompact(t, st)); got != `{"paper":{"cash":1},"mine":{"a":[1,2]}}` {
+		t.Errorf("%s", got)
+	}
+
+	// A value that isn't JSON is an error, and nothing of the patch is taken.
+	before := marshal(t, st)
+	err = st.Merge(map[string]json.RawMessage{"layout": json.RawMessage(`"2"`), "bad": json.RawMessage(`{"a":`)})
+	if err == nil || err.Error() != "bad isn't valid JSON" {
+		t.Errorf("%v", err)
+	}
+	if !bytes.Equal(marshal(t, st), before) {
+		t.Errorf("changed by a patch that failed: %s", marshal(t, st))
+	}
+
+	// Parts says which raw value isn't JSON.
+	st.Paper = json.RawMessage(`{"cash":`)
+	if _, _, err := st.Parts(); err == nil || !strings.HasPrefix(err.Error(), "paper: ") {
+		t.Errorf("%v", err)
+	}
+	// Drawings that aren't an object are in neither map.
+	keys, drawings, err = parse(t, `{"drawings":null,"layout":"1"}`).Parts()
+	if err != nil || len(keys) != 1 || len(drawings) != 0 {
+		t.Errorf("%v %v %v", keys, drawings, err)
+	}
+}
+
+func marshalCompact(t *testing.T, s *State) []byte {
+	t.Helper()
+	var out bytes.Buffer
+	if err := json.Compact(&out, marshal(t, s)); err != nil {
+		t.Fatal(err)
+	}
+	return out.Bytes()
 }

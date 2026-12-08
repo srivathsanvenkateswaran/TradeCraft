@@ -273,19 +273,7 @@ func (o odds) lostIn(st *State, has func(key string) bool) bool {
 // drawings.
 func patched(drawings json.RawMessage, patch map[string]json.RawMessage) (*State, map[string]json.RawMessage) {
 	st := &State{}
-	fields, extra := st.fields()
-	for k, v := range patch {
-		if k == "drawings" {
-			v = mergeDrawings(drawings, v)
-		}
-		// Without the spaces it was sent with: a value that is sent again as it is has the same bytes then.
-		var own bytes.Buffer
-		if json.Compact(&own, v) != nil {
-			own.Reset()
-			own.Write(v)
-		}
-		setMember(fields, extra, k, own.Bytes())
-	}
+	st.merge(drawings, patch)
 	return st, partsOf(encode(st))
 }
 
@@ -669,7 +657,10 @@ func partsOf(written map[string]part) map[string]json.RawMessage {
 	return parts
 }
 
-// join is the object with these members: the typed keys in State's order, then the others sorted.
+// Join is the object with these members: the typed keys in State's order, then the others sorted. The
+// values must be JSON.
+func Join(parts map[string]json.RawMessage) json.RawMessage { return join(parts) }
+
 func join(parts map[string]json.RawMessage) json.RawMessage {
 	fields, _ := (&State{}).fields()
 	keys := make([]string, 0, len(parts))

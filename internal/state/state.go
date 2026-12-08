@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 )
 
@@ -209,6 +210,91 @@ func (s *State) Marshal() ([]byte, error) {
 		return nil, w.err
 	}
 	return indent(w.b)
+}
+
+// Parts is the state's JSON by top-level key, without "drawings", and the drawings' by symbol. They are
+// what a page compares with what the server has, to send only what it changed. Drawings that aren't an
+// object (null, in a file from elsewhere) are in neither. The only error is a raw value that isn't JSON.
+func (s *State) Parts() (keys, drawings map[string]json.RawMessage, err error) {
+	keys, drawings = map[string]json.RawMessage{}, map[string]json.RawMessage{}
+	fail := func(key string, w *writer) {
+		if w.err != nil && err == nil {
+			err = fmt.Errorf("%s: %w", key, w.err)
+		}
+	}
+	eachMember(s, func(key string, _ bool, write func(*writer)) {
+		if key == "drawings" {
+			return
+		}
+		w := &writer{}
+		write(w)
+		fail(key, w)
+		keys[key] = w.b
+	})
+	if o := s.Drawings; o != nil {
+		list := listCodec(recordCodec[Drawing]())
+		for _, sym := range o.keys {
+			w := &writer{}
+			if v, ok := o.vals[sym]; ok {
+				list.write(w, v)
+			} else {
+				w.raw(o.odd[sym])
+			}
+			fail("drawings", w)
+			drawings[sym] = w.b
+		}
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	return keys, drawings, nil
+}
+
+// Merge sets top-level keys as Store.Patch does. A key replaces the one there, and null is a value like
+// any other: the key is null afterwards. A key whose value is nil, which no JSON is, is removed. An object
+// under "drawings" replaces the lists of the symbols it has, a symbol that is null is removed, and the
+// other symbols stay. Merge keeps nothing of patch. On an error s is as it was.
+func (s *State) Merge(patch map[string]json.RawMessage) error {
+	for k, v := range patch {
+		if v != nil && !json.Valid(v) {
+			return fmt.Errorf("%s isn't valid JSON", k)
+		}
+	}
+	var drawings json.RawMessage
+	if patch["drawings"] != nil {
+		drawings = s.Extra["drawings"]
+		if s.Drawings != nil {
+			w := &writer{}
+			orderedCodec(listCodec(recordCodec[Drawing]())).write(w, *s.Drawings)
+			if w.err != nil {
+				return fmt.Errorf("drawings: %w", w.err)
+			}
+			drawings = w.b
+		}
+	}
+	s.merge(drawings, patch)
+	return nil
+}
+
+// merge is Merge with valid values and with the JSON of s's drawings, which the Store has at hand.
+func (s *State) merge(drawings json.RawMessage, patch map[string]json.RawMessage) {
+	fields, extra := s.fields()
+	for k, v := range patch {
+		if v == nil {
+			setMember(fields, extra, k, nil)
+			continue
+		}
+		if k == "drawings" {
+			v = mergeDrawings(drawings, v)
+		}
+		// Without the spaces it was sent with: a value that is sent again as it is has the same bytes then.
+		var own bytes.Buffer
+		if json.Compact(&own, v) != nil {
+			own.Reset()
+			own.Write(v)
+		}
+		setMember(fields, extra, k, own.Bytes())
+	}
 }
 
 func indent(b []byte) ([]byte, error) {
