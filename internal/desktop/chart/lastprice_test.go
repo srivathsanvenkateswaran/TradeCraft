@@ -626,3 +626,25 @@ func TestCrosshairMarker(t *testing.T) {
 		t.Errorf("1×: radius %v at column %v, want 4.5 at %v", r, pt.X, x)
 	}
 }
+
+// Counting follows what the last layout drew: the countdown, or none once the bar has closed, the chart is
+// scrolled back or it has no data.
+func TestCounting(t *testing.T) {
+	c := newClockChart("1h", 40*time.Minute)
+	if c.Counting() {
+		t.Error("counting before the first layout")
+	}
+	if c.frame(); !c.Counting() {
+		t.Error("not counting while the last bar is open")
+	}
+	c.now = c.now.Add(time.Hour)
+	if c.frame(); c.Counting() {
+		t.Error("counting after the last bar closed")
+	}
+	c = newClockChart("1h", 40*time.Minute)
+	c.frame()
+	c.SetSeries(nil)
+	if c.frame(); c.Counting() {
+		t.Error("counting without data")
+	}
+}

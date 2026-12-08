@@ -518,3 +518,82 @@ func (c *Chart) gtx() layout.Context {
 	gtx.Ops = new(op.Ops)
 	return gtx
 }
+
+// A range of times is fitted into the plot with the default space after the last bar, as a new chart's
+// 160 bars are.
+func TestShowTimeRange(t *testing.T) {
+	bars := testBars(2000)
+	first, last := bars[0].Time, bars[1999].Time
+	shown := func(c *Chart) (lo, hi int, right float64) {
+		t.Helper()
+		var r input.Router
+		var ops op.Ops
+		layoutFrame(c, &r, &ops)
+		lo, hi = c.view.Visible()
+		_, right = c.view.Logical()
+		return lo, hi, right
+	}
+
+	// The last 100 hours, on a chart that has been laid out.
+	c := testChart()
+	shown(c)
+	c.ShowTimeRange(last-99*3600, last)
+	lo, hi, right := shown(c)
+	if lo != 1900 || hi != 1999 {
+		t.Errorf("the last 100 hours show bars %d..%d, want 1900..1999", lo, hi)
+	}
+	if want := float64(1999 + 1 + scale.DefaultRightOffset); right != want {
+		t.Errorf("the plot's right edge is at bar %v, want %v: the default space after the last bar", right, want)
+	}
+	if n := c.VisibleBars(); n != 100 {
+		t.Errorf("%d bars in view, want 100", n)
+	}
+	// A time between two bars starts at the next bar, and ends at the one before.
+	c.ShowTimeRange(bars[500].Time+1, bars[700].Time-1)
+	if lo, _, right := shown(c); lo != 501 || right != float64(699+1+scale.DefaultRightOffset) {
+		t.Errorf("a range between bars shows from bar %d to the edge at %v, want from 501 to %v", lo, right, float64(699+1+scale.DefaultRightOffset))
+	}
+
+	// A from before the first bar starts at the first bar.
+	c = testChart()
+	shown(c)
+	c.ShowTimeRange(first-1000*3600, bars[299].Time)
+	if lo, _, right := shown(c); lo != 0 || right != float64(299+1+scale.DefaultRightOffset) {
+		t.Errorf("a range that starts before the data shows from bar %d to the edge at %v, want from 0 to %v", lo, right, float64(299+1+scale.DefaultRightOffset))
+	}
+
+	// Called before the first layout, it is shown instead of the default 160 bars.
+	c = testChart()
+	c.ShowTimeRange(last-49*3600, last)
+	if lo, hi, _ := shown(c); lo != 1950 || hi != 1999 {
+		t.Errorf("a range set before the first frame shows bars %d..%d, want 1950..1999", lo, hi)
+	}
+	// It is applied once: the user's pan after it stays.
+	c.Pan(60)
+	if lo, _, _ := shown(c); lo == 1950 {
+		t.Error("the range came back after a pan")
+	}
+
+	// Bar times are the data's, also when the chart shows them shifted to another time zone.
+	c = New(shaper, Dark)
+	c.SetSeries(&Data{Symbol: "TEST:X", Tf: "1h", Bars: testBars(2000), Shift: 19800, Time: scale.TimeFormat{TimeVisible: true}})
+	c.ShowTimeRange(last-99*3600, last)
+	if lo, hi, _ := shown(c); lo != 1900 || hi != 1999 {
+		t.Errorf("with shifted times the range shows bars %d..%d, want 1900..1999", lo, hi)
+	}
+
+	// A range with no bar in it leaves the view as it is.
+	c = testChart()
+	shown(c)
+	c.ShowTimeRange(last+3600, last+7200)
+	if lo, hi, _ := shown(c); lo != 2000-160 || hi != 1999 {
+		t.Errorf("a range after the data shows bars %d..%d, want the view as it was, 1840..1999", lo, hi)
+	}
+	// New data forgets a range that was waiting for a layout.
+	c = testChart()
+	c.ShowTimeRange(last-49*3600, last)
+	c.SetSeries(&Data{Symbol: "TEST:Y", Tf: "1h", Bars: testBars(2000), Time: scale.TimeFormat{TimeVisible: true}})
+	if lo, hi, _ := shown(c); lo != 2000-160 || hi != 1999 {
+		t.Errorf("after new data the chart shows bars %d..%d, want the default 1840..1999", lo, hi)
+	}
+}

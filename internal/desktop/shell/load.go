@@ -38,10 +38,18 @@ type loaded struct {
 // are shifted to the local time zone unless the state says UTC.
 //
 // The chart's live feed stops here, and the next starts when the bars are on screen (applyLoad).
+//
+// No range tab is marked from here on: the load's bars are shown as a new chart's are. A range that waits
+// for another symbol or interval than this load's is dropped; one that waits for this load is shown when
+// its bars come (applyLoad).
 func (s *Shell) load(symbol, tf string, bars int) {
 	s.stopFeed()
 	utc := s.shown.UTC
-	s.asked, s.loadErr, s.loading = loadKey{symbol, tf}, nil, true
+	s.asked, s.askedBars, s.loadErr, s.loading = loadKey{symbol, tf}, bars, nil, true
+	if r := &s.ranges; r.pendingFor != s.asked {
+		r.pending = nil
+	}
+	s.ranges.active = nil
 	if d := s.chart.Data(); d == nil || len(d.Bars) == 0 {
 		s.chart.SetSeries(&chart.Data{Symbol: symbol, Tf: tf})
 	}
@@ -107,6 +115,8 @@ func (s *Shell) applyLoad() bool {
 	}
 	// How the data sources are is asked once the load has ended, whatever it brought.
 	s.checkSources()
+	waiting := s.ranges.pending
+	s.ranges.pending = nil
 	if r.Err != nil {
 		s.loadErr, s.emptyLoad = r.Err, true
 		s.chart.SetSeries(&chart.Data{Symbol: s.asked.symbol, Tf: s.asked.tf})
@@ -120,6 +130,9 @@ func (s *Shell) applyLoad() bool {
 	s.chart.SetSeries(l.data)
 	if len(l.data.Bars) > 0 {
 		s.startFeed(l.data)
+		if waiting != nil {
+			s.applyRange(waiting)
+		}
 	}
 	if got := l.data.Symbol; got != l.asked && s.shown.Symbol == l.asked {
 		// The shown view has it first, so that the write doesn't load the chart again.

@@ -336,8 +336,9 @@ func TestShellRegions(t *testing.T) {
 		chart  image.Rectangle
 	}{
 		// The chart ends where the gap before the side panel starts (side_test.go has the rest of the row).
-		{1, image.Pt(1280, 800), image.Rect(0, 0, 1280, 38), image.Rect(0, 42, 930, 800)},
-		{2, image.Pt(2560, 1600), image.Rect(0, 0, 2560, 76), image.Rect(0, 84, 1860, 1600)},
+		// and where the bottom bar starts (bottombar_test.go).
+		{1, image.Pt(1280, 800), image.Rect(0, 0, 1280, 38), image.Rect(0, 42, 930, 761)},
+		{2, image.Pt(2560, 1600), image.Rect(0, 0, 2560, 76), image.Rect(0, 84, 1860, 1522)},
 	} {
 		ts := openTestShell(t, "", &memPrefs{}, tc.size, tc.scale)
 		if r := ts.regions; r.header != tc.header || r.chart != tc.chart {
@@ -387,8 +388,22 @@ func TestTheShellTakesTheChartsShortcuts(t *testing.T) {
 	}
 }
 
-// The shell asks for no frame of its own: once the bars are on screen and nothing happens, the only frame
-// that is due is the chart's countdown at the next second, and none when the last bar has closed.
+// clockFrames is how many frames the bottom bar's clock asks for while the window's time goes on by d and
+// the chart isn't live: one at each whole minute.
+func clockFrames(w *kittest.Window, d time.Duration) int {
+	now := w.Now()
+	return int(now.Add(d).Truncate(time.Minute).Sub(now.Truncate(time.Minute)) / time.Minute)
+}
+
+// isClockTick is whether at is when the clock of a chart that isn't live asks for its next frame: the next
+// whole minute.
+func isClockTick(w *kittest.Window, at time.Time) bool {
+	return at.Equal(w.Now().Truncate(time.Minute).Add(time.Minute))
+}
+
+// The shell asks for no frame of its own but the clock's: once the bars are on screen and nothing happens,
+// the only frame that is due is at the next second, which the chart's countdown and the clock both ask
+// for, and when the last bar has closed the clock's at the next minute.
 func TestIdleShellAsksForNoFrames(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
@@ -411,13 +426,21 @@ func TestIdleShellAsksForNoFrames(t *testing.T) {
 			tick := ts.w.Now().Truncate(time.Second).Add(time.Second)
 			switch {
 			case !due:
-				if tc.countdown {
-					t.Errorf("%s, frame %d: no countdown tick", tc.name, i)
-				}
+				t.Errorf("%s, frame %d: no frame is due, not the clock's either", tc.name, i)
 			case !tc.countdown:
-				t.Errorf("%s, frame %d: a frame is due at %v", tc.name, i, at)
+				if !isClockTick(ts.w, at) {
+					t.Errorf("%s, frame %d: a frame is due at %v, not at the clock's next minute", tc.name, i, at)
+				}
 			case !at.Equal(tick):
 				t.Errorf("%s, frame %d: a frame is due at %v, not at the countdown's tick %v", tc.name, i, at, tick)
+			}
+		}
+		// Idle for ten minutes, the window draws the clock's frames and no others.
+		if !tc.countdown {
+			frames, clock := ts.w.Frames(), clockFrames(ts.w, 10*time.Minute)
+			ts.w.Advance(10 * time.Minute)
+			if got := ts.w.Frames() - frames; got != clock {
+				t.Errorf("%s: %d frames in ten idle minutes, want the clock's %d", tc.name, got, clock)
 			}
 		}
 	}

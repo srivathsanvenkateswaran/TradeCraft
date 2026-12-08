@@ -44,6 +44,9 @@ var goldenScenes = []string{
 	"watchlist-dialog", // All lists, and the dialog for a new list with a name typed
 	"watchlist",        // one list with prices in all four columns, one just changed and coloured, the pointer on a row
 	"watchlist-all",    // All lists with two lists, a row being dragged over another
+	"bottom",           // the range 3M shown and its tab marked, the pointer rested on 6M, whose tooltip shows
+	"bottom-zones",     // the clock's menu open, the pointer on the local time's row
+	"bottom-narrow",    // a window 360 dp wide: the ranges' menu open over its button
 }
 
 // committedCases is the golden images in testdata/golden: every scene in both themes at 1× and 2×.

@@ -1,0 +1,278 @@
+package shell
+
+import (
+	"image"
+	"strconv"
+	"time"
+
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/op/clip"
+	"gioui.org/op/paint"
+
+	"tradecraft/internal/desktop/kit"
+	"tradecraft/internal/desktop/live"
+	"tradecraft/internal/state"
+)
+
+// The bottom bar's lengths in dp, measured on tradingview.com's .chart-controls-bar (measurements file,
+// section 9.1). Its buttons have the header's fill under the pointer: barInset inside the box with corners
+// of barRadius.
+const (
+	// bottomLine is the line of the page colour over the bar; the rest of bottomBarHeight is the bar.
+	bottomLine = 1
+	// The first tab starts bottomLeft after the bar's left edge and the clock ends bottomRight before its
+	// right edge. A tab and the clock have bottomPad at each side of their text.
+	bottomLeft  = 8
+	bottomRight = 4
+	bottomPad   = 6
+	// bottomSlack is the least room between the tabs and the clock: with less, the tabs are one button
+	// with a menu.
+	bottomSlack = 4
+	// The menu's button has its name and, in a box of moreChevronBox, the header's chevron.
+	moreChevronBox = 24
+	// The bar's menus are bottomMenuGap over their buttons.
+	bottomMenuGap = 2
+)
+
+// The names of the clock's button and of the tabs' menu button: tradingview.com's.
+const (
+	clockName      = "Timezone"
+	moreRangesName = "Date Range"
+)
+
+// The clock's menu: the two time zones the time axis has.
+const (
+	zoneUTC = iota
+	zoneLocal
+)
+
+// localZoneName is the local time's row, after its offset in the form of tradingview.com's rows, which
+// are a zone's offset and a city: "(UTC+5:30) Kolkata". The shell doesn't know the city.
+const localZoneName = "Local time"
+
+// bottomBar is the bar under the chart: the range tabs at its left and the clock at its right. Go to and
+// the scale's toggles are Tasks 47 and 48.
+type bottomBar struct {
+	tabs []kit.Area // one for each of rangeTabs
+	// more is the button that has the ranges in rangeMenu while the bar is too narrow for the tabs.
+	more      kit.Area
+	rangeMenu kit.Menu
+	clock     kit.Area
+	zoneMenu  kit.Menu
+	widths    []int // the tabs', in px, of the last layout
+}
+
+// init makes the bar's buttons and menus, once.
+func (b *bottomBar) init() {
+	if b.tabs != nil {
+		return
+	}
+	b.tabs, b.widths = make([]kit.Area, len(rangeTabs)), make([]int, len(rangeTabs))
+	b.rangeMenu.Items = make([]kit.MenuItem, len(rangeTabs))
+	for i, t := range rangeTabs {
+		b.tabs[i].Label, b.tabs[i].Tip = t.Label, kit.Tip{Name: t.Words, Side: kit.Above}
+		b.rangeMenu.Items[i].Label = t.Words
+	}
+	b.rangeMenu.Gap = bottomMenuGap
+	b.more.Label = moreRangesName
+	b.clock.Label, b.clock.Tip = clockName, kit.Tip{Name: clockName, Side: kit.Above}
+	b.zoneMenu.Items = []kit.MenuItem{zoneUTC: {Label: "UTC"}, zoneLocal: {}}
+	b.zoneMenu.Ticks, b.zoneMenu.Gap = true, bottomMenuGap
+}
+
+// zoneLabel is a time's zone as tradingview.com's clock says it: "UTC", "UTC+5:30", "UTC-8".
+func zoneLabel(t time.Time) string {
+	_, off := t.Zone()
+	if off == 0 {
+		return "UTC"
+	}
+	sign := "+"
+	if off < 0 {
+		sign, off = "-", -off
+	}
+	s := "UTC" + sign + strconv.Itoa(off/3600)
+	if m := off % 3600 / 60; m != 0 {
+		s += ":" + strconv.Itoa(m/10) + strconv.Itoa(m%10)
+	}
+	return s
+}
+
+// clockText is what the clock says at now, in now's zone: the time, with its seconds or without, and the
+// zone.
+func clockText(now time.Time, seconds bool) string {
+	form := "15:04"
+	if seconds {
+		form = "15:04:05"
+	}
+	return now.Format(form) + " " + zoneLabel(now)
+}
+
+// isLive is whether the chart changes by itself from second to second: its countdown shows, as of its
+// last layout, or its feed streams. The clock shows seconds only then.
+func (s *Shell) isLive() bool {
+	l := &s.live
+	return s.chart.Counting() || l.feed != nil && l.stateSeen && l.state == live.Streaming
+}
+
+// setUTC writes whether the chart and the clock show UTC instead of the local time.
+func (s *Shell) setUTC(on bool) {
+	s.update(func(st *state.State) {
+		if st.Settings == nil {
+			st.Settings = &state.Settings{}
+		}
+		st.Settings.UTC = &on
+	})
+}
+
+// toggleZoneMenu opens the clock's menu over the clock, or closes it. tradingview.com's lists the world's
+// time zones; this one has the two the time axis can show, the current one ticked.
+func (s *Shell) toggleZoneMenu() {
+	b := &s.bottom
+	if b.zoneMenu.IsOpen(&s.host) {
+		b.zoneMenu.Close(&s.host)
+		return
+	}
+	s.markZones()
+	b.zoneMenu.Open(&s.host, &b.clock.Button)
+}
+
+// markZones names the local time's row with its offset now and ticks the zone the settings have.
+func (s *Shell) markZones() {
+	items := s.bottom.zoneMenu.Items
+	if local := "(" + zoneLabel(s.cfg.Now()) + ") " + localZoneName; items[zoneLocal].Label != local {
+		items[zoneLocal].Label = local
+	}
+	items[zoneUTC].Checked, items[zoneLocal].Checked = s.shown.UTC, !s.shown.UTC
+}
+
+// toggleRangeMenu opens the menu of the ranges over its button, or closes it.
+func (s *Shell) toggleRangeMenu() {
+	b := &s.bottom
+	if b.rangeMenu.IsOpen(&s.host) {
+		b.rangeMenu.Close(&s.host)
+		return
+	}
+	b.rangeMenu.Open(&s.host, &b.more.Button)
+}
+
+// bottomBarEvents does what the clicks on the bar and the picks in its menus ask for. It runs before the
+// chart is laid out, so that the frame shows the range that was chosen.
+func (s *Shell) bottomBarEvents(gtx layout.Context) {
+	b := &s.bottom
+	b.init()
+	var picked *rangeTab
+	for i := range b.tabs {
+		for b.tabs[i].Clicked(gtx) {
+			picked = &rangeTabs[i]
+		}
+	}
+	for b.more.Clicked(gtx) {
+		s.toggleRangeMenu()
+	}
+	if i, ok := b.rangeMenu.Picked(gtx); ok && i < len(rangeTabs) {
+		picked = &rangeTabs[i]
+	}
+	if picked != nil {
+		s.showRange(picked)
+	}
+	for b.clock.Clicked(gtx) {
+		s.toggleZoneMenu()
+	}
+	if i, ok := b.zoneMenu.Picked(gtx); ok {
+		if utc := i == zoneUTC; utc != s.shown.UTC {
+			s.setUTC(utc)
+		}
+	}
+	// A browser tab may change the zone while the menu is open.
+	s.markZones()
+}
+
+// layoutBottomBar draws the bar in r, after the chart has been laid out: the clock goes by whether the
+// chart is live, and the marked tab by where the chart's time scale is.
+//
+// The clock is the one thing in the shell that changes with time alone. It asks for a frame at the next
+// whole second while the chart is live, when the chart's countdown asks for the same one, and at the next
+// whole minute otherwise.
+func (s *Shell) layoutBottomBar(gtx layout.Context, r image.Rectangle) {
+	b, th := &s.bottom, s.th
+	if r.Empty() {
+		return
+	}
+	defer clip.Rect(r).Push(gtx.Ops).Pop()
+	defer op.Offset(r.Min).Push(gtx.Ops).Pop()
+	dp := gtx.Dp
+	line := min(dp(bottomLine), r.Dy())
+	paint.FillShape(gtx.Ops, th.Page, clip.Rect{Max: image.Pt(r.Dx(), line)}.Op())
+	paint.FillShape(gtx.Ops, th.Bg, clip.Rect{Min: image.Pt(0, line), Max: r.Size()}.Op())
+	height := r.Dy() - line
+	if height <= 0 {
+		return
+	}
+	defer op.Offset(image.Pt(0, line)).Push(gtx.Ops).Pop()
+	cols := headerColoursOf(th.Name)
+	at := func(x int, draw func()) {
+		t := op.Offset(image.Pt(x, 0)).Push(gtx.Ops)
+		draw()
+		t.Pop()
+	}
+
+	// The clock, at the right.
+	live := s.isLive()
+	text := clockText(s.zoneNow(), live)
+	clockW := th.MeasureFigures(gtx, text, kit.Roomy) + 2*dp(bottomPad)
+	clockX := r.Dx() - dp(bottomRight) - clockW
+	tick := time.Minute
+	if live {
+		tick = time.Second
+	}
+	gtx.Execute(op.InvalidateCmd{At: gtx.Now.Truncate(tick).Add(tick)})
+
+	// The tabs, at the left, or their menu's button when the tabs would come too near the clock.
+	tabsW := 0
+	for i := range b.tabs {
+		b.widths[i] = th.Measure(gtx, b.tabs[i].Label, kit.Roomy).X + 2*dp(bottomPad)
+		tabsW += b.widths[i]
+	}
+	x := dp(bottomLeft)
+	if collapsed := x+tabsW+dp(bottomSlack) > clockX; !collapsed {
+		if b.rangeMenu.IsOpen(&s.host) {
+			b.rangeMenu.Close(&s.host)
+		}
+		for i := range b.tabs {
+			a, w := &b.tabs[i], b.widths[i]
+			a.On = s.ranges.active == &rangeTabs[i]
+			at(x, func() {
+				box := image.Rect(0, 0, w, height)
+				barFill(gtx, th, box, a, a.On, cols)
+				barLabel(gtx, th, box, a.Label)
+				a.Layout(gtx, th, box.Size(), barRadius)
+			})
+			x += w
+		}
+	} else {
+		name := th.Measure(gtx, moreRangesName, kit.Roomy)
+		w := dp(bottomPad) + name.X + dp(moreChevronBox) + dp(bottomPad)
+		b.more.Open = b.rangeMenu.IsOpen(&s.host)
+		at(x, func() {
+			// What of the button is left of the clock; narrower than that, the window shows no more.
+			defer clip.Rect{Max: image.Pt(max(0, clockX-x), height)}.Push(gtx.Ops).Pop()
+			box := image.Rect(0, 0, w, height)
+			barFill(gtx, th, box, &b.more, false, cols)
+			barLabel(gtx, th, image.Rect(dp(bottomPad), 0, dp(bottomPad)+name.X, height), moreRangesName)
+			chevron(gtx, image.Rect(dp(bottomPad)+name.X, 0, dp(bottomPad)+name.X+dp(moreChevronBox), height), b.more.Open, th.Text)
+			b.more.Layout(gtx, th, box.Size(), barRadius)
+		})
+	}
+
+	b.clock.Open = b.zoneMenu.IsOpen(&s.host)
+	at(clockX, func() {
+		box := image.Rect(0, 0, clockW, height)
+		barFill(gtx, th, box, &b.clock, false, cols)
+		lineH := th.Measure(gtx, "", kit.Roomy).Y
+		t := op.Offset(image.Pt(dp(bottomPad), (height-lineH)/2)).Push(gtx.Ops)
+		th.Figures(gtx, text, kit.Roomy, th.Text, -1, th.Text)
+		t.Pop()
+		b.clock.Layout(gtx, th, box.Size(), barRadius)
+	})
+}

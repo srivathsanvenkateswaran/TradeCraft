@@ -304,7 +304,7 @@ func (s *Shell) sync() {
 	}
 	s.chart.ShowVolume = v.Volume
 	if first || v.Symbol != old.Symbol || v.TF != old.TF || v.Bars != old.Bars || v.UTC != old.UTC {
-		s.load(v.Symbol, v.TF, v.Bars)
+		s.load(v.Symbol, v.TF, s.rangeBars(v.Symbol, v.TF, v.Bars))
 	}
 }
 

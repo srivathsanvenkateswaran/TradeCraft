@@ -251,7 +251,8 @@ func (s *Shell) liveState(u live.Update) {
 	}
 }
 
-// reload loads the chart on screen again, with the same symbol, timeframe and count, unless one is under
+// reload loads the chart on screen again, with the same symbol, timeframe and count, which is a range's
+// when a range tab asked for more bars than the settings have, unless one is under
 // way or one started less than reloadEvery ago: then it asks for the frame at which it may.
 func (s *Shell) reload(gtx layout.Context) {
 	l := &s.live
@@ -263,7 +264,7 @@ func (s *Shell) reload(gtx layout.Context) {
 		return
 	}
 	l.reloaded = gtx.Now
-	symbol, tf, bars, utc := s.asked.symbol, s.asked.tf, s.shown.Bars, s.shown.UTC
+	symbol, tf, bars, utc := s.asked.symbol, s.asked.tf, s.askedBars, s.shown.UTC
 	l.reloads.Start(symbol+" "+tf, func(ctx context.Context) (*loaded, error) {
 		return s.fetch(ctx, symbol, tf, bars, utc)
 	})

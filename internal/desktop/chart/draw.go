@@ -62,6 +62,7 @@ func (c *Chart) Layout(gtx layout.Context) layout.Dimensions {
 	c.handleInput(gtx)
 	paint.FillShape(gtx.Ops, c.Theme.Bg, clip.Rect{Max: size}.Op())
 	c.scratch.Reset()
+	c.counting = false
 	if c.nextFrame(gtx) {
 		c.addBody(gtx)
 		c.drawOverlay(gtx, &c.last)

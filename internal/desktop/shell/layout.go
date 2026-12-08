@@ -13,12 +13,13 @@ import (
 )
 
 // regions is where the parts of the window are, in px: the header, the gap of the page colour under it,
-// and the middle row, which is the chart, a gap, the side panel, the line of the page colour after it and
-// the rail at the window's right edge. From PR 7 the bottom bar is under the chart. Each region is inside
-// the window; in a window too low for them the lower ones are empty. A closed panel and its line are
-// empty, and so is the whole right-hand side with its gap in a window too narrow for the rail.
+// and the middle row, which is the chart with the bottom bar under it, a gap, the side panel, the line of
+// the page colour after it and the rail at the window's right edge. Each region is inside the window; in
+// a window too low for them the bottom bar has what there is under the gap and the chart the rest, which
+// may be nothing. A closed panel and its line are empty, and so is the whole right-hand side with its gap
+// in a window too narrow for the rail.
 type regions struct {
-	header, gap, chart            image.Rectangle
+	header, gap, chart, bottom    image.Rectangle
 	sideGap, side, sideLine, rail image.Rectangle
 }
 
@@ -27,10 +28,12 @@ type regions struct {
 func regionsOf(gtx layout.Context, size image.Point, side int, rail bool) regions {
 	header := min(gtx.Dp(headerHeight), size.Y)
 	top := min(header+gtx.Dp(headerGap), size.Y)
+	bar := max(top, size.Y-gtx.Dp(bottomBarHeight))
 	r := regions{
 		header: image.Rect(0, 0, size.X, header),
 		gap:    image.Rect(0, header, size.X, top),
-		chart:  image.Rect(0, top, size.X, size.Y),
+		chart:  image.Rect(0, top, size.X, bar),
+		bottom: image.Rect(0, bar, size.X, size.Y),
 	}
 	if !rail {
 		return r
@@ -49,7 +52,7 @@ func regionsOf(gtx layout.Context, size image.Point, side int, rail bool) region
 		r.side = take(unit.Dp(side))
 	}
 	r.sideGap = take(rightGap)
-	r.chart.Max.X = x
+	r.chart.Max.X, r.bottom.Max.X = x, x
 	return r
 }
 
@@ -63,6 +66,7 @@ func (s *Shell) layoutRegions(gtx layout.Context) {
 	s.mainMenuEvents(gtx)
 	s.tfMenuEvents(gtx)
 	s.typeMenuEvents(gtx)
+	s.bottomBarEvents(gtx)
 	s.watchQuotes(gtx.Now, !r.side.Empty())
 	s.watchlistEvents(gtx)
 	s.layoutHeader(gtx, r.header)
@@ -72,6 +76,8 @@ func (s *Shell) layoutRegions(gtx layout.Context) {
 	t := op.Offset(r.chart.Min).Push(gtx.Ops)
 	s.chart.Layout(cgtx)
 	t.Pop()
+	s.watchRange()
+	s.layoutBottomBar(gtx, r.bottom)
 	s.pressOnChart(gtx, r.chart)
 	s.layoutMessage(gtx)
 	s.layoutSide(gtx)

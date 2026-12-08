@@ -1,6 +1,6 @@
 // Package shell is TradeCraft's window content around the chart, the same on the desktop and in a browser
-// page: the header, the chart, the side panel with its rail and, in a later pull request, the bottom bar,
-// laid out as tradingview.com lays them out.
+// page: the header, the chart, the bottom bar under it and the side panel with its rail, laid out as
+// tradingview.com lays them out.
 //
 // It gets everything from outside through small interfaces: Data for bars, search and quotes, State for
 // the saved state, PrefsStore for what one surface remembers for itself. So it imports neither the server
@@ -19,7 +19,8 @@
 // break, range bars, Kagi or point & figure after live bars (chart.Chart.Wake). The shell asks for no
 // frame of its own, but for one at the end of the second for which one of the last five types holds live
 // bars, one when bars found missing may be loaded again, and one when a changed price in the watchlist is
-// to be coloured.
+// to be coloured. The bottom bar's clock asks for one at the next whole second while the chart is live, and at
+// the next whole minute otherwise.
 package shell
 
 import (
@@ -79,9 +80,10 @@ type Shell struct {
 	dirty       atomic.Bool
 	unsubscribe func()
 
-	loads   loader.Loader[*loaded]
-	asked   loadKey // what the latest load asked for
-	loadErr error   // why the latest load failed, which the chart area says
+	loads     loader.Loader[*loaded]
+	asked     loadKey // what the latest load asked for
+	askedBars int     // and for how many bars
+	loadErr   error   // why the latest load failed, which the chart area says
 	// emptyLoad is whether the latest load that ended failed or brought no bars: choosing its symbol or
 	// timeframe again retries it.
 	emptyLoad bool
@@ -106,12 +108,14 @@ type Shell struct {
 	// cmds is what the macOS menu bar asks for (commands.go).
 	cmds commands
 
-	header   header   // header.go
-	tfMenu   tfMenu   // intervals.go
-	mainMenu mainMenu // mainmenu.go
-	typeMenu typeMenu // charttype.go
-	search   search   // search.go
-	side     side     // side.go
+	header   header    // header.go
+	tfMenu   tfMenu    // intervals.go
+	mainMenu mainMenu  // mainmenu.go
+	typeMenu typeMenu  // charttype.go
+	search   search    // search.go
+	side     side      // side.go
+	bottom   bottomBar // bottombar.go
+	ranges   ranges    // ranges.go
 	// watchlist is the side panel's content (watchlist.go).
 	watchlist watchlist
 

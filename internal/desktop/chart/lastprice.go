@@ -38,6 +38,7 @@ func (c *Chart) lastPrice(gtx layout.Context, f *frame) {
 		volume, volCol = c.volumeLabel(f)
 	}
 	if counting {
+		c.counting = true
 		below = f.countdownHeight()
 		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Truncate(time.Second).Add(time.Second)})
 	}

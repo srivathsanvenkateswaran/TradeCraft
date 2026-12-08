@@ -23,6 +23,8 @@ The watchlist's dragging pass: 2026-12-08, 00:01–00:04 UTC, Chrome through the
 
 The watchlist's second dragging pass: 2026-12-08, 00:37–00:50 UTC, the same browser, not signed in, dark, 1280 × 800 and 1280 × 450 (where the list shows 126 px of rows), to see what the first pass hadn't tried: a release under the last row, the scroll near the list's edges, a drop on sorted rows. A visitor's reordering isn't kept: a reload shows the default list in its order, which it did at the end of the pass. Section 6.5 has what it measured.
 
+The bottom bar's pass: 2026-12-08, 04:07–04:16 UTC and 04:28 UTC, Chrome through the Playwright tools, 1280 × 800 (and 240 to 900 wide for where the tabs give way), pixel ratio 1, not signed in, `?symbol=BINANCE:BTCUSDT&interval=D`, dark, then light with `&theme=light` in the URL and back with `&theme=dark`. Every range tab was clicked, on BTCUSDT, on NASDAQ:AAPL while its market was closed and on BINANCE:WIFUSDT, which has less than five years of bars; the chart was dragged and zoomed; the time zone was set to Kolkata and back to UTC. The page was left on BTCUSDT, 1D, UTC, dark, candles, with no tab marked; `tradingview.chart.lastUsedTimeBasedResolution` in `localStorage` was put back to `1D`, and the rest of `localStorage` was as before but for timestamps. What the chart showed was read from the page's own `TradingViewApi.activeChart()` (`resolution`, `getVisibleRange`, `getVisibleBarsRange`, `getTimeScale().barSpacing`). A sign-up promo opened once by itself and went with a reload. Section 9.1 has what it measured and what still differs. No screenshots were taken.
+
 How things were seen, per row: **CSS** = `getComputedStyle` / `getBoundingClientRect` through `browser_evaluate`; **px** = pixel sampled from a CSS-scale screenshot (used where colour sits on a pseudo-element or a glass layer); **beh** = hovering, clicking or keys. Coordinates are CSS px from the viewport's top-left. Colour pairs are written dark / light.
 
 TradingView ships its theme as CSS custom properties on `:root` (about 1,050 non-private ones, `--color-*`). Section 1 lists the ones that matter, read in both themes; later sections say which token a component uses wherever the computed value matched one.
@@ -926,6 +928,77 @@ The same: the head's height, the name's button with its fill, its chevron and ho
 
 Go-to dialog (beh): 302×565, radius 20px; title "Go to" 600 20px; tabs Date / Custom range; date field 150×34 + time field 64 wide (disabled, #f2f2f2); month header with prev/next 34×34 buttons radius 8px; weekday labels 14px #707070; day cells 34×34 radius 8px, today filled #222 with #fff text (light); future days #b8b8b8; footer Cancel and Go to.
 
+### 9.1 The range tabs and the clock, measured for PR 7 (2026-12-08, 1280 × 800, CSS unless marked)
+
+The bar is `.chart-toolbar.chart-controls-bar`, 56, 761, 874 × 39 beside the open side panel. Values are dark / light. The section above was read at 1440 × 900 on AAPL; where the two differ, this one is the later.
+
+| Element | State | Property | Value | Seen |
+|---|---|---|---|---|
+| Bar | | fill, line | `background` #000000 / #ffffff; `border-top: 1px solid` #222222 / #ebebeb, the page colour; content 38 high | CSS |
+| Tabs' group | `[data-name="date-ranges-tabs"]` | place | 64, 762, 286.9 × 38: `margin-left: 8px`, so the first tab starts 8 after the bar's left edge; the tabs touch | CSS |
+| A tab | `[data-name="date-range-tab-1D"]` and `-5D`, `-1M`, `-3M`, `-6M`, `-YTD`, `-12M`, `-60M`, `-ALL` | box | its text and `padding: 0 6px`, 38 high: 30.7, 30.7, 32.8, 32.8, 32.8, 39.8, 29.7, 29.7 and 28.1 wide with TradingView's font | CSS |
+| | rest | text | 400 14px, #b8b8b8 / #000000, tabular figures; no fill | CSS |
+| | under the pointer | fill | `::before` inset 2, radius 6: #222222 / #f2f2f2. `transition: background-color 0.06s` | CSS, beh |
+| | pressed | fill | as under the pointer | beh |
+| | marked: the one last clicked (class `isActive`) | fill | #303030 / #ebebeb; under the pointer #464646 / #dbdbdb. The text keeps its colour and weight | CSS, beh |
+| | the mark goes | | when the chart is dragged, zoomed, put on another interval or another symbol. A click on the marked tab keeps it | beh |
+| | tooltip | text | `1 day in 1 minute intervals`, `5 days in 5 minutes intervals`, `1 month in 30 minutes intervals`, `3 months in 1 hour intervals`, `6 months in 2 hours intervals`, `Year to day in 1 day intervals`, `1 year in 1 day intervals`, `5 years in 1 week intervals`, `All data in 1 month intervals` (also the `aria-label`) | CSS |
+| | | place | over the tab, 24 high, its bottom 4 above the bar's content (y 734 to 758), centred on the tab; 10 from the window's left edge at the least (1D's is at 10) | beh |
+| Separator | `hr` after the tabs | | `margin: 8px 4px`, `border-left: 1px solid` #303030 / #ebebeb, 22 high: at 354.9, 770 | CSS |
+| Go to | `[data-name="go-to-date"]` | box | 38 × 38 at 359.9, 762, a 28 icon in its middle; tooltip `Go to` (Task 47) | CSS |
+| Clock | `[data-name="time-zone-menu"]` | box | its text and `padding: 0 6px`, 38 high, ending 4 before the bar's right edge: 821.8, 762, 104.2 × 38 for `04:07:07 UTC`, 142.8 wide for `09:43:34 UTC+5:30` | CSS |
+| | | text | `HH:MM:SS` and the zone, always with seconds: `UTC`, or `UTC+5:30` for a zone picked in the menu. 400 14px/18px, #b8b8b8 / #000000, tabular figures | CSS |
+| | under the pointer, pressed | fill | `::before` inset 2, radius 6: #222222 / #f2f2f2 | CSS, beh |
+| | menu open (class `isOpened`) | fill | `::before` inset 0, no radius: the whole 104 × 38, #222222 / #f2f2f2 | CSS |
+| | tooltip | | `Timezone`, 77 × 24 at 835, 734: over the clock, centred | beh |
+| Nothing else | | | BTCUSDT has no `ADJ` toggle, and no percent, log or auto toggle is in the bar (section 9) | CSS |
+
+**What a tab shows** (beh, at 04:07 UTC on Tuesday 8 December 2026, chart in UTC; `getVisibleBarsRange` is the first and the last bar in view):
+
+| Tab | Interval | BTCUSDT: first bar in view | AAPL, market closed: first bar in view |
+|---|---|---|---|
+| 1D | 1m | 8 Dec 00:00: today from midnight | 7 Dec 14:30: the whole of the last trading day |
+| 5D | 5m | 4 Dec 00:00: five days with today | 1 Dec 14:30: five trading days |
+| 1M | 30m | 8 Nov 00:00 | 9 Nov 14:30 (the 8th was a Sunday) |
+| 3M | 1h | 3 Oct 11:00: 1,587 bars, all that fit at the least bar spacing | |
+| 6M | 2h | 29 Jul 18:00: 1,587 bars again | |
+| YTD | 1D | 1 Jan | |
+| 1Y | 1D | 8 Dec 2025 | 8 Dec 2025 |
+| 5Y | 1W | 6 Dec 2021: the week that 8 Dec 2021 is in | |
+| All | 1M | Aug 2017, its first bar | |
+
+- A range starts at midnight of its first day and runs to the last bar. The last bar is always in view, with **10 bars** of empty space after it: `getVisibleRange().to` is 10 bars after the last bar on every tab (04:17 for a last 1m bar of 04:07, 18 Dec for a last daily bar of 8 Dec).
+- The bar spacing is the plot's width divided by the range's bars and those 10: 1Y on AAPL, 247 bars, is 3.103 of a plot 798 wide. It is 0.5 at the least, so 3M and 6M show their latest 1,587 bars and not the whole range.
+- **A range the data can't fill.** A tab for more history than the symbol has isn't shown: WIFUSDT, with bars from March 2024, has no 5Y tab. Its 1Y tab, clicked nine months after an earlier first bar, showed the bars from the first one, fitted to the plot as any range, with no message. All on WIFUSDT switched to 1W, not 1M: its interval goes by how much history there is.
+- A click on a tab whose interval the chart has already (YTD after 1Y) changes the range and loads nothing new.
+- After another symbol is chosen no tab is marked and the bar spacing stays.
+
+**The clock's menu** (`.context-menu` over the clock, CSS and beh):
+
+| Element | Property | Value |
+|---|---|---|
+| Card | place | left edge in line with the clock's; from the window's top to the bar's content, 812.8, 0, 264.2 × 762 at 1280 × 800, and scrolled inside. TradingView's glass card: #131313 at 75% over a blur / #ffffff, radius 6 |
+| Rows | | 99: `UTC`, `Exchange`, then 97 cities from `(UTC-10) Honolulu` to `(UTC+13:45) Chatham Islands`, each with its offset now in brackets |
+| A row | box | 32 high, as wide as the card, 400 14px, #b8b8b8 / #000000. Under the pointer: the whole row #222222 / #f2f2f2, square, text #c9c9c9 / #000000 |
+| | tick | the current zone's row has a tick in a 28 box that starts 8 from the card's left edge (the tick itself is 16 × 12); every label starts 42 from that edge and has 20 at its right |
+| A pick | | closes the menu, the clock says the zone (`09:43:34 UTC+5:30` for Kolkata) and the time axis moves to it. Opened again, the menu isn't scrolled to the ticked row |
+
+**A narrow bar** (beh, the viewport from 240 to 900 wide). The tabs, the separator and Go to are shown while the bar is 456 wide or more, and at 452 or less they are one button, `[data-name="date-ranges-menu"]`: `Date Range` and a chevron of 8 × 4 in a box of 24, `padding: 0 6px`, 110.9 × 38 at the tabs' place. Tabs and clock together are 450 wide, so about 4 are left between them at the least. The button's menu is over it, 2 above the bar (68, 415, 229.3 × 345): a row of 32 for each range with the tooltip's words, a line, and `Go to…`. The clock stays at every width.
+
+**What TradeCraft's bar takes from this, and what still differs.**
+
+| Part | TradeCraft | Reason |
+|---|---|---|
+| Sizes, colours, tooltips, the mark and when it goes, a range's start, the menu button of a narrow bar | as measured | |
+| The space after the last bar | 9 bars, as after a new chart's 160 bars, not 10 | stage 1a's time scale has today's browser version's `rightOffset` |
+| Tabs for more history than the symbol has | all nine are always shown; a range longer than the data shows the bars there are from the first one | the free data sources don't say how far a symbol's history goes |
+| All's interval | always 1M | the same |
+| A day | of the chart's time zone, UTC or local, not of the exchange's | TradeCraft has no exchange time zones or sessions |
+| The clock's seconds | only while the chart is live | no frames in an idle window (decision 12) |
+| The clock's menu | two rows, `UTC` and `(UTC+5:30) Local time` with the local offset; the kit's menu, whose rows are 6 inside the card with corners of 6 | the time axis has those two zones; the kit has TradingView's newer menu for every menu |
+| Separator and Go to | not in the bar yet, and the tabs give way to the menu button by the room there is without them | Task 47 |
+| Tab and clock widths | Inter's, a few px from TradingView's | Inter is the font |
+
 ---
 
 ## 10. Right-click menus
@@ -1130,7 +1203,7 @@ Header: 38 high, the 4 dp gap in #222222 / #ebebeb, the pill at 56, 5 of 128 × 
 
 | Part | Difference | Reason |
 |---|---|---|
-| Window | No drawing toolbar at the left and no bottom bar: the chart starts at the window's left edge and ends at its bottom. The side panel and its rail are section 6.3's | stage 2 and PR 7 of stage 1b |
+| Window | No drawing toolbar at the left: the chart starts at the window's left edge. The side panel and its rail are section 6.3's and the bottom bar section 9.1's | stage 2 |
 | Header | Only the main menu, the symbol, the intervals and the chart type. No Compare, Indicators, Alert, Replay, Undo, Redo, layouts, Save, quick search, Settings, fullscreen, snapshot, publish, Trade or Upgrade; so the intervals start at x 197, not 235 | later pull requests and stages; Trade, Upgrade and publish are TradingView's services |
 | Header | A dot for the data sources at the right end | TradeCraft's own (decision 25) |
 | Main menu's button | TradeCraft's mark; TradingView has three lines and a red badge, or the account's picture | the name and logo are ours |

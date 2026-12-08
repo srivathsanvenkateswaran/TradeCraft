@@ -162,6 +162,24 @@ var goldenPoses = map[string]goldenScene{
 		ts.setQuotes(goldenQuotes)
 		ts.startDrag(t, "SPY", upper(ts.rowOf(t, "ETHUSDT")))
 	}},
+	// 3M is on the fixture's interval, 1h, so its range is shown without another load. The chart is 20
+	// minutes into its last bar, so the clock has its seconds.
+	"bottom": {pose: func(t *testing.T, ts *testShell, s float32) {
+		press(t, ts.w, "3M")
+		x, y := centre(button(t, ts.w, "6M"))
+		ts.w.Move(x, y)
+		ts.w.Advance(time.Second)
+	}},
+	"bottom-zones": {pose: func(t *testing.T, ts *testShell, s float32) {
+		press(t, ts.w, clockName)
+		r, _ := findIn(ts.w, ts.bottom.zoneMenu.Rect(), "(UTC+5:30) "+localZoneName)
+		ts.w.Move(centre(r))
+	}},
+	"bottom-narrow": {size: image.Pt(360, 500), pose: func(t *testing.T, ts *testShell, s float32) {
+		press(t, ts.w, moreRangesName)
+		r, _ := findIn(ts.w, ts.bottom.rangeMenu.Rect(), "1 year in 1 day intervals")
+		ts.w.Move(centre(r))
+	}},
 	// Half a second into the load, so that the dots are at three different points of their pulse.
 	"loading": {
 		stillLoading: true,
@@ -171,7 +189,8 @@ var goldenPoses = map[string]goldenScene{
 }
 
 // renderShell draws a case: the window on the fixture's bars as BINANCE:BTCUSDT on 1h, 20 minutes into the
-// last bar as the chart's golden images are, in UTC, so that the axis says the same everywhere.
+// last bar as the chart's golden images are, in UTC, so that the axis says the same everywhere. The
+// shell's clock is in a zone of its own, five and a half hours ahead, which only the clock's menu shows.
 func renderShell(t *testing.T, gc goldenCase) *image.RGBA {
 	t.Helper()
 	scene, ok := goldenPoses[gc.Scene]
@@ -188,7 +207,7 @@ func renderShell(t *testing.T, gc goldenCase) *image.RGBA {
 	}
 	js := fmt.Sprintf(`{"panes":[{"symbol":%q,"tf":%q%s}],"settings":{"theme":%q,"utc":true}%s}`,
 		fixture.Symbol, fixture.Tf, scene.pane, gc.Tokens.Name, scene.state)
-	now := time.Unix(bars[len(bars)-1].Time, 0).Add(20 * time.Minute)
+	now := time.Unix(bars[len(bars)-1].Time, 0).Add(20 * time.Minute).In(time.FixedZone("", 5*3600+1800))
 	ts := openTestShellWith(t, js, &memPrefs{}, size.Mul(gc.Scale), float32(gc.Scale), func(f *fakeData, cfg *Config) {
 		f.bars, f.provider = bars, fixture.Provider
 		f.sources = map[string]Source{fixture.Provider: {OK: true}}

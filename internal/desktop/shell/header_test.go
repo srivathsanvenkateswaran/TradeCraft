@@ -396,12 +396,21 @@ func TestTabScrollsTheHeader(t *testing.T) {
 	if ts.header.scroll != at-30 || !ts.header.kind.Focused() {
 		t.Errorf("after the wheel the header is at %d, was %d", ts.header.scroll, at)
 	}
-	// The next Tab is the menu's button again: the dot is no stop. Then the symbol, back at the start.
+	// The dot is no stop: the next two Tabs are the bottom bar's, which in a window this narrow has the
+	// ranges' menu button and the clock. Then the menu's button again and the symbol, back at the start.
 	// (The pointer leaves first: while it is over the header, the arrows are buttons too.)
 	ts.w.Move(150, 400)
 	ts.w.Press(key.NameTab, 0)
+	if !ts.bottom.more.Focused() {
+		t.Error("the twelfth Tab didn't reach the bottom bar's Date Range button")
+	}
+	ts.w.Press(key.NameTab, 0)
+	if !ts.bottom.clock.Focused() {
+		t.Error("the thirteenth Tab didn't reach the clock")
+	}
+	ts.w.Press(key.NameTab, 0)
 	if !ts.header.menu.Focused() {
-		t.Error("the twelfth Tab didn't come back to the main menu's button")
+		t.Error("the fourteenth Tab didn't come back to the main menu's button")
 	}
 	ts.w.Press(key.NameTab, 0)
 	ts.w.Frame()
@@ -521,7 +530,7 @@ func TestHeaderSizes(t *testing.T) {
 func TestNarrowWindowKeepsTheChart(t *testing.T) {
 	ts := openTestShell(t, "", &memPrefs{}, image.Pt(600, 800), 1)
 	waitForLoad(t, ts.Shell, ts.w, ts.data)
-	if r := ts.regions.chart; r != image.Rect(0, 42, 600, 800) {
+	if r := ts.regions.chart; r != image.Rect(0, 42, 600, 761) {
 		t.Errorf("in a window 600 wide the chart is at %v", r)
 	}
 	// Everything fits at 600: nothing is left out and nothing scrolls.
@@ -536,7 +545,7 @@ func TestNarrowWindowKeepsTheChart(t *testing.T) {
 	// does: by the wheel, and by an arrow at the edge that shows while the pointer is over the header.
 	ts.w.Resize(image.Pt(300, 800))
 	ts.w.Frame()
-	if r := ts.regions.chart; r != image.Rect(0, 42, 300, 800) {
+	if r := ts.regions.chart; r != image.Rect(0, 42, 300, 761) {
 		t.Errorf("in a window 300 wide the chart is at %v", r)
 	}
 	if r := button(t, ts.w, "Main menu"); r != image.Rect(0, 0, 52, 38) {

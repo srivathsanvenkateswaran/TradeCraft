@@ -199,13 +199,15 @@ func TestANewBarIsAppended(t *testing.T) {
 	}
 }
 
-// A feed that brings nothing costs nothing: no frame is asked for, and none is drawn.
+// A feed that brings nothing costs nothing: no frame is asked for, and none is drawn but the bottom bar's
+// clock's, one a minute.
 func TestAQuietFeedAsksForNoFrames(t *testing.T) {
 	ts, _ := liveShell(t, "", closedBars)
 	frames := ts.w.Frames()
+	clock := clockFrames(ts.w, 10*time.Minute)
 	ts.w.Advance(10 * time.Minute)
-	if _, due := ts.w.Wakeup(); due || wakes(ts) != 0 || ts.w.Frames() != frames {
-		t.Fatalf("a frame is due: %v; %d frames were drawn", due, ts.w.Frames()-frames)
+	if at, due := ts.w.Wakeup(); due && !isClockTick(ts.w, at) || wakes(ts) != 0 || ts.w.Frames() != frames+clock {
+		t.Fatalf("a frame is due at %v (%v); %d frames were drawn, of which %d the clock's", at, due, ts.w.Frames()-frames, clock)
 	}
 }
 

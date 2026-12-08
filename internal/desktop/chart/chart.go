@@ -88,7 +88,8 @@ type Chart struct {
 	weights []scale.Weight
 	marks   scale.TickMarks
 	view    scale.View
-	fresh   bool // reset the view on the next layout, once the plot width is known
+	fresh   bool      // reset the view on the next layout, once the plot width is known
+	ranged  timeRange // the times to show from the next layout on (see ShowTimeRange)
 	hold    hold
 
 	mode     scale.Mode
@@ -111,6 +112,7 @@ type Chart struct {
 	lastPress           axisPress
 	heldKey             key.Name // the shortcut that is down (see handleKeys)
 
+	counting    bool    // see Counting
 	axisW       int     // price axis width in dp, kept across frames (see priceAxisWidth)
 	ratio       float64 // device pixels per dp, from the last layout
 	lastVisible int
@@ -211,10 +213,44 @@ func (c *Chart) reset(t Type) {
 }
 
 // ResetView goes back to the latest bars as SetSeries shows them, with auto scale on, when the chart
-// is next laid out. The type, the mode and whether the scale is inverted stay.
+// is next laid out. The type, the mode and whether the scale is inverted stay. A range that
+// ShowTimeRange left for that layout is forgotten.
 func (c *Chart) ResetView() {
-	c.fresh, c.hold, c.drag = true, hold{}, axisDrag{}
+	c.fresh, c.ranged, c.hold, c.drag = true, timeRange{}, hold{}, axisDrag{}
 	c.SetAutoScale(true)
+}
+
+// timeRange is what ShowTimeRange was asked for and the next layout shows.
+type timeRange struct {
+	on       bool
+	from, to int64
+}
+
+// ShowTimeRange fits the bars from the first at or after from to the last at or before to into the
+// plot, with the space after them that a new chart has after its last bar. The times are those of
+// Data.Bars, in seconds. It applies at the next layout, when the plot's width is known: called for
+// data that hasn't been laid out yet, the range is shown instead of the default view. A range with
+// no bar in it changes nothing. The price scale stays as it is.
+//
+// The time scale's limits hold: bars are at least scale.MinSpacing wide, so of a range with more
+// bars than fit the plot the latest are shown.
+func (c *Chart) ShowTimeRange(from, to int64) {
+	c.ranged = timeRange{on: true, from: from, to: to}
+}
+
+// showRange puts the view on c.ranged, once the view has the plot's width.
+func (c *Chart) showRange() {
+	var shift int64
+	if c.data != nil {
+		shift = c.data.Shift
+	}
+	times := c.disp.times
+	first, _ := slices.BinarySearch(times, c.ranged.from+shift)
+	after, _ := slices.BinarySearch(times, c.ranged.to+shift+1)
+	if last := after - 1; first <= last {
+		c.hold, c.drag = hold{}, axisDrag{}
+		c.view.SetLogicalRange(float64(first), float64(last+1)+scale.DefaultRightOffset)
+	}
 }
 
 // SetMode sets what the price axis measures and turns auto scale on. Percent and Indexed measure
@@ -485,6 +521,16 @@ func (c *Chart) VisibleBars() int { return c.lastVisible }
 
 // Spacing is the bar spacing in dp.
 func (c *Chart) Spacing() float64 { return c.view.Spacing }
+
+// RightOffset is how many bars lie between the last bar and the plot's right edge. With Spacing it
+// says where the time scale is: both stay as they are while new bars arrive with the last bar on
+// screen, and one of them changes when the user pans or zooms, with ResetView and with
+// ShowTimeRange.
+func (c *Chart) RightOffset() float64 { return c.view.RightOffset }
+
+// Counting is whether the last layout drew the countdown under the last price, which has the chart
+// ask for a frame every second.
+func (c *Chart) Counting() bool { return c.counting }
 
 // IndexAt is the fractional display bar index at x, in the chart's local device pixels, as of
 // the last layout, or NaN when there are no bars or they haven't been laid out yet.
