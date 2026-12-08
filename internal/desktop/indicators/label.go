@@ -34,10 +34,17 @@ func ShortName(d ta.Def) string {
 // The brief's signature has no lib: the label needs each input's type and default, and in the shell the
 // definitions come from shell.Data, which ta's registry doesn't hold for a custom indicator.
 func ParamsLabel(lib Lib, sp Spec, all []Spec, chartTf string) string {
-	return paramsLabel(lib, sp, all, chartTf, map[string]bool{sp.UID: true})
+	return paramsLabel(lib, sp, all, chartTf, map[string]bool{sp.UID: true}, false)
 }
 
-func paramsLabel(lib Lib, sp Spec, all []Spec, chartTf string, seen map[string]bool) string {
+// LegendArgs is the inputs the legend shows after the short name: ParamsLabel with a price source among
+// the inputs, in the definition's order, as TradingView's legend has "EMA 9 close" (measurements file,
+// 20.3). A source that is another indicator stays " on" it, at the end.
+func LegendArgs(lib Lib, sp Spec, all []Spec, chartTf string) string {
+	return paramsLabel(lib, sp, all, chartTf, map[string]bool{sp.UID: true}, true)
+}
+
+func paramsLabel(lib Lib, sp Spec, all []Spec, chartTf string, seen map[string]bool, sources bool) string {
 	d, ok := lib.Get(sp.ID)
 	if !ok {
 		return ""
@@ -45,6 +52,9 @@ func paramsLabel(lib Lib, sp Spec, all []Spec, chartTf string, seen map[string]b
 	var nums []string
 	for _, in := range d.Inputs {
 		if in.Type == "source" {
+			if src := sourceOf(sp, in); sources && !strings.HasPrefix(src, "ind:") {
+				nums = append(nums, src)
+			}
 			continue
 		}
 		v, ok := sp.Params[in.Key]
@@ -85,7 +95,7 @@ func paramsLabel(lib Lib, sp Spec, all []Spec, chartTf string, seen map[string]b
 			label += " on " + ShortName(pd)
 		default:
 			seen[parent.UID] = true
-			label += " on " + ShortName(pd) + " " + paramsLabel(lib, parent, all, chartTf, seen)
+			label += " on " + ShortName(pd) + " " + paramsLabel(lib, parent, all, chartTf, seen, sources)
 		}
 	}
 	if sp.TF != "" && sp.TF != chartTf {
@@ -144,4 +154,32 @@ func jsString(v float64) string {
 		return mant + "e" + sign + exp
 	}
 	return strconv.FormatFloat(v, 'f', -1, 64)
+}
+
+// sourceOf is the value of the source input in for sp: its param, else the input's default.
+func sourceOf(sp Spec, in ta.Input) string {
+	if v, ok := sp.Params[in.Key]; ok && v != nil {
+		return jsValue(v)
+	}
+	return jsValue(in.Default)
+}
+
+// fixedPrecision is the indicators whose values TradingView prints with 2 decimals whatever the symbol's
+// precision: scores and percentages in a pane of their own. The RSI's was measured (measurements file,
+// 20.3); the others are the same kind of number and follow it (P). An indicator not here has the symbol's
+// precision, as TradingView prints MACD's on BTCUSDT with its 2.
+var fixedPrecision = map[string]int{
+	"rsi": 2, "crsi": 2, "stoch": 2, "stochrsi": 2, "cci": 2, "willr": 2, "mfi": 2, "cmo": 2, "rci": 2,
+	"uo": 2, "tsi": 2, "smiergodic": 2, "roc": 2, "ppo": 2, "bbpb": 2, "bbw": 2, "rvi": 2, "hv": 2,
+	"dmi": 2, "adx": 2, "aroon": 2, "vortex": 2, "chop": 2, "mass": 2, "fisher": 2, "cmf": 2, "volosc": 2,
+}
+
+// Precision is how many decimals an indicator's values have (chart.Study.Precision, Ruling 1b-AD): 0 for
+// the symbol's price precision, which every indicator on the price pane and every custom one has, or a
+// fixed number for an oscillator.
+func Precision(d ta.Def) int {
+	if d.Overlay {
+		return 0
+	}
+	return fixedPrecision[d.ID]
 }

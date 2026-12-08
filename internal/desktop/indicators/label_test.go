@@ -91,3 +91,58 @@ func TestJSNumbers(t *testing.T) {
 		}
 	}
 }
+
+// The legend's inputs have the price source among them, in the definition's order, as TradingView's legend
+// has "EMA 9 close" (measurements file, 20.3). An indicator source stays " on" its parent.
+func TestLegendArgs(t *testing.T) {
+	lib := Registry{}
+	ema := spec("e", "ema", map[string]any{"length": 21.0})
+	emaHigh := spec("h", "ema", map[string]any{"length": 9.0, "source": "high"})
+	rsi := spec("r", "rsi", nil)
+	sma := spec("s", "sma", map[string]any{"length": 5.0, "source": "ind:r:value"})
+	macd := spec("m", "macd", nil)
+	rsiDay := spec("d", "rsi", nil)
+	rsiDay.TF = "1D"
+	all := []Spec{ema, emaHigh, rsi, sma, macd, rsiDay}
+	for _, c := range []struct {
+		sp   Spec
+		want string
+	}{
+		{ema, "21 close"},
+		{emaHigh, "9 high"},
+		{rsi, "14 close 14"},
+		{sma, "5 on RSI 14 close 14"},
+		{macd, "12 26 9 close"},
+		{rsiDay, "14 close 14 (1D)"},
+	} {
+		if got := LegendArgs(lib, c.sp, all, "1h"); got != c.want {
+			t.Errorf("LegendArgs(%s %v) = %q, want %q", c.sp.ID, c.sp.Params, got, c.want)
+		}
+	}
+	// The settings' list of sources keeps the browser's label, without the source.
+	if got := ParamsLabel(lib, ema, all, "1h"); got != "21" {
+		t.Errorf("ParamsLabel(ema) = %q", got)
+	}
+}
+
+// Ruling 1b-AD: an indicator on the price pane has the symbol's precision (0), an oscillator such as the
+// RSI 2 decimals, and one in prices in its own pane (MACD) the symbol's too.
+func TestPrecision(t *testing.T) {
+	for id, want := range map[string]int{"ema": 0, "bb": 0, "vwap": 0, "rsi": 2, "stoch": 2, "cci": 2, "mfi": 2, "willr": 2, "macd": 0, "atr": 0, "mom": 0} {
+		d, ok := Registry{}.Get(id)
+		if !ok {
+			t.Fatalf("no %s", id)
+		}
+		if got := Precision(d); got != want {
+			t.Errorf("Precision(%s) = %d, want %d", id, got, want)
+		}
+	}
+	for id := range fixedPrecision {
+		if d, ok := (Registry{}).Get(id); !ok || d.Overlay || d.VolumeFormat {
+			t.Errorf("%s in fixedPrecision: known %v, overlay %v, volumes %v", id, ok, d.Overlay, d.VolumeFormat)
+		}
+	}
+	if got := Precision(ta.Def{ID: "custom:mine"}); got != 0 {
+		t.Errorf("a custom indicator's precision is %d, want the symbol's", got)
+	}
+}

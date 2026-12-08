@@ -458,7 +458,7 @@ func studiesOf(lib indicators.Lib, specs []indicators.Spec, res []indicators.Res
 		}
 		d, _ := lib.Get(r.Spec.ID)
 		st := chart.Study{
-			ID: r.Spec.UID, Name: indicators.ShortName(d), Args: indicators.ParamsLabel(lib, r.Spec, specs, tf),
+			ID: r.Spec.UID, Name: indicators.ShortName(d), Args: indicators.LegendArgs(lib, r.Spec, specs, tf), Precision: indicators.Precision(d),
 			Pane: panes[i], Levels: r.Levels, NoAutoscale: r.NoAutoscale, VolumeFormat: r.VolumeFormat,
 			Hidden: r.Spec.Hidden, Err: r.Err, Pending: r.Pending, Generation: gen,
 		}

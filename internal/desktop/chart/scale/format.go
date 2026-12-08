@@ -11,22 +11,15 @@ import (
 // FormatPrice is fmtPrice in web/js/api.js (en-US): 1.23M / B / T from a million, otherwise up
 // to 2 decimals from 100, 4 from 1, 6 from 0.01 and 8 below that, never fewer than 2, with
 // thousands separators. The browser chart formats every price label with it.
-func FormatPrice(v float64) string {
+func FormatPrice(v float64) string { return formatUpTo(v, Precision(v)) }
+
+// formatUpTo is FormatPrice with at most d decimals.
+func formatUpTo(v float64, d int) string {
 	if math.IsNaN(v) || math.IsInf(v, 0) {
 		return "—"
 	}
-	a := math.Abs(v)
-	if a >= 1e6 {
+	if math.Abs(v) >= 1e6 {
 		return FormatNum(v)
-	}
-	d := 8
-	switch {
-	case a >= 100:
-		d = 2
-	case a >= 1:
-		d = 4
-	case a >= 0.01:
-		d = 6
 	}
 	s := strconv.FormatFloat(v, 'f', d, 64)
 	// toLocaleString with maximumFractionDigits d and minimum 2: trim zeros past 2 decimals.
@@ -44,6 +37,19 @@ func FormatPrice(v float64) string {
 // a hyphen. tradingview.com prints an indicator's values with it, in the legend and on the axis ("−168.34"),
 // as FormatIndexed and FormatChange do. FormatVolume has it too.
 func FormatValue(v float64) string { return minus(FormatPrice(v)) }
+
+// FormatValueUpTo is an indicator's value in a symbol's price precision: FormatValue with at most d
+// decimals, d being the symbol's (Precision of its last close), and at least 2.
+func FormatValueUpTo(v float64, d int) string { return minus(formatUpTo(v, d)) }
+
+// FormatFixed is an indicator's value with exactly d decimals, thousands separators and the minus sign
+// U+2212: TradingView's format of an oscillator with its own precision ("43.48", "−500.00").
+func FormatFixed(v float64, d int) string {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return "—"
+	}
+	return minus(groupThousands(strconv.FormatFloat(v, 'f', d, 64)))
+}
 
 // minus is s with the minus sign U+2212 for a hyphen before a number.
 func minus(s string) string {

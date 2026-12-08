@@ -283,12 +283,12 @@ func TestPaneLastValueTags(t *testing.T) {
 	}
 	tags := c.paneTags(f, 0, nil)
 	v := rsi.Series[0].Values[1998]
-	if len(tags) != 1 || tags[0].label != scale.FormatValue(v) || tags[0].col != rsi.Series[0].Color || tags[0].y != f.panes[0].ps.Y(v) {
+	if len(tags) != 1 || tags[0].label != scale.FormatValueUpTo(v, f.decimals) || tags[0].col != rsi.Series[0].Color || tags[0].y != f.panes[0].ps.Y(v) {
 		t.Errorf("RSI's tags are %+v, want %v", tags, v)
 	}
 	tags = c.paneTags(f, 1, nil)
 	h, l, s := macd.Series[0].Values[1999], macd.Series[1].Values[1999], macd.Series[2].Values[1999]
-	want := []string{scale.FormatValue(h), scale.FormatValue(l), scale.FormatValue(s)}
+	want := []string{scale.FormatValueUpTo(h, f.decimals), scale.FormatValueUpTo(l, f.decimals), scale.FormatValueUpTo(s, f.decimals)}
 	if len(tags) != 3 || tags[0].label != want[0] || tags[1].label != want[1] || tags[2].label != want[2] {
 		t.Fatalf("MACD's tags are %+v, want %v", tags, want)
 	}
@@ -398,7 +398,7 @@ func TestCrosshairAcrossPanes(t *testing.T) {
 		}
 	}
 	k, label, ok := f.paneCrosshairLabel()
-	if want := scale.FormatPrice(f.panes[0].ps.Price(20)); !ok || k != 0 || label != want {
+	if want := scale.FormatValueUpTo(f.panes[0].ps.Price(20), f.decimals); !ok || k != 0 || label != want {
 		t.Errorf("the tag is %q in pane %d (%v), want %q", label, k, ok, want)
 	}
 	if p := f.panes[0].ps.Price(20); p < 25 || p > 80 {
@@ -586,6 +586,30 @@ func TestTagsMoveApart(t *testing.T) {
 			if math.Abs(tags[i].y-want) > 1e-9 {
 				t.Errorf("%s: tag %d is at %v, want %v", tc.name, i, tags[i].y, want)
 			}
+		}
+	}
+}
+
+// An indicator's numbers have its Precision: the symbol's price precision for 0, a fixed count otherwise,
+// and volumes for VolumeFormat (Ruling 1b-AD).
+func TestStudyLabels(t *testing.T) {
+	for _, c := range []struct {
+		volume         bool
+		precision, dec int
+		v              float64
+		want           string
+	}{
+		{false, 2, 4, 63.3268, "63.33"},
+		{false, 2, 2, 50, "50.00"},
+		{false, 2, 2, -1234.5, "−1,234.50"},
+		{false, 0, 2, -49.5007, "−49.50"},
+		{false, 0, 4, 1.23456, "1.2346"},
+		{false, 0, 4, 1.5, "1.50"},
+		{false, 0, 2, 44824.064, "44,824.06"},
+		{true, 2, 2, 470820, "470.82 K"},
+	} {
+		if got := studyLabel(c.volume, c.precision, c.dec, c.v); got != c.want {
+			t.Errorf("%v with volume %v, precision %d, the symbol's %d: %q, want %q", c.v, c.volume, c.precision, c.dec, got, c.want)
 		}
 	}
 }

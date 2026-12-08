@@ -7,6 +7,8 @@ package chart
 import (
 	"image/color"
 	"math"
+
+	"tradecraft/internal/desktop/chart/scale"
 )
 
 // SeriesKind is how a study's series is drawn.
@@ -58,6 +60,11 @@ type Study struct {
 	Profile      *Profile
 	NoAutoscale  bool // the price scale doesn't fit the study's values
 	VolumeFormat bool
+	// Precision is how many decimals the values have in the legend, on the pane's axis and in its tags: 0
+	// for the symbol's price precision, as the price axis has it (scale.Precision of the last close, with
+	// zeros past 2 left out), or that many always, as TradingView prints an oscillator such as the RSI
+	// with 2 (Ruling 1b-AD). VolumeFormat wins over it.
+	Precision int
 	// A study that is hidden, failed (Err) or still being computed (Pending) draws nothing.
 	Hidden  bool
 	Err     string
@@ -102,6 +109,18 @@ func (c *Chart) Studies() []Study { return c.studies }
 // Generation with them and gives it to its studies, so that values for bars that are gone by the time
 // they come aren't drawn.
 func (c *Chart) Generation() uint64 { return c.gen }
+
+// studyLabel is v as the legend and an indicator pane print a value of a study with that VolumeFormat
+// and Precision, in a chart whose symbol has dec decimals (frame.decimals).
+func studyLabel(volume bool, precision, dec int, v float64) string {
+	switch {
+	case volume:
+		return scale.FormatVolume(v)
+	case precision > 0:
+		return scale.FormatFixed(v, precision)
+	}
+	return scale.FormatValueUpTo(v, dec)
+}
 
 // barsReplaced is what Generation says: the display bars under the studies moved or went.
 func (c *Chart) barsReplaced() {

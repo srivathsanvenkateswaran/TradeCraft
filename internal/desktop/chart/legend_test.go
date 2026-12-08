@@ -56,7 +56,7 @@ func studyRowParts(c *Chart, i int) [][]legendPart {
 	var rows [][]legendPart
 	for k := range c.studies {
 		if s := &c.studies[k]; c.hasRow(s) {
-			rows = append(rows, c.studyParts(nil, s, i))
+			rows = append(rows, c.studyParts(nil, s, i, 2))
 		}
 	}
 	return rows
@@ -545,7 +545,8 @@ func TestStudyRows(t *testing.T) {
 	}
 	checkTexts(t, "last bar", studyTexts(c, legendBar(&c.last)),
 		[]string{"EMA", "21 close", "2,999.00"},
-		[]string{"MACD", "12 26 close 9", scale.FormatValue(macd.Series[0].Values[1999]), scale.FormatValue(macd.Series[1].Values[1999]), scale.FormatValue(macd.Series[2].Values[1999])},
+		// MACD is in prices: the symbol's 2 decimals at 2,999 (Ruling 1b-AD).
+		[]string{"MACD", "12 26 close 9", "0.38", "−1.10", "−1.48"},
 		[]string{"OBV", "∅"})
 	if !showsValue(c, &m.ops, "2,999.00", 13) || !showsText(c, &m.ops, "21 close", 13, font.Normal) {
 		t.Error("the last bar's row isn't drawn in 13 sp")

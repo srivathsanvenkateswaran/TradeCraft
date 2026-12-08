@@ -15,7 +15,6 @@ import (
 	"gioui.org/unit"
 	"golang.org/x/image/math/fixed"
 
-	"tradecraft/internal/desktop/chart/scale"
 	"tradecraft/internal/desktop/icons"
 )
 
@@ -74,7 +73,7 @@ func (c *Chart) studyRows(gtx layout.Context, f *frame, pane, bar int, area imag
 	for k := range c.studies {
 		if s := &c.studies[k]; s.Pane == pane && c.hasRow(s) {
 			spec := rowSpec{
-				id: s.ID, parts: c.studyParts(buf[:0], s, bar), args: s.Args != "",
+				id: s.ID, parts: c.studyParts(buf[:0], s, bar, f.decimals), args: s.Args != "",
 				hidden: s.Hidden, loading: s.Pending && !s.Hidden && s.Err == "",
 			}
 			c.legendRow(gtx, f, &spec, area, y+f.px(legendRowH*float64(n)))
@@ -85,9 +84,9 @@ func (c *Chart) studyRows(gtx layout.Context, f *frame, pane, bar int, area imag
 }
 
 // studyParts appends to dst what s's row says for display bar bar: the name, the inputs if it has any,
-// and then each series' value in its colour, or "∅" without one, as TradingView has it. A study that
+// and then each series' value in its colour and its study's precision, dec being the symbol's, or "∅" without one, as TradingView has it. A study that
 // failed has its error for the values, and one that is hidden or waits for its values has none.
-func (c *Chart) studyParts(dst []legendPart, s *Study, bar int) []legendPart {
+func (c *Chart) studyParts(dst []legendPart, s *Study, bar, dec int) []legendPart {
 	th := &c.Theme
 	part := func(str string, col color.NRGBA) legendPart {
 		return legendPart{text: str, col: col, size: legendText, weight: font.Normal}
@@ -111,10 +110,6 @@ func (c *Chart) studyParts(dst []legendPart, s *Study, bar int) []legendPart {
 		dst = append(dst, part(s.Err, th.Down))
 	case s.Pending:
 	default:
-		format := scale.FormatValue
-		if s.VolumeFormat {
-			format = scale.FormatVolume
-		}
 		for k := range s.Series {
 			sr := &s.Series[k]
 			if bar >= len(sr.Values) || !finite(sr.Values[bar]) {
@@ -125,7 +120,7 @@ func (c *Chart) studyParts(dst []legendPart, s *Study, bar int) []legendPart {
 			if sr.Kind == HistogramSeries {
 				col = sr.colorAt(bar)
 			}
-			dst = append(dst, value(format(sr.Values[bar]), withAlpha(col, 255)))
+			dst = append(dst, value(studyLabel(s.VolumeFormat, s.Precision, dec, sr.Values[bar]), withAlpha(col, 255)))
 		}
 	}
 	return dst

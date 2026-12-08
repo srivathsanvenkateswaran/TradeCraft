@@ -61,8 +61,10 @@ type frame struct {
 	volume  bool             // whether the volume histogram shows
 	vs      scale.PriceScale // its scale, zero when it doesn't
 	minMove float64
-	ticks   []scale.PriceTick
-	labels  []scale.TimeLabel
+	// decimals is the symbol's price precision, scale.Precision of the last close; minMove is 10^-decimals.
+	decimals int
+	ticks    []scale.PriceTick
+	labels   []scale.TimeLabel
 
 	last    int     // index of the last bar
 	lineIdx int     // the last bar that has a price, which the price line shows, or -1
@@ -196,7 +198,8 @@ func (c *Chart) computeScales(gtx layout.Context, f *frame) Status {
 	if f.lineIdx >= 0 {
 		last = d.bars[f.lineIdx].Close
 	}
-	f.minMove = scale.MinMove(scale.Precision(last))
+	f.decimals = scale.Precision(last)
+	f.minMove = scale.MinMove(f.decimals)
 	manual := false
 	if conv := c.conv(f); c.manual != nil && conv.Mode == c.mode {
 		conv.Log = c.manualLog

@@ -25,13 +25,16 @@ const paneMinMove = 0.01
 // paneFrame is an indicator pane in a frame: the pane below the price pane that shows the studies of one
 // Study.Pane.
 type paneFrame struct {
-	pane   int             // the Study.Pane it shows
-	rect   image.Rectangle // its plot, in device px at the chart's origin
-	h      float64         // its height in dp
-	ps     scale.PriceScale
-	ticks  []scale.PriceTick
-	empty  bool // none of its studies has a value in view: no scale, no ticks
-	volume bool // its numbers are volumes (Study.VolumeFormat of its first study)
+	pane  int             // the Study.Pane it shows
+	rect  image.Rectangle // its plot, in device px at the chart's origin
+	h     float64         // its height in dp
+	ps    scale.PriceScale
+	ticks []scale.PriceTick
+	empty bool // none of its studies has a value in view: no scale, no ticks
+	// Its numbers are those of its first study: volumes (Study.VolumeFormat), or with its Precision;
+	// dec is the symbol's decimals, for a Precision of 0.
+	volume         bool
+	precision, dec int
 }
 
 // paneNumbers is the Study.Pane numbers above 0 that the studies have, from the smallest up. A study that
@@ -93,10 +96,10 @@ func (c *Chart) layoutPanes(f *frame, numbers, heights []int) {
 func (c *Chart) paneScales(f *frame) {
 	for k := range f.panes {
 		p := &f.panes[k]
-		p.volume = false
+		p.volume, p.precision, p.dec = false, 0, f.decimals
 		for i := range c.studies {
 			if c.studies[i].Pane == p.pane {
-				p.volume = c.studies[i].VolumeFormat
+				p.volume, p.precision = c.studies[i].VolumeFormat, c.studies[i].Precision
 				break
 			}
 		}
@@ -117,12 +120,7 @@ func (c *Chart) paneScales(f *frame) {
 }
 
 // label is v as the pane's axis prints it.
-func (p *paneFrame) label(v float64) string {
-	if p.volume {
-		return scale.FormatVolume(v)
-	}
-	return scale.FormatValue(v)
-}
+func (p *paneFrame) label(v float64) string { return studyLabel(p.volume, p.precision, p.dec, v) }
 
 // inPane is f as it is for drawing in its indicator pane k, at the pane's origin: the plot is the pane's,
 // with its scale and ticks, and nothing of the price pane's series.

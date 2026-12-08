@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"tradecraft/internal/desktop/chart"
+	"tradecraft/internal/desktop/indicators"
 	"tradecraft/internal/series"
 	"tradecraft/internal/ta"
 )
@@ -119,12 +120,12 @@ const (
 
 func TestStudiesFollowTheState(t *testing.T) {
 	ts := openStudies(t, emaAndRSI, nil)
-	if got, want := studyNames(ts.chart), []string{"EMA 21@0", "RSI 14 14@1"}; !slices.Equal(got, want) {
+	if got, want := studyNames(ts.chart), []string{"EMA 21 close@0", "RSI 14 close 14@1"}; !slices.Equal(got, want) {
 		t.Fatalf("studies %v, want %v", got, want)
 	}
 	ema := studyByID(t, ts.chart, "e1")
-	if ema.Name != "EMA" || ema.Args != "21" {
-		t.Errorf("the EMA's row says %q and %q, want EMA and 21", ema.Name, ema.Args)
+	if ema.Name != "EMA" || ema.Args != "21 close" {
+		t.Errorf("the EMA's row says %q and %q, want EMA and 21 close", ema.Name, ema.Args)
 	}
 	if len(ema.Series) != 1 || ema.Series[0].Kind != chart.LineSeries || len(ema.Series[0].Values) != len(openBars) {
 		t.Fatalf("the EMA's series %+v", ema.Series)
@@ -240,7 +241,7 @@ func TestNewestRunWins(t *testing.T) {
 	}
 	waitForStudies(t, ts)
 	ema, rsi := studyByID(t, ts.chart, "e1"), studyByID(t, ts.chart, "r1")
-	if ema.Args != "50" || ema.Series[0].Values[len(openBars)-1] == 0 || !rsi.Hidden {
+	if ema.Args != "50 close" || ema.Series[0].Values[len(openBars)-1] == 0 || !rsi.Hidden {
 		t.Errorf("the EMA is %q, last %v; the RSI hidden %v", ema.Args, ema.Series[0].Values[len(openBars)-1], rsi.Hidden)
 	}
 }
@@ -673,7 +674,7 @@ func TestHigherTimeframeLoadsItsBars(t *testing.T) {
 			f.gates = map[string]chan struct{}{"1D": gate}
 		})
 	ema := studyByID(t, ts.chart, "e1")
-	if !ema.Pending || ema.Args != "9 (1D)" {
+	if !ema.Pending || ema.Args != "9 close (1D)" {
 		t.Errorf("while the 1D bars load the EMA is pending %v, %q", ema.Pending, ema.Args)
 	}
 	// Another run meanwhile doesn't load them again.
@@ -869,7 +870,7 @@ func TestTheBrowserReadsWhatTheShellWrites(t *testing.T) {
 		if id == uid {
 			id = newUIDInFile
 		}
-		labels[id] = s.Args
+		labels[id] = browserLabel(ts, s.ID)
 	}
 	got, err := json.MarshalIndent(map[string]any{"state": st, "labels": labels}, "", "  ")
 	if err != nil {
@@ -1069,4 +1070,35 @@ func TestCustomIndicatorColours(t *testing.T) {
 			t.Errorf("the settings show output %s in %v, want %v", o.out.Key, o.color, want)
 		}
 	}
+}
+
+// The legend's inputs have the source, and an oscillator's values 2 decimals, as on TradingView (Ruling
+// 1b-AD): "EMA 21 close", "RSI 14 close 14".
+func TestStudiesHaveTradingViewsArgsAndPrecision(t *testing.T) {
+	ts := openStudies(t, emaAndRSI, nil)
+	for uid, want := range map[string]struct {
+		args      string
+		precision int
+	}{"e1": {"21 close", 0}, "r1": {"14 close 14", 2}} {
+		s := studyByID(t, ts.chart, uid)
+		if s.Args != want.args || s.Precision != want.precision {
+			t.Errorf("%s: %q with precision %d, want %q and %d", s.Name, s.Args, s.Precision, want.args, want.precision)
+		}
+	}
+}
+
+// browserLabel is the browser's label of the indicator with that uid, indicatorParamsLabel ported as
+// indicators.ParamsLabel, which the node tests compare with the browser's own. The legend shows
+// indicators.LegendArgs, which has the source too, as on TradingView.
+func browserLabel(ts *testShell, uid string) string {
+	specs := indicators.SpecsOf(ts.shown.Indicators)
+	ts.studies.defsMu.Lock()
+	lib := &dataLib{defs: ts.studies.defs}
+	ts.studies.defsMu.Unlock()
+	for _, sp := range specs {
+		if sp.UID == uid {
+			return indicators.ParamsLabel(lib, sp, specs, ts.shown.TF)
+		}
+	}
+	return ""
 }

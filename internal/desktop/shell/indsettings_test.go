@@ -277,7 +277,7 @@ func TestChangeLength(t *testing.T) {
 	before := stateBytes(t, ts)
 	typeIn(t, ts, "Length", "50")
 	ts.w.Frame()
-	if got := studyByID(t, ts.chart, "e1").Args; got != "21" {
+	if got := studyByID(t, ts.chart, "e1").Args; got != "21 close" {
 		t.Errorf("while 50 is typed the legend says EMA %s", got)
 	}
 	ts.w.Press(key.NameReturn, 0)
@@ -286,8 +286,8 @@ func TestChangeLength(t *testing.T) {
 		t.Fatal("Enter in the field closed the dialog")
 	}
 	waitForStudies(t, ts)
-	if got := studyByID(t, ts.chart, "e1").Args; got != "50" {
-		t.Errorf("after Enter the legend says EMA %s, want 50", got)
+	if got := studyByID(t, ts.chart, "e1").Args; got != "50 close" {
+		t.Errorf("after Enter the legend says EMA %s, want 50 close", got)
 	}
 	if got := stateBytes(t, ts); got != before {
 		t.Errorf("the state was written while the dialog is open:\n%s", got)
@@ -308,7 +308,7 @@ func TestChangeLength(t *testing.T) {
 		t.Errorf("after Ok the EMA is %v", in)
 	}
 	waitForStudies(t, ts)
-	if got := studyNames(ts.chart); got[0] != "EMA 50@0" {
+	if got := studyNames(ts.chart); got[0] != "EMA 50 close@0" {
 		t.Errorf("the studies are %v", got)
 	}
 	// What the chart shows was computed for the preview: Ok needs no other run.
@@ -328,7 +328,7 @@ func TestOkTakesWhatIsTyped(t *testing.T) {
 		t.Errorf("after Ok the EMA's params are %v", p)
 	}
 	waitForStudies(t, ts)
-	if got := studyByID(t, ts.chart, "e1").Args; got != "34" || len(ts.data.computes()) == runs {
+	if got := studyByID(t, ts.chart, "e1").Args; got != "34 close" || len(ts.data.computes()) == runs {
 		t.Errorf("the legend says EMA %s; computed again: %v", got, len(ts.data.computes()) != runs)
 	}
 }
@@ -385,7 +385,7 @@ func TestSteps(t *testing.T) {
 		t.Fatalf("after Increase the field has %q", f.text.Text())
 	}
 	waitForStudies(t, ts)
-	if got := studyByID(t, ts.chart, "e1").Args; got != "22" {
+	if got := studyByID(t, ts.chart, "e1").Args; got != "22 close" {
 		t.Errorf("after Increase the legend says EMA %s", got)
 	}
 	ts.w.Press(key.NameDownArrow, 0)
@@ -429,7 +429,7 @@ func TestSourceListsOtherIndicators(t *testing.T) {
 		t.Errorf("after Ok the EMA's params are %v", p)
 	}
 	waitForStudies(t, ts)
-	if got := studyByID(t, ts.chart, "e1").Args; got != "21 on RSI 14 14" {
+	if got := studyByID(t, ts.chart, "e1").Args; got != "21 on RSI 14 close 14" {
 		t.Errorf("the EMA's label is %q", got)
 	}
 	// The RSI's own dialog offers neither the EMA built on it nor the SMA built on that.
@@ -472,7 +472,7 @@ func TestTimeframe(t *testing.T) {
 		t.Errorf("after 1D the EMA is %v", in)
 	}
 	waitForStudies(t, ts)
-	if got := studyByID(t, ts.chart, "e1").Args; got != "21 (1D)" {
+	if got := studyByID(t, ts.chart, "e1").Args; got != "21 close (1D)" {
 		t.Errorf("the EMA's label is %q", got)
 	}
 	settingsOf(t, ts, "e1")
@@ -591,7 +591,7 @@ func TestDefaults(t *testing.T) {
 		t.Errorf("after the reset: length %q, source %v, tf %d, colour %v", st.inputs[0].text.Text(), st.inputs[1].value(), st.tf.Value, st.outputs[0].color)
 	}
 	waitForStudies(t, ts)
-	if got := studyByID(t, ts.chart, "e1"); got.Args != "9" || got.Series[0].Color != theme.Hex("#2962ff") {
+	if got := studyByID(t, ts.chart, "e1"); got.Args != "9 close" || got.Series[0].Color != theme.Hex("#2962ff") {
 		t.Errorf("after the reset the chart has EMA %s in %v", got.Args, got.Series[0].Color)
 	}
 	pressButton(t, ts, "Ok")
@@ -622,7 +622,7 @@ func TestCancelChangesNothing(t *testing.T) {
 	ts.w.Press(key.NameReturn, 0)
 	ts.w.Frame()
 	waitForStudies(t, ts)
-	if got := studyByID(t, ts.chart, "e1").Args; got != "77" {
+	if got := studyByID(t, ts.chart, "e1").Args; got != "77 close" {
 		t.Fatalf("the preview says EMA %s", got)
 	}
 	pressButton(t, ts, "Cancel")
@@ -630,7 +630,7 @@ func TestCancelChangesNothing(t *testing.T) {
 		t.Fatal("Cancel left the dialog open")
 	}
 	waitForStudies(t, ts)
-	if got := studyByID(t, ts.chart, "e1").Args; got != "21" {
+	if got := studyByID(t, ts.chart, "e1").Args; got != "21 close" {
 		t.Errorf("after Cancel the legend says EMA %s", got)
 	}
 	if got := stateBytes(t, ts); got != before {
@@ -939,7 +939,7 @@ func TestTheBrowserReadsWhatTheSettingsWrite(t *testing.T) {
 	}
 	labels := map[string]string{}
 	for _, s := range ts.chart.Studies() {
-		labels[s.ID] = s.Args
+		labels[s.ID] = browserLabel(ts, s.ID)
 	}
 	got, err := json.MarshalIndent(map[string]any{"state": st, "labels": labels}, "", "  ")
 	if err != nil {
@@ -1027,7 +1027,7 @@ func TestTheStateChangesDuringAPreview(t *testing.T) {
 	if !ts.settings.dialog.IsOpen(&ts.host) {
 		t.Fatal("the dialog closed")
 	}
-	if got := studyByID(t, ts.chart, "e1").Args; got != "77" || !studyByID(t, ts.chart, "r1").Hidden {
+	if got := studyByID(t, ts.chart, "e1").Args; got != "77 close" || !studyByID(t, ts.chart, "r1").Hidden {
 		t.Errorf("after the other change the chart has EMA %s, the RSI hidden %v", got, studyByID(t, ts.chart, "r1").Hidden)
 	}
 	if p := paramsOf(t, ts, 0); p["length"] != 21.0 {
