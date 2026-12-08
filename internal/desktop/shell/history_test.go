@@ -173,6 +173,9 @@ func TestAProbeFindsTheFirstBar(t *testing.T) {
 	if got := ts.shownTabs(); got != allNine {
 		t.Errorf("before the probe has answered the tabs are %q, want all nine", got)
 	}
+	// The probe asks the data on its own goroutine: wait for the request to arrive.
+	for end := time.Now().Add(5 * time.Second); ts.probes() == 0 && time.Now().Before(end); time.Sleep(time.Millisecond) {
+	}
 	if n := ts.probes(); n != 1 {
 		t.Fatalf("%d probes after the first load, want 1", n)
 	}
