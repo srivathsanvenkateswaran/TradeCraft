@@ -114,7 +114,7 @@ The app keeps its layout, watchlists, settings and drawings in one JSON object. 
 
 `GET /api/events` says when something changed:
 
-- `state`: `{ "origin": "desktop", "keys": ["panes", "watchlists"] }`, the top-level keys that have new values. The events come in the order of the changes, and a `GET /api/state` after one has that change or a later one. `origin` is `desktop` for the desktop app's window and `http` for a request. A request that sends the header `x-tc-client` with an id of its own (1 to 32 letters, digits, `_` or `-`) has the origin `http:<id>`, so a program can skip the changes it made itself.
+- `state`: `{ "origin": "desktop", "keys": ["panes", "watchlists"] }`, the top-level keys that have new values. The events come in the order of the changes, and a `GET /api/state` after one has that change or a later one. `origin` is `desktop` for the desktop app's window and `http` for a request. A request that sends the header `x-tc-client` with an id of its own (1 to 32 letters, digits, `_` or `-`) has the origin `http:<id>`, so a program can skip the changes it made itself. An answer to a `GET` that was asked while a `PATCH` of the same program was under way can be older than that `PATCH`: ask again when the `PATCH` has its answer.
 - `indicators`: `{}`, after a custom indicator was saved or deleted. `GET /api/indicators` has the new list.
 
 A client that falls 256 events behind gets those and then the end of the stream. When a stream ended, open a new one first and then ask for what you need: you get an event for every change after the new stream's headers.

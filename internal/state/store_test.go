@@ -477,6 +477,24 @@ func TestPatchTellsWhatChanged(t *testing.T) {
 		t.Errorf("%+v", got)
 	}
 	is(t, st, dir, `{"layout":"1","mine":{"a":2},"drawings":{"A":[]},"new":null}`)
+
+	// The file is indented and a page's patch isn't. A value that is kept as it came (an unknown key, an
+	// indicator's params, a paper account) is the same value after a restart all the same.
+	body := `{"mine":{"a":[1,{"b":"x y"}]},"panes":[{"symbol":"A","indicators":[{"id":"sma","params":{"length":20,"source":"close"},"colors":{"sma":"#ff0000"}}]}],` +
+		`"paper":{"cash":1,"orders":[{"id":1}]},"strategies":{"s":{"code":"a\n  b"}},"drawings":{"A":[{"id":"d","style":{"width":2,"dash":[1,2]}}]}}`
+	mustPatch(t, st, body)
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	again := open(t, dir)
+	got = nil
+	again.Subscribe(func(c Change) { got = append(got, c) })
+	mustPatch(t, again, body)
+	spaced := strings.NewReplacer(":", " : ", ",", " ,\n").Replace(`{"mine":{"a":[1,{"b":"x y"}]},"paper":{"cash":1,"orders":[{"id":1}]}}`)
+	mustPatch(t, again, spaced)
+	if len(got) != 0 {
+		t.Errorf("nothing changed after a restart: %+v", got)
+	}
 }
 
 func TestPick(t *testing.T) {

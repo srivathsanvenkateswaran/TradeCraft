@@ -80,7 +80,7 @@ func Open(dataDir string) (*Store, error) {
 		return nil, err
 	}
 	s.spare = tempFiles(dataDir)
-	s.state, err = Parse(b)
+	s.state, err = parseFile(b)
 	if err != nil {
 		s.state, s.toKeep = &State{}, [][]byte{b}
 	}
@@ -100,6 +100,17 @@ func Open(dataDir string) (*Store, error) {
 	}
 	s.parts = partsOf(encode(s.state))
 	return s, nil
+}
+
+// parseFile is Parse for a file's text, which is indented. The raw values of the state (unknown keys, an
+// indicator's params) are kept without the file's spaces and line breaks, as a page sends them, so that
+// the same value has the same bytes whichever of the two it came from.
+func parseFile(b []byte) (*State, error) {
+	var out bytes.Buffer
+	if json.Compact(&out, bytes.TrimPrefix(b, []byte("\ufeff"))) == nil {
+		b = out.Bytes()
+	}
+	return Parse(b)
 }
 
 // tempFiles is the temp files of the state, which only an interrupted write leaves behind.
@@ -125,7 +136,7 @@ func newestWhole(files []string) (st *State) {
 		if err != nil || len(bytes.TrimSpace(b)) == 0 {
 			continue
 		}
-		if x, err := Parse(b); err == nil {
+		if x, err := parseFile(b); err == nil {
 			st, at = x, fi.ModTime()
 		}
 	}
@@ -267,7 +278,13 @@ func patched(drawings json.RawMessage, patch map[string]json.RawMessage) (*State
 		if k == "drawings" {
 			v = mergeDrawings(drawings, v)
 		}
-		setMember(fields, extra, k, bytes.Clone(v))
+		// Without the spaces it was sent with: a value that is sent again as it is has the same bytes then.
+		var own bytes.Buffer
+		if json.Compact(&own, v) != nil {
+			own.Reset()
+			own.Write(v)
+		}
+		setMember(fields, extra, k, own.Bytes())
 	}
 	return st, partsOf(encode(st))
 }
@@ -350,8 +367,9 @@ func (s *Store) update(origin string, fn func(*State)) {
 
 // Subscribe has fn called after every change, in the order of the changes and one call at a time, with no
 // lock held. The state has the change by then, and may have later ones. fn is called on the goroutine that
-// made the change, before its Update or Patch returns, unless another one is calling the subscribers just
-// then: that one goes on with this change, and Update or Patch doesn't wait for it.
+// made the change, before its Update or Patch returns, unless the subscribers are being called just then,
+// by another goroutine or by this one from inside fn: then the change is told after the ones before it,
+// and Update or Patch doesn't wait. A call under way when cancel is called goes on.
 func (s *Store) Subscribe(fn func(Change)) (cancel func()) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
