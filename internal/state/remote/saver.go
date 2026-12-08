@@ -35,6 +35,9 @@ type saver struct {
 	// many have each part.
 	underway struct{ all, keepaliveBytes, others int }
 	flying   map[part]int
+	// twice has the parts that two PATCHes under way had at the same time. Which of them the server took
+	// last, nobody knows.
+	twice map[part]bool
 }
 
 // changed is called when something in the state was changed. It is sent after a pause. The caller holds mu.
@@ -88,8 +91,10 @@ func (s *Store) save() {
 //
 // This is the one place that sends a PATCH while another may be under way. The server takes them in the
 // order in which it has read them, so if it reads a large first one more slowly than the second, and
-// both have the same key, the older value stays. Preventing that takes numbered requests and a server
-// that remembers them, for a window of milliseconds on one machine.
+// both have the same key, the older value stays, and both are answered with ok. A page that stays sends
+// such a key once more when both have their answers (see count); web/js/persist.js doesn't. For a page
+// that is gone, preventing it takes numbered requests and a server that remembers them, for a window of
+// milliseconds on one machine.
 func (s *Store) Leave() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -197,8 +202,18 @@ func (s *Store) count(f *flight, n int) {
 		s.underway.others += n
 	}
 	for _, id := range f.parts {
-		if s.flying[id] += n; s.flying[id] == 0 {
+		switch s.flying[id] += n; {
+		case s.flying[id] > 1:
+			s.twice[id] = true
+		case s.flying[id] == 0:
 			delete(s.flying, id)
+			if s.twice[id] {
+				// The server may have taken the older value last. As after a PATCH that failed, the part is
+				// sent again, whatever it is by then.
+				delete(s.twice, id)
+				s.sent.of(id)[id.name] = json.RawMessage{}
+				s.dirty = true
+			}
 		}
 	}
 }

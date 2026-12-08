@@ -170,7 +170,7 @@ func Open(ctx context.Context, o Options) *Store {
 	} else {
 		s.state, s.dataDirID, s.dataDir = st, h.DataDirID, h.DataDir
 	}
-	s.saver = saver{sent: s.now.clone(), wait: o.Retry, flying: map[part]int{}}
+	s.saver = saver{sent: s.now.clone(), wait: o.Retry, flying: map[part]int{}, twice: map[part]bool{}}
 	s.fetcher = fetcher{want: map[string]string{}, held: map[string]string{}, ended: map[part]uint64{}, pause: o.Retry}
 	return s
 }

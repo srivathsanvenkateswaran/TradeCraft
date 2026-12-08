@@ -225,6 +225,25 @@ func (f *fakeServer) answerPatches(n int, reaches bool, err error) {
 	}
 }
 
+// LetNewest lets the newest waiting PATCH through, before the ones that were sent before it.
+func (f *fakeServer) LetNewest() {
+	f.tr.settle()
+	f.mu.Lock()
+	for i := len(f.patches) - 1; ; i-- {
+		if i < 0 {
+			f.mu.Unlock()
+			panic("no PATCH is waiting")
+		}
+		if r := f.patches[i]; !r.answered {
+			f.merge(r.body)
+			f.release(r, nil)
+			break
+		}
+	}
+	f.mu.Unlock()
+	f.tr.settle()
+}
+
 // Let lets the n oldest waiting PATCHes through.
 func (f *fakeServer) Let(n int) { f.answerPatches(n, true, nil) }
 
@@ -690,6 +709,35 @@ func TestLeavingDuringAPatch(t *testing.T) {
 	srv.Fail(2, errors.New("no server"))
 	clock.Advance(10 * sec)
 	sent(t, srv, `{"layout":"2v"}`, `{"settings":{"theme":"light"}}`, `{"layout":"2v","settings":{"theme":"light"}}`)
+}
+
+// Leave sends beside a PATCH that is under way, and the server may take the two in the other order. Both
+// are answered with ok, and the older value is what the server has. persist.js leaves it at that. A page
+// that stays sends once more what two PATCHes had at the same time.
+func TestTwoPatchesThatArriveInTheOtherOrder(t *testing.T) {
+	s, srv, clock, said := page(t, base)
+	set(s, `{"layout":"2v","drawings":{"US:AAPL":[{"id":"b"}]},"active":1}`)
+	clock.Advance(400 * ms)
+	set(s, `{"layout":"4","drawings":{"US:AAPL":[{"id":"c"}]},"settings":{"theme":"light"}}`)
+	if !s.Leave() {
+		t.Fatal("both are small")
+	}
+	srv.LetNewest()
+	srv.Let(1)
+	clock.Advance(0)
+	sent(t, srv,
+		`{"layout":"2v","drawings":{"US:AAPL":[{"id":"b"}]},"active":1}`,
+		`{"layout":"4","drawings":{"US:AAPL":[{"id":"c"}]},"settings":{"theme":"light"}}`,
+		`{"layout":"4","drawings":{"US:AAPL":[{"id":"c"}]}}`) // what both had, and no more
+	srv.Let(1)
+	same(t, "the server", srv.Stored(), view(s))
+	clock.Advance(60 * sec)
+	if got := srv.Patches(); len(got) != 3 || len(*said) != 0 {
+		t.Errorf("%d PATCHes, said %q", len(got), *said)
+	}
+	if !s.Leave() {
+		t.Error("everything is saved")
+	}
 }
 
 func TestLeavingWhileAsking(t *testing.T) {
