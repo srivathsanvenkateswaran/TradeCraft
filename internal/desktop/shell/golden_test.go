@@ -190,6 +190,24 @@ var goldenPoses = map[string]goldenScene{
 		r, _ := findIn(ts.w, ts.bottom.rangeMenu.Rect(), "1 year in 1 day intervals")
 		ts.w.Move(centre(r))
 	}},
+	"goto": {pose: func(t *testing.T, ts *testShell, s float32) {
+		ts.openGoToByKey(t)
+		ts.w.Frame()
+		// The fixture's today is 6 December 2026.
+		first := ts.today().AddDate(0, 0, 1-ts.today().Day())
+		press(t, ts.w, first.AddDate(0, 0, 1).Format("Monday 2 January 2006"))
+		ts.w.Frame()
+		ts.w.Move(centre(button(t, ts.w, first.AddDate(0, 0, 3).Format("Monday 2 January 2006"))))
+	}},
+	"goto-range": {pose: func(t *testing.T, ts *testShell, s float32) {
+		ts.openGoToByKey(t)
+		ts.w.Frame()
+		r, _ := ts.w.Find("Custom range")
+		ts.w.Click(centre(r))
+		ts.w.Frame()
+		ts.w.Frame()
+		ts.w.Move(centre(button(t, ts.w, "Previous month")))
+	}},
 	"chart-settings": {pose: func(t *testing.T, ts *testShell, s float32) {
 		ts.cfg.DataDir = "/Users/me/TradeCraft/data"
 		press(t, ts.w, settingsName)

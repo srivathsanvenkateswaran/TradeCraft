@@ -23,6 +23,7 @@ const (
 	cmdInvert                    // the scale upside down or back
 	cmdResetView                 // back to the latest bars with auto scale
 	cmdIndicators                // the Indicators dialog
+	cmdGoTo                      // the Go to dialog
 )
 
 // bindings is every shortcut of the app: the one table tooltips and menus print from. Web is false for a
@@ -37,6 +38,7 @@ var bindings = []struct {
 	{kit.Shortcut{Mods: key.ModAlt, Key: "I"}, cmdInvert, true},
 	{kit.Shortcut{Mods: key.ModAlt, Key: "R"}, cmdResetView, true},
 	{indicatorsKeys, cmdIndicators, true},
+	{goToKeys, cmdGoTo, true},
 }
 
 // indicatorsKeys opens the Indicators dialog, as on tradingview.com.
@@ -191,6 +193,8 @@ func (s *Shell) run(c command) {
 		s.chart.ResetView()
 	case cmdIndicators:
 		s.openPicker()
+	case cmdGoTo:
+		s.openGoTo()
 	}
 }
 

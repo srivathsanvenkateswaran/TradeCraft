@@ -48,6 +48,8 @@ var goldenScenes = []string{
 	"bottom-marked",         // the range 3M shown, the pointer still on its marked tab
 	"bottom-zones",          // the clock's menu open, the pointer on the local time's row
 	"bottom-narrow",         // a window 360 dp wide: the ranges' menu open over its button
+	"goto",                  // Go to open: the month's 2nd picked, today's mark, the pointer on the 4th
+	"goto-range",            // its Custom range tab on the bars in view, the pointer on the head's step back
 	"chart-settings",        // the Settings dialog on Symbol, the pointer on the section Canvas
 	"chart-settings-status", // its section Status line with Volume ticked: the legend's price line ends with Vol
 	"chart-settings-canvas", // its section Canvas: the horizontal lines off and 30% above, both on the chart already

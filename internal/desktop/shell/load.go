@@ -41,6 +41,8 @@ type loaded struct {
 //
 // The chart's live feed stops here, and the next starts when the bars are on screen (applyLoad).
 //
+// A time that Go to waits to show is dropped by a load of another symbol or interval.
+//
 // No range tab is marked from here on: the load's bars are shown as a new chart's are. A range that waits
 // for another symbol or interval than this load's is dropped; one that waits for this load is shown when
 // its bars come (applyLoad).
@@ -52,6 +54,9 @@ func (s *Shell) load(symbol, tf string, bars int) {
 		r.pending = nil
 	}
 	s.ranges.active = nil
+	if g := &s.goTo; g.wait.key != s.asked {
+		g.wait = goToWait{}
+	}
 	s.stopProbe(symbol)
 	s.forgetMTF(symbol)
 	if d := s.chart.Data(); d == nil || len(d.Bars) == 0 {
@@ -124,6 +129,7 @@ func (s *Shell) applyLoad() bool {
 	waiting := s.ranges.pending
 	s.ranges.pending = nil
 	if r.Err != nil {
+		s.goTo.wait = goToWait{}
 		s.loadErr, s.emptyLoad = r.Err, true
 		s.chart.SetSeries(&chart.Data{Symbol: s.asked.symbol, Tf: s.asked.tf})
 		return true
@@ -148,6 +154,7 @@ func (s *Shell) applyLoad() bool {
 			s.applyRange(waiting)
 		}
 	}
+	s.goToLoaded(l)
 	if got := l.data.Symbol; got != l.asked && s.shown.Symbol == l.asked {
 		// The shown view has it first, so that the write doesn't load the chart again.
 		s.shown.Symbol, s.asked.symbol = got, got

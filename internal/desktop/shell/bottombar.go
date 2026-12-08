@@ -13,6 +13,7 @@ import (
 
 	"tradecraft/internal/desktop/chart"
 	"tradecraft/internal/desktop/chart/scale"
+	"tradecraft/internal/desktop/icons"
 	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/desktop/live"
 	"tradecraft/internal/state"
@@ -36,6 +37,11 @@ const (
 	moreChevronBox = 24
 	// The bar's menus are bottomMenuGap over their buttons.
 	bottomMenuGap = 2
+	// After the tabs come a line of sepWidth, sepHeight high, with sepGap at each side, and the Go to
+	// button, a square as high as the bar with its icon in the middle.
+	sepGap, sepWidth, sepHeight = 4, 1, 22
+	goToButton                  = 38
+	goToIconSize                = 18
 )
 
 // The names of the clock's button and of the tabs' menu button: tradingview.com's.
@@ -54,10 +60,13 @@ const (
 // are a zone's offset and a city: "(UTC+5:30) Kolkata". The shell doesn't know the city.
 const localZoneName = "Local time"
 
-// bottomBar is the bar under the chart: the range tabs at its left and the clock at its right. Go to and
-// the scale's toggles are Tasks 47 and 48.
+// bottomBar is the bar under the chart: the range tabs and Go to at its left and the clock at its right.
+// The scale's toggles are Task 48.
 type bottomBar struct {
 	tabs []kit.Area // one for each of rangeTabs
+	// goTo is the button after the tabs (goto.go). A bar too narrow for the tabs has it as the last row
+	// of rangeMenu, after a line.
+	goTo kit.Area
 	// more is the button that has the ranges in rangeMenu while the bar is too narrow for the tabs.
 	more      kit.Area
 	rangeMenu kit.Menu
@@ -105,6 +114,7 @@ func (b *bottomBar) init() {
 		b.tabs[i].Label, b.tabs[i].Tip = t.Label, kit.Tip{Name: t.Words, Side: kit.Above}
 	}
 	b.rangeMenu.Gap = bottomMenuGap
+	b.goTo.Label, b.goTo.Tip = goToName, kit.Tip{Name: goToName, Keys: goToKeys, Side: kit.Above}
 	b.more.Label = moreRangesName
 	b.clock.Label, b.clock.Tip = clockName, kit.Tip{Name: clockName, Side: kit.Above}
 	b.zoneMenu.Items = []kit.MenuItem{zoneUTC: {Label: "UTC"}, zoneLocal: {}}
@@ -212,6 +222,7 @@ func (s *Shell) followHistory() {
 				b.rangeMenu.Items = append(b.rangeMenu.Items, kit.MenuItem{Label: b.tabs[i].Tip.Name})
 			}
 		}
+		b.rangeMenu.Items = append(b.rangeMenu.Items, kit.MenuItem{}, kit.MenuItem{Label: goToMenuRow})
 	}
 	for row, i := range b.menuOf {
 		b.rangeMenu.Items[row].Picked = s.ranges.active == &rangeTabs[i]
@@ -245,8 +256,15 @@ func (s *Shell) bottomBarEvents(gtx layout.Context) {
 	for b.more.Clicked(gtx) {
 		s.toggleRangeMenu()
 	}
-	if row, ok := b.rangeMenu.Picked(gtx); ok && row < len(b.menuOf) {
-		picked = &rangeTabs[b.menuOf[row]]
+	if row, ok := b.rangeMenu.Picked(gtx); ok {
+		if row < len(b.menuOf) {
+			picked = &rangeTabs[b.menuOf[row]]
+		} else {
+			s.openGoTo() // the row after the line
+		}
+	}
+	for b.goTo.Clicked(gtx) {
+		s.openGoTo()
 	}
 	if picked != nil {
 		s.showRange(picked)
@@ -351,7 +369,8 @@ func (s *Shell) layoutBottomBar(gtx layout.Context, r image.Rectangle) {
 		tabsW += b.widths[i]
 	}
 	x := dp(bottomLeft)
-	if collapsed := x+tabsW+dp(bottomSlack) > tabsEnd; !collapsed {
+	goW := 2*dp(sepGap) + dp(sepWidth) + dp(goToButton)
+	if collapsed := x+tabsW+goW+dp(bottomSlack) > tabsEnd; !collapsed {
 		if b.rangeMenu.IsOpen(&s.host) {
 			b.rangeMenu.Close(&s.host)
 		}
@@ -369,6 +388,18 @@ func (s *Shell) layoutBottomBar(gtx layout.Context, r image.Rectangle) {
 			})
 			x += w
 		}
+		// The line and Go to.
+		x += dp(sepGap)
+		paint.FillShape(gtx.Ops, th.Border, clip.Rect{Min: image.Pt(x, (height-dp(sepHeight))/2), Max: image.Pt(x+dp(sepWidth), (height+dp(sepHeight))/2)}.Op())
+		x += dp(sepWidth) + dp(sepGap)
+		at(x, func() {
+			box := image.Rect(0, 0, dp(goToButton), height)
+			barFill(gtx, th, box, &b.goTo, false, cols)
+			off := op.Offset(image.Pt((box.Dx()-dp(goToIconSize))/2, (box.Dy()-dp(goToIconSize))/2)).Push(gtx.Ops)
+			icons.Calendar.Draw(gtx, goToIconSize, th.Text)
+			off.Pop()
+			b.goTo.Layout(gtx, th, box.Size(), barRadius)
+		})
 	} else {
 		name := th.Measure(gtx, moreRangesName, kit.Roomy)
 		w := dp(bottomPad) + name.X + dp(moreChevronBox) + dp(bottomPad)

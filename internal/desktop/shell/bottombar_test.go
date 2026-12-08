@@ -328,8 +328,8 @@ func TestRangeTooltips(t *testing.T) {
 	}
 }
 
-// In a bar too narrow for the tabs and the clock, the tabs are one button, "Date Range", whose menu has a
-// row for each range in the tooltips' words, as on tradingview.com.
+// In a bar too narrow for the tabs, Go to and the clock, the tabs are one button, "Date Range", whose menu
+// has a row for each range in the tooltips' words, a line and "Go to…", as on tradingview.com.
 func TestBottomBarCollapses(t *testing.T) {
 	weekly := stepBars(400, 7*24*time.Hour, testMonday)
 	ts := clockShell(t, "", time.UTC, weekly, image.Pt(360, 800), 1)
@@ -349,8 +349,14 @@ func TestBottomBarCollapses(t *testing.T) {
 	if !m.IsOpen(&ts.host) {
 		t.Fatal("a click on Date Range didn't open its menu")
 	}
-	if len(m.Items) != len(rangeTabs) {
-		t.Fatalf("the menu has %d rows, want %d", len(m.Items), len(rangeTabs))
+	if len(m.Items) != len(rangeTabs)+2 {
+		t.Fatalf("the menu has %d rows, want %d, a line and Go to", len(m.Items), len(rangeTabs))
+	}
+	if line, last := m.Items[len(rangeTabs)], m.Items[len(rangeTabs)+1]; line != (kit.MenuItem{}) || last.Label != "Go to…" {
+		t.Errorf("after the ranges the menu has %+v and %+v, want a line and Go to…", line, last)
+	}
+	if _, ok := ts.w.FindButton("Go to"); ok {
+		t.Error("the narrow bar has the Go to button")
 	}
 	for i, tab := range rangeTabs {
 		if m.Items[i].Label != tab.Words {
@@ -493,11 +499,12 @@ func TestAZonePickKeepsTheView(t *testing.T) {
 }
 
 // The tabs give way to the Date Range button by the clock's width with seconds, whether it shows them or
-// not: a bar where the tabs fit beside 12:00 UTC and not beside 12:00:00 UTC has the button in both states.
+// not: a bar where the tabs and Go to fit beside 12:00 UTC and not beside 12:00:00 UTC has the button in
+// both states. The width they need is the tabs', the line's with 4 dp at each side and Go to's 38 dp.
 func TestTheBarKeepsItsFormWhenTheChartGoesLive(t *testing.T) {
 	ts := clockShell(t, hourly, time.UTC, closedBars, image.Pt(1280, 800), 1)
 	gtx := layout.Context{Ops: new(op.Ops), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}}
-	width := 8 + 4 + 4 + ts.th.MeasureFigures(gtx, "12:00:00 UTC", kit.Roomy) + 12
+	width := 8 + (4 + 1 + 4 + 38) + 4 + 4 + ts.th.MeasureFigures(gtx, "12:00:00 UTC", kit.Roomy) + 12
 	for _, tab := range rangeTabs {
 		width += ts.th.Measure(gtx, tab.Label, kit.Roomy).X + 12
 	}

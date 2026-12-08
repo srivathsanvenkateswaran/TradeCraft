@@ -401,19 +401,20 @@ func TestTheOpenRangesMenuKeepsItsRows(t *testing.T) {
 	})
 	press(t, ts.w, moreRangesName)
 	m := &ts.bottom.rangeMenu
-	if !m.IsOpen(&ts.host) || len(m.Items) != 9 {
+	// Nine ranges, a line and Go to.
+	if !m.IsOpen(&ts.host) || len(m.Items) != 11 {
 		t.Fatalf("the menu is open: %v, with %d rows", m.IsOpen(&ts.host), len(m.Items))
 	}
 	close(gate)
 	ts.awaitProbe(t)
 	ts.w.Frame()
-	if len(m.Items) != 9 || !m.IsOpen(&ts.host) {
-		t.Errorf("the open menu has %d rows after the probe's answer, want its 9", len(m.Items))
+	if len(m.Items) != 11 || !m.IsOpen(&ts.host) {
+		t.Errorf("the open menu has %d rows after the probe's answer, want its 11", len(m.Items))
 	}
 	ts.w.Press(key.NameEscape, 0)
 	ts.w.Frame()
-	if len(m.Items) != 8 {
-		t.Errorf("the closed menu has %d rows, want 8: no 5Y", len(m.Items))
+	if len(m.Items) != 10 {
+		t.Errorf("the closed menu has %d rows, want 10: no 5Y", len(m.Items))
 	}
 }
 
@@ -489,7 +490,7 @@ func TestTheRangesMenuFollowsTheHistory(t *testing.T) {
 	want := []string{
 		"1 day in 1 minute intervals", "5 days in 5 minutes intervals", "1 month in 30 minutes intervals",
 		"3 months in 1 hour intervals", "6 months in 2 hours intervals", "Year to day in 1 day intervals",
-		"All data in 1 day intervals",
+		"All data in 1 day intervals", "", "Go to…",
 	}
 	if !slices.Equal(rows, want) {
 		t.Fatalf("the menu's rows are %q, want %q", rows, want)

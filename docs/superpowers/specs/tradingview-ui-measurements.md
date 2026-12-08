@@ -1244,8 +1244,97 @@ The bar is `.chart-toolbar.chart-controls-bar`, 56, 761, 874 × 39 beside the op
 | The price scale after a tab | auto scale comes back on when the tab changes the interval; TradingView keeps a scale set by hand | every load shows a new series, which 1a starts with auto scale on |
 | The clock's seconds | only while the chart is live | no frames in an idle window (decision 12) |
 | The clock's menu | two rows, `UTC` and `(UTC+5:30) Local time` with the local offset; the kit's menu, whose rows are 6 inside the card with corners of 6 | the time axis has those two zones; the kit has TradingView's newer menu for every menu |
-| Separator and Go to | not in the bar yet, and the tabs give way to the menu button by the room there is without them | Task 47 |
+| Separator and Go to | as measured (9.2); the tabs give way to the menu button when they, the line and Go to have less than 4 beside the clock | |
 | Tab and clock widths | Inter's, a few px from TradingView's | Inter is the font |
+
+### 9.2 Go to, measured for PR 7 (2026-12-08, 07:11–07:53 UTC, 1280 × 800, CSS unless marked)
+
+Chrome through the Playwright tools, not signed in, BTCUSDT on 1D and 1h and AAPL on 1D, the chart in UTC, dark and then light after the main menu's "Dark theme" row. Values are dark / light. Where it differs from the line "Go-to dialog" in section 9, this is the later. The page was left dark, on BTCUSDT, 1D; the session's `goToDateTabLastPickedDate` and the key `tradingview.GoToDialog.activeTab` that the dialog had written were removed. A sign-up card that the page puts over a visitor's chart after some minutes was taken out of the page's tree to go on.
+
+**The bar's button** (`[data-name="go-to-date"]`).
+
+| Element | Property | Value | Seen |
+|---|---|---|---|
+| Line before it | `hr` | `margin: 8px 4px`, 1 wide, 22 high, #303030 / #ebebeb: 4 after the last tab | CSS |
+| Button | box | 38 × 38 at 359.9, 762: 4 after the line; an icon of 28 in its middle, #b8b8b8 / #000000 | CSS |
+| | under the pointer, pressed | `::before` inset 2, radius 6, #222222 / #f2f2f2. It has no look of its own while the dialog is open | CSS, beh |
+| | tooltip | `Go to` and the keys `⌥` `G`, 129 × 24 at 314, 734: over the button, centred | beh |
+| | ⌥G | opens the dialog; with the dialog open it stays open | beh |
+| Narrow bar | | the button goes with the tabs (section 9.1); the Date Range menu ends with a line and `Go to…` | beh |
+
+**The card** (`[data-name="go-to-date-dialog"]`).
+
+| Element | Property | Value | Seen |
+|---|---|---|---|
+| Card | size | 302 × 565 on the Date tab, 302 × 615 on Custom range; its top stays where it was | CSS |
+| | place | 494, 126 at 1280 × 800, 574, 176 at 1440 × 900, 354, 76 at 1000 × 700: 5 right of and 8.5 below the window's middle at every size | CSS |
+| | look | TradingView's dialog card: #131313 at 85% over a blur / #ffffff, radius 20, the dialogs' shadow. The window isn't dimmed | CSS |
+| | beside it | nothing covers the window: a press beside the card closes it and reaches what is there (a drag moved the chart) | beh |
+| Head | | 68 high: `Go to` 600 20px/28px from 20, 20; the close button 34 × 34, 17 from the top and the right | CSS |
+| Tabs | `#go-to-date-tabs` | 32 high under the head, from 20: `Date` and `Custom range`, 600 16px/24px, 24 apart, a line of 4 under the selected one, #f2f2f2 / #222222 | CSS |
+| Date field | box | 150 × 34, 17 under the tabs, radius 8, `1px solid` #303030 / #ebebeb; with the keyboard a ring of 2, #2962ff | CSS |
+| | text | 400 14px, tabular figures, 8 from the edge, #b8b8b8 / #000000; placeholder `YYYY-MM-DD` | CSS |
+| | icon | a calendar in a box of 28, 3 inside the right edge, #8c8c8c / #707070 | CSS |
+| Time field | box | 100 × 34, 12 after the date field, with a clock of the same kind | CSS |
+| | bars of a day or longer | disabled: `00:00`, fill #222222 / #f2f2f2, text #555555 / #707070 | CSS |
+| | shorter bars | a field; with the keyboard its text is selected and a list of the 96 quarter hours opens under it (100 × 231, rows of 32, the nearest one marked #f2f2f2). Down and Up move the mark, Enter takes it and closes the list; the next Enter goes | beh |
+| Range's second row | | the same two fields, 16 under the first | CSS |
+| Calendar | place | 262 wide, 17 under the fields; 25 between its grid and the foot | CSS |
+| Foot | | 66 high: `Cancel` (outlined) and `Go to` (the main button), 34 high, 12 apart, 16 from the bottom, ending 20 from the right edge | CSS |
+| | `Go to`, nowhere to go | #303030 / #ebebeb with text #555555 / #b8b8b8, and it does nothing | CSS, beh |
+
+**The calendar.**
+
+| Element | Property | Value | Seen |
+|---|---|---|---|
+| Head | steps | two buttons of 34 × 34, radius 8, 3 from the calendar's sides, a chevron in each (#b8b8b8 / #000000). Under the pointer #222222 / #f2f2f2 with the chevron #ffffff / #000000. A step to a page with nothing to pick is disabled: #555555 / #b8b8b8 | CSS |
+| | middle | a button with `December 2026`, 400 16px/24px, as wide as its text and 12 at each side, in the head's middle; under the pointer as the steps | CSS |
+| | | it shows the year's months (`2026`), then twenty years (`2020 - 2039`), then the days again | beh |
+| Bar | | 262 × 22, 12 under the head, radius 6, #222222 / #f9f9f9 | CSS |
+| | days | `Mo Tu We Th Fr Sa Su`, 400 14px/18px, #8c8c8c / #707070, set out with equal room around each (`space-around`). The week starts on Monday | CSS |
+| | months, years | the word `Months` or `Years` in its middle | CSS |
+| Days | grid | 12 under the bar: cells of 34 × 34, radius 8, 4 apart; 226 high, six rows, whatever the month has. The days of other months aren't shown | CSS |
+| | a day | its number, 400 16px/24px, #b8b8b8 / #000000 | CSS |
+| | under the pointer | #222222 / #f2f2f2, number #ffffff / #000000 | CSS |
+| | picked | #f2f2f2 / #222222, number #000000 / #ffffff; the same under the pointer | CSS |
+| | today | a line under the number, 20 × 2, radius 1, 7 from the cell's left and 27 from its top, in the number's colour | CSS |
+| | after today | #555555 / #b8b8b8, can't be picked | CSS, beh |
+| | a range | its two ends as a picked day, the days between #222222 / #f2f2f2 with #ffffff / #000000 | CSS |
+| | keyboard's ring | 2 wide, #2962ff, 2 outside the cell with corners of 12; not shown for a click | CSS |
+| Months | grid | three in a row, 3 apart, rows 64 apart, 34 high: `Jan` to `Dec`. The picked day's month #222222 / #f2f2f2 | CSS |
+| Years | grid | four in a row, 3 apart, rows 48 apart: twenty years from one that 20 divides. A year after this one is disabled | CSS |
+
+**What it does** (beh).
+
+- It opens with the keyboard in the date field, the caret after the text. The first time it has today and `00:00`; after that the date and time it went to last (kept in the tab's session storage, so until the tab closes), not what was typed and cancelled. It opens on the tab it had last (kept in local storage).
+- The date field takes digits and writes them as `YYYY-MM-DD`: a dash follows the fourth and the sixth digit as they are typed (`2025` is `2025-`), eight digits at most; Backspace takes the dash alone. A complete date moves the calendar to its month and picks its day. `2025-02-30` becomes `2025-03-02`; `2025-13-45` and `0000-00-00` are no dates. Any year is taken (1800 was).
+- A text that is no date changes nothing: when the field is left its date is back, and Enter goes to the date the dialog had.
+- The time field writes digits as `HH:mm`, the colon before the third. Left with `7` it has `07:00`.
+- A click on a day picks it, writes it into the field and goes nowhere. A click on a year shows its months, on a month its days; neither picks.
+- Tab goes: close, the tabs (one stop), the date, the time when it is a field, the step back, the middle button, the step on, the grid (one stop), Cancel, Go to. In the grid the arrows move a ring by a day and by a week, into the next month too and not onto a day that can't be picked; Home goes to the month's first day; Space picks. In the months and years the arrows move by one and by a row, and Space opens.
+- Enter is Go to wherever the keyboard is, on Cancel too. Esc closes; so does Cancel. A click on the bar's button while the dialog is open closes it at the press and opens it at the click.
+- Go to closes the dialog and puts the date's bar in the plot's middle with the bar spacing as it was: of 133 bars in view it is the 67th, of 134 the 68th.
+- The fields are read in the chart's time zone: `14:30` with the chart in UTC went to the bar of 14:00 UTC, in a browser whose own zone is five and a half hours ahead.
+- A time inside a bar goes to that bar. A day without a bar (a Saturday on AAPL) goes to the next bar, the Monday's. A day after the last bar, such as today before the market opens, goes to the last bar.
+- A date before the bars on screen loads older bars and goes there (seen within 0.8 s). A date before the first bar there is, or before what a visitor's plan has of an interval (1h starts on 1 January 2026), goes to the first bar, in the plot's middle with nothing left of it, and says nothing.
+- A date after today can be typed and can't be gone to: the main button is off.
+- Custom range: it opens with the range the chart shows. The calendar picks the first day and then, with the keyboard in the second date field, the last; while it picks the last, the days before the first can't be picked, and while it picks the first, those after the last. A range that ends before it starts turns the main button off. Go to shows the bars from the first at or after the start to the first at or after the end, filling the plot, with no room after them.
+- Not tried: what Go to does to a marked range tab (9.1 has the rule for a chart that is moved), and the dialog on a chart type without time bars.
+
+**What TradeCraft's Go to takes from this, and what still differs.**
+
+| Part | TradeCraft | Reason |
+|---|---|---|
+| The button, the line, ⌥G, the tooltip, the menu's row, the card's sizes, the tabs, the fields' masks, the calendar with its months and years, its keyboard, Enter, Esc, the press beside the card, where a date goes, the zone, the range | as measured | |
+| The card's place | the window's middle | TradingView's 5 and 8.5 off the middle looks like its layout's doing, not a choice |
+| The time field's list of quarter hours | none: the time is typed | the kit has no field with a list; one use doesn't pay for it yet |
+| A day counted on from a short month | 2025-02-30 is 2 March, as measured; a fourth digit typed in the middle of the text is put in its place and the dashes set again | TradingView leaves such a text as typed |
+| Tabular figures in the fields | Inter's own digits | the kit's field has one way to draw text |
+| The date kept | while the app runs; the tab last used too | TradingView keeps the date for the browser tab's session and the dialog's tab for good; TradeCraft's state has no key for either |
+| Tab | isn't kept inside the dialog | as the chart's Settings (23.9): a card that isn't modal |
+| Older bars | as many as reach the date on this interval and 300 more, `series.MaxBars` (50,000) at most; none when the source has said the bars are all it has, or brought fewer than were asked for | TradeCraft loads a count of bars, not a range of time |
+| A marked range tab | loses its mark, as after any move of the chart | not tried on TradingView |
+| The icons | TradeCraft's calendar, clock and chevrons | its own icons |
 
 ---
 

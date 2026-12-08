@@ -129,6 +129,7 @@ type Shell struct {
 	settings  indSettings // indsettings.go
 	// chartSettings is the chart's Settings dialog (settings.go), the header's gear and ⌘,.
 	chartSettings chartSettingsDialog
+	goTo          goToDialog // goto.go
 
 	studies studies // studies.go
 	// defaultUIDs are the uids of the default indicators of a state without panes (see defaultPane).
@@ -185,6 +186,7 @@ func New(cfg Config) *Shell {
 	s.initSettings()
 	s.initStudies()
 	s.initChartSettings()
+	s.initGoTo()
 	s.sync() // the theme, and the first load
 	return s
 }
