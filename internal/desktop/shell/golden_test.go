@@ -170,6 +170,10 @@ var goldenPoses = map[string]goldenScene{
 		ts.w.Move(x, y)
 		ts.w.Advance(time.Second)
 	}},
+	// A click hides the tab's tooltip until the pointer has left it: the tab is marked and under the pointer.
+	"bottom-marked": {pose: func(t *testing.T, ts *testShell, s float32) {
+		press(t, ts.w, "3M")
+	}},
 	"bottom-zones": {pose: func(t *testing.T, ts *testShell, s float32) {
 		press(t, ts.w, clockName)
 		r, _ := findIn(ts.w, ts.bottom.zoneMenu.Rect(), "(UTC+5:30) "+localZoneName)

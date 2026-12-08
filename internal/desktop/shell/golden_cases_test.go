@@ -45,6 +45,7 @@ var goldenScenes = []string{
 	"watchlist",        // one list with prices in all four columns, one just changed and coloured, the pointer on a row
 	"watchlist-all",    // All lists with two lists, a row being dragged over another
 	"bottom",           // the range 3M shown and its tab marked, the pointer rested on 6M, whose tooltip shows
+	"bottom-marked",    // the range 3M shown, the pointer still on its marked tab
 	"bottom-zones",     // the clock's menu open, the pointer on the local time's row
 	"bottom-narrow",    // a window 360 dp wide: the ranges' menu open over its button
 }

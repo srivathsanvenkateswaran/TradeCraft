@@ -418,3 +418,90 @@ func TestAnotherLoadDropsTheWaitingRange(t *testing.T) {
 		t.Errorf("after a failed load the tab %q is marked, waiting %v", got, ts.ranges.pending)
 	}
 }
+
+// A range with none of the bars in it moves nothing and marks nothing: YTD on a symbol whose last bar is
+// from last year.
+func TestARangeWithoutBarsMarksNothing(t *testing.T) {
+	daily := stepBars(3000, 24*time.Hour, time.Date(2025, time.December, 20, 0, 0, 0, 0, time.UTC))
+	ts := rangeShell(t, "", daily)
+	press(t, ts.w, "YTD")
+	ts.w.Frame()
+	if got := ts.activeRange(); got != "" {
+		t.Errorf("%q is marked though the chart didn't move", got)
+	}
+	if got := ts.chart.VisibleBars(); got != 160 {
+		t.Errorf("%d bars in view, want the 160 there were", got)
+	}
+	// 1Y has bars and is marked.
+	press(t, ts.w, "1Y")
+	ts.w.Frame()
+	if got := ts.activeRange(); got != "1Y" {
+		t.Errorf("the marked tab is %q, want 1Y", got)
+	}
+}
+
+// The mark goes when the chart gets another size, which the range no longer fills: the window is resized
+// or the side panel closed. A range chosen while the window is too small for a plot keeps its mark and is
+// shown when there is one.
+func TestTheMarkAndTheChartsSize(t *testing.T) {
+	daily := stepBars(3000, 24*time.Hour, time.Date(2026, time.January, 5, 0, 0, 0, 0, time.UTC))
+	ts := rangeShell(t, "", daily)
+	press(t, ts.w, "1Y")
+	ts.w.Frame()
+	ts.w.Frame()
+	if got := ts.activeRange(); got != "1Y" {
+		t.Fatalf("the marked tab is %q, want 1Y", got)
+	}
+	ts.w.Resize(image.Pt(1000, 800))
+	if got := ts.activeRange(); got != "" {
+		t.Errorf("after the window got narrower %q is still marked", got)
+	}
+	press(t, ts.w, "1Y")
+	ts.w.Frame()
+	press(t, ts.w, railName) // closes the side panel: the chart gets wider
+	ts.w.Frame()
+	if got := ts.activeRange(); got != "" {
+		t.Errorf("after the side panel closed %q is still marked", got)
+	}
+
+	// Too low for a plot: the range waits, marked, and fills the plot when the window is higher.
+	ts = rangeShell(t, "", daily)
+	ts.w.Resize(image.Pt(1280, 88))
+	if st := ts.chart.Status(); st != chart.TooSmall {
+		t.Fatalf("in a window 88 high the chart's status is %v", st)
+	}
+	ts.showRange(tabOf(t, "1Y"))
+	ts.w.Frame()
+	ts.w.Frame()
+	if got := ts.activeRange(); got != "1Y" {
+		t.Errorf("in a window too low for a plot the marked tab is %q, want 1Y", got)
+	}
+	ts.w.Resize(image.Pt(1280, 800))
+	ts.w.Frame()
+	if got := ts.activeRange(); got != "1Y" || ts.chart.VisibleBars() != 366 {
+		t.Errorf("in the higher window %q is marked with %d bars in view, want 1Y with 366", got, ts.chart.VisibleBars())
+	}
+}
+
+// A range's first day starts at the time axis's 00:00 also across a change of daylight saving time: the
+// axis shows every bar with today's offset, and so the range's midnight is taken with it.
+func TestARangeAcrossDaylightSaving(t *testing.T) {
+	ny, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Skip("no time zone data:", err)
+	}
+	// 20 March 2026 is in daylight time (UTC-4); a month before was standard time (UTC-5).
+	now := time.Date(2026, time.March, 20, 10, 0, 0, 0, ny)
+	ts := openTestShellWith(t, hourly1h, &memPrefs{}, image.Pt(1280, 800), 1, func(_ *fakeData, cfg *Config) {
+		cfg.Now = func() time.Time { return now }
+	})
+	got := tabOf(t, "1M").From(ts.rangeNow())
+	if want := time.Date(2026, time.February, 20, 4, 0, 0, 0, time.UTC); !got.Equal(want) {
+		t.Errorf("1M starts %v, want %v: 00:00 on the axis, which has today's offset of four hours", got.UTC(), want)
+	}
+	// In UTC it is UTC's midnight.
+	ts.setUTC(true)
+	if got, want := tabOf(t, "1M").From(ts.rangeNow()), time.Date(2026, time.February, 20, 0, 0, 0, 0, time.UTC); !got.Equal(want) {
+		t.Errorf("in UTC 1M starts %v, want %v", got, want)
+	}
+}

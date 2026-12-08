@@ -303,9 +303,28 @@ func (s *Shell) sync() {
 		}
 	}
 	s.chart.ShowVolume = v.Volume
-	if first || v.Symbol != old.Symbol || v.TF != old.TF || v.Bars != old.Bars || v.UTC != old.UTC {
+	switch {
+	case first || v.Symbol != old.Symbol || v.TF != old.TF || v.Bars != old.Bars:
 		s.load(v.Symbol, v.TF, s.rangeBars(v.Symbol, v.TF, v.Bars))
+	case v.UTC != old.UTC:
+		s.showZone()
 	}
+}
+
+// showZone shows the chart in the time zone the view has now. The bars on screen get their times moved
+// and stay as they are, with the view, the price scale and a range's mark, as tradingview.com's do when a
+// zone is picked. A chart that is still loading, or has nothing, is loaded again in the new zone.
+func (s *Shell) showZone() {
+	d := s.chart.Data()
+	if d == nil || len(d.Bars) == 0 || s.loads.Pending() != "" || s.loadErr != nil {
+		s.load(s.shown.Symbol, s.shown.TF, s.rangeBars(s.shown.Symbol, s.shown.TF, s.shown.Bars))
+		return
+	}
+	var shift int64
+	if t, err := series.ParseTf(d.Tf); err == nil && !s.shown.UTC {
+		shift = scale.Shift(t.Seconds < 86400, s.cfg.Now())
+	}
+	s.chart.SetShift(shift)
 }
 
 // applyTheme gives the kit and the chart the theme called name. The kit's new theme keeps the window's

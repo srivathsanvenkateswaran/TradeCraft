@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"image"
 	"time"
 
 	"tradecraft/internal/desktop/chart"
@@ -16,6 +17,9 @@ type rangeTab struct {
 	// trading days for 1D and 5D: on a market that is closed today, 1D is its last day. From is what that
 	// comes to on a market that trades every day.
 	Days int
+	// Hides: the tab is shown only for a symbol whose history reaches back to From (history.go). Span: the
+	// range has a fixed length, so All can take its interval; YTD hasn't.
+	Hides, Span bool
 }
 
 // rangeTabs is tradingview.com's tabs, with its intervals and its tooltips' words, plural where it has
@@ -24,11 +28,11 @@ var rangeTabs = []rangeTab{
 	{Label: "1D", Tf: "1m", Words: "1 day in 1 minute intervals", From: daysBack(1), Days: 1},
 	{Label: "5D", Tf: "5m", Words: "5 days in 5 minutes intervals", From: daysBack(5), Days: 5},
 	{Label: "1M", Tf: "30m", Words: "1 month in 30 minutes intervals", From: monthsBack(1)},
-	{Label: "3M", Tf: "1h", Words: "3 months in 1 hour intervals", From: monthsBack(3)},
-	{Label: "6M", Tf: "2h", Words: "6 months in 2 hours intervals", From: monthsBack(6)},
-	{Label: "YTD", Tf: "1D", Words: "Year to day in 1 day intervals", From: yearStart},
-	{Label: "1Y", Tf: "1D", Words: "1 year in 1 day intervals", From: monthsBack(12)},
-	{Label: "5Y", Tf: "1W", Words: "5 years in 1 week intervals", From: monthsBack(60)},
+	{Label: "3M", Tf: "1h", Words: "3 months in 1 hour intervals", From: monthsBack(3), Hides: true, Span: true},
+	{Label: "6M", Tf: "2h", Words: "6 months in 2 hours intervals", From: monthsBack(6), Hides: true, Span: true},
+	{Label: "YTD", Tf: "1D", Words: "Year to day in 1 day intervals", From: yearStart, Hides: true},
+	{Label: "1Y", Tf: "1D", Words: "1 year in 1 day intervals", From: monthsBack(12), Hides: true, Span: true},
+	{Label: "5Y", Tf: "1W", Words: "5 years in 1 week intervals", From: monthsBack(60), Hides: true, Span: true},
 	{Label: "All", Tf: "1M", Words: "All data in 1 month intervals", From: func(time.Time) time.Time { return time.Time{} }},
 }
 
@@ -65,20 +69,24 @@ func yearStart(now time.Time) time.Time {
 // at least least and at most series.MaxBars. A range in days is counted as whole days of bars, which a
 // market that never closes has. All asks for as many as a chart can have.
 func (t *rangeTab) bars(now time.Time, least int) int {
-	tf, err := series.ParseTf(t.Tf)
-	if err != nil || tf.Seconds <= 0 {
-		return least
-	}
-	var seconds int64
 	switch from := t.From(now); {
 	case t.Days > 0:
-		seconds = int64(t.Days) * 86400
+		return barsIn(int64(t.Days)*86400, t.Tf, least)
 	case from.IsZero():
 		return series.MaxBars
 	default:
-		seconds = max(0, now.Unix()-from.Unix())
+		return barsIn(now.Unix()-from.Unix(), t.Tf, least)
 	}
-	n := (seconds*11 + tf.Seconds*10 - 1) / (tf.Seconds * 10)
+}
+
+// barsIn is how many bars of tf seconds of time have, and a tenth more: at least least and at most
+// series.MaxBars.
+func barsIn(seconds int64, tf string, least int) int {
+	t, err := series.ParseTf(tf)
+	if err != nil || t.Seconds <= 0 {
+		return least
+	}
+	n := (max(0, seconds)*11 + t.Seconds*10 - 1) / (t.Seconds * 10)
 	return int(min(max(n, int64(least)), series.MaxBars))
 }
 
@@ -138,7 +146,10 @@ type ranges struct {
 	// goes when they change: the user has moved the chart.
 	active          *rangeTab
 	spacing, offset float64
+	plot            image.Point // the chart's size then: the range fills another size no more
 	settle          bool
+
+	hist histories // history.go
 }
 
 // zoneNow is the time in the zone the chart and the clock show: UTC when the settings say so, and
@@ -156,57 +167,101 @@ func (s *Shell) zoneNow() time.Time {
 // is loaded first, on the tab's interval, which is written to the state as any choice of an interval is.
 func (s *Shell) showRange(t *rangeTab) {
 	r := &s.ranges
-	need := t.bars(s.zoneNow(), s.shown.Bars)
+	tf := s.rangeTf(t)
+	need := s.needBars(t, tf, s.shown.Bars)
 	d := s.chart.Data()
 	loaded := d != nil && len(d.Bars) > 0 && s.loads.Pending() == "" && s.loadErr == nil
-	if loaded && s.shown.TF == t.Tf && s.asked.tf == t.Tf && s.askedBars >= need {
+	if loaded && s.shown.TF == tf && s.asked.tf == tf && s.askedBars >= need {
 		s.applyRange(t)
 		return
 	}
-	r.pending, r.pendingFor = t, loadKey{s.shown.Symbol, t.Tf}
-	if s.shown.TF != t.Tf {
-		s.setTf(t.Tf) // the sync loads the chart, with rangeBars
+	r.pending, r.pendingFor = t, loadKey{s.shown.Symbol, tf}
+	if s.shown.TF != tf {
+		s.setTf(tf) // the sync loads the chart, with rangeBars
 		return
 	}
-	s.load(s.shown.Symbol, t.Tf, need)
+	s.load(s.shown.Symbol, tf, need)
+}
+
+// rangeNow is zoneNow in a zone that has the offset of now at every date, as the chart's time axis has
+// (Data.Shift): a range's midnight is then the axis's 00:00 also on the other side of a change to or from
+// daylight saving time.
+func (s *Shell) rangeNow() time.Time {
+	now := s.zoneNow()
+	if _, offset := now.Zone(); offset != 0 {
+		return now.In(time.FixedZone("", offset))
+	}
+	return now.UTC()
+}
+
+// rangeTf is the interval the tab's range is shown on: the tab's, and for All the one that fits the
+// history of the symbol on screen (history.allTf).
+func (s *Shell) rangeTf(t *rangeTab) string {
+	if !t.isAll() {
+		return t.Tf
+	}
+	return s.historyOf().allTf(s.zoneNow())
+}
+
+// isAll is whether the tab is All: its range starts with the first bar.
+func (t *rangeTab) isAll() bool { return t.Days == 0 && !t.Hides && t.From(time.Time{}).IsZero() }
+
+// needBars is how many bars the tab's range needs on tf: the tab's count, and for All the time since the
+// first bar when that is known.
+func (s *Shell) needBars(t *rangeTab, tf string, least int) int {
+	now := s.rangeNow()
+	if h := s.historyOf(); t.isAll() && h.known {
+		return barsIn(now.Unix()-h.first+historySlack, tf, least)
+	}
+	return t.bars(now, least)
 }
 
 // rangeBars is how many bars a load of symbol on tf asks for: bars, the settings' count, or what the
 // range that waits for this load needs when that is more.
 func (s *Shell) rangeBars(symbol, tf string, bars int) int {
 	if t := s.ranges.pending; t != nil && s.ranges.pendingFor == (loadKey{symbol, tf}) {
-		return max(bars, t.bars(s.zoneNow(), bars))
+		return max(bars, s.needBars(t, tf, bars))
 	}
 	return bars
 }
 
-// applyRange puts the chart's time scale on the tab's range of the bars it has, and marks the tab.
+// applyRange puts the chart's time scale on the tab's range of the bars it has, and marks the tab. A
+// range that none of the bars is in, such as YTD on a symbol whose last bar is from last year, moves
+// nothing and marks nothing.
 func (s *Shell) applyRange(t *rangeTab) {
 	d := s.chart.Data()
 	if d == nil || len(d.Bars) == 0 {
 		return
 	}
-	now := s.zoneNow()
+	now := s.rangeNow()
 	// The last bar belongs to the range, also one that the feed dated a moment after the clock's now.
-	s.chart.ShowTimeRange(rangeStart(t, now, d), max(now.Unix(), d.Bars[len(d.Bars)-1].Time))
+	last := d.Bars[len(d.Bars)-1].Time
+	from, to := rangeStart(t, now, d), max(now.Unix(), last)
+	if last < from {
+		return
+	}
+	s.chart.ShowTimeRange(from, to)
 	r := &s.ranges
 	r.active, r.settle = t, true
 }
 
-// watchRange takes the mark from the active tab once the chart's time scale isn't where the range put it.
-// It runs after the chart's layout, which is when a range is put on the scale and when the pointer moves
-// it.
+// watchRange takes the mark from the active tab once the chart's time scale isn't where the range put it:
+// the user has moved it, or the chart has another size, which the range was fitted to. It runs after the
+// chart's layout, which is when a range is put on the scale and when the pointer moves it. A range that
+// still waits for a layout that can show it, in a window too small for a plot, keeps its mark meanwhile.
 func (s *Shell) watchRange() {
 	r := &s.ranges
 	if r.active == nil {
 		return
 	}
-	spacing, offset := s.chart.Spacing(), s.chart.RightOffset()
+	spacing, offset, plot := s.chart.Spacing(), s.chart.RightOffset(), s.regions.chart.Size()
 	if r.settle {
-		r.spacing, r.offset, r.settle = spacing, offset, false
+		if !s.chart.RangePending() {
+			r.spacing, r.offset, r.plot, r.settle = spacing, offset, plot, false
+		}
 		return
 	}
-	if spacing != r.spacing || offset != r.offset {
+	if spacing != r.spacing || offset != r.offset || plot != r.plot {
 		r.active = nil
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"time"
 
+	"gioui.org/io/input"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -61,9 +62,28 @@ type bottomBar struct {
 	clock     kit.Area
 	zoneMenu  kit.Menu
 	widths    []int // the tabs', in px, of the last layout
-	// text is what the clock says, made anew only when shown, the second it was made in, changes.
-	text  string
-	shown clockKey
+	// hidden is which tabs the history of the symbol on screen doesn't reach (history.go), allTf the
+	// interval All goes to, and menuOf the tab of each of rangeMenu's rows, which are the tabs that show.
+	hidden []bool
+	allTf  string
+	menuOf []int
+	// text is what the clock says, made anew only when shown, the second it was made in, changes. wide is
+	// how wide the clock is with seconds, in px, for wideOf.
+	text   string
+	shown  clockKey
+	wide   int
+	wideOf wideKey
+	// wake is the command that asks for the clock's next frame, at wakeAt: kept, so that a frame doesn't
+	// make it anew.
+	wake   input.Command
+	wakeAt time.Time
+}
+
+// wideKey is what the clock's width with seconds comes from.
+type wideKey struct {
+	offset int
+	perSp  float32
+	theme  *kit.Theme
 }
 
 // clockKey is what the clock's text comes from: the second, the zone's offset and whether seconds show.
@@ -78,11 +98,9 @@ func (b *bottomBar) init() {
 	if b.tabs != nil {
 		return
 	}
-	b.tabs, b.widths = make([]kit.Area, len(rangeTabs)), make([]int, len(rangeTabs))
-	b.rangeMenu.Items = make([]kit.MenuItem, len(rangeTabs))
+	b.tabs, b.widths, b.hidden = make([]kit.Area, len(rangeTabs)), make([]int, len(rangeTabs)), make([]bool, len(rangeTabs))
 	for i, t := range rangeTabs {
 		b.tabs[i].Label, b.tabs[i].Tip = t.Label, kit.Tip{Name: t.Words, Side: kit.Above}
-		b.rangeMenu.Items[i].Label = t.Words
 	}
 	b.rangeMenu.Gap = bottomMenuGap
 	b.more.Label = moreRangesName
@@ -156,6 +174,42 @@ func (s *Shell) markZones() {
 	items[zoneUTC].Checked, items[zoneLocal].Checked = s.shown.UTC, !s.shown.UTC
 }
 
+// followHistory hides the tabs that the history of the symbol on screen doesn't reach and puts All on the
+// interval that fits it, in its tooltip too, as tradingview.com does. The menu of a narrow bar gets a row
+// for each tab that shows, the marked one as the picked row.
+func (s *Shell) followHistory() {
+	b := &s.bottom
+	h, now := s.historyOf(), s.zoneNow()
+	changed := b.menuOf == nil
+	for i := range rangeTabs {
+		t := &rangeTabs[i]
+		if hide := !h.shows(t, now); hide != b.hidden[i] {
+			b.hidden[i], changed = hide, true
+		}
+		if t.isAll() {
+			if tf := h.allTf(now); tf != b.allTf {
+				b.allTf, changed = tf, true
+				b.tabs[i].Tip = kit.Tip{Name: allWords(tf), Side: kit.Above}
+			}
+		}
+	}
+	if changed {
+		b.menuOf, b.rangeMenu.Items = b.menuOf[:0], b.rangeMenu.Items[:0]
+		for i := range rangeTabs {
+			if !b.hidden[i] {
+				b.menuOf = append(b.menuOf, i)
+				b.rangeMenu.Items = append(b.rangeMenu.Items, kit.MenuItem{Label: b.tabs[i].Tip.Name})
+			}
+		}
+	}
+	for row, i := range b.menuOf {
+		b.rangeMenu.Items[row].Picked = s.ranges.active == &rangeTabs[i]
+	}
+}
+
+// allWords is All's tooltip when it goes to tf: tradingview.com's "All data in 1 week intervals".
+func allWords(tf string) string { return "All data in " + tfName(tf) + " intervals" }
+
 // toggleRangeMenu opens the menu of the ranges over its button, or closes it.
 func (s *Shell) toggleRangeMenu() {
 	b := &s.bottom
@@ -180,12 +234,13 @@ func (s *Shell) bottomBarEvents(gtx layout.Context) {
 	for b.more.Clicked(gtx) {
 		s.toggleRangeMenu()
 	}
-	if i, ok := b.rangeMenu.Picked(gtx); ok && i < len(rangeTabs) {
-		picked = &rangeTabs[i]
+	if row, ok := b.rangeMenu.Picked(gtx); ok && row < len(b.menuOf) {
+		picked = &rangeTabs[b.menuOf[row]]
 	}
 	if picked != nil {
 		s.showRange(picked)
 	}
+	s.followHistory()
 	for b.clock.Clicked(gtx) {
 		s.toggleZoneMenu()
 	}
@@ -242,20 +297,35 @@ func (s *Shell) layoutBottomBar(gtx layout.Context, r image.Rectangle) {
 	if live {
 		tick = time.Second
 	}
-	gtx.Execute(op.InvalidateCmd{At: gtx.Now.Truncate(tick).Add(tick)})
+	if at := gtx.Now.Truncate(tick).Add(tick); b.wake == nil || !at.Equal(b.wakeAt) {
+		b.wake, b.wakeAt = op.InvalidateCmd{At: at}, at
+	}
+	gtx.Execute(b.wake)
+	// The tabs give way by the clock's width with seconds, as if it always had them: the bar doesn't
+	// change its form when the chart goes live.
+	if key := (wideKey{offset, gtx.Metric.PxPerSp, th}); key != b.wideOf || b.wide == 0 {
+		b.wideOf, b.wide = key, th.MeasureFigures(gtx, clockText(now, true), kit.Roomy)+2*dp(bottomPad)
+	}
+	tabsEnd := r.Dx() - dp(bottomRight) - b.wide
 
 	// The tabs, at the left, or their menu's button when the tabs would come too near the clock.
 	tabsW := 0
 	for i := range b.tabs {
+		if b.hidden[i] {
+			continue
+		}
 		b.widths[i] = th.Measure(gtx, b.tabs[i].Label, kit.Roomy).X + 2*dp(bottomPad)
 		tabsW += b.widths[i]
 	}
 	x := dp(bottomLeft)
-	if collapsed := x+tabsW+dp(bottomSlack) > clockX; !collapsed {
+	if collapsed := x+tabsW+dp(bottomSlack) > tabsEnd; !collapsed {
 		if b.rangeMenu.IsOpen(&s.host) {
 			b.rangeMenu.Close(&s.host)
 		}
 		for i := range b.tabs {
+			if b.hidden[i] {
+				continue
+			}
 			a, w := &b.tabs[i], b.widths[i]
 			a.On = s.ranges.active == &rangeTabs[i]
 			at(x, func() {

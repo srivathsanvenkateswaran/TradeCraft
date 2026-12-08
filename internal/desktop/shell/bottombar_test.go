@@ -176,6 +176,7 @@ func TestClockMenu(t *testing.T) {
 	if !ok {
 		t.Fatal("the menu has no UTC row")
 	}
+	loads := len(ts.data.calls())
 	ts.w.Click(centre(r))
 	if m.IsOpen(&ts.host) {
 		t.Error("the menu stayed open after a pick")
@@ -183,14 +184,17 @@ func TestClockMenu(t *testing.T) {
 	if got := ts.stateUTC(); got != "true" {
 		t.Errorf("settings.utc is %q, want true", got)
 	}
-	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	// The bars on screen move to the zone: nothing is loaded.
+	if n := len(ts.data.calls()); n != loads || ts.loads.Pending() != "" {
+		t.Errorf("the pick loaded the chart again (%d loads, was %d)", n, loads)
+	}
 	if got := ts.clockText(t); got != "12:00 UTC" {
 		t.Errorf("the clock says %q, want 12:00 UTC", got)
 	}
 	if shift := ts.chart.Data().Shift; shift != 0 {
 		t.Errorf("the chart's times are shifted by %d s, want 0", shift)
 	}
-	// Back to the local time, with the keyboard: Down goes to the ticked row first.
+	// Back to the local time.
 	press(t, ts.w, clockName)
 	if !m.Items[0].Checked || m.Items[1].Checked {
 		t.Errorf("ticked: UTC %v, local %v; want UTC", m.Items[0].Checked, m.Items[1].Checked)
@@ -200,15 +204,16 @@ func TestClockMenu(t *testing.T) {
 	if got := ts.stateUTC(); got != "false" {
 		t.Errorf("settings.utc is %q, want false", got)
 	}
-	waitForLoad(t, ts.Shell, ts.w, ts.data)
 	if got := ts.clockText(t); got != "17:30 UTC+5:30" {
 		t.Errorf("the clock says %q, want 17:30 UTC+5:30", got)
+	}
+	if shift := ts.chart.Data().Shift; shift != 19800 || len(ts.data.calls()) != loads {
+		t.Errorf("back in the local time the shift is %d s after %d more loads, want 19800 and none", shift, len(ts.data.calls())-loads)
 	}
 	// The row that is ticked already writes nothing.
 	saves := ts.stateUTC()
 	press(t, ts.w, clockName)
 	r, _ = findIn(ts.w, m.Rect(), "(UTC+5:30) Local time")
-	loads := len(ts.data.calls())
 	ts.w.Click(centre(r))
 	if ts.stateUTC() != saves || len(ts.data.calls()) != loads {
 		t.Error("picking the ticked zone wrote the state or loaded the chart")
@@ -393,5 +398,164 @@ func TestBottomBarUnderADialog(t *testing.T) {
 	ts.w.Advance(time.Minute)
 	if got := ts.clockText(t); got != "12:01 UTC" {
 		t.Errorf("under a dialog the clock says %q a minute later, want 12:01 UTC", got)
+	}
+}
+
+// The zone menu by the keyboard: Tab reaches the clock, Enter opens its menu, Down and Enter pick a row,
+// and the clock has the focus again.
+func TestClockMenuByKeyboard(t *testing.T) {
+	ist := time.FixedZone("", 5*3600+1800)
+	ts := clockShell(t, hourly, ist, closedBars, image.Pt(300, 800), 1)
+	for i := 0; i < 40 && !ts.bottom.clock.Focused(); i++ {
+		ts.w.Press(key.NameTab, 0)
+	}
+	if !ts.bottom.clock.Focused() {
+		t.Fatal("Tab didn't reach the clock")
+	}
+	ts.w.Press(key.NameReturn, 0)
+	m := &ts.bottom.zoneMenu
+	if !m.IsOpen(&ts.host) {
+		t.Fatal("Enter on the clock didn't open its menu")
+	}
+	ts.w.Press(key.NameDownArrow, 0) // UTC, the first row
+	ts.w.Press(key.NameReturn, 0)
+	if m.IsOpen(&ts.host) || ts.stateUTC() != "true" {
+		t.Errorf("after Down and Enter the menu is open: %v, settings.utc is %q", m.IsOpen(&ts.host), ts.stateUTC())
+	}
+	ts.w.Frame()
+	if !ts.bottom.clock.Focused() {
+		t.Error("the clock lost the focus when its menu closed")
+	}
+	if got := ts.clockText(t); got != "12:00 UTC" {
+		t.Errorf("the clock says %q, want 12:00 UTC", got)
+	}
+	// Down twice is the local time's row; Esc instead leaves the zone.
+	ts.w.Press(key.NameReturn, 0)
+	ts.w.Press(key.NameDownArrow, 0)
+	ts.w.Press(key.NameDownArrow, 0)
+	ts.w.Press(key.NameEscape, 0)
+	if m.IsOpen(&ts.host) || ts.stateUTC() != "true" {
+		t.Error("Esc picked a row or left the menu open")
+	}
+	ts.w.Press(key.NameReturn, 0)
+	ts.w.Press(key.NameDownArrow, 0)
+	ts.w.Press(key.NameDownArrow, 0)
+	ts.w.Press(key.NameReturn, 0)
+	if ts.stateUTC() != "false" {
+		t.Errorf("after the second row settings.utc is %q, want false", ts.stateUTC())
+	}
+}
+
+// A pick in the zone menu moves the bars' times and leaves the chart where the user put it: the view, a
+// price scale kept by hand and a range's mark, as on tradingview.com.
+func TestAZonePickKeepsTheView(t *testing.T) {
+	ist := time.FixedZone("", 5*3600+1800)
+	pick := func(ts *testShell, row string) {
+		t.Helper()
+		press(t, ts.w, clockName)
+		r, ok := findIn(ts.w, ts.bottom.zoneMenu.Rect(), row)
+		if !ok {
+			t.Fatalf("the zone menu has no row %q", row)
+		}
+		ts.w.Click(centre(r))
+		ts.w.Frame()
+	}
+	ts := clockShell(t, hourly, ist, closedBars, image.Pt(1280, 800), 1)
+	ts.w.Drag(400, 300, 520, 300, 4)
+	ts.w.Scroll(400, 300, 0, -120)
+	ts.chart.SetAutoScale(false)
+	ts.w.Frame()
+	spacing, offset, loads := ts.chart.Spacing(), ts.chart.RightOffset(), len(ts.data.calls())
+	pick(ts, "UTC")
+	if ts.chart.Spacing() != spacing || ts.chart.RightOffset() != offset {
+		t.Errorf("the view moved: spacing %v and offset %v, were %v and %v", ts.chart.Spacing(), ts.chart.RightOffset(), spacing, offset)
+	}
+	if ts.chart.AutoScale() {
+		t.Error("auto scale came back on")
+	}
+	if n := len(ts.data.calls()); n != loads || ts.chart.Data().Shift != 0 {
+		t.Errorf("%d more loads, shift %d; want none and 0", n-loads, ts.chart.Data().Shift)
+	}
+
+	// A marked range stays marked, on the bars it showed.
+	ts = clockShell(t, hourly, ist, stepBars(3000, time.Hour, testStart.Add(-2*time.Hour)), image.Pt(1280, 800), 1)
+	press(t, ts.w, "3M")
+	ts.w.Frame()
+	if got := ts.activeRange(); got != "3M" {
+		t.Fatalf("the marked tab is %q, want 3M", got)
+	}
+	bars := ts.chart.VisibleBars()
+	pick(ts, "UTC")
+	if got := ts.activeRange(); got != "3M" || ts.chart.VisibleBars() != bars {
+		t.Errorf("after the pick %q is marked with %d bars in view, want 3M with %d", got, ts.chart.VisibleBars(), bars)
+	}
+}
+
+// The tabs give way to the Date Range button by the clock's width with seconds, whether it shows them or
+// not: a bar where the tabs fit beside 12:00 UTC and not beside 12:00:00 UTC has the button in both states.
+func TestTheBarKeepsItsFormWhenTheChartGoesLive(t *testing.T) {
+	ts := clockShell(t, hourly, time.UTC, closedBars, image.Pt(1280, 800), 1)
+	gtx := layout.Context{Ops: new(op.Ops), Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}}
+	width := 8 + 4 + 4 + ts.th.MeasureFigures(gtx, "12:00:00 UTC", kit.Roomy) + 12
+	for _, tab := range rangeTabs {
+		width += ts.th.Measure(gtx, tab.Label, kit.Roomy).X + 12
+	}
+	if short := ts.th.MeasureFigures(gtx, "12:00 UTC", kit.Roomy); ts.th.MeasureFigures(gtx, "12:00:00 UTC", kit.Roomy)-short < 8 {
+		t.Fatal("the clock with seconds is hardly wider: the test shows nothing")
+	}
+	// Three dp too narrow for the tabs beside the clock with seconds. Under 601 dp the window has no rail.
+	ts.w.Resize(image.Pt(width-3, 800))
+	if _, ok := ts.w.FindButton(moreRangesName); !ok {
+		t.Error("with the clock in minutes the tabs show, in a bar that is too narrow for them with seconds")
+	}
+	feeds := ts.data.liveFeeds()
+	feeds[len(feeds)-1].out(live.Update{State: live.Streaming})
+	ts.w.Frame()
+	if got := ts.clockText(t); strings.Count(got, ":") != 2 {
+		t.Fatalf("the clock says %q, want seconds", got)
+	}
+	if _, ok := ts.w.FindButton(moreRangesName); !ok {
+		t.Error("with the clock in seconds the tabs show")
+	}
+	// One dp more than they need, and the tabs show in both states.
+	ts.w.Resize(image.Pt(width+1, 800))
+	if _, ok := ts.w.FindButton("5Y"); !ok {
+		t.Error("the tabs don't show in a bar that has room for them beside the clock with seconds")
+	}
+	feeds[len(feeds)-1].out(live.Update{State: live.Polling})
+	ts.w.Frame()
+	if _, ok := ts.w.FindButton("5Y"); !ok {
+		t.Error("the tabs don't show with the clock in minutes")
+	}
+}
+
+// In a narrow bar the menu's row of the marked range is the picked one.
+func TestTheRangesMenuShowsTheMark(t *testing.T) {
+	weekly := stepBars(400, 7*24*time.Hour, testMonday)
+	ts := clockShell(t, "", time.UTC, weekly, image.Pt(360, 800), 1)
+	press(t, ts.w, moreRangesName)
+	m := &ts.bottom.rangeMenu
+	for i, it := range m.Items {
+		if it.Picked {
+			t.Errorf("row %d is picked before any range was chosen", i)
+		}
+	}
+	r, _ := findIn(ts.w, m.Rect(), "5 years in 1 week intervals")
+	ts.w.Click(centre(r))
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	press(t, ts.w, moreRangesName)
+	for i, it := range m.Items {
+		if want := it.Label == "5 years in 1 week intervals"; it.Picked != want {
+			t.Errorf("row %d (%s) picked: %v, want %v", i, it.Label, it.Picked, want)
+		}
+	}
+	// The mark goes with a pan, and the row with it.
+	ts.w.Press(key.NameEscape, 0)
+	ts.w.Drag(100, 300, 160, 300, 4)
+	press(t, ts.w, moreRangesName)
+	for i, it := range m.Items {
+		if it.Picked {
+			t.Errorf("row %d is still picked after a pan", i)
+		}
 	}
 }

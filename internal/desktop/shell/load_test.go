@@ -284,8 +284,9 @@ func TestResolvedSymbolIsWritten(t *testing.T) {
 	}
 }
 
-// Times are shifted to the local zone for intraday charts unless the state says UTC, and a change of UTC
-// or of the number of bars loads the chart again (Ruling 1b-R's review, item 3).
+// Times are shifted to the local zone for intraday charts unless the state says UTC. A change of the
+// number of bars loads the chart again (Ruling 1b-R's review, item 3); a change of UTC moves the times of
+// the bars on screen and loads nothing, as a pick in tradingview.com's time zone menu does.
 func TestUTCAndBarsReload(t *testing.T) {
 	ts := openTestShell(t, `{"panes":[{"symbol":"US:AAPL","tf":"1h"}]}`, &memPrefs{}, image.Pt(1280, 800), 1)
 	waitForLoad(t, ts.Shell, ts.w, ts.data)
@@ -293,21 +294,28 @@ func TestUTCAndBarsReload(t *testing.T) {
 	ts.cfg.Now = func() time.Time { return testStart.In(cet) } // read by the next load
 	for _, tc := range []struct {
 		key, js string
-		call    candleCall
+		call    candleCall // the zero value: no load
 		shift   int64
 	}{
-		{"settings", `{"utc":true}`, candleCall{"US:AAPL", "1h", 3000}, 0},
-		{"settings", `{"utc":false}`, candleCall{"US:AAPL", "1h", 3000}, 3600},
+		{"settings", `{"utc":true}`, candleCall{}, 0},
+		{"settings", `{"utc":false}`, candleCall{}, 3600},
 		{"settings", `{"bars":500}`, candleCall{"US:AAPL", "1h", 500}, 3600},
 		{"panes", `[{"symbol":"US:AAPL","tf":"1D"}]`, candleCall{"US:AAPL", "1D", 500}, 0}, // D and up aren't shifted
+		{"settings", `{"bars":500,"utc":true}`, candleCall{}, 0},
 	} {
 		n := len(ts.data.calls())
 		patch(t, ts, tc.key, tc.js)
 		ts.w.Frame()
-		waitForLoad(t, ts.Shell, ts.w, ts.data)
-		calls := ts.data.calls()
-		if len(calls) != n+1 || calls[n] != tc.call {
-			t.Errorf("%s: asked for %v", tc.js, calls[n:])
+		if tc.call == (candleCall{}) {
+			if calls := ts.data.calls(); len(calls) != n || ts.loads.Pending() != "" {
+				t.Errorf("%s: asked for %v, want no load", tc.js, calls[n:])
+			}
+		} else {
+			waitForLoad(t, ts.Shell, ts.w, ts.data)
+			calls := ts.data.calls()
+			if len(calls) != n+1 || calls[n] != tc.call {
+				t.Errorf("%s: asked for %v", tc.js, calls[n:])
+			}
 		}
 		if d := ts.chart.Data(); d.Shift != tc.shift {
 			t.Errorf("%s: shift %d, want %d", tc.js, d.Shift, tc.shift)

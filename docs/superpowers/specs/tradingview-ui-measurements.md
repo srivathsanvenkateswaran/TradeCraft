@@ -969,11 +969,30 @@ The bar is `.chart-toolbar.chart-controls-bar`, 56, 761, 874 × 39 beside the op
 
 - A range starts at midnight of its first day and runs to the last bar. The last bar is always in view, with **10 bars** of empty space after it: `getVisibleRange().to` is 10 bars after the last bar on every tab (04:17 for a last 1m bar of 04:07, 18 Dec for a last daily bar of 8 Dec).
 - The bar spacing is the plot's width divided by the range's bars and those 10: 1Y on AAPL, 247 bars, is 3.103 of a plot 798 wide. It is 0.5 at the least, so 3M and 6M show their latest 1,587 bars and not the whole range.
-- **A range the data can't fill.** A tab for more history than the symbol has isn't shown: WIFUSDT, with bars from March 2024, has no 5Y tab. Its 1Y tab, clicked nine months after an earlier first bar, showed the bars from the first one, fitted to the plot as any range, with no message. All on WIFUSDT switched to 1W, not 1M: its interval goes by how much history there is.
+- **A range the data can't fill.** A tab for more history than the symbol has isn't shown: WIFUSDT, with bars from March 2024, has no 5Y tab. Its 1Y tab, clicked nine months after an earlier first bar, showed the bars from the first one, fitted to the plot as any range, with no message. All on WIFUSDT switched to 1W, not 1M: its interval goes by how much history there is. The table below has the rule.
 - A click on a tab whose interval the chart has already (YTD after 1Y) changes the range and loads nothing new.
 - After another symbol is chosen no tab is marked and the bar spacing stays.
 
 **The clock's menu** (`.context-menu` over the clock, CSS and beh):
+
+**Tabs by the symbol's history** (beh, 04:54–05:00 UTC the same day, read by the task's reviewer at 1200 × 677; the first bar is the first in view after a click on All):
+
+| Symbol | First bar | Tabs shown | All goes to |
+|---|---|---|---|
+| CBOE:VXN2027 | 29 Oct 2026 | 1D 5D 1M All | 1h |
+| BINANCE:BTCUSDH2027 | 9 Oct 2026 | 1D 5D 1M All | 1h |
+| CBOE:VXM2027 | 22 Sep 2026 (77 days) | 1D 5D 1M All | 1h |
+| CME:MBTF2027 | 9 Sep 2026 (90 days) | 1D 5D 1M 3M All | 2h |
+| CBOE:VXK2027, VXJ2027, VXH2027 | 27 Aug, 28 Jul, 29 Jun 2026 | 1D 5D 1M 3M All | 2h |
+| CBOE:VXG2027, VXF2027 | 26 May, 20 Apr 2026 | 1D 5D 1M 3M 6M All | 1D |
+| BINANCE:INITUSDT, TRUMPUSDT, PENGUUSDT, WIFUSDT; CME:MBTZ2026 | Apr 2025 back to Mar 2024 | all but 5Y | 1W |
+| BINANCE:BTCUSDT, NASDAQ:AAPL | 2017, 1980 | all nine | 1M |
+
+- A tab shows when the history reaches back to its range's start, and All always. YTD goes by 1 January. The edge isn't exact to the day: MBTF2027's first bar is a day after 3M's start and has 3M; VXM2027's is two weeks after and hasn't. No symbol younger than a month was found, so 1D, 5D and 1M weren't seen hidden.
+- All goes to the interval of the first of 3M, 6M, 1Y and 5Y that the history doesn't reach: the shortest range that covers all of it. Past five years it is 1M.
+- All's tooltip says the interval: `All data in 1 week intervals` on WIFUSDT, `All data in 1 hour intervals` on VXN2027 (05:02 UTC).
+
+**A pick in the clock's menu and the chart** (beh, 05:01 UTC, BTCUSDT): with 1M marked, picking Kolkata left the tab marked, the same first and last bar in view and the same bar spacing (0.5435). After a drag, a zoom and auto scale turned off, picking UTC left the bars in view, the spacing (0.5978), auto off and the price range as they were. Only the axis's labels and the clock change.
 
 | Element | Property | Value |
 |---|---|---|
@@ -989,13 +1008,17 @@ The bar is `.chart-toolbar.chart-controls-bar`, 56, 761, 874 × 39 beside the op
 
 | Part | TradeCraft | Reason |
 |---|---|---|
-| Sizes, colours, tooltips, the mark and when it goes, a range's start, the menu button of a narrow bar | as measured | |
+| Sizes, colours, tooltips, the mark and when it goes, a range's start, the menu button of a narrow bar, a zone pick leaving the chart where it is | as measured | |
+| Tabs by the history, and All's interval and tooltip | TradingView's rule, with a week's give at a range's start. The first bar is learned: a load on 1D or longer that brings fewer bars than it asked for has reached it, and otherwise one request for 288 weekly bars tells it to the week. Until then all nine tabs show and All is on 1M | the data sources don't say where a history starts |
+| A symbol served by Coinbase or Kraken | all nine tabs always | they answer with 1,500 and 720 daily bars at most, so a short answer isn't a first bar |
+| The mark and the window's size | the mark goes when the chart gets another size | the range no longer fills the plot; TradingView wasn't tried |
+| The narrow bar's menu | the marked range's row is the picked one | TradingView's menu wasn't checked for a mark |
 | The space after the last bar | 9 bars, as after a new chart's 160 bars, not 10 | stage 1a's time scale has today's browser version's `rightOffset` |
-| Tabs for more history than the symbol has | all nine are always shown; a range longer than the data shows the bars there are from the first one | the free data sources don't say how far a symbol's history goes |
-| All's interval | always 1M | the same |
 | A day | of the chart's time zone, UTC or local, not of the exchange's | TradeCraft has no exchange time zones or sessions |
 | The clock's seconds | only while the chart is live | no frames in an idle window (decision 12) |
 | The clock's menu | two rows, `UTC` and `(UTC+5:30) Local time` with the local offset; the kit's menu, whose rows are 6 inside the card with corners of 6 | the time axis has those two zones; the kit has TradingView's newer menu for every menu |
+| The local time zone | the offset the system had when the app started, for the clock, the menu's row and the axis; after a change to or from daylight saving time the clock is right at once and the chart's bars with the next load | Go reads the system's zone once, and the chart shifts its bars by one offset |
+| The price scale after a tab | auto scale comes back on when the tab changes the interval; TradingView keeps a scale set by hand | every load shows a new series, which 1a starts with auto scale on |
 | Separator and Go to | not in the bar yet, and the tabs give way to the menu button by the room there is without them | Task 47 |
 | Tab and clock widths | Inter's, a few px from TradingView's | Inter is the font |
 

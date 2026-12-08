@@ -28,6 +28,9 @@ type loaded struct {
 	asked   string
 	data    *chart.Data
 	dropped int // bars cleanBars dropped
+	// want is how many bars were asked for and got how many the source answered with: fewer on a daily or
+	// longer interval is a history that ends there (history.go).
+	want, got int
 }
 
 // load starts loading bars of symbol on tf. The load before it is cancelled and its result dropped. The
@@ -50,6 +53,7 @@ func (s *Shell) load(symbol, tf string, bars int) {
 		r.pending = nil
 	}
 	s.ranges.active = nil
+	s.stopProbe(symbol)
 	if d := s.chart.Data(); d == nil || len(d.Bars) == 0 {
 		s.chart.SetSeries(&chart.Data{Symbol: symbol, Tf: tf})
 	}
@@ -88,7 +92,7 @@ func (s *Shell) fetch(ctx context.Context, symbol, tf string, bars int, utc bool
 	if !utc {
 		d.Shift = scale.Shift(intraday, now())
 	}
-	return &loaded{asked: symbol, data: d, dropped: dropped}, nil
+	return &loaded{asked: symbol, data: d, dropped: dropped, want: bars, got: len(ch.Candles)}, nil
 }
 
 // cleanBars is bars without those whose open, high, low or close isn't a finite number (1a Ruling KK):
@@ -130,6 +134,7 @@ func (s *Shell) applyLoad() bool {
 	s.chart.SetSeries(l.data)
 	if len(l.data.Bars) > 0 {
 		s.startFeed(l.data)
+		s.learnFromLoad(l)
 		if waiting != nil {
 			s.applyRange(waiting)
 		}

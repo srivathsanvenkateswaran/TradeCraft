@@ -81,6 +81,9 @@ type fakeData struct {
 	quotes func(syms []string) (map[string]Quote, error)
 	asked  [][]string
 	quoted chan []string
+	// answer, when set, is asked for each request's bars and their source instead of bars and provider;
+	// it runs on the request's goroutine, without the lock.
+	answer func(ctx context.Context, symbol, tf string, limit int) ([]series.Candle, string, error)
 	// feeds is what Live returned, in order (live_test.go); with noLive it returns nil.
 	feeds  []*fakeFeed
 	noLive bool
@@ -96,7 +99,7 @@ func (f *fakeData) setSources(m map[string]Source, err error) {
 func (f *fakeData) Candles(ctx context.Context, symbol, tf string, limit int) (series.Chart, error) {
 	f.mu.Lock()
 	f.candles = append(f.candles, candleCall{symbol, tf, limit})
-	blocked, err, bars, provider := f.blocked, f.err, f.bars, f.provider
+	blocked, err, bars, provider, answer := f.blocked, f.err, f.bars, f.provider, f.answer
 	if provider == "" {
 		provider = "Test"
 	}
@@ -114,6 +117,9 @@ func (f *fakeData) Candles(ctx context.Context, symbol, tf string, limit int) (s
 	if blocked != nil {
 		<-ctx.Done()
 		blocked <- ctx.Err()
+	}
+	if answer != nil {
+		bars, provider, err = answer(ctx, symbol, tf, limit)
 	}
 	if err != nil {
 		return series.Chart{}, err
@@ -270,6 +276,8 @@ func openTestShellWith(t *testing.T, stateJSON string, prefs *memPrefs, size ima
 	ts := &testShell{data: data, store: store, mem: prefs}
 	cfg := Config{
 		State: store, Data: data, Prefs: prefs, GOOS: "darwin",
+		// The fake's bars say nothing true of a symbol's history; history_test.go's shells learn it.
+		noHistory: true,
 		// The window's time stands still until a test advances it.
 		Now: func() time.Time { return testStart },
 		Wake: func() {

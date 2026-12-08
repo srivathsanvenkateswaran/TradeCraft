@@ -20,7 +20,8 @@
 // frame of its own, but for one at the end of the second for which one of the last five types holds live
 // bars, one when bars found missing may be loaded again, and one when a changed price in the watchlist is
 // to be coloured. The bottom bar's clock asks for one at the next whole second while the chart is live, and at
-// the next whole minute otherwise.
+// the next whole minute otherwise. A probe for a symbol's first bar (history.go) asks for one when it has
+// its answer, once for a symbol.
 package shell
 
 import (
@@ -60,6 +61,7 @@ type Config struct {
 	Visible func() bool
 
 	quoteTicker newTicker // the watchlist's refresh of its quotes; time.NewTicker's when nil. Tests give a fake
+	noHistory   bool      // nothing is learned of a symbol's history (history.go): tests whose bars say nothing true of it
 }
 
 // Shell is the window's content. Make it with New, lay it out in every frame with Layout, and Close it
@@ -157,6 +159,7 @@ func New(cfg Config) *Shell {
 	s.loads.Timeout, s.loads.Wake = loadTimeout, cfg.Wake
 	s.live.reloads.Timeout, s.live.reloads.Wake = loadTimeout, cfg.Wake
 	s.header.checks.Timeout, s.header.checks.Wake = sourcesTimeout, cfg.Wake
+	s.ranges.hist.probe.Timeout, s.ranges.hist.probe.Wake = probeTimeout, cfg.Wake
 	// Changes made elsewhere (a browser tab, the CLI) reach the window at its next frame.
 	s.unsubscribe = cfg.State.Subscribe(s.stateChanged)
 	s.initSearch()
@@ -177,6 +180,7 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 		s.sync()
 	}
 	s.takeSources()
+	s.takeProbe()
 	s.loading = s.loads.Pending() != ""
 	if s.applyLoad() {
 		s.loading = false
@@ -237,6 +241,7 @@ func (s *Shell) Close() {
 		s.stopFeed()
 		s.loads.Stop()
 		s.header.checks.Stop()
+		s.ranges.hist.probe.Stop()
 		s.search.runs.Stop()
 		s.watchlist.resolves.stop()
 		s.watchlist.feed.stop()
