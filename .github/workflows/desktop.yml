@@ -3,7 +3,7 @@ name: desktop
 on:
   pull_request:
   push:
-    branches: [main, "desktop/**"]
+    branches: [main, "desktop/**", "web/**"]
   workflow_dispatch:
 
 permissions:
@@ -39,15 +39,15 @@ jobs:
           deps=$(go list -deps ./internal/paths ./internal/state ./internal/filelock ./internal/instance ./internal/series ./internal/desktop/chart/scale ./internal/desktop/chart/dash ./internal/desktop/theme ./internal/desktop/chart/fixture ./internal/desktop/live ./internal/desktop/watch ./internal/desktop/indicators)
           test -z "$(echo "$deps" | grep '^gioui.org')"
 
-  # The packages that find, read and write the data folder, and the two programs around them. They
-  # don't draw, so they need none of Gio's build dependencies.
+  # The packages that find, read and write the data folder, the two programs around them, and the web
+  # page's client of the server. They open no window, so they need none of Gio's build dependencies.
   core:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
       PACKAGES: >-
         ./internal/paths/... ./internal/state/... ./internal/filelock/... ./internal/instance/...
-        ./internal/server/... ./internal/cli/... ./cmd/tradecraft/...
+        ./internal/server/... ./internal/cli/... ./internal/webclient/... ./cmd/tradecraft/...
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -62,7 +62,7 @@ jobs:
         run: node --test "web/test/*.test.mjs"
       - run: go vet $PACKAGES
       - run: go test $PACKAGES
-      - run: go test -race ./internal/state/...
+      - run: go test -race ./internal/state/... ./internal/webclient/...
 
   # Locks, renames over open files and paths are different on Windows, so the same packages run there,
   # with the desktop app (Gio needs no cgo on Windows) and its one-window-per-folder check.
@@ -122,7 +122,7 @@ jobs:
           node-version: 22
       - run: build/wasm-imports.sh
       - run: GOOS=js GOARCH=wasm go build ./internal/desktop/...
-      - run: GOOS=js GOARCH=wasm go vet ./internal/desktop/shell/... ./cmd/tradecraft-web/...
+      - run: GOOS=js GOARCH=wasm go vet ./internal/desktop/shell/... ./internal/webclient/... ./cmd/tradecraft-web/...
       - name: Start the page's shell in Node, so that a panic at startup fails
         run: PATH="$(go env GOROOT)/lib/wasm:$PATH" GOOS=js GOARCH=wasm go test ./cmd/tradecraft-web/...
       - name: Run the live feed's tests in Node, as the page will run the feed
