@@ -117,9 +117,9 @@ func (s *Shell) initChartSettings() {
 	d.cancel = kit.Button{Label: "Cancel"}
 	d.ok = kit.Button{Kind: kit.Primary, Label: "Ok"}
 	d.zone = kit.Select{Options: []string{zoneUTC: "UTC", zoneLocal: ""}, Width: settingsSelect}
-	d.bars = kit.TextField{Numeric: true, Width: settingsNumber}
-	d.top = kit.TextField{Numeric: true, Width: settingsNumber}
-	d.bottom = kit.TextField{Numeric: true, Width: settingsNumber}
+	d.bars = kit.TextField{Numeric: true, Stepper: true, Width: settingsNumber}
+	d.top = kit.TextField{Numeric: true, Stepper: true, Width: settingsNumber}
+	d.bottom = kit.TextField{Numeric: true, Stepper: true, Width: settingsNumber}
 	d.volume.Label = "Volume"
 	d.vert.Label, d.horz.Label = "Vertical grid lines", "Horizontal grid lines"
 	d.dialog = kit.Dialog{
@@ -127,6 +127,8 @@ func (s *Shell) initChartSettings() {
 		// The chart stays as light as it is, so that a change shows on it as it is: TradingView's settings
 		// dialogs don't dim the page.
 		NoScrim: true,
+		// A higher section grows the card downwards, as TradingView's: its top stays where it opened.
+		KeepTop: true,
 		Body:    s.layoutChartSettings, Left: s.layoutTemplate,
 		Foot: []*kit.Button{&d.cancel, &d.ok}, Default: &d.ok,
 		OnClose: s.chartSettingsClosed,
@@ -291,6 +293,19 @@ func (s *Shell) chartSettingsEvents(gtx layout.Context) {
 		field *kit.TextField
 		value *int
 	}{{&d.top, &d.draft.MarginTop}, {&d.bottom, &d.draft.MarginBottom}} {
+		if n := m.field.Stepped(gtx); n != 0 {
+			// From the typed number, or from the value the chart shows when the text is no margin.
+			from, ok := typedMargin(m.field.Text())
+			if !ok {
+				from = *m.value
+			}
+			v := max(0, min(maxMarginPercent, from+n))
+			m.field.SetText(strconv.Itoa(v))
+			m.field.Invalid = false
+			if v != *m.value {
+				*m.value, changed = v, true
+			}
+		}
 		if !m.field.Changed(gtx) {
 			continue
 		}
@@ -302,6 +317,9 @@ func (s *Shell) chartSettingsEvents(gtx layout.Context) {
 		if ok && n != *m.value {
 			*m.value, changed = n, true
 		}
+	}
+	if n := d.bars.Stepped(gtx); n != 0 {
+		d.bars.SetText(strconv.Itoa(max(minBars, min(series.MaxBars, typedBars(d.bars.Text())+n))))
 	}
 	d.bars.Changed(gtx)
 	if changed {

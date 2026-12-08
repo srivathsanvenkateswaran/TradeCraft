@@ -566,11 +566,12 @@ func TestSettingsDialogSizes(t *testing.T) {
 		if ok.Max != image.Pt(right, bottom) || ok.Dy() != px(34) || cancel.Max != image.Pt(ok.Min.X-px(12), bottom) || cancel.Dy() != px(34) {
 			t.Errorf("at %d× Cancel is at %v and Ok at %v in a card of %v", scale, cancel, ok, card.Size())
 		}
-		// The body is as high as the settings: 16 dp, the heading, two rows and 16 dp. Until the kit's foot
-		// has the measured 16 dp above its buttons (the indicators' pull request), it has 20.
-		if got, lo, hi := card.Dy(), px(68+164+66), px(68+164+70); got < lo || got > hi {
-			t.Errorf("at %d× the card is %d high, want %d to %d", scale, got, lo, hi)
+		// The body is as high as the settings: 16 dp, the heading, two rows and 16 dp; the head is 68 dp and
+		// the foot 66.
+		if got, want := card.Dy(), px(68+164+66); got != want {
+			t.Errorf("at %d× the card is %d high, want %d", scale, got, want)
 		}
+		symbolTop := card.Min.Y
 
 		ts.section(t, "Canvas")
 		card = d.dialog.Rect()
@@ -593,8 +594,12 @@ func TestSettingsDialogSizes(t *testing.T) {
 		if want := text("Bottom").Max.X + px(20+100+9); unit.Min.X != want {
 			t.Errorf("at %d× the unit starts at %d, want %d", scale, unit.Min.X, want)
 		}
-		if got, lo, hi := card.Dy(), px(68+312+66), px(68+312+70); got < lo || got > hi {
-			t.Errorf("at %d× the card is %d high with Canvas, want %d to %d", scale, got, lo, hi)
+		if got, want := card.Dy(), px(68+312+66); got != want {
+			t.Errorf("at %d× the card is %d high with Canvas, want %d", scale, got, want)
+		}
+		// A higher section grows the card downwards: its top stays where it was, as TradingView's does.
+		if card.Min.Y != symbolTop {
+			t.Errorf("at %d× with Canvas the card's top is at %d, was at %d with Symbol", scale, card.Min.Y, symbolTop)
 		}
 	}
 }
@@ -609,4 +614,73 @@ func TestSettingsTakesTheKeyboard(t *testing.T) {
 		t.Error("a letter reached the shell's shortcuts under the dialog")
 	}
 	var _ kit.Anchor = &ts.header.settings.Button
+}
+
+// The number fields have TradingView's step buttons, and the arrows up and down step them too: the margins
+// by a percent within 0 and 50, the bars by one within what a chart loads. A step shows on the chart at
+// once, as a typed number does.
+func TestSettingsNumberSteps(t *testing.T) {
+	ts := settingsShell(t, `{"settings":{"bars":5000,"look":{"marginTop":49,"marginBottom":1}}}`)
+	d := &ts.chartSettings
+	for _, f := range []*kit.TextField{&d.bars, &d.top, &d.bottom} {
+		if !f.Stepper {
+			t.Errorf("a number field (%q) has no step buttons", f.Text())
+		}
+	}
+	// Bars: the field's Increase, then the arrow down twice.
+	card := d.dialog.Rect()
+	row, _ := findIn(ts.w, card, "Bars to load per chart")
+	x, y := float32(row.Max.X+20+30), float32(row.Min.Y+row.Max.Y)/2
+	ts.w.Move(x, y)
+	ts.w.Frame()
+	up, ok := ts.w.FindButtonIn("Increase", card)
+	if !ok {
+		t.Fatal("the pointer on the bars' field shows no Increase button")
+	}
+	ts.w.Click(float32(up.Min.X+up.Max.X)/2, float32(up.Min.Y+up.Max.Y)/2)
+	ts.w.Frame()
+	if d.bars.Text() != "5001" {
+		t.Errorf("after Increase the bars' field has %q, want 5001", d.bars.Text())
+	}
+	ts.w.Press(key.NameDownArrow, 0)
+	ts.w.Press(key.NameDownArrow, 0)
+	ts.w.Frame()
+	if d.bars.Text() != "4999" {
+		t.Errorf("after two arrows down the bars' field has %q, want 4999", d.bars.Text())
+	}
+
+	// The margins: up from 49 twice stops at 50, down from 1 twice stops at 0, and the chart follows.
+	ts.section(t, "Canvas")
+	card = d.dialog.Rect()
+	step := func(label string, k key.Name, n int) {
+		t.Helper()
+		r, ok := findIn(ts.w, card, label)
+		if !ok {
+			t.Fatalf("no row %q", label)
+		}
+		col, _ := findIn(ts.w, card, "Bottom")
+		ts.w.Click(float32(col.Max.X+20+30), float32(r.Min.Y+r.Max.Y)/2)
+		ts.w.Frame()
+		for range n {
+			ts.w.Press(k, 0)
+		}
+		ts.w.Frame()
+	}
+	step("Top", key.NameUpArrow, 2)
+	step("Bottom", key.NameDownArrow, 2)
+	if d.top.Text() != "50" || d.bottom.Text() != "0" {
+		t.Errorf("the margins' fields have %q and %q, want 50 and 0", d.top.Text(), d.bottom.Text())
+	}
+	if m := ts.chart.Margins; m.Top != 0.5 || m.Bottom != 0 {
+		t.Errorf("the chart's margins are %+v, want 50%% and 0", m)
+	}
+	pressButton(t, ts, "Ok")
+	got := ts.settingsJSON(t)
+	var look struct{ MarginTop, MarginBottom *int }
+	if err := json.Unmarshal(got["look"], &look); err != nil {
+		t.Fatal(err)
+	}
+	if string(got["bars"]) != "4999" || look.MarginTop == nil || *look.MarginTop != 50 || look.MarginBottom == nil || *look.MarginBottom != 0 {
+		t.Errorf("after Ok the settings are bars %s and look %s", got["bars"], got["look"])
+	}
 }

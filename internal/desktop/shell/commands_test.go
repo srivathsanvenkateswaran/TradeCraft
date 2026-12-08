@@ -124,3 +124,50 @@ func TestEditCommandsReachTheFocusedField(t *testing.T) {
 		t.Errorf("Redo left %q", f.Text())
 	}
 }
+
+// The menu bar's edit commands reach the indicator settings' fields too, and Settings… waits while that
+// dialog is open: it opens nothing over it and leaves it as it is.
+func TestMenuCommandsInTheIndicatorSettings(t *testing.T) {
+	ts := openStudies(t, emaAndRSI, nil)
+	settingsOf(t, ts, "e1")
+	var f *kit.TextField
+	for _, in := range ts.settings.inputs {
+		if in.in.Label == "Length" {
+			f = &in.text
+		}
+	}
+	if f == nil {
+		t.Fatal("the EMA's settings have no Length field")
+	}
+	ts.w.Click(fieldOf(t, ts, "Length"))
+	ts.w.Frame()
+	ts.Do(CmdSelectAll)
+	ts.w.Frame()
+	ts.w.Type("34")
+	ts.w.Frame()
+	if f.Text() != "34" {
+		t.Errorf("Select All and 34 left %q", f.Text())
+	}
+	ts.Do(CmdUndo)
+	ts.w.Frame()
+	if f.Text() != "21" {
+		t.Errorf("Undo left %q", f.Text())
+	}
+
+	ts.Do(CmdSettings)
+	ts.w.Frame()
+	ts.w.Frame()
+	if ts.chartSettings.dialog.IsOpen(&ts.host) {
+		t.Error("Settings… opened the chart's settings over the indicator's")
+	}
+	if !ts.settings.dialog.IsOpen(&ts.host) || ts.settings.uid != "e1" {
+		t.Error("Settings… closed the indicator's settings")
+	}
+	// Once that dialog is closed, Settings… opens the chart's.
+	pressButton(t, ts, "Cancel")
+	ts.Do(CmdSettings)
+	ts.w.Frame()
+	if !ts.chartSettings.dialog.IsOpen(&ts.host) {
+		t.Error("Settings… didn't open the chart's settings after the indicator's closed")
+	}
+}
