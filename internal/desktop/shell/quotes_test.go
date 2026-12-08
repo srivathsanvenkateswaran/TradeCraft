@@ -749,3 +749,29 @@ func TestASymbolInNoListLosesItsQuote(t *testing.T) {
 		t.Error("BTCUSDT lost its quote")
 	}
 }
+
+// A window that shows again has its quotes asked for at once, by the frame it gets, not at the next tick.
+func TestQuotesAreAskedAtOnceWhenTheWindowShows(t *testing.T) {
+	var hidden atomic.Bool
+	ft := newFakeTicker()
+	ts := openTestShellWith(t, twoLists, &memPrefs{}, image.Pt(1280, 800), 1, func(f *fakeData, cfg *Config) {
+		f.quoted = make(chan []string, 64)
+		cfg.quoteTicker = ft.make
+		cfg.Visible = func() bool { return !hidden.Load() }
+	})
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	ts.asked(t)
+	hidden.Store(true)
+	if !ft.tick(5 * time.Second) {
+		t.Fatal("a tick wasn't taken")
+	}
+	ft.tick(5 * time.Second) // taken once the skipping tick's turn is over
+	ts.noRequest(t, "while the window is hidden")
+	ts.w.Frame()
+	ts.noRequest(t, "a frame while it is hidden")
+	hidden.Store(false)
+	ts.w.Frame()
+	ts.asked(t)
+	ts.w.Frame()
+	ts.noRequest(t, "a second frame after it showed")
+}

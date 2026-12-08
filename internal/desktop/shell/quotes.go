@@ -5,6 +5,7 @@ import (
 	"math"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"gioui.org/layout"
@@ -54,6 +55,9 @@ type quoteFeed struct {
 	wake    func()
 	ticker  newTicker
 	visible func() bool // Config.Visible; nil is always
+	// skipped is whether the goroutine skipped a request because the window couldn't be seen, which show
+	// makes up for as soon as it can be.
+	skipped atomic.Bool
 
 	// Of the UI thread: whether a goroutine runs, what it was asked for last, and how it is ended.
 	running bool
@@ -91,6 +95,13 @@ type quoteAsk struct{ syms, keep []string }
 // quotes the rows have now, which the goroutine compares what it gets with; neither changes the map.
 func (f *quoteFeed) show(syms, keep []string, shown map[string]*wlQuote) {
 	if f.running {
+		// A request was skipped while the window was hidden and it can be seen now (a window that shows
+		// again gets a frame): ask again at once, not at the next tick.
+		if f.skipped.Load() && (f.visible == nil || f.visible()) && f.skipped.CompareAndSwap(true, false) {
+			f.ask = quoteAsk{slices.Clone(syms), slices.Clone(keep)}
+			f.send()
+			return
+		}
 		if slices.Equal(syms, f.ask.syms) && slices.Equal(keep, f.ask.keep) {
 			return
 		}
@@ -99,11 +110,7 @@ func (f *quoteFeed) show(syms, keep []string, shown map[string]*wlQuote) {
 		if same {
 			return
 		}
-		select { // the goroutine takes only the newest
-		case <-f.want:
-		default:
-		}
-		f.want <- f.ask
+		f.send()
 		return
 	}
 	f.running, f.ask = true, quoteAsk{slices.Clone(syms), slices.Clone(keep)}
@@ -115,6 +122,15 @@ func (f *quoteFeed) show(syms, keep []string, shown map[string]*wlQuote) {
 	run := f.run
 	f.mu.Unlock()
 	go f.fetchLoop(ctx, f.data, run, f.ask, f.want, shown)
+}
+
+// send hands the goroutine f.ask; it takes only the newest.
+func (f *quoteFeed) send() {
+	select {
+	case <-f.want:
+	default:
+	}
+	f.want <- f.ask
 }
 
 // sameSet is whether a and b have the same symbols, whatever their order. Neither has one twice.
@@ -164,20 +180,24 @@ func (f *quoteFeed) fetchLoop(ctx context.Context, data Data, run uint, ask quot
 	defer stop()
 	measure := f.measurer()
 	for {
-		if f.visible != nil && !f.visible() {
-			// Minimised or covered: no request. The next tick after it shows again asks.
-		} else if next, ok := fetchQuotes(ctx, data, ask, want, last, measure); ok {
-			last = next
-			f.mu.Lock()
-			current := f.run == run
-			if current {
-				f.batch = next
+		// The flag is set before the window is looked at, so that show, which clears it, can't miss a window
+		// that shows between the look and the flag.
+		f.skipped.Store(true)
+		if f.visible == nil || f.visible() {
+			f.skipped.Store(false)
+			if next, ok := fetchQuotes(ctx, data, ask, want, last, measure); ok {
+				last = next
+				f.mu.Lock()
+				current := f.run == run
+				if current {
+					f.batch = next
+				}
+				f.mu.Unlock()
+				if current {
+					f.wake()
+				}
 			}
-			f.mu.Unlock()
-			if current {
-				f.wake()
-			}
-		}
+		} // else minimised or covered: no request; show asks again once it can be seen, or the next tick does
 		select {
 		case <-ctx.Done():
 			return
