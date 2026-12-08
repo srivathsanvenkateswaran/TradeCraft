@@ -77,6 +77,7 @@ type Study struct {
 // bar leaves the studies as they are: they draw the values they have.
 func (c *Chart) SetStudies(st []Study) {
 	c.dataVer++
+	c.marksChanged()
 	c.studies, c.fromLines = st, false
 	for i := range st {
 		if g := st[i].Generation; g != 0 && g != c.gen {
@@ -112,6 +113,7 @@ func (c *Chart) linesToStudies() {
 	if c.data != nil {
 		lines = c.data.Lines
 	}
+	c.marksChanged()
 	c.studies, c.fromLines = nil, len(lines) > 0
 	if len(lines) == 0 {
 		return
@@ -150,6 +152,7 @@ func (c *Chart) newBars() {
 // studiesPending marks the studies as waiting for new values. Lines' studies are left as they are: they
 // aren't drawn without a value for each display bar.
 func (c *Chart) studiesPending() {
+	c.marksChanged()
 	if c.fromLines {
 		return
 	}

@@ -202,6 +202,7 @@ func (c *Chart) Type() Type { return c.disp.typ }
 // reset builds the display of the data as type t and resets the view.
 func (c *Chart) reset(t Type) {
 	c.dataVer++
+	c.marksChanged()
 	c.ResetView()
 	var raw []series.Candle
 	var shift int64
@@ -391,6 +392,9 @@ func (c *Chart) rebuild() {
 	// moves bars under them.
 	if same < len(old)-1 {
 		c.barsReplaced()
+	}
+	if same < len(old) {
+		c.marksChanged() // new bars after the old ones are all placeMarks needs to know of
 	}
 	if same < 2 {
 		same = 0 // the first bar's weight comes from the bar interval

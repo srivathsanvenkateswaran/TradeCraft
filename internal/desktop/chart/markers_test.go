@@ -345,7 +345,7 @@ func TestBarColours(t *testing.T) {
 	last[n-1] = orange
 	c := markerChart(Candles, n, Study{ID: "x", BarColors: last})
 	f := frameAt(t, c, 6, 0, 1)
-	if got := c.barColor(f, n-1); got != orange {
+	if got := c.lastValueColor(f, n-1); got != orange {
 		t.Errorf("the price line is %v, want %v", got, orange)
 	}
 
@@ -452,4 +452,138 @@ func shoelace(pts []f32.Point) float32 {
 		a += p.X*q.Y - q.X*p.Y
 	}
 	return a
+}
+
+// A tick that only changes the forming bar's prices can't move a marker or a bar colour, so it doesn't place
+// them again; nor does a new bar, which only moves the markers after the old last bar onto it. New studies do.
+func TestALiveTickDoesntPlaceTheMarkersAgain(t *testing.T) {
+	const n = 40
+	for _, typ := range []Type{Candles, HeikinAshi} {
+		bars := testBars(n)
+		cols := make([]color.NRGBA, n)
+		cols[n-1] = theme.Hex("#ff9800")
+		st := markerStudy(
+			Marker{Time: bars[n-1].Time, Position: "aboveBar", Shape: "circle"},
+			Marker{Time: bars[n-1].Time + 3600, Position: "belowBar", Shape: "circle"},
+		)
+		st.BarColors = cols
+		c := markerChart(typ, n, st)
+		var r input.Router
+		var ops op.Ops
+		builds := c.markState.builds
+		last := bars[n-1]
+		last.Close += 0.25
+		c.UpdateLastBar(last, nil)
+		layoutFrame(c, &r, &ops)
+		if c.markState.builds != builds {
+			t.Errorf("%s: a tick placed the markers again", typ.Name())
+		}
+		if typ == Candles && c.barCol(n-1) != cols[n-1] {
+			t.Errorf("%s: after a tick the last bar is %v", typ.Name(), c.barCol(n-1))
+		}
+		next := last
+		next.Time += 3600
+		c.AppendBar(next, nil)
+		layoutFrame(c, &r, &ops)
+		if typ == Candles && c.markState.builds != builds {
+			t.Errorf("%s: a new bar placed every marker again", typ.Name())
+		}
+		if got := []int{c.markState.marks[0].bar, c.markState.marks[1].bar}; got[0] != n-1 || got[1] != n {
+			t.Errorf("%s: after a new bar the markers are on bars %v, want %d and %d", typ.Name(), got, n-1, n)
+		}
+		c.SetStudies([]Study{st})
+		layoutFrame(c, &r, &ops)
+		if c.markState.builds == builds {
+			t.Errorf("%s: new studies didn't place the markers", typ.Name())
+		}
+	}
+}
+
+// Markers are stacked in the order of their times, as the browser sorts them, so a marker between two bars
+// comes before one at the time of the bar it goes on, whichever study it is from.
+func TestMarkersStackInTheOrderOfTheirTimes(t *testing.T) {
+	const n = 40
+	bars := testBars(n)
+	red, blue := theme.Hex("#ef5350"), theme.Hex("#2962ff")
+	c := markerChart(Candles, n,
+		markerStudy(Marker{Time: bars[10].Time, Position: "aboveBar", Shape: "circle", Color: red}),
+		markerStudy(Marker{Time: bars[9].Time + 60, Position: "aboveBar", Shape: "circle", Color: blue}),
+	)
+	f := frameAt(t, c, 6, 30, 1)
+	c.layoutMarkers(f, fontSize)
+	sh := c.markState.shapes
+	if len(sh) != 2 || sh[0].col != blue || sh[1].col != red || !(sh[1].y < sh[0].y) {
+		t.Fatalf("stacked %+v, want the blue one nearest the bar and the red one above it", sh)
+	}
+}
+
+// While the price scale is manual the room for the markers stays as autoscale left it, as Lightweight Charts
+// works it out only when it fits the scale: zooming or new markers don't squeeze the range.
+func TestMarkerRoomStaysWhileTheScaleIsManual(t *testing.T) {
+	const n = 400
+	bars := testBars(n)
+	c := markerChart(Candles, n, markerStudy(Marker{Time: bars[n-5].Time, Position: "aboveBar", Shape: "circle"}))
+	f := frameAt(t, c, 6, 0, 1)
+	if f.ps.Above != 21 || f.ps.Below != 0 {
+		t.Fatalf("autoscale keeps %v and %v", f.ps.Above, f.ps.Below)
+	}
+	c.SetAutoScale(false)
+	if f := frameAt(t, c, 20, 0, 1); f.ps.Above != 21 || f.ps.Below != 0 {
+		t.Errorf("manual at spacing 20: %v and %v, want 21 and 0 as before", f.ps.Above, f.ps.Below)
+	}
+	c.SetStudies([]Study{markerStudy(Marker{Time: bars[n-5].Time, Position: "belowBar", Shape: "circle"})})
+	if f := frameAt(t, c, 20, 0, 1); f.ps.Above != 21 || f.ps.Below != 0 {
+		t.Errorf("manual with other markers: %v and %v, want 21 and 0 as before", f.ps.Above, f.ps.Below)
+	}
+	c.SetAutoScale(true)
+	if f := frameAt(t, c, 20, 0, 1); f.ps.Above != 0 || f.ps.Below != 33 {
+		t.Errorf("autoscale again: %v and %v, want 0 and 33", f.ps.Above, f.ps.Below)
+	}
+}
+
+// The legend's values and the crosshair's dot keep the type's colours on a bar a study colours, as the
+// browser's legend colours its values by the change; the price line and its tag take the bar's colour.
+func TestBarColoursLeaveTheLegendAlone(t *testing.T) {
+	const n = 40
+	orange := theme.Hex("#ff9800")
+	cols := make([]color.NRGBA, n)
+	cols[n-1] = orange
+	c := markerChart(Candles, n, Study{ID: "x", BarColors: cols})
+	f := frameAt(t, c, 6, 0, 1)
+	want := c.Theme.Up
+	if !c.disp.up(n - 1) {
+		want = c.Theme.Down
+	}
+	if got := c.barColor(f, n-1); got != want {
+		t.Errorf("the legend's colour for the bar is %v, want %v", got, want)
+	}
+	if got := c.lastValueColor(f, n-1); got != orange {
+		t.Errorf("the price line is %v, want %v", got, orange)
+	}
+}
+
+// What a shape covers across, which fillStrips cuts the strips by, is all of the drawn shape: the square is
+// off centre, half a marker pixel more to the right.
+func TestMarkerExtentCoversTheShape(t *testing.T) {
+	for _, r := range []float32{1, 2} {
+		for _, sz := range markerSizes {
+			for _, shape := range []string{"arrowUp", "arrowDown", "circle", "square"} {
+				it := markItem{x: 128.5, y: 50, size: sz.size, shape: shape}
+				x0, x1 := markerExtent(&it, r)
+				lo, hi := it.x, it.x
+				if shape == "circle" {
+					rad := float32(sz.circle-1) / 2 * r
+					lo, hi = it.x-rad, it.x+rad
+				} else {
+					var buf [7]f32.Point
+					for _, p := range markerPolygon(&it, r, &buf) {
+						lo, hi = min(lo, p.X), max(hi, p.X)
+					}
+				}
+				if x0 != lo || x1 != hi {
+					t.Errorf("%s at %v, spacing %v: across %v to %v, drawn %v to %v", shape, r, sz.spacing, x0, x1, lo, hi)
+				}
+			}
+		}
+	}
 }

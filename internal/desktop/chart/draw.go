@@ -92,11 +92,9 @@ func (c *Chart) Layout(gtx layout.Context) layout.Dimensions {
 // For Baseline it goes by the bar's price against the base's. With the scale inverted that isn't the
 // colour the line has there, which goes by the side of the base on screen. TradingView has both.
 //
-// A colour a study gives the bar is its colour, as the library's last value takes the bar's own colour.
+// A colour a study gives the bar (Study.BarColors) doesn't change it: the browser's legend colours its values
+// by the change, whatever colour the bar is drawn in. lastValueColor takes it.
 func (c *Chart) barColor(f *frame, i int) color.NRGBA {
-	if col := c.barCol(i); col != (color.NRGBA{}) {
-		return col
-	}
 	var up bool
 	switch c.disp.typ {
 	case Line, LineMarkers, StepLine, Area:
@@ -110,6 +108,15 @@ func (c *Chart) barColor(f *frame, i int) color.NRGBA {
 		return c.Theme.Up
 	}
 	return c.Theme.Down
+}
+
+// lastValueColor is the colour of the price line and its tag at display bar i: the colour a study gives
+// the bar, as the library's last value has the bar's own colour, or else barColor.
+func (c *Chart) lastValueColor(f *frame, i int) color.NRGBA {
+	if col := c.barCol(i); col != (color.NRGBA{}) {
+		return col
+	}
+	return c.barColor(f, i)
 }
 
 // volume lays out the volume histogram on its own scale in the bottom 18% of the pane.
@@ -132,7 +139,7 @@ func (c *Chart) drawVolume(ops *op.Ops, f *frame) {
 	b, th := &c.batch, &c.Theme
 	var line color.NRGBA
 	if len(b.dash) > 0 {
-		line = c.barColor(f, f.lineIdx)
+		line = c.lastValueColor(f, f.lineIdx)
 	}
 	for _, v := range []struct {
 		cols []rect

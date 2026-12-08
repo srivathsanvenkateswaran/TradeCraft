@@ -6,6 +6,7 @@
 package chart
 
 import (
+	"cmp"
 	"image"
 	"image/color"
 	"math"
@@ -16,6 +17,8 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
+
+	"tradecraft/internal/series"
 )
 
 // Marker is a shape on a bar of the price pane, with an optional text, as an indicator draws crosses,
@@ -100,15 +103,23 @@ type placedMark struct {
 	m   *Marker
 }
 
-// markState is the markers and bar colours of the drawn studies for the display bars of dataVer.
+// markState is the markers and bar colours of the drawn studies, placed on the display bars.
 type markState struct {
-	ver                  uint64 // dataVer + 1 when they were placed, 0 before
-	marks                []placedMark
-	above, below, inBar  bool          // which positions there are, for the price scale's margins
-	barCols              []color.NRGBA // a colour per display bar, or nil
-	anyBarCol            bool
-	shapes, texts, group []markItem // see drawMarkers
+	// dirty says that the studies or the display bars' times changed since the markers were placed (see
+	// marksChanged), and n is how many display bars there were then. A live tick that only changes prices
+	// leaves both, and a new bar after the last only grows the bars.
+	dirty               bool
+	n                   int
+	marks               []placedMark // by the markers' times, which puts them in the order of their bars
+	above, below, inBar bool         // which positions there are, for the price scale's margins
+	// barCols is a colour per display bar, or nil: one study's BarColors, or merged into own when several
+	// studies have them.
+	barCols              []color.NRGBA
+	own                  []color.NRGBA
+	top, bottom          float64    // the price scale's room for the markers when autoscale last fitted it
+	shapes, texts, group []markItem // see drawSeriesMarkers
 	groups               []markGroup
+	builds               int // how many times all the markers were placed, for tests
 }
 
 // markItem is a marker laid out in a frame: device pixels for the shape, dp for its text.
@@ -131,20 +142,36 @@ type markGroup struct {
 // its pane.
 func drawsMarks(s *Study) bool { return !s.Hidden && s.Err == "" && !s.Pending }
 
-// placeMarks puts the drawn studies' markers on display bars and merges their bar colours, once for each
-// dataVer.
+// marksChanged says that the markers have to be placed again: the studies or what they draw changed, or the
+// display bars' times did.
+func (c *Chart) marksChanged() { c.markState.dirty = true }
+
+// placeMarks puts the drawn studies' markers on display bars and takes their bar colours, after
+// marksChanged. When the only change is new bars after the last, only the markers on the old last bar,
+// which are those that can be after it, are placed again.
 func (c *Chart) placeMarks() {
 	ms := &c.markState
-	if ms.ver == c.dataVer+1 {
-		return
-	}
-	ms.ver = c.dataVer + 1
-	ms.marks = ms.marks[:0]
-	ms.above, ms.below, ms.inBar = false, false, false
-	ms.anyBarCol = false
 	bars := c.disp.bars
 	n := len(bars)
+	if !ms.dirty && ms.n > 0 && n > ms.n {
+		k := len(ms.marks)
+		for k > 0 && ms.marks[k-1].bar == ms.n-1 {
+			k--
+		}
+		ms.snap(bars, ms.n-1, ms.marks[k:])
+		ms.n = n
+		return
+	}
+	if !ms.dirty && n == ms.n {
+		return
+	}
+	ms.dirty, ms.n = false, n
+	ms.builds++
+	ms.marks = ms.marks[:0]
+	ms.above, ms.below, ms.inBar = false, false, false
+	ms.barCols = nil
 	recolor := c.disp.typ == Candles || c.disp.typ == HollowCandles || c.disp.typ == Bars
+	coloured := 0
 	for i := range c.studies {
 		s := &c.studies[i]
 		if !drawsMarks(s) || n == 0 {
@@ -152,9 +179,7 @@ func (c *Chart) placeMarks() {
 		}
 		for k := range s.Markers {
 			m := &s.Markers[k]
-			// timeToIndex with findNearest, then the series' bar at that index or the nearest one left of it.
-			bar := min(sort.Search(n, func(j int) bool { return bars[j].Time >= m.Time }), n-1)
-			ms.marks = append(ms.marks, placedMark{bar, m})
+			ms.marks = append(ms.marks, placedMark{m: m})
 			switch m.Position {
 			case "aboveBar":
 				ms.above = true
@@ -165,38 +190,74 @@ func (c *Chart) placeMarks() {
 			}
 		}
 		if recolor && len(s.BarColors) > 0 {
-			if !ms.anyBarCol {
-				ms.barCols = slices.Grow(ms.barCols[:0], n)[:n]
-				clear(ms.barCols)
-				ms.anyBarCol = true
-			}
-			for j, col := range s.BarColors[:min(len(s.BarColors), n)] {
-				if col != (color.NRGBA{}) {
-					ms.barCols[j] = col
-				}
+			switch coloured++; coloured {
+			case 1:
+				ms.barCols = s.BarColors
+			case 2: // a later study's colour wins where it has one
+				ms.own = append(ms.own[:0], ms.barCols...)
+				ms.barCols = ms.own
+				fallthrough
+			default:
+				ms.merge(s.BarColors)
 			}
 		}
 	}
-	// The browser sorts all markers by time; the sort is stable, so a bar's markers keep the studies' order.
-	slices.SortStableFunc(ms.marks, func(a, b placedMark) int { return a.bar - b.bar })
+	// The browser sorts all markers by time. The sort is stable, so markers with one time keep the studies'
+	// order. A study's own markers usually come sorted, and then there is nothing to sort.
+	byTime := func(a, b placedMark) int { return cmp.Compare(a.m.Time, b.m.Time) }
+	if !slices.IsSortedFunc(ms.marks, byTime) {
+		slices.SortStableFunc(ms.marks, byTime)
+	}
+	ms.snap(bars, 0, ms.marks)
+}
+
+// merge puts the colours of cols that aren't zero into own's barCols, growing it as needed.
+func (ms *markState) merge(cols []color.NRGBA) {
+	if len(cols) > len(ms.own) {
+		ms.own = append(ms.own, make([]color.NRGBA, len(cols)-len(ms.own))...)
+	}
+	for j, col := range cols {
+		if col != (color.NRGBA{}) {
+			ms.own[j] = col
+		}
+	}
+	ms.barCols = ms.own
+}
+
+// snap puts marks, which are sorted by time, on the bars from bar from on: the first bar whose time isn't
+// before the marker's, or the last bar (timeToIndex with findNearest, then the series' bar at that index or
+// the nearest one left of it). It walks the bars and the markers together.
+func (ms *markState) snap(bars []series.Candle, from int, marks []placedMark) {
+	j := from
+	for k := range marks {
+		t := marks[k].m.Time
+		for j < len(bars)-1 && bars[j].Time < t {
+			j++
+		}
+		marks[k].bar = j
+	}
 }
 
 // barCol is the colour a study gives display bar i, or the zero colour.
 func (c *Chart) barCol(i int) color.NRGBA {
-	if ms := &c.markState; ms.anyBarCol && i >= 0 && i < len(ms.barCols) {
+	if ms := &c.markState; i >= 0 && i < len(ms.barCols) {
 		return ms.barCols[i]
 	}
 	return color.NRGBA{}
 }
 
 // markerScaleMargins sets the price scale's room for the markers (see markerMargins). Lightweight Charts asks
-// for it whenever the series has markers, whether they are in view or not.
-func (c *Chart) markerScaleMargins(f *frame) {
+// for it whenever the series has markers, whether they are in view or not, and works it out only when it
+// fits the price scale to the bars: while the scale is manual, the room stays as it was.
+func (c *Chart) markerScaleMargins(f *frame, manual bool) {
 	ms := &c.markState
-	if len(ms.marks) == 0 {
-		return
+	if !manual {
+		ms.top, ms.bottom = 0, 0
+		if len(ms.marks) > 0 {
+			ms.top, ms.bottom = markerMargins(f.view.Spacing, ms.above, ms.below, ms.inBar)
+		}
 	}
-	f.ps.Above, f.ps.Below = markerMargins(f.view.Spacing, ms.above, ms.below, ms.inBar)
+	f.ps.Above, f.ps.Below = ms.top, ms.bottom
 }
 
 // markerPrice is the price a marker in position sits at on bar i: the high or the low, the other way
@@ -320,8 +381,7 @@ func (c *Chart) drawSeriesMarkers(gtx layout.Context, f *frame) {
 	for _, g := range groups {
 		items := g.items
 		fillStrips(ops, f, len(items), reach, func(i int) (x0, x1 float32) {
-			h := float32(shapeSize(items[i].shape, items[i].size)) * r / 2
-			return items[i].x - h, items[i].x + h
+			return markerExtent(&items[i], r)
 		}, func(p *clip.Path, i int, _, _ float32) {
 			addMarkerShape(p, &items[i], r)
 		}, solid(f.plot.Dy(), c.Theme.onBg(g.col)))
@@ -381,4 +441,16 @@ func markerPolygon(it *markItem, r float32, buf *[7]f32.Point) []f32.Point {
 		return buf[:4]
 	}
 	return nil
+}
+
+// markerExtent is how far a marker's shape reaches left and right, in device px: what addMarkerShape draws.
+// The square, which the library draws from (s-1)/2 left of the centre and s wide, reaches half a marker
+// pixel further right than left.
+func markerExtent(it *markItem, r float32) (x0, x1 float32) {
+	s := float32(shapeSize(it.shape, it.size))
+	if it.shape == "square" {
+		return it.x - (s-1)*r/2, it.x + (s+1)*r/2
+	}
+	h := (s - 1) * r / 2
+	return it.x - h, it.x + h
 }

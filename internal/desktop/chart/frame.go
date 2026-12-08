@@ -196,13 +196,15 @@ func (c *Chart) computeScales(gtx layout.Context, f *frame) Status {
 		last = d.bars[f.lineIdx].Close
 	}
 	f.minMove = scale.MinMove(scale.Precision(last))
+	manual := false
 	if conv := c.conv(f); c.manual != nil && conv.Mode == c.mode {
 		conv.Log = c.manualLog
 		f.ps = scale.ManualPriceScale(f.plotH, *c.manual, conv, c.inverted)
+		manual = true
 	} else {
 		f.ps = scale.NewPriceScaleIn(f.plotH, pmin, pmax, f.minMove, conv, c.inverted)
 	}
-	c.markerScaleMargins(f)
+	c.markerScaleMargins(f, manual)
 	f.vs, f.volIdx = scale.PriceScale{}, -1
 	if f.volume {
 		f.vs = scale.NewVolumeScale(f.plotH, vmax)

@@ -26,11 +26,14 @@ type goldenCase struct {
 	// Legend is for the legend with indicators: the chart has the studies of legendStudies and a note, and
 	// the pointer is on the first row's Settings button instead of on the plot.
 	Legend bool
+	// Markers is for indicators' markers and bar colours: the chart has the studies of markerGoldenStudies.
+	Markers bool
 }
 
 // committedCases is the golden images in testdata/golden: every chart type in both themes at 1× and
-// 2×, candles in each of the price axis' other modes and upside down, and candles with indicators for
-// the legend's rows in both themes at 1× and 2×.
+// 2×, candles in each of the price axis' other modes and upside down, candles with indicators for
+// the legend's rows in both themes at 1× and 2×, and candles and hollow candles with indicators' markers and
+// bar colours in both themes at 1× and 2×.
 func committedCases() []goldenCase {
 	cases := goldenCases(Types[:]...)
 	for _, v := range []struct {
@@ -45,6 +48,10 @@ func committedCases() []goldenCase {
 	}
 	for _, gc := range goldenCases(Candles) {
 		gc.Name, gc.Legend = strings.Replace(gc.Name, Candles.ID(), "legend", 1), true
+		cases = append(cases, gc)
+	}
+	for _, gc := range goldenCases(Candles, HollowCandles) {
+		gc.Name, gc.Markers = "markers-"+gc.Name, true
 		cases = append(cases, gc)
 	}
 	return cases

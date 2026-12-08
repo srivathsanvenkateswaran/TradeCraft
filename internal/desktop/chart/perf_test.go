@@ -370,3 +370,35 @@ func BenchmarkLayoutPanning(b *testing.B) {
 	}
 	run("candles-paths", Candles, true, noStudies)
 }
+
+// BenchmarkPlaceMarks is placing markerStudies' 20,000 markers and its bar colours on the fixture's 50,000
+// bars: all of them, as after new studies, and after a live tick that only changes the last bar's prices,
+// which places nothing.
+func BenchmarkPlaceMarks(b *testing.B) {
+	c := New(shaper, Dark)
+	bars := fixtureBars(b, 50000)
+	c.SetSeries(&Data{Symbol: fixture.Symbol, Tf: fixture.Tf, Provider: fixture.Provider, Bars: bars})
+	c.SetStudies([]Study{markerStudies(c.disp.bars)})
+	c.placeMarks()
+	if n := len(c.markState.marks); n < 19000 {
+		b.Fatalf("%d markers", n)
+	}
+	b.Run("all", func(b *testing.B) {
+		for b.Loop() {
+			c.marksChanged()
+			c.placeMarks()
+		}
+	})
+	b.Run("tick", func(b *testing.B) {
+		last := c.data.Bars[len(c.data.Bars)-1]
+		builds := c.markState.builds
+		for b.Loop() {
+			last.Close += 0.01
+			c.UpdateLastBar(last, nil)
+			c.placeMarks()
+		}
+		if c.markState.builds != builds {
+			b.Fatal("a tick placed the markers again")
+		}
+	})
+}

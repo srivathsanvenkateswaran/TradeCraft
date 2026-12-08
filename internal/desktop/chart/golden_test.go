@@ -57,7 +57,50 @@ func goldenChart(gc goldenCase) *Chart {
 		c.SetStudies(legendStudies(c.disp.bars))
 		c.Notes = []string{"Binance is not reachable: these bars are from a fallback source and may be a few minutes behind."}
 	}
+	if gc.Markers {
+		c.SetStudies(markerGoldenStudies(c.disp.bars))
+	}
 	return c
+}
+
+// markerGoldenStudies is the studies of the markers' golden images, on the last 150 bars, which are in view:
+// candle patterns with arrows and their names above and below the bars, pivots with circles and their prices,
+// squares in the bars, one bar with two markers on each side, and bars in two colours.
+func markerGoldenStudies(bars []series.Candle) []Study {
+	n := len(bars)
+	green, red, blue, orange, purple := theme.Hex("#26a69a"), theme.Hex("#ef5350"), theme.Hex("#2962ff"), theme.Hex("#ff9800"), theme.Hex("#9c27b0")
+	patterns := Study{ID: "patterns", Name: "Patterns"}
+	pivots := Study{ID: "pivots", Name: "Pivots HL", BarColors: make([]color.NRGBA, n)}
+	for k := 150; k >= 1; k-- {
+		i := n - k
+		b := bars[i]
+		switch k % 24 {
+		case 0:
+			patterns.Markers = append(patterns.Markers, Marker{Time: b.Time, Position: "belowBar", Shape: "arrowUp", Color: green, Text: "Engulfing"})
+		case 12:
+			patterns.Markers = append(patterns.Markers, Marker{Time: b.Time, Position: "aboveBar", Shape: "arrowDown", Color: red, Text: "Shooting star"})
+		case 6:
+			pivots.Markers = append(pivots.Markers, Marker{Time: b.Time, Position: "aboveBar", Shape: "circle", Color: red, Text: scale.FormatPrice(b.High)})
+		case 18:
+			pivots.Markers = append(pivots.Markers, Marker{Time: b.Time, Position: "belowBar", Shape: "circle", Color: green, Text: scale.FormatPrice(b.Low)})
+		case 3, 15:
+			patterns.Markers = append(patterns.Markers, Marker{Time: b.Time, Position: "inBar", Shape: "square", Color: blue, Text: "Doji"})
+		}
+		if k%9 == 0 {
+			pivots.BarColors[i] = orange
+		} else if k%9 == 4 {
+			pivots.BarColors[i] = purple
+		}
+	}
+	// Two markers on each side of one bar, with and without a text.
+	b := bars[n-30]
+	patterns.Markers = append(patterns.Markers,
+		Marker{Time: b.Time, Position: "aboveBar", Shape: "arrowDown", Color: red, Text: "Cross down"},
+		Marker{Time: b.Time, Position: "aboveBar", Shape: "square", Color: orange},
+		Marker{Time: b.Time, Position: "belowBar", Shape: "arrowUp", Color: green},
+		Marker{Time: b.Time, Position: "belowBar", Shape: "circle", Color: blue, Text: "Cross up"},
+	)
+	return []Study{patterns, pivots}
 }
 
 // legendStudies is the studies of the legend's golden images: an average on the price pane, a hidden one

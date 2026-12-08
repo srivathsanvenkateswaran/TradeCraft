@@ -43,7 +43,7 @@ func (c *Chart) lastPrice(gtx layout.Context, f *frame) {
 	}
 	price, volume = f.placeLabels(price, volume, below)
 	if f.tagIdx >= 0 {
-		c.priceTag(gtx, f, price, 0, f.ps.Conv.PriceLabel(c.disp.bars[f.tagIdx].Close), count, c.barColor(f, f.tagIdx))
+		c.priceTag(gtx, f, price, 0, f.ps.Conv.PriceLabel(c.disp.bars[f.tagIdx].Close), count, c.lastValueColor(f, f.tagIdx))
 	}
 	if f.volIdx >= 0 {
 		c.priceTag(gtx, f, volume, 0, scale.FormatVolume(c.disp.bars[f.volIdx].Volume), "", volCol)
