@@ -397,6 +397,8 @@ func TestAxisWidthMatchesTheBrowser(t *testing.T) {
 		}
 		c, _ := typeChart(tc.typ, bars)
 		c.ShowVolume = false // the browser has no volume label
+		// The widths were read with the library's own margins, which decide the prices at the scale's ends.
+		c.Margins = Margins{Top: scale.MarginTop, Bottom: scale.MarginBottom}
 		c.SetMode(tc.mode)
 		c.SetInverted(tc.inverted)
 		gtx := testContext()

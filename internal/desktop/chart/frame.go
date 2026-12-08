@@ -201,6 +201,8 @@ func (c *Chart) computeScales(gtx layout.Context, f *frame) Status {
 	} else {
 		f.ps = scale.NewPriceScaleIn(f.plotH, pmin, pmax, f.minMove, conv, c.inverted)
 	}
+	m := c.margins()
+	f.ps.MarginTop, f.ps.MarginBot = m.Top, m.Bottom
 	f.vs, f.volIdx = scale.PriceScale{}, -1
 	if f.volume {
 		f.vs = scale.NewVolumeScale(f.plotH, vmax)

@@ -60,6 +60,11 @@ type Chart struct {
 	BatchPaths bool
 	// ShowVolume shows the volume histogram, for the types that have volume.
 	ShowVolume bool
+	// Margins is how much of the plot stays free above and under the prices. New sets DefaultMargins.
+	Margins Margins
+	// NoVertGrid and NoHorzGrid leave out the grid's vertical lines, at the time axis' labels, and its
+	// horizontal ones, at the prices'.
+	NoVertGrid, NoHorzGrid bool
 	// Shortcuts is whether the chart reads ⌥L, ⌥P, ⌥I and ⌥R itself. New sets it; the shell clears it and
 	// calls the methods below for the chart that is active.
 	Shortcuts bool
@@ -135,9 +140,36 @@ type Chart struct {
 	grid    gridImages
 }
 
+// Margins is the part of the plot's height that stays free above the highest price in view and under the
+// lowest, each from 0 to 1: Lightweight Charts' scaleMargins. A price scale that is dragged keeps them
+// around its range.
+type Margins struct{ Top, Bottom float64 }
+
+// DefaultMargins is tradingview.com's: Settings › Canvas › Margins starts at 10% and 8%
+// (tradingview-ui-measurements.md, 19). Lightweight Charts' own are 20% and 10%.
+var DefaultMargins = Margins{Top: 0.10, Bottom: 0.08}
+
+// MaxMargin is the most that Settings takes for either margin on tradingview.com.
+const MaxMargin = 0.5
+
+// margins is Margins within what leaves room for prices: each from 0 to MaxMargin.
+func (c *Chart) margins() Margins {
+	in := func(v float64) float64 {
+		if !(v > 0) { // also NaN
+			return 0
+		}
+		return min(v, MaxMargin)
+	}
+	m := Margins{Top: in(c.Margins.Top), Bottom: in(c.Margins.Bottom)}
+	if m.Top+m.Bottom > 0.9 { // both at their most would leave nothing
+		m.Top, m.Bottom = 0.45, 0.45
+	}
+	return m
+}
+
 // New makes a chart that draws text with shaper.
 func New(shaper *text.Shaper, th Theme) *Chart {
-	return &Chart{Theme: th, shaper: shaper, now: time.Now, ShowVolume: true, Shortcuts: true, auto: true, status: NoData}
+	return &Chart{Theme: th, shaper: shaper, now: time.Now, ShowVolume: true, Margins: DefaultMargins, Shortcuts: true, auto: true, status: NoData}
 }
 
 // SetSeries shows a new symbol or timeframe: it replaces the data and resets the view to the

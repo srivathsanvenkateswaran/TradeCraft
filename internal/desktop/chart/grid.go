@@ -116,14 +116,18 @@ func (c *Chart) drawGrid(ops *op.Ops, f *frame) {
 	lw := f.lineWidth()
 	w, h := f.plot.Dx(), f.plot.Dy()
 	b.grid = b.grid[:0]
-	for _, t := range f.ticks {
-		from, to := gridSpan(f.px(t.Y), lw)
-		b.grid = append(b.grid, rect{0, from, w, to})
+	if !c.NoHorzGrid {
+		for _, t := range f.ticks {
+			from, to := gridSpan(f.px(t.Y), lw)
+			b.grid = append(b.grid, rect{0, from, w, to})
+		}
 	}
 	horizontal := len(b.grid)
-	for _, l := range f.labels {
-		from, to := gridSpan(f.px(l.X), lw)
-		b.grid = append(b.grid, rect{from, 0, to, h})
+	if !c.NoVertGrid {
+		for _, l := range f.labels {
+			from, to := gridSpan(f.px(l.X), lw)
+			b.grid = append(b.grid, rect{from, 0, to, h})
+		}
 	}
 	if len(b.grid) == 0 || w <= 0 || h <= 0 {
 		return

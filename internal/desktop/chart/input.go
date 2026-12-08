@@ -238,10 +238,14 @@ func (c *Chart) canStretchPrice() bool { return c.mode != scale.Percent && c.mod
 const (
 	narrowestRange = 1e-9 // half the length, as a part of the value in the middle
 	highestPrice   = 1e15 // at the edges of the plot
-	// plotReach is how far the edges of the plot can be from the middle of the range, in halves of its
-	// length. The larger margin can be at either end.
-	plotReach = 1 + 2*scale.MarginTop/(1-scale.MarginTop-scale.MarginBottom)
 )
+
+// plotReach is how far the edges of the plot can be from the middle of the range, in halves of its
+// length. The larger margin can be at either end.
+func (c *Chart) plotReach() float64 {
+	m := c.margins()
+	return 1 + 2*max(m.Top, m.Bottom)/(1-m.Top-m.Bottom)
+}
 
 // priceLimit is highestPrice in the units of the manual range.
 func (c *Chart) priceLimit() float64 {
@@ -255,14 +259,14 @@ func (c *Chart) stretched(r scale.Range, coeff float64) scale.Range {
 		return r
 	}
 	narrowest := narrowestRange * max(mid, c.last.minMove)
-	widest := (c.priceLimit() - mid) / plotReach
+	widest := (c.priceLimit() - mid) / c.plotReach()
 	return r.ScaleAroundCenter(max(min(1, narrowest/half), min(coeff, max(1, widest/half))))
 }
 
 // scrolled is to, which is from moved up or down, or as far on the way there as the limits allow.
 func (c *Chart) scrolled(from, to scale.Range) scale.Range {
 	mid, half := (from.Min+from.Max)/2, (from.Max-from.Min)/2
-	room := max(0, c.priceLimit()-plotReach*half)
+	room := max(0, c.priceLimit()-c.plotReach()*half)
 	m := (to.Min + to.Max) / 2
 	if lim := max(min(mid, -room), min(m, max(mid, room))); lim != m {
 		return from.Shift(lim - mid)

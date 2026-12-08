@@ -35,6 +35,9 @@ type preKey struct {
 	auto     bool
 	manual   scale.Range // zero without one; conv.Log is its formula
 	volume   bool
+	margins  Margins
+	noVert   bool // NoVertGrid
+	noHorz   bool // NoHorzGrid
 	batch    bool // BatchPaths
 	// countdown is what the countdown under the last price is measured as (see countdownSize), or ""
 	// without one.
@@ -61,6 +64,9 @@ func (c *Chart) preKey(gtx layout.Context) preKey {
 		inverted: c.inverted,
 		auto:     c.auto,
 		volume:   c.ShowVolume,
+		margins:  c.margins(),
+		noVert:   c.NoVertGrid,
+		noHorz:   c.NoHorzGrid,
 		batch:    c.BatchPaths,
 	}
 	if c.manual != nil {
