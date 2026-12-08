@@ -295,10 +295,7 @@ func (m *measurement) tell(result map[string]any) {
 	if m.hidden {
 		result["hidden"] = true
 	}
-	b, err := json.Marshal(result)
-	if err != nil {
-		b, _ = json.Marshal(map[string]any{"bench": m.mode, "error": err.Error()})
-	}
+	b, _ := json.Marshal(result) // numbers and texts: no error
 	window.Set("tcBench", window.Get("JSON").Call("parse", string(b)))
 	if doc := window.Get("document"); doc.Type() == js.TypeObject {
 		doc.Set("title", string(b))
@@ -306,8 +303,8 @@ func (m *measurement) tell(result map[string]any) {
 }
 
 // clockStep is the smallest step of the clock that all of this is measured with, performance.now, or how
-// long Go takes to read it if that is longer. Browsers round it: to 0.1 ms or 1 ms, and to less in a page
-// that is cross-origin isolated, as webbench's are.
+// long Go takes to read it if that is longer. Browsers round it, to 0.1 ms or more, and to less in a page that
+// is cross-origin isolated, as webbench's are.
 func clockStep() time.Duration {
 	step := time.Hour
 	at := time.Now()
