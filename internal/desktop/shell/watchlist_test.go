@@ -6,6 +6,7 @@ import (
 	"image"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -1001,6 +1002,46 @@ func TestRowsOutOfViewCostNothing(t *testing.T) {
 	few, many := allocs(30), allocs(500)
 	if many > few {
 		t.Errorf("a frame with 500 symbols allocates %v times, one with 30 %v", many, few)
+	}
+}
+
+// A frame right after a garbage collection costs what any other frame costs. A collection empties every
+// sync.Pool, and the first use of one after it allocates twice to set the pool up again: a frame that
+// parses the chart's interval with series.ParseTf's regular expression, as each one did to look for live
+// bars that hadn't come, cost two allocations more after each collection. Under the race detector, which
+// collects more often, that made TestRowsOutOfViewCostNothing's mean of twenty frames come out one higher
+// by chance.
+func TestAFrameAfterACollectionCostsTheSame(t *testing.T) {
+	ts, ft := quoteShell(t, `{"watchlists":{"Main":["US:AAPL","US:MSFT"]}}`, fixedQuotes(nil))
+	ts.setQuotes(map[string]Quote{"US:AAPL": quote(100, 1), "US:MSFT": quote(200, -1)})
+	for range 3 {
+		ts.w.Frame()
+	}
+	ts.asked(t)
+	ft.tick(5 * time.Second)
+	ts.asked(t)
+	ft.tick(5 * time.Second)
+	// One frame's allocations, counted by hand: testing.AllocsPerRun runs a frame before it counts, which
+	// would be the one after the collection.
+	frame := func() uint64 {
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		ts.w.Frame()
+		runtime.ReadMemStats(&after)
+		return after.Mallocs - before.Mallocs
+	}
+	frame() // the counter's own first use
+	usual := frame()
+	for i := range 10 {
+		if got := frame(); got != usual {
+			t.Fatalf("frame %d allocates %d times, the one before %d: the test can't count", i, got, usual)
+		}
+	}
+	for i := range 10 {
+		runtime.GC()
+		if got := frame(); got != usual {
+			t.Fatalf("collection %d: the frame after it allocates %d times, any other %d", i, got, usual)
+		}
 	}
 }
 

@@ -158,7 +158,14 @@ func (s *Shell) liveBars(gtx layout.Context, updates []live.Update) {
 	if d == nil || len(d.Bars) == 0 {
 		return
 	}
-	tf, tfErr := series.ParseTf(d.Tf)
+	// The interval is parsed for updates only: series.ParseTf matches a regular expression, which a frame
+	// without live bars, as most are, has no use for (it costs allocations, more after each garbage
+	// collection).
+	var tf series.TF
+	var tfErr error
+	if len(updates) > 0 {
+		tf, tfErr = series.ParseTf(d.Tf)
+	}
 	last := d.Bars[len(d.Bars)-1].Time
 	var bars []series.Candle
 	for _, u := range updates {
