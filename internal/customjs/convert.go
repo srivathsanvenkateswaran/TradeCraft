@@ -3,6 +3,7 @@ package customjs
 import (
 	"encoding/json"
 	"math"
+	"reflect"
 	"sort"
 	"strconv"
 
@@ -111,6 +112,58 @@ func (rt *jsRuntime) toJS(v any) goja.Value {
 		return rt.toJS(map[string]any(x))
 	}
 	return vm.ToValue(v)
+}
+
+// detach is v, a value that Export made, with the typed arrays in it copied. Export gives a typed array as a
+// slice of the runtime's own memory, which the next call may write to; lists, objects and Maps it makes
+// anew, so they are changed in place. seen has the lists and objects that were gone through: one may
+// contain itself.
+func detach(v any, seen map[uintptr]bool) any {
+	switch x := v.(type) {
+	case nil, bool, string, int64, float64:
+		return v
+	case []any:
+		if len(x) > 0 && !visit(x, seen) {
+			return v
+		}
+		for i, e := range x {
+			x[i] = detach(e, seen)
+		}
+		return v
+	case map[string]any:
+		if !visit(x, seen) {
+			return v
+		}
+		for k, e := range x {
+			x[k] = detach(e, seen)
+		}
+		return v
+	case [][2]any: // a Map
+		if len(x) > 0 && !visit(x, seen) {
+			return v
+		}
+		for i, e := range x {
+			x[i] = [2]any{detach(e[0], seen), detach(e[1], seen)}
+		}
+		return v
+	}
+	rv := reflect.ValueOf(v)
+	if rv.Kind() != reflect.Slice {
+		return v
+	}
+	out := reflect.MakeSlice(rv.Type(), rv.Len(), rv.Len())
+	reflect.Copy(out, rv)
+	return out.Interface()
+}
+
+// visit reports whether the list or object v is new to seen, and puts it there.
+func visit(v any, seen map[uintptr]bool) bool {
+	p := reflect.ValueOf(v).Pointer()
+	if seen[p] {
+		return false
+	}
+	seen[p] = true
+	return true
 }
 
 // floatsJS is a JS array of numbers (NaN stays NaN).
