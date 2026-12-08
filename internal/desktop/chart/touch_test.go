@@ -354,6 +354,26 @@ func TestAFingerEndsTheMousesDrag(t *testing.T) {
 	s.axisOnly(t)
 }
 
+// A modal dialog that opens while the mouse drags ends that, too: the chart never hears of the release. Nor
+// is the press still a pick.
+func TestAModalDialogEndsTheMousesDrag(t *testing.T) {
+	s := newTouchScreen()
+	s.c.PickBar(true)
+	s.r.Queue(pointer.Event{Kind: pointer.Press, Buttons: pointer.ButtonPrimary, Position: win(600, 400)})
+	s.frame()
+	s.ops.Reset()
+	gtx := testContext()
+	gtx.Ops, gtx.Source = &s.ops, s.r.Source()
+	s.c.Layout(gtx.Disabled())
+	s.r.Queue(pointer.Event{Kind: pointer.Release, Position: win(600, 400)})
+	s.r.Frame(&s.ops)
+	if s.c.pick.pressed {
+		t.Error("the press can still be a pick")
+	}
+	s.c.PickBar(false)
+	s.axisOnly(t)
+}
+
 // axisOnly drags the time axis with the mouse and checks that this pans nothing.
 func (s *touchScreen) axisOnly(t *testing.T) {
 	t.Helper()

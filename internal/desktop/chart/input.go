@@ -105,9 +105,10 @@ func (c *Chart) addInput(gtx layout.Context) {
 // Dragging an axis stretches it and a double click there resets it.
 func (c *Chart) handleInput(gtx layout.Context) {
 	if !gtx.Enabled() {
-		// Under a modal dialog the chart gets no events, so it never hears that a finger was lifted. One that
-		// is down for ever would make two of the next one.
+		// Under a modal dialog the chart gets no events, so it never hears that the button or a finger was
+		// let go. A finger that is down for ever would make two of the next one.
 		c.fingers, c.pair, c.drag = c.fingers[:0], pair{}, axisDrag{}
+		c.dragging, c.pick.pressed = false, false
 	}
 	c.handleKeys(gtx)
 	c.handlePickKeys(gtx)
