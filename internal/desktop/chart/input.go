@@ -97,6 +97,7 @@ func (c *Chart) addInput(gtx layout.Context) {
 // Dragging an axis stretches it and a double click there resets it.
 func (c *Chart) handleInput(gtx layout.Context) {
 	c.handleKeys(gtx)
+	c.handlePickKeys(gtx)
 	c.handleLegend(gtx)
 	c.handleAxis(gtx, &c.priceAxis)
 	c.handleAxis(gtx, &c.timeAxis)
@@ -119,8 +120,14 @@ func (c *Chart) handleInput(gtx layout.Context) {
 		switch e.Kind {
 		case pointer.Press:
 			c.hover, c.hovering = e.Position, true
-			if pane := c.last.paneAt(e.Position.Y); startsDrag(e) && pane >= 0 && e.Position.X >= 0 && e.Position.X < float32(c.last.plot.Max.X) {
-				c.dragging, c.dragPane, c.dragPos = true, pane, e.Position
+			if c.pick.on {
+				// The press is the pick's: it starts no drag.
+				c.pick.pressed = startsDrag(e) && ready && c.inPlot(e.Position)
+				c.pick.at = e.Position
+				continue
+			}
+			if startsDrag(e) && c.inPlot(e.Position) {
+				c.dragging, c.dragPane, c.dragPos = true, c.last.paneAt(e.Position.Y), e.Position
 			}
 		case pointer.Drag:
 			if c.dragging && ready {
@@ -134,6 +141,11 @@ func (c *Chart) handleInput(gtx layout.Context) {
 		case pointer.Release:
 			c.dragging = false
 			c.hover = e.Position
+			if c.pick.on && c.pick.pressed && ready && c.isClick(c.pick.at, e.Position) {
+				i := max(0, min(c.view.IndexAt(float64(e.Position.X)/r), len(c.disp.bars)-1))
+				c.pick = barPick{picked: true, time: c.disp.bars[i].Time}
+			}
+			c.pick.pressed = false
 		case pointer.Leave:
 			// A drag goes on outside the chart.
 			c.hovering = false
@@ -141,11 +153,59 @@ func (c *Chart) handleInput(gtx layout.Context) {
 			// Cancel carries no position: the pointer was taken away, which is a leave. Gio also sends
 			// it when the window loses the focus, and then the release of a held key never comes.
 			c.dragging, c.hovering, c.heldKey = false, false, ""
+			c.pick.pressed = false
 		case pointer.Move, pointer.Enter:
 			c.hover, c.hovering = e.Position, true
 		case pointer.Scroll:
 			c.hover, c.hovering = e.Position, true
 			c.scroll(e, r)
+		}
+	}
+}
+
+// barPick is the state of PickBar.
+type barPick struct {
+	on      bool      // the next click on the plot is a pick
+	pressed bool      // a press on the plot that can become that click
+	at      f32.Point // where it was
+	picked  bool      // a bar was picked and PickedBar hasn't said so yet
+	time    int64
+}
+
+// PickBar makes the next click on the plot report its bar, the one the crosshair is on, instead of
+// doing anything else: the press starts no pan. A press that is dragged away picks nothing and the
+// chart goes on waiting. Esc ends it, and so does PickBar(false).
+func (c *Chart) PickBar(on bool) { c.pick = barPick{on: on} }
+
+// PickingBar is whether the chart waits for the click that PickBar asked for.
+func (c *Chart) PickingBar() bool { return c.pick.on }
+
+// PickedBar is the time of the display bar that was clicked since PickBar(true), once.
+func (c *Chart) PickedBar() (t int64, ok bool) {
+	if !c.pick.picked {
+		return 0, false
+	}
+	c.pick.picked = false
+	return c.pick.time, true
+}
+
+// inPlot is whether pos, in the chart's local device pixels, is on a pane's plot.
+func (c *Chart) inPlot(pos f32.Point) bool {
+	return c.last.paneAt(pos.Y) >= 0 && pos.X >= 0 && pos.X < float32(c.last.plot.Max.X)
+}
+
+// handlePickKeys ends PickBar's wait at Esc. It reads the key only while the chart waits.
+func (c *Chart) handlePickKeys(gtx layout.Context) {
+	if !c.pick.on {
+		return
+	}
+	for {
+		ev, ok := gtx.Event(key.Filter{Name: key.NameEscape})
+		if !ok {
+			return
+		}
+		if e, ok := ev.(key.Event); ok && e.State == key.Press {
+			c.pick = barPick{}
 		}
 	}
 }

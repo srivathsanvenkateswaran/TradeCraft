@@ -124,6 +124,7 @@ type Chart struct {
 	drag                axisDrag
 	lastPress           axisPress
 	heldKey             key.Name // the shortcut that is down (see handleKeys)
+	pick                barPick  // see PickBar
 
 	axisW       int     // price axis width in dp, kept across frames (see priceAxisWidth)
 	ratio       float64 // device pixels per dp, from the last layout

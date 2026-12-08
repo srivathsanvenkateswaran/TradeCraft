@@ -53,6 +53,9 @@ type Popup struct {
 	Flush   bool            // it keeps no margin to the window's edges, as the menus of TradingView's top bar
 	Content layout.Widget   // laid out with Max = the window less an 8 dp margin, or all of it if Flush; it draws its own card
 	OnClose func()          // called once when the host closes it (Esc, a press outside, Close)
+	// KeepTop is for a Centered popup whose height changes while it is open: its top stays where it was
+	// in its first frame, unless it has to move up into the window.
+	KeepTop bool
 
 	rect      image.Rectangle // where it is in the window
 	hangs     image.Rectangle // where what it hangs from is in the window
@@ -62,6 +65,8 @@ type Popup struct {
 	fresh     bool            // it wasn't open before, and takes the focus in its next frame
 	back      event.Tag       // what had the focus when it opened, if that is what it hangs from
 	scrim     bool            // the tag of the handler that keeps the pointer from what is under a modal popup
+	top       int             // with KeepTop: where its top was, once hasTop is set
+	hasTop    bool
 }
 
 // Rect is where the popup was drawn last, in pixels of the window.
@@ -335,7 +340,7 @@ func (h *Host) Layout(gtx layout.Context, th *Theme) {
 			}
 		}
 		if p.fresh {
-			p.fresh = false
+			p.fresh, p.hasTop = false, false
 			if p.From != nil {
 				if tag, _ := p.From.anchor(); gtx.Focused(tag) {
 					p.back = tag
@@ -371,6 +376,12 @@ func (h *Host) Layout(gtx layout.Context, th *Theme) {
 			}
 		}
 		at := place(p.Place, p.hangs, size, window, margin, gtx.Dp(p.Gap))
+		if p.KeepTop && p.Place == Centered {
+			if p.hasTop {
+				at.Y = max(margin, min(p.top, window.Y-margin-size.Y))
+			}
+			p.top, p.hasTop = at.Y, true
+		}
 		p.rect = image.Rectangle{Min: at, Max: at.Add(size)}
 
 		m = op.Record(gtx.Ops)

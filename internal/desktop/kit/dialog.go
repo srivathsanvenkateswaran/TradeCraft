@@ -28,7 +28,7 @@ const (
 	dialogCrossOut = 3
 	dialogTitle    = 28 // the title's line
 	dialogHeadGap  = 20 // under the title
-	dialogFootGap  = 20 // over the foot (P)
+	dialogFootGap  = 16 // over the foot: the foot's own padding (8.3); a body brings what it has under its last row
 	dialogFootPad  = 16 // under the foot
 
 	// app.css's, for a window that is too small (P): TradingView's rule wasn't measured.
@@ -90,6 +90,10 @@ type Dialog struct {
 	// window 800 dp wide or less. The card keeps Margin from the window's edges all the same, and is as
 	// high as Fit says.
 	Fit func(gtx layout.Context, window image.Point) image.Point
+	// KeepTop keeps the card's top where it was when the dialog opened while its height changes, as
+	// TradingView's indicator settings when another tab is shown, instead of putting its middle in the
+	// window's again. It still moves up into the window when it has to.
+	KeepTop bool
 	// OnClose is called whenever the dialog closes: by Esc, a press beside it, its close button or Close.
 	OnClose func()
 
@@ -116,7 +120,7 @@ func (d *Dialog) Open(h *Host, from Anchor) {
 		d.off, d.closed = 0, false
 	}
 	d.host = h
-	d.popup.From, d.popup.NoScrim = from, d.NoScrim
+	d.popup.From, d.popup.NoScrim, d.popup.KeepTop = from, d.NoScrim, d.KeepTop
 	h.Open(&d.popup)
 }
 

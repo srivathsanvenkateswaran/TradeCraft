@@ -8,8 +8,13 @@ import (
 // Select is a button that shows the current one of its options and opens a pick-one menu below itself,
 // through the theme's host.
 type Select struct {
-	Options  []string
-	Value    int        // the index of the current option
+	Options []string
+	Value   int // the index of the current option
+	// Label, when set, is shown in place of the current option: a select that is a menu of things to do, as
+	// "Defaults" in TradingView's indicator settings. Its caller sets Value to -1 after each pick.
+	Label string
+	// Heads are the headers of the list's sections, by the index of the option each is before, or nil.
+	Heads    map[int]string
 	Kind     ButtonKind // Bar in the top bar, Plain in forms
 	Width    unit.Dp    // 0: as wide as the current option needs
 	Tip      Tip
@@ -18,6 +23,7 @@ type Select struct {
 
 	button  Button
 	menu    Menu
+	options []int // the option of each of the menu's items, -1 for a header
 	host    *Host
 	changed bool
 }
@@ -33,16 +39,23 @@ func (s *Select) update(gtx layout.Context) {
 			s.menu.Close(h)
 			continue
 		}
-		s.menu.Items = s.menu.Items[:0]
+		s.menu.Items, s.options = s.menu.Items[:0], s.options[:0]
 		for i, o := range s.Options {
+			if head := s.Heads[i]; head != "" {
+				s.menu.Items = append(s.menu.Items, MenuItem{Header: head})
+				s.options = append(s.options, -1)
+			}
 			s.menu.Items = append(s.menu.Items, MenuItem{Label: o, Picked: i == s.Value})
+			s.options = append(s.options, i)
 		}
 		// The list is at least as wide as the button.
 		s.menu.MinWidth = unit.Dp(float32(s.button.size.X) / gtx.Metric.PxPerDp)
 		s.menu.Open(h, &s.button)
 	}
-	if i, ok := s.menu.Picked(gtx); ok && i != s.Value && i < len(s.Options) {
-		s.Value, s.changed = i, true
+	if at, ok := s.menu.Picked(gtx); ok && at < len(s.options) {
+		if i := s.options[at]; i >= 0 && i != s.Value && i < len(s.Options) {
+			s.Value, s.changed = i, true
+		}
 	}
 }
 
@@ -61,7 +74,10 @@ func (s *Select) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
 	b := &s.button
 	b.Kind, b.Tip, b.Disabled, b.Size, b.chevron = s.Kind, s.Tip, s.Disabled, s.Size, true
 	b.Label = ""
-	if s.Value >= 0 && s.Value < len(s.Options) {
+	switch {
+	case s.Label != "":
+		b.Label = s.Label
+	case s.Value >= 0 && s.Value < len(s.Options):
 		b.Label = s.Options[s.Value]
 	}
 	b.Open = s.menu.IsOpen(s.host)

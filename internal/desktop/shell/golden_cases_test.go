@@ -40,6 +40,9 @@ var goldenScenes = []string{
 	"loading",          // the first load still running
 	"indicators",       // the Indicators dialog as it opens, the pointer on a row
 	"indicators-ma",    // the dialog with "ma" in its field, the second match marked
+	"settings",         // an RSI's settings on Inputs, the pointer on the step buttons of its first field
+	"settings-style",   // the same on Style
+	"settings-palette", // the colour popup of the RSI's line, the pointer on a swatch
 }
 
 // committedCases is the golden images in testdata/golden: every scene in both themes at 1× and 2×.

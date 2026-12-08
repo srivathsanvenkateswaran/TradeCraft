@@ -49,6 +49,13 @@ type Tokens struct {
 
 	DisabledBg, DisabledText color.NRGBA // a filled button that is disabled
 
+	// A text field's line while the pointer is on it, and the fill of one of a number field's two step
+	// buttons under the pointer.
+	FieldHover, StepHover color.NRGBA
+	// The line around a colour button, which is also the ring around a swatch of the colour popup under
+	// the pointer, and the ring around the popup's current colour.
+	SwatchEdge, SwatchRing color.NRGBA
+
 	TooltipBg, TooltipText color.NRGBA
 	TooltipKey             color.NRGBA // a key's box in a tooltip, and the line before the keys
 
@@ -71,6 +78,7 @@ var (
 		Hover: Hex("#222222"), Grid: RGBA(242, 242, 242, 0.2), Scroll: Hex("#303030"),
 		Selection: Hex("#143a87"), OnDanger: Hex("#ffffff"), Warning: Hex("#ff9800"),
 		DisabledBg: Hex("#303030"), DisabledText: Hex("#555555"),
+		FieldHover: Hex("#707070"), StepHover: Hex("#303030"), SwatchEdge: Hex("#555555"), SwatchRing: Hex("#dbdbdb"),
 		MenuBg: Hex("#0e0e0e"), MenuEdge: Hex("#111111"), DialogEdge: Hex("#1d1d1d"),
 		ToggleOnBg: Hex("#f2f2f2"), ToggleOnText: Hex("#000000"), PrimaryHover: Hex("#dbdbdb"), TabTrack: Hex("#464646"),
 		StarHover: Hex("#464646"), StarHoverOn: RGBA(99, 99, 99, 0.4), SwitchOff: Hex("#636363"), SwitchThumb: Hex("#222222"),
@@ -86,6 +94,7 @@ var (
 		Hover: Hex("#f2f2f2"), Grid: RGBA(34, 34, 34, 0.2), Scroll: Hex("#9c9c9c"),
 		Selection: Hex("#bbd9fb"), OnDanger: Hex("#ffffff"), Warning: Hex("#ff9800"),
 		DisabledBg: Hex("#ebebeb"), DisabledText: Hex("#b8b8b8"),
+		FieldHover: Hex("#a8a8a8"), StepHover: Hex("#f2f2f2"), SwatchEdge: Hex("#dbdbdb"), SwatchRing: Hex("#000000"),
 		MenuBg: Hex("#ffffff"), MenuEdge: Hex("#ffffff"), DialogEdge: Hex("#ffffff"),
 		ToggleOnBg: Hex("#222222"), ToggleOnText: Hex("#ffffff"), PrimaryHover: Hex("#464646"), TabTrack: Hex("#f2f2f2"),
 		StarHover: Hex("#dbdbdb"), StarHoverOn: RGBA(99, 99, 99, 0.4), SwitchOff: Hex("#9c9c9c"), SwitchThumb: Hex("#ffffff"),

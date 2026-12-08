@@ -49,7 +49,7 @@ func (t *Tabs) Changed(gtx layout.Context) bool {
 	return changed
 }
 
-// Layout draws the bar, as wide as gtx.Constraints.Max.X and 36 dp high. Tabs that have no room are cut
+// Layout draws the bar, as wide as gtx.Constraints.Max.X and 32 dp high. Tabs that have no room are cut
 // off.
 func (t *Tabs) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
 	for len(t.buttons) < len(t.Labels) {

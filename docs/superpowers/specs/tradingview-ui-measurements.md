@@ -60,6 +60,10 @@ The desktop app's tokens (`internal/desktop/theme`, `theme.Tokens`) and where ea
 | SwitchThumb | a switch's thumb. Light was read on a switch that is off, dark on one that is on; the other state of each is taken to be the same | computed style | #ffffff | #222222 |
 | DisabledBg | the fill of a filled button that is disabled | `background-disabled`; not seen drawn | #ebebeb | #303030 |
 | DisabledText | its label | `text-disabled`; not seen drawn | #b8b8b8 | #555555 |
+| FieldHover | the line around a text field while the pointer is on it | CSS, the Length field of an indicator's settings (8.3) | #a8a8a8 | #707070 |
+| StepHover | the fill of a number field's step button under the pointer | CSS, the same field's `button[aria-label="Increase"]` | #f2f2f2 | #303030 |
+| SwatchEdge | the line around a colour button; the ring around a swatch of the colour popup under the pointer | CSS, `[data-name="color-with-thickness-select"]` and a swatch's `::after` (8.3, 8.4) | #dbdbdb | #555555 |
+| SwatchRing | the ring around the colour popup's current colour | CSS, `[data-role="swatch"][aria-pressed="true"]::after` (8.4) | #000000 | #dbdbdb |
 | TooltipBg | a tooltip's body | `tooltip-bg`; px | #222222 | #303030 |
 | TooltipText | a tooltip's text | `common-tooltip-text` | #f2f2f2 | #f2f2f2 |
 | TooltipKey | the box of a key in a tooltip, and the line between the name and the keys | computed style of `common-tooltip__hotkey-button` and of the block's `::before` | #636363 | #636363 |
@@ -761,6 +765,96 @@ Not measured or not followed, with what the chart does:
 | Checkbox row | 18px box, 8px gap, 14px label |
 | Footer | "Defaults" dropdown 100×34 at the left; Cancel and Ok at the right, 12px apart |
 
+### 8.3 Indicator settings, measured for Task 42
+
+2026-12-08, 01:46–02:00 UTC. Chrome (Playwright MCP), 1280 × 800, pixel ratio 1, not signed in. The chart page asks for a sign-in before an indicator can be added, so this is TradingView's chart widget, which adds indicators for a guest (section 17): `https://s.tradingview.com/widgetembed/?symbol=NASDAQ%3AAAPL&interval=D&theme=dark&style=1&studies=MAExp%40tv-basicstudies%1FRSI%40tv-basicstudies`, and the same with `theme=light`. The dialog is `[data-name="indicator-properties-dialog"]`, opened by the legend row's Settings button (`[data-qa-id="legend-settings-action"]`). Lengths are CSS px from the dialog's top left corner unless said otherwise; colours are dark / light. The widget draws the dialog's card and its menus in an older look than the chart page (corners of 6 px, one shadow); the card, the title, the tabs' look and the buttons are the chart page's, sections 1.4, 1.5, 8.2 and 15.1, and aren't repeated. The EMA was put back with "Reset settings" and Ok, and the key the widget had written for the tab used last was removed from the page's storage; the browser was closed after.
+
+| Part | Measure | Seen |
+|---|---|---|
+| Card | 380 wide. EMA (three inputs) 348 high on Inputs and 480 on Style; RSI (two inputs) 311 on Inputs and 630 on Style. It opens in the window's middle: EMA at 450,226, RSI at 450,245 | CSS |
+| Card when a tab is shown | its top left corner stays: the EMA's is at 226 on both tabs. A card that would reach under the window moves up: the RSI's Style, 630 high, is at y 170 and ends at 800 | CSS |
+| Title | the indicator's short name, as in its legend row: "EMA", "RSI" (`data-dialog-name`); 600 20px/28px at 20,20 | CSS |
+| Close button | 34 × 34 at 329,17 with an 18 icon; no "open in panel" button on the widget | CSS |
+| Tabs | Inputs, Style, Visibility. The row is at y 68 and 32 high: a tab's text 600 16px/24px over a padding of 8, of which the lower 4 are the line (y 96 to 100). A tab has a margin of 12 at each side, so two are 24 apart; the first starts at 20. The selected tab's line #f2f2f2 / #222222; the track under all of them 340 × 4 from x 20, radius 2, #464646 / #f2f2f2 | CSS (the track is the `::before` of the tabs' wrapper) |
+| The tab that opens | the one used last: closed on Style, the dialog opens on Style. The widget keeps it in the page's storage (`properties_dialog.active_tab.study`) | beh |
+| Form | from y 100, with a padding of 16 20. It is 145 high at least (`min-height` of the scrolling part), which makes the RSI's card 311. The foot follows it: a padding of 16 20 around buttons of 34, with no line over it | CSS |
+| Row | 50 high: a padding of 8 over and under a control of 34. So the first control is at y 124, the next at 174 | CSS |
+| Inputs: columns | a grid of two columns, 240 and 100: the labels' column takes what the controls' leaves, and the controls are in a column at the right, as wide as the widest of them. A select stretches to the column (`stretch-…`) | CSS (`grid-template-columns`) |
+| Label | 400 14px, #b8b8b8 / #000000, in the middle of the row's height; 20 between it and the control at least | CSS |
+| Number field | 100 × 34 at x 260, 1px #303030 / #ebebeb, radius 8; text 14px/18px, 8 from the field's left edge (a line of 1, a margin of 2, a padding of 5) | CSS |
+| Number field under the pointer | line #707070 / #a8a8a8; two buttons appear in a slot of 22 × 28 that is 3 from the field's right, top and bottom: "Increase" over "Decrease", each 22 × 14 with corners of 4 and a chevron about 10 × 6 in an 18 icon, #8c8c8c / #707070. The one under the pointer: fill #303030 / #f2f2f2, chevron #b8b8b8 / #000000 | CSS |
+| Number field with the keyboard | 2px #2962ff inside its box | CSS |
+| Typing a number | doesn't change the chart. The value is taken when the field is left and at Enter, and the legend and the line follow then. Enter leaves the dialog open and the field with the keyboard | beh: Length 20, legend read 0.1 s and 1.3 s later |
+| A number out of range | Length (1 to 10000): "0" and "-3" stay in the field at Enter and are the old value again when the field is left; "100000" becomes "10000" when it is left. An empty field is the old value again. A "." or a letter can't be typed into a whole-number field ("2.7" is "27") | beh |
+| Steps | a click on Increase or Decrease, and the arrows up and down in the field, change the value by 1 and the chart at once; after a click the field has the keyboard | beh |
+| Select (Source) | 100 × 34, 1px #303030 / #ebebeb, radius 8; text 14px/18px at 8 from the left; an 18 chevron that ends 4 from the right, #8c8c8c / #707070. Its options: Open, High, Low, Close, Volume, (H + L)/2, (H + L + C)/3, (O + H + L + C)/4, (H + L + C + C)/4 | CSS |
+| Select's list | right under the select with no gap, their left edges in line; rows of 32 that are 6 from the card's edges, text 14px/18px 14 from the card's edge; the current option's row is the dark picked row | CSS |
+| Style: columns | the labels' column is as wide as its longest cell and 20 more, and the controls follow it: a box of 18 and 8 before each label, so for the EMA's "MA" the colour is at x 99, for the RSI's "Background" at 143 | CSS |
+| Style: a line's row | a checkbox (18 × 18, section 1.5) that shows the output, its name in 14px, then the colour button, then at 8 from it a button of 34 × 34 with a 28 icon for the line's kind (line, step line, histogram…) | CSS |
+| Colour button of a line | 75 × 34, 1px #555555 / #dbdbdb, radius 6; the colour 24 × 24 with corners of 3 at 5,5 over a chequered square that shows through an opacity; at 37 from the left a piece of the line 30 long and as thick as the line, in the colour (four dashes of 5 with 3 between for a dashed level) | CSS (`[data-name="color-with-thickness-select"]`) |
+| Colour button of a fill | 34 × 34, the same without the line (the RSI's "Background") | CSS (`[data-name="color-select"]`) |
+| Colour button under the pointer, and open | line #707070 / #a8a8a8; while its popup is open #2962ff | CSS |
+| Style: the rest | a level's row has a number field of 100 after its colour; then the headings "OUTPUT VALUES" and "INPUT VALUES" (11px, uppercase, #8c8c8c / #707070, in a cell of 34) over a "Precision" select and the boxes "Labels on price scale", "Values in status line" and "Inputs in status line" | CSS |
+| Foot | "Defaults" 100 × 34 at 20 from the left; "Cancel" 73.9 × 34 and "Ok" 44.4 × 34 at the right, 12 apart, "Ok" ending 20 from the right; all 16 above the card's bottom. "Ok" is the filled one | CSS |
+| Defaults | a list right under the button: "Reset settings" and "Save as default", rows of 32 | CSS |
+| Reset settings | puts every field back to the indicator's own (Length 33 to 9) and the chart with it, and leaves the dialog open | beh |
+| Live changes | a colour picked in the popup, a select's option, a committed number and "Reset settings" show on the chart and in the legend while the dialog is open | beh |
+| Cancel | puts back what the indicator had when the dialog opened, also after "Reset settings" | beh |
+| Ok, the close button, a click beside the dialog | close it and keep the changes | beh |
+| Esc | in a field it takes the keyboard from the field, which takes its value; the next Esc closes the dialog and keeps the changes. With the colour popup open it closes the popup only | beh |
+| Enter | with nothing focused does nothing; in a field see "Typing a number" | beh |
+| At opening | no field has the keyboard (the dialog itself has the focus) | beh |
+
+What the shell takes: all of the above for the parts it has, which are the browser version's fields in TradingView's form. The title is the short name. The tabs are Inputs and Style. Inputs has a row for each input and one for the timeframe, with the controls in a column at the right; under them is the browser version's sentence about higher timeframes, which is TradeCraft's own. A source's options are the browser version's names (close, open, high, low, hl2, hlc3, ohlc4, hlcc4) under "Price", and the other indicators' outputs under "Another indicator". Style has a row for each output with its name and its colour button, with a piece of the line for a line and without for a histogram. Nothing is written until the dialog closes; the chart is computed from the form meanwhile.
+
+What differs, and why:
+
+| Difference | Reason |
+|---|---|
+| No Visibility tab | TradeCraft's indicators are shown on every timeframe |
+| Style has no checkbox, no button for the line's kind, no precision and no "in status line" boxes | The browser version's indicators have none of those settings; a line's thickness and style come with stage 2 |
+| "Defaults" has "Reset settings" only | There is nowhere to keep a user's own defaults for an indicator yet |
+| A float input steps by 0.1, or by 0.01 when its own value is under 0.1 (P) | TradingView's step is each script's; the browser version's fields have none |
+| The dialog can't be dragged, and nothing under it gets the pointer | The kit's dialogs are modal and stay where they open |
+| The lists of a select and of Defaults hang 4 under their button, with corners of 6, and are as wide as their widest row or the button | They are the kit's menus, which are the chart page's (1.4) |
+| A time input has a text field `YYYY-MM-DD HH:mm` and a "Pick on chart" button in the row under it | TradingView's has a date field with a calendar and a time field; TradeCraft's is the browser version's |
+| The tab used last is remembered until the app closes | It isn't in the preferences file yet |
+
+### 8.4 Colour popup, measured for Task 42
+
+Same pass as 8.3: the popup that a colour button of the Style tab opens. Lengths are CSS px from the popup's top left corner.
+
+| Part | Measure | Seen |
+|---|---|---|
+| Place | right under its button with no gap, their left edges in line (in a window 1400 high; in one of 800 it moves up to end at the window's bottom) | CSS |
+| Card | 250 wide, 436 high with all of its parts. On the widget #131313 / #ffffff with corners of 6 and one shadow; the chart page's menus are section 1.4's | CSS |
+| Grid | 80 swatches (`[data-role="swatch"]`), ten in a row, eight rows: the greys, the base colours, and the base colours' shades 1, 2, 3, 4, 7 and 9 | CSS |
+| Swatch | 17 × 17 with corners of 2 (a line of 1 in its own colour is part of it), 23 from one to the next across and down. The first is at 12,15; the second row at y 38; the third at 67, which is 6 more, and the rows after it 23 apart to 182 | CSS |
+| White swatch | has no line on the dark card, and a line #dbdbdb on the light one | CSS |
+| Current colour | a ring 2 wide, 3 outside the swatch, with outer corners of 6 (`::after` with `inset: -5px`): #dbdbdb / #000000 | CSS (`[aria-pressed="true"]`) |
+| Swatch under the pointer | the same ring in #555555 / #dbdbdb | CSS |
+| A click on a swatch | takes the colour, which shows on the button, the chart and the legend at once; the popup stays open | beh |
+| Under the grid | a line of 1 (#464646 / #dbdbdb) 12 under the last row; a row with a "+" of 17 ("Add custom color"); "Opacity" (12px/14px, #8c8c8c) over a slider of 169 × 10 and a field "%" of 47 × 26 | CSS |
+| For a line, under that | "Thickness": four choices of 57 × 32 with a line of 1, 2, 3 and 4; "Line style": three of 76 × 32, line, dashed and dotted | CSS |
+| Esc | closes the popup and leaves the dialog open; the button has the keyboard again | beh |
+
+The 80 colours, the same in both themes, as each swatch's computed `background-color`:
+
+| Row | Colours |
+|---|---|
+| 1 | #ffffff #dbdbdb #b8b8b8 #9c9c9c #808080 #636363 #464646 #222222 #000000 #000000 |
+| 2 | #f23645 #ff9800 #ffeb3b #4caf50 #089981 #00bcd4 #2962ff #673ab7 #9c27b0 #e91e63 |
+| 3 | #fccbcd #ffe0b2 #fff9c4 #c8e6c9 #ace5dc #b2ebf2 #bbd9fb #d1c4e9 #e1bee7 #f8bbd0 |
+| 4 | #faa1a4 #ffcc80 #fff59d #a5d6a7 #70ccbd #80deea #90bff9 #b39ddb #ce93d8 #f48fb1 |
+| 5 | #f77c80 #ffb74d #fff176 #81c784 #42bda8 #4dd0e1 #5b9cf6 #9575cd #ba68c8 #f06292 |
+| 6 | #f7525f #ffa726 #ffee58 #66bb6a #22ab94 #26c6da #3179f5 #7e57c2 #ab47bc #ec407a |
+| 7 | #b22833 #f57c00 #fbc02d #388e3c #056656 #0097a7 #1848cc #512da8 #7b1fa2 #c2185b |
+| 8 | #801922 #e65100 #f57f17 #1b5e20 #00332a #006064 #0c3299 #311b92 #4a148c #880e4f |
+
+The row of greys is named White, "Gray, shade 2" to "Gray, shade 9", Black (`aria-label`); shade 9 and Black are both #000000. The plan expected 70 colours in seven rows; there are 80 in eight.
+
+What the kit takes: the grid with these colours, sizes and rings, on the kit's menu card (1.4), 250 wide and as high as the grid with 15 under it as over it (214). Not built yet, with decision 14: the line under the grid, the custom colour, the opacity, and a line's thickness and style. They come with stage 2's drawing styles.
+
 ### 8.5 The Indicators dialog, measured for Task 41
 
 2026-12-08, 01:41–02:05 UTC. Chrome through the Playwright tools, 1280 × 800 unless a row says otherwise, pixel ratio 1, not signed in (`<html>` had `is-not-authenticated`), `?symbol=BINANCE:BTCUSDT&interval=D`, dark and then light with `?theme=light`. The dialog is `[data-name="indicators-dialog"]`, its rows `[data-role="list-item"]`, the header's button `[data-name="open-indicators-dialog"]`. A guest's click on a row opens a sign-up card and adds nothing, so what a click does was tried on TradingView's chart widget (`s.tradingview.com/widgetembed/`), which has the same dialog without the column at the left. Nothing was changed on an account; the browser was closed after. Values are dark / light. Where this differs from 8.1, this is the later reading.
@@ -1059,6 +1153,7 @@ Header: 38 high, the 4 dp gap in #222222 / #ebebeb, the pill at 56, 5 of 128 × 
 | Chart area's message | Our sentences, no picture; in the middle of the chart's whole rectangle, where TradingView leaves the axes' room out (its card is 26 px further left and 14 px higher); the button is always "Change symbol" | TradingView's pictures are its artwork; an empty chart of ours has no axes to leave room for; TradeCraft doesn't know which interval a symbol has data on |
 | Failed load | The chart is emptied and the message says why. TradingView does that for a symbol that doesn't exist; offline it keeps the chart under a page-wide banner | the design asks the chart area to say why |
 | Legend and chart | The legend is stage 1a's: at 8, 6 with rows of 20 dp and a 13 sp title "BTCUSDT · 1h · Binance". TradingView's is at 4, 4 with rows of 24, a 16 px title with the symbol's description and logo, status pills and Buy and Sell boxes. The axes' text and the grid are 1a's too | the chart engine's; the legend's rows are PR 6's (Task 39); the pills and the trading boxes are TradingView's services |
+| Volume | One volume setting for every chart, the browser version's `settings.volume`, which decides whether the volume and its legend row show. Hide on the row keeps it with Show only while the window is open and nothing turns the volume on; after a restart, or a change in the browser, a volume that is off has no row, as in the browser version. TradingView's volume is an indicator of each chart, and a hidden one keeps its row | the state has one volume setting, which the browser reads; a key of our own for the hidden row went stale when the browser's Settings changed the volume (Task 40) |
 | Keys | On Windows, Shift+6 opens symbol search with "^" on every keyboard layout | Gio doesn't say which layout is in use |
 
 ---

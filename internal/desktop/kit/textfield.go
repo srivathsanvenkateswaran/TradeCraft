@@ -14,6 +14,7 @@ import (
 	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
+	"gioui.org/io/semantic"
 	"gioui.org/io/transfer"
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -22,6 +23,8 @@ import (
 	"gioui.org/text"
 	"gioui.org/unit"
 	"gioui.org/widget"
+
+	"tradecraft/internal/desktop/icons"
 )
 
 // TextField is a line of text to type in. The caller keeps it between frames and sets the exported fields
@@ -44,6 +47,10 @@ type TextField struct {
 	// line and no ring with the focus, and its text from its left edge, where the caller puts it (after
 	// an icon). It keeps its Size's height and text.
 	Bare bool
+	// Stepper gives a Numeric field TradingView's two small buttons at its right end while the pointer is
+	// on it, and makes them and the arrows up and down ask for a step, which Stepped reports. The caller
+	// does the sum and sets the text.
+	Stepper bool
 
 	editor widget.Editor
 	host   *Host  // the window's, as of the last Layout: it says which system's keys the field has
@@ -67,10 +74,15 @@ type TextField struct {
 	comingAt  time.Time
 
 	inner     image.Rectangle // where the editor is in the field
+	size      image.Point     // the field's, as of the last Layout
 	pressedAt time.Duration
 	clicks    int  // 2 for a double click
 	dragging  bool // from the press until its release
 	dragFrom  int  // the end of the selection that stays
+
+	hovered bool        // the pointer is on the field
+	pointer image.Point // where, in the field
+	steps   int         // asked for and not yet returned by Stepped: up less down
 }
 
 // fieldLook is a size of field, in dp. pad is from the field's edge to its text, with the line of 1 dp.
@@ -80,10 +92,11 @@ type fieldLook struct {
 }
 
 // The sizes of a field. The heights, the corners and the text are TradingView's
-// (tradingview-ui-measurements.md, 1.5) except Compact's, which is app.css's. Of the paddings only Tall's
-// was measured: a line of 1, a margin of 2 and a padding of 5. The others are proposed (P).
+// (tradingview-ui-measurements.md, 1.5) except Compact's, which is app.css's. Of the paddings Tall's and
+// Regular's were measured (4.1 and 8.3): a line of 1, a margin of 2 and a padding of 5. The others are
+// proposed (P).
 var fieldLooks = [...]fieldLook{
-	Regular: {height: 34, pad: 10, radius: 8, text: Roomy},
+	Regular: {height: 34, pad: 8, radius: 8, text: Roomy},
 	Compact: {height: 28, pad: 8, radius: 4, text: Body},
 	Search:  {height: 40, pad: 13, radius: 8, text: wide},
 	Tall:    {height: 48, pad: 8, radius: 8, text: wide},
@@ -98,6 +111,22 @@ func (f *TextField) look() fieldLook {
 }
 
 const focusRing = 2 // dp: TradingView's, measured on the change-interval box
+
+// A number field's step buttons, in dp: TradingView's (tradingview-ui-measurements.md, 8.3). They are one
+// over the other in a slot at the field's right end, each with a chevron in its middle.
+const (
+	stepWidth   unit.Dp = 22
+	stepInset   unit.Dp = 3 // from the field's edge to the slot, at the right, the top and the bottom
+	stepRadius  unit.Dp = 4
+	stepChevron unit.Dp = 18 // the chevron's icon
+	stepTextGap unit.Dp = 2  // between the text's room and the slot
+)
+
+// The names of the step buttons for screen readers: TradingView's.
+const (
+	stepUpName   = "Increase"
+	stepDownName = "Decrease"
+)
 
 const (
 	maxRunes  = 4000        // that can be typed or pasted
@@ -226,6 +255,29 @@ func (f *TextField) Changed(gtx layout.Context) bool {
 	return changed
 }
 
+// Stepped is how many steps were asked for since it was asked last, by the step buttons and the arrows up
+// and down of a field with Stepper: those up less those down.
+func (f *TextField) Stepped(gtx layout.Context) int {
+	f.update(gtx)
+	n := f.steps
+	f.steps = 0
+	return n
+}
+
+// Hovered is whether the pointer is on the field.
+func (f *TextField) Hovered() bool { return f.hovered }
+
+// stepRects is where the two step buttons are in a field of size.
+func (f *TextField) stepRects(gtx layout.Context, size image.Point) (up, down image.Rectangle) {
+	inset, w := gtx.Dp(stepInset), gtx.Dp(stepWidth)
+	slot := image.Rect(size.X-inset-w, inset, size.X-inset, size.Y-inset)
+	mid := (slot.Min.Y + slot.Max.Y) / 2
+	return image.Rect(slot.Min.X, slot.Min.Y, slot.Max.X, mid), image.Rect(slot.Min.X, mid, slot.Max.X, slot.Max.Y)
+}
+
+// stepping is whether the field shows its step buttons now.
+func (f *TextField) stepping() bool { return f.Stepper && f.Numeric && f.hovered }
+
 // Escaped is whether Esc was pressed in the field, once. It has given up the focus then, and nothing else
 // gets that Esc. The text stays.
 func (f *TextField) Escaped(gtx layout.Context) bool {
@@ -327,10 +379,16 @@ func (f *TextField) readKeys(gtx layout.Context) (actions []func()) {
 		key.Filter{Focus: e, Name: key.NameDeleteBackward, Required: mod},
 		key.Filter{Focus: e, Name: key.NameDeleteForward, Required: key.ModCtrl},
 		nil,
+		nil,
+		nil,
 	}
 	if mac {
 		filters[6] = key.Filter{Focus: e, Name: key.NameLeftArrow, Required: mod, Optional: key.ModShift}
 		filters[7] = key.Filter{Focus: e, Name: key.NameRightArrow, Required: mod, Optional: key.ModShift}
+	}
+	if f.Stepper && f.Numeric {
+		filters[8] = key.Filter{Focus: e, Name: key.NameUpArrow}
+		filters[9] = key.Filter{Focus: e, Name: key.NameDownArrow}
 	}
 	for {
 		ev, ok := gtx.Event(filters[:]...)
@@ -355,6 +413,12 @@ func (f *TextField) readKeys(gtx layout.Context) (actions []func()) {
 			case key.NameEscape:
 				f.escaped, f.keyed = true, true
 				gtx.Execute(key.FocusCmd{})
+				continue
+			case key.NameUpArrow:
+				f.steps, f.keyed = f.steps+1, true
+				continue
+			case key.NameDownArrow:
+				f.steps, f.keyed = f.steps-1, true
 				continue
 			case key.NameReturn, key.NameEnter:
 				do = f.submit
@@ -521,7 +585,8 @@ type fieldMouse struct {
 // on the text, and the field does those around it, double clicks and drags.
 func (f *TextField) readPointer(gtx layout.Context) (m fieldMouse) {
 	for {
-		ev, ok := gtx.Event(pointer.Filter{Target: f, Kinds: pointer.Press | pointer.Drag | pointer.Release | pointer.Cancel})
+		ev, ok := gtx.Event(pointer.Filter{Target: f, Kinds: pointer.Press | pointer.Drag | pointer.Release | pointer.Cancel |
+			pointer.Enter | pointer.Leave | pointer.Move})
 		if !ok {
 			return m
 		}
@@ -531,6 +596,10 @@ func (f *TextField) readPointer(gtx layout.Context) (m fieldMouse) {
 		}
 		at := e.Position.Round()
 		switch e.Kind {
+		case pointer.Enter, pointer.Move:
+			f.hovered, f.pointer = true, at
+		case pointer.Leave:
+			f.hovered = false
 		case pointer.Press:
 			if e.Source == pointer.Mouse && e.Buttons != pointer.ButtonPrimary {
 				break
@@ -538,6 +607,18 @@ func (f *TextField) readPointer(gtx layout.Context) (m fieldMouse) {
 			if !f.focused {
 				f.comes(gtx)
 				f.asked = requests.Add(1)
+			}
+			f.pointer = at
+			if up, down := f.stepRects(gtx, f.size); f.stepping() && (at.In(up) || at.In(down)) {
+				// A step, and the field has the keyboard after it, as TradingView's. The caret stays.
+				if at.In(up) {
+					f.steps++
+				} else {
+					f.steps--
+				}
+				f.clicks, f.keyed = 0, true
+				gtx.Execute(key.FocusCmd{Tag: &f.editor})
+				break
 			}
 			if f.clicks > 0 && e.Time-f.pressedAt < doubleClick {
 				f.clicks++
@@ -563,7 +644,7 @@ func (f *TextField) readPointer(gtx layout.Context) (m fieldMouse) {
 				f.comes(gtx) // the editor takes the focus when a finger is lifted
 			}
 		case pointer.Cancel:
-			f.dragging = false
+			f.dragging, f.hovered = false, false
 		}
 	}
 }
@@ -648,6 +729,10 @@ func (f *TextField) Layout(gtx layout.Context, th *Theme, fs *FocusSet) layout.D
 	if f.Width > 0 {
 		size.X = max(gtx.Constraints.Min.X, min(gtx.Dp(f.Width), gtx.Constraints.Max.X))
 	}
+	f.size = size
+	if !gtx.Enabled() {
+		f.hovered = false // its handler hears of no Leave
+	}
 	r := image.Rectangle{Max: size}
 	defer clip.Rect(r).Push(gtx.Ops).Pop()
 	event.Op(gtx.Ops, f)
@@ -659,6 +744,8 @@ func (f *TextField) Layout(gtx layout.Context, th *Theme, fs *FocusSet) layout.D
 	case f.Bare:
 	case f.Focused(gtx):
 		ring(gtx.Ops, r, radius, r.Inset(gtx.Dp(focusRing)), radius-gtx.Dp(focusRing), th.Accent)
+	case f.hovered:
+		Border(gtx, r, radius, th.FieldHover)
 	default:
 		Border(gtx, r, radius, th.Border)
 	}
@@ -667,6 +754,10 @@ func (f *TextField) Layout(gtx layout.Context, th *Theme, fs *FocusSet) layout.D
 	face, textSize := th.face(style)
 	line := lineBox(gtx, textSize)
 	width := max(0, size.X-2*pad)
+	if f.Stepper && f.Numeric {
+		// The text keeps clear of the step buttons, also while they aren't shown.
+		width = max(0, size.X-pad-gtx.Dp(stepInset)-gtx.Dp(stepWidth)-gtx.Dp(stepTextGap))
+	}
 	if f.text == "" && f.Placeholder != "" {
 		lgtx := gtx
 		lgtx.Constraints = layout.Constraints{Max: image.Pt(width, line)}
@@ -708,8 +799,36 @@ func (f *TextField) Layout(gtx layout.Context, th *Theme, fs *FocusSet) layout.D
 	at := op.Offset(f.inner.Min).Push(gtx.Ops)
 	drawn.Add(gtx.Ops)
 	at.Pop()
+	if f.stepping() {
+		f.layoutSteps(gtx, th, size)
+	}
 
 	return layout.Dimensions{Size: size, Baseline: size.Y - top - ascent}
+}
+
+// layoutSteps draws the two step buttons of a field of size. They are the field's own: it reads their
+// presses with its others, since it takes the pointer at each press.
+func (f *TextField) layoutSteps(gtx layout.Context, th *Theme, size image.Point) {
+	up, down := f.stepRects(gtx, size)
+	for i, r := range [...]image.Rectangle{up, down} {
+		icon, name, col := icons.ChevronUp, stepUpName, th.Muted
+		if i == 1 {
+			icon, name = icons.ChevronDown, stepDownName
+		}
+		if f.pointer.In(r) {
+			Fill(gtx, r, gtx.Dp(stepRadius), th.StepHover)
+			col = th.Text
+		}
+		area := clip.Rect(r).Push(gtx.Ops)
+		semantic.Button.Add(gtx.Ops)
+		semantic.DescriptionOp(name).Add(gtx.Ops)
+		pointer.CursorPointer.Add(gtx.Ops)
+		side := gtx.Dp(stepChevron)
+		at := op.Offset(image.Pt(r.Min.X+(r.Dx()-side)/2, r.Min.Y+(r.Dy()-side)/2)).Push(gtx.Ops)
+		icon.Draw(gtx, stepChevron, col)
+		at.Pop()
+		area.Pop()
+	}
 }
 
 // extent is how far the text of a style goes above and below its baseline, in device pixels.

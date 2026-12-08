@@ -46,6 +46,9 @@ type goldenScene struct {
 	pose func(t *testing.T, ts *testShell, s float32)
 }
 
+// settingsPane is the pane of the settings' scenes: an RSI whose line is one of the palette's colours.
+const settingsPane = `,"indicators":[{"uid":"r1","id":"rsi","params":{},"colors":{"value":"#7e57c2"}}]`
+
 var goldenPoses = map[string]goldenScene{
 	"": {},
 	// The pointer has rested on the 15 minutes' button for a second.
@@ -118,6 +121,28 @@ var goldenPoses = map[string]goldenScene{
 		ts.w.Frame()
 		r, _ := ts.w.Find("Aroon")
 		ts.w.Move(centre(r))
+	}},
+	"settings": {pane: settingsPane, pose: func(t *testing.T, ts *testShell, s float32) {
+		waitForStudies(t, ts)
+		settingsOf(t, ts, "r1")
+		x, y := fieldOf(t, ts, "Length")
+		ts.w.Move(x, y)
+		ts.w.Frame()
+		ts.w.Move(centre(button(t, ts.w, "Increase")))
+	}},
+	"settings-style": {pane: settingsPane, pose: func(t *testing.T, ts *testShell, s float32) {
+		waitForStudies(t, ts)
+		settingsOf(t, ts, "r1")
+		press(t, ts.w, "Style")
+	}},
+	"settings-palette": {pane: settingsPane, pose: func(t *testing.T, ts *testShell, s float32) {
+		waitForStudies(t, ts)
+		settingsOf(t, ts, "r1")
+		press(t, ts.w, "Style")
+		ts.w.Frame()
+		press(t, ts.w, "RSI colour")
+		ts.w.Frame()
+		ts.w.Move(centre(button(t, ts.w, "#ff9800")))
 	}},
 	"indicators-ma": {pose: func(t *testing.T, ts *testShell, s float32) {
 		ts.awaitDefs(t, 1)

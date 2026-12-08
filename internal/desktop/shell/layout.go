@@ -48,6 +48,7 @@ func (s *Shell) layoutRegions(gtx layout.Context) {
 	s.chart.Layout(cgtx)
 	t.Pop()
 	s.legendEvents()
+	s.anchorEvents()
 	s.legendTooltip(gtx, r.chart.Min)
 	s.pressOnChart(gtx, r.chart)
 	s.layoutMessage(gtx)

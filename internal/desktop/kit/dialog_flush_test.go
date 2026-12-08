@@ -22,7 +22,7 @@ func TestDialogFlushBodyReachesTheBottom(t *testing.T) {
 	// With a foot the body ends above it as before.
 	d.Left = func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{Size: image.Pt(10, 20)} }
 	w.Frame()
-	if body.got.Max.Y != 234-68-20-20-16 {
+	if body.got.Max.Y != 234-68-16-20-16 {
 		t.Errorf("with a foot of 20 the body gets %d of height", body.got.Max.Y)
 	}
 }

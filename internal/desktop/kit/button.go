@@ -122,9 +122,10 @@ const (
 	largeChevronGap   = 2 // between the label's room and the chevron
 )
 
-// An Underlined button, in dp: a line of 24 for its text, 8 under that, and the line of 4.
+// An Underlined button, in dp: a line of 24 for its text and 8 under that, of which the lower 4 are the
+// line (tradingview-ui-measurements.md, 8.3: a tab is 32 high and its line is at 28 to 32).
 const (
-	underlinedHeight = 36
+	underlinedHeight = 32
 	underlinedText   = 24
 	underlinedLine   = 4
 )
