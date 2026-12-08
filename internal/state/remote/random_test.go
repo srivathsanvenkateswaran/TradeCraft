@@ -1,0 +1,511 @@
+package remote
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math/rand/v2"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"tradecraft/internal/state"
+)
+
+// Two pages and the desktop app edit one state, which a real state.Store has, while everything between
+// them goes wrong in an order that a seed decides. In the end both pages must show what the server has.
+//
+// Only the test's goroutine draws numbers, changes the store and answers requests, each after the pages'
+// goroutines have done what they can, so a seed gives the same run every time.
+
+// world is the server and what is on its way to and from the pages.
+type world struct {
+	t     *testing.T
+	seed  uint64
+	rng   *rand.Rand
+	tr    *track
+	clock *clock
+	store *state.Store
+	pages []*visitor
+	log   []string // what happened, for a seed that fails
+
+	mu         sync.Mutex
+	opening    bool // a page is loading: its GET is answered at once
+	healthDown bool
+	patches    []*flown
+	gets       []*asked
+}
+
+// visitor is one page, its event stream and what its user did.
+type visitor struct {
+	s      *Store
+	origin string
+	up     bool           // the stream is open
+	events []state.Change // sent on the stream, not yet at the page
+	// chose has every value that the user gave a part, as JSON text, "null" for a deletion. last is the
+	// latest one. The parts are "k:<key>" and "d:<symbol>".
+	chose map[string]map[string]bool
+	last  map[string]string
+}
+
+// flown is a PATCH on its way. It arrives or is dropped, and is answered after that.
+type flown struct {
+	page                       int
+	body                       []byte
+	answer                     chan error
+	arrived, dropped, answered bool
+}
+
+// asked is a GET with the answer that the server gave when it came.
+type asked struct {
+	page     int
+	reply    []byte
+	answer   chan error
+	answered bool
+}
+
+// link is a page's Transport.
+type link struct {
+	w    *world
+	page int
+}
+
+func (l link) Health(context.Context) (Health, error) {
+	l.w.mu.Lock()
+	defer l.w.mu.Unlock()
+	if l.w.healthDown {
+		return Health{}, errors.New("no server")
+	}
+	return Health{DataDirID: "d1", DataDir: "/d", DrawingsBySymbol: true}, nil
+}
+
+func (l link) State(_ context.Context, keys []string) ([]byte, error) {
+	reply := []byte(l.w.store.Raw())
+	if keys != nil {
+		reply = l.w.store.Pick(keys)
+	}
+	l.w.mu.Lock()
+	if l.w.opening {
+		l.w.mu.Unlock()
+		return reply, nil
+	}
+	a := &asked{page: l.page, reply: reply, answer: make(chan error, 1)}
+	l.w.gets = append(l.w.gets, a)
+	l.w.mu.Unlock()
+	l.w.tr.add(0, 1)
+	if err := <-a.answer; err != nil {
+		return nil, err
+	}
+	return a.reply, nil
+}
+
+func (l link) Patch(_ context.Context, body []byte, _ bool) error {
+	f := &flown{page: l.page, body: slices.Clone(body), answer: make(chan error, 1)}
+	l.w.mu.Lock()
+	l.w.patches = append(l.w.patches, f)
+	l.w.mu.Unlock()
+	l.w.tr.add(0, 1)
+	return <-f.answer
+}
+
+const randomStart = `{"layout":"a","shared":"a","drawings":{"S:shared":[]}}`
+
+func newWorld(t *testing.T, seed uint64) *world {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, state.File), []byte(randomStart), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	store, err := state.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	w := &world{t: t, seed: seed, rng: rand.New(rand.NewPCG(seed, 1)), tr: newTrack(), clock: newClock(), store: store, opening: true}
+	w.clock.tr = w.tr
+	for i := range 2 {
+		v := &visitor{origin: fmt.Sprintf("http:p%d", i), up: true, chose: map[string]map[string]bool{}, last: map[string]string{}}
+		v.s = Open(context.Background(), Options{Transport: link{w, i}, After: w.clock.After})
+		if err := v.s.LoadErr(); err != nil {
+			t.Fatal(err)
+		}
+		v.s.track = w.tr
+		w.pages = append(w.pages, v)
+	}
+	w.opening = false
+	// The server's event stream: every change goes to the pages whose stream is open.
+	store.Subscribe(func(c state.Change) {
+		for _, v := range w.pages {
+			if v.up {
+				v.events = append(v.events, c)
+			}
+		}
+	})
+	return w
+}
+
+func (w *world) note(format string, args ...any) {
+	w.log = append(w.log, fmt.Sprintf(format, args...))
+}
+
+func (w *world) fail(format string, args ...any) {
+	w.t.Helper()
+	w.t.Fatalf("seed %d: %s\nthe server has %s\npage 0 has %s\npage 1 has %s\nthe last steps:\n%s", w.seed, fmt.Sprintf(format, args...),
+		w.store.Raw(), view(w.pages[0].s), view(w.pages[1].s), strings.Join(w.log[max(0, len(w.log)-60):], "\n"))
+}
+
+// edit is a change of one or two parts by actor: 0 and 1 are the pages, 2 is the desktop app. Each has
+// a key and a symbol of its own and shares two keys and a symbol with the others. The values are few, so
+// that an edit often goes back to an earlier value or to what someone else chose.
+func (w *world) edit(actor int) (patch map[string]json.RawMessage, chosen map[string]string) {
+	name := []string{"0", "1", "D"}[actor]
+	patch, chosen = map[string]json.RawMessage{}, map[string]string{}
+	drawings := map[string]json.RawMessage{}
+	for range 1 + w.rng.IntN(2) {
+		if w.rng.IntN(2) == 0 {
+			key := []string{"layout", "shared", "own" + name}[w.rng.IntN(3)]
+			value := []string{`"a"`, `"b"`, `"c"`, "null"}[w.rng.IntN(4)]
+			chosen["k:"+key] = value
+			if value == "null" {
+				patch[key] = nil // the key is removed
+			} else {
+				patch[key] = json.RawMessage(value)
+			}
+		} else {
+			sym := []string{"S:shared", "S:" + name}[w.rng.IntN(2)]
+			value := []string{`[]`, `[{"id":"a"}]`, `[{"id":"b"}]`, "null"}[w.rng.IntN(4)]
+			chosen["d:"+sym] = value
+			drawings[sym] = json.RawMessage(value)
+		}
+	}
+	if len(drawings) > 0 {
+		patch["drawings"] = state.Join(drawings)
+	}
+	return patch, chosen
+}
+
+// pick is one of the items for which ok holds, or nil.
+func pick[T any](w *world, items []*T, ok func(*T) bool) *T {
+	var fit []*T
+	for _, x := range items {
+		if ok(x) {
+			fit = append(fit, x)
+		}
+	}
+	if len(fit) == 0 {
+		return nil
+	}
+	return fit[w.rng.IntN(len(fit))]
+}
+
+// arrive has a PATCH reach the server, or not. Two that are under way may arrive in either order.
+func (w *world) arrive(f *flown, drop bool) {
+	v := w.pages[f.page]
+	var patch map[string]json.RawMessage
+	if err := json.Unmarshal(f.body, &patch); err != nil {
+		w.fail("a PATCH that is no object: %s", f.body)
+	}
+	// A page sends only what its user chose.
+	for k, val := range patch {
+		if k != "drawings" {
+			if !v.chose["k:"+k][string(val)] {
+				w.fail("page %d sends %s for %s, which its user never chose", f.page, val, k)
+			}
+			continue
+		}
+		var symbols map[string]json.RawMessage
+		if err := json.Unmarshal(val, &symbols); err != nil {
+			w.fail("drawings that are no object: %s", val)
+		}
+		for sym, list := range symbols {
+			if !v.chose["d:"+sym][string(list)] {
+				w.fail("page %d sends %s for %s, which its user never chose", f.page, list, sym)
+			}
+		}
+	}
+	if f.dropped = drop; drop {
+		w.note("PATCH of page %d never arrives: %s", f.page, f.body)
+		return
+	}
+	f.arrived = true
+	w.note("PATCH of page %d arrives: %s", f.page, f.body)
+	if err := w.store.Patch(v.origin, patch); err != nil {
+		w.fail("the server refuses %s: %v", f.body, err)
+	}
+}
+
+func (w *world) answerPatch(f *flown, lost bool) {
+	var err error
+	if f.dropped || lost {
+		err = errors.New("no answer")
+	}
+	w.note("PATCH of page %d is answered: %v", f.page, err)
+	f.answered = true
+	w.tr.add(0, -1)
+	f.answer <- err
+}
+
+func (w *world) answerGet(a *asked, fails bool) {
+	var err error
+	if fails {
+		err = errors.New("no server")
+	}
+	w.note("GET of page %d is answered: %s %v", a.page, a.reply, err)
+	a.answered = true
+	w.tr.add(0, -1)
+	a.answer <- err
+}
+
+// deliver gives a page the oldest event of its stream. The page skips its own, as cmd/tradecraft-web does.
+func (w *world) deliver(v *visitor) {
+	c := v.events[0]
+	v.events = v.events[1:]
+	if c.Origin != v.origin {
+		w.note("event for %s: %s %q", v.origin, c.Origin, c.Keys)
+		v.s.Remote(c.Origin, c.Keys)
+	}
+}
+
+// reopen opens a page's stream again. The page asks for everything, as on every open.
+func (w *world) reopen(v *visitor) {
+	w.note("the stream of %s opens", v.origin)
+	v.up = true
+	v.s.Resync()
+}
+
+func (w *world) pending() (patches []*flown, gets []*asked) {
+	w.tr.settle()
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return slices.Clone(w.patches), slices.Clone(w.gets)
+}
+
+// step is one thing that happens.
+func (w *world) step() {
+	patches, gets := w.pending()
+	switch n := w.rng.IntN(100); {
+	case n < 25:
+		i := w.rng.IntN(2)
+		v := w.pages[i]
+		patch, chosen := w.edit(i)
+		for id, value := range chosen {
+			if v.chose[id] == nil {
+				v.chose[id] = map[string]bool{}
+			}
+			v.chose[id][value] = true
+			v.last[id] = value
+		}
+		w.note("page %d edits: %v", i, chosen)
+		v.s.Update("page", func(st *state.State) {
+			if err := st.Merge(patch); err != nil {
+				panic(err)
+			}
+		})
+	case n < 35:
+		patch, chosen := w.edit(2)
+		w.note("the desktop app edits: %v", chosen)
+		w.store.Update("desktop", func(st *state.State) {
+			if err := st.Merge(patch); err != nil {
+				panic(err)
+			}
+		})
+	case n < 50:
+		if f := pick(w, patches, func(f *flown) bool { return !f.arrived && !f.dropped }); f != nil {
+			w.arrive(f, w.rng.IntN(100) < 15)
+		}
+	case n < 65:
+		if f := pick(w, patches, func(f *flown) bool { return (f.arrived || f.dropped) && !f.answered }); f != nil {
+			w.answerPatch(f, w.rng.IntN(100) < 10)
+		}
+	case n < 75:
+		if a := pick(w, gets, func(a *asked) bool { return !a.answered }); a != nil {
+			w.answerGet(a, w.rng.IntN(100) < 15)
+		}
+	case n < 85:
+		if v := pick(w, w.pages, func(v *visitor) bool { return len(v.events) > 0 }); v != nil {
+			w.deliver(v)
+		}
+	case n < 90:
+		d := []time.Duration{0, 100 * ms, 400 * ms, 5 * sec, 60 * sec}[w.rng.IntN(5)]
+		w.note("%v pass", d)
+		w.clock.Advance(d)
+	case n < 96:
+		v := w.pages[w.rng.IntN(2)]
+		switch w.rng.IntN(5) {
+		case 0, 3, 4:
+			w.note("%s leaves, and stays: %v", v.origin, v.s.Leave())
+		case 1:
+			w.note("%s is hidden", v.origin)
+			v.s.Save()
+		case 2:
+			w.note("%s is back after a minute", v.origin)
+			v.s.Returned(60 * sec)
+		}
+	case n < 98:
+		// A stream ends: the server was too far ahead, or the connection is gone. What was on it is lost.
+		if v := w.pages[w.rng.IntN(2)]; v.up {
+			w.note("the stream of %s ends with %d events on it", v.origin, len(v.events))
+			v.up, v.events = false, nil
+		} else {
+			w.reopen(v)
+		}
+	default:
+		w.mu.Lock()
+		w.healthDown = !w.healthDown
+		w.note("the server answers questions about itself: %v", !w.healthDown)
+		w.mu.Unlock()
+	}
+}
+
+// calm lets everything arrive and be answered, without anything going wrong any more, until nothing is
+// left to do. The pages get no last look at the server that they wouldn't take by themselves.
+func (w *world) calm() {
+	w.note("--- from here on nothing goes wrong")
+	w.mu.Lock()
+	w.healthDown = false
+	w.mu.Unlock()
+	for quiet, rounds := 0, 0; quiet < 3; rounds++ {
+		if rounds > 500 {
+			w.fail("the pages never come to rest")
+		}
+		busy := false
+		patches, gets := w.pending()
+		// Still in any order: two PATCHes of one page may be under way.
+		w.rng.Shuffle(len(patches), func(i, j int) { patches[i], patches[j] = patches[j], patches[i] })
+		for _, f := range patches {
+			if !f.answered {
+				busy = true
+				if !f.arrived && !f.dropped {
+					w.arrive(f, false)
+				}
+				w.answerPatch(f, false)
+			}
+		}
+		for _, a := range gets {
+			if !a.answered {
+				busy = true
+				w.answerGet(a, false)
+			}
+		}
+		for _, v := range w.pages {
+			if !v.up {
+				busy = true
+				w.reopen(v)
+			}
+			for len(v.events) > 0 {
+				busy = true
+				w.deliver(v)
+			}
+		}
+		w.tr.settle()
+		w.clock.mu.Lock()
+		timers := len(w.clock.timers)
+		w.clock.mu.Unlock()
+		if timers > 0 {
+			busy = true
+			w.clock.Advance(60 * sec)
+		}
+		if busy {
+			quiet = 0
+		} else {
+			quiet++
+		}
+	}
+}
+
+// withoutNulls is a state's top-level keys, without those that are null: a key that a page deleted is null
+// on the server and absent in the page, which is the same to both.
+func withoutNulls(t *testing.T, text string) string {
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(text), &keys); err != nil {
+		t.Fatal(err)
+	}
+	for k, v := range keys {
+		if string(v) == "null" {
+			delete(keys, k)
+		}
+	}
+	return string(state.Join(keys))
+}
+
+func (w *world) check() {
+	server := withoutNulls(w.t, string(w.store.Raw()))
+	var keys, symbols map[string]json.RawMessage
+	json.Unmarshal([]byte(server), &keys)
+	json.Unmarshal(keys["drawings"], &symbols)
+	for i, v := range w.pages {
+		if got := withoutNulls(w.t, view(v.s)); got != server {
+			if ok, err := state.SameJSON([]byte(got), []byte(server)); err != nil || !ok {
+				w.fail("page %d doesn't show what the server has", i)
+			}
+		}
+		// What only this page edits is on the server as its user left it.
+		for id, want := range map[string]string{"k:own" + strconv.Itoa(i): v.last["k:own"+strconv.Itoa(i)], "d:S:" + strconv.Itoa(i): v.last["d:S:"+strconv.Itoa(i)]} {
+			got := keys[id[2:]]
+			if id[0] == 'd' {
+				got = symbols[id[2:]]
+			}
+			if want == "" || want == "null" {
+				want = ""
+			}
+			if string(got) != want {
+				w.fail("the server has %q for %s, and the last edit of page %d was %q", got, id, i, want)
+			}
+		}
+		v.s.mu.Lock()
+		idle := !v.s.dirty && !v.s.failing && !v.s.saving && !v.s.fetching && v.s.underway.all == 0 && len(v.s.held)+len(v.s.want) == 0 && !v.s.wantAll
+		v.s.mu.Unlock()
+		if !idle || !v.s.Leave() {
+			w.fail("page %d isn't at rest", i)
+		}
+	}
+	if n := len(w.pending0()); n > 0 {
+		w.fail("%d requests after the end", n)
+	}
+}
+
+// pending0 is the requests that have no answer.
+func (w *world) pending0() (open []string) {
+	patches, gets := w.pending()
+	for _, f := range patches {
+		if !f.answered {
+			open = append(open, string(f.body))
+		}
+	}
+	for _, a := range gets {
+		if !a.answered {
+			open = append(open, "GET")
+		}
+	}
+	return open
+}
+
+// TestPagesAndTheDesktopConverge runs a few seeds. TRADECRAFT_SEEDS=from-to runs others, by hand:
+//
+//	TRADECRAFT_SEEDS=1000-3000 go test ./internal/state/remote -run TestPagesAndTheDesktopConverge
+func TestPagesAndTheDesktopConverge(t *testing.T) {
+	from, to := uint64(1), uint64(16)
+	if r := os.Getenv("TRADECRAFT_SEEDS"); r != "" {
+		a, b, _ := strings.Cut(r, "-")
+		var errA, errB error
+		from, errA = strconv.ParseUint(a, 10, 64)
+		to, errB = strconv.ParseUint(b, 10, 64)
+		if errA != nil || errB != nil || to < from {
+			t.Fatalf("TRADECRAFT_SEEDS=%s: want from-to", r)
+		}
+	}
+	for seed := from; seed <= to; seed++ {
+		w := newWorld(t, seed)
+		for range 150 {
+			w.step()
+		}
+		w.calm()
+		w.check()
+		w.store.Close()
+	}
+}
