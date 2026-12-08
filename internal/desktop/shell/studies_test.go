@@ -384,11 +384,12 @@ func TestHideFromTheLegend(t *testing.T) {
 }
 
 // The volume's row has an indicator's buttons: Hide keeps the row with Show, as TradingView keeps it, and
-// Remove takes it away. The browser reads settings.volume and keeps the other key.
+// Remove takes it away. Both write the browser's settings.volume, and nothing else: what the window shows of
+// a state is what the browser shows of it, whatever came before.
 func TestHideAndRemoveTheVolume(t *testing.T) {
 	ts := openStudies(t, `{"panes":[{"symbol":"A:ONE","tf":"1h","indicators":[]}],"settings":{"theme":"dark"}}`, nil)
 	ts.w.Click(legendButton(t, ts, firstRow, chart.ActHide))
-	if m := written(t, ts); !isJSON(t, m["settings"], `{"theme":"dark","volume":false,"volumeHidden":true}`) {
+	if m := written(t, ts); !isJSON(t, m["settings"], `{"theme":"dark","volume":false}`) {
 		t.Errorf("after Hide the settings are %v", m["settings"])
 	}
 	ts.w.Frame()
@@ -411,6 +412,133 @@ func TestHideAndRemoveTheVolume(t *testing.T) {
 	if ts.chart.ShowVolume || ts.chart.VolumeHidden {
 		t.Error("a removed volume still has its row")
 	}
+
+	// Hidden here, then shown and turned off again in the browser's settings: the browser shows no volume,
+	// and neither does the window.
+	patch(t, ts, "settings", `{"theme":"dark","volume":true}`)
+	ts.w.Frame()
+	ts.w.Click(legendButton(t, ts, firstRow, chart.ActHide))
+	ts.w.Frame()
+	if !ts.chart.VolumeHidden {
+		t.Fatal("Hide didn't keep the row")
+	}
+	patch(t, ts, "settings", `{"theme":"dark","volume":true}`)
+	ts.w.Frame()
+	patch(t, ts, "settings", `{"theme":"dark","volume":false}`)
+	ts.w.Frame()
+	if ts.chart.ShowVolume || ts.chart.VolumeHidden {
+		t.Errorf("after the browser's settings turned the volume on and off the window shows it %v, its row %v",
+			ts.chart.ShowVolume, ts.chart.VolumeHidden)
+	}
+	// A file that says the volume is off shows none, as in the browser, also with a key of an earlier build.
+	again := openStudies(t, `{"panes":[{"symbol":"A:ONE","tf":"1h"}],"settings":{"volume":false,"volumeHidden":true}}`, nil)
+	if again.chart.ShowVolume || again.chart.VolumeHidden {
+		t.Error("a state with the volume off has a volume row")
+	}
+}
+
+// A custom indicator saved elsewhere reaches the list on a chart without indicators too, where no run asks
+// for the list: its name is in the toast when it is added.
+func TestIndicatorsChangedReachesAnEmptyChart(t *testing.T) {
+	mine := ta.Def{ID: "custom:mine", Name: "Mine (MINE)", Overlay: true, Outputs: []ta.Output{{Key: "value"}}}
+	var withMine atomic.Bool
+	ts := openStudies(t, `{"panes":[{"symbol":"A:ONE","tf":"1h","indicators":[]}]}`, func(f *fakeData) {
+		f.defs = func() []ta.Def {
+			if withMine.Load() {
+				return append(ta.All(), mine)
+			}
+			return ta.All()
+		}
+	})
+	withMine.Store(true)
+	ts.IndicatorsChanged()
+	deadline := time.Now().Add(5 * time.Second)
+	for ts.defName(mine.ID) != mine.Name && time.Now().Before(deadline) {
+		select {
+		case <-ts.data.woke:
+		case <-time.After(10 * time.Millisecond):
+		}
+		ts.w.Frame()
+	}
+	ts.addIndicator(mine.ID)
+	ts.w.Frame()
+	if _, ok := ts.w.Find("Added Mine (MINE)"); !ok {
+		t.Errorf("the toast isn't \"Added Mine (MINE)\": %v", ts.w.Texts())
+	}
+}
+
+// A click on the legend's title opens symbol search, as on TradingView.
+func TestTheLegendsTitleOpensSymbolSearch(t *testing.T) {
+	ts := openStudies(t, emaAndRSI, nil)
+	r := ts.regions.chart
+	ts.w.Click(float32(r.Min.X+20), float32(r.Min.Y+16))
+	ts.w.Frame()
+	if !ts.searchOpen() {
+		t.Error("a click on the title didn't open symbol search")
+	}
+}
+
+// Removing an indicator leaves one built on it, which says that its source is missing, as in the browser.
+func TestAChildOfARemovedIndicator(t *testing.T) {
+	ts := openStudies(t, `{"panes":[{"symbol":"A:ONE","tf":"1h","indicators":[`+
+		`{"uid":"r1","id":"rsi","params":{}},{"uid":"s1","id":"sma","params":{"source":"ind:r1:value"}}]}]}`, nil)
+	ts.removeIndicator("r1")
+	waitForStudies(t, ts)
+	if s := studyByID(t, ts.chart, "s1"); s.Err != "Its source indicator is missing" || len(ts.chart.Studies()) != 1 {
+		t.Errorf("the SMA of the removed RSI says %q among %v", s.Err, studyNames(ts.chart))
+	}
+}
+
+// A run whose time runs out gives each of the pane's indicators, as the run had them, a row with the error,
+// and none of them waits: a removed one has no row, one added just before has one.
+func TestAWholeRunThatFails(t *testing.T) {
+	var hang atomic.Bool
+	ts := openStudies(t, emaAndRSI, func(f *fakeData) {
+		f.compute = func(ctx context.Context, id string, bars []series.Candle, p map[string]any) (*ta.Result, error) {
+			if hang.Load() {
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}
+			return ta.Compute(id, bars, p)
+		}
+	})
+	quiet(t)
+	hang.Store(true)
+	ts.studies.runs.Timeout = 50 * time.Millisecond
+	ts.removeIndicator("r1")
+	uid := ts.addIndicator("sma")
+	waitForStudies(t, ts)
+	got := ts.chart.Studies()
+	if len(got) != 2 || got[0].ID != "e1" || got[1].ID != uid {
+		t.Fatalf("after a run that failed the studies are %v", studyNames(ts.chart))
+	}
+	for _, s := range got {
+		if s.Err != "Couldn't compute it: context deadline exceeded" || s.Pending || s.Name == "" {
+			t.Errorf("%s (%s) says %q, pending %v", s.ID, s.Name, s.Err, s.Pending)
+		}
+	}
+}
+
+// A chart load drops the other timeframes' bars, and cancels a load of them that is still running.
+func TestAChartLoadCancelsTheOtherTimeframesLoad(t *testing.T) {
+	gate := make(chan struct{})
+	ts := openStudies(t, `{"panes":[{"symbol":"A:ONE","tf":"1h","indicators":[{"uid":"e1","id":"ema","params":{},"tf":"1D"}]}]}`,
+		func(f *fakeData) {
+			f.tfBars = map[string][]series.Candle{"1D": dailyBars(60)}
+			f.gates = map[string]chan struct{}{"1D": gate}
+			f.gateEnded = make(chan error, 4)
+		})
+	ts.setSymbol("B:TWO")
+	waitForStudies(t, ts)
+	select {
+	case err := <-ts.data.gateEnded:
+		if err != context.Canceled {
+			t.Errorf("the 1D load of A:ONE ended with %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the 1D load of A:ONE wasn't cancelled")
+	}
+	close(gate)
 }
 
 // The collapse button under the price pane's rows hides them, and the window remembers it.
@@ -581,7 +709,10 @@ func TestHigherTimeframeLoadsItsBars(t *testing.T) {
 	ts.w.Advance(61 * time.Second)
 	ts.cfg.Now = func() time.Time { return testStart.Add(61 * time.Second) }
 	ts.onLiveBars()
-	ts.w.Frame()
+	// The load runs on a goroutine of its own, which asks the data when it gets to it.
+	for deadline := time.Now().Add(5 * time.Second); daily() < 2 && time.Now().Before(deadline); {
+		time.Sleep(time.Millisecond)
+	}
 	waitForStudies(t, ts)
 	if n := daily(); n != 2 {
 		t.Errorf("after a minute of live bars the 1D bars were asked %d times in all, want 2", n)
@@ -701,8 +832,8 @@ const newUIDInFile = "i-new"
 var writeBrowserFile = flag.Bool("write-browser-file", false, "write "+browserFile+" instead of comparing with it")
 
 // The browser reads back what the shell writes: every entry, the keys the shell doesn't know, and the
-// volume's hidden state, which only the shell reads. The file is compared with what the shell writes now;
-// with -write-browser-file it is written instead.
+// volume setting. The file is compared with what the shell writes now; with -write-browser-file it is
+// written instead.
 func TestTheBrowserReadsWhatTheShellWrites(t *testing.T) {
 	ts := openStudies(t, `{"panes":[{"symbol":"A:ONE","tf":"1h","indicators":[`+
 		`{"uid":"i1","id":"custom:gone","params":{"x":1},"extra":true},`+

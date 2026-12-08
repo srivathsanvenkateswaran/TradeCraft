@@ -73,11 +73,8 @@ type view struct {
 	Indicators []state.Indicator
 	Theme      string // "dark" or "light"
 	Volume     bool
-	// VolumeHidden is whether a volume that isn't shown keeps its legend row with Show: the settings'
-	// volumeHidden (see volumeHiddenKey).
-	VolumeHidden bool
-	Bars         int
-	UTC          bool
+	Bars       int
+	UTC        bool
 	// Favourites is the starred intervals, when the settings have a list of them (HasFavourites).
 	Favourites    []string
 	HasFavourites bool
@@ -120,7 +117,6 @@ func viewOf(s *state.State) view {
 		if st.Volume != nil {
 			v.Volume = *st.Volume
 		}
-		v.VolumeHidden = !v.Volume && volumeHiddenOf(st)
 		if st.Bars != nil {
 			v.Bars = min(max(*st.Bars, minBars), series.MaxBars)
 		}
@@ -294,7 +290,10 @@ func (s *Shell) sync() {
 			s.chart.SetMode(scale.Normal)
 		}
 	}
-	s.chart.ShowVolume, s.chart.VolumeHidden = v.Volume, v.VolumeHidden
+	if v.Volume {
+		s.studies.volumeRow = false
+	}
+	s.chart.ShowVolume, s.chart.VolumeHidden = v.Volume, !v.Volume && s.studies.volumeRow
 	if first || v.Symbol != old.Symbol || v.TF != old.TF || v.Bars != old.Bars || v.UTC != old.UTC {
 		s.load(v.Symbol, v.TF, v.Bars)
 	}

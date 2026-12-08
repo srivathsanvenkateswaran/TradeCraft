@@ -59,8 +59,7 @@
     ],
     "settings": {
       "theme": "dark",
-      "volume": false,
-      "volumeHidden": true
+      "volume": false
     }
   }
 }

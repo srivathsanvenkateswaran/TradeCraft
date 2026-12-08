@@ -13,8 +13,8 @@
 // the types from the Store.
 //
 // The shell's methods are called on the goroutine that lays it out, except Pinch and IndicatorsChanged,
-// which may be called on any. Nothing that can wait runs there: loads and saves run on goroutines that end with one Config.Wake.
-// The shell asks for no frame of its own.
+// which may be called on any. Nothing that can wait runs there: loads and saves run on goroutines that
+// end with one Config.Wake. The shell asks for no frame of its own.
 package shell
 
 import (

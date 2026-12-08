@@ -553,3 +553,23 @@ func TestRunStopsWhenTheContextEnds(t *testing.T) {
 		t.Errorf("err %v, hook called %d times for 3 indicators", err, calls)
 	}
 }
+
+// A context that ends while the last indicator is computed ends the run as it does before any other: no
+// results and the context's error, not a result whose last indicator has that error.
+func TestTheContextEndingDuringTheLastIndicator(t *testing.T) {
+	lib := xLib()
+	ctx, cancel := context.WithCancel(context.Background())
+	calc := lib.calc["x"]
+	n := 0
+	lib.calc["x"] = func(bars []series.Candle, p map[string]any) (*ta.Result, error) {
+		if n++; n == 2 {
+			cancel()
+			return nil, ctx.Err()
+		}
+		return calc(bars, p)
+	}
+	res, err := Run(ctx, lib, []Spec{spec("a", "x", nil), spec("b", "x", nil)}, testBars(10, 0, 60), "1m", noMTF, nil)
+	if !errors.Is(err, context.Canceled) || res != nil {
+		t.Errorf("res %v err %v", res, err)
+	}
+}

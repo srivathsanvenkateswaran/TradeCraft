@@ -42,7 +42,7 @@ test("the legend's labels are the browser's", () => {
   }
 });
 
-test("the browser saves the indicators and the volume's hidden state back unchanged", () => {
+test("the browser saves the indicators and the volume setting back unchanged", () => {
   const state = structuredClone(file.state);
   const sent = snapshot(state);
   // init: the settings with the browser's defaults under what the state has; collectPanes: the panes' cfg.
@@ -51,5 +51,4 @@ test("the browser saves the indicators and the volume's hidden state back unchan
   const { patch } = changedKeys(sent, state);
   assert.deepEqual(patch.panes[0].indicators, file.state.panes[0].indicators);
   assert.equal(patch.settings.volume, false);
-  assert.equal(patch.settings.volumeHidden, true);
 });

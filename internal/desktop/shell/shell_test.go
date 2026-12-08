@@ -83,6 +83,8 @@ type fakeData struct {
 	// for a timeframe it has wait until the channel is closed or its context ends.
 	tfBars map[string][]series.Candle
 	gates  map[string]chan struct{}
+	// gateEnded, when set, gets why a call that waited at a gate ended by its context.
+	gateEnded chan error
 }
 
 // computeCall is what the shell asked fakeData.Compute for.
@@ -158,6 +160,9 @@ func (f *fakeData) Candles(ctx context.Context, symbol, tf string, limit int) (s
 		select {
 		case <-gate:
 		case <-ctx.Done():
+			if f.gateEnded != nil {
+				f.gateEnded <- ctx.Err()
+			}
 			return series.Chart{}, ctx.Err()
 		}
 	}

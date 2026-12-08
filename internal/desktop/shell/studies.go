@@ -45,11 +45,6 @@ const (
 	runTimeout = loadTimeout
 )
 
-// volumeHiddenKey is the key of settings that says a volume that isn't shown keeps its legend row with
-// Show, as TradingView keeps a hidden volume's: true, or left out. Today's browser version keeps it without
-// reading it, and reads settings.volume as before.
-const volumeHiddenKey = "volumeHidden"
-
 // studies is the shell's part that runs the indicators.
 type studies struct {
 	runs loader.Loader[*studyRun]
@@ -88,6 +83,14 @@ type studies struct {
 	cancel context.CancelFunc
 
 	tip legendTip // the tooltip of the legend button under the pointer
+
+	// volumeRow is whether the volume, while it is off, keeps its legend row with Show: it was hidden with
+	// the row's button in this window. A volume turned on from anywhere ends it.
+	volumeRow bool
+
+	// What the last run was started with, for the rows of a run that fails as a whole.
+	runSpecs []indicators.Spec
+	runTf    string
 }
 
 // studyRun is a run's result: the chart's studies, computed on the display bars of the chart's Generation
@@ -100,12 +103,14 @@ type studyRun struct {
 // mtfKey is another timeframe's bars of a symbol.
 type mtfKey struct{ symbol, tf string }
 
-// mtfBarsOf is what came for an mtfKey. at is zero until the first load of it ended.
+// mtfBarsOf is what came for an mtfKey. at is zero until the first load of it ended. cancel ends the load
+// in flight.
 type mtfBarsOf struct {
 	bars    []series.Candle
 	err     error
 	at      time.Time
 	loading bool
+	cancel  context.CancelFunc
 }
 
 // legendTip is the legend button whose tooltip shows: a Spot over it, made anew for each button, as a
@@ -137,13 +142,22 @@ func (s *Shell) stopStudies() {
 	s.studies.cancel()
 }
 
-// IndicatorsChanged says that the list of indicators changed: a custom one was saved or deleted. The next
-// run asks Data.Indicators again, and one starts at the next frame, which it asks for. It may be called
-// on any goroutine.
+// IndicatorsChanged says that the list of indicators changed: a custom one was saved or deleted. The list
+// is asked of Data.Indicators again, and a run starts at the next frame, which it asks for. It may be
+// called on any goroutine.
 func (s *Shell) IndicatorsChanged() {
-	s.studies.asked.Add(1)
-	s.studies.rerun.Store(true)
+	st := &s.studies
+	st.asked.Add(1)
+	st.rerun.Store(true)
 	s.cfg.Wake()
+	// The list is asked for now, not only by a run, which a chart without indicators doesn't start: the
+	// picker and the toasts read it. Its frame shows what changed.
+	go func() {
+		s.indicatorDefs(st.ctx, false)
+		if st.ctx.Err() == nil {
+			s.cfg.Wake()
+		}
+	}()
 }
 
 // onLiveBars is what live bars do once the chart has them (PR 4's onBars calls it, on the UI thread): a
@@ -163,8 +177,8 @@ func (s *Shell) onLiveBars() {
 }
 
 // takeStudies hands the result of the run that ended to the chart. A run that failed as a whole (its time
-// ran out) leaves the rows with the error, so that none of them waits for values that won't come. Values
-// for display bars that have moved since the run began start another run.
+// ran out) gives the indicators it had a row with the error, so that none of them waits for values that
+// won't come. Values for display bars that have moved since the run began start another run.
 func (s *Shell) takeStudies() {
 	st := &s.studies
 	if st.rerun.Swap(false) {
@@ -176,7 +190,7 @@ func (s *Shell) takeStudies() {
 	}
 	if r.Err != nil {
 		logf("shell: the indicators weren't computed: %v", r.Err)
-		s.chart.SetStudies(failedStudies(s.chart.Studies(), r.Err))
+		s.chart.SetStudies(s.failedStudies(r.Err))
 		return
 	}
 	s.chart.SetStudies(r.Val.studies)
@@ -185,12 +199,21 @@ func (s *Shell) takeStudies() {
 	}
 }
 
-// failedStudies is a copy of old in which every study has the error err and no values.
-func failedStudies(old []chart.Study, err error) []chart.Study {
-	out := make([]chart.Study, len(old))
-	for i, o := range old {
-		out[i] = chart.Study{ID: o.ID, Name: o.Name, Args: o.Args, Pane: o.Pane, Hidden: o.Hidden,
-			Err: "Couldn't compute it: " + err.Error()}
+// failedStudies is a study for each indicator of the last run that the list has, with the error err, no
+// values and the pane it would have.
+func (s *Shell) failedStudies(err error) []chart.Study {
+	st := &s.studies
+	st.defsMu.Lock()
+	lib := &dataLib{defs: st.defs}
+	st.defsMu.Unlock()
+	res := make([]indicators.Result, len(st.runSpecs))
+	for i, sp := range st.runSpecs {
+		_, known := lib.Get(sp.ID)
+		res[i] = indicators.Result{Spec: sp, Known: known, Pane: -1}
+	}
+	out := studiesOf(lib, st.runSpecs, res, st.runTf, 0)
+	for i := range out {
+		out[i].Err = "Couldn't compute it: " + err.Error()
 	}
 	return out
 }
@@ -239,6 +262,7 @@ func (s *Shell) startRun() {
 		}
 	}
 	typ, gen := s.chart.Type(), s.chart.Generation()
+	st.runSpecs, st.runTf = specs, tf
 	data := s.cfg.Data
 	var each func()
 	if s.cfg.Web {
@@ -375,9 +399,9 @@ func (s *Shell) mtfFor(symbol string) indicators.MTF {
 // loadMTF loads e's bars on a goroutine. What e had stays until they come. The caller holds mtfMu.
 func (s *Shell) loadMTF(k mtfKey, e *mtfBarsOf) {
 	st, data, now := &s.studies, s.cfg.Data, s.cfg.Now
-	e.loading = true
+	ctx, cancel := context.WithTimeout(st.ctx, loadTimeout)
+	e.loading, e.cancel = true, cancel
 	go func() {
-		ctx, cancel := context.WithTimeout(st.ctx, loadTimeout)
 		ch, err := data.Candles(ctx, k.symbol, k.tf, mtfBars)
 		cancel()
 		var bars []series.Candle
@@ -397,11 +421,17 @@ func (s *Shell) loadMTF(k mtfKey, e *mtfBarsOf) {
 	}()
 }
 
-// forgetMTF drops the other timeframes' bars, as the browser does when it loads a chart.
+// forgetMTF drops the other timeframes' bars, as the browser does when it loads a chart, and cancels their
+// loads in flight.
 func (s *Shell) forgetMTF() {
 	st := &s.studies
 	st.mtfMu.Lock()
 	defer st.mtfMu.Unlock()
+	for _, e := range st.mtf {
+		if e.loading {
+			e.cancel()
+		}
+	}
 	clear(st.mtf)
 }
 
@@ -518,90 +548,6 @@ func wouldBePanes(lib indicators.Lib, specs []indicators.Spec, res []indicators.
 		out[i] = number[key]
 	}
 	return out
-}
-
-// colorCache parses the colours of one run, each text once: a histogram has one per bar, of a few kinds.
-type colorCache map[string]color.NRGBA
-
-// parse is cssColor of s, or the zero colour (the series' own) when s isn't one.
-func (c colorCache) parse(s string) (color.NRGBA, bool) {
-	if s == "" {
-		return color.NRGBA{}, false
-	}
-	if col, ok := c[s]; ok {
-		return col, col != color.NRGBA{}
-	}
-	col, ok := cssColor(s)
-	c[s] = col
-	return col, ok
-}
-
-// cssColor reads the colours that indicators give: #rgb, #rgba, #rrggbb, #rrggbbaa, rgb(r, g, b) and
-// rgba(r, g, b, a) with a from 0 to 1.
-func cssColor(s string) (color.NRGBA, bool) {
-	s = strings.TrimSpace(s)
-	if h, ok := strings.CutPrefix(s, "#"); ok {
-		var v [8]uint8
-		for i, ch := range []byte(h) {
-			n, ok := hexDigit(ch)
-			if !ok || i >= len(v) {
-				return color.NRGBA{}, false
-			}
-			v[i] = n
-		}
-		switch len(h) {
-		case 3, 4:
-			c := color.NRGBA{v[0] * 17, v[1] * 17, v[2] * 17, 255}
-			if len(h) == 4 {
-				c.A = v[3] * 17
-			}
-			return c, true
-		case 6, 8:
-			c := color.NRGBA{v[0]<<4 | v[1], v[2]<<4 | v[3], v[4]<<4 | v[5], 255}
-			if len(h) == 8 {
-				c.A = v[6]<<4 | v[7]
-			}
-			return c, true
-		}
-		return color.NRGBA{}, false
-	}
-	lower := strings.ToLower(s)
-	var args string
-	switch {
-	case strings.HasPrefix(lower, "rgba(") && strings.HasSuffix(lower, ")"):
-		args = lower[5 : len(lower)-1]
-	case strings.HasPrefix(lower, "rgb(") && strings.HasSuffix(lower, ")"):
-		args = lower[4 : len(lower)-1]
-	default:
-		return color.NRGBA{}, false
-	}
-	parts := strings.Split(args, ",")
-	if len(parts) != 3 && len(parts) != 4 {
-		return color.NRGBA{}, false
-	}
-	var c [4]float64
-	c[3] = 1
-	for i, p := range parts {
-		v, err := strconv.ParseFloat(strings.TrimSpace(p), 64)
-		if err != nil {
-			return color.NRGBA{}, false
-		}
-		c[i] = v
-	}
-	byte8 := func(v float64) uint8 { return uint8(min(max(v, 0), 255) + 0.5) }
-	return color.NRGBA{byte8(c[0]), byte8(c[1]), byte8(c[2]), byte8(c[3] * 255)}, true
-}
-
-func hexDigit(c byte) (uint8, bool) {
-	switch {
-	case c >= '0' && c <= '9':
-		return c - '0', true
-	case c >= 'a' && c <= 'f':
-		return c - 'a' + 10, true
-	case c >= 'A' && c <= 'F':
-		return c - 'A' + 10, true
-	}
-	return 0, false
 }
 
 // sameIndicators is whether a and b compute and show the same: their keys besides the ones the shell
@@ -739,28 +685,17 @@ func (s *Shell) toggleVolume() {
 // removeVolume takes the volume and its legend row away. The browser's settings show it again.
 func (s *Shell) removeVolume() { s.setVolume(false, false) }
 
-// setVolume writes settings.volume, and the volumeHiddenKey while hidden.
-func (s *Shell) setVolume(show, hidden bool) {
+// setVolume writes the browser's settings.volume, the only volume setting the state has. That the row of a
+// hidden volume stays with Show is the window's alone (studies.volumeRow): the state reads the same in the
+// window and the browser, whatever happened before.
+func (s *Shell) setVolume(show, keepRow bool) {
+	s.studies.volumeRow = keepRow
 	s.update(func(st *state.State) {
 		if st.Settings == nil {
 			st.Settings = &state.Settings{}
 		}
 		st.Settings.Volume = &show
-		if hidden {
-			if st.Settings.Extra == nil {
-				st.Settings.Extra = map[string]json.RawMessage{}
-			}
-			st.Settings.Extra[volumeHiddenKey] = json.RawMessage(`true`)
-		} else {
-			delete(st.Settings.Extra, volumeHiddenKey)
-		}
 	})
-}
-
-// volumeHiddenOf is whether the settings say that a volume that isn't shown keeps its row.
-func volumeHiddenOf(st *state.Settings) bool {
-	var on bool
-	return st.Extra[volumeHiddenKey] != nil && json.Unmarshal(st.Extra[volumeHiddenKey], &on) == nil && on
 }
 
 // setLegendCollapsed hides the legend's rows on the price pane, or shows them, and remembers it in the

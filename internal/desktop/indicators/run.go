@@ -79,8 +79,8 @@ const missingSource = "Its source indicator is missing"
 // or panics gives that indicator Err and the others still run. Results are in the specs' order.
 //
 // Run stops before the next indicator once ctx is done (a newer run has started) and returns ctx's
-// error with no results. each, when not nil, is called after every indicator; the browser build uses
-// it to yield to the page.
+// error with no results, also when ctx ended while the last one was computed. each, when not nil, is
+// called after every indicator; the browser build uses it to yield to the page.
 func Run(ctx context.Context, lib Lib, specs []Spec, bars []series.Candle, chartTf string, mtf MTF, each func()) ([]Result, error) {
 	out := make([]Result, len(specs))
 	computed := map[string]*ta.Result{} // chart.js's indResults, by uid
@@ -182,7 +182,7 @@ func Run(ctx context.Context, lib Lib, specs []Spec, bars []series.Candle, chart
 			r.Levels = slices.Clone(d.Levels)
 		}
 	}
-	for _, i := range order(specs) {
+	for _, i := range Order(specs) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
@@ -191,15 +191,17 @@ func Run(ctx context.Context, lib Lib, specs []Spec, bars []series.Candle, chart
 			each()
 		}
 	}
+	// A context that ended during the last indicator ends the run as before any other.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	return out, nil
 }
 
 // Order is the order Run computes specs in, as indices into specs: by how many indicators each is built
 // on, a stable sort as chart.js's, so a source comes before what is built on it. A cycle stops the count.
 // Panes are numbered in this order.
-func Order(specs []Spec) []int { return order(specs) }
-
-func order(specs []Spec) []int {
+func Order(specs []Spec) []int {
 	byUID := make(map[string]int, len(specs))
 	for i, sp := range specs {
 		byUID[sp.UID] = i // new Map(entries): a repeated uid is the last one's
