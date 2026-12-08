@@ -8,32 +8,43 @@ a limit.
 
 ## Results
 
-Not measured yet. For each run: the date, the commit, the browser's version, and what else the Mac was doing.
+2026-12-09, 04:57 to 05:05 IST, commit cdcef42, the reference Mac at a load of about 3: a Firefox tab of the owner's
+held one core all the time. Chrome 158 was driven by Playwright with the page set to 1280 × 800 at 2×. Every number
+is the median of five runs. Firefox and Safari aren't measured yet.
 
 | | Limit in Chrome | Chrome | Firefox | Safari |
 | --- | --- | ---: | ---: | ---: |
-| Version | | | | |
-| Size of the program with gzip (`build.json`) | 8,000,000 bytes | | | |
-| First chart, first visit, median of five | 2,000 ms | | | |
-| First chart, cached, median of five | 1,000 ms | | | |
-| Panning 1,280 candles | 55 fps | | | |
-| Idle for 10 s, EMA 21 and RSI on the chart | 0 frames | | | |
+| Version | | 158 | | |
+| Size of the program with gzip (`build.json`) | 8,000,000 bytes | 5,391,145 | | |
+| First chart, first visit, median of five | 2,000 ms | 249 ms | | |
+| First chart, cached, median of five | 1,000 ms | 253 ms | | |
+| Panning 1,280 candles | 55 fps | 60.1 fps | | |
+| Idle for 10 s, EMA 21 and RSI on the chart | 0 frames | 0 | | |
+
+One of the five idle runs had 1 frame. The bottom bar's clock draws one when the minute changes.
+
+The server is on the same Mac, so the first visit has no network in it: the 5.4 MB came within 70 ms. From another
+computer the download adds its own time. The first of the five first visits took 405 ms. In the other four Chrome had
+already run the program once, which `-fresh` doesn't undo.
+
+**With indicators the page misses frames.** EMA 21, RSI and MACD pan at 41.5 fps. A frame takes 24 ms, of which the
+layout is 5.6 ms and the rest is giving it to WebGL. The limit is for candles alone, and those take 11 ms.
 
 Recorded, without a limit:
 
 | | Chrome | Firefox | Safari |
 | --- | ---: | ---: | ---: |
-| Panning 1,280 candles: between frames p50, p99, longest | | | |
-| The same: build p99, frame p99 | | | |
-| Panning with EMA 21, an RSI pane and a MACD pane: fps | | | |
-| The same: between frames p50, p99, longest | | | |
-| The same: build p99, frame p99 | | | |
-| Panning with a custom indicator and a live bar every 2 s: fps, runs of the indicator | | | |
-| The same: between frames p50, p99, longest | | | |
-| Decoding the answer with 50,000 bars: the first time, p50, longest | | | |
-| `Update` of a state with 5,000 drawings: the first time, p50, longest | | | |
-| Memory after a pan (`memoryMB`) | | | |
-| Smallest step of the clock (`clockMs`), with `?bench=pan` and with `?bench=load` | | | |
+| Panning 1,280 candles: between frames p50, p99, longest | 16.7, 18.5, 27.5 ms | | |
+| The same: build p99, frame p99 | 2.0, 12.5 ms | | |
+| Panning with EMA 21, an RSI pane and a MACD pane: fps | 41.5 | | |
+| The same: between frames p50, p99, longest | 23.8, 29.7, 55.4 ms | | |
+| The same: build p99, frame p99 | 6.1, 26.0 ms | | |
+| Panning with a custom indicator and a live bar every 2 s: fps, runs of the indicator | 58.1, 4 | | |
+| The same: between frames p50, p99, longest | 16.6, 60.2, 73.5 ms | | |
+| Decoding the answer with 50,000 bars: the first time, p50, longest | 93.5, 91.6, 95.0 ms | | |
+| `Update` of a state with 5,000 drawings: the first time, p50, longest | 25.1, 26.6, 34.4 ms | | |
+| Memory after a pan (`memoryMB`) | 45 MB, 86 MB with the indicators | | |
+| Smallest step of the clock (`clockMs`), with `?bench=pan` and with `?bench=load` | 0.005, 0.1 ms | | |
 
 ## A run, step by step
 
