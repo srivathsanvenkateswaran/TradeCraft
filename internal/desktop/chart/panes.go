@@ -92,8 +92,10 @@ func (c *Chart) layoutPanes(f *frame, numbers, heights []int) {
 }
 
 // paneScales fits each indicator pane's scale to its studies' values in view, which for a histogram
-// include 0, with the price scale's margins. The panes measure in prices whatever the price pane's mode.
+// include 0, with the price scale's margins: TradingView's Canvas › Margins hold for every pane. The panes
+// measure in prices whatever the price pane's mode.
 func (c *Chart) paneScales(f *frame) {
+	m := c.margins()
 	for k := range f.panes {
 		p := &f.panes[k]
 		p.volume, p.precision, p.dec = false, 0, f.decimals
@@ -106,6 +108,7 @@ func (c *Chart) paneScales(f *frame) {
 		lo, hi := c.studySpan(f, p.pane, math.Inf(1), math.Inf(-1))
 		p.empty = lo > hi
 		p.ps = scale.NewPriceScale(p.h, lo, hi, paneMinMove)
+		p.ps.MarginTop, p.ps.MarginBot = m.Top, m.Bottom
 		p.ticks = nil
 		if p.empty {
 			continue
