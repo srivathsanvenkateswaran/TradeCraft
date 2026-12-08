@@ -104,8 +104,9 @@ func editingKey(k Key) (key string, forward, cancel bool) {
 	return name, true, true
 }
 
-// latin is the letter or digit that a key types, as it is if it is a Latin one. One of another alphabet is the
-// Latin letter or the digit at the key's place, or itself where that has none.
+// latin is the letter or digit that a key types, as it is if it is a Latin one. A digit of another script is
+// the one of the same value, wherever its key is: a Thai keyboard has its 1 at Q. A letter of another alphabet
+// is the Latin one at the key's place, or itself where that has none.
 func latin(k Key) (string, bool) {
 	if k.Key == "" {
 		return "", false
@@ -118,11 +119,23 @@ func latin(k Key) (string, bool) {
 	if k.Key[0] < utf8.RuneSelf {
 		return k.Key, true
 	}
-	first, _ := utf8.DecodeRuneInString(k.Key)
-	if c, ok := letterOrDigit(k.Code); ok && (c[0] >= 'a' || unicode.IsDigit(first)) {
+	if r, n := utf8.DecodeRuneInString(k.Key); n == len(k.Key) && unicode.IsDigit(r) {
+		return digit(r), true
+	}
+	if c, ok := letterOrDigit(k.Code); ok && c[0] >= 'a' {
 		return c, true // é on a French keyboard is at the place of 2, and isn't a 2
 	}
 	return k.Key, true
+}
+
+// digit is the digit 0 to 9 with the value of r, a digit of any script. Unicode has each script's ten in a row
+// from its 0, and zero is the first of some rows that follow each other.
+func digit(r rune) string {
+	zero := r
+	for unicode.IsDigit(zero - 1) {
+		zero--
+	}
+	return string('0' + (r-zero)%10)
 }
 
 // letterOrDigit is the letter or digit of a key's place on the keyboard, from the DOM event's code:

@@ -1,6 +1,9 @@
 package webclient
 
-import "testing"
+import (
+	"testing"
+	"unicode"
+)
 
 func TestForward(t *testing.T) {
 	for _, c := range []struct {
@@ -32,6 +35,11 @@ func TestForward(t *testing.T) {
 		{"a Cyrillic letter at a sign's place", Key{Key: "ж", Code: "Semicolon"}, "ж", true, false},
 		{"a French digit's letter", Key{Key: "é", Code: "Digit2"}, "é", true, false},
 		{"a Persian digit", Key{Key: "۴", Code: "Digit4"}, "4", true, false},
+		// A digit is what it says, wherever its key is.
+		{"a Thai 1 at the place of Q", Key{Key: "๑", Code: "KeyQ", Shift: true}, "1", true, false},
+		{"an Arabic 4 of the number pad", Key{Key: "٤", Code: "Numpad4"}, "4", true, false},
+		{"a Devanagari 9 at another digit's place", Key{Key: "९", Code: "Digit2"}, "9", true, false},
+		{"a wide 0", Key{Key: "０", Code: "Digit0"}, "0", true, false},
 		{"Z on a German keyboard", Key{Key: "z", Code: "KeyY"}, "z", true, false},
 		{"A on a French keyboard", Key{Key: "a", Code: "KeyQ"}, "a", true, false},
 		{"a Cyrillic letter in a field", Key{Key: "у", Code: "KeyE", OnTextArea: true}, "", false, false},
@@ -167,5 +175,22 @@ func TestHide(t *testing.T) {
 		if got := Hide(c.in); got != c.want {
 			t.Errorf("%s: %v", c.name, got)
 		}
+	}
+}
+
+// Unicode's digits come in tens, each from its 0 on, which is what digit counts from.
+func TestDigitsOfAllScripts(t *testing.T) {
+	n := 0
+	for r := rune(0); r <= unicode.MaxRune; r++ {
+		if !unicode.IsDigit(r) {
+			continue
+		}
+		if got, want := digit(r), string(rune('0'+n%10)); got != want {
+			t.Errorf("%q (%U) is %s, want %s", r, r, got, want)
+		}
+		n++
+	}
+	if n%10 != 0 {
+		t.Errorf("there are %d digits", n)
 	}
 }
