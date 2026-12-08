@@ -33,7 +33,6 @@ type batch struct {
 	histGroups                     []colorRects  // a study's histogram's columns, by colour
 	line, outline                  []f32.Point   // see drawLine: the points of the line, and of its pieces
 	pieces, downPieces             [][]f32.Point // and those pieces, which are in outline
-	straight                       int           // how many straight pieces a study's line in pieces has (see studyLine)
 	above, below                   [][]f32.Point // what the fills reach up and down to; Area has only the first
 	yang, yin                      [][]f32.Point // see kagiRuns, parts of line
 	corners                        [][4]dash.Pt  // see kagiCorner

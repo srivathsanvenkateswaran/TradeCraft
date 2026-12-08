@@ -438,47 +438,21 @@ func TestStrokePieces(t *testing.T) {
 					}
 					pts = append(pts, p)
 				}
-				for _, merge := range []bool{false, true} {
-					polys, _ := strokeLine(nil, nil, pts, width, merge)
-					lo, hi := f32.Pt(1e6, 1e6), f32.Pt(-1e6, -1e6)
-					for _, p := range pts {
-						lo = f32.Pt(min(lo.X, p.X), min(lo.Y, p.Y))
-						hi = f32.Pt(max(hi.X, p.X), max(hi.Y, p.Y))
-					}
-					for y := lo.Y - width; y < hi.Y+width; y += 0.37 {
-						for x := lo.X - width; x < hi.X+width; x += 0.37 {
-							p := f32.Pt(x, y)
-							d := strokeDistance(pts, p, width)
-							if in := inside(t, polys, p); math.Abs(d) > 0.06 && in != (d < 0) {
-								t.Fatalf("step %v, spacing %g, width %g, merge %v: %v is inside is %v, its distance from the edge %.2f", step, spacing, width, merge, p, in, d)
-							}
+				polys, _ := strokePieces(nil, nil, pts, width)
+				lo, hi := f32.Pt(1e6, 1e6), f32.Pt(-1e6, -1e6)
+				for _, p := range pts {
+					lo = f32.Pt(min(lo.X, p.X), min(lo.Y, p.Y))
+					hi = f32.Pt(max(hi.X, p.X), max(hi.Y, p.Y))
+				}
+				for y := lo.Y - width; y < hi.Y+width; y += 0.37 {
+					for x := lo.X - width; x < hi.X+width; x += 0.37 {
+						p := f32.Pt(x, y)
+						d := strokeDistance(pts, p, width)
+						if in := inside(t, polys, p); math.Abs(d) > 0.06 && in != (d < 0) {
+							t.Fatalf("step %v, spacing %g, width %g: %v is inside is %v, its distance from the edge %.2f", step, spacing, width, p, in, d)
 						}
 					}
 				}
-			}
-		}
-	}
-	// A line that bends a little at each point, as an average does, is a few polygons with merge, of at
-	// most mergedPieces pieces each, and covers the same.
-	var curve []f32.Point
-	for i := range 200 {
-		curve = append(curve, f32.Pt(float32(i)*2, 100+40*float32(math.Sin(float64(i)/40))))
-	}
-	each, _ := strokeLine(nil, nil, curve, 2, false)
-	merged, _ := strokeLine(nil, nil, curve, 2, true)
-	if len(each) != 199 || len(merged) > 199/mergedPieces+2 {
-		t.Errorf("%d polygons, and %d with merge", len(each), len(merged))
-	}
-	for _, poly := range merged {
-		if len(poly) > 2*(mergedPieces+1)+2 {
-			t.Errorf("a merged polygon has %d points", len(poly))
-		}
-	}
-	for y := float32(55); y < 145; y += 0.37 {
-		for x := float32(-2); x < 402; x += 0.37 {
-			p := f32.Pt(x, y)
-			if d := strokeDistance(curve, p, 2); math.Abs(d) > 0.06 && inside(t, merged, p) != (d < 0) {
-				t.Fatalf("merged: %v is inside is %v, its distance from the edge %.2f", p, inside(t, merged, p), d)
 			}
 		}
 	}
@@ -849,8 +823,8 @@ func TestBaselineRow(t *testing.T) {
 	}
 }
 
-// An overlay is one straight piece per pair of neighbours that both have a value, in a polygon of its
-// own or in the one before it's. A value on its own isn't drawn, and neither is an overlay without any.
+// An overlay is one piece per pair of neighbours that both have a value. A value on its own isn't
+// drawn, and neither is an overlay without any.
 func TestOverlayLineHasGaps(t *testing.T) {
 	c, frame := typeChart(Candles, fixtureBars(t, 400))
 	values := func(without ...int) []float64 {
@@ -866,10 +840,7 @@ func TestOverlayLineHasGaps(t *testing.T) {
 	pieces := func(v []float64) int {
 		c.SetLines([]Overlay{{Label: "EMA", Color: Dark.Accent, Width: 2, Values: v}})
 		frame()
-		if n := len(c.batch.pieces); n > c.batch.straight || n == 0 && c.batch.straight > 0 {
-			t.Fatalf("%d polygons for %d straight pieces", n, c.batch.straight)
-		}
-		return c.batch.straight
+		return len(c.batch.pieces)
 	}
 	all := pieces(values())
 	if want := c.last.dhi - c.last.dlo; all != want {

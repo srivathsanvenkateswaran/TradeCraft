@@ -94,7 +94,7 @@ func TestLineBreaksAtGapsAndBreaks(t *testing.T) {
 			t.Errorf("%v: %d points", tc.values, len(b.line))
 		}
 		// Each straight part of a line is a piece of its own, and they are in order.
-		if len(b.pieces) != len(tc.drawn) || b.straight != len(tc.drawn) {
+		if len(b.pieces) != len(tc.drawn) {
 			t.Fatalf("%v: %d straight pieces, want %d", tc.values, len(b.pieces), len(tc.drawn))
 		}
 		for k, p := range b.pieces {

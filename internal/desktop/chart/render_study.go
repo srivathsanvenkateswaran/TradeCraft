@@ -45,19 +45,17 @@ func (c *Chart) drawStudies(ops *op.Ops, f *frame, pane int) {
 	}
 }
 
-// studyLine draws a LineSeries with the pieces of the lines of drawLine, of which those that hardly bend
-// share a polygon (see strokeLine). A value that isn't a number ends a piece, and so does a break, which
-// starts the next one. The browser gets the
+// studyLine draws a LineSeries with the same pieces as the lines of drawLine (see strokePieces). A value
+// that isn't a number ends a piece, and so does a break, which starts the next one. The browser gets the
 // same picture from transparent points (lineData). A piece of one point isn't drawn.
 func (c *Chart) studyLine(ops *op.Ops, f *frame, s *Series) {
 	b := &c.batch
 	width := s.width() * float32(f.ratio)
-	b.line, b.outline, b.pieces, b.straight = b.line[:0], b.outline[:0], b.pieces[:0], 0
+	b.line, b.outline, b.pieces = b.line[:0], b.outline[:0], b.pieces[:0]
 	start := 0 // of the piece in b.line
 	end := func() {
 		if run := b.line[start:]; len(run) > 1 {
-			b.pieces, b.outline = strokeLine(b.pieces, b.outline, run, width, true)
-			b.straight += len(run) - 1
+			b.pieces, b.outline = strokePieces(b.pieces, b.outline, run, width)
 		}
 		start = len(b.line)
 	}
