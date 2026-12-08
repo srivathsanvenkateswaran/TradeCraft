@@ -33,7 +33,7 @@ func (c *Chart) drawOverlay(gtx layout.Context, f *frame) {
 	if f.hover >= 0 {
 		b := &c.batch
 		b.dash = c.crosshairLines(b.dash[:0], f)
-		c.fillRects(ops, b.dash, c.Theme.Crosshair)
+		c.fillDashes(ops, b.dash, c.Theme.Crosshair)
 		pc := clip.Rect(f.plot).Push(ops)
 		if pt, r, ok := c.crosshairMarker(f); ok {
 			dot := func(r float32, col color.NRGBA) {

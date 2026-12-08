@@ -151,7 +151,7 @@ func (c *Chart) baselineMiddle(ops *op.Ops, f *frame) {
 	}
 	th := &c.Theme
 	m := th.BaselineMiddle
-	c.fillRects(ops, b.middle, m)
+	c.fillDashes(ops, b.middle, m)
 	c.fillRects(ops, b.middleHalf, th.onBg(theme.RGBA(m.R, m.G, m.B, float64(m.A)/255/2)))
 }
 

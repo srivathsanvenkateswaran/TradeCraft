@@ -20,6 +20,7 @@ import (
 	"gioui.org/io/key"
 	"gioui.org/op"
 	"gioui.org/op/clip"
+	"gioui.org/op/paint"
 	"gioui.org/text"
 
 	"tradecraft/internal/desktop/chart/scale"
@@ -176,6 +177,8 @@ type Chart struct {
 	scratch op.Ops // for measuring text
 	batch   batch
 	grid    gridImages
+
+	dashImages map[dashKey]paint.ImageOp // see fillDashes
 
 	// The indicator panes' buffers, which frames share (see compute).
 	paneBuf  []paneFrame
