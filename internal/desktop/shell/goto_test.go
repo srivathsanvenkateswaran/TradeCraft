@@ -678,3 +678,27 @@ func TestGoToLoadsOlderBarsOnRenko(t *testing.T) {
 		t.Errorf("the bar spacing is %v, was %v", got, spacing)
 	}
 }
+
+// Hourly bars that open at half past, as Yahoo's of a US stock do: a time in a bar's first half hour is
+// in that bar, not the next, and a time in its second half too.
+func TestGoToOnBarsThatOpenAtHalfPast(t *testing.T) {
+	bars := stepBars(500, time.Hour, time.Date(2026, 1, 5, 10, 30, 0, 0, time.UTC))
+	ts := clockShell(t, `{"panes":[{"tf":"1h"}],"settings":{"utc":true}}`, time.UTC, bars, image.Pt(1280, 800), 1)
+	for text, want := range map[string]time.Time{
+		"1010": time.Date(2026, 1, 3, 9, 30, 0, 0, time.UTC),
+		"0930": time.Date(2026, 1, 3, 9, 30, 0, 0, time.UTC),
+		"1029": time.Date(2026, 1, 3, 9, 30, 0, 0, time.UTC),
+		"1030": time.Date(2026, 1, 3, 10, 30, 0, 0, time.UTC),
+		"1045": time.Date(2026, 1, 3, 10, 30, 0, 0, time.UTC),
+	} {
+		ts.openGoToByKey(t)
+		ts.overtype("20260103")
+		ts.w.Press(key.NameTab, 0)
+		ts.w.Frame()
+		ts.overtype(text)
+		ts.w.Press(key.NameReturn, 0)
+		ts.w.Frame()
+		ts.w.Frame()
+		ts.wantMiddle(t, "2026-01-03 "+text, want)
+	}
+}

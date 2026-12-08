@@ -593,12 +593,20 @@ func (s *Shell) showTime(w goToWait) {
 		s.chart.FitTimeRange(w.from, to)
 		return
 	}
-	// The bar the time is in is the last one at or before it, when that opened in the time's own bucket of
-	// the interval: the day, the week from its Monday, the month whatever its length.
+	// The bar the time is in is the last one that opened at or before it, when the time is within the
+	// bar's length of its opening: the bars' own times say where a bar starts, which for a US stock's
+	// hourly bars is half past. A month's bar has its month, whatever the month's length. A time further
+	// on than that, as a Saturday on daily bars, is in no bar and goes to the next one.
 	t := w.from
 	if i := after(t) - 1; i >= 0 {
-		if tf, err := series.ParseTf(d.Tf); err == nil && bars[i].Time >= series.BucketStart(t, tf) {
-			t = bars[i].Time
+		if tf, err := series.ParseTf(d.Tf); err == nil {
+			in := t-bars[i].Time < tf.Seconds
+			if tf.Unit == "M" {
+				in = series.BucketStart(t, tf) == series.BucketStart(bars[i].Time, tf)
+			}
+			if in {
+				t = bars[i].Time
+			}
 		}
 	}
 	s.chart.GoToNearest(t)
