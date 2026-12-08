@@ -312,6 +312,9 @@ type fetcher struct {
 	// foreign: the server that answered the last Resync isn't the one the page was loaded from. Its events
 	// are about another state.
 	foreign bool
+	// unsure: the last fetch failed. TradeCraft may have stopped, and whoever answers next may be another
+	// folder's server whose stream the page doesn't have yet, so the next fetch asks first.
+	unsure bool
 	// tick counts the PATCHes that ended during the fetch under way, and ended has, by part, the count at
 	// the last one that had the part. An answer asked for before that may be older than the PATCH.
 	tick  uint64
@@ -384,24 +387,27 @@ type errForeign struct{ error }
 func (s *Store) fetchAll() {
 	s.mu.Lock()
 	for s.wantAll || len(s.want) > 0 {
-		all, want, from := s.wantAll, s.want, s.tick
+		all, want, from, check := s.wantAll, s.want, s.tick, s.wantAll || s.unsure
 		s.wantAll, s.want = false, map[string]string{}
 		s.mu.Unlock()
-		got, err := s.ask(all, slices.Sorted(maps.Keys(want)))
+		got, err := s.ask(all, check, slices.Sorted(maps.Keys(want)))
 		s.mu.Lock()
 		var foreign errForeign
 		if errors.As(err, &foreign) {
-			s.foreign = true
-			clear(s.want)
+			s.foreign, s.unsure = true, false
 			clear(s.held)
-			s.wantAll = false
 			s.mu.Unlock()
 			s.o.OnError(foreign.error)
 			s.mu.Lock()
-			break
+			// A Resync that came meanwhile is for a new stream, and is asked for next.
+			if !s.wantAll {
+				clear(s.want)
+			}
+			continue
 		}
 		if err != nil {
 			// Nothing was taken in, so the page may show what the server no longer has. Ask again.
+			s.unsure = true
 			s.wantAll = s.wantAll || all
 			for k, origin := range want {
 				if _, later := s.want[k]; !later {
@@ -412,7 +418,7 @@ func (s *Store) fetchAll() {
 			s.pause = min(2*s.pause, s.o.MaxRetry)
 			break
 		}
-		s.pause = s.o.Retry
+		s.pause, s.unsure = s.o.Retry, false
 		if all {
 			s.foreign = false
 		}
@@ -426,13 +432,16 @@ func (s *Store) fetchAll() {
 	s.mu.Unlock()
 }
 
-// ask is the server's parts: of the whole state, or of these top-level keys.
-func (s *Store) ask(all bool, keys []string) (parts, error) {
+// ask is the server's parts: of the whole state, or of these top-level keys. With check it first looks at
+// whose state the server has.
+func (s *Store) ask(all, check bool, keys []string) (parts, error) {
 	ctx := context.Background()
-	if all {
+	if check {
 		if err := s.ready(ctx); err != nil {
 			return parts{}, err
 		}
+	}
+	if all {
 		keys = nil
 	}
 	body, err := s.o.Transport.State(ctx, keys)

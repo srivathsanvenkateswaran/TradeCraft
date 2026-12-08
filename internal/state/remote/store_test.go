@@ -707,3 +707,67 @@ func TestLeavingAServerWithAnotherFolder(t *testing.T) {
 		same(t, found+": the page", view(s), srv.Stored())
 	}
 }
+
+// TradeCraft stops while the page asks for an event's keys, and another folder's server has the port
+// before the stream is open again. The next try must not take that server's lists for the page's.
+func TestAFetchIsTriedAgainOnAnotherServer(t *testing.T) {
+	s, srv, clock, said := page(t, base)
+	heard := hear(s)
+	srv.mu.Lock()
+	srv.stateErr = errors.New("no server")
+	srv.mu.Unlock()
+	s.Remote("desktop", []string{"watchlists"})
+	view(s)
+	srv.Set(`{"watchlists":{"Other":["US:MSFT"]}}`)
+	srv.mu.Lock()
+	srv.stateErr, srv.health = nil, Health{DataDirID: "e1", DataDir: "/e", DrawingsBySymbol: true}
+	srv.mu.Unlock()
+	clock.Advance(5 * sec)
+	same(t, "the page", view(s), base)
+	heardIs(t, heard)
+	askedIs(t, srv, []string{"watchlists"})
+	if !slices.Equal(*said, []string{"TradeCraft now uses another data folder, /e. Reload the page to see it"}) {
+		t.Errorf("said %q", *said)
+	}
+	// A try after a failure on the page's own server asks who is there, and then for the keys.
+	srv.mu.Lock()
+	srv.stateErr, srv.health = errors.New("no server"), Health{DataDirID: "d1", DataDir: "/d", DrawingsBySymbol: true}
+	srv.mu.Unlock()
+	s.Resync()
+	view(s)
+	srv.mu.Lock()
+	srv.stateErr = nil
+	srv.mu.Unlock()
+	clock.Advance(60 * sec)
+	same(t, "the page", view(s), srv.Stored())
+	if len(*said) != 1 {
+		t.Errorf("said %q", *said)
+	}
+}
+
+// OnError is called without the store's lock. A Resync that comes meanwhile isn't lost.
+func TestAResyncWhileOnErrorRuns(t *testing.T) {
+	srv, clock := newFakeServer(base), newClock()
+	var s *Store
+	said := 0
+	s = open(t, srv, clock, Options{OnError: func(error) {
+		said++
+		srv.mu.Lock()
+		srv.health = Health{DataDirID: "d1", DataDir: "/d", DrawingsBySymbol: true}
+		srv.mu.Unlock()
+		s.Remote("desktop", []string{"layout"}) // of the stream that is going away: not asked for
+		s.Resync()                              // the stream to the page's own server opened
+	}})
+	srv.mu.Lock()
+	srv.health = Health{DataDirID: "e1", DataDir: "/e", DrawingsBySymbol: true}
+	srv.mu.Unlock()
+	srv.Set(`{"layout":"7"}`)
+	s.Resync()
+	same(t, "the page", view(s), srv.Stored())
+	askedIs(t, srv, nil)
+	if said != 1 {
+		t.Errorf("said %d times", said)
+	}
+	clock.Advance(10 * 60 * sec)
+	askedIs(t, srv, nil)
+}
