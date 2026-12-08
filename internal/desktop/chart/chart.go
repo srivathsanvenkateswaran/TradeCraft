@@ -305,8 +305,9 @@ type timeRange struct {
 	on       bool
 	from, to int64
 	// tight leaves out the space after the range's last bar (FitTimeRange); middle puts the bar at or
-	// after from in the plot's middle instead of fitting a range (GoToTime).
-	tight, middle bool
+	// after from in the plot's middle instead of fitting a range (GoToTime), and nearest makes that the
+	// last bar for a time after it (GoToNearest).
+	tight, middle, nearest bool
 }
 
 // ShowTimeRange fits the bars from the first at or after from to the last at or before to into the
@@ -330,7 +331,10 @@ func (c *Chart) showRange() {
 	times := c.disp.times
 	first, _ := slices.BinarySearch(times, c.ranged.from+shift)
 	if c.ranged.middle {
-		if first < len(times) {
+		if c.ranged.nearest {
+			first = min(first, len(times)-1)
+		}
+		if first >= 0 && first < len(times) {
 			c.hold, c.drag = hold{}, axisDrag{}
 			v := &c.view
 			// The bar's centre at half the plot's width (scale.View.X).

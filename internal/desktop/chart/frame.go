@@ -165,7 +165,8 @@ func (c *Chart) computeScales(gtx layout.Context, f *frame) Status {
 		c.view.Reset()
 		c.fresh = false
 	}
-	if c.ranged.on {
+	// A range waits for the bars it was asked for, while those are still being made (ReplaceSeries).
+	if c.ranged.on && !c.rebuilding() {
 		c.showRange()
 		c.ranged = timeRange{}
 	}

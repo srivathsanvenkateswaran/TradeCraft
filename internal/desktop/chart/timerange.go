@@ -42,6 +42,30 @@ func (c *Chart) GoToTime(t int64) bool {
 	return true
 }
 
+// GoToNearest is GoToTime for any time: one before the first bar goes to the first bar and one after
+// the last to the last. The bars are those the chart draws when it is laid out next: on Renko and the
+// other types made from prices alone, the first and the last brick, whose times aren't the first and
+// the last of Data.Bars; and after ReplaceSeries on a type that is rebuilt on a goroutine, the bars
+// of the new series, which the time waits for.
+func (c *Chart) GoToNearest(t int64) {
+	if c.data == nil {
+		return
+	}
+	c.ranged = timeRange{on: true, from: t, middle: true, nearest: true}
+}
+
+// rebuilding is whether a display of the current bars is still being made on a goroutine, or waits
+// to be: what the chart draws meanwhile is of the bars before.
+func (c *Chart) rebuilding() bool {
+	if !c.rebuildsAway() {
+		return false
+	}
+	r := &c.rebuilds
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.wanted || r.running || r.done != nil
+}
+
 // FitTimeRange is ShowTimeRange without the space after the range's last bar: the bars from the first
 // at or after from to the last at or before to fill the plot, as the range of tradingview.com's Go to
 // does.

@@ -146,3 +146,69 @@ func TestFitTimeRange(t *testing.T) {
 		t.Errorf("with a shift VisibleTimes is %d..%d, %v; want the data's %d..%d", from, to, ok, bars[1840].Time, bars[1999].Time)
 	}
 }
+
+// GoToNearest goes to the first bar for a time before it and to the last for one after, also on a
+// type whose bricks start later and end earlier than the bars they are made from.
+func TestGoToNearest(t *testing.T) {
+	var r input.Router
+	var ops op.Ops
+	for _, typ := range []Type{Candles, Renko, PointFigure, LineBreak, Kagi} {
+		c := testChart()
+		c.SetType(typ)
+		layoutFrame(c, &r, &ops)
+		spacing := c.view.Spacing
+		bars := c.Data().Bars
+		n := len(c.disp.times)
+		c.GoToNearest(bars[0].Time - 86400)
+		layoutFrame(c, &r, &ops)
+		if d := middleBar(c, 0); math.Abs(d) > 0.01 {
+			t.Errorf("%s: before the data, the first bar is %.2f bars from the middle", typ.Name(), d)
+		}
+		c.GoToNearest(bars[len(bars)-1].Time + 86400)
+		layoutFrame(c, &r, &ops)
+		if d := middleBar(c, n-1); math.Abs(d) > 0.01 {
+			t.Errorf("%s: after the data, the last of %d bars is %.2f bars from the middle", typ.Name(), n, d)
+		}
+		c.GoToNearest(bars[len(bars)-1].Time)
+		layoutFrame(c, &r, &ops)
+		if d := middleBar(c, n-1); math.Abs(d) > 0.01 {
+			t.Errorf("%s: at the last bar's time, the last drawn bar is %.2f bars from the middle", typ.Name(), d)
+		}
+		if c.view.Spacing != spacing {
+			t.Errorf("%s: the spacing is %v, was %v", typ.Name(), c.view.Spacing, spacing)
+		}
+	}
+	New(shaper, Dark).GoToNearest(0) // without data: nothing
+}
+
+// A time asked for right after ReplaceSeries waits for the new bars, where they are made on a
+// goroutine, and is shown on them with the view's spacing as it was.
+func TestGoToNearestAfterReplaceSeries(t *testing.T) {
+	c, frame, woke := asyncChart(t, Renko)
+	frame()
+	c.ZoomAt(300, 2)
+	frame()
+	spacing := c.view.Spacing
+	all := fixtureBars(t, 9000)
+	c.ReplaceSeries(&Data{Symbol: c.data.Symbol, Tf: c.data.Tf, Bars: all, Time: c.data.Time})
+	c.GoToNearest(all[0].Time - 3600)
+	frame() // starts the rebuild; the time waits
+	if !c.RangePending() {
+		t.Fatal("the time didn't wait for the new bars")
+	}
+	waitWake(t, woke)
+	frame()
+	if c.RangePending() {
+		t.Fatal("the time still waits after the new bars came")
+	}
+	want := buildDisplay(Renko, all, 0)
+	if len(c.disp.times) != len(want.times) {
+		t.Fatalf("the chart has %d bricks, want the new series' %d", len(c.disp.times), len(want.times))
+	}
+	if d := middleBar(c, 0); math.Abs(d) > 0.01 {
+		t.Errorf("the first brick of the new series is %.2f bars from the middle", d)
+	}
+	if c.view.Spacing != spacing {
+		t.Errorf("the spacing is %v, was %v", c.view.Spacing, spacing)
+	}
+}
