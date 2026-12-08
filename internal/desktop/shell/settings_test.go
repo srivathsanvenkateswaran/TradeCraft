@@ -478,6 +478,10 @@ func TestDataDirLine(t *testing.T) {
 	if !ok {
 		t.Fatalf("the dialog doesn't say %q", line)
 	}
+	// The hints' text: 13 sp in lines of 18 dp.
+	if r.Dy() == 0 || r.Dy()%18 != 0 {
+		t.Errorf("the line is %d high, want lines of 18", r.Dy())
+	}
 	last := button(t, ts.w, "Canvas")
 	if r.Min.Y < last.Max.Y || r.Min.X < last.Min.X || r.Max.X > last.Max.X {
 		t.Errorf("the line is at %v, want under the last section at %v and within its width", r, last)
