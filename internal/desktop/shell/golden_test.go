@@ -196,6 +196,12 @@ var goldenPoses = map[string]goldenScene{
 		ts.w.Frame()
 		ts.w.Move(centre(button(t, ts.w, "Canvas")))
 	}},
+	"chart-settings-status": {pose: func(t *testing.T, ts *testShell, s float32) {
+		press(t, ts.w, settingsName)
+		ts.w.Frame()
+		ts.section(t, "Status line")
+		press(t, ts.w, "Volume")
+	}},
 	"chart-settings-canvas": {pose: func(t *testing.T, ts *testShell, s float32) {
 		press(t, ts.w, settingsName)
 		ts.w.Frame()

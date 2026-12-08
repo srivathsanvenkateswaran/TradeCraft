@@ -81,6 +81,7 @@ type view struct {
 	// pane's height stays free above and under the prices, in percent.
 	VertGrid, HorzGrid      bool
 	MarginTop, MarginBottom int
+	LegendVolume            bool // the volume's value in the legend's line of prices
 	// Favourites is the starred intervals, when the settings have a list of them (HasFavourites).
 	Favourites    []string
 	HasFavourites bool
@@ -146,6 +147,7 @@ func viewOf(s *state.State) view {
 			if look.Grid != nil {
 				v.VertGrid, v.HorzGrid = gridLines(*look.Grid)
 			}
+			v.LegendVolume = look.LegendVolume != nil && *look.LegendVolume
 			if look.MarginTop != nil {
 				v.MarginTop = min(max(*look.MarginTop, 0), maxMarginPercent)
 			}

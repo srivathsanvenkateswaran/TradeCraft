@@ -33,7 +33,8 @@ func (ts *testShell) section(t *testing.T, name string) {
 	ts.w.Frame()
 }
 
-// retype puts text into the number field of the row called label, in place of what it has. widest is the
+// retype puts text into the number field of the row called label, in place of what it has, and presses
+// Enter, which is when the dialog takes the number. widest is the
 // widest label of the section's rows with a control, after which the controls start.
 func (ts *testShell) retype(t *testing.T, label, widest, text string) {
 	t.Helper()
@@ -51,9 +52,11 @@ func (ts *testShell) retype(t *testing.T, label, widest, text string) {
 	ts.w.Frame()
 	if text == "" {
 		ts.w.Press(key.NameDeleteBackward, 0)
-		return
+	} else {
+		ts.w.Type(text)
 	}
-	ts.w.Type(text)
+	ts.w.Press(key.NameReturn, 0) // the field takes the number; the dialog stays open
+	ts.w.Frame()
 }
 
 // settingsJSON is the state's settings as JSON, "null" without any.
@@ -133,7 +136,7 @@ func TestSettingsButton(t *testing.T) {
 func TestSettingsShowsTheState(t *testing.T) {
 	ts := settingsShell(t, `{"settings":{"bars":4500,"utc":true,"volume":false,"look":{"grid":"vert","marginTop":25,"marginBottom":0}}}`)
 	d := &ts.chartSettings
-	if got := d.tabs.Labels; strings.Join(got, ", ") != "Symbol, Canvas" {
+	if got := d.tabs.Labels; strings.Join(got, ", ") != "Symbol, Status line, Canvas" {
 		t.Errorf("the sections are %q", got)
 	}
 	if d.tabs.Selected != 0 {
@@ -222,14 +225,16 @@ func TestSaveSettings(t *testing.T) {
 	}
 }
 
-// The number of bars is kept within 200 and the most a chart loads, and is 3000 for what is no number.
+// The number of bars is kept within 200 and the most a chart loads. A field without a number goes back to
+// the number it had, as tradingview.com's number fields do.
 func TestBarsAreClamped(t *testing.T) {
 	for _, tc := range []struct{ typed, want string }{
 		{"100", "200"},
 		{"99999", "50000"},
-		{"", "3000"},
-		{"-", "3000"},
-		{"1234.9", "1234"},
+		{"", "777"},         // no number: the last one stays
+		{"-", "777"},        //
+		{"1234.9", "12349"}, // the point isn't taken
+		{"0", "200"},
 	} {
 		ts := settingsShell(t, `{"settings":{"bars":777}}`)
 		ts.retype(t, "Bars to load per chart", "Bars to load per chart", tc.typed)
@@ -322,14 +327,10 @@ func TestSettingsPreview(t *testing.T) {
 	if ts.chart.Margins != (chart.Margins{Top: 0.35, Bottom: 0}) {
 		t.Errorf("the chart's margins are %+v, want 35%% and 0", ts.chart.Margins)
 	}
-	// A margin that TradingView doesn't take leaves the chart as it is and marks the field.
-	ts.retype(t, "Top", "Bottom", "51")
-	if ts.chart.Margins.Top != 0.35 || !d.top.Invalid {
-		t.Errorf("with 51 typed the top margin is %v and the field is marked %v", ts.chart.Margins.Top, d.top.Invalid)
-	}
-	ts.retype(t, "Top", "Bottom", "50")
-	if ts.chart.Margins.Top != 0.5 || d.top.Invalid {
-		t.Errorf("with 50 typed the top margin is %v and the field is marked %v", ts.chart.Margins.Top, d.top.Invalid)
+	// A margin over 50 becomes 50, as on tradingview.com.
+	ts.retype(t, "Top", "Bottom", "70")
+	if ts.chart.Margins.Top != 0.5 || d.top.Text() != "50" || d.top.Invalid {
+		t.Errorf("with 70 entered the top margin is %v and the field says %q", ts.chart.Margins.Top, d.top.Text())
 	}
 	if writes != 0 || ts.stateUTC() != "" {
 		t.Errorf("the state was written %d times before Ok", writes)
@@ -396,7 +397,7 @@ func TestCancel(t *testing.T) {
 // Esc, the close button and Enter keep what was changed, as on tradingview.com, where only Cancel puts it
 // back.
 func TestClosingKeeps(t *testing.T) {
-	for _, how := range []string{"Esc", "Close", "Enter", "Enter in a field"} {
+	for _, how := range []string{"Esc", "Close"} {
 		ts := settingsShell(t, "")
 		ts.section(t, "Canvas")
 		press(t, ts.w, "Vertical grid lines")
@@ -405,18 +406,13 @@ func TestClosingKeeps(t *testing.T) {
 			ts.w.Press(key.NameEscape, 0)
 		case "Close":
 			press(t, ts.w, "Close")
-		case "Enter":
-			ts.w.Press(key.NameReturn, 0)
-		case "Enter in a field":
-			ts.retype(t, "Top", "Bottom", "12")
-			ts.w.Press(key.NameReturn, 0)
 		}
 		ts.w.Frame()
 		if ts.chartSettings.dialog.IsOpen(&ts.host) {
 			t.Fatalf("%s left the dialog open", how)
 		}
 		got := ts.settingsJSON(t)
-		if same, _ := state.SameJSON(got["look"], []byte(`{"grid":"horz"}`)); !same && how != "Enter in a field" {
+		if same, _ := state.SameJSON(got["look"], []byte(`{"grid":"horz"}`)); !same {
 			t.Errorf("after %s the settings are %s, want the horizontal lines alone", how, got)
 		}
 		if !ts.chart.NoVertGrid {
@@ -516,7 +512,7 @@ func TestSettingsDialogSizes(t *testing.T) {
 		}
 		in := func(r image.Rectangle) image.Rectangle { return r.Sub(card.Min) }
 		dp := func(x0, y0, x1, y1 int) image.Rectangle { return image.Rect(px(x0), px(y0), px(x1), px(y1)) }
-		for i, name := range []string{"Symbol", "Canvas"} {
+		for i, name := range []string{"Symbol", "Status line", "Canvas"} {
 			tab, ok := ts.w.FindButtonIn(name, card) // the watchlist has a title Symbol too
 			if !ok {
 				t.Fatalf("at %d× the dialog has no section %s", scale, name)
@@ -671,43 +667,300 @@ func TestSettingsNumberSteps(t *testing.T) {
 	}
 }
 
-// The volume is an indicator, as on TradingView: the legend's row hides or removes it and the Indicators
-// dialog adds it back. The chart's Settings don't carry it (TradingView's Status line › Volume is a value
-// in the legend's symbol row, which TradeCraft's legend has no switch for), so the dialog has no Volume
-// and no Status line, and neither its Ok nor its Apply defaults changes the volume or its hidden row.
-func TestTheVolumeIsTheLegendsNotTheSettings(t *testing.T) {
-	ts := settingsShell(t, "")
+// Status line › Volume is tradingview.com's: off at the start; ticked, the legend's line of prices ends
+// with the bar's volume. It is settings.look.legendVolume. The volume's bars and its own legend row are the
+// Volume indicator's, which the legend hides or removes: the dialog leaves settings.volume alone.
+func TestStatusLineVolume(t *testing.T) {
+	ts := settingsShell(t, `{"settings":{"look":{"up":"#00ff00"}}}`)
 	d := &ts.chartSettings
-	if got := strings.Join(d.tabs.Labels, ", "); got != "Symbol, Canvas" {
-		t.Errorf("the sections are %q, want Symbol, Canvas", got)
+	ts.section(t, "Status line")
+	if _, ok := findIn(ts.w, d.dialog.Rect(), "INSTRUMENT"); !ok {
+		t.Error("Status line has no heading INSTRUMENT")
 	}
-	for _, name := range []string{"Status line", "Volume"} {
-		if _, ok := ts.w.FindButtonIn(name, d.dialog.Rect()); ok {
-			t.Errorf("the dialog has a button %q", name)
-		}
+	if d.legendVolume.Value || ts.chart.LegendVolume {
+		t.Fatal("Volume is ticked at the start")
+	}
+	press(t, ts.w, "Volume")
+	if !ts.chart.LegendVolume || !ts.chart.ShowVolume {
+		t.Errorf("after a tick the legend's volume is %v and the volume bars %v", ts.chart.LegendVolume, ts.chart.ShowVolume)
 	}
 	press(t, ts.w, "Cancel")
+	if ts.chart.LegendVolume {
+		t.Error("Cancel left the volume in the legend's line")
+	}
+	press(t, ts.w, settingsName)
+	ts.w.Frame()
+	press(t, ts.w, "Volume")
+	press(t, ts.w, "Ok")
+	got := ts.settingsJSON(t)
+	if same, _ := state.SameJSON(got["look"], []byte(`{"up":"#00ff00","legendVolume":true}`)); !same || got["volume"] != nil {
+		t.Errorf("after Ok the settings are %s", got)
+	}
+	if !ts.chart.LegendVolume {
+		t.Error("the chart lost the legend's volume after Ok")
+	}
 
-	// Hidden from the legend: the row stays with Show through the dialog's Apply defaults and Ok.
+	// A hidden volume row stays hidden through Apply defaults and Ok, which take the tick away again.
 	ts.toggleVolume()
 	ts.w.Frame()
-	if ts.chart.ShowVolume || !ts.chart.VolumeHidden {
-		t.Fatalf("after Hide the volume is shown %v, its row kept %v", ts.chart.ShowVolume, ts.chart.VolumeHidden)
-	}
 	press(t, ts.w, settingsName)
 	ts.w.Frame()
 	press(t, ts.w, "Template")
 	ts.w.Frame()
 	pressText(t, ts, "Apply defaults")
-	if ts.chart.ShowVolume || !ts.chart.VolumeHidden {
-		t.Errorf("Apply defaults made the volume shown %v, its row kept %v", ts.chart.ShowVolume, ts.chart.VolumeHidden)
+	if ts.chart.ShowVolume || !ts.chart.VolumeHidden || ts.chart.LegendVolume || d.legendVolume.Value {
+		t.Errorf("after Apply defaults: volume bars %v, row kept %v, legend's volume %v", ts.chart.ShowVolume, ts.chart.VolumeHidden, ts.chart.LegendVolume)
 	}
 	press(t, ts.w, "Ok")
 	ts.w.Frame()
-	if got := ts.settingsJSON(t); string(got["volume"]) != "false" {
-		t.Errorf("after Ok settings.volume is %s, want false as the legend left it", got["volume"])
-	}
-	if ts.chart.ShowVolume || !ts.chart.VolumeHidden {
-		t.Errorf("after Ok the volume is shown %v, its row kept %v", ts.chart.ShowVolume, ts.chart.VolumeHidden)
+	got = ts.settingsJSON(t)
+	if same, _ := state.SameJSON(got["look"], []byte(`{"up":"#00ff00","legendVolume":false}`)); !same || string(got["volume"]) != "false" {
+		t.Errorf("after Ok the settings are %s", got)
 	}
 }
+
+// A number field changes nothing while it is typed in. Enter takes the number and leaves the dialog open,
+// and so does leaving the field. A number out of range becomes the nearest that is in it, a field without
+// a number goes back to the last one, and a point isn't taken.
+func TestNumbersAreTakenAtEnterOrBlur(t *testing.T) {
+	ts := settingsShell(t, "")
+	d := &ts.chartSettings
+	ts.section(t, "Canvas")
+	card := d.dialog.Rect()
+	field := func(label string) (float32, float32) {
+		t.Helper()
+		row, ok := findIn(ts.w, card, label)
+		col, ok2 := findIn(ts.w, card, "Bottom")
+		if !ok || !ok2 {
+			t.Fatalf("no row %q", label)
+		}
+		return float32(col.Max.X + 20 + 30), float32(row.Min.Y+row.Max.Y) / 2
+	}
+	typeIn := func(label, text string) {
+		t.Helper()
+		ts.w.Click(field(label))
+		ts.Do(CmdSelectAll)
+		ts.w.Frame()
+		if text == "" {
+			ts.w.Press(key.NameDeleteBackward, 0)
+		} else {
+			ts.w.Type(text)
+		}
+		ts.w.Frame()
+	}
+	typeIn("Top", "30")
+	if ts.chart.Margins.Top != 0.10 || d.draft.MarginTop != 10 {
+		t.Fatalf("while 30 is typed the top margin is %v", ts.chart.Margins.Top)
+	}
+	ts.w.Press(key.NameReturn, 0)
+	ts.w.Frame()
+	if ts.chart.Margins.Top != 0.30 || !d.dialog.IsOpen(&ts.host) {
+		t.Fatalf("after Enter the top margin is %v and the dialog open %v", ts.chart.Margins.Top, d.dialog.IsOpen(&ts.host))
+	}
+	// Leaving the field for another takes the number too.
+	typeIn("Top", "70")
+	if ts.chart.Margins.Top != 0.30 {
+		t.Errorf("while 70 is typed the top margin is %v", ts.chart.Margins.Top)
+	}
+	ts.w.Click(field("Bottom"))
+	ts.w.Frame()
+	ts.w.Frame()
+	if ts.chart.Margins.Top != 0.5 || d.top.Text() != "50" {
+		t.Errorf("after the field was left with 70 the top margin is %v and the field says %q, want 50", ts.chart.Margins.Top, d.top.Text())
+	}
+	typeIn("Bottom", "")
+	ts.w.Press(key.NameReturn, 0)
+	ts.w.Frame()
+	if ts.chart.Margins.Bottom != 0.08 || d.bottom.Text() != "8" {
+		t.Errorf("an empty field entered: the bottom margin is %v and the field says %q, want the 8 it had", ts.chart.Margins.Bottom, d.bottom.Text())
+	}
+	typeIn("Bottom", "12.5")
+	if d.bottom.Text() != "125" {
+		t.Errorf("12.5 typed is %q in the field, want 125: no point", d.bottom.Text())
+	}
+	ts.w.Press(key.NameReturn, 0)
+	ts.w.Frame()
+	// Both at 50 are taken, as tradingview.com takes them.
+	if ts.chart.Margins != (chart.Margins{Top: 0.5, Bottom: 0.5}) || d.bottom.Text() != "50" {
+		t.Errorf("the margins are %+v, want 50%% and 50%%", ts.chart.Margins)
+	}
+	// A number typed and not entered is taken when the dialog is closed with Ok or the close button.
+	typeIn("Bottom", "20")
+	press(t, ts.w, "Ok")
+	if same, _ := state.SameJSON(ts.settingsJSON(t)["look"], []byte(`{"marginTop":50,"marginBottom":20}`)); !same {
+		t.Errorf("after Ok the look is %s", ts.settingsJSON(t)["look"])
+	}
+}
+
+// Enter closes nothing: on a checkbox it does nothing, where Space flips it; on a section it selects it.
+// Esc in a field drops what was typed and leaves the field, and the next Esc closes the dialog with what
+// was changed before. Esc anywhere else closes and keeps.
+func TestEnterAndEsc(t *testing.T) {
+	ts := settingsShell(t, "")
+	d := &ts.chartSettings
+	if d.dialog.Default != nil {
+		t.Error("the dialog has a button that Enter presses")
+	}
+	ts.w.Press(key.NameReturn, 0)
+	ts.w.Frame()
+	if !d.dialog.IsOpen(&ts.host) {
+		t.Fatal("Enter closed the dialog")
+	}
+	ts.section(t, "Canvas")
+	press(t, ts.w, "Vertical grid lines") // off, and kept through what follows
+	// Tab to the horizontal lines' checkbox.
+	for range 80 {
+		ts.w.Press(key.NameTab, 0)
+		ts.w.Frame()
+		if d.horz.Focused() {
+			break
+		}
+	}
+	if !d.horz.Focused() {
+		t.Fatal("Tab didn't reach the checkbox")
+	}
+	ts.w.Press(key.NameReturn, 0)
+	ts.w.Frame()
+	if !d.horz.Value || !d.dialog.IsOpen(&ts.host) {
+		t.Errorf("Enter on a checkbox: ticked %v, the dialog open %v", d.horz.Value, d.dialog.IsOpen(&ts.host))
+	}
+	ts.w.Press(key.NameSpace, 0)
+	ts.w.Frame()
+	if d.horz.Value || !ts.chart.NoHorzGrid {
+		t.Error("Space didn't clear the checkbox")
+	}
+	ts.w.Press(key.NameSpace, 0)
+	ts.w.Frame()
+
+	// Esc in a field.
+	card := d.dialog.Rect()
+	row, _ := findIn(ts.w, card, "Top")
+	col, _ := findIn(ts.w, card, "Bottom")
+	ts.w.Click(float32(col.Max.X+20+30), float32(row.Min.Y+row.Max.Y)/2)
+	ts.Do(CmdSelectAll)
+	ts.w.Frame()
+	ts.w.Type("3")
+	ts.w.Press(key.NameEscape, 0)
+	ts.w.Frame()
+	ts.w.Frame()
+	if !d.dialog.IsOpen(&ts.host) || d.top.Text() != "10" || ts.chart.Margins.Top != 0.10 {
+		t.Fatalf("after Esc in the field: the dialog open %v, the field %q, the top margin %v", d.dialog.IsOpen(&ts.host), d.top.Text(), ts.chart.Margins.Top)
+	}
+	ts.w.Press(key.NameEscape, 0)
+	ts.w.Frame()
+	if d.dialog.IsOpen(&ts.host) {
+		t.Fatal("the second Esc left the dialog open")
+	}
+	if same, _ := state.SameJSON(ts.settingsJSON(t)["look"], []byte(`{"grid":"horz"}`)); !same {
+		t.Errorf("after the second Esc the look is %s, want the vertical lines off and nothing else", ts.settingsJSON(t)["look"])
+	}
+
+	// Esc with a checkbox focused closes and keeps.
+	press(t, ts.w, settingsName)
+	ts.w.Frame()
+	for range 80 {
+		ts.w.Press(key.NameTab, 0)
+		ts.w.Frame()
+		if d.horz.Focused() {
+			break
+		}
+	}
+	ts.w.Press(key.NameSpace, 0)
+	ts.w.Press(key.NameEscape, 0)
+	ts.w.Frame()
+	if d.dialog.IsOpen(&ts.host) {
+		t.Fatal("Esc on a checkbox left the dialog open")
+	}
+	if same, _ := state.SameJSON(ts.settingsJSON(t)["look"], []byte(`{"grid":"none"}`)); !same {
+		t.Errorf("after Esc on a checkbox the look is %s", ts.settingsJSON(t)["look"])
+	}
+}
+
+// The dialog floats over a window in use, as tradingview.com's: nothing is dimmed, a press beside the card
+// leaves it open, and the chart under it can be dragged.
+func TestSettingsFloat(t *testing.T) {
+	ts := settingsShell(t, "")
+	d := &ts.chartSettings
+	if ts.host.Modal() {
+		t.Error("the window is modal under the Settings dialog")
+	}
+	card := d.dialog.Rect()
+	c := ts.regions.chart
+	x, y := float32(c.Min.X+60), float32(card.Max.Y+40)
+	ts.w.Click(x, y)
+	ts.w.Frame()
+	if !d.dialog.IsOpen(&ts.host) {
+		t.Fatal("a press beside the card closed the dialog")
+	}
+	before := ts.chart.RightOffset()
+	ts.w.Drag(x, y, x+120, y, 6)
+	ts.w.Frame()
+	if ts.chart.RightOffset() == before {
+		t.Error("the chart under the dialog wasn't dragged")
+	}
+	if !d.dialog.IsOpen(&ts.host) {
+		t.Error("the drag closed the dialog")
+	}
+	// A pick in the clock's menu under the dialog is the dialog's too.
+	ts.setUTC(true)
+	ts.w.Frame()
+	if d.zone.Value != zoneUTC || !ts.shown.UTC {
+		t.Errorf("after UTC from the clock the dialog's zone is %d and the window's UTC %v", d.zone.Value, ts.shown.UTC)
+	}
+	press(t, ts.w, "Cancel")
+	if ts.stateUTC() != "true" || !ts.shown.UTC {
+		t.Errorf("Cancel undid the clock's pick: settings.utc %q", ts.stateUTC())
+	}
+	// Still no shortcut reaches the shell while it is open, and Settings… doesn't open a second one.
+	press(t, ts.w, settingsName)
+	ts.w.Frame()
+	ts.w.Press("B", 0)
+	ts.w.Frame()
+	if ts.search.dialog.IsOpen(&ts.host) {
+		t.Error("a letter opened symbol search under the dialog")
+	}
+}
+
+// With the dialog open and nothing happening the window asks for the clock's frames and no others, and a
+// frame with the dialog costs few allocations more than one without.
+func TestSettingsAtRest(t *testing.T) {
+	quiet(t)
+	ts := clockShell(t, hourly, time.UTC, closedBars, image.Pt(1280, 800), 1)
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	waitForStudies(t, ts)
+	ts.cfg.DataDir = "/tmp/x/data"
+	for range 3 {
+		ts.w.Frame()
+	}
+	closed := testing.AllocsPerRun(20, ts.w.Frame)
+	press(t, ts.w, settingsName)
+	ts.w.Frame()
+	for _, name := range []string{"Symbol", "Status line", "Canvas"} {
+		tab, ok := ts.w.FindButtonIn(name, ts.chartSettings.dialog.Rect())
+		if !ok {
+			t.Fatalf("no section %s", name)
+		}
+		ts.w.Click(centre(tab))
+		ts.w.Move(5, 300) // off the dialog
+		for range 3 {
+			ts.w.Frame()
+		}
+		if at, due := ts.w.Wakeup(); due && !isClockTick(ts.w, at) {
+			t.Errorf("%s: a frame is due at %v, not at the clock's next minute", name, at)
+		}
+		frames, clock := ts.w.Frames(), clockFrames(ts.w, 10*time.Minute)
+		ts.w.Advance(10 * time.Minute)
+		if got := ts.w.Frames() - frames; got != clock {
+			t.Errorf("%s: %d frames in ten idle minutes, want the clock's %d", name, got, clock)
+		}
+		open := testing.AllocsPerRun(20, ts.w.Frame)
+		if open > closed+settingsFrameAllocs {
+			t.Errorf("%s: a frame with the dialog makes %v allocations, one without %v; want at most %d more", name, open, closed, settingsFrameAllocs)
+		}
+	}
+}
+
+// settingsFrameAllocs is how many allocations more a frame with the Settings dialog may make than one
+// without it. It makes 13 more today (36 against 23), the same on every section: the kit's popup, card
+// and controls. The dialog's own rows make none: no text is built in a frame.
+const settingsFrameAllocs = 16

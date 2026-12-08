@@ -147,12 +147,14 @@ func (s *Shell) isLive() bool {
 
 // setUTC writes whether the chart and the clock show UTC instead of the local time.
 func (s *Shell) setUTC(on bool) {
+	s.chartSettings.zonePicked(on) // the Settings dialog's zone too, while it is open
 	s.update(func(st *state.State) {
 		if st.Settings == nil {
 			st.Settings = &state.Settings{}
 		}
 		st.Settings.UTC = &on
 	})
+
 }
 
 // toggleZoneMenu opens the clock's menu over the clock, or closes it. tradingview.com's lists the world's

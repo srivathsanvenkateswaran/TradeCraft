@@ -49,6 +49,7 @@ var goldenScenes = []string{
 	"bottom-zones",          // the clock's menu open, the pointer on the local time's row
 	"bottom-narrow",         // a window 360 dp wide: the ranges' menu open over its button
 	"chart-settings",        // the Settings dialog on Symbol, the pointer on the section Canvas
+	"chart-settings-status", // its section Status line with Volume ticked: the legend's price line ends with Vol
 	"chart-settings-canvas", // its section Canvas: the horizontal lines off and 30% above, both on the chart already
 	"indicators",            // the Indicators dialog as it opens, the pointer on a row
 	"indicators-ma",         // the dialog with "ma" in its field, the second match marked

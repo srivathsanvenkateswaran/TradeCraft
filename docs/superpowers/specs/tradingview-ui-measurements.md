@@ -1661,7 +1661,7 @@ Found by `[data-name="series-properties-dialog"]`; its card is that element's pa
 | | lines | none between the head, the sections and the foot, and none between the two columns | CSS |
 | Head | | 68 high: the title 20 from the left and the top, in a line of 28; the close button 34 × 34, 17 from the top and the right | CSS |
 | Title | text | `Settings`, 20 px / 28 px, 600, #b8b8b8 / #000000 | CSS |
-| Page under the dialog | | whether it is dimmed wasn't read; TradeCraft's doesn't dim it, as its indicator settings don't (section 8.2), so that a change shows on the chart as it is | not seen |
+| Page under the dialog | | not dimmed and in use: nothing covers it (`elementsFromPoint` beside the card is the page's own toolbar), a press beside the card leaves the dialog open, and the chart can be dragged with the dialog open (the review's pass, 05:47–05:55 UTC) | beh |
 
 ### 23.3 The sections' column (`[role=tablist]`, "square-vertical-tabs")
 
@@ -1717,12 +1717,15 @@ The section is an inline grid of two columns in a box with padding 16 20 16 10, 
 
 | Action | Result |
 |---|---|
-| A control is changed | the chart shows it at once, while the dialog is open |
+| A checkbox or a select is changed | the chart shows it at once, while the dialog is open |
+| A number is typed | nothing changes while it is typed. When the field is left, or at Enter, the number is taken: `70` becomes `50`, an empty field goes back to the number it had. A point isn't accepted (`12.5` types as `125`). Top 50 and Bottom 50 are both taken: the scale becomes −16,046,614 to 16,081,717 and the prices a flat line |
 | `Cancel` | the dialog closes and the chart is as it was when the dialog opened, also after Apply defaults |
 | `Ok` | the dialog closes and the changes stay |
 | The close button | the changes stay |
-| Esc | the changes stay. With a list open (Template's, a select's) Esc closes only the list |
-| Enter | the dialog closes and the changes stay (seen with the close button holding the focus, which the dialog gives it when it opens) |
+| Esc | the dialog closes and the changes stay. With a list open (Template's, a select's) Esc closes only the list. In a number field that was typed in, the first Esc drops what was typed, without applying it, and leaves the field; the second closes the dialog |
+| Enter | closes nothing. In a number field it takes the number; on a checkbox it does nothing (Space flips it); on a section's tab it selects the section. With the close button holding the focus, as it does when the dialog opens, Enter presses that button |
+| Tab | the sections' column is one stop (a roving tabindex) |
+| A press beside the card | the dialog stays open |
 | Template › Apply defaults | every section is back at its defaults at once, with no question; the dialog stays open, and Cancel still puts back what was there before |
 | The dialog opened again | on the section it was closed on |
 
@@ -1753,12 +1756,12 @@ Controls: ☑ a checkbox ticked at the start, ☐ one that isn't, [x] a select s
 
 | What | Seen | How |
 |---|---|---|
-| Top 10, Bottom 8 | with the highest price in view at 87,395.67 and the lowest at 40,832.87, the scale showed 36,282.13 to 93,084.10 in a pane of 691 px: 10.0% of the range above the highest and 8.0% under the lowest | `getVisiblePriceRange` |
+| Top 10, Bottom 8 | with the highest price in view at 87,395.67 and the lowest at 40,832.87, the scale showed 36,282.13 to 93,084.10 in a pane of 691 px: 10.0% of the pane's height above the highest and 8.0% under the lowest (0.1001 and 0.0801 of the scale's span of 56,801.97) | `getVisiblePriceRange` |
 | Top 0, Bottom 0 | 40,832.87 to 87,395.67: the prices from edge to edge | the same |
 | Top 20 | 20.0% above | the same |
-| The fields | take whole numbers; under 0 becomes 0 and over 50 becomes 50, for Top and for Bottom. What a number with a decimal point or no number becomes wasn't settled: the field showed the last value it had taken | beh, values set from the page's script |
+| The fields | take whole numbers when they are left or at Enter; under 0 becomes 0 and over 50 becomes 50, for Top and for Bottom; a point isn't accepted and an empty field goes back to the number it had (section 23.6) | beh |
 
-So the margins are Lightweight Charts' `scaleMargins` in percent, 0.10 and 0.08 at the start where the library's own are 0.2 and 0.1. TradeCraft's chart has them as its default from this pass on (`chart.DefaultMargins`), and both the desktop app and today's browser version read `settings.look.marginTop` and `settings.look.marginBottom`.
+So the margins are Lightweight Charts' `scaleMargins` in percent, 0.10 and 0.08 at the start where the library's own are 0.2 and 0.1. TradeCraft's chart has them as its default from this pass on (`chart.DefaultMargins`), and both the desktop app and today's browser version read `settings.look.marginTop` and `settings.look.marginBottom` by the same rule: a whole number from 0 to 50, anything else the default. Both take 50 and 50, where the prices are one line, as on TradingView.
 
 ### 23.9 TradeCraft's dialog, and what it leaves out
 
@@ -1768,6 +1771,7 @@ It has TradingView's form and sizes with the sections and rows that TradeCraft h
 |---|---|---|---|
 | Symbol | Data modification | Timezone [UTC, (UTC+5:30) Local time] | `settings.utc` |
 | | | Bars to load per chart (number, 200 to 50000) | `settings.bars` |
+| Status line | Instrument | ☐ Volume: the bar's volume at the end of the legend's line of prices, `Vol 6.97 K`, as `legendProperties.showVolume` | `settings.look.legendVolume` |
 | Canvas | Chart basic styles | ☑ Vertical grid lines · ☑ Horizontal grid lines | `settings.look.grid`: both, vert, horz, none |
 | | Margins | Top (10) % · Bottom (8) % | `settings.look.marginTop`, `settings.look.marginBottom` |
 
@@ -1778,7 +1782,7 @@ Left out, with the reason:
 | Symbol › Candles: Color bars based on previous close, Body, Borders, Wick and their colours | the Go chart draws candles one way so far. Today's browser version has `look.up`, `look.down`, `look.borders` and `look.wicks`; they stay in the state untouched and come with the chart styles of stage 2, with the colour popup of the indicators' pull request |
 | Symbol › Precision | a price's decimals come from its size (a difference that stays, design) |
 | Timezone: Exchange and the 97 zones | the time axis has UTC and the local time, as the clock's menu has (section 9.1) |
-| Status line, the whole section: Logo, Title, Open market status, Chart values, Bar change values, Volume, Last day change values, Buy/sell buttons; Indicators: Titles, Inputs, Values, Background | the legend has no switch for any of them yet. Volume there is the volume's value in the symbol's legend row, not the volume bars: those are an indicator, as on TradingView, which the legend's row hides or removes and the Indicators dialog adds back (`settings.volume`) |
+| Status line: Logo, Title, Open market status, Chart values, Bar change values, Last day change values, Buy/sell buttons; Indicators: Titles, Inputs, Values, Background | the legend has no switch for any of them yet. The volume bars and the `Vol` row are the Volume indicator's, as on TradingView: the legend's row hides or removes them, and this dialog leaves `settings.volume` alone |
 | Scales and lines, the whole section | none of its rows has something to switch in 1b: the scale's menus, the plus button, the lines of the last price, of high and low and of bid and ask, and the time axis' formats are stage 2's price-scale work; the countdown is always shown |
 | Canvas: Background, the grid lines' colours, Cursor lines, Watermark; Scales: Text, Lines; Buttons: Navigation, Pane | colours need the colour popup; the rest has nothing to switch yet. `look.bg` stays in the state untouched |
 | Canvas › Margins › Right (bars) | the space after the last bar is the chart's own 9 bars (section 9.1's differences); making it a setting belongs with that |
@@ -1790,9 +1794,12 @@ What differs in the rows it has:
 | Part | Difference | Reason |
 |---|---|---|
 | Bars to load per chart | TradeCraft's own row; TradingView has none. It isn't shown on the chart until the changes are kept | it is how much history a chart loads from the free data sources, and each change loads the chart again |
-| Under the sections | `Everything you save is in <folder>.` in the hints' text style | TradeCraft's own line: the browser version's Settings says where the data is |
+| Under the sections | `Everything you save is in <folder>.` in the hints' text style, 13 sp in lines of 18 | TradeCraft's own line: the browser version's Settings says where the data is |
 | Section icons | our own drawings; Symbol has the candles of the chart-type menu | TradingView's are its artwork |
-| Number fields | a margin typed outside 0 to 50 marks the field and leaves the chart as it is; the step buttons and the arrows stop at 0 and 50 | TradingView puts a typed number back to the nearest it takes |
+| Bars to load per chart | the number is taken as the margins' are (left or Enter, 200 to 50000, an empty field back to its number) | TradingView's rule for a number field |
+| Tab | goes on from the dialog's last button into the window under it, and comes back | the dialog isn't modal, so that the window stays in use; whether TradingView keeps Tab inside wasn't tried |
+| Shortcuts | a letter or a digit typed while the dialog is open opens nothing | no shortcut while a popup is open (departures table); TradingView's wasn't tried |
+| A disabled checkbox | (P) the box and its tick at half strength over the card, the label in the disabled text colour | TradingView's wasn't seen; no checkbox of this dialog is ever disabled |
 | Card | can't be dragged by its head | no dialog of the kit can yet |
 | Template's list | opens under the button | the kit's lists open under their button when there is room |
 | The section it opens on | the one it was last on in this run, Symbol after a start | TradingView keeps it in the browser's storage |
