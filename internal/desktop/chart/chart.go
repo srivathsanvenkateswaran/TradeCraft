@@ -139,6 +139,7 @@ type Chart struct {
 	bodyCall op.CallOp
 	gridCall op.CallOp // the part of bodyCall before the visible range's profiles
 	restCall op.CallOp // and the part after them
+	visOps   op.Ops    // the visible range's profiles (see addVisibleProfiles)
 	bodyKey  bodyKey   // what it was drawn from
 	bodyOK   bool      // whether there is one
 

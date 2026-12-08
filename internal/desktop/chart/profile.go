@@ -14,11 +14,13 @@ import (
 
 	"gioui.org/f32"
 	"gioui.org/font"
+	"gioui.org/io/system"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/unit"
 
+	"tradecraft/internal/desktop/chart/scale"
 	"tradecraft/internal/desktop/theme"
 	"tradecraft/internal/ta"
 )
@@ -41,8 +43,9 @@ const (
 type Profile struct {
 	Kind ProfileKind
 	// Rows is how many price rows, 4 to 200. Width is how wide the busiest row is: in percent of the plot for
-	// Visible (5 to 80), of the session or range for the others (5 to 100). NaN draws nothing, as in the
-	// browser. ValueArea is the value area's share of the volume, in percent.
+	// Visible (5 to 80), of the session or range for the others (5 to 100). With a NaN width there are no
+	// rows, but the point of control, its label and the fixed range's band are drawn, as in the browser.
+	// ValueArea is the value area's share of the volume, in percent.
 	Rows             int
 	Width, ValueArea float64
 	// Period is the session's length for Sessions: "Day", "Week", "Month", or "Auto" for days on intraday
@@ -136,6 +139,67 @@ type profileState struct {
 	// builds is how many times the profiles were set up again, and visibleBuilds how many times a visible
 	// range's profile was computed, for tests.
 	builds, visibleBuilds int
+	// splits is how many times bars were split into sessions from the first, and layouts how many times a
+	// visible range's profile was laid out, for tests.
+	splits, layouts int
+
+	sessions []sessionSplit // see sessionsOf
+
+	// The visible range's profiles as Chart.visOps records them, and what from (see addVisibleProfiles).
+	visCall op.CallOp
+	visKey  visKey
+	visOK   bool
+}
+
+// sessionSplit is the display bars split into sessions of a period, and the bars it was made from: the
+// Generation, how many there were, and the first and last one's times.
+type sessionSplit struct {
+	period      string
+	gen         uint64
+	n           int
+	first, last int64
+	spans       []ta.Span
+}
+
+// maxSplits is how many periods' sessions are kept. A chart has at most the four that svp offers.
+const maxSplits = 4
+
+// sessionsOf is the display bars split into sessions of period (ta.ProfileSessions). It is kept while the bars'
+// times are the same, as new studies and live ticks leave them, so that it isn't made again on the UI thread
+// with every run of the studies. Bars added after the last are split from the last session on.
+func (c *Chart) sessionsOf(period string) []ta.Span {
+	ps := &c.profiles
+	bars := c.disp.bars
+	n := len(bars)
+	var s *sessionSplit
+	for i := range ps.sessions {
+		if ps.sessions[i].period == period {
+			s = &ps.sessions[i]
+		}
+	}
+	if s == nil {
+		if len(ps.sessions) == maxSplits {
+			ps.sessions = ps.sessions[:0]
+		}
+		ps.sessions = append(ps.sessions, sessionSplit{period: period, n: -1})
+		s = &ps.sessions[len(ps.sessions)-1]
+	}
+	same := s.gen == c.gen && s.n > 0 && n >= s.n && s.first == bars[0].Time && bars[s.n-1].Time == s.last
+	switch {
+	case same && n == s.n:
+		return s.spans
+	case same && len(s.spans) > 0:
+		from := s.spans[len(s.spans)-1].From
+		s.spans = s.spans[:len(s.spans)-1]
+		for _, sp := range ta.ProfileSessions(bars[from:], period) {
+			s.spans = append(s.spans, ta.Span{From: sp.From + from, To: sp.To + from})
+		}
+	default:
+		s.spans = append(s.spans[:0], ta.ProfileSessions(bars, period)...)
+		ps.splits++
+	}
+	s.gen, s.n, s.first, s.last = c.gen, n, bars[0].Time, bars[n-1].Time
+	return s.spans
 }
 
 // syncProfiles sets the profiles up again for the drawn studies after the studies or the display bars' times
@@ -169,7 +233,7 @@ func (c *Chart) syncProfiles() {
 			if tf == 0 {
 				tf = 86400 // what the browser takes without a timeframe
 			}
-			e.spans = append(e.spans, ta.ProfileSessions(bars, ta.ProfilePeriod(s.Profile.Period, tf))...)
+			e.spans = append(e.spans, c.sessionsOf(ta.ProfilePeriod(s.Profile.Period, tf))...)
 		case FixedRange:
 			if sp, ok := ta.RangeSpan(bars, s.Profile.From, s.Profile.To); ok {
 				e.spans = append(e.spans, sp)
@@ -247,10 +311,8 @@ func (c *Chart) layoutProfile(f *frame, e *studyProfile) {
 		b.prof[part] = b.prof[part][:0]
 	}
 	p := e.p
-	if math.IsNaN(p.Width) {
-		return
-	}
 	if p.Kind == Visible {
+		c.profiles.layouts++
 		prof := c.visibleProfile(f, e)
 		if prof == nil {
 			return
@@ -296,20 +358,27 @@ func (c *Chart) layoutProfile(f *frame, e *studyProfile) {
 
 // profileRows appends the rows of prof to batch's prof: w dp wide at the most from x0, the visible range's
 // growing to the left from x0+w with the down volume at the right, the others to the right from x0 with
-// the up volume first. A row is a dp less high than its price range, and at least a dp.
+// the up volume first. A row starts at its upper price and is a dp less high than its price range, and at
+// least a dp. A NaN w has no rows, as a canvas skips a rectangle with a NaN in it.
 //
-// The browser takes the top of a row from its upper price, which is below the lower one's when the scale is
-// upside down, and then draws rows a dp high. Here a row is drawn from whichever of its two prices is higher
-// on screen.
+// Two differences from the browser. Rows less than a dp apart fill only their own price range: a dp each
+// would overlap the next ones in a path, where Gio fills an overlap once and the browser's separate fills
+// add up. And on an upside-down scale the browser's row starts at its upper price on the wrong side and is
+// 1 px high; here it ends at the upper price, so the rows are those of the normal scale mirrored.
 func (c *Chart) profileRows(f *frame, prof *ta.Profile, kind ProfileKind, x0, w float64) {
+	if math.IsNaN(w) {
+		return
+	}
 	b := &c.batch
 	r := float32(f.ratio)
 	for k := range prof.Total {
-		yTop, yBot := f.ps.Y(prof.Lo+float64(k+1)*prof.Step), f.ps.Y(prof.Lo+float64(k)*prof.Step)
-		if yTop > yBot {
-			yTop, yBot = yBot, yTop
+		yUp, yLow := f.ps.Y(prof.Lo+float64(k+1)*prof.Step), f.ps.Y(prof.Lo+float64(k)*prof.Step)
+		pitch := math.Abs(yLow - yUp)
+		h := min(math.Max(1, pitch-1), pitch)
+		yTop := yUp
+		if yUp > yLow { // upside down
+			yTop = yUp - h
 		}
-		h := math.Max(1, yBot-yTop-1)
 		uw, dw := prof.Up[k]/prof.Max*w, prof.Down[k]/prof.Max*w
 		ux, dx := x0+w-uw-dw, x0+w-dw
 		if kind != Visible {
@@ -366,9 +435,48 @@ func (c *Chart) drawProfiles(ops *op.Ops, f *frame) {
 	}
 }
 
-// drawVisibleProfiles draws the visible range's profiles in every frame, between the body's grid and the rest
-// of it (see addBody): they change as the view moves, and are computed again only when the bars in view
-// change. The point of control has its name at the plot's right edge in 10 px text, as the browser writes it.
+// visKey is what the visible range's profiles are drawn from: the bars in view and the data, the price scale,
+// the plot, and what the label's text is shaped with.
+type visKey struct {
+	lo, hi  int
+	data    uint64 // Chart.dataVer, with the studies
+	ps      scale.PriceScale
+	plot    image.Rectangle
+	ratio   float64
+	ratioSp float32
+	locale  system.Locale
+	theme   Theme
+}
+
+// addVisibleProfiles adds the visible range's profiles to gtx.Ops, between the body's grid and the rest of it
+// (see addBody), recording them again only when what they show changed. They are kept out of the body,
+// whose recording follows every pan: they change only when the bars in view or the price scale do, and are
+// computed again only when the bars in view change.
+func (c *Chart) addVisibleProfiles(gtx layout.Context, f *frame) {
+	ps := &c.profiles
+	visible := false
+	for k := range ps.list {
+		visible = visible || ps.list[k].p.Kind == Visible
+	}
+	if !visible {
+		ps.visOK = false
+		return
+	}
+	k := visKey{f.lo, f.hi, c.dataVer, f.ps, f.plot, f.ratio, gtx.Metric.PxPerSp, gtx.Locale, c.Theme}
+	if !ps.visOK || k != ps.visKey {
+		c.visOps.Reset()
+		rec := gtx
+		rec.Ops = &c.visOps
+		m := op.Record(&c.visOps)
+		c.drawVisibleProfiles(rec, f)
+		ps.visCall = m.Stop()
+		ps.visKey, ps.visOK = k, true
+	}
+	ps.visCall.Add(gtx.Ops)
+}
+
+// drawVisibleProfiles draws the visible range's profiles. The point of control has its name at the plot's
+// right edge in 10 px text, as the browser writes it.
 func (c *Chart) drawVisibleProfiles(gtx layout.Context, f *frame) {
 	var pc clip.Stack
 	clipped := false

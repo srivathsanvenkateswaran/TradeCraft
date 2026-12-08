@@ -1227,7 +1227,8 @@ What the chart takes: nothing of the above. TradingView's built-ins draw Pine sh
 
 What the chart does otherwise:
 
-- On an upside-down scale the browser draws each row 1 px high, as it takes a row's top from its upper price. The chart draws the rows from whichever of their two prices is higher on screen.
+- On an upside-down scale the browser draws each row 1 px high, as it takes a row's top from its upper price. The chart draws the rows of the normal scale mirrored: each ends at its upper price, with the gap on the side of the lower one.
+- Rows less than 1 dp apart (a session or range whose prices span under about `Rows` dp, as when zoomed out) are 1 dp high in the browser and overlap, and each translucent fill adds to the last: where two overlap, 0.4 becomes 0.64. The chart fills each row's own price range only, so that its rows don't overlap in one path, and such profiles are lighter than the browser's.
 - The grid's dots are drawn opaque (the chart's `grid.go`), so the profiles are drawn over the grid rather than under it, which would leave holes at the dots. Where a dot crosses a profile, the profile over the grid comes within a few levels of the browser's grid over the profile.
 - The visible range's profile is drawn under the session and fixed range ones whatever the order of the indicators.
 

@@ -91,7 +91,7 @@ func (c *Chart) nextFrame(gtx layout.Context) bool {
 }
 
 // addBody adds the body for the frame in c.last to gtx.Ops, recording it again if it changed, with the
-// visible range's volume profiles between the price pane's grid and the rest (drawVisibleProfiles).
+// visible range's volume profiles between the price pane's grid and the rest (addVisibleProfiles).
 //
 // The recording is in c.body, which only the chart resets, so it is there for any later frame
 // to call. The labels' glyph paths are in op lists of their own that the shaper makes once and
@@ -115,7 +115,7 @@ func (c *Chart) addBody(gtx layout.Context) {
 		c.bodyBuilds++
 	}
 	c.gridCall.Add(gtx.Ops)
-	c.drawVisibleProfiles(gtx, &c.last)
+	c.addVisibleProfiles(gtx, &c.last)
 	c.restCall.Add(gtx.Ops)
 }
 

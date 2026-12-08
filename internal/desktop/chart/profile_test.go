@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image/color"
 	"math"
+	"slices"
 	"strconv"
 	"testing"
 
@@ -473,16 +474,187 @@ func TestFixedRangeProfile(t *testing.T) {
 	}
 }
 
-// The upside-down scale draws the same rows, from the row's top on screen.
+// The upside-down scale draws the rows of the scale the right way up, mirrored: the same heights, with the gap
+// between rows on the side of the lower price.
 func TestProfileRowsInverted(t *testing.T) {
 	const n = 300
-	c := profileChart(n, profileStudy(Profile{Kind: Visible, Rows: 24, Width: 30, ValueArea: 70}))
-	c.SetInverted(true)
-	f := frameAt(t, c, 6, 0, 2)
-	c.layoutProfile(f, &c.profiles.list[0])
-	for _, q := range laidOut(c, f, Visible, profUpVA, profUp, profDownVA, profDown) {
-		if q.y1-q.y0 < 2 {
-			t.Fatalf("a row upside down is %v dp high", q.y1-q.y0)
+	for _, kind := range []ProfileKind{Visible, Sessions, FixedRange} {
+		layout := func(inverted bool) (*frame, [profParts][]frect) {
+			c := profileChart(n, profileStudy(Profile{Kind: kind, Period: "Auto", Rows: 24, Width: 30, ValueArea: 70}))
+			c.SetInverted(inverted)
+			f := frameAt(t, c, 6, 0, 2)
+			c.layoutProfile(f, &c.profiles.list[0])
+			var out [profParts][]frect
+			for part := range out {
+				out[part] = append(out[part], c.batch.prof[part]...)
+			}
+			return f, out
 		}
+		fn, normal := layout(false)
+		fi, inverted := layout(true)
+		// A price's y on the inverted scale is mirror - its y on the normal one.
+		p := fn.ps.Price(100)
+		mirror := float32((fn.ps.Y(p) + fi.ps.Y(p)) * fn.ratio)
+		for part := range normal {
+			if (part == int(profUpVA) || part == int(profDownVA) || part == int(profPOC)) && len(normal[part]) == 0 {
+				t.Errorf("kind %d: nothing of part %d to compare", kind, part)
+			}
+			if len(inverted[part]) != len(normal[part]) {
+				t.Fatalf("kind %d part %d: %d rectangles upside down, %d the right way up", kind, part, len(inverted[part]), len(normal[part]))
+			}
+			for i, q := range normal[part] {
+				want := frect{q.x0, mirror - q.y1, q.x1, mirror - q.y0}
+				if part == int(profBand) {
+					want = q // the band is the pane's height either way
+				}
+				if g := inverted[part][i]; math.Abs(float64(g.x0-want.x0)) > 1e-3 || math.Abs(float64(g.x1-want.x1)) > 1e-3 ||
+					math.Abs(float64(g.y0-want.y0)) > 1e-2 || math.Abs(float64(g.y1-want.y1)) > 1e-2 {
+					t.Fatalf("kind %d part %d rectangle %d upside down is %+v, want %+v", kind, part, i, g, want)
+				}
+			}
+		}
+	}
+}
+
+// thinChart is a chart of n profileBars on which one bar in view reaches far above the others, so that a
+// profile of the others has rows under a dp apart.
+func thinChart(n int, st Study) *Chart {
+	bars := profileBars(n)
+	bars[n-5].High = 2000
+	c := New(shaper, Dark)
+	c.SetSeries(&Data{Symbol: "TEST:X", Tf: "1h", Provider: "test", Bars: bars})
+	c.SetStudies([]Study{st})
+	var r input.Router
+	var ops op.Ops
+	layoutFrame(c, &r, &ops)
+	return c
+}
+
+// Rows less than a dp apart would overlap if each were a dp high, and shapes in one path may not overlap.
+// They fill their own share of the price range instead, so the rows tile it.
+func TestThinProfileRowsDontOverlap(t *testing.T) {
+	const n = 300
+	bars := profileBars(n)
+	for _, kind := range []ProfileKind{Sessions, FixedRange} {
+		for _, ratio := range []float32{1, 2} {
+			c := thinChart(n, profileStudy(Profile{Kind: kind, Period: "Auto", From: bars[n-60].Time, To: bars[n-10].Time, Rows: 24, Width: 70, ValueArea: 70}))
+			f := frameAt(t, c, 6, 0, ratio)
+			e := &c.profiles.list[0]
+			c.layoutProfile(f, e)
+			pitch := 0.0
+			for k := range e.spans {
+				if p := c.spanProfile(e, k); p != nil && e.spans[k].To < n-5 {
+					pitch = f.ps.Y(p.Lo) - f.ps.Y(p.Lo+p.Step)
+					break
+				}
+			}
+			if pitch <= 0 || pitch >= 1 {
+				t.Fatalf("kind %d: rows %v dp apart; the test needs them under 1", kind, pitch)
+			}
+			for part := range c.batch.prof {
+				rs := c.batch.prof[part]
+				for i := range rs {
+					for j := i + 1; j < len(rs); j++ {
+						a, b := rs[i], rs[j]
+						if min(a.x1, b.x1)-max(a.x0, b.x0) > 1e-3 && min(a.y1, b.y1)-max(a.y0, b.y0) > 1e-3 {
+							t.Fatalf("kind %d at %g×: part %d's rectangles %+v and %+v overlap", kind, ratio, part, a, b)
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+// A width that isn't a number draws no rows, but the rest as the browser does: its W is NaN and so are
+// the rows' rectangles, which a canvas skips, while the point of control, its label and the band don't use W.
+func TestProfileWithoutAWidth(t *testing.T) {
+	const n = 300
+	bars := profileBars(n)
+	for _, kind := range []ProfileKind{Visible, Sessions, FixedRange} {
+		c := profileChart(n, profileStudy(Profile{Kind: kind, Period: "Auto", From: bars[n-60].Time, Width: math.NaN(), Rows: 24, ValueArea: 70}))
+		f := frameAt(t, c, 6, 0, 2)
+		c.layoutProfile(f, &c.profiles.list[0])
+		b := &c.batch
+		if rows := len(b.prof[profUpVA]) + len(b.prof[profUp]) + len(b.prof[profDownVA]) + len(b.prof[profDown]); rows != 0 {
+			t.Errorf("kind %d: %d rows", kind, rows)
+		}
+		if len(b.prof[profPOC]) == 0 {
+			t.Errorf("kind %d: no point of control", kind)
+		}
+		if got, want := len(b.prof[profBand]), map[bool]int{true: 1}[kind == FixedRange]; got != want {
+			t.Errorf("kind %d: %d bands, want %d", kind, got, want)
+		}
+	}
+}
+
+// The sessions are found again only when the bars' times change: not with new studies or a live tick, and
+// from the last session on when a bar is added.
+func TestSessionsAreSplitWhenTheTimesChange(t *testing.T) {
+	const n = 24 * 20
+	var r input.Router
+	var ops op.Ops
+	st := func(rows int) []Study {
+		return []Study{profileStudy(Profile{Kind: Sessions, Period: "Auto", Rows: rows, Width: 70, ValueArea: 70})}
+	}
+	c := profileChart(n, st(24)...)
+	splits := c.profiles.splits
+	c.SetStudies(st(12))
+	layoutFrame(c, &r, &ops)
+	if c.profiles.splits != splits {
+		t.Errorf("new studies split the bars into sessions again")
+	}
+	last := c.data.Bars[n-1]
+	last.Close++
+	c.UpdateLastBar(last, nil)
+	c.SetStudies(st(24)) // the studies' next run
+	layoutFrame(c, &r, &ops)
+	if c.profiles.splits != splits {
+		t.Errorf("a live tick split the bars into sessions again")
+	}
+	for k := range 30 { // into the next day
+		next := c.data.Bars[len(c.data.Bars)-1]
+		next.Time += 3600
+		c.AppendBar(next, nil)
+		layoutFrame(c, &r, &ops)
+		if want := ta.ProfileSessions(c.disp.bars, "day"); !slices.Equal(c.profiles.list[0].spans, want) {
+			t.Fatalf("after %d new bars the sessions are %v, want %v", k+1, c.profiles.list[0].spans, want)
+		}
+	}
+	if c.profiles.splits != splits {
+		t.Errorf("new bars split all the bars into sessions again")
+	}
+	c.SetSeries(&Data{Symbol: "TEST:Y", Tf: "1h", Provider: "test", Bars: profileBars(n)[1:]})
+	c.SetStudies(st(24))
+	layoutFrame(c, &r, &ops)
+	if c.profiles.splits != splits+1 {
+		t.Errorf("new bars split into sessions %d times", c.profiles.splits-splits)
+	}
+	if want := ta.ProfileSessions(c.disp.bars, "day"); !slices.Equal(c.profiles.list[0].spans, want) {
+		t.Errorf("after new bars the sessions are wrong")
+	}
+}
+
+// A frame where only the pointer moved lays out no profile: the visible range's is recorded once for what it
+// shows, as the body is.
+func TestVisibleProfileIsRecorded(t *testing.T) {
+	var r input.Router
+	var ops op.Ops
+	c := profileChart(300, profileStudy(Profile{Kind: Visible, Rows: 24, Width: 30, ValueArea: 70}))
+	layouts := c.profiles.layouts
+	for i := range 5 {
+		c.SetHover(f32.Pt(100+float32(i)*10, 100))
+		layoutFrame(c, &r, &ops)
+	}
+	if c.profiles.layouts != layouts {
+		t.Errorf("%d layouts of the profile in frames where only the pointer moved", c.profiles.layouts-layouts)
+	}
+	if !dump(&ops).reaches(&c.visOps) {
+		t.Error("the frame doesn't draw the recorded profile")
+	}
+	c.Pan(100 * c.view.Spacing)
+	layoutFrame(c, &r, &ops)
+	if c.profiles.layouts != layouts+1 {
+		t.Errorf("a pan laid the profile out %d times", c.profiles.layouts-layouts)
 	}
 }
