@@ -499,6 +499,13 @@ func (s *Store) take(all bool, want map[string]string, got parts, from uint64) {
 		}
 	}
 
+	// And those that two PATCHes had at a time, which nobody may have any more: the doubt ends here.
+	for id := range s.doubt {
+		if _, asked := want[id.key()]; all || asked {
+			ids[id] = true
+		}
+	}
+
 	patch, drawings := map[string]json.RawMessage{}, map[string]json.RawMessage{}
 	var taken []part
 	resend := false
