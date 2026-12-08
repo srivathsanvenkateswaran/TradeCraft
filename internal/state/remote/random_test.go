@@ -1,6 +1,8 @@
 package remote
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -22,12 +24,15 @@ import (
 // them goes wrong in an order that a seed decides. In the end both pages must show what the server has.
 //
 // Only the test's goroutine draws numbers, changes the store and answers requests, each after the pages'
-// goroutines have done what they can, so a seed gives the same run every time.
+// goroutines have done what they can. Requests that two of those goroutines start in one step come in
+// the scheduler's order, so pending sorts them before anything is drawn for them: a seed gives the same
+// run every time, which TestASeedRepeats checks.
 
 // world is the server and what is on its way to and from the pages.
 type world struct {
 	t     *testing.T
 	seed  uint64
+	edits int // every edit has a number, for the tally values
 	rng   *rand.Rand
 	tr    *track
 	clock *clock
@@ -40,6 +45,8 @@ type world struct {
 	healthDown bool
 	patches    []*flown
 	gets       []*asked
+	// sortedPatches and sortedGets are how many of them pending has put in an order of its own.
+	sortedPatches, sortedGets int
 }
 
 // visitor is one page, its event stream and what its user did.
@@ -52,6 +59,14 @@ type visitor struct {
 	// latest one. The parts are "k:<key>" and "d:<symbol>".
 	chose map[string]map[string]bool
 	last  map[string]string
+	// For the tally parts, whose values are never chosen twice. acked has "<part>=<value>" for the values
+	// that a PATCH brought to the server and that were answered with ok. failedAt has, for a part of a
+	// PATCH that got an error, how many PATCHes there were by then: one made after that may send the part
+	// again without knowing better. sawOlder has the parts for which the page's last answer from the
+	// server had an older value of the page's own.
+	acked    map[string]bool
+	failedAt map[string]int
+	sawOlder map[string]bool
 }
 
 // flown is a PATCH on its way. It arrives or is dropped, and is answered after that.
@@ -65,6 +80,7 @@ type flown struct {
 // asked is a GET with the answer that the server gave when it came.
 type asked struct {
 	page     int
+	keys     []string // nil for the whole state
 	reply    []byte
 	answer   chan error
 	answered bool
@@ -95,7 +111,7 @@ func (l link) State(_ context.Context, keys []string) ([]byte, error) {
 		l.w.mu.Unlock()
 		return reply, nil
 	}
-	a := &asked{page: l.page, reply: reply, answer: make(chan error, 1)}
+	a := &asked{page: l.page, keys: slices.Clone(keys), reply: reply, answer: make(chan error, 1)}
 	l.w.gets = append(l.w.gets, a)
 	l.w.mu.Unlock()
 	l.w.tr.add(0, 1)
@@ -114,7 +130,36 @@ func (l link) Patch(_ context.Context, body []byte, _ bool) error {
 	return <-f.answer
 }
 
-const randomStart = `{"layout":"a","shared":"a","drawings":{"S:shared":[]}}`
+const randomStart = `{"layout":"a","shared":"a","tally":"start","drawings":{"S:shared":[],"S:tally":[{"id":"start"}]}}`
+
+// The tally parts, a key and a symbol that everyone edits, get a new value with every edit, which names
+// who chose it: "p0-17", or [{"id":"p0-17"}]. With them the test sees whose value the server has.
+var tallyParts = []string{"k:tally", "d:S:tally"}
+
+func tallyValue(id, who string, n int) string {
+	if id[0] == 'd' {
+		return fmt.Sprintf(`[{"id":"%s-%d"}]`, who, n)
+	}
+	return fmt.Sprintf(`"%s-%d"`, who, n)
+}
+
+// by is whether a tally value was chosen by who.
+func by(value, who string) bool { return strings.Contains(value, `"`+who+`-`) }
+
+// tallies is the tally parts' values in a state's JSON, and those of them that the keys cover.
+func tallies(text []byte, keys []string) map[string]string {
+	var top, symbols map[string]json.RawMessage
+	json.Unmarshal(text, &top)
+	json.Unmarshal(top["drawings"], &symbols)
+	out := map[string]string{}
+	if keys == nil || slices.Contains(keys, "tally") {
+		out["k:tally"] = string(top["tally"])
+	}
+	if keys == nil || slices.Contains(keys, "drawings") {
+		out["d:S:tally"] = string(symbols["S:tally"])
+	}
+	return out
+}
 
 func newWorld(t *testing.T, seed uint64) *world {
 	dir := t.TempDir()
@@ -129,7 +174,8 @@ func newWorld(t *testing.T, seed uint64) *world {
 	w := &world{t: t, seed: seed, rng: rand.New(rand.NewPCG(seed, 1)), tr: newTrack(), clock: newClock(), store: store, opening: true}
 	w.clock.tr = w.tr
 	for i := range 2 {
-		v := &visitor{origin: fmt.Sprintf("http:p%d", i), up: true, chose: map[string]map[string]bool{}, last: map[string]string{}}
+		v := &visitor{origin: fmt.Sprintf("http:p%d", i), up: true, chose: map[string]map[string]bool{}, last: map[string]string{},
+			acked: map[string]bool{}, failedAt: map[string]int{}, sawOlder: map[string]bool{}}
 		v.s = Open(context.Background(), Options{Transport: link{w, i}, After: w.clock.After})
 		if err := v.s.LoadErr(); err != nil {
 			t.Fatal(err)
@@ -166,8 +212,17 @@ func (w *world) edit(actor int) (patch map[string]json.RawMessage, chosen map[st
 	name := []string{"0", "1", "D"}[actor]
 	patch, chosen = map[string]json.RawMessage{}, map[string]string{}
 	drawings := map[string]json.RawMessage{}
+	who := []string{"p0", "p1", "D"}[actor]
 	for range 1 + w.rng.IntN(2) {
-		if w.rng.IntN(2) == 0 {
+		w.edits++
+		switch kind := w.rng.IntN(6); {
+		case kind == 0:
+			chosen["k:tally"] = tallyValue("k:tally", who, w.edits)
+			patch["tally"] = json.RawMessage(chosen["k:tally"])
+		case kind == 1:
+			chosen["d:S:tally"] = tallyValue("d:S:tally", who, w.edits)
+			drawings["S:tally"] = json.RawMessage(chosen["d:S:tally"])
+		case kind < 4:
 			key := []string{"layout", "shared", "own" + name}[w.rng.IntN(3)]
 			value := []string{`"a"`, `"b"`, `"c"`, "null"}[w.rng.IntN(4)]
 			chosen["k:"+key] = value
@@ -176,7 +231,7 @@ func (w *world) edit(actor int) (patch map[string]json.RawMessage, chosen map[st
 			} else {
 				patch[key] = json.RawMessage(value)
 			}
-		} else {
+		default:
 			sym := []string{"S:shared", "S:" + name}[w.rng.IntN(2)]
 			value := []string{`[]`, `[{"id":"a"}]`, `[{"id":"b"}]`, "null"}[w.rng.IntN(4)]
 			chosen["d:"+sym] = value
@@ -232,6 +287,26 @@ func (w *world) arrive(f *flown, drop bool) {
 		w.note("PATCH of page %d never arrives: %s", f.page, f.body)
 		return
 	}
+	// A value that the server took and said so isn't sent again over what someone else chose after it,
+	// unless the page has reason to: a PATCH with the part failed since, so that nobody knows what the
+	// server will have, or the server's own answer showed an older value of the page's, which two PATCHes
+	// at a time can leave there.
+	who, made := fmt.Sprintf("p%d", f.page), slices.Index(w.patches, f)
+	has := tallies(w.store.Raw(), nil)
+	for id, value := range tallies(f.body, nil) {
+		if value == "" {
+			continue
+		}
+		at, failed := v.failedAt[id]
+		reason := v.sawOlder[id] || failed && made >= at
+		if v.acked[id+"="+value] && !reason && has[id] != value && !by(has[id], who) {
+			w.fail("page %d sends %s again, which the server had taken, over the later %s of someone else", f.page, value, has[id])
+		}
+		delete(v.sawOlder, id)
+		if failed && made >= at {
+			delete(v.failedAt, id)
+		}
+	}
 	f.arrived = true
 	w.note("PATCH of page %d arrives: %s", f.page, f.body)
 	if err := w.store.Patch(v.origin, patch); err != nil {
@@ -245,9 +320,20 @@ func (w *world) answerPatch(f *flown, lost bool) {
 		err = errors.New("no answer")
 	}
 	w.note("PATCH of page %d is answered: %v", f.page, err)
+	v := w.pages[f.page]
+	for id, value := range tallies(f.body, nil) {
+		switch {
+		case value == "":
+		case err != nil:
+			v.failedAt[id] = len(w.patches)
+		case f.arrived:
+			v.acked[id+"="+value] = true
+		}
+	}
 	f.answered = true
 	w.tr.add(0, -1)
 	f.answer <- err
+	w.tr.settle() // before anything else happens: what the page does next mustn't depend on who runs first
 }
 
 func (w *world) answerGet(a *asked, fails bool) {
@@ -256,9 +342,15 @@ func (w *world) answerGet(a *asked, fails bool) {
 		err = errors.New("no server")
 	}
 	w.note("GET of page %d is answered: %s %v", a.page, a.reply, err)
+	if v := w.pages[a.page]; err == nil {
+		for id, value := range tallies(a.reply, a.keys) {
+			v.sawOlder[id] = by(value, fmt.Sprintf("p%d", a.page)) && value != v.last[id]
+		}
+	}
 	a.answered = true
 	w.tr.add(0, -1)
 	a.answer <- err
+	w.tr.settle()
 }
 
 // deliver gives a page the oldest event of its stream. The page skips its own, as cmd/tradecraft-web does.
@@ -268,6 +360,7 @@ func (w *world) deliver(v *visitor) {
 	if c.Origin != v.origin {
 		w.note("event for %s: %s %q", v.origin, c.Origin, c.Keys)
 		v.s.Remote(c.Origin, c.Keys)
+		w.tr.settle()
 	}
 }
 
@@ -276,12 +369,21 @@ func (w *world) reopen(v *visitor) {
 	w.note("the stream of %s opens", v.origin)
 	v.up = true
 	v.s.Resync()
+	w.tr.settle()
 }
 
 func (w *world) pending() (patches []*flown, gets []*asked) {
 	w.tr.settle()
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	// The new ones in an order that doesn't depend on which goroutine ran first.
+	slices.SortStableFunc(w.patches[w.sortedPatches:], func(a, b *flown) int {
+		return cmp.Or(cmp.Compare(a.page, b.page), bytes.Compare(a.body, b.body))
+	})
+	slices.SortStableFunc(w.gets[w.sortedGets:], func(a, b *asked) int {
+		return cmp.Or(cmp.Compare(a.page, b.page), slices.Compare(a.keys, b.keys))
+	})
+	w.sortedPatches, w.sortedGets = len(w.patches), len(w.gets)
 	return slices.Clone(w.patches), slices.Clone(w.gets)
 }
 
@@ -439,6 +541,13 @@ func (w *world) check() {
 	json.Unmarshal([]byte(server), &keys)
 	json.Unmarshal(keys["drawings"], &symbols)
 	for i, v := range w.pages {
+		// A shared part that has a value of this page's has the last one the page's user chose: no older
+		// one came back over it, from this page or from anywhere.
+		for id, value := range tallies(w.store.Raw(), nil) {
+			if by(value, fmt.Sprintf("p%d", i)) && value != v.last[id] {
+				w.fail("the server has %s for %s, and page %d chose %s after it", value, id, i, v.last[id])
+			}
+		}
 		if got := withoutNulls(w.t, view(v.s)); got != server {
 			if ok, err := state.SameJSON([]byte(got), []byte(server)); err != nil || !ok {
 				w.fail("page %d doesn't show what the server has", i)
@@ -458,7 +567,7 @@ func (w *world) check() {
 			}
 		}
 		v.s.mu.Lock()
-		idle := !v.s.dirty && !v.s.failing && !v.s.saving && !v.s.fetching && v.s.underway.all == 0 && len(v.s.held)+len(v.s.want) == 0 && !v.s.wantAll
+		idle := !v.s.dirty && !v.s.failing && !v.s.saving && !v.s.fetching && v.s.underway.all == 0 && len(v.s.held)+len(v.s.want)+len(v.s.doubt) == 0 && !v.s.wantAll
 		v.s.mu.Unlock()
 		if !idle || !v.s.Leave() {
 			w.fail("page %d isn't at rest", i)
@@ -485,27 +594,57 @@ func (w *world) pending0() (open []string) {
 	return open
 }
 
-// TestPagesAndTheDesktopConverge runs a few seeds. TRADECRAFT_SEEDS=from-to runs others, by hand:
+// run is one seed's run, and what happened in it.
+func run(t *testing.T, seed uint64) []string {
+	w := newWorld(t, seed)
+	for range 150 {
+		w.step()
+	}
+	w.calm()
+	w.check()
+	w.store.Close()
+	return w.log
+}
+
+// ciSeeds are the seeds of every run of the tests. Besides the first few they are ones that fail when a
+// rule about two PATCHes at a time is taken out, which few seeds get to: 78 and 82 when the page sends
+// again without asking the server, 142 when a doubt about a part that nobody has any more stays, 370 and
+// 480 when two at a time aren't noticed at all.
+var ciSeeds = []uint64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 78, 82, 142, 370, 480}
+
+// TestPagesAndTheDesktopConverge runs ciSeeds. TRADECRAFT_SEEDS=from-to runs others, by hand:
 //
 //	TRADECRAFT_SEEDS=1000-3000 go test ./internal/state/remote -run TestPagesAndTheDesktopConverge
 func TestPagesAndTheDesktopConverge(t *testing.T) {
-	from, to := uint64(1), uint64(16)
+	seeds := ciSeeds
 	if r := os.Getenv("TRADECRAFT_SEEDS"); r != "" {
 		a, b, _ := strings.Cut(r, "-")
-		var errA, errB error
-		from, errA = strconv.ParseUint(a, 10, 64)
-		to, errB = strconv.ParseUint(b, 10, 64)
+		from, errA := strconv.ParseUint(a, 10, 64)
+		to, errB := strconv.ParseUint(b, 10, 64)
 		if errA != nil || errB != nil || to < from {
 			t.Fatalf("TRADECRAFT_SEEDS=%s: want from-to", r)
 		}
-	}
-	for seed := from; seed <= to; seed++ {
-		w := newWorld(t, seed)
-		for range 150 {
-			w.step()
+		seeds = nil
+		for seed := from; seed <= to; seed++ {
+			seeds = append(seeds, seed)
 		}
-		w.calm()
-		w.check()
-		w.store.Close()
+	}
+	for _, seed := range seeds {
+		run(t, seed)
+	}
+}
+
+// A seed that fails in CI fails by hand as well.
+func TestASeedRepeats(t *testing.T) {
+	for _, seed := range []uint64{1, 2, 3, 4, 5, 6} {
+		first, second := run(t, seed), run(t, seed)
+		for i := range first {
+			if i >= len(second) || first[i] != second[i] {
+				t.Fatalf("seed %d ran differently the second time, from step %d on:\n%s", seed, i, first[i])
+			}
+		}
+		if len(first) != len(second) {
+			t.Fatalf("seed %d: %d steps, then %d", seed, len(first), len(second))
+		}
 	}
 }
