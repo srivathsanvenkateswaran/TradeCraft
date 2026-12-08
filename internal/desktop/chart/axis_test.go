@@ -194,7 +194,7 @@ func TestADragIsNotHalfADoubleClick(t *testing.T) {
 	// A click on each axis.
 	m.now += time.Second
 	v := c.view
-	m.click(axisX, 870) // on the axis, over the strip of A and L
+	m.click(axisX, 940)
 	m.click(axisX-80, 946)
 	if c.AutoScale() || c.view != v {
 		t.Fatal("clicks on two axes made a double click")
@@ -542,13 +542,12 @@ func TestAxisInputWithoutBars(t *testing.T) {
 // However often the axis is dragged, there is a scale to draw.
 func TestPriceAxisDragLimits(t *testing.T) {
 	for _, mode := range []scale.Mode{scale.Normal, scale.Log} {
-		// From 880 and not from the axis' foot: its lowest 30 dp are the strip of A and L.
-		for _, to := range []float32{0, 880} {
+		for _, to := range []float32{0, 940} {
 			c := testChart()
 			c.SetMode(mode)
 			m := newMouse(c)
 			for i := range 500 {
-				m.press(axisX, 880-to)
+				m.press(axisX, 940-to)
 				m.drag(axisX, to)
 				m.release(axisX, to)
 				r := c.last.ps.Range()
@@ -856,7 +855,7 @@ func TestNarrowingAroundZero(t *testing.T) {
 	c.SetAutoScale(false)
 	c.manual = &scale.Range{Min: -1, Max: 1}
 	for range 500 {
-		m.press(axisX, 880) // over the strip of A and L, which is the axis' lowest 30 dp
+		m.press(axisX, 940)
 		m.drag(axisX, 0)
 		m.release(axisX, 0)
 		m.now += time.Second

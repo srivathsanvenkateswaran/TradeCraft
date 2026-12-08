@@ -1374,29 +1374,36 @@ Not signed in, BINANCE:BTCUSDT on 1D, dark; the light values are the stylesheet'
 | ⌥P | percent on or off. On turns **auto scale on**. Off leaves it on. `L` and `A` are the only buttons in percent too |
 | ⌥L in percent, ⌥P in log | the one replaces the other (mode 1 and 2). ⌥P again after that goes to prices, not back to log |
 | Drag of the price axis in percent, double click there | nothing: the range stays and auto stays on |
-| Click on `A` in percent | `A` is drawn off and `isAutoScale` is false; the axis still shows percent and still can't be dragged. A second click: auto on **and the scale back in prices** (mode 0) |
+| Click on `A` in percent | `A` is drawn off and `isAutoScale` is false; the axis still shows percent and still can't be dragged. The range is then fixed: a pan moves it only by the new base, and a drag of the plot up 100 scrolled it (35,975..92,297 to 27,813..84,135; the task's reviewer, 09:45–09:50 UTC). A second click: auto on **and the scale back in prices** (mode 0) |
 | ⌥L from percent with `A` off | log with auto off, on the range that fits |
 | ⌥I | the main scale upside down or back. No button shows it |
 | ⌥A | Add alert (the shortcuts list). Nothing for a visitor; auto scale has no key |
 | ⌥L, ⌥P, ⌥I with an RSI pane, also after a click in that pane | the price pane's scale only. The RSI pane's stays in mode 0 |
+| A press on the strip between `A` and `L` (890, 487 with an RSI pane), dragged up 100 | the axis': auto off and the scale stretched, 36,278..93,089 to 49,739..79,078. The buttons stay shown (the reviewer) |
+| The plot dragged, the pointer brought over the axis | the buttons show (the reviewer) |
+| ⌥R with the RSI pane's `A` off, and with the price pane's | both on again (the reviewer) |
+| Right click on the price axis | the scale's menu, 270 × 480 at the pointer, rows 32 high: ✓ Auto (fits data to screen) · Lock price to bar ratio · Scale price chart only · Invert scale ⌥I — ✓ Regular · Percent ⌥P · Indexed to 100 · Logarithmic ⌥L — Move scale to left — Labels › · Lines › · ✓ Plus button — More settings… It is where percent, indexed and the inverted scale are reached with the mouse (the reviewer) |
 | The RSI pane's own `A` and `L` | its own scale: `L` put it in log (4.03..95.09 became 9.31..110.16) and left the price pane alone; `A` fixed its range; a drag of its part of the axis turned its auto off and a double click on again |
 
-Two clicks within about 300 ms on a button gave results that didn't repeat (a double click on the axis is reset); they were read again with 900 ms between clicks, which is what the table has.
+Two clicks within about 300 ms on a button gave results that didn't repeat; they were read again with 900 ms between clicks, which is what the table has.
 
 **What TradeCraft takes from this, and what still differs.**
 
 | Part | TradeCraft | Reason |
 |---|---|---|
 | Where the switches are | `A` and `L` at the foot of each pane's part of the price axis while the pointer is on it; nothing in the bottom bar. The plan had `%`, `log` and `auto` at the bar's right | tradingview.com has them there |
-| Sizes, colours, tooltips, when they show | as measured | |
+| Sizes, colours, tooltips, when they show, also during a drag of the plot | as measured | |
 | `L`, ⌥L, ⌥P, auto scale across them, `A` in percent | as measured: `Chart.SetMode` keeps auto scale and a range set by hand between prices and log, and turns auto on for percent. Stage 1a turned auto on at every change of mode | |
 | Indicator panes | their own `A` and `L`, for their own scale. `A` off keeps the range on screen; the pane's part of the axis can't be dragged | Stage 2 (decision 16) |
+| Touch | the buttons need a pointer that hovers, and percent and the inverted scale need ⌥ keys | for stage 1c's page on a touch screen: nothing shows them there yet |
 | Saved | the price pane's log as `log`, percent as `scale: "percent"`, the inverted scale as `inverted: true`; auto scale and an indicator pane's scale are not | The state has a pane per chart, not per indicator pane; tradingview.com keeps a layout's scales in its account |
 | A pane too low for the strip | no buttons in a pane under 30 high | not seen on tradingview.com, whose lowest pane tried was 103 |
-| A press on a button | never reaches the axis: two quick clicks are two clicks | tradingview.com's quick clicks didn't repeat |
+| A press on the strip | on a button it is the button's and never the axis', so two quick clicks are two clicks (tradingview.com's quick clicks didn't repeat); beside the buttons it is the axis', as measured | |
+| The strip's fill | as wide as the axis, not 1 inside it at each side | a label here starts at the axis' first pixel, which tradingview.com's axis leaves free |
+| Percent, Indexed to 100 and Invert scale by mouse; the rest of the price scale's right-click menu | not built: ⌥P and ⌥I until then, and indexed not at all | Stage 2, with the price-scale menu (decision 11) |
 | Settings › Scales and lines › Scale modes (A and L) | not built: the buttons show on the pointer, tradingview.com's default | the Settings dialog has no Scales and lines section (section 23.9); the row wasn't opened in this pass |
-| The buttons while a pane is dragged | hidden | not tried on tradingview.com |
-| ⌥R and a new symbol | every pane's auto scale on again | ⌥R on tradingview.com wasn't tried with a pane's `A` off |
+| ⌥R | every pane's auto scale on again, as on tradingview.com | |
+| A new symbol or interval | every pane's auto scale on again | every load shows a new series, which 1a starts with auto scale on (section 9.1) |
 | `ADJ` | not built | TradeCraft's data has no switch between adjusted and unadjusted prices |
 | Letter widths | Inter's | Inter is the font |
 

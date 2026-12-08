@@ -313,26 +313,87 @@ func TestAPanesScaleMovesUpWithIt(t *testing.T) {
 	}
 }
 
-// The strip the buttons are on is not the axis: a press between the buttons, dragged, stretches nothing.
-func TestTheButtonsStripIsNotTheAxis(t *testing.T) {
+// The strip the buttons are on is still the axis beside them, as on tradingview.com: a press between the
+// buttons, dragged, stretches the scale, and the buttons stay.
+func TestTheButtonsStripIsTheAxis(t *testing.T) {
 	c := testChart()
 	m := newMouse(c)
 	m.hover(axisX, 400)
 	a, l := scaleButtons(t, c, 0)
+	before := c.last.ps.Range()
 	x, y := float32(a.Max.X+l.Min.X)/2, float32(a.Min.Y+a.Max.Y)/2
 	m.press(x, y)
 	m.drag(x, y-200)
-	m.release(x, y-200)
-	if !c.AutoScale() {
-		t.Fatal("a drag from between the buttons turned auto scale off")
+	if got := c.last.ps.Range(); c.AutoScale() || !(got.Max-got.Min < before.Max-before.Min) {
+		t.Fatalf("a drag up from between the buttons: auto %v, range %v, was %v", c.AutoScale(), got, before)
 	}
-	// Over the strip the axis is dragged as before.
+	if _, ok := c.ScaleButton(0, ScaleAuto); !ok || c.ScaleOn(0, ScaleAuto) {
+		t.Fatal("the buttons went during the drag, or A is still drawn on")
+	}
+	m.release(x, y-200)
+	// A press on a button, dragged over the gap and let go there, is neither a click nor a drag.
+	c.SetAutoScale(true)
 	m.now += time.Second
-	m.press(x, float32(a.Min.Y)-40)
-	m.drag(x, float32(a.Min.Y)-240)
-	m.release(x, float32(a.Min.Y)-240)
-	if c.AutoScale() {
-		t.Fatal("a drag of the axis over the strip did nothing")
+	m.hover(axisX, 400)
+	a, l = scaleButtons(t, c, 0)
+	ax, ay := middle(a)
+	m.press(ax, ay)
+	m.drag(float32(a.Max.X+l.Min.X)/2, ay-100)
+	m.release(float32(a.Max.X+l.Min.X)/2, ay-100)
+	if !c.AutoScale() {
+		t.Fatal("a press on A let go beside it turned auto scale off")
+	}
+}
+
+// The buttons show while the plot is dragged, once the pointer is over the axis, as on tradingview.com.
+func TestScaleButtonsDuringAPlotDrag(t *testing.T) {
+	c := testChart()
+	m := newMouse(c)
+	m.press(800, 400)
+	m.drag(1000, 400)
+	if _, ok := c.ScaleButton(0, ScaleAuto); ok {
+		t.Fatal("the buttons show with the pointer on the plot")
+	}
+	m.drag(axisX, 400)
+	if _, ok := c.ScaleButton(0, ScaleAuto); !ok {
+		t.Fatal("no buttons with the dragged pointer over the axis")
+	}
+	m.release(axisX, 400)
+}
+
+// In percent with A off the range is fixed, as measured on tradingview.com: it stays, in percent, while
+// the chart pans, and a drag of the plot up or down scrolls it.
+func TestPercentWithAutoOffKeepsItsRange(t *testing.T) {
+	c := testChart()
+	c.SetMode(scale.Percent)
+	m := newMouse(c)
+	clickScale(t, m, 0, ScaleAuto)
+	fixed := c.last.ps.Range()
+	if c.AutoScale() || c.last.ps.Conv.Mode != scale.Percent {
+		t.Fatalf("auto %v, drawn in mode %d", c.AutoScale(), c.last.ps.Conv.Mode)
+	}
+	base := c.last.ps.Conv.Base
+	m.press(800, 400)
+	m.drag(1300, 400)
+	m.release(1300, 400)
+	if got := c.last.ps.Range(); got != fixed || c.last.ps.Conv.Base == base {
+		t.Fatalf("after a pan the range is %v from the base %v, want %v from another base than %v", got, c.last.ps.Conv.Base, fixed, base)
+	}
+	m.now += time.Second
+	m.press(800, 400)
+	m.drag(800, 600)
+	m.release(800, 600)
+	got := c.last.ps.Range()
+	if !(got.Min > fixed.Min) || math.Abs((got.Max-got.Min)-(fixed.Max-fixed.Min)) > 1e-9 {
+		t.Fatalf("a drag of the plot down by 100 dp left the range at %v, was %v", got, fixed)
+	}
+	// The axis itself can't be dragged in percent.
+	m.now += time.Second
+	m.press(axisX, 400)
+	m.drag(axisX, 200)
+	m.release(axisX, 200)
+	if c.last.ps.Range() != got {
+		t.Fatal("a drag of the axis in percent changed the range")
 	}
 }
 
@@ -386,5 +447,18 @@ func TestModeKeepsAManualRange(t *testing.T) {
 		if c.AutoScale() || c.last.ps != auto.last.ps {
 			t.Fatalf("from mode %d to log with auto off: auto %v, %+v, want %+v", mode, c.AutoScale(), c.last.ps, auto.last.ps)
 		}
+	}
+}
+
+// Panes whose first study has no ID have each their own scale, by their number.
+func TestPanesWithoutAnIDHaveTheirOwnScales(t *testing.T) {
+	c := testChart()
+	a, b := rsiStudy(2000, 1), macdStudy(2000, 2)
+	a.ID, b.ID = "", ""
+	c.SetStudies([]Study{a, b})
+	m := newMouse(c)
+	clickScale(t, m, 2, ScaleLog)
+	if c.ScaleOn(1, ScaleLog) || !c.ScaleOn(2, ScaleLog) {
+		t.Fatalf("L of the second pane: the first has it %v, the second %v", c.ScaleOn(1, ScaleLog), c.ScaleOn(2, ScaleLog))
 	}
 }

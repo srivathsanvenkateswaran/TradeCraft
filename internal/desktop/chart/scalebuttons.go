@@ -26,11 +26,10 @@ const (
 )
 
 // The buttons' lengths in dp, measured on tradingview.com's .price-axis__modeButtons (measurements file,
-// section 9.3): a strip of the chart's background over the foot of the pane's part of the axis, 1 inside
-// the axis at each side, with the two buttons about its middle.
+// section 9.3): a strip of the chart's background over the foot of the pane's part of the axis, with the
+// two buttons about its middle.
 const (
 	scaleStripH  = 30.0
-	scaleInset   = 1.0
 	scaleButtonW = 20.0
 	scaleButtonH = 22.0
 	scaleGap     = 4.0 // between the buttons, and under them
@@ -69,11 +68,10 @@ type scaleState struct {
 	hits   []scaleHit
 	press  scaleTarget
 	events []ScaleAct
-	// strip is the strip the buttons are on, empty while they don't show.
-	strip image.Rectangle
 	// panes has the indicator panes' scales, without those that are as a new pane's, by the ID of the
-	// pane's first study (paneFrame.owner): the panes' numbers move up when a pane above goes. ver goes up
-	// with every change to one: the cached body depends on it.
+	// pane's first study (paneFrame.owner): the panes' numbers move up when a pane above goes. A pane
+	// whose first study has no ID, which the app's never are, goes by its number. ver goes up with every
+	// change to one: the cached body depends on it.
 	panes map[string]*paneScale
 	ver   uint32
 }
@@ -162,9 +160,9 @@ func (c *Chart) scaleAt(p f32.Point) (scaleHit, bool) {
 }
 
 // scaleAxis is the pane whose part of the price axis the pointer is on, numbered as paneAt does, and
-// that part. The buttons show there only, and not while a pane is dragged.
+// that part. The buttons show there only, also while a pane is dragged to there.
 func (c *Chart) scaleAxis(f *frame) (pane int, axis image.Rectangle, ok bool) {
-	if !c.hovering || c.dragging || c.hover.X < float32(f.plot.Max.X) || c.hover.X >= float32(f.size.X) {
+	if !c.hovering || c.hover.X < float32(f.plot.Max.X) || c.hover.X >= float32(f.size.X) {
 		return 0, image.Rectangle{}, false
 	}
 	switch pane = f.paneAt(c.hover.Y); {
@@ -182,14 +180,16 @@ func (c *Chart) scaleAxis(f *frame) (pane int, axis image.Rectangle, ok bool) {
 // the axis has there, and notes where they are. A pane lower than the strip has none.
 func (c *Chart) drawScaleButtons(gtx layout.Context, f *frame) {
 	s := &c.modes
-	s.hits, s.strip = s.hits[:0], image.Rectangle{}
+	s.hits = s.hits[:0]
 	pane, axis, ok := c.scaleAxis(f)
 	if !ok || axis.Dy() < f.px(scaleStripH) {
 		return
 	}
 	defer clip.Rect(axis).Push(gtx.Ops).Pop()
-	s.strip = image.Rect(axis.Min.X+f.px(scaleInset), axis.Max.Y-f.px(scaleStripH), axis.Max.X-f.px(scaleInset), axis.Max.Y)
-	paint.FillShape(gtx.Ops, c.Theme.Bg, clip.Rect(s.strip).Op())
+	// tradingview.com's strip is 1 inside the axis at each side, where its axis has nothing. Here a label
+	// starts at the axis' first pixel, so the fill is as wide as the axis.
+	strip := image.Rect(axis.Min.X, axis.Max.Y-f.px(scaleStripH), axis.Max.X, axis.Max.Y)
+	paint.FillShape(gtx.Ops, c.Theme.Bg, clip.Rect(strip).Op())
 	mid := (axis.Min.X + axis.Max.X) / 2
 	half, w, h := f.px(scaleGap/2), f.px(scaleButtonW), f.px(scaleButtonH)
 	bottom := axis.Max.Y - f.px(scaleGap)
@@ -235,17 +235,16 @@ func (c *Chart) centred(gtx layout.Context, r image.Rectangle, s string, col col
 	drawAt(gtx.Ops, call, image.Pt(r.Min.X+(r.Dx()-size.X)/2, r.Min.Y+(r.Dy()-size.Y)/2))
 }
 
-// addScaleInput registers the buttons' strip as it was last drawn, inside the chart's own area and on top
-// of the axis: the chart still has the pointer, so the buttons stay, and the axis gets nothing of a press
-// on the strip, on a button or beside one.
+// addScaleInput registers the buttons as they were last drawn, inside the chart's own area and on top of
+// the axis: the chart still has the pointer, so the buttons stay, and the axis gets nothing of a press on
+// one. The strip beside the buttons is the axis', with its cursor and its drag, as on tradingview.com.
 func (c *Chart) addScaleInput(gtx layout.Context) {
-	if c.modes.strip.Empty() {
-		return
+	for _, h := range c.modes.hits {
+		a := clip.Rect(h.r).Push(gtx.Ops)
+		event.Op(gtx.Ops, &c.modes.tag)
+		pointer.CursorDefault.Add(gtx.Ops)
+		a.Pop()
 	}
-	a := clip.Rect(c.modes.strip).Push(gtx.Ops)
-	event.Op(gtx.Ops, &c.modes.tag)
-	pointer.CursorDefault.Add(gtx.Ops)
-	a.Pop()
 }
 
 // handleScale applies this frame's events on the buttons: a press and release on the same one is a click.
@@ -361,6 +360,9 @@ func convertRange(r *scale.Range, lf scale.LogFormula, from, to scale.Mode) (*sc
 	switch {
 	case r == nil:
 	case from == scale.Normal && to == scale.Log:
+		// The library converts with the formula its scale has then, which is the default one until a
+		// fit in log has made another. The chart keeps no formula beside a range in prices, so this is
+		// the one a fit of the range itself would make: the default for every range at least 1 long.
 		lf = scale.LogFormulaFor(r.Min, r.Max)
 		return &scale.Range{Min: scale.ToLog(r.Min, lf), Max: scale.ToLog(r.Max, lf)}, lf
 	case from == scale.Log && to == scale.Normal:

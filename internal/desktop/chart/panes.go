@@ -9,6 +9,7 @@ import (
 	"image/color"
 	"math"
 	"slices"
+	"strconv"
 
 	"tradecraft/internal/desktop/chart/scale"
 )
@@ -106,6 +107,9 @@ func (c *Chart) paneScales(f *frame) {
 				p.volume, p.precision, p.owner = c.studies[i].VolumeFormat, c.studies[i].Precision, c.studies[i].ID
 				break
 			}
+		}
+		if p.owner == "" {
+			p.owner = "pane " + strconv.Itoa(p.pane)
 		}
 		lo, hi := c.studySpan(f, p.pane, math.Inf(1), math.Inf(-1))
 		p.empty = lo > hi
