@@ -1,11 +1,14 @@
 package server_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"math"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"tradecraft/internal/series"
@@ -134,5 +137,32 @@ func TestComputeLeavesOutWhatJSONCantHold(t *testing.T) {
 	}})
 	if st, b := do("POST", "/api/indicators/compute", `{"id":"custom:extra","bars":[[60,1,1,1,1,0]]}`); st != 200 || string(b) != `{"value":[0],"note":"kept"}` {
 		t.Errorf("%d %s", st, b)
+	}
+}
+
+// A live chart cancels its run when it starts the next, so a request whose page has left is common. It
+// doesn't take one of the runtimes that the others wait for.
+func TestComputeLeavesOutARequestNobodyWaitsFor(t *testing.T) {
+	srv, _ := testServer(t)
+	var runs atomic.Int32
+	registerCustom(t, ta.Def{ID: "custom:runs", Name: "Runs", Calc: func(bars []series.Candle, _ ta.Params) (*ta.Result, error) {
+		runs.Add(1)
+		return ta.NewResult().Set("value", make([]float64, len(bars))), nil
+	}})
+	runs.Store(0) // the trial run
+	ask := func(ctx context.Context) {
+		r := httptest.NewRequestWithContext(ctx, "POST", srv.URL+"/api/indicators/compute", strings.NewReader(`{"id":"custom:runs","bars":[[60,1,1,1,1,0]]}`))
+		r.Header.Set("x-qt", "1")
+		srv.Config.Handler.ServeHTTP(httptest.NewRecorder(), r)
+	}
+	ask(context.Background())
+	if n := runs.Load(); n != 1 {
+		t.Fatalf("computed %d times", n)
+	}
+	gone, leave := context.WithCancel(context.Background())
+	leave()
+	ask(gone)
+	if n := runs.Load(); n != 1 {
+		t.Error("computed for a page that had left")
 	}
 }

@@ -52,6 +52,9 @@ func init() {
 			if err != nil {
 				return nil, err
 			}
+			if err := r.Context().Err(); err != nil {
+				return nil, err // the page has left, or started a newer run: nobody reads this
+			}
 			res, err := ta.Compute(body.ID, bars, body.Params)
 			if err != nil {
 				return nil, err
