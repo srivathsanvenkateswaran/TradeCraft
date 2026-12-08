@@ -239,6 +239,36 @@ func TestDataFolderThatCannotBeUsed(t *testing.T) {
 	}
 }
 
+// A -port or PORT that isn't a port stops the server before it takes the folder, with a message that names it.
+func TestPortThatIsntAPort(t *testing.T) {
+	out, code := runToEnd(t, t.TempDir(), "-port", "70000")
+	if code != 1 || !strings.Contains(out, "-port 70000 isn't a port") {
+		t.Errorf("-port 70000: exit %d: %s", code, out)
+	}
+	for _, tc := range []struct {
+		port    int
+		flagSet bool
+		env     string
+		want    string // "" for no error
+	}{
+		{3777, false, "", ""},
+		{0, true, "", ""},
+		{65535, true, "", ""},
+		{70000, true, "", "-port 70000 isn't a port"},
+		{-1, true, "", "-port -1 isn't a port"},
+		{70000, false, "70000", "PORT is set to 70000, which isn't a port"},
+		{70000, true, "3790", "-port 70000 isn't a port"},
+	} {
+		err := checkPort(tc.port, tc.flagSet, tc.env)
+		switch {
+		case tc.want == "" && err != nil:
+			t.Errorf("%+v: %v", tc, err)
+		case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+			t.Errorf("%+v: %v, want %q", tc, err, tc.want)
+		}
+	}
+}
+
 func TestSecondServerRefuses(t *testing.T) {
 	dir := t.TempDir()
 	first, port := start(t, dir)

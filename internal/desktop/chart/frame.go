@@ -81,7 +81,10 @@ type frame struct {
 func (c *Chart) compute(gtx layout.Context) (frame, bool) {
 	f := frame{now: c.now(), ratio: float64(gtx.Metric.PxPerDp), size: gtx.Constraints.Max, hover: -1}
 	c.ratio = f.ratio
-	if c.data == nil || len(c.disp.bars) == 0 || f.ratio <= 0 {
+	if c.status = c.dataStatus(); c.status == Ready && f.ratio <= 0 {
+		c.status = TooSmall
+	}
+	if c.status != Ready {
 		c.lastVisible = 0
 		return f, false
 	}
@@ -96,7 +99,7 @@ func (c *Chart) compute(gtx layout.Context) (frame, bool) {
 	fresh, view, hold := c.fresh, c.view, c.hold
 	for pass := 0; pass < 5; pass++ {
 		c.fresh, c.view, c.hold = fresh, view, hold
-		if !c.computeScales(gtx, &f) {
+		if c.status = c.computeScales(gtx, &f); c.status != Ready {
 			return f, false
 		}
 		need := c.priceAxisWidth(gtx, &f)
@@ -119,7 +122,9 @@ const minPlot = 10
 // plotWidth is how wide the plot is next to a price axis of axisW dp, in device pixels.
 func (f *frame) plotWidth(axisW int) int { return f.size.X - int(math.Round(float64(axisW)*f.ratio)) }
 
-func (c *Chart) computeScales(gtx layout.Context, f *frame) bool {
+// computeScales works out f's scales with the price axis c.axisW wide. It says why when there is
+// nothing to draw: TooSmall or NoPrices.
+func (c *Chart) computeScales(gtx layout.Context, f *frame) Status {
 	d := &c.disp
 	n := len(d.bars)
 	r := f.ratio
@@ -130,7 +135,7 @@ func (c *Chart) computeScales(gtx layout.Context, f *frame) bool {
 	ph := int(math.Ceil(float64(f.size.Y) - f.axisH*r))
 	if pw < minPlot || ph < minPlot {
 		f.plot = image.Rectangle{}
-		return false
+		return TooSmall
 	}
 	f.plot = image.Rect(0, 0, pw, ph)
 	f.plotW, f.plotH = float64(pw)/r, float64(ph)/r
@@ -151,7 +156,7 @@ func (c *Chart) computeScales(gtx layout.Context, f *frame) bool {
 	f.last = n - 1
 	c.lastVisible = max(0, f.hi-f.lo+1)
 	if f.lo > f.hi {
-		return false
+		return NoPrices
 	}
 
 	// Autoscale on the bars in the strict visible range and the overlays there, as the price
@@ -178,7 +183,7 @@ func (c *Chart) computeScales(gtx layout.Context, f *frame) bool {
 		}
 	}
 	if pmin > pmax { // none of the bars in view has a price
-		return false
+		return NoPrices
 	}
 	f.lineIdx, f.tagIdx = d.lastPriced(n-1), d.lastPriced(f.hi)
 	last := 1.0 // what web/js/chart.js takes without a price
@@ -202,7 +207,7 @@ func (c *Chart) computeScales(gtx layout.Context, f *frame) bool {
 	}
 	f.ticks = f.ps.Ticks(fontSize, f.minMove)
 	f.labels = scale.Labels(c.view, &c.marks, d.times, fontSize, c.data.Time)
-	return true
+	return Ready
 }
 
 // conv is the mode the frame is drawn in. Percent and Indexed measure from the close of the first

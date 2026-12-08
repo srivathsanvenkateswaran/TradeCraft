@@ -1,0 +1,209 @@
+// Package shell is TradeCraft's window content around the chart, the same on the desktop and in a browser
+// page: the header, the chart and, in later pull requests, the side panel and the bottom bar, laid out as
+// tradingview.com lays them out.
+//
+// It gets everything from outside through small interfaces: Data for bars, search and quotes, State for
+// the saved state, PrefsStore for what one surface remembers for itself. So it imports neither the server
+// nor the data sources nor os, has no cgo, and compiles for GOOS=js GOARCH=wasm. What is native (the lock,
+// the window, the trackpad's pinch) is the caller's, and every file here builds for the browser.
+//
+// What it may be made of is a list in build/wasm-imports.sh, which CI runs. internal/state is on it as a
+// known exception: its Store reads and writes state.json, but the shell uses only state's types and its
+// own State interface, never state.Open or the Store, and the script fails if it does. Stage 1c may split
+// the types from the Store.
+//
+// The shell's methods are called on the goroutine that lays it out, except Pinch, which may be called on
+// any. Nothing that can wait runs there: loads and saves run on goroutines that end with one Config.Wake.
+// The shell asks for no frame of its own.
+package shell
+
+import (
+	"image"
+	"runtime"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"gioui.org/f32"
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/text"
+
+	"tradecraft/internal/desktop/chart"
+	"tradecraft/internal/desktop/fonts"
+	"tradecraft/internal/desktop/kit"
+	"tradecraft/internal/desktop/loader"
+	"tradecraft/internal/desktop/theme"
+)
+
+// loadTimeout bounds one chart load; 50 pages of 1m bars take 10 to 15 s.
+const loadTimeout = 90 * time.Second
+
+// Config is what the shell is made with. Only State and Data are needed; the rest have defaults.
+type Config struct {
+	State   State
+	Data    Data
+	Prefs   PrefsStore       // nil keeps nothing
+	GOOS    string           // whose key names are printed: runtime.GOOS on the desktop, the visitor's system in a browser; runtime.GOOS when ""
+	Web     bool             // in a browser page (stage 1c reads it)
+	Now     func() time.Time // time.Now when nil
+	Wake    func()           // the window's Invalidate, safe to call from any goroutine
+	OpenURL func(url string) // the system's browser, or a new tab; nil does nothing
+}
+
+// Shell is the window's content. Make it with New, lay it out in every frame with Layout, and Close it
+// when the window goes.
+type Shell struct {
+	cfg Config
+
+	shaper *text.Shaper
+	th     *kit.Theme // the state's theme; a theme switch makes a new one with the same Host
+	host   kit.Host
+	focus  kit.FocusSet // every text field of the window is laid out with it (Tasks 23 to 27)
+	chart  *chart.Chart
+
+	// shown is the view of the state as the window shows it, as of the last sync; synced is whether
+	// there was one. dirty is set by the state's subscription and read in the next frame.
+	shown       view
+	synced      bool
+	dirty       atomic.Bool
+	unsubscribe func()
+
+	loads   loader.Loader[*loaded]
+	asked   loadKey // what the latest load asked for
+	loadErr error   // why the latest load failed, which the chart area says
+	// emptyLoad is whether the latest load that ended failed or brought no bars: choosing its symbol or
+	// timeframe again retries it.
+	emptyLoad bool
+	// loading is whether a load was in flight at the start of this frame, before its result was taken:
+	// the chart area's dots and message go by it, so that a result that arrives during the frame doesn't
+	// show a message for a chart it hasn't reached yet.
+	loading bool
+	// msgButton is the button under the chart area's message, which opens symbol search.
+	msgButton kit.Button
+
+	prefs   *prefsKeeper
+	regions regions // of the last Layout
+
+	box intervalBox // interval.go
+
+	pinchMu sync.Mutex
+	pinches []pinchStep
+
+	keys keys // keys.go
+
+	header   header   // header.go
+	tfMenu   tfMenu   // intervals.go
+	mainMenu mainMenu // mainmenu.go
+	typeMenu typeMenu // charttype.go
+	search   search   // search.go
+
+	closeOnce sync.Once
+}
+
+// pinchStep is one Pinch call.
+type pinchStep struct {
+	factor float64
+	at     f32.Point
+}
+
+// New makes the shell, reads the preferences and starts loading the first chart.
+func New(cfg Config) *Shell {
+	if cfg.GOOS == "" {
+		cfg.GOOS = runtime.GOOS
+	}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	if cfg.Wake == nil {
+		cfg.Wake = func() {}
+	}
+	if cfg.OpenURL == nil {
+		cfg.OpenURL = func(string) {}
+	}
+	s := &Shell{cfg: cfg, prefs: openPrefs(cfg.Prefs)}
+	s.onDigit(s.typedInterval) // a digit or "," opens the change-interval box
+	// Only the bundled Inter: the same text on every platform and in a browser, which can't read the
+	// system's fonts.
+	s.shaper = text.NewShaper(text.NoSystemFonts(), text.WithCollection(fonts.Collection()))
+	s.chart = chart.New(s.shaper, chart.ThemeFor(theme.Dark))
+	s.chart.SetClock(cfg.Now)
+	// The shell reads ⌥L, ⌥P, ⌥I and ⌥R itself (Task 23), so that they don't fire while a text field has
+	// the keyboard.
+	s.chart.Shortcuts = false
+	s.loads.Timeout, s.loads.Wake = loadTimeout, cfg.Wake
+	s.header.checks.Timeout, s.header.checks.Wake = sourcesTimeout, cfg.Wake
+	// Changes made elsewhere (a browser tab, the CLI) reach the window at its next frame.
+	s.unsubscribe = cfg.State.Subscribe(s.stateChanged)
+	s.initSearch()
+	s.sync() // the theme, and the first load
+	return s
+}
+
+// Layout lays out a frame: the regions, then the popups over them.
+func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
+	s.readKeys(gtx)
+	size := gtx.Constraints.Max
+	s.regions = regionsOf(gtx, size)
+	if s.dirty.Load() {
+		s.sync()
+	}
+	s.takeSources()
+	s.loading = s.loads.Pending() != ""
+	if s.applyLoad() {
+		s.loading = false
+	}
+	s.chart.Loading = s.loading
+	if s.loading {
+		// The chart asks for its dots' next frame too, but not while a modal popup lays it out disabled.
+		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(chart.LoadingFrame)})
+	}
+	s.applyPinches()
+	content := gtx
+	if s.host.Modal() {
+		content = content.Disabled()
+	}
+	s.layoutRegions(content)
+	s.host.Layout(gtx, s.th)
+	return layout.Dimensions{Size: size}
+}
+
+// Pinch is one step of a trackpad pinch: zoom by factor around (x, y), in px of the window. Over the chart
+// it zooms the chart at the next frame, which it asks for. It may be called on any goroutine.
+func (s *Shell) Pinch(factor float64, x, y float32) {
+	s.pinchMu.Lock()
+	s.pinches = append(s.pinches, pinchStep{factor, f32.Pt(x, y)})
+	s.pinchMu.Unlock()
+	s.cfg.Wake()
+}
+
+// applyPinches zooms the chart for the pinches made over it, at the pinch's x in the chart. Under a modal
+// popup they are dropped: they come from the native hook, not through the router, which would give them
+// to nothing there.
+func (s *Shell) applyPinches() {
+	s.pinchMu.Lock()
+	ps := s.pinches
+	s.pinches = nil
+	s.pinchMu.Unlock()
+	if s.host.Modal() {
+		return
+	}
+	r := s.regions.chart
+	for _, p := range ps {
+		if image.Pt(int(p.at.X), int(p.at.Y)).In(r) {
+			s.chart.Pinch(p.factor, p.at.X-float32(r.Min.X))
+		}
+	}
+}
+
+// Close cancels the load in flight, stops listening to the state and saves the preferences. It doesn't
+// close the State: whoever made it does. Calling it again does nothing.
+func (s *Shell) Close() {
+	s.closeOnce.Do(func() {
+		s.unsubscribe()
+		s.loads.Stop()
+		s.header.checks.Stop()
+		s.search.runs.Stop()
+		s.prefs.close()
+	})
+}

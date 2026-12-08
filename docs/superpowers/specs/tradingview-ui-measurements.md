@@ -9,9 +9,11 @@
 | Plan | Free, and **not signed in**. The Chrome profile the Playwright tools drive had no TradingView session: `<html>` carried `is-not-authenticated is-not-pro`, the main menu offered "Log in" and "Join now", and a sign-up promo ("Join for free") opened twice by itself. Nothing was saved, published or changed on any account. |
 | Browser | Chrome 158 (Playwright MCP), macOS user agent, `mac_os_system` class on `<html>` |
 | Themes | Dark was the starting theme. Light was measured first, dark second; the page was left in dark. |
-| Third pass | 2026-12-07, 17:33–17:41 UTC, same browser and viewport, not signed in, dark and then light (switched with `?theme=` in the URL and put back to dark): the widget kit's gallery beside the same elements here. Section 13 has what it measured and what still differs. The screenshots aren't kept in the repository. |
+| Third pass | 2026-12-07, 17:33–17:41 UTC, same browser and viewport, not signed in, dark and then light (switched with `?theme=` in the URL and put back to dark): the widget kit's gallery beside the same elements here. Section 15 has what it measured and what still differs. The screenshots aren't kept in the repository. |
 | Second pass | 2026-12-07, 17:01–17:04 UTC, same browser and viewport, dark theme, not signed in: the crosshair, and a dialog's buttons under the pointer and pressed. The pixel rows of "Colours" were sampled then from the first pass's screenshots, which aren't kept in the repository. |
 | Third pass | 2026-12-07, 17:57–18:05 UTC, same browser, 1440 × 900, `?symbol=BINANCE:BTCUSDT` on 1D, not signed in, both themes: area and baseline charts, the last-price line, the disabled Undo and Redo buttons, and the grid and the crosshair at device pixel ratio 2 (set through the browser's device emulation). The theme and the chart type were put back to dark and candles. |
+
+The shell's pass: 2026-12-07, 20:42–20:56 UTC, Chrome through the Playwright tools, 1280 × 800 (and 1280 × 1400 for the menus' places), pixel ratio 1, not signed in, `?symbol=BINANCE:BTCUSDT&interval=60`, dark and then light after the main menu's "Dark theme" row. Seven intervals were starred and Heikin Ashi was picked for the pictures; the page was left dark, on BTCUSDT, 1D, candles, with nothing starred and the log scale off. Section 16 has what it compared and what still differs; sections 2.1, 2.3, 2.4, 12.1 and 13 have what it measured. The screenshots aren't kept in the repository.
 
 How things were seen, per row: **CSS** = `getComputedStyle` / `getBoundingClientRect` through `browser_evaluate`; **px** = pixel sampled from a CSS-scale screenshot (used where colour sits on a pseudo-element or a glass layer); **beh** = hovering, clicking or keys. Coordinates are CSS px from the viewport's top-left. Colour pairs are written dark / light.
 
@@ -264,7 +266,7 @@ Tooltip timing (beh, MutationObserver on the tooltip's class): the tooltip node 
 
 **Checkbox** (CSS): 18×18, radius 3px, 1px border #222 (light) / #f2f2f2 (dark), transition `background-color 0.25s, border-color 0.25s`.
 
-**Buttons in dialogs** (CSS): height 34px, radius 8px, padding 0 11px, label 16px/24px (the button element itself says 14px; its label span has its own size, see 13.1).
+**Buttons in dialogs** (CSS): height 34px, radius 8px, padding 0 11px, label 16px/24px (the button element itself says 14px; its label span has its own size, see 15.1).
 
 | Kind | Dark | Light |
 |---|---|---|
@@ -331,11 +333,97 @@ Common button facts (CSS):
 | Gaps | none between adjacent buttons; groups split by the 9px separators |
 | Tooltips | see §1.4 (text = the label in this table, below the button, 500 ms) |
 
+### 2.1 Header: the controls 1b builds
+
+2026-12-07, 18:04–18:55 UTC. Chrome through the Playwright tools, viewport **1280 × 800** and **600 × 800** CSS px, pixel ratio 1, not signed in, BTCUSDT on 1D, candles. Dark first, light after the main menu's "Dark theme" row, then back. Four intervals were starred to see the buttons and unstarred again; the page was left as it was found (dark, BTCUSDT, 1D, candles, nothing starred). **CSS** is `getComputedStyle` and `getBoundingClientRect`; **rule** is a rule of the page's style sheets, read through `document.styleSheets` (for states that can't be held while reading), with its custom properties resolved on `:root` in each theme; **beh** is hovering, clicking or typing. Values are dark / light.
+
+| Element (selector) | State | Property | Value | Seen |
+|---|---|---|---|---|
+| Header (`.layout__area--top`) | | rectangle | 52, 0, 1228 × 38; no padding, no line | CSS |
+| Main menu button (first `button`) | rest | box, content | 52 × 38; a 28 × 28 picture at 12, 5 (three lines when not signed in, the account's picture of 28 × 28 with radius 50% when signed in: rule `.userPic`) | CSS, rule |
+| | hover, pressed | fill | `::before` inset 2 px, radius 6 px, #222222 / #f2f2f2 | CSS |
+| | menu open | fill | `::before` inset 0, no radius: the whole 52 × 38, #222222 / #f2f2f2 | CSS |
+| | | tooltip | none | beh |
+| Symbol button (`#header-toolbar-symbol-search`) | rest | box | 128 × 28 at 56, 5 (width 128 and margin 0 4 px by rule); radius 14 px; fill #303030 / #ebebeb (`--color-container-fill-primary-neutral-light`) | CSS, rule |
+| | | content | the ticker only, no magnifier: 600 14px/18px, tabular figures, #b8b8b8 / #000000, 12 px from the left edge; cut off with an 18 px fade. The right 34 px hold "Switch data type", a 32 × 28 action of TradingView's own | CSS |
+| | hover | fill | #464646 / #dbdbdb (`…-neutral-normal`) | CSS, rule |
+| | pressed | fill | as at rest (rule `:active`) | rule |
+| | | tooltip | "Symbol search", no keys; 107 × 24 at 66, 37: centred under the pill, 4 px below it | beh |
+| Separator (`.separatorWrap`) | | box | 9 × 38 with padding 0 4 px; the line 1 × 22 at y 8, #303030 / #ebebeb | CSS |
+| Interval button, starred (`#header-toolbar-intervals button[role=radio]`) | rest | box | its text + 2 × 6 px wide ("30s" 36.5, "5m" 32.7, "1h" 28.8, "W" 25.4, "D" 22.0), 38 high, no gap to the next; text 400 14px, #b8b8b8 / #000000 | CSS |
+| | hover, pressed | fill | `::before` inset 2 px, radius 6 px, #222222 / #f2f2f2; text unchanged; transition `background-color 0.06s` | CSS |
+| | current | fill | the same shape in #303030 / #ebebeb; text unchanged | CSS |
+| | current, hover | fill | #464646 / #dbdbdb | rule |
+| | | label | "30s", "5m", "1h", and "D", "W", "M" for one day, week, month; "3M" for three months | beh |
+| | | tooltip | the interval in words ("30 seconds", "1 day"), centred under the button at y 42 | beh |
+| | | order | by length, shortest first, whatever the order of starring | beh |
+| | seven starred (1m 5m 15m 1h 4h D W), 1h on screen | boxes | from x 235: 32.7, 32.7, 41.4, 28.8, 28.8, 22.0, 25.4 wide, then the menu's button 24 at 446.7, a separator, and the chart type's button at 479.7 (2026-12-07 20:43 UTC) | CSS |
+| Extra interval button | | when | the interval on screen, when it isn't starred, has a button after the starred ones. It stays there after a starred one is chosen, until another unstarred one replaces it; it is gone after a reload | beh |
+| Interval menu button, with starred intervals | rest | box | 24 × 38; a chevron of 8 × 4 with 8 px at its sides; tooltip "Chart interval" | CSS |
+| | menu open | fill | the whole 24 × 38, #222222 / #f2f2f2, and the chevron upside down | CSS, px |
+| Interval menu button, nothing starred | | box | the current interval's label with padding 0 10 px ("D": 37 wide, the group's least width); tooltip the interval in words | CSS |
+| TradingView's starting set | | | nothing starred | beh |
+
+### 2.2 Header narrower than its content
+
+| What | Value | Seen |
+|---|---|---|
+| Items | none is removed. Buttons with a label (Indicators, Alert, Replay) lose the label first; the right group then follows the left one | beh at 1280, 1000, 800, 600, 420 |
+| Scrolling | the content keeps its width (1239 px at 600) and moves sideways: by a horizontal wheel, 1 px per px; a vertical wheel does nothing | beh |
+| Arrows | while the pointer is over the header, a 24 × 38 button at each edge that has more behind it (the left one from x 52). Fill #707070 at 60% / #131313 at 60%; a white arrow in a 10 × 20 box. A click moved the content from 120 to its end at 526 | CSS, beh |
+| Main menu button | stays at the left | beh |
+| Chart | keeps the width the panels leave it: 544 at 600 (the side panel is hidden there) | CSS |
+
+### 2.3 Interval menu, beyond §4.2
+
+| Part | Value | Seen |
+|---|---|---|
+| Place | its left edge at the left edge of the button that opened it (358.4 with four starred intervals, 446.7 with seven); from y 0 with the window's whole height because it is higher than the window. In a window it fits in (1280 × 1400, 2026-12-07 20:45 UTC) it is at y 40, 2 px under the header, 1,290 high: the chart-type menu's place | CSS |
+| Card | 195.65 wide (least 140), padding 6 px 0, rows 6 px inside it | CSS |
+| Row | 32 high; text 14px/18px, 8 px from the row's left edge, the interval in words ("5 minutes", "1 day") | CSS |
+| Star | a 24 × 24 button with radius 4 px, 6 px from the row's right edge, an 18 px icon. Unstarred: an outline, #8c8c8c / #707070, shown only while the row is hovered. Starred: filled, #f2f2f2 / #222222, always shown. On the current row #000000 / #ffffff. Under the pointer its box is #464646 / #dbdbdb, on the current row rgba(99,99,99,0.4) | CSS |
+| Star tooltip | "Add to favorites" / "Remove from favorites", above the star, 4 px from it | beh |
+| Starring | works without an account; the menu stays open; the header gets or loses the button at once | beh |
+| A click on a row | changes the interval and closes the menu | beh |
+| Section title | 24 high, 11px/16px capitals, letter-spacing 0.4 px, #8c8c8c / #707070, 8 px from the row's left edge; an 18 px chevron at the right folds the section | CSS |
+| Line between sections | 13 high, 1 px in its middle, as wide as the rows, #303030 / #ebebeb | CSS |
+| Default minutes | 1, 3, 5, 15, 30, 45. The 2 and 10 of §4.2 carry a "Remove" button: they were custom intervals of that browser profile | CSS |
+
+### 2.4 Main menu
+
+| Part | Value | Seen |
+|---|---|---|
+| Place | 260 wide (least 260, most 320) at x 53, y 0: to the right of its button, from the window's top. The same in a window of 1280 × 1400, where its 485 px of height are far from filling it: it is at the top by rule, not for want of room | CSS, rule |
+| Card | padding 6 px 0; rows 248 wide, 6 px inside it; the menu surface of §1.4 | CSS |
+| Content, not signed in | TradingView's wordmark (34 high), a line, Home, Help, What's new, a line, Dark theme (switch), Drawings panel (switch), Language, Keyboard shortcuts (⌘ /), Get desktop app, a line, Log in, Join now | CSS |
+| Row | 40 high, radius 6 px, fill #222222 / #f2f2f2 under the pointer; a 28 × 28 icon box 4 px from the row's left edge; text 14px/18px starting 36 px from it | CSS |
+| Switch | 38 × 20, its right edge 8 px from the row's; thumb 14 at 3, 3 (off) or 21, 3 (on). On, in the dark theme: track #f2f2f2, thumb #222222. Off, in the light theme: track #9c9c9c, thumb #ffffff. These are its only two states | CSS |
+| A click on Dark theme | switches the theme and leaves the menu open | beh |
+| Line | 13 high, 1 px, #303030 / #ebebeb | CSS |
+
+### 2.5 A number alone in the change-interval box
+
+Typed on the chart at 1280 × 800 (beh; the hint under the field is quoted).
+
+| Typed | Field | Hint |
+|---|---|---|
+| 1, 5, 7, 45, 59, 61, 90, 100 | as typed | "1 minute", "5 minutes", … "61 minutes", "90 minutes", "100 minutes" |
+| 60, 120, 240, 720 | as typed | "1 hour", "2 hours", "4 hours", "12 hours" |
+| 1440 | 1440 | "24 hours" (not "1 day") |
+| 1441, 2880, 10080, 43200 | as typed | "Not applicable" |
+| 5.5 | 5.5 | "Not applicable" |
+| 1d, 2w, 4h, 30s | 1D, 2W, 4H, 30S | "1 day", "2 weeks", "4 hours", "30 seconds" |
+| 1m, 1M, 3M | 1M, 1M, 3M | "1 month", "1 month", "3 months": the field writes capitals, so a typed m is months and minutes are a number alone |
+
+So a number alone is minutes from 1 to 1440, said as hours when it is a whole number of them. `normalizeTf` follows that; it keeps a small m as minutes for the state's own strings ("5m") and for page addresses. Task 27's field writes capitals, so in the box a typed m is months, as here; the other units' limits are in 4.1.1.
+
 ---
 
 ## 3. Symbol search dialog
 
 Opened by the symbol button or by typing any letter on the chart (beh: pressing "m" opened it with "m" in the field and results for M already listed).
+
+The first table is from 2026-12-07 16:24–16:38 UTC at 1440 × 900. **3.1 to 3.4** are from 2026-12-07 19:00–19:08 UTC: Chrome 158 through the Playwright tools, viewport 1280 × 800 unless a row says otherwise, pixel ratio 1, not signed in, BTCUSDT on 1D, dark measured first, then light after the main menu's "Dark theme", then switched back. The dialog is found by `[data-name="symbol-search-items-dialog"]`, its rows by `[data-name="symbol-search-dialog-content-item"]`, the symbol button by `#header-toolbar-symbol-search`.
 
 | Part | Measure | Seen |
 |---|---|---|
@@ -357,7 +445,72 @@ Opened by the symbol button or by typing any letter on the chart (beh: pressing 
 
 Keyboard (beh): ArrowDown moves the selection to the first row and writes its full ticker ("NASDAQ:AAPL") into the field. Escape closes and returns focus to the chart. Enter (not pressed) would load the selected row.
 
----
+### 3.1 Place and size
+
+| Window | Card (x, y, w × h) | Seen |
+|---|---|---|
+| 1280 × 800 | 220, 60, 840 × 680 | CSS |
+| 900 × 800 | 30, 60, 840 × 680 | CSS |
+| 881 × 800 | 21, 60, 840 × 680 | CSS |
+| 879 × 800 / 850 × 800 / 801 × 800 | 20, 60, 839 / 810 / 761 × 680 | CSS |
+| 800 × 800 / 700 × 800 / 600 × 800 / 500 × 800 | 120 / 70 / 20 / 20, 119, 560 / 560 / 560 / 460 × 562 | CSS |
+| 600 × 700 / 600 × 1000 / 600 × 560 | 20, 69 / 219 / 20, 560 × 562 / 562 / 520 | CSS |
+| 1280 × 600 / 1280 × 500 | 220, 20, 840 × 560 / 460 | CSS |
+
+So: in a window wider than 800 the card is at most 840 × 680, in one 800 wide or less at most 560 × 562, and always 20 from the window's edges at least, in the middle. The rule's breakpoint is between 800 (small card) and 801 (large). Radius 20. Fill rgba(19,19,19,0.85) with `backdrop-filter: blur(15px) saturate(0.75)` / #fff. Shadow `inset 0 0 0 1px rgba(140,140,140,0.1), 0 0 2px #000, 0 3px 9px #000` / `inset 0 0 0 1px transparent, 0 0 2px #dbdbdb, 0 3px 9px #ebebeb`. Scrim (`.backdrop-*`) rgba(26,26,26,0.4) / rgba(209,209,209,0.3), measured again (CSS).
+
+### 3.2 What the dialog holds (1280 × 800, CSS)
+
+| Part | Rectangle and look | Dark / light |
+|---|---|---|
+| Title | none drawn. The page has a node with the text "Symbol search" for screen readers (accessibility snapshot) | |
+| Close button | none; Esc, a pick or a click outside close the dialog | |
+| Field row | 220, 60, 840 × 60, padding 16 20 4 | |
+| Field | 240, 76, 800 × 40, radius 8, padding 6 0, no fill, no border, no outline, no ring while it has the cursor | |
+| Magnifier | a 28 × 28 box at the field's left edge (240, 82), the drawing 20 × 20 in it | #8c8c8c / #707070 |
+| Text | input at 272, 84, 400 16px/24px, `text-transform: uppercase`; caret the text colour; selection #143a87 / #bbd9fb | #b8b8b8 / #000 |
+| Placeholder | "Symbol, ISIN, or CUSIP" | #555555 / #b8b8b8 |
+| Clear | 943, 82, 50 × 28, radius 8, padding 0 7, "Clear" 400 14px/18px; shown only while the field has text | #707070 / #8c8c8c |
+| After Clear | a line 1 × 18 at 999, 87, then the calculator's button 28 × 28 at 1012, 82 (icon 18) | |
+| Category tabs | 220, 120, 840 × 44, padding 8 20; chips from 240, 128 (§1.5) | |
+| Gap under the tabs | 840 × 8 | |
+| List | 220, 172, 840 × 568 (to the card's bottom); rows 835 wide; padding 1 0 6 | |
+| Footer | none | |
+
+### 3.3 A result row (CSS)
+
+| Part | Rectangle (first row) and look | Dark / light |
+|---|---|---|
+| Row | 220, 173, 835 × 58, padding 8 20 | |
+| Logo | 240, 184, 36 × 36, then 16 to the text | |
+| Ticker | 292, 181, line 24, 400 16px/24px; the whole ticker in `em` #2962ff when the server marks it as matching (query "eth": ETHUSD and ETH all blue) | #b8b8b8 / #000, match #2962ff |
+| Name | 292, 205 (under the ticker), line 18, 400 13px/18px; the parts that match in #2962ff ("Eth" of "Ether Futures") | #b8b8b8 / #464646 |
+| Type pill | 6 after the name, 3 below the name line's top: 78 × 12 for "spot crypto", padding 0 4 plus 0 2 inside, radius 3, 700 8px, uppercase | fill rgba(184,184,184,0.2) / rgba(99,99,99,0.15); text #b8b8b8 / #000 |
+| Right column | padding-left 24; the exchange 400 13px/18px in the middle of the row's height (y 193), ending 8 before a 24 × 24 logo whose right edge is the row's padding | #b8b8b8 / #464646 |
+| Highlighted (keys) and hovered | `::before` inset 0 12, radius 8, `linear-gradient` of the state layer: white 5% / black 5% | renders #1d1d1d / #f2f2f2 |
+| No results | the list shows a drawing and "No symbols match your criteria", centred | |
+| Empty field | TradingView lists its own suggestions (53 rows) | |
+
+### 3.4 Behaviour (beh)
+
+| What | Result |
+|---|---|
+| Symbol button | opens the dialog with the chart's ticker ("BTCUSDT") in the field, all selected, and its results listed |
+| A letter on the chart | opens it with that letter in the field, the caret after it (not selected), results listed; the next letter goes after it |
+| Shift+6 (^) on the chart | opens it with "^" in the field |
+| Highlight at the start | none |
+| ArrowDown | the first Down highlights the first row; each Down the next. The field gets the row's full symbol ("BINANCE:BTCUSDT", "OKX:BTCUSDT", "CME:ETH1!"), caret at the end, and no new search is sent |
+| ArrowUp | the row before; at the first row it stays there |
+| Enter, a row highlighted | loads that row's symbol, closes |
+| Enter, nothing highlighted | loads the typed text in capitals ("bitco" opened BITCO, an invalid symbol), even with results listed |
+| Esc with the field typed in | closes at once; the focus goes to the page (`BODY`) |
+| A click outside the card | closes it |
+| The pause before a search | requests (`symbol_search`, read by wrapping `fetch`) go out 13 to 28 ms after a key; keys 3 to 15 ms apart sent one request for the last text, keys 20 ms or more apart one per key. So the pause is about 20 ms, not the browser version's 180 |
+| Results | up to 50 rows at first, more on scrolling |
+
+### 3.5 The watchlist's "Add symbol" dialog (2026-12-07 20:24 UTC, 1280 × 800, dark, CSS)
+
+Opened by the watchlist's `[data-name="add-symbol-button"]` (tooltip "Add symbol"): `[data-name="watchlist-symbol-search-dialog"]`, the same dialog as symbol search. 220, 60, 840 × 680; the same field row (field 240, 76, 800 × 40, magnifier 28 at 240, input at 272, placeholder "Symbol, ISIN, or CUSIP"), tabs, list from 172 and rows of 835 × 58. **No title is drawn** and there is no close button; the only "Add symbol" text on the page is the button's tooltip (87 × 24). Each row has one more thing at its right: a 28 × 28 button with a plus (16 × 12) after the exchange's logo, at 1007, 188, which adds the symbol.
 
 ## 4. Change-interval box and interval menu
 
@@ -365,13 +518,54 @@ Keyboard (beh): ArrowDown moves the selection to the first row and writes its fu
 
 | Part | Measure | Seen |
 |---|---|---|
-| Dialog | 273×193 at 584,354 (centre of the chart area), padding 40px, radius 20px, dialog surface | CSS |
-| Scrim | none (chart stays undimmed) | px |
+| Dialog | 273×193 at 584,354 in the 1440 × 900 viewport: the middle of the window (504, 304 at 1280 × 800, 4.1.1), padding 40px, radius 20px, dialog surface | CSS |
+| Scrim | none (chart stays undimmed); a click outside closes the box and reaches what is under it (4.1.1) | px |
 | Title | "Change interval", 700 20px/28px, with an 18px info icon (#707070 light) after it | CSS |
 | Field | large field 193×48, radius 8px, centred 16px/24px text, focus ring 2px #2962ff | CSS, px |
 | Hint under the field | the parsed interval in words ("5 minutes"), 12px/18px, #8c8c8c / #707070 | CSS |
 | Error | invalid input ("5Z") turns the ring #f23645 and the hint into "Not applicable" in #f23645 | beh, px |
 | Input | letters upper-case as typed | beh |
+
+#### 4.1.1 Measured for Task 27
+
+2026-12-07, 18:56–19:01 UTC. Chrome through the Playwright tools, viewport **1280 × 800** CSS px, pixel ratio 1, not signed in, BTCUSDT on 1D, candles. Dark first, light after the main menu's "Dark theme" row, then back. Intervals were chosen through the box and 1D chosen again; a "D" typed by mistake opened symbol search and loaded the symbol D, and BINANCE:BTCUSDT was loaded again; the page was left dark, BTCUSDT, 1D, candles. **CSS** is `getComputedStyle` and `getBoundingClientRect` (the box is `[class*="dialog-yWGN5P58"]`, its parts inside `[class*="dialogInner-"]`), **px** a pixel of a CSS-scale screenshot read in the page and not saved, **beh** typing and clicking. Values are dark / light.
+
+| Part | Measure | Seen |
+|---|---|---|
+| Box | 273 × 193 at 504, 304: the middle of the **window** (at 1440 × 900 above it was 584, 354, the window's middle too). Radius **20** (not 6), padding 40. Dark: rgba(19,19,19,0.85) with `blur(15px) saturate(0.75)`, renders #141516 over the chart; light #fff. Shadow: the menus' three layers (1.4) | CSS, px |
+| Title row | one row 174 wide, in the middle: "Change interval" 700 20px/28px (148 wide in the system font), 8 gap, an 18 × 18 info icon ("i" in a circle) at the title's top + 5, #8c8c8c / #707070. Margin under the row 16 | CSS |
+| Info icon | its tooltip, 310 wide, above it: a sentence on how to type an interval (a number for minutes; or a number and S, H, D, W, M) | beh |
+| Field | 193 × 48 at the box's 40, 84; 1px #303030 / #ebebeb line, radius 8, no fill (renders #161616 dark, #fff light); text 400 16px/24px, centred, #b8b8b8 / #000, 8 in from the edge (1 line, 2 margin, 5 padding) | CSS, px |
+| Focus ring | 2 px #2962ff inside the edge, both themes | px |
+| Error ring | 2 px #f23645 inside the edge, both themes | px |
+| Hint | 3 under the field, 12px/18px, centred; #8c8c8c / #707070, "Not applicable" in #f23645 / #f23645 | CSS |
+| Scrim | none | px |
+
+Behaviour (beh):
+
+| Action | Result |
+|---|---|
+| A digit on the chart | the box opens with the digit, caret at its end, the field has the keyboard |
+| `,` on the chart | the box opens with the interval on screen, **all of it selected**: "1D", "1W", "3M", "5" for 5 minutes, **"240" for 4 hours** (hours as minutes) |
+| A letter on the chart | symbol search, not the box |
+| Enter on an interval | the chart changes to it and the box closes. 120 shows "2h"; **1440 shows 1D** (the hint said "24 hours"); 60S showed "1", 1 minute |
+| Enter on "Not applicable" | **the box closes**, nothing changes |
+| Esc | the box closes, nothing changes, the keyboard goes back to the page |
+| A click outside | the box closes and **the click reaches what is under it**: on the header's Indicators button it opened the Indicators dialog |
+
+What the field takes, typed letter by letter (the field shows capitals; the hint is quoted):
+
+| Unit | Takes | Refuses ("Not applicable") |
+|---|---|---|
+| a number alone (minutes) | 1 to 1440: "90 minutes", "100 minutes"; whole hours as hours: 60 "1 hour", 120 "2 hours", 240 "4 hours", 1440 "24 hours"; a 0 in front: 05 "5 minutes" | 0, 00, 1441, 1.5, -1, +5, 1E2, a full-width digit |
+| S | 1S to **299S** ("299 seconds"; 60S "60 seconds"), S alone "1 second" | 0S, 300S and more |
+| H | 1H to **24H**, H alone "1 hour" | 0H, 25H |
+| D | 1D to **365D**, D alone "1 day", 01D "1 day" | 0D, 366D, 400D, DD, 1DD |
+| W | 1W to **52W**, W alone | 0W, 53W |
+| M | 1M to **12M** (a typed m is months), M alone | 0M, 13M, 1440M |
+| T (ticks) | 1T to 1000T: "1 tick" | 1001T |
+| R (ranges) | 1R, 10R, 100R, 1000R: "10 ranges" | |
+| anything else | | an empty field, a space before or after (" 5", "5 "), 1X, 4X, 1H1, H1 |
 
 ### 4.2 Interval menu (click on the interval button)
 
@@ -405,6 +599,34 @@ Menu 270.8 wide at x 284.8, same menu surface as §1.4, rows 40px tall (larger t
 |---|---|---|
 | Current type | #f2f2f2 fill, #000 text and icon (by the interval menu's pattern; light measured) | #222 fill, #fff text and icon (px) |
 | Hover | #222 | #f2f2f2, plus a "?" help icon and a star at the right (px) |
+
+### 5.1 Chart type: the button and the menu, measured for Task 25
+
+2026-12-07, 18:53–18:57 UTC. Chrome through the Playwright tools, viewport **1280 × 800** and **1280 × 1100** CSS px, pixel ratio 1, not signed in, BTCUSDT on 1D, candles, nothing starred (so the button is at x 281; with AAPL on 3M in section 2 it was at 284.8). Dark first, light after the main menu's "Dark theme" row, then back. Line was picked once and candles again; the page was left dark, on candles. **CSS** is `getComputedStyle` and `getBoundingClientRect`, **beh** is hovering, clicking or keys. Values are dark / light.
+
+| Element (selector) | State | Property | Value | Seen |
+|---|---|---|---|---|
+| Button (`#header-toolbar-chart-styles button`) | rest | box | 38 × 38 at 281, 0, straight after the separator that follows the intervals; a 28 × 28 icon (`viewBox 0 0 28 28`) at 5, 5 in it; colour #b8b8b8 / #000000 | CSS |
+| | | content | the icon of the type on screen, no text. `aria-label` and tooltip are the type's name ("Candles", "Line") | CSS, beh |
+| | hover, pressed | fill | `::before` inset 2 px, radius 6 px, #222222 / #f2f2f2 | CSS |
+| | menu open | fill | `::before` inset 0, no radius: the whole 38 × 38, #222222 / #f2f2f2; no tooltip | CSS |
+| | | tooltip | the type's name, no keys: "Candles" 67 × 24 at 266, 42 and "Line" 43 × 24 at 278, 42: centred under the button, 4 px below the header; after about a second of hovering | beh |
+| Menu (`[role=treegrid]`) | fits the window (1100 high) | place | 281, 40: its left edge at the button's, 2 px under the header | CSS |
+| | higher than the window (800) | place | from y 0, over the header, as high as the window, and it scrolls | CSS |
+| | | size | 270.78 × 917: padding 6 px, 21 rows of 40, 5 lines of 13. As wide as its longest name ("Time price opportunity", 146.78) and 124 more: 6 + 4 + the icon's 28 + 4 + the name + 74 + 4 + 6 | CSS |
+| | | card | radius 6 px; fill rgba(19,19,19,0.75) over a blur of 11 px / #ffffff; shadow `0 0 2px, 0 3px 9px` in #000000 / #dbdbdb and #ebebeb; an inner 1 px line rgba(140,140,140,0.1) in dark only | CSS |
+| Row (`[role=row]`) | rest | box | 258.78 × 40 at the card's x + 6, padding 2 px 4 px, radius 6 px; icon 28 × 28 at the card's x + 10; name 14px/18px, 400, at x + 42; #b8b8b8 / #000000 | CSS |
+| | hover | fill | #222222 / #f2f2f2; text and icon unchanged | CSS |
+| | the type on screen | fill, content | #f2f2f2 with #000000 text and icon / #222222 with #ffffff | CSS |
+| | right end | actions | 74 wide: 24 empty, a help mark of 18 × 18 ("Click here to learn more"), 4, a star button of 24 × 24 with radius 4 px ("Add to favorites"), 4. Both show only while the row is hovered (opacity 0 otherwise) | CSS |
+| Line between groups (`[role=separator]`) | | box | 258.78 × 13, as wide as the rows; the line 1 px in its middle, #303030 / #ebebeb | CSS |
+| Order and groups | | | as in section 5 above, unchanged | beh |
+| A click on a row | | | changes the type, closes the menu; the button shows the new type's icon and name | beh |
+| A second click on the button | | | closes the menu | beh |
+| Esc | | | closes the menu | beh |
+| Down | | | moves the keyboard focus to the row of the type on screen; the menu itself has the focus when it opens | beh |
+
+TradeCraft's menu lists its 15 types in this order: Bars, Candles, Hollow candles | Line, Line with markers, Step line | Area, Baseline | Columns | Heikin Ashi, Renko, Line break, Kagi, Point & figure, Range. TradingView's fifth group (Volume footprint, Time price opportunity, Session volume profile) and its Volume candles, HLC area and High-low have no TradeCraft type. TradeCraft's range bars are called "Range" here, as TradingView's.
 
 ---
 
@@ -544,13 +766,92 @@ Confirmed by pressing them on the chart (macOS; Option = Alt):
 
 The shortcut drawer is a 704-wide panel on the right (x 736, full height, padding 66 80 66 100) with a breadcrumb, title 600 24px/28px, a "Find shortcut" field and collapsible sections: **Chart · Indicators and drawings · Watchlist · Screener · Pine Script® Editor · Trading · Alerts** (167 entries). Chart entries include: Quick search ⌘K; Open indicators /; Open data window ⌥D; Load chart layout . ; Save chart layout ⌘S; Change symbol (any letter); Change interval (any number or ,); Move 1 bar ← / →; Zoom in/out ⌘↑ / ⌘↓; Move further ⌥← / ⌥→; First/last bar ⌥⇧← / ⌥⇧→; Undo ⌘Z; Redo ⌘Y; Toggle maximize chart ⌥↵; Add alert ⌥A; Go to date ⌥G; Text note ⌥N; Save chart image ⌥⌘S; Copy chart image ⇧⌘S; Reset chart view ⌥R; Invert ⌥I; Log ⌥L; Percent ⌥P; Add to watchlist ⌥W; Fullscreen ⇧F; Hide all drawings ⌘⌥H; Trendline ⌥T; Horizontal line ⌥H; Horizontal ray ⌥J.
 
+### 12.1 Keys
+
+2026-12-07, 20:42–20:56 UTC. Chrome through the Playwright tools, viewport 1280 × 800, pixel ratio 1, not signed in, BTCUSDT on 1h, dark. **beh**: the keys and clicks were sent to the page, the log scale read from the class of `button[aria-label="Toggle log scale"]` (it has `activated` while log is on), and what a click landed on from a capturing `pointerdown` listener on `document`. The scale was left as it was found (log off).
+
+| Question | Seen on tradingview.com | 1b does |
+|---|---|---|
+| With the cursor in symbol search's field, a click on the chart: does the dialog close, and does the chart get the click? | The dialog closes. The click lands on the dialog's backdrop (`div.backdrop-*`, which covers the window), not on the chart's canvas. The focus goes to `BODY` | the same: the dialog is modal, and a press outside a modal popup closes it without reaching the chart |
+| Does the next ⌥L then toggle the log scale? | yes; a second ⌥L switched it off again | yes: no field has the keyboard after the click |
+| A press on the chart while the change-interval box's field has the cursor | The box closes with no change of interval, the press lands on the chart's `CANVAS`, the focus goes to `BODY`, and the next ⌥L toggles the log scale | the same: the box isn't modal, a press outside closes it and reaches what it was on |
+| ⌥L held down (Option down, L down, then six repeated key-downs of L 120 ms apart) | toggles once: log stayed on through all the repeats. After the release the next ⌥L toggled again | the same |
+| ⌥L, then Option let go before L | log went on at the key-down and stayed; no symbol search opened for the L that was still down; the next ⌥L toggled again | the same |
+
 ---
 
-## 13. The widget kit beside tradingview.com
+## 13. Layout (regions of the window)
+
+2026-12-07, 16:49–16:51 UTC. Chrome 158 through the Playwright tools, viewport **1280 × 800** CSS px, pixel ratio 1, not signed in, AAPL on 3M with the watchlist panel open, measured in dark, then in light after the main menu's "Dark theme" row, then switched back. Rectangles are `getBoundingClientRect` of the elements named; colours are pixels of a CSS-scale screenshot, read and then deleted. Values are dark / light where they differ.
+
+| Region | Element (selector) | Rectangle x, y, w × h | Fill and edges | Seen |
+|---|---|---|---|---|
+| Main menu button | first `button` of the page | 0, 0, 52 × 38 | pane colour | CSS |
+| Header | `.layout__area--top` | 52, 0, 1228 × 38 | pane colour #000 / #fff; no border, no line under it | CSS, px (600, 37) |
+| Gap under the header | between the header and the panels | y 38 to 42, 4 high, full width | page colour #222222 / #ebebeb (pixels at y 38 to 41) | px |
+| Left drawing toolbar (stage 2) | `.layout__area--left` | 0, 42, 52 × 758 | pane colour | CSS |
+| Gap right of the toolbar | | x 52 to 56, 4 wide | page colour | px (52 to 55, 300 and 500) |
+| Chart area (chart and bottom bar) | `.layout__area--center` | 56, 42, 874 × 758 | | CSS |
+| Chart | `.chart-container` | 56, 42, 874 × 719 | pane colour; top corners rounded about 4 px (pixel (56, 42) is the page colour, (57, 42) and (56, 43) blend), bottom corners square | CSS, px |
+| Bottom bar (PR 7) | `.chart-toolbar.chart-controls-bar` | 56, 761, 874 × 39 | pane colour; `border-top: 1px solid` #222222 / #ebebeb, the page colour, so the line reads as a 1 px gap; content 38 high | CSS, px (600, 761) |
+| Gap left of the right area | | x 930 to 934, 4 wide | page colour | px |
+| Right area (PR 5) | `.layout__area--right` | 934, 42, 346 × 758 | | CSS |
+| Side panel | `.widgetbar-pages` | 933, 42, 302 × 758 | pane colour, radius 4 0 0 (top left) | CSS |
+| Line between panel and rail | | x 1234, 1 wide | page colour | px (1234, 300) |
+| Widget rail | `[data-name="right-toolbar"]` | 1235, 42, 45 × 758 | pane colour | CSS |
+| Page behind the regions | `body` | | #222222 / #ebebeb | CSS |
+
+Corners (px, 2026-12-07 20:43 UTC, BTCUSDT on 1h, dark): a region's top corner is rounded where the page colour is beside it and square at the window's edge. Rounded: the toolbar's top right (pixel (51, 42) is #222222), the chart's top left and top right ((56, 42) and (929, 42)), the side panel's top left ((934, 42)). Square: the toolbar's top left at the window's left edge ((0, 42) is #000000) and the rail's top right at its right edge ((1279, 42) is #000000). Bottom corners are all square.
+
+The same numbers as at 1440 × 900 (sections 2, 6.1, 9 and 11): every region has a fixed size and the chart takes what is left. At 1280 × 800 the chart is 874 × 719 with the toolbar, the panel and the bottom bar shown.
+
+---
+
+## 14. Chart area messages
+
+2026-12-07, 17:12–17:20 UTC. Chrome through the Playwright tools, viewport **1280 × 800** CSS px, pixel ratio 1, not signed in. States brought up by URL (`/chart/?symbol=NASDAQ%3AZZQQXY` for a symbol that doesn't exist, `?symbol=ECONOMICS%3AUSGDP&interval=1` for a symbol with no data on the interval), by typing a symbol on the chart and pressing Enter (a load with a chart on screen), and by loading the page with a `MutationObserver`-style poll every 40 ms (a load with nothing on screen). Measured in dark, then in light after the main menu's "Dark theme" row, then switched back. Rectangles are `getBoundingClientRect`; colours are `getComputedStyle` or pixels of a CSS-scale screenshot, read and then deleted. Values are dark / light where they differ.
+
+### 14.1 What the chart shows in each state
+
+| State | Chart area | Legend | Seen |
+|---|---|---|---|
+| Loading, with a chart on screen | The old chart stays as it was, axes, legend and all, until the new bars arrive (60 ms after Enter the header said MSFT and the chart still drew AAPL; at 210 ms it drew MSFT). No spinner, no text, no dimming | Three loading dots (14.3) after the values while the series loads | px, CSS, beh |
+| Loading, nothing on screen yet | Empty pane colour: no axes, no grid, no text, no spinner | Title row with the requested id and interval ("NASDAQ:MSFT · 3M"), each value "∅" ("O∅ H∅ L∅ C∅ ∅ (∅%)"), then the three dots | px, CSS |
+| Symbol doesn't exist | Empty pane, no axes, no grid; the message card (14.2) in the middle | Title kept ("NASDAQ:ZZQQXY · 3M"), values "∅", a red pill "Invalid symbol" after the title: fill #f23645 in both themes, white 12px text, 18 high, radius 100px | CSS, px |
+| No data on the interval | Empty pane; the card: title "Interval is not supported", a sentence, a button "Switch to a 12M" | Title kept ("United States GDP · 1 · World Bank"), values "∅", a red "!" mark | CSS, px |
+| Page can't reach the data at all (the data socket refused) | Its page-loading spinner ("space loader") in the middle of the chart, which stays: 64 × 64, a 52 px ring 1 px #303030, a 27 px planet and a 15 px satellite #f2f2f2 (dark) spinning in 0.9 s. It is the page's boot spinner, not a symbol load's | No legend | CSS, beh |
+| Offline after the page loaded | A page-wide banner above the header ("You're offline…", 30 high); the chart on screen stays | Unchanged | px |
+
+The legend keeps the symbol's title on an empty chart in every case: while loading, for a symbol that doesn't exist and for an interval without data.
+
+### 14.2 The message card (`[data-name="error-card"]`)
+
+| Part | Value | Seen |
+|---|---|---|
+| Where | centred in the pane less the price scale and the time axis: in a 874 × 719 chart, centred in its 822 × 691 top-left part (`errorCardRendererContainer`); the card's centre was (467, 387.5) | CSS |
+| Card | padding 12; content `max-width: 640px`, `text-align: center`, a column | CSS |
+| Icon | 120 × 120 picture (TradingView's artwork, a different one per case), margin-bottom 12, colour #b8b8b8 / #000000; hidden below 440 px of height | CSS |
+| Title | 18px, weight 600, line height 24, margin-bottom 12; #b8b8b8 / #000000 | CSS |
+| Text | 16px, weight 400, line height 24, wraps at the 640 width, each line centred; #b8b8b8 / #000000 | CSS |
+| Button | margin-top 20; 34 high, padding 0 11, radius 8, 16px text: fill #f2f2f2 text #000000 (dark) / fill #222222 text #ffffff (light) | CSS |
+| Sentences | "This symbol doesn't exist" / "Try picking another one for your analysis, and you'll see the data here." / button "Change symbol"; "Interval is not supported" / "Intervals less than 12M are not supported for this symbol. Please change the interval to any available one." / button "Switch to a 12M" | CSS |
+
+### 14.3 Loading dots in the legend (`.loader-quatTGAC`)
+
+| Part | Value | Seen |
+|---|---|---|
+| Place | after the legend's values, margin-left 4, padding-right 4; 22 × 4 box, vertically in the middle of the 24 high row (y 56 in the row 46 to 70) | CSS |
+| Dots | three 4 × 4 circles, 3 apart (7 px pitch); #8c8c8c (dark) / #707070 (light), `--color-default-gray` | CSS |
+| Animation | opacity, 1 s, `ease`, infinite; keyframes 0 % 1, 30 % 0.2, 60 % 0.4, 100 % 1; the three start 0.1 s, 0.3 s and 0.45 s after the dots appear | CSS |
+| Timing | shown from the start of a load to the bars' arrival: about 1 s for MSFT 3M, up to 2.9 s after a symbol change | beh |
+
+---
+
+## 15. The widget kit beside tradingview.com
 
 Each page of the kit's gallery (`go run ./cmd/tradecraft-desktop -gallery`, golden images in `internal/desktop/kit/testdata/golden`) was put beside the same kind of element here in both themes: a top-bar button and its tooltip, the chart-type and interval menus, the chart's right-click menu, the indicator settings of Volume, a text field at rest and with the focus, and symbol search's results. The browser draws at device pixel ratio 1, so the kit's 1× images were compared pixel for pixel and its 2× images against the same lengths doubled.
 
-### 13.1 Measured in this pass (CSS unless marked px)
+### 15.1 Measured in this pass (CSS unless marked px)
 
 | Part | Measure |
 |---|---|
@@ -567,13 +868,13 @@ Each page of the kit's gallery (`go run ./cmd/tradecraft-desktop -gallery`, gold
 | Text field with the focus | 2px #2962ff inside the field's box, radius 8px (px), both themes |
 | Symbol search: a result under the pointer | fill #1e1e1e over the card's #111111 (px), from 12px inside the card's edge, the row's whole 58px |
 
-### 13.2 What the kit now takes from this
+### 15.2 What the kit now takes from this
 
 Bar buttons (34 dp box, radius 6, 28 dp icon box, 14 sp label, paddings as in section 2); dialog buttons (16 sp label, 12 dp at the sides) and the select's chevron; the dialog's title, close button and foot at the places above; round ends of the tab lines; menus (14 sp labels, 12 sp shortcuts, text 14 dp from the card's edge, 24 dp headers with 0.4 px letter spacing, lines as wide as the rows); tooltips (key boxes, the line before them, the ear).
 
 Since the closing fixes of the kit's pull request, the size a widget has without being told (`kit.Size`, zero value `Regular`) is the measured one: a button, a select and a text field of 34 dp with corners of 8 dp (1.5); the search field of 40 dp and the change-interval field of 48 dp with 16 sp text (1.5, 4.1) as `Search` and `Tall`; a list's rows of 32 dp with corners of 8 dp and names in 14 sp (8.1); a table's rows of 30 dp and a line, under a header of 28 dp with titles in 14 sp (6.1). A text field has no fill (1.5). A top-bar button that is on has the AccentSoft fill ("Colours"). A menu's row can have the interval menu's star or the main menu's switch at its right, and the switch is a widget too (1.5; the star's and the main menu's measures are in the shell's part of this file). A dialog can be without a scrim, as indicator settings, Go to and the change-interval box are (the Scrim row of "Colours").
 
-### 13.3 What still differs, and why
+### 15.3 What still differs, and why
 
 | Difference | Reason |
 |---|---|
@@ -602,6 +903,51 @@ Since the closing fixes of the kit's pull request, the size a widget has without
 
 ---
 
+## 16. The shell beside tradingview.com
+
+The shell's golden images (`internal/desktop/shell/testdata/golden`, twelve scenes in both themes at 1× and 2×, drawn by CI on the chart fixture's last 3,000 bars as BINANCE:BTCUSDT on 1h) were put beside tradingview.com in the same state at 1280 × 800 in both themes: the window with a chart, the header with seven starred intervals and a tooltip, the interval menu, the main menu, the chart-type menu on Heikin Ashi, symbol search for "eth" with the second row highlighted, and the change-interval box with 4H and with 4X. The browser draws at pixel ratio 1, so the 1× images were compared pixel for pixel and the 2× images against the same lengths doubled. The empty, failed and loading charts were compared with section 14's numbers.
+
+### 16.1 What the comparison changed
+
+| Part | Was | Is, as measured |
+|---|---|---|
+| Interval menu | 4 dp under the header, and 8 dp inside the window when too high | 2 dp under the header (2.3); with the window's whole height, over the header, when it is too high |
+| Chart-type menu, too high for the window | 8 dp inside the window | the window's whole height (5.1) |
+| Main menu | 8 dp from the window's top | from the window's top (2.4) |
+| Change-interval box | at 503, 303, on the menus' fill #0e0e0e with a #303030 line | at 504, 304, on the dialogs' fill #101010 with the dialogs' line #1d1d1d (TradingView's glass renders #101010 and #1d1d1d there, px) |
+| The chart's top corners | both rounded | square at the window's edge, rounded only with the page colour beside them (13). The chart is as wide as the window until the side panel comes, so both are square now |
+| Message of a load that failed or brought no bars | title and text | a "Change symbol" button 20 dp under the text, 34 dp high, in the inverted fill (14.2), which opens symbol search |
+
+### 16.2 Seen to be the same
+
+Header: 38 high, the 4 dp gap in #222222 / #ebebeb, the pill at 56, 5 of 128 × 28 in #303030 / #ebebeb, the current interval's fill in the same colour, a hovered button's #222222 / #f2f2f2 (it shows when the pointer is moved onto the button; a pointer placed there in one step leaves it unpainted), the separators, the 24 dp menu button with its chevron, the chart type's 38 dp button. Tooltip: #303030 with its ear in the 4 px under the header, text from y 45 to 63. Menus: cards of 196 and (name + 124) wide at their button's left edge, rows of 32 and 40, titles, lines, the picked row #f2f2f2 / #222222 with its inverted text, the filled stars. Box: 273 × 193, the ring #2962ff and #f23645, the hint #8c8c8c / #707070 and the red "Not applicable". Text #b8b8b8 / #000000 everywhere it was sampled. Loading from nothing: the title, "O∅ H∅ L∅ C∅ ∅ (∅%)" and the three dots after it (14.1), which is what the deferred check of the empty legend asked about.
+
+### 16.3 What still differs
+
+| Part | Difference | Reason |
+|---|---|---|
+| Window | No drawing toolbar at the left, no side panel and rail at the right, no bottom bar: the chart goes from edge to edge under the header | stage 2, PR 5 and PR 7 of stage 1b |
+| Header | Only the main menu, the symbol, the intervals and the chart type. No Compare, Indicators, Alert, Replay, Undo, Redo, layouts, Save, quick search, Settings, fullscreen, snapshot, publish, Trade or Upgrade; so the intervals start at x 197, not 235 | later pull requests and stages; Trade, Upgrade and publish are TradingView's services |
+| Header | A dot for the data sources at the right end | TradeCraft's own (decision 25) |
+| Main menu's button | TradeCraft's mark; TradingView has three lines and a red badge, or the account's picture | the name and logo are ours |
+| Symbol pill | No "Switch data type" action at its right end; the pill keeps the 128 width | TradingView's feature |
+| Main menu | Help and Dark theme only | no account, no TradingView pages; the drawings panel is stage 2 |
+| Interval menu | No "Add custom interval…", no ticks and ranges, no 3, 6 and 12 months; sections don't fold (no chevron at a title) | ticks and ranges aren't TradeCraft intervals; other intervals are typed into the change-interval box |
+| Chart-type menu | 15 types: no Volume candles, HLC area, High-low, Volume footprint, Time price opportunity, Session volume profile. No help mark and no star at a hovered row's right; their 74 dp are kept | TradeCraft has no such types; the help mark opens TradingView's pages; chart types have no favourites yet |
+| Text | Inter. An interval's button is 1 to 3 px narrower than TradingView's (1m 30 against 32.7, 15m 39 against 41.4, 1h 26 against 28.8), "Change interval" is 155 wide against 148, and black text on white reads a little thinner | the bundled font (decision 2 of "Decisions to confirm") |
+| Icons | Help, the moon, the chart types, the star and the box's "?" (TradingView's is an "i") are our drawings | nothing is traced from TradingView |
+| Cards | Menus and dialogs are opaque (#0e0e0e and #101010); TradingView's are glass, which over a bright part of the chart renders up to #141414 | Gio has no backdrop blur |
+| Motion | No slide of the switch's thumb, no fade of a hovered fill | no frames for decoration |
+| Symbol search | No category tabs, so the rows start at y 129 instead of 173; no symbol and exchange logos and no "+12" pill, so the text starts at x 240 instead of 292; no spread calculator, so Clear ends at 1033 instead of 993 | no filter by asset class yet; TradeCraft has no logos and one row per symbol; the calculator is TradingView's feature |
+| Symbol search | A foot with a line on TradeCraft's data sources; our placeholder; "Open X / press Enter" for a text that finds nothing, and no suggestions for an empty field; at most 30 rows; the whole ticker is blue when the text is in it, and the name's first match | the brief; TradingView's server marks the matches and has its own suggestions |
+| Change-interval box | T and R (ticks and ranges) are "Not applicable"; the info icon's tooltip is a shorter sentence of ours | no such intervals; our wording |
+| Chart area's message | Our sentences, no picture; in the middle of the chart's whole rectangle, where TradingView leaves the axes' room out (its card is 26 px further left and 14 px higher); the button is always "Change symbol" | TradingView's pictures are its artwork; an empty chart of ours has no axes to leave room for; TradeCraft doesn't know which interval a symbol has data on |
+| Failed load | The chart is emptied and the message says why. TradingView does that for a symbol that doesn't exist; offline it keeps the chart under a page-wide banner | the design asks the chart area to say why |
+| Legend and chart | The legend is stage 1a's: at 8, 6 with rows of 20 dp and a 13 sp title "BTCUSDT · 1h · Binance". TradingView's is at 4, 4 with rows of 24, a 16 px title with the symbol's description and logo, status pills and Buy and Sell boxes. The axes' text and the grid are 1a's too | the chart engine's; the legend's rows are PR 6's (Task 39); the pills and the trading boxes are TradingView's services |
+| Keys | On Windows, Shift+6 opens symbol search with "^" on every keyboard layout | Gio doesn't say which layout is in use |
+
+---
+
 ## Not seen
 
 - Toast notifications.
@@ -609,6 +955,7 @@ Since the closing fixes of the kit's pull request, the size a widget has without
 - Toggle "off" in the dark theme.
 - Keyboard focus ring on toolbar buttons.
 - A rendered scrollbar thumb (scrollbars are overlay and appear only while scrolling; tokens in §1.2).
-- Favourites in the Indicators dialog and interval favourites beyond the current one (needs a signed-in account).
+- Favourites in the Indicators dialog (needs a signed-in account). Interval favourites were seen without one: section 2.1.
+- The main menu button with an account's picture.
 - Whether seconds/tick intervals and Volume footprint / TPO need a paid plan (not clicked).
 - Panel resizing by drag.

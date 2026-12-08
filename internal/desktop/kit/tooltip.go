@@ -26,7 +26,7 @@ type Tip struct {
 // IsZero is whether there is nothing to show.
 func (t Tip) IsZero() bool { return t == Tip{} }
 
-// The tooltip's times and lengths, measured on TradingView (tradingview-ui-measurements.md, 1.4 and 13.1) unless
+// The tooltip's times and lengths, measured on TradingView (tradingview-ui-measurements.md, 1.4 and 15.1) unless
 // marked (P), proposed.
 const (
 	tipDelay      = 500 * time.Millisecond // the pointer rests that long before the tip shows

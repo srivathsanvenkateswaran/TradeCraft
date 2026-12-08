@@ -46,7 +46,7 @@ func openWindow(t *testing.T, args ...string) *testWindow {
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
 	o := mustParse(t, args...)
 	w := &testWindow{t: t, u: o.newUI(), woken: make(chan struct{}, 100), fetched: make(chan string, 100)}
-	w.u.loads.wake = func() { w.woken <- struct{}{} }
+	w.u.loads.Wake = func() { w.woken <- struct{}{} }
 	w.u.fetch = func(_ context.Context, _, tf string, limit int) (series.Chart, error) {
 		w.fetched <- loadLabel(tf, limit)
 		return series.Chart{}, errors.New("no network in tests")
@@ -209,12 +209,12 @@ func (w *testWindow) clickToolbar() []string {
 	var got []string
 	for x := float32(5); x < 1600; x += 10 {
 		pos := f32.Pt(x, 44)
-		pending := w.u.loads.gen
+		started := w.u.started
 		w.send(
 			pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: pos},
 			pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: pos},
 		)
-		if w.u.loads.gen != pending {
+		if w.u.started != started {
 			w.waitForLoad()
 			got = append(got, <-w.fetched)
 		}

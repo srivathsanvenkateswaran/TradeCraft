@@ -34,6 +34,9 @@ type Env struct {
 	Executable    func() (string, error)
 	Getwd         func() (string, error)
 	UserConfigDir func() (string, error)
+	// RootFlag is the flag that gives Resolve its root, as an error about that folder names it: "-home" for
+	// the desktop app. "--root" when empty.
+	RootFlag string
 }
 
 // OS is the environment of this process.
@@ -68,7 +71,10 @@ func Resolve(root string, e Env) (Home, error) {
 }
 
 func findRoot(root, data string, e Env) (Home, error) {
-	from := "--root"
+	from := e.RootFlag
+	if from == "" {
+		from = "--root"
+	}
 	if root == "" {
 		root, from = e.Getenv("TRADECRAFT_ROOT"), "TRADECRAFT_ROOT"
 	}

@@ -1,0 +1,72 @@
+package shell
+
+import (
+	"context"
+
+	"tradecraft/internal/series"
+	"tradecraft/internal/state"
+)
+
+// Origin is the origin of the shell's own State.Update calls, the value state.Change.Origin documents. The
+// web version passes the same word: its store adds what tells two pages apart.
+const Origin = "desktop"
+
+// Data is where the shell gets what it shows. The desktop app fills it with direct calls into
+// internal/providers, the web version with the server's HTTP API (stage 1c), tests with a fake. Every
+// method may block and is called on a goroutine, never in a frame. The shell copies what it is given
+// before it changes it, so an implementation may hand out what its cache holds.
+type Data interface {
+	// Candles is up to limit bars of symbol on tf, the latest last. The chart's Symbol is the id the
+	// symbol resolved to.
+	Candles(ctx context.Context, symbol, tf string, limit int) (series.Chart, error)
+	// Search is the symbols that match q, best first.
+	Search(ctx context.Context, q string) ([]Symbol, error)
+	// Resolve is the id of what the user typed, such as BINANCE:BTCUSDT for btcusdt.
+	Resolve(ctx context.Context, raw string) (id string, err error)
+	// Quotes is the last price and the day's change of each symbol that resolves, by its id.
+	Quotes(ctx context.Context, symbols []string) (map[string]Quote, error)
+	// Sources is the data sources by name and whether their last request worked: providers.Health.
+	Sources(ctx context.Context) (map[string]Source, error)
+}
+
+// PR 4 adds Live to Data, PR 6 adds Indicators and Compute.
+
+// Symbol is a search result. Its JSON is /api/search's.
+type Symbol struct {
+	ID       string `json:"symbol"`
+	Name     string `json:"name"`
+	Type     string `json:"type"`
+	Exchange string `json:"exchange"`
+}
+
+// Quote is /api/quotes' value for one symbol: a price and its change, or an error.
+type Quote struct {
+	Price     float64 `json:"price"`
+	ChangePct float64 `json:"changePct"`
+	Err       string  `json:"error"`
+}
+
+// Source is one data source's health, as /api/health's "providers" has it.
+type Source struct {
+	OK    bool   `json:"ok"`
+	Error string `json:"error"`
+}
+
+// State is the saved state: what state.Store has. *state.Store is one; the web version's is
+// internal/state/remote's (stage 1c). Its methods may be called from any goroutine, but not from inside
+// a function given to View or Update.
+type State interface {
+	// View calls fn with the state, which fn must not change or keep.
+	View(fn func(*state.State))
+	// Update calls fn to change the state; who saves it, and when, is the implementation's business.
+	Update(origin string, fn func(*state.State))
+	// Subscribe has fn called after every change, on the goroutine that made it.
+	Subscribe(fn func(state.Change)) (cancel func())
+}
+
+// PrefsStore keeps what one surface remembers for itself: data/desktop.json, or the browser's localStorage.
+// Save is called on a goroutine of its own or by Shell.Close, never in a frame, and never twice at once.
+type PrefsStore interface {
+	Load() ([]byte, error) // nil and no error when there is nothing yet
+	Save(b []byte) error
+}

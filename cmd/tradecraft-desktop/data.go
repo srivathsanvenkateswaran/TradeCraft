@@ -1,0 +1,61 @@
+package main
+
+import (
+	"context"
+
+	"tradecraft/internal/desktop/shell"
+	"tradecraft/internal/providers"
+	"tradecraft/internal/series"
+)
+
+// providerData is the desktop's shell.Data: direct calls into internal/providers, in this process.
+type providerData struct{}
+
+func (providerData) Candles(ctx context.Context, symbol, tf string, limit int) (series.Chart, error) {
+	return providers.LoadCandles(ctx, symbol, tf, limit)
+}
+
+func (providerData) Search(ctx context.Context, q string) ([]shell.Symbol, error) {
+	return symbolsOf(providers.Search(ctx, q)), nil
+}
+
+func (providerData) Resolve(ctx context.Context, raw string) (string, error) {
+	s, err := providers.Resolve(ctx, raw)
+	return s.ID, err
+}
+
+func (providerData) Quotes(ctx context.Context, symbols []string) (map[string]shell.Quote, error) {
+	return quotesOf(providers.GetQuotes(ctx, symbols)), nil
+}
+
+func (providerData) Sources(context.Context) (map[string]shell.Source, error) {
+	return sourcesOf(providers.Health()), nil
+}
+
+func symbolsOf(rs []providers.SearchResult) []shell.Symbol {
+	out := make([]shell.Symbol, len(rs))
+	for i, r := range rs {
+		out[i] = shell.Symbol{ID: r.Symbol, Name: r.Name, Type: r.Type, Exchange: r.Exchange}
+	}
+	return out
+}
+
+func quotesOf(qs map[string]providers.Quote) map[string]shell.Quote {
+	out := make(map[string]shell.Quote, len(qs))
+	for id, q := range qs {
+		if q.Error != "" {
+			out[id] = shell.Quote{Err: q.Error}
+		} else {
+			out[id] = shell.Quote{Price: q.Price, ChangePct: q.ChangePct}
+		}
+	}
+	return out
+}
+
+func sourcesOf(h map[string]providers.HealthEntry) map[string]shell.Source {
+	out := make(map[string]shell.Source, len(h))
+	for name, e := range h {
+		out[name] = shell.Source{OK: e.OK, Error: e.Error}
+	}
+	return out
+}

@@ -5,6 +5,7 @@ import (
 	"image/color"
 	"math"
 	"strings"
+	"time"
 
 	"gioui.org/f32"
 	"gioui.org/font"
@@ -63,6 +64,17 @@ func (c *Chart) Layout(gtx layout.Context) layout.Dimensions {
 	if c.nextFrame(gtx) {
 		c.addBody(gtx)
 		c.drawOverlay(gtx, &c.last)
+	} else if c.status == NoPrices {
+		c.legendTitleOnly(gtx, &c.last)
+	} else if c.data != nil && (c.status == NoBars || c.status == NothingToShow) {
+		// TradingView keeps the title on a chart with nothing to draw, with "∅" for each value, and the
+		// chart has no axes: the plot is all of it.
+		f := c.last
+		f.plot = image.Rectangle{Max: f.size}
+		c.drawLegend(gtx, &f, c.emptyLegendRows())
+	}
+	if !c.Loading {
+		c.loadingSince = time.Time{}
 	}
 	c.addInput(gtx)
 	return layout.Dimensions{Size: size}

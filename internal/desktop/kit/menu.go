@@ -67,6 +67,7 @@ type Menu struct {
 	MinWidth unit.Dp // it is at least as wide
 	Ticks    bool    // room for a tick at the left of every row, also while none is Checked
 	Gap      unit.Dp // between the menu and what it hangs from; 0 is the default, 4 dp
+	Flush    bool    // it keeps no margin to the window's edges (Popup.Flush)
 
 	popup Popup
 	host  *Host
@@ -118,7 +119,7 @@ const (
 )
 
 // Lengths of a menu, in dp. They were measured on TradingView's chart-type, interval and main menus
-// (tradingview-ui-measurements.md, 4.2, 5 and 13.1, and 2.3, 2.4 and 5.1 of the shell's part of it); (P)
+// (tradingview-ui-measurements.md, 4.2, 5 and 15.1, and 2.3, 2.4 and 5.1 of the shell's part of it); (P)
 // marks what is proposed.
 const (
 	menuInset     unit.Dp = 6  // from the card's edge to the rows
@@ -164,7 +165,7 @@ func (m *Menu) open(h *Host) {
 	if m.popup.Content == nil {
 		m.popup.Content = m.layout
 	}
-	m.popup.Place, m.popup.Gap = Below, menuGap
+	m.popup.Place, m.popup.Gap, m.popup.Flush = Below, menuGap, m.Flush
 	if m.Gap != 0 {
 		m.popup.Gap = m.Gap
 	}

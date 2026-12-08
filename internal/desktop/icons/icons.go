@@ -38,6 +38,10 @@ type Icon struct {
 	coords []float32
 }
 
+// Box is the side of the box the icon is drawn in, in its own units: 24 or 28. A drawing in the 28 box is
+// made for 28 dp, a unit to a dp.
+func (ic *Icon) Box() float32 { return ic.box }
+
 // Draw draws the icon in col in a square of size, with its top left corner at the origin. The stroke
 // is as wide as the drawing says for that size, rounded to whole pixels, and 1 px at least.
 //

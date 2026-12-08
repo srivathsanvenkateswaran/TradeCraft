@@ -238,20 +238,68 @@ func TestLeavesGarbage(t *testing.T) {
 	}
 }
 
+// With no flags, or only -home and -port, the app opens the shell. Any of 1a's flags, or -bare, opens 1a's
+// bare window, and it doesn't go with -home or -port.
+func TestFlagsPickTheWindow(t *testing.T) {
+	for _, tc := range []struct {
+		args string
+		bare bool
+		home string
+		port int
+	}{
+		{"", false, "", 3777},
+		{"-home /tmp/tc -port 0", false, "/tmp/tc", 0},
+		{"-port 3790", false, "", 3790},
+		{"-fixture x", true, "", 3777},
+		{"-bare", true, "", 3777},
+		{"-theme light", true, "", 3777},
+		{"-bench 5s", true, "", 3777},
+		{"-specimen", true, "", 3777},
+	} {
+		o := mustParse(t, strings.Fields(tc.args)...)
+		if o.bare != tc.bare || o.home != tc.home || o.port != tc.port {
+			t.Errorf("%q: bare %v, home %q, port %d", tc.args, o.bare, o.home, o.port)
+		}
+	}
+	for _, tc := range []struct {
+		args string
+		want []string
+	}{
+		{"-fixture x -port 0", []string{"-fixture", "-port"}},
+		{"-home /tmp/tc -theme light", []string{"-home", "-theme"}},
+		{"-bare -home /tmp/tc", []string{"-bare", "-home"}},
+		{"-port -1", []string{"-port"}},
+		{"-port 70000", []string{"-port"}},
+		{"-home", []string{"-home"}},
+	} {
+		_, err := parseFlags(strings.Fields(tc.args), io.Discard)
+		if err == nil {
+			t.Errorf("%q: no error", tc.args)
+			continue
+		}
+		for _, s := range tc.want {
+			if !strings.Contains(err.Error(), s) {
+				t.Errorf("%q: %q doesn't name %s", tc.args, err, s)
+			}
+		}
+	}
+}
+
 // -gallery shows the widgets and no chart, so it goes with -theme and with nothing else.
 func TestGalleryFlag(t *testing.T) {
 	if mustParse(t).gallery {
 		t.Error("the gallery is on without -gallery")
 	}
 	for args, name := range map[string]string{"-gallery": "dark", "-gallery -theme light": "light", "-theme dark -gallery": "dark"} {
-		if o := mustParse(t, strings.Fields(args)...); !o.gallery || o.theme.Name != name {
-			t.Errorf("%q: gallery %v in the %s theme", args, o.gallery, o.theme.Name)
+		if o := mustParse(t, strings.Fields(args)...); !o.gallery || o.bare || o.theme.Name != name {
+			t.Errorf("%q: gallery %v, bare %v, in the %s theme", args, o.gallery, o.bare, o.theme.Name)
 		}
 	}
 	// Also with flags that are wrong among themselves: what is said names -gallery.
 	for _, args := range []string{
 		"-gallery -type renko", "-gallery -tf 1h", "-gallery -bench 5s", "-specimen -gallery", "-gallery -fixture " + fixtureFile,
 		"-gallery -bench-bars 100", "-gallery -tf 1h -fixture " + fixtureFile, "-bench-zoomed-out -gallery -bench-bars 5",
+		"-gallery -port 0", "-home /tmp/tc -gallery", "-bare -gallery",
 	} {
 		if _, err := parseFlags(strings.Fields(args), io.Discard); err == nil || !strings.Contains(err.Error(), "-gallery") {
 			t.Errorf("%q: %v", args, err)

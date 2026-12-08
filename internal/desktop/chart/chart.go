@@ -60,6 +60,15 @@ type Chart struct {
 	BatchPaths bool
 	// ShowVolume shows the volume histogram, for the types that have volume.
 	ShowVolume bool
+	// Shortcuts is whether the chart reads ⌥L, ⌥P, ⌥I and ⌥R itself. New sets it; the shell clears it and
+	// calls the methods below for the chart that is active.
+	Shortcuts bool
+	// Loading draws TradingView's three loading dots after the legend while the app loads new bars, and
+	// asks for the frames that make them pulse. The app sets it; the chart draws what it has meanwhile.
+	Loading bool
+
+	status       Status    // see Status
+	loadingSince time.Time // the frame's time when Loading was first seen on, zero while it is off
 
 	shaper *text.Shaper
 	now    func() time.Time // see SetClock
@@ -116,7 +125,7 @@ type Chart struct {
 
 // New makes a chart that draws text with shaper.
 func New(shaper *text.Shaper, th Theme) *Chart {
-	return &Chart{Theme: th, shaper: shaper, now: time.Now, ShowVolume: true, auto: true}
+	return &Chart{Theme: th, shaper: shaper, now: time.Now, ShowVolume: true, Shortcuts: true, auto: true, status: NoData}
 }
 
 // SetSeries shows a new symbol or timeframe: it replaces the data and resets the view to the
@@ -179,6 +188,14 @@ func (c *Chart) ResetView() {
 func (c *Chart) SetMode(m scale.Mode) {
 	c.mode = m
 	c.SetAutoScale(true)
+}
+
+// ToggleMode is what ⌥L and ⌥P do: it sets m, or Normal when m is on already.
+func (c *Chart) ToggleMode(m scale.Mode) {
+	if c.mode == m {
+		m = scale.Normal
+	}
+	c.SetMode(m)
 }
 
 // Mode is what the price axis measures.

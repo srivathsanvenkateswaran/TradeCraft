@@ -38,6 +38,10 @@ type List struct {
 	// dialog, and 31 dp in a Table, a row of its watchlist with the line below it.
 	RowHeight unit.Dp
 	Selected  int // -1: none; drawn with the Hover fill
+	// Inset is how far inside the row's sides the fill of a hovered or selected row is, and Pad how far
+	// its content is. 0 and 0 are TradingView's Indicators dialog's: the fill from side to side, the
+	// content 10 dp in. Its symbol search's rows have 12 and 20. A Table ignores both.
+	Inset, Pad unit.Dp
 
 	// Heading is whether a row is the heading of a group, for ListGroup: it isn't hovered, selected or
 	// clicked, and Move goes past it. nil: there are none.
@@ -93,16 +97,21 @@ const capsSpacing unit.Sp = 0.4
 // rowLook is what rows look like.
 type rowLook struct {
 	height, pad, radius unit.Dp
-	line                bool // below each row
+	inset               unit.Dp // of the fill, at the sides
+	line                bool    // below each row
 }
 
 // Layout draws the rows in view of n. The list has all of the width and is as high as its rows, or as
 // gtx.Constraints.Max.Y if that is less.
 //
-// row draws the content of row i. It has the row's width less 10 dp at each side, at most the row's height,
+// row draws the content of row i. It has the row's width less Pad (10 dp) at each side, at most the row's height,
 // and is put in the middle of that.
 func (l *List) Layout(gtx layout.Context, th *Theme, n int, row func(gtx layout.Context, i int, st RowState) layout.Dimensions) layout.Dimensions {
-	return l.layout(gtx, th, n, rowLook{height: listRowHeight, pad: listPad, radius: listRadius}, 0, nil, row)
+	pad := unit.Dp(listPad)
+	if l.Pad > 0 {
+		pad = l.Pad
+	}
+	return l.layout(gtx, th, n, rowLook{height: listRowHeight, pad: pad, radius: listRadius, inset: l.Inset}, 0, nil, row)
 }
 
 // Clicked is the row that was clicked, once for each click. It is a row of the last frame, so ask for it
@@ -374,7 +383,8 @@ func (l *List) layoutRow(
 		under.Pop()
 	}
 	if st.Hovered || st.Selected {
-		Fill(gtx, image.Rectangle{Max: size}, gtx.Dp(look.radius), th.Hover)
+		in := gtx.Dp(look.inset)
+		Fill(gtx, image.Rect(in, 0, size.X-in, size.Y), gtx.Dp(look.radius), th.Hover)
 	}
 	if look.line {
 		line := max(1, gtx.Dp(1))

@@ -10,6 +10,7 @@ import (
 	"gioui.org/io/key"
 	"gioui.org/layout"
 	"gioui.org/op"
+	"gioui.org/unit"
 
 	"tradecraft/internal/desktop/kit/kittest"
 	"tradecraft/internal/desktop/theme"
@@ -403,6 +404,35 @@ func TestDialogFitsASmallWindow(t *testing.T) {
 	w.Frame()
 	if d.off != 0 {
 		t.Errorf("opened again, the body is scrolled by %d", d.off)
+	}
+}
+
+// A card of a set height, by Height or by Fit, keeps its foot at its bottom when the body is shorter than
+// the room: the body's part is as high as the rest of the card.
+func TestDialogOfASetHeightKeepsItsFootDown(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		height unit.Dp
+		fit    func(layout.Context, image.Point) image.Point
+	}{
+		{"Height", 500, nil},
+		{"Fit", 0, func(gtx layout.Context, window image.Point) image.Point { return image.Pt(gtx.Dp(380), gtx.Dp(500)) }},
+	} {
+		w, h, th := dialogWindow(t, image.Pt(1280, 800), 1, nil)
+		ok := &Button{Kind: Primary, Label: "Ok"}
+		d := &Dialog{Title: "Settings", Body: rows(th, 2, 20), Foot: []*Button{ok}, Height: c.height, Fit: c.fit}
+		d.Open(h, nil)
+		w.Frame()
+		card := d.popup.Rect()
+		if card.Dy() != 500 {
+			t.Fatalf("%s: the card is %v, want 500 high", c.name, card)
+		}
+		if r, found := w.FindButton("Ok"); !found || r.Max != card.Max.Sub(image.Pt(20, 16)) {
+			t.Errorf("%s: the foot's button is at %v in a card at %v, want it 16 above the bottom", c.name, r, card)
+		}
+		if r, _ := w.Find("Row 0"); r.Min != card.Min.Add(image.Pt(20, 68)) {
+			t.Errorf("%s: the body's first row is at %v in a card at %v", c.name, r, card)
+		}
 	}
 }
 

@@ -325,13 +325,12 @@ func (c *Chart) dragAxis(pos f32.Point) {
 // release has no ⌥ when that was let go first, and the filters don't match it. So the release of ⌥
 // ends it, too, and so does the pointer's Cancel (see handleInput).
 //
-// The filters need no focus, so they also match while a text field has it.
+// The filters need no focus, so they also match while a text field has it. With Shortcuts off the
+// chart registers none, and the keys are the app's.
 func (c *Chart) handleKeys(gtx layout.Context) {
-	toggle := func(m scale.Mode) {
-		if c.mode == m {
-			m = scale.Normal
-		}
-		c.SetMode(m)
+	if !c.Shortcuts {
+		c.heldKey = ""
+		return
 	}
 	for {
 		ev, ok := gtx.Event(
@@ -360,9 +359,9 @@ func (c *Chart) handleKeys(gtx layout.Context) {
 		c.heldKey = e.Name
 		switch e.Name {
 		case "L":
-			toggle(scale.Log)
+			c.ToggleMode(scale.Log)
 		case "P":
-			toggle(scale.Percent)
+			c.ToggleMode(scale.Percent)
 		case "I":
 			c.SetInverted(!c.inverted)
 		case "R":

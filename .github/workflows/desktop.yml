@@ -31,6 +31,8 @@ jobs:
             libx11-xcb-dev libwayland-dev libxcursor-dev libxfixes-dev libvulkan-dev
       - run: go vet ./internal/series/... ./internal/desktop/... ./cmd/tradecraft-desktop/...
       - run: go test ./internal/series/... ./internal/desktop/... ./cmd/tradecraft-desktop/...
+      # The shell's loads, quotes and source checks answer on their own goroutines and wake the window.
+      - run: go test -race ./internal/desktop/shell/... ./internal/desktop/loader/...
       - name: Check that the packages that don't draw don't import Gio
         run: |
           deps=$(go list -deps ./internal/paths ./internal/state ./internal/filelock ./internal/instance ./internal/series ./internal/desktop/chart/scale ./internal/desktop/chart/dash ./internal/desktop/theme ./internal/desktop/chart/fixture)
@@ -61,7 +63,8 @@ jobs:
       - run: go test $PACKAGES
       - run: go test -race ./internal/state/...
 
-  # Locks, renames over open files and paths are different on Windows, so the same packages run there.
+  # Locks, renames over open files and paths are different on Windows, so the same packages run there,
+  # with the desktop app (Gio needs no cgo on Windows) and its one-window-per-folder check.
   windows:
     runs-on: windows-latest
     timeout-minutes: 20
@@ -80,6 +83,50 @@ jobs:
       - run: go test ./internal/paths/... ./internal/state/... ./internal/filelock/... ./internal/instance/...
       - run: go test ./internal/server/... ./internal/cli/... ./cmd/tradecraft/...
         if: ${{ !cancelled() }}
+      - run: go build -o "$env:RUNNER_TEMP/tradecraft-desktop.exe" ./cmd/tradecraft-desktop
+        if: ${{ !cancelled() }}
+      - run: go test ./internal/desktop/single/...
+        if: ${{ !cancelled() }}
+
+  # The files only a Mac builds: the quit hook into Gio's app delegate, the trackpad's pinch, the scroll
+  # phases and the window's view. The repository is public, so a macOS runner costs nothing.
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: go vet ./internal/desktop/... ./cmd/tradecraft-desktop/...
+      - run: go build -o "$RUNNER_TEMP/tradecraft-desktop" ./cmd/tradecraft-desktop
+      - run: go test ./internal/desktop/quit/... ./internal/desktop/pinch/... ./internal/desktop/single/...
+
+  # The shell compiles for a browser page: nothing native in it, and the stub web page links and starts
+  # (in Node). Gio's build dependencies aren't needed, since the browser build uses none of them.
+  wasm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: build/wasm-imports.sh
+      - run: GOOS=js GOARCH=wasm go build ./internal/desktop/...
+      - run: GOOS=js GOARCH=wasm go vet ./internal/desktop/shell/... ./cmd/tradecraft-web/...
+      - name: Start the page's shell in Node, so that a panic at startup fails
+        run: PATH="$(go env GOROOT)/lib/wasm:$PATH" GOOS=js GOARCH=wasm go test ./cmd/tradecraft-web/...
+      - run: GOOS=js GOARCH=wasm go build -o "$RUNNER_TEMP/app.wasm" ./cmd/tradecraft-web
+      - name: Print the page's size, raw and gzipped
+        run: ls -l "$RUNNER_TEMP/app.wasm" && gzip -9 -c "$RUNNER_TEMP/app.wasm" | wc -c
 
   # How long the chart's frames take to build while it pans, as paths and as rectangles, against the
   # bounds in perf_test.go.

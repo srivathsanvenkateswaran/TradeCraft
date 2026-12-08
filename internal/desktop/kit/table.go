@@ -22,7 +22,8 @@ type Col struct {
 }
 
 // Table is a List whose rows have cells in columns, with a line below each row. Its RowHeight is 31 dp if
-// it is 0: the 30 dp of a row of TradingView's watchlist and the line.
+// it is 0: the 30 dp of a row of TradingView's watchlist and the line. It ignores List's Inset and Pad: a
+// hovered or selected row is filled from side to side, and the columns say where the cells are.
 //
 // The titles can be clicked when the caller asks for it with SortClicked, and then show the pointer. The
 // caller sorts the rows and sets SortBy and Desc, which put an arrow after the column's title.

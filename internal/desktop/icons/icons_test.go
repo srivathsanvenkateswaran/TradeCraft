@@ -49,6 +49,11 @@ func TestTheShellsIcons(t *testing.T) {
 		"Indicators": Indicators, "Settings": Settings, "Moon": Moon, "Close": Close, "Eye": Eye, "EyeOff": EyeOff,
 		"ChevronDown": ChevronDown, "ChevronUp": ChevronUp, "ChevronRight": ChevronRight, "Plus": Plus, "Check": Check,
 		"Calendar": Calendar, "Search": Search, "Help": Help, "Trash": Trash, "More": More, "Star": Star,
+		// The chart types, one each (Task 25).
+		"TypeCandles": TypeCandles, "TypeHollow": TypeHollow, "TypeBars": TypeBars, "TypeHeikin": TypeHeikin,
+		"TypeLine": TypeLine, "TypeLinemarkers": TypeLinemarkers, "TypeStep": TypeStep, "TypeArea": TypeArea,
+		"TypeBaseline": TypeBaseline, "TypeColumns": TypeColumns, "TypeRenko": TypeRenko,
+		"TypeLinebreak": TypeLinebreak, "TypeRange": TypeRange, "TypeKagi": TypeKagi, "TypePnf": TypePnf,
 	}
 	got := map[string]*Icon{}
 	for _, named := range all {
@@ -231,9 +236,17 @@ func TestDrawOfNoSize(t *testing.T) {
 // The drawings the shell uses keep every straight line on the grid at the sizes it draws them: none
 // has two lines so close that they would land on one pixel, which leaves one of them blurred and the
 // icon lopsided.
+//
+// A drawing in the 24 box is drawn at 14 and 18 dp and, in a menu, at 28. One in the 28 box is drawn at
+// 28 dp only, a unit of it to a dp, and may have lines a unit apart: a candle's solid body, Kagi's thick
+// line.
 func TestEveryLineOfTheIconsIsPlaced(t *testing.T) {
 	for _, named := range all {
-		for _, px := range []int{14, 18, 21, 27, 28, 36, 42, 56} {
+		sizes := []int{14, 18, 21, 27, 28, 36, 42, 56}
+		if named.icon.box == 28 {
+			sizes = []int{28, 35, 42, 49, 56, 84}
+		}
+		for _, px := range sizes {
 			if _, _, unplaced := named.icon.fit(nil, px); unplaced != 0 {
 				t.Errorf("%s at %d px: %d of its straight lines have no pixels of their own", named.name, px, unplaced)
 			}
