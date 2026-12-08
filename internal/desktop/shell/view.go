@@ -315,6 +315,7 @@ func (s *Shell) applyTheme(name string) {
 	if !ok {
 		tokens = theme.Dark
 	}
+	s.cmds.dark.Store(tokens.Name == theme.Dark.Name) // the menu bar's check mark
 	th := kit.NewTheme(tokens, s.shaper)
 	if s.th != nil {
 		th.SmallWeight = s.th.SmallWeight

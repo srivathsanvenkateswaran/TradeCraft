@@ -103,6 +103,8 @@ type Shell struct {
 	pinches []pinchStep
 
 	keys keys // keys.go
+	// cmds is what the macOS menu bar asks for (commands.go).
+	cmds commands
 
 	header   header   // header.go
 	tfMenu   tfMenu   // intervals.go
@@ -163,6 +165,7 @@ func New(cfg Config) *Shell {
 // Layout lays out a frame: the regions, then the popups over them.
 func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	s.readKeys(gtx)
+	s.runCommands(gtx)
 	size := gtx.Constraints.Max
 	side, rail := s.updateSide(gtx, int(float32(size.X)/max(gtx.Metric.PxPerDp, 1e-6)))
 	s.regions = regionsOf(gtx, size, side, rail)

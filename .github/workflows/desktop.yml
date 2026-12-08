@@ -89,8 +89,8 @@ jobs:
       - run: go test ./internal/desktop/single/...
         if: ${{ !cancelled() }}
 
-  # The files only a Mac builds: the quit hook into Gio's app delegate, the trackpad's pinch, the scroll
-  # phases and the window's view. The repository is public, so a macOS runner costs nothing.
+  # The files only a Mac builds: the quit hook into Gio's app delegate, the trackpad's pinch, the menu bar,
+  # the scroll phases and the window's view. The repository is public, so a macOS runner costs nothing.
   macos:
     runs-on: macos-latest
     timeout-minutes: 20
@@ -103,7 +103,7 @@ jobs:
           go-version-file: go.mod
       - run: go vet ./internal/desktop/... ./cmd/tradecraft-desktop/...
       - run: go build -o "$RUNNER_TEMP/tradecraft-desktop" ./cmd/tradecraft-desktop
-      - run: go test ./internal/desktop/quit/... ./internal/desktop/pinch/... ./internal/desktop/single/...
+      - run: go test ./internal/desktop/quit/... ./internal/desktop/pinch/... ./internal/desktop/single/... ./internal/desktop/macmenu/...
 
   # The shell compiles for a browser page: nothing native in it, and the stub web page links and starts
   # (in Node). Gio's build dependencies aren't needed, since the browser build uses none of them.

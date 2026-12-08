@@ -69,6 +69,8 @@ func runShell(o *options) error {
 	// ⌘Q, the Dock's Quit, a logout, Ctrl+C and POST /api/shutdown all end the window loop, so that the
 	// app stops in the same order as when the window is closed. A second Ctrl+C ends a stop that hangs.
 	quit.Hook(d.askToQuit)
+	// The menu bar's Quit is AppKit's terminate:, which the hook above holds until the app has stopped.
+	installMenu(d.shell)
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 	go func() {

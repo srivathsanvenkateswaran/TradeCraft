@@ -1,0 +1,60 @@
+package kit
+
+import (
+	"io"
+	"strings"
+
+	"gioui.org/io/clipboard"
+	"gioui.org/layout"
+	"gioui.org/op"
+)
+
+// EditCommand is an item of the Edit menu that works on the text field with the keyboard.
+type EditCommand uint8
+
+const (
+	EditCut EditCommand = iota
+	EditCopy
+	EditPaste
+	EditSelectAll
+	EditUndo
+	EditRedo
+)
+
+// Do does c to the text field that has the focus, as its keys would: Copy and Cut write the selection to the
+// clipboard, and Cut takes it out as an edit that undo takes back; Paste asks for the clipboard, which the
+// field puts in the place of the selection when it comes; Select All selects the whole text; Undo and Redo
+// are the field's own, as ⌘Z and ⇧⌘Z in it. Copy and Cut with nothing selected do nothing, as in a browser.
+// It is false when no field has the focus.
+//
+// gtx is the window's. Do asks for another frame, in which a field that was laid out before it shows the
+// change and tells the system's input method of it.
+func (fs *FocusSet) Do(gtx layout.Context, c EditCommand) bool {
+	f := fs.focused(gtx)
+	if f == nil {
+		return false
+	}
+	gtx.Execute(op.InvalidateCmd{})
+	e := &f.editor
+	switch c {
+	case EditCut, EditCopy:
+		text := e.SelectedText()
+		if text == "" {
+			break
+		}
+		gtx.Execute(clipboard.WriteCmd{Type: "application/text", Data: io.NopCloser(strings.NewReader(text))})
+		if c == EditCut {
+			e.Delete(1) // the selection
+			f.edited()
+			f.selectedStart, f.selectedEnd = e.Selection()
+		}
+	case EditPaste:
+		// The text comes as a transfer.DataEvent for the editor, which readKeys takes.
+		gtx.Execute(clipboard.ReadCmd{Tag: e})
+	case EditSelectAll:
+		f.SelectAll()
+	case EditUndo, EditRedo:
+		f.undo(c == EditRedo)
+	}
+	return true
+}
