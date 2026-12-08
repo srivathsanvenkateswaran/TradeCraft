@@ -69,7 +69,7 @@ type studies struct {
 	// defsAsk is closed when the question to Data.Indicators that is in flight has its answer, for the
 	// change number defsAskFor: whoever wants the list then waits for it instead of asking too.
 	// defsFailedFor is the change number, plus 1, whose last question went wrong.
-	defsAsk       chan struct{}
+	defsAsk       *defsQuestion
 	defsAskFor    uint64
 	defsFailedFor uint64
 
@@ -326,8 +326,8 @@ func (s *Shell) indicatorDefs(ctx context.Context, report bool) map[string]ta.De
 			defer st.defsMu.Unlock()
 			return st.defs
 		}
-		wait := st.defsAsk
-		if wait == nil || st.defsAskFor < want {
+		q := st.defsAsk
+		if q == nil || st.defsAskFor < want {
 			break
 		}
 		// Somebody is asking: a run, the picker or IndicatorsChanged. Its answer is this one's too. If Data
@@ -339,19 +339,19 @@ func (s *Shell) indicatorDefs(ctx context.Context, report bool) map[string]ta.De
 			defsWaiting()
 		}
 		select {
-		case <-wait:
+		case <-q.done:
 		case <-ctx.Done():
 			st.defsMu.Lock()
 			defer st.defsMu.Unlock()
 			return st.defs
 		}
 		st.defsMu.Lock()
-		if st.defsFailedFor > want {
+		if q.failed && st.defsFailedFor > want {
 			defer st.defsMu.Unlock()
 			return st.defs
 		}
 	}
-	asking := make(chan struct{})
+	asking := &defsQuestion{done: make(chan struct{})}
 	st.defsAsk, st.defsAskFor = asking, want
 	st.defsMu.Unlock()
 	// The waiters go on once the answer is stored, and also if Data.Indicators panics.
@@ -361,7 +361,7 @@ func (s *Shell) indicatorDefs(ctx context.Context, report bool) map[string]ta.De
 			st.defsAsk = nil
 		}
 		st.defsMu.Unlock()
-		close(asking)
+		close(asking.done)
 	}()
 	list, err := s.cfg.Data.Indicators(ctx)
 	st.defsMu.Lock()
@@ -370,6 +370,7 @@ func (s *Shell) indicatorDefs(ctx context.Context, report bool) map[string]ta.De
 		if ctx.Err() == nil {
 			// Only raised: an older question that failed late doesn't hide a newer one's failure.
 			st.defsFailedFor = max(st.defsFailedFor, want+1)
+			asking.failed = true // read by the waiters once done is closed
 			if report {
 				logf("shell: the list of indicators couldn't be read: %v", err)
 			}
@@ -389,6 +390,14 @@ func (s *Shell) indicatorDefs(ctx context.Context, report bool) map[string]ta.De
 		st.defsList, st.defsVersion = inOrder, st.defsVersion+1
 	}
 	return st.defs
+}
+
+// defsQuestion is a question to Data.Indicators in flight: done is closed when it has its answer, and failed
+// says whether Data couldn't give one (not because its context ended). Those that waited for it read
+// failed, so an older failure for the same change doesn't stand in for this one's.
+type defsQuestion struct {
+	done   chan struct{}
+	failed bool
 }
 
 // defsWaiting, when set, is called by indicatorDefs when it waits for another's question. Tests use it.

@@ -117,7 +117,7 @@ func (c *Chart) takeRebuild() {
 		old.disp, old.weights, old.marks = c.disp, c.weights, c.marks
 		c.disp, c.weights, c.marks = res.disp, res.weights, res.marks
 		c.dataVer++
-		c.studiesMoved(old.disp.times)
+		c.studiesMoved(old.disp.times, old.disp.box)
 		c.keepView(old.disp.times)
 		// What it replaced is the next rebuild's to make its display in, unless the display shared the raw
 		// bars or its type changed meanwhile.

@@ -1015,14 +1015,23 @@ func TestRebuiltBricksStartARunAtOnce(t *testing.T) {
 	f.tick(moved(lastBar(ts), 300)) // the box grows: other bricks
 	ts.w.Frame()
 	ts.w.Advance(time.Second) // a rebuilt type takes ticks once a second
-	select {
-	case <-ts.data.woke:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the rebuild didn't ask for a frame")
+	// Draw frames until the rebuild has landed, which is when the chart's Generation changes. The rebuild's
+	// goroutine may finish at any time, so the frames wait for a wake, not for a count.
+	deadline := time.After(5 * time.Second)
+	for {
+		ts.w.Frame()
+		if ts.chart.Generation() != gen {
+			break
+		}
+		select {
+		case <-ts.data.woke:
+		case <-time.After(10 * time.Millisecond):
+		case <-deadline:
+			t.Fatal("the tick didn't move the bricks; the test proves nothing")
+		}
 	}
-	ts.w.Frame()
-	if ts.chart.Generation() == gen {
-		t.Fatal("the tick didn't move the bricks; the test proves nothing")
+	if ts.studies.lastRun.Equal(ran) {
+		t.Fatalf("the frame that showed the bricks didn't start a run: the last run is still the one at %v", ran)
 	}
 	if !ts.w.Now().Before(ran.Add(liveRunEvery)) {
 		t.Fatalf("the bricks came %v after the last run, not within %v", ts.w.Now().Sub(ran), liveRunEvery)
@@ -1083,6 +1092,22 @@ func TestStudiesHaveTradingViewsArgsAndPrecision(t *testing.T) {
 		s := studyByID(t, ts.chart, uid)
 		if s.Args != want.args || s.Precision != want.precision {
 			t.Errorf("%s: %q with precision %d, want %q and %d", s.Name, s.Args, s.Precision, want.args, want.precision)
+		}
+	}
+}
+
+// An indicator built on another's output takes that one's decimals, as TradingView's moving average takes its
+// source's format: an EMA on the RSI shows 2 decimals, one on the close the symbol's, and a chain of them
+// the oscillator's at its root.
+func TestAnIndicatorOnAnotherTakesItsDecimals(t *testing.T) {
+	ts := openStudies(t, `{"panes":[{"symbol":"A:ONE","tf":"1h","indicators":[`+
+		`{"uid":"e2","id":"ema","params":{"length":5,"source":"ind:e1:value"}},`+
+		`{"uid":"e1","id":"ema","params":{"length":9,"source":"ind:r1:value"}},`+
+		`{"uid":"r1","id":"rsi","params":{}},{"uid":"e3","id":"ema","params":{"length":21}}]}],`+
+		`"settings":{"volume":false}}`, nil)
+	for uid, want := range map[string]int{"r1": 2, "e1": 2, "e2": 2, "e3": 0} {
+		if got := studyByID(t, ts.chart, uid).Precision; got != want {
+			t.Errorf("%s has precision %d, want %d", uid, got, want)
 		}
 	}
 }

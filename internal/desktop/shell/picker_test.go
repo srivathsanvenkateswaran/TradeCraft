@@ -772,6 +772,89 @@ func TestTheListIsAskedForOnce(t *testing.T) {
 	}
 }
 
+// scriptedData is fakeData whose list of indicators is answered by the test: each ask is sent on asks with
+// a channel for its answer, and ends with its context.
+type scriptedData struct {
+	*fakeData
+	asks chan chan error
+}
+
+func (g *scriptedData) Indicators(ctx context.Context) ([]ta.Def, error) {
+	reply := make(chan error, 1)
+	select {
+	case g.asks <- reply:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	select {
+	case err := <-reply:
+		if err != nil {
+			return nil, err
+		}
+		return g.fakeData.Indicators(ctx)
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// An earlier question for the same change that failed doesn't answer a waiter whose asker ended with its
+// context: the waiter asks itself, since the failure wasn't the one it waited for.
+func TestAWaiterAsksWhenItsAskerEndedAfterAnOldFailure(t *testing.T) {
+	quiet(t)
+	g := &scriptedData{asks: make(chan chan error, 8)}
+	ts := openTestShellWith(t, noIndicators, &memPrefs{}, image.Pt(1280, 800), 1, func(f *fakeData, cfg *Config) {
+		g.fakeData = f
+		cfg.Data = g
+	})
+	next := func(what string) chan error {
+		t.Helper()
+		select {
+		case r := <-g.asks:
+			return r
+		case <-time.After(5 * time.Second):
+			t.Fatalf("no ask for %s", what)
+			return nil
+		}
+	}
+	next("the start") <- errors.New("no answer") // the list can't be read: the change is marked as failed
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		ts.studies.defsMu.Lock()
+		failed := ts.studies.defsFailedFor
+		ts.studies.defsMu.Unlock()
+		if failed != 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the first question's failure wasn't recorded")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	waiting := make(chan struct{}, 8)
+	defsWaiting = func() { waiting <- struct{}{} }
+	t.Cleanup(func() { defsWaiting = nil })
+	ctx, cancel := context.WithCancel(context.Background())
+	asker := make(chan struct{})
+	go func() { ts.indicatorDefs(ctx, false); close(asker) }()
+	next("the asker") // held: it has no answer yet
+	waiter := make(chan struct{})
+	go func() { ts.indicatorDefs(context.Background(), false); close(waiter) }()
+	select {
+	case <-waiting:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the second ask didn't wait for the first")
+	}
+	cancel() // the asker ends without an answer
+	<-asker
+	next("the waiter") <- nil
+	select {
+	case <-waiter:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the waiter didn't get the list it asked for")
+	}
+}
+
 // TradingView's Volume is the overlay on the price pane: with it off (removed on its legend row), the
 // dialog's Volume turns it on again instead of adding a pane, and says so. With it on, Volume adds the
 // indicator in its own pane, as the browser does.

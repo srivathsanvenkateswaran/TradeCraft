@@ -19,6 +19,7 @@ import (
 func studiesOf(lib indicators.Lib, specs []indicators.Spec, res []indicators.Result, tf string, gen uint64) []chart.Study {
 	panes := wouldBePanes(lib, specs, res)
 	colors := colorCache{}
+	precision := precisionsOf(lib, res)
 	out := make([]chart.Study, 0, len(res))
 	for i := range res {
 		r := &res[i]
@@ -27,7 +28,7 @@ func studiesOf(lib indicators.Lib, specs []indicators.Spec, res []indicators.Res
 		}
 		d, _ := lib.Get(r.Spec.ID)
 		st := chart.Study{
-			ID: r.Spec.UID, Name: indicators.ShortName(d), Args: indicators.LegendArgs(lib, r.Spec, specs, tf), Precision: indicators.Precision(d),
+			ID: r.Spec.UID, Name: indicators.ShortName(d), Args: indicators.LegendArgs(lib, r.Spec, specs, tf), Precision: precision[r.Spec.UID],
 			Pane: panes[i], Levels: r.Levels, NoAutoscale: r.NoAutoscale, VolumeFormat: r.VolumeFormat,
 			Hidden: r.Spec.Hidden, Err: r.Err, Pending: r.Pending, Generation: gen,
 		}
@@ -99,6 +100,35 @@ func jsInt(v float64) int {
 		return 0
 	}
 	return int(v)
+}
+
+// precisionsOf is each result's decimals, by uid: the indicator's own (indicators.Precision), or, when that
+// is the symbol's, its parent's, as TradingView formats a moving average on the RSI like the RSI. A chain
+// takes its root's.
+func precisionsOf(lib indicators.Lib, res []indicators.Result) map[string]int {
+	by := make(map[string]*indicators.Result, len(res))
+	for i := range res {
+		by[res[i].Spec.UID] = &res[i]
+	}
+	out := make(map[string]int, len(res))
+	var of func(r *indicators.Result, depth int) int
+	of = func(r *indicators.Result, depth int) int {
+		d, _ := lib.Get(r.Spec.ID)
+		if p := indicators.Precision(d); p != 0 || depth > len(res) {
+			return p
+		}
+		src, _ := r.Spec.Params["source"].(string)
+		if parts := strings.Split(src, ":"); len(parts) > 1 && parts[0] == "ind" {
+			if par := by[parts[1]]; par != nil && par.Known {
+				return of(par, depth+1)
+			}
+		}
+		return 0
+	}
+	for i := range res {
+		out[res[i].Spec.UID] = of(&res[i], 0)
+	}
+	return out
 }
 
 // wouldBePanes is the chart pane of each result. A drawn one has the pane Run gave it. One that isn't

@@ -341,3 +341,25 @@ func TestARebuildThatMovesBarsLeavesStudiesPending(t *testing.T) {
 		t.Fatalf("the markers were placed %d times on the moved bricks, want once", c.markState.builds-builds)
 	}
 }
+
+// A new box with every brick time as it was still moves the bars: the studies' values were computed on the
+// old box's prices, so they wait for a run, and the markers are placed again.
+func TestANewBoxWithTheSameTimesMovesTheBars(t *testing.T) {
+	c, frame, _ := asyncChart(t, Renko)
+	c.SetStudies([]Study{line(constant(len(c.disp.bars), 45000))})
+	frame()
+	gen, builds := c.Generation(), c.markState.builds
+	times := slices.Clone(c.disp.times)
+	box := c.disp.box
+	if c.studiesMoved(times, box); c.Generation() != gen || c.Studies()[0].Pending {
+		t.Fatal("the same times and box moved the bars")
+	}
+	if c.studiesMoved(times, box*2); c.Generation() != gen+1 || !c.Studies()[0].Pending {
+		t.Fatalf("a new box with the same times: generation %d, pending %v, want %d and true", c.Generation(), c.Studies()[0].Pending, gen+1)
+	}
+	c.dataVer++ // as takeRebuild does after a swap
+	frame()
+	if c.markState.builds != builds+1 {
+		t.Fatalf("the markers were placed %d times, want once", c.markState.builds-builds)
+	}
+}

@@ -428,10 +428,10 @@ type hold struct {
 // the nearest one if that bar is gone. If the user left the last bar on screen, the view
 // follows it.
 func (c *Chart) rebuild() {
-	old := c.disp.times
+	old, oldBox := c.disp.times, c.disp.box
 	c.disp = buildDisplay(c.disp.typ, c.data.Bars, c.data.Shift)
 	n := len(c.disp.times)
-	same := c.studiesMoved(old) // bars at the start whose times, and so weights, are as they were
+	same := c.studiesMoved(old, oldBox) // bars at the start whose times, and so weights, are as they were
 	if same < 2 {
 		same = 0 // the first bar's weight comes from the bar interval
 	}
@@ -444,17 +444,19 @@ func (c *Chart) rebuild() {
 // studiesMoved tells the studies what a new display did to the bars at the times old: a change before
 // the last bar moves bars under their values, and any change means the markers are placed again (new
 // bars after the old ones are all placeMarks needs to know of). A new last bar, or a new one after it,
-// keeps the studies' values where they were. It returns how many bars at the start kept their times.
-func (c *Chart) studiesMoved(old []int64) int {
+// keeps the studies' values where they were. A new box moves the bars too, though every time may be as it
+// was: the values were computed on the old box's prices. It returns how many bars at the start kept their
+// times.
+func (c *Chart) studiesMoved(old []int64, oldBox float64) int {
 	times := c.disp.times
 	same := 0
 	for same < min(len(old), len(times)) && old[same] == times[same] {
 		same++
 	}
-	if same < len(old)-1 {
+	if same < len(old)-1 || c.disp.box != oldBox {
 		c.barsReplaced()
 	}
-	if same < len(old) {
+	if same < len(old) || c.disp.box != oldBox {
 		c.marksChanged()
 	}
 	return same
