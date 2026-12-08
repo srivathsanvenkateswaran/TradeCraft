@@ -1,0 +1,169 @@
+package webclient
+
+import (
+	"context"
+	"encoding/json"
+	"math"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"tradecraft/internal/desktop/live"
+	"tradecraft/internal/desktop/shell"
+	"tradecraft/internal/series"
+	"tradecraft/internal/ta"
+)
+
+// Client's methods of shell.Data.
+
+// Candles is GET /api/candles.
+func (c *Client) Candles(ctx context.Context, symbol, tf string, limit int) (series.Chart, error) {
+	var ch series.Chart
+	err := c.get(ctx, "/api/candles", url.Values{"symbol": {symbol}, "tf": {tf}, "limit": {strconv.Itoa(limit)}}, &ch)
+	if err != nil {
+		return series.Chart{}, err
+	}
+	return ch, nil
+}
+
+// Search is GET /api/search.
+func (c *Client) Search(ctx context.Context, q string) ([]shell.Symbol, error) {
+	var out []shell.Symbol
+	if err := c.get(ctx, "/api/search", url.Values{"q": {q}}, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// Resolve is the id that GET /api/resolve answers.
+func (c *Client) Resolve(ctx context.Context, raw string) (string, error) {
+	var s struct {
+		ID string `json:"id"`
+	}
+	if err := c.get(ctx, "/api/resolve", url.Values{"symbol": {raw}}, &s); err != nil {
+		return "", err
+	}
+	return s.ID, nil
+}
+
+// quotesAtOnce is how many symbols /api/quotes answers for; it ignores the rest.
+const quotesAtOnce = 200
+
+// Quotes is GET /api/quotes, asked as often as it takes for all symbols. When one of the requests fails
+// there are none: the shell takes a symbol that isn't among the quotes for one without a price.
+func (c *Client) Quotes(ctx context.Context, symbols []string) (map[string]shell.Quote, error) {
+	out := make(map[string]shell.Quote, len(symbols))
+	for some := range slices.Chunk(symbols, quotesAtOnce) {
+		var reply map[string]struct {
+			Price     *float64 `json:"price"`
+			ChangePct *float64 `json:"changePct"`
+			Error     string   `json:"error"`
+		}
+		if err := c.get(ctx, "/api/quotes", url.Values{"symbols": {strings.Join(some, ",")}}, &reply); err != nil {
+			return nil, err
+		}
+		for id, q := range reply {
+			if q.Error != "" {
+				out[id] = shell.Quote{Err: q.Error}
+			} else {
+				out[id] = shell.Quote{Price: orNaN(q.Price), ChangePct: orNaN(q.ChangePct)}
+			}
+		}
+	}
+	return out, nil
+}
+
+// orNaN is v, or NaN for the null that JSON has in its place.
+func orNaN(v *float64) float64 {
+	if v == nil {
+		return math.NaN()
+	}
+	return *v
+}
+
+// Sources is the providers of GET /api/health.
+func (c *Client) Sources(ctx context.Context) (map[string]shell.Source, error) {
+	var h struct {
+		Providers map[string]shell.Source `json:"providers"`
+	}
+	if err := c.get(ctx, "/api/health", nil, &h); err != nil {
+		return nil, err
+	}
+	return h.Providers, nil
+}
+
+// Indicators is the built-in indicators, which the page has itself, and then the server's custom ones.
+// When the server can't say, it is the built-in ones and the error.
+func (c *Client) Indicators(ctx context.Context) ([]ta.Def, error) {
+	all := ta.All()
+	var custom []ta.Def
+	if err := c.get(ctx, "/api/indicators/custom", nil, &custom); err != nil {
+		return all, err
+	}
+	return append(all, custom...), nil
+}
+
+// Compute runs a built-in indicator in the page. Any other is the user's JavaScript, which only the server
+// runs.
+func (c *Client) Compute(ctx context.Context, id string, bars []series.Candle, params map[string]any) (*ta.Result, error) {
+	if _, ok := ta.Get(id); ok {
+		return ta.Compute(id, bars, params)
+	}
+	return c.computeOnServer(ctx, id, bars, params)
+}
+
+// computeOnServer is POST /api/indicators/compute.
+func (c *Client) computeOnServer(ctx context.Context, id string, bars []series.Candle, params map[string]any) (*ta.Result, error) {
+	head, err := json.Marshal(struct {
+		ID     string         `json:"id"`
+		Params map[string]any `json:"params"`
+	}{id, params})
+	if err != nil {
+		return nil, err
+	}
+	body := make([]byte, 0, len(head)+64*len(bars)+16)
+	body = append(body, head[:len(head)-1]...) // without its closing brace
+	body = append(body, `,"bars":`...)
+	body = append(appendBars(body, bars), '}')
+	var raw any
+	if err := c.post(ctx, "/api/indicators/compute", body, &raw); err != nil {
+		return nil, err
+	}
+	return ta.ResultFromRaw(raw)
+}
+
+// appendBars appends bars to b as the JSON [[time, open, high, low, close, volume], …], which is half the
+// size of objects.
+func appendBars(b []byte, bars []series.Candle) []byte {
+	b = append(b, '[')
+	for i, c := range bars {
+		if i > 0 {
+			b = append(b, ',')
+		}
+		b = strconv.AppendInt(append(b, '['), c.Time, 10)
+		for _, v := range [...]float64{c.Open, c.High, c.Low, c.Close, c.Volume} {
+			b = append(b, ',')
+			// The bars of an indicator computed on another one's line are NaN where that has no value.
+			if math.IsNaN(v) || math.IsInf(v, 0) {
+				b = append(b, "null"...)
+			} else {
+				b = strconv.AppendFloat(b, v, 'g', -1, 64)
+			}
+		}
+		b = append(b, ']')
+	}
+	return append(b, ']')
+}
+
+// Live starts a feed that follows live.PlanFor, as the desktop's does: the page opens Binance's socket
+// itself where there is one, and polls through the server everywhere else and when it has no Dial.
+func (c *Client) Live(symbol, provider, tf string, out func(live.Update)) shell.Feed {
+	after := c.After
+	if after == nil {
+		after = time.After
+	}
+	deps := live.Deps{Dial: c.Dial, Candles: c.Candles, After: after, Now: c.Now}
+	return live.Start(context.Background(), symbol, tf, live.PlanFor(symbol, provider, tf), deps, out)
+}
