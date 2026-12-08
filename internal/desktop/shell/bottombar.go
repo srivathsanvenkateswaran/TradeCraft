@@ -61,6 +61,16 @@ type bottomBar struct {
 	clock     kit.Area
 	zoneMenu  kit.Menu
 	widths    []int // the tabs', in px, of the last layout
+	// text is what the clock says, made anew only when shown, the second it was made in, changes.
+	text  string
+	shown clockKey
+}
+
+// clockKey is what the clock's text comes from: the second, the zone's offset and whether seconds show.
+type clockKey struct {
+	second int64
+	offset int
+	live   bool
 }
 
 // init makes the bar's buttons and menus, once.
@@ -185,7 +195,9 @@ func (s *Shell) bottomBarEvents(gtx layout.Context) {
 		}
 	}
 	// A browser tab may change the zone while the menu is open.
-	s.markZones()
+	if b.zoneMenu.IsOpen(&s.host) {
+		s.markZones()
+	}
 }
 
 // layoutBottomBar draws the bar in r, after the chart has been laid out: the clock goes by whether the
@@ -218,8 +230,12 @@ func (s *Shell) layoutBottomBar(gtx layout.Context, r image.Rectangle) {
 	}
 
 	// The clock, at the right.
-	live := s.isLive()
-	text := clockText(s.zoneNow(), live)
+	live, now := s.isLive(), s.zoneNow()
+	_, offset := now.Zone()
+	if key := (clockKey{now.Unix(), offset, live}); key != b.shown || b.text == "" {
+		b.shown, b.text = key, clockText(now, live)
+	}
+	text := b.text
 	clockW := th.MeasureFigures(gtx, text, kit.Roomy) + 2*dp(bottomPad)
 	clockX := r.Dx() - dp(bottomRight) - clockW
 	tick := time.Minute
