@@ -7,10 +7,13 @@ import (
 	"tradecraft/internal/desktop/shell"
 )
 
-// collectSooner lets Go's garbage grow to half of what is in use instead of all of it, which is 35 to 40 MB
-// with 50,000 bars and three indicators. A panning chart leaves 2 to 9 MB of garbage a second, so Go then
-// collects every 2 to 8 seconds, for about 1 ms each time. A still chart leaves none.
-func collectSooner() { debug.SetGCPercent(50) }
+// collectSooner lets Go's garbage grow to 35% of what is in use instead of all of it. That is 30 MB or so
+// with 50,000 bars and three indicators, and Go's memory is that and what it lets grow: 53 MB at 35%, 60 MB
+// at 1a's 50% (bare.go), 67 MB or more by default. A panning chart leaves 2 to 9 MB of garbage a second, so
+// Go then collects every 1 to 5 seconds, for about 1 ms each time. A still chart leaves none.
+func collectSooner() { debug.SetGCPercent(gcPercent) }
+
+const gcPercent = 35
 
 // garbage tells when the app's window has left much more garbage than its other frames do, so that it is
 // worth giving the memory back to the system at once: Go would take minutes to. 1a's window has the same

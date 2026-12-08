@@ -44,12 +44,12 @@ func TestGarbageIsGivenBackAfterALoadAndAZoomOut(t *testing.T) {
 	}
 }
 
-// Both of the app's windows let garbage grow to half of what is in use, as 1a's window does.
-func TestCollectSoonerHalvesTheGarbage(t *testing.T) {
+// The app's window and the measured one collect sooner than Go does by default, and than 1a's window.
+func TestCollectSooner(t *testing.T) {
 	old := debug.SetGCPercent(100)
 	defer debug.SetGCPercent(old)
 	collectSooner()
-	if got := debug.SetGCPercent(100); got != 50 {
-		t.Errorf("the garbage may grow to %d%% of what is in use, want 50", got)
+	if got := debug.SetGCPercent(100); got != gcPercent || got >= 50 {
+		t.Errorf("the garbage may grow to %d%% of what is in use, want %d, under 1a's 50", got, gcPercent)
 	}
 }
