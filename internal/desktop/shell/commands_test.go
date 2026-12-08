@@ -60,8 +60,13 @@ func TestCommandsRunInAFrame(t *testing.T) {
 	if !ts.Checked(CmdThemeDark) || ts.Checked(CmdThemeLight) {
 		t.Error("the dark theme isn't the checked one at the start")
 	}
-	go ts.Do(CmdThemeLight)
-	<-ts.data.woke
+	// Wait for Do itself, not for a wake: the indicators' runs wake the window too.
+	done = make(chan struct{})
+	go func() {
+		ts.Do(CmdThemeLight)
+		close(done)
+	}()
+	<-done
 	ts.w.Frame()
 	if ts.shown.Theme != theme.Light.Name || !ts.Checked(CmdThemeLight) || ts.Checked(CmdThemeDark) {
 		t.Errorf("after Light the theme is %q, light checked %v, dark checked %v",
