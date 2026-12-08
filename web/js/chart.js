@@ -172,7 +172,7 @@ export class ChartPane {
         vertLines: { color: css("--grid"), visible: L.vertGrid },
         horzLines: { color: css("--grid"), visible: L.horzGrid },
       },
-      rightPriceScale: { borderColor: css("--border") },
+      rightPriceScale: { borderColor: css("--border"), scaleMargins: L.scaleMargins },
       timeScale: { borderColor: css("--border") },
     };
   }
