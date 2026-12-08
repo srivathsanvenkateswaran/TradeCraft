@@ -206,6 +206,11 @@ func TestANewBarIsAppended(t *testing.T) {
 // may be older.
 func TestARepeatedTickAsksForNoFrame(t *testing.T) {
 	ts, f := liveShell(t, "", openBars)
+	// Each change of the feed's state below asks the data sources how they are, and the answer wakes the
+	// window on its own goroutine, at any later line. Here no answer comes, so every wake is the feed's.
+	ts.data.mu.Lock()
+	ts.data.sourcesGate = make(chan struct{})
+	ts.data.mu.Unlock()
 	b := moved(lastBar(ts), 150)
 	f.tick(b)
 	ts.w.Frame()
