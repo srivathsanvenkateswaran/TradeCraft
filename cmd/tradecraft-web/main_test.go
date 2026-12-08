@@ -228,3 +228,106 @@ func TestTheFetchersTimeLimit(t *testing.T) {
 		t.Errorf("with its own limit: %v", err)
 	}
 }
+
+// fakeEventSource gives the page an EventSource that the test drives: sources() is every one made so far,
+// each with its listeners by event name, its readyState and whether it was closed.
+func fakeEventSource(t *testing.T) (sources func() js.Value) {
+	t.Helper()
+	old := js.Global().Get("EventSource")
+	t.Cleanup(func() { js.Global().Set("EventSource", old) })
+	js.Global().Get("Function").New(`
+		const made = [];
+		function EventSource(url) { this.url = url; this.readyState = 0; this.listeners = {}; this.closed = false; made.push(this); }
+		EventSource.prototype.addEventListener = function (name, f) { this.listeners[name] = f; };
+		EventSource.prototype.close = function () { this.closed = true; this.readyState = 2; };
+		EventSource.made = made;
+		globalThis.EventSource = EventSource;
+	`).Invoke()
+	made := js.Global().Get("EventSource").Get("made")
+	return func() js.Value { return made }
+}
+
+func TestTheEventStream(t *testing.T) {
+	sources := fakeEventSource(t)
+	oldRetry := eventsRetry
+	eventsRetry = 20 * time.Millisecond
+	t.Cleanup(func() { eventsRetry = oldRetry })
+	got := make(chan string, 10)
+	events{
+		origin:     "http:abcd1234",
+		state:      func(keys []string, origin string) { got <- "state " + origin + " " + strings.Join(keys, ",") },
+		indicators: func() { got <- "indicators" },
+		opened:     func() { got <- "opened" },
+	}.listen()
+	if n := sources().Length(); n != 1 || sources().Index(0).Get("url").String() != "/api/events" {
+		t.Fatalf("%d streams", n)
+	}
+	first := sources().Index(0)
+	fire := func(src js.Value, name, data string) {
+		src.Get("listeners").Get(name).Invoke(map[string]any{"data": data})
+	}
+	want := func(text string) {
+		t.Helper()
+		select {
+		case g := <-got:
+			if g != text {
+				t.Fatalf("got %q, want %q", g, text)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("no %q", text)
+		}
+	}
+	fire(first, "open", "")
+	want("opened")
+	fire(first, "state", `{"origin":"http:abcd1234","keys":["layout"]}`) // the page's own: not told
+	fire(first, "state", `{"origin":"desktop","keys":["panes","settings"]}`)
+	want("state desktop panes,settings")
+	fire(first, "indicators", "{}")
+	want("indicators")
+	// A stream that broke and that the browser opens again itself: the page leaves it alone.
+	first.Set("readyState", 0)
+	fire(first, "error", "")
+	time.Sleep(3 * eventsRetry)
+	if n := sources().Length(); n != 1 || first.Get("closed").Bool() {
+		t.Fatalf("the browser was trying again, and the page made %d streams", n)
+	}
+	// One that the browser gave up: the page opens a new one, and nothing of the old one is left.
+	listeners := first.Get("listeners")
+	first.Set("readyState", 2)
+	fire(first, "error", "")
+	deadline := time.Now().Add(5 * time.Second)
+	for sources().Length() < 2 {
+		if time.Now().After(deadline) {
+			t.Fatal("no new stream")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if !first.Get("closed").Bool() {
+		t.Error("the old stream wasn't closed")
+	}
+	fire(sources().Index(1), "open", "")
+	want("opened")
+	// Go's loader says so on the console when a released function is called, and calls nothing.
+	console := js.Global().Get("console")
+	realError := console.Get("error")
+	var said []string
+	console.Set("error", js.FuncOf(func(_ js.Value, args []js.Value) any {
+		said = append(said, args[0].String())
+		return nil
+	}))
+	for _, name := range []string{"open", "state", "indicators", "error"} {
+		listeners.Get(name).Invoke(map[string]any{"data": `{"origin":"desktop","keys":["panes"]}`})
+	}
+	console.Set("error", realError)
+	if len(said) != 4 {
+		t.Errorf("%d of the old stream's 4 callbacks were released: %v", len(said), said)
+	}
+	select {
+	case g := <-got:
+		t.Errorf("the old stream still told %q", g)
+	case <-time.After(50 * time.Millisecond):
+	}
+	if n := sources().Length(); n != 2 {
+		t.Errorf("%d streams", n)
+	}
+}
