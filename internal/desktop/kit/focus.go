@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"gioui.org/layout"
+	"gioui.org/op"
 )
 
 // FocusSet knows whether a text field of the window has the keyboard. Its zero value is ready. Every text
@@ -74,7 +75,13 @@ func (fs *FocusSet) focused(gtx layout.Context) *TextField {
 // It is asked once in a frame, so each call is a new frame for Selected and Replace.
 func (fs *FocusSet) Typing(gtx layout.Context) bool {
 	fs.begin(gtx, true)
-	return fs.focused(gtx) != nil
+	f := fs.focused(gtx)
+	if f == nil {
+		return false
+	}
+	// Before anybody asks the field what changed: symbol search looks for a paste in this frame then.
+	fs.hand(gtx, f)
+	return true
 }
 
 // begin notices a new frame: no field has been laid out with the focus in it yet, and what Replace was
@@ -95,15 +102,26 @@ func (fs *FocusSet) begin(gtx layout.Context, typing bool) {
 	}
 	clear(fs.texts[len(kept):])
 	fs.texts = kept
+	if len(kept) > 0 {
+		// The frames that it waits for come now. Otherwise a paste on the chart would be there still for
+		// the box that a letter opens a second later.
+		gtx.Execute(op.InvalidateCmd{})
+	}
 }
 
-// hand gives a field that has the focus what Replace was given, for the update that follows.
+// hand gives a field that has the focus what Replace was given, for the update that follows: at the frame's
+// start, or in its Layout to one that got the focus since. Who asked that one what changed before its Layout
+// hears of the text in another frame.
 func (fs *FocusSet) hand(gtx layout.Context, f *TextField) {
 	if !f.Focused(gtx) {
 		return
 	}
 	fs.mu.Lock()
 	defer fs.mu.Unlock()
+	if len(fs.texts) == 0 {
+		return
+	}
+	gtx.Execute(op.InvalidateCmd{})
 	for _, r := range fs.texts {
 		f.replaces = append(f.replaces, r.text)
 	}

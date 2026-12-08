@@ -106,6 +106,15 @@
     area.selectionStart = area.selectionEnd = from + s.length;
   };
   const input = (inputType, data) => send(area, "input", { inputType, data, cancelable: false, isComposing: composing !== null });
+  const clipboard = (type) => {
+    let text = area.text.slice(area.selectionStart, area.selectionEnd);
+    const e = send(doc.activeElement, type, { clipboardData: { setData(kind, s) { text = s; } } });
+    if (type === "cut" && !e.defaultPrevented && doc.activeElement === area) {
+      put(area.selectionStart, area.selectionEnd, "");
+      input("deleteByCut", null);
+    }
+    return text;
+  };
   const modifiers = (mods) => ({
     altKey: mods.includes("alt"), ctrlKey: mods.includes("ctrl"), shiftKey: mods.includes("shift"), metaKey: mods.includes("meta"),
   });
@@ -146,6 +155,17 @@
       if (send(area, "beforeinput", { inputType: "historyUndo" }).defaultPrevented) return;
       put(0, area.text.length, area.text.slice(0, -1));
       input("historyUndo", null);
+    },
+
+    // copy, cut and paste are the clipboard's events. The first two say what was put on it, and the browser
+    // edits its text area unless they are cancelled.
+    copy: () => clipboard("copy"),
+    cut: () => clipboard("cut"),
+    paste(s) {
+      const e = send(doc.activeElement, "paste", { clipboardData: { getData: () => s } });
+      if (e.defaultPrevented || doc.activeElement !== area) return;
+      put(area.selectionStart, area.selectionEnd, s);
+      input("insertFromPaste", null);
     },
 
     // leave is another window or tab coming to the front, and comeBack this one.

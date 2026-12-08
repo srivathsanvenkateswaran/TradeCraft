@@ -424,6 +424,32 @@ func TestAltInThePage(t *testing.T) {
 	}
 }
 
+// A paste goes over the selection, with what was typed right before and right after it in its place, and one
+// with no field isn't there any more for the next one.
+func TestAPasteInThePage(t *testing.T) {
+	p := newPage(t, "darwin", "")
+	p.browser.Call("key", "a", "KeyA")
+	p.browser.Call("paste", "bc\n")
+	p.settle()
+	p.typed("d")
+	p.want("typed, pasted and typed", "abcd")
+	p.do("key", "ArrowLeft", "ArrowLeft", "shift")
+	if got := p.do("copy").String(); got != "d" {
+		t.Errorf("a copy has %q, want d", got)
+	}
+	if got := p.do("cut").String(); got != "d" {
+		t.Errorf("a cut has %q, want d", got)
+	}
+	p.want("cut", "abc")
+
+	p.do("press", 200, 200)
+	p.do("release", 200, 200)
+	p.do("paste", "x")
+	p.do("press", 190, 17)
+	p.do("release", 190, 17)
+	p.want("pasted on the chart", "abc")
+}
+
 // Ctrl+Y is redo in a field on Windows and Linux, as in every field there. ⌘Y on a Mac is the browser's.
 func TestRedoWithY(t *testing.T) {
 	p := newPage(t, "windows", "")

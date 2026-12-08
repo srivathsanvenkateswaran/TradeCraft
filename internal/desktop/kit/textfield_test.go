@@ -1636,18 +1636,22 @@ func TestReplaceWaitsForTheFocus(t *testing.T) {
 	g := TextField{}
 	w = newForm(t, 1, &g)
 	w.fs.Replace("ETH")
-	w.Frame()
+	w.Step() // one frame, and no second one before the focus
 	w.do(g.Focus)
 	if g.Text() != "ETH" {
 		t.Errorf("a paste a frame before the focus: %q, want %q", g.Text(), "ETH")
 	}
 
-	// Nothing had the focus for longer: the paste is forgotten.
+	// Nothing had the focus for longer: the paste is forgotten. It asks for the frames that it waits for, or
+	// it would wait for the next thing that the window draws, however late.
 	h := TextField{}
 	w = newForm(t, 1, &h)
 	w.fs.Replace("ETH")
+	frames := w.Frames()
 	w.Frame()
-	w.Frame()
+	if n := w.Frames() - frames; n != replaceFrames+1 {
+		t.Errorf("a paste with no field took %d frames, want %d", n, replaceFrames+1)
+	}
 	w.do(h.Focus)
 	w.Frame()
 	if h.Text() != "" {
