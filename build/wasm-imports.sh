@@ -1,19 +1,19 @@
 #!/bin/sh
-# The shell, what the page links beside it (internal/webclient), and what they are made of must run in a
-# browser: no server, no providers, no network, no files, no cgo. Run it from the repository's root. It
+# The shell, what the page links beside it (internal/webclient and internal/state/remote, the page's
+# state), and what they are made of must run in a browser: no server, no providers, no network, no files, no cgo. Run it from the repository's root. It
 # prints nothing when the rule holds, and fails with what breaks it otherwise.
 #
 # What they may be made of, of this module, is a list: allowed below. None of those packages may
 # import os, syscall, net/http or runtime/cgo itself. internal/state is on the list, and free of that rule,
 # as a known exception (Ruling 1b-P). Its Store reads and writes state.json, but the shell uses only
-# state's types and its own State interface, and the last check fails if a file of the shell or of
-# webclient calls into the Store. Stage 1c may split the types from the Store.
+# state's types and its own State interface, and the last check fails if a file of the shell, of
+# webclient or of state/remote calls into the Store. Stage 1c may split the types from the Store.
 set -eu
 shell=./internal/desktop/shell
-page="$shell ./internal/webclient" # split at the spaces where it is used
+page="$shell ./internal/webclient ./internal/state/remote" # split at the spaces where it is used
 web=./cmd/tradecraft-web
 
-allowed='^tradecraft/internal/(series|state|jsonx|ta|webclient|desktop/(shell|chart|chart/scale|chart/dash|kit|icons|theme|fonts|loader|live|watch|indicators))$'
+allowed='^tradecraft/internal/(series|state|state/remote|jsonx|ta|webclient|desktop/(shell|chart|chart/scale|chart/dash|kit|icons|theme|fonts|loader|live|watch|indicators))$'
 
 bad=""
 report() { # report heading lines: keeps the lines, if there are any, under the heading
@@ -62,7 +62,7 @@ done
 # They use internal/state's types, not its file-backed Store. Comments are left out; state is
 # imported under its own name so that the calls can be found.
 store=""
-for f in "$shell"/*.go ./internal/webclient/*.go; do
+for f in "$shell"/*.go ./internal/webclient/*.go ./internal/state/remote/*.go; do
 	case $f in *_test.go) continue ;; esac
 	hits=$(sed 's#//.*##' "$f" |
 		grep -nE '(^|[^A-Za-z0-9_])state\.(Open|Store|File|WriteDelay)([^A-Za-z0-9_]|$)|^[[:space:]]*(import[[:space:]]+)?[A-Za-z_.][A-Za-z0-9_]*[[:space:]]+"tradecraft/internal/state"' |

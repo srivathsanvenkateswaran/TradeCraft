@@ -41,6 +41,12 @@ func (binance) RoundTrip(r *http.Request) (*http.Response, error) {
 // files given and the network above.
 func realServer(t *testing.T, custom map[string]string) *Client {
 	t.Helper()
+	c, _ := clientAndServer(t, custom)
+	return c
+}
+
+func clientAndServer(t *testing.T, custom map[string]string) (*Client, *server.Server) {
+	t.Helper()
 	oldDir, oldNet, oldOffline := store.DataDir, httpx.Client.Transport, httpx.Offline
 	store.DataDir, httpx.Client.Transport, httpx.Offline = t.TempDir(), binance{}, false
 	t.Cleanup(func() { store.DataDir, httpx.Client.Transport, httpx.Offline = oldDir, oldNet, oldOffline })
@@ -60,7 +66,7 @@ func realServer(t *testing.T, custom map[string]string) *Client {
 			ta.Unregister("custom:" + strings.TrimSuffix(name, ".js"))
 		}
 	})
-	return &Client{Fetch: httpFetcher{srv.URL}}
+	return &Client{Fetch: httpFetcher{srv.URL}}, s
 }
 
 // The bottom bar hides the range tabs that a symbol's history doesn't fill by Chart.Reached.

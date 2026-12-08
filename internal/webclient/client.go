@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"tradecraft/internal/desktop/live"
+	"tradecraft/internal/state/remote"
 )
 
 // Request is one request to the server.
@@ -29,7 +30,7 @@ type Fetcher interface {
 	Do(ctx context.Context, r Request) (status int, body []byte, err error)
 }
 
-// Client is the shell's Data in a page. Its fields aren't changed once it is used, and its methods may be
+// Client is the shell's Data in a page, and the remote.Transport of the page's state. Its fields aren't changed once it is used, and its methods may be
 // called from any goroutine.
 type Client struct {
 	Fetch Fetcher
@@ -74,6 +75,40 @@ func (c *Client) do(ctx context.Context, r Request, out any) error {
 		return fmt.Errorf("Couldn't read the server's answer to %s: %w", path, err)
 	}
 	return nil
+}
+
+// Health is GET /api/health: whose state the server has.
+func (c *Client) Health(ctx context.Context) (remote.Health, error) {
+	var h remote.Health
+	err := c.get(ctx, "/api/health", nil, &h)
+	return h, err
+}
+
+// State is GET /api/state: the saved state, or with keys the object of those top-level keys that the
+// server has. nil keys ask for all of it, and an empty list for none.
+func (c *Client) State(ctx context.Context, keys []string) ([]byte, error) {
+	path := "/api/state"
+	if keys != nil {
+		// The server splits the list at its commas. No key of the state has one.
+		escaped := make([]string, len(keys))
+		for i, k := range keys {
+			escaped[i] = url.QueryEscape(k)
+		}
+		path += "?keys=" + strings.Join(escaped, ",")
+	}
+	var body json.RawMessage
+	if err := c.do(ctx, Request{Method: "GET", Path: path}, &body); err != nil {
+		return nil, err
+	}
+	return body, nil
+}
+
+// Patch is PATCH /api/state, which sets the top-level keys of the body and, under drawings, its symbols.
+// With keepalive the browser finishes the request after the page is gone, if the bodies under way are
+// small enough: remote.Store counts them.
+func (c *Client) Patch(ctx context.Context, patch []byte, keepalive bool) error {
+	var answer json.RawMessage
+	return c.do(ctx, Request{Method: "PATCH", Path: "/api/state", Body: patch, Keepalive: keepalive}, &answer)
 }
 
 // longestText is the longest answer, in bytes, that is shown as an error's text. The server's own are a

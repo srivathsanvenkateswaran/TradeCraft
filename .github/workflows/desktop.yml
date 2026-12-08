@@ -62,7 +62,9 @@ jobs:
         run: node --test "web/test/*.test.mjs"
       - run: go vet $PACKAGES
       - run: go test $PACKAGES
-      - run: go test -race ./internal/state/... ./internal/webclient/...
+      # internal/state/... has internal/state/remote, the state in a page, whose saves and fetches are on
+      # goroutines of their own. internal/customjs runs indicators that a page asks for at the same time.
+      - run: go test -race ./internal/state/... ./internal/webclient/... ./internal/customjs/...
 
   # Locks, renames over open files and paths are different on Windows, so the same packages run there,
   # with the desktop app (Gio needs no cgo on Windows) and its one-window-per-folder check.
@@ -122,11 +124,13 @@ jobs:
           node-version: 22
       - run: build/wasm-imports.sh
       - run: GOOS=js GOARCH=wasm go build ./internal/desktop/...
-      - run: GOOS=js GOARCH=wasm go vet ./internal/desktop/shell/... ./internal/webclient/... ./cmd/tradecraft-web/...
+      - run: GOOS=js GOARCH=wasm go vet ./internal/desktop/shell/... ./internal/webclient/... ./internal/state/remote/... ./cmd/tradecraft-web/...
       - name: Start the page's shell in Node, so that a panic at startup fails
         run: PATH="$(go env GOROOT)/lib/wasm:$PATH" GOOS=js GOARCH=wasm go test ./cmd/tradecraft-web/...
       - name: Run the live feed's tests in Node, as the page will run the feed
         run: PATH="$(go env GOROOT)/lib/wasm:$PATH" GOOS=js GOARCH=wasm go test ./internal/desktop/live/
+      - name: Run the tests of the page's state in Node, on the one thread a page has
+        run: PATH="$(go env GOROOT)/lib/wasm:$PATH" GOOS=js GOARCH=wasm go test ./internal/state/remote/
       - run: GOOS=js GOARCH=wasm go build -o "$RUNNER_TEMP/app.wasm" ./cmd/tradecraft-web
       - name: Print the page's size, raw and gzipped
         run: ls -l "$RUNNER_TEMP/app.wasm" && gzip -9 -c "$RUNNER_TEMP/app.wasm" | wc -c
