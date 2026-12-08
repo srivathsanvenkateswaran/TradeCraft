@@ -69,7 +69,9 @@ func TestCustomIndicatorRoutes(t *testing.T) {
 		// The warm-up of the indicator that this one is computed on.
 		{"missing prices", `{"id":"custom:double","bars":[[60,null,null,null,null,0],[120,2,2,2,2,0]]}`, 200, `{"value":[null,4]}`},
 		{"no bars", `{"id":"custom:double"}`, 200, `{"value":[]}`},
-		{"unknown", `{"id":"custom:gone","bars":` + bars + `}`, 404, "Unknown indicator: custom:gone"},
+		{"unknown", `{"id":"custom:gone","bars":` + bars + `}`, 404, "Unknown custom indicator: custom:gone"},
+		// The page computes these itself. Here a large length would take all the memory there is.
+		{"built in", `{"id":"ema","bars":` + bars + `}`, 404, "Unknown custom indicator: ema"},
 		{"short bar", `{"id":"custom:double","bars":[[60,1,1,1,1,0],[120,1]]}`, 400, "Bar 2 must be [time, open, high, low, close, volume]"},
 		{"no time", `{"id":"custom:double","bars":[[null,1,1,1,1,0]]}`, 400, "Bar 1 must be [time, open, high, low, close, volume]"},
 	} {

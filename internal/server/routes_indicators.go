@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"math"
 	"net/http"
+	"slices"
 
 	"tradecraft/internal/series"
 	"tradecraft/internal/ta"
@@ -42,8 +43,10 @@ func init() {
 			if err := ReadBody(r, 20e6, &body); err != nil {
 				return nil, err
 			}
-			if _, ok := ta.Get(body.ID); !ok {
-				return nil, Errorf(404, "Unknown indicator: %s", body.ID)
+			// Only custom ones: a built-in one has no limit on its time or on what its settings make it
+			// allocate, and the page has it.
+			if !slices.ContainsFunc(ta.Custom(), func(d ta.Def) bool { return d.ID == body.ID }) {
+				return nil, Errorf(404, "Unknown custom indicator: %s", body.ID)
 			}
 			bars, err := barsOf(body.Bars)
 			if err != nil {

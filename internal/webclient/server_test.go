@@ -110,7 +110,7 @@ func TestCustomIndicatorOnTheServer(t *testing.T) {
 			t.Errorf("%v: %s, want %s", params, g, w)
 		}
 	}
-	if _, err := c.Compute(context.Background(), "custom:gone", bars, nil); err == nil || err.Error() != "Unknown indicator: custom:gone" {
+	if _, err := c.Compute(context.Background(), "custom:gone", bars, nil); err == nil || err.Error() != "Unknown custom indicator: custom:gone" {
 		t.Errorf("%v", err)
 	}
 }
