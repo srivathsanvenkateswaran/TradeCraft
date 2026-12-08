@@ -247,6 +247,11 @@ of the 5 bars that Binance's socket sent in the 10 seconds, each with another cl
 repeats the last one asks for no frame. Both windows use 9 to 10 ms of CPU a frame, so the app's 62 ms more
 are its 5 more frames.
 
+PR 3's review measured 20 to 30 ms for the same 10 seconds, 2 to 3 ms a frame. Why a frame costs more now
+isn't known. It does in the bare window too, which has no shell and no feed. The run was made at a load of 2
+to 3, which may be a part of it; that wasn't tried. The two live rows are to be measured again on a quiet Mac
+before the go/no-go on Gio, and until then they don't say what an open bar costs.
+
 In CI the `perf` job runs `TestShellOpBuildBudget` (`internal/desktop/shell/perf_test.go`) with
 `TRADECRAFT_PERF_BUDGET=ci`: the shell's layout in a 1280 × 832 dp window at 2× while the chart pans over
 1,280 bars, without a GPU. It fails over twice the bounds, 3.0 ms p99 for candles alone and 6.0 ms with the
