@@ -135,7 +135,7 @@ jobs:
       - name: Run the tests of what a text field does differently in a page, in Node
         run: PATH="$(go env GOROOT)/lib/wasm:$PATH" GOOS=js GOARCH=wasm go test ./internal/desktop/kit/ -run InAPage
       - name: Run the tests of the chart's wheel, pinch and fingers in Node, with the browser's distances
-        run: PATH="$(go env GOROOT)/lib/wasm:$PATH" GOOS=js GOARCH=wasm go test ./internal/desktop/chart/ -run 'Wheel|Pinch|Finger|ATap'
+        run: PATH="$(go env GOROOT)/lib/wasm:$PATH" GOOS=js GOARCH=wasm go test ./internal/desktop/chart/ -run 'Wheel|AScroll|ZoomsAt|Pinch|Finger|ATap'
       - name: Build the page and print its size, raw and gzipped
         run: go generate ./internal/webapp
       - name: Check that the page is in the server and at most 8 MB

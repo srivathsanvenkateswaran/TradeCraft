@@ -133,7 +133,7 @@ func TestBodyRebuildsOnChange(t *testing.T) {
 		{name: "Pan", change: func(c *Chart, _ *layout.Context) { c.Pan(30) }},
 		{name: "ZoomAt", change: func(c *Chart, _ *layout.Context) { c.ZoomAt(300, 1) }},
 		{name: "SetLogicalRange", change: func(c *Chart, _ *layout.Context) { c.SetLogicalRange(100, 400) }},
-		{name: "Pinch", change: func(c *Chart, _ *layout.Context) { c.Pinch(1.2, 600) }},
+		{name: "Pinch", change: func(c *Chart, _ *layout.Context) { c.Pinch(1.2) }},
 		{name: "SetType", change: func(c *Chart, _ *layout.Context) { c.SetType(HeikinAshi) }},
 		{name: "Theme", change: func(c *Chart, _ *layout.Context) { c.Theme = Light }},
 		{name: "Theme.Up", change: func(c *Chart, _ *layout.Context) { c.Theme.Up = theme.Hex("#ffffff") }},

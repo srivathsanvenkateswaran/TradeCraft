@@ -238,8 +238,8 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	return layout.Dimensions{Size: size}
 }
 
-// Pinch is one step of a trackpad pinch: zoom by factor around (x, y), in px of the window. Over the chart
-// it zooms the chart at the next frame, which it asks for. It may be called on any goroutine.
+// Pinch is one step of a trackpad pinch by factor, made at (x, y) in px of the window. Over the chart it
+// zooms the chart at the next frame, which it asks for. It may be called on any goroutine.
 func (s *Shell) Pinch(factor float64, x, y float32) {
 	s.pinchMu.Lock()
 	s.pinches = append(s.pinches, pinchStep{factor, f32.Pt(x, y)})
@@ -247,9 +247,9 @@ func (s *Shell) Pinch(factor float64, x, y float32) {
 	s.cfg.Wake()
 }
 
-// applyPinches zooms the chart for the pinches made over it, at the pinch's x in the chart. Those over a
-// popup, and all of them under a modal one, are dropped: they come from the native hook, not through the
-// router, which would give the chart nothing there.
+// applyPinches zooms the chart for the pinches made over it. Those over a popup, and all of them under a
+// modal one, are dropped: they come from the native hook, or from Safari's events, not through the router,
+// which would give the chart nothing there.
 func (s *Shell) applyPinches() {
 	s.pinchMu.Lock()
 	ps := s.pinches
@@ -261,7 +261,7 @@ func (s *Shell) applyPinches() {
 	r := s.regions.chart
 	for _, p := range ps {
 		if at := image.Pt(int(p.at.X), int(p.at.Y)); at.In(r) && !s.host.Covers(at) {
-			s.chart.Pinch(p.factor, p.at.X-float32(r.Min.X))
+			s.chart.Pinch(p.factor)
 		}
 	}
 }

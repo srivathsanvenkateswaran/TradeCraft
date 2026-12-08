@@ -141,25 +141,95 @@ func TestCancelHidesTheCrosshairWithoutMovingIt(t *testing.T) {
 	}
 }
 
-func TestWheelZoomsLikeTheBrowser(t *testing.T) {
+// The wheel zooms around the plot's right edge, as measured on tradingview.com (measurements file, section
+// 27): the space right of the last bar stays as it is, with the last bar in view and without, wherever on
+// the chart the pointer is. Ctrl, which is how a trackpad's pinch arrives in a page and on Windows, changes
+// nothing about that.
+func TestTheWheelZoomsAroundTheRightEdge(t *testing.T) {
+	mods := []key.Modifiers{0}
+	if !zoomsAtPointer(key.ModCtrl) {
+		mods = append(mods, key.ModCtrl)
+	}
+	for _, back := range []float64{0, 400} {
+		c := testChart()
+		m := newMouse(c)
+		c.Pan(back)
+		for _, mod := range mods {
+			for _, p := range []f32.Point{{X: 500, Y: 400}, {X: 1200, Y: 100}, {X: 500, Y: axisY}, {X: axisX, Y: 400}, {X: axisX, Y: axisY}} {
+				for _, dy := range []float32{-400, -20, 60} {
+					v := c.view
+					m.r.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Modifiers: mod, Position: win(p.X, p.Y), Scroll: f32.Pt(0, dy)})
+					m.frame()
+					want := v.Spacing * (1 + scale.WheelScale(scrollToCSS(float64(dy), 2))/10)
+					if math.Abs(c.view.Spacing-want) > 1e-9 || c.view.RightOffset != v.RightOffset {
+						t.Fatalf("%q with %v at %v: spacing %v and right offset %v, want %v and %v",
+							mod, dy, p, c.view.Spacing, c.view.RightOffset, want, v.RightOffset)
+					}
+				}
+			}
+		}
+	}
+}
+
+// With ⌘ on a Mac the wheel zooms around the pointer, and with Ctrl on Linux, where no pinch arrives.
+// Right of the plot that is the plot's right edge. Without the modifier the same scroll ends elsewhere.
+func TestTheWheelWithAModifierZoomsAtThePointer(t *testing.T) {
+	if !zoomsAtPointer(key.ModShortcut) {
+		t.Skip("Ctrl with the wheel is a pinch here")
+	}
+	c := testChart()
+	m := newMouse(c)
+	plain := newMouse(testChart())
+	for mod, m := range map[key.Modifiers]*mouse{0: plain, key.ModShortcut: m} {
+		m.r.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Modifiers: mod, Position: win(500, 400), Scroll: f32.Pt(0, -120)})
+		m.frame()
+	}
+	if c.view.Spacing != plain.c.view.Spacing || c.view.RightOffset == plain.c.view.RightOffset {
+		t.Errorf("the view with the modifier is %+v, without it %+v", c.view, plain.c.view)
+	}
+	for _, p := range []f32.Point{{X: 500, Y: 400}, {X: 500, Y: axisY}, {X: axisX, Y: 400}, {X: axisX, Y: axisY}} {
+		v, x := c.view, float32(math.Min(float64(p.X), 2*c.view.Width))
+		at := c.IndexAt(x)
+		m.r.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Modifiers: key.ModShortcut, Position: win(p.X, p.Y), Scroll: f32.Pt(0, -120)})
+		m.frame()
+		if want := v.Spacing * (1 + scale.WheelScale(scrollToCSS(-120, 2))/10); math.Abs(c.view.Spacing-want) > 1e-9 || want <= v.Spacing {
+			t.Fatalf("at %v: spacing %v, want %v", p, c.view.Spacing, want)
+		}
+		if got := c.IndexAt(x); math.Abs(got-at) > 1e-5 {
+			t.Fatalf("at %v: bar %v under the pointer, was %v", p, got, at)
+		}
+	}
+}
+
+func TestZoomsAtPointerOn(t *testing.T) {
+	for _, tc := range []struct {
+		goos           string
+		shortcut, mods key.Modifiers
+		want           bool
+	}{
+		{"darwin", key.ModCommand, key.ModCommand, true},
+		{"darwin", key.ModCommand, key.ModCommand | key.ModShift, true},
+		{"darwin", key.ModCommand, key.ModCtrl, false},
+		{"darwin", key.ModCommand, 0, false},
+		{"js", key.ModCommand, key.ModCommand, true}, // a page on a Mac
+		{"js", key.ModCommand, key.ModCtrl, false},   // a pinch
+		{"js", key.ModCtrl, key.ModCtrl, false},      // a page elsewhere: a pinch, or the key
+		{"js", key.ModCtrl, key.ModCommand, false},   // the Windows key
+		{"windows", key.ModCtrl, key.ModCtrl, false}, // a pinch, or the key
+		{"linux", key.ModCtrl, key.ModCtrl, true},
+		{"linux", key.ModCtrl, 0, false},
+	} {
+		if got := zoomsAtPointerOn(tc.goos, tc.shortcut, tc.mods); got != tc.want {
+			t.Errorf("on %s with the shortcuts' %q, %q: %v, want %v", tc.goos, tc.shortcut, tc.mods, got, tc.want)
+		}
+	}
+}
+
+func TestWheelLimits(t *testing.T) {
 	c := testChart()
 	var r input.Router
 	var ops op.Ops
 	layoutFrame(c, &r, &ops)
-	for _, dy := range []float32{-400, -20, 60} {
-		x := float32(500)
-		at := c.view.FloatIndex(float64(x) / 2)
-		sp := c.view.Spacing
-		r.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Position: win(x, 400), Scroll: f32.Pt(0, dy)})
-		layoutFrame(c, &r, &ops)
-		want := sp * (1 + scale.WheelScale(scrollToCSS(float64(dy), 2))/10)
-		if math.Abs(c.view.Spacing-want) > 1e-9 {
-			t.Fatalf("scroll %v: spacing %v -> %v, want %v", dy, sp, c.view.Spacing, want)
-		}
-		if math.Abs(c.view.FloatIndex(float64(x)/2)-at) > 1e-5 {
-			t.Fatalf("scroll %v moved the bar under the pointer: %v -> %v", dy, at, c.view.FloatIndex(float64(x)/2))
-		}
-	}
 	// One wheel event never zooms more than 10%, at any display scale.
 	sp := c.view.Spacing
 	r.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Position: win(500, 400), Scroll: f32.Pt(0, -5000)})
@@ -176,54 +246,65 @@ func TestWheelZoomsLikeTheBrowser(t *testing.T) {
 	}
 }
 
-// In a page a trackpad's pinch is a wheel event with Ctrl down, for Chrome and Firefox: it zooms by as much
-// as the same event without Ctrl, at the pointer, and never pans. On the desktop a pinch doesn't come this
-// way, and a sideways scroll pans with Ctrl down as without.
-func TestCtrlWheelZoomsAndNeverPans(t *testing.T) {
-	defer func(was bool) { inPage = was }(inPage)
-	gtx := testContext()
-	gtx.Constraints, gtx.Metric = layout.Exact(image.Pt(800, 500)), unit.Metric{PxPerDp: 1, PxPerSp: 1}
-	for _, page := range []bool{true, false} {
-		inPage = page
-		for _, d := range []f32.Point{{X: 30, Y: -50}, {Y: 50}, {X: 30}} {
+// A scroll that goes both ways zooms and pans, but the smaller direction is left out when it is under about
+// a third of the other: a swipe sideways doesn't zoom. Ctrl with a sideways scroll pans as without. The
+// distances are those measured on tradingview.com.
+func TestAScrollsSmallerDirection(t *testing.T) {
+	for _, mod := range []key.Modifiers{0, key.ModCtrl} {
+		for _, tc := range []struct {
+			d         f32.Point
+			zoom, pan bool
+		}{
+			{f32.Pt(15, -50), true, false},
+			{f32.Pt(-15, 50), true, false},
+			{f32.Pt(20, -50), true, true},
+			{f32.Pt(50, 10), false, true},
+			{f32.Pt(-50, 10), false, true},
+			{f32.Pt(50, 20), true, true},
+			{f32.Pt(30, 0), false, true},
+		} {
 			c := testChart()
-			var r input.Router
-			var ops op.Ops
-			layoutIn(c, &r, &ops, gtx)
-			want := c.view
-			dx, dy := scrollToCSS(float64(d.X), 1), scrollToCSS(float64(d.Y), 1)
-			want.Zoom(250, scale.WheelScale(dy))
-			if !page && dx != 0 {
-				want.Pan(scale.WheelPan(dx))
+			m := newMouse(c)
+			c.Pan(400)
+			v := c.view
+			m.r.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Modifiers: mod, Position: win(500, 400), Scroll: tc.d})
+			m.frame()
+			if got := c.view.Spacing != v.Spacing; got != tc.zoom {
+				t.Errorf("%q with %v zooms: %v, want %v", mod, tc.d, got, tc.zoom)
 			}
-			r.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Modifiers: key.ModCtrl, Position: win(250, 200), Scroll: d})
-			layoutIn(c, &r, &ops, gtx)
-			if c.view != want {
-				t.Errorf("in a page %v, Ctrl with %v: the view is %+v, want %+v", page, d, c.view, want)
+			if zoomsAtPointer(mod) && tc.zoom {
+				continue // that moves the right edge too
+			}
+			want := v.RightOffset
+			if tc.pan {
+				want += 0.8 * scrollToCSS(float64(tc.d.X), 2) / c.view.Spacing
+			}
+			if math.Abs(c.view.RightOffset-want) > 1e-9 {
+				t.Errorf("%q with %v: right offset %v, want %v (was %v)", mod, tc.d, c.view.RightOffset, want, v.RightOffset)
 			}
 		}
 	}
 }
 
+// A trackpad's pinch on a Mac zooms around the right edge as the wheel does.
 func TestPinch(t *testing.T) {
 	c := New(shaper, Dark)
-	c.Pinch(2, 100) // no data yet: ignored, not queued
+	c.Pinch(2) // no data yet: ignored, not queued
 	c.SetSeries(&Data{Symbol: "TEST:X", Tf: "1h", Bars: testBars(500)})
-	c.Pinch(2, 100) // data but not laid out yet: ignored too
+	c.Pinch(2) // data but not laid out yet: ignored too
 	var r input.Router
 	var ops op.Ops
 	layoutFrame(c, &r, &ops)
 	if lo, hi := c.view.Visible(); lo != 500-160 || hi != 499 {
 		t.Fatalf("pinches before the first frame changed the view: %d..%d", lo, hi)
 	}
-	at := c.view.FloatIndex(300)
-	sp := c.view.Spacing
-	c.Pinch(1.25, 600) // chart-local device px: 300 dp
+	sp, ro := c.view.Spacing, c.view.RightOffset
+	c.Pinch(1.25)
 	if want := sp * (1 + 100*math.Log(1.25)/100/10); math.Abs(c.view.Spacing-want) > 1e-9 {
 		t.Fatalf("pinch: spacing %v, want %v", c.view.Spacing, want)
 	}
-	if math.Abs(c.view.FloatIndex(300)-at) > 1e-5 {
-		t.Fatal("pinch moved the bar under the fingers")
+	if c.view.RightOffset != ro {
+		t.Fatalf("pinch: right offset %v, was %v", c.view.RightOffset, ro)
 	}
 }
 
@@ -473,28 +554,12 @@ func TestShortcutsOff(t *testing.T) {
 	}
 }
 
-func TestCtrlWheelZoomsAtThePointer(t *testing.T) {
+func TestShiftWithTheWheelPans(t *testing.T) {
 	c := testChart()
 	m := newMouse(c)
-	wheel := func(x, y float32, mods key.Modifiers) {
-		m.r.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Modifiers: mods, Position: win(x, y), Scroll: f32.Pt(0, -120)})
-		m.frame()
-	}
-	// On the axes too, as in the browser. Right of the plot the zoom is at its right edge.
-	for _, p := range []f32.Point{{X: 500, Y: 400}, {X: 500, Y: axisY}, {X: axisX, Y: 400}, {X: axisX, Y: axisY}} {
-		v, x := c.view, float32(math.Min(float64(p.X), 2*c.view.Width))
-		at := c.IndexAt(x)
-		wheel(p.X, p.Y, key.ModCtrl)
-		if want := v.Spacing * (1 + scale.WheelScale(scrollToCSS(-120, 2))/10); math.Abs(c.view.Spacing-want) > 1e-9 || want <= v.Spacing {
-			t.Fatalf("at %v: spacing %v, want %v", p, c.view.Spacing, want)
-		}
-		if got := c.IndexAt(x); math.Abs(got-at) > 1e-5 {
-			t.Fatalf("at %v: bar %v under the pointer, was %v", p, got, at)
-		}
-	}
-	// Shift still pans.
 	v := c.view
-	wheel(500, 400, key.ModShift)
+	m.r.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Modifiers: key.ModShift, Position: win(500, 400), Scroll: f32.Pt(0, -120)})
+	m.frame()
 	if c.view.Spacing != v.Spacing || c.view.RightOffset == v.RightOffset {
 		t.Fatalf("shift and the wheel: %+v, was %+v", c.view, v)
 	}

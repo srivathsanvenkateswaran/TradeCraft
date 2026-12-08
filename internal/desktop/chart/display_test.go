@@ -859,7 +859,7 @@ func TestEmptyDisplayIsSafe(t *testing.T) {
 		layoutFrame(c, &r, &ops)
 		c.Pan(5000)
 		c.ZoomAt(300, 1)
-		c.Pinch(1.5, 600)
+		c.Pinch(1.5)
 		c.SetHover(f32.Pt(300, 300))
 		layoutFrame(c, &r, &ops)
 		if _, ok := c.compute(c.gtx()); ok {

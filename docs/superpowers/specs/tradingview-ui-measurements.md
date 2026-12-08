@@ -2041,13 +2041,10 @@ Chrome sends a trackpad's pinch as wheel events with `ctrlKey` and `deltaY = −
 
 The page's own zoom stayed at 1 in all of them.
 
-**What TradeCraft does.** How far an event zooms and pans is the same: 1 % for each 10 of `deltaY`, 10 % at most, 0.8 px for each px of `deltaX`.
+**What TradeCraft does**, on the desktop and in the page alike, is the same for the wheel and a trackpad's pinch: how far an event zooms and pans, the right edge that stays, the smaller direction that is left out (under a third of the other), and Ctrl, which changes nothing. Safari's pinch events and the Mac's native pinch zoom as a wheel event of `−100 · ln(scale)` does.
 
-- **Differs: the wheel and a pinch zoom around the pointer**, in the page as on the desktop, where it was so before this was measured. Changing it is one decision for both.
-- **Differs: Ctrl with the wheel never pans in the page**, as the plan has it. TradingView pans by a `deltaX` that is large enough with Ctrl as without. No browser's pinch has a `deltaX`, so this is only about Ctrl held with a sideways scroll. On the desktop that scroll pans, as before.
-- **Differs: a scroll that is nearly straight** pans and zooms by both its parts.
-- **Differs: two fingers hold the chart**, as the plan has it: twice the distance is twice the spacing, in however many steps, and the chart follows their middle. TradingView's go further (2.6 times in 10 steps for twice the distance), depend on the number of steps, and don't pan.
-- `⌘` with the wheel does what the wheel does.
+- **The zoom around the pointer** is with `⌘` on a Mac, in the desktop app and in the page, as here, and with Ctrl in the desktop app on Linux, where no pinch arrives as a scroll. There is none on Windows, nor in a page on Windows or Linux: a trackpad's pinch arrives there as a wheel event with Ctrl, and the event doesn't say whether the key is down. What TradingView does on Windows and Linux hasn't been measured.
+- **Differs: how far two fingers zoom.** They zoom around the middle they came down with and don't pan, as here, and when one lifts the other goes on dragging. But twice the distance is twice the spacing, in however many steps. TradingView's factor depends on the number of events (2.6 times in 10 steps).
 
 ---
 

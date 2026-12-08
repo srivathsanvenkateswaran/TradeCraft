@@ -30,9 +30,6 @@ const (
 	tapSlop = 29
 )
 
-// inPage is whether the chart is in a browser's page. It is a variable for the tests.
-var inPage = runtime.GOOS == "js"
-
 // axisDrag is a press on an axis and what it has become. The zero value is none.
 type axisDrag struct {
 	axis     event.Tag // &Chart.priceAxis or &Chart.timeAxis
@@ -97,18 +94,20 @@ func (c *Chart) addInput(gtx layout.Context) {
 // handleInput applies this frame's events. Gio reports positions in the chart's local device
 // pixels; the view works in dp.
 //
-// The mapping is the browser's (Lightweight Charts' defaults): dragging the plot pans, and scrolls
+// Dragging is as with Lightweight Charts' defaults: dragging the plot pans, and scrolls
 // the prices when auto scale is off. Dragging an indicator pane pans too. Vertical scroll (a mouse
-// wheel, or two fingers up and down on a trackpad) zooms at the pointer, also with Ctrl, which is how
-// a pinch on a Windows touchpad arrives. Horizontal scroll (two fingers sideways, or Shift with a
-// wheel) pans, and a trackpad pinch zooms the way Chrome's ctrl+wheel pinch events do, in any pane.
+// wheel, or two fingers up and down on a trackpad) zooms around the plot's right edge, also with Ctrl, which
+// is how a pinch arrives in a page and on a Windows touchpad. With ⌘ it zooms at the pointer (see
+// zoomsAtPointer). Horizontal scroll (two fingers sideways, or Shift with a wheel) pans, and a trackpad
+// pinch zooms the way Chrome's ctrl+wheel pinch events do, in any pane. That is tradingview.com's mapping,
+// measured (measurements file, section 27).
 // The crosshair stays on while a pane is dragged. What fingers on a touch screen do is in touch.go.
 // Dragging an axis stretches it and a double click there resets it.
 func (c *Chart) handleInput(gtx layout.Context) {
 	if !gtx.Enabled() {
 		// Under a modal dialog the chart gets no events, so it never hears that a finger was lifted. One that
 		// is down for ever would make two of the next one.
-		c.fingers, c.drag = c.fingers[:0], axisDrag{}
+		c.fingers, c.pair, c.drag = c.fingers[:0], pair{}, axisDrag{}
 	}
 	c.handleKeys(gtx)
 	c.handlePickKeys(gtx)
@@ -163,7 +162,7 @@ func (c *Chart) handleInput(gtx layout.Context) {
 			// Cancel carries no position: the pointer was taken away, which is a leave. Gio also sends
 			// it when the window loses the focus, and then the release of a held key never comes.
 			c.dragging, c.hovering, c.heldKey = false, false, ""
-			c.fingers = c.fingers[:0]
+			c.fingers, c.pair = c.fingers[:0], pair{}
 			c.pick.pressed = false
 		case pointer.Move, pointer.Enter:
 			c.hover, c.hovering = e.Position, true
@@ -240,27 +239,42 @@ func (c *Chart) handlePickKeys(gtx layout.Context) {
 	}
 }
 
-// scroll zooms at the pointer for a vertical scroll and pans for a horizontal one, or for a vertical one
-// with Shift. r is the device pixels per dp.
-//
-// In a page Ctrl is how Chrome and Firefox report a trackpad's pinch, with the distance that a browser
-// would have for a wheel: it zooms as any scroll does, and never pans.
+// scroll zooms for a vertical scroll and pans for a horizontal one, or for a vertical one with Shift. r is
+// the device pixels per dp.
 func (c *Chart) scroll(e pointer.Event, r float64) {
 	if !c.ready() || r <= 0 {
 		return
 	}
 	dx, dy := scrollToCSS(float64(e.Scroll.X), r), scrollToCSS(float64(e.Scroll.Y), r)
-	if inPage && e.Modifiers.Contain(key.ModCtrl) {
-		dx = 0
-	} else if e.Modifiers.Contain(key.ModShift) && dx == 0 {
+	if e.Modifiers.Contain(key.ModShift) && dx == 0 {
 		dx, dy = dy, 0
 	}
+	dx, dy = scale.WheelDirection(dx, dy)
 	if dy != 0 {
-		c.view.Zoom(float64(e.Position.X)/r, scale.WheelScale(dy))
+		if zoomsAtPointer(e.Modifiers) {
+			c.view.Zoom(float64(e.Position.X)/r, scale.WheelScale(dy))
+		} else {
+			c.view.ZoomRight(scale.WheelScale(dy))
+		}
 	}
 	if dx != 0 {
 		c.view.Pan(scale.WheelPan(dx))
 	}
+}
+
+// zoomsAtPointer is whether a scroll with mods zooms around the pointer instead of the right edge.
+func zoomsAtPointer(mods key.Modifiers) bool {
+	return zoomsAtPointerOn(runtime.GOOS, key.ModShortcut, mods)
+}
+
+// zoomsAtPointerOn is zoomsAtPointer on one system, whose shortcuts have the modifier shortcut. On a Mac,
+// in a page too, it is ⌘. Elsewhere it is Ctrl where no trackpad's pinch arrives as a scroll with Ctrl: on
+// Linux, which has none (Gio passes on no gesture there), but not on Windows and not in a page.
+func zoomsAtPointerOn(goos string, shortcut, mods key.Modifiers) bool {
+	if shortcut == key.ModCommand {
+		return mods.Contain(key.ModCommand)
+	}
+	return goos != "windows" && goos != "js" && mods.Contain(key.ModCtrl)
 }
 
 // startsDrag is whether a press is a finger's, or the primary button's with no other one down. Gio sends

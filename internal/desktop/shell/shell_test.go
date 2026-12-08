@@ -562,11 +562,14 @@ func TestPinchOverTheChartZooms(t *testing.T) {
 	default:
 		t.Error("Pinch didn't wake the window")
 	}
-	r := ts.regions.chart
+	r, offset := ts.regions.chart, ts.chart.RightOffset()
 	ts.Pinch(1.25, float32(r.Min.X+r.Max.X)/2, float32(r.Min.Y+r.Max.Y)/2)
 	ts.w.Frame()
 	if ts.chart.Spacing() <= before {
 		t.Fatalf("a pinch over the chart left the spacing at %v (was %v)", ts.chart.Spacing(), before)
+	}
+	if got := ts.chart.RightOffset(); got != offset {
+		t.Errorf("the pinch moved the plot's right edge from %v to %v", offset, got)
 	}
 }
 

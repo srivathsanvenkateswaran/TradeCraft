@@ -127,6 +127,32 @@ func (v *View) Zoom(x, scale float64) {
 	v.correct()
 }
 
+// ZoomRight is Zoom with the plot's right edge staying put instead of the bar at a point: RightOffset is
+// kept, as with Lightweight Charts' rightBarStaysOnScroll, and as tradingview.com's wheel and pinch zoom.
+func (v *View) ZoomRight(scale float64) {
+	if v.N == 0 || scale == 0 || v.Width <= 0 {
+		return
+	}
+	v.Spacing += scale * (v.Spacing / 10)
+	v.correct()
+}
+
+// leastPart is how much of the other direction of a wheel event the smaller one has to be to count. On
+// tradingview.com it is between 0.3 and 0.4.
+const leastPart = 1.0 / 3
+
+// WheelDirection is the distances of a wheel event that count: both, or only the larger one when the other
+// is small beside it, so that a scroll along one axis with a finger that isn't quite straight does one thing.
+func WheelDirection(deltaX, deltaY float64) (dx, dy float64) {
+	switch x, y := math.Abs(deltaX), math.Abs(deltaY); {
+	case x < leastPart*y:
+		return 0, deltaY
+	case y < leastPart*x:
+		return deltaX, 0
+	}
+	return deltaX, deltaY
+}
+
 // WheelScale is the zoom scale of one wheel event, from Lightweight Charts' _onMousewheel:
 // deltaY in CSS pixels (positive scrolls down, zooming out), at most one tenth per event.
 func WheelScale(deltaY float64) float64 {

@@ -144,6 +144,7 @@ type Chart struct {
 	dragPane int  // which one, numbered as frame.hoverPane
 	dragPos  f32.Point
 	fingers  []finger // on a touch screen (touch.go)
+	pair     pair     // what the first two of them do
 
 	priceAxis, timeAxis byte // their addresses are the input tags of the axes; the chart's is its own
 	drag                axisDrag
@@ -645,13 +646,13 @@ func (c *Chart) SetLogicalRange(from, to float64) {
 	}
 }
 
-// Pinch zooms for one step of a trackpad pinch that scales by factor, anchored at x in the
-// chart's local device pixels. It does nothing until the chart has drawn its data.
-func (c *Chart) Pinch(factor float64, x float32) {
-	if !c.ready() || c.ratio == 0 || !(factor > 0) {
+// Pinch zooms for one step of a trackpad pinch that scales by factor, around the plot's right edge as the
+// wheel does. It does nothing until the chart has drawn its data.
+func (c *Chart) Pinch(factor float64) {
+	if !c.ready() || !(factor > 0) {
 		return
 	}
-	c.view.Zoom(float64(x)/c.ratio, scale.WheelScale(scale.PinchDeltaY(factor)))
+	c.view.ZoomRight(scale.WheelScale(scale.PinchDeltaY(factor)))
 }
 
 // VisibleBars is how many bars the last frame showed.

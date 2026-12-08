@@ -150,24 +150,33 @@ func TestTwoFingersInOnePoint(t *testing.T) {
 	}
 }
 
-// Two fingers that move together pan by as much, with no zoom left when both have moved.
-func TestTwoFingersPan(t *testing.T) {
-	s := newTouchScreen()
-	c := s.c
-	c.SetAutoScale(false)
-	spacing, at, prices := c.view.Spacing, s.bar(300), *c.manual
-	s.down(1, 200, 200)
-	s.down(2, 400, 200)
-	s.move(1, 280, 240)
-	s.move(2, 480, 240)
-	if !nearly(c.view.Spacing, spacing) {
-		t.Errorf("the spacing was %v and is %v", spacing, c.view.Spacing)
-	}
-	if got := s.bar(380); !nearly(got, at) {
-		t.Errorf("the bar in the fingers' middle was %v and is %v", at, got)
-	}
-	if *c.manual == prices {
-		t.Error("the prices didn't follow the fingers")
+// Two fingers that move together do nothing, as on tradingview.com: they zoom around the middle they came
+// down with, and don't pan. Gio reports one after the other, so the first one's step changes the distance
+// and the second one's changes it back, also where the spacing is at its end.
+func TestTwoFingersDontPan(t *testing.T) {
+	for _, spacing := range []float64{0, scale.MinSpacing, 1e6} {
+		s := newTouchScreen()
+		c := s.c
+		if spacing != 0 {
+			c.view.Spacing = spacing
+			c.view.SetWidth(c.view.Width) // within its limits
+			s.frame()
+		}
+		c.SetAutoScale(false)
+		view, prices := c.view, *c.manual
+		s.down(1, 200, 200)
+		s.down(2, 400, 200)
+		for i := range 8 {
+			d := float32(i+1) * 10
+			s.move(1, 200+d, 200+d)
+			s.move(2, 400+d, 200+d)
+		}
+		if !nearly(c.view.Spacing, view.Spacing) || !nearly(c.view.RightOffset, view.RightOffset) {
+			t.Errorf("the view was %+v and is %+v", view, c.view)
+		}
+		if *c.manual != prices {
+			t.Error("the prices followed the fingers")
+		}
 	}
 }
 

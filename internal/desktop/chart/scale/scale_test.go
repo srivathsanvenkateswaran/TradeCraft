@@ -41,6 +41,39 @@ func TestZoomKeepsBarUnderCursor(t *testing.T) {
 	}
 }
 
+// The numbers are tradingview.com's (measurements file, section 27).
+func TestZoomRightAsMeasured(t *testing.T) {
+	start := View{Width: 794, Spacing: 10, RightOffset: -100, N: 2000}
+	for _, tc := range []struct{ dx, dy, spacing, offset float64 }{
+		{0, -50, 10.5, -100},
+		{0, 50, 9.5, -100},
+		{0, -200, 11, -100},
+		{30, 0, 10, -97.6},
+		{30, -50, 10.5, -97.714286},
+		{15, -50, 10.5, -100},
+		{20, -50, 10.5, -98.47619},
+		{50, 10, 10, -96},
+		{50, 20, 9.8, -95.918367},
+	} {
+		v := start
+		dx, dy := WheelDirection(tc.dx, tc.dy)
+		v.ZoomRight(WheelScale(dy))
+		v.Pan(WheelPan(dx))
+		if math.Abs(v.Spacing-tc.spacing) > 1e-6 || math.Abs(v.RightOffset-tc.offset) > 1e-6 {
+			t.Errorf("a wheel event of (%v, %v): spacing %v and right offset %v, want %v and %v", tc.dx, tc.dy, v.Spacing, v.RightOffset, tc.spacing, tc.offset)
+		}
+	}
+	v := start
+	v.RightOffset = 10 // with the last bar in view
+	if v.ZoomRight(0.5); !near(v.Spacing, 10.5) || v.RightOffset != 10 {
+		t.Errorf("with the last bar in view: %+v", v)
+	}
+	var empty View
+	if empty.ZoomRight(1); empty != (View{}) {
+		t.Errorf("without bars: %+v", empty)
+	}
+}
+
 func TestWheelScaleMatchesLightweightCharts(t *testing.T) {
 	cases := map[float64]float64{-100: 1, -250: 1, -30: 0.3, 4: -0.04, 100: -1, 0: 0}
 	for dy, want := range cases {

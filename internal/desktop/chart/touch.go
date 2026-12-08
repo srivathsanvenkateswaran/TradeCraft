@@ -19,11 +19,18 @@ type finger struct {
 	pane int       // numbered as frame.paneAt
 }
 
+// pair is what the first two fingers started from. The zero value is before their first move.
+type pair struct {
+	x       float64 // their middle, in dp
+	spread  float64 // how far apart they were, in dp
+	spacing float64 // the bar spacing
+}
+
 // touch applies an event of a finger on a touch screen, which Gio reports one by one, each with its id.
-// One finger drags as the mouse does. Two zoom and pan, so that what is under them stays there: each move
-// zooms by how much further apart they are than before it, around their middle, and pans by how far the
-// middle went. Further fingers wait until one of the two lifts. A finger has no crosshair. r is the device
-// pixels per dp.
+// One finger drags as the mouse does. Two zoom by how much further apart they are than at the start, around
+// the middle they started with, and don't pan, as on tradingview.com. When one lifts, the other goes on
+// dragging from where it is. Further fingers wait until one of the two lifts. A finger has no crosshair. r
+// is the device pixels per dp.
 func (c *Chart) touch(e pointer.Event, r float64) {
 	i := slices.IndexFunc(c.fingers, func(f finger) bool { return f.id == e.PointerID })
 	ready := c.ready() && r > 0
@@ -40,32 +47,41 @@ func (c *Chart) touch(e pointer.Event, r float64) {
 		if i < 0 {
 			return
 		}
-		from, spread := c.grip(r)
-		c.fingers[i].pos = e.Position
-		to, now := c.grip(r)
-		if !ready {
-			return
+		f := &c.fingers[i]
+		from := f.pos
+		if ready && len(c.fingers) > 1 && c.pair == (pair{}) {
+			x, spread := c.grip(r)
+			c.pair = pair{x, spread, c.view.Spacing}
 		}
-		c.dragPlot(c.fingers[0].pane, from, to, r)
-		if now != spread {
-			c.view.Zoom(float64(to.X)/r, 10*(now/spread-1)) // Zoom counts in tenths
+		f.pos = e.Position
+		switch {
+		case !ready:
+			c.pair = pair{} // other bars are coming, with a view of their own
+		case len(c.fingers) == 1:
+			c.dragPlot(f.pane, from, f.pos, r)
+		case i < 2:
+			// From the start and not from the last move: Gio reports two fingers that move together as
+			// one move after the other, and the second has to undo the first, also when that was cut
+			// off at the largest or smallest spacing.
+			_, spread := c.grip(r)
+			spacing := c.pair.spacing * spread / c.pair.spread
+			c.view.Zoom(c.pair.x, 10*(spacing/c.view.Spacing-1)) // Zoom counts in tenths
 		}
 	case pointer.Release:
 		if i < 0 {
 			return
 		}
 		c.fingers = slices.Delete(c.fingers, i, i+1)
+		if i < 2 {
+			c.pair = pair{}
+		}
 		c.releasePick(e.Position, r)
 	}
 }
 
-// grip is what the fingers hold the chart by: the point that moves it, and how far apart they are in dp.
-// For one finger that is where it is, and a distance that never changes.
-func (c *Chart) grip(r float64) (at f32.Point, spread float64) {
-	if len(c.fingers) == 1 {
-		return c.fingers[0].pos, leastSpread
-	}
+// grip is the middle of the first two fingers and how far apart they are, in dp.
+func (c *Chart) grip(r float64) (x, spread float64) {
 	a, b := c.fingers[0].pos, c.fingers[1].pos
 	d := b.Sub(a)
-	return a.Add(b).Mul(0.5), max(leastSpread, math.Hypot(float64(d.X), float64(d.Y))/r)
+	return float64(a.X+b.X) / 2 / r, max(leastSpread, math.Hypot(float64(d.X), float64(d.Y))/r)
 }
