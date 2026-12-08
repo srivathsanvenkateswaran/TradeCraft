@@ -540,13 +540,19 @@ func TestChangingTheSymbolStopsTheFeed(t *testing.T) {
 		t.Fatal("the feed wasn't stopped")
 	}
 	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	// The load that ended asked the data sources how they are, and that answer wakes the window on its
+	// own goroutine. It is in flight until waitForSources has seen it, and its wake is not the feed's.
+	waitForSources(t, ts)
 	// What the old feed sends now goes nowhere.
 	was := lastBar(ts)
 	drainWakes(ts)
 	f.tick(moved(was, 300))
+	if n := wakes(ts); n != 0 {
+		t.Errorf("the stopped feed's tick woke the window %d times", n)
+	}
 	ts.w.Frame()
-	if lastBar(ts) != was || wakes(ts) != 0 {
-		t.Error("the stopped feed's tick reached the chart")
+	if got := lastBar(ts); got != was {
+		t.Errorf("the stopped feed's tick reached the chart: %+v, was %+v", got, was)
 	}
 	feeds := ts.data.liveFeeds()
 	if g := feeds[len(feeds)-1]; g == f || g.symbol != "BINANCE:ETHUSDT" {
