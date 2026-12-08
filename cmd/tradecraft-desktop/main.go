@@ -6,6 +6,7 @@
 //	go run ./cmd/tradecraft-desktop -bench 10s           # scripted pan/zoom, prints frame stats
 //	go run ./cmd/tradecraft-desktop -type renko -theme light -scale log \
 //	    -fixture internal/desktop/chart/fixture/btcusdt-1h-50k.csv.gz  # from a file, without the network
+//	go run ./cmd/tradecraft-desktop -gallery -theme light  # the widget kit's gallery and no chart
 //
 // Until the app has menus, T shows the next chart type, Shift+T the previous one, and K switches between
 // the themes.
@@ -45,6 +46,7 @@ import (
 	"tradecraft/internal/desktop/chart/fixture"
 	"tradecraft/internal/desktop/chart/scale"
 	"tradecraft/internal/desktop/fonts"
+	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/desktop/pinch"
 	"tradecraft/internal/desktop/theme"
 	"tradecraft/internal/providers"
@@ -63,6 +65,18 @@ func main() {
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%v\nRun it with -h for the flags.\n", err)
 		os.Exit(2)
+	}
+	if o.gallery {
+		go func() {
+			w := new(app.Window)
+			w.Option(app.Title("TradeCraft widgets"), app.Size(unit.Dp(900), unit.Dp(700)), app.MinSize(unit.Dp(480), unit.Dp(320)))
+			if err := runGallery(w, o.theme); err != nil {
+				log.Fatal(err)
+			}
+			os.Exit(0)
+		}()
+		app.Main()
+		return
 	}
 	u := o.newUI()
 	// By default Go lets the garbage grow to the size of what is in use, which is 20 to 30 MB with 50,000
@@ -95,6 +109,7 @@ type options struct {
 	inverted, volume bool
 	paths            bool
 	specimen         bool
+	gallery          bool // the widget kit's gallery instead of the chart
 
 	diag diag
 }
@@ -134,6 +149,7 @@ func parseFlags(args []string, help io.Writer) (*options, error) {
 		return err
 	})
 	fs.BoolVar(&o.specimen, "specimen", false, "draw a card over the chart with text in the sizes and weights that dialogs will use")
+	fs.BoolVar(&o.gallery, "gallery", false, "show the widget kit's gallery and no chart; goes with -theme only")
 	o.diag.addFlags(fs)
 
 	err := fs.Parse(args)
@@ -150,6 +166,19 @@ func parseFlags(args []string, help io.Writer) (*options, error) {
 	}
 	set := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	// -gallery is checked first, so that what is said about another flag beside it names -gallery. The
+	// flags are looked at in the order of their names, so the same line names the same flag every time.
+	if o.gallery {
+		var others []string
+		for name := range set {
+			if name != "gallery" && name != "theme" {
+				others = append(others, name)
+			}
+		}
+		if slices.Sort(others); len(others) > 0 {
+			return nil, fmt.Errorf("-%s doesn't go with -gallery, which shows the widgets and no chart", others[0])
+		}
+	}
 	if set["fixture"] && o.fixture == "" {
 		return nil, errors.New("-fixture needs the path of a file")
 	}
@@ -162,6 +191,25 @@ func parseFlags(args []string, help io.Writer) (*options, error) {
 		return nil, err
 	}
 	return o, nil
+}
+
+// runGallery shows the widget kit's gallery in w until the window is closed.
+func runGallery(w *app.Window, tokens theme.Tokens) error {
+	th := kit.NewTheme(tokens, text.NewShaper(text.NoSystemFonts(), text.WithCollection(fonts.Collection())))
+	th.Host = new(kit.Host)
+	page := kit.Gallery(th)
+	var ops op.Ops
+	for {
+		switch e := w.Event().(type) {
+		case app.DestroyEvent:
+			return e.Err
+		case app.FrameEvent:
+			gtx := app.NewContext(&ops, e)
+			page.Layout(gtx)
+			th.Host.Layout(gtx, th)
+			e.Frame(gtx.Ops)
+		}
+	}
 }
 
 // oneOf is the value whose name is s.
@@ -473,7 +521,7 @@ func (u *ui) toolbar(gtx layout.Context) layout.Dimensions {
 	h := gtx.Dp(44)
 	size := image.Pt(gtx.Constraints.Max.X, h)
 	paint.FillShape(gtx.Ops, u.theme.Bg, clip.Rect{Max: size}.Op())
-	paint.FillShape(gtx.Ops, u.theme.Border, clip.Rect{Min: image.Pt(0, h-max(1, gtx.Dp(1))), Max: size}.Op())
+	paint.FillShape(gtx.Ops, u.theme.Tokens.Border, clip.Rect{Min: image.Pt(0, h-max(1, gtx.Dp(1))), Max: size}.Op())
 	x := gtx.Dp(10)
 	logo(gtx, image.Pt(x, (h-gtx.Dp(22))/2), gtx.Dp(22))
 	x += gtx.Dp(22) + gtx.Dp(10)
@@ -483,7 +531,7 @@ func (u *ui) toolbar(gtx layout.Context) layout.Dimensions {
 	}
 	x += u.label(gtx, tick, 13, u.theme.Text, font.SemiBold, image.Pt(x, (h-gtx.Dp(18))/2)).X + gtx.Dp(12)
 	if len(u.tfButtons) > 0 {
-		paint.FillShape(gtx.Ops, u.theme.Border, clip.Rect{Min: image.Pt(x, gtx.Dp(10)), Max: image.Pt(x+max(1, gtx.Dp(1)), h-gtx.Dp(10))}.Op())
+		paint.FillShape(gtx.Ops, u.theme.Tokens.Border, clip.Rect{Min: image.Pt(x, gtx.Dp(10)), Max: image.Pt(x+max(1, gtx.Dp(1)), h-gtx.Dp(10))}.Op())
 	}
 	x += gtx.Dp(6)
 	for i := range u.tfButtons {

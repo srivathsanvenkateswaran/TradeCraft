@@ -83,14 +83,14 @@ func (c *Chart) legendRows(f *frame, i int) []legendRow {
 	}
 	value := func(v float64, format func(float64) string, col color.NRGBA, gap unit.Dp) legendPart {
 		if !finite(v) {
-			col = th.Text
+			col = th.Legend
 		}
 		return small(format(v), col, gap)
 	}
 
-	add(legendPart{legendTitle(d), th.Text, 13, font.SemiBold, 0})
+	add(legendPart{legendTitle(d), th.Legend, 13, font.SemiBold, 0})
 
-	col := th.Text
+	col := th.Legend
 	if finite(bar.Close) {
 		col = c.barColor(f, i)
 	}
@@ -100,10 +100,10 @@ func (c *Chart) legendRows(f *frame, i int) []legendRow {
 	case Line, LineMarkers, StepLine, Area, Baseline, Columns:
 	default:
 		prices = append(prices,
-			small("O", th.Text, 2), value(bar.Open, scale.FormatPrice, col, 6),
-			small("H", th.Text, 2), value(bar.High, scale.FormatPrice, col, 6),
-			small("L", th.Text, 2), value(bar.Low, scale.FormatPrice, col, 6),
-			small("C", th.Text, 2))
+			small("O", th.Legend, 2), value(bar.Open, scale.FormatPrice, col, 6),
+			small("H", th.Legend, 2), value(bar.High, scale.FormatPrice, col, 6),
+			small("L", th.Legend, 2), value(bar.Low, scale.FormatPrice, col, 6),
+			small("C", th.Legend, 2))
 	}
 	prices = append(prices, value(bar.Close, scale.FormatPrice, col, 6))
 	if p := c.disp.lastPriced(i - 1); p >= 0 && finite(bar.Close) {
@@ -118,7 +118,12 @@ func (c *Chart) legendRows(f *frame, i int) []legendRow {
 		if u := scale.VolumeUnit(d.Symbol); u != "" && !strings.HasPrefix(d.Symbol, spreadPrefix) {
 			name += " · " + u
 		}
-		add(small(name, th.Text, 8), value(bar.Volume, scale.FormatVolume, c.volumeColor(i), 0))
+		// The value has the volume bar's colour without its alpha.
+		vol := withAlpha(th.VolumeDown, 255)
+		if volumeUp(&c.disp, i) {
+			vol = withAlpha(th.VolumeUp, 255)
+		}
+		add(small(name, th.Legend, 8), value(bar.Volume, scale.FormatVolume, vol, 0))
 	}
 	for _, l := range d.Lines {
 		if c.shows(l) {

@@ -237,3 +237,24 @@ func TestLeavesGarbage(t *testing.T) {
 		t.Errorf("after the frames with %v bars, want %v", got, want)
 	}
 }
+
+// -gallery shows the widgets and no chart, so it goes with -theme and with nothing else.
+func TestGalleryFlag(t *testing.T) {
+	if mustParse(t).gallery {
+		t.Error("the gallery is on without -gallery")
+	}
+	for args, name := range map[string]string{"-gallery": "dark", "-gallery -theme light": "light", "-theme dark -gallery": "dark"} {
+		if o := mustParse(t, strings.Fields(args)...); !o.gallery || o.theme.Name != name {
+			t.Errorf("%q: gallery %v in the %s theme", args, o.gallery, o.theme.Name)
+		}
+	}
+	// Also with flags that are wrong among themselves: what is said names -gallery.
+	for _, args := range []string{
+		"-gallery -type renko", "-gallery -tf 1h", "-gallery -bench 5s", "-specimen -gallery", "-gallery -fixture " + fixtureFile,
+		"-gallery -bench-bars 100", "-gallery -tf 1h -fixture " + fixtureFile, "-bench-zoomed-out -gallery -bench-bars 5",
+	} {
+		if _, err := parseFlags(strings.Fields(args), io.Discard); err == nil || !strings.Contains(err.Error(), "-gallery") {
+			t.Errorf("%q: %v", args, err)
+		}
+	}
+}

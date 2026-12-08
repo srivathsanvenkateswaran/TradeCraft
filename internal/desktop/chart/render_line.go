@@ -117,13 +117,12 @@ func (c *Chart) drawLine(ops *op.Ops, f *frame) {
 		fillToLevel(ops, f, b.above, float32(h), b.bands)
 		fill(b.pieces, solid(h, th.Accent))
 	case Baseline:
-		b.bands = theme.GradientBands(b.bands, 0, base, th.BaseTopFill1, th.BaseTopFill2, th.Bg, 0, baseRow)
-		b.bands = theme.GradientBands(b.bands, base, float64(h), th.BaseBotFill1, th.BaseBotFill2, th.Bg, baseRow, h)
+		// TradingView's gradients are a plot's height long each way from the base, wherever the base is.
+		b.bands = theme.GradientBands(b.bands, base-float64(h), base, th.BaseTopFill1, th.BaseTopFill2, th.Bg, 0, baseRow)
+		b.bands = theme.GradientBands(b.bands, base, base+float64(h), th.BaseBotFill1, th.BaseBotFill2, th.Bg, baseRow, h)
 		fillToLevel(ops, f, b.above, float32(base), b.bands)
 		fillToLevel(ops, f, b.below, float32(base), b.bands)
-		lw := f.lineWidth()
-		b.middle = c.dashedH(b.middle[:0], 0, f.plot.Dx(), f.px(f.plotH/2)-lw/2, lw, dash.Dotted(float64(lw)))
-		c.fillRects(ops, b.middle, th.BaselineMiddle)
+		c.baselineMiddle(ops, f)
 		fill(b.pieces, []theme.Band{{To: baseRow, First: th.Up, Last: th.Up}, {From: baseRow, To: h, First: th.Down, Last: th.Down}})
 	default:
 		fill(b.pieces, solid(h, th.Accent))
@@ -131,6 +130,29 @@ func (c *Chart) drawLine(ops *op.Ops, f *frame) {
 	if d.typ == LineMarkers {
 		c.drawMarkers(ops, f)
 	}
+}
+
+// baselineMiddle draws the dotted line in the middle of a Baseline chart, as measured on tradingview.com:
+// a lineWidth wide, dotted one pixel in five from the plot's left edge. As a grid line is, it is centred on
+// the pixel edge in the middle, so with an odd width its outer rows have half its colour: at 1× it is two
+// rows at half.
+func (c *Chart) baselineMiddle(ops *op.Ops, f *frame) {
+	b, lw, w := &c.batch, f.lineWidth(), f.plot.Dx()
+	p := dash.BaselineMiddle(float64(lw))
+	from, to := gridSpan(f.px(f.plotH/2), lw)
+	b.middle, b.middleHalf = b.middle[:0], b.middleHalf[:0]
+	if lw%2 == 1 {
+		b.middleHalf = c.dashedH(b.middleHalf, 0, w, from, 1, p)
+		b.middleHalf = c.dashedH(b.middleHalf, 0, w, to-1, 1, p)
+		from, to = from+1, to-1
+	}
+	if to > from {
+		b.middle = c.dashedH(b.middle, 0, w, from, to-from, p)
+	}
+	th := &c.Theme
+	m := th.BaselineMiddle
+	c.fillRects(ops, b.middle, m)
+	c.fillRects(ops, b.middleHalf, th.onBg(theme.RGBA(m.R, m.G, m.B, float64(m.A)/255/2)))
 }
 
 // middle is where Baseline's base is in device pixels, and the first pixel row that has the colours

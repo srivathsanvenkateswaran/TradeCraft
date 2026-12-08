@@ -1,0 +1,712 @@
+package kit
+
+import (
+	"image"
+	"io"
+	"math"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"gioui.org/io/event"
+	"gioui.org/io/key"
+	"gioui.org/io/pointer"
+	"gioui.org/io/transfer"
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/op/clip"
+	"gioui.org/op/paint"
+	"gioui.org/text"
+	"gioui.org/unit"
+	"gioui.org/widget"
+)
+
+// TextField is a line of text to type in. The caller keeps it between frames and sets the exported fields
+// before Layout.
+//
+// While it has the focus it takes the keys that edit text, the arrows up and down too. A list that moves
+// with those reads them in the frame before it calls any method of the field that has a context.
+type TextField struct {
+	Placeholder string // shown while there is no text
+	// Size is Regular, TradingView's field in dialogs, 34 dp high with 14 sp text; Search, its search
+	// field; Tall, the field of its change-interval box; or Compact, the browser UI's of 28 dp.
+	Size     Size
+	Centered bool    // the text is in the middle
+	Numeric  bool    // takes digits, one sign before them and one decimal point
+	Caps     bool    // letters are typed as capitals, as in tradingview.com's change-interval box
+	Width    unit.Dp // 0: as wide as the constraints
+	// Invalid draws the ring in the Down colour, with or without the focus, for a text that is no good.
+	Invalid bool
+
+	editor widget.Editor
+	host   *Host  // the window's, as of the last Layout: it says which system's keys the field has
+	text   string // the editor's, as of the last change
+
+	changed, escaped, submitted bool
+	submittedText               string
+	keyed                       bool // a key reached the field since Layout last looked: it hides the tooltip
+
+	past          []version // the texts since the last SetText, for undo and redo
+	at            int       // the one in past that the field has
+	selectedStart int       // the editor's selection at the end of the last update
+	selectedEnd   int
+
+	focused   bool      // when the field last looked
+	wanted    bool      // Focus was called and the field not laid out since
+	selectAll bool      // when it gets the focus it wants
+	asked     uint64    // the number of the last request for the focus
+	askedAt   time.Time // the frame of that call to Focus
+	coming    bool      // the command for the focus was sent in the frame comingAt: Tab's focus comes without
+	comingAt  time.Time
+
+	inner     image.Rectangle // where the editor is in the field
+	pressedAt time.Duration
+	clicks    int  // 2 for a double click
+	dragging  bool // from the press until its release
+	dragFrom  int  // the end of the selection that stays
+}
+
+// fieldLook is a size of field, in dp. pad is from the field's edge to its text, with the line of 1 dp.
+type fieldLook struct {
+	height, pad, radius unit.Dp
+	text                TextStyle
+}
+
+// The sizes of a field. The heights, the corners and the text are TradingView's
+// (tradingview-ui-measurements.md, 1.5) except Compact's, which is app.css's. Of the paddings only Tall's
+// was measured: a line of 1, a margin of 2 and a padding of 5. The others are proposed (P).
+var fieldLooks = [...]fieldLook{
+	Regular: {height: 34, pad: 10, radius: 8, text: Roomy},
+	Compact: {height: 28, pad: 8, radius: 4, text: Body},
+	Search:  {height: 40, pad: 13, radius: 8, text: wide},
+	Tall:    {height: 48, pad: 8, radius: 8, text: wide},
+}
+
+// look is the field's lengths.
+func (f *TextField) look() fieldLook {
+	if f.Size == Mini || int(f.Size) >= len(fieldLooks) {
+		return fieldLooks[Compact]
+	}
+	return fieldLooks[f.Size]
+}
+
+const focusRing = 2 // dp: TradingView's, measured on the change-interval box
+
+const (
+	maxRunes  = 4000        // that can be typed or pasted
+	maxUndo   = 100         // texts
+	focusWait = time.Second // how long Focus waits for the field to be laid out
+)
+
+// requests counts the requests for the focus in all windows, to know which came last.
+var requests atomic.Uint64
+
+// version is a text that the field had, with what was selected in it.
+type version struct {
+	text       string
+	start, end int
+}
+
+// oneLine takes the line breaks out, as a browser does.
+var oneLine = strings.NewReplacer("\r", "", "\n", "")
+
+// doubleClick is how soon a second press counts as a double click, as in Gio's editor.
+const doubleClick = 200 * time.Millisecond
+
+// Text is what the field has.
+func (f *TextField) Text() string { return f.text }
+
+// SetText puts s in the place of the text, with the caret at its end. It isn't a change that Changed
+// reports, undo doesn't go back to before it, and a Numeric or Caps field takes it as it is. With the
+// text that the field has it only moves the caret.
+func (f *TextField) SetText(s string) {
+	if s = oneLine.Replace(s); s != f.text {
+		f.put(s)
+		f.text, f.changed = s, false
+		f.past, f.at = nil, 0
+	}
+	f.selectAll = false
+	f.caretToEnd()
+	f.selectedStart, f.selectedEnd = f.editor.Selection()
+}
+
+// put gives the editor a text that isn't typed.
+func (f *TextField) put(s string) {
+	f.configure()
+	f.editor.Filter, f.editor.MaxLen = "", 0
+	f.editor.SetText(s)
+	f.configure()
+}
+
+// Insert types s at the caret, which is at the text's end while the field is laid out without the focus. It is
+// for the keys that came before the focus, and Changed reports it like any typing. What opens a field again
+// that was closed with the focus calls SetText first.
+func (f *TextField) Insert(s string) {
+	f.configure()
+	f.selectAll = false
+	if !f.focused {
+		f.caretToEnd()
+	}
+	f.insert(s)
+	f.selectedStart, f.selectedEnd = f.editor.Selection()
+}
+
+func (f *TextField) insert(s string) {
+	f.editor.Insert(oneLine.Replace(s))
+	f.edited()
+}
+
+// Focus gives the field the keyboard when it is laid out next, which has to be soon. Its text is selected then, so
+// that typing replaces it, unless SetText or Insert is called after Focus. If several fields are asked to take
+// the focus, the last one does. One that has it already keeps its selection.
+//
+// So a field that opens with a letter in it, for more to come, gets Focus first and SetText after it.
+//
+// Focused is false until the field is laid out. Gio replays the events that a frame hasn't read when the
+// focus changes, and the window's own keys would be lost if it did before the window has read them all.
+func (f *TextField) Focus(gtx layout.Context) {
+	f.wanted, f.asked, f.askedAt = true, requests.Add(1), gtx.Now
+	if f.Focused(gtx) {
+		return
+	}
+	f.focused, f.escaped, f.submitted = false, false, false
+	f.selectAll = true
+	gtx.Execute(op.InvalidateCmd{}) // the field may have been laid out already
+}
+
+// takeFocus is what Layout does for Focus.
+func (f *TextField) takeFocus(gtx layout.Context, fs *FocusSet) {
+	if !f.wanted || !gtx.Enabled() {
+		return
+	}
+	selectAll := f.selectAll
+	f.wanted, f.selectAll = false, false
+	if f.asked < fs.granted || gtx.Now.Sub(f.askedAt) > focusWait {
+		return
+	}
+	fs.granted = f.asked
+	if f.Focused(gtx) {
+		return
+	}
+	if selectAll {
+		f.editor.SetCaret(f.editor.Len(), 0)
+	}
+	f.comes(gtx)
+	gtx.Execute(key.FocusCmd{Tag: &f.editor})
+}
+
+// comes remembers that the field asks for the focus in this frame, and gets it with the next one at the latest.
+func (f *TextField) comes(gtx layout.Context) { f.coming, f.comingAt = true, gtx.Now }
+
+// Focused is whether the field has the keyboard.
+func (f *TextField) Focused(gtx layout.Context) bool { return gtx.Focused(&f.editor) }
+
+// Submitted is the text at the last Enter, once. The field keeps its text and the focus.
+func (f *TextField) Submitted(gtx layout.Context) (string, bool) {
+	f.update(gtx)
+	if !f.submitted {
+		return "", false
+	}
+	f.submitted = false
+	return f.submittedText, true
+}
+
+// Changed is whether the text was edited since the last call.
+func (f *TextField) Changed(gtx layout.Context) bool {
+	f.update(gtx)
+	changed := f.changed
+	f.changed = false
+	return changed
+}
+
+// Escaped is whether Esc was pressed in the field, once. It has given up the focus then, and nothing else
+// gets that Esc. The text stays.
+func (f *TextField) Escaped(gtx layout.Context) bool {
+	f.update(gtx)
+	escaped := f.escaped
+	f.escaped = false
+	return escaped
+}
+
+// configure gives the editor what the exported fields say.
+func (f *TextField) configure() {
+	e := &f.editor
+	e.SingleLine, e.Submit, e.MaxLen = true, true, maxRunes
+	e.Alignment = text.Start
+	if f.Centered {
+		e.Alignment = text.Middle
+	}
+	e.Filter, e.InputHint = "", key.HintAny
+	if f.Numeric {
+		e.Filter, e.InputHint = "0123456789+-.", key.HintNumeric
+	}
+}
+
+func (f *TextField) caretToEnd() {
+	n := f.editor.Len()
+	f.editor.SetCaret(n, n)
+}
+
+// track notices that the focus has come or gone.
+func (f *TextField) track(gtx layout.Context) {
+	focused := f.Focused(gtx)
+	if focused == f.focused {
+		if !focused && f.coming && !gtx.Now.Equal(f.comingAt) {
+			f.coming = false // something else got it
+		}
+		return
+	}
+	f.focused = focused
+	switch {
+	case !focused:
+		gtx.Execute(op.InvalidateCmd{}) // see FocusSet.Typing
+	case !f.coming: // with Tab: as in a browser
+		f.keyed = true // the field saw no key, and the tooltip goes as for one
+		f.asked = requests.Add(1)
+		f.escaped, f.submitted = false, false
+		f.editor.SetCaret(f.editor.Len(), 0)
+	}
+	f.coming = false
+}
+
+// update reads the field's events.
+func (f *TextField) update(gtx layout.Context) {
+	f.configure()
+	if !gtx.Enabled() {
+		f.dragging = false
+		return
+	}
+	f.track(gtx)
+	mouse := f.readPointer(gtx)
+	actions := f.readKeys(gtx)
+	f.keyed = f.keyed || len(actions) > 0
+	for {
+		ev, ok := f.editor.Update(gtx)
+		if !ok {
+			break
+		}
+		switch ev.(type) {
+		case widget.ChangeEvent:
+			f.edited()
+		case widget.SubmitEvent:
+			f.edited()
+			f.submit()
+		}
+		f.keyed = true // a change, Enter, or the caret or the selection moved
+	}
+	for _, do := range actions {
+		do()
+	}
+	f.point(mouse)
+	f.track(gtx)
+	f.selectedStart, f.selectedEnd = f.editor.Selection()
+}
+
+// readKeys reads the keys that the editor doesn't know or does something else with, and what is pasted. It
+// returns what they do, for after the editor has read the letters, which may have come before them.
+func (f *TextField) readKeys(gtx layout.Context) (actions []func()) {
+	// The window's system, not the program's: in a browser on a Mac the program runs on "js".
+	mac, mod := f.host.goos() == "darwin", key.ModCtrl
+	if mac {
+		mod = key.ModCommand
+	}
+	e := &f.editor
+	filters := [...]event.Filter{
+		key.Filter{Focus: e, Name: key.NameEscape},
+		key.Filter{Focus: e, Name: key.NameReturn, Required: key.ModShift}, // the editor types a space
+		key.Filter{Focus: e, Name: key.NameEnter, Required: key.ModShift},
+		key.Filter{Focus: e, Name: "Z", Required: mod, Optional: key.ModShift}, // it knows of no SetText
+		transfer.TargetFilter{Target: e, Type: "application/text"},             // it makes line breaks spaces
+		key.Filter{Focus: e, Name: key.NameDeleteBackward, Required: mod},
+		key.Filter{Focus: e, Name: key.NameDeleteForward, Required: key.ModCtrl},
+		nil,
+	}
+	if mac {
+		filters[6] = key.Filter{Focus: e, Name: key.NameLeftArrow, Required: mod, Optional: key.ModShift}
+		filters[7] = key.Filter{Focus: e, Name: key.NameRightArrow, Required: mod, Optional: key.ModShift}
+	}
+	for {
+		ev, ok := gtx.Event(filters[:]...)
+		if !ok {
+			return actions
+		}
+		switch ev := ev.(type) {
+		case transfer.DataEvent:
+			data := ev.Open()
+			pasted, err := io.ReadAll(io.LimitReader(data, maxRunes*utf8.UTFMax)) // the editor is slow with more
+			data.Close()
+			if err == nil {
+				actions = append(actions, func() { f.insert(strings.ToValidUTF8(string(pasted), "")) })
+			}
+		case key.Event:
+			if ev.State != key.Press {
+				break
+			}
+			shift := ev.Modifiers.Contain(key.ModShift)
+			var do func()
+			switch ev.Name {
+			case key.NameEscape:
+				f.escaped, f.keyed = true, true
+				gtx.Execute(key.FocusCmd{})
+				continue
+			case key.NameReturn, key.NameEnter:
+				do = f.submit
+			case "Z":
+				do = func() { f.undo(shift) }
+			case key.NameLeftArrow:
+				do = func() { f.moveTo(0, shift) }
+			case key.NameRightArrow:
+				do = func() { f.moveTo(f.editor.Len(), shift) }
+			case key.NameDeleteBackward:
+				do = func() { f.remove(wordStart) }
+				if mac {
+					do = func() { f.remove(func([]rune, int) int { return 0 }) }
+				}
+			case key.NameDeleteForward:
+				do = func() { f.remove(wordEnd) }
+			}
+			actions = append(actions, do)
+		}
+	}
+}
+
+func (f *TextField) submit() { f.submitted, f.submittedText = true, f.text }
+
+// moveTo moves the caret to a place in the text. With extend the other end of the selection stays.
+func (f *TextField) moveTo(to int, extend bool) {
+	_, end := f.editor.Selection()
+	if !extend {
+		end = to
+	}
+	f.editor.SetCaret(to, end)
+}
+
+// remove deletes what is selected, or what is between the caret and the place that to says.
+func (f *TextField) remove(to func(text []rune, caret int) int) {
+	start, end := f.editor.Selection()
+	if start == end {
+		if end = to([]rune(f.text), start); start == end {
+			return
+		}
+		f.editor.SetCaret(start, end)
+	}
+	f.editor.Delete(1)
+	f.edited()
+}
+
+// wordStart is where the word before i starts, and wordEnd where the one after it ends. A word is what has
+// no spaces, as in Gio's editor.
+func wordStart(text []rune, i int) int {
+	for i > 0 && unicode.IsSpace(text[i-1]) {
+		i--
+	}
+	for i > 0 && !unicode.IsSpace(text[i-1]) {
+		i--
+	}
+	return i
+}
+
+func wordEnd(text []rune, i int) int {
+	for i < len(text) && unicode.IsSpace(text[i]) {
+		i++
+	}
+	for i < len(text) && !unicode.IsSpace(text[i]) {
+		i++
+	}
+	return i
+}
+
+// edited takes the editor's text over after an edit.
+func (f *TextField) edited() {
+	s := f.editor.Text()
+	if s == f.text {
+		return
+	}
+	start, end := f.editor.Selection()
+	if f.Caps {
+		if c := strings.Map(unicode.ToUpper, s); c != s && utf8.RuneCountInString(c) == utf8.RuneCountInString(s) {
+			s = c
+			f.put(s)
+			f.editor.SetCaret(start, end)
+			if s == f.text {
+				return
+			}
+		}
+	}
+	if f.Numeric {
+		if n, at := number(s, f.text, start); n != s {
+			s, start, end = n, at, at
+			f.put(s)
+			f.editor.SetCaret(at, at)
+			if s == f.text {
+				return
+			}
+		}
+	}
+	f.past = append(f.past[:min(f.at, len(f.past))], version{f.text, f.selectedStart, f.selectedEnd}, version{s, start, end})
+	if len(f.past) > maxUndo {
+		f.past = slices.Delete(f.past, 0, 1)
+	}
+	f.at = len(f.past) - 1
+	f.text, f.changed = s, true
+}
+
+// undo goes back to the text before the last edit, or with redo forward again.
+func (f *TextField) undo(redo bool) {
+	to := f.at - 1
+	if redo {
+		to = f.at + 1
+	}
+	if to < 0 || to >= len(f.past) {
+		return
+	}
+	v := f.past[to]
+	f.put(v.text)
+	f.editor.SetCaret(v.start, v.end)
+	f.at, f.text, f.changed = to, v.text, true
+}
+
+// number is what of s can be a number while it is typed, and where the caret is in it: digits, a sign before
+// them and one decimal point. What was typed before the sign that the text had is left out.
+func number(s, was string, caret int) (string, int) {
+	const signs = "+-"
+	runes := []rune(s)
+	from := 0
+	if was != "" && strings.ContainsRune(signs, rune(was[0])) {
+		for i, r := range runes {
+			if strings.ContainsRune(signs, r) {
+				from = i
+				break
+			}
+		}
+	}
+	var n []byte
+	at, point := 0, false
+	for i, r := range runes {
+		switch {
+		case i < from:
+			continue
+		case r >= '0' && r <= '9':
+		case r == '.' && !point:
+			point = true
+		case strings.ContainsRune(signs, r) && len(n) == 0:
+		default:
+			continue
+		}
+		n = append(n, byte(r))
+		if i < caret {
+			at++
+		}
+	}
+	return string(n), at
+}
+
+// fieldMouse is what the mouse did in the field since the last frame.
+type fieldMouse struct {
+	pressed, onText, shift bool
+	pressX                 int
+	dragged                bool
+	dragX                  int
+}
+
+// readPointer reads the mouse. Gio's editor covers only the text, which is a good half of the field's height,
+// and its selection jumps to the text's end when a drag goes below that. So the editor gets the single presses
+// on the text, and the field does those around it, double clicks and drags.
+func (f *TextField) readPointer(gtx layout.Context) (m fieldMouse) {
+	for {
+		ev, ok := gtx.Event(pointer.Filter{Target: f, Kinds: pointer.Press | pointer.Drag | pointer.Release | pointer.Cancel})
+		if !ok {
+			return m
+		}
+		e, ok := ev.(pointer.Event)
+		if !ok {
+			continue
+		}
+		at := e.Position.Round()
+		switch e.Kind {
+		case pointer.Press:
+			if e.Source == pointer.Mouse && e.Buttons != pointer.ButtonPrimary {
+				break
+			}
+			if !f.focused {
+				f.comes(gtx)
+				f.asked = requests.Add(1)
+			}
+			if f.clicks > 0 && e.Time-f.pressedAt < doubleClick {
+				f.clicks++
+			} else {
+				f.clicks = 1
+			}
+			f.pressedAt = e.Time
+			if e.Source == pointer.Mouse {
+				f.dragging = f.clicks == 1
+				gtx.Execute(pointer.GrabCmd{Tag: f, ID: e.PointerID}) // or the editor would, at the first drag
+			}
+			m = fieldMouse{pressed: true, onText: at.In(f.inner), shift: e.Modifiers == key.ModShift, pressX: at.X}
+			if !m.onText {
+				gtx.Execute(key.FocusCmd{Tag: &f.editor})
+			}
+		case pointer.Drag:
+			if f.dragging {
+				m.dragged, m.dragX = true, at.X
+			}
+		case pointer.Release:
+			f.dragging = false
+			if e.Source == pointer.Touch && !f.focused {
+				f.comes(gtx) // the editor takes the focus when a finger is lifted
+			}
+		case pointer.Cancel:
+			f.dragging = false
+		}
+	}
+}
+
+// point moves the caret and the selection to what the mouse did, after the editor has read its press.
+func (f *TextField) point(m fieldMouse) {
+	if m.pressed {
+		start, end := f.editor.Selection()
+		switch {
+		case f.clicks > 2:
+			start, end = f.editor.Len(), 0
+		case f.clicks == 2:
+			text := []rune(f.text)
+			_, letter := f.runeAt(m.pressX)
+			for start = letter; start < len(text) && !unicode.IsSpace(text[start]); start++ {
+			}
+			for end = letter; end > 0 && !unicode.IsSpace(text[end-1]); end-- {
+			}
+		case m.onText: // the editor did it
+		default:
+			at, _ := f.runeAt(m.pressX)
+			if !m.shift {
+				end = at
+			} else if abs(end-at) < abs(start-at) { // the end that is further away stays
+				end = start
+			}
+			start = at
+		}
+		f.editor.SetCaret(start, end)
+		f.dragFrom = end
+	}
+	if m.dragged {
+		at, _ := f.runeAt(m.dragX)
+		f.editor.SetCaret(at, f.dragFrom)
+	}
+}
+
+func abs(n int) int { return max(n, -n) }
+
+// runeAt is the place between two letters that is nearest to x, in pixels of the field, and the letter that is
+// there. It moves the caret.
+func (f *TextField) runeAt(x int) (place, letter int) {
+	least := math.Inf(1)
+	for i := range f.editor.Len() + 1 {
+		f.editor.SetCaret(i, i)
+		d := float64(f.editor.CaretCoords().X) - float64(x-f.inner.Min.X)
+		if d <= 0 {
+			letter = i
+		}
+		if math.Abs(d) < least {
+			place, least = i, math.Abs(d)
+		}
+	}
+	return place, letter
+}
+
+// Layout draws the field and adds it to fs, the window's.
+func (f *TextField) Layout(gtx layout.Context, th *Theme, fs *FocusSet) layout.Dimensions {
+	f.host = th.Host
+	fs.add(gtx, f)
+	f.takeFocus(gtx, fs)
+	f.update(gtx)
+	if f.keyed {
+		f.keyed = false
+		if th.Host != nil {
+			th.Host.HideTip()
+		}
+	}
+	if f.focused || f.coming {
+		fs.granted = max(fs.granted, f.asked) // also for a press and Tab
+	}
+	if start, end := f.editor.Selection(); !f.Focused(gtx) && !f.coming && (start != 0 || end != 0) {
+		f.editor.SetCaret(0, 0) // a long text is shown from its start, as in a browser
+	}
+
+	look := f.look()
+	style, pad, radius := look.text, gtx.Dp(look.pad), gtx.Dp(look.radius)
+	size := image.Pt(gtx.Constraints.Max.X, gtx.Dp(look.height))
+	if f.Width > 0 {
+		size.X = max(gtx.Constraints.Min.X, min(gtx.Dp(f.Width), gtx.Constraints.Max.X))
+	}
+	r := image.Rectangle{Max: size}
+	defer clip.Rect(r).Push(gtx.Ops).Pop()
+	event.Op(gtx.Ops, f)
+	pointer.CursorText.Add(gtx.Ops)
+	// The field has no fill, as TradingView's: what it is on shows through.
+	switch {
+	case f.Invalid:
+		ring(gtx.Ops, r, radius, r.Inset(gtx.Dp(focusRing)), radius-gtx.Dp(focusRing), th.Down)
+	case f.Focused(gtx):
+		ring(gtx.Ops, r, radius, r.Inset(gtx.Dp(focusRing)), radius-gtx.Dp(focusRing), th.Accent)
+	default:
+		Border(gtx, r, radius, th.Border)
+	}
+
+	// The text is where a Label in the middle of the field has it.
+	face, textSize := th.face(style)
+	line := lineBox(gtx, textSize)
+	width := max(0, size.X-2*pad)
+	if f.text == "" && f.Placeholder != "" {
+		lgtx := gtx
+		lgtx.Constraints = layout.Constraints{Max: image.Pt(width, line)}
+		m := op.Record(gtx.Ops)
+		d := th.Label(lgtx, f.Placeholder, style, th.Muted)
+		label := m.Stop()
+		x := pad
+		if f.Centered {
+			x += (width - d.Size.X) / 2
+		}
+		at := op.Offset(image.Pt(x, (size.Y-line)/2)).Push(gtx.Ops)
+		label.Add(gtx.Ops)
+		at.Pop()
+	}
+	ascent, descent := th.extent(gtx, style)
+	top := (size.Y-line)/2 + int(math.Round(float64(line-ascent-descent)/2))
+	f.inner = image.Rect(pad, top, pad+width, top+ascent+descent)
+
+	m := op.Record(gtx.Ops)
+	paint.ColorOp{Color: th.Text}.Add(gtx.Ops)
+	ink := m.Stop()
+	m = op.Record(gtx.Ops)
+	paint.ColorOp{Color: th.Selection}.Add(gtx.Ops)
+	marked := m.Stop()
+	egtx := gtx
+	egtx.Constraints = layout.Exact(f.inner.Size())
+	draw := func() op.CallOp {
+		m := op.Record(gtx.Ops)
+		f.editor.Layout(egtx, th.Shaper, face, textSize, ink, marked)
+		return m.Stop()
+	}
+	drawn := draw()
+	// The editor draws half of the caret on each side of its place and cuts off what is outside. At either
+	// end of the field a caret of twice the width is cut to the right one.
+	if x := f.editor.CaretCoords().X; f.Focused(gtx) && (x < 1 || x > float32(width-1)) {
+		egtx.Metric.PxPerDp *= 2
+		drawn = draw()
+	}
+	at := op.Offset(f.inner.Min).Push(gtx.Ops)
+	drawn.Add(gtx.Ops)
+	at.Pop()
+
+	return layout.Dimensions{Size: size, Baseline: size.Y - top - ascent}
+}
+
+// extent is how far the text of a style goes above and below its baseline, in device pixels.
+func (th *Theme) extent(gtx layout.Context, st TextStyle) (ascent, descent int) {
+	th.shape(gtx, "0", st, 1<<20)
+	g, _ := th.Shaper.NextGlyph()
+	return g.Ascent.Ceil(), g.Descent.Ceil()
+}

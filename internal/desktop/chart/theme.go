@@ -9,39 +9,48 @@ import (
 	"tradecraft/internal/desktop/theme"
 )
 
-// Theme is the chart's colours: the app's tokens, plus the values web/js/chart.js and
-// Lightweight Charts' defaults fix for both themes.
+// Theme is the chart's colours: the app's tokens and the chart's own, all as measured on tradingview.com
+// (the "Colours" table of the measurements file). There is no
+// colour for a line between the plot and its scales: TradingView draws none.
 type Theme struct {
-	Tokens                                                 theme.Tokens
-	Bg, Text, Muted, Border, Grid, Up, Down, Accent        color.NRGBA
-	Crosshair, CrosshairLabel                              color.NRGBA // #9598a1, #131722 in both themes (Lightweight Charts' defaults)
-	PercentBase                                            color.NRGBA // the line at the price that Percent and Indexed measure from: #b2b5be in both themes (Lightweight Charts' default)
-	BaselineMiddle                                         color.NRGBA // the dotted line in the middle of a Baseline chart: #8c8c8c in both themes, as on TradingView
-	VolumeAlpha                                            uint8       // 0x73
-	AreaTop, AreaBottom                                    color.NRGBA // rgba(41,98,255,0.35), rgba(41,98,255,0.02)
-	BaseTopFill1, BaseTopFill2, BaseBotFill1, BaseBotFill2 color.NRGBA // rgba(8,153,129,0.25), (…,0.02), rgba(242,54,69,0.02), (…,0.25)
+	Tokens                                  theme.Tokens
+	Bg, Text, Muted, Grid, Up, Down, Accent color.NRGBA
+	Legend                                  color.NRGBA // the legend's title and labels
+	Crosshair, CrosshairLabel               color.NRGBA // the tokens'
+	// The dotted line in the middle of a Baseline chart: #8c8c8c in both themes, as measured.
+	BaselineMiddle color.NRGBA
+	// The line at the price that Percent and Indexed measure from: #8c8c8c in both themes, the grey of
+	// BaselineMiddle. TradingView's line in these modes wasn't measured; the measurements file lists it as (P).
+	PercentBase          color.NRGBA
+	VolumeUp, VolumeDown color.NRGBA // rgba(38,166,154,0.5), rgba(239,83,80,0.5): TradingView's volume bars
+	AreaTop, AreaBottom  color.NRGBA // Accent at 0.28 at the plot's top and at 0 at its bottom
+	// A baseline chart's fills, as measured: Up at 0.28 a plot's height above the base and at 0.05 at the
+	// base, Down at 0.05 at the base and at 0.28 a plot's height below it.
+	BaseTopFill1, BaseTopFill2, BaseBotFill1, BaseBotFill2 color.NRGBA
 	Font                                                   font.Font
 	SmallWeight                                            font.Weight // weight for text under 13 sp, except the time axis' bold marks; font.Normal by default
 }
 
-// ThemeFor builds the chart theme for a set of tokens.
+// ThemeFor builds the chart theme for a set of tokens. The fills of Area and Baseline are the tokens'
+// Accent, Up and Down at the alphas measured on tradingview.com.
 func ThemeFor(t theme.Tokens) Theme {
-	up, down := theme.RGBA(8, 153, 129, 0), theme.RGBA(242, 54, 69, 0)
 	with := func(c color.NRGBA, a float64) color.NRGBA { return theme.RGBA(c.R, c.G, c.B, a) }
 	return Theme{
 		Tokens: t,
-		Bg:     t.Bg, Text: t.Text, Muted: t.Muted, Border: t.Border, Grid: t.Grid, Up: t.Up, Down: t.Down, Accent: t.Accent,
-		Crosshair:      theme.Hex("#9598a1"),
-		CrosshairLabel: theme.Hex("#131722"),
-		PercentBase:    theme.Hex("#b2b5be"),
+		Bg:     t.Bg, Text: t.Text, Muted: t.Muted, Grid: t.Grid, Up: t.Up, Down: t.Down, Accent: t.Accent,
+		Legend:         t.Legend,
+		Crosshair:      t.Crosshair,
+		CrosshairLabel: t.CrosshairLabel,
 		BaselineMiddle: theme.Hex("#8c8c8c"),
-		VolumeAlpha:    0x73,
-		AreaTop:        theme.RGBA(41, 98, 255, 0.35),
-		AreaBottom:     theme.RGBA(41, 98, 255, 0.02),
-		BaseTopFill1:   with(up, 0.25),
-		BaseTopFill2:   with(up, 0.02),
-		BaseBotFill1:   with(down, 0.02),
-		BaseBotFill2:   with(down, 0.25),
+		PercentBase:    theme.Hex("#8c8c8c"),
+		VolumeUp:       theme.RGBA(38, 166, 154, 0.5),
+		VolumeDown:     theme.RGBA(239, 83, 80, 0.5),
+		AreaTop:        with(t.Accent, 0.28),
+		AreaBottom:     with(t.Accent, 0),
+		BaseTopFill1:   with(t.Up, 0.28),
+		BaseTopFill2:   with(t.Up, 0.05),
+		BaseBotFill1:   with(t.Down, 0.05),
+		BaseBotFill2:   with(t.Down, 0.28),
 		Font:           font.Font{Typeface: fonts.Typeface},
 		SmallWeight:    font.Normal,
 	}

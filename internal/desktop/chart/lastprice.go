@@ -71,7 +71,8 @@ func (c *Chart) countdown(f *frame) (string, bool) {
 func countdownSize(s string) string { return zeros(s, '1') }
 
 // countdownColor is what to draw the countdown with on a label of the colour bg: the price's colour at
-// 75%, as on TradingView.
+// 75%. tradingview.com draws the price in #ffffff and the countdown in rgba(255, 255, 255, 0.75) (read
+// from the fillStyle of its canvas; see the measurements file).
 func countdownColor(bg color.NRGBA) color.NRGBA {
 	text := contrast(bg)
 	return theme.ForLinearBlend(theme.RGBA(text.R, text.G, text.B, 0.75), bg)
