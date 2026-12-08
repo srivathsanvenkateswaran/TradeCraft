@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -37,6 +38,9 @@ func (binance) RoundTrip(r *http.Request) (*http.Response, error) {
 	return res, nil
 }
 
+// useNet puts the network above in, for all of the package's tests.
+var useNet sync.Once
+
 // realServer is a client of TradeCraft's own server, with a data folder of its own, the custom indicator
 // files given and the network above.
 func realServer(t *testing.T, custom map[string]string) *Client {
@@ -47,9 +51,13 @@ func realServer(t *testing.T, custom map[string]string) *Client {
 
 func clientAndServer(t *testing.T, custom map[string]string) (*Client, *server.Server) {
 	t.Helper()
-	oldDir, oldNet, oldOffline := store.DataDir, httpx.Client.Transport, httpx.Offline
-	store.DataDir, httpx.Client.Transport, httpx.Offline = t.TempDir(), binance{}, false
-	t.Cleanup(func() { store.DataDir, httpx.Client.Transport, httpx.Offline = oldDir, oldNet, oldOffline })
+	// The network is put in once and stays, as in the server's tests: a provider that asks several hosts
+	// at once returns with the first answer, and the requests to the others are still on their way when
+	// the test ends, so the test can't take the transport out again under them.
+	useNet.Do(func() { httpx.Client.Transport, httpx.Offline = binance{}, false })
+	oldDir := store.DataDir
+	store.DataDir = t.TempDir()
+	t.Cleanup(func() { store.DataDir = oldDir })
 	dir := t.TempDir()
 	for name, code := range custom {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(code), 0o644); err != nil {
