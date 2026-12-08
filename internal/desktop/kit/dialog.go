@@ -92,7 +92,8 @@ type Dialog struct {
 	Fit func(gtx layout.Context, window image.Point) image.Point
 	// KeepTop keeps the card's top where it was when the dialog opened while its height changes, as
 	// TradingView's indicator settings when another tab is shown, instead of putting its middle in the
-	// window's again. It still moves up into the window when it has to.
+	// window's again. It still moves up into the window when it has to, and is in the window's middle
+	// again when the window's size changes.
 	KeepTop bool
 	// OnClose is called whenever the dialog closes: by Esc, a press beside it, its close button or Close.
 	OnClose func()

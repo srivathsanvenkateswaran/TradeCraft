@@ -646,14 +646,18 @@ func (s *Shell) changeIndicators(fn func(inds []state.Indicator) []state.Indicat
 }
 
 // addIndicator adds indicator id with its default inputs to the pane on screen, after the others, and says
-// so as the browser does: "Added <name>". It returns the new entry's uid.
+// so as the browser does: "Added <name>". One with a time input isn't announced: its anchor is asked for
+// next, which says where to click (web/js/app.js, the Indicators dialog's click). It returns the new
+// entry's uid.
 func (s *Shell) addIndicator(id string) (uid string) {
 	uid = s.nextUID()
 	s.changeIndicators(func(inds []state.Indicator) []state.Indicator {
 		u, i := uid, id
 		return append(inds, state.Indicator{UID: &u, ID: &i, Params: json.RawMessage(`{}`)})
 	})
-	s.host.Toast("Added "+s.defName(id), kit.Info)
+	if d, ok := s.indicatorDef(id); !ok || !slices.ContainsFunc(d.Inputs, func(in ta.Input) bool { return in.Type == "time" }) {
+		s.host.Toast("Added "+s.defName(id), kit.Info)
+	}
 	return uid
 }
 

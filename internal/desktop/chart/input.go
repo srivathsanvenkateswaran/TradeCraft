@@ -120,12 +120,10 @@ func (c *Chart) handleInput(gtx layout.Context) {
 		switch e.Kind {
 		case pointer.Press:
 			c.hover, c.hovering = e.Position, true
-			if c.pick.on {
-				// The press is the pick's: it starts no drag.
-				c.pick.pressed = startsDrag(e) && ready && c.inPlot(e.Position)
-				c.pick.at = e.Position
-				continue
-			}
+			// While the chart waits for a pick the press pans as always, and is a pick if it is let go
+			// where it was.
+			c.pick.pressed = c.pick.on && startsDrag(e) && ready && c.inPlot(e.Position)
+			c.pick.at = e.Position
 			if startsDrag(e) && c.inPlot(e.Position) {
 				c.dragging, c.dragPane, c.dragPos = true, c.last.paneAt(e.Position.Y), e.Position
 			}
@@ -172,9 +170,9 @@ type barPick struct {
 	time    int64
 }
 
-// PickBar makes the next click on the plot report its bar, the one the crosshair is on, instead of
-// doing anything else: the press starts no pan. A press that is dragged away picks nothing and the
-// chart goes on waiting. Esc ends it, and so does PickBar(false).
+// PickBar makes the next click on the plot report its bar, the one the crosshair is on. A press that
+// is dragged away pans as always, as in the browser version, picks nothing, and the chart goes on
+// waiting. Esc ends it, and so does PickBar(false).
 func (c *Chart) PickBar(on bool) { c.pick = barPick{on: on} }
 
 // PickingBar is whether the chart waits for the click that PickBar asked for.

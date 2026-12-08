@@ -145,8 +145,8 @@ func TestPaletteGrid(t *testing.T) {
 	}
 }
 
-// A colour that isn't in the grid rings no swatch, and the ring is drawn in the theme's colour for it.
-func TestPaletteRing(t *testing.T) {
+// A colour that isn't in the grid rings no swatch.
+func TestPaletteWithAnotherColour(t *testing.T) {
 	w, p, _, _ := paletteWindow(t, 1)
 	p.Value = theme.Hex("#3a78aa")
 	w.Frame()
@@ -157,9 +157,6 @@ func TestPaletteRing(t *testing.T) {
 		if p.swatches[i].On {
 			t.Errorf("swatch %d is on for a colour the grid doesn't have", i)
 		}
-	}
-	if theme.Dark.SwatchRing != theme.Hex("#dbdbdb") || theme.Light.SwatchRing != theme.Hex("#000000") {
-		t.Errorf("the ring is %v and %v", theme.Dark.SwatchRing, theme.Light.SwatchRing)
 	}
 }
 

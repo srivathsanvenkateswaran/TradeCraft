@@ -54,7 +54,8 @@ test("the timeframe is where the browser reads it, and absent for the chart's", 
   assert.equal("tf" in byUid.b1, false);
 });
 
-test("Reset settings leaves what the browser's Defaults leaves", () => {
+// The browser's own Defaults keeps tf; "Reset settings" is TradingView's and takes the timeframe back too.
+test("Reset settings leaves empty params and colours, and no timeframe", () => {
   assert.deepEqual(byUid.b1.params, {});
   assert.deepEqual(byUid.b1.colors, {});
 });

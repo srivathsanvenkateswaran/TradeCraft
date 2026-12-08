@@ -779,7 +779,7 @@ Not measured or not followed, with what the chart does:
 | The tab that opens | the one used last: closed on Style, the dialog opens on Style. The widget keeps it in the page's storage (`properties_dialog.active_tab.study`) | beh |
 | Form | from y 100, with a padding of 16 20. It is 145 high at least (`min-height` of the scrolling part), which makes the RSI's card 311. The foot follows it: a padding of 16 20 around buttons of 34, with no line over it | CSS |
 | Row | 50 high: a padding of 8 over and under a control of 34. So the first control is at y 124, the next at 174 | CSS |
-| Inputs: columns | a grid of two columns, 240 and 100: the labels' column takes what the controls' leaves, and the controls are in a column at the right, as wide as the widest of them. A select stretches to the column (`stretch-…`) | CSS (`grid-template-columns`) |
+| Inputs: columns | a grid of two columns, 240 and 100: the labels' column takes what the controls' leaves, and the controls are in a column at the right that stays 100 wide whatever is in it. A select stretches to the column (`stretch-…`) and cuts its text off: on a Pivots dialog (02:38–02:42 UTC, the review's pass) a select whose text was made longer stayed 98 wide, the number field 100 × 34 at x 260 and the grid 240 and 100 | CSS (`grid-template-columns`) |
 | Label | 400 14px, #b8b8b8 / #000000, in the middle of the row's height; 20 between it and the control at least | CSS |
 | Number field | 100 × 34 at x 260, 1px #303030 / #ebebeb, radius 8; text 14px/18px, 8 from the field's left edge (a line of 1, a margin of 2, a padding of 5) | CSS |
 | Number field under the pointer | line #707070 / #a8a8a8; two buttons appear in a slot of 22 × 28 that is 3 from the field's right, top and bottom: "Increase" over "Decrease", each 22 × 14 with corners of 4 and a chevron about 10 × 6 in an 18 icon, #8c8c8c / #707070. The one under the pointer: fill #303030 / #f2f2f2, chevron #b8b8b8 / #000000 | CSS |
@@ -805,7 +805,7 @@ Not measured or not followed, with what the chart does:
 | Enter | with nothing focused does nothing; in a field see "Typing a number" | beh |
 | At opening | no field has the keyboard (the dialog itself has the focus) | beh |
 
-What the shell takes: all of the above for the parts it has, which are the browser version's fields in TradingView's form. The title is the short name. The tabs are Inputs and Style. Inputs has a row for each input and one for the timeframe, with the controls in a column at the right; under them is the browser version's sentence about higher timeframes, which is TradeCraft's own. A source's options are the browser version's names (close, open, high, low, hl2, hlc3, ohlc4, hlcc4) under "Price", and the other indicators' outputs under "Another indicator". Style has a row for each output with its name and its colour button, with a piece of the line for a line and without for a histogram. Nothing is written until the dialog closes; the chart is computed from the form meanwhile.
+What the shell takes: all of the above for the parts it has, which are the browser version's fields in TradingView's form. The title is the short name. The tabs are Inputs and Style. Inputs has a row for each input and one for the timeframe, with the controls in a column of 100 at the right, so the timeframe's "Same as chart (1h)" is cut off in its select and whole in its list; under them is the browser version's sentence about higher timeframes, which is TradeCraft's own. A source's options are the browser version's names (close, open, high, low, hl2, hlc3, ohlc4, hlcc4) under "Price", and the other indicators' outputs under "Another indicator". Style has a row for each output with its name and its colour button, with a piece of the line for a line and without for a histogram. Nothing is written until the dialog closes; the chart is computed from the form meanwhile.
 
 What differs, and why:
 
@@ -817,7 +817,8 @@ What differs, and why:
 | A float input steps by 0.1, or by 0.01 when its own value is under 0.1 (P) | TradingView's step is each script's; the browser version's fields have none |
 | The dialog can't be dragged, and nothing under it gets the pointer | The kit's dialogs are modal and stay where they open |
 | The lists of a select and of Defaults hang 4 under their button, with corners of 6, and are as wide as their widest row or the button | They are the kit's menus, which are the chart page's (1.4) |
-| A time input has a text field `YYYY-MM-DD HH:mm` and a "Pick on chart" button in the row under it | TradingView's has a date field with a calendar and a time field; TradeCraft's is the browser version's |
+| A time input has a text field `YYYY-MM-DD HH:mm` and a "Pick on chart" button in the row under it, both wider than the column of 100: as wide as a time | TradingView's has a date field with a calendar and a time field; TradeCraft's is the browser version's |
+| A number over an input's most is cut to it at Enter already, with the text left until the field is left | On TradingView only the text after leaving the field was read; when the chart follows wasn't |
 | The tab used last is remembered until the app closes | It isn't in the preferences file yet |
 
 ### 8.4 Colour popup, measured for Task 42
@@ -1098,14 +1099,14 @@ Since the closing fixes of the kit's pull request, the size a widget has without
 | Dark dialogs and menus are opaque; TradingView's are glass with a blur | As in "Colours": Gio has no backdrop blur |
 | No checkbox or chip in the kit | No task of this pull request needs them |
 | (P) `Compact` buttons, selects and fields of 28 dp with corners of 4 dp and 13 sp text, and `Mini` buttons of 24 dp | The browser UI's sizes (`web/css/app.css`). Nothing of these sizes was measured here; they stay for the places that have no room for 34 dp |
-| (P) A text field's text is 10 dp from its edge at 34 dp and 13 dp in the search field | Only the change-interval field's 8 dp was measured (4.1). Symbol search's field has a magnifier before its text and the Indicators dialog's wasn't read |
+| (P) A text field's text is 13 dp from its edge in the search field | At 34 dp it is 8 dp, measured on an indicator's settings (8.3), as the change-interval field's (4.1). Symbol search's field has a magnifier before its text and the Indicators dialog's wasn't read |
 | (P) A list's row has 10 dp at its sides, a meta text at its right 10 dp from the name, and a group's heading 4 dp above the row's bottom | The Indicators dialog's rows have padding 0 16 0 4 around a star at their left, which the kit's rows don't have; its group headings weren't measured |
 | (P) A table's cells have 8 dp at their sides, and a sorted column's arrow is 3 dp after its title | The watchlist's columns were measured by where they end, and its sort mark wasn't seen |
 | (P) A switch that is off in the dark theme has a #636363 track, and a disabled switch its track at half opacity | Neither was seen ("Not seen") |
 | A switch's thumb is at its place at once; TradingView's takes 0.25 s | The kit animates nothing but a tooltip's fade |
 | (P) A menu's row keeps 24 dp between its label and its star, its switch or its shortcut; a tick is 18 dp with 6 dp after it; a menu hangs 4 dp from its button unless its caller says otherwise; a long menu shows a 4 dp mark while it scrolls | The chart-type menu's 24 dp before its help mark is the nearest measure. The help mark itself, and a section's fold chevron in the interval menu, aren't in the kit |
 | (P) Tooltip: the next one shows at once within 300 ms of the last; a description is at most 240 dp wide, in 70% of the text's colour; 4 dp from the window's edge at least | TradingView's tooltips have one line (see the row on descriptions), and the warm time wasn't timed |
-| (P) A dialog in a small window is at most 94% of its width (96% for a wide one) and 78% of its height, and 20 dp are over its foot | The browser UI's rule. Symbol search's own rule is in the shell's part of this file; the kit's `Dialog` wasn't put in a small window beside TradingView's |
+| (P) A dialog in a small window is at most 94% of its width (96% for a wide one) and 78% of its height | The browser UI's rule. Symbol search's own rule is in the shell's part of this file; the kit's `Dialog` wasn't put in a small window beside TradingView's. The 16 dp over a dialog's foot are measured (8.3) |
 | Toast | TradingView showed none; the kit keeps its own card |
 | A tooltip's description lines (the kit's second line) | TradingView's tooltips have one line; the description is the app's own |
 | (P) Segment, Tab, Toggle and Ghost buttons | They are the browser UI's and have no counterpart that was measured here |

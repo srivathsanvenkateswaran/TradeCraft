@@ -54,7 +54,8 @@ type Popup struct {
 	Content layout.Widget   // laid out with Max = the window less an 8 dp margin, or all of it if Flush; it draws its own card
 	OnClose func()          // called once when the host closes it (Esc, a press outside, Close)
 	// KeepTop is for a Centered popup whose height changes while it is open: its top stays where it was
-	// in its first frame, unless it has to move up into the window.
+	// in its first frame, unless it has to move up into the window, from where it doesn't come down again.
+	// When the window's size changes the popup is in its middle again.
 	KeepTop bool
 
 	rect      image.Rectangle // where it is in the window
@@ -67,6 +68,7 @@ type Popup struct {
 	scrim     bool            // the tag of the handler that keeps the pointer from what is under a modal popup
 	top       int             // with KeepTop: where its top was, once hasTop is set
 	hasTop    bool
+	topWindow image.Point // the window's size then
 }
 
 // Rect is where the popup was drawn last, in pixels of the window.
@@ -377,10 +379,10 @@ func (h *Host) Layout(gtx layout.Context, th *Theme) {
 		}
 		at := place(p.Place, p.hangs, size, window, margin, gtx.Dp(p.Gap))
 		if p.KeepTop && p.Place == Centered {
-			if p.hasTop {
+			if p.hasTop && p.topWindow == window {
 				at.Y = max(margin, min(p.top, window.Y-margin-size.Y))
 			}
-			p.top, p.hasTop = at.Y, true
+			p.top, p.hasTop, p.topWindow = at.Y, true, window
 		}
 		p.rect = image.Rectangle{Min: at, Max: at.Add(size)}
 

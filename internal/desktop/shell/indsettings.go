@@ -16,6 +16,7 @@ import (
 
 	"tradecraft/internal/desktop/indicators"
 	"tradecraft/internal/desktop/kit"
+	"tradecraft/internal/series"
 	"tradecraft/internal/state"
 	"tradecraft/internal/ta"
 )
@@ -51,20 +52,15 @@ const (
 	setRow     = 50
 	setControl = 34
 	setMinBody = 145
-	// On Inputs the controls are in a column at the right, all as wide as the widest of them and
-	// setField at least, which is a number field's width. setLabelGap is between a label and its control
-	// at least, and on Style between the longest label and the colours' column.
+	// On Inputs the controls are in a column at the right that is setField wide, which the labels'
+	// column leaves of the form's 340. setLabelGap is between a label and its control at least, and on
+	// Style between the longest label and the colours' column.
 	setField    = 100
 	setLabelGap = 20
-	// What a select has around its text: 8 before it, 6 after it, the chevron's 20 and 3 at the edge.
-	setSelectRoom = 37
 	// A text field has 8 at each side of its text.
 	setFieldRoom = 16
 	// setHintGap is over the hint under the form: our own sentence, so our own length (P).
 	setHintGap = 4
-	// setColumnMost is the part of the form's width that the controls' column has at least when its
-	// controls need it and the labels are long (P): TradingView's grid wasn't seen with both.
-	setColumnMost = 0.55
 	// setDefaults is how wide the Defaults select is.
 	setDefaults = 100
 )
@@ -136,9 +132,23 @@ type settingsOutput struct {
 	out    ta.Output
 	button kit.Button
 	color  color.NRGBA
-	// write is whether Ok writes the colour: it is in the state, was picked, or is the output's own and
-	// has no opacity that "#rrggbb" would lose.
-	write bool
+	// saved is the colour as the state has it, "" for none, and picked whether a swatch was picked since.
+	// Ok writes a picked colour as "#rrggbb", else the saved one as it is, which keeps an opacity that a
+	// hand-edited file gave it, else the output's own unless that has an opacity "#rrggbb" would lose.
+	saved  string
+	picked bool
+	own    bool // the output's own colour was read and has no opacity
+}
+
+// written is what Ok writes for the output's colour, and whether it writes one.
+func (o *settingsOutput) written() (string, bool) {
+	switch {
+	case o.picked:
+		return kit.HexColor(o.color), true
+	case o.saved != "":
+		return o.saved, true
+	}
+	return kit.HexColor(o.color), o.own
 }
 
 // anchorPick is a time input that waits for a click on the chart.
@@ -194,6 +204,11 @@ func (s *Shell) settingsLib() *dataLib {
 // indicator the list doesn't have, which has no legend row either.
 func (s *Shell) openSettings(uid string) {
 	st := &s.settings
+	// An open dialog closes first: that shows the state's indicators again, which may be others by now.
+	if st.open {
+		st.cancelled = true
+		st.dialog.Close(&s.host)
+	}
 	i := slices.IndexFunc(s.shown.Indicators, func(in state.Indicator) bool { return in.UID != nil && *in.UID == uid })
 	if i < 0 || s.shown.Indicators[i].ID == nil {
 		return
@@ -201,10 +216,6 @@ func (s *Shell) openSettings(uid string) {
 	def, ok := s.indicatorDef(*s.shown.Indicators[i].ID)
 	if !ok {
 		return
-	}
-	if st.open {
-		st.cancelled = true
-		st.dialog.Close(&s.host)
 	}
 	orig := cloneIndicators(s.shown.Indicators[i : i+1])[0]
 	*st = indSettings{tab: st.tab, anchor: st.anchor, open: true, uid: uid, def: def, orig: orig, paletteFor: -1}
@@ -278,6 +289,7 @@ func (s *Shell) newSettingsInput(in ta.Input, sp indicators.Spec, all []indicato
 			f.number, _ = paramNumber(in.Default)
 		}
 		f.text.Numeric, f.text.Stepper = in.Type != "time", in.Type != "time"
+		f.text.Whole = in.Type == "int" // no decimal point, as TradingView's whole-number fields
 		f.text.SetText(f.format())
 		f.pick = kit.Button{Label: pickOnChart}
 	}
@@ -331,10 +343,9 @@ func builtOn(x indicators.Spec, uid string, all []indicators.Spec) bool {
 func newSettingsOutput(o ta.Output, saved string, fallback color.NRGBA) *settingsOutput {
 	r := &settingsOutput{out: o, color: fallback}
 	if c, ok := cssColor(saved); ok {
-		r.color, r.write = c, true
+		r.color, r.saved = c, saved
 	} else if c, ok := cssColor(o.Color); ok {
-		// Its own colour with an opacity is left out of what Ok writes, so that the output keeps it.
-		r.color, r.write = c, c.A == 255
+		r.color, r.own = c, c.A == 255
 	}
 	return r
 }
@@ -364,31 +375,51 @@ func (f *settingsInput) format() string {
 }
 
 // commit takes the field's text as the input's value, as TradingView does when the field is left or
-// Enter is pressed: a number under the input's least, and what isn't a number, puts the old value back; one
-// over its most becomes the most. It returns whether the value changed.
-func (f *settingsInput) commit() bool {
+// Enter is pressed: a number over the input's most becomes the most; one under its least, and what isn't a
+// number, isn't taken. left is whether the field was left: the text is then what the input has, so what
+// wasn't taken gives way to the old value, while at Enter it stays to be typed on. It returns whether the
+// value changed.
+func (f *settingsInput) commit(left bool) bool {
 	if f.in.Type == "select" || f.in.Type == "source" {
 		return false
 	}
-	was := f.number
+	was, taken := f.number, false
 	text := strings.TrimSpace(f.text.Text())
 	if f.in.Type == "time" {
 		switch t, err := time.ParseInLocation(timeLayout, text, time.Local); {
 		case text == "":
-			f.number = 0
+			f.number, taken = 0, true
 		case err == nil && t.Unix() > 0:
-			f.number = float64(t.Unix())
+			f.number, taken = float64(t.Unix()), true
 		}
 	} else if v, err := strconv.ParseFloat(text, 64); err == nil && !math.IsNaN(v) && !math.IsInf(v, 0) {
-		f.set(v)
+		taken = f.set(v)
 	}
-	f.text.SetText(f.format())
+	if left || taken && f.number == f.typed(text) {
+		f.text.SetText(f.format())
+	}
 	return f.number != was
 }
 
+// typed is the number text says, or NaN: a number that was cut to the input's most isn't the typed one,
+// and its text stays until the field is left.
+func (f *settingsInput) typed(text string) float64 {
+	if f.in.Type == "time" {
+		return f.number
+	}
+	v, err := strconv.ParseFloat(text, 64)
+	if err != nil {
+		return math.NaN()
+	}
+	if f.in.Type == "int" {
+		v = math.Round(v)
+	}
+	return v
+}
+
 // set gives the input the number v, if its limits allow it: whole for an int input, at most its Max, and
-// not under its Min.
-func (f *settingsInput) set(v float64) {
+// not under its Min. It returns whether it did.
+func (f *settingsInput) set(v float64) bool {
 	if f.in.Type == "int" {
 		v = math.Round(v)
 	}
@@ -396,9 +427,10 @@ func (f *settingsInput) set(v float64) {
 		v = min(v, *f.in.Max)
 	}
 	if f.in.Min != nil && v < *f.in.Min {
-		return
+		return false
 	}
 	f.number = v
+	return true
 }
 
 // step is how much one step changes the input: 1 for a whole number, as on TradingView. The browser
@@ -446,8 +478,8 @@ func (st *indSettings) result() settingsResult {
 			r.params[f.in.Key] = f.value()
 		}
 		for _, o := range st.outputs {
-			if o.write {
-				r.colors[o.out.Key] = kit.HexColor(o.color)
+			if c, ok := o.written(); ok {
+				r.colors[o.out.Key] = c
 			}
 		}
 		if st.tf.Value >= 0 && st.tf.Value < len(st.tfs) {
@@ -529,7 +561,7 @@ func (s *Shell) settingsClosed() {
 	if !st.cancelled && s.settingsIndicator() {
 		changed := false
 		for _, f := range st.inputs {
-			changed = f.commit() || changed
+			changed = f.commit(true) || changed
 		}
 		if changed {
 			st.reset = false
@@ -574,16 +606,16 @@ func (s *Shell) settingsEvents(gtx layout.Context) bool {
 			continue
 		}
 		if n := f.text.Stepped(gtx); n != 0 {
-			f.commit() // what was typed is the number that is stepped from
-			f.stepBy(n)
-			changed = true
+			// What was typed is the number that is stepped from. A step that moves nothing is no change.
+			changed = f.commit(true) || changed
+			changed = f.stepBy(n) || changed
 		}
 		if _, ok := f.text.Submitted(gtx); ok {
-			changed = f.commit() || changed
+			changed = f.commit(false) || changed
 		}
 		focused := f.text.Focused(gtx)
 		if f.focused && !focused {
-			changed = f.commit() || changed
+			changed = f.commit(true) || changed
 		}
 		f.focused = focused
 		if f.in.Type == "time" && f.pick.Clicked(gtx) {
@@ -611,7 +643,7 @@ func (s *Shell) settingsEvents(gtx layout.Context) bool {
 		}
 		if st.paletteFor >= 0 && st.paletteFor < len(st.outputs) {
 			o := st.outputs[st.paletteFor]
-			o.color, o.write, changed = c, true, true
+			o.color, o.picked, changed = c, true, true
 		}
 	}
 	if changed {
@@ -663,7 +695,7 @@ func (s *Shell) settingsRow(gtx layout.Context, y int, label string, x, width in
 		lgtx := gtx
 		lgtx.Constraints = layout.Constraints{Max: image.Pt(max(0, x-gtx.Dp(setLabelGap)), row)}
 		m := op.Record(gtx.Ops)
-		d := th.Wrapped(lgtx, label, kit.Roomy, th.Text) // a long name takes two lines beside a wide control
+		d := th.Wrapped(lgtx, label, kit.Roomy, th.Text) // a name longer than its column takes two lines
 		drawn := m.Stop()
 		at := op.Offset(image.Pt(0, y+(row-d.Size.Y)/2)).Push(gtx.Ops)
 		drawn.Add(gtx.Ops)
@@ -676,30 +708,16 @@ func (s *Shell) settingsRow(gtx layout.Context, y int, label string, x, width in
 	at.Pop()
 }
 
-// inputsColumn is how wide the controls of Inputs are: as the widest of them needs, setField at least and
-// at most what the longest label leaves, or setColumnMost of the form's width when that is more: a label
-// that has less room than it needs is broken into lines.
-func (s *Shell) inputsColumn(gtx layout.Context) int {
-	st, th := &s.settings, s.th
-	text := func(str string, room unit.Dp) int { return th.Measure(gtx, str, kit.Roomy).X + gtx.Dp(room) }
+// inputsColumn is how wide a control of Inputs is: setField, as TradingView's grid of 240 and 100, whatever
+// it shows. A select's text that has no room is cut off, as TradingView's is. Only a time input's field is
+// wider, as wide as a time: it is TradeCraft's own, where TradingView has a date field and a time field.
+func (s *Shell) inputsColumn(gtx layout.Context, f *settingsInput) int {
 	col := gtx.Dp(setField)
-	label := th.Measure(gtx, "Timeframe", kit.Roomy).X
-	for _, f := range st.inputs {
-		label = max(label, th.Measure(gtx, f.in.Label, kit.Roomy).X)
-		switch f.in.Type {
-		case "select", "source":
-			if f.sel.Value >= 0 && f.sel.Value < len(f.sel.Options) {
-				col = max(col, text(f.sel.Options[f.sel.Value], setSelectRoom))
-			}
-		case "time":
-			col = max(col, text(timeLayout, setFieldRoom+2), text(pickOnChart, 2*12+2))
-		}
+	if f != nil && f.in.Type == "time" {
+		th := s.th
+		col = max(col, th.Measure(gtx, timeLayout, kit.Roomy).X+gtx.Dp(setFieldRoom+2), th.Measure(gtx, pickOnChart, kit.Large).X+gtx.Dp(2*12+2))
 	}
-	if st.tf.Value >= 0 && st.tf.Value < len(st.tf.Options) {
-		col = max(col, text(st.tf.Options[st.tf.Value], setSelectRoom))
-	}
-	most := max(gtx.Constraints.Max.X-label-gtx.Dp(setLabelGap), int(setColumnMost*float64(gtx.Constraints.Max.X)))
-	return max(gtx.Dp(setField), min(col, most))
+	return col
 }
 
 // layoutInputs draws the Inputs tab and returns how high it is: a row for each input, a row for the
@@ -707,10 +725,15 @@ func (s *Shell) inputsColumn(gtx layout.Context) int {
 func (s *Shell) layoutInputs(gtx layout.Context) int {
 	st, th := &s.settings, s.th
 	width, row := gtx.Constraints.Max.X, gtx.Dp(setRow)
-	col := s.inputsColumn(gtx)
+	col := s.inputsColumn(gtx, nil)
 	x := width - col
 	y := 0
 	for _, f := range st.inputs {
+		col, x := col, x
+		if f.in.Type == "time" {
+			col = s.inputsColumn(gtx, f)
+			x = width - col
+		}
 		switch f.in.Type {
 		case "select", "source":
 			s.settingsRow(gtx, y, f.in.Label, x, col, func(gtx layout.Context) layout.Dimensions { return f.sel.Layout(gtx, th) })
@@ -788,6 +811,13 @@ func (s *Shell) anchorEvents() {
 	if !a.on {
 		return
 	}
+	uid := a.uid
+	if !slices.ContainsFunc(s.shown.Indicators, func(in state.Indicator) bool { return in.UID != nil && *in.UID == uid }) {
+		// The indicator is gone: nothing waits for the click.
+		a.on = false
+		s.chart.PickBar(false)
+		return
+	}
 	t, ok := s.chart.PickedBar()
 	if !ok {
 		a.on = s.chart.PickingBar() // Esc ended it
@@ -798,18 +828,8 @@ func (s *Shell) anchorEvents() {
 	if d == nil || len(d.Bars) == 0 {
 		return
 	}
-	// The click is on a bar as the chart type shows them; the anchor is the last of the bars as they
-	// came that isn't after it, as in the browser, or the last bar.
-	i := len(d.Bars) - 1
-	for k, b := range d.Bars {
-		if b.Time > t {
-			if k > 0 {
-				i = k - 1
-			}
-			break
-		}
-	}
-	at, uid, key := d.Bars[i].Time, a.uid, a.key
+	i := anchorBar(d.Bars, t)
+	at, key := d.Bars[i].Time, a.key
 	found := false
 	s.changeIndicators(func(inds []state.Indicator) []state.Indicator {
 		for k := range inds {
@@ -831,4 +851,18 @@ func (s *Shell) anchorEvents() {
 	if found {
 		s.host.Toast(anchoredToast, kit.Info)
 	}
+}
+
+// anchorBar is the bar a click at the time at anchors to: the click is on a bar as the chart type shows
+// them, and the anchor is the last of the bars as they came that isn't after it, as in the browser, or the
+// first when all are. bars isn't empty.
+func anchorBar(bars []series.Candle, at int64) int {
+	i := 0
+	for k, b := range bars {
+		if b.Time > at {
+			break
+		}
+		i = k
+	}
+	return i
 }

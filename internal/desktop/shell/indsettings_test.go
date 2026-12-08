@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"context"
 	"encoding/json"
 	"image"
 	"os"
@@ -14,6 +15,9 @@ import (
 	"tradecraft/internal/desktop/chart/scale"
 	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/desktop/theme"
+	"tradecraft/internal/series"
+	"tradecraft/internal/state"
+	"tradecraft/internal/ta"
 )
 
 // settingsOf opens the settings of indicator uid as the legend's Settings button does, and returns the
@@ -135,18 +139,51 @@ func TestSettingsFieldsFollowTheDef(t *testing.T) {
 	}
 }
 
+// plainDef has no inputs and floorDef one whose own value is its least. The data computes both as zeros.
+var (
+	plainDef = ta.Def{ID: "plain", Name: "Plain", Overlay: true,
+		Outputs: []ta.Output{{Key: "value", Label: "Plain", Kind: "line", Color: "#ff0000"}}}
+	floorLeast = 1.0
+	floorDef   = ta.Def{ID: "floor", Name: "Floor", Overlay: true,
+		Inputs:  []ta.Input{{Key: "n", Label: "N", Type: "int", Default: 1.0, Min: &floorLeast}},
+		Outputs: []ta.Output{{Key: "value", Label: "Floor", Kind: "line", Color: "#00ff00"}}}
+)
+
+// withTestDefs adds plainDef and floorDef to what the data has.
+func withTestDefs(f *fakeData) {
+	f.defs = func() []ta.Def { return append(ta.All(), plainDef, floorDef) }
+	f.compute = func(_ context.Context, id string, bars []series.Candle, params map[string]any) (*ta.Result, error) {
+		if id == plainDef.ID || id == floorDef.ID {
+			return ta.NewResult().Set("value", make([]float64, len(bars))), nil
+		}
+		return ta.Compute(id, bars, params)
+	}
+}
+
 // An indicator without inputs says so over the timeframe.
 func TestSettingsWithoutInputs(t *testing.T) {
-	ts := openStudies(t, `{"panes":[{"symbol":"A:ONE","tf":"1h","indicators":[{"uid":"o1","id":"obv","params":{}}]}],"settings":{"volume":false}}`, nil)
-	if d, _ := ts.indicatorDef("obv"); len(d.Inputs) != 0 {
-		t.Skip("OBV has inputs now")
-	}
-	settingsOf(t, ts, "o1")
+	ts := openStudies(t, `{"panes":[{"symbol":"A:ONE","tf":"1h","indicators":[{"uid":"p1","id":"plain","params":{}}]}],"settings":{"volume":false}}`, withTestDefs)
+	settingsOf(t, ts, "p1")
 	if _, ok := ts.w.Find(settingsNoInput); !ok {
 		t.Errorf("no %q: %v", settingsNoInput, ts.w.Texts())
 	}
 	if _, ok := ts.w.Find("Timeframe"); !ok {
 		t.Error("no Timeframe")
+	}
+}
+
+// A long label has its line beside controls of 100, and a select's text that has no room is cut off.
+func TestSettingsColumnIs100(t *testing.T) {
+	ts := openStudies(t, emaAndRSI, nil)
+	card := settingsOf(t, ts, "r1")
+	label, ok := ts.w.Find("Smoothing (SMA, 0 = off)")
+	if !ok || label.Dy() > 24 || label.Max.X > card.Min.X+240 {
+		t.Errorf("the label of the RSI's third input is at %v, %v: %v", label, ok, ts.w.Texts())
+	}
+	for _, name := range []string{"close", "Same as chart (1h)"} {
+		if r, ok := ts.w.FindButton(name); !ok || r.Dx() != 100 || r.Max.X != card.Max.X-20 {
+			t.Errorf("the select %q is at %v, %v", name, r, ok)
+		}
 	}
 }
 
@@ -177,10 +214,11 @@ func TestSettingsSizes(t *testing.T) {
 		}
 		source, _ := ts.w.FindButton("close")
 		tf, _ := ts.w.FindButton("Same as chart (1h)")
-		if r := rel(source); r.Min.Y != dp(174) || r.Dy() != dp(34) || r.Max.X != dp(360) || r.Dx() < dp(100) {
+		// The controls' column is 100 wide whatever is in it, as TradingView's grid of 240 and 100.
+		if r := rel(source); r.Min.Y != dp(174) || r.Dy() != dp(34) || r.Max.X != dp(360) || r.Dx() != dp(100) {
 			t.Errorf("at %d×: the Source select is at %v", n, r)
 		}
-		if r := rel(tf); r.Min.Y != dp(224) || r.Dy() != dp(34) || r.Min.X != rel(source).Min.X || r.Max.X != dp(360) {
+		if r := rel(tf); r != image.Rect(dp(260), dp(224), dp(360), dp(258)) {
 			t.Errorf("at %d×: the Timeframe select is at %v, Source at %v", n, r, rel(source))
 		}
 		// The Length field is the first row's: its step buttons, which show under the pointer, are in a slot
@@ -302,12 +340,19 @@ func TestMinAndMax(t *testing.T) {
 	f := ts.settings.inputs[0]
 	most := 200.0
 	f.in.Max = &most
-	for _, c := range []struct{ typed, want string }{
-		{"0", "21"}, {"-3", "21"}, {"", "21"}, {"5000", "200"}, {"12.6", "13"}, {"7", "7"},
+	for _, c := range []struct{ typed, shown, want string }{
+		{"0", "0", "21"}, {"-3", "-3", "21"}, {"", "", "21"}, {"5000", "5000", "200"}, {"12.6", "126", "126"}, {"7", "7", "7"},
 	} {
 		typeIn(t, ts, "Length", c.typed)
-		if c.typed != "" && f.text.Text() != c.typed {
-			t.Errorf("typed %q, the field has %q", c.typed, f.text.Text())
+		if f.text.Text() != c.shown {
+			t.Errorf("typed %q, the field has %q, want %q", c.typed, f.text.Text(), c.shown)
+		}
+		// Enter leaves what isn't taken in the field, as TradingView does; leaving the field puts the old
+		// value back.
+		ts.w.Press(key.NameReturn, 0)
+		ts.w.Frame()
+		if c.want == "21" && f.text.Text() != c.shown {
+			t.Errorf("typed %q and Enter: the field has %q, want it left as %q", c.typed, f.text.Text(), c.shown)
 		}
 		ts.w.Press(key.NameTab, 0) // to the next control
 		ts.w.Frame()
@@ -523,8 +568,8 @@ func TestColourOfAHistogram(t *testing.T) {
 	semi := newSettingsOutput(ts.settings.def.Outputs[0], "", theme.Dark.Text)
 	semi.out.Color = "rgba(38,166,154,0.6)"
 	semi = newSettingsOutput(semi.out, "", theme.Dark.Text)
-	if semi.write || kit.HexColor(semi.color) != "#26a69a" {
-		t.Errorf("an output of rgba(38,166,154,0.6): write %v, shown %s", semi.write, kit.HexColor(semi.color))
+	if _, write := semi.written(); write || kit.HexColor(semi.color) != "#26a69a" {
+		t.Errorf("an output of rgba(38,166,154,0.6): written %v, shown %s", write, kit.HexColor(semi.color))
 	}
 }
 
@@ -772,7 +817,7 @@ func TestTimeField(t *testing.T) {
 	}
 	settingsOf(t, ts, "a1")
 	typeIn(t, ts, "Anchor", "yesterday")
-	ts.w.Press(key.NameReturn, 0)
+	ts.w.Press(key.NameTab, 0) // leaving the field puts back the time it had
 	ts.w.Frame()
 	if got := ts.settings.inputs[0].text.Text(); got != want.Format(timeLayout) {
 		t.Errorf("after a text that is no time the field has %q", got)
@@ -910,5 +955,197 @@ func TestTheBrowserReadsWhatTheSettingsWrite(t *testing.T) {
 	}
 	if string(got) != string(want) {
 		t.Errorf("the dialog writes\n%s\nand %s has\n%s", got, settingsFile, want)
+	}
+}
+
+// Cancel puts back whatever was changed: a colour, a select's option, the timeframe, and all of them after
+// "Reset settings".
+func TestCancelAfterEveryKindOfChange(t *testing.T) {
+	const js = `{"panes":[{"symbol":"A:ONE","tf":"1h","indicators":[` +
+		`{"uid":"e1","id":"ema","params":{"length":21,"source":"high"},"colors":{"value":"#ff0000"}}]}],"settings":{"volume":false}}`
+	for name, change := range map[string]func(t *testing.T, ts *testShell){
+		"a colour": func(t *testing.T, ts *testShell) {
+			pressButton(t, ts, "Style")
+			pressButton(t, ts, "Exponential Moving Average (EMA) colour")
+			ts.w.Frame()
+			pressButton(t, ts, "#ff9800")
+			ts.w.Press(key.NameEscape, 0)
+			ts.w.Frame()
+		},
+		"a source": func(t *testing.T, ts *testShell) {
+			pressButton(t, ts, "high")
+			pressText(t, ts, "low")
+		},
+		"a timeframe": func(t *testing.T, ts *testShell) {
+			pressButton(t, ts, "Same as chart (1h)")
+			pressText(t, ts, "1M")
+		},
+		"Reset settings": func(t *testing.T, ts *testShell) {
+			pressButton(t, ts, "Defaults")
+			pressText(t, ts, resetSettings)
+		},
+	} {
+		ts := openStudies(t, js, nil)
+		before := stateBytes(t, ts)
+		was := studyByID(t, ts.chart, "e1")
+		settingsOf(t, ts, "e1")
+		pressButton(t, ts, "Inputs")
+		change(t, ts)
+		ts.w.Frame()
+		waitForStudies(t, ts)
+		last := func(st chart.Study) float64 { return st.Series[0].Values[len(st.Series[0].Values)-1] }
+		if got := studyByID(t, ts.chart, "e1"); got.Args == was.Args && got.Series[0].Color == was.Series[0].Color && last(got) == last(was) {
+			t.Errorf("%s: the chart doesn't show the change: EMA %s in %v", name, got.Args, got.Series[0].Color)
+		}
+		pressButton(t, ts, "Cancel")
+		waitForStudies(t, ts)
+		if got := studyByID(t, ts.chart, "e1"); got.Args != was.Args || got.Series[0].Color != was.Series[0].Color || last(got) != last(was) {
+			t.Errorf("%s, then Cancel: the chart has EMA %s in %v, had %s in %v", name, got.Args, got.Series[0].Color, was.Args, was.Series[0].Color)
+		}
+		if got := stateBytes(t, ts); got != before {
+			t.Errorf("%s, then Cancel, wrote the state:\n%s", name, got)
+		}
+		ts.Close()
+	}
+}
+
+// A change of the state from elsewhere while the dialog shows a preview keeps the preview and the other
+// change, writes nothing of the form, and Ok then writes the form beside it.
+func TestTheStateChangesDuringAPreview(t *testing.T) {
+	ts := openStudies(t, emaAndRSI, nil)
+	settingsOf(t, ts, "e1")
+	typeIn(t, ts, "Length", "77")
+	ts.w.Press(key.NameReturn, 0)
+	ts.w.Frame()
+	waitForStudies(t, ts)
+	ts.toggleIndicator("r1") // as a browser tab would: the state changes and the view follows it
+	ts.w.Frame()
+	waitForStudies(t, ts)
+	if !ts.settings.dialog.IsOpen(&ts.host) {
+		t.Fatal("the dialog closed")
+	}
+	if got := studyByID(t, ts.chart, "e1").Args; got != "77" || !studyByID(t, ts.chart, "r1").Hidden {
+		t.Errorf("after the other change the chart has EMA %s, the RSI hidden %v", got, studyByID(t, ts.chart, "r1").Hidden)
+	}
+	if p := paramsOf(t, ts, 0); p["length"] != 21.0 {
+		t.Errorf("the form was written with the other change: %v", p)
+	}
+	// Nothing more is computed while nothing changes.
+	runs := len(ts.data.computes())
+	for range 5 {
+		ts.w.Frame()
+	}
+	waitForStudies(t, ts)
+	if got := len(ts.data.computes()); got != runs {
+		t.Errorf("idle frames with a preview computed %d more times", got-runs)
+	}
+	pressButton(t, ts, "Ok")
+	inds := paneIndicators(t, ts)
+	if p := paramsOf(t, ts, 0); p["length"] != 77.0 || inds[1].(map[string]any)["hidden"] != true {
+		t.Errorf("after Ok the state's indicators are %v", inds)
+	}
+}
+
+// A step that doesn't move the value isn't a change: after "Reset settings" an arrow down at the input's
+// least leaves Ok writing empty params.
+func TestAStepThatMovesNothingIsNoChange(t *testing.T) {
+	ts := openStudies(t, `{"panes":[{"symbol":"A:ONE","tf":"1h","indicators":[{"uid":"f1","id":"floor","params":{"n":5}}]}],"settings":{"volume":false}}`, withTestDefs)
+	settingsOf(t, ts, "f1")
+	pressButton(t, ts, "Defaults")
+	pressText(t, ts, resetSettings)
+	x, y := fieldOf(t, ts, "N")
+	ts.w.Click(x, y)
+	ts.w.Frame()
+	ts.w.Press(key.NameDownArrow, 0)
+	ts.w.Frame()
+	if got := ts.settings.inputs[0].text.Text(); got != "1" {
+		t.Fatalf("after the reset and a step down the field has %q", got)
+	}
+	pressButton(t, ts, "Ok")
+	if in := paneIndicators(t, ts)[0]; !isJSON(t, in, `{"uid":"f1","id":"floor","params":{},"colors":{}}`) {
+		t.Errorf("after Ok the indicator is %v", in)
+	}
+}
+
+// Settings asked for while another indicator's are open, with a view that is older than the state: the
+// open dialog closes first, and the indicator is looked up in the view as it is after that.
+func TestSettingsOverAStaleView(t *testing.T) {
+	ts := openStudies(t, emaAndRSI, nil)
+	settingsOf(t, ts, "e1")
+	ts.store.Update("test", func(st *state.State) { st.Panes[0].Indicators = st.Panes[0].Indicators[1:] })
+	ts.openSettings("r1")
+	ts.w.Frame()
+	ts.w.Frame()
+	if !ts.settings.dialog.IsOpen(&ts.host) || ts.settings.uid != "r1" {
+		t.Errorf("the dialog is open %v for %q", ts.settings.dialog.IsOpen(&ts.host), ts.settings.uid)
+	}
+}
+
+// The anchor is the last raw bar that isn't after the clicked time; before the first bar it is the first.
+func TestAnchorBar(t *testing.T) {
+	bars := []series.Candle{{Time: 100}, {Time: 200}, {Time: 300}}
+	for at, want := range map[int64]int{50: 0, 100: 0, 150: 0, 200: 1, 299: 1, 300: 2, 900: 2} {
+		if got := anchorBar(bars, at); got != want {
+			t.Errorf("a click at %d anchors to bar %d, want %d", at, got, want)
+		}
+	}
+}
+
+// Removing the indicator that waits for its anchor ends the wait.
+func TestRemovingTheIndicatorEndsThePick(t *testing.T) {
+	ts := openStudies(t, avwapState, nil)
+	ts.pickAnchor("a1", "anchor")
+	ts.w.Frame()
+	if !ts.chart.PickingBar() {
+		t.Fatal("the chart doesn't wait")
+	}
+	ts.removeIndicator("a1")
+	ts.w.Frame()
+	if ts.chart.PickingBar() || ts.settings.anchor.on {
+		t.Errorf("after the removal the chart waits %v, the shell %v", ts.chart.PickingBar(), ts.settings.anchor.on)
+	}
+}
+
+// A colour that was saved with an opacity, which only a hand-edited file has, stays as it is unless that
+// output's colour is picked.
+func TestASavedOpacityIsKept(t *testing.T) {
+	for _, saved := range []string{"rgba(255,0,0,0.5)", "#ff000080"} {
+		ts := openStudies(t, `{"panes":[{"symbol":"A:ONE","tf":"1h","indicators":[`+
+			`{"uid":"e1","id":"ema","params":{"length":21},"colors":{"value":"`+saved+`"}}]}],"settings":{"volume":false}}`, nil)
+		settingsOf(t, ts, "e1")
+		pressButton(t, ts, "Inputs")
+		typeIn(t, ts, "Length", "30")
+		pressButton(t, ts, "Ok")
+		if in := paneIndicators(t, ts)[0].(map[string]any); !isJSON(t, in["colors"], `{"value":"`+saved+`"}`) || paramsOf(t, ts, 0)["length"] != 30.0 {
+			t.Errorf("%s: after a change of the length the EMA is %v", saved, in)
+		}
+		settingsOf(t, ts, "e1")
+		pressButton(t, ts, "Style")
+		pressButton(t, ts, "Exponential Moving Average (EMA) colour")
+		ts.w.Frame()
+		pressButton(t, ts, "#ff9800")
+		ts.w.Press(key.NameEscape, 0)
+		ts.w.Frame()
+		pressButton(t, ts, "Ok")
+		if in := paneIndicators(t, ts)[0].(map[string]any); !isJSON(t, in["colors"], `{"value":"#ff9800"}`) {
+			t.Errorf("%s: after a pick the EMA's colours are %v", saved, in["colors"])
+		}
+		ts.Close()
+	}
+}
+
+// Adding an indicator with a time input from the Indicators dialog says one thing, as the browser version:
+// where to click.
+func TestOneToastForAnAnchoredIndicator(t *testing.T) {
+	ts := openPicker(t, image.Pt(1280, 800), 1, nil)
+	ts.w.Type("anchored vwap")
+	ts.w.Frame()
+	ts.clickText(t, "Anchored VWAP")
+	ts.w.Frame()
+	if _, ok := ts.w.Find(anchorToast); !ok || !ts.chart.PickingBar() {
+		t.Errorf("no %q, or the chart doesn't wait (%v): %v", anchorToast, ts.chart.PickingBar(), ts.w.Texts())
+	}
+	if _, ok := ts.w.Find("Added Anchored VWAP"); ok {
+		t.Error("it also says \"Added Anchored VWAP\"")
 	}
 }

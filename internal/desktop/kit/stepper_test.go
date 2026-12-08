@@ -205,3 +205,67 @@ func TestDialogKeepsItsTop(t *testing.T) {
 		t.Errorf("without KeepTop the higher dialog is at %v, want %v", got, want)
 	}
 }
+
+// A field without Stepper draws no frame while the pointer moves on it: it asks where the pointer is only
+// for its step buttons.
+func TestAPlainFieldDrawsNoFrameForAMove(t *testing.T) {
+	plain, stepped := TextField{Width: 100}, TextField{Numeric: true, Stepper: true, Width: 100}
+	w := newForm(t, 1, &plain, &stepped)
+	w.Move(40, 27) // onto the first field, at 20,10
+	w.Frame()
+	before := w.Frames()
+	w.Move(60, 30)
+	w.Move(80, 25)
+	if got := w.Frames() - before; got != 0 {
+		t.Errorf("two moves on a plain field drew %d frames", got)
+	}
+	if !plain.Hovered() {
+		t.Error("the plain field doesn't know the pointer is on it")
+	}
+	w.Move(40, 67) // onto the second, at 20,50
+	w.Frame()
+	before = w.Frames()
+	w.Move(110, 60) // onto its Increase button, which is drawn under the pointer
+	if got := w.Frames() - before; got == 0 {
+		t.Error("a move onto a step button drew no frame")
+	}
+}
+
+// A Whole number field takes no decimal point, as TradingView's whole-number inputs.
+func TestWholeNumberField(t *testing.T) {
+	whole, any := TextField{Numeric: true, Whole: true}, TextField{Numeric: true}
+	w := newForm(t, 1, &whole, &any)
+	w.do(whole.Focus)
+	w.Type("2.7")
+	if whole.Text() != "27" {
+		t.Errorf("2.7 typed into a whole-number field is %q", whole.Text())
+	}
+	w.do(any.Focus)
+	w.Type("2.7")
+	if any.Text() != "2.7" {
+		t.Errorf("2.7 typed into a number field is %q", any.Text())
+	}
+}
+
+// KeepTop is about the card's height changing in one window: when the window's size changes the card is
+// in its middle again.
+func TestKeepTopLetsGoWhenTheWindowChanges(t *testing.T) {
+	w, h, _ := dialogWindow(t, image.Pt(1280, 800), 1, nil)
+	height := 100
+	d := &Dialog{Title: "RSI", NoScrim: true, KeepTop: true, Body: func(gtx layout.Context) layout.Dimensions {
+		return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, height)}
+	}}
+	d.Open(h, nil)
+	w.Frame()
+	height = 300
+	w.Frame()
+	if got := d.Rect().Min.Y; got != 306 {
+		t.Fatalf("higher, the dialog's top is at %d, want 306", got)
+	}
+	w.Resize(image.Pt(1280, 1200))
+	w.Frame()
+	// 388 high in a window of 1200.
+	if got, want := d.Rect(), image.Rect(450, 406, 830, 794); got != want {
+		t.Errorf("after the window grew the dialog is at %v, want %v", got, want)
+	}
+}

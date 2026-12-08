@@ -425,26 +425,26 @@ func (c *Chart) gtx() layout.Context {
 	return gtx
 }
 
-// With PickBar a click on the plot reports the bar under it and starts no pan; a press that is dragged
-// away picks nothing, and Esc ends the wait.
+// With PickBar a click on the plot reports the bar under it. A drag pans as always and picks nothing, as
+// in the browser version, and Esc ends the wait.
 func TestPickBar(t *testing.T) {
 	c := testChart()
 	m := newMouse(c)
-	v := c.view
 	if _, ok := c.PickedBar(); ok {
 		t.Fatal("a bar was picked before PickBar")
 	}
 	c.PickBar(true)
-	// A drag while the chart waits moves nothing and picks nothing.
+	ro := c.view.RightOffset
 	m.press(800, 400)
 	m.drag(1000, 410)
-	if c.dragging || c.view != v {
-		t.Fatalf("a press while picking started a pan: dragging %v, view %+v, was %+v", c.dragging, c.view, v)
+	if want := ro - 100/c.view.Spacing; math.Abs(c.view.RightOffset-want) > 1e-6 {
+		t.Fatalf("a drag while picking: right offset %v, want %v", c.view.RightOffset, want)
 	}
 	m.release(1000, 410)
-	if _, ok := c.PickedBar(); ok || !c.PickingBar() {
-		t.Fatalf("a drag picked a bar, or ended the wait (picking %v)", c.PickingBar())
+	if _, ok := c.PickedBar(); ok || !c.PickingBar() || c.dragging {
+		t.Fatalf("a drag picked a bar, or ended the wait (picking %v, dragging %v)", c.PickingBar(), c.dragging)
 	}
+	v := c.view
 	// A click on an axis isn't on the plot.
 	m.click(axisX, 400)
 	if _, ok := c.PickedBar(); ok || !c.PickingBar() {
@@ -463,12 +463,6 @@ func TestPickBar(t *testing.T) {
 	if c.view != v || c.dragging {
 		t.Fatalf("the pick moved the view: %+v, was %+v", c.view, v)
 	}
-	// The next press pans again.
-	m.press(800, 400)
-	if !c.dragging {
-		t.Fatal("after the pick a press doesn't start a pan")
-	}
-	m.release(800, 400)
 
 	// Esc ends the wait, and is the chart's only while it waits.
 	c.PickBar(true)

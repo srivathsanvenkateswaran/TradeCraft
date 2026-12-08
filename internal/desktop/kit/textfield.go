@@ -39,6 +39,7 @@ type TextField struct {
 	Size     Size
 	Centered bool    // the text is in the middle
 	Numeric  bool    // takes digits, one sign before them and one decimal point
+	Whole    bool    // a Numeric field that takes no decimal point
 	Caps     bool    // letters are typed as capitals, as in tradingview.com's change-interval box
 	Width    unit.Dp // 0: as wide as the constraints
 	// Invalid draws the ring in the Down colour, with or without the focus, for a text that is no good.
@@ -298,6 +299,9 @@ func (f *TextField) configure() {
 	e.Filter, e.InputHint = "", key.HintAny
 	if f.Numeric {
 		e.Filter, e.InputHint = "0123456789+-.", key.HintNumeric
+		if f.Whole {
+			e.Filter = "0123456789+-"
+		}
 	}
 }
 
@@ -505,7 +509,7 @@ func (f *TextField) edited() {
 		}
 	}
 	if f.Numeric {
-		if n, at := number(s, f.text, start); n != s {
+		if n, at := number(s, f.text, start, f.Whole); n != s {
 			s, start, end = n, at, at
 			f.put(s)
 			f.editor.SetCaret(at, at)
@@ -539,7 +543,7 @@ func (f *TextField) undo(redo bool) {
 
 // number is what of s can be a number while it is typed, and where the caret is in it: digits, a sign before
 // them and one decimal point. What was typed before the sign that the text had is left out.
-func number(s, was string, caret int) (string, int) {
+func number(s, was string, caret int, whole bool) (string, int) {
 	const signs = "+-"
 	runes := []rune(s)
 	from := 0
@@ -552,7 +556,7 @@ func number(s, was string, caret int) (string, int) {
 		}
 	}
 	var n []byte
-	at, point := 0, false
+	at, point := 0, whole // a whole number has had its point
 	for i, r := range runes {
 		switch {
 		case i < from:
@@ -585,8 +589,12 @@ type fieldMouse struct {
 // on the text, and the field does those around it, double clicks and drags.
 func (f *TextField) readPointer(gtx layout.Context) (m fieldMouse) {
 	for {
-		ev, ok := gtx.Event(pointer.Filter{Target: f, Kinds: pointer.Press | pointer.Drag | pointer.Release | pointer.Cancel |
-			pointer.Enter | pointer.Leave | pointer.Move})
+		// Only a field with step buttons asks where the pointer is: each move is a frame.
+		kinds := pointer.Press | pointer.Drag | pointer.Release | pointer.Cancel | pointer.Enter | pointer.Leave
+		if f.Stepper && f.Numeric {
+			kinds |= pointer.Move
+		}
+		ev, ok := gtx.Event(pointer.Filter{Target: f, Kinds: kinds})
 		if !ok {
 			return m
 		}

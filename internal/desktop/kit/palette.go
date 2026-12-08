@@ -14,7 +14,6 @@ import (
 // (tradingview-ui-measurements.md, 8.4 and 8.3).
 const (
 	paletteCols             = 10
-	paletteRows             = len(paletteColors) / paletteCols
 	paletteWidth    unit.Dp = 250
 	paletteSwatch   unit.Dp = 17 // a swatch's side
 	palettePitch    unit.Dp = 23 // from one swatch to the next, across and down
