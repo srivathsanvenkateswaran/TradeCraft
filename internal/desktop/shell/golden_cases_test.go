@@ -48,6 +48,8 @@ var goldenScenes = []string{
 	"bottom-marked",    // the range 3M shown, the pointer still on its marked tab
 	"bottom-zones",     // the clock's menu open, the pointer on the local time's row
 	"bottom-narrow",    // a window 360 dp wide: the ranges' menu open over its button
+	"settings",         // the Settings dialog on Symbol, the pointer on the section Status line
+	"settings-canvas",  // its section Canvas: the horizontal lines off and 30% above, both on the chart already
 }
 
 // committedCases is the golden images in testdata/golden: every scene in both themes at 1× and 2×.

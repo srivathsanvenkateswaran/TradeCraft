@@ -396,21 +396,27 @@ func TestTabScrollsTheHeader(t *testing.T) {
 	if ts.header.scroll != at-30 || !ts.header.kind.Focused() {
 		t.Errorf("after the wheel the header is at %d, was %d", ts.header.scroll, at)
 	}
-	// The dot is no stop: the next two Tabs are the bottom bar's, which in a window this narrow has the
-	// ranges' menu button and the clock. Then the menu's button again and the symbol, back at the start.
-	// (The pointer leaves first: while it is over the header, the arrows are buttons too.)
+	// Settings is the header's last stop, at its right end. (The pointer leaves first: while it is over
+	// the header, the arrows are buttons too.)
 	ts.w.Move(150, 400)
 	ts.w.Press(key.NameTab, 0)
+	ts.w.Frame()
+	if r := button(t, ts.w, settingsName); !ts.header.settings.Focused() || r.Max.X > 300 {
+		t.Errorf("the twelfth Tab didn't bring the Settings button into view: focused %v, at %v", ts.header.settings.Focused(), r)
+	}
+	// The dot is no stop: the next two Tabs are the bottom bar's, which in a window this narrow has the
+	// ranges' menu button and the clock. Then the menu's button again and the symbol, back at the start.
+	ts.w.Press(key.NameTab, 0)
 	if !ts.bottom.more.Focused() {
-		t.Error("the twelfth Tab didn't reach the bottom bar's Date Range button")
+		t.Error("the thirteenth Tab didn't reach the bottom bar's Date Range button")
 	}
 	ts.w.Press(key.NameTab, 0)
 	if !ts.bottom.clock.Focused() {
-		t.Error("the thirteenth Tab didn't reach the clock")
+		t.Error("the fourteenth Tab didn't reach the clock")
 	}
 	ts.w.Press(key.NameTab, 0)
 	if !ts.header.menu.Focused() {
-		t.Error("the fourteenth Tab didn't come back to the main menu's button")
+		t.Error("the fifteenth Tab didn't come back to the main menu's button")
 	}
 	ts.w.Press(key.NameTab, 0)
 	ts.w.Frame()
@@ -591,10 +597,16 @@ func TestNarrowWindowKeepsTheChart(t *testing.T) {
 	if ts.header.scroll != 40 {
 		t.Errorf("a vertical wheel moved the header to %d", ts.header.scroll)
 	}
+	// An arrow moves the header by what shows between the arrows, 200 here: the second click is at the end.
+	press(t, ts.w, "Scroll right")
+	ts.w.Frame()
+	if want := min(240, most); ts.header.scroll != want {
+		t.Errorf("after the arrow the header is at %d, want %d", ts.header.scroll, want)
+	}
 	press(t, ts.w, "Scroll right")
 	ts.w.Frame()
 	if ts.header.scroll != most {
-		t.Errorf("after the arrow the header is at %d of %d", ts.header.scroll, most)
+		t.Errorf("after the second arrow the header is at %d of %d", ts.header.scroll, most)
 	}
 	if r := ts.header.dotRect; r.Max.X != 300 {
 		t.Errorf("scrolled to the end the status is at %v", r)

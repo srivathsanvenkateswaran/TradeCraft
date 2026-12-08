@@ -83,14 +83,10 @@ func TestCommandsRunInAFrame(t *testing.T) {
 // take the key of a disabled one, and do nothing without a field.
 func TestEditCommandsReachTheFocusedField(t *testing.T) {
 	ks := newKeyShell(t)
-	for _, c := range []Command{CmdUndo, CmdRedo, CmdCut, CmdCopy, CmdPaste, CmdSelectAll, CmdHelp, CmdThemeDark, CmdThemeLight} {
+	for _, c := range []Command{CmdSettings, CmdUndo, CmdRedo, CmdCut, CmdCopy, CmdPaste, CmdSelectAll, CmdHelp, CmdThemeDark, CmdThemeLight} {
 		if !ks.Enabled(c) {
 			t.Errorf("command %d is disabled", c)
 		}
-	}
-	// Settings waits for Task 49's dialog.
-	if ks.Enabled(CmdSettings) {
-		t.Error("Settings is enabled before there is a Settings dialog")
 	}
 
 	// Without a field nothing happens.

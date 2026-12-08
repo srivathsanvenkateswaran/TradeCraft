@@ -15,7 +15,7 @@ import (
 type Command uint8
 
 const (
-	CmdSettings Command = iota // the Settings dialog, which Task 49 builds
+	CmdSettings Command = iota // the Settings dialog (settings.go)
 	// CmdHelp opens the README, as the main menu's Help does. No menu sends it on the Mac, where
 	// TradingView Desktop has no Help menu.
 	CmdHelp
@@ -51,8 +51,8 @@ func (s *Shell) Do(c Command) {
 // AppKit's menu takes the key equivalent of a disabled item and drops it (macmenu's
 // TestADisabledItemTakesItsKey): ⌘Z on a disabled Undo wouldn't reach the field. So the Edit menu's items are
 // always enabled and do nothing when no field has the keyboard, as nothing else in 1b reads those keys.
-// Settings waits for Task 49's dialog.
-func (s *Shell) Enabled(c Command) bool { return c != CmdSettings }
+// Settings… is too: chosen while a dialog is open, it does nothing.
+func (s *Shell) Enabled(c Command) bool { return true }
 
 // Checked is whether c has a check mark: the theme on screen does. It may be called on any goroutine.
 func (s *Shell) Checked(c Command) bool {
@@ -74,7 +74,7 @@ func (s *Shell) runCommands(gtx layout.Context) {
 	for _, c := range queued {
 		switch c {
 		case CmdSettings:
-			s.openSettings(gtx)
+			s.openSettings()
 		case CmdHelp:
 			s.cfg.OpenURL(helpURL)
 		case CmdUndo:
@@ -96,7 +96,3 @@ func (s *Shell) runCommands(gtx layout.Context) {
 		}
 	}
 }
-
-// openSettings opens the Settings dialog. Task 49 builds it; until then there is nothing to open, and
-// Enabled keeps the menu's item disabled.
-func (s *Shell) openSettings(gtx layout.Context) {}

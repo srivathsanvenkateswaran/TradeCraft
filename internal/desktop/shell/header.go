@@ -19,6 +19,7 @@ import (
 	"gioui.org/op/paint"
 	"gioui.org/unit"
 
+	"tradecraft/internal/desktop/icons"
 	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/desktop/loader"
 	"tradecraft/internal/desktop/theme"
@@ -59,6 +60,10 @@ const (
 	// TradingView has nothing like it; the box is as wide as one of its icon buttons.
 	statusWidth = 38
 	statusDot   = 9
+	// The Settings button is as wide as the header is high, as TradingView's, with the gear in its middle:
+	// TradingView's drawing is 21 × 18 in its box of 28.
+	settingsButtonWidth = 38
+	settingsIconSize    = 20
 )
 
 // helpURL is what Help opens: the README, as today's browser version's Help does.
@@ -93,6 +98,7 @@ var amber = theme.Hex("#f7a600")
 type header struct {
 	menu, symbol, more kit.Area
 	kind               kit.Area        // the chart-type button (charttype.go)
+	settings           kit.Area        // opens the Settings dialog (settings.go)
 	left, right        kit.Area        // the arrows of a header wider than the window
 	dot                kit.Hint        // the data sources' dot: a tooltip, and no stop for Tab
 	dotRect            image.Rectangle // where the dot's box was drawn last, in px of the window
@@ -252,6 +258,9 @@ func (s *Shell) headerEvents(gtx layout.Context) {
 	for h.kind.Clicked(gtx) {
 		s.toggleTypeMenu(gtx)
 	}
+	for h.settings.Clicked(gtx) {
+		s.openSettings()
+	}
 	picked := ""
 	for _, b := range h.shownTfs {
 		for b.area.Clicked(gtx) {
@@ -353,10 +362,11 @@ func (s *Shell) layoutHeader(gtx layout.Context, r image.Rectangle) {
 	x += dp(separatorWidth)
 	typeX := x
 	x += dp(typeButtonWidth)
-	content := x + dp(statusWidth)
+	content := x + dp(settingsButtonWidth) + dp(statusWidth)
 	h.most = max(0, content-room)
 	h.scroll = max(0, min(h.scroll, h.most))
 	statusX := max(room, content) - dp(statusWidth)
+	settingsX := statusX - dp(settingsButtonWidth)
 
 	strip := image.Rect(menuW, 0, r.Dx(), height)
 	defer clip.Rect(strip).Push(gtx.Ops).Pop()
@@ -440,6 +450,22 @@ func (s *Shell) layoutHeader(gtx layout.Context, r image.Rectangle) {
 	// The chart type.
 	at(typeX, 0, func() { s.layoutTypeButton(gtx, image.Pt(dp(typeButtonWidth), height), cols) })
 	reveal(&h.kind, typeX, dp(typeButtonWidth))
+
+	// Settings, at the right as on TradingView, before the dot.
+	at(settingsX, 0, func() {
+		a := &h.settings
+		if a.Label == "" {
+			a.Label, a.Tip = settingsName, kit.Tip{Name: settingsName}
+		}
+		box := image.Rect(0, 0, dp(settingsButtonWidth), height)
+		barFill(gtx, th, box, a, false, cols)
+		px := dp(settingsIconSize)
+		t := op.Offset(image.Pt((box.Dx()-px)/2, (height-px)/2)).Push(gtx.Ops)
+		icons.Settings.Draw(gtx, settingsIconSize, th.Text)
+		t.Pop()
+		a.Layout(gtx, th, box.Size(), barRadius)
+	})
+	reveal(&h.settings, settingsX, dp(settingsButtonWidth))
 
 	// The data sources' dot.
 	at(statusX, 0, func() {

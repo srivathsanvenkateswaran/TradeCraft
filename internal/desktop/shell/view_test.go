@@ -69,7 +69,8 @@ func isJSON(t *testing.T, got any, js string) bool {
 
 func TestViewDefaults(t *testing.T) {
 	v := viewOf(parse(t, "{}"))
-	want := view{Symbol: "BINANCE:BTCUSDT", TF: "1D", Type: chart.Candles, Theme: "dark", Volume: true, Bars: 3000, ActiveList: "Main"}
+	want := view{Symbol: "BINANCE:BTCUSDT", TF: "1D", Type: chart.Candles, Theme: "dark", Volume: true, Bars: 3000, ActiveList: "Main",
+		VertGrid: true, HorzGrid: true, MarginTop: 10, MarginBottom: 8} // TradingView's margins
 	got := v
 	got.Indicators, got.Lists = nil, nil
 	// The default list is shown while the state has none.
@@ -401,5 +402,27 @@ func TestLogFollowsThePane(t *testing.T) {
 	ts.w.Frame()
 	if ts.chart.Mode() != scale.Percent {
 		t.Errorf("log off from percent: mode %v", ts.chart.Mode())
+	}
+}
+
+// The chart look's grid and margins are read as today's browser version reads them: a grid that is none
+// of its four names is both, and a margin is kept within 0 and 50.
+func TestViewLook(t *testing.T) {
+	for _, tc := range []struct {
+		look        string
+		vert, horz  bool
+		top, bottom int
+	}{
+		{`{}`, true, true, 10, 8},
+		{`{"grid":"vert","marginTop":0,"marginBottom":50}`, true, false, 0, 50},
+		{`{"grid":"horz","marginTop":-3,"marginBottom":77}`, false, true, 0, 50},
+		{`{"grid":"none"}`, false, false, 10, 8},
+		{`{"grid":"dots","marginTop":"x"}`, true, true, 10, 8},
+	} {
+		v := viewOf(parse(t, `{"settings":{"look":`+tc.look+`}}`))
+		if v.VertGrid != tc.vert || v.HorzGrid != tc.horz || v.MarginTop != tc.top || v.MarginBottom != tc.bottom {
+			t.Errorf("look %s: lines %v and %v, margins %d and %d; want %v and %v, %d and %d",
+				tc.look, v.VertGrid, v.HorzGrid, v.MarginTop, v.MarginBottom, tc.vert, tc.horz, tc.top, tc.bottom)
+		}
 	}
 }

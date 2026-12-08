@@ -184,6 +184,19 @@ var goldenPoses = map[string]goldenScene{
 		r, _ := findIn(ts.w, ts.bottom.rangeMenu.Rect(), "1 year in 1 day intervals")
 		ts.w.Move(centre(r))
 	}},
+	"settings": {pose: func(t *testing.T, ts *testShell, s float32) {
+		ts.cfg.DataDir = "/Users/me/TradeCraft/data"
+		press(t, ts.w, settingsName)
+		ts.w.Frame()
+		ts.w.Move(centre(button(t, ts.w, "Status line")))
+	}},
+	"settings-canvas": {pose: func(t *testing.T, ts *testShell, s float32) {
+		press(t, ts.w, settingsName)
+		ts.w.Frame()
+		ts.section(t, "Canvas")
+		press(t, ts.w, "Horizontal grid lines")
+		ts.retype(t, "Top", "Bottom", "30")
+	}},
 	// Half a second into the load, so that the dots are at three different points of their pulse.
 	"loading": {
 		stillLoading: true,

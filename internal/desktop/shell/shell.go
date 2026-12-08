@@ -56,6 +56,9 @@ type Config struct {
 	Now     func() time.Time // time.Now when nil
 	Wake    func()           // the window's Invalidate, safe to call from any goroutine
 	OpenURL func(url string) // the system's browser, or a new tab; nil does nothing
+	// DataDir is the folder that everything is saved in, which the Settings dialog names: the desktop's data
+	// folder, or the server's for a page. Empty leaves the line out.
+	DataDir string
 	// Visible is whether the window can be seen: not minimised and not covered. The watchlist asks for no
 	// quotes while it can't. It is called on a goroutine of the shell's; nil is always.
 	Visible func() bool
@@ -120,6 +123,7 @@ type Shell struct {
 	ranges   ranges    // ranges.go
 	// watchlist is the side panel's content (watchlist.go).
 	watchlist watchlist
+	settings  settingsDialog // settings.go
 
 	closeOnce sync.Once
 }
@@ -165,6 +169,7 @@ func New(cfg Config) *Shell {
 	s.initSearch()
 	s.initSide()
 	s.initWatchlist()
+	s.initSettings()
 	s.sync() // the theme, and the first load
 	return s
 }

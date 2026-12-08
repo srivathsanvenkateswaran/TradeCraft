@@ -1,0 +1,612 @@
+package shell
+
+import (
+	"encoding/json"
+	"image"
+	"strings"
+	"testing"
+	"time"
+
+	"gioui.org/io/key"
+
+	"tradecraft/internal/desktop/chart"
+	"tradecraft/internal/desktop/kit"
+	"tradecraft/internal/state"
+)
+
+// settingsShell is a shell on stateJSON with its first chart on screen and the Settings dialog open.
+func settingsShell(t *testing.T, stateJSON string) *testShell {
+	t.Helper()
+	ts := headerShell(t, stateJSON)
+	press(t, ts.w, settingsName)
+	if !ts.settings.dialog.IsOpen(&ts.host) {
+		t.Fatal("a click on the header's Settings button didn't open the dialog")
+	}
+	ts.w.Frame()
+	return ts
+}
+
+// section shows the dialog's section called name.
+func (ts *testShell) section(t *testing.T, name string) {
+	t.Helper()
+	press(t, ts.w, name)
+	ts.w.Frame()
+}
+
+// retype puts text into the number field of the row called label, in place of what it has. widest is the
+// widest label of the section's rows with a control, after which the controls start.
+func (ts *testShell) retype(t *testing.T, label, widest, text string) {
+	t.Helper()
+	card := ts.settings.dialog.Rect()
+	row, ok := findIn(ts.w, card, label)
+	if !ok {
+		t.Fatalf("the dialog has no row %q", label)
+	}
+	col, ok := findIn(ts.w, card, widest)
+	if !ok {
+		t.Fatalf("the dialog has no row %q", widest)
+	}
+	ts.w.Click(float32(col.Max.X+20+30), float32(row.Min.Y+row.Max.Y)/2)
+	ts.Do(CmdSelectAll)
+	ts.w.Frame()
+	if text == "" {
+		ts.w.Press(key.NameDeleteBackward, 0)
+		return
+	}
+	ts.w.Type(text)
+}
+
+// settingsJSON is the state's settings as JSON, "null" without any.
+func (ts *testShell) settingsJSON(t *testing.T) map[string]json.RawMessage {
+	t.Helper()
+	var b []byte
+	ts.store.View(func(st *state.State) {
+		var err error
+		if b, err = st.Marshal(); err != nil {
+			t.Fatal(err)
+		}
+	})
+	var all struct {
+		Settings map[string]json.RawMessage `json:"settings"`
+	}
+	if err := json.Unmarshal(b, &all); err != nil {
+		t.Fatal(err)
+	}
+	return all.Settings
+}
+
+// The header has TradingView's Settings button, at its right before the data sources' dot, with the
+// tooltip "Settings". It opens the dialog, and so does the menu bar's Settings…, which is enabled.
+func TestSettingsButton(t *testing.T) {
+	ts := headerShell(t, "")
+	r := button(t, ts.w, settingsName)
+	dot := ts.header.dotRect
+	if r.Dx() != 38 || r.Dy() != 38 || r.Min.Y != 0 || r.Max.X != dot.Min.X {
+		t.Errorf("the Settings button is at %v, want 38 × 38 at the top, ending where the dot's box starts at %d", r, dot.Min.X)
+	}
+	if ts.header.settings.Tip.Name != "Settings" || !ts.header.settings.Tip.Keys.IsZero() {
+		t.Errorf("its tooltip is %+v, want Settings without a key", ts.header.settings.Tip)
+	}
+	if !ts.Enabled(CmdSettings) {
+		t.Error("the menu bar's Settings… is disabled")
+	}
+	press(t, ts.w, settingsName)
+	d := &ts.settings.dialog
+	if !d.IsOpen(&ts.host) {
+		t.Fatal("a click didn't open the dialog")
+	}
+	ts.w.Frame()
+	if _, ok := ts.w.Find("Settings"); !ok {
+		t.Error("the dialog has no title Settings")
+	}
+	press(t, ts.w, "Cancel")
+	if d.IsOpen(&ts.host) {
+		t.Fatal("Cancel left the dialog open")
+	}
+
+	// From the menu bar.
+	ts.Do(CmdSettings)
+	ts.w.Frame()
+	if !d.IsOpen(&ts.host) {
+		t.Fatal("the menu bar's Settings… didn't open the dialog")
+	}
+	// Asked again while it is open, or while another dialog is, it does nothing.
+	ts.Do(CmdSettings)
+	ts.w.Frame()
+	if !d.IsOpen(&ts.host) {
+		t.Error("a second Settings… closed the dialog")
+	}
+	press(t, ts.w, "Cancel")
+	ts.w.Press("B", 0) // symbol search
+	if !ts.host.Modal() {
+		t.Fatal("a letter didn't open symbol search")
+	}
+	ts.Do(CmdSettings)
+	ts.w.Frame()
+	if d.IsOpen(&ts.host) {
+		t.Error("Settings… opened over another dialog")
+	}
+}
+
+// The dialog shows what the state has: the sections Symbol, Status line and Canvas, with the time zone,
+// the number of bars, the volume, the grid's lines and the margins.
+func TestSettingsShowsTheState(t *testing.T) {
+	ts := settingsShell(t, `{"settings":{"bars":4500,"utc":true,"volume":false,"look":{"grid":"vert","marginTop":25,"marginBottom":0}}}`)
+	d := &ts.settings
+	if got := d.tabs.Labels; strings.Join(got, ", ") != "Symbol, Status line, Canvas" {
+		t.Errorf("the sections are %q", got)
+	}
+	if d.tabs.Selected != 0 {
+		t.Errorf("the dialog opens on section %d, want Symbol", d.tabs.Selected)
+	}
+	card := d.dialog.Rect()
+	for _, text := range []string{"DATA MODIFICATION", "Timezone", "Bars to load per chart"} {
+		if _, ok := findIn(ts.w, card, text); !ok {
+			t.Errorf("Symbol has no %q", text)
+		}
+	}
+	if got := d.zone.Options[d.zone.Value]; got != "UTC" {
+		t.Errorf("the time zone says %q, want UTC", got)
+	}
+	if got := d.bars.Text(); got != "4500" {
+		t.Errorf("the bars field has %q, want 4500", got)
+	}
+	ts.section(t, "Status line")
+	if _, ok := findIn(ts.w, card, "INSTRUMENT"); !ok {
+		t.Error("Status line has no heading INSTRUMENT")
+	}
+	if d.volume.Value {
+		t.Error("Volume is ticked, and the state has it off")
+	}
+	ts.section(t, "Canvas")
+	for _, text := range []string{"CHART BASIC STYLES", "MARGINS", "Top", "Bottom", "%"} {
+		if _, ok := findIn(ts.w, d.dialog.Rect(), text); !ok {
+			t.Errorf("Canvas has no %q", text)
+		}
+	}
+	if !d.vert.Value || d.horz.Value {
+		t.Errorf("the grid's lines are ticked vertical %v, horizontal %v; the state has only the vertical ones", d.vert.Value, d.horz.Value)
+	}
+	if d.top.Text() != "25" || d.bottom.Text() != "0" {
+		t.Errorf("the margins say %q and %q, want 25 and 0", d.top.Text(), d.bottom.Text())
+	}
+	// And the chart has them.
+	if ts.chart.Margins != (chart.Margins{Top: 0.25, Bottom: 0}) || ts.chart.NoVertGrid || !ts.chart.NoHorzGrid || ts.chart.ShowVolume {
+		t.Errorf("the chart has margins %+v, no vertical lines %v, no horizontal lines %v, volume %v",
+			ts.chart.Margins, ts.chart.NoVertGrid, ts.chart.NoHorzGrid, ts.chart.ShowVolume)
+	}
+
+	// A state without settings shows the defaults: local time, 3000 bars, the volume, both kinds of line,
+	// and TradingView's margins of 10% and 8%.
+	ts = settingsShell(t, "")
+	d = &ts.settings
+	if d.zone.Value != zoneLocal || d.bars.Text() != "3000" || !d.volume.Value || !d.vert.Value || !d.horz.Value || d.top.Text() != "10" || d.bottom.Text() != "8" {
+		t.Errorf("the defaults are zone %d, %q bars, volume %v, lines %v and %v, margins %q and %q",
+			d.zone.Value, d.bars.Text(), d.volume.Value, d.vert.Value, d.horz.Value, d.top.Text(), d.bottom.Text())
+	}
+	if ts.chart.Margins != chart.DefaultMargins {
+		t.Errorf("the chart's margins are %+v, want the default %+v", ts.chart.Margins, chart.DefaultMargins)
+	}
+}
+
+// Ok writes what was changed and nothing else, in one write, and the chart follows: another number of
+// bars loads again, and the volume goes.
+func TestSaveSettings(t *testing.T) {
+	ts := settingsShell(t, "")
+	writes := 0
+	stop := ts.store.Subscribe(func(state.Change) { writes++ })
+	defer stop()
+	ts.retype(t, "Bars to load per chart", "Bars to load per chart", "5000")
+	ts.section(t, "Status line")
+	press(t, ts.w, "Volume")
+	asked := len(ts.data.calls())
+	press(t, ts.w, "Ok")
+	if ts.settings.dialog.IsOpen(&ts.host) {
+		t.Fatal("Ok left the dialog open")
+	}
+	if writes != 1 {
+		t.Errorf("Ok wrote the state %d times, want once", writes)
+	}
+	got := ts.settingsJSON(t)
+	if len(got) != 2 || string(got["bars"]) != "5000" || string(got["volume"]) != "false" {
+		t.Errorf("the settings are %s, want bars 5000 and volume false and no other key", got)
+	}
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	calls := ts.data.calls()
+	if len(calls) != asked+1 || calls[len(calls)-1].Limit != 5000 {
+		t.Errorf("after Ok the loads are %+v, want one more, for 5000 bars", calls[asked:])
+	}
+	if ts.chart.ShowVolume {
+		t.Error("the volume is still on the chart")
+	}
+
+	// Ok with nothing changed writes nothing.
+	press(t, ts.w, settingsName)
+	ts.w.Frame()
+	press(t, ts.w, "Ok")
+	if writes != 1 {
+		t.Errorf("Ok without a change wrote the state: %d writes", writes)
+	}
+}
+
+// The number of bars is kept within 200 and the most a chart loads, and is 3000 for what is no number.
+func TestBarsAreClamped(t *testing.T) {
+	for _, tc := range []struct{ typed, want string }{
+		{"100", "200"},
+		{"99999", "50000"},
+		{"", "3000"},
+		{"-", "3000"},
+		{"1234.9", "1234"},
+	} {
+		ts := settingsShell(t, `{"settings":{"bars":777}}`)
+		ts.retype(t, "Bars to load per chart", "Bars to load per chart", tc.typed)
+		press(t, ts.w, "Ok")
+		if got := string(ts.settingsJSON(t)["bars"]); got != tc.want {
+			t.Errorf("%q typed: settings.bars is %s, want %s", tc.typed, got, tc.want)
+		}
+	}
+}
+
+// What the dialog doesn't show is as it was after Ok: the browser's chart look, its CSV format and its
+// other settings, and keys that neither knows.
+func TestOtherSettingsSurvive(t *testing.T) {
+	const before = `{"settings":{"theme":"light","utc":true,"stayInDrawMode":true,"syncCrosshair":true,` +
+		`"look":{"up":"#00ff00","down":"","bg":"#101418","grid":"horz","borders":true,"wicks":false,"priceLine":false,"later":{"a":1}},` +
+		`"csv":{"time":"iso","off":["volume"]},"favoriteTfs":["1h"],"newer":[1,2,3]}}`
+	ts := settingsShell(t, before)
+	ts.retype(t, "Bars to load per chart", "Bars to load per chart", "2000")
+	ts.section(t, "Canvas")
+	ts.retype(t, "Top", "Bottom", "30")
+	press(t, ts.w, "Ok")
+	got := ts.settingsJSON(t)
+	var want struct {
+		Settings map[string]json.RawMessage `json:"settings"`
+	}
+	if err := json.Unmarshal([]byte(before), &want); err != nil {
+		t.Fatal(err)
+	}
+	for key, was := range want.Settings {
+		if key == "look" {
+			continue
+		}
+		if same, _ := state.SameJSON(was, got[key]); !same {
+			t.Errorf("settings.%s is %s, was %s", key, got[key], was)
+		}
+	}
+	if string(got["bars"]) != "2000" {
+		t.Errorf("settings.bars is %s, want 2000", got["bars"])
+	}
+	if len(got) != len(want.Settings)+1 {
+		t.Errorf("the settings have %d keys, want the %d there were and bars", len(got), len(want.Settings))
+	}
+	const look = `{"up":"#00ff00","down":"","bg":"#101418","grid":"horz","borders":true,"wicks":false,"priceLine":false,"later":{"a":1},"marginTop":30}`
+	if same, _ := state.SameJSON([]byte(look), got["look"]); !same {
+		t.Errorf("settings.look is %s, want what it was and marginTop 30", got["look"])
+	}
+}
+
+// What is changed shows on the chart at once, before Ok, and nothing is written until then.
+func TestSettingsPreview(t *testing.T) {
+	ist := time.FixedZone("", 5*3600+1800)
+	ts := clockShell(t, hourly, ist, closedBars, image.Pt(1280, 800), 1)
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	press(t, ts.w, settingsName)
+	ts.w.Frame()
+	writes := 0
+	stop := ts.store.Subscribe(func(state.Change) { writes++ })
+	defer stop()
+	d := &ts.settings
+
+	// The time zone: the select has TradingView's first row and the clock's local time.
+	if len(d.zone.Options) != 2 || d.zone.Options[zoneUTC] != "UTC" || d.zone.Options[zoneLocal] != "(UTC+5:30) Local time" {
+		t.Fatalf("the time zones are %q", d.zone.Options)
+	}
+	press(t, ts.w, "(UTC+5:30) Local time")
+	ts.w.Frame()
+	r, ok := findLast(ts.w, "UTC")
+	if !ok {
+		t.Fatal("the select's list has no UTC")
+	}
+	ts.w.Click(centre(r))
+	ts.w.Frame()
+	if ts.loads.Pending() != "" { // a zone that needs the bars again
+		waitForLoad(t, ts.Shell, ts.w, ts.data)
+	}
+	if shift := ts.chart.Data().Shift; shift != 0 {
+		t.Errorf("with UTC picked the chart's times are shifted by %d s", shift)
+	}
+	if got := ts.clockText(t); got != "12:00 UTC" {
+		t.Errorf("with UTC picked the clock says %q", got)
+	}
+
+	ts.section(t, "Status line")
+	press(t, ts.w, "Volume")
+	if ts.chart.ShowVolume {
+		t.Error("the volume is still shown after its box was cleared")
+	}
+	ts.section(t, "Canvas")
+	press(t, ts.w, "Vertical grid lines")
+	if !ts.chart.NoVertGrid || ts.chart.NoHorzGrid {
+		t.Errorf("after the vertical lines' box was cleared: no vertical %v, no horizontal %v", ts.chart.NoVertGrid, ts.chart.NoHorzGrid)
+	}
+	ts.retype(t, "Top", "Bottom", "35")
+	ts.retype(t, "Bottom", "Bottom", "0")
+	if ts.chart.Margins != (chart.Margins{Top: 0.35, Bottom: 0}) {
+		t.Errorf("the chart's margins are %+v, want 35%% and 0", ts.chart.Margins)
+	}
+	// A margin that TradingView doesn't take leaves the chart as it is and marks the field.
+	ts.retype(t, "Top", "Bottom", "51")
+	if ts.chart.Margins.Top != 0.35 || !d.top.Invalid {
+		t.Errorf("with 51 typed the top margin is %v and the field is marked %v", ts.chart.Margins.Top, d.top.Invalid)
+	}
+	ts.retype(t, "Top", "Bottom", "50")
+	if ts.chart.Margins.Top != 0.5 || d.top.Invalid {
+		t.Errorf("with 50 typed the top margin is %v and the field is marked %v", ts.chart.Margins.Top, d.top.Invalid)
+	}
+	if writes != 0 || ts.stateUTC() != "" {
+		t.Errorf("the state was written %d times before Ok", writes)
+	}
+
+	press(t, ts.w, "Ok")
+	if writes != 1 {
+		t.Errorf("Ok wrote the state %d times, want once", writes)
+	}
+	got := ts.settingsJSON(t)
+	if string(got["utc"]) != "true" || string(got["volume"]) != "false" || len(got) != 3 {
+		t.Errorf("the settings are %s", got)
+	}
+	if same, _ := state.SameJSON(got["look"], []byte(`{"grid":"horz","marginTop":50,"marginBottom":0}`)); !same {
+		t.Errorf("settings.look is %s", got["look"])
+	}
+	if ts.chart.Margins != (chart.Margins{Top: 0.5, Bottom: 0}) || !ts.chart.NoVertGrid || ts.chart.ShowVolume {
+		t.Error("the chart lost what Ok kept")
+	}
+	if ts.loads.Pending() != "" {
+		t.Error("Ok loaded the chart again though the number of bars and the zone on screen are the same")
+	}
+}
+
+// Cancel puts the chart back and writes nothing.
+func TestCancel(t *testing.T) {
+	ts := settingsShell(t, `{"settings":{"bars":2500}}`)
+	writes := 0
+	stop := ts.store.Subscribe(func(state.Change) { writes++ })
+	defer stop()
+	asked := len(ts.data.calls())
+	ts.retype(t, "Bars to load per chart", "Bars to load per chart", "9000")
+	ts.section(t, "Status line")
+	press(t, ts.w, "Volume")
+	ts.section(t, "Canvas")
+	press(t, ts.w, "Horizontal grid lines")
+	ts.retype(t, "Top", "Bottom", "40")
+	if ts.chart.ShowVolume || !ts.chart.NoHorzGrid || ts.chart.Margins.Top != 0.4 {
+		t.Fatal("the changes didn't show before Cancel")
+	}
+	press(t, ts.w, "Cancel")
+	if ts.settings.dialog.IsOpen(&ts.host) {
+		t.Fatal("Cancel left the dialog open")
+	}
+	if !ts.chart.ShowVolume || ts.chart.NoHorzGrid || ts.chart.Margins != chart.DefaultMargins {
+		t.Errorf("after Cancel the chart has volume %v, no horizontal lines %v, margins %+v", ts.chart.ShowVolume, ts.chart.NoHorzGrid, ts.chart.Margins)
+	}
+	if writes != 0 {
+		t.Errorf("Cancel wrote the state %d times", writes)
+	}
+	if got := ts.settingsJSON(t); len(got) != 1 || string(got["bars"]) != "2500" {
+		t.Errorf("the settings are %s after Cancel", got)
+	}
+	if n := len(ts.data.calls()); n != asked || ts.loads.Pending() != "" {
+		t.Errorf("Cancel loaded the chart again: %d loads, were %d", n, asked)
+	}
+	// The dialog opens again with what the state has, on the section it was left on.
+	press(t, ts.w, settingsName)
+	ts.w.Frame()
+	d := &ts.settings
+	if d.tabs.Selected != 2 || d.bars.Text() != "2500" || !d.volume.Value || !d.horz.Value || d.top.Text() != "10" {
+		t.Errorf("opened again: section %d, %q bars, volume %v, horizontal lines %v, top %q", d.tabs.Selected, d.bars.Text(), d.volume.Value, d.horz.Value, d.top.Text())
+	}
+}
+
+// Esc, the close button and Enter keep what was changed, as on tradingview.com, where only Cancel puts it
+// back.
+func TestClosingKeeps(t *testing.T) {
+	for _, how := range []string{"Esc", "Close", "Enter", "Enter in a field"} {
+		ts := settingsShell(t, "")
+		ts.section(t, "Status line")
+		press(t, ts.w, "Volume")
+		switch how {
+		case "Esc":
+			ts.w.Press(key.NameEscape, 0)
+		case "Close":
+			press(t, ts.w, "Close")
+		case "Enter":
+			ts.w.Press(key.NameReturn, 0)
+		case "Enter in a field":
+			ts.section(t, "Canvas")
+			ts.retype(t, "Top", "Bottom", "12")
+			ts.w.Press(key.NameReturn, 0)
+		}
+		ts.w.Frame()
+		if ts.settings.dialog.IsOpen(&ts.host) {
+			t.Fatalf("%s left the dialog open", how)
+		}
+		if got := ts.settingsJSON(t); string(got["volume"]) != "false" {
+			t.Errorf("after %s the settings are %s, want volume false", how, got)
+		}
+		if ts.chart.ShowVolume {
+			t.Errorf("after %s the volume is back on the chart", how)
+		}
+	}
+}
+
+// The foot has TradingView's Template menu, whose Apply defaults puts every section back to how a new
+// chart has it, on the chart at once and in the state with Ok.
+func TestApplyDefaults(t *testing.T) {
+	ts := settingsShell(t, `{"settings":{"bars":4500,"utc":true,"volume":false,"look":{"up":"#00ff00","grid":"none","marginTop":25,"marginBottom":3}}}`)
+	d := &ts.settings
+	r := button(t, ts.w, "Template")
+	card := d.dialog.Rect()
+	if r.Dx() != 100 || r.Dy() != 34 || r.Min.X != card.Min.X+20 || r.Max.Y != card.Max.Y-16 {
+		t.Errorf("the Template button is at %v in the card %v, want 100 × 34, 20 from its left and 16 from its bottom", r, card)
+	}
+	press(t, ts.w, "Template")
+	ts.w.Frame()
+	row, ok := findLast(ts.w, "Apply defaults")
+	if !ok {
+		t.Fatal("the Template menu has no Apply defaults")
+	}
+	ts.w.Click(centre(row))
+	ts.w.Frame()
+	if ts.loads.Pending() != "" { // the local time, when it needs the bars again
+		waitForLoad(t, ts.Shell, ts.w, ts.data)
+	}
+	if !d.dialog.IsOpen(&ts.host) {
+		t.Fatal("Apply defaults closed the dialog")
+	}
+	if d.zone.Value != zoneLocal || d.bars.Text() != "3000" || !d.volume.Value || !d.vert.Value || !d.horz.Value || d.top.Text() != "10" || d.bottom.Text() != "8" {
+		t.Errorf("after Apply defaults: zone %d, %q bars, volume %v, lines %v and %v, margins %q and %q",
+			d.zone.Value, d.bars.Text(), d.volume.Value, d.vert.Value, d.horz.Value, d.top.Text(), d.bottom.Text())
+	}
+	if !ts.chart.ShowVolume || ts.chart.NoVertGrid || ts.chart.NoHorzGrid || ts.chart.Margins != chart.DefaultMargins {
+		t.Error("the chart doesn't show the defaults")
+	}
+	if got := button(t, ts.w, "Template"); got != r {
+		t.Errorf("the Template button is at %v after a pick, was at %v", got, r)
+	}
+	press(t, ts.w, "Ok")
+	got := ts.settingsJSON(t)
+	if string(got["bars"]) != "3000" || string(got["utc"]) != "false" || string(got["volume"]) != "true" {
+		t.Errorf("the settings are %s", got)
+	}
+	if same, _ := state.SameJSON(got["look"], []byte(`{"up":"#00ff00","grid":"both","marginTop":10,"marginBottom":8}`)); !same {
+		t.Errorf("settings.look is %s", got["look"])
+	}
+}
+
+// Under the sections the dialog says where everything is saved, when it is told.
+func TestDataDirLine(t *testing.T) {
+	const line = "Everything you save is in /tmp/x/data."
+	var ts *testShell
+	ts = openTestShellWith(t, "", &memPrefs{}, image.Pt(1280, 800), 1, func(_ *fakeData, cfg *Config) { cfg.DataDir = "/tmp/x/data" })
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	press(t, ts.w, settingsName)
+	ts.w.Frame()
+	card := ts.settings.dialog.Rect()
+	r, ok := findIn(ts.w, card, line)
+	if !ok {
+		t.Fatalf("the dialog doesn't say %q", line)
+	}
+	last := button(t, ts.w, "Canvas")
+	if r.Min.Y < last.Max.Y || r.Min.X < last.Min.X || r.Max.X > last.Max.X {
+		t.Errorf("the line is at %v, want under the last section at %v and within its width", r, last)
+	}
+
+	ts = settingsShell(t, "")
+	for _, x := range ts.w.Texts() {
+		if strings.HasPrefix(x.Text, "Everything you save") {
+			t.Errorf("without a folder the dialog says %q", x.Text)
+		}
+	}
+}
+
+// The dialog's sizes are tradingview.com's (measurements file, 19): a card of 750 dp, the sections in a
+// column of 206 dp that starts 20 dp from the card's left and 76 from its top, rows of 40 dp; the settings
+// from 246 dp, under 16 dp, a heading's row of 32 dp and rows of 50 dp with controls of 34 dp; checkboxes
+// of 18 dp; the foot's buttons 34 dp high, 16 dp from the card's bottom and 20 from its sides.
+func TestSettingsDialogSizes(t *testing.T) {
+	for _, scale := range []int{1, 2} {
+		ts := openTestShell(t, "", &memPrefs{}, image.Pt(1280, 800).Mul(scale), float32(scale))
+		waitForLoad(t, ts.Shell, ts.w, ts.data)
+		press(t, ts.w, settingsName)
+		ts.w.Frame()
+		px := func(dp int) int { return dp * scale }
+		d := &ts.settings
+		card := d.dialog.Rect()
+		if card.Dx() != px(750) || card.Min.X != px(265) {
+			t.Errorf("at %d× the card is %v, want 750 dp wide in the window's middle", scale, card)
+		}
+		if mid := (card.Min.Y + card.Max.Y) / 2; mid < px(399) || mid > px(401) {
+			t.Errorf("at %d× the card's middle is at %d, want the window's", scale, mid)
+		}
+		in := func(r image.Rectangle) image.Rectangle { return r.Sub(card.Min) }
+		dp := func(x0, y0, x1, y1 int) image.Rectangle { return image.Rect(px(x0), px(y0), px(x1), px(y1)) }
+		for i, name := range []string{"Symbol", "Status line", "Canvas"} {
+			tab, ok := ts.w.FindButtonIn(name, card) // the watchlist has a title Symbol too
+			if !ok {
+				t.Fatalf("at %d× the dialog has no section %s", scale, name)
+			}
+			if got, want := in(tab), dp(20, 76+40*i, 226, 116+40*i); got != want {
+				t.Errorf("at %d× the section %s is at %v in the card, want %v", scale, name, got, want)
+			}
+		}
+		text := func(s string) image.Rectangle {
+			t.Helper()
+			r, ok := findIn(ts.w, card, s)
+			if !ok {
+				t.Fatalf("at %d× the dialog has no %q", scale, s)
+			}
+			return in(r)
+		}
+		middle := func(r image.Rectangle) int { return (r.Min.Y + r.Max.Y) / 2 }
+		near := func(got, want int) bool { return got >= want-scale && got <= want+scale }
+		if r := text("DATA MODIFICATION"); r.Min.X != px(246) || !near(middle(r), px(84+16)) {
+			t.Errorf("at %d× the heading is at %v, want from 246 dp with its middle at 100", scale, r)
+		}
+		zone, bars := text("Timezone"), text("Bars to load per chart")
+		if zone.Min.X != px(246) || !near(middle(zone), px(116+25)) || bars.Min.X != px(246) || !near(middle(bars), px(166+25)) {
+			t.Errorf("at %d× the rows' labels are at %v and %v, want from 246 dp with their middles at 141 and 191", scale, zone, bars)
+		}
+		// The controls start 20 dp after the widest label.
+		sel := in(button(t, ts.w, d.zone.Options[d.zone.Value]))
+		if want := image.Rect(bars.Max.X+px(20), px(124), bars.Max.X+px(20+150), px(158)); sel != want {
+			t.Errorf("at %d× the time zone's select is at %v, want %v", scale, sel, want)
+		}
+		cancel, ok := in(button(t, ts.w, "Cancel")), in(button(t, ts.w, "Ok"))
+		bottom, right := card.Dy()-px(16), card.Dx()-px(20)
+		if ok.Max != image.Pt(right, bottom) || ok.Dy() != px(34) || cancel.Max != image.Pt(ok.Min.X-px(12), bottom) || cancel.Dy() != px(34) {
+			t.Errorf("at %d× Cancel is at %v and Ok at %v in a card of %v", scale, cancel, ok, card.Size())
+		}
+		// The body is as high as the settings: 16 dp, the heading, two rows and 16 dp. Until the kit's foot
+		// has the measured 16 dp above its buttons (the indicators' pull request), it has 20.
+		if got, lo, hi := card.Dy(), px(68+164+66), px(68+164+70); got < lo || got > hi {
+			t.Errorf("at %d× the card is %d high, want %d to %d", scale, got, lo, hi)
+		}
+
+		ts.section(t, "Canvas")
+		card = d.dialog.Rect()
+		box := in(button(t, ts.w, "Vertical grid lines"))
+		if box.Min != image.Pt(px(246), px(116+16)) || box.Dy() != px(18) {
+			t.Errorf("at %d× the first checkbox is at %v, want 18 dp high from (246, 132)", scale, box)
+		}
+		if second := in(button(t, ts.w, "Horizontal grid lines")); second.Min != image.Pt(px(246), px(166+16)) {
+			t.Errorf("at %d× the second checkbox is at %v, want from (246, 182)", scale, second)
+		}
+		// A blank row of 16 dp is between the sections' parts.
+		if r := text("MARGINS"); !near(middle(r), px(84+32+100+16+16)) {
+			t.Errorf("at %d× the second heading's middle is at %d, want %d", scale, middle(r), px(248))
+		}
+		top, unit := text("Top"), text("%")
+		if !near(middle(top), px(264+25)) || !near(middle(unit), px(264+25)) {
+			t.Errorf("at %d× the first margin's label and unit are at %v and %v, want their middles at 289", scale, top, unit)
+		}
+		// The field is 100 dp wide, and the unit 9 dp after it.
+		if want := text("Bottom").Max.X + px(20+100+9); unit.Min.X != want {
+			t.Errorf("at %d× the unit starts at %d, want %d", scale, unit.Min.X, want)
+		}
+		if got, lo, hi := card.Dy(), px(68+312+66), px(68+312+70); got < lo || got > hi {
+			t.Errorf("at %d× the card is %d high with Canvas, want %d to %d", scale, got, lo, hi)
+		}
+	}
+}
+
+// Tab goes through the dialog's own controls, and the header under it gets nothing.
+func TestSettingsTakesTheKeyboard(t *testing.T) {
+	ts := settingsShell(t, "")
+	before := ts.shown.Symbol
+	ts.w.Press("X", 0)
+	ts.w.Frame()
+	if ts.search.dialog.IsOpen(&ts.host) || ts.shown.Symbol != before {
+		t.Error("a letter reached the shell's shortcuts under the dialog")
+	}
+	var _ kit.Anchor = &ts.header.settings.Button
+}

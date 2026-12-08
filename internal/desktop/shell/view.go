@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"maps"
+	"math"
 	"slices"
 	"strconv"
 	"sync/atomic"
@@ -72,6 +73,10 @@ type view struct {
 	Volume     bool
 	Bars       int
 	UTC        bool
+	// The chart look's part that the desktop reads: which of the grid's lines show, and how much of a
+	// pane's height stays free above and under the prices, in percent.
+	VertGrid, HorzGrid      bool
+	MarginTop, MarginBottom int
 	// Favourites is the starred intervals, when the settings have a list of them (HasFavourites).
 	Favourites    []string
 	HasFavourites bool
@@ -97,6 +102,9 @@ func viewOf(s *state.State) view {
 	v := view{
 		Symbol: defaultSymbol, TF: defaultTf, Type: chart.Candles,
 		Theme: defaultTheme, Volume: true, Bars: defaultBars,
+		VertGrid: true, HorzGrid: true,
+		MarginTop:    int(math.Round(chart.DefaultMargins.Top * 100)),
+		MarginBottom: int(math.Round(chart.DefaultMargins.Bottom * 100)),
 	}
 	if s.Panes == nil {
 		v.Indicators = defaultIndicators()
@@ -130,6 +138,17 @@ func viewOf(s *state.State) view {
 			v.Bars = min(max(*st.Bars, minBars), series.MaxBars)
 		}
 		v.UTC = st.UTC != nil && *st.UTC
+		if look := st.Look; look != nil {
+			if look.Grid != nil {
+				v.VertGrid, v.HorzGrid = gridLines(*look.Grid)
+			}
+			if look.MarginTop != nil {
+				v.MarginTop = min(max(*look.MarginTop, 0), maxMarginPercent)
+			}
+			if look.MarginBottom != nil {
+				v.MarginBottom = min(max(*look.MarginBottom, 0), maxMarginPercent)
+			}
+		}
 	}
 	v.Favourites, v.HasFavourites = favouritesOf(s.Settings)
 	lists := watch.Lists(s) // a copy
@@ -285,6 +304,9 @@ func (s *Shell) sync() {
 	s.dirty.Store(false)
 	var v view
 	s.cfg.State.View(func(st *state.State) { v = viewOf(st) })
+	if s.settings.previewing {
+		s.settings.draft.preview(&v) // what the Settings dialog has, until it closes
+	}
 	old, first := s.shown, !s.synced
 	s.shown, s.synced = v, true
 	s.watchlist.stale = true // the lists, the active one or the chart's symbol may have changed
@@ -303,6 +325,7 @@ func (s *Shell) sync() {
 		}
 	}
 	s.chart.ShowVolume = v.Volume
+	s.applyLook(v)
 	switch {
 	case first || v.Symbol != old.Symbol || v.TF != old.TF || v.Bars != old.Bars:
 		s.load(v.Symbol, v.TF, s.rangeBars(v.Symbol, v.TF, v.Bars))

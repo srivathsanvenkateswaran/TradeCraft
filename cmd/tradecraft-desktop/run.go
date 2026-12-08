@@ -177,6 +177,7 @@ func open(home paths.Home, writer *instance.Writer, port int, data shell.Data, w
 		State: st, Data: data, Prefs: prefsFile{dir: home.DataDir},
 		GOOS: runtime.GOOS, Now: time.Now, Wake: wake, OpenURL: server.OpenBrowser,
 		Visible: func() bool { return visible.Visible(d.view.Load()) },
+		DataDir: home.DataDir,
 	})
 	return d, nil
 }
