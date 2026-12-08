@@ -239,9 +239,9 @@ func (s *Shell) Pinch(factor float64, x, y float32) {
 	s.cfg.Wake()
 }
 
-// applyPinches zooms the chart for the pinches made over it, at the pinch's x in the chart. Under a modal
-// popup they are dropped: they come from the native hook, not through the router, which would give them
-// to nothing there.
+// applyPinches zooms the chart for the pinches made over it, at the pinch's x in the chart. Those over a
+// popup, and all of them under a modal one, are dropped: they come from the native hook, not through the
+// router, which would give the chart nothing there.
 func (s *Shell) applyPinches() {
 	s.pinchMu.Lock()
 	ps := s.pinches
@@ -252,7 +252,7 @@ func (s *Shell) applyPinches() {
 	}
 	r := s.regions.chart
 	for _, p := range ps {
-		if image.Pt(int(p.at.X), int(p.at.Y)).In(r) {
+		if at := image.Pt(int(p.at.X), int(p.at.Y)); at.In(r) && !s.host.Covers(at) {
 			s.chart.Pinch(p.factor, p.at.X-float32(r.Min.X))
 		}
 	}

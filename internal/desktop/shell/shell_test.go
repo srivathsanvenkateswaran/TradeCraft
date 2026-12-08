@@ -641,6 +641,45 @@ func TestPinchUnderAModalIsDropped(t *testing.T) {
 	}
 }
 
+// A pinch over a card that floats on the chart, or over a menu, is the popup's, which does nothing with it.
+// Beside them, and where they were once they have closed, it zooms the chart.
+func TestPinchOverAPopupIsDropped(t *testing.T) {
+	ts := openTestShell(t, "", &memPrefs{}, image.Pt(2560, 1600), 2)
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	pinch := func(x, y int) (zoomed bool) {
+		t.Helper()
+		if !image.Pt(x, y).In(ts.regions.chart) {
+			t.Fatalf("(%d, %d) isn't over the chart at %v", x, y, ts.regions.chart)
+		}
+		before := ts.chart.Spacing()
+		ts.Pinch(1.25, float32(x), float32(y))
+		ts.w.Frame()
+		return ts.chart.Spacing() != before
+	}
+	ts.openChartSettings()
+	ts.w.Frame()
+	card := ts.chartSettings.dialog.Rect()
+	x, y := (card.Min.X+card.Max.X)/2, (card.Min.Y+card.Max.Y)/2
+	if pinch(x, y) {
+		t.Error("a pinch over the Settings card zoomed the chart under it")
+	}
+	if !pinch(x, card.Max.Y+40) {
+		t.Error("a pinch under the card's bottom edge left the chart as it was")
+	}
+	ts.chartSettings.dialog.Close(&ts.host)
+	ts.w.Frame()
+	if !pinch(x, y) {
+		t.Error("a pinch where the card was left the chart as it was")
+	}
+
+	ts.toggleMainMenu()
+	ts.w.Frame()
+	menu := ts.mainMenu.menu.Rect()
+	if x, y := (menu.Min.X+menu.Max.X)/2, menu.Max.Y-10; pinch(x, y) {
+		t.Error("a pinch over the main menu zoomed the chart under it")
+	}
+}
+
 // The chart's timeframe is what Data says it returned, or the one asked for when that is empty or isn't one.
 func TestTheLoadsTimeframe(t *testing.T) {
 	for answer, want := range map[string]string{"-": "4h", "bogus": "4h", "1D": "1D"} {

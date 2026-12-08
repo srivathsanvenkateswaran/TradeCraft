@@ -471,6 +471,35 @@ func TestFlushPopupsReachTheWindowsEdges(t *testing.T) {
 	}
 }
 
+// Covers knows where the open popups were drawn in the last frame: not before one was drawn, nor after it
+// has closed.
+func TestCovers(t *testing.T) {
+	var h Host
+	w := hostWindow(t, 1, &h, nil)
+	card := &Popup{Place: Centered, Stay: true, Content: (&box{size: image.Pt(100, 60)}).layout}
+	menu := &Popup{At: image.Rect(20, 20, 40, 30), Content: (&box{size: image.Pt(50, 40)}).layout}
+	inCard, inMenu, beside := image.Pt(200, 150), image.Pt(30, 50), image.Pt(350, 250)
+	want := func(when string, overCard, overMenu bool) {
+		t.Helper()
+		if h.Covers(inCard) != overCard || h.Covers(inMenu) != overMenu || h.Covers(beside) {
+			t.Errorf("%s: the card's point is covered: %v, the menu's: %v, the one beside them: %v; want %v, %v, false",
+				when, h.Covers(inCard), h.Covers(inMenu), h.Covers(beside), overCard, overMenu)
+		}
+	}
+	want("with nothing open", false, false)
+	h.Open(card)
+	want("before the card is drawn", false, false)
+	w.Frame()
+	want("with the card", true, false)
+	h.Open(menu)
+	w.Frame()
+	want("with both", true, true)
+	h.Close(card) // and the menu above it
+	want("after both closed", false, false)
+	h.Open(card)
+	want("opened again, before it is drawn", false, false)
+}
+
 func TestHostAsksForNoFramesWhenNothingChanges(t *testing.T) {
 	var h Host
 	p := &Popup{Place: Centered, Content: (&box{size: image.Pt(100, 100)}).layout}

@@ -241,6 +241,18 @@ func (h *Host) Modal() bool {
 // Any is whether a popup is open.
 func (h *Host) Any() bool { return len(h.popups) > 0 }
 
+// Covers is whether an open popup was drawn over at, a point of the window in pixels, in the last frame. What
+// gets the pointer's events through the router needs no such question. It is for input that comes another
+// way, such as a trackpad's pinch.
+func (h *Host) Covers(at image.Point) bool {
+	for _, p := range h.popups {
+		if p.drawn == h.frame && at.In(p.rect) {
+			return true
+		}
+	}
+	return false
+}
+
 // locate is where a is in the window, if it was laid out in this frame before the call. What is inside an
 // op.Record that is still open, or was deferred after the call, isn't found.
 func (h *Host) locate(gtx layout.Context, a Anchor) (image.Rectangle, bool) {
