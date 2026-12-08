@@ -2,14 +2,19 @@ package main
 
 import (
 	"context"
+	"time"
 
+	"tradecraft/internal/desktop/live"
 	"tradecraft/internal/desktop/shell"
 	"tradecraft/internal/providers"
 	"tradecraft/internal/series"
 )
 
-// providerData is the desktop's shell.Data: direct calls into internal/providers, in this process.
-type providerData struct{}
+// providerData is the desktop's shell.Data: direct calls into internal/providers, in this process, and
+// live bars from Binance's sockets or by polling them.
+type providerData struct {
+	dial func(ctx context.Context, url string) (live.Conn, error) // live.Dial when nil; tests record the URL
+}
 
 func (providerData) Candles(ctx context.Context, symbol, tf string, limit int) (series.Chart, error) {
 	return providers.LoadCandles(ctx, symbol, tf, limit)
@@ -30,6 +35,17 @@ func (providerData) Quotes(ctx context.Context, symbols []string) (map[string]sh
 
 func (providerData) Sources(context.Context) (map[string]shell.Source, error) {
 	return sourcesOf(providers.Health()), nil
+}
+
+// Live starts a feed that follows live.PlanFor: a Binance kline socket for a symbol Binance served, on an
+// interval it streams, and polls of providers.LoadCandles for the rest.
+func (p providerData) Live(symbol, provider, tf string, out func(live.Update)) shell.Feed {
+	dial := p.dial
+	if dial == nil {
+		dial = live.Dial
+	}
+	deps := live.Deps{Dial: dial, Candles: providers.LoadCandles, After: time.After}
+	return live.Start(context.Background(), symbol, tf, live.PlanFor(symbol, provider, tf), deps, out)
 }
 
 func symbolsOf(rs []providers.SearchResult) []shell.Symbol {

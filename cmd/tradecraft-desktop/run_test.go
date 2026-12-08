@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"tradecraft/internal/desktop/live"
 	"tradecraft/internal/desktop/shell"
 	"tradecraft/internal/desktop/single"
 	"tradecraft/internal/instance"
@@ -39,7 +40,8 @@ func (offlineData) Resolve(context.Context, string) (string, error)        { ret
 func (offlineData) Quotes(context.Context, []string) (map[string]shell.Quote, error) {
 	return nil, errOffline
 }
-func (offlineData) Sources(context.Context) (map[string]shell.Source, error) { return nil, errOffline }
+func (offlineData) Sources(context.Context) (map[string]shell.Source, error)  { return nil, errOffline }
+func (offlineData) Live(string, string, string, func(live.Update)) shell.Feed { return nil }
 
 // slowData is offlineData whose loads take until they are cancelled, so they wake nobody.
 type slowData struct{ offlineData }

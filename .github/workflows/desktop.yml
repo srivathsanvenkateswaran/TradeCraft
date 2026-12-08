@@ -31,11 +31,12 @@ jobs:
             libx11-xcb-dev libwayland-dev libxcursor-dev libxfixes-dev libvulkan-dev
       - run: go vet ./internal/series/... ./internal/desktop/... ./cmd/tradecraft-desktop/...
       - run: go test ./internal/series/... ./internal/desktop/... ./cmd/tradecraft-desktop/...
+      - run: go test -race ./internal/desktop/live/...
       # The shell's loads, quotes and source checks answer on their own goroutines and wake the window.
       - run: go test -race ./internal/desktop/shell/... ./internal/desktop/loader/...
       - name: Check that the packages that don't draw don't import Gio
         run: |
-          deps=$(go list -deps ./internal/paths ./internal/state ./internal/filelock ./internal/instance ./internal/series ./internal/desktop/chart/scale ./internal/desktop/chart/dash ./internal/desktop/theme ./internal/desktop/chart/fixture)
+          deps=$(go list -deps ./internal/paths ./internal/state ./internal/filelock ./internal/instance ./internal/series ./internal/desktop/chart/scale ./internal/desktop/chart/dash ./internal/desktop/theme ./internal/desktop/chart/fixture ./internal/desktop/live)
           test -z "$(echo "$deps" | grep '^gioui.org')"
 
   # The packages that find, read and write the data folder, and the two programs around them. They
@@ -124,6 +125,8 @@ jobs:
       - run: GOOS=js GOARCH=wasm go vet ./internal/desktop/shell/... ./cmd/tradecraft-web/...
       - name: Start the page's shell in Node, so that a panic at startup fails
         run: PATH="$(go env GOROOT)/lib/wasm:$PATH" GOOS=js GOARCH=wasm go test ./cmd/tradecraft-web/...
+      - name: Run the live feed's tests in Node, as the page will run the feed
+        run: PATH="$(go env GOROOT)/lib/wasm:$PATH" GOOS=js GOARCH=wasm go test ./internal/desktop/live/
       - run: GOOS=js GOARCH=wasm go build -o "$RUNNER_TEMP/app.wasm" ./cmd/tradecraft-web
       - name: Print the page's size, raw and gzipped
         run: ls -l "$RUNNER_TEMP/app.wasm" && gzip -9 -c "$RUNNER_TEMP/app.wasm" | wc -c
@@ -140,7 +143,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - run: TRADECRAFT_PERF_BUDGET=ci go test ./internal/desktop/chart -run TestOpBuildBudget -count=1 -v
+      - run: TRADECRAFT_PERF_BUDGET=ci go test ./internal/desktop/chart -run 'TestOpBuildBudget|TestLiveUpdateTimes' -count=1 -v
 
   golden:
     runs-on: ubuntu-24.04
