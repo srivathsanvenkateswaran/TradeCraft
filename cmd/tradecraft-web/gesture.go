@@ -106,6 +106,13 @@ func followPress(window, target js.Value, area func() js.Value, fingers func() i
 			cancel()
 		}
 	})
+	// The first finger ends the mouse's press, whose release Gio isn't told of then (muteMouse).
+	target.Call("addEventListener", "touchstart", js.FuncOf(func(js.Value, []js.Value) any {
+		if down() {
+			cancel()
+		}
+		return nil
+	}), true)
 	listenTo(target, "touchend", func(js.Value) { release() })
 	listenTo(target, "touchcancel", func(js.Value) { release() })
 }

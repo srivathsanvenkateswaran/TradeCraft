@@ -400,6 +400,31 @@ func TestASelectionThatIsReleasedOutsideThePage(t *testing.T) {
 	p.do("release", -40, 17)
 }
 
+// A finger comes down while the mouse's button is. The mouse's press is over, and its release, which Gio
+// isn't told of, leaves nothing behind for the next click.
+func TestAFingerUnderAPressOfTheMouse(t *testing.T) {
+	p := newPage(t, "darwin", "")
+	hears := func(when string, want ...pointer.Kind) {
+		t.Helper()
+		if got := p.heard(); !slices.Equal(got, want) {
+			t.Errorf("%s: the chart heard %v, want %v", when, got, want)
+		}
+	}
+	p.heard()               // Gio's cancel at the start
+	p.do("press", 200, 200) // takes the keyboard from the field
+	hears("the mouse", pointer.Press)
+	p.do("fingerDown", 300, 200, 5)
+	hears("a finger", pointer.Cancel, pointer.Press)
+	p.do("release", 200, 200)
+	hears("the mouse let go")
+	p.do("fingerUp", 300, 200, 5)
+	hears("the finger lifted", pointer.Release, pointer.Cancel) // and the field's late blur
+	p.do("move", 210, 200, false)
+	p.do("press", 210, 200)
+	p.do("release", 210, 200)
+	hears("a click", pointer.Press, pointer.Release)
+}
+
 // The window loses the focus under a press that took the keyboard from nothing. The press is over, and is
 // no click.
 func TestTheWindowLeavesUnderADrag(t *testing.T) {

@@ -138,6 +138,11 @@
     altKey: mods.includes("alt"), ctrlKey: mods.includes("ctrl"), shiftKey: mods.includes("shift"), metaKey: mods.includes("meta"),
   });
   const at = (x, y) => (x >= 0 && x < 400 && y >= 0 && y < 300 ? canvas : html);
+  const list = (n, t) => ({ length: n, 0: t });
+  const touch = (type, x, y, id, left) => {
+    const t = { identifier: id, clientX: x, clientY: y };
+    send(canvas, type, { changedTouches: list(1, t), targetTouches: list(left, t), ...modifiers("") });
+  };
   let composing = null; // where in the text area the composed text is: {from, to}
 
   const browser = {
@@ -210,6 +215,9 @@
     // element of it, and of a release, as long as the button that was pressed in the page is down: Chrome
     // 158's mouseup over the tab bar had the target HTML and its place, y -80.
     move(x, y, down) { send(at(x, y), "mousemove", { clientX: x, clientY: y, buttons: down ? 1 : 0, ...modifiers("") }); },
+    // fingerDown and fingerUp are a finger that has the number id, the only one on the screen.
+    fingerDown(x, y, id) { touch("touchstart", x, y, id, 1); },
+    fingerUp(x, y, id) { touch("touchend", x, y, id, 0); },
 
     // compose is what an input method shows of its word so far. The first one starts the composition, in
     // the place of what is selected in the text area.

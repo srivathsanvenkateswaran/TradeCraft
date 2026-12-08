@@ -36,7 +36,7 @@ func (c *Chart) touch(e pointer.Event, r float64) {
 	ready := c.ready() && r > 0
 	switch e.Kind {
 	case pointer.Press:
-		c.hovering = false // the mouse's crosshair, where there is a mouse too
+		c.hovering, c.dragging = false, false // the mouse's crosshair and drag, where there is a mouse too
 		if i >= 0 || !c.inPlot(e.Position) {
 			return
 		}

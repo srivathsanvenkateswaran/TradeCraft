@@ -342,3 +342,35 @@ func TestAFingerOnAnAxis(t *testing.T) {
 		t.Errorf("after a double tap the spacing is %v, want %v", c.view.Spacing, float64(scale.DefaultSpacing))
 	}
 }
+
+// A finger ends a drag of the mouse's, whose release Gio gives to the finger: they have the same number. A
+// later drag of an axis pans nothing.
+func TestAFingerEndsTheMousesDrag(t *testing.T) {
+	s := newTouchScreen()
+	s.r.Queue(pointer.Event{Kind: pointer.Press, Buttons: pointer.ButtonPrimary, Position: win(600, 400)})
+	s.frame()
+	s.down(0, 350, 200)
+	s.up(0, 350, 200)
+	s.axisOnly(t)
+}
+
+// axisOnly drags the time axis with the mouse and checks that this pans nothing.
+func (s *touchScreen) axisOnly(t *testing.T) {
+	t.Helper()
+	c := s.c
+	c.Pan(400)
+	s.frame()
+	y := float32(c.last.timeAxis().Min.Y+c.last.timeAxis().Max.Y) / 2
+	view := c.view
+	for _, e := range []pointer.Event{
+		{Kind: pointer.Press, Buttons: pointer.ButtonPrimary, Position: win(800, y)},
+		{Kind: pointer.Move, Buttons: pointer.ButtonPrimary, Position: win(700, y)},
+		{Kind: pointer.Release, Position: win(700, y)},
+	} {
+		s.r.Queue(e)
+		s.frame()
+	}
+	if c.view.Spacing <= view.Spacing || c.view.RightOffset != view.RightOffset {
+		t.Errorf("a drag of the time axis: the view was %+v and is %+v", view, c.view)
+	}
+}
