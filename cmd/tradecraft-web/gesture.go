@@ -32,6 +32,39 @@ func muteMouse(target js.Value, fingers func() int) {
 	}
 }
 
+// holdBlur keeps from Gio that its text area has lost the browser's focus until the mouse button or the
+// fingers that are down on target are up again.
+//
+// Gio takes the text area's blur for the window's, and a window that loses the focus cancels every press
+// and drag. But a press on a row or a button takes the keyboard from a text field, which is what blurs the
+// text area: with the cursor in a dialog's search field, a click on a result was cancelled before its
+// release, and a finger scrolled nothing.
+func holdBlur(window, target js.Value, area func() js.Value, fingers func() int) {
+	button, held := false, false
+	window.Call("addEventListener", "blur", js.FuncOf(func(_ js.Value, args []js.Value) any {
+		if to := area(); (button || fingers() > 0) && to.Truthy() && args[0].Get("target").Equal(to) {
+			args[0].Call("stopPropagation") // on its way to the text area
+			held = true
+		}
+		return nil
+	}), true)
+	// These hear an event after Gio has it, on its way up, so a release comes before the blur.
+	release := func() {
+		if !held || button || fingers() > 0 {
+			return
+		}
+		held = false
+		// With the focus back in the text area, Gio has missed nothing.
+		if to := area(); !to.Get("ownerDocument").Get("activeElement").Equal(to) {
+			to.Call("dispatchEvent", js.Global().Get("Event").New("blur"))
+		}
+	}
+	listenTo(target, "mousedown", func(js.Value) { button = true })
+	listenTo(window, "mouseup", func(js.Value) { button = false; release() })
+	listenTo(target, "touchend", func(js.Value) { release() })
+	listenTo(target, "touchcancel", func(js.Value) { release() })
+}
+
 // watchGestures gives pinch the steps of a trackpad's pinch in Safari: the factor since the last step, and
 // where, in pixels of the window. ratio is the device pixel ratio.
 //

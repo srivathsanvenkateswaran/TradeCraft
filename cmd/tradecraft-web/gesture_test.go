@@ -43,6 +43,76 @@ func TestTheMouseIsMutedWhileAFingerIsDown(t *testing.T) {
 	}
 }
 
+// Gio hears that its text area was blurred when the press that did it is over, and not at all when the text
+// area has the focus again by then.
+func TestABlurWaitsForTheRelease(t *testing.T) {
+	newTarget := js.Global().Get("EventTarget").New
+	window, target, area := newTarget(), newTarget(), newTarget()
+	doc := js.Global().Get("Object").New()
+	doc.Set("activeElement", js.Null())
+	area.Set("ownerDocument", doc)
+	replayed := 0
+	listenTo(area, "blur", func(js.Value) { replayed++ })
+	holdBlur(window, target, func() js.Value { return area }, countFingers(target))
+	// blur is the browser's event for the element on, on its way there. Nothing but holdBlur passes it on.
+	blur := func(on js.Value) (passes bool) {
+		e := event("blur", nil)
+		js.Global().Get("Object").Call("defineProperty", e, "target", map[string]any{"value": on})
+		passes = true
+		e.Set("stopPropagation", js.FuncOf(func(js.Value, []js.Value) any {
+			passes = false
+			return nil
+		}))
+		window.Call("dispatchEvent", e)
+		return passes
+	}
+	want := func(when string, n int) {
+		t.Helper()
+		if replayed != n {
+			t.Errorf("%s: Gio heard %d late blurs, want %d", when, replayed, n)
+		}
+		replayed = 0
+	}
+	mouse := func(on js.Value, kind string) { on.Call("dispatchEvent", event(kind, nil)) }
+
+	if !blur(area) {
+		t.Error("a blur with nothing pressed is held")
+	}
+	mouse(target, "mousedown")
+	if blur(area) {
+		t.Error("a blur while the button is down isn't held")
+	}
+	if !blur(window) {
+		t.Error("the window's own blur is held")
+	}
+	want("the button is down", 0)
+	mouse(window, "mouseup")
+	want("the button is up", 1)
+	mouse(target, "mousedown")
+	mouse(window, "mouseup")
+	want("a press that blurred nothing", 0)
+
+	touches(target, "touchstart", 1)
+	touches(target, "touchstart", 2)
+	if blur(area) {
+		t.Error("a blur while fingers are down isn't held")
+	}
+	touches(target, "touchend", 1)
+	want("one finger is still down", 0)
+	touches(target, "touchend", 0)
+	want("the fingers are up", 1)
+	touches(target, "touchstart", 1)
+	blur(area)
+	touches(target, "touchcancel", 0)
+	want("the finger was taken away", 1)
+
+	mouse(target, "mousedown")
+	blur(area)
+	doc.Set("activeElement", area) // the press was on another field
+	mouse(window, "mouseup")
+	want("the text area has the focus again", 0)
+}
+
 // Safari's scale counts from the pinch's start, and each step of the app's from the last one. Every event
 // is cancelled, or Safari zooms the page.
 func TestSafarisPinch(t *testing.T) {

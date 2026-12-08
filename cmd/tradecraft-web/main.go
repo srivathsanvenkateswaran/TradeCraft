@@ -70,6 +70,7 @@ func run() {
 	canvas := js.Global().Get("document").Call("getElementById", "giowindow")
 	fingers := countFingers(canvas)
 	muteMouse(canvas, fingers)
+	holdBlur(js.Global(), canvas, area, fingers)
 	watchGestures(canvas, fingers, pixelRatio, sh.Pinch)
 	events{
 		origin:     "http:" + id,
