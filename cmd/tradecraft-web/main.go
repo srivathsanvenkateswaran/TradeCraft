@@ -61,17 +61,7 @@ func run() {
 	keepTheme(st)
 	watchPresence(present, st)
 	watchLeaving(st)
-	watchFocus(sh)
-	area := gioTextArea()
-	forwardKeys(js.Global(), area)
-	cancelBrowserUndo(js.Global())
-	commitCompositions(js.Global(), area)
-	watchClipboard(js.Global(), sh)
-	canvas := js.Global().Get("document").Call("getElementById", "giowindow")
-	fingers := countFingers(canvas)
-	muteMouse(canvas, fingers)
-	holdBlur(js.Global(), canvas, area, fingers)
-	watchGestures(canvas, fingers, pixelRatio, sh.Pinch)
+	watchInput(js.Global(), js.Global().Get("document").Call("getElementById", "giowindow"), sh)
 	events{
 		origin:     "http:" + id,
 		state:      func(keys []string, origin string) { st.Remote(origin, keys) },
@@ -102,6 +92,28 @@ func run() {
 			}
 		}
 	}
+}
+
+// inputUser is what the page's input goes to besides Gio: the shell.
+type inputUser interface {
+	clipboardUser
+	Blur()
+	Pinch(factor float64, x, y float32)
+}
+
+// watchInput does what Gio's browser backend leaves out of keys, text fields, the clipboard, the mouse and
+// the fingers. canvas is the element that Gio's canvas is in.
+func watchInput(window, canvas js.Value, sh inputUser) {
+	area := gioTextArea()
+	watchFocus(window, sh)
+	forwardKeys(window, area)
+	cancelBrowserUndo(window)
+	commitCompositions(window, area)
+	watchClipboard(window, sh)
+	fingers := countFingers(canvas)
+	muteMouse(canvas, fingers)
+	holdBlur(window, canvas, area, fingers)
+	watchGestures(canvas, fingers, pixelRatio, sh.Pinch)
 }
 
 // open asks the server for the state, which it waits for, and makes the shell on it. goos is the

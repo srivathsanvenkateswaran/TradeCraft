@@ -1,0 +1,204 @@
+//go:build js && wasm
+
+// Gio's own window and the page's input over a small fake browser (testdata/dom.js), in Node as the other
+// tests here: what is typed, as the text field has it in the end.
+
+package main
+
+import (
+	_ "embed"
+	"image"
+	"syscall/js"
+	"testing"
+	"time"
+
+	"gioui.org/app"
+	gioevent "gioui.org/io/event"
+	"gioui.org/io/key"
+	"gioui.org/io/pointer"
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/op/clip"
+	giotext "gioui.org/text"
+
+	"tradecraft/internal/desktop/fonts"
+	"tradecraft/internal/desktop/kit"
+	"tradecraft/internal/desktop/theme"
+)
+
+//go:embed testdata/dom.js
+var fakeBrowser string
+
+// fakePage is a page with a text field at its top, 200 by 34, and under it a place that takes the keyboard
+// from the field when it is pressed, as the chart does.
+type fakePage struct {
+	t       *testing.T
+	browser js.Value
+	window  *app.Window
+	field   kit.TextField
+	focus   kit.FocusSet
+	frames  int
+	before  func(gtx layout.Context) // run at the start of the next frame
+	chart   []pointer.Kind           // what the place under the field heard of the mouse
+	shorts  []string                 // the shortcuts ⌥L and ⌥D that reached the app
+	blurs   int                      // calls of Blur
+}
+
+func (p *fakePage) Selected() string { return p.focus.Selected() }
+func (p *fakePage) Replace(text string) {
+	p.focus.Replace(text)
+	p.window.Invalidate()
+}
+func (p *fakePage) Blur()                           { p.blurs++ }
+func (p *fakePage) Pinch(float64, float32, float32) {}
+
+// newPage opens a page whose field has text and the keyboard, for a visitor on goos.
+func newPage(t *testing.T, goos, content string) *fakePage {
+	t.Helper()
+	kit.SetPlatform(goos)
+	p := &fakePage{t: t, browser: js.Global().Call("eval", fakeBrowser), window: new(app.Window)}
+	t.Cleanup(func() { p.browser.Call("close") })
+	p.window.Option(app.CustomRenderer(true), app.Size(400, 300)) // no WebGL
+	watchInput(js.Global(), js.Global().Get("document").Call("getElementById", "giowindow"), p)
+	p.before = func(gtx layout.Context) {
+		p.field.Focus(gtx)
+		p.field.SetText(content)
+	}
+	th := kit.NewTheme(theme.Dark, giotext.NewShaper(giotext.NoSystemFonts(), giotext.WithCollection(fonts.Collection())))
+	go func() {
+		var ops op.Ops
+		for {
+			e, ok := p.window.Event().(app.FrameEvent)
+			if !ok {
+				continue
+			}
+			p.layout(app.NewContext(&ops, e), th)
+			e.Frame(&ops)
+			p.frames++
+		}
+	}()
+	p.settle()
+	if got := p.browser.Call("focused").String(); got != "textarea" {
+		t.Fatalf("the browser's focus is on the %s at the start", got)
+	}
+	return p
+}
+
+func (p *fakePage) layout(gtx layout.Context, th *kit.Theme) {
+	typing := p.focus.Typing(gtx)
+	for !typing {
+		ev, ok := gtx.Event(key.Filter{Name: "L", Required: key.ModAlt}, key.Filter{Name: "D", Required: key.ModAlt})
+		if !ok {
+			break
+		}
+		if e, ok := ev.(key.Event); ok && e.State == key.Press {
+			p.shorts = append(p.shorts, string(e.Name))
+		}
+	}
+	if fn := p.before; fn != nil {
+		p.before = nil
+		fn(gtx)
+	}
+	fgtx := gtx
+	fgtx.Constraints = layout.Constraints{Max: image.Pt(200, 300)}
+	p.field.Layout(fgtx, th, &p.focus)
+
+	for {
+		ev, ok := gtx.Event(pointer.Filter{Target: &p.chart, Kinds: pointer.Press | pointer.Release | pointer.Cancel})
+		if !ok {
+			break
+		}
+		if e, ok := ev.(pointer.Event); ok {
+			p.chart = append(p.chart, e.Kind)
+			if e.Kind == pointer.Press {
+				gtx.Execute(key.FocusCmd{})
+			}
+		}
+	}
+	defer clip.Rect(image.Rect(0, 100, 400, 300)).Push(gtx.Ops).Pop()
+	gioevent.Op(gtx.Ops, &p.chart)
+}
+
+// settle waits for a few frames: what one puts off to the next has happened then.
+func (p *fakePage) settle() {
+	p.t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for until := p.frames + 4; p.frames < until; {
+		p.window.Invalidate()
+		time.Sleep(2 * time.Millisecond) // the browser's turn
+		if time.Now().After(deadline) {
+			p.t.Fatal("the page draws nothing")
+		}
+	}
+}
+
+// do is one thing that the user does (testdata/dom.js), and the frames after it. It says what the browser
+// answered.
+func (p *fakePage) do(what string, args ...any) js.Value {
+	p.t.Helper()
+	v := p.browser.Call(what, args...)
+	p.settle()
+	return v
+}
+
+// typed types each letter of s, with frames between them.
+func (p *fakePage) typed(s string) {
+	p.t.Helper()
+	for _, r := range s {
+		p.do("key", string(r), "")
+	}
+}
+
+func (p *fakePage) want(when, text string) {
+	p.t.Helper()
+	if got := p.field.Text(); got != text {
+		p.t.Errorf("%s: the field has %q, want %q", when, got, text)
+	}
+}
+
+func TestTypingInThePage(t *testing.T) {
+	p := newPage(t, "darwin", "")
+	p.typed("abc")
+	p.want("typed slowly", "abc")
+	for _, r := range "defg" { // with no frame between them
+		p.browser.Call("key", string(r), "")
+	}
+	p.settle()
+	p.want("typed fast", "abcdefg")
+	p.do("key", "ArrowLeft", "ArrowLeft")
+	p.do("key", "Backspace", "Backspace")
+	p.want("the left arrow and Backspace", "abcdeg")
+}
+
+// The browser's own undo changes Gio's text area, and Gio would take all of that for typed. It is
+// cancelled for the key and for the Edit menu.
+func TestTheBrowsersUndoIsCancelled(t *testing.T) {
+	p := newPage(t, "darwin", "")
+	p.typed("abc")
+	if !p.do("key", "z", "KeyZ", "meta").Bool() {
+		t.Error("the browser has its own undo for the key")
+	}
+	p.want("Command Z", "ab")
+	p.do("undo")
+	p.want("Undo of the browser's menu", "ab")
+	p.typed("d")
+	p.want("typing after it", "abd")
+}
+
+// What an input method composes and commits, in Chrome's order of the events.
+func TestAnInputMethodInThePage(t *testing.T) {
+	p := newPage(t, "darwin", "")
+	p.typed("x")
+	p.do("compose", "n")
+	p.do("compose", "に")
+	p.want("composing", "xに")
+	p.do("commit", "日本", false)
+	p.want("committed", "x日本")
+	p.typed("y")
+	p.want("typed after it", "x日本y")
+	p.do("compose", "ab")
+	p.do("commit", "", false)
+	p.want("given up", "x日本y")
+	p.typed("z")
+	p.want("typed after that", "x日本yz")
+}

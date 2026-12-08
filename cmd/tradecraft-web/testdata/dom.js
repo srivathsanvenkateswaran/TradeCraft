@@ -1,0 +1,207 @@
+// As much of a browser as Gio's window and the page's input need, for browser_test.go: a window, a
+// document, the element that Gio puts its canvas and its hidden text area in, and what a browser does with
+// a key, the clipboard, a press, an input method and the focus. It is run in Node.
+//
+// The order of the events is the browsers' own, as far as it is known:
+//   - the window's focus: Chrome 158, read from its events when the page lost and got the focus;
+//   - the end of a composition: Chrome's (Input Events level 1), and WebKit's (level 2) from WebKit's own
+//     test, LayoutTests/fast/events/input-events-ime-composition-expected.txt.
+//
+// The value of this script is the browser: what a test does as the user, and what it reads.
+(() => {
+  const g = globalThis;
+  const saved = {};
+  const define = (name, value) => {
+    saved[name] = Object.getOwnPropertyDescriptor(g, name);
+    Object.defineProperty(g, name, { value, configurable: true, writable: true });
+  };
+
+  class FakeEvent {
+    constructor(type, init = {}) {
+      Object.assign(this, { type, bubbles: false, cancelable: false, defaultPrevented: false, stopped: false, timeStamp: Math.floor(performance.now()) }, init);
+    }
+    preventDefault() { if (this.cancelable) this.defaultPrevented = true; }
+    stopPropagation() { this.stopped = true; }
+    getModifierState(m) { return !!{ Alt: this.altKey, Control: this.ctrlKey, Shift: this.shiftKey, Meta: this.metaKey }[m]; }
+  }
+
+  class Node {
+    constructor(tag, parent) {
+      Object.assign(this, { tag, parent, style: {}, listeners: [], selectionStart: 0, selectionEnd: 0, text: "" });
+    }
+    // A value set by a script puts the caret at its end.
+    get value() { return this.text; }
+    set value(s) { if (s !== this.text) { this.text = s; this.selectionStart = this.selectionEnd = s.length; } }
+    addEventListener(type, fn, capture) { this.listeners.push({ type, fn, capture: !!capture }); }
+    removeEventListener() {}
+    appendChild(n) { n.parent = this; }
+    querySelector() { return null; }
+    getBoundingClientRect() { return { left: 0, top: 0, width: 400, height: 300 }; }
+    getContext() { return null; }
+    dispatchEvent(e) {
+      e.target = this;
+      const path = [];
+      for (let n = this; n; n = n.parent) path.push(n);
+      const call = (n, at) => {
+        for (const l of [...n.listeners]) {
+          if (l.type === e.type && (at === "target" || l.capture === (at === "capture"))) l.fn.call(n, e);
+        }
+      };
+      for (const n of path.slice(1).reverse()) { if (e.stopped) return !e.defaultPrevented; call(n, "capture"); }
+      if (!e.stopped) call(this, "target");
+      if (e.bubbles) for (const n of path.slice(1)) { if (e.stopped) break; call(n, "bubble"); }
+      return !e.defaultPrevented;
+    }
+    // A window without the focus remembers the element, and neither of them has an event.
+    focus() {
+      if (doc.activeElement === this) return;
+      if (doc.activeElement === area) area.blur();
+      doc.activeElement = this;
+      if (hasFocus) this.dispatchEvent(new FakeEvent("focus"));
+    }
+    blur() {
+      if (doc.activeElement !== this) return;
+      doc.activeElement = body;
+      if (hasFocus) this.dispatchEvent(new FakeEvent("blur"));
+    }
+  }
+
+  let hasFocus = true, open = true, area = null, canvas = null;
+  const win = new Node("window"), body = new Node("body", win), container = new Node("div", body);
+  const doc = new Node("document");
+  Object.assign(doc, {
+    body, head: new Node("head"), documentElement: new Node("html"), activeElement: body, hidden: false, title: "",
+    hasFocus: () => hasFocus,
+    getElementById: (id) => (id === "giowindow" ? container : null),
+    querySelector: (q) => (q === "#giowindow textarea" ? area : null),
+    createElement(tag) {
+      const n = new Node(tag);
+      n.ownerDocument = doc;
+      if (tag === "textarea") area = n;
+      if (tag === "canvas") canvas = n;
+      return n;
+    },
+  });
+
+  define("window", g);
+  define("document", doc);
+  define("addEventListener", win.addEventListener.bind(win));
+  define("removeEventListener", () => {});
+  define("Event", FakeEvent);
+  define("InputEvent", FakeEvent);
+  define("KeyboardEvent", FakeEvent);
+  define("devicePixelRatio", 1);
+  define("history", { pushState() {} });
+  define("location", { href: "http://localhost/app" });
+  define("requestAnimationFrame", (fn) => setTimeout(() => { if (open) fn(0); }, 4));
+
+  const send = (target, type, fields) => {
+    const e = new FakeEvent(type, { bubbles: true, cancelable: true, ...fields });
+    target.dispatchEvent(e);
+    return e;
+  };
+  // put is the browser's own edit: s in the place of the text area's letters from..to.
+  const put = (from, to, s) => {
+    area.text = area.text.slice(0, from) + s + area.text.slice(to);
+    area.selectionStart = area.selectionEnd = from + s.length;
+  };
+  const input = (inputType, data) => send(area, "input", { inputType, data, cancelable: false, isComposing: composing !== null });
+  const modifiers = (mods) => ({
+    altKey: mods.includes("alt"), ctrlKey: mods.includes("ctrl"), shiftKey: mods.includes("shift"), metaKey: mods.includes("meta"),
+  });
+  let composing = null; // where in the text area the composed text is: {from, to}
+
+  const browser = {
+    area: () => area,
+    canvas: () => canvas,
+    focused: () => doc.activeElement.tag,
+
+    // keydown is a key going down, and says whether it was cancelled. A letter is typed into the text area
+    // if that has the focus after the event, and Ctrl or Command with A and Z are the browser's own there.
+    keydown(key, code, mods = "", repeat = false) {
+      const m = modifiers(mods);
+      const e = send(doc.activeElement, "keydown", { key, code, keyCode: 0, repeat, ...m });
+      if (e.defaultPrevented || doc.activeElement !== area) return e.defaultPrevented;
+      if (m.ctrlKey && m.altKey || !m.ctrlKey && !m.metaKey) {
+        if ([...key].length === 1) {
+          put(area.selectionStart, area.selectionEnd, key);
+          input("insertText", key);
+        }
+      } else if (code === "KeyA" && !m.shiftKey) {
+        area.selectionStart = 0;
+        area.selectionEnd = area.text.length;
+      } else if (code === "KeyZ") {
+        browser.undo();
+      }
+      return false;
+    },
+    keyup(key, code, mods = "") { send(doc.activeElement, "keyup", { key, code, keyCode: 0, ...modifiers(mods) }); },
+    key(key, code, mods = "") {
+      const cancelled = browser.keydown(key, code, mods);
+      browser.keyup(key, code, mods);
+      return cancelled;
+    },
+    // undo is Undo of the browser's Edit menu: the text area is without its last letter.
+    undo() {
+      if (send(area, "beforeinput", { inputType: "historyUndo" }).defaultPrevented) return;
+      put(0, area.text.length, area.text.slice(0, -1));
+      input("historyUndo", null);
+    },
+
+    // leave is another window or tab coming to the front, and comeBack this one.
+    leave() {
+      hasFocus = false;
+      if (doc.activeElement === area) area.dispatchEvent(new FakeEvent("blur"));
+      win.dispatchEvent(new FakeEvent("blur"));
+    },
+    comeBack() {
+      hasFocus = true;
+      win.dispatchEvent(new FakeEvent("focus"));
+      if (doc.activeElement === area) area.dispatchEvent(new FakeEvent("focus"));
+    },
+
+    // press and release are the mouse's button on the canvas. A press that isn't cancelled takes the focus
+    // from the text area, since the canvas can't have it.
+    press(x, y) {
+      if (!send(canvas, "mousedown", { clientX: x, clientY: y, buttons: 1 }).defaultPrevented && doc.activeElement === area) area.blur();
+    },
+    release(x, y) { send(canvas, "mouseup", { clientX: x, clientY: y, buttons: 0 }); },
+
+    // compose is what an input method shows of its word so far. The first one starts the composition, in
+    // the place of what is selected in the text area.
+    compose(s) {
+      if (!composing) {
+        send(area, "compositionstart", { data: area.text.slice(area.selectionStart, area.selectionEnd), cancelable: false });
+        composing = { from: area.selectionStart, to: area.selectionEnd };
+      }
+      put(composing.from, composing.to, s);
+      composing.to = composing.from + s.length;
+      input("insertCompositionText", s);
+    },
+    // commit ends the composition with s, "" when the user gave it up. webkit is for Safari's order.
+    commit(s, webkit) {
+      if (!webkit) {
+        browser.compose(s);
+      } else {
+        put(composing.from, composing.to, "");
+        input("deleteCompositionText", null);
+        if (s !== "") {
+          put(composing.from, composing.from, s);
+          input("insertFromComposition", s);
+        }
+      }
+      composing = null;
+      send(area, "compositionend", { data: s, cancelable: false });
+    },
+
+    // close puts Node's globals back and lets Gio draw no more.
+    close() {
+      open = false;
+      for (const [name, was] of Object.entries(saved)) {
+        if (was) Object.defineProperty(g, name, was);
+        else delete g[name];
+      }
+    },
+  };
+  return browser;
+})()

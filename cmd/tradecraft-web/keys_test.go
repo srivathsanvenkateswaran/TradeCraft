@@ -3,8 +3,8 @@
 // In Node, as main_test.go's. Node has EventTarget and Event but no document and no KeyboardEvent, so the
 // window and Gio's text area are two bare event targets here and a key's event is a plain one with a
 // key's fields. Which key goes where is webclient.Forward's, with its own tests; these are about what
-// the page does with the answer. A key on the text area itself, and the clipboard for real, need a
-// browser (the task's typing gate).
+// the page does with the answer. What comes of keys on the text area itself is in browser_test.go, over a
+// fake browser that has more.
 
 package main
 
