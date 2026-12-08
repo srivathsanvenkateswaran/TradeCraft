@@ -111,6 +111,12 @@ type Shell struct {
 	pinchMu sync.Mutex
 	pinches []pinchStep
 
+	// toasts is what Toast was given since the last frame. loaded is whether a frame has shown a load's
+	// result (Loaded).
+	toastMu sync.Mutex
+	toasts  []outsideToast
+	loaded  bool
+
 	keys keys // keys.go
 	// cmds is what the macOS menu bar asks for (commands.go).
 	cmds commands
@@ -207,7 +213,9 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	s.loading = s.loads.Pending() != ""
 	if s.applyLoad() {
 		s.loading = false
+		s.loaded = true
 	}
+	s.showToasts()
 	s.applyLive(gtx)
 	s.takeStudies()
 	s.chart.Loading = s.loading
@@ -279,6 +287,38 @@ func (s *Shell) ChartRect() image.Rectangle { return s.regions.chart }
 func (s *Shell) Settled() bool {
 	st := &s.studies
 	return s.chart.Data() != nil && !s.loads.Busy() && !s.dirty.Load() && !st.runs.Busy() && !st.due && !st.rerun.Load()
+}
+
+// Loaded is whether a frame has shown the result of a load: bars, or the message that says why there are
+// none. A page takes its loading screen away then. It is for the goroutine that lays the shell out.
+func (s *Shell) Loaded() bool { return s.loaded }
+
+// outsideToast is a toast that Toast was given.
+type outsideToast struct {
+	text string
+	kind kit.ToastKind
+	d    time.Duration
+}
+
+// Toast shows text at the bottom right of the window for d, or for the usual 3.5 s when d is 0, from the
+// next frame, which it asks for. It is for what happens outside the frames, such as a page's save that
+// failed, and may be called on any goroutine.
+func (s *Shell) Toast(text string, kind kit.ToastKind, d time.Duration) {
+	s.toastMu.Lock()
+	s.toasts = append(s.toasts, outsideToast{text, kind, d})
+	s.toastMu.Unlock()
+	s.cfg.Wake()
+}
+
+// showToasts hands the host what Toast was given.
+func (s *Shell) showToasts() {
+	s.toastMu.Lock()
+	ts := s.toasts
+	s.toasts = nil
+	s.toastMu.Unlock()
+	for _, t := range ts {
+		s.host.ToastFor(t.text, t.kind, t.d)
+	}
 }
 
 // Close keeps what an open settings dialog shows on the chart (keepOpenSettings). Then it stops the chart's

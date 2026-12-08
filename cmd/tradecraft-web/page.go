@@ -1,0 +1,107 @@
+//go:build js && wasm
+
+package main
+
+import (
+	"syscall/js"
+	"time"
+
+	"tradecraft/internal/desktop/shell"
+	"tradecraft/internal/state"
+	"tradecraft/internal/state/remote"
+	"tradecraft/internal/webclient"
+)
+
+// awayTick is how often the page looks at the clock for a sleep of the machine (webclient.Presence.Tick).
+const awayTick = 5 * time.Second
+
+// listenTo has fn called for an event of target's, for as long as the page lives. fn runs in the
+// browser's callback, where nothing may wait for the browser: it starts a goroutine for what does.
+func listenTo(target js.Value, event string, fn func(e js.Value)) {
+	target.Call("addEventListener", event, js.FuncOf(func(_ js.Value, args []js.Value) any {
+		fn(args[0])
+		return nil
+	}))
+}
+
+// watchPresence tells present when the page is hidden and shown, and the store what follows from it: a
+// hidden page saves at once, since it may never be shown again, and a page that comes back after long
+// asks for the whole state, since its stream may have ended without the browser noticing.
+func watchPresence(present *webclient.Presence, st *remote.Store) {
+	doc := js.Global().Get("document")
+	if doc.Get("hidden").Bool() { // opened in a tab that isn't the front one
+		present.Hidden()
+	}
+	listenTo(doc, "visibilitychange", func(js.Value) {
+		if doc.Get("hidden").Bool() {
+			present.Hidden()
+			st.Save()
+			return
+		}
+		st.Returned(present.Shown())
+	})
+	// A machine that slept with the page in front: no event says so, but the clock does.
+	go func() {
+		for {
+			time.Sleep(awayTick)
+			st.Returned(present.Tick())
+		}
+	}()
+}
+
+// watchLeaving sends what isn't saved when the page goes, and has the browser ask before it goes with
+// something that could get lost.
+func watchLeaving(st *remote.Store) {
+	window := js.Global()
+	// The page is going: closed, reloaded, or put away by a phone. The store starts its PATCH on a
+	// goroutine, which runs before this callback returns to the browser, with keepalive, so the browser
+	// finishes the request after the page is gone.
+	listenTo(window, "pagehide", func(js.Value) { st.Leave() })
+	listenTo(window, "beforeunload", func(e js.Value) {
+		if !st.Leave() {
+			e.Call("preventDefault") // the browser asks whether to leave
+			e.Set("returnValue", true)
+		}
+	})
+}
+
+// watchFocus tells the shell when the page loses the keyboard. Gio's own Focused is about its hidden text
+// area, not the page.
+func watchFocus(sh *shell.Shell) {
+	listenTo(js.Global(), "blur", func(js.Value) { sh.Blur() })
+}
+
+// keepTheme writes the state's theme where the loader page reads it (boot.js), now and whenever it
+// changes, so that the next load starts in the right colours. The page's own background follows too:
+// it shows at the edges while the window is resized.
+func keepTheme(st *remote.Store) {
+	last := ""
+	write := func() {
+		name := "dark"
+		st.View(func(s *state.State) {
+			if s.Settings != nil && s.Settings.Theme != nil && *s.Settings.Theme == "light" {
+				name = "light"
+			}
+		})
+		if name == last {
+			return
+		}
+		last = name
+		keep(themeKey, name)
+		js.Global().Get("document").Get("documentElement").Get("dataset").Set("theme", name)
+	}
+	write()
+	st.Subscribe(func(c state.Change) {
+		for _, k := range c.Keys {
+			if k == "settings" {
+				write()
+			}
+		}
+	})
+}
+
+// openTab is the shell's OpenURL: a new tab, which gets no handle on this one.
+func openTab(url string) {
+	defer func() { recover() }() // a browser that refuses
+	js.Global().Call("open", url, "_blank", "noopener,noreferrer")
+}
