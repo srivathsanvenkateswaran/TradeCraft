@@ -350,6 +350,9 @@ func (b *Button) Clicked(gtx layout.Context) bool {
 // Hovered is whether the pointer is over the button, which isn't disabled.
 func (b *Button) Hovered() bool { return b.hovered && !b.Disabled }
 
+// Focused is whether the button has the keyboard's focus, as of its last Layout.
+func (b *Button) Focused() bool { return b.focused }
+
 // read, reach and ring are what Button.Layout and Area.Layout share: everything of a button but its
 // picture.
 

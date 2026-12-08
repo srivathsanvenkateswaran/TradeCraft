@@ -1262,3 +1262,46 @@ func TestListScrollBy(t *testing.T) {
 		t.Errorf("past the start the list is scrolled by %d", l.Offset())
 	}
 }
+
+// Stuck says which heading stays at the top and where it is drawn, cut to the list; ScrollbarWidth is the
+// scrollbar's strip, none without a scrollbar.
+func TestStuckAndScrollbarWidth(t *testing.T) {
+	th := NewTheme(theme.Dark, shaper)
+	l := &List{RowHeight: 30, Selected: -1}
+	secs := sectionsOf(th, 10, 10)
+	var gtxOf layout.Context
+	w := kittest.New(t, image.Pt(300, 150), 1, func(gtx layout.Context) {
+		gtxOf = gtx
+		l.LayoutSections(gtx, th, secs, func(gtx layout.Context, _, _ int, _ RowState) layout.Dimensions {
+			return layout.Dimensions{}
+		})
+	})
+	if k, _ := l.Stuck(); k != -1 {
+		t.Errorf("at the top the heading that stays is %d, want none: the first is in its place", k)
+	}
+	if got := l.ScrollbarWidth(gtxOf); got != scrollbarWidth {
+		t.Errorf("the scrollbar's strip is %d, want %d", got, scrollbarWidth)
+	}
+	l.ScrollBy(75)
+	w.Frame()
+	if k, r := l.Stuck(); k != 0 || r != image.Rect(0, 0, 300, 30) {
+		t.Errorf("scrolled into the first section the heading that stays is %d at %v", k, r)
+	}
+	// The second heading is at 330; at 310 it pushes the first one up by 10, which is cut to the list.
+	l.ScrollBy(235)
+	w.Frame()
+	if k, r := l.Stuck(); k != 0 || r != image.Rect(0, 0, 300, 20) {
+		t.Errorf("pushed up by the next heading the one that stays is %d at %v, want 0 at (0,0)-(300,20)", k, r)
+	}
+	// A list that has all of its rows in view has no scrollbar.
+	short := &List{RowHeight: 30, Selected: -1}
+	kittest.New(t, image.Pt(300, 150), 1, func(gtx layout.Context) {
+		gtxOf = gtx
+		short.LayoutSections(gtx, th, sectionsOf(th, 1, 1), func(gtx layout.Context, _, _ int, _ RowState) layout.Dimensions {
+			return layout.Dimensions{}
+		})
+	})
+	if got := short.ScrollbarWidth(gtxOf); got != 0 {
+		t.Errorf("a list without a scrollbar has a strip of %d", got)
+	}
+}

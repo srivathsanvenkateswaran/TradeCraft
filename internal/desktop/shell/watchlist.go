@@ -193,7 +193,9 @@ type watchlist struct {
 	fed          map[string]*wlQuote
 	wlFeedPrices map[string]float64
 	syms         []string
+	all          []string        // the symbols of every list, whose quotes are kept while they are off screen
 	seen         map[string]bool // of syms, while they are made
+	seenAll      map[string]bool // of all
 	flashDue     time.Time
 	now          time.Time
 	// drag is a row being dragged (wldrag.go).
@@ -253,8 +255,8 @@ const (
 func (s *Shell) initWatchlist() {
 	wl := &s.watchlist
 	wl.sortBy, wl.stale = -1, true
-	wl.fed, wl.seen, wl.wlFeedPrices = map[string]*wlQuote{}, map[string]bool{}, map[string]float64{} // quotes is nil until the first ones come
-	wl.feed = quoteFeed{data: s.cfg.Data, wake: s.cfg.Wake, ticker: s.cfg.quoteTicker}
+	wl.fed, wl.seen, wl.seenAll, wl.wlFeedPrices = map[string]*wlQuote{}, map[string]bool{}, map[string]bool{}, map[string]float64{} // quotes is nil until the first ones come
+	wl.feed = quoteFeed{data: s.cfg.Data, wake: s.cfg.Wake, ticker: s.cfg.quoteTicker, visible: s.cfg.Visible}
 	if wl.feed.ticker == nil {
 		wl.feed.ticker = realTicker
 	}
@@ -288,6 +290,16 @@ func (s *Shell) rebuildWatchlist() {
 	wl.stale, wl.unmeasured = false, true
 	wl.rows, wl.secs, wl.kit, wl.syms = wl.rows[:0], wl.secs[:0], wl.kit[:0], wl.syms[:0]
 	clear(wl.seen)
+	clear(wl.seenAll)
+	wl.all = wl.all[:0]
+	for _, l := range v.Lists {
+		for _, sym := range l.Symbols {
+			if !wl.seenAll[sym] {
+				wl.seenAll[sym] = true
+				wl.all = append(wl.all, sym)
+			}
+		}
+	}
 	for i, l := range v.Lists {
 		if !v.ShowAll && l.Name != v.ActiveList {
 			continue
@@ -640,10 +652,17 @@ func (s *Shell) buildWatchMenu() {
 		wl.menu.Items, wl.acts = append(wl.menu.Items, it), append(wl.acts, act)
 	}
 	has := slices.ContainsFunc(v.Lists, func(l watchList) bool { return l.Name == v.ActiveList })
-	item(kit.MenuItem{Label: "Make a copy…", Disabled: !has}, wlAct{kind: actCopy})
-	item(kit.MenuItem{Label: "Rename", Disabled: !has}, wlAct{kind: actRename})
-	item(kit.MenuItem{Label: "Clear list", Disabled: !has}, wlAct{kind: actClear})
-	item(kit.MenuItem{Label: "Delete list", Disabled: !has}, wlAct{kind: actDelete})
+	// tradingview.com's labels. In All lists, which tradingview.com hasn't, the screen shows every list, so
+	// the labels name the one they act on: the active one, whose heading is in the accent colour.
+	labels := [4]string{"Make a copy…", "Rename", "Clear list", "Delete list"}
+	if v.ShowAll && has {
+		n := v.ActiveList
+		labels = [4]string{"Make a copy of " + n + "…", "Rename " + n, "Clear " + n, "Delete " + n}
+	}
+	item(kit.MenuItem{Label: labels[0], Disabled: !has}, wlAct{kind: actCopy})
+	item(kit.MenuItem{Label: labels[1], Disabled: !has}, wlAct{kind: actRename})
+	item(kit.MenuItem{Label: labels[2], Disabled: !has}, wlAct{kind: actClear})
+	item(kit.MenuItem{Label: labels[3], Disabled: !has}, wlAct{kind: actDelete})
 	item(kit.MenuItem{}, wlAct{})
 	item(kit.MenuItem{Label: "Create new list…"}, wlAct{kind: actNew})
 	item(kit.MenuItem{}, wlAct{})
@@ -683,7 +702,7 @@ func (s *Shell) watchAct(a wlAct) {
 // openAddSymbol opens symbol search to add symbols to the active list, as tradingview.com's + does. The
 // dialog stays open after a pick, for the next symbol.
 func (s *Shell) openAddSymbol() {
-	s.openSearch("Add symbol", "", s.addPicked)
+	s.openSearch("Add symbol", "", s.addPicked, &s.watchlist.add)
 	q := &s.search
 	q.keep, q.has = true, s.inActiveList
 }

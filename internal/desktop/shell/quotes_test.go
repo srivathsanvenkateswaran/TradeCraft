@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"math"
 	"reflect"
 	"slices"
 	"sync"
@@ -17,18 +18,22 @@ import (
 
 	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/desktop/theme"
+	"tradecraft/internal/state"
 )
 
 // setQuotes gives the panel quotes as the goroutine would for a request for the symbols on screen and
 // those of quotes, at the window's time: a symbol on screen that isn't in quotes has none from then on.
 func (ts *testShell) setQuotes(quotes map[string]Quote) {
-	syms := slices.Clone(ts.watchlist.syms)
+	syms, keep := slices.Clone(ts.watchlist.syms), slices.Clone(ts.watchlist.all)
 	for sym := range quotes {
 		if !slices.Contains(syms, sym) {
 			syms = append(syms, sym)
 		}
+		if !slices.Contains(keep, sym) {
+			keep = append(keep, sym)
+		}
 	}
-	next, _ := makeQuotes(syms, quotes, ts.watchlist.quotes, nil)
+	next, _ := makeQuotes(syms, keep, quotes, ts.watchlist.quotes, nil)
 	ts.applyQuotes(ts.w.Now(), next)
 }
 
@@ -294,7 +299,7 @@ func TestUnchangedQuotesAskForNoFrame(t *testing.T) {
 	ft2 := newFakeTicker()
 	f := quoteFeed{data: &fakeData{quotes: reply.reply}, wake: func() { wakes.Add(1) }, ticker: ft2.make}
 	t.Cleanup(f.stop)
-	f.show([]string{"A"}, nil)
+	f.show([]string{"A"}, []string{"A"}, nil)
 	ft2.tick(5 * time.Second) // the first answer has been dealt with
 	if wakes.Load() != 1 {
 		t.Fatalf("the first quotes woke the window %d times", wakes.Load())
@@ -478,26 +483,37 @@ func TestTheChartsFeedPriceWins(t *testing.T) {
 }
 
 func TestMakeQuotes(t *testing.T) {
-	last, changed := makeQuotes([]string{"A", "B", "C"}, map[string]Quote{
+	keep := []string{"A", "B", "C", "E"}
+	last, changed := makeQuotes([]string{"A", "B", "C"}, keep, map[string]Quote{
 		"A": quote(1, 1), "B": {Err: "no"}, "D": quote(4, 4),
 	}, nil, nil)
 	if !changed || len(last) != 1 || last["A"] == nil {
 		t.Fatalf("the first quotes are %v (changed %v), want A's alone", last, changed)
 	}
-	next, changed := makeQuotes([]string{"A"}, map[string]Quote{"A": quote(1, 1)}, last, nil)
+	next, changed := makeQuotes([]string{"A"}, keep, map[string]Quote{"A": quote(1, 1)}, last, nil)
 	if changed || next["A"] != last["A"] {
 		t.Errorf("the same quote is a new one (changed %v)", changed)
 	}
 	// A symbol that wasn't asked for keeps its quote; one that was and has none loses it.
-	next, changed = makeQuotes([]string{"E"}, map[string]Quote{"E": quote(5, 5)}, last, nil)
+	next, changed = makeQuotes([]string{"E"}, keep, map[string]Quote{"E": quote(5, 5)}, last, nil)
 	if !changed || next["A"] != last["A"] || next["E"] == nil || len(last) != 1 {
 		t.Errorf("after a request for E alone the quotes are %v (changed %v), want A's kept and last unchanged", next, changed)
 	}
-	if next, changed := makeQuotes([]string{"A"}, nil, last, nil); !changed || next["A"] != nil {
+	if next, changed := makeQuotes([]string{"A"}, keep, nil, last, nil); !changed || next["A"] != nil {
 		t.Error("a quote that is gone from the answer is kept")
 	}
-	if next, changed := makeQuotes([]string{"A"}, map[string]Quote{"A": {Err: "no"}}, last, nil); !changed || next["A"] != nil {
+	if next, changed := makeQuotes([]string{"A"}, keep, map[string]Quote{"A": {Err: "no"}}, last, nil); !changed || next["A"] != nil {
 		t.Error("a quote with an error is kept")
+	}
+	// A symbol that is in no list any more is forgotten, also when it isn't asked for.
+	if next, changed := makeQuotes([]string{"E"}, []string{"E"}, map[string]Quote{"E": quote(5, 5)}, next, nil); !changed || next["A"] != nil || next["E"] == nil {
+		t.Errorf("after A left every list the quotes are %v (changed %v), want E's alone", next, changed)
+	}
+	// A price and a change that are both not numbers are the same as before: no change.
+	nan := math.NaN()
+	before, _ := makeQuotes([]string{"N"}, []string{"N"}, map[string]Quote{"N": quote(10, nan)}, nil, nil)
+	if after, changed := makeQuotes([]string{"N"}, []string{"N"}, map[string]Quote{"N": quote(10, nan)}, before, nil); changed || after["N"] != before["N"] {
+		t.Error("a change that is NaN twice is a change")
 	}
 	if firstDiff("1.08", "1.09") != 3 || firstDiff("9.99", "10.00") != 0 || firstDiff("1.0", "1.0") != 3 || firstDiff("−1.5", "−1.6") != 3 {
 		t.Error("firstDiff counts other than runes")
@@ -652,7 +668,7 @@ func TestQuotesAreMeasuredOnTheGoroutine(t *testing.T) {
 		reply[syms[i]] = quote(float64(1000+i)+0.25, 1)
 	}
 	measured := 0
-	next, _ := makeQuotes(syms, reply, nil, func(q *wlQuote) {
+	next, _ := makeQuotes(syms, syms, reply, nil, func(q *wlQuote) {
 		measured++
 		q.measure(kit.NewTheme(theme.Dark, ts.shaper), gtx.Metric)
 	})
@@ -663,5 +679,73 @@ func TestQuotesAreMeasuredOnTheGoroutine(t *testing.T) {
 		if q.measured != gtx.Metric {
 			t.Fatal("a quote of the batch wasn't measured")
 		}
+	}
+}
+
+// The same symbols in another order are no change: a list reordered (by a drag, or in a browser tab) sends
+// no request.
+func TestAReorderAsksForNoQuotes(t *testing.T) {
+	ts, _ := quoteShell(t, twoLists, fixedQuotes(nil))
+	ts.asked(t)
+	ts.store.Update("browser", func(st *state.State) {
+		st.Watchlists.Set("Main", []string{"US:AAPL", "BINANCE:BTCUSDT", "BINANCE:ETHUSDT"})
+	})
+	ts.w.Frame()
+	if got, want := ts.tickers(), []string{"AAPL", "BTCUSDT", "ETHUSDT"}; !slices.Equal(got, want) {
+		t.Fatalf("the rows are %q, want %q", got, want)
+	}
+	ts.noRequest(t, "after a reorder")
+	ts.w.Frame()
+	ts.noRequest(t, "the frame after it")
+}
+
+// While the window can't be seen, no quotes are asked for; the next tick after it shows again asks.
+func TestNoQuotesWhileTheWindowIsHidden(t *testing.T) {
+	var hidden atomic.Bool
+	ft := newFakeTicker()
+	ts := openTestShellWith(t, twoLists, &memPrefs{}, image.Pt(1280, 800), 1, func(f *fakeData, cfg *Config) {
+		f.quoted = make(chan []string, 64)
+		cfg.quoteTicker = ft.make
+		cfg.Visible = func() bool { return !hidden.Load() }
+	})
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	ts.asked(t)
+	hidden.Store(true)
+	for range 3 {
+		if !ft.tick(5 * time.Second) {
+			t.Fatal("a tick wasn't taken")
+		}
+	}
+	ft.tick(5 * time.Second)
+	ts.noRequest(t, "while the window is hidden")
+	hidden.Store(false)
+	ft.tick(5 * time.Second)
+	ts.asked(t)
+}
+
+// A symbol taken out of every list loses its quote, also while it is off screen.
+func TestASymbolInNoListLosesItsQuote(t *testing.T) {
+	ts, _ := quoteShell(t, twoLists, fixedQuotes(map[string]Quote{
+		"BINANCE:BTCUSDT": quote(47000, -2), "BINANCE:DOGEUSDT": quote(0.3141, 7.34),
+	}))
+	ts.asked(t)
+	ts.awaitQuotes(t)
+	ts.pickList(t, "Swing")
+	ts.asked(t)
+	ts.awaitQuotes(t)
+	ts.pickList(t, "Main")
+	ts.asked(t)
+	if ts.watchlist.quotes["BINANCE:DOGEUSDT"] == nil {
+		t.Fatal("DOGEUSDT's quote went when its list went off screen")
+	}
+	ts.store.Update("browser", func(st *state.State) { st.Watchlists.Set("Swing", []string{"US:NVDA"}) })
+	ts.w.Frame()
+	ts.asked(t) // the lists' symbols changed
+	ts.awaitQuotes(t)
+	if q := ts.watchlist.quotes["BINANCE:DOGEUSDT"]; q != nil {
+		t.Error("DOGEUSDT, in no list now, keeps its quote")
+	}
+	if ts.watchlist.quotes["BINANCE:BTCUSDT"] == nil {
+		t.Error("BTCUSDT lost its quote")
 	}
 }

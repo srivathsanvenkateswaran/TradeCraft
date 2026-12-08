@@ -188,7 +188,8 @@ func TestPanelShowsTheStatesLists(t *testing.T) {
 	ts := watchShell(t, string(b), 1)
 	// The file has All lists on and Crypto as the active list.
 	ts.openListMenu(t)
-	want := []string{"Make a copy…", "Rename", "Clear list", "Delete list", "-", "Create new list…", "-", "Main", "Swing", "Crypto", "[All lists]"}
+	// In All lists the actions name the list they act on, the active one.
+	want := []string{"Make a copy of Crypto…", "Rename Crypto", "Clear Crypto", "Delete Crypto", "-", "Create new list…", "-", "Main", "Swing", "Crypto", "[All lists]"}
 	if got := ts.menuLabels(); !slices.Equal(got, want) {
 		t.Errorf("the menu has %q, want %q", got, want)
 	}
@@ -889,8 +890,9 @@ func TestListsAreInTheBrowsersOrder(t *testing.T) {
 	if ts.shown.ActiveList != "7" {
 		t.Errorf("the active list is %q, want 7", ts.shown.ActiveList)
 	}
-	// After a delete of the active list the next one is the browser's first too.
-	ts.pickList(t, "Delete list")
+	// After a delete of the active list the next one is the browser's first too. (All lists is on: the
+	// entry names the list.)
+	ts.pickList(t, "Delete 7")
 	ts.w.Frame()
 	press(t, ts.w, "Delete")
 	ts.w.Frame()
@@ -1254,5 +1256,74 @@ func TestTheChgColumnDoesNotFlicker(t *testing.T) {
 		if wl.noChg != tc.noChg || len(wl.table.Cols) != map[bool]int{true: 3, false: 4}[tc.noChg] {
 			t.Errorf("in a panel of %d, Chg is left out: %v (%d columns), want %v", tc.width, wl.noChg, len(wl.table.Cols), tc.noChg)
 		}
+	}
+}
+
+// Tab goes through the panel's head and titles in reading order: the list's name, +, then Symbol, Last,
+// Chg, Chg% and the button that undoes the sorting.
+func TestThePanelsTabOrder(t *testing.T) {
+	ts := watchShell(t, twoLists, 1)
+	ts.setQuotes(map[string]Quote{"BINANCE:BTCUSDT": quote(47000, -2)})
+	press(t, ts.w, "Last") // sorted, so that the reset button is there
+	press(t, ts.w, "Last")
+	wl := &ts.watchlist
+	focused := func() string {
+		switch {
+		case wl.name.Focused():
+			return "name"
+		case wl.add.Focused():
+			return "+"
+		case wl.reset.Focused():
+			return "reset"
+		}
+		for c := range wl.titles {
+			if wl.titles[c].Focused() {
+				return wlTitles[c]
+			}
+		}
+		return ""
+	}
+	for range 60 {
+		if focused() == "name" {
+			break
+		}
+		ts.w.Press(key.NameTab, 0)
+	}
+	if focused() != "name" {
+		t.Fatal("Tab never reached the list's name")
+	}
+	var got []string
+	for range 6 {
+		ts.w.Press(key.NameTab, 0)
+		got = append(got, focused())
+	}
+	if want := []string{"+", "Symbol", "Last", "Chg", "Chg%", "reset"}; !slices.Equal(got, want) {
+		t.Errorf("after the list's name Tab goes to %q, want %q", got, want)
+	}
+}
+
+// The Add symbol dialog opened from + with the keyboard gives the focus back to + when Esc closes it.
+func TestAddSymbolGivesTheFocusBack(t *testing.T) {
+	ts := watchShell(t, twoLists, 1)
+	for range 60 {
+		if ts.watchlist.add.Focused() {
+			break
+		}
+		ts.w.Press(key.NameTab, 0)
+	}
+	if !ts.watchlist.add.Focused() {
+		t.Fatal("Tab never reached +")
+	}
+	ts.w.Press(key.NameReturn, 0)
+	if !ts.search.dialog.IsOpen(&ts.host) {
+		t.Fatal("Enter on + didn't open Add symbol")
+	}
+	ts.w.Press(key.NameEscape, 0)
+	ts.w.Frame()
+	if ts.search.dialog.IsOpen(&ts.host) {
+		t.Fatal("Esc didn't close the dialog")
+	}
+	if !ts.watchlist.add.Focused() {
+		t.Error("after Esc the focus isn't back on +")
 	}
 }

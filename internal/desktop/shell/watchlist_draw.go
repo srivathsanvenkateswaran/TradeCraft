@@ -22,7 +22,7 @@ func (s *Shell) layoutWatchlist(gtx layout.Context, r image.Rectangle) {
 		s.rebuildWatchlist()
 	}
 	wl.feed.setMetric(gtx.Metric)
-	wl.feed.show(wl.syms, wl.quotes)
+	wl.feed.show(wl.syms, wl.all, wl.quotes)
 	s.flashFrame(gtx)
 	defer clip.Rect(r).Push(gtx.Ops).Pop()
 	defer op.Offset(r.Min).Push(gtx.Ops).Pop()
@@ -77,9 +77,12 @@ func (s *Shell) layoutWatchHeadRow(gtx layout.Context, width int) {
 	ad := wl.add.Layout(gtx, th)
 	addCall := m.Stop()
 	addX := width - dp(wlAddRight) - ad.Size.X
-	t := op.Offset(image.Pt(addX, dp(wlNameTop))).Push(gtx.Ops)
-	addCall.Add(gtx.Ops)
-	t.Pop()
+	// The + is added after the name's button, so that Tab reaches them in reading order.
+	defer func() {
+		t := op.Offset(image.Pt(addX, dp(wlNameTop))).Push(gtx.Ops)
+		addCall.Add(gtx.Ops)
+		t.Pop()
+	}()
 
 	// The name, cut off where + starts.
 	open := wl.menu.IsOpen(&s.host)
@@ -99,7 +102,7 @@ func (s *Shell) layoutWatchHeadRow(gtx layout.Context, width int) {
 	if hot || open {
 		kit.Fill(gtx, image.Rectangle{Max: box}, dp(wlNameRadius), th.Hover)
 	}
-	t = op.Offset(image.Pt(dp(wlNamePad), (box.Y-ld.Size.Y)/2)).Push(gtx.Ops)
+	t := op.Offset(image.Pt(dp(wlNamePad), (box.Y-ld.Size.Y)/2)).Push(gtx.Ops)
 	label.Add(gtx.Ops)
 	t.Pop()
 	// The chevron: 8 × 4 in the middle of the button's height, lower under the pointer, and pointing up
@@ -133,9 +136,19 @@ func (s *Shell) layoutWatchTitles(gtx layout.Context, width int, cols watchColou
 	textH := th.Measure(gtx, "", kit.Roomy).Y
 	y := (height - line - textH) / 2
 	box := dp(wlSortBox)
-	right := width // where the column ends
+	// Where each column ends, from the right; the titles are then laid out from the left, so that Tab
+	// reaches them in reading order.
+	var rights [wlCols]int
+	right := width
 	for k := len(wl.shown) - 1; k >= 0; k-- {
 		c := wl.shown[k]
+		rights[c] = right
+		if c != wlSymbol {
+			right -= wl.widths[c]
+		}
+	}
+	for _, c := range wl.shown {
+		right := rights[c]
 		b := &wl.titles[c]
 		b.Label = wlTitles[c]
 		sorted := wl.sortBy == c
@@ -154,7 +167,6 @@ func (s *Shell) layoutWatchTitles(gtx layout.Context, width int, cols watchColou
 		if c != wlSymbol {
 			x = right - dp(wlCellPad) - dp(wlTitleShift) - wl.titleW[c]
 			arrow = x + dp(wlSortOverlap) - box
-			right -= wl.widths[c]
 		}
 		t := op.Offset(image.Pt(x, y)).Push(gtx.Ops)
 		lgtx := gtx

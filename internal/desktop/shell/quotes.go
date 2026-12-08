@@ -2,7 +2,6 @@ package shell
 
 import (
 	"context"
-	"maps"
 	"math"
 	"slices"
 	"sync"
@@ -51,14 +50,15 @@ func realTicker(d time.Duration) (<-chan time.Time, func()) {
 // quoteFeed is the goroutine that fetches the quotes, and what it has handed over. fetchLoop is the
 // goroutine; the other methods are called on the UI thread.
 type quoteFeed struct {
-	data   Data
-	wake   func()
-	ticker newTicker
+	data    Data
+	wake    func()
+	ticker  newTicker
+	visible func() bool // Config.Visible; nil is always
 
-	// Of the UI thread: whether a goroutine runs, for which symbols, and how it is ended.
+	// Of the UI thread: whether a goroutine runs, what it was asked for last, and how it is ended.
 	running bool
-	syms    []string
-	want    chan []string // the symbols, when they change; the goroutine takes the newest
+	ask     quoteAsk
+	want    chan quoteAsk // what to fetch, when it changes; the goroutine takes the newest
 	cancel  context.CancelFunc
 
 	metric unit.Metric // the last one setMetric was given
@@ -82,31 +82,56 @@ func (f *quoteFeed) setMetric(m unit.Metric) {
 	f.mu.Unlock()
 }
 
-// show has the quotes of syms fetched, right away when the goroutine starts or syms are others than it
-// has. shown is the quotes the rows have now, which the goroutine compares what it gets with; neither
-// changes the map.
-func (f *quoteFeed) show(syms []string, shown map[string]*wlQuote) {
+// quoteAsk is what the goroutine fetches: the quotes of syms, the symbols on screen, keeping those it has of
+// the symbols of keep, every list's.
+type quoteAsk struct{ syms, keep []string }
+
+// show has the quotes of syms fetched, keeping those of keep: right away when the goroutine starts, or when
+// either has other symbols than it had; the same symbols in another order are no change. shown is the
+// quotes the rows have now, which the goroutine compares what it gets with; neither changes the map.
+func (f *quoteFeed) show(syms, keep []string, shown map[string]*wlQuote) {
 	if f.running {
-		if slices.Equal(syms, f.syms) {
+		if slices.Equal(syms, f.ask.syms) && slices.Equal(keep, f.ask.keep) {
 			return
 		}
-		f.syms = slices.Clone(syms)
+		same := sameSet(syms, f.ask.syms) && sameSet(keep, f.ask.keep)
+		f.ask = quoteAsk{slices.Clone(syms), slices.Clone(keep)}
+		if same {
+			return
+		}
 		select { // the goroutine takes only the newest
 		case <-f.want:
 		default:
 		}
-		f.want <- f.syms
+		f.want <- f.ask
 		return
 	}
-	f.running, f.syms = true, slices.Clone(syms)
-	f.want = make(chan []string, 1)
+	f.running, f.ask = true, quoteAsk{slices.Clone(syms), slices.Clone(keep)}
+	f.want = make(chan quoteAsk, 1)
 	ctx, cancel := context.WithCancel(context.Background())
 	f.cancel = cancel
 	f.mu.Lock()
 	f.run++
 	run := f.run
 	f.mu.Unlock()
-	go f.fetchLoop(ctx, f.data, run, f.syms, f.want, shown)
+	go f.fetchLoop(ctx, f.data, run, f.ask, f.want, shown)
+}
+
+// sameSet is whether a and b have the same symbols, whatever their order. Neither has one twice.
+func sameSet(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	in := make(map[string]bool, len(b))
+	for _, s := range b {
+		in[s] = true
+	}
+	for _, s := range a {
+		if !in[s] {
+			return false
+		}
+	}
+	return true
 }
 
 // stop ends the goroutine, and forgets what it has handed over that wasn't taken.
@@ -115,7 +140,7 @@ func (f *quoteFeed) stop() {
 		return
 	}
 	f.cancel()
-	f.running, f.syms, f.want = false, nil, nil
+	f.running, f.ask, f.want = false, quoteAsk{}, nil
 	f.mu.Lock()
 	f.run++
 	f.batch = nil
@@ -131,14 +156,17 @@ func (f *quoteFeed) take() (map[string]*wlQuote, bool) {
 	return b, b != nil
 }
 
-// fetchLoop asks for the quotes of syms now and at every tick, and for those of a new list of symbols as
-// soon as want has one, until ctx ends. last is what was handed over, which the replies are compared with.
-func (f *quoteFeed) fetchLoop(ctx context.Context, data Data, run uint, syms []string, want <-chan []string, last map[string]*wlQuote) {
+// fetchLoop fetches what ask says now and at every tick, and what want has as soon as it has something,
+// until ctx ends; but not while the window can't be seen. last is what was handed over, which the replies
+// are compared with.
+func (f *quoteFeed) fetchLoop(ctx context.Context, data Data, run uint, ask quoteAsk, want <-chan quoteAsk, last map[string]*wlQuote) {
 	tick, stop := f.ticker(quoteEvery)
 	defer stop()
 	measure := f.measurer()
 	for {
-		if next, ok := fetchQuotes(ctx, data, syms, want, last, measure); ok {
+		if f.visible != nil && !f.visible() {
+			// Minimised or covered: no request. The next tick after it shows again asks.
+		} else if next, ok := fetchQuotes(ctx, data, ask, want, last, measure); ok {
 			last = next
 			f.mu.Lock()
 			current := f.run == run
@@ -153,7 +181,7 @@ func (f *quoteFeed) fetchLoop(ctx context.Context, data Data, run uint, syms []s
 		select {
 		case <-ctx.Done():
 			return
-		case syms = <-want:
+		case ask = <-want:
 		case <-tick:
 		}
 	}
@@ -162,17 +190,17 @@ func (f *quoteFeed) fetchLoop(ctx context.Context, data Data, run uint, syms []s
 // fetchQuotes asks data for the quotes of syms and makes what the rows show of them. It reports false when nothing
 // is to be handed over: the request failed, the goroutine is ending, newer symbols are waiting, or every
 // value is the one last has.
-func fetchQuotes(ctx context.Context, data Data, syms []string, want <-chan []string, last map[string]*wlQuote, measure func(*wlQuote)) (map[string]*wlQuote, bool) {
-	if len(syms) == 0 {
-		return nil, false
+func fetchQuotes(ctx context.Context, data Data, ask quoteAsk, want <-chan quoteAsk, last map[string]*wlQuote, measure func(*wlQuote)) (map[string]*wlQuote, bool) {
+	if len(ask.syms) == 0 { // nothing to ask for; what is kept may have changed
+		return makeQuotes(nil, ask.keep, nil, last, measure)
 	}
 	rctx, cancel := context.WithTimeout(ctx, quoteTimeout)
-	reply, err := data.Quotes(rctx, syms)
+	reply, err := data.Quotes(rctx, ask.syms)
 	cancel()
 	if err != nil || ctx.Err() != nil || len(want) > 0 {
 		return nil, false
 	}
-	return makeQuotes(syms, reply, last, measure)
+	return makeQuotes(ask.syms, ask.keep, reply, last, measure)
 }
 
 // measurer is what measures the texts of a new quote on the goroutine, with a shaper of its own: the
@@ -204,23 +232,35 @@ func (q *wlQuote) measure(th *kit.Theme, m unit.Metric) {
 }
 
 // makeQuotes is last with the reply to a request for syms: each of syms has the quote the reply has for
-// it, and none when the reply has none or an error. The quotes of symbols that weren't asked for are
-// kept, so that a list shown again has its prices at once. A quote whose price and change are those of
-// last's is last's, so that its texts and widths are kept; measure, when it isn't nil, measures a new
-// one's texts. changed is whether anything differs from last. last isn't changed.
-func makeQuotes(syms []string, reply map[string]Quote, last map[string]*wlQuote, measure func(*wlQuote)) (next map[string]*wlQuote, changed bool) {
+// it, and none when the reply has none or an error. The quotes of the other symbols of keep are kept, so
+// that a list shown again has its prices at once; those of symbols in no list are forgotten. A quote whose
+// price and change are those of last's is last's, so that its texts and widths are kept; measure, when it
+// isn't nil, measures a new one's texts. changed is whether anything differs from last. last isn't
+// changed.
+func makeQuotes(syms, keep []string, reply map[string]Quote, last map[string]*wlQuote, measure func(*wlQuote)) (next map[string]*wlQuote, changed bool) {
 	next = make(map[string]*wlQuote, len(last)+len(syms))
-	maps.Copy(next, last)
+	kept := make(map[string]bool, len(keep))
+	for _, sym := range keep {
+		kept[sym] = true
+	}
+	for sym, q := range last {
+		if kept[sym] {
+			next[sym] = q
+		} else {
+			changed = true
+		}
+	}
 	for _, sym := range syms {
 		q, ok := reply[sym]
 		old := last[sym]
 		switch {
 		case !ok || q.Err != "":
-			if old != nil {
+			if next[sym] != nil {
 				delete(next, sym)
 				changed = true
 			}
-		case old != nil && old.price == q.Price && old.pct == q.ChangePct:
+		case old != nil && sameNumber(old.price, q.Price) && sameNumber(old.pct, q.ChangePct):
+			next[sym] = old
 		default:
 			n := newWlQuote(q, old)
 			if measure != nil {
@@ -231,6 +271,10 @@ func makeQuotes(syms []string, reply map[string]Quote, last map[string]*wlQuote,
 	}
 	return next, changed
 }
+
+// sameNumber is whether a and b are the same number, or both not one: a source that has no change for a
+// symbol gives NaN every time, which is no change.
+func sameNumber(a, b float64) bool { return a == b || math.IsNaN(a) && math.IsNaN(b) }
 
 // wlQuote is what a row shows of a symbol's quote: the numbers and their texts, made when the quote
 // arrives and not in a frame.
@@ -398,7 +442,7 @@ func (s *Shell) rowQuote(sym string) *wlQuote {
 		pct = q.pct
 	}
 	old := wl.fed[sym]
-	if old != nil && old.price == p && (old.pct == pct || math.IsNaN(old.pct) && math.IsNaN(pct)) {
+	if old != nil && old.price == p && sameNumber(old.pct, pct) {
 		return old
 	}
 	shown := old

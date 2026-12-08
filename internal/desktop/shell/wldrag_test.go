@@ -467,3 +467,84 @@ func TestTheDraggedRowGoesAway(t *testing.T) {
 		}
 	}
 }
+
+// longLists is a state with Main of three symbols and Swing of 40, All lists on, and the chart elsewhere.
+func longLists() string {
+	var syms []string
+	for i := range 40 {
+		syms = append(syms, fmt.Sprintf("%q", fmt.Sprintf("US:S%02d", i)))
+	}
+	return `{"panes":[{"symbol":"US:SPY","tf":"1D"}],"watchlists":{"Main":["US:A","US:B","US:C"],"Swing":[` + strings.Join(syms, ",") + `]},"activeWatchlist":"Main","watchlistShowAll":true}`
+}
+
+// A drag of the scrollbar's thumb is the thumb's: no row is pressed, and the list isn't changed.
+func TestDraggingTheScrollbarMovesNoRow(t *testing.T) {
+	for _, sorted := range []bool{false, true} {
+		ts := watchShell(t, longLists(), 1)
+		if sorted {
+			press(t, ts.w, "Symbol")
+		}
+		rows := ts.rowsRect()
+		// In the strip, on the thumb at the top, and on the row of A, under MAIN.
+		thumb := f32.Pt(float32(rows.Max.X-3), float32(rows.Min.Y+int(1.5*wlRowHeight*ts.scale())))
+		ts.pointerAt(pointer.Move, thumb, false)
+		ts.pointerAt(pointer.Press, thumb, true)
+		ts.moveTo(thumb, thumb.Add(f32.Pt(0, 150)))
+		if d := ts.watchlist.drag; d.pressed || d.dragging {
+			t.Errorf("sorted %v: dragging the thumb pressed the row under it: %+v", sorted, d)
+		}
+		ts.pointerAt(pointer.Release, thumb.Add(f32.Pt(0, 150)), false)
+		if ts.watchlist.table.Offset() == 0 {
+			t.Errorf("sorted %v: the thumb's drag didn't scroll the list", sorted)
+		}
+		if got := ts.listOf("Main"); !slices.Equal(got, []string{"US:A", "US:B", "US:C"}) {
+			t.Errorf("sorted %v: Main is %q after a drag of the thumb", sorted, got)
+		}
+		if got := ts.listOf("Swing"); len(got) != 40 || got[0] != "US:S00" || got[39] != "US:S39" {
+			t.Errorf("sorted %v: Swing is %q after a drag of the thumb", sorted, got)
+		}
+	}
+}
+
+// The heading that stays at the top over the rows under it is that heading: a press on it starts no
+// drag, and a drop on it follows Ruling 1b-Z's halves, marked on its edges.
+func TestTheStuckHeadingIsAHeading(t *testing.T) {
+	ts := watchShell(t, longLists(), 1)
+	rows := ts.rowsRect()
+	row := int(wlRowHeight * ts.scale())
+	// Scroll so that SWING's place is above the top: its heading stays there, over S02's row.
+	ts.w.Move(float32(rows.Min.X+100), float32(rows.Min.Y+100))
+	ts.watchlist.table.ScrollBy(float32(7 * row))
+	ts.w.Frame()
+	if k, r := ts.watchlist.table.Stuck(); k != 1 || r.Min.Y != 0 || r.Dy() != row {
+		t.Fatalf("the heading that stays is section %d at %v, want SWING's at the top", k, r)
+	}
+	top := f32.Pt(float32(rows.Min.X+100), float32(rows.Min.Y+row/2+2)) // its lower half
+	// A press on it starts nothing.
+	ts.pointerAt(pointer.Move, top, false)
+	ts.pointerAt(pointer.Press, top, true)
+	ts.moveTo(top, top.Add(f32.Pt(0, 60)))
+	if d := ts.watchlist.drag; d.pressed || d.dragging {
+		t.Errorf("a press on the heading that stays started a drag of the row under it: %+v", d)
+	}
+	ts.pointerAt(pointer.Release, top.Add(f32.Pt(0, 60)), false)
+
+	// A drop on its lower half goes to the top of Swing, marked on its bottom edge.
+	from := f32.Pt(centre(ts.rowOf(t, "S10")))
+	ts.pointerAt(pointer.Move, from, false)
+	ts.pointerAt(pointer.Press, from, true)
+	ts.moveTo(from, top)
+	if d := ts.watchlist.drag.drop; d.list != "Swing" || d.before != "US:S00" || !d.pinned || d.pinY != row {
+		t.Errorf("over the stuck heading's lower half the drop is %+v, want the top of Swing marked at %d", d, row)
+	}
+	// Its upper half is the end of Main, marked on its top edge.
+	up := top.Sub(f32.Pt(0, float32(row/2)))
+	ts.moveTo(top, up)
+	if d := ts.watchlist.drag.drop; d.list != "Main" || d.before != "" || !d.pinned || d.pinY != 0 {
+		t.Errorf("over the stuck heading's upper half the drop is %+v, want the end of Main marked at 0", d)
+	}
+	ts.pointerAt(pointer.Release, up, false)
+	if got, want := ts.listOf("Main"), []string{"US:A", "US:B", "US:C", "US:S10"}; !slices.Equal(got, want) {
+		t.Errorf("Main is %q after the drop on the stuck heading's upper half, want %q", got, want)
+	}
+}

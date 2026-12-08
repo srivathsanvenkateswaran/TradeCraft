@@ -83,11 +83,14 @@ type List struct {
 	stuck bool
 
 	// Of the last Layout:
-	first, end int  // the rows in view
-	off        int  // how far it is scrolled, in device pixels
-	most       int  // how far it can be scrolled
-	rowPx      int  // a row's height
-	scrolls    bool // not all rows are in view
+	first, end int // the rows in view
+	off        int // how far it is scrolled, in device pixels
+	most       int // how far it can be scrolled
+	// stuckSec is the section whose heading stays at the top, -1 for none, and stuckAt where it is drawn.
+	stuckSec int
+	stuckAt  image.Rectangle
+	rowPx    int  // a row's height
+	scrolls  bool // not all rows are in view
 }
 
 // rowSlot is what the list knows of one of the rows in view.
@@ -274,6 +277,26 @@ func (l *List) ScrollBy(px float32) {
 	if l.rowPx > 0 {
 		l.top = max(0, l.top+float64(px)/float64(l.rowPx))
 	}
+}
+
+// Stuck is the section whose heading stays at the list's top over the rows under it, -1 for none, and where
+// that heading is, in device pixels from the list's top left, as of the last LayoutSections. A point in it
+// is on the heading, not on the row under it.
+func (l *List) Stuck() (section int, at image.Rectangle) {
+	if l.sect == nil {
+		return -1, image.Rectangle{}
+	}
+	return l.stuckSec, l.stuckAt
+}
+
+// ScrollbarWidth is how wide the scrollbar's strip at the list's right edge is, in device pixels, as of
+// the last Layout: 0 when everything is in view and there is no scrollbar. A press there is the
+// scrollbar's.
+func (l *List) ScrollbarWidth(gtx layout.Context) int {
+	if !l.scrolls {
+		return 0
+	}
+	return gtx.Dp(scrollbarWidth)
 }
 
 // CanScroll is whether the list can scroll towards its start and towards its end from where the last
@@ -539,7 +562,9 @@ func (l *List) layout(
 		y := head + n*rowPx - off
 		paint.FillShape(gtx.Ops, th.Hover, clip.Rect{Min: image.Pt(0, y), Max: image.Pt(width, y+max(1, gtx.Dp(1)))}.Op())
 	}
+	l.stuckSec, l.stuckAt = stuck, image.Rectangle{}
 	if stuck >= 0 {
+		l.stuckAt = image.Rect(0, head+stuckY, width, head+stuckY+rowPx).Intersect(image.Rect(0, head, width, head+view))
 		at := op.Offset(image.Pt(0, head+stuckY)).Push(gtx.Ops)
 		under := clip.Rect{Max: image.Pt(width, rowPx)}.Push(gtx.Ops)
 		if gtx.Enabled() {

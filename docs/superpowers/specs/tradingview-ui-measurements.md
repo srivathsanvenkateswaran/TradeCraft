@@ -805,6 +805,7 @@ The same: the head's height, the name's button with its fill, its chevron and ho
 | Head | One button, +, where TradingView's third one is | Advanced view and the list's settings (which columns, the table's density) aren't built |
 | List menu | The lists are in the menu, with the one on screen picked, and TradeCraft's All lists; Delete list is in it | TradingView switches and deletes lists in a dialog, Open list…, which wasn't seen without an account |
 | List menu | No Share list, Add alert on the list…, Add section, Upload list…; no icons before the entries | Sharing is TradingView's service; alerts and import are stage 4; sections aren't built; the kit's menu rows with icons are the chart-type menu's 40, and the five icons aren't drawn yet |
+| List menu in All lists | Make a copy, Rename, Clear and Delete name the list they act on, the active one: "Make a copy of Swing…", "Rename Swing", "Clear Swing", "Delete Swing" | All lists is TradeCraft's view, which shows every list, so a label without a name doesn't say which; tradingview.com has no such view, and a guest can't have a second list to see what its menu says then |
 | Dialogs | "Create new list", "Rename list", "Make a copy", `Delete the list "X"?` and `Clear the list "X"?` are TradeCraft's wording in the kit's dialog | TradingView's weren't seen without an account |
 | Dialogs | Enter in the dialog that asks before a list is deleted or cleared is Cancel | Proposed, as the safe one: TradingView's wasn't seen |
 | Sections (`###Name` entries) | Not built: such an entry would show as a symbol | Today's browser version has none either (Task 33) |
@@ -855,6 +856,7 @@ The same: the head's height, the name's button with its fill, its chevron and ho
 | A drop on sorted rows | Each list on screen takes the order it is shown in; in All lists that is every list, as tradingview.com's every section | TradeCraft's lists are its sections |
 | Under the last row | Also with room under it, which tradingview.com's list has only 5 px of | |
 | The row being dragged | Its fill is the selected row's, but a row isn't selected after the drop | TradeCraft's rows have no selection |
+| The heading that stays at the top | In All lists it is a heading for the drag too: a press on it starts none, and a drop on it uses its halves, with the mark on its top or bottom edge since the places it stands for are out of view | Not tried on tradingview.com |
 | Scrolling while dragging | The band is 10 dp at the bottom too; tradingview.com's strip under the list covers its last 2 px | TradeCraft's list has no strip under it |
 
 ---

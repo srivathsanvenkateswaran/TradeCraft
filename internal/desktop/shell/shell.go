@@ -49,6 +49,9 @@ type Config struct {
 	Now     func() time.Time // time.Now when nil
 	Wake    func()           // the window's Invalidate, safe to call from any goroutine
 	OpenURL func(url string) // the system's browser, or a new tab; nil does nothing
+	// Visible is whether the window can be seen: not minimised and not covered. The watchlist asks for no
+	// quotes while it can't. It is called on a goroutine of the shell's; nil is always.
+	Visible func() bool
 
 	quoteTicker newTicker // the watchlist's refresh of its quotes; time.NewTicker's when nil. Tests give a fake
 }

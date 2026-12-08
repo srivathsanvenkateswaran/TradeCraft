@@ -141,7 +141,7 @@ func TestSearchOpensFromTheSymbolButton(t *testing.T) {
 
 func TestSearchRunsAfterAPause(t *testing.T) {
 	ts := searchShell(t, image.Pt(1280, 800), 1, map[string][]Symbol{"ETH": ethResults})
-	ts.openSearch("Symbol search", "", nil)
+	ts.openSearch("Symbol search", "", nil, nil)
 	ts.w.Frame()
 	// Three keys 10 ms apart: each one starts the pause again.
 	for _, r := range "eth" {
@@ -176,7 +176,7 @@ func TestStaleResultsAreDropped(t *testing.T) {
 		return ethResults, nil
 	}
 	ts.data.mu.Unlock()
-	ts.openSearch("Symbol search", "", nil)
+	ts.openSearch("Symbol search", "", nil, nil)
 	ts.w.Frame()
 	ts.w.Type("et")
 	ts.w.Advance(searchPause) // the search for ET starts
@@ -505,7 +505,7 @@ func TestPickIsCalled(t *testing.T) {
 		mu.Lock()
 		got = append(got, sym)
 		mu.Unlock()
-	})
+	}, nil)
 	ts.w.Frame()
 	if _, ok := ts.w.Find("Add symbol"); !ok {
 		t.Error("the dialog isn't named Add symbol")
@@ -555,7 +555,7 @@ func TestSearchSizes(t *testing.T) {
 	}
 	// The placeholder, where the field's text starts.
 	ts := searchShell(t, image.Pt(1280, 800), 1, nil)
-	ts.openSearch("Symbol search", "", nil)
+	ts.openSearch("Symbol search", "", nil, nil)
 	ts.w.Frame()
 	if r, ok := ts.w.Find(searchPlaceholder); !ok || r.Min.X != 272 {
 		t.Errorf("the placeholder is at %v (found %v), want x 272", r, ok)
@@ -605,7 +605,7 @@ func TestClosingStopsTheSearch(t *testing.T) {
 	}
 	// Typed and closed before the pause has passed: nothing is searched for.
 	ts := searchShell(t, image.Pt(1280, 800), 1, nil)
-	ts.openSearch("Symbol search", "", nil)
+	ts.openSearch("Symbol search", "", nil, nil)
 	ts.w.Frame()
 	ts.w.Type("x")
 	ts.w.Click(100, 600)

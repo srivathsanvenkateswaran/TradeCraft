@@ -159,16 +159,17 @@ func (s *Shell) initSearch() {
 	}
 	q.field.Size, q.field.Bare, q.field.Caps, q.field.Placeholder = kit.Search, true, true, searchPlaceholder
 	q.list.Selected, q.list.RowHeight, q.list.Inset, q.list.Pad = -1, searchRowH, searchRowInset, searchRowPad
-	s.header.onSymbol = func() { s.openSearch("Symbol search", ticker(s.shown.Symbol), nil) }
+	s.header.onSymbol = func() { s.openSearch("Symbol search", ticker(s.shown.Symbol), nil, nil) }
 	s.onLetter(s.typedLetter)
 }
 
 // openSearch opens the dialog. pick is what choosing a symbol does (nil: setSymbol). PR 5 passes its own
-// to add a symbol to a watchlist.
+// to add a symbol to a watchlist. from is the button that opens it, which gets the focus back when the
+// dialog closes if it had it, or nil.
 //
 // The field has initial in it, selected so that typing replaces it, and the results for it are asked for
 // at once, as on tradingview.com, whose symbol button opens the dialog with the symbol on the chart.
-func (s *Shell) openSearch(title, initial string, pick func(symbol string)) {
+func (s *Shell) openSearch(title, initial string, pick func(symbol string), from kit.Anchor) {
 	q := &s.search
 	q.pick, q.keep, q.has = pick, false, nil
 	q.results, q.resultsFor, q.list.Selected = nil, "", -1
@@ -177,7 +178,7 @@ func (s *Shell) openSearch(title, initial string, pick func(symbol string)) {
 	q.due, q.now = time.Time{}, strings.TrimSpace(initial) != ""
 	q.focus, q.selectAll = true, true
 	q.dialog.Title = title
-	q.dialog.Open(&s.host, nil)
+	q.dialog.Open(&s.host, from)
 }
 
 // typedLetter is a letter typed on the window without a field or a popup to take it. The first opens symbol
@@ -186,7 +187,7 @@ func (s *Shell) openSearch(title, initial string, pick func(symbol string)) {
 func (s *Shell) typedLetter(letter string) {
 	q := &s.search
 	if !q.dialog.IsOpen(&s.host) {
-		s.openSearch("Symbol search", "", nil)
+		s.openSearch("Symbol search", "", nil, nil)
 	}
 	q.field.Insert(letter)
 	q.selectAll, q.now = false, true

@@ -9,6 +9,7 @@ import (
 	"image"
 	"image/draw"
 	"maps"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -146,8 +147,9 @@ var goldenPoses = map[string]goldenScene{
 		ts.w.Type("Earnings")
 	}},
 	// BTCUSDT's price rose from 47,884.32 half a second ago: its digits from the changed one are coloured.
-	// The chart's symbol, BTCUSDT, has the line around its row; the pointer is on ETHUSDT's.
-	"watchlist": {state: goldenLists, pose: func(t *testing.T, ts *testShell, s float32) {
+	// The chart's symbol, BTCUSDT, has the line around its row; the pointer is on ETHUSDT's. Without
+	// SHIBUSDT's eight decimals the numbers leave room for the Chg column.
+	"watchlist": {state: strings.Replace(goldenLists, `"BINANCE:SHIBUSDT",`, "", 1), pose: func(t *testing.T, ts *testShell, s float32) {
 		ts.setQuotes(goldenQuotes)
 		risen := maps.Clone(goldenQuotes)
 		risen["BINANCE:BTCUSDT"] = Quote{Price: 47912.65, ChangePct: 3.2}
