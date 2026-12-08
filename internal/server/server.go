@@ -27,6 +27,7 @@ import (
 	"tradecraft/internal/jsonx"
 	"tradecraft/internal/state"
 	"tradecraft/internal/store"
+	"tradecraft/internal/webapp"
 )
 
 // Version of the TradeCraft server.
@@ -36,6 +37,7 @@ const Version = "0.1.0"
 type Config struct {
 	Host      string       // interface to listen on (127.0.0.1 by default)
 	Web       fs.FS        // the UI files (index.html, css, js, lib, vendor)
+	App       fs.FS        // the new version's page, served at /app (webapp.Files()); nil: /app answers 404
 	CustomDir string       // folder of custom indicator .js files
 	Root      string       // project folder, reported by /api/health
 	State     *state.Store // the process's state; nil makes New open one on store.DataDir
@@ -390,6 +392,12 @@ func serveFile(w http.ResponseWriter, fsys fs.FS, rel string) {
 
 func (s *Server) routesCore() {
 	s.mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) { serveFile(w, s.cfg.Web, "index.html") })
+	if s.cfg.App != nil {
+		// The new version, while it is incomplete. / stays today's.
+		app := webapp.Handler(s.cfg.App)
+		s.mux.Handle("GET /app", app)
+		s.mux.Handle("GET /app/", app)
+	}
 	s.mux.HandleFunc("GET /custom/", func(w http.ResponseWriter, r *http.Request) {
 		serveFile(w, os.DirFS(s.cfg.CustomDir), strings.TrimPrefix(r.URL.Path, "/custom/"))
 	})

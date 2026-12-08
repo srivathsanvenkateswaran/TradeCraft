@@ -31,6 +31,7 @@ import (
 	"tradecraft/internal/server"
 	"tradecraft/internal/state"
 	"tradecraft/internal/store"
+	"tradecraft/internal/webapp"
 	"tradecraft/web"
 )
 
@@ -171,7 +172,7 @@ func open(home paths.Home, writer *instance.Writer, port int, data shell.Data, w
 	d.raise.wake, d.raise.quitting = wake, d.quitting
 	// New starts the alert checker: alerts are evaluated by this process, the folder's writer, and no other.
 	d.srv = server.New(server.Config{
-		Host: host, Web: web.Files, CustomDir: home.CustomDir, Root: home.Root, State: st, Raise: d.raise.Raise,
+		Host: host, Web: web.Files, App: webapp.Files(), CustomDir: home.CustomDir, Root: home.Root, State: st, Raise: d.raise.Raise,
 		CustomChanged: d.customChanged,
 	})
 	d.srv.Shutdown = d.askToQuit
