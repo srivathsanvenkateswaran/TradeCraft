@@ -975,8 +975,6 @@ The bar is `.chart-toolbar.chart-controls-bar`, 56, 761, 874 × 39 beside the op
 - A click on a tab whose interval the chart has already (YTD after 1Y) changes the range and loads nothing new.
 - After another symbol is chosen no tab is marked and the bar spacing stays.
 
-**The clock's menu** (`.context-menu` over the clock, CSS and beh):
-
 **Tabs by the symbol's history** (beh, 04:54–05:00 UTC the same day, read by the task's reviewer at 1200 × 677; the first bar is the first in view after a click on All):
 
 | Symbol | First bar | Tabs shown | All goes to |
@@ -995,6 +993,8 @@ The bar is `.chart-toolbar.chart-controls-bar`, 56, 761, 874 × 39 beside the op
 - All's tooltip says the interval: `All data in 1 week intervals` on WIFUSDT, `All data in 1 hour intervals` on VXN2027 (05:02 UTC).
 
 **A pick in the clock's menu and the chart** (beh, 05:01 UTC, BTCUSDT): with 1M marked, picking Kolkata left the tab marked, the same first and last bar in view and the same bar spacing (0.5435). After a drag, a zoom and auto scale turned off, picking UTC left the bars in view, the spacing (0.5978), auto off and the price range as they were. Only the axis's labels and the clock change.
+
+**The clock's menu** (`.context-menu` over the clock, CSS and beh):
 
 | Element | Property | Value |
 |---|---|---|
@@ -1017,10 +1017,10 @@ The bar is `.chart-toolbar.chart-controls-bar`, 56, 761, 874 × 39 beside the op
 | The narrow bar's menu | the marked range's row is the picked one | TradingView's menu wasn't checked for a mark |
 | The space after the last bar | 9 bars, as after a new chart's 160 bars, not 10 | stage 1a's time scale has today's browser version's `rightOffset` |
 | A day | of the chart's time zone, UTC or local, not of the exchange's | TradeCraft has no exchange time zones or sessions |
-| The clock's seconds | only while the chart is live | no frames in an idle window (decision 12) |
-| The clock's menu | two rows, `UTC` and `(UTC+5:30) Local time` with the local offset; the kit's menu, whose rows are 6 inside the card with corners of 6 | the time axis has those two zones; the kit has TradingView's newer menu for every menu |
 | The local time zone | the zone the system had when the app started. A change to or from daylight saving time moves the clock and the chart's bars together, in the frame after it; a zone changed in the system's settings is seen after a restart | Go reads the system's zone once |
 | The price scale after a tab | auto scale comes back on when the tab changes the interval; TradingView keeps a scale set by hand | every load shows a new series, which 1a starts with auto scale on |
+| The clock's seconds | only while the chart is live | no frames in an idle window (decision 12) |
+| The clock's menu | two rows, `UTC` and `(UTC+5:30) Local time` with the local offset; the kit's menu, whose rows are 6 inside the card with corners of 6 | the time axis has those two zones; the kit has TradingView's newer menu for every menu |
 | Separator and Go to | not in the bar yet, and the tabs give way to the menu button by the room there is without them | Task 47 |
 | Tab and clock widths | Inter's, a few px from TradingView's | Inter is the font |
 
