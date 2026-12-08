@@ -81,6 +81,7 @@ func (c *Chart) addInput(gtx layout.Context) {
 	event.Op(gtx.Ops, &c.timeAxis)
 	pointer.CursorEastWestResize.Add(gtx.Ops)
 	axis.Pop()
+	c.addScaleInput(gtx)
 	whole.Pop()
 	c.addLegendInput(gtx)
 }
@@ -99,6 +100,7 @@ func (c *Chart) handleInput(gtx layout.Context) {
 	c.handleKeys(gtx)
 	c.handlePickKeys(gtx)
 	c.handleLegend(gtx)
+	c.handleScale(gtx)
 	c.handleAxis(gtx, &c.priceAxis)
 	c.handleAxis(gtx, &c.timeAxis)
 	r := float64(gtx.Metric.PxPerDp)

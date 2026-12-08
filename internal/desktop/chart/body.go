@@ -34,6 +34,7 @@ type preKey struct {
 	inverted  bool
 	auto      bool
 	manual    scale.Range // zero without one; conv.Log is its formula
+	panes     uint32      // scaleState.ver, for the indicator panes' scales
 	volume    bool
 	margins   Margins
 	noVert    bool // NoVertGrid
@@ -64,6 +65,7 @@ func (c *Chart) preKey(gtx layout.Context) preKey {
 		conv:      scale.Conv{Mode: c.mode, Log: c.manualLog},
 		inverted:  c.inverted,
 		auto:      c.auto,
+		panes:     c.modes.ver,
 		volume:    c.ShowVolume,
 		margins:   c.margins(),
 		noVert:    c.NoVertGrid,

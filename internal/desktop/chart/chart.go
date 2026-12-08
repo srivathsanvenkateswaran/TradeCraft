@@ -74,8 +74,9 @@ type Chart struct {
 	// VolumeHidden keeps the volume's legend row while ShowVolume is off, greyed and with Show, as
 	// TradingView keeps a hidden volume's. Without it a volume that isn't shown has no row: it was removed.
 	VolumeHidden bool
-	// Shortcuts is whether the chart reads ⌥L, ⌥P, ⌥I and ⌥R itself. New sets it; the shell clears it and
-	// calls the methods below for the chart that is active.
+	// Shortcuts is whether the chart reads ⌥L, ⌥P, ⌥I and ⌥R itself, and does itself what a click on the
+	// price pane's A or L asks for. New sets it; the shell clears it, calls the methods below for the
+	// chart that is active and takes the clicks from ScaleEvents.
 	Shortcuts bool
 	// Loading draws TradingView's three loading dots after the legend while the app loads new bars, and
 	// asks for the frames that make them pulse. The app sets it; the chart draws what it has meanwhile.
@@ -97,6 +98,7 @@ type Chart struct {
 	LegendCollapsed bool
 
 	leg    legendState               // see legend.go, legend_rows.go and legend_input.go
+	modes  scaleState                // the A and L buttons on the price axis (scalebuttons.go)
 	spaces map[spaceKey]text.GlyphID // see valueText
 
 	status       Status    // see Status
@@ -289,12 +291,13 @@ func (c *Chart) reset(t Type) {
 	c.view.N = len(c.disp.bars)
 }
 
-// ResetView goes back to the latest bars as SetSeries shows them, with auto scale on, when the chart
-// is next laid out. The type, the mode and whether the scale is inverted stay. A range that
+// ResetView goes back to the latest bars as SetSeries shows them, with auto scale on in every pane, when
+// the chart is next laid out. The type, the mode and whether the scale is inverted stay. A range that
 // ShowTimeRange left for that layout is forgotten.
 func (c *Chart) ResetView() {
 	c.fresh, c.ranged, c.hold, c.drag = true, timeRange{}, hold{}, axisDrag{}
 	c.SetAutoScale(true)
+	c.autoPaneScales()
 }
 
 // timeRange is what ShowTimeRange, FitTimeRange or GoToTime was asked for and the next layout shows.
@@ -347,12 +350,27 @@ func (c *Chart) showRange() {
 	}
 }
 
-// SetMode sets what the price axis measures and turns auto scale on. Percent and Indexed measure
-// from the close of the first bar in view. A frame in which that is 0, or no bar in view has one,
-// shows prices.
+// SetMode sets what the price axis measures. Percent and Indexed measure from the close of the first
+// bar in view; a frame in which that is 0, or no bar in view has one, shows prices. Both always fit, so
+// they turn auto scale on.
+//
+// Prices and the log scale leave auto scale as it is, and a range set by hand stays where it is on
+// screen, as in Lightweight Charts (PriceScale.setMode) and on tradingview.com. The mode the chart has
+// already changes nothing.
 func (c *Chart) SetMode(m scale.Mode) {
+	old := c.mode
+	if m == old {
+		return
+	}
 	c.mode = m
-	c.SetAutoScale(true)
+	if m == scale.Percent || m == scale.Indexed {
+		c.SetAutoScale(true)
+		return
+	}
+	if c.drag.axis == &c.priceAxis {
+		c.drag = axisDrag{} // it has the old range, in the other mode's units
+	}
+	c.manual, c.manualLog = convertRange(c.manual, c.manualLog, old, m)
 }
 
 // ToggleMode is what ⌥L and ⌥P do: it sets m, or Normal when m is on already.

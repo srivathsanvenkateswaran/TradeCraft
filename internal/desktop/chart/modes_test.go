@@ -60,7 +60,9 @@ func TestAltKeysSwitchModes(t *testing.T) {
 	}
 }
 
-// ToggleMode is what ⌥L and ⌥P do, for the shell to call.
+// ToggleMode is what ⌥L and ⌥P do, for the shell to call. Percent and indexed turn auto scale on; the
+// log scale, and the way back to prices, leave it as it is, as on tradingview.com (measurements file,
+// section 9.3) and in Lightweight Charts' PriceScale.setMode.
 func TestToggleMode(t *testing.T) {
 	c := testChart()
 	c.Shortcuts = false
@@ -69,13 +71,14 @@ func TestToggleMode(t *testing.T) {
 	layoutFrame(c, &r, &ops)
 	for _, tc := range []struct {
 		m, want scale.Mode
-	}{{scale.Log, scale.Log}, {scale.Percent, scale.Percent}, {scale.Percent, scale.Normal}, {scale.Indexed, scale.Indexed},
-		{scale.Log, scale.Log}, {scale.Log, scale.Normal}} {
+		auto    bool
+	}{{scale.Log, scale.Log, false}, {scale.Percent, scale.Percent, true}, {scale.Percent, scale.Normal, false},
+		{scale.Indexed, scale.Indexed, true}, {scale.Log, scale.Log, false}, {scale.Log, scale.Normal, false}} {
 		c.SetAutoScale(false)
 		c.ToggleMode(tc.m)
 		layoutFrame(c, &r, &ops)
-		if c.Mode() != tc.want || c.last.ps.Conv.Mode != tc.want || !c.AutoScale() {
-			t.Fatalf("ToggleMode(%d): mode %d, drawn in %d, auto %v, want %d", tc.m, c.Mode(), c.last.ps.Conv.Mode, c.AutoScale(), tc.want)
+		if c.Mode() != tc.want || c.last.ps.Conv.Mode != tc.want || c.AutoScale() != tc.auto {
+			t.Fatalf("ToggleMode(%d): mode %d, drawn in %d, auto %v, want %d and %v", tc.m, c.Mode(), c.last.ps.Conv.Mode, c.AutoScale(), tc.want, tc.auto)
 		}
 	}
 }
@@ -241,9 +244,10 @@ func TestAutoOffWithoutARangeToKeep(t *testing.T) {
 		}
 	}
 
-	// And the other way round: a new mode, type or series starts with Auto on.
+	// And the other way round: percent, a new type or a new series starts with Auto on. The log scale
+	// doesn't (TestModeKeepsAManualRange).
 	for _, change := range []func(c *Chart){
-		func(c *Chart) { c.SetMode(scale.Log) },
+		func(c *Chart) { c.SetMode(scale.Percent) },
 		func(c *Chart) { c.SetType(Area) },
 		func(c *Chart) { c.SetSeries(xrpChart().data) },
 	} {

@@ -25,7 +25,7 @@ const (
 )
 
 // drawOverlay draws what goes on top of the body in every frame: the crosshair with its labels,
-// the labels with the last price and the volume, and the legend.
+// the labels with the last price and the volume, the price axis' buttons and the legend.
 func (c *Chart) drawOverlay(gtx layout.Context, f *frame) {
 	ops := gtx.Ops
 
@@ -62,6 +62,7 @@ func (c *Chart) drawOverlay(gtx layout.Context, f *frame) {
 		tc.Pop()
 	}
 
+	c.drawScaleButtons(gtx, f)
 	c.legend(gtx, f)
 }
 

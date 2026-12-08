@@ -71,6 +71,7 @@ func (c *Chart) Layout(gtx layout.Context) layout.Dimensions {
 	c.scratch.Reset()
 	c.counting = false
 	c.dots = false
+	c.modes.hits = c.modes.hits[:0]
 	if c.nextFrame(gtx) {
 		c.addBody(gtx)
 		c.drawOverlay(gtx, &c.last)

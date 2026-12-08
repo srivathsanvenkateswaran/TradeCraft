@@ -26,6 +26,7 @@ const paneMinMove = 0.01
 // Study.Pane.
 type paneFrame struct {
 	pane  int             // the Study.Pane it shows
+	owner string          // the ID of its first study, which its scale's settings go by (scalebuttons.go)
 	rect  image.Rectangle // its plot, in device px at the chart's origin
 	h     float64         // its height in dp
 	ps    scale.PriceScale
@@ -93,21 +94,36 @@ func (c *Chart) layoutPanes(f *frame, numbers, heights []int) {
 
 // paneScales fits each indicator pane's scale to its studies' values in view, which for a histogram
 // include 0, with the price scale's margins: TradingView's Canvas › Margins hold for every pane. The panes
-// measure in prices whatever the price pane's mode.
+// measure in prices whatever the price pane's mode, unless a pane's own L has put it on a log scale, and a
+// pane whose A is off keeps its range (scalebuttons.go).
 func (c *Chart) paneScales(f *frame) {
 	m := c.margins()
 	for k := range f.panes {
 		p := &f.panes[k]
-		p.volume, p.precision, p.dec = false, 0, f.decimals
+		p.volume, p.precision, p.dec, p.owner = false, 0, f.decimals, ""
 		for i := range c.studies {
 			if c.studies[i].Pane == p.pane {
-				p.volume, p.precision = c.studies[i].VolumeFormat, c.studies[i].Precision
+				p.volume, p.precision, p.owner = c.studies[i].VolumeFormat, c.studies[i].Precision, c.studies[i].ID
 				break
 			}
 		}
 		lo, hi := c.studySpan(f, p.pane, math.Inf(1), math.Inf(-1))
 		p.empty = lo > hi
-		p.ps = scale.NewPriceScale(p.h, lo, hi, paneMinMove)
+		var conv scale.Conv
+		set := c.modes.panes[p.owner]
+		if set != nil && set.log {
+			conv.Mode = scale.Log
+		}
+		if set != nil && set.manual != nil {
+			conv.Log = set.manualLog
+			p.ps = scale.ManualPriceScale(p.h, *set.manual, conv, false)
+		} else {
+			p.ps = scale.NewPriceScaleIn(p.h, lo, hi, paneMinMove, conv, false)
+			if set != nil && set.fixed && !p.empty { // the range that A, turned off, keeps from here on
+				r := p.ps.Range()
+				set.manual, set.manualLog = &r, p.ps.Conv.Log
+			}
+		}
 		p.ps.MarginTop, p.ps.MarginBot = m.Top, m.Bottom
 		p.ticks = nil
 		if p.empty {
@@ -120,6 +136,7 @@ func (c *Chart) paneScales(f *frame) {
 			}
 		}
 	}
+	c.dropPaneScales(f.panes)
 }
 
 // label is v as the pane's axis prints it.
