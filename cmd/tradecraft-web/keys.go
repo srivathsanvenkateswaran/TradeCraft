@@ -82,17 +82,49 @@ func cancelBrowserUndo(window js.Value) {
 	}), true)
 }
 
-// commitCompositions gives Gio the text that an input method commits. At the end of a composition Gio
-// takes all that its text area has for the committed text, and the area also has what was typed before
-// without the input method: "x" and then a composed "AB" made "XXAB" of the field. The event says what
-// was committed, so the area is given exactly that before Gio's listener looks, which empties it after.
+// commitCompositions gives Gio the text that an input method commits, or nothing when the user gave the
+// composition up, in the one order of events that Gio knows, which is Chrome's.
+//
+// Chrome sends what is committed as one more insertCompositionText and then compositionend. Safari, by
+// Input Events level 2, takes the composed text out (deleteCompositionText), puts the committed one in
+// (insertFromComposition) and then sends compositionend. Gio knows neither of those two and would put all
+// that its text area has in the composed text's place, so they are kept from it, with deleteByComposition,
+// which takes out text that is composed again. If the committed text isn't the one that Gio was last given,
+// it gets that as Chrome would send it.
+//
+// And at the end of a composition Gio takes all that its text area has for the committed text, and the area
+// also has what was typed before without the input method: "x" and then a composed "AB" made "XXAB" of the
+// field. So the area is given exactly the committed text before Gio's listener looks, which empties it
+// after.
 func commitCompositions(window js.Value, area func() js.Value) {
-	window.Call("addEventListener", "compositionend", js.FuncOf(func(_ js.Value, args []js.Value) any {
-		if to := area(); to.Truthy() && args[0].Get("target").Equal(to) {
-			to.Set("value", text(args[0].Get("data")))
+	given := "" // the composed text, as Gio has it
+	on := func(kind string, fn func(to, e js.Value)) {
+		window.Call("addEventListener", kind, js.FuncOf(func(_ js.Value, args []js.Value) any {
+			if to := area(); to.Truthy() && args[0].Get("target").Equal(to) {
+				fn(to, args[0])
+			}
+			return nil
+		}), true) // on its way to the text area
+	}
+	on("compositionstart", func(_, _ js.Value) { given = "" })
+	on("input", func(_, e js.Value) {
+		switch text(e.Get("inputType")) {
+		case "insertCompositionText":
+			given = text(e.Get("data"))
+		case "deleteCompositionText", "insertFromComposition", "deleteByComposition":
+			e.Call("stopPropagation")
 		}
-		return nil
-	}), true)
+	})
+	on("compositionend", func(to, e js.Value) {
+		committed := text(e.Get("data"))
+		if committed != given {
+			init := js.Global().Get("Object").New()
+			init.Set("inputType", "insertCompositionText")
+			init.Set("data", committed)
+			to.Call("dispatchEvent", js.Global().Get("InputEvent").New("input", init))
+		}
+		to.Set("value", committed)
+	})
 }
 
 // gioTextArea finds Gio's hidden text area, once there is one, and keeps it.

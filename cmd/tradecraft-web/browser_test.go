@@ -187,22 +187,65 @@ func TestTheBrowsersUndoIsCancelled(t *testing.T) {
 	p.want("typing after it", "abd")
 }
 
-// What an input method composes and commits, in Chrome's order of the events.
+// What an input method composes and commits, in Chrome's order of the events and in Safari's. Safari sends
+// the committed text only with the events that end the composition, and it may be shorter than what was
+// composed. An accent on a Mac is a composition too.
 func TestAnInputMethodInThePage(t *testing.T) {
-	p := newPage(t, "darwin", "")
-	p.typed("x")
-	p.do("compose", "n")
-	p.do("compose", "に")
-	p.want("composing", "xに")
-	p.do("commit", "日本", false)
-	p.want("committed", "x日本")
-	p.typed("y")
-	p.want("typed after it", "x日本y")
-	p.do("compose", "ab")
-	p.do("commit", "", false)
-	p.want("given up", "x日本y")
-	p.typed("z")
-	p.want("typed after that", "x日本yz")
+	for _, safari := range []bool{false, true} {
+		name := "Chrome"
+		if safari {
+			name = "Safari"
+		}
+		t.Run(name, func(t *testing.T) {
+			p := newPage(t, "darwin", "")
+			p.typed("x")
+			p.do("compose", "に")
+			p.do("compose", "にほん")
+			p.want("composing", "xにほん")
+			p.do("commit", "日本", safari)
+			p.want("committed", "x日本")
+			p.typed("y")
+			p.want("typed after it", "x日本y")
+
+			p.do("compose", "ab")
+			p.do("commit", "", safari)
+			p.want("given up", "x日本y")
+			p.typed("z")
+			p.want("typed after that", "x日本yz")
+
+			p.do("compose", "´")
+			p.do("commit", "é", safari)
+			p.typed("t")
+			p.want("an accent", "x日本yzét")
+
+			// In the middle of the text, and with no frame between the events.
+			p.do("key", "ArrowLeft", "ArrowLeft")
+			p.browser.Call("compose", "k")
+			p.browser.Call("compose", "か")
+			p.browser.Call("commit", "蚊", safari)
+			p.settle()
+			p.want("in the text", "x日本yzé蚊t")
+			p.browser.Call("compose", "ab")
+			p.browser.Call("commit", "", safari)
+			p.settle()
+			p.want("given up in the text", "x日本yzé蚊t")
+
+			// Over a selection.
+			p.do("key", "a", "KeyA", "meta")
+			p.do("compose", "ab")
+			p.do("commit", "c", safari)
+			p.typed("d")
+			p.want("over everything", "cd")
+
+			// The window goes in the middle of it, and the browser ends the composition as it was.
+			p.do("compose", "ef")
+			p.browser.Call("leave")
+			p.do("commit", "ef", safari)
+			p.do("comeBack")
+			p.typed("g")
+			p.want("the window left", "cdefg")
+		})
+	}
 }
 
 // The page's window or tab loses the focus and gets it back: the field that had the keyboard has it still.
