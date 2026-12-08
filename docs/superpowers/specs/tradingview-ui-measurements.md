@@ -15,6 +15,14 @@
 
 The shell's pass: 2026-12-07, 20:42–20:56 UTC, Chrome through the Playwright tools, 1280 × 800 (and 1280 × 1400 for the menus' places), pixel ratio 1, not signed in, `?symbol=BINANCE:BTCUSDT&interval=60`, dark and then light after the main menu's "Dark theme" row. Seven intervals were starred and Heikin Ashi was picked for the pictures; the page was left dark, on BTCUSDT, 1D, candles, with nothing starred and the log scale off. Section 16 has what it compared and what still differs; sections 2.1, 2.3, 2.4, 12.1 and 13 have what it measured. The screenshots aren't kept in the repository.
 
+The right panel's pass: 2026-12-07, 22:04–22:20 UTC, Chrome through the Playwright tools, 1280 × 800 (and 1920, and 320 to 1000 wide for the limits), pixel ratio 1, not signed in, `?symbol=BINANCE:BTCUSDT&interval=D`, dark and then light with `&theme=light` in the URL and back with `&theme=dark`. The panel was dragged, closed and opened; it was left open at 300, on BTCUSDT, 1D, dark. Section 6.3 has what it measured and what still differs. The screenshots aren't kept.
+
+The watchlist's pass: 2026-12-07, 22:52–23:03 UTC, Chrome through the Playwright tools, 1280 × 800, pixel ratio 1, not signed in, `?symbol=BINANCE:BTCUSDT&interval=D`, dark, then light with `&theme=light` in the URL and back with `&theme=dark`. The list was sorted and put back to its own order, a row was clicked (BITSTAMP:BTCUSD) and the chart put back on BINANCE:BTCUSDT, menus and the Add symbol dialog were opened and closed. A visitor without an account can't add or remove a symbol or make, rename or delete a list: each of those opens a sign-up page, so nothing of the list changed. The log-in page left `signupSource` in `localStorage`, which was removed; the rest of `localStorage` was as before. Section 6.4 has what it measured and what still differs. The screenshots aren't kept.
+
+The watchlist's dragging pass: 2026-12-08, 00:01–00:04 UTC, Chrome through the Playwright tools, 1280 × 800, pixel ratio 1, not signed in, the page as it opens (BINANCE:BTCUSDT, 1D), dark, then light with `?theme=light` and back with `?theme=dark`. A visitor's list can be reordered: FX:GBPUSD was dragged above FX:EURUSD and back, so the list was left as it was; the other drags were let go over the row itself, the chart or after Esc. Apart from two timestamps `localStorage` was as before. Section 6.5 has what it measured. The screenshots, read by pixel, aren't kept.
+
+The watchlist's second dragging pass: 2026-12-08, 00:37–00:50 UTC, the same browser, not signed in, dark, 1280 × 800 and 1280 × 450 (where the list shows 126 px of rows), to see what the first pass hadn't tried: a release under the last row, the scroll near the list's edges, a drop on sorted rows. A visitor's reordering isn't kept: a reload shows the default list in its order, which it did at the end of the pass. Section 6.5 has what it measured.
+
 How things were seen, per row: **CSS** = `getComputedStyle` / `getBoundingClientRect` through `browser_evaluate`; **px** = pixel sampled from a CSS-scale screenshot (used where colour sits on a pseudo-element or a glass layer); **beh** = hovering, clicking or keys. Coordinates are CSS px from the viewport's top-left. Colour pairs are written dark / light.
 
 TradingView ships its theme as CSS custom properties on `:root` (about 1,050 non-private ones, `--color-*`). Section 1 lists the ones that matter, read in both themes; later sections say which token a component uses wherever the computed value matched one.
@@ -47,6 +55,8 @@ The desktop app's tokens (`internal/desktop/theme`, `theme.Tokens`) and where ea
 | Grid | the chart's grid lines, 1 px wide and dotted, one pixel in four | px at device pixel ratio 2: a dot is #d3d3d3 / #303030 and a crossing #575757 in the dark theme, which is this colour once and twice over the background. At ratio 1 the lines lie between pixel rows and show half of it on two rows: #e9e9e9 / #181818 | rgba(34, 34, 34, 0.2) | rgba(242, 242, 242, 0.2) |
 | Scroll | a scrollbar's thumb | `scroll-bg`; not seen drawn | #9c9c9c | #303030 |
 | Selection | selected text | `selection-bg`; not seen drawn | #bbd9fb | #143a87 |
+| RowSelected | a watchlist row that is selected (a right click), and the row being dragged with its picture (section 6.5) | computed style (2026-12-08) | #bbd9fb | #142e61 |
+| DropRing | the fill inside the ring at the left end of the watchlist's drop mark (section 6.5) | computed style of `::before` (2026-12-08) | #ffffff | #222222 |
 | MenuBg | a menu's card | px. Dark is glass, rgba(19, 19, 19, 0.75) with a blur, and shows #0e0e0e over the page | #ffffff | #0e0e0e |
 | MenuEdge | the line around a menu's card | px. Dark is an inset 1 px rgba(140, 140, 140, 0.1) under the glass; light has none | #ffffff | #111111 |
 | DialogEdge | the line around a dialog's card | px. Dark is an inset 1 px rgba(140, 140, 140, 0.1) over the card; light has none | #ffffff | #1d1d1d |
@@ -650,14 +660,208 @@ TradeCraft's menu lists its 15 types in this order: Bars, Candles, Hollow candle
 | Row | 300×30 (31 incl. shared border), 1px separator line; logo 18px circle at x 1110; symbol 14px/14px at x 1134; data-mode letter ("D", "R") 700 10px #ff9800; numbers 14px, right-aligned columns ending at x 1256, 1326, 1386 |
 | Last-price flash | the changed trailing digits are drawn in up/down colour |
 | Hover | row fill #222 / #f2f2f2; a 22×22 remove (×) button appears at the right, radius 4px |
-| Current symbol row | 2px outline, about 4px radius, #8c8c8c / #222, no fill (px) |
+| Current symbol row | 2px outline, #8c8c8c / #222, no fill (px); its radius is 6 (section 6.4, CSS) |
 | Selected row (right-click or multi-select) | fill #142e61 token / #bbd9fb measured |
 | Details pane | split handle 5px at y 470 (page colour); symbol header 600 14px; description 12px/22px; price 600 28px/36px with "USD" 12px/16px; "Market open" 13px/18px #089981; labels 12px/16px #707070 / #8c8c8c |
-| Resizing | handle exists (5px between watchlist and details); dragging not tried; panel width drag not tried |
+| Resizing | handle exists (5px between watchlist and details); dragging not tried. The panel's width: section 6.3 |
 
 ### 6.2 Row context menu (beh, right-click on TSLA)
 
 252 wide. Rows 32px: Flag/Unflag TSLA (shortcut ⌥ ↵) · a 28px row of flag colours · separator · Add TSLA to watchlist · Add TSLA to compare · Add note for TSLA · separator · Add section · Add symbol.
+
+### 6.3 Right panel: the rail, the panel's width and what hides it
+
+2026-12-07, 22:04–22:20 UTC, 1280 × 800 unless a row says otherwise, not signed in. Values are dark / light. The rectangles of the row's parts are in section 13.
+
+**The rail** (`[data-name="right-toolbar"]`, in `.widgetbar-tabs`: 45 wide, pane colour, `padding: 2px 0`).
+
+| What | Value | Seen |
+|---|---|---|
+| Buttons, top to bottom | Watchlist, details, and news (`base`) · Alerts (`alerts`) · Object tree and data window (`object_tree`) · a filler that takes the room left · AI Copilot · Screeners · Pine Screener · Pine Editor · Calendars · Community · Notifications · Chats · Products · a line of 33 × 1 (#303030 / #ebebeb) · Help. The first three open a page of the panel; the others open dialogs or TradingView's pages | CSS, `data-name` and `aria-label` |
+| TradeCraft has now | the first only, as Watchlist. Alerts and the object tree come with stages 4 and 2; the rest are TradingView's services | |
+| A button | 44 × 44 at x 1235.5 (in the middle of the 45), the first at y 44, the next 46 lower (`margin-top: 2px`). `cursor: default`. `tabindex="-1"` | CSS |
+| Its icon | an `svg` of 44 × 44 filled with `currentColor` #b8b8b8 / #000000; the drawing is about 22 × 23 in the middle (`getBBox` of the first: 11, 10, 22 × 23) | CSS |
+| Its fill | `::before`, 38 × 38 (`inset: 3px`), radius 8. None at rest. Under the pointer #222222 / #f2f2f2. The open panel's button (`aria-pressed="true"`) #303030 / #ebebeb, and #464646 / #dbdbdb under the pointer; pressed is the same as under the pointer. `transition: background-color 0.06s` | CSS, by moving the pointer onto it in steps |
+| Tooltip | the button's name and no key: "Alerts" is 54 × 24 at 1178, 100, so it ends 3 left of the button and is level with its middle; #303030. After about half a second | CSS |
+| Shortcut | none: no key in the tooltip and no hotkey attribute | CSS |
+| Line between panel and rail | x 1234, 1 wide, the page colour: the right `border` of `.widgetbar-pages` | CSS, px |
+| Top left corner | square while the panel is open, round 4 while it is closed, when the gap is beside it | CSS `border-start-start-radius` |
+
+**The panel** (`.widgetbar-pages`: content 300, with a 1 px `border-inline` in the page colour; the left one lies in the gap, so the content starts at 934).
+
+| What | Value | Seen |
+|---|---|---|
+| Width when first opened | 300 | CSS; `localStorage` `tradingview.widgetbar.layout-settings` has `settings.width` 300 |
+| Least width | 200: the content stops at 200 while the pointer goes on towards the rail | beh, dragging in steps of 2 |
+| Dragged to 50 or less | the panel hides (`.hidden`, width 1): at 52 asked for it is still 200, at 50 it is gone. Going back out with the button still down shows it again at 200 | beh |
+| Let go while hidden | it stays closed, the button isn't pressed. Which width it has when it is opened again wasn't told apart: it was 200 before the drag and 200 after | beh |
+| Greatest width | what leaves `.layout__area--center` 296 wide: 878 at 1280 (56 + 296 + 4 + 878 + 1 + 45), 1518 at 1920 | beh |
+| What is remembered | the width asked for, at least 200 but not cut to the greatest: dragged to x 100 in a 1280 window it shows 878 and stores 1133, and in a 1920 window it is then 1133. A closed panel adds `"minimized": true` and keeps the width | `localStorage` after each release |
+| When it is saved | at the release, and at a click on a rail button | `localStorage` |
+| Opened again | as wide as it was | beh |
+| A double click on its edge | nothing | beh |
+| Clicking the open panel's rail button | closes it: the chart area is 56 to 1231, then the 4 gap, then the rail | beh, CSS |
+| Window narrower than panel + 296 | the panel shrinks so that the chart area keeps 296 (window 700: 298; 660: 258; 602: 200). The stored width stays | beh, `page.setViewportSize` |
+| Window too narrow for 200 | at 601 the panel closes and the rail stays; it stays closed when the window is wide again, and nothing is stored, so a reload opens it. A click on the rail's button at 601 opens nothing and stores `minimized` | beh |
+| Window 600 or narrower | neither rail nor panel (`.js-hidden`): the chart area goes to the window's edge. At 601 both are back, the panel closed | beh |
+
+**The strip** (`.widgetbar-handle`).
+
+| What | Value | Seen |
+|---|---|---|
+| Place | 5 wide, the whole height, from 3 left of the panel's content to 2 into it (931 to 936); with the panel closed 1232 to 1237 | CSS |
+| Cursor | `ew-resize` (the bottom panel's strip has `ns-resize`) | CSS |
+| Under the pointer and while dragged | nothing is drawn: the gap's pixels stay the page colour | px |
+| Dragging | the edge keeps its place under the pointer, 1 px for 1 px | beh |
+| Cursor during a drag | the strip's, wherever the pointer goes: the strip holds the pointer's capture (`hasPointerCapture(1)` is true from the press to the release, 2026-12-07 23:05 UTC), and a browser shows the capturing element's cursor. What is under the pointer then (the chart's canvas with `crosshair`, a watchlist row with `default`) doesn't show its own | CSS, beh |
+
+**The tab that hides the panel** (`.widgetbar-hider`, `title="Hide Tab"`).
+
+| What | Value | Seen |
+|---|---|---|
+| Place | 9 × 27 at 931, 715: 3 left of the panel's content, `bottom: 58px`. Above the strip. Gone while the panel is closed | CSS |
+| Drawing | a box of 8 × 26 with round corners of about 3, filled in the pane colour #000000 / #ffffff with a 1 px line in the page colour #222222 / #ebebeb; an arrow pointing at the rail, 2 × 7 at 3.5, 10, a 1 px line in #b8b8b8 in both themes | CSS (`fill`, `stroke`, `getBBox`), px |
+| Under the pointer | fill #f2f2f2 / #222222, line #dbdbdb / #464646, arrow #000000 / #ffffff. The computed styles say so; a screenshot taken then showed the resting colours | CSS |
+| A click | closes the panel | beh |
+
+**TradeCraft beside it** (the shell's golden images `shell`, `shell-side-closed` and `shell-side-hider`, and the numbers above).
+
+The same: the row's widths at 1280 (gap 4, panel 300, line 1, rail 45), the button's box, fill and colours in each state, the tooltip left of the button, the corners, the panel's 200 and the chart's 296, hiding at 50, what is remembered and when (a drag out of the window's left edge stores a panel that reaches that edge, 1230 at 1280, which is as far as a pointer in TradingView's page gets: 1233), the strip's place, its cursor also while it is dragged away from under the pointer, its lack of a picture, the tab's place, size and colours, the rail and the panel going in a window of 600 and the panel staying closed after it.
+
+| Part | Difference | Reason |
+|---|---|---|
+| Rail | One button | The other panels come with their stages; the rest are TradingView's services |
+| The button's name | "Watchlist" | The panel has no details or news |
+| Icons | The list and the tab's arrow are our drawings | Nothing is traced |
+| Button at 1× | Starts at 1235, not 1235.5 | Whole pixels; at 2× it is in the middle |
+| Tooltip | 4 from the button, with the kit's ear | The kit's tooltip, measured in section 15 |
+| Pointer over a button | The hand | The kit's buttons |
+| Widest panel | 934 at 1280, where TradingView's is 878; the panel closes for lack of room only under 546, which the rule for 600 covers | No drawing toolbar yet (stage 2), whose 56 the chart has |
+| Closed panel's strip | 1 further left (1231 to 1236) | It is where the edge of a panel without a width would be, so a drag out of it is measured like any other |
+| Let go while hidden | Opens again as wide as before the drag | Not told apart on TradingView (above) |
+| The tab's tooltip | The kit's, above the tab | TradingView's is the browser's `title` |
+| Motion | No 0.06 s fade of the fill | No frames for decoration |
+| Tab key | Reaches the rail's button and the tab | The kit's buttons |
+
+### 6.4 Watchlist
+
+2026-12-07, 22:52–23:03 UTC, 1280 × 800, not signed in, the panel 300 wide from x 934 and y 42. Values are dark / light. Lengths are from the panel's left and top unless a row says otherwise. Found by `[data-name="watchlists-button"]`, `[data-name="add-symbol-button"]`, `[data-name="tree"]` and its `[data-symbol-full]` rows; the titles are the buttons of the row above the tree.
+
+**The head** (300 × 48, `padding: 0 16px`).
+
+| What | Value | Seen |
+|---|---|---|
+| The name's button | 96.1 × 34 at 8, 7 for "Watchlist": `padding: 0 1px 0 8px`, the name 600 14px/28px (63.1 wide), then a box of 24 × 34 with the chevron. Text #b8b8b8 / #000000. No tooltip | CSS |
+| Its chevron | 8 × 4, 8 after the name, at y 22 of the head (the middle of the button). Under the pointer it is 2 lower. While the menu is open it is turned round (`matrix(-1, 0, 0, -1, 0, 0)`) | CSS, by hovering and opening |
+| Its fill | `::before` over all of it, radius 6: none at rest, #222222 / #f2f2f2 under the pointer and while the menu is open | CSS |
+| Head buttons | Add symbol, Advanced view, Settings: each 38 × 38 from x 178, 216 and 254, y 5, with a fill of 34 × 34 (`inset: 2px`), radius 6, #222222 / #f2f2f2 under the pointer, and an icon in a 28 box in the text colour | CSS |
+| Add symbol's tooltip | "Add symbol", 89 × 24, above the button and 4 from it, in the middle | CSS, after a hover |
+
+**The list menu** (a click on the name's button; `[class*=watchlistMenu-]`).
+
+| What | Value | Seen |
+|---|---|---|
+| Place | under the button, their left edges in line, 2 lower; 210 wide, `padding: 6px 0`, rows inset 6 | CSS |
+| Rows | 32 high, radius 6, with an icon in a 28 box 4 from the row's left and the label 400 14px/18px 36 from it; #222222 under the pointer | CSS |
+| Entries, not signed in | Share list (a switch, no icon) · Add alert on the list… · Make a copy… · Rename · Add section · Clear list · a line · Create new list… · Upload list… · a line · Open list… (⇧ W, 12px/16px #8c8c8c) | beh |
+| What they do without an account | Create new list… opens a page about paid plans ("Multiple watchlists"); Rename opens the log-in page. The dialogs for a name, and for deleting, weren't seen | beh |
+| Lists | not in the menu: Open list… has them, in a dialog (not seen without an account) | |
+
+**The titles** (300 × 28 under the head; `border-bottom: 1px solid` #303030 / #ebebeb).
+
+| What | Value | Seen |
+|---|---|---|
+| Titles | Symbol, Last, Chg, Chg%: 400 14px/18px, #8c8c8c / #707070, 4.5 under the row's top. Before Symbol, from x 0, a 12 × 13 mark that sorts by flag | CSS |
+| Where they are | Symbol starts at 16 (48.2 wide). Chg% ends at 284, Chg at 224, Last at 155.6 with the columns below: each number's title ends 8 left of where its numbers end (6.7 for Last), because the titles' row is 4 narrower inside than a row and its last column has `margin-right: 8px` | CSS |
+| Under the pointer | the title in the text colour #b8b8b8 / #000000 | CSS |
+| A click | sorts the rows by that column, the smallest first (Symbol: by the ticker's letters). A second click turns the order round, a third turns it back: it never returns to the list's own order by itself. Each section is sorted by itself | beh: Last three times, Chg, Symbol twice |
+| The sorted title | #2962ff, #1e53e5 under the pointer, with an arrow in a box of 18 × 18 (`margin: 0 -3px`, the drawing 8.7 × 10.2, #2962ff): before the title of a column of numbers, after Symbol. It points up for the smallest first and is turned upside down for the largest first | CSS, px |
+| Back to the list's order | while the rows are sorted, a button of 18 × 24 at the row's right end (282 to 300, 2 under its top): an icon of 18 in #8c8c8c, and under the pointer #b8b8b8 on a fill of #222222 with radius 6, `inset: 2px`. Tooltip "Return to custom watchlist order", above it. A click undoes the sorting | CSS, beh. Dark only; light wasn't read |
+| Kept? | no: after a reload the list is in its own order, and `localStorage` has no key for it | beh |
+
+**The rows.**
+
+| What | Value | Seen |
+|---|---|---|
+| A row | 300 × 31 every 30: `border-width: 1px 0` in #222222 / #f2f2f2, so each row's line is the next one's too, and the cells are in the 29 between. Fill: the pane colour | CSS |
+| The symbol | a logo of 18 × 18 at 16 with 6 after it, then the ticker without its exchange (BTCUSDT), 400 14px/14px, text colour, in the middle of the row's 31. A ticker that has no room is cut off (BTCUS, EURUS) | CSS, px |
+| The numbers | 400 14px, right-aligned, each ending 8 before its column's right edge: Chg% at 292, Chg at 232, Last at 162.3 with the widths below. `font-feature-settings: "lnum", "tnum"`: every digit is 8.67 wide, a comma or a point 4.03 | CSS |
+| The columns | each column of numbers is as wide as its widest number and 8: Last 74.7 (26,454.17 is 66.7), Chg 69.7 (−0.00063 is 61.7), Chg% 60 (−10.36% is 52). The symbol's column has the rest, from 16 | CSS, over 17 rows |
+| What the numbers say | Last with the symbol's decimals; Chg with as many decimals as Last (7,222.54 and −74.53; 1.08645 and −0.00063); Chg% with two. A fall has U+2212 before it, a rise no sign | text of the cells |
+| Their colours | Last in the text colour; Chg and Chg% #22ab94 for a rise and #f23645 for a fall, in both themes | CSS |
+| A price that changes | the new price is drawn in the text colour; 500 ms later its digits from the first one that changed to the end are #22ab94 or #f23645, by whether it rose or fell, and stay so until the next price comes | `MutationObserver` on BTCUSDT's cell over 12 s: 8 prices, each coloured 499 to 501 ms after it came |
+| Under the pointer | the row's fill #222222 / #f2f2f2, and at its right end a button of 22 × 22, 6 from the row's edge and 4.5 under its top, radius 4, over the number: fill #222222 / #f2f2f2 with an icon of 18 in #808080; under the pointer fill #464646 / #dbdbdb and icon #b8b8b8 / #000000. No tooltip. It takes the symbol out of the list (not clicked) | CSS |
+| The chart's symbol | `[data-active=true]`: a line of 2 in #8c8c8c / #222222 with radius 6 around the row's 29 (`::after`, `inset: 0`), no fill. The list is scrolled so that this row is in view when the page loads (`scrollTop` 365) | CSS |
+| A click on a row | shows its symbol on the chart; the row is the active one, and the list has the keyboard: the arrows down and up then show the next and the previous symbol | beh |
+| A right click | the row gets the fill #142e61 / #bbd9fb and a menu of 252 opens at the pointer: Flag/Unflag X (⌥ ↵) · a row of seven flag colours · a line · Add X to watchlist (a submenu) · Add X to compare · Add note for X · a line · Add section · Add symbol. Rows 32 with icons, as the list menu's | beh, CSS |
+| A section's heading | 300 × 37: a line of 1 on top, 6 of padding, then 30 with a chevron in an 18 box at 16 (#808080) and the name at 42, 400 11px/16px in capitals, #8c8c8c / #707070. It stays at the list's top while its rows scroll under it (36 high there, without the line) | CSS |
+| Adding a symbol | the + opens the dialog of section 3.5; each of its rows ends with a button of 28 × 28 ("Add to Watchlist"). Without an account a click on a row or on that button opens a sign-up page over the dialog, which stays open under it. Whether the dialog stays open after a symbol was added wasn't seen | beh |
+| An empty list | not seen: the list can't be emptied without an account | |
+
+**Under the list.** A strip of 5 (`ns-resize`) at y 378 of the panel, then the details of the chart's symbol from 377 to the bottom: a head of 48 with a logo of 24, the ticker 600 14px and three buttons of 38; the name and the exchange 12px/22px; the type 12px/17px #8c8c8c; the price 600 28px/36px with its currency 12px/16px; the change 600 16px/24px; "Market open" 13px/18px #089981; Volume and Avg. volume (30D), labels 12px/16px #707070 over values 13px/18px; then a card with news.
+
+**TradeCraft beside it** (the shell's golden images, and the numbers above).
+
+The same: the head's height, the name's button with its fill, its chevron and how it moves and turns, the + button's box and tooltip; the menu's place and width; the titles' row, where the titles are, their colours, the sorted title with its arrow, what clicks do, the button that undoes the sorting and its tooltip, and that the sorting isn't kept; the rows' height and lines, where the symbol and the numbers are, the columns' widths, the numbers' texts, signs and colours, the fill under the pointer, the remove button's place, size and colours, the line around the chart's symbol and that it is scrolled into view, and what a click on a row does.
+
+| Part | Difference | Reason |
+|---|---|---|
+| Head | One button, +, where TradingView's third one is | Advanced view and the list's settings (which columns, the table's density) aren't built |
+| List menu | The lists are in the menu, with the one on screen picked, and TradeCraft's All lists; Delete list is in it | TradingView switches and deletes lists in a dialog, Open list…, which wasn't seen without an account |
+| List menu | No Share list, Add alert on the list…, Add section, Upload list…; no icons before the entries | Sharing is TradingView's service; alerts and import are stage 4; sections aren't built; the kit's menu rows with icons are the chart-type menu's 40, and the five icons aren't drawn yet |
+| List menu in All lists | Make a copy, Rename, Clear and Delete name the list they act on, the active one: "Make a copy of Swing…", "Rename Swing", "Clear Swing", "Delete Swing" | All lists is TradeCraft's view, which shows every list, so a label without a name doesn't say which; tradingview.com has no such view, and a guest can't have a second list to see what its menu says then |
+| Dialogs | "Create new list", "Rename list", "Make a copy", `Delete the list "X"?` and `Clear the list "X"?` are TradeCraft's wording in the kit's dialog | TradingView's weren't seen without an account |
+| Dialogs | Enter in the dialog that asks before a list is deleted or cleared is Cancel | Proposed, as the safe one: TradingView's wasn't seen |
+| Sections (`###Name` entries) | Not built: such an entry would show as a symbol | Today's browser version has none either (Task 33) |
+| All lists | Every list under a heading of a row's height with its name in capitals and its count; the active list's in the accent colour | TradeCraft's own view; the heading is a row high because the kit's list has rows of one height |
+| Titles | No mark that sorts by flag | No flags |
+| Titles | Last's title ends 8 left of its numbers, not 6.7 | TradingView's 1.3 comes from its titles' row being squeezed |
+| Rows | No logo: the symbol starts at 16 | TradeCraft has no logos |
+| Rows | A cut-off ticker ends with "…" | The kit's label |
+| Rows | The symbol's text is 0.5 higher at 1× | Whole pixels |
+| Digits | Inter's proportional digits, each in the middle of a box as wide as the widest (9.05 at 14 px, where TradingView's tabular ones have 8.67; a point or a comma is 4.03 in both) | Gio's shaper can't ask a font for its tabular figures |
+| Decimals | From the price's size, so a symbol's last digits of a pip aren't smaller, and a price under 0.01 has 8 decimals, which leaves little of a narrow panel to the symbols | The free data sources don't give the tick size |
+| A narrow panel | When the numbers leave the symbols less than 72, the Chg column is left out, and it comes back when they leave 88 | Proposed: TradingView wasn't seen with numbers that long, and without it one price of eight decimals leaves every symbol two letters |
+| Remove button | 4 under the row's top at 1×, not 4.5 | Whole pixels |
+| Right click | No menu | Its entries are flags, compare, notes and sections, none of which is built; Add symbol is the head's + |
+| Arrow keys | Don't step through the list | The list doesn't take the keyboard yet |
+| Rows' tooltips | None | TradingView's has the symbol's name and its market's state, which TradeCraft doesn't have for a row |
+| Add symbol | The dialog stays open after a pick and its row then has a tick; picking a symbol the list has does nothing | Proposed: it wasn't seen without an account |
+| An empty list | "Empty list. Add a symbol with +." | Not seen on TradingView |
+| Details under the list | Not built | They need the symbol's name, market hours, volume and news |
+
+
+### 6.5 Watchlist, dragging
+
+2026-12-08, 00:01–00:04 UTC and 00:37–00:50 UTC, the default list of a visitor, dark / light. Found by `[data-symbol-full]` rows, the drop mark `[class*="dropTarget-"]` and the picture under the pointer, the `position: fixed` element with `z-index: 100`. Mouse moves of one px at a time, 60 to 250 ms apart.
+
+| What | Value | Seen |
+|---|---|---|
+| When a drag starts | after the pointer has gone more than 1 px from the press, up, down or sideways: at 1 px nothing, at 2 px the drag is on. A press and release without that is a click | beh, both directions, twice |
+| The row being dragged | stays in its place with the fill of a selected row, #142e61 / #bbd9fb, until the drop | CSS |
+| What follows the pointer | a box 300 wide (the panel's width) and 28.5 high whose top left corner is at the pointer, filled #142e61 / #bbd9fb, with the ticker (GBPUSD, no exchange) 400 14px in the text colour #b8b8b8 / #000000, `padding: 6px 16px`; the box and its text at `opacity: 0.5` together. It isn't cut to the panel: it goes over the rail and out of the window, and over the chart | CSS, px (#0a1731 over the dark pane, half of #142e61) |
+| The drop mark | a line of 2, #2962ff in both themes, across the panel's 300 from its left edge, on the line between two rows: 262.5 to 264.5 for rows that meet at 263. At its left end a ring: 10 × 10 (6 inside a border of 2 in #2962ff, radius 5), filled #222222 / #ffffff, its middle on the line | CSS (`::before`: `top: -4px`, `left: 0`), px |
+| Where the mark goes | over a row's upper half, above the row; over its lower half, below it. Over the row being dragged there is none. Over a section's heading: its lower half puts the mark above the section's first row, its upper half above the heading, at the end of the section before | beh, in steps of 4 and 2 px over three rows and the FOREX heading |
+| A drop | the symbol goes where the mark is; the chart's symbol doesn't change (the release isn't a click). A visitor's list is back in its own order after a reload | beh |
+| Under the last row | at the scroll's end, in the 5 px between the last row and the list's bottom edge: the mark stays where it last was (below the last row), and a release drops nothing | beh, at 1280 × 800 |
+| Near the list's top or bottom edge | the rows scroll: from about 200 ms after the pointer got within 10 px of the edge, inside the list, by 1 px a frame for each px it is into that band at 60 frames a second (9 px from the edge 61 px/s, 8 122, 6 243, 4 367, 2 486, at the edge 609). They stop when the pointer leaves the band and at the scroll's end. Over the titles above the list, and over the strip under it, nothing scrolls | beh, `scrollTop` sampled at each animation frame, at 1280 × 450 |
+| A drop on sorted rows | the mark goes between the rows as they are shown. The drop gives the whole list the order it is shown in, every section, with the symbol where the mark was, and ends the sorting: the button that undoes it goes, and the title is grey again | beh: sorted by Last, TVC:DJI dropped on TVC:DXY's upper half; the list then was VIX, DJI, DXY, SPX, NDQ, NFLX, AAPL, TSLA, SILVER, USOIL, GOLD, … |
+| Leaving the panel | over the chart the mark stays where it last was and the picture follows the pointer. A release there drops nothing | beh |
+| Esc | ends the drag: the picture and the mark go, the row keeps its selected fill, a release after it drops nothing, and moving on doesn't start another drag | beh |
+| Cursor | none of its own: what is under the pointer shows its cursor (`default` over the rows, `crosshair` over the chart) | CSS |
+
+**TradeCraft beside it.**
+
+| Part | Difference | Reason |
+|---|---|---|
+| The picture | 28 high, not 28.5 | Whole dp |
+| All lists | A list's heading is a heading of tradingview.com's sections: its upper half drops at the end of the list above, its lower half at the top of its own list. The first heading has no list above, so both its halves are the top of its list. Over the line of an empty list the drop goes into that list | TradeCraft's lists are tradingview.com's sections here; its first section's heading has unsectioned rows above it, which a TradeCraft list can't have |
+| All lists | Over the row of the dragged symbol in another list nothing is marked, and a drop next to it puts the symbol in that row's place | The list can't have the symbol twice |
+| A drop on sorted rows | Each list on screen takes the order it is shown in; in All lists that is every list, as tradingview.com's every section | TradeCraft's lists are its sections |
+| Under the last row | Also with room under it, which tradingview.com's list has only 5 px of | |
+| The row being dragged | Its fill is the selected row's, but a row isn't selected after the drop | TradeCraft's rows have no selection |
+| The heading that stays at the top | In All lists it is a heading for the drag too: a press on it starts none, and a drop on it uses its halves, with the mark on its top or bottom edge since the places it stands for are out of view | Not tried on tradingview.com |
+| Scrolling while dragging | The band is 10 dp at the bottom too; tradingview.com's strip under the list covers its last 2 px | TradeCraft's list has no strip under it |
 
 ---
 
@@ -1101,7 +1305,7 @@ Since the closing fixes of the kit's pull request, the size a widget has without
 | (P) `Compact` buttons, selects and fields of 28 dp with corners of 4 dp and 13 sp text, and `Mini` buttons of 24 dp | The browser UI's sizes (`web/css/app.css`). Nothing of these sizes was measured here; they stay for the places that have no room for 34 dp |
 | (P) A text field's text is 13 dp from its edge in the search field | At 34 dp it is 8 dp, measured on an indicator's settings (8.3), as the change-interval field's (4.1). Symbol search's field has a magnifier before its text and the Indicators dialog's wasn't read |
 | (P) A list's row has 10 dp at its sides, a meta text at its right 10 dp from the name, and a group's heading 4 dp above the row's bottom | The Indicators dialog's rows have padding 0 16 0 4 around a star at their left, which the kit's rows don't have; its group headings weren't measured |
-| (P) A table's cells have 8 dp at their sides, and a sorted column's arrow is 3 dp after its title | The watchlist's columns were measured by where they end, and its sort mark wasn't seen |
+| (P) A table's cells have 8 dp at their left, and the kit's own titles have an arrow 3 dp after the sorted one | The 8 dp at a cell's right, the rows' height and their lines are the watchlist's (6.4). The watchlist draws its own titles as measured there; the kit's header is for tables that TradingView has no counterpart of |
 | (P) A switch that is off in the dark theme has a #636363 track, and a disabled switch its track at half opacity | Neither was seen ("Not seen") |
 | A switch's thumb is at its place at once; TradingView's takes 0.25 s | The kit animates nothing but a tooltip's fade |
 | (P) A menu's row keeps 24 dp between its label and its star, its switch or its shortcut; a tick is 18 dp with 6 dp after it; a menu hangs 4 dp from its button unless its caller says otherwise; a long menu shows a 4 dp mark while it scrolls | The chart-type menu's 24 dp before its help mark is the nearest measure. The help mark itself, and a section's fold chevron in the interval menu, aren't in the kit |
@@ -1136,8 +1340,8 @@ Header: 38 high, the 4 dp gap in #222222 / #ebebeb, the pill at 56, 5 of 128 × 
 
 | Part | Difference | Reason |
 |---|---|---|
-| Window | No drawing toolbar at the left, no side panel and rail at the right, no bottom bar: the chart goes from edge to edge under the header | stage 2, PR 5 and PR 7 of stage 1b |
-| Header | Only the main menu, the symbol, the intervals and the chart type. No Compare, Indicators, Alert, Replay, Undo, Redo, layouts, Save, quick search, Settings, fullscreen, snapshot, publish, Trade or Upgrade; so the intervals start at x 197, not 235 | later pull requests and stages; Trade, Upgrade and publish are TradingView's services |
+| Window | No drawing toolbar at the left and no bottom bar: the chart starts at the window's left edge and ends at its bottom. The side panel and its rail are section 6.3's | stage 2 and PR 7 of stage 1b |
+| Header | Only the main menu, the symbol, the intervals, the chart type and Indicators (PR 6). No Compare, Alert, Replay, Undo, Redo, layouts, Save, quick search, Settings, fullscreen, snapshot, publish, Trade or Upgrade; so the intervals start at x 197, not 235 | later pull requests and stages; Trade, Upgrade and publish are TradingView's services |
 | Header | A dot for the data sources at the right end | TradeCraft's own (decision 25) |
 | Main menu's button | TradeCraft's mark; TradingView has three lines and a red badge, or the account's picture | the name and logo are ours |
 | Symbol pill | No "Switch data type" action at its right end; the pill keeps the 128 width | TradingView's feature |
@@ -1153,7 +1357,7 @@ Header: 38 high, the 4 dp gap in #222222 / #ebebeb, the pill at 56, 5 of 128 × 
 | Change-interval box | T and R (ticks and ranges) are "Not applicable"; the info icon's tooltip is a shorter sentence of ours | no such intervals; our wording |
 | Chart area's message | Our sentences, no picture; in the middle of the chart's whole rectangle, where TradingView leaves the axes' room out (its card is 26 px further left and 14 px higher); the button is always "Change symbol" | TradingView's pictures are its artwork; an empty chart of ours has no axes to leave room for; TradeCraft doesn't know which interval a symbol has data on |
 | Failed load | The chart is emptied and the message says why. TradingView does that for a symbol that doesn't exist; offline it keeps the chart under a page-wide banner | the design asks the chart area to say why |
-| Legend and chart | The legend is stage 1a's: at 8, 6 with rows of 20 dp and a 13 sp title "BTCUSDT · 1h · Binance". TradingView's is at 4, 4 with rows of 24, a 16 px title with the symbol's description and logo, status pills and Buy and Sell boxes. The axes' text and the grid are 1a's too | the chart engine's; the legend's rows are PR 6's (Task 39); the pills and the trading boxes are TradingView's services |
+| Legend and chart | The legend's rows are TradingView's since PR 6 (Ruling 1b-Y, section 7.1): 4 dp inside each pane, rows of 24 dp, a 16 sp title, 13 sp prices. The title is one text, "BTCUSDT · 1h · Binance", with no description, logo, status pills or Buy and Sell boxes. The axes' text and the grid are 1a's | the pills and the trading boxes are TradingView's services; TradeCraft has no symbol descriptions or logos |
 | Volume | One volume setting for every chart, the browser version's `settings.volume`, which decides whether the volume and its legend row show. Hide on the row keeps it with Show only while the window is open and nothing turns the volume on; after a restart, or a change in the browser, a volume that is off has no row, as in the browser version. TradingView's volume is an indicator of each chart, and a hidden one keeps its row | the state has one volume setting, which the browser reads; a key of our own for the hidden row went stale when the browser's Settings changed the volume (Task 40) |
 | Keys | On Windows, Shift+6 opens symbol search with "^" on every keyboard layout | Gio doesn't say which layout is in use |
 
@@ -1274,6 +1478,19 @@ The values can't be compared with TradingView's, whose bars are other bars. They
 | Indicators' colours | the widget's own (EMA #3a78aa, RSI #8e1599, MACD's histogram all in one pink) | the definitions' (#2962ff, #7e57c2, the histogram's four colours) | TradeCraft's list has its own colours; the widget's aren't the chart page's either |
 | Buttons at an indicator pane's top right | move up, delete, collapse, maximise | none | panes can't be moved or resized in 1b (decision 16) |
 | A tag pushed past the pane's edge | not seen | cut off by the axis, as the volume's tag was | Lightweight Charts v5 moves the whole group back in; not seen on TradingView |
+
+## 21. Live data: updates and a dropped connection
+
+2026-12-07, 20:37–20:42 UTC. Chrome through the Playwright tools, viewport 1280 × 800, not signed in, `BINANCE:BTCUSDT` on 1m (the legend says "Indicative data" without an account). The page's `WebSocket` was wrapped before load to keep a handle on its sockets (`wss://data.tradingview.com/socket.io/websocket`, `wss://pushstream.tradingview.com/…`). A drop was made by closing the data socket from the page, and a lost network by `context.setOffline(true)` plus closing both sockets. Legend, header and every text matching /connect|offline|lost|reconnect|network|problem/ were read every 0.3 to 2 s.
+
+| What | Seen | How |
+|---|---|---|
+| The data socket closes while the network is up | Nothing changes on screen: the legend keeps its title, status words and last values, the header and the page title stay; no dots, no mark, no toast. A new data socket opened 3.7 to 5.7 s later and the values moved again | beh, DOM |
+| The network is lost (offline) | The same for the first seconds; between 8 and 10 s after, the page-wide "You're offline…" banner (section 14.1) shows. Legend and header unchanged throughout | beh, DOM |
+| The network comes back | Banner gone and a new data socket open within 1.5 s; the forming bar's values moved on from where they stopped, with no mark in the legend | beh, DOM |
+| How often the last price moves | The page title (price and change) changed 59 times in 70 s: median 1.17 s apart, 0.12 s at the least, 3.0 s at the most | `document.title` read every 20 ms |
+
+So while reconnecting TradingView shows nothing in its legend or header. TradeCraft's status dot (decision 25) is its own and only turns back Up when a feed streams or polls again.
 
 ---
 

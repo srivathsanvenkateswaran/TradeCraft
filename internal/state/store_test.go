@@ -1006,10 +1006,18 @@ func TestUpdateIsTriedAgain(t *testing.T) {
 	write(t, dir, `{"layout":"1"}`)
 	st := open(t, dir)
 	st.Update("desktop", func(s *State) { s.Layout = ptr("4") })
-	for end := time.Now().Add(10 * time.Second); !strings.Contains(string(file(t, dir)), `"4"`); time.Sleep(5 * time.Millisecond) {
+	// Wait for the third try without reading the file: on Windows a reader holding it open makes the
+	// store's rename over it fail, which would be a fourth try for a reason of the test's own.
+	for end := time.Now().Add(10 * time.Second); tries.Load() < 3; time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(end) {
-			t.Fatal("never written")
+			t.Fatalf("%d tries in 10 s", tries.Load())
 		}
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(file(t, dir)), `"4"`) {
+		t.Error("never written")
 	}
 	if n := tries.Load(); n != 3 {
 		t.Errorf("%d tries", n)

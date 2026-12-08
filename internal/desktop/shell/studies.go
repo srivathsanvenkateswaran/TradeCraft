@@ -53,6 +53,9 @@ type studies struct {
 	// live bars came since the last run, which starts one liveRunEvery after the last.
 	due, live bool
 	lastRun   time.Time // the frame time the last run started
+	// seenGen is the chart's Generation as runStudies last saw it. Another one means the display bars
+	// under the studies moved (a rebuild that landed, a reload after a gap), which starts a run at once.
+	seenGen uint64
 
 	// rerun is set from any goroutine when the next frame is to start a run: the list of indicators
 	// changed, or another timeframe's bars came.
@@ -135,6 +138,7 @@ func (s *Shell) initStudies() {
 		s.defaultUIDs[i] = s.nextUID()
 	}
 	s.prefs.view(func(p *Prefs) { s.chart.LegendCollapsed = p.LegendCollapsed })
+	s.onBars(s.onLiveBars)
 }
 
 // stopStudies cancels the run in flight and the other timeframes' loads. Close calls it.
@@ -220,11 +224,14 @@ func (s *Shell) failedStudies(err error) []chart.Study {
 }
 
 // runStudies starts the run that is due, at the end of a frame: once no load is in flight, whose bars
-// start one anyway, and after live bars once liveRunEvery has passed since the last run, for which it asks
-// for a frame. It goes by s.loading, which is as of the start of the frame or a load started in it: a load
+// start one anyway, at once when the chart's Generation changed, and after live bars once liveRunEvery
+// has passed since the last run, for which it asks for a frame. It goes by s.loading, which is as of the start of the frame or a load started in it: a load
 // that ended during the frame has a result that the next frame gives the chart.
 func (s *Shell) runStudies(gtx layout.Context) {
 	st := &s.studies
+	if g := s.chart.Generation(); g != st.seenGen {
+		st.seenGen, st.due = g, true // the bars under the studies moved: not throttled
+	}
 	if st.live && !st.due {
 		if next := st.lastRun.Add(liveRunEvery); gtx.Now.Before(next) {
 			gtx.Execute(op.InvalidateCmd{At: next})

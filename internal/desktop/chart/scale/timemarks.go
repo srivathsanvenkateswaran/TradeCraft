@@ -93,22 +93,24 @@ type TickMarks struct {
 	haveCache bool
 }
 
-// SetPoints is setTimeScalePoints: bars from firstChanged on are new or changed.
+// SetPoints is setTimeScalePoints: bars from firstChanged on are new or changed. The lists of bars
+// keep their arrays, so that marks set again for all bars (a display rebuilt on each live update)
+// allocate nothing new; a weight left without bars is dropped at the end.
 func (t *TickMarks) SetPoints(w []Weight, firstChanged int) {
-	if t.byWeight == nil || firstChanged == 0 {
+	if t.byWeight == nil {
 		t.byWeight = map[Weight][]int{}
-	} else {
-		for k, idx := range t.byWeight {
-			cut, _ := slices.BinarySearch(idx, firstChanged)
-			if cut == 0 {
-				delete(t.byWeight, k)
-			} else {
-				t.byWeight[k] = idx[:cut]
-			}
-		}
+	}
+	for k, idx := range t.byWeight {
+		cut, _ := slices.BinarySearch(idx, firstChanged)
+		t.byWeight[k] = idx[:cut]
 	}
 	for i := firstChanged; i < len(w); i++ {
 		t.byWeight[w[i]] = append(t.byWeight[w[i]], i)
+	}
+	for k, idx := range t.byWeight {
+		if len(idx) == 0 {
+			delete(t.byWeight, k)
+		}
 	}
 	t.weights = t.weights[:0]
 	for k := range t.byWeight {

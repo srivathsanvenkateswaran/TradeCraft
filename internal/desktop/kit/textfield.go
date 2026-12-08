@@ -211,6 +211,10 @@ func (f *TextField) Focus(gtx layout.Context) {
 	gtx.Execute(op.InvalidateCmd{}) // the field may have been laid out already
 }
 
+// SelectAll selects the field's text, so that what is typed next replaces it. Focus does so for a field
+// that gets the keyboard; this is for one that has it already.
+func (f *TextField) SelectAll() { f.editor.SetCaret(f.editor.Len(), 0) }
+
 // takeFocus is what Layout does for Focus.
 func (f *TextField) takeFocus(gtx layout.Context, fs *FocusSet) {
 	if !f.wanted || !gtx.Enabled() {

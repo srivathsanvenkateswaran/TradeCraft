@@ -527,8 +527,9 @@ func TestHeaderSizes(t *testing.T) {
 func TestNarrowWindowKeepsTheChart(t *testing.T) {
 	ts := openTestShell(t, "", &memPrefs{}, image.Pt(700, 800), 1)
 	waitForLoad(t, ts.Shell, ts.w, ts.data)
-	if r := ts.regions.chart; r != image.Rect(0, 42, 700, 800) {
-		t.Errorf("in a window 700 wide the chart is at %v", r)
+	// At 700 the rail and the side panel show too (PR 5): the chart has what they leave.
+	if r, side := ts.regions.chart, ts.regions.sideGap; r.Min != image.Pt(0, 42) || r.Max.Y != 800 || r.Max.X != side.Min.X || side.Empty() {
+		t.Errorf("in a window 700 wide the chart is at %v, the side panel's gap at %v", r, side)
 	}
 	// Everything fits at 700: nothing is left out and nothing scrolls.
 	if r := ts.header.dotRect; r.Max.X != 700 {

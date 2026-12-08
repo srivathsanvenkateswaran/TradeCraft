@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"image"
+	"math"
 	"os"
 	"strings"
 	"testing"
@@ -743,13 +744,15 @@ func TestNoShortcutWhileTheDialogIsOpen(t *testing.T) {
 // avwapState is a chart with an Anchored VWAP.
 const avwapState = `{"panes":[{"symbol":"A:ONE","tf":"1h","indicators":[{"uid":"a1","id":"avwap","params":{"anchor":1767600000}}]}],"settings":{"volume":false}}`
 
-// barAt is a point of the plot over the display bar i, in the window, and that bar's time.
+// barAt is a point of the plot over the display bar i, in the window, 1 px inside the first column that
+// picks it, and that bar's time. The chart picks the bar whose index is the ceiling of the pointer's
+// (scale.View.IndexAt).
 func barAt(t *testing.T, ts *testShell, i int) (x, y float32, at int64) {
 	t.Helper()
 	r := ts.regions.chart
 	for px := r.Min.X + 2; px < r.Max.X-80; px++ {
-		if int(ts.chart.IndexAt(float32(px-r.Min.X))+0.5) == i {
-			return float32(px + 2), float32(r.Min.Y + 200), ts.chart.Data().Bars[i].Time
+		if int(math.Ceil(ts.chart.IndexAt(float32(px-r.Min.X)))) == i {
+			return float32(px + 1), float32(r.Min.Y + 200), ts.chart.Data().Bars[i].Time
 		}
 	}
 	t.Fatalf("bar %d isn't on screen", i)

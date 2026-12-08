@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"tradecraft/internal/desktop/live"
 	"tradecraft/internal/desktop/shell"
 	"tradecraft/internal/desktop/single"
 	"tradecraft/internal/instance"
@@ -45,6 +46,7 @@ func (offlineData) Indicators(context.Context) ([]ta.Def, error)             { r
 func (offlineData) Compute(context.Context, string, []series.Candle, map[string]any) (*ta.Result, error) {
 	return nil, errOffline
 }
+func (offlineData) Live(string, string, string, func(live.Update)) shell.Feed { return nil }
 
 // slowData is offlineData whose loads take until they are cancelled, so they wake nobody.
 type slowData struct{ offlineData }

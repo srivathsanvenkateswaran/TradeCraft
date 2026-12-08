@@ -64,6 +64,7 @@ type batch struct {
 // a second Layout in it can reset the recording the first one called.
 func (c *Chart) Layout(gtx layout.Context) layout.Dimensions {
 	size := gtx.Constraints.Max
+	c.takeRebuild()
 	c.handleInput(gtx)
 	paint.FillShape(gtx.Ops, c.Theme.Bg, clip.Rect{Max: size}.Op())
 	c.scratch.Reset()

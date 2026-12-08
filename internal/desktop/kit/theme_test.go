@@ -148,3 +148,45 @@ func TestCentredText(t *testing.T) {
 		t.Errorf("the text is found at %v, %v, want %v at (30,20)", got, ok, at)
 	}
 }
+
+// Figures gives every digit the same room, so numbers with as many digits are as wide as each other,
+// whatever the digits are, and it draws what MeasureFigures measures.
+func TestFiguresHaveOneWidth(t *testing.T) {
+	th := NewTheme(theme.Dark, shaper)
+	for _, scale := range []float32{1, 2} {
+		gtx := testContext(image.Pt(400, 100), scale)
+		want := th.MeasureFigures(gtx, "00,000.00", Roomy)
+		for _, s := range []string{"11,111.11", "99,999.99", "47,884.32", "10,741.07"} {
+			if got := th.MeasureFigures(gtx, s, Roomy); got != want {
+				t.Errorf("at %v×: %s is %d wide, 00,000.00 is %d", scale, s, got, want)
+			}
+			if d := th.Figures(gtx, s, Roomy, th.Text, 3, th.Up); d.Size.X != want {
+				t.Errorf("at %v×: %s is drawn %d wide, measured %d", scale, s, d.Size.X, want)
+			}
+		}
+		// Inter's own digits aren't of one width, which is what this is for.
+		if a, b := th.Measure(gtx, "11,111.11", Roomy).X, th.Measure(gtx, "00,000.00", Roomy).X; a == b {
+			t.Errorf("at %v×: the font's digits are of one width (%d): Figures has nothing to do", scale, a)
+		}
+		// One digit more is one box more, and what isn't a digit keeps its own width.
+		box := th.MeasureFigures(gtx, "00", Roomy) - th.MeasureFigures(gtx, "0", Roomy)
+		if got := th.MeasureFigures(gtx, "100,000.00", Roomy) - want; got != box && got != box+1 && got != box-1 {
+			t.Errorf("at %v×: a digit more makes the number %d wider, a digit's box is %d", scale, got, box)
+		}
+		if minus, dash := th.MeasureFigures(gtx, "−1", Roomy), th.MeasureFigures(gtx, "—", Roomy); minus <= box || dash <= 0 {
+			t.Errorf("at %v×: −1 is %d wide and — %d", scale, minus, dash)
+		}
+	}
+}
+
+func TestFiguresAreFoundByTheirText(t *testing.T) {
+	th := NewTheme(theme.Dark, shaper)
+	w := kittest.New(t, image.Pt(300, 40), 1, func(gtx layout.Context) {
+		th.Figures(gtx, "−1.02%", Roomy, th.Down, -1, th.Down)
+	})
+	r, ok := w.Find("−1.02%")
+	gtx := testContext(image.Pt(300, 40), 1)
+	if !ok || r.Dx() != th.MeasureFigures(gtx, "−1.02%", Roomy) || r.Dy() != th.Measure(gtx, "", Roomy).Y {
+		t.Errorf("−1.02%% is at %v (%v)", r, ok)
+	}
+}

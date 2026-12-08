@@ -26,8 +26,8 @@ type Prefs struct {
 		// Extra is the window's other keys, and those of its keys whose value doesn't fit, as they were.
 		Extra map[string]json.RawMessage
 	}
-	SideW    int   // PR 5
-	SideOpen *bool // PR 5
+	SideW    int   // the side panel's width in dp as the user dragged it, 0 for none yet: "sideW" (side.go)
+	SideOpen *bool // whether the side panel is open, which it is when this is nil: "sideOpen"
 	// LegendCollapsed is whether the legend's rows on the price pane are hidden behind its button:
 	// "legendCollapsed", left out while false. TradingView keeps it for the chart in its layout; the
 	// browser version has no such button.

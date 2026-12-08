@@ -11,6 +11,7 @@ import (
 	"slices"
 	"sync"
 
+	"tradecraft/internal/desktop/live"
 	"tradecraft/internal/desktop/shell"
 	"tradecraft/internal/series"
 	"tradecraft/internal/state"
@@ -50,6 +51,9 @@ func (stubData) Indicators(context.Context) ([]ta.Def, error) {
 func (stubData) Compute(context.Context, string, []series.Candle, map[string]any) (*ta.Result, error) {
 	return nil, errNotConnected
 }
+
+// Live is nil: the page has no live bars until stage 1c gives it the browser's WebSocket.
+func (stubData) Live(string, string, string, func(live.Update)) shell.Feed { return nil }
 
 // stubState is an empty state.State in memory: nothing is read and nothing is saved. Stage 1c replaces
 // it with internal/state/remote.

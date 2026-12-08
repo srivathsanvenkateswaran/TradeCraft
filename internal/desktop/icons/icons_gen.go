@@ -4,6 +4,13 @@ package icons
 
 // The icons. Each is the drawing of its name in src: ChevronDown is src/chevron-down.svg.
 var (
+	ArrowUp = &Icon{box: 24, stroke: 1.6, verbs: "MLMLL", coords: []float32{
+		12, 18.5,
+		12, 5.5,
+		6.5, 11,
+		12, 5.5,
+		17.5, 11,
+	}}
 	Calendar = &Icon{box: 24, stroke: 1.6, verbs: "MLCLCLCLCZMLMLML", coords: []float32{
 		6, 5,
 		18, 5,
@@ -137,6 +144,16 @@ var (
 		12, 19,
 		5, 12,
 		19, 12,
+	}}
+	Reset = &Icon{box: 24, stroke: 1.6, verbs: "MCCCCMLL", coords: []float32{
+		12, 7,
+		14.7153, 7.0017, 17.0909, 8.8268, 17.7925, 11.4499,
+		18.494, 14.073, 17.3464, 16.8402, 14.9945, 18.1971,
+		12.6426, 19.554, 9.6725, 19.1623, 7.7528, 17.242,
+		5.8332, 15.3217, 5.4424, 12.3515, 6.8, 10,
+		14.5, 4.5,
+		12, 7,
+		14.5, 9.5,
 	}}
 	Scripts = &Icon{box: 28, stroke: 1, verbs: "MLLMLLML", coords: []float32{
 		10.5, 9.5,
@@ -489,6 +506,26 @@ var (
 		18.5, 7.5,
 		23.5, 7.5,
 	}}
+	Watchlist = &Icon{box: 28, stroke: 1, verbs: "MLLLZMLLLZMLLLZMLMLML", coords: []float32{
+		3.5, 4.5,
+		7.5, 4.5,
+		7.5, 8.5,
+		3.5, 8.5,
+		3.5, 11.5,
+		7.5, 11.5,
+		7.5, 15.5,
+		3.5, 15.5,
+		3.5, 18.5,
+		7.5, 18.5,
+		7.5, 22.5,
+		3.5, 22.5,
+		11.5, 6.5,
+		24.5, 6.5,
+		11.5, 13.5,
+		24.5, 13.5,
+		11.5, 20.5,
+		24.5, 20.5,
+	}}
 )
 
 // all is every icon with its name, for All.
@@ -496,6 +533,7 @@ var all = []struct {
 	name string
 	icon *Icon
 }{
+	{"ArrowUp", ArrowUp},
 	{"Calendar", Calendar},
 	{"Check", Check},
 	{"ChevronDown", ChevronDown},
@@ -510,6 +548,7 @@ var all = []struct {
 	{"Moon", Moon},
 	{"More", More},
 	{"Plus", Plus},
+	{"Reset", Reset},
 	{"Scripts", Scripts},
 	{"Search", Search},
 	{"Settings", Settings},
@@ -530,4 +569,5 @@ var all = []struct {
 	{"TypeRange", TypeRange},
 	{"TypeRenko", TypeRenko},
 	{"TypeStep", TypeStep},
+	{"Watchlist", Watchlist},
 }

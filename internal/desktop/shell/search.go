@@ -83,6 +83,11 @@ const (
 	searchBadgeGap = 6
 	searchBadgePad = 6
 	searchBadgeR   = 3
+	// While the dialog adds symbols to a watchlist (section 3.5), a row ends with a box of searchAddBox
+	// with a plus of searchAddIcon in it, searchAddGap after the exchange.
+	searchAddBox  = 28
+	searchAddIcon = 18
+	searchAddGap  = 8
 )
 
 // searchColours are the dialog's colours the theme has no token for, as measured. The card, the text, the
@@ -118,6 +123,10 @@ type search struct {
 	clear  kit.Area
 
 	pick func(symbol string) // nil: setSymbol
+	// keep is whether the dialog stays open after a pick, for the next one, as the watchlist's Add symbol
+	// does. has, when set, is whether a symbol is there already, where the picks go: its row says so.
+	keep bool
+	has  func(symbol string) bool
 
 	// results are the rows, for the text resultsFor; the field may say something else since.
 	results    []Symbol
@@ -150,25 +159,26 @@ func (s *Shell) initSearch() {
 	}
 	q.field.Size, q.field.Bare, q.field.Caps, q.field.Placeholder = kit.Search, true, true, searchPlaceholder
 	q.list.Selected, q.list.RowHeight, q.list.Inset, q.list.Pad = -1, searchRowH, searchRowInset, searchRowPad
-	s.header.onSymbol = func() { s.openSearch("Symbol search", ticker(s.shown.Symbol), nil) }
+	s.header.onSymbol = func() { s.openSearch("Symbol search", ticker(s.shown.Symbol), nil, nil) }
 	s.onLetter(s.typedLetter)
 }
 
 // openSearch opens the dialog. pick is what choosing a symbol does (nil: setSymbol). PR 5 passes its own
-// to add a symbol to a watchlist.
+// to add a symbol to a watchlist. from is the button that opens it, which gets the focus back when the
+// dialog closes if it had it, or nil.
 //
 // The field has initial in it, selected so that typing replaces it, and the results for it are asked for
 // at once, as on tradingview.com, whose symbol button opens the dialog with the symbol on the chart.
-func (s *Shell) openSearch(title, initial string, pick func(symbol string)) {
+func (s *Shell) openSearch(title, initial string, pick func(symbol string), from kit.Anchor) {
 	q := &s.search
-	q.pick = pick
+	q.pick, q.keep, q.has = pick, false, nil
 	q.results, q.resultsFor, q.list.Selected = nil, "", -1
 	q.runs.Stop()
 	q.field.SetText(initial)
 	q.due, q.now = time.Time{}, strings.TrimSpace(initial) != ""
 	q.focus, q.selectAll = true, true
 	q.dialog.Title = title
-	q.dialog.Open(&s.host, nil)
+	q.dialog.Open(&s.host, from)
 }
 
 // typedLetter is a letter typed on the window without a field or a popup to take it. The first opens symbol
@@ -177,7 +187,7 @@ func (s *Shell) openSearch(title, initial string, pick func(symbol string)) {
 func (s *Shell) typedLetter(letter string) {
 	q := &s.search
 	if !q.dialog.IsOpen(&s.host) {
-		s.openSearch("Symbol search", "", nil)
+		s.openSearch("Symbol search", "", nil, nil)
 	}
 	q.field.Insert(letter)
 	q.selectAll, q.now = false, true
@@ -192,11 +202,16 @@ func (q *search) stop() {
 	q.due, q.now = time.Time{}, false
 }
 
-// pickSearch closes the dialog and does what choosing sym does.
+// pickSearch closes the dialog and does what choosing sym does. A dialog that stays open for the next pick
+// gives its field the keyboard again, with its text selected: what is typed next replaces it.
 func (s *Shell) pickSearch(sym string) {
 	q := &s.search
 	pick := q.pick
-	s.closeSearch()
+	if q.keep {
+		q.focus, q.selectAll = true, true
+	} else {
+		s.closeSearch()
+	}
 	switch {
 	case sym == "":
 	case pick != nil:
@@ -264,8 +279,12 @@ func (s *Shell) searchEvents(gtx layout.Context) {
 		q.focus = false
 		text := q.field.Text()
 		q.field.Focus(gtx)
-		if !q.selectAll {
+		switch {
+		case !q.selectAll:
 			q.field.SetText(text)
+		case q.keep:
+			// After a pick with Enter the field has the keyboard already, and Focus selects nothing then.
+			q.field.SelectAll()
 		}
 	}
 	if q.field.Escaped(gtx) {
@@ -440,8 +459,23 @@ func (s *Shell) layoutSearchRow(gtx layout.Context, i int, cols searchColours) l
 		query = query[k+1:]
 	}
 
-	// The exchange, in the middle of the row's height at its right.
+	// While the dialog adds symbols, a row ends with a plus in a box, as on tradingview.com, or with a tick
+	// when the symbol is there already.
 	room := size.X
+	if q.has != nil {
+		box := dp(searchAddBox)
+		icon, col := icons.Plus, th.Strong
+		if q.has(r.ID) {
+			icon, col = icons.Check, th.Muted
+		}
+		in := (box - dp(searchAddIcon)) / 2
+		t := op.Offset(image.Pt(size.X-box+in, (size.Y-box)/2+in)).Push(gtx.Ops)
+		icon.Draw(gtx, searchAddIcon, col)
+		t.Pop()
+		size.X -= box + dp(searchAddGap)
+		room = size.X
+	}
+	// The exchange, in the middle of the row's height at its right.
 	if r.Exchange != "" {
 		ex := min(th.Measure(gtx, r.Exchange, kit.Body).X, size.X/3)
 		at(size.X-ex, (size.Y-nameLine)/2, func(gtx layout.Context) layout.Dimensions {

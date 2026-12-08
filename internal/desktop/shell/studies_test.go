@@ -980,3 +980,45 @@ func TestAnAddedFixedRangeStartsAtTheClickedBar(t *testing.T) {
 		t.Errorf("the profile is %+v, want a fixed range from %d to the last bar", p, at)
 	}
 }
+
+// A live bar that has Renko make other bricks starts a run in the frame that shows them, not liveRunEvery
+// after the last run: the studies' values are for bricks that are gone, and a quiet market may bring no
+// other bar for a while.
+func TestRebuiltBricksStartARunAtOnce(t *testing.T) {
+	quiet(t)
+	ts := openTestShell(t, `{"panes":[{"symbol":"`+liveSymbol+`","tf":"1h","type":"renko","indicators":[{"uid":"e1","id":"ema","params":{}}]}]}`,
+		&memPrefs{}, image.Pt(1280, 800), 1)
+	ts.data.setBars(openBars)
+	ts.load(liveSymbol, "1h", defaultBars)
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	waitForSources(t, ts)
+	waitForStudies(t, ts)
+	feeds := ts.data.liveFeeds()
+	if len(feeds) == 0 {
+		t.Fatal("no feed")
+	}
+	f := feeds[len(feeds)-1]
+	gen, ran := ts.chart.Generation(), ts.studies.lastRun
+	drainWakes(ts)
+	f.tick(moved(lastBar(ts), 300)) // the box grows: other bricks
+	ts.w.Frame()
+	ts.w.Advance(time.Second) // a rebuilt type takes ticks once a second
+	select {
+	case <-ts.data.woke:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the rebuild didn't ask for a frame")
+	}
+	ts.w.Frame()
+	if ts.chart.Generation() == gen {
+		t.Fatal("the tick didn't move the bricks; the test proves nothing")
+	}
+	if !ts.w.Now().Before(ran.Add(liveRunEvery)) {
+		t.Fatalf("the bricks came %v after the last run, not within %v", ts.w.Now().Sub(ran), liveRunEvery)
+	}
+	waitForStudies(t, ts)
+	ema := studyByID(t, ts.chart, "e1")
+	if ema.Pending || ema.Generation != ts.chart.Generation() {
+		t.Fatalf("%v after the last run the EMA is pending %v, of generation %d; the chart's is %d",
+			ts.w.Now().Sub(ran), ema.Pending, ema.Generation, ts.chart.Generation())
+	}
+}

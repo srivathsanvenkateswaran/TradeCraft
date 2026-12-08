@@ -5,6 +5,8 @@ import (
 	"image"
 	"math"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 
 	"gioui.org/f32"
@@ -14,6 +16,7 @@ import (
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
+	"gioui.org/op/paint"
 
 	"tradecraft/internal/desktop/icons"
 	"tradecraft/internal/desktop/kit/kittest"
@@ -984,4 +987,321 @@ func TestListInADialogIsAskedWithoutEvents(t *testing.T) {
 		t.Errorf("a click on a title was heard as %v, with the rows %v", sorted, clicked)
 	}
 	asleep(t, w, "after the clicks")
+}
+
+// sectionsOf is three sections of rows called "<section>.<row>" under headings called "head <section>",
+// each heading filled so that rows don't show through it.
+func sectionsOf(th *Theme, rows ...int) []Section {
+	secs := make([]Section, len(rows))
+	for k, n := range rows {
+		name := "head " + strconv.Itoa(k)
+		secs[k] = Section{Rows: n, Head: func(gtx layout.Context) layout.Dimensions {
+			paint.Fill(gtx.Ops, th.Bg)
+			th.Label(gtx, name, Small, th.Muted)
+			return layout.Dimensions{Size: gtx.Constraints.Max}
+		}}
+	}
+	return secs
+}
+
+// A section's heading is at its top, and at the list's top while its rows scroll under it. The next
+// section's heading pushes it out.
+func TestSectionHeadsStay(t *testing.T) {
+	for _, scale := range []int{1, 2} {
+		th := NewTheme(theme.Dark, shaper)
+		s := float32(scale)
+		l := &List{RowHeight: 30, Selected: -1}
+		secs := sectionsOf(th, 10, 10, 10)
+		w := kittest.New(t, image.Pt(300, 150).Mul(scale), s, func(gtx layout.Context) {
+			l.LayoutSections(gtx, th, secs, func(gtx layout.Context, sec, i int, _ RowState) layout.Dimensions {
+				return th.Label(gtx, strconv.Itoa(sec)+"."+strconv.Itoa(i), Small, th.Text)
+			})
+		})
+		top := func(name string) int {
+			t.Helper()
+			r, ok := w.Find(name)
+			if !ok {
+				return -1
+			}
+			return r.Min.Y / scale
+		}
+		heads := func() (n int) {
+			for _, x := range w.Texts() {
+				if strings.HasPrefix(x.Text, "head ") {
+					n++
+				}
+			}
+			return n
+		}
+		if y := top("head 0"); y != 0 {
+			t.Errorf("at %d×: the first heading is at %d, want 0", scale, y)
+		}
+		if y := top("0.0"); y < 30 || y >= 60 {
+			t.Errorf("at %d×: the first row is at %d, want it under its heading", scale, y)
+		}
+		scroll := func(dp float32) { w.Scroll(50*s, 100*s, 0, dp*s/wheelPx(1, s)) }
+
+		// Into the first section: its heading stays while its rows go under it.
+		scroll(75)
+		if y := top("head 0"); y != 0 {
+			t.Errorf("at %d×: scrolled into the first section, its heading is at %d, want 0", scale, y)
+		}
+		if n := heads(); n != 1 {
+			t.Errorf("at %d×: %d headings are drawn, want the one", scale, n)
+		}
+
+		// The second heading is 11 rows down, at 330. Scrolled to 310 it is at 20 and has pushed the first
+		// one up by 10.
+		scroll(235)
+		if y0, y1 := top("head 0"), top("head 1"); y0 != -10 || y1 != 20 {
+			r, _ := w.Find("head 0")
+			t.Errorf("at %d×: the headings are at %d (%v) and %d, want -10 and 20", scale, y0, r, y1)
+		}
+
+		// Into the second section: its heading is at the top and the first one's is gone.
+		scroll(140)
+		if y := top("head 1"); y != 0 {
+			t.Errorf("at %d×: scrolled into the second section, its heading is at %d, want 0", scale, y)
+		}
+		if _, ok := w.Find("head 0"); ok {
+			t.Errorf("at %d×: the first section's heading is still drawn", scale)
+		}
+		if n := heads(); n != 1 {
+			t.Errorf("at %d×: %d headings are drawn, want one", scale, n)
+		}
+	}
+}
+
+// Rows and headings count from the list's top, a heading is no row to click, and neither is a row of a
+// plain section. The rows under the heading that stays get no click through it.
+func TestSectionRows(t *testing.T) {
+	th := NewTheme(theme.Dark, shaper)
+	l := &List{RowHeight: 30, Selected: -1}
+	secs := sectionsOf(th, 2, 1, 3)
+	secs[1].Plain = true
+	var clicked [][2]int
+	w := kittest.New(t, image.Pt(300, 150), 1, func(gtx layout.Context) {
+		for {
+			flat, ok := l.Clicked(gtx)
+			if !ok {
+				break
+			}
+			sec, i := l.SectionOf(flat)
+			clicked = append(clicked, [2]int{sec, i})
+		}
+		l.LayoutSections(gtx, th, secs, func(gtx layout.Context, sec, i int, _ RowState) layout.Dimensions {
+			return th.Label(gtx, strconv.Itoa(sec)+"."+strconv.Itoa(i), Small, th.Text)
+		})
+	})
+	for flat, want := range [][2]int{{0, -1}, {0, 0}, {0, 1}, {1, -1}, {1, 0}, {2, -1}, {2, 0}, {2, 1}, {2, 2}, {-1, -1}} {
+		if sec, i := l.SectionOf(flat); [2]int{sec, i} != want {
+			t.Errorf("SectionOf(%d) = %d, %d, want %v", flat, sec, i, want)
+		}
+		if want[0] >= 0 {
+			if got := l.FlatOf(want[0], want[1]); got != flat {
+				t.Errorf("FlatOf(%d, %d) = %d, want %d", want[0], want[1], got, flat)
+			}
+		}
+	}
+	if got := l.FlatOf(1, 1); got != -1 {
+		t.Errorf("FlatOf of a row that isn't there is %d", got)
+	}
+	w.Click(50, 15)  // the first heading
+	w.Click(50, 45)  // 0.0
+	w.Click(50, 135) // the plain section's row
+	w.Frame()
+	if want := [][2]int{{0, 0}}; !slices.Equal(clicked, want) {
+		t.Errorf("clicked %v, want %v", clicked, want)
+	}
+	w.Move(50, 135)
+	if h := l.Hovered(); h != -1 {
+		t.Errorf("the plain section's row is hovered (%d)", h)
+	}
+	// Scrolled by 45: the first heading stays at the top, over row 0.0 (15 of it in view under it) and 0.1.
+	clicked = nil
+	w.Scroll(50, 100, 0, 45/wheelPx(1, 1))
+	w.Click(50, 10)
+	w.Frame()
+	if len(clicked) != 0 {
+		t.Errorf("a click on the heading that stays clicked %v", clicked)
+	}
+	w.Click(50, 40) // 0.1 is from 15 to 45
+	w.Frame()
+	if want := [][2]int{{0, 1}}; !slices.Equal(clicked, want) {
+		t.Errorf("clicked %v, want %v", clicked, want)
+	}
+
+	// Move goes past headings and plain rows: from 0.1 to 2.0.
+	l.Selected = 2
+	l.Move(1, 9)
+	if l.Selected != 6 {
+		t.Errorf("Move went to %d, want 6", l.Selected)
+	}
+}
+
+// A section without a heading is rows only, and a list of such sections is as a plain list.
+func TestSectionsWithoutHeadings(t *testing.T) {
+	th := NewTheme(theme.Dark, shaper)
+	l := &List{RowHeight: 30, Selected: -1}
+	w := kittest.New(t, image.Pt(300, 150), 1, func(gtx layout.Context) {
+		l.LayoutSections(gtx, th, []Section{{Rows: 3}}, func(gtx layout.Context, sec, i int, _ RowState) layout.Dimensions {
+			return th.Label(gtx, strconv.Itoa(sec)+"."+strconv.Itoa(i), Small, th.Text)
+		})
+	})
+	if r, ok := w.Find("0.0"); !ok || r.Min.Y >= 30 {
+		t.Errorf("the first row is at %v, want it at the top", r)
+	}
+	if sec, i := l.SectionOf(2); sec != 0 || i != 2 {
+		t.Errorf("SectionOf(2) = %d, %d", sec, i)
+	}
+	// After a Layout the list has no sections.
+	w2 := kittest.New(t, image.Pt(300, 150), 1, func(gtx layout.Context) {
+		l.Layout(gtx, th, 3, func(gtx layout.Context, i int, _ RowState) layout.Dimensions { return layout.Dimensions{} })
+	})
+	w2.Frame()
+	if sec, _ := l.SectionOf(0); sec != -1 {
+		t.Errorf("a list laid out without sections has section %d", sec)
+	}
+}
+
+// A table's sections have its cells, under headings as wide as the table.
+func TestTableSections(t *testing.T) {
+	th := NewTheme(theme.Dark, shaper)
+	tab := &Table{Cols: []Col{{Title: "Symbol"}, {Title: "Last", Width: 80, Right: true}}, SortBy: -1, List: List{Selected: -1}}
+	secs := sectionsOf(th, 2, 2)
+	w := kittest.New(t, image.Pt(300, 200), 1, func(gtx layout.Context) {
+		tab.LayoutSections(gtx, th, secs, func(gtx layout.Context, sec, i, col int, _ RowState) layout.Dimensions {
+			return th.Label(gtx, strconv.Itoa(sec)+"."+strconv.Itoa(i)+"/"+strconv.Itoa(col), Small, th.Text)
+		})
+	})
+	for name, want := range map[string]image.Point{"head 0": {0, 0}, "0.0/0": {8, 30}, "1.1/0": {8, 150}} {
+		r, ok := w.Find(name)
+		if !ok || r.Min.X != want.X || r.Min.Y < want.Y || r.Min.Y >= want.Y+30 {
+			t.Errorf("%s is at %v (%v), want x %d in the row from %d", name, r, ok, want.X, want.Y)
+		}
+	}
+	if r, ok := w.Find("1.0/1"); !ok || r.Max.X != 292 {
+		t.Errorf("a right-aligned cell ends at %v, want 292", r)
+	}
+	if e := tab.Edges(); !slices.Equal(e, []int{0, 220, 300}) {
+		t.Errorf("the columns' edges are %v", e)
+	}
+}
+
+// A frame of a list in sections allocates nothing, whatever number of rows it has.
+func TestSectionsDoNotAllocate(t *testing.T) {
+	th := NewTheme(theme.Dark, shaper)
+	tab := &Table{Cols: []Col{{}, {Width: 80, Right: true}}, SortBy: -1, List: List{Selected: -1, Marked: func(i int) bool { return i == 3 }}}
+	head := func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{Size: gtx.Constraints.Max} }
+	secs := []Section{{Rows: 2000, Head: head}, {Rows: 3000, Head: head}}
+	cell := func(gtx layout.Context, sec, row, col int, st RowState) layout.Dimensions {
+		return th.Figures(gtx, "67,000.50", Roomy, th.Text, -1, th.Text)
+	}
+	gtx := testContext(image.Pt(600, 800), 2)
+	var r input.Router
+	gtx.Source = r.Source()
+	frame := func() {
+		gtx.Ops.Reset()
+		tab.Clicked(gtx)
+		tab.LayoutSections(gtx, th, secs, cell)
+	}
+	for range 3 {
+		frame()
+		r.Frame(gtx.Ops)
+	}
+	if n := testing.AllocsPerRun(50, frame); n != 0 {
+		t.Errorf("%v allocations for a frame of a table in sections", n)
+	}
+}
+
+// Offset is how far the list is scrolled, and Arrow takes the hand off the rows.
+func TestListOffsetAndArrow(t *testing.T) {
+	l := &List{Selected: -1}
+	lw := newListWindow(t, l, 100, image.Pt(300, 320), 1)
+	if l.Offset() != 0 {
+		t.Errorf("a new list is scrolled by %d", l.Offset())
+	}
+	l.ScrollTo(20)
+	lw.Frame()
+	if got, want := l.Offset(), (21*listRowHeight)-320; got != want {
+		t.Errorf("after ScrollTo(20) the list is scrolled by %d, want %d", got, want)
+	}
+	lw.Move(150, 100)
+	if c := lw.Cursor(); c != pointer.CursorPointer {
+		t.Errorf("the cursor over a row is %v, want the hand", c)
+	}
+	l.Arrow = true
+	lw.Frame()
+	lw.Move(150, 101)
+	if c := lw.Cursor(); c != pointer.CursorDefault {
+		t.Errorf("the cursor over a row with Arrow is %v, want the arrow", c)
+	}
+}
+
+// ScrollBy scrolls by device pixels, no further than the ends, which CanScroll tells.
+func TestListScrollBy(t *testing.T) {
+	l := &List{Selected: -1}
+	lw := newListWindow(t, l, 100, image.Pt(300, 320), 1)
+	if back, on := l.CanScroll(); back || !on {
+		t.Errorf("at the top CanScroll is %v, %v", back, on)
+	}
+	l.ScrollBy(45.5)
+	lw.Frame()
+	if got := l.Offset(); got != 46 && got != 45 {
+		t.Errorf("after ScrollBy(45.5) the list is scrolled by %d", got)
+	}
+	l.ScrollBy(1e6)
+	lw.Frame()
+	most := 100*listRowHeight - 320
+	if back, on := l.CanScroll(); l.Offset() != most || !back || on {
+		t.Errorf("past the end the list is scrolled by %d (CanScroll %v, %v), want %d", l.Offset(), back, on, most)
+	}
+	l.ScrollBy(-1e6)
+	lw.Frame()
+	if l.Offset() != 0 {
+		t.Errorf("past the start the list is scrolled by %d", l.Offset())
+	}
+}
+
+// Stuck says which heading stays at the top and where it is drawn, cut to the list; ScrollbarWidth is the
+// scrollbar's strip, none without a scrollbar.
+func TestStuckAndScrollbarWidth(t *testing.T) {
+	th := NewTheme(theme.Dark, shaper)
+	l := &List{RowHeight: 30, Selected: -1}
+	secs := sectionsOf(th, 10, 10)
+	var gtxOf layout.Context
+	w := kittest.New(t, image.Pt(300, 150), 1, func(gtx layout.Context) {
+		gtxOf = gtx
+		l.LayoutSections(gtx, th, secs, func(gtx layout.Context, _, _ int, _ RowState) layout.Dimensions {
+			return layout.Dimensions{}
+		})
+	})
+	if k, _ := l.Stuck(); k != -1 {
+		t.Errorf("at the top the heading that stays is %d, want none: the first is in its place", k)
+	}
+	if got := l.ScrollbarWidth(gtxOf); got != scrollbarWidth {
+		t.Errorf("the scrollbar's strip is %d, want %d", got, scrollbarWidth)
+	}
+	l.ScrollBy(75)
+	w.Frame()
+	if k, r := l.Stuck(); k != 0 || r != image.Rect(0, 0, 300, 30) {
+		t.Errorf("scrolled into the first section the heading that stays is %d at %v", k, r)
+	}
+	// The second heading is at 330; at 310 it pushes the first one up by 10, which is cut to the list.
+	l.ScrollBy(235)
+	w.Frame()
+	if k, r := l.Stuck(); k != 0 || r != image.Rect(0, 0, 300, 20) {
+		t.Errorf("pushed up by the next heading the one that stays is %d at %v, want 0 at (0,0)-(300,20)", k, r)
+	}
+	// A list that has all of its rows in view has no scrollbar.
+	short := &List{RowHeight: 30, Selected: -1}
+	kittest.New(t, image.Pt(300, 150), 1, func(gtx layout.Context) {
+		gtxOf = gtx
+		short.LayoutSections(gtx, th, sectionsOf(th, 1, 1), func(gtx layout.Context, _, _ int, _ RowState) layout.Dimensions {
+			return layout.Dimensions{}
+		})
+	})
+	if got := short.ScrollbarWidth(gtxOf); got != 0 {
+		t.Errorf("a list without a scrollbar has a strip of %d", got)
+	}
 }

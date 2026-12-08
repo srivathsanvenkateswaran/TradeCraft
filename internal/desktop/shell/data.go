@@ -3,6 +3,7 @@ package shell
 import (
 	"context"
 
+	"tradecraft/internal/desktop/live"
 	"tradecraft/internal/series"
 	"tradecraft/internal/state"
 	"tradecraft/internal/ta"
@@ -15,7 +16,8 @@ const Origin = "desktop"
 // Data is where the shell gets what it shows. The desktop app fills it with direct calls into
 // internal/providers, the web version with the server's HTTP API (stage 1c), tests with a fake. Every
 // method may block and is called on a goroutine, never in a frame. The shell copies what it is given
-// before it changes it, so an implementation may hand out what its cache holds.
+// before it changes it, so an implementation may hand out what its cache holds. Live is the exception: it
+// returns at once and is called in a frame.
 type Data interface {
 	// Candles is up to limit bars of symbol on tf, the latest last. The chart's Symbol is the id the
 	// symbol resolved to.
@@ -37,9 +39,17 @@ type Data interface {
 	// each indicator of a run, with the bars that indicator is computed on; stage 1c may send a server
 	// only what changed since the last call, as the arguments say all there is to know.
 	Compute(ctx context.Context, id string, bars []series.Candle, params map[string]any) (*ta.Result, error)
+	// Live keeps a chart up to date: out gets new bars on the feed's goroutine until the feed is stopped.
+	// provider is the data source that served the chart's load. A Data without live updates returns nil
+	// (the measured shell of Task 51, the web stub).
+	Live(symbol, provider, tf string, out func(live.Update)) Feed
 }
 
-// PR 4 adds Live to Data.
+// Feed is what Live returns: *live.Feed is one.
+type Feed interface {
+	Stop()                 // returns at once
+	Done() <-chan struct{} // closed when its goroutine has ended
+}
 
 // Symbol is a search result. Its JSON is /api/search's.
 type Symbol struct {

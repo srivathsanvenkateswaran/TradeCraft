@@ -25,6 +25,7 @@ import (
 	"tradecraft/internal/desktop/quit"
 	"tradecraft/internal/desktop/shell"
 	"tradecraft/internal/desktop/single"
+	"tradecraft/internal/desktop/visible"
 	"tradecraft/internal/instance"
 	"tradecraft/internal/paths"
 	"tradecraft/internal/server"
@@ -106,6 +107,9 @@ type desktop struct {
 	raise raiser
 	quit  atomic.Bool
 	wake  func()
+	// view is the window's native view (viewHandle), 0 before it has one: visible.Visible asks about it on
+	// the quotes' goroutine.
+	view atomic.Uintptr
 
 	watchdog sync.Once
 	stopOnce sync.Once
@@ -173,6 +177,7 @@ func open(home paths.Home, writer *instance.Writer, port int, data shell.Data, w
 	d.shell = shell.New(shell.Config{
 		State: st, Data: data, Prefs: prefsFile{dir: home.DataDir},
 		GOOS: runtime.GOOS, Now: time.Now, Wake: wake, OpenURL: server.OpenBrowser,
+		Visible: func() bool { return visible.Visible(d.view.Load()) },
 	})
 	d.shown.Store(d.shell)
 	return d, nil
@@ -293,6 +298,8 @@ func runWindow(w *app.Window, d *desktop) error {
 			pinch.Watch(view, nil)
 			view = viewHandle(e)
 			pinch.Watch(view, func(p pinch.Event) { d.shell.Pinch(p.Factor, p.X, p.Y) })
+			visible.Watch(view)
+			d.view.Store(view)
 		case app.ConfigEvent:
 			mode = e.Config.Mode
 			if !e.Config.Focused {
