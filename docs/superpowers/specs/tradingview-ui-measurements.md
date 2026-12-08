@@ -1965,6 +1965,48 @@ What differs in the rows it has:
 
 ---
 
+## 26. Keys in the browser (2026-12-08, 20:09–20:12 UTC, 1280 × 800, for stage 1c's Task W5)
+
+`https://www.tradingview.com/chart/?symbol=BINANCE%3ABTCUSDT&interval=60`, Chrome (Playwright MCP), dark, not signed in, after a click on the chart so that no field had the focus (`document.activeElement` was `BODY`). Each key was pressed once, and a listener on `window`, added after the page's own, read the `keydown`'s `defaultPrevented` at once and 150 ms later (the two never differed). A page that cancels a key keeps the browser from doing what it does with it: scrolling, moving the focus, going back, Firefox's quick find.
+
+Sections 24 and 25 (the drawing toolbar and its tools) are on `main` and not on this branch yet.
+
+| Key | Cancelled | What the page did |
+|---|---|---|
+| a letter (`e`) | no | symbol search opened with the letter in its field: the page moves the focus to the field in its `keydown`, and the browser types the letter into it |
+| a digit (`4`) | no | the change-interval box, the same way |
+| `,` | yes | the change-interval box |
+| `/` | yes | the Indicators dialog, its search field focused |
+| `'` | no | symbol search, with the quote in it, as for every sign that types something: `-`, `=`, `+`, `;` and `[` did the same |
+| `.` | yes | a menu opened (the focus went to a `DIV`); which one wasn't read |
+| Space | yes | nothing seen |
+| Backspace, Delete | yes | nothing seen (they delete a selected drawing) |
+| Tab | yes | nothing seen |
+| ← → ↑ ↓ | yes | the chart moved |
+| Shift + ← | no | |
+| ⌥ + ← | yes | |
+| Home, End, Page Up, Page Down | no | |
+| Enter | no | |
+| Esc | no | |
+| F1, F2 | no | |
+| ⌥L, ⌥P, ⌥I, ⌥R | yes | log scale, percent, inverted, reset. ⌥L was sent twice: as Playwright names it (`key` `l`) and as a Mac names it (`key` `¬`, `code` `KeyL`, by CDP's `Input.dispatchKeyEvent`). Both toggled the scale, so the page goes by where the key is, not by its character |
+| ⌥G | yes | Go to, its field focused |
+| ⌥W | yes | something took the focus (a `DIV`); not read |
+| ⌥1 | no | |
+| Shift + F | yes | |
+| ⌘K | yes | quick search. TradeCraft binds nothing with ⌘ in a page |
+
+**What TradeCraft's page takes from this** (`internal/webclient/keys.go`, `Forward`). The page's app hears a key only when the page sends it on, so "cancelled" and "sent to the app" are separate answers.
+
+- Cancelled as here: `,`, `/`, Space, Backspace, Delete, Tab, the arrows, ⌥ with a letter or a digit. Not cancelled as here: letters, digits, Enter, Esc, Home, End, the Page keys, the function keys. The plan's table cancelled Esc, Enter, Home, End and the Page keys; TradingView doesn't, and nothing scrolls in a page whose body can't.
+- ⌥ with a letter is named by the event's `code`, as TradingView does.
+- **Differs: `'` and the other signs.** TradeCraft opens symbol search with a letter or `^` and nothing else, as on the desktop, so `'` isn't sent to the app; it is cancelled, because Firefox opens its quick find of links on it and TradingView escapes that only by moving the focus into a field.
+- **Differs: ⌥ + ←.** TradingView cancels it. TradeCraft leaves ⌥ with anything but a letter or a digit to the browser: on Windows and Linux Alt + ← is the Back button, which the stage's rules keep.
+- **Differs: Shift + ←.** TradeCraft cancels every arrow, with or without Shift.
+- `.`, ⌥W, Shift + F and ⌘K do things TradeCraft doesn't have yet. None is sent or cancelled.
+
+---
+
 ## Not seen
 
 - Toast notifications.
