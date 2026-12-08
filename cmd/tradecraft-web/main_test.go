@@ -91,6 +91,16 @@ func TestThePageStartsOnAState(t *testing.T) {
 	}
 }
 
+// Gio asks an ArrayBuffer for its length to see whether it can use it again.
+func TestAnArrayBufferHasALength(t *testing.T) {
+	for range 2 {
+		keepUploadBuffer(js.Global())
+	}
+	if n := js.Global().Get("ArrayBuffer").New(4096).Length(); n != 4096 {
+		t.Errorf("an ArrayBuffer of 4096 bytes has the length %d", n)
+	}
+}
+
 func TestClientID(t *testing.T) {
 	ok := regexp.MustCompile(`^[a-z0-9]{8}$`)
 	seen := map[string]bool{}
