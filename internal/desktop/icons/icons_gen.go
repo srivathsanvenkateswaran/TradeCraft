@@ -38,6 +38,11 @@ var (
 		12, 15,
 		18, 9,
 	}}
+	ChevronLeft = &Icon{box: 24, stroke: 1.6, verbs: "MLL", coords: []float32{
+		15, 6,
+		9, 12,
+		15, 18,
+	}}
 	ChevronRight = &Icon{box: 24, stroke: 1.6, verbs: "MLL", coords: []float32{
 		9, 6,
 		15, 12,
@@ -47,6 +52,16 @@ var (
 		6, 15,
 		12, 9,
 		18, 15,
+	}}
+	Clock = &Icon{box: 24, stroke: 1.6, verbs: "MCCCCZMLL", coords: []float32{
+		20, 12,
+		20, 16.4183, 16.4183, 20, 12, 20,
+		7.5817, 20, 4, 16.4183, 4, 12,
+		4, 7.5817, 7.5817, 4, 12, 4,
+		16.4183, 4, 20, 7.5817, 20, 12,
+		12, 7.5,
+		12, 12,
+		15, 14,
 	}}
 	Close = &Icon{box: 24, stroke: 1.6, verbs: "MLML", coords: []float32{
 		6, 6,
@@ -563,8 +578,10 @@ var all = []struct {
 	{"Calendar", Calendar},
 	{"Check", Check},
 	{"ChevronDown", ChevronDown},
+	{"ChevronLeft", ChevronLeft},
 	{"ChevronRight", ChevronRight},
 	{"ChevronUp", ChevronUp},
+	{"Clock", Clock},
 	{"Close", Close},
 	{"EyeOff", EyeOff},
 	{"Eye", Eye},

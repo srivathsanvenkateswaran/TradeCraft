@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"gioui.org/io/key"
 	"gioui.org/layout"
@@ -57,11 +58,35 @@ func Gallery(th *Theme) *GalleryPage {
 		{"menu", "Menus", g.menus()}, {"flyout", "Flyout", g.flyout()},
 		{"dialog", "Dialogs", g.dialogs()}, {"list", "Lists", g.lists()},
 		{"tips", "Tooltips and toasts", g.tips()}, {"icons", "Icons", g.icons()},
+		{"calendar", "Calendar", g.calendars()},
 	}
 	for _, p := range g.pages {
 		g.nav = append(g.nav, &Button{Kind: Segment, Label: p.title})
 	}
 	return g
+}
+
+// calendars is the page of the calendar: a month with a picked day and today's mark, where the days after
+// today can't be picked; a range of days; and the year's months. Today is 8 December 2026.
+func (g *GalleryPage) calendars() layout.Widget {
+	day := func(m time.Month, d int) time.Time { return time.Date(2026, m, d, 0, 0, 0, 0, time.UTC) }
+	today := day(12, 8)
+	cals := []*Calendar{
+		{Month: today, Day: day(12, 3), Max: today},
+		{Month: day(11, 1), Day: day(11, 10), To: day(11, 20), Max: today},
+		{Month: today, Day: day(12, 3), Max: today, view: calMonths},
+	}
+	return func(gtx layout.Context) layout.Dimensions {
+		x, height := 0, 0
+		for _, c := range cals {
+			c.Picked(gtx)
+			at := op.Offset(image.Pt(x, 0)).Push(gtx.Ops)
+			size := c.Layout(gtx, g.th, today).Size
+			at.Pop()
+			x, height = x+size.X+gtx.Dp(3*galleryGap), size.Y
+		}
+		return layout.Dimensions{Size: image.Pt(x, height)}
+	}
 }
 
 // Pages is the names of the pages, in the order of their buttons.

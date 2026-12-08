@@ -63,6 +63,8 @@ func TestTheShellsIcons(t *testing.T) {
 		"ArrowUp": ArrowUp, "Reset": Reset,
 		// The Settings dialog's sections, beside the candles for Symbol (Task 49).
 		"TabStatus": TabStatus, "TabCanvas": TabCanvas,
+		// Go to: the calendar's step back and the time field's clock (Task 47).
+		"ChevronLeft": ChevronLeft, "Clock": Clock,
 	}
 	got := map[string]*Icon{}
 	for _, named := range all {
