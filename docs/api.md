@@ -25,6 +25,8 @@ The API reads data and runs research. Placing real orders isn't part of it; that
 | `GET /api/earnings?days=5`, `GET /api/dividends?days=5` | US earnings and dividends for the next trading days |
 | `GET /api/news?symbol=AAPL` | Headlines |
 | `GET /api/indicators` | Every indicator id with its inputs (key, type, default) and output keys |
+| `GET /api/indicators/custom` | Your own indicators with their whole definitions: group, inputs with labels and limits, outputs with colours |
+| `POST /api/indicators/compute` | Body: `{ id, params, bars: [[time, open, high, low, close, volume]] }`. Returns the indicator's values per bar by output key, `null` where there is none |
 | `GET /api/financials?symbol=AAPL&frequency=annual` | Income statement, balance sheet, cash flow and ratios |
 
 `provider` and `notes` say where the bars came from (and whether they're delayed), the same text the chart shows.
