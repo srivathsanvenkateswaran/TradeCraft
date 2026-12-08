@@ -1,6 +1,6 @@
 // Package shell is TradeCraft's window content around the chart, the same on the desktop and in a browser
-// page: the header, the chart and, in later pull requests, the side panel and the bottom bar, laid out as
-// tradingview.com lays them out.
+// page: the header, the chart, the side panel with its rail and, in a later pull request, the bottom bar,
+// laid out as tradingview.com lays them out.
 //
 // It gets everything from outside through small interfaces: Data for bars, search and quotes, State for
 // the saved state, PrefsStore for what one surface remembers for itself. So it imports neither the server
@@ -18,7 +18,8 @@
 // before a frame; and the chart, when a goroutine has rebuilt the display of Heikin Ashi, Renko, line
 // break, range bars, Kagi or point & figure after live bars (chart.Chart.Wake). The shell asks for no
 // frame of its own, but for one at the end of the second for which one of the last five types holds live
-// bars, and one when bars found missing may be loaded again.
+// bars, one when bars found missing may be loaded again, and one when a changed price in the watchlist is
+// to be coloured.
 package shell
 
 import (
@@ -53,6 +54,11 @@ type Config struct {
 	Now     func() time.Time // time.Now when nil
 	Wake    func()           // the window's Invalidate, safe to call from any goroutine
 	OpenURL func(url string) // the system's browser, or a new tab; nil does nothing
+	// Visible is whether the window can be seen: not minimised and not covered. The watchlist asks for no
+	// quotes while it can't. It is called on a goroutine of the shell's; nil is always.
+	Visible func() bool
+
+	quoteTicker newTicker // the watchlist's refresh of its quotes; time.NewTicker's when nil. Tests give a fake
 }
 
 // Shell is the window's content. Make it with New, lay it out in every frame with Layout, and Close it
@@ -103,6 +109,9 @@ type Shell struct {
 	mainMenu mainMenu // mainmenu.go
 	typeMenu typeMenu // charttype.go
 	search   search   // search.go
+	side     side     // side.go
+	// watchlist is the side panel's content (watchlist.go).
+	watchlist watchlist
 
 	closeOnce sync.Once
 }
@@ -145,6 +154,8 @@ func New(cfg Config) *Shell {
 	// Changes made elsewhere (a browser tab, the CLI) reach the window at its next frame.
 	s.unsubscribe = cfg.State.Subscribe(s.stateChanged)
 	s.initSearch()
+	s.initSide()
+	s.initWatchlist()
 	s.sync() // the theme, and the first load
 	return s
 }
@@ -153,7 +164,8 @@ func New(cfg Config) *Shell {
 func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	s.readKeys(gtx)
 	size := gtx.Constraints.Max
-	s.regions = regionsOf(gtx, size)
+	side, rail := s.updateSide(gtx, int(float32(size.X)/max(gtx.Metric.PxPerDp, 1e-6)))
+	s.regions = regionsOf(gtx, size, side, rail)
 	if s.dirty.Load() {
 		s.sync()
 	}
@@ -174,7 +186,9 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 		content = content.Disabled()
 	}
 	s.layoutRegions(content)
+	s.layoutDragGhost(gtx)
 	s.host.Layout(gtx, s.th)
+	s.layoutDragCursor(gtx)
 	return layout.Dimensions{Size: size}
 }
 
@@ -206,8 +220,8 @@ func (s *Shell) applyPinches() {
 	}
 }
 
-// Close stops the chart's live feed, cancels the load, the sources check and the search in flight, stops
-// the chart's rebuild under way, stops listening to the state and saves the preferences. Everything that
+// Close stops the chart's live feed, cancels the load, the sources check, the search and the watchlist's
+// symbol checks and quote requests in flight, stops the chart's rebuild under way, stops listening to the state and saves the preferences. Everything that
 // asks Data stops here, the feed first, so that the caller can stop the server after. It doesn't close
 // the State: whoever made it does. Calling it again does nothing.
 func (s *Shell) Close() {
@@ -217,6 +231,8 @@ func (s *Shell) Close() {
 		s.loads.Stop()
 		s.header.checks.Stop()
 		s.search.runs.Stop()
+		s.watchlist.resolves.stop()
+		s.watchlist.feed.stop()
 		s.chart.Close()
 		s.prefs.close()
 	})

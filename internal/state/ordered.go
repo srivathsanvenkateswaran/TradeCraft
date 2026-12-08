@@ -42,6 +42,17 @@ func (o *Ordered[V]) Get(k string) (V, bool) {
 	return v, ok
 }
 
+// Taken is whether the object has a member called k: a value, or one of the file's that isn't a V. A new
+// value under such a name would replace what the file has there.
+func (o *Ordered[V]) Taken(k string) bool {
+	if o == nil {
+		return false
+	}
+	_, typed := o.vals[k]
+	_, odd := o.odd[k]
+	return typed || odd
+}
+
 // Set replaces the value of k where it is, or adds k at the end.
 func (o *Ordered[V]) Set(k string, v V) {
 	if o.vals == nil {

@@ -11,17 +11,47 @@ const (
 	// chartRadius is "Chart": the chart's top corners are rounded 4 against the page colour.
 	chartRadius = 4
 
+	// rightGap, sidePanelWidth, railLine and railWidth are "Gap left of the right area", "Side panel"
+	// (300 and the 1 the next row is part of), "Line between panel and rail" and "Widget rail".
+	rightGap       = 4
+	sidePanelWidth = 300
+	railLine       = 1
+	railWidth      = 45
+
+	// The rest of the right-hand side is section 6.3, "Right panel".
+
+	// sidePanelMin is the least the panel is dragged to, and sideChartMin what it leaves the chart.
+	sidePanelMin = 200
+	sideChartMin = 296
+	// sideHideAt: dragged to this width or less, the panel hides.
+	sideHideAt = 50
+	// railMinWindow is the narrowest window that shows the rail and the panel: one of 600 has neither.
+	railMinWindow = 601
+	// The strip that resizes the panel is sideStrip wide, of which sideStripOut are left of the panel, in
+	// the gap.
+	sideStrip    = 5
+	sideStripOut = 3
+	// The rail's button is railButton square, railPad under the rail's top. What is filled while the
+	// panel is open or the pointer is over it is railFill square with corners of railFillRadius. The
+	// icon is drawn at railIcon.
+	railButton     = 44
+	railPad        = 2
+	railFill       = 38
+	railFillRadius = 8
+	railIcon       = 28
+	// The tab that hides the panel is hiderWidth × hiderHeight with corners of hiderRadius. It starts
+	// hiderOut left of the panel and ends hiderBottom over the panel's bottom.
+	hiderWidth  = 9
+	hiderHeight = 27
+	hiderRadius = 3
+	hiderOut    = 3
+	hiderBottom = 58
+
 	// The rest is measured for the parts that later pull requests add, and not used yet.
 
 	// leftToolbarWidth and leftGap are "Left drawing toolbar" and "Gap right of the toolbar" (stage 2).
 	leftToolbarWidth = 52
 	leftGap          = 4
-	// rightGap, sidePanelWidth, railLine and railWidth are "Gap left of the right area", "Side panel"
-	// (300 and the 1 the next row is part of), "Line between panel and rail" and "Widget rail" (PR 5).
-	rightGap       = 4
-	sidePanelWidth = 300
-	railLine       = 1
-	railWidth      = 45
 	// bottomBarHeight is "Bottom bar": 38 and a 1 line of the page colour above them (PR 7).
 	bottomBarHeight = 39
 )

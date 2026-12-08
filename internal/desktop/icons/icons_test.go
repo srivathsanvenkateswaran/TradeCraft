@@ -54,6 +54,11 @@ func TestTheShellsIcons(t *testing.T) {
 		"TypeLine": TypeLine, "TypeLinemarkers": TypeLinemarkers, "TypeStep": TypeStep, "TypeArea": TypeArea,
 		"TypeBaseline": TypeBaseline, "TypeColumns": TypeColumns, "TypeRenko": TypeRenko,
 		"TypeLinebreak": TypeLinebreak, "TypeRange": TypeRange, "TypeKagi": TypeKagi, "TypePnf": TypePnf,
+		// The rail's one button (Task 32).
+		"Watchlist": Watchlist,
+		// The watchlist's titles: the mark of the sorted one, and what goes back to the list's own order
+		// (Task 34).
+		"ArrowUp": ArrowUp, "Reset": Reset,
 	}
 	got := map[string]*Icon{}
 	for _, named := range all {

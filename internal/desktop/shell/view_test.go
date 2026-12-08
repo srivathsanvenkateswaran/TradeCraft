@@ -69,9 +69,13 @@ func isJSON(t *testing.T, got any, js string) bool {
 
 func TestViewDefaults(t *testing.T) {
 	v := viewOf(parse(t, "{}"))
-	want := view{Symbol: "BINANCE:BTCUSDT", TF: "1D", Type: chart.Candles, Theme: "dark", Volume: true, Bars: 3000}
+	want := view{Symbol: "BINANCE:BTCUSDT", TF: "1D", Type: chart.Candles, Theme: "dark", Volume: true, Bars: 3000, ActiveList: "Main"}
 	got := v
-	got.Indicators = nil
+	got.Indicators, got.Lists = nil, nil
+	// The default list is shown while the state has none.
+	if len(v.Lists) != 1 || v.Lists[0].Name != "Main" || len(v.Lists[0].Symbols) != 8 || v.Lists[0].Symbols[0] != "BINANCE:BTCUSDT" {
+		t.Errorf("lists %+v, want the default one", v.Lists)
+	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("view %+v, want %+v", got, want)
 	}
@@ -322,18 +326,21 @@ func TestThemeSwitchKeepsTheHost(t *testing.T) {
 	}
 }
 
-// Only a change of a key the view reads wakes the window; a watchlist's doesn't.
+// Only a change of a key the view reads wakes the window; one of the paper account or the drawings doesn't.
 func TestOnlyChartKeysWakeTheWindow(t *testing.T) {
 	ts := openTestShell(t, "", &memPrefs{}, image.Pt(1280, 800), 1)
 	waitForLoad(t, ts.Shell, ts.w, ts.data)
 	drainWakes(ts)
-	patch(t, ts, "watchlists", `{"Main":["US:AAPL"]}`)
-	ts.store.Update("http", func(st *state.State) { s := "Main"; st.ActiveWatchlist = &s })
+	patch(t, ts, "paper", `{"cash":5}`)
+	patch(t, ts, "drawings", `{"US:AAPL":[]}`)
 	if len(ts.data.woke) != 0 || ts.dirty.Load() {
-		t.Error("a watchlist change woke the window")
+		t.Error("a change of the paper account or the drawings woke the window")
 	}
-	for _, key := range []string{"panes", "active", "settings"} {
-		js := map[string]string{"panes": `[{"tf":"1h"}]`, "active": `0`, "settings": `{"theme":"light"}`}[key]
+	for _, key := range []string{"panes", "active", "settings", "watchlists", "activeWatchlist", "watchlistShowAll"} {
+		js := map[string]string{
+			"panes": `[{"tf":"1h"}]`, "active": `0`, "settings": `{"theme":"light"}`,
+			"watchlists": `{"Main":["US:AAPL"]}`, "activeWatchlist": `"Main"`, "watchlistShowAll": `true`,
+		}[key]
 		patch(t, ts, key, js)
 		if len(ts.data.woke) == 0 || !ts.dirty.Load() {
 			t.Errorf("a change of %s didn't wake the window", key)

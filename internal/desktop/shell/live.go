@@ -291,23 +291,30 @@ func (s *Shell) applyReload(r loader.Result[*loaded]) bool {
 
 // barsApplied is what follows new bars on the chart: the price of its symbol, and the hooks.
 func (s *Shell) barsApplied() {
-	l := &s.live
 	d := s.chart.Data()
-	if l.prices == nil {
-		l.prices = map[string]float64{}
-	}
-	l.prices[d.Symbol] = d.Bars[len(d.Bars)-1].Close
-	for _, fn := range l.hooks {
+	s.setPrice(d.Symbol, d.Bars[len(d.Bars)-1].Close)
+	for _, fn := range s.live.hooks {
 		fn()
 	}
 }
 
-// price is the last close a feed or a quote delivered for symbol; the watchlist reads it (PR 5).
+// price is the last close a feed or a quote delivered for symbol; the watchlist reads it. setPrice gives
+// symbol one, as a quote's new price does (Shell.applyQuotes), and forgetPrice takes it away, as a quote
+// that is gone does.
 func (s *Shell) price(symbol string) (float64, bool) {
 	p, ok := s.live.prices[symbol]
 	return p, ok
 }
 
-// onBars has fn called in each frame that applied new bars to the chart, live or reloaded; PR 6
-// recomputes the indicators from it.
+func (s *Shell) setPrice(symbol string, p float64) {
+	if s.live.prices == nil {
+		s.live.prices = map[string]float64{}
+	}
+	s.live.prices[symbol] = p
+}
+
+func (s *Shell) forgetPrice(symbol string) { delete(s.live.prices, symbol) }
+
+// onBars has fn called in each frame that applied new bars to the chart, live or reloaded: the watchlist
+// draws the chart's symbol's new price from it, and PR 6 recomputes the indicators.
 func (s *Shell) onBars(fn func()) { s.live.hooks = append(s.live.hooks, fn) }

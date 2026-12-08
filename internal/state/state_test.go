@@ -650,3 +650,17 @@ func TestOddValuesInLists(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 }
+
+// Taken counts a member that isn't a V, which Get and Keys don't have.
+func TestOrderedTaken(t *testing.T) {
+	s := parse(t, `{"watchlists":{"Main":["US:AAPL"],"Odd":{"x":1},"Zero":0}}`)
+	for name, want := range map[string]bool{"Main": true, "Odd": true, "Zero": true, "main": false, "": false} {
+		if got := s.Watchlists.Taken(name); got != want {
+			t.Errorf("Taken(%q) = %v, want %v", name, got, want)
+		}
+	}
+	var none *Ordered[[]string]
+	if none.Taken("Main") || NewOrdered[[]string]().Taken("Main") {
+		t.Error("an object without members has Main taken")
+	}
+}

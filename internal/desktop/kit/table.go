@@ -21,9 +21,10 @@ type Col struct {
 	Right bool    // right-aligned (numbers)
 }
 
-// Table is a List whose rows have cells in columns, with a line below each row. Its RowHeight is 31 dp if
-// it is 0: the 30 dp of a row of TradingView's watchlist and the line. It ignores List's Inset and Pad: a
-// hovered or selected row is filled from side to side, and the columns say where the cells are.
+// Table is a List whose rows have cells in columns, with a line above each row and under the last one. Its
+// RowHeight is 30 dp if it is 0, as in TradingView's watchlist: a line of 1 and 29 for the cells. It
+// ignores List's Inset and Pad: a hovered or selected row is filled from side to side, and the columns
+// say where the cells are.
 //
 // The titles can be clicked when the caller asks for it with SortClicked, and then show the pointer. The
 // caller sorts the rows and sets SortBy and Desc, which put an arrow after the column's title.
@@ -44,7 +45,7 @@ type Table struct {
 // (tradingview-ui-measurements.md, 6.1), whose titles are 14 px in the muted colour; (P) marks the
 // browser UI's, which weren't measured.
 const (
-	tableRowHeight    = 31 // a row of 30 and the line below it
+	tableRowHeight    = 30 // the line above a row and 29 for its cells
 	tableHeaderHeight = 28 // with the line below the titles
 	cellPad           = 8  // (P)
 	sortGap           = 3  // (P) between a title and its arrow
@@ -56,6 +57,50 @@ const (
 // cell draws the content of a cell. It has at most the column's width less the padding and the row's height,
 // and is put at the column's left or right, in the middle of the row.
 func (t *Table) Layout(gtx layout.Context, th *Theme, n int, cell func(gtx layout.Context, row, col int, st RowState) layout.Dimensions) layout.Dimensions {
+	t.sect = nil
+	head := t.start(gtx)
+	return t.layout(gtx, th, n, rowLook{height: tableRowHeight, line: true}, head,
+		func(gtx layout.Context) {
+			if t.Header {
+				t.layoutHeader(gtx, th, head)
+			}
+		},
+		func(gtx layout.Context, i int, st RowState) layout.Dimensions {
+			for c := range t.Cols {
+				m := op.Record(gtx.Ops)
+				d := cell(t.cellContext(gtx, c), i, c, st)
+				t.put(gtx, c, d, m.Stop())
+			}
+			return layout.Dimensions{Size: gtx.Constraints.Max}
+		})
+}
+
+// LayoutSections is Layout for rows in sections under headings that stay, as List.LayoutSections: cell
+// draws a cell of row i of a section.
+func (t *Table) LayoutSections(gtx layout.Context, th *Theme, sections []Section, cell func(gtx layout.Context, section, row, col int, st RowState) layout.Dimensions) layout.Dimensions {
+	n := t.setSections(sections)
+	head := t.start(gtx)
+	dims := t.layout(gtx, th, n, rowLook{height: tableRowHeight, line: true}, head,
+		func(gtx layout.Context) {
+			if t.Header {
+				t.layoutHeader(gtx, th, head)
+			}
+		},
+		func(gtx layout.Context, flat int, st RowState) layout.Dimensions {
+			sec, i := t.SectionOf(flat)
+			for c := range t.Cols {
+				m := op.Record(gtx.Ops)
+				d := cell(t.cellContext(gtx, c), sec, i, c, st)
+				t.put(gtx, c, d, m.Stop())
+			}
+			return layout.Dimensions{Size: gtx.Constraints.Max}
+		})
+	t.heads = nil
+	return dims
+}
+
+// start reads the titles' clicks and sets the columns, and returns the header's height in device pixels.
+func (t *Table) start(gtx layout.Context) (head int) {
 	// As in List's layout: a click found here is heard of in the next frame.
 	if was := len(t.sortClicks); gtx.Enabled() {
 		if t.updateTitles(gtx); len(t.sortClicks) > was {
@@ -65,31 +110,29 @@ func (t *Table) Layout(gtx layout.Context, th *Theme, n int, cell func(gtx layou
 		t.updateTitles(gtx)
 	}
 	t.columns(gtx, gtx.Constraints.Max.X)
-	head := 0
 	if t.Header {
 		head = gtx.Dp(tableHeaderHeight)
 	}
-	return t.layout(gtx, th, n, rowLook{height: tableRowHeight, line: true}, head,
-		func(gtx layout.Context) {
-			if t.Header {
-				t.layoutHeader(gtx, th, head)
-			}
-		},
-		func(gtx layout.Context, i int, st RowState) layout.Dimensions {
-			size := gtx.Constraints.Max
-			for c := range t.Cols {
-				cgtx := gtx
-				cgtx.Constraints = layout.Constraints{Max: image.Pt(t.room(gtx, c), size.Y)}
-				m := op.Record(gtx.Ops)
-				d := cell(cgtx, i, c, st)
-				content := m.Stop()
-				at := op.Offset(image.Pt(t.cellX(gtx, c, d.Size.X), (size.Y-d.Size.Y)/2)).Push(gtx.Ops)
-				content.Add(gtx.Ops)
-				at.Pop()
-			}
-			return layout.Dimensions{Size: size}
-		})
+	return head
 }
+
+// cellContext is the context of a cell of column c in a row that has gtx: the column's width less the
+// padding, and the row's height.
+func (t *Table) cellContext(gtx layout.Context, c int) layout.Context {
+	gtx.Constraints = layout.Constraints{Max: image.Pt(t.room(gtx, c), gtx.Constraints.Max.Y)}
+	return gtx
+}
+
+// put draws a cell's content, d large, at its column's left or right in the middle of the row's height.
+func (t *Table) put(gtx layout.Context, c int, d layout.Dimensions, content op.CallOp) {
+	at := op.Offset(image.Pt(t.cellX(gtx, c, d.Size.X), (gtx.Constraints.Max.Y-d.Size.Y)/2)).Push(gtx.Ops)
+	content.Add(gtx.Ops)
+	at.Pop()
+}
+
+// Edges is where the columns start and where the last one ends, in device pixels from the table's left,
+// as of the last Layout.
+func (t *Table) Edges() []int { return t.edges }
 
 // SortClicked is the column whose title was clicked, once for each click. A column without a title has none.
 // As Clicked, it may be asked with a context without events for a table that is laid out with them.

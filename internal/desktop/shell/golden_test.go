@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"image"
 	"image/draw"
+	"maps"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -31,10 +33,22 @@ var goldenBars = sync.OnceValues(func() ([]series.Candle, error) {
 	return bars[len(bars)-defaultBars:], nil
 })
 
+// goldenLists is the watchlists of the watchlist's scenes, as more keys of the state, and goldenQuotes
+// their prices: some up, some down, one unchanged, one symbol without a quote, and prices of every size.
+const goldenLists = `,"watchlists":{"Main":["BINANCE:BTCUSDT","BINANCE:ETHUSDT","US:AAPL","US:NVDA","FX:EURUSD","BINANCE:SHIBUSDT","US:SPY"],"Swing":["BINANCE:DOGEUSDT","US:TSLA"]},"activeWatchlist":"Main"`
+
+var goldenQuotes = map[string]Quote{
+	"BINANCE:BTCUSDT": {Price: 47884.32, ChangePct: 3.14}, "BINANCE:ETHUSDT": {Price: 1457.9, ChangePct: 1.89},
+	"US:AAPL": {Price: 349.46, ChangePct: 1.04}, "US:NVDA": {Price: 131.2, ChangePct: 0},
+	"FX:EURUSD": {Price: 1.08645, ChangePct: -0.06}, "BINANCE:SHIBUSDT": {Price: 0.00002314, ChangePct: -10.36},
+	"BINANCE:DOGEUSDT": {Price: 0.3141, ChangePct: 7.34}, "US:TSLA": {Price: 368.12, ChangePct: -10.36},
+}
+
 // goldenScene is how a scene of goldenScenes is brought up.
 type goldenScene struct {
-	// pane is the pane's keys besides the symbol and the interval, each with a comma before it.
-	pane string
+	// pane is the pane's keys besides the symbol and the interval, each with a comma before it, and state
+	// the state's besides the panes and the settings.
+	pane, state string
 	// size is the window in dp, goldenSize when zero; crop is the part of it in the picture, all when zero.
 	size, crop image.Point
 	// data changes what the data answers before the first load starts.
@@ -106,6 +120,48 @@ var goldenPoses = map[string]goldenScene{
 		f.sources = map[string]Source{fixture.Provider: {Error: "no such host"}}
 		f.err = errors.New("Binance didn't answer: Get \"https://api.binance.com/api/v3/klines\": dial tcp: lookup api.binance.com: no such host")
 	}},
+	// A click hides the button's tooltip until the pointer has left it, so the pointer comes back.
+	"side-closed": {pose: func(t *testing.T, ts *testShell, s float32) {
+		press(t, ts.w, railName)
+		x, y := centre(button(t, ts.w, railName))
+		ts.w.Move(x-200*s, y+200*s)
+		ts.w.Move(x, y)
+		ts.w.Advance(time.Second)
+	}},
+	"side-hider": {pose: func(t *testing.T, ts *testShell, s float32) {
+		ts.dragStrip(s, -120, 2, false)
+		x, y := centre(button(t, ts.w, hiderName))
+		ts.w.Move(x, y)
+	}},
+	"watchlist-menu": {state: goldenLists, pose: func(t *testing.T, ts *testShell, s float32) {
+		ts.setQuotes(goldenQuotes)
+		press(t, ts.w, "Chg%")
+		ts.openListMenu(t)
+		r, _ := findIn(ts.w, ts.watchlist.menu.Rect(), "Rename")
+		ts.w.Move(centre(r))
+	}},
+	"watchlist-dialog": {state: goldenLists + `,"watchlistShowAll":true`, pose: func(t *testing.T, ts *testShell, s float32) {
+		ts.setQuotes(goldenQuotes)
+		ts.pickList(t, "Create new list…")
+		ts.w.Frame()
+		ts.w.Type("Earnings")
+	}},
+	// BTCUSDT's price rose from 47,884.32 half a second ago: its digits from the changed one are coloured.
+	// The chart's symbol, BTCUSDT, has the line around its row; the pointer is on ETHUSDT's. Without
+	// SHIBUSDT's eight decimals the numbers leave room for the Chg column.
+	"watchlist": {state: strings.Replace(goldenLists, `"BINANCE:SHIBUSDT",`, "", 1), pose: func(t *testing.T, ts *testShell, s float32) {
+		ts.setQuotes(goldenQuotes)
+		risen := maps.Clone(goldenQuotes)
+		risen["BINANCE:BTCUSDT"] = Quote{Price: 47912.65, ChangePct: 3.2}
+		ts.setQuotes(risen)
+		ts.w.Advance(wlFlashDelay)
+		ts.w.Move(centre(ts.rowOf(t, "ETHUSDT")))
+	}},
+	// SPY is dragged over the upper half of ETHUSDT's row: the mark is between BTCUSDT and ETHUSDT.
+	"watchlist-all": {state: goldenLists + `,"watchlistShowAll":true`, pose: func(t *testing.T, ts *testShell, s float32) {
+		ts.setQuotes(goldenQuotes)
+		ts.startDrag(t, "SPY", upper(ts.rowOf(t, "ETHUSDT")))
+	}},
 	// Half a second into the load, so that the dots are at three different points of their pulse.
 	"loading": {
 		stillLoading: true,
@@ -130,8 +186,8 @@ func renderShell(t *testing.T, gc goldenCase) *image.RGBA {
 	if scene.size != (image.Point{}) {
 		size = scene.size
 	}
-	js := fmt.Sprintf(`{"panes":[{"symbol":%q,"tf":%q%s}],"settings":{"theme":%q,"utc":true}}`,
-		fixture.Symbol, fixture.Tf, scene.pane, gc.Tokens.Name)
+	js := fmt.Sprintf(`{"panes":[{"symbol":%q,"tf":%q%s}],"settings":{"theme":%q,"utc":true}%s}`,
+		fixture.Symbol, fixture.Tf, scene.pane, gc.Tokens.Name, scene.state)
 	now := time.Unix(bars[len(bars)-1].Time, 0).Add(20 * time.Minute)
 	ts := openTestShellWith(t, js, &memPrefs{}, size.Mul(gc.Scale), float32(gc.Scale), func(f *fakeData, cfg *Config) {
 		f.bars, f.provider = bars, fixture.Provider
