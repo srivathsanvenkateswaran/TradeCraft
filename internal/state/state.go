@@ -57,7 +57,18 @@ type Settings struct {
 	Bars                                                  *int
 	UTC                                                   *bool // "utc"
 	StayInDrawMode, SyncCrosshair, SyncSymbol, SyncReplay *bool
-	Extra                                                 map[string]json.RawMessage // look, csv and anything newer
+	Look                                                  *Look                      // "look"
+	Extra                                                 map[string]json.RawMessage // csv and anything newer
+}
+
+// Look is the part of the chart look that the desktop app reads. The candle colours, the background, the
+// borders, the wicks and the last-price line are the browser's so far, and stay in Extra.
+type Look struct {
+	Grid *string // "grid": both, vert, horz or none
+	// "marginTop" and "marginBottom": how much of a pane's height stays free above and under the prices,
+	// in percent.
+	MarginTop, MarginBottom *int
+	Extra                   map[string]json.RawMessage
 }
 
 // Drawing is one drawing on a symbol's price chart.
@@ -127,7 +138,16 @@ func (s *Settings) fields() ([]field, *map[string]json.RawMessage) {
 		optional("syncCrosshair", &s.SyncCrosshair, boolCodec),
 		optional("syncSymbol", &s.SyncSymbol, boolCodec),
 		optional("syncReplay", &s.SyncReplay, boolCodec),
+		optional("look", &s.Look, recordCodec[Look]()),
 	}, &s.Extra
+}
+
+func (l *Look) fields() ([]field, *map[string]json.RawMessage) {
+	return []field{
+		optional("grid", &l.Grid, stringCodec),
+		optional("marginTop", &l.MarginTop, intCodec),
+		optional("marginBottom", &l.MarginBottom, intCodec),
+	}, &l.Extra
 }
 
 func (d *Drawing) fields() ([]field, *map[string]json.RawMessage) {
@@ -227,7 +247,16 @@ func (s *Settings) clone() *Settings {
 	}
 	return &Settings{Theme: clonePtr(s.Theme), Volume: clonePtr(s.Volume), Bars: clonePtr(s.Bars), UTC: clonePtr(s.UTC),
 		StayInDrawMode: clonePtr(s.StayInDrawMode), SyncCrosshair: clonePtr(s.SyncCrosshair),
-		SyncSymbol: clonePtr(s.SyncSymbol), SyncReplay: clonePtr(s.SyncReplay), Extra: cloneExtra(s.Extra)}
+		SyncSymbol: clonePtr(s.SyncSymbol), SyncReplay: clonePtr(s.SyncReplay), Look: s.Look.clone(),
+		Extra: cloneExtra(s.Extra)}
+}
+
+func (l *Look) clone() *Look {
+	if l == nil {
+		return nil
+	}
+	return &Look{Grid: clonePtr(l.Grid), MarginTop: clonePtr(l.MarginTop), MarginBottom: clonePtr(l.MarginBottom),
+		Extra: cloneExtra(l.Extra)}
 }
 
 func (d Drawing) clone() Drawing {

@@ -285,7 +285,8 @@ func TestTypedFields(t *testing.T) {
 		t.Errorf("RSI on 1D: %+v", i)
 	}
 	if c := s.Settings; *c.Theme != "light" || *c.Volume || *c.Bars != 2500 || !*c.UTC || !*c.StayInDrawMode ||
-		!*c.SyncCrosshair || !*c.SyncSymbol || !*c.SyncReplay || c.Extra["look"] == nil || c.Extra["csv"] == nil {
+		!*c.SyncCrosshair || !*c.SyncSymbol || !*c.SyncReplay || c.Look == nil || *c.Look.Grid != "horz" ||
+		c.Look.Extra["wicks"] == nil || c.Extra["csv"] == nil {
 		t.Errorf("settings: %+v", c)
 	}
 	if got := s.Watchlists.Keys(); !slices.Equal(got, []string{"Main", "Swing", "Crypto"}) {
