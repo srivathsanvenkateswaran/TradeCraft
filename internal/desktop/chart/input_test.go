@@ -554,14 +554,17 @@ func TestShortcutsOff(t *testing.T) {
 	}
 }
 
+// Shift makes a pan of a vertical scroll, also of one that isn't quite straight, as from a trackpad.
 func TestShiftWithTheWheelPans(t *testing.T) {
-	c := testChart()
-	m := newMouse(c)
-	v := c.view
-	m.r.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Modifiers: key.ModShift, Position: win(500, 400), Scroll: f32.Pt(0, -120)})
-	m.frame()
-	if c.view.Spacing != v.Spacing || c.view.RightOffset == v.RightOffset {
-		t.Fatalf("shift and the wheel: %+v, was %+v", c.view, v)
+	for _, d := range []f32.Point{{Y: -120}, {X: 2, Y: -50}, {X: -2, Y: -50}} {
+		c := testChart()
+		m := newMouse(c)
+		v := c.view
+		m.r.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Modifiers: key.ModShift, Position: win(500, 400), Scroll: d})
+		m.frame()
+		if want := v.RightOffset + 0.8*scrollToCSS(float64(d.Y), 2)/v.Spacing; c.view.Spacing != v.Spacing || math.Abs(c.view.RightOffset-want) > 1e-9 {
+			t.Errorf("shift with %v: %+v, was %+v, want the right offset %v", d, c.view, v, want)
+		}
 	}
 }
 

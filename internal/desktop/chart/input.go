@@ -246,11 +246,10 @@ func (c *Chart) scroll(e pointer.Event, r float64) {
 	if !c.ready() || r <= 0 {
 		return
 	}
-	dx, dy := scrollToCSS(float64(e.Scroll.X), r), scrollToCSS(float64(e.Scroll.Y), r)
+	dx, dy := scale.WheelDirection(scrollToCSS(float64(e.Scroll.X), r), scrollToCSS(float64(e.Scroll.Y), r))
 	if e.Modifiers.Contain(key.ModShift) && dx == 0 {
 		dx, dy = dy, 0
 	}
-	dx, dy = scale.WheelDirection(dx, dy)
 	if dy != 0 {
 		if zoomsAtPointer(e.Modifiers) {
 			c.view.Zoom(float64(e.Position.X)/r, scale.WheelScale(dy))
