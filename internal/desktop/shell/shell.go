@@ -291,8 +291,8 @@ func (s *Shell) keepOpenSettings() {
 	s.chartSettings.dialog.Close(&s.host)
 }
 
-// Chart is the chart on screen. The desktop's measurement hooks (cmd/tradecraft-desktop/diag.go) pan and
-// zoom it by script; nothing else outside the shell should change it.
+// Chart is the chart on screen. The measurements of the desktop app and the page (internal/desktop/bench) pan
+// and zoom it by script; nothing else outside the shell should change it.
 func (s *Shell) Chart() *chart.Chart { return s.chart }
 
 // ChartRect is where the chart was laid out in the last frame, in px of the window.

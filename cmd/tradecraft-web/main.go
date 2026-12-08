@@ -7,7 +7,7 @@
 // Its data is the server's HTTP API (internal/webclient), its state the server's, of which it keeps a
 // copy (internal/state/remote), and its preferences are in the browser's localStorage. The files here are
 // what touches the browser: fetch.go, events.go, socket.go, prefs.go, page.go, address.go, keys.go,
-// clipboard.go and gesture.go.
+// clipboard.go and gesture.go. bench.go measures the page when its address asks for it.
 //
 // A page runs on one thread. A callback of the browser's returns to it only when no goroutine can run,
 // and nothing the browser does for the page (an answer to a fetch, a timer, a message) happens before
@@ -56,12 +56,20 @@ func run() {
 	goos := webclient.PlatformOf(text(nav.Get("platform")), text(nav.Get("userAgent")))
 	// The program's own system is "js": text fields take the visitor's editing keys, ⌘Z on a Mac.
 	kit.SetPlatform(goos)
-	sh, st := open(client, goos, pageQuery(js.Global()), func(title string) { setTitle(js.Global(), title) }, w.Invalidate)
+	query := pageQuery(js.Global())
+	show := func(title string) { setTitle(js.Global(), title) }
+	m := newMeasurement(query, client, w.Invalidate)
+	if m != nil {
+		show = nil // the title is for the result
+	}
+	sh, st := open(client, goos, query, show, w.Invalidate)
 	// Gio sets the title when its window opens: it is to set the one there is.
 	w.Option(app.Title(js.Global().Get("document").Get("title").String()))
 	started := sync.OnceFunc(keepHistory(js.Global()))
 
-	keepTheme(st)
+	if m == nil {
+		keepTheme(st)
+	}
 	watchPresence(present, st)
 	watchLeaving(st)
 	watchInput(js.Global(), js.Global().Get("document").Call("getElementById", "giowindow"), sh)
@@ -73,7 +81,12 @@ func run() {
 		// with no event.
 		opened: st.Resync,
 	}.listen()
+	drawFrames(w, sh, m, started)
+}
 
+// drawFrames lays sh out in every frame of w until the window is gone. started is called once w is open, and
+// m measures the frames, if it isn't nil.
+func drawFrames(w *app.Window, sh *shell.Shell, m *measurement, started func()) {
 	ready := false
 	var ops op.Ops
 	for {
@@ -84,9 +97,13 @@ func run() {
 			sh.Close()
 			return
 		case app.FrameEvent:
+			t0 := time.Now()
 			gtx := app.NewContext(&ops, e)
+			moved := m.step(gtx, sh)
 			sh.Layout(gtx)
+			build := time.Since(t0)
 			e.Frame(gtx.Ops)
+			total := time.Since(t0)
 			if !ready && sh.Loaded() {
 				// The frame with the first chart, or with why there is none, is drawn: the loader page
 				// goes (boot.js).
@@ -95,6 +112,7 @@ func run() {
 					f.Invoke()
 				}
 			}
+			m.frameDone(sh, build, total, moved)
 		}
 	}
 }
@@ -147,7 +165,11 @@ func open(client *webclient.Client, goos, query string, onTitle func(title strin
 		Web: true, Now: time.Now, Wake: wake, OpenURL: openURL, DataDir: st.DataDir(),
 		Visible: pageVisible, OnTitle: onTitle,
 	}
-	cfg.Initial.Symbol, cfg.Initial.TF = webclient.ParseAddress(query)
+	if benchMode(query) != "" {
+		cfg.Prefs = nil // a page that measures has the defaults and its own chart, and keeps nothing
+	} else {
+		cfg.Initial.Symbol, cfg.Initial.TF = webclient.ParseAddress(query)
+	}
 	sh = shell.New(cfg)
 	if err := st.LoadErr(); err != nil {
 		sh.Toast(fmt.Sprintf(loadErrText, err), kit.Failure, loadErrToast)

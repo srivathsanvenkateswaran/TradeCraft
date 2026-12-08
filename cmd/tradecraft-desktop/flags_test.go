@@ -154,10 +154,11 @@ func TestBenchPansOverTheBars(t *testing.T) {
 			lo, hi := math.Inf(1), math.Inf(-1) // the bar at the left edge
 			spacing, moved := 0.0, 0
 			const frames = 90
+			start := time.Now()
+			d.pan.Start(start)
 			for i := range frames {
-				d.benchStart = time.Now().Add(-time.Duration(i) * 15 * time.Second / frames)
 				before := c.IndexAt(0)
-				if !d.step(w.u) {
+				if !d.pan.Step(c, start.Add(time.Duration(i)*15*time.Second/frames)) {
 					t.Fatal("not benchmarking")
 				}
 				w.frame()
@@ -538,7 +539,7 @@ func TestBenchDrivesTheShell(t *testing.T) {
 		d.frameDone(m.shell, time.Millisecond, 2*time.Millisecond, benching)
 		return benching
 	}
-	if frame() || d.benchStart.IsZero() || woken != 1 {
+	if frame() || !d.pan.Running() || woken != 1 {
 		t.Fatalf("the benchmark didn't start with the settled shell's frame (woken %d times)", woken)
 	}
 	at := c.IndexAt(0)

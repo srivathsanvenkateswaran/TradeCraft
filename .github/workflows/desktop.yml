@@ -39,8 +39,9 @@ jobs:
           deps=$(go list -deps ./internal/paths ./internal/state ./internal/filelock ./internal/instance ./internal/series ./internal/desktop/chart/scale ./internal/desktop/chart/dash ./internal/desktop/theme ./internal/desktop/chart/fixture ./internal/desktop/live ./internal/desktop/watch ./internal/desktop/indicators)
           test -z "$(echo "$deps" | grep '^gioui.org')"
 
-  # The packages that find, read and write the data folder, the two programs around them, and the web
-  # page's client of the server. They open no window, so they need none of Gio's build dependencies.
+  # The packages that find, read and write the data folder, the two programs around them, the web page's
+  # client of the server, and the server that the page is measured with. They open no window, so they need
+  # none of Gio's build dependencies.
   core:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -48,6 +49,7 @@ jobs:
       PACKAGES: >-
         ./internal/paths/... ./internal/state/... ./internal/filelock/... ./internal/instance/...
         ./internal/server/... ./internal/cli/... ./internal/webclient/... ./internal/webapp/... ./cmd/tradecraft/...
+        ./build/webbench/...
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
