@@ -167,6 +167,7 @@ func runMeasured(o *options) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+	collectSooner()
 	var end atomic.Bool
 	d := o.diag.start()
 	d.attach(w.Invalidate, func() {
@@ -192,6 +193,7 @@ func runMeasured(o *options) {
 func (m *measuredShell) run(w *app.Window, d *diag, end *atomic.Bool) error {
 	var ops op.Ops
 	var view uintptr
+	var left garbage
 	mode := app.Windowed
 	defer func() { pinch.Watch(view, nil) }()
 	for {
@@ -221,6 +223,7 @@ func (m *measuredShell) run(w *app.Window, d *diag, end *atomic.Bool) error {
 			build := time.Since(t0)
 			e.Frame(gtx.Ops)
 			d.frameDone(m.shell, build, time.Since(t0), benching)
+			left.giveBack(m.shell)
 		}
 		if end.Load() {
 			return nil

@@ -89,6 +89,7 @@ func runShell(o *options) error {
 		d.askToQuit()
 	}()
 
+	collectSooner()
 	go func() {
 		defer d.closeOnPanic()
 		w.Option(windowOptions(d.shell)...)
@@ -301,6 +302,7 @@ func windowOptions(sh *shell.Shell) []app.Option {
 func runWindow(w *app.Window, d *desktop) error {
 	var ops op.Ops
 	var view uintptr
+	var left garbage
 	mode := app.Windowed
 	defer func() { pinch.Watch(view, nil) }()
 	for {
@@ -330,6 +332,7 @@ func runWindow(w *app.Window, d *desktop) error {
 			build := time.Since(t0)
 			e.Frame(gtx.Ops)
 			d.diag.frameDone(d.shell, build, time.Since(t0), false)
+			left.giveBack(d.shell)
 		}
 		if d.quitting() {
 			return nil

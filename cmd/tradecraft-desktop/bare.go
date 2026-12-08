@@ -46,9 +46,7 @@ const loadTimeout = 90 * time.Second
 // runBare opens the bare window and doesn't return.
 func runBare(o *options) {
 	u := o.newUI()
-	// By default Go lets the garbage grow to the size of what is in use, which is 20 to 30 MB with 50,000
-	// bars. With half of that it collects every 1 to 4 seconds while the chart moves, for about 1 ms each time.
-	debug.SetGCPercent(50)
+	collectSooner()
 	go func() {
 		w := new(app.Window)
 		w.Option(app.Title("TradeCraft"), app.Size(unit.Dp(1280), unit.Dp(800)), app.MinSize(unit.Dp(480), unit.Dp(320)))
