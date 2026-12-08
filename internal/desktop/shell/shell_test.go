@@ -468,6 +468,7 @@ func TestIdleShellAsksForNoFrames(t *testing.T) {
 		// The load started in New may have had the open bars; this one has the case's, which are hourly.
 		ts.load(defaultSymbol, "1h", defaultBars)
 		waitForLoad(t, ts.Shell, ts.w, ts.data)
+		waitForStudies(t, ts) // the default indicators' run asks for frames while it is out
 		for i := range 5 {
 			ts.w.Frame()
 			at, due := ts.w.Wakeup()
