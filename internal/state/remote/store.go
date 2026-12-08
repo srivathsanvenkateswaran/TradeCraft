@@ -44,11 +44,13 @@ type Options struct {
 	Transport Transport
 	// After calls f once, d from now, unless stop was called first. It must not call f before it returns.
 	// nil is time.AfterFunc.
-	After    func(d time.Duration, f func()) (stop func())
-	OnError  func(err error) // a save failed: called once for the edits made since the last time
-	Delay    time.Duration   // 400 ms when 0: the pause after an edit
-	Retry    time.Duration   // 5 s when 0: before the first new try
-	MaxRetry time.Duration   // 60 s when 0
+	After func(d time.Duration, f func()) (stop func())
+	// OnError is called when a save failed, once for the edits made since the last time, and when a save or
+	// a Resync found that the server isn't the page's any more (OtherServer).
+	OnError  func(err error)
+	Delay    time.Duration // 400 ms when 0: the pause after an edit
+	Retry    time.Duration // 5 s when 0: before the first new try
+	MaxRetry time.Duration // 60 s when 0
 }
 
 // OriginResync is the Change.Origin of what Resync found: nobody knows who changed it.
@@ -390,6 +392,11 @@ func (s *Store) fetch() {
 // errForeign is an answer of /api/health that isn't the server the page was loaded from.
 type errForeign struct{ error }
 
+// OtherServer is whether an error that OnError was given says that the server isn't the one the page was
+// loaded from: it has another data folder, or is an earlier version. Nothing is tried again then, and
+// the error's text says what to do. Any other error is a save that failed and is tried again.
+func OtherServer(err error) bool { return errors.As(err, new(errForeign)) }
+
 func (s *Store) fetchAll() {
 	s.mu.Lock()
 	for s.wantAll || len(s.want) > 0 {
@@ -403,7 +410,7 @@ func (s *Store) fetchAll() {
 			s.foreign, s.unsure = true, false
 			clear(s.held)
 			s.mu.Unlock()
-			s.o.OnError(foreign.error)
+			s.o.OnError(foreign) // as it is: OtherServer tells it from a failed save
 			s.mu.Lock()
 			// A Resync that came meanwhile is for a new stream, and is asked for next.
 			if !s.wantAll {

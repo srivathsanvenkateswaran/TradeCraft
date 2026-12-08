@@ -17,6 +17,7 @@ import (
 	"context"
 	"crypto/rand"
 	"fmt"
+	"strings"
 	"syscall/js"
 	"time"
 
@@ -106,7 +107,7 @@ func open(client *webclient.Client, goos string, wake func()) (*shell.Shell, *re
 	}
 	st := remote.Open(context.Background(), remote.Options{
 		Transport: client,
-		OnError:   func(err error) { say(fmt.Sprintf("Couldn't save, trying again: %v", err)) },
+		OnError:   func(err error) { say(saveErrText(err)) },
 	})
 	sh = shell.New(shell.Config{
 		State: st, Data: client, Prefs: localPrefs{}, GOOS: goos,
@@ -120,6 +121,17 @@ func open(client *webclient.Client, goos string, wake func()) (*shell.Shell, *re
 		sh.Toast(text, kit.Failure, saveErrToast)
 	}
 	return sh, st
+}
+
+// saveErrText is what the page says of an error the store reports. A save that failed is tried again, in
+// today's page's words. A server that isn't the page's any more is neither a save nor tried again, and
+// the error says what to do, so it is shown as it is, with a capital letter.
+func saveErrText(err error) string {
+	if remote.OtherServer(err) {
+		text := err.Error()
+		return strings.ToUpper(text[:1]) + text[1:]
+	}
+	return fmt.Sprintf("Couldn't save, trying again: %v", err)
 }
 
 // clientID is the page's id for the server: 8 characters of a-z and 0-9, new for every load.

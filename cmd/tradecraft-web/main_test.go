@@ -331,3 +331,48 @@ func TestTheEventStream(t *testing.T) {
 		t.Errorf("%d streams", n)
 	}
 }
+
+// The store reports two kinds of error. Only a save that failed is "Couldn't save, trying again".
+func TestWhatThePageSaysOfTheStoresErrors(t *testing.T) {
+	srv := fakeServer{
+		"GET /api/health": `{"dataDirId":"abc","dataDir":"/data","drawingsBySymbol":true}`,
+		"GET /api/state":  `{}`,
+	}
+	woke := make(chan struct{}, 1)
+	sh, st := open(&webclient.Client{Fetch: srv}, "darwin", func() {
+		select {
+		case woke <- struct{}{}:
+		default:
+		}
+	})
+	t.Cleanup(sh.Close)
+	w := kittest.New(t, image.Pt(1280, 800), 1, func(gtx layout.Context) { sh.Layout(gtx) })
+	find := func(text string) bool {
+		deadline := time.After(10 * time.Second)
+		for {
+			if _, ok := w.Find(text); ok {
+				return true
+			}
+			select {
+			case <-woke:
+				w.Frame()
+			case <-deadline:
+				return false
+			}
+		}
+	}
+	// TradeCraft was started again on another folder, and the page had nothing to save.
+	srv["GET /api/health"] = `{"dataDirId":"other","dataDir":"/elsewhere","drawingsBySymbol":true}`
+	st.Resync()
+	if !find("TradeCraft now uses another data folder, /elsewhere. Reload the page to see it") {
+		t.Errorf("another server: %v", w.Texts())
+	}
+	for _, text := range w.Texts() {
+		if strings.Contains(text.Text, "Couldn't save") {
+			t.Errorf("nothing was being saved, and the page says %q", text.Text)
+		}
+	}
+	if got := saveErrText(errors.New("Failed to fetch")); got != "Couldn't save, trying again: Failed to fetch" {
+		t.Errorf("a save that failed: %q", got)
+	}
+}
