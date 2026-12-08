@@ -90,6 +90,7 @@ type Calendar struct {
 	hasPicked         bool
 	focused           bool
 	keyed             bool      // the focus is the keyboard's: the ring shows
+	byPress           bool      // a press on the grid asked for the focus that comes next
 	ring              time.Time // the day, month or year with the ring
 	hover, pressed    int       // the cell under the pointer and the one it went down on, or -1
 	inited            bool
@@ -413,8 +414,9 @@ func (c *Calendar) update(gtx layout.Context) {
 		switch e := ev.(type) {
 		case key.FocusEvent:
 			if c.focused = e.Focus; e.Focus {
-				// The focus that a press asked for shows no ring.
-				c.keyed = c.pressed < 0
+				// The focus that a press asked for shows no ring, wherever in the grid the press was.
+				c.keyed = !c.byPress
+				c.byPress = false
 				if c.index(c.ring) < 0 || c.keyed {
 					c.ring = c.rest()
 				}
@@ -444,7 +446,7 @@ func (c *Calendar) update(gtx layout.Context) {
 					c.pressed = c.hover
 				}
 				// The grid gets the focus, as the day that is clicked does on tradingview.com, without a ring.
-				c.keyed = false
+				c.keyed, c.byPress = false, !c.focused
 				if i := c.hover; i >= 0 && c.allowed(c.cell(i)) {
 					c.ring = c.cell(i)
 				}

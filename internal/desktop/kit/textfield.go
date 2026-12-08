@@ -170,6 +170,21 @@ func (f *TextField) SetText(s string) {
 	f.selectedStart, f.selectedEnd = f.editor.Selection()
 }
 
+// Caret is where the caret is, in runes from the text's start: the end of the selection that moves.
+func (f *TextField) Caret() int {
+	_, end := f.editor.Selection()
+	return end
+}
+
+// SetTextCaret is SetText with the caret after the first caret runes of s, for a field that writes what
+// is typed in its own form, as a date with its dashes, and keeps the caret where the typing was.
+func (f *TextField) SetTextCaret(s string, caret int) {
+	f.SetText(s)
+	caret = max(0, min(caret, f.editor.Len()))
+	f.editor.SetCaret(caret, caret)
+	f.selectedStart, f.selectedEnd = f.editor.Selection()
+}
+
 // put gives the editor a text that isn't typed.
 func (f *TextField) put(s string) {
 	f.configure()

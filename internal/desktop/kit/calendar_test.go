@@ -299,3 +299,76 @@ func TestCalendarMonthsAndYears(t *testing.T) {
 		t.Error("the third click didn't come back to the days")
 	}
 }
+
+// A press anywhere in the grid gives it the focus without the keyboard's ring, also between two days and
+// in the first row's empty places, as on tradingview.com, where the ring isn't shown for a click.
+func TestCalendarNoRingAfterAPress(t *testing.T) {
+	cal := &Calendar{Month: day(2026, 12, 1), Day: day(2026, 12, 3)}
+	cw := newCalWindow(t, 1, cal, day(2026, 12, 8))
+	for _, at := range []image.Point{
+		{20 + 36, 10 + 80 + 38 + 17}, // the 4 dp between Monday the 7th and Tuesday the 8th
+		{20 + 17, 10 + 80 + 17},      // the first row's empty Monday
+		{20 + 38 + 17, 10 + 80 + 17}, // the 1st
+	} {
+		cw.Click(float32(at.X), float32(at.Y))
+		cw.Frame()
+		if !cal.focused || cal.keyed {
+			t.Errorf("after a press at %v: the grid has the focus %v and shows the ring %v", at, cal.focused, cal.keyed)
+		}
+		cw.Press(key.NameTab, 0) // away again
+		cw.Frame()
+	}
+	// The first arrow key after a press shows the ring.
+	cw.Click(20+36, 10+80+38+17)
+	cw.Frame()
+	cw.Press(key.NameRightArrow, 0)
+	if !cal.keyed {
+		t.Error("an arrow key after a press shows no ring")
+	}
+}
+
+// Home and End go to the month's first and last day only when that day can be picked: with the 9th to
+// the 31st after Max, End stays where it is, as tradingview.com's did with the ring on the 1st of a month
+// whose end was after today.
+func TestCalendarHomeAndEndAtTheBounds(t *testing.T) {
+	cal := &Calendar{Month: day(2026, 12, 1), Day: day(2026, 12, 5), Min: day(2026, 12, 3), Max: day(2026, 12, 8)}
+	cw := newCalWindow(t, 1, cal, day(2026, 12, 8))
+	for i := 0; i < 2; i++ { // both steps lead to months with nothing to pick: the middle button, then the grid
+		cw.Press(key.NameTab, 0)
+	}
+	if got := cal.Focused(); !got.Equal(day(2026, 12, 5)) {
+		t.Fatalf("the ring is on %v, want the 5th", got)
+	}
+	cw.Press(key.NameEnd, 0)
+	cw.Press(key.NameHome, 0)
+	if got := cal.Focused(); !got.Equal(day(2026, 12, 5)) {
+		t.Errorf("End and Home with the month's ends out of bounds moved the ring to %v", got)
+	}
+	cal.Min, cal.Max = time.Time{}, time.Time{}
+	cw.Frame()
+	cw.Press(key.NameEnd, 0)
+	if got := cal.Focused(); !got.Equal(day(2026, 12, 31)) {
+		t.Errorf("End moved the ring to %v, want the 31st", got)
+	}
+	cw.Press(key.NameHome, 0)
+	if got := cal.Focused(); !got.Equal(day(2026, 12, 1)) {
+		t.Errorf("Home moved the ring to %v, want the 1st", got)
+	}
+}
+
+// SetTextCaret puts a text in the field with the caret where it is told, within the text.
+func TestSetTextCaret(t *testing.T) {
+	var f TextField
+	f.SetTextCaret("2025-07-10", 9)
+	if f.Text() != "2025-07-10" || f.Caret() != 9 {
+		t.Errorf("the field has %q with the caret at %d, want 2025-07-10 and 9", f.Text(), f.Caret())
+	}
+	f.SetTextCaret("14:3", 99)
+	if f.Caret() != 4 {
+		t.Errorf("a caret past the text is at %d, want its end, 4", f.Caret())
+	}
+	f.SetTextCaret("14:3", -1)
+	if f.Caret() != 0 {
+		t.Errorf("a caret before the text is at %d, want 0", f.Caret())
+	}
+}
