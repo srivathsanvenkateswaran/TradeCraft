@@ -203,6 +203,19 @@ func (s *Shell) run(c command) {
 // page, so the page's own blur event calls it (stage 1c).
 func (s *Shell) Blur() { s.keys.held = "" }
 
+// Selected is the selected text of the text field that has the keyboard, "" without one: what a page's
+// copy and cut events put on the clipboard. A page calls it from the browser's event, between frames.
+func (s *Shell) Selected() string { return s.focus.Selected() }
+
+// Replace types text over the selection of the text field that has the keyboard, or takes the selection
+// out when text is "": a page's paste and cut events. The field does it in the next frame, which Replace
+// asks for; one that is just getting the keyboard does too (kit.FocusSet.Replace). It may be called on any
+// goroutine.
+func (s *Shell) Replace(text string) {
+	s.focus.Replace(text)
+	s.cfg.Wake()
+}
+
 // onLetter has fn called with each letter A to Z, and "^", typed on the window, without a field or popup that
 // takes it. Shift+E is "E" too.
 func (s *Shell) onLetter(fn func(letter string)) { s.keys.letter, s.keys.filters = fn, nil }

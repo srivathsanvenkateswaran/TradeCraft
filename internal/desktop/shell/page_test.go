@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"gioui.org/io/key"
+
 	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/series"
 )
@@ -81,5 +83,52 @@ func TestLoadedOnceTheFirstLoadIsShown(t *testing.T) {
 				t.Error("Loaded without bars")
 			}
 		})
+	}
+}
+
+// A page's paste goes to the field with the keyboard, and one that comes right after the letter that
+// opens symbol search, before a frame, goes into its field: on the desktop that ⌘V is dropped. Its copy
+// has what is selected, and its cut takes it out.
+func TestAPagesCopyCutAndPaste(t *testing.T) {
+	ts := searchShell(t, image.Pt(1280, 800), 1, nil)
+	if got := ts.Selected(); got != "" {
+		t.Errorf("with no field, %q is selected", got)
+	}
+	ts.Replace("BTC") // a paste with nothing to paste into
+	ts.w.Frame()
+	ts.w.Frame()
+	ts.w.Send(key.Event{Name: "E", State: key.Press})
+	if got := ts.search.field.Text(); got != "E" {
+		t.Fatalf("a paste from before, then E: the field has %q, want %q", got, "E")
+	}
+
+	ts = searchShell(t, image.Pt(1280, 800), 1, nil)
+	for len(ts.data.woke) > 0 {
+		<-ts.data.woke
+	}
+	ts.Replace("thusdt\n")
+	select {
+	case <-ts.data.woke:
+	default:
+		t.Error("Replace asked for no frame")
+	}
+	ts.w.Send(key.Event{Name: "E", State: key.Press}) // the key came first, and no frame since
+	if got := ts.search.field.Text(); got != "ETHUSDT" {
+		t.Fatalf("E and a paste of thusdt: the field has %q, want %q", got, "ETHUSDT")
+	}
+
+	ts.w.Press("A", key.ModShortcut)
+	if got := ts.Selected(); got != "ETHUSDT" {
+		t.Errorf("after select all, %q is selected", got)
+	}
+	ts.Replace("") // a cut
+	ts.w.Frame()
+	if got := ts.search.field.Text(); got != "" || ts.Selected() != "" {
+		t.Errorf("after a cut the field has %q", got)
+	}
+	ts.Replace("sol")
+	ts.w.Frame()
+	if got := ts.search.field.Text(); got != "SOL" {
+		t.Errorf("after a paste the field has %q, want %q", got, "SOL")
 	}
 }

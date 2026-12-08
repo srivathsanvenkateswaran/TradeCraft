@@ -126,6 +126,32 @@ func (w *Window) setNextFrame(at time.Time) {
 	}
 }
 
+// Step lays out one frame and no more, also when that frame asks for another one at once. It is for what
+// comes between two frames that follow each other, as keys typed faster than the window draws. The frame
+// that was asked for is laid out with the next event or Frame.
+func (w *Window) Step() {
+	w.t.Helper()
+	w.draw()
+}
+
+// draw lays out one frame.
+func (w *Window) draw() {
+	w.hasNextFrame = false
+	w.ops.Reset()
+	w.layout(layout.Context{
+		Constraints: layout.Exact(w.size),
+		Metric:      w.metric,
+		Now:         w.now,
+		Source:      w.router.Source(),
+		Ops:         &w.ops,
+	})
+	w.router.Frame(&w.ops)
+	w.frames++
+	if at, ok := w.router.WakeupTime(); ok {
+		w.setNextFrame(at)
+	}
+}
+
 // drawDue lays out frames until none is due.
 func (w *Window) drawDue() {
 	w.t.Helper()
@@ -133,20 +159,7 @@ func (w *Window) drawDue() {
 		if !w.hasNextFrame || w.nextFrame.After(w.now) {
 			return
 		}
-		w.hasNextFrame = false
-		w.ops.Reset()
-		w.layout(layout.Context{
-			Constraints: layout.Exact(w.size),
-			Metric:      w.metric,
-			Now:         w.now,
-			Source:      w.router.Source(),
-			Ops:         &w.ops,
-		})
-		w.router.Frame(&w.ops)
-		w.frames++
-		if at, ok := w.router.WakeupTime(); ok {
-			w.setNextFrame(at)
-		}
+		w.draw()
 	}
 	if w.hasNextFrame && !w.nextFrame.After(w.now) {
 		w.t.Fatalf("%d frames in a row each asked for another one at once", maxInARow)
