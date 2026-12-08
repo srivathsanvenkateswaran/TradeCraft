@@ -1540,6 +1540,7 @@ func TestSetPlatform(t *testing.T) {
 
 // What a page's copy, cut and paste events ask of the field with the keyboard.
 func TestSelectedAndReplace(t *testing.T) {
+	on(t, "darwin") // before the first frame: a key is matched with the filters of the frame before it
 	var f, other TextField
 	w := newForm(t, 1, &f, &other)
 	if got := w.fs.Selected(); got != "" {
@@ -1567,7 +1568,6 @@ func TestSelectedAndReplace(t *testing.T) {
 	if f.Text() != "hEY!o" {
 		t.Errorf("the caret isn't after what was put in: %q", f.Text())
 	}
-	on(t, "darwin")
 	w.Press("Z", key.ModCommand)
 	w.Press("Z", key.ModCommand)
 	if f.Text() != "hello" {
