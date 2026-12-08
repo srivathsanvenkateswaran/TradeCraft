@@ -45,6 +45,8 @@ func (providerData) Indicators(context.Context) ([]ta.Def, error) {
 }
 
 // Compute is ta.Compute, which runs a custom indicator's JavaScript through the calc the server registered.
+// ta.Compute takes no context: a run that a newer one cancelled still finishes its custom indicator, for up
+// to customjs.Timeout, and holds a JavaScript runtime meanwhile. Its result is dropped.
 func (providerData) Compute(_ context.Context, id string, bars []series.Candle, params map[string]any) (*ta.Result, error) {
 	return ta.Compute(id, bars, params)
 }
