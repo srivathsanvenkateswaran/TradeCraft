@@ -39,6 +39,8 @@ func muteMouse(target js.Value, fingers func() int) {
 // and drag. But a press on a row or a button takes the keyboard from a text field, which is what blurs the
 // text area: with the cursor in a dialog's search field, a click on a result was cancelled before its
 // release, and a finger scrolled nothing.
+//
+// When the window itself loses the focus, the press is over: its release may go to another program.
 func holdBlur(window, target js.Value, area func() js.Value, fingers func() int) {
 	button, held := false, false
 	window.Call("addEventListener", "blur", js.FuncOf(func(_ js.Value, args []js.Value) any {
@@ -48,17 +50,29 @@ func holdBlur(window, target js.Value, area func() js.Value, fingers func() int)
 		}
 		return nil
 	}), true)
+	pass := func() {
+		held = false
+		area().Call("dispatchEvent", js.Global().Get("Event").New("blur"))
+	}
 	// These hear an event after Gio has it, on its way up, so a release comes before the blur.
 	release := func() {
 		if !held || button || fingers() > 0 {
 			return
 		}
-		held = false
-		// With the focus back in the text area, Gio has missed nothing.
-		if to := area(); !to.Get("ownerDocument").Get("activeElement").Equal(to) {
-			to.Call("dispatchEvent", js.Global().Get("Event").New("blur"))
+		if to := area(); to.Get("ownerDocument").Get("activeElement").Equal(to) {
+			held = false // with the focus back in the text area, Gio has missed nothing
+			return
 		}
+		pass()
 	}
+	listenTo(window, "blur", func(e js.Value) { // after the text area's
+		if !e.Get("target").Equal(window) {
+			return
+		}
+		if button = false; held && fingers() == 0 {
+			pass()
+		}
+	})
 	listenTo(target, "mousedown", func(js.Value) { button = true })
 	listenTo(window, "mouseup", func(js.Value) { button = false; release() })
 	listenTo(target, "touchend", func(js.Value) { release() })

@@ -448,3 +448,21 @@ func TestKeysHideTheTooltip(t *testing.T) {
 		t.Error("the release of ⌥ hid the tooltip")
 	}
 }
+
+// A page takes ⌥ with these letters from the browser and no others.
+func TestThePagesAltKeys(t *testing.T) {
+	got := ""
+	for r := 'A'; r <= 'Z'; r++ {
+		if PageHasAlt(string(r)) {
+			got += string(r)
+		}
+	}
+	if want := "GILPR"; got != want {
+		t.Errorf("a page has %q with Alt, want %q", got, want)
+	}
+	for _, name := range []string{"", "/", "l", "1"} {
+		if PageHasAlt(name) {
+			t.Errorf("a page has %q with Alt", name)
+		}
+	}
+}

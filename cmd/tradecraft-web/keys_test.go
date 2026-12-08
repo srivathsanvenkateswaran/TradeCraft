@@ -3,8 +3,8 @@
 // In Node, as main_test.go's. Node has EventTarget and Event but no document and no KeyboardEvent, so the
 // window and Gio's text area are two bare event targets here and a key's event is a plain one with a
 // key's fields. Which key goes where is webclient.Forward's, with its own tests; these are about what
-// the page does with the answer. A key on the text area itself, and the clipboard for real, need a
-// browser (the task's typing gate).
+// the page does with the answer. What comes of keys on the text area itself is in browser_test.go, over a
+// fake browser that has more.
 
 package main
 
@@ -67,6 +67,7 @@ func TestKeysAreForwardedToGiosTextArea(t *testing.T) {
 		{"option L on a Mac", "keydown", map[string]any{"key": "¬", "code": "KeyL", "altKey": true}, []string{"keydown l KeyL altKey"}, true},
 		{"its release isn't cancelled", "keyup", map[string]any{"key": "¬", "code": "KeyL", "altKey": true}, []string{"keyup l KeyL altKey"}, false},
 		{"held", "keydown", map[string]any{"key": "¬", "code": "KeyL", "altKey": true, "repeat": true}, []string{"keydown l KeyL altKey repeat"}, true},
+		{"option's release with command down", "keyup", map[string]any{"key": "Alt", "code": "AltLeft", "metaKey": true}, []string{"keyup Alt AltLeft metaKey"}, false},
 		{"shift tab", "keydown", map[string]any{"key": "Tab", "code": "Tab", "shiftKey": true}, []string{"keydown Tab Tab shiftKey"}, true},
 		{"a slash typed with shift", "keydown", map[string]any{"key": "/", "code": "Digit7", "shiftKey": true}, []string{"keydown / Digit7"}, true},
 		{"command T", "keydown", map[string]any{"key": "t", "code": "KeyT", "metaKey": true}, nil, false},

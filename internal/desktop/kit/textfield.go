@@ -77,7 +77,7 @@ type TextField struct {
 	askedAt   time.Time // the frame of that call to Focus
 	coming    bool      // the command for the focus was sent in the frame comingAt: Tab's focus comes without
 	comingAt  time.Time
-	grabbed   bool // grab was called, and Layout hasn't told the window since where the caret is (tellCaret)
+	grabbed   bool // grab was called, and Layout hasn't told the window since where the caret is (tellSelection)
 
 	inner     image.Rectangle // where the editor is in the field
 	size      image.Point     // the field's, as of the last Layout
@@ -432,6 +432,7 @@ func (f *TextField) readKeys(gtx layout.Context) (actions []func()) {
 	filters := [...]event.Filter{
 		// Before the editor reads them, which would ask Gio for the clipboard.
 		clipboard[0], clipboard[1], clipboard[2],
+		redoKey(e, mac),
 		key.Filter{Focus: e, Name: key.NameEscape},
 		key.Filter{Focus: e, Name: key.NameReturn, Required: key.ModShift}, // the editor types a space
 		key.Filter{Focus: e, Name: key.NameEnter, Required: key.ModShift},
@@ -492,6 +493,8 @@ func (f *TextField) readKeys(gtx layout.Context) (actions []func()) {
 				do = f.submit
 			case "Z":
 				do = func() { f.undo(shift) }
+			case "Y": // a page's redoKey
+				do = func() { f.undo(true) }
 			case key.NameLeftArrow:
 				do = func() { f.moveTo(0, shift) }
 				if ev.Modifiers == 0 {
@@ -921,12 +924,8 @@ func (f *TextField) Layout(gtx layout.Context, th *Theme, fs *FocusSet) layout.D
 		f.layoutSteps(gtx, th, size)
 	}
 	fs.laidOut(gtx, f)
-	if f.grabbed {
-		f.grabbed = false
-		if !f.Focused(gtx) { // or the editor has heard of the focus, and said where its caret is
-			tellCaret(gtx, &f.editor)
-		}
-	}
+	tellSelection(gtx, &f.editor, f.grabbed, ascent, descent)
+	f.grabbed = false
 
 	return layout.Dimensions{Size: size, Baseline: size.Y - top - ascent}
 }

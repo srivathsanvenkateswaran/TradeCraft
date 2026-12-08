@@ -132,3 +132,17 @@ func TestAPagesCopyCutAndPaste(t *testing.T) {
 		t.Errorf("after a paste the field has %q, want %q", got, "SOL")
 	}
 }
+
+// Symbol search looks for what was pasted as soon as for what was typed, not at the caret's next blink.
+func TestAPasteIsSearchedForAtOnce(t *testing.T) {
+	ts := searchShell(t, image.Pt(1280, 800), 1, nil)
+	ts.w.Send(key.Event{Name: "E", State: key.Press})
+	ts.awaitSearch(t)
+	ts.w.Advance(15 * time.Second) // the caret has stopped blinking
+	ts.Replace("thusdt")
+	ts.w.Frame()
+	ts.awaitSearch(t)
+	if got := ts.searches(); got[len(got)-1] != "ETHUSDT" {
+		t.Errorf("%v after the paste, the searches are %q, want ETHUSDT last", searchPause, got)
+	}
+}

@@ -6,7 +6,6 @@ import (
 	"syscall/js"
 	"time"
 
-	"tradecraft/internal/desktop/shell"
 	"tradecraft/internal/state"
 	"tradecraft/internal/state/remote"
 	"tradecraft/internal/webclient"
@@ -72,10 +71,19 @@ func watchLeaving(st *remote.Store) {
 	})
 }
 
-// watchFocus tells the shell when the page loses the keyboard. Gio's own Focused is about its hidden text
-// area, not the page.
-func watchFocus(sh *shell.Shell) {
-	listenTo(js.Global(), "blur", func(js.Value) { sh.Blur() })
+// watchFocus tells the shell when the page loses the keyboard, and gives it back to the text field that had
+// it when the page does.
+//
+// Gio's own Focused is about its hidden text area, not the page. And when the page's window loses the
+// browser's focus, Gio takes it from the text area as well, so the browser has nothing to give it back to:
+// the app's field still had its caret, and the letters went to the window and were typed nowhere.
+func watchFocus(window js.Value, area func() js.Value, sh inputUser) {
+	listenTo(window, "blur", func(js.Value) { sh.Blur() })
+	listenTo(window, "focus", func(js.Value) {
+		if to := area(); to.Truthy() && sh.InField() {
+			to.Call("focus")
+		}
+	})
 }
 
 // keepTheme writes the state's theme where the loader page reads it (boot.js), now and whenever it
