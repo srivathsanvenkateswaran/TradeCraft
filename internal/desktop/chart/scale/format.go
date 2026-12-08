@@ -1,6 +1,7 @@
 package scale
 
 import (
+	"fmt"
 	"math"
 	"strconv"
 	"strings"
@@ -91,17 +92,121 @@ func groupThousands(s string) string {
 	return b.String()
 }
 
-// CrosshairTime is the time scale's crosshair label: dateFormat "dd MMM 'yy", then, when the
-// time is visible, the time three spaces later. t is chart time (see Shift).
+// CrosshairTime is the time scale's crosshair label: TradingView's weekday, then Lightweight
+// Charts' dateFormat "dd MMM 'yy" and, when the time is visible, the time three spaces later. t
+// is chart time (see Shift).
 func CrosshairTime(t int64, f TimeFormat) string {
 	u := time.Unix(t, 0).UTC()
 	switch {
 	case !f.TimeVisible:
-		return u.Format("02 Jan '06")
+		return u.Format("Mon 02 Jan '06")
 	case f.SecondsVisible:
-		return u.Format("02 Jan '06   15:04:05")
+		return u.Format("Mon 02 Jan '06   15:04:05")
 	}
-	return u.Format("02 Jan '06   15:04")
+	return u.Format("Mon 02 Jan '06   15:04")
+}
+
+// FormatPercent is the percent axis' label: FormatIndexed and %.
+func FormatPercent(v float64) string {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return "—"
+	}
+	return FormatIndexed(v) + "%"
+}
+
+// FormatIndexed is the index axis' label, PriceFormatter(100, 1).format: 2 decimals without
+// thousands separators, and the minus sign U+2212, which is as wide as a plus.
+func FormatIndexed(v float64) string {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return "—"
+	}
+	sign := ""
+	if v < 0 {
+		sign = "−"
+	}
+	// Round v*100 half up as the library does; %.2f rounds 0.125 to 0.12.
+	a := math.Abs(v)
+	whole := math.Floor(a)
+	frac := math.Round(a*100) - whole*100
+	if frac >= 100 {
+		whole, frac = whole+1, frac-100
+	}
+	return fmt.Sprintf("%s%.0f.%02.0f", sign, whole, frac)
+}
+
+// FormatVolume is the legend's volume: under 1,000 as is (up to 2 decimals), then 2 decimals
+// and a K, M, B or T suffix after a space. A value that rounds up to 1,000 of a unit prints in
+// the next unit; T is the last, so it just grows.
+func FormatVolume(v float64) string {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return "—"
+	}
+	divs := []float64{1, 1e3, 1e6, 1e9, 1e12}
+	suffix := []string{"", " K", " M", " B", " T"}
+	a := math.Abs(v)
+	i := 0
+	for i < len(divs)-1 && a >= divs[i+1] {
+		i++
+	}
+	// Rounding to 2 decimals can reach 1,000 of this unit; use the next one then.
+	if i < len(divs)-1 && math.Round(a/divs[i]*100)/100 >= 1000 {
+		i++
+	}
+	s := strconv.FormatFloat(v/divs[i], 'f', 2, 64)
+	if i == 0 && strings.Contains(s, ".") {
+		s = strings.TrimRight(strings.TrimRight(s, "0"), ".")
+	}
+	return s + suffix[i]
+}
+
+// FormatChange is the legend's change from prev to cur: the absolute change in price digits
+// with a sign, then the percent in parentheses. A part that prints as zero has no sign. It is
+// empty when prev is 0 or NaN.
+func FormatChange(prev, cur float64) string {
+	if prev == 0 || math.IsNaN(prev) || math.IsNaN(cur) || math.IsInf(prev, 0) || math.IsInf(cur, 0) {
+		return ""
+	}
+	d := cur - prev
+	sign := ""
+	switch {
+	case d > 0:
+		sign = "+"
+	case d < 0:
+		sign = "−"
+	}
+	abs := FormatPrice(math.Abs(d))
+	pct := FormatIndexed(math.Abs(d) / math.Abs(prev) * 100)
+	// The sign follows the printed digits, so a change too small to show prints without one.
+	absSign, pctSign := sign, sign
+	if !strings.ContainsAny(abs, "123456789") {
+		absSign = ""
+	}
+	if !strings.ContainsAny(pct, "123456789") {
+		pctSign = ""
+	}
+	return absSign + abs + " (" + pctSign + pct + "%)"
+}
+
+// quoteSuffixes are the quote assets VolumeUnit strips, longest first. TUSD is left out: only
+// Binance lists TUSD pairs, and elsewhere stripping it before USD would turn DOTUSD into "DO".
+var quoteSuffixes = []string{"FDUSD", "USDT", "USDC", "BUSD", "USD", "EUR", "GBP", "TRY", "BTC", "ETH", "BNB"}
+
+// VolumeUnit is the base asset of symbol, the unit of its volume: the exchange prefix and the
+// first matching quote suffix removed. It is empty when no known quote suffix matches.
+func VolumeUnit(symbol string) string {
+	binance := strings.HasPrefix(symbol, "BINANCE:")
+	if i := strings.LastIndexByte(symbol, ':'); i >= 0 {
+		symbol = symbol[i+1:]
+	}
+	if binance && len(symbol) > len("TUSD") && strings.HasSuffix(symbol, "TUSD") {
+		return symbol[:len(symbol)-len("TUSD")]
+	}
+	for _, q := range quoteSuffixes {
+		if len(symbol) > len(q) && strings.HasSuffix(symbol, q) {
+			return symbol[:len(symbol)-len(q)]
+		}
+	}
+	return ""
 }
 
 // Shift is what web/js/chart.js adds to bar times before handing them to the chart: the local

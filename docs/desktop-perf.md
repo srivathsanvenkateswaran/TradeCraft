@@ -1,0 +1,201 @@
+# Desktop chart: measurements on the reference Mac
+
+These are the numbers for the native chart at the end of stage 1a. Later releases are measured the same way
+and compared with them. The limits come from the
+[design](superpowers/specs/2026-12-06-native-desktop-design.md).
+
+| | Limit | Measured, as the app draws by default |
+| --- | --- | --- |
+| Build p99, candles | 1.5 ms | 1.42 ms |
+| Build p99, other types | 3.0 ms | 1.96 ms at most (line with markers, zoomed out) |
+| Frame p99 | 8 ms | 7.47 ms at most (step line, zoomed out) |
+| Frames per second while panning | 59.0 | 59.9 at least |
+| Footprint, idle | 150 MB | 60 MB |
+| Idle for 10 s | 0 ms of CPU, 0 frames | **0.41 ms**, 0 frames |
+| Peak footprint, 1,280 bars in view | 250 MB | 242 MB at most (area) |
+| Peak footprint, zoomed out | 300 MB | 281 MB at most (baseline) |
+| Footprint 30 s after panning | 20 MB over idle | **53 MB over idle** (candles, 113 MB) |
+
+The two in bold miss their limit. [Footprint after panning](#footprint-after-panning) and
+[Idle CPU](#idle-cpu) say why.
+
+The margin under 250 MB is thin. With 1,280 bars in view, area peaks at 242 MB, and line with markers and kagi
+at 240. The same run repeated gave peaks up to 10 MB apart, so another run can go over the limit without any
+change to the app.
+
+## After the TradingView corrections
+
+Baseline, Kagi and columns changed after the run above (Baseline's base moved to the middle of the plot, Kagi's
+width follows the zoom, columns are coloured by the previous close). They were measured again on 7 December 2026
+at 21:48, at commit 82c086f, the same way, with the Mac unlocked and kept awake. Peak footprint in MB and build p99
+in ms, as the app draws by default (rectangles):
+
+| | 1,280 bars: build | peak | after | Zoomed out: build | peak |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| baseline | 1.61 | 228 | 124 | 2.03 | 251 |
+| kagi | 1.55 | 234 | 124 | 1.79 | 233 |
+| columns | 1.16 | 207 | 109 | 1.35 | 220 |
+
+All three are within every limit, and Baseline zoomed out fell from 281 to 251 MB. Idle, candles stood at 59 MB
+and used 0.33 ms of CPU in 10 s with no frames.
+
+## How it was measured
+
+- Apple M4 with 10 cores and 16 GB, macOS 26.6.2, the built-in display at 2× and 60 Hz, Go 1.27.1, Gio
+  v0.10.3.
+- [`cmd/tradecraft-desktop/perf.sh`](../cmd/tradecraft-desktop/perf.sh) without arguments, on 7 December 2026
+  from 18:33 to 19:05. It takes about half an hour. The window is 1280 × 832 points with the title bar, and
+  the chart has the 50,000 one-hour bars in `internal/desktop/chart/fixture` and an EMA.
+- Every row below was measured at commit dd2f59c, unless it says 1ed9723. That is the commit before the
+  changes described here, measured the same way from 17:14 to 17:45 the same day.
+- The screen was unlocked all the time. The Mac was in use: a Firefox tab kept one core busy during both
+  runs, and macOS' photo analysis a second one until about 17:32, in the first.
+
+Build is the time to lay out a frame. Frame is that plus submitting it to the GPU. Both include the toolbar.
+Footprint is what `footprint -p` prints, the number in Activity Monitor, in MB of 1024 × 1024 bytes. It is
+sampled about once a second, and the peak is the highest sample. The same run repeated gave peaks up to
+10 MB apart.
+
+## Every type, drawn as rectangles
+
+This is the default: each candle and each volume bar is its own rectangle. The times are the 99th percentile
+in ms, the footprints are in MB. "After" is the footprint 30 s after panning stopped.
+
+| | 1,280 bars: build | frame | fps | peak | after | Zoomed out, 2,400 bars: build | frame | fps | peak |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| candles | 1.25 | 5.13 | 60.0 | 212 | 113 | 1.42 | 6.95 | 60.0 | 232 |
+| hollow | 1.17 | 5.56 | 60.0 | 218 | 118 | 1.43 | 7.04 | 60.0 | 230 |
+| bars | 1.25 | 5.11 | 60.0 | 211 | 113 | 1.39 | 6.74 | 60.0 | 225 |
+| heikin | 1.29 | 5.29 | 60.0 | 213 | 114 | 1.52 | 7.20 | 60.0 | 234 |
+| line | 1.51 | 5.13 | 60.0 | 222 | 121 | 1.74 | 6.61 | 60.0 | 240 |
+| linemarkers | 1.56 | 5.48 | 60.0 | 240 | 137 | 1.96 | 7.24 | 60.0 | 267 |
+| step | 1.61 | 5.47 | 60.0 | 229 | 127 | 1.94 | 7.47 | 60.0 | 270 |
+| area | 1.44 | 5.24 | 60.0 | 242 | 126 | 1.76 | 6.34 | 60.0 | 254 |
+| baseline | 1.44 | 5.25 | 60.0 | 239 | 126 | 1.80 | 6.90 | 60.0 | 281 |
+| columns | 1.19 | 5.41 | 60.0 | 209 | 111 | 1.33 | 6.02 | 60.0 | 214 |
+| renko | 1.09 | 4.89 | 60.0 | 199 | 102 | 1.12 | 5.87 | 60.0 | 210 |
+| linebreak | 1.31 | 5.13 | 60.0 | 203 | 106 | 1.26 | 5.92 | 60.0 | 216 |
+| range | 1.27 | 5.47 | 60.0 | 210 | 111 | 1.43 | 6.84 | 60.0 | 226 |
+| kagi | 1.57 | 5.11 | 60.0 | 240 | 129 | 1.94 | 5.87 | 59.9 | 249 |
+| pnf | 1.61 | 5.23 | 59.9 | 226 | 123 | 1.02 | 5.20 | 60.0 | 213 |
+
+Point & figure makes 413 columns of the 50,000 bars, so it has all of them in view in both runs. Idle,
+candles stand at 60 MB both 20 s and 29 s after the first frame.
+
+## Every type, drawn as paths
+
+With `-paths` all candles and volume bars of one colour are one path.
+
+| | 1,280 bars: build | frame | fps | peak | after | Zoomed out, 2,400 bars: build | frame | fps | peak |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| candles | 1.84 | 4.49 | 60.0 | 248 | 143 | 2.36 | 5.56 | 60.0 | 272 |
+| hollow | 1.86 | 4.56 | 60.0 | 274 | 163 | 2.33 | 5.50 | 60.0 | 284 |
+| bars | 1.82 | 4.54 | 60.0 | 245 | 140 | 2.33 | 5.53 | 60.0 | 252 |
+| heikin | 1.86 | 4.53 | 60.0 | 251 | 146 | 2.32 | 5.52 | 59.9 | 278 |
+| line | 1.67 | 4.78 | 59.9 | 252 | 146 | 2.05 | 5.57 | 59.9 | 265 |
+| linemarkers | 1.76 | 5.16 | 60.0 | 284 | 155 | 2.19 | 6.22 | 60.0 | 294 |
+| step | 1.72 | 5.18 | 60.0 | 256 | 144 | 2.19 | 6.14 | 60.0 | 262 |
+| area | 1.67 | 4.95 | 60.0 | 325 | 157 | 1.98 | 5.59 | 60.0 | 366 |
+| baseline | 1.56 | 4.86 | 60.0 | 311 | 152 | 1.97 | 5.67 | 60.0 | 366 |
+| columns | 1.72 | 4.44 | 60.0 | 236 | 134 | 2.06 | 4.96 | 60.0 | 250 |
+| renko | 1.45 | 4.46 | 60.0 | 230 | 128 | 1.79 | 4.86 | 60.0 | 237 |
+| linebreak | 1.60 | 4.73 | 60.0 | 235 | 132 | 1.92 | 4.98 | 60.0 | 247 |
+| range | 1.87 | 4.71 | 60.0 | 254 | 148 | 2.27 | 5.51 | 60.0 | 246 |
+| kagi | 1.55 | 4.90 | 60.0 | 291 | 172 | 1.92 | 5.74 | 60.0 | 303 |
+| pnf | 1.61 | 5.03 | 60.0 | 287 | 156 | 1.44 | 4.25 | 60.0 | 232 |
+
+## Why candles are rectangles
+
+The design left open whether candles are one path per colour or a rectangle each, and asked for the one that
+stays within the memory budget with less CPU. These are candles with 1,280 bars in view:
+
+| | Commit | Build p99 | Frame p99 | Peak footprint |
+| --- | --- | ---: | ---: | ---: |
+| Paths | 1ed9723 | 1.85 ms | 4.29 ms | 263 MB |
+| Rectangles | 1ed9723 | 1.42 ms | 5.13 ms | 223 MB |
+| Paths | dd2f59c | 1.84 ms | 4.49 ms | 248 MB |
+| Rectangles | dd2f59c | 1.25 ms | 5.13 ms | 212 MB |
+
+Paths were over both the build limit and the memory budget when this was decided, and are still over the
+build limit. A frame with rectangles takes 0.6 to 0.8 ms longer in all, because Gio submits each one on its
+own, and stays within 8 ms.
+
+## Memory of lines, dots and point & figure
+
+At 1ed9723 three types were over the budget even with rectangles. Peak footprint in MB, with rectangles:
+
+| | 1,280 bars, 1ed9723 | dd2f59c | Zoomed out, 1ed9723 | dd2f59c |
+| --- | ---: | ---: | ---: | ---: |
+| line with markers | 356 | 240 | 534 | 267 |
+| kagi | 251 | 240 | 280 | 249 |
+| point & figure | 256 | 226 | 227 | 213 |
+
+With a copy of Gio that prints the sizes of its textures, and the categories that `footprint` lists, the
+memory was in these places:
+
+- **Stencil textures.** Gio rasterises every path into a texture as large as the path's bounds and packs
+  those of a frame into one. The dots of a line with markers were spread over 7 paths with 1,280 bars in
+  view, and more zoomed out, so that no two dots in a path overlapped. Each of these paths had the bounds of
+  the whole line. The texture had 74 MB, and 107 MB zoomed out. The dots are one shape now, as in Lightweight
+  Charts, and lines, dots, fills, X and O are drawn in strips 128 pixel columns wide (`fillStrips`). A strip
+  is only as tall as the prices move in it. The texture for a line with markers now has 2 to 6 MB.
+- **Garbage.** Parsing the 50,000 bars leaves about 20 MB. When more bars come into view, Gio's vertex buffer
+  grows by a quarter at a time: on the way to 4 MB for a Kagi chart it allocates 25 MB. While the chart pans
+  it hardly allocates, so Go took seconds to collect this. The app now gives memory back to macOS after the
+  first frame of a load or a chart type, and when there are over a quarter more bars in view than before
+  (`leavesGarbage`). It also lets garbage grow to half of what is in use instead of all of it.
+
+What is left is mostly not the chart's. With only 40 candles in view the footprint was 200 MB while panning
+at 1ed9723: about 90 MB of it is memory that Metal holds while the window redraws at 60 fps, and 48 MB the
+window's three buffers.
+
+Some peaks are higher than at 1ed9723. These are the ones that rose by more than the 10 MB between repeats, in
+MB:
+
+| | Bars in view | 1ed9723 | dd2f59c |
+| --- | --- | ---: | ---: |
+| baseline, default | zoomed out | 265 | 281 |
+| area, `-paths` | 1,280 | 263 | 325 |
+| area, `-paths` | zoomed out | 285 | 366 |
+| baseline, `-paths` | 1,280 | 271 | 311 |
+| baseline, `-paths` | zoomed out | 291 | 366 |
+| kagi, `-paths` | 1,280 | 260 | 291 |
+| kagi, `-paths` | zoomed out | 292 | 303 |
+| point & figure, `-paths` | 1,280 | 271 | 287 |
+
+With `-paths`, the strips of area and baseline are packed next to the textures of the volume bars' paths,
+which are as wide as the plot, and leave much of the common texture empty. Nothing uses that combination by
+default. I didn't look into why the other rows rose.
+
+## Footprint after panning
+
+30 s after panning, candles with rectangles stand at 113 MB. A chart that never moved stands at 60 MB. The
+limit is 20 MB over that, so this is 33 MB too much. At 1ed9723 it was 125 MB.
+
+The textures aren't the reason. Metal frees its 90 MB by itself within 5 s of the last frame. This is where
+the rest is, by `footprint`'s categories, about 28 s after 8 s of panning:
+
+| MB | Never moved | After panning |
+| --- | ---: | ---: |
+| Window buffers (IOSurface) | 16 | 48 |
+| Go's memory | 21 | 38 |
+| Total footprint | 59 | 110 |
+
+While a window redraws, macOS gives its layer three buffers of 16 MB, and the layer keeps them. Go's part is
+the vertex and drawing buffers for 1,280 bars, kept for the next frame, and some garbage.
+
+The experiment was to draw one more frame 1 s after the view last changed, so that Gio could drop the textures
+that no frame uses. It drew one frame and then none, and the footprint was the same 110 MB. So it isn't in
+the app.
+
+What does free two of the three buffers is to change the `drawableSize` of the window's `CAMetalLayer` and set
+it back, once, 2 s after the last frame. In a trial that left 79 MB, 20 over idle. That isn't in the app
+either: it reaches past Gio into a layer that Gio owns, and relies on what macOS does with the buffers, which
+isn't documented.
+
+## Idle CPU
+
+A still chart draws no frames, and the process used 0.41 ms of CPU in 10 s, 0.004%. The limit says 0 ms. At
+1ed9723 it was 0.48 ms, and two more runs without `footprint` gave 0.30 and 0.49 ms. A Go program that does
+nothing but sleep and read its own CPU time uses 0.06 to 0.15 ms in 10 s. So part of it is Go's runtime and
+the measurement itself. I didn't look for the rest.

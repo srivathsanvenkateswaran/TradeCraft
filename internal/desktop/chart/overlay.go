@@ -1,0 +1,161 @@
+// The labels are ported from TradingView Lightweight Charts, Apache-2.0,
+// src/renderers/price-axis-view-renderer.ts, src/renderers/time-axis-view-renderer.ts and
+// src/views/price-axis/crosshair-price-axis-view.ts, and the crosshair's marker from
+// src/renderers/marks-renderer.ts.
+
+package chart
+
+import (
+	"image"
+	"image/color"
+	"math"
+
+	"gioui.org/f32"
+	"gioui.org/layout"
+	"gioui.org/op/clip"
+	"gioui.org/op/paint"
+
+	"tradecraft/internal/desktop/chart/dash"
+	"tradecraft/internal/desktop/chart/scale"
+)
+
+// The crosshair's marker in dp, Lightweight Charts' defaults.
+const (
+	crossMarkerRadius = 4.0
+	crossMarkerBorder = 2.0
+)
+
+// drawOverlay draws what goes on top of the body in every frame: the crosshair with its labels,
+// the labels with the last price and the volume, and the legend.
+func (c *Chart) drawOverlay(gtx layout.Context, f *frame) {
+	ops := gtx.Ops
+	lw := f.lineWidth()
+
+	// The crosshair's vertical line is on the hovered bar, the horizontal one at the pointer.
+	if f.hover >= 0 {
+		pc := clip.Rect(f.plot).Push(ops)
+		x := f.px(f.view.X(float64(f.hover))) - lw/2
+		y := f.px(f.hoverY) - lw/2
+		p := dash.LargeDashed(float64(lw))
+		b := &c.batch
+		b.dash = c.dashedH(b.dash[:0], 0, f.plot.Dx(), y, lw, p)
+		b.dash = c.dashedV(b.dash, x, 0, f.plot.Dy(), lw, p)
+		c.fillRects(ops, b.dash, c.Theme.Crosshair)
+		if pt, r, ok := c.crosshairMarker(f); ok {
+			dot := func(r float32, col color.NRGBA) {
+				var p clip.Path
+				p.Begin(ops)
+				circle(&p, pt, r)
+				paint.FillShape(ops, col, clip.Outline{Path: p.End()}.Op())
+			}
+			dot(r+float32(crossMarkerBorder*f.ratio), c.Theme.Bg)
+			dot(r, c.barColor(f, f.hover))
+		}
+		pc.Pop()
+	}
+
+	ac := clip.Rect(f.priceAxis()).Push(ops)
+	c.lastPrice(gtx, f)
+	if f.hover >= 0 {
+		c.priceTag(gtx, f, f.hoverY, crossPadY, f.ps.Conv.PriceLabel(f.ps.Price(f.hoverY)), "", c.Theme.CrosshairLabel)
+	}
+	ac.Pop()
+
+	if f.hover >= 0 {
+		tc := clip.Rect(f.timeAxis()).Push(ops)
+		c.timeTag(gtx, f)
+		tc.Pop()
+	}
+
+	c.legend(gtx, f)
+}
+
+// crosshairMarker is the dot that the crosshair puts on the hovered bar's close, for the types that are
+// a line: its middle and its radius without the border, in device pixels. There is none on a bar
+// without a price. As the markers of the line it is centred on a whole pixel column but not on a row.
+func (c *Chart) crosshairMarker(f *frame) (pt f32.Point, r float32, ok bool) {
+	switch c.disp.typ {
+	case Line, LineMarkers, StepLine, Area, Baseline, Kagi:
+	default:
+		return pt, 0, false
+	}
+	if f.hover < 0 || !finite(c.disp.bars[f.hover].Close) {
+		return pt, 0, false
+	}
+	odd := float64(f.lineWidth()%2) / 2
+	x, y := float64(f.px(f.view.X(float64(f.hover))))+odd, f.ps.Y(c.disp.bars[f.hover].Close)*f.ratio
+	return f32.Pt(float32(x), float32(y)), float32(crossMarkerRadius*f.ratio + odd), true
+}
+
+// priceTag is a filled label on the price axis centred on y (dp), as PriceAxisViewRenderer draws
+// the last-value and crosshair labels, with pad dp more above and below the text than the former.
+// With a countdown it has a second row of the same height, and it is the first that is centred on y.
+func (c *Chart) priceTag(gtx layout.Context, f *frame, y, pad float64, s, countdown string, bg color.NRGBA) {
+	w := c.axisTextWidth(gtx, f, zeros(s, '2'))
+	size := countdownSize(countdown)
+	if countdown != "" {
+		w = max(w, c.axisTextWidth(gtx, f, size))
+	}
+	row := f.priceTagBox(y, pad, math.Ceil(w))
+	box := row
+	if countdown != "" {
+		box.Max.Y += row.Dy()
+	}
+	rad := f.px(2)
+	paint.FillShape(gtx.Ops, bg, clip.RRect{Rect: box, NE: rad, SE: rad}.Op(gtx.Ops))
+	// The text is placed by the middle of size's ink.
+	put := func(s, size string, col color.NRGBA, row image.Rectangle) {
+		base := float64(row.Min.Y+row.Max.Y)/2 + c.inkMiddle(gtx, size, c.Theme.SmallWeight)
+		c.axisText(gtx, s, col, c.Theme.SmallWeight, row.Min.X+f.px(textInset), scale.Round(base))
+	}
+	put(s, s, contrast(bg), row)
+	if countdown != "" {
+		put(countdown, size, countdownColor(bg), row.Add(image.Pt(0, row.Dy())))
+	}
+}
+
+// priceTagBox is the box of a priceTag with a text w dp wide: border, tick and paddings around it.
+func (f *frame) priceTagBox(y, pad, w float64) image.Rectangle {
+	h := f.tagRows(pad)
+	top := f.px(y) - h/2
+	return image.Rect(f.plot.Max.X, top, f.plot.Max.X+f.px(axisBorder+axisTick+2*axisPadInner+w), top+h)
+}
+
+// tagRows is how many device pixel rows a row of a priceTag has.
+func (f *frame) tagRows(pad float64) int {
+	h := f.px(fontSize + 2*(tagPadY+pad))
+	if h%2 != f.lineWidth()%2 {
+		h++
+	}
+	return h
+}
+
+// timeTag is the hovered bar's time on the time axis, as TimeAxisViewRenderer draws it.
+func (c *Chart) timeTag(gtx layout.Context, f *frame) {
+	s := scale.CrosshairTime(c.disp.times[f.hover], c.data.Time)
+	w := c.axisTextWidth(gtx, f, zeros(s, '1'))
+	x1, box := f.timeTagBox(f.view.X(float64(f.hover)), float64(scale.Round(w)))
+	rad := f.px(2)
+	paint.FillShape(gtx.Ops, c.Theme.CrosshairLabel, clip.RRect{Rect: box, SE: rad, SW: rad}.Op(gtx.Ops))
+	// Centred by "Apr0" whatever the time is, so that the text doesn't move up and down.
+	base := float64(timeTextY*f.ratio) + c.inkMiddle(gtx, "Apr0", c.Theme.SmallWeight)
+	c.axisText(gtx, s, contrast(c.Theme.CrosshairLabel), c.Theme.SmallWeight, f.px(x1+timePadX), f.plot.Max.Y+scale.Round(base))
+}
+
+// timeTagBox is the box of the time tag at x dp with a text w dp wide, and its left edge in dp. The
+// box is kept within the plot's width and covers the axis' border.
+func (f *frame) timeTagBox(x, w float64) (x1 float64, box image.Rectangle) {
+	w += 2 * timePadX
+	left := func() float64 { return math.Floor(x-w/2) + 0.5 }
+	x1 = left()
+	if x1 < 0 {
+		x -= x1
+		x1 = left()
+	} else if over := x1 + w - f.plotW; over > 0 {
+		x -= over
+		x1 = left()
+	}
+	ay := f.plot.Max.Y
+	h := f.px(math.Ceil(axisBorder + axisTick + fontSize + 2*timePadY))
+	return x1, image.Rect(f.px(x1), ay, f.px(x1+w), ay+h)
+}

@@ -1,10 +1,15 @@
+// The axes' sizes are ported from TradingView Lightweight Charts, Apache-2.0,
+// src/gui/time-axis-widget.ts, src/gui/price-axis-widget.ts, src/gui/chart-widget.ts,
+// src/gui/internal-layout-sizes-hints.ts and
+// src/renderers/price-axis-renderer-options-provider.ts.
+
 package chart
 
 import (
 	"image"
 	"math"
+	"time"
 
-	"gioui.org/font"
 	"gioui.org/layout"
 
 	"tradecraft/internal/desktop/chart/scale"
@@ -15,24 +20,31 @@ import (
 const (
 	fontSize     = scale.FontSize
 	axisBorder   = 1.0
-	axisTick     = 5.0                                  // tickLength
-	axisPadInner = fontSize / 12 * axisTick             // paddingInner and paddingOuter
-	labelOffset  = 5.0                                  // Constants.LabelOffset
-	tagPadY      = 2.5 / 12 * fontSize                  // price label paddingTop and paddingBottom
-	timePadY     = 3.0 / 12 * fontSize                  // time axis paddingTop and paddingBottom
-	timePadX     = 9.0 / 12 * fontSize                  // crosshair time label paddingHorizontal
-	timeBottom   = 4.0 / 12 * fontSize                  // labelBottomOffset
-	textInset    = axisBorder + axisTick + axisPadInner // where axis text starts
+	axisTick     = 5.0                                             // tickLength
+	axisPadInner = fontSize / 12.0 * axisTick                      // paddingInner and paddingOuter
+	labelOffset  = 5.0                                             // Constants.LabelOffset
+	tagPadY      = 2.5 / 12 * fontSize                             // price label paddingTop and paddingBottom
+	crossPadY    = 2.0 / 12 * fontSize                             // what the crosshair's price label has on top of that
+	timePadY     = 3.0 / 12 * fontSize                             // time axis paddingTop and paddingBottom
+	timePadX     = 9.0 / 12 * fontSize                             // crosshair time label paddingHorizontal
+	timeTextY    = axisBorder + axisTick + timePadY + fontSize/2.0 // the middle of the text
+	timeBottom   = 4.0 / 12 * fontSize                             // labelBottomOffset
+	textInset    = axisTick + axisPadInner                         // where a price label's text starts; a tick's is rounded to dp
 	// axisShrink is how much narrower the labels must get before the price axis shrinks,
 	// so it doesn't jitter by a pixel as prices change.
 	axisShrink = 6
 )
 
-// timeAxisHeight is TimeAxisWidget.optimalHeight.
-var timeAxisHeight = math.Ceil(axisBorder + axisTick + fontSize + 2*timePadY + timeBottom)
+// timeAxisHeight is TimeAxisWidget.optimalHeight made even (suggestTimeScaleHeight), in dp at any
+// ratio.
+var timeAxisHeight = func() float64 {
+	h := math.Ceil(axisBorder + axisTick + fontSize + 2*timePadY + timeBottom)
+	return h + math.Mod(h, 2)
+}()
 
-// frame is one frame's scales: everything draw needs, in dp unless noted.
+// frame is one frame's scales: everything drawing needs, in dp unless noted.
 type frame struct {
+	now    time.Time // by the chart's clock, for the countdown
 	ratio  float64
 	size   image.Point     // device px
 	plot   image.Rectangle // device px, at the chart's origin
@@ -46,63 +58,89 @@ type frame struct {
 	dhi    int
 
 	ps      scale.PriceScale
-	vs      scale.PriceScale
+	volume  bool             // whether the volume histogram shows
+	vs      scale.PriceScale // its scale, zero when it doesn't
 	minMove float64
 	ticks   []scale.PriceTick
 	labels  []scale.TimeLabel
 
-	last   int     // index of the last bar
-	tagIdx int     // the last visible bar, whose close the price tag shows
-	hover  int     // hovered bar, -1 when the crosshair is off
-	hoverY float64 // crosshair y, dp
+	last    int     // index of the last bar
+	lineIdx int     // the last bar that has a price, which the price line shows, or -1
+	tagIdx  int     // the last one that isn't right of the plot, which the price tag shows, or -1
+	volIdx  int     // the last one of those that has a volume, which the volume label shows, or -1
+	hover   int     // hovered bar, -1 when the crosshair is off
+	hoverY  float64 // crosshair y, dp
 }
 
 // compute works out the frame's scales. The price axis is as wide as its widest label, and
 // the labels depend on the visible bars, which depend on the plot width: so compute lays out
-// with last frame's width and lays out again only if the labels no longer fit.
+// with last frame's width and lays out again only if the labels no longer fit. After the first
+// time the axis only gets wider, so that this ends. In Percent and Indexed another first bar changes
+// every label, and it can take a few rounds. Layout skips it when preKey says nothing it reads has
+// changed.
 func (c *Chart) compute(gtx layout.Context) (frame, bool) {
-	f := frame{ratio: float64(gtx.Metric.PxPerDp), size: gtx.Constraints.Max, hover: -1}
+	f := frame{now: c.now(), ratio: float64(gtx.Metric.PxPerDp), size: gtx.Constraints.Max, hover: -1}
 	c.ratio = f.ratio
-	if c.data == nil || len(c.data.Bars) == 0 || f.ratio <= 0 {
+	if c.data == nil || len(c.disp.bars) == 0 || f.ratio <= 0 {
+		c.lastVisible = 0
 		return f, false
 	}
-	if c.axisW == 0 {
+	// The kept width can be more than there is room for now, from a wider window or from longer labels.
+	// Then the labels aren't measured below, so start again.
+	if c.axisW == 0 || f.plotWidth(c.axisW) < minPlot {
 		c.axisW = 60
 	}
 	// A new series is shown from its last 160 bars with the final plot width, so the reset
-	// is redone if the axis width changes.
-	fresh := c.fresh
-	for pass := 0; pass < 2; pass++ {
-		c.fresh = fresh
+	// is redone if the axis width changes. So is fitting the view to the plot: one that is only there
+	// until the axis has its width must not leave its limits on the view.
+	fresh, view, hold := c.fresh, c.view, c.hold
+	for pass := 0; pass < 5; pass++ {
+		c.fresh, c.view, c.hold = fresh, view, hold
 		if !c.computeScales(gtx, &f) {
 			return f, false
 		}
 		need := c.priceAxisWidth(gtx, &f)
-		if need > c.axisW || need < c.axisW-axisShrink {
+		if need > c.axisW || pass == 0 && need < c.axisW-axisShrink {
 			c.axisW = need
 			continue
 		}
 		break
 	}
+	if !c.auto && c.manual == nil {
+		c.freeze(&f)
+	}
+	c.setHover(&f)
 	return f, true
 }
 
+// minPlot is the smallest plot that is drawn, in device pixels each way.
+const minPlot = 10
+
+// plotWidth is how wide the plot is next to a price axis of axisW dp, in device pixels.
+func (f *frame) plotWidth(axisW int) int { return f.size.X - int(math.Round(float64(axisW)*f.ratio)) }
+
 func (c *Chart) computeScales(gtx layout.Context, f *frame) bool {
-	d := c.data
-	n := len(d.Bars)
+	d := &c.disp
+	n := len(d.bars)
 	r := f.ratio
 	f.axisW = float64(c.axisW)
 	f.axisH = timeAxisHeight
-	pw := f.size.X - int(math.Round(f.axisW*r))
-	ph := f.size.Y - int(math.Round(f.axisH*r))
-	if pw < 10 || ph < 10 {
+	pw := f.plotWidth(c.axisW)
+	// ChartWidget rounds the last pane's height up to a whole device pixel.
+	ph := int(math.Ceil(float64(f.size.Y) - f.axisH*r))
+	if pw < minPlot || ph < minPlot {
+		f.plot = image.Rectangle{}
 		return false
 	}
 	f.plot = image.Rect(0, 0, pw, ph)
 	f.plotW, f.plotH = float64(pw)/r, float64(ph)/r
 
 	c.view.N = n
+	held := c.hold.view == c.view
 	c.view.SetWidth(f.plotW)
+	if held { // a new plot width can move the view, but that isn't the user moving it
+		c.hold.view = c.view
+	}
 	if c.fresh {
 		c.view.Reset()
 		c.fresh = false
@@ -118,53 +156,118 @@ func (c *Chart) computeScales(gtx layout.Context, f *frame) bool {
 
 	// Autoscale on the bars in the strict visible range and the overlays there, as the price
 	// scale does; drawing covers one bar more each side.
+	f.volume = c.ShowVolume && !d.typ.PriceOnly()
 	pmin, pmax := math.Inf(1), math.Inf(-1)
 	vmax := 0.0
 	for i := f.lo; i <= f.hi; i++ {
-		b := d.Bars[i]
-		pmin, pmax = math.Min(pmin, b.Low), math.Max(pmax, b.High)
-		vmax = math.Max(vmax, b.Volume)
+		if lo, hi := d.span(i); finite(lo) && finite(hi) {
+			pmin, pmax = math.Min(pmin, lo), math.Max(pmax, hi)
+		}
+		if v := d.bars[i].Volume; finite(v) {
+			vmax = max(vmax, v)
+		}
 	}
-	for _, l := range d.Lines {
-		for i := f.lo; i <= f.hi && i < len(l.Values); i++ {
-			if v := l.Values[i]; !math.IsNaN(v) && !math.IsInf(v, 0) {
+	for _, l := range c.data.Lines {
+		if !c.shows(l) {
+			continue
+		}
+		for _, v := range l.Values[f.lo : f.hi+1] {
+			if finite(v) {
 				pmin, pmax = math.Min(pmin, v), math.Max(pmax, v)
 			}
 		}
 	}
-	f.minMove = scale.MinMove(scale.Precision(d.Bars[n-1].Close))
-	f.ps = scale.NewPriceScale(f.plotH, pmin, pmax, f.minMove)
-	f.vs = scale.NewVolumeScale(f.plotH, vmax)
-	f.ticks = f.ps.Ticks(fontSize, f.minMove)
-	f.labels = scale.Labels(c.view, &c.marks, c.times, fontSize, d.Time)
-	f.tagIdx = f.hi
-
-	if c.hovering {
-		x, y := float64(c.hover.X)/r, float64(c.hover.Y)/r
-		if x >= 0 && x < f.plotW && y >= 0 && y < f.plotH {
-			f.hover = max(0, min(c.view.IndexAt(x), n-1))
-			f.hoverY = y
+	if pmin > pmax { // none of the bars in view has a price
+		return false
+	}
+	f.lineIdx, f.tagIdx = d.lastPriced(n-1), d.lastPriced(f.hi)
+	last := 1.0 // what web/js/chart.js takes without a price
+	if f.lineIdx >= 0 {
+		last = d.bars[f.lineIdx].Close
+	}
+	f.minMove = scale.MinMove(scale.Precision(last))
+	if conv := c.conv(f); c.manual != nil && conv.Mode == c.mode {
+		conv.Log = c.manualLog
+		f.ps = scale.ManualPriceScale(f.plotH, *c.manual, conv, c.inverted)
+	} else {
+		f.ps = scale.NewPriceScaleIn(f.plotH, pmin, pmax, f.minMove, conv, c.inverted)
+	}
+	f.vs, f.volIdx = scale.PriceScale{}, -1
+	if f.volume {
+		f.vs = scale.NewVolumeScale(f.plotH, vmax)
+		f.volIdx = f.hi
+		for f.volIdx >= 0 && !finite(d.bars[f.volIdx].Volume) {
+			f.volIdx--
 		}
 	}
+	f.ticks = f.ps.Ticks(fontSize, f.minMove)
+	f.labels = scale.Labels(c.view, &c.marks, d.times, fontSize, c.data.Time)
 	return true
 }
 
+// conv is the mode the frame is drawn in. Percent and Indexed measure from the close of the first
+// bar in view that has one (Series.firstValue). Without such a bar, or when the close is 0, there
+// is nothing to measure from and the frame shows prices.
+func (c *Chart) conv(f *frame) scale.Conv {
+	if c.mode != scale.Percent && c.mode != scale.Indexed {
+		return scale.Conv{Mode: c.mode}
+	}
+	for _, b := range c.disp.bars[f.lo : f.hi+1] {
+		if !finite(b.Close) {
+			continue
+		}
+		if b.Close == 0 {
+			break
+		}
+		return scale.Conv{Mode: c.mode, Base: b.Close}
+	}
+	return scale.Conv{}
+}
+
+// setHover puts the crosshair of f where the pointer is. It is the only part of a frame that
+// depends on the pointer.
+func (c *Chart) setHover(f *frame) {
+	f.hover, f.hoverY = -1, 0
+	if !c.hovering {
+		return
+	}
+	x, y := float64(c.hover.X)/f.ratio, float64(c.hover.Y)/f.ratio
+	if c.dragging { // the crosshair stays on at the plot's edge (PaneWidget._setCrosshairPosition)
+		x, y = max(0, min(x, f.plotW-1)), max(0, min(y, f.plotH-1))
+	}
+	if x >= 0 && x < f.plotW && y >= 0 && y < f.plotH {
+		f.hover = max(0, min(f.view.IndexAt(x), f.last))
+		f.hoverY = y
+	}
+}
+
+// shows is whether the overlay l can be drawn: it has a value for each display bar.
+func (c *Chart) shows(l Overlay) bool { return len(l.Values) == len(c.disp.bars) }
+
 // priceAxisWidth is PriceAxisWidget.optimalWidth in dp: the widest of the first and last tick
-// labels, the price tag and the crosshair label at the top and bottom of the pane, plus the
-// axis' border, tick and paddings, made even.
+// labels, the labels with the last price, the countdown and the volume, and the crosshair's label at
+// the top and bottom of the pane, plus the axis' border, tick and paddings, made even.
 func (c *Chart) priceAxisWidth(gtx layout.Context, f *frame) int {
 	var labels []string
 	if len(f.ticks) > 0 {
-		labels = append(labels, scale.FormatPrice(f.ticks[0].Price), scale.FormatPrice(f.ticks[len(f.ticks)-1].Price))
+		labels = append(labels, f.ticks[0].Label, f.ticks[len(f.ticks)-1].Label)
 	}
-	labels = append(labels, scale.FormatPrice(c.data.Bars[f.tagIdx].Close))
+	if f.tagIdx >= 0 {
+		labels = append(labels, f.ps.Conv.PriceLabel(c.disp.bars[f.tagIdx].Close))
+	}
+	if s, ok := c.countdown(f); ok {
+		labels = append(labels, countdownSize(s))
+	}
+	if f.volIdx >= 0 {
+		labels = append(labels, scale.FormatVolume(c.disp.bars[f.volIdx].Volume))
+	}
 	top, bot := f.ps.Price(1), f.ps.Price(f.plotH-2)
 	labels = append(labels,
-		scale.FormatPrice(math.Floor(math.Min(top, bot))+0.11111111111111),
-		scale.FormatPrice(math.Ceil(math.Max(top, bot))-0.11111111111111))
+		f.ps.Conv.PriceLabel(math.Floor(math.Min(top, bot))+0.11111111111111),
+		f.ps.Conv.PriceLabel(math.Ceil(math.Max(top, bot))-0.11111111111111))
 	w := 0.0
 	for _, s := range labels {
-		w = math.Max(w, float64(c.measure(gtx, s, font.Normal).X)/f.ratio)
+		w = math.Max(w, c.axisTextWidth(gtx, f, zeros(s, '2')))
 	}
 	if w == 0 {
 		w = 34 // DefaultOptimalWidth

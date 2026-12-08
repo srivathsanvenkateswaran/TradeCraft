@@ -3,17 +3,21 @@
 // both axes, grid, crosshair and legend, with pan and cursor-anchored zoom.
 //
 // The geometry lives in the scale subpackage, which has no Gio imports. This package turns it
-// into ops: frame.go computes one frame's scales, draw.go paints them and input.go handles the
-// pointer. All coordinates the chart receives or keeps are local to the chart's own area.
+// into ops: frame.go computes one frame's scales, body.go draws the part of the chart that is
+// kept from frame to frame, overlay.go what goes on top of it in each frame, and input.go handles
+// the pointer and the keys. All coordinates the chart receives or keeps are local to the chart's own
+// area.
 package chart
 
 import (
+	"cmp"
 	"image/color"
 	"math"
-	"strings"
+	"slices"
+	"time"
 
 	"gioui.org/f32"
-	"gioui.org/font"
+	"gioui.org/io/key"
 	"gioui.org/op"
 	"gioui.org/text"
 
@@ -21,62 +25,23 @@ import (
 	"tradecraft/internal/series"
 )
 
-// Theme is the dark theme of web/css/app.css and the Lightweight Charts options in web/js/chart.js.
-type Theme struct {
-	Bg, Text, Muted, Border, Grid, Up, Down, Crosshair, CrosshairLabel color.NRGBA
-	Font                                                               font.Font
-}
-
-// Dark is the TradingView-style dark theme the browser UI uses.
-var Dark = Theme{
-	Bg:             Hex("#131722"),
-	Text:           Hex("#d1d4dc"),
-	Muted:          Hex("#787b86"),
-	Border:         Hex("#2a2e39"),
-	Grid:           color.NRGBA{42, 46, 57, 153}, // rgba(42,46,57,0.6)
-	Up:             Hex("#089981"),
-	Down:           Hex("#f23645"),
-	Crosshair:      Hex("#9598a1"),
-	CrosshairLabel: Hex("#131722"),
-}
-
-// Hex parses #rrggbb or #rrggbbaa.
-func Hex(s string) color.NRGBA {
-	s = strings.TrimPrefix(s, "#")
-	var v [4]uint8
-	v[3] = 255
-	for i := 0; i+1 < len(s) && i < 8; i += 2 {
-		var b uint8
-		for _, c := range s[i : i+2] {
-			b <<= 4
-			switch {
-			case c >= '0' && c <= '9':
-				b |= uint8(c - '0')
-			case c >= 'a' && c <= 'f':
-				b |= uint8(c - 'a' + 10)
-			case c >= 'A' && c <= 'F':
-				b |= uint8(c - 'A' + 10)
-			}
-		}
-		v[i/2] = b
-	}
-	return color.NRGBA{v[0], v[1], v[2], v[3]}
-}
-
-// Line is an overlay series (an indicator output) on the main pane, one value per bar, NaN
-// where empty. Like the browser's overlays (lastValueVisible: pane > 0) it gets no axis tag.
-type Line struct {
+// Overlay is a line (an indicator output) on the main pane, with one value per display bar
+// (see DisplayBars), NaN where empty. One with another number of values isn't shown. Like the
+// browser's overlays (lastValueVisible: pane > 0) it gets no axis tag.
+type Overlay struct {
 	Label  string
 	Color  color.NRGBA
 	Width  float32 // in dp
 	Values []float64
 }
 
-// Data is what the chart shows.
+// Data is what the chart shows. Once the chart has it, it and its slices are the chart's, and only the
+// chart's methods may change them: the chart draws from what it has recorded and doesn't notice other
+// changes.
 type Data struct {
 	Symbol, Tf, Provider string
-	Bars                 []series.Candle
-	Lines                []Line
+	Bars                 []series.Candle // in the order of their times, which are all different
+	Lines                []Overlay
 	// Shift is added to bar times for the time axis (scale.Shift): the local UTC offset for
 	// intraday charts, as web/js/chart.js does, zero for D and up.
 	Shift int64
@@ -90,27 +55,59 @@ type Chart struct {
 	// BatchPaths draws each colour's candles and volume bars as one path. Gio then rasterises
 	// the path into a stencil texture as big as its bounds (the whole plot), which costs GPU
 	// memory while the chart moves. When false, each rectangle is its own pixel-aligned
-	// clip.Rect, which Gio draws without a stencil pass but with more CPU.
+	// clip.Rect, which Gio draws without a stencil pass. That is the default, as it takes less memory
+	// and less time to lay out (docs/desktop-perf.md), though more to submit.
 	BatchPaths bool
+	// ShowVolume shows the volume histogram, for the types that have volume.
+	ShowVolume bool
 
 	shaper *text.Shaper
+	now    func() time.Time // see SetClock
 
 	data    *Data
-	times   []int64 // bar times plus Shift
+	tf      series.TF // data.Tf, zero if that isn't a timeframe
+	disp    display   // data.Bars as the chart type shows them
+	dataVer uint64    // goes up with every change of data or type; the cached body depends on it
 	weights []scale.Weight
 	marks   scale.TickMarks
 	view    scale.View
 	fresh   bool // reset the view on the next layout, once the plot width is known
+	hold    hold
+
+	mode     scale.Mode
+	inverted bool
+	auto     bool // fit the price scale to the bars in view
+	// manual is what the price scale shows while auto is off, in the units of mode. It is nil with
+	// auto on, and until a frame has a range to keep (see freeze). manualLog is the log formula the
+	// range was made with, without which it means nothing in Log.
+	manual    *scale.Range
+	manualLog scale.LogFormula
 
 	// Pointer state, in the chart's local device pixels.
 	hover    f32.Point
 	hovering bool
-	dragging bool
-	dragX    float32
+	dragging bool // the plot
+	dragPos  f32.Point
+
+	priceAxis, timeAxis byte // their addresses are the input tags of the axes; the chart's is its own
+	drag                axisDrag
+	lastPress           axisPress
+	heldKey             key.Name // the shortcut that is down (see handleKeys)
 
 	axisW       int     // price axis width in dp, kept across frames (see priceAxisWidth)
 	ratio       float64 // device pixels per dp, from the last layout
 	lastVisible int
+
+	last    frame  // the last frame Layout computed, kept while only the pointer moves
+	lastPre preKey // what it was computed from
+	lastOK  bool   // whether there was something to draw
+
+	body     op.Ops // the body's recording (see addBody)
+	bodyCall op.CallOp
+	bodyKey  bodyKey // what it was drawn from
+	bodyOK   bool    // whether there is one
+
+	bodyBuilds, scaleBuilds int // how often Layout made them, for tests
 
 	scratch op.Ops // for measuring text
 	batch   batch
@@ -118,69 +115,261 @@ type Chart struct {
 
 // New makes a chart that draws text with shaper.
 func New(shaper *text.Shaper, th Theme) *Chart {
-	return &Chart{Theme: th, shaper: shaper, BatchPaths: true}
+	return &Chart{Theme: th, shaper: shaper, now: time.Now, ShowVolume: true, auto: true}
 }
 
 // SetSeries shows a new symbol or timeframe: it replaces the data and resets the view to the
-// latest bars, as the browser does when it loads a chart. The chart keeps d and its slices.
+// latest bars, as the browser does when it loads a chart. It turns auto scale on, as a range kept
+// for other prices can leave the plot empty. The chart type, the mode and whether the scale is
+// inverted stay.
+//
+// The chart takes ownership of d and its slices. AppendBar and UpdateLastBar write to Bars and to the
+// lines' values in place and append to them, so pass a copy of what anything else still uses.
 func (c *Chart) SetSeries(d *Data) {
-	c.data = d
-	c.times = c.times[:0]
-	for _, b := range d.Bars {
-		c.times = append(c.times, b.Time+d.Shift)
+	c.data, c.tf = d, series.TF{}
+	if d != nil {
+		c.tf, _ = series.ParseTf(d.Tf)
 	}
-	c.weights = make([]scale.Weight, len(c.times))
-	scale.FillWeights(c.times, c.weights, 0)
-	c.marks.SetPoints(c.weights, 0)
-	c.view.N = len(d.Bars)
-	c.fresh = true
+	c.reset(c.disp.typ)
 }
 
-// AppendBar adds a bar after the last one (a new bar from a live stream), with each overlay
+// SetLines replaces the overlay lines (Data.Lines). The view stays where it is. The chart takes
+// ownership of lines and their values, as SetSeries does of its data.
+func (c *Chart) SetLines(lines []Overlay) {
+	if c.data == nil {
+		return
+	}
+	c.dataVer++
+	c.data.Lines = lines
+}
+
+// SetType shows the data as another chart type and resets the view to the latest bars, as the
+// browser does, and turns auto scale on. An overlay needs a value for each bar the new type shows
+// (see DisplayBars).
+func (c *Chart) SetType(t Type) { c.reset(t) }
+
+// Type is the chart type.
+func (c *Chart) Type() Type { return c.disp.typ }
+
+// reset builds the display of the data as type t and resets the view.
+func (c *Chart) reset(t Type) {
+	c.dataVer++
+	c.ResetView()
+	var raw []series.Candle
+	var shift int64
+	if c.data != nil {
+		raw, shift = c.data.Bars, c.data.Shift
+	}
+	c.disp = buildDisplay(t, raw, shift)
+	c.setWeights(0)
+	c.view.N = len(c.disp.bars)
+}
+
+// ResetView goes back to the latest bars as SetSeries shows them, with auto scale on, when the chart
+// is next laid out. The type, the mode and whether the scale is inverted stay.
+func (c *Chart) ResetView() {
+	c.fresh, c.hold, c.drag = true, hold{}, axisDrag{}
+	c.SetAutoScale(true)
+}
+
+// SetMode sets what the price axis measures and turns auto scale on. Percent and Indexed measure
+// from the close of the first bar in view. A frame in which that is 0, or no bar in view has one,
+// shows prices.
+func (c *Chart) SetMode(m scale.Mode) {
+	c.mode = m
+	c.SetAutoScale(true)
+}
+
+// Mode is what the price axis measures.
+func (c *Chart) Mode() scale.Mode { return c.mode }
+
+// SetInverted puts low prices at the top. Volume stays the right way up.
+func (c *Chart) SetInverted(on bool) { c.inverted = on }
+
+// Inverted is whether low prices are at the top.
+func (c *Chart) Inverted() bool { return c.inverted }
+
+// SetAutoScale turns fitting the price scale to the bars in view on or off. Off keeps the range that
+// is on screen. If that one is for another mode, type or series than the chart has now, it keeps
+// what the next frame fits.
+func (c *Chart) SetAutoScale(on bool) {
+	if on {
+		c.auto, c.manual, c.manualLog = true, nil, scale.LogFormula{}
+		if c.drag.axis == &c.priceAxis {
+			c.drag = axisDrag{} // it has the old range, maybe in another mode's units
+		}
+		return
+	}
+	c.auto = false
+	if c.manual == nil && c.lastOK && !c.fresh {
+		c.freeze(&c.last)
+	}
+}
+
+// AutoScale is whether the price scale fits the bars in view.
+func (c *Chart) AutoScale() bool { return c.auto }
+
+// freeze keeps f's price range as the manual one, if it is in the units of the mode.
+func (c *Chart) freeze(f *frame) {
+	if f.ps.Conv.Mode == c.mode {
+		r := f.ps.Range()
+		c.manual, c.manualLog = &r, f.ps.Conv.Log
+	}
+}
+
+// setWeights works out the time weights and marks again from display bar first on.
+func (c *Chart) setWeights(first int) {
+	c.weights = append(c.weights[:first], make([]scale.Weight, len(c.disp.times)-first)...)
+	scale.FillWeights(c.disp.times, c.weights, first)
+	c.marks.SetPoints(c.weights, first)
+}
+
+// AppendBar adds a raw bar after the last one (a new bar from a live stream), with each overlay
 // line's value for it. The view follows it if the last bar was on screen and otherwise stays
 // where it is.
+//
+// The bars stay in the order of their times. A bar that isn't newer than the last one replaces the
+// bar with its time, with the line values given for it, as in UpdateLastBar. If there is none it is
+// ignored, so live data can't fill a gap: call SetSeries for that.
+//
+// On Renko, line break, range bars, Kagi and point & figure, one raw bar can change any number
+// of display bars, so lineValues is ignored there. Call SetLines with values computed on the new
+// DisplayBars instead.
 func (c *Chart) AppendBar(b series.Candle, lineValues []float64) {
 	d := c.data
 	if d == nil {
 		return
 	}
 	n := len(d.Bars)
-	d.Bars = append(d.Bars, b)
-	for i := range d.Lines {
-		v := nan
-		if i < len(lineValues) {
-			v = lineValues[i]
-		}
-		d.Lines[i].Values = append(d.Lines[i].Values, v)
+	if n > 0 && b.Time <= d.Bars[n-1].Time {
+		c.replaceBar(b, lineValues)
+		return
 	}
-	c.times = append(c.times, b.Time+d.Shift)
-	c.weights = append(c.weights, 0)
-	scale.FillWeights(c.times, c.weights, n)
-	c.marks.SetPoints(c.weights, n)
+	c.dataVer++
+	d.Bars = append(d.Bars, b)
+	if c.disp.typ.perRawBar() {
+		for i := range d.Lines {
+			v := nan
+			if i < len(lineValues) {
+				v = lineValues[i]
+			}
+			d.Lines[i].Values = append(d.Lines[i].Values, v)
+		}
+	}
+	if c.disp.typ.rebuilt() {
+		c.rebuild()
+		return
+	}
+	c.disp.setRaw(d.Bars, d.Shift)
+	c.setWeights(n)
 	c.view.SetBars(n + 1)
 }
 
-// UpdateLastBar replaces the last bar (the forming bar's new price) and the overlays' last
-// values. The view does not move.
+// UpdateLastBar replaces the last raw bar (the forming bar's new price) and the overlays' last
+// values, which are ignored for the same types as in AppendBar. The view does not move, unless
+// the last display bar is on screen and the update adds or removes bars: then it follows.
+//
+// What it does goes by the bar's time, so the last few bars can be given again each time new ones are
+// polled, from the oldest on. A newer bar than the last one is added, as by AppendBar. An older one
+// replaces the bar with its time, or is ignored if there is none. Without any bars it does nothing.
 func (c *Chart) UpdateLastBar(b series.Candle, lineValues []float64) {
-	d := c.data
-	if d == nil || len(d.Bars) == 0 {
-		return
-	}
-	n := len(d.Bars)
-	if b.Time != d.Bars[n-1].Time {
+	if c.data != nil && len(c.data.Bars) > 0 {
 		c.AppendBar(b, lineValues)
-		return
-	}
-	d.Bars[n-1] = b
-	for i := range d.Lines {
-		if i < len(lineValues) && n-1 < len(d.Lines[i].Values) {
-			d.Lines[i].Values[n-1] = lineValues[i]
-		}
 	}
 }
 
-// Data is the chart's data, nil before SetSeries.
+// replaceBar replaces the raw bar that has b's time, and the overlays' values for it that lineValues
+// has. If there is no such bar it does nothing.
+func (c *Chart) replaceBar(b series.Candle, lineValues []float64) {
+	d := c.data
+	k, ok := slices.BinarySearchFunc(d.Bars, b.Time, func(b series.Candle, t int64) int { return cmp.Compare(b.Time, t) })
+	if !ok {
+		return
+	}
+	c.dataVer++
+	d.Bars[k] = b
+	if c.disp.typ.perRawBar() {
+		for i := range d.Lines {
+			if i < len(lineValues) && k < len(d.Lines[i].Values) {
+				d.Lines[i].Values[k] = lineValues[i]
+			}
+		}
+	}
+	if c.disp.typ.rebuilt() {
+		c.rebuild()
+		return
+	}
+	c.disp.setRaw(d.Bars, d.Shift)
+}
+
+// hold is where a view scrolled back from the last bar stays while rebuild replaces the bars
+// under it. It is kept from one update to the next: taking the nearest bar's time anew each
+// time would let the view wander.
+type hold struct {
+	on    bool
+	view  scale.View // the view as rebuild or a resize left it; another one means the user moved it
+	time  int64      // the first visible bar's time
+	right float64    // how many bars the plot's right edge is after that bar
+}
+
+// rebuild makes the display again after a change to the raw bars. The default box, range and
+// reversal come from the last raw bars, so a live update can change every display bar and how
+// many there are before the visible ones. A count of new bars then can't keep the view in
+// place, as View.SetBars does it; instead the first visible bar is found again by its time, or
+// the nearest one if that bar is gone. If the user left the last bar on screen, the view
+// follows it.
+func (c *Chart) rebuild() {
+	old := c.disp.times
+	c.disp = buildDisplay(c.disp.typ, c.data.Bars, c.data.Shift)
+	times := c.disp.times
+	n := len(times)
+
+	same := 0 // bars at the start whose times, and so weights, are as they were
+	for same < min(len(old), n) && old[same] == times[same] {
+		same++
+	}
+	if same < 2 {
+		same = 0 // the first bar's weight comes from the bar interval
+	}
+	if same < n || n < len(old) {
+		c.setWeights(same)
+	}
+
+	v := &c.view
+	// While the display is empty, hold keeps what it had before.
+	if !c.fresh && len(old) > 0 {
+		// A held view stays held even when the last bar is on screen: a larger box brings it
+		// there by leaving fewer bars. Only the user moving the view ends the hold.
+		if !c.hold.on || c.hold.view != *v {
+			c.hold = hold{}
+			if lo, hi := v.Visible(); hi < len(old)-1 {
+				_, right := v.Logical()
+				c.hold = hold{on: true, time: old[lo], right: right - float64(lo)}
+			}
+		}
+	}
+	v.SetBars(n)
+	if c.hold.on && n > 0 {
+		v.RightOffset = float64(nearest(times, c.hold.time)-(n-1)) + c.hold.right
+		v.SetWidth(v.Width) // keeps the offset within its limits
+		c.hold.view = *v
+	}
+}
+
+// nearest is the index of the time closest to t in times, which is sorted and not empty.
+func nearest(times []int64, t int64) int {
+	i, _ := slices.BinarySearch(times, t)
+	if i == len(times) || i > 0 && t-times[i-1] < times[i]-t {
+		i--
+	}
+	return i
+}
+
+// ready is whether there is something to pan, zoom and point at: bars, and a view that a layout
+// has set up for them.
+func (c *Chart) ready() bool { return !c.fresh && len(c.disp.bars) > 0 }
+
+// Data is the chart's data, nil before SetSeries. It is for reading only.
 func (c *Chart) Data() *Data { return c.data }
 
 // SetHover puts the crosshair at pt, in the chart's local device pixels, as if the pointer
@@ -189,22 +378,31 @@ func (c *Chart) SetHover(pt f32.Point) { c.hover, c.hovering = pt, true }
 
 // Pan scrolls by dx dp (used by the benchmark).
 func (c *Chart) Pan(dx float64) {
-	if c.data != nil && !c.fresh {
+	if c.ready() {
 		c.view.Pan(dx)
 	}
 }
 
 // ZoomAt zooms by scale tenths of the bar spacing at plot x in dp (used by the benchmark).
 func (c *Chart) ZoomAt(x, s float64) {
-	if c.data != nil && !c.fresh {
+	if c.ready() {
 		c.view.Zoom(x, s)
+	}
+}
+
+// SetLogicalRange fits the display bars with the indices from and to, and those between them, into
+// the plot (used by the benchmark). It does nothing until the chart has drawn its data, as the plot's
+// width isn't known before.
+func (c *Chart) SetLogicalRange(from, to float64) {
+	if c.ready() {
+		c.view.SetLogicalRange(from, to)
 	}
 }
 
 // Pinch zooms for one step of a trackpad pinch that scales by factor, anchored at x in the
 // chart's local device pixels. It does nothing until the chart has drawn its data.
 func (c *Chart) Pinch(factor float64, x float32) {
-	if c.data == nil || c.fresh || c.ratio == 0 || !(factor > 0) {
+	if !c.ready() || c.ratio == 0 || !(factor > 0) {
 		return
 	}
 	c.view.Zoom(float64(x)/c.ratio, scale.WheelScale(scale.PinchDeltaY(factor)))
@@ -216,10 +414,10 @@ func (c *Chart) VisibleBars() int { return c.lastVisible }
 // Spacing is the bar spacing in dp.
 func (c *Chart) Spacing() float64 { return c.view.Spacing }
 
-// IndexAt is the fractional bar index at x, in the chart's local device pixels, as of the
-// last layout.
+// IndexAt is the fractional display bar index at x, in the chart's local device pixels, as of
+// the last layout, or NaN when there are no bars or they haven't been laid out yet.
 func (c *Chart) IndexAt(x float32) float64 {
-	if c.ratio == 0 {
+	if !c.ready() || c.ratio == 0 {
 		return math.NaN()
 	}
 	return c.view.FloatIndex(float64(x) / c.ratio)

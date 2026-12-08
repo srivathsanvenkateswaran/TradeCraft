@@ -8,6 +8,7 @@ import (
 
 	"gioui.org/f32"
 	"gioui.org/io/input"
+	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -25,13 +26,20 @@ const top = 88
 // layoutFrame lays the chart out once through a Gio input router, the way a window frame does,
 // at y = top in a 1600×1088 device-pixel window at 2× scale.
 func layoutFrame(c *Chart, r *input.Router, ops *op.Ops) {
+	layoutIn(c, r, ops, testContext())
+}
+
+// testContext is the context layoutFrame uses, without its ops and input.
+func testContext() layout.Context {
+	return layout.Context{Constraints: layout.Exact(image.Pt(1600, 1000)), Metric: unit.Metric{PxPerDp: 2, PxPerSp: 2}}
+}
+
+// layoutIn is layoutFrame with another size, scale, locale or time, taken from gtx.
+func layoutIn(c *Chart, r *input.Router, ops *op.Ops, gtx layout.Context) {
 	ops.Reset()
-	gtx := layout.Context{
-		Ops:         ops,
-		Constraints: layout.Exact(image.Pt(1600, 1000)),
-		Metric:      unit.Metric{PxPerDp: 2, PxPerSp: 2},
-		Now:         time.Now(),
-		Source:      r.Source(),
+	gtx.Ops, gtx.Source = ops, r.Source()
+	if gtx.Now.IsZero() {
+		gtx.Now = time.Now()
 	}
 	t := op.Offset(image.Pt(0, top)).Push(ops)
 	c.Layout(gtx)
@@ -65,6 +73,21 @@ func TestFirstFrameShowsTheLast160Bars(t *testing.T) {
 	layoutFrame(c, &r, &ops)
 	if lo, hi := c.view.Visible(); lo != 2000-160 || hi != 1999 {
 		t.Fatalf("visible %d..%d", lo, hi)
+	}
+}
+
+func TestSetLogicalRange(t *testing.T) {
+	c := testChart()
+	var r input.Router
+	var ops op.Ops
+	c.SetLogicalRange(500, 899)
+	layoutFrame(c, &r, &ops)
+	if lo, hi := c.view.Visible(); lo != 2000-160 || hi != 1999 {
+		t.Fatalf("set before the first frame: visible %d..%d, want the last 160 bars", lo, hi)
+	}
+	c.SetLogicalRange(500, 899)
+	if lo, hi := c.view.Visible(); lo != 500 || hi != 899 {
+		t.Fatalf("visible %d..%d, want 500..899", lo, hi)
 	}
 }
 
@@ -175,7 +198,7 @@ func TestPinch(t *testing.T) {
 
 func TestAppendAndUpdateBars(t *testing.T) {
 	c := testChart()
-	c.data.Lines = []Line{{Label: "EMA", Values: make([]float64, 2000)}}
+	c.SetLines([]Overlay{{Label: "EMA", Values: make([]float64, 2000)}})
 	var r input.Router
 	var ops op.Ops
 	layoutFrame(c, &r, &ops)
@@ -204,7 +227,157 @@ func TestAppendAndUpdateBars(t *testing.T) {
 	}
 }
 
+func TestPlotDragScrollsPriceWhenAutoIsOff(t *testing.T) {
+	for _, mode := range []scale.Mode{scale.Normal, scale.Log} {
+		for _, inverted := range []bool{false, true} {
+			c := testChart()
+			c.SetMode(mode)
+			c.SetInverted(inverted)
+			m := newMouse(c)
+			m.press(600, 400)
+			m.drag(600, 300)
+			if !c.AutoScale() || c.last.ps != computed(t, c).ps {
+				t.Fatalf("mode %d: a drag with Auto on: auto %v", mode, c.AutoScale())
+			}
+			m.release(600, 300)
+
+			c.SetAutoScale(false)
+			m.frame()
+			at, idx, ps := c.last.ps.Price(200), c.IndexAt(600), c.last.ps
+			m.press(600, 400)
+			for _, p := range []f32.Point{{X: 620, Y: 500}, {X: 500, Y: 130}, {X: 500, Y: -60}, {X: 640, Y: 260}} { // the third is above the chart
+				m.drag(p.X, p.Y)
+				if got := c.last.ps.Price(float64(p.Y) / 2); math.Abs(got-at) > 1e-9 {
+					t.Fatalf("mode %d, inverted %v, at %v: price %v under the pointer, was %v", mode, inverted, p, got, at)
+				}
+				if got := c.IndexAt(p.X); math.Abs(got-idx) > 1e-5 {
+					t.Fatalf("at %v: bar %v under the pointer, was %v", p, got, idx)
+				}
+			}
+			if a, b := c.last.ps.Range(), ps.Range(); math.Abs((a.Max-a.Min)-(b.Max-b.Min)) > 1e-9 || c.last.ps.Conv != ps.Conv || a == b {
+				t.Fatalf("mode %d: %v from %v", mode, a, b)
+			}
+
+			// Turned over in the same frame, the prices already move the new way.
+			before := *c.manual
+			c.SetInverted(!inverted)
+			m.drag(640, 280)
+			if up := c.manual.Min > before.Min; up != inverted {
+				t.Fatalf("inverted %v: dragged down, %v became %v", !inverted, before, *c.manual)
+			}
+		}
+	}
+}
+
+// computed is the frame the chart computes from its state now, without what Layout kept.
+func computed(t *testing.T, c *Chart) frame {
+	t.Helper()
+	f, ok := c.compute(c.gtx())
+	if !ok {
+		t.Fatal("nothing to draw")
+	}
+	return f
+}
+
+func TestAltRResetsTheView(t *testing.T) {
+	c := testChart()
+	m := newMouse(c)
+	c.Pan(700)
+	c.ZoomAt(300, 4)
+	m.frame()
+	m.stretchPrice()
+	m.key("R", key.ModAlt, key.Press)
+	v := c.view
+	lo, hi := v.Visible()
+	if lo != 2000-160 || hi != 1999 || !c.AutoScale() || math.Abs(v.Spacing-v.Width/169) > 1e-9 || v.RightOffset != 9 {
+		t.Fatalf("visible %d..%d, auto %v, view %+v", lo, hi, c.AutoScale(), v)
+	}
+	if want := testFrame(t, scale.Normal).ps; c.last.ps != want {
+		t.Fatalf("scale %+v, want %+v", c.last.ps, want)
+	}
+	m.key("R", key.ModAlt, key.Release)
+
+	// With nothing to reset, the chart still takes input afterwards.
+	m.key("R", key.ModAlt, key.Press)
+	if !c.ready() || c.view != v {
+		t.Fatalf("again: ready %v, view %+v", c.ready(), c.view)
+	}
+
+	// Without data there is nothing to do.
+	New(shaper, Dark).ResetView()
+}
+
+func TestCtrlWheelZoomsAtThePointer(t *testing.T) {
+	c := testChart()
+	m := newMouse(c)
+	wheel := func(x, y float32, mods key.Modifiers) {
+		m.r.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Modifiers: mods, Position: win(x, y), Scroll: f32.Pt(0, -120)})
+		m.frame()
+	}
+	// On the axes too, as in the browser. Right of the plot the zoom is at its right edge.
+	for _, p := range []f32.Point{{X: 500, Y: 400}, {X: 500, Y: axisY}, {X: axisX, Y: 400}, {X: axisX, Y: axisY}} {
+		v, x := c.view, float32(math.Min(float64(p.X), 2*c.view.Width))
+		at := c.IndexAt(x)
+		wheel(p.X, p.Y, key.ModCtrl)
+		if want := v.Spacing * (1 + scale.WheelScale(scrollToCSS(-120, 2))/10); math.Abs(c.view.Spacing-want) > 1e-9 || want <= v.Spacing {
+			t.Fatalf("at %v: spacing %v, want %v", p, c.view.Spacing, want)
+		}
+		if got := c.IndexAt(x); math.Abs(got-at) > 1e-5 {
+			t.Fatalf("at %v: bar %v under the pointer, was %v", p, got, at)
+		}
+	}
+	// Shift still pans.
+	v := c.view
+	wheel(500, 400, key.ModShift)
+	if c.view.Spacing != v.Spacing || c.view.RightOffset == v.RightOffset {
+		t.Fatalf("shift and the wheel: %+v, was %+v", c.view, v)
+	}
+}
+
+func TestCursors(t *testing.T) {
+	c := testChart()
+	m := newMouse(c)
+	for _, mode := range allModes {
+		c.SetMode(mode)
+		m.frame()
+		price := pointer.CursorNorthSouthResize
+		if mode == scale.Percent || mode == scale.Indexed {
+			price = pointer.CursorDefault
+		}
+		for _, tc := range []struct {
+			x, y float32
+			want pointer.Cursor
+		}{{500, 400, pointer.CursorCrosshair}, {axisX, 400, price}, {500, axisY, pointer.CursorEastWestResize}, {axisX, axisY, pointer.CursorDefault}} {
+			m.hover(tc.x, tc.y)
+			m.frame()
+			if got := m.r.Cursor(); got != tc.want {
+				t.Errorf("mode %d at %v, %v: %v, want %v", mode, tc.x, tc.y, got, tc.want)
+			}
+		}
+	}
+}
+
+// A press on the corner or with another button drags nothing.
+func TestPressesThatDontDrag(t *testing.T) {
+	c := testChart()
+	m := newMouse(c)
+	v := c.view
+	m.press(axisX, axisY)
+	m.drag(axisX-300, axisY-300)
+	m.release(axisX-300, axisY-300)
+	for _, at := range []f32.Point{{X: 500, Y: 400}, {X: axisX, Y: 500}, {X: 1000, Y: axisY}} {
+		m.send(pointer.Press, pointer.ButtonSecondary, at.X, at.Y)
+		m.send(pointer.Move, pointer.ButtonSecondary, at.X-100, at.Y-100)
+		m.release(at.X-100, at.Y-100)
+	}
+	if c.view != v || !c.AutoScale() {
+		t.Fatalf("view %+v, was %+v; auto %v", c.view, v, c.AutoScale())
+	}
+}
+
 // gtx is a context for calling compute directly, matching layoutFrame's.
 func (c *Chart) gtx() layout.Context {
-	return layout.Context{Ops: new(op.Ops), Constraints: layout.Exact(image.Pt(1600, 1000)), Metric: unit.Metric{PxPerDp: 2, PxPerSp: 2}}
+	gtx := testContext()
+	gtx.Ops = new(op.Ops)
+	return gtx
 }

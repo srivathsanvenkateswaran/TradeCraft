@@ -12,389 +12,348 @@ import (
 	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
+	"gioui.org/text"
 	"gioui.org/unit"
-	"gioui.org/widget"
+	"golang.org/x/image/math/fixed"
 
+	"tradecraft/internal/desktop/chart/dash"
 	"tradecraft/internal/desktop/chart/scale"
+	"tradecraft/internal/desktop/theme"
+	"tradecraft/internal/series"
 )
 
 var nan = math.NaN()
 
-// rect is a device-pixel rectangle, max exclusive.
-type rect struct{ x0, y0, x1, y1 int }
-
-// batch is the chart's reusable per-frame buffers.
+// batch is the chart's reusable drawing buffers.
 type batch struct {
-	up, down, upVol, downVol, grid, dash []rect
-	xs                                   []float64
-	cols                                 []scale.Column
+	up, down, upBorder, downBorder []rect        // the series
+	ohlc                           []rect        // Bars' lines and ticks, before ohlcBarRects cuts them
+	hist                           []rect        // a histogram's columns, before histogram cuts them
+	line, outline                  []f32.Point   // see drawLine: the points of the line, and of its pieces
+	pieces, downPieces             [][]f32.Point // and those pieces, which are in outline
+	above, below                   [][]f32.Point // what the fills reach up and down to; Area has only the first
+	yang, yin                      [][]f32.Point // see kagiRuns, parts of line
+	corners                        [][4]dash.Pt  // see kagiCorner
+	markers                        []f32.Point   // where the dots of LineMarkers are
+	bands                          []theme.Band
+	pf                             []pfCell     // point & figure's boxes
+	pfOver                         []rect       // what is on top of one of them
+	pfStrokes                      [][4]dash.Pt // one diagonal of each X
+	pfRings                        []rect       // the boxes with an O
+	upVol, downVol, grid, dash     []rect
+	percentBase                    []rect // see percentBaseLine
+	middle                         []rect // the dots of the line in the middle of a Baseline chart
+	volRest, volCut, volOver       []rect // see drawVolume
+	xs                             []float64
+	cols                           []scale.Column
+	segs                           []dash.Seg
+	spans                          [][2]int
 }
 
-// Layout draws the chart into gtx.Constraints.Max and handles its input.
+// Layout draws the chart into gtx.Constraints.Max and handles its input. The body is drawn
+// from a recording that is made again only when something it shows changes, so a frame where
+// just the pointer moved costs no more than the overlay. One frame can hold the chart once:
+// a second Layout in it can reset the recording the first one called.
 func (c *Chart) Layout(gtx layout.Context) layout.Dimensions {
 	size := gtx.Constraints.Max
 	c.handleInput(gtx)
 	paint.FillShape(gtx.Ops, c.Theme.Bg, clip.Rect{Max: size}.Op())
 	c.scratch.Reset()
-	if f, ok := c.compute(gtx); ok {
-		c.draw(gtx, &f)
+	if c.nextFrame(gtx) {
+		c.addBody(gtx)
+		c.drawOverlay(gtx, &c.last)
 	}
+	c.addInput(gtx)
 	return layout.Dimensions{Size: size}
 }
 
-func (c *Chart) draw(gtx layout.Context, f *frame) {
-	ops := gtx.Ops
-	r := f.ratio
-	d := c.data
-	lw := max(1, int(math.Floor(r))) // grid, crosshair and border width
-	b := &c.batch
-	px := func(v float64) int { return int(math.Round(v * r)) }
-
-	// ---- plot ----
-	pc := clip.Rect(f.plot).Push(ops)
-	b.grid = b.grid[:0]
-	for _, t := range f.ticks {
-		y := px(t.Y) - lw/2
-		b.grid = append(b.grid, rect{0, y, f.plot.Dx(), y + lw})
+// barColor is the colour of display bar i in f, which its price line and label have too. Where the
+// whole line has one colour it is that.
+//
+// For Baseline it goes by the bar's price against the base's. With the scale inverted that isn't the
+// colour the line has there, which goes by the side of the base on screen. TradingView has both.
+func (c *Chart) barColor(f *frame, i int) color.NRGBA {
+	var up bool
+	switch c.disp.typ {
+	case Line, LineMarkers, StepLine, Area:
+		return c.Theme.Accent
+	case Baseline:
+		up = c.disp.bars[i].Close >= f.middlePrice()
+	default:
+		up = c.disp.up(i)
 	}
-	for _, l := range f.labels {
-		x := px(l.X) - lw/2
-		b.grid = append(b.grid, rect{x, 0, x + lw, f.plot.Dy()})
+	if up {
+		return c.Theme.Up
 	}
-	c.fillRects(ops, b.grid, c.Theme.Grid)
-
-	c.volume(f)
-	c.fillRects(ops, b.upVol, withAlpha(c.Theme.Up, 0x73))
-	c.fillRects(ops, b.downVol, withAlpha(c.Theme.Down, 0x73))
-	c.candles(f)
-	c.fillRects(ops, b.up, c.Theme.Up)
-	c.fillRects(ops, b.down, c.Theme.Down)
-	for _, l := range d.Lines {
-		c.strokeLine(ops, f, l)
-	}
-
-	// The dashed price line follows the last bar (priceLineSource: LastBar), in its colour.
-	last := d.Bars[f.last]
-	y := px(f.ps.Y(last.Close))
-	b.dash = hDashes(b.dash[:0], 0, f.plot.Dx(), y-lw/2, lw, 2*lw, 2*lw)
-	c.fillRects(ops, b.dash, c.barColor(f.last))
-
-	// Crosshair (LargeDashed), vertical line on the hovered bar, horizontal at the pointer.
-	if f.hover >= 0 {
-		x := px(f.view.X(float64(f.hover))) - lw/2
-		y := px(f.hoverY) - lw/2
-		b.dash = hDashes(b.dash[:0], 0, f.plot.Dx(), y, lw, 6*lw, 6*lw)
-		b.dash = vDashes(b.dash, x, 0, f.plot.Dy(), lw, 6*lw, 6*lw)
-		c.fillRects(ops, b.dash, c.Theme.Crosshair)
-	}
-	pc.Pop()
-
-	// ---- price axis ----
-	ax := f.plot.Max.X
-	paint.FillShape(ops, c.Theme.Border, clip.Rect{Min: image.Pt(ax, 0), Max: image.Pt(ax+lw, f.plot.Max.Y)}.Op())
-	ac := clip.Rect{Min: image.Pt(ax, 0), Max: image.Pt(f.size.X, f.plot.Max.Y)}.Push(ops)
-	for _, t := range f.ticks {
-		call, sz := c.text(gtx, scale.FormatPrice(t.Price), fontSize, c.Theme.Text, font.Normal)
-		drawAt(ops, call, image.Pt(ax+px(textInset), px(t.Y)-sz.Y/2))
-	}
-	// The tag shows the last visible bar's close in that bar's colour; overlays on the main
-	// pane get no tag, as in the browser.
-	tagCol := c.barColor(f.tagIdx)
-	c.priceTag(gtx, f, f.ps.Y(d.Bars[f.tagIdx].Close), scale.FormatPrice(d.Bars[f.tagIdx].Close), tagCol, contrast(tagCol))
-	if f.hover >= 0 {
-		c.priceTag(gtx, f, f.hoverY, scale.FormatPrice(f.ps.Price(f.hoverY)), c.Theme.CrosshairLabel, contrast(c.Theme.CrosshairLabel))
-	}
-	ac.Pop()
-
-	// ---- time axis ----
-	ay := f.plot.Max.Y
-	paint.FillShape(ops, c.Theme.Border, clip.Rect{Min: image.Pt(0, ay), Max: image.Pt(f.size.X, ay+lw)}.Op())
-	tc := clip.Rect{Min: image.Pt(0, ay), Max: image.Pt(f.plot.Max.X, f.size.Y)}.Push(ops)
-	yMid := ay + px(axisBorder+axisTick+timePadY+fontSize/2)
-	for _, l := range f.labels {
-		w := font.Normal
-		if l.Bold {
-			w = font.Bold
-		}
-		call, sz := c.text(gtx, l.Text, fontSize, c.Theme.Text, w)
-		drawAt(ops, call, image.Pt(px(l.X)-sz.X/2, yMid-sz.Y/2))
-	}
-	if f.hover >= 0 {
-		call, sz := c.text(gtx, scale.CrosshairTime(c.times[f.hover], d.Time), fontSize, contrast(c.Theme.CrosshairLabel), font.Normal)
-		w := sz.X + 2*px(timePadX)
-		x := px(f.view.X(float64(f.hover))) - w/2
-		x = max(0, min(x, f.plot.Dx()-w))
-		top, bot := ay+lw, ay+px(axisBorder+axisTick+fontSize+2*timePadY)
-		paint.FillShape(ops, c.Theme.CrosshairLabel, clip.Rect{Min: image.Pt(x, top), Max: image.Pt(x+w, bot)}.Op())
-		drawAt(ops, call, image.Pt(x+px(timePadX), (top+bot)/2-sz.Y/2))
-	}
-	tc.Pop()
-
-	c.legend(gtx, f)
-}
-
-// barColor is the candle colour of bar i: up when it closed at or above its open.
-func (c *Chart) barColor(i int) color.NRGBA {
-	if b := c.data.Bars[i]; b.Close < b.Open {
-		return c.Theme.Down
-	}
-	return c.Theme.Up
-}
-
-// candles fills the candle rectangles for the drawn bars with the candlestick renderer's
-// pixel rules: body and wick widths from scale.CandleWidths, rounded edges, and the wick in
-// two pieces above and below the body, so no rectangle overlaps another.
-func (c *Chart) candles(f *frame) {
-	b := &c.batch
-	b.up, b.down = b.up[:0], b.down[:0]
-	d := c.data
-	r := f.ratio
-	py := func(p float64) int { return int(math.Round(f.ps.Y(p) * r)) }
-	if f.view.Spacing*r < 1 {
-		// Several bars per device pixel column: merge each column into one bar.
-		col := math.MinInt
-		var o, h, l, cl float64
-		flush := func() {
-			if col == math.MinInt {
-				return
-			}
-			rr := rect{col, py(h), col + 1, py(l) + 1}
-			if cl >= o {
-				b.up = append(b.up, rr)
-			} else {
-				b.down = append(b.down, rr)
-			}
-		}
-		for i := f.dlo; i <= f.dhi; i++ {
-			bar := d.Bars[i]
-			x := int(math.Round(f.view.X(float64(i)) * r))
-			if x != col {
-				flush()
-				col, o, h, l, cl = x, bar.Open, bar.High, bar.Low, bar.Close
-				continue
-			}
-			h, l, cl = math.Max(h, bar.High), math.Min(l, bar.Low), bar.Close
-		}
-		flush()
-		return
-	}
-	body, wick := scale.CandleWidths(f.view.Spacing, r)
-	for i := f.dlo; i <= f.dhi; i++ {
-		bar := d.Bars[i]
-		x := int(math.Round(f.view.X(float64(i)) * r))
-		yo, yc := py(bar.Open), py(bar.Close)
-		top, bot := min(yo, yc), max(yo, yc)
-		high, low := py(bar.High), py(bar.Low)
-		dst := &b.up
-		if bar.Close < bar.Open {
-			dst = &b.down
-		}
-		left := x - body/2
-		*dst = append(*dst, rect{left, top, left + body, bot + 1})
-		wl := x - wick/2
-		if high < top {
-			*dst = append(*dst, rect{wl, high, wl + wick, top})
-		}
-		if low > bot {
-			*dst = append(*dst, rect{wl, bot + 1, wl + wick, low + 1})
-		}
-	}
+	return c.Theme.Down
 }
 
 // volume lays out the volume histogram on its own scale in the bottom 18% of the pane.
 func (c *Chart) volume(f *frame) {
 	b := &c.batch
 	b.upVol, b.downVol = b.upVol[:0], b.downVol[:0]
-	d := c.data
-	r := f.ratio
+	if f.volume {
+		b.upVol, b.downVol = c.histogram(f, &f.vs, func(b *series.Candle) float64 { return b.Volume }, volumeUp, b.upVol, b.downVol)
+	}
+}
+
+// drawVolume draws the volume histogram over the series and the price line, which are in the batch.
+//
+// Its colour is corrected for how Gio blends (see Theme.onBg), and that depends on what is under it. So
+// the columns are cut along the bars, the price line and the line of percentBaseLine, and each part gets its
+// own correction. The line in the middle of a Baseline chart is above all columns. Where a column is over its own colour, the browser's result is that colour and nothing is
+// drawn. Lines that aren't rectangles have no such part. Over them the colour is the background's.
+func (c *Chart) drawVolume(ops *op.Ops, f *frame) {
+	c.volume(f)
+	b, th := &c.batch, &c.Theme
+	var line color.NRGBA
+	if len(b.dash) > 0 {
+		line = c.barColor(f, f.lineIdx)
+	}
+	for _, v := range []struct {
+		cols []rect
+		col  color.NRGBA
+	}{{b.upVol, th.Up}, {b.downVol, th.Down}} {
+		col := withAlpha(v.col, th.VolumeAlpha)
+		b.volRest = append(b.volRest[:0], v.cols...)
+		for _, under := range []struct { // what is on top first
+			rects []rect
+			col   color.NRGBA
+		}{{b.dash, line}, {b.upBorder, th.Up}, {b.downBorder, th.Down}, {b.up, th.Up}, {b.down, th.Down}, {b.percentBase, th.PercentBase}} {
+			if len(under.rects) == 0 {
+				continue
+			}
+			b.volCut, b.volOver = cutRects(b.volCut[:0], b.volOver[:0], b.volRest, under.rects, f.barReach())
+			b.volRest, b.volCut = b.volCut, b.volRest
+			if under.col != v.col {
+				c.fillRects(ops, b.volOver, theme.ForLinearBlend(col, under.col))
+			}
+		}
+		c.fillRects(ops, b.volRest, th.onBg(col))
+	}
+}
+
+// barReach is more than the width of a bar with all its rectangles, in device pixels.
+func (f *frame) barReach() int { return 2*f.px(f.view.Spacing) + 8 }
+
+// cutRects appends the parts of rs that are outside under to out and those inside it to in. Both
+// go from left to right, except that a rectangle can be up to reach pixels left of an earlier one.
+// The rectangles of under don't overlap, and those of rs don't either.
+func cutRects(out, in, rs, under []rect, reach int) ([]rect, []rect) {
+	from := 0
+	for _, r := range rs {
+		for from < len(under) && under[from].x1 <= r.x0-reach {
+			from++
+		}
+		n := len(in)
+		for _, u := range under[from:] {
+			if u.x0 >= r.x1+reach {
+				break
+			}
+			if u.y1 <= r.y0 || u.y0 >= r.y1 || u.x1 <= r.x0 || u.x0 >= r.x1 {
+				continue
+			}
+			in = append(in, rect{max(r.x0, u.x0), max(r.y0, u.y0), min(r.x1, u.x1), min(r.y1, u.y1)})
+		}
+		out = appendUncovered(out, r, in[n:])
+	}
+	return out, in
+}
+
+// volumeUp is whether the volume of bar i has the up colour. That goes by close against open with every
+// type, also where the bar's own colour doesn't.
+func volumeUp(d *display, i int) bool { return !(d.bars[i].Close < d.bars[i].Open) }
+
+// volumeColor is the colour of bar i's volume in labels. Its column is translucent.
+func (c *Chart) volumeColor(i int) color.NRGBA {
+	if volumeUp(&c.disp, i) {
+		return c.Theme.Up
+	}
+	return c.Theme.Down
+}
+
+// histogram appends a column from 0 to value for each drawn bar to up, or to down if isUp says so.
+// Zoomed out, several bars can share a pixel column. The later one is on
+// top then, and what it covers of the others is cut away.
+func (c *Chart) histogram(f *frame, ps *scale.PriceScale, value func(*series.Candle) float64, isUp func(d *display, i int) bool, up, down []rect) ([]rect, []rect) {
+	b := &c.batch
 	b.xs = b.xs[:0]
 	for i := f.dlo; i <= f.dhi; i++ {
 		b.xs = append(b.xs, f.view.X(float64(i)))
 	}
-	b.cols = scale.HistogramColumns(b.xs, f.view.Spacing, r, b.cols)
-	tick := max(1, int(math.Floor(r)))
-	base := int(math.Round(f.vs.Y(0) * r))
-	topBase := base - tick/2
+	b.cols = scale.HistogramColumns(b.xs, f.view.Spacing, f.ratio, b.cols)
+	tick := f.lineWidth()
+	topBase := f.px(ps.Y(0)) - tick/2
 	botBase := topBase + tick
+	b.hist = b.hist[:0]
 	for k, col := range b.cols {
-		bar := d.Bars[f.dlo+k]
-		y := int(math.Round(f.vs.Y(bar.Volume) * r))
-		var rr rect
-		if y <= topBase {
-			rr = rect{col.Left, y, col.Right + 1, botBase}
-		} else {
-			rr = rect{col.Left, topBase, col.Right + 1, y - tick/2 + tick}
+		r := rect{col.Left, topBase, col.Right + 1, topBase} // nothing, for a bar without a value
+		if v := value(&c.disp.bars[f.dlo+k]); finite(v) {
+			if y := f.px(ps.Y(v)); y <= topBase {
+				r.y0, r.y1 = y, botBase
+			} else {
+				r.y1 = y - tick/2 + tick
+			}
 		}
-		if bar.Close >= bar.Open {
-			b.upVol = append(b.upVol, rr)
-		} else {
-			b.downVol = append(b.downVol, rr)
-		}
+		b.hist = append(b.hist, r)
 	}
-}
-
-func (c *Chart) strokeLine(ops *op.Ops, f *frame, l Line) {
-	r := float32(f.ratio)
-	var p clip.Path
-	p.Begin(ops)
-	pen, drawn := false, false
-	for i := f.dlo; i <= f.dhi && i < len(l.Values); i++ {
-		v := l.Values[i]
-		if math.IsNaN(v) || math.IsInf(v, 0) {
-			pen = false
+	for k, r := range b.hist {
+		if r.y0 == r.y1 {
 			continue
 		}
-		pt := f32.Pt(float32(f.view.X(float64(i)))*r, float32(f.ps.Y(v))*r)
-		if pen {
-			p.LineTo(pt)
-		} else {
-			p.MoveTo(pt)
-			pen = true
+		end := k + 1
+		for end < len(b.hist) && b.hist[end].x0 < r.x1 {
+			end++
 		}
-		drawn = true
+		dst := &up
+		if !isUp(&c.disp, f.dlo+k) {
+			dst = &down
+		}
+		*dst = appendUncovered(*dst, r, b.hist[k+1:end])
 	}
-	spec := p.End()
-	if drawn {
-		paint.FillShape(ops, l.Color, clip.Stroke{Path: spec, Width: l.Width * r}.Op())
-	}
+	return up, down
 }
 
-// priceTag is a filled label on the price axis centred on y (dp), as PriceAxisViewRenderer
-// draws the last-value and crosshair labels: border, tick and paddings around the text, the
-// outer corners rounded.
-func (c *Chart) priceTag(gtx layout.Context, f *frame, y float64, s string, bg, fg color.NRGBA) {
-	r := f.ratio
-	call, sz := c.text(gtx, s, fontSize, fg, font.Normal)
-	h := int(math.Round((fontSize + 2*tagPadY) * r))
-	if line := max(1, int(math.Floor(r))); h%2 != line%2 {
-		h++
-	}
-	top := int(math.Round(y*r)) - h/2
-	ax := f.plot.Max.X
-	w := int(math.Round((axisBorder+axisTick+2*axisPadInner)*r)) + sz.X
-	rad := int(math.Round(2 * r))
-	paint.FillShape(gtx.Ops, bg, clip.RRect{Rect: image.Rect(ax, top, ax+w, top+h), NE: rad, SE: rad}.Op(gtx.Ops))
-	drawAt(gtx.Ops, call, image.Pt(ax+int(math.Round(textInset*r)), top+(h-sz.Y)/2))
-}
-
-// legend is the top-left block of web/js/chart.js's updateLegend: name · tf · source, then
-// OHLC and change for the hovered (or last) bar, then one row per overlay.
-func (c *Chart) legend(gtx layout.Context, f *frame) {
-	d := c.data
-	i := f.hover
-	if i < 0 {
-		i = f.last
-	}
-	bar := d.Bars[i]
-	x, y := gtx.Dp(8), gtx.Dp(6)
-	rowH := gtx.Dp(20)
-	put := func(s string, size unit.Sp, col color.NRGBA, w font.Weight, gap int) {
-		call, sz := c.text(gtx, s, size, col, w)
-		drawAt(gtx.Ops, call, image.Pt(x, y+(rowH-sz.Y)/2))
-		x += sz.X + gap
-	}
-	tick := d.Symbol
-	if k := strings.IndexByte(tick, ':'); k >= 0 {
-		tick = tick[k+1:]
-	}
-	put(tick+" · "+d.Tf+" · "+d.Provider, 13, c.Theme.Text, font.SemiBold, gtx.Dp(8))
-	col := c.Theme.Text // no previous bar: no change, default colour
-	chg := nan
-	if i > 0 {
-		prev := d.Bars[i-1].Close
-		chg = (bar.Close - prev) / prev * 100
-		col = c.Theme.Up
-		if chg < 0 {
-			col = c.Theme.Down
+// strokeLine draws the overlay l with the same pieces as the lines of drawLine (see strokePieces),
+// with a gap where it has no value.
+func (c *Chart) strokeLine(ops *op.Ops, f *frame, l Overlay) {
+	b := &c.batch
+	b.line, b.outline, b.pieces = b.line[:0], b.outline[:0], b.pieces[:0]
+	for i := f.dlo; i <= f.dhi; i++ {
+		n := len(b.line)
+		for ; i <= f.dhi && finite(l.Values[i]); i++ {
+			b.line = append(b.line, f32.Pt(float32(f.view.X(float64(i))*f.ratio), float32(f.ps.Y(l.Values[i])*f.ratio)))
+		}
+		if run := b.line[n:]; len(run) > 1 {
+			b.pieces, b.outline = strokePieces(b.pieces, b.outline, run, l.Width*float32(f.ratio))
 		}
 	}
-	for _, v := range []struct {
-		k string
-		v float64
-	}{{"O", bar.Open}, {"H", bar.High}, {"L", bar.Low}, {"C", bar.Close}} {
-		put(v.k, 12, c.Theme.Muted, font.Normal, gtx.Dp(2))
-		put(scale.FormatPrice(v.v), 12, col, font.Normal, gtx.Dp(6))
-	}
-	put(scale.FormatPct(chg), 12, col, font.Normal, 0)
-	for _, l := range d.Lines {
-		x, y = gtx.Dp(8), y+rowH
-		put(l.Label, 12, c.Theme.Muted, font.Normal, gtx.Dp(8))
-		v := nan
-		if i < len(l.Values) {
-			v = l.Values[i]
-		}
-		put(scale.FormatPrice(v), 12, l.Color, font.Normal, 0)
-	}
+	fillPieces(ops, f, b.pieces, l.Width*float32(f.ratio), solid(f.plot.Dy(), l.Color))
 }
 
-// text shapes s and returns it as a macro with its size. Gio's shaper caches recent layouts, so
-// re-shaping the same labels each frame is cheap.
+// text shapes s and returns it as a macro with its size. The macro is in gtx.Ops.
+// Gio's shaper caches recent layouts, so re-shaping the same labels each frame is cheap.
 func (c *Chart) text(gtx layout.Context, s string, size unit.Sp, col color.NRGBA, w font.Weight) (op.CallOp, image.Point) {
 	m := op.Record(gtx.Ops)
-	sz := c.label(gtx, gtx.Ops, s, size, col, w)
-	return m.Stop(), sz
+	d := c.label(gtx, gtx.Ops, s, size, col, w)
+	return m.Stop(), d.Size
+}
+
+// axisText draws s in the axes' size, with its baseline from (x, base) on.
+func (c *Chart) axisText(gtx layout.Context, s string, col color.NRGBA, w font.Weight, x, base int) {
+	m := op.Record(gtx.Ops)
+	d := c.label(gtx, gtx.Ops, s, fontSize, col, w)
+	drawAt(gtx.Ops, m.Stop(), image.Pt(x, base-(d.Size.Y-d.Baseline)))
+}
+
+// axisFontPx is the size the axes' text is drawn in, in device pixels.
+func axisFontPx(gtx layout.Context) float64 { return float64(gtx.Sp(fontSize)) }
+
+// textMetrics is what a canvas' measureText gives for a string, in units of the font size. How the
+// axes' labels are placed with it is ported from TradingView Lightweight Charts, Apache-2.0,
+// src/model/text-width-cache.ts.
+type textMetrics struct {
+	width           float64
+	ascent, descent float64 // how far the ink reaches above and below the baseline
+	middle          float64 // how far above the baseline the middle of the em box is (textBaseline "middle")
+}
+
+// metrics measures s. It doesn't depend on the size the text is drawn in, as Gio doesn't hint.
+func (c *Chart) metrics(gtx layout.Context, s string, w font.Weight) textMetrics {
+	const em = 512 // device pixels, enough for the rounding to 1/64 of one not to matter
+	fnt := c.Theme.Font
+	fnt.Weight = w
+	c.shaper.LayoutString(text.Parameters{Font: fnt, PxPerEm: em * 64, MaxLines: 1, MaxWidth: 1 << 20, Locale: gtx.Locale}, s)
+	var m textMetrics
+	top, bottom := math.Inf(1), math.Inf(-1)
+	for g, ok := c.shaper.NextGlyph(); ok; g, ok = c.shaper.NextGlyph() {
+		m.width += float64(g.Advance) / (64 * em)
+		if g.Bounds.Min.Y < g.Bounds.Max.Y {
+			top, bottom = min(top, float64(g.Bounds.Min.Y)/(64*em)), max(bottom, float64(g.Bounds.Max.Y)/(64*em))
+		}
+		if a, d := float64(g.Ascent), float64(g.Descent); a+d > 0 {
+			m.middle = (a/(a+d) - d/(a+d)) / 2
+		}
+	}
+	if top < bottom {
+		m.ascent, m.descent = -top, bottom
+	}
+	return m
+}
+
+// inkMiddle is how far above the baseline the middle of the ink of s is, in device pixels, in the
+// axes' size. A label is centred on a line by having its baseline that far below it, which is
+// TextWidthCache.yMidCorrection. It measures the digits from 2 on as 0.
+func (c *Chart) inkMiddle(gtx layout.Context, s string, w font.Weight) float64 {
+	m := c.metrics(gtx, zeros(s, '2'), w)
+	return float64((m.ascent - m.descent) / 2 * axisFontPx(gtx))
+}
+
+// axisTextWidth is the width of s in the axes' size and weight, in dp.
+func (c *Chart) axisTextWidth(gtx layout.Context, f *frame, s string) float64 {
+	return c.metrics(gtx, s, c.Theme.SmallWeight).width * axisFontPx(gtx) / f.ratio
+}
+
+// zeros is s with a 0 for every digit from first on, which the library measures so that labels don't
+// change their size and place with each price.
+func zeros(s string, first rune) string {
+	return strings.Map(func(r rune) rune {
+		if r >= first && r <= '9' {
+			return '0'
+		}
+		return r
+	}, s)
 }
 
 // measure is the size text drawn with text would have, without drawing it.
 func (c *Chart) measure(gtx layout.Context, s string, w font.Weight) image.Point {
-	return c.label(gtx, &c.scratch, s, fontSize, c.Theme.Text, w)
+	return c.label(gtx, &c.scratch, s, fontSize, c.Theme.Text, w).Size
 }
 
-func (c *Chart) label(gtx layout.Context, ops *op.Ops, s string, size unit.Sp, col color.NRGBA, w font.Weight) image.Point {
-	gtx.Ops = ops
-	cm := op.Record(ops)
-	paint.ColorOp{Color: col}.Add(ops)
-	mat := cm.Stop()
-	gtx.Constraints = layout.Constraints{Max: image.Pt(1<<20, 1<<20)}
+// label draws s on one line, as widget.Label does: the same glyph paths in the same places. It leaves out
+// two things. One is looking for bitmap glyphs, for which Gio reads each outline of a new text a second
+// time, and the bundled font has none. The other is the text for screen readers, which Gio only has on
+// Android.
+func (c *Chart) label(gtx layout.Context, ops *op.Ops, s string, size unit.Sp, col color.NRGBA, w font.Weight) layout.Dimensions {
 	fnt := c.Theme.Font
 	fnt.Weight = w
-	return widget.Label{MaxLines: 1}.Layout(gtx, c.shaper, fnt, size, s, mat).Size
+	c.shaper.LayoutString(text.Parameters{
+		Font: fnt, PxPerEm: fixed.I(gtx.Sp(size)), MaxLines: 1, MaxWidth: 1 << 20, Locale: gtx.Locale,
+	}, s)
+	var box image.Rectangle
+	base := 0
+	// The same glyphs in other paths give other pixels, so a long text is cut where widget.Label cuts it.
+	var buf [32]text.Glyph
+	path := buf[:0]
+	for g, ok := c.shaper.NextGlyph(); ok; g, ok = c.shaper.NextGlyph() {
+		r := image.Rect(g.X.Floor(), int(g.Y)-g.Ascent.Ceil(), (g.X + g.Advance).Ceil(), int(g.Y)+g.Descent.Ceil())
+		if box == (image.Rectangle{}) {
+			box, base = r, int(g.Y)
+		}
+		box = box.Union(r)
+		if len(path) == cap(path) {
+			c.fillGlyphs(ops, path, col)
+			path = path[:0]
+		}
+		path = append(path, g)
+	}
+	c.fillGlyphs(ops, path, col)
+	return layout.Dimensions{Size: box.Size(), Baseline: box.Dy() - base}
+}
+
+// fillGlyphs paints glyphs of one line of text as one path.
+func (c *Chart) fillGlyphs(ops *op.Ops, gs []text.Glyph, col color.NRGBA) {
+	if len(gs) == 0 {
+		return
+	}
+	defer op.Affine(f32.AffineId().Offset(f32.Pt(float32(gs[0].X)/64, float32(gs[0].Y)))).Push(ops).Pop()
+	paint.FillShape(ops, col, clip.Outline{Path: c.shaper.Shape(gs)}.Op())
 }
 
 func drawAt(ops *op.Ops, call op.CallOp, pt image.Point) {
 	t := op.Offset(pt).Push(ops)
 	call.Add(ops)
 	t.Pop()
-}
-
-// fillRects paints rectangles in one colour, as one path or one clip.Rect each (BatchPaths).
-func (c *Chart) fillRects(ops *op.Ops, rs []rect, col color.NRGBA) {
-	if len(rs) == 0 {
-		return
-	}
-	if !c.BatchPaths {
-		for _, r := range rs {
-			paint.FillShape(ops, col, clip.Rect{Min: image.Pt(r.x0, r.y0), Max: image.Pt(r.x1, r.y1)}.Op())
-		}
-		return
-	}
-	var p clip.Path
-	p.Begin(ops)
-	for _, r := range rs {
-		if r.x1 <= r.x0 || r.y1 <= r.y0 {
-			continue
-		}
-		p.MoveTo(f32.Pt(float32(r.x0), float32(r.y0)))
-		p.LineTo(f32.Pt(float32(r.x1), float32(r.y0)))
-		p.LineTo(f32.Pt(float32(r.x1), float32(r.y1)))
-		p.LineTo(f32.Pt(float32(r.x0), float32(r.y1)))
-		p.Close()
-	}
-	paint.FillShape(ops, col, clip.Outline{Path: p.End()}.Op())
-}
-
-func hDashes(dst []rect, x0, x1, y, w, on, off int) []rect {
-	for x := x0; x < x1; x += on + off {
-		dst = append(dst, rect{x, y, min(x+on, x1), y + w})
-	}
-	return dst
-}
-
-func vDashes(dst []rect, x, y0, y1, w, on, off int) []rect {
-	for y := y0; y < y1; y += on + off {
-		dst = append(dst, rect{x, y, x + w, min(y+on, y1)})
-	}
-	return dst
 }
 
 func withAlpha(c color.NRGBA, a uint8) color.NRGBA { c.A = a; return c }

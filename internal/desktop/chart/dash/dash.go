@@ -1,0 +1,162 @@
+// Package dash splits strokes into dash quads. Gio has no dash API, so the
+// chart draws each "on" piece of a dashed line as its own quad. The package
+// imports nothing from gioui.org.
+//
+// The presets follow Lightweight Charts v5.2.1 setLineStyle
+// (src/renderers/draw-line.ts via src/helpers/canvas-helpers.ts).
+package dash
+
+import "math"
+
+// Pattern lists on, off, on, off ... lengths in device px. nil is solid. An
+// odd-length pattern repeats with on and off swapped, as canvas setLineDash
+// does. A pattern whose period is not finite and positive, or that holds a
+// negative or non-finite entry, is drawn solid.
+type Pattern []float64
+
+// Dashed is LineStyle.Dashed (the price line).
+func Dashed(w float64) Pattern { return Pattern{2 * w, 2 * w} }
+
+// LargeDashed is LineStyle.LargeDashed (the crosshair).
+func LargeDashed(w float64) Pattern { return Pattern{6 * w, 6 * w} }
+
+// Dotted is LineStyle.Dotted.
+func Dotted(w float64) Pattern { return Pattern{w, w} }
+
+// SparseDotted is LineStyle.SparseDotted.
+func SparseDotted(w float64) Pattern { return Pattern{w, 4 * w} }
+
+// Pt is a point in device px.
+type Pt struct{ X, Y float64 }
+
+// Seg is a straight piece of stroke from A to B.
+type Seg struct{ A, B Pt }
+
+// maxDashes bounds how many pattern entries one Split call walks. A finer
+// pattern than that over the given length is drawn solid.
+const maxDashes = 1 << 20
+
+// period returns the length of one full cycle, counting an odd-length pattern
+// twice, and whether the pattern can be walked at all.
+func (p Pattern) period() (float64, bool) {
+	if len(p) == 0 {
+		return 0, false
+	}
+	sum := 0.0
+	for _, e := range p {
+		if math.IsNaN(e) || math.IsInf(e, 0) || e < 0 {
+			return 0, false
+		}
+		sum += e
+	}
+	if len(p)%2 == 1 {
+		sum *= 2
+	}
+	if math.IsInf(sum, 0) || !(sum > 0) {
+		return 0, false
+	}
+	return sum, true
+}
+
+// Split cuts a→b into its "on" pieces, starting phase px into the pattern, and
+// appends them to dst. It returns the phase at b so a polyline continues its
+// pattern across vertices. A solid pattern returns a→b whole and leaves phase
+// alone; so does a pattern too fine to expand (more than 2^20 entries over
+// the segment's length). A non-finite endpoint or a zero-length segment adds nothing and
+// leaves phase alone.
+func Split(dst []Seg, a, b Pt, p Pattern, phase float64) ([]Seg, float64) {
+	dx, dy := b.X-a.X, b.Y-a.Y
+	length := math.Hypot(dx, dy)
+	if math.IsNaN(length) || math.IsInf(length, 0) || length == 0 {
+		return dst, phase
+	}
+	period, ok := p.period()
+	if !ok || length/period*float64(len(p)) > maxDashes {
+		return append(dst, Seg{a, b}), phase
+	}
+
+	n := len(p)
+	if n%2 == 1 {
+		n *= 2
+	}
+	at := func(i int) float64 { return p[i%len(p)] }
+
+	start := phase
+	if math.IsNaN(start) || math.IsInf(start, 0) {
+		start = 0
+	}
+	start = math.Mod(start, period)
+	if start < 0 {
+		start += period
+	}
+	if start >= period {
+		start = 0
+	}
+
+	// Find the pattern entry that holds start.
+	idx := 0
+	off := start
+	for idx < n && off >= at(idx) {
+		off -= at(idx)
+		idx++
+	}
+	if idx == n {
+		idx, off = 0, 0
+	}
+	rem := at(idx) - off
+
+	t := 0.0
+	for t < length {
+		step := math.Min(rem, length-t)
+		if idx%2 == 0 && step > 0 {
+			s := Seg{a, b}
+			if t > 0 {
+				f := t / length
+				s.A = Pt{a.X + dx*f, a.Y + dy*f}
+			}
+			if t+step < length {
+				f := (t + step) / length
+				s.B = Pt{a.X + dx*f, a.Y + dy*f}
+			}
+			dst = append(dst, s)
+		}
+		t += step
+		rem -= step
+		if rem <= 0 {
+			idx++
+			if idx == n {
+				idx = 0
+			}
+			rem = at(idx)
+		}
+	}
+
+	// Reduce both terms first so start+length cannot overflow.
+	out := math.Mod(start, period) + math.Mod(length, period)
+	if out >= period {
+		out -= period
+	}
+	if out < 0 || out >= period {
+		out = 0
+	}
+	return dst, out
+}
+
+// Quad is the stroke of s with butt ends: four corners, counter-clockwise in
+// a y-up frame (clockwise on screen). A zero-length segment gives four equal
+// corners.
+func Quad(s Seg, width float64) [4]Pt {
+	dx, dy := s.B.X-s.A.X, s.B.Y-s.A.Y
+	l := math.Hypot(dx, dy)
+	var nx, ny float64
+	if l > 0 {
+		h := width / 2 / l
+		nx, ny = dy*h, -dx*h
+	}
+	return [4]Pt{
+		{s.A.X + nx, s.A.Y + ny},
+		{s.B.X + nx, s.B.Y + ny},
+		{s.B.X - nx, s.B.Y - ny},
+		{s.A.X - nx, s.A.Y - ny},
+	}
+}

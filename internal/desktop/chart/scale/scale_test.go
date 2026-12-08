@@ -230,10 +230,10 @@ func TestFormatPrice(t *testing.T) {
 
 func TestCrosshairTimeAndShift(t *testing.T) {
 	ts := time.Date(2026, 12, 6, 0, 0, 0, 0, time.UTC).Unix()
-	if s := CrosshairTime(ts, intradayFmt); s != "06 Dec '26   00:00" {
+	if s := CrosshairTime(ts, intradayFmt); s != "Sun 06 Dec '26   00:00" {
 		t.Fatalf("crosshair label %q", s)
 	}
-	if s := CrosshairTime(ts, TimeFormat{}); s != "06 Dec '26" {
+	if s := CrosshairTime(ts, TimeFormat{}); s != "Sun 06 Dec '26" {
 		t.Fatalf("daily crosshair label %q", s)
 	}
 	if s := FormatMark(ts+3600, Hour1, TimeFormat{}); s != "6" {
@@ -392,6 +392,49 @@ func TestHistogramColumnsLeaveEvenGaps(t *testing.T) {
 	for i := 1; i < len(cols); i++ {
 		if gap := cols[i].Left - cols[i-1].Right - 1; gap != 2 {
 			t.Fatalf("gap %d between columns %d and %d: %v %v", gap, i-1, i, cols[i-1], cols[i])
+		}
+	}
+}
+
+// A bar whose centre is halfway between two pixels goes to the same one as in the browser. The
+// values are JavaScript's. On arm64 Go may fuse a product and a difference into one operation,
+// and the result then ends on the other side of the half.
+func TestXHasNoFusedRounding(t *testing.T) {
+	v := View{Width: 924, Spacing: 2.2, RightOffset: 8, N: 50000}
+	for i, want := range map[int]float64{49600: 26.499999999999886, 49770: 400.5, 49990: 884.5} {
+		if got := v.X(float64(i)); got != want {
+			t.Errorf("X(%d) = %v, want %v", i, got, want)
+		}
+	}
+}
+
+// The wanted values are Math.round's.
+func TestRound(t *testing.T) {
+	for v, want := range map[float64]int{
+		0: 0, 0.5: 1, 1.5: 2, 2.4: 2, -0.4: 0, -0.5: 0, -0.6: -1, -1.5: -1, -3.5: -3, -3.6: -4,
+		0.49999999999999994: 0, // adding 0.5 to this makes it 1
+	} {
+		if got := Round(v); got != want {
+			t.Errorf("Round(%v) = %d, want %d", v, got, want)
+		}
+	}
+}
+
+// A volume column sits on its candle's pixels also where its centre is halfway between two pixels
+// left of the plot: the bar at -3.5 is centred on -3 in the browser.
+func TestHistogramColumnsRoundHalvesAsTheBrowser(t *testing.T) {
+	for _, tc := range []struct {
+		xs             []float64
+		spacing, ratio float64
+		want           []Column
+	}{
+		{[]float64{-3.5, 4.5, 12.5}, 8, 1, []Column{{-6, 0}, {2, 8}, {10, 16}}},
+		{[]float64{-1.75, 2.25, 6.25}, 4, 2, []Column{{-6, -1}, {2, 7}, {10, 15}}},
+		// The columns are 2 wide here, the last step evens them out.
+		{[]float64{-2.5, 0.5, 3.5}, 3, 1, []Column{{-3, -2}, {0, 1}, {3, 4}}},
+	} {
+		if got := HistogramColumns(tc.xs, tc.spacing, tc.ratio, nil); !slices.Equal(got, tc.want) {
+			t.Errorf("centres %v at %g×: %v, want %v", tc.xs, tc.ratio, got, tc.want)
 		}
 	}
 }

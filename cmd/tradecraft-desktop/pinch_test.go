@@ -18,7 +18,7 @@ import (
 // Pinches are hit-tested against the chart's place in the window and applied at the
 // chart-local x; pinches elsewhere in the window are dropped.
 func TestPinchesHitTheChart(t *testing.T) {
-	u := newUI("TEST:X")
+	u := mustParse(t).newUI()
 	bars := make([]series.Candle, 1000)
 	for i := range bars {
 		bars[i] = series.Candle{Time: int64(1700000000 + i*3600), Open: 10, High: 11, Low: 9, Close: 10.5}

@@ -41,9 +41,10 @@ func NewView(width float64, n int) View {
 
 func (v View) base() float64 { return float64(v.N - 1) }
 
-// X is the centre of bar i (indexToCoordinate).
+// X is the centre of bar i (indexToCoordinate). The conversion keeps Go from fusing the product
+// into the difference, which would round some bars to other pixels than in JavaScript.
 func (v View) X(i float64) float64 {
-	return v.Width - (v.base()+v.RightOffset-i+0.5)*v.Spacing - 1
+	return v.Width - float64((v.base()+v.RightOffset-i+0.5)*v.Spacing) - 1
 }
 
 // FloatIndex is the fractional bar index at x (coordinateToFloatIndex).
@@ -152,6 +153,30 @@ func (v *View) SetLogicalRange(from, to float64) {
 	}
 	v.Spacing = v.Width / (to - from + 1)
 	v.RightOffset = to - v.base()
+	v.correct()
+}
+
+// Stretch is TimeScale.scaleTo: the spacing at the start of a drag along the time axis, scaled by
+// how far the pointer is from the right edge now against at x0. The right edge stays put, so
+// RightOffset is kept. A pointer on or past the right edge, now or at the start, is ignored.
+func (v *View) Stretch(start View, x0, x float64) {
+	if v.Width <= 0 {
+		return
+	}
+	from := math.Max(0, math.Min(v.Width-x0, v.Width))
+	to := math.Max(0, math.Min(v.Width-x, v.Width))
+	if from == 0 || to == 0 {
+		return
+	}
+	v.Spacing = start.Spacing * to / from
+	v.RightOffset = start.RightOffset
+	v.correct()
+}
+
+// RestoreDefault is TimeScale.restoreDefault: the default spacing and right offset.
+func (v *View) RestoreDefault() {
+	v.Spacing = DefaultSpacing
+	v.RightOffset = DefaultRightOffset
 	v.correct()
 }
 

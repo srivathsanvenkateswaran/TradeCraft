@@ -17,7 +17,8 @@ Lightweight Charts(TM) v5.2.1 (https://github.com/tradingview/lightweight-charts
 (c) 2026 TradingView, Inc., licensed under the Apache License 2.0
 (web/vendor/lightweight-charts.LICENSE). Each ported file names its source files in a header.
 
-The desktop app embeds the Inter typeface (internal/desktop/fonts), Copyright (c) 2016 The
+The desktop app embeds the Inter typeface, version 4.1 in the Regular, Medium, SemiBold and Bold weights
+(internal/desktop/fonts), Copyright (c) 2016 The
 Inter Project Authors, licensed under the SIL Open Font License 1.1
 (internal/desktop/fonts/OFL.txt).
 
