@@ -194,7 +194,7 @@ var goldenPoses = map[string]goldenScene{
 		ts.cfg.DataDir = "/Users/me/TradeCraft/data"
 		press(t, ts.w, settingsName)
 		ts.w.Frame()
-		ts.w.Move(centre(button(t, ts.w, "Status line")))
+		ts.w.Move(centre(button(t, ts.w, "Canvas")))
 	}},
 	"chart-settings-canvas": {pose: func(t *testing.T, ts *testShell, s float32) {
 		press(t, ts.w, settingsName)

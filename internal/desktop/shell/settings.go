@@ -53,18 +53,17 @@ const (
 // The dialog's sections, in TradingView's order.
 const (
 	sectionSymbol = iota
-	sectionStatus
 	sectionCanvas
 )
 
 // Margins are whole percents from 0 to 50, as tradingview.com's fields take them.
 const maxMarginPercent = 50
 
-// settingsValues is what the dialog changes.
+// settingsValues is what the dialog changes. The volume isn't among them: it is an indicator, as on
+// TradingView, which the legend's row hides or removes and the Indicators dialog adds back.
 type settingsValues struct {
 	UTC                     bool
 	Bars                    int
-	Volume                  bool
 	VertGrid, HorzGrid      bool
 	MarginTop, MarginBottom int // percent
 }
@@ -77,13 +76,13 @@ func defaultSettings() settingsValues {
 
 // chartSettingsOf is the dialog's part of a view.
 func chartSettingsOf(v view) settingsValues {
-	return settingsValues{UTC: v.UTC, Bars: v.Bars, Volume: v.Volume, VertGrid: v.VertGrid, HorzGrid: v.HorzGrid,
+	return settingsValues{UTC: v.UTC, Bars: v.Bars, VertGrid: v.VertGrid, HorzGrid: v.HorzGrid,
 		MarginTop: v.MarginTop, MarginBottom: v.MarginBottom}
 }
 
 // preview puts the values on a view, but the number of bars, which waits for Ok.
 func (sv settingsValues) preview(v *view) {
-	v.UTC, v.Volume, v.VertGrid, v.HorzGrid = sv.UTC, sv.Volume, sv.VertGrid, sv.HorzGrid
+	v.UTC, v.VertGrid, v.HorzGrid = sv.UTC, sv.VertGrid, sv.HorzGrid
 	v.MarginTop, v.MarginBottom = sv.MarginTop, sv.MarginBottom
 }
 
@@ -96,7 +95,6 @@ type chartSettingsDialog struct {
 
 	zone        kit.Select    // Symbol: Timezone
 	bars        kit.TextField // Symbol: Bars to load per chart
-	volume      kit.Checkbox  // Status line: Volume
 	vert, horz  kit.Checkbox  // Canvas: the grid's lines
 	top, bottom kit.TextField // Canvas: the margins
 
@@ -110,8 +108,8 @@ type chartSettingsDialog struct {
 func (s *Shell) initChartSettings() {
 	d := &s.chartSettings
 	d.tabs = kit.SideTabs{
-		Labels: []string{sectionSymbol: "Symbol", sectionStatus: "Status line", sectionCanvas: "Canvas"},
-		Icons:  []*icons.Icon{sectionSymbol: icons.TypeCandles, sectionStatus: icons.TabStatus, sectionCanvas: icons.TabCanvas},
+		Labels: []string{sectionSymbol: "Symbol", sectionCanvas: "Canvas"},
+		Icons:  []*icons.Icon{sectionSymbol: icons.TypeCandles, sectionCanvas: icons.TabCanvas},
 	}
 	d.template = kit.Select{Label: "Template", Options: []string{"Apply defaults"}, Value: -1, Width: settingsTemplate}
 	d.cancel = kit.Button{Label: "Cancel"}
@@ -120,7 +118,6 @@ func (s *Shell) initChartSettings() {
 	d.bars = kit.TextField{Numeric: true, Stepper: true, Width: settingsNumber}
 	d.top = kit.TextField{Numeric: true, Stepper: true, Width: settingsNumber}
 	d.bottom = kit.TextField{Numeric: true, Stepper: true, Width: settingsNumber}
-	d.volume.Label = "Volume"
 	d.vert.Label, d.horz.Label = "Vertical grid lines", "Horizontal grid lines"
 	d.dialog = kit.Dialog{
 		Title: settingsName, Width: settingsWidth, Margin: settingsMargin,
@@ -161,7 +158,6 @@ func (d *chartSettingsDialog) show(sv settingsValues) {
 		d.zone.Value = zoneUTC
 	}
 	d.bars.SetText(strconv.Itoa(sv.Bars))
-	d.volume.Value = sv.Volume
 	d.vert.Value, d.horz.Value = sv.VertGrid, sv.HorzGrid
 	d.top.SetText(strconv.Itoa(sv.MarginTop))
 	d.bottom.SetText(strconv.Itoa(sv.MarginBottom))
@@ -218,9 +214,6 @@ func (s *Shell) saveSettings(was, now settingsValues) {
 		}
 		if now.Bars != was.Bars {
 			set.Bars = &now.Bars
-		}
-		if now.Volume != was.Volume {
-			set.Volume = &now.Volume
 		}
 		look := func() *state.Look {
 			if set.Look == nil {
@@ -279,9 +272,6 @@ func (s *Shell) chartSettingsEvents(gtx layout.Context) {
 	}
 	if d.zone.Changed(gtx) {
 		d.draft.UTC, changed = d.zone.Value == zoneUTC, true
-	}
-	if d.volume.Changed(gtx) {
-		d.draft.Volume, changed = d.volume.Value, true
 	}
 	if d.vert.Changed(gtx) {
 		d.draft.VertGrid, changed = d.vert.Value, true
@@ -389,9 +379,6 @@ func (s *Shell) layoutChartSettings(gtx layout.Context) layout.Dimensions {
 		p.labels("Timezone", "Bars to load per chart")
 		p.row("Timezone", func(gtx layout.Context) layout.Dimensions { return d.zone.Layout(gtx, th) })
 		p.row("Bars to load per chart", func(gtx layout.Context) layout.Dimensions { return d.bars.Layout(gtx, th, &s.focus) })
-	case sectionStatus:
-		p.heading("Instrument")
-		p.check(&d.volume)
 	case sectionCanvas:
 		p.heading("Chart basic styles")
 		p.check(&d.vert)

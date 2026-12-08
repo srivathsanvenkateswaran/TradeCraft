@@ -128,12 +128,12 @@ func TestSettingsButton(t *testing.T) {
 	}
 }
 
-// The dialog shows what the state has: the sections Symbol, Status line and Canvas, with the time zone,
-// the number of bars, the volume, the grid's lines and the margins.
+// The dialog shows what the state has: the sections Symbol and Canvas, with the time zone, the number of
+// bars, the grid's lines and the margins.
 func TestSettingsShowsTheState(t *testing.T) {
 	ts := settingsShell(t, `{"settings":{"bars":4500,"utc":true,"volume":false,"look":{"grid":"vert","marginTop":25,"marginBottom":0}}}`)
 	d := &ts.chartSettings
-	if got := d.tabs.Labels; strings.Join(got, ", ") != "Symbol, Status line, Canvas" {
+	if got := d.tabs.Labels; strings.Join(got, ", ") != "Symbol, Canvas" {
 		t.Errorf("the sections are %q", got)
 	}
 	if d.tabs.Selected != 0 {
@@ -150,13 +150,6 @@ func TestSettingsShowsTheState(t *testing.T) {
 	}
 	if got := d.bars.Text(); got != "4500" {
 		t.Errorf("the bars field has %q, want 4500", got)
-	}
-	ts.section(t, "Status line")
-	if _, ok := findIn(ts.w, card, "INSTRUMENT"); !ok {
-		t.Error("Status line has no heading INSTRUMENT")
-	}
-	if d.volume.Value {
-		t.Error("Volume is ticked, and the state has it off")
 	}
 	ts.section(t, "Canvas")
 	for _, text := range []string{"CHART BASIC STYLES", "MARGINS", "Top", "Bottom", "%"} {
@@ -176,13 +169,13 @@ func TestSettingsShowsTheState(t *testing.T) {
 			ts.chart.Margins, ts.chart.NoVertGrid, ts.chart.NoHorzGrid, ts.chart.ShowVolume)
 	}
 
-	// A state without settings shows the defaults: local time, 3000 bars, the volume, both kinds of line,
-	// and TradingView's margins of 10% and 8%.
+	// A state without settings shows the defaults: local time, 3000 bars, both kinds of line, and
+	// TradingView's margins of 10% and 8%.
 	ts = settingsShell(t, "")
 	d = &ts.chartSettings
-	if d.zone.Value != zoneLocal || d.bars.Text() != "3000" || !d.volume.Value || !d.vert.Value || !d.horz.Value || d.top.Text() != "10" || d.bottom.Text() != "8" {
-		t.Errorf("the defaults are zone %d, %q bars, volume %v, lines %v and %v, margins %q and %q",
-			d.zone.Value, d.bars.Text(), d.volume.Value, d.vert.Value, d.horz.Value, d.top.Text(), d.bottom.Text())
+	if d.zone.Value != zoneLocal || d.bars.Text() != "3000" || !d.vert.Value || !d.horz.Value || d.top.Text() != "10" || d.bottom.Text() != "8" {
+		t.Errorf("the defaults are zone %d, %q bars, lines %v and %v, margins %q and %q",
+			d.zone.Value, d.bars.Text(), d.vert.Value, d.horz.Value, d.top.Text(), d.bottom.Text())
 	}
 	if ts.chart.Margins != chart.DefaultMargins {
 		t.Errorf("the chart's margins are %+v, want the default %+v", ts.chart.Margins, chart.DefaultMargins)
@@ -190,15 +183,15 @@ func TestSettingsShowsTheState(t *testing.T) {
 }
 
 // Ok writes what was changed and nothing else, in one write, and the chart follows: another number of
-// bars loads again, and the volume goes.
+// bars loads again, and the horizontal lines go.
 func TestSaveSettings(t *testing.T) {
 	ts := settingsShell(t, "")
 	writes := 0
 	stop := ts.store.Subscribe(func(state.Change) { writes++ })
 	defer stop()
 	ts.retype(t, "Bars to load per chart", "Bars to load per chart", "5000")
-	ts.section(t, "Status line")
-	press(t, ts.w, "Volume")
+	ts.section(t, "Canvas")
+	press(t, ts.w, "Horizontal grid lines")
 	asked := len(ts.data.calls())
 	press(t, ts.w, "Ok")
 	if ts.chartSettings.dialog.IsOpen(&ts.host) {
@@ -208,16 +201,16 @@ func TestSaveSettings(t *testing.T) {
 		t.Errorf("Ok wrote the state %d times, want once", writes)
 	}
 	got := ts.settingsJSON(t)
-	if len(got) != 2 || string(got["bars"]) != "5000" || string(got["volume"]) != "false" {
-		t.Errorf("the settings are %s, want bars 5000 and volume false and no other key", got)
+	if same, _ := state.SameJSON(got["look"], []byte(`{"grid":"vert"}`)); len(got) != 2 || string(got["bars"]) != "5000" || !same {
+		t.Errorf("the settings are %s, want bars 5000 and the vertical lines alone, and no other key", got)
 	}
 	waitForLoad(t, ts.Shell, ts.w, ts.data)
 	calls := ts.data.calls()
 	if len(calls) != asked+1 || calls[len(calls)-1].Limit != 5000 {
 		t.Errorf("after Ok the loads are %+v, want one more, for 5000 bars", calls[asked:])
 	}
-	if ts.chart.ShowVolume {
-		t.Error("the volume is still on the chart")
+	if !ts.chart.NoHorzGrid {
+		t.Error("the horizontal lines are still on the chart")
 	}
 
 	// Ok with nothing changed writes nothing.
@@ -319,11 +312,6 @@ func TestSettingsPreview(t *testing.T) {
 		t.Errorf("with UTC picked the clock says %q", got)
 	}
 
-	ts.section(t, "Status line")
-	press(t, ts.w, "Volume")
-	if ts.chart.ShowVolume {
-		t.Error("the volume is still shown after its box was cleared")
-	}
 	ts.section(t, "Canvas")
 	press(t, ts.w, "Vertical grid lines")
 	if !ts.chart.NoVertGrid || ts.chart.NoHorzGrid {
@@ -352,13 +340,13 @@ func TestSettingsPreview(t *testing.T) {
 		t.Errorf("Ok wrote the state %d times, want once", writes)
 	}
 	got := ts.settingsJSON(t)
-	if string(got["utc"]) != "true" || string(got["volume"]) != "false" || len(got) != 3 {
+	if string(got["utc"]) != "true" || len(got) != 2 {
 		t.Errorf("the settings are %s", got)
 	}
 	if same, _ := state.SameJSON(got["look"], []byte(`{"grid":"horz","marginTop":50,"marginBottom":0}`)); !same {
 		t.Errorf("settings.look is %s", got["look"])
 	}
-	if ts.chart.Margins != (chart.Margins{Top: 0.5, Bottom: 0}) || !ts.chart.NoVertGrid || ts.chart.ShowVolume {
+	if ts.chart.Margins != (chart.Margins{Top: 0.5, Bottom: 0}) || !ts.chart.NoVertGrid {
 		t.Error("the chart lost what Ok kept")
 	}
 	if ts.loads.Pending() != "" {
@@ -374,20 +362,18 @@ func TestCancel(t *testing.T) {
 	defer stop()
 	asked := len(ts.data.calls())
 	ts.retype(t, "Bars to load per chart", "Bars to load per chart", "9000")
-	ts.section(t, "Status line")
-	press(t, ts.w, "Volume")
 	ts.section(t, "Canvas")
 	press(t, ts.w, "Horizontal grid lines")
 	ts.retype(t, "Top", "Bottom", "40")
-	if ts.chart.ShowVolume || !ts.chart.NoHorzGrid || ts.chart.Margins.Top != 0.4 {
+	if !ts.chart.NoHorzGrid || ts.chart.Margins.Top != 0.4 {
 		t.Fatal("the changes didn't show before Cancel")
 	}
 	press(t, ts.w, "Cancel")
 	if ts.chartSettings.dialog.IsOpen(&ts.host) {
 		t.Fatal("Cancel left the dialog open")
 	}
-	if !ts.chart.ShowVolume || ts.chart.NoHorzGrid || ts.chart.Margins != chart.DefaultMargins {
-		t.Errorf("after Cancel the chart has volume %v, no horizontal lines %v, margins %+v", ts.chart.ShowVolume, ts.chart.NoHorzGrid, ts.chart.Margins)
+	if ts.chart.NoHorzGrid || ts.chart.Margins != chart.DefaultMargins {
+		t.Errorf("after Cancel the chart has no horizontal lines %v, margins %+v", ts.chart.NoHorzGrid, ts.chart.Margins)
 	}
 	if writes != 0 {
 		t.Errorf("Cancel wrote the state %d times", writes)
@@ -402,8 +388,8 @@ func TestCancel(t *testing.T) {
 	press(t, ts.w, settingsName)
 	ts.w.Frame()
 	d := &ts.chartSettings
-	if d.tabs.Selected != 2 || d.bars.Text() != "2500" || !d.volume.Value || !d.horz.Value || d.top.Text() != "10" {
-		t.Errorf("opened again: section %d, %q bars, volume %v, horizontal lines %v, top %q", d.tabs.Selected, d.bars.Text(), d.volume.Value, d.horz.Value, d.top.Text())
+	if d.tabs.Selected != sectionCanvas || d.bars.Text() != "2500" || !d.horz.Value || d.top.Text() != "10" {
+		t.Errorf("opened again: section %d, %q bars, horizontal lines %v, top %q", d.tabs.Selected, d.bars.Text(), d.horz.Value, d.top.Text())
 	}
 }
 
@@ -412,8 +398,8 @@ func TestCancel(t *testing.T) {
 func TestClosingKeeps(t *testing.T) {
 	for _, how := range []string{"Esc", "Close", "Enter", "Enter in a field"} {
 		ts := settingsShell(t, "")
-		ts.section(t, "Status line")
-		press(t, ts.w, "Volume")
+		ts.section(t, "Canvas")
+		press(t, ts.w, "Vertical grid lines")
 		switch how {
 		case "Esc":
 			ts.w.Press(key.NameEscape, 0)
@@ -422,7 +408,6 @@ func TestClosingKeeps(t *testing.T) {
 		case "Enter":
 			ts.w.Press(key.NameReturn, 0)
 		case "Enter in a field":
-			ts.section(t, "Canvas")
 			ts.retype(t, "Top", "Bottom", "12")
 			ts.w.Press(key.NameReturn, 0)
 		}
@@ -430,11 +415,12 @@ func TestClosingKeeps(t *testing.T) {
 		if ts.chartSettings.dialog.IsOpen(&ts.host) {
 			t.Fatalf("%s left the dialog open", how)
 		}
-		if got := ts.settingsJSON(t); string(got["volume"]) != "false" {
-			t.Errorf("after %s the settings are %s, want volume false", how, got)
+		got := ts.settingsJSON(t)
+		if same, _ := state.SameJSON(got["look"], []byte(`{"grid":"horz"}`)); !same && how != "Enter in a field" {
+			t.Errorf("after %s the settings are %s, want the horizontal lines alone", how, got)
 		}
-		if ts.chart.ShowVolume {
-			t.Errorf("after %s the volume is back on the chart", how)
+		if !ts.chart.NoVertGrid {
+			t.Errorf("after %s the vertical lines are back on the chart", how)
 		}
 	}
 }
@@ -463,11 +449,11 @@ func TestApplyDefaults(t *testing.T) {
 	if !d.dialog.IsOpen(&ts.host) {
 		t.Fatal("Apply defaults closed the dialog")
 	}
-	if d.zone.Value != zoneLocal || d.bars.Text() != "3000" || !d.volume.Value || !d.vert.Value || !d.horz.Value || d.top.Text() != "10" || d.bottom.Text() != "8" {
-		t.Errorf("after Apply defaults: zone %d, %q bars, volume %v, lines %v and %v, margins %q and %q",
-			d.zone.Value, d.bars.Text(), d.volume.Value, d.vert.Value, d.horz.Value, d.top.Text(), d.bottom.Text())
+	if d.zone.Value != zoneLocal || d.bars.Text() != "3000" || !d.vert.Value || !d.horz.Value || d.top.Text() != "10" || d.bottom.Text() != "8" {
+		t.Errorf("after Apply defaults: zone %d, %q bars, lines %v and %v, margins %q and %q",
+			d.zone.Value, d.bars.Text(), d.vert.Value, d.horz.Value, d.top.Text(), d.bottom.Text())
 	}
-	if !ts.chart.ShowVolume || ts.chart.NoVertGrid || ts.chart.NoHorzGrid || ts.chart.Margins != chart.DefaultMargins {
+	if ts.chart.ShowVolume || ts.chart.NoVertGrid || ts.chart.NoHorzGrid || ts.chart.Margins != chart.DefaultMargins {
 		t.Error("the chart doesn't show the defaults")
 	}
 	if got := button(t, ts.w, "Template"); got != r {
@@ -475,7 +461,7 @@ func TestApplyDefaults(t *testing.T) {
 	}
 	press(t, ts.w, "Ok")
 	got := ts.settingsJSON(t)
-	if string(got["bars"]) != "3000" || string(got["utc"]) != "false" || string(got["volume"]) != "true" {
+	if string(got["bars"]) != "3000" || string(got["utc"]) != "false" || string(got["volume"]) != "false" {
 		t.Errorf("the settings are %s", got)
 	}
 	if same, _ := state.SameJSON(got["look"], []byte(`{"up":"#00ff00","grid":"both","marginTop":10,"marginBottom":8}`)); !same {
@@ -530,7 +516,7 @@ func TestSettingsDialogSizes(t *testing.T) {
 		}
 		in := func(r image.Rectangle) image.Rectangle { return r.Sub(card.Min) }
 		dp := func(x0, y0, x1, y1 int) image.Rectangle { return image.Rect(px(x0), px(y0), px(x1), px(y1)) }
-		for i, name := range []string{"Symbol", "Status line", "Canvas"} {
+		for i, name := range []string{"Symbol", "Canvas"} {
 			tab, ok := ts.w.FindButtonIn(name, card) // the watchlist has a title Symbol too
 			if !ok {
 				t.Fatalf("at %d× the dialog has no section %s", scale, name)
@@ -682,5 +668,46 @@ func TestSettingsNumberSteps(t *testing.T) {
 	}
 	if string(got["bars"]) != "4999" || look.MarginTop == nil || *look.MarginTop != 50 || look.MarginBottom == nil || *look.MarginBottom != 0 {
 		t.Errorf("after Ok the settings are bars %s and look %s", got["bars"], got["look"])
+	}
+}
+
+// The volume is an indicator, as on TradingView: the legend's row hides or removes it and the Indicators
+// dialog adds it back. The chart's Settings don't carry it (TradingView's Status line › Volume is a value
+// in the legend's symbol row, which TradeCraft's legend has no switch for), so the dialog has no Volume
+// and no Status line, and neither its Ok nor its Apply defaults changes the volume or its hidden row.
+func TestTheVolumeIsTheLegendsNotTheSettings(t *testing.T) {
+	ts := settingsShell(t, "")
+	d := &ts.chartSettings
+	if got := strings.Join(d.tabs.Labels, ", "); got != "Symbol, Canvas" {
+		t.Errorf("the sections are %q, want Symbol, Canvas", got)
+	}
+	for _, name := range []string{"Status line", "Volume"} {
+		if _, ok := ts.w.FindButtonIn(name, d.dialog.Rect()); ok {
+			t.Errorf("the dialog has a button %q", name)
+		}
+	}
+	press(t, ts.w, "Cancel")
+
+	// Hidden from the legend: the row stays with Show through the dialog's Apply defaults and Ok.
+	ts.toggleVolume()
+	ts.w.Frame()
+	if ts.chart.ShowVolume || !ts.chart.VolumeHidden {
+		t.Fatalf("after Hide the volume is shown %v, its row kept %v", ts.chart.ShowVolume, ts.chart.VolumeHidden)
+	}
+	press(t, ts.w, settingsName)
+	ts.w.Frame()
+	press(t, ts.w, "Template")
+	ts.w.Frame()
+	pressText(t, ts, "Apply defaults")
+	if ts.chart.ShowVolume || !ts.chart.VolumeHidden {
+		t.Errorf("Apply defaults made the volume shown %v, its row kept %v", ts.chart.ShowVolume, ts.chart.VolumeHidden)
+	}
+	press(t, ts.w, "Ok")
+	ts.w.Frame()
+	if got := ts.settingsJSON(t); string(got["volume"]) != "false" {
+		t.Errorf("after Ok settings.volume is %s, want false as the legend left it", got["volume"])
+	}
+	if ts.chart.ShowVolume || !ts.chart.VolumeHidden {
+		t.Errorf("after Ok the volume is shown %v, its row kept %v", ts.chart.ShowVolume, ts.chart.VolumeHidden)
 	}
 }

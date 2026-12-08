@@ -1583,8 +1583,7 @@ The values can't be compared with TradingView's, whose bars are other bars. They
 |---|---|---|---|
 | Decimals | RSI 43.48 | 2 decimals for the RSI and the other scores and percentages (Ruling 1b-AD; only the RSI's measured, the others follow it, `indicators.Precision`); the symbol's precision for the rest. TradingView takes each built-in's own format, which may differ for some | a table of the desktop's, since TradeCraft's definitions have no format |
 | Inputs in the legend | "MACD 12 26 close 9" | "MACD 12 26 9 close": the source among the inputs in the order of TradeCraft's definition | the definitions' order, shared with the browser version |
-| Scale margins | about 10% of the pane above the highest value and 8.5% below the lowest, in both panes and at both heights (MACD's pane: 26 and 21 of 243, 34 and 29 of 343) | 20% and 10%, Lightweight Charts' defaults, as the browser version and 1a | Changing them moves every bar of every golden image and 1a's pixel tests against the browser. It needs the owner's word, and a pass of its own |
-| Tick labels in an indicator pane | RSI's axis has 10.00 to 70.00 in steps of 10 | 20.00 to 80.00 in steps of 20 | follows from the margins: with 30% of the pane as margin a step of 10 is under the smallest distance between labels |
+| Scale margins | about 10% of the pane above the highest value and 8.5% below the lowest, in both panes and at both heights (MACD's pane: 26 and 21 of 243, 34 and 29 of 343) | since PR 7 (Ruling 1b-AC, section 23.8) every pane has Settings › Canvas › Margins, 10% and 8% at the start; until then Lightweight Charts' 20% and 10% | 8% where the widget showed about 8.5%: the Settings dialog's own field says 8 |
 | RSI's lines | one line; its smoothing average is off until switched on | the RSI and its 14-bar average, with two values and two tags | TradeCraft's RSI has `maLength` 14 by default, as in the browser version |
 | Order of the bands' values | basis, upper, lower | upper, basis, lower | the order of the outputs in TradeCraft's definition |
 | RSI's band | a fill between 30 and 70 (#10021a over #000, #f5e7ff over #fff) and dashed lines at 70 and 30 | dotted lines at 30, 50 and 70 in Muted, no fill | section 17: a study has no fill yet; the levels are the definition's |
@@ -1656,7 +1655,7 @@ Found by `[data-name="series-properties-dialog"]`; its card is that element's pa
 | Element | Property | Value | How |
 |---|---|---|---|
 | Card | size | 750 wide; as high as its head (68), the selected section and its foot (66); at most the window less 20 above and under (760 of 800), and the section scrolls inside it then | CSS |
-| | place | in the window's middle when it opens. When another section makes it higher its top moves up, to 20 from the window's top at the least, and stays there for a shorter section | beh |
+| | place | in the window's middle when it opens. Its top then stays where it is for every section: a higher one grows the card downwards (1280 × 1400: the top at 419 for Symbol 562 high, Canvas 958 and Events 498). Only a section that would pass the window's bottom moves the top up, to 20 from the window's top at the least, and it stays there for a shorter section (1280 × 800, after the merge with the indicators' pull request, 05:55 UTC) | beh |
 | | fill, corners | rgba(19, 19, 19, 0.85) over a blur / #ffffff; 20 | CSS |
 | | shadow | the dialogs' (section 1.4) | CSS |
 | | lines | none between the head, the sections and the foot, and none between the two columns | CSS |
@@ -1769,7 +1768,6 @@ It has TradingView's form and sizes with the sections and rows that TradeCraft h
 |---|---|---|---|
 | Symbol | Data modification | Timezone [UTC, (UTC+5:30) Local time] | `settings.utc` |
 | | | Bars to load per chart (number, 200 to 50000) | `settings.bars` |
-| Status line | Instrument | ☑ Volume | `settings.volume` |
 | Canvas | Chart basic styles | ☑ Vertical grid lines · ☑ Horizontal grid lines | `settings.look.grid`: both, vert, horz, none |
 | | Margins | Top (10) % · Bottom (8) % | `settings.look.marginTop`, `settings.look.marginBottom` |
 
@@ -1780,7 +1778,7 @@ Left out, with the reason:
 | Symbol › Candles: Color bars based on previous close, Body, Borders, Wick and their colours | the Go chart draws candles one way so far. Today's browser version has `look.up`, `look.down`, `look.borders` and `look.wicks`; they stay in the state untouched and come with the chart styles of stage 2, with the colour popup of the indicators' pull request |
 | Symbol › Precision | a price's decimals come from its size (a difference that stays, design) |
 | Timezone: Exchange and the 97 zones | the time axis has UTC and the local time, as the clock's menu has (section 9.1) |
-| Status line: Logo, Title, Open market status, Chart values, Bar change values, Last day change values, Buy/sell buttons; Indicators: Titles, Inputs, Values, Background | the legend has no switch for any of them yet |
+| Status line, the whole section: Logo, Title, Open market status, Chart values, Bar change values, Volume, Last day change values, Buy/sell buttons; Indicators: Titles, Inputs, Values, Background | the legend has no switch for any of them yet. Volume there is the volume's value in the symbol's legend row, not the volume bars: those are an indicator, as on TradingView, which the legend's row hides or removes and the Indicators dialog adds back (`settings.volume`) |
 | Scales and lines, the whole section | none of its rows has something to switch in 1b: the scale's menus, the plus button, the lines of the last price, of high and low and of bid and ask, and the time axis' formats are stage 2's price-scale work; the countdown is always shown |
 | Canvas: Background, the grid lines' colours, Cursor lines, Watermark; Scales: Text, Lines; Buttons: Navigation, Pane | colours need the colour popup; the rest has nothing to switch yet. `look.bg` stays in the state untouched |
 | Canvas › Margins › Right (bars) | the space after the last bar is the chart's own 9 bars (section 9.1's differences); making it a setting belongs with that |
@@ -1792,12 +1790,9 @@ What differs in the rows it has:
 | Part | Difference | Reason |
 |---|---|---|
 | Bars to load per chart | TradeCraft's own row; TradingView has none. It isn't shown on the chart until the changes are kept | it is how much history a chart loads from the free data sources, and each change loads the chart again |
-| Status line › Volume | on TradingView it is the volume's value in the legend, off at the start; here it is `settings.volume`, the volume bars in the price pane and their legend row, on at the start | it is the setting today's browser version has under that name; TradingView's volume bars are an indicator that is removed from the legend |
 | Under the sections | `Everything you save is in <folder>.` in the hints' text style | TradeCraft's own line: the browser version's Settings says where the data is |
 | Section icons | our own drawings; Symbol has the candles of the chart-type menu | TradingView's are its artwork |
-| Number fields | no step buttons under the pointer; a margin outside 0 to 50 marks the field and leaves the chart as it is | the step buttons are in the indicators' pull request's kit; TradingView puts the number back to the nearest it takes |
-| Foot | 4 dp more above the buttons | the kit's foot has a proposed 20 dp there; the indicators' pull request sets the measured 16 for every dialog |
-| Card | its middle is in the window's again when another section changes its height | keeping its top is `Dialog.KeepTop`, in the indicators' pull request's kit; this dialog sets it once that is merged |
+| Number fields | a margin typed outside 0 to 50 marks the field and leaves the chart as it is; the step buttons and the arrows stop at 0 and 50 | TradingView puts a typed number back to the nearest it takes |
 | Card | can't be dragged by its head | no dialog of the kit can yet |
 | Template's list | opens under the button | the kit's lists open under their button when there is room |
 | The section it opens on | the one it was last on in this run, Symbol after a start | TradingView keeps it in the browser's storage |
