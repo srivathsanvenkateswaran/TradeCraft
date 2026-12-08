@@ -176,6 +176,35 @@ func TestWheelZoomsLikeTheBrowser(t *testing.T) {
 	}
 }
 
+// In a page a trackpad's pinch is a wheel event with Ctrl down, for Chrome and Firefox: it zooms by as much
+// as the same event without Ctrl, at the pointer, and never pans. On the desktop a pinch doesn't come this
+// way, and a sideways scroll pans with Ctrl down as without.
+func TestCtrlWheelZoomsAndNeverPans(t *testing.T) {
+	defer func(was bool) { inPage = was }(inPage)
+	gtx := testContext()
+	gtx.Constraints, gtx.Metric = layout.Exact(image.Pt(800, 500)), unit.Metric{PxPerDp: 1, PxPerSp: 1}
+	for _, page := range []bool{true, false} {
+		inPage = page
+		for _, d := range []f32.Point{{X: 30, Y: -50}, {Y: 50}, {X: 30}} {
+			c := testChart()
+			var r input.Router
+			var ops op.Ops
+			layoutIn(c, &r, &ops, gtx)
+			want := c.view
+			dx, dy := scrollToCSS(float64(d.X), 1), scrollToCSS(float64(d.Y), 1)
+			want.Zoom(250, scale.WheelScale(dy))
+			if !page && dx != 0 {
+				want.Pan(scale.WheelPan(dx))
+			}
+			r.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Modifiers: key.ModCtrl, Position: win(250, 200), Scroll: d})
+			layoutIn(c, &r, &ops, gtx)
+			if c.view != want {
+				t.Errorf("in a page %v, Ctrl with %v: the view is %+v, want %+v", page, d, c.view, want)
+			}
+		}
+	}
+}
+
 func TestPinch(t *testing.T) {
 	c := New(shaper, Dark)
 	c.Pinch(2, 100) // no data yet: ignored, not queued

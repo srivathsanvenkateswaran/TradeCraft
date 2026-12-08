@@ -143,6 +143,7 @@ type Chart struct {
 	dragging bool // a pane
 	dragPane int  // which one, numbered as frame.hoverPane
 	dragPos  f32.Point
+	fingers  []finger // on a touch screen (touch.go)
 
 	priceAxis, timeAxis byte // their addresses are the input tags of the axes; the chart's is its own
 	drag                axisDrag

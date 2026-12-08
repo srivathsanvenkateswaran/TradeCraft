@@ -13,6 +13,9 @@ import (
 	"time"
 	"unsafe"
 
+	"gioui.org/f32"
+	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
 
@@ -678,6 +681,64 @@ func TestPinchOverAPopupIsDropped(t *testing.T) {
 	if x, y := (menu.Min.X+menu.Max.X)/2, menu.Max.Y-10; pinch(x, y) {
 		t.Error("a pinch over the main menu zoomed the chart under it")
 	}
+}
+
+// A browser's pinch is a wheel event with Ctrl, and a touch screen's is two fingers. Both come through the
+// router, and over a card, a menu or a modal dialog they change nothing in the chart under it.
+func TestCtrlWheelAndFingersOverAPopup(t *testing.T) {
+	ts := openTestShell(t, "", &memPrefs{}, image.Pt(2560, 1600), 2)
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	finger := func(kind pointer.Kind, id pointer.ID, x, y int) {
+		ts.w.Send(pointer.Event{Kind: kind, Source: pointer.Touch, PointerID: id, Position: f32.Pt(float32(x), float32(y))})
+	}
+	check := func(where string, x, y int, want bool) {
+		t.Helper()
+		if !image.Pt(x, y).In(ts.regions.chart) {
+			t.Fatalf("%s: (%d, %d) isn't over the chart at %v", where, x, y, ts.regions.chart)
+		}
+		before := ts.chart.Spacing()
+		ts.w.Send(pointer.Event{Kind: pointer.Scroll, Modifiers: key.ModCtrl, Position: f32.Pt(float32(x), float32(y)), Scroll: f32.Pt(0, -60)})
+		if got := ts.chart.Spacing() != before; got != want {
+			t.Errorf("%s: Ctrl with the wheel zoomed the chart: %v, want %v", where, got, want)
+		}
+		before = ts.chart.Spacing()
+		finger(pointer.Press, 0, x-20, y)
+		finger(pointer.Press, 1, x+20, y)
+		finger(pointer.Move, 1, x+40, y)
+		finger(pointer.Release, 0, x-20, y)
+		finger(pointer.Release, 1, x+40, y)
+		if got := ts.chart.Spacing() != before; got != want {
+			t.Errorf("%s: two fingers zoomed the chart: %v, want %v", where, got, want)
+		}
+	}
+	r := ts.regions.chart
+	check("on the chart", (r.Min.X+r.Max.X)/2, (r.Min.Y+r.Max.Y)/2, true)
+
+	ts.openChartSettings()
+	ts.w.Frame()
+	card := ts.chartSettings.dialog.Rect()
+	// On the card's head, where nothing takes a press.
+	check("on the Settings card", (card.Min.X+card.Max.X)/2, card.Min.Y+40, false)
+	check("in the middle of it", (card.Min.X+card.Max.X)/2, (card.Min.Y+card.Max.Y)/2, false)
+	ts.chartSettings.dialog.Close(&ts.host)
+	ts.w.Frame()
+
+	dialog := &kit.Popup{Place: kit.Centered, Modal: true, Content: func(gtx layout.Context) layout.Dimensions {
+		return layout.Dimensions{Size: image.Pt(gtx.Dp(200), gtx.Dp(100))}
+	}}
+	ts.host.Open(dialog)
+	ts.w.Frame()
+	check("on a modal dialog", 1280, 800, false)
+	ts.host.Open(dialog) // the press beside it below would close it
+	ts.w.Frame()
+	check("beside a modal dialog", r.Min.X+100, r.Max.Y-200, false)
+	ts.host.Close(dialog)
+	ts.w.Frame()
+
+	ts.toggleMainMenu()
+	ts.w.Frame()
+	menu := ts.mainMenu.menu.Rect()
+	check("on the main menu", (menu.Min.X+menu.Max.X)/2, menu.Max.Y-10, false)
 }
 
 // The chart's timeframe is what Data says it returned, or the one asked for when that is empty or isn't one.

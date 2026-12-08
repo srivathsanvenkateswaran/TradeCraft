@@ -6,6 +6,7 @@ package chart
 import (
 	"image"
 	"math"
+	"runtime"
 	"time"
 
 	"gioui.org/f32"
@@ -24,11 +25,18 @@ const (
 	// be a click and not a drag, and for a second press to make it a double click. The library's
 	// limits are 5 whole pixels, not included.
 	clickSlop = 4
+	// tapSlop is the same for a finger's second press: a double tap is less exact. The library's limit is
+	// 30, not included.
+	tapSlop = 29
 )
+
+// inPage is whether the chart is in a browser's page. It is a variable for the tests.
+var inPage = runtime.GOOS == "js"
 
 // axisDrag is a press on an axis and what it has become. The zero value is none.
 type axisDrag struct {
 	axis     event.Tag // &Chart.priceAxis or &Chart.timeAxis
+	id       pointer.ID
 	startPos f32.Point // in the chart's local device pixels
 	double   bool      // the second press of a double click
 	moved    bool      // further than clickSlop: a drag, even if it comes back
@@ -94,9 +102,14 @@ func (c *Chart) addInput(gtx layout.Context) {
 // wheel, or two fingers up and down on a trackpad) zooms at the pointer, also with Ctrl, which is how
 // a pinch on a Windows touchpad arrives. Horizontal scroll (two fingers sideways, or Shift with a
 // wheel) pans, and a trackpad pinch zooms the way Chrome's ctrl+wheel pinch events do, in any pane.
-// The crosshair stays on while a pane is dragged.
+// The crosshair stays on while a pane is dragged. What fingers on a touch screen do is in touch.go.
 // Dragging an axis stretches it and a double click there resets it.
 func (c *Chart) handleInput(gtx layout.Context) {
+	if !gtx.Enabled() {
+		// Under a modal dialog the chart gets no events, so it never hears that a finger was lifted. One that
+		// is down for ever would make two of the next one.
+		c.fingers, c.drag = c.fingers[:0], axisDrag{}
+	}
 	c.handleKeys(gtx)
 	c.handlePickKeys(gtx)
 	c.handleLegend(gtx)
@@ -118,6 +131,10 @@ func (c *Chart) handleInput(gtx layout.Context) {
 		if !ok {
 			continue
 		}
+		if e.Source == pointer.Touch && e.Kind != pointer.Scroll { // Gio's own scrolls say Touch, too
+			c.touch(e, r)
+			continue
+		}
 		ready := c.ready() && r > 0
 		switch e.Kind {
 		case pointer.Press:
@@ -131,21 +148,14 @@ func (c *Chart) handleInput(gtx layout.Context) {
 			}
 		case pointer.Drag:
 			if c.dragging && ready {
-				c.view.Pan(float64(e.Position.X-c.dragPos.X) / r)
-				if c.dragPane == 0 { // the indicator panes' scales always fit their values
-					c.scrollPrice(float64(c.dragPos.Y)/r, float64(e.Position.Y)/r)
-				}
+				c.dragPlot(c.dragPane, c.dragPos, e.Position, r)
 			}
 			c.dragPos = e.Position
 			c.hover, c.hovering = e.Position, true
 		case pointer.Release:
 			c.dragging = false
 			c.hover = e.Position
-			if c.pick.on && c.pick.pressed && ready && c.isClick(c.pick.at, e.Position) {
-				i := max(0, min(c.view.IndexAt(float64(e.Position.X)/r), len(c.disp.bars)-1))
-				c.pick = barPick{picked: true, time: c.disp.bars[i].Time}
-			}
-			c.pick.pressed = false
+			c.releasePick(e.Position, r)
 		case pointer.Leave:
 			// A drag goes on outside the chart.
 			c.hovering = false
@@ -153,6 +163,7 @@ func (c *Chart) handleInput(gtx layout.Context) {
 			// Cancel carries no position: the pointer was taken away, which is a leave. Gio also sends
 			// it when the window loses the focus, and then the release of a held key never comes.
 			c.dragging, c.hovering, c.heldKey = false, false, ""
+			c.fingers = c.fingers[:0]
 			c.pick.pressed = false
 		case pointer.Move, pointer.Enter:
 			c.hover, c.hovering = e.Position, true
@@ -160,6 +171,15 @@ func (c *Chart) handleInput(gtx layout.Context) {
 			c.hover, c.hovering = e.Position, true
 			c.scroll(e, r)
 		}
+	}
+}
+
+// dragPlot moves the chart with a drag of pane's plot between two points, in the chart's local device
+// pixels: the bars, and in the price pane the prices. The indicator panes' scales always fit their values.
+func (c *Chart) dragPlot(pane int, from, to f32.Point, r float64) {
+	c.view.Pan(float64(to.X-from.X) / r)
+	if pane == 0 {
+		c.scrollPrice(float64(from.Y)/r, float64(to.Y)/r)
 	}
 }
 
@@ -189,6 +209,16 @@ func (c *Chart) PickedBar() (t int64, ok bool) {
 	return c.pick.time, true
 }
 
+// releasePick ends a press on the plot at pos, which is a pick if the chart waits for one and the press
+// was there.
+func (c *Chart) releasePick(pos f32.Point, r float64) {
+	if c.pick.on && c.pick.pressed && c.ready() && r > 0 && c.isClick(c.pick.at, pos) {
+		i := max(0, min(c.view.IndexAt(float64(pos.X)/r), len(c.disp.bars)-1))
+		c.pick = barPick{picked: true, time: c.disp.bars[i].Time}
+	}
+	c.pick.pressed = false
+}
+
 // inPlot is whether pos, in the chart's local device pixels, is on a pane's plot.
 func (c *Chart) inPlot(pos f32.Point) bool {
 	return c.last.paneAt(pos.Y) >= 0 && pos.X >= 0 && pos.X < float32(c.last.plot.Max.X)
@@ -212,12 +242,17 @@ func (c *Chart) handlePickKeys(gtx layout.Context) {
 
 // scroll zooms at the pointer for a vertical scroll and pans for a horizontal one, or for a vertical one
 // with Shift. r is the device pixels per dp.
+//
+// In a page Ctrl is how Chrome and Firefox report a trackpad's pinch, with the distance that a browser
+// would have for a wheel: it zooms as any scroll does, and never pans.
 func (c *Chart) scroll(e pointer.Event, r float64) {
 	if !c.ready() || r <= 0 {
 		return
 	}
 	dx, dy := scrollToCSS(float64(e.Scroll.X), r), scrollToCSS(float64(e.Scroll.Y), r)
-	if e.Modifiers.Contain(key.ModShift) && dx == 0 {
+	if inPage && e.Modifiers.Contain(key.ModCtrl) {
+		dx = 0
+	} else if e.Modifiers.Contain(key.ModShift) && dx == 0 {
 		dx, dy = dy, 0
 	}
 	if dy != 0 {
@@ -228,11 +263,13 @@ func (c *Chart) scroll(e pointer.Event, r float64) {
 	}
 }
 
-// startsDrag is whether a press is the primary button's with no other one down. Gio sends a press for
+// startsDrag is whether a press is a finger's, or the primary button's with no other one down. Gio sends a press for
 // each button, with all that are down then, so with the primary among others it can be a second button
 // in the middle of a drag, which must not start the drag again. And Gio ends a drag when any button is
 // let go.
-func startsDrag(e pointer.Event) bool { return e.Buttons == pointer.ButtonPrimary }
+func startsDrag(e pointer.Event) bool {
+	return e.Source == pointer.Touch || e.Buttons == pointer.ButtonPrimary
+}
 
 // scrollPrice moves the prices with a drag of the plot from y0 to y1, in dp. It does nothing while
 // auto scale is on.
@@ -246,7 +283,8 @@ func (c *Chart) scrollPrice(y0, y1 float64) {
 	*c.manual = c.scrolled(*c.manual, ps.ScrollRange(*c.manual, y0, y1))
 }
 
-// handleAxis applies this frame's events on an axis: a drag stretches it, a double click resets it.
+// handleAxis applies this frame's events on an axis: a drag stretches it, a double click resets it. While
+// one finger drags an axis, others on either do nothing.
 func (c *Chart) handleAxis(gtx layout.Context, axis event.Tag) {
 	for {
 		ev, ok := gtx.Event(pointer.Filter{Target: axis, Kinds: pointer.Press | pointer.Drag | pointer.Release | pointer.Cancel})
@@ -258,12 +296,12 @@ func (c *Chart) handleAxis(gtx layout.Context, axis event.Tag) {
 			continue
 		}
 		if e.Kind == pointer.Press {
-			if startsDrag(e) {
+			if startsDrag(e) && (c.drag.axis == nil || c.drag.id == e.PointerID) {
 				c.pressAxis(axis, e)
 			}
 			continue
 		}
-		if c.drag.axis != axis {
+		if c.drag.axis != axis || e.PointerID != c.drag.id && e.Kind != pointer.Cancel { // a cancel has no id
 			continue
 		}
 		switch e.Kind {
@@ -282,11 +320,15 @@ func (c *Chart) handleAxis(gtx layout.Context, axis event.Tag) {
 }
 
 func (c *Chart) pressAxis(axis event.Tag, e pointer.Event) {
-	p := c.lastPress
+	p, slop := c.lastPress, float64(clickSlop)
+	if e.Source == pointer.Touch {
+		slop = tapSlop
+	}
 	c.drag = axisDrag{
 		axis:     axis,
+		id:       e.PointerID,
 		startPos: e.Position,
-		double:   p.axis == axis && e.Time-p.at <= doubleClick && c.isClick(p.pos, e.Position),
+		double:   p.axis == axis && e.Time-p.at <= doubleClick && c.within(p.pos, e.Position, slop),
 	}
 	c.lastPress = axisPress{axis, e.Time, e.Position}
 	if c.drag.double {
@@ -295,9 +337,12 @@ func (c *Chart) pressAxis(axis event.Tag, e pointer.Event) {
 }
 
 // isClick is whether two positions are near enough to be the same click.
-func (c *Chart) isClick(a, b f32.Point) bool {
+func (c *Chart) isClick(a, b f32.Point) bool { return c.within(a, b, clickSlop) }
+
+// within is whether two positions are at most slop dp apart, across and down together.
+func (c *Chart) within(a, b f32.Point, slop float64) bool {
 	d := b.Sub(a)
-	return math.Abs(float64(d.X))+math.Abs(float64(d.Y)) <= clickSlop*c.ratio
+	return math.Abs(float64(d.X))+math.Abs(float64(d.Y)) <= slop*c.ratio
 }
 
 // resetAxis is what a double click on an axis does.
