@@ -6,6 +6,7 @@ import (
 	"tradecraft/internal/desktop/live"
 	"tradecraft/internal/series"
 	"tradecraft/internal/state"
+	"tradecraft/internal/ta"
 )
 
 // Origin is the origin of the shell's own State.Update calls, the value state.Change.Origin documents. The
@@ -29,13 +30,20 @@ type Data interface {
 	Quotes(ctx context.Context, symbols []string) (map[string]Quote, error)
 	// Sources is the data sources by name and whether their last request worked: providers.Health.
 	Sources(ctx context.Context) (map[string]Source, error)
+	// Indicators is every indicator that can be added, the built-in ones first. The picker lists them and
+	// the engine looks them up. It is asked for again when the shell is told that they changed
+	// (Shell.IndicatorsChanged).
+	Indicators(ctx context.Context) ([]ta.Def, error)
+	// Compute runs one indicator on bars, with params over its defaults. It may block: the web version
+	// asks the server for a custom one. It must not change bars or params. The shell calls it once for
+	// each indicator of a run, with the bars that indicator is computed on; stage 1c may send a server
+	// only what changed since the last call, as the arguments say all there is to know.
+	Compute(ctx context.Context, id string, bars []series.Candle, params map[string]any) (*ta.Result, error)
 	// Live keeps a chart up to date: out gets new bars on the feed's goroutine until the feed is stopped.
 	// provider is the data source that served the chart's load. A Data without live updates returns nil
 	// (the measured shell of Task 51, the web stub).
 	Live(symbol, provider, tf string, out func(live.Update)) Feed
 }
-
-// PR 6 adds Indicators and Compute to Data.
 
 // Feed is what Live returns: *live.Feed is one.
 type Feed interface {

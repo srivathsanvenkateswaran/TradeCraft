@@ -271,13 +271,9 @@ func kagiCorner(from, to f32.Point, half, odd float64, dense bool) [4]dash.Pt {
 }
 
 // drawMarkers puts a dot on each close. They are centred on a whole pixel column, as candles are,
-// but not on a row.
-//
-// As in the browser they are one shape, however much they overlap. Gio fills that as it does the bends of
-// a line (see strokePieces).
+// but not on a row (see fillDots).
 func (c *Chart) drawMarkers(ops *op.Ops, f *frame) {
 	odd := float64(f.lineWidth()%2) / 2
-	r := float32(markerRadius*f.ratio + odd)
 	b := &c.batch
 	b.markers = b.markers[:0]
 	for i := f.dlo; i <= f.dhi; i++ {
@@ -286,10 +282,7 @@ func (c *Chart) drawMarkers(ops *op.Ops, f *frame) {
 			b.markers = append(b.markers, f32.Pt(float32(x), float32(f.ps.Y(v)*f.ratio)))
 		}
 	}
-	fillStrips(ops, f, len(b.markers), 0,
-		func(i int) (x0, x1 float32) { return b.markers[i].X - r, b.markers[i].X + r },
-		func(p *clip.Path, i int, _, _ float32) { circle(p, b.markers[i], r) },
-		solid(f.plot.Dy(), c.Theme.Accent))
+	c.fillDots(ops, f, markerRadius, c.Theme.Accent)
 }
 
 // octagon is the corners of the octagon around a unit circle, each with the point where the side
@@ -377,8 +370,13 @@ func (b *batch) splitAtBase(pts []f32.Point, baseY float32) {
 // if another version of Gio fills differently.
 func strokePieces(dst [][]f32.Point, buf, pts []f32.Point, width float32) ([][]f32.Point, []f32.Point) {
 	half := float64(width) / 2
-	// The joins are cut into straight lines that stay within 0.05 px of the arc.
+	// The joins are cut into straight lines that stay within 0.05 px of the arc. A join whose arc is at
+	// most 0.05 px long is left out: what it would fill is thinner than that. Both are compared by the
+	// sine and the cosine of the angle between the normals, which don't need a trigonometric call.
 	arc := 2 * math.Acos(max(0, 1-0.05/half))
+	sq := half * half
+	oneStep := sq * math.Cos(arc)                    // the dot product of the normals within one step
+	tiny := sq * math.Sin(min(0.05/half, math.Pi/2)) // their cross product where the arc is 0.05 px
 	off := func(p f32.Point, x, y float64) f32.Point { return f32.Pt(p.X+float32(x), p.Y+float32(y)) }
 	a := pts[0]
 	var mx, my float64 // half the width, at a right angle to the previous piece; 0 before the first
@@ -394,20 +392,28 @@ func strokePieces(dst [][]f32.Point, buf, pts []f32.Point, width float32) ([][]f
 		// The join goes from this piece's corner on the outer side of the bend round a to the
 		// previous piece's corner, and then to a. On one side it comes after the fourth point, on
 		// the other it would have to come before the first, so there it is appended backwards.
-		if turn := mx*dx + my*dy; turn != 0 {
-			angle := math.Atan2(nx*my-ny*mx, nx*mx+ny*my)
-			m := max(1, math.Ceil(math.Abs(angle)/arc))
-			sin, cos := math.Sincos(angle / m)
-			x, y := nx, ny
+		cross, dot := nx*my-ny*mx, nx*mx+ny*my
+		if turn := mx*dx + my*dy; turn != 0 && !(dot > 0 && math.Abs(cross) <= tiny) {
+			sign := 1.0
 			if turn > 0 {
-				x, y = -nx, -ny
+				sign = -1
 			}
 			join := len(buf)
-			for range int(m) {
-				x, y = x*cos-y*sin, x*sin+y*cos
-				buf = append(buf, off(a, x, y))
+			if dot >= oneStep {
+				// One step turns this piece's normal into the previous one's. The polygon goes straight
+				// from there to its far corner at a and not by a, which adds a sliver of the two pieces.
+				buf = append(buf, off(a, sign*mx, sign*my))
+			} else {
+				angle := math.Atan2(cross, dot)
+				m := max(1, math.Ceil(math.Abs(angle)/arc))
+				sin, cos := math.Sincos(angle / m)
+				x, y := sign*nx, sign*ny
+				for range int(m) {
+					x, y = x*cos-y*sin, x*sin+y*cos
+					buf = append(buf, off(a, x, y))
+				}
+				buf = append(buf, a)
 			}
-			buf = append(buf, a)
 			if turn < 0 {
 				slices.Reverse(buf[join:])
 			}

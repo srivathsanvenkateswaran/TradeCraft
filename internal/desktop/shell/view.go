@@ -29,7 +29,8 @@ const (
 )
 
 // defaultIndicators is what the browser puts on the chart of a state without panes: EMA 21 and RSI. The
-// view's have no uid; change gives them one when it writes the default pane (see defaultPane).
+// view's have no uid; the shell gives them the uids it made for them (Shell.defaultUIDs), which change
+// writes with the default pane (see defaultPane).
 func defaultIndicators() []state.Indicator {
 	ema, rsi := "ema", "rsi"
 	return []state.Indicator{
@@ -38,27 +39,30 @@ func defaultIndicators() []state.Indicator {
 	}
 }
 
-// defaultPane is the pane the browser shows for a state without panes (web/js/app.js init), with new uids,
-// which is what change writes before its own change when the state has none: so the default indicators
-// that both the window and the browser showed stay on the chart.
-func defaultPane(now time.Time) state.Pane {
+// defaultPane is the pane the browser shows for a state without panes (web/js/app.js init), with the
+// default indicators' uids, which is what change writes before its own change when the state has none: so
+// the default indicators that both the window and the browser showed stay on the chart.
+func defaultPane(uids [2]string) state.Pane {
 	sym, tf, typ := defaultSymbol, defaultTf, chart.Candles.ID()
 	ind := defaultIndicators()
 	for i := range ind {
-		uid := newUID(now)
+		uid := uids[i]
 		ind[i].UID = &uid
 	}
 	return state.Pane{Symbol: &sym, TF: &tf, Type: &typ, Indicators: ind}
 }
 
-// uidSeq counts the uids newUID made, as the browser's uidSeq does.
+// uidSeq counts the uids the shell made, as the browser's uidSeq does.
 var uidSeq atomic.Uint64
 
-// newUID is an indicator uid in the browser's form (web/js/chart.js newUid): "i", the time in ms and a
-// counter, both in base 36.
-func newUID(now time.Time) string {
-	return "i" + strconv.FormatInt(now.UnixMilli(), 36) + strconv.FormatUint(uidSeq.Add(1)-1, 36)
+// newUID is an indicator uid in the browser's form (web/js/chart.js newUid): "i", the time in ms and seq,
+// both in base 36.
+func newUID(now time.Time, seq int) string {
+	return "i" + strconv.FormatInt(now.UnixMilli(), 36) + strconv.FormatInt(int64(seq), 36)
 }
+
+// nextUID is a new indicator uid.
+func (s *Shell) nextUID() string { return newUID(s.cfg.Now(), int(uidSeq.Add(1)-1)) }
 
 // view is what the shell shows of the state, with the defaults filled in.
 type view struct {
@@ -196,12 +200,11 @@ func (s *Shell) update(fn func(st *state.State)) {
 // shows then (defaultPane), as the browser writes it on its first save; when it has an empty list,
 // panes[0] starts empty, which both read as the default chart without indicators.
 func (s *Shell) change(fn func(st *state.State, p *state.Pane)) {
-	now := s.cfg.Now()
 	s.update(func(st *state.State) {
 		p := activePane(st)
 		switch {
 		case st.Panes == nil:
-			st.Panes, p = []state.Pane{defaultPane(now)}, 0
+			st.Panes, p = []state.Pane{defaultPane(s.defaultUIDs)}, 0
 		case p < 0:
 			st.Panes, p = []state.Pane{{}}, 0
 		}
@@ -283,8 +286,17 @@ func viewKey(key string) bool {
 // time zone loads the chart again, the rest is applied to what is on screen.
 func (s *Shell) sync() {
 	s.dirty.Store(false)
+	s.syncs++
 	var v view
-	s.cfg.State.View(func(st *state.State) { v = viewOf(st) })
+	s.cfg.State.View(func(st *state.State) {
+		v = viewOf(st)
+		if st.Panes == nil {
+			for i := range v.Indicators {
+				uid := s.defaultUIDs[i]
+				v.Indicators[i].UID = &uid
+			}
+		}
+	})
 	old, first := s.shown, !s.synced
 	s.shown, s.synced = v, true
 	s.watchlist.stale = true // the lists, the active one or the chart's symbol may have changed
@@ -293,6 +305,10 @@ func (s *Shell) sync() {
 	}
 	if first || v.Type != old.Type {
 		s.chart.SetType(v.Type)
+		s.studies.due = true
+	}
+	if first || !sameIndicators(v.Indicators, old.Indicators) {
+		s.studies.due = true
 	}
 	if first || v.Log != old.Log {
 		switch {
@@ -302,7 +318,10 @@ func (s *Shell) sync() {
 			s.chart.SetMode(scale.Normal)
 		}
 	}
-	s.chart.ShowVolume = v.Volume
+	if v.Volume {
+		s.studies.volumeRow = false
+	}
+	s.chart.ShowVolume, s.chart.VolumeHidden = v.Volume, !v.Volume && s.studies.volumeRow
 	if first || v.Symbol != old.Symbol || v.TF != old.TF || v.Bars != old.Bars || v.UTC != old.UTC {
 		s.load(v.Symbol, v.TF, v.Bars)
 	}

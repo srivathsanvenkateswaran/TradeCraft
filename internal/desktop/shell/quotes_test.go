@@ -79,6 +79,9 @@ func quoteShell(t *testing.T, stateJSON string, reply func(syms []string) (map[s
 	// closedBars are hourly (TestIdleShellAsksForNoFrames).
 	ts.load(defaultSymbol, "1h", defaultBars)
 	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	// The default chart's EMA and RSI end their run with a wake, and their rows ask for the loading dots'
+	// frames until then: frames that aren't the quotes'.
+	waitForStudies(t, ts)
 	return ts, ft
 }
 

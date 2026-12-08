@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"gioui.org/layout"
-	"gioui.org/op"
 
 	"tradecraft/internal/desktop/chart/scale"
 	"tradecraft/internal/desktop/theme"
@@ -24,7 +23,7 @@ const tagHeight = fontSize + 2*tagPadY
 func (c *Chart) SetClock(now func() time.Time) { c.now = now }
 
 // lastPrice draws the last visible bar's close on the price axis, in that bar's colour, with the
-// countdown under it, and its volume. Overlays on the main pane get no label, as in the browser.
+// countdown under it, its volume, and under them a tag for each line of the indicators on the price pane.
 //
 // While there is a countdown it asks for a frame at the next second.
 func (c *Chart) lastPrice(gtx layout.Context, f *frame) {
@@ -39,14 +38,25 @@ func (c *Chart) lastPrice(gtx layout.Context, f *frame) {
 	}
 	if counting {
 		below = f.countdownHeight()
-		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Truncate(time.Second).Add(time.Second)})
+		c.askFrame(gtx, gtx.Now.Truncate(time.Second).Add(time.Second))
 	}
-	price, volume = f.placeLabels(price, volume, below)
+	// The indicators' tags and the volume's give way to the last price, and to each other.
+	b := &c.batch
+	b.tags = c.priceTags(f, b.tags)
+	studies := len(b.tags)
+	if f.volIdx >= 0 {
+		b.tags = append(b.tags, axisTag{y: f.intoPlot(volume, 0), col: volCol, at: volume})
+	}
+	keep := f.intoPlot(price, below)
+	b.order = spreadTags(b.tags, b.order, price, keep, below, f.plotH)
+	for _, t := range b.tags[:studies] {
+		c.priceTag(gtx, f, t.y, 0, t.label, "", c.Theme.onBg(t.col))
+	}
 	if f.tagIdx >= 0 {
-		c.priceTag(gtx, f, price, 0, f.ps.Conv.PriceLabel(c.disp.bars[f.tagIdx].Close), count, c.barColor(f, f.tagIdx))
+		c.priceTag(gtx, f, keep, 0, f.ps.Conv.PriceLabel(c.disp.bars[f.tagIdx].Close), count, c.lastValueColor(f, f.tagIdx))
 	}
 	if f.volIdx >= 0 {
-		c.priceTag(gtx, f, volume, 0, scale.FormatVolume(c.disp.bars[f.volIdx].Volume), "", volCol)
+		c.priceTag(gtx, f, b.tags[studies].y, 0, scale.FormatVolume(c.disp.bars[f.volIdx].Volume), "", volCol)
 	}
 }
 
@@ -102,22 +112,27 @@ func (f *frame) labelShows(y, below float64) bool { return y > -tagHalf-below &&
 // stays where it is, and where the two would overlap the volume goes right above or below it, whichever
 // side it is on. If there is no room left there, it goes over the plot's edge, where the axis cuts it off.
 // This is TradingView's rule: PriceAxisWidget._fixLabelOverlap would move both. The crosshair's label is
-// never moved and is on top of them.
+// never moved and is on top of them. lastPrice does the same with the indicators' tags among them
+// (spreadTags).
 func (f *frame) placeLabels(price, volume, below float64) (p, v float64) {
-	into := func(y, below float64) float64 {
-		if !f.labelShows(y, below) {
-			return y
-		}
-		if bottom := f.plotH - tagHalf - below; y > bottom {
-			return bottom
-		}
-		return max(y, tagHalf)
+	p, v = f.intoPlot(price, below), f.intoPlot(volume, 0)
+	if math.IsNaN(price) || math.IsNaN(volume) {
+		return p, v
 	}
-	p, v = into(price, below), into(volume, 0)
-	if above, under := p-tagHeight, p+below+tagHeight; volume <= price && v > above {
-		v = above
-	} else if volume > price && v < under {
-		v = under
+	tag := [1]axisTag{{y: v, at: volume}}
+	var order [1]int
+	spreadTags(tag[:], order[:0], price, p, below, f.plotH)
+	return p, tag[0].y
+}
+
+// intoPlot is where the middle of a label's first row goes when it would be at y, with below dp more
+// under that row: one that is partly above or below the plot is moved until all of it is next to it.
+func (f *frame) intoPlot(y, below float64) float64 {
+	if !f.labelShows(y, below) {
+		return y
 	}
-	return p, v
+	if bottom := f.plotH - tagHalf - below; y > bottom {
+		return bottom
+	}
+	return max(y, tagHalf)
 }

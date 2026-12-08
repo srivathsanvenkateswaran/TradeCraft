@@ -101,6 +101,8 @@ type desktop struct {
 	hs     *http.Server
 	shell  *shell.Shell
 	info   instance.Info // what the server announced
+	// shown is shell once it is made: the server may call CustomChanged before, from a request.
+	shown atomic.Pointer[shell.Shell]
 
 	raise raiser
 	quit  atomic.Bool
@@ -156,6 +158,7 @@ func open(home paths.Home, writer *instance.Writer, port int, data shell.Data, w
 	// New starts the alert checker: alerts are evaluated by this process, the folder's writer, and no other.
 	d.srv = server.New(server.Config{
 		Host: host, Web: web.Files, CustomDir: home.CustomDir, Root: home.Root, State: st, Raise: d.raise.Raise,
+		CustomChanged: d.customChanged,
 	})
 	d.srv.Shutdown = d.askToQuit
 	d.hs = &http.Server{Handler: d.srv, ReadHeaderTimeout: 10 * time.Second}
@@ -176,7 +179,17 @@ func open(home paths.Home, writer *instance.Writer, port int, data shell.Data, w
 		GOOS: runtime.GOOS, Now: time.Now, Wake: wake, OpenURL: server.OpenBrowser,
 		Visible: func() bool { return visible.Visible(d.view.Load()) },
 	})
+	d.shown.Store(d.shell)
 	return d, nil
+}
+
+// customChanged is the server's CustomChanged: a custom indicator saved or deleted from the browser version
+// or the CLI is in the window's list at its next run. Before the shell is made there is nothing to tell: it
+// asks for the list when it first needs it.
+func (d *desktop) customChanged() {
+	if sh := d.shown.Load(); sh != nil {
+		sh.IndicatorsChanged()
+	}
 }
 
 // closeOnPanic is deferred by the window's goroutine: a panic in a frame still stops the app in order, so

@@ -12,14 +12,14 @@
 // own State interface, never state.Open or the Store, and the script fails if it does. Stage 1c may split
 // the types from the Store.
 //
-// The shell's methods are called on the goroutine that lays it out, except Pinch, which may be called on
-// any. Nothing that can wait runs there. These ask for frames, each with one Config.Wake: a load or a
-// reload that ended on its goroutine; the chart's live feed, once for the updates that came
-// before a frame; and the chart, when a goroutine has rebuilt the display of Heikin Ashi, Renko, line
-// break, range bars, Kagi or point & figure after live bars (chart.Chart.Wake). The shell asks for no
-// frame of its own, but for one at the end of the second for which one of the last five types holds live
-// bars, one when bars found missing may be loaded again, and one when a changed price in the watchlist is
-// to be coloured.
+// The shell's methods are called on the goroutine that lays it out, except Pinch and IndicatorsChanged,
+// which may be called on any. Nothing that can wait runs there. These ask for frames, each with one
+// Config.Wake: a load or a reload that ended on its goroutine; the chart's live feed, once for the
+// updates that came before a frame; and the chart, when a goroutine has rebuilt the display of Heikin
+// Ashi, Renko, line break, range bars, Kagi or point & figure after live bars (chart.Chart.Wake). The
+// shell asks for no frame of its own, but for one at the end of the second for which one of the last
+// five types holds live bars, one when bars found missing may be loaded again, and one when a changed
+// price in the watchlist is to be coloured.
 package shell
 
 import (
@@ -73,9 +73,11 @@ type Shell struct {
 	chart  *chart.Chart
 
 	// shown is the view of the state as the window shows it, as of the last sync; synced is whether
-	// there was one. dirty is set by the state's subscription and read in the next frame.
+	// there was one, and syncs how many. dirty is set by the state's subscription and read in the next
+	// frame.
 	shown       view
 	synced      bool
+	syncs       uint64
 	dirty       atomic.Bool
 	unsubscribe func()
 
@@ -112,6 +114,15 @@ type Shell struct {
 	side     side     // side.go
 	// watchlist is the side panel's content (watchlist.go).
 	watchlist watchlist
+	picker    picker      // picker.go
+	settings  indSettings // indsettings.go
+
+	studies studies // studies.go
+	// defaultUIDs are the uids of the default indicators of a state without panes (see defaultPane).
+	defaultUIDs [2]string
+	// openIndicatorSettings opens the settings of the indicator with a uid: Task 42's dialog. nil does
+	// nothing.
+	openIndicatorSettings func(uid string)
 
 	closeOnce sync.Once
 }
@@ -156,6 +167,9 @@ func New(cfg Config) *Shell {
 	s.initSearch()
 	s.initSide()
 	s.initWatchlist()
+	s.initPicker()
+	s.initSettings()
+	s.initStudies()
 	s.sync() // the theme, and the first load
 	return s
 }
@@ -175,20 +189,24 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 		s.loading = false
 	}
 	s.applyLive(gtx)
+	s.takeStudies()
 	s.chart.Loading = s.loading
-	if s.loading {
-		// The chart asks for its dots' next frame too, but not while a modal popup lays it out disabled.
-		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(chart.LoadingFrame)})
-	}
 	s.applyPinches()
 	content := gtx
 	if s.host.Modal() {
 		content = content.Disabled()
 	}
 	s.layoutRegions(content)
+	if at, ok := s.chart.NextFrame(); ok && s.host.Modal() {
+		// The chart's frames (the countdown, the loading dots) under a modal popup, which lays it out
+		// disabled: a disabled context drops what it asks for. The settings dialog previews on it.
+		gtx.Execute(op.InvalidateCmd{At: at})
+	}
 	s.layoutDragGhost(gtx)
 	s.host.Layout(gtx, s.th)
 	s.layoutDragCursor(gtx)
+	// What the frame changed (the legend's buttons, the state) starts its run now, not a frame later.
+	s.runStudies(gtx)
 	return layout.Dimensions{Size: size}
 }
 
@@ -220,10 +238,11 @@ func (s *Shell) applyPinches() {
 	}
 }
 
-// Close stops the chart's live feed, cancels the load, the sources check, the search and the watchlist's
-// symbol checks and quote requests in flight, stops the chart's rebuild under way, stops listening to the state and saves the preferences. Everything that
-// asks Data stops here, the feed first, so that the caller can stop the server after. It doesn't close
-// the State: whoever made it does. Calling it again does nothing.
+// Close stops the chart's live feed, cancels the load, the sources check, the search, the indicators'
+// run and the watchlist's symbol checks and quote requests in flight, stops the chart's rebuild under
+// way, stops listening to the state and saves the preferences. Everything that asks Data stops here, the
+// feed first, so that the caller can stop the server after. It doesn't close the State: whoever made it
+// does. Calling it again does nothing.
 func (s *Shell) Close() {
 	s.closeOnce.Do(func() {
 		s.unsubscribe()
@@ -231,6 +250,7 @@ func (s *Shell) Close() {
 		s.loads.Stop()
 		s.header.checks.Stop()
 		s.search.runs.Stop()
+		s.stopStudies()
 		s.watchlist.resolves.stop()
 		s.watchlist.feed.stop()
 		s.chart.Close()

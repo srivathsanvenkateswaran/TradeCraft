@@ -74,10 +74,10 @@ func TestDialogLayout(t *testing.T) {
 		}
 		px := func(x, y int) image.Point { return image.Pt(x, y).Mul(scale) }
 		card := d.popup.Rect()
-		// 20 above the title's line of 28 and 20 under it, the body of 100, 20 over the foot's row of 34 and
+		// 20 above the title's line of 28 and 20 under it, the body of 100, 16 over the foot's row of 34 and
 		// 16 under it.
 		// It is in the middle of the window.
-		if want := (image.Rectangle{Min: px(450, 281), Max: px(830, 281+238)}); card != want {
+		if want := (image.Rectangle{Min: px(450, 283), Max: px(830, 283+234)}); card != want {
 			t.Errorf("at %d×: the card is at %v, want %v", scale, card, want)
 		}
 		find := func(text string) image.Rectangle {
@@ -334,7 +334,7 @@ func TestDialogFitsASmallWindow(t *testing.T) {
 	w.Frame()
 	// 78% of 800 is 624: all of the body's 400 is in view.
 	card := d.popup.Rect()
-	if card.Dy() != 68+400+70 || d.most != 0 {
+	if card.Dy() != 68+400+66 || d.most != 0 {
 		t.Fatalf("in 1280 × 800 the card is %v and scrolls by %d", card, d.most)
 	}
 	// The window shrinks while the dialog is open.
@@ -343,7 +343,7 @@ func TestDialogFitsASmallWindow(t *testing.T) {
 	if want := image.Rect(12, 33, 388, 267); card != want {
 		t.Fatalf("in 400 × 300 the card is at %v, want %v: 94%% wide and 78%% high", card, want)
 	}
-	view := image.Rect(card.Min.X, card.Min.Y+68, card.Max.X, card.Max.Y-70)
+	view := image.Rect(card.Min.X, card.Min.Y+68, card.Max.X, card.Max.Y-66)
 	row := func(i int) image.Rectangle {
 		r, _ := w.Find(fmt.Sprintf("Row %d", i))
 		return r
@@ -454,7 +454,7 @@ func TestDialogScrollsToTheFocus(t *testing.T) {
 	w.Press(key.NameTab, 0)
 	w.Press(key.NameTab, 0)
 	card := d.popup.Rect()
-	view := card.Dy() - 68 - 70
+	view := card.Dy() - 68 - 66
 	if !last.focused {
 		t.Fatal("the third Tab isn't at the second field")
 	}
@@ -535,7 +535,7 @@ func TestTabs(t *testing.T) {
 				changes++
 			}
 			gtx.Constraints.Min = image.Point{}
-			if got, want := tabs.Layout(gtx, th).Size, image.Pt(400, 36).Mul(scale); got != want {
+			if got, want := tabs.Layout(gtx, th).Size, image.Pt(400, 32).Mul(scale); got != want {
 				t.Errorf("at %d×: the bar is %v, want %v", scale, got, want)
 			}
 		})
@@ -549,7 +549,7 @@ func TestTabs(t *testing.T) {
 		first, second := at("Inputs"), at("Style")
 		// Each is as wide as its label, 24 dp apart.
 		gtx := testContext(image.Pt(1<<20, 1<<20), float32(scale))
-		if first.Min != (image.Point{}) || first.Size() != image.Pt(th.Measure(gtx, "Inputs", lead).X, 36*scale) || second.Min.X != first.Max.X+24*scale {
+		if first.Min != (image.Point{}) || first.Size() != image.Pt(th.Measure(gtx, "Inputs", lead).X, 32*scale) || second.Min.X != first.Max.X+24*scale {
 			t.Errorf("at %d×: the tabs are at %v and %v", scale, first, second)
 		}
 		look := func(i int) colours { return tabs.buttons[i].colours(th) }

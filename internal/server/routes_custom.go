@@ -71,6 +71,7 @@ func init() {
 				}
 				return nil, err
 			}
+			s.customChanged()
 			return struct {
 				OK   bool   `json:"ok"`
 				File string `json:"file"`
@@ -88,6 +89,7 @@ func init() {
 			if err := f.Remove(r.PathValue("file")); err != nil {
 				return nil, err
 			}
+			s.customChanged()
 			return map[string]bool{"ok": true}, nil
 		})
 	})
@@ -111,6 +113,13 @@ func (s *Server) customFolder() *customjs.Folder {
 		f.LoadAll()
 	}
 	return f
+}
+
+// customChanged tells Config.CustomChanged that a custom indicator was saved or deleted.
+func (s *Server) customChanged() {
+	if s.cfg.CustomChanged != nil {
+		s.cfg.CustomChanged()
+	}
 }
 
 func (s *Server) customFolderOrErr() (*customjs.Folder, error) {

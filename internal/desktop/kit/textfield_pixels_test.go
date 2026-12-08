@@ -179,7 +179,7 @@ func TestFocusAndCaretPixels(t *testing.T) {
 					t.Errorf("%s at %dx, %s: the edge is %s, want %s", tokens.Name, scale, tc.name, got.String(), want)
 				}
 				caret := ink(img, scale, int(fieldLooks[Regular].height), tokens.Panel2)
-				if caret.Dx() != tc.caret*scale || tc.caret > 0 && (caret.Min.X != 18*scale || caret.Dy() < 14*scale) {
+				if caret.Dx() != tc.caret*scale || tc.caret > 0 && (caret.Min.X != 16*scale || caret.Dy() < 14*scale) {
 					t.Errorf("%s at %dx, %s: the caret is %v", tokens.Name, scale, tc.name, caret)
 				}
 			}

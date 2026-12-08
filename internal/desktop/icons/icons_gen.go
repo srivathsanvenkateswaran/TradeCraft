@@ -98,6 +98,15 @@ var (
 		11.7, 16.8343, 11.8343, 16.7, 12, 16.7,
 		12.1657, 16.7, 12.3, 16.8343, 12.3, 17,
 	}}
+	IndicatorsBar = &Icon{box: 28, stroke: 1, verbs: "MLLLLML", coords: []float32{
+		4.5, 17.5,
+		9.5, 10.5,
+		13.5, 13.5,
+		19.5, 5.5,
+		23.5, 9.5,
+		4.5, 22.5,
+		23.5, 22.5,
+	}}
 	Indicators = &Icon{box: 24, stroke: 1.6, verbs: "MLLLL", coords: []float32{
 		3, 17,
 		8, 11,
@@ -145,6 +154,16 @@ var (
 		14.5, 4.5,
 		12, 7,
 		14.5, 9.5,
+	}}
+	Scripts = &Icon{box: 28, stroke: 1, verbs: "MLLMLLML", coords: []float32{
+		10.5, 9.5,
+		5.5, 14,
+		10.5, 18.5,
+		17.5, 9.5,
+		22.5, 14,
+		17.5, 18.5,
+		15.5, 7.5,
+		12.5, 20.5,
 	}}
 	Search = &Icon{box: 24, stroke: 1.6, verbs: "MCCCCZML", coords: []float32{
 		17.5, 11,
@@ -524,11 +543,13 @@ var all = []struct {
 	{"EyeOff", EyeOff},
 	{"Eye", Eye},
 	{"Help", Help},
+	{"IndicatorsBar", IndicatorsBar},
 	{"Indicators", Indicators},
 	{"Moon", Moon},
 	{"More", More},
 	{"Plus", Plus},
 	{"Reset", Reset},
+	{"Scripts", Scripts},
 	{"Search", Search},
 	{"Settings", Settings},
 	{"Star", Star},

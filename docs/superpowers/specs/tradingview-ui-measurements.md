@@ -70,6 +70,10 @@ The desktop app's tokens (`internal/desktop/theme`, `theme.Tokens`) and where ea
 | SwitchThumb | a switch's thumb. Light was read on a switch that is off, dark on one that is on; the other state of each is taken to be the same | computed style | #ffffff | #222222 |
 | DisabledBg | the fill of a filled button that is disabled | `background-disabled`; not seen drawn | #ebebeb | #303030 |
 | DisabledText | its label | `text-disabled`; not seen drawn | #b8b8b8 | #555555 |
+| FieldHover | the line around a text field while the pointer is on it | CSS, the Length field of an indicator's settings (8.3) | #a8a8a8 | #707070 |
+| StepHover | the fill of a number field's step button under the pointer | CSS, the same field's `button[aria-label="Increase"]` | #f2f2f2 | #303030 |
+| SwatchEdge | the line around a colour button; the ring around a swatch of the colour popup under the pointer | CSS, `[data-name="color-with-thickness-select"]` and a swatch's `::after` (8.3, 8.4) | #dbdbdb | #555555 |
+| SwatchRing | the ring around the colour popup's current colour | CSS, `[data-role="swatch"][aria-pressed="true"]::after` (8.4) | #000000 | #dbdbdb |
 | TooltipBg | a tooltip's body | `tooltip-bg`; px | #222222 | #303030 |
 | TooltipText | a tooltip's text | `common-tooltip-text` | #f2f2f2 | #f2f2f2 |
 | TooltipKey | the box of a key in a tooltip, and the line between the name and the keys | computed style of `common-tooltip__hotkey-button` and of the block's `::before` | #636363 | #636363 |
@@ -876,7 +880,77 @@ The same: the head's height, the name's button with its fill, its chevron and ho
 | Hover on a row's title | title box gets pane fill + 1px border (#303030 / #dbdbdb), radius 4 0 0 4; a 114×24 button group attaches to its right (radius 0 4 4 0) with Hide, Settings, Remove, More options, each 28×22 with an 18px icon | CSS, beh |
 | Series hover buttons | "Flag symbol" and "More options for Apple Inc", 28×24, shown on hover only | CSS |
 | Selected indicator | 1px outline #1848cc (dark) / #2962ff (light) around the row; plot shows selection points | px |
-| Collapse chevron | "Hide indicator legend": 29×21 box at 65,139, radius 3px, 1px border #303030 / #dbdbdb, fill pane colour at 80% | CSS |
+| Collapse chevron | "Hide indicator legend" (one indicator row; "indicators" with more, section 7.1): 29×21 box at 65,139, radius 3px, 1px border #303030 / #dbdbdb, fill pane colour at 80% | CSS |
+
+### 7.1 Indicator rows, their buttons and the collapse button
+
+2026-12-08 (23:34–23:50 UTC on the 7th), for PR 6's Task 39. Chrome (Playwright MCP), 1280 × 800, pixel ratio 1, not signed in. The chart page still asks for a sign-in before an indicator can be added, so this was measured on TradingView's chart widget, as section 17 was: `https://s.tradingview.com/widgetembed/?symbol=NASDAQ%3AAAPL&interval=D&theme=dark&style=1&studies=MAExp%40tv-basicstudies%1FRSI%40tv-basicstudies&hidesidetoolbar=1&hidetoptoolbar=1`, and the same with `theme=light`. Its legend has the chart page's classes (`legend-…`, `item-… study-…`, `titlesWrapper-…`, `buttons-…`, `toggler-…`), found here by `[class*="…"]`, `aria-label` and `title`. The widget's pane colour is #000000 (dark) and #ffffff (light). In the widget the EMA was hidden and shown again, the legend collapsed and opened, and the volume removed (light pass only); nothing belongs to an account. Values are dark / light, lengths CSS px from the pane's top left corner unless a row says otherwise. The browser was closed after.
+
+| Part | Measure | Seen |
+|---|---|---|
+| Legend's place | each pane has its own legend, 4 from the pane's left edge and 4 from its top (price pane at 1, 40: legend at 5, 44; RSI pane at 1, 528: legend at 5, 532). `max-width: calc(100% - 56px)` in the price pane, `calc(100% - 112px)` in an indicator pane | CSS |
+| Rows | the series' row is 24 high; each indicator's row is 24 high, directly under it and under each other (y 68, 92 for a legend at 44). The widget's volume is one of them ("Vol 29.99 M") | CSS |
+| Where a pane's rows are | the EMA's and the volume's in the price pane's legend; the RSI's alone in the RSI pane's, at that pane's top left | CSS |
+| Name | 13px, weight 400, line-height normal (15 high, in the middle of the row), #dbdbdb / #000000. It starts 5 right of the row's edge: a 1px border, 1px padding, 3px padding | CSS |
+| Inputs ("9", "close") | 13px, 400, #8c8c8c / #636363; the first 3 after the name, the next 4.1 after the first (each is an element of its own, tooltip "Length", "Source") | CSS |
+| Title box | from the row's left edge to 4 after the last input (`padding: 0 4px 0 1px`), 24 high; at rest `background` is the pane colour at 50% and the border transparent | CSS |
+| Values | start 4 after the title box; each 13px, 400, in its plot's colour (EMA #3a78aa in the widget, RSI #8e1599, volume #26a69a). A value has 6 of padding after it and the last one 4 (MACD's three in the widget: 6, 6, 4), so they are 6 apart. Their box has the pane colour at 50% too | CSS |
+| A value the bar doesn't have | "∅" in the name's colour (the volume's hidden MA value) | CSS |
+| Row under the pointer | title box: pane colour, opaque, 1px border #303030 / #dbdbdb on its top, left and bottom, radius 4 0 0 4. A box of buttons attaches at its right, over the values, which stay where they are underneath: 114 × 24 for four buttons (28 each, 1 of margin after the last, the 1px border; the same on the chart page's volume row), pane colour, 1px border on its top, right and bottom, radius 0 4 4 0. Cursor `default` on the row and its buttons | CSS, beh |
+| Buttons | Hide, Settings, Remove, More, in that order (`aria-label`; tooltips "Hide", "Settings", "Remove", "More"). Each 28 × 22 inside the box's border, the last with 1px of margin after it; an 18 × 18 icon in its middle, drawn in #dbdbdb / #000000 | CSS |
+| Button under the pointer | a fill behind the icon, the button's size (`::after`, inset 1px 0), radius 2: #222222 / #f2f2f2; while pressed #303030 / #ebebeb. The icon keeps its colour | CSS, beh |
+| Tooltip | the kit's tooltip (24 high, #303030, 13px), above the button | beh |
+| Hidden indicator | class `disabled`: name and inputs #555555 / #b8b8b8, the values aren't shown, and the first button stays on the row, away from the pointer too: 28 × 24 at the title box's right, its icon a struck-through eye in #dbdbdb / #000000 over the pane colour at 50%, `aria-label` and tooltip "Show". Under the pointer the row has all its buttons | CSS, beh |
+| Indicator that is loading | the row has the three loading dots of section 14.3 after its values (`span.loader`, hidden otherwise) | CSS (the element; not seen running) |
+| Indicator that failed | not seen: the widget's indicators don't fail | |
+| A click on the row | selects the indicator: the title box and the buttons' box get a 1px border #1848cc / #2962ff, and stay as under the pointer | beh |
+| Collapse button | `button.toggler`, under the last row of the price pane: 29 × 21, 5 right of the rows' left edge and 3 below the last row (10, 119 for rows ending at 116; `padding-block: 3px` around it). Fill: pane colour at 80%; 1px border #303030 / #dbdbdb; radius 3. Inside, a 15 × 15 arrow (an 8.4 × 4.6 chevron pointing up) in #dbdbdb / #000000 | CSS |
+| Collapse button's name | `aria-label` and tooltip: "Hide indicator legend" while the pane has one indicator row, "Hide indicators legend" with two or more; collapsed, "Show indicator legend" and "Show indicators legend". Read on the chart page with the volume alone (singular, both states), in the widget with EMA and volume (plural) and after removing the volume there (singular) | CSS, beh (second pass, below) |
+| Collapse button under the pointer | an overlay rgba(184,184,184,0.2) / rgba(99,99,99,0.15) over it, and the arrow #f2f2f2 / #000000 | CSS |
+| Collapsed | every indicator row of the pane is gone (the volume's too); the series' row stays. The button moves up to where the first row was (10, 71), its arrow turned to point down in a 19 wide box, followed by the number of hidden rows ("2"), 13px/16px in the arrow's colour with 4 of padding after it: 33.1 × 21. The arrow turns in 0.1 s | CSS, beh |
+| Which panes have the button | the price pane, also with one indicator row (seen after removing the volume: 29 × 21 at 10, 95). An indicator pane with one indicator has none (`onlyOneSourceShown`: `display: none`) | CSS, beh |
+| Pointer | only the title boxes, the values, the buttons and the collapse button take the pointer (`pointer-events: none` on the legend, `auto` on those); the rest of the legend's box leaves it to the chart | CSS |
+
+Second pass, 2026-12-08 (00:23–00:30 UTC), for the main rows and the collapse button's name: `https://www.tradingview.com/chart/?symbol=BINANCE%3ABTCUSDT&interval=60`, Chrome (Playwright MCP), 1280 × 800, dark, not signed in (`is-not-authenticated`), the watchlist panel open, so the plot is 794 wide at 56, 42. The legend was collapsed and opened once. Then the widget again with EMA, RSI and MACD, at 1280 and at 560 wide. The browser was closed after.
+
+| Part | Measure | Seen |
+|---|---|---|
+| Legend's width | on the chart page the legend is 782 wide in the 794 plot: 4 from its left edge and 8 from its right (`max-width: 100%`). It is inside the plot, not over the price axis. The widget's is narrower by 56 (its pane buttons), and an indicator pane's by 112 | CSS |
+| Title row | 24 high. Title box as an indicator's: 1px border, 1 and 3 of padding, so the first text is 5 from the legend's edge, after an 18px logo and 4 more when there is one; 4 of padding after the last text. Texts 16px, weight 400, #dbdbdb, 19 high; the parts ("Bitcoin / TetherUS", "1h", "Binance") have 12 between them with a "·" in it | CSS |
+| Prices | `valueItem`s: a letter ("O") 13px in #dbdbdb with 1 of padding after it, then the price 13px in the bar's colour; 6 of padding after each item, and after the change | CSS |
+| Where the prices are | on the title's row when they fit after it: in the widget at 1280 the title box is 216 wide, the status pills 206, and the prices follow at 4 after them, in the same 24 row. When they don't fit they are on a line of their own under the title, 18.5 high, 4 from the legend's left edge: on the chart page at 1280 (title 262, pills 266, prices 446 in 782) and in the widget at 560. The rows after it move down by 18.5 (first indicator row at 44 + 24 + 18.5 in the widget) | CSS, by resizing |
+| At 1280 wide | so on tradingview.com's chart page with the watchlist open the prices are under the title, because of the status pills ("Open", "Indicative data", "Get real-time"), which TradeCraft doesn't have. Without them the title and the prices need 262 + 4 + 446 of the 782 | CSS |
+| Title under the pointer | the title box gets the pane colour and the 1px border #303030, radius 4 0 0 4, with buttons "Flag symbol" and "More" attached; the part under the pointer has a fill #222222 behind it, radius 3, 20 high. Cursor `default` | CSS, beh |
+| Volume | an indicator row, "Vol · BTC" 13px #dbdbdb and the value in the column's colour without its alpha (#ef5350); its buttons under the pointer are Hide, Settings, Remove, More in a 114 wide box | CSS, beh |
+| Between the rows | the Buy and Sell buttons, 42 high, which TradeCraft doesn't have | CSS |
+
+What the chart takes: a legend 4 dp inside each pane, cut off 8 dp from the plot's right edge (and 112 more in an indicator pane); the title at 16 sp, weight 400, in a 24 dp row, 5 dp from the legend's edge; the prices at 13 sp beside it when they fit and on a line of 18.5 dp under it when they don't; the volume as an indicator row with the three buttons; each indicator's row of 24 dp with 13 sp text in these colours and at these offsets; the row under the pointer with its bordered title box and a box of three buttons (Hide, Settings, Remove) 86 dp wide, with 18 dp icons of our own; the button's fill under the pointer and pressed; a hidden indicator's grey name with Show beside it; the loading dots for an indicator that waits for its values; the collapse button with its two states and its two names, in the price pane whenever that has the volume's row or an indicator's; "∅" for a value the bar doesn't have; the title's box and the fill behind its text under the pointer.
+
+Not measured or not followed, with what the chart does:
+
+- (P) An indicator that failed: the error's text after the name, 13 sp in the Down colour, as the browser version shows it.
+- More, the fourth button, is left out until it has something to offer, so the buttons' box is 86 dp wide. The title has no buttons (no Flag, no More), so its box has all four corners round.
+- The title is one text, "BTCUSDT · 1h · Binance", and one target for a click, not three parts with 12 px between them.
+- The fade at the right of the buttons' box (a 16 px radial gradient over the values, `valuesWrapper::after`) isn't drawn.
+- A click on a row doesn't select the indicator: 1b has no selection.
+- Indicator panes have no collapse button, also with two indicators or more. What TradingView's looks like there wasn't seen.
+- The arrow turns at once, not in 0.1 s.
+- A volume hidden with its row's Hide keeps the row, greyed, with Show, as on TradingView, but only while the window is open: the state has one `settings.volume`, which the browser reads, so after a restart a volume that is off has no row. Remove takes the row away; Volume in the Indicators dialog brings it back. The row has Hide and Remove, not Settings: TradingView's volume dialog (below) needs what TradeCraft doesn't have yet.
+- The fills at 50% and 80% of the pane colour are drawn with alphas chosen for Gio's blending in linear light (0.78 and 0.97 dark, 0.38 and 0.72 light), which is near what a browser shows over a line or a candle and exact over the background.
+- (browser) The notes under the rows: #f7a600, 11 sp, lines 20 dp apart, wrapped at 420 dp or at the legend's width if that is less (`.legend .note` of `web/css/app.css`). TradingView has nothing like them.
+
+
+### 7.2 The volume's settings
+
+2026-12-08 (04:19–04:25 UTC), for PR 6's closing fixes. Chrome (Playwright MCP), 1280 × 800, not signed in, TradingView's chart widget with BINANCE:BTCUSDT on 1h and its volume (`https://s.tradingview.com/widgetembed/?symbol=BINANCE%3ABTCUSDT&interval=60&theme=dark&style=1&hidesidetoolbar=1&hidetoptoolbar=1`), dark only. The dialog is `[data-name="indicator-properties-dialog"]`, opened by the volume row's Settings (`[data-qa-id="legend-settings-action"]`) and closed with Cancel; the browser was closed after. Lengths are CSS px from the dialog's top left corner.
+
+| Part | Measure | Seen |
+|---|---|---|
+| Dialog | 380 wide; 311 high on Inputs, 606 on Style; title "Vol"; tabs Inputs, Style, Visibility (tabs at 20, 68, 32 high); Defaults, Cancel, Ok in the foot, as an indicator's (8.3) | CSS |
+| Inputs | "MA Length", a field of 70 × 28 at 263, 127 with 20; "Color based on previous close", a checkbox (18 × 18 at 20, 174, off) with its name at 46 | CSS |
+| Style | "Volume" with a checkbox (on) and two colour buttons of 75 × 34, Growing rgba(38, 166, 154, 0.5) and Falling rgba(239, 83, 80, 0.5); "Volume MA" with a checkbox (off) and #2962ff; then OUTPUT VALUES (Precision Default, Labels on price scale, Values in status line) and INPUT VALUES (Inputs in status line) | CSS |
+
+What the chart takes: nothing yet. The volume's row has Hide and Remove without Settings. The dialog needs checkboxes, which the kit doesn't have (section 15.3), a volume moving average, which the chart doesn't draw, and settings for the colours and the average, which `state.json` doesn't have: `settings.volume`, whether the volume shows, is the browser version's only one.
 
 ---
 
@@ -907,6 +981,155 @@ The same: the head's height, the name's button with its fill, its chevron and ho
 | Field row | label 14px with padding 8 20 8 0; number field 100×34 right-aligned |
 | Checkbox row | 18px box, 8px gap, 14px label |
 | Footer | "Defaults" dropdown 100×34 at the left; Cancel and Ok at the right, 12px apart |
+
+### 8.3 Indicator settings, measured for Task 42
+
+2026-12-08, 01:46–02:00 UTC. Chrome (Playwright MCP), 1280 × 800, pixel ratio 1, not signed in. The chart page asks for a sign-in before an indicator can be added, so this is TradingView's chart widget, which adds indicators for a guest (section 17): `https://s.tradingview.com/widgetembed/?symbol=NASDAQ%3AAAPL&interval=D&theme=dark&style=1&studies=MAExp%40tv-basicstudies%1FRSI%40tv-basicstudies`, and the same with `theme=light`. The dialog is `[data-name="indicator-properties-dialog"]`, opened by the legend row's Settings button (`[data-qa-id="legend-settings-action"]`). Lengths are CSS px from the dialog's top left corner unless said otherwise; colours are dark / light. The widget draws the dialog's card and its menus in an older look than the chart page (corners of 6 px, one shadow); the card, the title, the tabs' look and the buttons are the chart page's, sections 1.4, 1.5, 8.2 and 15.1, and aren't repeated. The EMA was put back with "Reset settings" and Ok, and the key the widget had written for the tab used last was removed from the page's storage; the browser was closed after.
+
+| Part | Measure | Seen |
+|---|---|---|
+| Card | 380 wide. EMA (three inputs) 348 high on Inputs and 480 on Style; RSI (two inputs) 311 on Inputs and 630 on Style. It opens in the window's middle: EMA at 450,226, RSI at 450,245 | CSS |
+| Card when a tab is shown | its top left corner stays: the EMA's is at 226 on both tabs. A card that would reach under the window moves up: the RSI's Style, 630 high, is at y 170 and ends at 800 | CSS |
+| Title | the indicator's short name, as in its legend row: "EMA", "RSI" (`data-dialog-name`); 600 20px/28px at 20,20 | CSS |
+| Close button | 34 × 34 at 329,17 with an 18 icon; no "open in panel" button on the widget | CSS |
+| Tabs | Inputs, Style, Visibility. The row is at y 68 and 32 high: a tab's text 600 16px/24px over a padding of 8, of which the lower 4 are the line (y 96 to 100). A tab has a margin of 12 at each side, so two are 24 apart; the first starts at 20. The selected tab's line #f2f2f2 / #222222; the track under all of them 340 × 4 from x 20, radius 2, #464646 / #f2f2f2 | CSS (the track is the `::before` of the tabs' wrapper) |
+| The tab that opens | the one used last: closed on Style, the dialog opens on Style. The widget keeps it in the page's storage (`properties_dialog.active_tab.study`) | beh |
+| Form | from y 100, with a padding of 16 20. It is 145 high at least (`min-height` of the scrolling part), which makes the RSI's card 311. The foot follows it: a padding of 16 20 around buttons of 34, with no line over it | CSS |
+| Row | 50 high: a padding of 8 over and under a control of 34. So the first control is at y 124, the next at 174 | CSS |
+| Inputs: columns | a grid of two columns, 240 and 100: the labels' column takes what the controls' leaves, and the controls are in a column at the right that stays 100 wide whatever is in it. A select stretches to the column (`stretch-…`) and cuts its text off: on a Pivots dialog (02:38–02:42 UTC, the review's pass) a select whose text was made longer stayed 98 wide, the number field 100 × 34 at x 260 and the grid 240 and 100 | CSS (`grid-template-columns`) |
+| Label | 400 14px, #b8b8b8 / #000000, in the middle of the row's height; 20 between it and the control at least | CSS |
+| Number field | 100 × 34 at x 260, 1px #303030 / #ebebeb, radius 8; text 14px/18px, 8 from the field's left edge (a line of 1, a margin of 2, a padding of 5) | CSS |
+| Number field under the pointer | line #707070 / #a8a8a8; two buttons appear in a slot of 22 × 28 that is 3 from the field's right, top and bottom: "Increase" over "Decrease", each 22 × 14 with corners of 4 and a chevron about 10 × 6 in an 18 icon, #8c8c8c / #707070. The one under the pointer: fill #303030 / #f2f2f2, chevron #b8b8b8 / #000000 | CSS |
+| Number field with the keyboard | 2px #2962ff inside its box | CSS |
+| Typing a number | doesn't change the chart. The value is taken when the field is left and at Enter, and the legend and the line follow then. Enter leaves the dialog open and the field with the keyboard | beh: Length 20, legend read 0.1 s and 1.3 s later |
+| A number out of range | Length (1 to 10000): "0" and "-3" stay in the field at Enter and are the old value again when the field is left; "100000" becomes "10000" when it is left. An empty field is the old value again. A "." or a letter can't be typed into a whole-number field ("2.7" is "27") | beh |
+| Steps | a click on Increase or Decrease, and the arrows up and down in the field, change the value by 1 and the chart at once; after a click the field has the keyboard | beh |
+| Select (Source) | 100 × 34, 1px #303030 / #ebebeb, radius 8; text 14px/18px at 8 from the left; an 18 chevron that ends 4 from the right, #8c8c8c / #707070. Its options: Open, High, Low, Close, Volume, (H + L)/2, (H + L + C)/3, (O + H + L + C)/4, (H + L + C + C)/4 | CSS |
+| Select's list | right under the select with no gap, their left edges in line; rows of 32 that are 6 from the card's edges, text 14px/18px 14 from the card's edge; the current option's row is the dark picked row | CSS |
+| Style: columns | the labels' column is as wide as its longest cell and 20 more, and the controls follow it: a box of 18 and 8 before each label, so for the EMA's "MA" the colour is at x 99, for the RSI's "Background" at 143 | CSS |
+| Style: a line's row | a checkbox (18 × 18, section 1.5) that shows the output, its name in 14px, then the colour button, then at 8 from it a button of 34 × 34 with a 28 icon for the line's kind (line, step line, histogram…) | CSS |
+| Colour button of a line | 75 × 34, 1px #555555 / #dbdbdb, radius 6; the colour 24 × 24 with corners of 3 at 5,5 over a chequered square that shows through an opacity; at 37 from the left a piece of the line 30 long and as thick as the line, in the colour (four dashes of 5 with 3 between for a dashed level) | CSS (`[data-name="color-with-thickness-select"]`) |
+| Colour button of a fill | 34 × 34, the same without the line (the RSI's "Background") | CSS (`[data-name="color-select"]`) |
+| Colour button under the pointer, and open | line #707070 / #a8a8a8; while its popup is open #2962ff | CSS |
+| Style: the rest | a level's row has a number field of 100 after its colour; then the headings "OUTPUT VALUES" and "INPUT VALUES" (11px, uppercase, #8c8c8c / #707070, in a cell of 34) over a "Precision" select and the boxes "Labels on price scale", "Values in status line" and "Inputs in status line" | CSS |
+| Foot | "Defaults" 100 × 34 at 20 from the left; "Cancel" 73.9 × 34 and "Ok" 44.4 × 34 at the right, 12 apart, "Ok" ending 20 from the right; all 16 above the card's bottom. "Ok" is the filled one | CSS |
+| Defaults | a list right under the button: "Reset settings" and "Save as default", rows of 32 | CSS |
+| Reset settings | puts every field back to the indicator's own (Length 33 to 9) and the chart with it, and leaves the dialog open | beh |
+| Live changes | a colour picked in the popup, a select's option, a committed number and "Reset settings" show on the chart and in the legend while the dialog is open | beh |
+| Cancel | puts back what the indicator had when the dialog opened, also after "Reset settings" | beh |
+| Ok, the close button, a click beside the dialog | close it and keep the changes | beh |
+| Esc | in a field it takes the keyboard from the field, which takes its value; the next Esc closes the dialog and keeps the changes. With the colour popup open it closes the popup only | beh |
+| Enter | with nothing focused does nothing; in a field see "Typing a number" | beh |
+| At opening | no field has the keyboard (the dialog itself has the focus) | beh |
+
+What the shell takes: all of the above for the parts it has, which are the browser version's fields in TradingView's form. The title is the short name. The tabs are Inputs and Style. Inputs has a row for each input and one for the timeframe, with the controls in a column of 100 at the right, so the timeframe's "Same as chart (1h)" is cut off in its select and whole in its list; under them is the browser version's sentence about higher timeframes, which is TradeCraft's own. A source's options are the browser version's names (close, open, high, low, hl2, hlc3, ohlc4, hlcc4) under "Price", and the other indicators' outputs under "Another indicator". Style has a row for each output with its name and its colour button, with a piece of the line for a line and without for a histogram. Nothing is written until the dialog closes; the chart is computed from the form meanwhile.
+
+What differs, and why:
+
+| Difference | Reason |
+|---|---|
+| No Visibility tab | TradeCraft's indicators are shown on every timeframe |
+| Style has no checkbox, no button for the line's kind, no precision and no "in status line" boxes | The browser version's indicators have none of those settings; a line's thickness and style come with stage 2 |
+| "Defaults" has "Reset settings" only | There is nowhere to keep a user's own defaults for an indicator yet |
+| A float input steps by 0.1, or by 0.01 when its own value is under 0.1 (P) | TradingView's step is each script's; the browser version's fields have none |
+| The dialog can't be dragged, and nothing under it gets the pointer | The kit's dialogs are modal and stay where they open |
+| The lists of a select and of Defaults hang 4 under their button, with corners of 6, and are as wide as their widest row or the button | They are the kit's menus, which are the chart page's (1.4) |
+| (P) A time input has a text field `YYYY-MM-DD HH:mm` and a "Pick on chart" button in the row under it, both wider than the column of 100: as wide as a time; a long name beside them takes two lines. How TradingView lays out its date and time fields in the column wasn't measured | TradingView's has a date field with a calendar and a time field; TradeCraft's is the browser version's |
+| A number over an input's most is cut to it at Enter already, with the text left until the field is left | On TradingView only the text after leaving the field was read; when the chart follows wasn't |
+| The tab used last is remembered until the app closes | It isn't in the preferences file yet |
+
+### 8.4 Colour popup, measured for Task 42
+
+Same pass as 8.3: the popup that a colour button of the Style tab opens. Lengths are CSS px from the popup's top left corner.
+
+| Part | Measure | Seen |
+|---|---|---|
+| Place | right under its button with no gap, their left edges in line (in a window 1400 high; in one of 800 it moves up to end at the window's bottom) | CSS |
+| Card | 250 wide, 436 high with all of its parts. On the widget #131313 / #ffffff with corners of 6 and one shadow; the chart page's menus are section 1.4's | CSS |
+| Grid | 80 swatches (`[data-role="swatch"]`), ten in a row, eight rows: the greys, the base colours, and the base colours' shades 1, 2, 3, 4, 7 and 9 | CSS |
+| Swatch | 17 × 17 with corners of 2 (a line of 1 in its own colour is part of it), 23 from one to the next across and down. The first is at 12,15; the second row at y 38; the third at 67, which is 6 more, and the rows after it 23 apart to 182 | CSS |
+| White swatch | has no line on the dark card, and a line #dbdbdb on the light one | CSS |
+| Current colour | a ring 2 wide, 3 outside the swatch, with outer corners of 6 (`::after` with `inset: -5px`): #dbdbdb / #000000 | CSS (`[aria-pressed="true"]`) |
+| Swatch under the pointer | the same ring in #555555 / #dbdbdb | CSS |
+| A click on a swatch | takes the colour, which shows on the button, the chart and the legend at once; the popup stays open | beh |
+| Under the grid | a line of 1 (#464646 / #dbdbdb) 12 under the last row; a row with a "+" of 17 ("Add custom color"); "Opacity" (12px/14px, #8c8c8c) over a slider of 169 × 10 and a field "%" of 47 × 26 | CSS |
+| For a line, under that | "Thickness": four choices of 57 × 32 with a line of 1, 2, 3 and 4; "Line style": three of 76 × 32, line, dashed and dotted | CSS |
+| Esc | closes the popup and leaves the dialog open; the button has the keyboard again | beh |
+
+The 80 colours, the same in both themes, as each swatch's computed `background-color`:
+
+| Row | Colours |
+|---|---|
+| 1 | #ffffff #dbdbdb #b8b8b8 #9c9c9c #808080 #636363 #464646 #222222 #000000 #000000 |
+| 2 | #f23645 #ff9800 #ffeb3b #4caf50 #089981 #00bcd4 #2962ff #673ab7 #9c27b0 #e91e63 |
+| 3 | #fccbcd #ffe0b2 #fff9c4 #c8e6c9 #ace5dc #b2ebf2 #bbd9fb #d1c4e9 #e1bee7 #f8bbd0 |
+| 4 | #faa1a4 #ffcc80 #fff59d #a5d6a7 #70ccbd #80deea #90bff9 #b39ddb #ce93d8 #f48fb1 |
+| 5 | #f77c80 #ffb74d #fff176 #81c784 #42bda8 #4dd0e1 #5b9cf6 #9575cd #ba68c8 #f06292 |
+| 6 | #f7525f #ffa726 #ffee58 #66bb6a #22ab94 #26c6da #3179f5 #7e57c2 #ab47bc #ec407a |
+| 7 | #b22833 #f57c00 #fbc02d #388e3c #056656 #0097a7 #1848cc #512da8 #7b1fa2 #c2185b |
+| 8 | #801922 #e65100 #f57f17 #1b5e20 #00332a #006064 #0c3299 #311b92 #4a148c #880e4f |
+
+The row of greys is named White, "Gray, shade 2" to "Gray, shade 9", Black (`aria-label`); shade 9 and Black are both #000000. The plan expected 70 colours in seven rows; there are 80 in eight.
+
+What the kit takes: the grid with these colours, sizes and rings, on the kit's menu card (1.4), 250 wide and as high as the grid with 15 under it as over it (214). Not built yet, with decision 14: the line under the grid, the custom colour, the opacity, and a line's thickness and style. They come with stage 2's drawing styles.
+
+### 8.5 The Indicators dialog, measured for Task 41
+
+2026-12-08, 01:41–02:05 UTC. Chrome through the Playwright tools, 1280 × 800 unless a row says otherwise, pixel ratio 1, not signed in (`<html>` had `is-not-authenticated`), `?symbol=BINANCE:BTCUSDT&interval=D`, dark and then light with `?theme=light`. The dialog is `[data-name="indicators-dialog"]`, its rows `[data-role="list-item"]`, the header's button `[data-name="open-indicators-dialog"]`. A guest's click on a row opens a sign-up card and adds nothing, so what a click does was tried on TradingView's chart widget (`s.tradingview.com/widgetembed/`), which has the same dialog without the column at the left. Nothing was changed on an account; the browser was closed after. Values are dark / light. Where this differs from 8.1, this is the later reading.
+
+| Element | State | Property | Value | Seen |
+|---|---|---|---|---|
+| Header button | rest | box, content | 110.8 × 38, after the chart type's button and a 9 px separator; padding 0 10 0 5; a 28 × 28 icon at 5, 5; the word "Indicators" 4 after it, 400 14px, #b8b8b8 / #000000, 63.8 wide | CSS |
+| | | tooltip | "Indicators, metrics, and strategies" with the key `/` (`data-tooltip-hotkey`) | CSS |
+| | | after it | a 24 × 38 button with a chevron of 8 × 4, "Favorite indicators and indicators templates" | CSS |
+| `/` on the chart | | | opens the dialog, the field with the cursor | beh |
+| Card | 1280 × 800 | rectangle | 220, 81, 840 × 638: in the middle both ways | CSS |
+| | 1280 × 600 / 1280 × 500 | | 220, 20, 840 × 560 / 460: 20 from the top and the bottom at least | CSS |
+| | 880 × 800 / 879 × 800 | | 20, 81, 840 × 638 | CSS |
+| | 820 × 800 / 769 × 800 | | 10, 81, 800 / 749 × 638: 10 from the sides at least; the column at the left still has its names | CSS |
+| | 768 / 767 / 700 / 600 / 480 × 800 | | 10, 81, 748 / 747 / 680 / 580 / 460 × 638; the column at the left has only its icons (78 wide) | CSS |
+| | 600 × 560 | | 10, 20, 580 × 520 | CSS |
+| | resized while open | | keeps its top left corner; it is placed when it opens | beh |
+| | | look | radius 12; rgba(19,19,19,0.85) with `backdrop-filter: blur(15px) saturate(0.75)` / #ffffff; the shadow of symbol search's card (3.1) | CSS |
+| Title | | | "Indicators, metrics, and strategies" at 240, 101, line 28, 600 20px/28px, #b8b8b8 / #000000; the head is 68 high | CSS |
+| Close button | | | 34 × 34 at 1009, 98, an 18 × 18 cross; radius 8 | CSS |
+| Field | | box | 240, 149, 800 × 40, radius 8, a line of 1 px #303030 / #ebebeb, no fill; no ring while it has the cursor after a click on the header's button | CSS |
+| | | magnifier | a 28 × 28 box at 249, 155, the drawing 20 × 20, #8c8c8c / #707070 | CSS |
+| | | text | input at 279, 152, 758 × 34, padding 0 5 0 2, 400 16px/24px, #b8b8b8 / #000000; placeholder "Search" #8c8c8c / #707070 | CSS |
+| | with text | clear | an 18 × 18 cross at 1014, 160, #8c8c8c / #707070 | CSS |
+| Column at the left | | box | 220, 189, 230 × 530, padding 8 10 16 20: its entries are 200 wide from x 240. No line at its right | CSS |
+| | | groups | Personal (My scripts, Purchased), Built-in (Technicals, Fundamentals), Community (Editors' picks, Top, Trending, Marketplace); 8 between groups | CSS |
+| | | group title | a row of 30 with padding 7 0 7 12; 400 11px/16px, uppercase, letter-spacing 0.4px, #8c8c8c / #707070 | CSS |
+| | | entry | 200 × 40, radius 8, padding 0 8; a 28 × 28 icon at 8, 6; the name at 44, 400 14px/18px, #b8b8b8 / #000000 | CSS |
+| | on screen | | fill #303030 / #ebebeb, the name 600 | CSS |
+| | hover | | fill #222222 / #f2f2f2 | CSS |
+| | window 768 wide or less | | 78 wide, padding 20 10 8 20: entries of 48 × 40 with the icon at 10, 6 and no name; no titles; from the second group on a row of 21 with a line of 1 px in its middle before the group; 8 between groups (My scripts at y 209, Technicals at 278) | CSS |
+| | field has text | | no entry is marked | beh |
+| Chips | Technicals | row | 450, 189, 610 × 52, padding 16 32 8 40: Indicators, Strategies, Profiles, Patterns, Options from 490, 205, each 28 high, radius 14, a line of 1 px in its fill's colour and padding 0 11, 4 apart, 400 14px | CSS |
+| | on | | fill #f2f2f2 / #222222, text #000000 / #ffffff; the same under the pointer | CSS |
+| | off | | fill #222222 / #f2f2f2, text #b8b8b8 / #000000 | CSS |
+| | off, hover | | fill #303030 / #ebebeb, text #ffffff / #000000 | CSS |
+| | My scripts, or the field has text | | no chips | beh |
+| | window 768 wide or less | | the chips start 46 right of the column, the headings 42, the rows' names 40 | CSS |
+| List | | box | 450, 241, 610 × 478 (to the card's bottom), scrolls; rows are 580 wide at x 460 (margin 0 15 0 10), so they end 20 before the card's edge | CSS |
+| | | heading | a row of 32 with padding 8 99 8 40: "Script name" at 490, 249, 400 11px/16px, uppercase, letter-spacing 0.4px, #8c8c8c / #707070. It scrolls with the rows. Patterns has "Chart patterns" and "Candlestick patterns" as headings between its rows | CSS |
+| | | row | 580 × 32, radius 8, padding 0 16 0 4; the name at 490, 400 14px, #b8b8b8 / #000000 | CSS |
+| | hover | | fill #222222 / #f2f2f2; a 22 × 22 star at the row's left (464), #808080, "Add to favorites"; a 22 × 22 "Show description" button at its right (1002), #555555 / #dbdbdb | CSS |
+| | | order | by name, whatever the case of the letters | beh |
+| | Technicals | counts | Indicators 127, Profiles 8, Patterns 64 (19 chart patterns, 45 candlestick patterns) | beh |
+| Field has text | "ma" | list | from 450, 189 (no chips): a heading of 40 for each collection with matches ("Technicals" at 490, 205; then "Fundamentals", "Community"), rows of 32 under it | CSS |
+| | | matching | names that have the text, and names whose words start with its letters ("Moving average ribbon", "Exponential moving average"); the matched letters #2962ff | CSS |
+| | | order | names that start with the text first (also by their words' letters), the rest after | beh |
+| | "zzzqq" | | a drawing and "No indicators matched your criteria" at 480, 508, 546 × 24, 400 16px/24px, #b8b8b8, in the middle of the right part | CSS |
+| Keys | Down, Down | | the first Down marks the first row, the second the second; the marked row has the fill #132042 / #e3effd and the class `selected`; the field keeps the cursor and its text | beh |
+| | Esc with text in the field | | closes the dialog at once | beh |
+| A click on a row | guest, chart page | | opens "You'll need a free account"; adds nothing | beh |
+| | chart widget | | adds the indicator; the dialog stays open; the row keeps the selected fill (#132042) after the pointer has left; no toast. A second click adds a second one | beh |
+| My scripts | guest | | no chips; in the middle "No personal scripts, yet" 600 18px/24px at y 453, a sentence 400 16px/24px 12 under it, and a "Create script" button | CSS |
+
+Not seen: favourites and their entry in the column (they need an account); a row of My scripts; the scrollbar's thumb; whether Enter adds the marked row (on the widget Enter on a marked "Momentum" added nothing that the legend showed, after two indicators had been added by clicks).
+
+What the shell takes, and what it leaves: TradeCraft's built-in indicators are Technicals and its custom ones My scripts; Purchased, Fundamentals, the community's entries and the chips Strategies and Options have nothing in TradeCraft and aren't there. Profiles has the three volume profiles and Patterns the candlestick patterns. The title and the tooltip say "Indicators". No favourites, no description button and no drawing over "No indicators matched your criteria". In a list with a text in the field every heading is a row of 32 with 8 over the first, where TradingView's are 40. Letters matched by the words' first letters aren't coloured. A text is looked for in the names, as TradingView's is ("vol" lists Volume, Net volume, Relative volatility index, Volatility stop and nothing without "vol" in its name; tried 2026-12-08 as a guest), and in TradeCraft's ids, but not in its groups. While TradeCraft has no list of indicators yet the right part is empty, and says "The list of indicators couldn't be read." when asking for it failed. The list's scrollbar is at the rows' right edge. Enter adds the marked row. The toast "Added <name>" is the browser version's.
 
 ---
 
@@ -1087,20 +1310,20 @@ Since the closing fixes of the kit's pull request, the size a widget has without
 | A top-bar icon is drawn at 18 dp in its 28 dp box: the glyph is about 13.5 dp where TradingView's is about 19 | The kit's icons are drawn in a box of 24 with a line of 1.6, which is 2 px at 28 dp. Icons in a box of 28 with a line of 1 are needed; `icons` already allows that form |
 | The gallery's menu rows show the same zigzag icon with 2 px lines | The same: a 24-box drawing at 28 dp. The chart types and the drawing tools get their own 28-box icons with their menus |
 | A dialog's close cross is 9 dp wide where TradingView's is about 13 | The same |
-| Forms have the field's name above it in 11 sp muted text, two fields in a row; TradingView has one input in a row with its name at the left in 14 px | `Field` and `Grid` are the browser UI's form. Only a dialog with one input was seen; the form is settled with the indicator settings, which need a dialog with several inputs measured first |
+| The kit's `Field` and `Grid` put the field's name above it in 11 sp muted text, two fields in a row; TradingView has one input in a row with its name at the left in 14 px | Settled by the indicator settings (8.3): that dialog has TradingView's rows, names at the left in 14 sp and a column of 100 for the controls. `Field` and `Grid` are the browser UI's form, kept for the dialogs not yet put beside TradingView's |
 | The chart's right-click menu is a second kind of menu (fills and lines from edge to edge, keys with spaces in a darker grey); the kit has one kind | Right-click menus come in stage 2 |
 | Symbol search's hovered row is #1e1e1e on the dark card and 12 px inside the card's edges; the kit's list rows use `Hover` (#222222) over the list's whole width | The dark value is a translucent fill over glass; the row's shape belongs to the symbol search dialog |
 | Dark dialogs and menus are opaque; TradingView's are glass with a blur | As in "Colours": Gio has no backdrop blur |
 | No checkbox or chip in the kit | No task of this pull request needs them |
 | (P) `Compact` buttons, selects and fields of 28 dp with corners of 4 dp and 13 sp text, and `Mini` buttons of 24 dp | The browser UI's sizes (`web/css/app.css`). Nothing of these sizes was measured here; they stay for the places that have no room for 34 dp |
-| (P) A text field's text is 10 dp from its edge at 34 dp and 13 dp in the search field | Only the change-interval field's 8 dp was measured (4.1). Symbol search's field has a magnifier before its text and the Indicators dialog's wasn't read |
+| (P) A text field's text is 13 dp from its edge in the search field | At 34 dp it is 8 dp, measured on an indicator's settings (8.3), as the change-interval field's (4.1). Symbol search's field has a magnifier before its text and the Indicators dialog's wasn't read |
 | (P) A list's row has 10 dp at its sides, a meta text at its right 10 dp from the name, and a group's heading 4 dp above the row's bottom | The Indicators dialog's rows have padding 0 16 0 4 around a star at their left, which the kit's rows don't have; its group headings weren't measured |
 | (P) A table's cells have 8 dp at their left, and the kit's own titles have an arrow 3 dp after the sorted one | The 8 dp at a cell's right, the rows' height and their lines are the watchlist's (6.4). The watchlist draws its own titles as measured there; the kit's header is for tables that TradingView has no counterpart of |
 | (P) A switch that is off in the dark theme has a #636363 track, and a disabled switch its track at half opacity | Neither was seen ("Not seen") |
 | A switch's thumb is at its place at once; TradingView's takes 0.25 s | The kit animates nothing but a tooltip's fade |
 | (P) A menu's row keeps 24 dp between its label and its star, its switch or its shortcut; a tick is 18 dp with 6 dp after it; a menu hangs 4 dp from its button unless its caller says otherwise; a long menu shows a 4 dp mark while it scrolls | The chart-type menu's 24 dp before its help mark is the nearest measure. The help mark itself, and a section's fold chevron in the interval menu, aren't in the kit |
 | (P) Tooltip: the next one shows at once within 300 ms of the last; a description is at most 240 dp wide, in 70% of the text's colour; 4 dp from the window's edge at least | TradingView's tooltips have one line (see the row on descriptions), and the warm time wasn't timed |
-| (P) A dialog in a small window is at most 94% of its width (96% for a wide one) and 78% of its height, and 20 dp are over its foot | The browser UI's rule. Symbol search's own rule is in the shell's part of this file; the kit's `Dialog` wasn't put in a small window beside TradingView's |
+| (P) A dialog in a small window is at most 94% of its width (96% for a wide one) and 78% of its height | The browser UI's rule. Symbol search's own rule is in the shell's part of this file; the kit's `Dialog` wasn't put in a small window beside TradingView's. The 16 dp over a dialog's foot are measured (8.3) |
 | Toast | TradingView showed none; the kit keeps its own card |
 | A tooltip's description lines (the kit's second line) | TradingView's tooltips have one line; the description is the app's own |
 | (P) Segment, Tab, Toggle and Ghost buttons | They are the browser UI's and have no counterpart that was measured here |
@@ -1131,7 +1354,7 @@ Header: 38 high, the 4 dp gap in #222222 / #ebebeb, the pill at 56, 5 of 128 × 
 | Part | Difference | Reason |
 |---|---|---|
 | Window | No drawing toolbar at the left and no bottom bar: the chart starts at the window's left edge and ends at its bottom. The side panel and its rail are section 6.3's | stage 2 and PR 7 of stage 1b |
-| Header | Only the main menu, the symbol, the intervals and the chart type. No Compare, Indicators, Alert, Replay, Undo, Redo, layouts, Save, quick search, Settings, fullscreen, snapshot, publish, Trade or Upgrade; so the intervals start at x 197, not 235 | later pull requests and stages; Trade, Upgrade and publish are TradingView's services |
+| Header | Only the main menu, the symbol, the intervals, the chart type and Indicators (PR 6). No Compare, Alert, Replay, Undo, Redo, layouts, Save, quick search, Settings, fullscreen, snapshot, publish, Trade or Upgrade; so the intervals start at x 197, not 235 | later pull requests and stages; Trade, Upgrade and publish are TradingView's services |
 | Header | A dot for the data sources at the right end | TradeCraft's own (decision 25) |
 | Main menu's button | TradeCraft's mark; TradingView has three lines and a red badge, or the account's picture | the name and logo are ours |
 | Symbol pill | No "Switch data type" action at its right end; the pill keeps the 128 width | TradingView's feature |
@@ -1147,12 +1370,132 @@ Header: 38 high, the 4 dp gap in #222222 / #ebebeb, the pill at 56, 5 of 128 × 
 | Change-interval box | T and R (ticks and ranges) are "Not applicable"; the info icon's tooltip is a shorter sentence of ours | no such intervals; our wording |
 | Chart area's message | Our sentences, no picture; in the middle of the chart's whole rectangle, where TradingView leaves the axes' room out (its card is 26 px further left and 14 px higher); the button is always "Change symbol" | TradingView's pictures are its artwork; an empty chart of ours has no axes to leave room for; TradeCraft doesn't know which interval a symbol has data on |
 | Failed load | The chart is emptied and the message says why. TradingView does that for a symbol that doesn't exist; offline it keeps the chart under a page-wide banner | the design asks the chart area to say why |
-| Legend and chart | The legend is stage 1a's: at 8, 6 with rows of 20 dp and a 13 sp title "BTCUSDT · 1h · Binance". TradingView's is at 4, 4 with rows of 24, a 16 px title with the symbol's description and logo, status pills and Buy and Sell boxes. The axes' text and the grid are 1a's too | the chart engine's; the legend's rows are PR 6's (Task 39); the pills and the trading boxes are TradingView's services |
+| Legend and chart | The legend's rows are TradingView's since PR 6 (Ruling 1b-Y, section 7.1): 4 dp inside each pane, rows of 24 dp, a 16 sp title, 13 sp prices. The title is one text, "BTCUSDT · 1h · Binance", with no description, logo, status pills or Buy and Sell boxes. The axes' text and the grid are 1a's | the pills and the trading boxes are TradingView's services; TradeCraft has no symbol descriptions or logos |
+| Volume | One volume setting for every chart, the browser version's `settings.volume`, which decides whether the volume and its legend row show. Hide on the row keeps it with Show only while the window is open and nothing turns the volume on; after a restart, or a change in the browser, a volume that is off has no row, as in the browser version. TradingView's volume is an indicator of each chart, and a hidden one keeps its row | the state has one volume setting, which the browser reads; a key of our own for the hidden row went stale when the browser's Settings changed the volume (Task 40) |
+| Volume from the Indicators dialog | With the volume off, the dialog's Volume turns the overlay on, as TradingView's adds one. With the volume already on, TradingView adds a second Volume on the price pane; TradeCraft adds the browser version's separate volume pane | the browser version's indicator list has a volume pane, and the window keeps the browser's behaviour for a second one |
 | Keys | On Windows, Shift+6 opens symbol search with "^" on every keyboard layout | Gio doesn't say which layout is in use |
 
 ---
 
-## 17. Live data: updates and a dropped connection
+## 17. Indicator panes
+
+2026-12-08 (22:44–22:47 UTC on the 7th), for PR 6's Task 38. Chrome (Playwright MCP), 1280 × 800, not signed in. The chart page (`/chart/`) still asks for a sign-in before an indicator can be added, so the panes were measured on TradingView's own chart widget, which adds indicators for a guest: `https://s.tradingview.com/widgetembed/?symbol=NASDAQ%3AAAPL&interval=D&theme=dark&style=1&studies=RSI%40tv-basicstudies%1FMACD%40tv-basicstudies&hidesidetoolbar=1&hidetoptoolbar=1`, and the same with `theme=light` and RSI alone. It is the chart page's engine (its panes, separators and axes have the same class names and tokens), with the widget's own toolbars hidden. Its canvases are drawn at ratio 2 (a 1214 px wide pane has a 2428 px canvas); lengths are CSS px unless marked. Nothing was changed on an account; the browser was closed after.
+
+| Part | Measure | Seen |
+|---|---|---|
+| Heights, RSI and MACD | price pane 365, separator 1, RSI 182, separator 1, MACD 182, time axis 28 (canvases at y 40, 406, 589, 771) | CSS (`getBoundingClientRect` of the panes' canvases) |
+| Heights, RSI alone | price pane 487, separator 1, RSI 243 | CSS |
+| Share | each indicator pane has half the price pane's height: 1 to 0.5, so 729 px for panes split 365, 182, 182 and 730 split 487, 243, as Lightweight Charts' ChartWidget rounds them (every pane but the last rounded, the last the rest). The browser version has 0.28 | from the heights |
+| Separator | `div.paneSeparator-…`, 1 px high, across the plot and the price axis (1278 wide), `background-color` #222222 (dark) / #ebebeb (light): the page colour | CSS |
+| Separator under the pointer | a 7 px handle (`top: -3px`) that gets `cursor: row-resize` and the fill `--color-overlay-accent-1-light` when hovered; dragging resizes the panes | the page's stylesheet; not tried |
+| Price axis | one per pane, all 64 wide in this state: the axis is as wide for every pane | CSS (`div[data-name="price-axis-A"]` canvases) |
+| Last-value tags | each pane's axis has a tag in the series' colour (the RSI's in its purple, 34 device rows = 17 px high), and MACD's are in their colours too | px |
+| RSI levels | two lines across the pane (device rows 153 and 272 of 364), 2 device px thick at ratio 2, dashed 2 on and 6 off from x 0 (dotted one pixel in four), no label; #3b2d45 over the fill's #10021a in the dark theme | px |
+| RSI fill | a purple fill behind the RSI from device row 95 to 332 of 364, wider than the two levels; #10021a over #000 in the dark theme and #f5e7ff over #fff in the light one. Which values it spans wasn't read | px |
+| RSI line | 2 device px at ratio 2 (1 px), #8f15a3 at its middle | px |
+| Crosshair, pointer in the RSI pane | the price pane's top canvas has only the vertical line (2 columns, dashed); the RSI pane's has the horizontal and vertical lines; only the RSI pane's axis has the crosshair's tag | px of the panes' top canvases after a pointer move inside the page |
+| Cursor | crosshair over every pane | CSS |
+
+What the chart takes: panes in the proportion 1 to 0.5, rounded as above; a 1 dp separator in the page colour (Page token) across the plot and the axis; one axis width for all panes; a last-value tag per line and histogram in its colour; levels dotted one pixel in four (`dash.Level`) in Muted, the browser version's colour, since TradingView's (the RSI's own grey over its band) belongs to the indicator's style; the crosshair's vertical line in every pane and its horizontal line and tag in the pane under the pointer.
+
+Not measured, with the value the chart uses:
+
+- (browser) The colour of an indicator's level line: Muted.
+- A pane's tags that would overlap: measured in section 20, and moved apart since.
+- (P) The RSI's fill isn't drawn: a Study has no fill yet.
+- Histogram column widths at three spacings and Parabolic SAR's dots: the widget's AAPL daily chart wasn't zoomed. The chart keeps the volume's column widths and dots of 1.5 dp (browser).
+- The scale of a pane in Percent and Indexed: each pane keeps its own price scale, in prices.
+- (P) A pane's smallest height. The chart has none: in a low window an indicator pane can be a few pixels high while the price pane keeps its 10 px minimum. TradingView's minimum wasn't measured.
+
+## 18. Indicator shapes
+
+2026-12-08 (01:57–02:10 UTC), for PR 6's Task 43. Chrome (Playwright MCP), 1280 × 800, not signed in, on TradingView's chart widget as in section 17: `https://s.tradingview.com/widgetembed/?symbol=NASDAQ%3AAAPL&interval=D&theme=dark&style=1&studies=WilliamsFractal%40tv-basicstudies%1FPivotPointsHighLow%40tv-basicstudies&hidesidetoolbar=1&hidetoptoolbar=1`. The bar spacing was set through the page's own `chartWidget.model().timeScale().setBarSpacing()` and put back to 6; the main pane's canvas (drawn at ratio 2) was read with `getImageData`, each shape found by its pixels over or under a bar's high or low (`priceToCoordinate`, `indexToCoordinate`). Lengths are CSS px. Dark theme only. Nothing was changed on an account; the browser was closed after.
+
+| Part | Measure | Seen |
+|---|---|---|
+| Williams Fractal's shapes | small chevrons (Pine `plotshape`, `size.small`) 10 wide and 6.5 high (20 × 13 device px) at bar spacings 3 and 6, the same at both: the size doesn't follow the bar spacing. At 20 they look the same size in a screenshot; the scan found none centred on a bar there | px |
+| Their place | not a fixed gap from the bar: the nearest above or below a bar were most often 20.4–21 and 32.3–32.7 px away, others 40–65. Pine places a shape of `location.abovebar` with an offset from its own bar's high | px |
+| Their colour | drawn translucent: the strongest pixel of a green one is #004000 to #185818, of a red one #800000 over #000000 | px |
+| Pivots High Low's labels | a box 40 × 16 with a pointer to the bar, its text inside, 0.5 to 2 px from the high or the low; #e3effd in the dark theme | px |
+| Stacking | not seen: neither indicator puts two shapes on one bar | — |
+
+What the chart takes: nothing of the above. TradingView's built-ins draw Pine shapes and labels; TradeCraft's indicators (`internal/ta`, and the custom ones, whose result format is the browser version's) return Lightweight Charts' series markers (`aboveBar`, `belowBar`, `inBar`; `arrowUp`, `arrowDown`, `circle`, `square`), so the chart draws them as Lightweight Charts v5.2.1 does (`src/plugins/series-markers/`), which is what the browser version shows:
+
+- (browser) A marker is `ceiledEven(ceiledOdd(s))` dp high for a bar spacing `s` held between 12 and 30: 10 at spacings 3 and 6, 18 at 20. An arrow is `ceiledOdd(max(size, 12))` wide with a stem `ceiledOdd(size / 2)` wide, as high as it is wide less one; a circle is `ceiledOdd(0.8 · max(size, 12))` across and a square `ceiledOdd(0.7 · max(size, 12))`.
+- (browser) Gap: `max(ceiledOdd(0.1 · s), 3)` dp between the bar's high or low and the marker, and between markers stacked on one bar: 3 at every spacing up to 30.
+- (browser) Text: the chart's 11 px font, in the marker's colour, centred on the bar, its middle 0.6 of its height beyond the shape (above an `aboveBar` shape; under the shape and its gap otherwise). A marker with a text takes 1.2 of the text's height more of its stack.
+- (browser) The price scale keeps 1.5 markers and two gaps, 21 dp at spacing 6, above and below the prices when there are markers on that side, and half that on both sides when they are all in the bars.
+- (P) Light theme not measured; the shapes take the indicator's colours in both.
+
+## 19. Volume profiles
+
+2026-12-08, for PR 6's Task 44. Not measured: TradingView offers its volume profiles (Visible Range, Session and Fixed Range) to paid plans only, and the owner's account is free. The owner may compare the three drawings with TradingView's with a paid account. Until then the chart draws them as the browser version does (`web/js/volume-profile.js`), and every value below is (browser). Lengths are dp (the file's CSS px).
+
+| Part | Visible range (`vpvr`) | Session (`svp`) | Fixed range (`frvp`) |
+|---|---|---|---|
+| Bars | those in view (the strict visible range), again whenever it changes | each session's: days on intraday charts, months on daily ones, years on slower ones for `Auto`; or `Day`, `Week`, `Month` | from the first bar at or after Start to the last at or before End; no End is the last bar, no Start the last 150 bars |
+| Where | against the plot's right edge | from half a bar before the session's first bar | from half a bar before the range's first bar |
+| Width of the busiest row | `Width` % of the plot, 5 to 80 | `Width` % of the session, 5 to 100; a session is at least one bar spacing wide | `Width` % of the range, 5 to 100 |
+| Rows | `Rows`, 4 to 200, each a dp less high than its price range and at least 1 | the same | the same |
+| Up volume | `rgba(8,153,129,0.45)` in the value area, 0.2 outside, left of the down volume | `rgba(8,153,129,0.4)`, 0.16 outside, first from the left | `rgba(8,153,129,0.45)`, 0.18 outside, first from the left |
+| Down volume | `rgba(242,54,69,…)`, same alphas, at the right edge | `rgba(242,54,69,…)`, same alphas, after the up volume | `rgba(242,54,69,…)`, same alphas, after the up volume |
+| Point of control | `#ff9800` dashed 4 on, 3 off, 1 wide, across the plot, with "POC" in 10 px at 4 from the right edge, its baseline 4 above the line | `#ff9800` 1.5 wide across the session | `#ff9800` 1.5 wide across the range |
+| Band | none | none | `rgba(41,98,255,0.06)` over the range, the pane's full height |
+| Order | under everything, the grid included (primitives with zOrder `bottom`); the chart draws them right after the grid (below) | the same | the same |
+
+What the chart does otherwise:
+
+- On an upside-down scale the browser draws each row 1 px high, as it takes a row's top from its upper price. The chart draws the rows of the normal scale mirrored: each ends at its upper price, with the gap on the side of the lower one.
+- Rows less than 1 dp apart (a session or range whose prices span under about `Rows` dp, as when zoomed out) are 1 dp high in the browser and overlap, and each translucent fill adds to the last: where two overlap, 0.4 becomes 0.64. The chart fills each row's own price range only, so that its rows don't overlap in one path, and such profiles are lighter than the browser's.
+- The grid's dots are drawn opaque (the chart's `grid.go`), so the profiles are drawn over the grid rather than under it, which would leave holes at the dots. Where a dot crosses a profile, the profile over the grid comes within a few levels of the browser's grid over the profile.
+- The visible range's profile is drawn under the session and fixed range ones whatever the order of the indicators.
+
+---
+
+## 20. Indicators beside tradingview.com
+
+2026-12-08 (03:07–03:25 UTC), for PR 6's Task 45. Chrome (Playwright MCP), 1280 × 800, pixel ratio 1, not signed in. TradingView's chart widget with BINANCE:BTCUSDT on 1h, where a guest can have indicators: `https://s.tradingview.com/widgetembed/?symbol=BINANCE%3ABTCUSDT&interval=60&theme=dark&style=1&studies=MAExp%40tv-basicstudies%1FRSI%40tv-basicstudies&hidesidetoolbar=1&hidetoptoolbar=1`, the same with `theme=light`, and with `studies=BB%40tv-basicstudies%1FMACD%40tv-basicstudies`, that one also at 1280 × 1100. Our side is the golden images `candles-ema-rsi`, `candles-macd-bb` (1000 × 600 dp) and `shell-studies` (1280 × 800 dp). The Indicators dialog was opened once from the widget's toolbar and "ma" typed. Nothing was changed on an account; the browser was closed after and the screenshots deleted. Lengths are CSS px.
+
+The values can't be compared with TradingView's, whose bars are other bars. They were compared with today's browser version on the fixture's bars under node (`web/lib/indicators.js`, `fmtPrice` of `web/js/api.js`), on all 50,000 bars and on the last 3,000, at the last bar and at the bar under the images' crosshair (4 Dec 2026 05:00). Every printed digit is the same: EMA 21 44,824.06 and 53,287.05; RSI 14 63.3268 and 34.002, its average 53.059 and 36.3507; MACD's histogram, line and signal 406.94, 357.44, −49.5007 and 92.6431, −1,258.06, −1,350.70; the bands 46,535.35, 44,328.53, 42,121.70 and 54,387.04, 52,625.13, 50,863.23.
+
+### 20.1 What the comparison changed
+
+| Part | TradingView | Before | Now |
+|---|---|---|---|
+| Tags of the price pane's indicators | the EMA has a tag on the price axis with its last value in its line's colour (47,081.16 on #3a78aa), and Bollinger Bands one for each of its three lines | none, as in the browser version (`lastValueVisible: pane > 0`) | a tag for each line and histogram of an indicator on the price pane, in the scale's mode |
+| Tags that would overlap | one above the other, touching: MACD's three at 234.39, 66.05 and −168.34 were 17 apart, the lowest where its value is; around the last price the bands' tags go right above and right below it and the price stays | drawn where their values are, over each other (the histogram's was under the MACD line's) | the last price stays, with its countdown; without one the tag nearest above the pane's middle stays; the others go right above or below, each on its side (`spreadTags`, Lightweight Charts v4's `_fixLabelOverlap`) |
+| Minus sign | "−168.34", "−500.00": U+2212 in the legend, in the tags and on the axis | a hyphen, as `toLocaleString` gives the browser version | U+2212 for an indicator's values, tags and pane axis (`scale.FormatValue`) |
+| Decimals | RSI 43.48: two decimals, in the legend and the tag; MACD on BTCUSDT 2 | 63.3268 and −49.5007: by the value's size, as `fmtPrice` | Ruling 1b-AD: the oscillators 2 decimals, the rest the symbol's price precision (`chart.Study.Precision`) |
+| Inputs in the legend | "EMA 9 close", "RSI 14 close": the source among them | "EMA 21", "RSI 14 14", as the browser version's `indicatorParamsLabel` | "EMA 21 close", "RSI 14 close 14" (`indicators.LegendArgs`) |
+
+### 20.2 Seen to be the same
+
+| Part | TradingView | The chart |
+|---|---|---|
+| Heights at 1280 × 800 | price pane 487, separator 1 (at y 527), indicator pane 243, time axis 28; at 1100 high 687, 1, 343, 28 | the same split 1 to 0.5 with a 1 dp separator: in `shell-studies` the price pane is 486 dp from y 42 (the widget's starts at 40 and has a 1 px frame), the separator is at y 528, the indicator pane is 243 dp and the time axis 28 |
+| Legend rows | title row at the pane's top + 4, each indicator's row 24 high under it (y 44, 68, 92; the indicator pane's at its top + 4) | the same rows |
+| MACD's values | histogram, MACD, signal, in that order, each in its plot's colour | the same order |
+| Crosshair | the horizontal line and its tag only in the pane under the pointer, the vertical line in both | the same (`candles-ema-rsi`, `candles-macd-bb`) |
+| A tag over a tick label | the tag covers the label | the same |
+| Indicators dialog | the widget's is 409 wide without the left column; typing "ma" lists the names that have it or whose words start with its letters, the row marked with the keys in the picked fill | the chart page's dialog, which section 8.5 measured; that section has what differs |
+
+### 20.3 What still differs
+
+| Part | TradingView | The chart | Why |
+|---|---|---|---|
+| Decimals | RSI 43.48 | 2 decimals for the RSI and the other scores and percentages (Ruling 1b-AD; only the RSI's measured, the others follow it, `indicators.Precision`); the symbol's precision for the rest. TradingView takes each built-in's own format, which may differ for some | a table of the desktop's, since TradeCraft's definitions have no format |
+| Inputs in the legend | "MACD 12 26 close 9" | "MACD 12 26 9 close": the source among the inputs in the order of TradeCraft's definition | the definitions' order, shared with the browser version |
+| Scale margins | about 10% of the pane above the highest value and 8.5% below the lowest, in both panes and at both heights (MACD's pane: 26 and 21 of 243, 34 and 29 of 343) | 20% and 10%, Lightweight Charts' defaults, as the browser version and 1a | Changing them moves every bar of every golden image and 1a's pixel tests against the browser. It needs the owner's word, and a pass of its own |
+| Tick labels in an indicator pane | RSI's axis has 10.00 to 70.00 in steps of 10 | 20.00 to 80.00 in steps of 20 | follows from the margins: with 30% of the pane as margin a step of 10 is under the smallest distance between labels |
+| RSI's lines | one line; its smoothing average is off until switched on | the RSI and its 14-bar average, with two values and two tags | TradeCraft's RSI has `maLength` 14 by default, as in the browser version |
+| Order of the bands' values | basis, upper, lower | upper, basis, lower | the order of the outputs in TradeCraft's definition |
+| RSI's band | a fill between 30 and 70 (#10021a over #000, #f5e7ff over #fff) and dashed lines at 70 and 30 | dotted lines at 30, 50 and 70 in Muted, no fill | section 17: a study has no fill yet; the levels are the definition's |
+| Bollinger Bands' fill | a fill between the upper and lower bands | none | the same |
+| Indicators' colours | the widget's own (EMA #3a78aa, RSI #8e1599, MACD's histogram all in one pink) | the definitions' (#2962ff, #7e57c2, the histogram's four colours) | TradeCraft's list has its own colours; the widget's aren't the chart page's either |
+| Buttons at an indicator pane's top right | move up, delete, collapse, maximise | none | panes can't be moved or resized in 1b (decision 16) |
+| A tag pushed past the pane's edge | not seen | cut off by the axis, as the volume's tag was | Lightweight Charts v5 moves the whole group back in; not seen on TradingView |
+
+## 21. Live data: updates and a dropped connection
 
 2026-12-07, 20:37–20:42 UTC. Chrome through the Playwright tools, viewport 1280 × 800, not signed in, `BINANCE:BTCUSDT` on 1m (the legend says "Indicative data" without an account). The page's `WebSocket` was wrapped before load to keep a handle on its sockets (`wss://data.tradingview.com/socket.io/websocket`, `wss://pushstream.tradingview.com/…`). A drop was made by closing the data socket from the page, and a lost network by `context.setOffline(true)` plus closing both sockets. Legend, header and every text matching /connect|offline|lost|reconnect|network|problem/ were read every 0.3 to 2 s.
 
@@ -1178,3 +1521,4 @@ So while reconnecting TradingView shows nothing in its legend or header. TradeCr
 - The main menu button with an account's picture.
 - Whether seconds/tick intervals and Volume footprint / TPO need a paid plan (not clicked).
 - Panel resizing by drag.
+- An indicator's plot on the price pane (2026-12-08, for PR 6's Task 37). Not signed in, the Indicators dialog lists the built-in "Exponential moving average" (`data-id="STD;EMA"`) but lays a "You'll need a free account" card over the list, and a click adds nothing. Task 38 measured the panes on TradingView's chart widget (section 17), but not a plot on the price pane; until then the chart draws studies with the browser version's options (web/js/chart.js `renderIndicators`): a line's width is the output's `lineWidth` or 1 dp, with round joins and butt ends as Lightweight Charts strokes it; dots are circles of 1.5 dp radius; a histogram rises from 0 with the volume's column widths.

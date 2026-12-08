@@ -396,12 +396,18 @@ func TestTabScrollsTheHeader(t *testing.T) {
 	if ts.header.scroll != at-30 || !ts.header.kind.Focused() {
 		t.Errorf("after the wheel the header is at %d, was %d", ts.header.scroll, at)
 	}
-	// The next Tab is the menu's button again: the dot is no stop. Then the symbol, back at the start.
+	// The next Tab is the Indicators button, the header's last, which comes into view.
 	// (The pointer leaves first: while it is over the header, the arrows are buttons too.)
 	ts.w.Move(150, 400)
 	ts.w.Press(key.NameTab, 0)
+	ts.w.Frame()
+	if r := button(t, ts.w, "Indicators"); !ts.header.inds.Focused() || r.Min.X < 52 || r.Max.X > 300 {
+		t.Errorf("the twelfth Tab: the Indicators button is at %v, focused %v", r, ts.header.inds.Focused())
+	}
+	// Then the menu's button again: the dot is no stop. Then the symbol, back at the start.
+	ts.w.Press(key.NameTab, 0)
 	if !ts.header.menu.Focused() {
-		t.Error("the twelfth Tab didn't come back to the main menu's button")
+		t.Error("the thirteenth Tab didn't come back to the main menu's button")
 	}
 	ts.w.Press(key.NameTab, 0)
 	ts.w.Frame()
@@ -519,17 +525,18 @@ func TestHeaderSizes(t *testing.T) {
 }
 
 func TestNarrowWindowKeepsTheChart(t *testing.T) {
-	ts := openTestShell(t, "", &memPrefs{}, image.Pt(600, 800), 1)
+	ts := openTestShell(t, "", &memPrefs{}, image.Pt(700, 800), 1)
 	waitForLoad(t, ts.Shell, ts.w, ts.data)
-	if r := ts.regions.chart; r != image.Rect(0, 42, 600, 800) {
-		t.Errorf("in a window 600 wide the chart is at %v", r)
+	// At 700 the rail and the side panel show too (PR 5): the chart has what they leave.
+	if r, side := ts.regions.chart, ts.regions.sideGap; r.Min != image.Pt(0, 42) || r.Max.Y != 800 || r.Max.X != side.Min.X || side.Empty() {
+		t.Errorf("in a window 700 wide the chart is at %v, the side panel's gap at %v", r, side)
 	}
-	// Everything fits at 600: nothing is left out and nothing scrolls.
-	if r := ts.header.dotRect; r.Max.X != 600 {
+	// Everything fits at 700: nothing is left out and nothing scrolls.
+	if r := ts.header.dotRect; r.Max.X != 700 {
 		t.Errorf("the status is at %v", r)
 	}
 	if ts.header.most != 0 {
-		t.Errorf("at 600 the header can scroll by %d", ts.header.most)
+		t.Errorf("at 700 the header can scroll by %d", ts.header.most)
 	}
 
 	// Narrower than its content the header keeps every item and scrolls sideways, as tradingview.com's
@@ -582,6 +589,9 @@ func TestNarrowWindowKeepsTheChart(t *testing.T) {
 	if ts.header.scroll != 40 {
 		t.Errorf("a vertical wheel moved the header to %d", ts.header.scroll)
 	}
+	// An arrow moves the header by what shows between the arrows: twice to the end.
+	press(t, ts.w, "Scroll right")
+	ts.w.Frame()
 	press(t, ts.w, "Scroll right")
 	ts.w.Frame()
 	if ts.header.scroll != most {

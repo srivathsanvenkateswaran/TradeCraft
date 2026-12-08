@@ -49,17 +49,28 @@ type axisPress struct {
 }
 
 // addInput registers the chart's pointer areas for the frame in c.last, with their cursors. The axes
-// are within the chart's own area, which so gets their events, too.
+// are within the chart's own area, which so gets their events, too. The legend's rows are on top of it
+// (see addLegendInput).
 func (c *Chart) addInput(gtx layout.Context) {
-	defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
+	whole := clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops)
 	event.Op(gtx.Ops, c)
 	f := &c.last
 	if f.plot.Empty() {
+		whole.Pop()
+		c.addLegendInput(gtx) // the title of a chart with nothing to draw
 		return
 	}
-	plot := clip.Rect(f.plot).Push(gtx.Ops)
-	pointer.CursorCrosshair.Add(gtx.Ops)
-	plot.Pop()
+	// The panes' scales can't be dragged and the lines between them don't move in 1b: those have the
+	// default cursor.
+	for i := 0; i <= len(f.panes); i++ {
+		r := f.plot
+		if i > 0 {
+			r = f.panes[i-1].rect
+		}
+		plot := clip.Rect(r).Push(gtx.Ops)
+		pointer.CursorCrosshair.Add(gtx.Ops)
+		plot.Pop()
+	}
 	price := clip.Rect(f.priceAxis()).Push(gtx.Ops)
 	event.Op(gtx.Ops, &c.priceAxis)
 	if c.canStretchPrice() {
@@ -70,19 +81,24 @@ func (c *Chart) addInput(gtx layout.Context) {
 	event.Op(gtx.Ops, &c.timeAxis)
 	pointer.CursorEastWestResize.Add(gtx.Ops)
 	axis.Pop()
+	whole.Pop()
+	c.addLegendInput(gtx)
 }
 
 // handleInput applies this frame's events. Gio reports positions in the chart's local device
 // pixels; the view works in dp.
 //
 // The mapping is the browser's (Lightweight Charts' defaults): dragging the plot pans, and scrolls
-// the prices when auto scale is off. Vertical scroll (a mouse wheel, or two fingers up and down on a
-// trackpad) zooms at the pointer, also with Ctrl, which is how a pinch on a Windows touchpad arrives.
-// Horizontal scroll (two fingers sideways, or Shift with a wheel) pans, and a trackpad pinch zooms
-// the way Chrome's ctrl+wheel pinch events do. The crosshair stays on while the plot is dragged.
+// the prices when auto scale is off. Dragging an indicator pane pans too. Vertical scroll (a mouse
+// wheel, or two fingers up and down on a trackpad) zooms at the pointer, also with Ctrl, which is how
+// a pinch on a Windows touchpad arrives. Horizontal scroll (two fingers sideways, or Shift with a
+// wheel) pans, and a trackpad pinch zooms the way Chrome's ctrl+wheel pinch events do, in any pane.
+// The crosshair stays on while a pane is dragged.
 // Dragging an axis stretches it and a double click there resets it.
 func (c *Chart) handleInput(gtx layout.Context) {
 	c.handleKeys(gtx)
+	c.handlePickKeys(gtx)
+	c.handleLegend(gtx)
 	c.handleAxis(gtx, &c.priceAxis)
 	c.handleAxis(gtx, &c.timeAxis)
 	r := float64(gtx.Metric.PxPerDp)
@@ -104,19 +120,30 @@ func (c *Chart) handleInput(gtx layout.Context) {
 		switch e.Kind {
 		case pointer.Press:
 			c.hover, c.hovering = e.Position, true
-			if startsDrag(e) && image.Pt(int(e.Position.X), int(e.Position.Y)).In(c.last.plot) {
-				c.dragging, c.dragPos = true, e.Position
+			// While the chart waits for a pick the press pans as always, and is a pick if it is let go
+			// where it was.
+			c.pick.pressed = c.pick.on && startsDrag(e) && ready && c.inPlot(e.Position)
+			c.pick.at = e.Position
+			if startsDrag(e) && c.inPlot(e.Position) {
+				c.dragging, c.dragPane, c.dragPos = true, c.last.paneAt(e.Position.Y), e.Position
 			}
 		case pointer.Drag:
 			if c.dragging && ready {
 				c.view.Pan(float64(e.Position.X-c.dragPos.X) / r)
-				c.scrollPrice(float64(c.dragPos.Y)/r, float64(e.Position.Y)/r)
+				if c.dragPane == 0 { // the indicator panes' scales always fit their values
+					c.scrollPrice(float64(c.dragPos.Y)/r, float64(e.Position.Y)/r)
+				}
 			}
 			c.dragPos = e.Position
 			c.hover, c.hovering = e.Position, true
 		case pointer.Release:
 			c.dragging = false
 			c.hover = e.Position
+			if c.pick.on && c.pick.pressed && ready && c.isClick(c.pick.at, e.Position) {
+				i := max(0, min(c.view.IndexAt(float64(e.Position.X)/r), len(c.disp.bars)-1))
+				c.pick = barPick{picked: true, time: c.disp.bars[i].Time}
+			}
+			c.pick.pressed = false
 		case pointer.Leave:
 			// A drag goes on outside the chart.
 			c.hovering = false
@@ -124,24 +151,78 @@ func (c *Chart) handleInput(gtx layout.Context) {
 			// Cancel carries no position: the pointer was taken away, which is a leave. Gio also sends
 			// it when the window loses the focus, and then the release of a held key never comes.
 			c.dragging, c.hovering, c.heldKey = false, false, ""
+			c.pick.pressed = false
 		case pointer.Move, pointer.Enter:
 			c.hover, c.hovering = e.Position, true
 		case pointer.Scroll:
 			c.hover, c.hovering = e.Position, true
-			if !ready {
-				continue
-			}
-			dx, dy := scrollToCSS(float64(e.Scroll.X), r), scrollToCSS(float64(e.Scroll.Y), r)
-			if e.Modifiers.Contain(key.ModShift) && dx == 0 {
-				dx, dy = dy, 0
-			}
-			if dy != 0 {
-				c.view.Zoom(float64(e.Position.X)/r, scale.WheelScale(dy))
-			}
-			if dx != 0 {
-				c.view.Pan(scale.WheelPan(dx))
-			}
+			c.scroll(e, r)
 		}
+	}
+}
+
+// barPick is the state of PickBar.
+type barPick struct {
+	on      bool      // the next click on the plot is a pick
+	pressed bool      // a press on the plot that can become that click
+	at      f32.Point // where it was
+	picked  bool      // a bar was picked and PickedBar hasn't said so yet
+	time    int64
+}
+
+// PickBar makes the next click on the plot report its bar, the one the crosshair is on. A press that
+// is dragged away pans as always, as in the browser version, picks nothing, and the chart goes on
+// waiting. Esc ends it, and so does PickBar(false).
+func (c *Chart) PickBar(on bool) { c.pick = barPick{on: on} }
+
+// PickingBar is whether the chart waits for the click that PickBar asked for.
+func (c *Chart) PickingBar() bool { return c.pick.on }
+
+// PickedBar is the time of the display bar that was clicked since PickBar(true), once.
+func (c *Chart) PickedBar() (t int64, ok bool) {
+	if !c.pick.picked {
+		return 0, false
+	}
+	c.pick.picked = false
+	return c.pick.time, true
+}
+
+// inPlot is whether pos, in the chart's local device pixels, is on a pane's plot.
+func (c *Chart) inPlot(pos f32.Point) bool {
+	return c.last.paneAt(pos.Y) >= 0 && pos.X >= 0 && pos.X < float32(c.last.plot.Max.X)
+}
+
+// handlePickKeys ends PickBar's wait at Esc. It reads the key only while the chart waits.
+func (c *Chart) handlePickKeys(gtx layout.Context) {
+	if !c.pick.on {
+		return
+	}
+	for {
+		ev, ok := gtx.Event(key.Filter{Name: key.NameEscape})
+		if !ok {
+			return
+		}
+		if e, ok := ev.(key.Event); ok && e.State == key.Press {
+			c.pick = barPick{}
+		}
+	}
+}
+
+// scroll zooms at the pointer for a vertical scroll and pans for a horizontal one, or for a vertical one
+// with Shift. r is the device pixels per dp.
+func (c *Chart) scroll(e pointer.Event, r float64) {
+	if !c.ready() || r <= 0 {
+		return
+	}
+	dx, dy := scrollToCSS(float64(e.Scroll.X), r), scrollToCSS(float64(e.Scroll.Y), r)
+	if e.Modifiers.Contain(key.ModShift) && dx == 0 {
+		dx, dy = dy, 0
+	}
+	if dy != 0 {
+		c.view.Zoom(float64(e.Position.X)/r, scale.WheelScale(dy))
+	}
+	if dx != 0 {
+		c.view.Pan(scale.WheelPan(dx))
 	}
 }
 

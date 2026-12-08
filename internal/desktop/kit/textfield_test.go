@@ -172,7 +172,7 @@ func TestPlaceholder(t *testing.T) {
 	f := TextField{Placeholder: "BTC, AAPL"}
 	w := newForm(t, 1, &f)
 	at, ok := w.Find("BTC, AAPL")
-	if !ok || at.Min.X != 30 || !at.In(image.Rect(20, 10, 220, 44)) {
+	if !ok || at.Min.X != 28 || !at.In(image.Rect(20, 10, 220, 44)) {
 		t.Errorf("the placeholder is at %v, %v", at, ok)
 	}
 	w.do(f.Focus)

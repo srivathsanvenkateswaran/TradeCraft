@@ -20,8 +20,11 @@ type PriceScale struct {
 	H                    float64
 	Min, Max             float64 // the range in logical units
 	MarginTop, MarginBot float64
-	Conv                 Conv
-	Inverted             bool
+	// Above and Below are room in dp that the series' markers ask for at the pane's top and bottom (the
+	// price scale's _marginAbove and _marginBelow), on top of MarginTop and MarginBot, either way up.
+	Above, Below float64
+	Conv         Conv
+	Inverted     bool
 }
 
 // NewPriceScale fits lo..hi into a pane of height h with the main scale's margins.
@@ -95,12 +98,14 @@ func (s PriceScale) Range() Range { return Range{s.Min, s.Max} }
 // lowPx is the margin next to the low: the bottom one, or the top one when inverted.
 func (s PriceScale) lowPx() float64 {
 	if s.Inverted {
-		return s.MarginTop * s.H
+		return s.MarginTop*s.H + s.Above
 	}
-	return s.MarginBot * s.H
+	return s.MarginBot*s.H + s.Below
 }
 
-func (s PriceScale) internal() float64 { return s.H - s.MarginTop*s.H - s.MarginBot*s.H }
+func (s PriceScale) internal() float64 {
+	return s.H - s.MarginTop*s.H - s.MarginBot*s.H - s.Above - s.Below
+}
 
 // flip turns a distance from the low's edge of the pane into a y, and back
 // (invertedCoordinate).

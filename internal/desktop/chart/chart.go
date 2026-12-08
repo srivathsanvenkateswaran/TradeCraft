@@ -27,7 +27,8 @@ import (
 
 // Overlay is a line (an indicator output) on the main pane, with one value per display bar
 // (see DisplayBars), NaN where empty. One with another number of values isn't shown. Like the
-// browser's overlays (lastValueVisible: pane > 0) it gets no axis tag.
+// browser's overlays (lastValueVisible: pane > 0) it gets no axis tag. The chart draws it as a Study
+// with one LineSeries.
 type Overlay struct {
 	Label  string
 	Color  color.NRGBA
@@ -41,7 +42,8 @@ type Overlay struct {
 type Data struct {
 	Symbol, Tf, Provider string
 	Bars                 []series.Candle // in the order of their times, which are all different
-	Lines                []Overlay
+	// Lines are drawn as studies, one for each. SetStudies replaces them, and leaves none.
+	Lines []Overlay
 	// Shift is added to bar times for the time axis (scale.Shift): the local UTC offset for
 	// intraday charts, as web/js/chart.js does, zero for D and up.
 	Shift int64
@@ -60,6 +62,9 @@ type Chart struct {
 	BatchPaths bool
 	// ShowVolume shows the volume histogram, for the types that have volume.
 	ShowVolume bool
+	// VolumeHidden keeps the volume's legend row while ShowVolume is off, greyed and with Show, as
+	// TradingView keeps a hidden volume's. Without it a volume that isn't shown has no row: it was removed.
+	VolumeHidden bool
 	// Shortcuts is whether the chart reads ⌥L, ⌥P, ⌥I and ⌥R itself. New sets it; the shell clears it and
 	// calls the methods below for the chart that is active.
 	Shortcuts bool
@@ -75,8 +80,20 @@ type Chart struct {
 	// update and leave it; Close ends what is under way.
 	Wake func()
 
+	// Notes are the data provider's notes, drawn under the legend's rows.
+	Notes []string
+	// LegendCollapsed hides the legend's rows on the price pane below the prices: the volume and the
+	// indicators there. The app sets it when LegendEvents reports ActCollapse. Without an indicator on
+	// the price pane there is no button to show them again, and nothing is hidden.
+	LegendCollapsed bool
+
+	leg    legendState               // see legend.go, legend_rows.go and legend_input.go
+	spaces map[spaceKey]text.GlyphID // see valueText
+
 	status       Status    // see Status
-	loadingSince time.Time // the frame's time when Loading was first seen on, zero while it is off
+	loadingSince time.Time // the frame's time when loading dots were first drawn, zero while there are none
+	dots         bool      // whether the frame being laid out has loading dots
+	wantFrame    time.Time // the earliest frame the Layout under way asked for, zero for none (NextFrame)
 
 	shaper *text.Shaper
 	now    func() time.Time // see SetClock
@@ -91,6 +108,12 @@ type Chart struct {
 	fresh   bool // reset the view on the next layout, once the plot width is known
 	hold    hold
 
+	studies   []Study      // see SetStudies
+	markState markState    // the studies' markers and bar colours (see markers.go)
+	profiles  profileState // their volume profiles (see profile.go)
+	fromLines bool         // the studies are data.Lines' (see linesToStudies)
+	gen       uint64       // see Generation
+
 	mode     scale.Mode
 	inverted bool
 	auto     bool // fit the price scale to the bars in view
@@ -103,13 +126,15 @@ type Chart struct {
 	// Pointer state, in the chart's local device pixels.
 	hover    f32.Point
 	hovering bool
-	dragging bool // the plot
+	dragging bool // a pane
+	dragPane int  // which one, numbered as frame.hoverPane
 	dragPos  f32.Point
 
 	priceAxis, timeAxis byte // their addresses are the input tags of the axes; the chart's is its own
 	drag                axisDrag
 	lastPress           axisPress
 	heldKey             key.Name // the shortcut that is down (see handleKeys)
+	pick                barPick  // see PickBar
 
 	axisW       int     // price axis width in dp, kept across frames (see priceAxisWidth)
 	ratio       float64 // device pixels per dp, from the last layout
@@ -121,8 +146,11 @@ type Chart struct {
 
 	body     op.Ops // the body's recording (see addBody)
 	bodyCall op.CallOp
-	bodyKey  bodyKey // what it was drawn from
-	bodyOK   bool    // whether there is one
+	gridCall op.CallOp // the part of bodyCall before the visible range's profiles
+	restCall op.CallOp // and the part after them
+	visOps   op.Ops    // the visible range's profiles (see addVisibleProfiles)
+	bodyKey  bodyKey   // what it was drawn from
+	bodyOK   bool      // whether there is one
 
 	bodyBuilds, scaleBuilds int // how often Layout made them, for tests
 
@@ -131,6 +159,11 @@ type Chart struct {
 	scratch op.Ops // for measuring text
 	batch   batch
 	grid    gridImages
+
+	// The indicator panes' buffers, which frames share (see compute).
+	paneBuf  []paneFrame
+	paneNums []int
+	paneHs   []int
 }
 
 // New makes a chart that draws text with shaper.
@@ -141,7 +174,8 @@ func New(shaper *text.Shaper, th Theme) *Chart {
 // SetSeries shows a new symbol or timeframe: it replaces the data and resets the view to the
 // latest bars, as the browser does when it loads a chart. It turns auto scale on, as a range kept
 // for other prices can leave the plot empty. The chart type, the mode and whether the scale is
-// inverted stay.
+// inverted stay. The studies are d.Lines' if it has any or the old ones were lines; otherwise those of
+// SetStudies stay, as Pending, until they are set again for the new bars.
 //
 // The chart takes ownership of d and its slices. AppendBar and UpdateLastBar write to Bars and to the
 // lines' values in place and append to them, so pass a copy of what anything else still uses.
@@ -151,6 +185,8 @@ func (c *Chart) SetSeries(d *Data) {
 		c.tf, _ = series.ParseTf(d.Tf)
 	}
 	c.reset(c.disp.typ)
+	c.gen++
+	c.newBars()
 }
 
 // ReplaceSeries swaps in a reloaded series without moving the view: the first bar in view is found
@@ -177,20 +213,27 @@ func (c *Chart) ReplaceSeries(d *Data) {
 	c.rebuild()
 }
 
-// SetLines replaces the overlay lines (Data.Lines). The view stays where it is. The chart takes
-// ownership of lines and their values, as SetSeries does of its data.
+// SetLines replaces the overlay lines (Data.Lines), and the studies with one for each of them. The view
+// stays where it is. The chart takes ownership of lines and their values, as SetSeries does of its data.
 func (c *Chart) SetLines(lines []Overlay) {
 	if c.data == nil {
 		return
 	}
 	c.dataVer++
 	c.data.Lines = lines
+	c.linesToStudies()
 }
 
 // SetType shows the data as another chart type and resets the view to the latest bars, as the
 // browser does, and turns auto scale on. An overlay needs a value for each bar the new type shows
-// (see DisplayBars).
-func (c *Chart) SetType(t Type) { c.reset(t) }
+// (see DisplayBars). Studies of SetStudies stay, as Pending if one of the types doesn't show the raw bars
+// as they are, until they are set again for the new type's bars.
+func (c *Chart) SetType(t Type) {
+	if old := c.disp.typ; old != t && (old.rebuilt() || t.rebuilt()) {
+		c.barsReplaced()
+	}
+	c.reset(t)
+}
 
 // Type is the chart type.
 func (c *Chart) Type() Type { return c.disp.typ }
@@ -199,6 +242,7 @@ func (c *Chart) Type() Type { return c.disp.typ }
 func (c *Chart) reset(t Type) {
 	c.dropRebuilds()
 	c.dataVer++
+	c.marksChanged()
 	c.ResetView()
 	var raw []series.Candle
 	var shift int64
@@ -289,6 +333,8 @@ func (c *Chart) setWeights(first int) {
 // of display bars, so lineValues is ignored there. Call SetLines with values computed on the new
 // DisplayBars instead. With Wake set, those types and Heikin Ashi are rebuilt on a goroutine (see
 // Wake), and the display bars change in a later frame.
+//
+// Studies of SetStudies keep their values, so they have none for a new bar until they are set again.
 func (c *Chart) AppendBar(b series.Candle, lineValues []float64) {
 	d := c.data
 	if d == nil {
@@ -308,6 +354,7 @@ func (c *Chart) AppendBar(b series.Candle, lineValues []float64) {
 			}
 			d.Lines[i].Values = append(d.Lines[i].Values, v)
 		}
+		c.syncLines()
 	}
 	if c.rebuildsAway() {
 		c.markRebuild()
@@ -381,15 +428,10 @@ type hold struct {
 // the nearest one if that bar is gone. If the user left the last bar on screen, the view
 // follows it.
 func (c *Chart) rebuild() {
-	old := c.disp.times
+	old, oldBox := c.disp.times, c.disp.box
 	c.disp = buildDisplay(c.disp.typ, c.data.Bars, c.data.Shift)
-	times := c.disp.times
-	n := len(times)
-
-	same := 0 // bars at the start whose times, and so weights, are as they were
-	for same < min(len(old), n) && old[same] == times[same] {
-		same++
-	}
+	n := len(c.disp.times)
+	same := c.studiesMoved(old, oldBox) // bars at the start whose times, and so weights, are as they were
 	if same < 2 {
 		same = 0 // the first bar's weight comes from the bar interval
 	}
@@ -397,6 +439,27 @@ func (c *Chart) rebuild() {
 		c.setWeights(same)
 	}
 	c.keepView(old)
+}
+
+// studiesMoved tells the studies what a new display did to the bars at the times old: a change before
+// the last bar moves bars under their values, and any change means the markers are placed again (new
+// bars after the old ones are all placeMarks needs to know of). A new last bar, or a new one after it,
+// keeps the studies' values where they were. A new box moves the bars too, though every time may be as it
+// was: the values were computed on the old box's prices. It returns how many bars at the start kept their
+// times.
+func (c *Chart) studiesMoved(old []int64, oldBox float64) int {
+	times := c.disp.times
+	same := 0
+	for same < min(len(old), len(times)) && old[same] == times[same] {
+		same++
+	}
+	if same < len(old)-1 || c.disp.box != oldBox {
+		c.barsReplaced()
+	}
+	if same < len(old) || c.disp.box != oldBox {
+		c.marksChanged()
+	}
+	return same
 }
 
 // keepView puts the view where rebuild says, after the display bars at the times old changed.

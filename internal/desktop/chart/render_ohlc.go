@@ -5,6 +5,7 @@
 package chart
 
 import (
+	"image/color"
 	"math"
 
 	"tradecraft/internal/desktop/chart/scale"
@@ -20,6 +21,10 @@ import (
 // these.
 //
 // A bar that doesn't have all four prices is left out, as the library does with whitespace.
+//
+// A bar that a study colours (Study.BarColors) has its body, border and wick in that colour, in batch's
+// colored and coloredBorder, as web/js/chart.js gives such a bar color, borderColor and wickColor. A hollow
+// candle that closed at or above its open is filled then too, as the browser's colour fills its body.
 //
 // Lightweight Charts paints one bar after the other. Neighbours overlap where a body is wider than
 // the bar spacing, from 2.5 to 3 dp and under 1 dp, and the later one is on top. Here each colour
@@ -65,9 +70,13 @@ func (c *Chart) candleRects(f *frame, body, border, wick bool) {
 		if !d.up(i) {
 			dst, dstBorder = &b.down, &b.downBorder
 		}
+		col := c.barCol(i)
+		if col != (color.NRGBA{}) {
+			dst, dstBorder = colorGroup(&b.colored, col), colorGroup(&b.coloredBorder, col)
+		}
 
 		bar := d.bars[i]
-		if body && !thin && !(hollow && bar.Close >= bar.Open) {
+		if body && !thin && !(hollow && bar.Close >= bar.Open && col == (color.NRGBA{})) {
 			fill := r
 			if border {
 				fill = rect{r.x0 + bw, r.y0 + bw, r.x1 - bw, r.y1 - bw}
@@ -196,6 +205,9 @@ func (c *Chart) ohlcBarRects(f *frame) {
 		if !d.up(f.dlo + k/per) {
 			dst = &b.down
 		}
+		if col := c.barCol(f.dlo + k/per); col != (color.NRGBA{}) {
+			dst = colorGroup(&b.colored, col) // the library's bar color
+		}
 		for _, r := range rs {
 			*dst = appendUncovered(*dst, r, b.ohlc[k+per:end])
 		}
@@ -205,7 +217,8 @@ func (c *Chart) ohlcBarRects(f *frame) {
 // mergedRects draws several bars per device pixel column as one line from the highest high to the
 // lowest low, without borders, whatever the type. It has the colour that the type gives a bar from
 // the first open to the last close: for hollow candles that depends on the close before the
-// column, not on the open (see display.from). The bars that don't have all four prices don't count.
+// column, not on the open (see display.from). The bars that don't have all four prices don't count. When a
+// study colours the last of them, the line has that colour, which the library paints last.
 func (c *Chart) mergedRects(f *frame) {
 	d := &c.disp
 	for i := f.dlo; i <= f.dhi; {
@@ -229,6 +242,9 @@ func (c *Chart) mergedRects(f *frame) {
 		if d.bars[last].Close < d.from(first) {
 			dst = &c.batch.down
 		}
+		if col := c.barCol(last); col != (color.NRGBA{}) {
+			dst = colorGroup(&c.batch.colored, col)
+		}
 		y0, y1 := f.px(f.ps.Y(high)), f.px(f.ps.Y(low))
 		*dst = append(*dst, rect{x, min(y0, y1), x + 1, max(y0, y1) + 1})
 	}
@@ -237,6 +253,27 @@ func (c *Chart) mergedRects(f *frame) {
 // clearSeries empties the buffers the series is laid out in.
 func (b *batch) clearSeries() {
 	b.up, b.down, b.upBorder, b.downBorder = b.up[:0], b.down[:0], b.upBorder[:0], b.downBorder[:0]
+	b.colored, b.coloredBorder = b.colored[:0], b.coloredBorder[:0]
+}
+
+// colorGroup is where the rectangles in col go in groups, which gets a group for it if it has none. The
+// pointer holds until the next call with the same groups.
+func colorGroup(groups *[]colorRects, col color.NRGBA) *[]rect {
+	gs := *groups
+	for k := range gs {
+		if gs[k].col == col {
+			return &gs[k].rects
+		}
+	}
+	n := len(gs)
+	if n < cap(gs) {
+		gs = gs[:n+1]
+		gs[n].col, gs[n].rects = col, gs[n].rects[:0]
+	} else {
+		gs = append(gs, colorRects{col: col})
+	}
+	*groups = gs
+	return &gs[n].rects
 }
 
 // appendUncovered appends the parts of r that none of over covers to dst, as rectangles that

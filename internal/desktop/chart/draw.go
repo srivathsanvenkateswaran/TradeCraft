@@ -28,8 +28,10 @@ var nan = math.NaN()
 // batch is the chart's reusable drawing buffers.
 type batch struct {
 	up, down, upBorder, downBorder []rect        // the series
+	colored, coloredBorder         []colorRects  // bars in the colours studies give them (Study.BarColors)
 	ohlc                           []rect        // Bars' lines and ticks, before ohlcBarRects cuts them
 	hist                           []rect        // a histogram's columns, before histogram cuts them
+	histGroups                     []colorRects  // a study's histogram's columns, by colour
 	line, outline                  []f32.Point   // see drawLine: the points of the line, and of its pieces
 	pieces, downPieces             [][]f32.Point // and those pieces, which are in outline
 	above, below                   [][]f32.Point // what the fills reach up and down to; Area has only the first
@@ -43,6 +45,9 @@ type batch struct {
 	pfRings                        []rect       // the boxes with an O
 	upVol, downVol, grid, dash     []rect
 	percentBase                    []rect    // see percentBaseLine
+	levels, separators             []rect    // see studyLevels and drawPanes
+	tags                           []axisTag // see paneTags and lastPrice
+	order                          []int     // see spreadTags
 	middle, middleHalf             []rect    // see baselineMiddle
 	gridCross                      [3][]rect // see drawGrid
 	volRest, volCut, volOver       []rect    // see drawVolume
@@ -50,6 +55,7 @@ type batch struct {
 	cols                           []scale.Column
 	segs                           []dash.Seg
 	spans                          [][2]int
+	prof                           [profParts][]frect // see layoutProfile
 }
 
 // Layout draws the chart into gtx.Constraints.Max and handles its input. The body is drawn
@@ -58,23 +64,26 @@ type batch struct {
 // a second Layout in it can reset the recording the first one called.
 func (c *Chart) Layout(gtx layout.Context) layout.Dimensions {
 	size := gtx.Constraints.Max
+	c.wantFrame = time.Time{}
 	c.takeRebuild()
 	c.handleInput(gtx)
 	paint.FillShape(gtx.Ops, c.Theme.Bg, clip.Rect{Max: size}.Op())
 	c.scratch.Reset()
+	c.dots = false
 	if c.nextFrame(gtx) {
 		c.addBody(gtx)
 		c.drawOverlay(gtx, &c.last)
-	} else if c.status == NoPrices {
-		c.legendTitleOnly(gtx, &c.last)
+	} else if c.leg.hits, c.leg.ok = c.leg.hits[:0], false; c.status == NoPrices {
+		// TradingView's legend has its title when no bar in view has a price.
+		c.legendStatic(gtx, &c.last, []legendRow{{[]legendPart{c.legendTitlePart()}}})
 	} else if c.data != nil && (c.status == NoBars || c.status == NothingToShow) {
 		// TradingView keeps the title on a chart with nothing to draw, with "∅" for each value, and the
 		// chart has no axes: the plot is all of it.
 		f := c.last
 		f.plot = image.Rectangle{Max: f.size}
-		c.drawLegend(gtx, &f, c.emptyLegendRows())
+		c.legendStatic(gtx, &f, c.emptyLegendRows())
 	}
-	if !c.Loading {
+	if !c.dots {
 		c.loadingSince = time.Time{}
 	}
 	c.addInput(gtx)
@@ -86,6 +95,9 @@ func (c *Chart) Layout(gtx layout.Context) layout.Dimensions {
 //
 // For Baseline it goes by the bar's price against the base's. With the scale inverted that isn't the
 // colour the line has there, which goes by the side of the base on screen. TradingView has both.
+//
+// A colour a study gives the bar (Study.BarColors) doesn't change it: the browser's legend colours its values
+// by the change, whatever colour the bar is drawn in. lastValueColor takes it.
 func (c *Chart) barColor(f *frame, i int) color.NRGBA {
 	var up bool
 	switch c.disp.typ {
@@ -100,6 +112,15 @@ func (c *Chart) barColor(f *frame, i int) color.NRGBA {
 		return c.Theme.Up
 	}
 	return c.Theme.Down
+}
+
+// lastValueColor is the colour of the price line and its tag at display bar i: the colour a study gives
+// the bar, as the library's last value has the bar's own colour, or else barColor.
+func (c *Chart) lastValueColor(f *frame, i int) color.NRGBA {
+	if col := c.barCol(i); col != (color.NRGBA{}) {
+		return col
+	}
+	return c.barColor(f, i)
 }
 
 // volume lays out the volume histogram on its own scale in the bottom 18% of the pane.
@@ -122,24 +143,34 @@ func (c *Chart) drawVolume(ops *op.Ops, f *frame) {
 	b, th := &c.batch, &c.Theme
 	var line color.NRGBA
 	if len(b.dash) > 0 {
-		line = c.barColor(f, f.lineIdx)
+		line = c.lastValueColor(f, f.lineIdx)
 	}
 	for _, v := range []struct {
 		cols []rect
 		col  color.NRGBA
 	}{{b.upVol, th.VolumeUp}, {b.downVol, th.VolumeDown}} {
 		b.volRest = append(b.volRest[:0], v.cols...)
-		for _, under := range []struct { // what is on top first
-			rects []rect
-			col   color.NRGBA
-		}{{b.dash, line}, {b.upBorder, th.Up}, {b.downBorder, th.Down}, {b.up, th.Up}, {b.down, th.Down}, {b.percentBase, th.PercentBase}} {
-			if len(under.rects) == 0 {
-				continue
+		over := func(rects []rect, col color.NRGBA) {
+			if len(rects) == 0 {
+				return
 			}
-			b.volCut, b.volOver = cutRects(b.volCut[:0], b.volOver[:0], b.volRest, under.rects, f.barReach())
+			b.volCut, b.volOver = cutRects(b.volCut[:0], b.volOver[:0], b.volRest, rects, f.barReach())
 			b.volRest, b.volCut = b.volCut, b.volRest
-			c.fillRects(ops, b.volOver, theme.ForLinearBlend(v.col, under.col))
+			c.fillRects(ops, b.volOver, theme.ForLinearBlend(v.col, col))
 		}
+		// What is on top first.
+		over(b.dash, line)
+		for _, g := range b.coloredBorder {
+			over(g.rects, th.onBg(g.col))
+		}
+		over(b.upBorder, th.Up)
+		over(b.downBorder, th.Down)
+		for _, g := range b.colored {
+			over(g.rects, th.onBg(g.col))
+		}
+		over(b.up, th.Up)
+		over(b.down, th.Down)
+		over(b.percentBase, th.PercentBase)
 		c.fillRects(ops, b.volRest, th.onBg(v.col))
 	}
 }
@@ -187,9 +218,27 @@ func (c *Chart) volumeColor(i int) color.NRGBA {
 // Zoomed out, several bars can share a pixel column. The later one is on
 // top then, and what it covers of the others is cut away.
 func (c *Chart) histogram(f *frame, ps *scale.PriceScale, value func(*series.Candle) float64, isUp func(d *display, i int) bool, up, down []rect) ([]rect, []rect) {
+	c.histColumns(f, ps, f.dlo, f.dhi, func(i int) float64 { return value(&c.disp.bars[i]) })
+	b := &c.batch
+	for k, r := range b.hist {
+		if r.y0 == r.y1 {
+			continue
+		}
+		dst := &up
+		if !isUp(&c.disp, f.dlo+k) {
+			dst = &down
+		}
+		*dst = appendUncovered(*dst, r, b.histOver(k))
+	}
+	return up, down
+}
+
+// histColumns lays out a column from 0 to value(i) for i from lo to hi in batch's hist, one for each i,
+// empty where there is no value.
+func (c *Chart) histColumns(f *frame, ps *scale.PriceScale, lo, hi int, value func(i int) float64) {
 	b := &c.batch
 	b.xs = b.xs[:0]
-	for i := f.dlo; i <= f.dhi; i++ {
+	for i := lo; i <= hi; i++ {
 		b.xs = append(b.xs, f.view.X(float64(i)))
 	}
 	b.cols = scale.HistogramColumns(b.xs, f.view.Spacing, f.ratio, b.cols)
@@ -199,7 +248,7 @@ func (c *Chart) histogram(f *frame, ps *scale.PriceScale, value func(*series.Can
 	b.hist = b.hist[:0]
 	for k, col := range b.cols {
 		r := rect{col.Left, topBase, col.Right + 1, topBase} // nothing, for a bar without a value
-		if v := value(&c.disp.bars[f.dlo+k]); finite(v) {
+		if v := value(lo + k); finite(v) {
 			if y := f.px(ps.Y(v)); y <= topBase {
 				r.y0, r.y1 = y, botBase
 			} else {
@@ -208,38 +257,15 @@ func (c *Chart) histogram(f *frame, ps *scale.PriceScale, value func(*series.Can
 		}
 		b.hist = append(b.hist, r)
 	}
-	for k, r := range b.hist {
-		if r.y0 == r.y1 {
-			continue
-		}
-		end := k + 1
-		for end < len(b.hist) && b.hist[end].x0 < r.x1 {
-			end++
-		}
-		dst := &up
-		if !isUp(&c.disp, f.dlo+k) {
-			dst = &down
-		}
-		*dst = appendUncovered(*dst, r, b.hist[k+1:end])
-	}
-	return up, down
 }
 
-// strokeLine draws the overlay l with the same pieces as the lines of drawLine (see strokePieces),
-// with a gap where it has no value.
-func (c *Chart) strokeLine(ops *op.Ops, f *frame, l Overlay) {
-	b := &c.batch
-	b.line, b.outline, b.pieces = b.line[:0], b.outline[:0], b.pieces[:0]
-	for i := f.dlo; i <= f.dhi; i++ {
-		n := len(b.line)
-		for ; i <= f.dhi && finite(l.Values[i]); i++ {
-			b.line = append(b.line, f32.Pt(float32(f.view.X(float64(i))*f.ratio), float32(f.ps.Y(l.Values[i])*f.ratio)))
-		}
-		if run := b.line[n:]; len(run) > 1 {
-			b.pieces, b.outline = strokePieces(b.pieces, b.outline, run, l.Width*float32(f.ratio))
-		}
+// histOver is the columns of batch's hist after column k that are on top of a part of it.
+func (b *batch) histOver(k int) []rect {
+	end := k + 1
+	for end < len(b.hist) && b.hist[end].x0 < b.hist[k].x1 {
+		end++
 	}
-	fillPieces(ops, f, b.pieces, l.Width*float32(f.ratio), solid(f.plot.Dy(), l.Color))
+	return b.hist[k+1 : end]
 }
 
 // text shapes s and returns it as a macro with its size. The macro is in gtx.Ops.
@@ -377,3 +403,16 @@ func contrast(bg color.NRGBA) color.NRGBA {
 	}
 	return color.NRGBA{255, 255, 255, 255}
 }
+
+// askFrame asks for a frame at at, and remembers the earliest one this Layout asked for (NextFrame).
+func (c *Chart) askFrame(gtx layout.Context, at time.Time) {
+	if c.wantFrame.IsZero() || at.Before(c.wantFrame) {
+		c.wantFrame = at
+	}
+	gtx.Execute(op.InvalidateCmd{At: at})
+}
+
+// NextFrame is when the last Layout asked for its next frame: the countdown's second, the loading dots'
+// step. A Layout with a disabled context, as under a modal popup, can't ask for it itself; its caller
+// can.
+func (c *Chart) NextFrame() (time.Time, bool) { return c.wantFrame, !c.wantFrame.IsZero() }

@@ -60,6 +60,12 @@ type goldenScene struct {
 	pose func(t *testing.T, ts *testShell, s float32)
 }
 
+// settingsPane is the pane of the settings' scenes: an RSI whose line is one of the palette's colours.
+const settingsPane = `,"indicators":[{"uid":"r1","id":"rsi","params":{},"colors":{"value":"#7e57c2"}}]`
+
+// studiesPane is the pane of the scene with indicators on the chart: an EMA 21 and an RSI as it is added.
+const studiesPane = `,"indicators":[{"uid":"e1","id":"ema","params":{"length":21}},{"uid":"r1","id":"rsi","params":{}}]`
+
 var goldenPoses = map[string]goldenScene{
 	"": {},
 	// The pointer has rested on the 15 minutes' button for a second.
@@ -168,6 +174,49 @@ var goldenPoses = map[string]goldenScene{
 		data:         func(f *fakeData) { f.blocked = make(chan error, 1) },
 		pose:         func(t *testing.T, ts *testShell, s float32) { ts.w.Advance(500 * time.Millisecond) },
 	},
+	"indicators": {pose: func(t *testing.T, ts *testShell, s float32) {
+		ts.awaitDefs(t, 1)
+		press(t, ts.w, "Indicators")
+		ts.w.Frame()
+		r, _ := ts.w.Find("Aroon")
+		ts.w.Move(centre(r))
+	}},
+	"settings": {pane: settingsPane, pose: func(t *testing.T, ts *testShell, s float32) {
+		waitForStudies(t, ts)
+		settingsOf(t, ts, "r1")
+		x, y := fieldOf(t, ts, "Length")
+		ts.w.Move(x, y)
+		ts.w.Frame()
+		ts.w.Move(centre(button(t, ts.w, "Increase")))
+	}},
+	"settings-style": {pane: settingsPane, pose: func(t *testing.T, ts *testShell, s float32) {
+		waitForStudies(t, ts)
+		settingsOf(t, ts, "r1")
+		press(t, ts.w, "Style")
+	}},
+	"settings-palette": {pane: settingsPane, pose: func(t *testing.T, ts *testShell, s float32) {
+		waitForStudies(t, ts)
+		settingsOf(t, ts, "r1")
+		press(t, ts.w, "Style")
+		ts.w.Frame()
+		press(t, ts.w, "RSI colour")
+		ts.w.Frame()
+		ts.w.Move(centre(button(t, ts.w, "#ff9800")))
+	}},
+	// The pointer is on the EMA's name, which shows the row's buttons.
+	"studies": {pane: studiesPane, pose: func(t *testing.T, ts *testShell, s float32) {
+		waitForStudies(t, ts)
+		r := ts.regions.chart
+		ts.w.Move(float32(r.Min.X)+30*s, float32(r.Min.Y)+60*s) // the third row: the title, the volume, the EMA
+	}},
+	"indicators-ma": {pose: func(t *testing.T, ts *testShell, s float32) {
+		ts.awaitDefs(t, 1)
+		press(t, ts.w, "Indicators")
+		ts.w.Frame()
+		ts.w.Type("ma")
+		ts.w.Press(key.NameDownArrow, 0)
+		ts.w.Press(key.NameDownArrow, 0)
+	}},
 }
 
 // renderShell draws a case: the window on the fixture's bars as BINANCE:BTCUSDT on 1h, 20 minutes into the

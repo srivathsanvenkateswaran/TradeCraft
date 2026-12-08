@@ -23,6 +23,11 @@ func PriceLine(w float64) Pattern { return Pattern{w, 3 * w} }
 // pixel in five, as measured.
 func BaselineMiddle(w float64) Pattern { return Pattern{w, 4 * w} }
 
+// Level is an indicator's level line, as the RSI's 30 and 70: dotted one pixel in four, as measured on
+// tradingview.com (a dash of [2, 6] on a line 2 wide at ratio 2). The browser version draws them with
+// Lightweight Charts' Dashed, [2w, 2w].
+func Level(w float64) Pattern { return Pattern{w, 3 * w} }
+
 // Crosshair is the crosshair's lines: dashes and gaps 6 widths long. The
 // measurements give their colour and width but not their dashes.
 func Crosshair(w float64) Pattern { return Pattern{6 * w, 6 * w} }

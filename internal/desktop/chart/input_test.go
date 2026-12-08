@@ -518,3 +518,55 @@ func (c *Chart) gtx() layout.Context {
 	gtx.Ops = new(op.Ops)
 	return gtx
 }
+
+// With PickBar a click on the plot reports the bar under it. A drag pans as always and picks nothing, as
+// in the browser version, and Esc ends the wait.
+func TestPickBar(t *testing.T) {
+	c := testChart()
+	m := newMouse(c)
+	if _, ok := c.PickedBar(); ok {
+		t.Fatal("a bar was picked before PickBar")
+	}
+	c.PickBar(true)
+	ro := c.view.RightOffset
+	m.press(800, 400)
+	m.drag(1000, 410)
+	if want := ro - 100/c.view.Spacing; math.Abs(c.view.RightOffset-want) > 1e-6 {
+		t.Fatalf("a drag while picking: right offset %v, want %v", c.view.RightOffset, want)
+	}
+	m.release(1000, 410)
+	if _, ok := c.PickedBar(); ok || !c.PickingBar() || c.dragging {
+		t.Fatalf("a drag picked a bar, or ended the wait (picking %v, dragging %v)", c.PickingBar(), c.dragging)
+	}
+	v := c.view
+	// A click on an axis isn't on the plot.
+	m.click(axisX, 400)
+	if _, ok := c.PickedBar(); ok || !c.PickingBar() {
+		t.Fatal("a click on the price axis picked a bar")
+	}
+	m.now += time.Second
+	m.click(800, 400)
+	want := c.disp.bars[c.view.IndexAt(800/2)].Time
+	got, ok := c.PickedBar()
+	if !ok || got != want {
+		t.Fatalf("picked %d, %v; want bar time %d", got, ok, want)
+	}
+	if _, again := c.PickedBar(); again || c.PickingBar() {
+		t.Fatal("the pick is reported twice, or the chart still waits")
+	}
+	if c.view != v || c.dragging {
+		t.Fatalf("the pick moved the view: %+v, was %+v", c.view, v)
+	}
+
+	// Esc ends the wait, and is the chart's only while it waits.
+	c.PickBar(true)
+	m.frame() // the router knows who reads a key from the frame before it
+	m.key(key.NameEscape, 0, key.Press)
+	if c.PickingBar() {
+		t.Fatal("Esc didn't end the wait")
+	}
+	m.click(800, 400)
+	if _, ok := c.PickedBar(); ok {
+		t.Fatal("a click after Esc picked a bar")
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"tradecraft/internal/desktop/shell"
 	"tradecraft/internal/providers"
 	"tradecraft/internal/series"
+	"tradecraft/internal/ta"
 )
 
 // providerData is the desktop's shell.Data: direct calls into internal/providers, in this process, and
@@ -35,6 +36,19 @@ func (providerData) Quotes(ctx context.Context, symbols []string) (map[string]sh
 
 func (providerData) Sources(context.Context) (map[string]shell.Source, error) {
 	return sourcesOf(providers.Health()), nil
+}
+
+// Indicators is ta's registry, built-in ones first. The server in this process has registered the custom
+// indicators in it by the time the window opens, and registers or removes one when it is saved or deleted.
+func (providerData) Indicators(context.Context) ([]ta.Def, error) {
+	return ta.All(), nil
+}
+
+// Compute is ta.Compute, which runs a custom indicator's JavaScript through the calc the server registered.
+// ta.Compute takes no context: a run that a newer one cancelled still finishes its custom indicator, for up
+// to customjs.Timeout, and holds a JavaScript runtime meanwhile. Its result is dropped.
+func (providerData) Compute(_ context.Context, id string, bars []series.Candle, params map[string]any) (*ta.Result, error) {
+	return ta.Compute(id, bars, params)
 }
 
 // Live starts a feed that follows live.PlanFor: a Binance kline socket for a symbol Binance served, on an
