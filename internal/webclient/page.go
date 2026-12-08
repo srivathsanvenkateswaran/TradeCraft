@@ -37,40 +37,58 @@ func PlatformOf(platform, userAgent string) string {
 //
 // A browser holds a hidden page's timers back, in Chrome to as little as once a minute. A live feed takes
 // a jump of its clock by more than 20 s between two reads 5 s apart for a sleep of the machine, and dials
-// again, so its clock is Now: the wall clock without the time the page was hidden. It doesn't stand still
-// while the page is hidden, or it would jump when the page is shown again; it runs behind for good.
+// again, so its clock is Now: the wall clock without the time the page was hidden and the machine awake.
+// It stands still while the page is hidden and goes on from there, so it stays behind the wall clock for
+// good. A sleep of the machine moves it, hidden or not, and the feed sees it.
 //
 // And a page that was away for long may have missed changes: Shown and Tick say for how long it was, for
 // remote.Store.Returned.
 //
+// It reads two clocks, because they disagree about a sleep. A page's monotonic clock, which is what the
+// difference of two time.Now() is made of, is the browser's performance.now(), and that stands still
+// while the machine sleeps, on macOS and Linux at least. So the time away is the wall clock's, which
+// counts a sleep, and the hidden time that Now leaves out is the monotonic clock's, which doesn't.
+//
 // Its methods may be called from any goroutine.
 type Presence struct {
-	wall func() time.Time
+	wall  func() time.Time
+	awake func() time.Duration
 
 	mu     sync.Mutex
 	hidden bool
-	since  time.Time     // when it was hidden, while it is
-	away   time.Duration // all the earlier time it was hidden
-	seen   time.Time     // the last Tick or Shown
+	since  time.Time     // the wall clock when it was hidden, while it is
+	from   time.Duration // and the monotonic one
+	away   time.Duration // all the earlier time it was hidden, on the monotonic clock
+	seen   time.Time     // the wall clock at the last Tick or Shown
 }
 
-// NewPresence is a Presence of a page that is shown now, on the clock wall; nil is time.Now.
-func NewPresence(wall func() time.Time) *Presence {
+// NewPresence is a Presence of a page that is shown now. wall is the wall clock, nil for time.Now. awake
+// is a clock that only says how much time has passed, and may stand still while the machine sleeps; nil
+// is Go's monotonic clock.
+func NewPresence(wall func() time.Time, awake func() time.Duration) *Presence {
 	if wall == nil {
 		wall = time.Now
 	}
-	return &Presence{wall: wall, seen: wall()}
+	if awake == nil {
+		start := time.Now()
+		awake = func() time.Duration { return time.Since(start) }
+	}
+	p := &Presence{wall: wall, awake: awake}
+	p.seen = p.now()
+	return p
 }
 
-// Now is the wall clock minus all the time the page was hidden, the spell that is going on included. It
-// is Client.Now.
+// now is the wall clock alone: a time.Now() also has a monotonic reading, which Sub would use.
+func (p *Presence) now() time.Time { return p.wall().Round(0) }
+
+// Now is the wall clock minus all the time the page was hidden with the machine awake, the spell that is
+// going on included. It is Client.Now.
 func (p *Presence) Now() time.Time {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	now := p.wall()
-	t := now.Add(-p.away)
+	t := p.now().Add(-p.away)
 	if p.hidden {
-		t = t.Add(-now.Sub(p.since))
+		t = t.Add(-max(0, p.awake()-p.from))
 	}
 	return t
 }
@@ -80,21 +98,21 @@ func (p *Presence) Hidden() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if !p.hidden {
-		p.hidden, p.since = true, p.wall()
+		p.hidden, p.since, p.from = true, p.now(), p.awake()
 	}
 }
 
-// Shown is for when the page is shown again. It returns how long the page was hidden.
+// Shown is for when the page is shown again. It returns how long the page was hidden, a sleep of the
+// machine included. A wall clock that was set back meanwhile is no time away.
 func (p *Presence) Shown() time.Duration {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if !p.hidden {
 		return 0
 	}
-	now := p.wall()
-	away := max(0, now.Sub(p.since)) // a wall clock that was set back is no time away
-	p.hidden, p.away, p.seen = false, p.away+away, now
-	return away
+	now := p.now()
+	p.hidden, p.away, p.seen = false, p.away+max(0, p.awake()-p.from), now
+	return max(0, now.Sub(p.since))
 }
 
 // Tick is called every few seconds. It returns the time since the last Tick or Shown while the page is
@@ -103,7 +121,7 @@ func (p *Presence) Shown() time.Duration {
 func (p *Presence) Tick() time.Duration {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	now := p.wall()
+	now := p.now()
 	gap := now.Sub(p.seen)
 	p.seen = now
 	if p.hidden {

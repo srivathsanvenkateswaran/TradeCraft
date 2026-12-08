@@ -46,7 +46,7 @@ func main() {
 // The loader page shows until the first chart does.
 func run() {
 	id := clientID()
-	present := webclient.NewPresence(time.Now)
+	present := webclient.NewPresence(nil, nil)
 	client := &webclient.Client{Fetch: fetcher{id: id}, Dial: dial, Now: present.Now}
 	w := new(app.Window)
 	w.Option(app.Title("TradeCraft"))

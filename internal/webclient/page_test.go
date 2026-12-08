@@ -35,7 +35,8 @@ func TestPlatformOf(t *testing.T) {
 // is hidden nor when it is shown again.
 func TestThePagesClockLeavesOutTheHiddenTime(t *testing.T) {
 	wall := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
-	p := NewPresence(func() time.Time { return wall })
+	start0 := wall
+	p := NewPresence(func() time.Time { return wall }, func() time.Duration { return wall.Sub(start0) })
 	start := p.Now()
 	if !start.Equal(wall) {
 		t.Fatalf("a page that was never hidden has %v, want the wall clock", start)
@@ -86,7 +87,8 @@ func TestThePagesClockLeavesOutTheHiddenTime(t *testing.T) {
 
 func TestHowLongThePageWasAway(t *testing.T) {
 	wall := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
-	p := NewPresence(func() time.Time { return wall })
+	start0 := wall
+	p := NewPresence(func() time.Time { return wall }, func() time.Duration { return wall.Sub(start0) })
 	tick := func(after time.Duration) time.Duration {
 		wall = wall.Add(after)
 		return p.Tick()
@@ -121,5 +123,79 @@ func TestHowLongThePageWasAway(t *testing.T) {
 	wall = wall.Add(-time.Hour)
 	if got := p.Shown(); got != 0 {
 		t.Errorf("a clock set back while hidden: %v", got)
+	}
+}
+
+// A page's monotonic clock is the browser's performance.now(), which stands still while the machine
+// sleeps, on macOS and Linux at least. How long the page was away is therefore wall-clock time: a page
+// that slept for an hour has to ask for the state again.
+func TestASleepIsTimeAway(t *testing.T) {
+	wall := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	var awake time.Duration
+	p := NewPresence(func() time.Time { return wall }, func() time.Duration { return awake })
+	pass := func(d time.Duration) { wall, awake = wall.Add(d), awake+d }
+	sleep := func(d time.Duration) { wall = wall.Add(d) } // the monotonic clock stands still
+
+	pass(5 * time.Second)
+	if got := p.Tick(); got != 5*time.Second {
+		t.Fatalf("a tick in time: %v", got)
+	}
+	// Slept with the page in front.
+	sleep(time.Hour)
+	pass(time.Second)
+	if got := p.Tick(); got != time.Hour+time.Second {
+		t.Errorf("the tick after an hour's sleep: %v", got)
+	}
+	// Hidden just before the lid closes, shown when it opens.
+	pass(5 * time.Second)
+	p.Tick()
+	p.Hidden()
+	before := p.Now()
+	pass(2 * time.Second)
+	sleep(time.Hour)
+	pass(2 * time.Second)
+	// The feed's clock leaves out the 4 s the page was hidden and awake, not the sleep: the feed has to
+	// see it, hidden or not, and dial again.
+	if jump := p.Now().Sub(before); jump != time.Hour {
+		t.Errorf("hidden and slept for an hour: the feed's clock moved %v", jump)
+	}
+	if got := p.Shown(); got != time.Hour+4*time.Second {
+		t.Errorf("Shown after an hour's sleep: %v", got)
+	}
+	if jump := p.Now().Sub(before); jump != time.Hour {
+		t.Errorf("shown again: the feed's clock is %v on", jump)
+	}
+	// A wall clock that is set back while the page is awake: no time away, and the feed's clock goes
+	// back with the wall clock, as the desktop's does.
+	pass(5 * time.Second)
+	p.Tick()
+	p.Hidden()
+	before = p.Now()
+	pass(3 * time.Second)
+	sleep(-time.Hour)
+	if got := p.Shown(); got != 0 {
+		t.Errorf("Shown after the clock was set back: %v", got)
+	}
+	if jump := p.Now().Sub(before); jump != -time.Hour {
+		t.Errorf("the feed's clock moved %v", jump)
+	}
+	pass(5 * time.Second)
+	if got := p.Tick(); got != 5*time.Second {
+		t.Errorf("the tick after it: %v", got)
+	}
+}
+
+// With the real clocks, whose times have a monotonic reading, nothing is away when no time has passed.
+func TestPresenceOnTheRealClocks(t *testing.T) {
+	p := NewPresence(nil, nil)
+	if got := p.Tick(); got < 0 || got > time.Minute {
+		t.Errorf("Tick: %v", got)
+	}
+	p.Hidden()
+	if got := p.Shown(); got < 0 || got > time.Minute {
+		t.Errorf("Shown: %v", got)
+	}
+	if d := time.Since(p.Now()); d < -time.Minute || d > time.Minute {
+		t.Errorf("Now is %v from the wall clock", d)
 	}
 }
