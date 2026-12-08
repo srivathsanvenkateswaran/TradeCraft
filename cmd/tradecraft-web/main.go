@@ -67,7 +67,10 @@ func run() {
 	cancelBrowserUndo(js.Global())
 	commitCompositions(js.Global(), area)
 	watchClipboard(js.Global(), sh)
-	watchGestures(js.Global().Get("document").Call("getElementById", "giowindow"), pixelRatio, sh.Pinch)
+	canvas := js.Global().Get("document").Call("getElementById", "giowindow")
+	fingers := countFingers(canvas)
+	muteMouse(canvas, fingers)
+	watchGestures(canvas, fingers, pixelRatio, sh.Pinch)
 	events{
 		origin:     "http:" + id,
 		state:      func(keys []string, origin string) { st.Remote(origin, keys) },
