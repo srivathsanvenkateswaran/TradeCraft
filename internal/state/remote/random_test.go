@@ -62,11 +62,11 @@ type visitor struct {
 	// For the tally parts, whose values are never chosen twice. acked has "<part>=<value>" for the values
 	// that a PATCH brought to the server and that were answered with ok. failedAt has, for a part of a
 	// PATCH that got an error, how many PATCHes there were by then: one made after that may send the part
-	// again without knowing better. sawOlder has the parts for which the page's last answer from the
-	// server had an older value of the page's own.
+	// again without knowing better. sawOlder has the same count for a part of which an answer from the
+	// server had an older value of the page's own: the next PATCH may put the newer one there again.
 	acked    map[string]bool
 	failedAt map[string]int
-	sawOlder map[string]bool
+	sawOlder map[string]int
 }
 
 // flown is a PATCH on its way. It arrives or is dropped, and is answered after that.
@@ -175,7 +175,7 @@ func newWorld(t *testing.T, seed uint64) *world {
 	w.clock.tr = w.tr
 	for i := range 2 {
 		v := &visitor{origin: fmt.Sprintf("http:p%d", i), up: true, chose: map[string]map[string]bool{}, last: map[string]string{},
-			acked: map[string]bool{}, failedAt: map[string]int{}, sawOlder: map[string]bool{}}
+			acked: map[string]bool{}, failedAt: map[string]int{}, sawOlder: map[string]int{}}
 		v.s = Open(context.Background(), Options{Transport: link{w, i}, After: w.clock.After})
 		if err := v.s.LoadErr(); err != nil {
 			t.Fatal(err)
@@ -298,13 +298,10 @@ func (w *world) arrive(f *flown, drop bool) {
 			continue
 		}
 		at, failed := v.failedAt[id]
-		reason := v.sawOlder[id] || failed && made >= at
-		if v.acked[id+"="+value] && !reason && has[id] != value && !by(has[id], who) {
+		since, older := v.sawOlder[id]
+		failed, older = failed && w.firstWith(f.page, id, at) == made, older && w.firstWith(f.page, id, since) == made
+		if v.acked[id+"="+value] && !failed && !older && has[id] != value && !by(has[id], who) {
 			w.fail("page %d sends %s again, which the server had taken, over the later %s of someone else", f.page, value, has[id])
-		}
-		delete(v.sawOlder, id)
-		if failed && made >= at {
-			delete(v.failedAt, id)
 		}
 	}
 	f.arrived = true
@@ -312,6 +309,17 @@ func (w *world) arrive(f *flown, drop bool) {
 	if err := w.store.Patch(v.origin, patch); err != nil {
 		w.fail("the server refuses %s: %v", f.body, err)
 	}
+}
+
+// firstWith is the place in w.patches of a page's first PATCH from place at on that has the tally part id:
+// the one in which the page sends the part again after what it learned then.
+func (w *world) firstWith(page int, id string, at int) int {
+	for i := at; i < len(w.patches); i++ {
+		if f := w.patches[i]; f.page == page && tallies(f.body, nil)[id] != "" {
+			return i
+		}
+	}
+	return -1
 }
 
 func (w *world) answerPatch(f *flown, lost bool) {
@@ -344,7 +352,9 @@ func (w *world) answerGet(a *asked, fails bool) {
 	w.note("GET of page %d is answered: %s %v", a.page, a.reply, err)
 	if v := w.pages[a.page]; err == nil {
 		for id, value := range tallies(a.reply, a.keys) {
-			v.sawOlder[id] = by(value, fmt.Sprintf("p%d", a.page)) && value != v.last[id]
+			if by(value, fmt.Sprintf("p%d", a.page)) && value != v.last[id] {
+				v.sawOlder[id] = len(w.patches)
+			}
 		}
 	}
 	a.answered = true
