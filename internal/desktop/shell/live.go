@@ -78,6 +78,7 @@ func (s *Shell) startFeed(d *chart.Data) {
 		socket := !u.Poll && len(u.Bars) == 1
 		if socket && l.saidIt && u.State == l.saidState && u.Bars[0] == l.said {
 			l.mu.Unlock()
+			s.tellHidden(d.Symbol, u.Bars[0].Close) // which may have come too soon the first time
 			return
 		}
 		if l.saidIt = socket; socket {

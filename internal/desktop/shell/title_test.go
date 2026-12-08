@@ -263,6 +263,37 @@ func TestTheTitleGoesOnInAHiddenPage(t *testing.T) {
 	}
 }
 
+// Binance sends a bar every 2 seconds, traded or not. A price that came too soon after the last title, in a
+// hidden page or just before it was hidden, is told when the same bar comes again.
+func TestAHiddenPagesLastPriceIsTold(t *testing.T) {
+	ts, feed, o, visible := pageShell(t)
+	bar := lastBar(ts)
+	ts.w.Advance(2 * titleEvery)
+	o.take()
+	untold := func(close float64) {
+		t.Helper()
+		feed.tick(moved(bar, close))
+		if got := o.take(); len(got) != 0 {
+			t.Errorf("%v came too soon or without a frame, and told %q", close, got)
+		}
+	}
+	untold(121) // asks for a frame, and the tab is hidden before there is one
+	visible.Store(false)
+	feed.tick(moved(bar, 121))
+	if got := o.take(); !slices.Equal(got, []string{titleOf(liveSymbol, 121, math.NaN())}) {
+		t.Errorf("the price from before told %q", got)
+	}
+	untold(170)                                                             // within the second
+	ts.Shell.cfg.Now = func() time.Time { return testStart.Add(time.Hour) } // no frame
+	frames := ts.w.Frames()
+	for range 3 {
+		feed.tick(moved(bar, 170))
+	}
+	if got := o.take(); !slices.Equal(got, []string{titleOf(liveSymbol, 170, math.NaN())}) || ts.w.Frames() != frames {
+		t.Errorf("the same bar three times told %q", got)
+	}
+}
+
 // After a market's close the quote goes on, with its change counted from the close, and the chart's bars stay:
 // the title has the quote's price and change, not the close with that change.
 func TestTheTitleAfterTheClose(t *testing.T) {

@@ -98,7 +98,8 @@ func (s *Shell) tellTitle(now time.Time) (due time.Time) {
 
 // tellHidden keeps the title current in a window that can't be seen, which draws no frames: last is the price
 // that the live feed of symbol has just brought, on its goroutine, which changes nothing when it is the one
-// before again. A price that comes within a second of the last is dropped: the next one is later.
+// told before. One that comes within a second of the last title is left to the feed's next message, which has
+// it again when nothing was traded since.
 // tradingview.com's title goes on in a hidden tab too.
 func (s *Shell) tellHidden(symbol string, last float64) {
 	if s.cfg.OnTitle == nil || s.cfg.Visible == nil || s.cfg.Visible() || math.IsNaN(last) || math.IsInf(last, 0) {
