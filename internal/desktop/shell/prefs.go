@@ -17,8 +17,8 @@ var prefsDelay = 400 * time.Millisecond
 // logf reports what the shell can't show anywhere else, such as preferences it couldn't read or save.
 var logf = log.Printf
 
-// Prefs is what PrefsStore holds, as JSON: {"window":{"w":…,"h":…,"mode":…},"sideW":…,"sideOpen":…}.
-// A key that isn't set is left out.
+// Prefs is what PrefsStore holds, as JSON: {"window":{"w":…,"h":…,"mode":…},"sideW":…,"sideOpen":…,
+// "legendCollapsed":true}. A key that isn't set is left out.
 type Prefs struct {
 	Window struct {
 		W, H int    // dp, the size the window has when it isn't maximized or full screen: "w" and "h"
@@ -28,6 +28,10 @@ type Prefs struct {
 	}
 	SideW    int   // the side panel's width in dp as the user dragged it, 0 for none yet: "sideW" (side.go)
 	SideOpen *bool // whether the side panel is open, which it is when this is nil: "sideOpen"
+	// LegendCollapsed is whether the legend's rows on the price pane are hidden behind its button:
+	// "legendCollapsed", left out while false. TradingView keeps it for the chart in its layout; the
+	// browser version has no such button.
+	LegendCollapsed bool
 	// Extra is the keys this build doesn't know, and known keys whose value doesn't fit, as they were. A
 	// known key that is set is written instead of its value here.
 	Extra map[string]json.RawMessage
@@ -48,6 +52,8 @@ func (p *Prefs) UnmarshalJSON(b []byte) error {
 			return readValue(v, &p.SideW)
 		case "sideOpen":
 			return readValue(v, &p.SideOpen)
+		case "legendCollapsed":
+			return readValue(v, &p.LegendCollapsed)
 		}
 		return false
 	})
@@ -137,6 +143,9 @@ func (p Prefs) MarshalJSON() ([]byte, error) {
 	}
 	if p.SideOpen != nil {
 		known = append(known, member{"sideOpen", *p.SideOpen})
+	}
+	if p.LegendCollapsed {
+		known = append(known, member{"legendCollapsed", true})
 	}
 	return writeObject(known, p.Extra)
 }

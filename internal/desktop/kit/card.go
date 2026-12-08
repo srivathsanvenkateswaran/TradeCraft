@@ -32,11 +32,15 @@ func MenuCard(gtx layout.Context, th *Theme, r image.Rectangle) {
 // the shadow is drawn for what it falls on. Dialog draws its own with it; it is for a popup that isn't a
 // Dialog, such as a box without a head.
 func DialogCard(gtx layout.Context, th *Theme, r image.Rectangle, scrim bool) {
+	dialogCard(gtx, th, r, gtx.Dp(DialogRadius), scrim)
+}
+
+// dialogCard is DialogCard with corners of radius device pixels.
+func dialogCard(gtx layout.Context, th *Theme, r image.Rectangle, radius int, scrim bool) {
 	under := th.Bg
 	if scrim {
 		under = Scrimmed(th)
 	}
-	radius := gtx.Dp(DialogRadius)
 	Shadow(gtx, th, r, radius, under)
 	Fill(gtx, r, radius, th.Panel)
 	if th.DialogEdge != th.Panel { // the light theme's card has no line

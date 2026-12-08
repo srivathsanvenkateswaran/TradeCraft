@@ -145,15 +145,15 @@ func TestDialogPixels(t *testing.T) {
 					{"the card under the head", width / 2, 60, th.Panel},
 				}
 				if !small {
-					// The tabs are from 68 to 104, with the line in their last 4 dp.
+					// The tabs are from 68 to 100, with the line in their last 4 dp.
 					checks = append(checks, []struct {
 						name string
 						x, y int
 						want color.NRGBA
 					}{
-						{"the selected tab's line", 30, 102, th.ToggleOnBg},
-						{"the tabs' line", width - 30, 102, th.TabTrack},
-						{"over the tabs' line", width - 30, 98, th.Panel},
+						{"the selected tab's line", 30, 98, th.ToggleOnBg},
+						{"the tabs' line", width - 30, 98, th.TabTrack},
+						{"over the tabs' line", width - 30, 94, th.Panel},
 						{"the hovered close button", width - 12 - 30, 24, th.Hover},
 						{"the main button", width - 24, card.Dy()/scale - 37, th.ToggleOnBg},
 					}...)

@@ -21,6 +21,7 @@ import (
 	"tradecraft/internal/desktop/kit/kittest"
 	"tradecraft/internal/series"
 	"tradecraft/internal/state"
+	"tradecraft/internal/ta"
 )
 
 // testStart is kittest's time of a window's first frame: 2026-01-05 12:00 UTC.
@@ -87,6 +88,54 @@ type fakeData struct {
 	// feeds is what Live returned, in order (live_test.go); with noLive it returns nil.
 	feeds  []*fakeFeed
 	noLive bool
+	// defs, when set, is what Indicators returns, else ta.All(); listed counts the calls.
+	defs   func() []ta.Def
+	listed int
+	// compute, when set, is what Compute does, else ta.Compute; computed is what it was asked for.
+	compute  func(ctx context.Context, id string, bars []series.Candle, params map[string]any) (*ta.Result, error)
+	computed []computeCall
+	// tfBars, when set, is what Candles returns for a timeframe it has, instead of bars; gates makes Candles
+	// for a timeframe it has wait until the channel is closed or its context ends.
+	tfBars map[string][]series.Candle
+	gates  map[string]chan struct{}
+	// gateEnded, when set, gets why a call that waited at a gate ended by its context.
+	gateEnded chan error
+}
+
+// computeCall is what the shell asked fakeData.Compute for.
+type computeCall struct {
+	ID     string
+	Bars   []series.Candle
+	Params map[string]any
+}
+
+func (f *fakeData) Indicators(context.Context) ([]ta.Def, error) {
+	f.mu.Lock()
+	f.listed++
+	defs := f.defs
+	f.mu.Unlock()
+	if defs != nil {
+		return defs(), nil
+	}
+	return ta.All(), nil
+}
+
+func (f *fakeData) Compute(ctx context.Context, id string, bars []series.Candle, params map[string]any) (*ta.Result, error) {
+	f.mu.Lock()
+	f.computed = append(f.computed, computeCall{id, bars, params})
+	compute := f.compute
+	f.mu.Unlock()
+	if compute != nil {
+		return compute(ctx, id, bars, params)
+	}
+	return ta.Compute(id, bars, params)
+}
+
+// computes is what Compute was asked for so far.
+func (f *fakeData) computes() []computeCall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.computed)
 }
 
 // setSources sets what Sources returns from now on.
@@ -106,6 +155,10 @@ func (f *fakeData) Candles(ctx context.Context, symbol, tf string, limit int) (s
 	if f.symbolAs != "" {
 		symbol = f.symbolAs
 	}
+	if b, ok := f.tfBars[tf]; ok {
+		bars = b
+	}
+	gate := f.gates[tf]
 	switch f.answerTf {
 	case "":
 	case "-":
@@ -117,6 +170,16 @@ func (f *fakeData) Candles(ctx context.Context, symbol, tf string, limit int) (s
 	if blocked != nil {
 		<-ctx.Done()
 		blocked <- ctx.Err()
+	}
+	if gate != nil {
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			if f.gateEnded != nil {
+				f.gateEnded <- ctx.Err()
+			}
+			return series.Chart{}, ctx.Err()
+		}
 	}
 	reached := false
 	if answer != nil {
@@ -429,6 +492,7 @@ func TestIdleShellAsksForNoFrames(t *testing.T) {
 		// The load started in New may have had the open bars; this one has the case's, which are hourly.
 		ts.load(defaultSymbol, "1h", defaultBars)
 		waitForLoad(t, ts.Shell, ts.w, ts.data)
+		waitForStudies(t, ts) // the default indicators' run asks for frames while it is out
 		for i := range 5 {
 			ts.w.Frame()
 			at, due := ts.w.Wakeup()

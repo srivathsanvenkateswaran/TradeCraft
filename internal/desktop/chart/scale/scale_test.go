@@ -223,6 +223,12 @@ func TestFormatPrice(t *testing.T) {
 			t.Errorf("FormatPrice(%v) = %q, want %q", v, got, want)
 		}
 	}
+	if got := FormatVolume(-12345); got != "−12.35 K" {
+		t.Errorf("FormatVolume(-12345) = %q", got)
+	}
+	if a, b, c := FormatValue(-1500), FormatValue(-2.5e9), FormatValue(42.1); a != "−1,500.00" || b != "−2.50B" || c != "42.10" {
+		t.Errorf("FormatValue gives %q, %q and %q", a, b, c)
+	}
 	if FormatPrice(math.NaN()) != "—" || FormatPct(-1.234) != "-1.23%" || FormatPct(0.5) != "+0.50%" {
 		t.Fatal("NaN or pct format")
 	}

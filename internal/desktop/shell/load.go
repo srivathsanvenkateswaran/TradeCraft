@@ -53,6 +53,7 @@ func (s *Shell) load(symbol, tf string, bars int) {
 	}
 	s.ranges.active = nil
 	s.stopProbe(symbol)
+	s.forgetMTF(symbol)
 	if d := s.chart.Data(); d == nil || len(d.Bars) == 0 {
 		s.chart.SetSeries(&chart.Data{Symbol: symbol, Tf: tf})
 	}
@@ -118,6 +119,8 @@ func (s *Shell) applyLoad() bool {
 	}
 	// How the data sources are is asked once the load has ended, whatever it brought.
 	s.checkSources()
+	// New bars, or none: the indicators are computed again.
+	s.studies.due = true
 	waiting := s.ranges.pending
 	s.ranges.pending = nil
 	if r.Err != nil {
@@ -126,6 +129,7 @@ func (s *Shell) applyLoad() bool {
 		return true
 	}
 	l := r.Val
+	s.forgetMTF(l.data.Symbol)
 	s.emptyLoad = len(l.data.Bars) == 0
 	if l.dropped > 0 {
 		logf("%s on %s: %d bars without a price were left out", l.data.Symbol, l.data.Tf, l.dropped)

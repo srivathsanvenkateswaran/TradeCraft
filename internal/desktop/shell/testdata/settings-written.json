@@ -1,0 +1,70 @@
+{
+  "labels": {
+    "a1": "5 Jan 2026 1.5 2",
+    "b1": "20 2",
+    "e1": "50 on RSI 14 14 (1D)",
+    "r1": "14 14"
+  },
+  "state": {
+    "panes": [
+      {
+        "indicators": [
+          {
+            "id": "rsi",
+            "note": "kept",
+            "params": {},
+            "uid": "r1"
+          },
+          {
+            "colors": {
+              "value": "#ff9800"
+            },
+            "id": "ema",
+            "params": {
+              "length": 50,
+              "source": "ind:r1:value"
+            },
+            "tf": "1D",
+            "uid": "e1"
+          },
+          {
+            "colors": {},
+            "id": "bb",
+            "params": {},
+            "uid": "b1"
+          },
+          {
+            "colors": {
+              "lower1": "#26a69a",
+              "lower2": "#7e57c2",
+              "upper1": "#26a69a",
+              "upper2": "#7e57c2",
+              "value": "#ff9800"
+            },
+            "id": "avwap",
+            "params": {
+              "anchor": 1767614400,
+              "band1": 1.5,
+              "band2": 2,
+              "source": "hlc3"
+            },
+            "uid": "a1"
+          },
+          {
+            "id": "custom:gone",
+            "params": {
+              "x": 1
+            },
+            "uid": "x1"
+          }
+        ],
+        "symbol": "A:ONE",
+        "tf": "1h"
+      }
+    ],
+    "settings": {
+      "theme": "dark",
+      "volume": false
+    }
+  }
+}

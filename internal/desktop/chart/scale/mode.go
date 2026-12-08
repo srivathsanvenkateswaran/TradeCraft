@@ -156,5 +156,8 @@ func (c Conv) PriceLabel(p float64) string {
 	return FormatPrice(p)
 }
 
+// ValueLabel is PriceLabel for an indicator's value on the price pane: with FormatValue's minus sign.
+func (c Conv) ValueLabel(p float64) string { return minus(c.PriceLabel(p)) }
+
 // Range is a price scale's range in logical units.
 type Range struct{ Min, Max float64 }

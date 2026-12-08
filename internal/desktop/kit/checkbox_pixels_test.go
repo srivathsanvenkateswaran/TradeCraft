@@ -14,7 +14,7 @@ import (
 	"tradecraft/internal/desktop/theme"
 )
 
-// A checkbox's colours are tradingview.com's (measurements file, 19): the box is the inverted fill while it
+// A checkbox's colours are tradingview.com's (measurements file, 23): the box is the inverted fill while it
 // is on, with the tick in the dark of a switch's thumb, and has only a line of that fill while it is off.
 func TestCheckboxPixels(t *testing.T) {
 	for _, tokens := range []theme.Tokens{theme.Dark, theme.Light} {

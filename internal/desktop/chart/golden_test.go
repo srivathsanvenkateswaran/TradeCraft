@@ -30,6 +30,7 @@ import (
 	"tradecraft/internal/desktop/goldentest"
 	"tradecraft/internal/desktop/theme"
 	"tradecraft/internal/series"
+	"tradecraft/internal/ta"
 )
 
 var goldenTypes = flag.String("golden-types", "", "with -golden-local: comma-separated chart type IDs to draw instead of the committed cases")
@@ -53,7 +54,163 @@ func goldenChart(gc goldenCase) *Chart {
 	c.SetInverted(gc.Inverted)
 	open := time.Unix(bars[len(bars)-1].Time, 0)
 	c.SetClock(func() time.Time { return open.Add(20 * time.Minute) })
+	if gc.Legend {
+		c.SetStudies(legendStudies(c.disp.bars))
+		c.Notes = []string{"Binance is not reachable: these bars are from a fallback source and may be a few minutes behind."}
+	}
+	if gc.Markers {
+		c.SetStudies(markerGoldenStudies(c.disp.bars))
+	}
+	if gc.Profile != "" {
+		c.SetStudies([]Study{profileGoldenStudy(gc.Profile, c.disp.bars)})
+	}
+	if gc.Engine != "" {
+		c.SetStudies(engineGoldenStudies(gc.Engine, c.disp.bars))
+	}
 	return c
+}
+
+// engineGoldenStudies is the studies of the images with indicators as the engine computes them on bars,
+// with their default settings but for the EMA's length, and in the colours of the indicators' list: an EMA 21
+// on the price pane and an RSI below, or Bollinger Bands on the price pane and a MACD below.
+func engineGoldenStudies(kind string, bars []series.Candle) []Study {
+	if kind == "macd-bb" {
+		return []Study{
+			engineStudy(bars, "bb", "BB", "20 2", 0, nil),
+			engineStudy(bars, "macd", "MACD", "12 26 9", 1, nil),
+		}
+	}
+	return []Study{
+		engineStudy(bars, "ema", "EMA", "21", 0, map[string]any{"length": 21.0}),
+		engineStudy(bars, "rsi", "RSI", "14 14", 1, nil),
+	}
+}
+
+// engineStudy is the indicator id of ta's list on bars, as the shell hands one to the chart (its
+// studiesOf): a series for each output in its colour, a histogram's colour per bar, and the levels.
+func engineStudy(bars []series.Candle, id, name, args string, pane int, params map[string]any) Study {
+	d, ok := ta.Get(id)
+	if !ok {
+		panic("there is no indicator " + id)
+	}
+	res, err := ta.Compute(id, bars, params)
+	if err != nil {
+		panic(err)
+	}
+	st := Study{ID: id, Name: name, Args: args, Pane: pane, Levels: d.Levels}
+	for _, o := range d.Outputs {
+		sr := Series{Label: o.Label, Color: theme.Hex(o.Color), Width: float32(o.LineWidth), Values: res.Get(o.Key)}
+		if o.Kind == "histogram" {
+			sr.Kind = HistogramSeries
+			for _, col := range res.Colors {
+				sr.Colors = append(sr.Colors, theme.Hex(col))
+			}
+		}
+		st.Series = append(st.Series, sr)
+	}
+	return st
+}
+
+// profileGoldenStudy is the volume profile of the profiles' golden images with its default settings: of
+// the bars in view, of each day, or of the bars from 100 to 30 before the last, which are in view.
+func profileGoldenStudy(kind string, bars []series.Candle) Study {
+	p := Profile{Kind: Visible, Rows: 24, Width: 30, ValueArea: 70}
+	switch kind {
+	case "sessions":
+		p = Profile{Kind: Sessions, Period: "Auto", Rows: 24, Width: 70, ValueArea: 70}
+	case "fixed":
+		n := len(bars)
+		p = Profile{Kind: FixedRange, From: bars[n-100].Time, To: bars[n-30].Time, Rows: 24, Width: 70, ValueArea: 70}
+	}
+	return Study{ID: "vp", Name: "Volume profile", Profile: &p}
+}
+
+// markerGoldenStudies is the studies of the markers' golden images, on the last 150 bars, which are in view:
+// candle patterns with arrows and their names above and below the bars, pivots with circles and their prices,
+// squares in the bars, one bar with two markers on each side, and bars in two colours.
+func markerGoldenStudies(bars []series.Candle) []Study {
+	n := len(bars)
+	green, red, blue, orange, purple := theme.Hex("#26a69a"), theme.Hex("#ef5350"), theme.Hex("#2962ff"), theme.Hex("#ff9800"), theme.Hex("#9c27b0")
+	patterns := Study{ID: "patterns", Name: "Patterns"}
+	pivots := Study{ID: "pivots", Name: "Pivots HL", BarColors: make([]color.NRGBA, n)}
+	for k := 150; k >= 1; k-- {
+		i := n - k
+		b := bars[i]
+		switch k % 24 {
+		case 0:
+			patterns.Markers = append(patterns.Markers, Marker{Time: b.Time, Position: "belowBar", Shape: "arrowUp", Color: green, Text: "Engulfing"})
+		case 12:
+			patterns.Markers = append(patterns.Markers, Marker{Time: b.Time, Position: "aboveBar", Shape: "arrowDown", Color: red, Text: "Shooting star"})
+		case 6:
+			pivots.Markers = append(pivots.Markers, Marker{Time: b.Time, Position: "aboveBar", Shape: "circle", Color: red, Text: scale.FormatPrice(b.High)})
+		case 18:
+			pivots.Markers = append(pivots.Markers, Marker{Time: b.Time, Position: "belowBar", Shape: "circle", Color: green, Text: scale.FormatPrice(b.Low)})
+		case 3, 15:
+			patterns.Markers = append(patterns.Markers, Marker{Time: b.Time, Position: "inBar", Shape: "square", Color: blue, Text: "Doji"})
+		}
+		if k%9 == 0 {
+			pivots.BarColors[i] = orange
+		} else if k%9 == 4 {
+			pivots.BarColors[i] = purple
+		}
+	}
+	// Two markers on each side of one bar, with and without a text.
+	b := bars[n-30]
+	patterns.Markers = append(patterns.Markers,
+		Marker{Time: b.Time, Position: "aboveBar", Shape: "arrowDown", Color: red, Text: "Cross down"},
+		Marker{Time: b.Time, Position: "aboveBar", Shape: "square", Color: orange},
+		Marker{Time: b.Time, Position: "belowBar", Shape: "arrowUp", Color: green},
+		Marker{Time: b.Time, Position: "belowBar", Shape: "circle", Color: blue, Text: "Cross up"},
+	)
+	return []Study{patterns, pivots}
+}
+
+// legendStudies is the studies of the legend's golden images: an average on the price pane, a hidden one
+// and one that failed after it, and an oscillator and one that waits for its values in a pane below.
+func legendStudies(bars []series.Candle) []Study {
+	ema, osc := make([]float64, len(bars)), make([]float64, len(bars))
+	for i, b := range bars {
+		ema[i], osc[i] = b.Close, 50+25*math.Sin(float64(i)/7)
+		if i > 0 {
+			ema[i] = ema[i-1] + (b.Close-ema[i-1])*2/22
+		}
+	}
+	line := func(col string, vs []float64) []Series {
+		return []Series{{Kind: LineSeries, Color: theme.Hex(col), Values: vs}}
+	}
+	return []Study{
+		{ID: "ema", Name: "EMA", Args: "21 close", Series: line("#2962ff", ema)},
+		{ID: "sma", Name: "SMA", Args: "50 close", Hidden: true, Series: line("#ff6d00", ema)},
+		{ID: "vwap", Name: "VWAP", Err: "Its source indicator is missing"},
+		{ID: "rsi", Name: "RSI", Args: "14 close", Pane: 1, Levels: []float64{30, 70}, Series: line("#7e57c2", osc)},
+		{ID: "atr", Name: "ATR", Args: "14", Pane: 1, Pending: true},
+	}
+}
+
+// renderLegend draws c, which has legendStudies, at size dp and scale device pixels per dp, with the
+// pointer on the Settings button of the first indicator's row. The legend sees the pointer a frame after
+// it has drawn what the pointer is on, so the row comes first.
+func renderLegend(t *testing.T, c *Chart, size image.Point, scale float32) *image.RGBA {
+	t.Helper()
+	var ops op.Ops
+	px := image.Pt(int(float32(size.X)*scale), int(float32(size.Y)*scale))
+	gtx := layout.Context{
+		Ops:         &ops,
+		Constraints: layout.Exact(px),
+		Metric:      unit.Metric{PxPerDp: scale, PxPerSp: scale},
+		Now:         time.Unix(0, 0),
+	}
+	c.Layout(gtx)
+	for _, act := range []LegendAct{actRow, ActSettings} {
+		r, ok := hitOf(c, act, "ema")
+		if !ok {
+			t.Fatalf("the legend has nothing for act %d", act)
+		}
+		c.leg.pos, c.leg.inside = f32.Pt(float32(r.Min.X+r.Max.X)/2, float32(r.Min.Y+r.Max.Y)/2), true
+		ops.Reset()
+		c.Layout(gtx)
+	}
+	return goldentest.Render(t, &ops, px)
 }
 
 // renderChart draws c at size dp and scale device pixels per dp, with the crosshair on it.
@@ -61,6 +218,27 @@ func renderChart(t *testing.T, c *Chart, size image.Point, scale float32) *image
 	t.Helper()
 	var ops op.Ops
 	return goldentest.Render(t, &ops, layoutChart(t, c, &ops, size, scale))
+}
+
+// renderInPane draws c as renderChart does, with the crosshair in its first indicator pane instead, 60%
+// across it and 40% down.
+func renderInPane(t *testing.T, c *Chart, size image.Point, scale float32) *image.RGBA {
+	t.Helper()
+	var ops op.Ops
+	px := layoutChart(t, c, &ops, size, scale)
+	if len(c.last.panes) == 0 {
+		t.Fatal("the chart has no indicator pane")
+	}
+	r := c.last.panes[0].rect
+	c.SetHover(f32.Pt(0.6*float32(r.Dx()), float32(r.Min.Y)+0.4*float32(r.Dy())))
+	ops.Reset()
+	c.Layout(layout.Context{
+		Ops:         &ops,
+		Constraints: layout.Exact(px),
+		Metric:      unit.Metric{PxPerDp: scale, PxPerSp: scale},
+		Now:         time.Unix(0, 0),
+	})
+	return goldentest.Render(t, &ops, px)
 }
 
 // layoutChart puts what renderChart draws into ops and returns its size in device pixels. It lays
@@ -112,7 +290,14 @@ func TestGolden(t *testing.T) {
 			t.Run(gc.Name+"/"+way.name, func(t *testing.T) {
 				c := goldenChart(gc)
 				c.BatchPaths = way.batchPaths
-				goldentest.CheckDrawn(t, goldenDir, gc.Name, way.name, renderChart(t, c, goldenSize, gc.Scale))
+				img := renderChart
+				switch {
+				case gc.Legend:
+					img = renderLegend
+				case gc.Engine != "":
+					img = renderInPane
+				}
+				goldentest.CheckDrawn(t, goldenDir, gc.Name, way.name, img(t, c, goldenSize, gc.Scale))
 			})
 		}
 	}
@@ -955,9 +1140,10 @@ func TestLastPriceLabelPixels(t *testing.T) {
 	}
 }
 
-// The legend's three rows start and end where Chrome has them with .legend of web/css/app.css and Inter.
-// On a narrow chart they are the same and cut off 82 dp from its right edge, without an ellipsis or a
-// second line.
+// The legend's rows are where TradingView has them (measurements file, sections 7 and 7.1): the title's
+// text from 9 dp in a row of 24 dp that starts 4 dp down, the prices beside it, the volume's row under
+// that and then the collapse button. On a narrow chart the prices are on a line of 18.5 dp under the
+// title, and everything is cut off 8 dp from the plot's right edge, without an ellipsis.
 func TestLegendPixels(t *testing.T) {
 	for _, ratio := range []float32{1, 1.5, 2} {
 		draw := func(width int) (*image.RGBA, *frame) {
@@ -967,16 +1153,17 @@ func TestLegendPixels(t *testing.T) {
 			f := &c.last
 			f.hover = slices.IndexFunc(c.disp.bars, func(b series.Candle) bool { return b.Open == 51668.60 && b.High == 51960 })
 			if f.hover < 0 {
-				t.Fatal("the fixture doesn't have the bar that Chrome showed")
+				t.Fatal("the fixture doesn't have the bar with these prices")
 			}
 			ops.Reset()
 			paint.FillShape(&ops, c.Theme.Bg, clip.Rect{Max: size}.Op())
 			c.legend(layout.Context{Ops: &ops, Metric: unit.Metric{PxPerDp: ratio, PxPerSp: ratio}}, f)
 			return goldentest.Render(t, &ops, size), f
 		}
-		ink := func(img *image.RGBA, rows image.Rectangle) (box image.Rectangle) {
-			for y := rows.Min.Y; y < rows.Max.Y; y++ {
-				for x := rows.Min.X; x < rows.Max.X; x++ {
+		// ink is the box of what is darker than the collapse button's border, in rows of dp.
+		ink := func(img *image.RGBA, f *frame, from, to float64) (box image.Rectangle) {
+			for y := f.px(from); y < min(f.px(to), f.size.Y); y++ {
+				for x := range f.size.X {
 					if p := img.RGBAAt(x, y); min(p.R, p.G, p.B) < 150 {
 						box = box.Union(image.Rect(x, y, x+1, y+1))
 					}
@@ -984,37 +1171,78 @@ func TestLegendPixels(t *testing.T) {
 			}
 			return box
 		}
-		wide, f := draw(1000)
-		for k, want := range []image.Rectangle{ // in Chrome at 2×
-			image.Rect(18, 21, 308, 41), image.Rect(17, 60, 791, 84), image.Rect(17, 102, 207, 120),
-		} {
-			if ratio == 1.5 { // Gio rounds the title's 19.5 px font up to 20
-				break
-			}
-			got := ink(wide, image.Rect(0, f.px(6+20*float64(k)), f.size.X, f.px(26+20*float64(k))))
-			for _, v := range [4][2]int{{got.Min.X, want.Min.X}, {got.Min.Y, want.Min.Y}, {got.Max.X, want.Max.X}, {got.Max.Y, want.Max.Y}} {
-				if d := float64(v[0]) - float64(v[1])*f.ratio/2; math.Abs(d) > 3.5 {
-					t.Errorf("%g×, row %d: %v, Chrome's is %v at 2×", ratio, k, got, want)
-					break
-				}
+		starts := func(name string, f *frame, box image.Rectangle, x float64) {
+			t.Helper()
+			if d := float64(box.Min.X) - x*f.ratio; box.Empty() || d < -1 || d > 2.5*f.ratio {
+				t.Errorf("%g×: %s is at %v, want it to start at %g dp", ratio, name, box, x)
 			}
 		}
-		if below := ink(wide, image.Rect(0, f.px(66), f.size.X, f.size.Y)); !below.Empty() {
-			t.Errorf("%g×: there is something below the third row, at %v", ratio, below)
+		wide, f := draw(1000)
+		main := ink(wide, f, 4, 28)
+		starts("the title", f, main, 9)
+		// "BTCUSDT · 1h · Binance" at 16 sp is about 170 dp wide, and the prices about 430 more.
+		if w := float64(main.Dx()) / f.ratio; w < 550 || w > 680 {
+			t.Errorf("%g×: the title and the prices are %g dp wide on one line", ratio, w)
+		}
+		starts("the volume", f, ink(wide, f, 28, 52), 9)
+		starts("the collapse button's arrow", f, ink(wide, f, 55, 76), 9+1+(27-15)/2.0+3)
+		if below := ink(wide, f, 76, 600); !below.Empty() {
+			t.Errorf("%g×: there is something below the collapse button, at %v", ratio, below)
 		}
 		for _, width := range []int{300, 260} {
 			img, f := draw(width)
-			edge := f.px(float64(width) - 82)
-			for y := range f.size.Y {
-				for x := range f.size.X {
-					want, tol := color.RGBA{255, 255, 255, 255}, uint8(0)
-					if x < edge { // text that is cut off is antialiased a little differently
-						want, tol = wide.RGBAAt(x, y), 32
-					}
-					if got := img.RGBAAt(x, y); !near(got, want, tol) {
-						t.Fatalf("%g×, %d dp wide: pixel (%d,%d) is %v, want %v", ratio, width, x, y, got, want)
-					}
+			title, prices := ink(img, f, 4, 28), ink(img, f, 28, 46.5)
+			starts("the title", f, title, 9)
+			starts("the prices under the title", f, prices, 8)
+			if w := float64(title.Dx()) / f.ratio; w > 180 {
+				t.Errorf("%g×, %d dp wide: the title's line is %g dp wide", ratio, width, w)
+			}
+			starts("the volume", f, ink(img, f, 46.5, 70.5), 9)
+			starts("the collapse button's arrow", f, ink(img, f, 73.5, 94.5), 9+1+(27-15)/2.0+3)
+			edge := f.plot.Max.X - f.px(8)
+			all := ink(img, f, 0, 600)
+			if all.Max.X > edge || prices.Max.X < edge-f.px(3) {
+				t.Errorf("%g×, %d dp wide: the legend reaches to %d, the prices to %d, and is cut at %d", ratio, width, all.Max.X, prices.Max.X, edge)
+			}
+		}
+	}
+}
+
+// A value painted glyph by glyph (valueText) looks like the same text as one path: each glyph is at most
+// 1/16 px from its place, which changes the pixels at its edges a little and no pixel much.
+func TestValueTextIsLikeALabel(t *testing.T) {
+	size := image.Pt(400, 40)
+	for _, ratio := range []float32{1, 1.5, 2} {
+		for _, s := range []string{"51,960.00", "−138.27 (−0.27%)", "470.82 K", "∅", "1,111.11"} {
+			c := New(shaper, Dark)
+			render := func(draw func(gtx layout.Context) (op.CallOp, image.Point)) (*image.RGBA, image.Point) {
+				var ops op.Ops
+				paint.FillShape(&ops, c.Theme.Bg, clip.Rect{Max: size}.Op())
+				call, dims := draw(layout.Context{Ops: &ops, Metric: unit.Metric{PxPerDp: ratio, PxPerSp: ratio}})
+				drawAt(&ops, call, image.Pt(7, 5))
+				return goldentest.Render(t, &ops, size), dims
+			}
+			want, wantSize := render(func(gtx layout.Context) (op.CallOp, image.Point) {
+				return c.text(gtx, s, 13, c.Theme.Text, font.Normal)
+			})
+			got, gotSize := render(func(gtx layout.Context) (op.CallOp, image.Point) {
+				return c.valueText(gtx, s, 13, c.Theme.Text, font.Normal)
+			})
+			if gotSize != wantSize {
+				t.Errorf("%q at %g×: its size is %v, a label's %v", s, ratio, gotSize, wantSize)
+			}
+			sum, worst, lit := 0, 0, 0
+			for i := 0; i < len(want.Pix); i += 4 {
+				d := int(absDiff(got.Pix[i], want.Pix[i]))
+				sum, worst = sum+d, max(worst, d)
+				if want.Pix[i] > 0 {
+					lit++
 				}
+			}
+			// A glyph moved by 1/16 px changes a pixel on its edge by 1/16 of full at most; two of them
+			// can meet in one. A glyph a whole pixel off would change its edges by all of it.
+			if lit == 0 || worst > 48 || sum > lit*8 {
+				t.Errorf("%q at %g×: of %d lit pixels the worst differs by %d, all by %d together", s, ratio, lit, worst, sum)
 			}
 		}
 	}
@@ -1483,7 +1711,7 @@ func TestOverlayLinesLeaveNoHaze(t *testing.T) {
 				f := &c.last
 				ops.Reset()
 				paint.FillShape(&ops, th.Bg, clip.Rect{Max: size}.Op())
-				c.strokeLine(&ops, f, c.data.Lines[0])
+				c.studyLine(&ops, f, &c.studies[0].Series[0])
 				img := goldentest.Render(t, &ops, size)
 
 				at := func(i int) (x, y float64) { return f.view.X(float64(i)) * f.ratio, f.ps.Y(ema[i]) * f.ratio }

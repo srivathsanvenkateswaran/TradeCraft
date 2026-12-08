@@ -74,7 +74,7 @@ func (s *Shell) runCommands(gtx layout.Context) {
 	for _, c := range queued {
 		switch c {
 		case CmdSettings:
-			s.openSettings()
+			s.openChartSettings()
 		case CmdHelp:
 			s.cfg.OpenURL(helpURL)
 		case CmdUndo:

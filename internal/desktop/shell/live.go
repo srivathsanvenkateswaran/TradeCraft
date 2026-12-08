@@ -319,5 +319,5 @@ func (s *Shell) setPrice(symbol string, p float64) {
 func (s *Shell) forgetPrice(symbol string) { delete(s.live.prices, symbol) }
 
 // onBars has fn called in each frame that applied new bars to the chart, live or reloaded: the watchlist
-// draws the chart's symbol's new price from it, and PR 6 recomputes the indicators.
+// draws the chart's symbol's new price from it, and the indicators are computed again (onLiveBars).
 func (s *Shell) onBars(fn func()) { s.live.hooks = append(s.live.hooks, fn) }

@@ -42,9 +42,22 @@ type gridImage struct {
 	ok  bool
 }
 
-// gridImages is the dots of a horizontal line (row) and of a vertical one (col).
+// gridImages is the dots of a horizontal line (row) and of a vertical one in the price pane (col) and in
+// each indicator pane (panes), which can each have another height.
 type gridImages struct {
 	row, col gridImage
+	panes    []gridImage
+}
+
+// colImage is the column image of the pane f draws in.
+func (g *gridImages) colImage(f *frame) *gridImage {
+	if f.gridSlot == 0 {
+		return &g.col
+	}
+	for len(g.panes) < f.gridSlot {
+		g.panes = append(g.panes, gridImage{})
+	}
+	return &g.panes[f.gridSlot-1]
 }
 
 // gridSpan is the pixel rows (or columns) a grid line at the pixel edge c covers, from and to-1.
@@ -109,7 +122,9 @@ func (g *gridImage) image(k gridKey, horizontal bool) paint.ImageOp {
 	return g.img
 }
 
-// drawGrid draws the grid of f in the plot, which ops has at its origin, over the theme's background.
+// drawGrid draws the grid of f in the plot, which ops has at its origin, over the theme's background. In an
+// indicator pane (see frame.inPane) the dots start at the pane's top, as each of TradingView's panes is a
+// canvas of its own.
 // It leaves each line's extent in batch's grid, horizontal lines first.
 func (c *Chart) drawGrid(ops *op.Ops, f *frame) {
 	b := &c.batch
@@ -135,7 +150,7 @@ func (c *Chart) drawGrid(ops *op.Ops, f *frame) {
 
 	th := &c.Theme
 	row := c.grid.row.image(gridKey{w, lw, th.Grid, th.Bg}, true)
-	col := c.grid.col.image(gridKey{h, lw, th.Grid, th.Bg}, false)
+	col := c.grid.colImage(f).image(gridKey{h, lw, th.Grid, th.Bg}, false)
 	paintAt := func(img paint.ImageOp, x, y int) {
 		t := op.Offset(image.Pt(x, y)).Push(ops)
 		img.Add(ops)

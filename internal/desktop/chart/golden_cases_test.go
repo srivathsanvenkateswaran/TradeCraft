@@ -23,10 +23,27 @@ type goldenCase struct {
 	Scale    float32
 	Conv     scale.Conv // only its Mode: the chart works out the rest from the bars in view
 	Inverted bool
+	// Legend is for the legend with indicators: the chart has the studies of legendStudies and a note, and
+	// the pointer is on the first row's Settings button instead of on the plot.
+	Legend bool
+	// Markers is for indicators' markers and bar colours: the chart has the studies of markerGoldenStudies.
+	Markers bool
+	// Profile is for a volume profile: "visible", "sessions" or "fixed", the study of profileGoldenStudy.
+	Profile string
+	// Engine is for candles with indicators as the engine computes them on the fixture: "ema-rsi" or
+	// "macd-bb", the studies of engineGoldenStudies. The crosshair is in the first indicator pane.
+	Engine string
 }
 
 // committedCases is the golden images in testdata/golden: every chart type in both themes at 1× and
-// 2×, and candles in each of the price axis' other modes and upside down.
+// 2×, candles in each of the price axis' other modes and upside down, candles with indicators for
+// the legend's rows in both themes at 1× and 2×, and candles and hollow candles with indicators' markers and
+// bar colours in both themes at 1× and 2×, candles with each of the three volume profiles in both
+// themes at 1× and 2×, and candles with an EMA and an RSI, and with Bollinger Bands and a MACD, as the
+// engine computes them, in both themes at 1× and 2×.
+//
+// The plan's candles-markers-vpvr has no images of its own: markers-candles has the arrows with "Cross up"
+// and "Cross down" that MA Cross gives, and profile-visible the visible range's profile.
 func committedCases() []goldenCase {
 	cases := goldenCases(Types[:]...)
 	for _, v := range []struct {
@@ -38,6 +55,26 @@ func committedCases() []goldenCase {
 			Name: "candles-dark-2x-" + v.name, Type: Candles, Theme: Dark, Scale: 2,
 			Conv: scale.Conv{Mode: v.mode}, Inverted: v.inverted,
 		})
+	}
+	for _, gc := range goldenCases(Candles) {
+		gc.Name, gc.Legend = strings.Replace(gc.Name, Candles.ID(), "legend", 1), true
+		cases = append(cases, gc)
+	}
+	for _, gc := range goldenCases(Candles, HollowCandles) {
+		gc.Name, gc.Markers = "markers-"+gc.Name, true
+		cases = append(cases, gc)
+	}
+	for _, kind := range []string{"visible", "sessions", "fixed"} {
+		for _, gc := range goldenCases(Candles) {
+			gc.Name, gc.Profile = "profile-"+kind+"-"+strings.TrimPrefix(gc.Name, Candles.ID()+"-"), kind
+			cases = append(cases, gc)
+		}
+	}
+	for _, kind := range []string{"ema-rsi", "macd-bb"} {
+		for _, gc := range goldenCases(Candles) {
+			gc.Name, gc.Engine = strings.Replace(gc.Name, Candles.ID(), Candles.ID()+"-"+kind, 1), kind
+			cases = append(cases, gc)
+		}
 	}
 	return cases
 }

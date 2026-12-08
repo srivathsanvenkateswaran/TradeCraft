@@ -346,23 +346,32 @@ func (g *GalleryPage) icons() layout.Widget {
 			return layout.Dimensions{Size: cell}
 		}
 	}
+	// A row longer than the page's 900 dp goes on in the row under it, without a caption.
+	const perRow = (900 - 2*galleryPad - galleryCaption) / 40
 	var rows []galleryRow
+	add := func(caption string, widgets []layout.Widget) {
+		for len(widgets) > 0 {
+			n := min(perRow, len(widgets))
+			rows = append(rows, galleryRow{caption: caption, widgets: widgets[:n]})
+			caption, widgets = "", widgets[n:]
+		}
+	}
 	for _, size := range []unit.Dp{14, 18, 28} {
-		row := galleryRow{caption: strconv.Itoa(int(size)) + " dp"}
+		var cells []layout.Widget
 		for _, ic := range icons.All() {
 			if ic.Box() != 28 {
-				row.widgets = append(row.widgets, cell(ic, size))
+				cells = append(cells, cell(ic, size))
 			}
 		}
-		rows = append(rows, row)
+		add(strconv.Itoa(int(size))+" dp", cells)
 	}
-	types := galleryRow{caption: "28 dp box"}
+	var types []layout.Widget
 	for _, ic := range icons.All() {
 		if ic.Box() == 28 {
-			types.widgets = append(types.widgets, cell(ic, 28))
+			types = append(types, cell(ic, 28))
 		}
 	}
-	rows = append(rows, types)
+	add("28 dp box", types)
 	return func(gtx layout.Context) layout.Dimensions { return g.rows(gtx, rows) }
 }
 

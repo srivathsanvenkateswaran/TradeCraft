@@ -72,11 +72,11 @@ type settingsValues struct {
 // defaultSettings is what a state without settings shows, and what the Template menu's Apply defaults
 // puts back.
 func defaultSettings() settingsValues {
-	return settingsOf(viewOf(&state.State{}))
+	return chartSettingsOf(viewOf(&state.State{}))
 }
 
-// settingsOf is the dialog's part of a view.
-func settingsOf(v view) settingsValues {
+// chartSettingsOf is the dialog's part of a view.
+func chartSettingsOf(v view) settingsValues {
 	return settingsValues{UTC: v.UTC, Bars: v.Bars, Volume: v.Volume, VertGrid: v.VertGrid, HorzGrid: v.HorzGrid,
 		MarginTop: v.MarginTop, MarginBottom: v.MarginBottom}
 }
@@ -87,8 +87,8 @@ func (sv settingsValues) preview(v *view) {
 	v.MarginTop, v.MarginBottom = sv.MarginTop, sv.MarginBottom
 }
 
-// settingsDialog is the Settings dialog.
-type settingsDialog struct {
+// chartSettingsDialog is the Settings dialog.
+type chartSettingsDialog struct {
 	dialog     kit.Dialog
 	tabs       kit.SideTabs
 	template   kit.Select
@@ -107,8 +107,8 @@ type settingsDialog struct {
 	was, draft settingsValues
 }
 
-func (s *Shell) initSettings() {
-	d := &s.settings
+func (s *Shell) initChartSettings() {
+	d := &s.chartSettings
 	d.tabs = kit.SideTabs{
 		Labels: []string{sectionSymbol: "Symbol", sectionStatus: "Status line", sectionCanvas: "Canvas"},
 		Icons:  []*icons.Icon{sectionSymbol: icons.TypeCandles, sectionStatus: icons.TabStatus, sectionCanvas: icons.TabCanvas},
@@ -127,23 +127,23 @@ func (s *Shell) initSettings() {
 		// The chart stays as light as it is, so that a change shows on it as it is: TradingView's settings
 		// dialogs don't dim the page.
 		NoScrim: true,
-		Body:    s.layoutSettings, Left: s.layoutTemplate,
+		Body:    s.layoutChartSettings, Left: s.layoutTemplate,
 		Foot: []*kit.Button{&d.cancel, &d.ok}, Default: &d.ok,
-		OnClose: s.settingsClosed,
+		OnClose: s.chartSettingsClosed,
 	}
 }
 
-// openSettings opens the Settings dialog on the section it was last on, with what the state has. While it
+// openChartSettings opens the Settings dialog on the section it was last on, with what the state has. While it
 // or another dialog is open it does nothing, as the header's button can't be reached then.
-func (s *Shell) openSettings() {
-	d := &s.settings
+func (s *Shell) openChartSettings() {
+	d := &s.chartSettings
 	if s.host.Modal() {
 		return
 	}
 	if s.dirty.Load() {
 		s.sync()
 	}
-	d.was = settingsOf(s.shown)
+	d.was = chartSettingsOf(s.shown)
 	d.cancelled = false
 	d.show(d.was)
 	d.zone.Options[zoneLocal] = "(" + zoneLabel(s.cfg.Now()) + ") " + localZoneName
@@ -152,7 +152,7 @@ func (s *Shell) openSettings() {
 }
 
 // show puts sv into the draft and into the controls.
-func (d *settingsDialog) show(sv settingsValues) {
+func (d *chartSettingsDialog) show(sv settingsValues) {
 	d.draft = sv
 	d.zone.Value = zoneLocal
 	if sv.UTC {
@@ -183,10 +183,10 @@ func typedMargin(text string) (int, bool) {
 	return n, err == nil && n >= 0 && n <= maxMarginPercent
 }
 
-// settingsClosed is what the dialog does when it closes, however it does: Cancel shows the state again,
+// chartSettingsClosed is what the dialog does when it closes, however it does: Cancel shows the state again,
 // anything else writes what was changed.
-func (s *Shell) settingsClosed() {
-	d := &s.settings
+func (s *Shell) chartSettingsClosed() {
+	d := &s.chartSettings
 	if !d.previewing {
 		return
 	}
@@ -265,10 +265,10 @@ func gridLines(name string) (vert, horz bool) {
 	return true, true
 }
 
-// settingsEvents reads the dialog's controls and shows each change on the chart. It runs in the dialog's
+// chartSettingsEvents reads the dialog's controls and shows each change on the chart. It runs in the dialog's
 // body, before the rows are drawn.
-func (s *Shell) settingsEvents(gtx layout.Context) {
-	d := &s.settings
+func (s *Shell) chartSettingsEvents(gtx layout.Context) {
+	d := &s.chartSettings
 	changed := false
 	if d.template.Changed(gtx) {
 		d.template.Value = -1 // a menu of things to do, not a choice that stays
@@ -328,14 +328,14 @@ func (s *Shell) settingsEvents(gtx layout.Context) {
 
 // layoutTemplate is the foot's left: the Template menu.
 func (s *Shell) layoutTemplate(gtx layout.Context) layout.Dimensions {
-	return s.settings.template.Layout(gtx, s.th)
+	return s.chartSettings.template.Layout(gtx, s.th)
 }
 
-// layoutSettings is the dialog's body: the sections' column, and right of it the selected section's rows.
+// layoutChartSettings is the dialog's body: the sections' column, and right of it the selected section's rows.
 // It is as high as the higher of the two.
-func (s *Shell) layoutSettings(gtx layout.Context) layout.Dimensions {
-	d, th := &s.settings, s.th
-	s.settingsEvents(gtx)
+func (s *Shell) layoutChartSettings(gtx layout.Context) layout.Dimensions {
+	d, th := &s.chartSettings, s.th
+	s.chartSettingsEvents(gtx)
 	if !d.dialog.IsOpen(&s.host) {
 		return layout.Dimensions{}
 	}
@@ -362,7 +362,7 @@ func (s *Shell) layoutSettings(gtx layout.Context) layout.Dimensions {
 
 	// The selected section.
 	x := min(dp(settingsPaneX), width)
-	p := settingsPane{gtx: gtx, th: th, y: dp(settingsPanePad)}
+	p := chartSettingsPane{gtx: gtx, th: th, y: dp(settingsPanePad)}
 	p.gtx.Constraints = layout.Constraints{Max: image.Pt(width-x, 1<<20)}
 	pane := op.Offset(image.Pt(x, 0)).Push(gtx.Ops)
 	switch d.tabs.Selected {
@@ -389,8 +389,8 @@ func (s *Shell) layoutSettings(gtx layout.Context) layout.Dimensions {
 	return layout.Dimensions{Size: image.Pt(width, max(left, right))}
 }
 
-// settingsPane draws a section's rows one under the other, from y down.
-type settingsPane struct {
+// chartSettingsPane draws a section's rows one under the other, from y down.
+type chartSettingsPane struct {
 	gtx layout.Context // its Max.X is the pane's width
 	th  *kit.Theme
 	y   int
@@ -398,7 +398,7 @@ type settingsPane struct {
 }
 
 // heading draws a part's heading: 11 sp capitals in the muted colour, in the middle of a row of 32 dp.
-func (p *settingsPane) heading(text string) {
+func (p *chartSettingsPane) heading(text string) {
 	gtx := p.gtx
 	row := gtx.Dp(settingsHeading)
 	text = strings.ToUpper(text)
@@ -411,7 +411,7 @@ func (p *settingsPane) heading(text string) {
 
 // labels says which rows with a control follow: the controls start 20 dp after the widest of their labels,
 // as the columns of TradingView's grid do.
-func (p *settingsPane) labels(labels ...string) {
+func (p *chartSettingsPane) labels(labels ...string) {
 	p.col = 0
 	for _, l := range labels {
 		p.col = max(p.col, p.th.Measure(p.gtx, l, kit.Roomy).X)
@@ -421,7 +421,7 @@ func (p *settingsPane) labels(labels ...string) {
 
 // row draws a setting: its label, and its control in the controls' column, both in the middle of a row of
 // 50 dp.
-func (p *settingsPane) row(label string, control layout.Widget) {
+func (p *chartSettingsPane) row(label string, control layout.Widget) {
 	gtx := p.gtx
 	row, box := gtx.Dp(settingsRow), gtx.Dp(settingsControl)
 	size := p.th.Measure(gtx, label, kit.Roomy)
@@ -437,7 +437,7 @@ func (p *settingsPane) row(label string, control layout.Widget) {
 }
 
 // check draws a row that is a checkbox, from the pane's left edge.
-func (p *settingsPane) check(c *kit.Checkbox) {
+func (p *chartSettingsPane) check(c *kit.Checkbox) {
 	gtx := p.gtx
 	row := gtx.Dp(settingsRow)
 	m := op.Record(gtx.Ops)
@@ -450,7 +450,7 @@ func (p *settingsPane) check(c *kit.Checkbox) {
 }
 
 // number draws a number's field and, 9 dp after it, its unit.
-func (p *settingsPane) number(gtx layout.Context, f *kit.TextField, fs *kit.FocusSet, unit string) layout.Dimensions {
+func (p *chartSettingsPane) number(gtx layout.Context, f *kit.TextField, fs *kit.FocusSet, unit string) layout.Dimensions {
 	field := f.Layout(gtx, p.th, fs).Size
 	size := p.th.Measure(gtx, unit, kit.Roomy)
 	x := field.X + gtx.Dp(settingsUnitGap)

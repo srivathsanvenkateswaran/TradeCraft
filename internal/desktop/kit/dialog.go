@@ -28,7 +28,7 @@ const (
 	dialogCrossOut = 3
 	dialogTitle    = 28 // the title's line
 	dialogHeadGap  = 20 // under the title
-	dialogFootGap  = 20 // over the foot (P)
+	dialogFootGap  = 16 // over the foot: the foot's own padding (8.3); a body brings what it has under its last row
 	dialogFootPad  = 16 // under the foot
 
 	// app.css's, for a window that is too small (P): TradingView's rule wasn't measured.
@@ -65,6 +65,11 @@ type Dialog struct {
 	// for rows from edge to edge, and in Max.Y the room there is in the window. It stays within that, and the
 	// dialog doesn't scroll it.
 	Fitted bool
+	// Flush is for a Fitted body in a dialog without a foot: it reaches the card's bottom edge, as the list
+	// of tradingview.com's Indicators dialog does, instead of ending 20 dp above it.
+	Flush bool
+	// Radius is the card's corners when they aren't DialogRadius: tradingview.com's Indicators dialog has 12.
+	Radius unit.Dp
 	Foot   []*Button     // right-aligned, in the Regular size; none, and no Left: no foot
 	Left   layout.Widget // at the left of the foot (a hint text, a select), or nil
 	// Default is the button that Enter presses, usually the foot's main one, or nil.
@@ -85,6 +90,11 @@ type Dialog struct {
 	// window 800 dp wide or less. The card keeps Margin from the window's edges all the same, and is as
 	// high as Fit says.
 	Fit func(gtx layout.Context, window image.Point) image.Point
+	// KeepTop keeps the card's top where it was when the dialog opened while its height changes, as
+	// TradingView's indicator settings when another tab is shown, instead of putting its middle in the
+	// window's again. It still moves up into the window when it has to, and is in the window's middle
+	// again when the window's size changes.
+	KeepTop bool
 	// OnClose is called whenever the dialog closes: by Esc, a press beside it, its close button or Close.
 	OnClose func()
 
@@ -111,7 +121,7 @@ func (d *Dialog) Open(h *Host, from Anchor) {
 		d.off, d.closed = 0, false
 	}
 	d.host = h
-	d.popup.From, d.popup.NoScrim = from, d.NoScrim
+	d.popup.From, d.popup.NoScrim, d.popup.KeepTop = from, d.NoScrim, d.KeepTop
 	h.Open(&d.popup)
 }
 
@@ -227,6 +237,8 @@ func (d *Dialog) card(gtx layout.Context, th *Theme, width, maxHeight int) layou
 		m := op.Record(gtx.Ops)
 		bottom = gtx.Dp(dialogFootGap) + d.layoutFoot(gtx, th, max(0, width-2*pad)) + gtx.Dp(dialogFootPad)
 		foot = m.Stop()
+	} else if d.Fitted && d.Flush {
+		bottom = 0
 	}
 	room := max(0, maxHeight-top-bottom)
 	bgtx := gtx
@@ -275,7 +287,11 @@ func (d *Dialog) card(gtx layout.Context, th *Theme, width, maxHeight int) layou
 	if d.Height > 0 || d.Fit != nil {
 		r.Max.Y = maxHeight
 	}
-	DialogCard(gtx, th, r, !d.NoScrim)
+	radius := DialogRadius
+	if d.Radius > 0 {
+		radius = d.Radius
+	}
+	dialogCard(gtx, th, r, gtx.Dp(radius), !d.NoScrim)
 	defer clip.Rect(r).Push(gtx.Ops).Pop()
 	if d.HideTitle {
 		semantic.LabelOp(d.Title).Add(gtx.Ops)

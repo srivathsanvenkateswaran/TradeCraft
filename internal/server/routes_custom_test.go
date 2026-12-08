@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -27,11 +28,17 @@ type testServer struct {
 }
 
 func newCustomServer(t *testing.T, files map[string]string) *testServer {
+	return newCustomServerWith(t, files, Config{})
+}
+
+// newCustomServerWith is newCustomServer with cfg's other fields.
+func newCustomServerWith(t *testing.T, files map[string]string, cfg Config) *testServer {
 	dir := t.TempDir()
 	for name, code := range files {
 		os.WriteFile(filepath.Join(dir, name), []byte(code), 0o644)
 	}
-	srv := httptest.NewServer(New(Config{Web: fstest.MapFS{"index.html": {Data: []byte("ok")}}, CustomDir: dir}))
+	cfg.Web, cfg.CustomDir = fstest.MapFS{"index.html": {Data: []byte("ok")}}, dir
+	srv := httptest.NewServer(New(cfg))
 	t.Cleanup(func() {
 		srv.Close()
 		ents, _ := os.ReadDir(dir)
@@ -159,6 +166,35 @@ func TestMalformedCustomIndicatorIsRefusedOnSave(t *testing.T) {
 	}
 	if st, _ := s.do("DELETE", "/api/custom/never-there.js", ""); st != 200 {
 		t.Errorf("deleting a missing file: %d", st)
+	}
+}
+
+// The desktop app's window hears of each custom indicator that was saved or deleted, and not of a save that
+// failed.
+func TestCustomChangedIsCalled(t *testing.T) {
+	var changed atomic.Int32
+	s := newCustomServerWith(t, nil, Config{CustomChanged: func() { changed.Add(1) }})
+	good := "export default { name: 'Changes', calc: (bars, p, ta) => ({ value: ta.source(bars) }) };"
+	if st, body := s.do("POST", "/api/custom", saveBody("Changes", good)); st != 200 {
+		t.Fatalf("save: %d %s", st, body)
+	}
+	if n := changed.Load(); n != 1 {
+		t.Errorf("after a save CustomChanged was called %d times", n)
+	}
+	broken := "export default { name: 'Broken', calc: (bars) => ({ value: bars.slice(5).map((b) => b.close) }) };"
+	for _, code := range []string{broken, "no export here"} {
+		if st, _ := s.do("POST", "/api/custom", saveBody("Changes", code)); st != 400 {
+			t.Fatalf("a bad save: %d", st)
+		}
+	}
+	if n := changed.Load(); n != 1 {
+		t.Errorf("after two saves that failed CustomChanged was called %d times in all", n)
+	}
+	if st, body := s.do("DELETE", "/api/custom/changes.js", ""); st != 200 {
+		t.Fatalf("delete: %d %s", st, body)
+	}
+	if n := changed.Load(); n != 2 {
+		t.Errorf("after a delete CustomChanged was called %d times in all", n)
 	}
 }
 

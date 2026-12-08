@@ -28,6 +28,9 @@ func newKeyShell(t *testing.T) *keyShell {
 	t.Helper()
 	ts := openTestShell(t, "", &memPrefs{}, image.Pt(1280, 800), 1)
 	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	// The default EMA and RSI land after the bars, and their labels can widen the price axis, which moves
+	// the bars: a test that notes where they are has to wait for them.
+	waitForStudies(t, ts)
 	ks := &keyShell{testShell: ts}
 	ts.onLetter(func(l string) { ks.letters = append(ks.letters, l) })
 	ts.onDigit(func(d string) { ks.digits = append(ks.digits, d) })
@@ -262,6 +265,7 @@ func TestAltReleasedFirst(t *testing.T) {
 	for _, letters := range []bool{false, true} {
 		ts := openTestShell(t, "", &memPrefs{}, image.Pt(1280, 800), 1)
 		waitForLoad(t, ts.Shell, ts.w, ts.data)
+		waitForStudies(t, ts) // the default EMA and RSI land before the keys, as in newKeyShell
 		ks := &keyShell{testShell: ts}
 		if letters {
 			ks.onLetter(func(l string) { ks.letters = append(ks.letters, l) })

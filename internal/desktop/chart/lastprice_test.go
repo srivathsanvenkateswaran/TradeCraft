@@ -622,7 +622,7 @@ func TestCrosshairMarker(t *testing.T) {
 	// has it.
 	c, _ := typeChart(Line, fixtureBars(t, 400))
 	f := c.last
-	f.ratio, f.hover = 1, 395
+	f.ratio, f.hover, f.hoverPane = 1, 395, 0
 	pt, r, _ := c.crosshairMarker(&f)
 	if x := float32(f.px(f.view.X(395))) + 0.5; pt.X != x || r != 4.5 {
 		t.Errorf("1×: radius %v at column %v, want 4.5 at %v", r, pt.X, x)

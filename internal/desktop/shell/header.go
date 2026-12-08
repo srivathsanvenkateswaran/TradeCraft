@@ -54,6 +54,12 @@ const (
 	moreWidth     = 24
 	chevronWidth  = 8
 	chevronHeight = 4
+	// The Indicators button: the icon's box of indsIcon is indsLeft inside it, its label indsGap after the
+	// icon and indsRight before the button's right edge.
+	indsLeft  = 5
+	indsIcon  = 28
+	indsGap   = 4
+	indsRight = 10
 	// scrollWidth is an arrow at the edge of a header that is wider than the window.
 	scrollWidth = 24
 	// The data sources' dot is statusDot across, in the middle of a box of statusWidth at the right end.
@@ -99,6 +105,7 @@ type header struct {
 	menu, symbol, more kit.Area
 	kind               kit.Area        // the chart-type button (charttype.go)
 	settings           kit.Area        // opens the Settings dialog (settings.go)
+	inds               kit.Area        // the Indicators button (picker.go)
 	left, right        kit.Area        // the arrows of a header wider than the window
 	dot                kit.Hint        // the data sources' dot: a tooltip, and no stop for Tab
 	dotRect            image.Rectangle // where the dot's box was drawn last, in px of the window
@@ -258,8 +265,11 @@ func (s *Shell) headerEvents(gtx layout.Context) {
 	for h.kind.Clicked(gtx) {
 		s.toggleTypeMenu(gtx)
 	}
+	for h.inds.Clicked(gtx) {
+		s.openPicker()
+	}
 	for h.settings.Clicked(gtx) {
-		s.openSettings()
+		s.openChartSettings()
 	}
 	picked := ""
 	for _, b := range h.shownTfs {
@@ -362,6 +372,11 @@ func (s *Shell) layoutHeader(gtx layout.Context, r image.Rectangle) {
 	x += dp(separatorWidth)
 	typeX := x
 	x += dp(typeButtonWidth)
+	indsSeparatorX := x
+	x += dp(separatorWidth)
+	indsX := x
+	indsW := dp(indsLeft) + dp(indsIcon) + dp(indsGap) + th.Measure(gtx, indsLabel, kit.Roomy).X + dp(indsRight)
+	x += indsW
 	content := x + dp(settingsButtonWidth) + dp(statusWidth)
 	h.most = max(0, content-room)
 	h.scroll = max(0, min(h.scroll, h.most))
@@ -416,9 +431,9 @@ func (s *Shell) layoutHeader(gtx layout.Context, r image.Rectangle) {
 	})
 	reveal(&h.symbol, symbolX, pill.X)
 
-	// The separators: after the symbol and after the intervals.
+	// The separators: after the symbol, after the intervals and after the chart type.
 	line := image.Rect(0, 0, max(1, dp(1)), dp(separatorLine))
-	for _, x := range [...]int{separatorX, typeSeparatorX} {
+	for _, x := range [...]int{separatorX, typeSeparatorX, indsSeparatorX} {
 		paint.FillShape(gtx.Ops, th.Border, clip.Rect(line.Add(image.Pt(x+(dp(separatorWidth)-line.Dx())/2, (height-line.Dy())/2))).Op())
 	}
 
@@ -450,6 +465,10 @@ func (s *Shell) layoutHeader(gtx layout.Context, r image.Rectangle) {
 	// The chart type.
 	at(typeX, 0, func() { s.layoutTypeButton(gtx, image.Pt(dp(typeButtonWidth), height), cols) })
 	reveal(&h.kind, typeX, dp(typeButtonWidth))
+
+	// The indicators.
+	at(indsX, 0, func() { s.layoutIndsButton(gtx, image.Pt(indsW, height), cols) })
+	reveal(&h.inds, indsX, indsW)
 
 	// Settings, at the right as on TradingView, before the dot.
 	at(settingsX, 0, func() {
@@ -499,6 +518,26 @@ func (s *Shell) layoutHeader(gtx layout.Context, r image.Rectangle) {
 		over.Pop()
 		pass.Pop()
 	}
+}
+
+// indsLabel is the Indicators button's word, and its name in its tooltip. TradingView's tooltip is
+// "Indicators, metrics, and strategies", of which TradeCraft has the first.
+const indsLabel = "Indicators"
+
+// layoutIndsButton draws the Indicators button in a box of size at the origin: the icon and the word.
+func (s *Shell) layoutIndsButton(gtx layout.Context, size image.Point, cols headerColours) {
+	a, th := &s.header.inds, s.th
+	dp := gtx.Dp
+	if a.Label == "" {
+		a.Label, a.Tip = indsLabel, kit.Tip{Name: indsLabel, Keys: indicatorsKeys}
+	}
+	barFill(gtx, th, image.Rectangle{Max: size}, a, false, cols)
+	t := op.Offset(image.Pt(dp(indsLeft), (size.Y-dp(indsIcon))/2)).Push(gtx.Ops)
+	icons.IndicatorsBar.Draw(gtx, indsIcon, th.Text)
+	t.Pop()
+	x := dp(indsLeft) + dp(indsIcon) + dp(indsGap)
+	barLabel(gtx, th, image.Rect(x, 0, size.X-dp(indsRight), size.Y), indsLabel)
+	a.Layout(gtx, th, size, barRadius)
 }
 
 // barFill draws what is behind a header button in box: nothing; the fill under the pointer; the whole box

@@ -3,6 +3,7 @@ package chart
 import (
 	"fmt"
 	"image"
+	"image/color"
 	"math"
 	"os"
 	"runtime"
@@ -17,6 +18,7 @@ import (
 
 	"tradecraft/internal/desktop/chart/fixture"
 	"tradecraft/internal/desktop/chart/scale"
+	"tradecraft/internal/desktop/theme"
 	"tradecraft/internal/series"
 )
 
@@ -43,8 +45,9 @@ type panner struct {
 
 // newPanner is a panner for the whole fixture in a window of 1280 by 832 dp at 2×, after its warm-up
 // frames. It shows about the last 1,280 bars, or all there are for a type with fewer. There are a few
-// less than that when the price axis gets wider, which leaves the bar spacing as it is.
-func newPanner(tb testing.TB, typ Type, batchPaths bool) *panner {
+// less than that when the price axis gets wider, which leaves the bar spacing as it is. The chart has the
+// studies of studies.
+func newPanner(tb testing.TB, typ Type, batchPaths bool, studies studySet) *panner {
 	tb.Helper()
 	c := New(shaper, Dark)
 	c.BatchPaths = batchPaths
@@ -53,6 +56,16 @@ func newPanner(tb testing.TB, typ Type, batchPaths bool) *panner {
 		Symbol: fixture.Symbol, Tf: fixture.Tf, Provider: fixture.Provider,
 		Bars: fixtureBars(tb, 50000), Time: scale.TimeFormat{TimeVisible: true},
 	})
+	switch studies {
+	case onPrice:
+		c.SetStudies(priceStudies(c.disp.bars))
+	case inPanes:
+		c.SetStudies(paneStudies(c.disp.bars))
+	case withMarkers:
+		c.SetStudies(append(priceStudies(c.disp.bars), markerStudies(c.disp.bars)))
+	case withProfiles:
+		c.SetStudies(append(priceStudies(c.disp.bars), profileStudies(c.disp.bars)...))
+	}
 	p := &panner{c: c, gtx: layout.Context{
 		Ops:         new(op.Ops),
 		Constraints: layout.Exact(image.Pt(2560, 1664)),
@@ -115,6 +128,181 @@ func percentile(times []time.Duration, p int) time.Duration {
 	return times[max(1, len(times)*p/100)-1]
 }
 
+// studySet is which studies a panner's chart has.
+type studySet uint8
+
+const (
+	noStudies    studySet = iota
+	onPrice               // priceStudies
+	inPanes               // paneStudies
+	withMarkers           // priceStudies and markerStudies
+	withProfiles          // priceStudies and profileStudies
+)
+
+// profileStudies is the three volume profiles with their default settings: of the bars in view, of each
+// day, which puts about 54 in view, and of the last 600 bars.
+func profileStudies(bars []series.Candle) []Study {
+	return []Study{
+		{ID: "vpvr", Name: "VPVR", Profile: &Profile{Kind: Visible, Rows: 24, Width: 30, ValueArea: 70}},
+		{ID: "svp", Name: "SVP", Profile: &Profile{Kind: Sessions, Period: "Auto", Rows: 24, Width: 70, ValueArea: 70}},
+		{ID: "frvp", Name: "FRVP", Profile: &Profile{Kind: FixedRange, From: bars[len(bars)-600].Time, Rows: 24, Width: 70, ValueArea: 70}},
+	}
+}
+
+// markerStudies is a study with markers on two bars in five, about 510 of the 1,280 bars in view, half of
+// them with a text, in all positions and shapes and in two colours, as candle patterns and crosses have, and
+// every seventh bar in another colour.
+func markerStudies(bars []series.Candle) Study {
+	green, red, orange := theme.Hex("#26a69a"), theme.Hex("#ef5350"), theme.Hex("#ff9800")
+	st := Study{ID: "patterns", Name: "Patterns", BarColors: make([]color.NRGBA, len(bars))}
+	shapes := []string{"arrowUp", "arrowDown", "circle", "square"}
+	texts := []string{"Doji", "Engulfing", "Cross up", "Hammer"}
+	for i, b := range bars {
+		if i%7 == 0 {
+			st.BarColors[i] = orange
+		}
+		if k := i % 5; k == 0 || k == 3 {
+			m := Marker{Time: b.Time, Position: "belowBar", Shape: shapes[i%4], Color: green}
+			if i%3 == 0 {
+				m.Position, m.Color = "aboveBar", red
+			} else if i%11 == 0 {
+				m.Position = "inBar"
+			}
+			if i%2 == 0 {
+				m.Text = texts[i/2%4]
+			}
+			st.Markers = append(st.Markers, m)
+		}
+	}
+	return st
+}
+
+// paneStudies is a chart with indicators in panes: EMA 21 and Bollinger Bands on the price pane, RSI 14 with
+// its levels in a pane and MACD's line, signal and histogram in another, roughly computed on bars.
+func paneStudies(bars []series.Candle) []Study {
+	all := priceStudies(bars)
+	st := []Study{all[0], all[2]}
+	n := len(bars)
+	ema := func(src []float64, length int) []float64 {
+		vs := make([]float64, n)
+		k := 2 / float64(length+1)
+		for i, v := range src {
+			if vs[i] = v; i > 0 {
+				vs[i] = vs[i-1] + k*(v-vs[i-1])
+			}
+		}
+		return vs
+	}
+	closes := make([]float64, n)
+	gain, loss := make([]float64, n), make([]float64, n)
+	for i, b := range bars {
+		closes[i] = b.Close
+		if i > 0 {
+			d := b.Close - bars[i-1].Close
+			gain[i], loss[i] = max(d, 0), max(-d, 0)
+		}
+	}
+	up, down := ema(gain, 27), ema(loss, 27) // Wilder's 14 is an EMA of 27
+	rsi := make([]float64, n)
+	for i := range rsi {
+		rsi[i] = nan
+		if i >= 14 && up[i]+down[i] > 0 {
+			rsi[i] = 100 * up[i] / (up[i] + down[i])
+		}
+	}
+	fast, slow := ema(closes, 12), ema(closes, 26)
+	macd := make([]float64, n)
+	for i := range macd {
+		macd[i] = fast[i] - slow[i]
+	}
+	signal := ema(macd, 9)
+	hist := make([]float64, n)
+	cols := make([]color.NRGBA, n)
+	for i := range hist {
+		hist[i] = macd[i] - signal[i]
+		switch rising := i > 0 && hist[i] >= hist[i-1]; {
+		case hist[i] >= 0 && rising:
+			cols[i] = theme.Hex("#26a69a")
+		case hist[i] >= 0:
+			cols[i] = theme.Hex("#b2dfdb")
+		case rising:
+			cols[i] = theme.Hex("#ffcdd2")
+		default:
+			cols[i] = theme.Hex("#ff5252")
+		}
+	}
+	return append(st,
+		Study{ID: "rsi", Name: "RSI 14", Pane: 1, Levels: []float64{30, 70},
+			Series: []Series{{Kind: LineSeries, Label: "RSI", Color: theme.Hex("#7e57c2"), Values: rsi}}},
+		Study{ID: "macd", Name: "MACD 12 26 9", Pane: 2, Series: []Series{
+			{Kind: HistogramSeries, Label: "Histogram", Color: theme.Hex("#26a69a"), Values: hist, Colors: cols},
+			{Kind: LineSeries, Label: "MACD", Color: theme.Hex("#2962ff"), Values: macd},
+			{Kind: LineSeries, Label: "Signal", Color: theme.Hex("#ff6d00"), Values: signal},
+		}})
+}
+
+// priceStudies is what a price pane with several indicators has: EMA 21 and EMA 50, Bollinger Bands'
+// three lines and Parabolic SAR's dots, roughly computed on bars.
+func priceStudies(bars []series.Candle) []Study {
+	n := len(bars)
+	ema := func(length int) []float64 {
+		vs := make([]float64, n)
+		k := 2 / float64(length+1)
+		for i, b := range bars {
+			if vs[i] = b.Close; i > 0 {
+				vs[i] = vs[i-1] + k*(b.Close-vs[i-1])
+			}
+		}
+		return vs
+	}
+	const window = 20
+	mid, upper, lower := make([]float64, n), make([]float64, n), make([]float64, n)
+	sar := make([]float64, n)
+	for i := range bars {
+		mid[i], upper[i], lower[i] = nan, nan, nan
+		if i >= window-1 {
+			sum, sq := 0.0, 0.0
+			for _, b := range bars[i-window+1 : i+1] {
+				sum, sq = sum+b.Close, sq+b.Close*b.Close
+			}
+			m := sum / window
+			sd := math.Sqrt(max(0, sq/window-m*m))
+			mid[i], upper[i], lower[i] = m, m+2*sd, m-2*sd
+		}
+		// The SAR's side changes every 30 bars.
+		if sar[i] = bars[i].Low * 0.995; i/30%2 == 1 {
+			sar[i] = bars[i].High * 1.005
+		}
+	}
+	line := func(label, col string, vs []float64) Series {
+		return Series{Kind: LineSeries, Label: label, Color: theme.Hex(col), Width: 1, Values: vs}
+	}
+	return []Study{
+		{ID: "ema21", Name: "EMA 21", Series: []Series{line("EMA", "#2962ff", ema(21))}},
+		{ID: "ema50", Name: "EMA 50", Series: []Series{line("EMA", "#ff9800", ema(50))}},
+		{ID: "bb", Name: "BB 20 2", Series: []Series{line("Basis", "#2962ff", mid), line("Upper", "#f23645", upper), line("Lower", "#089981", lower)}},
+		{ID: "sar", Name: "SAR", Series: []Series{{Kind: DotsSeries, Label: "SAR", Color: theme.Hex("#2962ff"), Values: sar}}},
+	}
+}
+
+// panCase is a chart that the budget is measured for.
+type panCase struct {
+	name    string
+	typ     Type
+	studies studySet
+}
+
+// panCases is what the budget is measured for: every chart type, candles with priceStudies and candles with
+// paneStudies, and candles with priceStudies and markerStudies or profileStudies. Those with studies have the bound of the other
+// types.
+var panCases = func() (cs []panCase) {
+	for _, typ := range Types {
+		cs = append(cs, panCase{typ.ID(), typ, noStudies})
+	}
+	return append(cs, panCase{"candles-studies", Candles, onPrice}, panCase{"candles-panes", Candles, inPanes},
+		panCase{"candles-markers", Candles, withMarkers}, panCase{"candles-profiles", Candles, withProfiles})
+}()
+
 // drawings is the ways to draw rectangles (see Chart.BatchPaths). Every type has some, if only the grid
 // and the price line. The budgets are for both. The first is the default.
 var drawings = []struct {
@@ -133,12 +321,12 @@ func TestOpBuildBudget(t *testing.T) {
 	if !ok {
 		t.Fatalf(`TRADECRAFT_PERF_BUDGET is %q, not "ci" or "mac"`, env)
 	}
-	for _, typ := range Types {
+	for _, pc := range panCases {
 		for _, drawing := range drawings {
-			t.Run(typ.ID()+"/"+drawing.name, func(t *testing.T) {
-				times := newPanner(t, typ, drawing.batchPaths).run(t, timedFrames)
-				p99, bound := percentile(times, 99), budget[typ == Candles]
-				t.Logf("%s as %s: p50 %v, p95 %v, p99 %v of at most %v", typ.ID(), drawing.name, percentile(times, 50), percentile(times, 95), p99, bound)
+			t.Run(pc.name+"/"+drawing.name, func(t *testing.T) {
+				times := newPanner(t, pc.typ, drawing.batchPaths, pc.studies).run(t, timedFrames)
+				p99, bound := percentile(times, 99), budget[pc.typ == Candles && pc.studies == noStudies]
+				t.Logf("%s as %s: p50 %v, p95 %v, p99 %v of at most %v", pc.name, drawing.name, percentile(times, 50), percentile(times, 95), p99, bound)
 				if p99 > bound {
 					t.Errorf("p99 is %v, over %v", p99, bound)
 				}
@@ -163,7 +351,7 @@ func TestLiveUpdateTimes(t *testing.T) {
 	const updates = 500
 	for _, typ := range Types {
 		t.Run(typ.ID(), func(t *testing.T) {
-			p := newPanner(t, typ, false)
+			p := newPanner(t, typ, false, noStudies)
 			woke := make(chan struct{}, 1)
 			p.c.Wake = func() { woke <- struct{}{} }
 			defer p.c.Close()
@@ -220,9 +408,9 @@ func TestLiveUpdateTimes(t *testing.T) {
 // the shaper, which does allocate.
 func TestBodyReusesItsBuffers(t *testing.T) {
 	const frames, most = 50, 16 << 10
-	for _, typ := range Types {
+	for _, pc := range panCases {
 		for _, drawing := range drawings {
-			p := newPanner(t, typ, drawing.batchPaths)
+			p := newPanner(t, pc.typ, drawing.batchPaths, pc.studies)
 			draw := func() {
 				for range frames {
 					p.pan()
@@ -235,18 +423,18 @@ func TestBodyReusesItsBuffers(t *testing.T) {
 			draw()
 			runtime.ReadMemStats(&after)
 			if n := (after.TotalAlloc - before.TotalAlloc) / frames; n > most {
-				t.Errorf("%s as %s: %d bytes a frame, over %d", typ.ID(), drawing.name, n, most)
+				t.Errorf("%s as %s: %d bytes a frame, over %d", pc.name, drawing.name, n, most)
 			}
 		}
 	}
 }
 
-// BenchmarkLayoutPanning is the same frames for each chart type, and for candles drawn as paths instead
+// BenchmarkLayoutPanning is the same frames for each of panCases, and for candles drawn as paths instead
 // of rectangles (see Chart.BatchPaths).
 func BenchmarkLayoutPanning(b *testing.B) {
-	run := func(name string, typ Type, batchPaths bool) {
+	run := func(name string, typ Type, batchPaths bool, studies studySet) {
 		b.Run(name, func(b *testing.B) {
-			p := newPanner(b, typ, batchPaths)
+			p := newPanner(b, typ, batchPaths, studies)
 			b.ReportAllocs()
 			b.ResetTimer()
 			times := p.run(b, b.N)
@@ -259,8 +447,40 @@ func BenchmarkLayoutPanning(b *testing.B) {
 			}
 		})
 	}
-	for _, typ := range Types {
-		run(typ.ID(), typ, false)
+	for _, pc := range panCases {
+		run(pc.name, pc.typ, false, pc.studies)
 	}
-	run("candles-paths", Candles, true)
+	run("candles-paths", Candles, true, noStudies)
+}
+
+// BenchmarkPlaceMarks is placing markerStudies' 20,000 markers and its bar colours on the fixture's 50,000
+// bars: all of them, as after new studies, and after a live tick that only changes the last bar's prices,
+// which places nothing.
+func BenchmarkPlaceMarks(b *testing.B) {
+	c := New(shaper, Dark)
+	bars := fixtureBars(b, 50000)
+	c.SetSeries(&Data{Symbol: fixture.Symbol, Tf: fixture.Tf, Provider: fixture.Provider, Bars: bars})
+	c.SetStudies([]Study{markerStudies(c.disp.bars)})
+	c.placeMarks()
+	if n := len(c.markState.marks); n < 19000 {
+		b.Fatalf("%d markers", n)
+	}
+	b.Run("all", func(b *testing.B) {
+		for b.Loop() {
+			c.marksChanged()
+			c.placeMarks()
+		}
+	})
+	b.Run("tick", func(b *testing.B) {
+		last := c.data.Bars[len(c.data.Bars)-1]
+		builds := c.markState.builds
+		for b.Loop() {
+			last.Close += 0.01
+			c.UpdateLastBar(last, nil)
+			c.placeMarks()
+		}
+		if c.markState.builds != builds {
+			b.Fatal("a tick placed the markers again")
+		}
+	})
 }

@@ -26,16 +26,27 @@ type Profile struct {
 // VolumeProfileOf builds the profile of bars in rows rows, with a value area of valueAreaPct percent.
 // It returns nil when the bars have no price range or no volume (JS VolumeProfile.profile).
 func VolumeProfileOf(bars []series.Candle, rows int, valueAreaPct float64) *Profile {
+	p := &Profile{}
+	if !VolumeProfileInto(p, bars, rows, valueAreaPct) {
+		return nil
+	}
+	return p
+}
+
+// VolumeProfileInto is VolumeProfileOf into p, in the slices p has where they hold rows values, so that
+// a chart can build profiles as it draws without garbage. It returns false where VolumeProfileOf
+// returns nil, and p is then not a profile.
+func VolumeProfileInto(p *Profile, bars []series.Candle, rows int, valueAreaPct float64) bool {
 	hi, lo := math.Inf(-1), math.Inf(1)
 	for _, b := range bars {
 		hi = jsMax(hi, b.High)
 		lo = jsMin(lo, b.Low)
 	}
 	if math.IsNaN(hi) || math.IsInf(hi, 0) || hi <= lo || rows <= 0 {
-		return nil
+		return false
 	}
 	step := (hi - lo) / float64(rows)
-	up, down := make([]float64, rows), make([]float64, rows)
+	up, down, total := zeros(p.Up, rows), zeros(p.Down, rows), zeros(p.Total, rows)
 	for _, b := range bars {
 		v := orZero(b.Volume)
 		if v == 0 {
@@ -52,14 +63,14 @@ func VolumeProfileOf(bars []series.Candle, rows int, valueAreaPct float64) *Prof
 			side[k] += share
 		}
 	}
-	total := make([]float64, rows)
 	sum := 0.0
 	for k := range total {
 		total[k] = up[k] + down[k]
 		sum += total[k]
 	}
+	*p = Profile{Up: up, Down: down, Total: total}
 	if sum == 0 || math.IsNaN(sum) {
-		return nil
+		return false
 	}
 	poc := 0
 	for k, t := range total {
@@ -88,7 +99,18 @@ func VolumeProfileOf(bars []series.Candle, rows int, valueAreaPct float64) *Prof
 	for _, t := range total {
 		mx = jsMax(mx, t)
 	}
-	return &Profile{Lo: lo, Step: step, Up: up, Down: down, Total: total, POC: poc, VALow: a, VAHigh: z, Max: mx}
+	*p = Profile{Lo: lo, Step: step, Up: up, Down: down, Total: total, POC: poc, VALow: a, VAHigh: z, Max: mx}
+	return true
+}
+
+// zeros is n zeros in s if it has room for them, or in a new slice.
+func zeros(s []float64, n int) []float64 {
+	if cap(s) < n {
+		return make([]float64, n)
+	}
+	s = s[:n]
+	clear(s)
+	return s
 }
 
 // ProfilePeriod is the session length a session volume profile uses: the choice lower-cased, or for

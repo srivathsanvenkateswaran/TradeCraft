@@ -19,7 +19,7 @@ func settingsShell(t *testing.T, stateJSON string) *testShell {
 	t.Helper()
 	ts := headerShell(t, stateJSON)
 	press(t, ts.w, settingsName)
-	if !ts.settings.dialog.IsOpen(&ts.host) {
+	if !ts.chartSettings.dialog.IsOpen(&ts.host) {
 		t.Fatal("a click on the header's Settings button didn't open the dialog")
 	}
 	ts.w.Frame()
@@ -37,7 +37,7 @@ func (ts *testShell) section(t *testing.T, name string) {
 // widest label of the section's rows with a control, after which the controls start.
 func (ts *testShell) retype(t *testing.T, label, widest, text string) {
 	t.Helper()
-	card := ts.settings.dialog.Rect()
+	card := ts.chartSettings.dialog.Rect()
 	row, ok := findIn(ts.w, card, label)
 	if !ok {
 		t.Fatalf("the dialog has no row %q", label)
@@ -91,7 +91,7 @@ func TestSettingsButton(t *testing.T) {
 		t.Error("the menu bar's Settings… is disabled")
 	}
 	press(t, ts.w, settingsName)
-	d := &ts.settings.dialog
+	d := &ts.chartSettings.dialog
 	if !d.IsOpen(&ts.host) {
 		t.Fatal("a click didn't open the dialog")
 	}
@@ -132,7 +132,7 @@ func TestSettingsButton(t *testing.T) {
 // the number of bars, the volume, the grid's lines and the margins.
 func TestSettingsShowsTheState(t *testing.T) {
 	ts := settingsShell(t, `{"settings":{"bars":4500,"utc":true,"volume":false,"look":{"grid":"vert","marginTop":25,"marginBottom":0}}}`)
-	d := &ts.settings
+	d := &ts.chartSettings
 	if got := d.tabs.Labels; strings.Join(got, ", ") != "Symbol, Status line, Canvas" {
 		t.Errorf("the sections are %q", got)
 	}
@@ -179,7 +179,7 @@ func TestSettingsShowsTheState(t *testing.T) {
 	// A state without settings shows the defaults: local time, 3000 bars, the volume, both kinds of line,
 	// and TradingView's margins of 10% and 8%.
 	ts = settingsShell(t, "")
-	d = &ts.settings
+	d = &ts.chartSettings
 	if d.zone.Value != zoneLocal || d.bars.Text() != "3000" || !d.volume.Value || !d.vert.Value || !d.horz.Value || d.top.Text() != "10" || d.bottom.Text() != "8" {
 		t.Errorf("the defaults are zone %d, %q bars, volume %v, lines %v and %v, margins %q and %q",
 			d.zone.Value, d.bars.Text(), d.volume.Value, d.vert.Value, d.horz.Value, d.top.Text(), d.bottom.Text())
@@ -201,7 +201,7 @@ func TestSaveSettings(t *testing.T) {
 	press(t, ts.w, "Volume")
 	asked := len(ts.data.calls())
 	press(t, ts.w, "Ok")
-	if ts.settings.dialog.IsOpen(&ts.host) {
+	if ts.chartSettings.dialog.IsOpen(&ts.host) {
 		t.Fatal("Ok left the dialog open")
 	}
 	if writes != 1 {
@@ -295,7 +295,7 @@ func TestSettingsPreview(t *testing.T) {
 	writes := 0
 	stop := ts.store.Subscribe(func(state.Change) { writes++ })
 	defer stop()
-	d := &ts.settings
+	d := &ts.chartSettings
 
 	// The time zone: the select has TradingView's first row and the clock's local time.
 	if len(d.zone.Options) != 2 || d.zone.Options[zoneUTC] != "UTC" || d.zone.Options[zoneLocal] != "(UTC+5:30) Local time" {
@@ -383,7 +383,7 @@ func TestCancel(t *testing.T) {
 		t.Fatal("the changes didn't show before Cancel")
 	}
 	press(t, ts.w, "Cancel")
-	if ts.settings.dialog.IsOpen(&ts.host) {
+	if ts.chartSettings.dialog.IsOpen(&ts.host) {
 		t.Fatal("Cancel left the dialog open")
 	}
 	if !ts.chart.ShowVolume || ts.chart.NoHorzGrid || ts.chart.Margins != chart.DefaultMargins {
@@ -401,7 +401,7 @@ func TestCancel(t *testing.T) {
 	// The dialog opens again with what the state has, on the section it was left on.
 	press(t, ts.w, settingsName)
 	ts.w.Frame()
-	d := &ts.settings
+	d := &ts.chartSettings
 	if d.tabs.Selected != 2 || d.bars.Text() != "2500" || !d.volume.Value || !d.horz.Value || d.top.Text() != "10" {
 		t.Errorf("opened again: section %d, %q bars, volume %v, horizontal lines %v, top %q", d.tabs.Selected, d.bars.Text(), d.volume.Value, d.horz.Value, d.top.Text())
 	}
@@ -427,7 +427,7 @@ func TestClosingKeeps(t *testing.T) {
 			ts.w.Press(key.NameReturn, 0)
 		}
 		ts.w.Frame()
-		if ts.settings.dialog.IsOpen(&ts.host) {
+		if ts.chartSettings.dialog.IsOpen(&ts.host) {
 			t.Fatalf("%s left the dialog open", how)
 		}
 		if got := ts.settingsJSON(t); string(got["volume"]) != "false" {
@@ -443,7 +443,7 @@ func TestClosingKeeps(t *testing.T) {
 // chart has it, on the chart at once and in the state with Ok.
 func TestApplyDefaults(t *testing.T) {
 	ts := settingsShell(t, `{"settings":{"bars":4500,"utc":true,"volume":false,"look":{"up":"#00ff00","grid":"none","marginTop":25,"marginBottom":3}}}`)
-	d := &ts.settings
+	d := &ts.chartSettings
 	r := button(t, ts.w, "Template")
 	card := d.dialog.Rect()
 	if r.Dx() != 100 || r.Dy() != 34 || r.Min.X != card.Min.X+20 || r.Max.Y != card.Max.Y-16 {
@@ -491,7 +491,7 @@ func TestDataDirLine(t *testing.T) {
 	waitForLoad(t, ts.Shell, ts.w, ts.data)
 	press(t, ts.w, settingsName)
 	ts.w.Frame()
-	card := ts.settings.dialog.Rect()
+	card := ts.chartSettings.dialog.Rect()
 	r, ok := findIn(ts.w, card, line)
 	if !ok {
 		t.Fatalf("the dialog doesn't say %q", line)
@@ -509,7 +509,7 @@ func TestDataDirLine(t *testing.T) {
 	}
 }
 
-// The dialog's sizes are tradingview.com's (measurements file, 19): a card of 750 dp, the sections in a
+// The dialog's sizes are tradingview.com's (measurements file, 23): a card of 750 dp, the sections in a
 // column of 206 dp that starts 20 dp from the card's left and 76 from its top, rows of 40 dp; the settings
 // from 246 dp, under 16 dp, a heading's row of 32 dp and rows of 50 dp with controls of 34 dp; checkboxes
 // of 18 dp; the foot's buttons 34 dp high, 16 dp from the card's bottom and 20 from its sides.
@@ -520,7 +520,7 @@ func TestSettingsDialogSizes(t *testing.T) {
 		press(t, ts.w, settingsName)
 		ts.w.Frame()
 		px := func(dp int) int { return dp * scale }
-		d := &ts.settings
+		d := &ts.chartSettings
 		card := d.dialog.Rect()
 		if card.Dx() != px(750) || card.Min.X != px(265) {
 			t.Errorf("at %d× the card is %v, want 750 dp wide in the window's middle", scale, card)

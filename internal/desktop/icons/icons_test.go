@@ -54,6 +54,8 @@ func TestTheShellsIcons(t *testing.T) {
 		"TypeLine": TypeLine, "TypeLinemarkers": TypeLinemarkers, "TypeStep": TypeStep, "TypeArea": TypeArea,
 		"TypeBaseline": TypeBaseline, "TypeColumns": TypeColumns, "TypeRenko": TypeRenko,
 		"TypeLinebreak": TypeLinebreak, "TypeRange": TypeRange, "TypeKagi": TypeKagi, "TypePnf": TypePnf,
+		// The Indicators button and dialog (Task 41).
+		"IndicatorsBar": IndicatorsBar, "Scripts": Scripts,
 		// The rail's one button (Task 32).
 		"Watchlist": Watchlist,
 		// The watchlist's titles: the mark of the sorted one, and what goes back to the list's own order

@@ -151,7 +151,7 @@ func TestLegendTitleShowsWithoutPrices(t *testing.T) {
 	var r input.Router
 	var ops op.Ops
 	layoutFrame(c, &r, &ops)
-	if c.Status() != Ready || !showsText(c, &ops, title, 13, font.SemiBold) {
+	if c.Status() != Ready || !showsText(c, &ops, title, 16, font.Normal) {
 		t.Fatalf("with prices: status %v, no title", c.Status())
 	}
 	priced := c.last
@@ -160,10 +160,10 @@ func TestLegendTitleShowsWithoutPrices(t *testing.T) {
 	if c.Status() != NoPrices {
 		t.Fatalf("status %v", c.Status())
 	}
-	if !showsText(c, &ops, title, 13, font.SemiBold) {
+	if !showsText(c, &ops, title, 16, font.Normal) {
 		t.Fatal("no title without prices")
 	}
-	if showsText(c, &ops, "—", 12, c.Theme.SmallWeight) {
+	if showsText(c, &ops, "—", 13, c.Theme.SmallWeight) {
 		t.Fatal("the price row is drawn too")
 	}
 	// The title is where it is with prices: the legend draws its rows at the same offset from the chart's
@@ -196,7 +196,7 @@ func TestEmptyChartShowsItsTitle(t *testing.T) {
 		if c.Status() != tc.want {
 			t.Fatalf("%s: status %v", tc.name, c.Status())
 		}
-		if !showsText(c, &ops, title, 13, font.SemiBold) {
+		if !showsText(c, &ops, title, 16, font.Normal) {
 			t.Errorf("%s: no title", tc.name)
 		}
 		if showsText(c, &ops, "100.00", fontSize, font.Normal) {
@@ -204,7 +204,7 @@ func TestEmptyChartShowsItsTitle(t *testing.T) {
 		}
 		// Each value is "∅", as on TradingView: O∅ H∅ L∅ C∅ ∅ (∅%).
 		w := c.Theme.SmallWeight
-		if !showsText(c, &ops, "O", 12, w) || !showsText(c, &ops, "∅", 12, w) || !showsText(c, &ops, "∅ (∅%)", 12, w) {
+		if !showsText(c, &ops, "O", 13, w) || !showsText(c, &ops, "∅", 13, w) || !showsText(c, &ops, "∅ (∅%)", 13, w) {
 			t.Errorf("%s: no values row", tc.name)
 		}
 	}
@@ -215,7 +215,7 @@ func TestEmptyChartShowsItsTitle(t *testing.T) {
 	var lr input.Router
 	var lops op.Ops
 	layoutFrame(c, &lr, &lops)
-	if w := c.Theme.SmallWeight; showsText(c, &lops, "O", 12, w) || !showsText(c, &lops, "∅ (∅%)", 12, w) {
+	if w := c.Theme.SmallWeight; showsText(c, &lops, "O", 13, w) || !showsText(c, &lops, "∅ (∅%)", 13, w) {
 		t.Error("a line chart's empty legend has the wrong values")
 	}
 	// Without data there is nothing to name.
@@ -223,7 +223,7 @@ func TestEmptyChartShowsItsTitle(t *testing.T) {
 	var r input.Router
 	var ops op.Ops
 	layoutFrame(c, &r, &ops)
-	if c.Status() != NoData || showsText(c, &ops, " · ", 13, font.SemiBold) {
+	if c.Status() != NoData || showsText(c, &ops, " · ", 16, font.Normal) {
 		t.Errorf("without data: status %v", c.Status())
 	}
 }
