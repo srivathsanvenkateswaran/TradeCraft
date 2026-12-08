@@ -1,7 +1,8 @@
 #!/bin/sh
 # The shell, what the page links beside it (internal/webclient and internal/state/remote, the page's
-# state), and what they are made of must run in a browser: no server, no providers, no network, no files, no cgo. Run it from the repository's root. It
-# prints nothing when the rule holds, and fails with what breaks it otherwise.
+# state), and what they are made of must run in a browser: no server, no providers, no network, no
+# files, no cgo. Run it from the repository's root. It prints nothing when the rule holds, and fails with
+# what breaks it otherwise.
 #
 # What they may be made of, of this module, is a list: allowed below. None of those packages may
 # import os, syscall, net/http or runtime/cgo itself. internal/state is on the list, and free of that rule,

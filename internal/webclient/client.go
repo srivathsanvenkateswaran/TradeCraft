@@ -30,8 +30,8 @@ type Fetcher interface {
 	Do(ctx context.Context, r Request) (status int, body []byte, err error)
 }
 
-// Client is the shell's Data in a page, and the remote.Transport of the page's state. Its fields aren't changed once it is used, and its methods may be
-// called from any goroutine.
+// Client is the shell's Data in a page, and the remote.Transport of the page's state. Its fields aren't
+// changed once it is used, and its methods may be called from any goroutine.
 type Client struct {
 	Fetch Fetcher
 	Dial  func(ctx context.Context, url string) (live.Conn, error) // the browser's WebSocket; nil: polling only
