@@ -285,6 +285,87 @@ func (c *Chart) axisText(gtx layout.Context, s string, col color.NRGBA, w font.W
 	drawAt(gtx.Ops, m.Stop(), image.Pt(x, base-(d.Size.Y-d.Baseline)))
 }
 
+// axisValue is axisText for a text that is another one in nearly every frame while the chart moves: a label
+// of the price axis with the last bar in view's price, its volume or an indicator's value, and the countdown.
+//
+// Gio keeps the path of a run of glyphs and builds a new one for a text it hasn't drawn yet, 40 KB or so of
+// garbage each, and its renderer a new vertex buffer for that path. With an RSI and a MACD that was 460 KB
+// in every frame of a pan. So such a text is painted glyph by glyph, each from a path that is kept
+// (glyphPath), and has the pixels of the same text as one path.
+func (c *Chart) axisValue(gtx layout.Context, s string, col color.NRGBA, w font.Weight, x, base int) {
+	m := op.Record(gtx.Ops)
+	fnt := c.Theme.Font
+	fnt.Weight = w
+	params := text.Parameters{Font: fnt, PxPerEm: fixed.I(gtx.Sp(fontSize)), MaxLines: 1, MaxWidth: 1 << 20, Locale: gtx.Locale}
+	space := c.spaceGlyph(params)
+	c.shaper.LayoutString(params, s)
+	baseline, first := 0, true
+	for g, ok := c.shaper.NextGlyph(); ok; g, ok = c.shaper.NextGlyph() {
+		if first {
+			baseline, first = int(g.Y), false
+		}
+		if g.Bounds.Min.X >= g.Bounds.Max.X {
+			continue // a space
+		}
+		at := op.Offset(image.Pt(g.X.Floor(), int(g.Y))).Push(gtx.Ops)
+		paint.FillShape(gtx.Ops, col, clip.Outline{Path: c.glyphPath(space, g)}.Op())
+		at.Pop()
+	}
+	drawAt(gtx.Ops, m.Stop(), image.Pt(x, base-baseline))
+}
+
+// glyphAt is a glyph, which has its font and size in its ID, and where between two pixels it starts, in
+// 64ths of one.
+type glyphAt struct {
+	id     text.GlyphID
+	phase  fixed.Int26_6
+	offset fixed.Point26_6
+}
+
+// maxGlyphPaths is how many paths glyphPath keeps before it starts again. The digits, a point, a comma and a
+// sign at each of the 64 places would be 832 for one size and weight, of 1 to 3 KB each.
+const maxGlyphPaths = 2048
+
+// glyphPath is the path of g alone, from the pixel it starts in on. The part of a pixel that g starts at is
+// in the path, as a glyph's place after a space: Gio's renderer keeps a path's pixels whatever its offset
+// is (v0.10.3, gpu.go), so the path is only ever moved by whole pixels. The chart keeps the paths itself:
+// Gio's own 1,000 are shared with every other text of the window.
+func (c *Chart) glyphPath(space text.GlyphID, g text.Glyph) clip.PathSpec {
+	key := glyphAt{g.ID, g.X & 63, g.Offset}
+	if p, ok := c.glyphPaths[key]; ok {
+		return p
+	}
+	if c.glyphPaths == nil || len(c.glyphPaths) >= maxGlyphPaths {
+		c.glyphPaths = map[glyphAt]clip.PathSpec{}
+	}
+	pair := [2]text.Glyph{{ID: space}, {ID: g.ID, X: key.phase, Offset: g.Offset}}
+	p := c.shaper.Shape(pair[:])
+	c.glyphPaths[key] = p
+	return p
+}
+
+// spaceGlyph is the space's glyph in the font and size of params. It lays a text out, so it comes before
+// the text that the glyphs are for.
+func (c *Chart) spaceGlyph(params text.Parameters) text.GlyphID {
+	key := spaceKey{params.PxPerEm, params.Font.Weight}
+	space, ok := c.spaces[key]
+	if ok {
+		return space
+	}
+	c.shaper.LayoutString(params, " ")
+	for g, more := c.shaper.NextGlyph(); more; g, more = c.shaper.NextGlyph() {
+		space = g.ID
+		break
+	}
+	for _, more := c.shaper.NextGlyph(); more; _, more = c.shaper.NextGlyph() {
+	}
+	if c.spaces == nil {
+		c.spaces = map[spaceKey]text.GlyphID{}
+	}
+	c.spaces[key] = space
+	return space
+}
+
 // axisFontPx is the size the axes' text is drawn in, in device pixels.
 func axisFontPx(gtx layout.Context) float64 { return float64(gtx.Sp(fontSize)) }
 

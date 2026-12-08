@@ -484,3 +484,36 @@ func BenchmarkPlaceMarks(b *testing.B) {
 		}
 	})
 }
+
+// TestTagsOfNewValuesLeaveNoGarbage is that the labels on the price axes cost next to nothing while the
+// chart pans through its history: the last bar in view is another one in each frame, and with it the last
+// price, the volume and every indicator's value. A path for each new text would be 40 KB or so (see
+// axisValue). What is left is the shaper laying each new text out, 6 to 9 KB.
+func TestTagsOfNewValuesLeaveNoGarbage(t *testing.T) {
+	const frames, most = 200, 64 << 10
+	for _, studies := range []studySet{onPrice, inPanes} {
+		p := newPanner(t, Candles, false, studies)
+		p.c.SetHover(f32.Pt(-1, -1))
+		draw := func() {
+			texts := map[string]bool{}
+			for range frames {
+				p.c.Pan(3)
+				p.layout()
+				texts[p.c.last.ps.Conv.PriceLabel(p.c.disp.bars[p.c.last.tagIdx].Close)] = true
+			}
+			if len(texts) < frames*3/4 {
+				t.Fatalf("%d last prices in %d frames: the pan doesn't show a new bar in each", len(texts), frames)
+			}
+		}
+		for range 5 {
+			draw() // every glyph at every place between two pixels it comes to
+		}
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		draw()
+		runtime.ReadMemStats(&after)
+		if n := (after.TotalAlloc - before.TotalAlloc) / frames; n > most {
+			t.Errorf("studies %v: %d bytes a frame, over %d", studies, n, most)
+		}
+	}
+}

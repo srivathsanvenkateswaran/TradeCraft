@@ -10,6 +10,7 @@ import (
 	"gioui.org/font"
 	"gioui.org/io/input"
 	"gioui.org/io/key"
+	"gioui.org/layout"
 	"gioui.org/op"
 
 	"tradecraft/internal/desktop/chart/scale"
@@ -407,18 +408,30 @@ func showsAxisText(c *Chart, o *op.Ops, s string) bool {
 	return showsAxisTextIn(c, o, s, c.Theme.SmallWeight)
 }
 
-// showsAxisTextIn is whether o draws s in the axes' size and in weight w. The shaper keeps one path for a
-// string in a weight, so drawing it again reaches the same op lists.
+// showsAxisTextIn is whether o draws s in the axes' size and in weight w, as one path (axisText) or glyph by
+// glyph (axisValue, which the labels of the last values and the countdown are drawn with). The shaper keeps
+// one path for a string in a weight, and the chart one for a glyph at a place between two pixels, so
+// drawing it again reaches the same op lists.
 func showsAxisTextIn(c *Chart, o *op.Ops, s string, w font.Weight) bool {
-	gtx := c.gtx()
-	c.axisText(gtx, s, c.Theme.Text, w, 0, 0)
-	want, got := dump(gtx.Ops), dump(o)
-	for l := range want.lists {
-		if _, ok := got.lists[l]; !ok && l != unsafe.Pointer(&gtx.Ops.Internal) {
-			return false
+	got := dump(o)
+	for _, draw := range []func(layout.Context){
+		func(gtx layout.Context) { c.axisText(gtx, s, c.Theme.Text, w, 0, 0) },
+		func(gtx layout.Context) { c.axisValue(gtx, s, c.Theme.Text, w, 0, 0) },
+	} {
+		gtx := c.gtx()
+		draw(gtx)
+		want := dump(gtx.Ops)
+		all := len(want.lists) > 1
+		for l := range want.lists {
+			if _, ok := got.lists[l]; !ok && l != unsafe.Pointer(&gtx.Ops.Internal) {
+				all = false
+			}
+		}
+		if all {
+			return true
 		}
 	}
-	return len(want.lists) > 1
+	return false
 }
 
 // The ticks, the last price and the crosshair's price are all in the mode's units, also right after

@@ -1248,6 +1248,34 @@ func TestValueTextIsLikeALabel(t *testing.T) {
 	}
 }
 
+// A label of the price axis painted glyph by glyph (axisValue) looks like the same text as one path
+// (axisText): every glyph starts at the 64th of a pixel that the shaper gave it.
+func TestAxisValueIsLikeAxisText(t *testing.T) {
+	size := image.Pt(400, 60)
+	for _, ratio := range []float32{1, 1.5, 2} {
+		for _, s := range []string{"51,960.00", "0.00001234", "−138.27", "470.82 K", "1,111.11", "07:59:41", "2D 11h"} {
+			c := New(shaper, Dark)
+			render := func(draw func(gtx layout.Context)) *image.RGBA {
+				var ops op.Ops
+				paint.FillShape(&ops, c.Theme.Bg, clip.Rect{Max: size}.Op())
+				draw(layout.Context{Ops: &ops, Metric: unit.Metric{PxPerDp: ratio, PxPerSp: ratio}})
+				return goldentest.Render(t, &ops, size)
+			}
+			want := render(func(gtx layout.Context) { c.axisText(gtx, s, c.Theme.Text, c.Theme.SmallWeight, 7, 31) })
+			got := render(func(gtx layout.Context) { c.axisValue(gtx, s, c.Theme.Text, c.Theme.SmallWeight, 7, 31) })
+			// How Gio rasterises a path depends a little on where in its texture the path is (see goldentest),
+			// which is up to 7 of 255 here. A glyph an eighth of a pixel off would change its edges by 32.
+			if bad, _ := goldentest.Diff(want, got, 16); bad > 0 {
+				t.Errorf("%q at %g×: %d pixels differ by more than 16", s, ratio, bad)
+			}
+			blank := render(func(layout.Context) {})
+			if ink, _ := goldentest.Diff(blank, want, 0); ink < 40 {
+				t.Errorf("%q at %g×: the text has only %d pixels", s, ratio, ink)
+			}
+		}
+	}
+}
+
 // The text has the pixels of Gio's own label, also where it is cut into more than one path.
 func TestLabelPixelsAreLikeGios(t *testing.T) {
 	const s = "EMA 200 of the average of high, low and close, 1 day"

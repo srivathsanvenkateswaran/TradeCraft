@@ -19,6 +19,7 @@ import (
 	"gioui.org/f32"
 	"gioui.org/io/key"
 	"gioui.org/op"
+	"gioui.org/op/clip"
 	"gioui.org/text"
 
 	"tradecraft/internal/desktop/chart/scale"
@@ -97,9 +98,10 @@ type Chart struct {
 	// the price pane there is no button to show them again, and nothing is hidden.
 	LegendCollapsed bool
 
-	leg    legendState               // see legend.go, legend_rows.go and legend_input.go
-	modes  scaleState                // the A and L buttons on the price axis (scalebuttons.go)
-	spaces map[spaceKey]text.GlyphID // see valueText
+	leg        legendState               // see legend.go, legend_rows.go and legend_input.go
+	modes      scaleState                // the A and L buttons on the price axis (scalebuttons.go)
+	spaces     map[spaceKey]text.GlyphID // see spaceGlyph
+	glyphPaths map[glyphAt]clip.PathSpec // see glyphPath
 
 	status       Status    // see Status
 	loadingSince time.Time // the frame's time when loading dots were first drawn, zero while there are none
