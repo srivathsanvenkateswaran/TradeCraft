@@ -111,6 +111,7 @@ func open(client *webclient.Client, goos string, wake func()) (*shell.Shell, *re
 	sh = shell.New(shell.Config{
 		State: st, Data: client, Prefs: localPrefs{}, GOOS: goos,
 		Web: true, Now: time.Now, Wake: wake, OpenURL: openTab, DataDir: st.DataDir(),
+		Visible: pageVisible,
 	})
 	if err := st.LoadErr(); err != nil {
 		sh.Toast(fmt.Sprintf(loadErrText, err), kit.Failure, loadErrToast)

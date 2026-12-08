@@ -256,6 +256,18 @@ If you run [PTQ](https://www.part-timequant.com/) on the same computer (`ptq ser
 
 TradeCraft never sees your PTQ licence key or your exchange keys, never places an order and never arms a strategy. It can only make PTQ do less: engage its stop, or disarm a strategy. It reads the lease `ptq activate` saved on this computer and talks to PTQ on `127.0.0.1:8787` (set `PTQ_URL` to change that). PTQ's builder takes SMA, EMA, RSI, ATR, ROC, standard deviation, Bollinger Bands, MACD, Donchian highs and lows and volume; anything else is refused with the reason rather than approximated.
 
+### The same app in the browser (preview)
+
+The desktop app's window also runs in a browser, compiled to WebAssembly: `tradecraft` and `tradecraft-desktop` serve it at `/app`, beside today's browser version at `/`, which stays the complete one until the new one does everything it does. It shows the chart, the watchlist and the indicators of the same saved state, saves what you change in it, and takes in what is changed elsewhere without a reload. The keyboard, typing, the wheel and touch in a browser are still being built.
+
+```bash
+go generate ./internal/webapp     # build the page (about 5.3 MB gzipped); needs only Go
+go build -o bin/tradecraft ./cmd/tradecraft
+bin/tradecraft                    # then open http://localhost:3777/app
+```
+
+A `tradecraft` built without the first step still answers at `/app`, with a page that says how to build it. It needs a browser with WebAssembly and WebGL: a current Chrome, Firefox or Safari.
+
 ## Commands
 
 | Command | What it does |
@@ -264,7 +276,8 @@ TradeCraft never sees your PTQ licence key or your exchange keys, never places a
 | `bin/tradecraft` | Start without opening a browser (`-open` opens it) |
 | `bin/tradecraft -port 4000` | Start on another port (`PORT=4000` works too) |
 | `bin/tradecraft -host 0.0.0.0` | Let a phone on your home network open it. Only do this on a network you trust |
-| `go run ./cmd/tradecraft -dev` | Serve the UI from `web/` on disk, so edits show on reload |
+| `go run ./cmd/tradecraft -dev` | Serve the UI from `web/` on disk, so edits show on reload, and the page at `/app` from `internal/webapp/dist`, so a rebuilt one shows without building the server again |
+| `go generate ./internal/webapp` | Build the app as a WebAssembly page for `/app`, and print its size |
 | `go build -o bin/tradecraft-cli ./cmd/tradecraft-cli` | Build the command line and MCP server ([`docs/cli.md`](docs/cli.md)) |
 | `go run ./cmd/tradecraft-desktop` | Open the desktop app (preview) on the data folder, and serve the browser version from it |
 | `build/wasm-imports.sh` | Check that the desktop shell imports nothing a browser build can't have; prints nothing when it holds |

@@ -24,6 +24,13 @@ func listenTo(target js.Value, event string, fn func(e js.Value)) {
 	}))
 }
 
+// pageVisible is the shell's Visible: a tab that isn't shown asks for no quotes. Without a document, as in
+// the tests, the page counts as shown.
+func pageVisible() bool {
+	doc := js.Global().Get("document")
+	return doc.Type() != js.TypeObject || !doc.Get("hidden").Truthy()
+}
+
 // watchPresence tells present when the page is hidden and shown, and the store what follows from it: a
 // hidden page saves at once, since it may never be shown again, and a page that comes back after long
 // asks for the whole state, since its stream may have ended without the browser noticing.
