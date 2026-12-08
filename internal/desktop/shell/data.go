@@ -32,7 +32,9 @@ type Data interface {
 	Sources(ctx context.Context) (map[string]Source, error)
 	// Indicators is every indicator that can be added, the built-in ones first. The picker lists them and
 	// the engine looks them up. It is asked for again when the shell is told that they changed
-	// (Shell.IndicatorsChanged).
+	// (Shell.IndicatorsChanged). With an error the list may be a part, such as the built-in ones when a
+	// server couldn't say which custom ones there are: a shell without a list uses the part, and asks again
+	// until the whole list comes.
 	Indicators(ctx context.Context) ([]ta.Def, error)
 	// Compute runs one indicator on bars, with params over its defaults. It may block: the web version
 	// asks the server for a custom one. It must not change bars or params. The shell calls it once for

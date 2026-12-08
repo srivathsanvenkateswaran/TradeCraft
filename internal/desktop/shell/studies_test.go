@@ -3,6 +3,7 @@ package shell
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"image"
 	"image/color"
@@ -1149,4 +1150,141 @@ func TestAnOldRunLoadsNoOtherTimeframe(t *testing.T) {
 	if e != nil {
 		t.Errorf("a load of A:ONE's 1W bars started while B:TWO loads (loading %v)", e.loading)
 	}
+}
+
+// partialData is fakeData that, while fail is set, has only the built-in indicators and an error, as a page
+// whose server doesn't answer.
+type partialData struct {
+	*fakeData
+	fail   atomic.Bool
+	failed atomic.Int32 // how many questions had that answer
+}
+
+func (p *partialData) Indicators(ctx context.Context) ([]ta.Def, error) {
+	if p.fail.Load() {
+		p.failed.Add(1)
+		return ta.All(), errors.New("Failed to fetch")
+	}
+	return p.fakeData.Indicators(ctx)
+}
+
+// customOnAChart is a chart with an EMA and the custom indicator customX, whose values are the shell's data.
+const customOnAChart = `{"panes":[{"symbol":"A:ONE","tf":"1h","indicators":[{"uid":"e1","id":"ema","params":{}},` +
+	`{"uid":"x1","id":"custom:x","params":{}}]}]}`
+
+// openPartial is a shell on customOnAChart without live bars, so that only the shell itself starts another
+// run, with fail as p's at the start.
+func openPartial(t *testing.T, fail bool, retry time.Duration) (*testShell, *partialData) {
+	t.Helper()
+	quiet(t)
+	old := defsRetryFirst
+	defsRetryFirst = retry
+	t.Cleanup(func() { defsRetryFirst = old })
+	p := &partialData{}
+	p.fail.Store(fail)
+	ts := openTestShellWith(t, customOnAChart, &memPrefs{}, image.Pt(1280, 800), 1, func(f *fakeData, cfg *Config) {
+		f.noLive = true
+		f.defs = func() []ta.Def { return append(ta.All(), customX) }
+		f.compute = func(_ context.Context, id string, bars []series.Candle, params map[string]any) (*ta.Result, error) {
+			if id == customX.ID {
+				return ta.NewResult().Set("value", make([]float64, len(bars))), nil
+			}
+			return ta.Compute(id, bars, params)
+		}
+		p.fakeData = f
+		cfg.Data = p
+	})
+	waitForStudies(t, ts)
+	return ts, p
+}
+
+// studyIDs is the uids of the chart's studies.
+func studyIDs(ts *testShell) []string {
+	var out []string
+	for _, s := range ts.chart.Studies() {
+		out = append(out, s.ID)
+	}
+	return out
+}
+
+// awaitStudies lays out a frame each time the shell asks for one, until the chart has the studies want.
+func awaitStudies(t *testing.T, ts *testShell, want ...string) {
+	t.Helper()
+	deadline := time.After(5 * time.Second)
+	for !slices.Equal(studyIDs(ts), want) {
+		select {
+		case <-ts.data.woke:
+			ts.w.Frame()
+		case <-deadline:
+			t.Fatalf("the chart has %v, want %v", studyIDs(ts), want)
+		}
+	}
+}
+
+// When Data can't say which custom indicators there are, the built-in ones are computed and listed, and the
+// custom ones come when it can, without live bars or a click.
+func TestThePartOfTheListIsUsedUntilTheWholeComes(t *testing.T) {
+	ts, p := openPartial(t, true, 20*time.Millisecond)
+	if got := studyIDs(ts); !slices.Equal(got, []string{"e1"}) {
+		t.Fatalf("with the built-in indicators only the chart has %v", got)
+	}
+	press(t, ts.w, "Indicators")
+	ts.w.Frame()
+	if names, _ := ts.pickerNames(); len(names) < 80 {
+		t.Errorf("the dialog has %d rows", len(names))
+	}
+	press(t, ts.w, "My scripts")
+	ts.w.Frame()
+	if _, ok := ts.w.Find(pickerNoScripts); ok {
+		t.Error("without the custom indicators the dialog says that there are none")
+	}
+	// It goes on asking, and what it gets doesn't count as another list.
+	deadline := time.Now().Add(5 * time.Second)
+	for was := p.failed.Load(); p.failed.Load() < was+2; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the list isn't asked for again")
+		}
+	}
+	ts.studies.defsMu.Lock()
+	version := ts.studies.defsVersion
+	ts.studies.defsMu.Unlock()
+	if version != 1 {
+		t.Errorf("the same part is list number %d", version)
+	}
+	p.fail.Store(false)
+	awaitStudies(t, ts, "e1", "x1")
+	ts.w.Frame()
+	if names, _ := ts.pickerNames(); !slices.Equal(names, []string{customX.Name}) {
+		t.Errorf("My scripts has %v", names)
+	}
+	// With the whole list it stops asking.
+	listed := func() int {
+		ts.data.mu.Lock()
+		defer ts.data.mu.Unlock()
+		return ts.data.listed
+	}
+	was := listed()
+	time.Sleep(200 * time.Millisecond)
+	if got := listed(); got != was {
+		t.Errorf("with the whole list it was asked for %d times more", got-was)
+	}
+}
+
+// A part never takes the place of a whole list, which may be older than the last change.
+func TestAPartDoesntReplaceTheWholeList(t *testing.T) {
+	ts, p := openPartial(t, false, 20*time.Millisecond)
+	if got := studyIDs(ts); !slices.Equal(got, []string{"e1", "x1"}) {
+		t.Fatalf("the chart has %v", got)
+	}
+	ts.data.mu.Lock()
+	ts.data.defs = ta.All // the custom one was deleted
+	ts.data.mu.Unlock()
+	p.fail.Store(true)
+	ts.IndicatorsChanged()
+	waitForStudies(t, ts)
+	if got := studyIDs(ts); p.failed.Load() == 0 || !slices.Equal(got, []string{"e1", "x1"}) {
+		t.Errorf("after %d parts the chart has %v", p.failed.Load(), got)
+	}
+	p.fail.Store(false)
+	awaitStudies(t, ts, "e1")
 }
