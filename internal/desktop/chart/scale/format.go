@@ -40,6 +40,19 @@ func FormatPrice(v float64) string {
 	return groupThousands(s)
 }
 
+// FormatValue is an indicator's value: FormatPrice with the minus sign U+2212 where the browser version has
+// a hyphen. tradingview.com prints an indicator's values with it, in the legend and on the axis ("−168.34"),
+// as FormatIndexed and FormatChange do. FormatVolume has it too.
+func FormatValue(v float64) string { return minus(FormatPrice(v)) }
+
+// minus is s with the minus sign U+2212 for a hyphen before a number.
+func minus(s string) string {
+	if strings.HasPrefix(s, "-") {
+		return "−" + s[1:]
+	}
+	return s
+}
+
 // FormatNum is fmtNum in web/js/api.js with its default 2 decimals.
 func FormatNum(v float64) string {
 	if math.IsNaN(v) || math.IsInf(v, 0) {
@@ -156,7 +169,7 @@ func FormatVolume(v float64) string {
 	if i == 0 && strings.Contains(s, ".") {
 		s = strings.TrimRight(strings.TrimRight(s, "0"), ".")
 	}
-	return s + suffix[i]
+	return minus(s + suffix[i])
 }
 
 // FormatChange is the legend's change from prev to cur: the absolute change in price digits

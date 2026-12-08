@@ -6,6 +6,7 @@ import (
 	"image/color"
 	"math"
 	"slices"
+	"strings"
 	"testing"
 
 	"gioui.org/f32"
@@ -282,14 +283,17 @@ func TestPaneLastValueTags(t *testing.T) {
 	}
 	tags := c.paneTags(f, 0, nil)
 	v := rsi.Series[0].Values[1998]
-	if len(tags) != 1 || tags[0].label != scale.FormatPrice(v) || tags[0].col != rsi.Series[0].Color || tags[0].y != f.panes[0].ps.Y(v) {
+	if len(tags) != 1 || tags[0].label != scale.FormatValue(v) || tags[0].col != rsi.Series[0].Color || tags[0].y != f.panes[0].ps.Y(v) {
 		t.Errorf("RSI's tags are %+v, want %v", tags, v)
 	}
 	tags = c.paneTags(f, 1, nil)
 	h, l, s := macd.Series[0].Values[1999], macd.Series[1].Values[1999], macd.Series[2].Values[1999]
-	want := []string{scale.FormatPrice(h), scale.FormatPrice(l), scale.FormatPrice(s)}
+	want := []string{scale.FormatValue(h), scale.FormatValue(l), scale.FormatValue(s)}
 	if len(tags) != 3 || tags[0].label != want[0] || tags[1].label != want[1] || tags[2].label != want[2] {
 		t.Fatalf("MACD's tags are %+v, want %v", tags, want)
+	}
+	if !strings.HasPrefix(tags[1].label, "−") { // the minus sign, as on TradingView
+		t.Errorf("a negative value's tag is %q", tags[1].label)
 	}
 	if tags[0].col != macd.Series[0].Colors[1999] || tags[1].col != macd.Series[1].Color || tags[2].col != macd.Series[2].Color {
 		t.Errorf("MACD's tags have the colours %v, %v and %v", tags[0].col, tags[1].col, tags[2].col)

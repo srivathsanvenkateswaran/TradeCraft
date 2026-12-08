@@ -111,7 +111,7 @@ func (c *Chart) studyParts(dst []legendPart, s *Study, bar int) []legendPart {
 		dst = append(dst, part(s.Err, th.Down))
 	case s.Pending:
 	default:
-		format := scale.FormatPrice
+		format := scale.FormatValue
 		if s.VolumeFormat {
 			format = scale.FormatVolume
 		}

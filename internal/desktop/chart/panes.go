@@ -108,9 +108,9 @@ func (c *Chart) paneScales(f *frame) {
 			continue
 		}
 		p.ticks = p.ps.Ticks(fontSize, paneMinMove)
-		if p.volume {
-			for i := range p.ticks {
-				p.ticks[i].Label = scale.FormatVolume(p.ticks[i].Price)
+		for i := range p.ticks {
+			if t := &p.ticks[i]; p.volume || t.Price < 0 {
+				t.Label = p.label(t.Price)
 			}
 		}
 	}
@@ -121,7 +121,7 @@ func (p *paneFrame) label(v float64) string {
 	if p.volume {
 		return scale.FormatVolume(v)
 	}
-	return scale.FormatPrice(v)
+	return scale.FormatValue(v)
 }
 
 // inPane is f as it is for drawing in its indicator pane k, at the pane's origin: the plot is the pane's,
@@ -236,7 +236,7 @@ func (c *Chart) studyTags(f *frame, pane int, h float64, ps *scale.PriceScale, p
 						if p != nil {
 							label = p.label(v)
 						} else {
-							label = ps.Conv.PriceLabel(v)
+							label = ps.Conv.ValueLabel(v)
 						}
 						dst = append(dst, axisTag{y: intoPane(py, h), label: label, col: col, at: py})
 					}

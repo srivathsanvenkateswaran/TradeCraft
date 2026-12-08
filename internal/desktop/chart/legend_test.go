@@ -545,7 +545,7 @@ func TestStudyRows(t *testing.T) {
 	}
 	checkTexts(t, "last bar", studyTexts(c, legendBar(&c.last)),
 		[]string{"EMA", "21 close", "2,999.00"},
-		[]string{"MACD", "12 26 close 9", scale.FormatPrice(macd.Series[0].Values[1999]), scale.FormatPrice(macd.Series[1].Values[1999]), scale.FormatPrice(macd.Series[2].Values[1999])},
+		[]string{"MACD", "12 26 close 9", scale.FormatValue(macd.Series[0].Values[1999]), scale.FormatValue(macd.Series[1].Values[1999]), scale.FormatValue(macd.Series[2].Values[1999])},
 		[]string{"OBV", "∅"})
 	if !showsValue(c, &m.ops, "2,999.00", 13) || !showsText(c, &m.ops, "21 close", 13, font.Normal) {
 		t.Error("the last bar's row isn't drawn in 13 sp")
