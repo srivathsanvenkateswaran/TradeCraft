@@ -42,6 +42,7 @@ func (s *Shell) load(symbol, tf string, bars int) {
 	s.stopFeed()
 	utc := s.shown.UTC
 	s.asked, s.loadErr, s.loading = loadKey{symbol, tf}, nil, true
+	s.forgetMTF(symbol)
 	if d := s.chart.Data(); d == nil || len(d.Bars) == 0 {
 		s.chart.SetSeries(&chart.Data{Symbol: symbol, Tf: tf})
 	}
@@ -114,8 +115,8 @@ func (s *Shell) applyLoad() bool {
 		s.chart.SetSeries(&chart.Data{Symbol: s.asked.symbol, Tf: s.asked.tf})
 		return true
 	}
-	s.forgetMTF()
 	l := r.Val
+	s.forgetMTF(l.data.Symbol)
 	s.emptyLoad = len(l.data.Bars) == 0
 	if l.dropped > 0 {
 		logf("%s on %s: %d bars without a price were left out", l.data.Symbol, l.data.Tf, l.dropped)

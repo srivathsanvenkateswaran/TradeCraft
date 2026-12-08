@@ -514,7 +514,7 @@ func TestAWholeRunThatFails(t *testing.T) {
 		t.Fatalf("after a run that failed the studies are %v", studyNames(ts.chart))
 	}
 	for _, s := range got {
-		if s.Err != "Couldn't compute it: context deadline exceeded" || s.Pending || s.Name == "" {
+		if s.Err != "Couldn't compute it: no answer in time" || s.Pending || s.Name == "" {
 			t.Errorf("%s (%s) says %q, pending %v", s.ID, s.Name, s.Err, s.Pending)
 		}
 	}
@@ -1101,4 +1101,27 @@ func browserLabel(ts *testShell, uid string) string {
 		}
 	}
 	return ""
+}
+
+// Once a chart of another symbol is being loaded, a run of the old one that is still going doesn't start
+// loads of the old symbol's other timeframes, which nothing would cancel.
+func TestAnOldRunLoadsNoOtherTimeframe(t *testing.T) {
+	ts := openStudies(t, `{"panes":[{"symbol":"A:ONE","tf":"1h","indicators":[{"uid":"e1","id":"ema","params":{}}]}]}`, nil)
+	hold := make(chan struct{})
+	defer close(hold)
+	ts.data.mu.Lock()
+	ts.data.tfBars = map[string][]series.Candle{"1h": openBars}
+	ts.data.gates = map[string]chan struct{}{"1h": hold}
+	ts.data.mu.Unlock()
+	old := ts.mtfFor("A:ONE") // what a run of A:ONE has
+	ts.load("B:TWO", "1h", defaultBars)
+	if _, _, ready := old("1W"); ready {
+		t.Error("the old symbol's 1W bars are ready")
+	}
+	ts.studies.mtfMu.Lock()
+	e := ts.studies.mtf[mtfKey{"A:ONE", "1W"}]
+	ts.studies.mtfMu.Unlock()
+	if e != nil {
+		t.Errorf("a load of A:ONE's 1W bars started while B:TWO loads (loading %v)", e.loading)
+	}
 }

@@ -644,11 +644,13 @@ func TestPickerKeepsTheMarkedIndicator(t *testing.T) {
 // gatedData is fakeData whose list of indicators waits for gate and fails while fail is set.
 type gatedData struct {
 	*fakeData
-	gate chan struct{}
-	fail atomic.Bool
+	gate  chan struct{}
+	fail  atomic.Bool
+	calls atomic.Int32 // how many times Indicators was asked
 }
 
 func (g *gatedData) Indicators(ctx context.Context) ([]ta.Def, error) {
+	g.calls.Add(1)
 	select {
 	case <-g.gate:
 	case <-ctx.Done():
@@ -732,11 +734,15 @@ func TestPickerWithoutAList(t *testing.T) {
 // A change of the list while the dialog is open on a chart with indicators is one question to Data: the
 // run's and the dialog's are the same.
 func TestTheListIsAskedForOnce(t *testing.T) {
-	slow := func() []ta.Def {
-		time.Sleep(30 * time.Millisecond)
+	gate := make(chan struct{})
+	var gated atomic.Bool
+	held := func() []ta.Def {
+		if gated.Load() {
+			<-gate
+		}
 		return ta.All()
 	}
-	ts := openTestShellWith(t, emaAndRSI, &memPrefs{}, image.Pt(1280, 800), 1, func(f *fakeData, _ *Config) { f.defs = slow })
+	ts := openTestShellWith(t, emaAndRSI, &memPrefs{}, image.Pt(1280, 800), 1, func(f *fakeData, _ *Config) { f.defs = held })
 	waitForStudies(t, ts)
 	ts.awaitDefs(t, 1)
 	press(t, ts.w, "Indicators")
@@ -746,8 +752,19 @@ func TestTheListIsAskedForOnce(t *testing.T) {
 		defer ts.data.mu.Unlock()
 		return ts.data.listed
 	}
+	waiting := make(chan struct{}, 8)
+	defsWaiting = func() { waiting <- struct{}{} }
+	t.Cleanup(func() { defsWaiting = nil })
+	gated.Store(true)
 	was := asked()
-	ts.IndicatorsChanged()
+	ts.IndicatorsChanged() // asks on a goroutine of its own, and the run it starts asks too
+	ts.w.Frame()
+	select {
+	case <-waiting: // the two asks overlap: one waits for the other's answer
+	case <-time.After(5 * time.Second):
+		t.Fatal("no ask waited for the one in flight")
+	}
+	close(gate)
 	ts.awaitDefs(t, 2)
 	waitForStudies(t, ts)
 	if got := asked() - was; got != 1 {
@@ -778,5 +795,33 @@ func TestPickerVolumeTurnsTheOverlayOn(t *testing.T) {
 	ts.clickText(t, "Volume")
 	if got := stateIDs(t, ts); !slices.Equal(got, []string{"volume"}) {
 		t.Errorf("with the volume on the dialog's Volume added %v", got)
+	}
+}
+
+// When Data can't say what the indicators are, those that waited for the question that failed take the
+// list there is instead of asking again one after the other.
+func TestAFailedListIsAskedForOnce(t *testing.T) {
+	quiet(t)
+	g := &gatedData{gate: make(chan struct{})}
+	g.fail.Store(true)
+	ts := openTestShellWith(t, noIndicators, &memPrefs{}, image.Pt(1280, 800), 1, func(f *fakeData, cfg *Config) {
+		g.fakeData = f
+		cfg.Data = g
+	})
+	waitForLoad(t, ts.Shell, ts.w, ts.data) // initStudies' ask waits at the gate
+	waiting := make(chan struct{}, 8)
+	defsWaiting = func() { waiting <- struct{}{} }
+	t.Cleanup(func() { defsWaiting = nil })
+	done := make(chan struct{})
+	go func() { ts.indicatorDefs(context.Background(), false); close(done) }()
+	select {
+	case <-waiting:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the second ask didn't wait for the first")
+	}
+	close(g.gate)
+	<-done
+	if n := g.calls.Load(); n != 1 {
+		t.Errorf("Data.Indicators was asked %d times, want once", n)
 	}
 }

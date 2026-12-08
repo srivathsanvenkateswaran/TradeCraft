@@ -1,15 +1,10 @@
 package shell
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
+	"errors"
 	"image"
-	"image/color"
-	"math"
 	"slices"
-	"strconv"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -22,7 +17,6 @@ import (
 	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/desktop/loader"
 	"tradecraft/internal/series"
-	"tradecraft/internal/state"
 	"tradecraft/internal/ta"
 )
 
@@ -79,9 +73,12 @@ type studies struct {
 	defsAskFor    uint64
 	defsFailedFor uint64
 
-	// Bars of other timeframes, by symbol and timeframe, for the chart that was loaded last.
-	mtfMu sync.Mutex
-	mtf   map[mtfKey]*mtfBarsOf
+	// Bars of other timeframes, by symbol and timeframe, for the chart that was loaded last. mtfSymbol is
+	// the symbol of the chart being loaded or shown: a run of another, which a newer one is about to
+	// replace, starts no loads of its other timeframes.
+	mtfMu     sync.Mutex
+	mtf       map[mtfKey]*mtfBarsOf
+	mtfSymbol string
 
 	ctx    context.Context // ended by Close: the other timeframes' loads
 	cancel context.CancelFunc
@@ -89,7 +86,9 @@ type studies struct {
 	tip legendTip // the tooltip of the legend button under the pointer
 
 	// volumeRow is whether the volume, while it is off, keeps its legend row with Show: it was hidden with
-	// the row's button in this window. A volume turned on from anywhere ends it.
+	// the row's button in this window. A volume turned on from anywhere ends it. It isn't saved: the state
+	// has only settings.volume, which the browser reads, so after a restart, or in the browser, a volume
+	// that was hidden has no row, as one that was removed. TradingView keeps a hidden volume's row.
 	volumeRow bool
 
 	// What the last run was started with, for the rows of a run that fails as a whole.
@@ -158,7 +157,9 @@ func (s *Shell) IndicatorsChanged() {
 	// The list is asked for now, not only by a run, which a chart without indicators doesn't start: the
 	// picker and the toasts read it. Its frame shows what changed.
 	go func() {
-		s.indicatorDefs(st.ctx, false)
+		ctx, cancel := context.WithTimeout(st.ctx, runTimeout) // a Data that never answers doesn't keep it
+		defer cancel()
+		s.indicatorDefs(ctx, false)
 		if st.ctx.Err() == nil {
 			s.cfg.Wake()
 		}
@@ -217,8 +218,12 @@ func (s *Shell) failedStudies(err error) []chart.Study {
 		res[i] = indicators.Result{Spec: sp, Known: known, Pane: -1}
 	}
 	out := studiesOf(lib, st.runSpecs, res, st.runTf, 0)
+	why := err.Error()
+	if errors.Is(err, context.DeadlineExceeded) {
+		why = "no answer in time" // a custom indicator's server, or one that runs too long
+	}
 	for i := range out {
-		out[i].Err = "Couldn't compute it: " + err.Error()
+		out[i].Err = "Couldn't compute it: " + why
 	}
 	return out
 }
@@ -325,9 +330,14 @@ func (s *Shell) indicatorDefs(ctx context.Context, report bool) map[string]ta.De
 		if wait == nil || st.defsAskFor < want {
 			break
 		}
-		// Somebody is asking: a run, the picker or IndicatorsChanged. Its answer is this one's too. If it
-		// has none (its context may have ended), this one asks itself.
+		// Somebody is asking: a run, the picker or IndicatorsChanged. Its answer is this one's too. If Data
+		// couldn't say, this one has the list there is, as the asker has: asking again at once would only
+		// fail again, once for each that waited. If the asker has no answer because its context ended,
+		// this one asks itself.
 		st.defsMu.Unlock()
+		if defsWaiting != nil {
+			defsWaiting()
+		}
 		select {
 		case <-wait:
 		case <-ctx.Done():
@@ -336,20 +346,30 @@ func (s *Shell) indicatorDefs(ctx context.Context, report bool) map[string]ta.De
 			return st.defs
 		}
 		st.defsMu.Lock()
+		if st.defsFailedFor > want {
+			defer st.defsMu.Unlock()
+			return st.defs
+		}
 	}
 	asking := make(chan struct{})
 	st.defsAsk, st.defsAskFor = asking, want
 	st.defsMu.Unlock()
+	// The waiters go on once the answer is stored, and also if Data.Indicators panics.
+	defer func() {
+		st.defsMu.Lock()
+		if st.defsAsk == asking {
+			st.defsAsk = nil
+		}
+		st.defsMu.Unlock()
+		close(asking)
+	}()
 	list, err := s.cfg.Data.Indicators(ctx)
 	st.defsMu.Lock()
 	defer st.defsMu.Unlock()
-	if st.defsAsk == asking {
-		st.defsAsk = nil
-	}
-	close(asking)
 	if err != nil {
 		if ctx.Err() == nil {
-			st.defsFailedFor = want + 1
+			// Only raised: an older question that failed late doesn't hide a newer one's failure.
+			st.defsFailedFor = max(st.defsFailedFor, want+1)
 			if report {
 				logf("shell: the list of indicators couldn't be read: %v", err)
 			}
@@ -370,6 +390,9 @@ func (s *Shell) indicatorDefs(ctx context.Context, report bool) map[string]ta.De
 	}
 	return st.defs
 }
+
+// defsWaiting, when set, is called by indicatorDefs when it waits for another's question. Tests use it.
+var defsWaiting func()
 
 // defName is the name of indicator id as the list has it, or id while the list doesn't have it.
 func (s *Shell) defName(id string) string {
@@ -392,6 +415,9 @@ func (s *Shell) mtfFor(symbol string) indicators.MTF {
 		defer st.mtfMu.Unlock()
 		k := mtfKey{symbol, tf}
 		e := st.mtf[k]
+		if e == nil && symbol != st.mtfSymbol {
+			return nil, nil, false
+		}
 		if e == nil {
 			e = &mtfBarsOf{}
 			st.mtf[k] = e
@@ -430,324 +456,18 @@ func (s *Shell) loadMTF(k mtfKey, e *mtfBarsOf) {
 }
 
 // forgetMTF drops the other timeframes' bars, as the browser does when it loads a chart, and cancels their
-// loads in flight.
-func (s *Shell) forgetMTF() {
+// loads in flight. From then on only symbol's are loaded. A load calls it when it starts, so that a run
+// of the old chart loads nothing more, and again with the symbol the bars came for, which Data may have
+// resolved to another id.
+func (s *Shell) forgetMTF(symbol string) {
 	st := &s.studies
 	st.mtfMu.Lock()
 	defer st.mtfMu.Unlock()
+	st.mtfSymbol = symbol
 	for _, e := range st.mtf {
 		if e.loading {
 			e.cancel()
 		}
 	}
 	clear(st.mtf)
-}
-
-// studiesOf turns a run's results into the chart's studies, with their markers and bar colours, in the
-// specs' order. An indicator the list doesn't have isn't one: it has no row and draws nothing, as in the
-// browser. One that is hidden, failed, waiting or has nothing to draw keeps the pane it would have
-// (wouldBePanes), where its row stays.
-func studiesOf(lib indicators.Lib, specs []indicators.Spec, res []indicators.Result, tf string, gen uint64) []chart.Study {
-	panes := wouldBePanes(lib, specs, res)
-	colors := colorCache{}
-	out := make([]chart.Study, 0, len(res))
-	for i := range res {
-		r := &res[i]
-		if !r.Known {
-			continue
-		}
-		d, _ := lib.Get(r.Spec.ID)
-		st := chart.Study{
-			ID: r.Spec.UID, Name: indicators.ShortName(d), Args: indicators.LegendArgs(lib, r.Spec, specs, tf), Precision: indicators.Precision(d),
-			Pane: panes[i], Levels: r.Levels, NoAutoscale: r.NoAutoscale, VolumeFormat: r.VolumeFormat,
-			Hidden: r.Spec.Hidden, Err: r.Err, Pending: r.Pending, Generation: gen,
-		}
-		for _, l := range r.Lines {
-			sr := chart.Series{Label: l.Label, Width: float32(l.Width), Values: l.Values, Color: outputColor(l.Color, l.Kind, colors)}
-			switch {
-			case l.Kind == "histogram":
-				sr.Kind = chart.HistogramSeries
-				if r.Colors != nil {
-					sr.Colors = make([]color.NRGBA, len(r.Colors))
-					for k, c := range r.Colors {
-						sr.Colors[k], _ = colors.parse(c)
-					}
-				}
-			case l.Dots:
-				sr.Kind = chart.DotsSeries
-			default:
-				sr.Kind, sr.Breaks = chart.LineSeries, r.Breaks
-			}
-			st.Series = append(st.Series, sr)
-		}
-		// Run gives markers and bar colours only to an indicator that is drawn and has no tf, not even the
-		// chart's, as the browser takes them.
-		if len(r.Markers) > 0 {
-			st.Markers = make([]chart.Marker, len(r.Markers))
-			for k, m := range r.Markers {
-				// A marker without a colour is drawn in the line's default, (P): the browser hands
-				// Lightweight Charts none, and its canvas keeps whatever it drew last.
-				st.Markers[k] = chart.Marker{Time: m.Time, Position: m.Position, Shape: m.Shape, Text: m.Text,
-					Color: outputColor(m.Color, "", colors)}
-			}
-		}
-		st.Profile = profileOf(r)
-		if r.BarColors != nil {
-			st.BarColors = make([]color.NRGBA, len(r.BarColors))
-			for k, c := range r.BarColors {
-				if c != "" { // null in the browser: the bar keeps its colour
-					st.BarColors[k], _ = colors.parse(c)
-				}
-			}
-		}
-		out = append(out, st)
-	}
-	return out
-}
-
-// profileOf is the volume profile a result asks the chart for, or nil. Run gives one only to an indicator
-// that is drawn. Rows are truncated as the browser's rows | 0 does it, and a time that isn't a number is
-// 0, as its from || 0.
-func profileOf(r *indicators.Result) *chart.Profile {
-	switch {
-	case r.Profile != nil:
-		p := r.Profile
-		return &chart.Profile{Kind: chart.Visible, Rows: jsInt(p.Rows), Width: p.Width, ValueArea: p.ValueArea}
-	case r.Session != nil:
-		p := r.Session
-		return &chart.Profile{Kind: chart.Sessions, Period: p.Period, Rows: jsInt(p.Rows), Width: p.Width, ValueArea: p.ValueArea}
-	case r.Range != nil:
-		p := r.Range
-		return &chart.Profile{Kind: chart.FixedRange, From: int64(jsInt(p.From)), To: int64(jsInt(p.To)),
-			Rows: jsInt(p.Rows), Width: p.Width, ValueArea: p.ValueArea}
-	}
-	return nil
-}
-
-// jsInt is v truncated towards 0, and 0 for what isn't a finite number or is too large to be a time.
-func jsInt(v float64) int {
-	if math.IsNaN(v) || math.Abs(v) > 1<<52 {
-		return 0
-	}
-	return int(v)
-}
-
-// wouldBePanes is the chart pane of each result. A drawn one has the pane Run gave it. One that isn't
-// drawn has the pane it would have: its parent's when it is built on another indicator, else the price
-// pane for an overlay and a new pane otherwise, as TradingView keeps a hidden indicator's pane with its
-// row. Panes are numbered from 1 in the order Run computes in, which is the order Run numbers them in,
-// and a pane that Run gave to the children of a hidden indicator is that one's.
-func wouldBePanes(lib indicators.Lib, specs []indicators.Spec, res []indicators.Result) []int {
-	out := make([]int, len(res))
-	const price = "0"
-	keyOf := map[string]string{} // a result's pane, by uid: price, "run <n>" or "uid <uid>"
-	runKey := map[int]string{}   // Run's pane number to its key
-	number := map[string]int{}   // a key's pane number
-	parent := func(sp indicators.Spec) (string, bool) {
-		src, _ := sp.Params["source"].(string)
-		if !strings.HasPrefix(src, "ind:") {
-			return "", false
-		}
-		parts := strings.Split(src, ":")
-		return keyOf[parts[1]], keyOf[parts[1]] != ""
-	}
-	for _, i := range indicators.Order(specs) {
-		r := &res[i]
-		if !r.Known {
-			continue
-		}
-		pk, onParent := parent(r.Spec)
-		var key string
-		switch {
-		case r.Pane == 0:
-			key = price
-		case r.Pane > 0:
-			if key = runKey[r.Pane]; key == "" {
-				key = "run " + strconv.Itoa(r.Pane)
-				if onParent && pk != price {
-					key = pk
-				}
-				runKey[r.Pane] = key
-			}
-		case onParent:
-			key = pk
-		default:
-			if d, _ := lib.Get(r.Spec.ID); d.Overlay {
-				key = price
-			} else {
-				key = "uid " + r.Spec.UID
-			}
-		}
-		keyOf[r.Spec.UID] = key
-		if key != price && number[key] == 0 {
-			number[key] = len(number) + 1
-		}
-		out[i] = number[key]
-	}
-	return out
-}
-
-// sameIndicators is whether a and b compute and show the same: their keys besides the ones the shell
-// doesn't read are equal.
-func sameIndicators(a, b []state.Indicator) bool {
-	return slices.EqualFunc(a, b, func(x, y state.Indicator) bool {
-		str := func(p, q *string) bool { return p == nil && q == nil || p != nil && q != nil && *p == *q }
-		hid := func(p *bool) bool { return p != nil && *p }
-		return str(x.UID, y.UID) && str(x.ID, y.ID) && str(x.TF, y.TF) && hid(x.Hidden) == hid(y.Hidden) &&
-			bytes.Equal(x.Params, y.Params) && bytes.Equal(x.Colors, y.Colors)
-	})
-}
-
-// legendEvents does what was clicked in the legend: Hide and Remove change the state, the title opens
-// symbol search, the collapse button hides the rows on the price pane, Settings opens the indicator's
-// settings (Task 42). The volume's row has the buttons of an indicator's.
-func (s *Shell) legendEvents() {
-	for _, e := range s.chart.LegendEvents() {
-		switch e.Act {
-		case chart.ActTitle:
-			if s.header.onSymbol != nil {
-				s.header.onSymbol()
-			}
-		case chart.ActCollapse:
-			s.setLegendCollapsed(!s.chart.LegendCollapsed)
-		case chart.ActHide:
-			if e.Study == chart.LegendVolume {
-				s.toggleVolume()
-			} else {
-				s.toggleIndicator(e.Study)
-			}
-		case chart.ActRemove:
-			if e.Study == chart.LegendVolume {
-				s.removeVolume()
-			} else {
-				s.removeIndicator(e.Study)
-			}
-		case chart.ActSettings:
-			if e.Study != chart.LegendVolume && s.openIndicatorSettings != nil {
-				s.openIndicatorSettings(e.Study)
-			}
-		}
-	}
-}
-
-// legendTooltip shows the tooltip of the legend button under the pointer: its name, as TradingView's.
-// chartAt is where the chart is in the window.
-func (s *Shell) legendTooltip(gtx layout.Context, chartAt image.Point) {
-	act, r, ok := s.chart.LegendHover()
-	t := &s.studies.tip
-	if !ok {
-		t.spot = nil
-		return
-	}
-	r = r.Add(chartAt)
-	if t.spot == nil || t.act != act || t.r != r {
-		*t = legendTip{act: act, r: r, spot: &kit.Spot{}}
-	}
-	defer op.Offset(r.Min).Push(gtx.Ops).Pop()
-	t.spot.Layout(gtx, s.th, r.Size(), true, kit.Tip{Name: s.chart.LegendTip()})
-}
-
-// changeIndicators changes the indicators of the pane on screen with fn, in one State.Update. Each entry
-// keeps the keys fn doesn't set, also those the shell doesn't know.
-func (s *Shell) changeIndicators(fn func(inds []state.Indicator) []state.Indicator) {
-	s.change(func(_ *state.State, p *state.Pane) { p.Indicators = fn(p.Indicators) })
-}
-
-// addIndicator adds indicator id with its default inputs to the pane on screen, after the others, and says
-// so as the browser does: "Added <name>". One with a time input isn't announced: its anchor is asked for
-// next, which says where to click (web/js/app.js, the Indicators dialog's click). It returns the new
-// entry's uid.
-func (s *Shell) addIndicator(id string) (uid string) {
-	uid = s.nextUID()
-	s.changeIndicators(func(inds []state.Indicator) []state.Indicator {
-		u, i := uid, id
-		return append(inds, state.Indicator{UID: &u, ID: &i, Params: json.RawMessage(`{}`)})
-	})
-	if d, ok := s.indicatorDef(id); !ok || !slices.ContainsFunc(d.Inputs, func(in ta.Input) bool { return in.Type == "time" }) {
-		s.host.Toast("Added "+s.defName(id), kit.Info)
-	}
-	return uid
-}
-
-// removeIndicator takes the indicator uid off the pane on screen, and only that entry: one built on it
-// then says that its source is missing, as in the browser.
-func (s *Shell) removeIndicator(uid string) {
-	s.changeIndicators(func(inds []state.Indicator) []state.Indicator {
-		return slices.DeleteFunc(inds, func(in state.Indicator) bool { return in.UID != nil && *in.UID == uid })
-	})
-}
-
-// toggleIndicator hides the indicator uid, or shows it when it is hidden. As the browser does, it writes
-// hidden false when it shows it again.
-func (s *Shell) toggleIndicator(uid string) {
-	s.changeIndicators(func(inds []state.Indicator) []state.Indicator {
-		for i := range inds {
-			if in := &inds[i]; in.UID != nil && *in.UID == uid {
-				h := !(in.Hidden != nil && *in.Hidden)
-				in.Hidden = &h
-			}
-		}
-		return inds
-	})
-}
-
-// setIndicator gives the indicator uid new inputs, colours and timeframe, as the browser's settings
-// dialog does when it is applied: params and colors are replaced, and tf "" is the chart's, which takes
-// the key away. Its other keys stay.
-func (s *Shell) setIndicator(uid string, params map[string]any, colors map[string]string, tf string) {
-	p, err := json.Marshal(params)
-	if err != nil || params == nil {
-		p = json.RawMessage(`{}`)
-	}
-	c, err := json.Marshal(colors)
-	if err != nil || colors == nil {
-		c = json.RawMessage(`{}`)
-	}
-	s.changeIndicators(func(inds []state.Indicator) []state.Indicator {
-		for i := range inds {
-			if in := &inds[i]; in.UID != nil && *in.UID == uid {
-				in.Params, in.Colors, in.TF = p, c, nil
-				if tf != "" {
-					t := tf
-					in.TF = &t
-				}
-			}
-		}
-		return inds
-	})
-}
-
-// toggleVolume hides the volume, keeping its legend row with Show, or shows it again.
-func (s *Shell) toggleVolume() {
-	show := !s.shown.Volume
-	s.setVolume(show, !show)
-}
-
-// removeVolume takes the volume and its legend row away. The browser's settings show it again.
-func (s *Shell) removeVolume() { s.setVolume(false, false) }
-
-// setVolume writes the browser's settings.volume, the only volume setting the state has. That the row of a
-// hidden volume stays with Show is the window's alone (studies.volumeRow): the state reads the same in the
-// window and the browser, whatever happened before.
-func (s *Shell) setVolume(show, keepRow bool) {
-	s.studies.volumeRow = keepRow
-	s.update(func(st *state.State) {
-		if st.Settings == nil {
-			st.Settings = &state.Settings{}
-		}
-		st.Settings.Volume = &show
-	})
-}
-
-// setLegendCollapsed hides the legend's rows on the price pane, or shows them, and remembers it in the
-// preferences.
-func (s *Shell) setLegendCollapsed(on bool) {
-	s.chart.LegendCollapsed = on
-	s.prefs.change(func(p *Prefs) bool {
-		if p.LegendCollapsed == on {
-			return false
-		}
-		p.LegendCollapsed = on
-		return true
-	})
 }
