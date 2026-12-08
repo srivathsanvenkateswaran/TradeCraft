@@ -16,6 +16,7 @@ import (
 
 	"gioui.org/io/key"
 
+	"tradecraft/internal/desktop/chart"
 	"tradecraft/internal/desktop/chart/fixture"
 	"tradecraft/internal/desktop/goldentest"
 	"tradecraft/internal/series"
@@ -168,6 +169,65 @@ var goldenPoses = map[string]goldenScene{
 		ts.setQuotes(goldenQuotes)
 		ts.startDrag(t, "SPY", upper(ts.rowOf(t, "ETHUSDT")))
 	}},
+	// 3M is on the fixture's interval, 1h, so its range is shown without another load. The chart is 20
+	// minutes into its last bar, so the clock has its seconds.
+	"bottom": {pose: func(t *testing.T, ts *testShell, s float32) {
+		press(t, ts.w, "3M")
+		x, y := centre(button(t, ts.w, "6M"))
+		ts.w.Move(x, y)
+		ts.w.Advance(time.Second)
+	}},
+	// A click hides the tab's tooltip until the pointer has left it: the tab is marked and under the pointer.
+	"bottom-marked": {pose: func(t *testing.T, ts *testShell, s float32) {
+		press(t, ts.w, "3M")
+	}},
+	"bottom-zones": {pose: func(t *testing.T, ts *testShell, s float32) {
+		press(t, ts.w, clockName)
+		r, _ := findIn(ts.w, ts.bottom.zoneMenu.Rect(), "(UTC+5:30) "+localZoneName)
+		ts.w.Move(centre(r))
+	}},
+	"bottom-narrow": {size: image.Pt(360, 500), pose: func(t *testing.T, ts *testShell, s float32) {
+		press(t, ts.w, moreRangesName)
+		r, _ := findIn(ts.w, ts.bottom.rangeMenu.Rect(), "1 year in 1 day intervals")
+		ts.w.Move(centre(r))
+	}},
+	"goto": {pose: func(t *testing.T, ts *testShell, s float32) {
+		ts.openGoToByKey(t)
+		ts.w.Frame()
+		// The fixture's today is 6 December 2026.
+		first := ts.today().AddDate(0, 0, 1-ts.today().Day())
+		press(t, ts.w, first.AddDate(0, 0, 1).Format("Monday 2 January 2006"))
+		ts.w.Frame()
+		ts.w.Move(centre(button(t, ts.w, first.AddDate(0, 0, 3).Format("Monday 2 January 2006"))))
+	}},
+	"goto-range": {pose: func(t *testing.T, ts *testShell, s float32) {
+		ts.openGoToByKey(t)
+		ts.w.Frame()
+		r, _ := ts.w.Find("Custom range")
+		ts.w.Click(centre(r))
+		ts.w.Frame()
+		ts.w.Frame()
+		ts.w.Move(centre(button(t, ts.w, "Previous month")))
+	}},
+	"chart-settings": {pose: func(t *testing.T, ts *testShell, s float32) {
+		ts.cfg.DataDir = "/Users/me/TradeCraft/data"
+		press(t, ts.w, settingsName)
+		ts.w.Frame()
+		ts.w.Move(centre(button(t, ts.w, "Canvas")))
+	}},
+	"chart-settings-status": {pose: func(t *testing.T, ts *testShell, s float32) {
+		press(t, ts.w, settingsName)
+		ts.w.Frame()
+		ts.section(t, "Status line")
+		press(t, ts.w, "Volume")
+	}},
+	"chart-settings-canvas": {pose: func(t *testing.T, ts *testShell, s float32) {
+		press(t, ts.w, settingsName)
+		ts.w.Frame()
+		ts.section(t, "Canvas")
+		press(t, ts.w, "Horizontal grid lines")
+		ts.retype(t, "Top", "Bottom", "30")
+	}},
 	// Half a second into the load, so that the dots are at three different points of their pulse.
 	"loading": {
 		stillLoading: true,
@@ -209,6 +269,17 @@ var goldenPoses = map[string]goldenScene{
 		r := ts.regions.chart
 		ts.w.Move(float32(r.Min.X)+30*s, float32(r.Min.Y)+60*s) // the third row: the title, the volume, the EMA
 	}},
+	// L is on and under the pointer, which has rested there: its tooltip shows. A is on.
+	"scale": {pane: studiesPane + `,"log":true`, pose: func(t *testing.T, ts *testShell, s float32) {
+		waitForStudies(t, ts)
+		ts.w.Move(ts.scaleButton(t, 0, chart.ScaleLog))
+		ts.w.Advance(time.Second)
+	}},
+	// A click hides the tooltip: the pane's A is off and under the pointer, its L off.
+	"scale-pane": {pane: studiesPane, pose: func(t *testing.T, ts *testShell, s float32) {
+		waitForStudies(t, ts)
+		ts.w.Click(ts.scaleButton(t, 1, chart.ScaleAuto))
+	}},
 	"indicators-ma": {pose: func(t *testing.T, ts *testShell, s float32) {
 		ts.awaitDefs(t, 1)
 		press(t, ts.w, "Indicators")
@@ -220,7 +291,8 @@ var goldenPoses = map[string]goldenScene{
 }
 
 // renderShell draws a case: the window on the fixture's bars as BINANCE:BTCUSDT on 1h, 20 minutes into the
-// last bar as the chart's golden images are, in UTC, so that the axis says the same everywhere.
+// last bar as the chart's golden images are, in UTC, so that the axis says the same everywhere. The
+// shell's clock is in a zone of its own, five and a half hours ahead, which only the clock's menu shows.
 func renderShell(t *testing.T, gc goldenCase) *image.RGBA {
 	t.Helper()
 	scene, ok := goldenPoses[gc.Scene]
@@ -237,7 +309,7 @@ func renderShell(t *testing.T, gc goldenCase) *image.RGBA {
 	}
 	js := fmt.Sprintf(`{"panes":[{"symbol":%q,"tf":%q%s}],"settings":{"theme":%q,"utc":true}%s}`,
 		fixture.Symbol, fixture.Tf, scene.pane, gc.Tokens.Name, scene.state)
-	now := time.Unix(bars[len(bars)-1].Time, 0).Add(20 * time.Minute)
+	now := time.Unix(bars[len(bars)-1].Time, 0).Add(20 * time.Minute).In(time.FixedZone("", 5*3600+1800))
 	ts := openTestShellWith(t, js, &memPrefs{}, size.Mul(gc.Scale), float32(gc.Scale), func(f *fakeData, cfg *Config) {
 		f.bars, f.provider = bars, fixture.Provider
 		f.sources = map[string]Source{fixture.Provider: {OK: true}}

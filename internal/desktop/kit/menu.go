@@ -131,8 +131,8 @@ const (
 	menuIconPad   unit.Dp = 4  // left of the icon
 	menuIconGap   unit.Dp = 4  // between the icon and the label, which is 42 dp from the card's edge
 	menuTextPad   unit.Dp = 8  // left of the label in a row without icons and of a header, and right of every row
-	menuTick      unit.Dp = 18 // (P)
-	menuTickGap   unit.Dp = 6  // (P)
+	menuTick      unit.Dp = 18 // (P) the tick's box, which starts where a label without ticks does
+	menuTickGap   unit.Dp = 10 // after it: the label is 42 dp from the card's edge, as in TradingView's time zone menu (9.1)
 	menuKeysGap   unit.Dp = 24 // (P) between the label and the keys or the trailing control, at least
 	menuHeader    unit.Dp = 24 // a section's header
 	menuLine      unit.Dp = 13 // a line with 6 dp above and below it, as wide as the rows

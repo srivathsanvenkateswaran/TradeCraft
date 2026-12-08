@@ -97,3 +97,10 @@ func (l *Loader[T]) Pending() string {
 	defer l.mu.Unlock()
 	return l.pending
 }
+
+// Busy is whether a load is in flight or has a result that Take hasn't returned yet.
+func (l *Loader[T]) Busy() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.pending != "" || l.done != nil
+}

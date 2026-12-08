@@ -58,8 +58,11 @@ type TextField struct {
 	text   string // the editor's, as of the last change
 
 	changed, escaped, submitted bool
+	blurred                     bool // the field lost the focus and Blurred hasn't said so yet
 	submittedText               string
 	keyed                       bool // a key reached the field since Layout last looked: it hides the tooltip
+
+	edits []EditCommand // from FocusSet.Do, for the next update
 
 	past          []version // the texts since the last SetText, for undo and redo
 	at            int       // the one in past that the field has
@@ -164,6 +167,21 @@ func (f *TextField) SetText(s string) {
 	}
 	f.selectAll = false
 	f.caretToEnd()
+	f.selectedStart, f.selectedEnd = f.editor.Selection()
+}
+
+// Caret is where the caret is, in runes from the text's start: the end of the selection that moves.
+func (f *TextField) Caret() int {
+	_, end := f.editor.Selection()
+	return end
+}
+
+// SetTextCaret is SetText with the caret after the first caret runes of s, for a field that writes what
+// is typed in its own form, as a date with its dashes, and keeps the caret where the typing was.
+func (f *TextField) SetTextCaret(s string, caret int) {
+	f.SetText(s)
+	caret = max(0, min(caret, f.editor.Len()))
+	f.editor.SetCaret(caret, caret)
 	f.selectedStart, f.selectedEnd = f.editor.Selection()
 }
 
@@ -283,6 +301,15 @@ func (f *TextField) stepRects(gtx layout.Context, size image.Point) (up, down im
 // stepping is whether the field shows its step buttons now.
 func (f *TextField) stepping() bool { return f.Stepper && f.Numeric && f.hovered }
 
+// Blurred is whether the field lost the keyboard's focus since it was asked last: to a press elsewhere, to
+// Tab, or to Esc. A form that takes a field's text when the user leaves it asks this.
+func (f *TextField) Blurred(gtx layout.Context) bool {
+	f.update(gtx)
+	blurred := f.blurred
+	f.blurred = false
+	return blurred
+}
+
 // Escaped is whether Esc was pressed in the field, once. It has given up the focus then, and nothing else
 // gets that Esc. The text stays.
 func (f *TextField) Escaped(gtx layout.Context) bool {
@@ -326,6 +353,7 @@ func (f *TextField) track(gtx layout.Context) {
 	f.focused = focused
 	switch {
 	case !focused:
+		f.blurred = true
 		gtx.Execute(op.InvalidateCmd{}) // see FocusSet.Typing
 	case !f.coming: // with Tab: as in a browser
 		f.keyed = true // the field saw no key, and the tooltip goes as for one
@@ -363,6 +391,14 @@ func (f *TextField) update(gtx layout.Context) {
 	}
 	for _, do := range actions {
 		do()
+	}
+	// The menu's commands, also after the letters. A field that lost the focus since doesn't do them.
+	edits := f.edits
+	f.edits = nil
+	if f.Focused(gtx) {
+		for _, c := range edits {
+			f.edit(gtx, c)
+		}
 	}
 	f.point(mouse)
 	f.track(gtx)

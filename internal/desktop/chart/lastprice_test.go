@@ -397,6 +397,8 @@ func TestAxisWidthMatchesTheBrowser(t *testing.T) {
 		}
 		c, _ := typeChart(tc.typ, bars)
 		c.ShowVolume = false // the browser has no volume label
+		// The widths were read with the library's own margins, which decide the prices at the scale's ends.
+		c.Margins = Margins{Top: scale.MarginTop, Bottom: scale.MarginBottom}
 		c.SetMode(tc.mode)
 		c.SetInverted(tc.inverted)
 		gtx := testContext()
@@ -624,5 +626,27 @@ func TestCrosshairMarker(t *testing.T) {
 	pt, r, _ := c.crosshairMarker(&f)
 	if x := float32(f.px(f.view.X(395))) + 0.5; pt.X != x || r != 4.5 {
 		t.Errorf("1×: radius %v at column %v, want 4.5 at %v", r, pt.X, x)
+	}
+}
+
+// Counting follows what the last layout drew: the countdown, or none once the bar has closed, the chart is
+// scrolled back or it has no data.
+func TestCounting(t *testing.T) {
+	c := newClockChart("1h", 40*time.Minute)
+	if c.Counting() {
+		t.Error("counting before the first layout")
+	}
+	if c.frame(); !c.Counting() {
+		t.Error("not counting while the last bar is open")
+	}
+	c.now = c.now.Add(time.Hour)
+	if c.frame(); c.Counting() {
+		t.Error("counting after the last bar closed")
+	}
+	c = newClockChart("1h", 40*time.Minute)
+	c.frame()
+	c.SetSeries(nil)
+	if c.frame(); c.Counting() {
+		t.Error("counting without data")
 	}
 }

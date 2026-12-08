@@ -1447,3 +1447,33 @@ func TestFieldHasItsWindowsKeys(t *testing.T) {
 		}
 	}
 }
+
+// Blurred says once that the field lost the keyboard, which is when a form takes its text.
+func TestTextFieldBlurred(t *testing.T) {
+	th := NewTheme(theme.Dark, shaper)
+	var fs FocusSet
+	f := &TextField{Numeric: true, Width: 100}
+	other := &Button{Label: "Other"}
+	blurs := 0
+	w := kittest.New(t, image.Pt(300, 100), 1, func(gtx layout.Context) {
+		if f.Blurred(gtx) {
+			blurs++
+		}
+		gtx.Constraints.Min = image.Point{}
+		f.Layout(gtx, th, &fs)
+		defer op.Offset(image.Pt(150, 0)).Push(gtx.Ops).Pop()
+		other.Layout(gtx, th)
+	})
+	w.Click(20, 15)
+	w.Type("12")
+	w.Frame()
+	if blurs != 0 {
+		t.Fatalf("%d blurs while the field has the keyboard", blurs)
+	}
+	w.Click(170, 15)
+	w.Frame()
+	w.Frame()
+	if blurs != 1 {
+		t.Errorf("%d blurs after a press on a button, want 1", blurs)
+	}
+}

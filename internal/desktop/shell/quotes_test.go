@@ -292,9 +292,10 @@ func TestUnchangedQuotesAskForNoFrame(t *testing.T) {
 	if ts.handedOver() {
 		t.Error("the same quotes were handed over again")
 	}
+	clock := clockFrames(ts.w, time.Minute)
 	ts.w.Advance(time.Minute)
-	if got := ts.w.Frames(); got != frames {
-		t.Errorf("%d frames were laid out for quotes that didn't change", got-frames)
+	if got := ts.w.Frames(); got != frames+clock {
+		t.Errorf("%d frames were laid out for quotes that didn't change, besides the clock's %d", got-frames-clock, clock)
 	}
 
 	// The goroutine wakes the window only for what changed.
@@ -331,7 +332,7 @@ func TestAChangedPriceFlashesOnce(t *testing.T) {
 	if q := ts.rowQuoteOf("BINANCE:BTCUSDT"); q == nil || q.marked(ts.w.Now()) >= 0 {
 		t.Fatalf("the first price is coloured: %+v", q)
 	}
-	if _, ok := ts.w.Wakeup(); ok {
+	if at, ok := ts.w.Wakeup(); ok && !isClockTick(ts.w, at) {
 		t.Error("the first price asks for a timed frame")
 	}
 
@@ -363,7 +364,7 @@ func TestAChangedPriceFlashesOnce(t *testing.T) {
 	if from := q.marked(ts.w.Now()); from != 4 || !q.rose {
 		t.Errorf("the price is coloured from %d, rose %v; want from 4 in the colour of a rise", from, q.rose)
 	}
-	if _, ok := ts.w.Wakeup(); ok {
+	if at, ok := ts.w.Wakeup(); ok && !isClockTick(ts.w, at) {
 		t.Error("a frame is asked for after the flash")
 	}
 	ts.w.Advance(10 * time.Second)
@@ -379,7 +380,7 @@ func TestAChangedPriceFlashesOnce(t *testing.T) {
 	if q := ts.rowQuoteOf("BINANCE:BTCUSDT"); q.marked(ts.w.Now()) != 4 {
 		t.Errorf("the price lost its colour when only the percent changed: from %d", q.marked(ts.w.Now()))
 	}
-	if _, ok := ts.w.Wakeup(); ok {
+	if at, ok := ts.w.Wakeup(); ok && !isClockTick(ts.w, at) {
 		t.Error("a change of the percent alone asks for a timed frame")
 	}
 
@@ -441,8 +442,9 @@ func TestRowsWithoutAQuote(t *testing.T) {
 	}
 	ft.tick(5 * time.Second)
 	ts.asked(t)
+	clock := clockFrames(ts.w, time.Minute)
 	ts.w.Advance(time.Minute)
-	if ts.handedOver() || ts.w.Frames() != frames {
+	if ts.handedOver() || ts.w.Frames() != frames+clock {
 		t.Error("a failed request changed what the rows show")
 	}
 	ts.w.Frame()

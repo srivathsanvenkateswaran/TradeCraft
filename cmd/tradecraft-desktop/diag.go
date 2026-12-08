@@ -34,7 +34,31 @@ import (
 // the CPU time of this and of the rest of the start out of the measurement.
 const idleWait = 20 * time.Second
 
+// chartWindow is a window whose chart the hooks drive and measure: 1a's bare window (*ui) or the shell.
+type chartWindow interface {
+	Chart() *chart.Chart
+	// ChartRect is where the chart was laid out, in px of the window.
+	ChartRect() image.Rectangle
+}
+
+// settled is whether w shows what it is to show. The shell computes its indicators after its bars have
+// arrived, and a measurement starts once they are drawn too. 1a's window has its line with the bars.
+func settled(w chartWindow) bool {
+	s, ok := w.(interface{ Settled() bool })
+	return !ok || s.Settled()
+}
+
+// shellMeasures is the flags of the hooks that work in the measured shell (-shell). -memlog and
+// -heapprofile log after each load of 1a's window, which the shell has no hook for.
+var shellMeasures = map[string]bool{
+	"bench": true, "bench-bars": true, "bench-zoomed-out": true, "bench-hold": true, "idle": true,
+	"timing": true, "launch-ns": true, "crosshair": true,
+}
+
 type diag struct {
+	// wake asks the window for a frame, and end makes it close as when the user closes it (attach).
+	wake, end func()
+
 	launch         time.Time
 	timing, memlog bool
 	heapProfile    string
@@ -118,14 +142,26 @@ func (d *diag) start() *diag {
 	return d
 }
 
+// attach gives the hooks the window: wake is its Invalidate, and end closes it once a measurement is over.
+// Both may be called on any goroutine.
+func (d *diag) attach(wake, end func()) {
+	if d != nil {
+		d.wake, d.end = wake, end
+	}
+}
+
 // hover puts the crosshair where -crosshair says, as a part of the chart's area. Gio sends the chart a
 // Cancel in its second frame, which hides it, so hover asks for frames until that has passed.
-func (d *diag) hover(u *ui, gtx layout.Context) {
-	if d == nil || !d.cross || u.chart.Data() == nil {
+func (d *diag) hover(w chartWindow, gtx layout.Context) {
+	if d == nil || !d.cross {
 		return
 	}
-	size := gtx.Constraints.Max
-	u.chart.SetHover(f32.Pt(d.crossX*float32(size.X), d.crossY*float32(size.Y)))
+	c := w.Chart()
+	if c.Data() == nil {
+		return
+	}
+	size := w.ChartRect().Size()
+	c.SetHover(f32.Pt(d.crossX*float32(size.X), d.crossY*float32(size.Y)))
 	if d.hovered < 3 {
 		d.hovered++
 		gtx.Execute(op.InvalidateCmd{})
@@ -138,18 +174,22 @@ func (d *diag) hover(u *ui, gtx layout.Context) {
 // Without -bench-bars and -bench-zoomed-out it is about what a user dragging and pinching does: a slow
 // sweep left and right while the bar spacing breathes between about 1.3 and 27 px (6 px · e^±1.5), so
 // 40 to 800 bars are on screen.
-func (d *diag) step(u *ui) bool {
-	if d == nil || d.benchStart.IsZero() || u.chart.Data() == nil {
+func (d *diag) step(w chartWindow) bool {
+	if d == nil || d.benchStart.IsZero() {
+		return false
+	}
+	c := w.Chart()
+	if c.Data() == nil {
 		return false
 	}
 	t := time.Since(d.benchStart).Seconds()
 	if d.benchBars > 0 || d.benchOut {
-		d.pan(u.chart, t)
+		d.pan(c, t)
 		return true
 	}
-	u.chart.Pan(math.Sin(t*1.3) * 30)
+	c.Pan(math.Sin(t*1.3) * 30)
 	target := 6 * math.Exp(1.5*math.Sin(t*0.7))
-	u.chart.ZoomAt(u.chart.PlotWidth()*0.6, (target/u.chart.Spacing()-1)*10)
+	c.ZoomAt(c.PlotWidth()*0.6, (target/c.Spacing()-1)*10)
 	return true
 }
 
@@ -176,10 +216,13 @@ func (d *diag) pan(c *chart.Chart, t float64) {
 	d.swept = at
 }
 
-func (d *diag) frameDone(u *ui, build, total time.Duration, benching bool) {
+// frameDone counts a frame of w and times it while the benchmark runs. The measurements start with the
+// first frame that has the chart's bars and in which w has settled.
+func (d *diag) frameDone(w chartWindow, build, total time.Duration, benching bool) {
 	if d == nil {
 		return
 	}
+	c := w.Chart()
 	now := time.Now()
 	d.frames.Add(1)
 	if !d.firstFrame {
@@ -188,7 +231,7 @@ func (d *diag) frameDone(u *ui, build, total time.Duration, benching bool) {
 			log.Printf("first frame %v after launch", now.Sub(d.launch).Round(time.Millisecond))
 		}
 	}
-	if data := u.chart.Data(); !d.firstData && data != nil {
+	if data := c.Data(); !d.firstData && data != nil && settled(w) {
 		d.firstData = true
 		if d.timing {
 			log.Printf("first chart frame %v after launch (%d bars)", now.Sub(d.launch).Round(time.Millisecond), len(data.Bars))
@@ -196,30 +239,31 @@ func (d *diag) frameDone(u *ui, build, total time.Duration, benching bool) {
 		if d.bench > 0 {
 			d.benchStart = now
 			d.stats = frameStats{}
-			u.w.Invalidate()
+			d.wake()
 		}
 		if d.idle > 0 {
 			go func() {
 				cpu, frames := d.measureIdle(idleWait, d.idle)
 				fmt.Printf("IDLE cpu=%s frames=%d\n", ms(cpu), frames)
-				os.Exit(0)
+				d.end()
 			}()
 		}
 	}
 	if benching {
-		d.stats.add(build, total, now, u.chart.VisibleBars())
+		d.stats.add(build, total, now, c.VisibleBars())
 		if now.Sub(d.benchStart) < d.bench {
-			u.w.Invalidate()
+			d.wake()
 			return
 		}
 		d.benchStart = time.Time{}
-		d.stats.report(u.chart.Data())
+		d.stats.report(c.Data())
 		if d.benchHold == 0 {
-			os.Exit(0)
+			d.end()
+			return
 		}
 		time.AfterFunc(d.benchHold, func() {
 			fmt.Println("BENCH hold")
-			os.Exit(0)
+			d.end()
 		})
 	}
 }

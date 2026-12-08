@@ -11,7 +11,6 @@ import (
 
 	"tradecraft/internal/desktop/chart/scale"
 	"tradecraft/internal/desktop/kit"
-	"tradecraft/internal/state"
 )
 
 // command is what a shortcut does.
@@ -19,10 +18,11 @@ type command uint8
 
 const (
 	cmdLog        command = iota // log scale on or off, saved in the pane's log
-	cmdPercent                   // percent scale on or off
-	cmdInvert                    // the scale upside down or back
+	cmdPercent                   // percent scale on or off, saved in the pane's scale
+	cmdInvert                    // the scale upside down or back, saved in the pane's inverted
 	cmdResetView                 // back to the latest bars with auto scale
 	cmdIndicators                // the Indicators dialog
+	cmdGoTo                      // the Go to dialog
 )
 
 // bindings is every shortcut of the app: the one table tooltips and menus print from. Web is false for a
@@ -37,6 +37,7 @@ var bindings = []struct {
 	{kit.Shortcut{Mods: key.ModAlt, Key: "I"}, cmdInvert, true},
 	{kit.Shortcut{Mods: key.ModAlt, Key: "R"}, cmdResetView, true},
 	{indicatorsKeys, cmdIndicators, true},
+	{goToKeys, cmdGoTo, true},
 }
 
 // indicatorsKeys opens the Indicators dialog, as on tradingview.com.
@@ -175,32 +176,25 @@ func (s *Shell) key(e key.Event) {
 	}
 }
 
-// run does c to the chart on screen.
+// run does c to the chart on screen. What it changes of the price scale is written to the pane (saveScale).
 func (s *Shell) run(c command) {
 	switch c {
 	case cmdLog:
 		s.chart.ToggleMode(scale.Log)
-		s.setLog(s.chart.Mode() == scale.Log)
+		s.saveScale()
 	case cmdPercent:
-		// Percent takes the place of log, also in the state.
 		s.chart.ToggleMode(scale.Percent)
-		s.setLog(false)
+		s.saveScale()
 	case cmdInvert:
 		s.chart.SetInverted(!s.chart.Inverted())
+		s.saveScale()
 	case cmdResetView:
 		s.chart.ResetView()
 	case cmdIndicators:
 		s.openPicker()
+	case cmdGoTo:
+		s.openGoTo()
 	}
-}
-
-// setLog writes the pane's log, when it changes. Percent and inverted are kept in the chart only, until
-// Task 48 gives them keys in the state.
-func (s *Shell) setLog(on bool) {
-	if on == s.shown.Log {
-		return
-	}
-	s.change(func(_ *state.State, p *state.Pane) { p.Log = &on })
 }
 
 // Blur tells the shell that the window, or the page, lost the keyboard. The release of a key that is down

@@ -10,6 +10,7 @@ import (
 	"gioui.org/font"
 	"gioui.org/io/input"
 	"gioui.org/io/key"
+	"gioui.org/layout"
 	"gioui.org/op"
 
 	"tradecraft/internal/desktop/chart/scale"
@@ -60,7 +61,9 @@ func TestAltKeysSwitchModes(t *testing.T) {
 	}
 }
 
-// ToggleMode is what ⌥L and ⌥P do, for the shell to call.
+// ToggleMode is what ⌥L and ⌥P do, for the shell to call. Percent and indexed turn auto scale on; the
+// log scale, and the way back to prices, leave it as it is, as on tradingview.com (measurements file,
+// section 9.3) and in Lightweight Charts' PriceScale.setMode.
 func TestToggleMode(t *testing.T) {
 	c := testChart()
 	c.Shortcuts = false
@@ -69,13 +72,14 @@ func TestToggleMode(t *testing.T) {
 	layoutFrame(c, &r, &ops)
 	for _, tc := range []struct {
 		m, want scale.Mode
-	}{{scale.Log, scale.Log}, {scale.Percent, scale.Percent}, {scale.Percent, scale.Normal}, {scale.Indexed, scale.Indexed},
-		{scale.Log, scale.Log}, {scale.Log, scale.Normal}} {
+		auto    bool
+	}{{scale.Log, scale.Log, false}, {scale.Percent, scale.Percent, true}, {scale.Percent, scale.Normal, false},
+		{scale.Indexed, scale.Indexed, true}, {scale.Log, scale.Log, false}, {scale.Log, scale.Normal, false}} {
 		c.SetAutoScale(false)
 		c.ToggleMode(tc.m)
 		layoutFrame(c, &r, &ops)
-		if c.Mode() != tc.want || c.last.ps.Conv.Mode != tc.want || !c.AutoScale() {
-			t.Fatalf("ToggleMode(%d): mode %d, drawn in %d, auto %v, want %d", tc.m, c.Mode(), c.last.ps.Conv.Mode, c.AutoScale(), tc.want)
+		if c.Mode() != tc.want || c.last.ps.Conv.Mode != tc.want || c.AutoScale() != tc.auto {
+			t.Fatalf("ToggleMode(%d): mode %d, drawn in %d, auto %v, want %d and %v", tc.m, c.Mode(), c.last.ps.Conv.Mode, c.AutoScale(), tc.want, tc.auto)
 		}
 	}
 }
@@ -241,9 +245,10 @@ func TestAutoOffWithoutARangeToKeep(t *testing.T) {
 		}
 	}
 
-	// And the other way round: a new mode, type or series starts with Auto on.
+	// And the other way round: percent, a new type or a new series starts with Auto on. The log scale
+	// doesn't (TestModeKeepsAManualRange).
 	for _, change := range []func(c *Chart){
-		func(c *Chart) { c.SetMode(scale.Log) },
+		func(c *Chart) { c.SetMode(scale.Percent) },
 		func(c *Chart) { c.SetType(Area) },
 		func(c *Chart) { c.SetSeries(xrpChart().data) },
 	} {
@@ -403,18 +408,30 @@ func showsAxisText(c *Chart, o *op.Ops, s string) bool {
 	return showsAxisTextIn(c, o, s, c.Theme.SmallWeight)
 }
 
-// showsAxisTextIn is whether o draws s in the axes' size and in weight w. The shaper keeps one path for a
-// string in a weight, so drawing it again reaches the same op lists.
+// showsAxisTextIn is whether o draws s in the axes' size and in weight w, as one path (axisText) or glyph by
+// glyph (axisValue, which the labels of the last values and the countdown are drawn with). The shaper keeps
+// one path for a string in a weight, and the chart one for a glyph at a place between two pixels, so
+// drawing it again reaches the same op lists.
 func showsAxisTextIn(c *Chart, o *op.Ops, s string, w font.Weight) bool {
-	gtx := c.gtx()
-	c.axisText(gtx, s, c.Theme.Text, w, 0, 0)
-	want, got := dump(gtx.Ops), dump(o)
-	for l := range want.lists {
-		if _, ok := got.lists[l]; !ok && l != unsafe.Pointer(&gtx.Ops.Internal) {
-			return false
+	got := dump(o)
+	for _, draw := range []func(layout.Context){
+		func(gtx layout.Context) { c.axisText(gtx, s, c.Theme.Text, w, 0, 0) },
+		func(gtx layout.Context) { c.axisValue(gtx, s, c.Theme.Text, w, 0, 0) },
+	} {
+		gtx := c.gtx()
+		draw(gtx)
+		want := dump(gtx.Ops)
+		all := len(want.lists) > 1
+		for l := range want.lists {
+			if _, ok := got.lists[l]; !ok && l != unsafe.Pointer(&gtx.Ops.Internal) {
+				all = false
+			}
+		}
+		if all {
+			return true
 		}
 	}
-	return len(want.lists) > 1
+	return false
 }
 
 // The ticks, the last price and the crosshair's price are all in the mode's units, also right after

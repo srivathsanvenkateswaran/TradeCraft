@@ -89,8 +89,8 @@ jobs:
       - run: go test ./internal/desktop/single/...
         if: ${{ !cancelled() }}
 
-  # The files only a Mac builds: the quit hook into Gio's app delegate, the trackpad's pinch, the scroll
-  # phases and the window's view. The repository is public, so a macOS runner costs nothing.
+  # The files only a Mac builds: the quit hook into Gio's app delegate, the trackpad's pinch, the menu bar,
+  # the scroll phases and the window's view. The repository is public, so a macOS runner costs nothing.
   macos:
     runs-on: macos-latest
     timeout-minutes: 20
@@ -103,7 +103,7 @@ jobs:
           go-version-file: go.mod
       - run: go vet ./internal/desktop/... ./cmd/tradecraft-desktop/...
       - run: go build -o "$RUNNER_TEMP/tradecraft-desktop" ./cmd/tradecraft-desktop
-      - run: go test ./internal/desktop/quit/... ./internal/desktop/pinch/... ./internal/desktop/single/...
+      - run: go test ./internal/desktop/quit/... ./internal/desktop/pinch/... ./internal/desktop/single/... ./internal/desktop/macmenu/...
 
   # The shell compiles for a browser page: nothing native in it, and the stub web page links and starts
   # (in Node). Gio's build dependencies aren't needed, since the browser build uses none of them.
@@ -131,8 +131,8 @@ jobs:
       - name: Print the page's size, raw and gzipped
         run: ls -l "$RUNNER_TEMP/app.wasm" && gzip -9 -c "$RUNNER_TEMP/app.wasm" | wc -c
 
-  # How long the chart's frames take to build while it pans, as paths and as rectangles, against the
-  # bounds in perf_test.go.
+  # How long the chart's frames take to build while it pans, as paths and as rectangles, and the whole
+  # shell's with the chart in it, against the bounds in each package's perf_test.go.
   perf:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -144,6 +144,8 @@ jobs:
         with:
           go-version-file: go.mod
       - run: TRADECRAFT_PERF_BUDGET=ci go test ./internal/desktop/chart -run 'TestOpBuildBudget|TestLiveUpdateTimes' -count=1 -v
+      - run: TRADECRAFT_PERF_BUDGET=ci go test ./internal/desktop/shell -run 'TestShellOpBuildBudget' -count=1 -v
+        if: ${{ !cancelled() }}
 
   golden:
     runs-on: ubuntu-24.04

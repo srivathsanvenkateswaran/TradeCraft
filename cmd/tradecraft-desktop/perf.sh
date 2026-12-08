@@ -3,6 +3,7 @@
 #
 #   cmd/tradecraft-desktop/perf.sh              all chart types, about 35 minutes
 #   cmd/tradecraft-desktop/perf.sh candles pnf  only these
+#   cmd/tradecraft-desktop/perf.sh shell        the whole window instead, about 4 minutes (see below)
 #
 # It opens one window after another, each of which comes to the front. Leave them uncovered, keep the
 # pointer out of them and don't run anything heavy next to them. Ctrl-C stops it and the app.
@@ -14,8 +15,18 @@
 # window, toolbar included. Footprint is what footprint -p gives, the number in Activity Monitor, in MB of
 # 1024 × 1024 bytes. It is sampled about once a second while the chart pans and while it is still again.
 #
+# With shell it measures the app's whole window (-shell) against the same limits, in six runs: idle with the
+# side panel on the watchlist and an EMA 21 and an RSI on the chart; panning with 1,280 bars on screen,
+# without indicators and with an EMA 21, an RSI pane and a MACD pane; panning fully zoomed out; and, with
+# the network, BINANCE:BTCUSDT on 1D idle, where the last bar is open and its countdown asks for a frame a
+# second: the app on a temp -home with -port 0 and the side panel closed, and 1a's bare window. Nothing
+# reads or writes the data folder or uses the app's usual ports.
+#
 # BENCH and HOLD change how long it pans and how long it is still then (15s and 30s), to try the script.
 set -eu
+
+# The live run's data folder is the temp -home's; QT_DATA_DIR would replace it.
+unset QT_DATA_DIR
 
 bench=${BENCH:-15s}
 hold=${HOLD:-30s}
@@ -42,6 +53,12 @@ trap 'exit 130' INT
 trap 'exit 143' TERM HUP
 
 types='candles hollow bars heikin line linemarkers step area baseline columns renko linebreak range kagi pnf'
+section=types
+if [ "${1:-}" = shell ]; then
+	[ $# -eq 1 ] || die "shell measures the whole window and takes no chart types"
+	section=shell
+	shift
+fi
 for type; do
 	case " $types " in
 	*" $type "*) ;;
@@ -56,11 +73,12 @@ fixture=$root/internal/desktop/chart/fixture/btcusdt-1h-50k.csv.gz
 app=$dir/tradecraft-desktop
 (cd "$root" && go build -o "$app" ./cmd/tradecraft-desktop)
 
-# start runs the app with the fixture and these flags, and returns when it has drawn the chart.
+# start runs the app with these flags, and returns when it has drawn the chart (and the shell its
+# indicators).
 start() {
 	echo "perf.sh: $*" >&2
 	: >"$dir/log"
-	"$app" -fixture "$fixture" "$@" >"$dir/log" 2>&1 &
+	"$app" "$@" >"$dir/log" 2>&1 &
 	pid=$!
 	tries=0
 	until said 'first chart frame'; do
@@ -120,8 +138,11 @@ row() {
 	printf '\n'
 }
 
-idle() {
-	start -type candles -idle 10s
+# measure_idle runs the app with these flags and -idle 10s. It sets first and mb to the footprint 20 s and
+# 29 s after the chart was drawn, cpu to the CPU time over the 10 s it measures from 20 s on, and n to the
+# frames drawn then.
+measure_idle() {
+	start "$@" -idle 10s
 	sleep 20
 	sample '^IDLE' || die "the app ended before the first sample"
 	first=$mb
@@ -131,6 +152,10 @@ idle() {
 	number 'IDLE cpu=@ms frames=.*'
 	cpu=$n
 	number 'IDLE cpu=.*ms frames=@'
+}
+
+idle() {
+	measure_idle -fixture "$fixture" -type candles
 	row candles idle rects - - - - "$first at 20 s, $mb at 29 s" - "$cpu ms, $n frames"
 }
 
@@ -147,7 +172,7 @@ pan() {
 		set -- "$@" -bench-hold "$hold"
 		last='^BENCH hold'
 	fi
-	start -type "$type" -bench "$bench" "$@"
+	start -fixture "$fixture" -type "$type" -bench "$bench" "$@"
 	peak=0 after=-
 	while running; do
 		still=no
@@ -180,7 +205,57 @@ pan() {
 	row "$type" "$name" "$drawn" "$n" "$build ms" "$frame ms" "$fps" "$peak" "$after" -
 }
 
+# shell_pan measures the shell panning: the run's name, then the flags besides -shell, -fixture and -bench.
+shell_pan() {
+	name=$1
+	shift
+	start -shell -fixture "$fixture" -bench "$bench" "$@"
+	peak=0
+	while running; do
+		if sample '^BENCH interval' && [ "$mb" -gt "$peak" ]; then
+			peak=$mb
+		fi
+		sleep 0.8
+	done
+	finish
+	said '^BENCH interval' || die "the app ended early"
+	[ "$peak" -gt 0 ] || die "no footprint while it panned"
+	number 'BENCH build.* p99=@ms .*'
+	build=$n
+	number 'BENCH frame.* p99=@ms .*'
+	frame=$n
+	number 'BENCH .* fps=@ visible=.*'
+	fps=$n
+	number 'BENCH .* visible=.*\.\.@'
+	row "$name" "$n" "$build ms" "$frame ms" "$fps" "$peak" - -
+}
+
+# shell_idle measures a window idle: the run's name, then the flags.
+shell_idle() {
+	name=$1
+	shift
+	measure_idle "$@"
+	row "$name" - - - - - "$first at 20 s, $mb at 29 s" "$cpu ms, $n frames"
+}
+
 echo "perf.sh: $(sysctl -n machdep.cpu.brand_string), macOS $(sw_vers -productVersion), commit $(git -C "$root" describe --always --dirty)" >&2
+if [ "$section" = shell ]; then
+	# The live run's home: the chart BINANCE:BTCUSDT on 1D without indicators, and the side panel closed, so
+	# that what it measures beside the bare window is the countdown's frames and not the watchlist's quotes.
+	home=$dir/home
+	mkdir -p "$home/data"
+	echo '{"panes":[{"symbol":"BINANCE:BTCUSDT","tf":"1D","type":"candles","indicators":[]}]}' >"$home/data/state.json"
+	echo '{"sideOpen":false}' >"$home/data/desktop.json"
+	row 'Run' 'Most bars in view' 'Build p99' 'Frame p99' 'fps' 'Peak footprint, MB' 'Footprint, MB' 'Idle over 10 s'
+	row --- ---: ---: ---: ---: ---: ---: ---:
+	shell_idle 'Shell, fixture, idle: watchlist, EMA 21, RSI' -shell -fixture "$fixture" -indicators ema:21,rsi
+	shell_pan 'Shell, panning 1,280 bars' -bench-bars 1280
+	shell_pan 'Shell, panning 1,280 bars: EMA 21, RSI, MACD' -indicators ema:21,rsi,macd -bench-bars 1280
+	shell_pan 'Shell, panning zoomed out' -bench-zoomed-out
+	shell_idle 'Shell, BINANCE:BTCUSDT 1D, idle, live' -home "$home" -port 0
+	shell_idle "1a's bare window, BINANCE:BTCUSDT 1D, idle, live" -bare -symbol BINANCE:BTCUSDT -tf 1D
+	exit 0
+fi
 row 'Type' 'Run' 'Drawn as' 'Most bars in view' 'Build p99' 'Frame p99' 'fps' 'Peak footprint, MB' "Footprint $hold after panning, MB" 'Idle CPU over 10 s'
 row --- --- --- ---: ---: ---: ---: ---: ---: ---:
 idle

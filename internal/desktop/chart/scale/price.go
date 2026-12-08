@@ -5,8 +5,9 @@ package scale
 
 import "math"
 
-// Lightweight Charts' default right price scale margins, and the volume scale's from
-// web/js/chart.js (scaleMargins top 0.82, bottom 0).
+// Lightweight Charts' default right price scale margins, which the constructors below give a scale and
+// the library's reference labels in testdata were made with, and the volume scale's from web/js/chart.js
+// (scaleMargins top 0.82, bottom 0). The chart sets its own on the scales it makes (chart.Margins).
 const (
 	MarginTop, MarginBottom       = 0.2, 0.1
 	VolMarginTop, VolMarginBottom = 0.82, 0.0

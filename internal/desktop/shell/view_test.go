@@ -69,7 +69,8 @@ func isJSON(t *testing.T, got any, js string) bool {
 
 func TestViewDefaults(t *testing.T) {
 	v := viewOf(parse(t, "{}"))
-	want := view{Symbol: "BINANCE:BTCUSDT", TF: "1D", Type: chart.Candles, Theme: "dark", Volume: true, Bars: 3000, ActiveList: "Main"}
+	want := view{Symbol: "BINANCE:BTCUSDT", TF: "1D", Type: chart.Candles, Theme: "dark", Volume: true, Bars: 3000, ActiveList: "Main",
+		VertGrid: true, HorzGrid: true, MarginTop: 10, MarginBottom: 8} // TradingView's margins
 	got := v
 	got.Indicators, got.Lists = nil, nil
 	// The default list is shown while the state has none.
@@ -383,7 +384,8 @@ func TestVolumeIsAppliedOnEverySync(t *testing.T) {
 	}
 }
 
-// The pane's log goes to the chart: on is Log, off goes back to Normal from Log and leaves another mode.
+// The pane's log goes to the chart: on is Log, off goes back to Normal, or to percent when the pane has
+// that as its scale.
 func TestLogFollowsThePane(t *testing.T) {
 	ts := openTestShell(t, `{"panes":[{"log":true}]}`, &memPrefs{}, image.Pt(1280, 800), 1)
 	waitForLoad(t, ts.Shell, ts.w, ts.data)
@@ -395,12 +397,40 @@ func TestLogFollowsThePane(t *testing.T) {
 	if ts.chart.Mode() != scale.Normal {
 		t.Errorf("log off: mode %v", ts.chart.Mode())
 	}
-	patch(t, ts, "panes", `[{"log":true}]`)
+	// Percent is the pane's scale (scaletoggles.go): log off beside it leaves the chart in percent, and
+	// without it the chart shows prices.
+	patch(t, ts, "panes", `[{"log":true,"scale":"percent"}]`)
 	ts.w.Frame()
-	ts.chart.SetMode(scale.Percent) // ⌥P, which the state doesn't keep yet
-	patch(t, ts, "panes", `[{"log":false}]`)
+	patch(t, ts, "panes", `[{"log":false,"scale":"percent"}]`)
 	ts.w.Frame()
 	if ts.chart.Mode() != scale.Percent {
-		t.Errorf("log off from percent: mode %v", ts.chart.Mode())
+		t.Errorf("log off beside percent: mode %v", ts.chart.Mode())
+	}
+	patch(t, ts, "panes", `[{"log":false}]`)
+	ts.w.Frame()
+	if ts.chart.Mode() != scale.Normal {
+		t.Errorf("percent gone: mode %v", ts.chart.Mode())
+	}
+}
+
+// The chart look's grid and margins are read as today's browser version reads them: a grid that is none
+// of its four names is both, and a margin is kept within 0 and 50.
+func TestViewLook(t *testing.T) {
+	for _, tc := range []struct {
+		look        string
+		vert, horz  bool
+		top, bottom int
+	}{
+		{`{}`, true, true, 10, 8},
+		{`{"grid":"vert","marginTop":0,"marginBottom":50}`, true, false, 0, 50},
+		{`{"grid":"horz","marginTop":-3,"marginBottom":77}`, false, true, 0, 50},
+		{`{"grid":"none"}`, false, false, 10, 8},
+		{`{"grid":"dots","marginTop":"x"}`, true, true, 10, 8},
+	} {
+		v := viewOf(parse(t, `{"settings":{"look":`+tc.look+`}}`))
+		if v.VertGrid != tc.vert || v.HorzGrid != tc.horz || v.MarginTop != tc.top || v.MarginBottom != tc.bottom {
+			t.Errorf("look %s: lines %v and %v, margins %d and %d; want %v and %v, %d and %d",
+				tc.look, v.VertGrid, v.HorzGrid, v.MarginTop, v.MarginBottom, tc.vert, tc.horz, tc.top, tc.bottom)
+		}
 	}
 }

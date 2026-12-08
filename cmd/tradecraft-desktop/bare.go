@@ -54,6 +54,8 @@ func runBare(o *options) {
 		w.Option(app.Title("TradeCraft"), app.Size(unit.Dp(1280), unit.Dp(800)), app.MinSize(unit.Dp(480), unit.Dp(320)))
 		u.w = w
 		u.loads.Wake = w.Invalidate
+		// A measurement ends the process as soon as it is over, as it did in stage 1a.
+		u.diag.attach(w.Invalidate, func() { os.Exit(0) })
 		u.open(o)
 		if err := u.run(); err != nil {
 			log.Fatal(err)
@@ -122,6 +124,12 @@ func (o *options) newUI() *ui {
 	}
 	return u
 }
+
+// Chart is the window's chart, for the measurement hooks.
+func (u *ui) Chart() *chart.Chart { return u.chart }
+
+// ChartRect is where the chart was laid out in the last frame, in px of the window.
+func (u *ui) ChartRect() image.Rectangle { return u.chartRect }
 
 func loadLabel(tf string, limit int) string { return tf + "/" + strconv.Itoa(limit) }
 

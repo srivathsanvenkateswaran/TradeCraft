@@ -280,7 +280,8 @@ func TestMenuRowsAndHeaders(t *testing.T) {
 		if got := rows[4].Min.Y - rows[3].Max.Y; got != dp(13) {
 			t.Errorf("at %d× the line between the last rows takes %d px, want 13 dp", scale, got)
 		}
-		// The texts: 14 dp from the card's left edge, after the tick's room, and the keys 14 dp from its right.
+		// The texts: 42 dp from the card's left edge, which is 14, the tick's 18 and 10 after it, and the
+		// keys 14 dp from its right.
 		label, _ := w.Find("Reset the chart")
 		keys, ok := w.Find("⌘R")
 		if !ok {
@@ -291,7 +292,7 @@ func TestMenuRowsAndHeaders(t *testing.T) {
 		if label.Size() != w.th.Measure(gtx, "Reset the chart", Roomy) || keys.Size() != w.th.Measure(gtx, "⌘R", Small) {
 			t.Errorf("at %d× the label is %v and the keys %v, want 14 sp and 12 sp", scale, label.Size(), keys.Size())
 		}
-		if label.Min.X != card.Min.X+dp(14+18+6) || keys.Max.X != card.Max.X-dp(14) {
+		if label.Min.X != card.Min.X+dp(42) || keys.Max.X != card.Max.X-dp(14) {
 			t.Errorf("at %d× the label is at %v and the keys at %v in the card at %v", scale, label, keys, card)
 		}
 		if mid := label.Min.Y + label.Max.Y - rows[0].Min.Y - rows[0].Max.Y; mid < -1 || mid > 1 {
@@ -311,8 +312,10 @@ func TestMenuRowsAndHeaders(t *testing.T) {
 	m.Ticks = true
 	w.open()
 	label, _ = w.Find("Lock")
-	if got := label.Min.X - m.popup.Rect().Min.X; got != 14+18+6 {
-		t.Errorf("with Ticks the label begins %d px from the edge, want 38", got)
+	// tradingview.com's time zone menu, the one with ticks: the label begins 42 from the card's edge
+	// (measurements file, section 9.1).
+	if got := label.Min.X - m.popup.Rect().Min.X; got != 42 {
+		t.Errorf("with Ticks the label begins %d px from the edge, want 42", got)
 	}
 	// MinWidth.
 	w.Press(key.NameEscape, 0)
