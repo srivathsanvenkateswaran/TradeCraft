@@ -935,9 +935,22 @@ Not measured or not followed, with what the chart does:
 - A click on a row doesn't select the indicator: 1b has no selection.
 - Indicator panes have no collapse button, also with two indicators or more. What TradingView's looks like there wasn't seen.
 - The arrow turns at once, not in 0.1 s.
-- With the volume off (`ShowVolume`) its row is gone. TradingView keeps a hidden volume's row, greyed, with Show.
+- A volume hidden with its row's Hide keeps the row, greyed, with Show, as on TradingView, but only while the window is open: the state has one `settings.volume`, which the browser reads, so after a restart a volume that is off has no row. Remove takes the row away; Volume in the Indicators dialog brings it back. The row has Hide and Remove, not Settings: TradingView's volume dialog (below) needs what TradeCraft doesn't have yet.
 - The fills at 50% and 80% of the pane colour are drawn with alphas chosen for Gio's blending in linear light (0.78 and 0.97 dark, 0.38 and 0.72 light), which is near what a browser shows over a line or a candle and exact over the background.
 - (browser) The notes under the rows: #f7a600, 11 sp, lines 20 dp apart, wrapped at 420 dp or at the legend's width if that is less (`.legend .note` of `web/css/app.css`). TradingView has nothing like them.
+
+
+### 7.2 The volume's settings
+
+2026-12-08 (04:19–04:25 UTC), for PR 6's closing fixes. Chrome (Playwright MCP), 1280 × 800, not signed in, TradingView's chart widget with BINANCE:BTCUSDT on 1h and its volume (`https://s.tradingview.com/widgetembed/?symbol=BINANCE%3ABTCUSDT&interval=60&theme=dark&style=1&hidesidetoolbar=1&hidetoptoolbar=1`), dark only. The dialog is `[data-name="indicator-properties-dialog"]`, opened by the volume row's Settings (`[data-qa-id="legend-settings-action"]`) and closed with Cancel; the browser was closed after. Lengths are CSS px from the dialog's top left corner.
+
+| Part | Measure | Seen |
+|---|---|---|
+| Dialog | 380 wide; 311 high on Inputs, 606 on Style; title "Vol"; tabs Inputs, Style, Visibility (tabs at 20, 68, 32 high); Defaults, Cancel, Ok in the foot, as an indicator's (8.3) | CSS |
+| Inputs | "MA Length", a field of 70 × 28 at 263, 127 with 20; "Color based on previous close", a checkbox (18 × 18 at 20, 174, off) with its name at 46 | CSS |
+| Style | "Volume" with a checkbox (on) and two colour buttons of 75 × 34, Growing rgba(38, 166, 154, 0.5) and Falling rgba(239, 83, 80, 0.5); "Volume MA" with a checkbox (off) and #2962ff; then OUTPUT VALUES (Precision Default, Labels on price scale, Values in status line) and INPUT VALUES (Inputs in status line) | CSS |
+
+What the chart takes: nothing yet. The volume's row has Hide and Remove without Settings. The dialog needs checkboxes, which the kit doesn't have (section 15.3), a volume moving average, which the chart doesn't draw, and settings for the colours and the average, which `state.json` doesn't have: `settings.volume`, whether the volume shows, is the browser version's only one.
 
 ---
 
@@ -1021,7 +1034,7 @@ What differs, and why:
 | A float input steps by 0.1, or by 0.01 when its own value is under 0.1 (P) | TradingView's step is each script's; the browser version's fields have none |
 | The dialog can't be dragged, and nothing under it gets the pointer | The kit's dialogs are modal and stay where they open |
 | The lists of a select and of Defaults hang 4 under their button, with corners of 6, and are as wide as their widest row or the button | They are the kit's menus, which are the chart page's (1.4) |
-| A time input has a text field `YYYY-MM-DD HH:mm` and a "Pick on chart" button in the row under it, both wider than the column of 100: as wide as a time | TradingView's has a date field with a calendar and a time field; TradeCraft's is the browser version's |
+| (P) A time input has a text field `YYYY-MM-DD HH:mm` and a "Pick on chart" button in the row under it, both wider than the column of 100: as wide as a time; a long name beside them takes two lines. How TradingView lays out its date and time fields in the column wasn't measured | TradingView's has a date field with a calendar and a time field; TradeCraft's is the browser version's |
 | A number over an input's most is cut to it at Enter already, with the text left until the field is left | On TradingView only the text after leaving the field was read; when the chart follows wasn't |
 | The tab used last is remembered until the app closes | It isn't in the preferences file yet |
 
@@ -1297,7 +1310,7 @@ Since the closing fixes of the kit's pull request, the size a widget has without
 | A top-bar icon is drawn at 18 dp in its 28 dp box: the glyph is about 13.5 dp where TradingView's is about 19 | The kit's icons are drawn in a box of 24 with a line of 1.6, which is 2 px at 28 dp. Icons in a box of 28 with a line of 1 are needed; `icons` already allows that form |
 | The gallery's menu rows show the same zigzag icon with 2 px lines | The same: a 24-box drawing at 28 dp. The chart types and the drawing tools get their own 28-box icons with their menus |
 | A dialog's close cross is 9 dp wide where TradingView's is about 13 | The same |
-| Forms have the field's name above it in 11 sp muted text, two fields in a row; TradingView has one input in a row with its name at the left in 14 px | `Field` and `Grid` are the browser UI's form. Only a dialog with one input was seen; the form is settled with the indicator settings, which need a dialog with several inputs measured first |
+| The kit's `Field` and `Grid` put the field's name above it in 11 sp muted text, two fields in a row; TradingView has one input in a row with its name at the left in 14 px | Settled by the indicator settings (8.3): that dialog has TradingView's rows, names at the left in 14 sp and a column of 100 for the controls. `Field` and `Grid` are the browser UI's form, kept for the dialogs not yet put beside TradingView's |
 | The chart's right-click menu is a second kind of menu (fills and lines from edge to edge, keys with spaces in a darker grey); the kit has one kind | Right-click menus come in stage 2 |
 | Symbol search's hovered row is #1e1e1e on the dark card and 12 px inside the card's edges; the kit's list rows use `Hover` (#222222) over the list's whole width | The dark value is a translucent fill over glass; the row's shape belongs to the symbol search dialog |
 | Dark dialogs and menus are opaque; TradingView's are glass with a blur | As in "Colours": Gio has no backdrop blur |
@@ -1451,6 +1464,8 @@ The values can't be compared with TradingView's, whose bars are other bars. They
 | Tags of the price pane's indicators | the EMA has a tag on the price axis with its last value in its line's colour (47,081.16 on #3a78aa), and Bollinger Bands one for each of its three lines | none, as in the browser version (`lastValueVisible: pane > 0`) | a tag for each line and histogram of an indicator on the price pane, in the scale's mode |
 | Tags that would overlap | one above the other, touching: MACD's three at 234.39, 66.05 and −168.34 were 17 apart, the lowest where its value is; around the last price the bands' tags go right above and right below it and the price stays | drawn where their values are, over each other (the histogram's was under the MACD line's) | the last price stays, with its countdown; without one the tag nearest above the pane's middle stays; the others go right above or below, each on its side (`spreadTags`, Lightweight Charts v4's `_fixLabelOverlap`) |
 | Minus sign | "−168.34", "−500.00": U+2212 in the legend, in the tags and on the axis | a hyphen, as `toLocaleString` gives the browser version | U+2212 for an indicator's values, tags and pane axis (`scale.FormatValue`) |
+| Decimals | RSI 43.48: two decimals, in the legend and the tag; MACD on BTCUSDT 2 | 63.3268 and −49.5007: by the value's size, as `fmtPrice` | Ruling 1b-AD: the oscillators 2 decimals, the rest the symbol's price precision (`chart.Study.Precision`) |
+| Inputs in the legend | "EMA 9 close", "RSI 14 close": the source among them | "EMA 21", "RSI 14 14", as the browser version's `indicatorParamsLabel` | "EMA 21 close", "RSI 14 close 14" (`indicators.LegendArgs`) |
 
 ### 20.2 Seen to be the same
 
@@ -1467,10 +1482,10 @@ The values can't be compared with TradingView's, whose bars are other bars. They
 
 | Part | TradingView | The chart | Why |
 |---|---|---|---|
+| Decimals | RSI 43.48 | 2 decimals for the RSI and the other scores and percentages (Ruling 1b-AD; only the RSI's measured, the others follow it, `indicators.Precision`); the symbol's precision for the rest. TradingView takes each built-in's own format, which may differ for some | a table of the desktop's, since TradeCraft's definitions have no format |
+| Inputs in the legend | "MACD 12 26 close 9" | "MACD 12 26 9 close": the source among the inputs in the order of TradeCraft's definition | the definitions' order, shared with the browser version |
 | Scale margins | about 10% of the pane above the highest value and 8.5% below the lowest, in both panes and at both heights (MACD's pane: 26 and 21 of 243, 34 and 29 of 343) | 20% and 10%, Lightweight Charts' defaults, as the browser version and 1a | Changing them moves every bar of every golden image and 1a's pixel tests against the browser. It needs the owner's word, and a pass of its own |
 | Tick labels in an indicator pane | RSI's axis has 10.00 to 70.00 in steps of 10 | 20.00 to 80.00 in steps of 20 | follows from the margins: with 30% of the pane as margin a step of 10 is under the smallest distance between labels |
-| Decimals of an oscillator | RSI 43.48: two decimals, in the legend and the tag | 63.3268: by the value's size, as `fmtPrice` | TradingView takes the decimals from each indicator's own format, which TradeCraft's definitions don't have. A value per definition is a change to the indicators' list (`internal/ta`, shared with the browser version) |
-| Inputs in the legend | "EMA 9 close", "RSI 14 close", "MACD 12 26 close 9": the source is among them | "EMA 21", "RSI 14 14", "MACD 12 26 9": no source | `indicatorParamsLabel` of the browser version, which Task 36 ported |
 | RSI's lines | one line; its smoothing average is off until switched on | the RSI and its 14-bar average, with two values and two tags | TradeCraft's RSI has `maLength` 14 by default, as in the browser version |
 | Order of the bands' values | basis, upper, lower | upper, basis, lower | the order of the outputs in TradeCraft's definition |
 | RSI's band | a fill between 30 and 70 (#10021a over #000, #f5e7ff over #fff) and dashed lines at 70 and 30 | dotted lines at 30, 50 and 70 in Muted, no fill | section 17: a study has no fill yet; the levels are the definition's |

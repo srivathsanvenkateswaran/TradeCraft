@@ -1195,3 +1195,34 @@ func TestPreviewOnlyAfterAChange(t *testing.T) {
 		t.Errorf("after a sync the preview shows EMA %s, previewed %d times", got, ts.settings.previews-built)
 	}
 }
+
+// A time input's field is wider than a number's, which leaves its label less room: a long one takes two
+// lines in its column and stays clear of the field.
+func TestALongLabelOnATimeRow(t *testing.T) {
+	const long = "Anchor of the session that this indicator starts from"
+	mine := ta.Def{ID: "custom:anchored", Name: "Anchored", Overlay: true,
+		Inputs:  []ta.Input{{Key: "anchor", Label: long, Type: "time", Default: 0.0}},
+		Outputs: []ta.Output{{Key: "value"}}}
+	js := `{"panes":[{"symbol":"A:ONE","tf":"1h","indicators":[{"uid":"m1","id":"custom:anchored","params":{}}]}],"settings":{"volume":false}}`
+	ts := openStudies(t, js, func(f *fakeData) {
+		f.defs = func() []ta.Def { return append(ta.All(), mine) }
+		f.compute = func(_ context.Context, _ string, bars []series.Candle, _ map[string]any) (*ta.Result, error) {
+			r := ta.NewResult()
+			r.Series["value"] = make([]float64, len(bars))
+			return r, nil
+		}
+	})
+	settingsOf(t, ts, "m1")
+	label, ok := ts.w.Find(long)
+	if !ok {
+		t.Fatalf("no label among %v", ts.w.Texts())
+	}
+	pick, ok := ts.w.FindButton(pickOnChart)
+	if !ok {
+		t.Fatal("no Pick on chart")
+	}
+	one, _ := ts.w.Find("Timeframe")
+	if label.Dy() < 2*one.Dy() || label.Max.X > pick.Min.X {
+		t.Errorf("the long label is at %v (a line is %d high), the field's column starts at %d", label, one.Dy(), pick.Min.X)
+	}
+}
