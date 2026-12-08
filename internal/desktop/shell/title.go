@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"tradecraft/internal/desktop/chart/scale"
-	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/state"
 )
 
@@ -22,7 +21,8 @@ const titleEvery = time.Second
 
 // openInitial puts what Config.Initial asks for in the state, before the first load, so that only that chart
 // is loaded. A symbol is taken as one typed in symbol search is. What the state has already isn't written,
-// and an interval that isn't one is ignored, with a toast.
+// and an interval that isn't one is ignored, with a toast once the first load has ended: until then a page
+// shows its loading screen.
 func (s *Shell) openInitial() {
 	sym, tf := strings.ToUpper(strings.TrimSpace(s.cfg.Initial.Symbol)), ""
 	if raw := strings.TrimSpace(s.cfg.Initial.TF); raw != "" {
@@ -31,7 +31,7 @@ func (s *Shell) openInitial() {
 			if r := []rune(raw); len(r) > 20 {
 				raw = string(r[:20]) + "…"
 			}
-			s.Toast("The page's address has an interval that isn't one: "+raw, kit.Failure, 0)
+			s.badInitial = "The page's address has an interval that isn't one: " + raw
 		}
 	}
 	var v view

@@ -112,6 +112,8 @@ type Shell struct {
 
 	live liveChart // live.go
 	told toldTitle // title.go
+	// badInitial is the message about Config.Initial that waits for the first load's end, "" for none.
+	badInitial string
 
 	prefs   *prefsKeeper
 	regions regions // of the last Layout
@@ -228,6 +230,10 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	if s.applyLoad() {
 		s.loading = false
 		s.loaded = true
+		if s.badInitial != "" {
+			s.Toast(s.badInitial, kit.Failure, 0)
+			s.badInitial = ""
+		}
 	}
 	s.showToasts()
 	s.applyLive(gtx)

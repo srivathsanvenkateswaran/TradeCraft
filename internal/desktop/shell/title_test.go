@@ -117,6 +117,37 @@ func TestABadInitialIntervalIsIgnored(t *testing.T) {
 	}
 }
 
+// A page shows its loading screen until the first load has ended: the message starts then, and has its whole time.
+func TestABadInitialIntervalIsToldWithTheFirstChart(t *testing.T) {
+	gate := make(chan struct{})
+	ts := openTestShellWith(t, twoPanes, &memPrefs{}, image.Pt(1280, 800), 1, func(f *fakeData, cfg *Config) {
+		f.gates = map[string]chan struct{}{"1D": gate}
+		cfg.Initial.TF = "zz"
+	})
+	const says = "The page's address has an interval that isn't one: zz"
+	ts.w.Advance(4 * time.Second)
+	if _, ok := ts.w.Find(says); ok {
+		t.Error("the message is there before the chart")
+	}
+	close(gate)
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	for _, c := range []struct {
+		after time.Duration
+		shown bool
+	}{{0, true}, {3 * time.Second, true}, {2 * time.Second, false}} {
+		ts.w.Advance(c.after)
+		ts.w.Frame()
+		if _, ok := ts.w.Find(says); ok != c.shown {
+			t.Errorf("%v later the message is there: %v", c.after, ok)
+		}
+	}
+	ts.setTf("4h") // another load doesn't say it again
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	if _, ok := ts.w.Find(says); ok {
+		t.Error("the message is back")
+	}
+}
+
 // pageShell is a shell with an OnTitle and one live chart of BINANCE:BTCUSDT on 1h, and the chart's feed. Its
 // clock is the window's. visible is its Config.Visible.
 func pageShell(t *testing.T) (ts *testShell, feed *fakeFeed, o *told, visible *atomic.Bool) {
