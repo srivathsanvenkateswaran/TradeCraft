@@ -13,6 +13,7 @@ import (
 	"image"
 	"regexp"
 	"strings"
+	"syscall/js"
 	"testing"
 	"time"
 
@@ -150,5 +151,80 @@ func TestPrefsWithoutStorage(t *testing.T) {
 	}
 	if b, err := p.Load(); err != nil || (b != nil && string(b) != `{"a":1}`) {
 		t.Errorf("Load: %q %v", b, err)
+	}
+}
+
+// heldFetch replaces the browser's fetch by one that never answers: its promise settles only when the
+// request's signal aborts, with the signal's reason, as fetch does. It returns how many requests there
+// were so far.
+func heldFetch(t *testing.T) (asked func() int) {
+	t.Helper()
+	real := js.Global().Get("fetch")
+	t.Cleanup(func() { js.Global().Set("fetch", real) })
+	n := 0
+	fake := js.FuncOf(func(_ js.Value, args []js.Value) any {
+		n++
+		signal := args[1].Get("signal")
+		return js.Global().Get("Promise").New(js.FuncOf(func(_ js.Value, settle []js.Value) any {
+			reject := settle[1]
+			signal.Call("addEventListener", "abort", js.FuncOf(func(js.Value, []js.Value) any {
+				reject.Invoke(signal.Get("reason"))
+				return nil
+			}))
+			return nil
+		}))
+	})
+	js.Global().Set("fetch", fake)
+	return func() int { return n }
+}
+
+// A request whose caller goes is aborted, and the error is the caller's.
+func TestTheFetcherAbortsWhenItsCallerGoes(t *testing.T) {
+	asked := heldFetch(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := fetcher{id: "abcd1234"}.Do(ctx, webclient.Request{Method: "GET", Path: "/api/candles"})
+		done <- err
+	}()
+	for asked() == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("it returned while the server was silent: %v", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("the error is %v, want the caller's", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the request wasn't aborted")
+	}
+}
+
+// A request without a time limit of its own, as the state's are, is aborted after requestLimit, and says
+// so. One with a limit keeps it.
+func TestTheFetchersTimeLimit(t *testing.T) {
+	heldFetch(t)
+	old := requestLimit
+	requestLimit = 60 * time.Millisecond
+	t.Cleanup(func() { requestLimit = old })
+	f := fetcher{id: "abcd1234"}
+	start := time.Now()
+	_, _, err := f.Do(context.Background(), webclient.Request{Method: "PATCH", Path: "/api/state", Body: []byte("{}")})
+	if err == nil || err.Error() != "TradeCraft's server didn't answer in 0.06 s" {
+		t.Errorf("without a limit of its own: %v", err)
+	}
+	if took := time.Since(start); took < 60*time.Millisecond || took > 5*time.Second {
+		t.Errorf("it took %v", took)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if _, _, err := f.Do(ctx, webclient.Request{Method: "GET", Path: "/api/candles"}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("with its own limit: %v", err)
 	}
 }

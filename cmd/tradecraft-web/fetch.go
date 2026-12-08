@@ -15,8 +15,8 @@ import (
 // requestLimit is how long a request may take when its context has no limit of its own: the state's
 // questions and saves. One that never ended would hold up every later save, which wait for it. A PATCH
 // that ran out of time may have arrived all the same; the store then no longer knows what the server has
-// for its keys, and sends them again (remote.Store's forget).
-const requestLimit = 30 * time.Second
+// for its keys, and sends them again (remote.Store's forget). Tests make it short.
+var requestLimit = 30 * time.Second
 
 // fetcher is the page's webclient.Fetcher: the browser's fetch, to the server the page came from.
 type fetcher struct {
@@ -93,7 +93,7 @@ func (f fetcher) Do(ctx context.Context, r webclient.Request) (int, []byte, erro
 			return a.status, a.body, nil // the answer came first
 		}
 		if limited && errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return 0, nil, fmt.Errorf("TradeCraft's server didn't answer in %d s", int(requestLimit.Seconds()))
+			return 0, nil, fmt.Errorf("TradeCraft's server didn't answer in %v s", requestLimit.Seconds())
 		}
 		return 0, nil, ctx.Err()
 	}
