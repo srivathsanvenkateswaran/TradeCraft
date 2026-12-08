@@ -77,7 +77,7 @@ type TextField struct {
 	askedAt   time.Time // the frame of that call to Focus
 	coming    bool      // the command for the focus was sent in the frame comingAt: Tab's focus comes without
 	comingAt  time.Time
-	grabbed   bool // grab was called, and Layout hasn't told the window since where the caret is (tellCaret)
+	grabbed   bool // grab was called, and Layout hasn't told the window since where the caret is (tellSelection)
 
 	inner     image.Rectangle // where the editor is in the field
 	size      image.Point     // the field's, as of the last Layout
@@ -921,12 +921,8 @@ func (f *TextField) Layout(gtx layout.Context, th *Theme, fs *FocusSet) layout.D
 		f.layoutSteps(gtx, th, size)
 	}
 	fs.laidOut(gtx, f)
-	if f.grabbed {
-		f.grabbed = false
-		if !f.Focused(gtx) { // or the editor has heard of the focus, and said where its caret is
-			tellCaret(gtx, &f.editor)
-		}
-	}
+	tellSelection(gtx, &f.editor, f.grabbed, ascent, descent)
+	f.grabbed = false
 
 	return layout.Dimensions{Size: size, Baseline: size.Y - top - ascent}
 }

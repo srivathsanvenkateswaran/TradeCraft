@@ -281,3 +281,52 @@ func TestTheWindowLeavesUnderAPress(t *testing.T) {
 		t.Errorf("the chart heard %v, want %v", p.chart, want)
 	}
 }
+
+// What is typed, or composed, over a selection takes its place and is in its order, from whichever end the
+// selection was made.
+func TestTypingOverASelection(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		to    int // the arrows to the place where the selection starts, from the text's start
+		arrow string
+	}{
+		{"made to the right", 1, "ArrowRight"},
+		{"made to the left", 4, "ArrowLeft"},
+	} {
+		p := newPage(t, "darwin", "abcde")
+		selected := func() {
+			t.Helper()
+			p.do("key", "ArrowLeft", "ArrowLeft", "meta")
+			for range c.to {
+				p.do("key", "ArrowRight", "ArrowRight")
+			}
+			for range 3 {
+				p.do("key", c.arrow, c.arrow, "shift")
+			}
+			if got := p.Selected(); got != "bcd" {
+				t.Fatalf("%s: %q is selected, want bcd", c.name, got)
+			}
+		}
+		selected()
+		p.typed("xyz")
+		p.want("typed over a selection "+c.name, "axyze")
+		for range 3 {
+			p.do("key", "z", "KeyZ", "meta")
+		}
+		p.want("undone", "abcde")
+		selected()
+		p.do("compose", "n")
+		p.do("compose", "に")
+		p.do("commit", "に", false)
+		p.want("composed over a selection "+c.name, "aにe")
+	}
+
+	// All of the text, as a field has it selected that gets the keyboard with it.
+	p := newPage(t, "darwin", "abc")
+	p.before = func(layout.Context) { p.field.SelectAll() }
+	p.settle()
+	p.do("compose", "´")
+	p.do("commit", "é", false)
+	p.typed("t")
+	p.want("an accent over everything", "ét")
+}

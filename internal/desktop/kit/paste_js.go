@@ -31,20 +31,37 @@ func clipboardKeys(e *widget.Editor) [3]event.Filter {
 // symbol search, the "TH" of "ETHUSDT" typed fast was lost.
 func showKeyboard(gtx layout.Context) { gtx.Execute(key.SoftKeyboardCmd{Show: true}) }
 
-// tellCaret tells the window where the caret is of a field that gets the keyboard at the end of this
-// frame, with the letters that came before the focus already in it.
+// tellSelection tells the window what is selected in a field, or where its caret is, at the end of the
+// field's Layout. grabbed is whether the field gets the keyboard when this frame ends, and ascent and
+// descent are how far the caret goes above and below the text's baseline.
 //
-// Gio's page puts what is typed next at the place the window last heard of. An editor says where its
-// caret is when that changes, and the window listens only to the one with the keyboard. A field whose
-// editor has read this frame's events already (the shell asks a field what was typed before it lays it
-// out) gets the keyboard only when the frame ends, and its editor says where its caret is a frame later,
-// when it hears of the focus. What was typed between those two frames went to the text's start: "BTCUSDT"
-// typed on a slow machine became "TCUSDTB". This command is carried out after the one for the focus, so
-// the window knows the place from the start. The editor's own word, a frame later, also has where the
-// caret is on the screen, which an input method's window goes by.
-func tellCaret(gtx layout.Context, e *widget.Editor) {
+// Gio's page puts what is typed next at the place the window last heard of, and the field's editor tells it
+// that. Two cases need more than the editor says.
+//
+// The first is a field that gets the keyboard at the end of this frame, with the letters that came before
+// the focus already in it. An editor says where its caret is when that changes, and the window listens only
+// to the one with the keyboard. A field whose editor has read this frame's events already (the shell asks
+// a field what was typed before it lays it out) gets the keyboard only when the frame ends, and its editor
+// says where its caret is a frame later, when it hears of the focus. What was typed between those two
+// frames went to the text's start: "BTCUSDT" typed on a slow machine became "TCUSDTB". This command is
+// carried out after the one for the focus, so the window knows the place from the start.
+//
+// The second is a selection that was made to the right, or of everything. The editor says first the end
+// that moves and then the one that stays, and Gio's page puts the caret for the next letter after the first
+// of the two, and an input method's text there: "xy" typed over the "bcd" of "abcde" became "axey", and an
+// accent composed over a selection left the selection in the text. So the window is told the same range
+// with its ends in order, after the editor's own word.
+func tellSelection(gtx layout.Context, e *widget.Editor, grabbed bool, ascent, descent int) {
 	start, end := e.Selection()
-	gtx.Execute(key.SelectionCmd{Tag: e, Range: key.Range{Start: start, End: end}})
+	focused := gtx.Focused(e)
+	if focused && start <= end || !focused && !grabbed {
+		return // the editor has said it
+	}
+	gtx.Execute(key.SelectionCmd{
+		Tag:   e,
+		Range: key.Range{Start: min(start, end), End: max(start, end)},
+		Caret: key.Caret{Pos: layout.FPt(e.CaretCoords().Round()), Ascent: float32(ascent), Descent: float32(descent)},
+	})
 }
 
 // arrowsCollapse has an arrow key without a modifier put the caret at that end of the selection, as a
