@@ -64,6 +64,7 @@ type batch struct {
 // a second Layout in it can reset the recording the first one called.
 func (c *Chart) Layout(gtx layout.Context) layout.Dimensions {
 	size := gtx.Constraints.Max
+	c.wantFrame = time.Time{}
 	c.takeRebuild()
 	c.handleInput(gtx)
 	paint.FillShape(gtx.Ops, c.Theme.Bg, clip.Rect{Max: size}.Op())
@@ -402,3 +403,16 @@ func contrast(bg color.NRGBA) color.NRGBA {
 	}
 	return color.NRGBA{255, 255, 255, 255}
 }
+
+// askFrame asks for a frame at at, and remembers the earliest one this Layout asked for (NextFrame).
+func (c *Chart) askFrame(gtx layout.Context, at time.Time) {
+	if c.wantFrame.IsZero() || at.Before(c.wantFrame) {
+		c.wantFrame = at
+	}
+	gtx.Execute(op.InvalidateCmd{At: at})
+}
+
+// NextFrame is when the last Layout asked for its next frame: the countdown's second, the loading dots'
+// step. A Layout with a disabled context, as under a modal popup, can't ask for it itself; its caller
+// can.
+func (c *Chart) NextFrame() (time.Time, bool) { return c.wantFrame, !c.wantFrame.IsZero() }

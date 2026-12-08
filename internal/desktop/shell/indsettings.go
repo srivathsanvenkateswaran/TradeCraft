@@ -114,6 +114,13 @@ type indSettings struct {
 	cancelled bool
 
 	anchor anchorPick
+
+	// previewed is whether the form has been shown on the chart since it opened, and previewSync the
+	// Shell.syncs then: a frame without a change, and without a sync that put the state's entry back,
+	// doesn't build the result again. previews counts the times it was built, for tests.
+	previewed   bool
+	previewSync uint64
+	previews    int
 }
 
 // settingsInput is the row of one input.
@@ -516,6 +523,7 @@ func (s *Shell) resetForm() {
 // back, and the next frame of the dialog the form's again.
 func (s *Shell) preview() {
 	st := &s.settings
+	st.previews++
 	i := slices.IndexFunc(s.shown.Indicators, func(in state.Indicator) bool { return in.UID != nil && *in.UID == st.uid })
 	if i < 0 {
 		return
@@ -653,6 +661,7 @@ func (s *Shell) settingsEvents(gtx layout.Context) bool {
 	if st.defaults.Changed(gtx) {
 		st.defaults.Value = -1
 		s.resetForm()
+		changed = true
 	}
 	for st.cancel.Clicked(gtx) {
 		s.closeSettings(false)
@@ -662,7 +671,10 @@ func (s *Shell) settingsEvents(gtx layout.Context) bool {
 		s.closeSettings(true)
 		return false
 	}
-	s.preview()
+	if changed || !st.previewed || st.previewSync != s.syncs {
+		s.preview()
+		st.previewed, st.previewSync = true, s.syncs
+	}
 	return true
 }
 

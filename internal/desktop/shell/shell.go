@@ -73,9 +73,11 @@ type Shell struct {
 	chart  *chart.Chart
 
 	// shown is the view of the state as the window shows it, as of the last sync; synced is whether
-	// there was one. dirty is set by the state's subscription and read in the next frame.
+	// there was one, and syncs how many. dirty is set by the state's subscription and read in the next
+	// frame.
 	shown       view
 	synced      bool
+	syncs       uint64
 	dirty       atomic.Bool
 	unsubscribe func()
 
@@ -189,16 +191,17 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	s.applyLive(gtx)
 	s.takeStudies()
 	s.chart.Loading = s.loading
-	if s.loading {
-		// The chart asks for its dots' next frame too, but not while a modal popup lays it out disabled.
-		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(chart.LoadingFrame)})
-	}
 	s.applyPinches()
 	content := gtx
 	if s.host.Modal() {
 		content = content.Disabled()
 	}
 	s.layoutRegions(content)
+	if at, ok := s.chart.NextFrame(); ok && s.host.Modal() {
+		// The chart's frames (the countdown, the loading dots) under a modal popup, which lays it out
+		// disabled: a disabled context drops what it asks for. The settings dialog previews on it.
+		gtx.Execute(op.InvalidateCmd{At: at})
+	}
 	s.layoutDragGhost(gtx)
 	s.host.Layout(gtx, s.th)
 	s.layoutDragCursor(gtx)

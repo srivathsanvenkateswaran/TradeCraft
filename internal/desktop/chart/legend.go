@@ -202,7 +202,7 @@ func (c *Chart) loadingDots(gtx layout.Context, f *frame, x, y int) {
 		r := image.Rect(x0, y-d/2, x0+d, y-d/2+d)
 		paint.FillShape(gtx.Ops, c.Theme.onBg(col), clip.Ellipse(r).Op(gtx.Ops))
 	}
-	gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(LoadingFrame)})
+	c.askFrame(gtx, gtx.Now.Add(LoadingFrame))
 }
 
 // loadingAlpha is a dot's opacity since after the dots appeared, for a dot that starts after delay: the

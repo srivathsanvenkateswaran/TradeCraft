@@ -93,6 +93,7 @@ type Chart struct {
 	status       Status    // see Status
 	loadingSince time.Time // the frame's time when loading dots were first drawn, zero while there are none
 	dots         bool      // whether the frame being laid out has loading dots
+	wantFrame    time.Time // the earliest frame the Layout under way asked for, zero for none (NextFrame)
 
 	shaper *text.Shaper
 	now    func() time.Time // see SetClock

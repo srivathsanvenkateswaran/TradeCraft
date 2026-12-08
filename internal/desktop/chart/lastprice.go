@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"gioui.org/layout"
-	"gioui.org/op"
 
 	"tradecraft/internal/desktop/chart/scale"
 	"tradecraft/internal/desktop/theme"
@@ -39,7 +38,7 @@ func (c *Chart) lastPrice(gtx layout.Context, f *frame) {
 	}
 	if counting {
 		below = f.countdownHeight()
-		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Truncate(time.Second).Add(time.Second)})
+		c.askFrame(gtx, gtx.Now.Truncate(time.Second).Add(time.Second))
 	}
 	// The indicators' tags and the volume's give way to the last price, and to each other.
 	b := &c.batch

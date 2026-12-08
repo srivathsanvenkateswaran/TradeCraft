@@ -1152,3 +1152,46 @@ func TestOneToastForAnAnchoredIndicator(t *testing.T) {
 		t.Error("it also says \"Added Anchored VWAP\"")
 	}
 }
+
+// The bar-close countdown goes on under the settings dialog, which previews on the chart: the chart is laid
+// out disabled under a modal popup, and its frame requests are made by the shell then.
+func TestTheCountdownGoesOnUnderTheDialog(t *testing.T) {
+	ts := openStudies(t, emaAndRSI, nil)
+	settingsOf(t, ts, "e1")
+	if !ts.host.Modal() {
+		t.Fatal("the settings dialog isn't modal; the test proves nothing")
+	}
+	ts.w.Frame()
+	at, ok := ts.w.Wakeup()
+	if next := ts.w.Now().Truncate(time.Second).Add(time.Second); !ok || at.After(next) {
+		t.Errorf("under the dialog the next frame is at %v (%v), want by %v for the countdown", at, ok, next)
+	}
+}
+
+// A frame of the dialog in which nothing changed doesn't build the form's result again (two JSON texts
+// and a clone of the indicator); a change, and a sync that put the state's entry back, do.
+func TestPreviewOnlyAfterAChange(t *testing.T) {
+	ts := openStudies(t, emaAndRSI, nil)
+	settingsOf(t, ts, "e1")
+	built := ts.settings.previews
+	for range 5 {
+		ts.w.Frame()
+	}
+	if n := ts.settings.previews - built; n != 0 {
+		t.Errorf("5 frames without a change previewed %d times", n)
+	}
+	typeIn(t, ts, "Length", "50")
+	ts.w.Press(key.NameReturn, 0)
+	ts.w.Frame()
+	waitForStudies(t, ts)
+	if got := studyByID(t, ts.chart, "e1").Args; ts.settings.previews == built || got != "50 close" {
+		t.Errorf("after a change the preview shows EMA %s, previewed %d times", got, ts.settings.previews-built)
+	}
+	built = ts.settings.previews
+	ts.sync() // the state's entry is shown again
+	ts.w.Frame()
+	waitForStudies(t, ts)
+	if got := studyByID(t, ts.chart, "e1").Args; ts.settings.previews == built || got != "50 close" {
+		t.Errorf("after a sync the preview shows EMA %s, previewed %d times", got, ts.settings.previews-built)
+	}
+}

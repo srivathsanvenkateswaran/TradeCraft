@@ -286,6 +286,7 @@ func viewKey(key string) bool {
 // time zone loads the chart again, the rest is applied to what is on screen.
 func (s *Shell) sync() {
 	s.dirty.Store(false)
+	s.syncs++
 	var v view
 	s.cfg.State.View(func(st *state.State) {
 		v = viewOf(st)
