@@ -23,7 +23,7 @@ The watchlist's dragging pass: 2026-12-08, 00:01–00:04 UTC, Chrome through the
 
 The watchlist's second dragging pass: 2026-12-08, 00:37–00:50 UTC, the same browser, not signed in, dark, 1280 × 800 and 1280 × 450 (where the list shows 126 px of rows), to see what the first pass hadn't tried: a release under the last row, the scroll near the list's edges, a drop on sorted rows. A visitor's reordering isn't kept: a reload shows the default list in its order, which it did at the end of the pass. Section 6.5 has what it measured.
 
-The drawing toolbar's pass: 2026-12-08, 11:38–12:11 UTC, Chrome through the Playwright tools, 1280 × 800, pixel ratio 1, not signed in, `?symbol=BINANCE:BTCUSDT&interval=D`, dark, then light with `&theme=light` and back with `&theme=dark`. The page's column, flyouts, tooltips, favourites, Measure, Zoom in, cursor modes and axes were measured here (section 22). A visitor can't arm a drawing tool on this page, so the stage 2 tools were drawn on TradingView's chart widget, in both themes (section 23). Every drawing was removed, the magnet and the toggles were left as found, and `localStorage` was compared with a copy taken at the start. The screenshots aren't kept.
+The drawing toolbar's pass: 2026-12-08, 11:38–12:11 UTC, Chrome through the Playwright tools, 1280 × 800, pixel ratio 1, not signed in, `?symbol=BINANCE:BTCUSDT&interval=D`, dark, then light with `&theme=light` and back with `&theme=dark`. The page's column, flyouts, tooltips, favourites, Measure, Zoom in, cursor modes and axes were measured here (section 24). A visitor can't arm a drawing tool on this page, so the stage 2 tools were drawn on TradingView's chart widget, in both themes (section 25). Every drawing was removed, the magnet and the toggles were left as found, and `localStorage` was compared with a copy taken at the start. The screenshots aren't kept.
 
 How things were seen, per row: **CSS** = `getComputedStyle` / `getBoundingClientRect` through `browser_evaluate`; **px** = pixel sampled from a CSS-scale screenshot (used where colour sits on a pseudo-element or a glass layer); **beh** = hovering, clicking or keys. Coordinates are CSS px from the viewport's top-left. Colour pairs are written dark / light.
 
@@ -1167,13 +1167,13 @@ All use the menu surface of §1.4. Rows 32px tall (plain text menus and selects 
 
 ## 11. Left drawing toolbar (brief; full spec in `tradingview-drawing-tools.md`)
 
-Sections 22 and 23 have the full measurements of 2026-12-08.
+Sections 24 and 25 have the full measurements of 2026-12-08.
 
 | Part | Measure |
 |---|---|
 | Column | x 0, y 42, 52 wide, pane colour; 4px gap to the chart |
 | Buttons | 52×38 hit area, 28px icon; group buttons have an 11×34 flyout arrow strip at x 41, radius 4 0 0 4, whose chevron is 4×7 and animates `transform 0.5s cubic-bezier(0.175,0.885,0.32,1.275)` |
-| Flyout | opens at x 53 next to the button, menu surface (§1.4); 283 wide for Trend tools, and each flyout has its own width (22.4); section headers 11px uppercase 0.4px; shortcut hints 12px/16px #707070 (light) |
+| Flyout | opens at x 53 next to the button, menu surface (§1.4); 283 wide for Trend tools, and each flyout has its own width (24.4); section headers 11px uppercase 0.4px; shortcut hints 12px/16px #707070 (light) |
 | Tooltip | same tooltip as §1.4, shown to the right of the button |
 
 ---
@@ -1514,15 +1514,15 @@ So while reconnecting TradingView shows nothing in its legend or header. TradeCr
 
 ---
 
-## 22. Drawing toolbar
+## 24. Drawing toolbar
 
 2026-12-08, 11:38–12:11 UTC, for stage 2. Chrome 158 through the Playwright tools, 1280 × 800, pixel ratio 1, not signed in, `https://www.tradingview.com/chart/?symbol=BINANCE%3ABTCUSDT&interval=D`, dark and then light with `&theme=light` and back with `&theme=dark`. **CSS** rows are `getBoundingClientRect` and `getComputedStyle`; **canvas** rows were read from the page's own drawing calls (`fill`, `stroke`, `fillRect`, `strokeRect`, `fillText` of `CanvasRenderingContext2D` wrapped through the page and read back, as in "Colours"), so a length is the number the page drew with, in CSS px; **beh** is a click, a drag or a key. Colour pairs are dark / light.
 
-A visitor without an account can open every flyout, star a tool, switch the cursor, use Measure and Zoom in and flip the toggles. Picking a drawing tool opens a sign-up card instead of arming it, so section 23 was measured on TradingView's chart widget. On this page the pane's canvas is at 56, 42, 794 × 691, the price axis at 850, 42, 80 wide and the time axis at 56, 733, 28 high.
+A visitor without an account can open every flyout, star a tool, switch the cursor, use Measure and Zoom in and flip the toggles. Picking a drawing tool opens a sign-up card instead of arming it, so section 25 was measured on TradingView's chart widget. On this page the pane's canvas is at 56, 42, 794 × 691, the price axis at 850, 42, 80 wide and the time axis at 56, 733, 28 high.
 
 Left as found: the magnet off with Strong as its stored mode, Keep drawing, Lock and Hide off, the Cross cursor, no favourite. `localStorage` at the end had the 37 keys it began with; two timestamps differed, and two values the page rewrites on every load (`shortName` in the series properties, `outOfSession.available` in the sessions). The favourites' two keys, which a star creates, were removed.
 
-### 22.1 Column (CSS)
+### 24.1 Column (CSS)
 
 | Part | Measure |
 |---|---|
@@ -1537,7 +1537,7 @@ Left as found: the magnet off with Strong as its stored mode, Keep drawing, Lock
 | Bottom | empty: the last group (26 high at y 774) has no button. The visitor's page has no Object tree or favourites button in this column |
 | Flyout arrow | a strip 11 × 34 at x 41, 2 below the button's top, radius 4px 0 0 4px, on the eight groups and on Magnet, Lock, Hide and Remove; opacity 0 until the pointer is on the button. Chevron 4 × 7 at x 44.5 in #8c8c8c / #000, which moves 1 px right while the pointer is on the strip |
 
-### 22.2 A button's states (CSS, the button's `::before`: 34 × 34 at x 9 and 2 below the button's top, radius 6px)
+### 24.2 A button's states (CSS, the button's `::before`: 34 × 34 at x 9 and 2 below the button's top, radius 6px)
 
 | State | Square | Icon |
 |---|---|---|
@@ -1552,7 +1552,7 @@ Left as found: the magnet off with Strong as its stored mode, Keep drawing, Lock
 
 Seen by clicking (beh): Measure and Zoom in take the active square while armed and the Cross button gets it back after the second click or Esc. A group button shows the tool last picked from its flyout, name and icon (Cross became Dot, Arrow and so on). Lock's label becomes "Unlock drawings and indicators" and Hide's "Show all drawings" while on.
 
-### 22.3 Tooltips (CSS)
+### 24.3 Tooltips (CSS)
 
 The tooltip of §1.4 and §15.1, to the right of the column: its left edge at x 56 (4 px from the column), 24 high, centred on the button's height, with the 4 × 12 ear on its left edge. Body #303030 / #222222, text #f2f2f2. The delay wasn't measured again (§1.4: 503 ms cold, none from button to button).
 
@@ -1570,7 +1570,7 @@ The tooltip of §1.4 and §15.1, to the right of the column: its left edge at x 
 | Hide, its arrow | Hide all drawings; Hide options | ⌘ + ⌥ + H | 233, 95 |
 | Remove, its arrow | Remove objects; Remove options | | 114, 115 |
 
-### 22.4 Flyouts (CSS)
+### 24.4 Flyouts (CSS)
 
 | Part | Measure |
 |---|---|
@@ -1605,7 +1605,7 @@ Rows, in order, with "—" for a line between sections and the section headers i
 
 The Cursors rows have a star and no help button; the Magnets, Lock, Hide and Remove rows have neither.
 
-### 22.5 Favourites (CSS, beh)
+### 24.5 Favourites (CSS, beh)
 
 | Part | Measure |
 |---|---|
@@ -1613,11 +1613,11 @@ The Cursors rows have a star and no help button; the Magnets, Lock, Hide and Rem
 | Star under the pointer | a 24 × 24 box, radius 4px, #464646 / #dbdbdb, icon #b8b8b8 / #000; tooltip "Add to favorites", 114 × 24, above the star |
 | Star that is on | stays shown, #f2f2f2 in the dark theme; tooltip "Remove from favorites". A click doesn't close the flyout |
 | Help button | 18 × 18, #555555 / #b8b8b8, #8c8c8c under the pointer in the dark theme; tooltip "Click here to learn more" |
-| Favourites bar | shows with the first star, without an account: at 640, 99 (its left edge on the window's middle), 38 high; a 24 px grip (2 × 3 dots, 8 × 12, #555555, cursor `grab`) and 38 px per tool; fill #131313 in the dark theme, radius 6px, shadow `0 0 2px #000, 0 3px 9px #000`. Light wasn't read here; the selected-drawing toolbar, the same component, is #fff with `0 0 2px #dbdbdb, 0 3px 9px #ebebeb` (23.2) |
+| Favourites bar | shows with the first star, without an account: at 640, 99 (its left edge on the window's middle), 38 high; a 24 px grip (2 × 3 dots, 8 × 12, #555555, cursor `grab`) and 38 px per tool; fill #131313 in the dark theme, radius 6px, shadow `0 0 2px #000, 0 3px 9px #000`. Light wasn't read here; the selected-drawing toolbar, the same component, is #fff with `0 0 2px #dbdbdb, 0 3px 9px #ebebeb` (25.2) |
 | A tool on the bar | 38 × 38, icon 28; under the pointer a 34 × 34 square #222222, radius 2px; tooltip the tool's name, above |
 | No favourite left | the bar hides |
 
-### 22.6 Measure (canvas; the same in both themes unless marked)
+### 24.6 Measure (canvas; the same in both themes unless marked)
 
 | Part | Measure |
 |---|---|
@@ -1632,7 +1632,7 @@ The Cursors rows have a star and no help button; the Magnets, Lock, Hide and Rem
 | Price axis | a band rgba(41, 98, 255, 0.25) across the axis between the two prices, and a label on each price: #2962ff, from x 1 to 75, 17 high, right corners radius 2, white 12px text at x 9. Blue for a downward measure too |
 | Time axis | a band of the same colour between the two times, and a label on each: #2962ff, 24 high from the axis's top, bottom corners radius 2, its text with 9 px on each side, centred on the bar ("Fri 18 Sep '26") |
 
-### 22.7 Zoom in and Zoom out (canvas, beh)
+### 24.7 Zoom in and Zoom out (canvas, beh)
 
 | Part | Measure |
 |---|---|
@@ -1642,7 +1642,7 @@ The Cursors rows have a star and no help button; the Magnets, Lock, Hide and Rem
 | Zoom out | a button under Zoom in while a zoom can be undone; a click restores the range before the zoom and the button goes |
 | Undo | the top bar's Undo reads "Undo zoom"; ⌘Z restores the range and removes the Zoom out button, ⌘Y zooms again, ⌘⇧Z does nothing |
 
-### 22.8 Cursor modes (CSS cursor of the pane, canvas)
+### 24.8 Cursor modes (CSS cursor of the pane, canvas)
 
 | Mode | Pointer | Crosshair lines |
 |---|---|---|
@@ -1657,7 +1657,7 @@ The Cursors rows have a star and no help button; the Magnets, Lock, Hide and Rem
 
 The crosshair's lines are #9c9c9c, 1 px, with a dash of 5 and a gap of 6 px at pixel ratio 1; the vertical one is on a bar's middle. Its labels on the axes are #303030 / #000, the price one 21 high. Cross, Dot, Arrow and the horizontal and vertical cursors are kept in `localStorage` (`tradingview.chart.cursorPreference`); Demonstration, Magic and Eraser aren't. The "+" button at the pane's right edge, level with the pointer: a 21 × 21 box #303030 with left corners radius 2, a white 8 × 8 plus of 1 px strokes inside a white 1 px ring of radius 7.
 
-### 22.9 Magnet, Keep drawing, Lock, Hide and Remove (beh, `localStorage`)
+### 24.9 Magnet, Keep drawing, Lock, Hide and Remove (beh, `localStorage`)
 
 | Control | Seen |
 |---|---|
@@ -1667,7 +1667,7 @@ The crosshair's lines are #9c9c9c, 1 px, with a dash of 5 and a gap of 6 px at p
 | Lock, Hide | the button toggles; the menu's rows choose what the toggle covers (`tradingview.ChartToolsLockMode`, `tradingview.ChartToolsHideMode`, found as `all` and `drawings`) |
 | On drawings | not seen: a visitor can't draw here, and the widget has none of these buttons |
 
-### 22.10 The axes: drag and double-click (beh, on this page)
+### 24.10 The axes: drag and double-click (beh, on this page)
 
 | Action | Seen |
 |---|---|
@@ -1679,21 +1679,21 @@ The crosshair's lines are #9c9c9c, 1 px, with a dash of 5 and a gap of 6 px at p
 
 ---
 
-## 23. Drawing tools
+## 25. Drawing tools
 
-2026-12-08, 11:50–12:08 UTC, for stage 2. tradingview.com's chart page arms no drawing tool for a visitor (section 22), so the tools were measured on TradingView's chart widget, as sections 17 and 18 were: `https://s.tradingview.com/widgetembed/?symbol=BINANCE%3ABTCUSDT&interval=D&theme=dark&style=1&hide_side_toolbar=0&withdateranges=1&allow_symbol_change=1`, and the same with `theme=light`. Chrome through the Playwright tools, 1280 × 800, not signed in. It is the chart page's engine with the page's drawing column (the eight groups, Measure, Zoom in and Magnet; no AI range, Keep drawing, Lock, Hide or Remove), and the canvases are drawn at ratio 2. The pane was 1144 × 689, the bars 6 px apart.
+2026-12-08, 11:50–12:08 UTC, for stage 2. tradingview.com's chart page arms no drawing tool for a visitor (section 24), so the tools were measured on TradingView's chart widget, as sections 17 and 18 were: `https://s.tradingview.com/widgetembed/?symbol=BINANCE%3ABTCUSDT&interval=D&theme=dark&style=1&hide_side_toolbar=0&withdateranges=1&allow_symbol_change=1`, and the same with `theme=light`. Chrome through the Playwright tools, 1280 × 800, not signed in. It is the chart page's engine with the page's drawing column (the eight groups, Measure, Zoom in and Magnet; no AI range, Keep drawing, Lock, Hide or Remove), and the canvases are drawn at ratio 2. The pane was 1144 × 689, the bars 6 px apart.
 
 Every length is **canvas**: the page's own drawing calls read back, in CSS px. Colours are dark / light where they differ; a "pane" colour is the chart's background (#000 / #fff). Points were clicked with the magnet off. The widget keeps no drawing over a reload, which is how the chart was emptied; its `localStorage` was put back to the copy taken at the start (four keys it had added were removed).
 
 Not measured here: the right-click menu on a drawing and on the chart (the widget opens none, and the page has no drawing to click; the chart's own menu is in section 10 and the drawing's rows in the toolbar spec, section 2), Keep drawing, Lock all, Hide all and Remove acting on drawings, the Eraser removing a drawing, the Demonstration cursor's stroke, and anything a signed-in page adds.
 
-### 23.1 Placing, selecting and editing (beh)
+### 25.1 Placing, selecting and editing (beh)
 
 | What | Seen |
 |---|---|
 | Clicks | each point is a click, not a press-and-drag. Pressing and dragging with a tool armed sets the first point at the press, shows the preview during the drag and leaves the tool waiting for the next click; the chart doesn't pan. The wheel still zooms and the tool stays armed |
 | A point's place | x on the nearest bar's middle, always; y where the pointer is unless the magnet moves it |
-| Preview | after the first click the drawing is drawn to the pointer as it will be, with a handle on the points already set and the axis feedback of 23.3 for the set points and the pointer |
+| Preview | after the first click the drawing is drawn to the pointer as it will be, with a handle on the points already set and the axis feedback of 25.3 for the set points and the pointer |
 | After the last click | the Cross cursor is active again, the drawing is selected and its toolbar shows |
 | Esc | with a tool armed: the Cross cursor. After a first click: the drawing in progress goes and the Cross cursor is active. With a drawing selected: nothing selected |
 | Click on a drawing | selects it; CSS cursor `pointer` over a body, `default` over a round handle, `ns-resize` over a square handle on a top or bottom edge |
@@ -1709,7 +1709,7 @@ Not measured here: the right-click menu on a drawing and on the chart (the widge
 | Locking a drawing | the toolbar's Lock becomes Unlock (pressed); a drag on its body pans the chart; no handles are drawn while it is selected |
 | Text on a line | a selected line shows "Add text" at half its colour's opacity over its middle while the pointer is on it (14px; 12px on a Horizontal line). A click on those words (CSS cursor `text`) opens a text box there; the text is drawn in the line's text colour, 14px, centred above the line's middle and turned with it. A double click on the line did nothing in the widget |
 
-### 23.2 The selected drawing's toolbar (CSS, widget)
+### 25.2 The selected drawing's toolbar (CSS, widget)
 
 | Part | Measure |
 |---|---|
@@ -1742,7 +1742,7 @@ Buttons, left to right after the grip, with the default colour of each colour bu
 | Text | Text color #2962ff · Font size (14) · Settings · Lock · Anchor drawing · Remove · More | 290 |
 | Note | Line tool colors #dbdbdb / #000 · Line tool backgrounds #222222 / #fff · Line tool text colors #dbdbdb / #000 · Settings · Lock · Remove · More | 290 |
 
-### 23.3 Handles and axis feedback (canvas)
+### 25.3 Handles and axis feedback (canvas)
 
 | Part | Measure |
 |---|---|
@@ -1750,40 +1750,40 @@ Buttons, left to right after the grip, with the default colour of each colour bu
 | Square handle, selected | 10.5 × 10.5 with corners of radius 3, the same fill and line |
 | Handles of a drawing that isn't selected | drawn while the pointer is on it: radius 5.5 (square 11 × 11) with a 1 px line |
 | The handle under the pointer | a ring around it: #1e53e5 at 0.2 opacity, 3 px, radius 7.5 (square: 15 × 15, radius 4.5) |
-| Which handles | a round one on each point that was clicked; square ones for a size that isn't a point (23.4) |
+| Which handles | a round one on each point that was clicked; square ones for a size that isn't a point (25.4) |
 | Price axis, selected | a label on each point's price: #2962ff, from x 1 to 74 of the widget's 78 px axis (1 to 75 of the chart page's 80), 17 high, centred on the price, right corners radius 2, white 12px text at 8 px (9 on the chart page); a band rgba(41, 98, 255, 0.25) across the axis from the lowest to the highest of them |
 | Time axis, selected | a label on each point's bar: #2962ff, 24 high from the axis's top, bottom corners radius 2, its text with 9 px on each side ("07 Aug '26" in the widget; the chart page writes the weekday too); a band of the same colour between them |
-| Not selected | nothing on the axes, except the labels 23.4 says stay |
+| Not selected | nothing on the axes, except the labels 25.4 says stay |
 
-### 23.4 The tools (canvas)
+### 25.4 The tools (canvas)
 
-Lines are #2962ff, 2 px, solid, with round ends, unless a row says otherwise. "Settings" lists the dialog's tabs and rows with their defaults (23.5 has the dialog); every dialog ends with the Visibility tab.
+Lines are #2962ff, 2 px, solid, with round ends, unless a row says otherwise. "Settings" lists the dialog's tabs and rows with their defaults (25.5 has the dialog); every dialog ends with the Visibility tab.
 
 | Tool | Clicks | Drawn | Handles | Axes | Settings |
 |---|---|---|---|---|---|
-| Trendline | 2 | a segment between the points | 2 round | 23.3 | **Style**: Line (colour and width, a left end and a right end), Extend "Don't extend", ☐ Middle point, ☐ Price labels, INFO: Stats "Hidden", Stats position "Right", ☐ Always show stats. **Text**: colour #2962ff, size 14, the text, Text alignment "Top" and "Center". **Coordinates**: #1 and #2, each a price and a bar number |
-| Ray | 2 | the segment and on from the second point to the pane's edge | 2 round | 23.3 | as Trendline with Extend "Extend right line" |
-| Extended line | 2 | the line through both points from edge to edge of the pane | 2 round | 23.3 | as Trendline with Extend "Extend left line, extend right line" |
+| Trendline | 2 | a segment between the points | 2 round | 25.3 | **Style**: Line (colour and width, a left end and a right end), Extend "Don't extend", ☐ Middle point, ☐ Price labels, INFO: Stats "Hidden", Stats position "Right", ☐ Always show stats. **Text**: colour #2962ff, size 14, the text, Text alignment "Top" and "Center". **Coordinates**: #1 and #2, each a price and a bar number |
+| Ray | 2 | the segment and on from the second point to the pane's edge | 2 round | 25.3 | as Trendline with Extend "Extend right line" |
+| Extended line | 2 | the line through both points from edge to edge of the pane | 2 round | 25.3 | as Trendline with Extend "Extend left line, extend right line" |
 | Horizontal line | 1 | across the pane at the price | a square one at 90% of the pane's width | its price label stays while it isn't selected; no time label | **Style**: Line, ☑ Price label. **Text**: size 12, alignment "Middle" and "Center". **Coordinates**: the price |
 | Horizontal ray | 1 | from the point's bar to the pane's right edge | 1 round, on the point | the price label stays; selected, the bar's time label too | as Horizontal line with alignment "Bottom" and "Center" and a bar number |
 | Vertical line | 1 | down the pane on the bar | a square one at 90% of the pane's height | its time label stays; no price label | **Style**: Line, ☑ Extend, ☑ Time label. **Text**: size 14, alignment, Text orientation "Vertical". **Coordinates**: the bar |
 | Crossline | 1 | both lines through the point | 1 round, on the crossing | both labels stay | **Style**: Line, ☑ Price label, ☑ Time label. **Coordinates**: price and bar. No Text tab |
 | Parallel channel | 3 | the first two clicks make one line; the third sets the other line, parallel, through the pointer's price at the second point's bar. Both lines 2 px with ends round; a middle line 1 px with a dash of 5 and a gap of 6; a fill rgba(41, 98, 255, 0.2) between the outer lines | 4 round on the lines' ends, 2 square on the middles of the two outer lines | labels on three prices (the first point, the second, and the second line at the second point's bar) and two bars | **Style**: seven level rows, −0.25, 0, 0.25, 0.5, 0.75, 1, 1.25 with 0, 0.5 and 1 on, each a colour and width; Extend "Don't extend"; ☑ Background rgba(41, 98, 255, 0.2). **Text**: size 14, "Top" and "Left". **Coordinates**: #1, #2, Price offset |
-| Fib retracement | 2 | the first click is level 1, the second level 0. A line per level between the two bars, 2 px: 0 #808080, 0.236 #f23645, 0.382 #ff9800, 0.5 #4caf50, 0.618 #089981, 0.786 #00bcd4, 1 #808080, 1.618 #2962ff, 2.618 #f23645, 3.618 #9c27b0, 4.236 #e91e63. Between two levels a fill at 0.2 opacity in the colour of the one farther from 0. A line from point to point, #808080, 2 px, dash 10 and gap 12. A label per level, right-aligned 8 px left of the lines' left end, 12px in the level's colour: "0.618 (65,789.43)" | 2 round | 23.3 | **Style**: ☑ Trend line #808080; Levels line (a width and a style); Extend "Don't extend"; 24 level rows in two columns, the eleven above on and 1.272, 1.414, 2.272, 2.414, 2, 3, 3.272, 3.414, 4, 4.272, 4.414, 4.618, 4.764 off; Use one color; ☑ Background; ☐ Reverse; ☑ Prices; ☑ Levels "Values"; Labels "Left" and "Middle"; ☑ Text "Center" and "Middle"; Font size 12; ☐ Fib levels based on log scale. **Coordinates**: #1, #2. No Text tab |
-| Long position | 1 | the click is the entry price and the left edge; 23.6 has the size. A fill rgba(8, 153, 129, 0.2) from the entry up to the target and rgba(242, 54, 69, 0.2) from the entry down to the stop; 1 px lines: entry #808080, target and stop in their fill's colour. Labels (23.6) while selected or under the pointer | round: the entry's left end. Square: the target's left end, the stop's left end, the entry's right end (the width) | selected: labels on the target (#089981), the entry (#808080) and the stop (#f23645) with the band, and on both edges' bars. Not selected: the entry's label stays | **Inputs**: Account size 1000 and its currency, Lot size 1, Risk 25.00 in %, Entry price, Leverage, PROFIT LEVEL Ticks and Price, STOP LEVEL Ticks and Price, QTY precision "Default". **Style**: Lines #808080, Stop color, Target color, Text #ffffff and 12, ☑ Price labels, INFO: Stats (eleven of them, all on), ☐ Compact stats mode, ☐ Always show stats. No Coordinates tab |
+| Fib retracement | 2 | the first click is level 1, the second level 0. A line per level between the two bars, 2 px: 0 #808080, 0.236 #f23645, 0.382 #ff9800, 0.5 #4caf50, 0.618 #089981, 0.786 #00bcd4, 1 #808080, 1.618 #2962ff, 2.618 #f23645, 3.618 #9c27b0, 4.236 #e91e63. Between two levels a fill at 0.2 opacity in the colour of the one farther from 0. A line from point to point, #808080, 2 px, dash 10 and gap 12. A label per level, right-aligned 8 px left of the lines' left end, 12px in the level's colour: "0.618 (65,789.43)" | 2 round | 25.3 | **Style**: ☑ Trend line #808080; Levels line (a width and a style); Extend "Don't extend"; 24 level rows in two columns, the eleven above on and 1.272, 1.414, 2.272, 2.414, 2, 3, 3.272, 3.414, 4, 4.272, 4.414, 4.618, 4.764 off; Use one color; ☑ Background; ☐ Reverse; ☑ Prices; ☑ Levels "Values"; Labels "Left" and "Middle"; ☑ Text "Center" and "Middle"; Font size 12; ☐ Fib levels based on log scale. **Coordinates**: #1, #2. No Text tab |
+| Long position | 1 | the click is the entry price and the left edge; 25.6 has the size. A fill rgba(8, 153, 129, 0.2) from the entry up to the target and rgba(242, 54, 69, 0.2) from the entry down to the stop; 1 px lines: entry #808080, target and stop in their fill's colour. Labels (25.6) while selected or under the pointer | round: the entry's left end. Square: the target's left end, the stop's left end, the entry's right end (the width) | selected: labels on the target (#089981), the entry (#808080) and the stop (#f23645) with the band, and on both edges' bars. Not selected: the entry's label stays | **Inputs**: Account size 1000 and its currency, Lot size 1, Risk 25.00 in %, Entry price, Leverage, PROFIT LEVEL Ticks and Price, STOP LEVEL Ticks and Price, QTY precision "Default". **Style**: Lines #808080, Stop color, Target color, Text #ffffff and 12, ☑ Price labels, INFO: Stats (eleven of them, all on), ☐ Compact stats mode, ☐ Always show stats. No Coordinates tab |
 | Short position | 1 | the same upside down: the stop's red fill above the entry, the target's green below | as Long | as Long | as Long |
-| Price range | 2 | a fill rgba(41, 98, 255, 0.15) between the points; a line on the first price and one on the second, the box's width; an arrow up the middle from the first price to the second with a head of two 14 px strokes. A label 10 px above the box: 25 high, radius 4, #222222 / #fff, one line in #fff / #000 12px: "12,384.16 (20.82%) 1,238,416" | 2 round, on the two clicked corners | 23.3 | **Style**: Line; ☑ Background rgba(41, 98, 255, 0.15); Extend "Don't extend"; INFO: Stats "Price range, percent change, change in pips"; Label #ffffff and 12; ☑ Label background rgba(34, 34, 34, 0.4). **Text**: colour, size, the text. **Coordinates**: #1, #2 |
-| Date range | 2 | the same fill; a line down each side; an arrow across the middle from the first bar to the second. The label has two lines, 45 high: "33 bars, 33d" and "Vol 532.38 K" | 2 round | 23.3 | as Price range with Stats "Bars range, date/time range, volume" |
-| Date and price range | 2 | the fill and both arrows, no lines on the edges. The label has three lines, 65 high, 20 apart | 2 round | 23.3 | as Price range without Extend, with ☐ Border (a colour and width) and Stats naming all six |
-| Rectangle | 2 | opposite corners. `strokeRect` #9c27b0, 2 px; a fill rgba(156, 39, 176, 0.2) inside it. The text hint and the text are in #9c27b0 | 4 round on the corners, 4 square on the sides' middles | 23.3 | **Style**: Extend "Don't extend"; Border #9c27b0; ☐ Middle line; ☑ Background rgba(156, 39, 176, 0.2). **Text**: #9c27b0, 14, "Inside" and "Center". **Coordinates**: #1, #2 |
+| Price range | 2 | a fill rgba(41, 98, 255, 0.15) between the points; a line on the first price and one on the second, the box's width; an arrow up the middle from the first price to the second with a head of two 14 px strokes. A label 10 px above the box: 25 high, radius 4, #222222 / #fff, one line in #fff / #000 12px: "12,384.16 (20.82%) 1,238,416" | 2 round, on the two clicked corners | 25.3 | **Style**: Line; ☑ Background rgba(41, 98, 255, 0.15); Extend "Don't extend"; INFO: Stats "Price range, percent change, change in pips"; Label #ffffff and 12; ☑ Label background rgba(34, 34, 34, 0.4). **Text**: colour, size, the text. **Coordinates**: #1, #2 |
+| Date range | 2 | the same fill; a line down each side; an arrow across the middle from the first bar to the second. The label has two lines, 45 high: "33 bars, 33d" and "Vol 532.38 K" | 2 round | 25.3 | as Price range with Stats "Bars range, date/time range, volume" |
+| Date and price range | 2 | the fill and both arrows, no lines on the edges. The label has three lines, 65 high, 20 apart | 2 round | 25.3 | as Price range without Extend, with ☐ Border (a colour and width) and Stats naming all six |
+| Rectangle | 2 | opposite corners. `strokeRect` #9c27b0, 2 px; a fill rgba(156, 39, 176, 0.2) inside it. The text hint and the text are in #9c27b0 | 4 round on the corners, 4 square on the sides' middles | 25.3 | **Style**: Extend "Don't extend"; Border #9c27b0; ☐ Middle line; ☑ Background rgba(156, 39, 176, 0.2). **Text**: #9c27b0, 14, "Inside" and "Center". **Coordinates**: #1, #2 |
 | Text | 1 | the click opens a text box on the chart at once, with "Add text" at half opacity and a 2 × 14 caret; the Cross cursor is already active. Text #2962ff, 14px, left-aligned, starting 2.5 px right of the point's bar with its line's middle 10 px below the point. A click elsewhere ends the typing and the selection | none drawn | selected: a label on the point's price and bar | **Text**: colour, size 14, the text (334 × 166), ☐ Background rgba(41, 98, 255, 0.25), ☐ Border #707070, ☐ Text wrap. No Style or Coordinates tab |
-| Note | 2 | the first click is the place the note is about, the second where its label sits. A 1 px line between them in #dbdbdb / #000; a dot of radius 2 on the first point in the line's colour, ringed in the pane colour; a box 26 high, radius 4, #222222 / #fff, with the second point on the middle of its left side; the text 8 px in, 14px, #dbdbdb / #000, and the box 8 px wider than the text on each side. The text box opens after the second click | 2 round, on the point and on the label's left side | 23.3 | **Style**: ☑ Label background #222222, ☐ Label border #464646, Line color #dbdbdb. **Text**: Text #dbdbdb and 14, the text. **Coordinates**: #1, #2 |
+| Note | 2 | the first click is the place the note is about, the second where its label sits. A 1 px line between them in #dbdbdb / #000; a dot of radius 2 on the first point in the line's colour, ringed in the pane colour; a box 26 high, radius 4, #222222 / #fff, with the second point on the middle of its left side; the text 8 px in, 14px, #dbdbdb / #000, and the box 8 px wider than the text on each side. The text box opens after the second click | 2 round, on the point and on the label's left side | 25.3 | **Style**: ☑ Label background #222222, ☐ Label border #464646, Line color #dbdbdb. **Text**: Text #dbdbdb and 14, the text. **Coordinates**: #1, #2 |
 
-Measure and Zoom in are in 22.6 and 22.7, measured on the chart page.
+Measure and Zoom in are in 24.6 and 24.7, measured on the chart page.
 
 A text box on the chart is a `textarea` over the canvas: 14px, no fill, no border. With a Text selected a click on it opens the box again, so ⌫ then deletes a letter, not the drawing; a double click opens it too, and Esc leaves it and the selection.
 
-### 23.5 The settings dialog (CSS, widget, dark)
+### 25.5 The settings dialog (CSS, widget, dark)
 
 | Part | Measure |
 |---|---|
@@ -1800,7 +1800,7 @@ A text box on the chart is a `textarea` over the canvas: 14px, no fill, no borde
 | Visibility | rows Seconds 1–59, Minutes 1–59, Hours 1–24, Days 1–366, Weeks 1–52, Months 1–12, each a checkbox and two number fields; then Ranges, a checkbox. All on |
 | Foot | "Template" select 100 wide at the left; "Cancel" 74 and "Ok" 44 at the right, the dialog buttons of §1.5 |
 
-### 23.6 Long and Short position: the default box and its labels (canvas)
+### 25.6 Long and Short position: the default box and its labels (canvas)
 
 One click places the box. Seven placements, each at the same pane point (443, 337) unless marked, with the bar spacing and the price scale changed in between:
 
@@ -1830,7 +1830,7 @@ So the distance is a price, the same for target and stop (risk/reward 1): 20% of
 ## Not seen
 
 - Toast notifications.
-- The right-click menu on a drawing, and Keep drawing, Lock, Hide, Remove and the Eraser acting on drawings (2026-12-08): a visitor can't draw on the chart page, and the chart widget has no right-click menu and none of those buttons (sections 22 and 23).
+- The right-click menu on a drawing, and Keep drawing, Lock, Hide, Remove and the Eraser acting on drawings (2026-12-08): a visitor can't draw on the chart page, and the chart widget has no right-click menu and none of those buttons (sections 24 and 25).
 - Rendered hover state of an input field (only the token).
 - Toggle "off" in the dark theme.
 - Keyboard focus ring on toolbar buttons.
