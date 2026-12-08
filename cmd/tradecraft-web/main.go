@@ -6,7 +6,8 @@
 //
 // Its data is the server's HTTP API (internal/webclient), its state the server's, of which it keeps a
 // copy (internal/state/remote), and its preferences are in the browser's localStorage. The files here are
-// what touches the browser: fetch.go, events.go, socket.go, prefs.go, page.go, keys.go and clipboard.go.
+// what touches the browser: fetch.go, events.go, socket.go, prefs.go, page.go, keys.go, clipboard.go and
+// gesture.go.
 //
 // A page runs on one thread. A callback of the browser's returns to it only when no goroutine can run,
 // and nothing the browser does for the page (an answer to a fetch, a timer, a message) happens before
@@ -66,6 +67,7 @@ func run() {
 	cancelBrowserUndo(js.Global())
 	commitCompositions(js.Global(), area)
 	watchClipboard(js.Global(), sh)
+	watchGestures(js.Global().Get("document").Call("getElementById", "giowindow"), pixelRatio, sh.Pinch)
 	events{
 		origin:     "http:" + id,
 		state:      func(keys []string, origin string) { st.Remote(origin, keys) },
