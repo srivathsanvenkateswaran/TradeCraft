@@ -178,7 +178,7 @@ func Open(ctx context.Context, o Options) *Store {
 	} else {
 		s.state, s.dataDirID, s.dataDir = st, h.DataDirID, h.DataDir
 	}
-	s.saver = saver{sent: s.now.clone(), wait: o.Retry, flying: map[part]int{}, twice: map[part]bool{}}
+	s.saver = saver{sent: s.now.clone(), wait: o.Retry, flying: map[part]int{}, twice: map[part]bool{}, carried: map[part][]json.RawMessage{}, doubt: map[part][]json.RawMessage{}}
 	s.fetcher = fetcher{want: map[string]string{}, held: map[string]string{}, ended: map[part]uint64{}, pause: o.Retry}
 	return s
 }
@@ -501,6 +501,12 @@ func (s *Store) take(all bool, want map[string]string, got parts, from uint64) {
 
 	patch, drawings := map[string]json.RawMessage{}, map[string]json.RawMessage{}
 	var taken []part
+	resend := false
+	defer func() {
+		if resend {
+			s.save()
+		}
+	}()
 	for id := range ids {
 		theirs, has := got.of(id)[id.name]
 		mine, have := s.now.of(id)[id.name]
@@ -513,6 +519,16 @@ func (s *Store) take(all bool, want map[string]string, got parts, from uint64) {
 			if _, later := s.want[id.key()]; !later {
 				s.want[id.key()] = origin(id.key())
 			}
+		case s.olderOfTwo(id, theirs, has):
+			// Two PATCHes of the page had this part at the same time, and the server took the older one
+			// last. The page's value, which the user hasn't changed since, is the later one: it is sent again.
+			if has {
+				s.sent.of(id)[id.name] = theirs
+			} else {
+				delete(s.sent.of(id), id.name)
+			}
+			s.dirty = true
+			resend = true
 		case have != known || !bytes.Equal(mine, was):
 			// An edit that isn't sent: the page's value stays, and goes to the server as usual. What the
 			// server has now is what it is compared with, so that an edit which is taken back is sent as
@@ -567,6 +583,37 @@ func (s *Store) take(all bool, want map[string]string, got parts, from uint64) {
 	for _, o := range slices.Sorted(maps.Keys(by)) {
 		s.untold = append(s.untold, state.Change{Origin: o, Keys: by[o]})
 	}
+}
+
+// olderOfTwo answers the doubt about a part that two PATCHes under way had at the same time, with what the
+// server has for it now, in an answer that was asked for after both: whether that is the older of the two,
+// under a page that still has the newer one. Then the server took them in the other order. Anything else
+// the server has is either the page's value or a change from elsewhere, which came after both.
+//
+// What can still go wrong, each in the few milliseconds around two PATCHes at a time:
+//   - Someone else changes the part after the server has answered the page's question and before the
+//     page's value arrives again. That change is overwritten: for the page its own edit is unsent then,
+//     and an unsent edit wins.
+//   - Someone else sets the part to the very text of the page's older PATCH after both arrived. The page
+//     takes that for its own older value and puts its newer one over it.
+//   - A page that is gone can't ask.
+func (s *Store) olderOfTwo(id part, theirs json.RawMessage, has bool) bool {
+	texts, ok := s.doubt[id]
+	if !ok {
+		return false
+	}
+	delete(s.doubt, id) // the cases before this one in take keep the doubt for the next answer
+	mine, have := s.now.of(id)[id.name]
+	was, known := s.sent.of(id)[id.name]
+	if have != known || !bytes.Equal(mine, was) {
+		return false // edited since: that edit is sent anyway, over whatever the server has
+	}
+	if !has {
+		theirs = nil
+	}
+	same := func(text json.RawMessage) bool { return (text == nil) == (theirs == nil) && bytes.Equal(text, theirs) }
+	newest := texts[len(texts)-1]
+	return !same(newest) && slices.ContainsFunc(texts[:len(texts)-1], same)
 }
 
 // patchEnded is called when a PATCH with these parts has its answer. The caller holds mu.

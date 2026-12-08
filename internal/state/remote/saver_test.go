@@ -65,19 +65,21 @@ type request struct {
 type fakeServer struct {
 	tr *track
 
-	mu         sync.Mutex
-	stored     *state.State
-	health     Health
-	healthErr  error
-	stateErr   error
-	stateText  []byte // the answer to every GET, when set
-	holdHealth bool   // questions wait for Answer
-	holdState  bool   // GETs wait for AnswerState
-	auto       bool   // PATCHes go through at once
-	patches    []*request
-	questions  []*request
-	gets       []*request
-	asked      [][]string // the keys of every State call, nil for all
+	mu        sync.Mutex
+	stored    *state.State
+	health    Health
+	healthErr error
+	stateErr  error
+	// stateErrAfterOpen becomes stateErr once a page has loaded.
+	stateErrAfterOpen error
+	stateText         []byte // the answer to every GET, when set
+	holdHealth        bool   // questions wait for Answer
+	holdState         bool   // GETs wait for AnswerState
+	auto              bool   // PATCHes go through at once
+	patches           []*request
+	questions         []*request
+	gets              []*request
+	asked             [][]string // the keys of every State call, nil for all
 }
 
 func newFakeServer(stored string) *fakeServer {
@@ -394,6 +396,9 @@ func open(t *testing.T, srv *fakeServer, clock *clock, o Options) *Store {
 		srv.tr = newTrack()
 	}
 	s.track, clock.tr = srv.tr, srv.tr
+	if srv.stateErrAfterOpen != nil {
+		srv.stateErr = srv.stateErrAfterOpen
+	}
 	return s
 }
 
@@ -741,6 +746,159 @@ func TestTwoPatchesThatArriveInTheOtherOrder(t *testing.T) {
 	}
 	if !s.Leave() {
 		t.Error("everything is saved")
+	}
+}
+
+// pair has a page with two PATCHes under way that both set layout, "2v" and then "4". The server takes
+// them in one order or the other, elsewhere happens, and then the page gets its two answers, both ok.
+func pair(t *testing.T, newestFirst bool, elsewhere func(*fakeServer)) (*Store, *fakeServer, *clock, *[]string) {
+	t.Helper()
+	s, srv, clock, said := page(t, base)
+	set(s, `{"layout":"2v"}`)
+	clock.Advance(400 * ms)
+	set(s, `{"layout":"4"}`)
+	if !s.Leave() {
+		t.Fatal("both are small")
+	}
+	sent(t, srv, `{"layout":"2v"}`, `{"layout":"4"}`)
+	if newestFirst {
+		srv.Set(`{"layout":"4"}`)
+		srv.Set(`{"layout":"2v"}`)
+	} else {
+		srv.Set(`{"layout":"2v"}`)
+		srv.Set(`{"layout":"4"}`)
+	}
+	if elsewhere != nil {
+		elsewhere(srv)
+	}
+	srv.Fail(2, nil) // the answers alone: the server has both
+	return s, srv, clock, said
+}
+
+// After two PATCHes with the same key the page doesn't know which the server took last, but the server
+// does. The page asks, and sends its value again only when the server has the older one of the two. What
+// someone else has put there since is later than both, and is taken.
+func TestAChangeElsewhereAfterTwoPatches(t *testing.T) {
+	for _, newestFirst := range []bool{false, true} {
+		for _, when := range []string{"before the answers", "after the page has asked"} {
+			var s *Store
+			var srv *fakeServer
+			var clock *clock
+			desktop := func(srv *fakeServer) { srv.Set(`{"layout":"8"}`) }
+			if when == "before the answers" {
+				s, srv, clock, _ = pair(t, newestFirst, desktop)
+			} else if newestFirst {
+				continue // the page has sent its value again by then, as an edit that the desktop's change is under
+			} else {
+				s, srv, clock, _ = pair(t, newestFirst, nil)
+				view(s)
+				desktop(srv)
+			}
+			s.Remote("desktop", []string{"layout"})
+			clock.Advance(60 * sec)
+			same(t, when+": the server", srv.Stored(), strings.Replace(base, `"layout":"1"`, `"layout":"8"`, 1))
+			same(t, when+": the page", view(s), srv.Stored())
+			sent(t, srv, `{"layout":"2v"}`, `{"layout":"4"}`)
+			if !s.Leave() {
+				t.Error("nothing is unsent")
+			}
+		}
+	}
+}
+
+// The server took the newer one first: the page finds the older value there and sends the newer again.
+func TestTwoPatchesInTheOtherOrderAreAskedAbout(t *testing.T) {
+	s, srv, clock, _ := pair(t, true, nil)
+	askedIs(t, srv, []string{"layout"})
+	clock.Advance(0)
+	sent(t, srv, `{"layout":"2v"}`, `{"layout":"4"}`, `{"layout":"4"}`)
+	srv.Let(1)
+	clock.Advance(60 * sec)
+	same(t, "the server", srv.Stored(), strings.Replace(base, `"layout":"1"`, `"layout":"4"`, 1))
+	same(t, "the page", view(s), srv.Stored())
+	askedIs(t, srv, []string{"layout"})
+}
+
+// In the right order nothing is sent again, and the page has asked once.
+func TestTwoPatchesInTheirOrder(t *testing.T) {
+	s, srv, clock, _ := pair(t, false, nil)
+	clock.Advance(60 * sec)
+	sent(t, srv, `{"layout":"2v"}`, `{"layout":"4"}`)
+	askedIs(t, srv, []string{"layout"})
+	same(t, "the page", view(s), srv.Stored())
+}
+
+// The question fails: it is asked again, and until then nothing is sent over what may be newer.
+func TestTheQuestionAfterTwoPatchesFails(t *testing.T) {
+	srv, clock := newFakeServer(base), newClock()
+	srv.stateErrAfterOpen = errors.New("no server")
+	s := open(t, srv, clock, Options{})
+	set(s, `{"layout":"2v"}`)
+	clock.Advance(400 * ms)
+	set(s, `{"layout":"4"}`)
+	s.Leave()
+	srv.LetNewest()
+	srv.Let(1) // the server has "2v"
+	clock.Advance(4 * sec)
+	sent(t, srv, `{"layout":"2v"}`, `{"layout":"4"}`)
+	srv.mu.Lock()
+	srv.stateErr = nil
+	srv.mu.Unlock()
+	clock.Advance(sec)
+	clock.Advance(0)
+	sent(t, srv, `{"layout":"2v"}`, `{"layout":"4"}`, `{"layout":"4"}`)
+	srv.Let(1)
+	same(t, "the page", view(s), srv.Stored())
+}
+
+// The user edits the key while the page asks: that edit is the latest, and is sent as any other.
+func TestAnEditWhileThePageAsksAfterTwoPatches(t *testing.T) {
+	srv, clock := newFakeServer(base), newClock()
+	s := open(t, srv, clock, Options{})
+	set(s, `{"layout":"2v"}`)
+	clock.Advance(400 * ms)
+	set(s, `{"layout":"4"}`)
+	s.Leave()
+	srv.Hold(false, true)
+	srv.LetNewest()
+	srv.Let(1) // the server has "2v", and the page asks
+	set(s, `{"layout":"6"}`)
+	srv.Set(`{"layout":"8"}`)
+	srv.AnswerState(nil) // "2v"
+	clock.Advance(400 * ms)
+	sent(t, srv, `{"layout":"2v"}`, `{"layout":"4"}`, `{"layout":"6"}`)
+	srv.Hold(false, false)
+	srv.Let(1)
+	clock.Advance(60 * sec)
+	same(t, "the server", srv.Stored(), strings.Replace(base, `"layout":"1"`, `"layout":"6"`, 1))
+	same(t, "the page", view(s), srv.Stored())
+	if got := srv.Patches(); len(got) != 3 {
+		t.Errorf("%d PATCHes", len(got))
+	}
+}
+
+// One of the two failed: nobody knows whether it arrives, and when. Then the page's value is sent again
+// whatever the server says, as after any failed PATCH.
+func TestTwoPatchesOfWhichOneFailed(t *testing.T) {
+	for _, failed := range []string{"the first", "the second"} {
+		s, srv, clock, _ := page(t, base)
+		set(s, `{"layout":"2v"}`)
+		clock.Advance(400 * ms)
+		set(s, `{"layout":"4"}`)
+		s.Leave()
+		if failed == "the first" {
+			srv.Lose(1, errors.New("no answer"))
+			srv.Let(1)
+		} else {
+			srv.Let(1)
+			srv.Lose(1, errors.New("no answer"))
+		}
+		srv.Set(`{"layout":"8"}`)
+		s.Remote("desktop", []string{"layout"})
+		clock.Advance(60 * sec)
+		sent(t, srv, `{"layout":"2v"}`, `{"layout":"4"}`, `{"layout":"4"}`)
+		srv.Let(1)
+		same(t, failed+" failed: the page", view(s), srv.Stored())
 	}
 }
 

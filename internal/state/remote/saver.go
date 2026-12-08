@@ -35,9 +35,22 @@ type saver struct {
 	// many have each part.
 	underway struct{ all, keepaliveBytes, others int }
 	flying   map[part]int
-	// twice has the parts that two PATCHes under way had at the same time. Which of them the server took
-	// last, nobody knows.
-	twice map[part]bool
+	// carried has, for a part with a PATCH under way, the texts that the PATCHes under way together had for
+	// it, oldest first, and twice whether there was more than one at a time. Which of them the server took
+	// last, the page doesn't know. When all were answered with ok, doubt has the texts until the page has
+	// asked the server (see take).
+	carried map[part][]json.RawMessage
+	twice   map[part]bool
+	doubt   map[part][]json.RawMessage
+}
+
+// goneText is what the server has for a part after a PATCH that removed it: a top-level key is null,
+// and a symbol's drawings aren't there, which nil stands for.
+func goneText(id part) json.RawMessage {
+	if id.drawing {
+		return nil
+	}
+	return json.RawMessage("null")
 }
 
 // changed is called when something in the state was changed. It is sent after a pause. The caller holds mu.
@@ -91,10 +104,11 @@ func (s *Store) save() {
 //
 // This is the one place that sends a PATCH while another may be under way. The server takes them in the
 // order in which it has read them, so if it reads a large first one more slowly than the second, and
-// both have the same key, the older value stays, and both are answered with ok. A page that stays sends
-// such a key once more when both have their answers (see count); web/js/persist.js doesn't. For a page
-// that is gone, preventing it takes numbered requests and a server that remembers them, for a window of
-// milliseconds on one machine.
+// both have the same key, the older value stays, and both are answered with ok. A page that stays asks
+// the server for such a key when both have their answers, and sends its value once more if the server
+// has the older one (see count and take); web/js/persist.js doesn't. For a page that is gone, preventing
+// it takes numbered requests and a server that remembers them, for a window of milliseconds on one
+// machine.
 func (s *Store) Leave() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -202,17 +216,32 @@ func (s *Store) count(f *flight, n int) {
 		s.underway.others += n
 	}
 	for _, id := range f.parts {
-		switch s.flying[id] += n; {
-		case s.flying[id] > 1:
-			s.twice[id] = true
-		case s.flying[id] == 0:
-			delete(s.flying, id)
-			if s.twice[id] {
-				// The server may have taken the older value last. As after a PATCH that failed, the part is
-				// sent again, whatever it is by then.
-				delete(s.twice, id)
-				s.sent.of(id)[id.name] = json.RawMessage{}
-				s.dirty = true
+		s.flying[id] += n
+		if n > 0 {
+			// A PATCH that starts now is later than any pair before it, and its value the one that counts.
+			delete(s.doubt, id)
+			text, ok := s.now.of(id)[id.name]
+			if !ok {
+				text = goneText(id)
+			}
+			s.carried[id] = append(s.carried[id], text)
+			s.twice[id] = s.twice[id] || s.flying[id] > 1
+			continue
+		}
+		if s.flying[id] > 0 {
+			continue
+		}
+		texts, twice := s.carried[id], s.twice[id]
+		delete(s.flying, id)
+		delete(s.carried, id)
+		delete(s.twice, id)
+		// Two at a time: the server may have taken the older value last. When one of them failed the part
+		// is unknown already and is sent again (see forget). When all were answered with ok the server
+		// knows which it has, and is asked.
+		if was, known := s.sent.of(id)[id.name]; twice && !(known && len(was) == 0) {
+			s.doubt[id] = texts
+			if _, wanted := s.want[id.key()]; !wanted {
+				s.want[id.key()] = OriginResync
 			}
 		}
 	}
@@ -224,12 +253,12 @@ func (s *Store) fly(f *flight) error {
 	s.mu.Unlock()
 	err := s.o.Transport.Patch(context.Background(), f.body, f.keepalive)
 	s.mu.Lock()
-	s.count(f, -1)
 	if err != nil {
 		s.forget(f)
 		s.dirty = true
 	}
-	s.patchEnded(f.parts)
+	s.count(f, -1)
+	s.patchEnded(f.parts) // which asks for what is wanted
 	return err
 }
 
