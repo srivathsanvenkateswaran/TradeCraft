@@ -11,6 +11,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unsafe"
 
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -75,6 +76,11 @@ type fakeData struct {
 	// resolve, when set, is what Resolve returns; resolved is what it was asked for.
 	resolve  func(raw string) (string, error)
 	resolved []string
+	// quotes, when set, is what Quotes returns; asked is what it was asked for, and quoted is sent the
+	// symbols of each request when it isn't nil.
+	quotes func(syms []string) (map[string]Quote, error)
+	asked  [][]string
+	quoted chan []string
 }
 
 // setSources sets what Sources returns from now on.
@@ -132,7 +138,19 @@ func (f *fakeData) Resolve(_ context.Context, raw string) (string, error) {
 	}
 	return resolve(raw)
 }
-func (f *fakeData) Quotes(context.Context, []string) (map[string]Quote, error) { return nil, nil }
+func (f *fakeData) Quotes(_ context.Context, syms []string) (map[string]Quote, error) {
+	f.mu.Lock()
+	f.asked = append(f.asked, slices.Clone(syms))
+	quotes, quoted := f.quotes, f.quoted
+	f.mu.Unlock()
+	if quoted != nil {
+		quoted <- slices.Clone(syms)
+	}
+	if quotes == nil {
+		return nil, nil
+	}
+	return quotes(syms)
+}
 func (f *fakeData) Sources(ctx context.Context) (map[string]Source, error) {
 	f.mu.Lock()
 	gate := f.sourcesGate
@@ -202,6 +220,8 @@ type testShell struct {
 	// below, when set, is laid out in a strip of belowStrip px under the shell, which then has the rest of
 	// the window: a test's own widgets, where nothing of the shell is over them.
 	below func(gtx layout.Context)
+	// seenQuotes is the watchlist's quotes when awaitQuotes last returned.
+	seenQuotes unsafe.Pointer
 }
 
 // chartTexts is the labels of the last frame over the chart: the chart area's message, when there is one.

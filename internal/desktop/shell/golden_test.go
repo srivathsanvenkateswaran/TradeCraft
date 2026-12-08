@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"image"
 	"image/draw"
+	"maps"
 	"sync"
 	"testing"
 	"time"
@@ -143,6 +144,21 @@ var goldenPoses = map[string]goldenScene{
 		ts.pickList(t, "Create new list…")
 		ts.w.Frame()
 		ts.w.Type("Earnings")
+	}},
+	// BTCUSDT's price rose from 47,884.32 half a second ago: its digits from the changed one are coloured.
+	// The chart's symbol, BTCUSDT, has the line around its row; the pointer is on ETHUSDT's.
+	"watchlist": {state: goldenLists, pose: func(t *testing.T, ts *testShell, s float32) {
+		ts.setQuotes(goldenQuotes)
+		risen := maps.Clone(goldenQuotes)
+		risen["BINANCE:BTCUSDT"] = Quote{Price: 47912.65, ChangePct: 3.2}
+		ts.setQuotes(risen)
+		ts.w.Advance(wlFlashDelay)
+		ts.w.Move(centre(ts.rowOf(t, "ETHUSDT")))
+	}},
+	// SPY is dragged over the upper half of ETHUSDT's row: the mark is between BTCUSDT and ETHUSDT.
+	"watchlist-all": {state: goldenLists + `,"watchlistShowAll":true`, pose: func(t *testing.T, ts *testShell, s float32) {
+		ts.setQuotes(goldenQuotes)
+		ts.startDrag(t, "SPY", upper(ts.rowOf(t, "ETHUSDT")))
 	}},
 	// Half a second into the load, so that the dots are at three different points of their pulse.
 	"loading": {

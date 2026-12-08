@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"image/color"
-	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -166,14 +165,12 @@ type watchlist struct {
 	// removeOf is the row whose remove button was laid out last.
 	removeOf struct{ list, sym string }
 
-	// stale is whether what is shown has to be made again from the view, and quotes what is known of each
-	// symbol's price.
-	stale  bool
-	quotes map[string]*wlQuote
-	rows   []wlRow
-	secs   []wlSec
-	heads  []*wlHead
-	kit    []kit.Section // the table's sections, of secs
+	// stale is whether what is shown has to be made again from the view.
+	stale bool
+	rows  []wlRow
+	secs  []wlSec
+	heads []*wlHead
+	kit   []kit.Section // the table's sections, of secs
 	// shownFor is the chart's symbol whose row the list was last scrolled to.
 	shownFor string
 
@@ -188,21 +185,26 @@ type watchlist struct {
 	epoch      uint // changes with metric: a quote's widths are of one epoch
 	unmeasured bool
 
+	// quotes is what the goroutine handed over last, by symbol: the rows' prices (quotes.go). fed is the
+	// rows whose price is the chart's feed's instead, by symbol, and wlFeedPrices the stand-in for that
+	// feed's prices. syms is the symbols of the lists on screen, which the quotes are asked for. flashDue is
+	// when the next flash of a changed price is due, zero for none; now is the frame's time.
+	feed         quoteFeed
+	quotes       map[string]*wlQuote
+	fed          map[string]*wlQuote
+	wlFeedPrices map[string]float64
+	syms         []string
+	seen         map[string]bool // of syms, while they are made
+	flashDue     time.Time
+	now          time.Time
+	// drag is a row being dragged (wldrag.go).
+	drag wlDrag
+
 	named    nameDialog
 	confirm  confirmDialog
 	resolves resolveQueue
 	// noChg is whether the Chg column is left out for want of room.
 	noChg bool
-}
-
-// wlQuote is what a row shows of a symbol's quote: the numbers and their texts, made when the quote
-// arrives and not in a frame.
-type wlQuote struct {
-	price, change, pct float64
-	text               [wlCols]string // wlLast, wlChg and wlPct
-	dir                int            // of the change: 1, -1 or 0
-	width              [wlCols]int    // of the texts, in px, for epoch
-	epoch              uint
 }
 
 // wlRow is a symbol's row.
@@ -252,7 +254,11 @@ const (
 func (s *Shell) initWatchlist() {
 	wl := &s.watchlist
 	wl.sortBy, wl.stale = -1, true
-	wl.quotes = map[string]*wlQuote{}
+	wl.fed, wl.seen = map[string]*wlQuote{}, map[string]bool{} // quotes is nil until the first ones come
+	wl.feed = quoteFeed{data: s.cfg.Data, wake: s.cfg.Wake, ticker: s.cfg.quoteTicker}
+	if wl.feed.ticker == nil {
+		wl.feed.ticker = realTicker
+	}
 	wl.add = kit.Button{Kind: kit.Bar, Icon: icons.Plus, Tip: kit.Tip{Name: "Add symbol", Side: kit.Above}}
 	wl.reset.Tip = kit.Tip{Name: "Return to custom watchlist order", Side: kit.Above}
 	wl.shown = wlAllCols
@@ -277,78 +283,23 @@ func (s *Shell) watchMarked(flat int) bool {
 	return wl.rows[wl.secs[sec].from+i].sym == s.shown.Symbol
 }
 
-// setQuotes gives the panel the quotes of symbols, by their ids; a symbol that isn't in quotes, or whose
-// quote has an error, has none from then on. The numbers' texts are made here, once for each quote that
-// changed.
-func (s *Shell) setQuotes(quotes map[string]Quote) {
-	wl := &s.watchlist
-	changed := false
-	for sym := range wl.quotes {
-		if q, ok := quotes[sym]; !ok || q.Err != "" {
-			delete(wl.quotes, sym)
-			changed = true
-		}
-	}
-	for sym, q := range quotes {
-		if q.Err != "" {
-			continue
-		}
-		if old := wl.quotes[sym]; old != nil && old.price == q.Price && old.pct == q.ChangePct {
-			continue
-		}
-		wl.quotes[sym] = newWlQuote(q)
-		changed = true
-	}
-	if changed {
-		wl.stale = true
-	}
-}
-
-// newWlQuote is what a row shows of q. The day's change in the price's unit is what the percent says of
-// the price before it. The texts are tradingview.com's: no sign for a rise, and a minus sign, not a hyphen,
-// for a fall.
-func newWlQuote(q Quote) *wlQuote {
-	w := &wlQuote{price: q.Price, pct: q.ChangePct}
-	w.change = q.Price - q.Price/(1+q.ChangePct/100)
-	if math.IsNaN(w.change) || math.IsInf(w.change, 0) {
-		w.change = math.NaN()
-	}
-	switch {
-	case q.ChangePct > 0:
-		w.dir = 1
-	case q.ChangePct < 0:
-		w.dir = -1
-	}
-	w.text[wlLast] = watch.FormatPrice(q.Price)
-	w.text[wlChg] = signed(watch.FormatChangeAs(w.change, w.text[wlLast]))
-	w.text[wlPct] = signed(watch.FormatPct(q.ChangePct))
-	return w
-}
-
-// signed is a number's text with tradingview.com's signs: none before a number that isn't below zero, and
-// U+2212 before one that is.
-func signed(s string) string {
-	if rest, ok := strings.CutPrefix(s, "+"); ok {
-		return rest
-	}
-	if rest, ok := strings.CutPrefix(s, "-"); ok {
-		return "−" + rest
-	}
-	return s
-}
-
 // rebuildWatchlist makes the rows again from the view, the quotes and the sorting.
 func (s *Shell) rebuildWatchlist() {
 	wl, v := &s.watchlist, &s.shown
 	wl.stale, wl.unmeasured = false, true
-	wl.rows, wl.secs, wl.kit = wl.rows[:0], wl.secs[:0], wl.kit[:0]
+	wl.rows, wl.secs, wl.kit, wl.syms = wl.rows[:0], wl.secs[:0], wl.kit[:0], wl.syms[:0]
+	clear(wl.seen)
 	for i, l := range v.Lists {
 		if !v.ShowAll && l.Name != v.ActiveList {
 			continue
 		}
 		sec := wlSec{list: i, name: l.Name, from: len(wl.rows), n: len(l.Symbols), title: strings.ToUpper(l.Name), count: strconv.Itoa(len(l.Symbols))}
 		for _, sym := range l.Symbols {
-			wl.rows = append(wl.rows, wlRow{list: i, sym: sym, ticker: ticker(sym), q: wl.quotes[sym]})
+			wl.rows = append(wl.rows, wlRow{list: i, sym: sym, ticker: ticker(sym), q: s.rowQuote(sym)})
+			if !wl.seen[sym] { // in All lists a symbol may be in two lists
+				wl.seen[sym] = true
+				wl.syms = append(wl.syms, sym)
+			}
 		}
 		if wl.sortBy >= 0 {
 			slices.SortStableFunc(wl.rows[sec.from:], wl.compare)
@@ -485,6 +436,7 @@ func (wl *watchlist) fit(gtx layout.Context, width int) {
 // before the rows are made again: a click is on a row of the last frame.
 func (s *Shell) watchlistEvents(gtx layout.Context) {
 	wl := &s.watchlist
+	s.dragEvents(gtx)
 	for {
 		id, err, ok := wl.resolves.take()
 		if !ok {
@@ -520,7 +472,9 @@ func (s *Shell) watchlistEvents(gtx layout.Context) {
 		wl.sortBy, wl.desc, wl.stale = -1, false, true
 	}
 	for wl.remove.Clicked(gtx) {
-		s.removeSymbol(wl.removeOf.list, wl.removeOf.sym)
+		if !wl.drag.swallow { // the release of a drag over the button
+			s.removeSymbol(wl.removeOf.list, wl.removeOf.sym)
+		}
 	}
 	for _, h := range wl.heads {
 		// The heading is of the last frame's list, whose name the section has: the view may be newer.
@@ -532,6 +486,9 @@ func (s *Shell) watchlistEvents(gtx layout.Context) {
 		flat, ok := wl.table.Clicked(gtx)
 		if !ok {
 			break
+		}
+		if wl.drag.swallow { // the release that ended a drag over the row it started on
+			continue
 		}
 		if sec, i := wl.table.SectionOf(flat); sec >= 0 && sec < len(wl.secs) && i >= 0 && i < wl.secs[sec].n {
 			s.setSymbol(wl.rows[wl.secs[sec].from+i].sym)

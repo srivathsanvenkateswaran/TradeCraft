@@ -19,6 +19,8 @@ The right panel's pass: 2026-12-07, 22:04–22:20 UTC, Chrome through the Playwr
 
 The watchlist's pass: 2026-12-07, 22:52–23:03 UTC, Chrome through the Playwright tools, 1280 × 800, pixel ratio 1, not signed in, `?symbol=BINANCE:BTCUSDT&interval=D`, dark, then light with `&theme=light` in the URL and back with `&theme=dark`. The list was sorted and put back to its own order, a row was clicked (BITSTAMP:BTCUSD) and the chart put back on BINANCE:BTCUSDT, menus and the Add symbol dialog were opened and closed. A visitor without an account can't add or remove a symbol or make, rename or delete a list: each of those opens a sign-up page, so nothing of the list changed. The log-in page left `signupSource` in `localStorage`, which was removed; the rest of `localStorage` was as before. Section 6.4 has what it measured and what still differs. The screenshots aren't kept.
 
+The watchlist's dragging pass: 2026-12-08, 00:01–00:04 UTC, Chrome through the Playwright tools, 1280 × 800, pixel ratio 1, not signed in, the page as it opens (BINANCE:BTCUSDT, 1D), dark, then light with `?theme=light` and back with `?theme=dark`. A visitor's list can be reordered: FX:GBPUSD was dragged above FX:EURUSD and back, so the list was left as it was; the other drags were let go over the row itself, the chart or after Esc. Apart from two timestamps `localStorage` was as before. Section 6.5 has what it measured. The screenshots, read by pixel, aren't kept.
+
 How things were seen, per row: **CSS** = `getComputedStyle` / `getBoundingClientRect` through `browser_evaluate`; **px** = pixel sampled from a CSS-scale screenshot (used where colour sits on a pseudo-element or a glass layer); **beh** = hovering, clicking or keys. Coordinates are CSS px from the viewport's top-left. Colour pairs are written dark / light.
 
 TradingView ships its theme as CSS custom properties on `:root` (about 1,050 non-private ones, `--color-*`). Section 1 lists the ones that matter, read in both themes; later sections say which token a component uses wherever the computed value matched one.
@@ -811,7 +813,6 @@ The same: the head's height, the name's button with its fill, its chevron and ho
 | Digits | Inter's proportional digits, each in the middle of a box as wide as the widest (9.05 at 14 px, where TradingView's tabular ones have 8.67; a point or a comma is 4.03 in both) | Gio's shaper can't ask a font for its tabular figures |
 | Decimals | From the price's size, so a symbol's last digits of a pip aren't smaller, and a price under 0.01 has 8 decimals, which leaves little of a narrow panel to the symbols | The free data sources don't give the tick size |
 | A narrow panel | When the numbers leave the symbols less than 72, the Chg column is left out, and it comes back when they leave 88 | Proposed: TradingView wasn't seen with numbers that long, and without it one price of eight decimals leaves every symbol two letters |
-| A price that changes | Not coloured yet | Task 35, with the quotes |
 | Remove button | 4 under the row's top at 1×, not 4.5 | Whole pixels |
 | Right click | No menu | Its entries are flags, compare, notes and sections, none of which is built; Add symbol is the head's + |
 | Arrow keys | Don't step through the list | The list doesn't take the keyboard yet |
@@ -819,6 +820,34 @@ The same: the head's height, the name's button with its fill, its chevron and ho
 | Add symbol | The dialog stays open after a pick and its row then has a tick; picking a symbol the list has does nothing | Proposed: it wasn't seen without an account |
 | An empty list | "Empty list. Add a symbol with +." | Not seen on TradingView |
 | Details under the list | Not built | They need the symbol's name, market hours, volume and news |
+
+
+### 6.5 Watchlist, dragging
+
+2026-12-08, 00:01–00:04 UTC, the default list of a visitor, dark / light. Found by `[data-symbol-full]` rows, the drop mark `[class*="dropTarget-"]` and the picture under the pointer, the `position: fixed` element with `z-index: 100`. Mouse moves of one px at a time, 60 to 250 ms apart.
+
+| What | Value | Seen |
+|---|---|---|
+| When a drag starts | after the pointer has gone more than 1 px from the press, up, down or sideways: at 1 px nothing, at 2 px the drag is on. A press and release without that is a click | beh, both directions, twice |
+| The row being dragged | stays in its place with the fill of a selected row, #142e61 / #bbd9fb, until the drop | CSS |
+| What follows the pointer | a box 300 wide (the panel's width) and 28.5 high whose top left corner is at the pointer, filled #142e61 / #bbd9fb, with the ticker (GBPUSD, no exchange) 400 14px in the text colour #b8b8b8 / #000000, `padding: 6px 16px`; the box and its text at `opacity: 0.5` together. It isn't cut to the panel: it goes over the rail and out of the window, and over the chart | CSS, px (#0a1731 over the dark pane, half of #142e61) |
+| The drop mark | a line of 2, #2962ff in both themes, across the panel's 300 from its left edge, on the line between two rows: 262.5 to 264.5 for rows that meet at 263. At its left end a ring: 10 × 10 (6 inside a border of 2 in #2962ff, radius 5), filled #222222 / #ffffff, its middle on the line | CSS (`::before`: `top: -4px`, `left: 0`), px |
+| Where the mark goes | over a row's upper half, above the row; over its lower half, below it. Over the row being dragged there is none. Over a section's heading: its lower half puts the mark above the section's first row, its upper half above the heading, at the end of the section before | beh, in steps of 4 and 2 px over three rows and the FOREX heading |
+| A drop | the symbol goes where the mark is; the list is saved at once; the chart's symbol doesn't change (the release isn't a click) | beh |
+| Leaving the panel | over the chart the mark stays where it last was and the picture follows the pointer. A release there drops nothing | beh |
+| Esc | ends the drag: the picture and the mark go, the row keeps its selected fill, a release after it drops nothing, and moving on doesn't start another drag | beh |
+| Cursor | none of its own: what is under the pointer shows its cursor (`default` over the rows, `crosshair` over the chart) | CSS |
+
+**TradeCraft beside it.**
+
+| Part | Difference | Reason |
+|---|---|---|
+| The picture | 28 high, not 28.5 | Whole dp |
+| Sorted rows | A drop puts the symbol before the row under the mark in the list's own order, and the rows stay sorted | Not tried on tradingview.com |
+| All lists | Over a list's heading the mark goes under the list's last row, and a drop puts the symbol at that list's end | TradeCraft's own view; today's browser version drops onto a list this way |
+| Under the last row | The mark stays where it was and a release there drops nothing, as outside the panel | Not tried on tradingview.com |
+| The row being dragged | Its fill is the selected row's, but a row isn't selected after the drop | TradeCraft's rows have no selection |
+| Scrolling while dragging | The list doesn't scroll by itself when the pointer nears its top or bottom; the wheel scrolls it | Not tried on tradingview.com with a list that long |
 
 ---
 

@@ -14,7 +14,7 @@
 //
 // The shell's methods are called on the goroutine that lays it out, except Pinch, which may be called on
 // any. Nothing that can wait runs there: loads and saves run on goroutines that end with one Config.Wake.
-// The shell asks for no frame of its own.
+// The shell asks for no frame of its own, but one when a changed price in the watchlist is to be coloured.
 package shell
 
 import (
@@ -49,6 +49,8 @@ type Config struct {
 	Now     func() time.Time // time.Now when nil
 	Wake    func()           // the window's Invalidate, safe to call from any goroutine
 	OpenURL func(url string) // the system's browser, or a new tab; nil does nothing
+
+	quoteTicker newTicker // the watchlist's refresh of its quotes; time.NewTicker's when nil. Tests give a fake
 }
 
 // Shell is the window's content. Make it with New, lay it out in every frame with Layout, and Close it
@@ -170,6 +172,7 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 		content = content.Disabled()
 	}
 	s.layoutRegions(content)
+	s.layoutDragGhost(gtx)
 	s.host.Layout(gtx, s.th)
 	s.layoutDragCursor(gtx)
 	return layout.Dimensions{Size: size}
@@ -212,6 +215,7 @@ func (s *Shell) Close() {
 		s.header.checks.Stop()
 		s.search.runs.Stop()
 		s.watchlist.resolves.stop()
+		s.watchlist.feed.stop()
 		s.prefs.close()
 	})
 }

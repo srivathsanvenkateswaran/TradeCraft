@@ -193,3 +193,26 @@ func TestListSheet(t *testing.T) {
 	}
 	goldentest.Check(t, "testdata/golden", "list-sheet", sheet)
 }
+
+// The selected row has the Hover fill, or SelectedFill when it is set.
+func TestSelectedFill(t *testing.T) {
+	th := NewTheme(theme.Dark, shaper)
+	own := color.NRGBA{R: 0x14, G: 0x2e, B: 0x61, A: 0xff}
+	for _, scale := range []int{1, 2} {
+		size := image.Pt(200, 100).Mul(scale)
+		tab := &Table{Cols: []Col{{}}, SortBy: -1, List: List{Selected: 1}}
+		w := kittest.New(t, size, float32(scale), func(gtx layout.Context) {
+			paint.Fill(gtx.Ops, th.Bg)
+			tab.Layout(gtx, th, 3, func(gtx layout.Context, _, _ int, _ RowState) layout.Dimensions { return layout.Dimensions{} })
+		})
+		img := goldentest.Render(t, w.Ops(), size)
+		pixelAt(t, img, scale, 100, 45, "the selected row", th.Hover)
+		pixelAt(t, img, scale, 100, 15, "a row that isn't selected", th.Bg)
+		tab.SelectedFill = own
+		w.Frame()
+		img = goldentest.Render(t, w.Ops(), size)
+		pixelAt(t, img, scale, 100, 45, "the selected row with a fill of the caller's", own)
+		pixelAt(t, img, scale, 100, 30, "the line above it", th.Hover)
+		pixelAt(t, img, scale, 100, 15, "a row that isn't selected", th.Bg)
+	}
+}

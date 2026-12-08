@@ -1213,3 +1213,27 @@ func TestSectionsDoNotAllocate(t *testing.T) {
 		t.Errorf("%v allocations for a frame of a table in sections", n)
 	}
 }
+
+// Offset is how far the list is scrolled, and Arrow takes the hand off the rows.
+func TestListOffsetAndArrow(t *testing.T) {
+	l := &List{Selected: -1}
+	lw := newListWindow(t, l, 100, image.Pt(300, 320), 1)
+	if l.Offset() != 0 {
+		t.Errorf("a new list is scrolled by %d", l.Offset())
+	}
+	l.ScrollTo(20)
+	lw.Frame()
+	if got, want := l.Offset(), (21*listRowHeight)-320; got != want {
+		t.Errorf("after ScrollTo(20) the list is scrolled by %d, want %d", got, want)
+	}
+	lw.Move(150, 100)
+	if c := lw.Cursor(); c != pointer.CursorPointer {
+		t.Errorf("the cursor over a row is %v, want the hand", c)
+	}
+	l.Arrow = true
+	lw.Frame()
+	lw.Move(150, 101)
+	if c := lw.Cursor(); c != pointer.CursorDefault {
+		t.Errorf("the cursor over a row with Arrow is %v, want the arrow", c)
+	}
+}

@@ -21,6 +21,8 @@ func (s *Shell) layoutWatchlist(gtx layout.Context, r image.Rectangle) {
 	if wl.stale { // a change since the events were read, such as a theme's
 		s.rebuildWatchlist()
 	}
+	wl.feed.show(wl.syms, wl.quotes)
+	s.flashFrame(gtx)
 	defer clip.Rect(r).Push(gtx.Ops).Pop()
 	defer op.Offset(r.Min).Push(gtx.Ops).Pop()
 	size := r.Size()
@@ -37,6 +39,15 @@ func (s *Shell) layoutWatchlist(gtx layout.Context, r image.Rectangle) {
 	top += gtx.Dp(wlTitlesHeight)
 
 	wl.table.MarkColour = cols.mark
+	wl.table.Selected, wl.table.SelectedFill = -1, dragColoursOf(th).row
+	// What is under the pointer has its own cursor during a drag, as on tradingview.com, whose rows'
+	// is the arrow.
+	wl.table.Arrow = wl.drag.dragging
+	if wl.drag.dragging {
+		if wl.table.Selected = wl.draggedRow(); wl.table.Selected < 0 { // gone from the lists meanwhile
+			wl.drag = wlDrag{}
+		}
+	}
 	tgtx := gtx
 	tgtx.Constraints = layout.Exact(image.Pt(size.X, max(0, size.Y-top)))
 	tgtx.Constraints.Min.Y = 0
@@ -44,6 +55,7 @@ func (s *Shell) layoutWatchlist(gtx layout.Context, r image.Rectangle) {
 	wl.table.LayoutSections(tgtx, th, wl.kit, func(gtx layout.Context, sec, i, col int, st kit.RowState) layout.Dimensions {
 		return s.layoutWatchCell(gtx, sec, i, col, st, cols)
 	})
+	s.layoutDrag(tgtx, tgtx.Constraints.Max, r.Min.Add(image.Pt(0, top)))
 	t.Pop()
 }
 
@@ -220,7 +232,7 @@ func (s *Shell) layoutWatchCell(gtx layout.Context, sec, i, col int, st kit.RowS
 		d := th.Label(lgtx, row.ticker, kit.Roomy, th.Text)
 		return layout.Dimensions{Size: image.Pt(indent+d.Size.X, d.Size.Y)}
 	}
-	text, colour := wlNoQuote, th.Text
+	text, colour, from, mark := wlNoQuote, th.Text, -1, th.Text
 	if q := row.q; q != nil {
 		text = q.text[col]
 		if col != wlLast {
@@ -230,9 +242,13 @@ func (s *Shell) layoutWatchCell(gtx layout.Context, sec, i, col int, st kit.RowS
 			case -1:
 				colour = cols.down
 			}
+		} else if from = q.marked(gtx.Now); q.rose {
+			mark = cols.up
+		} else {
+			mark = cols.down
 		}
 	}
-	d := th.Figures(gtx, text, kit.Roomy, colour, -1, colour)
+	d := th.Figures(gtx, text, kit.Roomy, colour, from, mark)
 	if col == wlPct && st.Hovered {
 		// The remove button, over the number's end: its right edge is wlRemoveRight from the row's, and
 		// the number's is wlCellPad from it.

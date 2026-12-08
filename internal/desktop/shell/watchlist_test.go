@@ -947,7 +947,7 @@ func TestQuoteTexts(t *testing.T) {
 		{quote(23.26, 7.34), "23.26", "1.59", "7.34%", "up"},
 		{quote(100, 0), "100.00", "0.00", "0.00%", "flat"},
 	} {
-		w := newWlQuote(tc.q)
+		w := newWlQuote(tc.q, nil)
 		dir := map[int]string{1: "up", -1: "down", 0: "flat"}[w.dir]
 		if w.text[wlLast] != tc.last || w.text[wlChg] != tc.chg || w.text[wlPct] != tc.pct || dir != tc.dir {
 			t.Errorf("%+v is shown as %q %q %q %s, want %q %q %q %s", tc.q, w.text[wlLast], w.text[wlChg], w.text[wlPct], dir, tc.last, tc.chg, tc.pct, tc.dir)

@@ -37,7 +37,13 @@ type List struct {
 	// RowHeight is every row's height. 0 is TradingView's: 32 dp, a row of the list of its Indicators
 	// dialog, and 30 dp in a Table, a row of its watchlist with its line.
 	RowHeight unit.Dp
-	Selected  int // -1: none; drawn with the Hover fill
+	Selected  int // -1: none; drawn with SelectedFill
+	// SelectedFill is the selected row's fill, the theme's Hover when it isn't set. TradingView's watchlist
+	// fills the row being dragged with its colour of a selected row.
+	SelectedFill color.NRGBA
+	// Arrow is whether the rows show the arrow instead of the hand, as tradingview.com's watchlist does
+	// while one of its rows is dragged. Gio has no cursor that covers another with the arrow.
+	Arrow bool
 	// Inset is how far inside the row's sides the fill of a hovered or selected row is, and Pad how far
 	// its content is. 0 and 0 are TradingView's Indicators dialog's: the fill from side to side, the
 	// content 10 dp in. Its symbol search's rows have 12 and 20. A Table ignores both.
@@ -256,6 +262,10 @@ func (l *List) Hovered() int {
 	}
 	return -1
 }
+
+// Offset is how far the list is scrolled, in device pixels, as of the last Layout: row i's top is i rows
+// down from the list's top, less that.
+func (l *List) Offset() int { return l.off }
 
 // InView is the rows that the last frame had, from first to before end. What changes only other rows
 // needs no frame.
@@ -549,7 +559,7 @@ func (l *List) layoutRow(
 	}
 	if gtx.Enabled() {
 		event.Op(gtx.Ops, s)
-		if !s.heading {
+		if !s.heading && !l.Arrow {
 			pointer.CursorPointer.Add(gtx.Ops)
 		}
 		// The handler for clicks is under the content and not around it, so a button in the row hides it.
@@ -559,8 +569,12 @@ func (l *List) layoutRow(
 		under.Pop()
 	}
 	if st.Hovered || st.Selected {
+		fill := th.Hover
+		if st.Selected && l.SelectedFill != (color.NRGBA{}) {
+			fill = l.SelectedFill
+		}
 		in := gtx.Dp(look.inset)
-		Fill(gtx, image.Rect(in, 0, size.X-in, size.Y), gtx.Dp(look.radius), th.Hover)
+		Fill(gtx, image.Rect(in, 0, size.X-in, size.Y), gtx.Dp(look.radius), fill)
 	}
 	top := 0
 	if look.line {
