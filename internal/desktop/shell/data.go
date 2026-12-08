@@ -80,7 +80,7 @@ type State interface {
 	View(fn func(*state.State))
 	// Update calls fn to change the state; who saves it, and when, is the implementation's business.
 	Update(origin string, fn func(*state.State))
-	// Subscribe has fn called after every change, on the goroutine that made it.
+	// Subscribe has fn called after every change, on any goroutine.
 	Subscribe(fn func(state.Change)) (cancel func())
 }
 

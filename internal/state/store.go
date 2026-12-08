@@ -35,8 +35,8 @@ var errClosed = errors.New("the state is closed: TradeCraft is stopping")
 
 // Change is what a subscriber is told.
 type Change struct {
-	Origin string   // who changed it: "http" or "desktop"
-	Keys   []string // the top-level keys that were set, sorted
+	Origin string   // who changed it: "desktop", "http", or "http:<id>" for a page that gave its id
+	Keys   []string // the top-level keys whose values changed, sorted
 }
 
 // Store is the state in memory and the only writer of its file. One process has one Store per data
@@ -64,6 +64,8 @@ type Store struct {
 	timer    *time.Timer
 	closed   bool
 	subs     []*func(Change)
+	untold   []Change // the changes that the subscribers haven't heard of yet, oldest first
+	telling  bool     // a goroutine is calling the subscribers
 }
 
 // Open reads the state of a data folder. No file is an empty state. When the file isn't a JSON object
@@ -145,6 +147,20 @@ func (s *Store) Raw() json.RawMessage {
 	return join(parts)
 }
 
+// Pick is the object with those of the top-level keys that the state has, all as they were at one time.
+func (s *Store) Pick(keys []string) json.RawMessage {
+	s.mu.Lock()
+	parts := s.parts
+	s.mu.Unlock()
+	picked := make(map[string]json.RawMessage, len(keys))
+	for _, k := range keys {
+		if v, ok := parts[k]; ok {
+			picked[k] = v
+		}
+	}
+	return join(picked)
+}
+
 // Get is the JSON of one top-level key, or nil when the state doesn't have it.
 func (s *Store) Get(key string) json.RawMessage {
 	s.mu.Lock()
@@ -162,14 +178,14 @@ func (s *Store) Patch(origin string, patch map[string]json.RawMessage) error {
 			return fmt.Errorf("%s isn't valid JSON", k)
 		}
 	}
-	if err := s.patch(patch); err != nil {
+	if err := s.patch(origin, patch); err != nil {
 		return err
 	}
-	s.tell(origin, slices.Sorted(maps.Keys(patch)))
+	s.tell()
 	return nil
 }
 
-func (s *Store) patch(patch map[string]json.RawMessage) error {
+func (s *Store) patch(origin string, patch map[string]json.RawMessage) error {
 	s.writing.Lock()
 	defer s.writing.Unlock()
 	s.mu.Lock()
@@ -204,8 +220,10 @@ func (s *Store) patch(patch map[string]json.RawMessage) error {
 	for k := range patch {
 		takeMember(s.state, values, k)
 	}
+	old := s.parts
 	s.parts = with(s.parts, written)
 	s.saved = changes
+	s.changed(origin, old)
 	return nil
 }
 
@@ -285,17 +303,15 @@ func mergeDrawings(stored, sent json.RawMessage) json.RawMessage {
 // Update calls fn to change the state. The file follows within WriteDelay, written on another
 // goroutine. fn must not keep the state or anything it put in it. After Close, Update does nothing.
 func (s *Store) Update(origin string, fn func(*State)) {
-	if keys := s.update(fn); len(keys) > 0 {
-		s.tell(origin, keys)
-	}
+	s.update(origin, fn)
+	s.tell()
 }
 
-// update returns the top-level keys that fn changed, sorted.
-func (s *Store) update(fn func(*State)) (keys []string) {
+func (s *Store) update(origin string, fn func(*State)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
-		return nil
+		return
 	}
 	odd := oddMembers(s.state)
 	fn(s.state)
@@ -318,33 +334,24 @@ func (s *Store) update(fn func(*State)) (keys []string) {
 			setMember(fields, extra, k, bytes.Clone(p.json))
 		}
 	}
-	parts := partsOf(written)
-	for k, v := range parts {
-		if old, ok := s.parts[k]; !ok || !bytes.Equal(old, v) {
-			keys = append(keys, k)
-		}
+	old := s.parts
+	s.parts = partsOf(written)
+	if !s.changed(origin, old) {
+		return
 	}
-	for k := range s.parts {
-		if _, ok := parts[k]; !ok {
-			keys = append(keys, k)
-		}
-	}
-	if len(keys) == 0 {
-		return nil
-	}
-	slices.Sort(keys)
 	if replaced && s.replaced == nil {
-		s.replaced = s.parts
+		s.replaced = old
 	}
-	s.parts = parts
 	s.changes++
 	if s.timer == nil {
 		s.timer = time.AfterFunc(WriteDelay, s.saveLater)
 	}
-	return keys
 }
 
-// Subscribe has fn called after every change, on the goroutine that made it, with no lock held.
+// Subscribe has fn called after every change, in the order of the changes and one call at a time, with no
+// lock held. The state has the change by then, and may have later ones. fn is called on the goroutine that
+// made the change, before its Update or Patch returns, unless another one is calling the subscribers just
+// then: that one goes on with this change, and Update or Patch doesn't wait for it.
 func (s *Store) Subscribe(fn func(Change)) (cancel func()) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -357,15 +364,50 @@ func (s *Store) Subscribe(fn func(Change)) (cancel func()) {
 	}
 }
 
-func (s *Store) tell(origin string, keys []string) {
+// changed puts the difference between old and the parts now in line for the subscribers, and reports
+// whether there is one. The caller holds mu, and calls tell after it has let go of its locks.
+func (s *Store) changed(origin string, old map[string]json.RawMessage) bool {
+	var keys []string
+	for k, v := range s.parts {
+		if was, ok := old[k]; !ok || !bytes.Equal(was, v) {
+			keys = append(keys, k)
+		}
+	}
+	for k := range old {
+		if _, ok := s.parts[k]; !ok {
+			keys = append(keys, k)
+		}
+	}
 	if len(keys) == 0 {
+		return false
+	}
+	slices.Sort(keys)
+	s.untold = append(s.untold, Change{Origin: origin, Keys: keys})
+	return true
+}
+
+// tell calls the subscribers for the changes that are in line, unless another goroutine is at it.
+func (s *Store) tell() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.telling {
 		return
 	}
-	s.mu.Lock()
-	subs := s.subs
+	s.telling = true
+	defer func() { s.telling = false }() // also when a subscriber panics
+	for len(s.untold) > 0 {
+		c := s.untold[0]
+		s.untold = s.untold[1:]
+		s.call(s.subs, c)
+	}
+}
+
+// call calls subs without mu, which the caller holds.
+func (s *Store) call(subs []*func(Change), c Change) {
 	s.mu.Unlock()
+	defer s.mu.Lock()
 	for _, fn := range subs {
-		(*fn)(Change{Origin: origin, Keys: slices.Clone(keys)})
+		(*fn)(Change{Origin: c.Origin, Keys: slices.Clone(c.Keys)})
 	}
 }
 

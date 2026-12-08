@@ -291,8 +291,7 @@ func (s *Shell) setTheme(name string) {
 }
 
 // stateChanged is what the shell's subscription to the state does: when a key the view reads changed, it
-// marks the view as out of date and asks for a frame, which syncs it. It runs on the goroutine that
-// changed the state.
+// marks the view as out of date and asks for a frame, which syncs it. It can run on any goroutine.
 func (s *Shell) stateChanged(c state.Change) {
 	if !slices.ContainsFunc(c.Keys, viewKey) {
 		return
