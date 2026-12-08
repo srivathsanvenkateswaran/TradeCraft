@@ -1101,6 +1101,36 @@ func TestVolumeRowHasButtons(t *testing.T) {
 	}
 }
 
+// A hidden volume keeps its row, greyed, without its value and with Show away from the pointer too, as
+// TradingView keeps a hidden volume's; the volume itself isn't drawn.
+func TestHiddenVolumeKeepsItsRow(t *testing.T) {
+	c, m := legendMouse()
+	c.ShowVolume, c.VolumeHidden = false, true
+	m.frame()
+	rows := c.legendRows(&c.last, c.last.last)
+	if len(rows) != 3 || len(rows[2].parts) != 1 || rows[2].parts[0].col != c.Theme.LegendOff {
+		t.Fatalf("the hidden volume's row is %+v", rows[len(rows)-1])
+	}
+	if _, ok := hitOf(c, ActHide, LegendVolume); !ok {
+		t.Error("the hidden volume's row has no Show away from the pointer")
+	}
+	onto(t, m, actRow, LegendVolume)
+	r := onto(t, m, ActHide, LegendVolume)
+	if tip := c.LegendTip(); tip != "Show" {
+		t.Errorf("the tooltip is %q", tip)
+	}
+	m.click(middle(r))
+	if ev := c.LegendEvents(); !slices.Equal(ev, []LegendEvent{{ActHide, LegendVolume}}) {
+		t.Errorf("Show reports %v", ev)
+	}
+	// With the volume shown VolumeHidden says nothing.
+	c.ShowVolume = true
+	m.frame()
+	if rows := c.legendRows(&c.last, c.last.last); len(rows[2].parts) != 2 {
+		t.Errorf("the shown volume's row has %d parts", len(rows[2].parts))
+	}
+}
+
 // The prices are beside the title while they fit in the legend's width, and on a line of 18.5 dp under
 // it when they don't, as TradingView's are. The rows under them move down by that.
 func TestPricesWrapUnderTheTitle(t *testing.T) {

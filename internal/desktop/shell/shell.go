@@ -12,8 +12,8 @@
 // own State interface, never state.Open or the Store, and the script fails if it does. Stage 1c may split
 // the types from the Store.
 //
-// The shell's methods are called on the goroutine that lays it out, except Pinch, which may be called on
-// any. Nothing that can wait runs there: loads and saves run on goroutines that end with one Config.Wake.
+// The shell's methods are called on the goroutine that lays it out, except Pinch and IndicatorsChanged,
+// which may be called on any. Nothing that can wait runs there: loads and saves run on goroutines that end with one Config.Wake.
 // The shell asks for no frame of its own.
 package shell
 
@@ -98,6 +98,13 @@ type Shell struct {
 	typeMenu typeMenu // charttype.go
 	search   search   // search.go
 
+	studies studies // studies.go
+	// defaultUIDs are the uids of the default indicators of a state without panes (see defaultPane).
+	defaultUIDs [2]string
+	// openIndicatorSettings opens the settings of the indicator with a uid: Task 42's dialog. nil does
+	// nothing.
+	openIndicatorSettings func(uid string)
+
 	closeOnce sync.Once
 }
 
@@ -136,6 +143,7 @@ func New(cfg Config) *Shell {
 	// Changes made elsewhere (a browser tab, the CLI) reach the window at its next frame.
 	s.unsubscribe = cfg.State.Subscribe(s.stateChanged)
 	s.initSearch()
+	s.initStudies()
 	s.sync() // the theme, and the first load
 	return s
 }
@@ -153,6 +161,7 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	if s.applyLoad() {
 		s.loading = false
 	}
+	s.takeStudies()
 	s.chart.Loading = s.loading
 	if s.loading {
 		// The chart asks for its dots' next frame too, but not while a modal popup lays it out disabled.
@@ -165,6 +174,8 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	}
 	s.layoutRegions(content)
 	s.host.Layout(gtx, s.th)
+	// What the frame changed (the legend's buttons, the state) starts its run now, not a frame later.
+	s.runStudies(gtx)
 	return layout.Dimensions{Size: size}
 }
 
@@ -204,6 +215,7 @@ func (s *Shell) Close() {
 		s.loads.Stop()
 		s.header.checks.Stop()
 		s.search.runs.Stop()
+		s.stopStudies()
 		s.prefs.close()
 	})
 }

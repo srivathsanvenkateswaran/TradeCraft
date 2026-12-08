@@ -40,6 +40,9 @@ type Config struct {
 	Root      string       // project folder, reported by /api/health
 	State     *state.Store // the process's state; nil makes New open one on store.DataDir
 	Raise     func() bool  // brings the app's window forward; nil when there is none
+	// CustomChanged is called after a custom indicator was saved or deleted, on the request's goroutine:
+	// the desktop app's window then lists it without a restart. nil does nothing.
+	CustomChanged func()
 }
 
 // Server holds the routes and shared state.

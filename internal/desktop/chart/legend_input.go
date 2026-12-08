@@ -133,6 +133,9 @@ func (c *Chart) LegendTip() string {
 	}
 	switch act {
 	case ActHide:
+		if c.leg.hover.study == LegendVolume && !c.ShowVolume {
+			return "Show"
+		}
 		for i := range c.studies {
 			if c.studies[i].ID == c.leg.hover.study && c.studies[i].Hidden {
 				return "Show"

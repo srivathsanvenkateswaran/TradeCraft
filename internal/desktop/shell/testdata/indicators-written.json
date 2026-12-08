@@ -1,0 +1,66 @@
+{
+  "labels": {
+    "e1": "21",
+    "i-new": "12 26 9",
+    "r1": "10 14 (4h)",
+    "s1": "5 on RSI 10 14 (4h)"
+  },
+  "state": {
+    "panes": [
+      {
+        "indicators": [
+          {
+            "extra": true,
+            "id": "custom:gone",
+            "params": {
+              "x": 1
+            },
+            "uid": "i1"
+          },
+          {
+            "colors": {
+              "value": "#ff0000"
+            },
+            "hidden": true,
+            "id": "ema",
+            "params": {
+              "length": 21
+            },
+            "uid": "e1"
+          },
+          {
+            "colors": {
+              "value": "#00ff00"
+            },
+            "id": "rsi",
+            "params": {
+              "length": 10
+            },
+            "tf": "4h",
+            "uid": "r1"
+          },
+          {
+            "id": "sma",
+            "params": {
+              "length": 5,
+              "source": "ind:r1:value"
+            },
+            "uid": "s1"
+          },
+          {
+            "id": "macd",
+            "params": {},
+            "uid": "i-new"
+          }
+        ],
+        "symbol": "A:ONE",
+        "tf": "1h"
+      }
+    ],
+    "settings": {
+      "theme": "dark",
+      "volume": false,
+      "volumeHidden": true
+    }
+  }
+}

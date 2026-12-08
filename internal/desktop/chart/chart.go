@@ -62,6 +62,9 @@ type Chart struct {
 	BatchPaths bool
 	// ShowVolume shows the volume histogram, for the types that have volume.
 	ShowVolume bool
+	// VolumeHidden keeps the volume's legend row while ShowVolume is off, greyed and with Show, as
+	// TradingView keeps a hidden volume's. Without it a volume that isn't shown has no row: it was removed.
+	VolumeHidden bool
 	// Shortcuts is whether the chart reads ⌥L, ⌥P, ⌥I and ⌥R itself. New sets it; the shell clears it and
 	// calls the methods below for the chart that is active.
 	Shortcuts bool

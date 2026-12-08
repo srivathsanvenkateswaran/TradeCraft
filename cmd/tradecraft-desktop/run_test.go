@@ -24,6 +24,7 @@ import (
 	"tradecraft/internal/series"
 	"tradecraft/internal/state"
 	"tradecraft/internal/store"
+	"tradecraft/internal/ta"
 )
 
 // offlineData is a shell.Data without a network: every call fails.
@@ -40,6 +41,10 @@ func (offlineData) Quotes(context.Context, []string) (map[string]shell.Quote, er
 	return nil, errOffline
 }
 func (offlineData) Sources(context.Context) (map[string]shell.Source, error) { return nil, errOffline }
+func (offlineData) Indicators(context.Context) ([]ta.Def, error)             { return nil, errOffline }
+func (offlineData) Compute(context.Context, string, []series.Candle, map[string]any) (*ta.Result, error) {
+	return nil, errOffline
+}
 
 // slowData is offlineData whose loads take until they are cancelled, so they wake nobody.
 type slowData struct{ offlineData }

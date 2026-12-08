@@ -14,6 +14,7 @@ import (
 	"tradecraft/internal/desktop/shell"
 	"tradecraft/internal/series"
 	"tradecraft/internal/state"
+	"tradecraft/internal/ta"
 )
 
 // errNotConnected is every answer of stubData. The shell shows it where the chart would be.
@@ -39,6 +40,14 @@ func (stubData) Quotes(context.Context, []string) (map[string]shell.Quote, error
 }
 
 func (stubData) Sources(context.Context) (map[string]shell.Source, error) {
+	return nil, errNotConnected
+}
+
+func (stubData) Indicators(context.Context) ([]ta.Def, error) {
+	return nil, errNotConnected
+}
+
+func (stubData) Compute(context.Context, string, []series.Candle, map[string]any) (*ta.Result, error) {
 	return nil, errNotConnected
 }
 

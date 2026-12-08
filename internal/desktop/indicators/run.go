@@ -194,8 +194,11 @@ func Run(ctx context.Context, lib Lib, specs []Spec, bars []series.Candle, chart
 	return out, nil
 }
 
-// order is the order to compute specs in: by how many indicators each is built on, a stable sort as
-// chart.js's, so a source comes before what is built on it. A cycle stops the count.
+// Order is the order Run computes specs in, as indices into specs: by how many indicators each is built
+// on, a stable sort as chart.js's, so a source comes before what is built on it. A cycle stops the count.
+// Panes are numbered in this order.
+func Order(specs []Spec) []int { return order(specs) }
+
 func order(specs []Spec) []int {
 	byUID := make(map[string]int, len(specs))
 	for i, sp := range specs {

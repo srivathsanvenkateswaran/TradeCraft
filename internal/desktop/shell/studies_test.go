@@ -1,0 +1,744 @@
+package shell
+
+import (
+	"context"
+	"encoding/json"
+	"flag"
+	"image"
+	"image/color"
+	"math"
+	"os"
+	"reflect"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"tradecraft/internal/desktop/chart"
+	"tradecraft/internal/series"
+	"tradecraft/internal/ta"
+)
+
+// emaAndRSI is a chart of A:ONE on 1h with an EMA 21 and an RSI, without the volume, so that the EMA's row
+// is the price pane's first under the title.
+const emaAndRSI = `{"panes":[{"symbol":"A:ONE","tf":"1h","indicators":[` +
+	`{"uid":"e1","id":"ema","params":{"length":21}},{"uid":"r1","id":"rsi","params":{}}]}],` +
+	`"settings":{"volume":false}}`
+
+// waitForStudies lays out frames until no load and no run is in flight or due, and the last run's result is
+// on the chart: a frame that began with nothing in flight or due took what had ended, and started nothing.
+func waitForStudies(t *testing.T, ts *testShell) {
+	t.Helper()
+	deadline := time.After(5 * time.Second)
+	for {
+		idle := ts.loads.Pending() == "" && ts.studies.runs.Pending() == "" && !ts.studies.rerun.Load() &&
+			!ts.studies.due && !ts.dirty.Load()
+		ts.w.Frame()
+		if idle && !ts.studies.due && ts.loads.Pending() == "" && ts.studies.runs.Pending() == "" {
+			return
+		}
+		select {
+		case <-ts.data.woke:
+		case <-time.After(10 * time.Millisecond):
+		case <-deadline:
+			t.Fatal("the indicators weren't computed")
+		}
+	}
+}
+
+// openStudies is a shell on stateJSON whose bars have loaded and whose indicators were computed. setup, when
+// not nil, changes the data first.
+func openStudies(t *testing.T, stateJSON string, setup func(*fakeData)) *testShell {
+	t.Helper()
+	ts := openTestShellWith(t, stateJSON, &memPrefs{}, image.Pt(1280, 800), 1, func(f *fakeData, _ *Config) {
+		if setup != nil {
+			setup(f)
+		}
+	})
+	waitForStudies(t, ts)
+	return ts
+}
+
+// studyNames is the names of the chart's studies with their panes, "EMA 21@0".
+func studyNames(c *chart.Chart) []string {
+	var out []string
+	for _, s := range c.Studies() {
+		out = append(out, s.Name+" "+s.Args+"@"+string(rune('0'+s.Pane)))
+	}
+	return out
+}
+
+// studyByID is the chart's study with that uid.
+func studyByID(t *testing.T, c *chart.Chart, uid string) chart.Study {
+	t.Helper()
+	for _, s := range c.Studies() {
+		if s.ID == uid {
+			return s
+		}
+	}
+	t.Fatalf("no study %s among %v", uid, studyNames(c))
+	return chart.Study{}
+}
+
+// paneIndicators is the state's indicators of its first pane, as JSON values.
+func paneIndicators(t *testing.T, ts *testShell) []any {
+	t.Helper()
+	m := written(t, ts)
+	panes, _ := m["panes"].([]any)
+	if len(panes) == 0 {
+		t.Fatalf("no panes in %v", m)
+	}
+	inds, _ := panes[0].(map[string]any)["indicators"].([]any)
+	return inds
+}
+
+// legendButton moves the pointer along the legend's row whose middle is y dp under the chart's top, from
+// its name to the right, until it is on button act, and returns the button's middle in the window.
+func legendButton(t *testing.T, ts *testShell, y float32, act chart.LegendAct) (float32, float32) {
+	t.Helper()
+	r := ts.regions.chart
+	for x := float32(r.Min.X + 10); x < float32(r.Min.X+500); x += 2 {
+		ts.w.Move(x, float32(r.Min.Y)+y)
+		if a, br, ok := ts.chart.LegendHover(); ok && a == act {
+			br = br.Add(r.Min)
+			return float32(br.Min.X+br.Max.X) / 2, float32(br.Min.Y+br.Max.Y) / 2
+		}
+	}
+	t.Fatalf("no button %d on the legend's row at %v dp", act, y)
+	return 0, 0
+}
+
+// The legend's rows at 1×, as Task 39 measured them: the title's row from 4 dp, then a row of 24 dp each.
+const (
+	firstRow  = 40 // the middle of the first row under the title
+	secondRow = 64
+)
+
+func TestStudiesFollowTheState(t *testing.T) {
+	ts := openStudies(t, emaAndRSI, nil)
+	if got, want := studyNames(ts.chart), []string{"EMA 21@0", "RSI 14 14@1"}; !slices.Equal(got, want) {
+		t.Fatalf("studies %v, want %v", got, want)
+	}
+	ema := studyByID(t, ts.chart, "e1")
+	if ema.Name != "EMA" || ema.Args != "21" {
+		t.Errorf("the EMA's row says %q and %q, want EMA and 21", ema.Name, ema.Args)
+	}
+	if len(ema.Series) != 1 || ema.Series[0].Kind != chart.LineSeries || len(ema.Series[0].Values) != len(openBars) {
+		t.Fatalf("the EMA's series %+v", ema.Series)
+	}
+	want, _ := ta.Compute("ema", openBars, map[string]any{"length": 21.0})
+	for i, v := range ema.Series[0].Values {
+		if w := want.Series["value"][i]; v != w && !(math.IsNaN(v) && math.IsNaN(w)) {
+			t.Fatalf("the EMA's value %d is %v, want %v", i, v, w)
+		}
+	}
+	if c := ema.Series[0].Color; c != (color.NRGBA{0x29, 0x62, 0xff, 0xff}) {
+		t.Errorf("the EMA's colour is %v", c)
+	}
+	rsi := studyByID(t, ts.chart, "r1")
+	if rsi.Name != "RSI" || rsi.Pane != 1 || !slices.Equal(rsi.Levels, []float64{30, 50, 70}) || len(rsi.Series) != 2 {
+		t.Errorf("the RSI is %q on pane %d with levels %v", rsi.Name, rsi.Pane, rsi.Levels)
+	}
+	if ema.Generation != ts.chart.Generation() || ema.Pending || rsi.Pending {
+		t.Errorf("the studies are of generation %d, the chart's is %d; pending %v %v", ema.Generation, ts.chart.Generation(), ema.Pending, rsi.Pending)
+	}
+}
+
+// The default chart of a state without panes has the browser's EMA 21 and RSI, with uids the shell made, which
+// it writes when it first changes the state.
+func TestTheDefaultIndicatorsAreComputed(t *testing.T) {
+	ts := openStudies(t, "", nil)
+	studies := ts.chart.Studies()
+	if len(studies) != 2 || studies[0].Name != "EMA" || studies[1].Name != "RSI" {
+		t.Fatalf("studies %v", studyNames(ts.chart))
+	}
+	ts.toggleIndicator(studies[1].ID)
+	inds := paneIndicators(t, ts)
+	if len(inds) != 2 || inds[0].(map[string]any)["uid"] != studies[0].ID || inds[1].(map[string]any)["hidden"] != true {
+		t.Errorf("after hiding the RSI of the default chart the state has %v", inds)
+	}
+}
+
+func TestRunsAreOffTheUIThread(t *testing.T) {
+	var gate atomic.Pointer[chan struct{}]
+	ts := openStudies(t, emaAndRSI, func(f *fakeData) {
+		f.compute = func(ctx context.Context, id string, bars []series.Candle, p map[string]any) (*ta.Result, error) {
+			if g := gate.Load(); g != nil {
+				select {
+				case <-*g:
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			}
+			return ta.Compute(id, bars, p)
+		}
+	})
+	old := ts.chart.Studies()
+	g := make(chan struct{})
+	gate.Store(&g)
+	ts.addIndicator("sma")
+	start := time.Now()
+	for range 5 {
+		ts.w.Frame()
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Errorf("five frames took %v while the run waits", d)
+	}
+	if ts.studies.runs.Pending() == "" {
+		t.Fatal("no run is in flight")
+	}
+	if got := ts.chart.Studies(); len(got) != len(old) || &got[0] != &old[0] {
+		t.Errorf("the chart has %v while the run waits, want what it had", studyNames(ts.chart))
+	}
+	close(g)
+	waitForStudies(t, ts)
+	if got := studyNames(ts.chart); len(got) != 3 || got[2][:3] != "SMA" {
+		t.Errorf("after the run %v", got)
+	}
+}
+
+func TestNewestRunWins(t *testing.T) {
+	var block atomic.Bool
+	cancelled := make(chan error, 4)
+	ts := openStudies(t, emaAndRSI, func(f *fakeData) {
+		f.compute = func(ctx context.Context, id string, bars []series.Candle, p map[string]any) (*ta.Result, error) {
+			if block.Swap(false) {
+				<-ctx.Done()
+				cancelled <- ctx.Err()
+				// What a run that was cancelled brings is dropped: these values would show if it weren't.
+				r := ta.NewResult()
+				r.Series["value"] = make([]float64, len(bars))
+				return r, nil
+			}
+			return ta.Compute(id, bars, p)
+		}
+	})
+	block.Store(true)
+	ts.setIndicator("e1", map[string]any{"length": 50}, nil, "")
+	ts.w.Frame()
+	if ts.studies.runs.Pending() == "" {
+		t.Fatal("no run is in flight")
+	}
+	ts.toggleIndicator("r1")
+	ts.w.Frame()
+	select {
+	case err := <-cancelled:
+		if err != context.Canceled {
+			t.Errorf("the first run ended with %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the first run wasn't cancelled")
+	}
+	waitForStudies(t, ts)
+	ema, rsi := studyByID(t, ts.chart, "e1"), studyByID(t, ts.chart, "r1")
+	if ema.Args != "50" || ema.Series[0].Values[len(openBars)-1] == 0 || !rsi.Hidden {
+		t.Errorf("the EMA is %q, last %v; the RSI hidden %v", ema.Args, ema.Series[0].Values[len(openBars)-1], rsi.Hidden)
+	}
+}
+
+func TestComputeGoesThroughData(t *testing.T) {
+	js := `{"panes":[{"symbol":"A:ONE","tf":"1h","type":"heikin","indicators":[{"uid":"e1","id":"ema","params":{}}]}]}`
+	ts := openStudies(t, js, func(f *fakeData) {
+		f.compute = func(_ context.Context, id string, bars []series.Candle, _ map[string]any) (*ta.Result, error) {
+			r := ta.NewResult()
+			r.Series["value"] = make([]float64, len(bars))
+			for i := range bars {
+				r.Series["value"][i] = 42
+			}
+			return r, nil
+		}
+	})
+	calls := ts.data.computes()
+	if len(calls) != 1 || calls[0].ID != "ema" {
+		t.Fatalf("Compute was asked %v", calls)
+	}
+	if want := chart.DisplayBars(chart.HeikinAshi, openBars); !reflect.DeepEqual(calls[0].Bars, want) {
+		t.Error("Compute didn't get Heikin Ashi's bars")
+	}
+	ema := studyByID(t, ts.chart, "e1")
+	if v := ema.Series[0].Values; len(v) != len(openBars) || v[0] != 42 || v[len(v)-1] != 42 {
+		t.Errorf("the EMA has %d values, the first %v: not Compute's", len(v), v[0])
+	}
+}
+
+func TestIndicatorsChangedAsksAgain(t *testing.T) {
+	mine := ta.Def{ID: "custom:mine", Name: "Mine (MINE)", Overlay: true,
+		Outputs: []ta.Output{{Key: "value", Label: "Mine", Color: "rgba(255,0,0,0.5)"}}}
+	var withMine atomic.Bool
+	js := `{"panes":[{"symbol":"A:ONE","tf":"1h","indicators":[{"uid":"e1","id":"ema","params":{}},` +
+		`{"uid":"m1","id":"custom:mine","params":{}}]}]}`
+	ts := openStudies(t, js, func(f *fakeData) {
+		f.defs = func() []ta.Def {
+			if withMine.Load() {
+				return append(ta.All(), mine)
+			}
+			return ta.All()
+		}
+		f.compute = func(_ context.Context, id string, bars []series.Candle, p map[string]any) (*ta.Result, error) {
+			if id == mine.ID {
+				r := ta.NewResult()
+				r.Series["value"] = make([]float64, len(bars))
+				return r, nil
+			}
+			return ta.Compute(id, bars, p)
+		}
+	})
+	if got := studyNames(ts.chart); len(got) != 1 {
+		t.Fatalf("before the custom indicator was saved: %v", got)
+	}
+	ts.data.mu.Lock()
+	listed := ts.data.listed
+	ts.data.mu.Unlock()
+	withMine.Store(true)
+	done := make(chan struct{})
+	go func() { ts.IndicatorsChanged(); close(done) }()
+	<-done
+	waitForStudies(t, ts)
+	m := studyByID(t, ts.chart, "m1")
+	if m.Name != "MINE" || m.Series[0].Color != (color.NRGBA{255, 0, 0, 128}) {
+		t.Errorf("the custom indicator is %q in %v", m.Name, m.Series[0].Color)
+	}
+	ts.data.mu.Lock()
+	again := ts.data.listed
+	ts.data.mu.Unlock()
+	if again != listed+1 {
+		t.Errorf("Indicators was asked %d times after IndicatorsChanged, want once", again-listed)
+	}
+	// Another run doesn't ask again.
+	ts.toggleIndicator("e1")
+	waitForStudies(t, ts)
+	ts.data.mu.Lock()
+	defer ts.data.mu.Unlock()
+	if ts.data.listed != again {
+		t.Errorf("a run without a change asked for the list")
+	}
+}
+
+func TestAddIndicator(t *testing.T) {
+	ts := openStudies(t, `{"panes":[{"symbol":"A:ONE","tf":"1h","indicators":[{"uid":"e1","id":"ema","params":{},"z":[1]}]}]}`, nil)
+	uid := ts.addIndicator("ema")
+	if !regexp.MustCompile(`^i[0-9a-z]{9,}$`).MatchString(uid) || uid == "e1" {
+		t.Errorf("the new uid is %q", uid)
+	}
+	inds := paneIndicators(t, ts)
+	if !isJSON(t, inds, `[{"uid":"e1","id":"ema","params":{},"z":[1]},{"uid":"`+uid+`","id":"ema","params":{}}]`) {
+		t.Errorf("the state's indicators are %v", inds)
+	}
+	ts.w.Frame()
+	if _, ok := ts.w.Find("Added Exponential Moving Average (EMA)"); !ok {
+		t.Error("no toast")
+	}
+	waitForStudies(t, ts)
+	if got := studyNames(ts.chart); len(got) != 2 {
+		t.Errorf("studies %v", got)
+	}
+}
+
+func TestRemoveFromTheLegend(t *testing.T) {
+	ts := openStudies(t, emaAndRSI, nil)
+	ts.w.Click(legendButton(t, ts, firstRow, chart.ActRemove))
+	inds := paneIndicators(t, ts)
+	if !isJSON(t, inds, `[{"uid":"r1","id":"rsi","params":{}}]`) {
+		t.Errorf("after Remove on the EMA's row the state has %v", inds)
+	}
+	waitForStudies(t, ts)
+	if got := studyNames(ts.chart); len(got) != 1 || ts.chart.Studies()[0].ID != "r1" {
+		t.Errorf("studies %v", got)
+	}
+}
+
+func TestHideFromTheLegend(t *testing.T) {
+	ts := openStudies(t, emaAndRSI, nil)
+	x, y := legendButton(t, ts, firstRow, chart.ActHide)
+	// Its tooltip says what it does, after the hover delay.
+	ts.w.Advance(600 * time.Millisecond)
+	if _, ok := ts.w.Find("Hide"); !ok {
+		t.Errorf("no tooltip on Hide: %v", ts.w.Texts())
+	}
+	ts.w.Click(x, y)
+	if inds := paneIndicators(t, ts); !isJSON(t, inds[0], `{"uid":"e1","id":"ema","params":{"length":21},"hidden":true}`) {
+		t.Errorf("after Hide the EMA is %v", inds[0])
+	}
+	waitForStudies(t, ts)
+	if !studyByID(t, ts.chart, "e1").Hidden || ts.chart.LegendTip() != "Show" {
+		t.Errorf("the EMA hidden %v, the tooltip %q", studyByID(t, ts.chart, "e1").Hidden, ts.chart.LegendTip())
+	}
+	// Show writes hidden false, as the browser does.
+	ts.w.Click(legendButton(t, ts, firstRow, chart.ActHide))
+	if inds := paneIndicators(t, ts); !isJSON(t, inds[0], `{"uid":"e1","id":"ema","params":{"length":21},"hidden":false}`) {
+		t.Errorf("after Show the EMA is %v", inds[0])
+	}
+	waitForStudies(t, ts)
+	if studyByID(t, ts.chart, "e1").Hidden {
+		t.Error("the EMA is still hidden")
+	}
+}
+
+// The volume's row has an indicator's buttons: Hide keeps the row with Show, as TradingView keeps it, and
+// Remove takes it away. The browser reads settings.volume and keeps the other key.
+func TestHideAndRemoveTheVolume(t *testing.T) {
+	ts := openStudies(t, `{"panes":[{"symbol":"A:ONE","tf":"1h","indicators":[]}],"settings":{"theme":"dark"}}`, nil)
+	ts.w.Click(legendButton(t, ts, firstRow, chart.ActHide))
+	if m := written(t, ts); !isJSON(t, m["settings"], `{"theme":"dark","volume":false,"volumeHidden":true}`) {
+		t.Errorf("after Hide the settings are %v", m["settings"])
+	}
+	ts.w.Frame()
+	if ts.chart.ShowVolume || !ts.chart.VolumeHidden {
+		t.Errorf("the chart shows the volume %v, its row hidden %v", ts.chart.ShowVolume, ts.chart.VolumeHidden)
+	}
+	x, y := legendButton(t, ts, firstRow, chart.ActHide)
+	if tip := ts.chart.LegendTip(); tip != "Show" {
+		t.Errorf("the hidden volume's first button is %q", tip)
+	}
+	ts.w.Click(x, y)
+	if m := written(t, ts); !isJSON(t, m["settings"], `{"theme":"dark","volume":true}`) {
+		t.Errorf("after Show the settings are %v", m["settings"])
+	}
+	ts.w.Click(legendButton(t, ts, firstRow, chart.ActRemove))
+	if m := written(t, ts); !isJSON(t, m["settings"], `{"theme":"dark","volume":false}`) {
+		t.Errorf("after Remove the settings are %v", m["settings"])
+	}
+	ts.w.Frame()
+	if ts.chart.ShowVolume || ts.chart.VolumeHidden {
+		t.Error("a removed volume still has its row")
+	}
+}
+
+// The collapse button under the price pane's rows hides them, and the window remembers it.
+func TestCollapseIsRemembered(t *testing.T) {
+	prefs := &memPrefs{}
+	ts := openTestShell(t, emaAndRSI, prefs, image.Pt(1280, 800), 1)
+	waitForStudies(t, ts)
+	ts.w.Click(legendButton(t, ts, secondRow, chart.ActCollapse))
+	if !ts.chart.LegendCollapsed {
+		t.Fatal("the rows weren't collapsed")
+	}
+	ts.Close()
+	if b, _ := prefs.saved(); !isJSON(t, mustJSON(t, b), `{"legendCollapsed":true}`) {
+		t.Errorf("the preferences are %s", b)
+	}
+	again := openTestShell(t, emaAndRSI, prefs, image.Pt(1280, 800), 1)
+	if !again.chart.LegendCollapsed {
+		t.Error("a new window doesn't remember it")
+	}
+}
+
+func mustJSON(t *testing.T, b []byte) any {
+	t.Helper()
+	var v any
+	if err := json.Unmarshal(b, &v); err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+// An indicator the desktop doesn't know (a custom one whose file is gone) has no study and no row, and
+// stays in the state as it was through the changes to the others.
+func TestAnUnknownIndicatorIsKept(t *testing.T) {
+	const gone = `{"uid":"i1","id":"custom:gone","params":{"x":1},"extra":true}`
+	ts := openStudies(t, `{"panes":[{"symbol":"A:ONE","tf":"1h","indicators":[`+gone+`,`+
+		`{"uid":"e1","id":"ema","params":{},"colors":{"value":"#ff0000"}}]}]}`, nil)
+	if got := studyNames(ts.chart); len(got) != 1 || ts.chart.Studies()[0].ID != "e1" {
+		t.Fatalf("studies %v", got)
+	}
+	if c := ts.chart.Studies()[0].Series[0].Color; c != (color.NRGBA{255, 0, 0, 255}) {
+		t.Errorf("the EMA's own colour is %v", c)
+	}
+	uid := ts.addIndicator("rsi")
+	waitForStudies(t, ts)
+	ts.removeIndicator(uid)
+	ts.toggleIndicator("e1")
+	waitForStudies(t, ts)
+	inds := paneIndicators(t, ts)
+	if len(inds) != 2 || !isJSON(t, inds[0], gone) {
+		t.Errorf("the unknown indicator is now %v", inds)
+	}
+	if got := studyNames(ts.chart); len(got) != 1 {
+		t.Errorf("studies %v", got)
+	}
+}
+
+func TestTypeChangeRecomputes(t *testing.T) {
+	ts := openStudies(t, `{"panes":[{"symbol":"A:ONE","tf":"1h","indicators":[{"uid":"e1","id":"ema","params":{}}]}]}`, nil)
+	ts.setType(chart.Renko)
+	waitForStudies(t, ts)
+	bricks := chart.DisplayBars(chart.Renko, openBars)
+	if len(bricks) == len(openBars) {
+		t.Fatal("the test's bars make as many bricks as bars")
+	}
+	ema := studyByID(t, ts.chart, "e1")
+	want, _ := ta.Compute("ema", bricks, nil)
+	if !slices.EqualFunc(ema.Series[0].Values, want.Series["value"], func(a, b float64) bool {
+		return a == b || math.IsNaN(a) && math.IsNaN(b)
+	}) || ema.Pending || ema.Generation != ts.chart.Generation() {
+		t.Errorf("on Renko the EMA has %d values (pending %v), want the %d bricks'", len(ema.Series[0].Values), ema.Pending, len(bricks))
+	}
+}
+
+func TestLiveBarsRecomputeAtMostEvery1500ms(t *testing.T) {
+	ts := openStudies(t, `{"panes":[{"symbol":"A:ONE","tf":"1h","indicators":[{"uid":"e1","id":"ema","params":{}}]}]}`, nil)
+	runs := func() int { return len(ts.data.computes()) }
+	before := runs()
+	last := openBars[len(openBars)-1]
+	live := func(close float64) {
+		b := last
+		b.Close = close
+		ts.chart.UpdateLastBar(b, nil)
+		ts.onLiveBars()
+		ts.w.Frame()
+	}
+	// The first run was at the window's first frames; 1.5 s after it a live bar starts one at once.
+	ts.w.Advance(1600 * time.Millisecond)
+	live(101)
+	waitForStudies(t, ts)
+	if got := runs() - before; got != 1 {
+		t.Fatalf("after a live bar %d runs, want 1", got)
+	}
+	for _, d := range []time.Duration{100, 500, 400} {
+		ts.w.Advance(d * time.Millisecond)
+		live(102)
+	}
+	if got := runs() - before; got != 1 {
+		t.Errorf("1 s of live bars after a run started %d more", got-1)
+	}
+	ts.w.Advance(500 * time.Millisecond) // 1.5 s after the last run: the frame it asked for starts one
+	waitForStudies(t, ts)
+	if got := runs() - before; got != 2 {
+		t.Errorf("1.5 s after the last run %d runs in all, want 2", got)
+	}
+	ema := studyByID(t, ts.chart, "e1")
+	if want, _ := ta.Compute("ema", ts.chart.Data().Bars, nil); ema.Series[0].Values[len(openBars)-1] != want.Series["value"][len(openBars)-1] {
+		t.Error("the EMA wasn't computed on the live bar")
+	}
+	// Without live bars nothing runs.
+	ts.w.Advance(5 * time.Second)
+	if got := runs() - before; got != 2 {
+		t.Errorf("idle, %d runs in all", got)
+	}
+}
+
+// dailyBars is n daily bars, the last of which opened on the day of testStart.
+func dailyBars(n int) []series.Candle {
+	bars := make([]series.Candle, n)
+	day := testStart.Truncate(24 * time.Hour)
+	for i := range bars {
+		p := 100 + float64(i%7)
+		bars[i] = series.Candle{Time: day.AddDate(0, 0, i-n+1).Unix(), Open: p, High: p + 3, Low: p - 3, Close: p + 1, Volume: 50}
+	}
+	return bars
+}
+
+func TestHigherTimeframeLoadsItsBars(t *testing.T) {
+	gate := make(chan struct{})
+	ts := openStudies(t, `{"panes":[{"symbol":"A:ONE","tf":"1h","indicators":[{"uid":"e1","id":"ema","params":{},"tf":"1D"}]}]}`,
+		func(f *fakeData) {
+			f.tfBars = map[string][]series.Candle{"1D": dailyBars(60)}
+			f.gates = map[string]chan struct{}{"1D": gate}
+		})
+	ema := studyByID(t, ts.chart, "e1")
+	if !ema.Pending || ema.Args != "9 (1D)" {
+		t.Errorf("while the 1D bars load the EMA is pending %v, %q", ema.Pending, ema.Args)
+	}
+	// Another run meanwhile doesn't load them again.
+	ts.IndicatorsChanged()
+	waitForStudies(t, ts)
+	daily := func() (n int) {
+		for _, c := range ts.data.calls() {
+			if c.Tf == "1D" {
+				if c != (candleCall{"A:ONE", "1D", 2000}) {
+					t.Errorf("asked for %+v", c)
+				}
+				n++
+			}
+		}
+		return n
+	}
+	if n := daily(); n != 1 {
+		t.Errorf("asked %d times for the 1D bars", n)
+	}
+	close(gate)
+	deadline := time.Now().Add(5 * time.Second)
+	for studyByID(t, ts.chart, "e1").Pending && time.Now().Before(deadline) {
+		waitForStudies(t, ts)
+	}
+	ema = studyByID(t, ts.chart, "e1")
+	if ema.Pending || ema.Err != "" || !finiteAt(ema.Series[0].Values, len(openBars)-1) {
+		t.Errorf("after the 1D bars came the EMA is pending %v, %q", ema.Pending, ema.Err)
+	}
+	if n := daily(); n != 1 {
+		t.Errorf("asked %d times for the 1D bars", n)
+	}
+	// While live bars come, bars older than a minute are fetched again.
+	ts.w.Advance(61 * time.Second)
+	ts.cfg.Now = func() time.Time { return testStart.Add(61 * time.Second) }
+	ts.onLiveBars()
+	ts.w.Frame()
+	waitForStudies(t, ts)
+	if n := daily(); n != 2 {
+		t.Errorf("after a minute of live bars the 1D bars were asked %d times in all, want 2", n)
+	}
+}
+
+func finiteAt(v []float64, i int) bool {
+	return i < len(v) && !math.IsNaN(v[i]) && !math.IsInf(v[i], 0)
+}
+
+// A change from elsewhere (a browser tab adds an indicator) is computed in the window too.
+func TestABrowserChangeToIndicators(t *testing.T) {
+	ts := openStudies(t, emaAndRSI, nil)
+	patch(t, ts, "panes", `[{"symbol":"A:ONE","tf":"1h","indicators":[`+
+		`{"uid":"e1","id":"ema","params":{"length":21}},{"uid":"b1","id":"macd","params":{}}]}]`)
+	waitForStudies(t, ts)
+	got := ts.chart.Studies()
+	if len(got) != 2 || got[1].ID != "b1" || got[1].Name != "MACD" || got[1].Pane != 1 {
+		t.Errorf("after the browser's change the studies are %v", studyNames(ts.chart))
+	}
+}
+
+// Hidden, failed and waiting indicators keep the pane they would have, where their row stays, and one built
+// on a hidden one goes there too (Ruling 1b-W).
+func TestHiddenIndicatorsKeepTheirPane(t *testing.T) {
+	js := `{"panes":[{"symbol":"A:ONE","tf":"1h","indicators":[` +
+		`{"uid":"r1","id":"rsi","params":{},"hidden":true},` +
+		`{"uid":"m1","id":"macd","params":{}},` +
+		`{"uid":"s1","id":"sma","params":{"source":"ind:r1:value"}},` +
+		`{"uid":"h1","id":"sma","params":{},"hidden":true},` +
+		`{"uid":"x1","id":"rsi","params":{},"tf":"5m"}]}]}`
+	ts := openStudies(t, js, nil)
+	panes := map[string]int{}
+	for _, s := range ts.chart.Studies() {
+		panes[s.ID] = s.Pane
+	}
+	want := map[string]int{"r1": 1, "m1": 2, "s1": 1, "h1": 0, "x1": 3}
+	if !reflect.DeepEqual(panes, want) {
+		t.Errorf("panes %v, want %v", panes, want)
+	}
+	if x := studyByID(t, ts.chart, "x1"); x.Err == "" || x.Pending {
+		t.Errorf("an RSI on 5m of a 1h chart has no error: %+v", x)
+	}
+}
+
+func TestCSSColors(t *testing.T) {
+	for s, want := range map[string]color.NRGBA{
+		"#2962ff":               {0x29, 0x62, 0xff, 255},
+		"#FFB74D":               {0xff, 0xb7, 0x4d, 255},
+		"#f00":                  {255, 0, 0, 255},
+		"#f008":                 {255, 0, 0, 0x88},
+		"#26a69a80":             {0x26, 0xa6, 0x9a, 0x80},
+		"rgba(38,166,154,0.6)":  {38, 166, 154, 153},
+		"rgb( 1, 2, 3 )":        {1, 2, 3, 255},
+		"RGBA(255, 0, 0, 1.5)":  {255, 0, 0, 255},
+		"rgba(300, -1, 0, 0.5)": {255, 0, 0, 128},
+	} {
+		if got, ok := cssColor(s); !ok || got != want {
+			t.Errorf("%s is %v (%v), want %v", s, got, ok, want)
+		}
+	}
+	for _, s := range []string{"", "red", "#12", "#12345", "#gggggg", "rgb(1,2)", "rgba(1,2,3,4,5)", "rgb(a,b,c)"} {
+		if got, ok := cssColor(s); ok {
+			t.Errorf("%q is %v", s, got)
+		}
+	}
+}
+
+func TestNewUID(t *testing.T) {
+	// web/js/chart.js: `i${Date.now().toString(36)}${(uidSeq++).toString(36)}`.
+	at := time.UnixMilli(1767614400000)
+	if got := newUID(at, 0); got != "imk13z4000" {
+		t.Errorf("newUID is %q", got)
+	}
+	if got := newUID(at, 37); got != "imk13z40011" {
+		t.Errorf("newUID with 37 is %q", got)
+	}
+	var mu sync.Mutex
+	seen := map[string]bool{}
+	ts := openTestShell(t, emaAndRSI, &memPrefs{}, image.Pt(1280, 800), 1)
+	for range 50 {
+		u := ts.nextUID()
+		mu.Lock()
+		if seen[u] {
+			t.Fatalf("%s twice", u)
+		}
+		seen[u] = true
+		mu.Unlock()
+	}
+}
+
+// setIndicator is the browser's Apply: params and colors replaced, tf taken away for the chart's, the other
+// keys kept.
+func TestSetIndicator(t *testing.T) {
+	ts := openStudies(t, `{"panes":[{"symbol":"A:ONE","tf":"1h","indicators":[`+
+		`{"uid":"e1","id":"ema","params":{"length":9},"tf":"4h","colors":{"value":"#000000"},"hidden":true,"note":"x"}]}]}`, nil)
+	ts.setIndicator("e1", map[string]any{"length": 30, "source": "high"}, map[string]string{"value": "#ff9800"}, "")
+	if inds := paneIndicators(t, ts); !isJSON(t, inds[0],
+		`{"uid":"e1","id":"ema","params":{"length":30,"source":"high"},"colors":{"value":"#ff9800"},"hidden":true,"note":"x"}`) {
+		t.Errorf("after setIndicator: %v", inds[0])
+	}
+	ts.setIndicator("e1", nil, nil, "1D")
+	if inds := paneIndicators(t, ts); !isJSON(t, inds[0],
+		`{"uid":"e1","id":"ema","params":{},"colors":{},"tf":"1D","hidden":true,"note":"x"}`) {
+		t.Errorf("after setIndicator with defaults on 1D: %v", inds[0])
+	}
+}
+
+// browserFile is the state the shell writes after the changes TestTheBrowserReadsWhatTheShellWrites makes,
+// with the labels its legend shows: web/test/indicators.test.mjs reads it with the browser's own code.
+const browserFile = "testdata/indicators-written.json"
+
+// newUIDInFile stands for the uid addIndicator made, which has the time in it.
+const newUIDInFile = "i-new"
+
+// writeBrowserFile writes browserFile instead of comparing with it.
+var writeBrowserFile = flag.Bool("write-browser-file", false, "write "+browserFile+" instead of comparing with it")
+
+// The browser reads back what the shell writes: every entry, the keys the shell doesn't know, and the
+// volume's hidden state, which only the shell reads. The file is compared with what the shell writes now;
+// with -write-browser-file it is written instead.
+func TestTheBrowserReadsWhatTheShellWrites(t *testing.T) {
+	ts := openStudies(t, `{"panes":[{"symbol":"A:ONE","tf":"1h","indicators":[`+
+		`{"uid":"i1","id":"custom:gone","params":{"x":1},"extra":true},`+
+		`{"uid":"e1","id":"ema","params":{"length":21},"colors":{"value":"#ff0000"}},`+
+		`{"uid":"r1","id":"rsi","params":{}},`+
+		`{"uid":"s1","id":"sma","params":{"source":"ind:r1:value","length":5}}]}],"settings":{"theme":"dark"}}`, nil)
+	ts.toggleIndicator("e1")
+	uid := ts.addIndicator("macd")
+	ts.setIndicator("r1", map[string]any{"length": 10}, map[string]string{"value": "#00ff00"}, "4h")
+	ts.toggleVolume()
+	waitForStudies(t, ts)
+	if err := ts.store.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	var st any
+	if err := json.Unmarshal([]byte(strings.ReplaceAll(string(ts.store.Raw()), uid, newUIDInFile)), &st); err != nil {
+		t.Fatal(err)
+	}
+	labels := map[string]string{}
+	for _, s := range ts.chart.Studies() {
+		id := s.ID
+		if id == uid {
+			id = newUIDInFile
+		}
+		labels[id] = s.Args
+	}
+	got, err := json.MarshalIndent(map[string]any{"state": st, "labels": labels}, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = append(got, '\n')
+	if *writeBrowserFile {
+		if err := os.WriteFile(browserFile, got, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	want, err := os.ReadFile(browserFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(want) {
+		t.Errorf("the shell writes\n%s\nand %s has\n%s", got, browserFile, want)
+	}
+}

@@ -258,7 +258,8 @@ func legendBar(f *frame) int {
 // with the change, and the volume's name and value, which are drawn as an indicator's row is (legendRow). The
 // change is from the previous bar that has a price. The types that only draw the close show no other
 // price. The prices and the change have the colour that the bar is drawn in, so a rise can be red, and the
-// volume has that of its column. What isn't a number is a dash.
+// volume has that of its column. What isn't a number is a dash. A hidden volume (VolumeHidden) has its
+// name in the hidden indicators' colour and no value.
 func (c *Chart) legendRows(f *frame, i int) []legendRow {
 	d, th, bar := c.data, &c.Theme, &c.disp.bars[i]
 	parts := make([]legendPart, 0, 12) // of all rows
@@ -307,10 +308,14 @@ func (c *Chart) legendRows(f *frame, i int) []legendRow {
 	}
 	add(prices...)
 
-	if c.ShowVolume && !c.disp.typ.PriceOnly() {
+	if (c.ShowVolume || c.VolumeHidden) && !c.disp.typ.PriceOnly() {
 		name := "Vol"
 		if u := scale.VolumeUnit(d.Symbol); u != "" && !strings.HasPrefix(d.Symbol, spreadPrefix) {
 			name += " · " + u
+		}
+		if !c.ShowVolume {
+			add(small(name, th.LegendOff, 0))
+			return rows
 		}
 		// The value has the volume bar's colour without its alpha.
 		vol := withAlpha(th.VolumeDown, 255)
@@ -361,6 +366,7 @@ type legendKey struct {
 	theme     Theme
 	typ       Type
 	volume    bool
+	volumeOff bool
 	loading   bool
 	collapsed bool
 	bar       int
@@ -382,7 +388,7 @@ func (c *Chart) legend(gtx layout.Context, f *frame) {
 	key := legendKey{
 		data: c.dataVer, size: f.size, plot: f.plot, panes: len(f.panes),
 		ratio: gtx.Metric.PxPerDp, ratioSp: gtx.Metric.PxPerSp, locale: gtx.Locale,
-		theme: c.Theme, typ: c.disp.typ, volume: c.ShowVolume, loading: c.Loading, collapsed: c.LegendCollapsed,
+		theme: c.Theme, typ: c.disp.typ, volume: c.ShowVolume, volumeOff: c.VolumeHidden, loading: c.Loading, collapsed: c.LegendCollapsed,
 		bar: bar, barCol: c.barColor(f, bar), hover: l.hover, press: l.press,
 	}
 	// The rows can move under a pointer that doesn't: when one is removed, or grows. Then what the pointer
@@ -429,7 +435,7 @@ func (c *Chart) drawFullLegend(gtx layout.Context, f *frame, bar int) {
 	cl := clip.Rect(area).Push(gtx.Ops)
 	if !collapsed {
 		if volume != nil {
-			c.legendRow(gtx, f, &rowSpec{id: LegendVolume, parts: volume}, area, y)
+			c.legendRow(gtx, f, &rowSpec{id: LegendVolume, parts: volume, hidden: !c.ShowVolume}, area, y)
 			y += f.px(legendRowH)
 		}
 		y = c.studyRows(gtx, f, 0, bar, area, y)

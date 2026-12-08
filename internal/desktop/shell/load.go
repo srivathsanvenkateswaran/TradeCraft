@@ -97,11 +97,14 @@ func (s *Shell) applyLoad() bool {
 	}
 	// How the data sources are is asked once the load has ended, whatever it brought.
 	s.checkSources()
+	// New bars, or none: the indicators are computed again.
+	s.studies.due = true
 	if r.Err != nil {
 		s.loadErr, s.emptyLoad = r.Err, true
 		s.chart.SetSeries(&chart.Data{Symbol: s.asked.symbol, Tf: s.asked.tf})
 		return true
 	}
+	s.forgetMTF()
 	l := r.Val
 	s.emptyLoad = len(l.data.Bars) == 0
 	if l.dropped > 0 {
