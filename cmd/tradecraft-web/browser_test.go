@@ -407,3 +407,19 @@ func TestAnotherAlphabetInThePage(t *testing.T) {
 	p.do("key", "у", "KeyE")
 	p.want("typed over it", "у")
 }
+
+// ⌥ with a letter is the app's where it is one of its shortcuts, and the browser's otherwise.
+func TestAltInThePage(t *testing.T) {
+	p := newPage(t, "windows", "")
+	p.do("press", 200, 200)
+	p.do("release", 200, 200)
+	if !p.do("key", "l", "KeyL", "alt").Bool() {
+		t.Error("Alt+L isn't cancelled")
+	}
+	if p.do("key", "d", "KeyD", "alt").Bool() {
+		t.Error("Alt+D is cancelled, the browser's address bar")
+	}
+	if !slices.Equal(p.shorts, []string{"L"}) {
+		t.Errorf("the app heard %q with Alt, want L", p.shorts)
+	}
+}

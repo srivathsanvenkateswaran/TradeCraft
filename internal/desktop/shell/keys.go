@@ -40,6 +40,17 @@ var bindings = []struct {
 	{goToKeys, cmdGoTo, true},
 }
 
+// PageHasAlt is whether ⌥ with letter, one of A to Z, is a shortcut of the app's in a page, which takes it
+// from the browser then. ⌥ with any other is the browser's: on Windows Alt+D is its address bar.
+func PageHasAlt(letter string) bool {
+	for _, b := range bindings {
+		if b.Web && b.Keys.Mods == key.ModAlt && b.Keys.Key == letter {
+			return true
+		}
+	}
+	return false
+}
+
 // indicatorsKeys opens the Indicators dialog, as on tradingview.com.
 var indicatorsKeys = kit.Shortcut{Key: "/"}
 

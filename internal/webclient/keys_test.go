@@ -42,7 +42,13 @@ func TestForward(t *testing.T) {
 		{"alt L on Windows", Key{Key: "l", Code: "KeyL", Alt: true}, "l", true, true},
 		{"option I, a dead key", Key{Key: "Dead", Code: "KeyI", Alt: true}, "i", true, true},
 		{"option G", Key{Key: "©", Code: "KeyG", Alt: true}, "g", true, true},
-		{"alt 1", Key{Key: "¡", Code: "Digit1", Alt: true}, "1", true, true},
+		// The app's are L, P, I, R and G, and the others are the browser's.
+		{"alt 1, a tab in Chrome on Linux", Key{Key: "1", Code: "Digit1", Alt: true}, "", false, false},
+		{"alt D, the address bar on Windows", Key{Key: "d", Code: "KeyD", Alt: true}, "", false, false},
+		{"alt F, the menu on Windows", Key{Key: "f", Code: "KeyF", Alt: true}, "", false, false},
+		{"option W", Key{Key: "∑", Code: "KeyW", Alt: true}, "", false, false},
+		{"alt shift I, Chrome's feedback", Key{Key: "I", Code: "KeyI", Alt: true, Shift: true}, "", false, false},
+		{"alt L with a Cyrillic letter", Key{Key: "д", Code: "KeyL", Alt: true}, "l", true, true},
 		{"alt alone, for its release", Key{Key: "Alt", Code: "AltLeft", Alt: true}, "Alt", true, false},
 		{"alt's release", Key{Key: "Alt", Code: "AltLeft"}, "Alt", true, false},
 		// Alt with the left arrow is the Back button on Windows and Linux.

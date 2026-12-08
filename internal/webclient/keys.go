@@ -4,6 +4,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"tradecraft/internal/desktop/shell"
 )
 
 // Key is a key event of the browser's, as the page's window got it.
@@ -34,8 +36,9 @@ func Forward(k Key) (key string, forward, cancel bool) {
 	}
 	if k.Alt {
 		// ⌥L on a Mac has the key "¬", and ⌥I is a dead key, so the shortcut is named by where the key
-		// is. Alt with anything else stays the browser's: with the left arrow it is the Back button.
-		if c, ok := letterOrDigit(k.Code); ok {
+		// is. Alt with anything that the app hasn't bound stays the browser's: with the left arrow it is
+		// the Back button, with D the address bar, with a digit a tab, and TradingView leaves it that too.
+		if c, ok := letterOrDigit(k.Code); ok && !k.Shift && shell.PageHasAlt(strings.ToUpper(c)) {
 			return c, true, true
 		}
 		if k.Key == "Alt" {

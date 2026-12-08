@@ -1998,10 +1998,11 @@ Sections 24 and 25 (the drawing toolbar and its tools) are on `main` and not on 
 
 **What TradeCraft's page takes from this** (`internal/webclient/keys.go`, `Forward`). The page's app hears a key only when the page sends it on, so "cancelled" and "sent to the app" are separate answers.
 
-- Cancelled as here: `,`, `/`, Space, Backspace, Delete, Tab, the arrows, ⌥ with a letter or a digit. Not cancelled as here: letters, digits, Enter, Esc, Home, End, the Page keys, the function keys. The plan's table cancelled Esc, Enter, Home, End and the Page keys; TradingView doesn't, and nothing scrolls in a page whose body can't.
-- ⌥ with a letter is named by the event's `code`, as TradingView does.
+- Cancelled as here: `,`, `/`, Space, Backspace, Delete, Tab, the arrows, ⌥ with L, P, I, R and G. Not cancelled as here: ⌥ with a digit, letters, digits, Enter, Esc, Home, End, the Page keys, the function keys. The plan's table cancelled Esc, Enter, Home, End and the Page keys; TradingView doesn't, and nothing scrolls in a page whose body can't.
+- ⌥ with a letter is named by the event's `code`, as TradingView does. Only the letters that the app has bound are taken. ⌥ with any other is the browser's, as is ⇧⌥ with every letter: on Windows and Linux Alt + D is the address bar, Alt + F the menu, and on Linux Alt + 1 to 8 change the tab. ⌥ with a letter that TradingView has nothing for wasn't measured.
+- A letter that isn't a Latin one (Cyrillic, Greek, Hebrew, Arabic) counts as the Latin letter at its key's place, both for opening symbol search and for select all, undo and redo in a text field. TradingView's on such a keyboard wasn't measured.
 - **Differs: `'` and the other signs.** TradeCraft opens symbol search with a letter or `^` and nothing else, as on the desktop, so `'` isn't sent to the app; it is cancelled, because Firefox opens its quick find of links on it and TradingView escapes that only by moving the focus into a field.
-- **Differs: ⌥ + ←.** TradingView cancels it. TradeCraft leaves ⌥ with anything but a letter or a digit to the browser: on Windows and Linux Alt + ← is the Back button, which the stage's rules keep.
+- **Differs: ⌥ + ←.** TradingView cancels it. TradeCraft leaves ⌥ with anything but its five letters to the browser: on Windows and Linux Alt + ← is the Back button, which the stage's rules keep.
 - **Differs: Shift + ←.** TradeCraft cancels every arrow, with or without Shift.
 - `.`, ⌥W, Shift + F and ⌘K do things TradeCraft doesn't have yet. None is sent or cancelled.
 
