@@ -1183,7 +1183,7 @@ What the chart takes: panes in the proportion 1 to 0.5, rounded as above; a 1 dp
 Not measured, with the value the chart uses:
 
 - (browser) The colour of an indicator's level line: Muted.
-- (P) A pane's tags that would overlap are drawn as they are; Lightweight Charts moves them apart.
+- A pane's tags that would overlap: measured in section 20, and moved apart since.
 - (P) The RSI's fill isn't drawn: a Study has no fill yet.
 - Histogram column widths at three spacings and Parabolic SAR's dots: the widget's AAPL daily chart wasn't zoomed. The chart keeps the volume's column widths and dots of 1.5 dp (browser).
 - The scale of a pane in Percent and Indexed: each pane keeps its own price scale, in prices.
@@ -1231,6 +1231,49 @@ What the chart does otherwise:
 - Rows less than 1 dp apart (a session or range whose prices span under about `Rows` dp, as when zoomed out) are 1 dp high in the browser and overlap, and each translucent fill adds to the last: where two overlap, 0.4 becomes 0.64. The chart fills each row's own price range only, so that its rows don't overlap in one path, and such profiles are lighter than the browser's.
 - The grid's dots are drawn opaque (the chart's `grid.go`), so the profiles are drawn over the grid rather than under it, which would leave holes at the dots. Where a dot crosses a profile, the profile over the grid comes within a few levels of the browser's grid over the profile.
 - The visible range's profile is drawn under the session and fixed range ones whatever the order of the indicators.
+
+---
+
+## 20. Indicators beside tradingview.com
+
+2026-12-08 (03:07–03:25 UTC), for PR 6's Task 45. Chrome (Playwright MCP), 1280 × 800, pixel ratio 1, not signed in. TradingView's chart widget with BINANCE:BTCUSDT on 1h, where a guest can have indicators: `https://s.tradingview.com/widgetembed/?symbol=BINANCE%3ABTCUSDT&interval=60&theme=dark&style=1&studies=MAExp%40tv-basicstudies%1FRSI%40tv-basicstudies&hidesidetoolbar=1&hidetoptoolbar=1`, the same with `theme=light`, and with `studies=BB%40tv-basicstudies%1FMACD%40tv-basicstudies`, that one also at 1280 × 1100. Our side is the golden images `candles-ema-rsi`, `candles-macd-bb` (1000 × 600 dp) and `shell-studies` (1280 × 800 dp). The Indicators dialog was opened once from the widget's toolbar and "ma" typed. Nothing was changed on an account; the browser was closed after and the screenshots deleted. Lengths are CSS px.
+
+The values can't be compared with TradingView's, whose bars are other bars. They were compared with today's browser version on the fixture's bars under node (`web/lib/indicators.js`, `fmtPrice` of `web/js/api.js`), on all 50,000 bars and on the last 3,000, at the last bar and at the bar under the images' crosshair (4 Dec 2026 05:00). Every printed digit is the same: EMA 21 44,824.06 and 53,287.05; RSI 14 63.3268 and 34.002, its average 53.059 and 36.3507; MACD's histogram, line and signal 406.94, 357.44, −49.5007 and 92.6431, −1,258.06, −1,350.70; the bands 46,535.35, 44,328.53, 42,121.70 and 54,387.04, 52,625.13, 50,863.23.
+
+### 20.1 What the comparison changed
+
+| Part | TradingView | Before | Now |
+|---|---|---|---|
+| Tags of the price pane's indicators | the EMA has a tag on the price axis with its last value in its line's colour (47,081.16 on #3a78aa), and Bollinger Bands one for each of its three lines | none, as in the browser version (`lastValueVisible: pane > 0`) | a tag for each line and histogram of an indicator on the price pane, in the scale's mode |
+| Tags that would overlap | one above the other, touching: MACD's three at 234.39, 66.05 and −168.34 were 17 apart, the lowest where its value is; around the last price the bands' tags go right above and right below it and the price stays | drawn where their values are, over each other (the histogram's was under the MACD line's) | the last price stays, with its countdown; without one the tag nearest above the pane's middle stays; the others go right above or below, each on its side (`spreadTags`, Lightweight Charts v4's `_fixLabelOverlap`) |
+| Minus sign | "−168.34", "−500.00": U+2212 in the legend, in the tags and on the axis | a hyphen, as `toLocaleString` gives the browser version | U+2212 for an indicator's values, tags and pane axis (`scale.FormatValue`) |
+
+### 20.2 Seen to be the same
+
+| Part | TradingView | The chart |
+|---|---|---|
+| Heights at 1280 × 800 | price pane 487, separator 1 (at y 527), indicator pane 243, time axis 28; at 1100 high 687, 1, 343, 28 | the same split 1 to 0.5 with a 1 dp separator: in `shell-studies` the price pane is 486 dp from y 42 (the widget's starts at 40 and has a 1 px frame), the separator is at y 528, the indicator pane is 243 dp and the time axis 28 |
+| Legend rows | title row at the pane's top + 4, each indicator's row 24 high under it (y 44, 68, 92; the indicator pane's at its top + 4) | the same rows |
+| MACD's values | histogram, MACD, signal, in that order, each in its plot's colour | the same order |
+| Crosshair | the horizontal line and its tag only in the pane under the pointer, the vertical line in both | the same (`candles-ema-rsi`, `candles-macd-bb`) |
+| A tag over a tick label | the tag covers the label | the same |
+| Indicators dialog | the widget's is 409 wide without the left column; typing "ma" lists the names that have it or whose words start with its letters, the row marked with the keys in the picked fill | the chart page's dialog, which section 8.5 measured; that section has what differs |
+
+### 20.3 What still differs
+
+| Part | TradingView | The chart | Why |
+|---|---|---|---|
+| Scale margins | about 10% of the pane above the highest value and 8.5% below the lowest, in both panes and at both heights (MACD's pane: 26 and 21 of 243, 34 and 29 of 343) | 20% and 10%, Lightweight Charts' defaults, as the browser version and 1a | Changing them moves every bar of every golden image and 1a's pixel tests against the browser. It needs the owner's word, and a pass of its own |
+| Tick labels in an indicator pane | RSI's axis has 10.00 to 70.00 in steps of 10 | 20.00 to 80.00 in steps of 20 | follows from the margins: with 30% of the pane as margin a step of 10 is under the smallest distance between labels |
+| Decimals of an oscillator | RSI 43.48: two decimals, in the legend and the tag | 63.3268: by the value's size, as `fmtPrice` | TradingView takes the decimals from each indicator's own format, which TradeCraft's definitions don't have. A value per definition is a change to the indicators' list (`internal/ta`, shared with the browser version) |
+| Inputs in the legend | "EMA 9 close", "RSI 14 close", "MACD 12 26 close 9": the source is among them | "EMA 21", "RSI 14 14", "MACD 12 26 9": no source | `indicatorParamsLabel` of the browser version, which Task 36 ported |
+| RSI's lines | one line; its smoothing average is off until switched on | the RSI and its 14-bar average, with two values and two tags | TradeCraft's RSI has `maLength` 14 by default, as in the browser version |
+| Order of the bands' values | basis, upper, lower | upper, basis, lower | the order of the outputs in TradeCraft's definition |
+| RSI's band | a fill between 30 and 70 (#10021a over #000, #f5e7ff over #fff) and dashed lines at 70 and 30 | dotted lines at 30, 50 and 70 in Muted, no fill | section 17: a study has no fill yet; the levels are the definition's |
+| Bollinger Bands' fill | a fill between the upper and lower bands | none | the same |
+| Indicators' colours | the widget's own (EMA #3a78aa, RSI #8e1599, MACD's histogram all in one pink) | the definitions' (#2962ff, #7e57c2, the histogram's four colours) | TradeCraft's list has its own colours; the widget's aren't the chart page's either |
+| Buttons at an indicator pane's top right | move up, delete, collapse, maximise | none | panes can't be moved or resized in 1b (decision 16) |
+| A tag pushed past the pane's edge | not seen | cut off by the axis, as the volume's tag was | Lightweight Charts v5 moves the whole group back in; not seen on TradingView |
 
 ---
 
