@@ -518,3 +518,70 @@ func TestPaneBodyIsCached(t *testing.T) {
 		t.Errorf("after new studies: %d bodies, %d panes", c.bodyBuilds-builds, len(c.last.panes))
 	}
 }
+
+// The price pane has a tag for each line of its indicators too, as on tradingview.com, with the price as
+// the axis prints it, and none for a line that is hidden or above the pane.
+func TestPricePaneHasStudyTags(t *testing.T) {
+	c := testChart()
+	n := len(c.disp.bars)
+	near, far := make([]float64, n), make([]float64, n)
+	for i, b := range c.disp.bars {
+		near[i], far[i] = b.Close*1.001, b.Close*100
+	}
+	line := func(id string, col color.NRGBA, vs []float64) Study {
+		return Study{ID: id, Series: []Series{{Kind: LineSeries, Color: col, Values: vs}}}
+	}
+	hidden := line("h", Dark.Up, near)
+	hidden.Hidden = true
+	above := line("f", Dark.Up, far)
+	above.NoAutoscale = true // or the scale would fit it
+	c.SetStudies([]Study{line("a", Dark.Down, near), hidden, above, rsiStudy(n, 1)})
+	var r input.Router
+	var ops op.Ops
+	layoutFrame(c, &r, &ops)
+	f := &c.last
+	tags := c.priceTags(f, nil)
+	v := near[f.hi]
+	if len(tags) != 1 || tags[0].label != scale.FormatPrice(v) || tags[0].col != Dark.Down || tags[0].at != f.ps.Y(v) {
+		t.Fatalf("the price pane's tags are %+v, want one for %v", tags, v)
+	}
+	c.SetMode(scale.Percent)
+	layoutFrame(c, &r, &ops)
+	f = &c.last
+	if tags = c.priceTags(f, nil); len(tags) != 1 || tags[0].label != f.ps.Conv.PriceLabel(near[f.hi]) || tags[0].label == scale.FormatPrice(near[f.hi]) {
+		t.Errorf("in percent the tags are %+v", tags)
+	}
+}
+
+// Tags that would overlap are one above the other, the way tradingview.com shows MACD's three: the one
+// nearest above the pane's middle stays, or the last price when the pane has one.
+func TestTagsMoveApart(t *testing.T) {
+	const h = tagHeight
+	for _, tc := range []struct {
+		name                string
+		at                  []float64
+		keepAt, keep, below float64
+		want                []float64
+	}{
+		{"apart already", []float64{20, 60, 150}, nan, nan, 0, []float64{20, 60, 150}},
+		{"three above the middle", []float64{55, 66, 81}, nan, nan, 0, []float64{81 - 2*h, 81 - h, 81}},
+		{"given in another order", []float64{81, 55, 66}, nan, nan, 0, []float64{81, 81 - 2*h, 81 - h}},
+		{"three below the middle", []float64{150, 155, 160}, nan, nan, 0, []float64{150, 150 + h, 150 + 2*h}},
+		{"around the middle", []float64{95, 99, 104}, nan, nan, 0, []float64{99 - h, 99, 99 + h}},
+		{"around the last price", []float64{95, 99, 104}, 100, 100, 0, []float64{100 - 2*h, 100 - h, 100 + h}},
+		{"under a countdown", []float64{104, 130}, 100, 100, 16, []float64{116 + h, 116 + 2*h}},
+		{"the price was moved into the pane", []float64{10, 12}, -3, 7, 0, []float64{7 + h, 7 + 2*h}},
+		{"none", nil, nan, nan, 0, nil},
+	} {
+		tags := make([]axisTag, len(tc.at))
+		for i, y := range tc.at {
+			tags[i] = axisTag{y: y, at: y}
+		}
+		spreadTags(tags, nil, tc.keepAt, tc.keep, tc.below, 200)
+		for i, want := range tc.want {
+			if math.Abs(tags[i].y-want) > 1e-9 {
+				t.Errorf("%s: tag %d is at %v, want %v", tc.name, i, tags[i].y, want)
+			}
+		}
+	}
+}

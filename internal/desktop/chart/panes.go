@@ -185,26 +185,39 @@ func (f *frame) paneHeight(i int) float64 {
 	return f.panes[i-1].h
 }
 
-// axisTag is a label on the price axis: where its middle is in its pane, in dp, its text and its colour.
+// axisTag is a label on the price axis: where its middle is in its pane, in dp, its text and its fill.
 type axisTag struct {
 	y     float64
 	label string
 	col   color.NRGBA
+	at    float64 // where its value is, in dp: y before the tag was moved into the pane or away from another
 }
 
 // paneTags appends to dst a tag with the last value in view of each line and histogram of the studies drawn
-// in indicator pane k, in the colour the series has there, as the browser's lastValueVisible for panes
-// above 0. Dots have none, nor a series without a value in view, nor a pane without a scale. A tag that is
-// partly outside the pane is moved into it.
+// in indicator pane k, in the colour the series has there. Dots have none, nor a series without a value in
+// view, nor a pane without a scale, nor a value that is above or below the pane. A tag that is partly outside
+// the pane is moved into it.
 func (c *Chart) paneTags(f *frame, k int, dst []axisTag) []axisTag {
-	dst = dst[:0]
 	p := &f.panes[k]
 	if p.empty {
-		return dst
+		return dst[:0]
 	}
+	return c.studyTags(f, p.pane, p.h, &p.ps, p, dst[:0])
+}
+
+// priceTags is paneTags for the price pane: tradingview.com has a tag for each line of an indicator there
+// too (an EMA's, the three of Bollinger Bands), which the browser version doesn't. They are
+// in the price scale's mode, as the last price is.
+func (c *Chart) priceTags(f *frame, dst []axisTag) []axisTag {
+	return c.studyTags(f, 0, f.plotH, &f.ps, nil, dst[:0])
+}
+
+// studyTags appends the tags of the studies drawn in pane, which is h dp high and has the scale ps. p is
+// the pane when it is an indicator pane, whose format the texts then have, and nil for the price pane.
+func (c *Chart) studyTags(f *frame, pane int, h float64, ps *scale.PriceScale, p *paneFrame, dst []axisTag) []axisTag {
 	for i := range c.studies {
 		s := &c.studies[i]
-		if !c.drawsOn(s, p.pane) {
+		if !c.drawsOn(s, pane) {
 			continue
 		}
 		for j := range s.Series {
@@ -218,13 +231,74 @@ func (c *Chart) paneTags(f *frame, k int, dst []axisTag) []axisTag {
 					if sr.Kind == HistogramSeries {
 						col = sr.colorAt(at)
 					}
-					dst = append(dst, axisTag{intoPane(p.ps.Y(v), p.h), p.label(v), col})
+					if py := ps.Y(v); py > -tagHalf && py < h+tagHalf {
+						label := ""
+						if p != nil {
+							label = p.label(v)
+						} else {
+							label = ps.Conv.PriceLabel(v)
+						}
+						dst = append(dst, axisTag{y: intoPane(py, h), label: label, col: col, at: py})
+					}
 					break
 				}
 			}
 		}
 	}
 	return dst
+}
+
+// spreadTags moves the tags that would overlap apart, as tradingview.com shows the tags of MACD's three
+// values one above the other, and returns order, which it uses. One label stays where it is and the others
+// go right above or below what is between them and it, each on the side its own place is on, which is
+// PriceAxisWidget._fixLabelOverlap of Lightweight Charts v4 (src/gui/price-axis-widget.ts; v5 also moves
+// the group back into the pane). The label that stays is the one at keep with below dp more under its
+// row, which isn't one of tags: the last price, which was at keepAt before it was moved into the pane.
+// With keep NaN it is the tag nearest above the middle of the pane, which is h dp high, or the highest
+// tag when all are below the middle.
+func spreadTags(tags []axisTag, order []int, keepAt, keep, below, h float64) []int {
+	order = order[:0]
+	for i := range tags {
+		order = append(order, i)
+	}
+	for i := 1; i < len(order); i++ { // a handful: sorted in place, by where they are, top first
+		for j := i; j > 0 && tags[order[j]].at < tags[order[j-1]].at; j-- {
+			order[j], order[j-1] = order[j-1], order[j]
+		}
+	}
+	// up and down are the first tag above and the first tag below the label that stays, in order.
+	up, down := -1, 0
+	lo, hi := keep, keep+below
+	if math.IsNaN(keep) {
+		if len(order) == 0 {
+			return order
+		}
+		k := 0
+		for i, o := range order {
+			if tags[o].y <= h/2 {
+				k = i
+			}
+		}
+		lo, hi = tags[order[k]].y, tags[order[k]].y
+		up, down = k-1, k+1
+	} else {
+		for i, o := range order {
+			if tags[o].at <= keepAt {
+				up, down = i, i+1
+			}
+		}
+	}
+	for i := up; i >= 0; i-- {
+		t := &tags[order[i]]
+		t.y = min(t.y, lo-tagHeight)
+		lo = t.y
+	}
+	for i := down; i < len(order); i++ {
+		t := &tags[order[i]]
+		t.y = max(t.y, hi+tagHeight)
+		hi = t.y
+	}
+	return order
 }
 
 // intoPane is where the middle of a tag at y goes in a pane h dp high: moved until all of it is next to

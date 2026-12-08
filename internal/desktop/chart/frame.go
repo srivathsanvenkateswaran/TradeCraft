@@ -288,6 +288,10 @@ func (c *Chart) priceAxisWidth(gtx layout.Context, f *frame) int {
 	labels = append(labels,
 		f.ps.Conv.PriceLabel(math.Floor(math.Min(top, bot))+0.11111111111111),
 		f.ps.Conv.PriceLabel(math.Ceil(math.Max(top, bot))-0.11111111111111))
+	c.batch.tags = c.priceTags(f, c.batch.tags)
+	for _, t := range c.batch.tags {
+		labels = append(labels, t.label)
+	}
 	for k := range f.panes {
 		p := &f.panes[k]
 		if len(p.ticks) > 0 {
