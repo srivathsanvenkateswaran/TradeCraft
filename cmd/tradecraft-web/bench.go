@@ -56,7 +56,7 @@ const (
 // Tests make these short.
 var (
 	panFor   = 10 * time.Second
-	idleWait = 5 * time.Second // what the start leaves to draw is drawn by then
+	idleWait = 5 * time.Second // what the start leaves to draw is drawn by then, and the feed's first poll
 	idleFor  = 10 * time.Second
 )
 
@@ -95,7 +95,12 @@ func newMeasurement(query string, client *webclient.Client, wake func()) *measur
 	}
 	m := &measurement{mode: mode, server: client.Fetch, wake: wake, hidden: !pageVisible()}
 	m.pan.For, m.pan.Bars = panFor, panBars
-	client.Fetch, client.Dial = m, m.dial
+	// Without a Dial the feed polls the server, which has no new bar: a closed market. A feed with a socket
+	// open makes the bottom bar's clock go on every second.
+	client.Fetch, client.Dial = m, nil
+	if mode == "pan-custom" {
+		client.Dial = m.dial
+	}
 	if doc := js.Global().Get("document"); doc.Type() == js.TypeObject {
 		doc.Set("title", "Measuring "+mode+": nothing here is saved")
 		listenTo(doc, "visibilitychange", func(js.Value) { m.hidden = m.hidden || !pageVisible() })
@@ -335,8 +340,8 @@ func (c canned) Do(_ context.Context, r webclient.Request) (int, []byte, error) 
 	return 200, c[path], nil
 }
 
-// dial is the live feed's socket while the page measures: no exchange is asked, and nothing comes, except
-// that pan-custom's chart gets its last bar with another price every liveEvery, as from Binance.
+// dial is the live feed's socket in pan-custom: no exchange is asked, and the chart gets its last bar with
+// another price every liveEvery, as from Binance.
 func (m *measurement) dial(context.Context, string) (live.Conn, error) {
 	return &benchSocket{m: m, closed: make(chan struct{}, 1)}, nil
 }
@@ -348,12 +353,8 @@ type benchSocket struct {
 }
 
 func (s *benchSocket) Read(ctx context.Context) ([]byte, error) {
-	var tick <-chan time.Time
-	if s.m.mode == "pan-custom" {
-		tick = time.After(liveEvery)
-	}
 	select {
-	case <-tick:
+	case <-time.After(liveEvery):
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case <-s.closed:

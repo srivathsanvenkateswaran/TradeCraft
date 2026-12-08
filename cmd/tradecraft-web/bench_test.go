@@ -28,6 +28,9 @@ type asked struct {
 
 func (a asked) Do(ctx context.Context, r webclient.Request) (int, []byte, error) {
 	*a.paths = append(*a.paths, r.Method+" "+r.Path)
+	if strings.HasPrefix(r.Path, "/api/candles?limit=5&") {
+		return a.fakeServer.Do(ctx, webclient.Request{Method: "GET", Path: "/last bars"})
+	}
 	return a.fakeServer.Do(ctx, r)
 }
 
@@ -42,11 +45,16 @@ func userServer(t *testing.T) fakeServer {
 	if err != nil {
 		t.Fatal(err)
 	}
+	last, err := json.Marshal(series.Chart{Symbol: fixture.Symbol, Tf: fixture.Tf, Provider: fixture.Provider, Candles: bars[len(bars)-5:]})
+	if err != nil {
+		t.Fatal(err)
+	}
 	values := strings.TrimSuffix(strings.Repeat("50000,", len(bars)), ",")
 	return fakeServer{
 		"GET /api/health":              `{"dataDirId":"abc","dataDir":"/data","drawingsBySymbol":true}`,
 		"GET /api/state":               `{"panes":[{"symbol":"US:AAPL","tf":"1D"}],"settings":{"theme":"light"}}`,
 		"GET /api/candles":             string(candles),
+		"GET /last bars":               string(last), // what a poll gets
 		"GET /api/indicators/custom":   `[{"id":"custom:webbench","name":"webbench","overlay":true,"outputs":[{"key":"value"}]}]`,
 		"POST /api/indicators/compute": `{"value":[` + values + `]}`,
 	}
@@ -59,9 +67,10 @@ func measure(t *testing.T, mode string, srv fakeServer) (result map[string]any, 
 	t.Helper()
 	wasPan, wasWait, wasIdle := panFor, idleWait, idleFor
 	t.Cleanup(func() { panFor, idleWait, idleFor = wasPan, wasWait, wasIdle })
-	panFor, idleWait, idleFor = 300*time.Millisecond, 300*time.Millisecond, 100*time.Millisecond
+	// The wait is longer than it takes to the feed's first poll, which draws a frame.
+	panFor, idleWait, idleFor = 300*time.Millisecond, 4*time.Second, 2500*time.Millisecond
 	if mode == "pan-custom" {
-		panFor = liveEvery + time.Second
+		panFor = liveEvery + 1500*time.Millisecond // one live bar, and its run
 	}
 	js.Global().Delete("tcBench")
 
@@ -139,7 +148,7 @@ func TestMeasurements(t *testing.T) {
 		is    map[string]float64
 	}{
 		{"load", nil, map[string]float64{"bars": 50000, "firstChartMs": 1234.5, "programMs": 321, "programBytes": 300}},
-		{"idle", nil, map[string]float64{"frames": 0, "seconds": 0.1}},
+		{"idle", nil, map[string]float64{"seconds": 2.5}}, // its frames are below
 		{"pan", map[string]float64{"frames": 3, "fps": 1, "interval.p50": 0, "interval.max": 0, "visible": 1250, "build.p99": 0, "frame.p99": 0}, map[string]float64{"bars": 50000}},
 		{"pan-indicators", map[string]float64{"frames": 3, "visible": 1250}, map[string]float64{"bars": 50000}},
 		{"pan-custom", map[string]float64{"frames": 3, "visible": 1250}, map[string]float64{"runs": 1}},
@@ -157,6 +166,10 @@ func TestMeasurements(t *testing.T) {
 				if got := resultNumber(t, result, name); got != want {
 					t.Errorf("%s is %v, want %v", name, got, want)
 				}
+			}
+			// The bottom bar's clock may change its minute meanwhile. One with seconds draws two frames or more.
+			if n := result["frames"]; tc.mode == "idle" && n != 0. && n != 1. {
+				t.Errorf("%v frames without input", n)
 			}
 			loaded := false
 			for _, p := range paths {

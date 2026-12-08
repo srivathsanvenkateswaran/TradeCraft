@@ -142,8 +142,10 @@ longest `interval` beside that of `pan`. The live bar is the chart's last one wi
 browser compiling the program and the program starting. The chart's bars are another 5.1 MB of JSON without gzip,
 which aren't in the 8 MB limit.
 
-**Idle.** The fixture's last bar closed long ago, so it has no countdown. The clock in the bottom bar asks for a
-frame when its minute changes, and a run over that has 1 frame.
+**Idle.** The market is a closed one: the fixture's last bar closed long ago, so it has no countdown, and no socket
+is open. The page asks the server for the last bars every 3 s and gets the same ones. The clock in the bottom bar
+asks for a frame when its minute changes, and a run over that has 1 frame. On a live symbol the clock and the
+countdown draw a frame a second, as on the desktop.
 
 ## `?bench=` on TradeCraft's own server
 
