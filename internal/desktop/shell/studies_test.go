@@ -202,10 +202,11 @@ func TestRunsAreOffTheUIThread(t *testing.T) {
 
 func TestNewestRunWins(t *testing.T) {
 	var block atomic.Bool
-	cancelled := make(chan error, 4)
+	blocked, cancelled := make(chan struct{}, 1), make(chan error, 4)
 	ts := openStudies(t, emaAndRSI, func(f *fakeData) {
 		f.compute = func(ctx context.Context, id string, bars []series.Candle, p map[string]any) (*ta.Result, error) {
 			if block.Swap(false) {
+				blocked <- struct{}{}
 				<-ctx.Done()
 				cancelled <- ctx.Err()
 				// What a run that was cancelled brings is dropped: these values would show if it weren't.
@@ -221,6 +222,11 @@ func TestNewestRunWins(t *testing.T) {
 	ts.w.Frame()
 	if ts.studies.runs.Pending() == "" {
 		t.Fatal("no run is in flight")
+	}
+	select { // the first run waits in Compute
+	case <-blocked:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the first run didn't compute")
 	}
 	ts.toggleIndicator("r1")
 	ts.w.Frame()

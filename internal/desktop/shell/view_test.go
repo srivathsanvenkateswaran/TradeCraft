@@ -325,7 +325,8 @@ func TestThemeSwitchKeepsTheHost(t *testing.T) {
 // Only a change of a key the view reads wakes the window; a watchlist's doesn't.
 func TestOnlyChartKeysWakeTheWindow(t *testing.T) {
 	ts := openTestShell(t, "", &memPrefs{}, image.Pt(1280, 800), 1)
-	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	// The default chart's indicators are computed after the load, and their run wakes the window too.
+	waitForStudies(t, ts)
 	drainWakes(ts)
 	patch(t, ts, "watchlists", `{"Main":["US:AAPL"]}`)
 	ts.store.Update("http", func(st *state.State) { s := "Main"; st.ActiveWatchlist = &s })
