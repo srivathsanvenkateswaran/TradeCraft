@@ -113,6 +113,7 @@ type Shell struct {
 	live       liveChart  // live.go
 	told       toldTitle  // title.go
 	titleQuote titleQuote // title.go
+	titlePrice titlePrice // title.go
 	// badInitial is the message about Config.Initial that waits for the first load's end, "" for none.
 	badInitial string
 

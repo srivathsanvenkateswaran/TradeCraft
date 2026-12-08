@@ -75,26 +75,38 @@ type toldTitle struct {
 // which only the numbers changed waits until titleEvery has passed since the last call: due is then when the
 // window should have a frame for it, and zero otherwise.
 //
-// The price is the watchlist's for the symbol, the latest of its quotes and the chart's feed, once the chart
-// has bars. Only without one is it the last bar's close: after a market's close a quote goes on, with a change
-// that counts from that close, and the two together would say that nothing has changed.
+// The price is the latest of the symbol's quotes and of what the chart's feed has changed, since the symbol is
+// on the chart with bars. Before either, it is the last bar's close, and the title has no change: an older quote
+// or price may be from an hour ago. A quote's price isn't given up for the bars' of another interval, or for a
+// bar with the same close: after a market's close a quote goes on, with a change that counts from that close,
+// and the close with that change would say that nothing has changed.
 func (s *Shell) tellTitle(now time.Time) (due time.Time) {
 	if s.cfg.OnTitle == nil {
 		return time.Time{}
 	}
-	last, before, fed := math.NaN(), math.NaN(), math.NaN()
-	d := s.chart.Data()
+	before, fed := math.NaN(), math.NaN()
+	d, p := s.chart.Data(), &s.titlePrice
 	bars := d != nil && d.Symbol == s.shown.Symbol && len(d.Bars) > 0
-	q := s.quoteForTitle(s.shown.Symbol, bars)
 	if bars {
 		fed = d.Bars[len(d.Bars)-1].Close
-		last = fed
-		if p, ok := s.price(d.Symbol); ok {
-			last = p
+	}
+	if !bars || p.symbol != d.Symbol {
+		*p = titlePrice{symbol: s.shown.Symbol, price: math.NaN()}
+	} else if p.live && fed != p.close {
+		p.price = fed
+	}
+	p.close, p.live = fed, false
+	if q, ok := s.quoteForTitle(s.shown.Symbol, bars); ok && q != p.quote {
+		if p.quote, p.price = q, math.NaN(); q != nil {
+			p.price = q.price
 		}
 	}
-	if q != nil {
-		before = q.price / (1 + q.pct/100)
+	last := p.price
+	if math.IsNaN(last) {
+		last = fed
+	}
+	if p.quote != nil {
+		before = p.quote.price / (1 + p.quote.pct/100)
 	}
 	t := &s.told
 	t.mu.Lock()
@@ -165,6 +177,16 @@ func titleOf(symbol string, last, before float64) string {
 	return title + " TradeCraft"
 }
 
+// titlePrice is what the title's price and change are made of. It is for one symbol, from when the chart has bars
+// of it until it hasn't or has another's. It is the UI thread's.
+type titlePrice struct {
+	symbol string
+	price  float64  // of the latest quote or live bar, NaN before there is one
+	quote  *wlQuote // the latest that a request brought, nil for none
+	close  float64  // the last bar's, as of the last frame
+	live   bool     // the feed or a reload has changed the bars since
+}
+
 // titleQuote is the quote of the chart's symbol for the title, which has the day's change. It has requests of
 // its own, so that a symbol that a source doesn't know, or is slow to answer for, changes nothing in the
 // watchlist: Binance refuses a whole request for one unknown symbol.
@@ -173,18 +195,16 @@ type titleQuote struct {
 	quotes map[string]*wlQuote // of the one symbol, nil before its first
 }
 
-// quoteForTitle is the quote of sym, the chart's symbol, or nil: the watchlist's when the panel has a row of it,
-// which is asked for anyway, and otherwise the one that is asked for here. wanted is whether the chart has bars:
-// without any the title has no change, and nothing is asked for.
-func (s *Shell) quoteForTitle(sym string, wanted bool) *wlQuote {
+// quoteForTitle is the quote of sym, the chart's symbol, nil when it has none: the watchlist's when the panel has
+// a row of it, which is asked for anyway, and otherwise the one that is asked for here. ok is false while no
+// request has an answer about it. wanted is whether the chart has bars: without any the title has no change,
+// and nothing is asked for.
+func (s *Shell) quoteForTitle(sym string, wanted bool) (q *wlQuote, ok bool) {
 	t, wl := &s.titleQuote, &s.watchlist
 	if !wanted || !s.regions.side.Empty() && slices.Contains(wl.syms, sym) {
 		t.feed.stop()
 		t.quotes = nil
-		if !wanted {
-			return nil
-		}
-		return wl.quotes[sym]
+		return wl.quotes[sym], wanted && wl.feed.fresh(sym)
 	}
 	if t.feed.running && t.feed.ask.syms[0] != sym { // not show's new symbols: they wait for a request that hangs
 		t.feed.stop()
@@ -192,11 +212,8 @@ func (s *Shell) quoteForTitle(sym string, wanted bool) *wlQuote {
 	}
 	if q, ok := t.feed.take(); ok {
 		t.quotes = q
-		if q[sym] != nil {
-			s.setPrice(sym, q[sym].price)
-		}
 	}
 	one := []string{sym}
 	t.feed.show(one, one, t.quotes)
-	return t.quotes[sym]
+	return t.quotes[sym], t.feed.fresh(sym)
 }

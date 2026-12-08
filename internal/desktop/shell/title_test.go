@@ -166,6 +166,13 @@ func pageShell(t *testing.T) (ts *testShell, feed *fakeFeed, o *told, visible *a
 		}
 	})
 	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	// The rows' request has its answer, so that the quotes that a test sets count.
+	for end := time.Now().Add(5 * time.Second); !ts.watchlist.feed.fresh(liveSymbol); time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("no quotes came")
+		}
+		ts.w.Frame()
+	}
 	feeds := ts.data.liveFeeds()
 	return ts, feeds[len(feeds)-1], o, visible
 }
@@ -497,6 +504,103 @@ func TestTheTitlesQuoteLeavesTheRowsAlone(t *testing.T) {
 	ts.choose(t, "US:BAD")
 	ko.Store(52)
 	row("52.00")
+}
+
+// A symbol that comes back on the chart has the price of its new bars, not the one that the feed or a quote had
+// when it was there before. A quote counts again once a request has brought it, also when it is the same, and
+// then with its price: after a market's close its change isn't the bars'.
+func TestTheTitleOfASymbolThatComesBack(t *testing.T) {
+	var fails atomic.Bool
+	ts, o, ft := titleShell(t, "US:KO", true, func(syms []string) (map[string]Quote, error) {
+		if fails.Load() {
+			return nil, os.ErrNotExist
+		}
+		return fixedQuotes(map[string]Quote{"US:KO": quote(240, 2), "US:PEP": quote(60, 1)})(syms)
+	})
+	close := lastBar(ts).Close
+	awaitTitle(t, ts, o, "KO 240.00 ▲ +2% TradeCraft")
+	ts.choose(t, "US:XOM") // of which there is no quote
+	awaitTitle(t, ts, o, titleOf("US:XOM", close, math.NaN()))
+	feeds := ts.data.liveFeeds()
+	feeds[len(feeds)-1].tick(moved(lastBar(ts), 300))
+	awaitTitle(t, ts, o, "XOM 300.00 TradeCraft")
+
+	// The rows' request fails, so the quote that KO's row still has may be old.
+	fails.Store(true)
+	for end := time.Now().Add(5 * time.Second); ts.watchlist.feed.fresh("US:KO"); ts.w.Frame() {
+		ft.tick(time.Millisecond)
+		if time.Now().After(end) {
+			t.Fatal("the quote of a request that failed counts")
+		}
+	}
+	o.take()
+	ts.choose(t, "US:KO")
+	awaitTitle(t, ts, o, titleOf("US:KO", close, math.NaN()))
+	// The same quote again asks for a frame, and the title has it.
+	fails.Store(false)
+	drainWakes(ts)
+	for end := time.Now().Add(5 * time.Second); len(ts.data.woke) == 0; {
+		ft.tick(time.Millisecond)
+		if time.Now().After(end) {
+			t.Fatal("the same quote after a failure asked for no frame")
+		}
+	}
+	awaitTitle(t, ts, o, "KO 240.00 ▲ +2% TradeCraft")
+
+	// Another interval of the same symbol keeps the quote's price, and so does a bar with the same close.
+	ts.setTf("4h")
+	ts.w.Frame()
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	bar := lastBar(ts)
+	bar.Volume++
+	feeds = ts.data.liveFeeds()
+	feeds[len(feeds)-1].tick(bar)
+	ts.w.Frame()
+	ts.w.Advance(2 * titleEvery)
+	if got := o.take(); len(got) != 0 {
+		t.Errorf("another interval told %q", got)
+	}
+
+	// A symbol in no list comes back too, with its own request.
+	ts.choose(t, "US:XOM")
+	awaitTitle(t, ts, o, titleOf("US:XOM", close, math.NaN()))
+}
+
+// The quotes that the window had before it was hidden aren't fresh when it is shown again, until a request has
+// brought them.
+func TestQuotesFromBeforeTheWindowWasHiddenArentFresh(t *testing.T) {
+	var visible atomic.Bool
+	visible.Store(true)
+	ft, woke := newFakeTicker(), make(chan struct{}, 10)
+	f := quoteFeed{data: &fakeData{quotes: fixedQuotes(map[string]Quote{"A": quote(1, 1)})}, wake: func() { woke <- struct{}{} }, ticker: ft.make, visible: visible.Load, title: true}
+	t.Cleanup(f.stop)
+	check := func(when string, want bool) {
+		t.Helper()
+		f.take()
+		if f.fresh("A") != want {
+			t.Errorf("%s: fresh %v", when, !want)
+		}
+	}
+	awake := func(what string) {
+		t.Helper()
+		select {
+		case <-woke:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s asked for no frame", what)
+		}
+	}
+	f.show([]string{"A"}, []string{"A"}, nil)
+	awake("the first answer")
+	check("after it", true)
+	visible.Store(false)
+	for range 2 { // the second is taken once the first has been dealt with
+		ft.tick(5 * time.Second)
+	}
+	check("hidden", false)
+	visible.Store(true)
+	f.show([]string{"A"}, []string{"A"}, nil)
+	awake("the same quote again")
+	check("shown again", true)
 }
 
 func TestTitleOf(t *testing.T) {

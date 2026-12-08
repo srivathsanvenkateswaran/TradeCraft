@@ -55,6 +55,7 @@ type quoteFeed struct {
 	wake    func()
 	ticker  newTicker
 	visible func() bool // Config.Visible; nil is always
+	title   bool        // a page's title needs to know what is fresh, also when no quote has changed
 	// skipped is whether the goroutine skipped a request because the window couldn't be seen, which show
 	// makes up for as soon as it can be.
 	skipped atomic.Bool
@@ -66,16 +67,19 @@ type quoteFeed struct {
 	cancel  context.CancelFunc
 
 	metric unit.Metric // the last one setMetric was given
+	taken  []string    // answered, as of the last take
 
 	mu    sync.Mutex
 	run   uint                // the goroutine that may hand over; one that was stopped may still be ending
 	batch map[string]*wlQuote // handed over and not yet taken, nil for none
+	// answered is the symbols of the last request, none when it failed (see fresh).
+	answered []string
 	// shared is the window's metric, which the goroutine measures the texts with.
 	shared unit.Metric
 }
 
 func (f *quoteFeed) init(cfg Config) {
-	f.data, f.wake, f.ticker, f.visible = cfg.Data, cfg.Wake, cfg.quoteTicker, cfg.Visible
+	f.data, f.wake, f.ticker, f.visible, f.title = cfg.Data, cfg.Wake, cfg.quoteTicker, cfg.Visible, cfg.OnTitle != nil
 	if f.ticker == nil {
 		f.ticker = realTicker
 	}
@@ -163,10 +167,10 @@ func (f *quoteFeed) stop() {
 		return
 	}
 	f.cancel()
-	f.running, f.ask, f.want = false, quoteAsk{}, nil
+	f.running, f.ask, f.want, f.taken = false, quoteAsk{}, nil, nil
 	f.mu.Lock()
 	f.run++
-	f.batch = nil
+	f.batch, f.answered = nil, nil
 	f.mu.Unlock()
 }
 
@@ -175,9 +179,13 @@ func (f *quoteFeed) take() (map[string]*wlQuote, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	b := f.batch
-	f.batch = nil
+	f.batch, f.taken = nil, f.answered
 	return b, b != nil
 }
+
+// fresh is whether the quotes that were taken last are the last request's for sym. A quote that isn't may be
+// old: the request failed, or the symbol has only just come on screen.
+func (f *quoteFeed) fresh(sym string) bool { return slices.Contains(f.taken, sym) }
 
 // fetchLoop fetches what ask says now and at every tick, and what want has as soon as it has something,
 // until ctx ends; but not while the window can't be seen. last is what was handed over, which the replies
@@ -192,19 +200,36 @@ func (f *quoteFeed) fetchLoop(ctx context.Context, data Data, run uint, ask quot
 		f.skipped.Store(true)
 		if f.visible == nil || f.visible() {
 			f.skipped.Store(false)
-			if next, ok := fetchQuotes(ctx, data, ask, want, last, measure); ok {
+			next, changed, answered := fetchQuotes(ctx, data, ask, want, last, measure)
+			if changed {
 				last = next
-				f.mu.Lock()
-				current := f.run == run
-				if current {
-					f.batch = next
-				}
-				f.mu.Unlock()
-				if current {
-					f.wake()
-				}
 			}
-		} // else minimised or covered: no request; show asks again once it can be seen, or the next tick does
+			f.mu.Lock()
+			wake := false
+			if f.run == run {
+				if changed {
+					f.batch, wake = next, true
+				}
+				syms := ask.syms
+				if !answered {
+					syms = nil
+				}
+				wake = wake || f.title && answered && !sameSet(syms, f.answered)
+				f.answered = syms
+			}
+			f.mu.Unlock()
+			if wake {
+				f.wake()
+			}
+		} else {
+			// Minimised or covered: no request. show asks again once it can be seen, or the next tick does, and
+			// until then the quotes there are may be old.
+			f.mu.Lock()
+			if f.run == run {
+				f.answered = nil
+			}
+			f.mu.Unlock()
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -214,20 +239,22 @@ func (f *quoteFeed) fetchLoop(ctx context.Context, data Data, run uint, ask quot
 	}
 }
 
-// fetchQuotes asks data for the quotes of syms and makes what the rows show of them. It reports false when nothing
-// is to be handed over: the request failed, the goroutine is ending, newer symbols are waiting, or every
-// value is the one last has.
-func fetchQuotes(ctx context.Context, data Data, ask quoteAsk, want <-chan quoteAsk, last map[string]*wlQuote, measure func(*wlQuote)) (map[string]*wlQuote, bool) {
+// fetchQuotes asks data for the quotes of syms and makes what the rows show of them. answered is false when the
+// request failed, the goroutine is ending or newer symbols are waiting. changed is false then too, and when
+// every value is the one last has: nothing is to be handed over.
+func fetchQuotes(ctx context.Context, data Data, ask quoteAsk, want <-chan quoteAsk, last map[string]*wlQuote, measure func(*wlQuote)) (next map[string]*wlQuote, changed, answered bool) {
 	if len(ask.syms) == 0 { // nothing to ask for; what is kept may have changed
-		return makeQuotes(nil, ask.keep, nil, last, measure)
+		next, changed = makeQuotes(nil, ask.keep, nil, last, measure)
+		return next, changed, true
 	}
 	rctx, cancel := context.WithTimeout(ctx, quoteTimeout)
 	reply, err := data.Quotes(rctx, ask.syms)
 	cancel()
 	if err != nil || ctx.Err() != nil || len(want) > 0 {
-		return nil, false
+		return nil, false, false
 	}
-	return makeQuotes(ask.syms, ask.keep, reply, last, measure)
+	next, changed = makeQuotes(ask.syms, ask.keep, reply, last, measure)
+	return next, changed, true
 }
 
 // measurer is what measures the texts of a new quote on the goroutine, with a shaper of its own: the

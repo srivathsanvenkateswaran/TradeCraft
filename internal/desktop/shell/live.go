@@ -323,10 +323,11 @@ func (s *Shell) applyReload(r loader.Result[*loaded]) bool {
 	return true
 }
 
-// barsApplied is what follows new bars on the chart: the price of its symbol, and the hooks.
+// barsApplied is what follows new bars on the chart: the price of its symbol, the title's, and the hooks.
 func (s *Shell) barsApplied() {
 	d := s.chart.Data()
 	s.setPrice(d.Symbol, d.Bars[len(d.Bars)-1].Close)
+	s.titlePrice.live = true
 	for _, fn := range s.live.hooks {
 		fn()
 	}
