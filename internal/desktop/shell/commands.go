@@ -15,16 +15,18 @@ import (
 type Command uint8
 
 const (
-	CmdSettings   Command = iota // the Settings dialog, which Task 49 builds
-	CmdHelp                      // the README, as the main menu's Help
-	CmdUndo                      // the Edit menu's six work on the text field with the keyboard, and do
-	CmdRedo                      // nothing without one: Undo and Redo are the field's own until stage 2's
-	CmdCut                       // undo stack
-	CmdCopy                      //
-	CmdPaste                     //
-	CmdSelectAll                 //
-	CmdThemeDark                 // the dark theme, checked while it is on screen
-	CmdThemeLight                // the light theme, the same
+	CmdSettings Command = iota // the Settings dialog, which Task 49 builds
+	// CmdHelp opens the README, as the main menu's Help does. No menu sends it on the Mac, where
+	// TradingView Desktop has no Help menu.
+	CmdHelp
+	CmdUndo       // the Edit menu's six work on the text field with the keyboard, and do
+	CmdRedo       // nothing without one: Undo and Redo are the field's own until stage 2's
+	CmdCut        // undo stack
+	CmdCopy       //
+	CmdPaste      //
+	CmdSelectAll  //
+	CmdThemeDark  // the dark theme, checked while it is on screen
+	CmdThemeLight // the light theme, the same
 )
 
 // commands is what the shell keeps for Do, Enabled and Checked, which run on the menu's thread.

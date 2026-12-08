@@ -27,14 +27,21 @@ const (
 // are the field's own, as ⌘Z and ⇧⌘Z in it. Copy and Cut with nothing selected do nothing, as in a browser.
 // It is false when no field has the focus.
 //
-// gtx is the window's. Do asks for another frame, in which a field that was laid out before it shows the
-// change and tells the system's input method of it.
+// The field does c when it is laid out next, after the letters typed before it, as it does its own ⌘ keys:
+// on a Mac the menu bar takes those keys, and its command comes before the frame reads the letters. Do asks
+// for another frame, for a field that was laid out already.
 func (fs *FocusSet) Do(gtx layout.Context, c EditCommand) bool {
 	f := fs.focused(gtx)
 	if f == nil {
 		return false
 	}
+	f.edits = append(f.edits, c)
 	gtx.Execute(op.InvalidateCmd{})
+	return true
+}
+
+// edit does what Do asked of the field. gtx is the field's, after its editor has read the frame's events.
+func (f *TextField) edit(gtx layout.Context, c EditCommand) {
 	e := &f.editor
 	switch c {
 	case EditCut, EditCopy:
@@ -46,7 +53,6 @@ func (fs *FocusSet) Do(gtx layout.Context, c EditCommand) bool {
 		if c == EditCut {
 			e.Delete(1) // the selection
 			f.edited()
-			f.selectedStart, f.selectedEnd = e.Selection()
 		}
 	case EditPaste:
 		// The text comes as a transfer.DataEvent for the editor, which readKeys takes.
@@ -56,5 +62,4 @@ func (fs *FocusSet) Do(gtx layout.Context, c EditCommand) bool {
 	case EditUndo, EditRedo:
 		f.undo(c == EditRedo)
 	}
-	return true
 }

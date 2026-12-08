@@ -1240,6 +1240,36 @@ So while reconnecting TradingView shows nothing in its legend or header. TradeCr
 
 ---
 
+## 18. The macOS menu bar (TradingView Desktop)
+
+2026-12-08, for Task 50. TradingView Desktop (the Electron app in `/Applications/TradingView.app`) wasn't running, and it wasn't launched: the menu was read from its bundle, read-only, with `grep -a` over `Contents/Resources/app.asar`, where `MainMenuService.buildTopBarMenu` builds it (on macOS only, through `setupDarwinTopBarUpdates`). Nothing was seen on screen.
+
+| Menu | Items, in order | How |
+|---|---|---|
+| TradingView (role `appMenu`) | Settings… `⌘,` (U+2026) · — · Zoom N% ▸ (Zoom + `⌘numadd`, Zoom - `⌘-`, Reset to 100% `⌘0`) · — · New tab `⌘T` · New window `⌘N` · Undo «closed tab» `⇧⌘T` (only when there is one) · Open link from clipboard · — · Color theme ▸ System, Dark, Light (checkboxes) · — · Quit `⌘Q` | template |
+| Edit (role `editMenu`) | Undo · Redo · — · Cut · Copy · Paste · Select all | template; keys are Electron's role defaults: `⌘Z`, `⇧⌘Z`, `⌘X`, `⌘C`, `⌘V`, `⌘A` |
+| Window (role `window`) | Hide TradingView · Hide others · Minimize | template; Electron's role defaults: `⌘H`, `⌥⌘H`, `⌘M` |
+| View (role `viewMenu`) | Toggle full screen | template; Electron's role default `⌃⌘F` |
+
+The order of the menus is the template's: Window before View. There is no About item and no Help menu. Settings…, the zoom items, New tab, New window and Quit have `registerAccelerator: false`: the menu shows the key without registering it, and a click that came from the key is ignored (`filterMenuAccelerator`).
+
+TradeCraft's menu bar (`internal/desktop/macmenu`) is this one with TradeCraft's name: TradeCraft (Settings… `⌘,` · — · Color theme ▸ Dark, Light · — · Quit `⌘Q`), Edit as above, Window (Hide TradeCraft `⌘H` · Hide others · Minimize `⌘M`), View (Toggle full screen `⌃⌘F`). The Window menu is `NSApp.windowsMenu`, as Electron's `window` role makes it.
+
+| Part | Difference | Reason |
+|---|---|---|
+| App menu | No Zoom ▸ (Zoom +, Zoom -, Reset to 100%) | TradeCraft has no page zoom: unbuilt tools aren't shown |
+| App menu | No New tab, New window, undo of a closed tab, Open link from clipboard | TradeCraft has one window and no tabs or chart links |
+| Color theme | Dark and Light only, no System | TradeCraft doesn't follow the system's appearance |
+| Settings… | Greyed until the Settings dialog exists | Task 49 builds it |
+| Hide others | No `⌥⌘H` | Stage 2 gives that key to Hide all drawings (decision 19) |
+| Edit menu | Never greyed, and acts on the text field with the keyboard; without one it does nothing. Undo and Redo are the field's own undo | AppKit takes the key of a disabled item and drops it (`TestADisabledItemTakesItsKey`); the undo stack is stage 2's |
+| Window list, AutoFill, Dictation, Emoji & Symbols | What macOS adds by itself to the Window and Edit menus wasn't seen in either app | read from code only; Task 52 compares the live menus |
+| App menu's bold title | The process's name: `tradecraft-desktop` under `go run` | the bundle's name comes with packaging |
+
+The design's earlier table for this menu (an app menu with About TradeCraft, Settings…, Hide TradeCraft, Hide Others, Show All and Quit TradeCraft; View with Enter Full Screen; Window with Minimize, Zoom and Bring All to Front; a Help menu with TradeCraft Help) is superseded by TradingView Desktop's: no About, no Show All, no Zoom or Bring All to Front, no Help menu, Hide and Hide others in the Window menu, "Quit" and "Toggle full screen" as TradingView labels them, and the theme's items added.
+
+---
+
 ## Not seen
 
 - Toast notifications.

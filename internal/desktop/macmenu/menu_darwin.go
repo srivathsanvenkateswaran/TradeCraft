@@ -140,31 +140,37 @@ static void tcDescribeItems(NSMenu *menu, NSString *indent, NSMutableArray<NSStr
 
 // tcDescribe is the menu bar as lines, which the caller frees.
 char *tcDescribe(void *bar) {
-	NSMutableArray<NSString *> *out = [NSMutableArray array];
-	tcDescribeItems((__bridge NSMenu *)bar, @"", out);
-	return strdup([out componentsJoinedByString:@"\n"].UTF8String);
+	@autoreleasepool {
+		NSMutableArray<NSString *> *out = [NSMutableArray array];
+		tcDescribeItems((__bridge NSMenu *)bar, @"", out);
+		return strdup([out componentsJoinedByString:@"\n"].UTF8String);
+	}
 }
 
 // tcMenuTitle is the title of menu, which the caller frees.
 char *tcMenuTitle(void *menu) {
-	return strdup(((__bridge NSMenu *)menu).title.UTF8String);
+	@autoreleasepool {
+		return strdup(((__bridge NSMenu *)menu).title.UTF8String);
+	}
 }
 
 // tcPerformKey hands bar a key press made here, not sent to the system, as NSApplication hands it the
 // presses with ⌘ that the window doesn't take. It is 1 when the menu took the key.
 int tcPerformKey(void *bar, const char *chars, unsigned long mods) {
-	NSString *c = @(chars);
-	NSEvent *e = [NSEvent keyEventWithType:NSEventTypeKeyDown
-								  location:NSZeroPoint
-							 modifierFlags:(NSEventModifierFlags)mods
-								 timestamp:0
-							  windowNumber:0
-								   context:nil
-								characters:c
-			   charactersIgnoringModifiers:c
-								 isARepeat:NO
-								   keyCode:0];
-	return [(__bridge NSMenu *)bar performKeyEquivalent:e] ? 1 : 0;
+	@autoreleasepool {
+		NSString *c = @(chars);
+		NSEvent *e = [NSEvent keyEventWithType:NSEventTypeKeyDown
+									  location:NSZeroPoint
+								 modifierFlags:(NSEventModifierFlags)mods
+									 timestamp:0
+								  windowNumber:0
+									   context:nil
+									characters:c
+				   charactersIgnoringModifiers:c
+									 isARepeat:NO
+									   keyCode:0];
+		return [(__bridge NSMenu *)bar performKeyEquivalent:e] ? 1 : 0;
+	}
 }
 */
 import "C"

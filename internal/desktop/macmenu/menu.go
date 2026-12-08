@@ -20,7 +20,7 @@ type Command uint8
 const (
 	none Command = iota // an item that is an action of AppKit's, a submenu or a line
 
-	Settings   // Settings... ⌘,
+	Settings   // Settings… ⌘,
 	ThemeDark  // Color theme ▸ Dark, checked while the theme is dark
 	ThemeLight // Color theme ▸ Light
 	Undo       // ⌘Z
@@ -63,11 +63,11 @@ type menu struct {
 }
 
 // bar is the menu bar. Electron gives an item with a role but no accelerator the role's key: that is where
-// Undo's to Toggle full screen's come from, and the reason Settings... and Quit have theirs written out in
+// Undo's to Toggle full screen's come from, and the reason Settings… and Quit have theirs written out in
 // TradingView's code.
 var bar = []menu{
 	{Title: "TradeCraft", Items: []item{
-		{Title: "Settings...", Key: ",", Mods: "⌘", Cmd: Settings},
+		{Title: "Settings…", Key: ",", Mods: "⌘", Cmd: Settings},
 		{},
 		{Title: "Color theme", Sub: []item{
 			{Title: "Dark", Cmd: ThemeDark},

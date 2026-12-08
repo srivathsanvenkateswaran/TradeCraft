@@ -53,6 +53,8 @@ type TextField struct {
 	submittedText               string
 	keyed                       bool // a key reached the field since Layout last looked: it hides the tooltip
 
+	edits []EditCommand // from FocusSet.Do, for the next update
+
 	past          []version // the texts since the last SetText, for undo and redo
 	at            int       // the one in past that the field has
 	selectedStart int       // the editor's selection at the end of the last update
@@ -307,6 +309,14 @@ func (f *TextField) update(gtx layout.Context) {
 	}
 	for _, do := range actions {
 		do()
+	}
+	// The menu's commands, also after the letters. A field that lost the focus since doesn't do them.
+	edits := f.edits
+	f.edits = nil
+	if f.Focused(gtx) {
+		for _, c := range edits {
+			f.edit(gtx, c)
+		}
 	}
 	f.point(mouse)
 	f.track(gtx)

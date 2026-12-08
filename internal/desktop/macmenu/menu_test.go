@@ -33,7 +33,7 @@ func rows(items []item, indent string) []string {
 // ⌥⌘H (decision 19). The key equivalents of the items with a role are Electron's for that role.
 func TestCommandTable(t *testing.T) {
 	want := map[string][]string{
-		"TradeCraft": {"Settings... ⌘,", "-", "Color theme ▸", "  Dark", "  Light", "-", "Quit ⌘Q"},
+		"TradeCraft": {"Settings… ⌘,", "-", "Color theme ▸", "  Dark", "  Light", "-", "Quit ⌘Q"},
 		"Edit":       {"Undo ⌘Z", "Redo ⇧⌘Z", "-", "Cut ⌘X", "Copy ⌘C", "Paste ⌘V", "Select all ⌘A"},
 		"Window":     {"Hide TradeCraft ⌘H", "Hide others", "Minimize ⌘M"},
 		"View":       {"Toggle full screen ⌃⌘F"},

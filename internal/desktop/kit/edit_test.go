@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"gioui.org/io/input"
+	"gioui.org/io/key"
 	"gioui.org/io/transfer"
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -154,5 +155,49 @@ func TestEditCommands(t *testing.T) {
 		if _, ok := w.clipboard(t); ok || w.router.ClipboardRequested() || w.field.Text() != "hello" {
 			t.Errorf("%v without a focused field did something: %q", c, w.field.Text())
 		}
+	}
+}
+
+// letter queues a letter typed at the field's selection, as a Mac sends it, to be read in the next frame.
+func (w *editWindow) letter(r rune) {
+	sel := w.router.EditorState().Selection.Range
+	at := min(sel.Start, sel.End) + 1
+	w.router.Queue(key.EditEvent{Range: sel, Text: string(r)}, key.SelectionEvent{Start: at, End: at})
+}
+
+// A letter typed before a menu command in the same frame comes first, as the field's own ⌘ keys do: the
+// menu takes those keys on a Mac, and the command reaches the field before its letters are read.
+func TestEditCommandsComeAfterTheLetters(t *testing.T) {
+	// Select All selects the letter too.
+	w := newEditWindow(t, true)
+	w.frame(func(layout.Context) { w.field.editor.SetCaret(5, 5) })
+	w.frame(nil)
+	w.letter('x')
+	w.do(EditSelectAll)
+	w.frame(nil)
+	if start, end := w.field.editor.Selection(); w.field.Text() != "hellox" || min(start, end) != 0 || max(start, end) != 6 {
+		t.Errorf("x then Select All: %q with %d to %d selected", w.field.Text(), start, end)
+	}
+
+	// The letter replaces the selection, so Copy has nothing to copy.
+	w = newEditWindow(t, true)
+	w.letter('x')
+	w.do(EditCopy)
+	w.frame(nil)
+	if got, ok := w.clipboard(t); ok || w.field.Text() != "hxo" {
+		t.Errorf("x then Copy wrote %q (%v), and the field has %q", got, ok, w.field.Text())
+	}
+
+	// Undo takes back the letter, not the edit before it.
+	w = newEditWindow(t, true)
+	w.frame(func(layout.Context) { w.field.editor.SetCaret(5, 5) })
+	w.frame(nil)
+	w.letter('a')
+	w.frame(nil)
+	w.letter('b')
+	w.do(EditUndo)
+	w.frame(nil)
+	if w.field.Text() != "helloa" {
+		t.Errorf("a, b then Undo left %q", w.field.Text())
 	}
 }
