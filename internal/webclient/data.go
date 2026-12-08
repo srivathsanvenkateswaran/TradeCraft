@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"tradecraft/internal/desktop/live"
@@ -51,26 +52,41 @@ func (c *Client) Resolve(ctx context.Context, raw string) (string, error) {
 // quotesAtOnce is how many symbols /api/quotes answers for; it ignores the rest.
 const quotesAtOnce = 200
 
-// Quotes is GET /api/quotes, asked as often as it takes for all symbols. When one of the requests fails
-// there are none: the shell takes a symbol that isn't among the quotes for one without a price.
+// Quotes is GET /api/quotes. A list longer than one request takes is asked for in several at the same time,
+// so that a slow one doesn't use up the others' time. When one of them fails the others are given up, and
+// there are no quotes: the shell takes a symbol that isn't among them for one without a price.
 func (c *Client) Quotes(ctx context.Context, symbols []string) (map[string]shell.Quote, error) {
+	type quote struct {
+		Price     *float64 `json:"price"`
+		ChangePct *float64 `json:"changePct"`
+		Error     string   `json:"error"`
+	}
+	rctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	var wg sync.WaitGroup
+	var mu sync.Mutex // guards out
 	out := make(map[string]shell.Quote, len(symbols))
 	for some := range slices.Chunk(symbols, quotesAtOnce) {
-		var reply map[string]struct {
-			Price     *float64 `json:"price"`
-			ChangePct *float64 `json:"changePct"`
-			Error     string   `json:"error"`
-		}
-		if err := c.get(ctx, "/api/quotes", url.Values{"symbols": {strings.Join(some, ",")}}, &reply); err != nil {
-			return nil, err
-		}
-		for id, q := range reply {
-			if q.Error != "" {
-				out[id] = shell.Quote{Err: q.Error}
-			} else {
-				out[id] = shell.Quote{Price: orNaN(q.Price), ChangePct: orNaN(q.ChangePct)}
+		wg.Go(func() {
+			var reply map[string]quote
+			if err := c.get(rctx, "/api/quotes", url.Values{"symbols": {strings.Join(some, ",")}}, &reply); err != nil {
+				cancel(err) // the first error is the cause: the others' is that they were given up
+				return
 			}
-		}
+			mu.Lock()
+			defer mu.Unlock()
+			for id, q := range reply {
+				if q.Error != "" {
+					out[id] = shell.Quote{Err: q.Error}
+				} else {
+					out[id] = shell.Quote{Price: orNaN(q.Price), ChangePct: orNaN(q.ChangePct)}
+				}
+			}
+		})
+	}
+	wg.Wait()
+	if err := context.Cause(rctx); err != nil {
+		return nil, err
 	}
 	return out, nil
 }

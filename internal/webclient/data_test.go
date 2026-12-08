@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -84,38 +85,84 @@ func TestQuotes(t *testing.T) {
 	}
 }
 
-// The server answers for the first 200 symbols of a request.
-func TestQuotesOfALongList(t *testing.T) {
-	var asked []int
-	fail := false
-	c := serveFunc(t, func(w http.ResponseWriter, r *http.Request) {
-		syms := strings.Split(r.URL.Query().Get("symbols"), ",")
-		asked = append(asked, len(syms))
-		if fail && len(asked) == 2 {
-			w.WriteHeader(500)
-			return
-		}
-		reply := map[string]providers.Quote{}
-		for _, s := range syms {
-			reply[s] = providers.Quote{Price: 1}
-		}
-		json.NewEncoder(w).Encode(reply)
-	})
+// longList is 250 symbols: the server answers for the first 200 of a request.
+func longList() []string {
 	syms := make([]string, 250)
 	for i := range syms {
 		syms[i] = fmt.Sprintf("X:%d", i)
 	}
-	got, err := c.Quotes(context.Background(), syms)
-	if err != nil || len(got) != 250 || !reflect.DeepEqual(asked, []int{200, 50}) {
-		t.Errorf("%d quotes in requests of %v, %v", len(got), asked, err)
+	return syms
+}
+
+// quotesOf answers a request for quotes with the price 1 for each symbol.
+func quotesOf(w http.ResponseWriter, syms []string) {
+	reply := map[string]providers.Quote{}
+	for _, s := range syms {
+		reply[s] = providers.Quote{Price: 1}
 	}
-	asked, fail = nil, true
-	if got, err := c.Quotes(context.Background(), syms); err == nil || got != nil {
-		t.Errorf("the second request failed: %d quotes, %v", len(got), err)
+	json.NewEncoder(w).Encode(reply)
+}
+
+// The two requests are out at the same time, so a slow one doesn't take the other's time.
+func TestQuotesOfALongList(t *testing.T) {
+	sizes := make(chan int, 10)
+	both := make(chan struct{})
+	var n atomic.Int32
+	c := serveFunc(t, func(w http.ResponseWriter, r *http.Request) {
+		syms := strings.Split(r.URL.Query().Get("symbols"), ",")
+		sizes <- len(syms)
+		if n.Add(1) == 2 {
+			close(both)
+		}
+		select {
+		case <-both:
+			quotesOf(w, syms)
+		case <-time.After(5 * time.Second):
+			w.WriteHeader(504)
+			io.WriteString(w, "the other request didn't come")
+		}
+	})
+	got, err := c.Quotes(context.Background(), longList())
+	if err != nil || len(got) != 250 {
+		t.Fatalf("%d quotes, %v", len(got), err)
 	}
-	asked = nil
-	if got, err := c.Quotes(context.Background(), nil); err != nil || len(got) != 0 || asked != nil {
-		t.Errorf("no symbols: %v, %v, requests of %v", got, err, asked)
+	if a, b := recv(t, sizes), recv(t, sizes); max(a, b) != 200 || min(a, b) != 50 || len(sizes) != 0 {
+		t.Errorf("requests for %d and %d symbols, and %d more", a, b, len(sizes))
+	}
+	if got, err := c.Quotes(context.Background(), nil); err != nil || len(got) != 0 || len(sizes) != 0 {
+		t.Errorf("no symbols: %v, %v, %d requests", got, err, len(sizes))
+	}
+}
+
+// When one request fails there are no quotes, and its error is the answer without waiting for the other.
+func TestQuotesWhenOneRequestFails(t *testing.T) {
+	for _, fails := range []int{200, 50} {
+		out := make(chan struct{})
+		c := serveFunc(t, func(w http.ResponseWriter, r *http.Request) {
+			if len(strings.Split(r.URL.Query().Get("symbols"), ",")) == fails {
+				select {
+				case <-out: // the other is on its way too
+				case <-r.Context().Done():
+				}
+				w.WriteHeader(502)
+				io.WriteString(w, `{"error":"no quotes"}`)
+				return
+			}
+			close(out)
+			<-r.Context().Done()
+		})
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		if got, err := c.Quotes(ctx, longList()); got != nil || err == nil || err.Error() != "no quotes" {
+			t.Errorf("the request for %d failed: %d quotes, %v", fails, len(got), err)
+		}
+		cancel()
+	}
+	// The caller's own end is its error.
+	c := serveFunc(t, func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() })
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(20*time.Millisecond, cancel)
+	if got, err := c.Quotes(ctx, longList()); got != nil || err != context.Canceled {
+		t.Errorf("cancelled: %v, %v", got, err)
 	}
 }
 
