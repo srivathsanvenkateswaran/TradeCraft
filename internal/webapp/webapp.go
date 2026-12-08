@@ -199,20 +199,30 @@ func matches(header, tag string) bool {
 	return false
 }
 
-// acceptsGzip is whether an Accept-Encoding header takes gzip: it names it, or everything, and not with q=0.
+// acceptsGzip is whether an Accept-Encoding header takes gzip. Where it names gzip, that says: yes, unless
+// with q=0. Where it doesn't, "*" says, which stands for the encodings that aren't named. Names and q are
+// read in either case.
 func acceptsGzip(header string) bool {
-	for part := range strings.SplitSeq(header, ",") {
-		name, params, _ := strings.Cut(strings.TrimSpace(part), ";")
-		if name = strings.TrimSpace(name); name != "gzip" && name != "x-gzip" && name != "*" {
-			continue
-		}
-		q := strings.TrimSpace(params)
-		if v, ok := strings.CutPrefix(q, "q="); ok {
-			if f, err := strconv.ParseFloat(strings.TrimSpace(v), 64); err == nil && f == 0 {
-				continue
+	named, gzip, rest := false, false, false
+	for part := range strings.SplitSeq(strings.ToLower(header), ",") {
+		name, params, _ := strings.Cut(part, ";")
+		takes := true
+		for param := range strings.SplitSeq(params, ";") {
+			if v, ok := strings.CutPrefix(strings.TrimSpace(param), "q="); ok {
+				if q, err := strconv.ParseFloat(strings.TrimSpace(v), 64); err == nil && q <= 0 {
+					takes = false
+				}
 			}
 		}
-		return true
+		switch strings.TrimSpace(name) {
+		case "gzip", "x-gzip":
+			named, gzip = true, gzip || takes
+		case "*":
+			rest = takes
+		}
 	}
-	return false
+	if named {
+		return gzip
+	}
+	return rest
 }

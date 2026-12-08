@@ -121,7 +121,8 @@ func TestWasmIsServedCompressed(t *testing.T) {
 
 func TestWasmWithoutGzipIsUnpacked(t *testing.T) {
 	h := Handler(files())
-	for _, accept := range []string{"", "br", "gzip;q=0", "identity"} {
+	for _, accept := range []string{"", "br", "gzip;q=0", "identity", "gzip; q=0", "*;q=0", "gzip;q=0, *", "*, gzip;q=0",
+		"GZIP;Q=0", "gzip;q=0.0, br", "x-gzip;q=0", "br, *;q=0"} {
 		w := get(h, "/app/app.wasm", "Accept-Encoding", accept)
 		if w.Code != 200 || w.Header().Get("Content-Type") != "application/wasm" || w.Header().Get("Content-Encoding") != "" {
 			t.Fatalf("Accept-Encoding %q: %d %v", accept, w.Code, w.Header())
@@ -131,6 +132,12 @@ func TestWasmWithoutGzipIsUnpacked(t *testing.T) {
 		}
 		if w.Header().Get("Vary") != "Accept-Encoding" {
 			t.Errorf("Accept-Encoding %q: Vary %q", accept, w.Header().Get("Vary"))
+		}
+	}
+	for _, accept := range []string{"gzip", "GZip", "gzip, br", "br;q=1.0, gzip;q=0.8", "*", "br, *;q=0.5", "x-gzip", "*;q=0, gzip",
+		"gzip;q=0.001", "deflate, gzip;Q=1"} {
+		if w := get(h, "/app/app.wasm", "Accept-Encoding", accept); w.Code != 200 || w.Header().Get("Content-Encoding") != "gzip" {
+			t.Errorf("Accept-Encoding %q: %d, Content-Encoding %q", accept, w.Code, w.Header().Get("Content-Encoding"))
 		}
 	}
 	// The two forms don't share a tag: a cache would give one for the other.
