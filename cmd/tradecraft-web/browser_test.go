@@ -106,7 +106,7 @@ func (p *fakePage) layout(gtx layout.Context, th *kit.Theme) {
 	p.field.Layout(fgtx, th, &p.focus)
 
 	for {
-		ev, ok := gtx.Event(pointer.Filter{Target: &p.chart, Kinds: pointer.Press | pointer.Release | pointer.Cancel})
+		ev, ok := gtx.Event(pointer.Filter{Target: &p.chart, Kinds: pointer.Press | pointer.Drag | pointer.Release | pointer.Cancel})
 		if !ok {
 			break
 		}
@@ -331,6 +331,92 @@ func TestTheWindowLeavesUnderAPress(t *testing.T) {
 	p.do("leave")
 	if want := []pointer.Kind{pointer.Press, pointer.Cancel}; !slices.Equal(p.chart, want) {
 		t.Errorf("the chart heard %v, want %v", p.chart, want)
+	}
+}
+
+// heard is what the place under the field heard of the mouse and the fingers since the last call, with a
+// drag once however many moves it had.
+func (p *fakePage) heard() []pointer.Kind {
+	k := slices.Compact(p.chart)
+	p.chart = nil
+	return k
+}
+
+// A drag goes on outside the page, and its release there ends it. The mouse that comes back with no button
+// down drags nothing.
+func TestAPressThatIsReleasedOutsideThePage(t *testing.T) {
+	p := newPage(t, "darwin", "abcdef")
+	hears := func(when string, want ...pointer.Kind) {
+		t.Helper()
+		if got := p.heard(); !slices.Equal(got, want) {
+			t.Errorf("%s: the chart heard %v, want %v", when, got, want)
+		}
+	}
+	p.do("press", 200, 200) // takes the keyboard from the field
+	p.do("release", 200, 200)
+	p.heard()
+
+	p.do("press", 200, 200)
+	hears("pressed", pointer.Press)
+	p.do("move", 200, -80, true)
+	hears("moved over the tab bar", pointer.Drag)
+	p.do("move", 450, 200, true)
+	hears("moved beside the page", pointer.Drag)
+	p.do("release", 450, -80)
+	hears("released there", pointer.Drag, pointer.Release)
+	p.do("move", 200, 200, false)
+	p.do("move", 300, 200, false)
+	hears("back with no button down")
+
+	// A release that no move comes before, as Chrome's developer tools send it.
+	p.do("press", 200, 200)
+	p.browser.Call("release", 200, -80)
+	p.settle()
+	hears("released outside at once", pointer.Press, pointer.Drag, pointer.Release)
+
+	// A press outside is none of the app's, nor is its release.
+	p.do("move", 450, 200, true)
+	p.do("release", 450, 200)
+	hears("pressed and released outside")
+}
+
+func TestASelectionThatIsReleasedOutsideThePage(t *testing.T) {
+	p := newPage(t, "darwin", "abcdef")
+	p.do("press", 190, 17)
+	p.do("move", 190, -80, true)
+	p.do("release", 190, -80)
+	p.do("move", 5, 17, false)
+	if got := p.Selected(); got != "" {
+		t.Errorf("moving over the field with no button down selects %q", got)
+	}
+	p.typed("g")
+	p.want("typed after it", "abcdefg")
+
+	p.do("press", 190, 17)
+	p.do("move", -40, 17, true)
+	if got := p.Selected(); got != "abcdefg" {
+		t.Errorf("a selection that goes on outside the page has %q", got)
+	}
+	p.do("release", -40, 17)
+}
+
+// The window loses the focus under a press that took the keyboard from nothing. The press is over, and is
+// no click.
+func TestTheWindowLeavesUnderADrag(t *testing.T) {
+	p := newPage(t, "darwin", "")
+	p.do("press", 200, 200)
+	p.do("release", 200, 200)
+	p.heard()
+	p.do("press", 200, 200)
+	p.do("leave")
+	if got, want := p.heard(), []pointer.Kind{pointer.Press, pointer.Cancel}; !slices.Equal(got, want) {
+		t.Errorf("the chart heard %v, want %v", got, want)
+	}
+	p.do("comeBack")
+	p.do("move", 210, 200, false)
+	p.do("move", 300, 200, false)
+	if got := p.heard(); len(got) > 0 {
+		t.Errorf("back with no button down the chart hears %v", got)
 	}
 }
 

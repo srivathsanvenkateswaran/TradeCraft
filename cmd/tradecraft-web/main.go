@@ -119,7 +119,7 @@ func watchInput(window, canvas js.Value, sh inputUser) {
 	watchClipboard(window, sh)
 	fingers := countFingers(canvas)
 	muteMouse(canvas, fingers)
-	holdBlur(window, canvas, area, fingers)
+	followPress(window, canvas, area, fingers)
 	watchGestures(canvas, fingers, pixelRatio, sh.Pinch)
 }
 

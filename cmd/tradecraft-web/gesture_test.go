@@ -46,6 +46,10 @@ func TestTheMouseIsMutedWhileAFingerIsDown(t *testing.T) {
 // Gio hears that its text area was blurred when the press that did it is over, and not at all when the text
 // area has the focus again by then.
 func TestABlurWaitsForTheRelease(t *testing.T) {
+	if !js.Global().Get("MouseEvent").Truthy() {
+		js.Global().Set("MouseEvent", js.Global().Get("Event"))
+		t.Cleanup(func() { js.Global().Delete("MouseEvent") })
+	}
 	newTarget := js.Global().Get("EventTarget").New
 	window, target, area := newTarget(), newTarget(), newTarget()
 	doc := js.Global().Get("Object").New()
@@ -53,8 +57,8 @@ func TestABlurWaitsForTheRelease(t *testing.T) {
 	area.Set("ownerDocument", doc)
 	replayed := 0
 	listenTo(area, "blur", func(js.Value) { replayed++ })
-	holdBlur(window, target, func() js.Value { return area }, countFingers(target))
-	// blur is the browser's event for the element on, on its way there. Nothing but holdBlur passes it on.
+	followPress(window, target, func() js.Value { return area }, countFingers(target))
+	// blur is the browser's event for the element on, on its way there. Nothing but followPress passes it on.
 	blur := func(on js.Value) (passes bool) {
 		e := event("blur", nil)
 		js.Global().Get("Object").Call("defineProperty", e, "target", map[string]any{"value": on})

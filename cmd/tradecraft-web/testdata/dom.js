@@ -69,10 +69,10 @@
   }
 
   let hasFocus = true, open = true, area = null, canvas = null;
-  const win = new Node("window"), body = new Node("body", win), container = new Node("div", body);
+  const win = new Node("window"), html = new Node("html", win), body = new Node("body", html), container = new Node("div", body);
   const doc = new Node("document");
   Object.assign(doc, {
-    body, head: new Node("head"), documentElement: new Node("html"), activeElement: body, hidden: false, title: "",
+    body, head: new Node("head"), documentElement: html, activeElement: body, hidden: false, title: "",
     hasFocus: () => hasFocus,
     getElementById: (id) => (id === "giowindow" ? container : null),
     querySelector: (q) => (q === "#giowindow textarea" ? area : null),
@@ -92,6 +92,7 @@
   define("Event", FakeEvent);
   define("InputEvent", FakeEvent);
   define("KeyboardEvent", FakeEvent);
+  define("MouseEvent", FakeEvent);
   define("devicePixelRatio", 1);
   // The tab's history: a page before, and the page, opened with an address. A Back within the page is told with
   // popstate, and one that goes on to the page before leaves this one.
@@ -136,6 +137,7 @@
   const modifiers = (mods) => ({
     altKey: mods.includes("alt"), ctrlKey: mods.includes("ctrl"), shiftKey: mods.includes("shift"), metaKey: mods.includes("meta"),
   });
+  const at = (x, y) => (x >= 0 && x < 400 && y >= 0 && y < 300 ? canvas : html);
   let composing = null; // where in the text area the composed text is: {from, to}
 
   const browser = {
@@ -203,7 +205,11 @@
     press(x, y) {
       if (!send(canvas, "mousedown", { clientX: x, clientY: y, buttons: 1 }).defaultPrevented && doc.activeElement === area) area.blur();
     },
-    release(x, y) { send(canvas, "mouseup", { clientX: x, clientY: y, buttons: 0 }); },
+    release(x, y) { send(at(x, y), "mouseup", { clientX: x, clientY: y, buttons: 0, ...modifiers("") }); },
+    // move is the mouse moving, with the button down or not. Outside the page the browser tells the root
+    // element of it, and of a release, as long as the button that was pressed in the page is down: Chrome
+    // 158's mouseup over the tab bar had the target HTML and its place, y -80.
+    move(x, y, down) { send(at(x, y), "mousemove", { clientX: x, clientY: y, buttons: down ? 1 : 0, ...modifiers("") }); },
 
     // compose is what an input method shows of its word so far. The first one starts the composition, in
     // the place of what is selected in the text area.

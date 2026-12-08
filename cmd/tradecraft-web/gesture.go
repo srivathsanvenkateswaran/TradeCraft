@@ -32,8 +32,13 @@ func muteMouse(target js.Value, fingers func() int) {
 	}
 }
 
-// holdBlur keeps from Gio that its text area has lost the browser's focus until the mouse button or the
-// fingers that are down on target are up again.
+// followPress sees a press of the mouse's button on target to its end, and keeps from Gio until then that its
+// text area has lost the browser's focus.
+//
+// Gio hears the mouse on its canvas only. While a button is down the browser tells the page of what happens
+// outside it as well, but as the root element's: a drag stopped at the page's edge, and one that was let go
+// there never ended, so that the chart followed the mouse with no button down. Such moves and releases are
+// sent again as copies on the canvas.
 //
 // Gio takes the text area's blur for the window's, and a window that loses the focus cancels every press
 // and drag. But a press on a row or a button takes the keyboard from a text field, which is what blurs the
@@ -41,10 +46,12 @@ func muteMouse(target js.Value, fingers func() int) {
 // release, and a finger scrolled nothing.
 //
 // When the window itself loses the focus, the press is over: its release may go to another program.
-func holdBlur(window, target js.Value, area func() js.Value, fingers func() int) {
-	button, held := false, false
+func followPress(window, target js.Value, area func() js.Value, fingers func() int) {
+	var on js.Value // the canvas, while the button is down on it
+	held := false
+	down := func() bool { return on.Truthy() }
 	window.Call("addEventListener", "blur", js.FuncOf(func(_ js.Value, args []js.Value) any {
-		if to := area(); (button || fingers() > 0) && to.Truthy() && args[0].Get("target").Equal(to) {
+		if to := area(); (down() || fingers() > 0) && to.Truthy() && args[0].Get("target").Equal(to) {
 			args[0].Call("stopPropagation") // on its way to the text area
 			held = true
 		}
@@ -54,9 +61,8 @@ func holdBlur(window, target js.Value, area func() js.Value, fingers func() int)
 		held = false
 		area().Call("dispatchEvent", js.Global().Get("Event").New("blur"))
 	}
-	// These hear an event after Gio has it, on its way up, so a release comes before the blur.
 	release := func() {
-		if !held || button || fingers() > 0 {
+		if !held || down() || fingers() > 0 {
 			return
 		}
 		if to := area(); to.Get("ownerDocument").Get("activeElement").Equal(to) {
@@ -65,18 +71,53 @@ func holdBlur(window, target js.Value, area func() js.Value, fingers func() int)
 		}
 		pass()
 	}
+	// cancel ends the press with no click. To Gio a touchcancel is the end of everything that is pressed,
+	// also by the mouse. It doesn't bubble, so nobody else hears it.
+	cancel := func() {
+		on.Call("dispatchEvent", js.Global().Get("Event").New("touchcancel"))
+		on = js.Value{}
+	}
+
+	listenTo(target, "mousedown", func(e js.Value) { on = e.Get("target") })
+	for _, kind := range []string{"mousemove", "mouseup"} {
+		window.Call("addEventListener", kind, js.FuncOf(func(_ js.Value, args []js.Value) any {
+			e := args[0]
+			if !down() || fingers() > 0 || e.Get("target").Equal(on) {
+				return nil
+			}
+			if kind == "mouseup" {
+				on.Call("dispatchEvent", copyMouse("mousemove", e)) // off the button that was pressed
+			}
+			on.Call("dispatchEvent", copyMouse(kind, e))
+			return nil
+		}), true)
+	}
+	// On its way up: after Gio has it, so that the release comes before the blur.
+	listenTo(window, "mouseup", func(js.Value) { on = js.Value{}; release() })
 	listenTo(window, "blur", func(e js.Value) { // after the text area's
 		if !e.Get("target").Equal(window) {
 			return
 		}
-		if button = false; held && fingers() == 0 {
+		switch {
+		case held && fingers() == 0:
+			on = js.Value{}
 			pass()
+		case down():
+			cancel()
 		}
 	})
-	listenTo(target, "mousedown", func(js.Value) { button = true })
-	listenTo(window, "mouseup", func(js.Value) { button = false; release() })
 	listenTo(target, "touchend", func(js.Value) { release() })
 	listenTo(target, "touchcancel", func(js.Value) { release() })
+}
+
+// copyMouse is an event of the mouse's with the place, the buttons and the modifiers of e. It doesn't bubble.
+func copyMouse(kind string, e js.Value) js.Value {
+	init := js.Global().Get("Object").New()
+	for _, k := range []string{"clientX", "clientY", "button", "buttons", "altKey", "ctrlKey", "shiftKey", "metaKey"} {
+		init.Set(k, e.Get(k))
+	}
+	init.Set("cancelable", true)
+	return js.Global().Get("MouseEvent").New(kind, init)
 }
 
 // watchGestures gives pinch the steps of a trackpad's pinch in Safari: the factor since the last step, and
