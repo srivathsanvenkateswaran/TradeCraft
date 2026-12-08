@@ -13,9 +13,13 @@ import (
 )
 
 // requestLimit is how long a request may take when its context has no limit of its own: the state's
-// questions and saves. One that never ended would hold up every later save, which wait for it. A PATCH
-// that ran out of time may have arrived all the same; the store then no longer knows what the server has
-// for its keys, and sends them again (remote.Store's forget). Tests make it short.
+// questions and saves. One that never ended would hold up every later save, which wait for it. Tests make
+// it short.
+//
+// A PATCH that ran out of time may have arrived all the same. The store can't tell that from one that was
+// lost, so it no longer knows what the server has for the PATCH's keys and sends them again (remote.Store's
+// forget). If somebody else changed one of those keys in the 30 s between, the second sending puts the
+// page's older value over theirs. It takes a server that accepts a change and then doesn't answer.
 var requestLimit = 30 * time.Second
 
 // fetcher is the page's webclient.Fetcher: the browser's fetch, to the server the page came from.
