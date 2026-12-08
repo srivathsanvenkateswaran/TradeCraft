@@ -352,51 +352,151 @@ func TestTheTitleAfterTheClose(t *testing.T) {
 	}
 }
 
-// The day's change in the title is the quote's of the chart's symbol, which is asked for also when it is in
-// no list and when the panel is closed. Without an OnTitle it isn't.
+// titleShell is a shell of a page whose chart, with its first bars on screen, is of sym, and whose list is
+// US:KO and US:PEP. reply answers the requests for quotes, each of which goes to data.quoted. Without web it has
+// no OnTitle.
+func titleShell(t *testing.T, sym string, web bool, reply func(syms []string) (map[string]Quote, error)) (*testShell, *told, *fakeTicker) {
+	t.Helper()
+	quiet(t)
+	o, ft := &told{}, newFakeTicker()
+	ts := openTestShellWith(t, `{"panes":[{"symbol":"`+sym+`","tf":"1h"}],"watchlists":{"Main":["US:KO","US:PEP"]}}`, &memPrefs{}, image.Pt(1280, 800), 1, func(f *fakeData, cfg *Config) {
+		cfg.quoteTicker = ft.make
+		f.quoted, f.quotes = make(chan []string, 64), reply
+		if web {
+			cfg.OnTitle = o.on
+		}
+	})
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	return ts, o, ft
+}
+
+// requests is the next n requests for quotes, each as its symbols, in the order of their text. The test fails
+// when there is another one.
+func (ts *testShell) requests(t *testing.T, n int) (out []string) {
+	t.Helper()
+	for range n {
+		out = append(out, strings.Join(ts.asked(t), " "))
+	}
+	slices.Sort(out)
+	ts.w.Frame()
+	ts.noRequest(t, "after those that were expected")
+	return out
+}
+
+// choose shows sym on the chart and waits for its load.
+func (ts *testShell) choose(t *testing.T, sym string) {
+	t.Helper()
+	ts.setSymbol(sym)
+	ts.w.Frame()
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+}
+
+// awaitTitle lays out frames until the title ends in end.
+func awaitTitle(t *testing.T, ts *testShell, o *told, end string) {
+	t.Helper()
+	last := ""
+	for deadline := time.Now().Add(5 * time.Second); !strings.HasSuffix(last, end) || last == ""; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the title is %q, want one that ends in %q", last, end)
+		}
+		ts.w.Advance(titleEvery)
+		ts.w.Frame()
+		if got := o.take(); len(got) > 0 {
+			last = got[len(got)-1]
+		}
+	}
+}
+
+// The day's change in the title is the quote's of the chart's symbol. It is asked for by itself when the
+// symbol isn't among the rows on screen or the panel is closed, and only with the rows when it is. Without an
+// OnTitle only the rows are asked for.
 func TestTheTitlesQuote(t *testing.T) {
-	for _, page := range []bool{true, false} {
-		o, ft := &told{}, newFakeTicker()
-		ts := openTestShellWith(t, `{"panes":[{"symbol":"US:XOM","tf":"1h"}],"watchlists":{"Main":["US:KO"]}}`, &memPrefs{}, image.Pt(1280, 800), 1, func(f *fakeData, cfg *Config) {
-			cfg.quoteTicker = ft.make
-			f.quoted = make(chan []string, 64)
-			f.quotes = func(syms []string) (map[string]Quote, error) {
-				return map[string]Quote{"US:XOM": {Price: f.bars[len(f.bars)-1].Close, ChangePct: -1.5}, "US:KO": {Price: 1}}, nil
-			}
-			if page {
-				cfg.OnTitle = o.on
-			}
-		})
-		waitForLoad(t, ts.Shell, ts.w, ts.data)
-		want := []string{"US:KO"}
-		if page {
-			want = []string{"US:KO", "US:XOM"}
+	reply := fixedQuotes(map[string]Quote{"US:XOM": quote(100, -1.5), "US:KO": quote(50, 2), "US:PEP": quote(60, 1)})
+	ts, o, _ := titleShell(t, "US:XOM", true, reply)
+	if got := ts.requests(t, 2); !slices.Equal(got, []string{"US:KO US:PEP", "US:XOM"}) {
+		t.Errorf("asked for %q", got)
+	}
+	awaitTitle(t, ts, o, " ▼ −1.5% TradeCraft")
+	press(t, ts.w, railName) // closes the panel
+	ts.noRequest(t, "with the panel closed, while the title's own goes on")
+
+	ts, o, _ = titleShell(t, "US:KO", true, reply)
+	if got := ts.requests(t, 1); !slices.Equal(got, []string{"US:KO US:PEP"}) {
+		t.Errorf("with the symbol among the rows: asked for %q", got)
+	}
+	awaitTitle(t, ts, o, " ▲ +2% TradeCraft")
+	for _, want := range []string{"US:KO", "US:KO US:PEP"} { // the panel closes, and opens again
+		press(t, ts.w, railName)
+		if got := ts.requests(t, 1); !slices.Equal(got, []string{want}) {
+			t.Errorf("asked for %q, want %q", got, want)
 		}
-		if got := ts.asked(t); !slices.Equal(got, want) {
-			t.Errorf("page %v, the panel open: asked for %v", page, got)
+	}
+
+	ts, _, _ = titleShell(t, "US:XOM", false, reply)
+	if got := ts.requests(t, 1); !slices.Equal(got, []string{"US:KO US:PEP"}) {
+		t.Errorf("without a title: asked for %q", got)
+	}
+	press(t, ts.w, railName)
+	ts.noRequest(t, "without a title or a panel")
+}
+
+// A chart without bars has no change in its title, and its symbol may be one for which a source refuses the
+// whole request.
+func TestNoQuoteForAChartWithoutBars(t *testing.T) {
+	ts, _, _ := titleShell(t, "US:XOM", true, fixedQuotes(nil))
+	for range 2 {
+		ts.asked(t)
+	}
+	ts.data.mu.Lock()
+	ts.data.err = os.ErrNotExist
+	ts.data.mu.Unlock()
+	ts.choose(t, "BINANCE:XYZXYZ")
+	ts.w.Frame()
+	ts.noRequest(t, "after a load that failed")
+}
+
+// Neither a hang nor an error of the chart symbol's quote reaches the rows, and one that hangs doesn't hold up
+// the next symbol's.
+func TestTheTitlesQuoteLeavesTheRowsAlone(t *testing.T) {
+	hang := make(chan struct{})
+	defer close(hang)
+	var ko atomic.Int64
+	ko.Store(50)
+	ts, o, ft := titleShell(t, "US:XOM", true, func(syms []string) (map[string]Quote, error) {
+		switch {
+		case slices.Contains(syms, "US:XOM"):
+			<-hang
+		case slices.Contains(syms, "US:BAD"):
+			return nil, os.ErrNotExist
 		}
-		press(t, ts.w, "Watchlist") // closes the panel
-		if !page {
+		return fixedQuotes(map[string]Quote{"US:KO": quote(float64(ko.Load()), 2), "US:PEP": quote(60, 1), "US:CVX": quote(70, 3)})(syms)
+	})
+	row := func(want string) {
+		t.Helper()
+		for end := time.Now().Add(5 * time.Second); ; {
+			ft.tick(time.Millisecond) // whichever goroutine takes it, if one doesn't hang
 			ts.w.Frame()
-			if ts.watchlist.feed.running {
-				t.Error("the quotes go on without a panel or a title")
+			got := ts.rowTexts(t, "KO")
+			if len(got) > 1 && got[1] == want {
+				return
 			}
-			continue
-		}
-		if got := ts.asked(t); !slices.Equal(got, []string{"US:XOM"}) {
-			t.Errorf("the panel closed: asked for %v", got)
-		}
-		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
-			ts.w.Advance(titleEvery)
-			ts.w.Frame()
-			if got := o.take(); len(got) > 0 && strings.HasSuffix(got[len(got)-1], " ▼ −1.5% TradeCraft") {
-				break
-			}
-			if time.Now().After(deadline) {
-				t.Fatal("the title never had the day's change")
+			if time.Now().After(end) {
+				t.Fatalf("the row says %q, want %s", got, want)
 			}
 		}
 	}
+	row("50.00")
+	ko.Store(51)
+	row("51.00")
+	// Its bars are there before the next frame, which so never sees a chart without them.
+	ts.setSymbol("US:CVX")
+	for end := time.Now().Add(5 * time.Second); ts.loads.Pending() != "" && time.Now().Before(end); {
+		time.Sleep(time.Millisecond)
+	}
+	awaitTitle(t, ts, o, " ▲ +3% TradeCraft")
+	ts.choose(t, "US:BAD")
+	ko.Store(52)
+	row("52.00")
 }
 
 func TestTitleOf(t *testing.T) {

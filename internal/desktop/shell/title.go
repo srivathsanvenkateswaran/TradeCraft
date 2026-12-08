@@ -83,14 +83,17 @@ func (s *Shell) tellTitle(now time.Time) (due time.Time) {
 		return time.Time{}
 	}
 	last, before, fed := math.NaN(), math.NaN(), math.NaN()
-	if d := s.chart.Data(); d != nil && d.Symbol == s.shown.Symbol && len(d.Bars) > 0 {
+	d := s.chart.Data()
+	bars := d != nil && d.Symbol == s.shown.Symbol && len(d.Bars) > 0
+	q := s.quoteForTitle(s.shown.Symbol, bars)
+	if bars {
 		fed = d.Bars[len(d.Bars)-1].Close
 		last = fed
 		if p, ok := s.price(d.Symbol); ok {
 			last = p
 		}
 	}
-	if q := s.watchlist.quotes[s.shown.Symbol]; q != nil {
+	if q != nil {
 		before = q.price / (1 + q.pct/100)
 	}
 	t := &s.told
@@ -162,11 +165,38 @@ func titleOf(symbol string, last, before float64) string {
 	return title + " TradeCraft"
 }
 
-// withChart is syms and the chart's symbol, whose quote has the day's change for the title. Without an
-// OnTitle it is syms.
-func (s *Shell) withChart(syms []string) []string {
-	if s.cfg.OnTitle == nil || slices.Contains(syms, s.shown.Symbol) {
-		return syms
+// titleQuote is the quote of the chart's symbol for the title, which has the day's change. It has requests of
+// its own, so that a symbol that a source doesn't know, or is slow to answer for, changes nothing in the
+// watchlist: Binance refuses a whole request for one unknown symbol.
+type titleQuote struct {
+	feed   quoteFeed
+	quotes map[string]*wlQuote // of the one symbol, nil before its first
+}
+
+// quoteForTitle is the quote of sym, the chart's symbol, or nil: the watchlist's when the panel has a row of it,
+// which is asked for anyway, and otherwise the one that is asked for here. wanted is whether the chart has bars:
+// without any the title has no change, and nothing is asked for.
+func (s *Shell) quoteForTitle(sym string, wanted bool) *wlQuote {
+	t, wl := &s.titleQuote, &s.watchlist
+	if !wanted || !s.regions.side.Empty() && slices.Contains(wl.syms, sym) {
+		t.feed.stop()
+		t.quotes = nil
+		if !wanted {
+			return nil
+		}
+		return wl.quotes[sym]
 	}
-	return append(slices.Clip(syms), s.shown.Symbol)
+	if t.feed.running && t.feed.ask.syms[0] != sym { // not show's new symbols: they wait for a request that hangs
+		t.feed.stop()
+		t.quotes = nil
+	}
+	if q, ok := t.feed.take(); ok {
+		t.quotes = q
+		if q[sym] != nil {
+			s.setPrice(sym, q[sym].price)
+		}
+	}
+	one := []string{sym}
+	t.feed.show(one, one, t.quotes)
+	return t.quotes[sym]
 }

@@ -110,8 +110,9 @@ type Shell struct {
 	// msgButton is the button under the chart area's message, which opens symbol search.
 	msgButton kit.Button
 
-	live liveChart // live.go
-	told toldTitle // title.go
+	live       liveChart  // live.go
+	told       toldTitle  // title.go
+	titleQuote titleQuote // title.go
 	// badInitial is the message about Config.Initial that waits for the first load's end, "" for none.
 	badInitial string
 
@@ -206,6 +207,7 @@ func New(cfg Config) *Shell {
 	s.initStudies()
 	s.initChartSettings()
 	s.initGoTo()
+	s.titleQuote.feed.init(cfg)
 	s.openInitial()
 	if !s.synced {
 		s.sync() // the theme, and the first load
@@ -345,8 +347,8 @@ func (s *Shell) showToasts() {
 }
 
 // Close keeps what an open settings dialog shows on the chart (keepOpenSettings). Then it stops the chart's
-// live feed, cancels the load, the sources check, the search, the indicators' run and the watchlist's symbol
-// checks and quote requests in flight, stops the chart's rebuild under way, stops listening to the state and
+// live feed, cancels the load, the sources check, the search, the indicators' run, the watchlist's symbol
+// checks and the quote requests in flight, stops the chart's rebuild under way, stops listening to the state and
 // saves the preferences. Everything that asks Data stops here, the feed first, so that the caller can stop
 // the server after. It doesn't close the State: whoever made it does, and only after this, which may write
 // it. Calling it again does nothing.
@@ -362,6 +364,7 @@ func (s *Shell) Close() {
 		s.stopStudies()
 		s.watchlist.resolves.stop()
 		s.watchlist.feed.stop()
+		s.titleQuote.feed.stop()
 		s.chart.Close()
 		s.prefs.close()
 	})

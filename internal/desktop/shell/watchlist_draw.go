@@ -22,7 +22,7 @@ func (s *Shell) layoutWatchlist(gtx layout.Context, r image.Rectangle) {
 		s.rebuildWatchlist()
 	}
 	wl.feed.setMetric(gtx.Metric)
-	wl.feed.show(s.withChart(wl.syms), s.withChart(wl.all), wl.quotes)
+	wl.feed.show(wl.syms, wl.all, wl.quotes)
 	s.flashFrame(gtx)
 	defer clip.Rect(r).Push(gtx.Ops).Pop()
 	defer op.Offset(r.Min).Push(gtx.Ops).Pop()

@@ -74,6 +74,13 @@ type quoteFeed struct {
 	shared unit.Metric
 }
 
+func (f *quoteFeed) init(cfg Config) {
+	f.data, f.wake, f.ticker, f.visible = cfg.Data, cfg.Wake, cfg.quoteTicker, cfg.Visible
+	if f.ticker == nil {
+		f.ticker = realTicker
+	}
+}
+
 // setMetric is the window's px per dp and sp, which the goroutine measures the numbers' texts with, so
 // that the UI thread doesn't.
 func (f *quoteFeed) setMetric(m unit.Metric) {
@@ -396,21 +403,17 @@ func (s *Shell) applyQuotes(now time.Time, quotes map[string]*wlQuote) {
 	wl.quotes, wl.stale = quotes, true
 }
 
-// watchQuotes takes what the goroutine handed over, and stops it while the panel is closed, unless a page's
-// title needs the quote of the chart's symbol: then it goes on for that one. It runs before the panel's
-// events; layoutWatchlist has the goroutine fetch for the rows it shows.
+// watchQuotes takes what the goroutine handed over, and stops it while the panel is closed. It runs
+// before the panel's events; layoutWatchlist has the goroutine fetch for the rows it shows.
 func (s *Shell) watchQuotes(now time.Time, open bool) {
 	wl := &s.watchlist
 	wl.now = now
-	if !open && s.cfg.OnTitle == nil {
+	if !open {
 		wl.feed.stop()
 		return
 	}
 	if q, ok := wl.feed.take(); ok {
 		s.applyQuotes(now, q)
-	}
-	if !open {
-		wl.feed.show(s.withChart(nil), s.withChart(wl.all), wl.quotes)
 	}
 }
 
