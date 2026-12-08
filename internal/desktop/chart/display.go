@@ -1,6 +1,10 @@
 package chart
 
-import "tradecraft/internal/series"
+import (
+	"slices"
+
+	"tradecraft/internal/series"
+)
 
 // The sizes web/lib/series.js defaults to. Box, range and Kagi reversal default to the recent
 // average true range.
@@ -25,21 +29,31 @@ type display struct {
 
 // buildDisplay makes the display of the raw bars. Types that show the raw bars share raw.
 func buildDisplay(t Type, raw []series.Candle, shift int64) display {
+	return buildDisplayInto(t, raw, shift, nil)
+}
+
+// buildDisplayInto is buildDisplay made in the slices of old, a display of a type that makes its own bars
+// that nothing uses any more, where they are large enough. old may be nil.
+func buildDisplayInto(t Type, raw []series.Candle, shift int64, old *display) display {
+	var into display
+	if old != nil && old.typ.rebuilt() {
+		into = *old
+	}
 	d := display{typ: t}
 	switch t {
 	case HeikinAshi:
-		d.bars = series.HeikinAshi(raw)
+		d.bars = series.HeikinAshiInto(into.bars, raw)
 	case Renko:
-		d.bars, d.box = series.Renko(raw, 0)
+		d.bars, d.box = series.RenkoInto(into.bars, raw, 0)
 	case LineBreak:
-		d.bars = series.LineBreak(raw, lineBreakLines)
+		d.bars = series.LineBreakInto(into.bars, raw, lineBreakLines)
 	case RangeBars:
-		d.bars, d.box = series.RangeBars(raw, 0)
+		d.bars, d.box = series.RangeBarsInto(into.bars, raw, 0)
 	case Kagi:
 		var pts []series.KagiPoint
 		pts, d.box = series.Kagi(raw, 0)
-		d.bars = make([]series.Candle, len(pts))
-		d.yang = make([]bool, len(pts))
+		d.bars = resize(into.bars, len(pts))
+		d.yang = resize(into.yang, len(pts))
 		for i, p := range pts {
 			d.bars[i] = series.Candle{Time: p.Time, Open: p.Value, High: p.Value, Low: p.Value, Close: p.Value}
 			d.yang[i] = p.Yang
@@ -50,12 +64,15 @@ func buildDisplay(t Type, raw []series.Candle, shift int64) display {
 	default:
 		d.bars = raw
 	}
-	d.times = make([]int64, len(d.bars))
+	d.times = resize(into.times, len(d.bars))
 	for i, b := range d.bars {
 		d.times[i] = b.Time + shift
 	}
 	return d
 }
+
+// resize is s with length n, in s's array when it is large enough. The values are left as they were.
+func resize[T any](s []T, n int) []T { return slices.Grow(s[:0], n)[:n] }
 
 // setRaw updates the display of a type that shows the raw bars, after one of raw's bars changed or
 // one was added.

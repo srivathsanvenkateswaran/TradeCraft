@@ -491,20 +491,3 @@ func feedQuote(p float64, q, shown *wlQuote) *wlQuote {
 	f.flashAfter(shown)
 	return f
 }
-
-// price is the last price the chart's live feed or a quote delivered for symbol; setPrice gives it one and
-// forgetPrice takes it away.
-// They stand in for PR 4's Shell.price and its map (internal/desktop/shell/live.go on
-// desktop/stage-1b-4-live), which this branch doesn't have yet: merging that branch defines price twice,
-// and the build fails until these three and wlFeedPrices are deleted. The merge then gives PR 4's map
-// the setter and the forgetting that applyQuotes uses, has its frames that bring bars (Shell.onBars) set the watchlist stale, and rewrites the
-// tests that set wlFeedPrices (TestTheChartsFeedPriceWins and TestAQuoteAfterTheFeedWins in
-// quotes_test.go) to bring the chart's bars instead. Until then only those tests give the feed a price.
-func (s *Shell) price(symbol string) (float64, bool) {
-	p, ok := s.watchlist.wlFeedPrices[symbol]
-	return p, ok
-}
-
-func (s *Shell) setPrice(symbol string, p float64) { s.watchlist.wlFeedPrices[symbol] = p }
-
-func (s *Shell) forgetPrice(symbol string) { delete(s.watchlist.wlFeedPrices, symbol) }

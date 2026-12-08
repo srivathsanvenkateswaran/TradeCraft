@@ -18,6 +18,7 @@ import (
 
 	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/desktop/theme"
+	"tradecraft/internal/desktop/watch"
 	"tradecraft/internal/state"
 )
 
@@ -454,24 +455,21 @@ func TestTheChartsFeedPriceWins(t *testing.T) {
 	}))
 	ts.asked(t)
 	ts.awaitQuotes(t)
-	// The chart's feed has a newer price for BTCUSDT, and one for AAPL, which has no quote.
-	ts.watchlist.wlFeedPrices = map[string]float64{"BINANCE:BTCUSDT": 48000, "US:AAPL": 351.5}
-	ts.watchlist.stale = true
-	ts.w.Frame()
-	for ticker, want := range map[string][]string{
-		// The quote's percent, worked out for the feed's price: 48,000 − 48,000 / 0.98.
+	// The chart's feed brings BTCUSDT a newer price.
+	ts.feedTick(t, 48000)
+	// The quote's percent, worked out for the feed's price: 48,000 − 48,000 / 0.98.
+	want := map[string][]string{
 		"BTCUSDT": {"BTCUSDT", "48,000.00", "−979.59", "−2.00%"},
 		"ETHUSDT": {"ETHUSDT", "1,500.00", "14.85", "1.00%"},
-		"AAPL":    {"AAPL", "351.50", "—", "—"},
-	} {
+		"AAPL":    {"AAPL", "—", "—", "—"},
+	}
+	for ticker, want := range want {
 		if got := ts.rowTexts(t, ticker); !slices.Equal(got, want) {
 			t.Errorf("the row of %s says %q, want %q", ticker, got, want)
 		}
 	}
 	// The feed's price flashes as a quote's does.
-	ts.watchlist.wlFeedPrices["BINANCE:BTCUSDT"] = 47990
-	ts.watchlist.stale = true
-	ts.w.Frame()
+	ts.feedTick(t, 47990)
 	start := ts.w.Now()
 	if at, ok := ts.w.Wakeup(); !ok || at.Sub(start) != wlFlashDelay {
 		t.Errorf("a new price of the feed asks for a frame at %v (%v), want %v on", at.Sub(start), ok, wlFlashDelay)
@@ -479,6 +477,33 @@ func TestTheChartsFeedPriceWins(t *testing.T) {
 	ts.w.Advance(wlFlashDelay)
 	if q := ts.rowQuoteOf("BINANCE:BTCUSDT"); q.marked(ts.w.Now()) != 1 || q.rose {
 		t.Errorf("48,000.00 to 47,990.00 is coloured from %d, rose %v; want from 1 as a fall", q.marked(ts.w.Now()), q.rose)
+	}
+	// A symbol without a quote has the feed's price alone once the chart shows it; BTCUSDT, which the chart
+	// has left, keeps the feed's last price until a quote brings a newer one.
+	ts.load("US:AAPL", "1h", defaultBars)
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	ts.feedTick(t, 351.5)
+	want["AAPL"] = []string{"AAPL", "351.50", "—", "—"}
+	want["BTCUSDT"] = []string{"BTCUSDT", "47,990.00", "−979.39", "−2.00%"}
+	for ticker, want := range want {
+		if got := ts.rowTexts(t, ticker); !slices.Equal(got, want) {
+			t.Errorf("with the chart on AAPL the row of %s says %q, want %q", ticker, got, want)
+		}
+	}
+}
+
+// feedTick has the chart's live feed bring a new close p for its last bar, and lays out the frame that
+// takes it.
+func (ts *testShell) feedTick(t *testing.T, p float64) {
+	t.Helper()
+	feeds := ts.data.liveFeeds()
+	if len(feeds) == 0 {
+		t.Fatal("the chart has no feed")
+	}
+	feeds[len(feeds)-1].tick(moved(lastBar(ts), p))
+	ts.w.Frame()
+	if got, ok := ts.price(ts.chart.Data().Symbol); !ok || got != p {
+		t.Fatalf("after the feed's %v the price is %v (%v)", p, got, ok)
 	}
 }
 
@@ -562,13 +587,11 @@ func TestAQuoteAfterTheFeedWins(t *testing.T) {
 	ts, ft := quoteShell(t, twoLists, reply.reply)
 	ts.asked(t)
 	ts.awaitQuotes(t)
-	ts.setPrice("BINANCE:BTCUSDT", 48000) // the feed
-	ts.watchlist.stale = true
-	ts.w.Frame()
+	ts.feedTick(t, 48000)
 	if got := ts.rowTexts(t, "BTCUSDT"); len(got) < 2 || got[1] != "48,000.00" {
 		t.Fatalf("with the feed's price the row says %q", got)
 	}
-	// The chart has left the symbol; the next quote's price is the newer one.
+	// The next quote's price is the newer one.
 	reply.set(map[string]Quote{"BINANCE:BTCUSDT": quote(47500, -1)})
 	ft.tick(5 * time.Second)
 	ts.asked(t)
@@ -577,9 +600,7 @@ func TestAQuoteAfterTheFeedWins(t *testing.T) {
 		t.Errorf("after a new quote the row says %q, want the quote's price", got)
 	}
 	// And a newer price of the feed wins again.
-	ts.setPrice("BINANCE:BTCUSDT", 47600)
-	ts.watchlist.stale = true
-	ts.w.Frame()
+	ts.feedTick(t, 47600)
 	if got := ts.rowTexts(t, "BTCUSDT"); len(got) < 2 || got[1] != "47,600.00" {
 		t.Errorf("after the feed's new price the row says %q", got)
 	}
@@ -591,6 +612,51 @@ func TestAQuoteAfterTheFeedWins(t *testing.T) {
 	if got := ts.rowTexts(t, "BTCUSDT"); !slices.Equal(got, []string{"BTCUSDT", "—", "—", "—"}) {
 		t.Errorf("without a quote the row says %q, want dashes", got)
 	}
+}
+
+// The chart's feed and the quotes both bring prices of the chart's symbol, and its row shows whichever came
+// last, turn after turn: neither holds the row. A quote that hasn't changed brings no price, so it doesn't
+// put an older one back over the feed's; and once the chart has left the symbol, the feed's last price
+// stays only until a quote brings a new one.
+func TestTheFeedAndTheQuotesTakeTurns(t *testing.T) {
+	reply := &changingQuotes{m: map[string]Quote{"BINANCE:BTCUSDT": quote(47000, -2), "BINANCE:ETHUSDT": quote(1500, 1)}}
+	ts, ft := quoteShell(t, twoLists, reply.reply)
+	ts.asked(t)
+	ts.awaitQuotes(t)
+	last := func(when, want string) {
+		t.Helper()
+		if got := ts.rowTexts(t, "BTCUSDT"); len(got) < 2 || got[1] != want {
+			t.Errorf("%s the row of BTCUSDT says %q, want %s", when, got, want)
+		}
+	}
+	quotes := func(btc float64, eth float64) {
+		t.Helper()
+		reply.set(map[string]Quote{"BINANCE:BTCUSDT": quote(btc, -1), "BINANCE:ETHUSDT": quote(eth, 1)})
+		ft.tick(5 * time.Second)
+		ts.asked(t)
+		ts.awaitQuotes(t)
+	}
+	last("at first", "47,000.00")
+	ts.feedTick(t, 48000)
+	last("after the feed's price", "48,000.00")
+	for i, p := range []float64{48100, 48200, 48300} {
+		quotes(p-50, 1500+float64(i))
+		last("after a new quote", watch.FormatPrice(p-50))
+		ts.feedTick(t, p)
+		last("after the feed's next price", watch.FormatPrice(p))
+		// Another symbol's quote changes, BTCUSDT's doesn't: the feed's price stays.
+		quotes(p-50, 1600+float64(i))
+		last("after the same quote again", watch.FormatPrice(p))
+	}
+	// The chart leaves BTCUSDT: its row keeps the feed's last price until the next quote, then follows the
+	// quotes.
+	ts.load("BINANCE:ETHUSDT", "1h", defaultBars)
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	last("with the chart on ETHUSDT", "48,300.00")
+	quotes(47900, 1700)
+	last("after a quote with the chart on ETHUSDT", "47,900.00")
+	quotes(47950, 1700)
+	last("after the next quote", "47,950.00")
 }
 
 // A list shown again has the prices it had at once, before its quotes are asked for again.

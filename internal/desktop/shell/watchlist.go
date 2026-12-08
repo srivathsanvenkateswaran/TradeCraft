@@ -185,19 +185,18 @@ type watchlist struct {
 	unmeasured bool
 
 	// quotes is what the goroutine handed over last, by symbol: the rows' prices (quotes.go). fed is the
-	// rows whose price is the chart's feed's instead, by symbol, and wlFeedPrices the stand-in for that
-	// feed's prices. syms is the symbols of the lists on screen, which the quotes are asked for. flashDue is
-	// when the next flash of a changed price is due, zero for none; now is the frame's time.
-	feed         quoteFeed
-	quotes       map[string]*wlQuote
-	fed          map[string]*wlQuote
-	wlFeedPrices map[string]float64
-	syms         []string
-	all          []string        // the symbols of every list, whose quotes are kept while they are off screen
-	seen         map[string]bool // of syms, while they are made
-	seenAll      map[string]bool // of all
-	flashDue     time.Time
-	now          time.Time
+	// rows whose price is the chart's feed's instead (Shell.price), by symbol. syms is the symbols of the
+	// lists on screen, which the quotes are asked for. flashDue is when the next flash of a changed price is
+	// due, zero for none; now is the frame's time.
+	feed     quoteFeed
+	quotes   map[string]*wlQuote
+	fed      map[string]*wlQuote
+	syms     []string
+	all      []string        // the symbols of every list, whose quotes are kept while they are off screen
+	seen     map[string]bool // of syms, while they are made
+	seenAll  map[string]bool // of all
+	flashDue time.Time
+	now      time.Time
 	// drag is a row being dragged (wldrag.go).
 	drag wlDrag
 
@@ -255,7 +254,9 @@ const (
 func (s *Shell) initWatchlist() {
 	wl := &s.watchlist
 	wl.sortBy, wl.stale = -1, true
-	wl.fed, wl.seen, wl.seenAll, wl.wlFeedPrices = map[string]*wlQuote{}, map[string]bool{}, map[string]bool{}, map[string]float64{} // quotes is nil until the first ones come
+	wl.fed, wl.seen, wl.seenAll = map[string]*wlQuote{}, map[string]bool{}, map[string]bool{} // quotes is nil until the first ones come
+	// New bars on the chart may bring its symbol a new price.
+	s.onBars(func() { s.watchlist.stale = true })
 	wl.feed = quoteFeed{data: s.cfg.Data, wake: s.cfg.Wake, ticker: s.cfg.quoteTicker, visible: s.cfg.Visible}
 	if wl.feed.ticker == nil {
 		wl.feed.ticker = realTicker

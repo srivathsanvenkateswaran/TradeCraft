@@ -36,41 +36,51 @@ type loaded struct {
 //
 // The chart gets a copy of the bars (see chart.SetSeries), because Data may hand out its cache's. Times
 // are shifted to the local time zone unless the state says UTC.
+//
+// The chart's live feed stops here, and the next starts when the bars are on screen (applyLoad).
 func (s *Shell) load(symbol, tf string, bars int) {
-	data, now, utc := s.cfg.Data, s.cfg.Now, s.shown.UTC
+	s.stopFeed()
+	utc := s.shown.UTC
 	s.asked, s.loadErr, s.loading = loadKey{symbol, tf}, nil, true
 	if d := s.chart.Data(); d == nil || len(d.Bars) == 0 {
 		s.chart.SetSeries(&chart.Data{Symbol: symbol, Tf: tf})
 	}
 	s.loads.Start(symbol+" "+tf, func(ctx context.Context) (*loaded, error) {
-		ch, err := data.Candles(ctx, symbol, tf, bars)
-		if err != nil {
-			return nil, err
-		}
-		// The chart's timeframe is what came back, or what was asked for if that says nothing usable.
-		t, perr := series.ParseTf(ch.Tf)
-		if perr != nil {
-			ch.Tf = tf
-			t, _ = series.ParseTf(tf)
-		}
-		if ch.Symbol == "" {
-			ch.Symbol = symbol
-		}
-		kept, dropped := cleanBars(slices.Clone(ch.Candles))
-		if len(kept) == 0 && dropped > 0 {
-			// Bars came, but none can be drawn: that is a fault of the data, not a market without any.
-			return nil, fmt.Errorf("%d bars had no price", dropped)
-		}
-		intraday := t.Seconds < 86400
-		d := &chart.Data{
-			Symbol: ch.Symbol, Tf: ch.Tf, Provider: ch.Provider, Bars: kept,
-			Time: scale.TimeFormat{TimeVisible: intraday, SecondsVisible: t.Seconds < 60},
-		}
-		if !utc {
-			d.Shift = scale.Shift(intraday, now())
-		}
-		return &loaded{asked: symbol, data: d, dropped: dropped}, nil
+		return s.fetch(ctx, symbol, tf, bars, utc)
 	})
+}
+
+// fetch is a load's work, on the load's goroutine: up to bars bars of symbol on tf from Data, made into
+// the chart's data, with times shifted to the local time zone unless utc.
+func (s *Shell) fetch(ctx context.Context, symbol, tf string, bars int, utc bool) (*loaded, error) {
+	data, now := s.cfg.Data, s.cfg.Now
+	ch, err := data.Candles(ctx, symbol, tf, bars)
+	if err != nil {
+		return nil, err
+	}
+	// The chart's timeframe is what came back, or what was asked for if that says nothing usable.
+	t, perr := series.ParseTf(ch.Tf)
+	if perr != nil {
+		ch.Tf = tf
+		t, _ = series.ParseTf(tf)
+	}
+	if ch.Symbol == "" {
+		ch.Symbol = symbol
+	}
+	kept, dropped := cleanBars(slices.Clone(ch.Candles))
+	if len(kept) == 0 && dropped > 0 {
+		// Bars came, but none can be drawn: that is a fault of the data, not a market without any.
+		return nil, fmt.Errorf("%d bars had no price", dropped)
+	}
+	intraday := t.Seconds < 86400
+	d := &chart.Data{
+		Symbol: ch.Symbol, Tf: ch.Tf, Provider: ch.Provider, Bars: kept,
+		Time: scale.TimeFormat{TimeVisible: intraday, SecondsVisible: t.Seconds < 60},
+	}
+	if !utc {
+		d.Shift = scale.Shift(intraday, now())
+	}
+	return &loaded{asked: symbol, data: d, dropped: dropped}, nil
 }
 
 // cleanBars is bars without those whose open, high, low or close isn't a finite number (1a Ruling KK):
@@ -108,6 +118,9 @@ func (s *Shell) applyLoad() bool {
 		logf("%s on %s: %d bars without a price were left out", l.data.Symbol, l.data.Tf, l.dropped)
 	}
 	s.chart.SetSeries(l.data)
+	if len(l.data.Bars) > 0 {
+		s.startFeed(l.data)
+	}
 	if got := l.data.Symbol; got != l.asked && s.shown.Symbol == l.asked {
 		// The shown view has it first, so that the write doesn't load the chart again.
 		s.shown.Symbol, s.asked.symbol = got, got

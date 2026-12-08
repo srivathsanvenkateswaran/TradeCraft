@@ -13,8 +13,13 @@
 // the types from the Store.
 //
 // The shell's methods are called on the goroutine that lays it out, except Pinch, which may be called on
-// any. Nothing that can wait runs there: loads and saves run on goroutines that end with one Config.Wake.
-// The shell asks for no frame of its own, but one when a changed price in the watchlist is to be coloured.
+// any. Nothing that can wait runs there. These ask for frames, each with one Config.Wake: a load or a
+// reload that ended on its goroutine; the chart's live feed, once for the updates that came
+// before a frame; and the chart, when a goroutine has rebuilt the display of Heikin Ashi, Renko, line
+// break, range bars, Kagi or point & figure after live bars (chart.Chart.Wake). The shell asks for no
+// frame of its own, but for one at the end of the second for which one of the last five types holds live
+// bars, one when bars found missing may be loaded again, and one when a changed price in the watchlist is
+// to be coloured.
 package shell
 
 import (
@@ -87,6 +92,8 @@ type Shell struct {
 	// msgButton is the button under the chart area's message, which opens symbol search.
 	msgButton kit.Button
 
+	live liveChart // live.go
+
 	prefs   *prefsKeeper
 	regions regions // of the last Layout
 
@@ -136,10 +143,13 @@ func New(cfg Config) *Shell {
 	s.shaper = text.NewShaper(text.NoSystemFonts(), text.WithCollection(fonts.Collection()))
 	s.chart = chart.New(s.shaper, chart.ThemeFor(theme.Dark))
 	s.chart.SetClock(cfg.Now)
+	// Renko and the other types rebuilt from all raw bars do that on a goroutine after a live update.
+	s.chart.Wake = cfg.Wake
 	// The shell reads ⌥L, ⌥P, ⌥I and ⌥R itself (Task 23), so that they don't fire while a text field has
 	// the keyboard.
 	s.chart.Shortcuts = false
 	s.loads.Timeout, s.loads.Wake = loadTimeout, cfg.Wake
+	s.live.reloads.Timeout, s.live.reloads.Wake = loadTimeout, cfg.Wake
 	s.header.checks.Timeout, s.header.checks.Wake = sourcesTimeout, cfg.Wake
 	// Changes made elsewhere (a browser tab, the CLI) reach the window at its next frame.
 	s.unsubscribe = cfg.State.Subscribe(s.stateChanged)
@@ -164,6 +174,7 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	if s.applyLoad() {
 		s.loading = false
 	}
+	s.applyLive(gtx)
 	s.chart.Loading = s.loading
 	if s.loading {
 		// The chart asks for its dots' next frame too, but not while a modal popup lays it out disabled.
@@ -209,16 +220,20 @@ func (s *Shell) applyPinches() {
 	}
 }
 
-// Close cancels the load in flight, stops listening to the state and saves the preferences. It doesn't
-// close the State: whoever made it does. Calling it again does nothing.
+// Close stops the chart's live feed, cancels the load, the sources check, the search and the watchlist's
+// symbol checks and quote requests in flight, stops the chart's rebuild under way, stops listening to the state and saves the preferences. Everything that
+// asks Data stops here, the feed first, so that the caller can stop the server after. It doesn't close
+// the State: whoever made it does. Calling it again does nothing.
 func (s *Shell) Close() {
 	s.closeOnce.Do(func() {
 		s.unsubscribe()
+		s.stopFeed()
 		s.loads.Stop()
 		s.header.checks.Stop()
 		s.search.runs.Stop()
 		s.watchlist.resolves.stop()
 		s.watchlist.feed.stop()
+		s.chart.Close()
 		s.prefs.close()
 	})
 }

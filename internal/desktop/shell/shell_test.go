@@ -81,6 +81,9 @@ type fakeData struct {
 	quotes func(syms []string) (map[string]Quote, error)
 	asked  [][]string
 	quoted chan []string
+	// feeds is what Live returned, in order (live_test.go); with noLive it returns nil.
+	feeds  []*fakeFeed
+	noLive bool
 }
 
 // setSources sets what Sources returns from now on.
