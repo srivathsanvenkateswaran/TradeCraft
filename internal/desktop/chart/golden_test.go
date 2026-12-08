@@ -1364,17 +1364,41 @@ func TestCrosshairMarkerPixels(t *testing.T) {
 // A line is drawn as pieces that overlap on the inner side of each bend, in one path (see
 // strokePieces). That needs Gio to fill what more than one of them covers. If a new version of Gio
 // fills by another rule, the bends get holes and this fails.
+//
+// A study's line has several pieces in a polygon, which covers the inner side of a sharp bend twice itself.
+// The third line here is one through the closes.
 func TestLinesAreSolidInBends(t *testing.T) {
-	for _, typ := range []Type{Line, StepLine} {
+	for _, typ := range []Type{Line, StepLine, Candles} {
 		for _, z := range zooms {
-			t.Run(fmt.Sprintf("%s %v", typ.ID(), z), func(t *testing.T) {
+			name := typ.ID()
+			if typ == Candles {
+				name = "study"
+			}
+			t.Run(fmt.Sprintf("%s %v", name, z), func(t *testing.T) {
 				c := goldenChart(goldenCase{Type: typ, Theme: Dark})
+				if typ == Candles {
+					closes := make([]float64, len(c.disp.bars))
+					for i, b := range c.disp.bars {
+						closes[i] = b.Close
+					}
+					c.SetLines([]Overlay{{Label: "Close", Color: Dark.Accent, Width: 2, Values: closes}})
+				}
 				var ops op.Ops
 				size := z.layout(t, c, &ops, goldenSize)
 				f := &c.last
 				ops.Reset()
 				paint.FillShape(&ops, Dark.Bg, clip.Rect{Max: size}.Op())
-				c.drawLine(&ops, f)
+				if typ == Candles {
+					c.studyLine(&ops, f, &c.studies[0].Series[0])
+					// Only pieces that are close together are one polygon (see strokePieces).
+					n, pieces := len(c.batch.pieces), f.dhi-f.dlo
+					t.Logf("%d polygons for %d pieces", n, pieces)
+					if n == 0 || z.spacing != 0 && n*3 > pieces*2 {
+						t.Fatalf("%d polygons for %d pieces", n, pieces)
+					}
+				} else {
+					c.drawLine(&ops, f)
+				}
 				img := goldentest.Render(t, &ops, size)
 
 				// How many pieces cover each of 5 × 5 points in every pixel, from corner to corner.
@@ -1389,8 +1413,10 @@ func TestLinesAreSolidInBends(t *testing.T) {
 						for x := max(0, int(lo.X)-1); x < min(w, int(hi.X)+1); x++ {
 							for k := range 25 {
 								p := f32.Pt(float32(x)+float32(k%5)/4, float32(y)+float32(k/5)/4)
-								if winding(poly, p) != 0 {
-									cover[y*w+x][k]++
+								if n := winding(poly, p); n > 0 {
+									cover[y*w+x][k] += uint8(n)
+								} else if n < 0 {
+									t.Fatalf("%v goes round %v the other way", poly, p)
 								}
 							}
 						}
