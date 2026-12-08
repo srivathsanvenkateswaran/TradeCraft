@@ -513,9 +513,13 @@ func TestNextIsTheNewBaseline(t *testing.T) {
 	clock.Advance(400 * ms)
 	sent(t, srv, `{"settings":{"theme":"light"}}`)
 	srv.Let(1)
-	s.Update("page", func(st *state.State) { st.Settings.Theme = ptr("light") })
+	// What was sent isn't sent again with the next edit.
+	s.Update("page", func(st *state.State) {
+		st.Settings.Theme = ptr("light")
+		st.Layout = ptr("2v")
+	})
 	clock.Advance(60 * sec)
-	sent(t, srv, `{"settings":{"theme":"light"}}`)
+	sent(t, srv, `{"settings":{"theme":"light"}}`, `{"layout":"2v"}`)
 }
 
 // Go has no undefined: a key that the state doesn't have isn't sent.
