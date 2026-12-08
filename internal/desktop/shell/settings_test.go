@@ -287,7 +287,6 @@ func TestOtherSettingsSurvive(t *testing.T) {
 func TestSettingsPreview(t *testing.T) {
 	ist := time.FixedZone("", 5*3600+1800)
 	ts := clockShell(t, hourly, ist, closedBars, image.Pt(1280, 800), 1)
-	waitForLoad(t, ts.Shell, ts.w, ts.data)
 	press(t, ts.w, settingsName)
 	ts.w.Frame()
 	writes := 0
@@ -930,7 +929,6 @@ func TestSettingsFloat(t *testing.T) {
 func TestSettingsAtRest(t *testing.T) {
 	quiet(t)
 	ts := clockShell(t, hourly, time.UTC, closedBars, image.Pt(1280, 800), 1)
-	waitForLoad(t, ts.Shell, ts.w, ts.data)
 	waitForStudies(t, ts)
 	ts.cfg.DataDir = "/tmp/x/data"
 	for range 3 {
