@@ -216,27 +216,45 @@ func (s *State) Marshal() ([]byte, error) {
 // what a page compares with what the server has, to send only what it changed. Drawings that aren't an
 // object (null, in a file from elsewhere) are in neither. The only error is a raw value that isn't JSON.
 func (s *State) Parts() (keys, drawings map[string]json.RawMessage, err error) {
+	return s.parts(false)
+}
+
+// Settle is Parts for a state that was just edited. s also forgets every value that didn't fit its type
+// and that the edit put a fitting one in the place of, as a Store's Update does: the parts don't have it,
+// and without this it would be back when its replacement is deleted. On an error s is as it was.
+func (s *State) Settle() (keys, drawings map[string]json.RawMessage, err error) {
+	return s.parts(true)
+}
+
+func (s *State) parts(forget bool) (keys, drawings map[string]json.RawMessage, err error) {
 	keys, drawings = map[string]json.RawMessage{}, map[string]json.RawMessage{}
+	var replaced, symbols []string // the keys and symbols whose value replaces one that didn't fit
 	fail := func(key string, w *writer) {
 		if w.err != nil && err == nil {
 			err = fmt.Errorf("%s: %w", key, w.err)
 		}
 	}
-	eachMember(s, func(key string, _ bool, write func(*writer)) {
+	eachMember(s, func(key string, replaces bool, write func(*writer)) {
 		if key == "drawings" {
 			return
 		}
-		w := &writer{}
+		w := &writer{replaced: replaces}
 		write(w)
 		fail(key, w)
 		keys[key] = w.b
+		if w.replaced {
+			replaced = append(replaced, key)
+		}
 	})
+	list := listCodec(recordCodec[Drawing]())
 	if o := s.Drawings; o != nil {
-		list := listCodec(recordCodec[Drawing]())
 		for _, sym := range o.keys {
 			w := &writer{}
 			if v, ok := o.vals[sym]; ok {
 				list.write(w, v)
+				if w.replaced || isOdd(o.odd[sym]) {
+					symbols = append(symbols, sym)
+				}
 			} else {
 				w.raw(o.odd[sym])
 			}
@@ -246,6 +264,20 @@ func (s *State) Parts() (keys, drawings map[string]json.RawMessage, err error) {
 	}
 	if err != nil {
 		return nil, nil, err
+	}
+	if forget {
+		// Read them again from what was written, which has only the values that fit.
+		fields, extra := s.fields()
+		for _, k := range replaced {
+			setMember(fields, extra, k, bytes.Clone(keys[k]))
+		}
+		for _, sym := range symbols {
+			s.Drawings.vals[sym], _ = list.read(drawings[sym])
+			delete(s.Drawings.odd, sym)
+		}
+		if s.Drawings != nil && isOdd(s.Extra["drawings"]) {
+			delete(s.Extra, "drawings") // drawings that weren't an object, under the ones there are now
+		}
 	}
 	return keys, drawings, nil
 }

@@ -113,6 +113,12 @@ func (p parts) of(id part) map[string]json.RawMessage {
 
 func (p parts) clone() parts { return parts{maps.Clone(p.keys), maps.Clone(p.drawings)} }
 
+// settled is partsOf for a state that was just edited (see state.Settle).
+func settled(st *state.State) (parts, error) {
+	keys, drawings, err := st.Settle()
+	return parts{keys, drawings}, err
+}
+
 func partsOf(st *state.State) (parts, error) {
 	keys, drawings, err := st.Parts()
 	return parts{keys, drawings}, err
@@ -215,7 +221,7 @@ func (s *Store) update(origin string, fn func(*state.State)) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	fn(s.state)
-	now, err := partsOf(s.state)
+	now, err := settled(s.state)
 	if err != nil {
 		s.state = restored(s.now)
 		return fmt.Errorf("a change can't be saved and is undone: %w", err)

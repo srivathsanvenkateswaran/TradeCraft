@@ -805,3 +805,56 @@ func marshalCompact(t *testing.T, s *State) []byte {
 	}
 	return out.Bytes()
 }
+
+func TestSettleForgetsWhatWasReplaced(t *testing.T) {
+	const in = `{"layout":5,"active":"x","drawings":{"A":{"old":1},"B":[{"id":7,"points":[]}],"C":3},"watchlists":{"Main":7,"Other":[]},"settings":{"theme":1}}`
+	// Parts changes nothing.
+	st := parse(t, in)
+	st.Layout = ptr("2")
+	st.Drawings.Set("A", []Drawing{})
+	if _, _, err := st.Parts(); err != nil {
+		t.Fatal(err)
+	}
+	st.Layout = nil
+	st.Drawings.Delete("A")
+	if !sameJSON(t, marshal(t, st), in) {
+		t.Errorf("after Parts: %s", marshal(t, st))
+	}
+
+	st = parse(t, in)
+	st.Layout = ptr("2")
+	st.Drawings.Set("A", []Drawing{{ID: ptr("a")}})
+	ds, _ := st.Drawings.Get("B")
+	ds[0].ID = ptr("b")
+	st.Watchlists.Set("Main", []string{"US:AAPL"})
+	st.Settings.Theme = ptr("dark")
+	keys, drawings, err := st.Settle()
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys["drawings"] = Join(drawings)
+	const want = `{"layout":"2","active":"x","drawings":{"A":[{"id":"a"}],"B":[{"id":"b","points":[]}],"C":3},"watchlists":{"Main":["US:AAPL"],"Other":[]},"settings":{"theme":"dark"}}`
+	if !sameJSON(t, Join(keys), want) || !sameJSON(t, marshal(t, st), want) {
+		t.Errorf("%s\n%s", Join(keys), marshal(t, st))
+	}
+	// What was replaced doesn't come back, and what wasn't is still there.
+	st.Layout, st.Settings.Theme = nil, nil
+	st.Drawings.Delete("A")
+	ds, _ = st.Drawings.Get("B")
+	ds[0].ID = nil
+	st.Watchlists.Delete("Main")
+	if got := marshal(t, st); !sameJSON(t, got, `{"active":"x","drawings":{"B":[{"points":[]}],"C":3},"watchlists":{"Other":[]},"settings":{}}`) {
+		t.Errorf("%s", got)
+	}
+	// An error leaves the state as it was.
+	st = parse(t, in)
+	st.Layout = ptr("2")
+	st.Paper = json.RawMessage(`{"cash":`)
+	if _, _, err := st.Settle(); err == nil {
+		t.Fatal("no error")
+	}
+	st.Layout, st.Paper = nil, nil
+	if !sameJSON(t, marshal(t, st), in) {
+		t.Errorf("after an error: %s", marshal(t, st))
+	}
+}

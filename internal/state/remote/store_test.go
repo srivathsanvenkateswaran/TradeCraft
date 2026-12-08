@@ -771,3 +771,29 @@ func TestAResyncWhileOnErrorRuns(t *testing.T) {
 	clock.Advance(10 * 60 * sec)
 	askedIs(t, srv, nil)
 }
+
+// A file from elsewhere has values that don't fit their types, which the state keeps. Once the page has
+// put a fitting value in their place they are gone, also when that value is deleted afterwards.
+func TestAnOddValueDoesntComeBack(t *testing.T) {
+	s, srv, clock, _ := page(t, `{"layout":5,"drawings":{"A":{"old":1},"B":[]},"watchlists":{"Main":7,"Other":[]}}`)
+	s.Update("page", func(st *state.State) {
+		st.Layout = ptr("2")
+		st.Drawings.Set("A", []state.Drawing{{ID: ptr("a")}})
+		st.Watchlists.Set("Main", []string{"US:AAPL"})
+	})
+	clock.Advance(400 * ms)
+	sent(t, srv, `{"layout":"2","drawings":{"A":[{"id":"a"}]},"watchlists":{"Main":["US:AAPL"],"Other":[]}}`)
+	srv.Let(1)
+	s.Update("page", func(st *state.State) {
+		st.Layout = nil
+		st.Drawings.Delete("A")
+		st.Watchlists.Delete("Main")
+	})
+	clock.Advance(400 * ms)
+	if got := srv.Patches(); len(got) != 2 || got[1] != `{"layout":null,"watchlists":{"Other":[]},"drawings":{"A":null}}` {
+		t.Fatalf("PATCHes %q", got)
+	}
+	srv.Let(1)
+	same(t, "the page", view(s), `{"drawings":{"B":[]},"watchlists":{"Other":[]}}`)
+	same(t, "the server", srv.Stored(), `{"layout":null,"drawings":{"B":[]},"watchlists":{"Other":[]}}`)
+}
