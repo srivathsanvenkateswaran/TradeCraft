@@ -62,6 +62,9 @@ func (s *Store) save() {
 	s.spawn(func() {
 		err := s.ready(context.Background())
 		s.mu.Lock()
+		if errors.As(err, new(errForeign)) {
+			s.foreign = true // until a Resync finds the page's own server again
+		}
 		if err == nil {
 			// Leave may have sent the changes meanwhile. Its end looks at what came after them.
 			if s.underway.all > 0 {
@@ -79,6 +82,10 @@ func (s *Store) save() {
 // Leave is for when the page may be gone in a moment: it sends the changes without waiting for anything.
 // False when they can still get lost, because saving fails or the browser drops the request with the page.
 //
+// When the store knows that the server has another data folder than the page's, Leave sends nothing
+// without asking first, as a save does: the page's lists would replace the other folder's. An edit is
+// then one that can get lost.
+//
 // This is the one place that sends a PATCH while another may be under way. The server takes them in the
 // order in which it has read them, so if it reads a large first one more slowly than the second, and
 // both have the same key, the older value stays. Preventing that takes numbered requests and a server
@@ -86,7 +93,7 @@ func (s *Store) save() {
 func (s *Store) Leave() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.failing {
+	if s.failing || s.foreign {
 		s.save()
 	} else if s.dirty {
 		// The body is made and counted here, before Leave returns, and the request starts on a goroutine
@@ -98,7 +105,7 @@ func (s *Store) Leave() bool {
 			})
 		}
 	}
-	return !s.failing && s.underway.others == 0
+	return !s.failing && !(s.foreign && s.dirty) && s.underway.others == 0
 }
 
 // ready is nil when the server can be given this page's changes. It may have been started again since

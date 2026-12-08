@@ -658,3 +658,52 @@ func TestManyAtOnce(t *testing.T) {
 		t.Errorf("a page sent something after its look:\n%s\n%s", want, got)
 	}
 }
+
+// The store knows that the server has another data folder, and the user was told to reload. An edit just
+// before that reload must not go there with the page: Leave asks first, as a save does, and says that the
+// edit can get lost.
+func TestLeavingAServerWithAnotherFolder(t *testing.T) {
+	for _, found := range []string{"by a Resync", "by a save"} {
+		s, srv, clock, said := page(t, base)
+		srv.mu.Lock()
+		srv.health = Health{DataDirID: "e1", DataDir: "/e", DrawingsBySymbol: true}
+		srv.mu.Unlock()
+		want := `{"watchlists":{"Mine":["US:AAPL"]}}`
+		if found == "by a Resync" {
+			s.Resync()
+			view(s)
+			if !s.Leave() {
+				t.Errorf("%s: a page without edits can go", found)
+			}
+		} else {
+			set(s, `{"layout":"2"}`)
+			clock.Advance(400 * ms)
+			want = `{"layout":"2","watchlists":{"Mine":["US:AAPL"]}}`
+		}
+		if len(*said) != 1 {
+			t.Fatalf("%s: said %q", found, *said)
+		}
+		set(s, `{"watchlists":{"Mine":["US:AAPL"]}}`)
+		if s.Leave() {
+			t.Errorf("%s: the edit has nowhere to go", found)
+		}
+		sent(t, srv)
+		same(t, found+": the other folder", srv.Stored(), base)
+		if s.Leave() {
+			t.Errorf("%s: the second time", found)
+		}
+		sent(t, srv)
+		// The first folder is back.
+		srv.mu.Lock()
+		srv.health = Health{DataDirID: "d1", DataDir: "/d", DrawingsBySymbol: true}
+		srv.mu.Unlock()
+		s.Resync()
+		clock.Advance(60 * sec)
+		sent(t, srv, want)
+		srv.Let(1)
+		if !s.Leave() {
+			t.Errorf("%s: it is saved", found)
+		}
+		same(t, found+": the page", view(s), srv.Stored())
+	}
+}
