@@ -62,7 +62,8 @@ type TextField struct {
 	submittedText               string
 	keyed                       bool // a key reached the field since Layout last looked: it hides the tooltip
 
-	edits []EditCommand // from FocusSet.Do, for the next update
+	edits    []EditCommand // from FocusSet.Do, for the next update
+	replaces []string      // from FocusSet.Replace, for the next update
 
 	past          []version // the texts since the last SetText, for undo and redo
 	at            int       // the one in past that the field has
@@ -251,7 +252,13 @@ func (f *TextField) takeFocus(gtx layout.Context, fs *FocusSet) {
 		f.editor.SetCaret(f.editor.Len(), 0)
 	}
 	f.comes(gtx)
+	f.grab(gtx)
+}
+
+// grab asks for the keyboard. In a page the browser's focus comes with it (showKeyboard).
+func (f *TextField) grab(gtx layout.Context) {
 	gtx.Execute(key.FocusCmd{Tag: &f.editor})
+	showKeyboard(gtx)
 }
 
 // comes remembers that the field asks for the focus in this frame, and gets it with the next one at the latest.
@@ -395,9 +402,14 @@ func (f *TextField) update(gtx layout.Context) {
 	// The menu's commands, also after the letters. A field that lost the focus since doesn't do them.
 	edits := f.edits
 	f.edits = nil
+	replaces := f.replaces
+	f.replaces = nil
 	if f.Focused(gtx) {
 		for _, c := range edits {
 			f.edit(gtx, c)
+		}
+		for _, text := range replaces {
+			f.replace(text)
 		}
 	}
 	f.point(mouse)
@@ -414,7 +426,10 @@ func (f *TextField) readKeys(gtx layout.Context) (actions []func()) {
 		mod = key.ModCommand
 	}
 	e := &f.editor
+	clipboard := clipboardKeys(e)
 	filters := [...]event.Filter{
+		// Before the editor reads them, which would ask Gio for the clipboard.
+		clipboard[0], clipboard[1], clipboard[2],
 		key.Filter{Focus: e, Name: key.NameEscape},
 		key.Filter{Focus: e, Name: key.NameReturn, Required: key.ModShift}, // the editor types a space
 		key.Filter{Focus: e, Name: key.NameEnter, Required: key.ModShift},
@@ -426,13 +441,14 @@ func (f *TextField) readKeys(gtx layout.Context) (actions []func()) {
 		nil,
 		nil,
 	}
+	const spare = len(filters) - 4
 	if mac {
-		filters[6] = key.Filter{Focus: e, Name: key.NameLeftArrow, Required: mod, Optional: key.ModShift}
-		filters[7] = key.Filter{Focus: e, Name: key.NameRightArrow, Required: mod, Optional: key.ModShift}
+		filters[spare] = key.Filter{Focus: e, Name: key.NameLeftArrow, Required: mod, Optional: key.ModShift}
+		filters[spare+1] = key.Filter{Focus: e, Name: key.NameRightArrow, Required: mod, Optional: key.ModShift}
 	}
 	if f.Stepper && f.Numeric {
-		filters[8] = key.Filter{Focus: e, Name: key.NameUpArrow}
-		filters[9] = key.Filter{Focus: e, Name: key.NameDownArrow}
+		filters[spare+2] = key.Filter{Focus: e, Name: key.NameUpArrow}
+		filters[spare+3] = key.Filter{Focus: e, Name: key.NameDownArrow}
 	}
 	for {
 		ev, ok := gtx.Event(filters[:]...)
@@ -479,6 +495,11 @@ func (f *TextField) readKeys(gtx layout.Context) (actions []func()) {
 				}
 			case key.NameDeleteForward:
 				do = func() { f.remove(wordEnd) }
+			default:
+				// A page's ⌘C, ⌘X and ⌘V: the browser's copy, cut and paste events do the work
+				// (FocusSet.Selected and Replace).
+				f.keyed = true
+				continue
 			}
 			actions = append(actions, do)
 		}
@@ -486,6 +507,22 @@ func (f *TextField) readKeys(gtx layout.Context) (actions []func()) {
 }
 
 func (f *TextField) submit() { f.submitted, f.submittedText = true, f.text }
+
+// replace is what FocusSet.Replace asked for: text over the selection or at the caret, cut like what Gio's
+// clipboard brings, or with no text the selection taken out.
+func (f *TextField) replace(text string) {
+	if text == "" {
+		if start, end := f.editor.Selection(); start != end {
+			f.editor.Delete(1)
+			f.edited()
+		}
+		return
+	}
+	if most := maxRunes * utf8.UTFMax; len(text) > most {
+		text = text[:most] // the editor is slow with more
+	}
+	f.insert(strings.ToValidUTF8(text, ""))
+}
 
 // moveTo moves the caret to a place in the text. With extend the other end of the selection stays.
 func (f *TextField) moveTo(to int, extend bool) {
@@ -665,7 +702,7 @@ func (f *TextField) readPointer(gtx layout.Context) (m fieldMouse) {
 					f.steps--
 				}
 				f.clicks, f.keyed = 0, true
-				gtx.Execute(key.FocusCmd{Tag: &f.editor})
+				f.grab(gtx)
 				break
 			}
 			if f.clicks > 0 && e.Time-f.pressedAt < doubleClick {
@@ -680,7 +717,7 @@ func (f *TextField) readPointer(gtx layout.Context) (m fieldMouse) {
 			}
 			m = fieldMouse{pressed: true, onText: at.In(f.inner), shift: e.Modifiers == key.ModShift, pressX: at.X}
 			if !m.onText {
-				gtx.Execute(key.FocusCmd{Tag: &f.editor})
+				f.grab(gtx)
 			}
 		case pointer.Drag:
 			if f.dragging {
@@ -754,6 +791,7 @@ func (f *TextField) Layout(gtx layout.Context, th *Theme, fs *FocusSet) layout.D
 	f.host = th.Host
 	fs.add(gtx, f)
 	f.takeFocus(gtx, fs)
+	fs.hand(gtx, f)
 	f.update(gtx)
 	if f.keyed {
 		f.keyed = false
@@ -850,6 +888,7 @@ func (f *TextField) Layout(gtx layout.Context, th *Theme, fs *FocusSet) layout.D
 	if f.stepping() {
 		f.layoutSteps(gtx, th, size)
 	}
+	fs.laidOut(gtx, f)
 
 	return layout.Dimensions{Size: size, Baseline: size.Y - top - ascent}
 }
