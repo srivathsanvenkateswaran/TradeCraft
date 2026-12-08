@@ -143,13 +143,16 @@ func (s *Shell) initChartSettings() {
 	}
 }
 
-// openChartSettings opens the Settings dialog on the section it was last on, with what the state has. While
-// it is open, or a modal dialog is, it does nothing.
+// openChartSettings opens the Settings dialog on the section it was last on, with what the state has, and
+// closes the menus and cards that are open. While it is open, or a modal dialog is, it does nothing.
 func (s *Shell) openChartSettings() {
 	d := &s.chartSettings
 	if s.host.Modal() || d.dialog.IsOpen(&s.host) {
 		return
 	}
+	// From the menu bar no press has closed them, and one in the card wouldn't: it doesn't reach what is
+	// under the card.
+	s.host.CloseAll()
 	if s.dirty.Load() {
 		s.sync()
 	}
@@ -224,7 +227,8 @@ func (n numberField) take() bool {
 }
 
 // chartSettingsClosed is what the dialog does when it closes, however it does: Cancel shows the state again,
-// anything else takes the numbers still in the fields and writes what was changed.
+// anything else, the window's own close too, takes the numbers still in the fields and writes what was
+// changed.
 func (s *Shell) chartSettingsClosed() {
 	d := &s.chartSettings
 	if !d.previewing {

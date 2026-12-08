@@ -258,6 +258,14 @@ func (s *Shell) applyPinches() {
 	}
 }
 
+// keepOpenSettings closes the chart's and an indicator's settings as their Ok does. Both write what was
+// changed only when they close, and the chart has been showing it: a window that goes keeps it, as
+// tradingview.com keeps a change from when it is made.
+func (s *Shell) keepOpenSettings() {
+	s.closeSettings(true)
+	s.chartSettings.dialog.Close(&s.host)
+}
+
 // Chart is the chart on screen. The desktop's measurement hooks (cmd/tradecraft-desktop/diag.go) pan and
 // zoom it by script; nothing else outside the shell should change it.
 func (s *Shell) Chart() *chart.Chart { return s.chart }
@@ -273,14 +281,16 @@ func (s *Shell) Settled() bool {
 	return s.chart.Data() != nil && !s.loads.Busy() && !s.dirty.Load() && !st.runs.Busy() && !st.due && !st.rerun.Load()
 }
 
-// Close stops the chart's live feed, cancels the load, the sources check, the search, the indicators'
-// run and the watchlist's symbol checks and quote requests in flight, stops the chart's rebuild under
-// way, stops listening to the state and saves the preferences. Everything that asks Data stops here, the
-// feed first, so that the caller can stop the server after. It doesn't close the State: whoever made it
-// does. Calling it again does nothing.
+// Close keeps what an open settings dialog shows on the chart (keepOpenSettings). Then it stops the chart's
+// live feed, cancels the load, the sources check, the search, the indicators' run and the watchlist's symbol
+// checks and quote requests in flight, stops the chart's rebuild under way, stops listening to the state and
+// saves the preferences. Everything that asks Data stops here, the feed first, so that the caller can stop
+// the server after. It doesn't close the State: whoever made it does, and only after this, which may write
+// it. Calling it again does nothing.
 func (s *Shell) Close() {
 	s.closeOnce.Do(func() {
 		s.unsubscribe()
+		s.keepOpenSettings() // before the stops: a number of bars that is kept starts a load
 		s.stopFeed()
 		s.loads.Stop()
 		s.header.checks.Stop()

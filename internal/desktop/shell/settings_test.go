@@ -420,6 +420,113 @@ func TestClosingKeeps(t *testing.T) {
 	}
 }
 
+// A window that closes with the dialog open (⌘Q, its close button, a signal) keeps the changes the chart is
+// showing, in one write, as the dialog's own close does. The number in a field that is being typed in is
+// taken as when the field is left.
+func TestClosingTheWindowKeepsTheSettings(t *testing.T) {
+	for _, tc := range []struct{ name, typed, look string }{
+		{"a checkbox", "", `{"grid":"horz"}`},
+		{"and a number being typed", "35", `{"grid":"horz","marginTop":35}`},
+		{"and one over the most", "70", `{"grid":"horz","marginTop":50}`},
+		{"and no number", "-", `{"grid":"horz"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ts := settingsShell(t, "")
+			writes := 0
+			defer ts.store.Subscribe(func(state.Change) { writes++ })()
+			ts.section(t, "Canvas")
+			press(t, ts.w, "Vertical grid lines")
+			if tc.typed != "" {
+				card := ts.chartSettings.dialog.Rect()
+				row, ok := findIn(ts.w, card, "Top")
+				col, ok2 := findIn(ts.w, card, "Bottom")
+				if !ok || !ok2 {
+					t.Fatal("the dialog has no margins")
+				}
+				ts.w.Click(float32(col.Max.X+20+30), float32(row.Min.Y+row.Max.Y)/2)
+				ts.Do(CmdSelectAll)
+				ts.w.Frame()
+				ts.w.Type(tc.typed)
+				ts.w.Frame()
+				if got := ts.chartSettings.top.Text(); got != tc.typed {
+					t.Fatalf("the field has %q, want %q", got, tc.typed)
+				}
+			}
+			if !ts.chart.NoVertGrid || writes != 0 {
+				t.Fatalf("before the close the vertical lines are gone: %v, writes: %d", ts.chart.NoVertGrid, writes)
+			}
+			ts.Close()
+			got := ts.settingsJSON(t)
+			if same, _ := state.SameJSON(got["look"], []byte(tc.look)); !same || len(got) != 1 {
+				t.Errorf("after the window closed the settings are %s, want the look %s alone", got, tc.look)
+			}
+			if writes != 1 {
+				t.Errorf("closing the window wrote the state %d times, want once", writes)
+			}
+			ts.Close()
+			if writes != 1 {
+				t.Errorf("a second Close wrote the state: %d writes", writes)
+			}
+		})
+	}
+}
+
+// A window that closes writes nothing when nothing was changed in the open dialog, or when Cancel had put
+// the changes back. A number of bars that is kept then loads nothing more.
+func TestClosingTheWindowWritesOnlyChanges(t *testing.T) {
+	ts := settingsShell(t, "")
+	writes := 0
+	defer ts.store.Subscribe(func(state.Change) { writes++ })()
+	ts.Close()
+	if writes != 0 {
+		t.Errorf("closing the window with an untouched dialog wrote the state %d times", writes)
+	}
+
+	ts = settingsShell(t, "")
+	defer ts.store.Subscribe(func(state.Change) { writes++ })()
+	ts.section(t, "Canvas")
+	press(t, ts.w, "Vertical grid lines")
+	press(t, ts.w, "Cancel")
+	ts.Close()
+	if writes != 0 {
+		t.Errorf("closing the window after Cancel wrote the state %d times", writes)
+	}
+
+	ts = settingsShell(t, "")
+	ts.retype(t, "Bars to load per chart", "Bars to load per chart", "5000")
+	ts.Close()
+	if got := string(ts.settingsJSON(t)["bars"]); got != "5000" {
+		t.Errorf("after the window closed settings.bars is %q, want 5000", got)
+	}
+	if ts.loads.Busy() {
+		t.Error("a load is under way after Close")
+	}
+}
+
+// The menu bar's Settings… closes a menu that is open: under the card, which has the presses, nothing would.
+func TestSettingsClosesAnOpenMenu(t *testing.T) {
+	ts := headerShell(t, "")
+	ts.toggleMainMenu()
+	ts.w.Frame()
+	if !ts.mainMenu.menu.IsOpen(&ts.host) {
+		t.Fatal("the main menu isn't open")
+	}
+	ts.Do(CmdSettings)
+	ts.w.Frame()
+	d := &ts.chartSettings.dialog
+	if !d.IsOpen(&ts.host) || ts.mainMenu.menu.IsOpen(&ts.host) {
+		t.Fatalf("after Settings… the dialog is open: %v, the menu: %v", d.IsOpen(&ts.host), ts.mainMenu.menu.IsOpen(&ts.host))
+	}
+	ts.w.Frame()
+	if _, ok := ts.w.Find("Help"); ok {
+		t.Error("the menu's rows are still drawn")
+	}
+	press(t, ts.w, "Cancel")
+	if ts.host.Any() {
+		t.Error("something is open after Cancel")
+	}
+}
+
 // The foot has TradingView's Template menu, whose Apply defaults puts every section back to how a new
 // chart has it, on the chart at once and in the state with Ok.
 func TestApplyDefaults(t *testing.T) {
@@ -589,7 +696,7 @@ func TestSettingsDialogSizes(t *testing.T) {
 	}
 }
 
-// Tab goes through the dialog's own controls, and the header under it gets nothing.
+// A letter typed with the dialog open opens no symbol search: the shell's shortcuts are off until it closes.
 func TestSettingsTakesTheKeyboard(t *testing.T) {
 	ts := settingsShell(t, "")
 	before := ts.shown.Symbol
@@ -904,7 +1011,8 @@ func TestSettingsFloat(t *testing.T) {
 	if !d.dialog.IsOpen(&ts.host) {
 		t.Error("the drag closed the dialog")
 	}
-	// A pick in the clock's menu under the dialog is the dialog's too.
+	// A zone set elsewhere is the dialog's too. setUTC is what a pick in the clock's menu calls; the menu
+	// itself isn't opened here.
 	ts.setUTC(true)
 	ts.w.Frame()
 	if d.zone.Value != zoneUTC || !ts.shown.UTC {
@@ -914,7 +1022,7 @@ func TestSettingsFloat(t *testing.T) {
 	if ts.stateUTC() != "true" || !ts.shown.UTC {
 		t.Errorf("Cancel undid the clock's pick: settings.utc %q", ts.stateUTC())
 	}
-	// Still no shortcut reaches the shell while it is open, and Settings… doesn't open a second one.
+	// Still no shortcut reaches the shell while it is open.
 	press(t, ts.w, settingsName)
 	ts.w.Frame()
 	ts.w.Press("B", 0)
