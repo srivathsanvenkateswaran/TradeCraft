@@ -1,0 +1,849 @@
+package remote
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"tradecraft/internal/state"
+)
+
+// The tests of web/test/persist.test.mjs, one each, with the same data and the same order of events. A
+// test's tick is clock.Advance, and its settle is done by every call that looks at or lets go of a request.
+
+// ---------- what the tests are made of ----------
+
+// track counts the store's goroutines and those of them that wait in the fake server. When the two are
+// equal the store has nothing left to do until the test lets a request go or moves the clock.
+type track struct {
+	mu              sync.Mutex
+	cond            *sync.Cond
+	running, parked int
+}
+
+func newTrack() *track {
+	t := &track{}
+	t.cond = sync.NewCond(&t.mu)
+	return t
+}
+
+func (t *track) add(running, parked int) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.running += running
+	t.parked += parked
+	t.cond.Broadcast()
+}
+
+func (t *track) started() { t.add(1, 0) }
+func (t *track) ended()   { t.add(-1, 0) }
+
+func (t *track) settle() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for t.running != t.parked {
+		t.cond.Wait()
+	}
+}
+
+// A request is one that waits in the fake server until the test answers it.
+type request struct {
+	body      string
+	keepalive bool
+	reply     []byte // of a GET: what the server had when it was asked
+	answer    chan error
+	answered  bool
+}
+
+// fakeServer is a Transport with a state of its own, which it merges as the server does. Its PATCHes wait
+// until the test lets them through or fails them. Health and State answer at once unless they are held.
+type fakeServer struct {
+	tr *track
+
+	mu         sync.Mutex
+	stored     *state.State
+	health     Health
+	healthErr  error
+	stateErr   error
+	stateText  []byte // the answer to every GET, when set
+	holdHealth bool   // questions wait for Answer
+	holdState  bool   // GETs wait for AnswerState
+	auto       bool   // PATCHes go through at once
+	patches    []*request
+	questions  []*request
+	gets       []*request
+	asked      [][]string // the keys of every State call, nil for all
+}
+
+func newFakeServer(stored string) *fakeServer {
+	st, err := state.Parse([]byte(stored))
+	if err != nil {
+		panic(err)
+	}
+	return &fakeServer{stored: st, health: Health{DataDirID: "d1", DataDir: "/d", DrawingsBySymbol: true}}
+}
+
+// wait parks the calling goroutine, which is one of the store's, until the test answers r.
+func (f *fakeServer) wait(r *request) error {
+	f.tr.add(0, 1)
+	return <-r.answer
+}
+
+func (f *fakeServer) release(r *request, err error) {
+	r.answered = true
+	f.tr.add(0, -1)
+	r.answer <- err
+}
+
+func (f *fakeServer) Health(context.Context) (Health, error) {
+	f.mu.Lock()
+	if !f.holdHealth {
+		defer f.mu.Unlock()
+		return f.health, f.healthErr
+	}
+	r := &request{answer: make(chan error, 1)}
+	f.questions = append(f.questions, r)
+	f.mu.Unlock()
+	if err := f.wait(r); err != nil {
+		return Health{}, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.health, nil
+}
+
+func (f *fakeServer) State(_ context.Context, keys []string) ([]byte, error) {
+	f.mu.Lock()
+	f.asked = append(f.asked, slices.Clone(keys))
+	if f.stateErr != nil {
+		defer f.mu.Unlock()
+		return nil, f.stateErr
+	}
+	if f.stateText != nil {
+		defer f.mu.Unlock()
+		return f.stateText, nil
+	}
+	reply := f.pick(keys)
+	if !f.holdState {
+		f.mu.Unlock()
+		return reply, nil
+	}
+	r := &request{reply: reply, answer: make(chan error, 1)}
+	f.gets = append(f.gets, r)
+	f.mu.Unlock()
+	if err := f.wait(r); err != nil {
+		return nil, err
+	}
+	return r.reply, nil
+}
+
+// pick is the server's answer to GET /api/state. The caller holds mu.
+func (f *fakeServer) pick(keys []string) []byte {
+	whole, err := f.stored.Marshal()
+	if err != nil {
+		panic(err)
+	}
+	if keys == nil {
+		return whole
+	}
+	var all, picked map[string]json.RawMessage
+	if err := json.Unmarshal(whole, &all); err != nil {
+		panic(err)
+	}
+	picked = map[string]json.RawMessage{}
+	for _, k := range keys {
+		if v, ok := all[k]; ok {
+			picked[k] = v
+		}
+	}
+	return state.Join(picked)
+}
+
+func (f *fakeServer) Patch(_ context.Context, body []byte, keepalive bool) error {
+	r := &request{body: string(body), keepalive: keepalive, answer: make(chan error, 1)}
+	f.mu.Lock()
+	f.patches = append(f.patches, r)
+	if f.auto {
+		defer f.mu.Unlock()
+		r.answered = true
+		f.merge(r.body)
+		return nil
+	}
+	f.mu.Unlock()
+	return f.wait(r)
+}
+
+// merge is the server's Store.Patch. The caller holds mu.
+func (f *fakeServer) merge(body string) {
+	var patch map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(body), &patch); err != nil {
+		panic(err)
+	}
+	if err := f.stored.Merge(patch); err != nil {
+		panic(err)
+	}
+}
+
+// Set changes the server's state as another page or the desktop app does.
+func (f *fakeServer) Set(body string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.merge(body)
+}
+
+// Drop removes a top-level key from the server's state, as the desktop app can.
+func (f *fakeServer) Drop(key string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.stored.Merge(map[string]json.RawMessage{key: nil}); err != nil {
+		panic(err)
+	}
+}
+
+// answerPatches answers the n oldest PATCHes that wait, one after the other. The server merges those
+// that reach it.
+func (f *fakeServer) answerPatches(n int, reaches bool, err error) {
+	for range n {
+		f.tr.settle()
+		f.mu.Lock()
+		i := slices.IndexFunc(f.patches, func(r *request) bool { return !r.answered })
+		if i < 0 {
+			f.mu.Unlock()
+			panic("no PATCH is waiting")
+		}
+		if reaches {
+			f.merge(f.patches[i].body)
+		}
+		f.release(f.patches[i], err)
+		f.mu.Unlock()
+		f.tr.settle()
+	}
+}
+
+// Let lets the n oldest waiting PATCHes through.
+func (f *fakeServer) Let(n int) { f.answerPatches(n, true, nil) }
+
+// Fail fails them: they don't reach the server.
+func (f *fakeServer) Fail(n int, err error) { f.answerPatches(n, false, err) }
+
+// Lose fails them after the server has saved them: the answer got lost.
+func (f *fakeServer) Lose(n int, err error) { f.answerPatches(n, true, err) }
+
+// answer answers the oldest of rs that waits.
+func (f *fakeServer) answer(rs *[]*request, err error) {
+	f.tr.settle()
+	f.mu.Lock()
+	i := slices.IndexFunc(*rs, func(r *request) bool { return !r.answered })
+	if i < 0 {
+		f.mu.Unlock()
+		panic("no request is waiting")
+	}
+	f.release((*rs)[i], err)
+	f.mu.Unlock()
+	f.tr.settle()
+}
+
+// Answer answers the oldest question about the server's health that is held.
+func (f *fakeServer) Answer(err error) { f.answer(&f.questions, err) }
+
+// AnswerState answers the oldest GET that is held, with what the server had when it was asked.
+func (f *fakeServer) AnswerState(err error) { f.answer(&f.gets, err) }
+
+// Hold has the questions about the server's health, or the GETs, wait from now on, or not.
+func (f *fakeServer) Hold(health, state bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.holdHealth, f.holdState = health, state
+}
+
+// Patches is the bodies of all PATCHes so far, answered or not.
+func (f *fakeServer) Patches() (bodies []string) {
+	f.tr.settle()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, r := range f.patches {
+		bodies = append(bodies, r.body)
+	}
+	return bodies
+}
+
+func (f *fakeServer) Keepalives() (flags []bool) {
+	f.tr.settle()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, r := range f.patches {
+		flags = append(flags, r.keepalive)
+	}
+	return flags
+}
+
+// Asked is the keys of the State calls since the page was opened.
+func (f *fakeServer) Asked() [][]string {
+	f.tr.settle()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.asked[1:])
+}
+
+// Stored is the server's state.
+func (f *fakeServer) Stored() string {
+	f.tr.settle()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return compact(f.stored)
+}
+
+func compact(st *state.State) string {
+	keys, drawings, err := st.Parts()
+	if err != nil {
+		panic(err)
+	}
+	if st.Drawings != nil {
+		keys["drawings"] = state.Join(drawings)
+	} else if v, ok := st.Extra["drawings"]; ok {
+		keys["drawings"] = v
+	}
+	return string(state.Join(keys))
+}
+
+// clock is a manual Options.After.
+type clock struct {
+	tr *track
+
+	mu     sync.Mutex
+	now    time.Duration
+	timers []*alarm
+}
+
+type alarm struct {
+	at time.Duration
+	f  func()
+}
+
+func newClock() *clock { return &clock{} }
+
+func (c *clock) After(d time.Duration, f func()) (stop func()) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	a := &alarm{c.now + d, f}
+	c.timers = append(c.timers, a)
+	return func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		c.timers = slices.DeleteFunc(c.timers, func(x *alarm) bool { return x == a })
+	}
+}
+
+// Advance moves the time on by d and calls what is due, in order, each after the store has done what the
+// one before set off.
+func (c *clock) Advance(d time.Duration) {
+	c.tr.settle()
+	c.mu.Lock()
+	end := c.now + d
+	for {
+		var next *alarm
+		for _, a := range c.timers {
+			if a.at <= end && (next == nil || a.at < next.at) {
+				next = a
+			}
+		}
+		if next == nil {
+			break
+		}
+		c.now = next.at
+		c.timers = slices.DeleteFunc(c.timers, func(x *alarm) bool { return x == next })
+		c.mu.Unlock()
+		next.f()
+		c.tr.settle()
+		c.mu.Lock()
+	}
+	c.now = end
+	c.mu.Unlock()
+}
+
+// open is a page on srv. Pages on one server share the clock.
+func open(t *testing.T, srv *fakeServer, clock *clock, o Options) *Store {
+	t.Helper()
+	o.Transport, o.After = srv, clock.After
+	s := Open(context.Background(), o)
+	if srv.tr == nil {
+		srv.tr = newTrack()
+	}
+	s.track, clock.tr = srv.tr, srv.tr
+	return s
+}
+
+// page is a page on a new server with this state. said is what OnError was called with.
+func page(t *testing.T, stored string) (s *Store, srv *fakeServer, c *clock, said *[]string) {
+	t.Helper()
+	srv, c, said = newFakeServer(stored), newClock(), new([]string)
+	s = open(t, srv, c, Options{OnError: func(err error) { *said = append(*said, err.Error()) }})
+	if err := s.LoadErr(); err != nil {
+		t.Fatal(err)
+	}
+	return s, srv, c, said
+}
+
+// set changes top-level keys of the page's state, and drawings by symbol: the JSON is merged as a patch.
+func set(s *Store, body string) {
+	var patch map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(body), &patch); err != nil {
+		panic(err)
+	}
+	s.Update("page", func(st *state.State) {
+		if err := st.Merge(patch); err != nil {
+			panic(err)
+		}
+	})
+}
+
+// drop removes a top-level key from the page's state.
+func drop(s *Store, key string) {
+	s.Update("page", func(st *state.State) { st.Merge(map[string]json.RawMessage{key: nil}) })
+}
+
+// view is the page's state, once the store has done what it can do without the test.
+func view(s *Store) (text string) {
+	s.track.(*track).settle()
+	s.View(func(st *state.State) { text = compact(st) })
+	return text
+}
+
+func same(t *testing.T, what, got, want string) {
+	t.Helper()
+	if ok, err := state.SameJSON([]byte(got), []byte(want)); err != nil || !ok {
+		t.Errorf("%s is %s; want %s (%v)", what, got, want, err)
+	}
+}
+
+// sent checks the bodies of all PATCHes so far.
+func sent(t *testing.T, srv *fakeServer, want ...string) {
+	t.Helper()
+	got := srv.Patches()
+	if len(got) != len(want) {
+		t.Fatalf("%d PATCHes, want %d: %q", len(got), len(want), got)
+	}
+	for i := range want {
+		same(t, "PATCH "+string(rune('0'+i)), got[i], want[i])
+	}
+}
+
+func ptr[T any](v T) *T { return &v }
+
+const (
+	ms  = time.Millisecond
+	sec = time.Second
+)
+
+const base = `{"layout":"1","panes":[{"symbol":"BINANCE:BTCUSDT","tf":"1D","indicators":[]}],` +
+	`"watchlists":{"Main":["BINANCE:BTCUSDT"]},` +
+	`"drawings":{"BINANCE:BTCUSDT":[{"id":"a","type":"hline","points":[{"time":1,"price":2}]}],"US:AAPL":[]},` +
+	`"settings":{"theme":"dark"},"paper":null}`
+
+// ---------- what is sent ----------
+
+func TestNothingChangedSendsNothing(t *testing.T) {
+	s, srv, clock, _ := page(t, base)
+	s.Update("page", func(*state.State) {})
+	clock.Advance(60 * sec)
+	sent(t, srv)
+	same(t, "the page", view(s), base)
+}
+
+func TestOneChangedKeyIsTheWholePatch(t *testing.T) {
+	s, srv, clock, _ := page(t, base)
+	s.Update("page", func(st *state.State) {
+		list, _ := st.Watchlists.Get("Main")
+		st.Watchlists.Set("Main", append(slices.Clone(list), "US:AAPL"))
+	})
+	clock.Advance(400 * ms)
+	srv.Let(1)
+	if got := srv.Patches(); len(got) != 1 || got[0] != `{"watchlists":{"Main":["BINANCE:BTCUSDT","US:AAPL"]}}` {
+		t.Fatalf("patches: %q", got)
+	}
+}
+
+func TestDrawingsGoBySymbol(t *testing.T) {
+	s, srv, clock, _ := page(t, base)
+	s.Update("page", func(st *state.State) {
+		st.Drawings.Set("US:AAPL", []state.Drawing{{ID: ptr("b"), Type: ptr("vline"), Points: []state.Point{{Time: ptr(3.0), Price: ptr(4.0)}}}})
+		st.Drawings.Set("FX:EURUSD", []state.Drawing{})
+	})
+	clock.Advance(400 * ms)
+	sent(t, srv, `{"drawings":{"US:AAPL":[{"id":"b","type":"vline","points":[{"time":3,"price":4}]}],"FX:EURUSD":[]}}`)
+}
+
+func TestGoneIsSentAsNull(t *testing.T) {
+	s, srv, clock, _ := page(t, base)
+	s.Update("page", func(st *state.State) {
+		st.Drawings.Delete("US:AAPL")
+		st.Layout = nil
+	})
+	clock.Advance(400 * ms)
+	sent(t, srv, `{"layout":null,"drawings":{"US:AAPL":null}}`)
+}
+
+func TestNextIsTheNewBaseline(t *testing.T) {
+	s, srv, clock, _ := page(t, base)
+	s.Update("page", func(st *state.State) { st.Settings.Theme = ptr("light") })
+	clock.Advance(400 * ms)
+	sent(t, srv, `{"settings":{"theme":"light"}}`)
+	srv.Let(1)
+	s.Update("page", func(st *state.State) { st.Settings.Theme = ptr("light") })
+	clock.Advance(60 * sec)
+	sent(t, srv, `{"settings":{"theme":"light"}}`)
+}
+
+// Go has no undefined: a key that the state doesn't have isn't sent.
+func TestNullValues(t *testing.T) {
+	s, srv, clock, _ := page(t, base)
+	s.Update("page", func(st *state.State) {
+		st.Paper = json.RawMessage(`{"cash":1}`)
+		st.ReplayPaper = nil
+	})
+	clock.Advance(400 * ms)
+	sent(t, srv, `{"paper":{"cash":1}}`)
+}
+
+func TestDrawingsNullOrMissing(t *testing.T) {
+	for _, stored := range []string{`{"drawings":null}`, `{}`} {
+		s, srv, clock, _ := page(t, stored)
+		s.Update("page", func(*state.State) {})
+		clock.Advance(400 * ms)
+		sent(t, srv)
+		s.Update("page", func(st *state.State) {
+			st.Drawings = state.NewOrdered[[]state.Drawing]()
+			st.Drawings.Set("A", []state.Drawing{})
+		})
+		clock.Advance(400 * ms)
+		sent(t, srv, `{"drawings":{"A":[]}}`)
+		srv.Let(1)
+		same(t, "the server of "+stored, srv.Stored(), `{"drawings":{"A":[]}}`)
+	}
+}
+
+// ---------- when it is sent ----------
+
+func TestASaveWaitsForMoreEdits(t *testing.T) {
+	s, srv, clock, _ := page(t, base)
+	set(s, `{"layout":"2v"}`)
+	clock.Advance(300 * ms)
+	set(s, `{"settings":{"theme":"light"}}`)
+	clock.Advance(300 * ms)
+	sent(t, srv)
+	clock.Advance(100 * ms)
+	sent(t, srv, `{"layout":"2v","settings":{"theme":"light"}}`)
+	srv.Let(1)
+	set(s, `{"layout":"2v"}`)
+	clock.Advance(60 * sec)
+	sent(t, srv, `{"layout":"2v","settings":{"theme":"light"}}`) // nothing changed, nothing is sent
+}
+
+func TestTwoPagesKeepEachOthersEdits(t *testing.T) {
+	srv, clock := newFakeServer(base), newClock()
+	a, b := open(t, srv, clock, Options{}), open(t, srv, clock, Options{})
+	set(a, `{"watchlists":{"Main":["BINANCE:BTCUSDT","US:AAPL"]},"drawings":{"BINANCE:BTCUSDT":[]}}`)
+	set(b, `{"settings":{"theme":"light"},"drawings":{"US:AAPL":[{"id":"b"}]}}`)
+	clock.Advance(400 * ms)
+	srv.Let(2)
+	same(t, "the server", srv.Stored(), `{"layout":"1","panes":[{"symbol":"BINANCE:BTCUSDT","tf":"1D","indicators":[]}],`+
+		`"watchlists":{"Main":["BINANCE:BTCUSDT","US:AAPL"]},"drawings":{"BINANCE:BTCUSDT":[],"US:AAPL":[{"id":"b"}]},`+
+		`"settings":{"theme":"light"},"paper":null}`)
+}
+
+func TestAnEditDuringAPatchIsSentAfterIt(t *testing.T) {
+	s, srv, clock, _ := page(t, base)
+	set(s, `{"layout":"2v"}`)
+	clock.Advance(400 * ms)
+	set(s, `{"layout":"4"}`)
+	clock.Advance(10 * sec)
+	sent(t, srv, `{"layout":"2v"}`) // never beside it
+	srv.Let(1)
+	clock.Advance(0)
+	sent(t, srv, `{"layout":"2v"}`, `{"layout":"4"}`)
+	srv.Let(1)
+	clock.Advance(10 * sec)
+	sent(t, srv, `{"layout":"2v"}`, `{"layout":"4"}`)
+	same(t, "the server", srv.Stored(), strings.Replace(base, `"layout":"1"`, `"layout":"4"`, 1))
+}
+
+func TestAFailedPatchIsTriedAgainAndSaidOnce(t *testing.T) {
+	s, srv, clock, said := page(t, base)
+	set(s, `{"layout":"2v"}`)
+	clock.Advance(400 * ms)
+	for range 3 {
+		srv.Fail(1, errors.New("no server"))
+		clock.Advance(60 * sec)
+	}
+	if !slices.Equal(*said, []string{"no server"}) {
+		t.Fatalf("said: %q", *said)
+	}
+	srv.Let(1)
+	same(t, "the server", srv.Stored(), strings.Replace(base, `"layout":"1"`, `"layout":"2v"`, 1))
+	clock.Advance(60 * sec)
+	if got := srv.Patches(); len(got) != 4 || got[3] != `{"layout":"2v"}` {
+		t.Fatalf("patches: %q", got)
+	}
+	if !s.Leave() {
+		t.Fatal("nothing is unsent, so leaving is safe")
+	}
+}
+
+// A patch that the server refuses (too large, say) would otherwise be sent every 5 seconds for ever.
+func TestTriesGetFurtherApart(t *testing.T) {
+	s, srv, clock, _ := page(t, base)
+	failsFor := func(seconds int) {
+		t.Helper()
+		n := len(srv.Patches())
+		srv.Fail(1, errors.New("no server"))
+		clock.Advance(time.Duration(seconds)*sec - ms)
+		if got := len(srv.Patches()); got != n {
+			t.Fatalf("%d PATCHes before %d s, want %d", got, seconds, n)
+		}
+		clock.Advance(ms)
+		if got := len(srv.Patches()); got != n+1 {
+			t.Fatalf("%d PATCHes after %d s, want %d", got, seconds, n+1)
+		}
+	}
+	set(s, `{"layout":"2v"}`)
+	clock.Advance(400 * ms)
+	for _, seconds := range []int{5, 10, 20, 40, 60, 60} {
+		failsFor(seconds)
+	}
+	// An edit is tried at once all the same: it may be the one that makes the patch small enough.
+	srv.Fail(1, errors.New("no server"))
+	set(s, `{"layout":"4"}`)
+	clock.Advance(400 * ms)
+	if got := srv.Patches(); got[len(got)-1] != `{"layout":"4"}` {
+		t.Fatalf("the last PATCH is %s", got[len(got)-1])
+	}
+	srv.Let(1)
+	set(s, `{"layout":"1"}`)
+	clock.Advance(400 * ms)
+	failsFor(5)
+}
+
+func TestAnEditAfterAFailedPatch(t *testing.T) {
+	s, srv, clock, said := page(t, base)
+	set(s, `{"layout":"2v"}`)
+	clock.Advance(400 * ms)
+	srv.Fail(1, errors.New("no server"))
+	set(s, `{"settings":{"theme":"light"}}`)
+	clock.Advance(400 * ms)
+	sent(t, srv, `{"layout":"2v"}`, `{"layout":"2v","settings":{"theme":"light"}}`)
+	srv.Fail(1, errors.New("no server"))
+	if len(*said) != 2 {
+		t.Errorf("the new edit isn't saved either, so it is said again: %q", *said)
+	}
+}
+
+// The server saved the patch and the answer got lost. Going back to the old value is then a change too.
+func TestUndoingAFailedEditReachesTheServer(t *testing.T) {
+	s, srv, clock, _ := page(t, base)
+	set(s, `{"layout":"2v","drawings":{"US:AAPL":[{"id":"b"}],"FX:EURUSD":[{"id":"c"}]}}`)
+	clock.Advance(400 * ms)
+	srv.Lose(1, errors.New("no answer"))
+	set(s, `{"layout":"1","drawings":{"US:AAPL":[],"FX:EURUSD":null}}`)
+	clock.Advance(400 * ms)
+	srv.Let(1)
+	same(t, "the server", srv.Stored(), base)
+}
+
+// ---------- leaving ----------
+
+func TestLeavingSendsAnEditAtOnce(t *testing.T) {
+	s, srv, clock, _ := page(t, base)
+	if !s.Leave() {
+		t.Fatal("nothing to send")
+	}
+	sent(t, srv)
+	set(s, `{"layout":"2v"}`)
+	if !s.Leave() {
+		t.Fatal("a small PATCH with keepalive arrives")
+	}
+	sent(t, srv, `{"layout":"2v"}`) // without a move of the clock: the page may be gone in the next moment
+	if !slices.Equal(srv.Keepalives(), []bool{true}) {
+		t.Fatal("without keepalive")
+	}
+	if !s.Leave() {
+		t.Fatal("the second time")
+	}
+	clock.Advance(400 * ms)
+	sent(t, srv, `{"layout":"2v"}`) // pagehide after beforeunload sends nothing twice
+}
+
+func TestLeavingDuringAPatch(t *testing.T) {
+	s, srv, clock, _ := page(t, base)
+	set(s, `{"layout":"2v"}`)
+	clock.Advance(400 * ms)
+	set(s, `{"settings":{"theme":"light"}}`)
+	if !s.Leave() {
+		t.Fatal("both are small")
+	}
+	sent(t, srv, `{"layout":"2v"}`, `{"settings":{"theme":"light"}}`)
+	// The page stays after all, and both fail.
+	srv.Fail(2, errors.New("no server"))
+	clock.Advance(10 * sec)
+	sent(t, srv, `{"layout":"2v"}`, `{"settings":{"theme":"light"}}`, `{"layout":"2v","settings":{"theme":"light"}}`)
+}
+
+func TestLeavingWhileAsking(t *testing.T) {
+	s, srv, clock, _ := page(t, base)
+	srv.Hold(true, false)
+	set(s, `{"layout":"2v"}`)
+	clock.Advance(400 * ms)
+	sent(t, srv)
+	s.Leave()
+	sent(t, srv, `{"layout":"2v"}`)
+	srv.Answer(nil)
+	sent(t, srv, `{"layout":"2v"}`)
+}
+
+func TestLeavingIsntSafe(t *testing.T) {
+	s, srv, clock, _ := page(t, base)
+	set(s, `{"strategies":{"big":"`+strings.Repeat("€", 30000)+`"}}`) // 90,000 bytes
+	if s.Leave() {
+		t.Fatal("a browser drops so large a request with the page")
+	}
+	if !slices.Equal(srv.Keepalives(), []bool{false}) {
+		t.Fatal("with keepalive")
+	}
+	srv.Let(1)
+	if !s.Leave() {
+		t.Fatal("it is saved")
+	}
+	set(s, `{"layout":"2v"}`)
+	clock.Advance(400 * ms)
+	srv.Fail(1, errors.New("no server"))
+	if s.Leave() {
+		t.Fatal("saving fails")
+	}
+	if got := srv.Patches(); len(got) != 3 || got[2] != `{"layout":"2v"}` {
+		t.Fatalf("leaving tries once more: %d PATCHes", len(got))
+	}
+	srv.Let(1)
+	if !s.Leave() {
+		t.Fatal("it is saved")
+	}
+}
+
+// Browsers refuse keepalive requests that have more than 64 KiB together.
+func TestKeepaliveLimitIsShared(t *testing.T) {
+	s, srv, clock, _ := page(t, base)
+	set(s, `{"strategies":{"a":"`+strings.Repeat("x", 40000)+`"}}`)
+	clock.Advance(400 * ms)
+	set(s, `{"paper":{"a":"`+strings.Repeat("x", 40000)+`"}}`)
+	if s.Leave() {
+		t.Fatal("the second one goes without keepalive")
+	}
+	if !slices.Equal(srv.Keepalives(), []bool{true, false}) {
+		t.Fatalf("%v", srv.Keepalives())
+	}
+}
+
+// ---------- the server ----------
+
+func TestNothingIsSentToAServerThatIsntReady(t *testing.T) {
+	s, srv, clock, said := page(t, base)
+	srv.mu.Lock()
+	srv.health = Health{DataDirID: "e1", DataDir: "/e", DrawingsBySymbol: true}
+	srv.mu.Unlock()
+	set(s, `{"layout":"2v"}`)
+	clock.Advance(400 * ms)
+	clock.Advance(5 * sec)
+	if s.Leave() {
+		t.Fatal("the edit has nowhere to go")
+	}
+	sent(t, srv)
+	if !slices.Equal(*said, []string{"TradeCraft now uses another data folder, /e. Reload the page to see it"}) {
+		t.Fatalf("said: %q", *said)
+	}
+	srv.mu.Lock()
+	srv.health = Health{DataDirID: "d1", DataDir: "/d", DrawingsBySymbol: true}
+	srv.mu.Unlock()
+	clock.Advance(60 * sec)
+	sent(t, srv, `{"layout":"2v"}`)
+}
+
+// The shell shows a default without writing it. An Update that changes nothing is no edit, and what the
+// page then changes is all that is sent.
+func TestAShownDefaultIsntAChange(t *testing.T) {
+	s, srv, clock, _ := page(t, base)
+	s.Update("page", func(st *state.State) { st.Paper = json.RawMessage("null") })
+	clock.Advance(400 * ms)
+	sent(t, srv)
+	if !s.Leave() {
+		t.Fatal("nothing to send")
+	}
+	set(s, `{"layout":"2v"}`)
+	clock.Advance(400 * ms)
+	sent(t, srv, `{"layout":"2v"}`)
+	srv.Let(1)
+	set(s, `{"paper":{"cash":5}}`)
+	clock.Advance(400 * ms)
+	sent(t, srv, `{"layout":"2v"}`, `{"paper":{"cash":5}}`)
+}
+
+// Leaving sends the edit while a save asks the server, and the server stops after that.
+func TestAFailedQuestionWithNothingToSend(t *testing.T) {
+	s, srv, clock, said := page(t, base)
+	srv.Hold(true, false)
+	set(s, `{"layout":"2v"}`)
+	clock.Advance(400 * ms)
+	s.Leave()
+	srv.Let(1)
+	srv.Answer(errors.New("no server"))
+	if len(*said) != 0 {
+		t.Fatalf("said: %q", *said)
+	}
+	if !s.Leave() {
+		t.Fatal("the edit is saved")
+	}
+}
+
+func TestAskingDoesntSendBesideLeaving(t *testing.T) {
+	s, srv, clock, _ := page(t, base)
+	srv.Hold(true, false)
+	set(s, `{"layout":"2v"}`)
+	clock.Advance(400 * ms)
+	s.Leave()
+	set(s, `{"layout":"4"}`)
+	srv.Answer(nil)
+	clock.Advance(400 * ms)
+	sent(t, srv, `{"layout":"2v"}`)
+	srv.Hold(false, false)
+	srv.Let(1)
+	clock.Advance(0)
+	sent(t, srv, `{"layout":"2v"}`, `{"layout":"4"}`)
+	srv.Let(1)
+	same(t, "the server", srv.Stored(), strings.Replace(base, `"layout":"1"`, `"layout":"4"`, 1))
+}
+
+func TestWhichServersGetThisPagesChanges(t *testing.T) {
+	health := Health{DataDir: "/d", DataDirID: "d1", DrawingsBySymbol: true}
+	if err := checkServer(health, "d1"); err != nil {
+		t.Error(err)
+	}
+	if err := checkServer(Health{DataDir: "/link-to-d", DataDirID: "d1", DrawingsBySymbol: true}, "d1"); err != nil {
+		t.Error(err)
+	}
+	for _, tc := range []struct {
+		h         Health
+		id, wants string
+	}{
+		{Health{DataDir: "/e", DataDirID: "e1", DrawingsBySymbol: true}, "d1", "TradeCraft now uses another data folder, /e. Reload the page to see it"},
+		// An earlier version reports neither, also on the same folder.
+		{Health{DataDir: "/d"}, "d1", "an earlier version of TradeCraft is running, which can't save from this page. Start the newer one again, or reload the page without these changes"},
+		{Health{DataDir: "/d"}, "", "an earlier version of TradeCraft is running, which can't save from this page. Start the newer one again, or reload the page without these changes"},
+		{Health{}, "d1", "an earlier version of TradeCraft is running, which can't save from this page. Start the newer one again, or reload the page without these changes"},
+	} {
+		if err := checkServer(tc.h, tc.id); err == nil || err.Error() != tc.wants {
+			t.Errorf("%+v: %v", tc.h, err)
+		}
+	}
+}
