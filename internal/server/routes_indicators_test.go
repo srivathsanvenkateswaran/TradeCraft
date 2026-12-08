@@ -94,7 +94,7 @@ func TestCustomIndicatorRoutes(t *testing.T) {
 	}
 }
 
-// The longest chart there is fits in a request.
+// The longest chart there is fits in a request, and nothing longer is computed.
 func TestComputeTakesTheLongestChart(t *testing.T) {
 	_, do := testServer(t)
 	registerCustom(t, ta.Def{ID: "custom:count", Name: "Count", Calc: func(bars []series.Candle, _ ta.Params) (*ta.Result, error) {
@@ -108,11 +108,14 @@ func TestComputeTakesTheLongestChart(t *testing.T) {
 		}
 		fmt.Fprintf(&body, "[%d,%v,%v,%v,%v,%v]", 1_700_000_000+60*i, 64123.123456789, 64123.123456789, 64123.123456789, 64123.123456789, 1234.123456789)
 	}
-	body.WriteString("]}")
-	st, b := do("POST", "/api/indicators/compute", body.String())
+	st, b := do("POST", "/api/indicators/compute", body.String()+"]}")
 	var got struct{ Value []float64 }
 	if err := json.Unmarshal(b, &got); st != 200 || err != nil || len(got.Value) != series.MaxBars {
 		t.Errorf("%d, %d values, %v", st, len(got.Value), err)
+	}
+	// One bar more doesn't.
+	if st, b := do("POST", "/api/indicators/compute", body.String()+",[2000000000,1,1,1,1,0]]}"); st != 400 || errorOf(b) != "An indicator is computed on at most 50000 bars" {
+		t.Errorf("a bar too many: %d %.200s", st, b)
 	}
 }
 

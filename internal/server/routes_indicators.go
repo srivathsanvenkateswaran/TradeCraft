@@ -58,8 +58,11 @@ func init() {
 	})
 }
 
-// barsOf reads bars sent as [time, open, high, low, close, volume].
+// barsOf reads bars sent as [time, open, high, low, close, volume], as many as a chart has at most.
 func barsOf(rows [][]*float64) ([]series.Candle, error) {
+	if len(rows) > series.MaxBars {
+		return nil, Errorf(400, "An indicator is computed on at most %d bars", series.MaxBars)
+	}
 	bars := make([]series.Candle, len(rows))
 	for i, r := range rows {
 		if len(r) != 6 || r[0] == nil {
