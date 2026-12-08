@@ -30,6 +30,7 @@ import (
 	"tradecraft/internal/desktop/goldentest"
 	"tradecraft/internal/desktop/theme"
 	"tradecraft/internal/series"
+	"tradecraft/internal/ta"
 )
 
 var goldenTypes = flag.String("golden-types", "", "with -golden-local: comma-separated chart type IDs to draw instead of the committed cases")
@@ -63,7 +64,51 @@ func goldenChart(gc goldenCase) *Chart {
 	if gc.Profile != "" {
 		c.SetStudies([]Study{profileGoldenStudy(gc.Profile, c.disp.bars)})
 	}
+	if gc.Engine != "" {
+		c.SetStudies(engineGoldenStudies(gc.Engine, c.disp.bars))
+	}
 	return c
+}
+
+// engineGoldenStudies is the studies of the images with indicators as the engine computes them on bars,
+// with their default settings but for the EMA's length, and in the colours of the indicators' list: an EMA 21
+// on the price pane and an RSI below, or Bollinger Bands on the price pane and a MACD below.
+func engineGoldenStudies(kind string, bars []series.Candle) []Study {
+	if kind == "macd-bb" {
+		return []Study{
+			engineStudy(bars, "bb", "BB", "20 2", 0, nil),
+			engineStudy(bars, "macd", "MACD", "12 26 9", 1, nil),
+		}
+	}
+	return []Study{
+		engineStudy(bars, "ema", "EMA", "21", 0, map[string]any{"length": 21.0}),
+		engineStudy(bars, "rsi", "RSI", "14 14", 1, nil),
+	}
+}
+
+// engineStudy is the indicator id of ta's list on bars, as the shell hands one to the chart (its
+// studiesOf): a series for each output in its colour, a histogram's colour per bar, and the levels.
+func engineStudy(bars []series.Candle, id, name, args string, pane int, params map[string]any) Study {
+	d, ok := ta.Get(id)
+	if !ok {
+		panic("there is no indicator " + id)
+	}
+	res, err := ta.Compute(id, bars, params)
+	if err != nil {
+		panic(err)
+	}
+	st := Study{ID: id, Name: name, Args: args, Pane: pane, Levels: d.Levels}
+	for _, o := range d.Outputs {
+		sr := Series{Label: o.Label, Color: theme.Hex(o.Color), Width: float32(o.LineWidth), Values: res.Get(o.Key)}
+		if o.Kind == "histogram" {
+			sr.Kind = HistogramSeries
+			for _, col := range res.Colors {
+				sr.Colors = append(sr.Colors, theme.Hex(col))
+			}
+		}
+		st.Series = append(st.Series, sr)
+	}
+	return st
 }
 
 // profileGoldenStudy is the volume profile of the profiles' golden images with its default settings: of
@@ -175,6 +220,27 @@ func renderChart(t *testing.T, c *Chart, size image.Point, scale float32) *image
 	return goldentest.Render(t, &ops, layoutChart(t, c, &ops, size, scale))
 }
 
+// renderInPane draws c as renderChart does, with the crosshair in its first indicator pane instead, 60%
+// across it and 40% down.
+func renderInPane(t *testing.T, c *Chart, size image.Point, scale float32) *image.RGBA {
+	t.Helper()
+	var ops op.Ops
+	px := layoutChart(t, c, &ops, size, scale)
+	if len(c.last.panes) == 0 {
+		t.Fatal("the chart has no indicator pane")
+	}
+	r := c.last.panes[0].rect
+	c.SetHover(f32.Pt(0.6*float32(r.Dx()), float32(r.Min.Y)+0.4*float32(r.Dy())))
+	ops.Reset()
+	c.Layout(layout.Context{
+		Ops:         &ops,
+		Constraints: layout.Exact(px),
+		Metric:      unit.Metric{PxPerDp: scale, PxPerSp: scale},
+		Now:         time.Unix(0, 0),
+	})
+	return goldentest.Render(t, &ops, px)
+}
+
 // layoutChart puts what renderChart draws into ops and returns its size in device pixels. It lays
 // the chart out once for the view and the plot's size, then again with the crosshair 60% across
 // the plot and 40% down.
@@ -225,8 +291,11 @@ func TestGolden(t *testing.T) {
 				c := goldenChart(gc)
 				c.BatchPaths = way.batchPaths
 				img := renderChart
-				if gc.Legend {
+				switch {
+				case gc.Legend:
 					img = renderLegend
+				case gc.Engine != "":
+					img = renderInPane
 				}
 				goldentest.CheckDrawn(t, goldenDir, gc.Name, way.name, img(t, c, goldenSize, gc.Scale))
 			})

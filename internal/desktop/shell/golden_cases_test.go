@@ -43,7 +43,12 @@ var goldenScenes = []string{
 	"settings",         // an RSI's settings on Inputs, the pointer on the step buttons of its first field
 	"settings-style",   // the same on Style
 	"settings-palette", // the colour popup of the RSI's line, the pointer on a swatch
+	"studies",          // an EMA 21 and an RSI on the chart, the pointer on the EMA's row of the legend
 }
+
+// The plan's names for the dialogs' images are other scenes here: its shell-picker is indicators-ma, its
+// shell-ind-settings is settings and its shell-ind-style is settings-palette, each of an RSI, whose Inputs
+// have a source and whose Style has two lines.
 
 // committedCases is the golden images in testdata/golden: every scene in both themes at 1× and 2×.
 func committedCases() []goldenCase {
