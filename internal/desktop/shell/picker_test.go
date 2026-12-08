@@ -1,6 +1,8 @@
 package shell
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"image"
 	"slices"
@@ -139,7 +141,7 @@ func TestPickerCategories(t *testing.T) {
 	all := append(ta.All(), customX)
 	ts := openPicker(t, image.Pt(1280, 800), 1, func() []ta.Def { return all })
 	names, heads := ts.pickerNames()
-	if !slices.Equal(heads, []string{"Script name"}) {
+	if !slices.Equal(heads, []string{"SCRIPT NAME"}) {
 		t.Errorf("the headings are %v", heads)
 	}
 	if !slices.IsSortedFunc(names, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) }) {
@@ -169,7 +171,7 @@ func TestPickerCategories(t *testing.T) {
 	press(t, ts.w, "Patterns")
 	ts.w.Frame()
 	names, heads = ts.pickerNames()
-	if !slices.Equal(names, []string{"Candlestick Patterns"}) || !slices.Equal(heads, []string{"Candlestick patterns"}) {
+	if !slices.Equal(names, []string{"Candlestick Patterns"}) || !slices.Equal(heads, []string{"CANDLESTICK PATTERNS"}) {
 		t.Errorf("Patterns has %v under %v", names, heads)
 	}
 	press(t, ts.w, "My scripts")
@@ -221,7 +223,10 @@ func TestPickerMatch(t *testing.T) {
 		{"Hull Moving Average (HMA)", "hma", "Moving averages", "ma", 1},
 		{"Chande Momentum Oscillator", "cmo", "Momentum", "mo", 1},
 		{"Ultimate Oscillator", "uo", "Momentum", "ma", 2},
-		{"Stochastic", "stoch", "Momentum", "mom", 3},
+		// A group isn't looked in: tradingview.com's search is by name.
+		{"Stochastic", "stoch", "Momentum", "mom", -1},
+		{"Bollinger Bands", "bb", "Volatility", "vol", -1},
+		{"Williams %R", "willr", "Momentum", "willr", 3},
 		{"On Balance Volume (OBV)", "obv", "Volume", "o", 0},
 		{"Know Sure Thing", "kst", "Momentum", "s", 1},
 		{"Aroon", "aroon", "Trend", "zzz", -1},
@@ -238,7 +243,7 @@ func TestPickerFilter(t *testing.T) {
 	ts.w.Type("rsi")
 	ts.w.Frame()
 	names, heads := ts.pickerNames()
-	if len(names) < 3 || !slices.Equal(heads, []string{"Technicals"}) {
+	if len(names) < 3 || !slices.Equal(heads, []string{"TECHNICALS"}) {
 		t.Fatalf("\"rsi\" lists %v under %v", names, heads)
 	}
 	byName := map[string]ta.Def{}
@@ -247,7 +252,7 @@ func TestPickerFilter(t *testing.T) {
 	}
 	for _, n := range names {
 		d := byName[n]
-		if !strings.Contains(strings.ToLower(d.Name+"\n"+d.ID+"\n"+d.Group), "rsi") && !strings.Contains(pickerInitials(strings.ToLower(d.Name)), "rsi") {
+		if !strings.Contains(strings.ToLower(d.Name+"\n"+d.ID), "rsi") && !strings.Contains(pickerInitials(strings.ToLower(d.Name)), "rsi") {
 			t.Errorf("%s (%s, %s) is listed for \"rsi\"", d.Name, d.ID, d.Group)
 		}
 	}
@@ -269,6 +274,20 @@ func TestPickerFilter(t *testing.T) {
 	if names, _ := ts.pickerNames(); ts.picker.field.Text() != "" || len(names) < 80 {
 		t.Errorf("after Clear the field says %q and the list has %d rows", ts.picker.field.Text(), len(names))
 	}
+	// "vol" lists the names that have it, not every indicator of the groups Volume and Volatility.
+	ts.w.Type("vol")
+	ts.w.Frame()
+	names, _ = ts.pickerNames()
+	if !slices.Contains(names, "Net Volume") || !slices.Contains(names, "Volatility Stop") {
+		t.Errorf("\"vol\" lists %v", names)
+	}
+	for _, n := range names {
+		if !strings.Contains(strings.ToLower(n), "vol") && !strings.Contains(pickerInitials(strings.ToLower(n)), "vol") {
+			t.Errorf("%s is listed for \"vol\"", n)
+		}
+	}
+	press(t, ts.w, "Clear")
+	ts.w.Frame()
 	ts.w.Type("zzz")
 	ts.w.Frame()
 	if names, _ := ts.pickerNames(); len(names) != 0 {
@@ -346,7 +365,7 @@ func TestPickerKeys(t *testing.T) {
 	if ts.pickerOpen() {
 		t.Error("Esc left the dialog open")
 	}
-	// No "/" while a dialog is open, and it opens empty again.
+	// It opens empty again.
 	ts.w.Press("/", 0)
 	ts.w.Frame()
 	if !ts.pickerOpen() || ts.picker.field.Text() != "" || ts.picker.list.Selected != -1 {
@@ -386,7 +405,7 @@ func TestCustomIndicatorsAreListed(t *testing.T) {
 	ts := openPicker(t, image.Pt(1280, 800), 1, defs)
 	press(t, ts.w, "My scripts")
 	ts.w.Frame()
-	if names, heads := ts.pickerNames(); !slices.Equal(names, []string{customX.Name}) || !slices.Equal(heads, []string{"Script name"}) {
+	if names, heads := ts.pickerNames(); !slices.Equal(names, []string{customX.Name}) || !slices.Equal(heads, []string{"SCRIPT NAME"}) {
 		t.Fatalf("My scripts has %v under %v", names, heads)
 	}
 	if _, ok := ts.w.Find(customX.Name); !ok {
@@ -535,5 +554,203 @@ func TestPickerSizes(t *testing.T) {
 		mid := openPicker(t, image.Pt(820, 800), float32(scale), nil)
 		check("the card at 820", mid.picker.dialog.Rect(), rect(10, 81, 800, 638))
 		check("Technicals at 820", button(t, mid.w, "Technicals"), rect(30, 305, 200, 40))
+	}
+}
+
+// "/" does nothing while the dialog is open: it doesn't open it anew on its first chip.
+func TestSlashWithThePickerOpen(t *testing.T) {
+	ts := openPicker(t, image.Pt(1280, 800), 1, nil)
+	press(t, ts.w, "Profiles")
+	ts.w.Frame()
+	ts.w.Type("s")
+	ts.w.Frame()
+	ts.w.Press("/", 0)
+	ts.w.Frame()
+	if !ts.pickerOpen() || ts.picker.field.Text() != "s" {
+		t.Errorf("after \"/\": open %v, the field says %q", ts.pickerOpen(), ts.picker.field.Text())
+	}
+	press(t, ts.w, "Clear")
+	ts.w.Frame()
+	if ts.picker.kind != kindProfiles {
+		t.Error("\"/\" put the dialog back on Indicators")
+	}
+}
+
+// Without Task 42's hook an indicator with a time input is added all the same, and the dialog closes.
+func TestPickerAnchoredWithoutAHook(t *testing.T) {
+	ts := openPicker(t, image.Pt(1280, 800), 1, nil)
+	ts.w.Type("anchored vwap")
+	ts.w.Frame()
+	ts.clickText(t, "Anchored VWAP")
+	ts.w.Frame()
+	if got := stateIDs(t, ts); !slices.Equal(got, []string{"avwap"}) || ts.pickerOpen() {
+		t.Errorf("the state has %v, the dialog is open: %v", got, ts.pickerOpen())
+	}
+}
+
+// The marked row is an indicator, not a place in the list: when a custom indicator is saved while the
+// dialog is open and takes its place, the mark goes with the indicator, and Enter adds that one. When the
+// marked indicator is gone, nothing is marked.
+func TestPickerKeepsTheMarkedIndicator(t *testing.T) {
+	var step atomic.Int32
+	mine := ta.Def{ID: "custom:x", Name: "Aroon of my own", Group: "Custom"}
+	defs := func() []ta.Def {
+		switch step.Load() {
+		case 0:
+			return ta.All()
+		case 1:
+			return append(ta.All(), mine)
+		}
+		return slices.DeleteFunc(ta.All(), func(d ta.Def) bool { return d.ID == "aroon" })
+	}
+	ts := openPicker(t, image.Pt(1280, 800), 1, defs)
+	ts.w.Type("aroon")
+	ts.w.Frame()
+	ts.w.Press(key.NameDownArrow, 0)
+	marked := func() string {
+		if i := ts.picker.list.Selected; i >= 0 && i < len(ts.picker.rows) {
+			return ts.picker.rows[i].def.ID
+		}
+		return ""
+	}
+	if marked() != "aroon" {
+		t.Fatalf("Down marked %q", marked())
+	}
+	step.Store(1)
+	ts.IndicatorsChanged()
+	ts.awaitDefs(t, 2)
+	if names, _ := ts.pickerNames(); !slices.Equal(names, []string{"Aroon of my own", "Aroon"}) {
+		t.Fatalf("with the custom one the list is %v", names)
+	}
+	if marked() != "aroon" {
+		t.Errorf("after a custom indicator came the marked row is %q", marked())
+	}
+	ts.w.Press(key.NameReturn, 0)
+	if got := stateIDs(t, ts); !slices.Equal(got, []string{"aroon"}) {
+		t.Errorf("Enter added %v", got)
+	}
+	step.Store(2)
+	ts.IndicatorsChanged()
+	ts.awaitDefs(t, 3)
+	if i := ts.picker.list.Selected; i != -1 {
+		t.Errorf("with the marked indicator gone row %d is marked", i)
+	}
+	ts.w.Press(key.NameReturn, 0)
+	if got := stateIDs(t, ts); len(got) != 1 {
+		t.Errorf("Enter without a mark added: %v", got)
+	}
+}
+
+// gatedData is fakeData whose list of indicators waits for gate and fails while fail is set.
+type gatedData struct {
+	*fakeData
+	gate chan struct{}
+	fail atomic.Bool
+}
+
+func (g *gatedData) Indicators(ctx context.Context) ([]ta.Def, error) {
+	select {
+	case <-g.gate:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	if g.fail.Load() {
+		return nil, errors.New("no answer")
+	}
+	return g.fakeData.Indicators(ctx)
+}
+
+// Without a list of indicators the dialog doesn't say that there are no scripts: it says nothing while
+// the list is on its way, that it couldn't be read when it didn't come, and shows it when a later ask
+// brings it.
+func TestPickerWithoutAList(t *testing.T) {
+	quiet(t)
+	g := &gatedData{gate: make(chan struct{})}
+	g.fail.Store(true)
+	ts := openTestShellWith(t, noIndicators, &memPrefs{}, image.Pt(1280, 800), 1, func(f *fakeData, cfg *Config) {
+		g.fakeData = f
+		cfg.Data = g
+	})
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	press(t, ts.w, "Indicators")
+	ts.w.Frame()
+	const couldnt = "The list of indicators couldn't be read."
+	says := func(text string) bool {
+		_, ok := ts.w.Find(text)
+		return ok
+	}
+	if !ts.pickerOpen() || says(pickerNoScripts) || says(pickerScriptsHint) || says(couldnt) {
+		t.Errorf("waiting for the list: open %v, no scripts %v, couldn't %v", ts.pickerOpen(), says(pickerNoScripts), says(couldnt))
+	}
+	// Nor that nothing matches, or that there are no scripts under My scripts.
+	ts.w.Type("rsi")
+	ts.w.Frame()
+	if says(pickerNoMatch) {
+		t.Error("waiting for the list, it says that nothing matches")
+	}
+	press(t, ts.w, "My scripts")
+	ts.w.Frame()
+	if says(pickerNoScripts) {
+		t.Error("waiting for the list, My scripts says that there are none")
+	}
+	press(t, ts.w, "Technicals")
+	ts.w.Frame()
+
+	close(g.gate) // the answer is an error
+	deadline := time.Now().Add(5 * time.Second)
+	for !says(couldnt) {
+		if time.Now().After(deadline) {
+			t.Fatal("after the list failed to come the dialog doesn't say so")
+		}
+		time.Sleep(time.Millisecond)
+		ts.w.Frame()
+	}
+	if says(pickerNoScripts) {
+		t.Error("after a failure it says that there are no scripts")
+	}
+	// Frames alone don't ask again.
+	asked := func() int {
+		ts.data.mu.Lock()
+		defer ts.data.mu.Unlock()
+		return ts.data.listed
+	}
+	g.fail.Store(false)
+	for range 5 {
+		ts.w.Frame()
+	}
+	if asked() != 0 || !says(couldnt) {
+		t.Errorf("frames alone asked %d times", asked())
+	}
+	// The next change asks again, and its list shows.
+	ts.IndicatorsChanged()
+	ts.awaitDefs(t, 1)
+	if names, _ := ts.pickerNames(); len(names) < 80 || says(couldnt) {
+		t.Errorf("after the list came there are %d rows, and it still says it couldn't: %v", len(names), says(couldnt))
+	}
+}
+
+// A change of the list while the dialog is open on a chart with indicators is one question to Data: the
+// run's and the dialog's are the same.
+func TestTheListIsAskedForOnce(t *testing.T) {
+	slow := func() []ta.Def {
+		time.Sleep(30 * time.Millisecond)
+		return ta.All()
+	}
+	ts := openTestShellWith(t, emaAndRSI, &memPrefs{}, image.Pt(1280, 800), 1, func(f *fakeData, _ *Config) { f.defs = slow })
+	waitForStudies(t, ts)
+	ts.awaitDefs(t, 1)
+	press(t, ts.w, "Indicators")
+	ts.w.Frame()
+	asked := func() int {
+		ts.data.mu.Lock()
+		defer ts.data.mu.Unlock()
+		return ts.data.listed
+	}
+	was := asked()
+	ts.IndicatorsChanged()
+	ts.awaitDefs(t, 2)
+	waitForStudies(t, ts)
+	if got := asked() - was; got != 1 {
+		t.Errorf("one change asked Data.Indicators %d times", got)
 	}
 }

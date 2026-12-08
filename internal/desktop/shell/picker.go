@@ -110,6 +110,7 @@ const (
 	pickerNoMatch     = "No indicators matched your criteria"
 	pickerNoScripts   = "No personal scripts, yet"
 	pickerScriptsHint = "Custom indicators written in the indicator editor are listed here."
+	pickerNoList      = "The list of indicators couldn't be read."
 )
 
 // pickerCat is a collection of the column at the left.
@@ -122,16 +123,19 @@ const (
 )
 
 // pickerGroups is the column at the left: tradingview.com's groups and names, for the collections
-// TradeCraft has.
+// TradeCraft has. Headings are kept in the capitals they are drawn in.
 var pickerGroups = [...]struct {
 	title string
 	cats  []pickerCat
 }{
-	{"Personal", []pickerCat{catScripts}},
-	{"Built-in", []pickerCat{catTechnicals}},
+	{"PERSONAL", []pickerCat{catScripts}},
+	{"BUILT-IN", []pickerCat{catTechnicals}},
 }
 
 var pickerCatNames = [pickerCats]string{catScripts: "My scripts", catTechnicals: "Technicals"}
+
+// pickerCatHeads is a collection's name over its matches, when the field has a text.
+var pickerCatHeads = [pickerCats]string{catScripts: "MY SCRIPTS", catTechnicals: "TECHNICALS"}
 
 var pickerCatIcons = [pickerCats]*icons.Icon{catScripts: icons.Scripts, catTechnicals: icons.IndicatorsBar}
 
@@ -156,7 +160,7 @@ var pickerKindOf = map[string]pickerKind{
 
 // pickerHeads is the heading over a chip's rows.
 var pickerHeads = [pickerKinds]string{
-	kindIndicators: "Script name", kindProfiles: "Script name", kindPatterns: "Candlestick patterns",
+	kindIndicators: "SCRIPT NAME", kindProfiles: "SCRIPT NAME", kindPatterns: "CANDLESTICK PATTERNS",
 }
 
 // catOf is the collection indicator d is in: a custom one has the id the server gives its file.
@@ -200,7 +204,19 @@ type picker struct {
 	has [pickerKinds]bool
 
 	narrow bool // of the last layout: the column at the left has only its icons
-	focus  bool // the field takes the keyboard in the next layout
+	// query is the field's text of this frame, trimmed and in small letters, and typed whether the field
+	// has any.
+	query string
+	typed bool
+	// listed is whether the shell has a list of indicators, and failed whether the last ask for one went
+	// wrong: without a list the dialog says nothing while it waits, and that it couldn't be read after.
+	listed, failed bool
+	// bold is the theme with its font semi-bold, for the name of the collection on screen: kept here so
+	// that a frame doesn't make one.
+	bold kit.Theme
+	// row draws a row of the list: layoutPickerRow, kept so that a frame makes no closure for it.
+	row   func(gtx layout.Context, i int, st kit.RowState) layout.Dimensions
+	focus bool // the field takes the keyboard in the next layout
 	// triedFor is the count of IndicatorsChanged, plus 1, that the list was last asked for from here: it
 	// isn't asked for twice for one.
 	triedFor uint64
@@ -229,6 +245,7 @@ func (s *Shell) initPicker() {
 	p.list.Selected, p.list.RowHeight, p.list.Pad = -1, pickerRowH, pickerRowPad
 	p.list.Heading = func(i int) bool { return i < len(p.rows) && p.rows[i].heading != "" }
 	p.clear.Label = "Clear"
+	p.row = s.layoutPickerRow
 	for c := range p.side {
 		p.side[c].Label = pickerCatNames[c]
 	}
@@ -256,16 +273,21 @@ func pickerSize(gtx layout.Context, window image.Point) image.Point {
 	)
 }
 
-// pickerDefs brings the dialog's list up to the shell's, and asks Data for a new one when the shell was told
-// that the indicators changed: a run asks too, but a chart without indicators has none.
+// pickerDefs brings the dialog's list up to the shell's. When the shell has no list as new as the last
+// IndicatorsChanged, it asks Data for one, once for each change and once more when the dialog is opened
+// again; indicatorDefs makes one question of that and a run's.
 func (s *Shell) pickerDefs() {
 	p, st := &s.picker, &s.studies
 	want := st.asked.Load()
 	st.defsMu.Lock()
 	fresh := st.defsOK && st.defsAsOf >= want
+	p.listed, p.failed = st.defsOK, !fresh && st.defsFailedFor == want+1
 	if p.version != st.defsVersion || p.defs == nil {
 		p.version = st.defsVersion
 		p.defs = slices.Clone(st.defsList)
+		if p.defs == nil {
+			p.defs = []ta.Def{}
+		}
 		slices.SortStableFunc(p.defs, func(a, b ta.Def) int {
 			return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
 		})
@@ -289,8 +311,8 @@ func (s *Shell) pickerDefs() {
 // pickerMatch is how well indicator d fits the text q, which is in small letters, or -1 when it doesn't.
 // As on tradingview.com, the text fits a name that has it, and one whose words start with its letters one
 // after the other ("ma" fits Moving Average Ribbon). 0 is a name that starts with it either way, 1 one in
-// which a word does, 2 a name that has it inside a word, and 3 an indicator of which only the id or the
-// group has it.
+// which a word does, 2 a name that has it inside a word, and 3 an indicator of which only the id has it
+// ("willr" for Williams %R). TradeCraft's groups aren't looked in: tradingview.com's search is by name.
 func pickerMatch(d ta.Def, q string) int {
 	name := strings.ToLower(d.Name)
 	at := strings.Index(name, q)
@@ -313,7 +335,7 @@ func pickerMatch(d ta.Def, q string) int {
 	if at > 0 {
 		return 2
 	}
-	if strings.Contains(strings.ToLower(d.ID), q) || strings.Contains(strings.ToLower(d.Group), q) {
+	if strings.Contains(strings.ToLower(d.ID), q) {
 		return 3
 	}
 	return -1
@@ -336,10 +358,13 @@ func pickerInitials(name string) string {
 // buildRows makes the list's rows when what they are made from has changed.
 //
 // Without a text they are the collection's, or the chip's of the built-in ones, under a heading. With one
-// they are every indicator that has the text in its name, its id or its group, the collections one after
-// the other under their names, the best fit first.
+// they are every indicator that the text fits (pickerMatch), the collections one after the other under
+// their names, the best fit first.
+//
+// When only the list of indicators has changed, the marked row is the same indicator's after it, wherever
+// that is now, and none when it is gone.
 func (p *picker) buildRows() {
-	query := strings.ToLower(strings.TrimSpace(p.field.Text()))
+	query := p.query
 	if !p.has[p.kind] {
 		p.kind = kindIndicators
 	}
@@ -347,13 +372,20 @@ func (p *picker) buildRows() {
 	if want == p.built {
 		return
 	}
-	// The row that was marked is another one now, unless only the list of indicators changed.
+	marked := ""
 	if want.cat != p.built.cat || want.kind != p.built.kind || want.query != p.built.query || !p.built.made {
-		p.list.Selected = -1
 		p.list.ScrollTo(0)
+	} else if i := p.list.Selected; i >= 0 && i < len(p.rows) {
+		marked = p.rows[i].def.ID
 	}
 	p.built = want
 	p.rows = p.rows[:0]
+	defer func() {
+		p.list.Selected = -1
+		if marked != "" {
+			p.list.Selected = slices.IndexFunc(p.rows, func(r pickerRow) bool { return r.heading == "" && r.def.ID == marked })
+		}
+	}()
 	if query == "" {
 		var rows []pickerRow
 		for _, d := range p.defs {
@@ -368,7 +400,6 @@ func (p *picker) buildRows() {
 			}
 			p.rows = append(append(p.rows, pickerRow{heading: head}), rows...)
 		}
-		p.list.Selected = min(p.list.Selected, len(p.rows)-1)
 		return
 	}
 	for c := pickerCat(0); c < pickerCats; c++ {
@@ -390,12 +421,11 @@ func (p *picker) buildRows() {
 			continue
 		}
 		slices.SortStableFunc(found, func(a, b ranked) int { return a.rank - b.rank })
-		p.rows = append(p.rows, pickerRow{heading: pickerCatNames[c]})
+		p.rows = append(p.rows, pickerRow{heading: pickerCatHeads[c]})
 		for _, f := range found {
 			p.rows = append(p.rows, f.row)
 		}
 	}
-	p.list.Selected = min(p.list.Selected, len(p.rows)-1)
 }
 
 // pickerAdd adds the indicator of row i to the chart and marks the row. The dialog stays open, except for
@@ -407,14 +437,15 @@ func (s *Shell) pickerAdd(i int) {
 	}
 	d := p.rows[i].def
 	uid := s.addIndicator(d.ID)
-	p.list.Selected = i
-	p.focus = true // the press on the row took the keyboard from the field
 	if slices.ContainsFunc(d.Inputs, func(in ta.Input) bool { return in.Type == "time" }) {
 		p.dialog.Close(&s.host)
 		if p.pickAnchor != nil {
 			p.pickAnchor(uid)
 		}
+		return
 	}
+	p.list.Selected = i
+	p.focus = true // the press on the row took the keyboard from the field
 }
 
 // pickerEvents reads the dialog's keys and clicks.
@@ -487,6 +518,8 @@ func (s *Shell) layoutPicker(gtx layout.Context) layout.Dimensions {
 		return layout.Dimensions{Size: size}
 	}
 	s.pickerDefs()
+	text := p.field.Text()
+	p.typed, p.query = text != "", strings.ToLower(strings.TrimSpace(text))
 	p.buildRows()
 	dp := gtx.Dp
 
@@ -495,23 +528,22 @@ func (s *Shell) layoutPicker(gtx layout.Context) layout.Dimensions {
 
 	// The window's width says whether the column has its names: the card's own doesn't change at that
 	// width.
-	narrow := size.X+2*dp(pickerMarginX) <= dp(pickerNarrow)
-	p.narrow = narrow
+	p.narrow = size.X+2*dp(pickerMarginX) <= dp(pickerNarrow)
 	sideW := dp(pickerPad) + dp(pickerSideItemW) + dp(pickerSideGap)
-	if narrow {
+	if p.narrow {
 		sideW = dp(pickerPad) + dp(pickerSideNarrowW) + dp(pickerSideGap)
 	}
 	sideW = min(sideW, size.X)
 	top := field.Max.Y
-	at := func(x, y int, room image.Point, draw func(gtx layout.Context)) {
-		lgtx := gtx
-		lgtx.Constraints = layout.Constraints{Max: room}
-		t := op.Offset(image.Pt(x, y)).Push(gtx.Ops)
-		draw(lgtx)
-		t.Pop()
-	}
-	at(0, top, image.Pt(sideW, max(0, size.Y-top)), func(gtx layout.Context) { s.layoutPickerSide(gtx, narrow) })
-	at(sideW, top, image.Pt(size.X-sideW, max(0, size.Y-top)), s.layoutPickerContent)
+	lgtx := gtx
+	lgtx.Constraints = layout.Constraints{Max: image.Pt(sideW, max(0, size.Y-top))}
+	t := op.Offset(image.Pt(0, top)).Push(gtx.Ops)
+	s.layoutPickerSide(lgtx)
+	t.Pop()
+	lgtx.Constraints = layout.Constraints{Max: image.Pt(size.X-sideW, max(0, size.Y-top))}
+	t = op.Offset(image.Pt(sideW, top)).Push(gtx.Ops)
+	s.layoutPickerContent(lgtx)
+	t.Pop()
 	return layout.Dimensions{Size: size}
 }
 
@@ -526,7 +558,7 @@ func (s *Shell) layoutPickerField(gtx layout.Context, r image.Rectangle) {
 	t.Pop()
 
 	right := r.Max.X - dp(pickerClearRight)
-	if p.field.Text() != "" {
+	if p.typed {
 		c := dp(pickerClear)
 		cr := image.Rect(right-c, r.Min.Y+(r.Dy()-c)/2, right, r.Min.Y+(r.Dy()+c)/2)
 		t := op.Offset(cr.Min).Push(gtx.Ops)
@@ -550,12 +582,12 @@ func (s *Shell) layoutPickerField(gtx layout.Context, r image.Rectangle) {
 // layoutPickerSide draws the column of collections: with their names under their groups' titles, or, narrow,
 // as icons with a line between the groups. The collection on screen has a fill, unless the field has a text:
 // the list is then of all of them.
-func (s *Shell) layoutPickerSide(gtx layout.Context, narrow bool) {
+func (s *Shell) layoutPickerSide(gtx layout.Context) {
 	p, th := &s.picker, s.th
 	dp := gtx.Dp
-	searching := strings.TrimSpace(p.field.Text()) != ""
-	bold := *th
-	bold.Font.Weight = font.SemiBold
+	narrow, searching := p.narrow, p.query != ""
+	p.bold = *th
+	p.bold.Font.Weight = font.SemiBold
 	x, y := dp(pickerPad), dp(pickerSideTop)
 	width := dp(pickerSideItemW)
 	if narrow {
@@ -598,7 +630,7 @@ func (s *Shell) layoutPickerSide(gtx layout.Context, narrow bool) {
 			if !narrow {
 				lth := th
 				if on {
-					lth = &bold
+					lth = &p.bold
 				}
 				lgtx := gtx
 				lgtx.Constraints = layout.Constraints{Max: image.Pt(max(0, box.X-dp(pickerSideNameX)-dp(pickerSideIconX)), box.Y)}
@@ -618,12 +650,12 @@ func (s *Shell) layoutPickerSide(gtx layout.Context, narrow bool) {
 	}
 }
 
-// pickerCaps draws a heading: 11 sp in capitals with its letters apart, in Muted.
+// pickerCaps draws a heading, which is in capitals: 11 sp with its letters apart, in Muted.
 func pickerCaps(gtx layout.Context, th *kit.Theme, title string) {
 	line := th.Measure(gtx, "", kit.Tiny).Y
 	gtx.Constraints = layout.Constraints{Max: image.Pt(gtx.Constraints.Max.X, line+gtx.Dp(4))}
 	// ListGroup puts its text 4 dp above the bottom of what it is given.
-	kit.ListGroup(gtx, th, strings.ToUpper(title), th.Muted)
+	kit.ListGroup(gtx, th, title, th.Muted)
 }
 
 // layoutPickerContent draws the right part: the chips, when the built-in indicators are on screen and the
@@ -632,7 +664,7 @@ func (s *Shell) layoutPickerContent(gtx layout.Context) {
 	p, th := &s.picker, s.th
 	dp := gtx.Dp
 	size := gtx.Constraints.Max
-	searching := strings.TrimSpace(p.field.Text()) != ""
+	searching := p.query != ""
 	top := 0
 	switch {
 	case searching:
@@ -649,9 +681,7 @@ func (s *Shell) layoutPickerContent(gtx layout.Context) {
 	lgtx := gtx
 	lgtx.Constraints = layout.Constraints{Max: image.Pt(max(0, size.X-left-dp(pickerListRight)), max(0, size.Y-top))}
 	t := op.Offset(image.Pt(left, top)).Push(gtx.Ops)
-	p.list.Layout(lgtx, th, len(p.rows), func(gtx layout.Context, i int, st kit.RowState) layout.Dimensions {
-		return s.layoutPickerRow(gtx, i, st)
-	})
+	p.list.Layout(lgtx, th, len(p.rows), p.row)
 	t.Pop()
 }
 
@@ -692,9 +722,10 @@ func (s *Shell) layoutPickerChips(gtx layout.Context) {
 }
 
 // layoutPickerNote draws what the right part says when it has no rows: that nothing matches the field's
-// text, or that there are no custom indicators.
+// text, or that there are no custom indicators. While the shell has no list of indicators it says neither:
+// nothing while the list is on its way, and that it couldn't be read when it didn't come.
 func (s *Shell) layoutPickerNote(gtx layout.Context, searching bool) {
-	th := s.th
+	p, th := &s.picker, s.th
 	dp := gtx.Dp
 	size := gtx.Constraints.Max
 	line := dp(pickerNoteLine)
@@ -708,6 +739,15 @@ func (s *Shell) layoutPickerNote(gtx layout.Context, searching bool) {
 		c.Add(gtx.Ops)
 		t.Pop()
 		return d.Size.Y
+	}
+	if !p.listed {
+		if p.failed {
+			centred(max(0, (size.Y-line)/2), pickerNoList, 16, font.Normal)
+		}
+		return
+	}
+	if p.cat == catTechnicals && !searching {
+		return // a list without built-in indicators of this kind
 	}
 	if searching {
 		y := size.Y/2 + dp(pickerNoneDown)

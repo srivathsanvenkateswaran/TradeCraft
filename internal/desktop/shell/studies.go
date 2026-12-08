@@ -73,6 +73,12 @@ type studies struct {
 	// the lists there have been.
 	defsList    []ta.Def
 	defsVersion uint64
+	// defsAsk is closed when the question to Data.Indicators that is in flight has its answer, for the
+	// change number defsAskFor: whoever wants the list then waits for it instead of asking too.
+	// defsFailedFor is the change number, plus 1, whose last question went wrong.
+	defsAsk       chan struct{}
+	defsAskFor    uint64
+	defsFailedFor uint64
 
 	// Bars of other timeframes, by symbol and timeframe, for the chart that was loaded last.
 	mtfMu sync.Mutex
@@ -278,17 +284,43 @@ func (s *Shell) indicatorDefs(ctx context.Context, report bool) map[string]ta.De
 	st := &s.studies
 	want := st.asked.Load()
 	st.defsMu.Lock()
-	if st.defsOK && st.defsAsOf >= want {
-		defer st.defsMu.Unlock()
-		return st.defs
+	for {
+		if st.defsOK && st.defsAsOf >= want {
+			defer st.defsMu.Unlock()
+			return st.defs
+		}
+		wait := st.defsAsk
+		if wait == nil || st.defsAskFor < want {
+			break
+		}
+		// Somebody is asking: a run, the picker or IndicatorsChanged. Its answer is this one's too. If it
+		// has none (its context may have ended), this one asks itself.
+		st.defsMu.Unlock()
+		select {
+		case <-wait:
+		case <-ctx.Done():
+			st.defsMu.Lock()
+			defer st.defsMu.Unlock()
+			return st.defs
+		}
+		st.defsMu.Lock()
 	}
+	asking := make(chan struct{})
+	st.defsAsk, st.defsAskFor = asking, want
 	st.defsMu.Unlock()
 	list, err := s.cfg.Data.Indicators(ctx)
 	st.defsMu.Lock()
 	defer st.defsMu.Unlock()
+	if st.defsAsk == asking {
+		st.defsAsk = nil
+	}
+	close(asking)
 	if err != nil {
-		if report && ctx.Err() == nil {
-			logf("shell: the list of indicators couldn't be read: %v", err)
+		if ctx.Err() == nil {
+			st.defsFailedFor = want + 1
+			if report {
+				logf("shell: the list of indicators couldn't be read: %v", err)
+			}
 		}
 		return st.defs
 	}
