@@ -529,13 +529,15 @@ func TestResyncWithAnotherServer(t *testing.T) {
 		srv.mu.Unlock()
 		srv.Set(`{"layout":"9","watchlists":{"Other":[]}}`)
 		s.Resync()
+		same(t, "the page", view(s), base)
+		if !slices.Equal(*said, []string{tc.says}) {
+			t.Errorf("said %q", *said)
+		}
+		// The stream's events are about the other state from here on.
 		s.Remote("desktop", []string{"layout"})
 		same(t, "the page", view(s), base)
 		heardIs(t, heard)
 		askedIs(t, srv)
-		if !slices.Equal(*said, []string{tc.says}) {
-			t.Errorf("said %q", *said)
-		}
 		clock.Advance(10 * 60 * sec)
 		askedIs(t, srv)
 		// The first one is back.

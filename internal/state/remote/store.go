@@ -580,7 +580,6 @@ func (t *timer) set(s *Store, d time.Duration, f func()) {
 		if t.gen != gen {
 			return // stopped when it was about to run
 		}
-		t.gen++
 		t.drop = nil
 		f()
 	})
