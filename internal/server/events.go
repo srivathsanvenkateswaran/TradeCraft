@@ -49,13 +49,8 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "streaming unsupported", 500)
 		return
 	}
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("Connection", "keep-alive")
-	w.WriteHeader(200)
-	w.Write([]byte("retry: 3000\n\n"))
-	fl.Flush()
-
+	// Join before the headers go out: a client that has them may act at once, and an event sent after
+	// that must reach it.
 	c := make(chan []byte, 32)
 	h.mu.Lock()
 	h.clients[c] = struct{}{}
@@ -65,6 +60,13 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		delete(h.clients, c)
 		h.mu.Unlock()
 	}()
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.WriteHeader(200)
+	w.Write([]byte("retry: 3000\n\n"))
+	fl.Flush()
 
 	tick := time.NewTicker(25 * time.Second)
 	defer tick.Stop()
