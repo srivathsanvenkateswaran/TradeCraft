@@ -415,8 +415,13 @@ func coinbaseCandles(ctx context.Context, product, tf string, limit int) (out []
 			return nil, err
 		}
 		if len(rows) == 0 {
-			// A window without bars before the cap of 1,500: the product is no older.
-			ranOut(ctx)
+			// Coinbase leaves out the candles of periods without a trade, so a window without bars before
+			// the cap of 1,500 is the product's start only on daily bars: 300 days without one trade. On
+			// bars within the day it can be a quiet spell (5 hours of minutes, 12.5 days of hours), and
+			// says nothing.
+			if g == 86400 {
+				ranOut(ctx)
+			}
 			break
 		}
 		pages = append(pages, reverse(rows))

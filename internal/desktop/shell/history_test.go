@@ -318,6 +318,23 @@ func TestTheFinerFirstBarIsKept(t *testing.T) {
 		t.Errorf("coarser or weaker knowledge replaced the daily first bar: %+v", h)
 	}
 
+	// A finer first bar that is later than the coarser one's bar is a shallower answer (another source,
+	// a stand-in, a source that keeps less): the earlier, coarser first bar stays.
+	const old = "TEST:OLD"
+	ts.learn(old, day(2020, time.March, 2), "1W", true)
+	ts.learn(old, day(2024, time.June, 3), "1D", true)
+	if h := ts.ranges.hist.of[old]; h.first != day(2020, time.March, 2) {
+		t.Errorf("a daily first bar four years after the weekly one replaced it: %v", time.Unix(h.first, 0).UTC())
+	}
+	ts.learn(old, day(2020, time.March, 4), "1D", true) // within the weekly bar: finer, and kept
+	if h := ts.ranges.hist.of[old]; h.first != day(2020, time.March, 4) {
+		t.Errorf("a daily first bar within the weekly one's week wasn't kept: %v", time.Unix(h.first, 0).UTC())
+	}
+	ts.learn(old, day(2023, time.January, 2), "1h", true) // finer again, but years later
+	if h := ts.ranges.hist.of[old]; h.first != day(2020, time.March, 4) {
+		t.Errorf("an hourly first bar years after the daily one replaced it: %v", time.Unix(h.first, 0).UTC())
+	}
+
 	// 3M's start is 5 October for a clock at 5 January. A daily first bar five days after it has the tab,
 	// as tradingview.com's edge allows; a weekly bar five days after it may be a first trade eleven days
 	// after, and hasn't; a weekly bar on the day after it has.

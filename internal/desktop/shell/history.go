@@ -86,14 +86,22 @@ type probed struct {
 	exact, ok        bool // exact: the first bar itself; ok: there were bars
 }
 
-// better is whether h is better knowledge than old: a first bar beats a bar the history only reaches,
-// among first bars the one from the shorter bars, and among equals the earlier.
+// better is whether h is better knowledge than old: a first bar beats a bar the history only reaches;
+// among first bars, the one from the shorter bars when it lies within the longer bar (the same first
+// trade, told more finely), and otherwise the earlier: a first bar later than another's bar comes from a
+// source that keeps less, or serves another instrument, and the earlier one is the symbol's.
 func (h history) better(old history) bool {
 	switch {
 	case !old.known, h.exact != old.exact:
 		return !old.known || h.exact
 	case h.exact && h.grain != old.grain:
-		return h.grain < old.grain
+		fine, coarse := h, old
+		if fine.grain > coarse.grain {
+			fine, coarse = old, h
+		}
+		if fine.first >= coarse.first && fine.first < coarse.first+max(coarse.grain, 86400) {
+			return h.grain < old.grain
+		}
 	}
 	return h.first < old.first
 }

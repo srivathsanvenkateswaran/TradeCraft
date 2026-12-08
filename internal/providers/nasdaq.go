@@ -177,6 +177,7 @@ func nasdaqCandles(ctx context.Context, ticker, tf string, limit int) ([]series.
 			daily = append(daily, b)
 		}
 	}
+	history := len(daily) // rows from the history table, before today's session
 	// Today's session isn't in the history table until the close, so build it from the intraday feed.
 	if pts, volume, err := nasdaqToday(ctx, ticker); err == nil && len(pts) > 0 {
 		dayStart := int64(math.Floor(pts[0].X/86400e3)) * 86400
@@ -192,8 +193,9 @@ func nasdaqCandles(ctx context.Context, ticker, tf string, limit int) ([]series.
 	if daily == nil {
 		daily = []series.Candle{}
 	}
-	// Bars that start well inside the ten years asked for start with the symbol's first.
-	if len(daily) > 0 && daily[0].Time > from.AddDate(0, 0, 60).Unix() {
+	// Bars that start well inside the ten years asked for start with the symbol's first. Today's session
+	// alone, without a row of history, says nothing: the history table may have failed or be empty.
+	if history > 0 && daily[0].Time > from.AddDate(0, 0, 60).Unix() {
 		ranOut(ctx)
 	}
 	if tf == "1D" {

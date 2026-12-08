@@ -465,10 +465,10 @@ func stockChain(ctx context.Context, ticker, tf string, limit int) []link {
 	c := feedConfig()
 	var chain []link
 	if c.alpaca != nil {
-		chain = append(chain, link{alpacaName(c.alpaca), func() ([]series.Candle, error) { return alpacaCandles(ctx, c.alpaca, ticker, tf, limit) }})
+		chain = append(chain, link{name: alpacaName(c.alpaca), fn: func() ([]series.Candle, error) { return alpacaCandles(ctx, c.alpaca, ticker, tf, limit) }})
 	}
 	if c.polygon != nil {
-		chain = append(chain, link{"Polygon", func() ([]series.Candle, error) { return polygonCandles(ctx, c.polygon, ticker, tf, limit) }})
+		chain = append(chain, link{name: "Polygon", fn: func() ([]series.Candle, error) { return polygonCandles(ctx, c.polygon, ticker, tf, limit) }})
 	}
 	return chain
 }
@@ -575,7 +575,7 @@ func futuresChain(ctx context.Context, root, tf string, limit int) []link {
 	if name == "" {
 		name = "null"
 	}
-	return []link{{"Polygon " + name, func() ([]series.Candle, error) { return polygonFuturesCandles(ctx, k, name, tf, limit) }}}
+	return []link{{name: "Polygon " + name, fn: func() ([]series.Candle, error) { return polygonFuturesCandles(ctx, k, name, tf, limit) }}}
 }
 
 // ---------- OANDA (forex, metals, your account's other instruments) ----------
@@ -636,7 +636,7 @@ func fxChain(ctx context.Context, pair, tf string, limit int) []link {
 		return nil
 	}
 	instrument := pair[:3] + "_" + pair[3:]
-	return []link{{"OANDA", func() ([]series.Candle, error) { return oandaCandles(ctx, instrument, tf, limit) }}}
+	return []link{{name: "OANDA", fn: func() ([]series.Candle, error) { return oandaCandles(ctx, instrument, tf, limit) }}}
 }
 
 // feedProbes checks each key you added works (for /api/probe).

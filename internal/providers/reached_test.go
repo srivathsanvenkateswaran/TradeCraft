@@ -195,3 +195,190 @@ func TestChartReached(t *testing.T) {
 		t.Errorf("%s served 100 bars: reached %v, want false", r.Provider, r.Reached)
 	}
 }
+
+// Coinbase leaves out the candles of periods without a trade, so on bars within the day an empty window
+// is a quiet spell, not the product's start: only a daily window of 300 days without a trade says that.
+func TestCoinbaseQuietIntradayIsNoStart(t *testing.T) {
+	for _, tc := range []struct {
+		tf     string
+		g      int64
+		ranOut bool
+	}{{"1m", 60, false}, {"5m", 300, false}, {"15m", 900, false}, {"1h", 3600, false}, {"1D", 86400, true}} {
+		resetState()
+		now := time.Now().Unix()
+		// Bars for the last 100 periods, then a gap of 700 periods without trades (two whole windows of
+		// 300), then older bars.
+		setHandler(func(r *http.Request) (*http.Response, error) {
+			end, _ := time.Parse(time.RFC3339, r.URL.Query().Get("end"))
+			start, _ := time.Parse(time.RFC3339, r.URL.Query().Get("start"))
+			var rows [][6]float64
+			for at := end.Unix() - tc.g; at >= start.Unix(); at -= tc.g {
+				age := (now - at) / tc.g
+				if age < 100 || (age >= 800 && tc.tf != "1D") {
+					rows = append(rows, [6]float64{float64(at), 0.5, 2, 1, 1.5, 10})
+				}
+			}
+			return jsonResp(r, 200, rows), nil
+		})
+		ctx, d := trackDepth(context.Background())
+		if _, err := coinbaseCandles(ctx, "QUIET-USD", tc.tf, 3000); err != nil {
+			t.Fatalf("%s: %v", tc.tf, err)
+		}
+		if d.ranOut != tc.ranOut {
+			t.Errorf("%s with a window without trades: ran out %v, want %v", tc.tf, d.ranOut, tc.ranOut)
+		}
+	}
+}
+
+func TestBybitSaysWhenItRanOut(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		has    int
+		limit  int
+		ranOut bool
+	}{
+		{"a young symbol: a short page", 100, 288, true},
+		{"an old symbol: every page full", 5000, 288, false},
+		{"over two pages, the second short", 1500, 3000, true},
+		{"over two pages, the second empty", 1000, 3000, true},
+	} {
+		resetState()
+		now := time.Now().UnixMilli()
+		born := now - int64(tc.has)*86400000
+		setHandler(func(r *http.Request) (*http.Response, error) {
+			n, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+			end := now
+			if e := r.URL.Query().Get("end"); e != "" {
+				end, _ = strconv.ParseInt(e, 10, 64)
+			}
+			var list [][]string // newest first
+			for at := end - end%86400000; at >= born && len(list) < n; at -= 86400000 {
+				list = append(list, []string{strconv.FormatInt(at, 10), "1", "2", "0.5", "1.5", "10", "15"})
+			}
+			return jsonResp(r, 200, map[string]any{"retCode": 0, "retMsg": "OK", "result": map[string]any{"list": list}}), nil
+		})
+		ctx, d := trackDepth(context.Background())
+		bars, err := bybitCandles(ctx, "NEWUSDT", "1D", tc.limit)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if d.ranOut != tc.ranOut {
+			t.Errorf("%s: ran out %v with %d bars, want %v", tc.name, d.ranOut, len(bars), tc.ranOut)
+		}
+	}
+}
+
+func TestBloFinSaysWhenItRanOut(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		has      int
+		limit    int
+		shortBy1 bool // BloFin's page that comes one short
+		ranOut   bool
+	}{
+		{"a young symbol: an empty page after its bars", 100, 288, false, true},
+		{"an old symbol: every page full", 5000, 288, false, false},
+		{"a page one short is not the end", 5000, 288, true, false},
+	} {
+		resetState()
+		now := time.Now().UnixMilli()
+		born := now - int64(tc.has)*86400000
+		setHandler(func(r *http.Request) (*http.Response, error) {
+			n, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+			end := now
+			if a := r.URL.Query().Get("after"); a != "" {
+				end, _ = strconv.ParseInt(a, 10, 64)
+				end--
+			}
+			if tc.shortBy1 && n > 1 {
+				n--
+			}
+			var data [][]string // newest first
+			for at := end - end%86400000; at >= born && len(data) < n; at -= 86400000 {
+				data = append(data, []string{strconv.FormatInt(at, 10), "1", "2", "0.5", "1.5", "10", "10"})
+			}
+			return jsonResp(r, 200, map[string]any{"code": "0", "msg": "", "data": data}), nil
+		})
+		ctx, d := trackDepth(context.Background())
+		bars, err := blofinCandles(ctx, "NEWUSDT", "1D", tc.limit)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if d.ranOut != tc.ranOut {
+			t.Errorf("%s: ran out %v with %d bars, want %v", tc.name, d.ranOut, len(bars), tc.ranOut)
+		}
+	}
+}
+
+func TestNasdaqSaysWhenItRanOut(t *testing.T) {
+	day := int64(86400)
+	now := time.Now().Unix()
+	for _, tc := range []struct {
+		name    string
+		history int // daily rows, newest first from yesterday; 0 is none
+		ranOut  bool
+	}{
+		{"daily bars that start two years back", 2 * 365, true},
+		{"daily bars that fill the ten years", 3700, false},
+		{"no history, only today's session", 0, false},
+	} {
+		resetState()
+		setHandler(func(r *http.Request) (*http.Response, error) {
+			if strings.HasSuffix(r.URL.Path, "/historical") {
+				var rows []map[string]string
+				for i := 1; i <= tc.history; i++ {
+					d := time.Unix(now-int64(i)*day, 0).UTC().Format("01/02/2006")
+					rows = append(rows, map[string]string{"date": d, "open": "$1", "high": "$2", "low": "$0.5", "close": "$1.5", "volume": "10"})
+				}
+				if rows == nil {
+					return jsonResp(r, 200, map[string]any{"data": map[string]any{"tradesTable": map[string]any{"rows": []any{}}}}), nil
+				}
+				return jsonResp(r, 200, map[string]any{"data": map[string]any{"tradesTable": map[string]any{"rows": rows}}}), nil
+			}
+			if strings.HasSuffix(r.URL.Path, "/chart") {
+				noon := time.Unix(now, 0).UTC().Truncate(24 * time.Hour).Add(15 * time.Hour).UnixMilli() // 15:00, in the session
+				return jsonResp(r, 200, map[string]any{"data": map[string]any{"chart": []map[string]any{{"x": noon, "y": 1.5}, {"x": noon + 60000, "y": 1.6}}, "volume": "100"}}), nil
+			}
+			return status(r, 404, "not mocked"), nil
+		})
+		ctx, d := trackDepth(context.Background())
+		bars, err := nasdaqCandles(ctx, "NEW", "1D", 3000)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if d.ranOut != tc.ranOut {
+			t.Errorf("%s: ran out %v with %d bars, want %v", tc.name, d.ranOut, len(bars), tc.ranOut)
+		}
+	}
+}
+
+// A source in the chain that serves another instrument than the one asked for (a -USD pair for a USDT
+// one, PAXG for gold, a perpetual on another exchange) says nothing of the asked symbol's history.
+func TestAStandInSourceReachesNothing(t *testing.T) {
+	// Binance blocked, Coinbase serves BTC-USD for BINANCE:BTCUSDT and runs out on a daily window.
+	resetState()
+	born := time.Now().Unix() - 200*86400
+	setMode(binanceBlocked)
+	setHandler(func(r *http.Request) (*http.Response, error) {
+		if m, ok := modeFor(r.URL.Host).(int); ok {
+			return status(r, m, "blocked"), nil
+		}
+		if r.URL.Host != "api.exchange.coinbase.com" {
+			return status(r, 404, "not mocked"), nil
+		}
+		end, _ := time.Parse(time.RFC3339, r.URL.Query().Get("end"))
+		n := max(0, min(300, int((end.Unix()-born)/86400)))
+		rows := make([][6]float64, n)
+		for i := range rows {
+			rows[i] = [6]float64{float64(end.Unix() - int64(i+1)*86400), 0.5, 2, 1, 1.5, 10}
+		}
+		return jsonResp(r, 200, rows), nil
+	})
+	if r := candles(t, "BINANCE:YOUNGUSDT", "1D", 1000); r.Provider != "Coinbase" || len(r.Candles) == 0 || r.Reached {
+		t.Errorf("Coinbase's YOUNG-USD for BINANCE:YOUNGUSDT: %s, %d bars, reached %v; want Coinbase and not reached", r.Provider, len(r.Candles), r.Reached)
+	}
+	// Asked for on Coinbase itself, the same bars do reach the first.
+	if r := candles(t, "COINBASE:YOUNG-USD", "1D", 1000); !r.Reached {
+		t.Errorf("COINBASE:YOUNG-USD: reached %v, want true", r.Reached)
+	}
+}
