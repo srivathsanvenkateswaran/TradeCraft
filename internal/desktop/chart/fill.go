@@ -165,7 +165,7 @@ func paintBand(ops *op.Ops, x0, x1 int, b theme.Band) {
 // fillPieces paints the pieces of lines of this width (see strokePieces), in strips or, with BatchPaths, as
 // one path.
 //
-// Each path takes about 40 calls from Go to WebGL in a page. And Gio keeps the texture that the stencils of a
+// Each path takes over 20 calls from Go to WebGL in a page. And Gio keeps the texture that the stencils of a
 // frame are packed into only while they fit. The strips' heights are others in each frame of a pan, so about
 // every second frame had to have a new one, for which the page waits for the graphics card's process. Beside the
 // rectangles' paths, which are as wide as the plot, those of whole lines fit under each other.

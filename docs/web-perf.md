@@ -12,39 +12,76 @@ a limit.
 held one core all the time. Chrome 158 was driven by Playwright with the page set to 1280 × 800 at 2×. Every number
 is the median of five runs. Firefox and Safari aren't measured yet.
 
+The size, the pans, idle, decoding and `Update` were measured again the same day, 05:44 to 05:49 IST, at commit
+3103260 and a load of about 3, after the work in [What a frame costs](#what-a-frame-costs). The two rows about the first
+chart are cdcef42's.
+
 | | Limit in Chrome | Chrome | Firefox | Safari |
 | --- | --- | ---: | ---: | ---: |
 | Version | | 158 | | |
-| Size of the program with gzip (`build.json`) | 8,000,000 bytes | 5,391,145 | | |
+| Size of the program with gzip (`build.json`) | 8,000,000 bytes | 5,399,130 | | |
 | First chart, first visit, median of five | 2,000 ms | 249 ms | | |
 | First chart, cached, median of five | 1,000 ms | 253 ms | | |
 | Panning 1,280 candles | 55 fps | 60.1 fps | | |
 | Idle for 10 s, EMA 21 and RSI on the chart | 0 frames | 0 | | |
 
-One of the five idle runs had 1 frame. The bottom bar's clock draws one when the minute changes.
+The five idle runs had no frame. One can have 1: the bottom bar's clock draws one when the minute changes.
 
 The server is on the same Mac, so the first visit has no network in it: the 5.4 MB came within 70 ms. From another
 computer the download adds its own time. The first of the five first visits took 405 ms. In the other four Chrome had
 already run the program once, which `-fresh` doesn't undo.
 
-**With indicators the page misses frames.** EMA 21, RSI and MACD pan at 41.5 fps. A frame takes 24 ms, of which the
-layout is 5.6 ms and the rest is giving it to WebGL. The limit is for candles alone, and those take 11 ms.
-
 Recorded, without a limit:
 
 | | Chrome | Firefox | Safari |
 | --- | ---: | ---: | ---: |
-| Panning 1,280 candles: between frames p50, p99, longest | 16.7, 18.5, 27.5 ms | | |
-| The same: build p99, frame p99 | 2.0, 12.5 ms | | |
-| Panning with EMA 21, an RSI pane and a MACD pane: fps | 41.5 | | |
-| The same: between frames p50, p99, longest | 23.8, 29.7, 55.4 ms | | |
-| The same: build p99, frame p99 | 6.1, 26.0 ms | | |
-| Panning with a custom indicator and a live bar every 2 s: fps, runs of the indicator | 58.1, 4 | | |
-| The same: between frames p50, p99, longest | 16.6, 60.2, 73.5 ms | | |
-| Decoding the answer with 50,000 bars: the first time, p50, longest | 93.5, 91.6, 95.0 ms | | |
-| `Update` of a state with 5,000 drawings: the first time, p50, longest | 25.1, 26.6, 34.4 ms | | |
-| Memory after a pan (`memoryMB`) | 45 MB, 86 MB with the indicators | | |
+| Panning 1,280 candles: between frames p50, p99, longest | 16.7, 18.3, 19.2 ms | | |
+| The same: build p50, p99, frame p50, p99 | 2.8, 3.7, 7.1, 8.4 ms | | |
+| Panning with EMA 21, an RSI pane and a MACD pane: fps | 60.1 | | |
+| The same: between frames p50, p99, longest | 16.7, 18.8, 29.3 ms | | |
+| The same: build p50, p99, frame p50, p99 | 5.6, 6.2, 13.2, 14.2 ms | | |
+| Panning with a custom indicator and a live bar every 2 s: fps, runs of the indicator | 58.8, 4 | | |
+| The same: between frames p50, p99, longest | 16.7, 52.5, 75.7 ms | | |
+| Decoding the answer with 50,000 bars: the first time, p50, longest | 95.0, 93.5, 95.2 ms | | |
+| `Update` of a state with 5,000 drawings: the first time, p50, longest | 33.1, 29.8, 34.2 ms | | |
+| Memory after a pan (`memoryMB`) | 43 MB, 69 MB with the indicators | | |
 | Smallest step of the clock (`clockMs`), with `?bench=pan` and with `?bench=load` | 0.005, 0.1 ms | | |
+
+`Update` took 24.5 to 26.5 ms the first time and 27 ms after that until the page drew rectangles as paths, and 33 and
+30 since. None of its code changed. When Go collects garbage depends on what else is in memory, which may be the
+reason; it wasn't looked into.
+
+## What a frame costs
+
+The first measurement, at cdcef42, had the pan with EMA 21, RSI and MACD at 41.5 fps, with 23.7 ms for a frame at the
+median and 5.6 ms of that for the layout. Most of the rest was the number of calls. Gio draws each rectangle with a
+draw call of its own, which is nine calls from Go to WebGL: the uniforms, the attributes and the draw. They take 2 µs
+together with what Gio does for a rectangle before, and there were 6,600 rectangles in a frame.
+
+Gio's paths cost by the side instead, about 0.2 µs for each: a side is written into the frame's operations and
+hashed, read again, made 128 bytes of vertices, and copied to WebGL. So the page draws fewer, larger things:
+
+| Commit | Change | Median frame with the indicators | Candles alone |
+| --- | --- | ---: | ---: |
+| cdcef42 | before | 23.7 ms, 41.5 fps | 11.3 ms |
+| 76fc536 | a dotted line is one image, not 300 rectangles | 22.6 ms, 43.4 fps | 11.4 ms |
+| 38807bb | the rectangles of a colour are one path, in a page | 16.9 ms, 57.5 fps | 8.0 ms |
+| 67d929b | Gio's buffer for WebGL is used again (`keepUploadBuffer`) | 16.1 ms, 59.8 fps | 7.9 ms |
+| f7785da | a candle isn't cut where the next one is over it: 1,980 rectangles for 1,282 candles, not 2,920 | 15.9 ms, 60.0 fps | 7.2 ms |
+| f5dbf3c | a line is one path, in a page | 13.5 ms, 60.1 fps | 7.2 ms |
+| 3103260 | no search for the strips of such a line | 13.2 ms, 60.1 fps | 7.1 ms |
+
+The first row and the last are medians of five runs, the others are from one to three. A frame with the indicators
+had 64,100 WebGL calls and 36,000 sides of paths, and with f5dbf3c it had 7,900 and 50,800. To count them, wrap the
+functions of `WebGL2RenderingContext.prototype` before the page loads. For a profile with Go's names, build the page
+without `-ldflags="-s -w"` and use Chrome's profiler.
+
+The stencils of a frame are packed into one texture, which Gio replaces when they don't fit. Then the page waits for
+the browser's graphics process. Paths as wide as the plot go under each other, and the texture stays. Narrow ones
+are packed differently in each frame, and with them about every second frame had a new one.
+
+What is left is mostly sides. Of the 50,800 the page with candles alone has 21,700, the EMA adds 4,400, the RSI with
+its average 12,200, and the MACD with its signal and histogram 13,200.
 
 ## A run, step by step
 
