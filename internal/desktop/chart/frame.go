@@ -254,6 +254,14 @@ func (c *Chart) conv(f *frame) scale.Conv {
 	return scale.Conv{Fixed: true, Decimals: f.decimals}
 }
 
+// Decimals is how many decimals the chart writes the symbol's prices with, and 2 without bars.
+func (c *Chart) Decimals() int {
+	if c.data == nil {
+		return 2
+	}
+	return c.priceDecimals()
+}
+
 // priceDecimals is how many decimals the symbol's prices are written with: as many as they have, as far as the
 // bars say, and by the size of the last one otherwise.
 func (c *Chart) priceDecimals() int {

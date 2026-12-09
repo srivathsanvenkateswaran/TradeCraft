@@ -1,6 +1,9 @@
 package series
 
-import "testing"
+import (
+	"math"
+	"testing"
+)
 
 func TestDecimals(t *testing.T) {
 	bars := func(n int, prices ...float64) []Candle {
@@ -31,9 +34,40 @@ func TestDecimals(t *testing.T) {
 		{"a currency", "FX:EURUSD", bars(100, 1.08695650100708), 5, true},
 		{"yen", "FX:USDJPY", nil, 3, true},
 		{"gold", "FX:XAUUSD", bars(100, 3769.85), 2, true},
+		{"a share with parts of a cent in a tenth of its prices", "US:AAPL", append(bars(90, 349.76, 350.5), bars(10, 350.9199)...), 2, true},
+		{"a share whose last price isn't one", "US:AAPL", append(bars(99, 350.9199), bars(1, math.NaN())...), 2, true},
+		{"a share under a dollar", "US:AUID", bars(100, 0.41, 0.398), 4, true},
+		{"one that fell under it", "US:AUID", append(bars(99, 1.25), bars(1, 0.5)...), 4, true},
+		{"a share without bars", "US:AAPL", nil, 0, false},
+		{"NSE, whose weeks have half steps", "YAHOO:RELIANCE.NS", bars(100, 1323.8, 1327.15), 1, true},
+		{"NSE in round prices", "YAHOO:HDFCBANK.NS", bars(100, 870.5), 2, true},
+		{"BSE", "YAHOO:RELIANCE.BO", bars(100, 1330, 1341.4), 2, true},
 	} {
 		if n, ok := Decimals(tc.symbol, tc.bars); n != tc.want || ok != tc.ok {
 			t.Errorf("%s: %d, %v, want %d, %v", tc.name, n, ok, tc.want, tc.ok)
+		}
+	}
+}
+
+// The rows are from tradingview.com (measurements file, section 29.1).
+func TestMarketDecimals(t *testing.T) {
+	for _, tc := range []struct {
+		symbol string
+		price  float64
+		want   int
+		ok     bool
+	}{
+		{"US:BRK.A", 866780, 2, true}, {"US:AAPL", 354.05, 2, true}, {"US:PLUG", 1.13, 2, true}, {"US:X", 1, 2, true},
+		{"US:AUID", 0.3987, 4, true}, {"US:X", 0.9999, 4, true}, {"US:X", math.NaN(), 0, false},
+		{"YAHOO:IFCI.NS", 56.32, 2, true}, {"YAHOO:HDFCBANK.NS", 870.9, 2, true}, {"YAHOO:RELIANCE.NS", 1327.1, 1, true}, {"YAHOO:HAL.NS", 5505, 1, true},
+		{"YAHOO:DIXON.NS", 13666, 0, true}, {"YAHOO:BOSCHLTD.NS", 56475, 0, true}, {"YAHOO:X.NS", math.NaN(), 0, false},
+		{"YAHOO:FORCEMOT.BO", 24174.75, 2, true},
+		{"FX:EURUSD", math.NaN(), 5, true}, {"FX:USDJPY", 150, 3, true}, {"FX:XAUUSD", 3769, 0, false},
+		{"BINANCE:BTCUSDT", 47000, 0, false}, {"YAHOO:VOD.L", 109.05, 0, false}, {"YAHOO:^NSEI", 25000, 0, false},
+		{"SPREAD:US:A - US:B", 3, 0, false}, {"SPREAD:US:A / YAHOO:RELIANCE.NS", 3, 0, false},
+	} {
+		if n, ok := MarketDecimals(tc.symbol, tc.price); n != tc.want || ok != tc.ok {
+			t.Errorf("%s at %v: %d, %v, want %d, %v", tc.symbol, tc.price, n, ok, tc.want, tc.ok)
 		}
 	}
 }

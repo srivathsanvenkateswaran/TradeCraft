@@ -4,7 +4,6 @@ import (
 	"context"
 	"math"
 	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -375,14 +374,11 @@ func newWlQuote(sym string, q Quote, old *wlQuote) *wlQuote {
 	return w
 }
 
-// priceText is the price p of sym: an exchange rate and an American share with the decimals that all have, as on
-// tradingview.com, and any other by its size, since a quote doesn't say how many there are.
+// priceText is the price p of sym: with its market's decimals where there is a rule for them, as the chart has it,
+// and any other by its size, since a quote doesn't say how many there are.
 func priceText(sym string, p float64) string {
-	if n, ok := series.ForexDecimals(sym); ok {
+	if n, ok := series.MarketDecimals(sym, p); ok {
 		return scale.FormatFixed(p, n)
-	}
-	if strings.HasPrefix(sym, "US:") && p >= 1 && p < 1e6 { // from a dollar on they trade in cents
-		return scale.FormatFixed(p, 2)
 	}
 	return watch.FormatPrice(p)
 }

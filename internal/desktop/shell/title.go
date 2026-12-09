@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"tradecraft/internal/desktop/chart/scale"
 	"tradecraft/internal/state"
 )
 
@@ -66,8 +67,10 @@ type toldTitle struct {
 	last, before float64
 	title        string
 	at           time.Time
-	// fed is the last bar's close, as the last frame or tellHidden had it.
-	fed float64
+	// fed is the last bar's close, as the last frame or tellHidden had it, and decimals how many the chart's
+	// prices have, as of the last frame.
+	fed      float64
+	decimals int
 }
 
 // tellTitle tells OnTitle the title of the chart on screen when it isn't what it was told last. A title in
@@ -83,11 +86,11 @@ func (s *Shell) tellTitle(now time.Time) (due time.Time) {
 	if s.cfg.OnTitle == nil {
 		return time.Time{}
 	}
-	before, fed := math.NaN(), math.NaN()
+	before, fed, decimals := math.NaN(), math.NaN(), 0
 	d, p := s.chart.Data(), &s.titlePrice
 	bars := d != nil && d.Symbol == s.shown.Symbol && len(d.Bars) > 0
 	if bars {
-		fed = d.Bars[len(d.Bars)-1].Close
+		fed, decimals = d.Bars[len(d.Bars)-1].Close, s.chart.Decimals()
 	}
 	if !bars || p.symbol != d.Symbol {
 		*p = titlePrice{symbol: s.shown.Symbol, price: math.NaN()}
@@ -110,7 +113,7 @@ func (s *Shell) tellTitle(now time.Time) (due time.Time) {
 	t := &s.told
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.fed = fed
+	t.fed, t.decimals = fed, decimals
 	return t.tell(s.cfg.OnTitle, now, s.shown.Symbol, last, before)
 }
 
@@ -141,7 +144,7 @@ func (t *toldTitle) tell(on func(title string), now time.Time, symbol string, la
 			return next
 		}
 	}
-	title := titleOf(symbol, last, before)
+	title := titleOf(symbol, t.decimals, last, before)
 	same := title == t.title
 	t.symbol, t.last, t.before, t.title = symbol, last, before, title
 	if same {
@@ -154,14 +157,14 @@ func (t *toldTitle) tell(on func(title string), now time.Time, symbol string, la
 
 // titleOf is the title of a page that shows symbol: tradingview.com's, "BTCUSDT 47,447.47 ▲ +0.04%", with
 // TradeCraft's name where that has the layout's. The change is the day's, in at most 2 decimals; one of 0 has
-// no arrow. last is the last price and before the one the change counts from, each NaN for none: without a
-// price the title is the symbol alone.
-func titleOf(symbol string, last, before float64) string {
+// no arrow. last is the last price, which is written with that many decimals, as the chart's axis writes it, and
+// before the one the change counts from, each NaN for none: without a price the title is the symbol alone.
+func titleOf(symbol string, decimals int, last, before float64) string {
 	title := ticker(symbol)
 	if math.IsNaN(last) {
 		return title
 	}
-	title += " " + signed(priceText(symbol, last))
+	title += " " + signed(scale.Conv{Fixed: true, Decimals: decimals}.PriceLabel(last))
 	if pct := math.Round((last/before-1)*1e4) / 1e2; !math.IsNaN(pct) && !math.IsInf(pct, 0) {
 		number := strconv.FormatFloat(math.Abs(pct), 'f', -1, 64) + "%"
 		switch {

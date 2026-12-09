@@ -11,11 +11,15 @@ import (
 // another, or went through arithmetic on the way here.
 const maxDecimals = 8
 
-// Decimals is how many decimals the prices of symbol have, as far as its bars say: as many as write all but a few
-// of the last ones' prices. The sources don't give the size of a price's steps. A few bars have at least 2. ok is false
-// when the bars don't say either: there are none, or their prices aren't a market's.
+// Decimals is how many decimals the prices of symbol have: its market's MarketDecimals at the last close, or as many
+// as write all but a few of the last bars' prices. The sources don't give the size of a price's steps. A few bars have
+// at least 2. ok is false when neither says: there are no bars, or their prices aren't a market's.
 func Decimals(symbol string, bars []Candle) (n int, ok bool) {
-	if n, ok := ForexDecimals(symbol); ok {
+	last := math.NaN()
+	for i := len(bars) - 1; i >= 0 && !(math.Abs(last) <= math.MaxFloat64); i-- {
+		last = bars[i].Close
+	}
+	if n, ok := MarketDecimals(symbol, last); ok {
 		return n, true
 	}
 	const enough, look = 20, 300
@@ -67,9 +71,39 @@ func decimalsOf(p float64) int {
 	return n
 }
 
-// ForexDecimals is how many decimals an exchange rate (FX:EURUSD) has, as a rule of that market: 5, or 3 when it
+// MarketDecimals is how many decimals a price of symbol has by its market's rule, as tradingview.com writes it
+// (measurements file, section 29.1). The prices themselves don't say it for a share: American ones are also traded at
+// parts of a cent, which the sources report. ok is false for a market without a rule here, and without a price where
+// the rule needs one.
+func MarketDecimals(symbol string, price float64) (n int, ok bool) {
+	if n, ok := forexDecimals(symbol); ok {
+		return n, true
+	}
+	ticker, yahoo := strings.CutPrefix(symbol, "YAHOO:")
+	nse := yahoo && strings.HasSuffix(ticker, ".NS")
+	switch {
+	case yahoo && strings.HasSuffix(ticker, ".BO"): // Bombay, in steps of 0.05
+		return 2, true
+	case math.IsNaN(price) || math.IsInf(price, 0):
+		return 0, false
+	case strings.HasPrefix(symbol, "US:"): // in cents from a dollar on
+		if price < 1 {
+			return 4, true
+		}
+		return 2, true
+	case nse && price < 1000: // the National Stock Exchange of India, whose steps grow with the price
+		return 2, true
+	case nse && price < 10000:
+		return 1, true
+	case nse:
+		return 0, true
+	}
+	return 0, false
+}
+
+// forexDecimals is how many decimals an exchange rate (FX:EURUSD) has, as a rule of that market: 5, or 3 when it
 // is in yen. ok is false for other symbols, also for the metals and the oil that FX: has.
-func ForexDecimals(symbol string) (n int, ok bool) {
+func forexDecimals(symbol string) (n int, ok bool) {
 	pair, ok := strings.CutPrefix(symbol, "FX:")
 	if !ok || len(pair) != 6 || !currencies[pair[:3]] || !currencies[pair[3:]] {
 		return 0, false

@@ -62,15 +62,18 @@ func FormatChange(v float64) string {
 // price's FormatPrice, and FormatChange's sign. tradingview.com's watchlist shows a change so: 7,222.54
 // and −74.53, 1.08645 and −0.00063. For a price in the short form, or without a value, it is FormatChange.
 func FormatChangeAs(v float64, last string) string {
-	_, frac, ok := strings.Cut(last, ".")
-	if math.IsNaN(v) || math.IsInf(v, 0) || !ok || strings.Trim(frac, "0123456789") != "" {
+	whole, frac, point := strings.Cut(last, ".")
+	if math.IsNaN(v) || math.IsInf(v, 0) || !point && strings.TrimLeft(whole, "-−,0123456789") != "" || strings.Trim(frac, "0123456789") != "" {
 		return FormatChange(v)
 	}
 	r, _ := new(big.Rat).SetString(strconv.FormatFloat(math.Abs(v), 'g', -1, 64))
-	whole, frac, _ := strings.Cut(round(r, len(frac)), ".")
+	whole, frac, _ = strings.Cut(round(r, len(frac)), ".")
 	sign := "+"
 	if v < 0 {
 		sign = "-"
+	}
+	if !point {
+		return sign + group(whole)
 	}
 	return sign + group(whole) + "." + frac
 }

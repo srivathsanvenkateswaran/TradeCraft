@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -190,7 +191,7 @@ func TestTheTitleFollowsTheChart(t *testing.T) {
 	ts, feed, o, _ := pageShell(t)
 	bar := lastBar(ts)
 	// New tells of the symbol, and the first price doesn't wait.
-	if got := o.take(); !slices.Equal(got, []string{"BTCUSDT", titleOf(liveSymbol, bar.Close, math.NaN())}) {
+	if got := o.take(); !slices.Equal(got, []string{"BTCUSDT", titleOf(liveSymbol, 0, bar.Close, math.NaN())}) {
 		t.Errorf("New and the load told %q", got)
 	}
 	ts.w.Advance(titleEvery)
@@ -204,11 +205,11 @@ func TestTheTitleFollowsTheChart(t *testing.T) {
 		ts.w.Frame()
 		ts.w.Advance(50 * time.Millisecond)
 	}
-	if got := o.take(); !slices.Equal(got, []string{titleOf(liveSymbol, bar.Close+1, math.NaN())}) {
+	if got := o.take(); !slices.Equal(got, []string{titleOf(liveSymbol, 0, bar.Close+1, math.NaN())}) {
 		t.Errorf("ten prices told %q", got)
 	}
 	ts.w.Advance(titleEvery)
-	if got := o.take(); !slices.Equal(got, []string{titleOf(liveSymbol, bar.Close+10, math.NaN())}) {
+	if got := o.take(); !slices.Equal(got, []string{titleOf(liveSymbol, 0, bar.Close+10, math.NaN())}) {
 		t.Errorf("the end of the second told %q", got)
 	}
 	// Another symbol is told once, right away and without the old one's price, however little time has
@@ -318,7 +319,7 @@ func TestAHiddenPagesLastPriceIsTold(t *testing.T) {
 	untold(121) // asks for a frame, and the tab is hidden before there is one
 	visible.Store(false)
 	feed.tick(moved(bar, 121))
-	if got := o.take(); !slices.Equal(got, []string{titleOf(liveSymbol, 121, math.NaN())}) {
+	if got := o.take(); !slices.Equal(got, []string{titleOf(liveSymbol, 0, 121, math.NaN())}) {
 		t.Errorf("the price from before told %q", got)
 	}
 	untold(170)                                                             // within the second
@@ -327,7 +328,7 @@ func TestAHiddenPagesLastPriceIsTold(t *testing.T) {
 	for range 3 {
 		feed.tick(moved(bar, 170))
 	}
-	if got := o.take(); !slices.Equal(got, []string{titleOf(liveSymbol, 170, math.NaN())}) || ts.w.Frames() != frames {
+	if got := o.take(); !slices.Equal(got, []string{titleOf(liveSymbol, 0, 170, math.NaN())}) || ts.w.Frames() != frames {
 		t.Errorf("the same bar three times told %q", got)
 	}
 }
@@ -340,7 +341,7 @@ func TestTheTitleAfterTheClose(t *testing.T) {
 	ts.setQuotes(map[string]Quote{liveSymbol: {Price: bar.Close * 0.99, ChangePct: -1}})
 	ts.w.Advance(2 * titleEvery)
 	ts.w.Frame()
-	want := titleOf(liveSymbol, bar.Close*0.99, bar.Close)
+	want := titleOf(liveSymbol, 0, bar.Close*0.99, bar.Close)
 	if got := o.take(); len(got) == 0 || got[len(got)-1] != want || !strings.HasSuffix(want, " ▼ −1% TradeCraft") {
 		t.Errorf("told %q, want %q", got, want)
 	}
@@ -520,7 +521,7 @@ func TestTheTitleOfASymbolThatComesBack(t *testing.T) {
 	close := lastBar(ts).Close
 	awaitTitle(t, ts, o, "KO 240.00 ▲ +2% TradeCraft")
 	ts.choose(t, "US:XOM") // of which there is no quote
-	awaitTitle(t, ts, o, titleOf("US:XOM", close, math.NaN()))
+	awaitTitle(t, ts, o, titleOf("US:XOM", 2, close, math.NaN()))
 	feeds := ts.data.liveFeeds()
 	feeds[len(feeds)-1].tick(moved(lastBar(ts), 300))
 	awaitTitle(t, ts, o, "XOM 300.00 TradeCraft")
@@ -535,7 +536,7 @@ func TestTheTitleOfASymbolThatComesBack(t *testing.T) {
 	}
 	o.take()
 	ts.choose(t, "US:KO")
-	awaitTitle(t, ts, o, titleOf("US:KO", close, math.NaN()))
+	awaitTitle(t, ts, o, titleOf("US:KO", 2, close, math.NaN()))
 	// The same quote again asks for a frame, and the title has it.
 	fails.Store(false)
 	drainWakes(ts)
@@ -563,7 +564,7 @@ func TestTheTitleOfASymbolThatComesBack(t *testing.T) {
 
 	// A symbol in no list comes back too, with its own request.
 	ts.choose(t, "US:XOM")
-	awaitTitle(t, ts, o, titleOf("US:XOM", close, math.NaN()))
+	awaitTitle(t, ts, o, titleOf("US:XOM", 2, close, math.NaN()))
 }
 
 // The quotes that the window had before it was hidden aren't fresh when it is shown again, until a request has
@@ -607,26 +608,50 @@ func TestTitleOf(t *testing.T) {
 	none := math.NaN()
 	for _, c := range []struct {
 		symbol       string
+		decimals     int
 		last, before float64
 		want         string
 	}{
-		{"BINANCE:BTCUSDT", 47447.47, 47428.5, "BTCUSDT 47,447.47 ▲ +0.04% TradeCraft"},
-		{"BINANCE:ETHUSDT", 1433.74, 1442.97, "ETHUSDT 1,433.74 ▼ −0.64% TradeCraft"},
-		{"BINANCE:BTCUSDT", 100.4, 100, "BTCUSDT 100.40 ▲ +0.4% TradeCraft"}, // no 0 at the end of a change
-		{"BINANCE:BTCUSDT", 103, 100, "BTCUSDT 103.00 ▲ +3% TradeCraft"},
-		{"US:KO", 97.05, 97.05, "KO 97.05 0% TradeCraft"},
-		{"US:KO", 97.0501, 97.05, "KO 97.05 0% TradeCraft"}, // rounds to nothing: no arrow
-		{"US:KO", 97.0499, 97.05, "KO 97.05 0% TradeCraft"},
-		{"US:KO", 97.05, none, "KO 97.05 TradeCraft"},
-		{"US:KO", 97.05, 0, "KO 97.05 TradeCraft"},
-		{"US:KO", none, 96, "KO"},
-		{"US:KO", none, none, "KO"},
-		{"SPREAD:BINANCE:BTCUSDT / BINANCE:ETHUSDT", 33.1, none, "BTCUSDT/ETHUSDT 33.10 TradeCraft"},
-		{"SPREAD:US:A - US:B", -3.5, none, "A-B −3.50 TradeCraft"},
+		{"BINANCE:BTCUSDT", 2, 47447.47, 47428.5, "BTCUSDT 47,447.47 ▲ +0.04% TradeCraft"},
+		{"BINANCE:ETHUSDT", 2, 1433.74, 1442.97, "ETHUSDT 1,433.74 ▼ −0.64% TradeCraft"},
+		{"BINANCE:BTCUSDT", 2, 100.4, 100, "BTCUSDT 100.40 ▲ +0.4% TradeCraft"}, // no 0 at the end of a change
+		{"BINANCE:BTCUSDT", 2, 103, 100, "BTCUSDT 103.00 ▲ +3% TradeCraft"},
+		{"US:KO", 2, 97.05, 97.05, "KO 97.05 0% TradeCraft"},
+		{"US:KO", 2, 97.0501, 97.05, "KO 97.05 0% TradeCraft"}, // rounds to nothing: no arrow
+		{"US:KO", 2, 97.0499, 97.05, "KO 97.05 0% TradeCraft"},
+		{"US:KO", 2, 97.05, none, "KO 97.05 TradeCraft"},
+		{"US:KO", 2, 97.05, 0, "KO 97.05 TradeCraft"},
+		{"US:KO", 2, none, 96, "KO"},
+		{"US:KO", 2, none, none, "KO"},
+		{"SPREAD:BINANCE:BTCUSDT / BINANCE:ETHUSDT", 2, 33.1, none, "BTCUSDT/ETHUSDT 33.10 TradeCraft"},
+		{"BITSTAMP:BTCUSD", 0, 47414, none, "BTCUSD 47,414 TradeCraft"},
+		{"BINANCE:DOGEUSDT", 5, 0.3141, none, "DOGEUSDT 0.31410 TradeCraft"},
+		{"SPREAD:US:A - US:B", 2, -3.5, none, "A-B −3.50 TradeCraft"},
 	} {
-		if got := titleOf(c.symbol, c.last, c.before); got != c.want {
+		if got := titleOf(c.symbol, c.decimals, c.last, c.before); got != c.want {
 			t.Errorf("%s %v %v: %q, want %q", c.symbol, c.last, c.before, got, c.want)
 		}
+	}
+}
+
+// The title has the price as the chart's axis has it, with the decimals that the bars have, also in a hidden page.
+func TestTheTitlesDecimalsAreTheCharts(t *testing.T) {
+	o, visible := &told{}, new(atomic.Bool)
+	visible.Store(true)
+	quiet(t)
+	ts := openTestShellWith(t, `{"panes":[{"symbol":"BITSTAMP:BTCUSD","tf":"1h"}]}`, &memPrefs{}, image.Pt(1280, 800), 1, func(_ *fakeData, cfg *Config) {
+		cfg.Web, cfg.OnTitle, cfg.Visible = true, o.on, visible.Load
+		cfg.quoteTicker = newFakeTicker().make
+	})
+	waitForLoad(t, ts.Shell, ts.w, ts.data) // whose prices are whole
+	awaitTitle(t, ts, o, "BTCUSD "+strconv.Itoa(int(lastBar(ts).Close))+" TradeCraft")
+	ts.w.Advance(2 * titleEvery)
+	visible.Store(false)
+	ts.Shell.cfg.Now = func() time.Time { return testStart.Add(time.Hour) }
+	feeds := ts.data.liveFeeds()
+	feeds[len(feeds)-1].tick(moved(lastBar(ts), 47414))
+	if got := o.take(); !slices.Equal(got, []string{"BTCUSD 47,414 TradeCraft"}) {
+		t.Errorf("the hidden page told %q", got)
 	}
 }
 

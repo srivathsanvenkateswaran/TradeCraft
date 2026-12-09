@@ -824,7 +824,7 @@ The same: the head's height, the name's button with its fill, its chevron and ho
 | Rows | No logo: the symbol starts at 16 | TradeCraft has no logos |
 | Rows | The symbol's text is 0.5 higher at 1× | Whole pixels |
 | Digits | Inter's proportional digits, each in the middle of a box as wide as the widest (9.05 at 14 px, where TradingView's tabular ones have 8.67; a point or a comma is 4.03 in both) | Gio's shaper can't ask a font for its tabular figures |
-| Decimals | An exchange rate has 5 and one in yen 3, an American share 2, and any other price as many as its size says, up to 8 under 0.01. A symbol's last digit of a pip isn't smaller | A quote doesn't say the size of a price's steps. The chart counts the decimals of the bars (29.1) |
+| Decimals | Exchange rates and American and Indian shares have their market's (29.1), the same as on the chart, and any other price has as many as its size says, up to 8 under 0.01. A symbol's last digit of a pip isn't smaller | A quote doesn't say the size of a price's steps. The chart counts the decimals of the bars (29.1) |
 | A narrow panel | When the numbers leave the symbols less than 72, the Chg column is left out, and it comes back when they leave 88 | Proposed: TradingView wasn't seen with numbers that long, and without it one price of eight decimals leaves every symbol two letters |
 | Remove button | 4 under the row's top at 1×, not 4.5 | Whole pixels |
 | Right click | No menu | Its entries are flags, compare, notes and sections, none of which is built; Add symbol is the head's + |
@@ -2429,9 +2429,10 @@ tradingview.com draws its canvases at twice the size at pixel ratio 1 and lets t
 | Volume's label on the axis | #26a69a or #ef5350 without the columns' alpha, as the legend's value | canvas |
 | Volume's number | whole under 1,000 (533 for 533.39), then up to 2 decimals without a 0 at the end: `3.7 K`, `37.18 K`, `4.49 T` | legend, about 100 bars of BTCUSDT, PEPEUSDT and AAPL |
 | Prices | always the symbol's decimals: 47,600.00, and 0.00000370 on PEPEUSDT | legend |
+| A share's decimals | American: 2 from a dollar on and 4 under it, whatever the market's trades have (AAPL 354.05, BRK.A 866,780.00, PLUG 1.13; AUID 0.3987, FAMI 0.3791). NSE: 2 under 1,000, 1 from there and 0 from 10,000 (IFCI 56.32, HDFCBANK 870.90, RELIANCE 1,327.1, HAL 5,505.0, DIXON 13,666, BOSCHLTD 56,475). BSE: 2 (RELIANCE 1,326.50, FORCEMOT 24,174.75). VOD in London, SAP on Xetra and UKX 2, 005930 in Korea and 7203 in Tokyo 0 | legend, and `symbolInfo().pricescale` of 28 symbols, daily bars (2026-12-09, 03:25–03:27 UTC) |
 | Change in the legend | −0.00% keeps its sign when the price changed: `−0.01 (−0.00%)`; `0.00000000 (0.00%)` when it didn't | legend |
 
-TradeCraft has all of these, but for the digits: Inter's 1 is narrower in the text. Its labels and the axis are measured with a 0 for every digit, so that they cover what tradingview.com's do. The sources don't say how many decimals a symbol has, so the chart takes as many as all but a fiftieth of the last 300 bars' prices need. A symbol whose prices have more than 8, as a spread's, has them by the price's size.
+TradeCraft has all of these, but for the digits: Inter's 1 is narrower in the text. Its labels and the axis are measured with a 0 for every digit, so that they cover what tradingview.com's do. The sources don't say how many decimals a symbol has. Exchange rates and American and Indian shares have their market's, which depends on the last price, in the chart, its title and the watchlist (`series.MarketDecimals`). For any other symbol the chart takes as many as all but a fiftieth of the last 300 bars' prices need. That can differ from tradingview.com's, and from one interval to another: VOD.L has 3 or 4, and ^FTSE 1 on 1D and 2 on 1h. A symbol whose prices have more than 8, as a spread's, has them by the price's size.
 
 ### 29.2 Time axis
 
