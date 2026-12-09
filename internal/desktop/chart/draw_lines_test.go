@@ -1,6 +1,7 @@
 package chart
 
 import (
+	"image"
 	"testing"
 
 	"tradecraft/internal/desktop/drawings"
@@ -44,5 +45,131 @@ func TestALevelOutsideThePaneShowsNothing(t *testing.T) {
 	}
 	if n, _ := c.DrawingHandles("h"); n != 0 {
 		t.Errorf("%d handles", n)
+	}
+}
+
+// So does a selected Vertical line whose bar has scrolled out of the view, also in an indicator pane.
+func TestAVerticalLineOnABarOutOfViewShowsNothing(t *testing.T) {
+	m := panesMouse(t, func(c *Chart) []drawings.Drawing {
+		return []drawings.Drawing{level(t, "v", "vline", barTime(c, 1950), 100)}
+	})
+	c := m.c
+	c.Select("v")
+	m.frame()
+	if len(shapesOf(c, shapeLine)) != 3 || len(handles(c)) != 1 || len(marksOf(c, markTimeLabel)) != 1 {
+		t.Fatalf("in view: %d lines, %d handles, %d time labels",
+			len(shapesOf(c, shapeLine)), len(handles(c)), len(marksOf(c, markTimeLabel)))
+	}
+	c.SetDrawings([]drawings.Drawing{level(t, "v", "vline", barTime(c, 100), 100)}, 2)
+	m.frame()
+	if len(c.draw.shapes) != 0 || len(c.draw.axisMarks) != 0 {
+		t.Errorf("out of view: the layer drew %+v and the axes %+v", c.draw.shapes, c.draw.axisMarks)
+	}
+	if id, _ := c.Selected(); id != "v" {
+		t.Errorf("the selection is %q", id)
+	}
+	if n, _ := c.DrawingHandles("v"); n != 0 {
+		t.Errorf("%d handles", n)
+	}
+}
+
+// panesMouse is a mouse on a chart with an RSI pane and a MACD pane under the price pane, and the drawings ds.
+func panesMouse(t *testing.T, ds func(c *Chart) []drawings.Drawing) *mouse {
+	t.Helper()
+	m := drawMouse(t)
+	c := m.c
+	c.SetStudies([]Study{
+		{ID: "rsi", Name: "RSI", Pane: 1, Series: []Series{{Kind: LineSeries, Color: Dark.Up, Values: rising(2000, 40)}}},
+		{ID: "macd", Name: "MACD", Pane: 2, Series: []Series{{Kind: LineSeries, Color: Dark.Down, Values: rising(2000, 1)}}},
+	})
+	m.frame()
+	c.SetDrawings(ds(c), 1)
+	m.frame()
+	if len(c.last.panes) != 2 {
+		t.Fatalf("%d indicator panes", len(c.last.panes))
+	}
+	return m
+}
+
+// within is whether s is inside r, in device px at the chart's origin.
+func within(s shapeRec, r image.Rectangle) bool {
+	return s.min.X >= float32(r.Min.X) && s.min.Y >= float32(r.Min.Y) && s.max.X <= float32(r.Max.X) && s.max.Y <= float32(r.Max.Y)
+}
+
+// A Vertical line, solid or dashed, is drawn down the price pane and down each indicator pane at the same x,
+// and not on the separators between them. A Trendline isn't drawn in them.
+func TestAVerticalLineRunsThroughThePanes(t *testing.T) {
+	for _, dash := range []string{"solid", "dashed"} {
+		m := panesMouse(t, func(c *Chart) []drawings.Drawing {
+			v := level(t, "v", "vline", barTime(c, 1950), 100)
+			v.Edit(func(raw *state.Drawing) { raw.Style = &state.Style{Dash: new(dash)} })
+			return []drawings.Drawing{v, trend(t, "a", barTime(c, 1940), 100, barTime(c, 1980), 104, blue())}
+		})
+		c := m.c
+		f := &c.last
+		kind := shapeLine
+		if dash == "dashed" {
+			kind = shapeDashes
+		}
+		x := float32(f.view.X(1950) * f.ratio)
+		rects := []image.Rectangle{f.plot, f.panes[0].rect, f.panes[1].rect}
+		in := make([]int, len(rects))
+		for _, s := range shapesOf(c, kind) {
+			if s.col != markBlue || !(s.min.X <= x && x <= s.max.X) {
+				continue // the Trendline
+			}
+			placed := false
+			for k, r := range rects {
+				if within(s, r) {
+					in[k]++
+					placed = true
+				}
+			}
+			if !placed {
+				t.Errorf("%s: a shape of the line at %v to %v is outside the panes", dash, s.min, s.max)
+			}
+			for _, sep := range f.separators(nil) {
+				if s.min.Y < float32(sep.y1) && s.max.Y > float32(sep.y0) {
+					t.Errorf("%s: a shape of the line at %v to %v is on the separator %v", dash, s.min, s.max, sep)
+				}
+			}
+		}
+		for k, n := range in {
+			if n == 0 {
+				t.Errorf("%s: nothing of the line in pane %d", dash, k)
+			}
+		}
+		// The line is drawn down the whole of each indicator pane.
+		for k, r := range rects[1:] {
+			lo, hi := float32(r.Max.Y), float32(r.Min.Y)
+			for _, s := range shapesOf(c, kind) {
+				if s.col == markBlue && within(s, r) && s.min.X <= x && x <= s.max.X {
+					lo, hi = min(lo, s.min.Y), max(hi, s.max.Y)
+				}
+			}
+			if lo > float32(r.Min.Y)+1 || hi < float32(r.Max.Y)-6*float32(f.ratio) {
+				t.Errorf("%s: in indicator pane %d the line is from %v to %v of %v", dash, k, lo, hi, r)
+			}
+		}
+	}
+}
+
+// A Vertical line is hit in the price pane only: a click on it in an indicator pane doesn't select it.
+func TestAVerticalLineIsHitInThePricePaneOnly(t *testing.T) {
+	m := panesMouse(t, func(c *Chart) []drawings.Drawing {
+		return []drawings.Drawing{level(t, "v", "vline", barTime(c, 1950), 100)}
+	})
+	c := m.c
+	f := &c.last
+	x := float32(f.view.X(1950) * f.ratio)
+	for _, r := range []image.Rectangle{f.panes[0].rect, f.panes[1].rect} {
+		m.click(x, float32(r.Min.Y+r.Max.Y)/2)
+		if id, ok := c.Selected(); ok {
+			t.Errorf("a click in the indicator pane %v selected %q", r, id)
+		}
+	}
+	m.click(x, float32(f.plot.Max.Y)/2)
+	if id, _ := c.Selected(); id != "v" {
+		t.Errorf("a click in the price pane selected %q", id)
 	}
 }

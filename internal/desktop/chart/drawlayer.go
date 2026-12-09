@@ -1,6 +1,7 @@
 package chart
 
 import (
+	"image"
 	"math"
 
 	"gioui.org/layout"
@@ -201,7 +202,7 @@ func (c *Chart) buildDrawings(gtx layout.Context) {
 	}
 	rec := gtx
 	rec.Ops = &d.ops
-	defer clip.Rect(f.plot).Push(&d.ops).Pop()
+	inPlot := clip.Rect(f.plot).Push(&d.ops)
 	look := drawings.Look{Dark: c.Theme.Tokens.Name == theme.Dark.Name, LastClose: math.NaN(), LastIndex: f.lineIdx}
 	if f.lineIdx >= 0 {
 		look.LastClose = c.disp.bars[f.lineIdx].Close
@@ -230,6 +231,50 @@ func (c *Chart) buildDrawings(gtx layout.Context) {
 	}
 	sc.flush()
 	c.drawHandles(&sc)
+	inPlot.Pop()
+	c.drawPaneLines(rec, f)
+}
+
+// drawPaneLines draws the lines of the scenes that go on through the indicator panes (drawings.Line.Panes)
+// once more in each of them: at the same x, from the pane's top to its bottom, with the dashes starting at
+// its top, as the crosshair's vertical line is drawn. Each pane cuts off what is outside it, so nothing is
+// drawn on the separators between them.
+func (c *Chart) drawPaneLines(gtx layout.Context, f *frame) {
+	d := &c.draw
+	if len(f.panes) == 0 {
+		return
+	}
+	has := false
+	for i := range d.scenes[:min(len(d.scenes), len(d.shown))] {
+		for _, l := range d.scenes[i].Lines {
+			has = has || l.Panes
+		}
+	}
+	if !has {
+		return
+	}
+	for k := range f.panes {
+		r := f.panes[k].rect
+		if r.Empty() {
+			continue
+		}
+		off := op.Offset(r.Min).Push(gtx.Ops)
+		cl := clip.Rect(image.Rectangle{Max: r.Size()}).Push(gtx.Ops)
+		sc := sceneCtx{c: c, gtx: gtx, ratio: f.ratio, pw: float32(r.Dx()), ph: float32(r.Dy()), off: layout.FPt(r.Min)}
+		h := float64(r.Dy()) / f.ratio
+		for i := range d.scenes[:min(len(d.scenes), len(d.shown))] {
+			for _, l := range d.scenes[i].Lines {
+				if !l.Panes {
+					continue
+				}
+				l.A, l.B, l.Phase, l.Head = drawings.Pt{X: l.A.X, Y: 0}, drawings.Pt{X: l.A.X, Y: h}, 0, 0
+				sc.line(&l)
+			}
+		}
+		sc.flush()
+		cl.Pop()
+		off.Pop()
+	}
 }
 
 // drawHandles draws the handles of the drawing under the pointer at the hover size, of the selected one at

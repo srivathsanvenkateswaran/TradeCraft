@@ -556,3 +556,150 @@ func TestLevelFixtures(t *testing.T) {
 	placedAsTheFixture(t, "v2hln0001")
 	placedAsTheFixture(t, "v2hry0001")
 }
+
+// A body line down the pane on the bar, which the chart draws on through the indicator panes.
+func TestVLineScene(t *testing.T) {
+	sp := smallSpace()
+	d := drawingOf(t, "vline", &state.Style{Width: new(1.0)}, small(100, 120))
+	l := onlyLine(t, sceneOf(d, sp, Look{}))
+	if l.A != (Pt{100, 0}) || l.B != (Pt{100, 300}) || !l.Body || !l.Panes || l.Width != 1 || l.Color != browserBlue {
+		t.Errorf("the line is %+v", l)
+	}
+	// Its price doesn't matter to the line: one saved far above the pane is drawn the same.
+	far := drawingOf(t, "vline", nil, Point{10 * 3600, 1e6})
+	if l := onlyLine(t, sceneOf(far, sp, Look{})); l.A != (Pt{100, 0}) || l.B != (Pt{100, 300}) {
+		t.Errorf("the line of a vertical line far above is from %v to %v", l.A, l.B)
+	}
+}
+
+// One square handle at 90% of the pane's height on the line, which drags sideways.
+func TestVLineHandle(t *testing.T) {
+	sp := smallSpace()
+	d := drawingOf(t, "vline", nil, small(100, 120))
+	hs := HandlesOf(&d, sp, nil)
+	if len(hs) != 1 || hs[0] != (Handle{At: Pt{100, 270}, Square: true, Shape: ShapeEW}) {
+		t.Errorf("the handles are %+v", hs)
+	}
+}
+
+// One time mark that stays, in the line's colour, and no price mark.
+func TestVLineMarks(t *testing.T) {
+	p := small(100, 120)
+	d := orangeOf(t, "vline", p)
+	for _, look := range []Look{{}, {Selected: true}} {
+		s := sceneOf(d, smallSpace(), look)
+		sameMarks(t, s.Marks, []Mark{{Time: p.Time, OnTime: true, Color: orange, Stay: true}})
+	}
+}
+
+// A drag of a Vertical line's body or handle changes its bar only: its saved price stays.
+func TestVLineMovesInBarsOnly(t *testing.T) {
+	sp := smallSpace()
+	p := small(100, 120)
+	d := drawingOf(t, "vline", nil, p)
+	Move(&d, sp, Pt{200, 150}, Pt{230, 170}) // 3 bars right and 20 dp down
+	if got := d.Points[0]; got != (Point{p.Time + 3*3600, p.Price}) {
+		t.Errorf("after the move the point is %+v", got)
+	}
+	DragHandle(&d, sp, 0, Pt{52, 10}, Magnet{}, Mods{})
+	if got := d.Points[0]; got != (Point{5 * 3600, p.Price}) {
+		t.Errorf("after the handle's drag the point is %+v", got)
+	}
+}
+
+// A Vertical line on a bar that scrolled out draws nothing and has no handle; its mark is there for the
+// chart, which leaves the label of a time outside the pane out.
+func TestAVerticalLineOutsideThePaneDrawsNothing(t *testing.T) {
+	sp := smallSpace()
+	d := drawingOf(t, "vline", nil, Point{-30 * 3600, 120}) // at x −300
+	s := sceneOf(d, sp, Look{Selected: true})
+	if len(s.Lines) != 0 || len(s.Marks) != 1 {
+		t.Errorf("the scene is %+v", s)
+	}
+	if hs := HandlesOf(&d, sp, nil); len(hs) != 1 || !hs[0].Off {
+		t.Errorf("the handles are %+v", hs)
+	}
+}
+
+// Both lines through the point, the vertical one through the indicator panes too.
+func TestCrosslineScene(t *testing.T) {
+	sp := smallSpace()
+	d := drawingOf(t, "crossline", &state.Style{Dash: new("dashed")}, small(100, 120))
+	s := sceneOf(d, sp, Look{})
+	if len(s.Lines) != 2 || len(s.Fills)+len(s.Labels)+len(s.Dots) != 0 {
+		t.Fatalf("the scene is %+v", s)
+	}
+	h, v := s.Lines[0], s.Lines[1]
+	if h.A != (Pt{0, 120}) || h.B != (Pt{400, 120}) || h.Panes || !h.Body || h.Dash != Dashed {
+		t.Errorf("the horizontal line is %+v", h)
+	}
+	if v.A != (Pt{100, 0}) || v.B != (Pt{100, 300}) || !v.Panes || !v.Body || v.Dash != Dashed {
+		t.Errorf("the vertical line is %+v", v)
+	}
+	// Above the pane its vertical line is still drawn, and the other isn't.
+	above := drawingOf(t, "crossline", nil, Point{10 * 3600, 5000})
+	if s := sceneOf(above, sp, Look{}); len(s.Lines) != 1 || !s.Lines[0].Panes {
+		t.Errorf("a crossline above the pane draws %+v", s.Lines)
+	}
+}
+
+// One round handle on the crossing, and both marks, which stay.
+func TestCrosslineHandleAndMarks(t *testing.T) {
+	sp := smallSpace()
+	p := small(100, 120)
+	d := orangeOf(t, "crossline", p)
+	hs := HandlesOf(&d, sp, nil)
+	if len(hs) != 1 || hs[0] != (Handle{At: Pt{100, 120}, Shape: ShapeDefault}) {
+		t.Errorf("the handles are %+v", hs)
+	}
+	sameMarks(t, sceneOf(d, sp, Look{}).Marks, []Mark{
+		{Price: p.Price, Color: orange, Stay: true}, {Time: p.Time, OnTime: true, Color: orange, Stay: true}})
+	// It moves both ways.
+	Move(&d, sp, Pt{200, 150}, Pt{230, 170})
+	if got := d.Points[0]; got != (Point{p.Time + 3*3600, p.Price - 20}) {
+		t.Errorf("after the move the point is %+v", got)
+	}
+}
+
+// A Crossline has no text: its toolbar is Line tool colors, Line tool width and Style, and its dialog has
+// Style and Coordinates (25.2, 25.4).
+func TestCrosslineHasNoTextControl(t *testing.T) {
+	b := behaviourOf("crossline")
+	want := []Control{
+		{LineColor, "Line tool colors", "color"},
+		{WidthMenu, "Line tool width", "style.width"},
+		{StyleMenu, "Style", "style.dash"},
+	}
+	if !slices.Equal(b.Toolbar, want) {
+		t.Errorf("the toolbar is %+v", b.Toolbar)
+	}
+	if len(b.Settings) != 2 || b.Settings[0].Name != "Style" || b.Settings[1].Name != "Coordinates" {
+		t.Fatalf("the settings are %+v", b.Settings)
+	}
+	if r := b.Settings[1].Rows; len(r) != 1 || r[0].Kind != RowPoint || r[0].Options != nil {
+		t.Errorf("the coordinates are %+v", r)
+	}
+}
+
+// A Vertical line's dialog has Trendline's toolbar, text of size 14 and the bar alone in Coordinates.
+func TestVLineToolbarAndSettings(t *testing.T) {
+	b := behaviourOf("vline")
+	if !slices.Equal(b.Toolbar, lineToolbar) {
+		t.Errorf("the toolbar is %+v", b.Toolbar)
+	}
+	if s := b.Defaults(); s.FontSize != 14 {
+		t.Errorf("the defaults are %+v", s)
+	}
+	if len(b.Settings) != 3 || b.Settings[1].Name != "Text" {
+		t.Fatalf("the settings are %+v", b.Settings)
+	}
+	if r := b.Settings[2].Rows; len(r) != 1 || r[0].Kind != RowPoint || !slices.Equal(r[0].Options, []string{"bar"}) {
+		t.Errorf("the coordinates are %+v", r)
+	}
+}
+
+// Placing a Vertical line and a Crossline at the fixture's points writes the fixture's drawings.
+func TestVLineAndCrosslineFixtures(t *testing.T) {
+	placedAsTheFixture(t, "v2vln0001")
+	placedAsTheFixture(t, "v2crs0001")
+}

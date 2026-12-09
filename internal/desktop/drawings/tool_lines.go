@@ -3,7 +3,8 @@ package drawings
 import "math"
 
 // The Lines section's tools (measurements 25.4): Trendline, and Ray and Extended line, which are the same
-// line drawn on past a point; and the one-point levels, Horizontal line and Horizontal ray.
+// line drawn on past a point; and the one-point levels, Horizontal line, Horizontal ray, Vertical line and
+// Crossline.
 
 func init() {
 	Register("trend", lineBehaviour(false, false))
@@ -11,6 +12,8 @@ func init() {
 	Register("extended", lineBehaviour(true, true))
 	Register("hline", levelBehaviour(true, false, false))
 	Register("hray", levelBehaviour(true, false, true))
+	Register("vline", levelBehaviour(false, true, false))
+	Register("crossline", levelBehaviour(true, true, false))
 }
 
 // lineBehaviour is the behaviour of a line through two points, drawn on from the first point back to the
@@ -93,29 +96,39 @@ var lineSettings = []Tab{
 
 // levelBehaviour is the behaviour of a one-point tool that marks a level: a horizontal line through the
 // point's price with horizontal, across the pane or, with fromPoint, from the point's bar to the pane's right
-// edge. Its price label stays on the axis while it isn't selected, in the line's colour (25.4).
+// edge, and a vertical line down the pane on the point's bar with vertical, which the chart draws on through
+// the indicator panes (Line.Panes). The labels of the lines' price and bar stay on the axes while the
+// drawing isn't selected, in the line's colour (25.4).
 //
 // A Horizontal line (horizontal alone) has a square handle at 90% of the pane's width and moves in price
-// only: its saved time stays what the click gave it, which the browser reads for the handle. A Horizontal
-// ray has a round handle on its point and moves as any drawing does, and its bar's label shows while it is
-// selected. A handle whose place is off the pane is off: a level scrolled out of view shows nothing.
+// only: its saved time stays what the click gave it, which the browser reads for the handle. A Vertical line
+// (vertical alone) has one at 90% of the pane's height and moves in bars only, keeping its saved price. A
+// Horizontal ray and a Crossline have a round handle on their point and move as any drawing does; the ray's
+// bar is marked while it is selected. A handle whose place is off the pane is off: a level scrolled out of
+// view shows nothing.
 func levelBehaviour(horizontal, vertical, fromPoint bool) Behaviour {
 	hline := horizontal && !vertical && !fromPoint
+	vline := vertical && !horizontal
 	b := Behaviour{
 		Defaults: func() Style {
 			s := fallback()
-			s.FontSize = 12 // 25.4: the Text tab's size of both levels
+			if horizontal && !vertical {
+				s.FontSize = 12 // 25.4: the Text tab's size of both horizontal levels
+			}
 			return s
 		},
 		Build: func(d *Drawing, sp Space, st Look, out *Scene) {
-			buildLevel(d, sp, out, horizontal, fromPoint)
+			buildLevel(d, sp, out, horizontal, vertical, fromPoint)
 		},
 		Handles: func(d *Drawing, sp Space, dst []Handle) []Handle {
 			p := d.Points[0]
 			size := sp.Size()
 			h := Handle{At: Pt{sp.X(p.Time), sp.Y(p.Price)}, Shape: ShapeDefault}
-			if hline {
+			switch {
+			case hline:
 				h = Handle{At: Pt{0.9 * size.X, sp.Y(p.Price)}, Square: true, Shape: ShapeNS}
+			case vline:
+				h = Handle{At: Pt{sp.X(p.Time), 0.9 * size.Y}, Square: true, Shape: ShapeEW}
 			}
 			if !onPane(h.At, size) {
 				h = Handle{Square: h.Square, Shape: h.Shape, Off: true}
@@ -123,9 +136,13 @@ func levelBehaviour(horizontal, vertical, fromPoint bool) Behaviour {
 			return append(dst, h)
 		},
 		Toolbar:  lineToolbar,
-		Settings: levelSettings(fromPoint),
+		Settings: levelSettings(horizontal, vertical, fromPoint),
 	}
-	if hline {
+	if horizontal && vertical {
+		b.Toolbar = crossToolbar
+	}
+	switch {
+	case hline:
 		b.Move = func(d *Drawing, sp Space, _, dy float64) {
 			p := d.Points[0]
 			d.SetPoints([]Point{{p.Time, sp.Price(sp.Y(p.Price) + dy)}})
@@ -133,15 +150,31 @@ func levelBehaviour(horizontal, vertical, fromPoint bool) Behaviour {
 		b.Drag = func(d *Drawing, _ Space, _ int, to Point, _ Pt, _ Mods) {
 			d.SetPoints([]Point{{d.Points[0].Time, to.Price}})
 		}
+	case vline:
+		b.Move = func(d *Drawing, sp Space, bars, _ float64) {
+			p := d.Points[0]
+			axis := sp.Axis()
+			i, ok := axis.Index(p.Time)
+			if !ok {
+				return
+			}
+			if t, ok := axis.Time(i + bars); ok {
+				d.SetPoints([]Point{{t, p.Price}})
+			}
+		}
+		b.Drag = func(d *Drawing, _ Space, _ int, to Point, _ Pt, _ Mods) {
+			d.SetPoints([]Point{{to.Time, d.Points[0].Price}})
+		}
 	}
 	return b
 }
 
-// buildLevel adds a level's line and its marks.
-func buildLevel(d *Drawing, sp Space, out *Scene, horizontal, fromPoint bool) {
+// buildLevel adds a level's lines and its marks.
+func buildLevel(d *Drawing, sp Space, out *Scene, horizontal, vertical, fromPoint bool) {
 	st := d.Style()
 	p := d.Points[0]
 	size := sp.Size()
+	line := Line{Color: st.Line, Width: st.Width, Dash: st.Dash, Body: true}
 	if horizontal {
 		y, x := sp.Y(p.Price), 0.0
 		if fromPoint {
@@ -149,12 +182,20 @@ func buildLevel(d *Drawing, sp Space, out *Scene, horizontal, fromPoint bool) {
 		}
 		// A ray from the right edge or past it goes nowhere in the pane.
 		if x < size.X {
-			out.Lines = append(out.Lines, Line{A: Pt{x, y}, B: Pt{size.X, y}, Color: st.Line, Width: st.Width, Dash: st.Dash, Body: true})
+			l := line
+			l.A, l.B = Pt{x, y}, Pt{size.X, y}
+			out.Lines = append(out.Lines, l)
 		}
 		out.Marks = append(out.Marks, Mark{Price: p.Price, Color: st.Line, Stay: true})
 	}
-	if fromPoint {
-		out.Marks = append(out.Marks, Mark{Time: p.Time, OnTime: true, Color: st.Line})
+	if vertical {
+		x := sp.X(p.Time)
+		l := line
+		l.A, l.B, l.Panes = Pt{x, 0}, Pt{x, size.Y}, true
+		out.Lines = append(out.Lines, l)
+	}
+	if fromPoint || vertical {
+		out.Marks = append(out.Marks, Mark{Time: p.Time, OnTime: true, Color: st.Line, Stay: vertical})
 	}
 }
 
@@ -163,16 +204,28 @@ func onPane(p, size Pt) bool {
 	return finitePt(p) && p.X >= 0 && p.X <= size.X && p.Y >= 0 && p.Y <= size.Y
 }
 
-// levelSettings is a level's dialog (25.4): the line and its style, the text at 12, and the price, with the
-// bar's number beside it for a ray. The Price label switch isn't built (overview, decision 13).
-func levelSettings(fromPoint bool) []Tab {
-	point := Row{Kind: RowPoint, Label: "Price", Key: "points.0", Options: []string{"price"}}
-	if fromPoint {
-		point = Row{Kind: RowPoint, Label: "#1", Key: "points.0"}
+// crossToolbar is a Crossline's toolbar, which has no text colour (25.2).
+var crossToolbar = []Control{
+	{LineColor, "Line tool colors", "color"},
+	{WidthMenu, "Line tool width", "style.width"},
+	{StyleMenu, "Style", "style.dash"},
+}
+
+// levelSettings is a level's dialog (25.4): the line and its style; the text, at 12 for a horizontal level
+// and 14 for a Vertical line, and none for a Crossline; and the coordinates: the price of a Horizontal line,
+// the bar of a Vertical line, both for a Horizontal ray and a Crossline. The Price label, Time label and
+// Extend switches aren't built (overview, decision 13).
+func levelSettings(horizontal, vertical, fromPoint bool) []Tab {
+	point := Row{Kind: RowPoint, Label: "#1", Key: "points.0"}
+	switch {
+	case horizontal && !vertical && !fromPoint:
+		point = Row{Kind: RowPoint, Label: "Price", Key: "points.0", Options: []string{"price"}}
+	case vertical && !horizontal:
+		point = Row{Kind: RowPoint, Label: "Bar", Key: "points.0", Options: []string{"bar"}}
 	}
-	return []Tab{
-		lineSettings[0],
-		lineSettings[1],
-		{Name: "Coordinates", Rows: []Row{point}},
+	coords := Tab{Name: "Coordinates", Rows: []Row{point}}
+	if horizontal && vertical {
+		return []Tab{lineSettings[0], coords}
 	}
+	return []Tab{lineSettings[0], lineSettings[1], coords}
 }

@@ -41,6 +41,10 @@ type Line struct {
 	Phase   float64    // dp into the dash pattern at A, so that the dashes stay put when A is clipped
 	Head    float64    // an arrow head at B of two strokes this long; 0 for none
 	Body    bool       // a press on it is a press on the drawing
+	// Panes has the chart draw an upright line once more in each indicator pane, at the same x from the
+	// pane's top to its bottom, outside the price pane's clip: a Vertical line's (overview, decision 17).
+	// It is hit in the price pane only.
+	Panes bool
 }
 
 // Fill is a filled area.
