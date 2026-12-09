@@ -140,9 +140,23 @@ func (c *Chart) addBody(gtx layout.Context) {
 // grid.go), so it is drawn on the background and the volume profiles over it. The library draws the
 // profiles first and its translucent grid over them; where a dot crosses a profile the two orders differ by
 // a little, and drawing the profiles under opaque dots would leave holes in them.
+//
+// The indicator panes' grids are drawn here too, so that the drawings' part under the series, which goes
+// between this and the rest of the body, is over every pane's grid and under its studies, as TradingView
+// draws a pane's grid first (measurements 30.11). Nothing the body draws before the panes reaches into them.
 func (c *Chart) drawPlotGrid(gtx layout.Context, f *frame) {
-	defer clip.Rect(f.plot).Push(gtx.Ops).Pop()
-	c.drawGrid(gtx.Ops, f)
+	ops := gtx.Ops
+	pc := clip.Rect(f.plot).Push(ops)
+	c.drawGrid(ops, f)
+	pc.Pop()
+	for k := range f.panes {
+		g := f.inPane(k)
+		t := op.Offset(image.Pt(0, f.panes[k].rect.Min.Y)).Push(ops)
+		gc := clip.Rect(g.plot).Push(ops)
+		c.drawGrid(ops, &g)
+		gc.Pop()
+		t.Pop()
+	}
 }
 
 // drawBody draws the part of the chart that stays as it is while the pointer moves and the countdown
