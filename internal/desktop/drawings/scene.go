@@ -100,7 +100,11 @@ type Label struct {
 	MinWidth                    float64
 	Angle                       float64 // radians; the text is turned about At
 	Body                        bool
-	Rect                        [4]Pt // where the chart drew it, corners in order; the chart fills this in, Hit reads it
+	// Editable is the drawing's text, or what stands in its place while it has none ("Add text"): the text
+	// box on the chart opens over it, and while the drawing is Typing the chart draws its box but not its
+	// lines, which the box shows.
+	Editable bool
+	Rect     [4]Pt // where the chart drew it, corners in order; the chart fills this in, Hit reads it
 }
 
 // Mark is something a drawing shows on an axis: a price on the price axis or a time on the time axis.

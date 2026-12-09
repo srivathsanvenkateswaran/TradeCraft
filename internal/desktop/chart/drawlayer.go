@@ -257,12 +257,13 @@ func (c *Chart) buildDrawings(gtx layout.Context) {
 		if _, _, ok := drawings.Bounds(s); !ok {
 			continue
 		}
-		c.drawScene(&sc, s)
+		c.drawScene(&sc, s, dr.Typing)
 	}
 	sc.flush()
 	c.drawHandles(&sc)
 	inPlot.Pop()
 	c.drawPaneLines(rec, f)
+	c.askText()
 }
 
 // drawPaneLines draws the lines of the scenes that go on through the indicator panes (drawings.Line.Panes)

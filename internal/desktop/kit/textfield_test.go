@@ -2,6 +2,7 @@ package kit
 
 import (
 	"image"
+	"image/color"
 	"io"
 	"slices"
 	"strings"
@@ -1754,5 +1755,131 @@ func TestAnArrowLeavesTheSelectionAtItsEnd(t *testing.T) {
 	w.Type("x")
 	if f.Text() != "axbc" {
 		t.Errorf("on the desktop, select all, the right arrow and x: %q, want Gio's %q", f.Text(), "axbc")
+	}
+}
+
+// A field of Lines: Enter starts a new line, which makes it a line higher, and submits nothing; a paste keeps
+// its line breaks, each one "\n".
+func TestLinesFieldGrows(t *testing.T) {
+	f := TextField{Lines: true}
+	w := newForm(t, 1, &f)
+	w.do(f.Focus)
+	w.Type("ab")
+	one := f.size
+	if one.Y <= 0 || one.X <= 0 {
+		t.Fatalf("one line is %v", one)
+	}
+	w.Press(key.NameReturn, 0)
+	w.Type("cd")
+	if f.Text() != "ab\ncd" {
+		t.Errorf("the text is %q", f.Text())
+	}
+	w.Frame()
+	if two := f.size.Y; two < 2*one.Y-1 || two > 2*one.Y+1 {
+		t.Errorf("two lines are %d high, one %d", two, one.Y)
+	}
+	if _, ok := w.askText(f.Submitted); ok {
+		t.Error("Enter submitted the field")
+	}
+	w.Press(key.NameReturn, key.ModShift)
+	if f.Text() != "ab\ncd\n" {
+		t.Errorf("after Shift and Return the text is %q", f.Text())
+	}
+	w.fs.Replace("x\r\ny\rz")
+	w.Frame()
+	w.Frame()
+	if f.Text() != "ab\ncd\nx\ny\nz" {
+		t.Errorf("after a paste the text is %q", f.Text())
+	}
+	if !w.typing {
+		t.Error("the field lost the keyboard")
+	}
+}
+
+// askText is what a method that takes a context and says a text says, asked at the start of a frame.
+func (w *form) askText(fn func(gtx layout.Context) (string, bool)) (s string, ok bool) {
+	w.do(func(gtx layout.Context) { s, ok = fn(gtx) })
+	return s, ok
+}
+
+// The arrows up and down move the caret between the lines of a field of Lines.
+func TestLinesFieldArrows(t *testing.T) {
+	f := TextField{Lines: true}
+	w := newForm(t, 1, &f)
+	w.do(f.Focus)
+	w.do(func(layout.Context) { f.SetText("abc\ndef") })
+	if f.Caret() != 7 {
+		t.Fatalf("the caret is at %d", f.Caret())
+	}
+	w.Press(key.NameUpArrow, 0)
+	if f.Caret() != 3 {
+		t.Errorf("after the up arrow the caret is at %d, want 3", f.Caret())
+	}
+	w.Press(key.NameDownArrow, 0)
+	if f.Caret() != 7 {
+		t.Errorf("after the down arrow the caret is at %d, want 7", f.Caret())
+	}
+	w.Type("g")
+	if f.Text() != "abc\ndefg" {
+		t.Errorf("the text is %q", f.Text())
+	}
+}
+
+// A field of one line is as it was: Enter submits it, line breaks are taken out of what is set and pasted,
+// and it is the height of its Size.
+func TestOneLineFieldIsAsBefore(t *testing.T) {
+	var f TextField
+	w := newForm(t, 1, &f)
+	w.do(f.Focus)
+	w.do(func(layout.Context) { f.SetText("a\nb") })
+	if f.Text() != "ab" {
+		t.Errorf("SetText kept a line break: %q", f.Text())
+	}
+	w.fs.Replace("x\ny")
+	w.Frame()
+	w.Frame()
+	if f.Text() != "abxy" {
+		t.Errorf("a paste kept a line break: %q", f.Text())
+	}
+	w.Press(key.NameReturn, key.ModShift)
+	if f.Text() != "abxy" {
+		t.Errorf("Shift and Return typed in it: %q", f.Text())
+	}
+	w.Press(key.NameReturn, 0)
+	if text, ok := w.askText(f.Submitted); !ok || text != "abxy" {
+		t.Errorf("Return submitted %q, %v", text, ok)
+	}
+	if f.size.Y != int(fieldLooks[Regular].height) {
+		t.Errorf("the field is %d high", f.size.Y)
+	}
+}
+
+// Color is the text's colour and the placeholder's at half its opacity; TextSize is the text's size, which a
+// field of Lines takes its height and width from.
+func TestFieldColourAndSize(t *testing.T) {
+	th := NewTheme(theme.Dark, shaper)
+	plain := TextField{}
+	if text, ph := plain.colours(th); text != th.Text || ph != th.Muted {
+		t.Errorf("without a colour: %v and %v", text, ph)
+	}
+	blue := TextField{Color: color.NRGBA{0x29, 0x62, 0xff, 0xff}}
+	if text, ph := blue.colours(th); text != blue.Color || ph != (color.NRGBA{0x29, 0x62, 0xff, 0x7f}) {
+		t.Errorf("with a colour: %v and %v", text, ph)
+	}
+
+	small, large := TextField{Lines: true, TextSize: 14}, TextField{Lines: true, TextSize: 28}
+	small.SetText("Retest")
+	large.SetText("Retest")
+	newForm(t, 1, &small, &large).Frame()
+	if r := float64(large.size.Y) / float64(small.size.Y); r < 1.9 || r > 2.1 {
+		t.Errorf("28 sp is %d high, 14 sp %d", large.size.Y, small.size.Y)
+	}
+	if r := float64(large.size.X) / float64(small.size.X); r < 1.8 || r > 2.1 {
+		t.Errorf("28 sp is %d wide, 14 sp %d", large.size.X, small.size.X)
+	}
+	empty := TextField{Lines: true, Placeholder: "Add text"}
+	newForm(t, 1, &empty).Frame()
+	if empty.size.X < 40 || empty.size.X > 80 {
+		t.Errorf("an empty field is as wide as its placeholder: %v", empty.size)
 	}
 }

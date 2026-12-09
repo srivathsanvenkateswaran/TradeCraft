@@ -58,6 +58,9 @@ func (s *Shell) undo() bool { return s.step(true) }
 func (s *Shell) redo() bool { return s.step(false) }
 
 func (s *Shell) step(back bool) bool {
+	// What the text box on the chart has is written first, and so is the first thing undo takes back.
+	s.closeTextBox(true)
+	s.dropLeftText()
 	for {
 		var e undoEntry
 		var ok bool

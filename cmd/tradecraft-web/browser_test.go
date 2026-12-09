@@ -580,3 +580,60 @@ func TestRedoWithY(t *testing.T) {
 	}
 	p.want("Command Y on a Mac", "a")
 }
+
+// newLinesPage is newPage with a field of several lines: the text box on the chart (kit.TextField.Lines).
+func newLinesPage(t *testing.T, goos string) *fakePage {
+	t.Helper()
+	p := newPage(t, goos, "")
+	p.before = func(layout.Context) { p.field.Lines = true }
+	p.settle()
+	return p
+}
+
+// A field of several lines in the page, as the text box on the chart is: typed slowly and fast, Enter for a new
+// line, Backspace, a paste of several lines, an input method and other alphabets.
+func TestTypingSeveralLinesInThePage(t *testing.T) {
+	p := newLinesPage(t, "darwin")
+	p.typed("ab")
+	p.do("key", "Enter", "Enter")
+	for _, r := range "cd" { // with no frame between them
+		p.browser.Call("key", string(r), "")
+	}
+	p.settle()
+	p.want("Enter and typed fast", "ab\ncd")
+	p.do("key", "Enter", "Enter", "shift")
+	p.want("Shift and Enter", "ab\ncd\n")
+	p.do("key", "Backspace", "Backspace")
+	p.want("Backspace", "ab\ncd")
+	p.do("paste", "x\r\ny\rz")
+	p.want("a paste of several lines", "ab\ncdx\ny\nz")
+	p.do("key", "Enter", "Enter")
+	p.typed("Привет مرحبا")
+	p.want("other alphabets", "ab\ncdx\ny\nz\nПривет مرحبا")
+	p.do("compose", "に")
+	p.do("compose", "にほん")
+	p.do("commit", "日本", false)
+	p.typed("!")
+	p.want("an input method", "ab\ncdx\ny\nz\nПривет مرحبا日本!")
+	p.do("key", "ArrowUp", "ArrowUp")
+	p.typed("^")
+	if got := p.field.Text(); got == "ab\ncdx\ny\nz\nПривет مرحبا日本!^" {
+		t.Errorf("the up arrow didn't leave the last line: %q", got)
+	}
+}
+
+// Esc in a field of several lines gives up the keyboard and keeps the text.
+func TestEscInAFieldOfSeveralLinesInThePage(t *testing.T) {
+	p := newLinesPage(t, "windows")
+	p.typed("a")
+	p.do("key", "Enter", "Enter")
+	p.typed("b")
+	p.do("key", "Escape", "Escape")
+	p.want("Esc", "a\nb")
+	if got := p.browser.Call("focused").String(); got != "body" && got != "textarea" {
+		t.Errorf("the browser's focus is on the %s", got)
+	}
+	if p.InField() {
+		t.Error("the field has the keyboard after Esc")
+	}
+}

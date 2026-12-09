@@ -28,6 +28,16 @@ func Hit(s *Scene, at Pt, reach float64) bool {
 	return false
 }
 
+// HitText is whether `at` is inside an Editable label of s: the drawing's text, or what stands in its place.
+func HitText(s *Scene, at Pt) bool {
+	for i := range s.Labels {
+		if l := &s.Labels[i]; l.Editable && l.Rect != ([4]Pt{}) && contains(l.Rect[:], at) {
+			return true
+		}
+	}
+	return false
+}
+
 // segmentDistance is the distance from p to the segment a–b, which is the distance to a when a is b.
 func segmentDistance(a, b, p Pt) float64 {
 	dx, dy := b.X-a.X, b.Y-a.Y

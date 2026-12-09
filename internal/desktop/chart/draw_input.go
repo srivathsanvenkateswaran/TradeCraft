@@ -47,6 +47,9 @@ type DrawingEvent struct {
 	Label   string
 	At      image.Point
 	Rect    image.Rectangle
+	// Pending is a DrawText's drawing that has no saved form yet: a Text or a Note just placed, which the
+	// caller writes when its box closes with a text (Task D54).
+	Pending bool
 	// Before and After are the views of a DrawZoomed.
 	Before, After ViewState
 }
@@ -64,6 +67,10 @@ type drawInput struct {
 	rehover  bool
 	selected string // the selected drawing's id
 	events   []DrawingEvent
+	// textAsk is a drawing just placed whose tool asks for its text (drawings.AsksForText): the build that
+	// draws it reports its DrawText, with the place of its text (askText).
+	textAsk   drawings.Drawing
+	textAskOn bool
 
 	previewAt   f32.Point     // where the drawing in progress was last previewed, in device px
 	previewMods drawings.Mods // and with which keys
@@ -79,8 +86,11 @@ type bodyDrag struct {
 	moved  bool // further than the slop from the press: a drag, even if it comes back
 	touch  bool
 	id     string
-	handle int       // the handle pressed, -1 for the body
-	from   f32.Point // the press, in the chart's local device pixels
+	handle int // the handle pressed, -1 for the body
+	// text is a press on the text of a drawing that was selected before it, whose tool asks for text: let go
+	// where it was pressed, it opens the text box (Task D54).
+	text bool
+	from f32.Point // the press, in the chart's local device pixels
 	// fromT and fromP are the press's time and price, from which a body drag goes, so that a zoom or a pan
 	// during the drag leaves the drawing under the pointer as the drag had it.
 	fromT, fromP float64
@@ -231,9 +241,60 @@ func (c *Chart) finishPlacing(p *drawings.Placing, sp drawings.Space) bool {
 	c.draw.own, c.draw.ownOn, c.draw.ownTold = d, true, false
 	c.draw.seq++
 	c.drawIn.rehover = true
-	c.emit(DrawingEvent{Act: DrawCreated, ID: d.ID(), Drawing: raw})
+	if drawings.AsksForText(d.Info.ID) {
+		// Not written yet: its text box is asked for once the layer has drawn where its text goes.
+		c.drawIn.textAsk, c.drawIn.textAskOn = d, true
+	} else {
+		c.emit(DrawingEvent{Act: DrawCreated, ID: d.ID(), Drawing: raw})
+	}
 	c.selectDrawing(d.ID(), true)
 	return true
+}
+
+// askText reports the DrawText of a drawing just placed whose tool asks for its text, after the build that
+// drew it, with where its text goes; the chart's own copy of it goes, as the caller draws it from now on
+// (Chart.Override) and writes it when its box closes with a text.
+func (c *Chart) askText() {
+	in := &c.drawIn
+	if !in.textAskOn {
+		return
+	}
+	d := in.textAsk
+	r, _ := c.TextRect(d.ID()) // while textAskOn: the build that calls this has the scenes
+	in.textAsk, in.textAskOn = drawings.Drawing{}, false
+	if c.draw.ownOn && c.draw.own.ID() == d.ID() {
+		c.draw.own, c.draw.ownOn = drawings.Drawing{}, false
+		c.draw.seq++
+	}
+	c.emit(DrawingEvent{Act: DrawText, ID: d.ID(), Drawing: d.Raw, Rect: r, Pending: true})
+}
+
+// TextRect is where the text of drawing id is on screen, in device pixels at the chart's origin, as the layer
+// last drew it: the room of the lines of its Editable label, without the label's padding, upright about the
+// label's middle when the label is turned. It is false for a drawing that has no such label in the last
+// build, and for one whose text is outside the price pane's plot.
+func (c *Chart) TextRect(id string) (image.Rectangle, bool) {
+	d := &c.draw
+	i := c.shownIndex(id)
+	if i < 0 || i >= len(d.scenes) || !d.ok && !c.drawIn.textAskOn { // !ok: a SetDrawings since the last build
+		return image.Rectangle{}, false
+	}
+	for _, l := range d.scenes[i].Labels {
+		if !l.Editable || l.Rect == ([4]drawings.Pt{}) {
+			continue
+		}
+		mid := drawings.Pt{X: (l.Rect[0].X + l.Rect[2].X) / 2, Y: (l.Rect[0].Y + l.Rect[2].Y) / 2}
+		w := math.Hypot(l.Rect[1].X-l.Rect[0].X, l.Rect[1].Y-l.Rect[0].Y)/2 - l.PadX
+		h := math.Hypot(l.Rect[3].X-l.Rect[0].X, l.Rect[3].Y-l.Rect[0].Y)/2 - l.PadY
+		ratio := c.last.ratio
+		r := image.Rect(int(math.Round((mid.X-w)*ratio)), int(math.Round((mid.Y-h)*ratio)),
+			int(math.Round((mid.X+w)*ratio)), int(math.Round((mid.Y+h)*ratio)))
+		if !r.Overlaps(c.last.plot) && !(r.Dx() == 0 && r.Min.In(c.last.plot)) {
+			return image.Rectangle{}, false
+		}
+		return r, true
+	}
+	return image.Rectangle{}, false
 }
 
 // inPricePlot is whether pos, in the chart's local device pixels, is on the price pane's plot.
@@ -494,6 +555,9 @@ func (c *Chart) pressDrawing(pos f32.Point, touch bool) bool {
 		return false
 	}
 	dr := c.draw.shown[i]
+	// A click on the text of a selected Text or Note opens its box again (measurements 25.4), at its release.
+	text := h < 0 && in.selected == dr.ID() && dr.Info != nil && drawings.AsksForText(dr.Info.ID) &&
+		drawings.HitText(&c.draw.scenes[i], c.dp(pos))
 	c.selectDrawing(dr.ID(), true)
 	if c.locked(dr) {
 		return false // a locked drawing pans the chart
@@ -501,7 +565,7 @@ func (c *Chart) pressDrawing(pos f32.Point, touch bool) bool {
 	if !touch {
 		c.setDrawHover(dr.ID(), h)
 	}
-	in.drag = bodyDrag{on: true, touch: touch, id: dr.ID(), handle: h, from: pos, orig: *dr}
+	in.drag = bodyDrag{on: true, touch: touch, id: dr.ID(), handle: h, from: pos, orig: *dr, text: text}
 	if sp, ok := c.space(&c.last); ok {
 		at := c.dp(pos)
 		in.drag.fromT, in.drag.fromP = sp.Time(at.X), sp.Price(at.Y)
@@ -547,6 +611,11 @@ func (c *Chart) dragDrawing(pos f32.Point, mods drawings.Mods) {
 func (c *Chart) releaseDrawing() {
 	g := c.drawIn.drag
 	c.drawIn.drag = bodyDrag{}
+	if !g.moved && g.text {
+		r, _ := c.TextRect(g.id)
+		c.emit(DrawingEvent{Act: DrawText, ID: g.id, Drawing: g.orig.Raw, Rect: r})
+		return
+	}
 	if !g.moved || !c.draw.ownOn {
 		return
 	}
