@@ -193,8 +193,9 @@ const (
 )
 
 // rangeScene builds a range from a to b into out with the colours of lk: the box's fill, the edge lines, the
-// arrows from a to b, the label over the box's middle, and the marks of both points in lk.Marks. The label is 10 dp
-// above the box, or under it when b's price is below a's (measurements 30.4). Measure uses it too.
+// arrows from a to b, the label over the box's middle, and the marks of both points in lk.Marks. The label is
+// 10 dp from the box on the side the price arrow points to: above it for a rise, under it for a fall of a
+// price step or more (measurements 30.4). Measure uses it too.
 func rangeScene(a, b Point, sp Space, lk rangeLook, out *Scene) {
 	pa, pb := Pt{sp.X(a.Time), sp.Y(a.Price)}, Pt{sp.X(b.Time), sp.Y(b.Price)}
 	x0, x1 := math.Min(pa.X, pb.X), math.Max(pa.X, pb.X)
@@ -226,7 +227,7 @@ func rangeScene(a, b Point, sp Space, lk rangeLook, out *Scene) {
 		out.Lines = append(out.Lines, arrow)
 	}
 
-	st := StatsOf(sp, a, b)
+	st := statsOf(sp, a, b, lk.Time) // the volume only for the volume line
 	var lines []string
 	if lk.Price {
 		lines = append(lines, st.PriceLine(sp))
@@ -239,7 +240,9 @@ func rangeScene(a, b Point, sp Space, lk rangeLook, out *Scene) {
 		Color: lk.LabelText, Size: rangeLabelSize, Box: true, BoxFill: lk.LabelFill,
 		Radius: rangeLabelRadius, PadX: rangeLabelPadX, PadY: lk.LabelPadY, LineGap: rangeLabelGap, Body: true,
 	}
-	if b.Price < a.Price {
+	// Where the price arrow points: above the box for a rise and under it for a fall (30.4), the other way
+	// round on an inverted scale, where higher prices are lower down (P: not tried on TradingView).
+	if higherUp := sp.Price(0) >= sp.Price(sp.Size().Y); falls(sp, a, b) == higherUp {
 		l.At, l.V = Pt{mid.X, y1 + rangeLabelAway}, AlignStart
 	}
 	if lk.LabelAsWideAsTheBox {
@@ -328,7 +331,7 @@ func measureLook(down bool) rangeLook {
 var measureBehaviour = Behaviour{
 	Build: func(d *Drawing, sp Space, _ Look, out *Scene) {
 		a, b := d.Points[0], d.Points[1]
-		rangeScene(a, b, sp, measureLook(b.Price < a.Price), out)
+		rangeScene(a, b, sp, measureLook(falls(sp, a, b)), out)
 	},
 	Handles: func(_ *Drawing, _ Space, dst []Handle) []Handle { return dst },
 }

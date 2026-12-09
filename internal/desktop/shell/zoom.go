@@ -1,18 +1,24 @@
 package shell
 
-import "tradecraft/internal/desktop/chart"
+import (
+	"tradecraft/internal/desktop/chart"
+	"tradecraft/internal/desktop/chart/scale"
+)
 
 // Zoom in and Zoom out (measurements 24.7). The chart zooms to Zoom in's box and reports the views before
 // and after; the shell keeps the view before each zoom in a list. Zoom out, the column's button under Zoom
 // in, is there while the list isn't empty and puts back its last view. A zoom is an undo entry, "zoom", and
 // so is Zoom out, "zoom out" (overview, decision 25, P). Nothing of it is written to the state. Another
 // symbol or interval forgets the list and the zoom entries of the undo stack: those views are of other bars.
+// So does a change of the price scale's mode or way up (⌥L, ⌥P, ⌥I): the views' prices are in the old
+// mode's units, and putting one back would take the toggle back with it.
 
 // zoomOutTool is the column's Zoom out button.
 const zoomOutTool = "tool:zoomout"
 
 // zoomed is the chart's DrawZoomed: the view before it goes on the list, and the zoom on the undo stack.
 func (s *Shell) zoomed(e chart.DrawingEvent) {
+	s.noteZoomScale()
 	s.draw.zooms = append(s.draw.zooms, e.Before)
 	s.pushUndo(undoEntry{Label: "zoom", Symbol: s.shown.Symbol, View: &viewChange{Before: e.Before, After: e.After, Zooms: 1}})
 }
@@ -24,6 +30,7 @@ func (s *Shell) zoomOut() bool {
 	if n == 0 {
 		return false
 	}
+	s.noteZoomScale()
 	before, after := s.chart.View(), s.draw.zooms[n-1]
 	s.draw.zooms = s.draw.zooms[:n-1]
 	s.chart.SetView(after)
@@ -53,8 +60,29 @@ func (s *Shell) applyView(v *viewChange, back bool) {
 	s.chart.SetView(to)
 }
 
-// forgetZooms forgets the zooms when the chart shows other bars.
+// zoomScale is the price scale's mode and way up that the zooms were made in, while there are any.
+type zoomScale struct {
+	mode     scale.Mode
+	inverted bool
+	on       bool
+}
+
+// noteZoomScale remembers the scale the zooms are made in.
+func (s *Shell) noteZoomScale() {
+	s.draw.zoomScale = zoomScale{s.chart.Mode(), s.chart.Inverted(), true}
+}
+
+// checkZoomScale forgets the zooms once the scale isn't the one they were made in. drawEvents calls it in
+// every frame.
+func (s *Shell) checkZoomScale() {
+	z := s.draw.zoomScale
+	if z.on && (z.mode != s.chart.Mode() || z.inverted != s.chart.Inverted()) {
+		s.forgetZooms()
+	}
+}
+
+// forgetZooms forgets the zooms when the chart shows other bars, or another scale.
 func (s *Shell) forgetZooms() {
-	s.draw.zooms = nil
+	s.draw.zooms, s.draw.zoomScale = nil, zoomScale{}
 	s.undos.Remove(func(e undoEntry) bool { return e.View != nil && e.View.Zooms != 0 })
 }
