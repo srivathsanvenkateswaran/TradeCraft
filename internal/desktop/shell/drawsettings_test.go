@@ -431,3 +431,35 @@ func TestAPointRowOfOnePart(t *testing.T) {
 		}
 	}
 }
+
+// oneTab gives Trendline a dialog of one tab with rows, its drawing kept.
+func oneTab(t *testing.T, rows ...drawings.Row) {
+	t.Helper()
+	b, _ := drawings.BehaviourOf("trend")
+	nb := *b
+	nb.Settings = []drawings.Tab{{Name: "Style", Rows: rows}}
+	t.Cleanup(drawings.Override("trend", nb))
+}
+
+// An undo label never shows a key: a row of a key the shell has no words for is named by the row's label,
+// and its check box as the label's visibility.
+func TestUndoLabelsNameTheRow(t *testing.T) {
+	oneTab(t,
+		drawings.Row{Kind: drawings.RowCheckColor, Label: "Glow", Key: "style.glowColor"},
+		drawings.Row{Kind: drawings.RowNumber, Label: "Price offset", Key: "style.glowSize"},
+	)
+	ts, _ := selectedShell(t)
+	ts.clickToolbar(t, "Settings")
+	ts.w.Frame()
+	ts.clickRow(t, 0, 0) // the check box
+	ts.typeInRow(t, 1, 0, "12")
+	ts.clickButton(t, "Ok")
+	var labels []string
+	for range 2 {
+		labels = append(labels, ts.undoLabel())
+		ts.undoKey()
+	}
+	if want := []string{"change trendline price offset", "change trendline glow visibility"}; !slices.Equal(labels, want) {
+		t.Errorf("the labels are %q, want %q", labels, want)
+	}
+}
