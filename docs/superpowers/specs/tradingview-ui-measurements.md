@@ -2132,7 +2132,7 @@ The crosshair's lines are #9c9c9c, 1 px, with a dash of 5 and a gap of 6 px at p
 
 ### 24.11 The drawing column beside tradingview.com
 
-Stage 2, PR 3 (Tasks D19 to D27). The side-by-side comparison in a browser hasn't been run yet: the owner's Chrome was in use for measuring when the column was built. What is to be compared, at 1280 × 800, not signed in, both themes, one state at a time, against the golden images `shell-drawbar*` and `kit-buttons-*`:
+Stage 2, PR 3 (Tasks D19 to D27). Compared on 2026-12-09, 11:44–12:00 UTC (Chrome through the Playwright tools, 1280 × 800, not signed in, both themes; TradeCraft at 1455f56). What was compared:
 
 | State | Compare |
 |---|---|
@@ -2155,7 +2155,10 @@ Differences that stay, and why:
 | Lock keeps TradingView's name "Lock drawings and indicators" but locks the drawings only, and its description says so | TradingView's Lock covers indicators in its mode "all" (24.9); nothing moves an indicator in the app yet |
 | The Dot and the Eraser are drawn by the chart, the line cursors keep the system's crosshair | TradingView's pointers are its own images |
 | The Cursors flyout has no Demonstration and Magic, and no "Values tooltip on long press" switch yet | stage 7; Task D65 |
-| Hide's and Remove's menus mark no row as the current mode | not measured (P) |
+| Measure, Zoom in and Zoom out have no button yet, so Magnet is at 137 and Remove at 302 on this branch | they come with their tools (PR 6); the other groups and AI range with stage 7 |
+| The dark flyout is flat #131313, where TradingView's glass blurs what is under it (#101010 to #161616 over the chart) | Gio has no backdrop blur |
+| In the light theme the pixel just left of a flyout, on the column's gap, reads #d9d9d9 where TradingView's reads #eeeeee | the kit's shadow is black at an alpha worked out over the window's background (`kit/shadow.go`), so over the gap's page colour its 2 dp edge comes out darker; a change of the shadow is one for every card of the kit |
+| Short tooltips are 1 to 2 dp narrower ("Cursors" 64 against 65, "Hide options" 93 against 95) | the font: Inter, where tradingview.com has the system's (15.3) |
 
 ---
 
