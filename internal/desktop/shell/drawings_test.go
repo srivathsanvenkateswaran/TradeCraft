@@ -452,3 +452,37 @@ func TestASwitchShowsTheDrawingsWithTheirBars(t *testing.T) {
 		t.Error("ETHUSDT's drawing isn't drawn once its bars came")
 	}
 }
+
+// A drawing that goes while it is dragged, removed by the other window or by ⌫, leaves nothing on the chart
+// after the release, and the release writes nothing.
+func TestADragOfARemovedDrawingLeavesNothing(t *testing.T) {
+	for _, how := range []string{"remote", "backspace"} {
+		ts, writes := drawShell(t)
+		x, y := ts.onDrawing(t, "A")
+		mouse := func(k pointer.Kind, b pointer.Buttons, x, y float32) {
+			ts.w.Send(pointer.Event{Kind: k, Source: pointer.Mouse, Buttons: b, Position: f32.Pt(x, y)})
+		}
+		ts.w.Move(x, y)
+		mouse(pointer.Press, pointer.ButtonPrimary, x, y)
+		mouse(pointer.Move, pointer.ButtonPrimary, x+40, y+20)
+		if how == "remote" {
+			ts.remote(t, trendJSON("B", 430, 118, 470, 103))
+		} else {
+			ts.w.Press(key.NameDeleteBackward, 0)
+			ts.w.Frame()
+		}
+		w := *writes
+		mouse(pointer.Move, pointer.ButtonPrimary, x+60, y+30)
+		mouse(pointer.Release, 0, x+60, y+30)
+		ts.w.Frame()
+		if _, ok := ts.chart.DrawingBox("A"); ok {
+			t.Errorf("%s: A is drawn after the release", how)
+		}
+		if *writes != w {
+			t.Errorf("%s: the release wrote %d times", how, *writes-w)
+		}
+		if got := drawingIDs(ts.savedDrawings("BINANCE:BTCUSDT")); len(got) != 1 || got[0] != "B" {
+			t.Errorf("%s: the state has %v", how, got)
+		}
+	}
+}
