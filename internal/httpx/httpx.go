@@ -228,6 +228,32 @@ func Cached[T any](c *Cache, key string, ttl time.Duration, fn func() (T, error)
 	return v, err
 }
 
+// Joined runs fn once for all concurrent callers of key, as Cached does, and keeps nothing once it has
+// settled: for answers seldom asked for twice, such as a page of bars before a time, which would push out the
+// entries that are read again.
+func Joined[T any](c *Cache, key string, fn func() (T, error)) (T, error) {
+	c.mu.Lock()
+	if e, ok := c.items[key]; ok && e.pending {
+		c.mu.Unlock()
+		<-e.done
+		return as[T](e.val, e.err)
+	}
+	e := &entry{at: time.Now(), pending: true, done: make(chan struct{})}
+	c.items[key] = e // not in order: it leaves when it settles, not by eviction
+	c.mu.Unlock()
+
+	v, err := fn()
+
+	c.mu.Lock()
+	e.val, e.err, e.pending = v, err, false
+	if c.items[key] == e {
+		delete(c.items, key)
+	}
+	c.mu.Unlock()
+	close(e.done)
+	return v, err
+}
+
 // Forget drops key from the cache.
 func (c *Cache) Forget(key string) {
 	c.mu.Lock()

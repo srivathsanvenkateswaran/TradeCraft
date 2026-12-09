@@ -40,5 +40,6 @@ An end before a symbol's first bar is an empty answer that says it reached the f
 Coinbase after more empty windows than a quiet spell has, Yahoo's "Data doesn't exist", Alpaca before
 2016 and OANDA before 2005 (neither is asked). So is a page that ran out before the number asked for.
 
-The server's in-memory cache keeps these pages as it keeps loads, by symbol, interval, number of bars and
-end. Keeping them on disk is the data design's bar store, later.
+These pages aren't kept in the in-memory cache: callers that ask for the same page at the same time share
+one fetch, and a page is fetched again when it is asked for again, so a replay doesn't push the charts'
+loads out of the cache. Keeping them on disk is the data design's bar store, later.
