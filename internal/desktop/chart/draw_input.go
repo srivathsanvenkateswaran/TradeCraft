@@ -49,10 +49,10 @@ type DrawingEvent struct {
 // drawInput is the pointer's state among the drawings.
 type drawInput struct {
 	mode     DrawMode
-	tool     string             // the armed tool, "" for none
-	placing  *drawings.Placing  // the drawing in progress, nil before its first point
-	pressing bool               // a press that set a point is down: its drag moves the preview
-	selected string             // the selected drawing's id
+	tool     string            // the armed tool, "" for none
+	placing  *drawings.Placing // the drawing in progress, nil before its first point
+	pressing bool              // a press that set a point is down: its drag moves the preview
+	selected string            // the selected drawing's id
 	events   []DrawingEvent
 }
 
