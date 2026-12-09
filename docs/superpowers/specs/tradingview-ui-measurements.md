@@ -114,7 +114,7 @@ Proposed (P), for the owner to judge, because TradingView's wasn't seen:
 - A danger button: a line and a label in Down, and under the pointer and pressed a fill of Down with the label in OnDanger. The stylesheet's properties for one are `button-fill_border-secondary-danger-default` #f23645, `-hover` #cc2f3c and `-active` #b22833, with `button-content-secondary-danger-hover` #fff.
 - A toast: the card is Panel with a Border line and a 3 dp left edge in Accent, Down for an error and Warning for an alert.
 
-Not measured: a danger button and a toast (see the proposed list), the line of the Percent and Indexed scales (PercentBase), a baseline chart whose base isn't in the middle of the plot, and whether the volume is drawn over the series' line and bars or under them (the app draws it over them and under the overlays, the order of the browser UI's `web/js/chart.js`).
+Not measured: a danger button and a toast (see the proposed list), the line of the Percent and Indexed scales (PercentBase), a baseline chart whose base isn't in the middle of the plot. The volume is drawn over the grid and under the series (section 29.1).
 
 A dialog's buttons, read in the dark theme with the pointer over them and with the mouse button held (computed style), and the properties their rules name (`.black.primary`, `.black.secondary` and their `:hover` and `:active`):
 
@@ -739,7 +739,6 @@ The same: the row's widths at 1280 (gap 4, panel 300, line 1, rail 45), the butt
 | Icons | The list and the tab's arrow are our drawings | Nothing is traced |
 | Button at 1× | Starts at 1235, not 1235.5 | Whole pixels; at 2× it is in the middle |
 | Tooltip | 4 from the button, with the kit's ear | The kit's tooltip, measured in section 15 |
-| Pointer over a button | The hand | The kit's buttons |
 | Widest panel | 934 at 1280, where TradingView's is 878; the panel closes for lack of room only under 546, which the rule for 600 covers | No drawing toolbar yet (stage 2), whose 56 the chart has |
 | Closed panel's strip | 1 further left (1231 to 1236) | It is where the edge of a panel without a width would be, so a drag out of it is measured like any other |
 | Let go while hidden | Opens again as wide as before the drag | Not told apart on TradingView (above) |
@@ -821,10 +820,9 @@ The same: the head's height, the name's button with its fill, its chevron and ho
 | Titles | No mark that sorts by flag | No flags |
 | Titles | Last's title ends 8 left of its numbers, not 6.7 | TradingView's 1.3 comes from its titles' row being squeezed |
 | Rows | No logo: the symbol starts at 16 | TradeCraft has no logos |
-| Rows | A cut-off ticker ends with "…" | The kit's label |
 | Rows | The symbol's text is 0.5 higher at 1× | Whole pixels |
 | Digits | Inter's proportional digits, each in the middle of a box as wide as the widest (9.05 at 14 px, where TradingView's tabular ones have 8.67; a point or a comma is 4.03 in both) | Gio's shaper can't ask a font for its tabular figures |
-| Decimals | From the price's size, so a symbol's last digits of a pip aren't smaller, and a price under 0.01 has 8 decimals, which leaves little of a narrow panel to the symbols | The free data sources don't give the tick size |
+| Decimals | An exchange rate has 5 and one in yen 3, an American share 2, and any other price as many as its size says, up to 8 under 0.01. A symbol's last digit of a pip isn't smaller | A quote doesn't say the size of a price's steps. The chart counts the decimals of the bars (29.1) |
 | A narrow panel | When the numbers leave the symbols less than 72, the Chg column is left out, and it comes back when they leave 88 | Proposed: TradingView wasn't seen with numbers that long, and without it one price of eight decimals leaves every symbol two letters |
 | Remove button | 4 under the row's top at 1×, not 4.5 | Whole pixels |
 | Right click | No menu | Its entries are flags, compare, notes and sections, none of which is built; Add symbol is the head's + |
@@ -1238,7 +1236,6 @@ The bar is `.chart-toolbar.chart-controls-bar`, 56, 761, 874 × 39 beside the op
 | A symbol whose source doesn't say that it ran out | all nine tabs always, All on 1M | Coinbase sends 1,500 daily bars at most and Kraken 720, whatever the symbol's age; Deriv, OANDA, the keyed stock and futures feeds, spreads and imported files don't say either |
 | The mark and the window's size | the mark goes when the chart gets another size | the range no longer fills the plot; TradingView wasn't tried |
 | The narrow bar's menu | the marked range's row is the picked one | TradingView's menu wasn't checked for a mark |
-| The space after the last bar | 9 bars, as after a new chart's 160 bars, not 10 | stage 1a's time scale has today's browser version's `rightOffset` |
 | A day | of the chart's time zone, UTC or local, not of the exchange's | TradeCraft has no exchange time zones or sessions |
 | The local time zone | the zone the system had when the app started. A change to or from daylight saving time moves the clock and the chart's bars together, in the frame after it; a zone changed in the system's settings is seen after a restart | Go reads the system's zone once |
 | The price scale after a tab | auto scale comes back on when the tab changes the interval; TradingView keeps a scale set by hand | every load shows a new series, which 1a starts with auto scale on |
@@ -1399,7 +1396,7 @@ Two clicks within about 300 ms on a button gave results that didn't repeat; they
 | Saved | the price pane's log as `log`, percent as `scale: "percent"`, the inverted scale as `inverted: true`; auto scale and an indicator pane's scale are not | The state has a pane per chart, not per indicator pane; tradingview.com keeps a layout's scales in its account |
 | A pane too low for the strip | no buttons in a pane under 30 high | not seen on tradingview.com, whose lowest pane tried was 103 |
 | A press on the strip | on a button it is the button's and never the axis', so two quick clicks are two clicks (tradingview.com's quick clicks didn't repeat); beside the buttons it is the axis', as measured, in the price pane only: in an indicator pane it does nothing | an indicator pane's part of the axis can't be dragged yet (the row Indicator panes) |
-| The strip's fill | as wide as the axis, not 1 inside it at each side | a label here starts at the axis' first pixel, which tradingview.com's axis leaves free |
+| The strip's fill | as wide as the axis, not 1 inside it at each side | nothing shows there |
 | Percent, Indexed to 100 and Invert scale by mouse; the rest of the price scale's right-click menu | not built: ⌥P and ⌥I until then, and indexed not at all | Stage 2, with the price-scale menu (decision 11) |
 | Settings › Scales and lines › Scale modes (A and L) | not built: the buttons show on the pointer, tradingview.com's default | the Settings dialog has no Scales and lines section (section 23.9); the row wasn't opened in this pass |
 | ⌥R | every pane's auto scale on again, as on tradingview.com | |
@@ -1626,7 +1623,7 @@ Header: 38 high, the 4 dp gap in #222222 / #ebebeb, the pill at 56, 5 of 128 × 
 | Change-interval box | T and R (ticks and ranges) are "Not applicable"; the info icon's tooltip is a shorter sentence of ours | no such intervals; our wording |
 | Chart area's message | Our sentences, no picture; in the middle of the chart's whole rectangle, where TradingView leaves the axes' room out (its card is 26 px further left and 14 px higher); the button is always "Change symbol" | TradingView's pictures are its artwork; an empty chart of ours has no axes to leave room for; TradeCraft doesn't know which interval a symbol has data on |
 | Failed load | The chart is emptied and the message says why. TradingView does that for a symbol that doesn't exist; offline it keeps the chart under a page-wide banner | the design asks the chart area to say why |
-| Legend and chart | The legend's rows are TradingView's since PR 6 (Ruling 1b-Y, section 7.1): 4 dp inside each pane, rows of 24 dp, a 16 sp title, 13 sp prices. The title is one text, "BTCUSDT · 1h · Binance", with no description, logo, status pills or Buy and Sell boxes. The axes' text and the grid are 1a's | the pills and the trading boxes are TradingView's services; TradeCraft has no symbol descriptions or logos |
+| Legend and chart | The legend's rows are TradingView's since PR 6 (Ruling 1b-Y, section 7.1): 4 dp inside each pane, rows of 24 dp, a 16 sp title, 13 sp prices. The title is one text, "BTCUSDT · 1h · Binance", with no description, logo, status pills or Buy and Sell boxes. The axes are section 29's | the pills and the trading boxes are TradingView's services; TradeCraft has no symbol descriptions or logos |
 | Volume | One volume setting for every chart, the browser version's `settings.volume`, which decides whether the volume and its legend row show. Hide on the row keeps it with Show only while the window is open and nothing turns the volume on; after a restart, or a change in the browser, a volume that is off has no row, as in the browser version. TradingView's volume is an indicator of each chart, and a hidden one keeps its row | the state has one volume setting, which the browser reads; a key of our own for the hidden row went stale when the browser's Settings changed the volume (Task 40) |
 | Volume from the Indicators dialog | With the volume off, the dialog's Volume turns the overlay on, as TradingView's adds one. With the volume already on, TradingView adds a second Volume on the price pane; TradeCraft adds the browser version's separate volume pane | the browser version's indicator list has a volume pane, and the window keeps the browser's behaviour for a second one |
 | Keys | On Windows, Shift+6 opens symbol search with "^" on every keyboard layout | Gio doesn't say which layout is in use |
@@ -1938,12 +1935,12 @@ Left out, with the reason:
 | Section or row | Reason |
 |---|---|
 | Symbol › Candles: Color bars based on previous close, Body, Borders, Wick and their colours | the Go chart draws candles one way so far. Today's browser version has `look.up`, `look.down`, `look.borders` and `look.wicks`; they stay in the state untouched and come with the chart styles of stage 2, with the colour popup of the indicators' pull request |
-| Symbol › Precision | a price's decimals come from its size (a difference that stays, design) |
+| Symbol › Precision | a price's decimals come from the bars' prices (29.1); there is nothing to choose yet |
 | Timezone: Exchange and the 97 zones | the time axis has UTC and the local time, as the clock's menu has (section 9.1) |
 | Status line: Logo, Title, Open market status, Chart values, Bar change values, Last day change values, Buy/sell buttons; Indicators: Titles, Inputs, Values, Background | the legend has no switch for any of them yet. The volume bars and the `Vol` row are the Volume indicator's, as on TradingView: the legend's row hides or removes them, and this dialog leaves `settings.volume` alone |
 | Scales and lines, the whole section | none of its rows has something to switch in 1b: the scale's menus, the plus button, the lines of the last price, of high and low and of bid and ask, and the time axis' formats are stage 2's price-scale work; the countdown is always shown |
 | Canvas: Background, the grid lines' colours, Cursor lines, Watermark; Scales: Text, Lines; Buttons: Navigation, Pane | colours need the colour popup; the rest has nothing to switch yet. `look.bg` stays in the state untouched |
-| Canvas › Margins › Right (bars) | the space after the last bar is the chart's own 9 bars (section 9.1's differences); making it a setting belongs with that |
+| Canvas › Margins › Right (bars) | the space after the last bar is 10 bars, TradingView's default; there is no setting for it yet |
 | Trading, Alerts, Events | TradeCraft has no trading on the chart, and its alerts and events are stage 4's |
 | Template › Save as… | there are no templates to save to |
 
@@ -2088,6 +2085,93 @@ The page's own zoom stayed at 1 in all of them.
 - **Differs: an interval that isn't one** is ignored with a message.
 - **Differs: the title's change after a stock market's close.** TradeCraft's quotes have the price after hours and its change from the close (AAPL 353.15 ▼ −0.25%), which is what its watchlist shows; TradingView's title kept the close and the day's change (AAPL 354.05 ▲ +1.31%). For crypto TradeCraft's change is that of the last 24 hours, as in its watchlist, and TradingView's is not: BTCUSDT had ▲ +0.22% there and ▼ −0.86% here a few minutes later. What TradingView counts from wasn't looked into.
 - **A hidden page draws no frames**, so a symbol that is changed elsewhere meanwhile shows in its title when the page is shown again, with the chart. Until then the title goes on with the old symbol's price. The day's change counts from the last quote before the page was hidden, since a hidden page asks for none.
+
+---
+
+## 29. In the browser (2026-12-09, 00:36–02:30 UTC, for stage 1c's Task W10)
+
+TradeCraft's page at `/app` (39bb949 and the commits after it) and `https://www.tradingview.com/chart/?symbol=BINANCE%3ABTCUSDT&interval=60` in the same Chrome 158 (Playwright MCP), at 1280 × 800 and 1920 × 1080, pixel ratio 1, dark and light, not signed in. NASDAQ:AAPL, BINANCE:ETHUSDT and BINANCE:PEPEUSDT were loaded for single rows. What tradingview.com's chart draws was read from its canvas calls (`fillText`, `fillRect`, `stroke` and the path calls wrapped through `browser_evaluate`), and the view was set and read with the page's own `TradingViewApi.activeChart()`. Places on TradeCraft's page came from `window.tcRects()`, which a page has with `?debug=rects` in its address. The sign-up card came three times and went with a new tab; once a click landed on it and opened the sign-up page, which was closed. The theme was put back to dark and the chart to BTCUSDT on 1h with candles. The screenshots aren't kept.
+
+tradingview.com draws its canvases at twice the size at pixel ratio 1 and lets the browser shrink them. Lengths are CSS px.
+
+### 29.1 Price axis, volume and numbers
+
+| What | tradingview.com | Seen |
+|---|---|---|
+| Text | `12px`, #b8b8b8 / #000000. The time axis has the same | canvas |
+| A price on the axis | starts 9 right of the plot | canvas |
+| Bold prices | `bold 12px`: every fifth when they are 1, 2 or 4 apart (or 10, 20, 40, …), every second when they are 2.5 or 5 apart. So 45,000 and 50,000 of 1,000 steps, 41,000 and 42,000 of 500 steps, 40,050 and 40,100 of 25 steps. The same in percent and indexed; none on a log scale | canvas, 28 ranges of prices and one in each other mode |
+| At the axis' ends | a price whose middle is less than 6 from the edge isn't written. Its grid line is drawn | canvas |
+| Label of the last price | from 1 right of the plot to 5 after the text, so 13 wider than the text; corners of 2 at the right; 17 high, or 31 with the countdown, which is 14 under the price | canvas |
+| Label under the crosshair | the same, 21 high | canvas |
+| Width of the axis | 1 + 8 + the widest text + 5 + 5, made even: 80 for 60.04. Bold text counts as regular and reaches into the last 5 | canvas |
+| Volume's height | the highest column in view is 25% of the pane: 345 of the canvas' 1,382 rows | canvas |
+| Volume's place | over the grid and under the candles: the order is fill, grid, volume, candles, last-price line, crosshair | canvas |
+| Volume's label on the axis | #26a69a or #ef5350 without the columns' alpha, as the legend's value | canvas |
+| Volume's number | whole under 1,000 (533 for 533.39), then up to 2 decimals without a 0 at the end: `3.7 K`, `37.18 K`, `4.49 T` | legend, about 100 bars of BTCUSDT, PEPEUSDT and AAPL |
+| Prices | always the symbol's decimals: 47,600.00, and 0.00000370 on PEPEUSDT | legend |
+| Change in the legend | −0.00% keeps its sign when the price changed: `−0.01 (−0.00%)`; `0.00000000 (0.00%)` when it didn't | legend |
+
+TradeCraft has all of these. The sources don't say how many decimals a symbol has, so the chart takes as many as all but a fiftieth of the last 300 bars' prices need. A symbol whose prices have more than 8, as a spread's, has them by the price's size.
+
+### 29.2 Time axis
+
+Read at 1, 5, 15 and 60 minutes, 4 hours, 1 day, 1 week and 1 month, each at 6 to 18 bar spacings from 0.5 to 53 px, on BTCUSDT and (5, 15 and 60 minutes and 1 day) on AAPL. 62 of the cases are in `TestTimeLabelsAreTradingViews`.
+
+- Labels are evenly spaced. tradingview.com takes one step for the whole axis and leaves a label out only where a larger unit's is too near (the 29th before 1 December).
+- The steps are 1, 5, 15 and 30 minutes; 1, 3, 6 and 12 hours; 1 to 5 days, counted from the 1st of the month; 1 and 2 months and half a year, from January; and any number of years. It takes the smallest step that is 51.4 px or more: 51.3 was too little and 51.5 enough, on every interval. Only 12 hours need more, 57.0 was too little and 57.6 enough.
+- Days in steps of more than one have labels only while there is room for more than five in a month. So a day has 12 px on BTCUSDT (every fifth) and has no label at 10, where every sixth would fit; on AAPL, with 21 days in a month, every fourth is the last.
+- Bold are the largest units in view: years, or else months, or else days, or else hours, or else half hours. Of days only the first of a week is bold, if there is one in view.
+- The axis goes on right of the last bar, with the times of the bars to come. AAPL's are in its hours, without weekends. The grid and the crosshair go on there, and the legend has the last bar's prices.
+- Not explained: between the last `12:00` or day and the edge there is sometimes a label that doesn't fit the step, as `09:00` 54 px after a day where the other labels are 12 hours apart. It was there after the page loaded and not after the interval had been changed.
+
+TradeCraft has these steps and limits. It doesn't have the label of the last point. Differs:
+
+- A seconds chart has steps of 1, 5, 15 and 30 seconds, 80 px apart (P): tradingview.com's are for subscribers.
+- The hours of the bars to come are those of the last week, so a holiday that comes is there as a trading day and one that was is missing a week later. The sources have no calendars.
+- Renko, line break, range bars, Kagi and point & figure have no bars to come: the crosshair stays on the last one. Not seen on tradingview.com.
+
+### 29.3 The view
+
+| What | tradingview.com | Seen |
+|---|---|---|
+| A chart that opens | bars 6 apart and 10 bars' room after the last one | `barSpacing`, `rightOffset` |
+| Another symbol, another interval | the spacing and the offset stay, also scrolled back (50 bars back stays 50 bars back) or with 200 bars' room | the same |
+| Wheel over the price axis | stretches the prices around the middle of the pane and turns auto scale off; the time scale stays. It is what dragging the axis from the pointer by 0.3 px for each px of `deltaY` does: at 158 from the top of a pane 691 high, −100 makes 10,003 of range 9,575. In percent nothing | the same, 11 events |
+| Wheel sideways over the price axis | pans, as over the plot | the same |
+| ← and → | move the chart by one bar, to older and to newer ones. `↑` and `↓` do nothing | the same |
+| ⌥ ← and →, ⌘ ↑ and ↓, ⌥ ⇧ → | half a screen, zoom, the last bar | the same |
+
+TradeCraft does the first five rows, and keeps the view for another chart type too, unless the number of bars changes with it (Renko and the like): then it goes to the latest bars. A view scrolled further back than the new symbol has bars goes there as well. Differs:
+
+- No ⌥ or ⌘ with the arrows. In a page they are the browser's (section 26); on the desktop they aren't built.
+- An arrow moves the chart at once; tradingview.com's slides, and a held one is slower than the key repeats.
+- The wheel over an indicator pane's part of the price axis zooms the time scale, since that part can't be stretched yet (section 9.3). tradingview.com stretches the pane's.
+
+### 29.4 Cursor, tooltips and clicks
+
+- The cursor is the arrow over every button, menu row, list row, tab, checkbox and the legend; the text cursor over a field's text, but not over its step buttons; the crosshair over the plot; `ns-resize` and `ew-resize` over the axes. There is no hand anywhere. TradeCraft had the hand over buttons and rows and has the arrow now, in the desktop app too.
+- A tooltip comes 518 to 524 ms after the pointer in TradeCraft's page, measured as tradingview.com's 503 to 515 (1.4), and at once from one button to the next.
+- A click on another button while a menu is open closes the menu and does what the button does, and a drag of the chart under an open menu closes it and moves the chart. The same in both.
+- A ticker without room in the watchlist is cut off in the middle of a letter, without "…". TradeCraft does the same now.
+
+### 29.5 Places and sizes
+
+`getBoundingClientRect` of every text on tradingview.com's page was put beside `tcRects()` in the same state: the header, the interval menu, the change-interval box, Settings, Go to, the watchlist's head and the bottom bar. Symbol search, the main and chart-type menus, the Indicators dialog, an indicator's settings and the clock's menu weren't put beside tradingview.com's again: the golden images of these were, in stage 1b (16, 20, 23), and they haven't changed since. After what is listed in sections 2 to 23, nothing was off by more than 1 px but for what follows from Inter's widths.
+
+### 29.6 What still differs
+
+The differences in the sections before this one stand unless 29.1 to 29.5 say otherwise. This pass adds:
+
+| Part | Difference | Size and reason |
+|---|---|---|
+| Corner under the price axis | tradingview.com has a gear there that opens the price scale's menu (9.3). TradeCraft has nothing | Comes with that menu in stage 2 |
+| Crosshair | No + button beside its price | Stage 2's price-scale work |
+| A new data folder's chart | EMA 21 and an RSI pane; tradingview.com's has the volume alone | The browser version's default. Changing it is a line in the state's defaults, for both versions: the controller decides |
+| Pixel ratio 1 | Candles, wicks and text are drawn at ratio 1: a wick is one full pixel. tradingview.com's is drawn at 2 and shrunk, so a wick is a pixel wide at half strength and its text is smoother. At ratio 2 there is no difference | Drawing at 2 and shrinking is four times the pixels, on the screens with the weakest graphics cards. Half a day with its measurements |
+| Text | Inter reads heavier than the system's font on black and thinner on white, most of all at pixel ratio 1 | Gio blends in linear light (section 15.3, decision 2) |
+| Watchlist | The last digit of a pip isn't smaller; no arrows through the list; no sections and logos | 6.4 |
+| Light theme, Up and Down in the watchlist | not compared again | 6.4 has them |
 
 ---
 
