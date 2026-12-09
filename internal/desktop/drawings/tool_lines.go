@@ -219,9 +219,9 @@ func levelSettings(horizontal, vertical, fromPoint bool) []Tab {
 	point := Row{Kind: RowPoint, Label: "#1", Key: "points.0"}
 	switch {
 	case horizontal && !vertical && !fromPoint:
-		point = Row{Kind: RowPoint, Label: "Price", Key: "points.0", Options: []string{"price"}}
+		point = Row{Kind: RowPoint, Label: "Price", Key: "points.0", Part: PointPrice}
 	case vertical && !horizontal:
-		point = Row{Kind: RowPoint, Label: "Bar", Key: "points.0", Options: []string{"bar"}}
+		point = Row{Kind: RowPoint, Label: "Bar", Key: "points.0", Part: PointBar}
 	}
 	coords := Tab{Name: "Coordinates", Rows: []Row{point}}
 	if horizontal && vertical {
