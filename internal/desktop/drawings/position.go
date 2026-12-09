@@ -197,3 +197,168 @@ func atLeastABarLeft(axis Axis, left, right float64) float64 {
 	}
 	return left
 }
+
+// Account is a position's inputs with the dialog's defaults for what isn't saved.
+type Account struct {
+	Size, LotSize, Risk, Leverage float64
+	RiskIsMoney                   bool // Risk is money, not a percent of Size
+	QtyDecimals                   int
+}
+
+// The Inputs tab's defaults (25.4): Account size 1000, Lot size 1, Risk 25 %; Leverage 1 (P). The quantity
+// is printed with three decimals while QTY precision is "Default" (25.6: "Qty: 0.027", 30.4: "161.183").
+const (
+	defaultAccountSize = 1000
+	defaultLotSize     = 1
+	defaultRisk        = 25
+	defaultLeverage    = 1
+	defaultQtyDecimals = 3
+)
+
+// AccountOf is d's inputs with the defaults for what isn't saved or isn't finite. A quantity precision of 0
+// or less is "Default", as the dialog reads an absent one.
+func AccountOf(d *Drawing) Account {
+	a := Account{Size: defaultAccountSize, LotSize: defaultLotSize, Risk: defaultRisk, Leverage: defaultLeverage,
+		QtyDecimals: defaultQtyDecimals}
+	in := d.Raw.Inputs
+	if in == nil {
+		return a
+	}
+	read := func(dst *float64, v *float64) {
+		if v != nil && finite(*v) {
+			*dst = *v
+		}
+	}
+	read(&a.Size, in.AccountSize)
+	read(&a.LotSize, in.LotSize)
+	read(&a.Risk, in.Risk)
+	read(&a.Leverage, in.Leverage)
+	a.RiskIsMoney = in.RiskUnit != nil && *in.RiskUnit == "money"
+	if p := in.QtyPrecision; p != nil && finite(*p) && *p >= 1 {
+		a.QtyDecimals = int(math.Min(math.Round(*p), 16))
+	}
+	return a
+}
+
+// Sums is what the labels print.
+type Sums struct {
+	TargetDistance, StopDistance float64
+	TargetPercent, StopPercent   float64 // of the entry
+	TargetTicks, StopTicks       int64
+	RiskMoney, Qty               float64
+	AmountAtTarget, AmountAtStop float64
+	PnL                          float64 // a price distance, less than 0 for a loss
+	Closed, Gain                 bool
+	From, To                     int // the bars of the trace; To < From without one
+}
+
+// SumsOf is lv's sums with the account a in sp (measurements 25.6, 30.4). The risk in money is Risk percent
+// of Size, or Risk itself in money; Qty is that divided by the stop's distance and the lot size, and the
+// amounts are the account after a loss of the risk and after a win of Qty lots over the target's distance. A
+// sum that would divide by zero is 0.
+//
+// The result counts only the bars from the left edge's bar to the right edge's, and the last bar st has
+// (Look.LastIndex) when the right edge is past it. The trace runs from the left edge's bar to the first later
+// bar among them whose high or low reached the target or the stop, and the position is closed there at that
+// level's distance; a bar that reached both closes at the stop (P). Without one it is open, and the result is
+// the close of the trace's last bar less the entry, the other way round for a short. A position whose left
+// edge is past the last bar has no trace and a result of 0.
+func SumsOf(sp Space, lv Levels, a Account, st Look) Sums {
+	s := Sums{TargetDistance: math.Abs(lv.Target - lv.Entry), StopDistance: math.Abs(lv.Entry - lv.Stop)}
+	if e := math.Abs(lv.Entry); e > 0 {
+		s.TargetPercent, s.StopPercent = s.TargetDistance/e*100, s.StopDistance/e*100
+	}
+	step := priceStep(sp)
+	s.TargetTicks, s.StopTicks = int64(math.Round(s.TargetDistance/step)), int64(math.Round(s.StopDistance/step))
+	s.RiskMoney = a.Size * a.Risk / 100
+	if a.RiskIsMoney {
+		s.RiskMoney = a.Risk
+	}
+	s.Qty = finiteOr0(s.RiskMoney / (s.StopDistance * a.LotSize))
+	s.AmountAtStop = a.Size - s.RiskMoney
+	s.AmountAtTarget = finiteOr0(a.Size + s.Qty*a.LotSize*s.TargetDistance)
+
+	s.From, s.To = -1, -2
+	axis := sp.Axis()
+	l, okL := axis.Index(lv.Left)
+	r, okR := axis.Index(lv.Right)
+	if !okL || !okR || st.LastIndex < 0 || int(l) > st.LastIndex {
+		s.Gain = true
+		return s
+	}
+	s.From = int(l)
+	end := min(int(r), st.LastIndex)
+	for i := max(s.From+1, 0); i <= end; i++ {
+		b, ok := sp.Bar(i)
+		if !ok {
+			continue
+		}
+		won := finite(b.High) && b.High >= lv.Target
+		stopped := finite(b.Low) && b.Low <= lv.Stop
+		if lv.Dir < 0 {
+			won, stopped = finite(b.Low) && b.Low <= lv.Target, finite(b.High) && b.High >= lv.Stop
+		}
+		if stopped || won {
+			s.Closed, s.Gain, s.To = true, !stopped, i
+			s.PnL = s.TargetDistance
+			if stopped {
+				s.PnL = -s.StopDistance
+			}
+			return s
+		}
+	}
+	s.To = end
+	if b, ok := sp.Bar(end); ok && finite(b.Close) {
+		s.PnL = lv.Dir * (b.Close - lv.Entry)
+	}
+	s.Gain = s.PnL >= 0
+	return s
+}
+
+func finiteOr0(v float64) float64 {
+	if !finite(v) {
+		return 0
+	}
+	return v
+}
+
+// lines is what the labels print: the target's, the stop's, and the result's two (25.6): "Target: 9,312.56
+// (14.270%) 931,256, Amount: 1250", "Stop: …", "Open PnL: 1,346.71, Qty: 0.027" or "Closed PnL: −9,312.56,
+// Qty: 0.027", and "Risk/reward ratio: 1". A position with no trace yet reads "Open PnL: 0" (P).
+func (s Sums) lines(sp Space, lv Levels, a Account) []string {
+	level := func(name string, dist, pct float64, ticks int64, amount float64) string {
+		return name + ": " + sp.PriceText(dist) + " (" + strconv.FormatFloat(pct, 'f', 3, 64) + "%) " + thousands(ticks) +
+			", Amount: " + amountText(amount)
+	}
+	result := "Open PnL: "
+	if s.Closed {
+		result = "Closed PnL: "
+	}
+	if s.To < s.From {
+		result += "0"
+	} else {
+		result += sp.PriceText(s.PnL)
+	}
+	return []string{
+		level("Target", s.TargetDistance, s.TargetPercent, s.TargetTicks, s.AmountAtTarget),
+		level("Stop", s.StopDistance, s.StopPercent, s.StopTicks, s.AmountAtStop),
+		result + ", Qty: " + strconv.FormatFloat(s.Qty, 'f', a.QtyDecimals, 64),
+		"Risk/reward ratio: " + trimmed(lv.RR, 2),
+	}
+}
+
+// amountText is an amount of the account with up to two decimals and no trailing zeros, without thousands
+// separators, as TradingView prints it ("Amount: 1250", "Amount: 998.39"), with U+2212 below zero.
+func amountText(v float64) string { return withMinus(trimmed(v, 2)) }
+
+// trimmed is v with up to n decimals and no trailing zeros: "1", "1.33", "2.5".
+func trimmed(v float64, n int) string {
+	t := strconv.FormatFloat(v, 'f', n, 64)
+	if strings.IndexByte(t, '.') >= 0 {
+		t = strings.TrimRight(strings.TrimRight(t, "0"), ".")
+	}
+	if t == "-0" {
+		t = "0"
+	}
+	return t
+}

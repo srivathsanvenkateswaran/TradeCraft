@@ -3,6 +3,7 @@ package drawings
 import (
 	"image/color"
 	"math"
+	"reflect"
 	"testing"
 
 	"tradecraft/internal/series"
@@ -346,5 +347,140 @@ func TestSetLevelsWritesRR(t *testing.T) {
 	}
 	if d.Points[0] != before.Points[0] || *d.Raw.Target != *before.Raw.Target {
 		t.Errorf("a refused SetLevels changed the drawing: %v", d.Points)
+	}
+}
+
+// positionLabel is a label of a position as 25.6 measured it: 12 sp white text on a box of radius 4, 9 dp
+// wider than its text, 4 dp above and below each line, centred on the box at x, its near side 14 dp from
+// the line at y: above it with up, under it without.
+func positionLabel(x, y float64, up bool, fill color.NRGBA, lines ...string) Label {
+	l := Label{At: Pt{x, y + 14}, Lines: lines, H: AlignMiddle, V: AlignStart, Align: AlignMiddle, Color: white, Size: 12,
+		Box: true, BoxFill: fill, Radius: 4, PadX: 4.5, PadY: 4, LineGap: 12, Body: true}
+	if up {
+		l.At.Y, l.V = y-14, AlignEnd
+	}
+	return l
+}
+
+// sameLabels fails unless got is want, each a label.
+func sameLabels(t *testing.T, what string, got, want []Label) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("%s: %d labels, want %d: %+v", what, len(got), len(want), got)
+	}
+	for i := range want {
+		g, w := got[i], want[i]
+		if !slicesEqual(g.Lines, w.Lines) {
+			t.Errorf("%s: label %d reads %q, want %q", what, i, g.Lines, w.Lines)
+		}
+		g.Lines, w.Lines = nil, nil
+		if math.Abs(g.At.X-w.At.X) > 1e-6 || math.Abs(g.At.Y-w.At.Y) > 1e-6 {
+			t.Errorf("%s: label %d is at %v, want %v", what, i, g.At, w.At)
+		}
+		g.At = w.At
+		if !reflect.DeepEqual(g, w) {
+			t.Errorf("%s: label %d is %+v, want %+v", what, i, g, w)
+		}
+	}
+}
+
+// Selected, a position has three labels (25.6): the target's 14 dp beyond its line, the stop's 14 dp beyond
+// its, and the result's two lines, in green 14 dp on the target's side of the entry while it is a gain and in
+// red on the stop's side while it is a loss, with a white line round it.
+func TestPositionLabels(t *testing.T) {
+	const x, ye, yt, ys = 582, 347.4, 254.2744, 440.5256 // in widgetSpace: bars 250 and 279, 65,260 and 9,312.56 either way
+	target := "Target: 9,312.56 (14.270%) 931,256, Amount: 1250"
+	stop := "Stop: 9,312.56 (14.270%) 931,256, Amount: 750"
+	gain := positionLabel(x, ye, true, profitLine, "Open PnL: 740.00, Qty: 0.027", "Risk/reward ratio: 1")
+	gain.BoxLine = white
+	loss := positionLabel(x, ye, false, stopLine, "Open PnL: −1,260.00, Qty: 0.027", "Risk/reward ratio: 1")
+	loss.BoxLine = white
+
+	sp, look := pnlSpace(65260, map[int]series.Candle{279: candle(65260, 66000, 65000, 66000)})
+	look.Selected = true
+	d := widgetLong(t, "long", 65260, 250, 279)
+	sameLabels(t, "a long's gain", sceneOf(d, sp, look).Labels, []Label{
+		positionLabel(x, yt, true, profitLine, target), positionLabel(x, ys, false, stopLine, stop), gain,
+	})
+	sp, _ = pnlSpace(65260, map[int]series.Candle{279: candle(65260, 65300, 64000, 64000)})
+	sameLabels(t, "a long's loss", sceneOf(d, sp, look).Labels, []Label{
+		positionLabel(x, yt, true, profitLine, target), positionLabel(x, ys, false, stopLine, stop), loss,
+	})
+
+	// A short: the target's label under its line, the stop's above, a gain under the entry.
+	sp, _ = pnlSpace(65260, map[int]series.Candle{279: candle(65260, 65300, 64520, 64520)})
+	short := widgetLong(t, "short", 65260, 250, 279)
+	sgain := positionLabel(x, ye, false, profitLine, "Open PnL: 740.00, Qty: 0.027", "Risk/reward ratio: 1")
+	sgain.BoxLine = white
+	sameLabels(t, "a short's gain", sceneOf(short, sp, look).Labels, []Label{
+		positionLabel(x, ys, false, profitLine, target), positionLabel(x, yt, true, stopLine, stop), sgain,
+	})
+
+	// The ratio has up to two decimals without trailing zeros; a target a step from the entry is 0.
+	for rr, want := range map[float64]string{2.5: "Risk/reward ratio: 2.5", 4.0 / 3: "Risk/reward ratio: 1.33", 0.01 / 9312.56: "Risk/reward ratio: 0"} {
+		d := positionOf(t, "long", Point{250 * day, 65260}, Point{279 * day, 65260 - 9312.56}, new(65260+rr*9312.56), nil)
+		if l := sceneOf(d, sp, look).Labels; len(l) != 3 || l[2].Lines[1] != want {
+			t.Errorf("rr %v: %+v", rr, l)
+		}
+	}
+}
+
+// Without the selection or the pointer on it a position has no labels ("Always show stats" isn't built).
+func TestNoLabelsUnlessSelectedOrHovered(t *testing.T) {
+	sp, look := pnlSpace(65260, nil)
+	d := widgetLong(t, "long", 65260, 250, 279)
+	if n := len(sceneOf(d, sp, look).Labels); n != 0 {
+		t.Errorf("%d labels", n)
+	}
+	look.Hover = true
+	if n := len(sceneOf(d, sp, look).Labels); n != 3 {
+		t.Errorf("under the pointer: %d labels", n)
+	}
+}
+
+// The way since the entry (25.6): over the bars of the trace the zone between the entry and the last price
+// once more, in the colour of the side it is on, and a dashed line 1 dp in the entry's grey, dash 5 and gap 6,
+// from the entry at the left edge's bar to the last price, with a head of 7 dp. Selected or not.
+func TestTheTrace(t *testing.T) {
+	const x0, ye = 495, 347.4
+	trace := func(t *testing.T, what string, s Scene, x1, y1 float64, col color.NRGBA) {
+		t.Helper()
+		if len(s.Fills) != 3 || len(s.Lines) != 4 {
+			t.Fatalf("%s: %d fills and %d lines", what, len(s.Fills), len(s.Lines))
+		}
+		f := s.Fills[2]
+		if !samePoly(f.P, rectPts(x0, ye, x1, y1)) || f.Color != col || f.Body {
+			t.Errorf("%s: the trace's fill is %+v", what, f)
+		}
+		l := s.Lines[3]
+		if !nearPt(l.A, Pt{x0, ye}) || !nearPt(l.B, Pt{x1, y1}) || l.Color != entryGrey || l.Width != 1 || l.Pattern != [2]float64{5, 6} ||
+			l.Head != 7 || l.Body {
+			t.Errorf("%s: the trace's line is %+v", what, l)
+		}
+	}
+	d := widgetLong(t, "long", 65260, 250, 279)
+	sp, look := pnlSpace(65260, map[int]series.Candle{279: candle(65260, 66000, 65000, 66000)})
+	trace(t, "open", sceneOf(d, sp, look), 669, 340, profitFill)
+	sp, look = pnlSpace(65260, map[int]series.Candle{260: candle(65260, 75000, 65000, 74000)})
+	trace(t, "closed at the target", sceneOf(d, sp, look), 555, 254.2744, profitFill)
+	sp, look = pnlSpace(65260, map[int]series.Candle{265: candle(65260, 65300, 55000, 56000)})
+	look.Selected = true
+	trace(t, "closed at the stop", sceneOf(d, sp, look), 585, 440.5256, stopFill)
+}
+
+// A position right of the last bar has no trace and no result yet: "Open PnL: 0" (P).
+func TestNoTraceBeforeTheEntryBar(t *testing.T) {
+	sp, look := pnlSpace(65260, nil)
+	look.Selected = true
+	d := widgetLong(t, "long", 65260, 310, 339)
+	s := sceneOf(d, sp, look)
+	if len(s.Fills) != 2 || len(s.Lines) != 3 {
+		t.Errorf("%d fills and %d lines", len(s.Fills), len(s.Lines))
+	}
+	if len(s.Labels) != 3 || s.Labels[2].Lines[0] != "Open PnL: 0, Qty: 0.027" {
+		t.Errorf("the labels are %+v", s.Labels)
+	}
+	if sums := SumsOf(sp, LevelsOf(&d), AccountOf(&d), look); sums.PnL != 0 || sums.Closed || sums.To >= sums.From {
+		t.Errorf("%+v", sums)
 	}
 }

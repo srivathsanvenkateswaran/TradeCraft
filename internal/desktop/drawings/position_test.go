@@ -2,6 +2,7 @@ package drawings
 
 import (
 	"math"
+	"strings"
 	"testing"
 
 	"tradecraft/internal/series"
@@ -188,5 +189,222 @@ func TestLevelsPutAWrongSideStopRight(t *testing.T) {
 	d = positionOf(t, "short", Point{10 * 3600, 100}, Point{30 * 3600, 95}, new(90.0), nil)
 	if lv := LevelsOf(&d); lv.Stop != 105 || lv.Target != 90 || lv.RR != 2 {
 		t.Errorf("a short with its second point below: %+v", lv)
+	}
+}
+
+// The account's defaults are the dialog's (25.4): Account size 1000, Lot size 1, Risk 25 %, Leverage 1, and
+// the quantity with three decimals.
+func TestAccountDefaults(t *testing.T) {
+	d := positionOf(t, "long", Point{0, 100}, Point{day, 90}, nil, nil)
+	if a := AccountOf(&d); a != (Account{Size: 1000, LotSize: 1, Risk: 25, Leverage: 1, QtyDecimals: 3}) {
+		t.Errorf("%+v", a)
+	}
+}
+
+// Saved inputs replace the defaults one by one; a "Default" quantity precision (0, or none) is three
+// decimals.
+func TestAccountReadsInputs(t *testing.T) {
+	d, _ := Decode(byID(t, fixture(t), "v2lng0001"))
+	if a := AccountOf(&d); a != (Account{Size: 1000, LotSize: 1, Risk: 1, Leverage: 1, QtyDecimals: 2}) {
+		t.Errorf("the fixture's long: %+v", a)
+	}
+	d = positionOf(t, "long", Point{0, 100}, Point{day, 90}, nil, nil)
+	d.Raw.Inputs = &state.Inputs{Risk: new(100.0), RiskUnit: new("money"), LotSize: new(2.0), QtyPrecision: new(0.0)}
+	if a := AccountOf(&d); a != (Account{Size: 1000, LotSize: 2, Risk: 100, Leverage: 1, RiskIsMoney: true, QtyDecimals: 3}) {
+		t.Errorf("risk in money: %+v", a)
+	}
+}
+
+// pnlSpace is 25.6's pane over 300 daily bars that all sit on `at` (open, high, low and close), but for
+// what bars changes; the last is bar 299.
+func pnlSpace(at float64, bars map[int]series.Candle) (Linear, Look) {
+	sp := widgetSpace()
+	sp.Bars = viewBars(300, func(i int, b *series.Candle) {
+		b.Open, b.High, b.Low, b.Close = at, at, at, at
+		if c, ok := bars[i]; ok {
+			c.Time = b.Time
+			*b = c
+		}
+	})
+	return sp, Look{LastIndex: 299, LastClose: sp.Bars[299].Close}
+}
+
+// widgetLong is a long from bar `from` to bar `to` with target and stop 9,312.56 from the entry.
+func widgetLong(t *testing.T, typ string, entry float64, from, to int) Drawing {
+	t.Helper()
+	dir := 1.0
+	if typ == "short" {
+		dir = -1
+	}
+	return positionOf(t, typ, Point{float64(from) * day, entry}, Point{float64(to) * day, entry - dir*9312.56},
+		new(entry+dir*9312.56), new(1.0))
+}
+
+// candle is a bar with these prices.
+func candle(open, high, low, close float64) series.Candle {
+	return series.Candle{Open: open, High: high, Low: low, Close: close}
+}
+
+// The labels' sums (25.6): an entry of 65,260 with target and stop 9,312.56 from it is 14.270% of the entry
+// and 931,256 steps of 0.01; 25% of 1000 is 250 at risk, which buys 250 / 9,312.56 units; the account is
+// 1250 after a win and 750 after a loss.
+func TestSums(t *testing.T) {
+	sp, look := pnlSpace(65260, nil)
+	d := widgetLong(t, "long", 65260, 250, 279)
+	s := SumsOf(sp, LevelsOf(&d), AccountOf(&d), look)
+	if !nearly(s.TargetDistance, 9312.56) || !nearly(s.StopDistance, 9312.56) || !nearly(s.TargetPercent, 9312.56/65260*100) ||
+		!nearly(s.StopPercent, 9312.56/65260*100) || s.TargetTicks != 931256 || s.StopTicks != 931256 || s.RiskMoney != 250 ||
+		!nearly(s.Qty, 250/9312.56) || !nearly(s.AmountAtTarget, 1250) || !nearly(s.AmountAtStop, 750) {
+		t.Errorf("%+v", s)
+	}
+}
+
+// With the risk in money it is the risk itself; the lot size divides the quantity and the amounts stay.
+func TestSumsWithMoneyRisk(t *testing.T) {
+	sp, look := pnlSpace(65260, nil)
+	d := widgetLong(t, "long", 65260, 250, 279)
+	a := Account{Size: 1000, LotSize: 2, Risk: 100, Leverage: 1, RiskIsMoney: true, QtyDecimals: 3}
+	s := SumsOf(sp, LevelsOf(&d), a, look)
+	if s.RiskMoney != 100 || !nearly(s.Qty, 100/9312.56/2) || !nearly(s.AmountAtTarget, 1100) || !nearly(s.AmountAtStop, 900) {
+		t.Errorf("%+v", s)
+	}
+}
+
+// No sum divides by zero: a risk of 0, an account of 0, a stop one step from the entry, a lot size of 0, an
+// entry of 0. Every number is finite and every label prints one.
+func TestSumsNeverDivideByZero(t *testing.T) {
+	sp, look := pnlSpace(65260, nil)
+	base := Account{Size: 1000, LotSize: 1, Risk: 25, Leverage: 1, QtyDecimals: 3}
+	accounts := map[string]Account{"a risk of 0": base, "an account of 0": base, "a lot size of 0": base, "money of 0": base}
+	a := accounts["a risk of 0"]
+	a.Risk = 0
+	accounts["a risk of 0"] = a
+	a = base
+	a.Size = 0
+	accounts["an account of 0"] = a
+	a = base
+	a.LotSize = 0
+	accounts["a lot size of 0"] = a
+	a = base
+	a.Risk, a.RiskIsMoney = 0, true
+	accounts["money of 0"] = a
+	levels := map[string]Levels{
+		"the default":        {1, 65260, 55947.44, 74572.56, 250 * day, 279 * day, 1},
+		"a stop a step away": {1, 65260, 65259.99, 74572.56, 250 * day, 279 * day, 931256},
+		"an entry of 0":      {1, 0, -0.01, 0.01, 250 * day, 279 * day, 1},
+		"all on one price":   {1, 100, 100, 100, 250 * day, 279 * day, 0},
+		"a short on one bar": {-1, 100, 100.01, 99.99, 250 * day, 250 * day, 1},
+	}
+	for an, a := range accounts {
+		for ln, lv := range levels {
+			s := SumsOf(sp, lv, a, look)
+			for _, v := range []float64{s.TargetDistance, s.StopDistance, s.TargetPercent, s.StopPercent, s.RiskMoney, s.Qty,
+				s.AmountAtTarget, s.AmountAtStop, s.PnL} {
+				if !finite(v) {
+					t.Errorf("%s, %s: %+v", an, ln, s)
+					break
+				}
+			}
+			for _, line := range s.lines(sp, lv, a) {
+				if strings.Contains(line, "NaN") || strings.Contains(line, "Inf") || strings.Contains(line, "—") {
+					t.Errorf("%s, %s: %q", an, ln, line)
+				}
+			}
+		}
+	}
+}
+
+// Section 30.4: the box's right edge after the last bar, the result is the last close less the entry,
+// 48,361.75 − 47,015.04: "Open PnL: 1,346.71".
+func TestOpenPnL(t *testing.T) {
+	sp, look := pnlSpace(47015.04, map[int]series.Candle{299: candle(47015.04, 48400, 47000, 48361.75)})
+	d := widgetLong(t, "long", 47015.04, 290, 319)
+	lv := LevelsOf(&d)
+	s := SumsOf(sp, lv, AccountOf(&d), look)
+	if !nearly(s.PnL, 1346.71) || !s.Gain || s.Closed || s.From != 290 || s.To != 299 {
+		t.Errorf("%+v", s)
+	}
+	if got := s.lines(sp, lv, AccountOf(&d))[2]; got != "Open PnL: 1,346.71, Qty: 0.027" {
+		t.Errorf("the middle label reads %q", got)
+	}
+}
+
+// Section 30.4: with the right edge on bar 169, before the last bar, that bar's close counts, though the
+// target was reached at bar 188, after the box: "Open PnL: 782.48". (The section gives bar 169's close as
+// 62,824, which less the entry 62,041.16 is 782.84; the label read 782.48, which is a close of 62,823.64.
+// The test keeps the label's number.)
+func TestOpenPnLAtTheRightEdge(t *testing.T) {
+	sp, look := pnlSpace(62041.16, map[int]series.Candle{
+		169: candle(62041.16, 62900, 62000, 62823.64),
+		188: candle(70000, 72000, 69000, 71500),
+	})
+	d := widgetLong(t, "long", 62041.16, 150, 169)
+	lv := LevelsOf(&d)
+	s := SumsOf(sp, lv, AccountOf(&d), look)
+	if !nearly(s.PnL, 782.48) || s.Closed || !s.Gain || s.From != 150 || s.To != 169 {
+		t.Errorf("%+v", s)
+	}
+	if got := s.lines(sp, lv, AccountOf(&d))[2]; got != "Open PnL: 782.48, Qty: 0.027" {
+		t.Errorf("the middle label reads %q", got)
+	}
+}
+
+// A bar inside the box whose high reaches the target closes the position there: the result is the
+// target's distance and the trace ends on that bar. The left edge's own bar doesn't count.
+func TestClosedAtTheTarget(t *testing.T) {
+	sp, look := pnlSpace(65260, map[int]series.Candle{260: candle(65260, 75000, 65000, 74000), 270: candle(65260, 65260, 50000, 51000)})
+	d := widgetLong(t, "long", 65260, 250, 279)
+	lv := LevelsOf(&d)
+	s := SumsOf(sp, lv, AccountOf(&d), look)
+	if !s.Closed || !s.Gain || !nearly(s.PnL, 9312.56) || s.To != 260 || s.From != 250 {
+		t.Errorf("%+v", s)
+	}
+	if got := s.lines(sp, lv, AccountOf(&d))[2]; got != "Closed PnL: 9,312.56, Qty: 0.027" {
+		t.Errorf("the middle label reads %q", got)
+	}
+	sp, look = pnlSpace(65260, map[int]series.Candle{250: candle(65260, 75000, 65000, 74000), 279: candle(65260, 66000, 65000, 66000)})
+	if s := SumsOf(sp, lv, AccountOf(&d), look); s.Closed || !nearly(s.PnL, 740) || s.To != 279 {
+		t.Errorf("a high past the target on the left edge's bar: %+v", s)
+	}
+}
+
+// A bar whose low reaches the stop closes it at a loss: "Closed PnL: −9,312.56", and the ratio stays 1.
+func TestClosedAtTheStop(t *testing.T) {
+	sp, look := pnlSpace(65260, map[int]series.Candle{265: candle(65260, 65300, 55000, 56000)})
+	d := widgetLong(t, "long", 65260, 250, 279)
+	lv := LevelsOf(&d)
+	s := SumsOf(sp, lv, AccountOf(&d), look)
+	if !s.Closed || s.Gain || !nearly(s.PnL, -9312.56) || s.To != 265 {
+		t.Errorf("%+v", s)
+	}
+	lines := s.lines(sp, lv, AccountOf(&d))
+	if lines[2] != "Closed PnL: −9,312.56, Qty: 0.027" || lines[3] != "Risk/reward ratio: 1" {
+		t.Errorf("the middle label reads %q", lines[2:])
+	}
+}
+
+// One bar that reaches both the target and the stop closes the position at the stop (P).
+func TestTheStopWinsInOneBar(t *testing.T) {
+	sp, look := pnlSpace(65260, map[int]series.Candle{260: candle(65260, 75000, 55000, 65260)})
+	d := widgetLong(t, "long", 65260, 250, 279)
+	if s := SumsOf(sp, LevelsOf(&d), AccountOf(&d), look); !s.Closed || s.Gain || !nearly(s.PnL, -9312.56) || s.To != 260 {
+		t.Errorf("%+v", s)
+	}
+}
+
+// A short gains as the price falls: its target is reached by a low, its stop by a high.
+func TestAShortsGainIsAFall(t *testing.T) {
+	sp, look := pnlSpace(65260, map[int]series.Candle{279: candle(65260, 65260, 60000, 60000)})
+	d := widgetLong(t, "short", 65260, 250, 279)
+	if s := SumsOf(sp, LevelsOf(&d), AccountOf(&d), look); s.Closed || !s.Gain || !nearly(s.PnL, 5260) {
+		t.Errorf("open: %+v", s)
+	}
+	sp, look = pnlSpace(65260, map[int]series.Candle{260: candle(65260, 65260, 55000, 56000)})
+	if s := SumsOf(sp, LevelsOf(&d), AccountOf(&d), look); !s.Closed || !s.Gain || !nearly(s.PnL, 9312.56) || s.To != 260 {
+		t.Errorf("at the target: %+v", s)
+	}
+	sp, look = pnlSpace(65260, map[int]series.Candle{260: candle(65260, 75000, 65000, 74000)})
+	if s := SumsOf(sp, LevelsOf(&d), AccountOf(&d), look); !s.Closed || s.Gain || !nearly(s.PnL, -9312.56) {
+		t.Errorf("at the stop: %+v", s)
 	}
 }

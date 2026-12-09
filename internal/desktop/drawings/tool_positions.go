@@ -132,8 +132,9 @@ func positionBoxOf(lv Levels, sp Space) positionBox {
 }
 
 // buildPosition adds the target's zone, then the stop's, between the box's edges; then the entry's line,
-// the target's and the stop's, 1 dp wide by default; and the marks: the three prices in their colours, of
-// which the entry's stays while the position isn't selected, and both edges' bars.
+// the target's and the stop's, 1 dp wide by default; the way since the entry (positionTrace); the labels
+// while the position is selected or under the pointer (positionLabels); and the marks: the three prices in
+// their colours, of which the entry's stays while the position isn't selected, and both edges' bars.
 func buildPosition(d *Drawing, sp Space, look Look, out *Scene) {
 	st := d.Style()
 	lv := LevelsOf(d)
@@ -147,10 +148,89 @@ func buildPosition(d *Drawing, sp Space, look Look, out *Scene) {
 	}
 	out.Fills = append(out.Fills, zone(b.Target, st.Target), zone(b.Stop, st.Stop))
 	out.Lines = append(out.Lines, level(b.Entry, st.Line), level(b.Target, opaque(st.Target)), level(b.Stop, opaque(st.Stop)))
+	acc := AccountOf(d)
+	sums := SumsOf(sp, lv, acc, look)
+	positionTrace(sp, lv, b, sums, st, out)
+	if look.Selected || look.Hover {
+		positionLabels(sp, lv, b, sums, acc, st, out)
+	}
 	out.Marks = append(out.Marks,
 		Mark{Price: lv.Target, Color: opaque(st.Target)},
 		Mark{Price: lv.Entry, Color: st.Line, Stay: true},
 		Mark{Price: lv.Stop, Color: opaque(st.Stop)},
 		Mark{Time: lv.Left, OnTime: true, Color: st.Line},
 		Mark{Time: lv.Right, OnTime: true, Color: st.Line})
+}
+
+// The trace's line (25.6): 1 dp, dash 5 and gap 6, an arrow head of 7 dp.
+var traceDash = [2]float64{5, 6}
+
+const (
+	traceWidth = 1
+	traceHead  = 7
+)
+
+// positionTrace adds the way since the entry over the bars of sums' trace (25.6, 30.4): the zone between the
+// entry and the result's price drawn once more, in the target's colour for a gain and the stop's for a loss,
+// so that it is twice as dense there; and a dashed line in the entry's colour from the entry at the trace's
+// first bar to that price at its last, with an arrow head. The result's price is the level reached, or the
+// close of the trace's last bar. Neither is a body: the zones under them are.
+func positionTrace(sp Space, lv Levels, b positionBox, sums Sums, st Style, out *Scene) {
+	if sums.To <= sums.From {
+		return
+	}
+	axis := sp.Axis()
+	t0, ok0 := axis.Time(float64(sums.From))
+	t1, ok1 := axis.Time(float64(sums.To))
+	if !ok0 || !ok1 {
+		return
+	}
+	x0, x1 := sp.X(t0), sp.X(t1)
+	y := sp.Y(lv.Entry + lv.Dir*sums.PnL)
+	col := st.Stop
+	if sums.Gain {
+		col = st.Target
+	}
+	top, bottom := math.Min(b.Entry, y), math.Max(b.Entry, y)
+	out.Fills = append(out.Fills, Fill{P: []Pt{{x0, top}, {x1, top}, {x1, bottom}, {x0, bottom}}, Color: col})
+	out.Lines = append(out.Lines, Line{A: Pt{x0, b.Entry}, B: Pt{x1, y}, Color: st.Line, Width: traceWidth, Pattern: traceDash, Head: traceHead})
+}
+
+// The labels (25.6): 14 dp beyond their line, a box of radius 4 about 9 dp wider than its text with 4 dp
+// above and below each line, the middle one's two lines 12 dp apart (20 dp high for one line, 32 for two, at
+// 12 sp).
+const (
+	positionLabelAway   = 14
+	positionLabelRadius = 4
+	positionLabelPadX   = 4.5
+	positionLabelPadY   = 4
+	positionLabelGap    = 12
+)
+
+// positionLabels adds the target's label beyond the target's line, the stop's beyond the stop's, and the
+// result's on the target's side of the entry in the target's colour while it is a gain, or on the stop's
+// side in the stop's colour while it is a loss, with a 1 dp white line round it. Each is centred on the box,
+// in the text colour and size, and a body (P).
+func positionLabels(sp Space, lv Levels, b positionBox, sums Sums, acc Account, st Style, out *Scene) {
+	lines := sums.lines(sp, lv, acc)
+	x := (b.L + b.R) / 2
+	label := func(y float64, up bool, fill color.NRGBA, text ...string) Label {
+		l := Label{At: Pt{x, y + positionLabelAway}, Lines: text, H: AlignMiddle, V: AlignStart, Align: AlignMiddle,
+			Color: st.Text, Size: st.FontSize, Box: true, BoxFill: fill, Radius: positionLabelRadius,
+			PadX: positionLabelPadX, PadY: positionLabelPadY, LineGap: positionLabelGap, Body: true}
+		if up {
+			l.At.Y, l.V = y-positionLabelAway, AlignEnd
+		}
+		return l
+	}
+	targetUp, stopUp := b.Target <= b.Entry, b.Stop < b.Entry // on screen, whichever way the scale goes
+	middle := label(b.Entry, stopUp, opaque(st.Stop), lines[2], lines[3])
+	if sums.Gain {
+		middle = label(b.Entry, targetUp, opaque(st.Target), lines[2], lines[3])
+	}
+	middle.BoxLine = positionText
+	out.Labels = append(out.Labels,
+		label(b.Target, targetUp, opaque(st.Target), lines[0]),
+		label(b.Stop, stopUp, opaque(st.Stop), lines[1]),
+		middle)
 }
