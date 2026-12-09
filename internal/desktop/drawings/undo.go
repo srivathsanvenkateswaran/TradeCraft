@@ -14,7 +14,9 @@ import (
 type Stack[T any] struct {
 	Limit   int
 	entries []T
-	done    int // entries[:done] can be undone, entries[done:] redone
+	done    int  // entries[:done] can be undone, entries[done:] redone
+	last    int  // the place of the entry the last Undo or Redo gave, while gave
+	gave    bool // false after a Push, a Clear or a Drop
 }
 
 func (s *Stack[T]) limit() int {
@@ -32,7 +34,7 @@ func (s *Stack[T]) Push(e T) {
 		clear(s.entries[:over])
 		s.entries = s.entries[over:]
 	}
-	s.done = len(s.entries)
+	s.done, s.gave = len(s.entries), false
 }
 
 // Undo is the entry to take back, which can then be redone.
@@ -41,6 +43,7 @@ func (s *Stack[T]) Undo() (e T, ok bool) {
 		return e, false
 	}
 	s.done--
+	s.last, s.gave = s.done, true
 	return s.entries[s.done], true
 }
 
@@ -50,6 +53,7 @@ func (s *Stack[T]) Redo() (e T, ok bool) {
 		return e, false
 	}
 	s.done++
+	s.last, s.gave = s.done-1, true
 	return s.entries[s.done-1], true
 }
 
@@ -69,10 +73,23 @@ func (s *Stack[T]) CanRedo() (e T, ok bool) {
 	return s.entries[s.done], true
 }
 
+// Drop removes the entry the last Undo or Redo gave, for one none of whose changes could be applied: it is
+// neither undone nor redone again. It does nothing after a Push, a Clear or a Drop.
+func (s *Stack[T]) Drop() {
+	if !s.gave {
+		return
+	}
+	s.entries = slices.Delete(s.entries, s.last, s.last+1) // zeroes the end it leaves
+	if s.last < s.done {
+		s.done--
+	}
+	s.gave = false
+}
+
 // Clear empties the stack.
 func (s *Stack[T]) Clear() {
 	clear(s.entries)
-	s.entries, s.done = s.entries[:0], 0
+	s.entries, s.done, s.gave = s.entries[:0], 0, false
 }
 
 // Change is one drawing before and after an edit. Before is nil for a new one, After for a removed one.

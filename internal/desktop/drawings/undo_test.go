@@ -47,6 +47,43 @@ func TestPushDropsRedo(t *testing.T) {
 	}
 }
 
+// An entry none of whose changes can be applied any more is dropped, and the next one is tried (PR 2, D17).
+func TestDropTheEntryUndoGave(t *testing.T) {
+	var s Stack[string]
+	s.Push("a")
+	s.Push("b")
+	s.Push("c")
+	s.Undo() // c
+	s.Drop()
+	if e, ok := s.CanRedo(); ok {
+		t.Errorf("CanRedo after dropping c = %q", e)
+	}
+	if e, ok := s.Undo(); !ok || e != "b" {
+		t.Errorf("Undo after the drop = %q, %v; want b", e, ok)
+	}
+	s.Undo() // a
+	s.Redo() // a again
+	s.Drop()
+	if e, ok := s.CanUndo(); ok {
+		t.Errorf("CanUndo after dropping a = %q", e)
+	}
+	if e, ok := s.CanRedo(); !ok || e != "b" {
+		t.Errorf("CanRedo after the drop = %q, %v; want b", e, ok)
+	}
+	// Once only, and not after a Push.
+	s.Drop()
+	if e, ok := s.CanRedo(); !ok || e != "b" {
+		t.Errorf("a second Drop dropped b: CanRedo = %q, %v", e, ok)
+	}
+	s.Push("d")
+	s.Drop()
+	for _, want := range []string{"d", ""} {
+		if e, _ := s.Undo(); e != want {
+			t.Errorf("Undo = %q, want %q", e, want)
+		}
+	}
+}
+
 func TestLimit(t *testing.T) {
 	var s Stack[int]
 	for i := range 101 {
