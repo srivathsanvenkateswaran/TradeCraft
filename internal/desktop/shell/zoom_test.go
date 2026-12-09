@@ -3,6 +3,8 @@ package shell
 import (
 	"testing"
 
+	"gioui.org/io/key"
+
 	"tradecraft/internal/desktop/chart/scale"
 	"tradecraft/internal/state"
 )
@@ -159,5 +161,30 @@ func TestASymbolChangeForgetsTheZooms(t *testing.T) {
 	ts.w.Frame()
 	if ts.toolShown("tool:zoomout") || ts.undoTip(true).Name == "Undo zoom" {
 		t.Error("the zoom outlived the interval")
+	}
+}
+
+// A log, percent or invert toggle after a zoom forgets the zooms, whose prices are in the other scale's
+// units: Zoom out goes, ⌘Z doesn't take the toggle back with a zoom, and the toggle stays.
+func TestAScaleToggleForgetsTheZooms(t *testing.T) {
+	for _, k := range []string{"L", "P", "I"} {
+		ts, _ := drawShell(t)
+		ts.zoomBox(0.3, 0.6, 0.6, 0.3)
+		mode, inverted := ts.chart.Mode(), ts.chart.Inverted()
+		ts.w.Press(key.Name(k), key.ModAlt)
+		ts.settle()
+		toggled := ts.chart.Mode() != mode || ts.chart.Inverted() != inverted
+		if !toggled {
+			t.Fatalf("⌥%s toggled nothing", k)
+		}
+		if ts.toolShown("tool:zoomout") || ts.undoTip(true).Name == "Undo zoom" {
+			t.Errorf("⌥%s: the zoom outlived the toggle", k)
+		}
+		ts.undoKey()
+		ts.useTool("tool:zoomout")
+		ts.settle()
+		if ts.chart.Mode() == mode && ts.chart.Inverted() == inverted {
+			t.Errorf("⌥%s: undo or Zoom out took the toggle back", k)
+		}
 	}
 }
