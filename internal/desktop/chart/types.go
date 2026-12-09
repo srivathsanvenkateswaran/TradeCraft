@@ -78,3 +78,7 @@ func (t Type) rebuilt() bool { return t == HeikinAshi || !t.perRawBar() }
 
 // perRawBar is whether the type shows one bar for each raw bar.
 func (t Type) perRawBar() bool { return !t.PriceOnly() && t != RangeBars }
+
+// TimeBased is whether the type shows one bar for each of the symbol's bars, at its time: not Renko, Line
+// break, Kagi, Point & figure or Range, whose bars are made of prices alone and fall elsewhere.
+func (t Type) TimeBased() bool { return t.perRawBar() }

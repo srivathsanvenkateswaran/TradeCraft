@@ -302,12 +302,14 @@ func (s *Shell) toolAction(id string) (toolAction, bool) {
 
 // dropDrawingInProgress drops the drawing in progress, and a drag, before the chart shows another symbol,
 // interval or type; the tool stays armed (overview, decision 18). Another symbol or interval forgets the
-// zooms too.
+// zooms too, and so does a switch to or from a type whose bars aren't the symbol's own.
 func (s *Shell) dropDrawingInProgress(v, old view) {
 	if v.Symbol != old.Symbol || v.TF != old.TF || v.Type != old.Type {
 		s.chart.DropDrawing()
 	}
-	if v.Symbol != old.Symbol || v.TF != old.TF {
+	// The zooms' bars are another symbol's or interval's, or other bars of a type that doesn't show the
+	// symbol's own.
+	if v.Symbol != old.Symbol || v.TF != old.TF || v.Type != old.Type && (!v.Type.TimeBased() || !old.Type.TimeBased()) {
 		s.forgetZooms()
 	}
 }

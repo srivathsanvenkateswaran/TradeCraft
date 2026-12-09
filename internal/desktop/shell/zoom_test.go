@@ -5,6 +5,8 @@ import (
 
 	"gioui.org/io/key"
 
+	"tradecraft/internal/desktop/chart"
+
 	"tradecraft/internal/desktop/chart/scale"
 	"tradecraft/internal/state"
 )
@@ -186,5 +188,30 @@ func TestAScaleToggleForgetsTheZooms(t *testing.T) {
 		if ts.chart.Mode() == mode && ts.chart.Inverted() == inverted {
 			t.Errorf("⌥%s: undo or Zoom out took the toggle back", k)
 		}
+	}
+}
+
+// A switch to or from a chart type whose bars aren't the symbol's own, as Renko's bricks, forgets the zooms:
+// their bars are others. One between two types on the symbol's bars keeps them.
+func TestATypeChangeOffTheBarsForgetsTheZooms(t *testing.T) {
+	ts, _ := drawShell(t)
+	ts.zoomBox(0.3, 0.6, 0.6, 0.3)
+	ts.setType(chart.Bars)
+	ts.settle()
+	if !ts.toolShown("tool:zoomout") {
+		t.Error("candles to bars forgot the zoom")
+	}
+	ts.setType(chart.Renko)
+	ts.settle()
+	if ts.toolShown("tool:zoomout") || ts.undoTip(true).Name == "Undo zoom" {
+		t.Error("the zoom outlived Renko")
+	}
+	ts.setType(chart.Candles)
+	ts.settle()
+	ts.zoomBox(0.3, 0.6, 0.6, 0.3)
+	ts.setType(chart.Kagi)
+	ts.settle()
+	if ts.toolShown("tool:zoomout") {
+		t.Error("the zoom outlived Kagi")
 	}
 }
