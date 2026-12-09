@@ -167,7 +167,9 @@ func buildRect(d *Drawing, sp Space, look Look, out *Scene) {
 		out.Lines = append(out.Lines, Line{A: p, B: q, Color: st.Line, Width: st.Width, Dash: st.Dash, Phase: along, Body: true, Joined: true})
 		along += math.Hypot(q.X-p.X, q.Y-p.Y)
 	}
-	boxMarks(d.Points[0], d.Points[1], st.Line, out)
+	// The marks are #2962ff whatever the line's colour: TradingView's purple Rectangle has blue ones (the
+	// comparison of PR 6, item 3), against the rule PR 4 set for the lines (P: a coloured range not tried).
+	boxMarks(d.Points[0], d.Points[1], browserBlue, out)
 }
 
 // rangeLook is how rangeScene draws a range: its colours (Marks the labels on the axes'), the widths of the edge lines and the arrows, the

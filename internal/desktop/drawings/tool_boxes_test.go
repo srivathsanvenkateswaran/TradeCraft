@@ -33,8 +33,8 @@ func corners(a, b Point) [4]Pt {
 }
 
 // Four body lines round the box, 2 wide in the line's colour, and one fill inside them at 0.2 of it, a body
-// only while the Rectangle is selected (TestABoxsInside);
-// the points' marks on the axes in the line's colour.
+// only while the Rectangle is selected (TestABoxsInside); the points' marks on the axes in #2962ff, whatever
+// the line's colour, as TradingView's selected Rectangle has them (the comparison of PR 6, item 3).
 func TestRectScene(t *testing.T) {
 	sp := smallSpace()
 	a, b := small(100, 200), small(250, 80)
@@ -54,8 +54,8 @@ func TestRectScene(t *testing.T) {
 		t.Errorf("the fill is %+v", f)
 	}
 	sameMarks(t, s.Marks, []Mark{
-		{Price: a.Price, Color: purple}, {Price: b.Price, Color: purple},
-		{Time: a.Time, OnTime: true, Color: purple}, {Time: b.Time, OnTime: true, Color: purple},
+		{Price: a.Price, Color: browserBlue}, {Price: b.Price, Color: browserBlue},
+		{Time: a.Time, OnTime: true, Color: browserBlue}, {Time: b.Time, OnTime: true, Color: browserBlue},
 	})
 
 	// A dashed one's dashes go on round the box, as a stroked rectangle's do.
