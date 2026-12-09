@@ -136,6 +136,11 @@ export function withRR(d) {
   return d;
 }
 
+/** Puts item's point number i, which a handle's drag moved from where orig has it, at pt's time and price. */
+export function draggedHandle(orig, item, i, pt) {
+  item.points[i] = { ...orig.points[i], time: pt.time, price: pt.price };
+}
+
 /** After item was dragged by its body from where orig was: its target moves as far as its entry. */
 export function movedPosition(orig, item) {
   if (Number.isFinite(orig.target)) item.target = orig.target + (item.points[0].price - orig.points[0].price);

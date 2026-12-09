@@ -11,7 +11,7 @@ import {
   kagi,
   pointFigure,
 } from "../lib/series.js";
-import { DrawingLayer, TOOL_BY_ID, constrain45, snapToOHLC, movedPosition, withRR, keptByRemoveAll, draggable } from "./drawings.js";
+import { DrawingLayer, TOOL_BY_ID, constrain45, snapToOHLC, movedPosition, withRR, keptByRemoveAll, draggable, draggedHandle } from "./drawings.js";
 import { VolumeProfile, SessionVolumeProfile, RangeVolumeProfile } from "./volume-profile.js";
 import { chartLook, legendVolume } from "../lib/look.js";
 
@@ -946,7 +946,7 @@ export class ChartPane {
       if (handle >= 0) {
         const pt = this.pointAt({ point: { x, y }, logical: ts.coordinateToLogical(x) });
         const anchor = orig.points[handle === 0 ? 1 : 0];
-        if (pt) item.points[handle] = this.adjustPoint(pt, anchor, ev);
+        if (pt) draggedHandle(orig, item, handle, this.adjustPoint(pt, anchor, ev));
       } else {
         item.points = orig.points.map((p) => {
           const time = this.timeOfLogical(ts.coordinateToLogical(this.timeToX(p.time) + x - x0));

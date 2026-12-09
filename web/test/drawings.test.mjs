@@ -10,6 +10,7 @@ import {
   movedPosition,
   keptByRemoveAll,
   draggable,
+  draggedHandle,
 } from "../js/drawings.js";
 
 // A layer whose times and prices are its pixels: the pane's x is the time and the series' y the price.
@@ -242,4 +243,12 @@ test("a locked drawing can't be dragged, and the chart pans instead", () => {
   assert.equal(draggable(trend({ locked: "yes" })), true); // only true locks, as the desktop reads it
   assert.equal(draggable(trend({ hidden: true })), false);
   assert.equal(draggable({ id: "x", type: "crossline", points: [{ time: 1, price: 2 }] }), false);
+});
+
+test("a handle's drag keeps the point's other keys", () => {
+  const orig = trend({ points: [{ time: 100, price: 100, "x-unknown": { snap: "close" } }, { time: 300, price: 100 }] });
+  const item = structuredClone(orig);
+  draggedHandle(orig, item, 0, { time: 150, price: 120 });
+  assert.deepEqual(item.points, [{ time: 150, price: 120, "x-unknown": { snap: "close" } }, { time: 300, price: 100 }]);
+  assert.deepEqual(orig.points[0], { time: 100, price: 100, "x-unknown": { snap: "close" } });
 });
