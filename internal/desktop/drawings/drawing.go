@@ -238,14 +238,14 @@ func withoutPlace(extra map[string]json.RawMessage) map[string]json.RawMessage {
 }
 
 // Edit changes the saved drawing with fn, which gets a copy that shares nothing with what was decoded, and
-// reads the points again. Points stay as they were if fn leaves them unreadable.
-func (d *Drawing) Edit(fn func(raw *state.Drawing)) {
+// reads it again as Decode does. It is false when fn leaves a drawing the app can't draw, which then has no
+// Info and no Points, as one that didn't decode.
+func (d *Drawing) Edit(fn func(raw *state.Drawing)) bool {
 	raw := cloneRaw(d.Raw)
 	fn(&raw)
-	d.Raw = raw
-	if points, ok := readPoints(raw.Points); ok {
-		d.Points = points
-	}
+	var ok bool
+	*d, ok = Decode(raw)
+	return ok
 }
 
 // cloneRaw is a copy of d that shares nothing with it.

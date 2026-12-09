@@ -384,3 +384,22 @@ func TestSetPointsRefusesNaN(t *testing.T) {
 		t.Error("SetPoints of finite points is false")
 	}
 }
+
+// Edit reads the drawing again as Decode does: its Info follows its type, and one it leaves unreadable has
+// no Info and no points, so that it is neither drawn nor hit, as a drawing that didn't decode.
+func TestEditDecodesAgain(t *testing.T) {
+	raw := parse(t, `[{"type": "trend", "points": [{"time": 1, "price": 2}, {"time": 3, "price": 4}]}]`)[0]
+	d, _ := Decode(raw)
+	if !d.Edit(func(r *state.Drawing) { r.Type = new("rect") }) || d.Info == nil || d.Info.ID != "rect" {
+		t.Errorf("after a change of type: Info %+v", d.Info)
+	}
+	if d.Edit(func(r *state.Drawing) { r.Points[1].Price = nil }) {
+		t.Error("Edit is true for a drawing it left without a price")
+	}
+	if d.Info != nil || d.Points != nil || d.Raw.Points[1].Price != nil {
+		t.Errorf("an unreadable drawing: Info %+v, Points %v", d.Info, d.Points)
+	}
+	if !d.Edit(func(r *state.Drawing) { r.Points[1].Price = new(9.0) }) || d.Info.ID != "rect" || d.Points[1] != (Point{3, 9}) {
+		t.Errorf("readable again: Info %+v, Points %v", d.Info, d.Points)
+	}
+}
