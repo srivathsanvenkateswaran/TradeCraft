@@ -375,7 +375,7 @@ func (b *batch) splitAtBase(pts []f32.Point, baseY float32) {
 //
 // On the inner side of a sharper bend two pieces overlap, of one polygon or of two. Shapes in one path
 // otherwise never do in this package. The pieces of one opaque line are the exception, and so are its dots
-// (see drawMarkers). It depends on how Gio v0.10.3 fills: they all go round the same way, the stencil adds
+// (see drawMarkers) and the candles of one opaque colour (see candleRects). It depends on how Gio v0.10.3 fills: they all go round the same way, the stencil adds
 // up what they cover, and the shader (cover.frag) clamps the sum to 1. Where two edges share a pixel the
 // sum can be a little high, as it can with clip.Stroke. TestLinesAreSolidInBends and
 // TestMarkersAreSolidWhereTheyOverlap fail if another version of Gio fills differently.

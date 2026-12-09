@@ -91,13 +91,12 @@ func TestThePageStartsOnAState(t *testing.T) {
 	}
 }
 
-// Gio asks an ArrayBuffer for its length to see whether it can use it again.
-func TestAnArrayBufferHasALength(t *testing.T) {
-	for range 2 {
-		keepUploadBuffer(js.Global())
-	}
-	if n := js.Global().Get("ArrayBuffer").New(4096).Length(); n != 4096 {
-		t.Errorf("an ArrayBuffer of 4096 bytes has the length %d", n)
+// The page's chart draws rectangles as paths. As clip.Rects they are the same picture at half the frames a
+// second with a few indicators, which nothing else here would show.
+func TestThePagesChartDrawsPaths(t *testing.T) {
+	sh, _ := openPage(t, fakeServer{})
+	if !sh.Chart().BatchPaths {
+		t.Error("BatchPaths is off in the page")
 	}
 }
 

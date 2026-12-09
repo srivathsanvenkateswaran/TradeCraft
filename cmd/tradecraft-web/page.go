@@ -34,7 +34,8 @@ func keepUploadBuffer(window js.Value) {
 	if object.Call("getOwnPropertyDescriptor", proto, "length").Truthy() {
 		return
 	}
-	object.Call("defineProperty", proto, "length", object.Call("getOwnPropertyDescriptor", proto, "byteLength"))
+	// Reflect's says no where Object's throws, as in a browser that froze the prototype. The page is only slower then.
+	window.Get("Reflect").Call("defineProperty", proto, "length", object.Call("getOwnPropertyDescriptor", proto, "byteLength"))
 }
 
 // pageVisible is the shell's Visible: a tab that isn't shown asks for no quotes. Without a document, as in
