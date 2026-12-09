@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"gioui.org/f32"
+	"gioui.org/io/key"
 
 	"tradecraft/internal/desktop/drawings"
 	"tradecraft/internal/state"
@@ -31,6 +32,9 @@ type toolCase struct {
 	Moves      moves // what a body drag changes
 	// Saved checks more of the saved drawing after the move, when it isn't nil.
 	Saved func(t *testing.T, d state.Drawing)
+	// Text is what is typed in the text box that a tool's last press opens (drawings.AsksForText), which Esc
+	// then closes: the fixture's text, so that the save matches it.
+	Text string
 }
 
 // moves is what a drawing's body drag changes of its points.
@@ -67,6 +71,14 @@ func checkTool(t *testing.T, tc toolCase) {
 		ts.w.Click(at(p))
 	}
 	ts.w.Frame()
+	if drawings.AsksForText(tc.ID) {
+		if !ts.text.open {
+			t.Fatal("place: the text box didn't open")
+		}
+		ts.w.Type(tc.Text)
+		ts.w.Press(key.NameEscape, 0)
+		ts.w.Frame()
+	}
 	ds := ts.savedDrawings(sym)
 	if len(ds) != 1 || ds[0].Type == nil || *ds[0].Type != tc.ID || ds[0].ID == nil {
 		t.Fatalf("place: the state has %v", drawingIDs(ds))

@@ -118,6 +118,10 @@ func toolsInView(tb testing.TB, bars []series.Candle, n int, types []string) []d
 			risk := math.Max(bars[k].High-bars[k].Low, entry*0.005)
 			raw.Points[0].Price, raw.Points[1].Price = new(entry), new(entry-dir*risk)
 			raw.Target, raw.RR = new(entry+2*dir*risk), new(2.0)
+		case typ == "text": // the app's, with a text
+			raw.Points, raw.Text, st.TextColor = raw.Points[1:], new("Retest the high"), new(blue())
+		case typ == "note":
+			raw.Text, st.Fill, st.TextColor = new("Earnings\nnext week"), new("#222222"), new("#dbdbdb")
 		case info.Clicks == 1:
 			raw.Points = raw.Points[1:]
 		case info.Clicks == 3: // a channel's second line, through the second point's low at the first point's bar

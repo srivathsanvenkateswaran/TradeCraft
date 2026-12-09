@@ -9,6 +9,7 @@ import (
 func init() {
 	addGoldenScenes(
 		"undo", // after a Trendline was drawn: the header with Undo enabled, the pointer rested on it and its tooltip
+		"textbox", // a Text just placed: its box on the chart, empty, with "Add text" and the caret
 	)
 }
 
@@ -18,7 +19,7 @@ func TestGoldenListsAreRegistries(t *testing.T) {
 	for _, gc := range committedCases() {
 		names = append(names, gc.Name)
 	}
-	for _, name := range []string{"shell-undo-dark-1x", "shell-undo-light-2x", "shell-dark-1x"} {
+	for _, name := range []string{"shell-undo-dark-1x", "shell-undo-light-2x", "shell-dark-1x", "shell-textbox-light-1x"} {
 		if !slices.Contains(names, name) {
 			t.Errorf("the golden list has no %s", name)
 		}

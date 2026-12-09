@@ -26,9 +26,9 @@ var levelScenes = []string{"channel", "channel-selected", "fib", "fib-down-selec
 
 // budgetMix is the types of the drawing budgets' n drawings, for toolsInView: every tenth a Fib retracement,
 // the scene with the most parts (20 of 200, D48's brief), and the line tools, the box tools, the Parallel
-// channel and the positions in turn between them.
+// channel, the positions, Text and Note in turn between them.
 func budgetMix(n int) []string {
-	others := slices.Concat(lineTools, boxTools, []string{"channel"}, positionTools)
+	others := slices.Concat(lineTools, boxTools, []string{"channel"}, positionTools, textTools)
 	out := make([]string, 0, n)
 	for i := range n {
 		if i%10 == 9 {
