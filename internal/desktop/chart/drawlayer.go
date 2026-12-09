@@ -53,8 +53,9 @@ type drawLayer struct {
 	ok     bool
 	builds int
 
-	sd     sceneDraw  // buffers for drawing scenes
-	shapes []shapeRec // what the last build drew, for tests
+	sd        sceneDraw     // buffers for drawing scenes
+	shapes    []shapeRec    // what the last build drew, for tests
+	axisMarks []axisMarkRec // what the last frame drew on the axes, for tests
 }
 
 // layerKey is everything the layer is drawn from.

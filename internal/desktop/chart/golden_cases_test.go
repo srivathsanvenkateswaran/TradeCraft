@@ -35,6 +35,9 @@ type goldenCase struct {
 	Engine string
 	// Drawings is for Trendlines on candles: the drawings of drawingsGolden.
 	Drawings bool
+	// Selected has the first of them selected, with its second handle under the pointer: its handles, the
+	// ring and the marks on the axes.
+	Selected bool
 }
 
 // committedCases is the golden images in testdata/golden: every chart type in both themes at 1× and
@@ -42,7 +45,8 @@ type goldenCase struct {
 // the legend's rows in both themes at 1× and 2×, and candles and hollow candles with indicators' markers and
 // bar colours in both themes at 1× and 2×, candles with each of the three volume profiles in both
 // themes at 1× and 2×, and candles with an EMA and an RSI, and with Bollinger Bands and a MACD, as the
-// engine computes them, in both themes at 1× and 2×, and candles with Trendlines in both themes at 1× and 2×.
+// engine computes them, in both themes at 1× and 2×, and candles with Trendlines, and with one of them selected,
+// in both themes at 1× and 2×.
 //
 // The plan's candles-markers-vpvr has no images of its own: markers-candles has the arrows with "Cross up"
 // and "Cross down" that MA Cross gives, and profile-visible the visible range's profile.
@@ -80,6 +84,10 @@ func committedCases() []goldenCase {
 	}
 	for _, gc := range goldenCases(Candles) {
 		gc.Name, gc.Drawings = strings.Replace(gc.Name, Candles.ID(), "drawings-trend", 1), true
+		cases = append(cases, gc)
+	}
+	for _, gc := range goldenCases(Candles) {
+		gc.Name, gc.Drawings, gc.Selected = strings.Replace(gc.Name, Candles.ID(), "drawings-selected", 1), true, true
 		cases = append(cases, gc)
 	}
 	return cases

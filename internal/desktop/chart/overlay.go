@@ -49,16 +49,23 @@ func (c *Chart) drawOverlay(gtx layout.Context, f *frame) {
 	}
 
 	c.paneCrosshairTag(gtx, f)
+	c.draw.axisMarks = c.draw.axisMarks[:0]
 	ac := clip.Rect(f.priceAxis()).Push(ops)
+	c.drawPriceMarks(gtx, f)
 	c.lastPrice(gtx, f)
 	if f.hover >= 0 && f.hoverPane == 0 {
 		c.priceTag(gtx, f, f.hoverY, crossPadY, f.ps.Conv.PriceLabel(f.ps.Price(f.hoverY)), "", c.Theme.CrosshairLabel)
 	}
 	ac.Pop()
 
-	if f.hover >= 0 {
+	if marks := c.hasMarks(true); f.hover >= 0 || marks {
 		tc := clip.Rect(f.timeAxis()).Push(ops)
-		c.timeTag(gtx, f)
+		if marks {
+			c.drawTimeMarks(gtx, f)
+		}
+		if f.hover >= 0 {
+			c.timeTag(gtx, f)
+		}
 		tc.Pop()
 	}
 
