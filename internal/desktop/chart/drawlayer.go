@@ -59,6 +59,8 @@ type drawLayer struct {
 
 	sd sceneDraw // buffers for drawing scenes
 
+	labels markLabels // the marks' labels on the axes (draw_axis.go)
+
 	// recording keeps what the layer draws in shapes and axisMarks, for tests, which set it.
 	recording bool
 	shapes    []shapeRec    // what the last build drew

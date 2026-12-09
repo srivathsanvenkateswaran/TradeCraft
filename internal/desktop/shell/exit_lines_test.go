@@ -39,13 +39,13 @@ func TestExitExtended(t *testing.T) {
 
 func TestExitHLine(t *testing.T) {
 	checkTool(t, toolCase{
-		ID:        "hline",
-		Presses:   []f32.Point{{X: 400, Y: 300}},
-		Handles:   1,
-		Squares:   1,
-		Drag:      [2]f32.Point{{X: 200, Y: 300}, {X: 260, Y: 340}},
-		Browser:   "drawn",
-		PriceOnly: true,
+		ID:      "hline",
+		Presses: []f32.Point{{X: 400, Y: 300}},
+		Handles: 1,
+		Squares: 1,
+		Drag:    [2]f32.Point{{X: 200, Y: 300}, {X: 260, Y: 340}},
+		Browser: "drawn",
+		Moves:   movesPriceOnly,
 	})
 }
 
@@ -68,6 +68,7 @@ func TestExitVLine(t *testing.T) {
 		Drag:    [2]f32.Point{{X: 400, Y: 200}, {X: 460, Y: 240}},
 		Browser: "drawn",
 		Beside:  f32.Point{X: 60},
+		Moves:   movesBarsOnly,
 	})
 }
 

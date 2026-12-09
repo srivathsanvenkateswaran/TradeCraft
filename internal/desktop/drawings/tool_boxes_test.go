@@ -32,7 +32,8 @@ func corners(a, b Point) [4]Pt {
 	return [4]Pt{{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}}
 }
 
-// Four body lines round the box, 2 wide in the line's colour, and one body fill inside them at 0.2 of it.
+// Four body lines round the box, 2 wide in the line's colour, and one body fill inside them at 0.2 of it;
+// the points' marks on the axes in the line's colour.
 func TestRectScene(t *testing.T) {
 	sp := smallSpace()
 	a, b := small(100, 200), small(250, 80)
@@ -52,8 +53,8 @@ func TestRectScene(t *testing.T) {
 		t.Errorf("the fill is %+v", f)
 	}
 	sameMarks(t, s.Marks, []Mark{
-		{Price: a.Price, Color: browserBlue}, {Price: b.Price, Color: browserBlue},
-		{Time: a.Time, OnTime: true, Color: browserBlue}, {Time: b.Time, OnTime: true, Color: browserBlue},
+		{Price: a.Price, Color: purple}, {Price: b.Price, Color: purple},
+		{Time: a.Time, OnTime: true, Color: purple}, {Time: b.Time, OnTime: true, Color: purple},
 	})
 
 	// A dashed one's dashes go on round the box, as a stroked rectangle's do.

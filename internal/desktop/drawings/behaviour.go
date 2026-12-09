@@ -100,7 +100,7 @@ const (
 	RowNumber                    // a number field
 	RowSelect                    // a select of Options
 	RowText                      // the text field
-	RowPoint                     // a point's price and bar; Options "price" or "bar" has the one alone
+	RowPoint                     // a point's price and bar, or one of them (Row.Part)
 	RowHeader                    // a section's header
 	RowLevels                    // a Fib retracement's levels
 )
@@ -109,6 +109,17 @@ const (
 type Row struct {
 	Kind    RowKind
 	Label   string
-	Key     string // what it writes: "color", "inputs.risk"
-	Options []string
+	Key     string    // what it writes: "color", "inputs.risk"
+	Options []string  // a RowSelect's choices
+	Part    PointPart // a RowPoint's fields
 }
+
+// PointPart is which of a point's two coordinates a RowPoint shows: a Horizontal line's dialog has the
+// price alone and a Vertical line's the bar alone (25.4).
+type PointPart uint8
+
+const (
+	PointBoth  PointPart = iota // a price field and a bar-number field
+	PointPrice                  // the price field alone
+	PointBar                    // the bar-number field alone
+)

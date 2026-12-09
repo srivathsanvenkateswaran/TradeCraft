@@ -5,7 +5,9 @@ import (
 	"testing"
 
 	"gioui.org/f32"
+	"gioui.org/io/input"
 	"gioui.org/io/pointer"
+	"gioui.org/op"
 
 	"tradecraft/internal/desktop/drawings"
 	"tradecraft/internal/state"
@@ -206,5 +208,62 @@ func TestThePointerIsOnThePricePaneOnly(t *testing.T) {
 	m.frame()
 	if at, ok := c.Pointer(); ok {
 		t.Errorf("after it left: %v", at)
+	}
+}
+
+// While a drawing is dragged the pointer is no place for an instant key, and PlaceAt refuses: the drag's
+// copy stays the dragged drawing, and its release reports it under its own id.
+func TestNoPlacingDuringADrag(t *testing.T) {
+	m := selectMouse(t)
+	c := m.c
+	x, y := m.onLine(0.5)
+	m.hover(x, y)
+	m.press(x, y)
+	m.drag(x+40, y+30)
+	if _, ok := c.Pointer(); ok {
+		t.Error("Pointer is ok during a drag")
+	}
+	if c.PlaceAt("hline", f32.Pt(x+40, y+30)) {
+		t.Error("PlaceAt placed during a drag")
+	}
+	m.release(x+40, y+30)
+	evs := c.DrawingEvents()
+	last := evs[len(evs)-1]
+	if last.Act != DrawChanged || last.ID != "a" || *last.Drawing.Type != "trend" {
+		t.Errorf("the events are %+v", acts(evs))
+	}
+	if _, ok := c.Pointer(); !ok {
+		t.Error("Pointer isn't ok after the release")
+	}
+}
+
+// The labels that stay on the axes are shaped when the layer is built, and replayed in a frame in which only
+// the pointer moved; a change of the selection shapes them again. They are still drawn in each frame.
+func TestPointerFramesReplayTheStayingLabels(t *testing.T) {
+	c := testChart()
+	frameOf(c)
+	ds := []drawings.Drawing{
+		level(t, "h", "hline", barTime(c, 1950), 101),
+		level(t, "x", "crossline", barTime(c, 1960), 103),
+	}
+	c.SetDrawings(ds, 1)
+	var r input.Router
+	var ops op.Ops
+	layoutFrame(c, &r, &ops)
+	shaped := c.MarkLabelBuilds()
+	for i := range 10 {
+		c.SetHover(f32.Pt(float32(100+20*i), 300))
+		layoutFrame(c, &r, &ops)
+		if p, tm := len(marksOf(c, markPriceLabel)), len(marksOf(c, markTimeLabel)); p != 2 || tm != 1 {
+			t.Fatalf("frame %d: %d price labels and %d time labels", i, p, tm)
+		}
+	}
+	if n := c.MarkLabelBuilds() - shaped; n != 0 {
+		t.Errorf("the labels were shaped %d times in ten pointer frames", n)
+	}
+	c.Select("h")
+	layoutFrame(c, &r, &ops)
+	if c.MarkLabelBuilds() == shaped {
+		t.Error("a new selection didn't shape the labels again")
 	}
 }

@@ -5,6 +5,7 @@ import (
 
 	"gioui.org/f32"
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 
 	"tradecraft/internal/desktop/chart"
 	"tradecraft/internal/desktop/drawings"
@@ -217,5 +218,78 @@ func TestAHeldInstantKeyPlacesOne(t *testing.T) {
 	ts.instant("H", ts.chartPt(0.5, 0.6))
 	if n := len(ts.savedDrawings(btc)); n != 4 {
 		t.Errorf("%d drawings after a second press", n)
+	}
+}
+
+// A press that is down on the chart is the drag's or the placement's: an instant key then does nothing, and
+// the drag ends as it would have. Before, the new line took the place of the dragged drawing, which the
+// release then wrote over it under its id.
+func TestAnInstantKeyDuringADragDoesNothing(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		at   func(ts *testShell) f32.Point
+	}{
+		{"the body", func(ts *testShell) f32.Point { x, y := ts.onDrawing(t, "A"); return f32.Pt(x, y) }},
+		{"a handle", func(ts *testShell) f32.Point {
+			r, _ := ts.chart.DrawingBox("A") // A rises from its first point, at the box's bottom left
+			o := ts.regions.chart.Min
+			return f32.Pt(float32(o.X+r.Min.X), float32(o.Y+r.Max.Y))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ts, writes := drawShell(t)
+			p := tc.at(ts)
+			ts.w.Move(p.X, p.Y)
+			ts.w.Pointer(pointer.Press, p.X, p.Y, pointer.ButtonPrimary)
+			ts.w.Pointer(pointer.Move, p.X+40, p.Y+30, pointer.ButtonPrimary)
+			for _, letter := range []string{"H", "V", "C", "J"} {
+				ts.w.Press(key.Name(letter), key.ModAlt)
+			}
+			ts.w.Pointer(pointer.Release, p.X+40, p.Y+30, 0)
+			ts.w.Frame()
+			ds := ts.savedDrawings(btc)
+			if ids := drawingIDs(ds); len(ids) != 2 || ids[0] != "A" || ids[1] != "B" || *ds[0].Type != "trend" {
+				t.Fatalf("the state has %v", ids)
+			}
+			if *writes != 1 {
+				t.Errorf("%d writes, want the drag's one", *writes)
+			}
+			if sel, _ := ts.chart.Selected(); sel != "A" {
+				t.Errorf("the selection is %q", sel)
+			}
+		})
+	}
+}
+
+// A key while a Trendline is half placed puts its line down and leaves the Trendline to be finished; a key
+// while the press of the first point is still down does nothing.
+func TestAnInstantKeyWhilePlacing(t *testing.T) {
+	ts, _ := drawShell(t)
+	ts.armTool("trend")
+	a, b := ts.chartPt(0.3, 0.6), ts.chartPt(0.6, 0.3)
+	ts.w.Click(a.X, a.Y)
+	ts.instant("H", ts.chartPt(0.45, 0.5))
+	if ds := ts.savedDrawings(btc); len(ds) != 3 || *ds[2].Type != "hline" {
+		t.Fatalf("after ⌥H the state has %v", drawingIDs(ds))
+	}
+	if ts.chart.Tool() != "trend" {
+		t.Errorf("the tool is %q", ts.chart.Tool())
+	}
+	ts.w.Click(b.X, b.Y)
+	ts.w.Frame()
+	ds := ts.savedDrawings(btc)
+	if len(ds) != 4 || *ds[3].Type != "trend" {
+		t.Fatalf("after the second click the state has %v", drawingIDs(ds))
+	}
+
+	ts.armTool("trend")
+	ts.w.Move(a.X, a.Y)
+	ts.w.Pointer(pointer.Press, a.X, a.Y, pointer.ButtonPrimary)
+	ts.w.Pointer(pointer.Move, a.X+30, a.Y, pointer.ButtonPrimary)
+	ts.w.Press("H", key.ModAlt)
+	ts.w.Pointer(pointer.Release, a.X+30, a.Y, 0)
+	ts.w.Frame()
+	if n := len(ts.savedDrawings(btc)); n != 4 {
+		t.Errorf("⌥H with the first point's press down: %d drawings", n)
 	}
 }

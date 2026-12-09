@@ -40,6 +40,8 @@ Measured (25.4): Ray is the segment and on from the second point to the pane's e
 
 What the app writes: as Trendline with `"type": "ray"` or `"extended"`.
 
+The coordinates in these tests are where a line is seen to end: at the pane's edge. `drawings.Build` keeps a line `Bleed` (2 dp) past the edges, so that one whose middle is just off the pane shows the inner half of its stroke, and the chart's clip to the plot cuts the rest. A ray and an extended line therefore end at (402, 49) and (−2, 251) in the scene, a Horizontal ray from left of the pane starts at −2, and a Horizontal line and a Vertical line, built from 0 to the pane's size, need no bleed.
+
 - [ ] **Step 1: Write the failing tests:** `TestRayScene` (in a 400 × 300 `Linear` space, points at (100, 200) and (200, 150): one body line from (100, 200) to where the line meets the right edge, (400, 50)); `TestExtendedScene` (the same points: from the left edge (0, 250) to (400, 50)); `TestRayPointingLeftEndsAtTheLeftEdge`; `TestARayWithoutDirection` (both points equal: no line, two handles); `TestAnExtendedLineOutsideThePane` (both points above the pane on a flat line: no line); `TestRayHitOnItsExtension`; `TestRayAndExtendedFixtures` (placing at the fixture's points gives the fixture's drawings).
 - [ ] **Step 2: Run** `go test ./internal/desktop/drawings/ -run 'Ray|Extended'`. Expected: FAIL.
 - [ ] **Step 3: Implement.**

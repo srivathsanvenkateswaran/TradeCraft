@@ -18,7 +18,9 @@ func init() {
 
 // lineBehaviour is the behaviour of a line through two points, drawn on from the first point back to the
 // pane's edge with back, and from the second on to it with forth. Each point has a round handle, and each
-// point's price and bar are marked on the axes while the line is selected (25.3).
+// point's price and bar are marked on the axes while the line is selected (25.3), in the line's colour, as
+// every drawing's marks are: 25.3 measured the default blue, and the drawing-tools spec's gap 9 has the
+// levels' labels in the line's colour; one rule for all until a coloured line is measured (Task M2).
 func lineBehaviour(back, forth bool) Behaviour {
 	return Behaviour{
 		Defaults: lineDefaults,
@@ -58,8 +60,8 @@ func buildLine(d *Drawing, sp Space, out *Scene, back, forth bool) {
 		out.Lines = append(out.Lines, l)
 	}
 	out.Marks = append(out.Marks,
-		Mark{Price: p.Price, Color: browserBlue}, Mark{Price: q.Price, Color: browserBlue},
-		Mark{Time: p.Time, OnTime: true, Color: browserBlue}, Mark{Time: q.Time, OnTime: true, Color: browserBlue})
+		Mark{Price: p.Price, Color: st.Line}, Mark{Price: q.Price, Color: st.Line},
+		Mark{Time: p.Time, OnTime: true, Color: st.Line}, Mark{Time: q.Time, OnTime: true, Color: st.Line})
 }
 
 // lineToolbar is the selected line's toolbar, left of Settings (25.2).
@@ -213,15 +215,16 @@ var crossToolbar = []Control{
 
 // levelSettings is a level's dialog (25.4): the line and its style; the text, at 12 for a horizontal level
 // and 14 for a Vertical line, and none for a Crossline; and the coordinates: the price of a Horizontal line,
-// the bar of a Vertical line, both for a Horizontal ray and a Crossline. The Price label, Time label and
-// Extend switches aren't built (overview, decision 13).
+// the bar of a Vertical line, both for a Horizontal ray and a Crossline. The point is "#1" in all four, as
+// a Trendline's are: TradingView's names for it weren't measured (PR 5 settles them). The Price label, Time
+// label and Extend switches aren't built (overview, decision 13).
 func levelSettings(horizontal, vertical, fromPoint bool) []Tab {
 	point := Row{Kind: RowPoint, Label: "#1", Key: "points.0"}
 	switch {
 	case horizontal && !vertical && !fromPoint:
-		point = Row{Kind: RowPoint, Label: "Price", Key: "points.0", Options: []string{"price"}}
+		point.Part = PointPrice
 	case vertical && !horizontal:
-		point = Row{Kind: RowPoint, Label: "Bar", Key: "points.0", Options: []string{"bar"}}
+		point.Part = PointBar
 	}
 	coords := Tab{Name: "Coordinates", Rows: []Row{point}}
 	if horizontal && vertical {

@@ -531,9 +531,9 @@ func TestALevelOutsideThePaneDrawsNothing(t *testing.T) {
 // size 12 (25.4).
 func TestLevelToolbarAndSettings(t *testing.T) {
 	for _, tc := range []struct {
-		id    string
-		point []string
-	}{{"hline", []string{"price"}}, {"hray", nil}} {
+		id   string
+		part PointPart
+	}{{"hline", PointPrice}, {"hray", PointBoth}} {
 		b := behaviourOf(tc.id)
 		if len(b.Toolbar) != len(lineToolbar) || b.Toolbar[0] != lineToolbar[0] || b.Toolbar[3] != lineToolbar[3] {
 			t.Errorf("%s: the toolbar is %+v", tc.id, b.Toolbar)
@@ -545,7 +545,7 @@ func TestLevelToolbarAndSettings(t *testing.T) {
 			t.Fatalf("%s: the settings are %+v", tc.id, b.Settings)
 		}
 		coords := b.Settings[2].Rows
-		if len(coords) != 1 || coords[0].Kind != RowPoint || coords[0].Key != "points.0" || !slices.Equal(coords[0].Options, tc.point) {
+		if len(coords) != 1 || coords[0].Kind != RowPoint || coords[0].Key != "points.0" || coords[0].Part != tc.part || coords[0].Options != nil {
 			t.Errorf("%s: the coordinates are %+v", tc.id, coords)
 		}
 	}
@@ -676,7 +676,7 @@ func TestCrosslineHasNoTextControl(t *testing.T) {
 	if len(b.Settings) != 2 || b.Settings[0].Name != "Style" || b.Settings[1].Name != "Coordinates" {
 		t.Fatalf("the settings are %+v", b.Settings)
 	}
-	if r := b.Settings[1].Rows; len(r) != 1 || r[0].Kind != RowPoint || r[0].Options != nil {
+	if r := b.Settings[1].Rows; len(r) != 1 || r[0].Kind != RowPoint || r[0].Part != PointBoth || r[0].Options != nil {
 		t.Errorf("the coordinates are %+v", r)
 	}
 }
@@ -693,7 +693,7 @@ func TestVLineToolbarAndSettings(t *testing.T) {
 	if len(b.Settings) != 3 || b.Settings[1].Name != "Text" {
 		t.Fatalf("the settings are %+v", b.Settings)
 	}
-	if r := b.Settings[2].Rows; len(r) != 1 || r[0].Kind != RowPoint || !slices.Equal(r[0].Options, []string{"bar"}) {
+	if r := b.Settings[2].Rows; len(r) != 1 || r[0].Kind != RowPoint || r[0].Part != PointBar || r[0].Options != nil {
 		t.Errorf("the coordinates are %+v", r)
 	}
 }
@@ -702,4 +702,33 @@ func TestVLineToolbarAndSettings(t *testing.T) {
 func TestVLineAndCrosslineFixtures(t *testing.T) {
 	placedAsTheFixture(t, "v2vln0001")
 	placedAsTheFixture(t, "v2crs0001")
+}
+
+// Every line tool marks the axes in its line's colour: a Trendline, a Ray and an Extended line as the
+// levels do (gap 9 of the drawing-tools spec; 25.3 measured the default blue, which this keeps).
+func TestLineMarksAreInTheLinesColour(t *testing.T) {
+	a, b := small(100, 200), small(200, 150)
+	for _, typ := range []string{"trend", "ray", "extended"} {
+		d := drawingOf(t, typ, nil, a, b)
+		if !d.Edit(func(raw *state.Drawing) { raw.Color = new("#ff9800") }) {
+			t.Fatal("the edit doesn't decode")
+		}
+		s := sceneOf(d, smallSpace(), Look{Selected: true})
+		sameMarks(t, s.Marks, []Mark{
+			{Price: a.Price, Color: orange}, {Price: b.Price, Color: orange},
+			{Time: a.Time, OnTime: true, Color: orange}, {Time: b.Time, OnTime: true, Color: orange},
+		})
+	}
+}
+
+// The four levels' dialogs name their one point alike, "#1" as Trendline's does: TradingView's labels for
+// them weren't measured (PR 5 settles them).
+func TestTheLevelsNameTheirPointAlike(t *testing.T) {
+	for _, id := range []string{"hline", "hray", "vline", "crossline"} {
+		tabs := behaviourOf(id).Settings
+		coords := tabs[len(tabs)-1]
+		if coords.Name != "Coordinates" || len(coords.Rows) != 1 || coords.Rows[0].Label != "#1" {
+			t.Errorf("%s: the coordinates are %+v", id, coords)
+		}
+	}
 }

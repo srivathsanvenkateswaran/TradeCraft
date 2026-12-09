@@ -108,13 +108,12 @@ func boxDrag(d *Drawing, sp Space, h int, to Point) {
 	d.SetPoints(p)
 }
 
-// boxMarks adds a mark on each of the two points' prices and bars, which show while the drawing is
-// selected (25.3).
-func boxMarks(d *Drawing, out *Scene) {
-	a, b := d.Points[0], d.Points[1]
+// boxMarks adds a mark on each of the two points' prices and bars in col, which show while the drawing is
+// selected (25.3): a drawing's line colour, as the lines' marks are (tool_lines.go).
+func boxMarks(a, b Point, col color.NRGBA, out *Scene) {
 	out.Marks = append(out.Marks,
-		Mark{Price: a.Price, Color: browserBlue}, Mark{Price: b.Price, Color: browserBlue},
-		Mark{Time: a.Time, OnTime: true, Color: browserBlue}, Mark{Time: b.Time, OnTime: true, Color: browserBlue})
+		Mark{Price: a.Price, Color: col}, Mark{Price: b.Price, Color: col},
+		Mark{Time: a.Time, OnTime: true, Color: col}, Mark{Time: b.Time, OnTime: true, Color: col})
 }
 
 // rectPurple is Rectangle's colour (25.4).
@@ -166,20 +165,20 @@ func buildRect(d *Drawing, sp Space, _ Look, out *Scene) {
 		out.Lines = append(out.Lines, Line{A: p, B: q, Color: st.Line, Width: st.Width, Dash: st.Dash, Phase: along, Body: true})
 		along += math.Hypot(q.X-p.X, q.Y-p.Y)
 	}
-	boxMarks(d, out)
+	boxMarks(d.Points[0], d.Points[1], st.Line, out)
 }
 
-// rangeLook is how rangeScene draws a range: its colours, the widths of the edge lines and the arrows, the
+// rangeLook is how rangeScene draws a range: its colours (Marks the labels on the axes'), the widths of the edge lines and the arrows, the
 // arrows' heads, which arrows and which lines of the label (Price, Time), whether the box has lines on the
 // edges the arrows cross, the label's padding above and below its lines, and whether the label is at least
 // as wide as the box.
 type rangeLook struct {
-	Fill, Line, Arrow, LabelFill, LabelText color.NRGBA
-	LineWidth, ArrowWidth, Head             float64
-	Price, Time                             bool
-	EdgeLines                               bool
-	LabelPadY                               float64
-	LabelAsWideAsTheBox                     bool
+	Fill, Line, Arrow, LabelFill, LabelText, Marks color.NRGBA
+	LineWidth, ArrowWidth, Head                    float64
+	Price, Time                                    bool
+	EdgeLines                                      bool
+	LabelPadY                                      float64
+	LabelAsWideAsTheBox                            bool
 }
 
 // The label of a range (measurements 25.4, 24.6): 12 sp, its lines 20 dp apart and centred, 9 dp of room on
@@ -193,7 +192,7 @@ const (
 )
 
 // rangeScene builds a range from a to b into out with the colours of lk: the box's fill, the edge lines, the
-// arrows from a to b, the label over the box's middle, and the marks of both points. The label is 10 dp
+// arrows from a to b, the label over the box's middle, and the marks of both points in lk.Marks. The label is 10 dp
 // above the box, or under it when b's price is below a's (measurements 30.4). Measure uses it too.
 func rangeScene(a, b Point, sp Space, lk rangeLook, out *Scene) {
 	pa, pb := Pt{sp.X(a.Time), sp.Y(a.Price)}, Pt{sp.X(b.Time), sp.Y(b.Price)}
@@ -246,9 +245,7 @@ func rangeScene(a, b Point, sp Space, lk rangeLook, out *Scene) {
 		l.MinWidth = x1 - x0
 	}
 	out.Labels = append(out.Labels, l)
-	out.Marks = append(out.Marks,
-		Mark{Price: a.Price, Color: browserBlue}, Mark{Price: b.Price, Color: browserBlue},
-		Mark{Time: a.Time, OnTime: true, Color: browserBlue}, Mark{Time: b.Time, OnTime: true, Color: browserBlue})
+	boxMarks(a, b, lk.Marks, out)
 }
 
 // The saved ranges' label (25.4): #222222 with white text in the dark theme, white with black text in the
@@ -274,7 +271,7 @@ func rangeBehaviour(price, time, edges bool) Behaviour {
 		Build: func(d *Drawing, sp Space, look Look, out *Scene) {
 			st := d.Style()
 			lk := rangeLook{
-				Fill: st.Fill, Line: st.Line, Arrow: st.Line, LabelFill: rangeLabelLight, LabelText: color.NRGBA{A: 0xff},
+				Fill: st.Fill, Line: st.Line, Arrow: st.Line, LabelFill: rangeLabelLight, LabelText: color.NRGBA{A: 0xff}, Marks: st.Line,
 				LineWidth: st.Width, ArrowWidth: st.Width, Head: 14, Price: price, Time: time, EdgeLines: edges,
 				LabelPadY: rangeLabelPadY,
 			}
@@ -315,7 +312,7 @@ var rangeToolbar = []Control{
 func measureLook(down bool) rangeLook {
 	lk := rangeLook{
 		Fill: color.NRGBA{41, 98, 255, 51}, Arrow: color.NRGBA{0x1e, 0x53, 0xe5, 0xff},
-		LabelFill: browserBlue, LabelText: color.NRGBA{0xff, 0xff, 0xff, 0xff},
+		LabelFill: browserBlue, LabelText: color.NRGBA{0xff, 0xff, 0xff, 0xff}, Marks: browserBlue, // blue downward too
 		ArrowWidth: 1, Head: 7, Price: true, Time: true, LabelPadY: 9, LabelAsWideAsTheBox: true,
 	}
 	if down {

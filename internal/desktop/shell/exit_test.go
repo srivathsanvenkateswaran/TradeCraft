@@ -26,9 +26,19 @@ type toolCase struct {
 	Browser string       // "drawn" or "skipped": what today's browser version does with the tool's drawings
 	// On is where a click selects it, in the chart, dp: the middle of its box when zero, which isn't on a
 	// Crossline. Beside is from there to a click beside it: 60 dp down when zero, which is on a Vertical line.
+	// Zero means "not set" for both, so the chart's corner (0, 0) can't be asked for; no tool needs it.
 	On, Beside f32.Point
-	PriceOnly  bool // a body drag changes the price and keeps the time: a Horizontal line's
+	Moves      moves // what a body drag changes
 }
+
+// moves is what a drawing's body drag changes of its points.
+type moves uint8
+
+const (
+	movesBoth      moves = iota // every point by whole bars and in price
+	movesPriceOnly              // the price, keeping the time: a Horizontal line
+	movesBarsOnly               // the bars, keeping the price: a Vertical line
+)
 
 // hasDrawToolbar is whether the selected drawing's toolbar is built, which the style check needs (PR 5).
 var hasDrawToolbar = false
@@ -98,13 +108,20 @@ func checkTool(t *testing.T, tc toolCase) {
 	after := ts.savedDrawings(sym)[0]
 	for i := range after.Points {
 		d := *after.Points[i].Time - *before.Points[i].Time
-		switch {
-		case tc.PriceOnly:
-			if d != 0 || *after.Points[i].Price == *before.Points[i].Price {
-				t.Errorf("move: point %d moved by %v s and from %v to %v; want its price alone", i, d, *before.Points[i].Price, *after.Points[i].Price)
-			}
-		case d == 0 || d != float64(int64(d)/3600*3600):
-			t.Errorf("move: point %d moved by %v s, not a whole number of 1h bars", i, d)
+		bars := d != 0 && d == float64(int64(d)/3600*3600) // by a whole number of 1h bars
+		price := *after.Points[i].Price != *before.Points[i].Price
+		var ok bool
+		switch tc.Moves {
+		case movesPriceOnly:
+			ok = d == 0 && price
+		case movesBarsOnly:
+			ok = bars && !price
+		default:
+			ok = bars && price
+		}
+		if !ok {
+			t.Errorf("move: point %d moved by %v s and from %v to %v; want it moved (%d: both, price only, bars only)",
+				i, d, *before.Points[i].Price, *after.Points[i].Price, tc.Moves)
 		}
 	}
 
