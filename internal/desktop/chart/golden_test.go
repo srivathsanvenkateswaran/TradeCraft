@@ -691,29 +691,17 @@ func tallVolume(typ Type, th Theme) *Chart {
 	return c
 }
 
-// Volume is over the main series and its price line and under the overlays, the order in which
-// web/js/chart.js adds them. That stays so after another type and after volume was off. Over a bar
-// or the price line the colour is the one Chrome shows. Over the line of a line chart it isn't quite:
-// there it is the colour that is right over the background, blended in linear light.
-func TestVolumeIsOverTheSeriesAsInTheBrowser(t *testing.T) {
+// Volume is under the main series, its price line and the overlays, as on tradingview.com. That stays so after
+// another type and after volume was off. Beside them its colour is the one Chrome shows.
+func TestVolumeIsUnderTheSeries(t *testing.T) {
 	over := func(v, under color.NRGBA) color.RGBA { // as Chrome blends
 		mix := func(v, u, a uint8) uint8 {
 			return uint8(math.Round((float64(v)*float64(a) + float64(u)*float64(255-a)) / 255))
 		}
 		return color.RGBA{mix(v.R, under.R, v.A), mix(v.G, under.G, v.A), mix(v.B, under.B, v.A), 255}
 	}
-	overLinear := func(v, under color.NRGBA) color.RGBA { // as Gio does
-		var ops op.Ops
-		paint.FillShape(&ops, under, clip.Rect{Max: image.Pt(8, 8)}.Op())
-		paint.FillShape(&ops, v, clip.Rect{Max: image.Pt(8, 8)}.Op())
-		return goldentest.Render(t, &ops, image.Pt(8, 8)).RGBAAt(4, 4)
-	}
 	opaque := func(c color.NRGBA) color.RGBA { return color.RGBA{c.R, c.G, c.B, 255} }
 	for _, th := range []Theme{Dark, Light} {
-		overLine := map[color.NRGBA]color.RGBA{}
-		for _, v := range []color.NRGBA{th.VolumeUp, th.VolumeDown} {
-			overLine[v] = overLinear(th.onBg(v), th.Accent)
-		}
 		for k, typ := range []Type{Candles, HollowCandles, Bars, Columns, Line, Candles} {
 			for _, batch := range []bool{true, false} {
 				dense := k == 5 // neighbours overlap (see candleRects)
@@ -768,7 +756,7 @@ func TestVolumeIsOverTheSeriesAsInTheBrowser(t *testing.T) {
 
 					line := c.data.Lines[0]
 					half, lineY := float64(line.Width)/2*f.ratio, f.ps.Y(line.Values[0])*f.ratio
-					same, other, dashed, overlay, onLine := 0, 0, 0, 0, 0
+					bars, dashed, overlay, onLine, plain := 0, 0, 0, 0, 0
 					for p, v := range volume {
 						got := img.RGBAAt(p.X, p.Y)
 						if off := math.Abs(float64(p.Y) + 0.5 - lineY); off < half+1 {
@@ -779,29 +767,25 @@ func TestVolumeIsOverTheSeriesAsInTheBrowser(t *testing.T) {
 							}
 							continue
 						}
-						under, ok := series[p]
-						if !ok {
-							if got == opaque(th.Accent) {
-								t.Fatalf("pixel %v of the line is over volume", p)
+						if on, ok := series[p]; ok {
+							if !near(got, opaque(on), 3) { // a stencil on the border of a path
+								t.Fatalf("pixel %v of the series is %v, want %v", p, got, on)
 							}
-							if typ == Line && near(got, overLine[v], 1) {
-								onLine++
+							if _, ok := dashes[p]; ok {
+								dashed++
+							} else {
+								bars++
 							}
 							continue
 						}
-						if want := over(v, under); !near(got, want, 3) {
-							t.Fatalf("pixel %v, volume %v over %v, is %v, Chrome's is %v", p, v, under, got, want)
-						}
-						if _, ok := dashes[p]; ok {
-							dashed++
-						} else if (v == th.VolumeUp) == (under == th.Up) { // a rising bar's volume over a rising bar
-							same++
-						} else {
-							other++
+						if near(got, over(v, th.Bg), 3) {
+							plain++
+						} else if typ == Line && got == opaque(th.Accent) {
+							onLine++
 						}
 					}
-					t.Logf("%d pixels of volume over a bar of its colour, %d of the other, %d over the price line, %d over the line, %d under the overlay", same, other, dashed, onLine, overlay)
-					if typ != Line && same < 200 || typ == HollowCandles && other < 20 || typ == Line && onLine < 200 || typ != Columns && (dashed < 200 || overlay < 2000) {
+					t.Logf("over volume there are %d pixels of bars, %d of the price line, %d of the line and %d of the overlay, and %d are the volume's", bars, dashed, onLine, overlay, plain)
+					if typ != Line && bars < 200 || typ == Line && onLine < 200 || typ != Columns && (dashed < 200 || overlay < 2000) || plain < 2000 {
 						t.Error("too few to tell")
 					}
 				})
@@ -1129,8 +1113,8 @@ func TestAxisLabelsMatchTheBrowser(t *testing.T) {
 	}
 }
 
-// The last price's label has two rows of one colour, the first of them on the dashed price line, in every
-// mode and either way up. The countdown is in the second one. The crosshair's label is on top.
+// The last price's label has the price on the dashed price line and the countdown 14 dp under it, in every
+// mode and either way up. The crosshair's label is on top.
 func TestLastPriceLabelPixels(t *testing.T) {
 	for _, mode := range allModes {
 		for _, inverted := range []bool{false, true} {
@@ -1150,11 +1134,11 @@ func TestLastPriceLabelPixels(t *testing.T) {
 					col := c.barColor(f, f.tagIdx)
 					fill := color.RGBA{col.R, col.G, col.B, 255}
 					row := f.priceTagBox(f.ps.Y(c.disp.bars[f.tagIdx].Close), 0, 0)
-					top, h := row.Min.Y, row.Dy()
+					top, h, down := row.Min.Y, row.Dy(), f.px(countdownRow)
 					x := f.plot.Max.X + f.px(5) // left of the text
-					for y := top - 3; y < top+2*h+3; y++ {
-						if in := y >= top && y < top+2*h; near(img.RGBAAt(x, y), fill, 8) != in {
-							t.Errorf("row %d is %v, the label is in %d to %d", y, img.RGBAAt(x, y), top, top+2*h)
+					for y := top - 3; y < top+h+down+3; y++ {
+						if in := y >= top && y < top+h+down; near(img.RGBAAt(x, y), fill, 8) != in {
+							t.Errorf("row %d is %v, the label is in %d to %d", y, img.RGBAAt(x, y), top, top+h+down)
 						}
 					}
 					if y := (row.Min.Y + row.Max.Y) / 2; !near(img.RGBAAt(0, y), fill, 8) {
@@ -1166,7 +1150,7 @@ func TestLastPriceLabelPixels(t *testing.T) {
 					ink := func(y0 int, text color.RGBA) (first, last int) {
 						first = -1
 						full := false
-						for y := y0; y < y0+h; y++ {
+						for y := y0 + f.px(2); y < y0+h; y++ { // the comma above the countdown ends there
 							for dx := range f.px(30) {
 								p := img.RGBAAt(x+dx, y)
 								full = full || near(p, text, 8)
@@ -1186,13 +1170,13 @@ func TestLastPriceLabelPixels(t *testing.T) {
 						return first, last
 					}
 					p0, _ := ink(top, color.RGBA{255, 255, 255, 255})
-					c0, c1 := ink(top+h, color.RGBA{faint(fill.R), faint(fill.G), faint(fill.B), 255})
+					c0, c1 := ink(top+down, color.RGBA{faint(fill.R), faint(fill.G), faint(fill.B), 255})
 					if p0 < 2 || c0 < p0-1 || c0 > p0+f.px(2) || c1 > h-3 {
 						t.Errorf("the price starts in row %d of %d, the countdown is in rows %d to %d", p0, h, c0, c1)
 					}
 
 					// The pointer on the countdown: its label covers that, and the price stays where it is.
-					img = draw(float32(top + h + h/2))
+					img = draw(float32(top + down + h/2))
 					cross := f.priceTagBox(f.hoverY, crossPadY, 0)
 					if got := img.RGBAAt(x, (cross.Min.Y+cross.Max.Y)/2); !near(got, color.RGBA{c.Theme.CrosshairLabel.R, c.Theme.CrosshairLabel.G, c.Theme.CrosshairLabel.B, 255}, 8) {
 						t.Errorf("under the pointer the axis is %v", got)

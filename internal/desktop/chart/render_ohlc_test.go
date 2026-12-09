@@ -633,9 +633,8 @@ func TestMergedColumnsFollowTheTypesColour(t *testing.T) {
 	}
 }
 
-// Volume is cut into what is over the bars and what isn't: each of its pixels is in exactly one
-// part, and in the right one.
-func TestCutRectsDividesTheVolume(t *testing.T) {
+// No column of the volume is over another, so that its translucent colour isn't laid on twice.
+func TestVolumeColumnsDontOverlap(t *testing.T) {
 	for _, typ := range []Type{Candles, HollowCandles, Bars, Columns} {
 		for _, ratio := range []float32{1, 1.5, 2} {
 			for _, spacing := range []float64{0.5, 1, 1.4, 2.2, 2.75, 3, 5.4, 10, 41} {
@@ -668,21 +667,15 @@ func TestCutRectsDividesTheVolume(t *testing.T) {
 					}
 					return dst
 				}
-				both := 0
-				for _, vol := range [][]rect{b.upVol, b.downVol} {
-					for _, under := range [][]rect{b.up, b.down, b.upOver, b.upBorder, b.downBorder} {
-						out, in := cutRects(nil, nil, vol, under, f.barReach())
-						v, u, o, i := grid(nil, vol), grid(nil, under), grid(nil, out), grid(nil, in)
-						for k := range v {
-							if v[k] > 1 || o[k]+i[k] != v[k] || i[k] != min(v[k], u[k]) {
-								t.Fatalf("%s at %v dp, %v×: pixel %d is in %d columns and %d bars, in %d parts outside them and %d inside", typ.ID(), spacing, ratio, k, v[k], u[k], o[k], i[k])
-							}
-							both += int(i[k])
-						}
+				cover, columns := grid(nil, slices.Concat(b.upVol, b.downVol)), 0
+				for k, n := range cover {
+					if n > 1 {
+						t.Fatalf("%s at %v dp, %v×: pixel %d is in %d columns", typ.ID(), spacing, ratio, k, n)
 					}
+					columns += int(n)
 				}
-				if both == 0 {
-					t.Errorf("%s at %v dp, %v×: no volume over the bars", typ.ID(), spacing, ratio)
+				if columns == 0 {
+					t.Errorf("%s at %v dp, %v×: no volume", typ.ID(), spacing, ratio)
 				}
 			}
 		}

@@ -397,7 +397,7 @@ func TestTheRangesMarkGoes(t *testing.T) {
 // A range that was clicked and whose bars haven't come yet is dropped when the chart is put on something
 // else meanwhile: the bars that then arrive are shown as any others.
 func TestAnotherLoadDropsTheWaitingRange(t *testing.T) {
-	ts := rangeShell(t, "", stepBars(3000, time.Hour, testStart.Add(-30*time.Minute)))
+	ts := rangeShell(t, `{"panes":[{"symbol":"BINANCE:BTCUSDT","tf":"1h","indicators":[]}]}`, stepBars(3000, time.Hour, testStart.Add(-30*time.Minute)))
 	in := ts.chart.VisibleBars()
 	press(t, ts.w, "5Y")
 	ts.setTf("4h")
@@ -424,8 +424,7 @@ func TestAnotherLoadDropsTheWaitingRange(t *testing.T) {
 // from last year.
 func TestARangeWithoutBarsMarksNothing(t *testing.T) {
 	daily := stepBars(3000, 24*time.Hour, time.Date(2025, time.December, 20, 0, 0, 0, 0, time.UTC))
-	ts := rangeShell(t, "", daily)
-	ts.w.Frame()
+	ts := rangeShell(t, `{"panes":[{"symbol":"BINANCE:BTCUSDT","tf":"1D","indicators":[]}]}`, daily)
 	in := ts.chart.VisibleBars()
 	press(t, ts.w, "YTD")
 	ts.w.Frame()
