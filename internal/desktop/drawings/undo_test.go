@@ -299,3 +299,31 @@ func TestDrawingsWithoutAnIdCountByPlace(t *testing.T) {
 	}
 	same(t, back, before)
 }
+
+// Several drawings without an id that change at once: each change finds its drawing in the list as it was
+// given, not in one that earlier changes have shortened.
+func TestSeveralDrawingsWithoutAnId(t *testing.T) {
+	noID := func(price int) string {
+		return fmt.Sprintf(`{"type": "hline", "points": [{"time": 1, "price": %d}]}`, price)
+	}
+	for _, c := range []struct {
+		name          string
+		before, after []state.Drawing
+	}{
+		{"two removed", list(t, noID(1), noID(2), noID(3)), list(t, noID(1))},
+		{"one with an id removed, one without edited", list(t, line("x", 1), noID(2)), list(t, noID(5))},
+		{"the first two removed", list(t, noID(1), noID(2), noID(3), line("a", 4)), list(t, noID(3), line("a", 4))},
+	} {
+		cs := Diff(c.before, c.after)
+		forth, done := Apply(c.before, cs, false)
+		if done != len(cs) {
+			t.Errorf("%s: %d of %d applied forwards", c.name, done, len(cs))
+		}
+		same(t, forth, c.after)
+		back, done := Apply(c.after, cs, true)
+		if done != len(cs) {
+			t.Errorf("%s: %d of %d applied back", c.name, done, len(cs))
+		}
+		same(t, back, c.before)
+	}
+}

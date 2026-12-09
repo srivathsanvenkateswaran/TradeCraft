@@ -136,9 +136,10 @@ func Diff(before, after []state.Drawing) []Change {
 
 // Apply does the changes to a copy of list, or takes them back. A change whose drawing isn't in the state it
 // expects is left out: an edit or removal of a drawing that is gone, or the adding of one whose id is there
-// already. done is how many were applied. Removals come first, then edits, then what is added, each at its
-// Index or at the end of a list that has become shorter, so that a list as the changes expect comes out as
-// it was.
+// already. done is how many were applied. Each edit and removal finds its drawing in list as given, so that
+// one change doesn't move the drawing another looks for; two changes of one drawing apply once. Edits are
+// made in place and removals from the end, then what is added goes in at its Index, or at the end of a list
+// that has become shorter, so that a list as the changes expect comes out as it was.
 func Apply(list []state.Drawing, cs []Change, back bool) (out []state.Drawing, done int) {
 	out = slices.Clone(list)
 	from := func(c Change) *state.Drawing { // what the change expects to find
@@ -153,27 +154,30 @@ func Apply(list []state.Drawing, cs []Change, back bool) (out []state.Drawing, d
 		}
 		return c.After
 	}
-	for _, c := range cs { // removals
-		if from(c) != nil && to(c) == nil {
-			if i := find(out, c); i >= 0 {
-				out = slices.Delete(out, i, i+1)
-				done++
-			}
-		}
-	}
-	for _, c := range cs { // edits
-		if from(c) != nil && to(c) != nil {
-			if i := find(out, c); i >= 0 {
-				out[i] = *copyOf(*to(c))
-				done++
-			}
-		}
-	}
+	taken := make(map[int]bool)
+	var removed []int
 	var adds []Change
 	for _, c := range cs {
-		if from(c) == nil && to(c) != nil {
+		switch {
+		case from(c) == nil && to(c) != nil:
 			adds = append(adds, c)
+		case from(c) != nil:
+			i := find(list, c)
+			if i < 0 || taken[i] {
+				continue
+			}
+			taken[i] = true
+			done++
+			if to(c) == nil {
+				removed = append(removed, i)
+			} else {
+				out[i] = *copyOf(*to(c))
+			}
 		}
+	}
+	slices.Sort(removed)
+	for _, i := range slices.Backward(removed) {
+		out = slices.Delete(out, i, i+1)
 	}
 	slices.SortStableFunc(adds, func(a, b Change) int { return a.Index - b.Index })
 	for _, c := range adds {
