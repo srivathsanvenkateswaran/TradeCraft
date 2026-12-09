@@ -48,6 +48,16 @@ func (ch channelLines) lineY(x float64) float64 {
 	return ch.A.Y + (ch.B.Y-ch.A.Y)*(x-ch.A.X)/dx
 }
 
+// squareLineY is the first line's y at x for a square handle's drag: lineY, or the line's middle when its
+// two points are on one bar, where lineY's slope is the line's height a dp and a pointer a little beside the
+// bar would throw the line far away.
+func (ch channelLines) squareLineY(x float64) float64 {
+	if ch.B.X == ch.A.X {
+		return (ch.A.Y + ch.B.Y) / 2
+	}
+	return ch.lineY(x)
+}
+
 // second is the second line's ends.
 func (ch channelLines) second() (Pt, Pt) {
 	return Pt{ch.A.X, ch.A.Y + ch.Off}, Pt{ch.B.X, ch.B.Y + ch.Off}
@@ -152,11 +162,11 @@ func channelDrag(d *Drawing, sp Space, h int, to Point, at Pt, _ Mods) {
 	case 3:
 		b = Point{to.Time, sp.Price(toY - off)}
 	case 4:
-		dy := toY - ch.lineY(at.X)
+		dy := toY - ch.squareLineY(at.X)
 		a.Price, b.Price = sp.Price(ch.A.Y+dy), sp.Price(ch.B.Y+dy)
 		off -= dy
 	case 5:
-		off = toY - ch.lineY(at.X)
+		off = toY - ch.squareLineY(at.X)
 	default:
 		return
 	}

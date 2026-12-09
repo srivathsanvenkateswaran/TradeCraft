@@ -955,3 +955,26 @@ func TestScenePointsKeepEarlierCorners(t *testing.T) {
 		t.Errorf("points after Reset allocates %v times", allocs)
 	}
 }
+
+// On a channel whose first two points are on one bar, a square handle moves its line by the pointer's
+// height from the line's middle, not by the line's height times the pointer's distance from the bar.
+func TestAOneBarChannelsSquares(t *testing.T) {
+	sp := smallSpace()
+	screen := func(d Drawing) []Pt {
+		var out []Pt
+		for _, p := range d.Points {
+			out = append(out, Pt{sp.X(p.Time), sp.Y(p.Price)})
+		}
+		return out
+	}
+	d := channelOf(t, Pt{100, 200}, Pt{100, 100}, Pt{100, 250}) // the middles at (100, 150) and (100, 200)
+	DragHandle(&d, sp, 4, Pt{103, 152}, Magnet{}, Mods{})
+	for i, want := range []Pt{{100, 202}, {100, 102}, {100, 250}} {
+		nearPts(t, "the first square: a point", screen(d)[i], want)
+	}
+	d = channelOf(t, Pt{100, 200}, Pt{100, 100}, Pt{100, 250})
+	DragHandle(&d, sp, 5, Pt{103, 205}, Magnet{}, Mods{})
+	for i, want := range []Pt{{100, 200}, {100, 100}, {100, 255}} {
+		nearPts(t, "the second square: a point", screen(d)[i], want)
+	}
+}
