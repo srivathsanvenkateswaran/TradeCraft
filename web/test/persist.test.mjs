@@ -1,6 +1,7 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { snapshot, changedKeys, checkServer, Saver } from "../js/persist.js";
+import { readFileSync } from "node:fs";
+import { snapshot, changedKeys, checkServer, Saver, drawingsToSave } from "../js/persist.js";
 
 const base = () => ({
   layout: "1",
@@ -444,4 +445,46 @@ test("which servers get this page's changes", () => {
   assert.throws(() => checkServer({ app: "tradecraft", dataDir: "/d" }, "d1"), /earlier version/);
   assert.throws(() => checkServer({ app: "tradecraft", dataDir: "/d" }, undefined), /earlier version/);
   assert.throws(() => checkServer(null, "d1"), /earlier version/);
+});
+
+// ---------- saving a symbol's drawings ----------
+
+const v2 = () => ({
+  id: "a",
+  type: "long",
+  points: [{ time: 1, price: 100 }, { time: 2, price: 90 }],
+  color: "#808080",
+  rr: 3,
+  target: 130,
+  style: { width: 2, stopColor: "rgba(242,54,69,0.2)", levels: [{ value: 0.5, color: "#ff9800", visible: true }] },
+  inputs: { accountSize: 1000, riskUnit: "percent" },
+  locked: true,
+  visibleOn: { minutes: true, hours: false },
+  zzz: { kept: [1, null] },
+});
+
+test("drawingsToSave keeps fields it doesn't know", () => {
+  assert.deepEqual(drawingsToSave([v2()]), [v2()]);
+});
+
+test("drawingsToSave drops done", () => {
+  assert.deepEqual(drawingsToSave([{ ...v2(), done: true }]), [v2()]);
+});
+
+test("drawingsToSave copies", () => {
+  const items = [v2()];
+  const saved = drawingsToSave(items);
+  saved[0].points[0].price = 5;
+  saved[0].style.levels[0].color = "#000000";
+  assert.deepEqual(items, [v2()]);
+});
+
+test("the v2 fixture survives a save", () => {
+  const { drawings } = JSON.parse(
+    readFileSync(new URL("../../internal/state/testdata/drawings-v2.json", import.meta.url), "utf8"),
+  );
+  assert.ok(Object.keys(drawings).length > 0);
+  for (const [symbol, list] of Object.entries(drawings)) {
+    assert.deepEqual(JSON.parse(JSON.stringify(drawingsToSave(list))), list, symbol);
+  }
 });

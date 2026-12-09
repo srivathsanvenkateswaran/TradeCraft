@@ -10,7 +10,7 @@ import {
 import { parseTf, toCsv, MAX_BARS } from "../lib/series.js";
 import { LOOK_DEFAULTS } from "../lib/look.js";
 import { initPanels } from "./panels.js";
-import { checkServer, Saver } from "./persist.js";
+import { checkServer, drawingsToSave, Saver } from "./persist.js";
 import { activeList } from "./watchlist.js";
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -139,16 +139,7 @@ class App {
     return structuredClone(this.state.drawings[symbol] || []);
   }
   saveDrawings(symbol, items) {
-    this.state.drawings[symbol] = items.map(
-      ({ id, type, points, text, color, rr }) => ({
-        id,
-        type,
-        points,
-        text,
-        color,
-        rr,
-      }),
-    );
+    this.state.drawings[symbol] = drawingsToSave(items);
     for (const p of this.panes)
       if (p.cfg.symbol === symbol && p.drawings.items !== items)
         p.drawings.setItems(this.getDrawings(symbol));

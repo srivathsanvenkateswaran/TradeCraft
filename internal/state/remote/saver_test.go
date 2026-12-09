@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -1055,5 +1057,38 @@ func TestWhichServersGetThisPagesChanges(t *testing.T) {
 		if err := checkServer(tc.h, tc.id); err == nil || err.Error() != tc.wants {
 			t.Errorf("%+v: %v", tc.h, err)
 		}
+	}
+}
+
+// persist.test.mjs's three tests of drawingsToSave have no counterpart: a page's drawings are
+// state.Drawing values, which have no "done" and which Update hands out as a copy. Its fourth is this one:
+// a page that edits one drawing sends every key of the others, schema v2's and those nobody knows, as the
+// file had them.
+func TestTheV2FixtureSurvivesASave(t *testing.T) {
+	fixture, err := os.ReadFile(filepath.Join("..", "testdata", "drawings-v2.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, srv, clock, _ := page(t, string(fixture))
+	s.Update("page", func(st *state.State) {
+		ds, _ := st.Drawings.Get("BINANCE:BTCUSDT")
+		ds[1].Color = ptr("#ff0000")
+		st.Drawings.Set("BINANCE:BTCUSDT", ds)
+	})
+	clock.Advance(400 * ms)
+	srv.Let(1)
+
+	var want map[string]any
+	if err := json.Unmarshal(fixture, &want); err != nil {
+		t.Fatal(err)
+	}
+	want["drawings"].(map[string]any)["BINANCE:BTCUSDT"].([]any)[1].(map[string]any)["color"] = "#ff0000"
+	wantText, err := json.Marshal(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	same(t, "the server's state", srv.Stored(), string(wantText))
+	if got := srv.Patches(); len(got) != 1 || !strings.HasPrefix(got[0], `{"drawings":{"BINANCE:BTCUSDT":[`) {
+		t.Errorf("patches: %.80q", got)
 	}
 }
