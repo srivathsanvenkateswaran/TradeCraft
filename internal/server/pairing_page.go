@@ -18,6 +18,8 @@ type pairView struct {
 	Paired             bool // a paired browser's page
 	Code, Until        string
 	Browsers           []pairRow
+	PausedAll          string   // pairing is paused for everyone until then
+	PausedAddresses    []string // "10.0.0.5 until 14:05"
 }
 
 type pairRow struct{ ID, Name, Address, Paired, LastSeen string }
@@ -30,8 +32,15 @@ func pairedPage(next string) pairView {
 	return pairView{Title: "This browser is paired", Next: next, Paired: true}
 }
 
-func hostPage(code string, until time.Time, list []Browser, now time.Time) pairView {
+func hostPage(code string, until time.Time, list []Browser, pauses []Pause, now time.Time) pairView {
 	v := pairView{Title: "Pair a browser", Host: true, Code: code, Until: until.Local().Format("15:04")}
+	for _, p := range pauses {
+		if p.Address == "" {
+			v.PausedAll = p.Until.Local().Format("15:04")
+		} else {
+			v.PausedAddresses = append(v.PausedAddresses, p.Address+" until "+p.Until.Local().Format("15:04"))
+		}
+	}
 	for _, b := range list {
 		v.Browsers = append(v.Browsers, pairRow{ID: b.ID, Name: b.Name, Address: b.Address,
 			Paired: b.Paired.Local().Format("Jan 2, 2006"), LastSeen: ago(now.Sub(b.LastSeen))})
@@ -109,6 +118,7 @@ th{text-align:left;font-weight:500;color:var(--muted);padding:6px 8px 6px 0;bord
 td{padding:8px 8px 8px 0;border-bottom:1px solid var(--line);vertical-align:middle}
 td form{margin:0;text-align:right}
 h2{font-size:15px;font-weight:600;margin:24px 0 4px}
+.paused{margin:0 0 16px}.paused .error{margin:0 0 8px}
 .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px}
 @media (max-width:480px){.card{padding:24px 16px}th:nth-child(3),td:nth-child(3){display:none}}
 </style>
@@ -120,6 +130,10 @@ h2{font-size:15px;font-weight:600;margin:24px 0 4px}
 <h1>Pair a browser on another machine</h1>
 <p>Open TradeCraft's address in the other machine's browser and type this code. It pairs one browser and is valid until {{.Until}}.</p>
 <div class="code">{{.Code}}</div>
+{{if or .PausedAll .PausedAddresses}}<div class="paused">
+{{if .PausedAll}}<p class="error">Pairing is paused for everyone until {{.PausedAll}}: there were too many wrong codes.</p>{{end}}
+{{if .PausedAddresses}}<p class="error">Paused after wrong codes:{{range .PausedAddresses}} {{.}};{{end}}</p>{{end}}
+<form method="post" action="/pair/resume"><button class="quiet" type="submit">Resume pairing</button></form></div>{{end}}
 <p>The code crosses the network as plain text unless TradeCraft is behind HTTPS, so pair on a network you trust.</p>
 <h2>Paired browsers</h2>
 {{if .Browsers}}

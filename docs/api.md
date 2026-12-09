@@ -76,7 +76,8 @@ These answer requests from this computer only (`403` otherwise). `tradecraft-cli
 
 | Request | Does |
 |---|---|
-| `GET /api/pairing` | `{ code, until, browsers }`: the code that pairs the next browser on another machine (a new one is made when there is none), and the paired browsers, each `{ id, name, address, paired, lastSeen }` |
+| `GET /api/pairing` | `{ code, until, browsers, pausedUntil, pausedAddresses }`: the code that pairs the next browser on another machine (a new one is made when there is none), the paired browsers, each `{ id, name, address, paired, lastSeen }`, and the pauses after wrong codes: `pausedUntil` for everyone, `pausedAddresses` as `{ address, until }` (each left out when there is none) |
+| `POST /api/pairing/resume` | Lifts the pauses and forgets the wrong codes. `{ ok }` |
 | `DELETE /api/pairing/browsers/<id>` | Unpairs that browser, or every one with `all`, and ends its open requests. `{ ok, revoked }`; `404` for an unknown id |
 
 `/pair` is the pairing page itself: a form for a browser on another machine, and on this computer the code with the list of paired browsers.

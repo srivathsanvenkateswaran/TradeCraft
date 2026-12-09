@@ -165,6 +165,42 @@ func (p *Pairing) Revoke(id string) (int, error) {
 	return n, p.save()
 }
 
+// Pause is a pause on pairing after wrong codes: of one address (an IPv6 /64), or of everyone ("").
+type Pause struct {
+	Address string    `json:"address,omitempty"`
+	Until   time.Time `json:"until"`
+}
+
+// Pauses lists the pauses in force, everyone's first.
+func (p *Pairing) Pauses() []Pause {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	now := p.now()
+	var out []Pause
+	if now.Before(p.allUntil) {
+		out = append(out, Pause{Until: p.allUntil.UTC()})
+	}
+	var addrs []Pause
+	for k, until := range p.paused {
+		if now.Before(until) {
+			addrs = append(addrs, Pause{Address: k, Until: until.UTC()})
+		}
+	}
+	slices.SortFunc(addrs, func(a, b Pause) int { return strings.Compare(a.Address, b.Address) })
+	return append(out, addrs...)
+}
+
+// Resume lifts every pause and forgets the wrong codes. Behind a proxy every visitor has one address, and
+// one of them could otherwise keep pairing paused for good.
+func (p *Pairing) Resume() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.allUntil, p.all = time.Time{}, nil
+	clear(p.paused)
+	clear(p.wrong)
+	log.Printf("pairing resumed on the host")
+}
+
 // RevokeAll unpairs every browser.
 func (p *Pairing) RevokeAll() (int, error) { return p.Revoke("all") }
 
@@ -522,7 +558,7 @@ func (s *Server) servePair(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case local:
 			code, until := p.Code()
-			pairPage(w, 200, hostPage(code, until, p.Browsers(), p.now()))
+			pairPage(w, 200, hostPage(code, until, p.Browsers(), p.Pauses(), p.now()))
 		case p.paired(r) != nil:
 			pairPage(w, 200, pairedPage(next))
 		default:
@@ -559,6 +595,13 @@ func (s *Server) servePair(w http.ResponseWriter, r *http.Request) {
 		}
 		http.SetCookie(w, &http.Cookie{Name: p.cookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode})
 		http.Redirect(w, r, "/pair", http.StatusSeeOther)
+	case r.URL.Path == "/pair/resume":
+		if !local {
+			sendText(w, 403, "Forbidden: pairing is resumed on the host.")
+			return
+		}
+		p.Resume()
+		http.Redirect(w, r, "/pair", http.StatusSeeOther)
 	case r.URL.Path == "/pair/revoke":
 		if !local {
 			sendText(w, 403, "Forbidden: browsers are revoked on the host.")
@@ -591,7 +634,22 @@ func (s *Server) routesPairing() {
 			return nil, Errorf(403, "Pairing is managed on the host")
 		}
 		code, until := s.pairing.Code()
-		return map[string]any{"code": code, "until": until.UTC(), "browsers": s.pairing.Browsers()}, nil
+		reply := map[string]any{"code": code, "until": until.UTC(), "browsers": s.pairing.Browsers()}
+		for _, pause := range s.pairing.Pauses() {
+			if pause.Address == "" {
+				reply["pausedUntil"] = pause.Until
+			} else {
+				reply["pausedAddresses"] = append(asPauses(reply["pausedAddresses"]), pause)
+			}
+		}
+		return reply, nil
+	})
+	s.api("POST /api/pairing/resume", func(r *http.Request) (any, error) {
+		if !fromHost(r) {
+			return nil, Errorf(403, "Pairing is managed on the host")
+		}
+		s.pairing.Resume()
+		return map[string]bool{"ok": true}, nil
 	})
 	s.api("DELETE /api/pairing/browsers/{id}", func(r *http.Request) (any, error) {
 		if !fromHost(r) {
@@ -606,4 +664,9 @@ func (s *Server) routesPairing() {
 		}
 		return map[string]any{"ok": true, "revoked": n}, nil
 	})
+}
+
+func asPauses(v any) []Pause {
+	p, _ := v.([]Pause)
+	return p
 }

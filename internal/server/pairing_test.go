@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -689,5 +690,60 @@ func TestNullInThePairingFile(t *testing.T) {
 	}
 	if n, err := RevokeFile(store.DataDir, "all"); err != nil || n != 1 {
 		t.Errorf("RevokeFile: %d %v", n, err)
+	}
+}
+
+// pauseAll makes wrong codes from many addresses until pairing is paused for everyone.
+func pauseAll(s *Server) {
+	for i := range pairTriesAll {
+		a := caller{addr: "10.1." + strconv.Itoa(i) + ".1:5000", host: "pi.local:3777"}
+		a.pair(s, "AAAA-AAAA", "/")
+	}
+}
+
+// The host sees that pairing is paused and lifts the pause, on its page or through the API; a paired
+// browser can't.
+func TestTheHostResumesPairing(t *testing.T) {
+	s := pairServer(t)
+	l := laptop
+	l.pair(s, code(t, s), "/")
+	pauseAll(s)
+	page := host.do(s, "GET", "/pair", "").Body.String()
+	if !strings.Contains(page, "Pairing is paused for everyone") || !strings.Contains(page, `action="/pair/resume"`) {
+		t.Fatalf("the host's page doesn't say pairing is paused: %s", page)
+	}
+	var got struct {
+		PausedUntil *time.Time `json:"pausedUntil"`
+	}
+	json.Unmarshal(host.do(s, "GET", "/api/pairing", "").Body.Bytes(), &got)
+	if got.PausedUntil == nil || !got.PausedUntil.After(time.Now()) {
+		t.Errorf("the API doesn't say pairing is paused: %v", got.PausedUntil)
+	}
+	if w := l.do(s, "POST", "/pair/resume", "", "Content-Type", "application/x-www-form-urlencoded", "Origin", "http://pi.local:3777"); w.Code != 403 {
+		t.Errorf("a paired browser resumes: %d", w.Code)
+	}
+	if w := l.do(s, "POST", "/api/pairing/resume", "", "x-qt", "1"); w.Code != 403 {
+		t.Errorf("a paired browser resumes through the API: %d", w.Code)
+	}
+	if w := host.do(s, "POST", "/pair/resume", "", "Content-Type", "application/x-www-form-urlencoded", "Origin", "http://localhost:3777"); w.Code != 303 {
+		t.Fatalf("resume: %d %s", w.Code, w.Body)
+	}
+	p := phone
+	if w := p.pair(s, code(t, s), "/"); w.Code != 303 {
+		t.Errorf("after resuming: %d", w.Code)
+	}
+	if strings.Contains(host.do(s, "GET", "/pair", "").Body.String(), `action="/pair/resume"`) {
+		t.Error("the page still says paused")
+	}
+	// An address paused on its own is lifted as well, through the API this time.
+	x := caller{addr: "10.9.9.9:5000", host: "pi.local:3777"}
+	for range pairTries {
+		x.pair(s, "AAAA-AAAA", "/")
+	}
+	if w := host.do(s, "POST", "/api/pairing/resume", "", "x-qt", "1"); w.Code != 200 {
+		t.Fatalf("resume through the API: %d %s", w.Code, w.Body)
+	}
+	if w := x.pair(s, code(t, s), "/"); w.Code != 303 {
+		t.Errorf("the paused address after resuming: %d", w.Code)
 	}
 }

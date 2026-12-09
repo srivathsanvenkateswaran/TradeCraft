@@ -13,9 +13,11 @@ import (
 
 // pairingReply is GET /api/pairing's answer. Code is "" when no app is running.
 type pairingReply struct {
-	Code     string           `json:"code,omitempty"`
-	Until    *time.Time       `json:"until,omitempty"`
-	Browsers []server.Browser `json:"browsers"`
+	Code            string           `json:"code,omitempty"`
+	Until           *time.Time       `json:"until,omitempty"`
+	Browsers        []server.Browser `json:"browsers"`
+	PausedUntil     *time.Time       `json:"pausedUntil,omitempty"`
+	PausedAddresses []server.Pause   `json:"pausedAddresses,omitempty"`
 }
 
 // runPairing shows the code for pairing a browser on another machine and the paired browsers, and revokes
@@ -72,8 +74,24 @@ func runPairing(e *env, a args) error {
 		}
 		fmt.Fprintf(e.out, "Revoked %d browser%s.\n", n, map[bool]string{true: "", false: "s"}[n == 1])
 		return nil
+	case "resume":
+		app, _, err := pairingTarget(e)
+		if err != nil {
+			return err
+		}
+		if app == nil {
+			return fmt.Errorf("TradeCraft isn't running on this data folder: there is no pause to lift (pauses end with the app)")
+		}
+		if _, err := app.do(e.ctx, http.MethodPost, "/api/pairing/resume", nil, []byte("{}")); err != nil {
+			return err
+		}
+		if e.json {
+			return e.printValue(map[string]bool{"ok": true})
+		}
+		fmt.Fprintln(e.out, "Pairing resumed: the pauses after wrong codes are lifted.")
+		return nil
 	}
-	return usageError{fmt.Sprintf("unknown pairing command %q: list or revoke", sub)}
+	return usageError{fmt.Sprintf("unknown pairing command %q: list, revoke or resume", sub)}
 }
 
 // pairingTarget is the app that answers for pairing, or (headless, with none running) the local backend.
@@ -134,6 +152,15 @@ func printPairing(e *env, r pairingReply, running bool) {
 			r.Code, r.Until.Local().Format("15:04"))
 	} else if !running {
 		fmt.Fprintln(e.out, "TradeCraft isn't running on this data folder, so there is no pairing code. Paired browsers:")
+	}
+	if r.PausedUntil != nil {
+		fmt.Fprintf(e.out, "Pairing is paused for everyone until %s after too many wrong codes.\n", r.PausedUntil.Local().Format("15:04"))
+	}
+	for _, p := range r.PausedAddresses {
+		fmt.Fprintf(e.out, "%s is paused until %s after wrong codes.\n", p.Address, p.Until.Local().Format("15:04"))
+	}
+	if r.PausedUntil != nil || len(r.PausedAddresses) > 0 {
+		fmt.Fprint(e.out, "tradecraft-cli pairing resume lifts the pauses.\n\n")
 	}
 	if len(r.Browsers) == 0 {
 		fmt.Fprintln(e.out, "No browser is paired.")

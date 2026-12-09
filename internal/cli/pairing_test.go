@@ -105,6 +105,35 @@ func TestPairingCommandConnected(t *testing.T) {
 	}
 }
 
+// pairing shows a pause after wrong codes, and pairing resume lifts it.
+func TestPairingCommandResumes(t *testing.T) {
+	ts, dir, _ := pairingApp(t)
+	for i := 0; i < 5; i++ { // one address, as every visitor through a proxy is
+		req, _ := http.NewRequest("POST", ts.URL+"/pair", strings.NewReader("code=AAAA-AAAA"))
+		req.Host = "pi.local"
+		req.Header.Set("Origin", "http://pi.local")
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+	}
+	out, errOut, code := runIn(t, dir, "--connect", ts.URL, "pairing")
+	if code != 0 || !strings.Contains(out, "127.0.0.1 is paused until") || !strings.Contains(out, "pairing resume") {
+		t.Fatalf("pairing: %d %s %s", code, out, errOut)
+	}
+	if out, errOut, code := runIn(t, dir, "--connect", ts.URL, "pairing", "resume"); code != 0 || !strings.Contains(out, "resumed") {
+		t.Fatalf("resume: %d %s %s", code, out, errOut)
+	}
+	if out, _, _ := runIn(t, dir, "--connect", ts.URL, "pairing"); strings.Contains(out, "paused") {
+		t.Errorf("after resume: %s", out)
+	}
+	if _, errOut, code := runIn(t, t.TempDir(), "pairing", "resume"); code != 1 || !strings.Contains(errOut, "isn't running") {
+		t.Errorf("resume without the app: %d %s", code, errOut)
+	}
+}
+
 // Headless, pairing goes to the app on the data folder when one runs.
 func TestPairingCommandFindsTheApp(t *testing.T) {
 	ts, dir, pair := pairingApp(t)
