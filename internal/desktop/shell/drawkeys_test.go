@@ -76,14 +76,18 @@ func TestArmKeys(t *testing.T) {
 func TestToolKeysArePrintedPerSystem(t *testing.T) {
 	ts := openTestShellWith(t, drawingsState(), &memPrefs{}, image.Pt(1280, 800), 1, func(_ *fakeData, c *Config) { c.GOOS = "windows" })
 	ts.w.Frame()
-	if got := ts.barItem(t, "group:trend").b.Tip.Keys.Label("windows"); got != "Alt + T" {
+	ts.openStrip(t, "group:trend")
+	if got := ts.bar.menu.menu.Items[1].Keys.Label("windows"); got != "Alt + T" {
 		t.Errorf("Trendline's keys read %q on Windows", got)
 	}
+	if got := ts.barItem(t, "group:trend").b.Tip.Keys.Label("windows"); got != "Shift" {
+		t.Errorf("Trendline's button's key reads %q on Windows", got)
+	}
 	mac := barShell(t, nil)
-	if got := mac.barItem(t, "group:trend").b.Tip.Keys.Label("darwin"); got != "⌥T" {
+	mac.openStrip(t, "group:trend")
+	if got := mac.bar.menu.menu.Items[1].Keys.Label("darwin"); got != "⌥T" {
 		t.Errorf("Trendline's keys read %q on a Mac", got)
 	}
-	mac.openStrip(t, "group:trend")
 	if _, ok := mac.w.Find(rowKeys()); !ok {
 		t.Errorf("the flyout's row doesn't read %q", rowKeys())
 	}
