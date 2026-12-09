@@ -15,13 +15,29 @@ import (
 
 // undoEntry is one edit to take back.
 type undoEntry struct {
-	Label   string // "move trendline"
-	Symbol  string
-	Changes []drawings.Change // nil for a view entry
-	View    *viewChange       // Task D43 and D67 fill it
+	Label    string // "move trendline"
+	Symbol   string
+	Changes  []drawings.Change // nil for a view entry
+	View     *viewChange       // Task D43 and D67 fill it
+	Interval *intervalChange   // a change of interval: the window's, not a symbol's
 	// Indicators is the pane's indicators before and after, for an entry of Remove's that took them
 	// (Task D25): undo writes the first back and redo the second, in the update of the drawings.
 	Indicators *[2][]state.Indicator
+}
+
+// intervalChange is a change of the chart's interval, an undo step on TradingView ("change resolution",
+// measurements 30.6).
+type intervalChange struct{ Before, After string }
+
+// pickTf shows the chart on interval tf as the user picked it, from the header's menu, its interval buttons
+// or the interval box, and pushes an undo entry "change resolution" when the interval changed. A range tab
+// sets the interval as part of its range and pushes nothing (P: not tried); neither does undo.
+func (s *Shell) pickTf(tf string) {
+	before := s.shown.TF
+	s.setTf(tf)
+	if after := s.shown.TF; after != before {
+		s.pushUndo(undoEntry{Label: "change resolution", Interval: &intervalChange{before, after}})
+	}
 }
 
 // viewChange is a change of the view that can be undone (Tasks D43 and D67).
@@ -49,6 +65,14 @@ func (s *Shell) step(back bool) bool {
 		}
 		if !ok {
 			return false
+		}
+		if e.Interval != nil { // the window's: no symbol, no toast
+			tf := e.Interval.After
+			if back {
+				tf = e.Interval.Before
+			}
+			s.setTf(tf)
+			return true
 		}
 		if s.applyEntry(e, back) {
 			if e.Symbol != s.shown.Symbol {
@@ -93,28 +117,22 @@ func (s *Shell) applyEntry(e undoEntry, back bool) bool {
 	return done > 0
 }
 
-// undoKeys is the shortcuts of Undo and Redo on the system goos: ⌘Z and ⌘Y on a Mac, as measured (12, 25.1),
-// and Ctrl+Z and Ctrl+Y elsewhere (P). In a page goos is the visitor's system.
+// undoKeys is the shortcuts of Undo and Redo on the system goos, from bindings: ⌘Z and ⌘Y on a Mac, as
+// measured (12, 25.1), and Ctrl+Z and Ctrl+Y elsewhere (P). In a page goos is the visitor's system.
 func undoKeys(goos string) (undo, redo kit.Shortcut) {
-	mod := key.ModCtrl
-	if goos == "darwin" || goos == "ios" {
-		mod = key.ModCommand
+	for _, b := range bindings {
+		k := b.Keys
+		if k.Mods.Contain(key.ModShortcut) {
+			k.Mods = k.Mods&^key.ModShortcut | shortcutMod(goos)
+		}
+		switch b.Cmd {
+		case cmdUndo:
+			undo = k
+		case cmdRedo:
+			redo = k
+		}
 	}
-	return kit.Shortcut{Mods: mod, Key: "Z"}, kit.Shortcut{Mods: mod, Key: "Y"}
-}
-
-// undoKey does what a press of e asks of the stack, and reports whether it was Undo's or Redo's key.
-func (s *Shell) undoKey(e key.Event) bool {
-	u, r := undoKeys(s.cfg.GOOS)
-	switch {
-	case e.Name == key.Name(u.Key) && e.Modifiers == u.Mods:
-		s.undo()
-	case e.Name == key.Name(r.Key) && e.Modifiers == r.Mods:
-		s.redo()
-	default:
-		return false
-	}
-	return true
+	return undo, redo
 }
 
 // undoTip is the Undo or Redo button's tooltip: its name with the entry's label and the shortcut, as

@@ -19,9 +19,10 @@ func index(t *testing.T, a Axis, at float64) float64 {
 	return i
 }
 
+// A time between two bars is on the bar that holds it, the last at or before it (measurements 30.1).
 func TestIndexBetweenBars(t *testing.T) {
 	a := Axis{Times: []int64{0, 3600, 7200}, Step: 3600}
-	for _, c := range [][2]float64{{0, 0}, {1800, 0.5}, {3600, 1}, {5400, 1.5}, {7200, 2}} {
+	for _, c := range [][2]float64{{0, 0}, {1800, 0}, {3600, 1}, {5400, 1}, {7200, 2}} {
 		if got := index(t, a, c[0]); !near(got, c[1]) {
 			t.Errorf("Index(%v) = %v, want %v", c[0], got, c[1])
 		}
@@ -30,8 +31,8 @@ func TestIndexBetweenBars(t *testing.T) {
 
 func TestIndexAcrossAGap(t *testing.T) {
 	a := Axis{Times: []int64{0, 3600, 90000}, Step: 3600} // a weekend after the second bar
-	if got := index(t, a, 46800); !near(got, 1.5) {
-		t.Errorf("Index(46800) = %v, want 1.5", got)
+	if got := index(t, a, 46800); got != 1 {              // on the Friday bar, not half way across the weekend
+		t.Errorf("Index(46800) = %v, want 1", got)
 	}
 }
 
@@ -56,8 +57,15 @@ func TestTimeIsTheInverse(t *testing.T) {
 			if !ok {
 				t.Fatalf("Time(%v) isn't ok", i)
 			}
-			if got := index(t, a, at); math.Abs(got-i) > 1e-9 {
-				t.Errorf("Index(Time(%v)) = %v", i, got)
+			got, _ := a.Position(at)
+			if math.Abs(got-i) > 1e-9 {
+				t.Errorf("Position(Time(%v)) = %v", i, got)
+			}
+			// Index is Time's inverse for a whole index among the bars, and for any before the first bar.
+			if whole := i == math.Trunc(i); whole || i < 0 {
+				if got := index(t, a, at); math.Abs(got-i) > 1e-9 {
+					t.Errorf("Index(Time(%v)) = %v", i, got)
+				}
 			}
 		}
 	}
@@ -112,8 +120,8 @@ func TestNotANumber(t *testing.T) {
 	// A step that isn't a number of seconds: past the ends there is nothing to go by.
 	for _, step := range []float64{0, -1, math.NaN()} {
 		b := Axis{Times: []int64{0, 3600}, Step: step}
-		if i, ok := b.Index(1800); !ok || i != 0.5 {
-			t.Errorf("step %v: Index between the bars = %v, %v", step, i, ok)
+		if i, ok := b.Position(1800); !ok || i != 0.5 {
+			t.Errorf("step %v: Position between the bars = %v, %v", step, i, ok)
 		}
 		if i, ok := b.Index(7200); ok {
 			t.Errorf("step %v: Index past the end = %v, ok", step, i)
@@ -126,8 +134,7 @@ var day0 = time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC).Unix()
 
 func TestADayPointOnAnHourChart(t *testing.T) {
 	// A market open 14:00 to 20:00 UTC: hour bars 14:00 to 19:00 on two days. A point saved on the day
-	// chart at the second day's 00:00 sits in the night's gap by its share of the time across it
-	// (overview, decision 1).
+	// chart at the second day's 00:00 is on the bar that holds its time, the first day's 19:00 (30.1).
 	var times []int64
 	for d := range int64(2) {
 		for h := int64(14); h < 20; h++ {
@@ -135,10 +142,8 @@ func TestADayPointOnAnHourChart(t *testing.T) {
 		}
 	}
 	a := Axis{Times: times, Step: 3600}
-	from, to := float64(day0+19*3600), float64(day0+86400+14*3600)
-	want := 5 + (float64(day0+86400)-from)/(to-from)
-	if got := index(t, a, float64(day0+86400)); !near(got, want) {
-		t.Errorf("Index = %v, want %v", got, want)
+	if got := index(t, a, float64(day0+86400)); got != 5 {
+		t.Errorf("Index = %v, want 5", got)
 	}
 	// On a chart of every hour the same point is on its hour's bar.
 	var all []int64
@@ -152,8 +157,11 @@ func TestADayPointOnAnHourChart(t *testing.T) {
 
 func TestAnHourPointOnADayChart(t *testing.T) {
 	a := Axis{Times: []int64{day0, day0 + 86400, day0 + 2*86400}, Step: 86400}
-	if got := index(t, a, float64(day0+86400+10*3600)); !near(got, 1+10.0/24) {
-		t.Errorf("10:00 on the second day is %v, want %v", got, 1+10.0/24)
+	// 06:00, 12:00, 18:00 and 23:00 of a day are all on that day's bar, as 30.1's two Trendlines.
+	for _, h := range []int64{6, 12, 18, 23} {
+		if got := index(t, a, float64(day0+86400+h*3600)); got != 1 {
+			t.Errorf("%02d:00 on the second day is %v, want 1", h, got)
+		}
 	}
 	// Snapped, it is the day's bar, the nearest.
 	if got := a.Snap(float64(day0 + 86400 + 10*3600)); got != float64(day0+86400) {
@@ -248,9 +256,12 @@ func TestFuturesLengthDoesntMoveAPoint(t *testing.T) {
 // browser's logicalOf.
 func TestIndexOfBarsWithOneTime(t *testing.T) {
 	a := Axis{Times: []int64{0, 100, 100, 100, 200, 200}, Step: 100}
-	for _, c := range [][2]float64{{100, 3}, {150, 3.5}, {200, 5}, {50, 0.5}} {
-		if got := index(t, a, c[0]); got != c[1] {
-			t.Errorf("Index(%v) = %v, want %v", c[0], got, c[1])
+	for _, c := range [][3]float64{{100, 3, 3}, {150, 3.5, 3}, {200, 5, 5}, {50, 0.5, 0}} {
+		if got, _ := a.Position(c[0]); got != c[1] {
+			t.Errorf("Position(%v) = %v, want %v", c[0], got, c[1])
+		}
+		if got := index(t, a, c[0]); got != c[2] {
+			t.Errorf("Index(%v) = %v, want %v", c[0], got, c[2])
 		}
 	}
 	if got := index(t, Axis{Times: []int64{100, 100, 200}, Step: 100}, 100); got != 0 {

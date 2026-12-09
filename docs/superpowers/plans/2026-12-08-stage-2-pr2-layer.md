@@ -75,7 +75,7 @@ func (c *Chart) ClearOverride()
 
 // package dash
 func Dashed(w float64) Pattern // {5w, 6w}: measurements 25.4, a channel's middle line (5, 6 at 1 px) and Fib's diagonal (10, 12 at 2 px)
-func Dotted(w float64) Pattern // {w, 3w} (P), the last-price line's, until section 26 has a dotted Trendline's
+func Dotted(w float64) Pattern // {w, 3w}: measured, section 30.2 (a dotted Trendline at widths 1 to 4); dashed is {5w, 6w} at every width too
 ```
 
 Drawing rules:
@@ -177,7 +177,7 @@ Behaviour, all measured (25.1 and section 7 answer 6):
 - **Preview.** After the first point the drawing is drawn to the pointer as it will be, in every frame the pointer moves, with a handle on the points already set.
 - **After the last point** the chart emits `DrawCreated` with the drawing `Placing.Finish(space, NewID())` gives (it is false before the last click), selects the drawing, and, unless `Keep`, disarms and emits `ToolDone`. It goes on drawing the new drawing from its own copy until `SetDrawings` brings one with that id, so that there is no frame without it.
 - **Shift and the magnet** come from the pointer event's modifiers: `Mods.Shift` from `key.ModShift`, `Mods.Flip` from `key.ModShortcut` (`⌘` on a Mac, Ctrl elsewhere).
-- **A press in an indicator's pane or on an axis** with a tool armed places nothing; the axes keep their own drags.
+- **A press in an indicator's pane or on an axis** with a tool armed places nothing; the axes keep their own drags. (Measured, section 30.7: TradingView draws in the indicator's pane; Task D68b in PR 10 changes this rule and its test.)
 - **Without a space** (no bars) a press places nothing and the tool stays armed.
 - **The pointer** over the pane is the crosshair while a tool is armed, as it is without one.
 
@@ -346,7 +346,7 @@ Rules:
 - **An entry** is pushed by `editDrawings` with the changes it returns. Undo applies them back with one `State.Update` on the entry's symbol; redo applies them forth. Neither pushes.
 - **An entry for another symbol** than the one on screen is applied there, and a toast says so: `Undid <label> on <ticker>` or `Redid <label> on <ticker>` (decision 12).
 - **An entry none of whose changes can be applied** (`Apply`'s `done` is 0) is dropped, and the next one is tried.
-- **Labels** (P, until section 27 has TradingView's): `create <name>`, `move <name>`, `change <name>`, `remove <name>`, with the tool's name in lower case, and `remove all drawings`.
+- **Labels** (P, until section 27 has TradingView's): `create <name>`, `move <name>`, `change <name>`, `remove <name>`, with the tool's name in lower case, and `remove all drawings`. Section 30.6 read the widget's stack; Task D18b takes its words.
 - **The header's buttons:** Undo and Redo, 38 × 38 with a 28 dp icon (measurements 2, rows 9 and 10), after the Indicators button and a 9 dp separator. Disabled, at 0.5 opacity, while there is nothing to undo or redo ("Colours", the disabled top-bar button). Tooltips: `Undo <label>` and `Redo <label>` with the shortcut, as TradingView's `aria-label` reads "Undo invert scale"; plain "Undo" and "Redo" while disabled.
 - **The stack isn't saved** and is cleared by nothing but closing the window.
 
@@ -415,8 +415,58 @@ Golden images added: the chart with a selected Trendline and with an unselected 
 - [ ] **Step 2: Check** every command and key the changed sections name, on a temp `-home` and `-port 0`.
 - [ ] **Step 3: Commit** `git commit -m "README: drawings on the desktop chart, with undo"`
 
+### Task D18b: What section 30 changed
+
+PRs 1 and 2 were built before Task M1 measured (measurements, section 30, 2026-12-09). This task brings their code in line, on a branch cut from `app/stage-2-2-layer` as merged, before track A and track B start.
+
+**Files:**
+- Modify: `internal/desktop/drawings/axis.go` (`Index`, `Time`), `axis_test.go`, `scene.go` (`Tolerance`), `hit.go` (`Hit`), `hit_test.go`, `undo.go` (`Stack`), `undo_test.go`; `internal/desktop/chart/draw_input.go` (`hitAt`), `draw_select_test.go`, `internal/desktop/chart/dash/dash.go` (the comment on `Dotted`), `render_scene.go` (the ends of a dashed line); `internal/desktop/shell/undo.go`, `drawings.go` (`editDrawings`, `editSteps`), `view.go` (`setTf`), `header.go`, `intervals.go`, `interval.go` (the three places that pick an interval), `undo_test.go`
+
+**Interfaces:**
+- Consumes: `Axis`, `Hit`, `HitHandle`, `Stack`, `undoEntry`, `editDrawings`, `Shell.setTf`.
+- Produces:
+
+```go
+// package drawings
+const BodyReach = 3.0   // dp beyond half a body line's width that a press still takes it (measured, section 30.2)
+const HandleReach = 8.0 // dp from a handle's centre (measured, section 30.2)
+func Hit(s *Scene, at Pt, reach float64) bool // a Body line within l.Width/2 + reach; fills and labels as before
+// Tolerance goes; HitHandle is called with HandleReach.
+
+// package shell
+type step struct {
+	Label string
+	Fn    func(list []state.Drawing) []state.Drawing
+}
+// editSteps writes the steps' result in one State.Update and pushes one undo entry per step that changed
+// something, in order, each with its own changes. editDrawings is editSteps with one step.
+func (s *Shell) editSteps(steps ...step) []drawings.Change
+type intervalChange struct{ Before, After string }
+// undoEntry gains Interval *intervalChange.
+```
+
+What changes, each measured:
+
+- **Decision 1 (measured, section 30.1).** `Axis.Index` gives the bar that holds `t`: between two bars, the whole index of the last bar at or before `t`, not the share of the way to the next. Before the first bar and past the last the step rule stays, and the bars to come are as before. `Time` stays the bar's own time for a whole index. The `// (P) decision 1` comment goes.
+- **Decision 15 (measured, section 30.2).** A body line is hit within half its `Width` plus `BodyReach` (3.5 dp at width 1, so 3 hits and 4 doesn't; 4 dp at width 2; 5 dp at width 4); a handle within `HandleReach`, 8 dp. Past a line's ends only its handles reach, as `segmentDistance` already gives. `hitAt` passes `BodyReach` and `HandleReach`; the touch values of Task D70 replace them while `DrawMode.Touch`.
+- **Dashes (measured, section 30.2).** `Dashed` {5w, 6w} and `Dotted` {w, 3w} are TradingView's at every width; their comments say so. A dashed or dotted line has butt ends; a solid one keeps round ends. If `render_scene.go` rounds the dashes' ends, it stops.
+- **Decision 10, the limit (measured, section 30.6).** `Stack`'s zero value keeps every entry; a `Limit` above 0 still caps it.
+- **Decision 10, the interval (measured, section 30.6).** A change of interval from the header's menu, the interval bar or the interval box pushes an entry labelled `change resolution` with `Interval` {before, after}. Undo calls `setTf(Before)` and redo `setTf(After)`, neither pushing; the entry belongs to the window, not to a symbol, so it gives no toast. A range tab (`ranges.go`) sets the interval as part of a range and pushes nothing (P: not tried). A symbol change pushes nothing (decision 10: seen only in the widget's stack).
+- **Decision 23, a Text's two entries (measured, section 30.6).** TradingView's stack has `create text` and then `change text text` for one typed Text. `editSteps` lets one write push both: PR 9's `closeTextBox` writes a new Text with two steps, its creation without text and then its text. PR 5's dialog uses it too, one step per changed control (section 30.6).
+- **Labels (measured in the widget's stack, section 30.6).** A new drawing `create <name>`; a body drag `move drawing(s)`; a removal with `⌫` `remove <name>`; Remove all `remove drawings`; a lock `lock <name>` and `unlock <name>`; a colour from the toolbar `change line tool(s) color`, a style `change line tool(s) line style`. A handle's drag keeps `change <name>` (P: its label wasn't read). The tooltip is `Undo ` and the label, as the page's `aria-label` reads.
+
+- [ ] **Step 1: Change the failing tests to the measurements:** `TestIndexBetweenBars` (bars at 0, 3600, 7200: 1800 is 0 and 5400 is 1); `TestIndexAcrossAGap` (46800 is 1: on the Friday bar, not half way across the weekend); `TestADayPointOnAnHourChart` (unchanged: a day's time is an hour bar's own); `TestAnHourPointOnADayChart` (06:00, 12:00, 18:00 and 23:00 of a day all give that day's bar, as section 30.1's two Trendlines); `TestTimeIsTheInverse` (`Index(Time(i))` is `i` for whole `i` among the bars, and for any `i` before the first bar or past the last); `TestLimit` becomes `TestNoLimit` (300 pushes: 300 undos) and `TestALimitStillCaps` (`Limit` 5); `TestBodyReachFollowsTheWidth` (a level line at widths 1, 2 and 4: hit at 3, 4 and 5 dp, not at 4, 5 and 6); `TestHandleReach` (8 dp along, across and at 45°: hit; 9: not); `TestNoBodyPastTheEnd` (9 dp past an end, beyond its handle: no hit); chart: `TestHoverCursorAtTheMeasuredDistances` (`pointer` at 4 dp from a 2 dp Trendline, the crosshair at 5; `default` 8 dp past its end, the crosshair at 9); `TestDashedLinesHaveButtEnds`; shell: `TestAnIntervalChangeIsAnUndoEntry` (pick 1h from the header's menu: the Undo tooltip is `Undo change resolution`; `⌘Z`: the chart is on 1D again and nothing is pushed; `⌘Y`: 1h); `TestTheIntervalBoxIsAnEntry`; `TestARangeTabIsNot`; `TestUndoAcrossAnIntervalChange` (a Trendline drawn on 1h, then 1D: two `⌘Z` take back the interval and then the drawing); `TestEditStepsWritesOnceAndPushesEach` (two steps: one `Update`, two entries; `⌘Z` takes back the second only); `TestTheMeasuredLabels`.
+- [ ] **Step 2: Run** `go test ./internal/desktop/drawings/ ./internal/desktop/chart/ ./internal/desktop/shell/ -run 'Index|Inverse|PointOn|Limit|Reach|PastTheEnd|HoverCursorAt|ButtEnds|Interval|RangeTab|EditSteps|MeasuredLabels'`. Expected: FAIL.
+- [ ] **Step 3: Implement.** The goldens of mixed timeframes and of a dashed Trendline change where the ends moved; redraw them in CI and look at each.
+- [ ] **Step 4: Run** `go test ./internal/desktop/...` and `node --test "web/test/*.test.mjs"` (the browser is untouched). Expected: PASS.
+- [ ] **Step 5: Compare** on the widget, 1280 × 800: a Trendline drawn on 1h, seen on 1D, against section 30.1; the hover distances against 30.2.
+- [ ] **Step 6: Commit** `git commit -m "Drawings: points on the bar that holds their time, TradingView's hit distances, an undo stack without a limit, the interval in it"`
+
+---
+
 ## Self-review notes
 
 - **Measurements used:** 25.1 every row but text on a line (PR 9) and the instant keys (PR 4); 25.3 every row; 25.4's Trendline row; 2's rows 9 and 10; 12's undo keys.
 - **Checked in the code:** the chart's pointer handler is `handleInput` in `input.go` with one filter on the chart's tag, and `startsDrag` tests the primary button; `Chart.inPlot` and `frame.paneAt` tell the price pane from the others; `key.ModShortcut` is Gio's `⌘` on a Mac and Ctrl elsewhere, and in a page by the visitor's system (stage 1c's table); `Shell.nextUID` makes ids in the browser's form; `kit.FocusSet.Do` runs an edit command on the focused field; `Ordered` has `Get` and `Set`.
-- **Left open on purpose:** the undo labels' words (M2); whether a `Stay` mark turns blue when its drawing is selected (P).
+- **Left open on purpose:** the undo labels' words on the chart page (M2; the widget's are in section 30.6 and Task D18b); whether a `Stay` mark turns blue when its drawing is selected (P).
+- **Changed after it was built:** Task D18b carries what section 30 measured into PRs 1 and 2's code.

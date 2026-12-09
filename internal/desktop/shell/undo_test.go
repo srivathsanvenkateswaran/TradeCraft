@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"gioui.org/io/key"
+
+	"tradecraft/internal/state"
 )
 
 // undoKey and redoKey press ⌘Z and ⌘Y, the test shells' darwin keys, and lay out a frame.
@@ -206,5 +208,85 @@ func TestCtrlZOffTheMac(t *testing.T) {
 	ts.w.Frame()
 	if got := drawingIDs(ts.savedDrawings("BINANCE:BTCUSDT")); len(got) != 1 {
 		t.Errorf("Ctrl+Y didn't redo: %v", got)
+	}
+}
+
+// Under an open menu or dialog the menu bar's Undo doesn't reach the drawings, as ⌘Z doesn't off the Mac.
+func TestTheMenusUndoWaitsForAnOpenPopup(t *testing.T) {
+	ts, _ := drawShell(t)
+	ts.removeDrawing("A")
+	ts.w.Frame()
+	press(t, ts.w, "Main menu")
+	ts.Do(CmdUndo)
+	ts.w.Frame()
+	if got := drawingIDs(ts.savedDrawings("BINANCE:BTCUSDT")); len(got) != 1 {
+		t.Errorf("Undo under the main menu changed the drawings: %v", got)
+	}
+}
+
+// Undo and Redo are in the table of shortcuts that tooltips and menus print from.
+func TestUndoAndRedoAreBindings(t *testing.T) {
+	got := map[command]string{}
+	for _, b := range bindings {
+		got[b.Cmd] = b.Keys.Key
+		if (b.Cmd == cmdUndo || b.Cmd == cmdRedo) && (b.Keys.Mods != key.ModShortcut || !b.Web) {
+			t.Errorf("%v: %+v", b.Cmd, b)
+		}
+	}
+	if got[cmdUndo] != "Z" || got[cmdRedo] != "Y" {
+		t.Errorf("Undo is %q and Redo %q", got[cmdUndo], got[cmdRedo])
+	}
+	u, r := undoKeys("darwin")
+	if u.Mods != key.ModCommand || r.Key != "Y" {
+		t.Errorf("on a Mac %+v and %+v", u, r)
+	}
+	if u, _ = undoKeys("windows"); u.Mods != key.ModCtrl {
+		t.Errorf("on Windows %+v", u)
+	}
+}
+
+// Undo after the other window moved the same drawing puts it back where this window had it before its own
+// edit: the last change wins (decision 3), here the undo.
+func TestUndoAfterARemoteMoveOfTheSameDrawing(t *testing.T) {
+	ts, _ := drawShell(t)
+	before := oneJSON(t, ts.savedDrawings("BINANCE:BTCUSDT")[0])
+	x, y := ts.onDrawing(t, "A")
+	ts.w.Drag(x, y, x+60, y+30, 5)
+	ts.w.Frame()
+	ts.remote(t, trendJSON("A", 400, 104, 420, 116), trendJSON("B", 430, 118, 470, 103))
+	ts.undoKey()
+	if got := oneJSON(t, ts.savedDrawings("BINANCE:BTCUSDT")[0]); got != before {
+		t.Errorf("after ⌘Z A is %s, want this window's before, %s", got, before)
+	}
+}
+
+// Steps written together are one write and an undo entry each, in order (Text's "create text" and "change
+// text text", measurements 30.6).
+func TestEditStepsWritesOnceAndPushesEach(t *testing.T) {
+	ts, writes := drawShell(t)
+	c := trendJSON("C", 450, 105, 470, 107)
+	var cd state.Drawing
+	st, _ := state.Parse([]byte(`{"drawings":{"S":[` + c + `]}}`))
+	ds, _ := st.Drawings.Get("S")
+	cd = ds[0]
+	ts.editSteps(
+		step{"create trendline", func(list []state.Drawing) []state.Drawing { return append(list, cd) }},
+		step{"change trendline", func(list []state.Drawing) []state.Drawing {
+			col := "#ff0000"
+			list[len(list)-1].Color = &col
+			return list
+		}},
+	)
+	ts.w.Frame()
+	if *writes != 1 {
+		t.Errorf("%d writes", *writes)
+	}
+	if e, _ := ts.undos.CanUndo(); e.Label != "change trendline" {
+		t.Errorf("the last entry is %q", e.Label)
+	}
+	ts.undoKey()
+	ds = ts.savedDrawings("BINANCE:BTCUSDT")
+	if len(ds) != 3 || *ds[2].Color != "#2962ff" {
+		t.Errorf("after one ⌘Z: %v, C's colour %v", drawingIDs(ds), ds[len(ds)-1].Color)
 	}
 }

@@ -223,3 +223,24 @@ func TestTheRendererCutsALineBeforeItsDashes(t *testing.T) {
 		t.Errorf("%d dashes for a pane %d px wide", n, f.plot.Dx())
 	}
 }
+
+// A dashed or dotted line has butt ends: its first and last dashes end at the line's ends, where a solid line
+// has its round ends half its width further (measurements 30.2).
+func TestDashedLinesHaveButtEnds(t *testing.T) {
+	for _, d := range []drawings.Dash{drawings.Dashed, drawings.Dotted} {
+		for _, b := range []drawings.Pt{{X: 300, Y: 200}, {X: 300, Y: 260}} { // flat, and slanted
+			c := sceneChart(t, 2, func(out *drawings.Scene) {
+				out.Lines = append(out.Lines, drawings.Line{A: drawings.Pt{X: 100, Y: 200}, B: b, Color: red, Width: 3, Dash: d})
+			})
+			s := shapesOf(c, shapeDashes)
+			if len(s) != 1 {
+				t.Fatalf("dash %d: %+v", d, s)
+			}
+			// The dashes start at A, with no cap before it; a slanted quad reaches only its half width across.
+			half := float32(3) // half of 3 dp at 2×
+			if s[0].min.X < 200-0.01-half*float32(b.Y-200)/float32(math.Hypot(200, float64(b.Y-200))) || s[0].min.X > 200+0.01 {
+				t.Errorf("dash %d to %v: the first dash starts at x %v, want 200", d, b, s[0].min.X)
+			}
+		}
+	}
+}

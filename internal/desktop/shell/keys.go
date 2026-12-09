@@ -23,6 +23,8 @@ const (
 	cmdResetView                 // back to the latest bars with auto scale
 	cmdIndicators                // the Indicators dialog
 	cmdGoTo                      // the Go to dialog
+	cmdUndo                      // the drawings' undo stack: back (undo.go)
+	cmdRedo                      // and forth
 )
 
 // bindings is every shortcut of the app: the one table tooltips and menus print from. Web is false for a
@@ -38,6 +40,27 @@ var bindings = []struct {
 	{kit.Shortcut{Mods: key.ModAlt, Key: "R"}, cmdResetView, true},
 	{indicatorsKeys, cmdIndicators, true},
 	{goToKeys, cmdGoTo, true},
+	// key.ModShortcut is the system's: ⌘ on a Mac and Ctrl elsewhere, by Config.GOOS (keysOf).
+	{kit.Shortcut{Mods: key.ModShortcut, Key: "Z"}, cmdUndo, true},
+	{kit.Shortcut{Mods: key.ModShortcut, Key: "Y"}, cmdRedo, true},
+}
+
+// keysOf is a binding's shortcut on the system the shell is for: key.ModShortcut, which Gio fixes when the
+// program is built, becomes ⌘ on a Mac and Ctrl elsewhere by Config.GOOS, which in a page is the visitor's.
+func (s *Shell) keysOf(k kit.Shortcut) kit.Shortcut {
+	if k.Mods.Contain(key.ModShortcut) {
+		k.Mods &^= key.ModShortcut
+		k.Mods |= shortcutMod(s.cfg.GOOS)
+	}
+	return k
+}
+
+// shortcutMod is the modifier of the system goos's shortcuts.
+func shortcutMod(goos string) key.Modifiers {
+	if goos == "darwin" || goos == "ios" {
+		return key.ModCommand
+	}
+	return key.ModCtrl
 }
 
 // PageHasAlt is whether ⌥ with letter, one of A to Z, is a shortcut of the app's in a page, which takes it
@@ -112,14 +135,13 @@ func (s *Shell) keyFilters() []event.Filter {
 	var fs []event.Filter
 	for _, b := range bindings {
 		if b.Web || !s.cfg.Web {
-			fs = append(fs, key.Filter{Name: key.Name(b.Keys.Key), Required: b.Keys.Mods})
+			k := s.keysOf(b.Keys)
+			fs = append(fs, key.Filter{Name: key.Name(k.Key), Required: k.Mods})
 		}
 	}
 	fs = append(fs, key.Filter{Name: key.NameLeftArrow}, key.Filter{Name: key.NameRightArrow})
 	fs = append(fs, drawKeyFilters()...)
 	fs = append(fs, s.columnKeyFilters()...)
-	undo, redo := undoKeys(s.cfg.GOOS)
-	fs = append(fs, key.Filter{Name: key.Name(undo.Key), Required: undo.Mods}, key.Filter{Name: key.Name(redo.Key), Required: redo.Mods})
 	// When ⌥ goes up before the letter, macOS sends the letter's release without ⌥, which the shortcut's
 	// filter doesn't match. The release of ⌥ ends the press then.
 	fs = append(fs, key.Filter{Name: key.NameAlt, Optional: key.ModAlt | key.ModCtrl | key.ModShift | key.ModCommand | key.ModSuper})
@@ -168,7 +190,11 @@ func (s *Shell) key(e key.Event) {
 		if s.keys.typedTo != nil {
 			break
 		}
-		if key.Name(b.Keys.Key) == e.Name && b.Keys.Mods == e.Modifiers && (b.Web || !s.cfg.Web) {
+		if k := s.keysOf(b.Keys); key.Name(k.Key) == e.Name && k.Mods == e.Modifiers && (b.Web || !s.cfg.Web) {
+			if b.Cmd == cmdUndo || b.Cmd == cmdRedo { // a held key goes on undoing, as in a field
+				s.run(b.Cmd)
+				return
+			}
 			if e.Name != s.keys.held {
 				s.keys.held = e.Name
 				s.run(b.Cmd)
@@ -176,7 +202,7 @@ func (s *Shell) key(e key.Event) {
 			return
 		}
 	}
-	if s.keys.typedTo == nil && (s.drawKey(e) || s.undoKey(e)) {
+	if s.keys.typedTo == nil && s.drawKey(e) {
 		return
 	}
 	// The arrows move the chart by a bar, to older ones with the left one, as on tradingview.com. A key that is
@@ -229,6 +255,10 @@ func (s *Shell) run(c command) {
 		s.openPicker()
 	case cmdGoTo:
 		s.openGoTo()
+	case cmdUndo:
+		s.undo()
+	case cmdRedo:
+		s.redo()
 	}
 }
 

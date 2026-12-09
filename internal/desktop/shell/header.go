@@ -289,7 +289,7 @@ func (s *Shell) headerEvents(gtx layout.Context) {
 		}
 	}
 	if picked != "" {
-		s.setTf(picked)
+		s.pickTf(picked)
 	}
 	// An arrow moves the header by what shows of it between the arrows.
 	page := max(1, s.regions.header.Dx()-gtx.Dp(menuButtonWidth)-2*gtx.Dp(scrollWidth))

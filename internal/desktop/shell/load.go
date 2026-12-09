@@ -134,6 +134,7 @@ func (s *Shell) applyLoad() bool {
 		s.goTo.wait = goToWait{}
 		s.loadErr, s.emptyLoad = r.Err, true
 		s.chart.SetSeries(&chart.Data{Symbol: s.asked.symbol, Tf: s.asked.tf})
+		s.showDrawings(&s.shown)
 		return true
 	}
 	l := r.Val
@@ -169,6 +170,7 @@ func (s *Shell) applyLoad() bool {
 			s.change(func(*state.State, *state.Pane) {}) // which writes it (update)
 		}
 	}
+	s.showDrawings(&s.shown) // the drawings of the symbol whose bars came
 	return true
 }
 

@@ -244,6 +244,8 @@ func New(shaper *text.Shaper, th Theme) *Chart {
 // The chart takes ownership of d and its slices. AppendBar and UpdateLastBar write to Bars and to the
 // lines' values in place and append to them, so pass a copy of what anything else still uses.
 func (c *Chart) SetSeries(d *Data) {
+	// The drawings' input belongs to a symbol and interval: a reload of the same ones keeps it.
+	same := c.data != nil && d != nil && c.data.Symbol == d.Symbol && c.data.Tf == d.Tf
 	c.data, c.tf = d, series.TF{}
 	if d != nil {
 		c.tf, _ = series.ParseTf(d.Tf)
@@ -251,7 +253,9 @@ func (c *Chart) SetSeries(d *Data) {
 	c.reset(c.disp.typ)
 	c.gen++
 	c.newBars()
-	c.resetDrawings()
+	if !same {
+		c.resetDrawings()
+	}
 }
 
 // ReplaceSeries swaps in a reloaded series without moving the view: the first bar in view is found

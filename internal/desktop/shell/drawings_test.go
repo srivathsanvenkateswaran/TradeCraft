@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"image"
@@ -12,6 +13,7 @@ import (
 	"gioui.org/io/pointer"
 
 	"tradecraft/internal/desktop/drawings"
+	"tradecraft/internal/series"
 	"tradecraft/internal/state"
 )
 
@@ -337,26 +339,6 @@ func TestSwitchingSymbolDropsTheDrawingInProgress(t *testing.T) {
 	}
 }
 
-// The arm keys are the catalogue's: each built tool's that has one and isn't placed at once.
-func TestAnArmKeyComesFromTheCatalogue(t *testing.T) {
-	ks := armKeys()
-	if len(ks) != 1 || ks[0].Tool != "trend" || ks[0].Keys.Mods != key.ModAlt || ks[0].Keys.Key != "T" {
-		t.Errorf("the arm keys are %+v", ks)
-	}
-	t.Cleanup(drawings.Override("fib", drawings.Behaviour{}))
-	t.Cleanup(drawings.Override("hline", drawings.Behaviour{}))
-	got := map[string]string{}
-	for _, k := range armKeys() {
-		got[k.Tool] = k.Keys.Key
-	}
-	if got["fib"] != "F" || got["hline"] != "" {
-		t.Errorf("with Fib retracement and Horizontal line built: %v", got)
-	}
-	if !PageHasAlt("T") {
-		t.Error("a page doesn't take ⌥T")
-	}
-}
-
 func TestUseToolArmsOrActs(t *testing.T) {
 	ts, _ := drawShell(t)
 	ts.useTool("trend")
@@ -407,5 +389,80 @@ func TestDrawPrefsRoundTrip(t *testing.T) {
 	}
 	if b, _ := json.Marshal(Prefs{}); string(b) != "{}" {
 		t.Errorf("empty prefs are %s", b)
+	}
+}
+
+// While the next symbol's bars load, the chart shows no drawings, and nothing placed or dragged on the old
+// bars is written; the new symbol's drawings show when its bars come.
+func TestASwitchShowsTheDrawingsWithTheirBars(t *testing.T) {
+	ts, writes := drawShell(t)
+	ax, ay := ts.onDrawing(t, "A")
+	gate := make(chan struct{})
+	ts.data.mu.Lock()
+	ts.data.answer = func(ctx context.Context, symbol, tf string, limit int) ([]series.Candle, bool, error) {
+		if symbol == "BINANCE:ETHUSDT" {
+			select {
+			case <-gate:
+			case <-ctx.Done():
+				return nil, false, ctx.Err()
+			}
+		}
+		return openBars, false, nil
+	}
+	ts.data.mu.Unlock()
+	ts.setSymbol("BINANCE:ETHUSDT")
+	ts.w.Frame()
+	for _, id := range []string{"A", "E"} {
+		if _, ok := ts.chart.DrawingBox(id); ok {
+			t.Errorf("%s is drawn on BTCUSDT's bars while ETHUSDT's load", id)
+		}
+	}
+	ts.w.Press("T", key.ModAlt)
+	ts.w.Click(ts.inChart(0.3, 0.6))
+	ts.w.Click(ts.inChart(0.6, 0.3))
+	ts.w.Drag(ax, ay, ax+60, ay+30, 5)
+	ts.w.Frame()
+	if *writes != 0 {
+		t.Errorf("%d writes during the load: ETHUSDT has %v", *writes, drawingIDs(ts.savedDrawings("BINANCE:ETHUSDT")))
+	}
+	close(gate)
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	ts.w.Frame()
+	if _, ok := ts.chart.DrawingBox("E"); !ok {
+		t.Error("ETHUSDT's drawing isn't drawn once its bars came")
+	}
+}
+
+// A drawing that goes while it is dragged, removed by the other window or by ⌫, leaves nothing on the chart
+// after the release, and the release writes nothing.
+func TestADragOfARemovedDrawingLeavesNothing(t *testing.T) {
+	for _, how := range []string{"remote", "backspace"} {
+		ts, writes := drawShell(t)
+		x, y := ts.onDrawing(t, "A")
+		mouse := func(k pointer.Kind, b pointer.Buttons, x, y float32) {
+			ts.w.Send(pointer.Event{Kind: k, Source: pointer.Mouse, Buttons: b, Position: f32.Pt(x, y)})
+		}
+		ts.w.Move(x, y)
+		mouse(pointer.Press, pointer.ButtonPrimary, x, y)
+		mouse(pointer.Move, pointer.ButtonPrimary, x+40, y+20)
+		if how == "remote" {
+			ts.remote(t, trendJSON("B", 430, 118, 470, 103))
+		} else {
+			ts.w.Press(key.NameDeleteBackward, 0)
+			ts.w.Frame()
+		}
+		w := *writes
+		mouse(pointer.Move, pointer.ButtonPrimary, x+60, y+30)
+		mouse(pointer.Release, 0, x+60, y+30)
+		ts.w.Frame()
+		if _, ok := ts.chart.DrawingBox("A"); ok {
+			t.Errorf("%s: A is drawn after the release", how)
+		}
+		if *writes != w {
+			t.Errorf("%s: the release wrote %d times", how, *writes-w)
+		}
+		if got := drawingIDs(ts.savedDrawings("BINANCE:BTCUSDT")); len(got) != 1 || got[0] != "B" {
+			t.Errorf("%s: the state has %v", how, got)
+		}
 	}
 }

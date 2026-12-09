@@ -140,9 +140,9 @@ func TestAZoomDuringADragKeepsThePress(t *testing.T) {
 	}
 	sp, _ = c.space(&c.last)
 	ax := sp.Axis()
-	i0, _ := ax.Index(pressT)
-	i1, _ := ax.Index(sp.Time(float64(x+30) / 2))
-	first, _ := ax.Index(barTime(c, 1940))
+	i0, _ := ax.Position(pressT)
+	i1, _ := ax.Position(sp.Time(float64(x+30) / 2))
+	first, _ := ax.Position(barTime(c, 1940))
 	want, _ := ax.Time(first + math.Round(i1-i0))
 	if got := decoded(t, evs[len(evs)-1]).Points[0].Time; got != want {
 		t.Errorf("the first point went to %v, want %v (%v bars on)", got, want, math.Round(i1-i0))
@@ -243,5 +243,35 @@ func TestSetSeriesResetsTheDrawings(t *testing.T) {
 	}
 	if c.Tool() != "trend" {
 		t.Errorf("the tool is %q", c.Tool())
+	}
+}
+
+// A drawing that the state takes away while it is dragged goes: the drag ends and the release reports nothing.
+func TestSetDrawingsEndsTheDragOfAGoneDrawing(t *testing.T) {
+	m := selectMouse(t)
+	c := m.c
+	x, y := m.onLine(0.5)
+	m.press(x, y)
+	m.drag(x+60, y+30)
+	c.DrawingEvents()
+	c.SetDrawings(nil, 2)
+	m.drag(x+80, y+30)
+	m.release(x+80, y+30)
+	if evs := c.DrawingEvents(); len(evs) != 0 {
+		t.Errorf("the release of a gone drawing's drag: %+v", evs)
+	}
+	if c.draw.ownOn || c.drawIn.drag.on {
+		t.Error("the chart keeps the gone drawing")
+	}
+}
+
+// A reload of the same symbol and interval, as for more bars, keeps the selection.
+func TestAReloadKeepsTheSelection(t *testing.T) {
+	m := selectMouse(t)
+	c := m.c
+	m.click(m.onLine(0.5))
+	c.SetSeries(&Data{Symbol: "TEST:X", Tf: "1h", Bars: testBars(2000)})
+	if id, _ := c.Selected(); id != "a" {
+		t.Errorf("after a reload the selection is %q", id)
 	}
 }
