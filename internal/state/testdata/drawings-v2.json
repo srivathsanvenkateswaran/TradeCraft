@@ -33,6 +33,12 @@
         "visibleOn": { "minutes": true, "hours": true, "days": true }
       },
       {
+        "id": "v2trd0001",
+        "type": "trend",
+        "points": [{ "time": 1717200000, "price": 67000.5 }, { "time": 1719792000, "price": 71000 }],
+        "color": "#2962ff"
+      },
+      {
         "id": "v2ray0001",
         "type": "ray",
         "points": [{ "time": 1717286400, "price": 66000 }, { "time": 1717891200, "price": 68000 }],

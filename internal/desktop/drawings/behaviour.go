@@ -94,7 +94,7 @@ type RowKind uint8
 
 // The dialog's rows (measurements 25.5). Task D37 gives them their meaning.
 const (
-	RowLine       RowKind = iota // a colour and a width
+	RowLine       RowKind = iota // a colour and a width: Key is the colour's, and the width is "style.width"
 	RowColor                     // a colour
 	RowCheckColor                // a check box and a colour
 	RowNumber                    // a number field
