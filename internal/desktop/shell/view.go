@@ -351,6 +351,7 @@ func (s *Shell) sync() {
 	}
 	if !first {
 		s.dropDrawingInProgress(v, old)
+		s.keepPaneWeights(v, old) // undo.go
 	}
 	s.shown, s.synced = v, true
 	s.showDrawings(&v)

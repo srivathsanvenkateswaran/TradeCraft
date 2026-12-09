@@ -19,6 +19,10 @@ import (
 // gives it 0.28 (web/js/chart.js setStretchFactor).
 const paneStretch = 0.5
 
+// paneMin is the least height of a pane, in dp: a drag of the line between two panes stops there (30.7), and a
+// smaller window keeps every pane at least as high while it has room for that.
+const paneMin = 30.0
+
 // paneMinDecimals is the fewest decimals that an indicator pane's numbers have: Lightweight Charts' default price
 // format, which the browser's indicator series keep. A share whose prices are whole has a MACD between them.
 const paneMinDecimals = 2
@@ -83,6 +87,91 @@ func paneHeights(dst []int, avail float64, n int, stretch float64) []int {
 		dst = append(dst, h)
 	}
 	return dst
+}
+
+// weightedHeights is paneHeights with each pane's own share: avail device pixels split in the proportions of
+// weights, the price pane's first, each but the last rounded and the last what is left, rounded up.
+func weightedHeights(dst []int, avail float64, weights []float64) []int {
+	dst = dst[:0]
+	sum := 0.0
+	for _, w := range weights {
+		sum += w
+	}
+	used := 0
+	for i, w := range weights {
+		var h int
+		if i == len(weights)-1 {
+			h = int(math.Ceil(avail - float64(used)))
+		} else {
+			h = int(math.Round(avail * w / sum))
+		}
+		used += h
+		dst = append(dst, h)
+	}
+	return dst
+}
+
+// keepLeast raises each of hs that is under least px to it, taking the room from the highest of the others, while
+// they have it: no pane is lost in a window made smaller.
+func keepLeast(hs []int, least int) {
+	total := 0
+	for _, h := range hs {
+		total += h
+	}
+	if total < least*len(hs) {
+		return
+	}
+	for i := range hs {
+		for hs[i] < least {
+			top := 0
+			for j := range hs {
+				if hs[j] > hs[top] {
+					top = j
+				}
+			}
+			take := min(least-hs[i], hs[top]-least)
+			if take <= 0 {
+				break
+			}
+			hs[i] += take
+			hs[top] -= take
+		}
+	}
+}
+
+// paneHeightsNow is the heights of the price pane and n indicator panes in avail device pixels: the shares the
+// user dragged them to (PaneWeights) while there are as many panes, or else the default ones.
+func (c *Chart) paneHeightsNow(dst []int, avail float64, n int, f *frame) []int {
+	if len(c.paneW) != n+1 {
+		c.paneW = nil
+		dst = paneHeights(dst, avail, n, paneStretch)
+	} else {
+		dst = weightedHeights(dst, avail, c.paneW)
+	}
+	if n > 0 {
+		keepLeast(dst, f.px(paneMin))
+	}
+	return dst
+}
+
+// PaneWeights is each pane's share of the height, the price pane's first: those of a drag of the line between
+// panes, or the default ones (1, and paneStretch for each indicator pane).
+func (c *Chart) PaneWeights() []float64 {
+	if c.paneW != nil {
+		return slices.Clone(c.paneW)
+	}
+	w := []float64{1}
+	for range c.paneNums {
+		w = append(w, paneStretch)
+	}
+	return w
+}
+
+// SetPaneWeights gives the panes these shares, the price pane's first; nil, or as many as there aren't panes,
+// is the default ones. The app keeps them for the symbol on screen.
+func (c *Chart) SetPaneWeights(w []float64) {
+	c.paneW = slices.Clone(w)
+	c.modes.ver++
 }
 
 // separator is how many device pixel rows the line between two panes has: 1 dp, in whole pixels.

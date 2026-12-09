@@ -6,6 +6,7 @@ import (
 
 	"gioui.org/io/key"
 
+	"tradecraft/internal/desktop/chart"
 	"tradecraft/internal/desktop/drawings"
 	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/state"
@@ -18,11 +19,14 @@ import (
 
 // undoEntry is one edit to take back.
 type undoEntry struct {
-	Label    string // "move trendline"
-	Symbol   string
-	Changes  []drawings.Change // nil for a view entry
-	View     *viewChange       // Task D43 and D67 fill it
-	Interval *intervalChange   // a change of interval: the window's, not a symbol's
+	Label   string // "move trendline"
+	Symbol  string
+	Changes []drawings.Change // nil for a view entry
+	View    *viewChange       // Task D43 and D67 fill it
+	// Scales is a change of how the scales are set: the price scale's, an indicator pane's, the panes' heights
+	// (Tasks D66 and D67). Its symbol is Symbol, and Interval its interval: on other bars it is dropped.
+	Scales   *scaleChange
+	Interval *intervalChange // a change of interval: the window's, not a symbol's
 	// Indicators is what an entry of Remove's took from the pane (Task D25), which undo puts back and redo
 	// takes again, in the update of the drawings.
 	Indicators *removedIndicators
@@ -128,6 +132,51 @@ func (s *Shell) pickTf(tf string) {
 // viewChange is a change of the view that can be undone (Tasks D43 and D67).
 type viewChange struct{}
 
+// scaleChange is how the scales were set before a change and after it, on the bars of an interval.
+type scaleChange struct {
+	Before, After chart.ScaleState
+	TF            string
+}
+
+// scalesEntry is the undo entry of a change of the scales from before to what the chart has now, labelled as
+// TradingView's stack labels it: "scale price", "invert scale", or none for a pane's height (30.6).
+func (s *Shell) scalesEntry(label string, before chart.ScaleState) {
+	after := s.chart.Scales()
+	if after.Same(before) {
+		return
+	}
+	s.pushUndo(undoEntry{Label: label, Symbol: s.shown.Symbol, Scales: &scaleChange{Before: before, After: after, TF: s.shown.TF}})
+}
+
+// applyScales takes a change of the scales back, or does it again, and saves the pane's keys as the toggles do.
+// It is false for a change made on other bars, which is dropped.
+func (s *Shell) applyScales(e undoEntry, back bool) bool {
+	c := e.Scales
+	if e.Symbol != s.shown.Symbol || c.TF != s.shown.TF {
+		return false
+	}
+	from, to := c.Before, c.After
+	if back {
+		from, to = to, from
+	}
+	s.chart.ApplyScales(from, to)
+	s.saveScale()
+	return true
+}
+
+// keepPaneWeights keeps the panes' heights of the symbol that leaves the screen, for the session, and gives the
+// chart those of the symbol that comes, or the default ones (overview, decision 26: not saved).
+func (s *Shell) keepPaneWeights(v, old view) {
+	if v.Symbol == old.Symbol {
+		return
+	}
+	if s.paneWeights == nil {
+		s.paneWeights = map[string][]float64{}
+	}
+	s.paneWeights[old.Symbol] = s.chart.PaneWeights()
+	s.chart.SetPaneWeights(s.paneWeights[v.Symbol])
+}
+
 // pushUndo adds e, and drops what could be redone.
 func (s *Shell) pushUndo(e undoEntry) { s.undos.Push(e) }
 
@@ -161,6 +210,13 @@ func (s *Shell) step(back bool) bool {
 				continue
 			}
 			s.setTf(tf)
+			return true
+		}
+		if e.Scales != nil {
+			if !s.applyScales(e, back) {
+				s.undos.Drop()
+				continue
+			}
 			return true
 		}
 		if s.applyEntry(e, back) {
@@ -233,6 +289,9 @@ func (s *Shell) undoTip(back bool) kit.Tip {
 	}
 	if !ok {
 		return kit.Tip{Name: name}
+	}
+	if e.Label == "" { // a pane's height dragged, which TradingView's stack doesn't name (30.6)
+		return kit.Tip{Name: name, Keys: keys}
 	}
 	return kit.Tip{Name: name + " " + e.Label, Keys: keys}
 }

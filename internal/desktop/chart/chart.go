@@ -217,6 +217,11 @@ type Chart struct {
 	paneBuf  []paneFrame
 	paneNums []int
 	paneHs   []int
+	// paneW is the panes' shares of the height after a drag of the line between two of them, the price pane's
+	// first; nil for the default ones (panedrag.go).
+	paneW []float64
+	sep   sepState      // the lines between the panes (panedrag.go)
+	pAxis paneAxisState // the indicator panes' axes (panedrag.go)
 }
 
 // Margins is the part of the plot's height that stays free above the highest price in view and under the

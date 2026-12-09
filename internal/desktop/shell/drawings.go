@@ -196,6 +196,9 @@ func (s *Shell) drawEvents(gtx layout.Context) {
 			s.openScaleMenu(e.At) // scalemenu.go
 		case chart.TimeAxisMenu:
 			s.openTimeMenu(e.At) // timemenu.go
+		case chart.ScaleDragged:
+			// A pane's height or an indicator pane's axis: an undo entry (30.6, 30.7).
+			s.pushUndo(undoEntry{Label: e.Label, Symbol: s.shown.Symbol, Scales: &scaleChange{Before: e.ScalesBefore, After: e.ScalesAfter, TF: s.shown.TF}})
 		case chart.PlusClicked:
 			// A Horizontal line at the button's price, on the bar at the pane's right edge, as ⌥H places one
 			// (overview, decision 16: P). The chart reports it in the next frame.

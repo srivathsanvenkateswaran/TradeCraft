@@ -73,6 +73,7 @@ func (c *Chart) drawOverlay(gtx layout.Context, f *frame) {
 		tc.Pop()
 	}
 
+	c.placeSeparators(gtx, f)
 	c.placePlus(f)
 	c.drawPlus(gtx, f)
 	c.placeNav(gtx, f)

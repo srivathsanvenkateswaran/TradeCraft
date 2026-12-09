@@ -65,8 +65,7 @@ func (c *Chart) addInput(gtx layout.Context) {
 		c.addLegendInput(gtx) // the title of a chart with nothing to draw
 		return
 	}
-	// The panes' scales can't be dragged and the lines between them don't move in 1b: those have the
-	// default cursor.
+	// The lines between the panes and the indicator panes' axes are panedrag.go's, above the plots.
 	for i := 0; i <= len(f.panes); i++ {
 		r := f.plot
 		if i > 0 {
@@ -86,6 +85,8 @@ func (c *Chart) addInput(gtx layout.Context) {
 	event.Op(gtx.Ops, &c.timeAxis)
 	pointer.CursorEastWestResize.Add(gtx.Ops)
 	axis.Pop()
+	c.addPaneAxisInput(gtx)
+	c.addSeparatorInput(gtx)
 	c.addScaleInput(gtx)
 	c.addPlusInput(gtx)
 	c.addNavInput(gtx)
@@ -125,6 +126,8 @@ func (c *Chart) handleInput(gtx layout.Context) {
 	c.handleScale(gtx)
 	c.handlePlus(gtx)
 	c.handleNav(gtx)
+	c.handleSeparators(gtx)
+	c.handlePaneAxes(gtx)
 	c.handleAxis(gtx, &c.priceAxis)
 	c.handleAxis(gtx, &c.timeAxis)
 	r := float64(gtx.Metric.PxPerDp)
@@ -263,7 +266,8 @@ func (c *Chart) releasePick(pos f32.Point, r float64) {
 // plot, which take the pointer from the drawings and the pan.
 func (c *Chart) onControl(pos f32.Point) bool {
 	_, nav := c.navAt(pos)
-	return nav || c.onPlus(pos)
+	_, sep := c.sepAt(pos)
+	return nav || sep || c.onPlus(pos)
 }
 
 // inPlot is whether pos, in the chart's local device pixels, is on a pane's plot.
