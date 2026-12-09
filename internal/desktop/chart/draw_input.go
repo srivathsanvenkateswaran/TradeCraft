@@ -220,6 +220,9 @@ func (c *Chart) drawPress(pos f32.Point, mods drawings.Mods, touch bool) bool {
 		c.cancelDrag()
 	}
 	in.pressing = false
+	if in.tool == "" && c.pointerMode.cursor == CursorEraser {
+		return c.erasePress(pos)
+	}
 	if in.tool == "" {
 		return c.pressDrawing(pos, touch)
 	}

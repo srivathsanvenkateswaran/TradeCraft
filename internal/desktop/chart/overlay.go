@@ -30,12 +30,14 @@ func (c *Chart) drawOverlay(gtx layout.Context, f *frame) {
 	ops := gtx.Ops
 
 	// The crosshair's vertical line is on the bar under it in every pane, the horizontal one at the pointer.
+	// The pointer's mode says which of them are drawn, and their labels go with them (cursor.go).
+	horizontal, vertical := c.pointerMode.cursor.crosshairParts()
 	if f.hover >= 0 {
 		b := &c.batch
-		b.dash = c.crosshairLines(b.dash[:0], f)
+		b.dash = c.crosshairLines(b.dash[:0], f, horizontal, vertical)
 		c.fillDashes(ops, b.dash, c.Theme.Crosshair)
 		pc := clip.Rect(f.plot).Push(ops)
-		if pt, r, ok := c.crosshairMarker(f); ok {
+		if pt, r, ok := c.crosshairMarker(f); ok && vertical {
 			dot := func(r float32, col color.NRGBA) {
 				var p clip.Path
 				p.Begin(ops)
@@ -48,21 +50,23 @@ func (c *Chart) drawOverlay(gtx layout.Context, f *frame) {
 		pc.Pop()
 	}
 
-	c.paneCrosshairTag(gtx, f)
+	if horizontal {
+		c.paneCrosshairTag(gtx, f)
+	}
 	ac := clip.Rect(f.priceAxis()).Push(ops)
 	c.drawPriceMarks(gtx, f)
 	c.lastPrice(gtx, f)
-	if f.hover >= 0 && f.hoverPane == 0 {
+	if f.hover >= 0 && f.hoverPane == 0 && horizontal {
 		c.priceTag(gtx, f, f.hoverY, crossPadY, f.ps.Conv.PriceLabel(f.ps.Price(f.hoverY)), "", c.Theme.CrosshairLabel)
 	}
 	ac.Pop()
 
-	if marks := c.hasMarks(true); f.hover >= 0 || marks {
+	if marks := c.hasMarks(true); f.hover >= 0 && vertical || marks {
 		tc := clip.Rect(f.timeAxis()).Push(ops)
 		if marks {
 			c.drawTimeMarks(gtx, f)
 		}
-		if f.hover >= 0 {
+		if f.hover >= 0 && vertical {
 			c.timeTag(gtx, f)
 		}
 		tc.Pop()
@@ -70,6 +74,7 @@ func (c *Chart) drawOverlay(gtx layout.Context, f *frame) {
 
 	c.drawScaleButtons(gtx, f)
 	c.legend(gtx, f)
+	c.drawPointer(gtx, f)
 }
 
 // crosshairMarker is the dot that the crosshair puts on the hovered bar's close, for the types that are

@@ -35,6 +35,7 @@ type drawBar struct {
 	most    int                        // how far they can be
 	wheel   bool                       // the tag of the column's handler of the wheel
 	menu    barMenu                    // drawflyouts.go
+	eraser  bool                       // the Eraser is the pointer's mode (drawmodes.go)
 }
 
 // barItem is a button of the column in a frame.
@@ -88,10 +89,7 @@ func (s *Shell) barItems() []barItem {
 		armedGroup = info.Group
 	}
 
-	cur := crossCursor
-	b := d.button("cursor")
-	b.Icon, b.Tip, b.Active = cur.icon, kit.Tip{Name: cur.name, Desc: cur.desc}, armed == ""
-	items = append(items, barItem{key: "cursor", group: barTools, b: b, click: func() { s.chart.ArmTool("") }})
+	items = append(items, s.cursorItem())
 
 	for g := drawings.GroupTrend; g < drawings.GroupNone; g++ {
 		_, shown := s.groupOf(g)
@@ -138,6 +136,7 @@ func (s *Shell) drawBarEvents(gtx layout.Context) {
 			}
 		}
 	}
+	s.syncModes()
 }
 
 // layoutDrawBar draws the column and its gap where s.regions has them. It runs after the chart's events,

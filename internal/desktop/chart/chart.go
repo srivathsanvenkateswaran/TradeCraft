@@ -145,6 +145,8 @@ type Chart struct {
 	manual    *scale.Range
 	manualLog scale.LogFormula
 
+	pointerMode pointerMode // the pointer's mode (cursor.go)
+
 	// Pointer state, in the chart's local device pixels.
 	hover    f32.Point
 	hovering bool

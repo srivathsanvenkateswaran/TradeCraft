@@ -73,11 +73,7 @@ func (c *Chart) addInput(gtx layout.Context) {
 			r = f.panes[i-1].rect
 		}
 		plot := clip.Rect(r).Push(gtx.Ops)
-		if i == 0 {
-			c.drawCursor().Add(gtx.Ops) // a drawing's under the pointer, or the crosshair
-		} else {
-			pointer.CursorCrosshair.Add(gtx.Ops)
-		}
+		c.modeCursor(i == 0).Add(gtx.Ops) // a drawing's under the pointer, or the mode's (cursor.go)
 		plot.Pop()
 	}
 	price := clip.Rect(f.priceAxis()).Push(gtx.Ops)
