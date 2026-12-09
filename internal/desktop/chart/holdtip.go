@@ -60,9 +60,14 @@ type holdTipState struct {
 }
 
 // holdPress is a press at pos that no drawing took: it can become a hold, with the switch on and no tool armed.
+// A press on a drawing, a locked one which pans, isn't one: a finger held there opens the drawing's menu
+// (draw_selected.go), and one thing answers a hold (P).
 func (c *Chart) holdPress(pos f32.Point, finger bool, id pointer.ID) {
 	c.holdTip = holdTipState{}
 	if !c.HoldTip || c.drawIn.tool != "" || !c.inPlot(pos) || !c.ready() {
+		return
+	}
+	if _, _, on := c.hitAt(pos); on {
 		return
 	}
 	c.holdTip = holdTipState{pending: true, at: c.inputNow, from: pos, pos: pos, finger: finger, id: id}

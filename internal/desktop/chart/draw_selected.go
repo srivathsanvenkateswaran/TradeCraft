@@ -141,6 +141,7 @@ func (c *Chart) holdForMenu(gtx layout.Context) {
 		c.cancelDrag()
 	}
 	f.draws = true // the rest of its moves go nowhere
+	c.holdEnd()    // the menu answers the hold, and the values tooltip doesn't (holdtip.go)
 	id := c.draw.shown[i].ID()
 	c.selectDrawing(id, true)
 	c.emit(DrawingEvent{Act: DrawMenu, ID: id, At: image.Pt(int(h.at.X), int(h.at.Y))})

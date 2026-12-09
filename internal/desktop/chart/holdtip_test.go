@@ -8,6 +8,7 @@ import (
 	"gioui.org/io/pointer"
 
 	"tradecraft/internal/desktop/chart/scale"
+	"tradecraft/internal/desktop/drawings"
 )
 
 // holdMouse is a mouse on a chart with the values tooltip on, whose frames are at a time the test moves.
@@ -171,5 +172,37 @@ func TestAFingersHoldShowsTheValues(t *testing.T) {
 	finger(pointer.Release, 400, 300)
 	if c.holdTip.on {
 		t.Error("the box stayed after the finger lifted")
+	}
+}
+
+// A finger held on a drawing opens the drawing's menu (PR 5), and a locked drawing, which the finger doesn't drag,
+// shows no values tooltip besides: one thing answers the hold, the drawing on top (P). A mouse press held on a
+// drawing shows none either.
+func TestAHoldOnADrawingShowsNoValues(t *testing.T) {
+	m := holdMouse(t)
+	c := m.c
+	d := trend(t, "a", barTime(c, 1940), 100, barTime(c, 1980), 104, blue())
+	d.Raw.Locked = new(true)
+	c.SetDrawings([]drawings.Drawing{d}, 1)
+	m.frame()
+	x0, y0 := m.at(1940, 100)
+	x1, y1 := m.at(1980, 104)
+	x, y := (x0+x1)/2, (y0+y1)/2
+	c.DrawingEvents()
+	m.r.Queue(pointer.Event{Kind: pointer.Press, Source: pointer.Touch, PointerID: 1, Position: win(x, y), Time: m.now})
+	m.frame()
+	m.wait(time.Second)
+	menu := false
+	for _, e := range c.DrawingEvents() {
+		menu = menu || e.Act == DrawMenu
+	}
+	if !menu || c.holdTip.on {
+		t.Errorf("a finger held on a locked drawing: its menu %v, the values tooltip %v", menu, c.holdTip.on)
+	}
+	m.r.Queue(pointer.Event{Kind: pointer.Release, Source: pointer.Touch, PointerID: 1, Position: win(x, y), Time: m.now})
+	m.frame()
+	m.hold(x, y, time.Second)
+	if c.holdTip.on {
+		t.Error("a mouse press held on a locked drawing shows the values tooltip")
 	}
 }
