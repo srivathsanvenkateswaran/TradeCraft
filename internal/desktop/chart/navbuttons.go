@@ -16,7 +16,6 @@ import (
 
 	"tradecraft/internal/desktop/chart/scale"
 	"tradecraft/internal/desktop/icons"
-	"tradecraft/internal/desktop/theme"
 )
 
 // The navigation buttons at the foot of the chart (measurements 30.8, tradingview.com's controlBar): Zoom out,
@@ -208,13 +207,7 @@ func (c *Chart) navButtonAt(gtx layout.Context, f *frame, b navButton) {
 	n, th := &c.nav, &c.Theme
 	r := n.rects[b]
 	ops := gtx.Ops
-	// The shadow, 0 2px 4px at NavShadow (P: a few rounded rectangles, not a blur).
-	down := f.px(2)
-	for i := f.px(2); i >= 1; i-- {
-		a := th.NavShadow * float64(f.px(2)-i+1) / float64(f.px(2)+1) / 2
-		sr := r.Add(image.Pt(0, down)).Inset(-i)
-		paint.FillShape(ops, theme.ForLinearBlend(theme.RGBA(0, 0, 0, a), th.Bg), clip.UniformRRect(sr, n.radius+i).Op(ops))
-	}
+	shadow(ops, f, r, n.radius, th.NavShadow, th.Bg) // 0 2px 4px at NavShadow (30.8)
 	fill := th.NavButton
 	if n.hot == b {
 		fill = th.NavButtonHover

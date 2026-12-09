@@ -118,6 +118,7 @@ func (c *Chart) handleInput(gtx layout.Context) {
 		}
 	}
 	c.enabled = gtx.Enabled()
+	c.inputNow = gtx.Now
 	c.handleKeys(gtx)
 	c.handlePickKeys(gtx)
 	c.handleLegend(gtx)
@@ -166,11 +167,17 @@ func (c *Chart) handleInput(gtx layout.Context) {
 			c.pick.at = e.Position
 			if startsDrag(e) && c.inPlot(e.Position) {
 				c.dragging, c.dragPane, c.dragPos = true, c.last.paneAt(e.Position.Y), e.Position
+				c.holdPress(e.Position, false, 0) // a hold shows the bar's values (holdtip.go)
 			}
 		case pointer.Drag:
 			if c.drawDrag(e.Position, mods) {
 				c.hover, c.hovering = e.Position, true
 				break
+			}
+			if c.holdMove(e.Position) {
+				c.dragPos = e.Position
+				c.hover, c.hovering = e.Position, true
+				break // the values tooltip follows the pointer, and the chart doesn't pan
 			}
 			if c.dragging && ready {
 				c.dragPlot(c.dragPane, c.dragPos, e.Position, r)
@@ -183,6 +190,7 @@ func (c *Chart) handleInput(gtx layout.Context) {
 				break
 			}
 			c.dragging = false
+			c.holdEnd()
 			c.releasePick(e.Position, r)
 		case pointer.Leave:
 			// A drag goes on outside the chart.
@@ -195,6 +203,7 @@ func (c *Chart) handleInput(gtx layout.Context) {
 			c.fingers, c.pair = c.fingers[:0], pair{}
 			c.pick.pressed = false
 			c.drawCancel()
+			c.holdEnd()
 		case pointer.Move, pointer.Enter:
 			c.hover, c.hovering = e.Position, true
 			c.drawMove(e.Position, mods)

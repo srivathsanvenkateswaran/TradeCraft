@@ -80,6 +80,8 @@ func (c *Chart) drawOverlay(gtx layout.Context, f *frame) {
 	c.drawScaleButtons(gtx, f)
 	c.legend(gtx, f)
 	c.drawPointer(gtx, f)
+	c.placeHold(gtx)
+	c.drawHold(gtx, f)
 }
 
 // crosshairMarker is the dot that the crosshair puts on the hovered bar's close, for the types that are

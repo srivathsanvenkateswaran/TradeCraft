@@ -88,6 +88,9 @@ type Chart struct {
 	// NavButtons shows the navigation buttons at the foot of the panes while the pointer is near them
 	// (navbuttons.go). The app sets it.
 	NavButtons bool
+	// HoldTip shows the bar's values in a box while a press is held still on a pane (holdtip.go). The app sets it
+	// from the Cursors flyout's switch.
+	HoldTip bool
 	// Loading draws TradingView's three loading dots after the legend while the app loads new bars, and
 	// asks for the frames that make them pulse. The app sets it; the chart draws what it has meanwhile.
 	Loading bool
@@ -111,6 +114,8 @@ type Chart struct {
 	modes      scaleState                // the A and L buttons on the price axis (scalebuttons.go)
 	plus       plusState                 // the crosshair's plus button (plusbutton.go)
 	nav        navState                  // the navigation buttons (navbuttons.go)
+	holdTip    holdTipState              // the values tooltip on a long press (holdtip.go)
+	inputNow   time.Time                 // the time of the frame whose events handleInput reads
 	spaces     map[spaceKey]text.GlyphID // see spaceGlyph
 	glyphPaths map[glyphAt]clip.PathSpec // see glyphPath
 

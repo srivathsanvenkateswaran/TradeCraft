@@ -88,6 +88,7 @@ func (s *Shell) syncModes() {
 	s.chart.SetDrawMode(s.drawMode())
 	s.chart.PlusButton = s.plusButtonOn() // the price scale's menu's tick (scalemenu.go)
 	s.chart.NavButtons = true
+	s.chart.HoldTip = s.holdTipOn() // the Cursors flyout's switch
 	_, studies := s.hiding()
 	s.chart.SetHideStudies(studies)
 }
@@ -418,8 +419,30 @@ func (s *Shell) removeRows() ([]kit.MenuItem, []barMenuRow) {
 	}
 }
 
-// cursorRows is the Cursors flyout: the modes with the current one picked, the Eraser under a line. The
-// switch "Values tooltip on long press" is Task D65's.
+// holdTipName is the Cursors flyout's switch (24.4 and the drawing-tools spec, 1.2).
+const holdTipName = "Values tooltip on long press"
+
+// holdTipOn is the switch: on unless the preferences say false.
+func (s *Shell) holdTipOn() (on bool) {
+	s.prefs.view(func(p *Prefs) { on = p.Draw.HoldTip == nil || *p.Draw.HoldTip })
+	return on
+}
+
+// toggleHoldTip turns the values tooltip on or off, and keeps it: off as false, on as no key.
+func (s *Shell) toggleHoldTip() {
+	off := s.holdTipOn()
+	s.prefs.change(func(p *Prefs) bool {
+		p.Draw.HoldTip = nil
+		if off {
+			v := false
+			p.Draw.HoldTip = &v
+		}
+		return true
+	})
+}
+
+// cursorRows is the Cursors flyout: the modes with the current one picked, the Eraser under a line, and under
+// another line the switch "Values tooltip on long press" (24.4), which the chart's HoldTip follows.
 func (s *Shell) cursorRows() ([]kit.MenuItem, []barMenuRow) {
 	now := s.cursorNow().id
 	var items []kit.MenuItem
@@ -434,6 +457,8 @@ func (s *Shell) cursorRows() ([]kit.MenuItem, []barMenuRow) {
 			Tip: kit.Tip{Name: c.name, Desc: c.desc}})
 		rows = append(rows, barMenuRow{pick: func() { s.pickCursor(id) }})
 	}
+	items = append(items, kit.MenuItem{}, kit.MenuItem{Label: holdTipName, Trailing: kit.TrailingSwitch, On: s.holdTipOn()})
+	rows = append(rows, barMenuRow{}, barMenuRow{toggle: s.toggleHoldTip})
 	return items, rows
 }
 

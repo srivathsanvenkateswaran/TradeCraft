@@ -13,6 +13,7 @@ import (
 	"tradecraft/internal/desktop/chart"
 	"tradecraft/internal/desktop/drawings"
 	"tradecraft/internal/desktop/icons"
+	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/state"
 )
 
@@ -40,7 +41,7 @@ func (ts *testShell) keptCursor() string {
 func TestCursorsFlyout(t *testing.T) {
 	ts := barShell(t, nil)
 	ts.openStrip(t, "cursor")
-	want := []string{"Cross (picked)", "Horizontal cursor", "Vertical cursor", "Dot", "Arrow", "—", "Eraser"}
+	want := []string{"Cross (picked)", "Horizontal cursor", "Vertical cursor", "Dot", "Arrow", "—", "Eraser", "—", "Values tooltip on long press"}
 	if got := ts.menuRows(); !slices.Equal(got, want) {
 		t.Errorf("the Cursors flyout is %q, want %q", got, want)
 	}
@@ -697,5 +698,31 @@ func TestRemoveTakesAHiddenVolume(t *testing.T) {
 	ts.redoKey()
 	if ts.chart.VolumeHidden {
 		t.Error("after ⌘Y the hidden row is back")
+	}
+}
+
+// The Cursors flyout ends with the switch "Values tooltip on long press", on at first (24.4). Off writes holdTip
+// false and the chart's flag follows; the menu stays open, as a switch's does.
+func TestTheSwitchInTheCursorsFlyout(t *testing.T) {
+	prefs := &memPrefs{}
+	ts := openTestShell(t, drawingsState(), prefs, image.Pt(1280, 800), 1)
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	ts.w.Frame()
+	if !ts.chart.HoldTip {
+		t.Fatal("the values tooltip is off at first")
+	}
+	ts.openStrip(t, "cursor")
+	items := ts.bar.menu.menu.Items
+	last := items[len(items)-1]
+	if last.Label != holdTipName || last.Trailing != kit.TrailingSwitch || !last.On {
+		t.Fatalf("the flyout's last row is %+v", last)
+	}
+	ts.pickRow(t, "cursor", holdTipName)
+	if ts.chart.HoldTip || !ts.barMenuOpen("cursor") {
+		t.Errorf("after the switch: the chart's flag %v, the menu open %v", ts.chart.HoldTip, ts.barMenuOpen("cursor"))
+	}
+	ts.Close()
+	if b, _ := prefs.saved(); !strings.Contains(string(b), `"holdTip":false`) {
+		t.Errorf("the preferences are %s", b)
 	}
 }
