@@ -1987,7 +1987,7 @@ Left as found: the magnet off with Strong as its stored mode, Keep drawing, Lock
 | Third group | line at y 485; Magnet 492, Keep drawing 530, Lock 568, Hide 606 |
 | Fourth group | line at y 650; Remove 657 |
 | Bottom | empty: the last group (26 high at y 774) has no button. The visitor's page has no Object tree or favourites button in this column |
-| Flyout arrow | a strip 11 × 34 at x 41, 2 below the button's top, radius 4px 0 0 4px, on the eight groups and on Magnet, Lock, Hide and Remove; opacity 0 until the pointer is on the button. Chevron 4 × 7 at x 44.5 in #8c8c8c / #000, which moves 1 px right while the pointer is on the strip |
+| Flyout arrow | a strip 11 × 34 at x 41, 2 below the button's top, radius 4px 0 0 4px, on the eight groups and on Magnet, Lock, Hide and Remove; opacity 0 until the pointer is on the button. Chevron 4 × 7 at x 44.5 in #8c8c8c / #000, which moves 1 px right while the pointer is on the strip. Read again by pixel on 2026-12-09 (the comparison of 24.11): 4 × 6, x 44 to 47 and y 16 to 21 below the button's top, its brightest pixel #696969 in the dark theme |
 
 ### 24.2 A button's states (CSS, the button's `::before`: 34 × 34 at x 9 and 2 below the button's top, radius 6px)
 
@@ -2000,7 +2000,7 @@ Left as found: the magnet off with Strong as its stored mode, Keep drawing, Lock
 | A group whose flyout is open | #303030 / #ebebeb, and its arrow strip #222222 / #f2f2f2 | same |
 | A toggle that is on (Magnet, Keep drawing, Lock, Hide; `aria-pressed="true"`) | #f2f2f2 / #222222 | #000 / #fff |
 | That toggle under the pointer | #dbdbdb / #464646 | #000 / #fff |
-| The arrow strip under the pointer | the strip's own fill #222222 / #f2f2f2 | chevron as above |
+| The arrow strip under the pointer | the strip's own fill #222222 / #f2f2f2, and only the strip (x 41 to 51): the button's square stays as it was, #303030 on an active button (2026-12-09, the comparison of 24.11) | chevron as above |
 
 Seen by clicking (beh): Measure and Zoom in take the active square while armed and the Cross button gets it back after the second click or Esc. A group button shows the tool last picked from its flyout, name and icon (Cross became Dot, Arrow and so on). Lock's label becomes "Unlock drawings and indicators" and Hide's "Show all drawings" while on.
 

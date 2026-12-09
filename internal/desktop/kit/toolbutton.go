@@ -48,10 +48,11 @@ const (
 	toolStripX      unit.Dp = 41
 	toolStripWidth  unit.Dp = 11
 	toolStripRadius unit.Dp = 4
-	// The chevron in it: 4 × 7 at x 44.5, 1 dp further right while the pointer is on the strip.
-	toolChevronX float32 = 44.5
+	// The chevron in it: 4 × 6 at x 44 (24.1 says 4 × 7 at 44.5; the comparison with tradingview.com drew
+	// it at x 44 to 47 and 6 rows high), 1 dp further right while the pointer is on the strip.
+	toolChevronX float32 = 44
 	toolChevronW float32 = 4
-	toolChevronH float32 = 7
+	toolChevronH float32 = 6
 )
 
 // anchor is the whole box, strip and all.
@@ -84,9 +85,10 @@ func (b *ToolButton) stripShown() bool {
 	return b.hasStrip() && (b.Hovered() || b.Open || b.arrow.Focused())
 }
 
-// square is the fill behind the icon, and the icon's colour.
+// square is the fill behind the icon, and the icon's colour. The pointer on the strip fills the strip alone:
+// the square stays as it is (the comparison with tradingview.com).
 func (b *ToolButton) square(th *Theme) (fill, icon color.NRGBA) {
-	hot := b.Hovered() && !b.Open
+	hot := b.main.Hovered() && !b.Open
 	held := b.main.pressed && b.main.hovered
 	icon = th.Text
 	switch {
@@ -169,7 +171,7 @@ func (b *ToolButton) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
 	return layout.Dimensions{Size: size}
 }
 
-// chevron strokes a chevron that points right, 4 × 7 dp with its left edge x dp into a box h dp high, in
+// chevron strokes a chevron that points right, 4 × 6 dp with its left edge x dp into a box h dp high, in
 // the middle of its height, with a line of 1 dp.
 func chevron(gtx layout.Context, x, h float32, col color.NRGBA) {
 	s := gtx.Metric.PxPerDp

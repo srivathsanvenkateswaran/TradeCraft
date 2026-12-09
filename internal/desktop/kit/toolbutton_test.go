@@ -185,3 +185,10 @@ func TestToolButtonTabStops(t *testing.T) {
 		t.Error("Enter didn't press the strip alone")
 	}
 }
+
+// The chevron is 4 × 6 dp (the comparison with tradingview.com: x 44 to 47, 6 rows in the strip's middle).
+func TestTheChevronsSize(t *testing.T) {
+	if toolChevronW != 4 || toolChevronH != 6 {
+		t.Errorf("the chevron is %v × %v", toolChevronW, toolChevronH)
+	}
+}
