@@ -221,3 +221,15 @@ test("Remove all keeps locked drawings and those the page doesn't show", () => {
     ["locked", "hidden", "x", "r1", null],
   );
 });
+
+test("a selected locked drawing has no handles", () => {
+  for (const [more, handles] of [[{}, 2], [{ locked: false }, 2], [{ locked: true }, 0]]) {
+    const d = trend(more);
+    const l = layer([d]);
+    l.selected = d;
+    const { ctx, calls } = context();
+    l.draw(ctx, size);
+    assert.equal(calls.arc || 0, handles, JSON.stringify(more));
+    assert.ok(calls.stroke, "the line isn't drawn");
+  }
+});

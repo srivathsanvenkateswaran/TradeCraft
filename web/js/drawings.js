@@ -416,7 +416,8 @@ export class DrawingLayer {
       default:
         break;
     }
-    if (active) {
+    // A locked drawing shows no handles while it is selected, as on TradingView: they can't be dragged.
+    if (active && d.locked !== true) {
       ctx.fillStyle = "#fff";
       ctx.strokeStyle = color;
       ctx.lineWidth = 1.5;
