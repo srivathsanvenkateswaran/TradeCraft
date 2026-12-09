@@ -8,48 +8,46 @@ a limit.
 
 ## Results
 
-2026-12-09, 04:57 to 05:05 IST, commit cdcef42, the reference Mac at a load of about 3: a Firefox tab of the owner's
-held one core all the time. Chrome 158 was driven by Playwright with the page set to 1280 × 800 at 2×. Every number
-is the median of five runs. Firefox and Safari aren't measured yet.
-
-The size, the pans and idle were measured again the same day, 08:34 to 08:38 IST, at commit 11d6f93 and a load of
-about 3, after the work in [What a frame costs](#what-a-frame-costs) and after the axes, the volume and the first view
-became tradingview.com's. Decoding and `Update` are 3103260's, 05:45 to 05:49 IST, and the two rows about the first
-chart cdcef42's.
+2026-12-09, 10:06 to 10:12 IST, commit 2942a00, the last commit of stage 1c that changes the page, on the reference Mac at a
+load of about 2: a Firefox tab of the owner's held one core all the time. Chrome 158 was driven by Playwright with the page
+set to 1280 × 800 at 2×. Every number is the median of five runs. Firefox and Safari aren't measured yet.
 
 | | Limit in Chrome | Chrome | Firefox | Safari |
 | --- | --- | ---: | ---: | ---: |
 | Version | | 158 | | |
-| Size of the program with gzip (`build.json`) | 8,000,000 bytes | 5,409,833 | | |
-| First chart, first visit, median of five | 2,000 ms | 249 ms | | |
-| First chart, cached, median of five | 1,000 ms | 253 ms | | |
+| Size of the program with gzip (`build.json`) | 8,000,000 bytes | 5,412,287 | | |
+| First chart, first visit, median of five | 2,000 ms | 233 ms | | |
+| First chart, cached, median of five | 1,000 ms | 252 ms | | |
 | Panning 1,280 candles | 55 fps | 60.1 fps | | |
 | Idle for 10 s, EMA 21 and RSI on the chart | 0 frames | 0 | | |
 
 One of the five idle runs had 1 frame. The bottom bar's clock draws one when the minute changes.
 
-The server is on the same Mac, so the first visit has no network in it: the 5.4 MB came within 70 ms. From another
-computer the download adds its own time. The first of the five first visits took 405 ms. In the other four Chrome had
-already run the program once, which `-fresh` doesn't undo.
+The server is on the same Mac, so the first visit has no network in it: the 5.4 MB came within 40 to 116 ms. From
+another computer the download adds its own time. The first of the five first visits took 417 ms. In the other four
+Chrome had already run the program once, which `-fresh` doesn't undo.
 
 Recorded, without a limit:
 
 | | Chrome | Firefox | Safari |
 | --- | ---: | ---: | ---: |
-| Panning 1,280 candles: between frames p50, p99, longest | 16.7, 18.9, 19.7 ms | | |
-| The same: build p50, p99, frame p50, p99 | 2.6, 3.6, 6.9, 8.3 ms | | |
-| Panning with EMA 21, an RSI pane and a MACD pane: fps | 60.1 | | |
-| The same: between frames p50, p99, longest | 16.7, 18.9, 30.3 ms | | |
-| The same: build p50, p99, frame p50, p99 | 5.4, 6.0, 13.0, 13.9 ms | | |
+| Panning 1,280 candles: between frames p50, p99, longest | 16.7, 18.8, 19.8 ms | | |
+| The same: build p50, p99, frame p50, p99 | 2.7, 3.7, 7.0, 8.4 ms | | |
+| Panning with EMA 21, an RSI pane and a MACD pane: fps | 60.0 | | |
+| The same: between frames p50, p99, longest | 16.7, 18.5, 31.4 ms | | |
+| The same: build p50, p99, frame p50, p99 | 5.6, 6.6, 13.2, 15.4 ms | | |
 | Panning with a custom indicator and a live bar every 2 s: fps, runs of the indicator | 58.8, 4 | | |
-| The same: between frames p50, p99, longest | 16.7, 48.4, 66.1 ms | | |
-| Decoding the answer with 50,000 bars: the first time, p50, longest | 95.0, 93.5, 95.2 ms | | |
-| `Update` of a state with 5,000 drawings: the first time, p50, longest | 33.1, 29.8, 34.2 ms | | |
-| Memory after a pan (`memoryMB`) | 42 MB, 69 MB with the indicators | | |
+| The same: between frames p50, p99, longest | 16.7, 52.9, 67.2 ms | | |
+| Decoding the answer with 50,000 bars: the first time, p50, longest | 95.1, 92.3, 96.1 ms | | |
+| `Update` of a state with 5,000 drawings: the first time, p50, longest | 32.0, 28.1, 32.8 ms | | |
+| Memory after a pan (`memoryMB`) | 43 MB, 69 MB with the indicators | | |
 | Smallest step of the clock (`clockMs`), with `?bench=pan` and with `?bench=load` | 0.005, 0.1 ms | | |
 
-`Update` took 24.5 to 26.5 ms the first time and 27 ms after that until the page drew rectangles as paths, and 33 and
-30 since. None of its code changed. In Node the 20 updates allocate 296 MB with and without the paths, and Go collects
+The earlier measurements, at cdcef42 (the first chart), 3103260 (decoding and `Update`) and 11d6f93 (the pans), had
+249 and 253 ms for the first chart, 60.1 fps for both pans, and the same decoding and `Update` within a few ms.
+
+`Update` took 24.5 to 26.5 ms the first time and 27 ms after that until the page drew rectangles as paths, and 32 and
+28 since. None of its code changed. In Node the 20 updates allocate 296 MB with and without the paths, and Go collects
 garbage 10 or 11 times during them. The first `Update` takes 22 to 26 ms without a collection and 36 to 38 with one. What
 the drawing leaves in memory decides where the first collection falls. The same wasn't traced in Chrome.
 
