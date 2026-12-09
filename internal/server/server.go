@@ -288,7 +288,7 @@ func ReadText(r *http.Request, limit int64) (string, error) {
 // ---------- the front door ----------
 
 // ServeHTTP checks the address the caller typed, lets a browser on another machine in only once it is
-// paired (pairing.go), checks writes, then routes.
+// paired (pairing.go), checks writes, then routes. /pair and /licenses answer before the pairing gate.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !s.hostAllowed(r) {
 		sendText(w, 403, "Forbidden: TradeCraft only answers to this computer.")
@@ -296,6 +296,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == "/pair" || strings.HasPrefix(r.URL.Path, "/pair/") {
 		s.servePair(w, r)
+		return
+	}
+	if r.URL.Path == "/licenses" { // public: the third-party licences (routes_licenses.go)
+		serveLicenses(w, r)
 		return
 	}
 	r, stop, ok := s.gate(w, r)

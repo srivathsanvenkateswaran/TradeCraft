@@ -48,6 +48,7 @@ jobs:
       PACKAGES: >-
         ./internal/paths/... ./internal/state/... ./internal/filelock/... ./internal/instance/...
         ./internal/server/... ./internal/cli/... ./cmd/tradecraft/... ./internal/version/...
+        ./build/notices/... ./internal/notices/...
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -60,6 +61,11 @@ jobs:
           node-version: 22
       - name: Test the browser UI's saving
         run: node --test "web/test/*.test.mjs"
+      # Fails when a dependency changed and the notices weren't regenerated, when a licence can't be named,
+      # or when one isn't on the allowed list; the message says what to do. It also downloads every module
+      # the releases link, which the notices tests then read without the network.
+      - name: Check the third-party notices
+        run: go run ./build/notices -check
       - run: go vet $PACKAGES
       - run: go test $PACKAGES
       - run: go test -race ./internal/state/...

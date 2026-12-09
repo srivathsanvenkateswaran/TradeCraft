@@ -1,0 +1,382 @@
+package main
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"tradecraft/internal/notices"
+)
+
+// root is the repository.
+func root(t *testing.T) string {
+	t.Helper()
+	r, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+// offline keeps go list off the network: the tests read the module cache only.
+var offline = []string{"GOPROXY=off", "GOFLAGS=-mod=readonly"}
+
+// linked is what go list says the released binaries link, listed once for all the tests.
+var linked = sync.OnceValues(func() ([]Package, error) {
+	r, err := filepath.Abs("../..")
+	if err != nil {
+		return nil, err
+	}
+	return listPackages(Config{Root: r, Targets: Targets, Env: offline})
+})
+
+func linkedPackages(t *testing.T) []Package {
+	t.Helper()
+	pkgs, err := linked()
+	if err != nil {
+		t.Fatalf("%v\nThe tests read the module cache without the network: run go mod download first.", err)
+	}
+	return pkgs
+}
+
+// generated is the notices file as the generator writes it now.
+var generated = sync.OnceValues(func() (string, error) {
+	r, err := filepath.Abs("../..")
+	if err != nil {
+		return "", err
+	}
+	return Generate(Config{Root: r, Targets: Targets, Packages: linked})
+})
+
+// sectionOf is the part of the notices file about one module or extra.
+func sectionOf(t *testing.T, text, module string) string {
+	t.Helper()
+	parts := strings.Split(text, "\n"+rule+"\n")
+	for i := 1; i+1 < len(parts); i += 2 {
+		if head := parts[i]; strings.HasPrefix(head, module+" ") {
+			return head + "\n" + parts[i+1]
+		}
+	}
+	t.Fatalf("the notices have no section for %s", module)
+	return ""
+}
+
+func ptr(s string) *string { return &s }
+
+// fixtures is made-up modules in testdata, as go list would report their packages.
+func fixtures(t *testing.T, pkgs ...[3]string) func() ([]Package, error) {
+	t.Helper()
+	td, err := filepath.Abs("testdata")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return func() ([]Package, error) {
+		var out []Package
+		for _, p := range pkgs { // module folder in testdata, package folder in it, binary
+			modDir := filepath.Join(td, p[0])
+			out = append(out, Package{Binary: p[2], Dir: filepath.Join(modDir, filepath.FromSlash(p[1])),
+				Module: "example.com/" + p[0], Version: "v1.0.0", ModuleDir: modDir})
+		}
+		return out, nil
+	}
+}
+
+// The checked-in file, embedded in every binary, is what the generator writes from today's module graph.
+func TestNoticesAreCurrent(t *testing.T) {
+	want, err := generated()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := firstDiff(notices.Text(), want); d != "" {
+		t.Fatalf("internal/notices/THIRD_PARTY_NOTICES.txt is out of date (%s).\nRun go run ./build/notices and commit the file.", d)
+	}
+	// What -check reads is the same file.
+	dir := t.TempDir()
+	out := filepath.Join(dir, "notices.txt")
+	if err := os.WriteFile(out, []byte(want), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(root(t), outFile))
+	if err != nil || string(b) != notices.Text() {
+		t.Fatalf("the embedded text isn't %s: %v", outFile, err)
+	}
+}
+
+// No licence ships as "unknown": the index names every module, and a licence the matcher can't name stops
+// the generator, naming the module and saying what to do, until overrides.txt names it.
+func TestEveryLicenceIsNamed(t *testing.T) {
+	mods := notices.Modules()
+	if len(mods) < 20 {
+		t.Fatalf("the index has %d modules", len(mods))
+	}
+	for _, m := range mods {
+		if m.License == "" || strings.Contains(strings.ToLower(m.License), "unknown") {
+			t.Errorf("%s %s: licence %q", m.Path, m.Version, m.License)
+		}
+		if _, err := identifiers(m.License); err != nil {
+			t.Errorf("%s: %v", m.Path, err)
+		}
+	}
+
+	// Without the overrides, the MCP SDK's transition notice and goja's Lucent notice have no name.
+	_, err := Generate(Config{Root: root(t), Packages: linked, Overrides: ptr("")})
+	if err == nil {
+		t.Fatal("the generator named every licence without its overrides")
+	}
+	for _, want := range []string{
+		"github.com/modelcontextprotocol/go-sdk v1.9.0: can't name the licence in LICENSE",
+		"doesn't say whether they combine with AND or OR",
+		"`github.com/modelcontextprotocol/go-sdk/LICENSE <SPDX expression> # <why>`",
+		"github.com/dop251/goja/ftoa/LICENSE_LUCENE",
+		overridesFile,
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the error doesn't say %q:\n%v", want, err)
+		}
+	}
+
+	// A made-up module whose licence nobody can name.
+	_, err = Generate(Config{Root: root(t), Packages: fixtures(t, [3]string{"unnamed", ".", "tradecraft"}), Overrides: ptr("")})
+	if err == nil || !strings.Contains(err.Error(), "example.com/unnamed v1.0.0: can't name the licence in LICENSE: it matches none") {
+		t.Errorf("an unnamed licence: %v", err)
+	}
+	// Named by an override, with its reason, it goes through.
+	text, err := Generate(Config{Root: root(t), Packages: fixtures(t, [3]string{"unnamed", ".", "tradecraft"}),
+		Overrides: ptr("example.com/unnamed MIT # a test\n")})
+	if err != nil || !strings.Contains(text, "\nexample.com/unnamed v1.0.0 MIT\n") {
+		t.Errorf("with an override: %v", err)
+	}
+	// A module with no licence file at all.
+	_, err = Generate(Config{Root: root(t), Packages: fixtures(t, [3]string{"nothing", ".", "tradecraft"}), Overrides: ptr("")})
+	if err == nil || !strings.Contains(err.Error(), "example.com/nothing v1.0.0 has no licence file") {
+		t.Errorf("no licence file: %v", err)
+	}
+	// An override that no module needs any more.
+	_, err = Generate(Config{Root: root(t), Packages: fixtures(t, [3]string{"example", ".", "tradecraft"}),
+		Overrides: ptr("example.com/gone MIT # it was needed once\n")})
+	if err == nil || !strings.Contains(err.Error(), "names example.com/gone, which no linked module has: remove the line") {
+		t.Errorf("a stale override: %v", err)
+	}
+}
+
+// Every identifier in the index is on the allowed list, and a licence that isn't (copyleft, pulled in by a
+// new dependency) stops the generator, naming it.
+func TestEveryLicenceIsAllowed(t *testing.T) {
+	for _, m := range notices.Modules() {
+		if bad := disallowed(m.License); len(bad) > 0 {
+			t.Errorf("%s %s: %v isn't allowed", m.Path, m.Version, bad)
+		}
+	}
+	_, err := Generate(Config{Root: root(t), Packages: fixtures(t, [3]string{"gpl", ".", "tradecraft-server"}), Overrides: ptr("")})
+	if err == nil || !strings.Contains(err.Error(), "example.com/gpl v1.0.0 is licensed GPL-3.0-only, and GPL-3.0-only isn't on the allowed list") {
+		t.Errorf("a GPL module: %v", err)
+	}
+	// An override can't sneak one in either.
+	_, err = Generate(Config{Root: root(t), Packages: fixtures(t, [3]string{"unnamed", ".", "tradecraft"}),
+		Overrides: ptr("example.com/unnamed MIT OR LGPL-2.1-only # a test\n")})
+	if err == nil || !strings.Contains(err.Error(), "LGPL-2.1-only isn't on the allowed list") {
+		t.Errorf("an override to LGPL: %v", err)
+	}
+}
+
+// A file that offers a choice keeps the expression that says so, not one of its parts.
+func TestDualLicencesKeepTheirExpression(t *testing.T) {
+	byPath := map[string]string{}
+	for _, m := range notices.Modules() {
+		byPath[m.Path] = m.License
+	}
+	if got := byPath["gioui.org"]; got != "Unlicense OR MIT" {
+		t.Errorf("gioui.org is %q", got)
+	}
+	// go-text's own files are Unlicense OR BSD-3-Clause; the HarfBuzz port in it is MIT.
+	if got := byPath["github.com/go-text/typesetting"]; got != "(Unlicense OR BSD-3-Clause) AND MIT" {
+		t.Errorf("github.com/go-text/typesetting is %q", got)
+	}
+	if s := sectionOf(t, notices.Text(), "github.com/go-text/typesetting"); !strings.Contains(s, "\n--- LICENSE (Unlicense OR BSD-3-Clause) ---\n") {
+		t.Errorf("go-text's LICENSE isn't labelled with its expression:\n%.300s", s)
+	}
+	if got := and([]string{"Unlicense OR BSD-3-Clause", "MIT", "MIT"}); got != "(Unlicense OR BSD-3-Clause) AND MIT" {
+		t.Errorf("and = %q", got)
+	}
+}
+
+// A licence beside the code it covers comes with that code's package, under its path in the module, and
+// only when the package is linked.
+func TestNestedLicencesAreIncluded(t *testing.T) {
+	text := notices.Text()
+	for module, files := range map[string][]string{
+		"github.com/go-text/typesetting": {"harfbuzz/LICENSE (MIT)"},
+		"github.com/dop251/goja":         {"ftoa/LICENSE_LUCENE (HPND)", "ftoa/internal/fast/LICENSE_V8 (BSD-3-Clause)"},
+		"github.com/evanw/esbuild":       {"internal/xxhash/LICENSE.txt (MIT)"},
+	} {
+		s := sectionOf(t, text, module)
+		for _, f := range files {
+			if !strings.Contains(s, "\n--- "+f+" ---\n") {
+				t.Errorf("%s has no %s", module, f)
+			}
+		}
+	}
+	// pprof's third_party/svgpan isn't linked, nor are esbuild's npm folders.
+	if strings.Contains(text, "svgpan") || strings.Contains(text, "npm/") {
+		t.Error("a licence of a package that isn't linked is in the notices")
+	}
+
+	with, err := Generate(Config{Root: root(t), Overrides: ptr(""), Packages: fixtures(t,
+		[3]string{"example", ".", "tradecraft"}, [3]string{"example", "nested", "tradecraft-cli"})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := sectionOf(t, with, "example.com/example")
+	if !strings.Contains(s, "\n--- nested/LICENSE_V8 (BSD-3-Clause) ---\n") || !strings.Contains(s, "Licence: MIT AND BSD-3-Clause\nLinked into: tradecraft, tradecraft-cli\n") {
+		t.Errorf("with the nested package linked:\n%s", s)
+	}
+	without, err := Generate(Config{Root: root(t), Overrides: ptr(""), Packages: fixtures(t, [3]string{"example", ".", "tradecraft"})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := sectionOf(t, without, "example.com/example"); strings.Contains(s, "LICENSE_V8") || !strings.Contains(s, "Licence: MIT\n") {
+		t.Errorf("without the nested package linked:\n%s", s)
+	}
+}
+
+// A file's SPDX-License-Identifier line names it, whatever text follows.
+func TestAnSPDXLineWins(t *testing.T) {
+	b, err := os.ReadFile("testdata/spdx/LICENSE")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if expr, why := name(string(b)); expr != "MIT" {
+		t.Errorf("the ISC text under an MIT line is %q (%s)", expr, why)
+	}
+	if expr, _ := name(strings.Replace(string(b), "SPDX-License-Identifier: MIT\n", "", 1)); expr != "ISC" {
+		t.Errorf("without the line it is %q", expr)
+	}
+	for text, want := range map[string]string{
+		"// SPDX-License-Identifier: Apache-2.0 OR MIT\n":             "Apache-2.0 OR MIT",
+		"/* SPDX-License-Identifier: (MIT OR Unlicense) AND ISC */\n": "(MIT OR Unlicense) AND ISC",
+		"SPDX-License-Identifier: MIT OR\n":                           "",
+	} {
+		if got, _ := name(text); got != want {
+			t.Errorf("%q names %q, want %q", text, got, want)
+		}
+	}
+}
+
+// Each override says why: an override without a reason is a licence nobody checked.
+func TestOverridesNeedAReason(t *testing.T) {
+	for text, want := range map[string]string{
+		"example.com/x MIT\n":                  "example.com/x has no reason",
+		"example.com/x MIT #\n":                "example.com/x has no reason",
+		"example.com/x # why\n":                "example.com/x has no licence",
+		"example.com/x MIT AND # why\n":        "isn't an SPDX expression",
+		"a MIT # one\n\n# note\na ISC # two\n": "a is also on line 1",
+	} {
+		if _, err := readOverrides(text); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: %v, want %q", text, err, want)
+		}
+	}
+	o, err := readOverrides("# a comment\n\nexample.com/x MIT AND Apache-2.0 # both texts\n")
+	if err != nil || o["example.com/x"].expr != "MIT AND Apache-2.0" || o["example.com/x"].reason != "both texts" {
+		t.Errorf("a good line: %v %+v", err, o["example.com/x"])
+	}
+	b, err := os.ReadFile(filepath.Join(root(t), overridesFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	o, err = readOverrides(string(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := o["github.com/modelcontextprotocol/go-sdk"]; m == nil || m.expr != "MIT AND Apache-2.0" {
+		t.Errorf("the MCP SDK's override: %+v", m)
+	}
+}
+
+// Modules only one system links are in: the release builds every system's binaries.
+func TestPlatformModulesAreIncluded(t *testing.T) {
+	s := sectionOf(t, notices.Text(), "github.com/godbus/dbus/v5") // Linux's desktop app only
+	if !strings.Contains(s, "Linked into: tradecraft\n") {
+		t.Errorf("godbus:\n%.300s", s)
+	}
+	pkgs := linkedPackages(t)
+	if !slices.ContainsFunc(pkgs, func(p Package) bool { return p.Module == "github.com/godbus/dbus/v5" }) {
+		t.Error("go list found no godbus package")
+	}
+	// Stage 4's key store adds github.com/danieljoos/wincred for Windows; once it is in go.mod, it must be here.
+	if b, _ := os.ReadFile(filepath.Join(root(t), "go.mod")); strings.Contains(string(b), "github.com/danieljoos/wincred") {
+		sectionOf(t, notices.Text(), "github.com/danieljoos/wincred")
+	}
+}
+
+// The parts that aren't Go modules are in, each file under its path in the repository.
+func TestTheExtrasAreIncluded(t *testing.T) {
+	text := notices.Text()
+	for module, files := range map[string][]string{
+		"go":                 {"build/notices/extra/go.LICENSE (BSD-3-Clause)"},
+		"inter":              {"internal/desktop/fonts/OFL.txt (OFL-1.1)"},
+		"lightweight-charts": {"web/vendor/lightweight-charts.LICENSE (Apache-2.0)", "web/vendor/lightweight-charts.NOTICE (notice)"},
+		"quant-terminal":     {"quant-terminal/LICENSE (MIT)", "quant-terminal/NOTICE (notice)"},
+	} {
+		s := sectionOf(t, text, module)
+		for _, f := range files {
+			if !strings.Contains(s, "\n--- "+f+" ---\n") {
+				t.Errorf("%s has no %s", module, f)
+			}
+		}
+	}
+	if s := sectionOf(t, text, "go"); !strings.HasPrefix(s, "go go1.") {
+		t.Errorf("Go's section starts %.40q", s)
+	}
+	if !strings.Contains(sectionOf(t, text, "lightweight-charts"), "TradingView Lightweight Charts™\nCopyright") {
+		t.Error("Lightweight Charts' upstream NOTICE isn't quoted")
+	}
+	// go.LICENSE is the installed Go's LICENSE, where the install keeps it.
+	out, err := exec.Command("go", "env", "GOROOT").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	goroot := strings.TrimSpace(string(out))
+	ours, err := os.ReadFile(filepath.Join(root(t), "build/notices/extra/go.LICENSE"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{filepath.Join(goroot, "LICENSE"), filepath.Join(goroot, "..", "LICENSE")} {
+		if b, err := os.ReadFile(p); err == nil {
+			if string(b) != string(ours) {
+				t.Errorf("build/notices/extra/go.LICENSE differs from %s: copy Go's LICENSE there", p)
+			}
+			return
+		}
+	}
+	t.Logf("no LICENSE found at %s or above it", goroot)
+}
+
+// Every canonical text names itself, with its placeholders filled and its optional parts present or not;
+// two texts in one file, or a text with more terms, are not named.
+func TestCanonicalTexts(t *testing.T) {
+	for _, id := range order {
+		b, err := texts.ReadFile("texts/" + id + ".txt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		full := strings.ReplaceAll(strings.ReplaceAll(string(b), "\n<<optional>>\n", "\n\n"), "<<>>", "Example Holder Inc.")
+		required := strings.ReplaceAll(strings.Split(string(b), "\n<<optional>>\n")[0], "<<>>", "the authors")
+		for _, text := range []string{full, required, "Copyright (c) 2026 Someone\n\n" + required} {
+			if got, why := name(text); got != id {
+				t.Errorf("%s names as %q: %s", id, got, why)
+			}
+		}
+	}
+	mit, _ := texts.ReadFile("texts/MIT.txt")
+	apache, _ := texts.ReadFile("texts/Apache-2.0.txt")
+	if got, why := name(string(mit) + "\n" + strings.Split(string(apache), "\n<<optional>>\n")[0]); got != "" || !strings.Contains(why, "MIT") {
+		t.Errorf("MIT and Apache-2.0 together name as %q (%s)", got, why)
+	}
+	if got, why := name(string(mit) + "\nThe Software may not be used by anyone for anything commercial, in any country, on any day.\n"); got != "" || !strings.Contains(why, "more words") {
+		t.Errorf("MIT with more terms names as %q (%s)", got, why)
+	}
+}
