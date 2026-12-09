@@ -2286,8 +2286,6 @@ So the distance is a price, the same for target and stop (risk/reward 1): 20% of
 
 `https://www.tradingview.com/chart/?symbol=BINANCE%3ABTCUSDT&interval=60`, Chrome (Playwright MCP), dark, not signed in, after a click on the chart so that no field had the focus (`document.activeElement` was `BODY`). Each key was pressed once, and a listener on `window`, added after the page's own, read the `keydown`'s `defaultPrevented` at once and 150 ms later (the two never differed). A page that cancels a key keeps the browser from doing what it does with it: scrolling, moving the focus, going back, Firefox's quick find.
 
-Sections 24 and 25 (the drawing toolbar and its tools) are on `main` and not on this branch yet.
-
 | Key | Cancelled | What the page did |
 |---|---|---|
 | a letter (`e`) | no | symbol search opened with the letter in its field: the page moves the focus to the field in its `keydown`, and the browser types the letter into it |
