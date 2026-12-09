@@ -227,7 +227,7 @@ func rangeScene(a, b Point, sp Space, lk rangeLook, out *Scene) {
 		out.Lines = append(out.Lines, arrow)
 	}
 
-	st := StatsOf(sp, a, b)
+	st := statsOf(sp, a, b, lk.Time) // the volume only for the volume line
 	var lines []string
 	if lk.Price {
 		lines = append(lines, st.PriceLine(sp))

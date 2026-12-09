@@ -245,3 +245,26 @@ func infoOf(t *testing.T, id string) *Info {
 	}
 	return info
 }
+
+// countingSpace is a Space that counts the bars read.
+type countingSpace struct {
+	Linear
+	reads *int
+}
+
+func (c countingSpace) Bar(i int) (series.Candle, bool) { *c.reads++; return c.Linear.Bar(i) }
+
+// A Price range reads no bars when it is built: it shows no volume. A Date range reads those it spans.
+func TestAPriceRangeSumsNoVolume(t *testing.T) {
+	reads := 0
+	sp := countingSpace{daySpace(days(60, func(int) float64 { return 1 })), &reads}
+	a, b := Point{5 * 86400, 60000}, Point{38 * 86400, 61000}
+	sceneOf(drawingOf(t, "pricerange", nil, a, b), sp, Look{})
+	if reads != 0 {
+		t.Errorf("a Price range read %d bars", reads)
+	}
+	sceneOf(drawingOf(t, "daterange", nil, a, b), sp, Look{})
+	if reads != 34 {
+		t.Errorf("a Date range read %d bars, want the 34 it spans", reads)
+	}
+}

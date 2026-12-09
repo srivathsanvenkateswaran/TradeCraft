@@ -17,7 +17,11 @@ type Stats struct {
 }
 
 // StatsOf is the way from a to b in sp. Without bars it has the change alone.
-func StatsOf(sp Space, a, b Point) Stats {
+func StatsOf(sp Space, a, b Point) Stats { return statsOf(sp, a, b, true) }
+
+// statsOf is StatsOf, with the volume only when volume is set: summing it reads every bar between the
+// points, which a range that doesn't show it needn't do in every build.
+func statsOf(sp Space, a, b Point, volume bool) Stats {
 	s := Stats{Change: b.Price - a.Price, Seconds: b.Time - a.Time}
 	if a.Price != 0 {
 		s.Percent = s.Change / math.Abs(a.Price) * 100
@@ -33,6 +37,9 @@ func StatsOf(sp Space, a, b Point) Stats {
 	}
 	from, to := int(math.Round(ia)), int(math.Round(ib))
 	s.Bars = to - from
+	if !volume {
+		return s
+	}
 	// The bars the chart has between them; past either end there are none to count.
 	for i := max(min(from, to), 0); i <= max(from, to); i++ {
 		bar, ok := sp.Bar(i)
