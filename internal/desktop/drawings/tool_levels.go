@@ -4,6 +4,7 @@ import (
 	"image/color"
 	"slices"
 	"strconv"
+	"strings"
 
 	"tradecraft/internal/state"
 )
@@ -175,12 +176,25 @@ func setChannel(d *Drawing, sp Space, a, b Point, off float64) {
 //   - "style.levels.*.color": a Fib retracement's colour button (30.4). It reads as the colours of the levels
 //     that are on, in their order, a []color.NRGBA for the button's gradient; a color.NRGBA written to it
 //     becomes every level's colour, those that are off too, and the diagonal's (`color`).
+//   - "style.levels": how many level rows a Fib's dialog has (RowLevels), an int: the saved levels', or 24.
+//   - "style.levels.N.visible", "style.levels.N.value", "style.levels.N.color": row N's check (a bool), its
+//     number (a float64, or nil for a saved level without one) and its colour (a color.NRGBA), read from the
+//     saved levels or the default list. The first write of any of them on a Fib without saved levels writes
+//     the default list first (25.4: the levels are written, all 24, when the user changes one).
+//   - "colorVisible": a Fib's Trend line check (a bool). Unticked, the diagonal's colour has an alpha of 0 (P);
+//     ticked, it is opaque again.
 
-// KeyValue is the value of key for d, and false for a key this file doesn't have.
+// KeyValue is the value of key for d, and false for a key d's tool doesn't have here.
 func KeyValue(d *Drawing, key string) (any, bool) {
+	tool := ""
+	if d.Info != nil {
+		tool = d.Info.ID
+	}
 	switch {
-	case key == "offset" && d.Info != nil && d.Info.ID == "channel" && len(d.Points) >= 3:
+	case tool == "channel" && key == "offset" && len(d.Points) >= 3:
 		return channelOffset(d.Points), true
+	case tool != "fib":
+		return nil, false
 	case key == "style.levels.*.color":
 		var out []color.NRGBA
 		for _, l := range d.Style().Levels {
@@ -189,14 +203,70 @@ func KeyValue(d *Drawing, key string) (any, bool) {
 			}
 		}
 		return out, true
+	case key == "style.levels":
+		if d.Raw.Style != nil && d.Raw.Style.Levels != nil {
+			return len(d.Raw.Style.Levels), true
+		}
+		return len(fibLevels), true
+	case key == "colorVisible":
+		return d.Style().Line.A != 0, true
+	}
+	if i, part, ok := levelKey(key); ok {
+		var l state.FibLevel
+		switch {
+		case d.Raw.Style != nil && d.Raw.Style.Levels != nil:
+			if i >= len(d.Raw.Style.Levels) {
+				return nil, false
+			}
+			l = d.Raw.Style.Levels[i]
+		case i < len(fibLevels):
+			lv := DefaultFibLevels()[i]
+			l = state.FibLevel{Value: new(lv.Value), Visible: new(lv.Visible), Color: new(FormatColor(lv.Color))}
+		default:
+			return nil, false
+		}
+		lv, hasValue := readLevel(l, DefaultFibLevels(), d.Style().Line)
+		switch part {
+		case "visible":
+			return lv.Visible, true
+		case "value":
+			if !hasValue {
+				return nil, true
+			}
+			return lv.Value, true
+		case "color":
+			return lv.Color, true
+		}
 	}
 	return nil, false
 }
 
-// SetKey writes v to key in raw, and is false for a key this file doesn't have or a value of the wrong kind.
+// levelKey reads "style.levels.N.visible", "style.levels.N.value" and "style.levels.N.color".
+func levelKey(key string) (i int, part string, ok bool) {
+	rest, ok := strings.CutPrefix(key, "style.levels.")
+	if !ok {
+		return 0, "", false
+	}
+	n, part, ok := strings.Cut(rest, ".")
+	if !ok || part != "visible" && part != "value" && part != "color" {
+		return 0, "", false
+	}
+	i, err := strconv.Atoi(n)
+	if err != nil || i < 0 {
+		return 0, "", false
+	}
+	return i, part, true
+}
+
+// SetKey writes v to key in raw, and is false for a key raw's tool doesn't have here or a value of the wrong
+// kind, leaving raw as it was.
 func SetKey(raw *state.Drawing, key string, v any) bool {
+	tool := ""
+	if raw.Type != nil {
+		tool = *raw.Type
+	}
 	switch {
-	case key == "offset":
+	case tool == "channel" && key == "offset":
 		f, ok := v.(float64)
 		if !ok || !finite(f) || len(raw.Points) < 3 {
 			return false
@@ -211,6 +281,8 @@ func SetKey(raw *state.Drawing, key string, v any) bool {
 		}
 		raw.Points = d.Raw.Points
 		return true
+	case tool != "fib":
+		return false
 	case key == "style.levels.*.color":
 		c, ok := v.(color.NRGBA)
 		if !ok {
@@ -223,8 +295,59 @@ func SetKey(raw *state.Drawing, key string, v any) bool {
 		}
 		raw.Color = new(text)
 		return true
+	case key == "colorVisible":
+		on, ok := v.(bool)
+		if !ok {
+			return false
+		}
+		d, ok := Decode(*raw)
+		if !ok {
+			return false
+		}
+		c := d.Style().Line
+		c.A = 0
+		if on {
+			c.A = 0xff
+		}
+		raw.Color = new(FormatColor(c))
+		return true
 	}
-	return false
+	i, part, ok := levelKey(key)
+	if !ok {
+		return false
+	}
+	var visible *bool
+	var value *float64
+	var colour *string
+	switch x := v.(type) {
+	case bool:
+		visible = &x
+	case float64:
+		value = &x
+	case color.NRGBA:
+		colour = new(FormatColor(x))
+	}
+	switch {
+	case part == "visible" && visible == nil, part == "value" && (value == nil || !finite(*value)), part == "color" && colour == nil:
+		return false
+	}
+	n := len(fibLevels)
+	if raw.Style != nil && raw.Style.Levels != nil {
+		n = len(raw.Style.Levels)
+	}
+	if i >= n {
+		return false
+	}
+	l := &savedLevels(raw)[i]
+	switch part {
+	case "visible":
+		l.Visible = visible
+	case "value":
+		l.Value = value
+	case "color":
+		l.Color = colour
+	}
+	return true
 }
 
 // savedLevels gives raw a style of its own with a list of levels of its own, the default list when it had
@@ -320,6 +443,20 @@ var fibBehaviour = Behaviour{
 	Toolbar: []Control{
 		{LineColor, "Line tool colors", "style.levels.*.color"},
 		{WidthMenu, "Line tool width", "style.width"},
+	},
+	// The dialog is 457 dp wide for its levels (25.5). Extend, Use one color, Background, Reverse, Prices,
+	// Levels, Labels, Text, Font size and Fib levels based on log scale aren't built (overview, decision 13),
+	// nor the levels line's style.
+	Settings: []Tab{
+		{Name: "Style", Rows: []Row{
+			{Kind: RowCheckColor, Label: "Trend line", Key: "color"},
+			{Kind: RowWidth, Label: "Levels line", Key: "style.width"},
+			{Kind: RowLevels, Label: "Levels", Key: "style.levels"},
+		}},
+		{Name: "Coordinates", Rows: []Row{
+			{Kind: RowPoint, Label: "#1", Key: "points.0"},
+			{Kind: RowPoint, Label: "#2", Key: "points.1"},
+		}},
 	},
 }
 

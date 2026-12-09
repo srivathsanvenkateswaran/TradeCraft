@@ -185,23 +185,32 @@ func (d *Drawing) readStyle() Style {
 func readLevels(saved []state.FibLevel, defaults []Level, line color.NRGBA) []Level {
 	out := make([]Level, 0, len(saved))
 	for _, l := range saved {
-		if l.Value == nil || !finite(*l.Value) {
-			continue
+		if lv, ok := readLevel(l, defaults, line); ok {
+			out = append(out, lv)
 		}
-		lv := Level{Value: *l.Value, Color: line, Visible: l.Visible == nil || *l.Visible}
-		if c, ok := parseSaved(l.Color); ok {
-			lv.Color = c
-		} else {
-			for _, d := range defaults {
-				if d.Value == lv.Value {
-					lv.Color = d.Color
-					break
-				}
-			}
-		}
-		out = append(out, lv)
 	}
 	return out
+}
+
+// readLevel is one saved level as readLevels reads it, and false when it has no finite value; its colour
+// and visibility are read either way.
+func readLevel(l state.FibLevel, defaults []Level, line color.NRGBA) (Level, bool) {
+	lv := Level{Color: line, Visible: l.Visible == nil || *l.Visible}
+	ok := l.Value != nil && finite(*l.Value)
+	if ok {
+		lv.Value = *l.Value
+	}
+	if c, good := parseSaved(l.Color); good {
+		lv.Color = c
+	} else if ok {
+		for _, d := range defaults {
+			if d.Value == lv.Value {
+				lv.Color = d.Color
+				break
+			}
+		}
+	}
+	return lv, ok
 }
 
 func parseSaved(s *string) (color.NRGBA, bool) {

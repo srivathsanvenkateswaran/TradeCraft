@@ -681,3 +681,155 @@ func TestABrowserFibGetsTradingViewsLevels(t *testing.T) {
 func TestFibFixture(t *testing.T) {
 	placedAsTheFixture(t, "v2fib0001")
 }
+
+// The Fib retracement's dialog (25.4, 25.5): Style has the Trend line's check and colour, the levels' width
+// and the 24 level rows; Coordinates has the two points. No Text tab.
+func TestFibSettings(t *testing.T) {
+	b := behaviourOf("fib")
+	if b == nil {
+		t.Fatal("Fib retracement isn't built")
+	}
+	if len(b.Settings) != 2 || b.Settings[0].Name != "Style" || b.Settings[1].Name != "Coordinates" {
+		t.Fatalf("the tabs are %+v", b.Settings)
+	}
+	style := b.Settings[0].Rows
+	want := []Row{
+		{Kind: RowCheckColor, Label: "Trend line", Key: "color"},
+		{Kind: RowWidth, Label: "Levels line", Key: "style.width"},
+		{Kind: RowLevels, Label: "Levels", Key: "style.levels"},
+	}
+	if len(style) != len(want) {
+		t.Fatalf("Style is %+v", style)
+	}
+	for i := range want {
+		if style[i].Kind != want[i].Kind || style[i].Label != want[i].Label || style[i].Key != want[i].Key {
+			t.Errorf("Style's row %d is %+v, want %+v", i, style[i], want[i])
+		}
+	}
+	coords := b.Settings[1].Rows
+	if len(coords) != 2 || coords[0].Kind != RowPoint || coords[0].Key != "points.0" || coords[1].Kind != RowPoint || coords[1].Key != "points.1" {
+		t.Errorf("Coordinates is %+v", coords)
+	}
+}
+
+// The level rows' keys: style.levels is how many rows there are, and style.levels.N.visible, .value and
+// .color are row N's, read from the saved list or the default one. Reading writes nothing.
+func TestReadingTheLevelKeys(t *testing.T) {
+	d := fibOf(t, nil, Point{10 * 3600, 70000}, Point{20 * 3600, 60000})
+	for key, want := range map[string]any{
+		"style.levels":            24,
+		"style.levels.0.value":    0.0,
+		"style.levels.3.value":    0.5,
+		"style.levels.3.color":    hex(t, "#4caf50"),
+		"style.levels.3.visible":  true,
+		"style.levels.11.value":   1.272,
+		"style.levels.11.visible": false,
+		"style.levels.23.color":   hex(t, "#089981"),
+		"colorVisible":            true,
+	} {
+		if got, ok := KeyValue(&d, key); !ok || got != want {
+			t.Errorf("%s reads %v, %v; want %v", key, got, ok, want)
+		}
+	}
+	for _, key := range []string{"style.levels.24.value", "style.levels.-1.value", "style.levels.x.value", "style.levels.0.size"} {
+		if v, ok := KeyValue(&d, key); ok {
+			t.Errorf("%s reads %v", key, v)
+		}
+	}
+	if d.Raw.Style != nil {
+		t.Error("reading wrote a style")
+	}
+
+	// A saved list: its rows, a level without a value reads as none.
+	st := &state.Style{Levels: []state.FibLevel{{Color: new("#ff0000")}, {Value: new(0.5), Visible: new(false)}}}
+	saved := fibOf(t, st, Point{10 * 3600, 70000}, Point{20 * 3600, 60000})
+	for key, want := range map[string]any{
+		"style.levels": 2, "style.levels.0.value": nil, "style.levels.0.color": color.NRGBA{0xff, 0, 0, 0xff},
+		"style.levels.0.visible": true, "style.levels.1.visible": false, "style.levels.1.color": hex(t, "#4caf50"),
+	} {
+		if got, ok := KeyValue(&saved, key); !ok || got != want {
+			t.Errorf("saved: %s reads %v, %v; want %v", key, got, ok, want)
+		}
+	}
+}
+
+// The first write of a level's key on a fib without levels writes the 24 of the default list, then the
+// change; the others keep their values, colours and visibility, and their unknown keys.
+func TestWritingTheLevelKeys(t *testing.T) {
+	raw := fibOf(t, nil, Point{10 * 3600, 70000}, Point{20 * 3600, 60000}).Raw
+	if !SetKey(&raw, "style.levels.11.visible", true) {
+		t.Fatal("SetKey of a level's visibility isn't ok")
+	}
+	if raw.Style == nil || len(raw.Style.Levels) != 24 || !*raw.Style.Levels[11].Visible || *raw.Style.Levels[11].Value != 1.272 {
+		t.Fatalf("wrote %s", written(t, raw))
+	}
+	d, _ := Decode(raw)
+	if s := sceneOf(d, fibSpace(), Look{}); len(s.Lines) != 13 {
+		t.Errorf("with 1.272 on: %d lines", len(s.Lines))
+	}
+	if !SetKey(&raw, "style.levels.3.value", 0.55) || !SetKey(&raw, "style.levels.3.color", hex(t, "#ffeb3b")) {
+		t.Fatal("SetKey of a level's value or colour isn't ok")
+	}
+	if l := raw.Style.Levels[3]; *l.Value != 0.55 || *l.Color != "#ffeb3b" || !*l.Visible {
+		t.Errorf("level 3 is %s", written(t, state.Drawing{Style: &state.Style{Levels: []state.FibLevel{l}}}))
+	}
+	if raw.Color == nil || *raw.Color != "#808080" {
+		t.Error("a level's colour changed the diagonal's")
+	}
+	for _, bad := range []struct {
+		key string
+		v   any
+	}{
+		{"style.levels.24.value", 1.0}, {"style.levels.3.value", math.NaN()}, {"style.levels.3.value", "1"},
+		{"style.levels.3.color", "#ff0000"}, {"style.levels.3.visible", 1.0}, {"style.levels.3.size", 1.0},
+	} {
+		before := written(t, raw)
+		if SetKey(&raw, bad.key, bad.v) {
+			t.Errorf("SetKey(%s, %v) is ok", bad.key, bad.v)
+		}
+		sameJSON(t, written(t, raw), before)
+	}
+
+	// A saved level's unknown keys stay through an edit of another level.
+	st := &state.Style{Levels: []state.FibLevel{
+		{Value: new(0.5), Extra: map[string]json.RawMessage{"zzz": json.RawMessage(`"keep"`)}},
+		{Value: new(0.618)},
+	}}
+	kept := fibOf(t, st, Point{10 * 3600, 70000}, Point{20 * 3600, 60000})
+	raw = kept.Raw
+	SetKey(&raw, "style.levels.1.color", hex(t, "#ffeb3b"))
+	if string(raw.Style.Levels[0].Extra["zzz"]) != `"keep"` || len(raw.Style.Levels) != 2 {
+		t.Errorf("wrote %s", written(t, raw))
+	}
+	if kept.Raw.Style.Levels[1].Color != nil {
+		t.Error("the drawing SetKey was given a copy of changed too")
+	}
+}
+
+// The Trend line's check hides the diagonal by giving its colour an alpha of 0 (P), and shows it again.
+func TestTheTrendLinesCheck(t *testing.T) {
+	raw := fibOf(t, nil, Point{10 * 3600, 70000}, Point{20 * 3600, 60000}).Raw
+	if !SetKey(&raw, "colorVisible", false) || *raw.Color != "rgba(128, 128, 128, 0)" {
+		t.Fatalf("unticked: %s", written(t, raw))
+	}
+	d, _ := Decode(raw)
+	if v, _ := KeyValue(&d, "colorVisible"); v != false {
+		t.Error("it reads as ticked")
+	}
+	if !SetKey(&raw, "colorVisible", true) || *raw.Color != "#808080" {
+		t.Errorf("ticked: %s", written(t, raw))
+	}
+	ch := drawingOf(t, "channel", nil, small(100, 200), small(200, 150), small(100, 250))
+	for _, key := range []string{"colorVisible", "style.levels", "style.levels.0.value", "style.levels.*.color"} {
+		if _, ok := KeyValue(&ch, key); ok {
+			t.Errorf("a channel has the Fib's %s", key)
+		}
+		if raw := ch.Raw; SetKey(&raw, key, true) || SetKey(&raw, key, 1.0) {
+			t.Errorf("a channel's %s was written", key)
+		}
+	}
+	f := fibOf(t, nil, Point{10 * 3600, 70000}, Point{20 * 3600, 60000})
+	if _, ok := KeyValue(&f, "offset"); ok {
+		t.Error("a fib has the channel's offset")
+	}
+}
