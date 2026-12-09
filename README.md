@@ -165,7 +165,7 @@ The page needs a browser with WebAssembly and WebGL. It loads about 5.4 MB once;
 - It isn't designed for a phone. What shows only under a mouse, such as the crosshair and the buttons of the legend's rows, can't be reached with a finger.
 - Chinese, Japanese and Korean text shows as boxes: only the Inter font is in the program. The desktop app has the same limit.
 - Custom indicators are computed by the server, which gets all the chart's bars for each run. With one on the chart, a pan has a frame of up to about 70 ms when it is computed again.
-- Each open tab keeps a connection to the server for its changes, and a browser opens about six to one server. So with six tabs of TradeCraft open, the next one may not load until you close one. This follows from how browsers work and hasn't been tried.
+- Each open tab keeps a connection to the server for its changes, and a browser opens six to one server. With six tabs of TradeCraft open in Chrome, a seventh stays on its loading screen until you close one.
 
 ### Where it was tried
 
@@ -384,7 +384,7 @@ It is built in stages, each a pull request: the chart, then the app around it, t
 - No broker connection. Paper trading only, on purpose.
 - Free data: crypto is strong, US stocks are daily-first, and non-US markets depend on Yahoo.
 - No social feed, no mobile app, no cloud sync.
-- The page at `/app` has the desktop app's limits and a few of its own: a screen reader sees nothing, text can't be selected, it isn't made for phones, Chinese, Japanese and Korean text shows as boxes, and a browser may not load a seventh tab of TradeCraft. It was tried in Chrome on a Mac only. See [What it can't do yet](#what-it-cant-do-yet).
+- The page at `/app` has the desktop app's limits and a few of its own: a screen reader sees nothing, text can't be selected, it isn't made for phones, Chinese, Japanese and Korean text shows as boxes, and a seventh tab of TradeCraft doesn't load while six are open. It was tried in Chrome on a Mac only. See [What it can't do yet](#what-it-cant-do-yet).
 - The desktop app (preview) is missing what today's browser version has: drawing tools, more than one chart per window (and so sync, compare and bar replay), alerts, the strategy tester, the screener, heatmap, news, financials, calendars and paper trading. Its symbol search has no spread calculator, and its Settings dialog has three sections: Symbol, Status line and Canvas.
 
 ## Licence and credits
