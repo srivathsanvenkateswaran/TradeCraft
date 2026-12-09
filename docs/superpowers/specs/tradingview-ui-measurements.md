@@ -2606,6 +2606,7 @@ Left as found: both origins' `localStorage` was compared on disk after the brows
 | Lock | one entry, "lock trendline"; the button becomes Unlock ("unlock trendline") |
 | The settings dialog | each control changed is an entry at once, as the drawing changes behind the dialog ("change trendline middle point visibility", "change trendline price labels visibility"); Ok adds nothing. ⌘Z after Ok undid only the last change |
 | A Text | "create text", then "change text text" when its text is set: two entries |
+| A handle's drag (2026-12-09, 11:19–11:38 UTC, the same widget) | one entry, "change point": a Trendline's and a Ray's round handles and a Vertical line's square one alike |
 | 120 drags of one Trendline | 120 entries "move drawing(s)"; the stack then held 221 entries. 121 ⌘Z took back all 120 moves and the unlock before them |
 | Also in the stack | "change resolution", "change symbol", "anchor objects", a pane height dragged (an entry without a name), "scale price" for a drag and for a double click on an indicator's axis |
 | Not in it | a pan, the wheel, the navigation buttons (30.8) |

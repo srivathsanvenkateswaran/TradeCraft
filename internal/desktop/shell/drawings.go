@@ -161,9 +161,9 @@ func (s *Shell) drawEvents(gtx layout.Context) {
 			})
 		case chart.DrawChanged:
 			gone := false
-			// The labels of TradingView's stack (measurements 30.6): a body drag is "move drawing(s)"; a
-			// handle's drag "change <name>" (P: its label wasn't read).
-			label := "change " + toolName(e.Drawing)
+			// The labels of TradingView's stack (measurements 30.6): a body drag is "move drawing(s)", a
+			// handle's drag "change point".
+			label := "change point"
 			if e.Label == "move" {
 				label = "move drawing(s)"
 			}
