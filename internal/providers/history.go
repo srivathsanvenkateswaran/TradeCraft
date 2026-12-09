@@ -26,8 +26,8 @@ var ErrNoHistory = errors.New("this data source can't give older bars")
 // is true when the source ran out before limit, so that an empty chart with Reached is an end before the
 // symbol's first bar.
 //
-// Like LoadCandles it stops the upstream requests when ctx ends; the server passes a context without a
-// cancel, as GetCandles does, so that a page that goes away doesn't fail a fetch others share.
+// Like LoadCandles it stops the upstream requests when ctx ends, and fetches again when a fetch it shared
+// with another caller ended by that caller's cancel. The server passes the request's context.
 func CandlesBefore(ctx context.Context, rawSymbol, tf string, end int64, limit int) (series.Chart, error) {
 	if now := time.Now().Unix(); end <= 0 || end > now {
 		end = now

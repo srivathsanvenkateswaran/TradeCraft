@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"sync"
 	"testing"
+	"time"
 
 	"tradecraft/internal/httpx"
 	"tradecraft/internal/jsonx"
@@ -17,21 +18,52 @@ import (
 
 // GET /api/candles with end=: the bars before a time, for replay and compare.
 
-// refusing is a network that answers nothing but this machine's own test servers.
-type refusing struct{}
+// testNetwork is the providers' network in this file's tests: what the running test set, else nothing but
+// this machine's own test servers.
+type testNetwork struct {
+	mu sync.Mutex
+	rt http.RoundTripper
+}
 
-func (refusing) RoundTrip(r *http.Request) (*http.Response, error) {
+func (n *testNetwork) RoundTrip(r *http.Request) (*http.Response, error) {
+	n.mu.Lock()
+	rt := n.rt
+	n.mu.Unlock()
+	if rt != nil {
+		return rt.RoundTrip(r)
+	}
 	if h := r.URL.Hostname(); h == "127.0.0.1" || h == "localhost" || h == "::1" {
 		return http.DefaultTransport.RoundTrip(r)
 	}
 	return nil, errors.New("no network in tests")
 }
 
-var refuseOnce sync.Once
+var (
+	historyNet  = &testNetwork{}
+	historyOnce sync.Once
+)
 
 // noNetwork has the providers' requests fail, for a test that leaves offline mode. It stays for the rest of
 // the run: a request still on its way when a test ends must not find the real network.
-func noNetwork() { refuseOnce.Do(func() { httpx.Client.Transport = refusing{} }) }
+func noNetwork() { historyOnce.Do(func() { httpx.Client.Transport = historyNet }) }
+
+// network has the providers ask rt until the test ends.
+func network(t *testing.T, rt http.RoundTripper) {
+	noNetwork()
+	historyNet.mu.Lock()
+	historyNet.rt = rt
+	historyNet.mu.Unlock()
+	t.Cleanup(func() {
+		historyNet.mu.Lock()
+		historyNet.rt = nil
+		historyNet.mu.Unlock()
+	})
+}
+
+// roundTripFunc is a RoundTripper.
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func chartOf(t *testing.T, b []byte) series.Chart {
 	t.Helper()
@@ -104,5 +136,37 @@ func TestABadEndIsA400(t *testing.T) {
 		if code != 400 || errorOf(b) == "" {
 			t.Errorf("end=%s: %d %s, want a 400", end, code, b)
 		}
+	}
+}
+
+// A page asked for with end= is for one page of one chart: when the page goes away, so do the requests for it,
+// where a load without end goes on for the others that share it through the cache.
+func TestAnEndPageStopsWhenThePageGoesAway(t *testing.T) {
+	srv, _ := testServer(t)
+	started, ended := make(chan struct{}, 3), make(chan error, 3)
+	network(t, roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		started <- struct{}{}
+		<-r.Context().Done()
+		ended <- r.Context().Err()
+		return nil, r.Context().Err()
+	}))
+	httpx.Offline = false
+	ctx, cancel := context.WithCancel(context.Background())
+	req, _ := http.NewRequestWithContext(ctx, "GET", srv.URL+"/api/candles?symbol=BINANCE:SLOWUSDT&tf=1D&limit=10&end=1600000000", nil)
+	go func() {
+		if res, err := http.DefaultClient.Do(req); err == nil {
+			res.Body.Close()
+		}
+	}()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the server didn't ask Binance")
+	}
+	cancel()
+	select {
+	case <-ended:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the request to Binance went on after the page went away")
 	}
 }

@@ -1,7 +1,6 @@
 package server
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -89,8 +88,10 @@ func candles(r *http.Request) (series.Chart, error) {
 	if err != nil || end < 0 {
 		return series.Chart{}, Errorf(400, "end is a time in seconds since 1970, not %q", e)
 	}
-	// Without the request's cancel, as GetCandles: a page that goes away doesn't fail a fetch others share.
-	return providers.CandlesBefore(context.WithoutCancel(r.Context()), symbol, tf, end, limit)
+	// With the request's cancel, unlike GetCandles: a page before a time is one chart's, seldom shared, and a
+	// replay that moves on leaves the fetch for the page before behind. CandlesBefore fetches again for a
+	// caller whose shared fetch another's cancel ended.
+	return providers.CandlesBefore(r.Context(), symbol, tf, end, limit)
 }
 
 // noHistory is the 422 of a symbol whose sources can't give bars before a time.
