@@ -24,6 +24,10 @@ type toolCase struct {
 	Squares int          // how many of them are square
 	Drag    [2]f32.Point // a body drag, in the chart, dp
 	Browser string       // "drawn" or "skipped": what today's browser version does with the tool's drawings
+	// On is where a click selects it, in the chart, dp: the middle of its box when zero, which isn't on a
+	// Crossline. Beside is from there to a click beside it: 60 dp down when zero, which is on a Vertical line.
+	On, Beside f32.Point
+	PriceOnly  bool // a body drag changes the price and keeps the time: a Horizontal line's
 }
 
 // hasDrawToolbar is whether the selected drawing's toolbar is built, which the style check needs (PR 5).
@@ -63,7 +67,14 @@ func checkTool(t *testing.T, tc toolCase) {
 		t.Fatal("select: the drawing isn't drawn")
 	}
 	mid := f32.Pt(float32(box.Min.X+box.Max.X)/2, float32(box.Min.Y+box.Max.Y)/2)
-	ts.w.Click(at(mid.Add(f32.Pt(0, 60))))
+	if tc.On != (f32.Point{}) {
+		mid = tc.On
+	}
+	beside := f32.Pt(0, 60)
+	if tc.Beside != (f32.Point{}) {
+		beside = tc.Beside
+	}
+	ts.w.Click(at(mid.Add(beside)))
 	if _, ok := ts.chart.Selected(); ok {
 		t.Error("select: a click beside it selected it")
 	}
@@ -87,7 +98,12 @@ func checkTool(t *testing.T, tc toolCase) {
 	after := ts.savedDrawings(sym)[0]
 	for i := range after.Points {
 		d := *after.Points[i].Time - *before.Points[i].Time
-		if d == 0 || d != float64(int64(d)/3600*3600) {
+		switch {
+		case tc.PriceOnly:
+			if d != 0 || *after.Points[i].Price == *before.Points[i].Price {
+				t.Errorf("move: point %d moved by %v s and from %v to %v; want its price alone", i, d, *before.Points[i].Price, *after.Points[i].Price)
+			}
+		case d == 0 || d != float64(int64(d)/3600*3600):
 			t.Errorf("move: point %d moved by %v s, not a whole number of 1h bars", i, d)
 		}
 	}
@@ -95,6 +111,8 @@ func checkTool(t *testing.T, tc toolCase) {
 	// style
 	if hasDrawToolbar {
 		t.Error("style: the check isn't written yet")
+	} else {
+		t.Log("style: skipped until the selected drawing's toolbar is built (PR 5)")
 	}
 
 	// save: what the app writes, as the fixture has it, apart from the id, the times and the prices

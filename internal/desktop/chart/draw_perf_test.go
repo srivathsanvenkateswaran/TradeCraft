@@ -6,13 +6,13 @@ import (
 	"time"
 )
 
-// drawingsBudget is the most the drawing layer's build may take at the 99th percentile with 200 Trendlines in
+// drawingsBudget is the most the drawing layer's build may take at the 99th percentile with 200 drawings in
 // view, on top of the chart's own build: 1.0 ms on the reference Mac (overview, "Performance budgets", (P)),
 // twice that in CI, as for the chart.
 var drawingsBudget = map[string]time.Duration{"mac": 1000 * time.Microsecond, "ci": 2000 * time.Microsecond}
 
-// TestDrawingsOpBuildBudget times the layer's build with 200 Trendlines in view while the chart pans as
-// newPanner pans it: each frame builds the layer again, and the build is timed alone. How long that takes
+// TestDrawingsOpBuildBudget times the layer's build with 200 drawings in view, of each line tool in turn
+// (lineToolsInView), while the chart pans as newPanner pans it: each frame builds the layer again, and the build is timed alone. How long that takes
 // depends on the machine, so it only runs when TRADECRAFT_PERF_BUDGET says which one it is.
 func TestDrawingsOpBuildBudget(t *testing.T) {
 	env := os.Getenv("TRADECRAFT_PERF_BUDGET")
@@ -26,7 +26,7 @@ func TestDrawingsOpBuildBudget(t *testing.T) {
 	for _, way := range rectWays {
 		t.Run(way.name, func(t *testing.T) {
 			p := newPanner(t, Candles, way.batchPaths, noStudies)
-			p.c.SetDrawings(trendsInView(t, p.c.data.Bars, 200), 1)
+			p.c.SetDrawings(lineToolsInView(t, p.c.data.Bars, 200), 1)
 			p.run(t, warmupFrames)
 			times := make([]time.Duration, timedFrames)
 			for i := range times {
@@ -39,7 +39,7 @@ func TestDrawingsOpBuildBudget(t *testing.T) {
 				t.Fatalf("%d scenes", n)
 			}
 			p99 := percentile(times, 99)
-			t.Logf("200 Trendlines as %s: the layer's build p50 %v, p95 %v, p99 %v of at most %v",
+			t.Logf("200 drawings of the line tools as %s: the layer's build p50 %v, p95 %v, p99 %v of at most %v",
 				way.name, percentile(times, 50), percentile(times, 95), p99, bound)
 			if p99 > bound {
 				t.Errorf("p99 is %v, over %v", p99, bound)
