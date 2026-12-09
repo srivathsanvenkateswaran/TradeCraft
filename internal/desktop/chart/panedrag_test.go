@@ -291,3 +291,24 @@ func TestPaneDragsAreNotDrawingDrags(t *testing.T) {
 		}
 	}
 }
+
+// A drag of the price axis, of a pane's axis or of the line between panes that the system cancels ends where it
+// is, as Lightweight Charts ends a drag at a cancel (TestCancelEndsAnAxisDrag), and is an undo entry as at a
+// release.
+func TestACancelledAxisDragIsAnUndoEntry(t *testing.T) {
+	m := paneMouse(t)
+	c := m.c
+	c.DrawingEvents()
+	p := c.last.panes[0].rect
+	for _, at := range [][2]float32{{axisX, 300}, {axisX, float32(p.Min.Y + p.Dy()/3)}, {400, m.sepY(0)}} {
+		before := c.Scales()
+		m.press(at[0], at[1])
+		m.drag(at[0], at[1]+40)
+		m.drag(at[0], at[1]+80)
+		m.cancel()
+		evs := c.DrawingEvents()
+		if c.Scales().Same(before) || len(evs) != 1 || evs[0].Act != ScaleDragged || !evs[0].ScalesBefore.Same(before) || !evs[0].ScalesAfter.Same(c.Scales()) {
+			t.Errorf("a cancelled drag at %v: the events %+v", at, acts(evs))
+		}
+	}
+}

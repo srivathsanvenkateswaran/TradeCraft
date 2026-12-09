@@ -405,7 +405,13 @@ func (c *Chart) handleAxis(gtx layout.Context, axis event.Tag) {
 				c.emit(DrawingEvent{Act: ScaleDragged, Label: "scale price", ScalesBefore: d.before, ScalesAfter: after})
 			}
 		case pointer.Cancel:
+			d := c.drag
 			c.drag = axisDrag{}
+			// The drag ends where it is, as Lightweight Charts ends one at a cancel, and is an undo entry as at a
+			// release.
+			if after := c.Scales(); axis == &c.priceAxis && d.moved && !after.Same(d.before) {
+				c.emit(DrawingEvent{Act: ScaleDragged, Label: "scale price", ScalesBefore: d.before, ScalesAfter: after})
+			}
 		}
 	}
 }

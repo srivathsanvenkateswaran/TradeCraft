@@ -128,9 +128,11 @@ func (c *Chart) handleSeparators(gtx layout.Context) {
 				c.emit(DrawingEvent{Act: ScaleDragged, ScalesBefore: d.before, ScalesAfter: after})
 			}
 		case pointer.Cancel:
-			if s.drag.on {
-				c.ApplyScales(c.Scales(), s.drag.before)
-				s.drag = sepDrag{}
+			// The drag ends where it is, as an axis's does, and is an undo entry as at a release.
+			d := s.drag
+			s.drag = sepDrag{}
+			if after := c.Scales(); d.on && d.moved && !after.Same(d.before) {
+				c.emit(DrawingEvent{Act: ScaleDragged, ScalesBefore: d.before, ScalesAfter: after})
 			}
 		}
 	}
@@ -247,6 +249,10 @@ func (c *Chart) handlePaneAxes(gtx layout.Context) {
 				c.emit(DrawingEvent{Act: ScaleDragged, Label: "scale price", ScalesBefore: a.before, ScalesAfter: after})
 			}
 		case pointer.Cancel:
+			// The drag ends where it is, as the price axis's does, and is an undo entry as at a release.
+			if after := c.Scales(); a.on && a.moved && !after.Same(a.before) {
+				c.emit(DrawingEvent{Act: ScaleDragged, Label: "scale price", ScalesBefore: a.before, ScalesAfter: after})
+			}
 			a.on = false
 		}
 	}
