@@ -148,6 +148,7 @@ type Chart struct {
 	// Pointer state, in the chart's local device pixels.
 	hover    f32.Point
 	hovering bool
+	enabled  bool // the last layout had the window's events, which one under a modal dialog hasn't
 	dragging bool // a pane
 	dragPane int  // which one, numbered as frame.hoverPane
 	dragPos  f32.Point

@@ -120,6 +120,31 @@ func TestSettingsOpenFromTheLegend(t *testing.T) {
 	}
 }
 
+// The pointer that opened the dialog from a legend row leaves the row under it: the row's box, its tooltip and the
+// crosshair don't stay when the dialog closes with the pointer elsewhere.
+func TestADialogTakesThePointerFromTheLegend(t *testing.T) {
+	ts := openStudies(t, emaAndRSI, nil)
+	ts.w.Click(legendButton(t, ts, firstRow, chart.ActSettings))
+	ts.w.Frame()
+	ok, found := ts.w.FindButton("Ok")
+	if !found {
+		t.Fatal("the dialog has no Ok")
+	}
+	if act, _, ok := ts.chart.LegendHover(); ok {
+		t.Errorf("under the dialog the legend's button %d has the pointer", act)
+	}
+	ts.w.Click(float32(ok.Min.X+ok.Max.X)/2, float32(ok.Min.Y+ok.Max.Y)/2)
+	side := ts.regions.side
+	ts.w.Move(float32(side.Min.X+side.Max.X)/2, float32(side.Max.Y-20))
+	ts.w.Frame()
+	if ts.settings.dialog.IsOpen(&ts.host) {
+		t.Fatal("the dialog is open")
+	}
+	if act, _, ok := ts.chart.LegendHover(); ok {
+		t.Errorf("with the pointer on the side panel the legend's button %d has it", act)
+	}
+}
+
 func TestSettingsFieldsFollowTheDef(t *testing.T) {
 	ts := openStudies(t, emaAndRSI, nil)
 	settingsOf(t, ts, "e1")
