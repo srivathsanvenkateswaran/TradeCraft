@@ -3,8 +3,6 @@ package shell
 import (
 	"strconv"
 
-	"gioui.org/io/key"
-
 	"tradecraft/internal/desktop/chart"
 	"tradecraft/internal/desktop/drawings"
 	"tradecraft/internal/desktop/icons"
@@ -232,16 +230,13 @@ func (s *Shell) lockItem() barItem {
 	}}
 }
 
-// hideKeys is Hide all's shortcut: ⌘⌥H, Ctrl + Alt + H elsewhere (12, 24.3).
-var hideKeys = kit.Shortcut{Mods: key.ModShortcut | key.ModAlt, Key: "H"}
-
 // hideItem is Hide: a toggle, and its menu "Hide options" of what it covers.
 func (s *Shell) hideItem() barItem {
 	var on bool
 	s.prefs.view(func(p *Prefs) { on = p.Draw.HideAll })
 	b := s.bar.button("hide")
 	b.On, b.Icon = on, icons.Eye
-	b.Tip = kit.Tip{Name: "Hide all drawings", Keys: hideKeys,
+	b.Tip = kit.Tip{Name: "Hide all drawings", Keys: hideAllKeys(s.cfg.GOOS),
 		Desc: "Hides all drawings so you see the bare chart; click again to bring them back."}
 	if on {
 		b.Icon, b.Tip.Name = icons.EyeOff, "Show all drawings"

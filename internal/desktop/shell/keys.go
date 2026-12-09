@@ -117,6 +117,7 @@ func (s *Shell) keyFilters() []event.Filter {
 	}
 	fs = append(fs, key.Filter{Name: key.NameLeftArrow}, key.Filter{Name: key.NameRightArrow})
 	fs = append(fs, drawKeyFilters()...)
+	fs = append(fs, s.columnKeyFilters()...)
 	undo, redo := undoKeys(s.cfg.GOOS)
 	fs = append(fs, key.Filter{Name: key.Name(undo.Key), Required: undo.Mods}, key.Filter{Name: key.Name(redo.Key), Required: redo.Mods})
 	// When ⌥ goes up before the letter, macOS sends the letter's release without ⌥, which the shortcut's

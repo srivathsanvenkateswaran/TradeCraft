@@ -105,12 +105,12 @@ func TestErasingIsOneUndo(t *testing.T) {
 	if ts.chart.Cursor() != chart.CursorEraser {
 		t.Error("the Eraser went off after erasing")
 	}
-	ts.w.Press("Z", key.ModShortcut)
+	ts.undoKey()
 	ts.w.Frame()
 	if got := drawingIDs(ts.savedDrawings("BINANCE:BTCUSDT")); !slices.Equal(got, []string{"A"}) && !slices.Equal(got, []string{"B"}) {
 		t.Errorf("one ⌘Z brought back %v", got)
 	}
-	ts.w.Press("Z", key.ModShortcut)
+	ts.undoKey()
 	ts.w.Frame()
 	if got := drawingIDs(ts.savedDrawings("BINANCE:BTCUSDT")); len(got) != 2 {
 		t.Errorf("two ⌘Z brought back %v", got)
@@ -515,12 +515,12 @@ func TestRemoveAllIsOneUndo(t *testing.T) {
 	if got := drawingIDs(ts.savedDrawings("BINANCE:BTCUSDT")); !slices.Equal(got, []string{"C"}) || ts.paneIndicators(t) != "[]" || *updates != 1 {
 		t.Errorf("after the third row: drawings %v, indicators %s, %d updates", got, ts.paneIndicators(t), *updates)
 	}
-	ts.w.Press("Z", key.ModShortcut)
+	ts.undoKey()
 	ts.w.Frame()
 	if ts.savedJSON("BINANCE:BTCUSDT") != before || ts.paneIndicators(t) != inds || *updates != 2 {
 		t.Errorf("after ⌘Z: drawings %s, indicators %s, %d updates", ts.savedJSON("BINANCE:BTCUSDT"), ts.paneIndicators(t), *updates)
 	}
-	ts.w.Press("Y", key.ModShortcut)
+	ts.redoKey()
 	ts.w.Frame()
 	if got := drawingIDs(ts.savedDrawings("BINANCE:BTCUSDT")); !slices.Equal(got, []string{"C"}) || ts.paneIndicators(t) != "[]" {
 		t.Errorf("after ⌘Y: drawings %v, indicators %s", got, ts.paneIndicators(t))

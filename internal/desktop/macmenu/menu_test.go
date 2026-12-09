@@ -121,3 +121,20 @@ func TestModifiers(t *testing.T) {
 		}
 	}
 }
+
+// No item of the menu bar has ⌥⌘H, which macOS gives "Hide Others" by default: the window gets it for the
+// drawing column's Hide all (stage 1b's decision 19, stage 2's Task D26).
+func TestHideOthersHasNoKey(t *testing.T) {
+	var walk func(items []item)
+	walk = func(items []item) {
+		for _, it := range items {
+			if k, m := it.keyEquivalent(); strings.EqualFold(k, "h") && m&modOption != 0 && m&modCommand != 0 {
+				t.Errorf("%q has ⌥⌘H", it.Title)
+			}
+			walk(it.Sub)
+		}
+	}
+	for _, m := range bar {
+		walk(m.Items)
+	}
+}

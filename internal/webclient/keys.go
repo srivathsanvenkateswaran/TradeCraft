@@ -33,6 +33,10 @@ func Forward(k Key) (key string, forward, cancel bool) {
 		return editingKey(k)
 	case k.Key == "Alt": // its release ends a shortcut that is held, whatever else is down by then
 		return k.Key, true, false
+	case (k.Meta || k.Ctrl) && k.Alt && !k.Shift && k.Code == "KeyH":
+		// ⌘⌥H, Ctrl+Alt+H off a Mac: Hide all drawings (the shell's drawkeys.go). Whether a Mac's browser
+		// gets it at all, where the system has it for Hide Others, is Task D69's to find out.
+		return "h", true, true
 	case k.Meta || k.Ctrl: // ⌘T, ⌘L, ⌘R, zoom, Ctrl+Tab; Ctrl with Alt is AltGr on Windows
 		return undoKey(k)
 	}
@@ -41,6 +45,10 @@ func Forward(k Key) (key string, forward, cancel bool) {
 		// is. Alt with anything that the app hasn't bound stays the browser's: with the left arrow it is
 		// the Back button, with D the address bar, with a digit a tab on Linux.
 		if c, ok := letterOrDigit(k.Code); ok && !k.Shift && shell.PageHasAlt(strings.ToUpper(c)) {
+			return c, true, true
+		}
+		// ⌥⇧R arms Rectangle: forwarded with its Shift (ForwardShift).
+		if c, ok := letterOrDigit(k.Code); ok && k.Shift && shell.PageHasAltShift(strings.ToUpper(c)) {
 			return c, true, true
 		}
 		return "", false, false
