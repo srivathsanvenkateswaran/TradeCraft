@@ -296,3 +296,13 @@ test("a body drag moves every point by the entry's price change", () => {
   draggedBody(orig, kept, [160, null], 5);
   assert.deepEqual(kept.points, [{ time: 160, price: 105 }, { time: 300, price: 90 }]);
 });
+
+test("a position's target zone can be clicked however far its target is", () => {
+  const l = layer([long({ target: 300 })]);
+  assert.equal(l.hitTest(200, 250)?.id, "l");
+  assert.equal(l.hitTest(200, 400), null);
+  const s = layer([{ id: "s", type: "short", target: -100, points: [{ time: 100, price: 100 }, { time: 300, price: 110 }] }]);
+  assert.equal(s.hitTest(200, -50)?.id, "s");
+  // Without a target, the zone of rr's target.
+  assert.equal(layer([long({ rr: 10 })]).hitTest(200, 190)?.id, "l");
+});

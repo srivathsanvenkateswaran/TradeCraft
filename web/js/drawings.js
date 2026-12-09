@@ -498,11 +498,17 @@ export class DrawingLayer {
             ? 0
             : Infinity;
       else if (BOXES.includes(d.type)) {
+        // A position's box reaches from its stop to its target, which may be far from both points.
+        const ys = [a.y, b.y];
+        if (isPosition(d)) {
+          const { stop, target } = positionLevels(d);
+          ys.push(this.y(stop) ?? a.y, this.y(target) ?? a.y);
+        }
         const inside =
           x >= Math.min(a.x, b.x) - 4 &&
           x <= Math.max(a.x, b.x, a.x + 40) + 4 &&
-          y >= Math.min(a.y, b.y) - 40 &&
-          y <= Math.max(a.y, b.y) + 40;
+          y >= Math.min(...ys) - 40 &&
+          y <= Math.max(...ys) + 40;
         dist = inside ? 3 : Infinity;
       } else if (b) {
         const far = (p, q, both) => {
