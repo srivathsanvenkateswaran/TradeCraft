@@ -1,0 +1,159 @@
+# Stage 4, PR 8: Alerts in the Window and the Page Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** TradingView's alerts on both surfaces: the header's Alert button and ⌥A open the Create alert dialog; every "Add alert…" entry (chart menu, the price scale's +, a drawing, an indicator's legend, a compare's legend, a watchlist row, a list) opens it filled in; the Alerts page in the rail lists alerts and their log with Edit, Pause, Restart, Clone and Remove; active alerts draw their lines on the chart and can be dragged; a firing alert shows a toast in every open window and page, and the process notifies once (PR 7's `notifyEvents`: its sound at the alert volume and, on the desktop, an OS notification, with or without a window); Settings › Alerts has its four rows.
+
+**Architecture:** The shell keeps alerts as `json.RawMessage` from `AlertsData` and types only what it shows (`alertView`), so fields of the server's it doesn't know are sent back untouched on Edit. `alertSeed` is what an entry point knows (symbol, interval, operand, price, drawing id, study key); `openAlertDialog(seed)` builds the dialog's state from it. Lines come from the slot's alerts on its symbol through `Chart.SetPriceLines("alerts", …)`; a drop PATCHes the price. Fired events arrive from `AlertsData.Fired` (the desktop in process, the page on the `alert` event), and become a toast; the sound and the OS notification are the process's (PR 7), never the shell's.
+
+**Tech Stack:** Go 1.27.1, the kit, PR 7's registries, `Chart.SetPriceLines`, `Notifier`; `internal/webclient/alerts.go` over `/api/alerts`.
+
+**Spec:** overview decisions 4 to 9, 27, H1, H4, H5; measurements 2 (Create alert, x 475.6, 77.8 × 38, icon and label), 6.2 (the row menu), 10 (the chart menu's "Add alert on X at P…" ⌥A), 12 (⌥A), 23.7 (Settings › Alerts), [A4] (the dialog, the page, toasts, lines; TM2), [P4] (watchlist alerts, counts); stage 2's plan ("Alert on a drawing"), stage 3's ("Alerts on a compare symbol").
+
+## Global Constraints
+
+The overview's apply. For this PR:
+
+- Branch `app/stage-4-8-alerts`, cut from `main` once PR 7 has merged (track A).
+- **An Edit sends only what changed** (a PATCH of the changed keys), so the server's counters and fields the shell doesn't show survive (T22's `TestAPatchKeepsTheFiredCount` from the client's side).
+- Opening the dialog writes nothing; Create is one `Add`, Save one `Update`.
+- The dialog's numbers come from [A4]; where it couldn't be measured the code says (P) and the pull request lists it.
+
+## Review Focus
+
+- **An alert on a symbol that isn't on any chart.** Expected: it is listed and fires; it draws nowhere. Task T34 `TestAnAlertOffTheChartsIsListed`.
+- **Dragging an alert line while the server fires it.** Expected: the drop's PATCH carries only the price; the fired count and `active` the server set stay. Task T35 `TestADropDuringAFireKeepsTheFire`.
+- **Fifty alerts firing at once** (a watchlist alert on a market open). Expected: toasts stack to TradingView's most (P: 5) with "+45 more" (our words); the process plays one sound and sends one OS notification summing them. Task T35 `TestABurstIsSummed`.
+- **The page in a background tab.** Expected: the toast waits for the tab; the browser notification shows at once if allowed and the host leaves notifying to the page (decision 9). Task T35 `TestABackgroundPageNotifies`.
+
+---
+
+### Task T31: Alerts' data on both surfaces, and seeds from everywhere
+
+**Files:**
+- Create: `internal/desktop/shell/alerts.go`, `alerts_test.go`, `alertseed.go`, `alertseed_test.go`, `internal/webclient/alerts.go`, `alerts_test.go`, `cmd/tradecraft-desktop/wire_alerts.go`, `cmd/tradecraft-web/wire_alerts.go`
+
+**Interfaces:**
+- Consumes: `AlertsData`, `addWiring`, `alerts.Manager` (desktop), `/api/alerts`, the `alert` event (page).
+- Produces:
+
+```go
+type alertView struct {
+	ID, Symbol, Watchlist, TF, Name, Message, Trigger, Status string // Status: "active", "stopped", "triggered", "expired"
+	Conds   []alertCond
+	Expires time.Time
+	Fired   int
+	LastFired time.Time
+	Raw     json.RawMessage
+}
+type alertCond struct{ Left, Op, Right, Right2 json.RawMessage; Bars int }
+type alertSeed struct {
+	Symbol, TF string
+	Left       json.RawMessage // "close", {"key":"ema_1","output":"value"}, {"line":{…drawing}}, {"financial":…}
+	Price      float64         // the right side for a price alert
+	Drawing    string          // a drawing's id
+	Study      string          // a study's key
+	Compare    string          // a compare symbol
+	Watchlist  string
+}
+func (s *Shell) seedFromChart(sl *slot, price float64) alertSeed
+func (s *Shell) seedFromDrawing(sl *slot, id string) alertSeed // trend, ray, extended, hline, hray, channel (help)
+func (s *Shell) seedFromStudy(sl *slot, key string) alertSeed
+func (s *Shell) seedFromCompare(sl *slot, sym string) alertSeed
+func (s *Shell) seedFromWatchlist(list string) alertSeed
+```
+
+- [ ] **Step 1: Write the failing tests:** `TestAlertViewReadsTodaysAlerts` (the server's fixture of T22: every field shown, `Raw` kept); `TestAnEditSendsOnlyTheChange`; `TestSeedFromChartIsCrossingThePrice` (P until TM2: "Crossing", the clicked price rounded to the scale's tick); `TestSeedFromATrendline` (the `line` operand as today's browser writes it); `TestSeedFromAHorizontalLineIsItsPrice`; `TestSeedFromAStudyIsItsFirstOutput`; `TestSeedFromACompare` (`{"symbol": "NASDAQ:MSFT", "field": "close"}`); `TestSeedFromAWatchlist`; `webclient`: `TestAlertsOverHTTP`, `TestFiredFromTheEventStream`.
+- [ ] **Step 2: Run** `go test ./internal/desktop/shell/ ./internal/webclient/ -run 'AlertView|EditSendsOnly|SeedFrom|AlertsOverHTTP|FiredFromThe'`. Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** the packages and `build/wasm-imports.sh`. Expected: PASS.
+- [ ] **Step 5: Commit** `git commit -m "Alerts: their data on the desktop and in the page, and what each entry point seeds"`
+
+---
+
+### Task T32: The Create alert dialog
+
+**Files:**
+- Create: `internal/desktop/shell/alertdialog.go`, `alertdialog_test.go`, `internal/desktop/icons/src/alert.svg`
+- Modify: `internal/desktop/icons/icons_gen.go`
+
+**Interfaces:**
+- Consumes: `alertSeed`, the kit's dialog, select, text field, number field, calendar (expiration), checkbox, tabs; `Notifier.Sounds`; `market.Source.Metrics` for the financial operands; the slot's studies and drawings for the source list.
+- Produces: `type alertDialog struct{ /* the form */ }`, `func (s *Shell) openAlertDialog(seed alertSeed)`, `func (s *Shell) editAlert(id string)`.
+
+- [ ] **Step 1: Read** section [A4]'s dialog rows and write the dialog's measured sizes, controls and menus into the test file's table; where [A4] has none, the overview's proposal (the kit's dialog with Settings and Notifications tabs) and (P).
+- [ ] **Step 2: Write the failing tests:** `TestTheDialogsControlsInOrder` (from the table); `TestTheConditionSourceLists` (the symbol's price, each study's outputs, each drawing that can carry an alert, compares, Financials when the symbol has metrics); `TestTheOperatorsAreTradingViews` (the thirteen names in [A4]'s order, `>=` and `<=` not offered); `TestAChannelOperatorAsksTwoValues`; `TestAMovingOperatorAsksBars`; `TestPriceAlertTriggers` (a price alert from the chart menu: Only Once and Every Time, no interval shown); `TestIntervalAlertTriggers` (from an indicator or a drawing: the four, with the interval); `TestAddConditionUpToFive` ("Add condition" adds a condition on the same symbol, each shown as a button with its preview that opens it again (help); a sixth isn't offered; once there are two, the triggers are the four); `TestNoAddConditionOnAWatchlist` (P until TM4: the help doesn't say); `TestAnAnyAlertKeepsAny` (an alert from today's browser with `match: "any"` shows it and saves it unchanged); `TestExpirationOpenEndedByDefault`; `TestTheNameAndMessage` (the message's placeholders as [A4] lists them, P: `{{ticker}}`, `{{close}}`, `{{time}}`); `TestNotificationsDefaults` (in app and pop-up on, sound on with the first sound for 2 s (P), webhook empty); `TestCreateIsOneAdd`; `TestSaveIsOneUpdateOfTheChange`; `TestAServerRefusalShowsInTheDialog` (a 400's message under the field it names); `TestEscCancels`; goldens: the dialog from a price, from a drawing and with a channel operator, both themes.
+- [ ] **Step 3: Run** `go test ./internal/desktop/shell/ -run 'DialogsControls|ConditionSource|OperatorsAre|ChannelOperator|MovingOperator|AlertTriggers|AddCondition|NoAddCondition|AnyAlertKeepsAny|Expiration|NameAndMessage|NotificationsDefaults|CreateIsOne|SaveIsOne|ServerRefusal|EscCancels'`. Expected: FAIL.
+- [ ] **Step 4: Implement;** `go generate ./internal/desktop/icons`.
+- [ ] **Step 5: Run** the package; draw the goldens in CI and look at each. Expected: PASS.
+- [ ] **Step 6: Commit** `git commit -m "Alerts: TradingView's Create alert dialog"`
+
+---
+
+### Task T33: The Alert button, ⌥A and every "Add alert…"
+
+**Files:**
+- Create: `internal/desktop/shell/alertentries.go`, `alertentries_test.go`
+
+**Interfaces:**
+- Consumes: `addHeaderItem` (after Indicators' chevron and its separator, before Replay: section 2's place), `addBinding`, `addMenuRow` (`MenuChart` "Add alert on X at P…" ⌥A; `MenuPriceScale` and the crosshair's + button's menu; `MenuDrawing` "Add alert…"; `MenuLegendStudy` "Add alert on <study>…"; the compare legend row's More; `MenuWatchlistRow` "Add alert on X…"; `MenuWatchlistList` "Add alert on the list…"), the seeds.
+- Produces: the entries; nothing new to call.
+
+- [ ] **Step 1: Write the failing tests:** `TestTheAlertButtonIsInItsPlace` (x after the Indicators chevron's separator, 77.8 × 38 with icon and "Alert", tooltip "Create alert", section 2); `TestTheAlertButtonLosesItsLabelWhenNarrow` (section 2.2); `TestOptionAOpensTheDialog` (on the active chart's last price); `TestOptionADoesNothingInATextField`; `TestTheChartMenusRow` (its text with the price under the pointer, its key hint); `TestTheDrawingMenusRow` (on a Trendline; not on a Text); `TestTheStudyMenusRow`; `TestTheWatchlistRowsRow`; `TestTheListMenusRow`; `TestThePlusButtonsAlert`.
+- [ ] **Step 2: Run** `go test ./internal/desktop/shell/ -run 'AlertButton|OptionA|ChartMenusRow|DrawingMenusRow|StudyMenusRow|WatchlistRowsRow|ListMenusRow|PlusButtonsAlert'`. Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** the package. Expected: PASS.
+- [ ] **Step 5: Commit** `git commit -m "Alerts: the header's Alert button, ⌥A and every Add alert entry"`
+
+---
+
+### Task T34: The Alerts page and Settings › Alerts
+
+**Files:**
+- Create: `internal/desktop/shell/alertspage.go`, `alertspage_test.go`, `settings_alerts.go`, `settings_alerts_test.go`, `internal/desktop/icons/src/rail-alerts.svg`
+
+**Interfaces:**
+- Consumes: `addRailPage` (order 20, "Alerts"), `addSettingsSection` (Alerts, 70), `state.AlertSettings`.
+- Produces: `type alertsPage struct{ /* list, log, sort, filter */ }`.
+
+Settings › Alerts (section 23.7): Chart line visibility: ☑ Alert lines ■ (the colour popup), ☑ Only active alerts; Notifications: ☑ Alert volume (a slider beside it, P until TM2), ☑ Automatically hide toasts.
+
+- [ ] **Step 1: Read** [A4]'s page rows into the test's table.
+- [ ] **Step 2: Write the failing tests:** `TestTheRailHasAlertsSecond`; `TestThePagesHeadAndTabs`; `TestARowShowsSymbolConditionAndStatus`; `TestTheRowMenu` (Edit, Pause or Restart, Clone, Remove, in [A4]'s order); `TestPauseIsOnePatch` (`active` false); `TestCloneIsOneAddOfTheSame`; `TestTheLogTab` (newest first, its time in the chart's zone); `TestAnAlertOffTheChartsIsListed`; `TestAClickOnARowShowsItsSymbol`; `TestSettingsAlertsRows` (the four, their defaults on, the volume 80 (P)); `TestAlertVolumeScalesTheSound` (a fake `Notifier` gets `Volume` 0.4 at 40); goldens: the page with three alerts and the log, both themes; Settings › Alerts.
+- [ ] **Step 3: Run** `go test ./internal/desktop/shell/ -run 'RailHasAlerts|PagesHead|ARowShows|TheRowMenu|PauseIsOne|CloneIsOne|TheLogTab|OffTheCharts|ClickOnARow|SettingsAlerts|AlertVolume'`. Expected: FAIL.
+- [ ] **Step 4: Implement;** `go generate ./internal/desktop/icons`.
+- [ ] **Step 5: Run** the package; draw the goldens in CI. Expected: PASS.
+- [ ] **Step 6: Commit** `git commit -m "Alerts: the rail's Alerts page with its log, and Settings › Alerts"`
+
+---
+
+### Task T35: Lines on the chart, toasts, sounds, OS notifications, and the checks
+
+**Files:**
+- Create: `internal/desktop/shell/alertlines.go`, `alertlines_test.go`, `alerttoast.go`, `alerttoast_test.go`, `golden_cases_alerts_test.go`, `exit_alerts_test.go`
+
+**Interfaces:**
+- Consumes: `Chart.SetPriceLines("alerts", …)`, `PriceLineEvents`, the kit's toast, `Notifier`, `state.AlertSettings`.
+- Produces: `func (s *Shell) alertLines(sl *slot) []chart.PriceLine`, `func (s *Shell) showAlertToast(ev json.RawMessage)`.
+
+- [ ] **Step 1: Write the failing tests:** `TestActiveAlertsDrawLines` (a price alert on the chart's symbol: one line at its price in the Settings colour, its tag on the scale); `TestOnlyActiveHidesStopped`; `TestLinesOffHidesThem`; `TestDraggingALineMovesTheAlert` (one PATCH of the right side's price at the drop); `TestADropDuringAFireKeepsTheFire`; `TestAFireShowsAToast` (its text, its time, its buttons per [A4]); `TestToastsHideByThemselvesWhenSet`; `TestTheDialogPreviewsTheSound` (picking a sound plays it once through `Notifier.Preview` at the alert volume); `TestTheShellNeverNotifiesTheOS` (a fire with three shells: three toasts, no `Notifier` call; PR 7's `TestOneOSNotificationPerFireWithThreeWindows` covers the process); `TestABurstIsSummed`; `TestABackgroundPageNotifies`; `TestExitAlerts` (create from the chart menu, from a Trendline and from the watchlist list; drag one line; pause one; a fake hub fires one: toast, sound, log row; reload on the same store: the same; today's browser version's fixture lists them all).
+- [ ] **Step 2: Run** `go test ./internal/desktop/shell/ -run 'DrawLines|OnlyActiveHides|LinesOff|DraggingALine|DropDuringAFire|ShowsAToast|ToastsHide|PreviewsTheSound|ShellNeverNotifies|BurstIsSummed|BackgroundPage|ExitAlerts'`. Expected: FAIL.
+- [ ] **Step 3: Implement;** draw the goldens in CI (a chart with two alert lines; a toast), both themes, and look at each.
+- [ ] **Step 4: Compare** the dialog, the page, a line and a toast with tradingview.com in both themes ([A4]); list what differs in the pull request.
+- [ ] **Step 5: Commit** `git commit -m "Alerts: lines on the chart, toasts, sounds, OS notifications, golden images and exit checks"`
+
+---
+
+### Task T35a: The README
+
+**Files:**
+- Modify: `README.md` ("Desktop app (preview)": alerts; the page's section)
+
+- [ ] **Step 1: Write** how to create an alert from the button, ⌥A, a drawing, an indicator, a compare and the watchlist; the operators and triggers; where the Alerts page and its log are; dragging a line; the alert volume; that alerts run on the machine running TradeCraft with every window closed.
+- [ ] **Step 2: Check** each on a temp `-home` and `-port 0`.
+- [ ] **Step 3: Commit** `git commit -m "README: alerts in the app"`
+
+## Self-review notes
+
+- **Checked against what it builds on:** T22's alert fields and operators; PR 7's `AlertsData`, registries and `SetPriceLines`; stage 2's drawing ids and the `line` operand today's browser writes for a drawn line (`alerts.Describe`'s "your drawn line").
+- Watchlist alerts are built (the server has them today); their dialog's form waits for [P4] and is (P) until then.
