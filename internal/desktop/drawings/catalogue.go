@@ -45,11 +45,15 @@ type Info struct {
 	Desc       string // the plain-words description, the tooltip's second line
 }
 
-// Catalogue is every tool the app has, in TradingView's order: group, section, row (measurements 24.4).
+// Catalogue is every tool the app has, in TradingView's order: group, section, row (measurements 24.4). It
+// is a copy; a change to it changes no tool.
+func Catalogue() []Info { return append([]Info(nil), catalogue...) }
+
+// catalogue is Catalogue's rows.
 // Order counts the rows of TradingView's flyout that the app doesn't build, so that Extended line is row 3
 // of Lines after Info line. Measure, Zoom in and Zoom out are in the column's second group, after AI range.
 // The descriptions are the drawing-tools spec's, sections 1.3 to 1.10.
-var Catalogue = []Info{
+var catalogue = []Info{
 	{ID: "trend", Name: "Trendline", Group: GroupTrend, Section: "Lines", Order: 0, Clicks: 2, Alt: true, Key: "T", Saved: true,
 		Desc: "A straight line between two points. Connect lows in an uptrend or highs in a downtrend to see the trend's slope."},
 	{ID: "ray", Name: "Ray", Group: GroupTrend, Section: "Lines", Order: 1, Clicks: 2, Saved: true,
@@ -92,16 +96,16 @@ var Catalogue = []Info{
 		Desc: "Goes back to the view before your last zoom."},
 }
 
-// infoByID indexes Catalogue.
+// infoByID indexes catalogue.
 var infoByID = func() map[string]*Info {
-	m := make(map[string]*Info, len(Catalogue))
-	for i := range Catalogue {
-		m[Catalogue[i].ID] = &Catalogue[i]
+	m := make(map[string]*Info, len(catalogue))
+	for i := range catalogue {
+		m[catalogue[i].ID] = &catalogue[i]
 	}
 	return m
 }()
 
-// InfoOf is the catalogue's row for a tool.
+// InfoOf is the catalogue's row for a tool. Every drawing of the tool shares it: it is read only.
 func InfoOf(id string) (*Info, bool) {
 	info, ok := infoByID[id]
 	return info, ok

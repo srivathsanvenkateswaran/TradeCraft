@@ -29,18 +29,19 @@ func TestCatalogueIsTradingViews(t *testing.T) {
 		{ID: "tool:zoomin", Name: "Zoom in", Group: GroupNone, Order: 2, Clicks: 2},
 		{ID: "tool:zoomout", Name: "Zoom out", Group: GroupNone, Order: 3, Clicks: 0},
 	}
-	if len(Catalogue) != len(want) {
-		t.Fatalf("the catalogue has %d tools, want %d", len(Catalogue), len(want))
+	all := Catalogue()
+	if len(all) != len(want) {
+		t.Fatalf("the catalogue has %d tools, want %d", len(all), len(want))
 	}
 	for i, w := range want {
-		got := Catalogue[i]
+		got := all[i]
 		got.Desc = "" // TestEveryToolHasADescription
 		if got != w {
 			t.Errorf("row %d:\n got %+v\nwant %+v", i, got, w)
 		}
 		info, ok := InfoOf(w.ID)
-		if !ok || info != &Catalogue[i] {
-			t.Errorf("InfoOf(%q) = %p, %v; want the catalogue's row %d", w.ID, info, ok, i)
+		if !ok || *info != all[i] {
+			t.Errorf("InfoOf(%q) = %+v, %v; want the catalogue's row %d", w.ID, info, ok, i)
 		}
 	}
 	if _, ok := InfoOf("pitchfork"); ok {
@@ -52,14 +53,15 @@ func TestCatalogueIsTradingViews(t *testing.T) {
 }
 
 func TestEveryToolHasADescription(t *testing.T) {
-	for _, info := range Catalogue {
+	all := Catalogue()
+	for _, info := range all {
 		switch {
 		case info.Desc == "":
 			t.Errorf("%s has no description", info.ID)
 		case len([]rune(info.Desc)) > 160:
 			t.Errorf("%s's description is %d characters long", info.ID, len([]rune(info.Desc)))
 		}
-		for _, other := range Catalogue {
+		for _, other := range all {
 			if other.ID != info.ID && strings.Contains(info.Desc, other.Name) {
 				t.Errorf("%s's description names %s: %q", info.ID, other.Name, info.Desc)
 			}
@@ -68,5 +70,17 @@ func TestEveryToolHasADescription(t *testing.T) {
 	// The one the brief words itself.
 	if info, _ := InfoOf("measure"); info.Desc != "How far and how long a move was, in one box." {
 		t.Errorf("Date and price range: %q", info.Desc)
+	}
+}
+
+// What Catalogue gives is a copy: changing it changes no tool.
+func TestCatalogueIsACopy(t *testing.T) {
+	all := Catalogue()
+	all[0].Name = "Changed"
+	if info, _ := InfoOf(all[0].ID); info.Name != "Trendline" {
+		t.Errorf("InfoOf(trend).Name = %q", info.Name)
+	}
+	if Catalogue()[0].Name != "Trendline" {
+		t.Errorf("Catalogue()[0].Name = %q", Catalogue()[0].Name)
 	}
 }
