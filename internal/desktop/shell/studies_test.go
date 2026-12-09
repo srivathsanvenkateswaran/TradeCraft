@@ -702,6 +702,7 @@ func TestHigherTimeframeLoadsItsBars(t *testing.T) {
 	close(gate)
 	deadline := time.Now().Add(5 * time.Second)
 	for studyByID(t, ts.chart, "e1").Pending && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond) // the bars come on a goroutine, which on one thread runs only while this one waits
 		waitForStudies(t, ts)
 	}
 	ema = studyByID(t, ts.chart, "e1")

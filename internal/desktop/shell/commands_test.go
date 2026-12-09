@@ -31,7 +31,7 @@ func TestCommandsRunInAFrame(t *testing.T) {
 	ts := openTestShellWith(t, "", &memPrefs{}, image.Pt(1280, 800), 1, func(_ *fakeData, cfg *Config) {
 		cfg.OpenURL = func(url string) { opened = append(opened, url) }
 	})
-	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	waitForStudies(t, ts) // whose runs wake the window too, after the load
 	drainWakes(ts)
 
 	done := make(chan struct{})

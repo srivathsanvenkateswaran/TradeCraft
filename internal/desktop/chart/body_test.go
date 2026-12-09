@@ -140,7 +140,7 @@ func TestBodyRebuildsOnChange(t *testing.T) {
 		{name: "Theme.VolumeUp", change: func(c *Chart, _ *layout.Context) { c.Theme.VolumeUp.A = 0xff }},
 		{name: "Theme.Font", change: func(c *Chart, _ *layout.Context) { c.Theme.Font = font.Font{Typeface: "none"} }, same: true},
 		{name: "ShowVolume", change: func(c *Chart, _ *layout.Context) { c.ShowVolume = false }},
-		{name: "BatchPaths", change: func(c *Chart, _ *layout.Context) { c.BatchPaths = true }},
+		{name: "BatchPaths", change: func(c *Chart, _ *layout.Context) { c.BatchPaths = !c.BatchPaths }},
 		{name: "AppendBar", change: func(c *Chart, _ *layout.Context) {
 			b := c.data.Bars[n-1]
 			b.Time += 3600
