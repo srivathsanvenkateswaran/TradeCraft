@@ -542,3 +542,18 @@ func TestABoxsInside(t *testing.T) {
 		}
 	}
 }
+
+// An arrow shorter than its head has no head: a Date range over two bars 10 dp apart has a shaft alone, as
+// TradingView's over 6 px (the comparison of PR 6, item 10). One long enough keeps it.
+func TestAShortArrowHasNoHead(t *testing.T) {
+	sp := smallSpace()
+	for _, c := range []struct {
+		a, b Point
+		head float64
+	}{{small(100, 200), small(110, 80), 0}, {small(100, 200), small(250, 80), 14}} {
+		s := sceneOf(drawingOf(t, "daterange", nil, c.a, c.b), sp, Look{})
+		if arrow := s.Lines[len(s.Lines)-1]; arrow.Head != c.head {
+			t.Errorf("from %v to %v: the arrow's head is %v, want %v", c.a, c.b, arrow.Head, c.head)
+		}
+	}
+}

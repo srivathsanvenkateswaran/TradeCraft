@@ -231,14 +231,21 @@ func rangeScene(a, b Point, sp Space, lk rangeLook, out *Scene) {
 		edge.A, edge.B = Pt{pb.X, y0}, Pt{pb.X, y1}
 		out.Lines = append(out.Lines, edge)
 	}
-	// An arrow of no length is no arrow.
+	// An arrow of no length is no arrow, and one shorter than its head has no head (the comparison of PR 6,
+	// item 10: a Date range over two bars 6 px apart is a shaft alone).
+	add := func(a, b Pt) {
+		l := arrow
+		l.A, l.B = a, b
+		if math.Hypot(b.X-a.X, b.Y-a.Y) < l.Head {
+			l.Head = 0
+		}
+		out.Lines = append(out.Lines, l)
+	}
 	if lk.Time && pa.X != pb.X {
-		arrow.A, arrow.B = Pt{pa.X, mid.Y}, Pt{pb.X, mid.Y}
-		out.Lines = append(out.Lines, arrow)
+		add(Pt{pa.X, mid.Y}, Pt{pb.X, mid.Y})
 	}
 	if lk.Price && pa.Y != pb.Y {
-		arrow.A, arrow.B = Pt{mid.X, pa.Y}, Pt{mid.X, pb.Y}
-		out.Lines = append(out.Lines, arrow)
+		add(Pt{mid.X, pa.Y}, Pt{mid.X, pb.Y})
 	}
 
 	st := statsOf(sp, a, b, lk.Time) // the volume only for the volume line
