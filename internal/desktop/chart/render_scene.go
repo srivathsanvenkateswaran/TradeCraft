@@ -897,7 +897,7 @@ func (sc *sceneCtx) handle(h drawings.Handle, selected, ring bool) {
 // noTurn leaves a point where it is.
 func noTurn(x, y float64) (float64, float64) { return x, y }
 
-// figuresLabel is Chart.label with every digit in a cell as wide as the font's widest digit, centred in it:
+// figuresLabel is Chart.label with every digit in a cell as wide as the font's 0, centred in it:
 // a drawing's label, whose numbers TradingView writes in figures of one width (the comparison of PR 6,
 // item 7). Gio's shaper can't ask Inter for its tabular figures, so its proportional digits are placed so,
 // as the kit's Figures places them; what isn't a digit keeps the advance the font gives it.
@@ -946,20 +946,18 @@ func (c *Chart) figuresLabel(gtx layout.Context, ops *op.Ops, s string, size uni
 	return layout.Dimensions{Size: box.Size(), Baseline: box.Dy() - base}
 }
 
-// figureCell is the widest of the regular font's ten digits at px pixels an em, kept for each size.
+// figureCell is how wide the regular font's 0 is at px pixels an em, kept for each size: the width of
+// TradingView's figures, whose 0 measures 7.6 px at 12 px, against Inter's 7.57 (the comparison of PR 6,
+// item 7). Inter's widest digit, its 4 at 7.75, made the labels 2 to 2.5 dp wider than TradingView's.
 func (c *Chart) figureCell(gtx layout.Context, px int) fixed.Int26_6 {
 	if w, ok := c.draw.figureCells[px]; ok {
 		return w
 	}
 	params := text.Parameters{Font: c.Theme.Font, PxPerEm: fixed.I(px), MaxLines: 1, MaxWidth: 1 << 20, Locale: gtx.Locale}
+	c.shaper.LayoutString(params, "0")
 	var cell fixed.Int26_6
-	for d := '0'; d <= '9'; d++ {
-		c.shaper.LayoutString(params, string(d))
-		var w fixed.Int26_6
-		for g, ok := c.shaper.NextGlyph(); ok; g, ok = c.shaper.NextGlyph() {
-			w += g.Advance
-		}
-		cell = max(cell, w)
+	for g, ok := c.shaper.NextGlyph(); ok; g, ok = c.shaper.NextGlyph() {
+		cell += g.Advance
 	}
 	if c.draw.figureCells == nil {
 		c.draw.figureCells = map[int]fixed.Int26_6{}

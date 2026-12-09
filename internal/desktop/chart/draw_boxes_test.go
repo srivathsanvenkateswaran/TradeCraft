@@ -981,3 +981,27 @@ func TestAFillOverTheSeriesTintsTheVolume(t *testing.T) {
 		t.Errorf("no second paint over the rising volume, %v, in %+v", want, shapesOf(c, shapeFill))
 	}
 }
+
+// A label's width with its figures is within 2 dp of TradingView's for the lines the comparison of PR 6
+// measured (item 7): the label is the line and 18 dp. Before the cell was the 0's width, the price lines
+// were 2.5 dp wide of it and "25 bars, 25d" 2.
+func TestLabelWidthsAgainstTradingView(t *testing.T) {
+	c := testChart()
+	gtx := c.gtx()
+	r := float64(gtx.Metric.PxPerDp)
+	for _, w := range []struct {
+		line  string
+		label float64
+	}{
+		{"11,558.55 (19.99%) 1,155,855", 198},
+		{"12,348.26 (20.75%) 1,234,826", 200},
+		{"−12,348.26 (−17.19%) −1,234,826", 222},
+		{"25 bars, 25d", 90},
+	} {
+		got := float64(c.draw.textCache.get(c, gtx, w.line, 12, red).dims.Size.X)/r + 18
+		t.Logf("%q: %.1f dp, TradingView %v", w.line, got, w.label)
+		if math.Abs(got-w.label) > 2 {
+			t.Errorf("%q: the label is %.1f dp wide, TradingView's %v", w.line, got, w.label)
+		}
+	}
+}
