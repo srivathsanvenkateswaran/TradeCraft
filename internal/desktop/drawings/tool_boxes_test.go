@@ -122,7 +122,8 @@ func TestABoxFromAnyCorner(t *testing.T) {
 	}
 }
 
-// Eight handles: round ones on the four corners, the two clicked ones first, and square ones on the sides'
+// Eight handles: round ones on the four corners, the two clicked ones first, nwse-resize on the top left and
+// bottom right and nesw-resize on the others (the comparison of PR 6, item 6), and square ones on the sides'
 // middles, top and bottom ns-resize, the sides ew-resize.
 func TestRectHandles(t *testing.T) {
 	sp := smallSpace()
@@ -130,10 +131,10 @@ func TestRectHandles(t *testing.T) {
 	d := rectOf(t, nil, a, b)
 	hs := HandlesOf(&d, sp, nil)
 	want := []Handle{
-		{At: Pt{100, 200}, Shape: ShapeDefault},
-		{At: Pt{250, 80}, Shape: ShapeDefault},
-		{At: Pt{100, 80}, Shape: ShapeDefault}, // the first point's time, the second's price
-		{At: Pt{250, 200}, Shape: ShapeDefault},
+		{At: Pt{100, 200}, Shape: ShapeNESW}, // bottom left
+		{At: Pt{250, 80}, Shape: ShapeNESW},  // top right
+		{At: Pt{100, 80}, Shape: ShapeNWSE},  // the first point's time, the second's price: top left
+		{At: Pt{250, 200}, Shape: ShapeNWSE}, // bottom right
 		{At: Pt{175, 80}, Square: true, Shape: ShapeNS},
 		{At: Pt{250, 140}, Square: true, Shape: ShapeEW},
 		{At: Pt{175, 200}, Square: true, Shape: ShapeNS},

@@ -670,6 +670,10 @@ func (c *Chart) drawCursor() pointer.Cursor {
 		return pointer.CursorEastWestResize
 	case drawings.ShapeText:
 		return pointer.CursorText
+	case drawings.ShapeNWSE:
+		return pointer.CursorNorthWestSouthEastResize
+	case drawings.ShapeNESW:
+		return pointer.CursorNorthEastSouthWestResize
 	case drawings.ShapePointer:
 		return pointer.CursorPointer
 	}

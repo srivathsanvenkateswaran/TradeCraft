@@ -60,12 +60,22 @@ func (b box) corner(px, py int) Pt {
 
 // boxHandles adds the handles asked for: the two clicked corners, round, the first point's first; with
 // corners4 the other two after them, the first point's time with the second's price and then the other way
-// round; with mids the four sides' middles, square, clockwise from the top: ns-resize on the top and bottom
-// (25.1), ew-resize on the sides (P).
+// round, and then each corner has a diagonal resize cursor, as a Rectangle's on TradingView (the comparison
+// of PR 6, item 6); with mids the four sides' middles, square, clockwise from the top: ns-resize on the top
+// and bottom (25.1), ew-resize on the sides (P).
 func boxHandles(b box, corners4, mids bool, dst []Handle) []Handle {
-	dst = append(dst, Handle{At: b.corner(0, 0), Shape: ShapeDefault}, Handle{At: b.corner(1, 1), Shape: ShapeDefault})
+	shape := func(px, py int) Shape {
+		switch {
+		case !corners4:
+			return ShapeDefault
+		case (px == b.Left) == (py == b.Top):
+			return ShapeNWSE
+		}
+		return ShapeNESW
+	}
+	dst = append(dst, Handle{At: b.corner(0, 0), Shape: shape(0, 0)}, Handle{At: b.corner(1, 1), Shape: shape(1, 1)})
 	if corners4 {
-		dst = append(dst, Handle{At: b.corner(0, 1), Shape: ShapeDefault}, Handle{At: b.corner(1, 0), Shape: ShapeDefault})
+		dst = append(dst, Handle{At: b.corner(0, 1), Shape: shape(0, 1)}, Handle{At: b.corner(1, 0), Shape: shape(1, 0)})
 	}
 	if mids {
 		mid := func(p, q Pt) Pt { return Pt{(p.X + q.X) / 2, (p.Y + q.Y) / 2} }

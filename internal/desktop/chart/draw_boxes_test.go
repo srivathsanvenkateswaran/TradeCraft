@@ -828,3 +828,27 @@ func TestAFillOverTheSeriesTintsTheCandles(t *testing.T) {
 		t.Errorf("a saved range's fills are %+v", fills)
 	}
 }
+
+// Over a selected Rectangle's corner handles the cursor is a diagonal resize: nwse on the top left and the
+// bottom right, nesw on the others (the comparison of PR 6 with TradingView, item 6).
+func TestARectanglesCornerCursors(t *testing.T) {
+	m := drawMouse(t)
+	c := m.c
+	d, _ := drawings.Decode(state.Drawing{ID: new("r"), Type: new("rect"), Color: new("#9c27b0"),
+		Points: []state.Point{{Time: new(barTime(c, 1900)), Price: new(101.0)}, {Time: new(barTime(c, 1950)), Price: new(106.0)}}})
+	c.SetDrawings([]drawings.Drawing{d}, 1)
+	c.Select("r")
+	m.frame()
+	for _, k := range []struct {
+		i    int
+		p    float64
+		want pointer.Cursor
+	}{{1900, 106, pointer.CursorNorthWestSouthEastResize}, {1950, 101, pointer.CursorNorthWestSouthEastResize},
+		{1950, 106, pointer.CursorNorthEastSouthWestResize}, {1900, 101, pointer.CursorNorthEastSouthWestResize}} {
+		x, y := m.at(k.i, k.p)
+		m.hover(x, y)
+		if got := c.drawCursor(); got != k.want {
+			t.Errorf("at bar %d, %v: the cursor is %v, want %v", k.i, k.p, got, k.want)
+		}
+	}
+}
