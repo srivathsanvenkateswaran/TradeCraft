@@ -1,0 +1,203 @@
+package drawings
+
+import (
+	"math"
+	"testing"
+	"time"
+
+	"tradecraft/internal/desktop/chart/scale"
+)
+
+func near(a, b float64) bool { return math.Abs(a-b) <= 1e-9*math.Max(1, math.Abs(b)) }
+
+func index(t *testing.T, a Axis, at float64) float64 {
+	t.Helper()
+	i, ok := a.Index(at)
+	if !ok {
+		t.Fatalf("Index(%v) isn't ok", at)
+	}
+	return i
+}
+
+func TestIndexBetweenBars(t *testing.T) {
+	a := Axis{Times: []int64{0, 3600, 7200}, Step: 3600}
+	for _, c := range [][2]float64{{0, 0}, {1800, 0.5}, {3600, 1}, {5400, 1.5}, {7200, 2}} {
+		if got := index(t, a, c[0]); !near(got, c[1]) {
+			t.Errorf("Index(%v) = %v, want %v", c[0], got, c[1])
+		}
+	}
+}
+
+func TestIndexAcrossAGap(t *testing.T) {
+	a := Axis{Times: []int64{0, 3600, 90000}, Step: 3600} // a weekend after the second bar
+	if got := index(t, a, 46800); !near(got, 1.5) {
+		t.Errorf("Index(46800) = %v, want 1.5", got)
+	}
+}
+
+func TestIndexPastTheEnds(t *testing.T) {
+	a := Axis{Times: []int64{0, 3600, 90000}, Step: 3600}
+	if got := index(t, a, -7200); !near(got, -2) {
+		t.Errorf("Index(-7200) = %v, want -2", got)
+	}
+	if got := index(t, a, 97200); !near(got, 4) {
+		t.Errorf("Index(97200) = %v, want 4", got)
+	}
+}
+
+func TestTimeIsTheInverse(t *testing.T) {
+	for _, a := range []Axis{
+		{Times: []int64{0, 3600, 90000, 93600, 97200}, Step: 3600},
+		{Times: []int64{1000, 1060}, Future: []int64{1120, 1180, 5000}, Step: 60},
+	} {
+		for k := range 40 {
+			i := -5 + 15*float64(k)/39
+			at, ok := a.Time(i)
+			if !ok {
+				t.Fatalf("Time(%v) isn't ok", i)
+			}
+			if got := index(t, a, at); math.Abs(got-i) > 1e-9 {
+				t.Errorf("Index(Time(%v)) = %v", i, got)
+			}
+		}
+	}
+}
+
+func TestSnap(t *testing.T) {
+	a := Axis{Times: []int64{0, 3600, 7200}, Step: 3600}
+	for _, c := range [][2]float64{{5399, 3600}, {5401, 7200}, {97000, 97200}, {-2000, -3600}, {3600, 3600}} {
+		if got := a.Snap(c[0]); got != c[1] {
+			t.Errorf("Snap(%v) = %v, want %v", c[0], got, c[1])
+		}
+	}
+}
+
+func TestNoBars(t *testing.T) {
+	for _, a := range []Axis{{Step: 3600}, {Future: []int64{5, 6}, Step: 3600}} {
+		if _, ok := a.Index(100); ok {
+			t.Error("Index is ok without bars")
+		}
+		if _, ok := a.Time(1); ok {
+			t.Error("Time is ok without bars")
+		}
+		if got := a.Snap(123.5); got != 123.5 {
+			t.Errorf("Snap(123.5) = %v without bars", got)
+		}
+	}
+}
+
+func TestOneBar(t *testing.T) {
+	a := Axis{Times: []int64{86400 * 100}, Step: 86400}
+	if got := index(t, a, 86400*100); got != 0 {
+		t.Errorf("the bar's index is %v", got)
+	}
+	if got := index(t, a, 86400*101); !near(got, 1) {
+		t.Errorf("a day later is %v", got)
+	}
+	if at, _ := a.Time(-1); at != 86400*99 {
+		t.Errorf("Time(-1) = %v", at)
+	}
+}
+
+func TestNotANumber(t *testing.T) {
+	a := Axis{Times: []int64{0, 3600}, Step: 3600}
+	for _, v := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
+		if i, ok := a.Index(v); ok {
+			t.Errorf("Index(%v) = %v, ok", v, i)
+		}
+		if at, ok := a.Time(v); ok {
+			t.Errorf("Time(%v) = %v, ok", v, at)
+		}
+	}
+	// A step that isn't a number of seconds: past the ends there is nothing to go by.
+	for _, step := range []float64{0, -1, math.NaN()} {
+		b := Axis{Times: []int64{0, 3600}, Step: step}
+		if i, ok := b.Index(1800); !ok || i != 0.5 {
+			t.Errorf("step %v: Index between the bars = %v, %v", step, i, ok)
+		}
+		if i, ok := b.Index(7200); ok {
+			t.Errorf("step %v: Index past the end = %v, ok", step, i)
+		}
+	}
+}
+
+// A day's bar is at 00:00 UTC; an hour's at the start of its hour.
+var day0 = time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC).Unix()
+
+func TestADayPointOnAnHourChart(t *testing.T) {
+	// A market open 14:00 to 20:00 UTC: hour bars 14:00 to 19:00 on two days. A point saved on the day
+	// chart at the second day's 00:00 sits in the night's gap by its share of the time across it
+	// (overview, decision 1).
+	var times []int64
+	for d := range int64(2) {
+		for h := int64(14); h < 20; h++ {
+			times = append(times, day0+d*86400+h*3600)
+		}
+	}
+	a := Axis{Times: times, Step: 3600}
+	from, to := float64(day0+19*3600), float64(day0+86400+14*3600)
+	want := 5 + (float64(day0+86400)-from)/(to-from)
+	if got := index(t, a, float64(day0+86400)); !near(got, want) {
+		t.Errorf("Index = %v, want %v", got, want)
+	}
+	// On a chart of every hour the same point is on its hour's bar.
+	var all []int64
+	for h := range int64(48) {
+		all = append(all, day0+h*3600)
+	}
+	if got := index(t, Axis{Times: all, Step: 3600}, float64(day0+86400)); got != 24 {
+		t.Errorf("on every hour: %v, want 24", got)
+	}
+}
+
+func TestAnHourPointOnADayChart(t *testing.T) {
+	a := Axis{Times: []int64{day0, day0 + 86400, day0 + 2*86400}, Step: 86400}
+	if got := index(t, a, float64(day0+86400+10*3600)); !near(got, 1+10.0/24) {
+		t.Errorf("10:00 on the second day is %v, want %v", got, 1+10.0/24)
+	}
+	// Snapped, it is the day's bar, the nearest.
+	if got := a.Snap(float64(day0 + 86400 + 10*3600)); got != float64(day0+86400) {
+		t.Errorf("Snap = %v", got)
+	}
+}
+
+// The chart gives the bars to come the times of last week's (stage 1c, chart/future.go), and its time axis and
+// crosshair print those. A point there is saved with the time the axis shows, and comes back to the same place.
+func TestTheBarsToComeHaveTheChartsTimes(t *testing.T) {
+	// A week of a market open 14:00 to 20:00 on weekdays, the last bar a Friday's 19:00.
+	monday := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC).Unix()
+	var times []int64
+	for d := range int64(5) {
+		for h := int64(14); h < 20; h++ {
+			times = append(times, monday+d*86400+h*3600)
+		}
+	}
+	future := scale.Future(nil, times, scale.Bars{Sec: 3600}, 20)
+	a := Axis{Times: times, Future: future, Step: 3600}
+	last := float64(len(times) - 1)
+	for k, ft := range future {
+		at, ok := a.Time(last + float64(k+1))
+		if !ok || at != float64(ft) {
+			t.Errorf("Time(last + %d) = %v, want the chart's %v", k+1, at, ft)
+		}
+		if got := index(t, a, float64(ft)); got != last+float64(k+1) {
+			t.Errorf("Index(%v) = %v, want %v", ft, got, last+float64(k+1))
+		}
+		if got := a.Snap(float64(ft) + 1000); got != float64(ft) {
+			t.Errorf("Snap(%v + 1000) = %v", ft, got)
+		}
+	}
+	// The first bar to come is Monday's 14:00, not Friday's 20:00.
+	if future[0] != monday+7*86400+14*3600 {
+		t.Fatalf("scale.Future's first bar is %v", time.Unix(future[0], 0).UTC())
+	}
+	// Past them, a step a bar.
+	end := float64(future[len(future)-1])
+	if got := index(t, a, end+7200); got != last+float64(len(future))+2 {
+		t.Errorf("past the bars to come: %v", got)
+	}
+	// Without them, a step a bar from the last bar, as the browser does.
+	if got := index(t, Axis{Times: times, Step: 3600}, float64(future[0])); got != last+float64(future[0]-times[len(times)-1])/3600 {
+		t.Errorf("without the bars to come: %v", got)
+	}
+}

@@ -1,0 +1,113 @@
+package drawings
+
+import (
+	"math"
+	"sort"
+)
+
+// Axis maps a time to a place among the bars, a float index, and back, as web/js/chart.js logicalOf and
+// timeOfLogical do: between two bars by its share of the time from one to the other, and past either end by
+// Step a bar. Bar i is index i.
+//
+// The chart gives the bars to come times of their own (stage 1c, chart/future.go: the market's hours of the
+// last week), which its time axis and crosshair print. Future holds them, and right of the last bar the axis
+// goes through them as through bars, then on by Step. Without Future it is the browser's mapping. The browser
+// adds the local offset to both sides, which cancels: here times are UTC and no time zone enters.
+type Axis struct {
+	Times  []int64 // the chart's bars, UTC seconds, ascending
+	Future []int64 // the times the chart gives the bars after the last of Times, ascending; may be empty
+	Step   float64 // seconds a bar past either end: the last two bars' distance, or the timeframe's with fewer than two
+}
+
+func (a Axis) len() int { return len(a.Times) + len(a.Future) }
+
+// at is the time of bar i, a bar to come for i past Times.
+func (a Axis) at(i int) float64 {
+	if n := len(a.Times); i >= n {
+		return float64(a.Future[i-n])
+	}
+	return float64(a.Times[i])
+}
+
+// step is Step when it is a number of seconds, else 0.
+func (a Axis) step() float64 {
+	if a.Step > 0 && !math.IsInf(a.Step, 0) {
+		return a.Step
+	}
+	return 0
+}
+
+// Index is the place of time t among the bars. It is false without bars, for a t that isn't a number, and
+// past the ends without a Step.
+//
+// (P) decision 1: a time between two bars sits between them, as in the browser. If TradingView puts a point
+// saved on another timeframe on the bar that holds its time (Task M1), this becomes that bar's whole index.
+func (a Axis) Index(t float64) (float64, bool) {
+	n := a.len()
+	if len(a.Times) == 0 || math.IsNaN(t) || math.IsInf(t, 0) {
+		return 0, false
+	}
+	first, last := a.at(0), a.at(n-1)
+	if t <= first || t >= last {
+		s := a.step()
+		switch {
+		case t == first:
+			return 0, true
+		case t == last:
+			return float64(n - 1), true
+		case s == 0:
+			return 0, false
+		case t < first:
+			return (t - first) / s, true
+		}
+		return float64(n-1) + (t-last)/s, true
+	}
+	// The last bar at or before t; t is before the last bar, so there is one after it.
+	i := sort.Search(n, func(k int) bool { return a.at(k) > t }) - 1
+	lo, hi := a.at(i), a.at(i+1)
+	if hi <= lo {
+		return float64(i), true
+	}
+	return float64(i) + (t-lo)/(hi-lo), true
+}
+
+// Time is the time at index i, Index's inverse.
+func (a Axis) Time(i float64) (float64, bool) {
+	n := a.len()
+	if len(a.Times) == 0 || math.IsNaN(i) || math.IsInf(i, 0) {
+		return 0, false
+	}
+	last := float64(n - 1)
+	switch {
+	case i <= 0 || i >= last:
+		s := a.step()
+		switch {
+		case i == 0:
+			return a.at(0), true
+		case i == last:
+			return a.at(n - 1), true
+		case s == 0:
+			return 0, false
+		case i < 0:
+			return a.at(0) + i*s, true
+		}
+		return a.at(n-1) + (i-last)*s, true
+	}
+	k := int(math.Floor(i))
+	lo, hi := a.at(k), a.at(k+1)
+	return lo + (i-float64(k))*(hi-lo), true
+}
+
+// Snap is the time of the whole index nearest to Index(t): a bar's, or a whole step past the ends. Without
+// bars it is t.
+func (a Axis) Snap(t float64) float64 {
+	i, ok := a.Index(t)
+	if !ok {
+		return t
+	}
+	at, ok := a.Time(math.Round(i))
+	if !ok {
+		return t
+	}
+	return at
+}
