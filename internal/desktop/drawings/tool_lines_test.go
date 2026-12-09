@@ -332,20 +332,25 @@ func TestAnExtendedLineOutsideThePane(t *testing.T) {
 }
 
 // The whole drawn line is the body: a press on the ray past its second point takes it, as one on the
-// extended line before its first does.
+// extended line before its first does, within half the line's width and BodyReach of it (4 dp at width 2,
+// 30.2).
 func TestRayHitOnItsExtension(t *testing.T) {
 	sp := smallSpace()
 	ray := drawingOf(t, "ray", nil, small(100, 200), small(200, 150))
 	s := sceneOf(ray, sp, Look{})
-	if !Hit(&s, Pt{300, 100 + 5}, Tolerance) {
+	// The line falls 1 in 2, so 3 dp straight below it is 2.7 dp from it and 5 dp below is 4.5.
+	if !Hit(&s, Pt{300, 100 + 3}, BodyReach) {
 		t.Error("a press on the ray's extension doesn't take it")
 	}
-	if Hit(&s, Pt{50, 225}, Tolerance) {
+	if Hit(&s, Pt{300, 100 + 5}, BodyReach) {
+		t.Error("a press 4.5 dp from the ray's extension takes it")
+	}
+	if Hit(&s, Pt{50, 225}, BodyReach) {
 		t.Error("a press before the ray's first point takes it")
 	}
 	ext := drawingOf(t, "extended", nil, small(100, 200), small(200, 150))
 	s = sceneOf(ext, sp, Look{})
-	if !Hit(&s, Pt{50, 225}, Tolerance) {
+	if !Hit(&s, Pt{50, 225}, BodyReach) {
 		t.Error("a press on the extended line before its first point doesn't take it")
 	}
 }

@@ -17,8 +17,9 @@ import (
 	"tradecraft/internal/desktop/theme"
 )
 
-// A translucent fill is drawn in the colour that looks, over the pane, as the browser's blend of it does: a
-// Rectangle's purple at 0.2 is TradingView's shade, not Gio's lighter linear blend. An opaque one is as it is.
+// A translucent fill is drawn in the colour that looks, over the pane and over the candles, as close as a
+// linear blend can to the browser's blend of it (theme.ForBlendOver): a Rectangle's purple at 0.2 tints the
+// candles in it as TradingView's does. An opaque one is as it is.
 func TestAFillIsBlendedAsABrowserDoes(t *testing.T) {
 	translucent := withAlpha(red, 51)
 	c := sceneChart(t, 1, func(out *drawings.Scene) {
@@ -30,7 +31,7 @@ func TestAFillIsBlendedAsABrowserDoes(t *testing.T) {
 	if len(fills) != 2 {
 		t.Fatalf("%d fills", len(fills))
 	}
-	if want := theme.ForLinearBlend(translucent, c.Theme.Bg); fills[0].col != want || want == translucent {
+	if want := theme.ForBlendOver(translucent, c.Theme.Bg, c.Theme.Up, c.Theme.Down); fills[0].col != want || want == translucent {
 		t.Errorf("the translucent fill is %v, want %v", fills[0].col, want)
 	}
 	if fills[1].col != red {
@@ -617,5 +618,49 @@ func TestALabelsLinesAreLaidOutOnce(t *testing.T) {
 	}
 	if s, ok := measured(c); !ok || len(shapesOf(c, shapeText)) != 3 || len(s.Labels[0].Lines) != 3 {
 		t.Error("the label isn't drawn")
+	}
+}
+
+// A Rectangle's corners are square, as a stroked rectangle's are: the flat sides reach over the corners,
+// the upright ones fill the rows between, all on whole pixels, and no pixel is painted twice.
+func TestARectanglesCornersAreSquare(t *testing.T) {
+	for _, ratio := range []float32{1, 2} {
+		box := [4]drawings.Pt{{X: 100.4, Y: 100.3}, {X: 300.4, Y: 100.3}, {X: 300.4, Y: 250.3}, {X: 100.4, Y: 250.3}}
+		c := sceneChart(t, ratio, func(out *drawings.Scene) {
+			for i := range 4 {
+				out.Lines = append(out.Lines, drawings.Line{A: box[i], B: box[(i+1)%4], Color: red, Width: 2, Joined: true, Body: true})
+			}
+		})
+		w := int(2 * ratio)
+		r := func(v float64) int { return int(math.Floor(v*float64(ratio) + 0.5)) }
+		outer := rect{r(100.4) - w/2, r(100.3) - w/2, r(300.4) - w/2 + w, r(250.3) - w/2 + w}
+
+		lo, hi := f32.Pt(math.MaxFloat32, math.MaxFloat32), f32.Pt(-math.MaxFloat32, -math.MaxFloat32)
+		for _, s := range shapesOf(c, shapeLine) {
+			if s.col == red {
+				lo, hi = f32.Pt(min(lo.X, s.min.X), min(lo.Y, s.min.Y)), f32.Pt(max(hi.X, s.max.X), max(hi.Y, s.max.Y))
+			}
+		}
+		if lo != f32.Pt(float32(outer.x0), float32(outer.y0)) || hi != f32.Pt(float32(outer.x1), float32(outer.y1)) {
+			t.Errorf("%v×: the outline is from %v to %v, want %+v", ratio, lo, hi, outer)
+		}
+
+		// The sides' pixels: each side a rectangle, none overlapping, together the ring.
+		var sides []rect
+		area := 0
+		for i := range 4 {
+			a, b := box[i], box[(i+1)%4]
+			s := joinedSide(a.X*float64(ratio), a.Y*float64(ratio), b.X*float64(ratio), b.Y*float64(ratio), w, a.Y == b.Y)
+			for _, o := range sides {
+				if s.x0 < o.x1 && o.x0 < s.x1 && s.y0 < o.y1 && o.y0 < s.y1 {
+					t.Errorf("%v×: side %d %+v overlaps %+v", ratio, i, s, o)
+				}
+			}
+			sides = append(sides, s)
+			area += (s.x1 - s.x0) * (s.y1 - s.y0)
+		}
+		if ring := (outer.x1-outer.x0)*(outer.y1-outer.y0) - (outer.x1-outer.x0-2*w)*(outer.y1-outer.y0-2*w); area != ring {
+			t.Errorf("%v×: the sides cover %d px², the ring %d", ratio, area, ring)
+		}
 	}
 }

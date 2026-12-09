@@ -378,3 +378,34 @@ func TestAnInstantKeyWhileTheButtonIsHeld(t *testing.T) {
 		})
 	}
 }
+
+// The line tools' edits carry TradingView's undo labels (30.6): a body drag of a Horizontal line is "move
+// drawing(s)", a drag of a Vertical line's square handle "change point".
+func TestTheLevelsUndoLabels(t *testing.T) {
+	ts, _ := drawShell(t)
+	ts.instant("H", ts.chartPt(0.5, 0.4))
+	x, y := ts.onDrawing(t, *ts.newest(t, 2).ID)
+	x -= 200 // on the line, away from its handle at 90%
+	ts.w.Drag(x, y, x, y+40, 4)
+	ts.w.Frame()
+	if e, _ := ts.undos.CanUndo(); e.Label != "move drawing(s)" {
+		t.Errorf("a Horizontal line's body drag: %q", e.Label)
+	}
+	ts.instant("V", ts.chartPt(0.4, 0.5))
+	v := ts.newest(t, 3)
+	r, ok := ts.chart.DrawingBox(*v.ID)
+	if !ok {
+		t.Fatal("the Vertical line isn't drawn")
+	}
+	o := ts.regions.chart.Min
+	// Its square handle, at 90% of the pane's height on the line.
+	hx, hy := float32(o.X)+float32(r.Min.X+r.Max.X)/2, float32(o.Y+r.Min.Y)+0.9*float32(r.Dy())
+	ts.w.Drag(hx, hy, hx+60, hy, 4)
+	ts.w.Frame()
+	if e, _ := ts.undos.CanUndo(); e.Label != "change point" {
+		t.Errorf("a Vertical line's handle drag: %q", e.Label)
+	}
+	if got := ts.savedDrawings(btc)[3]; *got.Points[0].Time == *v.Points[0].Time || *got.Points[0].Price != *v.Points[0].Price {
+		t.Errorf("the handle's drag moved the point from %v to %v", oneJSON(t, v), oneJSON(t, got))
+	}
+}

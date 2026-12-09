@@ -2286,8 +2286,6 @@ So the distance is a price, the same for target and stop (risk/reward 1): 20% of
 
 `https://www.tradingview.com/chart/?symbol=BINANCE%3ABTCUSDT&interval=60`, Chrome (Playwright MCP), dark, not signed in, after a click on the chart so that no field had the focus (`document.activeElement` was `BODY`). Each key was pressed once, and a listener on `window`, added after the page's own, read the `keydown`'s `defaultPrevented` at once and 150 ms later (the two never differed). A page that cancels a key keeps the browser from doing what it does with it: scrolling, moving the focus, going back, Firefox's quick find.
 
-Sections 24 and 25 (the drawing toolbar and its tools) are on `main` and not on this branch yet.
-
 | Key | Cancelled | What the page did |
 |---|---|---|
 | a letter (`e`) | no | symbol search opened with the letter in its field: the page moves the focus to the field in its `keydown`, and the browser types the letter into it |
@@ -2608,6 +2606,7 @@ Left as found: both origins' `localStorage` was compared on disk after the brows
 | Lock | one entry, "lock trendline"; the button becomes Unlock ("unlock trendline") |
 | The settings dialog | each control changed is an entry at once, as the drawing changes behind the dialog ("change trendline middle point visibility", "change trendline price labels visibility"); Ok adds nothing. ⌘Z after Ok undid only the last change |
 | A Text | "create text", then "change text text" when its text is set: two entries |
+| A handle's drag (2026-12-09, 11:19–11:38 UTC, the same widget) | one entry, "change point": a Trendline's and a Ray's round handles and a Vertical line's square one alike |
 | 120 drags of one Trendline | 120 entries "move drawing(s)"; the stack then held 221 entries. 121 ⌘Z took back all 120 moves and the unlock before them |
 | Also in the stack | "change resolution", "change symbol", "anchor objects", a pane height dragged (an entry without a name), "scale price" for a drag and for a double click on an indicator's axis |
 | Not in it | a pan, the wheel, the navigation buttons (30.8) |
@@ -2653,6 +2652,17 @@ With `studies=RSI%40tv-basicstudies` the price pane is 1144 × 459 at 57, 43 and
 | The gear's row | More settings…, its gear 28 × 28 at x 8 |
 | Time scale (right click on the axis) | 162 wide, opened upward from the pointer to end at the window's bottom: Time zone ›, Session breaks — More settings… (gear at x 8); the chevron at x 132 |
 | Time zone submenu | to the right, its left edge on the menu's right edge, 264 wide, as high as the window (0 to 800) and scrolled; 99 rows of 32: UTC ✓ (the check at x 8), Exchange, then the cities with their offsets ("(UTC-10) Honolulu" …) |
+
+### 30.10 A selected drawing's price label (canvas, widget, 2026-12-09, 11:19–11:38 UTC)
+
+From the side-by-side comparison of stage 2's PRs 2 and 4 with the chart widget of sections 25 and 30, read through the widget's own canvas calls, dark theme, 1280 × 800.
+
+| What | Seen |
+|---|---|
+| A selected drawing's price label | from x 1 to 74 of the widget's 78 px price axis (73 wide, ending 4 px before the axis' right edge), 17 high, centred on the price, right corners radius 2, as 25.3 has it |
+| Beside it | a second piece 3 × 17 at x 75 to 78, fully rounded (radius 1.5), in the label's colour |
+| Which labels | every price mark of a selected drawing and of one being placed: Trendline, Ray, Extended line, Horizontal line, Horizontal ray, Crossline, and the preview |
+| A label that stays on a drawing that isn't selected | no second piece |
 
 ---
 

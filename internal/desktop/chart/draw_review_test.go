@@ -140,9 +140,9 @@ func TestAZoomDuringADragKeepsThePress(t *testing.T) {
 	}
 	sp, _ = c.space(&c.last)
 	ax := sp.Axis()
-	i0, _ := ax.Index(pressT)
-	i1, _ := ax.Index(sp.Time(float64(x+30) / 2))
-	first, _ := ax.Index(barTime(c, 1940))
+	i0, _ := ax.Position(pressT)
+	i1, _ := ax.Position(sp.Time(float64(x+30) / 2))
+	first, _ := ax.Position(barTime(c, 1940))
 	want, _ := ax.Time(first + math.Round(i1-i0))
 	if got := decoded(t, evs[len(evs)-1]).Points[0].Time; got != want {
 		t.Errorf("the first point went to %v, want %v (%v bars on)", got, want, math.Round(i1-i0))
@@ -273,5 +273,29 @@ func TestAReloadKeepsTheSelection(t *testing.T) {
 	c.SetSeries(&Data{Symbol: "TEST:X", Tf: "1h", Bars: testBars(2000)})
 	if id, _ := c.Selected(); id != "a" {
 		t.Errorf("after a reload the selection is %q", id)
+	}
+}
+
+// A second finger during the last tap of a placement makes a pinch, and the line isn't made or left waiting.
+func TestASecondFingerDuringTheLastTap(t *testing.T) {
+	s := newTouchScreen()
+	c := s.c
+	c.NewID = func() string { return "f" }
+	c.ArmTool("trend")
+	s.down(1, 300, 200)
+	s.up(1, 300, 200)
+	s.down(1, 400, 150) // the last point's press
+	s.down(2, 450, 150)
+	s.move(2, 550, 150)
+	s.up(1, 400, 150)
+	s.up(2, 550, 150)
+	if evs := c.DrawingEvents(); len(evs) != 0 {
+		t.Errorf("the events are %+v", evs)
+	}
+	if c.drawIn.finishing || c.drawIn.placing != nil || c.draw.previewOn {
+		t.Errorf("a line waits: finishing %v, placing %v, preview %v", c.drawIn.finishing, c.drawIn.placing != nil, c.draw.previewOn)
+	}
+	if c.Tool() != "trend" {
+		t.Errorf("the tool is %q", c.Tool())
 	}
 }

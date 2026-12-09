@@ -2,6 +2,7 @@ package chart
 
 import (
 	"image"
+	"image/color"
 	"math"
 	"time"
 
@@ -57,8 +58,9 @@ type drawLayer struct {
 	ok     bool
 	builds int
 
-	sd        sceneDraw // buffers for drawing scenes
-	textCache textCache // the labels' lines, laid out (render_scene.go)
+	sd        sceneDraw               // buffers for drawing scenes
+	textCache textCache               // the labels' lines, laid out (render_scene.go)
+	fillCols  map[fillKey]color.NRGBA // the fills' colours as drawn (fillColour)
 
 	labels markLabels // the marks' labels on the axes (draw_axis.go)
 
@@ -188,6 +190,14 @@ func (c *Chart) prepareDrawings(gtx layout.Context) bool {
 	}
 	c.buildDrawings(gtx)
 	d.key, d.ok = k, true
+	// A new drawing is under the pointer that placed it: find what is there now, before addInput sets the
+	// pointer's shape in this frame.
+	if in := &c.drawIn; in.rehover {
+		in.rehover = false
+		if c.hovering {
+			c.hoverAt(c.hover)
+		}
+	}
 	return true
 }
 
