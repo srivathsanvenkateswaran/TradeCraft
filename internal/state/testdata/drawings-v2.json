@@ -78,7 +78,7 @@
         "id": "v2chn0001",
         "type": "channel",
         "points": [{ "time": 1717804800, "price": 64000 }, { "time": 1718409600, "price": 67000 },
-                   { "time": 1718409600, "price": 65000 }],
+                   { "time": 1717804800, "price": 62000 }],
         "color": "#2962ff"
       },
       {

@@ -74,6 +74,7 @@ const (
 	WidthMenu
 	StyleMenu
 	FontSizeMenu
+	WidthMenuNarrow // the width's menu on a button 38 dp wide without the number: Parallel channel's (25.2)
 )
 
 // Control is a button of the selected drawing's toolbar.
