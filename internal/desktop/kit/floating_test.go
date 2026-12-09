@@ -4,10 +4,15 @@ import (
 	"image"
 	"testing"
 
+	"gioui.org/io/event"
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
+	"gioui.org/op/clip"
+	"gioui.org/op/paint"
 
+	"tradecraft/internal/desktop/kit/kittest"
 	"tradecraft/internal/desktop/theme"
 )
 
@@ -102,5 +107,111 @@ func TestFloatingDialogKeepsItsMenusRule(t *testing.T) {
 	w.Frame()
 	if len(h.popups) != 1 || !d.IsOpen(h) {
 		t.Errorf("after a press beside both: %d popups, the dialog open %v", len(h.popups), d.IsOpen(h))
+	}
+}
+
+// floatingWindow is a window of 800 × 600 dp with a handler of presses under the whole window, and a floating card at
+// `at` dp whose content is a button 100 × 38, kept in the window less 20 dp at each side. The card goes
+// where its drag puts it.
+func floatingWindow(t *testing.T, tokens theme.Tokens, scale int, at image.Point) (w *kittest.Window, f *Floating, under, inside *int) {
+	t.Helper()
+	th := NewTheme(tokens, shaper)
+	h := &Host{}
+	th.Host = h
+	f = &Floating{}
+	b := &Button{Label: "Inside"}
+	big := new(int) // the tag of the handler under the whole window
+	under, inside = new(int), new(int)
+	f.Content = func(gtx layout.Context) layout.Dimensions {
+		for b.Clicked(gtx) {
+			*inside++
+		}
+		gtx.Constraints = layout.Exact(image.Pt(gtx.Dp(100), gtx.Dp(38)))
+		return b.Layout(gtx, th)
+	}
+	pos := at.Mul(scale)
+	w = kittest.New(t, image.Pt(800, 600).Mul(scale), float32(scale), func(gtx layout.Context) {
+		paint.Fill(gtx.Ops, th.Bg)
+		for {
+			ev, ok := gtx.Event(pointer.Filter{Target: big, Kinds: pointer.Press})
+			if !ok {
+				break
+			}
+			if e, ok := ev.(pointer.Event); ok && e.Kind == pointer.Press {
+				*under++
+			}
+		}
+		area := clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops)
+		event.Op(gtx.Ops, big)
+		area.Pop()
+		if to, ok := f.Moved(gtx); ok {
+			pos = to
+		}
+		m := gtx.Dp(20)
+		f.Layout(gtx, th, pos, image.Rect(m, m, gtx.Constraints.Max.X-m, gtx.Constraints.Max.Y-m))
+		h.Layout(gtx, th)
+	})
+	w.Frame()
+	return w, f, under, inside
+}
+
+// The card is 38 dp high and as wide as the grip, 24, and its content.
+func TestFloatingCardSize(t *testing.T) {
+	for _, scale := range []int{1, 2} {
+		_, f, _, _ := floatingWindow(t, theme.Dark, scale, image.Pt(100, 100))
+		if got, want := f.Rect(), scaled(image.Rect(100, 100, 224, 138), scale); got != want {
+			t.Errorf("at %d×: the card is at %v, want %v", scale, got, want)
+		}
+	}
+}
+
+// A drag of the grip by 100, 40 moves the card by as much; a drag on the content doesn't move it.
+func TestTheGripMovesTheCard(t *testing.T) {
+	for _, scale := range []int{1, 2} {
+		s := float32(scale)
+		w, f, _, _ := floatingWindow(t, theme.Dark, scale, image.Pt(100, 100))
+		w.Drag(112*s, 119*s, 212*s, 159*s, 5)
+		w.Frame()
+		if got, want := f.Rect().Min, image.Pt(200, 140).Mul(scale); got != want {
+			t.Errorf("at %d×: after a drag of the grip the card is at %v, want %v", scale, got, want)
+		}
+		w.Drag(150*s, 159*s, 250*s, 199*s, 5)
+		w.Frame()
+		if got, want := f.Rect().Min, image.Pt(200, 140).Mul(scale); got != want {
+			t.Errorf("at %d×: a drag on the content moved the card to %v", scale, got)
+		}
+	}
+}
+
+// Dragged past the right edge of what it is kept in, the card stops with its right edge on it.
+func TestFloatingStaysWithin(t *testing.T) {
+	w, f, _, _ := floatingWindow(t, theme.Dark, 1, image.Pt(100, 100))
+	w.Drag(112, 119, 912, 119, 8)
+	w.Frame()
+	if got := f.Rect(); got.Max.X != 780 || got.Min.Y != 100 {
+		t.Errorf("dragged far right, the card is at %v; its right edge should be at 780", got)
+	}
+	// Laid out at a place outside, it is moved in.
+	_, f2, _, _ := floatingWindow(t, theme.Dark, 1, image.Pt(-50, 900))
+	if got := f2.Rect(); got.Min != image.Pt(20, 600-20-38) {
+		t.Errorf("laid out outside, the card is at %v", got)
+	}
+}
+
+// A press on the card reaches nothing under it, and its own button gets its click.
+func TestFloatingTakesThePointer(t *testing.T) {
+	w, _, under, inside := floatingWindow(t, theme.Dark, 1, image.Pt(100, 100))
+	w.Click(110, 105) // the grip, above its dots
+	w.Click(150, 120) // the content's button
+	if *under != 0 || *inside != 1 {
+		t.Errorf("%d clicks under the card, %d on its button; want 0 and 1", *under, *inside)
+	}
+	w.Click(400, 400)
+	if *under != 1 {
+		t.Errorf("a click beside the card didn't reach the button under it")
+	}
+	w.Move(110, 120)
+	if c := w.Cursor(); c != pointer.CursorGrab {
+		t.Errorf("the pointer over the grip is %v, want grab", c)
 	}
 }
