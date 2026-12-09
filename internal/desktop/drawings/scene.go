@@ -69,6 +69,7 @@ type Label struct {
 	At                          Pt
 	Lines                       []string
 	H, V                        Align // which point of the label is At
+	Align                       Align // how its lines line up in it: AlignStart left (a Note, the browser's Text), AlignMiddle centred
 	Color                       color.NRGBA
 	Size                        float64 // sp
 	Box                         bool    // a filled box behind the text
