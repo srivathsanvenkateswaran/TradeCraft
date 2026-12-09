@@ -39,9 +39,9 @@ jobs:
           deps=$(go list -deps ./internal/paths ./internal/state ./internal/filelock ./internal/instance ./internal/series ./internal/desktop/chart/scale ./internal/desktop/chart/dash ./internal/desktop/theme ./internal/desktop/chart/fixture ./internal/desktop/live ./internal/desktop/watch ./internal/desktop/indicators)
           test -z "$(echo "$deps" | grep '^gioui.org')"
 
-  # The packages that find, read and write the data folder, the two programs around them, the web page's
-  # client of the server, and the server that the page is measured with. They open no window, so they need
-  # none of Gio's build dependencies.
+  # Every package without a window: the data folder, the sources, the calculations, the server and the
+  # command line, the web page's client of the server, and the server that the page is measured with. They
+  # need none of Gio's build dependencies.
   core:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -49,7 +49,9 @@ jobs:
       PACKAGES: >-
         ./internal/paths/... ./internal/state/... ./internal/filelock/... ./internal/instance/...
         ./internal/server/... ./internal/cli/... ./internal/webclient/... ./internal/webapp/... ./cmd/tradecraft/...
-        ./build/webbench/...
+        ./build/webbench/... ./internal/store/... ./internal/ta/... ./internal/customjs/... ./internal/providers/...
+        ./internal/httpx/... ./internal/jsonx/... ./internal/adblock/... ./internal/alerts/... ./internal/backtest/...
+        ./internal/quant/... ./internal/ptq/... ./internal/marketinfo/... ./internal/imports/... ./cmd/tradecraft-cli/...
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -65,8 +67,9 @@ jobs:
       - run: go vet $PACKAGES
       - run: go test $PACKAGES
       # internal/state/... has internal/state/remote, the state in a page, whose saves and fetches are on
-      # goroutines of their own. internal/customjs runs indicators that a page asks for at the same time.
-      - run: go test -race ./internal/state/... ./internal/webclient/... ./internal/customjs/...
+      # goroutines of their own. internal/customjs runs indicators that a page asks for at the same time, and
+      # internal/server sends changes to every open page.
+      - run: go test -race ./internal/state/... ./internal/webclient/... ./internal/customjs/... ./internal/server/...
 
   # Locks, renames over open files and paths are different on Windows, so the same packages run there,
   # with the desktop app (Gio needs no cgo on Windows) and its one-window-per-folder check.
@@ -132,12 +135,12 @@ jobs:
         run: PATH="$(go env GOROOT)/lib/wasm:$PATH" GOOS=js GOARCH=wasm go test ./cmd/tradecraft-web/...
       - name: Run the live feed's tests in Node, as the page will run the feed
         run: PATH="$(go env GOROOT)/lib/wasm:$PATH" GOOS=js GOARCH=wasm go test ./internal/desktop/live/
-      - name: Run the tests of the page's state in Node, on the one thread a page has
-        run: PATH="$(go env GOROOT)/lib/wasm:$PATH" GOOS=js GOARCH=wasm go test ./internal/state/remote/
+      - name: Run the tests of the page's state, its client of the server and the shell in Node, on the one thread a page has
+        run: PATH="$(go env GOROOT)/lib/wasm:$PATH" GOOS=js GOARCH=wasm go test ./internal/state/remote/ ./internal/webclient/ ./internal/desktop/shell/
       - name: Run the tests of what a text field does differently in a page, in Node
         run: PATH="$(go env GOROOT)/lib/wasm:$PATH" GOOS=js GOARCH=wasm go test ./internal/desktop/kit/ -run InAPage
-      - name: Run the tests of the chart's wheel, pinch and fingers in Node, with the browser's distances
-        run: PATH="$(go env GOROOT)/lib/wasm:$PATH" GOOS=js GOARCH=wasm go test ./internal/desktop/chart/ -run 'Wheel|AScroll|ZoomsAt|Pinch|Finger|ATap'
+      - name: Run the chart's tests in Node, with the browser's distances for the wheel and fingers
+        run: PATH="$(go env GOROOT)/lib/wasm:$PATH" GOOS=js GOARCH=wasm go test ./internal/desktop/chart/...
       - name: Build the page and print its size, raw and gzipped
         run: go generate ./internal/webapp
       - name: Check that the page is in the server and at most 8 MB
