@@ -409,40 +409,31 @@ func (sc *sceneCtx) fill(f *drawings.Fill) {
 
 // tintCandles paints the parts of the fill poly, in device px, that are on the main series' candles a second
 // time: for the rising ones and the falling ones, in theme.ForLinearBlendOn's colour for that candle colour,
-// clipped to the fill and to the candles' rectangles. What the first paint left there becomes what a browser
-// shows for col over the candle. The volume's columns and other series under the fill keep the first paint.
+// clipped to the fill and to the pixels each colour finally has (finalRegions). What the first paint left
+// there becomes what a browser shows for col over the candle.
 func (sc *sceneCtx) tintCandles(poly []f32.Point, col color.NRGBA) {
 	c, ops := sc.c, sc.gtx.Ops
 	b := &c.batch
 	box := bounds(poly)
-	for _, g := range [2]struct {
-		groups [][]rect
-		under  color.NRGBA
-	}{{[][]rect{b.up, b.upBorder, b.upOver}, c.Theme.Up}, {[][]rect{b.down, b.downBorder}, c.Theme.Down}} {
-		tint := c.fillColour(col, g.under)
-		if tint.A == 0 {
+	within := rect{int(math.Floor(float64(box.min.X))), int(math.Floor(float64(box.min.Y))),
+		int(math.Ceil(float64(box.max.X))), int(math.Ceil(float64(box.max.Y)))}
+	unders := []color.NRGBA{c.Theme.Up, c.Theme.Down}
+	// The body's order: rising bodies, falling bodies, the rising parts over falling ones, the borders.
+	regions := finalRegions([]rectGroup{{b.up, 0}, {b.down, 1}, {b.upOver, 0}, {b.upBorder, 0}, {b.downBorder, 1}}, within)
+	for k, under := range unders {
+		rs := regions[k]
+		tint := c.fillColour(col, under)
+		if tint.A == 0 || len(rs) == 0 {
 			continue
 		}
 		var path clip.Path
-		n := 0
-		for _, rs := range g.groups {
-			for _, r := range rs {
-				if float32(r.x1) <= box.min.X || float32(r.x0) >= box.max.X || float32(r.y1) <= box.min.Y || float32(r.y0) >= box.max.Y {
-					continue
-				}
-				if n == 0 {
-					path.Begin(ops)
-				}
-				n++
-				path.MoveTo(f32.Pt(float32(r.x0), float32(r.y0)))
-				path.LineTo(f32.Pt(float32(r.x1), float32(r.y0)))
-				path.LineTo(f32.Pt(float32(r.x1), float32(r.y1)))
-				path.LineTo(f32.Pt(float32(r.x0), float32(r.y1)))
-				path.Close()
-			}
-		}
-		if n == 0 {
-			continue
+		path.Begin(ops)
+		for _, r := range rs {
+			path.MoveTo(f32.Pt(float32(r.x0), float32(r.y0)))
+			path.LineTo(f32.Pt(float32(r.x1), float32(r.y0)))
+			path.LineTo(f32.Pt(float32(r.x1), float32(r.y1)))
+			path.LineTo(f32.Pt(float32(r.x0), float32(r.y1)))
+			path.Close()
 		}
 		rects := clip.Outline{Path: path.End()}.Op()
 		var p clip.Path
@@ -452,9 +443,70 @@ func (sc *sceneCtx) tintCandles(poly []f32.Point, col color.NRGBA) {
 		paint.FillShape(ops, tint, rects)
 		in.Pop()
 		if c.draw.recording {
-			c.draw.shapes = append(c.draw.shapes, shapeRec{shapeFill, tint, box.min.Add(sc.off), box.max.Add(sc.off), n, sc.over})
+			c.draw.shapes = append(c.draw.shapes, shapeRec{shapeFill, tint, box.min.Add(sc.off), box.max.Add(sc.off), len(rs), sc.over})
 		}
 	}
+}
+
+// rectGroup is rectangles the body paints in one colour, numbered by col.
+type rectGroup struct {
+	rs  []rect
+	col int
+}
+
+// finalRegions is, for each colour, the pixels within box that it has once the body has painted groups in
+// their order: each group's rectangles less those of every later group, which paint over them. No pixel is
+// in two colours' regions, so a second paint over them tints each once.
+func finalRegions(groups []rectGroup, box rect) map[int][]rect {
+	clipTo := func(r rect) rect {
+		return rect{max(r.x0, box.x0), max(r.y0, box.y0), min(r.x1, box.x1), min(r.y1, box.y1)}
+	}
+	empty := func(r rect) bool { return r.x0 >= r.x1 || r.y0 >= r.y1 }
+	out := map[int][]rect{}
+	var pieces, next []rect
+	for gi, g := range groups {
+		for _, r := range g.rs {
+			if r = clipTo(r); empty(r) {
+				continue
+			}
+			pieces = append(pieces[:0], r)
+			for _, later := range groups[gi+1:] {
+				for _, cut := range later.rs {
+					if cut = clipTo(cut); empty(cut) {
+						continue
+					}
+					next = next[:0]
+					for _, p := range pieces {
+						next = subtractRect(next, p, cut)
+					}
+					pieces, next = next, pieces
+				}
+			}
+			out[g.col] = append(out[g.col], pieces...)
+		}
+	}
+	return out
+}
+
+// subtractRect appends to dst the parts of p outside cut: up to four rectangles.
+func subtractRect(dst []rect, p, cut rect) []rect {
+	if cut.x0 >= p.x1 || cut.x1 <= p.x0 || cut.y0 >= p.y1 || cut.y1 <= p.y0 {
+		return append(dst, p)
+	}
+	if cut.y0 > p.y0 {
+		dst = append(dst, rect{p.x0, p.y0, p.x1, cut.y0})
+	}
+	if cut.y1 < p.y1 {
+		dst = append(dst, rect{p.x0, cut.y1, p.x1, p.y1})
+	}
+	y0, y1 := max(p.y0, cut.y0), min(p.y1, cut.y1)
+	if cut.x0 > p.x0 {
+		dst = append(dst, rect{p.x0, y0, cut.x0, y1})
+	}
+	if cut.x1 < p.x1 {
+		dst = append(dst, rect{cut.x1, y0, p.x1, y1})
+	}
+	return dst
 }
 
 // fillKey is a fill's colour over what is under it, and the pane.

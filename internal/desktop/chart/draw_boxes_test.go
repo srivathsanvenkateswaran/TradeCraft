@@ -926,3 +926,35 @@ func TestAPlacementOnAnotherDrawingBuildsTheLayerOnce(t *testing.T) {
 		t.Error("the next frame built the layer again")
 	}
 }
+
+// The candles' regions under an over-the-series fill are what each colour finally covers as the body paints
+// its groups (rising bodies, falling bodies, the rising parts over falling ones, the borders): no pixel in
+// two, so none is tinted twice (the re-review's N2), and together they are what the groups cover.
+func TestCandleRegionsDontOverlap(t *testing.T) {
+	groups := []rectGroup{
+		{rs: []rect{{0, 0, 10, 10}}, col: 1},  // a rising body
+		{rs: []rect{{5, 0, 15, 10}}, col: 2},  // a falling one over its right half
+		{rs: []rect{{5, 2, 8, 6}}, col: 1},    // the rising part over the falling one
+		{rs: []rect{{14, 0, 16, 10}}, col: 1}, // a rising border over the falling body's edge
+	}
+	regions := finalRegions(groups, rect{0, 0, 100, 100})
+	area := func(rs []rect) int {
+		n := 0
+		for _, r := range rs {
+			n += (r.x1 - r.x0) * (r.y1 - r.y0)
+		}
+		return n
+	}
+	rising, falling := regions[1], regions[2]
+	for _, a := range rising {
+		for _, b := range append(append([]rect(nil), falling...), rising...) {
+			if a != b && a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1 {
+				t.Errorf("%+v overlaps %+v", a, b)
+			}
+		}
+	}
+	// Rising: the left half 50, the part over the falling body 12, the border 20; falling: the rest of it.
+	if r, f := area(rising), area(falling); r != 50+12+20 || f != 100-12-10 {
+		t.Errorf("rising %d px, falling %d px", r, f)
+	}
+}
