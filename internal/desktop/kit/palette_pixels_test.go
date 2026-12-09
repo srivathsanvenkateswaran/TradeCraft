@@ -75,3 +75,53 @@ func TestPaletteRingPixels(t *testing.T) {
 		}
 	}
 }
+
+// The opacity's track, thumb and field (30.3), in both themes: the track's line in the colour at its left
+// end, the thumb's line (#fff / #000) and its middle (#000 / #fff) at 50%, and the field's line (#555555 /
+// #dbdbdb, the SwatchEdge token, which is the field's measured line).
+func TestOpacityLooksAsMeasured(t *testing.T) {
+	for _, c := range []struct {
+		tokens            theme.Tokens
+		thumbLine, middle color.NRGBA
+	}{
+		{theme.Dark, theme.Hex("#ffffff"), theme.Hex("#000000")},
+		{theme.Light, theme.Hex("#000000"), theme.Hex("#ffffff")},
+	} {
+		for _, scale := range []int{1, 2} {
+			h := &Host{}
+			th := NewTheme(c.tokens, shaper)
+			th.Host = h
+			p := &Palette{Value: theme.Hex("#f23645"), Opacity: true, Alpha: 128}
+			size := image.Pt(400, 400).Mul(scale)
+			w := kittest.New(t, size, float32(scale), func(gtx layout.Context) {
+				Fill(gtx, image.Rectangle{Max: gtx.Constraints.Max}, 0, th.Bg)
+				h.Layout(gtx, th)
+			})
+			p.OpenAt(h, scaled(image.Rect(20, 0, 60, 20), scale))
+			w.Frame()
+			w.Frame()
+			img := goldentest.Render(t, w.Ops(), size)
+			o := p.Rect().Min
+			px := func(x, y float64) color.NRGBA { // dp in the card
+				got := img.RGBAAt(o.X+int(x*float64(scale)), o.Y+int(y*float64(scale)))
+				return color.NRGBA{R: got.R, G: got.G, B: got.B, A: 255}
+			}
+			thumbLeft := 12 + 0.502*157 // 128/255 of the way
+			for _, k := range []struct {
+				what string
+				x, y float64
+				want color.NRGBA
+			}{
+				{"the track's line at its top, past the thumb", 160.5, 282.5, theme.Hex("#f23645")},
+				{"the thumb's line", thumbLeft + 1, 287.5, c.thumbLine},
+				{"the thumb's middle", thumbLeft + 6, 287.5, c.middle},
+				{"the field's line", 189 + 20, 274.5, th.SwatchEdge},
+				{"the line under the grid", 100, 211.5, theme.Hex(map[string]string{"dark": "#464646", "light": "#dbdbdb"}[c.tokens.Name])},
+			} {
+				if got := px(k.x, k.y); !closeColour(got, k.want, 6) {
+					t.Errorf("%s at %d×, %s: %v, want %v", c.tokens.Name, scale, k.what, got, k.want)
+				}
+			}
+		}
+	}
+}
