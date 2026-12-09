@@ -11,7 +11,7 @@ import {
   kagi,
   pointFigure,
 } from "../lib/series.js";
-import { DrawingLayer, TOOL_BY_ID, constrain45, snapToOHLC } from "./drawings.js";
+import { DrawingLayer, TOOL_BY_ID, constrain45, snapToOHLC, movedPosition, withRR } from "./drawings.js";
 import { VolumeProfile, SessionVolumeProfile, RangeVolumeProfile } from "./volume-profile.js";
 import { chartLook, legendVolume } from "../lib/look.js";
 
@@ -933,34 +933,38 @@ export class ChartPane {
     const d = this.drawings;
     const handle = d.selected ? d.handleAt(d.selected, x0, y0) : -1;
     const item = handle >= 0 ? d.selected : d.hitTest(x0, y0);
-    if (!item) return;
+    // A locked drawing doesn't move: the chart pans under it, as on TradingView.
+    if (!item || item.locked === true) return;
     e.stopPropagation(); // keeps the chart from panning while the drawing moves
     e.preventDefault();
     d.selected = item;
     d.update();
-    const orig = item.points.map((p) => ({ ...p }));
+    const orig = { target: item.target, points: item.points.map((p) => ({ ...p })) };
     const ts = this.chart.timeScale();
     const move = (ev) => {
       const x = ev.clientX - r.left,
         y = ev.clientY - r.top;
       if (handle >= 0) {
         const pt = this.pointAt({ point: { x, y }, logical: ts.coordinateToLogical(x) });
-        const anchor = orig[handle === 0 ? 1 : 0];
+        const anchor = orig.points[handle === 0 ? 1 : 0];
         if (pt) item.points[handle] = this.adjustPoint(pt, anchor, ev);
       } else {
-        item.points = orig.map((p) => {
+        item.points = orig.points.map((p) => {
           const time = this.timeOfLogical(ts.coordinateToLogical(this.timeToX(p.time) + x - x0));
           const price = this.main.coordinateToPrice(this.main.priceToCoordinate(p.price) + y - y0);
           return time == null || price == null ? p : { ...p, time, price };
         });
+        movedPosition(orig, item);
       }
       d.update();
     };
     const up = () => {
       window.removeEventListener("mousemove", move);
       window.removeEventListener("mouseup", up);
-      if (item.points.some((p, i) => p.time !== orig[i].time || p.price !== orig[i].price))
+      if (item.points.some((p, i) => p.time !== orig.points[i].time || p.price !== orig.points[i].price)) {
+        withRR(item);
         this.app.saveDrawings(this.cfg.symbol, d.items);
+      }
     };
     window.addEventListener("mousemove", move);
     window.addEventListener("mouseup", up);

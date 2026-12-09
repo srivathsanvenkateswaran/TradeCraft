@@ -1,0 +1,160 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import {
+  DrawingLayer,
+  TOOLS,
+  isShown,
+  positionLevels,
+  withRR,
+  movedPosition,
+} from "../js/drawings.js";
+
+// A layer whose times and prices are its pixels: the pane's x is the time and the series' y the price.
+const layer = (items) => {
+  const l = new DrawingLayer({ timeToX: (t) => t, logicalOf: (t) => t, formatPrice: String });
+  l.attached({ series: { priceToCoordinate: (p) => p }, requestUpdate: () => {} });
+  l.setItems(items);
+  return l;
+};
+
+// A canvas context that counts the calls of each method and keeps the texts it was given.
+const context = () => {
+  const calls = {};
+  const texts = [];
+  const ctx = new Proxy(
+    {},
+    {
+      get(props, key) {
+        if (key in props) return props[key];
+        return (...args) => {
+          calls[key] = (calls[key] || 0) + 1;
+          if (key === "fillText") texts.push(args[0]);
+          if (key === "measureText") return { width: 10 };
+        };
+      },
+      set(props, key, v) {
+        props[key] = v;
+        return true;
+      },
+    },
+  );
+  return { ctx, calls, texts };
+};
+
+const size = { width: 1000, height: 1000 };
+const painted = (calls) => ["stroke", "fill", "fillRect", "strokeRect", "fillText"].filter((k) => calls[k]);
+
+const fixture = () =>
+  JSON.parse(readFileSync(new URL("../../internal/state/testdata/drawings-v2.json", import.meta.url), "utf8"))
+    .drawings["BINANCE:BTCUSDT"];
+
+const trend = (more) => ({ id: "t", type: "trend", points: [{ time: 100, price: 100 }, { time: 300, price: 100 }], ...more });
+
+test("an unknown type is not drawn", () => {
+  const d = { id: "c", type: "crossline", points: [{ time: 100, price: 100 }] };
+  const l = layer([d]);
+  l.selected = d; // a selected drawing's handles were drawn even when the drawing wasn't
+  const { ctx, calls } = context();
+  l.draw(ctx, size);
+  assert.deepEqual(painted(calls), []);
+});
+
+test("an unknown type can't be hit", () => {
+  for (const type of ["pricerange", "pitchfork", "toString"]) {
+    const l = layer([{ id: "p", type, points: [{ time: 100, price: 100 }, { time: 300, price: 100 }, { time: 300, price: 50 }] }]);
+    assert.equal(l.hitTest(200, 100), null, type);
+  }
+});
+
+test("a hidden drawing is neither drawn nor hit", () => {
+  const d = trend({ hidden: true });
+  const l = layer([d]);
+  l.selected = d;
+  const { ctx, calls } = context();
+  l.draw(ctx, size);
+  assert.deepEqual(painted(calls), []);
+  assert.equal(l.hitTest(200, 100), null);
+  // hidden: false is a shown drawing.
+  assert.equal(layer([trend({ hidden: false })]).hitTest(200, 100)?.id, "t");
+});
+
+test("handleAt is -1 for a hidden drawing", () => {
+  const l = layer([]);
+  assert.equal(l.handleAt(trend(), 100, 100), 0);
+  assert.equal(l.handleAt(trend({ hidden: true }), 100, 100), -1);
+  assert.equal(l.handleAt({ ...trend(), type: "pricerange" }, 100, 100), -1);
+});
+
+test("a known type is drawn", () => {
+  const ds = fixture();
+  const types = TOOLS.map((t) => t.id).filter((id) => id !== "cursor");
+  assert.equal(types.length, 13);
+  for (const type of types) {
+    const d = ds.find((x) => x.type === type);
+    assert.ok(d, `the fixture has no ${type}`);
+    assert.ok(isShown(d), type);
+    const { ctx, calls } = context();
+    layer([d]).drawOne(ctx, size, d, false);
+    assert.notDeepEqual(painted(calls), [], type);
+  }
+});
+
+test("the fixture's other types are neither drawn nor hit", () => {
+  const known = new Set(TOOLS.map((t) => t.id));
+  const others = fixture().filter((d) => !known.has(d.type));
+  assert.deepEqual(others.map((d) => d.type), ["crossline", "pricerange", "daterange", "note", "pitchfork"]);
+  for (const d of others) {
+    const l = layer([d]);
+    l.selected = d;
+    const { ctx, calls } = context();
+    l.draw(ctx, size);
+    assert.deepEqual(painted(calls), [], d.type);
+    const [a, b = a] = d.points;
+    assert.equal(l.hitTest((a.time + b.time) / 2, (a.price + b.price) / 2), null, d.type);
+  }
+});
+
+const long = (more) => ({ id: "l", type: "long", points: [{ time: 100, price: 100 }, { time: 300, price: 90 }], ...more });
+
+test("positionLevels reads target", () => {
+  assert.deepEqual(positionLevels(long({ target: 130 })), { dir: 1, risk: 10, stop: 90, target: 130 });
+  assert.equal(positionLevels(long({ rr: 3.5 })).target, 135);
+  assert.equal(positionLevels(long()).target, 120);
+  // A target that isn't a number is no target.
+  assert.equal(positionLevels(long({ target: "130", rr: 3 })).target, 130);
+  assert.equal(positionLevels(long({ target: null })).target, 120);
+  // A stop at the entry is a risk of 1% of the entry, as before.
+  assert.equal(positionLevels({ type: "long", points: [{ price: 100 }, { price: 100 }] }).risk, 1);
+});
+
+test("withRR rewrites rr", () => {
+  assert.equal(withRR(long({ target: 130, rr: 2 })).rr, 3);
+  assert.deepEqual(withRR(long({ rr: 2 })), long({ rr: 2 }));
+  assert.deepEqual(withRR(trend({ target: 5 })), trend({ target: 5 }));
+});
+
+test("movedPosition moves the target by the entry's change", () => {
+  const orig = long({ target: 130 });
+  const item = long({ target: 130, points: [{ time: 150, price: 110 }, { time: 350, price: 100 }] });
+  movedPosition(orig, item);
+  assert.equal(item.target, 140);
+  const without = long({ points: [{ time: 150, price: 110 }, { time: 350, price: 100 }] });
+  movedPosition(long(), without);
+  assert.equal("target" in without, false);
+});
+
+test("a short's stop is above its entry", () => {
+  const short = { type: "short", points: [{ time: 100, price: 100 }, { time: 300, price: 110 }] };
+  assert.deepEqual(positionLevels(short), { dir: -1, risk: 10, stop: 110, target: 80 });
+  assert.deepEqual(positionLevels({ ...short, target: 75 }), { dir: -1, risk: 10, stop: 110, target: 75 });
+});
+
+test("a position is drawn to its target with the R:R of it", () => {
+  const d = long({ target: 130, rr: 2 });
+  const { ctx, texts } = context();
+  layer([d]).drawOne(ctx, size, d, false);
+  assert.ok(texts.includes("Target 130 (30.00%)"), texts.join(" | "));
+  assert.ok(texts.includes("Stop 90 (10.00%)"), texts.join(" | "));
+  assert.ok(texts.includes("Entry 100  R:R 3.0"), texts.join(" | "));
+});

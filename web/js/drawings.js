@@ -85,6 +85,42 @@ export const TOOLS = [
 export const TOOL_BY_ID = Object.fromEntries(TOOLS.map((t) => [t.id, t]));
 export const FIB_LEVELS = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1, 1.618];
 
+/**
+ * Whether this page draws d and lets it be selected: a type it has a tool for, and not hidden. Drawings
+ * of a type it doesn't know, which a newer version or the desktop app wrote, stay in the file as they are.
+ */
+export function isShown(d) {
+  return d.type !== "cursor" && Object.hasOwn(TOOL_BY_ID, d.type) && d.hidden !== true;
+}
+
+const isPosition = (d) => d.type === "long" || d.type === "short";
+
+/**
+ * A long or short position's prices. points[0] is the entry and points[1]'s price the stop; the target is
+ * d.target when the file has it, else as many times the risk as d.rr says, or twice.
+ */
+export function positionLevels(d) {
+  const dir = d.type === "long" ? 1 : -1;
+  const entry = d.points[0].price;
+  const risk = Math.abs(entry - d.points[1].price) || entry * 0.01;
+  const target = Number.isFinite(d.target) ? d.target : entry + dir * risk * (d.rr || 2);
+  return { dir, risk, stop: entry - dir * risk, target };
+}
+
+/** Sets a position's rr from its target, for a page that doesn't read target yet. Returns d. */
+export function withRR(d) {
+  if (isPosition(d) && Number.isFinite(d.target)) {
+    const { risk } = positionLevels(d);
+    d.rr = Math.abs(d.target - d.points[0].price) / risk;
+  }
+  return d;
+}
+
+/** After item was dragged by its body from where orig was: its target moves as far as its entry. */
+export function movedPosition(orig, item) {
+  if (Number.isFinite(orig.target)) item.target = orig.target + (item.points[0].price - orig.points[0].price);
+}
+
 // Shift: the end point `b` locked to the nearest 45° step from `a` (pixels). axis says when the
 // result is flat ("h") or upright ("v"), so callers can copy the anchor's price or time exactly.
 export function constrain45(a, b) {
@@ -175,6 +211,7 @@ export class DrawingLayer {
   }
 
   drawOne(ctx, size, d, active) {
+    if (!isShown(d)) return;
     const pts = d.points.map((p) => ({
       x: this.x(p.time),
       y: this.y(p.price),
@@ -320,11 +357,8 @@ export class DrawingLayer {
       }
       case "long":
       case "short": {
-        // first point = entry, second point sets the stop (its price) and the width (its time); target = 2R
-        const dir = d.type === "long" ? 1 : -1;
-        const risk = Math.abs(a.price - b.price) || a.price * 0.01;
-        const stop = a.price - dir * risk,
-          target = a.price + dir * risk * (d.rr || 2);
+        // first point = entry, second point sets the stop (its price) and the width (its time)
+        const { dir, risk, stop, target } = positionLevels(d);
         const ys = this.y(stop),
           yt = this.y(target);
         const x1 = Math.min(a.x, b.x),
@@ -352,7 +386,7 @@ export class DrawingLayer {
         );
         ctx.fillStyle = "#787b86";
         label(
-          `Entry ${price(a.price)}  R:R ${(d.rr || 2).toFixed(1)}`,
+          `Entry ${price(a.price)}  R:R ${(Math.abs(target - a.price) / risk).toFixed(1)}`,
           x1 + 4,
           a.y - 9,
         );
@@ -381,6 +415,7 @@ export class DrawingLayer {
 
   // Index of the drawing's point under (x, y), or -1, for resizing by its handles.
   handleAt(d, x, y) {
+    if (!isShown(d)) return -1;
     return d.points.findIndex(
       (p) => Math.hypot(this.x(p.time) - x, this.y(p.price) - y) <= 7,
     );
@@ -400,6 +435,7 @@ export class DrawingLayer {
       return Math.hypot(x - (p.x + t * dx), y - (p.y + t * dy));
     };
     for (const d of this.items) {
+      if (!isShown(d)) continue;
       const pts = d.points.map((p) => ({
         x: this.x(p.time),
         y: this.y(p.price),
