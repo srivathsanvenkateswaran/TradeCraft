@@ -6,13 +6,15 @@ import (
 )
 
 // The tools drawn as a box between two clicked corners (measurements 25.4): Rectangle, and the three
-// ranges, Price range, Date range and Date and price range, which the browser saves as `measure`.
+// ranges, Price range, Date range and Date and price range, which the browser saves as `measure`; and the
+// transient Measure (24.6), which the chart draws and never saves.
 
 func init() {
 	Register("rect", rectBehaviour)
 	Register("pricerange", rangeBehaviour(true, false, true))
 	Register("daterange", rangeBehaviour(false, true, true))
 	Register("measure", rangeBehaviour(true, true, false))
+	Register("tool:measure", measureBehaviour)
 }
 
 // box is the two saved points as a box on screen: its corners in the order top left, top right, bottom
@@ -302,4 +304,31 @@ var rangeToolbar = []Control{
 	{FillColor, "Background color", "style.fill"},
 	{TextColor, "Line tool text colors", "style.textColor"},
 	{WidthMenu, "Line tool width", "style.width"},
+}
+
+// measureLook is the look of Measure (24.6), the same in both themes: upward a fill rgba(41, 98, 255, 0.2),
+// arrows #1e53e5 1 dp wide with heads of two 7 dp strokes, and a #2962ff label with white text; downward a
+// fill rgba(247, 82, 95, 0.2) with the arrows and the label #f7525f. Both arrows, no edge lines; the label
+// is 70 dp high for its three lines, and as wide as the box or its widest line and 18 dp.
+func measureLook(down bool) rangeLook {
+	lk := rangeLook{
+		Fill: color.NRGBA{41, 98, 255, 51}, Arrow: color.NRGBA{0x1e, 0x53, 0xe5, 0xff},
+		LabelFill: browserBlue, LabelText: color.NRGBA{0xff, 0xff, 0xff, 0xff},
+		ArrowWidth: 1, Head: 7, Price: true, Time: true, LabelPadY: 9, LabelAsWideAsTheBox: true,
+	}
+	if down {
+		red := color.NRGBA{0xf7, 0x52, 0x5f, 0xff}
+		lk.Fill, lk.Arrow, lk.LabelFill = color.NRGBA{0xf7, 0x52, 0x5f, 51}, red, red
+	}
+	return lk
+}
+
+// measureBehaviour draws Measure from its two points, which the chart keeps: it has no handles, and the
+// chart neither selects it nor writes it.
+var measureBehaviour = Behaviour{
+	Build: func(d *Drawing, sp Space, _ Look, out *Scene) {
+		a, b := d.Points[0], d.Points[1]
+		rangeScene(a, b, sp, measureLook(b.Price < a.Price), out)
+	},
+	Handles: func(_ *Drawing, _ Space, dst []Handle) []Handle { return dst },
 }

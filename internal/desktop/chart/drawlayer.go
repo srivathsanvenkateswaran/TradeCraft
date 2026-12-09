@@ -42,7 +42,10 @@ type drawLayer struct {
 	preview    drawings.Drawing
 	previewOn  bool
 	previewSet int
-	seq        uint64 // goes up with every change of what is drawn that ver doesn't count
+	// trans is Measure's box, while transOn, drawn over everything (measure.go).
+	trans   drawings.Drawing
+	transOn bool
+	seq     uint64 // goes up with every change of what is drawn that ver doesn't count
 
 	shown   []*drawings.Drawing // what the last build drew: saved, with the override in its place or after them
 	scenes  []drawings.Scene    // their scenes, kept for the next build and for hit testing
@@ -146,7 +149,9 @@ func (c *Chart) setReach() {
 }
 
 // hasDrawings is whether there is anything for the layer to draw.
-func (d *drawLayer) hasDrawings() bool { return len(d.saved) > 0 || d.overOn || d.ownOn || d.previewOn }
+func (d *drawLayer) hasDrawings() bool {
+	return len(d.saved) > 0 || d.overOn || d.ownOn || d.previewOn || d.transOn
+}
 
 // addDrawings adds the layer for the frame in c.last to gtx.Ops, after the body, recording it again if
 // something it shows changed. A chart without drawings adds nothing.
@@ -317,7 +322,7 @@ func (c *Chart) drawHandles(sc *sceneCtx) {
 
 // list puts in shown the drawings to draw: the saved ones, with the chart's own copy or else the override in
 // place of the one with its id, then those of the two that no saved drawing has, then the drawing in
-// progress.
+// progress, then Measure's box.
 func (d *drawLayer) list() {
 	d.shown = d.shown[:0]
 	ownPlaced, overPlaced := false, false
@@ -340,6 +345,9 @@ func (d *drawLayer) list() {
 	}
 	if d.previewOn {
 		d.shown = append(d.shown, &d.preview)
+	}
+	if d.transOn {
+		d.shown = append(d.shown, &d.trans)
 	}
 }
 

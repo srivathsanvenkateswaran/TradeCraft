@@ -64,6 +64,7 @@ type drawInput struct {
 	hoverID     string        // the drawing under the pointer, "" for none
 	hoverHandle int           // the handle of it under the pointer, -1 for its body
 	drag        bodyDrag
+	trans       transient // Measure's box (measure.go)
 }
 
 // bodyDrag is a press on a drawing that can become a drag of its body or of a handle.
@@ -145,6 +146,7 @@ func (c *Chart) dropPlacing() {
 		c.draw.seq++
 	}
 	in.placing, in.pressing = nil, false
+	c.dropTransient(false)
 }
 
 // selectDrawing makes id the selected drawing, "" for none, and reports a change when tell says to.
@@ -236,6 +238,9 @@ func (c *Chart) drawPress(pos f32.Point, mods drawings.Mods, touch bool) bool {
 		c.dropPlacing()
 	}
 	in.pressing = false
+	if took, done := c.transientPress(pos, mods); done {
+		return took
+	}
 	if in.tool == "" {
 		return c.pressDrawing(pos, touch)
 	}
@@ -297,6 +302,9 @@ func (c *Chart) drawDrag(pos f32.Point, mods drawings.Mods) bool {
 	if !c.drawIn.pressing {
 		return false
 	}
+	if c.transientMove(pos) {
+		return true
+	}
 	if sp, ok := c.space(&c.last); ok && !c.drawIn.finishing {
 		c.previewAt(sp, c.inPlotPos(pos), mods)
 	}
@@ -321,6 +329,9 @@ func (c *Chart) drawRelease(pos f32.Point, mods drawings.Mods) bool {
 
 // drawMove is the pointer moving to pos with no button down: the drawing in progress follows it.
 func (c *Chart) drawMove(pos f32.Point, mods drawings.Mods) {
+	if c.transientMove(pos) {
+		return
+	}
 	if c.drawIn.tool == "" {
 		c.hoverAt(pos)
 		return
@@ -635,6 +646,7 @@ func (c *Chart) drawCursor() pointer.Cursor {
 // decision 18).
 func (c *Chart) DropDrawing() {
 	c.dropPlacing()
+	c.dropTransient(true)
 	if c.drawIn.drag.on {
 		c.cancelDrag()
 	}
@@ -686,6 +698,7 @@ func (c *Chart) dropFingerPress() bool {
 		if in.placing != nil && in.placing.Set() <= 1 {
 			c.dropPlacing()
 		}
+		c.dropTransient(false) // a growing box's first corner was this press
 	}
 	return true
 }

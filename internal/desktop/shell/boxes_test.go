@@ -24,3 +24,38 @@ func TestAltShiftRArmsTheRectangle(t *testing.T) {
 		t.Error("a page doesn't take ⌥⇧R alone")
 	}
 }
+
+// The column's ruler: useTool arms Measure, two presses show it and disarm, and nothing is written or put
+// on the undo stack.
+func TestUseToolArmsMeasure(t *testing.T) {
+	ts, writes := drawShell(t)
+	ts.useTool("tool:measure")
+	if ts.chart.Tool() != "tool:measure" || !ts.chart.Measuring() {
+		t.Fatalf("useTool armed %q", ts.chart.Tool())
+	}
+	ts.w.Click(ts.inChart(0.3, 0.6))
+	ts.w.Click(ts.inChart(0.6, 0.3))
+	ts.w.Frame()
+	if ts.chart.Tool() != "" || !ts.chart.Measuring() {
+		t.Errorf("after two presses: tool %q, measuring %v", ts.chart.Tool(), ts.chart.Measuring())
+	}
+	if *writes != 0 || len(ts.savedDrawings(btc)) != 2 {
+		t.Errorf("%d writes", *writes)
+	}
+	if _, ok := ts.undos.CanUndo(); ok {
+		t.Error("the measure is on the undo stack")
+	}
+	// The next click removes it, and writes nothing either.
+	ts.w.Click(ts.inChart(0.5, 0.5))
+	if ts.chart.Measuring() || *writes != 0 {
+		t.Errorf("after the third click: measuring %v, %d writes", ts.chart.Measuring(), *writes)
+	}
+}
+
+// The column shows the ruler once Measure is built.
+func TestMeasureIsShown(t *testing.T) {
+	ts, _ := drawShell(t)
+	if !ts.toolShown("tool:measure") {
+		t.Error("Measure isn't shown")
+	}
+}
