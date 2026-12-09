@@ -148,6 +148,7 @@ func (s *Shell) drawToolbarEvents(gtx layout.Context) {
 		}
 	}
 	s.toolbarPopupEvents(gtx)
+	s.drawMenuEvents(gtx)
 }
 
 // toolbarClicked is a click on the toolbar's button c.
@@ -186,7 +187,7 @@ func (s *Shell) toolbarClicked(c toolbarControl) {
 			return
 		}
 		s.closeToolbarPopups()
-		t.menu = kit.Menu{Gap: tbPopupGap}
+		t.menu = kit.Menu{Gap: tbPopupGap, Context: true} // rows of 32, the icon at 8, the label at 40 (25.2)
 		t.menuKey, t.menuKind = c.key, c.ctl.Kind
 		switch c.ctl.Kind {
 		case drawings.StyleMenu:
@@ -404,6 +405,7 @@ func (s *Shell) toolbarAt(gtx layout.Context) image.Point {
 func (s *Shell) layoutDrawToolbar(gtx layout.Context) {
 	s.trackBarAnchor()
 	s.drawSettingsWatch()
+	s.drawMenuWatch()
 	t := &s.tbar
 	id, _ := s.chart.Selected()
 	d, b, ok := s.toolbarDrawing(id)

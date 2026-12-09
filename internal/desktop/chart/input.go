@@ -146,6 +146,9 @@ func (c *Chart) handleInput(gtx layout.Context) {
 		switch e.Kind {
 		case pointer.Press:
 			c.hover, c.hovering = e.Position, true
+			if e.Buttons == pointer.ButtonSecondary && c.drawMenuPress(e.Position) {
+				break // a drawing's menu (draw_selected.go)
+			}
 			if startsDrag(e) && c.drawPress(e.Position, mods, false) {
 				break // a point or a drawing, not a pan
 			}

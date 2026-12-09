@@ -1,6 +1,12 @@
 package chart
 
-import "tradecraft/internal/desktop/drawings"
+import (
+	"image"
+
+	"gioui.org/f32"
+
+	"tradecraft/internal/desktop/drawings"
+)
 
 // What the shell asks of the drawings for the selected drawing's toolbar, its dialog and its menu (PR 5).
 
@@ -13,3 +19,18 @@ func (c *Chart) Overriding() bool { return c.draw.overOn }
 
 // OverrideDrawing is the drawing Override gave the chart, while it draws one.
 func (c *Chart) OverrideDrawing() (drawings.Drawing, bool) { return c.draw.over, c.draw.overOn }
+
+// drawMenuPress is a press of the secondary button at pos, in the chart's local device pixels. On a drawing's
+// body or handle it selects the drawing and asks for its menu (DrawMenu, with the pointer's place in At),
+// starts no drag and sets no point, also while a tool is armed, and is true. Elsewhere it is false: the
+// chart's own menu is Task D60's.
+func (c *Chart) drawMenuPress(pos f32.Point) bool {
+	i, _, ok := c.hitAt(pos)
+	if !ok || c.drawIn.drag.on || c.drawIn.pressing {
+		return false
+	}
+	id := c.draw.shown[i].ID()
+	c.selectDrawing(id, true)
+	c.emit(DrawingEvent{Act: DrawMenu, ID: id, At: image.Pt(int(pos.X), int(pos.Y))})
+	return true
+}

@@ -174,6 +174,8 @@ func (s *Shell) drawEvents(gtx layout.Context) {
 			}
 		case chart.DrawErased:
 			s.removeDrawing(e.ID)
+		case chart.DrawMenu:
+			s.openDrawingMenu(e.ID, e.At) // drawmenu.go
 		}
 	}
 }

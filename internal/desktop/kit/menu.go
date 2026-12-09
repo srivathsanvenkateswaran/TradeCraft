@@ -69,7 +69,11 @@ type Menu struct {
 	Flyout bool
 	// Beside opens the menu where a flyout opens, with the rows of a menu without icons: the drawing column's
 	// Hide and Remove menus (24.4).
-	Beside   bool
+	Beside bool
+	// Context is TradingView's right-click menu (measurements 10 and 15.1): rows 32 dp high from edge to edge
+	// of the card with square corners, a column of 28 dp for a tick or an icon 8 dp in, the label 40 dp in,
+	// the keys in 12 sp with a space between them at the right, and a line of 1 dp with 6 above and below.
+	Context  bool
 	MinWidth unit.Dp // it is at least as wide
 	Ticks    bool    // room for a tick at the left of every row, also while none is Checked
 	Gap      unit.Dp // between the menu and what it hangs from; 0 is the default, 4 dp
@@ -149,6 +153,13 @@ const (
 	menuStarIcon   unit.Dp = 18
 	menuStarRadius unit.Dp = 4
 	menuSwitchPad  unit.Dp = 8 // from a switch to the row's right edge
+
+	// A context menu's (Menu.Context).
+	contextColumnX unit.Dp = 8  // the tick's or the icon's column
+	contextColumn  unit.Dp = 28 //
+	contextLabelX  unit.Dp = 40
+	contextPadY    unit.Dp = 6  // (P) above the first row and under the last
+	contextRight   unit.Dp = 12 // (P) right of the keys
 )
 
 // menuKeysStyle is the text of a row's shortcut: 12 sp, smaller than the label's 14.
@@ -498,10 +509,10 @@ func (m *Menu) card(gtx layout.Context, th *Theme, goos string, h *Host) layout.
 	}
 	// The labels are 14 sp and the keys 12 sp, as TradingView's are in both kinds of menu.
 	style, rowHeight := Roomy, gtx.Dp(menuRowHeight)
-	if withIcons {
+	if withIcons && !m.Context {
 		rowHeight = gtx.Dp(menuIconRow)
 	}
-	inset, right := gtx.Dp(menuInset), gtx.Dp(menuTextPad)
+	inset, insetY, right := gtx.Dp(menuInset), gtx.Dp(menuInset), gtx.Dp(menuTextPad)
 	// Where a row's parts begin, from the row's left edge.
 	tickX, iconX, labelX := 0, 0, gtx.Dp(menuTextPad)
 	if withIcons {
@@ -515,6 +526,13 @@ func (m *Menu) card(gtx layout.Context, th *Theme, goos string, h *Host) layout.
 		iconX = labelX
 		labelX += gtx.Dp(menuIcon) + gtx.Dp(menuIconGap)
 	}
+	if m.Context {
+		// The tick and the icon share the column; the label is after it whether the row has either or not.
+		inset, insetY, right = 0, gtx.Dp(contextPadY), gtx.Dp(contextRight)
+		iconX = gtx.Dp(contextColumnX)
+		tickX = iconX + (gtx.Dp(contextColumn)-gtx.Dp(menuTick))/2
+		labelX = gtx.Dp(contextLabelX)
+	}
 
 	// How wide and how high the rows are together.
 	width, y := 0, 0
@@ -522,7 +540,7 @@ func (m *Menu) card(gtx layout.Context, th *Theme, goos string, h *Host) layout.
 		it, r := &m.Items[i], &m.rows[i]
 		if r.keysFor != it.Keys || r.goos != goos {
 			r.keysFor, r.goos, r.keys = it.Keys, goos, it.Keys.Label(goos)
-			if m.Flyout && goos == "darwin" {
+			if (m.Flyout || m.Context) && goos == "darwin" {
 				r.keys = strings.Join(it.Keys.Parts(goos), " ")
 			}
 		}
@@ -555,10 +573,10 @@ func (m *Menu) card(gtx layout.Context, th *Theme, goos string, h *Host) layout.
 		}
 		y += r.height
 	}
-	size := image.Pt(max(width+2*inset, gtx.Dp(m.MinWidth), gtx.Constraints.Min.X), y+2*inset)
+	size := image.Pt(max(width+2*inset, gtx.Dp(m.MinWidth), gtx.Constraints.Min.X), y+2*insetY)
 	size.X = min(size.X, gtx.Constraints.Max.X)
 	size.Y = min(size.Y, gtx.Constraints.Max.Y)
-	view := size.Y - 2*inset // what of the rows shows
+	view := size.Y - 2*insetY // what of the rows shows
 	m.most = max(0, y-view)
 	if m.reveal >= 0 && m.reveal < len(m.rows) {
 		r := &m.rows[m.reveal]
@@ -579,7 +597,7 @@ func (m *Menu) card(gtx layout.Context, th *Theme, goos string, h *Host) layout.
 	rowWidth := size.X - 2*inset
 	for i := range m.Items {
 		it, r := &m.Items[i], &m.rows[i]
-		top := inset + r.y - m.scroll
+		top := insetY + r.y - m.scroll
 		if top+r.height <= 0 || top >= size.Y {
 			r.size = image.Point{}
 			continue
@@ -605,7 +623,7 @@ func (m *Menu) card(gtx layout.Context, th *Theme, goos string, h *Host) layout.
 	if m.most > 0 && m.over {
 		w := gtx.Dp(menuThumb)
 		length := max(view*view/y, min(view, gtx.Dp(20)))
-		top := inset + int(int64(view-length)*int64(m.scroll)/int64(m.most))
+		top := insetY + int(int64(view-length)*int64(m.scroll)/int64(m.most))
 		Fill(gtx, image.Rect(size.X-line-w, top, size.X-line, top+length), w/2, th.Scroll)
 	}
 	area.Pop()
@@ -681,8 +699,15 @@ func (m *Menu) row(gtx layout.Context, th *Theme, i int, style TextStyle, tickX,
 	if !it.Disabled && gtx.Enabled() {
 		event.Op(gtx.Ops, r)
 	}
+	if m.Context && !it.Picked && !it.Disabled {
+		keys = th.SwitchOff // #636363 / #9c9c9c (15.1)
+	}
 	if fill != th.MenuBg {
-		Fill(gtx, rect, gtx.Dp(menuRowRadius), fill)
+		radius := gtx.Dp(menuRowRadius)
+		if m.Context {
+			radius = 0
+		}
+		Fill(gtx, rect, radius, fill)
 	}
 	if ticks && it.Checked {
 		px := gtx.Dp(menuTick)
@@ -697,6 +722,9 @@ func (m *Menu) row(gtx layout.Context, th *Theme, i int, style TextStyle, tickX,
 		at.Pop()
 	}
 	right := r.size.X - gtx.Dp(menuTextPad)
+	if m.Context {
+		right = r.size.X - gtx.Dp(contextRight)
+	}
 	trailing := trailingRect(gtx, it.Trailing, r.size)
 	if it.Trailing != TrailingNone {
 		right = trailing.Min.X - gtx.Dp(menuTextPad)

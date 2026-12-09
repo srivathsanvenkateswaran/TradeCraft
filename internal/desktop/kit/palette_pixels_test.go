@@ -125,3 +125,38 @@ func TestOpacityLooksAsMeasured(t *testing.T) {
 		}
 	}
 }
+
+// A context menu's look, by pixel in both themes: the fill under the pointer reaches the card's edges
+// (Hover, #222 / #f2f2f2) and the line between groups is Border (#303030 / #ebebeb).
+func TestContextMenuLook(t *testing.T) {
+	for _, tokens := range []theme.Tokens{theme.Dark, theme.Light} {
+		for _, scale := range []int{1, 2} {
+			m := contextMenu()
+			w := newMenuWindow(t, scale, m)
+			w.th.Tokens = tokens
+			m.OpenAt(w.h, image.Rectangle{Min: image.Pt(300, 100).Mul(scale), Max: image.Pt(300, 100).Mul(scale)})
+			w.Frame()
+			lock := w.rowAt(t, "Lock")
+			w.Move(float32(lock.Min.X+lock.Dx()/2), float32(lock.Min.Y+lock.Dy()/2))
+			w.Frame()
+			img := goldentest.Render(t, w.Ops(), image.Pt(600, 400).Mul(scale))
+			px := func(x, y int) color.NRGBA {
+				c := img.RGBAAt(x, y)
+				return color.NRGBA{R: c.R, G: c.G, B: c.B, A: 255}
+			}
+			th := NewTheme(tokens, shaper)
+			if got := px(lock.Min.X+scale, lock.Min.Y+lock.Dy()/2); !closeColour(got, th.Hover, 3) {
+				t.Errorf("%s at %d×: the hovered row's left end is %v, want %v", tokens.Name, scale, got, th.Hover)
+			}
+			remove, settings := w.rowAt(t, "Remove"), w.rowAt(t, "Settings…")
+			y := remove.Max.Y + 6*scale
+			if got := px(remove.Min.X+20*scale, y); !closeColour(got, th.Border, 3) {
+				t.Errorf("%s at %d×: the line is %v, want %v", tokens.Name, scale, got, th.Border)
+			}
+			if got := px(remove.Min.X+20*scale, y-2*scale); !closeColour(got, th.MenuBg, 3) {
+				t.Errorf("%s at %d×: above the line is %v", tokens.Name, scale, got)
+			}
+			_ = settings
+		}
+	}
+}
