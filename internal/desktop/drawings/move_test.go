@@ -132,3 +132,49 @@ func TestDragHandleUsesTheTools(t *testing.T) {
 		t.Errorf("handle 3 of two points: %v", d.Points)
 	}
 }
+
+// longAt is a decoded Long position: the entry, the stop's corner and the target price.
+func longAt(t *testing.T, entry, stop Point, target *float64) Drawing {
+	t.Helper()
+	var d Drawing
+	d.Info, _ = InfoOf("long")
+	d.Raw.Type = new("long")
+	d.Raw.Target = target
+	if !d.SetPoints([]Point{entry, stop}) {
+		t.Fatal("SetPoints")
+	}
+	return d
+}
+
+// Measurements 25.1: on a log scale a position's entry moves with the pointer, and its stop and target
+// keep their distance from it in price.
+func TestMoveAPositionKeepsItsPriceDistances(t *testing.T) {
+	sp := magnetSpace()
+	sp.Log, sp.Top, sp.PerDp = true, 10000, 0.01
+	d := longAt(t, Point{5 * 3600, 100}, Point{8 * 3600, 80}, new(150.0))
+	Move(&d, sp, Pt{200, 300}, Pt{220, 250})
+	entry := 100 * math.Sqrt(10) // 50 dp up is half a decade
+	delta := entry - 100
+	if math.Abs(d.Points[0].Price-entry) > 1e-9 || d.Points[0].Time != 7*3600 {
+		t.Errorf("the entry: %v", d.Points[0])
+	}
+	if math.Abs(d.Points[1].Price-(80+delta)) > 1e-9 || d.Points[1].Time != 10*3600 {
+		t.Errorf("the stop's corner: %v", d.Points[1])
+	}
+	if d.Raw.Target == nil || math.Abs(*d.Raw.Target-(150+delta)) > 1e-9 {
+		t.Errorf("the target: %v", d.Raw.Target)
+	}
+	// On a linear scale too, the target moves as far as the entry.
+	sp = magnetSpace()
+	d = longAt(t, Point{5 * 3600, 100}, Point{8 * 3600, 80}, new(150.0))
+	Move(&d, sp, Pt{200, 300}, Pt{200, 280})
+	if d.Points[0].Price != 120 || d.Points[1].Price != 100 || *d.Raw.Target != 170 {
+		t.Errorf("on a linear scale: %v, target %v", d.Points, *d.Raw.Target)
+	}
+	// A position without a target gets none.
+	d = longAt(t, Point{5 * 3600, 100}, Point{8 * 3600, 80}, nil)
+	Move(&d, sp, Pt{200, 300}, Pt{200, 280})
+	if d.Raw.Target != nil || d.Points[1].Price != 100 {
+		t.Errorf("without a target: %v, target %v", d.Points, d.Raw.Target)
+	}
+}
