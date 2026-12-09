@@ -11,8 +11,10 @@ import (
 	"testing"
 
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 
 	"tradecraft/internal/desktop/drawings"
+	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/desktop/theme"
 	"tradecraft/internal/state"
 )
@@ -493,5 +495,94 @@ func TestALockedDrawingStillOpensInTheBrowser(t *testing.T) {
 	w[0]["locked"] = true
 	if !reflect.DeepEqual(g, w) {
 		t.Errorf("locked:\n%s\nwas\n%s", got, before)
+	}
+}
+
+// Esc while the opacity slider is held closes the popup and ends the preview: the chart draws the saved
+// drawing again, and nothing is written.
+func TestEscWhileTheSliderIsHeldEndsThePreview(t *testing.T) {
+	ts, writes := selectedShell(t)
+	ts.clickToolbar(t, "Line tool colors")
+	p := ts.tbar.palette.Rect()
+	x, y := float32(p.Min.X+12+6+157), float32(p.Min.Y+282+5)
+	ts.w.Pointer(pointer.Press, x, y, pointer.ButtonPrimary)
+	ts.w.Pointer(pointer.Move, x-60, y, pointer.ButtonPrimary)
+	ts.w.Frame()
+	if !ts.chart.Overriding() {
+		t.Fatal("the slider's step isn't previewed")
+	}
+	ts.w.Press(key.NameEscape, 0)
+	ts.w.Frame()
+	if ts.tbar.palette.IsOpen(&ts.host) || ts.chart.Overriding() || *writes != 0 {
+		t.Errorf("after Esc: the popup %v, the preview %v, %d writes", ts.tbar.palette.IsOpen(&ts.host), ts.chart.Overriding(), *writes)
+	}
+}
+
+// A colour control over several colours, as Fib retracement's (30.4): its bar is their gradient, its popup
+// has no opacity and starts opaque, and a pick writes through the tool's key hook
+// with the colour's undo label.
+func TestAGradientColourButton(t *testing.T) {
+	kv, sk := toolKeyValue, toolSetKey
+	t.Cleanup(func() { toolKeyValue, toolSetKey = kv, sk })
+	red, green := theme.Hex("#f23645"), theme.Hex("#089981")
+	toolKeyValue = func(d *drawings.Drawing, key string) (any, bool) {
+		if key != "style.levels.*.color" {
+			return nil, false
+		}
+		return []color.NRGBA{red, green}, true
+	}
+	toolSetKey = func(raw *state.Drawing, key string, v any) bool {
+		c, ok := v.(color.NRGBA)
+		if key != "style.levels.*.color" || !ok {
+			return false
+		}
+		raw.Color = new(drawings.FormatColor(c))
+		return true
+	}
+	b, _ := drawings.BehaviourOf("trend")
+	nb := *b
+	nb.Toolbar = []drawings.Control{{Kind: drawings.LineColor, Name: "Line tool colors", Key: "style.levels.*.color"}}
+	t.Cleanup(drawings.Override("trend", nb))
+	ts, _ := selectedShell(t)
+	if got := ts.tbar.controls[0].gradient; !slices.Equal(got, []color.NRGBA{red, green}) {
+		t.Errorf("the bar's colours are %v", got)
+	}
+	ts.clickToolbar(t, "Line tool colors")
+	p := &ts.tbar.palette
+	if p.Opacity || p.Alpha != 255 || p.Rect().Dy() != 214 {
+		t.Errorf("the popup has opacity %v at %d, %d high", p.Opacity, p.Alpha, p.Rect().Dy())
+	}
+	ts.clickButton(t, "#ff9800")
+	if d := ts.saved(t, "A"); d.Color == nil || *d.Color != "#ff9800" {
+		t.Errorf("the pick wrote %s", oneJSON(t, d))
+	}
+	if got := ts.undoLabel(); got != "change line tool(s) color" {
+		t.Errorf("the label is %q", got)
+	}
+}
+
+// The toolbar's own buttons draw icons of the toolbar's family, the 28 box with 1 px lines: the gear too,
+// which was the header's heavier 24-box icon.
+func TestTheToolbarsIconsAreOneFamily(t *testing.T) {
+	for _, key := range []string{"settings", "lock", "remove"} {
+		if ic := toolbarIcon(key, false); ic == nil || ic.Box() != 28 {
+			t.Errorf("%s's icon is %v", key, ic)
+		}
+	}
+}
+
+// A button's tooltip stays inside the window's content: below the card while the card is too near the
+// chart's top for it to show above without covering the header, above once the card is lower.
+func TestTheToolbarsTooltipsStayOffTheHeader(t *testing.T) {
+	ts, _ := selectedShell(t)
+	if side := ts.tbar.controls[0].area.Tip.Side; side != kit.Below {
+		t.Errorf("at the chart's top the tooltip is on side %v", side)
+	}
+	r := ts.tbar.card.Rect()
+	ts.w.Drag(float32(r.Min.X+12), float32(r.Min.Y+19), float32(r.Min.X+12), float32(r.Min.Y+19+200), 5)
+	ts.w.Frame()
+	ts.w.Frame()
+	if side := ts.tbar.controls[0].area.Tip.Side; side != kit.Above {
+		t.Errorf("lower on the chart the tooltip is on side %v", side)
 	}
 }

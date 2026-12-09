@@ -9,6 +9,7 @@ import (
 	"gioui.org/io/key"
 
 	"tradecraft/internal/desktop/drawings"
+	"tradecraft/internal/desktop/theme"
 	"tradecraft/internal/state"
 )
 
@@ -139,7 +140,7 @@ func TestCancelLeavesTheToolsStyle(t *testing.T) {
 	if d.Style != nil && d.Style.Width != nil {
 		t.Errorf("after Cancel the next Trendline is %s", oneJSON(t, d))
 	}
-	var styles map[string]state.Style
+	var styles map[string]ToolStyle
 	ts.prefs.view(func(p *Prefs) { styles = p.Draw.Styles })
 	if len(styles) != 0 {
 		t.Errorf("the prefs keep %v", styles)
@@ -173,7 +174,7 @@ func TestTheToolsStyleSurvivesARestart(t *testing.T) {
 	if d.Style == nil || d.Style.Dash == nil || *d.Style.Dash != "dotted" {
 		t.Errorf("after a restart the Trendline is %s", oneJSON(t, d))
 	}
-	if !strings.Contains(string(ts.mem.b), `"styles":{"trend":{"dash":"dotted"}}`) {
+	if !strings.Contains(string(ts.mem.b), `"styles":{"trend":{"style":{"dash":"dotted"}}}`) {
 		t.Errorf("the prefs are %s", ts.mem.b)
 	}
 }
@@ -188,7 +189,7 @@ func TestPointsAndTextArentPartOfTheStyle(t *testing.T) {
 	ts.pickTab(t, "Coordinates")
 	ts.typeInRow(t, 0, 0, "107.5")
 	ts.clickButton(t, "Ok")
-	var styles map[string]state.Style
+	var styles map[string]ToolStyle
 	ts.prefs.view(func(p *Prefs) { styles = p.Draw.Styles })
 	if len(styles) != 0 {
 		t.Errorf("the prefs keep %v after a text and a point", styles)
@@ -196,5 +197,137 @@ func TestPointsAndTextArentPartOfTheStyle(t *testing.T) {
 	d := ts.placeTool(t, "trend")
 	if d.Text != nil {
 		t.Errorf("the next Trendline has the text %q", *d.Text)
+	}
+}
+
+// The remembered style shows from the first point of placing: the preview is in the remembered colour.
+func TestThePlacingPreviewHasTheToolsStyle(t *testing.T) {
+	ts, _ := selectedShell(t)
+	ts.clickToolbar(t, "Line tool colors")
+	ts.clickButton(t, "#f23645")
+	ts.w.Press(key.NameEscape, 0)
+	ts.w.Frame()
+	ts.armTool("trend")
+	x0, y0 := ts.inChart(0.3, 0.3)
+	x1, y1 := ts.inChart(0.45, 0.4)
+	ts.w.Click(x0, y0)
+	ts.w.Move(x1, y1)
+	ts.w.Frame()
+	d, ok := ts.chart.Preview()
+	if !ok || d.Style().Line != theme.Hex("#f23645") {
+		t.Errorf("the preview is %v in %v", ok, d.Style().Line)
+	}
+}
+
+// A tool's remembered style is a type of its own in the prefs: the line colour beside the style, never in
+// it, so that a style copied into a drawing has no "color" of the drawing's own level.
+func TestAToolStyleKeepsTheColourApart(t *testing.T) {
+	ts, _ := selectedShell(t)
+	ts.clickToolbar(t, "Line tool colors")
+	ts.clickButton(t, "#f23645")
+	ts.w.Press(key.NameEscape, 0)
+	ts.w.Frame()
+	var ts0 ToolStyle
+	ts.prefs.view(func(p *Prefs) { ts0 = p.Draw.Styles["trend"] })
+	if ts0.Color == nil || *ts0.Color != "#f23645" {
+		t.Errorf("the tool style's colour is %v", ts0.Color)
+	}
+	if _, ok := ts0.Style.Extra["color"]; ok {
+		t.Error("the colour is in the style")
+	}
+	ts.Close()
+	if !strings.Contains(string(ts.mem.b), `"styles":{"trend":{"color":"#f23645"}}`) {
+		t.Errorf("the prefs are %s", ts.mem.b)
+	}
+	var back ToolStyle
+	if err := back.UnmarshalJSON([]byte(`{"color":"#089981","style":{"width":3},"later":1}`)); err != nil || back.Color == nil || *back.Color != "#089981" || back.Style.Width == nil || *back.Style.Width != 3 {
+		t.Errorf("read %+v, %v", back, err)
+	}
+	if b, _ := back.MarshalJSON(); string(b) != `{"color":"#089981","style":{"width":3},"later":1}` {
+		t.Errorf("wrote %s", b)
+	}
+}
+
+// The fill a first line colour writes (decision 5) is remembered with the colour: the next drawing of the
+// tool has the new line and the old fill apart, as on TradingView, and not a fill following its line.
+func TestTheRememberedStyleKeepsTheWrittenFill(t *testing.T) {
+	ts, _ := drawShell(t, boxTool(t))
+	ts.selectDrawing(t, "R")
+	ts.clickToolbar(t, "Line tool colors")
+	ts.clickButton(t, "#f23645")
+	var got ToolStyle
+	ts.prefs.view(func(p *Prefs) { got = p.Draw.Styles["rect"] })
+	if got.Color == nil || *got.Color != "#f23645" || got.Style.Fill == nil || *got.Style.Fill != "rgba(156, 39, 176, 0.2)" {
+		t.Errorf("the rectangle's remembered style is %+v, %v", got.Color, got.Style.Fill)
+	}
+}
+
+// fakeToolKeys has the tool-key hook read and write a test key, "offset", as PR 7's drawings.KeyValue and
+// SetKey will for a Parallel channel: read from the text, written as a width in the style.
+func fakeToolKeys(t *testing.T) {
+	t.Helper()
+	kv, sk := toolKeyValue, toolSetKey
+	t.Cleanup(func() { toolKeyValue, toolSetKey = kv, sk })
+	toolKeyValue = func(d *drawings.Drawing, key string) (any, bool) {
+		if key != "offset" {
+			return nil, false
+		}
+		return 42.0, true
+	}
+	toolSetKey = func(raw *state.Drawing, key string, v any) bool {
+		f, ok := v.(float64)
+		if key != "offset" || !ok {
+			return false
+		}
+		if raw.Style == nil {
+			raw.Style = &state.Style{}
+		}
+		raw.Style.Width = new(f)
+		return true
+	}
+}
+
+// A key a tool has of its own is read and written through the one hook, which PR 7's functions replace.
+func TestToolKeysGoThroughOneHook(t *testing.T) {
+	fakeToolKeys(t)
+	d := decodeOne(t, `{"id":"A","type":"trend","points":[{"time":1,"price":2},{"time":3,"price":4}]}`)
+	if got := styleValue(&d, "offset"); got != 42.0 {
+		t.Errorf("offset reads %v", got)
+	}
+	raw := d.Raw
+	shared := &state.Style{}
+	raw.Style = shared
+	setStyle(&raw, "offset", 3.0)
+	if raw.Style == nil || raw.Style.Width == nil || *raw.Style.Width != 3 || shared.Width != nil {
+		t.Errorf("offset wrote %s; the style it shared %+v", oneJSON(t, raw), shared)
+	}
+}
+
+// A style key schema v2 doesn't name is written as JSON a browser reads: a colour as its CSS text.
+func TestAnUnknownStyleKeyIsWrittenAsCSS(t *testing.T) {
+	raw := rawOne(t, `{"id":"A","type":"trend","points":[{"time":1,"price":2},{"time":3,"price":4}]}`)
+	setStyle(&raw, "style.glowColor", color.NRGBA{242, 54, 69, 255})
+	setStyle(&raw, "style.fillVisible", false)
+	if got := oneJSON(t, raw); !strings.Contains(got, `"glowColor":"#f23645"`) || !strings.Contains(got, `"fillVisible":false`) {
+		t.Errorf("wrote %s", got)
+	}
+}
+
+// Only the style's named keys and what the tool-key hook writes into the style are remembered; a style key
+// schema v2 doesn't name, and a tool key that writes points, aren't.
+func TestOnlyStyleKeysAreRemembered(t *testing.T) {
+	fakeToolKeys(t)
+	ts, _ := drawShell(t)
+	ts.rememberStyle("trend", "style.glowColor", color.NRGBA{242, 54, 69, 255})
+	ts.rememberStyle("trend", "points.0.price", 5.0)
+	var got map[string]ToolStyle
+	ts.prefs.view(func(p *Prefs) { got = p.Draw.Styles })
+	if len(got) != 0 {
+		t.Errorf("remembered %+v", got)
+	}
+	ts.rememberStyle("trend", "offset", 3.0)
+	ts.prefs.view(func(p *Prefs) { got = p.Draw.Styles })
+	if st := got["trend"].Style; st.Width == nil || *st.Width != 3 {
+		t.Errorf("the hook's write isn't remembered: %+v", got)
 	}
 }

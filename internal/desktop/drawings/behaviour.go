@@ -111,6 +111,7 @@ const (
 	RowPoint                     // a point's price and bar, or one of them (Row.Part)
 	RowHeader                    // a section's header
 	RowLevels                    // a Fib retracement's levels
+	RowWidth                     // a width alone: Key is "style.width"
 )
 
 // Row is a row of a settings tab.
@@ -120,6 +121,8 @@ type Row struct {
 	Key     string    // what it writes: "color", "inputs.risk"
 	Options []string  // a RowSelect's choices
 	Part    PointPart // a RowPoint's fields
+	// NoOpacity is a colour row whose popup has no opacity (30.4).
+	NoOpacity bool
 }
 
 // PointPart is which of a point's two coordinates a RowPoint shows: a Horizontal line's dialog has the

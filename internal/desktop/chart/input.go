@@ -160,9 +160,9 @@ func (c *Chart) handleInput(gtx layout.Context) {
 		case pointer.Press:
 			c.hover, c.hovering = e.Position, true
 			if c.onControl(e.Position) {
-				break // the plus button's or a navigation button's (plusbutton.go)
+				break // the plus button's, a navigation button's or a line between panes (plusbutton.go)
 			}
-			if e.Buttons == pointer.ButtonSecondary && (c.drawMenuPress(e.Position) || c.chartMenuPress(e.Position)) {
+			if c.asksForMenu(e) && (c.drawMenuPress(e.Position) || c.chartMenuPress(e.Position)) {
 				break // a drawing's menu or the chart's (draw_selected.go)
 			}
 			if startsDrag(e) && c.drawPress(e.Position, mods, false) {
@@ -219,6 +219,7 @@ func (c *Chart) handleInput(gtx layout.Context) {
 			c.scroll(e, r)
 		}
 	}
+	c.holdForMenu(gtx) // draw_selected.go
 }
 
 // dragPlot moves the chart with a drag of pane's plot between two points, in the chart's local device

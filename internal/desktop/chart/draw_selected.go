@@ -2,12 +2,17 @@ package chart
 
 import (
 	"image"
+	"time"
 
 	"gioui.org/f32"
 	"gioui.org/io/event"
+	"gioui.org/io/key"
+	"gioui.org/io/pointer"
+	"gioui.org/layout"
 
 	"tradecraft/internal/desktop/chart/scale"
 	"tradecraft/internal/desktop/drawings"
+	"tradecraft/internal/state"
 )
 
 // What the shell asks of the drawings for the selected drawing's toolbar, its dialog and its menu (PR 5).
@@ -46,16 +51,97 @@ func (c *Chart) axisMenuPress(axis event.Tag, pos f32.Point) {
 }
 
 // drawMenuPress is a press of the secondary button at pos, in the chart's local device pixels. On a drawing's
-// body or handle it selects the drawing and asks for its menu (DrawMenu, with the pointer's place in At),
-// starts no drag and sets no point, also while a tool is armed, and is true. Elsewhere it is false, and
-// chartMenuPress has it.
+// body or handle it drops a drawing half placed, selects the drawing and asks for its menu (DrawMenu, with
+// the pointer's place in At), starts no drag and sets no point, also while a tool is armed, and is true.
+// Elsewhere it is false, and chartMenuPress has it.
 func (c *Chart) drawMenuPress(pos f32.Point) bool {
 	i, _, ok := c.hitAt(pos)
 	if !ok || c.drawIn.drag.on || c.drawIn.pressing {
 		return false
 	}
 	id := c.draw.shown[i].ID()
+	c.dropPlacing() // a drawing half placed goes first; the tool stays armed
 	c.selectDrawing(id, true)
 	c.emit(DrawingEvent{Act: DrawMenu, ID: id, At: image.Pt(int(pos.X), int(pos.Y))})
 	return true
+}
+
+// styledRaw is a drawing being made with its tool's remembered style (ToolStyle).
+func (c *Chart) styledRaw(raw state.Drawing) state.Drawing {
+	if c.ToolStyle == nil {
+		return raw
+	}
+	return c.ToolStyle(raw)
+}
+
+// styledPreview is the drawing in progress with its tool's remembered style, as it will be made.
+func (c *Chart) styledPreview(d drawings.Drawing) drawings.Drawing {
+	if c.ToolStyle == nil {
+		return d
+	}
+	if styled, ok := drawings.Decode(c.ToolStyle(d.Raw)); ok {
+		return styled
+	}
+	return d
+}
+
+// Preview is the drawing in progress as it is drawn, while there is one.
+func (c *Chart) Preview() (drawings.Drawing, bool) { return c.preview() }
+
+// asksForMenu is whether a press asks for a drawing's menu: the secondary button, or with CtrlClickMenu the
+// primary one with Ctrl, as a Mac's Ctrl-click.
+func (c *Chart) asksForMenu(e pointer.Event) bool {
+	return e.Buttons == pointer.ButtonSecondary ||
+		c.CtrlClickMenu && e.Buttons == pointer.ButtonPrimary && e.Modifiers.Contain(key.ModCtrl)
+}
+
+// menuHoldDelay is how long a finger is held still on a drawing to open its menu: TradingView's press and
+// hold for its values tooltip (30.8), as a long press on a drawing wasn't measured (P).
+const menuHoldDelay = 700 * time.Millisecond
+
+// menuHold is the one finger that is down, while it may yet become a long press.
+type menuHold struct {
+	on    bool
+	id    pointer.ID
+	at    f32.Point // where it came down, in the chart's local device pixels
+	since time.Time
+	done  bool // it moved, or asked for the menu already
+}
+
+// holdForMenu is a finger held still on a drawing: after menuHoldDelay it selects the drawing and asks for
+// its menu, as a right click does, and the finger then neither drags the drawing nor pans. It runs after
+// each frame's events.
+func (c *Chart) holdForMenu(gtx layout.Context) {
+	h := &c.menuHold
+	if len(c.fingers) != 1 || c.drawIn.tool != "" {
+		*h = menuHold{}
+		return
+	}
+	f := &c.fingers[0]
+	if !h.on || h.id != f.id {
+		*h = menuHold{on: true, id: f.id, at: f.pos, since: gtx.Now}
+	}
+	if h.done {
+		return
+	}
+	if !c.within(h.at, f.pos, touchDragSlop) {
+		h.done = true
+		return
+	}
+	if gtx.Now.Sub(h.since) < menuHoldDelay {
+		c.askFrame(gtx, h.since.Add(menuHoldDelay))
+		return
+	}
+	h.done = true
+	i, _, ok := c.hitAt(h.at)
+	if !ok {
+		return
+	}
+	if c.drawIn.drag.on {
+		c.cancelDrag()
+	}
+	f.draws = true // the rest of its moves go nowhere
+	id := c.draw.shown[i].ID()
+	c.selectDrawing(id, true)
+	c.emit(DrawingEvent{Act: DrawMenu, ID: id, At: image.Pt(int(h.at.X), int(h.at.Y))})
 }

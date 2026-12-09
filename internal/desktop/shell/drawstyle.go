@@ -23,6 +23,16 @@ var inputDefaults = map[string]any{
 	"accountSize": 1000.0, "lotSize": 1.0, "risk": 25.0, "riskUnit": "percent", "leverage": 1.0, "qtyPrecision": 0.0,
 }
 
+// toolKeyValue and toolSetKey read and write the keys a tool has of its own beside the style keys every tool
+// has: a Parallel channel's "offset", a Fib retracement's "style.levels…" and "colorVisible". styleValue and
+// setStyle ask them first. PR 7's drawings.KeyValue and drawings.SetKey take their place in this one line:
+//
+//	var toolKeyValue, toolSetKey = drawings.KeyValue, drawings.SetKey
+var toolKeyValue, toolSetKey = noToolKeyValue, noToolSetKey
+
+func noToolKeyValue(*drawings.Drawing, string) (any, bool) { return nil, false }
+func noToolSetKey(*state.Drawing, string, any) bool        { return false }
+
 // dashNames is how state.json writes a line's style.
 var dashNames = [...]string{drawings.Solid: "solid", drawings.Dashed: "dashed", drawings.Dotted: "dotted"}
 
@@ -30,6 +40,9 @@ var dashNames = [...]string{drawings.Solid: "solid", drawings.Dashed: "dashed", 
 // saved: a color.NRGBA for a colour, a float64 for a number, a point's price or time, and a string for the
 // text, the line's style and the risk's unit. It is nil for a key it doesn't know.
 func styleValue(d *drawings.Drawing, key string) any {
+	if v, ok := toolKeyValue(d, key); ok {
+		return v
+	}
 	st := d.Style()
 	switch key {
 	case "color":
@@ -142,6 +155,9 @@ func pointKey(key string) (i int, part string, ok bool) {
 // written: the user chose it. raw's style, inputs and points are copied before they are changed, so a
 // drawing that shares them with raw, as a list's copy does, keeps its own.
 func setStyle(raw *state.Drawing, key string, v any) {
+	if setToolKey(raw, key, v) {
+		return
+	}
 	style := func() *state.Style {
 		st := state.Style{}
 		if raw.Style != nil {
@@ -189,6 +205,9 @@ func setStyle(raw *state.Drawing, key string, v any) {
 			st.Extra = maps.Clone(st.Extra)
 			if st.Extra == nil {
 				st.Extra = map[string]json.RawMessage{}
+			}
+			if c, ok := v.(color.NRGBA); ok {
+				v = drawings.FormatColor(c) // as a browser reads a colour, not Go's struct
 			}
 			if b, err := json.Marshal(v); err == nil {
 				st.Extra[name] = b
@@ -265,42 +284,160 @@ func setLineColor(raw *state.Drawing, c color.NRGBA) {
 	setStyle(raw, "color", c)
 }
 
-// isStyleKey is whether a key is part of a tool's style, which its next drawing starts from: the line colour
-// and the style's keys, and never the points, the text, a position's target or its inputs (30.3).
-func isStyleKey(key string) bool { return key == "color" || strings.HasPrefix(key, "style.") }
+// setToolKey writes a key of the tool's own through toolSetKey, on a copy of raw's style and points, so
+// that a list's copy that shares them with raw keeps its own. It is false for a key the tool doesn't have.
+func setToolKey(raw *state.Drawing, key string, v any) bool {
+	cp := *raw
+	if raw.Style != nil {
+		st := *raw.Style
+		st.Levels = slices.Clone(st.Levels)
+		st.Extra = maps.Clone(st.Extra)
+		cp.Style = &st
+	}
+	cp.Points = slices.Clone(raw.Points)
+	if !toolSetKey(&cp, key, v) {
+		return false
+	}
+	*raw = cp
+	return true
+}
+
+// styleKeys are the keys of a tool's style that its next drawing starts from: the line colour and the
+// style's named keys (30.3). Never the points, the text, a position's target or inputs, nor a key of the
+// style that schema v2 doesn't name.
+var styleKeys = map[string]bool{
+	"color": true, "style.width": true, "style.dash": true, "style.fill": true, "style.textColor": true,
+	"style.fontSize": true, "style.stopColor": true, "style.targetColor": true,
+}
+
+// isStyleKey is whether a key is one of styleKeys.
+func isStyleKey(key string) bool { return styleKeys[key] }
+
+// ToolStyle is a tool's remembered style in the window's preferences (measurements 30.3): the line colour,
+// a drawing's own key, beside the drawing's style object. Written as {"color": …, "style": {…}}, with any
+// other key kept as it was.
+type ToolStyle struct {
+	Color *string
+	Style state.Style
+	Extra map[string]json.RawMessage
+}
+
+// MarshalJSON writes the tool style.
+func (t ToolStyle) MarshalJSON() ([]byte, error) {
+	m := map[string]json.RawMessage{}
+	maps.Copy(m, t.Extra)
+	if t.Color != nil {
+		b, err := json.Marshal(*t.Color)
+		if err != nil {
+			return nil, err
+		}
+		m["color"] = b
+	}
+	if b, err := json.Marshal(t.Style); err == nil && string(b) != "{}" {
+		m["style"] = b
+	}
+	// The keys in a fixed order: the colour, the style, then the others by name.
+	out := []byte{'{'}
+	add := func(k string) {
+		v, ok := m[k]
+		if !ok {
+			return
+		}
+		if len(out) > 1 {
+			out = append(out, ',')
+		}
+		kb, _ := json.Marshal(k)
+		out = append(append(append(out, kb...), ':'), v...)
+		delete(m, k)
+	}
+	add("color")
+	add("style")
+	for _, k := range slices.Sorted(maps.Keys(m)) {
+		add(k)
+	}
+	return append(out, '}'), nil
+}
+
+// UnmarshalJSON reads the tool style; a key it doesn't know, or one whose value doesn't fit, is kept.
+func (t *ToolStyle) UnmarshalJSON(b []byte) error {
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(b, &m); err != nil {
+		return err
+	}
+	*t = ToolStyle{}
+	for k, v := range m {
+		switch k {
+		case "color":
+			var c string
+			if json.Unmarshal(v, &c) == nil {
+				t.Color = &c
+				continue
+			}
+		case "style":
+			var st state.Style
+			if json.Unmarshal(v, &st) == nil {
+				t.Style = st
+				continue
+			}
+		}
+		if t.Extra == nil {
+			t.Extra = map[string]json.RawMessage{}
+		}
+		t.Extra[k] = v
+	}
+	return nil
+}
+
+// rememberEdit remembers an edit of drawing id, which was before as it was before the edit, for its tool:
+// key's value v and, for a first line colour, the fill that setLineColor wrote with it (decision 5), so
+// that the next drawing has the fill apart from its line as this one now has.
+func (s *Shell) rememberEdit(before state.Drawing, id, key string, v any) {
+	if before.Type == nil {
+		return
+	}
+	tool := *before.Type
+	s.rememberStyle(tool, key, v)
+	if key != "color" || before.Style != nil && before.Style.Fill != nil {
+		return
+	}
+	if i := indexOf(s.shown.Drawings, id); i >= 0 {
+		if st := s.shown.Drawings[i].Style; st != nil && st.Fill != nil {
+			if c, ok := drawings.ParseColor(*st.Fill); ok {
+				s.rememberStyle(tool, "style.fill", c)
+			}
+		}
+	}
+}
 
 // rememberStyle makes key's value v part of tool's style, which its next drawing starts from (30.3).
+//
+// A key of the tool's own is remembered for what toolSetKey writes into the colour and the style (a Fib's
+// levels), never what it writes into the points (a channel's offset).
 func (s *Shell) rememberStyle(tool, key string, v any) {
-	if !isStyleKey(key) || tool == "" {
+	if tool == "" {
 		return
 	}
 	s.prefs.change(func(p *Prefs) bool {
-		st := p.Draw.Styles[tool]
-		raw := state.Drawing{Type: new(tool), Style: &st}
-		if c, ok := st.Extra["color"]; ok {
-			var col string
-			if json.Unmarshal(c, &col) == nil {
-				raw.Color = new(col)
-			}
-		}
-		if c, ok := v.(color.NRGBA); ok && key == "color" {
+		ts := p.Draw.Styles[tool]
+		st := ts.Style
+		raw := state.Drawing{Type: new(tool), Style: &st, Color: ts.Color}
+		switch c, ok := v.(color.NRGBA); {
+		case ok && key == "color":
 			raw.Color = new(drawings.FormatColor(c))
-		} else {
+		case setToolKey(&raw, key, v):
+		case isStyleKey(key):
 			setStyle(&raw, key, v)
+		default:
+			return false
 		}
-		out := *raw.Style
-		out.Extra = maps.Clone(out.Extra)
-		if raw.Color != nil {
-			if out.Extra == nil {
-				out.Extra = map[string]json.RawMessage{}
-			}
-			b, _ := json.Marshal(*raw.Color)
-			out.Extra["color"] = b
+		if raw.Style == nil {
+			raw.Style = &state.Style{}
 		}
+		ts.Color, ts.Style = raw.Color, *raw.Style
 		if p.Draw.Styles == nil {
-			p.Draw.Styles = map[string]state.Style{}
+			p.Draw.Styles = map[string]ToolStyle{}
 		}
-		p.Draw.Styles[tool] = out
+		p.Draw.Styles[tool] = ts
 		return true
 	})
 }
@@ -311,28 +448,21 @@ func (s *Shell) withToolStyle(raw state.Drawing) state.Drawing {
 	if raw.Type == nil {
 		return raw
 	}
-	var st state.Style
+	var ts ToolStyle
 	var ok bool
-	s.prefs.view(func(p *Prefs) { st, ok = p.Draw.Styles[*raw.Type] })
+	s.prefs.view(func(p *Prefs) { ts, ok = p.Draw.Styles[*raw.Type] })
 	if !ok {
 		return raw
 	}
-	if c, has := st.Extra["color"]; has {
-		var col string
-		if json.Unmarshal(c, &col) == nil {
-			raw.Color = new(col)
-		}
+	if ts.Color != nil {
+		raw.Color = new(*ts.Color)
 	}
-	saved, err := json.Marshal(st)
+	saved, err := json.Marshal(ts.Style)
 	if err != nil {
 		return raw
 	}
 	var keys map[string]json.RawMessage
-	if json.Unmarshal(saved, &keys) != nil {
-		return raw
-	}
-	delete(keys, "color")
-	if len(keys) == 0 {
+	if json.Unmarshal(saved, &keys) != nil || len(keys) == 0 {
 		return raw
 	}
 	mine := map[string]json.RawMessage{}

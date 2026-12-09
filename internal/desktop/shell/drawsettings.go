@@ -80,8 +80,9 @@ type drawSettings struct {
 
 // dsEdit is a key changed in the dialog and its value now.
 type dsEdit struct {
-	key string
-	v   any
+	key  string
+	v    any
+	what string // what the undo label calls it (rowWhat)
 }
 
 // dsRow is a row of a tab and its controls.
@@ -94,9 +95,25 @@ type dsRow struct {
 	text       kit.TextField
 	price, bar kit.TextField
 	selValues  []any
+	levels     []dsLevel         // a RowLevels' levels
 	rects      []image.Rectangle // the controls, in the body's px, as laid out last
 	height     int               // px
 }
+
+// dsLevel is one level of a RowLevels: its check, its value and its colour, the keys "<row key>.N.visible",
+// ".value" and ".color" that the tool's own key functions read and write (drawstyle.go's toolKeyValue).
+type dsLevel struct {
+	check  kit.Checkbox
+	value  kit.TextField
+	swatch kit.Button
+}
+
+// The lengths of a RowLevels' cells, in dp (P: 25.4 has the 24 levels in two columns, not their sizes).
+const (
+	dsLevelRow  unit.Dp = 42
+	dsLevelGap  unit.Dp = 8
+	dsLevelCols unit.Dp = 20 // between the two columns
+)
 
 // shown is the rows of the tab that is shown.
 func (ds *drawSettings) shown() []*dsRow {
@@ -191,6 +208,25 @@ func (s *Shell) newDSRow(d *drawings.Drawing, r drawings.Row) *dsRow {
 		if !slices.ContainsFunc(r.Options, func(o string) bool { return len([]rune(o)) >= 8 }) {
 			row.sel.Width = dsShortSel
 		}
+	case drawings.RowLevels:
+		n, _ := styleValue(d, r.Key).(int)
+		row.levels = make([]dsLevel, n)
+		for i := range row.levels {
+			lv := &row.levels[i]
+			k := r.Key + "." + strconv.Itoa(i)
+			on, _ := styleValue(d, k+".visible").(bool)
+			lv.check = kit.Checkbox{Label: "", Value: on}
+			lv.value.Numeric, lv.value.Width = true, dsNumber
+			if f, ok := styleValue(d, k+".value").(float64); ok {
+				lv.value.SetText(strconv.FormatFloat(f, 'f', -1, 64))
+			}
+			lv.swatch = kit.Button{Label: "Level " + strconv.Itoa(i+1) + " color"}
+		}
+	case drawings.RowWidth:
+		row.sel.Options, row.sel.Width = []string{"1px", "2px", "3px", "4px"}, dsShortSel
+		w, _ := styleValue(d, r.Key).(float64)
+		row.sel.Value = max(0, min(3, int(w)-1))
+		row.selValues = []any{1.0, 2.0, 3.0, 4.0}
 	case drawings.RowNumber:
 		row.num.Numeric, row.num.Stepper, row.num.Width = true, true, dsNumber
 		row.num.SetText(formatNumber(styleValue(d, r.Key)))
@@ -320,33 +356,42 @@ func (s *Shell) barTime(n int) float64 {
 
 // dsLabel is the undo label of a key changed in the dialog: "change <name> <what>" (30.6; the words for
 // each key are ours (P), as TradingView's were read for its own rows only).
-func (ds *drawSettings) dsLabel(key string) string {
-	what := map[string]string{
-		"color": "line color", "style.width": "line width", "style.dash": "line style", "style.fill": "background color",
-		"style.textColor": "text color", "style.fontSize": "font size", "text": "text",
-		"style.stopColor": "stop color", "style.targetColor": "target color",
-	}[key]
+func (ds *drawSettings) dsLabel(what string) string { return "change " + ds.name + " " + what }
+
+// keyWords are our words for the keys every tool has, in an undo label: "change trendline line color".
+var keyWords = map[string]string{
+	"color": "line color", "style.width": "line width", "style.dash": "line style", "style.fill": "background color",
+	"style.textColor": "text color", "style.fontSize": "font size", "text": "text",
+	"style.stopColor": "stop color", "style.targetColor": "target color",
+}
+
+// rowWhat is what an undo label calls a change of key from row r: our words for a key every tool has, a
+// point, Fib's levels, a check box as its row's visibility, and the row's own label for the rest. Never
+// the key itself.
+func rowWhat(r *dsRow, key string) string {
+	label := strings.ToLower(r.row.Label)
 	switch {
-	case what != "":
+	case keyWords[key] != "":
+		return keyWords[key]
 	case strings.HasPrefix(key, "points."):
-		what = "point"
-	case strings.HasPrefix(key, "inputs."):
-		what = strings.ToLower(strings.TrimPrefix(key, "inputs."))
-	case strings.HasSuffix(key, "Visible"):
-		what = "background visibility"
-	default:
-		what = key
+		return "point"
+	case r.row.Kind == drawings.RowLevels:
+		return "levels"
+	case strings.HasSuffix(key, "Visible") && label != "":
+		return label + " visibility"
+	case label != "":
+		return label
 	}
-	return "change " + ds.name + " " + what
+	return "style"
 }
 
 // edit records a change of key in the dialog and shows the drawing with every change on the chart.
-func (s *Shell) edit(key string, v any) {
+func (s *Shell) edit(r *dsRow, key string, v any) {
 	ds := &s.dset
 	if i := slices.IndexFunc(ds.edits, func(e dsEdit) bool { return e.key == key }); i >= 0 {
 		ds.edits[i].v = v
 	} else {
-		ds.edits = append(ds.edits, dsEdit{key, v})
+		ds.edits = append(ds.edits, dsEdit{key, v, rowWhat(r, key)})
 	}
 	raw := ds.orig
 	for _, e := range ds.edits {
@@ -378,7 +423,7 @@ func (s *Shell) closeDrawSettings(ok bool) {
 		id := ds.id
 		var steps []step
 		for _, e := range ds.edits {
-			steps = append(steps, step{ds.dsLabel(e.key), func(list []state.Drawing) []state.Drawing {
+			steps = append(steps, step{ds.dsLabel(e.what), func(list []state.Drawing) []state.Drawing {
 				if i := indexOf(list, id); i >= 0 {
 					list[i] = withStyle(list[i], e.key, e.v)
 				}
@@ -387,7 +432,7 @@ func (s *Shell) closeDrawSettings(ok bool) {
 		}
 		s.editSteps(steps...)
 		for _, e := range ds.edits {
-			s.rememberStyle(ds.tool, e.key, e.v)
+			s.rememberEdit(ds.orig, id, e.key, e.v)
 		}
 	}
 	s.chart.ClearOverride()
@@ -448,7 +493,7 @@ func (s *Shell) drawSettingsEvents(gtx layout.Context) bool {
 			break
 		}
 		c.A = p.Alpha
-		s.edit(ds.paletteFor, c)
+		s.edit(ds.paletteRow, ds.paletteFor, c)
 	}
 	for {
 		c, ok := p.Added(gtx)
@@ -461,7 +506,7 @@ func (s *Shell) drawSettingsEvents(gtx layout.Context) bool {
 			return true
 		})
 		c.A = p.Alpha
-		s.edit(ds.paletteFor, c)
+		s.edit(ds.paletteRow, ds.paletteFor, c)
 	}
 	for {
 		a, _, ok := p.AlphaChanged(gtx)
@@ -470,14 +515,14 @@ func (s *Shell) drawSettingsEvents(gtx layout.Context) bool {
 		}
 		c := p.Value
 		c.A = a
-		s.edit(ds.paletteFor, c)
+		s.edit(ds.paletteRow, ds.paletteFor, c)
 	}
 	for {
 		w, ok := p.WidthPicked(gtx)
 		if !ok {
 			break
 		}
-		s.edit("style.width", float64(w))
+		s.edit(ds.paletteRow, "style.width", float64(w))
 	}
 	for {
 		i, ok := p.DashPicked(gtx)
@@ -485,64 +530,97 @@ func (s *Shell) drawSettingsEvents(gtx layout.Context) bool {
 			break
 		}
 		if i < len(dashNames) {
-			s.edit("style.dash", dashNames[i])
+			s.edit(ds.paletteRow, "style.dash", dashNames[i])
 		}
 	}
 	return true
 }
 
+// openRowPalette opens the colour popup of row r from its button b for key, or closes it when it is open
+// from b already.
+func (s *Shell) openRowPalette(d *drawings.Drawing, r *dsRow, b *kit.Button, key string) {
+	ds, h := &s.dset, &s.host
+	p := &ds.palette
+	if p.IsOpen(h) && ds.paletteRow == r && ds.paletteFor == key {
+		p.Close(h)
+		return
+	}
+	var v color.NRGBA
+	single := true
+	switch x := styleValue(d, key).(type) {
+	case color.NRGBA:
+		v = x
+	case []color.NRGBA:
+		single = false
+		if len(x) > 0 {
+			v = x[0]
+		}
+	}
+	*p = kit.Palette{Value: opaqueColour(v), Alpha: v.A, Opacity: single && !r.row.NoOpacity, Custom: s.customColours(), Focus: &s.focus}
+	if !p.Opacity {
+		p.Alpha = 255
+	}
+	if r.row.Kind == drawings.RowLine {
+		p.Line = true
+		w, _ := styleValue(d, "style.width").(float64)
+		p.Width = int(w)
+		p.Dash = slices.Index(dashNames[:], asString(styleValue(d, "style.dash")))
+	}
+	ds.paletteRow, ds.paletteFor = r, key
+	p.Open(h, b)
+}
+
 // dsRowEvents does what row r's controls were used for.
 func (s *Shell) dsRowEvents(gtx layout.Context, d *drawings.Drawing, r *dsRow) {
-	ds, h := &s.dset, &s.host
 	key := r.row.Key
 	for r.swatch.Clicked(gtx) {
-		ckey := key
-		p := &ds.palette
-		if p.IsOpen(h) && ds.paletteRow == r {
-			p.Close(h)
-			continue
+		s.openRowPalette(d, r, &r.swatch, key)
+	}
+	for i := range r.levels {
+		lv := &r.levels[i]
+		lkey := key + "." + strconv.Itoa(i)
+		for lv.swatch.Clicked(gtx) {
+			s.openRowPalette(d, r, &lv.swatch, lkey+".color")
 		}
-		v, _ := styleValue(d, ckey).(color.NRGBA)
-		*p = kit.Palette{Value: opaqueColour(v), Alpha: v.A, Opacity: true, Custom: s.customColours(), Focus: &s.focus}
-		if r.row.Kind == drawings.RowLine {
-			p.Line = true
-			w, _ := styleValue(d, "style.width").(float64)
-			p.Width = int(w)
-			p.Dash = slices.Index(dashNames[:], asString(styleValue(d, "style.dash")))
+		if lv.check.Changed(gtx) {
+			s.edit(r, lkey+".visible", lv.check.Value)
 		}
-		ds.paletteRow, ds.paletteFor = r, ckey
-		p.Open(h, &r.swatch)
+		if _, ok := lv.value.Submitted(gtx); ok || lv.value.Blurred(gtx) {
+			if f, err := strconv.ParseFloat(strings.TrimSpace(lv.value.Text()), 64); err == nil {
+				s.edit(r, lkey+".value", f)
+			}
+		}
 	}
 	if r.row.Kind == drawings.RowCheckColor && r.check.Changed(gtx) {
-		s.edit(key+"Visible", r.check.Value)
+		s.edit(r, key+"Visible", r.check.Value)
 	}
-	if r.row.Kind == drawings.RowSelect && r.sel.Changed(gtx) && r.sel.Value >= 0 && r.sel.Value < len(r.selValues) {
-		s.edit(key, r.selValues[r.sel.Value])
+	if (r.row.Kind == drawings.RowSelect || r.row.Kind == drawings.RowWidth) && r.sel.Changed(gtx) && r.sel.Value >= 0 && r.sel.Value < len(r.selValues) {
+		s.edit(r, key, r.selValues[r.sel.Value])
 	}
 	if r.row.Kind == drawings.RowNumber {
 		if n := r.num.Stepped(gtx); n != 0 {
 			f, _ := strconv.ParseFloat(r.num.Text(), 64)
 			r.num.SetText(strconv.FormatFloat(f+float64(n), 'f', -1, 64))
-			s.edit(key, f+float64(n))
+			s.edit(r, key, f+float64(n))
 		}
 		if _, ok := r.num.Submitted(gtx); ok || r.num.Blurred(gtx) {
 			if f, err := strconv.ParseFloat(strings.TrimSpace(r.num.Text()), 64); err == nil {
-				s.edit(key, f)
+				s.edit(r, key, f)
 			}
 		}
 	}
 	if r.row.Kind == drawings.RowText && r.text.Changed(gtx) {
-		s.edit(key, r.text.Text())
+		s.edit(r, key, r.text.Text())
 	}
 	if r.row.Kind == drawings.RowPoint {
 		if _, ok := r.price.Submitted(gtx); ok || r.price.Blurred(gtx) {
 			if f, err := strconv.ParseFloat(strings.TrimSpace(r.price.Text()), 64); err == nil {
-				s.edit(key+".price", f)
+				s.edit(r, key+".price", f)
 			}
 		}
 		if _, ok := r.bar.Submitted(gtx); ok || r.bar.Blurred(gtx) {
 			if n, err := strconv.Atoi(strings.TrimSpace(r.bar.Text())); err == nil {
-				s.edit(key+".time", s.barTime(n))
+				s.edit(r, key+".time", s.barTime(n))
 			}
 		}
 	}
@@ -607,6 +685,8 @@ func (s *Shell) layoutDSRow(gtx layout.Context, th *kit.Theme, d *drawings.Drawi
 	}
 	mid := y + (row-control)/2
 	switch r.row.Kind {
+	case drawings.RowLevels:
+		return s.layoutLevels(gtx, th, d, r, y)
 	case drawings.RowHeader:
 		r.height = gtx.Dp(dsHeader)
 		lgtx := gtx
@@ -641,7 +721,7 @@ func (s *Shell) layoutDSRow(gtx layout.Context, th *kit.Theme, d *drawings.Drawi
 		c, _ := styleValue(d, r.row.Key).(color.NRGBA)
 		r.swatch.Open = ds.paletteRow == r && ds.palette.IsOpen(&s.host)
 		place(image.Pt(x, mid), func(gtx layout.Context) layout.Dimensions { return kit.Swatch(gtx, th, &r.swatch, c) })
-	case drawings.RowSelect:
+	case drawings.RowSelect, drawings.RowWidth:
 		label()
 		place(image.Pt(x, mid), func(gtx layout.Context) layout.Dimensions { return r.sel.Layout(gtx, th) })
 	case drawings.RowNumber:
@@ -693,4 +773,42 @@ func (s *Shell) layoutDSRow(gtx layout.Context, th *kit.Theme, d *drawings.Drawi
 	}
 	r.height = row
 	return row
+}
+
+// layoutLevels draws a RowLevels at y: each level's check, value and colour, two levels to a row, and
+// returns how high it is.
+func (s *Shell) layoutLevels(gtx layout.Context, th *kit.Theme, d *drawings.Drawing, r *dsRow, y int) int {
+	ds := &s.dset
+	rowH, gap, box := gtx.Dp(dsLevelRow), gtx.Dp(dsLevelGap), gtx.Dp(dsCheck)
+	cell := box + gap + gtx.Dp(dsNumber) + gap + gtx.Dp(dsControl)
+	place := func(at image.Point, w layout.Widget) {
+		t := op.Offset(at).Push(gtx.Ops)
+		cgtx := gtx
+		cgtx.Constraints.Min = image.Point{}
+		dims := w(cgtx)
+		t.Pop()
+		r.rects = append(r.rects, image.Rectangle{Min: at, Max: at.Add(dims.Size)})
+	}
+	for i := range r.levels {
+		lv := &r.levels[i]
+		k := r.row.Key + "." + strconv.Itoa(i)
+		x0 := (i % 2) * (cell + gtx.Dp(dsLevelCols))
+		top := y + (i/2)*rowH
+		mid := top + (rowH-gtx.Dp(dsControl))/2
+		place(image.Pt(x0, top+(rowH-box)/2), func(gtx layout.Context) layout.Dimensions {
+			lv.check.Layout(gtx, th)
+			return layout.Dimensions{Size: image.Pt(box, box)}
+		})
+		place(image.Pt(x0+box+gap, mid), func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Max.X = gtx.Dp(dsNumber)
+			return lv.value.Layout(gtx, th, &s.focus)
+		})
+		c, _ := styleValue(d, k+".color").(color.NRGBA)
+		lv.swatch.Open = ds.paletteFor == k+".color" && ds.palette.IsOpen(&s.host)
+		place(image.Pt(x0+box+gap+gtx.Dp(dsNumber)+gap, mid), func(gtx layout.Context) layout.Dimensions {
+			return kit.Swatch(gtx, th, &lv.swatch, c)
+		})
+	}
+	r.height = (len(r.levels) + 1) / 2 * rowH
+	return r.height
 }

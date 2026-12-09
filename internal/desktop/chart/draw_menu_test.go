@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 )
 
@@ -51,5 +52,45 @@ func TestARightPressWhileArmedPlacesNothing(t *testing.T) {
 		if e.Act == DrawCreated {
 			t.Error("a right press made a drawing")
 		}
+	}
+}
+
+// With CtrlClickMenu, as on a Mac, a Ctrl-click on a drawing asks for its menu as a right click does; off
+// a Mac a Ctrl-click is a click.
+func TestACtrlClickOnAMacAsksForTheMenu(t *testing.T) {
+	for _, mac := range []bool{true, false} {
+		m := selectMouse(t)
+		c := m.c
+		c.CtrlClickMenu = mac
+		c.DrawingEvents()
+		x, y := m.onLine(0.5)
+		m.sendMods(pointer.Press, pointer.ButtonPrimary, x, y, key.ModCtrl)
+		m.sendMods(pointer.Release, 0, x, y, key.ModCtrl)
+		menu := slices.Contains(acts(c.DrawingEvents()), DrawMenu)
+		if menu != mac {
+			t.Errorf("CtrlClickMenu %v: a Ctrl-click asked for the menu %v", mac, menu)
+		}
+	}
+}
+
+// A right press on a drawing while another is being placed drops the one in progress, then asks for the
+// menu; the tool stays armed.
+func TestARightPressWhilePlacingDropsThePlacement(t *testing.T) {
+	m := selectMouse(t)
+	c := m.c
+	c.ArmTool("trend")
+	m.pressAt(1950, 100)
+	if !c.Placing() {
+		t.Fatal("the first point isn't set")
+	}
+	c.DrawingEvents()
+	x, y := m.onLine(0.5)
+	m.send(pointer.Press, pointer.ButtonSecondary, x, y)
+	m.send(pointer.Release, 0, x, y)
+	if c.Placing() || c.Tool() != "trend" {
+		t.Errorf("placing %v, the tool %q", c.Placing(), c.Tool())
+	}
+	if !slices.Contains(acts(c.DrawingEvents()), DrawMenu) {
+		t.Error("no menu")
 	}
 }
