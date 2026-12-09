@@ -62,8 +62,11 @@ func (it *MenuItem) separator() bool { return it.Label == "" && it.Icon == nil &
 // the focus stays in the menu. Enter picks the highlighted row, or toggles its switch or the star that Tab
 // went to. Esc and a press beside the menu close it.
 type Menu struct {
-	Items    []MenuItem
-	Flyout   bool    // a toolbar's flyout: rows with icons, to the right of what it hangs from
+	Items []MenuItem
+	// Flyout is a toolbar's flyout: rows with icons, to the right of what it hangs from with its first row
+	// level with it (the card's top is menuInset above it), and a shortcut's keys printed with a space
+	// between them on a Mac ("⌥ T"), as tradingview.com's drawing column has them (24.4).
+	Flyout   bool
 	MinWidth unit.Dp // it is at least as wide
 	Ticks    bool    // room for a tick at the left of every row, also while none is Checked
 	Gap      unit.Dp // between the menu and what it hangs from; 0 is the default, 4 dp
@@ -169,8 +172,9 @@ func (m *Menu) open(h *Host) {
 	if m.Gap != 0 {
 		m.popup.Gap = m.Gap
 	}
+	m.popup.Lift = 0
 	if m.Flyout {
-		m.popup.Place = RightOf
+		m.popup.Place, m.popup.Lift = RightOf, menuInset
 	}
 	if m.host != h || !h.IsOpen(&m.popup) {
 		m.hot, m.scroll, m.most, m.reveal, m.hasPick, m.over, m.opened = -1, 0, 0, -1, false, false, true
@@ -515,6 +519,9 @@ func (m *Menu) card(gtx layout.Context, th *Theme, goos string, h *Host) layout.
 		it, r := &m.Items[i], &m.rows[i]
 		if r.keysFor != it.Keys || r.goos != goos {
 			r.keysFor, r.goos, r.keys = it.Keys, goos, it.Keys.Label(goos)
+			if m.Flyout && goos == "darwin" {
+				r.keys = strings.Join(it.Keys.Parts(goos), " ")
+			}
 		}
 		r.y = y
 		switch {

@@ -34,6 +34,7 @@ type drawBar struct {
 	scroll  int                        // px the buttons are moved up
 	most    int                        // how far they can be
 	wheel   bool                       // the tag of the column's handler of the wheel
+	menu    barMenu                    // drawflyouts.go
 }
 
 // barItem is a button of the column in a frame.
@@ -100,8 +101,12 @@ func (s *Shell) barItems() []barItem {
 		key := "group:" + groupNames[g]
 		b := d.button(key)
 		b.Icon, b.Tip, b.Active = toolIcon(shown.ID), s.toolTip(shown), armedGroup == g
-		id := shown.ID
-		items = append(items, barItem{key: key, group: barTools, b: b, click: func() { s.armTool(id) }})
+		b.ArrowTip, b.Open = kit.Tip{Name: groupTips[g]}, s.barMenuOpen(key)
+		id, group := shown.ID, g
+		items = append(items, barItem{key: key, group: barTools, b: b, click: func() { s.armTool(id) },
+			arrow: func() {
+				s.toggleBarMenu(key, true, func() ([]kit.MenuItem, []barMenuRow) { return s.flyoutRows(group) })
+			}})
 	}
 
 	for _, info := range drawings.Catalogue() {
@@ -120,8 +125,11 @@ func (s *Shell) barItems() []barItem {
 // drawBarEvents does what the column's buttons were clicked for in the frame before. It runs before the
 // chart is laid out, which then shows the tool the click armed.
 func (s *Shell) drawBarEvents(gtx layout.Context) {
+	s.barMenuEvents(gtx)
 	for _, it := range s.bar.items {
 		for it.b.Clicked(gtx) {
+			// A click on a button closes the column's menu, as one on its strip does when it opened it.
+			s.closeBarMenu()
 			it.click()
 		}
 		for it.b.ArrowClicked(gtx) {
