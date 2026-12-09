@@ -463,3 +463,27 @@ func TestUndoLabelsNameTheRow(t *testing.T) {
 		t.Errorf("the labels are %q, want %q", labels, want)
 	}
 }
+
+// A RowWidth is a width alone: a select of 1px to 4px, which writes style.width.
+func TestAWidthRow(t *testing.T) {
+	oneTab(t, drawings.Row{Kind: drawings.RowWidth, Label: "Levels line", Key: "style.width"})
+	ts, _ := selectedShell(t)
+	ts.clickToolbar(t, "Settings")
+	ts.w.Frame()
+	if _, ok := ts.w.Find("Levels line"); !ok {
+		t.Error("the row has no label")
+	}
+	if got := ts.rowControl(t, 0, 0).Size(); got != image.Pt(100, 34) {
+		t.Errorf("the width's select is %v", got)
+	}
+	ts.clickRow(t, 0, 0)
+	ts.clickText(t, "3px")
+	ts.w.Frame()
+	ts.clickButton(t, "Ok")
+	if d := ts.saved(t, "A"); d.Style == nil || d.Style.Width == nil || *d.Style.Width != 3 {
+		t.Errorf("the drawing is %s", oneJSON(t, d))
+	}
+	if got := ts.undoLabel(); got != "change trendline line width" {
+		t.Errorf("the label is %q", got)
+	}
+}

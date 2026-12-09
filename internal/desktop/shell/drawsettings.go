@@ -192,6 +192,11 @@ func (s *Shell) newDSRow(d *drawings.Drawing, r drawings.Row) *dsRow {
 		if !slices.ContainsFunc(r.Options, func(o string) bool { return len([]rune(o)) >= 8 }) {
 			row.sel.Width = dsShortSel
 		}
+	case drawings.RowWidth:
+		row.sel.Options, row.sel.Width = []string{"1px", "2px", "3px", "4px"}, dsShortSel
+		w, _ := styleValue(d, r.Key).(float64)
+		row.sel.Value = max(0, min(3, int(w)-1))
+		row.selValues = []any{1.0, 2.0, 3.0, 4.0}
 	case drawings.RowNumber:
 		row.num.Numeric, row.num.Stepper, row.num.Width = true, true, dsNumber
 		row.num.SetText(formatNumber(styleValue(d, r.Key)))
@@ -526,7 +531,7 @@ func (s *Shell) dsRowEvents(gtx layout.Context, d *drawings.Drawing, r *dsRow) {
 	if r.row.Kind == drawings.RowCheckColor && r.check.Changed(gtx) {
 		s.edit(r, key+"Visible", r.check.Value)
 	}
-	if r.row.Kind == drawings.RowSelect && r.sel.Changed(gtx) && r.sel.Value >= 0 && r.sel.Value < len(r.selValues) {
+	if (r.row.Kind == drawings.RowSelect || r.row.Kind == drawings.RowWidth) && r.sel.Changed(gtx) && r.sel.Value >= 0 && r.sel.Value < len(r.selValues) {
 		s.edit(r, key, r.selValues[r.sel.Value])
 	}
 	if r.row.Kind == drawings.RowNumber {
@@ -651,7 +656,7 @@ func (s *Shell) layoutDSRow(gtx layout.Context, th *kit.Theme, d *drawings.Drawi
 		c, _ := styleValue(d, r.row.Key).(color.NRGBA)
 		r.swatch.Open = ds.paletteRow == r && ds.palette.IsOpen(&s.host)
 		place(image.Pt(x, mid), func(gtx layout.Context) layout.Dimensions { return kit.Swatch(gtx, th, &r.swatch, c) })
-	case drawings.RowSelect:
+	case drawings.RowSelect, drawings.RowWidth:
 		label()
 		place(image.Pt(x, mid), func(gtx layout.Context) layout.Dimensions { return r.sel.Layout(gtx, th) })
 	case drawings.RowNumber:

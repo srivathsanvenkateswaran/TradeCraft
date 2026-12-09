@@ -111,6 +111,7 @@ const (
 	RowPoint                     // a point's price and bar, or one of them (Row.Part)
 	RowHeader                    // a section's header
 	RowLevels                    // a Fib retracement's levels
+	RowWidth                     // a width alone: Key is "style.width"
 )
 
 // Row is a row of a settings tab.
