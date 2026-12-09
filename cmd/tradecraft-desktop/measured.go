@@ -6,6 +6,7 @@ package main
 // state.Store on a temp folder that it removes when it stops; it takes no lock and starts no server.
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -73,6 +75,16 @@ func (f fixtureData) Candles(_ context.Context, symbol, tf string, limit int) (s
 	}
 	n := min(limit, len(f.bars))
 	return series.Chart{Symbol: symbol, Tf: tf, Provider: fixture.Provider, Candles: f.bars[len(f.bars)-n:], Reached: n == len(f.bars)}, nil
+}
+
+// CandlesBefore is the fixture's bars before end.
+func (f fixtureData) CandlesBefore(_ context.Context, symbol, tf string, end int64, limit int) (series.Chart, error) {
+	if tf != fixture.Tf {
+		return series.Chart{}, fmt.Errorf("the measured shell has %s bars only", fixture.Tf)
+	}
+	i, _ := slices.BinarySearchFunc(f.bars, end, func(c series.Candle, t int64) int { return cmp.Compare(c.Time, t) })
+	n := min(limit, i)
+	return series.Chart{Symbol: symbol, Tf: tf, Provider: fixture.Provider, Candles: f.bars[i-n : i], Reached: n == i}, nil
 }
 
 func (fixtureData) Search(context.Context, string) ([]shell.Symbol, error) { return nil, nil }

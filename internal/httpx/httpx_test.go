@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -61,5 +63,44 @@ func TestTimedOutRequestStillMarksHostDown(t *testing.T) {
 	// A caller that cannot cancel (the HTTP server detaches) behaves as before.
 	if _, err := Get(context.WithoutCancel(context.Background()), "https://slow.example/x", nil); err == nil || errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want the skip-list error", err)
+	}
+}
+
+// Joined shares a fetch in flight between callers and keeps nothing once it has settled: pages of bars before a
+// time are seldom asked for twice, and would push the charts' loads out of the cache.
+func TestJoinedSharesAFetchAndKeepsNothing(t *testing.T) {
+	c := NewCache(10)
+	var calls atomic.Int32
+	gate := make(chan struct{})
+	fn := func() (int, error) {
+		calls.Add(1)
+		<-gate
+		return 7, nil
+	}
+	var wg sync.WaitGroup
+	for range 3 {
+		wg.Go(func() {
+			if v, err := Joined(c, "k", fn); v != 7 || err != nil {
+				t.Errorf("%d, %v", v, err)
+			}
+		})
+	}
+	for calls.Load() == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	time.Sleep(20 * time.Millisecond) // the other two join
+	close(gate)
+	wg.Wait()
+	if n := calls.Load(); n != 1 {
+		t.Errorf("%d fetches for three callers at once, want 1", n)
+	}
+	c.mu.Lock()
+	n, order := len(c.items), len(c.order)
+	c.mu.Unlock()
+	if n != 0 || order != 0 {
+		t.Errorf("%d entries and %d in order kept, want none", n, order)
+	}
+	if v, _ := Joined(c, "k", fn); v != 7 || calls.Load() != 2 {
+		t.Errorf("asked again: %d fetches, want 2", calls.Load())
 	}
 }

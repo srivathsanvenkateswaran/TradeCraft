@@ -28,6 +28,10 @@ func (stubData) Candles(context.Context, string, string, int) (series.Chart, err
 	return series.Chart{}, errNotConnected
 }
 
+func (stubData) CandlesBefore(context.Context, string, string, int64, int) (series.Chart, error) {
+	return series.Chart{}, errNotConnected
+}
+
 func (stubData) Search(context.Context, string) ([]shell.Symbol, error) {
 	return nil, errNotConnected
 }

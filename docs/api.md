@@ -19,6 +19,7 @@ The API reads data and runs research. Placing real orders isn't part of it; that
 | `GET /api/resolve?symbol=btc` | `{ id, exchange, ticker }`: what a typed symbol means |
 | `GET /api/search?q=apple` | Up to 30 `{ symbol, name, type, exchange }` matches |
 | `GET /api/candles?symbol=BTCUSDT&tf=1h&limit=500` | `{ symbol, tf, provider, candles: [{ time, open, high, low, close, volume }], notes }`, oldest first. `limit` is 10 to 20000 (default 1500) |
+| `GET /api/candles?symbol=BTCUSDT&tf=1h&limit=500&end=1600000000` | The same for the bars that opened before `end` (seconds since 1970; 0 or a time after now is now), for replay and compare. `reached` is true when the source ran out before `limit`, so no bars and `reached` is an end before the symbol's first bar. A symbol whose sources can't give older bars (Kraken, BloFin, Nasdaq, Deriv) is a 422 `{ error, noHistory: true }`; an `end` that isn't a whole number of seconds is a 400. [data-sources.md](data-sources.md) has how far back each source goes |
 | `GET /api/quotes?symbols=BTCUSDT,AAPL` | `{ "BINANCE:BTCUSDT": { price, changePct, volume }, ... }`, up to 200 symbols |
 | `GET /api/screener?universe=crypto` | Screener rows for `crypto`, `stocks` or `etf` |
 | `GET /api/calendar` | This week's economic events |
