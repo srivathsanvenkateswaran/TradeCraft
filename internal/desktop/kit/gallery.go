@@ -516,7 +516,7 @@ func (g *GalleryPage) lists() layout.Widget {
 }
 
 // menus is the page with the menus. Its first button opens one below itself, with a header, a ticked row,
-// a picked row and shortcuts, and the select beside it a list. The second column has menus as they are drawn
+// a picked row and shortcuts, and the select beside it a list; under them is a right-click menu drawn open. The second column has menus as they are drawn
 // when open, with the pointer on a row: one with stars, one with icons and one with switches. Under them are
 // the selects of a form and switches on their own.
 func (g *GalleryPage) menus() layout.Widget {
@@ -566,11 +566,22 @@ func (g *GalleryPage) menus() layout.Widget {
 		{Label: "Hollow candles", Icon: icons.Indicators}, {}, {Label: "Line", Icon: icons.Indicators},
 		{Label: "Renko", Icon: icons.Indicators, Disabled: true},
 	}}
+	// A right-click menu as the price scale's (measurements 10 and 30.9): ticks, a pick-one group with the same
+	// mark, and a row with a submenu.
+	alt := func(k string) Shortcut { return Shortcut{Mods: key.ModAlt, Key: k} }
+	context := &Menu{Context: true, MinWidth: 255, Items: []MenuItem{
+		{Label: "Auto (fits data to screen)", Checked: true}, {Label: "Invert scale", Keys: alt("I")}, {},
+		{Label: "Regular", Radio: true}, {Label: "Logarithmic", Keys: alt("L"), Radio: true, Checked: true}, {},
+		{Label: "Time zone", Sub: []MenuItem{{Label: "UTC", Radio: true, Checked: true}}},
+	}}
 	sel := func(s *Select) layout.Widget {
 		return func(gtx layout.Context) layout.Dimensions { return s.Layout(gtx, g.th) }
 	}
 	options := []string{"Candles", "Bars", "Line"}
-	left := []galleryRow{{"Opens one", 2, []layout.Widget{opener, sel(&Select{Options: options, Kind: Bar})}}}
+	left := []galleryRow{
+		{"Opens one", 2, []layout.Widget{opener, sel(&Select{Options: options, Kind: Bar})}},
+		{"Right click", 24, []layout.Widget{menu(context, 6)}},
+	}
 	toggle := func(s *Switch) layout.Widget {
 		return func(gtx layout.Context) layout.Dimensions {
 			s.Changed(gtx)
