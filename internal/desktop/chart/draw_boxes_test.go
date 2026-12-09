@@ -883,3 +883,46 @@ func TestALabelsLinesMiddles(t *testing.T) {
 		t.Errorf("a range's line: %v dp under the top, want 13", got)
 	}
 }
+
+// The frame that places a drawing builds the layer once, after it has found what is under the pointer: the
+// review's case, a Trendline whose ⇧-click lands on a Rectangle's top side, so that the Rectangle comes under
+// the pointer and goes over the series. A second build in that frame, after the body had added the first
+// one's part under the series, left the frame without its drawings and all after them.
+func TestAPlacementOnAnotherDrawingBuildsTheLayerOnce(t *testing.T) {
+	m := drawMouse(t)
+	c := m.c
+	a, _ := drawings.Decode(state.Drawing{ID: new("a"), Type: new("rect"), Color: new("#9c27b0"),
+		Points: []state.Point{{Time: new(barTime(c, 1900)), Price: new(100.0)}, {Time: new(barTime(c, 1960)), Price: new(110.0)}}})
+	c.SetDrawings([]drawings.Drawing{a}, 1)
+	m.frame()
+	c.ArmTool("trend")
+	m.pressAt(1920, 102)
+	x, y := m.at(1950, 110) // a's top side
+	m.sendMods(pointer.Press, pointer.ButtonPrimary, x, y, key.ModShift)
+	builds := c.DrawingBuilds()
+	m.sendMods(pointer.Release, 0, x, y, key.ModShift)
+	if n := c.DrawingBuilds() - builds; n != 1 {
+		t.Errorf("the frame of the release built the layer %d times", n)
+	}
+	if c.drawIn.hoverID != "a" {
+		t.Fatalf("under the pointer is %q, want a", c.drawIn.hoverID)
+	}
+	if k := (layerKey{c.bodyKey, c.draw.ver, c.draw.seq}); !c.draw.ok || c.draw.key != k {
+		t.Error("the frame's layer isn't the one for what it shows")
+	}
+	over := 0
+	for _, s := range shapesOf(c, shapeLine) {
+		if s.col == theme.Hex("#9c27b0") && s.over {
+			over++
+		}
+	}
+	if over == 0 {
+		t.Error("the Rectangle under the pointer isn't drawn over the series")
+	}
+	// The next frame builds nothing.
+	builds = c.DrawingBuilds()
+	m.frame()
+	if c.DrawingBuilds() != builds {
+		t.Error("the next frame built the layer again")
+	}
+}

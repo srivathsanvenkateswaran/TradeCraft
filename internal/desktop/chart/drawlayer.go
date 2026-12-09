@@ -206,16 +206,32 @@ func (c *Chart) prepareDrawings(gtx layout.Context) bool {
 		}
 	}
 	c.buildDrawings(gtx)
+	// The build may have found another drawing under the pointer (rehover), which it drew as such: the key
+	// is of what it drew, so that the second call of this frame (addDrawings) builds nothing, after the body
+	// has added the build's part under the series.
+	k.seq = d.seq
 	d.key, d.ok = k, true
-	// A new drawing is under the pointer that placed it: find what is there now, before addInput sets the
-	// pointer's shape in this frame.
-	if in := &c.drawIn; in.rehover {
-		in.rehover = false
-		if c.hovering {
-			c.hoverAt(c.hover)
-		}
-	}
 	return true
+}
+
+// rehover finds what is under the pointer once a new drawing is in the scenes, so that the pointer's shape
+// follows a placement at once, not at the next move, and is false when that is what it was. The scenes are
+// the new ones; the build records them after this, once.
+func (c *Chart) rehover() bool {
+	in, d := &c.drawIn, &c.draw
+	if !in.rehover {
+		return false
+	}
+	in.rehover = false
+	if !c.hovering {
+		return false
+	}
+	seq := d.seq
+	ok := d.ok
+	d.ok = true // hitAt reads the scenes, which are this build's
+	c.hoverAt(c.hover)
+	d.ok = ok
+	return d.seq != seq
 }
 
 // savedAs is whether a saved drawing has d's id and points.
@@ -254,18 +270,26 @@ func (c *Chart) buildDrawings(gtx layout.Context) {
 		d.shown = d.shown[:0]
 	}
 	in := &c.drawIn
-	d.scenes = resize(d.scenes, len(d.shown))
-	d.handles = resize(d.handles, len(d.shown))
-	for i, dr := range d.shown {
-		s := &d.scenes[i]
-		s.Reset()
-		id := dr.ID()
-		look.Selected, look.Hover, look.Preview = id != "" && id == in.selected, id != "" && id == in.hoverID, dr == &d.preview
-		drawings.Build(dr, sp, look, s)
-		d.handles[i] = d.handles[i][:0]
-		if dr == &d.preview || !c.locked(dr) { // Lock all leaves the drawing in progress its handles
-			d.handles[i] = drawings.HandlesOf(dr, sp, d.handles[i])
+	scenes := func() {
+		d.scenes = resize(d.scenes, len(d.shown))
+		d.handles = resize(d.handles, len(d.shown))
+		for i, dr := range d.shown {
+			s := &d.scenes[i]
+			s.Reset()
+			id := dr.ID()
+			look.Selected, look.Hover, look.Preview = id != "" && id == in.selected, id != "" && id == in.hoverID, dr == &d.preview
+			drawings.Build(dr, sp, look, s)
+			d.handles[i] = d.handles[i][:0]
+			if dr == &d.preview || !c.locked(dr) { // Lock all leaves the drawing in progress its handles
+				d.handles[i] = drawings.HandlesOf(dr, sp, d.handles[i])
+			}
 		}
+	}
+	scenes()
+	// A placement's drawing may have come under the pointer, or put another there: what is drawn over the
+	// series and how depends on it, so the scenes are made again before they are recorded, once.
+	if c.rehover() {
+		scenes()
 	}
 	rec := gtx
 	rec.Ops = &d.ops
