@@ -121,6 +121,8 @@ type Row struct {
 	Key     string    // what it writes: "color", "inputs.risk"
 	Options []string  // a RowSelect's choices
 	Part    PointPart // a RowPoint's fields
+	// NoOpacity is a colour row whose popup has no opacity (30.4).
+	NoOpacity bool
 }
 
 // PointPart is which of a point's two coordinates a RowPoint shows: a Horizontal line's dialog has the

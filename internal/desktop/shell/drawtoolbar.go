@@ -6,8 +6,11 @@ import (
 	"slices"
 	"strconv"
 
+	"gioui.org/f32"
 	"gioui.org/layout"
 	"gioui.org/op"
+	"gioui.org/op/clip"
+	"gioui.org/op/paint"
 	"gioui.org/unit"
 
 	"tradecraft/internal/desktop/drawings"
@@ -96,13 +99,14 @@ type drawToolbar struct {
 
 // toolbarControl is a button of the toolbar in a frame.
 type toolbarControl struct {
-	key    string // "c0", "c1" … for the tool's controls; "settings", "lock", "remove"
-	ctl    drawings.Control
-	area   *kit.Area
-	value  any         // what styleValue reads for it
-	colour color.NRGBA // a colour button's
-	text   string      // the width's number, the font size
-	rect   image.Rectangle
+	key      string // "c0", "c1" … for the tool's controls; "settings", "lock", "remove"
+	ctl      drawings.Control
+	area     *kit.Area
+	value    any           // what styleValue reads for it
+	colour   color.NRGBA   // a colour button's
+	gradient []color.NRGBA // a colour button's over several colours, whose bar is their gradient
+	text     string        // the width's number, the font size
+	rect     image.Rectangle
 }
 
 // area is the toolbar's area for key, kept between frames.
@@ -175,9 +179,26 @@ func (s *Shell) toolbarClicked(c toolbarControl) {
 			return
 		}
 		s.closeToolbarPopups()
-		v, _ := styleValue(&d, c.ctl.Key).(color.NRGBA)
+		// A control over several colours shows the first, opaque, and its popup has no opacity, as Fib
+		// retracement's (30.4): its pick sets them all. (A field on drawings.Control would say so too, but
+		// track B's tool files write their controls without field names.)
+		var v color.NRGBA
+		single := true
+		switch x := styleValue(&d, c.ctl.Key).(type) {
+		case color.NRGBA:
+			v = x
+		case []color.NRGBA:
+			single = false
+			if len(x) > 0 {
+				v = x[0]
+			}
+			v.A = 255
+		}
 		p := &t.palette
-		p.Value, p.Alpha, p.Opacity, p.Gap, p.Focus = opaqueColour(v), v.A, true, tbPopupGap, &s.focus
+		p.Value, p.Alpha, p.Opacity, p.Gap, p.Focus = opaqueColour(v), v.A, single, tbPopupGap, &s.focus
+		if !p.Opacity {
+			p.Alpha = 255
+		}
 		p.Custom = s.customColours()
 		t.paletteKey = c.ctl.Key
 		p.Open(h, c.area)
@@ -298,11 +319,11 @@ func (s *Shell) toolbarPopupEvents(gtx layout.Context) {
 }
 
 // styleLabel is the undo label of a change of key (30.6).
-func styleLabel(key string, raw state.Drawing) string {
-	switch key {
-	case "color", "style.fill", "style.textColor", "style.stopColor", "style.targetColor":
-		return colourLabel
-	case "style.dash":
+func styleLabel(key string, raw state.Drawing, v any) string {
+	if _, ok := v.(color.NRGBA); ok {
+		return colourLabel // any colour control's, also one over several colours
+	}
+	if key == "style.dash" {
 		return dashLabel
 	}
 	return "change " + toolName(raw)
@@ -330,7 +351,7 @@ func (s *Shell) setToolbarStyle(key string, v any) {
 		return
 	}
 	before := s.shown.Drawings[i]
-	s.editDrawings(styleLabel(key, before), func(list []state.Drawing) []state.Drawing {
+	s.editDrawings(styleLabel(key, before, v), func(list []state.Drawing) []state.Drawing {
 		if i := indexOf(list, id); i >= 0 {
 			list[i] = withStyle(list[i], key, v)
 		}
@@ -458,6 +479,11 @@ func (s *Shell) toolbarControls(d *drawings.Drawing, b *drawings.Behaviour) []to
 		switch v := c.value.(type) {
 		case color.NRGBA:
 			c.colour = v
+		case []color.NRGBA:
+			c.gradient = v
+			if len(v) > 0 {
+				c.colour = v[0]
+			}
 		case float64:
 			c.text = strconv.FormatFloat(v, 'f', -1, 64)
 			if ctl.Kind == drawings.WidthMenu {
@@ -544,7 +570,12 @@ func (s *Shell) layoutControl(gtx layout.Context, th *kit.Theme, c *toolbarContr
 		ic.Draw(gtx, tbColourIcon, th.Text)
 		at.Pop()
 		x, y := (size.X-gtx.Dp(tbBarW))/2, gtx.Dp(tbBarY)
-		kit.Fill(gtx, image.Rect(x, y, x+gtx.Dp(tbBarW), y+gtx.Dp(tbBarH)), gtx.Dp(tbBarRadius), c.colour)
+		bar := image.Rect(x, y, x+gtx.Dp(tbBarW), y+gtx.Dp(tbBarH))
+		if len(c.gradient) > 1 {
+			gradientBar(gtx, bar, gtx.Dp(tbBarRadius), c.gradient)
+		} else {
+			kit.Fill(gtx, bar, gtx.Dp(tbBarRadius), c.colour)
+		}
 	case drawings.WidthMenu, drawings.WidthMenuNarrow:
 		width, _ := c.value.(float64)
 		thick := max(1, gtx.Dp(unit.Dp(width)))
@@ -617,4 +648,21 @@ func (s *Shell) setLocked(id string, on bool) {
 		}
 		return list
 	})
+}
+
+// gradientBar fills r, its corners round by radius, with cs from left to right, each blending into the next.
+func gradientBar(gtx layout.Context, r image.Rectangle, radius int, cs []color.NRGBA) {
+	defer clip.UniformRRect(r, radius).Push(gtx.Ops).Pop()
+	n := len(cs) - 1
+	for i := range n {
+		x0 := r.Min.X + i*r.Dx()/n
+		x1 := r.Min.X + (i+1)*r.Dx()/n
+		seg := clip.Rect(image.Rect(x0, r.Min.Y, x1, r.Max.Y)).Push(gtx.Ops)
+		paint.LinearGradientOp{
+			Stop1: f32.Pt(float32(x0), 0), Color1: cs[i],
+			Stop2: f32.Pt(float32(x1), 0), Color2: cs[i+1],
+		}.Add(gtx.Ops)
+		paint.PaintOp{}.Add(gtx.Ops)
+		seg.Pop()
+	}
 }

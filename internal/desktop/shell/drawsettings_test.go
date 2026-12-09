@@ -577,3 +577,15 @@ func TestALevelsRow(t *testing.T) {
 		t.Errorf("the label is %q", got)
 	}
 }
+
+// A row that says so opens its colour popup without the opacity (30.4).
+func TestARowWithoutOpacity(t *testing.T) {
+	oneTab(t, drawings.Row{Kind: drawings.RowColor, Label: "Color", Key: "style.textColor", NoOpacity: true})
+	ts, _ := selectedShell(t)
+	ts.clickToolbar(t, "Settings")
+	ts.w.Frame()
+	ts.clickRow(t, 0, 0)
+	if p := &ts.dset.palette; !p.IsOpen(&ts.host) || p.Opacity {
+		t.Errorf("the popup is open %v with opacity %v", p.IsOpen(&ts.host), p.Opacity)
+	}
+}

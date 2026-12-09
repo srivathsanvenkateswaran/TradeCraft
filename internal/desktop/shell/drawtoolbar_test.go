@@ -516,3 +516,46 @@ func TestEscWhileTheSliderIsHeldEndsThePreview(t *testing.T) {
 		t.Errorf("after Esc: the popup %v, the preview %v, %d writes", ts.tbar.palette.IsOpen(&ts.host), ts.chart.Overriding(), *writes)
 	}
 }
+
+// A colour control over several colours, as Fib retracement's (30.4): its bar is their gradient, its popup
+// has no opacity and starts opaque, and a pick writes through the tool's key hook
+// with the colour's undo label.
+func TestAGradientColourButton(t *testing.T) {
+	kv, sk := toolKeyValue, toolSetKey
+	t.Cleanup(func() { toolKeyValue, toolSetKey = kv, sk })
+	red, green := theme.Hex("#f23645"), theme.Hex("#089981")
+	toolKeyValue = func(d *drawings.Drawing, key string) (any, bool) {
+		if key != "style.levels.*.color" {
+			return nil, false
+		}
+		return []color.NRGBA{red, green}, true
+	}
+	toolSetKey = func(raw *state.Drawing, key string, v any) bool {
+		c, ok := v.(color.NRGBA)
+		if key != "style.levels.*.color" || !ok {
+			return false
+		}
+		raw.Color = new(drawings.FormatColor(c))
+		return true
+	}
+	b, _ := drawings.BehaviourOf("trend")
+	nb := *b
+	nb.Toolbar = []drawings.Control{{Kind: drawings.LineColor, Name: "Line tool colors", Key: "style.levels.*.color"}}
+	t.Cleanup(drawings.Override("trend", nb))
+	ts, _ := selectedShell(t)
+	if got := ts.tbar.controls[0].gradient; !slices.Equal(got, []color.NRGBA{red, green}) {
+		t.Errorf("the bar's colours are %v", got)
+	}
+	ts.clickToolbar(t, "Line tool colors")
+	p := &ts.tbar.palette
+	if p.Opacity || p.Alpha != 255 || p.Rect().Dy() != 214 {
+		t.Errorf("the popup has opacity %v at %d, %d high", p.Opacity, p.Alpha, p.Rect().Dy())
+	}
+	ts.clickButton(t, "#ff9800")
+	if d := ts.saved(t, "A"); d.Color == nil || *d.Color != "#ff9800" {
+		t.Errorf("the pick wrote %s", oneJSON(t, d))
+	}
+	if got := ts.undoLabel(); got != "change line tool(s) color" {
+		t.Errorf("the label is %q", got)
+	}
+}

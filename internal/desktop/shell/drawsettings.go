@@ -545,8 +545,21 @@ func (s *Shell) openRowPalette(d *drawings.Drawing, r *dsRow, b *kit.Button, key
 		p.Close(h)
 		return
 	}
-	v, _ := styleValue(d, key).(color.NRGBA)
-	*p = kit.Palette{Value: opaqueColour(v), Alpha: v.A, Opacity: true, Custom: s.customColours(), Focus: &s.focus}
+	var v color.NRGBA
+	single := true
+	switch x := styleValue(d, key).(type) {
+	case color.NRGBA:
+		v = x
+	case []color.NRGBA:
+		single = false
+		if len(x) > 0 {
+			v = x[0]
+		}
+	}
+	*p = kit.Palette{Value: opaqueColour(v), Alpha: v.A, Opacity: single && !r.row.NoOpacity, Custom: s.customColours(), Focus: &s.focus}
+	if !p.Opacity {
+		p.Alpha = 255
+	}
 	if r.row.Kind == drawings.RowLine {
 		p.Line = true
 		w, _ := styleValue(d, "style.width").(float64)
