@@ -256,6 +256,24 @@ If you run [PTQ](https://www.part-timequant.com/) on the same computer (`ptq ser
 
 TradeCraft never sees your PTQ licence key or your exchange keys, never places an order and never arms a strategy. It can only make PTQ do less: engage its stop, or disarm a strategy. It reads the lease `ptq activate` saved on this computer and talks to PTQ on `127.0.0.1:8787` (set `PTQ_URL` to change that). PTQ's builder takes SMA, EMA, RSI, ATR, ROC, standard deviation, Bollinger Bands, MACD, Donchian highs and lows and volume; anything else is refused with the reason rather than approximated.
 
+## Open it from another machine
+
+`bin/tradecraft -host 0.0.0.0` makes TradeCraft answer other machines on your network as well. A browser on another machine has to be paired first: until then it gets a "Pair this browser" page and nothing else, not the charts, the API, the alerts or the event stream.
+
+- **The code.** TradeCraft prints it in the terminal where it runs (`Pair:  ABCD-EFGH  (until 14:05)`), shows it at `http://localhost:3777/pair` on that machine, and `tradecraft-cli pairing` prints it too. Type it on the other machine's pairing page. A code pairs one browser and lasts 15 minutes; a new one is printed whenever one is needed, and a restart makes a new one.
+- **Wrong codes.** Five wrong codes from one address (one IPv6 /64) pause that address for 10 minutes. Twenty wrong codes from anywhere within 10 minutes pause pairing for everyone for 10 minutes and replace the code. The host's `/pair` page shows a pause and has a Resume pairing button; `tradecraft-cli pairing resume` does the same. Behind a reverse proxy every visitor has the proxy's address, so one of them can pause pairing for all, and Resume is the way out.
+- **After pairing.** The browser gets a cookie that its scripts can't read and other websites can't make it send. It stays paired after a restart, for at most 400 days and until it goes 90 days without a visit; then it pairs again. TradeCraft keeps only a hash of the cookie, in `pairing.json` in the data folder.
+- **Unpairing.** Revoke a browser on `http://localhost:3777/pair` on the host, or with `tradecraft-cli pairing revoke <id>` (or `all`). Its open pages stop getting answers at once. A paired browser can also unpair itself on its own `/pair` page.
+- **The host itself needs no pairing.** A request from the machine TradeCraft runs on, over loopback and addressed to `localhost`, `127.0.0.1` or `[::1]`, is answered as before. The CLI, the MCP server and your scripts on that machine work unchanged. The desktop app's server listens on its own machine only, so it never shows a code. On the host, open `http://localhost:3777`: the same machine opened by its network address (`http://192.168.1.5:3777`) asks to pair, because that connection doesn't come over loopback and the server can't tell it from another machine's. In Docker with a bridge network, connections come from the bridge, so the host's browser pairs like any other and the code is in `docker logs`. The name must be spelled `localhost`, `127.0.0.1` or `[::1]`: `LOCALHOST` or `localhost.` gets 403.
+- **Host only.** Stopping the server (`POST /api/shutdown`), the list of paired browsers, and adding or deleting custom indicators are for the host, not for paired browsers. A custom indicator is code that the host's own page runs, so a paired browser could otherwise use one to act as the host.
+- **Revoking doesn't undo changes.** What a paired browser changed stays: its alerts (with any webhook it set, which keeps receiving alerts), watchlists, drawings and imports. Check them after revoking a browser you don't trust.
+
+**Plain HTTP.** TradeCraft doesn't do HTTPS. The code typed on the other machine, and the cookie after it, cross the network in clear text, so anyone who can watch that network can copy them. Pair only on a network you trust (your home Wi-Fi, or a VPN such as WireGuard or Tailscale), or put TradeCraft behind a reverse proxy that does TLS, such as Caddy or nginx.
+
+**Other names and reverse proxies.** TradeCraft answers only to its own addresses, so `http://pi.local:3777` or a proxy's domain gets 403 until you list the name: `-host-name pi.local,trade.example.com`. A proxy on the same machine connects over loopback, so TradeCraft counts a request as coming from another machine when its Host isn't a loopback name, when it is HTTP/1.0, or when it carries a forwarding header (`X-Forwarded-For`, `X-Real-IP`, `Forwarded`, `Via` and the like). It never believes what those headers say. Have your proxy send one: Caddy and Traefik add `X-Forwarded-For` by default, and in nginx add `proxy_set_header X-Forwarded-For $remote_addr;`. nginx's defaults (HTTP/1.0 to TradeCraft) are caught as well, but nginx with `proxy_http_version 1.1` and no forwarding header is not.
+
+Don't open TradeCraft to the network with a bare TCP forwarder: socat, `ssh -R` with `GatewayPorts`, `kubectl port-forward --address 0.0.0.0`, Windows `netsh portproxy`, `tailscale serve --tcp`. It adds no header and passes on whatever Host the visitor sends, so everyone who reaches it counts as the host, with no pairing, the pairing code and the right to stop the server. Use `-host 0.0.0.0` or an HTTP proxy instead.
+
 ## Commands
 
 | Command | What it does |
@@ -271,6 +289,7 @@ TradeCraft never sees your PTQ licence key or your exchange keys, never places a
 | `GOOS=js GOARCH=wasm go build ./internal/desktop/...` | Build the desktop shell for WebAssembly, as CI does |
 | `go test ./...` | Offline tests: indicators, backtester, quant checks, providers, imports, alerts, server, CLI and MCP |
 | `PTQ_URL=http://127.0.0.1:8787 bin/tradecraft` | Point the PTQ connector somewhere else |
+| `bin/tradecraft -host 0.0.0.0 -host-name pi.local` | Answer other machines, each browser once it is paired with a code, also by another name such as `pi.local` or a reverse proxy's domain (see Open it from another machine) |
 
 `QT_DATA_DIR` moves the data folder, `QT_OFFLINE=1` serves bundled test data instead of the network, and `QT_TIMEOUT_MS` changes the upstream request timeout (10 seconds by default).
 
@@ -280,7 +299,7 @@ TradeCraft never sees your PTQ licence key or your exchange keys, never places a
 |---|---|
 | `cmd/tradecraft` | The binary: flags, port selection, startup |
 | `cmd/tradecraft-cli`, `internal/cli` | The command line and the MCP server for AI agents |
-| `internal/server` | Routes, the same-machine guard, static files, server-sent events |
+| `internal/server` | Routes, the host-name check, pairing for other machines (`pairing.go`), static files, server-sent events |
 | `internal/providers` | Market data from every source, with fallbacks and caching |
 | `internal/ta` | The indicator engine (all 89 built-ins) |
 | `internal/backtest`, `internal/quant` | Strategy tester and quant checks |
