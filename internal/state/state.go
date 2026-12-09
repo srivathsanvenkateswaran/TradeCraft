@@ -79,14 +79,20 @@ type Look struct {
 	Extra        map[string]json.RawMessage
 }
 
-// Drawing is one drawing on a symbol's price chart.
+// Drawing is one drawing on a symbol's price chart: schema v2, whose keys besides those of v1 are all
+// optional. A drawing without them is what TradingView draws by default for its tool.
 type Drawing struct {
-	ID, Type    *string
-	Points      []Point
-	Text, Color *string
-	RR          *float64 // "rr": a position's reward to risk
-	Style       *Style
-	Extra       map[string]json.RawMessage
+	ID, Type       *string
+	Points         []Point
+	Text, Color    *string
+	RR             *float64 // "rr": a position's reward to risk
+	Style          *Style
+	Inputs         *Inputs         // "inputs"
+	Locked, Hidden *bool           // "locked", "hidden"
+	Target         *float64        // "target": a position's target price
+	Anchors        json.RawMessage // "anchors": no stage 2 tool reads it
+	VisibleOn      json.RawMessage // "visibleOn": stage 7 reads it
+	Extra          map[string]json.RawMessage
 }
 
 // Point is a place on the chart: UTC seconds and a price.
@@ -95,8 +101,34 @@ type Point struct {
 	Extra       map[string]json.RawMessage
 }
 
-// Style has no typed keys until stage 2 writes them.
-type Style struct{ Extra map[string]json.RawMessage }
+// Style is a drawing's settings from the Style and Text tabs of its dialog.
+type Style struct {
+	Width                  *float64   // "width": 1 to 4
+	Dash                   *string    // "dash": solid, dashed, dotted
+	Fill                   *string    // "fill": a CSS colour with alpha
+	TextColor              *string    // "textColor"
+	FontSize               *float64   // "fontSize"
+	TextAlign              *string    // "textAlign": kept, not read in stage 2
+	Levels                 []FibLevel // "levels"
+	StopColor, TargetColor *string    // "stopColor", "targetColor"
+	Extra                  map[string]json.RawMessage
+}
+
+// FibLevel is one level of a Fib retracement.
+type FibLevel struct {
+	Value   *float64 // "value"
+	Color   *string  // "color"
+	Visible *bool    // "visible"
+	Extra   map[string]json.RawMessage
+}
+
+// Inputs is a position's Inputs tab.
+type Inputs struct {
+	AccountSize, LotSize, Risk, Leverage *float64 // "accountSize", "lotSize", "risk", "leverage"
+	RiskUnit                             *string  // "riskUnit": "percent" or "money"
+	QtyPrecision                         *float64 // "qtyPrecision"
+	Extra                                map[string]json.RawMessage
+}
 
 func (s *State) fields() ([]field, *map[string]json.RawMessage) {
 	return []field{
@@ -170,6 +202,12 @@ func (d *Drawing) fields() ([]field, *map[string]json.RawMessage) {
 		optional("color", &d.Color, stringCodec),
 		optional("rr", &d.RR, floatCodec),
 		optional("style", &d.Style, recordCodec[Style]()),
+		optional("inputs", &d.Inputs, recordCodec[Inputs]()),
+		optional("locked", &d.Locked, boolCodec),
+		optional("hidden", &d.Hidden, boolCodec),
+		optional("target", &d.Target, floatCodec),
+		raw("anchors", &d.Anchors),
+		raw("visibleOn", &d.VisibleOn),
 	}, &d.Extra
 }
 
@@ -180,7 +218,38 @@ func (p *Point) fields() ([]field, *map[string]json.RawMessage) {
 	}, &p.Extra
 }
 
-func (s *Style) fields() ([]field, *map[string]json.RawMessage) { return nil, &s.Extra }
+func (s *Style) fields() ([]field, *map[string]json.RawMessage) {
+	return []field{
+		optional("width", &s.Width, floatCodec),
+		optional("dash", &s.Dash, stringCodec),
+		optional("fill", &s.Fill, stringCodec),
+		optional("textColor", &s.TextColor, stringCodec),
+		optional("fontSize", &s.FontSize, floatCodec),
+		optional("textAlign", &s.TextAlign, stringCodec),
+		array("levels", &s.Levels, recordCodec[FibLevel]()),
+		optional("stopColor", &s.StopColor, stringCodec),
+		optional("targetColor", &s.TargetColor, stringCodec),
+	}, &s.Extra
+}
+
+func (l *FibLevel) fields() ([]field, *map[string]json.RawMessage) {
+	return []field{
+		optional("value", &l.Value, floatCodec),
+		optional("color", &l.Color, stringCodec),
+		optional("visible", &l.Visible, boolCodec),
+	}, &l.Extra
+}
+
+func (in *Inputs) fields() ([]field, *map[string]json.RawMessage) {
+	return []field{
+		optional("accountSize", &in.AccountSize, floatCodec),
+		optional("lotSize", &in.LotSize, floatCodec),
+		optional("risk", &in.Risk, floatCodec),
+		optional("leverage", &in.Leverage, floatCodec),
+		optional("riskUnit", &in.RiskUnit, stringCodec),
+		optional("qtyPrecision", &in.QtyPrecision, floatCodec),
+	}, &in.Extra
+}
 
 // Parse reads a state.json. Empty or blank input is {}. The only error is that b isn't a JSON object:
 // whatever the object holds, the state has it and Marshal writes it back.
@@ -389,12 +458,34 @@ func (l *Look) clone() *Look {
 }
 
 func (d Drawing) clone() Drawing {
-	c := Drawing{ID: clonePtr(d.ID), Type: clonePtr(d.Type), Points: cloneSlice(d.Points, Point.clone),
-		Text: clonePtr(d.Text), Color: clonePtr(d.Color), RR: clonePtr(d.RR), Extra: cloneExtra(d.Extra)}
-	if d.Style != nil {
-		c.Style = &Style{Extra: cloneExtra(d.Style.Extra)}
+	return Drawing{ID: clonePtr(d.ID), Type: clonePtr(d.Type), Points: cloneSlice(d.Points, Point.clone),
+		Text: clonePtr(d.Text), Color: clonePtr(d.Color), RR: clonePtr(d.RR), Style: d.Style.clone(),
+		Inputs: d.Inputs.clone(), Locked: clonePtr(d.Locked), Hidden: clonePtr(d.Hidden), Target: clonePtr(d.Target),
+		Anchors: bytes.Clone(d.Anchors), VisibleOn: bytes.Clone(d.VisibleOn), Extra: cloneExtra(d.Extra)}
+}
+
+func (s *Style) clone() *Style {
+	if s == nil {
+		return nil
 	}
-	return c
+	return &Style{Width: clonePtr(s.Width), Dash: clonePtr(s.Dash), Fill: clonePtr(s.Fill),
+		TextColor: clonePtr(s.TextColor), FontSize: clonePtr(s.FontSize), TextAlign: clonePtr(s.TextAlign),
+		Levels: cloneSlice(s.Levels, FibLevel.clone), StopColor: clonePtr(s.StopColor),
+		TargetColor: clonePtr(s.TargetColor), Extra: cloneExtra(s.Extra)}
+}
+
+func (l FibLevel) clone() FibLevel {
+	return FibLevel{Value: clonePtr(l.Value), Color: clonePtr(l.Color), Visible: clonePtr(l.Visible),
+		Extra: cloneExtra(l.Extra)}
+}
+
+func (in *Inputs) clone() *Inputs {
+	if in == nil {
+		return nil
+	}
+	return &Inputs{AccountSize: clonePtr(in.AccountSize), LotSize: clonePtr(in.LotSize), Risk: clonePtr(in.Risk),
+		Leverage: clonePtr(in.Leverage), RiskUnit: clonePtr(in.RiskUnit), QtyPrecision: clonePtr(in.QtyPrecision),
+		Extra: cloneExtra(in.Extra)}
 }
 
 func (p Point) clone() Point {

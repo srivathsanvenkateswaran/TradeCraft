@@ -1,0 +1,164 @@
+{
+  "layout": "1",
+  "panes": [
+    {
+      "symbol": "BINANCE:BTCUSDT",
+      "tf": "1D",
+      "type": "candles",
+      "indicators": []
+    }
+  ],
+  "active": 0,
+  "watchlists": {
+    "Main": ["BINANCE:BTCUSDT"]
+  },
+  "activeWatchlist": "Main",
+  "settings": {
+    "theme": "dark"
+  },
+  "drawings": {
+    "BINANCE:BTCUSDT": [
+      {
+        "id": "i1k9x2a0",
+        "type": "trend",
+        "points": [{ "time": 1717200000, "price": 67000.5 }, { "time": 1719792000, "price": 71000 }],
+        "text": "breakout",
+        "color": "#2962ff",
+        "style": { "width": 2, "dash": "dashed", "fill": "rgba(41,98,255,0.2)",
+                   "textColor": "#131722", "fontSize": 14, "textAlign": "top" },
+        "inputs": {},
+        "locked": false,
+        "hidden": false,
+        "anchors": {},
+        "visibleOn": { "minutes": true, "hours": true, "days": true }
+      },
+      {
+        "id": "v2ray0001",
+        "type": "ray",
+        "points": [{ "time": 1717286400, "price": 66000 }, { "time": 1717891200, "price": 68000 }],
+        "color": "#2962ff"
+      },
+      {
+        "id": "v2ext0001",
+        "type": "extended",
+        "points": [{ "time": 1717372800, "price": 65000 }, { "time": 1717977600, "price": 66500 }],
+        "color": "#2962ff"
+      },
+      {
+        "id": "v2hln0001",
+        "type": "hline",
+        "points": [{ "time": 1717459200, "price": 69000 }],
+        "color": "#2962ff"
+      },
+      {
+        "id": "v2hry0001",
+        "type": "hray",
+        "points": [{ "time": 1717545600, "price": 63000 }],
+        "color": "#2962ff"
+      },
+      {
+        "id": "v2vln0001",
+        "type": "vline",
+        "points": [{ "time": 1717632000, "price": 67500 }],
+        "color": "#2962ff"
+      },
+      {
+        "id": "v2crs0001",
+        "type": "crossline",
+        "points": [{ "time": 1717718400, "price": 66800 }],
+        "color": "#2962ff"
+      },
+      {
+        "id": "v2chn0001",
+        "type": "channel",
+        "points": [{ "time": 1717804800, "price": 64000 }, { "time": 1718409600, "price": 67000 },
+                   { "time": 1718409600, "price": 65000 }],
+        "color": "#2962ff"
+      },
+      {
+        "id": "v2fib0001",
+        "type": "fib",
+        "points": [{ "time": 1717891200, "price": 71000 }, { "time": 1718496000, "price": 64000 }],
+        "color": "#808080"
+      },
+      {
+        "id": "v2lng0001",
+        "type": "long",
+        "points": [{ "time": 1717977600, "price": 64000 }, { "time": 1718582400, "price": 62500 }],
+        "color": "#808080",
+        "rr": 3,
+        "target": 68500,
+        "style": { "stopColor": "rgba(242,54,69,0.2)", "targetColor": "rgba(8,153,129,0.2)" },
+        "inputs": { "accountSize": 1000, "lotSize": 1, "risk": 1, "riskUnit": "percent", "leverage": 1,
+                    "qtyPrecision": 2 }
+      },
+      {
+        "id": "v2sht0001",
+        "type": "short",
+        "points": [{ "time": 1718064000, "price": 70000 }, { "time": 1718668800, "price": 71000 }],
+        "color": "#808080",
+        "rr": 1,
+        "target": 69000
+      },
+      {
+        "id": "v2prr0001",
+        "type": "pricerange",
+        "points": [{ "time": 1718150400, "price": 65500 }, { "time": 1718755200, "price": 68200 }],
+        "color": "#2962ff"
+      },
+      {
+        "id": "v2drr0001",
+        "type": "daterange",
+        "points": [{ "time": 1718236800, "price": 66100 }, { "time": 1718841600, "price": 66900 }],
+        "color": "#2962ff"
+      },
+      {
+        "id": "v2msr0001",
+        "type": "measure",
+        "points": [{ "time": 1718323200, "price": 64800 }, { "time": 1718928000, "price": 69400 }],
+        "color": "#2962ff"
+      },
+      {
+        "id": "v2rct0001",
+        "type": "rect",
+        "points": [{ "time": 1718409600, "price": 70500 }, { "time": 1719014400, "price": 68500 }],
+        "color": "#9c27b0"
+      },
+      {
+        "id": "v2txt0001",
+        "type": "text",
+        "points": [{ "time": 1718496000, "price": 72000 }],
+        "text": "Retest <here> & \"hold\" ₹",
+        "color": "#2962ff",
+        "style": { "textColor": "#2962ff" }
+      },
+      {
+        "id": "v2not0001",
+        "type": "note",
+        "points": [{ "time": 1718582400, "price": 66000 }, { "time": 1718755200, "price": 69000 }],
+        "text": "Earnings next week",
+        "color": "#dbdbdb",
+        "style": { "fill": "#222222", "textColor": "#dbdbdb" }
+      },
+      {
+        "id": "v2pfk0001",
+        "type": "pitchfork",
+        "points": [{ "time": 1718668800, "price": 65000 }, { "time": 1719273600, "price": 70000 },
+                   { "time": 1719532800, "price": 66000 }],
+        "color": "#2962ff",
+        "style": { "width": 1 }
+      },
+      {
+        "id": "v2unk0001",
+        "type": "trend",
+        "points": [{ "time": 1718755200, "price": 64500, "x-unknown": { "snap": "close" } },
+                   { "time": 1719360000, "price": 66500 }],
+        "color": "#2962ff",
+        "style": { "width": 1, "x-unknown": [1, { "b": null }],
+                   "levels": [{ "value": 0.5, "color": "#ff9800", "visible": true, "x-unknown": "level" }] },
+        "inputs": { "risk": 1, "x-unknown": 1e21 },
+        "x-unknown": { "group": "g1", "z": 3 }
+      }
+    ]
+  }
+}
