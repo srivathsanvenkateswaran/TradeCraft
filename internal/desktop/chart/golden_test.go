@@ -1024,13 +1024,13 @@ func (z zoom) layout(t *testing.T, c *Chart, ops *op.Ops, size image.Point) imag
 // The digits on the axes are centred where Chrome has them. Lightweight Charts puts the middle of a
 // price's ink, comma included, on its tick or in the middle of its tag, so the digits are a little
 // higher. Times on the axis have the middle of the font's em box in a fixed place, and the time tag
-// the middle of the ink of "Apr0". Chrome's numbers are for Inter. As in Chrome a baseline is on a
+// the middle of the ink of "Apr0". Chrome's numbers are for Inter, read in 11 px text and enlarged to 12. As in Chrome a baseline is on a
 // whole device pixel, so a label can be half a pixel off.
 func TestAxisLabelsMatchTheBrowser(t *testing.T) {
 	const (
-		price   = -0.91 // dp from the tick or the middle of the tag to the middle of the digits
-		time    = 13.56 // and from the plot's bottom edge
-		timeTag = 13.18
+		price   = -0.91 * 12 / 11 // dp from the tick or the middle of the tag to the middle of the digits
+		time    = 15 - 0.69*12/11 // and from the plot's bottom edge
+		timeTag = 15 - 1.07*12/11
 	)
 	for _, ratio := range []float32{1, 1.25, 1.5, 2} {
 		t.Run(fmt.Sprintf("%g×", ratio), func(t *testing.T) {

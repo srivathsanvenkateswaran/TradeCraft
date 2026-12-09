@@ -398,15 +398,15 @@ func TestTheRangesMarkGoes(t *testing.T) {
 // else meanwhile: the bars that then arrive are shown as any others.
 func TestAnotherLoadDropsTheWaitingRange(t *testing.T) {
 	ts := rangeShell(t, `{"panes":[{"symbol":"BINANCE:BTCUSDT","tf":"1h","indicators":[]}]}`, stepBars(3000, time.Hour, testStart.Add(-30*time.Minute)))
-	in := ts.chart.VisibleBars()
+	spacing, offset := ts.chart.Spacing(), ts.chart.RightOffset()
 	press(t, ts.w, "5Y")
 	ts.setTf("4h")
 	waitForLoad(t, ts.Shell, ts.w, ts.data)
 	if got := ts.activeRange(); got != "" || ts.ranges.pending != nil {
 		t.Errorf("after another interval was chosen the tab %q is marked, waiting %v", got, ts.ranges.pending)
 	}
-	if got := ts.chart.VisibleBars(); got != in {
-		t.Errorf("%d bars in view, want the %d there were", got, in)
+	if ts.chart.Spacing() != spacing || ts.chart.RightOffset() != offset {
+		t.Errorf("the view has a spacing of %v and an offset of %v, want the %v and %v it had", ts.chart.Spacing(), ts.chart.RightOffset(), spacing, offset)
 	}
 	// A load that fails drops it too.
 	ts = rangeShell(t, "", stepBars(3000, time.Hour, testStart.Add(-30*time.Minute)))
@@ -425,14 +425,14 @@ func TestAnotherLoadDropsTheWaitingRange(t *testing.T) {
 func TestARangeWithoutBarsMarksNothing(t *testing.T) {
 	daily := stepBars(3000, 24*time.Hour, time.Date(2025, time.December, 20, 0, 0, 0, 0, time.UTC))
 	ts := rangeShell(t, `{"panes":[{"symbol":"BINANCE:BTCUSDT","tf":"1D","indicators":[]}]}`, daily)
-	in := ts.chart.VisibleBars()
+	spacing, offset := ts.chart.Spacing(), ts.chart.RightOffset()
 	press(t, ts.w, "YTD")
 	ts.w.Frame()
 	if got := ts.activeRange(); got != "" {
 		t.Errorf("%q is marked though the chart didn't move", got)
 	}
-	if got := ts.chart.VisibleBars(); got != in {
-		t.Errorf("%d bars in view, want the %d there were", got, in)
+	if ts.chart.Spacing() != spacing || ts.chart.RightOffset() != offset {
+		t.Errorf("the view has a spacing of %v and an offset of %v, want the %v and %v it had", ts.chart.Spacing(), ts.chart.RightOffset(), spacing, offset)
 	}
 	// 1Y has bars and is marked.
 	press(t, ts.w, "1Y")
