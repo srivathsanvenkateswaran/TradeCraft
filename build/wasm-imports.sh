@@ -14,7 +14,7 @@ shell=./internal/desktop/shell
 page="$shell ./internal/webclient ./internal/state/remote" # split at the spaces where it is used
 web=./cmd/tradecraft-web
 
-allowed='^tradecraft/internal/(series|state|state/remote|jsonx|ta|webclient|desktop/(shell|chart|chart/scale|chart/dash|kit|icons|theme|fonts|loader|live|watch|indicators))$'
+allowed='^tradecraft/internal/(series|state|state/remote|jsonx|ta|webclient|desktop/(shell|chart|chart/scale|chart/dash|drawings|kit|icons|theme|fonts|loader|live|watch|indicators))$'
 
 bad=""
 report() { # report heading lines: keeps the lines, if there are any, under the heading
