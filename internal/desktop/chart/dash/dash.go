@@ -32,6 +32,14 @@ func Level(w float64) Pattern { return Pattern{w, 3 * w} }
 // measurements give their colour and width but not their dashes.
 func Crosshair(w float64) Pattern { return Pattern{6 * w, 6 * w} }
 
+// Dashed is a drawing's dashed line: dashes 5 widths long with gaps of 6, as measured on a channel's middle
+// line (5 and 6 at 1 px) and Fib retracement's line from point to point (10 and 12 at 2 px).
+func Dashed(w float64) Pattern { return Pattern{5 * w, 6 * w} }
+
+// Dotted is a drawing's dotted line: one pixel in four, the last-price line's (PriceLine), until a dotted
+// Trendline is measured.
+func Dotted(w float64) Pattern { return Pattern{w, 3 * w} }
+
 // Pt is a point in device px.
 type Pt struct{ X, Y float64 }
 

@@ -11,21 +11,6 @@ import (
 // The price pane as drawings see it (drawings.Space): a drawing's times go to the display bars' places on the
 // time scale, its prices to the price scale in whatever mode it is, in dp from the plot's top left corner.
 
-// drawLayer is the drawings on the chart: the space they are drawn in, and the times it maps them by.
-type drawLayer struct {
-	sp chartSpace
-
-	times    []int64 // the display bars' times, UTC, without Data.Shift
-	timesVer uint64  // the dataVer they are of
-	timesOK  bool
-
-	future    []int64 // the times of the bars to come, UTC, reaching the view and reach; nil for none
-	futureKey futureKey
-
-	// reach is the latest time of a drawing's point, which the bars to come reach; 0 without one.
-	reach float64
-}
-
 // futureKey is what drawLayer.future was made from.
 type futureKey struct {
 	ver   uint64  // Chart.dataVer

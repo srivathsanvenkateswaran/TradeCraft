@@ -1,0 +1,180 @@
+package chart
+
+import (
+	"math"
+
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/op/clip"
+
+	"tradecraft/internal/desktop/drawings"
+	"tradecraft/internal/desktop/theme"
+)
+
+// The drawings are drawn in a layer over the body and under the crosshair, clipped to the price pane. The
+// layer is recorded once and replayed in every frame until something it shows changes: the body (data,
+// view, size, theme, scale), the drawings or the override. A frame in which only the pointer moves replays
+// it.
+
+// drawLayer is the drawings on the chart, the space they are drawn in and the layer's recording.
+type drawLayer struct {
+	sp chartSpace
+
+	times    []int64 // the display bars' times, UTC, without Data.Shift
+	timesVer uint64  // the dataVer they are of
+	timesOK  bool
+
+	future    []int64 // the times of the bars to come, UTC, reaching the view and reach; nil for none
+	futureKey futureKey
+
+	// reach is the latest time of a drawing's point, which the bars to come reach; 0 without one.
+	reach float64
+
+	saved  []drawings.Drawing // SetDrawings', copied: Style keeps what it works out in the drawing
+	ver    uint64             // SetDrawings' ver
+	set    bool               // whether SetDrawings was called
+	over   drawings.Drawing   // the override, while overOn
+	overOn bool
+	seq    uint64 // goes up with every Override and ClearOverride
+
+	shown  []*drawings.Drawing // what the last build drew: saved, with the override in its place or after them
+	scenes []drawings.Scene    // their scenes, kept for the next build and for hit testing
+
+	ops    op.Ops // the layer's recording
+	call   op.CallOp
+	key    layerKey
+	ok     bool
+	builds int
+
+	sd     sceneDraw  // buffers for drawing scenes
+	shapes []shapeRec // what the last build drew, for tests
+}
+
+// layerKey is everything the layer is drawn from.
+type layerKey struct {
+	body bodyKey
+	ver  uint64 // drawLayer.ver
+	seq  uint64 // drawLayer.seq
+}
+
+// SetDrawings gives the chart the symbol's drawings, in the order they are saved: later ones are on top.
+// ver changes whenever they do; a call with the ver the chart has changes nothing. The chart keeps a copy of
+// the slice and doesn't change ds.
+func (c *Chart) SetDrawings(ds []drawings.Drawing, ver uint64) {
+	d := &c.draw
+	if d.set && ver == d.ver {
+		return
+	}
+	d.saved = append(d.saved[:0], ds...)
+	d.ver, d.set = ver, true
+	c.setReach()
+}
+
+// DrawingBuilds is how often Layout built the layer's operations, for tests.
+func (c *Chart) DrawingBuilds() int { return c.draw.builds }
+
+// Override has the chart draw d in place of the saved drawing with its id, or as one more drawing when none
+// has it, until ClearOverride. The chart uses it itself for a drag in progress and for a drawing it has just
+// placed; the shell uses it for changes that aren't written yet (the dialog, a slider, the text box).
+func (c *Chart) Override(d drawings.Drawing) {
+	c.draw.over, c.draw.overOn = d, true
+	c.draw.seq++
+	c.setReach()
+}
+
+// ClearOverride draws the saved drawings as they are.
+func (c *Chart) ClearOverride() {
+	if !c.draw.overOn {
+		return
+	}
+	c.draw.over, c.draw.overOn = drawings.Drawing{}, false
+	c.draw.seq++
+	c.setReach()
+}
+
+// setReach makes the space's bars to come reach the latest point of the drawings.
+func (c *Chart) setReach() {
+	d := &c.draw
+	reach := 0.0
+	add := func(ds *drawings.Drawing) {
+		for _, p := range ds.Points {
+			reach = math.Max(reach, p.Time)
+		}
+	}
+	for i := range d.saved {
+		add(&d.saved[i])
+	}
+	if d.overOn {
+		add(&d.over)
+	}
+	d.reach = reach
+}
+
+// hasDrawings is whether there is anything for the layer to draw.
+func (d *drawLayer) hasDrawings() bool { return len(d.saved) > 0 || d.overOn }
+
+// addDrawings adds the layer for the frame in c.last to gtx.Ops, after the body, recording it again if
+// something it shows changed. A chart without drawings adds nothing.
+func (c *Chart) addDrawings(gtx layout.Context) {
+	d := &c.draw
+	if !d.hasDrawings() {
+		return
+	}
+	if k := (layerKey{c.bodyKey, d.ver, d.seq}); !d.ok || k != d.key {
+		c.buildDrawings(gtx)
+		d.key, d.ok = k, true
+	}
+	d.call.Add(gtx.Ops)
+}
+
+// buildDrawings records the layer: each drawing's scene, in the list's order, inside the price pane.
+func (c *Chart) buildDrawings(gtx layout.Context) {
+	d := &c.draw
+	f := &c.last
+	d.builds++
+	d.ops.Reset()
+	d.shapes = d.shapes[:0]
+	m := op.Record(&d.ops)
+	defer func() { d.call = m.Stop() }()
+	d.list()
+	sp, ok := c.space(f)
+	if !ok {
+		return
+	}
+	rec := gtx
+	rec.Ops = &d.ops
+	defer clip.Rect(f.plot).Push(&d.ops).Pop()
+	look := drawings.Look{Dark: c.Theme.Tokens.Name == theme.Dark.Name, LastClose: math.NaN(), LastIndex: f.lineIdx}
+	if f.lineIdx >= 0 {
+		look.LastClose = c.disp.bars[f.lineIdx].Close
+	}
+	sc := sceneCtx{c: c, gtx: rec, f: f, ratio: f.ratio, pw: float32(f.plot.Dx()), ph: float32(f.plot.Dy())}
+	d.scenes = resize(d.scenes, len(d.shown))
+	for i, dr := range d.shown {
+		s := &d.scenes[i]
+		s.Reset()
+		drawings.Build(dr, sp, look, s)
+		if _, _, ok := drawings.Bounds(s); !ok {
+			continue
+		}
+		c.drawScene(&sc, s)
+	}
+	sc.flush()
+}
+
+// list puts in shown the drawings to draw: the saved ones, with the override in place of the one with its id
+// or after them.
+func (d *drawLayer) list() {
+	d.shown = d.shown[:0]
+	placed := false
+	for i := range d.saved {
+		dr := &d.saved[i]
+		if d.overOn && !placed && dr.ID() != "" && dr.ID() == d.over.ID() {
+			dr, placed = &d.over, true
+		}
+		d.shown = append(d.shown, dr)
+	}
+	if d.overOn && !placed {
+		d.shown = append(d.shown, &d.over)
+	}
+}

@@ -74,6 +74,7 @@ func (c *Chart) Layout(gtx layout.Context) layout.Dimensions {
 	c.modes.hits = c.modes.hits[:0]
 	if c.nextFrame(gtx) {
 		c.addBody(gtx)
+		c.addDrawings(gtx)
 		c.drawOverlay(gtx, &c.last)
 	} else if c.leg.hits, c.leg.ok = c.leg.hits[:0], false; c.status == NoPrices {
 		// TradingView's legend has its title when no bar in view has a price.

@@ -1,0 +1,564 @@
+package chart
+
+import (
+	"image"
+	"image/color"
+	"math"
+
+	"gioui.org/f32"
+	"gioui.org/font"
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/op/clip"
+	"gioui.org/op/paint"
+	"gioui.org/unit"
+
+	"tradecraft/internal/desktop/chart/dash"
+	"tradecraft/internal/desktop/drawings"
+)
+
+// A drawing's scene (drawings.Scene) is in dp in the price pane. Here it becomes paths in device pixels, each
+// cut to the pane: Gio rasterises a path into a texture as large as its bounds, so no path is larger than the
+// pane, however far a line goes. drawings.Build has cut every line to the pane grown by Bleed already; the
+// polygons a line, a dot and a box make are cut to the pane itself here.
+
+// shapeKind is what a shape of the layer is.
+type shapeKind uint8
+
+const (
+	shapeLine   shapeKind = iota // solid lines with round ends
+	shapeDashes                  // the dashes of one line
+	shapeFill
+	shapeDot
+	shapeBox  // a label's box
+	shapeText // a line of a label's text
+)
+
+// shapeRec is a shape the layer's last build drew, for tests: its bounds in device pixels, at the chart's
+// origin, and how many contours or rectangles it has.
+type shapeRec struct {
+	kind     shapeKind
+	col      color.NRGBA
+	min, max f32.Point
+	contours int
+}
+
+// sceneDraw is what drawing a scene needs and keeps from one build to the next.
+type sceneDraw struct {
+	pts    []f32.Point // the open path's contours, one after another
+	starts []int       // where each contour starts in pts
+	boxes  []box32     // each line's bounds in the open path
+	col    color.NRGBA // the open path's colour
+	width  int         // and its lines' width in device px; 0 when no path is open
+	poly   []f32.Point // a polygon before it is cut
+	cut    [2][]f32.Point
+	segs   []dash.Seg
+	rects  []rect
+}
+
+// box32 is a rectangle in device px.
+type box32 struct{ min, max f32.Point }
+
+func (a box32) overlaps(b box32) bool {
+	return a.min.X < b.max.X && b.min.X < a.max.X && a.min.Y < b.max.Y && b.min.Y < a.max.Y
+}
+
+// sceneCtx is a scene being drawn in a frame.
+type sceneCtx struct {
+	c     *Chart
+	gtx   layout.Context // its Ops are the layer's
+	f     *frame
+	ratio float64
+	pw    float32 // the plot's size in device px
+	ph    float32
+}
+
+// drawScene draws s: its fills, then its lines, dots and labels. It fills in each label's Rect.
+func (c *Chart) drawScene(sc *sceneCtx, s *drawings.Scene) {
+	for i := range s.Fills {
+		sc.fill(&s.Fills[i])
+	}
+	for i := range s.Lines {
+		sc.line(&s.Lines[i])
+	}
+	for i := range s.Dots {
+		sc.dot(&s.Dots[i])
+	}
+	for i := range s.Labels {
+		sc.label(&s.Labels[i])
+	}
+}
+
+// lineWidth is a line of w dp in whole device pixels, at least one.
+func (sc *sceneCtx) lineWidth(w float64) int { return max(1, int(math.Round(w*sc.ratio))) }
+
+// pt is p in device px.
+func (sc *sceneCtx) pt(p drawings.Pt) (float64, float64) { return p.X * sc.ratio, p.Y * sc.ratio }
+
+// line draws l. A solid line is a quad with a half disc at each end, which shares a path with the lines
+// before it that have its colour and width and whose bounds don't overlap its own: no two shapes of a path
+// overlap. A dashed line is its dashes, butt ended, as a path of its own, or as rectangles when it is flat or
+// upright. A flat or upright line is on whole pixels as the chart's own lines are.
+func (sc *sceneCtx) line(l *drawings.Line) {
+	d := &sc.c.draw.sd
+	w := sc.lineWidth(l.Width)
+	ax, ay := sc.pt(l.A)
+	bx, by := sc.pt(l.B)
+	flat, upright := l.A.Y == l.B.Y, l.A.X == l.B.X && l.A.Y != l.B.Y
+	half := float64(w) / 2
+	if flat {
+		ay = float64(scaleRound(ay)-w/2) + half
+		by = ay
+	} else if upright {
+		ax = float64(scaleRound(ax)-w/2) + half
+		bx = ax
+	}
+	if p := sc.pattern(l, w); p != nil {
+		phase := math.Mod(l.Phase*sc.ratio, period(p))
+		sc.flush()
+		d.segs, _ = dash.Split(d.segs[:0], dash.Pt{X: ax, Y: ay}, dash.Pt{X: bx, Y: by}, p, phase)
+		if flat || upright {
+			sc.dashRects(d.segs, flat, w, l.Color)
+		} else {
+			sc.dashQuads(d.segs, w, l.Color)
+		}
+	} else {
+		sc.stroke(ax, ay, bx, by, w, l.Color)
+	}
+	if l.Head > 0 && (ax != bx || ay != by) {
+		// Two strokes from B, each 45° off the line, back along it.
+		n := math.Hypot(bx-ax, by-ay)
+		ux, uy := (ax-bx)/n, (ay-by)/n
+		h := l.Head * sc.ratio
+		for _, s := range [2]float64{1, -1} {
+			c, si := math.Sqrt2/2, s*math.Sqrt2/2
+			sc.stroke(bx, by, bx+h*(ux*c-uy*si), by+h*(ux*si+uy*c), w, l.Color)
+		}
+	}
+}
+
+// scaleRound is v rounded as the chart rounds a position to a pixel.
+func scaleRound(v float64) int { return int(math.Floor(v + 0.5)) }
+
+// pattern is l's dashes in device px for a line w px wide, or nil for a solid one.
+func (sc *sceneCtx) pattern(l *drawings.Line, w int) dash.Pattern {
+	if p := l.Pattern; p[0] > 0 || p[1] > 0 {
+		return dash.Pattern{p[0] * sc.ratio, p[1] * sc.ratio}
+	}
+	switch l.Dash {
+	case drawings.Dashed:
+		return dash.Dashed(float64(w))
+	case drawings.Dotted:
+		return dash.Dotted(float64(w))
+	}
+	return nil
+}
+
+// period is the length of p's on and off, or 1 for one that can't be walked, which Split draws solid.
+func period(p dash.Pattern) float64 {
+	s := 0.0
+	for _, e := range p {
+		s += e
+	}
+	if len(p)%2 == 1 {
+		s *= 2
+	}
+	if !(s > 0) || math.IsInf(s, 0) {
+		return 1
+	}
+	return s
+}
+
+// stroke adds the line from a to b, w px wide with round ends, to the open path, or to a new one.
+func (sc *sceneCtx) stroke(ax, ay, bx, by float64, w int, col color.NRGBA) {
+	d := &sc.c.draw.sd
+	r := float64(w) / 2
+	d.poly = stadium(d.poly[:0], ax, ay, bx, by, r)
+	poly := sc.cutToPlot(d.poly)
+	if len(poly) < 3 {
+		return
+	}
+	b := bounds(poly)
+	if d.width != w || d.col != col || overlapsAny(d.boxes, b) {
+		sc.flush()
+		d.col, d.width = col, w
+	}
+	d.boxes = append(d.boxes, b)
+	d.starts = append(d.starts, len(d.pts))
+	d.pts = append(d.pts, poly...)
+}
+
+func overlapsAny(bs []box32, b box32) bool {
+	for _, a := range bs {
+		if a.overlaps(b) {
+			return true
+		}
+	}
+	return false
+}
+
+// flush paints the open path of lines, if there is one.
+func (sc *sceneCtx) flush() {
+	d := &sc.c.draw.sd
+	if d.width == 0 {
+		return
+	}
+	sc.paintContours(shapeLine, d.pts, d.starts, d.col)
+	d.pts, d.starts, d.boxes, d.width = d.pts[:0], d.starts[:0], d.boxes[:0], 0
+}
+
+// paintContours fills the contours of pts that start at starts as one path, and records it.
+func (sc *sceneCtx) paintContours(kind shapeKind, pts []f32.Point, starts []int, col color.NRGBA) {
+	if len(starts) == 0 {
+		return
+	}
+	ops := sc.gtx.Ops
+	var p clip.Path
+	p.Begin(ops)
+	for i, s := range starts {
+		end := len(pts)
+		if i+1 < len(starts) {
+			end = starts[i+1]
+		}
+		addPolygon(&p, pts[s:end])
+	}
+	paint.FillShape(ops, col, clip.Outline{Path: p.End()}.Op())
+	b := bounds(pts)
+	sc.c.draw.shapes = append(sc.c.draw.shapes, shapeRec{kind, col, b.min, b.max, len(starts)})
+}
+
+// dashQuads paints the dashes segs of a slanted line w px wide as one path.
+func (sc *sceneCtx) dashQuads(segs []dash.Seg, w int, col color.NRGBA) {
+	d := &sc.c.draw.sd
+	pts, starts := d.pts[:0], d.starts[:0]
+	for _, s := range segs {
+		q := dash.Quad(s, float64(w))
+		d.poly = d.poly[:0]
+		for _, c := range q {
+			d.poly = append(d.poly, f32.Pt(float32(c.X), float32(c.Y)))
+		}
+		poly := sc.cutToPlot(d.poly)
+		if len(poly) < 3 {
+			continue
+		}
+		starts = append(starts, len(pts))
+		pts = append(pts, poly...)
+	}
+	sc.paintContours(shapeDashes, pts, starts, col)
+	d.pts, d.starts = pts[:0], starts[:0]
+}
+
+// dashRects paints the dashes of a flat or upright line w px wide, which is on whole pixels, as the chart's
+// own dotted lines are (fillDashes): as one image, a path or a rectangle each, as BatchPaths says.
+func (sc *sceneCtx) dashRects(segs []dash.Seg, flat bool, w int, col color.NRGBA) {
+	d := &sc.c.draw.sd
+	pw, ph := int(sc.pw), int(sc.ph)
+	d.rects = d.rects[:0]
+	for _, s := range segs {
+		var r rect
+		if flat {
+			x0, x1 := scaleRound(s.A.X), scaleRound(s.B.X)
+			y := int(math.Floor(s.A.Y - float64(w)/2 + 0.5))
+			r = rect{min(x0, x1), y, max(x0, x1), y + w}
+		} else {
+			y0, y1 := scaleRound(s.A.Y), scaleRound(s.B.Y)
+			x := int(math.Floor(s.A.X - float64(w)/2 + 0.5))
+			r = rect{x, min(y0, y1), x + w, max(y0, y1)}
+		}
+		r = rect{max(r.x0, 0), max(r.y0, 0), min(r.x1, pw), min(r.y1, ph)}
+		if r.x0 < r.x1 && r.y0 < r.y1 {
+			d.rects = append(d.rects, r)
+		}
+	}
+	if len(d.rects) == 0 {
+		return
+	}
+	sc.c.fillDashes(sc.gtx.Ops, d.rects, col)
+	lo, hi := d.rects[0], d.rects[0]
+	for _, r := range d.rects {
+		lo = rect{min(lo.x0, r.x0), min(lo.y0, r.y0), 0, 0}
+		hi = rect{0, 0, max(hi.x1, r.x1), max(hi.y1, r.y1)}
+	}
+	sc.c.draw.shapes = append(sc.c.draw.shapes, shapeRec{shapeDashes, col,
+		f32.Pt(float32(lo.x0), float32(lo.y0)), f32.Pt(float32(hi.x1), float32(hi.y1)), len(d.rects)})
+}
+
+// fill paints f's polygon.
+func (sc *sceneCtx) fill(f *drawings.Fill) {
+	sc.flush()
+	d := &sc.c.draw.sd
+	d.poly = d.poly[:0]
+	for _, p := range f.P {
+		x, y := sc.pt(p)
+		d.poly = append(d.poly, f32.Pt(float32(x), float32(y)))
+	}
+	sc.paintPolygon(shapeFill, sc.cutToPlot(d.poly), f.Color)
+}
+
+// paintPolygon fills one polygon.
+func (sc *sceneCtx) paintPolygon(kind shapeKind, poly []f32.Point, col color.NRGBA) {
+	if len(poly) < 3 {
+		return
+	}
+	d := &sc.c.draw.sd
+	d.starts = append(d.starts[:0], 0)
+	sc.paintContours(kind, poly, d.starts, col)
+	d.starts = d.starts[:0]
+}
+
+// dotRing is how wide a dot's ring is, in dp: (P), the measurements give the ring's colour only.
+const dotRing = 1.0
+
+// dot paints a dot and the ring around it.
+func (sc *sceneCtx) dot(dt *drawings.Dot) {
+	sc.flush()
+	d := &sc.c.draw.sd
+	x, y := sc.pt(dt.At)
+	for _, ring := range [2]bool{true, false} {
+		r, col := dt.R*sc.ratio, dt.Color
+		if ring {
+			r, col = (dt.R+dotRing)*sc.ratio, dt.Ring
+		}
+		if col.A == 0 || !(r > 0) {
+			continue
+		}
+		d.poly = circlePoly(d.poly[:0], x, y, r)
+		sc.paintPolygon(shapeDot, sc.cutToPlot(d.poly), col)
+	}
+}
+
+// label draws l: its box, then its lines of text, turned by Angle about At, and puts the box's corners in
+// l.Rect.
+func (sc *sceneCtx) label(l *drawings.Label) {
+	sc.flush()
+	c, gtx, d := sc.c, sc.gtx, &sc.c.draw.sd
+	size := unit.Sp(l.Size)
+	em := float64(gtx.Sp(size)) // device px
+	gap := l.LineGap * sc.ratio
+	if !(gap > 0) {
+		gap = em
+	}
+	widest := 0.0
+	for _, s := range l.Lines {
+		widest = max(widest, float64(c.label(gtx, &c.scratch, s, size, l.Color, font.Normal).Size.X))
+	}
+	padX, padY := l.PadX*sc.ratio, l.PadY*sc.ratio
+	w := max(l.MinWidth*sc.ratio, widest+2*padX)
+	h := 2*padY + em + float64(max(len(l.Lines)-1, 0))*gap
+	ax, ay := sc.pt(l.At)
+	left, top := ax-along(l.H, w), ay-along(l.V, h)
+	if l.Angle == 0 {
+		left, top = float64(scaleRound(left)), float64(scaleRound(top))
+		w, h = float64(scaleRound(w)), float64(scaleRound(h))
+	}
+	sin, cos := math.Sincos(l.Angle)
+	turn := func(x, y float64) (float64, float64) {
+		dx, dy := x-ax, y-ay
+		return ax + dx*cos - dy*sin, ay + dx*sin + dy*cos
+	}
+	corners := [4][2]float64{{left, top}, {left + w, top}, {left + w, top + h}, {left, top + h}}
+	var box box32
+	for i, p := range corners {
+		x, y := turn(p[0], p[1])
+		l.Rect[i] = drawings.Pt{X: x / sc.ratio, Y: y / sc.ratio}
+		q := f32.Pt(float32(x), float32(y))
+		if i == 0 {
+			box = box32{q, q}
+		}
+		box.min = f32.Pt(min(box.min.X, q.X), min(box.min.Y, q.Y))
+		box.max = f32.Pt(max(box.max.X, q.X), max(box.max.Y, q.Y))
+	}
+	if !box.overlaps(box32{max: f32.Pt(sc.pw, sc.ph)}) {
+		return
+	}
+	if l.Box {
+		r := l.Radius * sc.ratio
+		if l.BoxLine.A > 0 {
+			d.poly = roundRect(d.poly[:0], left, top, w, h, r, turn)
+			sc.paintPolygon(shapeBox, sc.cutToPlot(d.poly), l.BoxLine)
+			in := sc.ratio // a 1 dp line, (P)
+			d.poly = roundRect(d.poly[:0], left+in, top+in, w-2*in, h-2*in, max(0, r-in), turn)
+		} else {
+			d.poly = roundRect(d.poly[:0], left, top, w, h, r, turn)
+		}
+		sc.paintPolygon(shapeBox, sc.cutToPlot(d.poly), l.BoxFill)
+	}
+	ops := gtx.Ops
+	t := op.Affine(f32.AffineId().Rotate(f32.Pt(float32(ax), float32(ay)), float32(l.Angle))).Push(ops)
+	for i, s := range l.Lines {
+		m := op.Record(ops)
+		dims := c.label(gtx, ops, s, size, l.Color, font.Normal)
+		call := m.Stop()
+		lw := float64(dims.Size.X)
+		var x float64
+		switch l.Align {
+		case drawings.AlignStart:
+			x = left + padX
+		case drawings.AlignEnd:
+			x = left + w - padX - lw
+		default:
+			x = left + (w-lw)/2
+		}
+		// The em box's middle in the middle of its row.
+		mid := top + padY + em/2 + float64(i)*gap
+		base := mid + c.metrics(gtx, s, font.Normal).middle*em
+		at := image.Pt(scaleRound(x), scaleRound(base)-(dims.Size.Y-dims.Baseline))
+		drawAt(ops, call, at)
+		c.draw.shapes = append(c.draw.shapes, shapeRec{shapeText, l.Color,
+			f32.Pt(float32(at.X), float32(at.Y)), f32.Pt(float32(at.X+dims.Size.X), float32(at.Y+dims.Size.Y)), 1})
+	}
+	t.Pop()
+}
+
+// along is how far a label's point is from its start along a side of length n.
+func along(a drawings.Align, n float64) float64 {
+	switch a {
+	case drawings.AlignMiddle:
+		return n / 2
+	case drawings.AlignEnd:
+		return n
+	}
+	return 0
+}
+
+// cutToPlot is the convex polygon p cut to the plot, in a buffer of the layer's; empty if nothing of it with
+// an area is inside.
+func (sc *sceneCtx) cutToPlot(p []f32.Point) []f32.Point {
+	d := &sc.c.draw.sd
+	inside := true
+	for _, q := range p {
+		if q.X < 0 || q.Y < 0 || q.X > sc.pw || q.Y > sc.ph || q.X != q.X || q.Y != q.Y {
+			inside = false
+			break
+		}
+	}
+	if inside {
+		return p
+	}
+	a, b := d.cut[0][:0], d.cut[1][:0]
+	a = cutEdge(a, p, 0, 0, false)
+	b = cutEdge(b, a, 0, sc.pw, true)
+	a = cutEdge(a[:0], b, 1, 0, false)
+	b = cutEdge(b[:0], a, 1, sc.ph, true)
+	d.cut[0], d.cut[1] = a, b
+	if len(b) < 3 {
+		return b[:0]
+	}
+	return b
+}
+
+// cutEdge appends to dst the polygon in cut by x (axis 0) or y (axis 1) at least at (upper false) or at most
+// at (upper true): Sutherland–Hodgman.
+func cutEdge(dst, in []f32.Point, axis int, at float32, upper bool) []f32.Point {
+	coord := func(p f32.Point) float32 {
+		if axis == 0 {
+			return p.X
+		}
+		return p.Y
+	}
+	inside := func(p f32.Point) bool {
+		if upper {
+			return coord(p) <= at
+		}
+		return coord(p) >= at
+	}
+	cross := func(p, q f32.Point) f32.Point {
+		t := (at - coord(p)) / (coord(q) - coord(p))
+		if axis == 0 {
+			return f32.Pt(at, p.Y+t*(q.Y-p.Y))
+		}
+		return f32.Pt(p.X+t*(q.X-p.X), at)
+	}
+	for i, cur := range in {
+		prev := in[(i+len(in)-1)%len(in)]
+		switch cin, pin := inside(cur), inside(prev); {
+		case cin && pin:
+			dst = append(dst, cur)
+		case cin:
+			dst = append(dst, cross(prev, cur), cur)
+		case pin:
+			dst = append(dst, cross(prev, cur))
+		}
+	}
+	return dst
+}
+
+// bounds is the rectangle around pts, which aren't empty.
+func bounds(pts []f32.Point) box32 {
+	b := box32{pts[0], pts[0]}
+	for _, p := range pts[1:] {
+		b.min = f32.Pt(min(b.min.X, p.X), min(b.min.Y, p.Y))
+		b.max = f32.Pt(max(b.max.X, p.X), max(b.max.Y, p.Y))
+	}
+	return b
+}
+
+// arcSteps is how many straight pieces a half circle of radius r px is cut into, so that none is more than
+// 0.05 px inside the arc.
+func arcSteps(r float64) int {
+	if r <= 0.05 {
+		return 2
+	}
+	return max(2, int(math.Ceil(math.Pi/(2*math.Acos(1-0.05/r)))))
+}
+
+// stadium appends the outline of the line from a to b, r px either side, with half discs at its ends: a
+// convex polygon.
+func stadium(dst []f32.Point, ax, ay, bx, by, r float64) []f32.Point {
+	dx, dy := bx-ax, by-ay
+	n := math.Hypot(dx, dy)
+	if n == 0 {
+		return circlePoly(dst, ax, ay, r)
+	}
+	dx, dy = dx/n, dy/n
+	start := math.Atan2(dx, -dy) // the angle of the normal (−dy, dx)·(−1): the line's left side
+	k := arcSteps(r)
+	arc := func(cx, cy, from float64) {
+		for i := 0; i <= k; i++ {
+			a := from - math.Pi*float64(i)/float64(k)
+			dst = append(dst, f32.Pt(float32(cx+r*math.Cos(a)), float32(cy+r*math.Sin(a))))
+		}
+	}
+	arc(bx, by, start)
+	arc(ax, ay, start+math.Pi)
+	return dst
+}
+
+// circlePoly appends a circle of radius r around x, y as a polygon.
+func circlePoly(dst []f32.Point, x, y, r float64) []f32.Point {
+	k := 2 * arcSteps(r)
+	for i := range k {
+		a := 2 * math.Pi * float64(i) / float64(k)
+		dst = append(dst, f32.Pt(float32(x+r*math.Cos(a)), float32(y+r*math.Sin(a))))
+	}
+	return dst
+}
+
+// roundRect appends the rectangle from left, top, w by h, with corners of radius r, each point turned by
+// turn, as a polygon.
+func roundRect(dst []f32.Point, left, top, w, h, r float64, turn func(x, y float64) (float64, float64)) []f32.Point {
+	r = max(0, min(r, w/2, h/2))
+	add := func(x, y float64) {
+		x, y = turn(x, y)
+		dst = append(dst, f32.Pt(float32(x), float32(y)))
+	}
+	if r == 0 {
+		add(left, top)
+		add(left+w, top)
+		add(left+w, top+h)
+		add(left, top+h)
+		return dst
+	}
+	k := max(1, arcSteps(r)/2)
+	corner := func(cx, cy, from float64) {
+		for i := 0; i <= k; i++ {
+			a := from + math.Pi/2*float64(i)/float64(k)
+			add(cx+r*math.Cos(a), cy+r*math.Sin(a))
+		}
+	}
+	corner(left+w-r, top+r, -math.Pi/2)
+	corner(left+w-r, top+h-r, 0)
+	corner(left+r, top+h-r, math.Pi/2)
+	corner(left+r, top+r, math.Pi)
+	return dst
+}
