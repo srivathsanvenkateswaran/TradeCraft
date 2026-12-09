@@ -175,6 +175,15 @@ func positionBoxOf(lv Levels, sp Space) positionBox {
 	return b
 }
 
+// boxCorners is the box from x0 to x1 between the heights y0 and y1, clockwise from its top left corner, in
+// the scene's memory for corners.
+func boxCorners(out *Scene, x0, x1, y0, y1 float64) []Pt {
+	top, bottom := math.Min(y0, y1), math.Max(y0, y1)
+	p := out.points(4)
+	p[0], p[1], p[2], p[3] = Pt{x0, top}, Pt{x1, top}, Pt{x1, bottom}, Pt{x0, bottom}
+	return p
+}
+
 // buildPosition adds the target's zone, then the stop's, between the box's edges; then the entry's line,
 // the target's and the stop's, 1 dp wide by default; the way since the entry (positionTrace); the labels
 // while the position is selected or under the pointer (positionLabels); and the marks: the three prices in
@@ -183,9 +192,8 @@ func buildPosition(d *Drawing, sp Space, look Look, out *Scene) {
 	st := d.Style()
 	lv := LevelsOf(d)
 	b := positionBoxOf(lv, sp)
-	zone := func(y float64, c color.NRGBA) Fill { // clockwise from the top left corner
-		top, bottom := math.Min(b.Entry, y), math.Max(b.Entry, y)
-		return Fill{P: []Pt{{b.L, top}, {b.R, top}, {b.R, bottom}, {b.L, bottom}}, Color: c, Body: true}
+	zone := func(y float64, c color.NRGBA) Fill {
+		return Fill{P: boxCorners(out, b.L, b.R, b.Entry, y), Color: c, Body: true}
 	}
 	level := func(y float64, c color.NRGBA) Line {
 		return Line{A: Pt{b.L, y}, B: Pt{b.R, y}, Color: c, Width: st.Width, Body: true}
@@ -235,8 +243,7 @@ func positionTrace(sp Space, lv Levels, b positionBox, sums Sums, st Style, out 
 	if sums.Gain {
 		col = st.Target
 	}
-	top, bottom := math.Min(b.Entry, y), math.Max(b.Entry, y)
-	out.Fills = append(out.Fills, Fill{P: []Pt{{x0, top}, {x1, top}, {x1, bottom}, {x0, bottom}}, Color: col})
+	out.Fills = append(out.Fills, Fill{P: boxCorners(out, x0, x1, b.Entry, y), Color: col})
 	out.Lines = append(out.Lines, Line{A: Pt{x0, b.Entry}, B: Pt{x1, y}, Color: st.Line, Width: traceWidth, Pattern: traceDash, Head: traceHead})
 }
 
