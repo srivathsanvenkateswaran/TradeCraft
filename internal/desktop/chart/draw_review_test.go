@@ -264,3 +264,14 @@ func TestSetDrawingsEndsTheDragOfAGoneDrawing(t *testing.T) {
 		t.Error("the chart keeps the gone drawing")
 	}
 }
+
+// A reload of the same symbol and interval, as for more bars, keeps the selection.
+func TestAReloadKeepsTheSelection(t *testing.T) {
+	m := selectMouse(t)
+	c := m.c
+	m.click(m.onLine(0.5))
+	c.SetSeries(&Data{Symbol: "TEST:X", Tf: "1h", Bars: testBars(2000)})
+	if id, _ := c.Selected(); id != "a" {
+		t.Errorf("after a reload the selection is %q", id)
+	}
+}
