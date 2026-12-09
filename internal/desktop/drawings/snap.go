@@ -22,8 +22,9 @@ const weakReach = 50
 
 // Snap is the saved point for the pointer at `at`. Its time is the nearest bar's, or a whole step past the
 // ends (25.1, "A point's place"). Its price is the pointer's unless the magnet moves it to the nearest of
-// that bar's open, high, low and close: the weak magnet when the pointer is less than 50 dp from it, the
-// strong one always. Right of the last bar there is no bar and nothing snaps. Flip turns the magnet the
+// that bar's open, high, low and close, or to its close on a chart that draws only the closes (25.1, the
+// magnet on a Line chart): the weak magnet when the pointer is less than 50 dp from it, the strong one
+// always. Right of the last bar there is no bar and nothing snaps. Flip turns the magnet the
 // other way for this point. It is false without bars.
 func Snap(sp Space, at Pt, m Magnet, mods Mods) (Point, bool) {
 	p, i, ok := place(sp, at)
@@ -45,7 +46,8 @@ func place(sp Space, at Pt) (Point, int, bool) {
 	return Point{t, sp.Price(at.Y)}, int(math.Round(i)), true
 }
 
-// magnet is price, at y on screen, moved by the magnet to bar i's nearest price, or as it is.
+// magnet is price, at y on screen, moved by the magnet to bar i's nearest price that the chart draws, or as
+// it is.
 func magnet(sp Space, i int, price, y float64, m Magnet, mods Mods) float64 {
 	if m.On == mods.Flip { // off, or on and flipped
 		return price
@@ -54,8 +56,12 @@ func magnet(sp Space, i int, price, y float64, m Magnet, mods Mods) float64 {
 	if !ok {
 		return price
 	}
+	prices := []float64{bar.Open, bar.High, bar.Low, bar.Close}
+	if sp.CloseOnly() {
+		prices = prices[3:]
+	}
 	best, bestD := price, math.Inf(1)
-	for _, v := range [4]float64{bar.Open, bar.High, bar.Low, bar.Close} {
+	for _, v := range prices {
 		if d := math.Abs(sp.Y(v) - y); d < bestD {
 			best, bestD = v, d
 		}

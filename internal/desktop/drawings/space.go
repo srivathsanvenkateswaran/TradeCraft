@@ -19,6 +19,7 @@ type Space interface {
 	BarSpacing() float64 // dp from one bar's middle to the next
 	Axis() Axis
 	Bar(i int) (series.Candle, bool) // the bar at a whole index
+	CloseOnly() bool                 // the chart draws one price a bar, its close: Line and the types like it
 	Visible() (first, last int)      // the bars wholly in view, for a position's default size; last < first without any
 	MinMove() float64                // the price step: 10^-decimals
 	PriceText(v float64) string      // a price as the price axis writes it: "65,789.43"
@@ -40,6 +41,7 @@ type Linear struct {
 	W, H           float64
 	Min            float64 // MinMove; PriceText writes as many decimals as it has
 	Log, Inverted  bool
+	Closes         bool // CloseOnly
 }
 
 // Axis is the bars' times with the browser's step, the last two bars' distance or StepS, and StepS a bar
@@ -97,6 +99,7 @@ func (l Linear) Price(y float64) float64 {
 func (l Linear) Size() Pt            { return Pt{l.W, l.H} }
 func (l Linear) BarSpacing() float64 { return l.Spacing }
 func (l Linear) MinMove() float64    { return l.Min }
+func (l Linear) CloseOnly() bool     { return l.Closes }
 
 func (l Linear) Bar(i int) (series.Candle, bool) {
 	if i < 0 || i >= len(l.Bars) {

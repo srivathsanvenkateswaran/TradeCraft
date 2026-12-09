@@ -209,3 +209,20 @@ func TestShiftWithTheMagnet(t *testing.T) {
 		t.Errorf("at 0° with the strong magnet: %v", d.Points[1])
 	}
 }
+
+// On a chart that draws only the closes, a Line chart, the magnet snaps to the close (measurements 25.1): a
+// click 3 px above a bar's high saved its close.
+func TestMagnetOnALineChart(t *testing.T) {
+	sp := magnetSpace()
+	sp.Closes = true
+	x := barX(sp, 5)
+	for _, m := range []Magnet{{On: true, Mode: MagnetWeak}, {On: true, Mode: MagnetStrong}} {
+		if p := snap(t, sp, Pt{x, 150 - 3}, m, Mods{}); p.Price != 120 {
+			t.Errorf("3 dp above the high, magnet %d: %v, want the close", m.Mode, p.Price)
+		}
+	}
+	// The weak magnet's reach is from the close: 50 dp below it is too far, though the low is 10 dp away.
+	if p := snap(t, sp, Pt{x, 180 + 50}, Magnet{On: true, Mode: MagnetWeak}, Mods{}); p.Price != 70 {
+		t.Errorf("50 dp below the close: %v, want the pointer's 70", p.Price)
+	}
+}
