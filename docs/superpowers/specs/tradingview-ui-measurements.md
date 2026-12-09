@@ -2664,6 +2664,19 @@ From the side-by-side comparison of stage 2's PRs 2 and 4 with the chart widget 
 | Which labels | every price mark of a selected drawing and of one being placed: Trendline, Ray, Extended line, Horizontal line, Horizontal ray, Crossline, and the preview |
 | A label that stays on a drawing that isn't selected | no second piece |
 
+### 30.11 Drawings against the series (canvas, model, widget, 2026-12-09, 13:13–13:16 UTC)
+
+The chart widget of sections 25 and 30 (BINANCE:BTCUSDT, 1D, dark, 1280 × 800), read through the page's own canvas calls (a hook on `CanvasRenderingContext2D` installed before the page's scripts) and the chart model's z-orders. A Rectangle (⌥⇧R) and a Trendline (⌥T) were drawn over candles, and one redraw of the pane's canvas (2288 × 1378 at ratio 2, after a press of ←) was read in each state. `localStorage` of `s.tradingview.com` was saved before and put back after (7 of 7 keys equal, nothing extra).
+
+| What | Seen |
+|---|---|
+| Z-orders in the model | series 0, volume −10000, Rectangle −15000, Trendline −12500: each new drawing half way from the last to the volume (the comparison of PR 6 saw −15000, −12500, −11250, −10625, −10313) |
+| Nothing selected, the pointer off the drawings | call 0 the background, 1–29 the grid, 30 the Rectangle's fill and 31 its `strokeRect`, 32 the Trendline, 33–218 the volume, 219–1414 the candles: every drawing **under** the volume and the candles, over the grid |
+| The Rectangle selected | the Trendline (30) and the volume (31–216) and the candles (217–1412) first, then the Rectangle (1416–1417) and its handles (1420 on): the selected drawing is drawn **over** the candles |
+| The Trendline selected | the Rectangle (30–31), the volume (32–218), the candles (219–1421), then the Trendline (1425) and its handles: the same |
+| The pointer on the Trendline, nothing selected | the Trendline (1445) and its four handles after the candles (32–1234): the drawing under the pointer is drawn over them too; CSS cursor `pointer` |
+| Measure | on the chart page it is drawn over everything (the comparison of PR 6) |
+
 ---
 
 ## Not seen

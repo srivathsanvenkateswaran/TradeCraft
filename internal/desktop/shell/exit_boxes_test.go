@@ -8,7 +8,8 @@ import (
 )
 
 // The exit checks of Rectangle, the three ranges, Measure and Zoom in. The chart's plot is about 1,190 ×
-// 690 dp; a click beside a box is 250 dp right of its middle, outside it.
+// 690 dp; a click beside a box is 250 dp right of where the click that selects it is, outside it. An
+// unselected box's inside isn't a hit, so that click is on a side or an arrow.
 
 func TestExitRectangle(t *testing.T) {
 	checkTool(t, toolCase{
@@ -16,8 +17,9 @@ func TestExitRectangle(t *testing.T) {
 		Presses: []f32.Point{{X: 250, Y: 450}, {X: 550, Y: 250}},
 		Handles: 8,
 		Squares: 4,
-		Drag:    [2]f32.Point{{X: 400, Y: 350}, {X: 460, Y: 380}},
+		Drag:    [2]f32.Point{{X: 400, Y: 350}, {X: 460, Y: 380}}, // inside: selected, it is a hit
 		Browser: "drawn",
+		On:      f32.Point{X: 400, Y: 250}, // its top side
 		Beside:  f32.Point{X: 250},
 	})
 }
@@ -38,8 +40,9 @@ func TestExitDateRange(t *testing.T) {
 		ID:      "daterange",
 		Presses: []f32.Point{{X: 250, Y: 450}, {X: 550, Y: 250}},
 		Handles: 2,
-		Drag:    [2]f32.Point{{X: 400, Y: 350}, {X: 460, Y: 380}},
+		Drag:    [2]f32.Point{{X: 400, Y: 350}, {X: 460, Y: 380}}, // on its arrow
 		Browser: "skipped",
+		On:      f32.Point{X: 400, Y: 350}, // its arrow, across the middle
 		Beside:  f32.Point{X: 250},
 	})
 }

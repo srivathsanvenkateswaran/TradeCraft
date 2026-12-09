@@ -120,6 +120,8 @@ const (
 	ShapeNS                   // over a square handle on a top or bottom edge
 	ShapeEW                   // over a square handle on a side
 	ShapeText                 // over "Add text"
+	ShapeNWSE                 // over a box's top left or bottom right corner
+	ShapeNESW                 // over a box's top right or bottom left corner
 )
 
 // Handle is a place a drawing's point or size is dragged by. Its index among its drawing's handles is the
