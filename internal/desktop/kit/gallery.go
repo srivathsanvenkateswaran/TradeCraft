@@ -515,8 +515,8 @@ func (g *GalleryPage) lists() layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions { return g.rows(gtx, rows) }
 }
 
-// menus is the page with the menus. Its first button opens one below itself, with a header, a ticked row,
-// a picked row and shortcuts, and the select beside it a list; under them is a right-click menu drawn open. The second column has menus as they are drawn
+// menus is the page with the menus. A right-click menu drawn open is first; under it a button opens one below
+// itself, with a header, a ticked row, a picked row and shortcuts, and the select beside it a list. The second column has menus as they are drawn
 // when open, with the pointer on a row: one with stars, one with icons and one with switches. Under them are
 // the selects of a form and switches on their own.
 func (g *GalleryPage) menus() layout.Widget {
@@ -578,9 +578,10 @@ func (g *GalleryPage) menus() layout.Widget {
 		return func(gtx layout.Context) layout.Dimensions { return s.Layout(gtx, g.th) }
 	}
 	options := []string{"Candles", "Bars", "Line"}
+	// The right-click menu is above the button, whose menu opens down over what is under it.
 	left := []galleryRow{
-		{"Opens one", 2, []layout.Widget{opener, sel(&Select{Options: options, Kind: Bar})}},
 		{"Right click", 24, []layout.Widget{menu(context, 6)}},
+		{"Opens one", 2, []layout.Widget{opener, sel(&Select{Options: options, Kind: Bar})}},
 	}
 	toggle := func(s *Switch) layout.Widget {
 		return func(gtx layout.Context) layout.Dimensions {
