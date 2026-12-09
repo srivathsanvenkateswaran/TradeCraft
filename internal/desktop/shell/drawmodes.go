@@ -236,7 +236,7 @@ func (s *Shell) hideItem() barItem {
 	s.prefs.view(func(p *Prefs) { on = p.Draw.HideAll })
 	b := s.bar.button("hide")
 	b.On, b.Icon = on, icons.Eye
-	b.Tip = kit.Tip{Name: "Hide all drawings", Keys: hideAllKeys(s.cfg.GOOS),
+	b.Tip = kit.Tip{Name: "Hide all drawings", Keys: s.keysOf(hideAllKeys),
 		Desc: "Hides all drawings so you see the bare chart; click again to bring them back."}
 	if on {
 		b.Icon, b.Tip.Name = icons.EyeOff, "Show all drawings"

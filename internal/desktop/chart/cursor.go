@@ -10,7 +10,6 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 
-	"tradecraft/internal/desktop/drawings"
 	"tradecraft/internal/desktop/icons"
 )
 
@@ -36,13 +35,6 @@ const (
 	cursorEraser    = 28
 	// The Eraser's tip, in its icon's box: the pointer is there.
 	cursorEraserTipX, cursorEraserTipY = 9.5, 20.5
-)
-
-// The Eraser's reach (measurements 30.2, a pointer over a Trendline): a body within half its line's width
-// and 3 dp, a handle within 8 dp of its middle.
-const (
-	eraseBodyReach   = 3.0
-	eraseHandleReach = 8.0
 )
 
 // pointerMode is the chart's state of the pointer's mode.
@@ -114,9 +106,11 @@ func (c *Chart) drawPointer(gtx layout.Context, f *frame) {
 }
 
 // erasePress is a press of the Eraser at pos: on a drawing that isn't locked it reports DrawErased and the
-// chart doesn't pan; elsewhere, and on a locked drawing, it pans (spec 1.2; (P) until measured on drawings).
+// chart doesn't pan; elsewhere, and on a locked drawing, it pans (spec 1.2; (P) until measured on drawings). A
+// drawing is taken where a press would select it: a body within half its width and 3 dp, a handle within
+// 8 dp (30.2, hitAt).
 func (c *Chart) erasePress(pos f32.Point) bool {
-	i, ok := c.eraserHit(pos)
+	i, _, ok := c.hitAt(pos)
 	if !ok {
 		return false
 	}
@@ -126,32 +120,6 @@ func (c *Chart) erasePress(pos f32.Point) bool {
 	}
 	c.emit(DrawingEvent{Act: DrawErased, ID: dr.ID()})
 	return true
-}
-
-// eraserHit is the drawing the Eraser is on at pos, top first: one of its handles within 8 dp, or a body line
-// within half its width and 3 dp, or inside a body fill or label (30.2).
-func (c *Chart) eraserHit(pos f32.Point) (int, bool) {
-	d := &c.draw
-	if !c.inPricePlot(pos) || !d.ok || c.drawIn.mode.HideAll {
-		return 0, false
-	}
-	at := c.dp(pos)
-	n := min(len(d.shown), len(d.scenes), len(d.handles))
-	for k := n - 1; k >= 0; k-- {
-		if d.shown[k] == &d.preview || d.shown[k].ID() == "" {
-			continue
-		}
-		width := 0.0
-		for _, l := range d.scenes[k].Lines {
-			if l.Body {
-				width = max(width, l.Width)
-			}
-		}
-		if drawings.HitHandle(d.handles[k], at, eraseHandleReach) >= 0 || drawings.Hit(&d.scenes[k], at, width/2+eraseBodyReach) {
-			return k, true
-		}
-	}
-	return 0, false
 }
 
 // Toggles is what SetDrawMode set last.

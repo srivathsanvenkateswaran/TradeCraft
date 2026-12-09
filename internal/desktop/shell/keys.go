@@ -24,6 +24,7 @@ const (
 	cmdIndicators                // the Indicators dialog
 	cmdGoTo                      // the Go to dialog
 	cmdUndo                      // the drawings' undo stack: back (undo.go)
+	cmdHideAll                   // the drawing column's Hide: all drawings hidden, or shown again (drawmodes.go)
 	cmdRedo                      // and forth
 )
 
@@ -43,6 +44,9 @@ var bindings = []struct {
 	// key.ModShortcut is the system's: ⌘ on a Mac and Ctrl elsewhere, by Config.GOOS (keysOf).
 	{kit.Shortcut{Mods: key.ModShortcut, Key: "Z"}, cmdUndo, true},
 	{kit.Shortcut{Mods: key.ModShortcut, Key: "Y"}, cmdRedo, true},
+	// ⌘⌥H, Ctrl+Alt+H elsewhere (measurements 12 and 24.3). In a page a Mac may keep it for Hide Others
+	// (Task D69).
+	{hideAllKeys, cmdHideAll, true},
 }
 
 // keysOf is a binding's shortcut on the system the shell is for: key.ModShortcut, which Gio fixes when the
@@ -141,7 +145,6 @@ func (s *Shell) keyFilters() []event.Filter {
 	}
 	fs = append(fs, key.Filter{Name: key.NameLeftArrow}, key.Filter{Name: key.NameRightArrow})
 	fs = append(fs, drawKeyFilters()...)
-	fs = append(fs, s.columnKeyFilters()...)
 	// When ⌥ goes up before the letter, macOS sends the letter's release without ⌥, which the shortcut's
 	// filter doesn't match. The release of ⌥ ends the press then.
 	fs = append(fs, key.Filter{Name: key.NameAlt, Optional: key.ModAlt | key.ModCtrl | key.ModShift | key.ModCommand | key.ModSuper})
@@ -259,6 +262,8 @@ func (s *Shell) run(c command) {
 		s.undo()
 	case cmdRedo:
 		s.redo()
+	case cmdHideAll:
+		s.toggleHideAll()
 	}
 }
 

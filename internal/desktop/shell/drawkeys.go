@@ -57,22 +57,9 @@ func drawKeyFilters() []event.Filter {
 	return fs
 }
 
-// hideAllKeys is Hide all's shortcut on goos: ⌘⌥H on a Mac (measurements 12 and 24.3), Ctrl+Alt+H
-// elsewhere. As undo's, it names ⌘ itself rather than key.ModShortcut, so that a page on a Mac has it too. In
-// a page goos is the visitor's system.
-func hideAllKeys(goos string) kit.Shortcut {
-	mods := key.ModCtrl | key.ModAlt
-	if goos == "darwin" || goos == "ios" {
-		mods = key.ModCommand | key.ModAlt
-	}
-	return kit.Shortcut{Mods: mods, Key: "H"}
-}
-
-// columnKeyFilters is what readKeys reads for the drawing column: Hide all.
-func (s *Shell) columnKeyFilters() []event.Filter {
-	h := hideAllKeys(s.cfg.GOOS)
-	return []event.Filter{key.Filter{Name: key.Name(h.Key), Required: h.Mods}}
-}
+// hideAllKeys is Hide all's shortcut, a row of bindings: key.ModShortcut is ⌘ on a Mac and Ctrl elsewhere
+// (keysOf).
+var hideAllKeys = kit.Shortcut{Mods: key.ModShortcut | key.ModAlt, Key: "H"}
 
 // PageHasAltShift is whether ⌥⇧ with letter, one of A to Z, is a shortcut of the app's in a page: ⌥⇧R arms
 // Rectangle once it is built.
@@ -87,13 +74,6 @@ func PageHasAltShift(letter string) bool {
 
 // drawKey does what a press of e asks of the drawings, and reports whether it was one of their keys.
 func (s *Shell) drawKey(e key.Event) bool {
-	if h := hideAllKeys(s.cfg.GOOS); e.Name == key.Name(h.Key) && e.Modifiers == h.Mods {
-		if e.Name != s.keys.held {
-			s.keys.held = e.Name
-			s.toggleHideAll()
-		}
-		return true
-	}
 	switch {
 	case e.Modifiers != 0:
 	case e.Name == key.NameDeleteBackward || e.Name == key.NameDeleteForward:
