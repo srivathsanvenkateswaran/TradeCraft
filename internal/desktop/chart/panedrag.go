@@ -108,7 +108,9 @@ func (c *Chart) handleSeparators(gtx layout.Context) {
 		switch e.Kind {
 		case pointer.Press:
 			k, on := c.sepAt(e.Position)
-			if !on || !startsDrag(e) || s.drag.on || len(c.paneHs) < k+2 {
+			// A right click or a Mac's Ctrl-click on the line moves nothing. TradingView's menu there, if it has
+			// one, wasn't measured (P).
+			if !on || c.asksForMenu(e) || !startsDrag(e) || s.drag.on || len(c.paneHs) < k+2 {
 				continue
 			}
 			s.drag = sepDrag{on: true, k: k, id: e.PointerID, from: e.Position.Y, hs: slices.Clone(c.paneHs), before: c.Scales()}
@@ -209,6 +211,11 @@ func (c *Chart) handlePaneAxes(gtx layout.Context) {
 		switch e.Kind {
 		case pointer.Press:
 			k, on := c.paneAxisAt(e.Position)
+			if on && c.asksForMenu(e) && !a.on {
+				// That pane's scale menu: a right click, or a Mac's Ctrl-click, which stretches nothing.
+				c.emit(DrawingEvent{Act: PriceAxisMenu, Pane: k + 1, At: image.Pt(int(e.Position.X), int(e.Position.Y))})
+				continue
+			}
 			if !on || !startsDrag(e) || a.on {
 				continue
 			}

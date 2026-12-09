@@ -38,7 +38,7 @@ const (
 	// ChartMenu is a right press on the price pane beside any drawing: the chart's menu at At, for the price
 	// Price there, which Label writes as the price axis does in prices (Task D60).
 	ChartMenu
-	PriceAxisMenu // a right press on the price axis, at At
+	PriceAxisMenu // a right press on the price axis, at At, on the part of pane Pane
 	TimeAxisMenu  // a right press on the time axis, at At
 	// PlusClicked is a click on the crosshair's plus button: a line at Price, at At, the button's middle at the
 	// price pane's right edge (Task D63).
@@ -59,6 +59,8 @@ type DrawingEvent struct {
 	At      image.Point
 	Rect    image.Rectangle
 	Price   float64 // ChartMenu's and PlusClicked's
+	// Pane is PriceAxisMenu's: 0 for the price pane's part of the axis, k+1 for indicator pane k's.
+	Pane int
 	// ScalesBefore and ScalesAfter are ScaleDragged's.
 	ScalesBefore, ScalesAfter ScaleState
 }

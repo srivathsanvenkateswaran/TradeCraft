@@ -293,6 +293,14 @@ func (c *Chart) clickScale(t scaleTarget) {
 	}
 }
 
+// TogglePaneScale is what a click on indicator pane k's A or L does, k numbered as ScaleButton's pane (1 for the
+// first): its scale menu's rows (Task D60's PriceAxisMenu with Pane).
+func (c *Chart) TogglePaneScale(pane int, act ScaleAct) {
+	if pane > 0 && pane <= len(c.last.panes) {
+		c.clickPaneScale(&c.last.panes[pane-1], act)
+	}
+}
+
 // clickPaneScale is a click on a button of the indicator pane p: L turns its log scale on or off and keeps
 // a fixed range in the new units, A fixes the range it shows or lets it fit again.
 func (c *Chart) clickPaneScale(p *paneFrame, act ScaleAct) {

@@ -572,3 +572,45 @@ func TestARightPressOnTheAxes(t *testing.T) {
 		t.Errorf("a right drag on an axis stretched it: spacing %v, auto %v", c.Spacing(), c.AutoScale())
 	}
 }
+
+// With CtrlClickMenu, as on a Mac, a Ctrl-click on an axis asks for its menu as a right click does, and drags
+// nothing: not the axes, not an indicator pane's axis, not the line between panes. Off a Mac a Ctrl-drag of the
+// price axis stretches it as before.
+func TestACtrlClickOnTheAxesAsksForTheirMenus(t *testing.T) {
+	m := paneMouse(t)
+	c := m.c
+	c.CtrlClickMenu = true
+	c.DrawingEvents()
+	spacing, auto, hs := c.Spacing(), c.AutoScale(), heights(c)
+	p := c.last.panes[0].rect
+	for _, tc := range []struct {
+		x, y float32
+		want DrawAct
+		pane int
+	}{{axisX, 200, PriceAxisMenu, 0}, {400, axisY, TimeAxisMenu, 0}, {axisX, float32(p.Min.Y + p.Dy()/3), PriceAxisMenu, 1}} {
+		m.sendMods(pointer.Press, pointer.ButtonPrimary, tc.x, tc.y, key.ModCtrl)
+		m.sendMods(pointer.Move, pointer.ButtonPrimary, tc.x-60, tc.y+60, key.ModCtrl)
+		m.sendMods(pointer.Release, 0, tc.x-60, tc.y+60, key.ModCtrl)
+		evs := c.DrawingEvents()
+		if len(evs) != 1 || evs[0].Act != tc.want || evs[0].Pane != tc.pane || evs[0].At != image.Pt(int(tc.x), int(tc.y)) {
+			t.Errorf("a Ctrl-click at %v, %v: %+v", tc.x, tc.y, evs)
+		}
+	}
+	y := m.sepY(0)
+	m.sendMods(pointer.Press, pointer.ButtonPrimary, 400, y, key.ModCtrl)
+	m.sendMods(pointer.Move, pointer.ButtonPrimary, 400, y-80, key.ModCtrl)
+	m.sendMods(pointer.Release, 0, 400, y-80, key.ModCtrl)
+	if evs := c.DrawingEvents(); len(evs) != 0 {
+		t.Errorf("a Ctrl-drag of the line between panes: %+v", evs)
+	}
+	if c.Spacing() != spacing || c.AutoScale() != auto || !c.ScaleOn(1, ScaleAuto) || heights(c)[0] != hs[0] {
+		t.Errorf("a Ctrl-drag moved something: spacing %v, auto %v, RSI's fit %v, heights %v (%v)", c.Spacing(), c.AutoScale(), c.ScaleOn(1, ScaleAuto), heights(c), hs)
+	}
+	c.CtrlClickMenu = false
+	m.sendMods(pointer.Press, pointer.ButtonPrimary, axisX, 200, key.ModCtrl)
+	m.sendMods(pointer.Move, pointer.ButtonPrimary, axisX, 260, key.ModCtrl)
+	m.sendMods(pointer.Release, 0, axisX, 260, key.ModCtrl)
+	if c.AutoScale() {
+		t.Error("off a Mac a Ctrl-drag of the price axis didn't stretch it")
+	}
+}

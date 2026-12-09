@@ -6,6 +6,7 @@ import (
 	"gioui.org/io/key"
 	"gioui.org/unit"
 
+	"tradecraft/internal/desktop/chart"
 	"tradecraft/internal/desktop/chart/scale"
 	"tradecraft/internal/desktop/icons"
 	"tradecraft/internal/desktop/kit"
@@ -37,8 +38,13 @@ const (
 	menuMoreSets = "More settings…"
 )
 
-// openScaleMenu is a right click on the price axis at at, a place in the chart in px.
-func (s *Shell) openScaleMenu(at image.Point) {
+// openScaleMenu is a right click on the price axis at at, a place in the chart in px, on the part of pane
+// (0 for the price pane, k+1 for indicator pane k).
+func (s *Shell) openScaleMenu(at image.Point, pane int) {
+	if pane > 0 {
+		s.openPaneScaleMenu(at, pane)
+		return
+	}
 	c := s.chart
 	mode := c.Mode()
 	alt := func(k string) kit.Shortcut { return kit.Shortcut{Mods: key.ModAlt, Key: k} }
@@ -108,4 +114,32 @@ func (s *Shell) togglePlusButton() {
 		}
 		return true
 	})
+}
+
+// openPaneScaleMenu is a right click on indicator pane's part of the price axis. Such a pane's scale has what
+// its A and L buttons set, so its menu has those rows: Auto, and Regular and Logarithmic as a pick-one group,
+// then More settings…. TradingView's menu there wasn't measured (P). Each change is an undo entry.
+func (s *Shell) openPaneScaleMenu(at image.Point, pane int) {
+	c := s.chart
+	log := c.ScaleOn(pane, chart.ScaleLog)
+	items := []kit.MenuItem{
+		{Label: menuAuto, Checked: c.ScaleOn(pane, chart.ScaleAuto)},
+		{},
+		{Label: menuRegular, Radio: true, Checked: !log},
+		{Label: menuLog, Radio: true, Checked: log},
+		{},
+		{Label: menuMoreSets, Icon: icons.Settings},
+	}
+	toggle := func(label string, act chart.ScaleAct) func() {
+		return func() { s.viewEdit(label, func() { c.TogglePaneScale(pane, act) }) }
+	}
+	logTo := func(on bool) func() {
+		return func() {
+			if c.ScaleOn(pane, chart.ScaleLog) != on {
+				toggle(modeLabels[map[bool]scale.Mode{true: scale.Log, false: scale.Normal}[on]], chart.ScaleLog)()
+			}
+		}
+	}
+	acts := []func(){toggle(undoAuto, chart.ScaleAuto), nil, logTo(false), logTo(true), nil, s.openChartSettings}
+	s.openChartMenuAt(priceScaleMenu, scaleMenuWidth, items, acts, at)
 }

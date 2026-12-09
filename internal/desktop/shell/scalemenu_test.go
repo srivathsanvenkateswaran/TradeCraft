@@ -9,6 +9,7 @@ import (
 
 	"gioui.org/io/key"
 
+	"tradecraft/internal/desktop/chart"
 	"tradecraft/internal/desktop/chart/scale"
 	"tradecraft/internal/desktop/kit"
 )
@@ -186,5 +187,53 @@ func TestMoreSettingsOpensSettings(t *testing.T) {
 	ts.w.Frame()
 	if !ts.chartSettings.dialog.IsOpen(&ts.host) {
 		t.Error("More settings… didn't open the chart's Settings")
+	}
+}
+
+// On a Mac, in the window and in the page, a Ctrl-click on the price axis or the time axis opens its menu, and
+// moves nothing (the shell's tests run with GOOS darwin, natively and in Node).
+func TestACtrlClickOpensTheScaleMenus(t *testing.T) {
+	ts, _ := drawShell(t)
+	r := ts.regions.chart
+	n := ts.undos.Len()
+	ts.w.ClickWith(float32(r.Max.X-20), float32(r.Min.Y+200), key.ModCtrl)
+	ts.w.Frame()
+	if got := ts.chartMenuLabels(); len(got) == 0 || got[0] != menuAuto || !ts.chart.AutoScale() || ts.undos.Len() != n {
+		t.Errorf("a Ctrl-click on the price axis: the menu %q, auto %v, %d entries", got, ts.chart.AutoScale(), ts.undos.Len()-n)
+	}
+	ts.w.Press(key.NameEscape, 0)
+	ts.w.ClickWith(float32(r.Min.X+300), float32(r.Max.Y-10), key.ModCtrl)
+	ts.w.Frame()
+	if got := ts.chartMenuLabels(); len(got) == 0 || got[0] != menuTimeZone {
+		t.Errorf("a Ctrl-click on the time axis: the menu %q", got)
+	}
+}
+
+// A right click on an indicator pane's part of the axis opens that pane's scale menu: Auto, Regular and
+// Logarithmic, More settings…. Its rows change that pane's scale alone, each an undo entry (P).
+func TestAPanesScaleMenu(t *testing.T) {
+	ts, _ := rsiShell(t, &memPrefs{})
+	waitForStudies(t, ts)
+	r := ts.regions.chart
+	ts.w.RightClick(float32(r.Max.X-20), float32(r.Max.Y-60))
+	ts.w.Frame()
+	want := []string{menuAuto, "", menuRegular, menuLog, "", menuMoreSets}
+	if got := ts.chartMenuLabels(); !slices.Equal(got, want) {
+		t.Fatalf("the rows are %q", got)
+	}
+	n := ts.undos.Len()
+	ts.clickButton(t, menuLog)
+	if !ts.chart.ScaleOn(1, chart.ScaleLog) || ts.chart.Mode() != scale.Normal || ts.undos.Len() != n+1 {
+		t.Errorf("Logarithmic: the pane's log %v, the price pane's mode %v, %d entries", ts.chart.ScaleOn(1, chart.ScaleLog), ts.chart.Mode(), ts.undos.Len()-n)
+	}
+	ts.undo()
+	ts.w.Frame()
+	if ts.chart.ScaleOn(1, chart.ScaleLog) {
+		t.Error("⌘Z left the pane's log on")
+	}
+	ts.w.ClickWith(float32(r.Max.X-20), float32(r.Max.Y-60), key.ModCtrl)
+	ts.w.Frame()
+	if got := ts.chartMenuLabels(); !slices.Equal(got, want) {
+		t.Errorf("a Ctrl-click on the pane's axis: the rows are %q", got)
 	}
 }
