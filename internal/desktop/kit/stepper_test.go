@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
 
@@ -37,6 +38,13 @@ func TestStepper(t *testing.T) {
 		}
 		if !f.Hovered() {
 			t.Errorf("at %v×: the field doesn't know the pointer is on it", scale)
+		}
+		if c := w.Cursor(); c != pointer.CursorText {
+			t.Errorf("at %v×: the cursor over the number is %v", scale, c)
+		}
+		w.Move(px(106), px(20))
+		if c := w.Cursor(); c != pointer.CursorDefault {
+			t.Errorf("at %v×: the cursor over a step button is %v", scale, c)
 		}
 		steps := func() (n int) {
 			w.do(func(gtx layout.Context) { n = f.Stepped(gtx) })

@@ -414,7 +414,6 @@ func (b *Button) reach(gtx layout.Context, size image.Point) clip.Stack {
 		inner.Pop()
 	default:
 		event.Op(gtx.Ops, b)
-		pointer.CursorPointer.Add(gtx.Ops)
 	}
 	return area
 }

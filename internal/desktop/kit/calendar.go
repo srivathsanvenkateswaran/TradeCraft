@@ -616,11 +616,6 @@ func (c *Calendar) Layout(gtx layout.Context, th *Theme, today time.Time) layout
 		area := clip.Rect(grid).Push(gtx.Ops)
 		event.Op(gtx.Ops, c)
 		area.Pop()
-		if i := c.hover; i >= 0 && c.allowed(c.cell(i)) {
-			area := clip.Rect(c.rect(i)).Push(gtx.Ops)
-			pointer.CursorPointer.Add(gtx.Ops)
-			area.Pop()
-		}
 	}
 	return layout.Dimensions{Size: size}
 }

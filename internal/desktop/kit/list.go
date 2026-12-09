@@ -41,9 +41,6 @@ type List struct {
 	// SelectedFill is the selected row's fill, the theme's Hover when it isn't set. TradingView's watchlist
 	// fills the row being dragged with its colour of a selected row.
 	SelectedFill color.NRGBA
-	// Arrow is whether the rows show the arrow instead of the hand, as tradingview.com's watchlist does
-	// while one of its rows is dragged. Gio has no cursor that covers another with the arrow.
-	Arrow bool
 	// Inset is how far inside the row's sides the fill of a hovered or selected row is, and Pad how far
 	// its content is. 0 and 0 are TradingView's Indicators dialog's: the fill from side to side, the
 	// content 10 dp in. Its symbol search's rows have 12 and 20. A Table ignores both.
@@ -597,9 +594,6 @@ func (l *List) layoutRow(
 	}
 	if gtx.Enabled() {
 		event.Op(gtx.Ops, s)
-		if !s.heading && !l.Arrow {
-			pointer.CursorPointer.Add(gtx.Ops)
-		}
 		// The handler for clicks is under the content and not around it, so a button in the row hides it.
 		// Text doesn't: only handlers hide others.
 		under := clip.Rect{Max: size}.Push(gtx.Ops)

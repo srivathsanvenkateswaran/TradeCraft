@@ -670,7 +670,6 @@ func (m *Menu) row(gtx layout.Context, th *Theme, i int, style TextStyle, tickX,
 	semantic.SelectedOp(it.Picked || it.Checked || it.Trailing == TrailingSwitch && it.On).Add(gtx.Ops)
 	if !it.Disabled && gtx.Enabled() {
 		event.Op(gtx.Ops, r)
-		pointer.CursorPointer.Add(gtx.Ops)
 	}
 	if fill != th.MenuBg {
 		Fill(gtx, rect, gtx.Dp(menuRowRadius), fill)
@@ -728,7 +727,6 @@ func (m *Menu) row(gtx layout.Context, th *Theme, i int, style TextStyle, tickX,
 	semantic.SelectedOp(it.On).Add(gtx.Ops)
 	if !it.Disabled && gtx.Enabled() {
 		event.Op(gtx.Ops, &r.star)
-		pointer.CursorPointer.Add(gtx.Ops)
 	}
 	// Its colours are TradingView's (2.3 of the shell's part of the measurements): an outline in the muted
 	// colour, filled in the inverted fill's colour when on, and the picked row's text colour on that row.

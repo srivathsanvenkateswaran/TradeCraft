@@ -857,7 +857,14 @@ func (f *TextField) Layout(gtx layout.Context, th *Theme, fs *FocusSet) layout.D
 	r := image.Rectangle{Max: size}
 	defer clip.Rect(r).Push(gtx.Ops).Pop()
 	event.Op(gtx.Ops, f)
+	text := r
+	if f.stepping() { // whose buttons have the arrow
+		up, _ := f.stepRects(gtx, size)
+		text.Max.X = up.Min.X
+	}
+	area := clip.Rect(text).Push(gtx.Ops)
 	pointer.CursorText.Add(gtx.Ops)
+	area.Pop()
 	// The field has no fill, as TradingView's: what it is on shows through.
 	switch {
 	case f.Invalid:
@@ -946,7 +953,6 @@ func (f *TextField) layoutSteps(gtx layout.Context, th *Theme, size image.Point)
 		area := clip.Rect(r).Push(gtx.Ops)
 		semantic.Button.Add(gtx.Ops)
 		semantic.DescriptionOp(name).Add(gtx.Ops)
-		pointer.CursorPointer.Add(gtx.Ops)
 		side := gtx.Dp(stepChevron)
 		at := op.Offset(image.Pt(r.Min.X+(r.Dx()-side)/2, r.Min.Y+(r.Dy()-side)/2)).Push(gtx.Ops)
 		icon.Draw(gtx, stepChevron, col)

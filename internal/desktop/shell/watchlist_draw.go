@@ -50,7 +50,6 @@ func (s *Shell) layoutWatchlist(gtx layout.Context, r image.Rectangle) {
 	}
 	// What is under the pointer has its own cursor during a drag, as on tradingview.com, whose rows'
 	// is the arrow.
-	wl.table.Arrow = wl.drag.dragging
 	tgtx := gtx
 	tgtx.Constraints = layout.Exact(image.Pt(size.X, max(0, size.Y-top)))
 	tgtx.Constraints.Min.Y = 0

@@ -5,7 +5,6 @@ import (
 
 	"gioui.org/gesture"
 	"gioui.org/io/key"
-	"gioui.org/io/pointer"
 	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -233,7 +232,6 @@ func (t *Table) layoutHeader(gtx layout.Context, th *Theme, height int) {
 			semantic.Button.Add(gtx.Ops)
 			semantic.DescriptionOp(col.Title).Add(gtx.Ops)
 			t.titles[c].Add(gtx.Ops)
-			pointer.CursorPointer.Add(gtx.Ops)
 			if t.titles[c].Hovered() {
 				colour = th.Text
 			}
