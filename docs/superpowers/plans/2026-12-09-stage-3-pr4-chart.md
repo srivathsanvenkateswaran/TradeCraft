@@ -8,14 +8,14 @@
 
 **Tech Stack:** Go 1.27.1, `gioui.org v0.10.3`, the chart package's `frame`, `scale`, `display`, studies and legend.
 
-**Spec:** overview decisions 10, 11, 21 and 22, Review Focus 5; measurements 31 (Compare, Same % scale), [A] (the replay's line and what is dimmed), [P] (the synced crosshair), sections 7 (legend) and 17 (indicator panes); desktop design "Rendering and text" (a cached body per chart, the crosshair a separate layer).
+**Spec:** overview decisions 10, 11, 21 and 22, Review Focus 5; measurements 31.5 and 31.6 (a compare, Same % scale's base, the legend row), [A] (the replay's line and what is dimmed), [P] (the synced crosshair), sections 7 (legend) and 17 (indicator panes); desktop design "Rendering and text" (a cached body per chart, the crosshair a separate layer).
 
 ## Global Constraints
 
 The overview's apply. For this PR:
 
 - Branch `app/stage-3-4-chart`, cut from `main` once stage 2's PR 10 has merged.
-- Without a synced crosshair, a replay or compares, a chart builds the same ops as before: stage 1a's, 1b's and 2's golden images don't change.
+- Without a synced crosshair, a replay or compares, a chart builds the same ops as before: stage 1a's, 1b's and 2's golden images don't change, but for L55's two (`candles-dark-2x-percent` and `candles-dark-2x-indexed`), whose base becomes the first visible bar's open.
 - The synced crosshair and the replay's picking line are overlay only: `BodyBuilds` doesn't rise while they move.
 - The chart knows nothing of other charts: it is told times and prices and reports its own.
 - Times are UTC seconds without `Data.Shift`, as in `drawings.Space`.
@@ -110,6 +110,25 @@ The shell computes studies on the cut bars (Task L27); the chart draws a study's
 
 ---
 
+### Task L55: The percent and indexed scales measure from the first visible bar's open
+
+**Files:**
+- Modify: `internal/desktop/chart/frame.go` (`conv`), `modes_test.go` (`TestPercentBaseIsFirstVisibleClose` and the pan test after it, `TestBaseLineInPercentAndIndexed`), `internal/desktop/chart/testdata/golden/candles-dark-2x-percent.png` and `candles-dark-2x-indexed.png` (drawn again in CI)
+
+**Interfaces:**
+- Consumes: `disp.bars`, `frame.lo`, `scale.Conv`.
+- Produces: nothing new; `conv` keeps its signature.
+
+Stage 1a's percent scale measures from the close of the first bar in view, as Lightweight Charts does. TradingView's main series measures from the **open** of the first visible bar (measured, section 31.5: AAPL's bar 118 opened 247.975 and closed 247.99, and 0% was 247.975; the same after two pans and on a line chart). `conv` takes the first bar in view with a finite open; an open of 0 shows prices, as a close of 0 does now. Indexed to 100 takes the same base (P: TradingView's indexed scale reads the same `firstValue`, not seen on screen). For the types whose bars are built (Heikin Ashi, Renko, Kagi, point & figure, line break, range) the base is the displayed bar's open (P). The base line (`PercentBase`) moves with it. Today's browser version keeps Lightweight Charts' close: a difference listed in the pull request.
+
+- [ ] **Step 1: Write the failing tests:** `TestPercentBaseIsFirstVisibleOpen` (the old test renamed: on bars whose opens and closes differ, panned three ways, the base is the first visible bar's open in percent and in indexed); `TestABarWithoutAnOpenIsPassedOver`; `TestAZeroOpenShowsPrices`; `TestBaseLineInPercentAndIndexed` (at the open's y); the pan test after `TestPercentBaseIsFirstVisibleClose` reads `Open`.
+- [ ] **Step 2: Run** `go test ./internal/desktop/chart/ -run 'PercentBase|WithoutAnOpen|ZeroOpen|BaseLine'`. Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** `go test ./internal/desktop/chart/...`; draw `candles-dark-2x-percent` and `candles-dark-2x-indexed` again in CI and look at both (the axis labels move by the first bar's open to close; nothing else changes). Expected: PASS with those two images new and every other golden image the same.
+- [ ] **Step 5: Commit** `git commit -m "Chart: the percent and indexed scales measure from the first visible bar's open, as TradingView's do"`
+
+---
+
 ### Task L15: Compare series
 
 **Files:**
@@ -138,18 +157,17 @@ type CompareSeries struct {
 }
 // SetCompares replaces the chart's compare series; ver changes when they do.
 func (c *Chart) SetCompares(cs []CompareSeries, ver uint64)
-// LegendEvent gains a compare row's buttons: LegendCompare with Symbol and the button (eye, settings,
-// remove, more, as section 31 has them).
+// LegendEvent gains a compare row's buttons: LegendCompare with Symbol and the button: Hide, Settings,
+// Remove, More, in that order (measured, section 31.6).
 ```
 
-Rules: a compare's value at a chart bar is the close of its last bar that opened at or before that bar's time, none before its first bar, and none when its last bar is older than the chart bar by more than one of its bar steps (so a stock's weekend shows a gap, not a flat line) (P). With any series on `ComparePercent`, the price scale is in percent mode while it lasts, as the browser does, and each series' percent is from its own value at the first visible bar (31, until then the first visible bar). A compare is drawn on the cut bars in replay.
+Rules: a compare's value at a chart bar is the close of its last bar that opened at or before that bar's time, none before its first bar, and none when its last bar is older than the chart bar by more than one of its bar steps (so a stock's weekend shows a gap, not a flat line) (P). With any series on `ComparePercent`, the price scale is in percent mode while it lasts, as the browser does. The chart's series measures from its first visible bar's open (L55), and each compare from its own close at the first visible bar (measured, section 31.5: MSFT's 0% was its close 476.12, not its open 476.905). A compare is a line, 2 dp wide by default, solid, from the close, with no price line and with its last value's label on the price scale in its colour (measured, section 31.5); with `Look.SymbolLabels` on, that label carries its symbol name (P: the name before the value, not seen drawn). Its legend row (measured, section 31.6): 24 dp high under the series' row; the symbol's name, then its exchange, in the legend's text colour, then one value, its change from its 0% to the hovered bar (the last bar when none), with two decimals, `%`, U+2212 for a minus and no plus, in its colour ("0.16%", "−13.50%"); TradeCraft has no symbol logos, so the row starts with the name. Under the pointer the title part takes the pane's fill with radius 4 0 0 4, and Hide, Settings, Remove and More appear after it, 28 × 22 dp each with 18 dp icons, on that fill; More's tooltip is "More". A compare is drawn on the cut bars in replay.
 
-- [ ] **Step 1: Read section 31's compare rows** and set the default width, the legend row and the base.
-- [ ] **Step 2: Write the failing tests:** `TestCompareAlignsByTime` (a 24 × 7 crypto chart and a stock series with nights and weekends: values only where the stock has a bar, gaps where it doesn't); `TestComparePercentPutsTheScaleInPercent` (and back after `SetCompares(nil)`); `TestPercentFromTheFirstVisibleBar` (each series reads 0% there); `TestComparePriceHasItsOwnScale` (a left axis with its labels); `TestComparePaneAddsAPane`; `TestAHiddenCompareIsntDrawn`; `TestACompareRowInTheLegend` (its symbol, colour and value at the hovered bar; "—" where it has none); `TestACompareErrorInTheLegend`; `TestCompareButtonsSendEvents`; `TestComparesInReplayStopAtTheCut`; `TestNoComparesNoOps` (ops equal to before).
-- [ ] **Step 3: Run** `go test ./internal/desktop/chart/ -run 'Compare|PercentFrom'`. Expected: FAIL.
-- [ ] **Step 4: Implement.**
-- [ ] **Step 5: Run** `go test ./internal/desktop/chart/...`. Expected: PASS.
-- [ ] **Step 6: Commit** `git commit -m "Chart: compare series on the same % scale, their own scale, or their own pane"`
+- [ ] **Step 1: Write the failing tests:** `TestCompareAlignsByTime` (a 24 × 7 crypto chart and a stock series with nights and weekends: values only where the stock has a bar, gaps where it doesn't); `TestComparePercentPutsTheScaleInPercent` (and back after `SetCompares(nil)`); `TestACompareMeasuresFromItsFirstVisibleClose` (on bars whose opens and closes differ; the chart's series from its open, L55); `TestComparePriceHasItsOwnScale` (a left axis with its labels); `TestComparePaneAddsAPane`; `TestAHiddenCompareIsntDrawn`; `TestACompareRowInTheLegend` (its name, exchange and change at the hovered bar in its colour, `0.16%` and `−13.50%` as written; "—" where it has none); `TestTheCompareRowsButtonsOnHover` (Hide, Settings, Remove, More, 28 × 22 dp, on the pane's fill); `TestADefaultCompareIsTwoDpSolid`; `TestTheSymbolLabelCarriesTheName` (with `Look.SymbolLabels`); `TestACompareErrorInTheLegend`; `TestCompareButtonsSendEvents`; `TestComparesInReplayStopAtTheCut`; `TestNoComparesNoOps` (ops equal to before).
+- [ ] **Step 2: Run** `go test ./internal/desktop/chart/ -run 'Compare|SymbolLabel'`. Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** `go test ./internal/desktop/chart/...`. Expected: PASS.
+- [ ] **Step 5: Commit** `git commit -m "Chart: compare series on the same % scale, their own scale, or their own pane"`
 
 ---
 
@@ -168,7 +186,7 @@ At 1280 × 800 a 4 × 4 grid gives each chart about 290 × 170 dp after the head
 - [ ] **Step 1: Write the failing tests:** `TestASixteenthHasNoOverlap` (at 290 × 170 and 200 × 120: the legend, the axes, the last-price label and the scale buttons don't overlap, by their rectangles); `TestTheLegendFoldsInASmallChart`; `TestTheMessageFitsASmallChart`; `TestAChartOfZeroSizeDrawsNothing`; goldens: a synced crosshair, a replay cut with the picking line, the three compare scales, a 290 × 170 chart with two indicators, each in both themes at 1× and 2×.
 - [ ] **Step 2: Run** `go test ./internal/desktop/chart/ -run 'Sixteenth|Folds|MessageFits|ZeroSize'`. Expected: FAIL.
 - [ ] **Step 3: Implement,** and draw the goldens in CI, look at each, commit them.
-- [ ] **Step 4: Compare** a small chart, Same % scale and the replay line with tradingview.com in both themes at 1280 × 800 (31, [A]); list what differs in the pull request.
+- [ ] **Step 4: Compare** a small chart, Same % scale and the replay line with tradingview.com in both themes at 1280 × 800 (31.5, [A]); list what differs in the pull request.
 - [ ] **Step 5: Commit** `git commit -m "Chart: lay out in a sixteenth of the window; golden images for sync, replay and compare"`
 
 ---
@@ -184,4 +202,4 @@ At 1280 × 800 a 4 × 4 grid gives each chart about 290 × 170 dp after the head
 ## Self-review notes
 
 - **Checked in the code:** `drawOverlay`, `crosshairMarker`, `priceTag` and `timeTag` in `overlay.go`; `legendRows`, `legendMain` and `legendKey` in `legend.go`; `Study`, `Series`, `SetStudies`, `drawsOn` and `studySpan` in `study.go`; `scale.Percent` and `ToPercent`; `ShowTimeRange`, `SetLogicalRange`, `Spacing`, `RightOffset`, `BodyBuilds`; `rebuild` for the types built from all bars.
-- **Left open on purpose:** the replay line's look and what is dimmed ([A], L14 Step 1); a compare's legend buttons (31, L15 Step 1).
+- **Left open on purpose:** the replay line's look and what is dimmed ([A], L14 Step 1). A compare's legend row and buttons, its width and the percent base are measured (section 31.5 and 31.6); how the symbol label looks is not.

@@ -8,7 +8,7 @@
 
 **Tech Stack:** Go 1.27.1, the shell's slots (PR 5), the chart's sync calls (PR 4).
 
-**Spec:** overview decisions 5, 21 and 22, H5 ("How to sync the charts of my layout?": groups of charts by an emoji tag), "Performance budgets"; measurements 31 (the switches' hints), [P] (what each does in a grid), 9.1 (range tabs), 9.2 (Go to); `web/js/app.js` `setSymbol` and `syncCrosshair` (what the browser does with its two switches).
+**Spec:** overview decisions 5, 21 and 22, H5 ("How to sync the charts of my layout?": groups of charts by an emoji tag), "Performance budgets"; measurements 31.3 (the switches, their hints and defaults), [P] (what each does in a grid), 9.1 (range tabs), 9.2 (Go to); `web/js/app.js` `setSymbol` and `syncCrosshair` (what the browser does with its two switches).
 
 ## Global Constraints
 
@@ -67,10 +67,10 @@ func (s *Shell) setSyncGroup(sl *slot, tag string)
 - Consumes: `Chart.CrosshairAt`, `ShowCrosshairAt`, `HideSyncedCrosshair`.
 - Produces: `func (s *Shell) syncCrosshair(gtx layout.Context)`.
 
-The chart under the pointer is the source; every other chart of the layout shows its time, with the price only when it has the same symbol (decision 21, until [P]); when the pointer leaves the charts, every synced crosshair goes. One frame is asked for when what is shown changed.
+Crosshair sync is on in a layout whose `sync` doesn't say (measured, section 31.3; `layouts.SyncFlags`). The chart under the pointer is the source; every other chart of the layout shows its time, with the price only when it has the same symbol (decision 21, until [P]); when the pointer leaves the charts, every synced crosshair goes. One frame is asked for when what is shown changed.
 
 - [ ] **Step 1: Read [P]'s crosshair row.**
-- [ ] **Step 2: Write the failing tests:** `TestCrosshairSyncShowsTheTimeElsewhere`; `TestCrosshairPriceOnlyOnTheSameSymbol`; `TestCrosshairSyncOffShowsNothing`; `TestLeavingTheChartsHidesThem`; `TestASyncedCrosshairRebuildsNoBody` (16 charts, 30 pointer moves: every `BodyBuilds` unchanged); `TestNoFrameWhenNothingMoved`.
+- [ ] **Step 2: Write the failing tests:** `TestCrosshairSyncShowsTheTimeElsewhere`; `TestCrosshairSyncIsOnByDefault` (a four-chart layout without `sync`: the pointer over one shows the others' crosshairs); `TestCrosshairPriceOnlyOnTheSameSymbol`; `TestCrosshairSyncOffShowsNothing`; `TestLeavingTheChartsHidesThem`; `TestASyncedCrosshairRebuildsNoBody` (16 charts, 30 pointer moves: every `BodyBuilds` unchanged); `TestNoFrameWhenNothingMoved`.
 - [ ] **Step 3: Run** `go test ./internal/desktop/shell/ -run 'CrosshairSync|CrosshairPrice|LeavingTheCharts|SyncedCrosshair|NoFrameWhen'`. Expected: FAIL.
 - [ ] **Step 4: Implement.**
 - [ ] **Step 5: Run** the package. Expected: PASS.

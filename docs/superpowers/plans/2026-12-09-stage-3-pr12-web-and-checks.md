@@ -21,7 +21,7 @@ The overview's apply. For this PR:
 ## Review Focus
 
 - **Sixteen charts in a page and the browser's six connections to a host.** Each chart that polls through the server and the state's event stream share them. Expected: polls queue and none starves the event stream; a chart's live price is at most one poll period late with 16 charts (P). Task L49 `TestSixteenPollingChartsKeepTheEventStream`.
-- **The browser's own keys.** `⌘S` would save the page, `.` is typed nowhere, `⌥↵` may be the browser's. Expected: as TradingView's page does (31's keys, 26's method). Task L48 `TestCmdSIsTheLayoutsInThePage`.
+- **The browser's own keys.** `⌘S` would save the page, `.` is typed nowhere, `⌥↵` may be the browser's. Expected: as TradingView's page does (section 31.7's keys, 26's method). Task L48 `TestCmdSIsTheLayoutsInThePage`.
 - **Today's browser version on a file with a grid it doesn't have.** Expected: with L12's patch it knows every grid's count, shows that many charts in its nearest grid and keeps them; only a grid id newer than this stage's (count unknown, so one chart) makes its next save drop the panes beyond the first, and that save goes to its own layout through the header. Task L50 `TestTheBrowserOnAFiveChartLayout`, `TestTheBrowserOnAnUnknownGrid`.
 - **Today's browser version left open across a layout opened elsewhere.** Expected: its next save lands in the layout it loaded, never the one opened since; an older cached script without the header gets the 409 and the reload message. Task L50 `the browser's save after a switch goes to its own layout`.
 
@@ -33,7 +33,7 @@ The overview's apply. For this PR:
 - Modify: `internal/webclient/keys.go`, `keys_test.go`, `cmd/tradecraft-web/keys.go`, `keys_test.go`, `cmd/tradecraft-web/gesture.go` if a splitter's drag needs the pointer captured
 
 **Interfaces:**
-- Consumes: the shell's `addBinding` rows marked `Web: true` (`⌘S`, `.`, `⌥↵`, the replay keys), stage 1c's forwarding by `code`.
+- Consumes: the shell's `addBinding` rows marked `Web: true` (`⌘S`, `.`, `⌥↵`, `⌥` + click, Tab and `⇧Tab`, the replay keys `⇧↓` and `⇧→`; section 31.7), stage 1c's forwarding by `code`.
 - Produces: nothing new to call.
 
 - [ ] **Step 1: Write the failing tests:** `TestCmdSIsTheLayoutsInThePage` (the browser's default is prevented and the shell saves); `TestDotOpensLoadInThePage`; `TestOptionEnterMaximizesInThePage` (forwarded by `code` on a Mac, where the key is `Enter`); `TestTheReplayKeysInThePage`; `TestBrowserKeysStayTheBrowsers` (`⌘T`, `⌘W`, `⌘N` are not prevented); `TestASplitterDragKeepsThePointer` (a drag that leaves the canvas ends on release).
@@ -91,7 +91,7 @@ The overview's apply. For this PR:
 **The desktop's checklist** (macOS and Windows):
 
 1. Launch with a `state.json` the browser version wrote with `layout: "4"`: four charts in the 2 × 2 grid with its symbols.
-2. Layout setup: pick 16, then 3, then 2v; drag a splitter; `⌥↵` on one chart and back.
+2. Layout setup: pick `16c4`, then `3s`, then `2v` (two rows); drag a splitter and double-click it; `⌥↵` and `⌥`-click on one chart and back; Tab through the charts.
 3. Turn on symbol, interval, crosshair, time and date range sync; change the symbol and interval; move the pointer; pan; click 1M. Turn symbol sync off, tag two charts alike, change one's symbol.
 4. Compare ETHUSDT on the same % scale, AAPL on a new price scale and SPY in a new pane; hide one; remove one.
 5. Replay from a picked bar, from a date five years back, at random; play at 10×; change the update interval; switch between one chart and all charts; pause, quit and launch: the replay is back, paused; jump to real time.
