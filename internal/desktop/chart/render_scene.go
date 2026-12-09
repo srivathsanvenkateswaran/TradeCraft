@@ -407,19 +407,25 @@ func (sc *sceneCtx) fill(f *drawings.Fill) {
 	}
 }
 
-// tintCandles paints the parts of the fill poly, in device px, that are on the main series' candles a second
-// time: for the rising ones and the falling ones, in theme.ForLinearBlendOn's colour for that candle colour,
-// clipped to the fill and to the pixels each colour finally has (finalRegions). What the first paint left
-// there becomes what a browser shows for col over the candle.
+// tintCandles paints the parts of the fill poly, in device px, that are on the main series' candles and the
+// volume's columns a second time: for the rising and falling candles and columns, in theme.ForLinearBlendOn's
+// colour for that colour, clipped to the fill and to the pixels each colour finally has (finalRegions). What
+// the first paint left there becomes what a browser shows for col over it. A series drawn as a line (Line,
+// Area, Baseline, a study, the price line) keeps the first paint: its antialiased edges mix it with what is
+// under, and the chart keeps no outline of its strokes to clip to.
 func (sc *sceneCtx) tintCandles(poly []f32.Point, col color.NRGBA) {
 	c, ops := sc.c, sc.gtx.Ops
 	b := &c.batch
 	box := bounds(poly)
 	within := rect{int(math.Floor(float64(box.min.X))), int(math.Floor(float64(box.min.Y))),
 		int(math.Ceil(float64(box.max.X))), int(math.Ceil(float64(box.max.Y)))}
-	unders := []color.NRGBA{c.Theme.Up, c.Theme.Down}
-	// The body's order: rising bodies, falling bodies, the rising parts over falling ones, the borders.
-	regions := finalRegions([]rectGroup{{b.up, 0}, {b.down, 1}, {b.upOver, 0}, {b.upBorder, 0}, {b.downBorder, 1}}, within)
+	// The volume's columns show their colour blended over the pane.
+	unders := []color.NRGBA{c.Theme.Up, c.Theme.Down,
+		theme.InBrowser(c.Theme.VolumeUp, c.Theme.Bg), theme.InBrowser(c.Theme.VolumeDown, c.Theme.Bg)}
+	// The body's order: the volume, then rising bodies, falling bodies, the rising parts over falling ones,
+	// the borders.
+	regions := finalRegions([]rectGroup{{b.upVol, 2}, {b.downVol, 3},
+		{b.up, 0}, {b.down, 1}, {b.upOver, 0}, {b.upBorder, 0}, {b.downBorder, 1}}, within)
 	for k, under := range unders {
 		rs := regions[k]
 		tint := c.fillColour(col, under)

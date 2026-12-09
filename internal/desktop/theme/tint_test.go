@@ -54,3 +54,12 @@ func nearest3(c [3]float64) color.NRGBA {
 	r := func(v float64) uint8 { return uint8(math.Round(min(max(v, 0), 255))) }
 	return color.NRGBA{r(c[0]), r(c[1]), r(c[2]), 255}
 }
+
+// InBrowser is c over the opaque bg as a browser shows it, opaque.
+func TestInBrowser(t *testing.T) {
+	c, bg := RGBA(38, 166, 154, 0.5), Hex("#000000")
+	want := inBrowser(c, bg)
+	if got := InBrowser(c, bg); got.A != 255 || float64(got.R) != want[0] || float64(got.G) != want[1] || float64(got.B) != want[2] {
+		t.Errorf("InBrowser is %v, want %v", got, want)
+	}
+}

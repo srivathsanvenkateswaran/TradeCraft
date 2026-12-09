@@ -807,9 +807,10 @@ func TestAFillOverTheSeriesTintsTheCandles(t *testing.T) {
 	for _, s := range shapesOf(c, shapeFill) {
 		got = append(got, s.col)
 	}
-	// testBars' candles all rise (each closes over its open), so there is one second paint, the rising one's.
+	// testBars' candles all rise (each closes over its open), so there is one second paint for the candles,
+	// the rising one's, and maybe one for the rising volume's columns (TestAFillOverTheSeriesTintsTheVolume).
 	want := []color.NRGBA{theme.ForLinearBlend(fill, c.Theme.Bg), theme.ForLinearBlendOn(fill, c.Theme.Bg, c.Theme.Up)}
-	if len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
+	if len(got) < 2 || got[0] != want[0] || got[1] != want[1] {
 		t.Errorf("Measure's fills are %v, want %v", got, want)
 	}
 	for _, s := range shapesOf(c, shapeFill)[1:] {
@@ -956,5 +957,27 @@ func TestCandleRegionsDontOverlap(t *testing.T) {
 	// Rising: the left half 50, the part over the falling body 12, the border 20; falling: the rest of it.
 	if r, f := area(rising), area(falling); r != 50+12+20 || f != 100-12-10 {
 		t.Errorf("rising %d px, falling %d px", r, f)
+	}
+}
+
+// Over the volume's columns too, an over-the-series fill is painted a second time, for each column colour
+// as it shows over the pane (the re-review's N3).
+func TestAFillOverTheSeriesTintsTheVolume(t *testing.T) {
+	m := drawMouse(t)
+	c := m.c
+	c.ArmTool("tool:measure")
+	x0, _ := m.at(1900, 100)
+	x1, _ := m.at(1950, 100)
+	bottom := float32(c.last.plot.Max.Y) - 4 // among the columns at the pane's foot
+	m.click(x0, bottom)
+	m.click(x1, bottom-200) // upward, blue
+	fill := theme.RGBA(41, 98, 255, 0.2)
+	want := theme.ForLinearBlendOn(fill, c.Theme.Bg, theme.InBrowser(c.Theme.VolumeUp, c.Theme.Bg))
+	found := false
+	for _, s := range shapesOf(c, shapeFill) {
+		found = found || s.col == want && s.over
+	}
+	if !found {
+		t.Errorf("no second paint over the rising volume, %v, in %+v", want, shapesOf(c, shapeFill))
 	}
 }

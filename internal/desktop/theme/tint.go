@@ -25,3 +25,9 @@ func ForLinearBlendOn(c, bg, under color.NRGBA) color.NRGBA {
 	}
 	return forResult(gradientAt(c, c, 0, under), color.NRGBA{drawn[0], drawn[1], drawn[2], 255})
 }
+
+// InBrowser is c over the opaque bg as a browser shows it, opaque: what ForLinearBlend(c, bg) draws there.
+func InBrowser(c, bg color.NRGBA) color.NRGBA {
+	v := gradientAt(c, c, 0, bg)
+	return color.NRGBA{v[0], v[1], v[2], 255}
+}
