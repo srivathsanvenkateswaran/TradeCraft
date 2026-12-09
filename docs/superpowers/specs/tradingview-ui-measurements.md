@@ -2653,6 +2653,17 @@ With `studies=RSI%40tv-basicstudies` the price pane is 1144 × 459 at 57, 43 and
 | Time scale (right click on the axis) | 162 wide, opened upward from the pointer to end at the window's bottom: Time zone ›, Session breaks — More settings… (gear at x 8); the chevron at x 132 |
 | Time zone submenu | to the right, its left edge on the menu's right edge, 264 wide, as high as the window (0 to 800) and scrolled; 99 rows of 32: UTC ✓ (the check at x 8), Exchange, then the cities with their offsets ("(UTC-10) Honolulu" …) |
 
+### 30.10 A selected drawing's price label (canvas, widget, 2026-12-09, 11:19–11:38 UTC)
+
+From the side-by-side comparison of stage 2's PRs 2 and 4 with the chart widget of sections 25 and 30, read through the widget's own canvas calls, dark theme, 1280 × 800.
+
+| What | Seen |
+|---|---|
+| A selected drawing's price label | from x 1 to 74 of the widget's 78 px price axis, 17 high, centred on the price, right corners radius 2: 1 px longer than 25.3's "1 to 74" read as 73 wide |
+| Beside it | a second piece 3 × 17 at x 75 to 78, fully rounded (radius 1.5), in the label's colour |
+| Which labels | every price mark of a selected drawing and of one being placed: Trendline, Ray, Extended line, Horizontal line, Horizontal ray, Crossline, and the preview |
+| A label that stays on a drawing that isn't selected | no second piece |
+
 ---
 
 ## Not seen
