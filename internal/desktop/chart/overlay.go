@@ -54,8 +54,11 @@ func (c *Chart) drawOverlay(gtx layout.Context, f *frame) {
 		c.paneCrosshairTag(gtx, f)
 	}
 	c.prepareMarkLabels(gtx, f)
-	ac := clip.Rect(f.priceAxis()).Push(ops)
+	// The drawings' marks are on the part of the axis of the pane each drawing is in (drawpanes.go).
+	mc := clip.Rect(image.Rect(f.plot.Max.X, 0, f.size.X, f.bottom())).Push(ops)
 	c.addPriceMarks(gtx)
+	mc.Pop()
+	ac := clip.Rect(f.priceAxis()).Push(ops)
 	c.lastPrice(gtx, f)
 	if f.hover >= 0 && f.hoverPane == 0 && horizontal {
 		c.priceTag(gtx, f, f.hoverY, crossPadY, f.ps.Conv.PriceLabel(f.ps.Price(f.hoverY)), "", c.Theme.CrosshairLabel)

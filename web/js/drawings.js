@@ -88,12 +88,15 @@ export const FIB_LEVELS = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1, 1.618];
 const isPoint = (p) => Number.isFinite(p?.time) && Number.isFinite(p?.price);
 
 /**
- * Whether this page draws d and lets it be selected: a type it has a tool for, not hidden, and with as
- * many points as the tool reads, each with a finite time and price. Any other drawing, which a newer
- * version or the desktop app wrote or which a file got by hand, stays in the file as it is.
+ * Whether this page draws d and lets it be selected: a type it has a tool for, not hidden, on the price pane
+ * (no "pane": the desktop app's drawings in an indicator's pane have its uid there, and this page has nowhere
+ * to draw them), and with as many points as the tool reads, each with a finite time and price. Any other
+ * drawing, which a newer version or the desktop app wrote or which a file got by hand, stays in the file as it
+ * is.
  */
 export function isShown(d) {
   if (d === null || typeof d !== "object" || d.type === "cursor" || !Object.hasOwn(TOOL_BY_ID, d.type)) return false;
+  if (typeof d.pane === "string" && d.pane !== "") return false;
   const p = d.points;
   return d.hidden !== true && Array.isArray(p) && p.length >= TOOL_BY_ID[d.type].points && p.every(isPoint);
 }

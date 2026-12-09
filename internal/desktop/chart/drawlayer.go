@@ -3,6 +3,7 @@ package chart
 import (
 	"image"
 	"math"
+	"slices"
 	"time"
 
 	"gioui.org/layout"
@@ -47,6 +48,7 @@ type drawLayer struct {
 	shown   []*drawings.Drawing // what the last build drew: saved, with the override in its place or after them
 	scenes  []drawings.Scene    // their scenes, kept for the next build and for hit testing
 	handles [][]drawings.Handle // and their handles; none for a locked drawing
+	panes   []int               // and their panes: -1 for the price pane, k for frame.panes[k], paneNone for none
 
 	ops    op.Ops // the layer's recording
 	call   op.CallOp
@@ -175,7 +177,7 @@ func (c *Chart) prepareDrawings(gtx layout.Context) bool {
 	}
 	// The drawing in progress follows a zoom, a pan or a live bar as it follows the pointer.
 	if in := &c.drawIn; in.placing != nil && d.previewOn && k.body != d.key.body {
-		if sp, ok := c.space(&c.last); ok {
+		if sp, ok := c.spaceIn(&c.last, in.placingPane); ok {
 			c.previewAt(sp, in.previewAt, in.previewMods)
 			k.seq = d.seq
 		}
@@ -203,7 +205,8 @@ func (c *Chart) savedAs(own drawings.Drawing) bool {
 	return false
 }
 
-// buildDrawings records the layer: each drawing's scene, in the list's order, inside the price pane.
+// buildDrawings records the layer: each drawing's scene in its pane's space (drawpanes.go), drawn pane by pane in
+// the list's order inside that pane, with the handles of the drawings there.
 func (c *Chart) buildDrawings(gtx layout.Context) {
 	d := &c.draw
 	f := &c.last
@@ -217,65 +220,97 @@ func (c *Chart) buildDrawings(gtx layout.Context) {
 	m := op.Record(&d.ops)
 	defer func() { d.call = m.Stop() }()
 	d.list()
-	sp, ok := c.space(f)
-	if !ok {
+	if _, ok := c.space(f); !ok {
+		d.panes = resize(d.panes, len(d.shown))
+		for i := range d.panes {
+			d.panes[i] = paneNone
+		}
 		return
 	}
 	rec := gtx
 	rec.Ops = &d.ops
-	inPlot := clip.Rect(f.plot).Push(&d.ops)
 	look := drawings.Look{Dark: c.Theme.Tokens.Name == theme.Dark.Name, LastClose: math.NaN(), LastIndex: f.lineIdx}
 	if f.lineIdx >= 0 {
 		look.LastClose = c.disp.bars[f.lineIdx].Close
 	}
-	sc := sceneCtx{c: c, gtx: rec, ratio: f.ratio, pw: float32(f.plot.Dx()), ph: float32(f.plot.Dy())}
 	if c.drawIn.mode.HideAll {
 		d.shown = d.shown[:0]
 	}
 	in := &c.drawIn
 	d.scenes = resize(d.scenes, len(d.shown))
 	d.handles = resize(d.handles, len(d.shown))
+	d.panes = resize(d.panes, len(d.shown))
+	spaces := map[int]drawings.Space{}
 	for i, dr := range d.shown {
 		s := &d.scenes[i]
 		s.Reset()
+		d.handles[i] = d.handles[i][:0]
+		k, ok := c.drawingPane(f, dr)
+		var sp drawings.Space
+		if ok {
+			if sp, ok = spaces[k]; !ok {
+				if sp, ok = c.spaceIn(f, k); ok {
+					spaces[k] = sp
+				}
+			}
+		}
+		if !ok {
+			d.panes[i] = paneNone
+			continue
+		}
+		d.panes[i] = k
 		id := dr.ID()
 		look.Selected, look.Hover, look.Preview = id != "" && id == in.selected, id != "" && id == in.hoverID, dr == &d.preview
 		drawings.Build(dr, sp, look, s)
-		d.handles[i] = d.handles[i][:0]
 		if dr == &d.preview || !c.locked(dr) { // Lock all leaves the drawing in progress its handles
 			d.handles[i] = drawings.HandlesOf(dr, sp, d.handles[i])
 		}
-		if _, _, ok := drawings.Bounds(s); !ok {
+	}
+	for k := -1; k < len(f.panes); k++ {
+		if !slices.Contains(d.panes, k) {
 			continue
 		}
-		c.drawScene(&sc, s)
+		r := paneRect(f, k)
+		off := op.Offset(r.Min).Push(&d.ops)
+		inPane := clip.Rect(image.Rectangle{Max: r.Size()}).Push(&d.ops)
+		sc := sceneCtx{c: c, gtx: rec, ratio: f.ratio, pw: float32(r.Dx()), ph: float32(r.Dy()), off: layout.FPt(r.Min)}
+		for i := range d.shown {
+			if d.panes[i] != k {
+				continue
+			}
+			if _, _, ok := drawings.Bounds(&d.scenes[i]); ok {
+				c.drawScene(&sc, &d.scenes[i])
+			}
+		}
+		sc.flush()
+		c.drawHandles(&sc, k)
+		inPane.Pop()
+		off.Pop()
 	}
-	sc.flush()
-	c.drawHandles(&sc)
-	inPlot.Pop()
 	c.drawPaneLines(rec, f)
 }
 
-// drawPaneLines draws the lines of the scenes that go on through the indicator panes (drawings.Line.Panes)
-// once more in each of them: at the same x, from the pane's top to its bottom, with the dashes starting at
-// its top, as the crosshair's vertical line is drawn. Each pane cuts off what is outside it, so nothing is
-// drawn on the separators between them.
+// drawPaneLines draws the lines of the scenes that go on through the panes (drawings.Line.Panes) once more in
+// each of the other panes: at the same x, from the pane's top to its bottom, with the dashes starting at its top,
+// as the crosshair's vertical line is drawn. Each pane cuts off what is outside it, so nothing is drawn on the
+// separators between them. A Vertical line placed in an indicator's pane goes through the price pane too.
 func (c *Chart) drawPaneLines(gtx layout.Context, f *frame) {
 	d := &c.draw
 	if len(f.panes) == 0 {
 		return
 	}
+	n := min(len(d.scenes), len(d.shown), len(d.panes))
 	has := false
-	for i := range d.scenes[:min(len(d.scenes), len(d.shown))] {
+	for i := range d.scenes[:n] {
 		for _, l := range d.scenes[i].Lines {
-			has = has || l.Panes
+			has = has || l.Panes && d.panes[i] != paneNone
 		}
 	}
 	if !has {
 		return
 	}
-	for k := range f.panes {
-		r := f.panes[k].rect
+	for k := -1; k < len(f.panes); k++ {
+		r := paneRect(f, k)
 		if r.Empty() {
 			continue
 		}
@@ -283,7 +318,10 @@ func (c *Chart) drawPaneLines(gtx layout.Context, f *frame) {
 		cl := clip.Rect(image.Rectangle{Max: r.Size()}).Push(gtx.Ops)
 		sc := sceneCtx{c: c, gtx: gtx, ratio: f.ratio, pw: float32(r.Dx()), ph: float32(r.Dy()), off: layout.FPt(r.Min)}
 		h := float64(r.Dy()) / f.ratio
-		for i := range d.scenes[:min(len(d.scenes), len(d.shown))] {
+		for i := range d.scenes[:n] {
+			if d.panes[i] == k || d.panes[i] == paneNone {
+				continue
+			}
 			for _, l := range d.scenes[i].Lines {
 				if !l.Panes {
 					continue
@@ -300,10 +338,14 @@ func (c *Chart) drawPaneLines(gtx layout.Context, f *frame) {
 
 // drawHandles draws the handles of the drawing under the pointer at the hover size, of the selected one at
 // the selected size, with a ring around the one under the pointer, and of the drawing in progress on the
-// points that are set (25.3). The touch mode shows the selected drawing's alone.
-func (c *Chart) drawHandles(sc *sceneCtx) {
+// points that are set (25.3). The touch mode shows the selected drawing's alone. It draws those of the drawings in
+// pane k.
+func (c *Chart) drawHandles(sc *sceneCtx, k int) {
 	d, in := &c.draw, &c.drawIn
 	for i, dr := range d.shown {
+		if i >= len(d.panes) || d.panes[i] != k {
+			continue
+		}
 		id := dr.ID()
 		hs := d.handles[i]
 		selected := id != "" && id == in.selected

@@ -329,3 +329,22 @@ test("a position's target zone can be clicked however far its target is", () => 
   // Without a target, the zone of rr's target.
   assert.equal(layer([long({ rr: 10 })]).hitTest(200, 190)?.id, "l");
 });
+
+test("a drawing with pane is kept and not drawn", async () => {
+  const { drawingsToSave } = await import("../js/persist.js");
+  const d = trend({ pane: "r1" });
+  assert.equal(isShown(d), false);
+  const l = layer([d]);
+  l.selected = d;
+  const { ctx, calls } = context();
+  l.draw(ctx, size);
+  assert.deepEqual(painted(calls), []);
+  assert.equal(l.hitTest(200, 100), null);
+  assert.deepEqual(drawingsToSave([d]), [d]);
+  // The fixture's drawing in RSI's pane too; an empty pane, or one that isn't a string, is the price pane.
+  const fromFile = fixture().find((x) => x.id === "v2pan0001");
+  assert.equal(fromFile.pane, "r1");
+  assert.equal(isShown(fromFile), false);
+  assert.equal(isShown(trend({ pane: "" })), true);
+  assert.equal(isShown(trend({ pane: 3 })), true);
+});

@@ -106,6 +106,14 @@ func (d *Drawing) ID() string {
 // Locked is whether the drawing is locked: it is selected but not moved, and shows no handles.
 func (d *Drawing) Locked() bool { return d.Raw.Locked != nil && *d.Raw.Locked }
 
+// Pane is the uid of the indicator whose pane the drawing is in, "" for the price pane (Task D68b).
+func (d *Drawing) Pane() string {
+	if d.Raw.Pane == nil {
+		return ""
+	}
+	return *d.Raw.Pane
+}
+
 // Hidden is whether the drawing is hidden: it is neither drawn nor hit.
 func (d *Drawing) Hidden() bool { return d.Raw.Hidden != nil && *d.Raw.Hidden }
 
