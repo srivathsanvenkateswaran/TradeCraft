@@ -239,7 +239,7 @@ func rangeScene(a, b Point, sp Space, lk rangeLook, out *Scene) {
 		Color: lk.LabelText, Size: rangeLabelSize, Box: true, BoxFill: lk.LabelFill,
 		Radius: rangeLabelRadius, PadX: rangeLabelPadX, PadY: lk.LabelPadY, LineGap: rangeLabelGap, Body: true,
 	}
-	if b.Price < a.Price {
+	if falls(sp, a, b) {
 		l.At, l.V = Pt{mid.X, y1 + rangeLabelAway}, AlignStart
 	}
 	if lk.LabelAsWideAsTheBox {
@@ -328,7 +328,7 @@ func measureLook(down bool) rangeLook {
 var measureBehaviour = Behaviour{
 	Build: func(d *Drawing, sp Space, _ Look, out *Scene) {
 		a, b := d.Points[0], d.Points[1]
-		rangeScene(a, b, sp, measureLook(b.Price < a.Price), out)
+		rangeScene(a, b, sp, measureLook(falls(sp, a, b)), out)
 	},
 	Handles: func(_ *Drawing, _ Space, dst []Handle) []Handle { return dst },
 }

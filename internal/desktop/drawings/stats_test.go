@@ -1,6 +1,7 @@
 package drawings
 
 import (
+	"image/color"
 	"math"
 	"strings"
 	"testing"
@@ -207,4 +208,40 @@ func TestHugePriceSteps(t *testing.T) {
 	if down := (Stats{Change: -1e12, Ticks: -1e20}).PriceLine(sp); !strings.HasSuffix(down, " −100,000,000,000,000,000,000") {
 		t.Errorf("downward: %q", down)
 	}
+}
+
+// A change smaller than a price step has no sign, and is a rise: each part of the price line takes its sign
+// from its own rounded number, and a Measure of it is blue with its label above.
+func TestAChangeUnderAStep(t *testing.T) {
+	sp := smallSpace()
+	for _, c := range []struct {
+		s    Stats
+		want string
+	}{
+		{Stats{Change: -0.001, Percent: -0.001, Ticks: 0}, "0.00 (0.00%) 0"},
+		{Stats{Change: -0.01, Percent: -0.001, Ticks: -1}, "−0.01 (0.00%) −1"},
+		{Stats{Change: -0.004, Percent: -0.5, Ticks: 0}, "0.00 (−0.50%) 0"},
+	} {
+		if got := c.s.PriceLine(sp); got != c.want {
+			t.Errorf("%+v: %q, want %q", c.s, got, c.want)
+		}
+	}
+	a, b := Point{100 / 10 * 3600, 100}, Point{250 / 10 * 3600, 99.999}
+	if got := StatsOf(sp, a, b).PriceLine(sp); got != "0.00 (0.00%) 0" {
+		t.Errorf("100 to 99.999: %q", got)
+	}
+	d := Drawing{Info: infoOf(t, "tool:measure"), Points: []Point{a, b}}
+	s := sceneOf(d, sp, Look{})
+	if s.Fills[0].Color != (color.NRGBA{41, 98, 255, 51}) || s.Labels[0].V != AlignEnd {
+		t.Errorf("100 to 99.999 measures %v with its label %v", s.Fills[0].Color, s.Labels[0].V)
+	}
+}
+
+func infoOf(t *testing.T, id string) *Info {
+	t.Helper()
+	info, ok := InfoOf(id)
+	if !ok {
+		t.Fatalf("no %s", id)
+	}
+	return info
 }

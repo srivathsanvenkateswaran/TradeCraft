@@ -48,16 +48,28 @@ func StatsOf(sp Space, a, b Point) Stats {
 }
 
 // PriceLine is the change as the price axis writes a price, the percent with two decimals in brackets, and
-// the change in price steps with thousands separators, each with U+2212 when the change is down:
-// "12,384.16 (20.82%) 1,238,416", "−30,272.97 (−26.82%) −3,027,297".
+// the change in price steps with thousands separators: "12,384.16 (20.82%) 1,238,416",
+// "−30,272.97 (−26.82%) −3,027,297". Each part has U+2212 when its own rounded number is below zero, so a
+// change smaller than a step reads "0.00 (0.00%) 0".
 func (s Stats) PriceLine(sp Space) string {
-	sign := ""
-	if s.Change < 0 {
-		sign = "−"
+	minus := func(neg bool, text string) string {
+		if neg && strings.Trim(text, "0.,") != "" {
+			return "−" + text
+		}
+		return text
 	}
-	return sign + sp.PriceText(math.Abs(s.Change)) +
-		" (" + sign + strconv.FormatFloat(math.Abs(s.Percent), 'f', 2, 64) + "%) " +
-		sign + groupThousands(strconv.FormatFloat(math.Abs(s.Ticks), 'f', 0, 64))
+	return minus(s.Change < 0, sp.PriceText(math.Abs(s.Change))) +
+		" (" + minus(s.Percent < 0, strconv.FormatFloat(math.Abs(s.Percent), 'f', 2, 64)) + "%) " +
+		minus(s.Ticks < 0, groupThousands(strconv.FormatFloat(math.Abs(s.Ticks), 'f', 0, 64)))
+}
+
+// falls is whether the way from a to b is down by a price step or more: a change smaller than a step is a
+// rise, as its price line has no sign. Without a step, any fall is.
+func falls(sp Space, a, b Point) bool {
+	if mm := sp.MinMove(); mm > 0 {
+		return math.Round((b.Price-a.Price)/mm) < 0
+	}
+	return b.Price < a.Price
 }
 
 // TimeLine is the bars and the time between the points in days, hours, minutes and seconds, a part of zero
