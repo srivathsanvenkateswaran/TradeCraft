@@ -153,6 +153,10 @@ func (s *Shell) step(back bool) bool {
 			if back {
 				tf = e.Interval.Before
 			}
+			if tf == s.shown.TF { // there already, as after another window picked it: as an entry that applies nothing
+				s.undos.Drop()
+				continue
+			}
 			s.setTf(tf)
 			return true
 		}

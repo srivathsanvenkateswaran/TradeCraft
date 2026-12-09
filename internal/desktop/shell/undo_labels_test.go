@@ -20,3 +20,20 @@ func TestTheMeasuredLabels(t *testing.T) {
 		t.Errorf("a removal: %q", e.Label)
 	}
 }
+
+// A handle's drag is "change point" in TradingView's stack (Trendline, Ray, a Vertical line's square,
+// measurements 30.6).
+func TestAHandleDragIsChangePoint(t *testing.T) {
+	ts, _ := drawShell(t)
+	ts.w.Click(ts.onDrawing(t, "A"))
+	ts.w.Frame()
+	r, _ := ts.chart.DrawingBox("A")
+	o := ts.regions.chart.Min
+	// A's second point is the box's top right: from bar 440 at 104 up to bar 480 at 116.
+	x, y := float32(o.X+r.Max.X), float32(o.Y+r.Min.Y)
+	ts.w.Drag(x, y, x+30, y+20, 5)
+	ts.w.Frame()
+	if e, _ := ts.undos.CanUndo(); e.Label != "change point" {
+		t.Errorf("a handle's drag: %q", e.Label)
+	}
+}

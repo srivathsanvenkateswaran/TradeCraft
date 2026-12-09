@@ -19,9 +19,14 @@ import (
 // and the crosshair's labels; the bands are drawn with the body, under the axes' own labels (P: TradingView's
 // order wasn't measured, and its band looks to be under them).
 
-// markRightGap is how far a price label stops short of the price axis' right edge, in dp (25.3, the chart
-// page's 1 to 75 of 80).
-const markRightGap = 5
+// A selected drawing's price label runs from 1 dp inside the price axis to markRightGap before its right edge,
+// and beside it, in the axis' last pillWidth dp, is a second piece as high, fully rounded, in the same colour
+// (the widget's 1 to 74 and 75 to 78 of its 78 dp axis, measured 2026-12-09; section 30.10). A label that
+// stays on a drawing that isn't selected has no pill.
+const (
+	markRightGap = 4
+	pillWidth    = 3
+)
 
 // markBandColor is the band between a drawing's marks on an axis: rgba(41, 98, 255, 0.25), which is drawn
 // through theme.ForLinearBlend to look as a browser blends it.
@@ -35,6 +40,7 @@ const (
 	markTimeLabel
 	markPriceBand
 	markTimeBand
+	markPricePill
 )
 
 // axisMarkRec is a shape of the axis marks the last frame drew, kept while drawLayer.recording is on, for
@@ -95,6 +101,11 @@ func (c *Chart) drawPriceMarks(gtx layout.Context, f *frame) {
 			rad := f.px(2)
 			s := f.ps.Conv.PriceLabel(m.Price)
 			c.paintMark(gtx, markPriceLabel, box, m.Color, clip.RRect{Rect: box, NE: rad, SE: rad}, s, contrast(m.Color))
+			if all {
+				pill := image.Rect(f.size.X-f.px(pillWidth), box.Min.Y, f.size.X, box.Max.Y)
+				r := pill.Dx() / 2
+				c.paintMark(gtx, markPricePill, pill, m.Color, clip.RRect{Rect: pill, NW: r, NE: r, SE: r, SW: r}, "", color.NRGBA{})
+			}
 			base := float64(box.Min.Y+box.Max.Y)/2 + c.inkMiddle(gtx, s, c.Theme.SmallWeight)
 			c.axisValue(gtx, s, contrast(m.Color), c.Theme.SmallWeight, f.plot.Max.X+f.px(textInset), scale.Round(base))
 		}
