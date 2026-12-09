@@ -9,8 +9,9 @@ var pane = Pt{100, 100}
 
 func nearPt(a, b Pt) bool { return math.Abs(a.X-b.X) <= 1e-9 && math.Abs(a.Y-b.Y) <= 1e-9 }
 
+// inPane is whether p is in the pane, or in the Bleed around it that a line may reach.
 func inPane(p Pt, size Pt) bool {
-	return p.X >= 0 && p.X <= size.X && p.Y >= 0 && p.Y <= size.Y
+	return p.X >= -Bleed && p.X <= size.X+Bleed && p.Y >= -Bleed && p.Y <= size.Y+Bleed
 }
 
 func TestClipSegment(t *testing.T) {
@@ -21,14 +22,17 @@ func TestClipSegment(t *testing.T) {
 		wantA, wtB Pt
 	}{
 		{"inside", Pt{10, 20}, Pt{80, 90}, true, Pt{10, 20}, Pt{80, 90}},
-		{"crossing the right edge", Pt{50, 50}, Pt{150, 50}, true, Pt{50, 50}, Pt{100, 50}},
-		{"crossing the top edge", Pt{50, 50}, Pt{50, -50}, true, Pt{50, 50}, Pt{50, 0}},
-		{"crossing two edges", Pt{-50, 50}, Pt{150, 50}, true, Pt{0, 50}, Pt{100, 50}},
-		{"crossing a corner's two edges", Pt{-10, 90}, Pt{90, -10}, true, Pt{0, 80}, Pt{80, 0}},
+		// A line reaches Bleed past the pane, where half the widest stroke still shows.
+		{"crossing the right edge", Pt{50, 50}, Pt{150, 50}, true, Pt{50, 50}, Pt{102, 50}},
+		{"crossing the top edge", Pt{50, 50}, Pt{50, -50}, true, Pt{50, 50}, Pt{50, -2}},
+		{"crossing two edges", Pt{-50, 50}, Pt{150, 50}, true, Pt{-2, 50}, Pt{102, 50}},
+		{"crossing a corner's two edges", Pt{-10, 90}, Pt{90, -10}, true, Pt{-2, 82}, Pt{82, -2}},
 		{"outside", Pt{-10, -10}, Pt{-5, 200}, false, Pt{}, Pt{}},
 		{"outside, past a corner", Pt{90, -20}, Pt{120, 10}, false, Pt{}, Pt{}},
 		{"along the left edge", Pt{0, 10}, Pt{0, 90}, true, Pt{0, 10}, Pt{0, 90}},
-		{"along the bottom edge, past both ends", Pt{-20, 100}, Pt{120, 100}, true, Pt{0, 100}, Pt{100, 100}},
+		{"along the bottom edge, past both ends", Pt{-20, 100}, Pt{120, 100}, true, Pt{-2, 100}, Pt{102, 100}},
+		{"just under the bottom edge", Pt{-20, 101}, Pt{120, 101}, true, Pt{-2, 101}, Pt{102, 101}},
+		{"under the bottom edge by more than Bleed", Pt{-20, 102.5}, Pt{120, 102.5}, false, Pt{}, Pt{}},
 		{"a point", Pt{30, 30}, Pt{30, 30}, true, Pt{30, 30}, Pt{30, 30}},
 		{"a point outside", Pt{130, 30}, Pt{130, 30}, false, Pt{}, Pt{}},
 	} {
@@ -42,32 +46,32 @@ func TestClipSegment(t *testing.T) {
 func TestExtend(t *testing.T) {
 	// A 45° line in a 100 × 100 pane, both ways: corner to corner.
 	a, b, ok := Extend(Pt{40, 40}, Pt{60, 60}, pane, true, true)
-	if !ok || !nearPt(a, Pt{0, 0}) || !nearPt(b, Pt{100, 100}) {
+	if !ok || !nearPt(a, Pt{-2, -2}) || !nearPt(b, Pt{102, 102}) {
 		t.Errorf("both ways: %v %v %v", a, b, ok)
 	}
 	// Forth only starts at a.
 	a, b, ok = Extend(Pt{40, 40}, Pt{60, 60}, pane, false, true)
-	if !ok || !nearPt(a, Pt{40, 40}) || !nearPt(b, Pt{100, 100}) {
+	if !ok || !nearPt(a, Pt{40, 40}) || !nearPt(b, Pt{102, 102}) {
 		t.Errorf("forth: %v %v %v", a, b, ok)
 	}
 	// Back only ends at b.
 	a, b, ok = Extend(Pt{40, 40}, Pt{60, 60}, pane, true, false)
-	if !ok || !nearPt(a, Pt{0, 0}) || !nearPt(b, Pt{60, 60}) {
+	if !ok || !nearPt(a, Pt{-2, -2}) || !nearPt(b, Pt{60, 60}) {
 		t.Errorf("back: %v %v %v", a, b, ok)
 	}
 	// A vertical line reaches the top and the bottom.
 	a, b, ok = Extend(Pt{30, 40}, Pt{30, 45}, pane, true, true)
-	if !ok || !nearPt(a, Pt{30, 0}) || !nearPt(b, Pt{30, 100}) {
+	if !ok || !nearPt(a, Pt{30, -2}) || !nearPt(b, Pt{30, 102}) {
 		t.Errorf("vertical: %v %v %v", a, b, ok)
 	}
 	// Upwards: a is still the start.
 	a, b, ok = Extend(Pt{30, 45}, Pt{30, 40}, pane, false, true)
-	if !ok || !nearPt(a, Pt{30, 45}) || !nearPt(b, Pt{30, 0}) {
+	if !ok || !nearPt(a, Pt{30, 45}) || !nearPt(b, Pt{30, -2}) {
 		t.Errorf("vertical, upwards: %v %v %v", a, b, ok)
 	}
 	// Neither way is ClipSegment.
 	a, b, ok = Extend(Pt{-50, 50}, Pt{150, 50}, pane, false, false)
-	if !ok || !nearPt(a, Pt{0, 50}) || !nearPt(b, Pt{100, 50}) {
+	if !ok || !nearPt(a, Pt{-2, 50}) || !nearPt(b, Pt{102, 50}) {
 		t.Errorf("neither: %v %v %v", a, b, ok)
 	}
 	// A ray pointing away from the pane, from outside it.

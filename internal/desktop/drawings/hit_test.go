@@ -246,7 +246,7 @@ func TestBuildKeepsItsSceneInThePane(t *testing.T) {
 	out := Scene{Lines: []Line{{A: Pt{1, 1}, B: Pt{2, 2}}}} // what an earlier drawing built stays
 	Build(&d, sp, Look{}, &out)
 	noNaN(t, &out)
-	if len(out.Lines) != 2 || out.Lines[1].A != (Pt{0, 300}) || out.Lines[1].B != (Pt{800, 300}) {
+	if len(out.Lines) != 2 || !nearPt(out.Lines[1].A, Pt{-2, 300}) || math.Abs(out.Lines[1].B.X-802) > 1e-6 || out.Lines[1].B.Y != 300 {
 		t.Errorf("lines: %v", out.Lines)
 	}
 	if len(out.Fills) != 1 || !samePoly(out.Fills[0].P, []Pt{{700, 100}, {800, 100}, {800, 200}, {700, 200}}) {
@@ -366,9 +366,9 @@ func TestAHandleOffScreenKeepsItsPlace(t *testing.T) {
 func TestAClippedLineKeepsItsPatternAndLosesItsHead(t *testing.T) {
 	override(t, "trend", Behaviour{Build: func(d *Drawing, sp Space, st Look, out *Scene) {
 		out.Lines = append(out.Lines,
-			Line{A: Pt{-100, 50}, B: Pt{100, 50}, Width: 1, Dash: Dashed},                                  // A cut 100 dp on
+			Line{A: Pt{-100, 50}, B: Pt{100, 50}, Width: 1, Dash: Dashed},                                  // A cut 98 dp on
 			Line{A: Pt{100, 300}, B: Pt{100, -500}, Width: 1, Head: 14},                                    // B cut: no head
-			Line{A: Pt{-30, -40}, B: Pt{300, 400}, Width: 1, Head: 7, Pattern: [2]float64{5, 6}, Phase: 2}, // A cut 50 dp on
+			Line{A: Pt{-30, -40}, B: Pt{300, 400}, Width: 1, Head: 7, Pattern: [2]float64{5, 6}, Phase: 2}, // A cut 47.5 dp on
 			Line{A: Pt{10, 20}, B: Pt{40, 60}, Width: 1, Head: 7},                                          // inside: as it was
 		)
 	}})
@@ -379,7 +379,7 @@ func TestAClippedLineKeepsItsPatternAndLosesItsHead(t *testing.T) {
 	if len(out.Lines) != 4 {
 		t.Fatalf("lines: %+v", out.Lines)
 	}
-	for i, want := range []struct{ phase, head float64 }{{100, 0}, {0, 0}, {52, 7}, {0, 7}} {
+	for i, want := range []struct{ phase, head float64 }{{98, 0}, {0, 0}, {49.5, 7}, {0, 7}} {
 		if l := out.Lines[i]; math.Abs(l.Phase-want.phase) > 1e-9 || l.Head != want.head {
 			t.Errorf("line %d: phase %v, head %v; want %v, %v", i, l.Phase, l.Head, want.phase, want.head)
 		}

@@ -31,7 +31,7 @@ func (s *Scene) Reset() {
 // Line is a straight stroke. A tool may append it with its ends anywhere: Build cuts it to the pane, adds to
 // Phase how far on from the tool's A the drawn A is, and drops Head if B was cut off.
 type Line struct {
-	A, B    Pt // inside the pane after Build
+	A, B    Pt // inside the pane grown by Bleed, after Build
 	Color   color.NRGBA
 	Width   float64    // dp
 	Dash    Dash       // Dashed and Dotted take the chart's patterns for the width

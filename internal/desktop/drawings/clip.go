@@ -6,14 +6,20 @@ import "math"
 // the pane here, before the chart makes a path of it: a ray is never a segment 100,000 dp long. Nothing that
 // isn't a finite number gets through.
 
-// ClipSegment is the part of the segment a–b inside the pane, from 0,0 to size, edges included. It is false
-// when no part is, or when a number isn't finite. A segment of no length inside the pane is that point.
+// Bleed is how far past the pane's edges a line is kept, in dp: half the widest line of the width menu
+// (4 dp), so that a line whose middle is just outside the pane still shows the half of its stroke that is
+// inside. The chart's clip to the pane cuts the rest. A fill has no stroke and is cut at the edges.
+const Bleed = 2.0
+
+// ClipSegment is the part of the segment a–b inside the pane, from 0,0 to size, grown by Bleed on every
+// side, edges included. It is false when no part is, or when a number isn't finite. A segment of no length
+// inside is that point.
 func ClipSegment(a, b Pt, size Pt) (Pt, Pt, bool) {
 	return clipLine(a, b, size, 0, 1)
 }
 
-// Extend is the line through a and b inside the pane: from a back past it to the pane's edge when back is
-// set, and from b on to the edge when forth is. It is false when a and b are the same point, when no part is
+// Extend is the line through a and b inside the pane grown by Bleed: from a back past it to the edge when
+// back is set, and from b on to the edge when forth is. It is false when a and b are the same point, when no part is
 // inside, or when a number isn't finite.
 func Extend(a, b Pt, size Pt, back, forth bool) (Pt, Pt, bool) {
 	if a == b {
@@ -29,7 +35,8 @@ func Extend(a, b Pt, size Pt, back, forth bool) (Pt, Pt, bool) {
 	return clipLine(a, b, size, t0, t1)
 }
 
-// clipLine is Liang–Barsky: the points a + t (b − a) with t from t0 to t1 that are inside the pane.
+// clipLine is Liang–Barsky: the points a + t (b − a) with t from t0 to t1 that are inside the pane grown by
+// Bleed.
 func clipLine(a, b Pt, size Pt, t0, t1 float64) (Pt, Pt, bool) {
 	if !finitePt(a) || !finitePt(b) || !(size.X > 0) || !(size.Y > 0) || !finitePt(size) {
 		return Pt{}, Pt{}, false
@@ -40,7 +47,7 @@ func clipLine(a, b Pt, size Pt, t0, t1 float64) (Pt, Pt, bool) {
 		d, end = Pt{b.X/2 - a.X/2, b.Y/2 - a.Y/2}, 2
 		t0, t1 = t0*2, t1*2
 	}
-	for _, e := range [4][2]float64{{-d.X, a.X}, {d.X, size.X - a.X}, {-d.Y, a.Y}, {d.Y, size.Y - a.Y}} {
+	for _, e := range [4][2]float64{{-d.X, a.X + Bleed}, {d.X, size.X + Bleed - a.X}, {-d.Y, a.Y + Bleed}, {d.Y, size.Y + Bleed - a.Y}} {
 		p, q := e[0], e[1]
 		if p == 0 {
 			if q < 0 {
@@ -76,8 +83,8 @@ func clipLine(a, b Pt, size Pt, t0, t1 float64) (Pt, Pt, bool) {
 	return at(t0), at(t1), true
 }
 
-// clamp keeps v, a coordinate that rounding may have put a hair outside the pane, inside 0 to hi.
-func clamp(v, hi float64) float64 { return math.Max(0, math.Min(hi, v)) }
+// clamp keeps v, a coordinate that rounding may have put a hair outside, inside −Bleed to hi + Bleed.
+func clamp(v, hi float64) float64 { return math.Max(-Bleed, math.Min(hi+Bleed, v)) }
 
 func finitePt(p Pt) bool { return finite(p.X) && finite(p.Y) }
 
