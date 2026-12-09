@@ -2,13 +2,15 @@ package drawings
 
 import "math"
 
-// The Lines section's two-point tools (measurements 25.4): Trendline, and Ray and Extended line, which are
-// the same line drawn on past a point.
+// The Lines section's tools (measurements 25.4): Trendline, and Ray and Extended line, which are the same
+// line drawn on past a point; and the one-point levels, Horizontal line and Horizontal ray.
 
 func init() {
 	Register("trend", lineBehaviour(false, false))
 	Register("ray", lineBehaviour(false, true))
 	Register("extended", lineBehaviour(true, true))
+	Register("hline", levelBehaviour(true, false, false))
+	Register("hray", levelBehaviour(true, false, true))
 }
 
 // lineBehaviour is the behaviour of a line through two points, drawn on from the first point back to the
@@ -87,4 +89,90 @@ var lineSettings = []Tab{
 		{Kind: RowPoint, Label: "#1", Key: "points.0"},
 		{Kind: RowPoint, Label: "#2", Key: "points.1"},
 	}},
+}
+
+// levelBehaviour is the behaviour of a one-point tool that marks a level: a horizontal line through the
+// point's price with horizontal, across the pane or, with fromPoint, from the point's bar to the pane's right
+// edge. Its price label stays on the axis while it isn't selected, in the line's colour (25.4).
+//
+// A Horizontal line (horizontal alone) has a square handle at 90% of the pane's width and moves in price
+// only: its saved time stays what the click gave it, which the browser reads for the handle. A Horizontal
+// ray has a round handle on its point and moves as any drawing does, and its bar's label shows while it is
+// selected. A handle whose place is off the pane is off: a level scrolled out of view shows nothing.
+func levelBehaviour(horizontal, vertical, fromPoint bool) Behaviour {
+	hline := horizontal && !vertical && !fromPoint
+	b := Behaviour{
+		Defaults: func() Style {
+			s := fallback()
+			s.FontSize = 12 // 25.4: the Text tab's size of both levels
+			return s
+		},
+		Build: func(d *Drawing, sp Space, st Look, out *Scene) {
+			buildLevel(d, sp, out, horizontal, fromPoint)
+		},
+		Handles: func(d *Drawing, sp Space, dst []Handle) []Handle {
+			p := d.Points[0]
+			size := sp.Size()
+			h := Handle{At: Pt{sp.X(p.Time), sp.Y(p.Price)}, Shape: ShapeDefault}
+			if hline {
+				h = Handle{At: Pt{0.9 * size.X, sp.Y(p.Price)}, Square: true, Shape: ShapeNS}
+			}
+			if !onPane(h.At, size) {
+				h = Handle{Square: h.Square, Shape: h.Shape, Off: true}
+			}
+			return append(dst, h)
+		},
+		Toolbar:  lineToolbar,
+		Settings: levelSettings(fromPoint),
+	}
+	if hline {
+		b.Move = func(d *Drawing, sp Space, _, dy float64) {
+			p := d.Points[0]
+			d.SetPoints([]Point{{p.Time, sp.Price(sp.Y(p.Price) + dy)}})
+		}
+		b.Drag = func(d *Drawing, _ Space, _ int, to Point, _ Pt, _ Mods) {
+			d.SetPoints([]Point{{d.Points[0].Time, to.Price}})
+		}
+	}
+	return b
+}
+
+// buildLevel adds a level's line and its marks.
+func buildLevel(d *Drawing, sp Space, out *Scene, horizontal, fromPoint bool) {
+	st := d.Style()
+	p := d.Points[0]
+	size := sp.Size()
+	if horizontal {
+		y, x := sp.Y(p.Price), 0.0
+		if fromPoint {
+			x = sp.X(p.Time)
+		}
+		// A ray from the right edge or past it goes nowhere in the pane.
+		if x < size.X {
+			out.Lines = append(out.Lines, Line{A: Pt{x, y}, B: Pt{size.X, y}, Color: st.Line, Width: st.Width, Dash: st.Dash, Body: true})
+		}
+		out.Marks = append(out.Marks, Mark{Price: p.Price, Color: st.Line, Stay: true})
+	}
+	if fromPoint {
+		out.Marks = append(out.Marks, Mark{Time: p.Time, OnTime: true, Color: st.Line})
+	}
+}
+
+// onPane is whether p is a finite place on the pane, edges included.
+func onPane(p, size Pt) bool {
+	return finitePt(p) && p.X >= 0 && p.X <= size.X && p.Y >= 0 && p.Y <= size.Y
+}
+
+// levelSettings is a level's dialog (25.4): the line and its style, the text at 12, and the price, with the
+// bar's number beside it for a ray. The Price label switch isn't built (overview, decision 13).
+func levelSettings(fromPoint bool) []Tab {
+	point := Row{Kind: RowPoint, Label: "Price", Key: "points.0", Options: []string{"price"}}
+	if fromPoint {
+		point = Row{Kind: RowPoint, Label: "#1", Key: "points.0"}
+	}
+	return []Tab{
+		lineSettings[0],
+		lineSettings[1],
+		{Name: "Coordinates", Rows: []Row{point}},
+	}
 }

@@ -100,7 +100,7 @@ const (
 	RowNumber                    // a number field
 	RowSelect                    // a select of Options
 	RowText                      // the text field
-	RowPoint                     // a point's price and bar
+	RowPoint                     // a point's price and bar; Options "price" or "bar" has the one alone
 	RowHeader                    // a section's header
 	RowLevels                    // a Fib retracement's levels
 )

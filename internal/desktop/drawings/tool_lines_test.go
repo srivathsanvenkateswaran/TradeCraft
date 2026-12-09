@@ -3,6 +3,7 @@ package drawings
 import (
 	"image/color"
 	"math"
+	"slices"
 	"testing"
 
 	"tradecraft/internal/series"
@@ -385,4 +386,173 @@ func placedAsTheFixture(t *testing.T, id string) {
 func TestRayAndExtendedFixtures(t *testing.T) {
 	placedAsTheFixture(t, "v2ray0001")
 	placedAsTheFixture(t, "v2ext0001")
+}
+
+// sameMarks fails unless got is want.
+func sameMarks(t *testing.T, got, want []Mark) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("the marks are %+v, want %+v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("mark %d is %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}
+
+var orange = color.NRGBA{0xff, 0x98, 0x00, 0xff}
+
+// orangeOf is a one-point drawing of the tool typ at p in #ff9800.
+func orangeOf(t *testing.T, typ string, p Point) Drawing {
+	t.Helper()
+	d := drawingOf(t, typ, nil, p)
+	if !d.Edit(func(raw *state.Drawing) { raw.Color = new("#ff9800") }) {
+		t.Fatal("the edit doesn't decode")
+	}
+	return d
+}
+
+// A body line across the pane at the price, in the line's style.
+func TestHLineScene(t *testing.T) {
+	sp := smallSpace()
+	d := drawingOf(t, "hline", &state.Style{Dash: new("dotted"), Width: new(3.0)}, small(100, 120))
+	l := onlyLine(t, sceneOf(d, sp, Look{}))
+	if l.A != (Pt{0, 120}) || l.B != (Pt{400, 120}) || !l.Body || l.Dash != Dotted || l.Width != 3 || l.Color != browserBlue || l.Phase != 0 {
+		t.Errorf("the line is %+v", l)
+	}
+	// Its time doesn't matter to the line: one saved long before the bars is drawn the same.
+	far := drawingOf(t, "hline", nil, Point{-1e9, 180})
+	if l := onlyLine(t, sceneOf(far, sp, Look{})); l.A != (Pt{0, 120}) || l.B != (Pt{400, 120}) {
+		t.Errorf("the line of a level from long ago is from %v to %v", l.A, l.B)
+	}
+}
+
+// One square handle at 90% of the pane's width on the line, which drags up and down.
+func TestHLineHandle(t *testing.T) {
+	sp := smallSpace()
+	d := drawingOf(t, "hline", nil, small(100, 120))
+	hs := HandlesOf(&d, sp, nil)
+	if len(hs) != 1 || hs[0] != (Handle{At: Pt{360, 120}, Square: true, Shape: ShapeNS}) {
+		t.Errorf("the handles are %+v", hs)
+	}
+}
+
+// One price mark that stays, in the line's colour, and no time mark.
+func TestHLineMarks(t *testing.T) {
+	d := orangeOf(t, "hline", small(100, 120))
+	for _, look := range []Look{{}, {Selected: true}} {
+		s := sceneOf(d, smallSpace(), look)
+		sameMarks(t, s.Marks, []Mark{{Price: 180, Color: orange, Stay: true}})
+	}
+}
+
+// A drag of a Horizontal line's body changes its price only: its saved time stays what the click gave it. So
+// does a drag of its handle.
+func TestHLineMovesInPriceOnly(t *testing.T) {
+	sp := smallSpace()
+	p := small(100, 120)
+	d := drawingOf(t, "hline", nil, p)
+	Move(&d, sp, Pt{200, 150}, Pt{230, 170}) // 3 bars right and 20 dp down
+	if got := d.Points[0]; got != (Point{p.Time, p.Price - 20}) {
+		t.Errorf("after the move the point is %+v, want the time %v and the price %v", got, p.Time, p.Price-20)
+	}
+	DragHandle(&d, sp, 0, Pt{50, 100}, Magnet{}, Mods{})
+	if got := d.Points[0]; got != (Point{p.Time, 200}) {
+		t.Errorf("after the handle's drag the point is %+v", got)
+	}
+}
+
+// From the point's bar on to the pane's right edge.
+func TestHRayScene(t *testing.T) {
+	sp := smallSpace()
+	d := drawingOf(t, "hray", nil, small(100, 120))
+	l := onlyLine(t, sceneOf(d, sp, Look{}))
+	if l.A != (Pt{100, 120}) || l.B != (Pt{400, 120}) || !l.Body {
+		t.Errorf("the line is %+v", l)
+	}
+	hs := HandlesOf(&d, sp, nil)
+	if len(hs) != 1 || hs[0] != (Handle{At: Pt{100, 120}, Shape: ShapeDefault}) {
+		t.Errorf("the handles are %+v", hs)
+	}
+}
+
+// A Horizontal ray whose point is left of the pane starts at its left edge, which Build puts Bleed past the
+// pane's, with its dashes where they were; its handle is off the pane.
+func TestHRayLeftOfThePane(t *testing.T) {
+	sp := smallSpace()
+	p := Point{-20 * 3600, 180} // 20 bars before the first, at x −200
+	d := drawingOf(t, "hray", &state.Style{Dash: new("dashed")}, p)
+	l := onlyLine(t, sceneOf(d, sp, Look{}))
+	if !nearPt(l.A, Pt{-Bleed, 120}) || l.B != (Pt{400, 120}) || math.Abs(l.Phase-(200-Bleed)) > 1e-9 {
+		t.Errorf("the line is %+v", l)
+	}
+	if hs := HandlesOf(&d, sp, nil); len(hs) != 1 || !hs[0].Off {
+		t.Errorf("the handles are %+v", hs)
+	}
+	// Right of the pane, there is nothing to draw.
+	right := drawingOf(t, "hray", nil, Point{60 * 3600, 180})
+	if s := sceneOf(right, sp, Look{}); len(s.Lines) != 0 {
+		t.Errorf("a ray from right of the pane is %+v", s.Lines)
+	}
+}
+
+// The price mark stays; the bar's shows while the ray is selected.
+func TestHRayMarks(t *testing.T) {
+	p := small(100, 120)
+	d := orangeOf(t, "hray", p)
+	s := sceneOf(d, smallSpace(), Look{})
+	sameMarks(t, s.Marks, []Mark{{Price: 180, Color: orange, Stay: true}, {Time: p.Time, OnTime: true, Color: orange}})
+}
+
+// A level far above the pane draws no line and has no handle; its mark is there for the chart, which leaves
+// the label of a price outside the pane out (Task D15).
+func TestALevelOutsideThePaneDrawsNothing(t *testing.T) {
+	sp := smallSpace()
+	for _, typ := range []string{"hline", "hray"} {
+		d := drawingOf(t, typ, nil, Point{10 * 3600, 5000}) // 4,700 dp above the pane
+		s := sceneOf(d, sp, Look{Selected: true})
+		if len(s.Lines)+len(s.Fills)+len(s.Labels)+len(s.Dots) != 0 {
+			t.Errorf("%s: the scene is %+v", typ, s)
+		}
+		if len(s.Marks) == 0 || s.Marks[0].Price != 5000 {
+			t.Errorf("%s: the marks are %+v", typ, s.Marks)
+		}
+		if hs := HandlesOf(&d, sp, nil); len(hs) != 1 || !hs[0].Off {
+			t.Errorf("%s: the handles are %+v", typ, hs)
+		}
+		if _, _, ok := Bounds(&s); ok {
+			t.Errorf("%s has bounds", typ)
+		}
+	}
+}
+
+// The levels' toolbar is Trendline's, and their dialogs have the price, with the bar for a ray, and text of
+// size 12 (25.4).
+func TestLevelToolbarAndSettings(t *testing.T) {
+	for _, tc := range []struct {
+		id    string
+		point []string
+	}{{"hline", []string{"price"}}, {"hray", nil}} {
+		b := behaviourOf(tc.id)
+		if len(b.Toolbar) != len(lineToolbar) || b.Toolbar[0] != lineToolbar[0] || b.Toolbar[3] != lineToolbar[3] {
+			t.Errorf("%s: the toolbar is %+v", tc.id, b.Toolbar)
+		}
+		if s := b.Defaults(); s.FontSize != 12 || s.Line != browserBlue || s.Width != 2 {
+			t.Errorf("%s: the defaults are %+v", tc.id, s)
+		}
+		if len(b.Settings) != 3 || b.Settings[0].Name != "Style" || b.Settings[1].Name != "Text" || b.Settings[2].Name != "Coordinates" {
+			t.Fatalf("%s: the settings are %+v", tc.id, b.Settings)
+		}
+		coords := b.Settings[2].Rows
+		if len(coords) != 1 || coords[0].Kind != RowPoint || coords[0].Key != "points.0" || !slices.Equal(coords[0].Options, tc.point) {
+			t.Errorf("%s: the coordinates are %+v", tc.id, coords)
+		}
+	}
+}
+
+// Placing a Horizontal line and a Horizontal ray at the fixture's points writes the fixture's drawings.
+func TestLevelFixtures(t *testing.T) {
+	placedAsTheFixture(t, "v2hln0001")
+	placedAsTheFixture(t, "v2hry0001")
 }
