@@ -151,7 +151,7 @@ export function draggedHandle(orig, item, i, pt) {
 
 /** After item was dragged by its body from where orig was: its target moves as far as its entry. */
 export function movedPosition(orig, item) {
-  if (Number.isFinite(orig.target)) item.target = orig.target + (item.points[0].price - orig.points[0].price);
+  if (isPosition(item) && Number.isFinite(orig.target)) item.target = orig.target + (item.points[0].price - orig.points[0].price);
 }
 
 // Shift: the end point `b` locked to the nearest 45° step from `a` (pixels). axis says when the

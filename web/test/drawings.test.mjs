@@ -274,3 +274,10 @@ test("a position's entry dragged past its target stops at it", () => {
   assert.equal(item.points[1].price, 150);
   assert.equal(drag(trend({ target: 50 }), 140), 140);
 });
+
+test("a drawing that isn't a position keeps its own target", () => {
+  const orig = trend({ target: 5 });
+  const item = trend({ target: 5, points: [{ time: 150, price: 102 }, { time: 350, price: 102 }] });
+  movedPosition(orig, item);
+  assert.equal(item.target, 5);
+});
