@@ -65,6 +65,8 @@ func TestTheShellsIcons(t *testing.T) {
 		"TabStatus": TabStatus, "TabCanvas": TabCanvas,
 		// Go to: the calendar's step back and the time field's clock (Task 47).
 		"ChevronLeft": ChevronLeft, "Clock": Clock,
+		// The header's Undo and Redo (Task D17).
+		"Undo": Undo, "Redo": Redo,
 	}
 	got := map[string]*Icon{}
 	for _, named := range all {

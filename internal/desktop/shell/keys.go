@@ -117,6 +117,8 @@ func (s *Shell) keyFilters() []event.Filter {
 	}
 	fs = append(fs, key.Filter{Name: key.NameLeftArrow}, key.Filter{Name: key.NameRightArrow})
 	fs = append(fs, drawKeyFilters()...)
+	undo, redo := undoKeys(s.cfg.GOOS)
+	fs = append(fs, key.Filter{Name: key.Name(undo.Key), Required: undo.Mods}, key.Filter{Name: key.Name(redo.Key), Required: redo.Mods})
 	// When ⌥ goes up before the letter, macOS sends the letter's release without ⌥, which the shortcut's
 	// filter doesn't match. The release of ⌥ ends the press then.
 	fs = append(fs, key.Filter{Name: key.NameAlt, Optional: key.ModAlt | key.ModCtrl | key.ModShift | key.ModCommand | key.ModSuper})
@@ -173,7 +175,7 @@ func (s *Shell) key(e key.Event) {
 			return
 		}
 	}
-	if s.keys.typedTo == nil && s.drawKey(e) {
+	if s.keys.typedTo == nil && (s.drawKey(e) || s.undoKey(e)) {
 		return
 	}
 	// The arrows move the chart by a bar, to older ones with the left one, as on tradingview.com. A key that is

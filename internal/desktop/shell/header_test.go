@@ -546,12 +546,14 @@ func TestNarrowWindowKeepsTheChart(t *testing.T) {
 	if r, side := ts.regions.chart, ts.regions.sideGap; r.Min != image.Pt(0, 42) || r.Max.Y != 761 || r.Max.X != side.Min.X || side.Empty() {
 		t.Errorf("in a window 700 wide the chart is at %v, the side panel's gap at %v", r, side)
 	}
-	// Everything fits at 700: nothing is left out and nothing scrolls.
-	if r := ts.header.dotRect; r.Max.X != 700 {
+	// Everything fits at 760, with Undo and Redo: nothing is left out and nothing scrolls.
+	ts.w.Resize(image.Pt(760, 800))
+	ts.w.Frame()
+	if r := ts.header.dotRect; r.Max.X != 760 {
 		t.Errorf("the status is at %v", r)
 	}
 	if ts.header.most != 0 {
-		t.Errorf("at 700 the header can scroll by %d", ts.header.most)
+		t.Errorf("at 760 the header can scroll by %d", ts.header.most)
 	}
 
 	// Narrower than its content the header keeps every item and scrolls sideways, as tradingview.com's
@@ -610,10 +612,14 @@ func TestNarrowWindowKeepsTheChart(t *testing.T) {
 	if want := min(240, most); ts.header.scroll != want {
 		t.Errorf("after the arrow the header is at %d, want %d", ts.header.scroll, want)
 	}
-	press(t, ts.w, "Scroll right")
-	ts.w.Frame()
+	for range 2 { // the second click, or a third with Undo and Redo, is at the end
+		if ts.header.scroll < most {
+			press(t, ts.w, "Scroll right")
+			ts.w.Frame()
+		}
+	}
 	if ts.header.scroll != most {
-		t.Errorf("after the second arrow the header is at %d of %d", ts.header.scroll, most)
+		t.Errorf("after the arrows the header is at %d of %d", ts.header.scroll, most)
 	}
 	if r := ts.header.dotRect; r.Max.X != 300 {
 		t.Errorf("scrolled to the end the status is at %v", r)

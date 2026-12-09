@@ -34,7 +34,7 @@ func Forward(k Key) (key string, forward, cancel bool) {
 	case k.Key == "Alt": // its release ends a shortcut that is held, whatever else is down by then
 		return k.Key, true, false
 	case k.Meta || k.Ctrl: // ⌘T, ⌘L, ⌘R, zoom, Ctrl+Tab; Ctrl with Alt is AltGr on Windows
-		return "", false, false
+		return undoKey(k)
 	}
 	if k.Alt {
 		// ⌥L on a Mac has the key "¬", and ⌥I is a dead key, so the shortcut is named by where the key
@@ -74,6 +74,22 @@ func Forward(k Key) (key string, forward, cancel bool) {
 		return "", false, cancel
 	}
 	return key, forward, cancel
+}
+
+// undoKey is Forward for ⌘ or Ctrl with a key off the text area: Z and Y are the drawings' undo and redo
+// (the shell's undo.go), which the app gets and the browser's undo of nothing doesn't. Y isn't cancelled:
+// with ⌘ it is Chrome's history, which Task D69 takes. Every other key with ⌘ or Ctrl stays the browser's.
+func undoKey(k Key) (key string, forward, cancel bool) {
+	if k.Alt || k.Shift || k.Composing {
+		return "", false, false
+	}
+	switch name, _ := latin(k); strings.ToLower(name) {
+	case "z":
+		return "z", true, true
+	case "y":
+		return "y", true, false
+	}
+	return "", false, false
 }
 
 // editingKey is Forward for a key on the text area, which Gio hears without the page: select all, undo and

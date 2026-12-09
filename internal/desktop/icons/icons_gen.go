@@ -160,6 +160,16 @@ var (
 		5, 12,
 		19, 12,
 	}}
+	Redo = &Icon{box: 28, stroke: 1, verbs: "MLCCLMLL", coords: []float32{
+		19.5, 11.5,
+		10, 11.5,
+		7.5147, 11.5, 5.5, 13.5147, 5.5, 16,
+		5.5, 18.4853, 7.5147, 20.5, 10, 20.5,
+		15, 20.5,
+		16, 8,
+		19.5, 11.5,
+		16, 15,
+	}}
 	Reset = &Icon{box: 24, stroke: 1.6, verbs: "MCCCCMLL", coords: []float32{
 		12, 7,
 		14.7153, 7.0017, 17.0909, 8.8268, 17.7925, 11.4499,
@@ -547,6 +557,16 @@ var (
 		18.5, 7.5,
 		23.5, 7.5,
 	}}
+	Undo = &Icon{box: 28, stroke: 1, verbs: "MLCCLMLL", coords: []float32{
+		8.5, 11.5,
+		18, 11.5,
+		20.4853, 11.5, 22.5, 13.5147, 22.5, 16,
+		22.5, 18.4853, 20.4853, 20.5, 18, 20.5,
+		13, 20.5,
+		12, 8,
+		8.5, 11.5,
+		12, 15,
+	}}
 	Watchlist = &Icon{box: 28, stroke: 1, verbs: "MLLLZMLLLZMLLLZMLMLML", coords: []float32{
 		3.5, 4.5,
 		7.5, 4.5,
@@ -591,6 +611,7 @@ var all = []struct {
 	{"Moon", Moon},
 	{"More", More},
 	{"Plus", Plus},
+	{"Redo", Redo},
 	{"Reset", Reset},
 	{"Scripts", Scripts},
 	{"Search", Search},
@@ -614,5 +635,6 @@ var all = []struct {
 	{"TypeRange", TypeRange},
 	{"TypeRenko", TypeRenko},
 	{"TypeStep", TypeStep},
+	{"Undo", Undo},
 	{"Watchlist", Watchlist},
 }

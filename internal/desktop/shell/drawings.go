@@ -84,7 +84,9 @@ func (s *Shell) editDrawings(label string, fn func(list []state.Drawing) []state
 		}
 		st.Drawings.Set(sym, after)
 	})
-	_ = label // undo's (Task D17)
+	if len(changes) > 0 {
+		s.pushUndo(undoEntry{Label: label, Symbol: sym, Changes: changes})
+	}
 	return changes
 }
 

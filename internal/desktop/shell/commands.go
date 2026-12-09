@@ -19,9 +19,9 @@ const (
 	// CmdHelp opens the README, as the main menu's Help does. No menu sends it on the Mac, where
 	// TradingView Desktop has no Help menu.
 	CmdHelp
-	CmdUndo       // the Edit menu's six work on the text field with the keyboard, and do
-	CmdRedo       // nothing without one: Undo and Redo are the field's own until stage 2's
-	CmdCut        // undo stack
+	CmdUndo       // the Edit menu's six work on the text field with the keyboard; without one, Undo and
+	CmdRedo       // Redo are the drawings' undo stack's (undo.go) and the others do nothing
+	CmdCut        //
 	CmdCopy       //
 	CmdPaste      //
 	CmdSelectAll  //
@@ -77,10 +77,14 @@ func (s *Shell) runCommands(gtx layout.Context) {
 			s.openChartSettings()
 		case CmdHelp:
 			s.cfg.OpenURL(helpURL)
-		case CmdUndo:
-			s.focus.Do(gtx, kit.EditUndo)
+		case CmdUndo: // the field's, with a field that has the keyboard, and else the drawings' stack
+			if !s.focus.Do(gtx, kit.EditUndo) {
+				s.undo()
+			}
 		case CmdRedo:
-			s.focus.Do(gtx, kit.EditRedo)
+			if !s.focus.Do(gtx, kit.EditRedo) {
+				s.redo()
+			}
 		case CmdCut:
 			s.focus.Do(gtx, kit.EditCut)
 		case CmdCopy:

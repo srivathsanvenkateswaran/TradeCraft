@@ -38,6 +38,7 @@ import (
 	"gioui.org/text"
 
 	"tradecraft/internal/desktop/chart"
+	"tradecraft/internal/desktop/drawings"
 	"tradecraft/internal/desktop/fonts"
 	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/desktop/loader"
@@ -158,8 +159,9 @@ type Shell struct {
 	chartSettings chartSettingsDialog
 	goTo          goToDialog // goto.go
 
-	studies studies   // studies.go
-	draw    drawState // drawings.go
+	studies studies                   // studies.go
+	draw    drawState                 // drawings.go
+	undos   drawings.Stack[undoEntry] // undo.go
 	// openIndicatorSettings opens the settings of the indicator with a uid: Task 42's dialog. nil does
 	// nothing.
 	openIndicatorSettings func(uid string)
