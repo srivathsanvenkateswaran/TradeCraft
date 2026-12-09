@@ -185,14 +185,24 @@ func SetLevels(d *Drawing, sp Space, lv Levels) bool {
 	lv.Dir = LevelsOf(d).Dir
 	step := priceStep(sp)
 	if lv.Dir*(lv.Entry-lv.Stop) < step {
-		lv.Stop = lv.Entry - lv.Dir*step
+		lv.Stop = beyond(lv.Entry, -lv.Dir*step)
 	}
 	if lv.Dir*(lv.Target-lv.Entry) < step {
-		lv.Target = lv.Entry + lv.Dir*step
+		lv.Target = beyond(lv.Entry, lv.Dir*step)
 	}
 	lv = aboveZero(lv, step)
 	lv.Right = atLeastABarRight(sp.Axis(), lv.Left, lv.Right)
 	return writeLevels(d, lv)
+}
+
+// beyond is p + by, or the next double past p that way when the sum rounds back to p: at 1e15 the doubles
+// are 0.125 apart, and 1e15 − 0.01 is 1e15.
+func beyond(p, by float64) float64 {
+	q := p + by
+	if q == p && by != 0 {
+		q = math.Nextafter(p, math.Copysign(math.Inf(1), by))
+	}
+	return q
 }
 
 // atLeastABarRight is right, or the time of the bar after left's when right is on left's bar or before it.

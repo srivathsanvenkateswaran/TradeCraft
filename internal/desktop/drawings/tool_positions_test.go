@@ -629,3 +629,28 @@ func TestWritingAPositionsLevelKeys(t *testing.T) {
 	}
 	checkLevels(t, "after the refused writes", d, small(100, 150), small(200, 180), 190, 4.0/3)
 }
+
+// At 1e15 the doubles are 0.125 apart, so entry − 0.01 is the entry itself. A stop or target clamped there
+// still ends on its side, the next double, and the browser's 1% fallback for a stop on the entry doesn't
+// apply.
+func TestTheClampHoldsAtHugePrices(t *testing.T) {
+	sp := smallSpace()
+	const entry = 1e15
+	for _, typ := range []string{"long", "short"} {
+		dir := 1.0
+		if typ == "short" {
+			dir = -1
+		}
+		d := positionOf(t, typ, Point{10 * 3600, entry}, Point{20 * 3600, entry - dir*1e6}, new(entry+dir*1e6), nil)
+		if !SetLevelKey(&d, sp, "points.1.price", entry+dir*1e6) || !SetLevelKey(&d, sp, "target", entry-dir*1e6) {
+			t.Fatalf("the %s's writes aren't ok", typ)
+		}
+		stop, target := *d.Raw.Points[1].Price, *d.Raw.Target
+		if !(dir*(entry-stop) > 0) || !(dir*(target-entry) > 0) || *d.Raw.RR == 0 {
+			t.Errorf("the %s: stop %v, target %v, rr %v", typ, stop, target, *d.Raw.RR)
+		}
+		if lv := LevelsOf(&d); lv.Stop != stop {
+			t.Errorf("the %s reads its stop as %v, saved %v", typ, lv.Stop, stop)
+		}
+	}
+}
