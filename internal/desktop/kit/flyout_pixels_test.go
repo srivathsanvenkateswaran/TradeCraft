@@ -11,13 +11,14 @@ import (
 	"tradecraft/internal/desktop/theme"
 )
 
-// A flyout's card, and the drawing column's other menus' (Beside), has corners of 10 dp and, in the dark
-// theme, the fill tradingview.com's glass shows over the chart (the comparison of 2026-12-09); a menu of the
-// header keeps 6 dp and MenuBg.
+// The drawing column's flyouts and menus (ToolCard) have corners of 10 dp and, in the dark theme, the fill
+// tradingview.com's glass shows over the chart (the comparison of 2026-12-09); other menus, flyout or not,
+// keep 6 dp and MenuBg.
 func TestFlyoutCardPixels(t *testing.T) {
 	for _, tokens := range []theme.Tokens{theme.Dark, theme.Light} {
-		for _, kind := range []string{"flyout", "beside", "menu"} {
-			m := &Menu{Flyout: kind == "flyout", Beside: kind == "beside", Items: []MenuItem{{Label: "Trendline"}, {Label: "Ray"}}}
+		for _, kind := range []string{"flyout", "beside", "menu", "other flyout"} {
+			m := &Menu{Flyout: kind == "flyout" || kind == "other flyout", Beside: kind == "beside", ToolCard: kind == "flyout" || kind == "beside",
+				Items: []MenuItem{{Label: "Trendline"}, {Label: "Ray"}}}
 			w := newMenuWindow(t, 1, m)
 			w.th = NewTheme(tokens, shaper)
 			w.th.Host = w.h
@@ -29,7 +30,7 @@ func TestFlyoutCardPixels(t *testing.T) {
 				return color.NRGBA{R: c.R, G: c.G, B: c.B, A: 255}
 			}
 			fill, radius := w.th.MenuBg, 6
-			if kind != "menu" {
+			if m.ToolCard {
 				fill, radius = w.th.FlyoutBg, 10
 			}
 			if got := px(card.Min.X+card.Dx()/2, card.Max.Y-3); !sameColour(got, fill) {

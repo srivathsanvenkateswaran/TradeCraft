@@ -69,7 +69,10 @@ type Menu struct {
 	Flyout bool
 	// Beside opens the menu where a flyout opens, with the rows of a menu without icons: the drawing column's
 	// Hide and Remove menus (24.4).
-	Beside   bool
+	Beside bool
+	// ToolCard is the drawing column's card: corners of FlyoutRadius and FlyoutBg (24.4, read again on
+	// 2026-12-09). Other menus keep MenuRadius and MenuBg.
+	ToolCard bool
 	MinWidth unit.Dp // it is at least as wide
 	Ticks    bool    // room for a tick at the left of every row, also while none is Checked
 	Gap      unit.Dp // between the menu and what it hangs from; 0 is the default, 4 dp
@@ -568,7 +571,7 @@ func (m *Menu) card(gtx layout.Context, th *Theme, goos string, h *Host) layout.
 	m.scroll = max(0, min(m.scroll, m.most))
 
 	card := image.Rectangle{Max: size}
-	if m.Flyout || m.Beside {
+	if m.ToolCard {
 		menuCard(gtx, th, card, FlyoutRadius, th.FlyoutBg)
 	} else {
 		MenuCard(gtx, th, card)
@@ -667,7 +670,7 @@ func (m *Menu) row(gtx layout.Context, th *Theme, i int, style TextStyle, tickX,
 	it, r := &m.Items[i], &m.rows[i]
 	rect := image.Rectangle{Max: r.size}
 	bg := th.MenuBg
-	if m.Flyout || m.Beside {
+	if m.ToolCard {
 		bg = th.FlyoutBg
 	}
 	fill, content, keys := bg, th.Text, th.Muted
