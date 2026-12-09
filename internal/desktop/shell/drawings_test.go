@@ -357,7 +357,7 @@ func TestUseToolArmsOrActs(t *testing.T) {
 		t.Error("shown while its condition is false")
 	}
 	shown = true
-	if !ts.toolShown("tool:zoomout") || !ts.toolShown("trend") || ts.toolShown("rect") {
+	if !ts.toolShown("tool:zoomout") || !ts.toolShown("trend") || ts.toolShown("channel") {
 		t.Error("toolShown doesn't follow the actions and Built")
 	}
 	var last map[string]string

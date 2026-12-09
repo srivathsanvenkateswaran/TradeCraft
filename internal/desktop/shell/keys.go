@@ -79,6 +79,16 @@ func PageHasAlt(letter string) bool {
 	return false
 }
 
+// PageHasAltShift is PageHasAlt for ⌥⇧ with letter: ⌥⇧R arms Rectangle (measurements 25.1).
+func PageHasAltShift(letter string) bool {
+	for _, k := range armKeys() {
+		if k.Keys.Mods == key.ModAlt|key.ModShift && k.Keys.Key == letter {
+			return true
+		}
+	}
+	return false
+}
+
 // indicatorsKeys opens the Indicators dialog, as on tradingview.com.
 var indicatorsKeys = kit.Shortcut{Key: "/"}
 

@@ -299,7 +299,8 @@ func (sc *sceneCtx) dashRects(segs []dash.Seg, flat bool, w int, col color.NRGBA
 		f32.Pt(float32(lo.x0), float32(lo.y0)).Add(sc.off), f32.Pt(float32(hi.x1), float32(hi.y1)).Add(sc.off), len(d.rects)})
 }
 
-// fill paints f's polygon.
+// fill paints f's polygon. A translucent colour is drawn as a browser blends it over the pane's colour
+// (theme.ForLinearBlend), as the bands on the axes are: a Rectangle's fill at 0.2 looks as TradingView's.
 func (sc *sceneCtx) fill(f *drawings.Fill) {
 	sc.flush()
 	d := &sc.c.draw.sd
@@ -308,7 +309,7 @@ func (sc *sceneCtx) fill(f *drawings.Fill) {
 		x, y := sc.pt(p)
 		d.poly = append(d.poly, f32.Pt(float32(x), float32(y)))
 	}
-	sc.paintPolygon(shapeFill, sc.cutToPlot(d.poly), f.Color)
+	sc.paintPolygon(shapeFill, sc.cutToPlot(d.poly), theme.ForLinearBlend(f.Color, sc.c.Theme.Bg))
 }
 
 // paintPolygon fills one polygon.

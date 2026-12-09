@@ -1,0 +1,162 @@
+package drawings
+
+import (
+	"image/color"
+	"math"
+)
+
+// The tools drawn as a box between two clicked corners (measurements 25.4): Rectangle.
+
+func init() {
+	Register("rect", rectBehaviour)
+}
+
+// box is the two saved points as a box on screen: its corners in the order top left, top right, bottom
+// right, bottom left, and which saved point each side belongs to: the point whose price is the top side's
+// and the bottom side's, and whose time is the left side's and the right side's.
+type box struct {
+	C                        [4]Pt
+	Top, Bottom, Left, Right int
+}
+
+// boxOf is d's first two points as a box. Of two points on one level, or one bar, the first is the top, or
+// the left.
+func boxOf(d *Drawing, sp Space) box {
+	a, b := d.Points[0], d.Points[1]
+	pa, pb := Pt{sp.X(a.Time), sp.Y(a.Price)}, Pt{sp.X(b.Time), sp.Y(b.Price)}
+	bx := box{Top: 0, Bottom: 1, Left: 0, Right: 1}
+	if pb.X < pa.X {
+		bx.Left, bx.Right = 1, 0
+	}
+	if pb.Y < pa.Y {
+		bx.Top, bx.Bottom = 1, 0
+	}
+	p := [2]Pt{pa, pb}
+	x0, x1 := p[bx.Left].X, p[bx.Right].X
+	y0, y1 := p[bx.Top].Y, p[bx.Bottom].Y
+	bx.C = [4]Pt{{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}}
+	return bx
+}
+
+// corner is the corner of b that has point px's x and point py's y.
+func (b box) corner(px, py int) Pt {
+	x, y := b.C[0].X, b.C[0].Y
+	if px == b.Right {
+		x = b.C[1].X
+	}
+	if py == b.Bottom {
+		y = b.C[2].Y
+	}
+	return Pt{x, y}
+}
+
+// boxHandles adds the handles asked for: the two clicked corners, round, the first point's first; with
+// corners4 the other two after them, the first point's time with the second's price and then the other way
+// round; with mids the four sides' middles, square, clockwise from the top: ns-resize on the top and bottom
+// (25.1), ew-resize on the sides (P).
+func boxHandles(b box, corners4, mids bool, dst []Handle) []Handle {
+	dst = append(dst, Handle{At: b.corner(0, 0), Shape: ShapeDefault}, Handle{At: b.corner(1, 1), Shape: ShapeDefault})
+	if corners4 {
+		dst = append(dst, Handle{At: b.corner(0, 1), Shape: ShapeDefault}, Handle{At: b.corner(1, 0), Shape: ShapeDefault})
+	}
+	if mids {
+		mid := func(p, q Pt) Pt { return Pt{(p.X + q.X) / 2, (p.Y + q.Y) / 2} }
+		dst = append(dst,
+			Handle{At: mid(b.C[0], b.C[1]), Square: true, Shape: ShapeNS},
+			Handle{At: mid(b.C[1], b.C[2]), Square: true, Shape: ShapeEW},
+			Handle{At: mid(b.C[2], b.C[3]), Square: true, Shape: ShapeNS},
+			Handle{At: mid(b.C[3], b.C[0]), Square: true, Shape: ShapeEW})
+	}
+	return dst
+}
+
+// boxDrag moves handle h of boxHandles' list with corners4 and mids to the point `to`: a clicked corner is
+// its point; another corner takes the time of one point and the price of the other; a side's middle changes
+// the price of the point whose side it is, or its time.
+func boxDrag(d *Drawing, sp Space, h int, to Point) {
+	p := append([]Point(nil), d.Points...)
+	switch h {
+	case 0, 1:
+		p[h] = to
+	case 2:
+		p[0].Time, p[1].Price = to.Time, to.Price
+	case 3:
+		p[1].Time, p[0].Price = to.Time, to.Price
+	case 4, 5, 6, 7:
+		b := boxOf(d, sp)
+		switch h {
+		case 4:
+			p[b.Top].Price = to.Price
+		case 5:
+			p[b.Right].Time = to.Time
+		case 6:
+			p[b.Bottom].Price = to.Price
+		case 7:
+			p[b.Left].Time = to.Time
+		}
+	default:
+		return
+	}
+	d.SetPoints(p)
+}
+
+// boxMarks adds a mark on each of the two points' prices and bars, which show while the drawing is
+// selected (25.3).
+func boxMarks(d *Drawing, out *Scene) {
+	a, b := d.Points[0], d.Points[1]
+	out.Marks = append(out.Marks,
+		Mark{Price: a.Price, Color: browserBlue}, Mark{Price: b.Price, Color: browserBlue},
+		Mark{Time: a.Time, OnTime: true, Color: browserBlue}, Mark{Time: b.Time, OnTime: true, Color: browserBlue})
+}
+
+// rectPurple is Rectangle's colour (25.4).
+var rectPurple = color.NRGBA{0x9c, 0x27, 0xb0, 0xff}
+
+// rectBehaviour is Rectangle's: two clicks on opposite corners; an outline in the line's colour, width and
+// style, and a fill inside it; round handles on the corners and square ones on the sides' middles.
+var rectBehaviour = Behaviour{
+	Defaults: func() Style {
+		fill := rectPurple
+		fill.A = 51 // 0.2
+		return Style{Line: rectPurple, Width: 2, Dash: Solid, Fill: fill, Text: rectPurple, FontSize: 14}
+	},
+	Build: buildRect,
+	Handles: func(d *Drawing, sp Space, dst []Handle) []Handle {
+		return boxHandles(boxOf(d, sp), true, true, dst)
+	},
+	Drag: func(d *Drawing, sp Space, h int, to Point, _ Pt, _ Mods) {
+		boxDrag(d, sp, h, to)
+	},
+	Toolbar: []Control{
+		{LineColor, "Line tool colors", "color"},
+		{FillColor, "Line tool backgrounds", "style.fill"},
+		{TextColor, "Line tool text colors", "style.textColor"},
+		{WidthMenu, "Line tool width", "style.width"},
+		{StyleMenu, "Style", "style.dash"},
+	},
+	// Extend and Middle line aren't built (overview, decision 13).
+	Settings: []Tab{
+		{Name: "Style", Rows: []Row{
+			{Kind: RowLine, Label: "Border", Key: "color"},
+			{Kind: RowCheckColor, Label: "Background", Key: "style.fill"},
+			{Kind: RowSelect, Label: "Style", Key: "style.dash", Options: styleNames},
+		}},
+		lineSettings[1],
+		lineSettings[2],
+	},
+}
+
+// buildRect adds the fill and the four sides, clockwise from the top left corner as a stroked rectangle is
+// drawn, so that a dashed outline's dashes go on round the corners.
+func buildRect(d *Drawing, sp Space, _ Look, out *Scene) {
+	st := d.Style()
+	b := boxOf(d, sp)
+	out.Fills = append(out.Fills, Fill{P: append([]Pt(nil), b.C[:]...), Color: st.Fill, Body: true})
+	along := 0.0
+	for i := range 4 {
+		p, q := b.C[i], b.C[(i+1)%4]
+		out.Lines = append(out.Lines, Line{A: p, B: q, Color: st.Line, Width: st.Width, Dash: st.Dash, Phase: along, Body: true})
+		along += math.Hypot(q.X-p.X, q.Y-p.Y)
+	}
+	boxMarks(d, out)
+}

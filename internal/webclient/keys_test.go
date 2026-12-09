@@ -64,6 +64,9 @@ func TestForward(t *testing.T) {
 		{"option C, a Crossline", Key{Key: "ç", Code: "KeyC", Alt: true}, "c", true, true},
 		{"alt H on Windows", Key{Key: "h", Code: "KeyH", Alt: true}, "h", true, true},
 		{"shift option H, which isn't the app's", Key{Key: "Ó", Code: "KeyH", Alt: true, Shift: true}, "", false, false},
+		{"shift option R, which arms Rectangle", Key{Key: "‰", Code: "KeyR", Alt: true, Shift: true}, "r", true, true},
+		{"shift alt R on Windows", Key{Key: "R", Code: "KeyR", Alt: true, Shift: true}, "r", true, true},
+		{"shift option T, which isn't the app's", Key{Key: "ˇ", Code: "KeyT", Alt: true, Shift: true}, "", false, false},
 		{"backspace, which removes the selected drawing", Key{Key: "Backspace", Code: "Backspace"}, "Backspace", true, true},
 		// The app's are L, P, I, R, G, the tools' T, H, J, V and C, and the others are the browser's.
 		{"alt 1, a tab in Chrome on Linux", Key{Key: "1", Code: "Digit1", Alt: true}, "", false, false},
