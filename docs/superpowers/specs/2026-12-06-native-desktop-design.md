@@ -542,10 +542,10 @@ skips it and keeps it in the file).
 | Trendline | `trend` | 2 | 2 ends | line colour, text colour, width, style | drawn |
 | Ray | `ray` | 2 | 2 | as Trendline | drawn |
 | Extended line | `extended` | 2 | 2 | as Trendline | drawn |
-| Horizontal line | `hline` | 1 | 1 | as Trendline | drawn |
+| Horizontal line | `hline` | 1 | 1, at 90% of the pane's width | as Trendline | drawn |
 | Horizontal ray | `hray` | 1 | 1 | as Trendline | drawn |
-| Vertical line | `vline` | 1 | 1 | as Trendline | drawn |
-| Crossline | `crossline` | 1 | 1 | as Trendline | skipped, kept |
+| Vertical line | `vline` | 1 | 1, at 90% of the pane's height | as Trendline | drawn |
+| Crossline | `crossline` | 1 | 1 | line colour, width, style (no text) | skipped, kept |
 | Parallel channel | `channel` | 3 | 4 corners, 2 mid-edge | line, background, text colour, width | drawn |
 | Fib retracement | `fib` | 2 | 2 | levels' colours, width | drawn with the browser's levels |
 | Long position | `long` | 1 | target, entry, stop, width | text, stop-zone, target-zone colour | drawn, target from `target` |
@@ -553,11 +553,13 @@ skips it and keeps it in the file).
 | Price range | `pricerange` | 2 | 2 corners | line, background, text colour, width | skipped, kept |
 | Date range | `daterange` | 2 | 2 corners | as Price range | skipped, kept |
 | Date and price range | `measure` | 2 | 2 corners | as Price range | drawn as the browser's measure |
-| Rectangle | `rect` | 2 | 4 corners | line, background, text colour, width, style | drawn |
-| Text | `text` | 1 | 1 | text colour, font size | drawn |
+| Rectangle | `rect` | 2 | 4 corners, 4 mid-edge | line, background, text colour, width, style | drawn |
+| Text | `text` | 1 | none drawn | text colour, font size | drawn |
 | Note | `note` | 2 | point, label | line, background, text colour | skipped, kept |
 
-Measure, Zoom in and Zoom out are not saved; their check is place and dismiss.
+Measure, Zoom in and Zoom out are not saved; their check is place and dismiss. The handles and style
+controls of the two lines, Crossline, Rectangle and Text were corrected on 2026-12-08 from
+`tradingview-ui-measurements.md`, sections 24 and 25.
 
 Before stage 2 starts, the unverified behaviours in spec section 7, question 6 that these tools
 use (Esc disarming a tool, the undo keys, Cmd/Ctrl as a temporary magnet, the weak magnet's
