@@ -31,6 +31,9 @@ func init() {
 		})
 
 		s.api("POST /api/custom", func(r *http.Request) (any, error) {
+			if err := hostOnly(r); err != nil {
+				return nil, err
+			}
 			f, err := s.customFolderOrErr()
 			if err != nil {
 				return nil, err
@@ -82,6 +85,9 @@ func init() {
 		// The Node app only removes the file; here its indicator is unregistered too, so it stops
 		// computing (and listing in /api/indicators) at once.
 		s.api("DELETE /api/custom/{file...}", func(r *http.Request) (any, error) {
+			if err := hostOnly(r); err != nil {
+				return nil, err
+			}
 			f, err := s.customFolderOrErr()
 			if err != nil {
 				return nil, err
