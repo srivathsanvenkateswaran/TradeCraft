@@ -24,6 +24,10 @@ type drawState struct {
 	given      bool
 	forSym, as string
 	toolActs   map[string]toolAction
+	// instant is the tool of the instant key pressed in this frame, "" for none. The keys are read before
+	// the chart has this frame's pointer events, and the line is placed after the chart's Layout
+	// (placeInstant), so that a press in the same frame keeps it from being placed.
+	instant string
 }
 
 // toolAction is what a column button does for a tool that isn't in a group, when that isn't arming it: its

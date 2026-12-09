@@ -292,3 +292,88 @@ func TestAnInstantKeyWhilePlacing(t *testing.T) {
 		t.Errorf("⌥H with the first point's press down: %d drawings", n)
 	}
 }
+
+// held runs steps with the mouse's button down at p, from a press there to a release 40 right and 30 down,
+// with one move between, and is the number of drawings of the shown symbol after the release. Each step is
+// a frame of its own.
+func (ts *testShell) held(p f32.Point, steps ...func()) int {
+	ts.w.Move(p.X, p.Y)
+	ts.w.Pointer(pointer.Press, p.X, p.Y, pointer.ButtonPrimary)
+	ts.w.Pointer(pointer.Move, p.X+40, p.Y+30, pointer.ButtonPrimary)
+	for _, step := range steps {
+		step()
+	}
+	ts.w.Pointer(pointer.Release, p.X+40, p.Y+30, 0)
+	ts.w.Frame()
+	return len(ts.savedDrawings(btc))
+}
+
+// The keys do nothing while the mouse's button is down, whatever ended or never began what the press
+// started: Esc during a drag or during a point's press, a dialog opened and closed during a drag, a drag that
+// began on the price axis, and a press, a move and the key in one frame.
+func (ts *testShell) altKeys() {
+	for _, letter := range []string{"H", "V", "C", "J"} {
+		ts.w.Press(key.Name(letter), key.ModAlt)
+	}
+	ts.w.Frame()
+}
+
+func TestAnInstantKeyWhileTheButtonIsHeld(t *testing.T) {
+	esc := func(ts *testShell) func() { return func() { ts.w.Press(key.NameEscape, 0) } }
+	for _, tc := range []struct {
+		name string
+		run  func(t *testing.T, ts *testShell) int
+	}{
+		{"Esc during a drag", func(t *testing.T, ts *testShell) int {
+			x, y := ts.onDrawing(t, "A")
+			return ts.held(f32.Pt(x, y), esc(ts), ts.altKeys)
+		}},
+		{"Esc during a point's press", func(t *testing.T, ts *testShell) int {
+			ts.armTool("trend")
+			return ts.held(ts.chartPt(0.3, 0.6), esc(ts), ts.altKeys)
+		}},
+		{"a dialog during a drag", func(t *testing.T, ts *testShell) int {
+			x, y := ts.onDrawing(t, "A")
+			return ts.held(f32.Pt(x, y), func() {
+				ts.openGoTo()
+				ts.w.Frame()
+				ts.w.Press(key.NameEscape, 0)
+				ts.w.Frame()
+				ts.w.Pointer(pointer.Move, x+50, y+30, pointer.ButtonPrimary)
+				ts.w.Pointer(pointer.Move, x+40, y+30, pointer.ButtonPrimary)
+			}, ts.altKeys)
+		}},
+		{"a drag from the price axis", func(t *testing.T, ts *testShell) int {
+			r := ts.regions.chart
+			p := f32.Pt(float32(r.Max.X)-30, float32(r.Min.Y+r.Max.Y)/2)
+			return ts.held(p, func() {
+				ts.w.Pointer(pointer.Move, p.X-300, p.Y, pointer.ButtonPrimary)
+			}, ts.altKeys)
+		}},
+		{"press, move and key in one frame", func(t *testing.T, ts *testShell) int {
+			p := ts.chartPt(0.5, 0.5)
+			ts.w.Move(p.X, p.Y)
+			ts.w.Send(
+				ts.w.PointerEvent(pointer.Press, p.X, p.Y, pointer.ButtonPrimary),
+				ts.w.PointerEvent(pointer.Move, p.X+40, p.Y+30, pointer.ButtonPrimary),
+				key.Event{Name: "H", Modifiers: key.ModAlt, State: key.Press},
+				key.Event{Name: "H", Modifiers: key.ModAlt, State: key.Release},
+			)
+			ts.w.Pointer(pointer.Release, p.X+40, p.Y+30, 0)
+			ts.w.Frame()
+			return len(ts.savedDrawings(btc))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ts, _ := drawShell(t)
+			if n := tc.run(t, ts); n != 2 {
+				t.Errorf("%d drawings: %v", n, drawingIDs(ts.savedDrawings(btc)))
+			}
+			// Once the button is up, the key works.
+			ts.instant("H", ts.chartPt(0.5, 0.5))
+			if n := len(ts.savedDrawings(btc)); n != 3 {
+				t.Errorf("after the release: %d drawings", n)
+			}
+		})
+	}
+}

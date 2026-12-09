@@ -148,12 +148,16 @@ type Chart struct {
 	// Pointer state, in the chart's local device pixels.
 	hover    f32.Point
 	hovering bool
-	enabled  bool // the last layout had the window's events, which one under a modal dialog hasn't
-	dragging bool // a pane
-	dragPane int  // which one, numbered as frame.hoverPane
-	dragPos  f32.Point
-	fingers  []finger // on a touch screen (touch.go)
-	pair     pair     // what the first two of them do
+	// buttonDown is whether a mouse button is down, from the events themselves: Esc, a modal dialog or a
+	// drag that began on an axis leaves the drawings' and the pan's state without a press while the button is
+	// still held (noteButtons).
+	buttonDown bool
+	enabled    bool // the last layout had the window's events, which one under a modal dialog hasn't
+	dragging   bool // a pane
+	dragPane   int  // which one, numbered as frame.hoverPane
+	dragPos    f32.Point
+	fingers    []finger // on a touch screen (touch.go)
+	pair       pair     // what the first two of them do
 
 	priceAxis, timeAxis byte // their addresses are the input tags of the axes; the chart's is its own
 	drag                axisDrag

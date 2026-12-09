@@ -191,6 +191,7 @@ func (c *Chart) handleLegend(gtx layout.Context) {
 		if !ok {
 			continue
 		}
+		c.noteButtons(e)
 		switch e.Kind {
 		case pointer.Leave:
 			// While a button is held the pointer stays on it for the legend, as it does for the plot
