@@ -1,8 +1,10 @@
 package shell
 
 import (
+	"encoding/json"
 	"image"
 	"image/color"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -387,5 +389,109 @@ func TestBackspaceStillRemovesWithTheToolbarShown(t *testing.T) {
 	ts.w.Frame()
 	if ids := drawingIDs(ts.savedDrawings(btc)); slices.Contains(ids, "A") || ts.tbar.shown {
 		t.Errorf("after ⌫: %v, the toolbar %v", ids, ts.tbar.shown)
+	}
+}
+
+// Lock writes "locked": true once; the button then reads Unlock and is shown on; the chart draws no handles,
+// and a drag on the drawing pans the chart (25.1).
+func TestLockADrawing(t *testing.T) {
+	ts, writes := selectedShell(t)
+	ts.clickToolbar(t, "Lock")
+	d := ts.saved(t, "A")
+	if *writes != 1 || d.Locked == nil || !*d.Locked {
+		t.Fatalf("%d writes, the drawing %s", *writes, oneJSON(t, d))
+	}
+	names := ts.toolbarNames()
+	if !slices.Contains(names, "Unlock") || slices.Contains(names, "Lock") {
+		t.Errorf("the toolbar is %v", names)
+	}
+	for _, c := range ts.tbar.controls {
+		if c.key == "lock" && !c.area.On {
+			t.Error("Unlock isn't shown on")
+		}
+	}
+	if n, _ := ts.chart.DrawingHandles("A"); n != 0 {
+		t.Errorf("a locked drawing has %d handles", n)
+	}
+	before := oneJSON(t, d)
+	from := ts.chart.RightOffset()
+	x, y := ts.onDrawing(t, "A")
+	ts.w.Drag(x, y, x-120, y, 6)
+	ts.w.Frame()
+	if got := oneJSON(t, ts.saved(t, "A")); got != before {
+		t.Errorf("a drag moved the locked drawing: %s", got)
+	}
+	if ts.chart.RightOffset() == from {
+		t.Error("a drag on the locked drawing didn't pan the chart")
+	}
+}
+
+// Unlock takes the key away: a drawing that was never locked has none, and one unlocked hasn't either.
+func TestUnlockRemovesTheKey(t *testing.T) {
+	ts, writes := selectedShell(t)
+	ts.clickToolbar(t, "Lock")
+	ts.clickToolbar(t, "Unlock")
+	d := ts.saved(t, "A")
+	if *writes != 2 || d.Locked != nil || strings.Contains(oneJSON(t, d), "locked") {
+		t.Errorf("%d writes, the drawing %s", *writes, oneJSON(t, d))
+	}
+	if !slices.Contains(ts.toolbarNames(), "Lock") {
+		t.Errorf("the toolbar is %v", ts.toolbarNames())
+	}
+}
+
+// Locking is one undo entry, "lock trendline", and unlocking "unlock trendline" (30.6); ⌘Z unlocks.
+func TestLockIsOneUndo(t *testing.T) {
+	ts, _ := selectedShell(t)
+	n := ts.undos.Len()
+	ts.clickToolbar(t, "Lock")
+	if ts.undos.Len() != n+1 || ts.undoLabel() != "lock trendline" {
+		t.Errorf("after Lock: %d entries, the top %q", ts.undos.Len()-n, ts.undoLabel())
+	}
+	ts.clickToolbar(t, "Unlock")
+	if ts.undoLabel() != "unlock trendline" {
+		t.Errorf("after Unlock the top is %q", ts.undoLabel())
+	}
+	ts.undoKey()
+	if d := ts.saved(t, "A"); d.Locked == nil || !*d.Locked {
+		t.Errorf("⌘Z after Unlock: %s", oneJSON(t, d))
+	}
+}
+
+// Remove takes the drawing away with one write and one undo entry, "remove trendline", and the toolbar goes.
+func TestRemoveFromTheToolbar(t *testing.T) {
+	ts, writes := selectedShell(t)
+	n := ts.undos.Len()
+	ts.clickToolbar(t, "Remove")
+	if ids := drawingIDs(ts.savedDrawings(btc)); slices.Contains(ids, "A") || *writes != 1 {
+		t.Errorf("after Remove: %v, %d writes", ids, *writes)
+	}
+	if ts.tbar.shown || ts.undos.Len() != n+1 || ts.undoLabel() != "remove trendline" {
+		t.Errorf("the toolbar %v, %d entries, the top %q", ts.tbar.shown, ts.undos.Len()-n, ts.undoLabel())
+	}
+	// A locked drawing can be removed from its own toolbar too.
+	ts.selectDrawing(t, "B")
+	ts.clickToolbar(t, "Lock")
+	ts.clickToolbar(t, "Remove")
+	if ids := drawingIDs(ts.savedDrawings(btc)); slices.Contains(ids, "B") {
+		t.Errorf("the locked B stays: %v", ids)
+	}
+}
+
+// The saved JSON of a locked drawing has "locked": true and every other key it had, for the browser.
+func TestALockedDrawingStillOpensInTheBrowser(t *testing.T) {
+	odd := `{"id":"O","type":"trend","points":[{"time":` + strconv.FormatInt(openBarTime(445), 10) + `,"price":109,"bar":3},{"time":` + strconv.FormatInt(openBarTime(475), 10) + `,"price":113}],"color":"#2962ff","note":"mine","style":{"width":3,"glow":1}}`
+	ts, _ := drawShell(t, odd)
+	before := oneJSON(t, ts.saved(t, "O"))
+	ts.selectDrawing(t, "O")
+	ts.clickToolbar(t, "Lock")
+	got := oneJSON(t, ts.saved(t, "O"))
+	var g, w []map[string]any
+	if json.Unmarshal([]byte(got), &g) != nil || json.Unmarshal([]byte(before), &w) != nil || len(g) != 1 || len(w) != 1 {
+		t.Fatalf("%s, %s", got, before)
+	}
+	w[0]["locked"] = true
+	if !reflect.DeepEqual(g, w) {
+		t.Errorf("locked:\n%s\nwas\n%s", got, before)
 	}
 }

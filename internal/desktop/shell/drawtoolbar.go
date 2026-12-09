@@ -460,11 +460,11 @@ func (s *Shell) toolbarControls(d *drawings.Drawing, b *drawings.Behaviour) []to
 	}
 	lock := tbLock
 	if d.Locked() {
-		lock = tbUnlock
+		lock = tbUnlock // shown pressed (25.1)
 	}
 	for _, k := range [...]struct{ key, name string }{{"settings", tbSettings}, {"lock", lock}, {"remove", tbRemove}} {
 		c := toolbarControl{key: k.key, area: t.area(k.key)}
-		c.area.Label = k.name
+		c.area.Label, c.area.On = k.name, k.key == "lock" && d.Locked()
 		out = append(out, c)
 	}
 	return out
@@ -573,5 +573,40 @@ func (s *Shell) toolbarText(gtx layout.Context, th *kit.Theme, text string, x, h
 // openDrawSettingsFromToolbar is the Settings button: the dialog of Task D37.
 func (s *Shell) openDrawSettingsFromToolbar(id string) {}
 
-// toolbarAction is the Lock and Remove buttons: Task D36.
-func (s *Shell) toolbarAction(key, id string) {}
+// toolbarAction is the Lock and Remove buttons. Lock is Unlock on a locked drawing; Remove removes it, as ⌫
+// does, also a locked one (25.1, 25.2).
+func (s *Shell) toolbarAction(key, id string) {
+	switch key {
+	case "lock":
+		d, _, ok := s.toolbarDrawing(id)
+		if ok {
+			s.setLocked(id, !d.Locked())
+		}
+	case "remove":
+		s.removeDrawing(id)
+	}
+}
+
+// setLocked locks or unlocks drawing id in one edit, "lock trendline" or "unlock trendline" (30.6). Locking
+// writes "locked": true; unlocking takes the key away, so that a drawing unlocked reads as one never
+// locked.
+func (s *Shell) setLocked(id string, on bool) {
+	i := indexOf(s.shown.Drawings, id)
+	if i < 0 {
+		return
+	}
+	label := "lock " + toolName(s.shown.Drawings[i])
+	if !on {
+		label = "un" + label
+	}
+	s.editDrawings(label, func(list []state.Drawing) []state.Drawing {
+		if i := indexOf(list, id); i >= 0 {
+			if on {
+				list[i].Locked = new(true)
+			} else {
+				list[i].Locked = nil
+			}
+		}
+		return list
+	})
+}
