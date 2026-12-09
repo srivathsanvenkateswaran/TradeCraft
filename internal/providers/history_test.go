@@ -268,6 +268,7 @@ func TestYahooBeforeOnDays(t *testing.T) {
 	}
 }
 
+// Bars within the day go only as far back as Yahoo keeps them.
 func TestYahooBeforeOnMinutesPastItsDepth(t *testing.T) {
 	now := time.Now().Unix()
 	for _, tc := range []struct {
@@ -285,8 +286,10 @@ func TestYahooBeforeOnMinutesPastItsDepth(t *testing.T) {
 		ch, err := CandlesBefore(context.Background(), "YAHOO:^FTSE", tc.tf, end, 300)
 		urls := requestsTo("query1.finance.yahoo.com")
 		if !tc.depth {
-			if !errors.Is(err, ErrNoHistory) || len(urls) != 0 {
-				t.Errorf("%s ending %d days ago: %v after %d requests, want ErrNoHistory without asking", tc.tf, tc.ago/day, err, len(urls))
+			// Past Yahoo's depth it has nothing older: no bars and Reached, without asking.
+			if err != nil || len(ch.Candles) != 0 || !ch.Reached || len(urls) != 0 {
+				t.Errorf("%s ending %d days ago: %d bars, reached %v, %v after %d requests; want none and reached without asking",
+					tc.tf, tc.ago/day, len(ch.Candles), ch.Reached, err, len(urls))
 			}
 			continue
 		}
@@ -670,5 +673,68 @@ func TestKeyProvidersReachTheirFirstBar(t *testing.T) {
 	ch = before(t, "OANDA:EUR_USD", "1D", 1104537600+10*day, 300)
 	if len(ch.Candles) != 10 || !ch.Reached {
 		t.Errorf("OANDA: %d bars, reached %v", len(ch.Candles), ch.Reached)
+	}
+}
+
+// yahooSession answers Yahoo's chart with 1m bars of a stock: 14:30 to 21:00 UTC, Monday to Friday.
+func yahooSession(r *http.Request) (*http.Response, error) {
+	q := r.URL.Query()
+	p1, _ := strconv.ParseInt(q.Get("period1"), 10, 64)
+	p2, _ := strconv.ParseInt(q.Get("period2"), 10, 64)
+	ts := []int64{}
+	px := []float64{}
+	for at := (p1 + 59) / 60 * 60; at < p2; at += 60 {
+		wd := time.Unix(at, 0).UTC().Weekday()
+		if s := at % day; wd != time.Saturday && wd != time.Sunday && s >= 52200 && s < 75600 {
+			ts = append(ts, at)
+			px = append(px, 1.5)
+		}
+	}
+	quote := map[string]any{"open": px, "high": px, "low": px, "close": px, "volume": px}
+	res := map[string]any{"meta": map[string]any{"gmtoffset": 0}, "timestamp": ts, "indicators": map[string]any{"quote": []any{quote}}}
+	return jsonResp(r, 200, map[string]any{"chart": map[string]any{"result": []any{res}, "error": nil}}), nil
+}
+
+// 1m bars come 7 days a request, Yahoo's most is 8: 5,000 of a stock's take three weeks, asked one week after
+// another, each ending where the one after it began.
+func TestYahooBeforeOnMinutesPagesByWeek(t *testing.T) {
+	resetState()
+	setHandler(yahooSession)
+	end := (time.Now().Unix() - 2*day) / hour * hour
+	ch := before(t, "YAHOO:AAPL", "1m", end, 5000)
+	checkBefore(t, ch.Candles, end, 5000)
+	if ch.Reached {
+		t.Error("reached within Yahoo's 30 days")
+	}
+	urls := requestsTo("query1.finance.yahoo.com")
+	if len(urls) != 3 {
+		t.Fatalf("%d requests, want 3", len(urls))
+	}
+	next := end
+	for _, u := range urls {
+		p1, _ := strconv.ParseInt(query(t, u, "period1"), 10, 64)
+		p2, _ := strconv.ParseInt(query(t, u, "period2"), 10, 64)
+		if p2 != next || p2-p1 != 7*day {
+			t.Errorf("window %d to %d, want 7 days that end at %d", p1, p2, next)
+		}
+		next = p1
+	}
+}
+
+// At Yahoo's 30 days of 1m bars the answer is what there is, with Reached.
+func TestYahooMinutesStopAtThirtyDays(t *testing.T) {
+	resetState()
+	setHandler(yahooSession)
+	now := time.Now().Unix()
+	end := (now - 25*day) / hour * hour
+	ch := before(t, "YAHOO:AAPL", "1m", end, 5000)
+	if len(ch.Candles) == 0 || len(ch.Candles) >= 5000 || !ch.Reached {
+		t.Errorf("%d bars, reached %v; want fewer than 5,000 and reached", len(ch.Candles), ch.Reached)
+	}
+	checkBefore(t, ch.Candles, end, len(ch.Candles))
+	for _, u := range requestsTo("query1.finance.yahoo.com") {
+		if p1, _ := strconv.ParseInt(query(t, u, "period1"), 10, 64); p1 < now-30*day {
+			t.Errorf("asked from %d days ago", (now-p1)/day)
+		}
 	}
 }

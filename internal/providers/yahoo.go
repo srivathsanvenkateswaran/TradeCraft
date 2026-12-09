@@ -39,31 +39,14 @@ var yahooDepth = map[string]int64{
 	"1m": 30 * 86400, "2m": 60 * 86400, "5m": 60 * 86400, "15m": 60 * 86400, "30m": 60 * 86400, "1h": 730 * 86400,
 }
 
-// yahooMinuteWindow is the most one request for 1m bars may span: Yahoo answers "Only 8 days worth of 1m
-// granularity data are allowed to be fetched per request" past 8 days.
+// yahooMinuteWindow is what one request for 1m bars spans: Yahoo answers "Only 8 days worth of 1m granularity
+// data are allowed to be fetched per request" past 8 days, so a request for bars before a time asks a week at
+// a time.
 const yahooMinuteWindow = 7 * 86400
 
 // yahooEarliest is the earliest period1 asked for, 1 Jan 1900, as other Yahoo clients ask for the whole
 // history.
 const yahooEarliest = -2208988800
-
-// yahooWindow is period1 for want bars of base that open before end, at now: as far back as want bars of a
-// market open 6.5 hours a day go, within Yahoo's depth and its window for 1m. ok is false when Yahoo keeps no
-// bars of base that old.
-func yahooWindow(base string, want int, end, now int64) (period1 int64, ok bool) {
-	period1 = max(end-int64(spanDays(base, want))*86400, yahooEarliest)
-	if depth := yahooDepth[base]; depth > 0 {
-		oldest := now - depth + 3600 // an hour inside it, for the time the request takes
-		if end <= oldest {
-			return 0, false
-		}
-		period1 = max(period1, oldest)
-	}
-	if base == "1m" {
-		period1 = max(period1, end-yahooMinuteWindow)
-	}
-	return period1, true
-}
 
 // YahooAvailable reports false while Yahoo is rate limiting this connection.
 func YahooAvailable() bool { return time.Now().UnixMilli() > yahooDownUntil.Load() }
@@ -128,7 +111,7 @@ type yahooChart struct {
 }
 
 // yahooCandles is up to limit bars of symbol on tf; with end (UTC seconds, 0 for none), the bars that opened
-// before it, from the window yahooWindow gives, or ErrNoHistory past Yahoo's depth.
+// before it (yahooBefore).
 func yahooCandles(ctx context.Context, symbol, tf string, limit int, fresh bool, end int64) ([]series.Candle, error) {
 	if !YahooAvailable() {
 		return nil, errors.New("Yahoo is rate limiting this connection (retrying in a few minutes)")
@@ -137,26 +120,13 @@ func yahooCandles(ctx context.Context, symbol, tf string, limit int, fresh bool,
 	if base == "" {
 		return nil, errors.New("Yahoo can't build a " + tf + " chart")
 	}
-	iv := yahooNative[base]
-	span := "&range=" + iv[1]
-	var period1 int64
 	if end > 0 {
-		var ok bool
-		if period1, ok = yahooWindow(base, limit*ratioFor(tf, base)+ratioFor(tf, base), end, time.Now().Unix()); !ok {
-			return nil, ErrNoHistory
-		}
-		span = "&period1=" + strconv.FormatInt(period1, 10) + "&period2=" + strconv.FormatInt(end, 10)
-		fresh = false // a stale last bar is a live chart's question
+		return yahooBefore(ctx, symbol, base, tf, limit, end)
 	}
+	iv := yahooNative[base]
 	var j yahooChart
 	err := getJSON(ctx, "https://query1.finance.yahoo.com/v8/finance/chart/"+encodeURIComponent(symbol)+
-		"?interval="+iv[0]+span+"&includePrePost=false", yahooHeaders, &j)
-	if err != nil && end > 0 && errStatus(err) == 400 && !series.IsIntraday(base) {
-		// "Data doesn't exist for startDate = …, endDate = …": the window is before the first trade.
-		mark("yahoo", true, nil)
-		ranOut(ctx)
-		return nil, nil
-	}
+		"?interval="+iv[0]+"&range="+iv[1]+"&includePrePost=false", yahooHeaders, &j)
 	if err != nil {
 		yahooFailed(err)
 		mark("yahoo", false, err)
@@ -175,16 +145,72 @@ func yahooCandles(ctx context.Context, symbol, tf string, limit int, fresh bool,
 		*r.Meta.RegularMarketTime-r.Timestamp[len(r.Timestamp)-1] > 3600 {
 		return nil, errors.New("Yahoo's chart stopped updating while the price kept moving")
 	}
-	if end > 0 {
-		// The window starts before the first trade, which is then among the bars. Bars within the day go only
-		// as far back as Yahoo keeps them.
-		if f := r.Meta.FirstTradeDate; f != nil && !series.IsIntraday(base) && int64(*f) > period1 {
-			ranOut(ctx)
-		}
-	} else if yahooRanOut(base, out, time.Now()) {
+	if yahooRanOut(base, out, time.Now()) {
 		ranOut(ctx)
 	}
 	return finishTf(out, base, tf, limit), nil
+}
+
+// yahooBefore is yahooCandles' bars of the native interval base before end, in windows from period1 to
+// period2 = end. A window reaches as far back as want bars of a market open 6.5 hours a day go; 1m comes a
+// week at a time (yahooMinuteWindow), window after window, until there are want bars. Yahoo keeps bars within
+// the day only so far back (yahooDepth): a window that reaches it, or an end past it, has run out, and so has
+// one that starts before the first trade.
+func yahooBefore(ctx context.Context, symbol, base, tf string, limit int, end int64) ([]series.Candle, error) {
+	ratio := ratioFor(tf, base)
+	want := limit*ratio + ratio
+	oldest := int64(yahooEarliest)
+	if depth := yahooDepth[base]; depth > 0 {
+		oldest = time.Now().Unix() - depth + 3600 // an hour inside it, for the time the requests take
+		if end <= oldest {
+			ranOut(ctx)
+			return nil, nil
+		}
+	}
+	window := int64(spanDays(base, want)) * 86400
+	if base == "1m" {
+		window = yahooMinuteWindow
+	}
+	var pages [][]series.Candle
+	for got, period2 := 0, end; got < want; {
+		period1 := max(period2-window, oldest)
+		var j yahooChart
+		err := getJSON(ctx, "https://query1.finance.yahoo.com/v8/finance/chart/"+encodeURIComponent(symbol)+
+			"?interval="+yahooNative[base][0]+"&period1="+strconv.FormatInt(period1, 10)+"&period2="+
+			strconv.FormatInt(period2, 10)+"&includePrePost=false", yahooHeaders, &j)
+		if err != nil && errStatus(err) == 400 && !series.IsIntraday(base) {
+			// "Data doesn't exist for startDate = …, endDate = …": the window is before the first trade.
+			mark("yahoo", true, nil)
+			ranOut(ctx)
+			break
+		}
+		if err != nil {
+			yahooFailed(err)
+			mark("yahoo", false, err)
+			return nil, err
+		}
+		bars, err := parseYahooChart(&j, base)
+		if err != nil {
+			return nil, err
+		}
+		mark("yahoo", true, nil)
+		pages = append(pages, bars)
+		got += len(bars)
+		// The window starts before the first trade, which is then among the bars.
+		if f := j.Chart.Result[0].Meta.FirstTradeDate; f != nil && !series.IsIntraday(base) && int64(*f) > period1 {
+			ranOut(ctx)
+			break
+		}
+		if period1 == oldest {
+			ranOut(ctx)
+			break
+		}
+		if base != "1m" {
+			break // one window, as long as want bars take
+		}
+		period2 = period1
+	}
+	return finishTf(dedupe(joinPages(pages)), base, tf, limit), nil
 }
 
 // yahooRanOut is whether bars of the native interval base, as Yahoo sent them at now, start with the
