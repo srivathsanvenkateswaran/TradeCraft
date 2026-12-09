@@ -92,7 +92,7 @@ func measure(t *testing.T, mode string, srv fakeServer) (result map[string]any, 
 	if err := st.LoadErr(); err != nil {
 		t.Fatal(err)
 	}
-	go drawFrames(w, sh, m, func() {})
+	go drawFrames(w, sh, m, nil, func() {})
 	for deadline := time.Now().Add(20 * time.Second); js.Global().Get("tcBench").IsUndefined(); time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatalf("no result after %d frames, %d of them moved", m.frames, m.pan.Result().Frames)

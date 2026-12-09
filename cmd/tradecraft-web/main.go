@@ -7,7 +7,8 @@
 // Its data is the server's HTTP API (internal/webclient), its state the server's, of which it keeps a
 // copy (internal/state/remote), and its preferences are in the browser's localStorage. The files here are
 // what touches the browser: fetch.go, events.go, socket.go, prefs.go, page.go, address.go, keys.go,
-// clipboard.go and gesture.go. bench.go measures the page when its address asks for it.
+// clipboard.go and gesture.go. When the page's address asks for it, bench.go measures the page and rects.go
+// says where things are in it.
 //
 // A page runs on one thread. A callback of the browser's returns to it only when no goroutine can run,
 // and nothing the browser does for the page (an answer to a fetch, a timer, a message) happens before
@@ -82,12 +83,12 @@ func run() {
 		// with no event.
 		opened: st.Resync,
 	}.listen()
-	drawFrames(w, sh, m, started)
+	drawFrames(w, sh, m, newRects(js.Global(), query, pixelRatio), started)
 }
 
 // drawFrames lays sh out in every frame of w until the window is gone. started is called once w is open, and
-// m measures the frames, if it isn't nil.
-func drawFrames(w *app.Window, sh *shell.Shell, m *measurement, started func()) {
+// m measures the frames and r keeps where things are in them, if they aren't nil.
+func drawFrames(w *app.Window, sh *shell.Shell, m *measurement, r *rects, started func()) {
 	ready := false
 	var ops op.Ops
 	for {
@@ -103,6 +104,7 @@ func drawFrames(w *app.Window, sh *shell.Shell, m *measurement, started func()) 
 			moved := m.step(gtx, sh)
 			sh.Layout(gtx)
 			build := time.Since(t0)
+			r.frame(e.Source)
 			e.Frame(gtx.Ops)
 			total := time.Since(t0)
 			if !ready && sh.Loaded() {
