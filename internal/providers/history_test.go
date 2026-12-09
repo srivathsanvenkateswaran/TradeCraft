@@ -752,3 +752,26 @@ func TestYahoosOther400IsAnError(t *testing.T) {
 		t.Errorf("%d bars, reached %v, want an error", len(ch.Candles), ch.Reached)
 	}
 }
+
+// An exchange east of UTC stamps a day's bar the evening before in UTC (Sydney's at 23:00), which is before
+// period2 yet the bar of the end's own date. It is left out before the last limit are taken, so the page is
+// still limit bars.
+func TestAnEasternDayIsntOneShort(t *testing.T) {
+	resetState()
+	setHandler(func(r *http.Request) (*http.Response, error) {
+		q := r.URL.Query()
+		p1, _ := strconv.ParseInt(q.Get("period1"), 10, 64)
+		p2, _ := strconv.ParseInt(q.Get("period2"), 10, 64)
+		ts, px := []int64{}, []float64{}
+		for d := p1/day + 1; d*day-hour < p2; d++ {
+			ts = append(ts, d*day-hour)
+			px = append(px, 1.5)
+		}
+		quote := map[string]any{"open": px, "high": px, "low": px, "close": px, "volume": px}
+		res := map[string]any{"meta": map[string]any{"gmtoffset": 39600}, "timestamp": ts, "indicators": map[string]any{"quote": []any{quote}}}
+		return jsonResp(r, 200, map[string]any{"chart": map[string]any{"result": []any{res}, "error": nil}}), nil
+	})
+	end := int64(1600041600)
+	ch := before(t, "YAHOO:BHP.AX", "1D", end, 10)
+	checkBefore(t, ch.Candles, end, 10)
+}

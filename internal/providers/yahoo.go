@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -212,7 +213,10 @@ func yahooBefore(ctx context.Context, symbol, base, tf string, limit int, end in
 		}
 		period2 = period1
 	}
-	return finishTf(dedupe(joinPages(pages)), base, tf, limit), nil
+	// A day's bar is stamped at its date in the exchange's time, which east of UTC is the end's own date for
+	// a bar Yahoo sent before period2: left out before the last limit are taken.
+	out := slices.DeleteFunc(dedupe(joinPages(pages)), func(c series.Candle) bool { return c.Time >= end })
+	return finishTf(out, base, tf, limit), nil
 }
 
 // yahooNoData is whether err is Yahoo's 400 "Data doesn't exist for startDate = …, endDate = …", which it
