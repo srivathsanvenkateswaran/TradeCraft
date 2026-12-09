@@ -12,20 +12,21 @@ a limit.
 held one core all the time. Chrome 158 was driven by Playwright with the page set to 1280 × 800 at 2×. Every number
 is the median of five runs. Firefox and Safari aren't measured yet.
 
-The size, the pans, idle, decoding and `Update` were measured again the same day, 05:44 to 05:49 IST, at commit
-3103260 and a load of about 3, after the work in [What a frame costs](#what-a-frame-costs). The two rows about the first
-chart are cdcef42's.
+The size, the pans and idle were measured again the same day, 08:34 to 08:38 IST, at commit 11d6f93 and a load of
+about 3, after the work in [What a frame costs](#what-a-frame-costs) and after the axes, the volume and the first view
+became tradingview.com's. Decoding and `Update` are 3103260's, 05:45 to 05:49 IST, and the two rows about the first
+chart cdcef42's.
 
 | | Limit in Chrome | Chrome | Firefox | Safari |
 | --- | --- | ---: | ---: | ---: |
 | Version | | 158 | | |
-| Size of the program with gzip (`build.json`) | 8,000,000 bytes | 5,399,130 | | |
+| Size of the program with gzip (`build.json`) | 8,000,000 bytes | 5,409,833 | | |
 | First chart, first visit, median of five | 2,000 ms | 249 ms | | |
 | First chart, cached, median of five | 1,000 ms | 253 ms | | |
 | Panning 1,280 candles | 55 fps | 60.1 fps | | |
 | Idle for 10 s, EMA 21 and RSI on the chart | 0 frames | 0 | | |
 
-The five idle runs had no frame. One can have 1: the bottom bar's clock draws one when the minute changes.
+One of the five idle runs had 1 frame. The bottom bar's clock draws one when the minute changes.
 
 The server is on the same Mac, so the first visit has no network in it: the 5.4 MB came within 70 ms. From another
 computer the download adds its own time. The first of the five first visits took 405 ms. In the other four Chrome had
@@ -35,16 +36,16 @@ Recorded, without a limit:
 
 | | Chrome | Firefox | Safari |
 | --- | ---: | ---: | ---: |
-| Panning 1,280 candles: between frames p50, p99, longest | 16.7, 18.3, 19.2 ms | | |
-| The same: build p50, p99, frame p50, p99 | 2.8, 3.7, 7.1, 8.4 ms | | |
+| Panning 1,280 candles: between frames p50, p99, longest | 16.7, 18.9, 19.7 ms | | |
+| The same: build p50, p99, frame p50, p99 | 2.6, 3.6, 6.9, 8.3 ms | | |
 | Panning with EMA 21, an RSI pane and a MACD pane: fps | 60.1 | | |
-| The same: between frames p50, p99, longest | 16.7, 18.8, 29.3 ms | | |
-| The same: build p50, p99, frame p50, p99 | 5.6, 6.2, 13.2, 14.2 ms | | |
+| The same: between frames p50, p99, longest | 16.7, 18.9, 30.3 ms | | |
+| The same: build p50, p99, frame p50, p99 | 5.4, 6.0, 13.0, 13.9 ms | | |
 | Panning with a custom indicator and a live bar every 2 s: fps, runs of the indicator | 58.8, 4 | | |
-| The same: between frames p50, p99, longest | 16.7, 52.5, 75.7 ms | | |
+| The same: between frames p50, p99, longest | 16.7, 48.4, 66.1 ms | | |
 | Decoding the answer with 50,000 bars: the first time, p50, longest | 95.0, 93.5, 95.2 ms | | |
 | `Update` of a state with 5,000 drawings: the first time, p50, longest | 33.1, 29.8, 34.2 ms | | |
-| Memory after a pan (`memoryMB`) | 43 MB, 69 MB with the indicators | | |
+| Memory after a pan (`memoryMB`) | 42 MB, 69 MB with the indicators | | |
 | Smallest step of the clock (`clockMs`), with `?bench=pan` and with `?bench=load` | 0.005, 0.1 ms | | |
 
 `Update` took 24.5 to 26.5 ms the first time and 27 ms after that until the page drew rectangles as paths, and 33 and
@@ -71,8 +72,9 @@ hashed, read again, made 128 bytes of vertices, and copied to WebGL. So the page
 | f7785da | a candle isn't cut where the next one is over it: 1,980 rectangles for 1,282 candles, not 2,920 | 15.9 ms, 60.0 fps | 7.2 ms |
 | f5dbf3c | a line is one path, in a page | 13.5 ms, 60.1 fps | 7.2 ms |
 | 3103260 | no search for the strips of such a line | 13.2 ms, 60.1 fps | 7.1 ms |
+| 11d6f93 | the volume under the candles, uncut, and tradingview.com's axes | 13.0 ms, 60.1 fps | 6.9 ms |
 
-The first row and the last are medians of five runs, the others are from one to three. A frame with the indicators
+The first row and the last two are medians of five runs, the others are from one to three. A frame with the indicators
 had 64,100 WebGL calls and 36,000 sides of paths, and with f5dbf3c it had 7,900 and 50,800. To count them, wrap the
 functions of `WebGL2RenderingContext.prototype` before the page loads. For a profile with Go's names, build the page
 without `-ldflags="-s -w"` and use Chrome's profiler.
@@ -83,6 +85,11 @@ are packed differently in each frame, and with them about every second frame had
 
 What is left is mostly sides. Of the 50,800 the page with candles alone has 21,700, the EMA adds 4,400, the RSI with
 its average 12,200, and the MACD with its signal and histogram 13,200.
+
+The last row is the second set of five at 11d6f93. The first, seven minutes before, had 44.8 to 60.0 fps with the
+indicators, median 58.0, and isn't in the tables. It wasn't the program: in between, builds of 6cdc34c, 96a15d0, f2cb1cb
+and 11d6f93 were run in turn, three times each, and took 13.3, 13.3, 13.1 and 13.0 ms a frame. What else ran on the Mac
+during the first set wasn't recorded.
 
 ## A run, step by step
 
