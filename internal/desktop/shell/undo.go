@@ -79,28 +79,22 @@ func (s *Shell) applyEntry(e undoEntry, back bool) bool {
 	return done > 0
 }
 
-// undoKeys is the shortcuts of Undo and Redo on the system goos: ⌘Z and ⌘Y on a Mac, as measured (12, 25.1),
-// and Ctrl+Z and Ctrl+Y elsewhere (P). In a page goos is the visitor's system.
+// undoKeys is the shortcuts of Undo and Redo on the system goos, from bindings: ⌘Z and ⌘Y on a Mac, as
+// measured (12, 25.1), and Ctrl+Z and Ctrl+Y elsewhere (P). In a page goos is the visitor's system.
 func undoKeys(goos string) (undo, redo kit.Shortcut) {
-	mod := key.ModCtrl
-	if goos == "darwin" || goos == "ios" {
-		mod = key.ModCommand
+	for _, b := range bindings {
+		k := b.Keys
+		if k.Mods.Contain(key.ModShortcut) {
+			k.Mods = k.Mods&^key.ModShortcut | shortcutMod(goos)
+		}
+		switch b.Cmd {
+		case cmdUndo:
+			undo = k
+		case cmdRedo:
+			redo = k
+		}
 	}
-	return kit.Shortcut{Mods: mod, Key: "Z"}, kit.Shortcut{Mods: mod, Key: "Y"}
-}
-
-// undoKey does what a press of e asks of the stack, and reports whether it was Undo's or Redo's key.
-func (s *Shell) undoKey(e key.Event) bool {
-	u, r := undoKeys(s.cfg.GOOS)
-	switch {
-	case e.Name == key.Name(u.Key) && e.Modifiers == u.Mods:
-		s.undo()
-	case e.Name == key.Name(r.Key) && e.Modifiers == r.Mods:
-		s.redo()
-	default:
-		return false
-	}
-	return true
+	return undo, redo
 }
 
 // undoTip is the Undo or Redo button's tooltip: its name with the entry's label and the shortcut, as

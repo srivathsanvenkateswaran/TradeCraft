@@ -221,3 +221,24 @@ func TestTheMenusUndoWaitsForAnOpenPopup(t *testing.T) {
 		t.Errorf("Undo under the main menu changed the drawings: %v", got)
 	}
 }
+
+// Undo and Redo are in the table of shortcuts that tooltips and menus print from.
+func TestUndoAndRedoAreBindings(t *testing.T) {
+	got := map[command]string{}
+	for _, b := range bindings {
+		got[b.Cmd] = b.Keys.Key
+		if (b.Cmd == cmdUndo || b.Cmd == cmdRedo) && (b.Keys.Mods != key.ModShortcut || !b.Web) {
+			t.Errorf("%v: %+v", b.Cmd, b)
+		}
+	}
+	if got[cmdUndo] != "Z" || got[cmdRedo] != "Y" {
+		t.Errorf("Undo is %q and Redo %q", got[cmdUndo], got[cmdRedo])
+	}
+	u, r := undoKeys("darwin")
+	if u.Mods != key.ModCommand || r.Key != "Y" {
+		t.Errorf("on a Mac %+v and %+v", u, r)
+	}
+	if u, _ = undoKeys("windows"); u.Mods != key.ModCtrl {
+		t.Errorf("on Windows %+v", u)
+	}
+}
