@@ -806,18 +806,51 @@ func TestWritingTheLevelKeys(t *testing.T) {
 	}
 }
 
-// The Trend line's check hides the diagonal by giving its colour an alpha of 0 (P), and shows it again.
+// The Trend line's check is the style's trendLine: unticked, the diagonal isn't drawn and `color` stays as
+// it was, so the levels, the marks and the browser's own levels keep their colour; ticked again, the colour
+// is exactly what it was, opacity too. A colour pick leaves the check as it is.
 func TestTheTrendLinesCheck(t *testing.T) {
-	raw := fibOf(t, nil, Point{10 * 3600, 70000}, Point{20 * 3600, 60000}).Raw
-	if !SetKey(&raw, "colorVisible", false) || *raw.Color != "rgba(128, 128, 128, 0)" {
+	sp := fibSpace()
+	d := fibOf(t, nil, Point{10 * 3600, 70000}, Point{20 * 3600, 60000})
+	if !d.Edit(func(raw *state.Drawing) { raw.Color = new("rgba(255, 0, 0, 0.5)") }) {
+		t.Fatal("no decode")
+	}
+	raw := d.Raw
+	if !SetKey(&raw, "colorVisible", false) || *raw.Color != "rgba(255, 0, 0, 0.5)" || raw.Style == nil ||
+		raw.Style.TrendLine == nil || *raw.Style.TrendLine {
 		t.Fatalf("unticked: %s", written(t, raw))
 	}
-	d, _ := Decode(raw)
-	if v, _ := KeyValue(&d, "colorVisible"); v != false {
+	if d.Raw.Style != nil {
+		t.Error("the drawing SetKey was given a copy of changed too")
+	}
+	off, _ := Decode(raw)
+	if v, _ := KeyValue(&off, "colorVisible"); v != false {
 		t.Error("it reads as ticked")
 	}
-	if !SetKey(&raw, "colorVisible", true) || *raw.Color != "#808080" {
+	s := sceneOf(off, sp, Look{})
+	if len(s.Lines) != 11 {
+		t.Errorf("unticked: %d lines, want the 11 levels alone", len(s.Lines))
+	}
+	half := color.NRGBA{0xff, 0, 0, 128}
+	for _, m := range s.Marks {
+		if m.Color != half {
+			t.Errorf("a mark is %v", m.Color)
+		}
+	}
+	picked := raw
+	SetKey(&picked, "style.levels.*.color", hex(t, "#2962ff"))
+	if picked.Style.TrendLine == nil || *picked.Style.TrendLine {
+		t.Error("a colour pick ticked the Trend line")
+	}
+	if !SetKey(&raw, "colorVisible", true) || *raw.Color != "rgba(255, 0, 0, 0.5)" || !*raw.Style.TrendLine {
 		t.Errorf("ticked: %s", written(t, raw))
+	}
+	on, _ := Decode(raw)
+	if s := sceneOf(on, sp, Look{}); len(s.Lines) != 12 || s.Lines[11].Color != half {
+		t.Errorf("ticked: %d lines", len(s.Lines))
+	}
+	if !SetKey(&raw, "colorVisible", false) || SetKey(&raw, "colorVisible", 1.0) {
+		t.Error("a check of the wrong kind was written")
 	}
 	ch := drawingOf(t, "channel", nil, small(100, 200), small(200, 150), small(100, 250))
 	for _, key := range []string{"colorVisible", "style.levels", "style.levels.0.value", "style.levels.*.color"} {

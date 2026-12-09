@@ -181,8 +181,9 @@ func setChannel(d *Drawing, sp Space, a, b Point, off float64) {
 //     number (a float64, or nil for a saved level without one) and its colour (a color.NRGBA), read from the
 //     saved levels or the default list. The first write of any of them on a Fib without saved levels writes
 //     the default list first (25.4: the levels are written, all 24, when the user changes one).
-//   - "colorVisible": a Fib's Trend line check (a bool). Unticked, the diagonal's colour has an alpha of 0 (P);
-//     ticked, it is opaque again.
+//   - "colorVisible": a Fib's Trend line check (a bool), the dialog's RowCheckColor of the key `color`. It is
+//     saved as `style.trendLine`, absent for ticked; `color` stays as it is, so the levels and marks that take
+//     it, and the browser's own levels, keep their colour.
 
 // KeyValue is the value of key for d, and false for a key d's tool doesn't have here.
 func KeyValue(d *Drawing, key string) (any, bool) {
@@ -209,7 +210,7 @@ func KeyValue(d *Drawing, key string) (any, bool) {
 		}
 		return len(fibLevels), true
 	case key == "colorVisible":
-		return d.Style().Line.A != 0, true
+		return trendLineOn(d.Raw.Style), true
 	}
 	if i, part, ok := levelKey(key); ok {
 		var l state.FibLevel
@@ -300,16 +301,12 @@ func SetKey(raw *state.Drawing, key string, v any) bool {
 		if !ok {
 			return false
 		}
-		d, ok := Decode(*raw)
-		if !ok {
-			return false
+		st := state.Style{}
+		if raw.Style != nil {
+			st = *raw.Style
 		}
-		c := d.Style().Line
-		c.A = 0
-		if on {
-			c.A = 0xff
-		}
-		raw.Color = new(FormatColor(c))
+		st.TrendLine = &on
+		raw.Style = &st
 		return true
 	}
 	i, part, ok := levelKey(key)
@@ -495,7 +492,7 @@ func fibLines(d *Drawing, sp Space, on []Level, price func(v float64) float64) [
 	return t.lines
 }
 
-// buildFib adds the levels' lines, in the list's order, then the diagonal; the bands between the levels that
+// buildFib adds the levels' lines, in the list's order, then the diagonal unless the Trend line is off; the bands between the levels that
 // are on, taken by value, each in the colour of the one farther from 0 at 0.2, but for those wholly above or
 // below the pane; and a label per level whose line is on the pane or within a label's height of it. A level's
 // price is b + (a − b) · value, as in drawings.js, with a the first point and b the second.
@@ -526,8 +523,10 @@ func buildFib(d *Drawing, sp Space, _ Look, out *Scene) {
 		}
 	}
 	// The diagonal is linestyle 2, dashed (30.4): 10 on and 12 off at 2 dp, as TradingView dashes it at
-	// every width (30.2).
-	out.Lines = append(out.Lines, Line{A: pa, B: pb, Color: st.Line, Width: st.Width, Dash: Dashed, Body: true})
+	// every width (30.2). The Trend line's check leaves it out.
+	if trendLineOn(d.Raw.Style) {
+		out.Lines = append(out.Lines, Line{A: pa, B: pb, Color: st.Line, Width: st.Width, Dash: Dashed, Body: true})
+	}
 
 	slices.SortStableFunc(on, func(p, q Level) int {
 		switch {
@@ -557,6 +556,9 @@ func buildFib(d *Drawing, sp Space, _ Look, out *Scene) {
 		Mark{Price: a.Price, Color: st.Line}, Mark{Price: b.Price, Color: st.Line},
 		Mark{Time: a.Time, OnTime: true, Color: st.Line}, Mark{Time: b.Time, OnTime: true, Color: st.Line})
 }
+
+// trendLineOn is whether a Fib's diagonal is drawn: its style's trendLine, true when it isn't saved.
+func trendLineOn(st *state.Style) bool { return st == nil || st.TrendLine == nil || *st.TrendLine }
 
 func abs(v float64) float64 {
 	if v < 0 {
