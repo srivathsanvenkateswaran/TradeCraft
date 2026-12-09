@@ -20,7 +20,9 @@ const (
 // MenuCard draws a menu's card at r: its shadow, its fill and the line around it, with corners of
 // MenuRadius. What the menu holds is drawn after it. Menu draws its own with it; it is for a popup that
 // lays its rows out itself.
-func MenuCard(gtx layout.Context, th *Theme, r image.Rectangle) { menuCard(gtx, th, r, MenuRadius, th.MenuBg) }
+func MenuCard(gtx layout.Context, th *Theme, r image.Rectangle) {
+	menuCard(gtx, th, r, MenuRadius, th.MenuBg)
+}
 
 // menuCard is MenuCard with corners of radius and the fill.
 func menuCard(gtx layout.Context, th *Theme, r image.Rectangle, radius unit.Dp, fill color.NRGBA) {
