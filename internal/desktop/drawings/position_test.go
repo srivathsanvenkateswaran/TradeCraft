@@ -443,3 +443,54 @@ func TestQtyIsCappedByLeverage(t *testing.T) {
 		t.Errorf("a leverage of 1 reads %q", got[1])
 	}
 }
+
+// logBTC is a log scale over 60 daily bars from 3,000 to 100,000, 600 dp high.
+func logBTC() Linear {
+	bars := viewBars(60, func(i int, b *series.Candle) {
+		p := 3000 * math.Pow(100000.0/3000, float64(i)/59)
+		b.Open, b.High, b.Low, b.Close = p, p, p, p
+	})
+	return Linear{Bars: bars, StepS: day, Spacing: 10, Right: 595, Top: 120000, PerDp: math.Log10(120000.0/2500) / 600,
+		W: 600, H: 600, Min: 0.01, Log: true}
+}
+
+// On a 3,000 to 100,000 log chart a fifth of the range is 19,400, more than a low entry: a long's stop and a
+// short's target stay a price step above 0 (P), where a log scale can draw them, and a level set below 0 in
+// the dialog does too.
+func TestPositionsStayAboveZero(t *testing.T) {
+	sp := logBTC()
+	at := Point{30 * day, 4000}
+	long := DefaultPosition(sp, at, 1)
+	if long.Stop != 0.01 || !nearly(long.Target, 4000+19400) {
+		t.Errorf("a long at 4,000: %+v", long)
+	}
+	short := DefaultPosition(sp, at, -1)
+	if short.Target != 0.01 || !nearly(short.Stop, 4000+19400) {
+		t.Errorf("a short at 4,000: %+v", short)
+	}
+	for _, typ := range []string{"long", "short"} {
+		p := start(t, typ)
+		p.Click(sp, Pt{sp.X(at.Time), sp.Y(at.Price)}, Magnet{}, Mods{})
+		d, ok := Decode(finish(t, p, sp, "p"))
+		if !ok {
+			t.Fatalf("the %s doesn't decode", typ)
+		}
+		// The level at 0.01 is 2,500 dp under the pane: its zone reaches the pane's bottom, its line is cut away.
+		if s := sceneOf(d, sp, Look{Selected: true}); len(s.Fills) != 2 || len(s.Lines) != 2 {
+			t.Errorf("the %s's scene is %+v", typ, s)
+		}
+		for i, h := range HandlesOf(&d, sp, nil) {
+			if h.Off || !finitePt(h.At) {
+				t.Errorf("the %s's handle %d is %+v", typ, i, h)
+			}
+		}
+	}
+	d := positionOf(t, "long", Point{30 * day, 4000}, Point{40 * day, 3000}, new(5000.0), nil)
+	if !SetLevelKey(&d, sp, "points.1.price", -500) || *d.Raw.Points[1].Price != 0.01 {
+		t.Errorf("a stop set below 0 is at %v", *d.Raw.Points[1].Price)
+	}
+	d = positionOf(t, "short", Point{30 * day, 4000}, Point{40 * day, 5000}, new(3000.0), nil)
+	if !SetLevelKey(&d, sp, "stopLevel", 1) || !SetLevelKey(&d, sp, "target", -1) || *d.Raw.Target != 0.01 {
+		t.Errorf("a short's target set below 0 is at %v", *d.Raw.Target)
+	}
+}

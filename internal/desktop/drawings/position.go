@@ -112,7 +112,26 @@ func DefaultPosition(sp Space, at Point, dir float64) Levels {
 		}
 	}
 	lv := Levels{Dir: dir, Entry: at.Price, Stop: at.Price - dir*dist, Target: at.Price + dir*dist, Left: at.Time, Right: right}
+	lv = aboveZero(lv, step)
 	lv.RR = ratioOf(lv)
+	return lv
+}
+
+// aboveZero is lv with a long's stop and a short's target at least a price step above 0 while the entry is
+// above it (P), so that a log scale has a place for them: a fifth of a range that spans more than six
+// times its low puts them below 0 under a low entry. An entry less than two steps above 0 has no room for
+// both rules, and the level stays where it is, a step or more on its side of the entry.
+func aboveZero(lv Levels, step float64) Levels {
+	if !(lv.Entry >= 2*step) {
+		return lv
+	}
+	below := &lv.Stop
+	if lv.Dir < 0 {
+		below = &lv.Target
+	}
+	if *below < step {
+		*below = step
+	}
 	return lv
 }
 
@@ -159,8 +178,9 @@ func writeLevels(d *Drawing, lv Levels) bool {
 
 // SetLevels writes lv to d as writeLevels does, after keeping the stop and the target each at least a price
 // step from the entry on its side (measurements 30.4: dragged past the entry, each stopped one tick from
-// it) and the right edge at least a bar right of the left edge (P). The direction is d's tool's. rr is the
-// ratio of the levels written. It is false, leaving d as it was, for a level or an edge that isn't finite.
+// it), a long's stop and a short's target above 0 while the entry is (aboveZero, (P)), and the right edge at
+// least a bar right of the left edge (P). The direction is d's tool's. rr is the ratio of the levels written.
+// It is false, leaving d as it was, for a level or an edge that isn't finite.
 func SetLevels(d *Drawing, sp Space, lv Levels) bool {
 	lv.Dir = LevelsOf(d).Dir
 	step := priceStep(sp)
@@ -170,6 +190,7 @@ func SetLevels(d *Drawing, sp Space, lv Levels) bool {
 	if lv.Dir*(lv.Target-lv.Entry) < step {
 		lv.Target = lv.Entry + lv.Dir*step
 	}
+	lv = aboveZero(lv, step)
 	lv.Right = atLeastABarRight(sp.Axis(), lv.Left, lv.Right)
 	return writeLevels(d, lv)
 }
