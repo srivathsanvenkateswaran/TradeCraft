@@ -40,6 +40,9 @@ type goldenCase struct {
 	Selected bool
 	// Lines is for the line tools: the drawings of linesGolden's scene of that name.
 	Lines string
+	// Controls is for the chart's own controls (PR 10): "plus-button", "nav-buttons", "hold-tip" or
+	// "panes-resized", posed as golden_controls_test.go says.
+	Controls string
 }
 
 // committedCases is the golden images in testdata/golden: every chart type in both themes at 1× and
