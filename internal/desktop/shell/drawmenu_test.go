@@ -4,6 +4,8 @@ import (
 	"image"
 	"slices"
 	"testing"
+
+	"gioui.org/io/key"
 )
 
 // rightClickDrawing right-clicks drawing id and returns where.
@@ -86,5 +88,20 @@ func TestTheMenuClosesWhenItsDrawingGoes(t *testing.T) {
 	ts.remote(t, trendJSON("B", 430, 118, 470, 103))
 	if ts.dmenu.menu.IsOpen(&ts.host) || *writes != 0 {
 		t.Errorf("the menu open %v, %d writes", ts.dmenu.menu.IsOpen(&ts.host), *writes)
+	}
+}
+
+// On a Mac a Ctrl-click on a drawing opens its menu, in the window and in a page; elsewhere it doesn't.
+func TestACtrlClickOpensTheMenuOnAMac(t *testing.T) {
+	for _, goos := range []string{"darwin", "windows"} {
+		ts := openTestShellWith(t, drawingsState(), &memPrefs{}, image.Pt(1280, 800), 1, func(_ *fakeData, c *Config) { c.GOOS = goos })
+		waitForLoad(t, ts.Shell, ts.w, ts.data)
+		ts.w.Frame()
+		x, y := ts.onDrawing(t, "A")
+		ts.w.ClickWith(x, y, key.ModCtrl)
+		ts.w.Frame()
+		if open := ts.dmenu.menu.IsOpen(&ts.host); open != (goos == "darwin") {
+			t.Errorf("%s: a Ctrl-click opened the menu %v", goos, open)
+		}
 	}
 }

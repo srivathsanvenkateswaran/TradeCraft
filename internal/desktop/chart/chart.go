@@ -203,6 +203,9 @@ type Chart struct {
 	// ToolStyle, when set, gives a drawing being placed its tool's remembered style: the shell's, which it
 	// keeps per tool (measurements 30.3). The preview and the drawing made at the last click have it.
 	ToolStyle func(raw state.Drawing) state.Drawing
+	// CtrlClickMenu has a Ctrl-click ask for a drawing's menu as a right click does: a Mac's, in the window
+	// and in a page, where the browser and TradingView open the menu so too.
+	CtrlClickMenu bool
 
 	// The indicator panes' buffers, which frames share (see compute).
 	paneBuf  []paneFrame

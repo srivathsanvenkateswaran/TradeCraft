@@ -4,6 +4,8 @@ import (
 	"image"
 
 	"gioui.org/f32"
+	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 
 	"tradecraft/internal/desktop/drawings"
 	"tradecraft/internal/state"
@@ -57,3 +59,10 @@ func (c *Chart) styledPreview(d drawings.Drawing) drawings.Drawing {
 
 // Preview is the drawing in progress as it is drawn, while there is one.
 func (c *Chart) Preview() (drawings.Drawing, bool) { return c.preview() }
+
+// asksForMenu is whether a press asks for a drawing's menu: the secondary button, or with CtrlClickMenu the
+// primary one with Ctrl, as a Mac's Ctrl-click.
+func (c *Chart) asksForMenu(e pointer.Event) bool {
+	return e.Buttons == pointer.ButtonSecondary ||
+		c.CtrlClickMenu && e.Buttons == pointer.ButtonPrimary && e.Modifiers.Contain(key.ModCtrl)
+}

@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 )
 
@@ -50,6 +51,24 @@ func TestARightPressWhileArmedPlacesNothing(t *testing.T) {
 	for _, e := range c.DrawingEvents() {
 		if e.Act == DrawCreated {
 			t.Error("a right press made a drawing")
+		}
+	}
+}
+
+// With CtrlClickMenu, as on a Mac, a Ctrl-click on a drawing asks for its menu as a right click does; off
+// a Mac a Ctrl-click is a click.
+func TestACtrlClickOnAMacAsksForTheMenu(t *testing.T) {
+	for _, mac := range []bool{true, false} {
+		m := selectMouse(t)
+		c := m.c
+		c.CtrlClickMenu = mac
+		c.DrawingEvents()
+		x, y := m.onLine(0.5)
+		m.sendMods(pointer.Press, pointer.ButtonPrimary, x, y, key.ModCtrl)
+		m.sendMods(pointer.Release, 0, x, y, key.ModCtrl)
+		menu := slices.Contains(acts(c.DrawingEvents()), DrawMenu)
+		if menu != mac {
+			t.Errorf("CtrlClickMenu %v: a Ctrl-click asked for the menu %v", mac, menu)
 		}
 	}
 }
