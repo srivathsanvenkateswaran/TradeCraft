@@ -17,9 +17,13 @@ import (
 
 // drawState is the shell's part of the drawings.
 type drawState struct {
-	ver      uint64 // given to Chart.SetDrawings, one more for each list
-	decoded  int    // how many drawings were decoded, for tests
-	toolActs map[string]toolAction
+	ver     uint64 // given to Chart.SetDrawings, one more for each list
+	decoded int    // how many drawings were decoded, for tests
+	// given is whether the chart has had a list; forSym is the symbol whose drawings it was ("" for none,
+	// while another symbol's bars are on the chart), and as their JSON.
+	given      bool
+	forSym, as string
+	toolActs   map[string]toolAction
 }
 
 // toolAction is what a column button does for a tool that isn't in a group, when that isn't arming it: its
@@ -48,20 +52,41 @@ func drawingsOf(st *state.State, sym string) ([]state.Drawing, string) {
 	return clone, string(parts[sym])
 }
 
-// showDrawings gives the chart the drawings of the view, decoded, when they or the symbol changed since the
-// last sync. A drawing that is gone takes the selection with it.
-func (s *Shell) showDrawings(v *view, old view, first bool) {
-	if !first && v.Symbol == old.Symbol && v.drawingsAs == old.drawingsAs {
+// barsSymbol is the symbol whose bars the chart has, "" before the first load: during the load of another
+// symbol it is still the old one's.
+func (s *Shell) barsSymbol() string {
+	if d := s.chart.Data(); d != nil {
+		return d.Symbol
+	}
+	return ""
+}
+
+// showDrawings gives the chart the drawings of the view, decoded, when they or the symbol changed since it
+// last gave them. They are drawn on their own symbol's bars only: while another symbol's bars are still on
+// the chart, as during a switch until its load lands (applyLoad calls this again), the chart has none. A
+// drawing that is gone takes the selection with it.
+func (s *Shell) showDrawings(v *view) {
+	d := &s.draw
+	sym, as := "", ""
+	if s.barsSymbol() == v.Symbol {
+		sym, as = v.Symbol, v.drawingsAs
+	}
+	if d.given && sym == d.forSym && as == d.as {
 		return
 	}
-	ds := make([]drawings.Drawing, len(v.Drawings))
-	for i, raw := range v.Drawings {
+	d.given, d.forSym, d.as = true, sym, as
+	var list []state.Drawing
+	if sym != "" {
+		list = v.Drawings
+	}
+	ds := make([]drawings.Drawing, len(list))
+	for i, raw := range list {
 		ds[i], _ = drawings.Decode(raw) // one the app can't draw is neither drawn nor hit
 	}
-	s.draw.decoded += len(ds)
-	s.draw.ver++
-	s.chart.SetDrawings(ds, s.draw.ver)
-	if id, ok := s.chart.Selected(); ok && !slices.ContainsFunc(v.Drawings, func(d state.Drawing) bool { return d.ID != nil && *d.ID == id }) {
+	d.decoded += len(ds)
+	d.ver++
+	s.chart.SetDrawings(ds, d.ver)
+	if id, ok := s.chart.Selected(); ok && !slices.ContainsFunc(list, func(d state.Drawing) bool { return d.ID != nil && *d.ID == id }) {
 		s.chart.Select("")
 	}
 }
@@ -93,7 +118,11 @@ func (s *Shell) editDrawings(label string, fn func(list []state.Drawing) []state
 // drawEvents applies the chart's DrawingEvents: each is one edit. It runs once a frame, after the chart's
 // Layout.
 func (s *Shell) drawEvents(gtx layout.Context) {
-	for _, e := range s.chart.DrawingEvents() {
+	evs := s.chart.DrawingEvents()
+	if s.barsSymbol() != s.shown.Symbol {
+		return // made on another symbol's bars, during a switch: written to neither
+	}
+	for _, e := range evs {
 		switch e.Act {
 		case chart.DrawCreated:
 			s.editDrawings("create "+toolName(e.Drawing), func(list []state.Drawing) []state.Drawing {

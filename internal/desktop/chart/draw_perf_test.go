@@ -12,8 +12,9 @@ import (
 var drawingsBudget = map[string]time.Duration{"mac": 1000 * time.Microsecond, "ci": 2000 * time.Microsecond}
 
 // TestDrawingsOpBuildBudget times the layer's build with 200 drawings in view, of each line tool in turn
-// (lineToolsInView), while the chart pans as newPanner pans it: each frame builds the layer again, and the build is timed alone. How long that takes
-// depends on the machine, so it only runs when TRADECRAFT_PERF_BUDGET says which one it is.
+// (lineToolsInView), while the chart pans as newPanner pans it: each frame builds the layer again, and that
+// build, in the frame's Layout, is timed. How long that takes depends on the machine, so it only runs when
+// TRADECRAFT_PERF_BUDGET says which one it is.
 func TestDrawingsOpBuildBudget(t *testing.T) {
 	env := os.Getenv("TRADECRAFT_PERF_BUDGET")
 	if env == "" {
@@ -26,14 +27,17 @@ func TestDrawingsOpBuildBudget(t *testing.T) {
 	for _, way := range rectWays {
 		t.Run(way.name, func(t *testing.T) {
 			p := newPanner(t, Candles, way.batchPaths, noStudies)
+			p.c.draw.recording = true // which has buildDrawings time itself
 			p.c.SetDrawings(lineToolsInView(t, p.c.data.Bars, 200), 1)
 			p.run(t, warmupFrames)
 			times := make([]time.Duration, timedFrames)
 			for i := range times {
+				builds := p.c.DrawingBuilds()
 				p.next()
-				start := time.Now()
-				p.c.buildDrawings(p.gtx)
-				times[i] = time.Since(start)
+				if p.c.DrawingBuilds() != builds+1 {
+					t.Fatal("a frame of the pan didn't build the layer")
+				}
+				times[i] = p.c.draw.took // the build in the frame's Layout, as a pan has it
 			}
 			if n := len(p.c.draw.scenes); n != 200 {
 				t.Fatalf("%d scenes", n)

@@ -421,3 +421,25 @@ func TestAFingerPlacesADrawing(t *testing.T) {
 		t.Error("the finger panned")
 	}
 }
+
+// The last point is set by its press and the drawing is written at the release: nothing while the button is
+// down.
+func TestPlacingFinishesOnTheRelease(t *testing.T) {
+	m := drawMouse(t)
+	c := m.c
+	c.ArmTool("trend")
+	m.pressAt(1950, 100)
+	x, y := m.at(1980, 104)
+	m.press(x, y)
+	if evs := c.DrawingEvents(); len(evs) != 0 {
+		t.Fatalf("the last press reported %+v", evs)
+	}
+	m.release(x, y)
+	evs := c.DrawingEvents()
+	if len(evs) == 0 || evs[0].Act != DrawCreated {
+		t.Fatalf("the release reported %+v", evs)
+	}
+	if p := decoded(t, evs[0]).Points[1]; p.Time != barTime(c, 1980) {
+		t.Errorf("the last point is at %v, the press's bar", p.Time)
+	}
+}

@@ -3,6 +3,7 @@ package chart
 import (
 	"image"
 	"math"
+	"time"
 
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -58,6 +59,7 @@ type drawLayer struct {
 	// recording keeps what the layer draws in shapes and axisMarks, for tests, which set it.
 	recording bool
 	shapes    []shapeRec    // what the last build drew
+	took      time.Duration // and how long it took
 	axisMarks []axisMarkRec // what the last frame drew on the axes
 }
 
@@ -78,6 +80,11 @@ func (c *Chart) SetDrawings(ds []drawings.Drawing, ver uint64) {
 	}
 	d.saved = append(d.saved[:0], ds...)
 	d.ver, d.set = ver, true
+	// A drawing that went while it was dragged, removed by another window or by ⌫, goes from the chart too:
+	// the drag ends, and its release reports nothing.
+	if in := &c.drawIn; in.drag.on && !c.savedHas(in.drag.id) {
+		c.cancelDrag()
+	}
 	// The chart's own copy goes once the caller has read its event: the state has it now, or never will. One
 	// whose points the state has goes before that.
 	if d.ownOn && !c.drawIn.drag.on && (d.ownTold || c.savedAs(d.own)) {
@@ -191,6 +198,10 @@ func (c *Chart) buildDrawings(gtx layout.Context) {
 	d := &c.draw
 	f := &c.last
 	d.builds++
+	if d.recording { // how long the build in Layout takes, for TestDrawingsOpBuildBudget
+		start := time.Now()
+		defer func() { d.took = time.Since(start) }()
+	}
 	d.ops.Reset()
 	d.shapes = d.shapes[:0]
 	m := op.Record(&d.ops)
@@ -330,4 +341,18 @@ func (d *drawLayer) list() {
 	if d.previewOn {
 		d.shown = append(d.shown, &d.preview)
 	}
+}
+
+// savedHas is whether a saved drawing, or the override, has the id.
+func (c *Chart) savedHas(id string) bool {
+	d := &c.draw
+	if d.overOn && d.over.ID() == id {
+		return true
+	}
+	for i := range d.saved {
+		if d.saved[i].ID() == id {
+			return true
+		}
+	}
+	return false
 }

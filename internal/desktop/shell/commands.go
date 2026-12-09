@@ -77,12 +77,12 @@ func (s *Shell) runCommands(gtx layout.Context) {
 			s.openChartSettings()
 		case CmdHelp:
 			s.cfg.OpenURL(helpURL)
-		case CmdUndo: // the field's, with a field that has the keyboard, and else the drawings' stack
-			if !s.focus.Do(gtx, kit.EditUndo) {
+		case CmdUndo: // the field's, with a field that has the keyboard; else the drawings' stack, but under an open popup
+			if !s.focus.Do(gtx, kit.EditUndo) && !s.host.Any() {
 				s.undo()
 			}
 		case CmdRedo:
-			if !s.focus.Do(gtx, kit.EditRedo) {
+			if !s.focus.Do(gtx, kit.EditRedo) && !s.host.Any() {
 				s.redo()
 			}
 		case CmdCut:

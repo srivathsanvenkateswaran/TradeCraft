@@ -208,3 +208,52 @@ func TestCtrlZOffTheMac(t *testing.T) {
 		t.Errorf("Ctrl+Y didn't redo: %v", got)
 	}
 }
+
+// Under an open menu or dialog the menu bar's Undo doesn't reach the drawings, as ⌘Z doesn't off the Mac.
+func TestTheMenusUndoWaitsForAnOpenPopup(t *testing.T) {
+	ts, _ := drawShell(t)
+	ts.removeDrawing("A")
+	ts.w.Frame()
+	press(t, ts.w, "Main menu")
+	ts.Do(CmdUndo)
+	ts.w.Frame()
+	if got := drawingIDs(ts.savedDrawings("BINANCE:BTCUSDT")); len(got) != 1 {
+		t.Errorf("Undo under the main menu changed the drawings: %v", got)
+	}
+}
+
+// Undo and Redo are in the table of shortcuts that tooltips and menus print from.
+func TestUndoAndRedoAreBindings(t *testing.T) {
+	got := map[command]string{}
+	for _, b := range bindings {
+		got[b.Cmd] = b.Keys.Key
+		if (b.Cmd == cmdUndo || b.Cmd == cmdRedo) && (b.Keys.Mods != key.ModShortcut || !b.Web) {
+			t.Errorf("%v: %+v", b.Cmd, b)
+		}
+	}
+	if got[cmdUndo] != "Z" || got[cmdRedo] != "Y" {
+		t.Errorf("Undo is %q and Redo %q", got[cmdUndo], got[cmdRedo])
+	}
+	u, r := undoKeys("darwin")
+	if u.Mods != key.ModCommand || r.Key != "Y" {
+		t.Errorf("on a Mac %+v and %+v", u, r)
+	}
+	if u, _ = undoKeys("windows"); u.Mods != key.ModCtrl {
+		t.Errorf("on Windows %+v", u)
+	}
+}
+
+// Undo after the other window moved the same drawing puts it back where this window had it before its own
+// edit: the last change wins (decision 3), here the undo.
+func TestUndoAfterARemoteMoveOfTheSameDrawing(t *testing.T) {
+	ts, _ := drawShell(t)
+	before := oneJSON(t, ts.savedDrawings("BINANCE:BTCUSDT")[0])
+	x, y := ts.onDrawing(t, "A")
+	ts.w.Drag(x, y, x+60, y+30, 5)
+	ts.w.Frame()
+	ts.remote(t, trendJSON("A", 400, 104, 420, 116), trendJSON("B", 430, 118, 470, 103))
+	ts.undoKey()
+	if got := oneJSON(t, ts.savedDrawings("BINANCE:BTCUSDT")[0]); got != before {
+		t.Errorf("after ⌘Z A is %s, want this window's before, %s", got, before)
+	}
+}

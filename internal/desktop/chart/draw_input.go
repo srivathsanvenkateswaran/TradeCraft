@@ -54,8 +54,10 @@ type drawInput struct {
 	tool     string            // the armed tool, "" for none
 	placing  *drawings.Placing // the drawing in progress, nil before its first point
 	pressing bool              // a press that set a point is down: its drag moves the preview
-	selected string            // the selected drawing's id
-	events   []DrawingEvent
+	// finishing is whether that press set the last point: the drawing is made at its release.
+	finishing bool
+	selected  string // the selected drawing's id
+	events    []DrawingEvent
 
 	previewAt   f32.Point     // where the drawing in progress was last previewed, in device px
 	previewMods drawings.Mods // and with which keys
@@ -229,6 +231,10 @@ func (c *Chart) drawPress(pos f32.Point, mods drawings.Mods, touch bool) bool {
 	if in.drag.on {
 		c.cancelDrag()
 	}
+	if in.finishing {
+		in.finishing = false
+		c.dropPlacing()
+	}
 	in.pressing = false
 	if in.tool == "" {
 		return c.pressDrawing(pos, touch)
@@ -250,14 +256,27 @@ func (c *Chart) drawPress(pos f32.Point, mods drawings.Mods, touch bool) bool {
 		c.previewAt(sp, pos, mods)
 		return true
 	}
+	// The last point is set; the drawing is written at the release, so that nothing is written while the
+	// button is down (global constraints).
+	in.pressing, in.finishing = true, true
+	return true
+}
+
+// finishAtRelease saves the drawing whose last point the press set, at its release.
+func (c *Chart) finishAtRelease() {
+	in := &c.drawIn
 	p := in.placing
+	in.finishing = false
 	c.dropPlacing()
+	sp, ok := c.space(&c.last)
+	if p == nil || !ok {
+		return
+	}
 	c.finishPlacing(p, sp)
 	if !in.mode.Keep {
 		in.tool = ""
 		c.emit(DrawingEvent{Act: ToolDone})
 	}
-	return true
 }
 
 // drawDrag is a drag to pos of what drawPress took. It is false when it took nothing.
@@ -278,7 +297,7 @@ func (c *Chart) drawDrag(pos f32.Point, mods drawings.Mods) bool {
 	if !c.drawIn.pressing {
 		return false
 	}
-	if sp, ok := c.space(&c.last); ok {
+	if sp, ok := c.space(&c.last); ok && !c.drawIn.finishing {
 		c.previewAt(sp, c.inPlotPos(pos), mods)
 	}
 	return true
@@ -294,6 +313,9 @@ func (c *Chart) drawRelease(pos f32.Point, mods drawings.Mods) bool {
 		return false
 	}
 	c.drawIn.pressing = false
+	if c.drawIn.finishing {
+		c.finishAtRelease()
+	}
 	return true
 }
 
@@ -314,6 +336,10 @@ func (c *Chart) drawMove(pos f32.Point, mods drawings.Mods) {
 // drawCancel is the pointer taken away: a drag puts the drawing back, and nothing is under the pointer.
 func (c *Chart) drawCancel() {
 	c.drawIn.pressing = false
+	if c.drawIn.finishing { // the last press's release won't come: the drawing isn't made
+		c.drawIn.finishing = false
+		c.dropPlacing()
+	}
 	if c.drawIn.drag.on {
 		c.cancelDrag()
 	}
