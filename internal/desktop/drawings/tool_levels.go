@@ -290,6 +290,19 @@ func SetKey(raw *state.Drawing, key string, v any) bool {
 		tool = *raw.Type
 	}
 	switch {
+	case tool == "text" && key == "style.textColor":
+		// A Text's colour is its text's and the browser's box behind it (overview, decision 19).
+		c, ok := v.(color.NRGBA)
+		if !ok {
+			return false
+		}
+		st := state.Style{}
+		if raw.Style != nil {
+			st = *raw.Style
+		}
+		st.TextColor, raw.Color = new(FormatColor(c)), new(FormatColor(c))
+		raw.Style = &st
+		return true
 	case tool == "channel" && key == "offset":
 		f, ok := v.(float64)
 		if !ok || !finite(f) || len(raw.Points) < 3 {

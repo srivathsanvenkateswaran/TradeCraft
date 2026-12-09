@@ -10,6 +10,7 @@ import (
 	"gioui.org/io/key"
 
 	"tradecraft/internal/desktop/drawings"
+	"tradecraft/internal/state"
 )
 
 // The text box on the chart (Task D54), with a test tool in the place of Text: one click, a label with the
@@ -19,6 +20,10 @@ import (
 // testTextTool is the test tool's behaviour.
 var testTextTool = drawings.Behaviour{
 	Text: true,
+	// As the app's Text, it writes its text colour: a Text without one is the browser's.
+	Finish: func(d *drawings.Drawing, _ drawings.Space) {
+		d.Raw.Style = &state.Style{TextColor: new("#2962ff")}
+	},
 	Build: func(d *drawings.Drawing, sp drawings.Space, lk drawings.Look, out *drawings.Scene) {
 		p := d.Points[0]
 		st := d.Style()

@@ -2,6 +2,7 @@ package shell
 
 import (
 	"image"
+	"image/color"
 	"sync/atomic"
 
 	"gioui.org/io/key"
@@ -77,12 +78,12 @@ func (s *Shell) openTextBox(e chart.DrawingEvent) {
 		return
 	}
 	st := d.Style()
-	col := st.Text
-	if st.BrowserText { // drawn white on a box in its colour, which the box doesn't show
-		col = st.Line
+	col, size := st.Text, st.FontSize
+	if st.BrowserText { // the browser's Text: white 13 px on a box in its colour, which stays while it is typed
+		col, size = color.NRGBA{0xff, 0xff, 0xff, 0xff}, 13
 	}
 	b.open, b.id, b.sym, b.pending, b.raw, b.was = true, e.ID, s.shown.Symbol, pending, raw, d.Text()
-	b.field = &kit.TextField{Lines: true, Placeholder: textPlaceholder, Color: col, TextSize: unit.Sp(st.FontSize)}
+	b.field = &kit.TextField{Lines: true, Placeholder: textPlaceholder, Color: col, TextSize: unit.Sp(size)}
 	b.field.SetText(d.Text())
 	b.focus, b.fresh, b.rect = true, true, e.Rect
 	s.showTyping()

@@ -357,3 +357,19 @@ test("a Fib whose trend line the app hid still draws its levels in its colour", 
   assert.ok(calls.stroke >= 9, `${calls.stroke} strokes`);
   assert.equal(ctx.strokeStyle, "rgba(255, 0, 0, 0.5)");
 });
+
+// A Text the Go app wrote that nobody could have typed with prompt(): 5,000 characters, forty lines, a tab,
+// an emoji, letters written right to left. The browser draws it with its one fillText, unchanged, and keeps it.
+test("a long text of several lines is drawn with one fillText", () => {
+  let text = "";
+  for (let i = 0; text.length < 5000; i++) {
+    text += "line\t😀 שלום مرحبا ";
+    if (i % 3 === 2 && text.split("\n").length < 40) text += "\n";
+  }
+  const d = { id: "x", type: "text", points: [{ time: 100, price: 100 }], text, color: "#2962ff", style: { textColor: "#2962ff" } };
+  const { ctx, calls, texts } = context();
+  layer([d]).drawOne(ctx, size, d, false);
+  assert.equal(calls.fillText, 1);
+  assert.equal(texts[0], text);
+  assert.equal(d.text, text);
+});
