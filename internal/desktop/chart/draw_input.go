@@ -594,10 +594,14 @@ func (c *Chart) DrawingBox(id string) (image.Rectangle, bool) {
 	return image.Rectangle{}, false
 }
 
-// drawCursor is the pointer's shape over the price pane: a hand over a drawing's body, the arrow over a
-// round handle, a square handle's own; the crosshair with a tool armed and elsewhere (25.1).
+// drawCursor is the pointer's shape over the price pane: a hand over a drawing's body and a closed one while
+// the body is dragged, the arrow over a round handle, a square handle's own; the crosshair with a tool armed
+// and elsewhere (25.1).
 func (c *Chart) drawCursor() pointer.Cursor {
 	in := &c.drawIn
+	if in.drag.on && in.drag.moved && in.drag.handle < 0 {
+		return pointer.CursorGrabbing // a body being dragged, as on TradingView
+	}
 	if in.tool != "" || in.hoverID == "" {
 		return pointer.CursorCrosshair
 	}
