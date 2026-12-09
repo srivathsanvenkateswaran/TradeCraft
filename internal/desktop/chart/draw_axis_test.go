@@ -1,6 +1,7 @@
 package chart
 
 import (
+	"image"
 	"math"
 	"testing"
 
@@ -43,12 +44,23 @@ func TestSelectedDrawingMarksTheAxes(t *testing.T) {
 		if l.col != markBlue || math.Abs(mid-f.ps.Y(p)*f.ratio) > 1 {
 			t.Errorf("the label of %v is %+v, its middle %v, want %v", p, l, mid, f.ps.Y(p)*f.ratio)
 		}
-		// From 1 dp inside the axis to 5 dp before its right edge, 17 dp high.
-		if l.box.Min.X != f.plot.Max.X+f.px(1) || l.box.Max.X != f.size.X-f.px(5) || l.box.Dy() != f.px(17) {
+		// From 1 dp inside the axis to 4 dp before its right edge, 17 dp high (the widget's 1 to 74 of 78).
+		if l.box.Min.X != f.plot.Max.X+f.px(1) || l.box.Max.X != f.size.X-f.px(4) || l.box.Dy() != f.px(17) {
 			t.Errorf("the label of %v is %v; the axis from %d to %d", p, l.box, f.plot.Max.X, f.size.X)
 		}
 		if l.text != f.ps.Conv.PriceLabel(p) {
 			t.Errorf("the label reads %q", l.text)
+		}
+	}
+	// Beside each price label, TradingView's second piece: 3 × 17 at the axis' last 3 dp, the label's colour.
+	pills := marksOf(c, markPricePill)
+	if len(pills) != 2 {
+		t.Fatalf("%d pills", len(pills))
+	}
+	for k, p := range pills {
+		l := prices[k]
+		if p.col != markBlue || p.box != image.Rect(f.size.X-f.px(3), l.box.Min.Y, f.size.X, l.box.Max.Y) {
+			t.Errorf("pill %d is %+v beside the label %v", k, p, l.box)
 		}
 	}
 	times := marksOf(c, markTimeLabel)
@@ -104,7 +116,7 @@ func TestAStayingMarkShowsUnselected(t *testing.T) {
 	c.SetDrawings([]drawings.Drawing{h}, 1)
 	m.frame()
 	m.frame()
-	labels := c.draw.axisMarks
+	labels := c.draw.axisMarks // a label that stays has no pill
 	if len(labels) != 1 || labels[0].kind != markPriceLabel || labels[0].col != red || labels[0].textCol != contrast(red) {
 		t.Errorf("the marks are %+v", labels)
 	}

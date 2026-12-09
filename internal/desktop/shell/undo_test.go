@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"gioui.org/io/key"
+
+	"tradecraft/internal/state"
 )
 
 // undoKey and redoKey press ⌘Z and ⌘Y, the test shells' darwin keys, and lay out a frame.
@@ -255,5 +257,36 @@ func TestUndoAfterARemoteMoveOfTheSameDrawing(t *testing.T) {
 	ts.undoKey()
 	if got := oneJSON(t, ts.savedDrawings("BINANCE:BTCUSDT")[0]); got != before {
 		t.Errorf("after ⌘Z A is %s, want this window's before, %s", got, before)
+	}
+}
+
+// Steps written together are one write and an undo entry each, in order (Text's "create text" and "change
+// text text", measurements 30.6).
+func TestEditStepsWritesOnceAndPushesEach(t *testing.T) {
+	ts, writes := drawShell(t)
+	c := trendJSON("C", 450, 105, 470, 107)
+	var cd state.Drawing
+	st, _ := state.Parse([]byte(`{"drawings":{"S":[` + c + `]}}`))
+	ds, _ := st.Drawings.Get("S")
+	cd = ds[0]
+	ts.editSteps(
+		step{"create trendline", func(list []state.Drawing) []state.Drawing { return append(list, cd) }},
+		step{"change trendline", func(list []state.Drawing) []state.Drawing {
+			col := "#ff0000"
+			list[len(list)-1].Color = &col
+			return list
+		}},
+	)
+	ts.w.Frame()
+	if *writes != 1 {
+		t.Errorf("%d writes", *writes)
+	}
+	if e, _ := ts.undos.CanUndo(); e.Label != "change trendline" {
+		t.Errorf("the last entry is %q", e.Label)
+	}
+	ts.undoKey()
+	ds = ts.savedDrawings("BINANCE:BTCUSDT")
+	if len(ds) != 3 || *ds[2].Color != "#2962ff" {
+		t.Errorf("after one ⌘Z: %v, C's colour %v", drawingIDs(ds), ds[len(ds)-1].Color)
 	}
 }

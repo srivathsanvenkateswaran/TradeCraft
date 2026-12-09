@@ -16,10 +16,26 @@ import (
 
 // undoEntry is one edit to take back.
 type undoEntry struct {
-	Label   string // "move trendline"
-	Symbol  string
-	Changes []drawings.Change // nil for a view entry
-	View    *viewChange       // Task D43 and D67 fill it
+	Label    string // "move trendline"
+	Symbol   string
+	Changes  []drawings.Change // nil for a view entry
+	View     *viewChange       // Task D43 and D67 fill it
+	Interval *intervalChange   // a change of interval: the window's, not a symbol's
+}
+
+// intervalChange is a change of the chart's interval, an undo step on TradingView ("change resolution",
+// measurements 30.6).
+type intervalChange struct{ Before, After string }
+
+// pickTf shows the chart on interval tf as the user picked it, from the header's menu, its interval buttons
+// or the interval box, and pushes an undo entry "change resolution" when the interval changed. A range tab
+// sets the interval as part of its range and pushes nothing (P: not tried); neither does undo.
+func (s *Shell) pickTf(tf string) {
+	before := s.shown.TF
+	s.setTf(tf)
+	if after := s.shown.TF; after != before {
+		s.pushUndo(undoEntry{Label: "change resolution", Interval: &intervalChange{before, after}})
+	}
 }
 
 // viewChange is a change of the view that can be undone (Tasks D43 and D67): the views before and after it,
@@ -55,6 +71,18 @@ func (s *Shell) step(back bool) bool {
 		}
 		if e.View != nil { // the window's view: nothing is written
 			s.applyView(e.View, back)
+			return true
+		}
+		if e.Interval != nil { // the window's: no symbol, no toast
+			tf := e.Interval.After
+			if back {
+				tf = e.Interval.Before
+			}
+			if tf == s.shown.TF { // there already, as after another window picked it: as an entry that applies nothing
+				s.undos.Drop()
+				continue
+			}
+			s.setTf(tf)
 			return true
 		}
 		if s.applyEntry(e, back) {

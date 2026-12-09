@@ -188,6 +188,14 @@ func (c *Chart) prepareDrawings(gtx layout.Context) bool {
 	}
 	c.buildDrawings(gtx)
 	d.key, d.ok = k, true
+	// A new drawing is under the pointer that placed it: find what is there now, before addInput sets the
+	// pointer's shape in this frame.
+	if in := &c.drawIn; in.rehover {
+		in.rehover = false
+		if c.hovering {
+			c.hoverAt(c.hover)
+		}
+	}
 	return true
 }
 

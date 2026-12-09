@@ -133,9 +133,12 @@ const (
 	HandleRingSquareRadius = 4.5
 )
 
-// Tolerance is how far from a body or a handle a press still takes it, in dp: the browser's 7 until Task M1
-// has measured TradingView's (overview, decision 15).
-const Tolerance = 7.0
+// How far from a drawing a press or the pointer still takes it, in dp (measurements 30.2, decision 15): a body
+// line within half its width and BodyReach (4 dp at width 2), a handle within HandleReach of its centre.
+const (
+	BodyReach   = 3.0
+	HandleReach = 8.0
+)
 
 // Build appends d's scene to out through its tool's Behaviour. A drawing that didn't decode, is hidden, or
 // whose tool isn't built adds nothing. Whatever the tool adds is kept inside the pane and free of numbers

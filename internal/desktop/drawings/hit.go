@@ -2,13 +2,14 @@ package drawings
 
 import "math"
 
-// Hit is whether a press at `at` takes the drawing whose scene s is: a body line within tol of it, or a
-// point inside a body fill or inside a body label's Rect. A fill and a label have no tolerance around them.
-// It allocates nothing.
-func Hit(s *Scene, at Pt, tol float64) bool {
+// Hit is whether a press at `at` takes the drawing whose scene s is: a body line within half its width and
+// reach of it (BodyReach, 30.2), or a point inside a body fill or inside a body label's Rect. A fill and a
+// label have no reach around them. Past a line's ends the distance is to the end, so beyond a handle's reach
+// nothing is hit there. It allocates nothing.
+func Hit(s *Scene, at Pt, reach float64) bool {
 	for i := range s.Lines {
 		l := &s.Lines[i]
-		if l.Body && segmentDistance(l.A, l.B, at) <= tol {
+		if l.Body && segmentDistance(l.A, l.B, at) <= l.Width/2+reach {
 			return true
 		}
 	}

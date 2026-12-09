@@ -160,7 +160,7 @@ func (s *Shell) tfMenuEvents(gtx layout.Context) {
 		}
 	}
 	if i, ok := m.menu.Picked(gtx); ok && m.tfs[i] != "" {
-		s.setTf(m.tfs[i])
+		s.pickTf(m.tfs[i])
 	}
 	// A browser tab may change the interval or the stars while the menu is open.
 	m.mark(s.shown.TF, s.favourites())
