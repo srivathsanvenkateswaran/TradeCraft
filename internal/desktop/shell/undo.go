@@ -28,11 +28,56 @@ type undoEntry struct {
 	Indicators *removedIndicators
 }
 
-// removedIndicators is the indicators that Remove took from the pane, each with its place in the list then.
-// Undo and redo go by their uids, so an indicator added or changed since stays as it is.
+// removedIndicators is the indicators that Remove took from the pane, each with its place in the list then,
+// and whether it took the volume, which the state keeps as settings.volume. Undo and redo go by their uids,
+// so an indicator added or changed since stays as it is.
 type removedIndicators struct {
-	Inds []state.Indicator
-	At   []int
+	Inds   []state.Indicator
+	At     []int
+	Volume bool  // the volume was shown, and Remove turned it off
+	Was    *bool // settings.volume before, which undo puts back
+}
+
+// volumeShown is whether st shows the volume: settings.volume, true when it isn't set.
+func volumeShown(st *state.State) bool {
+	return st.Settings == nil || st.Settings.Volume == nil || *st.Settings.Volume
+}
+
+// applyTo puts r back into st, back, or takes it out again, and returns how many things it changed.
+func (r *removedIndicators) applyTo(st *state.State, back bool) int {
+	n := 0
+	if p := activePane(st); p >= 0 {
+		inds, k := r.apply(cloneIndicators(st.Panes[p].Indicators), back)
+		if k > 0 {
+			if inds == nil {
+				inds = []state.Indicator{}
+			}
+			st.Panes[p].Indicators = inds
+			n += k
+		}
+	}
+	if r.Volume && volumeShown(st) != back {
+		if st.Settings == nil {
+			st.Settings = &state.Settings{}
+		}
+		if back {
+			st.Settings.Volume = clonePtr(r.Was)
+		} else {
+			off := false
+			st.Settings.Volume = &off
+		}
+		n++
+	}
+	return n
+}
+
+// clonePtr is a copy of p, nil for nil.
+func clonePtr(p *bool) *bool {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
 }
 
 // sameIndicator is whether a and b are the same entry of the pane: the same uid, or both without one and
@@ -130,15 +175,8 @@ func (s *Shell) step(back bool) bool {
 func (s *Shell) applyEntry(e undoEntry, back bool) bool {
 	done := 0
 	s.update(func(st *state.State) {
-		if p := activePane(st); e.Indicators != nil && p >= 0 {
-			inds, n := e.Indicators.apply(cloneIndicators(st.Panes[p].Indicators), back)
-			if n > 0 {
-				if inds == nil {
-					inds = []state.Indicator{}
-				}
-				st.Panes[p].Indicators = inds
-				done += n
-			}
+		if e.Indicators != nil {
+			done += e.Indicators.applyTo(st, back)
 		}
 		list, _ := drawingsOf(st, e.Symbol)
 		out, n := drawings.Apply(list, e.Changes, back)

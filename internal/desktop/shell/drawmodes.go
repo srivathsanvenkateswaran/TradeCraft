@@ -332,12 +332,30 @@ func (s *Shell) removeAll(drawingsToo, indicatorsToo bool) {
 				st.Drawings.Set(sym, after)
 			}
 		}
-		if p := activePane(st); indicatorsToo && p >= 0 && len(st.Panes[p].Indicators) > 0 {
-			inds = &removedIndicators{Inds: cloneIndicators(st.Panes[p].Indicators)}
-			for i := range inds.Inds {
-				inds.At = append(inds.At, i)
+		if !indicatorsToo {
+			return
+		}
+		r := &removedIndicators{}
+		if p := activePane(st); p >= 0 && len(st.Panes[p].Indicators) > 0 {
+			r.Inds = cloneIndicators(st.Panes[p].Indicators)
+			for i := range r.Inds {
+				r.At = append(r.At, i)
 			}
 			st.Panes[p].Indicators = []state.Indicator{}
+		}
+		// The volume is an indicator on tradingview.com, which Remove counts and takes (the comparison of
+		// 2026-12-09); the state keeps it as settings.volume.
+		if volumeShown(st) {
+			r.Volume = true
+			if st.Settings == nil {
+				st.Settings = &state.Settings{}
+			}
+			r.Was = clonePtr(st.Settings.Volume)
+			off := false
+			st.Settings.Volume = &off
+		}
+		if len(r.Inds) > 0 || r.Volume {
+			inds = r
 		}
 	})
 	if len(changes) == 0 && inds == nil {
@@ -374,6 +392,9 @@ func (s *Shell) removeRows() ([]kit.MenuItem, []barMenuRow) {
 	s.cfg.State.View(func(st *state.State) { list, _ = drawingsOf(st, s.shown.Symbol) })
 	nd := len(list) - len(s.keptByRemove(list))
 	ni := len(s.shown.Indicators)
+	if s.shown.Volume {
+		ni++ // the volume, as tradingview.com counts it
+	}
 	d, i := counted(nd, "drawing"), counted(ni, "indicator")
 	return []kit.MenuItem{
 		{Label: "Remove " + d}, {Label: "Remove " + i}, {Label: "Remove " + d + " & " + i},

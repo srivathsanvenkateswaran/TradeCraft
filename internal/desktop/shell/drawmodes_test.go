@@ -285,9 +285,11 @@ func TestKeepDrawingKeepsTheToolArmed(t *testing.T) {
 	}
 }
 
-// withRSI is drawingsState's 1h chart of BTCUSDT with an RSI in its pane, Trendlines A and B and more.
+// withRSI is drawingsState's 1h chart of BTCUSDT with an RSI in its pane, Trendlines A and B and more, and
+// the volume off, so that the RSI is the one indicator Remove counts.
 func withRSI(more ...string) string {
-	return strings.Replace(drawingsState(more...), `"tf":"1h"}`, `"tf":"1h","indicators":[{"uid":"r1","id":"rsi","params":{}}]}`, 1)
+	st := strings.Replace(drawingsState(more...), `"tf":"1h"}`, `"tf":"1h","indicators":[{"uid":"r1","id":"rsi","params":{}}]}`, 1)
+	return strings.Replace(st, `"active":0,`, `"active":0,"settings":{"volume":false},`, 1)
 }
 
 // rsiShell is a shell on withRSI(more...) with its bars loaded, and a count of the window's own updates.
@@ -635,5 +637,38 @@ func TestRemoveSparesEverythingWhileLocked(t *testing.T) {
 	ts.clickBar(t, "remove")
 	if got := ts.savedDrawings("BINANCE:BTCUSDT"); len(got) != 0 {
 		t.Errorf("with the switch on Remove left %v", drawingIDs(got))
+	}
+}
+
+// shownVolume is the state's settings.volume, nil when it has none.
+func (ts *testShell) shownVolume() *bool {
+	var v *bool
+	ts.store.View(func(st *state.State) {
+		if st.Settings != nil {
+			v = st.Settings.Volume
+		}
+	})
+	return v
+}
+
+// Remove counts the volume as an indicator, as tradingview.com's "Remove 1 indicator" with its default
+// Volume does (the comparison of 2026-12-09); taking it turns the volume off, and undo turns it on again.
+func TestRemoveCountsTheVolume(t *testing.T) {
+	ts, _ := drawShell(t)
+	ts.openStrip(t, "remove")
+	if got := ts.menuRows(); got[1] != "Remove 1 indicator" || got[2] != "Remove 2 drawings & 1 indicator" {
+		t.Fatalf("with the volume shown the menu is %q", got)
+	}
+	ts.pickRow(t, "remove", "Remove 1 indicator")
+	if v := ts.shownVolume(); v == nil || *v || ts.shown.Volume {
+		t.Errorf("after Remove the volume is %v", v)
+	}
+	ts.undoKey()
+	if v := ts.shownVolume(); v != nil && !*v || !ts.shown.Volume {
+		t.Errorf("after ⌘Z the volume is %v", v)
+	}
+	ts.redoKey()
+	if ts.shown.Volume {
+		t.Error("after ⌘Y the volume shows")
 	}
 }
