@@ -466,3 +466,29 @@ func TestSelectedDrawingIsIdle(t *testing.T) {
 		t.Error("a move along the line built the layer")
 	}
 }
+
+// The pointer takes a 2 dp Trendline 4 dp from its middle and not 5, and its handle 8 dp past its end and not
+// 9, as TradingView (measurements 30.2).
+func TestHoverCursorAtTheMeasuredDistances(t *testing.T) {
+	m := drawMouse(t)
+	c := m.c
+	c.SetDrawings([]drawings.Drawing{trend(t, "a", barTime(c, 1940), 100, barTime(c, 1980), 100, blue())}, 1)
+	m.frame()
+	x0, y := m.at(1940, 100)
+	x1, _ := m.at(1980, 100)
+	mid := (x0 + x1) / 2
+	r := float32(c.last.ratio)
+	for _, tc := range []struct {
+		x, y float32
+		want pointer.Cursor
+	}{
+		// A hair inside 4 and 8 dp: the positions go through float32.
+		{mid, y + 4*r - 0.01, pointer.CursorPointer}, {mid, y - 4*r + 0.01, pointer.CursorPointer}, {mid, y + 5*r, pointer.CursorCrosshair},
+		{x1 + 8*r - 0.01, y, pointer.CursorDefault}, {x1 + 9*r, y, pointer.CursorCrosshair},
+	} {
+		m.hover(tc.x, tc.y)
+		if got := m.r.Cursor(); got != tc.want {
+			t.Errorf("at %v, %v from the line: %v, want %v", (tc.x-mid)/r, (tc.y-y)/r, got, tc.want)
+		}
+	}
+}

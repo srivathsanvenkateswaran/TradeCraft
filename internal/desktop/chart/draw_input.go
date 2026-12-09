@@ -380,12 +380,13 @@ func (c *Chart) hitAt(pos f32.Point) (i, h int, ok bool) {
 	if !c.inPricePlot(pos) || !d.ok || c.drawIn.mode.HideAll { // !ok: a SetDrawings since the last build
 		return 0, 0, false
 	}
-	at, tol := c.dp(pos), drawings.Tolerance
+	// TradingView's distances (30.2); the touch mode's are Task D70's.
+	at, body, handle := c.dp(pos), drawings.BodyReach, drawings.HandleReach
 	n := min(len(d.shown), len(d.scenes), len(d.handles))
 	if sel := c.drawIn.selected; sel != "" {
 		for k := range n {
 			if dr := d.shown[k]; dr.ID() == sel && dr != &d.preview {
-				if h := drawings.HitHandle(d.handles[k], at, tol); h >= 0 {
+				if h := drawings.HitHandle(d.handles[k], at, handle); h >= 0 {
 					return k, h, true
 				}
 			}
@@ -397,11 +398,11 @@ func (c *Chart) hitAt(pos f32.Point) (i, h int, ok bool) {
 		}
 		// The touch mode shows the selected drawing's handles alone, and so hits no others.
 		if !c.drawIn.mode.Touch {
-			if h := drawings.HitHandle(d.handles[k], at, tol); h >= 0 {
+			if h := drawings.HitHandle(d.handles[k], at, handle); h >= 0 {
 				return k, h, true
 			}
 		}
-		if drawings.Hit(&d.scenes[k], at, tol) {
+		if drawings.Hit(&d.scenes[k], at, body) {
 			return k, -1, true
 		}
 	}
