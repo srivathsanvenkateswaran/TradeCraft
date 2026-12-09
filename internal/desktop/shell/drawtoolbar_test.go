@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 
 	"tradecraft/internal/desktop/drawings"
 	"tradecraft/internal/desktop/theme"
@@ -493,5 +494,25 @@ func TestALockedDrawingStillOpensInTheBrowser(t *testing.T) {
 	w[0]["locked"] = true
 	if !reflect.DeepEqual(g, w) {
 		t.Errorf("locked:\n%s\nwas\n%s", got, before)
+	}
+}
+
+// Esc while the opacity slider is held closes the popup and ends the preview: the chart draws the saved
+// drawing again, and nothing is written.
+func TestEscWhileTheSliderIsHeldEndsThePreview(t *testing.T) {
+	ts, writes := selectedShell(t)
+	ts.clickToolbar(t, "Line tool colors")
+	p := ts.tbar.palette.Rect()
+	x, y := float32(p.Min.X+12+6+157), float32(p.Min.Y+282+5)
+	ts.w.Pointer(pointer.Press, x, y, pointer.ButtonPrimary)
+	ts.w.Pointer(pointer.Move, x-60, y, pointer.ButtonPrimary)
+	ts.w.Frame()
+	if !ts.chart.Overriding() {
+		t.Fatal("the slider's step isn't previewed")
+	}
+	ts.w.Press(key.NameEscape, 0)
+	ts.w.Frame()
+	if ts.tbar.palette.IsOpen(&ts.host) || ts.chart.Overriding() || *writes != 0 {
+		t.Errorf("after Esc: the popup %v, the preview %v, %d writes", ts.tbar.palette.IsOpen(&ts.host), ts.chart.Overriding(), *writes)
 	}
 }

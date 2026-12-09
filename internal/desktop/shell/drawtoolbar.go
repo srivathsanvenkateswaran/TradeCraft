@@ -416,6 +416,11 @@ func (s *Shell) layoutDrawToolbar(gtx layout.Context) {
 	if !show || id != t.id {
 		s.closeToolbarPopups()
 	}
+	// The colour popup closed without the slider's release, as at Esc while it was held: what it previewed
+	// isn't kept.
+	if t.overriding && !t.palette.IsOpen(&s.host) {
+		s.endToolbarPreview()
+	}
 	t.shown = show
 	if !show {
 		t.id, t.controls = "", t.controls[:0]
