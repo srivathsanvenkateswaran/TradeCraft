@@ -92,7 +92,8 @@ func lineToolsInView(tb testing.TB, bars []series.Candle, n int) []drawings.Draw
 }
 
 // toolsInView is n drawings in view over the last 1,200 bars of bars, each of types in turn, a third of
-// them dashed.
+// them dashed. A drawing of a three-click tool, the Parallel channel, has its third point on the first
+// point's bar, as the app saves it.
 func toolsInView(tb testing.TB, bars []series.Candle, n int, types []string) []drawings.Drawing {
 	tb.Helper()
 	last := len(bars) - 1
@@ -107,8 +108,11 @@ func toolsInView(tb testing.TB, bars []series.Candle, n int, types []string) []d
 		raw := state.Drawing{ID: &id, Type: &typ, Color: new(blue()), Style: st, Points: []state.Point{
 			{Time: new(float64(bars[k-60].Time)), Price: new(bars[k-60].Low)}, {Time: new(float64(bars[k].Time)), Price: new(bars[k].High)},
 		}}
-		if info, _ := drawings.InfoOf(typ); info.Clicks == 1 {
+		switch info, _ := drawings.InfoOf(typ); info.Clicks {
+		case 1:
 			raw.Points = raw.Points[1:]
+		case 3: // a channel's second line, through the second point's low at the first point's bar
+			raw.Points = append(raw.Points, state.Point{Time: new(float64(bars[k-60].Time)), Price: new(bars[k-60].Low - (bars[k].High - bars[k].Low))})
 		}
 		var ok bool
 		if ds[i], ok = drawings.Decode(raw); !ok {

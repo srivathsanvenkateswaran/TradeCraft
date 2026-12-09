@@ -42,6 +42,8 @@ type goldenCase struct {
 	Lines string
 	// Boxes is for Rectangle, the ranges, Measure and Zoom in: boxesGolden's scene of that name.
 	Boxes string
+	// Levels is for the Parallel channel and the Fib retracement: levelsGolden's scene of that name.
+	Levels string
 }
 
 // committedCases is the golden images in testdata/golden: every chart type in both themes at 1× and

@@ -14,10 +14,11 @@ import (
 // twice that in CI, as for the chart.
 var drawingsBudget = map[string]time.Duration{"mac": 1000 * time.Microsecond, "ci": 2000 * time.Microsecond}
 
-// TestDrawingsOpBuildBudget times the layer's build with 200 drawings in view, of each line tool and each
-// box tool in turn (toolsInView), while the chart pans as newPanner pans it: each frame builds the layer again, and that
-// build, in the frame's Layout, is timed. How long that takes depends on the machine, so it only runs when
-// TRADECRAFT_PERF_BUDGET says which one it is.
+// TestDrawingsOpBuildBudget times the layer's build with 200 drawings in view, of each line tool, each box
+// tool, the Parallel channel and the Fib retracement in turn (toolsInView), 15 or 16 of each, while the
+// chart pans as newPanner pans it: each frame builds the layer again, and that build, in the frame's Layout,
+// is timed. How long that takes depends on the machine, so it only runs when TRADECRAFT_PERF_BUDGET says
+// which one it is.
 func TestDrawingsOpBuildBudget(t *testing.T) {
 	env := os.Getenv("TRADECRAFT_PERF_BUDGET")
 	if env == "" {
@@ -44,7 +45,7 @@ func TestDrawingsOpBuildBudget(t *testing.T) {
 func drawingsBuildBudget(t *testing.T, batchPaths bool, studies studySet, bound time.Duration) {
 	p := newPanner(t, Candles, batchPaths, studies)
 	p.c.draw.recording = true // which has buildDrawings time itself
-	p.c.SetDrawings(toolsInView(t, p.c.data.Bars, 200, append(slices.Clone(lineTools), boxTools...)), 1)
+	p.c.SetDrawings(toolsInView(t, p.c.data.Bars, 200, slices.Concat(lineTools, boxTools, levelTools)), 1)
 	p.run(t, warmupFrames)
 	times := make([]time.Duration, timedFrames)
 	for i := range times {
@@ -59,7 +60,7 @@ func drawingsBuildBudget(t *testing.T, batchPaths bool, studies studySet, bound 
 		t.Fatalf("%d scenes", n)
 	}
 	p99 := percentile(times, 99)
-	t.Logf("200 drawings of the line and box tools, %d indicator panes: the layer's build p50 %v, p95 %v, p99 %v of at most %v",
+	t.Logf("200 drawings of the line, box and level tools, %d indicator panes: the layer's build p50 %v, p95 %v, p99 %v of at most %v",
 		len(p.c.last.panes), percentile(times, 50), percentile(times, 95), p99, bound)
 	if p99 > bound {
 		t.Errorf("p99 is %v, over %v", p99, bound)

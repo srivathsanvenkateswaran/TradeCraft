@@ -90,6 +90,11 @@ func goldenChart(gc goldenCase) *Chart {
 			c.showTransient()
 		}
 	}
+	if gc.Levels != "" {
+		ds, sel := levelsGolden(gc.Levels, bars)
+		c.SetDrawings(ds, 1)
+		c.Select(sel)
+	}
 	return c
 }
 
