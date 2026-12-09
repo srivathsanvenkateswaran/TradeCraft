@@ -166,6 +166,8 @@ jobs:
       - run: TRADECRAFT_PERF_BUDGET=ci go test ./internal/desktop/chart -run 'TestOpBuildBudget|TestLiveUpdateTimes' -count=1 -v
       - run: TRADECRAFT_PERF_BUDGET=ci go test ./internal/desktop/shell -run 'TestShellOpBuildBudget' -count=1 -v
         if: ${{ !cancelled() }}
+      - run: TRADECRAFT_PERF_BUDGET=ci go test ./internal/desktop/drawings -run 'TestHit1000IsFast' -count=1 -v
+        if: ${{ !cancelled() }}
 
   golden:
     runs-on: ubuntu-24.04

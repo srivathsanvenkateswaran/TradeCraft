@@ -3,6 +3,7 @@ package drawings
 import (
 	"image/color"
 	"math"
+	"os"
 	"testing"
 )
 
@@ -331,14 +332,31 @@ func BenchmarkHit1000(b *testing.B) {
 	}
 }
 
-// TestHit1000IsFast holds the overview's budget, 100 µs a sweep, with room for a slow runner.
-func TestHit1000IsFast(t *testing.T) {
-	r := testing.Benchmark(BenchmarkHit1000)
-	if ns := r.NsPerOp(); ns > 200_000 {
-		t.Errorf("a sweep of 1,000 scenes takes %d ns", ns)
+// TestHitAllocatesNothing: a sweep of the pointer over 1,000 scenes allocates nothing.
+func TestHitAllocatesNothing(t *testing.T) {
+	scenes, at := sweep()
+	allocs := testing.AllocsPerRun(10, func() {
+		for i := range scenes {
+			Hit(&scenes[i], at, Tolerance)
+		}
+	})
+	if allocs != 0 {
+		t.Errorf("a sweep allocates %v times", allocs)
 	}
-	if a := r.AllocsPerOp(); a != 0 {
-		t.Errorf("a sweep allocates %d times", a)
+}
+
+// TestHit1000IsFast holds the overview's budget, 100 µs a sweep of 1,000 scenes on the reference Mac, and
+// twice that on CI's runner. Timing depends on the machine, so it runs only when TRADECRAFT_PERF_BUDGET says
+// which one it is, as the chart's and the shell's budgets do (CI's perf job).
+func TestHit1000IsFast(t *testing.T) {
+	bound := map[string]int64{"mac": 100_000, "ci": 200_000}[os.Getenv("TRADECRAFT_PERF_BUDGET")]
+	if bound == 0 {
+		t.Skip(`TRADECRAFT_PERF_BUDGET isn't set to "ci" or "mac"`)
+	}
+	r := testing.Benchmark(BenchmarkHit1000)
+	t.Logf("%d ns a sweep", r.NsPerOp())
+	if ns := r.NsPerOp(); ns > bound {
+		t.Errorf("a sweep of 1,000 scenes takes %d ns, over %d", ns, bound)
 	}
 }
 
