@@ -89,7 +89,7 @@ func TestABrowserPositionDrawnBackwards(t *testing.T) {
 }
 
 // Selected, the target's, the entry's and the stop's prices are marked in their colours, and both edges'
-// bars; not selected, the entry's price stays.
+// bars in 25.3's #2962ff, the band's colour (P); not selected, the entry's price stays.
 func TestPositionMarks(t *testing.T) {
 	sp := smallSpace()
 	d := positionOf(t, "long", small(100, 150), small(200, 180), new(190.0), nil)
@@ -97,8 +97,8 @@ func TestPositionMarks(t *testing.T) {
 		{Price: 190, Color: profitLine},
 		{Price: 150, Color: entryGrey, Stay: true},
 		{Price: 120, Color: stopLine},
-		{Time: 10 * 3600, OnTime: true, Color: entryGrey},
-		{Time: 20 * 3600, OnTime: true, Color: entryGrey},
+		{Time: 10 * 3600, OnTime: true, Color: browserBlue},
+		{Time: 20 * 3600, OnTime: true, Color: browserBlue},
 	})
 }
 

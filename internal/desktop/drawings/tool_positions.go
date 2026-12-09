@@ -187,7 +187,8 @@ func boxCorners(out *Scene, x0, x1, y0, y1 float64) []Pt {
 // buildPosition adds the target's zone, then the stop's, between the box's edges; then the entry's line,
 // the target's and the stop's, 1 dp wide by default; the way since the entry (positionTrace); the labels
 // while the position is selected or under the pointer (positionLabels); and the marks: the three prices in
-// their colours, of which the entry's stays while the position isn't selected, and both edges' bars.
+// their colours, of which the entry's stays while the position isn't selected, and both edges' bars in
+// 25.3's #2962ff, the colour of the band between them (P: 25.4 doesn't give the positions' time labels).
 func buildPosition(d *Drawing, sp Space, look Look, out *Scene) {
 	st := d.Style()
 	lv := LevelsOf(d)
@@ -210,8 +211,8 @@ func buildPosition(d *Drawing, sp Space, look Look, out *Scene) {
 		Mark{Price: lv.Target, Color: opaque(st.Target)},
 		Mark{Price: lv.Entry, Color: st.Line, Stay: true},
 		Mark{Price: lv.Stop, Color: opaque(st.Stop)},
-		Mark{Time: lv.Left, OnTime: true, Color: st.Line},
-		Mark{Time: lv.Right, OnTime: true, Color: st.Line})
+		Mark{Time: lv.Left, OnTime: true, Color: browserBlue},
+		Mark{Time: lv.Right, OnTime: true, Color: browserBlue})
 }
 
 // The trace's line (25.6): 1 dp, dash 5 and gap 6, an arrow head of 7 dp.
