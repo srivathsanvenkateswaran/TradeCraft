@@ -354,7 +354,13 @@ func (s *Shell) removeAll(drawingsToo, indicatorsToo bool) {
 			off := false
 			st.Settings.Volume = &off
 		}
-		if len(r.Inds) > 0 || r.Volume {
+		// A volume hidden with the legend's eye keeps its row with Show, and is counted and taken as an
+		// indicator that is hidden (P: TradingView's Remove of a hidden study wasn't seen; it lists one).
+		if !r.Volume && s.studies.volumeRow {
+			r.HiddenRow = true
+			s.studies.volumeRow = false
+		}
+		if len(r.Inds) > 0 || r.Volume || r.HiddenRow {
 			inds = r
 		}
 	})
@@ -392,8 +398,8 @@ func (s *Shell) removeRows() ([]kit.MenuItem, []barMenuRow) {
 	s.cfg.State.View(func(st *state.State) { list, _ = drawingsOf(st, s.shown.Symbol) })
 	nd := len(list) - len(s.keptByRemove(list))
 	ni := len(s.shown.Indicators)
-	if s.shown.Volume {
-		ni++ // the volume, as tradingview.com counts it
+	if s.shown.Volume || s.studies.volumeRow {
+		ni++ // the volume, as tradingview.com counts it, also hidden with its row (P)
 	}
 	d, i := counted(nd, "drawing"), counted(ni, "indicator")
 	return []kit.MenuItem{

@@ -2160,6 +2160,7 @@ Differences that stay, and why:
 | Measure, Zoom in and Zoom out have no button yet, so Magnet is at 137 and Remove at 302 on this branch | they come with their tools (PR 6); the other groups and AI range with stage 7 |
 | The dark flyout is flat #131313, where TradingView's glass blurs what is under it (#101010 to #161616 over the chart) | Gio has no backdrop blur |
 | In the light theme the pixel just left of a flyout, on the column's gap, reads #d9d9d9 where TradingView's reads #eeeeee | the kit's shadow is black at an alpha worked out over the window's background (`kit/shadow.go`), so over the gap's page colour its 2 dp edge comes out darker; a change of the shadow is one for every card of the kit |
+| The strip's chevron is brighter: its brightest pixel is #858585 in the dark theme, TradingView's #696969 | both are drawn in #8c8c8c (24.1, ToolChevron); TradingView's SVG line falls across pixel rows, so none is covered by more than about three quarters, where the kit's 1 dp line lies on whole pixels. Dimming the colour to match one pixel's reading would make the line itself another colour than measured |
 | Short tooltips are 1 to 2 dp narrower ("Cursors" 64 against 65, "Hide options" 93 against 95) | the font: Inter, where tradingview.com has the system's (15.3) |
 
 ---

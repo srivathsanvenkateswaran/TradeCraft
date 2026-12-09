@@ -36,6 +36,9 @@ type removedIndicators struct {
 	At     []int
 	Volume bool  // the volume was shown, and Remove turned it off
 	Was    *bool // settings.volume before, which undo puts back
+	// HiddenRow is that the volume was hidden with the legend's eye, its row kept with Show, and Remove took
+	// the row: the window's (studies.volumeRow), which undo gives back.
+	HiddenRow bool
 }
 
 // volumeShown is whether st shows the volume: settings.volume, true when it isn't set.
@@ -181,6 +184,10 @@ func (s *Shell) applyEntry(e undoEntry, back bool) bool {
 	s.update(func(st *state.State) {
 		if e.Indicators != nil {
 			done += e.Indicators.applyTo(st, back)
+			if r := e.Indicators; r.HiddenRow && !volumeShown(st) && s.studies.volumeRow != back {
+				s.studies.volumeRow = back // the sync after the update shows the row, or takes it
+				done++
+			}
 		}
 		list, _ := drawingsOf(st, e.Symbol)
 		out, n := drawings.Apply(list, e.Changes, back)
