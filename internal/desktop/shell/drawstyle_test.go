@@ -9,6 +9,7 @@ import (
 	"gioui.org/io/key"
 
 	"tradecraft/internal/desktop/drawings"
+	"tradecraft/internal/desktop/theme"
 	"tradecraft/internal/state"
 )
 
@@ -196,5 +197,24 @@ func TestPointsAndTextArentPartOfTheStyle(t *testing.T) {
 	d := ts.placeTool(t, "trend")
 	if d.Text != nil {
 		t.Errorf("the next Trendline has the text %q", *d.Text)
+	}
+}
+
+// The remembered style shows from the first point of placing: the preview is in the remembered colour.
+func TestThePlacingPreviewHasTheToolsStyle(t *testing.T) {
+	ts, _ := selectedShell(t)
+	ts.clickToolbar(t, "Line tool colors")
+	ts.clickButton(t, "#f23645")
+	ts.w.Press(key.NameEscape, 0)
+	ts.w.Frame()
+	ts.armTool("trend")
+	x0, y0 := ts.inChart(0.3, 0.3)
+	x1, y1 := ts.inChart(0.45, 0.4)
+	ts.w.Click(x0, y0)
+	ts.w.Move(x1, y1)
+	ts.w.Frame()
+	d, ok := ts.chart.Preview()
+	if !ok || d.Style().Line != theme.Hex("#f23645") {
+		t.Errorf("the preview is %v in %v", ok, d.Style().Line)
 	}
 }

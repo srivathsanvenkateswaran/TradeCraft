@@ -26,6 +26,7 @@ import (
 
 	"tradecraft/internal/desktop/chart/scale"
 	"tradecraft/internal/series"
+	"tradecraft/internal/state"
 )
 
 // Overlay is a line (an indicator output) on the main pane, with one value per display bar
@@ -199,6 +200,9 @@ type Chart struct {
 	drawIn drawInput // what the pointer does to them (draw_input.go)
 	// NewID makes the id of a new drawing. The shell sets it; without it the chart places nothing.
 	NewID func() string
+	// ToolStyle, when set, gives a drawing being placed its tool's remembered style: the shell's, which it
+	// keeps per tool (measurements 30.3). The preview and the drawing made at the last click have it.
+	ToolStyle func(raw state.Drawing) state.Drawing
 
 	// The indicator panes' buffers, which frames share (see compute).
 	paneBuf  []paneFrame

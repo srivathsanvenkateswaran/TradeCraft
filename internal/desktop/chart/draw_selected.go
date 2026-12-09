@@ -6,6 +6,7 @@ import (
 	"gioui.org/f32"
 
 	"tradecraft/internal/desktop/drawings"
+	"tradecraft/internal/state"
 )
 
 // What the shell asks of the drawings for the selected drawing's toolbar, its dialog and its menu (PR 5).
@@ -34,3 +35,25 @@ func (c *Chart) drawMenuPress(pos f32.Point) bool {
 	c.emit(DrawingEvent{Act: DrawMenu, ID: id, At: image.Pt(int(pos.X), int(pos.Y))})
 	return true
 }
+
+// styledRaw is a drawing being made with its tool's remembered style (ToolStyle).
+func (c *Chart) styledRaw(raw state.Drawing) state.Drawing {
+	if c.ToolStyle == nil {
+		return raw
+	}
+	return c.ToolStyle(raw)
+}
+
+// styledPreview is the drawing in progress with its tool's remembered style, as it will be made.
+func (c *Chart) styledPreview(d drawings.Drawing) drawings.Drawing {
+	if c.ToolStyle == nil {
+		return d
+	}
+	if styled, ok := drawings.Decode(c.ToolStyle(d.Raw)); ok {
+		return styled
+	}
+	return d
+}
+
+// Preview is the drawing in progress as it is drawn, while there is one.
+func (c *Chart) Preview() (drawings.Drawing, bool) { return c.preview() }

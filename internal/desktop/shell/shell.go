@@ -207,6 +207,8 @@ func New(cfg Config) *Shell {
 	s.chart.Shortcuts = false
 	// A new drawing's id is in the browser's form, as an indicator's uid.
 	s.chart.NewID = s.nextUID
+	// A drawing being placed is in its tool's remembered style from its first point (drawstyle.go).
+	s.chart.ToolStyle = s.withToolStyle
 	s.loads.Timeout, s.loads.Wake = loadTimeout, cfg.Wake
 	s.live.reloads.Timeout, s.live.reloads.Wake = loadTimeout, cfg.Wake
 	s.header.checks.Timeout, s.header.checks.Wake = sourcesTimeout, cfg.Wake

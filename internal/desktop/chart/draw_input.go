@@ -219,6 +219,7 @@ func (c *Chart) finishPlacing(p *drawings.Placing, sp drawings.Space) bool {
 	if !ok {
 		return false
 	}
+	raw = c.styledRaw(raw) // draw_selected.go
 	d, ok := drawings.Decode(raw)
 	if !ok {
 		return false
@@ -391,6 +392,7 @@ func (c *Chart) previewAt(sp drawings.Space, pos f32.Point, mods drawings.Mods) 
 	if !ok {
 		return
 	}
+	d = c.styledPreview(d) // draw_selected.go
 	c.draw.preview, c.draw.previewOn = d, true
 	c.draw.previewSet = in.placing.Set()
 	in.previewAt, in.previewMods = pos, mods
