@@ -1,11 +1,16 @@
 package server
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
 	"net/http"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"tradecraft/internal/providers"
+	"tradecraft/internal/series"
 )
 
 // Market data: symbol lookup, charts, quotes, spreads, screeners and the economic calendar.
@@ -37,7 +42,14 @@ func init() {
 			return providers.GetSpread(r.Context(), lastQuery(r, "symbol"))
 		})
 		s.api("GET /api/candles", func(r *http.Request) (any, error) {
-			return providers.GetCandles(r.Context(), lastQuery(r, "symbol"), lastQuery(r, "tf"), providers.ParseLimit(lastQuery(r, "limit")))
+			ch, err := candles(r)
+			if errors.Is(err, providers.ErrNoHistory) {
+				return noHistory(err), nil
+			}
+			if err != nil {
+				return nil, err
+			}
+			return ch, nil
 		})
 		s.api("GET /api/quotes", func(r *http.Request) (any, error) {
 			var symbols []string
@@ -64,6 +76,27 @@ func init() {
 			}
 		})
 	})
+}
+
+// candles answers /api/candles: the latest bars, or with end= (UTC seconds) the bars that opened before it.
+func candles(r *http.Request) (series.Chart, error) {
+	symbol, tf, limit := lastQuery(r, "symbol"), lastQuery(r, "tf"), providers.ParseLimit(lastQuery(r, "limit"))
+	e := lastQuery(r, "end")
+	if e == "" {
+		return providers.GetCandles(r.Context(), symbol, tf, limit)
+	}
+	end, err := strconv.ParseInt(e, 10, 64)
+	if err != nil || end < 0 {
+		return series.Chart{}, Errorf(400, "end is a time in seconds since 1970, not %q", e)
+	}
+	// Without the request's cancel, as GetCandles: a page that goes away doesn't fail a fetch others share.
+	return providers.CandlesBefore(context.WithoutCancel(r.Context()), symbol, tf, end, limit)
+}
+
+// noHistory is the 422 of a symbol whose sources can't give bars before a time.
+func noHistory(err error) Raw {
+	b, _ := json.Marshal(map[string]any{"error": err.Error(), "noHistory": true})
+	return Raw{Status: 422, Body: b}
 }
 
 // lastQuery is a query parameter, the last one when repeated (Object.fromEntries in the Node app).
