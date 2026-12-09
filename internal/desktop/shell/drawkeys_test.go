@@ -84,8 +84,8 @@ func TestToolKeysArePrintedPerSystem(t *testing.T) {
 		t.Errorf("Trendline's keys read %q on a Mac", got)
 	}
 	mac.openStrip(t, "group:trend")
-	if _, ok := mac.w.Find("⌥ T"); !ok {
-		t.Error("the flyout's row doesn't read \"⌥ T\"")
+	if _, ok := mac.w.Find(rowKeys()); !ok {
+		t.Errorf("the flyout's row doesn't read %q", rowKeys())
 	}
 }
 

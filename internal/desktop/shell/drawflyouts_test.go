@@ -2,6 +2,7 @@ package shell
 
 import (
 	"image"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -11,7 +12,18 @@ import (
 
 	"tradecraft/internal/desktop/drawings"
 	"tradecraft/internal/desktop/icons"
+	"tradecraft/internal/desktop/kit"
 )
+
+// rowKeys is how a flyout's row prints ⌥T in this window: the kit prints by the system the program runs on
+// (kit.SetPlatform), "⌥ T" on a Mac and "Alt + T" elsewhere, whatever Config.GOOS says.
+func rowKeys() string {
+	k := kit.Shortcut{Mods: key.ModAlt, Key: "T"}
+	if runtime.GOOS == "darwin" {
+		return strings.Join(k.Parts("darwin"), " ")
+	}
+	return k.Label(runtime.GOOS)
+}
 
 // openStrip clicks the strip of the column's button key, at x 46.
 func (ts *testShell) openStrip(t *testing.T, key string) {
@@ -59,7 +71,7 @@ func TestTrendFlyoutRows(t *testing.T) {
 	if got := ts.menuRows(); !slices.Equal(got, want) {
 		t.Errorf("the Trend tools flyout is %q, want %q", got, want)
 	}
-	for _, text := range []string{"LINES", "CHANNELS", "⌥ T", "Parallel channel"} {
+	for _, text := range []string{"LINES", "CHANNELS", rowKeys(), "Parallel channel"} {
 		if _, ok := ts.w.Find(text); !ok {
 			t.Errorf("the flyout doesn't show %q", text)
 		}
@@ -142,9 +154,9 @@ func TestRowMeasures(t *testing.T) {
 		t.Fatal("no Trendline row")
 	}
 	name, _ := findIn(ts.w, row, "Trendline")
-	keys, ok := findIn(ts.w, row, "⌥ T")
+	keys, ok := findIn(ts.w, row, rowKeys())
 	if !ok {
-		t.Fatal("the row has no \"⌥ T\"")
+		t.Fatalf("the row has no %q", rowKeys())
 	}
 	if row.Dy() != 40 || name.Min.X != row.Min.X+4+28+4 {
 		t.Errorf("the row is %v with its name at %v", row, name)
