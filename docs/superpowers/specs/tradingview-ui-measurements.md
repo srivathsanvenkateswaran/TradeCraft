@@ -2167,7 +2167,7 @@ The differences in the sections before this one stand unless 29.1 to 29.5 say ot
 |---|---|---|
 | Corner under the price axis | tradingview.com has a gear there that opens the price scale's menu (9.3). TradeCraft has nothing | Comes with that menu in stage 2 |
 | Crosshair | No + button beside its price | Stage 2's price-scale work |
-| A new data folder's chart | EMA 21 and an RSI pane; tradingview.com's has the volume alone | The browser version's default. Changing it is a line in the state's defaults, for both versions: the controller decides |
+| A new data folder's chart in today's browser version (`/`) | EMA 21 and an RSI pane. The desktop app and the page have the volume alone, as tradingview.com | Its own default, which stays (ruling 1c-C) |
 | Pixel ratio 1 | Candles, wicks and text are drawn at ratio 1: a wick is one full pixel. tradingview.com's is drawn at 2 and shrunk, so a wick is a pixel wide at half strength and its text is smoother. At ratio 2 there is no difference | Drawing at 2 and shrinking is four times the pixels, on the screens with the weakest graphics cards. Half a day with its measurements |
 | Text | Inter reads heavier than the system's font on black and thinner on white, most of all at pixel ratio 1 | Gio blends in linear light (section 15.3, decision 2) |
 | Watchlist | The last digit of a pip isn't smaller; no arrows through the list; no sections and logos | 6.4 |

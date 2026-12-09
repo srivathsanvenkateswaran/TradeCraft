@@ -150,9 +150,6 @@ func (s *Shell) initStudies() {
 		defer cancel()
 		s.indicatorDefs(ctx, false)
 	}()
-	for i := range s.defaultUIDs {
-		s.defaultUIDs[i] = s.nextUID()
-	}
 	s.prefs.view(func(p *Prefs) { s.chart.LegendCollapsed = p.LegendCollapsed })
 	s.onBars(s.onLiveBars)
 }

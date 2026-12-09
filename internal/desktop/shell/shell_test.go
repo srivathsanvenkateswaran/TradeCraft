@@ -492,14 +492,14 @@ func TestIdleShellAsksForNoFrames(t *testing.T) {
 		{"open", openBars, true},
 		{"closed", closedBars, false},
 	} {
-		ts := openTestShell(t, "", &memPrefs{}, image.Pt(1280, 800), 1)
+		ts := openTestShell(t, "{"+btcEMAAndRSI+"}", &memPrefs{}, image.Pt(1280, 800), 1)
 		ts.data.mu.Lock()
 		ts.data.bars = tc.bars
 		ts.data.mu.Unlock()
 		// The load started in New may have had the open bars; this one has the case's, which are hourly.
 		ts.load(defaultSymbol, "1h", defaultBars)
 		waitForLoad(t, ts.Shell, ts.w, ts.data)
-		waitForStudies(t, ts) // the default indicators' run asks for frames while it is out
+		waitForStudies(t, ts) // the indicators' run asks for frames while it is out
 		for i := range 5 {
 			ts.w.Frame()
 			at, due := ts.w.Wakeup()

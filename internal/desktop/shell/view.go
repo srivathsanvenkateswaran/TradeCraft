@@ -2,7 +2,6 @@ package shell
 
 import (
 	"bytes"
-	"encoding/json"
 	"maps"
 	"math"
 	"slices"
@@ -28,28 +27,12 @@ const (
 	minBars       = 200
 )
 
-// defaultIndicators is what the browser puts on the chart of a state without panes: EMA 21 and RSI. The
-// view's have no uid; the shell gives them the uids it made for them (Shell.defaultUIDs), which change
-// writes with the default pane (see defaultPane).
-func defaultIndicators() []state.Indicator {
-	ema, rsi := "ema", "rsi"
-	return []state.Indicator{
-		{ID: &ema, Params: json.RawMessage(`{"length":21}`)},
-		{ID: &rsi, Params: json.RawMessage(`{}`)},
-	}
-}
-
-// defaultPane is the pane the browser shows for a state without panes (web/js/app.js init), with the
-// default indicators' uids, which is what change writes before its own change when the state has none: so
-// the default indicators that both the window and the browser showed stay on the chart.
-func defaultPane(uids [2]string) state.Pane {
+// defaultPane is the pane for a state without panes, which is what change writes before its own change when
+// the state has none. It has no indicators: a new chart has the volume alone, as on tradingview.com. Today's
+// browser version puts an EMA and an RSI on it (web/js/app.js init), unless the state has a pane by then.
+func defaultPane() state.Pane {
 	sym, tf, typ := defaultSymbol, defaultTf, chart.Candles.ID()
-	ind := defaultIndicators()
-	for i := range ind {
-		uid := uids[i]
-		ind[i].UID = &uid
-	}
-	return state.Pane{Symbol: &sym, TF: &tf, Type: &typ, Indicators: ind}
+	return state.Pane{Symbol: &sym, TF: &tf, Type: &typ, Indicators: []state.Indicator{}}
 }
 
 // uidSeq counts the uids the shell made, as the browser's uidSeq does.
@@ -113,9 +96,6 @@ func viewOf(s *state.State) view {
 		VertGrid: true, HorzGrid: true,
 		MarginTop:    int(math.Round(chart.DefaultMargins.Top * 100)),
 		MarginBottom: int(math.Round(chart.DefaultMargins.Bottom * 100)),
-	}
-	if s.Panes == nil {
-		v.Indicators = defaultIndicators()
 	}
 	if p := activePane(s); p >= 0 {
 		pane := &s.Panes[p]
@@ -224,15 +204,15 @@ func (s *Shell) update(fn func(st *state.State)) {
 }
 
 // change changes the pane on screen with fn. Otherwise only what fn sets is written: the defaults the view
-// fills in stay out of the file. When the state has no panes key, panes[0] is first the pane the browser
-// shows then (defaultPane), as the browser writes it on its first save; when it has an empty list,
-// panes[0] starts empty, which both read as the default chart without indicators.
+// fills in stay out of the file. When the state has no panes key, panes[0] is first the new chart's
+// (defaultPane), as the browser writes a whole pane on its first save; when it has an empty list, panes[0]
+// starts empty, which both read as the default chart without indicators.
 func (s *Shell) change(fn func(st *state.State, p *state.Pane)) {
 	s.update(func(st *state.State) {
 		p := activePane(st)
 		switch {
 		case st.Panes == nil:
-			st.Panes, p = []state.Pane{defaultPane(s.defaultUIDs)}, 0
+			st.Panes, p = []state.Pane{defaultPane()}, 0
 		case p < 0:
 			st.Panes, p = []state.Pane{{}}, 0
 		}
@@ -318,15 +298,7 @@ func (s *Shell) sync() {
 	s.dirty.Store(false)
 	s.syncs++
 	var v view
-	s.cfg.State.View(func(st *state.State) {
-		v = viewOf(st)
-		if st.Panes == nil {
-			for i := range v.Indicators {
-				uid := s.defaultUIDs[i]
-				v.Indicators[i].UID = &uid
-			}
-		}
-	})
+	s.cfg.State.View(func(st *state.State) { v = viewOf(st) })
 	if s.chartSettings.previewing {
 		s.chartSettings.draft.preview(&v) // what the Settings dialog has, until it closes
 	}

@@ -153,8 +153,6 @@ type Shell struct {
 	goTo          goToDialog // goto.go
 
 	studies studies // studies.go
-	// defaultUIDs are the uids of the default indicators of a state without panes (see defaultPane).
-	defaultUIDs [2]string
 	// openIndicatorSettings opens the settings of the indicator with a uid: Task 42's dialog. nil does
 	// nothing.
 	openIndicatorSettings func(uid string)

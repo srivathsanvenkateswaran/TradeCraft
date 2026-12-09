@@ -30,6 +30,11 @@ const emaAndRSI = `{"panes":[{"symbol":"A:ONE","tf":"1h","indicators":[` +
 	`{"uid":"e1","id":"ema","params":{"length":21}},{"uid":"r1","id":"rsi","params":{}}]}],` +
 	`"settings":{"volume":false}}`
 
+// btcEMAAndRSI is the default symbol's 1D chart with an EMA 21 and an RSI, for the tests of what a window with
+// indicators does when nothing happens.
+const btcEMAAndRSI = `"panes":[{"symbol":"BINANCE:BTCUSDT","tf":"1D","indicators":[` +
+	`{"uid":"e1","id":"ema","params":{"length":21}},{"uid":"r1","id":"rsi","params":{}}]}]`
+
 // waitForStudies lays out frames until no load and no run is in flight or due, and the last run's result is
 // on the chart: a frame that began with nothing in flight or due took what had ended, and started nothing.
 func waitForStudies(t *testing.T, ts *testShell) {
@@ -149,18 +154,17 @@ func TestStudiesFollowTheState(t *testing.T) {
 	}
 }
 
-// The default chart of a state without panes has the browser's EMA 21 and RSI, with uids the shell made, which
-// it writes when it first changes the state.
-func TestTheDefaultIndicatorsAreComputed(t *testing.T) {
-	ts := openStudies(t, "", nil)
-	studies := ts.chart.Studies()
-	if len(studies) != 2 || studies[0].Name != "EMA" || studies[1].Name != "RSI" {
-		t.Fatalf("studies %v", studyNames(ts.chart))
+// A chart with nothing saved has the volume alone, as on tradingview.com, and a saved one what it has.
+func TestANewChartHasTheVolumeOnly(t *testing.T) {
+	for _, state := range []string{"", `{"settings":{"theme":"light"}}`, `{"panes":[]}`} {
+		ts := openStudies(t, state, nil)
+		if got := studyNames(ts.chart); len(got) != 0 || !ts.chart.ShowVolume {
+			t.Errorf("state %q: studies %v, volume %v", state, got, ts.chart.ShowVolume)
+		}
 	}
-	ts.toggleIndicator(studies[1].ID)
-	inds := paneIndicators(t, ts)
-	if len(inds) != 2 || inds[0].(map[string]any)["uid"] != studies[0].ID || inds[1].(map[string]any)["hidden"] != true {
-		t.Errorf("after hiding the RSI of the default chart the state has %v", inds)
+	ts := openStudies(t, emaAndRSI, nil)
+	if got := studyNames(ts.chart); len(got) != 2 || ts.chart.ShowVolume {
+		t.Errorf("a saved chart: studies %v, volume %v", got, ts.chart.ShowVolume)
 	}
 }
 
