@@ -130,14 +130,23 @@ func TestShiftPressStartsAMeasure(t *testing.T) {
 	if _, ok := measured(c); !ok || c.Tool() != "" {
 		t.Errorf("the second press: tool %q", c.Tool())
 	}
-	// On a drawing the press is the drawing's, which a handle's drag with ⇧ needs (P: not tried).
+	// On a drawing too: the drawing isn't taken or moved (the comparison of PR 6 with TradingView, item 5).
 	c.DrawingEvents()
-	c.SetDrawings([]drawings.Drawing{trend(t, "a", barTime(c, 1900), 101, barTime(c, 1990), 101, blue())}, 1)
+	line := trend(t, "a", barTime(c, 1900), 101, barTime(c, 1990), 101, blue())
+	c.SetDrawings([]drawings.Drawing{line}, 1)
 	m.frame()
-	m.pressAt(1990, 90) // the measure goes
-	m.shiftPressAt(1940, 101)
-	if sel, _ := c.Selected(); c.Measuring() || c.MeasureShown() || sel != "a" {
+	m.pressAt(1990, 104) // the measure goes
+	x, y := m.at(1940, 101)
+	m.sendMods(pointer.Press, pointer.ButtonPrimary, x, y, key.ModShift)
+	m.sendMods(pointer.Move, pointer.ButtonPrimary, x+30, y-20, key.ModShift)
+	m.sendMods(pointer.Release, 0, x+30, y-20, key.ModShift)
+	if sel, _ := c.Selected(); !c.Measuring() || !c.MeasureShown() || sel != "" {
 		t.Errorf("⇧ and a press on a line: measuring %v, %q selected", c.Measuring(), sel)
+	}
+	for _, e := range c.DrawingEvents() {
+		if e.Act == DrawChanged {
+			t.Error("the line moved")
+		}
 	}
 	// Over an indicator's pane or the axes it doesn't start (overview, decision 17).
 	c2 := drawMouse(t)
