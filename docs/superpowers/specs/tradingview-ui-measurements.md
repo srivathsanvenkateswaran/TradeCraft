@@ -2659,7 +2659,7 @@ From the side-by-side comparison of stage 2's PRs 2 and 4 with the chart widget 
 
 | What | Seen |
 |---|---|
-| A selected drawing's price label | from x 1 to 74 of the widget's 78 px price axis, 17 high, centred on the price, right corners radius 2: 1 px longer than 25.3's "1 to 74" read as 73 wide |
+| A selected drawing's price label | from x 1 to 74 of the widget's 78 px price axis (73 wide, ending 4 px before the axis' right edge), 17 high, centred on the price, right corners radius 2, as 25.3 has it |
 | Beside it | a second piece 3 × 17 at x 75 to 78, fully rounded (radius 1.5), in the label's colour |
 | Which labels | every price mark of a selected drawing and of one being placed: Trendline, Ray, Extended line, Horizontal line, Horizontal ray, Crossline, and the preview |
 | A label that stays on a drawing that isn't selected | no second piece |
