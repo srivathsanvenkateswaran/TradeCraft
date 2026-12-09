@@ -542,15 +542,50 @@ func stadium(dst []f32.Point, ax, ay, bx, by, r float64) []f32.Point {
 	dx, dy = dx/n, dy/n
 	start := math.Atan2(dx, -dy) // the angle of the normal (−dy, dx)·(−1): the line's left side
 	k := arcSteps(r)
+	steps := halfTurn(k)
 	arc := func(cx, cy, from float64) {
-		for i := 0; i <= k; i++ {
-			a := from - math.Pi*float64(i)/float64(k)
-			dst = append(dst, f32.Pt(float32(cx+r*math.Cos(a)), float32(cy+r*math.Sin(a))))
+		if steps == nil {
+			for i := 0; i <= k; i++ {
+				a := from - math.Pi*float64(i)/float64(k)
+				dst = append(dst, f32.Pt(float32(cx+r*math.Cos(a)), float32(cy+r*math.Sin(a))))
+			}
+			return
+		}
+		// The angle from − π·i/k, by the sum formulas: one sine and cosine an arc, not one a point.
+		sf, cf := math.Sincos(from)
+		for _, t := range steps {
+			cos, sin := cf*t[0]+sf*t[1], sf*t[0]-cf*t[1]
+			dst = append(dst, f32.Pt(float32(cx+r*cos), float32(cy+r*sin)))
 		}
 	}
 	arc(bx, by, start)
 	arc(ax, ay, start+math.Pi)
 	return dst
+}
+
+// halfTurns is, for each k up to maxHalfTurn, the cosine and sine of π·i/k for i from 0 to k: the steps of a
+// half circle cut into k pieces, which every stroke's round ends take.
+var halfTurns = func() [][][2]float64 {
+	t := make([][][2]float64, maxHalfTurn+1)
+	for k := 1; k <= maxHalfTurn; k++ {
+		t[k] = make([][2]float64, k+1)
+		for i := range t[k] {
+			s, c := math.Sincos(math.Pi * float64(i) / float64(k))
+			t[k][i] = [2]float64{c, s}
+		}
+	}
+	return t
+}()
+
+// maxHalfTurn is the most pieces halfTurns has a table for: arcSteps gives 15 for a line 8 px wide.
+const maxHalfTurn = 64
+
+// halfTurn is halfTurns' table for k, or nil past it.
+func halfTurn(k int) [][2]float64 {
+	if k < 1 || k > maxHalfTurn {
+		return nil
+	}
+	return halfTurns[k]
 }
 
 // circlePoly appends a circle of radius r around x, y as a polygon.

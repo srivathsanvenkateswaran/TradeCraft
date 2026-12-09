@@ -562,3 +562,28 @@ func TestZoomWithFingers(t *testing.T) {
 		t.Errorf("the events are %v", acts(evs))
 	}
 }
+
+// A stroke's round ends from the table of steps are where the sine and cosine of each angle put them.
+func TestStadiumFromTheTable(t *testing.T) {
+	for _, r := range []float64{0.5, 2, 8, 40} {
+		got := stadium(nil, 10, 20, 110, 70, r)
+		k := arcSteps(r)
+		dx, dy := 100/math.Hypot(100, 50), 50/math.Hypot(100, 50)
+		start := math.Atan2(dx, -dy)
+		var want []f32.Point
+		for _, c := range [][3]float64{{110, 70, start}, {10, 20, start + math.Pi}} {
+			for i := 0; i <= k; i++ {
+				a := c[2] - math.Pi*float64(i)/float64(k)
+				want = append(want, f32.Pt(float32(c[0]+r*math.Cos(a)), float32(c[1]+r*math.Sin(a))))
+			}
+		}
+		if len(got) != len(want) {
+			t.Fatalf("r %v: %d points, want %d", r, len(got), len(want))
+		}
+		for i := range got {
+			if d := got[i].Sub(want[i]); math.Abs(float64(d.X)) > 1e-4 || math.Abs(float64(d.Y)) > 1e-4 {
+				t.Errorf("r %v: point %d is %v, want %v", r, i, got[i], want[i])
+			}
+		}
+	}
+}
