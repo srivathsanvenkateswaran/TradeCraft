@@ -156,10 +156,11 @@ var rectBehaviour = Behaviour{
 // buildRect adds the fill and the four sides, clockwise from the top left corner as a stroked rectangle is
 // drawn, so that a dashed outline's dashes go on round the corners. The sides are Joined: the corners are
 // square, as strokeRect's are (25.4).
-func buildRect(d *Drawing, sp Space, _ Look, out *Scene) {
+func buildRect(d *Drawing, sp Space, look Look, out *Scene) {
 	st := d.Style()
 	b := boxOf(d, sp)
-	out.Fills = append(out.Fills, Fill{P: append([]Pt(nil), b.C[:]...), Color: st.Fill, Body: true})
+	// Its inside is a hit only while it is selected (the comparison of PR 6 with TradingView, item 2).
+	out.Fills = append(out.Fills, Fill{P: append([]Pt(nil), b.C[:]...), Color: st.Fill, Body: look.Selected})
 	along := 0.0
 	for i := range 4 {
 		p, q := b.C[i], b.C[(i+1)%4]
@@ -201,7 +202,8 @@ func rangeScene(a, b Point, sp Space, lk rangeLook, out *Scene) {
 	x0, x1 := math.Min(pa.X, pb.X), math.Max(pa.X, pb.X)
 	y0, y1 := math.Min(pa.Y, pb.Y), math.Max(pa.Y, pb.Y)
 	mid := Pt{(x0 + x1) / 2, (y0 + y1) / 2}
-	out.Fills = append(out.Fills, Fill{P: []Pt{{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}}, Color: lk.Fill, Body: true})
+	// The inside is never a hit; the edge lines, the arrows and the label are (the comparison of PR 6, item 2).
+	out.Fills = append(out.Fills, Fill{P: []Pt{{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}}, Color: lk.Fill})
 
 	edge := Line{Color: lk.Line, Width: lk.LineWidth, Body: true}
 	arrow := Line{Color: lk.Arrow, Width: lk.ArrowWidth, Head: lk.Head, Body: true}
