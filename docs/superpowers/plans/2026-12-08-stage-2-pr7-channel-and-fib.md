@@ -23,7 +23,7 @@ The overview's apply. For this PR:
 
 - **A channel whose first two points are on one bar.** The browser divides by `b.x − a.x || 1`. Expected: the second line is the first moved by the third point's distance, with no division by zero and no NaN. Task D45 `TestAChannelOnOneBar`.
 - **A Fib drawn downward, or with both points at one price.** Expected: level 1 is the first click and level 0 the second, whichever is higher; with one price every level is on it and the labels don't divide. Task D46 `TestAFibEitherWay`, `TestAFlatFib`.
-- **A `style.levels` somebody edited by hand:** a level without `value`, a value of text, a colour that isn't one, 200 levels. Expected: a level without a finite value isn't drawn and is kept; a bad colour reads as #808080; 200 levels draw. Task D46 `TestOddLevels`.
+- **A `style.levels` somebody edited by hand:** a level without `value`, a value of text, a colour that isn't one, 200 levels. Expected: a level without a finite value isn't drawn and is kept; a bad colour reads as the default level's colour for its value, or else #808080; 200 levels draw. Task D46 `TestOddLevels`.
 
 ---
 

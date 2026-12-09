@@ -238,7 +238,7 @@ func KeyValue(d *Drawing, key string) (any, bool) {
 		default:
 			return nil, false
 		}
-		lv, hasValue := readLevel(l, DefaultFibLevels(), d.Style().Line)
+		lv, hasValue := readLevel(l, DefaultFibLevels(), fibGrey)
 		switch part {
 		case "visible":
 			return lv.Visible, true

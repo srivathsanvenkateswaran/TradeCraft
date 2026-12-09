@@ -978,3 +978,22 @@ func TestAOneBarChannelsSquares(t *testing.T) {
 		nearPts(t, "the second square: a point", screen(d)[i], want)
 	}
 }
+
+// A level whose colour doesn't parse takes the default level's colour for its value, or else the Fib's
+// default #808080: not the saved colour, which a colour pick changes.
+func TestABadLevelColourIsGrey(t *testing.T) {
+	st := &state.Style{Levels: []state.FibLevel{
+		{Value: new(0.3), Color: new("nope"), Visible: new(true)},
+		{Value: new(0.5), Color: new("nope"), Visible: new(true)},
+	}}
+	d := fibOf(t, st, Point{10 * 3600, 70000}, Point{20 * 3600, 60000})
+	if !d.Edit(func(raw *state.Drawing) { raw.Color = new("#ff0000") }) {
+		t.Fatal("no decode")
+	}
+	if lv := d.Style().Levels; len(lv) != 2 || lv[0].Color != grey || lv[1].Color != hex(t, "#4caf50") {
+		t.Errorf("the levels are %+v", lv)
+	}
+	if c, _ := KeyValue(&d, "style.levels.0.color"); c != grey {
+		t.Errorf("row 0's colour reads %v", c)
+	}
+}

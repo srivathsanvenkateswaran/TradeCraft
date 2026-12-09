@@ -136,7 +136,7 @@ func (d *Drawing) readStyle() Style {
 		s = b.Defaults()
 		s.Levels = append([]Level(nil), s.Levels...)
 	}
-	defaultLevels := s.Levels
+	defaultLevels, defaultLine := s.Levels, s.Line
 
 	if c, ok := parseSaved(d.Raw.Color); ok {
 		s.Line = c
@@ -169,7 +169,7 @@ func (d *Drawing) readStyle() Style {
 		s.FontSize = *st.FontSize
 	}
 	if st.Levels != nil {
-		s.Levels = readLevels(st.Levels, defaultLevels, s.Line)
+		s.Levels = readLevels(st.Levels, defaultLevels, defaultLine)
 	}
 	if c, ok := parseSaved(st.StopColor); ok {
 		s.Stop = c
@@ -182,7 +182,8 @@ func (d *Drawing) readStyle() Style {
 }
 
 // readLevels is the saved levels that have a value. A level without a colour that parses has the default
-// level's of its value, or else line; one without "visible" is shown.
+// level's of its value, or else line, the tool's default line colour (a Fib's #808080), not the saved one,
+// which a colour pick changes; one without "visible" is shown.
 func readLevels(saved []state.FibLevel, defaults []Level, line color.NRGBA) []Level {
 	out := make([]Level, 0, len(saved))
 	for _, l := range saved {
