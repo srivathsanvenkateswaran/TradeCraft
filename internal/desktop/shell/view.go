@@ -351,7 +351,7 @@ func (s *Shell) sync() {
 		s.dropDrawingInProgress(v, old)
 	}
 	s.shown, s.synced = v, true
-	s.showDrawings(&v, old, first)
+	s.showDrawings(&v)
 	s.watchlist.stale = true // the lists, the active one or the chart's symbol may have changed
 	if first || v.Theme != old.Theme {
 		s.applyTheme(v.Theme)

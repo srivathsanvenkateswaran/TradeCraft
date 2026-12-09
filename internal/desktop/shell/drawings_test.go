@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"image"
@@ -12,6 +13,7 @@ import (
 	"gioui.org/io/pointer"
 
 	"tradecraft/internal/desktop/drawings"
+	"tradecraft/internal/series"
 	"tradecraft/internal/state"
 )
 
@@ -407,5 +409,46 @@ func TestDrawPrefsRoundTrip(t *testing.T) {
 	}
 	if b, _ := json.Marshal(Prefs{}); string(b) != "{}" {
 		t.Errorf("empty prefs are %s", b)
+	}
+}
+
+// While the next symbol's bars load, the chart shows no drawings, and nothing placed or dragged on the old
+// bars is written; the new symbol's drawings show when its bars come.
+func TestASwitchShowsTheDrawingsWithTheirBars(t *testing.T) {
+	ts, writes := drawShell(t)
+	ax, ay := ts.onDrawing(t, "A")
+	gate := make(chan struct{})
+	ts.data.mu.Lock()
+	ts.data.answer = func(ctx context.Context, symbol, tf string, limit int) ([]series.Candle, bool, error) {
+		if symbol == "BINANCE:ETHUSDT" {
+			select {
+			case <-gate:
+			case <-ctx.Done():
+				return nil, false, ctx.Err()
+			}
+		}
+		return openBars, false, nil
+	}
+	ts.data.mu.Unlock()
+	ts.setSymbol("BINANCE:ETHUSDT")
+	ts.w.Frame()
+	for _, id := range []string{"A", "E"} {
+		if _, ok := ts.chart.DrawingBox(id); ok {
+			t.Errorf("%s is drawn on BTCUSDT's bars while ETHUSDT's load", id)
+		}
+	}
+	ts.w.Press("T", key.ModAlt)
+	ts.w.Click(ts.inChart(0.3, 0.6))
+	ts.w.Click(ts.inChart(0.6, 0.3))
+	ts.w.Drag(ax, ay, ax+60, ay+30, 5)
+	ts.w.Frame()
+	if *writes != 0 {
+		t.Errorf("%d writes during the load: ETHUSDT has %v", *writes, drawingIDs(ts.savedDrawings("BINANCE:ETHUSDT")))
+	}
+	close(gate)
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	ts.w.Frame()
+	if _, ok := ts.chart.DrawingBox("E"); !ok {
+		t.Error("ETHUSDT's drawing isn't drawn once its bars came")
 	}
 }
