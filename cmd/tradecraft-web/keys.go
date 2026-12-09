@@ -26,6 +26,8 @@ const imeKeyCode = 229
 // cancelled, an input method's keys and those that switch tabs are kept from Gio (webclient.Hide), and
 // select all, undo and redo on a keyboard for another alphabet are sent again with the Latin letter.
 func forwardKeys(window js.Value, area func() js.Value) {
+	nav := js.Global().Get("navigator")
+	mac := webclient.PlatformOf(text(nav.Get("platform")), text(nav.Get("userAgent"))) == "darwin"
 	forward := func(e js.Value) {
 		to := area()
 		if !to.Truthy() {
@@ -38,6 +40,7 @@ func forwardKeys(window js.Value, area func() js.Value) {
 			Repeat:     e.Get("repeat").Truthy(),
 			Composing:  e.Get("isComposing").Truthy() || number(e.Get("keyCode")) == imeKeyCode,
 			OnTextArea: e.Get("target").Equal(to),
+			Mac:        mac,
 		}
 		if webclient.Hide(k) {
 			e.Call("stopPropagation") // on its way to the text area, where Gio would take it
