@@ -1,6 +1,7 @@
 package providers
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"tradecraft/internal/httpx"
 	"tradecraft/internal/jsonx"
 	"tradecraft/internal/series"
 )
@@ -178,7 +180,7 @@ func yahooBefore(ctx context.Context, symbol, base, tf string, limit int, end in
 		err := getJSON(ctx, "https://query1.finance.yahoo.com/v8/finance/chart/"+encodeURIComponent(symbol)+
 			"?interval="+yahooNative[base][0]+"&period1="+strconv.FormatInt(period1, 10)+"&period2="+
 			strconv.FormatInt(period2, 10)+"&includePrePost=false", yahooHeaders, &j)
-		if err != nil && errStatus(err) == 400 && !series.IsIntraday(base) {
+		if err != nil && yahooNoData(err) && !series.IsIntraday(base) {
 			// "Data doesn't exist for startDate = …, endDate = …": the window is before the first trade.
 			mark("yahoo", true, nil)
 			ranOut(ctx)
@@ -211,6 +213,13 @@ func yahooBefore(ctx context.Context, symbol, base, tf string, limit int, end in
 		period2 = period1
 	}
 	return finishTf(dedupe(joinPages(pages)), base, tf, limit), nil
+}
+
+// yahooNoData is whether err is Yahoo's 400 "Data doesn't exist for startDate = …, endDate = …", which it
+// answers for a window before the first trade; any other 400 (a symbol it doesn't know) isn't.
+func yahooNoData(err error) bool {
+	var e *httpx.Error
+	return errors.As(err, &e) && e.Status == 400 && bytes.Contains(e.Body, []byte("Data doesn't exist"))
 }
 
 // yahooRanOut is whether bars of the native interval base, as Yahoo sent them at now, start with the

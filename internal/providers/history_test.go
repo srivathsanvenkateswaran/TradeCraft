@@ -738,3 +738,17 @@ func TestYahooMinutesStopAtThirtyDays(t *testing.T) {
 		}
 	}
 }
+
+// Only Yahoo's "Data doesn't exist" is a window before the first trade: another 400, for a symbol it doesn't
+// know, is an error.
+func TestYahoosOther400IsAnError(t *testing.T) {
+	resetState()
+	setHandler(func(r *http.Request) (*http.Response, error) {
+		return jsonResp(r, 400, map[string]any{"chart": map[string]any{"result": nil, "error": map[string]any{
+			"code": "Bad Request", "description": "Invalid input - symbol NOPE.XX isn't valid"}}}), nil
+	})
+	ch, err := CandlesBefore(context.Background(), "YAHOO:NOPE.XX", "1D", 1600041600, 100)
+	if err == nil {
+		t.Errorf("%d bars, reached %v, want an error", len(ch.Candles), ch.Reached)
+	}
+}

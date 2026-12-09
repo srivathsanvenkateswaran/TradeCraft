@@ -50,7 +50,13 @@ type Error struct {
 	Msg      string
 	Status   int  // the provider's HTTP status, 0 if it never answered
 	Upstream bool // true: a provider failed, not the request
+	// Body is the start of a provider's answer with a status that isn't 2xx, at most bodyKept bytes, for a
+	// caller that tells its reasons apart.
+	Body []byte
 }
+
+// bodyKept is how much of an answer that isn't 2xx an *Error keeps.
+const bodyKept = 1024
 
 func (e *Error) Error() string { return e.Msg }
 
@@ -134,7 +140,9 @@ func Do(ctx context.Context, method, rawURL string, headers Headers, body io.Rea
 	delete(hostDownUntil, host)
 	downMu.Unlock()
 	if res.StatusCode < 200 || res.StatusCode > 299 {
-		return nil, Upstream(res.StatusCode, "%s returned HTTP %d", host, res.StatusCode)
+		e := Upstream(res.StatusCode, "%s returned HTTP %d", host, res.StatusCode)
+		e.Body = data[:min(len(data), bodyKept)]
+		return nil, e
 	}
 	if err != nil && parent.Err() != nil {
 		return nil, fmt.Errorf("%s: %w", host, parent.Err())
