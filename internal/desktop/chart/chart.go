@@ -207,6 +207,8 @@ type Chart struct {
 	// and in a page, where the browser and TradingView open the menu so too.
 	CtrlClickMenu bool
 
+	menuHold menuHold // a finger held on a drawing, for its menu (draw_selected.go)
+
 	// The indicator panes' buffers, which frames share (see compute).
 	paneBuf  []paneFrame
 	paneNums []int

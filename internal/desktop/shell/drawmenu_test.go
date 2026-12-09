@@ -4,6 +4,7 @@ import (
 	"image"
 	"slices"
 	"testing"
+	"time"
 
 	"gioui.org/io/key"
 )
@@ -103,5 +104,26 @@ func TestACtrlClickOpensTheMenuOnAMac(t *testing.T) {
 		if open := ts.dmenu.menu.IsOpen(&ts.host); open != (goos == "darwin") {
 			t.Errorf("%s: a Ctrl-click opened the menu %v", goos, open)
 		}
+	}
+}
+
+// A finger held still on a drawing opens its menu; a tap doesn't.
+func TestALongPressOpensTheMenu(t *testing.T) {
+	ts, writes := drawShell(t)
+	x, y := ts.onDrawing(t, "A")
+	ts.w.LongPress(x, y, 100*time.Millisecond)
+	ts.w.Frame()
+	if ts.dmenu.menu.IsOpen(&ts.host) {
+		t.Fatal("a tap opened the menu")
+	}
+	ts.w.Press(key.NameEscape, 0)
+	ts.w.Frame()
+	ts.w.LongPress(x, y, time.Second)
+	ts.w.Frame()
+	if !ts.dmenu.menu.IsOpen(&ts.host) || ts.dmenu.id != "A" {
+		t.Errorf("a long press: the menu open %v for %q", ts.dmenu.menu.IsOpen(&ts.host), ts.dmenu.id)
+	}
+	if *writes != 0 {
+		t.Errorf("%d writes", *writes)
 	}
 }

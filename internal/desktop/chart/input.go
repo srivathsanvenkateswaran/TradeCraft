@@ -196,6 +196,7 @@ func (c *Chart) handleInput(gtx layout.Context) {
 			c.scroll(e, r)
 		}
 	}
+	c.holdForMenu(gtx) // draw_selected.go
 }
 
 // dragPlot moves the chart with a drag of pane's plot between two points, in the chart's local device
