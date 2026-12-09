@@ -54,6 +54,7 @@ const (
 	tbWidthMenu   unit.Dp = 80
 	tbStyleMenu   unit.Dp = 138
 	tbFontMenu    unit.Dp = 49
+	tbTipRoom     unit.Dp = 36 // (P) what a tooltip above the card needs between it and the chart's top
 )
 
 // The names of the toolbar's own buttons: TradingView's tooltips.
@@ -93,8 +94,9 @@ type drawToolbar struct {
 	menuKey    string // the control whose menu is open
 	menuKind   drawings.ControlKind
 
-	overriding bool // the chart draws the opacity's preview
-	overrides  int  // how often it was given one, for tests
+	tipSide    kit.Placement // where the buttons' tooltips show
+	overriding bool          // the chart draws the opacity's preview
+	overrides  int           // how often it was given one, for tests
 }
 
 // toolbarControl is a button of the toolbar in a frame.
@@ -448,6 +450,12 @@ func (s *Shell) layoutDrawToolbar(gtx layout.Context) {
 	}
 	t.id = id
 	t.controls = s.toolbarControls(&d, b)
+	// The tooltips show above the card (25.2), unless that would cover the header: near the chart's top
+	// they show below it.
+	t.tipSide = kit.Above
+	if s.toolbarAt(gtx).Y-s.regions.chart.Min.Y < gtx.Dp(tbTipRoom) {
+		t.tipSide = kit.Below
+	}
 	th := s.th
 	t.card.Content = func(gtx layout.Context) layout.Dimensions {
 		x := 0
@@ -511,7 +519,7 @@ func (s *Shell) toolbarControls(d *drawings.Drawing, b *drawings.Behaviour) []to
 func (s *Shell) layoutToolbarButton(gtx layout.Context, th *kit.Theme, c *toolbarControl) image.Point {
 	t := &s.tbar
 	a := c.area
-	a.Tip = kit.Tip{Name: a.Label, Side: kit.Above}
+	a.Tip = kit.Tip{Name: a.Label, Side: t.tipSide}
 	a.Open = c.key == t.menuKey && t.menu.IsOpen(&s.host) || c.ctl.Key == t.paletteKey && c.key[0] == 'c' && t.palette.IsOpen(&s.host)
 	h := gtx.Dp(tbButton)
 	w := h

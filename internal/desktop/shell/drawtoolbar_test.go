@@ -14,6 +14,7 @@ import (
 	"gioui.org/io/pointer"
 
 	"tradecraft/internal/desktop/drawings"
+	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/desktop/theme"
 	"tradecraft/internal/state"
 )
@@ -567,5 +568,21 @@ func TestTheToolbarsIconsAreOneFamily(t *testing.T) {
 		if ic := toolbarIcon(key, false); ic == nil || ic.Box() != 28 {
 			t.Errorf("%s's icon is %v", key, ic)
 		}
+	}
+}
+
+// A button's tooltip stays inside the window's content: below the card while the card is too near the
+// chart's top for it to show above without covering the header, above once the card is lower.
+func TestTheToolbarsTooltipsStayOffTheHeader(t *testing.T) {
+	ts, _ := selectedShell(t)
+	if side := ts.tbar.controls[0].area.Tip.Side; side != kit.Below {
+		t.Errorf("at the chart's top the tooltip is on side %v", side)
+	}
+	r := ts.tbar.card.Rect()
+	ts.w.Drag(float32(r.Min.X+12), float32(r.Min.Y+19), float32(r.Min.X+12), float32(r.Min.Y+19+200), 5)
+	ts.w.Frame()
+	ts.w.Frame()
+	if side := ts.tbar.controls[0].area.Tip.Side; side != kit.Above {
+		t.Errorf("lower on the chart the tooltip is on side %v", side)
 	}
 }
