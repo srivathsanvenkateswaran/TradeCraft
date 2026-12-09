@@ -80,8 +80,11 @@ func run() {
 		state:      func(keys []string, origin string) { st.Remote(origin, keys) },
 		indicators: sh.IndicatorsChanged,
 		// Also the first time: what was changed between the state's answer and the stream's start came
-		// with no event.
-		opened: st.Resync,
+		// with no event. A chart that couldn't load while the server was away loads now.
+		opened: func() {
+			st.Resync()
+			sh.Reconnected()
+		},
 	}.listen()
 	drawFrames(w, sh, m, newRects(js.Global(), query, pixelRatio), started)
 }

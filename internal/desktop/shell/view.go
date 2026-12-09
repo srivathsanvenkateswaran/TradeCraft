@@ -260,6 +260,26 @@ func (s *Shell) setTf(tf string) {
 	}
 }
 
+// Reconnected says that the page's server answers again after it was away: its event stream opened again. A chart
+// whose load failed meanwhile is loaded again in the next frame, which it asks for, and the data sources are asked
+// how they are. It may be called on any goroutine. The desktop app has no server between it and its data, and
+// doesn't call it.
+func (s *Shell) Reconnected() {
+	s.reconnected.Store(true)
+	s.cfg.Wake()
+}
+
+// takeReconnected does what Reconnected asked for.
+func (s *Shell) takeReconnected() {
+	if !s.reconnected.Swap(false) || !s.synced {
+		return
+	}
+	if s.loadErr != nil {
+		s.retry()
+	}
+	s.checkSources()
+}
+
 // retry loads the chart on screen again when its last load failed or brought no bars and none is in
 // flight.
 func (s *Shell) retry() {

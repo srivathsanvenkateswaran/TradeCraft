@@ -327,6 +327,38 @@ func TestAWindowWritesOnlyTheSymbolsItChose(t *testing.T) {
 	}
 }
 
+// A page whose server was away loads the chart again once its server is back, when the load failed meanwhile, and
+// asks how the data sources are; a chart that loaded is left alone.
+func TestReconnectedLoadsAFailedChartAgain(t *testing.T) {
+	ts := openTestShell(t, `{"panes":[{"symbol":"BINANCE:BTCUSDT","tf":"1h"}]}`, &memPrefs{}, image.Pt(1280, 800), 1)
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	ts.Reconnected()
+	ts.w.Frame()
+	if calls := ts.data.calls(); len(calls) != 1 {
+		t.Fatalf("a chart with bars was loaded again: %v", calls)
+	}
+	ts.data.mu.Lock()
+	ts.data.err = errors.New("Failed to fetch")
+	ts.data.mu.Unlock()
+	ts.setTf("3h")
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	if title, _, _ := ts.message(); title == "" {
+		t.Fatal("no message for the failed load")
+	}
+	ts.data.mu.Lock()
+	ts.data.err = nil
+	ts.data.mu.Unlock()
+	ts.Reconnected()
+	ts.w.Frame()
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	if calls := ts.data.calls(); len(calls) != 3 || calls[2].Tf != "3h" {
+		t.Errorf("asked for %v", calls)
+	}
+	if title, _, _ := ts.message(); title != "" || len(ts.chart.Data().Bars) == 0 {
+		t.Errorf("after the server came back the chart says %q", title)
+	}
+}
+
 // Times are shifted to the local zone for intraday charts unless the state says UTC. A change of the
 // number of bars loads the chart again (Ruling 1b-R's review, item 3); a change of UTC moves the times of
 // the bars on screen and loads nothing, as a pick in tradingview.com's time zone menu does.

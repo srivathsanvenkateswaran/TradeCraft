@@ -99,6 +99,7 @@ type Shell struct {
 	resolved    resolvedSymbol
 	syncs       uint64
 	dirty       atomic.Bool
+	reconnected atomic.Bool // set by Reconnected
 	unsubscribe func()
 
 	loads     loader.Loader[*loaded]
@@ -230,6 +231,7 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	if s.dirty.Load() {
 		s.sync()
 	}
+	s.takeReconnected()
 	s.takeSources()
 	s.takeProbe()
 	s.loading = s.loads.Pending() != ""
