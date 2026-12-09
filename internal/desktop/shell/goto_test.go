@@ -117,6 +117,7 @@ func TestGoToCountsInTheBarsWidth(t *testing.T) {
 		tabs += ts.th.Measure(gtx, tab.Label, kit.Roomy).X + 12
 	}
 	clock := ts.th.MeasureFigures(gtx, "12:00:00 UTC", kit.Roomy) + 12
+	tabs += columnWidth() // the drawing column, left of the bar
 	// The tabs and the clock, with 4 dp between them, and half of what the line and Go to take.
 	ts.w.Resize(image.Pt(8+tabs+4+clock+4+23, 800))
 	if _, ok := ts.w.FindButton(moreRangesName); !ok {

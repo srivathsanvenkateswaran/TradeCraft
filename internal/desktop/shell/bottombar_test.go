@@ -227,18 +227,18 @@ func TestClockMenu(t *testing.T) {
 	}
 }
 
-// The bar is under the chart and as wide: 38 dp and a line of 1 dp above them. The side panel and its
-// rail run beside both.
+// The bar is under the chart and as wide: 38 dp and a line of 1 dp above them. The drawing column and its
+// gap run beside both at the left, the side panel and its rail at the right.
 func TestBottomBarLayout(t *testing.T) {
 	for _, tc := range []struct {
 		scale         float32
 		size          image.Point
 		chart, bottom image.Rectangle
 	}{
-		{1, image.Pt(1280, 800), image.Rect(0, 42, 930, 761), image.Rect(0, 761, 930, 800)},
-		{2, image.Pt(2560, 1600), image.Rect(0, 84, 1860, 1522), image.Rect(0, 1522, 1860, 1600)},
-		// A window of 600 has no side panel: the bar is as wide as the window.
-		{1, image.Pt(600, 800), image.Rect(0, 42, 600, 761), image.Rect(0, 761, 600, 800)},
+		{1, image.Pt(1280, 800), image.Rect(56, 42, 930, 761), image.Rect(56, 761, 930, 800)},
+		{2, image.Pt(2560, 1600), image.Rect(112, 84, 1860, 1522), image.Rect(112, 1522, 1860, 1600)},
+		// A window of 600 has no side panel: the bar goes to the window's right edge. The column stays (30.8).
+		{1, image.Pt(600, 800), image.Rect(56, 42, 600, 761), image.Rect(56, 761, 600, 800)},
 	} {
 		ts := openTestShell(t, "", &memPrefs{}, tc.size, tc.scale)
 		r := ts.regions
@@ -251,7 +251,7 @@ func TestBottomBarLayout(t *testing.T) {
 	}
 	// A window too low for the bar keeps its rectangle inside the window, and the chart's empty.
 	ts := openTestShell(t, "", &memPrefs{}, image.Pt(400, 60), 1)
-	if r := ts.regions; !r.chart.Empty() || r.bottom != image.Rect(0, 42, 400, 60) {
+	if r := ts.regions; !r.chart.Empty() || r.bottom != image.Rect(56, 42, 400, 60) {
 		t.Errorf("in a 400 × 60 window the chart is %v and the bar %v", r.chart, r.bottom)
 	}
 	ts = openTestShell(t, "", &memPrefs{}, image.Pt(400, 30), 1)
@@ -511,7 +511,9 @@ func TestTheBarKeepsItsFormWhenTheChartGoesLive(t *testing.T) {
 	if short := ts.th.MeasureFigures(gtx, "12:00 UTC", kit.Roomy); ts.th.MeasureFigures(gtx, "12:00:00 UTC", kit.Roomy)-short < 8 {
 		t.Fatal("the clock with seconds is hardly wider: the test shows nothing")
 	}
-	// Three dp too narrow for the tabs beside the clock with seconds. Under 601 dp the window has no rail.
+	// Three dp too narrow for the tabs beside the clock with seconds. Under 601 dp the window has no rail;
+	// the drawing column is left of the bar.
+	width += columnWidth()
 	ts.w.Resize(image.Pt(width-3, 800))
 	if _, ok := ts.w.FindButton(moreRangesName); !ok {
 		t.Error("with the clock in minutes the tabs show, in a bar that is too narrow for them with seconds")

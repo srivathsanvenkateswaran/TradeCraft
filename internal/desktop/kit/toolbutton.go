@@ -71,6 +71,10 @@ func (b *ToolButton) ArrowClicked(gtx layout.Context) bool {
 // Hovered is whether the pointer is on the button, the strip included.
 func (b *ToolButton) Hovered() bool { return b.main.Hovered() || b.arrow.Hovered() }
 
+// Focused is whether the button's part has the keyboard's focus, and ArrowFocused whether the strip has.
+func (b *ToolButton) Focused() bool      { return b.main.Focused() }
+func (b *ToolButton) ArrowFocused() bool { return b.hasStrip() && b.arrow.Focused() }
+
 // hasStrip is whether the button has the strip.
 func (b *ToolButton) hasStrip() bool { return !b.ArrowTip.IsZero() }
 

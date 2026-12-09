@@ -410,8 +410,21 @@ func TestTabScrollsTheHeader(t *testing.T) {
 	if r := button(t, ts.w, settingsName); !ts.header.settings.Focused() || r.Max.X > 300 {
 		t.Errorf("the thirteenth Tab didn't bring the Settings button into view: focused %v, at %v", ts.header.settings.Focused(), r)
 	}
-	// The dot is no stop: the next two Tabs are the bottom bar's, which in a window this narrow has the
-	// ranges' menu button and the clock. Then the menu's button again and the symbol, back at the start.
+	// The dot is no stop: the next are the drawing column's buttons, which a narrow window keeps (30.8),
+	// then two of the bottom bar's, which in a window this narrow has the ranges' menu button and the clock.
+	// Then the menu's button again and the symbol, back at the start.
+	for _, it := range ts.bar.items {
+		ts.w.Press(key.NameTab, 0)
+		if !it.b.Focused() {
+			t.Errorf("Tab didn't reach the column's %s", it.key)
+		}
+		if !it.b.ArrowTip.IsZero() {
+			ts.w.Press(key.NameTab, 0)
+			if !it.b.ArrowFocused() {
+				t.Errorf("Tab didn't reach the strip of the column's %s", it.key)
+			}
+		}
+	}
 	ts.w.Press(key.NameTab, 0)
 	if !ts.bottom.more.Focused() {
 		t.Error("the fourteenth Tab didn't reach the bottom bar's Date Range button")
@@ -543,7 +556,7 @@ func TestNarrowWindowKeepsTheChart(t *testing.T) {
 	ts := openTestShell(t, "", &memPrefs{}, image.Pt(700, 800), 1)
 	waitForLoad(t, ts.Shell, ts.w, ts.data)
 	// At 700 the rail and the side panel show too (PR 5): the chart has what they leave, down to the bottom bar.
-	if r, side := ts.regions.chart, ts.regions.sideGap; r.Min != image.Pt(0, 42) || r.Max.Y != 761 || r.Max.X != side.Min.X || side.Empty() {
+	if r, side := ts.regions.chart, ts.regions.sideGap; r.Min != image.Pt(56, 42) || r.Max.Y != 761 || r.Max.X != side.Min.X || side.Empty() {
 		t.Errorf("in a window 700 wide the chart is at %v, the side panel's gap at %v", r, side)
 	}
 	// Everything fits at 760, with Undo and Redo: nothing is left out and nothing scrolls.
@@ -560,7 +573,7 @@ func TestNarrowWindowKeepsTheChart(t *testing.T) {
 	// does: by the wheel, and by an arrow at the edge that shows while the pointer is over the header.
 	ts.w.Resize(image.Pt(300, 800))
 	ts.w.Frame()
-	if r := ts.regions.chart; r != image.Rect(0, 42, 300, 761) {
+	if r := ts.regions.chart; r != image.Rect(56, 42, 300, 761) {
 		t.Errorf("in a window 300 wide the chart is at %v", r)
 	}
 	if r := button(t, ts.w, "Main menu"); r != image.Rect(0, 0, 52, 38) {
