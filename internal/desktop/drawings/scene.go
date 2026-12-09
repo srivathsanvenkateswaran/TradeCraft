@@ -133,7 +133,7 @@ const Tolerance = 7.0
 // Build appends d's scene to out through its tool's Behaviour. A drawing that didn't decode, is hidden, or
 // whose tool isn't built adds nothing. Whatever the tool adds is kept inside the pane and free of numbers
 // that aren't finite: a line or fill is clipped to the pane, and anything with a NaN or an infinity, which a
-// log scale gives for a price at or below zero, is left out.
+// log scale gives for a price at or below zero, or a dot or label more than Far outside the pane, is left out.
 func Build(d *Drawing, sp Space, st Look, out *Scene) {
 	if d.Info == nil || d.Hidden() {
 		return
@@ -184,7 +184,7 @@ func keepInPane(s *Scene, from [5]int, size Pt) {
 
 	labels := s.Labels[:from[2]]
 	for _, l := range s.Labels[from[2]:] {
-		if finitePt(l.At) && finite(l.Size) && finite(l.Angle) && finite(l.Radius) && finite(l.PadX) && finite(l.PadY) &&
+		if nearPane(l.At, size) && finite(l.Size) && finite(l.Angle) && finite(l.Radius) && finite(l.PadX) && finite(l.PadY) &&
 			finite(l.LineGap) && finite(l.MinWidth) {
 			labels = append(labels, l)
 		}
@@ -193,7 +193,7 @@ func keepInPane(s *Scene, from [5]int, size Pt) {
 
 	dots := s.Dots[:from[3]]
 	for _, d := range s.Dots[from[3]:] {
-		if finitePt(d.At) && finite(d.R) {
+		if nearPane(d.At, size) && finite(d.R) {
 			dots = append(dots, d)
 		}
 	}
@@ -206,6 +206,15 @@ func keepInPane(s *Scene, from [5]int, size Pt) {
 		}
 	}
 	s.Marks = marks
+}
+
+// Far is how far outside the pane a dot, a label or a handle may be, in dp, and still be kept: well past any
+// label's width, and far inside float32's range, which Gio draws in.
+const Far = 1e5
+
+// nearPane is whether p is finite and no more than Far outside the pane.
+func nearPane(p Pt, size Pt) bool {
+	return finitePt(p) && p.X >= -Far && p.X <= size.X+Far && p.Y >= -Far && p.Y <= size.Y+Far
 }
 
 // inside is whether p has three corners or more, all finite and inside the pane.
@@ -223,7 +232,8 @@ func inside(p []Pt, size Pt) bool {
 
 // HandlesOf appends d's handles to dst: its tool's, or a round one on each point for a tool without its own.
 // A drawing that didn't decode, is hidden or locked, or whose tool isn't built has none. A handle the space
-// can't place keeps its place in the list, Off, so that the others keep their numbers.
+// can't place, or that lies more than Far outside the pane, keeps its place in the list, Off, so that the
+// others keep their numbers.
 func HandlesOf(d *Drawing, sp Space, dst []Handle) []Handle {
 	if d.Info == nil || d.Hidden() || d.Locked() {
 		return dst
@@ -241,7 +251,7 @@ func HandlesOf(d *Drawing, sp Space, dst []Handle) []Handle {
 		}
 	}
 	for i := range dst[from:] {
-		if h := &dst[from+i]; !finitePt(h.At) {
+		if h := &dst[from+i]; !nearPane(h.At, sp.Size()) {
 			h.At, h.Off = Pt{}, true
 		}
 	}

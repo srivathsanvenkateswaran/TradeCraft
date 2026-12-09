@@ -385,3 +385,32 @@ func TestAClippedLineKeepsItsPatternAndLosesItsHead(t *testing.T) {
 		}
 	}
 }
+
+// A dot, a label or a handle far outside the pane is left out (a handle is Off): Gio's float32 would make an
+// infinity of 1e300, and Bounds would reach it.
+func TestWhatIsFarOutsideIsLeftOut(t *testing.T) {
+	override(t, "trend", Behaviour{
+		Build: func(d *Drawing, sp Space, st Look, out *Scene) {
+			out.Dots = append(out.Dots, Dot{At: Pt{1e300, 10}, R: 2}, Dot{At: Pt{-50, 10}, R: 2})
+			out.Labels = append(out.Labels, Label{At: Pt{-2e5, 10}, Size: 12}, Label{At: Pt{900, 10}, Size: 12})
+		},
+		Handles: func(d *Drawing, sp Space, dst []Handle) []Handle {
+			return append(dst, Handle{At: Pt{10, 1e300}}, Handle{At: Pt{10, 650}})
+		},
+	})
+	info, _ := InfoOf("trend")
+	sp := Linear{Bars: hours(50), StepS: 3600, Spacing: 6, Right: 700, Top: 70000, PerDp: 20, W: 800, H: 600, Min: 0.01}
+	d := Drawing{Info: info, Points: []Point{{0, 1}, {0, 1}}}
+	var out Scene
+	Build(&d, sp, Look{}, &out)
+	if len(out.Dots) != 1 || out.Dots[0].At.X != -50 || len(out.Labels) != 1 || out.Labels[0].At.X != 900 {
+		t.Errorf("dots %v, labels %v", out.Dots, out.Labels)
+	}
+	if lo, hi, _ := Bounds(&out); lo.X < -100 || hi.X > 1000 {
+		t.Errorf("Bounds %v %v", lo, hi)
+	}
+	hs := HandlesOf(&d, sp, nil)
+	if len(hs) != 2 || !hs[0].Off || hs[1].Off {
+		t.Errorf("handles %+v", hs)
+	}
+}
