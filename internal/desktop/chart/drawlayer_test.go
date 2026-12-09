@@ -430,3 +430,17 @@ func TestFlatDashesMakeNoImages(t *testing.T) {
 		}
 	}
 }
+
+// Outside the tests the layer keeps no record of what it drew.
+func TestTheLayerKeepsNoRecordOutsideTests(t *testing.T) {
+	lineTool(t)
+	c := testChart()
+	c.draw.recording = false
+	frameOf(c)
+	c.SetDrawings([]drawings.Drawing{trend(t, "a", barTime(c, 1900), 100, barTime(c, 1990), 105, blue())}, 1)
+	c.Select("a")
+	frameOf(c)
+	if c.DrawingBuilds() != 1 || len(c.draw.shapes) != 0 || len(c.draw.axisMarks) != 0 {
+		t.Errorf("%d builds; %d shapes and %d axis marks kept", c.DrawingBuilds(), len(c.draw.shapes), len(c.draw.axisMarks))
+	}
+}

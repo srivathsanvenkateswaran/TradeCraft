@@ -37,7 +37,8 @@ const (
 	shapeRing       // the ring around the handle under the pointer
 )
 
-// shapeRec is a shape the layer's last build drew, for tests: its bounds in device pixels, at the chart's
+// shapeRec is a shape the layer's last build drew, which it keeps while drawLayer.recording is on, for
+// tests: its bounds in device pixels, at the chart's
 // origin, and how many contours or rectangles it has.
 type shapeRec struct {
 	kind     shapeKind
@@ -229,8 +230,10 @@ func (sc *sceneCtx) paintContours(kind shapeKind, pts []f32.Point, starts []int,
 		addPolygon(&p, pts[s:end])
 	}
 	paint.FillShape(ops, col, clip.Outline{Path: p.End()}.Op())
-	b := bounds(pts)
-	sc.c.draw.shapes = append(sc.c.draw.shapes, shapeRec{kind, col, b.min, b.max, len(starts)})
+	if sc.c.draw.recording {
+		b := bounds(pts)
+		sc.c.draw.shapes = append(sc.c.draw.shapes, shapeRec{kind, col, b.min, b.max, len(starts)})
+	}
 }
 
 // dashQuads paints the dashes segs of a slanted line w px wide as one path.
@@ -282,6 +285,9 @@ func (sc *sceneCtx) dashRects(segs []dash.Seg, flat bool, w int, col color.NRGBA
 		return
 	}
 	sc.c.fillRects(sc.gtx.Ops, d.rects, col)
+	if !sc.c.draw.recording {
+		return
+	}
 	lo, hi := d.rects[0], d.rects[0]
 	for _, r := range d.rects {
 		lo = rect{min(lo.x0, r.x0), min(lo.y0, r.y0), 0, 0}
@@ -412,8 +418,10 @@ func (sc *sceneCtx) label(l *drawings.Label) {
 		base := mid + c.metrics(gtx, s, font.Normal).middle*em
 		at := image.Pt(scaleRound(x), scaleRound(base)-(dims.Size.Y-dims.Baseline))
 		drawAt(ops, call, at)
-		c.draw.shapes = append(c.draw.shapes, shapeRec{shapeText, l.Color,
-			f32.Pt(float32(at.X), float32(at.Y)), f32.Pt(float32(at.X+dims.Size.X), float32(at.Y+dims.Size.Y)), 1})
+		if c.draw.recording {
+			c.draw.shapes = append(c.draw.shapes, shapeRec{shapeText, l.Color,
+				f32.Pt(float32(at.X), float32(at.Y)), f32.Pt(float32(at.X+dims.Size.X), float32(at.Y+dims.Size.Y)), 1})
+		}
 	}
 	t.Pop()
 }

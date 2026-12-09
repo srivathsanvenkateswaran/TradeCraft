@@ -35,7 +35,8 @@ const (
 	markTimeBand
 )
 
-// axisMarkRec is a shape of the axis marks the last frame drew, for tests.
+// axisMarkRec is a shape of the axis marks the last frame drew, kept while drawLayer.recording is on, for
+// tests.
 type axisMarkRec struct {
 	kind         axisMarkKind
 	col, textCol color.NRGBA
@@ -172,12 +173,14 @@ func (c *Chart) drawTimeMarks(gtx layout.Context, f *frame) {
 	}
 }
 
-// paintMark fills a label's rounded box, or a band's box when rr is zero, and records it.
+// paintMark fills a label's rounded box, or a band's box when rr is zero.
 func (c *Chart) paintMark(gtx layout.Context, kind axisMarkKind, box image.Rectangle, col color.NRGBA, rr clip.RRect, text string, textCol color.NRGBA) {
 	if rr.Rect.Empty() {
 		paint.FillShape(gtx.Ops, col, clip.Rect(box).Op())
 	} else {
 		paint.FillShape(gtx.Ops, col, rr.Op(gtx.Ops))
 	}
-	c.draw.axisMarks = append(c.draw.axisMarks, axisMarkRec{kind, col, textCol, box, text})
+	if c.draw.recording {
+		c.draw.axisMarks = append(c.draw.axisMarks, axisMarkRec{kind, col, textCol, box, text})
+	}
 }
