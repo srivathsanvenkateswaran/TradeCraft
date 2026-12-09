@@ -1,0 +1,587 @@
+package server
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Pairing: a browser on another machine sees nothing of TradeCraft until it is paired. The host shows a
+// code (in the terminal, on http://localhost:<port>/pair, and through tradecraft-cli pairing); typing it on
+// the other machine's /pair page gives that browser a cookie. Requests from the host itself never need one.
+//
+// The cookie is a random token. The server keeps only its SHA-256, in pairing.json in the data folder, so
+// pairings survive a restart and the file can't be used as a cookie. The code is kept in memory only: it
+// lasts pairCodeLife, pairs one browser, and a restart makes a new one.
+const (
+	pairCodeLife  = 15 * time.Minute
+	pairTries     = 5                // wrong codes from one address (an IPv6 /64) before it is paused
+	pairTriesAll  = 20               // wrong codes from all addresses within pairWindow before pairing is paused
+	pairWindow    = 10 * time.Minute // what the wrong codes count over
+	pairPause     = 10 * time.Minute
+	pairCookieAge = 400 * 24 * time.Hour // the longest browsers keep a cookie
+	pairFile      = "pairing.json"
+	// pairAlphabet has no 0/O, 1/I/L: a code is read off a screen and typed. 8 of 31 symbols is about
+	// 40 bits, against 20 guesses in 10 minutes from everywhere together.
+	pairAlphabet = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
+)
+
+// Browser is a paired browser, as the host lists it.
+type Browser struct {
+	ID       string    `json:"id"`
+	Name     string    `json:"name"`    // "Chrome on Windows", from its User-Agent when it paired
+	Address  string    `json:"address"` // where it was last seen from
+	Paired   time.Time `json:"paired"`
+	LastSeen time.Time `json:"lastSeen"`
+}
+
+type pairedBrowser struct {
+	Browser
+	Hash  string        `json:"hash"` // hex SHA-256 of the cookie
+	saved time.Time     // LastSeen as last written
+	gone  chan struct{} // closed when revoked: its requests (an event stream) end
+}
+
+type pairFileData struct {
+	Browsers []*pairedBrowser `json:"browsers"`
+}
+
+// Pairing holds the code, the paired browsers and the wrong attempts.
+type Pairing struct {
+	mu       sync.Mutex
+	dir      string                    // data folder; "" keeps pairings in memory only
+	cookie   string                    // the cookie's name, one per data folder: cookies don't tell ports apart
+	now      func() time.Time          // the clock; tests move it
+	show     func(string, time.Time)   // tells the host of a new code
+	code     string                    // "ABCD-EFGH"
+	until    time.Time                 // when code expires
+	browsers map[string]*pairedBrowser // by Hash
+	wrong    map[string][]time.Time    // wrong codes by address, within pairWindow
+	paused   map[string]time.Time      // addresses paused until
+	all      []time.Time               // every wrong code within pairWindow
+	allUntil time.Time                 // pairing paused for everyone until
+}
+
+func newPairing(dir, dirID string, show func(string, time.Time)) *Pairing {
+	p := &Pairing{dir: dir, cookie: "tc_pair_" + dirID[:min(8, len(dirID))], now: time.Now, show: show,
+		browsers: map[string]*pairedBrowser{}, wrong: map[string][]time.Time{}, paused: map[string]time.Time{}}
+	list, err := readPairFile(dir)
+	if err != nil {
+		log.Printf("couldn't read %s: %v. No browser on another machine is paired until one pairs again", filepath.Join(dir, pairFile), err)
+	}
+	for _, b := range list {
+		if b.Hash == "" || p.now().Sub(b.Paired) > pairCookieAge { // its cookie is gone by now
+			continue
+		}
+		b.saved, b.gone = b.LastSeen, make(chan struct{})
+		p.browsers[b.Hash] = b
+	}
+	return p
+}
+
+// Code is the code that pairs the next browser, and when it expires. It makes one, and shows it on the
+// host, when there is none or it has expired.
+func (p *Pairing) Code() (string, time.Time) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.fresh()
+	return p.code, p.until
+}
+
+// codeNow is the current code without making one.
+func (p *Pairing) codeNow() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.code
+}
+
+// fresh makes a code when there is no valid one. p.mu is held.
+func (p *Pairing) fresh() {
+	if p.code != "" && p.now().Before(p.until) {
+		return
+	}
+	p.newCode()
+}
+
+// newCode replaces the code and shows the new one. p.mu is held.
+func (p *Pairing) newCode() {
+	b := make([]byte, 8)
+	rand.Read(b)
+	for i := range b {
+		b[i] = pairAlphabet[int(b[i])%len(pairAlphabet)] // 256 % 31 = 8: a slight bias, under a bit in all
+	}
+	p.code = string(b[:4]) + "-" + string(b[4:])
+	p.until = p.now().Add(pairCodeLife)
+	if p.show != nil {
+		p.show(p.code, p.until)
+	}
+}
+
+// Browsers lists the paired browsers, the most recently seen first.
+func (p *Pairing) Browsers() []Browser {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := make([]Browser, 0, len(p.browsers))
+	for _, b := range p.browsers {
+		out = append(out, b.Browser)
+	}
+	slices.SortFunc(out, func(a, b Browser) int { return b.LastSeen.Compare(a.LastSeen) })
+	return out
+}
+
+// Revoke unpairs the browser with id ("all": every one) and ends its requests. It returns how many it
+// unpaired.
+func (p *Pairing) Revoke(id string) (int, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	n := 0
+	for h, b := range p.browsers {
+		if id == "all" || b.ID == id {
+			close(b.gone)
+			delete(p.browsers, h)
+			n++
+		}
+	}
+	if n == 0 {
+		return 0, nil
+	}
+	return n, p.save()
+}
+
+// RevokeAll unpairs every browser.
+func (p *Pairing) RevokeAll() (int, error) { return p.Revoke("all") }
+
+// RevokeFile unpairs browsers in dir's pairing.json while no server runs on it (the CLI holds the data
+// folder's lock). id "all" unpairs every one.
+func RevokeFile(dir, id string) (int, error) {
+	list, err := readPairFile(dir)
+	if err != nil {
+		return 0, err
+	}
+	keep := list[:0]
+	for _, b := range list {
+		if id != "all" && b.ID != id {
+			keep = append(keep, b)
+		}
+	}
+	n := len(list) - len(keep)
+	if n == 0 {
+		return 0, nil
+	}
+	return n, writePairFile(dir, keep)
+}
+
+// ListFile lists the browsers paired in dir's pairing.json.
+func ListFile(dir string) ([]Browser, error) {
+	list, err := readPairFile(dir)
+	out := make([]Browser, len(list))
+	for i, b := range list {
+		out[i] = b.Browser
+	}
+	return out, err
+}
+
+func readPairFile(dir string) ([]*pairedBrowser, error) {
+	if dir == "" {
+		return nil, nil
+	}
+	b, err := os.ReadFile(filepath.Join(dir, pairFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var d pairFileData
+	if err := json.Unmarshal(b, &d); err != nil {
+		return nil, err
+	}
+	return d.Browsers, nil
+}
+
+func writePairFile(dir string, list []*pairedBrowser) error {
+	if dir == "" {
+		return nil
+	}
+	if list == nil {
+		list = []*pairedBrowser{}
+	}
+	b, err := json.MarshalIndent(pairFileData{Browsers: list}, "", "  ")
+	if err != nil {
+		return err
+	}
+	file := filepath.Join(dir, pairFile)
+	tmp := fmt.Sprintf("%s.%d.tmp", file, os.Getpid())
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, file); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+// save writes the paired browsers. p.mu is held.
+func (p *Pairing) save() error {
+	list := make([]*pairedBrowser, 0, len(p.browsers))
+	for _, b := range p.browsers {
+		b.saved = b.LastSeen
+		list = append(list, b)
+	}
+	slices.SortFunc(list, func(a, b *pairedBrowser) int { return a.Paired.Compare(b.Paired) })
+	err := writePairFile(p.dir, list)
+	if err != nil {
+		log.Printf("couldn't save the paired browsers: %v", err)
+	}
+	return err
+}
+
+func hashToken(t string) string {
+	sum := sha256.Sum256([]byte(t))
+	return hex.EncodeToString(sum[:])
+}
+
+// paired is the browser r's cookie pairs, or nil. It notes that the browser was seen.
+func (p *Pairing) paired(r *http.Request) *pairedBrowser {
+	k, err := r.Cookie(p.cookie)
+	if err != nil || k.Value == "" {
+		return nil
+	}
+	h := hashToken(k.Value)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	b := p.browsers[h]
+	if b == nil {
+		return nil
+	}
+	b.LastSeen = p.now().UTC()
+	b.Address = remoteIP(r)
+	if b.LastSeen.Sub(b.saved) > time.Hour {
+		p.save()
+	}
+	return b
+}
+
+// try checks a typed code from address, and pairs a browser called name when it is right. It returns
+// the cookie's value, or the status to answer with and when to try again.
+func (p *Pairing) try(typed, address, name string) (token string, status int, retry time.Duration) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	now := p.now()
+	key := limitKey(address)
+	if until := p.paused[key]; now.Before(until) {
+		return "", 429, until.Sub(now)
+	}
+	if now.Before(p.allUntil) {
+		return "", 429, p.allUntil.Sub(now)
+	}
+	right := p.code != "" && now.Before(p.until) &&
+		subtle.ConstantTimeCompare([]byte(normalizeCode(typed)), []byte(normalizeCode(p.code))) == 1
+	if !right {
+		p.wrongCode(key, now) // the next try is refused when this one was one too many
+		return "", 403, 0
+	}
+	delete(p.wrong, key)
+	raw := make([]byte, 32)
+	rand.Read(raw)
+	token = base64.RawURLEncoding.EncodeToString(raw)
+	id := make([]byte, 6)
+	rand.Read(id)
+	b := &pairedBrowser{Browser: Browser{ID: hex.EncodeToString(id), Name: name, Address: address,
+		Paired: now.UTC(), LastSeen: now.UTC()}, Hash: hashToken(token), gone: make(chan struct{})}
+	p.browsers[b.Hash] = b
+	p.code = "" // one browser per code; the next is made when it is asked for
+	p.save()
+	log.Printf("paired a browser at %s (%s)", address, name)
+	return token, 0, 0
+}
+
+// wrongCode counts a wrong code from key, and pauses key, or everyone, when there were too many. p.mu
+// is held.
+func (p *Pairing) wrongCode(key string, now time.Time) {
+	recent := func(ts []time.Time) []time.Time {
+		return slices.DeleteFunc(ts, func(t time.Time) bool { return now.Sub(t) >= pairWindow })
+	}
+	for k, ts := range p.wrong { // forget old ones, so that the map doesn't grow
+		if ts = recent(ts); len(ts) == 0 {
+			delete(p.wrong, k)
+		} else {
+			p.wrong[k] = ts
+		}
+	}
+	for k, until := range p.paused {
+		if !now.Before(until) {
+			delete(p.paused, k)
+		}
+	}
+	p.wrong[key] = append(p.wrong[key], now)
+	if len(p.wrong[key]) >= pairTries {
+		p.paused[key] = now.Add(pairPause)
+		delete(p.wrong, key)
+		log.Printf("%d wrong pairing codes from %s: it can try again at %s", pairTries, key, now.Add(pairPause).Format("15:04"))
+	}
+	p.all = append(recent(p.all), now)
+	if len(p.all) >= pairTriesAll {
+		p.allUntil = now.Add(pairPause)
+		p.all = nil
+		log.Printf("%d wrong pairing codes in %v: pairing is paused until %s, and the code is replaced",
+			pairTriesAll, pairWindow, p.allUntil.Format("15:04"))
+		p.newCode()
+	}
+}
+
+// normalizeCode lets a code be typed in lower case, with or without its dash and spaces.
+func normalizeCode(s string) string {
+	var b strings.Builder
+	for _, r := range strings.ToUpper(s) {
+		if r != '-' && r != ' ' {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// limitKey is what wrong codes are counted by: the IPv4 address, or the IPv6 /64, which one machine
+// usually has whole.
+func limitKey(address string) string {
+	ip := net.ParseIP(address)
+	if ip == nil {
+		return address
+	}
+	if v4 := ip.To4(); v4 != nil {
+		return v4.String()
+	}
+	return ip.Mask(net.CIDRMask(64, 128)).String() + "/64"
+}
+
+// remoteIP is the address the connection came from. Proxies' headers are never read.
+func remoteIP(r *http.Request) string {
+	h, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		h = r.RemoteAddr
+	}
+	if ip := net.ParseIP(h); ip != nil {
+		if v4 := ip.To4(); v4 != nil {
+			return v4.String()
+		}
+		return ip.String()
+	}
+	return h
+}
+
+// browserName is "Chrome on Windows" and the like, from a User-Agent.
+func browserName(ua string) string {
+	name := "A browser"
+	for _, b := range []struct{ token, name string }{{"Firefox/", "Firefox"}, {"Edg/", "Edge"}, {"OPR/", "Opera"},
+		{"Chrome/", "Chrome"}, {"Safari/", "Safari"}} {
+		if strings.Contains(ua, b.token) {
+			name = b.name
+			break
+		}
+	}
+	for _, o := range []struct{ token, name string }{{"iPhone", "iPhone"}, {"iPad", "iPad"}, {"Android", "Android"},
+		{"Windows", "Windows"}, {"Mac OS X", "macOS"}, {"CrOS", "ChromeOS"}, {"Linux", "Linux"}} {
+		if strings.Contains(ua, o.token) {
+			return name + " on " + o.name
+		}
+	}
+	return name
+}
+
+// ---------- telling the host from the rest ----------
+
+// fromHost reports whether r comes from this machine: a loopback connection to a loopback name, with no
+// proxy's headers. A reverse proxy on this machine connects over loopback too; the headers it adds are
+// never believed, but they show it is there, and then the request counts as from another machine. A
+// proxy that adds none and sends a loopback Host can't be told from the host: the README says to have it
+// forward the Host or X-Forwarded-For.
+func fromHost(r *http.Request) bool {
+	ip := net.ParseIP(remoteIP(r))
+	if ip == nil || !ip.IsLoopback() || !loopbackName(r.Host) {
+		return false
+	}
+	for _, h := range []string{"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Real-Ip"} {
+		if _, ok := r.Header[h]; ok {
+			return false
+		}
+	}
+	return true
+}
+
+// loopbackName reports whether a Host header names this machine's loopback.
+func loopbackName(host string) bool {
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.Trim(host, "[]")
+	return host == "localhost" || host == "127.0.0.1" || host == "::1"
+}
+
+// sameOrigin reports whether a form was posted from this server's own page. Browsers send Origin with
+// every POST; one without it, or "null", is refused.
+func sameOrigin(r *http.Request) bool {
+	u, err := url.Parse(r.Header.Get("Origin"))
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" && u.Host == r.Host
+}
+
+// ---------- the gate ----------
+
+// gate lets r through, with a context that ends when its browser is revoked, or answers it with the way
+// to pairing. stop is to be called when the request is done.
+func (s *Server) gate(w http.ResponseWriter, r *http.Request) (_ *http.Request, stop func(), ok bool) {
+	if fromHost(r) {
+		return r, func() {}, true
+	}
+	b := s.pairing.paired(r)
+	if b == nil {
+		refuse(w, r)
+		return nil, nil, false
+	}
+	ctx, cancel := context.WithCancel(r.Context())
+	go func() {
+		select {
+		case <-b.gone:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	return r.WithContext(ctx), cancel, true
+}
+
+// refuse answers a browser that isn't paired: pages go to the pairing page, the API says why.
+func refuse(w http.ResponseWriter, r *http.Request) {
+	if !strings.HasPrefix(r.URL.Path, "/api/") && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+		w.Header().Set("Cache-Control", "no-store")
+		http.Redirect(w, r, "/pair?next="+url.QueryEscape(r.URL.RequestURI()), http.StatusSeeOther)
+		return
+	}
+	sendJSON(w, 401, map[string]string{"error": "This browser isn't paired with this TradeCraft. Open /pair and type the code the host shows."})
+}
+
+// safeNext is where to go after pairing: a path on this server, else /.
+func safeNext(next string) string {
+	if !strings.HasPrefix(next, "/") || strings.HasPrefix(next, "//") || strings.HasPrefix(next, "/\\") ||
+		next == "/pair" || strings.HasPrefix(next, "/pair?") || strings.HasPrefix(next, "/pair/") {
+		return "/"
+	}
+	if u, err := url.Parse(next); err != nil || u.Host != "" || u.Scheme != "" {
+		return "/"
+	}
+	return next
+}
+
+// ---------- /pair ----------
+
+// servePair answers /pair and the forms on it. host is whether r comes from this machine.
+func (s *Server) servePair(w http.ResponseWriter, r *http.Request) {
+	p := s.pairing
+	local := fromHost(r)
+	switch {
+	case r.URL.Path == "/pair" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
+		next := safeNext(r.URL.Query().Get("next"))
+		switch {
+		case local:
+			code, until := p.Code()
+			pairPage(w, 200, hostPage(code, until, p.Browsers(), p.now()))
+		case p.paired(r) != nil:
+			pairPage(w, 200, pairedPage(next))
+		default:
+			p.Code() // a code to type; the host shows a new one
+			pairPage(w, 200, formPage(next, ""))
+		}
+	case r.Method != http.MethodPost:
+		sendText(w, 404, "Not found")
+	case !sameOrigin(r) || !limitForm(w, r):
+		sendText(w, 403, "Forbidden: this form is only accepted from TradeCraft's own pairing page, and is short.")
+	case r.URL.Path == "/pair":
+		next := safeNext(r.PostFormValue("next"))
+		if local {
+			http.Redirect(w, r, next, http.StatusSeeOther)
+			return
+		}
+		token, status, retry := p.try(r.PostFormValue("code"), remoteIP(r), browserName(r.UserAgent()))
+		switch status {
+		case 0:
+			http.SetCookie(w, &http.Cookie{Name: p.cookie, Value: token, Path: "/", MaxAge: int(pairCookieAge / time.Second),
+				HttpOnly: true, SameSite: http.SameSiteStrictMode})
+			w.Header().Set("Cache-Control", "no-store")
+			http.Redirect(w, r, next, http.StatusSeeOther)
+		case 429:
+			mins := int((retry + time.Minute - 1) / time.Minute)
+			w.Header().Set("Retry-After", strconv.Itoa(int(retry/time.Second)+1))
+			pairPage(w, 429, formPage(next, fmt.Sprintf("Too many wrong codes. Try again in %d minute%s.", mins, plural(mins))))
+		default:
+			pairPage(w, 403, formPage(next, "That code isn't right, or it has expired. Check the code the host shows now."))
+		}
+	case r.URL.Path == "/pair/unpair":
+		if b := p.paired(r); b != nil && !local {
+			p.Revoke(b.ID)
+		}
+		http.SetCookie(w, &http.Cookie{Name: p.cookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode})
+		http.Redirect(w, r, "/pair", http.StatusSeeOther)
+	case r.URL.Path == "/pair/revoke":
+		if !local {
+			sendText(w, 403, "Forbidden: browsers are revoked on the host.")
+			return
+		}
+		p.Revoke(r.PostFormValue("id"))
+		http.Redirect(w, r, "/pair", http.StatusSeeOther)
+	default:
+		sendText(w, 404, "Not found")
+	}
+}
+
+// limitForm reads a form of at most 4 KB. The forms have a code, an id and a path.
+func limitForm(w http.ResponseWriter, r *http.Request) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	return r.ParseForm() == nil
+}
+
+func plural(n int) string {
+	if n == 1 {
+		return ""
+	}
+	return "s"
+}
+
+// routesPairing is the API that tradecraft-cli pairing uses, on the host only.
+func (s *Server) routesPairing() {
+	s.api("GET /api/pairing", func(r *http.Request) (any, error) {
+		if !fromHost(r) {
+			return nil, Errorf(403, "Pairing is managed on the host")
+		}
+		code, until := s.pairing.Code()
+		return map[string]any{"code": code, "until": until.UTC(), "browsers": s.pairing.Browsers()}, nil
+	})
+	s.api("DELETE /api/pairing/browsers/{id}", func(r *http.Request) (any, error) {
+		if !fromHost(r) {
+			return nil, Errorf(403, "Pairing is managed on the host")
+		}
+		n, err := s.pairing.Revoke(r.PathValue("id"))
+		if err != nil {
+			return nil, Errorf(500, "Revoked, but couldn't save it: %v", err)
+		}
+		if n == 0 {
+			return nil, Errorf(404, "No paired browser has the id %s", r.PathValue("id"))
+		}
+		return map[string]any{"ok": true, "revoked": n}, nil
+	})
+}

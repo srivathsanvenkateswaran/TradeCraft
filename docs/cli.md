@@ -29,6 +29,8 @@ export TRADECRAFT_URL=http://127.0.0.1:3777   # the same, for every command
 tradecraft-cli --headless quote BTCUSDT        # ignore TRADECRAFT_URL this once
 ```
 
+A TradeCraft started with `-host 0.0.0.0` on another machine answers `--connect` only as it answers a browser that isn't paired, so run the CLI on the machine TradeCraft runs on.
+
 Both modes give the same answers. `compute` always runs the indicator in the CLI's process (the HTTP API has no route for it), on bars from whichever side you picked.
 
 `QT_OFFLINE=1` serves the bundled test data instead of the network, as it does for the app.
@@ -65,6 +67,7 @@ Every command prints a table by default. Add `--json` for JSON; for most command
 | `alerts list` / `alerts log` | Your alerts, or the last times one fired |
 | `alerts add <symbol> --when 'L OP R' [--tf 1m] [--trigger once] [--message] [--webhook]` | Adds an alert. Repeat `--when` for up to 5 conditions; `--match any` fires on any of them; `--watchlist NAME` instead of a symbol watches a whole list; `--file` takes the JSON body `POST /api/alerts` takes |
 | `alerts rm <id>...` | Deletes alerts |
+| `pairing` / `pairing revoke <id>` / `pairing revoke all` | The code that pairs a browser on another machine with a TradeCraft started with `-host 0.0.0.0`, and the paired browsers; revoke unpairs them. It asks the app on this data folder; with none running it lists and changes `pairing.json` under the folder's lock. Not an MCP tool |
 | `mcp` | Runs the MCP server on stdin and stdout |
 
 Symbols and timeframes are the app's: `EXCHANGE:TICKER` or a plain ticker, and `1m` to `1M` plus custom ones like `7m`, `2h` or `3D`. Bar times print in UTC.
