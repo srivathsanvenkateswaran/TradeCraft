@@ -198,9 +198,20 @@ func cloneIndicators(is []state.Indicator) []state.Indicator {
 
 // update changes the state with fn and shows the change at once. What else is subscribed hears of it
 // as of any change.
+//
+// A symbol that the data resolved to another id goes as that id (resolved), so that the window's own write
+// brings the state up to date.
 func (s *Shell) update(fn func(st *state.State)) {
-	s.cfg.State.Update(Origin, fn)
+	s.cfg.State.Update(Origin, func(st *state.State) {
+		fn(st)
+		if p := activePane(st); p >= 0 && st.Panes[p].Symbol != nil && *st.Panes[p].Symbol == s.resolved.asked && s.resolved.asked != "" {
+			got := s.resolved.got
+			st.Panes[p].Symbol = &got
+		}
+	})
+	s.own = true
 	s.sync()
+	s.own = false
 }
 
 // change changes the pane on screen with fn. Otherwise only what fn sets is written: the defaults the view
@@ -299,10 +310,16 @@ func (s *Shell) sync() {
 	s.syncs++
 	var v view
 	s.cfg.State.View(func(st *state.State) { v = viewOf(st) })
+	if v.Symbol == s.resolved.asked && s.resolved.asked != "" { // another window's, which it writes resolved itself
+		v.Symbol = s.resolved.got
+	}
 	if s.chartSettings.previewing {
 		s.chartSettings.draft.preview(&v) // what the Settings dialog has, until it closes
 	}
 	old, first := s.shown, !s.synced
+	if first || v.Symbol != old.Symbol {
+		s.chose = first || s.own
+	}
 	s.shown, s.synced = v, true
 	s.watchlist.stale = true // the lists, the active one or the chart's symbol may have changed
 	if first || v.Theme != old.Theme {

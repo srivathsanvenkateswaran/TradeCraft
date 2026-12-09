@@ -90,8 +90,13 @@ type Shell struct {
 	// shown is the view of the state as the window shows it, as of the last sync; synced is whether
 	// there was one, and syncs how many. dirty is set by the state's subscription and read in the next
 	// frame.
-	shown       view
-	synced      bool
+	shown  view
+	synced bool
+	// own is whether the change that is being synced is the window's own, chose whether the window chose the
+	// symbol it shows (or found it there at the start), and resolved the last symbol that the data resolved to
+	// another id (applyLoad).
+	own, chose  bool
+	resolved    resolvedSymbol
 	syncs       uint64
 	dirty       atomic.Bool
 	unsubscribe func()
@@ -368,3 +373,6 @@ func (s *Shell) Close() {
 		s.prefs.close()
 	})
 }
+
+// resolvedSymbol is a symbol as it was asked for and the id that the data resolved it to.
+type resolvedSymbol struct{ asked, got string }
