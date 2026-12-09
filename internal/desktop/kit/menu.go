@@ -66,7 +66,10 @@ type Menu struct {
 	// Flyout is a toolbar's flyout: rows with icons, to the right of what it hangs from with its first row
 	// level with it (the card's top is menuInset above it), and a shortcut's keys printed with a space
 	// between them on a Mac ("⌥ T"), as tradingview.com's drawing column has them (24.4).
-	Flyout   bool
+	Flyout bool
+	// Beside opens the menu where a flyout opens, with the rows of a menu without icons: the drawing column's
+	// Hide and Remove menus (24.4).
+	Beside   bool
 	MinWidth unit.Dp // it is at least as wide
 	Ticks    bool    // room for a tick at the left of every row, also while none is Checked
 	Gap      unit.Dp // between the menu and what it hangs from; 0 is the default, 4 dp
@@ -173,7 +176,7 @@ func (m *Menu) open(h *Host) {
 		m.popup.Gap = m.Gap
 	}
 	m.popup.Lift = 0
-	if m.Flyout {
+	if m.Flyout || m.Beside {
 		m.popup.Place, m.popup.Lift = RightOf, menuInset
 	}
 	if m.host != h || !h.IsOpen(&m.popup) {

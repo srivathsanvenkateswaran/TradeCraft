@@ -223,3 +223,17 @@ func TestEscClosesTheFlyout(t *testing.T) {
 		t.Errorf("Esc disarmed: %q", ts.chart.Tool())
 	}
 }
+
+// Hide's and Remove's menus open where a flyout does, with 32 dp text rows (24.4).
+func TestTextMenusOpenBesideTheColumn(t *testing.T) {
+	ts := barShell(t, nil)
+	for _, key := range []string{"hide", "remove"} {
+		ts.openStrip(t, key)
+		card, button := ts.bar.menu.menu.Rect(), ts.barItem(t, key).rect
+		if card.Min.X != 53 || card.Min.Y != min(button.Min.Y-6, 800-card.Dy()) {
+			t.Errorf("%s's menu is at %v, its button at %v", key, card, button)
+		}
+		ts.closeBarMenu()
+		ts.w.Frame()
+	}
+}
