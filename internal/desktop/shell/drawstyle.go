@@ -344,6 +344,27 @@ func (t *ToolStyle) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
+// rememberEdit remembers an edit of drawing id, which was before as it was before the edit, for its tool:
+// key's value v and, for a first line colour, the fill that setLineColor wrote with it (decision 5), so
+// that the next drawing has the fill apart from its line as this one now has.
+func (s *Shell) rememberEdit(before state.Drawing, id, key string, v any) {
+	if before.Type == nil {
+		return
+	}
+	tool := *before.Type
+	s.rememberStyle(tool, key, v)
+	if key != "color" || before.Style != nil && before.Style.Fill != nil {
+		return
+	}
+	if i := indexOf(s.shown.Drawings, id); i >= 0 {
+		if st := s.shown.Drawings[i].Style; st != nil && st.Fill != nil {
+			if c, ok := drawings.ParseColor(*st.Fill); ok {
+				s.rememberStyle(tool, "style.fill", c)
+			}
+		}
+	}
+}
+
 // rememberStyle makes key's value v part of tool's style, which its next drawing starts from (30.3).
 func (s *Shell) rememberStyle(tool, key string, v any) {
 	if !isStyleKey(key) || tool == "" {

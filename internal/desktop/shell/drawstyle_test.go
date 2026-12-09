@@ -247,3 +247,17 @@ func TestAToolStyleKeepsTheColourApart(t *testing.T) {
 		t.Errorf("wrote %s", b)
 	}
 }
+
+// The fill a first line colour writes (decision 5) is remembered with the colour: the next drawing of the
+// tool has the new line and the old fill apart, as on TradingView, and not a fill following its line.
+func TestTheRememberedStyleKeepsTheWrittenFill(t *testing.T) {
+	ts, _ := drawShell(t, boxTool(t))
+	ts.selectDrawing(t, "R")
+	ts.clickToolbar(t, "Line tool colors")
+	ts.clickButton(t, "#f23645")
+	var got ToolStyle
+	ts.prefs.view(func(p *Prefs) { got = p.Draw.Styles["rect"] })
+	if got.Color == nil || *got.Color != "#f23645" || got.Style.Fill == nil || *got.Style.Fill != "rgba(156, 39, 176, 0.2)" {
+		t.Errorf("the rectangle's remembered style is %+v, %v", got.Color, got.Style.Fill)
+	}
+}

@@ -387,7 +387,7 @@ func (s *Shell) closeDrawSettings(ok bool) {
 		}
 		s.editSteps(steps...)
 		for _, e := range ds.edits {
-			s.rememberStyle(ds.tool, e.key, e.v)
+			s.rememberEdit(ds.orig, id, e.key, e.v)
 		}
 	}
 	s.chart.ClearOverride()

@@ -329,15 +329,14 @@ func (s *Shell) setToolbarStyle(key string, v any) {
 	if i < 0 {
 		return
 	}
-	s.editDrawings(styleLabel(key, s.shown.Drawings[i]), func(list []state.Drawing) []state.Drawing {
+	before := s.shown.Drawings[i]
+	s.editDrawings(styleLabel(key, before), func(list []state.Drawing) []state.Drawing {
 		if i := indexOf(list, id); i >= 0 {
 			list[i] = withStyle(list[i], key, v)
 		}
 		return list
 	})
-	if typ := s.shown.Drawings[i].Type; typ != nil {
-		s.rememberStyle(*typ, key, v)
-	}
+	s.rememberEdit(before, id, key, v)
 	s.endToolbarPreview()
 }
 
