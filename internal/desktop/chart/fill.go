@@ -106,10 +106,15 @@ const stripWidth = 128
 // The pixels are the same as with one path. A strip is cut at whole columns, and a shape on an edge is in
 // the paths on both sides of it. A band only adds a rectangle that is filled from the texture.
 func fillStrips(ops *op.Ops, f *frame, n int, reach float32, across func(i int) (x0, x1 float32), add func(p *clip.Path, i int, left, right float32), bands []theme.Band) {
+	fillStripsOf(stripWidth, ops, f, n, reach, across, add, bands)
+}
+
+// fillStripsOf is fillStrips with strips of that many columns.
+func fillStripsOf(width int, ops *op.Ops, f *frame, n int, reach float32, across func(i int) (x0, x1 float32), add func(p *clip.Path, i int, left, right float32), bands []theme.Band) {
 	from := 0       // the shapes before it end left of the strip
 	var p clip.Path // it is on the heap because of add, so there is one for all strips
-	for left := 0; left < f.plot.Dx(); left += stripWidth {
-		right := min(left+stripWidth, f.plot.Dx())
+	for left := 0; left < f.plot.Dx(); left += width {
+		right := min(left+width, f.plot.Dx())
 		empty := true
 		for i := from; i < n; i++ {
 			x0, x1 := across(i)
@@ -158,9 +163,19 @@ func paintBand(ops *op.Ops, x0, x1 int, b theme.Band) {
 	paint.PaintOp{}.Add(ops)
 }
 
-// fillPieces paints the pieces of lines of this width (see strokePieces).
+// fillPieces paints the pieces of lines of this width (see strokePieces), in strips or, with BatchPaths, as
+// one path.
+//
+// Each path takes about 40 calls from Go to WebGL in a page. And Gio keeps the texture that the stencils of a
+// frame are packed into only while they fit. The strips' heights are others in each frame of a pan, so about
+// every second frame had to have a new one, for which the page waits for the graphics card's process. Beside the
+// rectangles' paths, which are as wide as the plot, those of whole lines fit under each other.
 func fillPieces(ops *op.Ops, f *frame, pieces [][]f32.Point, width float32, bands []theme.Band) {
-	fillStrips(ops, f, len(pieces), width, func(i int) (x0, x1 float32) {
+	strip := stripWidth
+	if f.wholeLines {
+		strip = max(strip, f.plot.Dx())
+	}
+	fillStripsOf(strip, ops, f, len(pieces), width, func(i int) (x0, x1 float32) {
 		x0, x1 = pieces[i][0].X, pieces[i][0].X
 		for _, pt := range pieces[i][1:] {
 			x0, x1 = min(x0, pt.X), max(x1, pt.X)

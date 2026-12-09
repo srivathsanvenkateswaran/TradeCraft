@@ -57,7 +57,7 @@ type Data struct {
 // Chart is the chart widget. The zero value is not usable; call New.
 type Chart struct {
 	Theme Theme
-	// BatchPaths draws each colour's candles and volume bars as one path. Gio then rasterises
+	// BatchPaths draws each colour's candles and volume bars as one path, and each line. Gio then rasterises
 	// the path into a stencil texture as big as its bounds (the whole plot), which costs GPU
 	// memory while the chart moves. When false, each rectangle is its own pixel-aligned
 	// clip.Rect, which Gio draws without a stencil pass. That is the default on the desktop, as it takes

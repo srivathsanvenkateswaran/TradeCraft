@@ -1815,9 +1815,11 @@ func TestStripsDrawLikeOnePath(t *testing.T) {
 // haze of its colour in much of the plot (see strokePieces).
 func TestOverlayLinesLeaveNoHaze(t *testing.T) {
 	for _, th := range []Theme{Dark, Light} {
-		for _, z := range zooms {
-			t.Run(fmt.Sprintf("%s %v", th.Tokens.Name, z), func(t *testing.T) {
+		for k, z := range slices.Concat(zooms, zooms) {
+			whole := k >= len(zooms) // as one path and not in strips
+			t.Run(fmt.Sprintf("%s %v batch=%v", th.Tokens.Name, z, whole), func(t *testing.T) {
 				c := goldenChart(goldenCase{Type: Candles, Theme: th})
+				c.BatchPaths = whole
 				ema := make([]float64, len(c.disp.bars))
 				for i, b := range c.disp.bars {
 					ema[i] = b.Close
