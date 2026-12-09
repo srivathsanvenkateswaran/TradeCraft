@@ -208,3 +208,16 @@ func TestCtrlZOffTheMac(t *testing.T) {
 		t.Errorf("Ctrl+Y didn't redo: %v", got)
 	}
 }
+
+// Under an open menu or dialog the menu bar's Undo doesn't reach the drawings, as ⌘Z doesn't off the Mac.
+func TestTheMenusUndoWaitsForAnOpenPopup(t *testing.T) {
+	ts, _ := drawShell(t)
+	ts.removeDrawing("A")
+	ts.w.Frame()
+	press(t, ts.w, "Main menu")
+	ts.Do(CmdUndo)
+	ts.w.Frame()
+	if got := drawingIDs(ts.savedDrawings("BINANCE:BTCUSDT")); len(got) != 1 {
+		t.Errorf("Undo under the main menu changed the drawings: %v", got)
+	}
+}
