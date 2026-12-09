@@ -2,13 +2,24 @@ package drawings
 
 import "fmt"
 
-// Behaviour is what a tool's file registers: its defaults and, from Task D6 on, how it is drawn and
-// edited. The catalogue says what the toolbar shows; a tool without a Behaviour is listed there but can't
-// be armed, and its saved drawings aren't drawn.
+// Behaviour is what a tool's file registers: its defaults, how it is drawn and how it is edited. The
+// catalogue says what the toolbar shows; a tool without a Behaviour is listed there but can't be armed, and
+// its saved drawings aren't drawn.
 type Behaviour struct {
-	Defaults func() Style // TradingView's defaults for the tool
-	Toolbar  []Control    // the selected drawing's toolbar, left of Settings (PR 5 renders them)
-	Settings []Tab        // the settings dialog's tabs (PR 5 renders them)
+	Defaults func() Style                                                  // TradingView's defaults for the tool
+	Build    func(d *Drawing, sp Space, st Look, out *Scene)               // appends the drawing's scene; Build keeps it in the pane
+	Handles  func(d *Drawing, sp Space, dst []Handle) []Handle             // nil: a round handle on each point
+	Drag     func(d *Drawing, sp Space, h int, to Point, at Pt, mods Mods) // nil: Points[h] = to
+	Move     func(d *Drawing, sp Space, bars, dy float64)                  // nil: every point (Task D7)
+	Finish   func(d *Drawing, sp Space)                                    // nil; called once after the last click
+	Toolbar  []Control                                                     // the selected drawing's toolbar, left of Settings (PR 5 renders them)
+	Settings []Tab                                                         // the settings dialog's tabs (PR 5 renders them)
+}
+
+// Mods is the keys held during a click or a drag that change where a point goes.
+type Mods struct {
+	Shift bool // the constraint to 0°, 45° and 90°
+	Flip  bool // ⌘ on a Mac, Ctrl elsewhere (P): the magnet the other way for this point
 }
 
 // behaviours is the registry, filled by the tool files' init functions.

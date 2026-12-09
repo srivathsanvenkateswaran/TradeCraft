@@ -1,0 +1,233 @@
+package drawings
+
+import "image/color"
+
+// Look is how a drawing is shown in a frame.
+type Look struct {
+	Selected, Hover, Preview bool
+	Dark                     bool    // the theme, for the few colours TradingView gives per theme (a range's label, a Note)
+	LastClose                float64 // the last bar's close, for positions; NaN without one
+	LastIndex                int
+}
+
+// Scene is what a drawing's tool builds for the chart to draw: lines, fills, labels, dots and marks on the
+// axes, in dp in the price pane. The chart draws a scene's fills, then its lines, dots and labels.
+type Scene struct {
+	Lines  []Line
+	Fills  []Fill
+	Labels []Label
+	Dots   []Dot
+	Marks  []Mark
+}
+
+// Reset empties the scene and keeps its memory for the next frame.
+func (s *Scene) Reset() {
+	s.Lines, s.Fills, s.Labels, s.Dots, s.Marks = s.Lines[:0], s.Fills[:0], s.Labels[:0], s.Dots[:0], s.Marks[:0]
+}
+
+// Line is a straight stroke.
+type Line struct {
+	A, B    Pt // inside the pane (ClipSegment)
+	Color   color.NRGBA
+	Width   float64    // dp
+	Dash    Dash       // Dashed and Dotted take the chart's patterns for the width
+	Pattern [2]float64 // on and off in dp when not zero, for the lines TradingView dashes its own way
+	Head    float64    // an arrow head at B of two strokes this long; 0 for none
+	Body    bool       // a press on it is a press on the drawing
+}
+
+// Fill is a filled area.
+type Fill struct {
+	P     []Pt // a convex polygon inside the pane (ClipPoly)
+	Color color.NRGBA
+	Body  bool
+}
+
+// Dot is a filled circle with a ring around it: a Note's point.
+type Dot struct {
+	At          Pt
+	R           float64
+	Color, Ring color.NRGBA
+}
+
+// Align is where a label's point is along one of its sides.
+type Align uint8
+
+const (
+	AlignStart Align = iota
+	AlignMiddle
+	AlignEnd
+)
+
+// Label is text, with or without a box behind it.
+type Label struct {
+	At                          Pt
+	Lines                       []string
+	H, V                        Align // which point of the label is At
+	Color                       color.NRGBA
+	Size                        float64 // sp
+	Box                         bool    // a filled box behind the text
+	BoxFill, BoxLine            color.NRGBA
+	Radius, PadX, PadY, LineGap float64 // dp
+	MinWidth                    float64
+	Angle                       float64 // radians; the text is turned about At
+	Body                        bool
+	Rect                        [4]Pt // where the chart drew it, corners in order; the chart fills this in, Hit reads it
+}
+
+// Mark is something a drawing shows on an axis: a price on the price axis or a time on the time axis.
+type Mark struct {
+	Price, Time float64
+	OnTime      bool
+	Color       color.NRGBA
+	Stay        bool // shown while the drawing isn't selected (measurements 25.4, "Axes")
+}
+
+// Shape is the pointer's shape over a part of a drawing (measurements 25.1).
+type Shape uint8
+
+const (
+	ShapePointer Shape = iota // over a body
+	ShapeDefault              // over a round handle
+	ShapeNS                   // over a square handle on a top or bottom edge
+	ShapeEW                   // over a square handle on a side
+	ShapeText                 // over "Add text"
+)
+
+// Handle is a place a drawing's point or size is dragged by.
+type Handle struct {
+	At     Pt
+	Square bool
+	Shape  Shape
+}
+
+// The handles' sizes in dp (measurements 25.3), which the chart draws them with. A selected drawing's round
+// handle has radius HandleR and a line of HandleLine; a square one is HandleSquare across with corners of
+// HandleSquareRadius. A drawing under the pointer that isn't selected shows them a little larger with a
+// thinner line. The handle under the pointer has a ring around it.
+const (
+	HandleR                = 5.25
+	HandleLine             = 1.5
+	HandleHoverR           = 5.5
+	HandleHoverLine        = 1.0
+	HandleSquare           = 10.5
+	HandleHoverSquare      = 11.0
+	HandleSquareRadius     = 3.0
+	HandleRingR            = 7.5
+	HandleRingLine         = 3.0
+	HandleRingSquare       = 15.0
+	HandleRingSquareRadius = 4.5
+)
+
+// Tolerance is how far from a body or a handle a press still takes it, in dp: the browser's 7 until Task M1
+// has measured TradingView's (overview, decision 15).
+const Tolerance = 7.0
+
+// Build appends d's scene to out through its tool's Behaviour. A drawing that didn't decode, is hidden, or
+// whose tool isn't built adds nothing. Whatever the tool adds is kept inside the pane and free of numbers
+// that aren't finite: a line or fill is clipped to the pane, and anything with a NaN or an infinity, which a
+// log scale gives for a price at or below zero, is left out.
+func Build(d *Drawing, sp Space, st Look, out *Scene) {
+	if d.Info == nil || d.Hidden() {
+		return
+	}
+	b := behaviourOf(d.Info.ID)
+	if b == nil || b.Build == nil {
+		return
+	}
+	from := [5]int{len(out.Lines), len(out.Fills), len(out.Labels), len(out.Dots), len(out.Marks)}
+	b.Build(d, sp, st, out)
+	keepInPane(out, from, sp.Size())
+}
+
+// keepInPane cleans what a tool added to s after the counts in from.
+func keepInPane(s *Scene, from [5]int, size Pt) {
+	lines := s.Lines[:from[0]]
+	for _, l := range s.Lines[from[0]:] {
+		if !finite(l.Width) || !finite(l.Head) || !finite(l.Pattern[0]) || !finite(l.Pattern[1]) {
+			continue
+		}
+		var ok bool
+		if l.A, l.B, ok = ClipSegment(l.A, l.B, size); ok {
+			lines = append(lines, l)
+		}
+	}
+	s.Lines = lines
+
+	fills := s.Fills[:from[1]]
+	for _, f := range s.Fills[from[1]:] {
+		if !inside(f.P, size) {
+			f.P = ClipPoly(nil, f.P, size)
+		}
+		if len(f.P) >= 3 && area(f.P) != 0 {
+			fills = append(fills, f)
+		}
+	}
+	s.Fills = fills
+
+	labels := s.Labels[:from[2]]
+	for _, l := range s.Labels[from[2]:] {
+		if finitePt(l.At) && finite(l.Size) && finite(l.Angle) && finite(l.Radius) && finite(l.PadX) && finite(l.PadY) &&
+			finite(l.LineGap) && finite(l.MinWidth) {
+			labels = append(labels, l)
+		}
+	}
+	s.Labels = labels
+
+	dots := s.Dots[:from[3]]
+	for _, d := range s.Dots[from[3]:] {
+		if finitePt(d.At) && finite(d.R) {
+			dots = append(dots, d)
+		}
+	}
+	s.Dots = dots
+
+	marks := s.Marks[:from[4]]
+	for _, m := range s.Marks[from[4]:] {
+		if m.OnTime && finite(m.Time) || !m.OnTime && finite(m.Price) {
+			marks = append(marks, m)
+		}
+	}
+	s.Marks = marks
+}
+
+// inside is whether p has three corners or more, all finite and inside the pane.
+func inside(p []Pt, size Pt) bool {
+	if len(p) < 3 {
+		return false
+	}
+	for _, q := range p {
+		if !finitePt(q) || q.X < 0 || q.X > size.X || q.Y < 0 || q.Y > size.Y {
+			return false
+		}
+	}
+	return true
+}
+
+// HandlesOf appends d's handles to dst: its tool's, or a round one on each point for a tool without its own.
+// A drawing that didn't decode, is hidden or locked, or whose tool isn't built has none, and neither has a
+// point the space can't place.
+func HandlesOf(d *Drawing, sp Space, dst []Handle) []Handle {
+	if d.Info == nil || d.Hidden() || d.Locked() {
+		return dst
+	}
+	b := behaviourOf(d.Info.ID)
+	if b == nil {
+		return dst
+	}
+	from := len(dst)
+	if b.Handles != nil {
+		dst = b.Handles(d, sp, dst)
+	} else {
+		for _, p := range d.Points {
+			dst = append(dst, Handle{At: Pt{sp.X(p.Time), sp.Y(p.Price)}, Shape: ShapeDefault})
+		}
+	}
+	kept := dst[:from]
+	for _, h := range dst[from:] {
+		if finitePt(h.At) {
+			kept = append(kept, h)
+		}
+	}
+	return kept
+}
