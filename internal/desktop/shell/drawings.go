@@ -154,7 +154,13 @@ func (s *Shell) drawEvents(gtx layout.Context) {
 			})
 		case chart.DrawChanged:
 			gone := false
-			s.editDrawings(e.Label+" "+toolName(e.Drawing), func(list []state.Drawing) []state.Drawing {
+			// The labels of TradingView's stack (measurements 30.6): a body drag is "move drawing(s)"; a
+			// handle's drag "change <name>" (P: its label wasn't read).
+			label := "change " + toolName(e.Drawing)
+			if e.Label == "move" {
+				label = "move drawing(s)"
+			}
+			s.editDrawings(label, func(list []state.Drawing) []state.Drawing {
 				i := indexOf(list, e.ID)
 				if gone = i < 0; gone { // removed elsewhere meanwhile: the drag is dropped
 					return list
@@ -176,7 +182,8 @@ func indexOf(list []state.Drawing, id string) int {
 	return slices.IndexFunc(list, func(d state.Drawing) bool { return id != "" && d.ID != nil && *d.ID == id })
 }
 
-// toolName is the name of d's tool in lower case, for an edit's label: "trendline".
+// toolName is the name of d's tool in lower case, for an edit's label, as TradingView's stack has it
+// ("create trendline", "remove trendline", measurements 30.6).
 func toolName(d state.Drawing) string {
 	if d.Type != nil {
 		if info, ok := drawings.InfoOf(*d.Type); ok {
