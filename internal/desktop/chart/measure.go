@@ -6,18 +6,21 @@ import (
 	"tradecraft/internal/desktop/drawings"
 )
 
-// The transient tools, Measure (measurements 24.6): two presses on the price pane make a box that follows
-// the pointer after the first. Measure's box stays after the second press, until the next press anywhere on
-// the chart. It isn't a drawing: it isn't selected or hit, has no handles, isn't in DrawingEvents but for
-// ToolDone, and is never written. Its points are on bars' middles with y where the pointer is, without the
-// magnet.
+// The transient tools, Measure (measurements 24.6) and Zoom in (24.7, zoombox.go): two presses on the price
+// pane make a box that follows the pointer after the first. Measure's box stays after the second press,
+// until the next press anywhere on the chart; Zoom in's zooms to it and goes. Neither is a drawing: it isn't
+// selected or hit, has no handles, isn't in DrawingEvents but for ToolDone and DrawZoomed, and is never
+// written. Their points are on bars' middles with y where the pointer is, without the magnet.
 
-const measureTool = "tool:measure"
+const (
+	measureTool = "tool:measure"
+	zoomInTool  = "tool:zoomin"
+)
 
 // transient is a transient tool's box.
 type transient struct {
-	tool string // measureTool while there is a box, "" for none
-	set  int    // 1: from a, following the pointer; 2: frozen
+	tool string // measureTool or zoomInTool while there is a box, "" for none
+	set  int    // 1: from a, following the pointer; 2: frozen (Measure only)
 	a, b drawings.Point
 }
 
@@ -29,9 +32,9 @@ func (c *Chart) Measuring() bool {
 
 // transientPress is the part of a press at pos that the transient tools take, which drawPress asks first.
 // A frozen measure goes at any press, which then does what it does otherwise. With no tool armed, ⇧ and a
-// press on the price pane off any drawing start a measure with that press as its first corner. With Measure armed, the
-// press sets a corner. done is whether the press was the transient tools', and then took is
-// whether the chart doesn't pan.
+// press on the price pane off any drawing start a measure with that press as its first corner. With Measure
+// or Zoom in armed, the press sets a corner. done is whether the press was the transient tools', and then
+// took is whether the chart doesn't pan.
 func (c *Chart) transientPress(pos f32.Point, mods drawings.Mods) (took, done bool) {
 	in := &c.drawIn
 	if in.trans.set == 2 {
@@ -44,10 +47,10 @@ func (c *Chart) transientPress(pos f32.Point, mods drawings.Mods) (took, done bo
 		}
 	}
 	tool := in.tool
-	if tool != measureTool {
+	if tool != measureTool && tool != zoomInTool {
 		return false, false
 	}
-	if !c.inPricePlot(pos) { // it starts in the price pane only (overview, decision 17, P)
+	if !c.inPricePlot(pos) { // both start in the price pane only (overview, decision 17, P)
 		return false, true
 	}
 	sp, ok := c.space(&c.last)
@@ -65,8 +68,14 @@ func (c *Chart) transientPress(pos f32.Point, mods drawings.Mods) (took, done bo
 		c.showTransient()
 		return true, true
 	}
-	tr.b, tr.set = p, 2
-	c.showTransient()
+	tr.b = p
+	if tool == zoomInTool {
+		c.zoomToBox(sp, tr.a, tr.b)
+		c.dropTransient(true)
+	} else {
+		tr.set = 2
+		c.showTransient()
+	}
 	in.tool = ""
 	c.emit(DrawingEvent{Act: ToolDone})
 	return true, true

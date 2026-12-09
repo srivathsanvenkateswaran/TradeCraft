@@ -3,6 +3,7 @@ package shell
 import (
 	"gioui.org/io/key"
 
+	"tradecraft/internal/desktop/chart"
 	"tradecraft/internal/desktop/drawings"
 	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/state"
@@ -21,8 +22,13 @@ type undoEntry struct {
 	View    *viewChange       // Task D43 and D67 fill it
 }
 
-// viewChange is a change of the view that can be undone (Tasks D43 and D67).
-type viewChange struct{}
+// viewChange is a change of the view that can be undone (Tasks D43 and D67): the views before and after it,
+// and what it did to the list of zooms to step back from (zoom.go): 1 for a zoom, which added a view, −1 for
+// Zoom out, which took one, 0 for another change.
+type viewChange struct {
+	Before, After chart.ViewState
+	Zooms         int
+}
 
 // pushUndo adds e, and drops what could be redone.
 func (s *Shell) pushUndo(e undoEntry) { s.undos.Push(e) }
@@ -46,6 +52,10 @@ func (s *Shell) step(back bool) bool {
 		}
 		if !ok {
 			return false
+		}
+		if e.View != nil { // the window's view: nothing is written
+			s.applyView(e.View, back)
+			return true
 		}
 		if s.applyEntry(e, back) {
 			if e.Symbol != s.shown.Symbol {

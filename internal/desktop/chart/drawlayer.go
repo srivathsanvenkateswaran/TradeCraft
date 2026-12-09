@@ -42,7 +42,7 @@ type drawLayer struct {
 	preview    drawings.Drawing
 	previewOn  bool
 	previewSet int
-	// trans is Measure's box, while transOn, drawn over everything (measure.go).
+	// trans is Measure's or Zoom in's box, while transOn, drawn over everything (measure.go).
 	trans   drawings.Drawing
 	transOn bool
 	seq     uint64 // goes up with every change of what is drawn that ver doesn't count
@@ -322,7 +322,7 @@ func (c *Chart) drawHandles(sc *sceneCtx) {
 
 // list puts in shown the drawings to draw: the saved ones, with the chart's own copy or else the override in
 // place of the one with its id, then those of the two that no saved drawing has, then the drawing in
-// progress, then Measure's box.
+// progress, then Measure's or Zoom in's box.
 func (d *drawLayer) list() {
 	d.shown = d.shown[:0]
 	ownPlaced, overPlaced := false, false

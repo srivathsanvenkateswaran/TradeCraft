@@ -35,6 +35,7 @@ const (
 	DrawMenu                    // a right click on drawing ID at At (Task D38)
 	DrawText                    // the text of drawing ID is to be typed, in the box Rect (Task D54)
 	ToolDone                    // the tool disarmed itself; the toolbar shows the cursor again
+	DrawZoomed                  // Zoom in's box zoomed the chart from Before to After (zoombox.go)
 )
 
 // DrawingEvent is something the pointer did to the drawings. Positions are device pixels at the chart's
@@ -46,6 +47,8 @@ type DrawingEvent struct {
 	Label   string
 	At      image.Point
 	Rect    image.Rectangle
+	// Before and After are the views of a DrawZoomed.
+	Before, After ViewState
 }
 
 // drawInput is the pointer's state among the drawings.
@@ -64,7 +67,7 @@ type drawInput struct {
 	hoverID     string        // the drawing under the pointer, "" for none
 	hoverHandle int           // the handle of it under the pointer, -1 for its body
 	drag        bodyDrag
-	trans       transient // Measure's box (measure.go)
+	trans       transient // Measure's or Zoom in's box (measure.go)
 }
 
 // bodyDrag is a press on a drawing that can become a drag of its body or of a handle.

@@ -87,6 +87,23 @@ func (s *Stack[T]) Drop() {
 	s.gave = false
 }
 
+// Remove drops every entry for which drop is true, wherever it is, and keeps the others in their order with
+// what can be undone and redone of them: the zoom steps that another symbol's bars make meaningless.
+func (s *Stack[T]) Remove(drop func(T) bool) {
+	kept, done := s.entries[:0], 0
+	for i, e := range s.entries {
+		if drop(e) {
+			continue
+		}
+		if i < s.done {
+			done++
+		}
+		kept = append(kept, e)
+	}
+	clear(s.entries[len(kept):])
+	s.entries, s.done, s.gave = kept, done, false
+}
+
 // Clear empties the stack.
 func (s *Stack[T]) Clear() {
 	clear(s.entries)

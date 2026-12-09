@@ -364,3 +364,201 @@ func TestMeasureWithFingers(t *testing.T) {
 		t.Error("a pinch left a corner")
 	}
 }
+
+// Zoom in and Zoom out (measurements 24.7).
+
+// zoomBox is the scene the layer last built for the zoom box, and false while there is none.
+func zoomBox(c *Chart) (drawings.Scene, bool) { return measured(c) }
+
+// sameView fails unless a and b show the same bars and prices.
+func sameView(t *testing.T, what string, a, b ViewState) {
+	t.Helper()
+	near := func(x, y float64) bool { return math.Abs(x-y) <= 1e-9*math.Max(1, math.Abs(y)) }
+	if !near(a.From, b.From) || !near(a.To, b.To) || a.Auto != b.Auto || a.Mode != b.Mode || a.Inverted != b.Inverted ||
+		!near(a.Prices.Min, b.Prices.Min) || !near(a.Prices.Max, b.Prices.Max) {
+		t.Errorf("%s: the view is %+v, want %+v", what, a, b)
+	}
+}
+
+// After one press the box follows the pointer: a fill rgba(41, 98, 255, 0.3) inside a 1 dp outline
+// rgba(41, 98, 255, 0.8), its sides on the bars' middles and its top and bottom at the pointer.
+func TestZoomBox(t *testing.T) {
+	m := drawMouse(t)
+	c := m.c
+	if !c.ArmTool("tool:zoomin") {
+		t.Fatal("Zoom in didn't arm")
+	}
+	m.pressAt(1900, 100)
+	x, y := m.at(1940, 104)
+	m.hover(x, y+3) // a little under 104
+	s, ok := zoomBox(c)
+	if !ok {
+		t.Fatal("no zoom box")
+	}
+	sp, _ := c.space(&c.last)
+	x0, x1 := sp.X(barTime(c, 1900)), sp.X(barTime(c, 1940))
+	y0, y1 := sp.Y(c.drawIn.trans.b.Price), sp.Y(c.drawIn.trans.a.Price)
+	if want := float64(y+3) / c.last.ratio; math.Abs(y0-want) > 1e-9 {
+		t.Errorf("the box's top is at %v, want the pointer's %v", y0, want)
+	}
+	if len(s.Fills) != 5 || len(s.Lines)+len(s.Labels)+len(s.Marks) != 0 {
+		t.Fatalf("the scene is %+v", s)
+	}
+	if f := s.Fills[0]; f.Color != theme.RGBA(41, 98, 255, 0.3) || f.P[0] != (drawings.Pt{X: x0 + 0.5, Y: y0 + 0.5}) ||
+		f.P[2] != (drawings.Pt{X: x1 - 0.5, Y: y1 - 0.5}) || f.Body {
+		t.Errorf("the fill is %+v", f)
+	}
+	lo, hi := drawings.Pt{X: math.Inf(1), Y: math.Inf(1)}, drawings.Pt{X: math.Inf(-1), Y: math.Inf(-1)}
+	for _, f := range s.Fills[1:] {
+		if f.Color != theme.RGBA(41, 98, 255, 0.8) || f.Body {
+			t.Errorf("an edge is %+v", f)
+		}
+		for _, p := range f.P {
+			lo.X, lo.Y, hi.X, hi.Y = min(lo.X, p.X), min(lo.Y, p.Y), max(hi.X, p.X), max(hi.Y, p.Y)
+		}
+	}
+	if lo != (drawings.Pt{X: x0 - 0.5, Y: y0 - 0.5}) || hi != (drawings.Pt{X: x1 + 0.5, Y: y1 + 0.5}) {
+		t.Errorf("the outline is from %v to %v", lo, hi)
+	}
+}
+
+// The second press zooms to the box: its bars across, its prices up with auto-scale off. One DrawZoomed
+// tells the view before and after, then ToolDone, and the box goes.
+func TestZoomToTheBox(t *testing.T) {
+	m := drawMouse(t)
+	c := m.c
+	before := c.View()
+	c.ArmTool("tool:zoomin")
+	m.pressAt(1950, 100)
+	m.pressAt(1900, 106)
+	v := c.View()
+	if math.Abs(v.From-1900) > 1e-9 || math.Abs(v.To-1950) > 1e-9 || v.Auto {
+		t.Errorf("the view is %+v", v)
+	}
+	if math.Abs(v.Prices.Min-100) > 0.1 || math.Abs(v.Prices.Max-106) > 0.1 {
+		t.Errorf("the prices are %+v", v.Prices)
+	}
+	evs := c.DrawingEvents()
+	if !sameActs(acts(evs), []DrawAct{DrawZoomed, ToolDone}) {
+		t.Fatalf("the events are %v", acts(evs))
+	}
+	sameView(t, "Before", evs[0].Before, before)
+	sameView(t, "After", evs[0].After, v)
+	if _, ok := zoomBox(c); ok || c.Tool() != "" {
+		t.Errorf("after the zoom the tool is %q", c.Tool())
+	}
+	m.frame()
+	if lo, hi := c.view.Visible(); lo != 1900 || hi != 1950 {
+		t.Errorf("the bars in view are %d to %d", lo, hi)
+	}
+	if got := c.last.ps.Range(); math.Abs(got.Min-v.Prices.Min) > 1e-9 || math.Abs(got.Max-v.Prices.Max) > 1e-9 {
+		t.Errorf("the price scale shows %+v", got)
+	}
+}
+
+// A box one bar wide and of no height zooms as far as the chart goes, and SetView of the view before it
+// puts that back exactly.
+func TestATinyZoomBox(t *testing.T) {
+	m := drawMouse(t)
+	c := m.c
+	before := c.View()
+	c.ArmTool("tool:zoomin")
+	m.pressAt(1950, 100)
+	m.pressAt(1950, 100)
+	m.frame()
+	v := c.View()
+	if c.view.Spacing > c.view.Width*0.5+1e-9 || !(v.To > v.From) {
+		t.Errorf("one bar: the spacing is %v of a %v plot, the view %+v", c.view.Spacing, c.view.Width, v)
+	}
+	if lo, hi := c.view.Visible(); lo > 1950 || hi < 1950 {
+		t.Errorf("bar 1950 isn't in view: %d to %d", lo, hi)
+	}
+	if r := v.Prices; !(r.Max > r.Min) || r.Max-r.Min > 1e-6*100 {
+		t.Errorf("the prices are %+v", r)
+	}
+	for _, p := range []float64{v.Prices.Min, v.Prices.Max} {
+		if math.IsNaN(p) || math.IsInf(p, 0) {
+			t.Errorf("a price is %v", p)
+		}
+	}
+	c.SetView(before)
+	m.frame()
+	if after := c.View(); after != before {
+		t.Errorf("the view put back is %+v, want %+v", after, before)
+	}
+}
+
+// SetView of View changes nothing, with auto-scale on and off, on a log scale and upside down.
+func TestViewRoundTrips(t *testing.T) {
+	m := drawMouse(t)
+	c := m.c
+	check := func(what string) {
+		t.Helper()
+		m.frame()
+		v, view := c.View(), c.view
+		c.SetView(v)
+		m.frame()
+		sameView(t, what, c.View(), v)
+		if c.view != view {
+			t.Errorf("%s: the time scale is %+v, was %+v", what, c.view, view)
+		}
+	}
+	check("auto")
+	m.stretchPrice()
+	check("manual")
+	c.SetMode(scale.Log)
+	check("log")
+	c.SetAutoScale(true)
+	c.SetInverted(true)
+	check("inverted")
+	v := c.View()
+	if !v.Inverted || v.Mode != scale.Log || !v.Auto {
+		t.Errorf("the view is %+v", v)
+	}
+}
+
+// Esc after the first press drops the box and disarms.
+func TestEscDropsTheZoomBox(t *testing.T) {
+	m := drawMouse(t)
+	c := m.c
+	before := c.View()
+	c.ArmTool("tool:zoomin")
+	m.pressAt(1900, 100)
+	c.CancelDrawing()
+	m.frame()
+	if _, ok := zoomBox(c); ok || c.Tool() != "" {
+		t.Errorf("after Esc: tool %q", c.Tool())
+	}
+	if c.View() != before {
+		t.Error("the view changed")
+	}
+}
+
+// Zoom in starts in the price pane only (overview, decision 17, P).
+func TestZoomStartsInThePricePaneOnly(t *testing.T) {
+	m := panesMouse(t, func(*Chart) []drawings.Drawing { return nil })
+	c := m.c
+	c.ArmTool("tool:zoomin")
+	r := c.last.panes[0].rect
+	m.click(float32(r.Min.X+200), float32(r.Min.Y+r.Dy()/2))
+	if _, ok := zoomBox(c); ok || c.drawIn.trans.set != 0 {
+		t.Error("a press in the RSI pane started a zoom box")
+	}
+	if c.Tool() != "tool:zoomin" {
+		t.Errorf("the tool is %q", c.Tool())
+	}
+}
+
+// With fingers: two taps zoom.
+func TestZoomWithFingers(t *testing.T) {
+	s := newTouchScreen()
+	c := s.c
+	c.ArmTool("tool:zoomin")
+	s.down(1, 200, 200)
+	s.up(1, 200, 200)
+	s.down(1, 400, 120)
+	s.up(1, 400, 120)
+	if evs := c.DrawingEvents(); !sameActs(acts(evs), []DrawAct{DrawZoomed, ToolDone}) {
+		t.Errorf("the events are %v", acts(evs))
+	}
+}

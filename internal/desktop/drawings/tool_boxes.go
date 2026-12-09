@@ -7,7 +7,7 @@ import (
 
 // The tools drawn as a box between two clicked corners (measurements 25.4): Rectangle, and the three
 // ranges, Price range, Date range and Date and price range, which the browser saves as `measure`; and the
-// transient Measure (24.6), which the chart draws and never saves.
+// transient Measure (24.6) and Zoom in (24.7), which the chart draws and never saves.
 
 func init() {
 	Register("rect", rectBehaviour)
@@ -15,6 +15,8 @@ func init() {
 	Register("daterange", rangeBehaviour(false, true, true))
 	Register("measure", rangeBehaviour(true, true, false))
 	Register("tool:measure", measureBehaviour)
+	Register("tool:zoomin", zoomBehaviour)
+	Register("tool:zoomout", Behaviour{}) // a click on its button steps back; nothing is drawn
 }
 
 // box is the two saved points as a box on screen: its corners in the order top left, top right, bottom
@@ -329,6 +331,29 @@ var measureBehaviour = Behaviour{
 	Build: func(d *Drawing, sp Space, _ Look, out *Scene) {
 		a, b := d.Points[0], d.Points[1]
 		rangeScene(a, b, sp, measureLook(b.Price < a.Price), out)
+	},
+	Handles: func(_ *Drawing, _ Space, dst []Handle) []Handle { return dst },
+}
+
+// zoomBehaviour draws Zoom in's box from its two points, which the chart keeps (24.7, the same in both
+// themes): a fill rgba(41, 98, 255, 0.3) inside a 1 dp line rgba(41, 98, 255, 0.8) on its edges, as
+// fillRect and strokeRect draw them. The line is four fills that don't overlap, so that no part of it is
+// blended twice, and the fill is inside it. Nothing of it is a body.
+var zoomBehaviour = Behaviour{
+	Build: func(d *Drawing, sp Space, _ Look, out *Scene) {
+		b := boxOf(d, sp)
+		x0, y0, x1, y1 := b.C[0].X, b.C[0].Y, b.C[2].X, b.C[2].Y
+		rect := func(l, t, r, bt float64, c color.NRGBA) Fill {
+			return Fill{P: []Pt{{l, t}, {r, t}, {r, bt}, {l, bt}}, Color: c}
+		}
+		const h = 0.5 // half the line
+		line := color.NRGBA{41, 98, 255, 204}
+		out.Fills = append(out.Fills,
+			rect(x0+h, y0+h, x1-h, y1-h, color.NRGBA{41, 98, 255, 77}), // 0.3
+			rect(x0-h, y0-h, x1+h, y0+h, line),
+			rect(x0-h, y1-h, x1+h, y1+h, line),
+			rect(x0-h, y0+h, x0+h, y1-h, line),
+			rect(x1-h, y0+h, x1+h, y1-h, line))
 	},
 	Handles: func(_ *Drawing, _ Space, dst []Handle) []Handle { return dst },
 }

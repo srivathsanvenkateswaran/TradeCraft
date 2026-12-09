@@ -23,7 +23,8 @@ type drawState struct {
 	// while another symbol's bars are on the chart), and as their JSON.
 	given      bool
 	forSym, as string
-	toolActs   map[string]toolAction
+	toolActs   map[string]toolAction // the buttons' own actions where a test sets them; else toolAction's
+	zooms      []chart.ViewState     // the views before each zoom, for Zoom out (zoom.go)
 }
 
 // toolAction is what a column button does for a tool that isn't in a group, when that isn't arming it: its
@@ -143,6 +144,8 @@ func (s *Shell) drawEvents(gtx layout.Context) {
 			}
 		case chart.DrawErased:
 			s.removeDrawing(e.ID)
+		case chart.DrawZoomed:
+			s.zoomed(e)
 		}
 	}
 }
@@ -227,7 +230,7 @@ func (s *Shell) toolShown(id string) bool {
 	if !drawings.Built(id) {
 		return false
 	}
-	if a, ok := s.draw.toolActs[id]; ok && a.Shown != nil {
+	if a, ok := s.toolAction(id); ok && a.Shown != nil {
 		return a.Shown()
 	}
 	return true
@@ -235,17 +238,32 @@ func (s *Shell) toolShown(id string) bool {
 
 // useTool is the click on that button: its action, or else arming the tool.
 func (s *Shell) useTool(id string) {
-	if a, ok := s.draw.toolActs[id]; ok && a.Use != nil {
+	if a, ok := s.toolAction(id); ok && a.Use != nil {
 		a.Use()
 		return
 	}
 	s.armTool(id)
 }
 
+// toolAction is the own action of the button of tool id, if it has one: Zoom out's (zoom.go).
+func (s *Shell) toolAction(id string) (toolAction, bool) {
+	if a, ok := s.draw.toolActs[id]; ok {
+		return a, true
+	}
+	if id == zoomOutTool {
+		return s.zoomOutAction(), true
+	}
+	return toolAction{}, false
+}
+
 // dropDrawingInProgress drops the drawing in progress, and a drag, before the chart shows another symbol,
-// interval or type; the tool stays armed (overview, decision 18).
+// interval or type; the tool stays armed (overview, decision 18). Another symbol or interval forgets the
+// zooms too.
 func (s *Shell) dropDrawingInProgress(v, old view) {
 	if v.Symbol != old.Symbol || v.TF != old.TF || v.Type != old.Type {
 		s.chart.DropDrawing()
+	}
+	if v.Symbol != old.Symbol || v.TF != old.TF {
+		s.forgetZooms()
 	}
 }

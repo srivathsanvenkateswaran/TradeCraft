@@ -452,6 +452,64 @@ func (c *Chart) SetAutoScale(on bool) {
 // AutoScale is whether the price scale fits the bars in view.
 func (c *Chart) AutoScale() bool { return c.auto }
 
+// ViewState is what the chart shows: the bars across and the prices up, and how the price scale is set. Zoom
+// in keeps the one before each zoom, so that Zoom out and undo can put it back.
+type ViewState struct {
+	From, To float64     // logical bars at the plot's left and right edges
+	Auto     bool        // the price scale fits the bars in view
+	Prices   scale.Range // in the units of Mode: what is on screen, which SetView shows while Auto is off
+	Mode     scale.Mode
+	Inverted bool
+	// log is the formula Prices is in on a log scale. spacing and offset are the time scale itself, which
+	// SetView puts back exactly: the plot's width changes with the price axis' labels, and a zoom's undo
+	// must come back to the same bars. Without them (0) SetView goes by From and To.
+	log             scale.LogFormula
+	spacing, offset float64
+}
+
+// View is what the chart shows now. Before the chart has laid out its bars it has no bars or prices.
+func (c *Chart) View() ViewState {
+	v := ViewState{Auto: c.auto, Mode: c.mode, Inverted: c.inverted}
+	if !c.ready() || c.view.Width <= 0 {
+		return v
+	}
+	v.From, v.To = c.view.Logical()
+	v.spacing, v.offset = c.view.Spacing, c.view.RightOffset
+	switch {
+	case c.manual != nil:
+		v.Prices, v.log = *c.manual, c.manualLog
+	case c.lastOK:
+		v.Prices, v.log = c.last.ps.Range(), c.last.ps.Conv.Log
+	}
+	return v
+}
+
+// SetView shows v: its mode and way up, its bars, and its prices with auto-scale off, or auto-scale on.
+// A view that View gave keeps its bar spacing and the room right of the last bar, as a resize of the window
+// does; one made from From and To alone fits those bars into the plot. Either is kept within the chart's
+// limits (at least two bars across, the bars in reach).
+func (c *Chart) SetView(v ViewState) {
+	c.SetMode(v.Mode)
+	c.SetInverted(v.Inverted)
+	if c.ready() && c.view.Width > 0 {
+		if v.spacing > 0 {
+			c.view.Spacing, c.view.RightOffset = v.spacing, v.offset
+			c.view.SetWidth(c.view.Width) // the limits, for bars that came since
+		} else if v.To >= v.From {
+			c.view.SetLogicalRange(v.From, v.To)
+		}
+	}
+	if v.Auto {
+		c.SetAutoScale(true)
+		return
+	}
+	if c.drag.axis == &c.priceAxis {
+		c.drag = axisDrag{} // it has the old range
+	}
+	r := v.Prices
+	c.auto, c.manual, c.manualLog = false, &r, v.log
+}
+
 // freeze keeps f's price range as the manual one, if it is in the units of the mode.
 func (c *Chart) freeze(f *frame) {
 	if f.ps.Conv.Mode == c.mode {
