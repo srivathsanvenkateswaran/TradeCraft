@@ -8,7 +8,7 @@ import (
 // The golden images of the drawings in the window (golden_draw_test.go has their poses).
 func init() {
 	addGoldenScenes(
-		"undo", // after a Trendline was drawn: the header with Undo enabled, the pointer rested on it and its tooltip
+		"undo",    // after a Trendline was drawn: the header with Undo enabled, the pointer rested on it and its tooltip
 		"textbox", // a Text just placed: its box on the chart, empty, with "Add text" and the caret
 	)
 }
