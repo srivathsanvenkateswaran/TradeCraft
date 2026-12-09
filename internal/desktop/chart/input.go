@@ -141,9 +141,13 @@ func (c *Chart) handleInput(gtx layout.Context) {
 			continue
 		}
 		ready := c.ready() && r > 0
+		mods := modsOf(e.Modifiers)
 		switch e.Kind {
 		case pointer.Press:
 			c.hover, c.hovering = e.Position, true
+			if startsDrag(e) && c.drawPress(e.Position, mods) {
+				break // a point or a drawing, not a pan
+			}
 			// While the chart waits for a pick the press pans as always, and is a pick if it is let go
 			// where it was.
 			c.pick.pressed = c.pick.on && startsDrag(e) && ready && c.inPlot(e.Position)
@@ -152,14 +156,21 @@ func (c *Chart) handleInput(gtx layout.Context) {
 				c.dragging, c.dragPane, c.dragPos = true, c.last.paneAt(e.Position.Y), e.Position
 			}
 		case pointer.Drag:
+			if c.drawDrag(e.Position, mods) {
+				c.hover, c.hovering = e.Position, true
+				break
+			}
 			if c.dragging && ready {
 				c.dragPlot(c.dragPane, c.dragPos, e.Position, r)
 			}
 			c.dragPos = e.Position
 			c.hover, c.hovering = e.Position, true
 		case pointer.Release:
-			c.dragging = false
 			c.hover = e.Position
+			if c.drawRelease(e.Position, mods) {
+				break
+			}
+			c.dragging = false
 			c.releasePick(e.Position, r)
 		case pointer.Leave:
 			// A drag goes on outside the chart.
@@ -170,8 +181,10 @@ func (c *Chart) handleInput(gtx layout.Context) {
 			c.dragging, c.hovering, c.heldKey = false, false, ""
 			c.fingers, c.pair = c.fingers[:0], pair{}
 			c.pick.pressed = false
+			c.drawCancel()
 		case pointer.Move, pointer.Enter:
 			c.hover, c.hovering = e.Position, true
+			c.drawMove(e.Position, mods)
 		case pointer.Scroll:
 			c.hover, c.hovering = e.Position, true
 			c.scroll(e, r)

@@ -188,7 +188,10 @@ type Chart struct {
 
 	dashImages map[dashKey]paint.ImageOp // see fillDashes
 
-	draw drawLayer // the drawings (space.go)
+	draw   drawLayer // the drawings (drawlayer.go)
+	drawIn drawInput // what the pointer does to them (draw_input.go)
+	// NewID makes the id of a new drawing. The shell sets it; without it the chart places nothing.
+	NewID func() string
 
 	// The indicator panes' buffers, which frames share (see compute).
 	paneBuf  []paneFrame

@@ -14,9 +14,10 @@ const leastSpread = 10
 
 // finger is one that was put on a pane's plot and is still down.
 type finger struct {
-	id   pointer.ID
-	pos  f32.Point // in the chart's local device pixels
-	pane int       // numbered as frame.paneAt
+	id    pointer.ID
+	pos   f32.Point // in the chart's local device pixels
+	pane  int       // numbered as frame.paneAt
+	draws bool      // it sets a drawing's point or drags a drawing, and doesn't pan
 }
 
 // pair is what the first two fingers started from. The zero value is before their first move.
@@ -40,7 +41,12 @@ func (c *Chart) touch(e pointer.Event, r float64) {
 		if i >= 0 || !c.inPlot(e.Position) {
 			return
 		}
-		c.fingers = append(c.fingers, finger{e.PointerID, e.Position, c.last.paneAt(e.Position.Y)})
+		// The first finger can be a press on the drawings, as the mouse's button.
+		draws := len(c.fingers) == 0 && c.drawPress(e.Position, modsOf(e.Modifiers))
+		c.fingers = append(c.fingers, finger{e.PointerID, e.Position, c.last.paneAt(e.Position.Y), draws})
+		if draws {
+			return
+		}
 		c.pick.pressed = c.pick.on && ready && len(c.fingers) == 1
 		c.pick.at = e.Position
 	case pointer.Drag:
@@ -48,6 +54,14 @@ func (c *Chart) touch(e pointer.Event, r float64) {
 			return
 		}
 		f := &c.fingers[i]
+		if f.draws {
+			f.pos = e.Position
+			c.drawDrag(e.Position, modsOf(e.Modifiers))
+			return
+		}
+		if c.fingers[0].draws {
+			return // the first finger is on a drawing: the others wait
+		}
 		from := f.pos
 		if ready && len(c.fingers) > 1 && c.pair == (pair{}) {
 			x, spread := c.grip(r)
@@ -70,6 +84,9 @@ func (c *Chart) touch(e pointer.Event, r float64) {
 	case pointer.Release:
 		if i < 0 {
 			return
+		}
+		if c.fingers[i].draws {
+			c.drawRelease(e.Position, modsOf(e.Modifiers))
 		}
 		c.fingers = slices.Delete(c.fingers, i, i+1)
 		if i < 2 {

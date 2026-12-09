@@ -35,7 +35,13 @@ type drawLayer struct {
 	set    bool               // whether SetDrawings was called
 	over   drawings.Drawing   // the override, while overOn
 	overOn bool
-	seq    uint64 // goes up with every Override and ClearOverride
+	own    drawings.Drawing // the chart's own copy, while ownOn: a drawing it placed or one being dragged
+	ownOn  bool
+	// preview is the drawing in progress, while previewOn, of which previewSet points are set.
+	preview    drawings.Drawing
+	previewOn  bool
+	previewSet int
+	seq        uint64 // goes up with every change of what is drawn that ver doesn't count
 
 	shown  []*drawings.Drawing // what the last build drew: saved, with the override in its place or after them
 	scenes []drawings.Scene    // their scenes, kept for the next build and for hit testing
@@ -67,6 +73,15 @@ func (c *Chart) SetDrawings(ds []drawings.Drawing, ver uint64) {
 	}
 	d.saved = append(d.saved[:0], ds...)
 	d.ver, d.set = ver, true
+	if d.ownOn {
+		for i := range d.saved {
+			if d.saved[i].ID() == d.own.ID() { // the state has it now
+				d.own, d.ownOn = drawings.Drawing{}, false
+				d.seq++
+				break
+			}
+		}
+	}
 	c.setReach()
 }
 
@@ -107,11 +122,14 @@ func (c *Chart) setReach() {
 	if d.overOn {
 		add(&d.over)
 	}
+	if d.ownOn {
+		add(&d.own)
+	}
 	d.reach = reach
 }
 
 // hasDrawings is whether there is anything for the layer to draw.
-func (d *drawLayer) hasDrawings() bool { return len(d.saved) > 0 || d.overOn }
+func (d *drawLayer) hasDrawings() bool { return len(d.saved) > 0 || d.overOn || d.ownOn || d.previewOn }
 
 // addDrawings adds the layer for the frame in c.last to gtx.Ops, after the body, recording it again if
 // something it shows changed. A chart without drawings adds nothing.
@@ -149,6 +167,9 @@ func (c *Chart) buildDrawings(gtx layout.Context) {
 		look.LastClose = c.disp.bars[f.lineIdx].Close
 	}
 	sc := sceneCtx{c: c, gtx: rec, ratio: f.ratio, pw: float32(f.plot.Dx()), ph: float32(f.plot.Dy())}
+	if c.drawIn.mode.HideAll {
+		d.shown = d.shown[:0]
+	}
 	d.scenes = resize(d.scenes, len(d.shown))
 	for i, dr := range d.shown {
 		s := &d.scenes[i]
@@ -162,19 +183,30 @@ func (c *Chart) buildDrawings(gtx layout.Context) {
 	sc.flush()
 }
 
-// list puts in shown the drawings to draw: the saved ones, with the override in place of the one with its id
-// or after them.
+// list puts in shown the drawings to draw: the saved ones, with the chart's own copy or else the override in
+// place of the one with its id, then those of the two that no saved drawing has, then the drawing in
+// progress.
 func (d *drawLayer) list() {
 	d.shown = d.shown[:0]
-	placed := false
+	ownPlaced, overPlaced := false, false
 	for i := range d.saved {
 		dr := &d.saved[i]
-		if d.overOn && !placed && dr.ID() != "" && dr.ID() == d.over.ID() {
-			dr, placed = &d.over, true
+		switch id := dr.ID(); {
+		case id == "":
+		case d.ownOn && !ownPlaced && id == d.own.ID():
+			dr, ownPlaced = &d.own, true
+		case d.overOn && !overPlaced && id == d.over.ID():
+			dr, overPlaced = &d.over, true
 		}
 		d.shown = append(d.shown, dr)
 	}
-	if d.overOn && !placed {
+	if d.ownOn && !ownPlaced {
+		d.shown = append(d.shown, &d.own)
+	}
+	if d.overOn && !overPlaced && !(d.ownOn && d.own.ID() == d.over.ID()) {
 		d.shown = append(d.shown, &d.over)
+	}
+	if d.previewOn {
+		d.shown = append(d.shown, &d.preview)
 	}
 }
