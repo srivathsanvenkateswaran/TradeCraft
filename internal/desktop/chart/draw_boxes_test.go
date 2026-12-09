@@ -1,6 +1,7 @@
 package chart
 
 import (
+	"image/color"
 	"math"
 	"strconv"
 	"strings"
@@ -18,9 +19,9 @@ import (
 	"tradecraft/internal/state"
 )
 
-// A translucent fill is drawn in the colour that looks, over the pane and over the candles, as close as a
-// linear blend can to the browser's blend of it (theme.ForBlendOver): a Rectangle's purple at 0.2 tints the
-// candles in it as TradingView's does. An opaque one is as it is.
+// A translucent fill under the series is drawn in the colour that looks, over the pane, as the browser's
+// blend of it does (theme.ForLinearBlend): the candles are drawn over it (measurements 30.11). An opaque one
+// is as it is.
 func TestAFillIsBlendedAsABrowserDoes(t *testing.T) {
 	translucent := withAlpha(red, 51)
 	c := sceneChart(t, 1, func(out *drawings.Scene) {
@@ -32,7 +33,7 @@ func TestAFillIsBlendedAsABrowserDoes(t *testing.T) {
 	if len(fills) != 2 {
 		t.Fatalf("%d fills", len(fills))
 	}
-	if want := theme.ForBlendOver(translucent, c.Theme.Bg, c.Theme.Up, c.Theme.Down); fills[0].col != want || want == translucent {
+	if want := theme.ForLinearBlend(translucent, c.Theme.Bg); fills[0].col != want || want == translucent {
 		t.Errorf("the translucent fill is %v, want %v", fills[0].col, want)
 	}
 	if fills[1].col != red {
@@ -129,14 +130,23 @@ func TestShiftPressStartsAMeasure(t *testing.T) {
 	if _, ok := measured(c); !ok || c.Tool() != "" {
 		t.Errorf("the second press: tool %q", c.Tool())
 	}
-	// On a drawing the press is the drawing's, which a handle's drag with ⇧ needs (P: not tried).
+	// On a drawing too: the drawing isn't taken or moved (the comparison of PR 6 with TradingView, item 5).
 	c.DrawingEvents()
-	c.SetDrawings([]drawings.Drawing{trend(t, "a", barTime(c, 1900), 101, barTime(c, 1990), 101, blue())}, 1)
+	line := trend(t, "a", barTime(c, 1900), 101, barTime(c, 1990), 101, blue())
+	c.SetDrawings([]drawings.Drawing{line}, 1)
 	m.frame()
-	m.pressAt(1990, 90) // the measure goes
-	m.shiftPressAt(1940, 101)
-	if sel, _ := c.Selected(); c.Measuring() || c.MeasureShown() || sel != "a" {
+	m.pressAt(1990, 104) // the measure goes
+	x, y := m.at(1940, 101)
+	m.sendMods(pointer.Press, pointer.ButtonPrimary, x, y, key.ModShift)
+	m.sendMods(pointer.Move, pointer.ButtonPrimary, x+30, y-20, key.ModShift)
+	m.sendMods(pointer.Release, 0, x+30, y-20, key.ModShift)
+	if sel, _ := c.Selected(); !c.Measuring() || !c.MeasureShown() || sel != "" {
 		t.Errorf("⇧ and a press on a line: measuring %v, %q selected", c.Measuring(), sel)
+	}
+	for _, e := range c.DrawingEvents() {
+		if e.Act == DrawChanged {
+			t.Error("the line moved")
+		}
 	}
 	// Over an indicator's pane or the axes it doesn't start (overview, decision 17).
 	c2 := drawMouse(t)
@@ -231,7 +241,7 @@ func TestMeasureLabelWidth(t *testing.T) {
 	gtx := c.gtx()
 	widest := 0.0
 	for _, line := range s.Labels[0].Lines {
-		widest = max(widest, float64(c.label(gtx, new(op.Ops), line, 12, red, font.Normal).Size.X)/c.last.ratio)
+		widest = max(widest, float64(c.draw.textCache.get(c, gtx, line, 12, red).dims.Size.X)/c.last.ratio)
 	}
 	r = s.Labels[0].Rect
 	if w := r[1].X - r[0].X; math.Abs(w-(widest+18)) > 1 {
@@ -271,7 +281,7 @@ func TestMeasureMarksTheAxes(t *testing.T) {
 	}
 }
 
-// Esc while armed disarms; after the first press it removes the box too.
+// Esc while armed disarms; after the first press it removes the box too, and it removes a fixed one.
 func TestEscWhileMeasuring(t *testing.T) {
 	m := drawMouse(t)
 	c := m.c
@@ -287,6 +297,17 @@ func TestEscWhileMeasuring(t *testing.T) {
 	m.frame()
 	if _, ok := measured(c); ok || c.Measuring() || c.MeasureShown() || c.Tool() != "" {
 		t.Errorf("Esc after a press: measuring %v, tool %q", c.Measuring(), c.Tool())
+	}
+	// A fixed one goes too (the comparison of PR 6 with TradingView, item 4).
+	c.ArmTool("tool:measure")
+	m.pressAt(1900, 100)
+	m.pressAt(1950, 106)
+	if !c.CancelDrawing() || c.MeasureShown() {
+		t.Error("Esc left the fixed measure")
+	}
+	m.frame()
+	if _, ok := measured(c); ok {
+		t.Error("the fixed measure is still drawn")
 	}
 }
 
@@ -746,5 +767,279 @@ func TestManyLabelsStayLaidOut(t *testing.T) {
 	m.frame()
 	if got := c.draw.textCache.laidOut - laid; got != 0 {
 		t.Errorf("the second build laid out %d lines again", got)
+	}
+}
+
+// Saved drawings are drawn under the volume and the candles, in the body between the grid and the volume;
+// the selected one, the one under the pointer, the one being placed and Measure are drawn over everything
+// (measurements 30.11).
+func TestDrawingsAreUnderTheSeriesButTheSelected(t *testing.T) {
+	m := drawMouse(t)
+	c := m.c
+	rect := func(id string, i0, i1 int) drawings.Drawing {
+		d, ok := drawings.Decode(state.Drawing{ID: new(id), Type: new("rect"), Color: new("#9c27b0"),
+			Points: []state.Point{{Time: new(barTime(c, i0)), Price: new(100.0)}, {Time: new(barTime(c, i1)), Price: new(104.0)}}})
+		if !ok {
+			t.Fatal(id)
+		}
+		return d
+	}
+	c.SetDrawings([]drawings.Drawing{rect("a", 1900, 1920), rect("b", 1940, 1960)}, 1)
+	m.frame()
+	over := func() map[color.NRGBA][2]int { // per colour: shapes under, shapes over
+		out := map[color.NRGBA][2]int{}
+		for _, s := range c.draw.shapes {
+			n := out[s.col]
+			if s.over {
+				n[1]++
+			} else {
+				n[0]++
+			}
+			out[s.col] = n
+		}
+		return out
+	}
+	purple := theme.Hex("#9c27b0")
+	if n := over()[purple]; n[0] == 0 || n[1] != 0 {
+		t.Errorf("nothing selected: the outlines have %d shapes under and %d over", n[0], n[1])
+	}
+	c.Select("a")
+	m.frame()
+	if n := over()[purple]; n[0] == 0 || n[1] == 0 {
+		t.Errorf("a selected: %d shapes under and %d over, want b's under and a's over", n[0], n[1])
+	}
+	if len(shapesOf(c, shapeHandle)) == 0 || !shapesOf(c, shapeHandle)[0].over {
+		t.Error("the handles aren't over")
+	}
+	c.Select("")
+	x, y := m.at(1950, 104) // on b's top side
+	m.hover(x, y)
+	if n := over()[purple]; n[0] == 0 || n[1] == 0 {
+		t.Errorf("b under the pointer: %d shapes under and %d over", n[0], n[1])
+	}
+	m.hover(5, 5)
+	c.ArmTool("tool:measure")
+	m.pressAt(1900, 101)
+	m.pressAt(1950, 103)
+	for _, s := range c.draw.shapes {
+		if s.col == measureArrow && !s.over {
+			t.Error("Measure's arrows are under")
+		}
+	}
+	if c.draw.underCall == (op.CallOp{}) || c.draw.overCall == (op.CallOp{}) {
+		t.Error("the layer has no under or no over recording")
+	}
+}
+
+// A fill drawn over the series, as Measure's, is exact over the pane and is painted a second time over the
+// candles inside it, in theme.ForLinearBlendOn's colour for each candle colour, clipped to them: it tints
+// them as the canvas does. A saved box under the series has no second paint.
+func TestAFillOverTheSeriesTintsTheCandles(t *testing.T) {
+	m := drawMouse(t)
+	c := m.c
+	c.ArmTool("tool:measure")
+	m.pressAt(1900, 101)
+	m.pressAt(1950, 106)
+	fill := theme.RGBA(41, 98, 255, 0.2)
+	var got []color.NRGBA
+	for _, s := range shapesOf(c, shapeFill) {
+		got = append(got, s.col)
+	}
+	// testBars' candles all rise (each closes over its open), so there is one second paint for the candles,
+	// the rising one's, and maybe one for the rising volume's columns (TestAFillOverTheSeriesTintsTheVolume).
+	want := []color.NRGBA{theme.ForLinearBlend(fill, c.Theme.Bg), theme.ForLinearBlendOn(fill, c.Theme.Bg, c.Theme.Up)}
+	if len(got) < 2 || got[0] != want[0] || got[1] != want[1] {
+		t.Errorf("Measure's fills are %v, want %v", got, want)
+	}
+	for _, s := range shapesOf(c, shapeFill)[1:] {
+		if !s.over || s.contours == 0 {
+			t.Errorf("a second paint is %+v", s)
+		}
+	}
+
+	c.CancelDrawing()
+	m.pressAt(1990, 104) // the measure goes
+	d, _ := drawings.Decode(state.Drawing{ID: new("r"), Type: new("pricerange"), Color: new("#2962ff"),
+		Points: []state.Point{{Time: new(barTime(c, 1900)), Price: new(101.0)}, {Time: new(barTime(c, 1950)), Price: new(106.0)}}})
+	c.SetDrawings([]drawings.Drawing{d}, 2)
+	m.frame()
+	if fills := shapesOf(c, shapeFill); len(fills) != 1 || fills[0].over {
+		t.Errorf("a saved range's fills are %+v", fills)
+	}
+}
+
+// Over a selected Rectangle's corner handles the cursor is a diagonal resize: nwse on the top left and the
+// bottom right, nesw on the others (the comparison of PR 6 with TradingView, item 6).
+func TestARectanglesCornerCursors(t *testing.T) {
+	m := drawMouse(t)
+	c := m.c
+	d, _ := drawings.Decode(state.Drawing{ID: new("r"), Type: new("rect"), Color: new("#9c27b0"),
+		Points: []state.Point{{Time: new(barTime(c, 1900)), Price: new(101.0)}, {Time: new(barTime(c, 1950)), Price: new(106.0)}}})
+	c.SetDrawings([]drawings.Drawing{d}, 1)
+	c.Select("r")
+	m.frame()
+	for _, k := range []struct {
+		i    int
+		p    float64
+		want pointer.Cursor
+	}{{1900, 106, pointer.CursorNorthWestSouthEastResize}, {1950, 101, pointer.CursorNorthWestSouthEastResize},
+		{1950, 106, pointer.CursorNorthEastSouthWestResize}, {1900, 101, pointer.CursorNorthEastSouthWestResize}} {
+		x, y := m.at(k.i, k.p)
+		m.hover(x, y)
+		if got := c.drawCursor(); got != k.want {
+			t.Errorf("at bar %d, %v: the cursor is %v, want %v", k.i, k.p, got, k.want)
+		}
+	}
+}
+
+// A drawing's label writes its digits in equal cells, as TradingView's do (the comparison of PR 6, item 7):
+// "111" is as wide as "000", and a number with ones is wider than Inter writes it.
+func TestALabelsDigitsAreEqualWidth(t *testing.T) {
+	c := testChart()
+	gtx := c.gtx()
+	get := func(s string) int { return c.draw.textCache.get(c, gtx, s, 12, red).dims.Size.X }
+	if ones, zeros := get("111"), get("000"); ones != zeros {
+		t.Errorf("111 is %d px wide, 000 %d", ones, zeros)
+	}
+	s := "11,558.55 (19.99%) 1,155,855"
+	if figures, plain := get(s), c.label(gtx, new(op.Ops), s, 12, red, font.Normal).Size.X; figures <= plain {
+		t.Errorf("%q is %d px wide in figures, %d as Inter writes it", s, figures, plain)
+	}
+}
+
+// A label's lines have the middle of their em box half a dp under the middle of their rows, as TradingView's
+// text with its middle baseline: Measure's first line 15.5 dp under the label's top and the next ones 20
+// apart (measurements 24.6), a range's one line 13 under the top of its 25 dp box (the comparison of PR 6,
+// item 11: TradingView's text was a pixel lower than ours).
+func TestALabelsLinesMiddles(t *testing.T) {
+	measure := drawings.Label{PadY: 9, LineGap: 20}
+	for i, want := range []float64{15.5, 35.5, 55.5} {
+		if got := lineMiddle(&measure, i, 12); got != want {
+			t.Errorf("Measure's line %d: %v dp under the top, want %v", i, got, want)
+		}
+	}
+	if got := lineMiddle(&drawings.Label{PadY: 6.5, LineGap: 20}, 0, 12); got != 13 {
+		t.Errorf("a range's line: %v dp under the top, want 13", got)
+	}
+}
+
+// The frame that places a drawing builds the layer once, after it has found what is under the pointer: the
+// review's case, a Trendline whose ⇧-click lands on a Rectangle's top side, so that the Rectangle comes under
+// the pointer and goes over the series. A second build in that frame, after the body had added the first
+// one's part under the series, left the frame without its drawings and all after them.
+func TestAPlacementOnAnotherDrawingBuildsTheLayerOnce(t *testing.T) {
+	m := drawMouse(t)
+	c := m.c
+	a, _ := drawings.Decode(state.Drawing{ID: new("a"), Type: new("rect"), Color: new("#9c27b0"),
+		Points: []state.Point{{Time: new(barTime(c, 1900)), Price: new(100.0)}, {Time: new(barTime(c, 1960)), Price: new(110.0)}}})
+	c.SetDrawings([]drawings.Drawing{a}, 1)
+	m.frame()
+	c.ArmTool("trend")
+	m.pressAt(1920, 102)
+	x, y := m.at(1950, 110) // a's top side
+	m.sendMods(pointer.Press, pointer.ButtonPrimary, x, y, key.ModShift)
+	builds := c.DrawingBuilds()
+	m.sendMods(pointer.Release, 0, x, y, key.ModShift)
+	if n := c.DrawingBuilds() - builds; n != 1 {
+		t.Errorf("the frame of the release built the layer %d times", n)
+	}
+	if c.drawIn.hoverID != "a" {
+		t.Fatalf("under the pointer is %q, want a", c.drawIn.hoverID)
+	}
+	if k := (layerKey{c.bodyKey, c.draw.ver, c.draw.seq}); !c.draw.ok || c.draw.key != k {
+		t.Error("the frame's layer isn't the one for what it shows")
+	}
+	over := 0
+	for _, s := range shapesOf(c, shapeLine) {
+		if s.col == theme.Hex("#9c27b0") && s.over {
+			over++
+		}
+	}
+	if over == 0 {
+		t.Error("the Rectangle under the pointer isn't drawn over the series")
+	}
+	// The next frame builds nothing.
+	builds = c.DrawingBuilds()
+	m.frame()
+	if c.DrawingBuilds() != builds {
+		t.Error("the next frame built the layer again")
+	}
+}
+
+// The candles' regions under an over-the-series fill are what each colour finally covers as the body paints
+// its groups (rising bodies, falling bodies, the rising parts over falling ones, the borders): no pixel in
+// two, so none is tinted twice (the re-review's N2), and together they are what the groups cover.
+func TestCandleRegionsDontOverlap(t *testing.T) {
+	groups := []rectGroup{
+		{rs: []rect{{0, 0, 10, 10}}, col: 1},  // a rising body
+		{rs: []rect{{5, 0, 15, 10}}, col: 2},  // a falling one over its right half
+		{rs: []rect{{5, 2, 8, 6}}, col: 1},    // the rising part over the falling one
+		{rs: []rect{{14, 0, 16, 10}}, col: 1}, // a rising border over the falling body's edge
+	}
+	regions := finalRegions(groups, rect{0, 0, 100, 100})
+	area := func(rs []rect) int {
+		n := 0
+		for _, r := range rs {
+			n += (r.x1 - r.x0) * (r.y1 - r.y0)
+		}
+		return n
+	}
+	rising, falling := regions[1], regions[2]
+	for _, a := range rising {
+		for _, b := range append(append([]rect(nil), falling...), rising...) {
+			if a != b && a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1 {
+				t.Errorf("%+v overlaps %+v", a, b)
+			}
+		}
+	}
+	// Rising: the left half 50, the part over the falling body 12, the border 20; falling: the rest of it.
+	if r, f := area(rising), area(falling); r != 50+12+20 || f != 100-12-10 {
+		t.Errorf("rising %d px, falling %d px", r, f)
+	}
+}
+
+// Over the volume's columns too, an over-the-series fill is painted a second time, for each column colour
+// as it shows over the pane (the re-review's N3).
+func TestAFillOverTheSeriesTintsTheVolume(t *testing.T) {
+	m := drawMouse(t)
+	c := m.c
+	c.ArmTool("tool:measure")
+	x0, _ := m.at(1900, 100)
+	x1, _ := m.at(1950, 100)
+	bottom := float32(c.last.plot.Max.Y) - 4 // among the columns at the pane's foot
+	m.click(x0, bottom)
+	m.click(x1, bottom-200) // upward, blue
+	fill := theme.RGBA(41, 98, 255, 0.2)
+	want := theme.ForLinearBlendOn(fill, c.Theme.Bg, theme.InBrowser(c.Theme.VolumeUp, c.Theme.Bg))
+	found := false
+	for _, s := range shapesOf(c, shapeFill) {
+		found = found || s.col == want && s.over
+	}
+	if !found {
+		t.Errorf("no second paint over the rising volume, %v, in %+v", want, shapesOf(c, shapeFill))
+	}
+}
+
+// A label's width with its figures is within 2 dp of TradingView's for the lines the comparison of PR 6
+// measured (item 7): the label is the line and 18 dp. Before the cell was the 0's width, the price lines
+// were 2.5 dp wide of it and "25 bars, 25d" 2.
+func TestLabelWidthsAgainstTradingView(t *testing.T) {
+	c := testChart()
+	gtx := c.gtx()
+	r := float64(gtx.Metric.PxPerDp)
+	for _, w := range []struct {
+		line  string
+		label float64
+	}{
+		{"11,558.55 (19.99%) 1,155,855", 198},
+		{"12,348.26 (20.75%) 1,234,826", 200},
+		{"−12,348.26 (−17.19%) −1,234,826", 222},
+		{"25 bars, 25d", 90},
+	} {
+		got := float64(c.draw.textCache.get(c, gtx, w.line, 12, red).dims.Size.X)/r + 18
+		t.Logf("%q: %.1f dp, TradingView %v", w.line, got, w.label)
+		if math.Abs(got-w.label) > 2 {
+			t.Errorf("%q: the label is %.1f dp wide, TradingView's %v", w.line, got, w.label)
+		}
 	}
 }

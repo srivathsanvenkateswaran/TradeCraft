@@ -32,8 +32,9 @@ func corners(a, b Point) [4]Pt {
 	return [4]Pt{{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}}
 }
 
-// Four body lines round the box, 2 wide in the line's colour, and one body fill inside them at 0.2 of it;
-// the points' marks on the axes in the line's colour.
+// Four body lines round the box, 2 wide in the line's colour, and one fill inside them at 0.2 of it, a body
+// only while the Rectangle is selected (TestABoxsInside); the points' marks on the axes in #2962ff, whatever
+// the line's colour, as TradingView's selected Rectangle has them (the comparison of PR 6, item 3).
 func TestRectScene(t *testing.T) {
 	sp := smallSpace()
 	a, b := small(100, 200), small(250, 80)
@@ -49,12 +50,12 @@ func TestRectScene(t *testing.T) {
 		}
 	}
 	f := s.Fills[0]
-	if !slices.Equal(f.P, c[:]) || f.Color != (color.NRGBA{0x9c, 0x27, 0xb0, 51}) || !f.Body {
+	if !slices.Equal(f.P, c[:]) || f.Color != (color.NRGBA{0x9c, 0x27, 0xb0, 51}) || f.Body {
 		t.Errorf("the fill is %+v", f)
 	}
 	sameMarks(t, s.Marks, []Mark{
-		{Price: a.Price, Color: purple}, {Price: b.Price, Color: purple},
-		{Time: a.Time, OnTime: true, Color: purple}, {Time: b.Time, OnTime: true, Color: purple},
+		{Price: a.Price, Color: browserBlue}, {Price: b.Price, Color: browserBlue},
+		{Time: a.Time, OnTime: true, Color: browserBlue}, {Time: b.Time, OnTime: true, Color: browserBlue},
 	})
 
 	// A dashed one's dashes go on round the box, as a stroked rectangle's do.
@@ -121,7 +122,8 @@ func TestABoxFromAnyCorner(t *testing.T) {
 	}
 }
 
-// Eight handles: round ones on the four corners, the two clicked ones first, and square ones on the sides'
+// Eight handles: round ones on the four corners, the two clicked ones first, nwse-resize on the top left and
+// bottom right and nesw-resize on the others (the comparison of PR 6, item 6), and square ones on the sides'
 // middles, top and bottom ns-resize, the sides ew-resize.
 func TestRectHandles(t *testing.T) {
 	sp := smallSpace()
@@ -129,10 +131,10 @@ func TestRectHandles(t *testing.T) {
 	d := rectOf(t, nil, a, b)
 	hs := HandlesOf(&d, sp, nil)
 	want := []Handle{
-		{At: Pt{100, 200}, Shape: ShapeDefault},
-		{At: Pt{250, 80}, Shape: ShapeDefault},
-		{At: Pt{100, 80}, Shape: ShapeDefault}, // the first point's time, the second's price
-		{At: Pt{250, 200}, Shape: ShapeDefault},
+		{At: Pt{100, 200}, Shape: ShapeNESW}, // bottom left
+		{At: Pt{250, 80}, Shape: ShapeNESW},  // top right
+		{At: Pt{100, 80}, Shape: ShapeNWSE},  // the first point's time, the second's price: top left
+		{At: Pt{250, 200}, Shape: ShapeNWSE}, // bottom right
 		{At: Pt{175, 80}, Square: true, Shape: ShapeNS},
 		{At: Pt{250, 140}, Square: true, Shape: ShapeEW},
 		{At: Pt{175, 200}, Square: true, Shape: ShapeNS},
@@ -277,11 +279,11 @@ var (
 	black     = color.NRGBA{0, 0, 0, 0xff}
 )
 
-// rangeScene's checks shared by the three: one body fill of the box in the drawing's colour at 0.15, the
+// rangeScene's checks shared by the three: one fill of the box in the drawing's colour at 0.15, not a body, the
 // label with its lines centred over the box's middle, 10 dp above it, in the dark theme's colours.
 func checkRange(t *testing.T, typ string, s Scene, box [4]Pt, lines []string) Label {
 	t.Helper()
-	if len(s.Fills) != 1 || !slices.Equal(s.Fills[0].P, box[:]) || s.Fills[0].Color != rangeFill || !s.Fills[0].Body {
+	if len(s.Fills) != 1 || !slices.Equal(s.Fills[0].P, box[:]) || s.Fills[0].Color != rangeFill || s.Fills[0].Body {
 		t.Errorf("%s: the fills are %+v", typ, s.Fills)
 	}
 	if len(s.Labels) != 1 {
@@ -504,6 +506,54 @@ func TestARangesLabelOnAnInvertedScale(t *testing.T) {
 		m := measureLook(falls(sp, c.a, c.b))
 		if (c.name == "a fall") != (m.LabelFill != browserBlue) {
 			t.Errorf("%s: Measure's label is %v", c.name, m.LabelFill)
+		}
+	}
+}
+
+// A Rectangle's inside is a hit only while it is selected; a range's inside never is, but its edge lines,
+// its arrows and its label are (the comparison with TradingView of PR 6, item 2).
+func TestABoxsInside(t *testing.T) {
+	sp := smallSpace()
+	a, b := small(100, 200), small(250, 80)
+	inside := Pt{130, 170} // off the arrows' middle lines
+	rect := rectOf(t, nil, a, b)
+	if s := sceneOf(rect, sp, Look{}); Hit(&s, inside, 3) {
+		t.Error("an unselected Rectangle is hit inside")
+	}
+	if s := sceneOf(rect, sp, Look{Selected: true}); !Hit(&s, inside, 3) {
+		t.Error("a selected Rectangle isn't hit inside")
+	}
+	if s := sceneOf(rect, sp, Look{}); !Hit(&s, Pt{175, 80}, 3) {
+		t.Error("an unselected Rectangle isn't hit on its top side")
+	}
+	for _, typ := range []string{"pricerange", "daterange", "measure"} {
+		d := drawingOf(t, typ, nil, a, b)
+		for _, look := range []Look{{}, {Selected: true}} {
+			if s := sceneOf(d, sp, look); Hit(&s, inside, 3) {
+				t.Errorf("%s, selected %v: hit inside", typ, look.Selected)
+			}
+		}
+		s := sceneOf(d, sp, Look{})
+		if typ != "daterange" && !Hit(&s, Pt{175, 140}, 3) { // the price arrow
+			t.Errorf("%s: its arrow isn't hit", typ)
+		}
+		if typ == "daterange" && !Hit(&s, Pt{175, 140}, 3) { // the time arrow
+			t.Errorf("%s: its arrow isn't hit", typ)
+		}
+	}
+}
+
+// An arrow shorter than its head has no head: a Date range over two bars 10 dp apart has a shaft alone, as
+// TradingView's over 6 px (the comparison of PR 6, item 10). One long enough keeps it.
+func TestAShortArrowHasNoHead(t *testing.T) {
+	sp := smallSpace()
+	for _, c := range []struct {
+		a, b Point
+		head float64
+	}{{small(100, 200), small(110, 80), 0}, {small(100, 200), small(250, 80), 14}} {
+		s := sceneOf(drawingOf(t, "daterange", nil, c.a, c.b), sp, Look{})
+		if arrow := s.Lines[len(s.Lines)-1]; arrow.Head != c.head {
+			t.Errorf("from %v to %v: the arrow's head is %v, want %v", c.a, c.b, arrow.Head, c.head)
 		}
 	}
 }
