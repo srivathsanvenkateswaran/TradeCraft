@@ -675,3 +675,58 @@ func TestANoOpDragWritesNothing(t *testing.T) {
 		}
 	}
 }
+
+// barCounter is a Space that counts the bars read.
+type barCounter struct {
+	Linear
+	n *int
+}
+
+func (b barCounter) Bar(i int) (series.Candle, bool) {
+	*b.n++
+	return b.Linear.Bar(i)
+}
+
+// A position's sums walk its box's bars once for a version of the bars (Look.Data): a rebuild of the same
+// position on the same bars, as each frame of a pan is, reads none. New bars, a new level or another last
+// bar walk them again; a Look without a version (0) always does.
+func TestTheSumsAreKeptWhileTheBarsAre(t *testing.T) {
+	n := 0
+	sp, look := pnlSpace(65260, map[int]series.Candle{279: candle(65260, 66000, 65000, 66000)})
+	bc := barCounter{sp, &n}
+	d := widgetLong(t, "long", 65260, 250, 279)
+	reads := func(look Look) int {
+		n = 0
+		sceneOf(d, bc, look) // sceneOf builds a copy, as the chart's frames build the same drawing
+		var s Scene
+		Build(&d, bc, look, &s)
+		return n
+	}
+	look.Data = 7
+	if r := reads(look); r == 0 {
+		t.Fatal("the first build read no bars")
+	}
+	if r := reads(look); r != 0 {
+		t.Errorf("a rebuild on the same bars read %d bars", r)
+	}
+	look.Data = 8
+	if r := reads(look); r == 0 {
+		t.Error("new bars weren't read")
+	}
+	look.LastIndex = 270
+	if r := reads(look); r == 0 {
+		t.Error("another last bar didn't walk the box again")
+	}
+	look.Data = 0
+	if r1, r2 := reads(look), reads(look); r1 == 0 || r2 == 0 {
+		t.Errorf("without a version: %d and %d bars", r1, r2)
+	}
+	look.Data = 9
+	reads(look)
+	if !SetLevelKey(&d, sp, "target", 70000) {
+		t.Fatal("SetLevelKey isn't ok")
+	}
+	if r := reads(look); r == 0 {
+		t.Error("a new target didn't walk the box again")
+	}
+}

@@ -60,6 +60,7 @@ type Drawing struct {
 	Points []Point
 	style  *Style    // Style's result, worked out on its first call; Edit clears it
 	fib    *fibTexts // a Fib retracement's labels' lines as last built (tool_levels.go)
+	sums   *sumsMemo // a position's sums as last worked out (tool_positions.go)
 }
 
 // Decode reads a saved drawing. It is false for one the app can't draw, which is neither drawn nor hit and

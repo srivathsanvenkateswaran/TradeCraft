@@ -12,6 +12,7 @@ type Look struct {
 	Dark                     bool    // the theme, for the few colours TradingView gives per theme (a range's label, a Note)
 	LastClose                float64 // the last bar's close, for positions; NaN without one
 	LastIndex                int
+	Data                     uint64 // the bars' version, which a change of a bar changes; 0 for unknown
 }
 
 // Scene is what a drawing's tool builds for the chart to draw: lines, fills, labels, dots and marks on the

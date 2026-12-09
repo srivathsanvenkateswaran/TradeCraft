@@ -233,7 +233,7 @@ func (c *Chart) buildDrawings(gtx layout.Context) {
 	rec := gtx
 	rec.Ops = &d.ops
 	inPlot := clip.Rect(f.plot).Push(&d.ops)
-	look := drawings.Look{Dark: c.Theme.Tokens.Name == theme.Dark.Name, LastClose: math.NaN(), LastIndex: f.lineIdx}
+	look := drawings.Look{Dark: c.Theme.Tokens.Name == theme.Dark.Name, LastClose: math.NaN(), LastIndex: f.lineIdx, Data: c.dataVer}
 	if f.lineIdx >= 0 {
 		look.LastClose = c.disp.bars[f.lineIdx].Close
 	}
