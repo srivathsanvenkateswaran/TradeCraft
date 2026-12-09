@@ -24,9 +24,21 @@ func init() {
 // levelScenes is levelsGolden's scenes.
 var levelScenes = []string{"channel", "channel-selected", "fib", "fib-down-selected"}
 
-// levelTools is the Parallel channel and the Fib retracement, which the op-build budget's mix has beside the
-// line and box tools.
-var levelTools = []string{"channel", "fib"}
+// budgetMix is the types of the drawing budgets' n drawings, for toolsInView: every tenth a Fib retracement,
+// the scene with the most parts (20 of 200, D48's brief), and the line tools, the box tools and the Parallel
+// channel in turn between them.
+func budgetMix(n int) []string {
+	others := slices.Concat(lineTools, boxTools, []string{"channel"})
+	out := make([]string, 0, n)
+	for i := range n {
+		if i%10 == 9 {
+			out = append(out, "fib")
+		} else {
+			out = append(out, others[(i-i/10)%len(others)])
+		}
+	}
+	return out
+}
 
 // levelsGolden is the drawings of a level tool's golden image scene over the last bars of bars, and the one
 // that is selected ("" for none):
