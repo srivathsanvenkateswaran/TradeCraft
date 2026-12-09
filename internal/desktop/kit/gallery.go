@@ -251,6 +251,19 @@ func (g *GalleryPage) buttons() layout.Widget {
 		&Button{Kind: Ghost, Icon: icons.EyeOff, On: true}, &Button{Kind: Ghost, Icon: icons.Trash, Disabled: true},
 		&Button{Kind: Ghost, Icon: icons.Close, Size: Mini}, &Button{Kind: Ghost, Icon: icons.Close, Size: Mini, Open: true},
 		&Button{Kind: Ghost, Icon: icons.ChevronDown, Size: Mini, Disabled: true})
+	// The drawing column's button: at rest, the armed tool, a group whose flyout is open, a toggle that is
+	// on, and one without a strip.
+	tool := galleryRow{caption: "Tool button", gap: 0}
+	for _, b := range []*ToolButton{
+		{Icon: icons.Plus, Tip: Tip{Name: "Cross"}, ArrowTip: Tip{Name: "Cursors"}},
+		{Icon: icons.Plus, Tip: Tip{Name: "Cross"}, ArrowTip: Tip{Name: "Cursors"}, Active: true},
+		{Icon: icons.Indicators, Tip: Tip{Name: "Trendline"}, ArrowTip: Tip{Name: "Trend tools"}, Open: true},
+		{Icon: icons.EyeOff, Tip: Tip{Name: "Show all drawings"}, ArrowTip: Tip{Name: "Hide options"}, On: true},
+		{Icon: icons.Trash, Tip: Tip{Name: "Remove objects"}},
+	} {
+		tool.widgets = append(tool.widgets, func(gtx layout.Context) layout.Dimensions { return b.Layout(gtx, g.th) })
+	}
+	rows = append(rows, tool)
 	return func(gtx layout.Context) layout.Dimensions { return g.rows(gtx, rows) }
 }
 
