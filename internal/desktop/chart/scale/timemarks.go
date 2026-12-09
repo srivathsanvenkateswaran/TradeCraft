@@ -168,7 +168,7 @@ func (t *TickMarks) period(w Weight, times []int64) float64 {
 	}
 	for _, d := range intraday {
 		if d.w == w {
-			return float64(d.div) / float64(step(times))
+			return max(1, float64(d.div)/float64(step(times))) // bars of 4 hours cross one of 3 hours each
 		}
 	}
 	first, last, count := n, 0, 0

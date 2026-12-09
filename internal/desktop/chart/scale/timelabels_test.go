@@ -163,3 +163,31 @@ func TestTimeLabelsAreTradingViews(t *testing.T) {
 		})
 	}
 }
+
+// Where every bar has room for a label, every bar has one, also on the intervals that tradingview.com's steps aren't
+// multiples of, as 3 hours of bars of 4.
+func TestEveryBarHasALabelWhereThereIsRoom(t *testing.T) {
+	last := time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC)
+	for _, step := range []time.Duration{
+		2 * time.Second, 10 * time.Second, time.Minute, 2 * time.Minute, 3 * time.Minute, 10 * time.Minute, 30 * time.Minute,
+		45 * time.Minute, time.Hour, 2 * time.Hour, 3 * time.Hour, 4 * time.Hour, 6 * time.Hour, 8 * time.Hour, 12 * time.Hour,
+	} {
+		times := marketTimes("BTC", step, last, 300, 12)
+		w := make([]Weight, len(times))
+		FillWeights(times, w, 0)
+		var tm TickMarks
+		tm.SetPoints(w, 0)
+		least := 52.0
+		switch {
+		case step < time.Minute:
+			least = secondDist
+		case step > 6*time.Hour: // 12:00 needs more
+			least = 58
+		}
+		for _, spacing := range []float64{least, 130} {
+			if n := len(tm.Build(spacing, times)); n != len(times) {
+				t.Errorf("%v at %v px: %d of %d bars have a label", step, spacing, n, len(times))
+			}
+		}
+	}
+}
