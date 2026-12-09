@@ -83,6 +83,7 @@ The desktop app's tokens (`internal/desktop/theme`, `theme.Tokens`) and where ea
 | TooltipBg | a tooltip's body | `tooltip-bg`; px | #222222 | #303030 |
 | TooltipText | a tooltip's text | `common-tooltip-text` | #f2f2f2 | #f2f2f2 |
 | TooltipKey | the box of a key in a tooltip, and the line between the name and the keys | computed style of `common-tooltip__hotkey-button` and of the block's `::before` | #636363 | #636363 |
+| FlyoutBg | the card of a drawing-column flyout or menu (24.4) | px of the comparison of 24.11 (2026-12-09). Dark is the menu's glass, rgba(19, 19, 19, 0.75) with `blur(11px) saturate(0.25)`, which shows #101010 to #161616 over the chart; the app draws the glass's own colour, opaque, as it has no blur | #ffffff | #131313 |
 | ToolChevron | the chevron on the arrow strip at the right of a drawing-column button (24.1) | computed style of the strip's icon | #000000 | #8c8c8c |
 | Scrim | the layer over the page behind symbol search and the Indicators dialog. Indicator settings, Go to and the change-interval box have none | `other-modal-background` | rgba(209, 209, 209, 0.3) | rgba(26, 26, 26, 0.4) |
 | Legend | the legend's title and its "O", "H", "L", "C" labels | px | #000000 | #dbdbdb |
@@ -1983,7 +1984,7 @@ Left as found: the magnet off with Strong as its stored mode, Keep drawing, Lock
 | First group | 6 px of padding above and below; the group buttons at y 48, 86, 124, 162, 200, 238, 276, 314 |
 | Order of the first group | Cursors, Trend tools, Gann and Fibonacci tools, Patterns, Forecasting and measurement tools, Geometric shapes, Annotation tools, Icons |
 | Separator | a line 36 × 1 at x 8 at the top of each later group, #303030 / #ebebeb, 6 px above the group's first button; the group ends 6 px under its last button |
-| Second group | line at y 358; AI range 365, Measure 403, Zoom in 441; Zoom out at 479 while there is a zoom to step back from, which moves everything below it down by 38 |
+| Second group | line at y 358; AI range 365, Measure 403, Zoom in 441; Zoom out at 479 while there is a zoom to step back from, which moves everything below it down by 38. In a window 600 px wide or less AI range isn't there and the rest moves up by 38: Measure 365, Zoom in 403, Magnet 454, Remove 619 (2026-12-09, the comparison of 24.11) |
 | Third group | line at y 485; Magnet 492, Keep drawing 530, Lock 568, Hide 606 |
 | Fourth group | line at y 650; Remove 657 |
 | Bottom | empty: the last group (26 high at y 774) has no button. The visitor's page has no Object tree or favourites button in this column |
@@ -2026,7 +2027,7 @@ The tooltip of §1.4 and §15.1, to the right of the column: its left edge at x 
 
 | Part | Measure |
 |---|---|
-| Card | the menu surface of §1.4 (glass rgba(19, 19, 19, 0.75) / #fff, radius 6px, the three-layer shadow); left edge at x 53; top 6 above its button's top, moved up as far as needed for the card to end at the window's bottom |
+| Card | the menu surface of §1.4 (glass rgba(19, 19, 19, 0.75) / #fff, radius 6px, the three-layer shadow); read again on 2026-12-09 (the comparison of 24.11): `menuCard` and its `::before` have radius 10px in both themes now, and the dark glass, `blur(11px) saturate(0.25)`, shows #101010 to #161616 over the chart (the app's FlyoutBg); the header's menus weren't read again; left edge at x 53; top 6 above its button's top, moved up as far as needed for the card to end at the window's bottom |
 | Width | as wide as its widest row: Cursors 268, Trend tools 283, Gann and Fibonacci 293, Patterns 358, Forecasting and measurement 294, Geometric shapes 239, Annotation 191, Icons 354, Magnets 207, Lock 126, Hide 193, Remove 295 |
 | Padding | 6 px above and below; rows 6 px in from the card's sides |
 | Section header | 24 high; text at 8 px from the row's left, 11px/16px, upper case, letter-spacing 0.4px, #8c8c8c / #707070. Every section has one, "Lines" too |

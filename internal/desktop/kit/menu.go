@@ -568,7 +568,11 @@ func (m *Menu) card(gtx layout.Context, th *Theme, goos string, h *Host) layout.
 	m.scroll = max(0, min(m.scroll, m.most))
 
 	card := image.Rectangle{Max: size}
-	MenuCard(gtx, th, card)
+	if m.Flyout || m.Beside {
+		menuCard(gtx, th, card, FlyoutRadius, th.FlyoutBg)
+	} else {
+		MenuCard(gtx, th, card)
+	}
 	line := max(1, gtx.Dp(1))
 
 	area := clip.Rect(card.Inset(line)).Push(gtx.Ops)
@@ -662,7 +666,11 @@ func starName(on bool) string {
 func (m *Menu) row(gtx layout.Context, th *Theme, i int, style TextStyle, tickX, iconX, labelX int, ticks, withIcons bool) {
 	it, r := &m.Items[i], &m.rows[i]
 	rect := image.Rectangle{Max: r.size}
-	fill, content, keys := th.MenuBg, th.Text, th.Muted
+	bg := th.MenuBg
+	if m.Flyout || m.Beside {
+		bg = th.FlyoutBg
+	}
+	fill, content, keys := bg, th.Text, th.Muted
 	switch {
 	case it.Picked:
 		fill, content = th.ToggleOnBg, th.ToggleOnText
@@ -681,7 +689,7 @@ func (m *Menu) row(gtx layout.Context, th *Theme, i int, style TextStyle, tickX,
 	if !it.Disabled && gtx.Enabled() {
 		event.Op(gtx.Ops, r)
 	}
-	if fill != th.MenuBg {
+	if fill != bg {
 		Fill(gtx, rect, gtx.Dp(menuRowRadius), fill)
 	}
 	if ticks && it.Checked {

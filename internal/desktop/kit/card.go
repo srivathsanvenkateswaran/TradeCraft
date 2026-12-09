@@ -9,21 +9,26 @@ import (
 	"gioui.org/unit"
 )
 
-// The corners of the cards above the window, in dp: TradingView's (tradingview-ui-measurements.md, 1.4).
+// The corners of the cards above the window, in dp: TradingView's (tradingview-ui-measurements.md, 1.4), and
+// those of the drawing column's flyouts and menus, read again on 2026-12-09 (24.4).
 const (
 	MenuRadius   unit.Dp = 6
 	DialogRadius unit.Dp = 20
+	FlyoutRadius unit.Dp = 10
 )
 
 // MenuCard draws a menu's card at r: its shadow, its fill and the line around it, with corners of
 // MenuRadius. What the menu holds is drawn after it. Menu draws its own with it; it is for a popup that
 // lays its rows out itself.
-func MenuCard(gtx layout.Context, th *Theme, r image.Rectangle) {
-	radius := gtx.Dp(MenuRadius)
-	Shadow(gtx, th, r, radius, th.Bg)
-	Fill(gtx, r, radius, th.MenuBg)
+func MenuCard(gtx layout.Context, th *Theme, r image.Rectangle) { menuCard(gtx, th, r, MenuRadius, th.MenuBg) }
+
+// menuCard is MenuCard with corners of radius and the fill.
+func menuCard(gtx layout.Context, th *Theme, r image.Rectangle, radius unit.Dp, fill color.NRGBA) {
+	rad := gtx.Dp(radius)
+	Shadow(gtx, th, r, rad, th.Bg)
+	Fill(gtx, r, rad, fill)
 	if th.MenuEdge != th.MenuBg { // the light theme's card has no line
-		Border(gtx, r, radius, th.MenuEdge)
+		Border(gtx, r, rad, th.MenuEdge)
 	}
 }
 
