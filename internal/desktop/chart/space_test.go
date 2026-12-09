@@ -4,6 +4,7 @@ import (
 	"math"
 	"slices"
 	"testing"
+	"time"
 
 	"gioui.org/io/input"
 	"gioui.org/op"
@@ -305,19 +306,82 @@ func TestTheBarsToComeReachTheLatestPoint(t *testing.T) {
 	if len(future) == 0 || future[len(future)-1] < far {
 		t.Fatalf("the bars to come end at %v, before %d", future[len(future)-1:], far)
 	}
-	if !slices.Equal(future[:shown], sp.Axis().Future[:shown]) || future[0] != last+3600 {
+	if !slices.Equal(future[:shown], c.future[:shown]) || future[0] != last+3600 {
 		t.Error("the bars to come aren't the time axis'")
 	}
 	if x, want := sp.X(float64(far)), c.last.view.X(float64(len(c.disp.bars)-1+shown+1000)); !near01(x, want) {
 		t.Errorf("X of the far point is %v, want %v", x, want)
 	}
 
-	c.draw.reach = float64(last + (maxFuture+10)*3600)
-	if f := spaceOf(t, c).Axis().Future; f != nil {
-		t.Errorf("%d bars to come for a point %d bars on", len(f), maxFuture+10)
+	// A live bar's new price leaves the bars to come as they were: they aren't made again.
+	b := c.data.Bars[len(c.data.Bars)-1]
+	b.Close++
+	c.UpdateLastBar(b, nil)
+	if f := spaceOf(t, c).Axis().Future; len(f) != len(future) || &f[0] != &future[0] {
+		t.Error("a live price made the bars to come again")
 	}
-	c.draw.reach = 0
-	if f := spaceOf(t, c).Axis().Future; len(f) != shown {
-		t.Errorf("%d bars to come without a point, want %d", len(f), shown)
+
+	// A point further than maxFuture bars keeps maxFuture of them, and the near ones where they were.
+	c.draw.reach = float64(last + (maxFuture+10)*3600)
+	sp = spaceOf(t, c)
+	if f := sp.Axis().Future; len(f) != maxFuture {
+		t.Errorf("%d bars to come for a point %d bars on, want %d", len(f), maxFuture+10, maxFuture)
+	}
+	if x, want := sp.X(float64(last+30*3600)), c.last.view.X(float64(len(c.disp.bars)-1+30)); !near01(x, want) {
+		t.Errorf("X of a point 30 bars on is %v, want %v", x, want)
+	}
+}
+
+// stockMinutes is days weekdays of a stock's 1m bars from 14:30 to 21:00 UTC, from Monday 2026-11-02.
+func stockMinutes(days int) []series.Candle {
+	day := time.Date(2026, 11, 2, 14, 30, 0, 0, time.UTC)
+	var bars []series.Candle
+	for len(bars) < days*390 {
+		if wd := day.Weekday(); wd != time.Saturday && wd != time.Sunday {
+			for m := range 390 {
+				p := 100 + float64(len(bars)%50)/10
+				bars = append(bars, series.Candle{Time: day.Add(time.Duration(m) * time.Minute).Unix(), Open: p, High: p + 0.2, Low: p - 0.2, Close: p + 0.1, Volume: 1})
+			}
+		}
+		day = day.AddDate(0, 0, 1)
+	}
+	return bars
+}
+
+// On a stock's 1m chart a point 100 trading days ahead is on the bar of its minute in the market's hours, and
+// a point further than maxFuture bars leaves the near ones on theirs.
+func TestAFarPointOnAStocksMinutes(t *testing.T) {
+	bars := stockMinutes(10)
+	times := make([]int64, len(bars))
+	for i, b := range bars {
+		times[i] = b.Time
+	}
+	ahead := scale.Future(nil, times, scale.Bars{Sec: 60}, 100*390)
+	c := New(shaper, Dark)
+	c.SetSeries(&Data{Symbol: "TEST:STOCK", Tf: "1m", Bars: bars, Time: scale.TimeFormat{TimeVisible: true}})
+	spaceOf(t, c)
+	n := len(bars)
+	for _, k := range []int{30, 391, 100 * 390} {
+		c.draw.reach = float64(ahead[100*390-1])
+		sp := spaceOf(t, c)
+		if f := sp.Axis().Future; len(f) < 100*390 {
+			t.Fatalf("%d bars to come for a point 100 days ahead", len(f))
+		}
+		if x, want := sp.X(float64(ahead[k-1])), c.last.view.X(float64(n-1+k)); !near01(x, want) {
+			t.Errorf("the bar %d on: X is %v, want %v", k, x, want)
+		}
+	}
+	// Past the cap: the bars to come stay, maxFuture of them, and a near point is on its bar.
+	far := scale.Future(nil, times, scale.Bars{Sec: 60}, maxFuture+390)
+	c.draw.reach = float64(far[len(far)-1])
+	sp := spaceOf(t, c)
+	if f := sp.Axis().Future; len(f) != maxFuture {
+		t.Fatalf("%d bars to come past the cap, want %d", len(f), maxFuture)
+	}
+	if x, want := sp.X(float64(ahead[390])), c.last.view.X(float64(n-1+391)); !near01(x, want) {
+		t.Errorf("the next day's first bar: X is %v, want %v", x, want)
+	}
+	if i, _ := sp.Axis().Index(float64(far[len(far)-1])); i < float64(n-1+maxFuture) {
+		t.Errorf("the far point's index %v is left of the bars to come's end", i)
 	}
 }

@@ -11,18 +11,19 @@ import (
 // The price pane as drawings see it (drawings.Space): a drawing's times go to the display bars' places on the
 // time scale, its prices to the price scale in whatever mode it is, in dp from the plot's top left corner.
 
-// futureKey is what drawLayer.future was made from.
+// futureKey is what drawLayer.future was made from: the bars to come depend on the bars' times alone, so a
+// live bar's new price keeps them.
 type futureKey struct {
-	ver   uint64  // Chart.dataVer
-	shown int     // how many bars to come the time axis has (Chart.future)
-	reach float64 // drawLayer.reach
-	ok    bool
+	n           int   // how many display bars
+	first, last int64 // their first and last times, with Data.Shift
+	shift       int64
+	every       scale.Bars
 }
 
-// maxFuture is how many bars to come the space makes at most to reach a drawing's point. A point further
-// right has the bars to come left out altogether: the space then maps every time right of the last bar by the
-// last two bars' distance, as the browser does, rather than map a time past their end, whose place would
-// depend on how many there are (drawings.Axis).
+// maxFuture is how many bars to come the space makes at most to reach a drawing's point: on a stock's 1m
+// chart, about 336 trading days. A point further right keeps that many, which put every nearer point on the
+// bar of its time in the market's hours, and is itself placed past their end by the timeframe from the last
+// bar (drawings.Axis), at a place that doesn't change with the view, since the count is fixed.
 const maxFuture = 1 << 17
 
 // chartSpace is a frame's price pane as a drawings.Space. Its values are copies, so that it stays as it was
@@ -96,45 +97,39 @@ func (c *Chart) spaceAxis() drawings.Axis {
 }
 
 // spaceFuture is the times of the bars to come in UTC: as many as the time axis has, which reach past the
-// view, and more if a drawing's point is further right; none for a type without them, or when the point is
-// further than maxFuture bars.
+// view, and more if a drawing's point is further right, up to maxFuture; none for a type without them. They
+// are made again only when the bars' times change, and are kept while the point comes back, so that a drag
+// doesn't make them again at each step. Each new list is a new slice: a list handed out stays as it was.
 func (c *Chart) spaceFuture(shift int64) []int64 {
 	d := &c.draw
 	if !c.hasFuture() {
+		d.future, d.futureKey = nil, futureKey{}
 		return nil
 	}
-	k := futureKey{ver: c.dataVer, shown: len(c.future), reach: d.reach, ok: true}
-	if k == d.futureKey {
-		return d.future
-	}
-	d.futureKey = k
 	times := c.disp.times
-	end := func(future []int64) float64 {
-		if len(future) == 0 {
-			return float64(times[len(times)-1] - shift)
+	n := len(times)
+	if k := (futureKey{n, times[0], times[n-1], shift, c.every()}); k != d.futureKey {
+		d.futureKey, d.future = k, nil
+	}
+	if len(d.future) < len(c.future) {
+		d.future = make([]int64, len(c.future))
+		for i, t := range c.future {
+			d.future[i] = t - shift
 		}
-		return float64(future[len(future)-1] - shift)
 	}
-	d.future = append(d.future[:0], c.future...)
-	if !(d.reach > end(d.future)) {
-		return d.unshift(shift)
-	}
-	// The bars to come are at least a timeframe apart but for months, so this is nearly always enough at once.
-	for need := len(c.future); d.reach > end(d.future); {
-		need = max(2*need, need+int(math.Ceil((d.reach-end(d.future))/float64(c.tf.Seconds)))+1, 64)
-		if need > maxFuture {
-			d.future = d.future[:0]
-			return nil
+	end := func() float64 {
+		if len(d.future) == 0 {
+			return float64(times[n-1] - shift)
 		}
-		d.future = scale.Future(d.future[:0], times, c.every(), need)
+		return float64(d.future[len(d.future)-1])
 	}
-	return d.unshift(shift)
-}
-
-// unshift takes shift off the times of drawLayer.future, and is them.
-func (d *drawLayer) unshift(shift int64) []int64 {
-	for i := range d.future {
-		d.future[i] -= shift
+	for d.reach > end() && len(d.future) < maxFuture {
+		need := min(maxFuture, max(2*len(d.future), 64))
+		f := scale.Future(make([]int64, 0, need), times, c.every(), need)
+		for i := range f {
+			f[i] -= shift
+		}
+		d.future = f
 	}
 	return d.future
 }
