@@ -22,7 +22,17 @@ func (c *Chart) zoomToBox(sp drawings.Space, a, b drawings.Point) {
 		return
 	}
 	before := c.View()
+	from, to := math.Round(min(ia, ib)), math.Round(max(ia, ib))
 	conv := c.last.ps.Conv
+	if c.mode == scale.Percent || c.mode == scale.Indexed {
+		// They measure from the first bar in view, which the zoom changes: from the one the box's first bar
+		// will be, as the frame after it takes it (conv).
+		view := c.view
+		view.SetLogicalRange(from, to)
+		if base, ok := c.baseIn(view.Visible()); ok {
+			conv.Base = base
+		}
+	}
 	lo, hi := conv.To(a.Price), conv.To(b.Price)
 	if lo > hi {
 		lo, hi = hi, lo
@@ -35,7 +45,7 @@ func (c *Chart) zoomToBox(sp drawings.Space, a, b drawings.Point) {
 		lo, hi = mid-narrowest, mid+narrowest
 	}
 	after := before
-	after.From, after.To = math.Round(min(ia, ib)), math.Round(max(ia, ib))
+	after.From, after.To = from, to
 	after.Auto, after.Prices, after.log = false, scale.Range{Min: lo, Max: hi}, conv.Log
 	after.spacing = 0 // SetView goes by From and To
 	c.SetView(after)

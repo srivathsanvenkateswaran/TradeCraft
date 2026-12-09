@@ -664,3 +664,25 @@ func TestARectanglesCornersAreSquare(t *testing.T) {
 		}
 	}
 }
+
+// On every scale the zoom shows the box's prices at the range's ends, once the frames after it have settled:
+// on Percent and Indexed the range is measured from the first bar the zoomed view shows, not the one before.
+func TestZoomToTheBoxInEveryMode(t *testing.T) {
+	for _, mode := range []scale.Mode{scale.Normal, scale.Log, scale.Percent, scale.Indexed} {
+		m := drawMouse(t)
+		c := m.c
+		c.SetMode(mode)
+		m.frame()
+		c.ArmTool("tool:zoomin")
+		m.pressAt(1900, 101)
+		a := c.drawIn.trans.a.Price
+		m.pressAt(1950, 103)
+		m.frame()
+		m.frame()
+		ps := c.last.ps
+		lo, hi := ps.Conv.From(ps.Min), ps.Conv.From(ps.Max)
+		if math.Abs(lo-min(a, 103)) > 0.05 || math.Abs(hi-max(a, 103)) > 0.05 {
+			t.Errorf("mode %v: the zoomed range shows %.3f to %.3f, want about %.3f to 103", mode, lo, hi, a)
+		}
+	}
+}
