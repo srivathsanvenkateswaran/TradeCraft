@@ -350,7 +350,8 @@ func TestOpenPnLAtTheRightEdge(t *testing.T) {
 }
 
 // A bar inside the box whose high reaches the target closes the position there: the result is the
-// target's distance and the trace ends on that bar. The left edge's own bar doesn't count.
+// target's distance and the trace ends on that bar. The bar that reaches the entry counts too (P): one that
+// holds the entry and passes the target closes the position on itself.
 func TestClosedAtTheTarget(t *testing.T) {
 	sp, look := pnlSpace(65260, map[int]series.Candle{260: candle(65260, 75000, 65000, 74000), 270: candle(65260, 65260, 50000, 51000)})
 	d := widgetLong(t, "long", 65260, 250, 279)
@@ -363,8 +364,8 @@ func TestClosedAtTheTarget(t *testing.T) {
 		t.Errorf("the middle label reads %q", got)
 	}
 	sp, look = pnlSpace(65260, map[int]series.Candle{250: candle(65260, 75000, 65000, 74000), 279: candle(65260, 66000, 65000, 66000)})
-	if s := SumsOf(sp, lv, AccountOf(&d), look); s.Closed || !nearly(s.PnL, 740) || s.To != 279 {
-		t.Errorf("a high past the target on the left edge's bar: %+v", s)
+	if s := SumsOf(sp, lv, AccountOf(&d), look); !s.Closed || !s.Gain || s.From != 250 || s.To != 250 {
+		t.Errorf("a high past the target on the bar that reaches the entry: %+v", s)
 	}
 }
 
@@ -556,5 +557,36 @@ func TestALinearBoxCanGoBelowZero(t *testing.T) {
 	}
 	if lv := DefaultPosition(sp, at, 1); lv.Stop != 0.01 {
 		t.Errorf("on a log scale, a long at 5: %+v", lv)
+	}
+}
+
+// A gap through the entry reaches it (P): a long's bars under the entry until bar 255 opens above it. The
+// trace starts on that bar, and that bar is checked against the target and the stop too (P): a gap past the
+// target closes the position there.
+func TestAGapThroughTheEntryReachesIt(t *testing.T) {
+	under := candle(63000, 64000, 62000, 63500)
+	bars := map[int]series.Candle{279: candle(65300, 66000, 65200, 66000)}
+	for i := 250; i < 255; i++ {
+		bars[i] = under
+	}
+	bars[255] = candle(65500, 66000, 65400, 65800)
+	sp, look := pnlSpace(65300, bars)
+	d := widgetLong(t, "long", 65260, 250, 279)
+	lv, acc := LevelsOf(&d), AccountOf(&d)
+	if s := SumsOf(sp, lv, acc, look); s.From != 255 || s.To != 279 || s.Closed || !nearly(s.PnL, 740) {
+		t.Errorf("a gap up through the entry: %+v", s)
+	}
+	bars[255] = candle(75000, 76000, 74800, 75500)
+	sp, look = pnlSpace(65300, bars)
+	if s := SumsOf(sp, lv, acc, look); !s.Closed || !s.Gain || s.From != 255 || s.To != 255 {
+		t.Errorf("a gap up past the target: %+v", s)
+	}
+	// A short whose bars gap down through its entry, and whose stop the reaching bar's high passes.
+	short := widgetLong(t, "short", 65260, 250, 279)
+	over := candle(67000, 68000, 66000, 67500)
+	bars = map[int]series.Candle{250: over, 251: over, 252: candle(66000, 75000, 64000, 64500)}
+	sp, look = pnlSpace(64500, bars)
+	if s := SumsOf(sp, LevelsOf(&short), acc, look); !s.Closed || s.Gain || s.From != 252 || s.To != 252 {
+		t.Errorf("a short's reaching bar past its stop: %+v", s)
 	}
 }

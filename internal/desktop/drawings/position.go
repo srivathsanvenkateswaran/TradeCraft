@@ -299,13 +299,14 @@ type Sums struct {
 //
 // The result counts only the bars from the left edge's bar to the right edge's, and the last bar st has
 // (Look.LastIndex) when the right edge is past it. The trace starts on the first of them whose low and high
-// hold the entry, where the price reached it (25.6: "from the bar where price first left the entry"; (P)
-// for the bars before it, which count for nothing), and runs to the first later bar whose high (low, for a
-// short) reached the target or whose low (high) reached the stop: the position is closed there at that
-// level's distance, and a bar that reached both closes at the stop (P). Without one it is open, and the
-// result is the close of the trace's last bar less the entry, the other way round for a short. A position
-// whose left edge is past the last bar, or whose entry the price never reached, has no trace (To < From)
-// and a result of 0.
+// hold the entry, or that gapped through it from the bar before, where the price reached it (25.6: "from the
+// bar where price first left the entry"; (P) for the gap and for the bars before it, which count for
+// nothing). It runs to the first bar from there on, that one included (P), whose high (low, for a short)
+// reached the target or whose low (high) reached the stop: the position is closed there at that level's
+// distance, and a bar that reached both closes at the stop (P). Without one it is open, and the result is
+// the close of the trace's last bar less the entry, the other way round for a short. A position whose left
+// edge is past the last bar, or whose entry the price never reached, has no trace (To < From) and a result
+// of 0.
 func SumsOf(sp Space, lv Levels, a Account, st Look) Sums {
 	s := Sums{TargetDistance: math.Abs(lv.Target - lv.Entry), StopDistance: math.Abs(lv.Entry - lv.Stop)}
 	if e := math.Abs(lv.Entry); e > 0 {
@@ -332,18 +333,30 @@ func SumsOf(sp Space, lv Levels, a Account, st Look) Sums {
 		return s
 	}
 	end := min(int(r), st.LastIndex)
-	from := -1
+	from, side := -1, 0 // side: 1 while the bars are above the entry, -1 while under it
 	for i := max(int(l), 0); i <= end && from < 0; i++ {
-		if b, ok := sp.Bar(i); ok && b.Low <= lv.Entry && lv.Entry <= b.High {
+		b, ok := sp.Bar(i)
+		if !ok || !finite(b.Low) || !finite(b.High) {
+			continue
+		}
+		now := 0
+		switch {
+		case b.Low > lv.Entry:
+			now = 1
+		case b.High < lv.Entry:
+			now = -1
+		}
+		if now == 0 || side != 0 && now != side { // it holds the entry, or gapped through it
 			from = i
 		}
+		side = now
 	}
 	if from < 0 { // the price never reached the entry inside the box
 		s.Gain = true
 		return s
 	}
 	s.From = from
-	for i := s.From + 1; i <= end; i++ {
+	for i := s.From; i <= end; i++ {
 		b, ok := sp.Bar(i)
 		if !ok {
 			continue
