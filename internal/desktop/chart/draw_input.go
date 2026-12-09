@@ -176,6 +176,16 @@ func (c *Chart) PlaceAt(id string, at f32.Point) bool {
 	return c.finishPlacing(p, sp)
 }
 
+// Pointer is where the pointer is, in device pixels at the chart's origin, while it is over the price
+// pane's plot: what PlaceAt takes for ⌥H and its kin. It is false with the pointer anywhere else, an
+// indicator's pane and the axes too, outside the chart, and under a modal dialog.
+func (c *Chart) Pointer() (at f32.Point, ok bool) {
+	if !c.hovering || !c.enabled || !c.inPricePlot(c.hover) {
+		return f32.Point{}, false
+	}
+	return c.hover, true
+}
+
 // finishPlacing saves what p placed: the chart reports it, selects it and draws its own copy until the
 // state brings it.
 func (c *Chart) finishPlacing(p *drawings.Placing, sp drawings.Space) bool {

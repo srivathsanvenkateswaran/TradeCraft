@@ -9,8 +9,9 @@ import (
 	"tradecraft/internal/desktop/kit"
 )
 
-// The drawing tools' keys (measurements 25.1): each built tool's shortcut arms it (⌥T for Trendline), ⌫ and
-// Delete remove the selected drawing, and Esc drops the drawing in progress, disarms the tool or deselects,
+// The drawing tools' keys (measurements 25.1): each built tool's shortcut arms it (⌥T for Trendline), or
+// places it at the pointer for the four that are placed at once (⌥H for Horizontal line), ⌫ and Delete
+// remove the selected drawing, and Esc drops the drawing in progress, disarms the tool or deselects,
 // the first of those that applies. They are read as the shell's other shortcuts are, so not while a text
 // field has the keyboard or a popup is open.
 
@@ -26,6 +27,19 @@ func armKeys() []armKey {
 	var ks []armKey
 	for _, info := range drawings.Catalogue() {
 		if info.Key == "" || info.Instant || !drawings.Built(info.ID) {
+			continue
+		}
+		ks = append(ks, armKey{toolShortcut(info), info.ID})
+	}
+	return ks
+}
+
+// instantKeys is the shortcut of each built tool of the catalogue that it places at the pointer at once:
+// ⌥H, ⌥V, ⌥C and ⌥J (25.1).
+func instantKeys() []armKey {
+	var ks []armKey
+	for _, info := range drawings.Catalogue() {
+		if info.Key == "" || !info.Instant || !drawings.Built(info.ID) {
 			continue
 		}
 		ks = append(ks, armKey{toolShortcut(info), info.ID})
@@ -51,7 +65,7 @@ func drawKeyFilters() []event.Filter {
 		key.Filter{Name: key.NameDeleteBackward},
 		key.Filter{Name: key.NameDeleteForward},
 	}
-	for _, k := range armKeys() {
+	for _, k := range append(armKeys(), instantKeys()...) {
 		fs = append(fs, key.Filter{Name: key.Name(k.Keys.Key), Required: k.Keys.Mods})
 	}
 	return fs
@@ -77,6 +91,20 @@ func (s *Shell) drawKey(e key.Event) bool {
 			if e.Name != s.keys.held {
 				s.keys.held = e.Name
 				s.armTool(k.Tool)
+			}
+			return true
+		}
+	}
+	// ⌥H and its kin put their line where the pointer is on the price pane, selected, and arm nothing; with
+	// the pointer anywhere else they do nothing. The chart reports the new drawing, which drawEvents writes
+	// as one edit.
+	for _, k := range instantKeys() {
+		if key.Name(k.Keys.Key) == e.Name && k.Keys.Mods == e.Modifiers {
+			if e.Name != s.keys.held {
+				s.keys.held = e.Name
+				if at, ok := s.chart.Pointer(); ok {
+					s.chart.PlaceAt(k.Tool, at)
+				}
 			}
 			return true
 		}

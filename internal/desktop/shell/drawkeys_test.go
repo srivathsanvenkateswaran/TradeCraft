@@ -1,0 +1,200 @@
+package shell
+
+import (
+	"testing"
+
+	"gioui.org/f32"
+	"gioui.org/io/key"
+
+	"tradecraft/internal/desktop/chart"
+	"tradecraft/internal/desktop/drawings"
+	"tradecraft/internal/state"
+)
+
+// The keys that put a line at the pointer at once (measurements 25.1): ⌥H, ⌥V, ⌥C and ⌥J.
+
+const btc = "BINANCE:BTCUSDT"
+
+// chartPt is inChart as a point.
+func (ts *testShell) chartPt(x, y float32) f32.Point {
+	px, py := ts.inChart(x, y)
+	return f32.Pt(px, py)
+}
+
+// instant moves the pointer to p in the window and presses ⌥ with letter there.
+func (ts *testShell) instant(letter string, p f32.Point) {
+	ts.w.Move(p.X, p.Y)
+	ts.w.Press(key.Name(letter), key.ModAlt)
+	ts.w.Frame()
+}
+
+// newest is the last of the shown symbol's saved drawings, which must be one more than before.
+func (ts *testShell) newest(t *testing.T, before int) state.Drawing {
+	t.Helper()
+	ds := ts.savedDrawings(btc)
+	if len(ds) != before+1 {
+		t.Fatalf("the state has %v, %d before", drawingIDs(ds), before)
+	}
+	return ds[len(ds)-1]
+}
+
+// clicked is the drawing a click at p with the tool id armed places, and takes it back with ⌘Z.
+func (ts *testShell) clicked(t *testing.T, id string, p f32.Point) state.Drawing {
+	t.Helper()
+	before := len(ts.savedDrawings(btc))
+	ts.armTool(id)
+	ts.w.Click(p.X, p.Y)
+	ts.w.Frame()
+	d := ts.newest(t, before)
+	ts.undoKey()
+	return d
+}
+
+func samePoint(a, b state.Drawing) bool {
+	return len(a.Points) == 1 && len(b.Points) == 1 && *a.Points[0].Time == *b.Points[0].Time && *a.Points[0].Price == *b.Points[0].Price
+}
+
+// ⌥H puts a Horizontal line at the pointer, at the price and on the bar a click there gives, selected, and
+// arms nothing.
+func TestAltHDropsAHorizontalLine(t *testing.T) {
+	ts, writes := drawShell(t)
+	p := ts.chartPt(0.55, 0.45)
+	ts.instant("H", p)
+	got := ts.newest(t, 2)
+	if *writes != 1 || *got.Type != "hline" || got.Color == nil || *got.Color != "#2962ff" {
+		t.Fatalf("%d writes, and the state has %s", *writes, oneJSON(t, got))
+	}
+	if sel, _ := ts.chart.Selected(); sel != *got.ID {
+		t.Errorf("the selection is %q, not the new %q", sel, *got.ID)
+	}
+	if ts.chart.Tool() != "" {
+		t.Errorf("the tool %q is armed", ts.chart.Tool())
+	}
+	if want := ts.clicked(t, "hline", p); !samePoint(got, want) {
+		t.Errorf("⌥H placed %s; a click there places %s", oneJSON(t, got), oneJSON(t, want))
+	}
+}
+
+// ⌥V, ⌥C and ⌥J put a Vertical line, a Crossline and a Horizontal ray at the pointer.
+func TestTheFourInstantKeys(t *testing.T) {
+	ts, _ := drawShell(t)
+	p := ts.chartPt(0.4, 0.5)
+	n := 2
+	for _, k := range []struct{ letter, typ string }{{"H", "hline"}, {"V", "vline"}, {"C", "crossline"}, {"J", "hray"}} {
+		ts.instant(k.letter, p)
+		got := ts.newest(t, n)
+		n++
+		if *got.Type != k.typ {
+			t.Errorf("⌥%s placed a %s", k.letter, *got.Type)
+		}
+		if ts.chart.Tool() != "" {
+			t.Errorf("⌥%s armed %q", k.letter, ts.chart.Tool())
+		}
+	}
+}
+
+// The magnet moves the point of an instant key as it moves a click's.
+func TestAnInstantKeyUsesTheMagnet(t *testing.T) {
+	ts, _ := drawShell(t)
+	ts.chart.SetDrawMode(chart.DrawMode{Magnet: drawings.Magnet{On: true, Mode: drawings.MagnetStrong}})
+	p := ts.chartPt(0.5, 0.05)
+	ts.instant("H", p)
+	got := ts.newest(t, 2)
+	var high, low bool
+	for _, b := range openBars {
+		if float64(b.Time) == *got.Points[0].Time {
+			high = *got.Points[0].Price == b.High
+			low = *got.Points[0].Price == b.Low || *got.Points[0].Price == b.Open || *got.Points[0].Price == b.Close
+		}
+	}
+	if !high && !low {
+		t.Errorf("the point %v is none of its bar's prices", *got.Points[0].Price)
+	}
+	if want := ts.clicked(t, "hline", p); !samePoint(got, want) {
+		t.Errorf("⌥H placed %s; a click there places %s", oneJSON(t, got), oneJSON(t, want))
+	}
+}
+
+// With the pointer on the header, on the price axis or outside the window, an instant key places nothing,
+// and writes nothing.
+func TestAnInstantKeyNeedsThePointerOnThePricePane(t *testing.T) {
+	ts, writes := drawShell(t)
+	r := ts.regions.chart
+	for _, at := range []struct {
+		name string
+		p    f32.Point
+	}{
+		{"the header", f32.Pt(640, float32(ts.regions.header.Max.Y)/2)},
+		{"the price axis", f32.Pt(float32(r.Max.X)-20, float32(r.Min.Y+r.Max.Y)/2)},
+		{"the time axis", f32.Pt(float32(r.Min.X+r.Max.X)/2, float32(r.Max.Y)-10)},
+		{"outside the window", f32.Pt(-20, -20)},
+	} {
+		for _, letter := range []string{"H", "V", "C", "J"} {
+			ts.instant(letter, at.p)
+		}
+		if n := len(ts.savedDrawings(btc)); *writes != 0 || n != 2 {
+			t.Errorf("on %s: %d writes, %d drawings", at.name, *writes, n)
+		}
+	}
+	// Nor on an indicator's pane: the RSI's, at the chart's bottom.
+	ind := openStudies(t, `{"panes":[{"symbol":"BINANCE:BTCUSDT","tf":"1h","indicators":[{"uid":"r1","id":"rsi","params":{}}]}],"active":0}`, nil)
+	ind.instant("H", ind.chartPt(0.5, 0.97))
+	if ds := ind.savedDrawings(btc); len(ds) != 0 {
+		t.Errorf("on the RSI's pane: %v", drawingIDs(ds))
+	}
+	ind.instant("H", ind.chartPt(0.5, 0.3))
+	if ds := ind.savedDrawings(btc); len(ds) != 1 {
+		t.Errorf("on the price pane over the RSI's: %v", drawingIDs(ds))
+	}
+}
+
+// Under a dialog an instant key does nothing.
+func TestAnInstantKeyUnderADialogDoesNothing(t *testing.T) {
+	ts, writes := drawShell(t)
+	ts.w.Move(ts.inChart(0.5, 0.5))
+	ts.openGoTo()
+	ts.w.Frame()
+	ts.w.Press("H", key.ModAlt)
+	ts.w.Frame()
+	if *writes != 0 || len(ts.savedDrawings(btc)) != 2 {
+		t.Errorf("%d writes", *writes)
+	}
+}
+
+// A line put with a key is one undo entry, "create horizontal line", which ⌘Z takes back.
+func TestAnInstantKeyIsOneUndo(t *testing.T) {
+	ts, writes := drawShell(t)
+	before := ts.savedJSON(btc)
+	ts.instant("H", ts.chartPt(0.5, 0.5))
+	e, ok := ts.undos.CanUndo()
+	if !ok || e.Label != "create horizontal line" {
+		t.Fatalf("the undo entry is %+v, %v", e, ok)
+	}
+	ts.undoKey()
+	if got := ts.savedJSON(btc); got != before || *writes != 2 {
+		t.Errorf("after ⌘Z, %d writes and %s", *writes, got)
+	}
+	if _, ok := ts.undos.CanUndo(); ok {
+		t.Error("there is more to undo")
+	}
+}
+
+// A held key repeats its press, and places one line, as ⌥L toggles once (measurements 12.1).
+func TestAHeldInstantKeyPlacesOne(t *testing.T) {
+	ts, writes := drawShell(t)
+	ts.w.Move(ts.inChart(0.5, 0.5))
+	for range 6 {
+		ts.w.Send(key.Event{Name: "H", Modifiers: key.ModAlt, State: key.Press})
+		ts.w.Frame()
+	}
+	ts.w.Send(key.Event{Name: "H", Modifiers: key.ModAlt, State: key.Release})
+	ts.w.Frame()
+	if n := len(ts.savedDrawings(btc)); *writes != 1 || n != 3 {
+		t.Errorf("%d writes, %d drawings", *writes, n)
+	}
+	// Pressed again, it places another.
+	ts.instant("H", ts.chartPt(0.5, 0.6))
+	if n := len(ts.savedDrawings(btc)); n != 4 {
+		t.Errorf("%d drawings after a second press", n)
+	}
+}

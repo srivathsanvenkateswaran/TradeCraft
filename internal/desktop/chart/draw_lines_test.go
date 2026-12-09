@@ -4,6 +4,9 @@ import (
 	"image"
 	"testing"
 
+	"gioui.org/f32"
+	"gioui.org/io/pointer"
+
 	"tradecraft/internal/desktop/drawings"
 	"tradecraft/internal/state"
 )
@@ -171,5 +174,37 @@ func TestAVerticalLineIsHitInThePricePaneOnly(t *testing.T) {
 	m.click(x, float32(f.plot.Max.Y)/2)
 	if id, _ := c.Selected(); id != "v" {
 		t.Errorf("a click in the price pane selected %q", id)
+	}
+}
+
+// Pointer is the pointer's place over the price pane's plot, and nothing over an indicator's pane, the axes,
+// or after it left the chart.
+func TestThePointerIsOnThePricePaneOnly(t *testing.T) {
+	m := panesMouse(t, func(*Chart) []drawings.Drawing { return nil })
+	c := m.c
+	f := &c.last
+	if _, ok := c.Pointer(); ok {
+		t.Error("a pointer before it came")
+	}
+	in := f32.Pt(float32(f.plot.Dx())/2, float32(f.plot.Dy())/2)
+	m.hover(in.X, in.Y)
+	if at, ok := c.Pointer(); !ok || at != in {
+		t.Errorf("over the plot: %v, %v", at, ok)
+	}
+	for _, p := range []f32.Point{
+		{X: in.X, Y: float32(f.panes[0].rect.Min.Y+f.panes[0].rect.Max.Y) / 2}, // the RSI's pane
+		{X: float32(f.plot.Max.X) + 10, Y: in.Y},                               // the price axis
+		{X: in.X, Y: float32(f.panes[1].rect.Max.Y) + 5},                       // the time axis
+	} {
+		m.hover(p.X, p.Y)
+		if at, ok := c.Pointer(); ok {
+			t.Errorf("at %v: %v", p, at)
+		}
+	}
+	m.hover(in.X, in.Y)
+	m.r.Queue(pointer.Event{Kind: pointer.Leave, Source: pointer.Mouse, Position: win(-5, -5)})
+	m.frame()
+	if at, ok := c.Pointer(); ok {
+		t.Errorf("after it left: %v", at)
 	}
 }
