@@ -283,18 +283,41 @@ test("a drawing that isn't a position keeps its own target", () => {
   assert.equal(item.target, 5);
 });
 
-test("a body drag moves every point by the entry's price change", () => {
-  // On a log scale the same pixels are another price at each height; TradingView moves every point by
-  // the same price (measurements 25.1), so the stop, the entry and the target keep their distances.
+test("a body drag moves a position by the entry's price change", () => {
+  // TradingView (measurements 25.1): the entry moves with the pointer, and the stop and target keep their
+  // price distance from it, also on a log scale. priceAt here is a log scale's: up by a factor of 1.5733.
+  const priceAt = (p) => p * 1.5733;
   const orig = long({ target: 130.3, rr: 3.03 });
   const item = structuredClone(orig);
-  draggedBody(orig, item, [160, 360], 0.1);
-  assert.deepEqual(item.points, [{ time: 160, price: 100.1 }, { time: 360, price: 90.1 }]);
-  assert.equal(item.target, 130.4);
+  draggedBody(orig, item, [160, 360], priceAt);
+  const delta = 100 * 1.5733 - 100;
+  assert.deepEqual(item.points, [{ time: 160, price: 100 + delta }, { time: 360, price: 90 + delta }]);
+  assert.equal(item.target, 130.3 + delta);
   // A point whose bar has no time stays where it was.
   const kept = structuredClone(orig);
-  draggedBody(orig, kept, [160, null], 5);
+  draggedBody(orig, kept, [160, null], (p) => p + 5);
   assert.deepEqual(kept.points, [{ time: 160, price: 105 }, { time: 300, price: 90 }]);
+  // An entry the scale can't move leaves the position as it was.
+  const stuck = structuredClone(orig);
+  draggedBody(orig, stuck, [160, 360], () => null);
+  assert.deepEqual(stuck, orig);
+});
+
+test("a body drag moves a line's points by the same distance on screen", () => {
+  // TradingView (measurements 25.1): on a log scale both points of a Trendline were multiplied by 1.5733,
+  // 25,792.09 to 40,577.20 and 100,432.24 to 158,004.21, so the ratio of their prices held. priceAt is
+  // that log scale's: the first point's measured move, as a factor.
+  const k = 40577.2 / 25792.09;
+  const orig = trend({ points: [{ time: 100, price: 25792.09 }, { time: 300, price: 100432.24 }] });
+  const item = structuredClone(orig);
+  draggedBody(orig, item, [160, 360], (p) => p * k);
+  assert.deepEqual(item.points.map((p) => p.time), [160, 360]);
+  assert.equal(item.points[0].price, 40577.2);
+  assert.ok(Math.abs(item.points[1].price - 158004.21) < 0.02, `the second point at ${item.points[1].price}`);
+  // A point the scale can't move, or whose bar has no time, stays where it was.
+  const kept = structuredClone(orig);
+  draggedBody(orig, kept, [160, 360], (p) => (p > 50000 ? null : p + 1));
+  assert.deepEqual(kept.points, [{ time: 160, price: 25793.09 }, { time: 300, price: 100432.24 }]);
 });
 
 test("a position's target zone can be clicked however far its target is", () => {

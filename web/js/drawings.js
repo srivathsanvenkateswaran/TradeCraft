@@ -151,12 +151,24 @@ export function draggedHandle(orig, item, i, pt) {
 
 /**
  * Moves item, dragged by its body from where orig has it, to the times in `times` (one per point; null
- * where the bar has none, and that point stays) and up by `delta`, the entry's change of price. Every
- * point moves by the same price, as on TradingView, also on a log scale, so a position's ratio holds.
+ * where the bar has none, and that point stays). priceAt(p) is the price the drag puts price p at: the
+ * same distance on screen, or null where the scale has none. As on TradingView (measurements 25.1), a
+ * line's points each move by the drag on screen, so on a log scale the ratio of their prices holds; a
+ * position's entry moves with the pointer and its stop and target keep their price distance from it.
  */
-export function draggedBody(orig, item, times, delta) {
-  item.points = orig.points.map((p, i) => (times[i] == null ? p : { ...p, time: times[i], price: p.price + delta }));
-  movedPosition(orig, item);
+export function draggedBody(orig, item, times, priceAt) {
+  if (isPosition(orig)) {
+    const entry = priceAt(orig.points[0].price);
+    if (entry == null) return;
+    const delta = entry - orig.points[0].price;
+    item.points = orig.points.map((p, i) => (times[i] == null ? p : { ...p, time: times[i], price: p.price + delta }));
+    movedPosition(orig, item);
+    return;
+  }
+  item.points = orig.points.map((p, i) => {
+    const price = priceAt(p.price);
+    return times[i] == null || price == null ? p : { ...p, time: times[i], price };
+  });
 }
 
 /** After item was dragged by its body from where orig was: its target moves as far as its entry. */
