@@ -89,8 +89,7 @@ func (s *Shell) scaleEvents(gtx layout.Context) {
 		if act == chart.ScaleLog {
 			s.run(cmdLog)
 		} else {
-			s.chart.ToggleAutoScale() // out of percent, when that had auto scale off
-			s.saveScale()
+			s.toggleAutoScale() // scalemenu.go
 		}
 		gtx.Execute(op.InvalidateCmd{})
 	}

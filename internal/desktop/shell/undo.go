@@ -148,6 +148,25 @@ func (s *Shell) scalesEntry(label string, before chart.ScaleState) {
 	s.pushUndo(undoEntry{Label: label, Symbol: s.shown.Symbol, Scales: &scaleChange{Before: before, After: after, TF: s.shown.TF}})
 }
 
+// viewEdit runs fn, a change of the price scale, and pushes an undo entry labelled label when it changed how the
+// scales are set (Task D67). Each of ⌥I, ⌥L, ⌥P, the axis's A and L and the price scale's menu's rows is one.
+func (s *Shell) viewEdit(label string, fn func()) {
+	before := s.chart.Scales()
+	fn()
+	s.scalesEntry(label, before)
+}
+
+// The labels of TradingView's undo stack for the price scale's changes (measurements 12 and 30.6). Indexed to
+// 100 and Regular weren't read: ours (P).
+const (
+	undoInvert  = "invert scale"
+	undoLog     = "toggle log scale"
+	undoPercent = "toggle percentage scale"
+	undoAuto    = "toggle auto scale"
+	undoIndexed = "indexed scale"
+	undoRegular = "regular scale"
+)
+
 // applyScales takes a change of the scales back, or does it again, and saves the pane's keys as the toggles do.
 // It is false for a change made on other bars, which is dropped.
 func (s *Shell) applyScales(e undoEntry, back bool) bool {

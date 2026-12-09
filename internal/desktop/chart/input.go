@@ -44,6 +44,10 @@ type axisDrag struct {
 	view   scale.View
 	size   image.Point
 	ratio  float64
+
+	// before is how the scales were set at the press on the price axis: its drag, or a double click there, is an
+	// undo entry "scale price" (Task D67), which the release reports as ScaleDragged.
+	before ScaleState
 }
 
 // axisPress is the last press on an axis that a double click can start with.
@@ -395,6 +399,9 @@ func (c *Chart) handleAxis(gtx layout.Context, axis event.Tag) {
 			if d.double && !d.moved {
 				c.resetAxis(axis)
 			}
+			if after := c.Scales(); axis == &c.priceAxis && !after.Same(d.before) {
+				c.emit(DrawingEvent{Act: ScaleDragged, Label: "scale price", ScalesBefore: d.before, ScalesAfter: after})
+			}
 		case pointer.Cancel:
 			c.drag = axisDrag{}
 		}
@@ -411,6 +418,7 @@ func (c *Chart) pressAxis(axis event.Tag, e pointer.Event) {
 		id:       e.PointerID,
 		startPos: e.Position,
 		double:   p.axis == axis && e.Time-p.at <= doubleClick && c.within(p.pos, e.Position, slop),
+		before:   c.Scales(),
 	}
 	c.lastPress = axisPress{axis, e.Time, e.Position}
 	if c.drag.double {

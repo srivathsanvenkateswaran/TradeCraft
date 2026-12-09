@@ -71,16 +71,23 @@ func (s *Shell) openScaleMenu(at image.Point) {
 	s.openChartMenuAt(priceScaleMenu, scaleMenuWidth, items, acts, at)
 }
 
-// toggleAutoScale is the menu's Auto: what the axis's A does.
+// toggleAutoScale is the menu's Auto and the axis's A: an undo entry "toggle auto scale" (30.6).
 func (s *Shell) toggleAutoScale() {
-	s.chart.ToggleAutoScale() // out of percent, when that had auto scale off
-	s.saveScale()
+	s.viewEdit(undoAuto, func() {
+		s.chart.ToggleAutoScale() // out of percent, when that had auto scale off
+		s.saveScale()
+	})
 }
 
-// setScaleMode is a pick of one of the four modes: the chart's mode, saved in the pane.
+// modeLabels is the undo entry of a pick of each mode in the menu.
+var modeLabels = map[scale.Mode]string{scale.Normal: undoRegular, scale.Percent: undoPercent, scale.Indexed: undoIndexed, scale.Log: undoLog}
+
+// setScaleMode is a pick of one of the four modes: the chart's mode, saved in the pane, as an undo entry.
 func (s *Shell) setScaleMode(m scale.Mode) {
-	s.chart.SetMode(m)
-	s.saveScale()
+	s.viewEdit(modeLabels[m], func() {
+		s.chart.SetMode(m)
+		s.saveScale()
+	})
 }
 
 // plusButtonOn is the tick "Plus button": on unless the preferences say false.

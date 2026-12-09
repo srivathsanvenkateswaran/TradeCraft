@@ -240,18 +240,16 @@ func (s *Shell) key(e key.Event) {
 	}
 }
 
-// run does c to the chart on screen. What it changes of the price scale is written to the pane (saveScale).
+// run does c to the chart on screen. What it changes of the price scale is written to the pane (saveScale), and
+// is an undo entry (viewEdit).
 func (s *Shell) run(c command) {
 	switch c {
 	case cmdLog:
-		s.chart.ToggleMode(scale.Log)
-		s.saveScale()
+		s.viewEdit(undoLog, func() { s.chart.ToggleMode(scale.Log); s.saveScale() })
 	case cmdPercent:
-		s.chart.ToggleMode(scale.Percent)
-		s.saveScale()
+		s.viewEdit(undoPercent, func() { s.chart.ToggleMode(scale.Percent); s.saveScale() })
 	case cmdInvert:
-		s.chart.SetInverted(!s.chart.Inverted())
-		s.saveScale()
+		s.viewEdit(undoInvert, func() { s.chart.SetInverted(!s.chart.Inverted()); s.saveScale() })
 	case cmdResetView:
 		s.chart.ResetView()
 	case cmdIndicators:

@@ -43,9 +43,9 @@ const (
 	// PlusClicked is a click on the crosshair's plus button: a line at Price, at At, the button's middle at the
 	// price pane's right edge (Task D63).
 	PlusClicked
-	// ScaleDragged is a finished drag of the line between two panes (Label ""), or of an indicator pane's axis or
-	// a double click on it (Label "scale price"), with how the scales were set before and after (Task D66). The
-	// price axis's are Task D67's.
+	// ScaleDragged is a finished drag of the line between two panes (Label ""), or of a price axis or a double
+	// click on one, the price pane's or an indicator pane's (Label "scale price"), with how the scales were set
+	// before and after (Tasks D66 and D67).
 	ScaleDragged
 )
 
