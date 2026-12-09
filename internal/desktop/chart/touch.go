@@ -42,7 +42,7 @@ func (c *Chart) touch(e pointer.Event, r float64) {
 			return
 		}
 		// The first finger can be a press on the drawings, as the mouse's button.
-		draws := len(c.fingers) == 0 && c.drawPress(e.Position, modsOf(e.Modifiers))
+		draws := len(c.fingers) == 0 && c.drawPress(e.Position, modsOf(e.Modifiers), true)
 		c.fingers = append(c.fingers, finger{e.PointerID, e.Position, c.last.paneAt(e.Position.Y), draws})
 		if draws {
 			return

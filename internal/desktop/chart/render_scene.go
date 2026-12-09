@@ -30,8 +30,11 @@ const (
 	shapeDashes                  // the dashes of one line
 	shapeFill
 	shapeDot
-	shapeBox  // a label's box
-	shapeText // a line of a label's text
+	shapeBox        // a label's box
+	shapeText       // a line of a label's text
+	shapeHandle     // a handle's line, as a disc or a square under its inside
+	shapeHandleFill // a handle's inside, the pane's colour
+	shapeRing       // the ring around the handle under the pointer
 )
 
 // shapeRec is a shape the layer's last build drew, for tests: its bounds in device pixels, at the chart's
@@ -561,3 +564,44 @@ func roundRect(dst []f32.Point, left, top, w, h, r float64, turn func(x, y float
 	corner(left+r, top+r, math.Pi)
 	return dst
 }
+
+// handleBlue is the selected drawing's handles' line and ring (25.3).
+var handleBlue = color.NRGBA{0x1e, 0x53, 0xe5, 0xff}
+
+// handle draws h at the selected size or the hover size, with the ring of the handle under the pointer.
+// A line around the handle is a disc of handleBlue with the pane's colour inside it, and the ring a disc at
+// 0.2 under them: the inside covers what isn't line or ring.
+func (sc *sceneCtx) handle(h drawings.Handle, selected, ring bool) {
+	d := &sc.c.draw.sd
+	x, y := sc.pt(h.At)
+	r, line, side := drawings.HandleHoverR, drawings.HandleHoverLine, drawings.HandleHoverSquare
+	if selected {
+		r, line, side = drawings.HandleR, drawings.HandleLine, drawings.HandleSquare
+	}
+	shape := func(kind shapeKind, half, corner float64, col color.NRGBA) {
+		half, corner = half*sc.ratio, corner*sc.ratio
+		if h.Square {
+			d.poly = roundRect(d.poly[:0], x-half, y-half, 2*half, 2*half, corner, noTurn)
+		} else {
+			d.poly = circlePoly(d.poly[:0], x, y, half)
+		}
+		sc.paintPolygon(kind, sc.cutToPlot(d.poly), col)
+	}
+	if ring {
+		half, corner := drawings.HandleRingR+drawings.HandleRingLine/2, 0.0
+		if h.Square {
+			half, corner = drawings.HandleRingSquare/2+drawings.HandleRingLine/2, drawings.HandleRingSquareRadius+drawings.HandleRingLine/2
+		}
+		shape(shapeRing, half, corner, withAlpha(handleBlue, 51))
+	}
+	if h.Square {
+		shape(shapeHandle, side/2+line/2, drawings.HandleSquareRadius+line/2, handleBlue)
+		shape(shapeHandleFill, side/2-line/2, max(0, drawings.HandleSquareRadius-line/2), sc.c.Theme.Bg)
+		return
+	}
+	shape(shapeHandle, r+line/2, 0, handleBlue)
+	shape(shapeHandleFill, r-line/2, 0, sc.c.Theme.Bg)
+}
+
+// noTurn leaves a point where it is.
+func noTurn(x, y float64) (float64, float64) { return x, y }

@@ -73,7 +73,11 @@ func (c *Chart) addInput(gtx layout.Context) {
 			r = f.panes[i-1].rect
 		}
 		plot := clip.Rect(r).Push(gtx.Ops)
-		pointer.CursorCrosshair.Add(gtx.Ops)
+		if i == 0 {
+			c.drawCursor().Add(gtx.Ops) // a drawing's under the pointer, or the crosshair
+		} else {
+			pointer.CursorCrosshair.Add(gtx.Ops)
+		}
 		plot.Pop()
 	}
 	price := clip.Rect(f.priceAxis()).Push(gtx.Ops)
@@ -145,7 +149,7 @@ func (c *Chart) handleInput(gtx layout.Context) {
 		switch e.Kind {
 		case pointer.Press:
 			c.hover, c.hovering = e.Position, true
-			if startsDrag(e) && c.drawPress(e.Position, mods) {
+			if startsDrag(e) && c.drawPress(e.Position, mods, false) {
 				break // a point or a drawing, not a pan
 			}
 			// While the chart waits for a pick the press pans as always, and is a pick if it is let go
@@ -175,6 +179,7 @@ func (c *Chart) handleInput(gtx layout.Context) {
 		case pointer.Leave:
 			// A drag goes on outside the chart.
 			c.hovering = false
+			c.drawLeave()
 		case pointer.Cancel:
 			// Cancel carries no position: the pointer was taken away, which is a leave. Gio also sends
 			// it when the window loses the focus, and then the release of a held key never comes.

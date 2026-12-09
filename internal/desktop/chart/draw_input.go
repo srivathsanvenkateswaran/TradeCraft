@@ -2,9 +2,11 @@ package chart
 
 import (
 	"image"
+	"math"
 
 	"gioui.org/f32"
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 
 	"tradecraft/internal/desktop/drawings"
 	"tradecraft/internal/state"
@@ -54,6 +56,21 @@ type drawInput struct {
 	pressing bool              // a press that set a point is down: its drag moves the preview
 	selected string            // the selected drawing's id
 	events   []DrawingEvent
+
+	hoverID     string // the drawing under the pointer, "" for none
+	hoverHandle int    // the handle of it under the pointer, -1 for its body
+	drag        bodyDrag
+}
+
+// bodyDrag is a press on a drawing that can become a drag of its body or of a handle.
+type bodyDrag struct {
+	on     bool
+	moved  bool // further than the slop from the press: a drag, even if it comes back
+	touch  bool
+	id     string
+	handle int       // the handle pressed, -1 for the body
+	from   f32.Point // the press, in the chart's local device pixels
+	orig   drawings.Drawing
 }
 
 // SetDrawMode sets the toolbar's toggles.
@@ -75,6 +92,9 @@ func (c *Chart) ArmTool(id string) bool {
 	}
 	c.dropPlacing()
 	c.drawIn.tool = id
+	if id != "" {
+		c.setDrawHover("", -1)
+	}
 	return true
 }
 
@@ -95,6 +115,8 @@ func (c *Chart) emit(e DrawingEvent) { c.drawIn.events = append(c.drawIn.events,
 func (c *Chart) CancelDrawing() bool {
 	in := &c.drawIn
 	switch {
+	case in.drag.on:
+		c.cancelDrag()
 	case in.tool != "":
 		c.dropPlacing()
 		in.tool = ""
@@ -185,10 +207,10 @@ func modsOf(m key.Modifiers) drawings.Mods {
 
 // drawPress is a press of the primary button or a finger at pos. It is true when the drawings took it,
 // and then the chart doesn't pan.
-func (c *Chart) drawPress(pos f32.Point, mods drawings.Mods) bool {
+func (c *Chart) drawPress(pos f32.Point, mods drawings.Mods, touch bool) bool {
 	in := &c.drawIn
 	if in.tool == "" {
-		return false
+		return c.pressDrawing(pos, touch)
 	}
 	if !c.inPricePlot(pos) {
 		return false
@@ -219,6 +241,10 @@ func (c *Chart) drawPress(pos f32.Point, mods drawings.Mods) bool {
 
 // drawDrag is a drag to pos of what drawPress took. It is false when it took nothing.
 func (c *Chart) drawDrag(pos f32.Point, mods drawings.Mods) bool {
+	if c.drawIn.drag.on {
+		c.dragDrawing(pos, mods)
+		return true
+	}
 	if !c.drawIn.pressing {
 		return false
 	}
@@ -230,6 +256,10 @@ func (c *Chart) drawDrag(pos f32.Point, mods drawings.Mods) bool {
 
 // drawRelease ends what drawPress took. It is false when it took nothing.
 func (c *Chart) drawRelease(pos f32.Point, mods drawings.Mods) bool {
+	if c.drawIn.drag.on {
+		c.releaseDrawing()
+		return true
+	}
 	if !c.drawIn.pressing {
 		return false
 	}
@@ -239,6 +269,10 @@ func (c *Chart) drawRelease(pos f32.Point, mods drawings.Mods) bool {
 
 // drawMove is the pointer moving to pos with no button down: the drawing in progress follows it.
 func (c *Chart) drawMove(pos f32.Point, mods drawings.Mods) {
+	if c.drawIn.tool == "" {
+		c.hoverAt(pos)
+		return
+	}
 	if c.drawIn.placing == nil || !c.inPricePlot(pos) {
 		return
 	}
@@ -247,8 +281,21 @@ func (c *Chart) drawMove(pos f32.Point, mods drawings.Mods) {
 	}
 }
 
-// drawCancel is the pointer taken away.
-func (c *Chart) drawCancel() { c.drawIn.pressing = false }
+// drawCancel is the pointer taken away: a drag puts the drawing back, and nothing is under the pointer.
+func (c *Chart) drawCancel() {
+	c.drawIn.pressing = false
+	if c.drawIn.drag.on {
+		c.cancelDrag()
+	}
+	c.setDrawHover("", -1)
+}
+
+// drawLeave is the pointer leaving the chart.
+func (c *Chart) drawLeave() {
+	if !c.drawIn.drag.on {
+		c.setDrawHover("", -1)
+	}
+}
 
 // previewAt shows the drawing in progress as the next click at pos would make it.
 func (c *Chart) previewAt(sp drawings.Space, pos f32.Point, mods drawings.Mods) {
@@ -270,3 +317,246 @@ func (c *Chart) preview() (drawings.Drawing, bool) { return c.draw.preview, c.dr
 
 // Selected is the selected drawing's id.
 func (c *Chart) Selected() (id string, ok bool) { return c.drawIn.selected, c.drawIn.selected != "" }
+
+// touchDragSlop is how far a finger on a drawing goes before it drags it, in dp across and down together: a
+// finger's tap is less exact than a click (clickSlop). (P): TradingView's wasn't measured.
+const touchDragSlop = 10
+
+// locked is whether d can't be moved: its own lock or Lock all.
+func (c *Chart) locked(d *drawings.Drawing) bool { return d.Locked() || c.drawIn.mode.LockAll }
+
+// hitAt is the drawing at pos, in the chart's local device pixels, as the layer last drew them: its place in
+// the layer's list and the handle there, -1 for its body. The selected drawing's handles come first, then
+// each drawing from the top down, its handles before its body. The drawing in progress isn't hit.
+func (c *Chart) hitAt(pos f32.Point) (i, h int, ok bool) {
+	d := &c.draw
+	if !c.inPricePlot(pos) || !d.ok || c.drawIn.mode.HideAll {
+		return 0, 0, false
+	}
+	at, tol := c.dp(pos), drawings.Tolerance
+	n := min(len(d.shown), len(d.scenes), len(d.handles))
+	if sel := c.drawIn.selected; sel != "" {
+		for k := range n {
+			if dr := d.shown[k]; dr.ID() == sel && dr != &d.preview {
+				if h := drawings.HitHandle(d.handles[k], at, tol); h >= 0 {
+					return k, h, true
+				}
+			}
+		}
+	}
+	for k := n - 1; k >= 0; k-- {
+		if d.shown[k] == &d.preview || d.shown[k].ID() == "" {
+			continue
+		}
+		if h := drawings.HitHandle(d.handles[k], at, tol); h >= 0 {
+			return k, h, true
+		}
+		if drawings.Hit(&d.scenes[k], at, tol) {
+			return k, -1, true
+		}
+	}
+	return 0, 0, false
+}
+
+// hoverAt finds what is under the pointer at pos.
+func (c *Chart) hoverAt(pos f32.Point) {
+	if c.drawIn.drag.on {
+		return
+	}
+	if i, h, ok := c.hitAt(pos); ok {
+		c.setDrawHover(c.draw.shown[i].ID(), h)
+		return
+	}
+	c.setDrawHover("", -1)
+}
+
+// setDrawHover puts the drawing id and its handle h under the pointer.
+func (c *Chart) setDrawHover(id string, h int) {
+	in := &c.drawIn
+	if id == "" {
+		h = -1
+	}
+	if in.hoverID != id || in.hoverHandle != h {
+		in.hoverID, in.hoverHandle = id, h
+		c.draw.seq++
+	}
+}
+
+// pressDrawing is a press at pos with no tool armed: on a drawing it selects it and can drag it or a handle;
+// elsewhere on a plot it deselects. It is true when the chart doesn't pan.
+func (c *Chart) pressDrawing(pos f32.Point, touch bool) bool {
+	in := &c.drawIn
+	i, h, ok := c.hitAt(pos)
+	if !ok {
+		if c.inPlot(pos) {
+			c.selectDrawing("", true)
+		}
+		return false
+	}
+	dr := c.draw.shown[i]
+	c.selectDrawing(dr.ID(), true)
+	if c.locked(dr) {
+		return false // a locked drawing pans the chart
+	}
+	if !touch {
+		c.setDrawHover(dr.ID(), h)
+	}
+	in.drag = bodyDrag{on: true, touch: touch, id: dr.ID(), handle: h, from: pos, orig: *dr}
+	return true
+}
+
+// dragDrawing is the press of pressDrawing dragged to pos: once it is past the slop, the drawing moves, or
+// its handle, from the copy it was pressed as.
+func (c *Chart) dragDrawing(pos f32.Point, mods drawings.Mods) {
+	g := &c.drawIn.drag
+	if !g.moved {
+		slop := float64(clickSlop)
+		if g.touch {
+			slop = touchDragSlop
+		}
+		if c.within(g.from, pos, slop) {
+			return
+		}
+		g.moved = true
+	}
+	sp, ok := c.space(&c.last)
+	if !ok {
+		return
+	}
+	d := g.orig
+	if g.handle < 0 {
+		drawings.Move(&d, sp, c.dp(g.from), c.dp(pos))
+	} else {
+		drawings.DragHandle(&d, sp, g.handle, c.dp(pos), c.drawIn.mode.Magnet, mods)
+	}
+	c.draw.own, c.draw.ownOn = d, true
+	c.draw.seq++
+	c.setReach()
+}
+
+// releaseDrawing ends a drag: a drawing that moved is reported once, and drawn from the chart's copy until
+// the state brings it. A press that wasn't dragged, or a drag that ended where it began, reports nothing.
+func (c *Chart) releaseDrawing() {
+	g := c.drawIn.drag
+	c.drawIn.drag = bodyDrag{}
+	if !g.moved || !c.draw.ownOn {
+		return
+	}
+	if samePoints(c.draw.own, g.orig) {
+		c.draw.own, c.draw.ownOn = drawings.Drawing{}, false
+		c.draw.seq++
+		return
+	}
+	label := "move"
+	if g.handle >= 0 {
+		label = "change"
+	}
+	c.emit(DrawingEvent{Act: DrawChanged, ID: g.id, Drawing: c.draw.own.Raw, Label: label})
+}
+
+// samePoints is whether a and b have the same points, and the same target.
+func samePoints(a, b drawings.Drawing) bool {
+	if len(a.Points) != len(b.Points) {
+		return false
+	}
+	for i := range a.Points {
+		if a.Points[i] != b.Points[i] {
+			return false
+		}
+	}
+	ta, tb := a.Raw.Target, b.Raw.Target
+	return ta == tb || ta != nil && tb != nil && *ta == *tb
+}
+
+// cancelDrag puts a dragged drawing back where it was, and reports nothing.
+func (c *Chart) cancelDrag() {
+	c.drawIn.drag = bodyDrag{}
+	if c.draw.ownOn {
+		c.draw.own, c.draw.ownOn = drawings.Drawing{}, false
+		c.draw.seq++
+		c.setReach()
+	}
+}
+
+// Select selects the drawing id, or nothing with "". It is false when the chart has no such drawing, and
+// then the selection stays. It reports nothing: the caller knows.
+func (c *Chart) Select(id string) bool {
+	if id != "" && !c.hasDrawing(id) {
+		return false
+	}
+	c.selectDrawing(id, false)
+	return true
+}
+
+// hasDrawing is whether the chart has a drawing with the id: saved, its own copy or the override.
+func (c *Chart) hasDrawing(id string) bool {
+	d := &c.draw
+	if d.ownOn && d.own.ID() == id || d.overOn && d.over.ID() == id {
+		return true
+	}
+	for i := range d.saved {
+		if d.saved[i].ID() == id {
+			return true
+		}
+	}
+	return false
+}
+
+// shownIndex is the place of drawing id in the list the layer last drew, or -1.
+func (c *Chart) shownIndex(id string) int {
+	d := &c.draw
+	for i, dr := range d.shown {
+		if dr.ID() == id && dr != &d.preview {
+			return i
+		}
+	}
+	return -1
+}
+
+// DrawingBox is the box around a drawing on screen, for what hangs from it, in device pixels at the
+// chart's origin. It is false for a drawing the layer didn't draw.
+func (c *Chart) DrawingBox(id string) (image.Rectangle, bool) {
+	d := &c.draw
+	if id == "" || !d.ok {
+		return image.Rectangle{}, false
+	}
+	for i := range min(len(d.shown), len(d.scenes)) {
+		if d.shown[i].ID() != id || d.shown[i] == &d.preview {
+			continue
+		}
+		lo, hi, ok := drawings.Bounds(&d.scenes[i])
+		if !ok {
+			return image.Rectangle{}, false
+		}
+		r := c.last.ratio
+		return image.Rect(int(math.Floor(lo.X*r)), int(math.Floor(lo.Y*r)), int(math.Ceil(hi.X*r)), int(math.Ceil(hi.Y*r))), true
+	}
+	return image.Rectangle{}, false
+}
+
+// drawCursor is the pointer's shape over the price pane: a hand over a drawing's body, the arrow over a
+// round handle, a square handle's own; the crosshair with a tool armed and elsewhere (25.1).
+func (c *Chart) drawCursor() pointer.Cursor {
+	in := &c.drawIn
+	if in.tool != "" || in.hoverID == "" {
+		return pointer.CursorCrosshair
+	}
+	if in.hoverHandle < 0 {
+		return pointer.CursorPointer
+	}
+	i := c.shownIndex(in.hoverID)
+	if i < 0 || i >= len(c.draw.handles) || in.hoverHandle >= len(c.draw.handles[i]) {
+		return pointer.CursorCrosshair
+	}
+	switch c.draw.handles[i][in.hoverHandle].Shape {
+	case drawings.ShapeNS:
+		return pointer.CursorNorthSouthResize
+	case drawings.ShapeEW:
+		return pointer.CursorEastWestResize
+	case drawings.ShapeText:
+		return pointer.CursorText
+	case drawings.ShapePointer:
+		return pointer.CursorPointer
+	}
+	return pointer.CursorDefault
+}

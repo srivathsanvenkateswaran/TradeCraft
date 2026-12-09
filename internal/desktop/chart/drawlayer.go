@@ -43,8 +43,9 @@ type drawLayer struct {
 	previewSet int
 	seq        uint64 // goes up with every change of what is drawn that ver doesn't count
 
-	shown  []*drawings.Drawing // what the last build drew: saved, with the override in its place or after them
-	scenes []drawings.Scene    // their scenes, kept for the next build and for hit testing
+	shown   []*drawings.Drawing // what the last build drew: saved, with the override in its place or after them
+	scenes  []drawings.Scene    // their scenes, kept for the next build and for hit testing
+	handles [][]drawings.Handle // and their handles; none for a locked drawing
 
 	ops    op.Ops // the layer's recording
 	call   op.CallOp
@@ -73,7 +74,7 @@ func (c *Chart) SetDrawings(ds []drawings.Drawing, ver uint64) {
 	}
 	d.saved = append(d.saved[:0], ds...)
 	d.ver, d.set = ver, true
-	if d.ownOn {
+	if d.ownOn && !c.drawIn.drag.on {
 		for i := range d.saved {
 			if d.saved[i].ID() == d.own.ID() { // the state has it now
 				d.own, d.ownOn = drawings.Drawing{}, false
@@ -170,17 +171,53 @@ func (c *Chart) buildDrawings(gtx layout.Context) {
 	if c.drawIn.mode.HideAll {
 		d.shown = d.shown[:0]
 	}
+	in := &c.drawIn
 	d.scenes = resize(d.scenes, len(d.shown))
+	d.handles = resize(d.handles, len(d.shown))
 	for i, dr := range d.shown {
 		s := &d.scenes[i]
 		s.Reset()
+		id := dr.ID()
+		look.Selected, look.Hover, look.Preview = id != "" && id == in.selected, id != "" && id == in.hoverID, dr == &d.preview
 		drawings.Build(dr, sp, look, s)
+		d.handles[i] = d.handles[i][:0]
+		if !c.locked(dr) {
+			d.handles[i] = drawings.HandlesOf(dr, sp, d.handles[i])
+		}
 		if _, _, ok := drawings.Bounds(s); !ok {
 			continue
 		}
 		c.drawScene(&sc, s)
 	}
 	sc.flush()
+	c.drawHandles(&sc)
+}
+
+// drawHandles draws the handles of the drawing under the pointer at the hover size, of the selected one at
+// the selected size, with a ring around the one under the pointer, and of the drawing in progress on the
+// points that are set (25.3). The touch mode shows the selected drawing's alone.
+func (c *Chart) drawHandles(sc *sceneCtx) {
+	d, in := &c.draw, &c.drawIn
+	for i, dr := range d.shown {
+		id := dr.ID()
+		hs := d.handles[i]
+		selected := id != "" && id == in.selected
+		switch {
+		case dr == &d.preview:
+			hs, selected = hs[:min(len(hs), d.previewSet)], true
+		case selected:
+		case id != "" && id == in.hoverID && !in.mode.Touch:
+		default:
+			continue
+		}
+		for k, h := range hs {
+			if h.Off {
+				continue
+			}
+			ring := id != "" && id == in.hoverID && k == in.hoverHandle
+			sc.handle(h, selected, ring)
+		}
+	}
 }
 
 // list puts in shown the drawings to draw: the saved ones, with the chart's own copy or else the override in
