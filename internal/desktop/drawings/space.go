@@ -26,7 +26,9 @@ type Space interface {
 }
 
 // Linear is a Space for tests: Spacing dp a bar with the last bar's middle at Right, and a linear price
-// scale with Top at y 0 and PerDp prices a dp downwards. Future is the times of the bars to come, as the
+// scale with Top at y 0 and PerDp prices a dp downwards. With Log the scale is logarithmic: PerDp is then in
+// decades (powers of ten) a dp, and a price at or below zero has no place (Y is NaN or infinite). Inverted
+// turns the scale upside down, Top at the pane's bottom. Future is the times of the bars to come, as the
 // chart has them (Axis.Future). StepS is the timeframe's seconds, the Axis's step with fewer than two bars.
 type Linear struct {
 	Bars           []series.Candle
@@ -36,6 +38,7 @@ type Linear struct {
 	Top, PerDp     float64 // the price at y 0, and prices per dp downwards; PerDp isn't 0
 	W, H           float64
 	Min            float64 // MinMove; PriceText writes as many decimals as it has
+	Log, Inverted  bool
 }
 
 // Axis is the bars' times with the browser's step: the last two bars' distance, or StepS.
@@ -69,11 +72,29 @@ func (l Linear) Time(x float64) float64 {
 	return t
 }
 
-func (l Linear) Y(price float64) float64 { return (l.Top - price) / l.PerDp }
-func (l Linear) Price(y float64) float64 { return l.Top - y*l.PerDp }
-func (l Linear) Size() Pt                { return Pt{l.W, l.H} }
-func (l Linear) BarSpacing() float64     { return l.Spacing }
-func (l Linear) MinMove() float64        { return l.Min }
+func (l Linear) Y(price float64) float64 {
+	y := (l.Top - price) / l.PerDp
+	if l.Log {
+		y = (math.Log10(l.Top) - math.Log10(price)) / l.PerDp
+	}
+	if l.Inverted {
+		y = l.H - y
+	}
+	return y
+}
+
+func (l Linear) Price(y float64) float64 {
+	if l.Inverted {
+		y = l.H - y
+	}
+	if l.Log {
+		return math.Pow(10, math.Log10(l.Top)-y*l.PerDp)
+	}
+	return l.Top - y*l.PerDp
+}
+func (l Linear) Size() Pt            { return Pt{l.W, l.H} }
+func (l Linear) BarSpacing() float64 { return l.Spacing }
+func (l Linear) MinMove() float64    { return l.Min }
 
 func (l Linear) Bar(i int) (series.Candle, bool) {
 	if i < 0 || i >= len(l.Bars) {

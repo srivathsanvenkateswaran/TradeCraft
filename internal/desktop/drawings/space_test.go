@@ -180,3 +180,40 @@ func TestBarSpacing(t *testing.T) {
 		t.Errorf("two bars are %v apart", got)
 	}
 }
+
+func TestLinearLog(t *testing.T) {
+	sp := Linear{Bars: hours(5), StepS: 3600, Spacing: 6, Right: 700, Top: 100000, PerDp: 0.01, W: 800, H: 600, Log: true}
+	for _, y := range []float64{0, 1, 123.4, 599} {
+		if got := sp.Y(sp.Price(y)); math.Abs(got-y) > 1e-9 {
+			t.Errorf("Y(Price(%v)) = %v", y, got)
+		}
+	}
+	// Ten times the price is a hundred dp higher, wherever it is.
+	if a, b := sp.Y(1000)-sp.Y(10000), sp.Y(10)-sp.Y(100); math.Abs(a-100) > 1e-9 || math.Abs(b-100) > 1e-9 {
+		t.Errorf("a decade is %v and %v dp", a, b)
+	}
+	for _, p := range []float64{0, -5} {
+		if y := sp.Y(p); finite(y) {
+			t.Errorf("Y(%v) = %v on a log scale", p, y)
+		}
+	}
+}
+
+func TestLinearInverted(t *testing.T) {
+	sp := Linear{Top: 70000, PerDp: 20, W: 800, H: 600, Inverted: true}
+	if y := sp.Y(70000); y != 600 {
+		t.Errorf("Top is at y %v, want the bottom", y)
+	}
+	if sp.Y(69000) <= sp.Y(68000) {
+		t.Error("a higher price isn't lower on screen")
+	}
+	for _, y := range []float64{0, 50, 599} {
+		if got := sp.Y(sp.Price(y)); math.Abs(got-y) > 1e-9 {
+			t.Errorf("Y(Price(%v)) = %v", y, got)
+		}
+	}
+	log := Linear{Top: 100000, PerDp: 0.01, H: 600, Log: true, Inverted: true}
+	if y := log.Y(10000); math.Abs(y-500) > 1e-9 {
+		t.Errorf("inverted log: Y(10000) = %v, want 500", y)
+	}
+}
