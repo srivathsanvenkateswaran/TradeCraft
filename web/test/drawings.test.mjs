@@ -11,6 +11,7 @@ import {
   keptByRemoveAll,
   draggable,
   draggedHandle,
+  draggedBody,
 } from "../js/drawings.js";
 
 // A layer whose times and prices are its pixels: the pane's x is the time and the series' y the price.
@@ -280,4 +281,18 @@ test("a drawing that isn't a position keeps its own target", () => {
   const item = trend({ target: 5, points: [{ time: 150, price: 102 }, { time: 350, price: 102 }] });
   movedPosition(orig, item);
   assert.equal(item.target, 5);
+});
+
+test("a body drag moves every point by the entry's price change", () => {
+  // On a log scale the same pixels are another price at each height; TradingView moves every point by
+  // the same price (measurements 25.1), so the stop, the entry and the target keep their distances.
+  const orig = long({ target: 130.3, rr: 3.03 });
+  const item = structuredClone(orig);
+  draggedBody(orig, item, [160, 360], 0.1);
+  assert.deepEqual(item.points, [{ time: 160, price: 100.1 }, { time: 360, price: 90.1 }]);
+  assert.equal(item.target, 130.4);
+  // A point whose bar has no time stays where it was.
+  const kept = structuredClone(orig);
+  draggedBody(orig, kept, [160, null], 5);
+  assert.deepEqual(kept.points, [{ time: 160, price: 105 }, { time: 300, price: 90 }]);
 });

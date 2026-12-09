@@ -11,7 +11,7 @@ import {
   kagi,
   pointFigure,
 } from "../lib/series.js";
-import { DrawingLayer, TOOL_BY_ID, constrain45, snapToOHLC, movedPosition, withRR, keptByRemoveAll, draggable, draggedHandle } from "./drawings.js";
+import { DrawingLayer, TOOL_BY_ID, constrain45, snapToOHLC, withRR, keptByRemoveAll, draggable, draggedHandle, draggedBody } from "./drawings.js";
 import { VolumeProfile, SessionVolumeProfile, RangeVolumeProfile } from "./volume-profile.js";
 import { chartLook, legendVolume } from "../lib/look.js";
 
@@ -948,12 +948,11 @@ export class ChartPane {
         const anchor = orig.points[handle === 0 ? 1 : 0];
         if (pt) draggedHandle(orig, item, handle, this.adjustPoint(pt, anchor, ev));
       } else {
-        item.points = orig.points.map((p) => {
-          const time = this.timeOfLogical(ts.coordinateToLogical(this.timeToX(p.time) + x - x0));
-          const price = this.main.coordinateToPrice(this.main.priceToCoordinate(p.price) + y - y0);
-          return time == null || price == null ? p : { ...p, time, price };
-        });
-        movedPosition(orig, item);
+        const entry = orig.points[0].price;
+        const price = this.main.coordinateToPrice(this.main.priceToCoordinate(entry) + y - y0);
+        if (price == null) return;
+        const times = orig.points.map((p) => this.timeOfLogical(ts.coordinateToLogical(this.timeToX(p.time) + x - x0)));
+        draggedBody(orig, item, times, price - entry);
       }
       d.update();
     };
@@ -961,7 +960,8 @@ export class ChartPane {
       window.removeEventListener("mousemove", move);
       window.removeEventListener("mouseup", up);
       if (item.points.some((p, i) => p.time !== orig.points[i].time || p.price !== orig.points[i].price)) {
-        withRR(item);
+        // A body drag keeps the ratio; rewriting rr after it would only add rounding noise.
+        if (handle >= 0) withRR(item);
         this.app.saveDrawings(this.cfg.symbol, d.items);
       }
     };

@@ -149,6 +149,16 @@ export function draggedHandle(orig, item, i, pt) {
   item.points[i] = { ...orig.points[i], time: pt.time, price };
 }
 
+/**
+ * Moves item, dragged by its body from where orig has it, to the times in `times` (one per point; null
+ * where the bar has none, and that point stays) and up by `delta`, the entry's change of price. Every
+ * point moves by the same price, as on TradingView, also on a log scale, so a position's ratio holds.
+ */
+export function draggedBody(orig, item, times, delta) {
+  item.points = orig.points.map((p, i) => (times[i] == null ? p : { ...p, time: times[i], price: p.price + delta }));
+  movedPosition(orig, item);
+}
+
 /** After item was dragged by its body from where orig was: its target moves as far as its entry. */
 export function movedPosition(orig, item) {
   if (isPosition(item) && Number.isFinite(orig.target)) item.target = orig.target + (item.points[0].price - orig.points[0].price);
