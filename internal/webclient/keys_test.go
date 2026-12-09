@@ -66,8 +66,14 @@ func TestForward(t *testing.T) {
 		{"command option shift H", Key{Key: "Ó", Code: "KeyH", Meta: true, Alt: true, Shift: true}, "", false, false},
 		{"command H", Key{Key: "h", Code: "KeyH", Meta: true}, "", false, false},
 		{"option shift T, not bound", Key{Key: "ˇ", Code: "KeyT", Alt: true, Shift: true}, "", false, false},
+		{"option H, a Horizontal line at the pointer", Key{Key: "˙", Code: "KeyH", Alt: true}, "h", true, true},
+		{"option J, a Horizontal ray", Key{Key: "∆", Code: "KeyJ", Alt: true}, "j", true, true},
+		{"option V, a Vertical line", Key{Key: "√", Code: "KeyV", Alt: true}, "v", true, true},
+		{"option C, a Crossline", Key{Key: "ç", Code: "KeyC", Alt: true}, "c", true, true},
+		{"alt H on Windows", Key{Key: "h", Code: "KeyH", Alt: true}, "h", true, true},
+		{"shift option H, which isn't the app's", Key{Key: "Ó", Code: "KeyH", Alt: true, Shift: true}, "", false, false},
 		{"backspace, which removes the selected drawing", Key{Key: "Backspace", Code: "Backspace"}, "Backspace", true, true},
-		// The app's are L, P, I, R and G, and the others are the browser's.
+		// The app's are L, P, I, R, G, the tools' T, H, J, V and C, and the others are the browser's.
 		{"alt 1, a tab in Chrome on Linux", Key{Key: "1", Code: "Digit1", Alt: true}, "", false, false},
 		{"alt D, the address bar on Windows", Key{Key: "d", Code: "KeyD", Alt: true}, "", false, false},
 		{"alt F, the menu on Windows", Key{Key: "f", Code: "KeyF", Alt: true}, "", false, false},

@@ -76,6 +76,11 @@ func goldenChart(gc goldenCase) *Chart {
 	if gc.Selected {
 		c.Select("a")
 	}
+	if gc.Lines != "" {
+		ds, sel := linesGolden(gc.Lines, bars)
+		c.SetDrawings(ds, 1)
+		c.Select(sel)
+	}
 	return c
 }
 

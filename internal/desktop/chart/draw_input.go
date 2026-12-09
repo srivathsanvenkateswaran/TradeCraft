@@ -161,11 +161,12 @@ func (c *Chart) selectDrawing(id string, tell bool) {
 
 // PlaceAt places a one-click tool at a pane position at once, without arming it: ⌥H and its kin (Task
 // D31). at is in device pixels at the chart's origin. It is false without NewID, without bars, for a tool
-// that isn't built or takes more than one click, and for a position outside the price pane's plot.
+// that isn't built or takes more than one click, for a position outside the price pane's plot, and while a
+// drawing is being dragged.
 func (c *Chart) PlaceAt(id string, at f32.Point) bool {
 	info, ok := drawings.InfoOf(id)
-	if !ok || info.Clicks != 1 || c.NewID == nil || !c.inPricePlot(at) {
-		return false
+	if !ok || info.Clicks != 1 || c.NewID == nil || !c.inPricePlot(at) || c.drawIn.drag.on {
+		return false // a drawing being dragged is the chart's own copy, which a new one mustn't replace
 	}
 	sp, ok := c.space(&c.last)
 	if !ok {
@@ -176,6 +177,22 @@ func (c *Chart) PlaceAt(id string, at f32.Point) bool {
 		return false
 	}
 	return c.finishPlacing(p, sp)
+}
+
+// Pointer is where the pointer is, in device pixels at the chart's origin, while it is over the price
+// pane's plot with no button down: what PlaceAt takes for ⌥H and its kin. It is false with the pointer
+// anywhere else, an indicator's pane and the axes too, outside the chart, and under a modal dialog; and
+// while a press is down, which a drag of a drawing or of one of its handles, a point being set or a pan of
+// the chart has, so that a drawing placed then can't take the place of the one being dragged.
+func (c *Chart) Pointer() (at f32.Point, ok bool) {
+	in := &c.drawIn
+	if in.drag.on || in.pressing || c.dragging {
+		return f32.Point{}, false
+	}
+	if !c.hovering || !c.enabled || !c.inPricePlot(c.hover) {
+		return f32.Point{}, false
+	}
+	return c.hover, true
 }
 
 // finishPlacing saves what p placed: the chart reports it, selects it and draws its own copy until the

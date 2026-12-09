@@ -75,7 +75,7 @@ func PageHasAlt(letter string) bool {
 			return true
 		}
 	}
-	for _, k := range armKeys() { // ⌥T arms Trendline
+	for _, k := range append(armKeys(), instantKeys()...) { // ⌥T arms Trendline, ⌥H puts a Horizontal line
 		if k.Keys.Mods == key.ModAlt && k.Keys.Key == letter {
 			return true
 		}

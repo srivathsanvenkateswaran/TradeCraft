@@ -38,6 +38,8 @@ type goldenCase struct {
 	// Selected has the first of them selected, with its second handle under the pointer: its handles, the
 	// ring and the marks on the axes.
 	Selected bool
+	// Lines is for the line tools: the drawings of linesGolden's scene of that name.
+	Lines string
 }
 
 // committedCases is the golden images in testdata/golden: every chart type in both themes at 1× and

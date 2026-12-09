@@ -172,6 +172,13 @@ func (w *Window) pointer(kind pointer.Kind, x, y float32, buttons pointer.Button
 	}
 }
 
+// Pointer sends one event of the mouse at (x, y) with buttons down: a press, a move with the button held or
+// a release, for a test that does something between them.
+func (w *Window) Pointer(kind pointer.Kind, x, y float32, buttons pointer.Buttons) {
+	w.t.Helper()
+	w.Send(w.pointer(kind, x, y, buttons))
+}
+
 // Move moves the pointer to (x, y). Pointer positions are device pixels of the window.
 func (w *Window) Move(x, y float32) {
 	w.t.Helper()

@@ -24,7 +24,21 @@ type toolCase struct {
 	Squares int          // how many of them are square
 	Drag    [2]f32.Point // a body drag, in the chart, dp
 	Browser string       // "drawn" or "skipped": what today's browser version does with the tool's drawings
+	// On is where a click selects it, in the chart, dp: the middle of its box when zero, which isn't on a
+	// Crossline. Beside is from there to a click beside it: 60 dp down when zero, which is on a Vertical line.
+	// Zero means "not set" for both, so the chart's corner (0, 0) can't be asked for; no tool needs it.
+	On, Beside f32.Point
+	Moves      moves // what a body drag changes
 }
+
+// moves is what a drawing's body drag changes of its points.
+type moves uint8
+
+const (
+	movesBoth      moves = iota // every point by whole bars and in price
+	movesPriceOnly              // the price, keeping the time: a Horizontal line
+	movesBarsOnly               // the bars, keeping the price: a Vertical line
+)
 
 // hasDrawToolbar is whether the selected drawing's toolbar is built, which the style check needs (PR 5).
 var hasDrawToolbar = false
@@ -63,7 +77,14 @@ func checkTool(t *testing.T, tc toolCase) {
 		t.Fatal("select: the drawing isn't drawn")
 	}
 	mid := f32.Pt(float32(box.Min.X+box.Max.X)/2, float32(box.Min.Y+box.Max.Y)/2)
-	ts.w.Click(at(mid.Add(f32.Pt(0, 60))))
+	if tc.On != (f32.Point{}) {
+		mid = tc.On
+	}
+	beside := f32.Pt(0, 60)
+	if tc.Beside != (f32.Point{}) {
+		beside = tc.Beside
+	}
+	ts.w.Click(at(mid.Add(beside)))
 	if _, ok := ts.chart.Selected(); ok {
 		t.Error("select: a click beside it selected it")
 	}
@@ -87,14 +108,28 @@ func checkTool(t *testing.T, tc toolCase) {
 	after := ts.savedDrawings(sym)[0]
 	for i := range after.Points {
 		d := *after.Points[i].Time - *before.Points[i].Time
-		if d == 0 || d != float64(int64(d)/3600*3600) {
-			t.Errorf("move: point %d moved by %v s, not a whole number of 1h bars", i, d)
+		bars := d != 0 && d == float64(int64(d)/3600*3600) // by a whole number of 1h bars
+		price := *after.Points[i].Price != *before.Points[i].Price
+		var ok bool
+		switch tc.Moves {
+		case movesPriceOnly:
+			ok = d == 0 && price
+		case movesBarsOnly:
+			ok = bars && !price
+		default:
+			ok = bars && price
+		}
+		if !ok {
+			t.Errorf("move: point %d moved by %v s and from %v to %v; want it moved (%d: both, price only, bars only)",
+				i, d, *before.Points[i].Price, *after.Points[i].Price, tc.Moves)
 		}
 	}
 
 	// style
 	if hasDrawToolbar {
 		t.Error("style: the check isn't written yet")
+	} else {
+		t.Log("style: skipped until the selected drawing's toolbar is built (PR 5)")
 	}
 
 	// save: what the app writes, as the fixture has it, apart from the id, the times and the prices

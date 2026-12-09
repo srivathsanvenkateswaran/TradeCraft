@@ -75,6 +75,7 @@ type sceneCtx struct {
 	ratio float64
 	pw    float32 // the plot's size in device px
 	ph    float32
+	off   f32.Point // where the plot is at the chart's origin, which the shapes kept for tests add: not 0, 0 in an indicator pane
 }
 
 // drawScene draws s: its fills, then its lines, dots and labels. It fills in each label's Rect.
@@ -233,7 +234,7 @@ func (sc *sceneCtx) paintContours(kind shapeKind, pts []f32.Point, starts []int,
 	paint.FillShape(ops, col, clip.Outline{Path: p.End()}.Op())
 	if sc.c.draw.recording {
 		b := bounds(pts)
-		sc.c.draw.shapes = append(sc.c.draw.shapes, shapeRec{kind, col, b.min, b.max, len(starts)})
+		sc.c.draw.shapes = append(sc.c.draw.shapes, shapeRec{kind, col, b.min.Add(sc.off), b.max.Add(sc.off), len(starts)})
 	}
 }
 
@@ -295,7 +296,7 @@ func (sc *sceneCtx) dashRects(segs []dash.Seg, flat bool, w int, col color.NRGBA
 		hi = rect{0, 0, max(hi.x1, r.x1), max(hi.y1, r.y1)}
 	}
 	sc.c.draw.shapes = append(sc.c.draw.shapes, shapeRec{shapeDashes, col,
-		f32.Pt(float32(lo.x0), float32(lo.y0)), f32.Pt(float32(hi.x1), float32(hi.y1)), len(d.rects)})
+		f32.Pt(float32(lo.x0), float32(lo.y0)).Add(sc.off), f32.Pt(float32(hi.x1), float32(hi.y1)).Add(sc.off), len(d.rects)})
 }
 
 // fill paints f's polygon.
