@@ -29,10 +29,10 @@ import (
 // Lightweight Charts paints one bar after the other. Neighbours overlap where a body is wider than
 // the bar spacing, from 2.5 to 3 dp and under 1 dp, and the later one is on top. Here each colour is painted at
 // once: up, then down, then batch's upOver, then a study's colours. So a bar that the next one is
-// partly over is left whole where that one is painted later or has the same colour, as both are opaque. Where a
-// falling bar is under a rising one, what is over it goes into upOver. A bar in a study's colour that the
-// next one is over is cut instead. Cutting all of them took 2.3 rectangles for a candle at 0.66 dp, and this
-// takes 1.5.
+// partly over is left whole where that one is opaque and is painted later or has the same colour. Where a
+// falling bar is under a rising one, what is over it goes into upOver. A bar is cut instead under one in a
+// translucent colour, which an indicator can give, and where it has a study's colour itself and the next one has
+// another. Cutting all of them took 2.3 rectangles for a candle at 0.66 dp, and this takes 1.5.
 func (c *Chart) candleRects(f *frame, body, border, wick bool) {
 	b := &c.batch
 	b.clearSeries()
@@ -83,11 +83,13 @@ func (c *Chart) candleRects(f *frame, body, border, wick bool) {
 		col := paint.col
 		// upOver is painted after the falling bars, so one of those that comes next is cut out of it.
 		overTop := over
-		if nextPaint.col != (color.NRGBA{}) || nextPaint.up {
-			overTop = nil
-		}
-		if col == (color.NRGBA{}) || nextPaint == paint {
-			over = nil
+		if nextPaint.opaque() {
+			if nextPaint != (barPaint{}) {
+				overTop = nil
+			}
+			if col == (color.NRGBA{}) || nextPaint == paint {
+				over = nil
+			}
 		}
 		dst, dstBorder := &b.up, &b.upBorder
 		if !paint.up {
@@ -98,7 +100,7 @@ func (c *Chart) candleRects(f *frame, body, border, wick bool) {
 		}
 		// Whether a part of this bar can be over a falling one.
 		onFalling := !border && body && paint.up && prev != (rect{}) && beforePaint == (barPaint{})
-		beforeSame := beforePaint == paint
+		beforeSame := beforePaint == paint && paint.opaque()
 		before, beforePaint = r, paint
 
 		bar := d.bars[i]
@@ -160,6 +162,9 @@ type barPaint struct {
 	col color.NRGBA
 	up  bool
 }
+
+// opaque is whether a bar painted in p hides what is under it. The up and down colours do.
+func (p barPaint) opaque() bool { return p.col == (color.NRGBA{}) || p.col.A == 255 }
 
 // within is whether all of r is in q.
 func (r rect) within(q rect) bool {

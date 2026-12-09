@@ -482,15 +482,16 @@ func TestOHLCPixelsMatchLightweightCharts(t *testing.T) {
 		typ      Type
 		mode     scale.Mode
 		inverted bool
-		broken   bool // some of the bars don't have all four prices
-		colored  bool // a study gives some of them one of two colours
+		broken   bool  // some of the bars don't have all four prices
+		alpha    uint8 // of the two colours a study gives some of them, 0 for none
 	}{
 		{typ: Candles}, {typ: HollowCandles}, {typ: Bars}, {typ: Renko},
 		{typ: Candles, inverted: true}, {typ: HollowCandles, mode: scale.Log, inverted: true},
 		{typ: Bars, mode: scale.Percent, inverted: true}, {typ: Candles, mode: scale.Log},
 		{typ: Candles, broken: true}, {typ: HollowCandles, broken: true}, {typ: Bars, broken: true},
 		{typ: Candles, inverted: true, broken: true},
-		{typ: Candles, colored: true}, {typ: Candles, broken: true, colored: true},
+		{typ: Candles, alpha: 255}, {typ: Candles, broken: true, alpha: 255},
+		{typ: Candles, alpha: 128}, {typ: Candles, broken: true, alpha: 128}, {typ: Candles, inverted: true, alpha: 128},
 	} {
 		typ := tc.typ
 		c, _ := typeChart(typ, bars)
@@ -498,9 +499,9 @@ func TestOHLCPixelsMatchLightweightCharts(t *testing.T) {
 			c, _ = typeChart(typ, broken)
 		}
 		cols := make([]color.NRGBA, len(bars))
-		if tc.colored {
+		if tc.alpha > 0 {
 			for i := range cols {
-				cols[i] = []color.NRGBA{{}, {}, {250, 160, 10, 255}, {250, 160, 10, 255}, {}, {90, 90, 250, 255}}[i*i%11%6]
+				cols[i] = testBarColor(i, tc.alpha)
 			}
 			c.SetStudies([]Study{{ID: "colours", BarColors: cols}})
 		}
@@ -524,7 +525,7 @@ func TestOHLCPixelsMatchLightweightCharts(t *testing.T) {
 						continue // merged columns, which Lightweight Charts doesn't have
 					}
 					f := frameAt(t, c, spacing, right, ratio)
-					name := fmt.Sprintf("%s in mode %d, inverted %v, broken %v, coloured %v, at %g dp, %g×, offset %g", typ.ID(), tc.mode, tc.inverted, tc.broken, tc.colored, spacing, ratio, right)
+					name := fmt.Sprintf("%s in mode %d, inverted %v, broken %v, colours' alpha %d, at %g dp, %g×, offset %g", typ.ID(), tc.mode, tc.inverted, tc.broken, tc.alpha, spacing, ratio, right)
 					want, got := newCanvas(f), newCanvas(f)
 					if typ == Bars {
 						lwcBars(want, f, &c.disp)
@@ -542,12 +543,18 @@ func TestOHLCPixelsMatchLightweightCharts(t *testing.T) {
 					for _, g := range b.colored {
 						layers = append(layers, layer{map[uint8]uint8{250: 3, 90: 4}[g.col.R], g.rects})
 					}
-					if len(b.colored) != 0 != tc.colored {
+					if (len(b.colored) != 0) != (tc.alpha > 0) {
 						t.Fatalf("%s: %d colours of a study", name, len(b.colored))
 					}
+					covers := newCanvas(f) // how many shapes are on each pixel
 					for k, l := range append(layers, layer{1, b.upBorder}, layer{2, b.downBorder}) {
 						path := newCanvas(f)
 						for _, r := range l.rs {
+							for y := max(r.y0, 0); y < min(r.y1, covers.h); y++ {
+								for x := max(r.x0, 0); x < min(r.x1, covers.w); x++ {
+									covers.pix[y*covers.w+x]++
+								}
+							}
 							path.fillRect(1, r.x0, r.y0, r.x1-r.x0, r.y1-r.y0)
 							got.fillRect(l.col, r.x0, r.y0, r.x1-r.x0, r.y1-r.y0)
 						}
@@ -562,11 +569,21 @@ func TestOHLCPixelsMatchLightweightCharts(t *testing.T) {
 						if want.pix[i] != got.pix[i] {
 							t.Fatalf("%s: pixel (%d,%d) is %d, Lightweight Charts' is %d", name, i%want.w, i/want.w, got.pix[i], want.pix[i])
 						}
+						// What is under a translucent colour would show through it, and the same colour twice is another.
+						if tc.alpha == 128 && got.pix[i] > 2 && covers.pix[i] != 1 {
+							t.Fatalf("%s: pixel (%d,%d) of a translucent colour has %d shapes", name, i%want.w, i/want.w, covers.pix[i])
+						}
 					}
 				}
 			}
 		}
 	}
+}
+
+// testBarColor is a colour for bar i as an indicator gives it, or none: two colours with that alpha, with
+// neighbours of the same, of the other and of none.
+func testBarColor(i int, alpha uint8) color.NRGBA {
+	return []color.NRGBA{{}, {}, {250, 160, 10, alpha}, {250, 160, 10, alpha}, {}, {90, 90, 250, alpha}}[i*i%11%6]
 }
 
 // clippedArea is how many pixels of the plot rs cover, counting one that two of them cover twice.

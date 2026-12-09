@@ -304,6 +304,86 @@ func TestGolden(t *testing.T) {
 	}
 }
 
+// Candles in a translucent colour of an indicator have nothing of their neighbours under them, at zooms where
+// neighbours overlap, and the page's drawing is the desktop's. The image to match has one rectangle for each
+// pixel, in the colour that the bar on top gives it, as both drawings had when every overlap was cut (b178614).
+func TestTranslucentBarColorPixels(t *testing.T) {
+	for _, th := range []Theme{Dark, Light} {
+		for _, z := range []zoom{{1, 2.8}, {1, 1.3}, {2, 2.8}, {2, 0.66}, {2, 0.9}} {
+			for _, batch := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s %v batch=%v", th.Tokens.Name, z, batch), func(t *testing.T) {
+					c := goldenChart(goldenCase{Type: Candles, Theme: th})
+					c.BatchPaths, c.ShowVolume, c.NoVertGrid, c.NoHorzGrid = batch, false, true, true
+					cols := make([]color.NRGBA, len(c.data.Bars))
+					for i := range cols {
+						cols[i] = testBarColor(i, 128)
+					}
+					c.SetStudies([]Study{{ID: "colours", BarColors: cols}})
+					var ops op.Ops
+					size := z.layout(t, c, &ops, goldenSize)
+					f := &c.last
+					ops.Reset()
+					paint.FillShape(&ops, th.Bg, clip.Rect{Max: size}.Op())
+					c.bodyCall.Add(&ops)
+					got := goldentest.Render(t, &ops, size)
+
+					paints := []color.NRGBA{th.Up, th.Down, th.onBg(testBarColor(3, 128)), th.onBg(testBarColor(4, 128))}
+					colour := func(i int) uint8 {
+						switch cols[i] {
+						case testBarColor(3, 128):
+							return 3
+						case testBarColor(4, 128):
+							return 4
+						}
+						if c.disp.up(i) {
+							return 1
+						}
+						return 2
+					}
+					top := newCanvas(f)
+					lwcCandles(top, f, &c.disp, colour)
+					ops.Reset()
+					paint.FillShape(&ops, th.Bg, clip.Rect{Max: size}.Op())
+					translucent := 0
+					for x := range top.w {
+						for y := 0; y < top.h; {
+							from, p := y, top.pix[y*top.w+x]
+							for y < top.h && top.pix[y*top.w+x] == p {
+								y++
+							}
+							if p > 0 {
+								fillEach(&ops, []rect{{x, from, x + 1, y}}, paints[p-1])
+							}
+							if p > 2 {
+								translucent += y - from
+							}
+						}
+					}
+					want := goldentest.Render(t, &ops, size)
+					tol := uint8(1)
+					if batch {
+						tol = 20 // a few pixels of a path are off by up to 17 (see goldentest)
+					}
+					line := f.px(f.ps.Y(c.disp.bars[f.lineIdx].Close))
+					for y := range top.h {
+						if y >= line-2 && y < line+2 {
+							continue // the price line
+						}
+						for x := range top.w {
+							if g, w := got.RGBAAt(x, y), want.RGBAAt(x, y); !near(g, w, tol) {
+								t.Fatalf("pixel (%d,%d) is %v, want %v", x, y, g, w)
+							}
+						}
+					}
+					if translucent < 500 {
+						t.Errorf("only %d pixels in a study's colours", translucent)
+					}
+				})
+			}
+		}
+	}
+}
+
 // A path of rectangles has the pixels of the rectangles one by one, opaque and translucent: columns that stand
 // on a row or hang from it, side by side or not, and rectangles anywhere.
 func TestRectsAsAPathHaveTheSamePixels(t *testing.T) {
