@@ -76,12 +76,12 @@ func TestExitMeasure(t *testing.T) {
 	ts.w.Click(at(f32.Pt(250, 450)))
 	ts.w.Click(at(f32.Pt(550, 250)))
 	ts.w.Frame()
-	if !ts.chart.Measuring() || ts.chart.Tool() != "" {
-		t.Errorf("place: measuring %v, tool %q", ts.chart.Measuring(), ts.chart.Tool())
+	if ts.chart.Measuring() || !ts.chart.MeasureShown() || ts.chart.Tool() != "" {
+		t.Errorf("place: shown %v, tool %q", ts.chart.MeasureShown(), ts.chart.Tool())
 	}
 	ts.w.Click(at(f32.Pt(800, 300)))
 	ts.w.Frame()
-	if ts.chart.Measuring() {
+	if ts.chart.MeasureShown() {
 		t.Error("dismiss: the third press left it")
 	}
 	if after := string(ts.store.Raw()); after != before {

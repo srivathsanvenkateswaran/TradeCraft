@@ -83,8 +83,8 @@ func TestMeasureFromTheButton(t *testing.T) {
 		t.Errorf("the box follows the pointer to %v, want bar 1930's time", got)
 	}
 	m.pressAt(1950, 110)
-	if c.Tool() != "" || !c.Measuring() {
-		t.Errorf("after the second press the tool is %q and Measuring is %v", c.Tool(), c.Measuring())
+	if c.Tool() != "" || c.Measuring() || !c.MeasureShown() {
+		t.Errorf("after the second press the tool is %q and Measuring is %v, MeasureShown %v", c.Tool(), c.Measuring(), c.MeasureShown())
 	}
 	if evs := c.DrawingEvents(); !sameActs(acts(evs), []DrawAct{ToolDone}) {
 		t.Errorf("the events are %v", acts(evs))
@@ -134,13 +134,13 @@ func TestShiftPressStartsAMeasure(t *testing.T) {
 	m.frame()
 	m.pressAt(1990, 90) // the measure goes
 	m.shiftPressAt(1940, 101)
-	if sel, _ := c.Selected(); c.Measuring() || sel != "a" {
+	if sel, _ := c.Selected(); c.Measuring() || c.MeasureShown() || sel != "a" {
 		t.Errorf("⇧ and a press on a line: measuring %v, %q selected", c.Measuring(), sel)
 	}
 	// Over an indicator's pane or the axes it doesn't start (overview, decision 17).
 	c2 := drawMouse(t)
 	c2.sendMods(pointer.Press, pointer.ButtonPrimary, float32(c2.c.last.plot.Max.X)+10, 100, key.ModShift)
-	if c2.c.Measuring() {
+	if c2.c.Measuring() || c2.c.MeasureShown() {
 		t.Error("⇧ and a press on the price axis started a measure")
 	}
 }
@@ -157,7 +157,7 @@ func TestTheNextPressRemovesIt(t *testing.T) {
 	m.pressAt(1960, 108)
 	c.DrawingEvents()
 	m.pressAt(1940, 101) // on the line
-	if c.Measuring() {
+	if c.MeasureShown() {
 		t.Error("the measure is still there")
 	}
 	if _, ok := measured(c); ok {
@@ -284,7 +284,7 @@ func TestEscWhileMeasuring(t *testing.T) {
 	m.hover(x, y)
 	c.CancelDrawing()
 	m.frame()
-	if _, ok := measured(c); ok || c.Measuring() || c.Tool() != "" {
+	if _, ok := measured(c); ok || c.Measuring() || c.MeasureShown() || c.Tool() != "" {
 		t.Errorf("Esc after a press: measuring %v, tool %q", c.Measuring(), c.Tool())
 	}
 }
@@ -322,7 +322,7 @@ func TestMeasureGoesWithTheSymbol(t *testing.T) {
 	m.pressAt(1950, 106)
 	c.SetSeries(&Data{Symbol: "TEST:Y", Tf: "1h", Provider: "test", Bars: testBars(2000), Time: scale.TimeFormat{TimeVisible: true}})
 	m.frame()
-	if c.Measuring() {
+	if c.MeasureShown() {
 		t.Error("the measure stayed with another symbol")
 	}
 	c.ArmTool("tool:measure")
@@ -330,7 +330,7 @@ func TestMeasureGoesWithTheSymbol(t *testing.T) {
 	m.pressAt(1950, 106)
 	c.DropDrawing() // what the shell does before another type, interval or symbol
 	m.frame()
-	if _, ok := measured(c); ok || c.Measuring() {
+	if _, ok := measured(c); ok || c.MeasureShown() {
 		t.Error("the measure stayed after DropDrawing")
 	}
 }
@@ -354,7 +354,7 @@ func TestMeasureWithFingers(t *testing.T) {
 	}
 	s.down(1, 300, 300)
 	s.up(1, 300, 300)
-	if c.Measuring() {
+	if c.MeasureShown() {
 		t.Error("the next tap left the measure")
 	}
 	c.ArmTool("tool:measure")
@@ -684,5 +684,28 @@ func TestZoomToTheBoxInEveryMode(t *testing.T) {
 		if math.Abs(lo-min(a, 103)) > 0.05 || math.Abs(hi-max(a, 103)) > 0.05 {
 			t.Errorf("mode %v: the zoomed range shows %.3f to %.3f, want about %.3f to 103", mode, lo, hi, a)
 		}
+	}
+}
+
+// Measuring is the ruler button's Active state: while Measure is armed and its box grows. After the second
+// press the Cross cursor is active again (24.6), and MeasureShown alone says the box is there.
+func TestMeasuringIsTheArmedRuler(t *testing.T) {
+	m := drawMouse(t)
+	c := m.c
+	c.ArmTool("tool:measure")
+	if !c.Measuring() || c.MeasureShown() {
+		t.Errorf("armed: measuring %v, shown %v", c.Measuring(), c.MeasureShown())
+	}
+	m.pressAt(1900, 100)
+	if !c.Measuring() || !c.MeasureShown() {
+		t.Errorf("growing: measuring %v, shown %v", c.Measuring(), c.MeasureShown())
+	}
+	m.pressAt(1950, 106)
+	if c.Measuring() || !c.MeasureShown() {
+		t.Errorf("fixed: measuring %v, shown %v", c.Measuring(), c.MeasureShown())
+	}
+	m.pressAt(1990, 104)
+	if c.Measuring() || c.MeasureShown() {
+		t.Errorf("gone: measuring %v, shown %v", c.Measuring(), c.MeasureShown())
 	}
 }

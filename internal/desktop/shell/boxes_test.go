@@ -36,8 +36,8 @@ func TestUseToolArmsMeasure(t *testing.T) {
 	ts.w.Click(ts.inChart(0.3, 0.6))
 	ts.w.Click(ts.inChart(0.6, 0.3))
 	ts.w.Frame()
-	if ts.chart.Tool() != "" || !ts.chart.Measuring() {
-		t.Errorf("after two presses: tool %q, measuring %v", ts.chart.Tool(), ts.chart.Measuring())
+	if ts.chart.Tool() != "" || ts.chart.Measuring() || !ts.chart.MeasureShown() {
+		t.Errorf("after two presses: tool %q, measuring %v, shown %v", ts.chart.Tool(), ts.chart.Measuring(), ts.chart.MeasureShown())
 	}
 	if *writes != 0 || len(ts.savedDrawings(btc)) != 2 {
 		t.Errorf("%d writes", *writes)
@@ -47,8 +47,8 @@ func TestUseToolArmsMeasure(t *testing.T) {
 	}
 	// The next click removes it, and writes nothing either.
 	ts.w.Click(ts.inChart(0.5, 0.5))
-	if ts.chart.Measuring() || *writes != 0 {
-		t.Errorf("after the third click: measuring %v, %d writes", ts.chart.Measuring(), *writes)
+	if ts.chart.MeasureShown() || *writes != 0 {
+		t.Errorf("after the third click: shown %v, %d writes", ts.chart.MeasureShown(), *writes)
 	}
 }
 
