@@ -8,7 +8,7 @@
 
 **Tech Stack:** Go 1.27.1, the kit, stage 1b's watchlist (`watchlist.go`, `watchlist_draw.go`, `watchlist_dialogs.go`, `wldrag.go`), PR 7's registries, `market.Source`, `Config.Files`.
 
-**Spec:** overview decisions 25, 26, H7; measurements 6.1 (the details pane, the row), 6.2 and 6.4 (the row menu, sections' headings, the list menu and what TradeCraft left out), 6.5 (dragging), [V4] (the details' sections), [A4] (flags, sections, the list menu signed in, the file format); parity design row "Watchlist import and export"; stage 3's plan ("Add X to compare"); today's `research.js` (news), `web/lib/seasonals.js`.
+**Spec:** overview decisions 25, 26, H7; measurements 6.1 (the details pane, the row), 6.2 and 6.4 (the row menu, sections' headings, the list menu and what TradeCraft left out), 6.5 (dragging), 32 (the details' sections), [A4] (flags, sections, the list menu signed in, the file format); parity design row "Watchlist import and export"; stage 3's plan ("Add X to compare"); today's `research.js` (news), `web/lib/seasonals.js`.
 
 ## Global Constraints
 
@@ -39,8 +39,8 @@ The overview's apply. For this PR:
 - Consumes: `market.Source.Details`, `News`, `missingView`, `freshBadge`, `marketStatus`, `Config.OpenPage` (a headline's "More news" opens News Flow), `Config.OpenURL` (PR 7).
 - Produces: `type detailsPane struct{ /* symbol, details, news, seasonals */ }`, `func (s *Shell) headlineRows(items []market.NewsItem) []kit.ListRow` (PR 15's News Flow uses it).
 
-- [ ] **Step 1: Read** [V4]'s details rows into the test's table (section 6.1 has the sizes measured so far).
-- [ ] **Step 2: Write the failing tests:** `TestTheSplitHandle` (5 dp, `ns-resize`, at section 6.4's place; the height remembered); `TestTheHead` (ticker 600 14px, the name and exchange 12/22, the type 12/17 #8c8c8c, section 6.4); `TestThePriceAndChange` (600 28/36 with the currency 12/16; the change 600 16/24); `TestTheSessionLine` ("Market open" 13/18 #089981, from `marketStatus`); `TestKeyStats` (Volume and Avg. volume (30D), then [V4]'s rows the source fills); `TestHeadlinesUnderTheStats` (a row's title, source and age; a click opens the publisher's page); `TestAMissingSectionSaysWhy`; `TestTheChartsSymbolDrivesIt` (a symbol change cancels the old request); `TestNothingAskedWhileCollapsed`; goldens: AAPL and BTCUSDT, both themes.
+- [ ] **Step 1: Read** section 32's details rows into the test's table (section 6.1 has the sizes measured so far).
+- [ ] **Step 2: Write the failing tests:** `TestTheSplitHandle` (5 dp, `ns-resize`, at section 6.4's place; the height remembered); `TestTheHead` (ticker 600 14px, the name and exchange 12/22, the type 12/17 #8c8c8c, section 6.4); `TestThePriceAndChange` (600 28/36 with the currency 12/16; the change 600 16/24); `TestTheSessionLine` ("Market open" 13/18 #089981, from `marketStatus`); `TestKeyStats` (Volume and Avg. volume (30D), then section 32's rows the source fills); `TestHeadlinesUnderTheStats` (a row's title, source and age; a click opens the publisher's page); `TestAMissingSectionSaysWhy`; `TestTheChartsSymbolDrivesIt` (a symbol change cancels the old request); `TestNothingAskedWhileCollapsed`; goldens: AAPL and BTCUSDT, both themes.
 - [ ] **Step 3: Run** `go test ./internal/desktop/shell/ -run 'SplitHandle|TheHead|PriceAndChange|SessionLine|KeyStats|HeadlinesUnder|MissingSection|ChartsSymbolDrives|NothingAskedWhile'`. Expected: FAIL.
 - [ ] **Step 4: Implement.**
 - [ ] **Step 5: Run** the package; draw the goldens in CI. Expected: PASS.
@@ -101,10 +101,10 @@ type Result struct{ Years []Year; Average []float64; Monthly map[int][12]float64
 func Of(bars []series.Candle, years int) Result
 ```
 
-- [ ] **Step 1: Write the failing tests:** `seasonals`: `TestOfIsTheBrowsers` (the fixture's daily bars: the same paths, average and monthly table as `web/lib/seasonals.js` gives, recorded from node into `testdata/`); `shell`: `TestTheSeasonalsSection` ([V4]'s place in the details; P: a small chart of the last three years and the average, the monthly table under it on a click); `TestExitWatchlist` (flag two rows, add a section and drag a row into it, export, import the file as a new list, add a row to compare, open its details; reload on the same store: the same; today's browser version's fixture shows the lists without the section rows and keeps the flags); goldens, both themes.
+- [ ] **Step 1: Write the failing tests:** `seasonals`: `TestOfIsTheBrowsers` (the fixture's daily bars: the same paths, average and monthly table as `web/lib/seasonals.js` gives, recorded from node into `testdata/`); `shell`: `TestTheSeasonalsSection` (section 32's place in the details; P: a small chart of the last three years and the average, the monthly table under it on a click); `TestExitWatchlist` (flag two rows, add a section and drag a row into it, export, import the file as a new list, add a row to compare, open its details; reload on the same store: the same; today's browser version's fixture shows the lists without the section rows and keeps the flags); goldens, both themes.
 - [ ] **Step 2: Run** `go test ./internal/seasonals/ ./internal/desktop/shell/ -run 'OfIsTheBrowsers|SeasonalsSection|ExitWatchlist'`. Expected: FAIL.
 - [ ] **Step 3: Implement;** draw the goldens in CI and look at each.
-- [ ] **Step 4: Compare** the details pane, the row menu, flags and sections with tradingview.com in both themes ([V4], [A4]); list what differs in the pull request.
+- [ ] **Step 4: Compare** the details pane, the row menu, flags and sections with tradingview.com in both themes (section 32, [A4]); list what differs in the pull request.
 - [ ] **Step 5: Commit** `git commit -m "Watchlist: seasonals in the details, golden images and exit checks"`
 
 ---

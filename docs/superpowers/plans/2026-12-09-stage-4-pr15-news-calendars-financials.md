@@ -8,7 +8,7 @@
 
 **Tech Stack:** Go 1.27.1, the kit, PR 7's pages, rail, picker and Settings registries, `Chart.SetTimeEvents`, `market.Source` (PR 5), the headline rows of PR 13.
 
-**Spec:** overview decisions 19 to 22, H3; parity design row "Financials drawn on the chart"; data design "Panels and other features" (news, calendars, fundamentals), decision 8 (India); measurements 23.7 (Settings › Events), 8.5 (the Indicators dialog), 17 (indicator panes), [V4] (News Flow, the Calendars page, events' marks and cards, the Financials source), [A4] (a financial study on the chart); today's `research.js` (`renderNews`, `renderFinancials`), `panels.js` (`renderCalendar`).
+**Spec:** overview decisions 19 to 22, H3; parity design row "Financials drawn on the chart"; data design "Panels and other features" (news, calendars, fundamentals), decision 8 (India); measurements 23.7 (Settings › Events), 8.5 (the Indicators dialog), 17 (indicator panes), 32 (News Flow, the Calendars page, events' marks and cards, the Financials source), [A4] (a financial study on the chart); today's `research.js` (`renderNews`, `renderFinancials`), `panels.js` (`renderCalendar`).
 
 ## Global Constraints
 
@@ -38,8 +38,8 @@ The overview's apply. For this PR:
 - Consumes: `Env.OpenURL` (PR 7).
 - Produces: `func HeadlineRow(gtx layout.Context, th *kit.Theme, it market.NewsItem, now time.Time) layout.Dimensions`.
 
-- [ ] **Step 1: Read** [V4]'s headline row and card.
-- [ ] **Step 2: Write the failing tests:** `TestAHeadlineRow` (title, source, age as "3h", P from [V4]); `TestAClickOpensThePublisher` (the URL passed to `OpenURL`, nothing fetched); `TestOnlyHTTPLinksOpen` (a `javascript:` or `file:` URL from a feed isn't opened).
+- [ ] **Step 1: Read** section 32's headline row and card.
+- [ ] **Step 2: Write the failing tests:** `TestAHeadlineRow` (title, source, age as "3h", P from section 32); `TestAClickOpensThePublisher` (the URL passed to `OpenURL`, nothing fetched); `TestOnlyHTTPLinksOpen` (a `javascript:` or `file:` URL from a feed isn't opened).
 - [ ] **Step 3: Run** `go test ./internal/desktop/pages/ -run 'HeadlineRow|ClickOpensThePublisher|OnlyHTTPLinks'`. Expected: FAIL.
 - [ ] **Step 4: Implement.**
 - [ ] **Step 5: Run** the packages. Expected: PASS.
@@ -56,7 +56,7 @@ The overview's apply. For this PR:
 - Consumes: `pages.Register("/news-flow/", …)`, `market.Source.News`, `HeadlineRow`, `MissingView`.
 - Produces: `type page struct{ /* filters, items */ }`.
 
-- [ ] **Step 1: Read** [V4]'s News Flow rows.
+- [ ] **Step 1: Read** section 32's News Flow rows.
 - [ ] **Step 2: Write the failing tests:** `TestNewsFlowsFilters` (the categories our sources have: crypto, stocks, the watchlist's symbols, P until TM1); `TestNewerFirstAndMoreOnScroll`; `TestAFilterWithoutASourceSaysWhy` (India); `TestASymbolFilterFromTheDetails` (PR 13's "More news" opens it filtered); goldens, both themes.
 - [ ] **Step 3: Run** `go test ./internal/desktop/pages/newsflow/`. Expected: FAIL.
 - [ ] **Step 4: Implement.**
@@ -71,11 +71,11 @@ The overview's apply. For this PR:
 - Create: `internal/desktop/shell/calendars.go`, `calendars_test.go`, `internal/desktop/icons/src/rail-calendars.svg`
 
 **Interfaces:**
-- Consumes: `addRailPage` (order 80, "Calendars"; a page of the side panel per decision 20, or a page kind if [V4] finds TradingView opens one), `market.Source.Calendar`, `missingView`.
+- Consumes: `addRailPage` (order 80, "Calendars"; a page of the side panel per decision 20, or a page kind if section 32 finds TradingView opens one), `market.Source.Calendar`, `missingView`.
 - Produces: `type calendarsPage struct{ /* kind, range, filters */ }`.
 
-- [ ] **Step 1: Read** [V4]'s Calendars rows into the test's table.
-- [ ] **Step 2: Write the failing tests:** `TestTheFourKinds` (Economic, Earnings, Dividends, IPO tabs); `TestEconomicRows` (time in the chart's zone, country, title, impact marks, actual, forecast, previous; actual coloured against forecast as [V4] shows, P: up colour when better); `TestFiltersByCountryAndImpact`; `TestEarningsWithEstimates` (EPS estimate and actual, revenue, with a Finnhub key; without, Nasdaq's columns only); `TestWatchlistOnlyFilter` (today's browser's "mine" switch, kept as TradingView's watchlist filter, P); `TestIPOsWithoutAKeySayWhy`; `TestNextWeekSaysWhatIsMissing`; `TestARowsSymbolOpensItsChart`; goldens: each kind, both themes.
+- [ ] **Step 1: Read** section 32's Calendars rows into the test's table.
+- [ ] **Step 2: Write the failing tests:** `TestTheFourKinds` (Economic, Earnings, Dividends, IPO tabs); `TestEconomicRows` (time in the chart's zone, country, title, impact marks, actual, forecast, previous; actual coloured against forecast as section 32 shows, P: up colour when better); `TestFiltersByCountryAndImpact`; `TestEarningsWithEstimates` (EPS estimate and actual, revenue, with a Finnhub key; without, Nasdaq's columns only); `TestWatchlistOnlyFilter` (today's browser's "mine" switch, kept as TradingView's watchlist filter, P); `TestIPOsWithoutAKeySayWhy`; `TestNextWeekSaysWhatIsMissing`; `TestARowsSymbolOpensItsChart`; goldens: each kind, both themes.
 - [ ] **Step 3: Run** `go test ./internal/desktop/shell/ -run 'FourKinds|EconomicRows|ByCountryAndImpact|EarningsWithEstimates|WatchlistOnlyFilter|IPOsWithout|NextWeekSays|RowsSymbolOpens'`. Expected: FAIL.
 - [ ] **Step 4: Implement;** `go generate ./internal/desktop/icons`.
 - [ ] **Step 5: Run** the package; draw the goldens in CI. Expected: PASS.
@@ -93,9 +93,9 @@ The overview's apply. For this PR:
 - Consumes: `addSettingsSection` (Events, 80), `state.EventSettings`, `market.Source.Events` and `Calendar`, `Chart.SetTimeEvents`, `TimeEventHover`, the slot's visible range.
 - Produces: `type chartEvents struct{ /* per slot: fetched ranges, events */ }`.
 
-Settings › Events (H3, section 23.7): ☐ Ideas isn't built; ☑ Economic events, under it ☑ Only future events and ☐ Events breaks ■; ☑ Latest news; ☐ News notification. Earnings, dividends and splits as TradingView's marks on the time scale (P until TM1: rows in this section if [V4] finds them there, else always on for stocks as TradingView shows them).
+Settings › Events (H3, section 23.7): ☐ Ideas isn't built; ☑ Economic events, under it ☑ Only future events and ☐ Events breaks ■; ☑ Latest news; ☐ News notification. Earnings, dividends and splits as TradingView's marks on the time scale (P until TM1: rows in this section if section 32 finds them there, else always on for stocks as TradingView shows them).
 
-- [ ] **Step 1: Read** [V4]'s events rows.
+- [ ] **Step 1: Read** section 32's events rows.
 - [ ] **Step 2: Write the failing tests:** `chart`: `TestTimeEventMarks` (a letter or icon in a 16 dp circle on the time scale's strip at its bar, P), `TestEventsOnOneBarStack`, `TestTheHoverCard`; `shell`: `TestEarningsDividendsSplitsOnAStock` (from a recorded `Events`); `TestEconomicEventsOnlyFuture`; `TestEventsBreaksDrawVerticalLines` (in their colour); `TestLatestNewsMarks`; `TestNewsNotification` (a new headline for the chart's symbol: a toast); `TestEventsFetchedOncePerRange`; `TestSettingsEventsRows`; goldens: AAPL with earnings, a dividend and economic events, both themes.
 - [ ] **Step 3: Run** `go test ./internal/desktop/chart/ ./internal/desktop/shell/ -run 'TimeEventMarks|OneBarStack|HoverCard|EarningsDividendsSplits|EconomicEventsOnly|EventsBreaks|LatestNewsMarks|NewsNotification|FetchedOncePerRange|SettingsEventsRows'`. Expected: FAIL.
 - [ ] **Step 4: Implement.**
@@ -110,14 +110,14 @@ Settings › Events (H3, section 23.7): ☐ Ideas isn't built; ☑ Economic even
 - Create: `internal/desktop/shell/financials.go`, `financials_test.go`, `internal/desktop/pages/financials/page.go`, `page_test.go`, `golden_cases_news_test.go`, `exit_news_test.go`
 
 **Interfaces:**
-- Consumes: `addStudyKind` (`fin:`: `Run` asks `MetricSeries` and steps it onto the bars; `Def` gives its period input, FQ, FY or TTM, so the usual settings dialog shows it), `addPickerSource` (Financials, after Strategies: [V4]'s categories, the symbol's `Metrics`), `market.Source.MetricSeries`, `Financials`, `pages.Register("/symbols/", …)` (the financials-overview address), PR 13's details ("More financials" opens it), the alert dialog's operand list (PR 8 reads `Metrics` itself; nothing here).
+- Consumes: `addStudyKind` (`fin:`: `Run` asks `MetricSeries` and steps it onto the bars; `Def` gives its period input, FQ, FY or TTM, so the usual settings dialog shows it), `addPickerSource` (Financials, after Strategies: section 32's categories, the symbol's `Metrics`), `market.Source.MetricSeries`, `Financials`, `pages.Register("/symbols/", …)` (the financials-overview address), PR 13's details ("More financials" opens it), the alert dialog's operand list (PR 8 reads `Metrics` itself; nothing here).
 - Produces: `type financialsSource struct{}`, `func stepMetric(bars []series.Candle, pts []market.MetricPoint) []float64`.
 
-- [ ] **Step 1: Read** [V4]'s Financials source and [A4]'s financial study rows.
+- [ ] **Step 1: Read** section 32's Financials source and [A4]'s financial study rows.
 - [ ] **Step 2: Write the failing tests:** `TestTheFinancialsSourceListsCategories`; `TestAddingAMetricIsOneUpdate` (a study `fin:total_revenue` with `period` FQ); `TestAFinancialStudyStepsAtReportDates` (`stepMetric`: each bar takes the last report on or before it; before the first, nothing drawn); `TestItsPaneAndLegend` (its own pane, columns as [A4], the legend's value with its unit and fiscal label); `TestChangingThePeriod` (FQ to FY in its settings: one `Update`, the series asked again); `TestARestatedQuarterDrawsTheLatest`; `TestFinancialsForASymbolWithout`; `TestTheFinancialsPage` (`/symbols/NASDAQ-AAPL/financials-overview/`: income statement, balance sheet, cash flow and statistics, annual and quarterly, the source and freshness; a coin's: CoinGecko's figures with its attribution); `TestExitNews` (open News Flow and a headline, the Calendars panel's four kinds, turn each event kind on and off, add Total revenue and EPS to AAPL, open the financials page; reload on the same store: the same; today's browser version keeps the `fin:` studies); goldens: AAPL with Total revenue, the financials page, both themes.
 - [ ] **Step 3: Run** `go test ./internal/desktop/shell/ ./internal/desktop/pages/financials/ -run 'FinancialsSource|AddingAMetric|StepsAtReportDates|ItsPaneAndLegend|ChangingThePeriod|RestatedQuarter|FinancialsForASymbol|TheFinancialsPage|ExitNews'`. Expected: FAIL.
 - [ ] **Step 4: Implement;** draw the goldens in CI and look at each.
-- [ ] **Step 5: Compare** News Flow, the Calendars page, events on the chart, a financial study and the financials page with tradingview.com in both themes ([V4], [A4]); list what differs in the pull request.
+- [ ] **Step 5: Compare** News Flow, the Calendars page, events on the chart, a financial study and the financials page with tradingview.com in both themes (section 32, [A4]); list what differs in the pull request.
 - [ ] **Step 6: Commit** `git commit -m "Financials on the chart and their page, with golden images and exit checks"`
 
 ---

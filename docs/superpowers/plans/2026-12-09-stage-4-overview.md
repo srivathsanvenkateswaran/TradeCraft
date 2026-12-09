@@ -131,7 +131,7 @@ Only what neither TradingView nor the data design settles.
 
 ## What couldn't be measured, and what the plan does until it is
 
-PR 0's sections of the measurements file are called [V4] (TM1, the visitor's pass), [A4] (TM2, the free account's), [D4] (TM3, TradingView Desktop) and [P4] (TM4, what needs a paid plan) until their numbers are known. TM5 measures the data delays into `docs/data-sources.md`. Until a row is measured its proposal holds, marked (P) in the code's comments.
+PR 0's sections of the measurements file are called 32 (TM1, the visitor's pass), [A4] (TM2, the free account's), [D4] (TM3, TradingView Desktop) and [P4] (TM4, what needs a paid plan) until their numbers are known. TM5 measures the data delays into `docs/data-sources.md`. Until a row is measured its proposal holds, marked (P) in the code's comments.
 
 | Not measured | Needs | Proposal (P) | Used by |
 |---|---|---|---|

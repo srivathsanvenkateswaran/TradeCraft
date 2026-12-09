@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - Branch `docs/stage-4-measurements`, cut from `main`. Only `tradingview-ui-measurements.md`, `docs/data-sources.md`, `build/delaycheck/`, `.github/workflows/delaycheck.yml` and, for the "Needs" column, `2026-12-09-stage-4-overview.md` change. No README task: the README says nothing about what is measured.
-- The sections take the next free numbers on `main` when the branch is cut; the first commit replaces [V4], [A4], [D4] and [P4] with them in every stage 4 plan file.
+- The sections take the next free numbers on `main` when the branch is cut; the first commit replaces [V4] (done: 32), [A4], [D4] and [P4] with them in every stage 4 plan file.
 - Numbers and words only. No TradingView artwork, icon, sound, screenshot or sentence-length text is saved; a screenshot taken to read pixels is deleted in the same step. A sound is described by its name and length, never recorded.
 - One agent on the owner's Chrome at a time, and one on TradingView Desktop.
 - Each pass leaves TradingView as it found it and says so in its section's head: `localStorage` compared before and after; for TM2 the alert, the layout, the watchlist and any order it made deleted, the paper account reset only if the pass made it, the owner's own alerts, lists and layouts untouched; for TM3 the app's tabs and windows as they were.
@@ -29,10 +29,10 @@
 
 ---
 
-### Task TM1: The visitor's pass [V4]
+### Task TM1: The visitor's pass (section 32)
 
 **Files:**
-- Modify: `docs/superpowers/specs/tradingview-ui-measurements.md` (new section "[V4]. Panels and pages as a visitor"; "Not seen")
+- Modify: `docs/superpowers/specs/tradingview-ui-measurements.md` (new section "32. Panels and pages as a visitor"; "Not seen")
 
 Where: `https://www.tradingview.com/chart/?symbol=NASDAQ%3AAAPL&interval=D` and `…BINANCE%3ABTCUSDT…`, not signed in, 1280 × 800, pixel ratio 1, dark then light and back; the pages at their own addresses.
 
@@ -53,7 +53,7 @@ Where: `https://www.tradingview.com/chart/?symbol=NASDAQ%3AAAPL&interval=D` and 
 | The header's Alert, Take a snapshot and Trade buttons for a visitor: what opens; the snapshot menu's rows | CSS, beh | T33, T36, T50 |
 | The shortcut drawer (⌘/): every key in its Alerts, Trading, Screener and Pine Script® Editor sections, and Chart's Open data window, Save chart image, Copy chart image | CSS | T33, T38, T48, T49, T50 |
 
-- [ ] **Step 2: Write** section [V4] with its head (date, UTC times, browser, size, what was left as found) and the tables. Move what was measured out of "Not seen" and add what couldn't be.
+- [ ] **Step 2: Write** section 32 with its head (date, UTC times, browser, size, what was left as found) and the tables. Move what was measured out of "Not seen" and add what couldn't be.
 - [ ] **Step 3: List** in the pull request's description each decision or (P) of the overview that a row confirms or overturns.
 - [ ] **Step 4: Commit** `git commit -m "Measurements for stage 4: panels and pages as a visitor"`
 
