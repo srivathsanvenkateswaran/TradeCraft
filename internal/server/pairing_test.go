@@ -634,3 +634,39 @@ func TestCustomIndicatorsAreWrittenOnTheHost(t *testing.T) {
 		t.Errorf("the host deletes one: %d %s", w.Code, w.Body)
 	}
 }
+
+// A proxy on the host connects over loopback. Whatever header it adds shows it is there, and so does
+// HTTP/1.0, which nginx sends by default and browsers never do. Either makes the request one from another
+// machine, even with a loopback Host (nginx's default Host is the address it proxies to).
+func TestProxiesOnTheHostAreNotTheHost(t *testing.T) {
+	s := pairServer(t)
+	nginx := caller{addr: "127.0.0.1:40000", host: "127.0.0.1:3777"}
+	for _, h := range []string{"Via", "X-Forwarded-Port", "X-Forwarded-Server", "X-Forwarded-Ssl", "X-Client-Ip", "True-Client-Ip",
+		"Cf-Connecting-Ip", "Fastly-Client-Ip", "X-Cluster-Client-Ip", "Client-Ip", "X-Original-Forwarded-For",
+		"X-Envoy-External-Address", "X-Forwarded-Anything"} {
+		if w := nginx.do(s, "GET", "/api/pairing", "", h, "203.0.113.9"); w.Code != 401 {
+			t.Errorf("with %s: %d", h, w.Code)
+		}
+	}
+	r := httptest.NewRequest("POST", "http://127.0.0.1:3777/api/shutdown", nil)
+	r.Proto, r.ProtoMajor, r.ProtoMinor = "HTTP/1.0", 1, 0
+	r.RemoteAddr, r.Host = nginx.addr, nginx.host
+	r.Header.Set("x-qt", "1")
+	w := httptest.NewRecorder()
+	s.ServeHTTP(w, r)
+	if w.Code != 401 {
+		t.Errorf("HTTP/1.0 over loopback: %d %s", w.Code, w.Body)
+	}
+	// The host's own browser and HTTP/2 are still the host.
+	if w := nginx.do(s, "GET", "/api/pairing", ""); w.Code != 200 {
+		t.Errorf("HTTP/1.1: %d", w.Code)
+	}
+	r = httptest.NewRequest("GET", "http://127.0.0.1:3777/api/health", nil)
+	r.Proto, r.ProtoMajor, r.ProtoMinor = "HTTP/2.0", 2, 0
+	r.RemoteAddr, r.Host = nginx.addr, nginx.host
+	w = httptest.NewRecorder()
+	s.ServeHTTP(w, r)
+	if w.Code != 200 {
+		t.Errorf("HTTP/2: %d", w.Code)
+	}
+}

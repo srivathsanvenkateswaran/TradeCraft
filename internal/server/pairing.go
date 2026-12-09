@@ -408,22 +408,34 @@ func browserName(ua string) string {
 
 // ---------- telling the host from the rest ----------
 
-// fromHost reports whether r comes from this machine: a loopback connection to a loopback name, with no
-// proxy's headers. A reverse proxy on this machine connects over loopback too; the headers it adds are
-// never believed, but they show it is there, and then the request counts as from another machine. A
-// proxy that adds none and sends a loopback Host can't be told from the host: the README says to have it
-// forward the Host or X-Forwarded-For.
+// fromHost reports whether r comes from this machine: a loopback connection to a loopback name, over
+// HTTP/1.1 or later, with no proxy's headers. A reverse proxy on this machine connects over loopback too.
+// The headers it adds are never believed, but they show it is there, and then the request counts as
+// from another machine; so does HTTP/1.0, which nginx sends by default and browsers never do. A proxy
+// that adds no header, speaks HTTP/1.1 and sends a loopback Host can't be told from the host, nor can a
+// bare TCP forwarder (socat, ssh -R): the README says so.
 func fromHost(r *http.Request) bool {
 	ip := net.ParseIP(remoteIP(r))
-	if ip == nil || !ip.IsLoopback() || !loopbackName(r.Host) {
+	if ip == nil || !ip.IsLoopback() || !loopbackName(r.Host) || (r.ProtoMajor == 1 && r.ProtoMinor == 0) {
 		return false
 	}
-	for _, h := range []string{"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Real-Ip"} {
-		if _, ok := r.Header[h]; ok {
+	for name := range r.Header {
+		if proxyHeader(name) {
 			return false
 		}
 	}
 	return true
+}
+
+// proxyHeaders are what proxies and CDNs add to say whom they forward. Any X-Forwarded-* counts too.
+var proxyHeaders = map[string]bool{"Forwarded": true, "Via": true, "X-Real-Ip": true, "X-Client-Ip": true,
+	"True-Client-Ip": true, "Cf-Connecting-Ip": true, "Fastly-Client-Ip": true, "X-Cluster-Client-Ip": true,
+	"Client-Ip": true, "X-Original-Forwarded-For": true, "X-Envoy-External-Address": true, "X-Proxyuser-Ip": true,
+	"X-Azure-Clientip": true, "X-Appengine-User-Ip": true}
+
+func proxyHeader(name string) bool {
+	name = http.CanonicalHeaderKey(name)
+	return proxyHeaders[name] || strings.HasPrefix(name, "X-Forwarded-")
 }
 
 // hostOnly refuses a request that doesn't come from the host. Custom indicators are code that the host's
