@@ -147,8 +147,8 @@ func (c *Chart) handleInput(gtx layout.Context) {
 		switch e.Kind {
 		case pointer.Press:
 			c.hover, c.hovering = e.Position, true
-			if e.Buttons == pointer.ButtonSecondary && c.drawMenuPress(e.Position) {
-				break // a drawing's menu (draw_selected.go)
+			if e.Buttons == pointer.ButtonSecondary && (c.drawMenuPress(e.Position) || c.chartMenuPress(e.Position)) {
+				break // a drawing's menu or the chart's (draw_selected.go)
 			}
 			if startsDrag(e) && c.drawPress(e.Position, mods, false) {
 				break // a point or a drawing, not a pan
@@ -348,8 +348,11 @@ func (c *Chart) handleAxis(gtx layout.Context, axis event.Tag) {
 		}
 		c.noteButtons(e)
 		if e.Kind == pointer.Press {
-			if startsDrag(e) && (c.drag.axis == nil || c.drag.id == e.PointerID) {
+			switch {
+			case startsDrag(e) && (c.drag.axis == nil || c.drag.id == e.PointerID):
 				c.pressAxis(axis, e)
+			case e.Source == pointer.Mouse && e.Buttons == pointer.ButtonSecondary && c.drag.axis == nil:
+				c.axisMenuPress(axis, e.Position) // the axis's menu (Task D60)
 			}
 			continue
 		}

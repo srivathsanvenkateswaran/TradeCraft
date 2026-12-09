@@ -293,6 +293,12 @@ func (w *Window) Now() time.Time { return w.now }
 // Wakeup is when the window lays out another frame if nothing happens, if it does.
 func (w *Window) Wakeup() (time.Time, bool) { return w.nextFrame, w.hasNextFrame }
 
+// WriteClipboard is what the frames since the last call wrote to the clipboard, with its type: the last
+// clipboard.WriteCmd they executed.
+func (w *Window) WriteClipboard() (mime string, data []byte, ok bool) {
+	return w.router.WriteClipboard()
+}
+
 // Cursor is what the pointer looks like where it is.
 func (w *Window) Cursor() pointer.Cursor { return w.router.Cursor() }
 

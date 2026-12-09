@@ -1,12 +1,15 @@
 package chart
 
 import (
+	"image"
 	"math"
+	"strings"
 	"testing"
 
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 
+	"tradecraft/internal/desktop/chart/scale"
 	"tradecraft/internal/desktop/drawings"
 	"tradecraft/internal/desktop/theme"
 )
@@ -505,5 +508,67 @@ func TestDraggingABodyGrabs(t *testing.T) {
 	m.release(x+40, y+20)
 	if got := m.r.Cursor(); got == pointer.CursorGrabbing {
 		t.Error("still grabbing after the release")
+	}
+}
+
+// A right press on the price pane beside any drawing asks for the chart's menu at the pointer, with the price
+// there as the axis writes it in prices: no pan starts, and the selected drawing stays selected.
+func TestARightPressOnEmptyChart(t *testing.T) {
+	m := selectMouse(t)
+	c := m.c
+	m.click(m.onLine(0.5))
+	c.DrawingEvents()
+	off := c.RightOffset()
+	x, y := float32(300), float32(80)
+	m.send(pointer.Press, pointer.ButtonSecondary, x, y)
+	m.send(pointer.Move, pointer.ButtonSecondary, x-80, y+30)
+	m.send(pointer.Release, 0, x-80, y+30)
+	evs := c.DrawingEvents()
+	if got := acts(evs); !sameActs(got, []DrawAct{ChartMenu}) {
+		t.Fatalf("the events are %v", got)
+	}
+	e := evs[0]
+	f := &c.last
+	price := f.ps.Price(float64(y) / f.ratio)
+	if e.At != image.Pt(int(x), int(y)) || e.Price != price || e.Label != f.ps.Conv.PriceLabel(price) {
+		t.Errorf("the menu is at %v for %v %q; want %v %q", e.At, e.Price, e.Label, price, f.ps.Conv.PriceLabel(price))
+	}
+	if sel, _ := c.Selected(); sel != "a" {
+		t.Errorf("selected %q", sel)
+	}
+	if c.RightOffset() != off {
+		t.Error("the right drag panned the chart")
+	}
+	// In percent the price is still a price, written as the axis writes prices.
+	c.SetMode(scale.Percent)
+	m.frame()
+	m.send(pointer.Press, pointer.ButtonSecondary, x, y)
+	m.send(pointer.Release, 0, x, y)
+	evs = c.DrawingEvents()
+	if len(evs) != 1 || evs[0].Act != ChartMenu || strings.Contains(evs[0].Label, "%") {
+		t.Errorf("in percent the events are %+v", evs)
+	}
+}
+
+// A right press on an axis asks for that axis's menu, and starts no drag of it.
+func TestARightPressOnTheAxes(t *testing.T) {
+	m := selectMouse(t)
+	c := m.c
+	c.DrawingEvents()
+	spacing, auto := c.Spacing(), c.AutoScale()
+	for _, p := range []struct {
+		x, y float32
+		want DrawAct
+	}{{axisX, 300, PriceAxisMenu}, {400, axisY, TimeAxisMenu}} {
+		m.send(pointer.Press, pointer.ButtonSecondary, p.x, p.y)
+		m.send(pointer.Move, pointer.ButtonSecondary, p.x-60, p.y-60)
+		m.send(pointer.Release, 0, p.x-60, p.y-60)
+		evs := c.DrawingEvents()
+		if len(evs) != 1 || evs[0].Act != p.want || evs[0].At != image.Pt(int(p.x), int(p.y)) {
+			t.Errorf("a right press at %v, %v: %+v", p.x, p.y, evs)
+		}
+	}
+	if c.Spacing() != spacing || c.AutoScale() != auto {
+		t.Errorf("a right drag on an axis stretched it: spacing %v, auto %v", c.Spacing(), c.AutoScale())
 	}
 }

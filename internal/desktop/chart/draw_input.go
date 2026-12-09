@@ -35,6 +35,11 @@ const (
 	DrawMenu                    // a right click on drawing ID at At (Task D38)
 	DrawText                    // the text of drawing ID is to be typed, in the box Rect (Task D54)
 	ToolDone                    // the tool disarmed itself; the toolbar shows the cursor again
+	// ChartMenu is a right press on the price pane beside any drawing: the chart's menu at At, for the price
+	// Price there, which Label writes as the price axis does in prices (Task D60).
+	ChartMenu
+	PriceAxisMenu // a right press on the price axis, at At
+	TimeAxisMenu  // a right press on the time axis, at At
 )
 
 // DrawingEvent is something the pointer did to the drawings. Positions are device pixels at the chart's
@@ -46,6 +51,7 @@ type DrawingEvent struct {
 	Label   string
 	At      image.Point
 	Rect    image.Rectangle
+	Price   float64 // ChartMenu's
 }
 
 // drawInput is the pointer's state among the drawings.

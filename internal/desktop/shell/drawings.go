@@ -188,6 +188,8 @@ func (s *Shell) drawEvents(gtx layout.Context) {
 			s.removeDrawing(e.ID)
 		case chart.DrawMenu:
 			s.openDrawingMenu(e.ID, e.At) // drawmenu.go
+		case chart.ChartMenu:
+			s.openChartMenu(e) // chartmenu.go
 		}
 	}
 }

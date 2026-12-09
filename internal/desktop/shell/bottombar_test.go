@@ -2,6 +2,7 @@ package shell
 
 import (
 	"image"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -352,7 +353,7 @@ func TestBottomBarCollapses(t *testing.T) {
 	if len(m.Items) != len(rangeTabs)+2 {
 		t.Fatalf("the menu has %d rows, want %d, a line and Go to", len(m.Items), len(rangeTabs))
 	}
-	if line, last := m.Items[len(rangeTabs)], m.Items[len(rangeTabs)+1]; line != (kit.MenuItem{}) || last.Label != "Go to…" {
+	if line, last := m.Items[len(rangeTabs)], m.Items[len(rangeTabs)+1]; !reflect.DeepEqual(line, kit.MenuItem{}) || last.Label != "Go to…" {
 		t.Errorf("after the ranges the menu has %+v and %+v, want a line and Go to…", line, last)
 	}
 	if _, ok := ts.w.FindButton("Go to"); ok {

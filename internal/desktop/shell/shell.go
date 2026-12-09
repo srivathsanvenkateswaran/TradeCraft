@@ -165,6 +165,7 @@ type Shell struct {
 	tbar    drawToolbar               // drawtoolbar.go
 	dset    drawSettings              // drawsettings.go
 	dmenu   drawMenu                  // drawmenu.go
+	cmenu   chartMenu                 // the chart's, the price scale's and the time scale's menus (chartmenu.go)
 	undos   drawings.Stack[undoEntry] // undo.go
 	// openIndicatorSettings opens the settings of the indicator with a uid: Task 42's dialog. nil does
 	// nothing.
