@@ -114,6 +114,7 @@ func positionHandles(d *Drawing, sp Space, dst []Handle) []Handle {
 // edge (P). SetLevels keeps the target and the stop on their sides and writes rr.
 func dragPosition(d *Drawing, sp Space, h int, to Point, _ Pt, _ Mods) {
 	lv := LevelsOf(d)
+	before := lv
 	switch h {
 	case handleTarget:
 		lv.Target = to.Price
@@ -127,6 +128,9 @@ func dragPosition(d *Drawing, sp Space, h int, to Point, _ Pt, _ Mods) {
 	default:
 		return
 	}
+	if lv == before { // a drag that ends where it began writes nothing, not even a missing target
+		return
+	}
 	SetLevels(d, sp, lv)
 }
 
@@ -135,6 +139,11 @@ func dragPosition(d *Drawing, sp Space, h int, to Point, _ Pt, _ Mods) {
 // keep their distances in price (25.1, on a log scale too). The target is written, also for a position the
 // browser made without one.
 func movePosition(d *Drawing, sp Space, bars, dy float64) {
+	// A drag back to where it began writes nothing, not even a missing target. The chart works the press's
+	// place out through the scale and back, which leaves a few 1e-14 dp of it.
+	if bars == 0 && math.Abs(dy) < 1e-9 {
+		return
+	}
 	lv := LevelsOf(d)
 	axis := sp.Axis()
 	shift := func(t float64) (float64, bool) {
@@ -175,6 +184,32 @@ func positionBoxOf(lv Levels, sp Space) positionBox {
 	return b
 }
 
+// sumsMemo is a position's sums and what they were worked out from.
+type sumsMemo struct {
+	lv   Levels
+	acc  Account
+	data uint64
+	last int
+	sums Sums
+}
+
+// sumsOf is SumsOf, kept for the next build while the levels, the account, the bars' version and the last
+// bar are the same, so that a frame of a pan doesn't walk every box's bars again. A Look without a version
+// (Data 0) works it out each time.
+func (d *Drawing) sumsOf(sp Space, lv Levels, acc Account, look Look) Sums {
+	if m := d.sums; look.Data != 0 && m != nil && m.lv == lv && m.acc == acc && m.data == look.Data && m.last == look.LastIndex {
+		return m.sums
+	}
+	s := SumsOf(sp, lv, acc, look)
+	if look.Data != 0 {
+		if d.sums == nil {
+			d.sums = new(sumsMemo)
+		}
+		*d.sums = sumsMemo{lv: lv, acc: acc, data: look.Data, last: look.LastIndex, sums: s}
+	}
+	return s
+}
+
 // boxCorners is the box from x0 to x1 between the heights y0 and y1, clockwise from its top left corner, in
 // the scene's memory for corners.
 func boxCorners(out *Scene, x0, x1, y0, y1 float64) []Pt {
@@ -187,7 +222,8 @@ func boxCorners(out *Scene, x0, x1, y0, y1 float64) []Pt {
 // buildPosition adds the target's zone, then the stop's, between the box's edges; then the entry's line,
 // the target's and the stop's, 1 dp wide by default; the way since the entry (positionTrace); the labels
 // while the position is selected or under the pointer (positionLabels); and the marks: the three prices in
-// their colours, of which the entry's stays while the position isn't selected, and both edges' bars.
+// their colours, of which the entry's stays while the position isn't selected, and both edges' bars in
+// 25.3's #2962ff, the colour of the band between them (P: 25.4 doesn't give the positions' time labels).
 func buildPosition(d *Drawing, sp Space, look Look, out *Scene) {
 	st := d.Style()
 	lv := LevelsOf(d)
@@ -201,7 +237,7 @@ func buildPosition(d *Drawing, sp Space, look Look, out *Scene) {
 	out.Fills = append(out.Fills, zone(b.Target, st.Target), zone(b.Stop, st.Stop))
 	out.Lines = append(out.Lines, level(b.Entry, st.Line), level(b.Target, opaque(st.Target)), level(b.Stop, opaque(st.Stop)))
 	acc := AccountOf(d)
-	sums := SumsOf(sp, lv, acc, look)
+	sums := d.sumsOf(sp, lv, acc, look)
 	positionTrace(sp, lv, b, sums, st, out)
 	if look.Selected || look.Hover {
 		positionLabels(sp, lv, b, sums, acc, st, out)
@@ -210,8 +246,8 @@ func buildPosition(d *Drawing, sp Space, look Look, out *Scene) {
 		Mark{Price: lv.Target, Color: opaque(st.Target)},
 		Mark{Price: lv.Entry, Color: st.Line, Stay: true},
 		Mark{Price: lv.Stop, Color: opaque(st.Stop)},
-		Mark{Time: lv.Left, OnTime: true, Color: st.Line},
-		Mark{Time: lv.Right, OnTime: true, Color: st.Line})
+		Mark{Time: lv.Left, OnTime: true, Color: browserBlue},
+		Mark{Time: lv.Right, OnTime: true, Color: browserBlue})
 }
 
 // The trace's line (25.6): 1 dp, dash 5 and gap 6, an arrow head of 7 dp.

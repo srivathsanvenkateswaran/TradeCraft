@@ -112,7 +112,26 @@ func DefaultPosition(sp Space, at Point, dir float64) Levels {
 		}
 	}
 	lv := Levels{Dir: dir, Entry: at.Price, Stop: at.Price - dir*dist, Target: at.Price + dir*dist, Left: at.Time, Right: right}
+	lv = aboveZero(lv, step)
 	lv.RR = ratioOf(lv)
+	return lv
+}
+
+// aboveZero is lv with a long's stop and a short's target at least a price step above 0 while the entry is
+// above it (P), so that a log scale has a place for them: a fifth of a range that spans more than six
+// times its low puts them below 0 under a low entry. An entry less than two steps above 0 has no room for
+// both rules, and the level stays where it is, a step or more on its side of the entry.
+func aboveZero(lv Levels, step float64) Levels {
+	if !(lv.Entry >= 2*step) {
+		return lv
+	}
+	below := &lv.Stop
+	if lv.Dir < 0 {
+		below = &lv.Target
+	}
+	if *below < step {
+		*below = step
+	}
 	return lv
 }
 
@@ -159,19 +178,31 @@ func writeLevels(d *Drawing, lv Levels) bool {
 
 // SetLevels writes lv to d as writeLevels does, after keeping the stop and the target each at least a price
 // step from the entry on its side (measurements 30.4: dragged past the entry, each stopped one tick from
-// it) and the right edge at least a bar right of the left edge (P). The direction is d's tool's. rr is the
-// ratio of the levels written. It is false, leaving d as it was, for a level or an edge that isn't finite.
+// it), a long's stop and a short's target above 0 while the entry is (aboveZero, (P)), and the right edge at
+// least a bar right of the left edge (P). The direction is d's tool's. rr is the ratio of the levels written.
+// It is false, leaving d as it was, for a level or an edge that isn't finite.
 func SetLevels(d *Drawing, sp Space, lv Levels) bool {
 	lv.Dir = LevelsOf(d).Dir
 	step := priceStep(sp)
 	if lv.Dir*(lv.Entry-lv.Stop) < step {
-		lv.Stop = lv.Entry - lv.Dir*step
+		lv.Stop = beyond(lv.Entry, -lv.Dir*step)
 	}
 	if lv.Dir*(lv.Target-lv.Entry) < step {
-		lv.Target = lv.Entry + lv.Dir*step
+		lv.Target = beyond(lv.Entry, lv.Dir*step)
 	}
+	lv = aboveZero(lv, step)
 	lv.Right = atLeastABarRight(sp.Axis(), lv.Left, lv.Right)
 	return writeLevels(d, lv)
+}
+
+// beyond is p + by, or the next double past p that way when the sum rounds back to p: at 1e15 the doubles
+// are 0.125 apart, and 1e15 − 0.01 is 1e15.
+func beyond(p, by float64) float64 {
+	q := p + by
+	if q == p && by != 0 {
+		q = math.Nextafter(p, math.Copysign(math.Inf(1), by))
+	}
+	return q
 }
 
 // atLeastABarRight is right, or the time of the bar after left's when right is on left's bar or before it.
@@ -205,13 +236,15 @@ type Account struct {
 	QtyDecimals                   int
 }
 
-// The Inputs tab's defaults (25.4): Account size 1000, Lot size 1, Risk 25 %; Leverage 1 (P). The quantity
-// is printed with three decimals while QTY precision is "Default" (25.6: "Qty: 0.027", 30.4: "161.183").
+// The Inputs tab's defaults (25.4): Account size 1000, Lot size 1, Risk 25 %. The quantity is printed with
+// three decimals while QTY precision is "Default" (25.6: "Qty: 0.027", 30.4: "161.183"). The leverage is
+// 10,000 (P): the field's default wasn't read, and 10,000 is what 30.4's capped "Qty: 161.183" at an entry
+// of 62,041.16 gives (1000 · 10,000 / 62,041.16); 25.6's 0.027 at 65,260 needs a leverage above 1.75.
 const (
 	defaultAccountSize = 1000
 	defaultLotSize     = 1
 	defaultRisk        = 25
-	defaultLeverage    = 1
+	defaultLeverage    = 10000
 	defaultQtyDecimals = 3
 )
 
@@ -253,16 +286,21 @@ type Sums struct {
 }
 
 // SumsOf is lv's sums with the account a in sp (measurements 25.6, 30.4). The risk in money is Risk percent
-// of Size, or Risk itself in money; Qty is that divided by the stop's distance and the lot size, and the
-// amounts are the account after a loss of the risk and after a win of Qty lots over the target's distance. A
-// sum that would divide by zero is 0.
+// of Size, or Risk itself in money. Qty is TradingView's (its post "Leverage in Long and Short Position
+// tools", measurements 30.4): the smaller of what the risk buys, RiskMoney / (StopDistance · LotSize), and
+// what the leverage allows, Size · Leverage / Entry / LotSize, with a point value of 1. The amounts are the
+// account after Qty lots lose the stop's distance and after they win the target's. A sum that would divide
+// by zero is 0.
 //
 // The result counts only the bars from the left edge's bar to the right edge's, and the last bar st has
-// (Look.LastIndex) when the right edge is past it. The trace runs from the left edge's bar to the first later
-// bar among them whose high or low reached the target or the stop, and the position is closed there at that
-// level's distance; a bar that reached both closes at the stop (P). Without one it is open, and the result is
-// the close of the trace's last bar less the entry, the other way round for a short. A position whose left
-// edge is past the last bar has no trace and a result of 0.
+// (Look.LastIndex) when the right edge is past it. The trace starts on the first of them whose low and high
+// hold the entry, where the price reached it (25.6: "from the bar where price first left the entry"; (P)
+// for the bars before it, which count for nothing), and runs to the first later bar whose high (low, for a
+// short) reached the target or whose low (high) reached the stop: the position is closed there at that
+// level's distance, and a bar that reached both closes at the stop (P). Without one it is open, and the
+// result is the close of the trace's last bar less the entry, the other way round for a short. A position
+// whose left edge is past the last bar, or whose entry the price never reached, has no trace (To < From)
+// and a result of 0.
 func SumsOf(sp Space, lv Levels, a Account, st Look) Sums {
 	s := Sums{TargetDistance: math.Abs(lv.Target - lv.Entry), StopDistance: math.Abs(lv.Entry - lv.Stop)}
 	if e := math.Abs(lv.Entry); e > 0 {
@@ -274,8 +312,10 @@ func SumsOf(sp Space, lv Levels, a Account, st Look) Sums {
 	if a.RiskIsMoney {
 		s.RiskMoney = a.Risk
 	}
-	s.Qty = finiteOr0(s.RiskMoney / (s.StopDistance * a.LotSize))
-	s.AmountAtStop = a.Size - s.RiskMoney
+	byRisk := s.RiskMoney / (s.StopDistance * a.LotSize)
+	byLeverage := a.Size * a.Leverage / math.Abs(lv.Entry) / a.LotSize
+	s.Qty = finiteOr0(math.Min(byRisk, byLeverage))
+	s.AmountAtStop = finiteOr0(a.Size - s.Qty*a.LotSize*s.StopDistance)
 	s.AmountAtTarget = finiteOr0(a.Size + s.Qty*a.LotSize*s.TargetDistance)
 
 	s.From, s.To = -1, -2
@@ -286,9 +326,19 @@ func SumsOf(sp Space, lv Levels, a Account, st Look) Sums {
 		s.Gain = true
 		return s
 	}
-	s.From = int(l)
 	end := min(int(r), st.LastIndex)
-	for i := max(s.From+1, 0); i <= end; i++ {
+	from := -1
+	for i := max(int(l), 0); i <= end && from < 0; i++ {
+		if b, ok := sp.Bar(i); ok && b.Low <= lv.Entry && lv.Entry <= b.High {
+			from = i
+		}
+	}
+	if from < 0 { // the price never reached the entry inside the box
+		s.Gain = true
+		return s
+	}
+	s.From = from
+	for i := s.From + 1; i <= end; i++ {
 		b, ok := sp.Bar(i)
 		if !ok {
 			continue
@@ -396,8 +446,9 @@ func LevelKeyValue(d *Drawing, sp Space, key string) (float64, bool) {
 }
 
 // SetLevelKey sets a level key of a position to v through SetLevels, clamped as a drag is: the target and
-// the stop each a step from the entry on its side, the entry a step inside them. Ticks are taken from the
-// entry on the level's side. rr is written with it. It is false, leaving d as it was, for another key or
+// the stop each a step from the entry on its side. Ticks are taken from the entry on the level's side. A new
+// entry takes the target and the stop with it, as TradingView keeps them in ticks from the entry (30.4's
+// `profitLevel` and `stopLevel`); the entry's drag keeps their prices instead. rr is written with it. It is false, leaving d as it was, for another key or
 // tool and for a v that isn't finite.
 func SetLevelKey(d *Drawing, sp Space, key string, v float64) bool {
 	if d.Info == nil || !isPosition(d.Info.ID) || len(d.Points) < 2 || !finite(v) {
@@ -407,7 +458,8 @@ func SetLevelKey(d *Drawing, sp Space, key string, v float64) bool {
 	step := priceStep(sp)
 	switch key {
 	case "points.0.price":
-		lv.Entry = entryBetween(lv, v, step)
+		delta := v - lv.Entry
+		lv.Entry, lv.Stop, lv.Target = v, lv.Stop+delta, lv.Target+delta
 	case "target":
 		lv.Target = v
 	case "points.1.price":

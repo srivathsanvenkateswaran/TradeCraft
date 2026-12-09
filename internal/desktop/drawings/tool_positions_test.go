@@ -89,7 +89,7 @@ func TestABrowserPositionDrawnBackwards(t *testing.T) {
 }
 
 // Selected, the target's, the entry's and the stop's prices are marked in their colours, and both edges'
-// bars; not selected, the entry's price stays.
+// bars in 25.3's #2962ff, the band's colour (P); not selected, the entry's price stays.
 func TestPositionMarks(t *testing.T) {
 	sp := smallSpace()
 	d := positionOf(t, "long", small(100, 150), small(200, 180), new(190.0), nil)
@@ -97,8 +97,8 @@ func TestPositionMarks(t *testing.T) {
 		{Price: 190, Color: profitLine},
 		{Price: 150, Color: entryGrey, Stay: true},
 		{Price: 120, Color: stopLine},
-		{Time: 10 * 3600, OnTime: true, Color: entryGrey},
-		{Time: 20 * 3600, OnTime: true, Color: entryGrey},
+		{Time: 10 * 3600, OnTime: true, Color: browserBlue},
+		{Time: 20 * 3600, OnTime: true, Color: browserBlue},
 	})
 }
 
@@ -608,8 +608,10 @@ func TestWritingAPositionsLevelKeys(t *testing.T) {
 		{"points.1.price", 130, 150, 130, 190, 2},
 		{"points.1.price", 170, 150, 149.99, 190, 4000},
 		{"stopLevel", -5, 150, 149.99, 190, 4000},
-		{"points.0.price", 160, 160, 120, 190, 0.75},
-		{"points.0.price", 300, 189.99, 120, 190, 0.01 / 69.99},
+		// The entry takes the stop and the target with it: TradingView keeps them in ticks (30.4's
+		// `stopLevel` and `profitLevel`).
+		{"points.0.price", 160, 160, 130, 200, 4.0 / 3},
+		{"points.0.price", 300, 300, 270, 340, 4.0 / 3},
 	} {
 		d := smallLong(t)
 		if !SetLevelKey(&d, sp, tc.key, tc.v) {
@@ -628,4 +630,103 @@ func TestWritingAPositionsLevelKeys(t *testing.T) {
 		}
 	}
 	checkLevels(t, "after the refused writes", d, small(100, 150), small(200, 180), 190, 4.0/3)
+}
+
+// At 1e15 the doubles are 0.125 apart, so entry − 0.01 is the entry itself. A stop or target clamped there
+// still ends on its side, the next double, and the browser's 1% fallback for a stop on the entry doesn't
+// apply.
+func TestTheClampHoldsAtHugePrices(t *testing.T) {
+	sp := smallSpace()
+	const entry = 1e15
+	for _, typ := range []string{"long", "short"} {
+		dir := 1.0
+		if typ == "short" {
+			dir = -1
+		}
+		d := positionOf(t, typ, Point{10 * 3600, entry}, Point{20 * 3600, entry - dir*1e6}, new(entry+dir*1e6), nil)
+		if !SetLevelKey(&d, sp, "points.1.price", entry+dir*1e6) || !SetLevelKey(&d, sp, "target", entry-dir*1e6) {
+			t.Fatalf("the %s's writes aren't ok", typ)
+		}
+		stop, target := *d.Raw.Points[1].Price, *d.Raw.Target
+		if !(dir*(entry-stop) > 0) || !(dir*(target-entry) > 0) || *d.Raw.RR == 0 {
+			t.Errorf("the %s: stop %v, target %v, rr %v", typ, stop, target, *d.Raw.RR)
+		}
+		if lv := LevelsOf(&d); lv.Stop != stop {
+			t.Errorf("the %s reads its stop as %v, saved %v", typ, lv.Stop, stop)
+		}
+	}
+}
+
+// A drag that leaves every level and edge where it was writes nothing, also for a browser position without a
+// target, whose first real edit writes one: a body moved by nothing, the width's handle on its own bar, the
+// entry's on its own price.
+func TestANoOpDragWritesNothing(t *testing.T) {
+	sp := smallSpace()
+	for name, edit := range map[string]func(d *Drawing){
+		"a move by nothing":          func(d *Drawing) { Move(d, sp, Pt{150, 160}, Pt{150, 160}) },
+		"the width on its own bar":   func(d *Drawing) { DragHandle(d, sp, 3, Pt{202, 150}, Magnet{}, Mods{}) },
+		"the entry on its own price": func(d *Drawing) { DragHandle(d, sp, 1, Pt{98, 150}, Magnet{}, Mods{}) },
+	} {
+		d := positionOf(t, "long", small(100, 150), small(200, 180), nil, new(3.5))
+		before := string(written(t, d.Raw))
+		edit(&d)
+		if got := string(written(t, d.Raw)); got != before {
+			t.Errorf("%s wrote %s", name, got)
+		}
+	}
+}
+
+// barCounter is a Space that counts the bars read.
+type barCounter struct {
+	Linear
+	n *int
+}
+
+func (b barCounter) Bar(i int) (series.Candle, bool) {
+	*b.n++
+	return b.Linear.Bar(i)
+}
+
+// A position's sums walk its box's bars once for a version of the bars (Look.Data): a rebuild of the same
+// position on the same bars, as each frame of a pan is, reads none. New bars, a new level or another last
+// bar walk them again; a Look without a version (0) always does.
+func TestTheSumsAreKeptWhileTheBarsAre(t *testing.T) {
+	n := 0
+	sp, look := pnlSpace(65260, map[int]series.Candle{279: candle(65260, 66000, 65000, 66000)})
+	bc := barCounter{sp, &n}
+	d := widgetLong(t, "long", 65260, 250, 279)
+	reads := func(look Look) int {
+		n = 0
+		sceneOf(d, bc, look) // sceneOf builds a copy, as the chart's frames build the same drawing
+		var s Scene
+		Build(&d, bc, look, &s)
+		return n
+	}
+	look.Data = 7
+	if r := reads(look); r == 0 {
+		t.Fatal("the first build read no bars")
+	}
+	if r := reads(look); r != 0 {
+		t.Errorf("a rebuild on the same bars read %d bars", r)
+	}
+	look.Data = 8
+	if r := reads(look); r == 0 {
+		t.Error("new bars weren't read")
+	}
+	look.LastIndex = 270
+	if r := reads(look); r == 0 {
+		t.Error("another last bar didn't walk the box again")
+	}
+	look.Data = 0
+	if r1, r2 := reads(look), reads(look); r1 == 0 || r2 == 0 {
+		t.Errorf("without a version: %d and %d bars", r1, r2)
+	}
+	look.Data = 9
+	reads(look)
+	if !SetLevelKey(&d, sp, "target", 70000) {
+		t.Fatal("SetLevelKey isn't ok")
+	}
+	if r := reads(look); r == 0 {
+		t.Error("a new target didn't walk the box again")
+	}
 }

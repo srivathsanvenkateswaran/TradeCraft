@@ -60,6 +60,7 @@ type Drawing struct {
 	Points []Point
 	style  *Style    // Style's result, worked out on its first call; Edit clears it
 	fib    *fibTexts // a Fib retracement's labels' lines as last built (tool_levels.go)
+	sums   *sumsMemo // a position's sums as last worked out (tool_positions.go)
 	// Typing is whether its text is being typed in the box on the chart (Task D54): its Editable label is
 	// placed as for its text, and the chart leaves the text out, which the box shows. Decode and Edit leave it
 	// false.
