@@ -81,11 +81,20 @@ func linesGolden(scene string, bars []series.Candle) ([]drawings.Drawing, string
 	panic("no line scene " + scene)
 }
 
+// lineTools is the line tools' types (PR 4).
+var lineTools = []string{"trend", "ray", "extended", "hline", "hray", "vline", "crossline"}
+
 // lineToolsInView is n drawings in view over the last 1,200 bars of bars, the seven line tools in turn, a
 // third of them dashed: the op-build budget's mix (overview, "Performance budgets").
 func lineToolsInView(tb testing.TB, bars []series.Candle, n int) []drawings.Drawing {
 	tb.Helper()
-	types := []string{"trend", "ray", "extended", "hline", "hray", "vline", "crossline"}
+	return toolsInView(tb, bars, n, lineTools)
+}
+
+// toolsInView is n drawings in view over the last 1,200 bars of bars, each of types in turn, a third of
+// them dashed.
+func toolsInView(tb testing.TB, bars []series.Candle, n int, types []string) []drawings.Drawing {
+	tb.Helper()
 	last := len(bars) - 1
 	ds := make([]drawings.Drawing, n)
 	for i := range ds {

@@ -2,6 +2,7 @@ package chart
 
 import (
 	"os"
+	"slices"
 	"testing"
 	"time"
 )
@@ -11,8 +12,8 @@ import (
 // twice that in CI, as for the chart.
 var drawingsBudget = map[string]time.Duration{"mac": 1000 * time.Microsecond, "ci": 2000 * time.Microsecond}
 
-// TestDrawingsOpBuildBudget times the layer's build with 200 drawings in view, of each line tool in turn
-// (lineToolsInView), while the chart pans as newPanner pans it: each frame builds the layer again, and that
+// TestDrawingsOpBuildBudget times the layer's build with 200 drawings in view, of each line tool and each
+// box tool in turn (toolsInView), while the chart pans as newPanner pans it: each frame builds the layer again, and that
 // build, in the frame's Layout, is timed. How long that takes depends on the machine, so it only runs when
 // TRADECRAFT_PERF_BUDGET says which one it is.
 func TestDrawingsOpBuildBudget(t *testing.T) {
@@ -28,7 +29,7 @@ func TestDrawingsOpBuildBudget(t *testing.T) {
 		t.Run(way.name, func(t *testing.T) {
 			p := newPanner(t, Candles, way.batchPaths, noStudies)
 			p.c.draw.recording = true // which has buildDrawings time itself
-			p.c.SetDrawings(lineToolsInView(t, p.c.data.Bars, 200), 1)
+			p.c.SetDrawings(toolsInView(t, p.c.data.Bars, 200, append(slices.Clone(lineTools), boxTools...)), 1)
 			p.run(t, warmupFrames)
 			times := make([]time.Duration, timedFrames)
 			for i := range times {
@@ -43,7 +44,7 @@ func TestDrawingsOpBuildBudget(t *testing.T) {
 				t.Fatalf("%d scenes", n)
 			}
 			p99 := percentile(times, 99)
-			t.Logf("200 drawings of the line tools as %s: the layer's build p50 %v, p95 %v, p99 %v of at most %v",
+			t.Logf("200 drawings of the line and box tools as %s: the layer's build p50 %v, p95 %v, p99 %v of at most %v",
 				way.name, percentile(times, 50), percentile(times, 95), p99, bound)
 			if p99 > bound {
 				t.Errorf("p99 is %v, over %v", p99, bound)

@@ -40,6 +40,8 @@ type goldenCase struct {
 	Selected bool
 	// Lines is for the line tools: the drawings of linesGolden's scene of that name.
 	Lines string
+	// Boxes is for Rectangle, the ranges, Measure and Zoom in: boxesGolden's scene of that name.
+	Boxes string
 }
 
 // committedCases is the golden images in testdata/golden: every chart type in both themes at 1× and

@@ -59,6 +59,13 @@ type sceneDraw struct {
 	cut    [2][]f32.Point
 	segs   []dash.Seg
 	rects  []rect
+	texts  []labelText // a label's lines, laid out
+}
+
+// labelText is a line of a label, recorded, and its size.
+type labelText struct {
+	call op.CallOp
+	dims layout.Dimensions
 }
 
 // box32 is a rectangle in device px.
@@ -355,9 +362,14 @@ func (sc *sceneCtx) label(l *drawings.Label) {
 	if !(gap > 0) {
 		gap = em
 	}
+	// Each line is laid out once, recorded, and drawn from the recording when the box's size is known.
+	d.texts = d.texts[:0]
 	widest := 0.0
 	for _, s := range l.Lines {
-		widest = max(widest, float64(c.label(gtx, &c.scratch, s, size, l.Color, font.Normal).Size.X))
+		m := op.Record(gtx.Ops)
+		dims := c.label(gtx, gtx.Ops, s, size, l.Color, font.Normal)
+		d.texts = append(d.texts, labelText{m.Stop(), dims})
+		widest = max(widest, float64(dims.Size.X))
 	}
 	padX, padY := l.PadX*sc.ratio, l.PadY*sc.ratio
 	w := max(l.MinWidth*sc.ratio, widest+2*padX)
@@ -403,9 +415,7 @@ func (sc *sceneCtx) label(l *drawings.Label) {
 	ops := gtx.Ops
 	t := op.Affine(f32.AffineId().Rotate(f32.Pt(float32(ax), float32(ay)), float32(l.Angle))).Push(ops)
 	for i, s := range l.Lines {
-		m := op.Record(ops)
-		dims := c.label(gtx, ops, s, size, l.Color, font.Normal)
-		call := m.Stop()
+		call, dims := d.texts[i].call, d.texts[i].dims
 		lw := float64(dims.Size.X)
 		var x float64
 		switch l.Align {

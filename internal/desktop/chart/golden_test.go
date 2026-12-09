@@ -81,6 +81,15 @@ func goldenChart(gc goldenCase) *Chart {
 		c.SetDrawings(ds, 1)
 		c.Select(sel)
 	}
+	if gc.Boxes != "" {
+		ds, sel, tr := boxesGolden(gc.Boxes, bars)
+		c.SetDrawings(ds, 1)
+		c.Select(sel)
+		if tr.set > 0 {
+			c.drawIn.trans = tr
+			c.showTransient()
+		}
+	}
 	return c
 }
 
