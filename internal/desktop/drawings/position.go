@@ -245,6 +245,9 @@ type Account struct {
 // three decimals while QTY precision is "Default" (25.6: "Qty: 0.027", 30.4: "161.183"). The leverage is
 // 10,000 (P): the field's default wasn't read, and 10,000 is what 30.4's capped "Qty: 161.183" at an entry
 // of 62,041.16 gives (1000 · 10,000 / 62,041.16); 25.6's 0.027 at 65,260 needs a leverage above 1.75.
+// 10,000 is also the square of a 0.01-tick symbol's price scale, so the factor may not be the Leverage field
+// at all: reading the field's default and repeating 30.4's one-tick stop on a symbol with another tick size
+// (FX at 0.00001) is still open.
 const (
 	defaultAccountSize = 1000
 	defaultLotSize     = 1
