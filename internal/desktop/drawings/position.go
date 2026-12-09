@@ -446,8 +446,9 @@ func LevelKeyValue(d *Drawing, sp Space, key string) (float64, bool) {
 }
 
 // SetLevelKey sets a level key of a position to v through SetLevels, clamped as a drag is: the target and
-// the stop each a step from the entry on its side, the entry a step inside them. Ticks are taken from the
-// entry on the level's side. rr is written with it. It is false, leaving d as it was, for another key or
+// the stop each a step from the entry on its side. Ticks are taken from the entry on the level's side. A new
+// entry takes the target and the stop with it, as TradingView keeps them in ticks from the entry (30.4's
+// `profitLevel` and `stopLevel`); the entry's drag keeps their prices instead. rr is written with it. It is false, leaving d as it was, for another key or
 // tool and for a v that isn't finite.
 func SetLevelKey(d *Drawing, sp Space, key string, v float64) bool {
 	if d.Info == nil || !isPosition(d.Info.ID) || len(d.Points) < 2 || !finite(v) {
@@ -457,7 +458,8 @@ func SetLevelKey(d *Drawing, sp Space, key string, v float64) bool {
 	step := priceStep(sp)
 	switch key {
 	case "points.0.price":
-		lv.Entry = entryBetween(lv, v, step)
+		delta := v - lv.Entry
+		lv.Entry, lv.Stop, lv.Target = v, lv.Stop+delta, lv.Target+delta
 	case "target":
 		lv.Target = v
 	case "points.1.price":

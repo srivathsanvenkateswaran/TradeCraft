@@ -608,8 +608,10 @@ func TestWritingAPositionsLevelKeys(t *testing.T) {
 		{"points.1.price", 130, 150, 130, 190, 2},
 		{"points.1.price", 170, 150, 149.99, 190, 4000},
 		{"stopLevel", -5, 150, 149.99, 190, 4000},
-		{"points.0.price", 160, 160, 120, 190, 0.75},
-		{"points.0.price", 300, 189.99, 120, 190, 0.01 / 69.99},
+		// The entry takes the stop and the target with it: TradingView keeps them in ticks (30.4's
+		// `stopLevel` and `profitLevel`).
+		{"points.0.price", 160, 160, 130, 200, 4.0 / 3},
+		{"points.0.price", 300, 300, 270, 340, 4.0 / 3},
 	} {
 		d := smallLong(t)
 		if !SetLevelKey(&d, sp, tc.key, tc.v) {
