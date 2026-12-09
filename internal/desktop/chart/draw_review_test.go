@@ -140,9 +140,9 @@ func TestAZoomDuringADragKeepsThePress(t *testing.T) {
 	}
 	sp, _ = c.space(&c.last)
 	ax := sp.Axis()
-	i0, _ := ax.Index(pressT)
-	i1, _ := ax.Index(sp.Time(float64(x+30) / 2))
-	first, _ := ax.Index(barTime(c, 1940))
+	i0, _ := ax.Position(pressT)
+	i1, _ := ax.Position(sp.Time(float64(x+30) / 2))
+	first, _ := ax.Position(barTime(c, 1940))
 	want, _ := ax.Time(first + math.Round(i1-i0))
 	if got := decoded(t, evs[len(evs)-1]).Points[0].Time; got != want {
 		t.Errorf("the first point went to %v, want %v (%v bars on)", got, want, math.Round(i1-i0))

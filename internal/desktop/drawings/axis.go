@@ -5,9 +5,9 @@ import (
 	"sort"
 )
 
-// Axis maps a time to a place among the bars, a float index, and back, as web/js/chart.js logicalOf and
-// timeOfLogical do: between two bars by its share of the time from one to the other, and past either end by
-// Step a bar. Bar i is index i.
+// Axis maps a time to a place among the bars and back. Position is web/js/chart.js logicalOf and Time its
+// timeOfLogical: between two bars by its share of the time from one to the other, and past either end by
+// Step a bar. Index, where a drawing's point is drawn, is the bar that holds the time (30.1). Bar i is index i.
 //
 // The chart gives the bars to come times of their own (stage 1c, chart/future.go: the market's hours of the
 // last week), which its time axis and crosshair print. Future holds them, and right of the last bar the axis
@@ -57,13 +57,27 @@ func seconds(s float64) float64 {
 	return 0
 }
 
-// Index is the place of time t among the bars. It is false without bars, for a t that isn't a number, and
-// past the ends without a Step. Of bars with the same time it gives the last, but at the first bar the first,
-// as logicalOf does.
-//
-// (P) decision 1: a time between two bars sits between them, as in the browser. If TradingView puts a point
-// saved on another timeframe on the bar that holds its time (Task M1), this becomes that bar's whole index.
+// Index is the place of a drawing's point at time t: the whole index of the bar that holds t, the last bar at
+// or before it, among the bars and the bars to come; before the first bar and past the last, by the step a
+// bar, as Position. A point saved on another timeframe is so drawn on the bar its time is in, as TradingView
+// draws it (measurements 30.1: a point at 18:00 saved on 1h is on that day's bar on 1D, not the next day's).
+// It is false where Position is.
 func (a Axis) Index(t float64) (float64, bool) {
+	i, ok := a.Position(t)
+	if !ok {
+		return 0, false
+	}
+	if i > 0 && i < float64(a.len()-1) {
+		return math.Floor(i), true
+	}
+	return i, true
+}
+
+// Position is the place of time t among the bars, between two of them by its share of the time from one to
+// the other: where the pointer's time is, for snapping it to the nearest bar and for a drag's whole bars. It
+// is false without bars, for a t that isn't a number, and past the ends without a Step. Of bars with the
+// same time it gives the last, but at the first bar the first, as logicalOf does.
+func (a Axis) Position(t float64) (float64, bool) {
 	n := a.len()
 	if len(a.Times) == 0 || math.IsNaN(t) || math.IsInf(t, 0) {
 		return 0, false
@@ -95,7 +109,8 @@ func (a Axis) Index(t float64) (float64, bool) {
 	return float64(i) + (t-lo)/(hi-lo), true
 }
 
-// Time is the time at index i, Index's inverse. Past the bars to come, Index leaves out the indices from
+// Time is the time at index i, Position's inverse, and Index's for a whole i. Past the bars to come, Position
+// leaves out the indices from
 // their end to where Frame from the last bar reaches their last time; Time of one of those is that last time.
 func (a Axis) Time(i float64) (float64, bool) {
 	n := a.len()
@@ -127,10 +142,10 @@ func (a Axis) Time(i float64) (float64, bool) {
 	return lo + (i-float64(k))*(hi-lo), true
 }
 
-// Snap is the time of the whole index nearest to Index(t): a bar's, or a whole step past the ends. Without
+// Snap is the time of the whole index nearest to Position(t): a bar's, or a whole step past the ends. Without
 // bars it is t.
 func (a Axis) Snap(t float64) float64 {
-	i, ok := a.Index(t)
+	i, ok := a.Position(t)
 	if !ok {
 		return t
 	}

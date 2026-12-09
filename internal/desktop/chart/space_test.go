@@ -66,16 +66,17 @@ func TestSpaceMatchesTheBars(t *testing.T) {
 	}
 }
 
-// Half way between two bars' times is half way between their middles, and two steps past the last bar two
+// Half way between two bars' times is on the first bar, which holds it (30.1), and two steps past the last bar two
 // spacings right of it.
 func TestSpaceBetweenAndPastBars(t *testing.T) {
 	c := testChart()
 	sp := spaceOf(t, c)
 	f := &c.last
 	i := f.hi - 5
+	// Half way between two bars' times is on the first of them, the bar that holds it (measurements 30.1).
 	half := float64(c.data.Bars[i].Time+c.data.Bars[i+1].Time) / 2
-	if x, want := sp.X(half), (f.view.X(float64(i))+f.view.X(float64(i+1)))/2; !near01(x, want) {
-		t.Errorf("half way: X is %v, want %v", x, want)
+	if x, want := sp.X(half), f.view.X(float64(i)); x != want {
+		t.Errorf("half way: X is %v, want the first bar's middle %v", x, want)
 	}
 	last := len(c.data.Bars) - 1
 	past := float64(c.data.Bars[last].Time + 2*3600)

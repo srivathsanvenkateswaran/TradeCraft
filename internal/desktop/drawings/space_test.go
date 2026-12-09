@@ -27,10 +27,14 @@ func TestLinearRoundTrips(t *testing.T) {
 			t.Errorf("Price(Y(%v)) = %v", p, got)
 		}
 	}
-	for _, at := range []float64{0, 1800, 49 * 3600, 60*3600 + 900, -7200} {
+	for _, at := range []float64{0, 49 * 3600, 60*3600 + 900, -7200} {
 		if got := sp.Time(sp.X(at)); math.Abs(got-at) > 1e-6 {
 			t.Errorf("Time(X(%v)) = %v", at, got)
 		}
+	}
+	// A time between two bars is drawn on the bar that holds it (30.1).
+	if sp.X(1800) != sp.X(0) {
+		t.Errorf("X(1800) is %v, the first bar's middle %v", sp.X(1800), sp.X(0))
 	}
 	if x := sp.X(49 * 3600); x != 700 {
 		t.Errorf("the last bar's middle is at %v, want Right", x)
@@ -143,9 +147,9 @@ func TestLinearIsTheChartsScales(t *testing.T) {
 	}
 	// Lightweight Charts' coordinateToFloatIndex, View.FloatIndex, is half a bar less than the index whose X is
 	// x: it gives i − 0.5 at bar i's middle. The chart takes the bar under x as its ceiling, the nearest middle.
-	// Time is X's inverse, and the nearest whole index is the chart's bar.
+	// Time is X's inverse through Position, and the nearest whole index is the chart's bar.
 	for x := 0.0; x < v.Width; x += 37.3 {
-		i, _ := sp.Axis().Index(sp.Time(x))
+		i, _ := sp.Axis().Position(sp.Time(x))
 		if want := v.FloatIndex(x) + 0.5; math.Abs(i-want) > 1e-6 {
 			t.Errorf("x %v: index %v, the chart's %v", x, i, want)
 		}
