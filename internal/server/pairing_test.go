@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync/atomic"
@@ -551,4 +552,53 @@ func (h *Hub) count() int {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return len(h.clients)
+}
+
+// browserOrigin is the Origin a browser sends with a form POST from a page at pageOrigin under policy, as
+// the Fetch standard's "append a request Origin header" says for a request that isn't CORS.
+func browserOrigin(policy, pageOrigin, target string) string {
+	same := strings.HasPrefix(target, pageOrigin+"/")
+	switch policy {
+	case "no-referrer":
+		return "null"
+	case "same-origin":
+		if !same {
+			return "null"
+		}
+	}
+	return pageOrigin
+}
+
+var metaReferrer = regexp.MustCompile(`<meta name="referrer" content="([^"]+)">`)
+
+// The forms on /pair work in a browser: the page's referrer policy leaves the Origin of its own posts as
+// it is (no-referrer would make it "null", which the server refuses), and sends no referrer elsewhere.
+func TestPairingFormsWorkInABrowser(t *testing.T) {
+	s := pairServer(t)
+	l := laptop
+	page := l.do(s, "GET", "/pair", "")
+	policy := page.Header().Get("Referrer-Policy")
+	m := metaReferrer.FindStringSubmatch(page.Body.String())
+	if policy != "same-origin" || m == nil || m[1] != policy {
+		t.Fatalf("the policy is %q, and the page's %v", policy, m)
+	}
+	origin := browserOrigin(policy, "http://pi.local:3777", "http://pi.local:3777/pair")
+	form := url.Values{"code": {code(t, s)}, "next": {"/"}}.Encode()
+	if w := l.do(s, "POST", "/pair", form, "Content-Type", "application/x-www-form-urlencoded", "Origin", origin); w.Code != 303 {
+		t.Fatalf("the form as a browser posts it (Origin %q): %d %s", origin, w.Code, w.Body)
+	}
+	// The host's revoke form too.
+	h := host
+	hostPolicy := h.do(s, "GET", "/pair", "").Header().Get("Referrer-Policy")
+	id := s.Pairing().Browsers()[0].ID
+	if w := h.do(s, "POST", "/pair/revoke", "id="+id, "Content-Type", "application/x-www-form-urlencoded",
+		"Origin", browserOrigin(hostPolicy, "http://localhost:3777", "http://localhost:3777/pair/revoke")); w.Code != 303 {
+		t.Errorf("revoke as a browser posts it: %d %s", w.Code, w.Body)
+	}
+	// "null" is still refused: an opaque origin can be any page.
+	p := phone
+	if w := p.do(s, "POST", "/pair", url.Values{"code": {code(t, s)}}.Encode(), "Content-Type", "application/x-www-form-urlencoded",
+		"Origin", "null"); w.Code != 403 {
+		t.Errorf("Origin null: %d", w.Code)
+	}
 }

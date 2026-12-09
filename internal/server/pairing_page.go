@@ -65,7 +65,9 @@ func pairPage(w http.ResponseWriter, status int, v pairView) {
 	h.Set("Content-Security-Policy", pairPolicy)
 	h.Set("X-Frame-Options", "DENY")
 	h.Set("Cache-Control", "no-store")
-	h.Set("Referrer-Policy", "no-referrer")
+	// same-origin, not no-referrer: under no-referrer a browser sends "Origin: null" with the forms' posts,
+	// which sameOrigin refuses. Other sites still get no referrer.
+	h.Set("Referrer-Policy", "same-origin")
 	w.WriteHeader(status)
 	w.Write(buf.Bytes())
 }
@@ -76,7 +78,7 @@ var pairTmpl = template.Must(template.New("pair").Parse(`<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="referrer" content="no-referrer">
+<meta name="referrer" content="same-origin">
 <title>{{.Title}} · TradeCraft</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232962ff'/%3E%3Cg fill='white'%3E%3Crect x='6' y='6' width='20' height='4.5' rx='1.5'/%3E%3Crect x='15' y='9' width='2' height='18' rx='1'/%3E%3Crect x='12' y='14' width='8' height='8' rx='1.5'/%3E%3C/g%3E%3C/svg%3E">
 <style>
