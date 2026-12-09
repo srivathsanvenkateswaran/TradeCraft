@@ -1,0 +1,135 @@
+# Stage 4, PR 9: Paper Trading and Replay Trading Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** TradingView's Paper Trading on both surfaces: the header's Trade button opens the Trading panel at the bottom with the account summary and its tabs; the order ticket places market, limit, stop and stop-limit orders with take profit and stop loss; Buy and Sell buttons sit in the chart's status line; positions and orders are lines on the chart, dragged to modify and closed with their ×; the chart menu has Buy, Sell and Add order; a Long or Short position tool has Create limit order; Settings › Trading has its rows; and during a replay, Replay Trading trades a practice account at replayed prices.
+
+**Architecture:** The shell holds the live account it last got from `TradingData` (the desktop's engine in process, the page's over `/api/paper/*` and the `paper` event) and draws from it; every action is a `TradingData` call, never a local fill. Replay trading uses `paper.Account` directly on `replayPaper`, fed by the replay's steps through `OnBar`, and writes it with one `State.Update` per fill. Lines come from the slot's symbol's positions and orders through `Chart.SetPriceLines("orders", …)`.
+
+**Tech Stack:** Go 1.27.1, the kit, PR 7's registries and bottom panel, `internal/paper`, stage 3's replay (`replay.Session`, its step hook), stage 2's position tools.
+
+**Spec:** overview decisions 3, 11 to 13, H2, H4; measurements 2 (Trade, x 1287.3, 60.8 × 28 outlined pill), 10 (Buy 1 X @ P limit ⌥⇧B, Sell 1 X @ P stop, Add order on X at P… ⇧T), 23.7 (Settings › Trading), [A4] (the panel, the ticket, the chart's buttons and lines, Replay Trading); stage 2's plan ("Create limit order" on a position's toolbar); stage 3's ("Replay trading").
+
+## Global Constraints
+
+The overview's apply. For this PR:
+
+- Branch `app/stage-4-9-trading`, cut from `main` once PR 8 has merged (track A).
+- **The shell never fills the live account.** It shows what the engine says; a placed order shows as working until the engine's answer.
+- **Replay trading is the shell's:** fills at the replayed bar's path, written to `replayPaper` only, one `State.Update` per fill.
+- Quantities are in units; prices in the symbol's decimals (the series' `decimals`).
+- Nothing is placed by a single click unless One-click trading is on (H2), as on TradingView.
+
+## Review Focus
+
+- **Dragging an order line past the market.** A buy limit dragged above the last price. Expected: as TradingView (P until TM2): the order becomes marketable and fills at the next price; a stop dragged the wrong side is refused with the engine's message. Task T38 `TestALimitDraggedThroughTheMarket`.
+- **A position on a symbol not on any chart.** Expected: listed with its P&L from the hub's price; no line anywhere. Task T36 `TestAPositionOffTheChartsIsListed`.
+- **The account changed by another surface** (the page closes a position the desktop shows). Expected: the desktop's panel and lines follow within one event. Task T36 `TestAnotherSurfacesChangeShows`.
+- **Replay trading across a symbol change or Jump to real-time.** Expected: the account keeps its positions (P until TM2); the panel says the replay ended. Task T40 `TestReplayAccountOutlivesTheReplay`.
+
+---
+
+### Task T36: The Trade button and the Trading panel
+
+**Files:**
+- Create: `internal/desktop/shell/trading.go`, `trading_test.go`, `tradingpanel.go`, `tradingpanel_test.go`, `internal/webclient/trading.go`, `trading_test.go`, `cmd/tradecraft-desktop/wire_trading.go`, `cmd/tradecraft-web/wire_trading.go`, `internal/desktop/icons/src/trade.svg`
+
+**Interfaces:**
+- Consumes: `TradingData`, `addHeaderItem` (the right group, after Take a snapshot's place), `addBottomTab` ("trading", "Trading Panel" (P)), `paper.Account.Equity`, quotes from `Data.Quotes` for symbols off the charts.
+- Produces: `type tradingPanel struct{ /* tabs, tables, the account */ }`, `func (s *Shell) account() paper.Account`.
+
+- [ ] **Step 1: Read** [A4]'s rows for the button, Paper Trading's connect, the panel's head, account summary and tabs into the test's table.
+- [ ] **Step 2: Write the failing tests:** `TestTheTradeButton` (section 2's box and outline, its place at 1280; P: "Trade"); `TestTradeOpensThePanel` (the bottom panel on its tab; Paper Trading connected at once, TradeCraft having no other broker, P); `TestTheAccountSummary` (balance, equity, realized and unrealized P&L, from a fixture account with two positions); `TestThePositionsTab` (columns per [A4]; a row's close button is one `Close`); `TestTheOrdersTab` (a row's cancel is one `Cancel`; modify opens the ticket); `TestTheHistoryTab` (a delayed fill says delayed; one after a gap says so); `TestResetAsksFirst` (a dialog with the starting balance, 100,000 (P); one `Reset`); `TestAPositionOffTheChartsIsListed`; `TestAnotherSurfacesChangeShows`; `webclient`: `TestTradingOverHTTP`, `TestThePaperEventUpdates`.
+- [ ] **Step 3: Run** `go test ./internal/desktop/shell/ ./internal/webclient/ -run 'TradeButton|TradeOpens|AccountSummary|PositionsTab|OrdersTab|HistoryTab|ResetAsks|PositionOffTheCharts|AnotherSurfaces|TradingOverHTTP|PaperEventUpdates'`. Expected: FAIL.
+- [ ] **Step 4: Implement;** `go generate ./internal/desktop/icons`.
+- [ ] **Step 5: Run** the packages and `build/wasm-imports.sh`. Expected: PASS.
+- [ ] **Step 6: Commit** `git commit -m "Trading: the Trade button and the Trading panel on the paper account"`
+
+---
+
+### Task T37: The order ticket
+
+**Files:**
+- Create: `internal/desktop/shell/orderticket.go`, `orderticket_test.go`
+
+**Interfaces:**
+- Consumes: `TradingData.Place`, `Modify`; the kit's number fields, tabs, checkboxes.
+- Produces: `type orderTicket struct{ /* side, type, qty, prices, brackets */ }`, `func (s *Shell) openTicket(symbol string, side paper.Side, typ paper.OrderType, price float64, modify string)`.
+
+- [ ] **Step 1: Read** [A4]'s ticket rows into the test's table (P: a side panel 300 wide at the right of the chart, as TradingView's).
+- [ ] **Step 2: Write the failing tests:** `TestTheTicketsTabs` (Market, Limit, Stop, Stop Limit, or [A4]'s); `TestMarketShowsTheLastPrice`; `TestLimitTakesItsPrice`; `TestStopLimitTakesBoth`; `TestBracketsInPriceTicksMoneyAndPercent` (each converted to the price sent: a long at 100 with a stop 2% away sends 98); `TestTheOrderInfoLines` (the value, the commission, per [A4]); `TestBuyIsOnePlace`; `TestAModifySendsModify`; `TestARejectionShowsTheEnginesMessage`; goldens: the ticket for a limit buy with brackets, both themes.
+- [ ] **Step 3: Run** `go test ./internal/desktop/shell/ -run 'TicketsTabs|MarketShows|LimitTakes|StopLimitTakes|BracketsIn|OrderInfo|BuyIsOne|ModifySends|RejectionShows'`. Expected: FAIL.
+- [ ] **Step 4: Implement.**
+- [ ] **Step 5: Run** the package; draw the goldens in CI. Expected: PASS.
+- [ ] **Step 6: Commit** `git commit -m "Trading: the order ticket with brackets"`
+
+---
+
+### Task T38: Trading on the chart
+
+**Files:**
+- Create: `internal/desktop/shell/orderlines.go`, `orderlines_test.go`, `buysell.go`, `buysell_test.go`, `tradingmenus.go`
+
+**Interfaces:**
+- Consumes: `Chart.SetPriceLines("orders", …)`, `PriceLineEvents`, `Chart.SetLegendExtras("trading", …)` and `LegendExtraEvents` for the Buy and Sell buttons beside the symbol's values, `addMenuRow` (`MenuChart` rows of H4 with ⌥⇧B and ⇧T; `MenuPositionTool` "Create limit order"), `addBinding`.
+- Produces: `func (s *Shell) orderLines(sl *slot) []chart.PriceLine`, `type buySell struct{ /* the two buttons with bid and ask */ }`.
+
+- [ ] **Step 1: Write the failing tests:** `TestAPositionLine` (its entry price, its label with side, quantity and P&L in money (H2's default), the ×); `TestAnOrderLine` (type, quantity, price; the ×); `TestBracketLines` (take profit and stop loss above and below, dashed (P)); `TestDraggingAnOrderModifiesIt` (one `Modify` at the drop); `TestDraggingABracketModifiesIt`; `TestALimitDraggedThroughTheMarket`; `TestTheCloseXClosesOrCancels`; `TestBuySellButtonsInTheStatusLine` (shown when Settings › Trading's Buy/sell buttons is on; a click opens the ticket, or places at once with One-click trading); `TestTheChartMenusTradingRows` (H4's three rows with the price under the pointer; Buy below the price is a limit, above a stop, as TradingView words them); `TestOptionShiftB`; `TestShiftTOpensTheTicket`; `TestCreateLimitOrderFromALongPosition` (the tool's entry, target and stop become a limit with brackets in the ticket); goldens: a chart with a position, an order and brackets, both themes.
+- [ ] **Step 2: Run** `go test ./internal/desktop/shell/ -run 'PositionLine|AnOrderLine|BracketLines|DraggingAnOrder|DraggingABracket|DraggedThroughTheMarket|CloseX|BuySellButtons|TradingRows|OptionShiftB|ShiftTOpens|CreateLimitOrder'`. Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** the package; draw the goldens in CI. Expected: PASS.
+- [ ] **Step 5: Commit** `git commit -m "Trading: positions, orders and brackets on the chart, Buy and Sell, and the menus' rows"`
+
+---
+
+### Task T39: Settings › Trading and executions' notifications
+
+**Files:**
+- Create: `internal/desktop/shell/settings_trading.go`, `settings_trading_test.go`, `executions.go`
+
+**Interfaces:**
+- Consumes: `addSettingsSection` (Trading, 60), `state.TradingSettings`, `TradingData.Changed`'s executions, `Notifier` (the execution sound), the kit's toast.
+- Produces: nothing new to call.
+
+Rows (H2, section 23.7), each doing what its name says for the paper account: Buy/sell buttons; One-click trading; Execution sound with its sound select; Show only rejection notifications; Positions and orders, with Reverse position button and Trading controls [Visible on mouse over]; Project order for market orders; Profit and loss value with Positions [Money] and Brackets [Money]; Execution marks and Execution labels (marks on the bars where fills happened, through `Chart.SetTradeMarks`' layer shared with the tester, P); Extended price lines across the entire chart width; Order and position alignment [Right]; Orders, executions, and positions in chart snapshots.
+
+- [ ] **Step 1: Write the failing tests:** `TestSettingsTradingRows` (in order, with section 23.7's defaults); `TestEachRowActs` (one subtest per row: its effect on the lines, buttons or toasts); `TestAnExecutionToastAndSound`; `TestOnlyRejections`; goldens of the section, both themes.
+- [ ] **Step 2: Run** `go test ./internal/desktop/shell/ -run 'SettingsTrading|EachRowActs|ExecutionToast|OnlyRejections'`. Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** the package. Expected: PASS.
+- [ ] **Step 5: Commit** `git commit -m "Trading: Settings › Trading's rows and execution notifications"`
+
+---
+
+### Task T40: Replay Trading, and the checks
+
+**Files:**
+- Create: `internal/desktop/shell/replaytrading.go`, `replaytrading_test.go`, `golden_cases_trading_test.go`, `exit_trading_test.go`
+- Modify: `internal/desktop/shell/replay.go` (stage 3's: a step hook calls the replay account's `OnBar`)
+
+**Interfaces:**
+- Consumes: `paper.Account` on `state.ReplayPaper`, stage 3's `replay.Session` and its step, `addBottomTab` ("replay-trading", "Replay Trading", shown while a replay runs).
+- Produces: `type replayTrading struct{ /* the account, its panel */ }`.
+
+- [ ] **Step 1: Read** [A4]'s Replay Trading rows.
+- [ ] **Step 2: Write the failing tests:** `TestTheReplayTradingTabShowsDuringReplay`; `TestAMarketOrderFillsAtTheReplayedClose`; `TestALimitFillsOnTheBarsPath`; `TestOneUpdatePerReplayFill`; `TestTheLiveAccountIsUntouchedDuringReplay`; `TestReplayAccountOutlivesTheReplay`; `TestTodaysReplayPaperReads` (a `replayPaper` written by today's browser); `TestExitTrading` (place a market buy, a limit sell with brackets, drag the limit, close half the position from its line, reset; replay three bars and trade; reload on the same store: the same; today's browser version's fixture reads `paper` and `replayPaper`).
+- [ ] **Step 3: Run** `go test ./internal/desktop/shell/ -run 'ReplayTrading|FillsAtTheReplayed|FillsOnTheBars|OneUpdatePerReplay|LiveAccountIsUntouched|OutlivesTheReplay|TodaysReplayPaper|ExitTrading'`. Expected: FAIL.
+- [ ] **Step 4: Implement;** draw the goldens in CI (the Trading panel, Replay Trading), both themes, and look at each.
+- [ ] **Step 5: Compare** the button, the panel, the ticket and the chart's lines with tradingview.com in both themes ([A4]); list what differs in the pull request.
+- [ ] **Step 6: Commit** `git commit -m "Trading: Replay Trading on the practice account, golden images and exit checks"`
+
+---
+
+### Task T40a: The README
+
+**Files:**
+- Modify: `README.md` ("Desktop app (preview)": paper trading; the page's section)
+
+- [ ] **Step 1: Write** how to open the Trading panel, place each order type with brackets, trade from the chart and its menu, drag and close lines, reset the account; that orders fill on the machine running TradeCraft with every window closed; Replay Trading's separate account.
+- [ ] **Step 2: Check** each on a temp `-home` and `-port 0`.
+- [ ] **Step 3: Commit** `git commit -m "README: paper trading and replay trading in the app"`
+
+## Self-review notes
+
+- **Checked against what it builds on:** T23's `paper` API and T24's routes and `paper` event; PR 7's `TradingData`, bottom panel and `SetPriceLines`; stage 3's replay step and `replayPaper` left untouched there.
+- Execution marks use the trade-marks layer that PR 7's T28 draws, the same one the tester's marks use; neither track draws it.
