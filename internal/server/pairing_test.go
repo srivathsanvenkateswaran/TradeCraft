@@ -797,3 +797,17 @@ func TestARevokeThatIsntSaved(t *testing.T) {
 		t.Errorf("the browser isn't revoked for now: %d", w.Code)
 	}
 }
+
+// The app's pages can't be in another website's frame: the SameSite cookie is still sent to a frame on
+// another port of the same host, and the host needs no cookie at all.
+func TestPagesCantBeFramed(t *testing.T) {
+	s := pairServer(t)
+	l := laptop
+	l.pair(s, code(t, s), "/")
+	for _, c := range []*caller{&host, &l} {
+		w := c.do(s, "GET", "/", "")
+		if got := w.Header().Get("Content-Security-Policy"); w.Code != 200 || !strings.HasSuffix(got, "; frame-ancestors 'none'") {
+			t.Errorf("%s: %d, the policy is %q", c.addr, w.Code, got)
+		}
+	}
+}

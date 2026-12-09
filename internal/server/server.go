@@ -378,7 +378,8 @@ func LANAddresses() []string {
 
 // ---------- static files ----------
 
-const csp = "script-src 'self'; object-src 'none'; base-uri 'self'"
+// csp lets a page run only the app's own script files, and be in no other website's frame.
+const csp = "script-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
 
 var mime = map[string]string{
 	".html":  "text/html; charset=utf-8",
