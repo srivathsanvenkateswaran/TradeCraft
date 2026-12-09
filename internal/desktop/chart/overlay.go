@@ -73,6 +73,8 @@ func (c *Chart) drawOverlay(gtx layout.Context, f *frame) {
 		tc.Pop()
 	}
 
+	c.placePlus(f)
+	c.drawPlus(gtx, f)
 	c.drawScaleButtons(gtx, f)
 	c.legend(gtx, f)
 	c.drawPointer(gtx, f)

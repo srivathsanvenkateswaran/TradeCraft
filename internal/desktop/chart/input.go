@@ -87,6 +87,7 @@ func (c *Chart) addInput(gtx layout.Context) {
 	pointer.CursorEastWestResize.Add(gtx.Ops)
 	axis.Pop()
 	c.addScaleInput(gtx)
+	c.addPlusInput(gtx)
 	whole.Pop()
 	c.addLegendInput(gtx)
 }
@@ -120,6 +121,7 @@ func (c *Chart) handleInput(gtx layout.Context) {
 	c.handlePickKeys(gtx)
 	c.handleLegend(gtx)
 	c.handleScale(gtx)
+	c.handlePlus(gtx)
 	c.handleAxis(gtx, &c.priceAxis)
 	c.handleAxis(gtx, &c.timeAxis)
 	r := float64(gtx.Metric.PxPerDp)
@@ -147,6 +149,9 @@ func (c *Chart) handleInput(gtx layout.Context) {
 		switch e.Kind {
 		case pointer.Press:
 			c.hover, c.hovering = e.Position, true
+			if c.onControl(e.Position) {
+				break // the plus button's or a navigation button's (plusbutton.go)
+			}
 			if e.Buttons == pointer.ButtonSecondary && (c.drawMenuPress(e.Position) || c.chartMenuPress(e.Position)) {
 				break // a drawing's menu or the chart's (draw_selected.go)
 			}
@@ -242,6 +247,10 @@ func (c *Chart) releasePick(pos f32.Point, r float64) {
 	}
 	c.pick.pressed = false
 }
+
+// onControl is whether pos, in the chart's local device pixels, is on one of the chart's own buttons over the
+// plot, which take the pointer from the drawings and the pan.
+func (c *Chart) onControl(pos f32.Point) bool { return c.onPlus(pos) }
 
 // inPlot is whether pos, in the chart's local device pixels, is on a pane's plot.
 func (c *Chart) inPlot(pos f32.Point) bool {

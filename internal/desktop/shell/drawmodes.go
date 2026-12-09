@@ -77,7 +77,7 @@ func (s *Shell) pickCursor(id string) {
 // endEraser turns the Eraser off: Esc, and a tool armed.
 func (s *Shell) endEraser() { s.bar.eraser = false }
 
-// syncModes gives the chart the pointer's mode and the toggles (drawMode). It runs in every frame before the
+// syncModes gives the chart the pointer's mode, the toggles (drawMode) and the plus button's tick. It runs in every frame before the
 // chart is laid out, so a toggle, a pick or a change from the other window shows in that frame; a tool armed
 // by any means (the column, a key) ends the Eraser.
 func (s *Shell) syncModes() {
@@ -86,6 +86,7 @@ func (s *Shell) syncModes() {
 	}
 	s.chart.SetCursor(chartCursors[s.cursorNow().id])
 	s.chart.SetDrawMode(s.drawMode())
+	s.chart.PlusButton = s.plusButtonOn() // the price scale's menu's tick (scalemenu.go)
 	_, studies := s.hiding()
 	s.chart.SetHideStudies(studies)
 }

@@ -40,6 +40,9 @@ const (
 	ChartMenu
 	PriceAxisMenu // a right press on the price axis, at At
 	TimeAxisMenu  // a right press on the time axis, at At
+	// PlusClicked is a click on the crosshair's plus button: a line at Price, at At, the button's middle at the
+	// price pane's right edge (Task D63).
+	PlusClicked
 )
 
 // DrawingEvent is something the pointer did to the drawings. Positions are device pixels at the chart's
@@ -51,7 +54,7 @@ type DrawingEvent struct {
 	Label   string
 	At      image.Point
 	Rect    image.Rectangle
-	Price   float64 // ChartMenu's
+	Price   float64 // ChartMenu's and PlusClicked's
 }
 
 // drawInput is the pointer's state among the drawings.
@@ -453,9 +456,13 @@ func (c *Chart) hitAt(pos f32.Point) (i, h int, ok bool) {
 	return 0, 0, false
 }
 
-// hoverAt finds what is under the pointer at pos.
+// hoverAt finds what is under the pointer at pos. A control of the chart over the drawings covers them.
 func (c *Chart) hoverAt(pos f32.Point) {
 	if c.drawIn.drag.on {
+		return
+	}
+	if c.onControl(pos) {
+		c.setDrawHover("", -1)
 		return
 	}
 	if i, h, ok := c.hitAt(pos); ok {

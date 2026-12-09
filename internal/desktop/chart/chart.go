@@ -82,6 +82,9 @@ type Chart struct {
 	// price pane's A or L asks for. New sets it; the shell clears it, calls the methods below for the
 	// chart that is active and takes the clicks from ScaleEvents.
 	Shortcuts bool
+	// PlusButton shows the crosshair's plus button at the price pane's right edge (plusbutton.go). The app sets
+	// it from the price scale's menu's tick.
+	PlusButton bool
 	// Loading draws TradingView's three loading dots after the legend while the app loads new bars, and
 	// asks for the frames that make them pulse. The app sets it; the chart draws what it has meanwhile.
 	Loading bool
@@ -103,6 +106,7 @@ type Chart struct {
 
 	leg        legendState               // see legend.go, legend_rows.go and legend_input.go
 	modes      scaleState                // the A and L buttons on the price axis (scalebuttons.go)
+	plus       plusState                 // the crosshair's plus button (plusbutton.go)
 	spaces     map[spaceKey]text.GlyphID // see spaceGlyph
 	glyphPaths map[glyphAt]clip.PathSpec // see glyphPath
 
