@@ -55,6 +55,13 @@ func TestWeakMagnet(t *testing.T) {
 	if p := snap(t, sp, Pt{x, 150 - 50}, weak, Mods{}); p.Price != 200 {
 		t.Errorf("50 dp above the high: %v, want the pointer's 200", p.Price)
 	}
+	// Below the low (y 220) alike.
+	if p := snap(t, sp, Pt{x, 220 + 49}, weak, Mods{}); p.Price != 80 {
+		t.Errorf("49 dp below the low: %v", p.Price)
+	}
+	if p := snap(t, sp, Pt{x, 220 + 50}, weak, Mods{}); p.Price != 30 {
+		t.Errorf("50 dp below the low: %v, want the pointer's 30", p.Price)
+	}
 	// Between the open (y 200) and the low (y 220): the nearer of the two.
 	if p := snap(t, sp, Pt{x, 209}, weak, Mods{}); p.Price != 100 {
 		t.Errorf("between the open and the low: %v", p.Price)
@@ -171,5 +178,34 @@ func TestConstrainKeeps(t *testing.T) {
 	}
 	if p, ang := Constrain(a, a); p != a || ang != 0 {
 		t.Errorf("on the anchor: %v %d", p, ang)
+	}
+}
+
+// Shift with the magnet on (P): at 45° the price is the line's, and the strong magnet doesn't move it; at 90°
+// the point keeps the anchor's time and the weak magnet moves its price on that bar.
+func TestShiftWithTheMagnet(t *testing.T) {
+	sp := magnetSpace()
+	anchor := Point{5 * 3600, 100} // y 200
+	// Offsets 30 right and 50 up: both 40, four bars right and 140 at y 160, 10 dp below the high.
+	d := trendAt(t, anchor, Point{8 * 3600, 120})
+	DragHandle(&d, sp, 1, Pt{barX(sp, 5) + 30, 150}, Magnet{On: true, Mode: MagnetStrong}, Mods{Shift: true})
+	if d.Points[1] != (Point{9 * 3600, 140}) {
+		t.Errorf("at 45° with the strong magnet: %v", d.Points[1])
+	}
+	// Upright: 40 dp above the high snaps to it, 55 doesn't.
+	weak := Magnet{On: true, Mode: MagnetWeak}
+	d = trendAt(t, anchor, Point{8 * 3600, 120})
+	DragHandle(&d, sp, 1, Pt{barX(sp, 5) + 3, 110}, weak, Mods{Shift: true})
+	if d.Points[1] != (Point{5 * 3600, 150}) {
+		t.Errorf("at 90°, 40 dp above the high with the weak magnet: %v", d.Points[1])
+	}
+	DragHandle(&d, sp, 1, Pt{barX(sp, 5) + 3, 95}, weak, Mods{Shift: true})
+	if d.Points[1] != (Point{5 * 3600, 205}) {
+		t.Errorf("at 90°, 55 dp above the high with the weak magnet: %v", d.Points[1])
+	}
+	// Flat: the anchor's price, whatever the magnet.
+	DragHandle(&d, sp, 1, Pt{barX(sp, 12), 195}, Magnet{On: true, Mode: MagnetStrong}, Mods{Shift: true})
+	if d.Points[1] != (Point{12 * 3600, 100}) {
+		t.Errorf("at 0° with the strong magnet: %v", d.Points[1])
 	}
 }

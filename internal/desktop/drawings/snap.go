@@ -85,8 +85,9 @@ func Constrain(anchor, to Pt) (Pt, int) {
 
 // shifted is the point for the pointer at `at` with Shift held, anchored at the point anchor: the constraint
 // wins over the magnet where it fixes the price. Flat, the point has the anchor's price exactly; upright, its
-// time exactly, and the magnet may move its price on that bar; at 45° the x goes to its bar and the price is
-// the line's. (P): TradingView's Shift with the magnet on wasn't measured.
+// time exactly, and the magnet may move its price on that bar. At 45° the price is the line's at the mean
+// offset and the x then goes to its bar's middle, as 25.1 measured, so the line is at 45° only when that
+// offset is a whole number of bars. (P): TradingView's Shift with the magnet on wasn't measured.
 func shifted(sp Space, anchor Point, at Pt, m Magnet, mods Mods) (Point, bool) {
 	a := Pt{sp.X(anchor.Time), sp.Y(anchor.Price)}
 	if !finitePt(a) {
