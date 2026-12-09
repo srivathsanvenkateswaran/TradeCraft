@@ -192,6 +192,8 @@ func (s *Shell) drawEvents(gtx layout.Context) {
 			s.openChartMenu(e) // chartmenu.go
 		case chart.PriceAxisMenu:
 			s.openScaleMenu(e.At) // scalemenu.go
+		case chart.TimeAxisMenu:
+			s.openTimeMenu(e.At) // timemenu.go
 		}
 	}
 }
