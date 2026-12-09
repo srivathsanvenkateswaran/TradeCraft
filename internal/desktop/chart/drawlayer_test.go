@@ -405,3 +405,28 @@ func BenchmarkLayoutPanningWithDrawings(b *testing.B) {
 		})
 	}
 }
+
+// A flat dashed drawing is drawn as rectangles, not as one of the chart's dash images: a line the pane's edge
+// cuts has another length at each step of a pan, and an image of each would fill the cache the price line and
+// the crosshair keep theirs in.
+func TestFlatDashesMakeNoImages(t *testing.T) {
+	lineTool(t)
+	c := testChart()
+	frameOf(c)
+	d := trend(t, "a", barTime(c, 1000), 100, barTime(c, 1990), 100, "#ff0000")
+	d.Raw.Style = &state.Style{Dash: new("dotted")}
+	d, _ = drawings.Decode(d.Raw)
+	c.SetDrawings([]drawings.Drawing{d}, 1)
+	for range 5 {
+		c.Pan(7)
+		frameOf(c)
+	}
+	if len(shapesOf(c, shapeDashes)) != 1 {
+		t.Fatal("no dashes drawn")
+	}
+	for k := range c.dashImages {
+		if k.col == theme.Hex("#ff0000") {
+			t.Errorf("an image of the drawing's dashes: %+v", k)
+		}
+	}
+}

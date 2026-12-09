@@ -250,8 +250,10 @@ func (sc *sceneCtx) dashQuads(segs []dash.Seg, w int, col color.NRGBA) {
 	d.pts, d.starts = pts[:0], starts[:0]
 }
 
-// dashRects paints the dashes of a flat or upright line w px wide, which is on whole pixels, as the chart's
-// own dotted lines are (fillDashes): as one image, a path or a rectangle each, as BatchPaths says.
+// dashRects paints the dashes of a flat or upright line w px wide, which is on whole pixels: as one path or a
+// rectangle each, as BatchPaths says (fillRects). Not as the chart's own dotted lines' images (fillDashes): a
+// line the pane's edge cuts has another length at each step of a pan, and the layer is replayed between
+// builds anyway.
 func (sc *sceneCtx) dashRects(segs []dash.Seg, flat bool, w int, col color.NRGBA) {
 	d := &sc.c.draw.sd
 	pw, ph := int(sc.pw), int(sc.ph)
@@ -275,7 +277,7 @@ func (sc *sceneCtx) dashRects(segs []dash.Seg, flat bool, w int, col color.NRGBA
 	if len(d.rects) == 0 {
 		return
 	}
-	sc.c.fillDashes(sc.gtx.Ops, d.rects, col)
+	sc.c.fillRects(sc.gtx.Ops, d.rects, col)
 	lo, hi := d.rects[0], d.rects[0]
 	for _, r := range d.rects {
 		lo = rect{min(lo.x0, r.x0), min(lo.y0, r.y0), 0, 0}
