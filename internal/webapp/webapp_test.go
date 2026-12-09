@@ -54,7 +54,7 @@ func TestIndexHasThePolicyAndNoCache(t *testing.T) {
 		if w.Code != 200 || w.Header().Get("Content-Type") != "text/html; charset=utf-8" {
 			t.Errorf("%s: %d %q", target, w.Code, w.Header().Get("Content-Type"))
 		}
-		if got := w.Header().Get("Content-Security-Policy"); got != "script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'self'" {
+		if got := w.Header().Get("Content-Security-Policy"); got != "script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'" {
 			t.Errorf("%s: the policy is %q", target, got)
 		}
 		if got := w.Header().Get("Cache-Control"); got != "no-cache" {

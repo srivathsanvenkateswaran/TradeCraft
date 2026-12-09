@@ -58,6 +58,11 @@ func TestAppRoute(t *testing.T) {
 						t.Errorf("%s: the policy is %q", path, got)
 					}
 				}
+				// In a frame of another website the page would save the chart that its address asks for, and
+				// could be clicked by somebody who sees something else.
+				if got := res.Header.Get("Content-Security-Policy"); status == 200 && path != "/app/boot.js" && !strings.HasSuffix(got, "; frame-ancestors 'none'") {
+					t.Errorf("%s can be in another website's frame: the policy is %q", path, got)
+				}
 			}
 			if bodies["/"] != "ok" {
 				t.Errorf("/ is %q, want today's page", bodies["/"])

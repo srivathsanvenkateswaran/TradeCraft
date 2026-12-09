@@ -289,7 +289,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // The server only answers to this machine's browser. Writes need a custom header, which a
-// random website can't add to a cross-site request, so other pages can't drive the terminal.
+// random website can't add to a cross-site request, and the pages can't be in another website's frame
+// (frame-ancestors), so other pages can't drive the terminal.
 func (s *Server) allowed(r *http.Request) bool {
 	host := r.Host
 	if h, _, err := net.SplitHostPort(host); err == nil {
@@ -343,7 +344,8 @@ func LANAddresses() []string {
 
 // ---------- static files ----------
 
-const csp = "script-src 'self'; object-src 'none'; base-uri 'self'"
+// csp lets a page run only the app's own script files, and be in no other website's frame.
+const csp = "script-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
 
 var mime = map[string]string{
 	".html":  "text/html; charset=utf-8",
