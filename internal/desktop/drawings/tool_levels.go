@@ -460,30 +460,67 @@ var fibBehaviour = Behaviour{
 	},
 }
 
+// fibTexts is a Fib's labels' lines as they were last built, kept on the drawing so that a build of a Fib
+// that hasn't moved writes no text: the price step they were written with, and each level that is on's price
+// and line, in the list's order. A build that finds another price or step makes a new one, so the lines a scene
+// has already got stay as they were.
+type fibTexts struct {
+	min    float64
+	prices []float64
+	lines  []string
+}
+
+// fibLines is the labels' lines of the levels that are on, at the prices of their level, from d's fibTexts or
+// written now.
+func fibLines(d *Drawing, sp Space, on []Level, price func(v float64) float64) []string {
+	min := sp.MinMove()
+	if t := d.fib; t != nil && t.min == min && len(t.prices) == len(on) {
+		same := true
+		for i, lv := range on {
+			if t.prices[i] != price(lv.Value) {
+				same = false
+				break
+			}
+		}
+		if same {
+			return t.lines
+		}
+	}
+	t := &fibTexts{min: min, prices: make([]float64, len(on)), lines: make([]string, len(on))}
+	for i, lv := range on {
+		p := price(lv.Value)
+		t.prices[i], t.lines[i] = p, LevelText(lv.Value)+" ("+sp.PriceText(p)+")"
+	}
+	d.fib = t
+	return t.lines
+}
+
 // buildFib adds the levels' lines, in the list's order, then the diagonal; the bands between the levels that
-// are on, taken by value, each in the colour of the one farther from 0 at 0.2; and a label per level whose
-// line is on the pane or within a label's height of it. A level's price is b + (a − b) · value, as in
-// drawings.js, with a the first point and b the second.
+// are on, taken by value, each in the colour of the one farther from 0 at 0.2, but for those wholly above or
+// below the pane; and a label per level whose line is on the pane or within a label's height of it. A level's
+// price is b + (a − b) · value, as in drawings.js, with a the first point and b the second.
 func buildFib(d *Drawing, sp Space, _ Look, out *Scene) {
 	st := d.Style()
 	a, b := d.Points[0], d.Points[1]
 	pa, pb := Pt{sp.X(a.Time), sp.Y(a.Price)}, Pt{sp.X(b.Time), sp.Y(b.Price)}
 	x0, x1 := min(pa.X, pb.X), max(pa.X, pb.X)
 	h := sp.Size().Y
+	price := func(v float64) float64 { return b.Price + (a.Price-b.Price)*v }
 
 	var buf [32]Level
 	on := buf[:0]
 	for _, lv := range st.Levels {
-		if !lv.Visible {
-			continue
+		if lv.Visible {
+			on = append(on, lv)
 		}
-		on = append(on, lv)
-		price := b.Price + (a.Price-b.Price)*lv.Value
-		y := sp.Y(price)
+	}
+	lines := fibLines(d, sp, on, price)
+	for i, lv := range on {
+		y := sp.Y(price(lv.Value))
 		out.Lines = append(out.Lines, Line{A: Pt{x0, y}, B: Pt{x1, y}, Color: lv.Color, Width: st.Width, Dash: st.Dash, Body: true})
 		if y >= -fibLabelSize && y <= h+fibLabelSize {
 			out.Labels = append(out.Labels, Label{
-				At: Pt{x0 - fibLabelAway, y}, Lines: []string{LevelText(lv.Value) + " (" + sp.PriceText(price) + ")"},
+				At: Pt{x0 - fibLabelAway, y}, Lines: lines[i : i+1 : i+1],
 				H: AlignEnd, V: AlignMiddle, Color: lv.Color, Size: fibLabelSize, Body: true,
 			})
 		}
@@ -503,13 +540,18 @@ func buildFib(d *Drawing, sp Space, _ Look, out *Scene) {
 	})
 	for i := 1; i < len(on); i++ {
 		lo, hi := on[i-1], on[i]
+		y0, y1 := sp.Y(price(lo.Value)), sp.Y(price(hi.Value))
+		if max(y0, y1) < 0 || min(y0, y1) > h {
+			continue // wholly above or below the pane
+		}
 		col := hi.Color
 		if abs(lo.Value) > abs(hi.Value) {
 			col = lo.Color
 		}
 		col.A = uint8(float64(col.A)*0.2 + 0.5)
-		y0, y1 := sp.Y(b.Price+(a.Price-b.Price)*lo.Value), sp.Y(b.Price+(a.Price-b.Price)*hi.Value)
-		out.Fills = append(out.Fills, Fill{P: []Pt{{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}}, Color: col, Body: true})
+		corners := out.points(4)
+		corners[0], corners[1], corners[2], corners[3] = Pt{x0, y0}, Pt{x1, y0}, Pt{x1, y1}, Pt{x0, y1}
+		out.Fills = append(out.Fills, Fill{P: corners, Color: col, Body: true})
 	}
 	out.Marks = append(out.Marks,
 		Mark{Price: a.Price, Color: st.Line}, Mark{Price: b.Price, Color: st.Line},

@@ -58,7 +58,8 @@ type Drawing struct {
 	Raw    state.Drawing // as saved; an edit changes this and nothing else is written
 	Info   *Info
 	Points []Point
-	style  *Style // Style's result, worked out on its first call; Edit clears it
+	style  *Style    // Style's result, worked out on its first call; Edit clears it
+	fib    *fibTexts // a Fib retracement's labels' lines as last built (tool_levels.go)
 }
 
 // Decode reads a saved drawing. It is false for one the app can't draw, which is neither drawn nor hit and

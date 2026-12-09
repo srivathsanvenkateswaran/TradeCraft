@@ -3,6 +3,7 @@ package drawings
 import (
 	"image/color"
 	"math"
+	"slices"
 )
 
 // Look is how a drawing is shown in a frame.
@@ -21,11 +22,22 @@ type Scene struct {
 	Labels []Label
 	Dots   []Dot
 	Marks  []Mark
+	pts    []Pt // the corners of fills that a tool took from points, kept for the next frame
 }
 
 // Reset empties the scene and keeps its memory for the next frame.
 func (s *Scene) Reset() {
 	s.Lines, s.Fills, s.Labels, s.Dots, s.Marks = s.Lines[:0], s.Fills[:0], s.Labels[:0], s.Dots[:0], s.Marks[:0]
+	s.pts = s.pts[:0]
+}
+
+// points is room for n corners of a fill, from memory the scene keeps from one frame to the next, so that a
+// tool with many fills, a Fib's bands, allocates none once the scene has been built. A slice it gave before
+// in the same frame keeps its corners when the memory grows.
+func (s *Scene) points(n int) []Pt {
+	from := len(s.pts)
+	s.pts = slices.Grow(s.pts, n)[:from+n]
+	return s.pts[from : from+n : from+n]
 }
 
 // Line is a straight stroke. A tool may append it with its ends anywhere: Build cuts it to the pane, adds to

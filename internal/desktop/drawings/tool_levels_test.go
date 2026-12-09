@@ -833,3 +833,62 @@ func TestTheTrendLinesCheck(t *testing.T) {
 		t.Error("a fib has the channel's offset")
 	}
 }
+
+// A build of a Fib that hasn't changed allocates no more than a Trendline's build (the test's Linear space
+// allocates in X): the labels' lines are kept on the drawing from the build before, and the bands' corners in
+// the scene's memory. A moved point writes the new prices, and a copy built since doesn't change
+// the lines an earlier scene has.
+func TestAFibsLabelsAreWrittenOnce(t *testing.T) {
+	sp := fibSpace()
+	allocs := func(d Drawing) float64 {
+		var s Scene
+		Build(&d, sp, Look{}, &s)
+		return testing.AllocsPerRun(20, func() { s.Reset(); Build(&d, sp, Look{}, &s) })
+	}
+	trend := allocs(drawingOf(t, "trend", nil, Point{10 * 3600, 70000}, Point{20 * 3600, 60000}))
+	d := fibOf(t, nil, Point{10 * 3600, 70000}, Point{20 * 3600, 60000})
+	if fib := allocs(d); fib > trend {
+		t.Errorf("a build of an unchanged Fib makes %v allocations, a Trendline's %v", fib, trend)
+	}
+	var s Scene
+	Build(&d, sp, Look{}, &s)
+	before := s.Labels[4].Lines
+	if before[0] != "0.618 (66,180.00)" {
+		t.Fatalf("0.618 reads %q", before[0])
+	}
+	moved := d
+	moved.SetPoints([]Point{{10 * 3600, 80000}, {20 * 3600, 60000}})
+	var s2 Scene
+	Build(&moved, sp, Look{}, &s2)
+	if got := s2.Labels[4].Lines[0]; got != "0.618 (72,360.00)" {
+		t.Errorf("after the move 0.618 reads %q", got)
+	}
+	if before[0] != "0.618 (66,180.00)" {
+		t.Errorf("the earlier scene's label became %q", before[0])
+	}
+	// Another price step writes the prices again.
+	sp.Min = 1
+	s2.Reset()
+	Build(&moved, sp, Look{}, &s2)
+	if got := s2.Labels[4].Lines[0]; got != "0.618 (72,360)" {
+		t.Errorf("with a step of 1, 0.618 reads %q", got)
+	}
+}
+
+// The scene's room for corners grows without moving the corners it gave out in the same frame, and is
+// reused after Reset.
+func TestScenePointsKeepEarlierCorners(t *testing.T) {
+	var s Scene
+	first := s.points(4)
+	first[0] = Pt{1, 2}
+	for range 100 {
+		s.points(4)[0] = Pt{9, 9}
+	}
+	if first[0] != (Pt{1, 2}) || len(first) != 4 || cap(first) != 4 {
+		t.Errorf("the first corners became %v (cap %d)", first, cap(first))
+	}
+	s.Reset()
+	if allocs := testing.AllocsPerRun(10, func() { s.Reset(); s.points(4) }); allocs != 0 {
+		t.Errorf("points after Reset allocates %v times", allocs)
+	}
+}
