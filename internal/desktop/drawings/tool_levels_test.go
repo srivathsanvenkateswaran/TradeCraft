@@ -367,6 +367,11 @@ func TestChannelOffset(t *testing.T) {
 	if v, _ := KeyValue(&b, "offset"); v != -30.0 {
 		t.Errorf("a browser channel's offset is %v, want -30", v)
 	}
+	// A browser channel whose first two points are on one bar: the third point's price less the first's.
+	one := drawingOf(t, "channel", nil, Point{0, 100}, Point{0, 200}, Point{50, 120})
+	if v, _ := KeyValue(&one, "offset"); v != 20.0 {
+		t.Errorf("a one-bar channel's offset is %v, want 20", v)
+	}
 }
 
 // The Fib retracement (measurements 25.4, 30.4).

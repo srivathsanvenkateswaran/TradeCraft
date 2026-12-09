@@ -183,8 +183,10 @@ func setChannel(d *Drawing, sp Space, a, b Point, off float64) {
 // The keys of this file's tools that a toolbar control or a dialog row names beside the style keys every tool
 // has, for the selected drawing's toolbar and its dialog (PR 5) to read and write:
 //
-//   - "offset": a Parallel channel's price offset, the second line's price less the first's at the second
-//     point's bar (25.4), a float64.
+//   - "offset": a Parallel channel's price offset (25.4), a float64: the third point's price less the first
+//     line's at the third point's time, which on a linear scale is the second line's price less the first's at
+//     every bar, the second point's too. A channel whose first two points are on one bar has the third point's
+//     price less the first's.
 //   - "style.levels.*.color": a Fib retracement's colour button (30.4). It reads as the colours of the levels
 //     that are on, in their order, a []color.NRGBA for the button's gradient; a color.NRGBA written to it
 //     becomes every level's colour, those that are off too, and the diagonal's (`color`).
@@ -389,17 +391,14 @@ func clonePtr[T any](p *T) *T {
 }
 
 // channelOffset is the price offset of a channel with the points p: the third point's price less the first
-// line's at the third point's time, which on a linear scale is the offset at any bar.
+// line's at the third point's time, which on a linear scale is the offset at any bar; the third point's price
+// less the first's when the third point is on the first's bar or the first two are on one bar.
 func channelOffset(p []Point) float64 {
 	a, b, c := p[0], p[1], p[2]
-	if c.Time == a.Time {
+	if c.Time == a.Time || b.Time == a.Time {
 		return c.Price - a.Price
 	}
-	dt := b.Time - a.Time
-	if dt == 0 {
-		dt = 1
-	}
-	return c.Price - (a.Price + (b.Price-a.Price)*(c.Time-a.Time)/dt)
+	return c.Price - (a.Price + (b.Price-a.Price)*(c.Time-a.Time)/(b.Time-a.Time))
 }
 
 // fibGrey is the Fib retracement's diagonal and its levels 0 and 1 (25.4).
