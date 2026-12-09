@@ -60,12 +60,22 @@ func (b box) corner(px, py int) Pt {
 
 // boxHandles adds the handles asked for: the two clicked corners, round, the first point's first; with
 // corners4 the other two after them, the first point's time with the second's price and then the other way
-// round; with mids the four sides' middles, square, clockwise from the top: ns-resize on the top and bottom
-// (25.1), ew-resize on the sides (P).
+// round, and then each corner has a diagonal resize cursor, as a Rectangle's on TradingView (the comparison
+// of PR 6, item 6); with mids the four sides' middles, square, clockwise from the top: ns-resize on the top
+// and bottom (25.1), ew-resize on the sides (P).
 func boxHandles(b box, corners4, mids bool, dst []Handle) []Handle {
-	dst = append(dst, Handle{At: b.corner(0, 0), Shape: ShapeDefault}, Handle{At: b.corner(1, 1), Shape: ShapeDefault})
+	shape := func(px, py int) Shape {
+		switch {
+		case !corners4:
+			return ShapeDefault
+		case (px == b.Left) == (py == b.Top):
+			return ShapeNWSE
+		}
+		return ShapeNESW
+	}
+	dst = append(dst, Handle{At: b.corner(0, 0), Shape: shape(0, 0)}, Handle{At: b.corner(1, 1), Shape: shape(1, 1)})
 	if corners4 {
-		dst = append(dst, Handle{At: b.corner(0, 1), Shape: ShapeDefault}, Handle{At: b.corner(1, 0), Shape: ShapeDefault})
+		dst = append(dst, Handle{At: b.corner(0, 1), Shape: shape(0, 1)}, Handle{At: b.corner(1, 0), Shape: shape(1, 0)})
 	}
 	if mids {
 		mid := func(p, q Pt) Pt { return Pt{(p.X + q.X) / 2, (p.Y + q.Y) / 2} }
@@ -156,10 +166,11 @@ var rectBehaviour = Behaviour{
 // buildRect adds the fill and the four sides, clockwise from the top left corner as a stroked rectangle is
 // drawn, so that a dashed outline's dashes go on round the corners. The sides are Joined: the corners are
 // square, as strokeRect's are (25.4).
-func buildRect(d *Drawing, sp Space, lk Look, out *Scene) {
+func buildRect(d *Drawing, sp Space, look Look, out *Scene) {
 	st := d.Style()
 	b := boxOf(d, sp)
-	out.Fills = append(out.Fills, Fill{P: append([]Pt(nil), b.C[:]...), Color: st.Fill, Body: true})
+	// Its inside is a hit only while it is selected (the comparison of PR 6 with TradingView, item 2).
+	out.Fills = append(out.Fills, Fill{P: append([]Pt(nil), b.C[:]...), Color: st.Fill, Body: look.Selected})
 	along := 0.0
 	for i := range 4 {
 		p, q := b.C[i], b.C[(i+1)%4]
@@ -167,8 +178,10 @@ func buildRect(d *Drawing, sp Space, lk Look, out *Scene) {
 		along += math.Hypot(q.X-p.X, q.Y-p.Y)
 	}
 	// Its text, or its hint, in the box's middle (25.4: "Inside" and "Center").
-	placedText(d, Pt{(b.C[0].X + b.C[2].X) / 2, (b.C[0].Y + b.C[2].Y) / 2}, 0, AlignMiddle, AlignMiddle, 0, st, lk, true, out)
-	boxMarks(d.Points[0], d.Points[1], st.Line, out)
+	placedText(d, Pt{(b.C[0].X + b.C[2].X) / 2, (b.C[0].Y + b.C[2].Y) / 2}, 0, AlignMiddle, AlignMiddle, 0, st, look, true, out)
+	// The marks are #2962ff whatever the line's colour: TradingView's purple Rectangle has blue ones (the
+	// comparison of PR 6, item 3), against the rule PR 4 set for the lines (P: a coloured range not tried).
+	boxMarks(d.Points[0], d.Points[1], browserBlue, out)
 }
 
 // rangeLook is how rangeScene draws a range: its colours (Marks the labels on the axes'), the widths of the edge lines and the arrows, the
@@ -203,7 +216,8 @@ func rangeScene(a, b Point, sp Space, lk rangeLook, out *Scene) {
 	x0, x1 := math.Min(pa.X, pb.X), math.Max(pa.X, pb.X)
 	y0, y1 := math.Min(pa.Y, pb.Y), math.Max(pa.Y, pb.Y)
 	mid := Pt{(x0 + x1) / 2, (y0 + y1) / 2}
-	out.Fills = append(out.Fills, Fill{P: []Pt{{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}}, Color: lk.Fill, Body: true})
+	// The inside is never a hit; the edge lines, the arrows and the label are (the comparison of PR 6, item 2).
+	out.Fills = append(out.Fills, Fill{P: []Pt{{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}}, Color: lk.Fill})
 
 	edge := Line{Color: lk.Line, Width: lk.LineWidth, Body: true}
 	arrow := Line{Color: lk.Arrow, Width: lk.ArrowWidth, Head: lk.Head, Body: true}
@@ -219,14 +233,21 @@ func rangeScene(a, b Point, sp Space, lk rangeLook, out *Scene) {
 		edge.A, edge.B = Pt{pb.X, y0}, Pt{pb.X, y1}
 		out.Lines = append(out.Lines, edge)
 	}
-	// An arrow of no length is no arrow.
+	// An arrow of no length is no arrow, and one shorter than its head has no head (the comparison of PR 6,
+	// item 10: a Date range over two bars 6 px apart is a shaft alone).
+	add := func(a, b Pt) {
+		l := arrow
+		l.A, l.B = a, b
+		if math.Hypot(b.X-a.X, b.Y-a.Y) < l.Head {
+			l.Head = 0
+		}
+		out.Lines = append(out.Lines, l)
+	}
 	if lk.Time && pa.X != pb.X {
-		arrow.A, arrow.B = Pt{pa.X, mid.Y}, Pt{pb.X, mid.Y}
-		out.Lines = append(out.Lines, arrow)
+		add(Pt{pa.X, mid.Y}, Pt{pb.X, mid.Y})
 	}
 	if lk.Price && pa.Y != pb.Y {
-		arrow.A, arrow.B = Pt{mid.X, pa.Y}, Pt{mid.X, pb.Y}
-		out.Lines = append(out.Lines, arrow)
+		add(Pt{mid.X, pa.Y}, Pt{mid.X, pb.Y})
 	}
 
 	st := statsOf(sp, a, b, lk.Time) // the volume only for the volume line
@@ -288,6 +309,9 @@ func rangeBehaviour(price, time, edges bool) Behaviour {
 			// Its text in the middle of the box, centred, 12 sp, selected or not (measurements 30.5); no hint.
 			b := boxOf(d, sp)
 			placedText(d, Pt{(b.C[0].X + b.C[2].X) / 2, (b.C[0].Y + b.C[2].Y) / 2}, 0, AlignMiddle, AlignMiddle, 0, st, look, false, out)
+			if n := len(out.Labels); n > 0 && out.Labels[n-1].Editable {
+				out.Labels[n-1].Body = false // a range's inside is never a hit (PR 6), its text with it
+			}
 		},
 		Handles: func(d *Drawing, sp Space, dst []Handle) []Handle {
 			return boxHandles(boxOf(d, sp), false, false, dst)

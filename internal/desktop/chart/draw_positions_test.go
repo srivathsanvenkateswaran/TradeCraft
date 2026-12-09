@@ -3,6 +3,7 @@ package chart
 import (
 	"testing"
 
+	"tradecraft/internal/desktop/chart/scale"
 	"tradecraft/internal/desktop/drawings"
 	"tradecraft/internal/state"
 )
@@ -37,5 +38,21 @@ func TestAPositionDraggedBackReportsNothing(t *testing.T) {
 	evs := c.DrawingEvents()
 	if !sameActs(acts(evs), []DrawAct{DrawChanged}) || evs[0].Drawing.Target == nil {
 		t.Errorf("dragged away: %+v", evs)
+	}
+}
+
+// The chart's space says it is log on a log price scale only (a position's levels stay above 0 there).
+func TestTheSpaceKnowsALogScale(t *testing.T) {
+	for _, tc := range []struct {
+		mode scale.Mode
+		log  bool
+	}{{scale.Normal, false}, {scale.Log, true}, {scale.Percent, false}, {scale.Indexed, false}} {
+		m := drawMouse(t)
+		m.c.SetMode(tc.mode)
+		m.frame()
+		sp, ok := m.c.space(&m.c.last)
+		if !ok || sp.LogScale() != tc.log {
+			t.Errorf("mode %v: LogScale is %v, %v", tc.mode, ok && sp.LogScale(), ok)
+		}
 	}
 }

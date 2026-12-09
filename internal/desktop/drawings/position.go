@@ -112,15 +112,18 @@ func DefaultPosition(sp Space, at Point, dir float64) Levels {
 		}
 	}
 	lv := Levels{Dir: dir, Entry: at.Price, Stop: at.Price - dir*dist, Target: at.Price + dir*dist, Left: at.Time, Right: right}
-	lv = aboveZero(lv, step)
+	if sp.LogScale() {
+		lv = aboveZero(lv, step)
+	}
 	lv.RR = ratioOf(lv)
 	return lv
 }
 
-// aboveZero is lv with a long's stop and a short's target at least a price step above 0 while the entry is
-// above it (P), so that a log scale has a place for them: a fifth of a range that spans more than six
-// times its low puts them below 0 under a low entry. An entry less than two steps above 0 has no room for
-// both rules, and the level stays where it is, a step or more on its side of the entry.
+// aboveZero is lv with a long's stop and a short's target at least a price step above 0 (P), for a log
+// scale: a fifth of a range that spans more than six times its low puts them below 0 under a low entry,
+// where a log scale's price label reads a loss of hundreds of percent. A linear scale draws a level below 0
+// as any other, and the box stays 1:1 there. An entry less than two steps above 0 has no room for both
+// rules, and the level stays where it is, a step or more on its side of the entry.
 func aboveZero(lv Levels, step float64) Levels {
 	if !(lv.Entry >= 2*step) {
 		return lv
@@ -178,7 +181,7 @@ func writeLevels(d *Drawing, lv Levels) bool {
 
 // SetLevels writes lv to d as writeLevels does, after keeping the stop and the target each at least a price
 // step from the entry on its side (measurements 30.4: dragged past the entry, each stopped one tick from
-// it), a long's stop and a short's target above 0 while the entry is (aboveZero, (P)), and the right edge at
+// it), on a log scale a long's stop and a short's target above 0 (aboveZero, (P)), and the right edge at
 // least a bar right of the left edge (P). The direction is d's tool's. rr is the ratio of the levels written.
 // It is false, leaving d as it was, for a level or an edge that isn't finite.
 func SetLevels(d *Drawing, sp Space, lv Levels) bool {
@@ -190,7 +193,9 @@ func SetLevels(d *Drawing, sp Space, lv Levels) bool {
 	if lv.Dir*(lv.Target-lv.Entry) < step {
 		lv.Target = beyond(lv.Entry, lv.Dir*step)
 	}
-	lv = aboveZero(lv, step)
+	if sp.LogScale() {
+		lv = aboveZero(lv, step)
+	}
 	lv.Right = atLeastABarRight(sp.Axis(), lv.Left, lv.Right)
 	return writeLevels(d, lv)
 }
@@ -240,6 +245,9 @@ type Account struct {
 // three decimals while QTY precision is "Default" (25.6: "Qty: 0.027", 30.4: "161.183"). The leverage is
 // 10,000 (P): the field's default wasn't read, and 10,000 is what 30.4's capped "Qty: 161.183" at an entry
 // of 62,041.16 gives (1000 · 10,000 / 62,041.16); 25.6's 0.027 at 65,260 needs a leverage above 1.75.
+// 10,000 is also the square of a 0.01-tick symbol's price scale, so the factor may not be the Leverage field
+// at all: reading the field's default and repeating 30.4's one-tick stop on a symbol with another tick size
+// (FX at 0.00001) is still open.
 const (
 	defaultAccountSize = 1000
 	defaultLotSize     = 1
@@ -294,13 +302,14 @@ type Sums struct {
 //
 // The result counts only the bars from the left edge's bar to the right edge's, and the last bar st has
 // (Look.LastIndex) when the right edge is past it. The trace starts on the first of them whose low and high
-// hold the entry, where the price reached it (25.6: "from the bar where price first left the entry"; (P)
-// for the bars before it, which count for nothing), and runs to the first later bar whose high (low, for a
-// short) reached the target or whose low (high) reached the stop: the position is closed there at that
-// level's distance, and a bar that reached both closes at the stop (P). Without one it is open, and the
-// result is the close of the trace's last bar less the entry, the other way round for a short. A position
-// whose left edge is past the last bar, or whose entry the price never reached, has no trace (To < From)
-// and a result of 0.
+// hold the entry, or that gapped through it from the bar before, where the price reached it (25.6: "from the
+// bar where price first left the entry"; (P) for the gap and for the bars before it, which count for
+// nothing). It runs to the first bar from there on, that one included (P), whose high (low, for a short)
+// reached the target or whose low (high) reached the stop: the position is closed there at that level's
+// distance, and a bar that reached both closes at the stop (P). Without one it is open, and the result is
+// the close of the trace's last bar less the entry, the other way round for a short. A position whose left
+// edge is past the last bar, or whose entry the price never reached, has no trace (To < From) and a result
+// of 0.
 func SumsOf(sp Space, lv Levels, a Account, st Look) Sums {
 	s := Sums{TargetDistance: math.Abs(lv.Target - lv.Entry), StopDistance: math.Abs(lv.Entry - lv.Stop)}
 	if e := math.Abs(lv.Entry); e > 0 {
@@ -327,18 +336,30 @@ func SumsOf(sp Space, lv Levels, a Account, st Look) Sums {
 		return s
 	}
 	end := min(int(r), st.LastIndex)
-	from := -1
+	from, side := -1, 0 // side: 1 while the bars are above the entry, -1 while under it
 	for i := max(int(l), 0); i <= end && from < 0; i++ {
-		if b, ok := sp.Bar(i); ok && b.Low <= lv.Entry && lv.Entry <= b.High {
+		b, ok := sp.Bar(i)
+		if !ok || !finite(b.Low) || !finite(b.High) {
+			continue
+		}
+		now := 0
+		switch {
+		case b.Low > lv.Entry:
+			now = 1
+		case b.High < lv.Entry:
+			now = -1
+		}
+		if now == 0 || side != 0 && now != side { // it holds the entry, or gapped through it
 			from = i
 		}
+		side = now
 	}
 	if from < 0 { // the price never reached the entry inside the box
 		s.Gain = true
 		return s
 	}
 	s.From = from
-	for i := s.From + 1; i <= end; i++ {
+	for i := s.From; i <= end; i++ {
 		b, ok := sp.Bar(i)
 		if !ok {
 			continue
