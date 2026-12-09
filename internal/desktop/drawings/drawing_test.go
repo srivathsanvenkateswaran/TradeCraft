@@ -403,3 +403,18 @@ func TestEditDecodesAgain(t *testing.T) {
 		t.Errorf("readable again: Info %+v, Points %v", d.Info, d.Points)
 	}
 }
+
+// A drawing's style is worked out once, not in every frame, and again after an Edit.
+func TestStyleIsReadOnce(t *testing.T) {
+	calls := 0
+	override(t, "trend", Behaviour{Defaults: func() Style { calls++; return fallback() }})
+	d, _ := Decode(parse(t, `[{"type": "trend", "color": "#f23645", "points": [{"time": 1, "price": 2}, {"time": 3, "price": 4}]}]`)[0])
+	d.Style()
+	if s := d.Style(); calls != 1 || s.Line != (color.NRGBA{0xf2, 0x36, 0x45, 255}) {
+		t.Errorf("%d reads, line %v", calls, s.Line)
+	}
+	d.Edit(func(r *state.Drawing) { r.Color = new("#089981") })
+	if s := d.Style(); calls != 2 || s.Line != (color.NRGBA{0x08, 0x99, 0x81, 255}) {
+		t.Errorf("after Edit: %d reads, line %v", calls, s.Line)
+	}
+}

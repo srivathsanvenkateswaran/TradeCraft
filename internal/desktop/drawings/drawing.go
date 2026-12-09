@@ -58,6 +58,7 @@ type Drawing struct {
 	Raw    state.Drawing // as saved; an edit changes this and nothing else is written
 	Info   *Info
 	Points []Point
+	style  *Style // Style's result, worked out on its first call; Edit clears it
 }
 
 // Decode reads a saved drawing. It is false for one the app can't draw, which is neither drawn nor hit and
@@ -114,7 +115,17 @@ func (d *Drawing) Hidden() bool { return d.Raw.Hidden != nil && *d.Raw.Hidden }
 // of the saved style that holds a value it can have replaces the default. A fill that isn't saved follows
 // the line at the alpha of the tool's default fill (decision 5), unless that fill is opaque, as a Note's
 // label is. A width is clamped to 1 to 4.
+//
+// It is worked out on the first call and kept; its Levels are shared between calls and mustn't be changed.
 func (d *Drawing) Style() Style {
+	if d.style == nil {
+		s := d.readStyle()
+		d.style = &s
+	}
+	return *d.style
+}
+
+func (d *Drawing) readStyle() Style {
 	s := fallback()
 	id := ""
 	if d.Info != nil {
