@@ -208,3 +208,29 @@ func TestThePointerIsOnThePricePaneOnly(t *testing.T) {
 		t.Errorf("after it left: %v", at)
 	}
 }
+
+// While a drawing is dragged the pointer is no place for an instant key, and PlaceAt refuses: the drag's
+// copy stays the dragged drawing, and its release reports it under its own id.
+func TestNoPlacingDuringADrag(t *testing.T) {
+	m := selectMouse(t)
+	c := m.c
+	x, y := m.onLine(0.5)
+	m.hover(x, y)
+	m.press(x, y)
+	m.drag(x+40, y+30)
+	if _, ok := c.Pointer(); ok {
+		t.Error("Pointer is ok during a drag")
+	}
+	if c.PlaceAt("hline", f32.Pt(x+40, y+30)) {
+		t.Error("PlaceAt placed during a drag")
+	}
+	m.release(x+40, y+30)
+	evs := c.DrawingEvents()
+	last := evs[len(evs)-1]
+	if last.Act != DrawChanged || last.ID != "a" || *last.Drawing.Type != "trend" {
+		t.Errorf("the events are %+v", acts(evs))
+	}
+	if _, ok := c.Pointer(); !ok {
+		t.Error("Pointer isn't ok after the release")
+	}
+}
