@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"slices"
 	"strconv"
+	"strings"
 
 	"tradecraft/internal/state"
 )
@@ -94,41 +95,38 @@ func (s *Stack[T]) Clear() {
 
 // Change is one drawing before and after an edit. Before is nil for a new one, After for a removed one.
 type Change struct {
-	ID            string
+	ID            string // "" for a drawing matched by its place: one without an id, or a second with an id
 	Before, After *state.Drawing
 	Index         int // where it was in the symbol's list, for putting a removed one back; where it is for the others
 }
 
 // Diff is what turns before into after: a change for each drawing added, removed or written differently,
-// matched by id. A drawing without an id counts by its place in the list. The changes share nothing with
-// the lists.
+// matched by id. A drawing without an id, or with the id of one before it in its list, counts by its place.
+// The changes share nothing with the lists.
 func Diff(before, after []state.Drawing) []Change {
-	old, now := writtenEach(before), writtenEach(after)
+	old, okOld := writtenEach(before)
+	now, okNow := writtenEach(after)
+	changed := func(j, i int) bool { return !okOld || !okNow || !bytes.Equal(old[j], now[i]) }
+	oldKeys, nowKeys := keys(before), keys(after)
 	at := make(map[string]int, len(before))
-	for i := range before {
-		if k := key(before[i], i); !has(at, k) {
-			at[k] = i
-		}
+	for i, k := range oldKeys {
+		at[k] = i
 	}
 	var cs []Change
 	seen := make(map[string]bool, len(after))
-	for i := range after {
-		k := key(after[i], i)
-		if seen[k] {
-			continue
-		}
+	for i, k := range nowKeys {
 		seen[k] = true
 		j, ok := at[k]
 		switch {
 		case !ok:
-			cs = append(cs, Change{ID: idOf(after[i]), After: copyOf(after[i]), Index: i})
-		case !bytes.Equal(old[j], now[i]):
-			cs = append(cs, Change{ID: idOf(after[i]), Before: copyOf(before[j]), After: copyOf(after[i]), Index: i})
+			cs = append(cs, Change{ID: idOfKey(k), After: copyOf(after[i]), Index: i})
+		case changed(j, i):
+			cs = append(cs, Change{ID: idOfKey(k), Before: copyOf(before[j]), After: copyOf(after[i]), Index: i})
 		}
 	}
-	for i := range before {
-		if k := key(before[i], i); !seen[k] && at[k] == i {
-			cs = append(cs, Change{ID: idOf(before[i]), Before: copyOf(before[i]), Index: i})
+	for i, k := range oldKeys {
+		if !seen[k] {
+			cs = append(cs, Change{ID: idOfKey(k), Before: copyOf(before[i]), Index: i})
 		}
 	}
 	return cs
@@ -190,11 +188,11 @@ func Apply(list []state.Drawing, cs []Change, back bool) (out []state.Drawing, d
 	return out, done
 }
 
-// find is the index in list of c's drawing: the one with its id, or for a drawing without one, the one
-// without an id at its Index. It is -1 when there is none.
+// find is the index in list of c's drawing: the one with its id, or for a drawing matched by its place, the
+// one at its Index that is matched by place too. It is -1 when there is none.
 func find(list []state.Drawing, c Change) int {
 	if c.ID == "" {
-		if c.Index >= 0 && c.Index < len(list) && idOf(list[c.Index]) == "" {
+		if c.Index >= 0 && c.Index < len(list) && byPlace(list, c.Index) {
 			return c.Index
 		}
 		return -1
@@ -209,17 +207,34 @@ func idOf(d state.Drawing) string {
 	return *d.ID
 }
 
-// key matches a drawing in two lists: its id, or its place for one without.
-func key(d state.Drawing, i int) string {
-	if id := idOf(d); id != "" {
-		return "id:" + id
-	}
-	return "at:" + strconv.Itoa(i)
+// byPlace is whether list[i] is matched by its place: it has no id, or one a drawing before it has.
+func byPlace(list []state.Drawing, i int) bool {
+	id := idOf(list[i])
+	return id == "" || slices.ContainsFunc(list[:i], func(d state.Drawing) bool { return idOf(d) == id })
 }
 
-func has(m map[string]int, k string) bool {
-	_, ok := m[k]
-	return ok
+// keys matches the drawings of two lists: each one's id, or its place for one matched by place. No two
+// drawings of a list have the same key.
+func keys(list []state.Drawing) []string {
+	out := make([]string, len(list))
+	ids := make(map[string]bool, len(list))
+	for i, d := range list {
+		if id := idOf(d); id != "" && !ids[id] {
+			ids[id] = true
+			out[i] = "id:" + id
+		} else {
+			out[i] = "at:" + strconv.Itoa(i)
+		}
+	}
+	return out
+}
+
+// idOfKey is the id a key holds, "" for a place.
+func idOfKey(k string) string {
+	if id, ok := strings.CutPrefix(k, "id:"); ok {
+		return id
+	}
+	return ""
 }
 
 func copyOf(d state.Drawing) *state.Drawing {
@@ -227,18 +242,18 @@ func copyOf(d state.Drawing) *state.Drawing {
 	return &c
 }
 
-// writtenEach is each drawing of ds as state.json would have it.
-func writtenEach(ds []state.Drawing) []json.RawMessage {
+// writtenEach is each drawing of ds as state.json would have it, and false when a raw value in them isn't
+// JSON, which a decoded state never has.
+func writtenEach(ds []state.Drawing) ([]json.RawMessage, bool) {
 	if len(ds) == 0 {
-		return nil
+		return nil, true
 	}
 	s := &state.State{Drawings: state.NewOrdered[[]state.Drawing]()}
 	s.Drawings.Set("", ds)
 	_, parts, err := s.Parts()
 	var each []json.RawMessage
 	if err != nil || json.Unmarshal(parts[""], &each) != nil || len(each) != len(ds) {
-		// A raw value that isn't JSON: every drawing counts as changed.
-		return make([]json.RawMessage, len(ds))
+		return nil, false
 	}
-	return each
+	return each, true
 }

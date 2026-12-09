@@ -1,6 +1,7 @@
 package drawings
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -193,6 +194,47 @@ func TestDiffOfNothing(t *testing.T) {
 	if cs := Diff(nil, nil); len(cs) != 0 {
 		t.Errorf("changes of nothing: %+v", cs)
 	}
+}
+
+// A list that can't be written, which a decoded state never gives: every drawing counts as changed.
+func TestDiffOfWhatCantBeWritten(t *testing.T) {
+	bad := func(price int) []state.Drawing {
+		ds := list(t, line("a", price), line("b", 1))
+		ds[0].Extra = map[string]json.RawMessage{"odd": json.RawMessage("{")}
+		return ds
+	}
+	cs := Diff(bad(1), bad(2))
+	if len(cs) != 2 || cs[0].Before == nil || cs[0].After == nil || cs[1].Before == nil || cs[1].After == nil {
+		t.Errorf("changes: %+v", cs)
+	}
+}
+
+// Two drawings with one id, as a hand-edited file can have: the second is matched by its place.
+func TestDiffOfTwoDrawingsWithOneId(t *testing.T) {
+	before := list(t, line("a", 1), line("a", 2))
+	after := list(t, line("a", 1))
+	cs := Diff(before, after)
+	if len(cs) != 1 || cs[0].Before == nil || cs[0].After != nil || cs[0].Index != 1 || *cs[0].Before.Points[0].Price != 2 {
+		t.Fatalf("changes: %+v", cs)
+	}
+	back, done := Apply(after, cs, true)
+	if done != 1 {
+		t.Errorf("back: %d applied", done)
+	}
+	same(t, back, before)
+	forth, done := Apply(before, cs, false)
+	if done != 1 {
+		t.Errorf("forth: %d applied", done)
+	}
+	same(t, forth, after)
+	// An edit of the second.
+	after = list(t, line("a", 1), line("a", 5))
+	cs = Diff(before, after)
+	if len(cs) != 1 || cs[0].Index != 1 || *cs[0].After.Points[0].Price != 5 {
+		t.Fatalf("changes of an edit: %+v", cs)
+	}
+	back, _ = Apply(after, cs, true)
+	same(t, back, before)
 }
 
 // same fails unless the two lists are written the same.
