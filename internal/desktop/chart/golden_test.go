@@ -424,6 +424,7 @@ func TestTranslucentPixelsMatchTheBrowser(t *testing.T) {
 				cover(down, c.batch.downVol...)
 				cover(other, c.batch.up...)
 				cover(other, c.batch.down...)
+				cover(other, c.batch.upOver...)
 				w, h := f.plot.Dx(), f.plot.Dy()
 				line := f.px(f.ps.Y(c.disp.bars[f.last].Close))
 				cover(other, rect{0, line - 2, w, line + 2})
@@ -713,9 +714,10 @@ func TestVolumeIsOverTheSeriesAsInTheBrowser(t *testing.T) {
 		for _, v := range []color.NRGBA{th.VolumeUp, th.VolumeDown} {
 			overLine[v] = overLinear(th.onBg(v), th.Accent)
 		}
-		for _, typ := range []Type{Candles, HollowCandles, Bars, Columns, Line} {
+		for k, typ := range []Type{Candles, HollowCandles, Bars, Columns, Line, Candles} {
 			for _, batch := range []bool{true, false} {
-				t.Run(fmt.Sprintf("%s %s batch=%v", typ.ID(), th.Tokens.Name, batch), func(t *testing.T) {
+				dense := k == 5 // neighbours overlap (see candleRects)
+				t.Run(fmt.Sprintf("%s %s batch=%v dense=%v", typ.ID(), th.Tokens.Name, batch, dense), func(t *testing.T) {
 					c := tallVolume(Area, th)
 					c.BatchPaths = batch
 					var ops op.Ops
@@ -727,8 +729,14 @@ func TestVolumeIsOverTheSeriesAsInTheBrowser(t *testing.T) {
 					ops.Reset()
 					layoutChart(t, c, &ops, goldenSize, 2)
 					c.ShowVolume = true
+					if dense {
+						c.view.Spacing = 0.66
+					}
 					ops.Reset()
 					size := layoutChart(t, c, &ops, goldenSize, 2)
+					if dense && (c.view.Spacing != 0.66 || len(c.batch.upOver) == 0) {
+						t.Fatalf("no rising candle is over a falling one at %v dp", c.view.Spacing)
+					}
 					ops.Reset()
 					paint.FillShape(&ops, c.Theme.Bg, clip.Rect{Max: size}.Op())
 					c.bodyCall.Add(&ops)
@@ -749,6 +757,7 @@ func TestVolumeIsOverTheSeriesAsInTheBrowser(t *testing.T) {
 					series := map[image.Point]color.NRGBA{} // the bars and the price line, which is over them
 					layer(series, th.Up, b.up, b.upBorder)
 					layer(series, th.Down, b.down, b.downBorder)
+					layer(series, th.Up, b.upOver)
 					dashes := map[image.Point]color.NRGBA{}
 					y := f.px(f.ps.Y(c.disp.bars[f.lineIdx].Close)) - 1
 					layer(dashes, c.barColor(f, f.lineIdx), c.dashedH(nil, 0, f.plot.Dx(), y, 2, dash.PriceLine(2)))

@@ -160,6 +160,7 @@ func (c *Chart) drawBody(gtx layout.Context, f *frame) {
 	c.seriesRects(f)
 	c.fillRects(ops, b.up, c.Theme.Up)
 	c.fillRects(ops, b.down, c.Theme.Down)
+	c.fillRects(ops, b.upOver, c.Theme.Up)
 	for _, g := range b.colored {
 		c.fillRects(ops, g.rects, c.Theme.onBg(g.col))
 	}
