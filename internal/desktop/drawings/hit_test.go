@@ -293,9 +293,10 @@ func TestHandlesOf(t *testing.T) {
 	if hs := HandlesOf(&d, sp, hs[:0]); len(hs) != 0 {
 		t.Errorf("a locked drawing's handles: %v", hs)
 	}
-	// None at a point the space can't place.
+	// One at a point the space can't place is off, and has no NaN.
 	d.Raw.Locked = nil
-	if hs := HandlesOf(&d, Linear{StepS: 3600, Spacing: 6, PerDp: 1, W: 800, H: 600}, nil); len(hs) != 0 {
+	hs = HandlesOf(&d, Linear{StepS: 3600, Spacing: 6, PerDp: 1, W: 800, H: 600}, nil)
+	if len(hs) != 2 || !hs[0].Off || !hs[1].Off || hs[0].At != (Pt{}) {
 		t.Errorf("handles without bars: %v", hs)
 	}
 }
@@ -338,5 +339,25 @@ func TestHit1000IsFast(t *testing.T) {
 	}
 	if a := r.AllocsPerOp(); a != 0 {
 		t.Errorf("a sweep allocates %d times", a)
+	}
+}
+
+// A handle the space can't place keeps its slot, so that the index HitHandle gives is the tool's handle
+// number: a position's stop on a log scale at a price at or below zero mustn't make its width handle the stop.
+func TestAHandleOffScreenKeepsItsPlace(t *testing.T) {
+	override(t, "trend", Behaviour{Handles: func(d *Drawing, sp Space, dst []Handle) []Handle {
+		return append(dst, Handle{At: Pt{10, 10}}, Handle{At: Pt{math.NaN(), 20}}, Handle{At: Pt{30, 30}, Square: true})
+	}})
+	info, _ := InfoOf("trend")
+	sp := Linear{Bars: hours(50), StepS: 3600, Spacing: 6, Right: 700, Top: 70000, PerDp: 20, W: 800, H: 600, Min: 0.01}
+	hs := HandlesOf(&Drawing{Info: info, Points: []Point{{0, 1}, {0, 1}}}, sp, nil)
+	if len(hs) != 3 || hs[0].Off || !hs[1].Off || hs[2].Off || !finitePt(hs[1].At) {
+		t.Fatalf("handles: %+v", hs)
+	}
+	if got := HitHandle(hs, Pt{30, 31}, Tolerance); got != 2 {
+		t.Errorf("a press on the third handle takes %d", got)
+	}
+	if got := HitHandle(hs, Pt{0, 0}, Tolerance); got != -1 {
+		t.Errorf("a press where the off handle's zero place is takes %d", got)
 	}
 }

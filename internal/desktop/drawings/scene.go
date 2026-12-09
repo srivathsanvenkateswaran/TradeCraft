@@ -94,11 +94,13 @@ const (
 	ShapeText                 // over "Add text"
 )
 
-// Handle is a place a drawing's point or size is dragged by.
+// Handle is a place a drawing's point or size is dragged by. Its index among its drawing's handles is the
+// tool's number for it, which Behaviour.Drag gets.
 type Handle struct {
 	At     Pt
 	Square bool
 	Shape  Shape
+	Off    bool // the space can't place it (a log scale's price at or below zero): not drawn, not hit, At zero
 }
 
 // The handles' sizes in dp (measurements 25.3), which the chart draws them with. A selected drawing's round
@@ -205,8 +207,8 @@ func inside(p []Pt, size Pt) bool {
 }
 
 // HandlesOf appends d's handles to dst: its tool's, or a round one on each point for a tool without its own.
-// A drawing that didn't decode, is hidden or locked, or whose tool isn't built has none, and neither has a
-// point the space can't place.
+// A drawing that didn't decode, is hidden or locked, or whose tool isn't built has none. A handle the space
+// can't place keeps its place in the list, Off, so that the others keep their numbers.
 func HandlesOf(d *Drawing, sp Space, dst []Handle) []Handle {
 	if d.Info == nil || d.Hidden() || d.Locked() {
 		return dst
@@ -223,11 +225,10 @@ func HandlesOf(d *Drawing, sp Space, dst []Handle) []Handle {
 			dst = append(dst, Handle{At: Pt{sp.X(p.Time), sp.Y(p.Price)}, Shape: ShapeDefault})
 		}
 	}
-	kept := dst[:from]
-	for _, h := range dst[from:] {
-		if finitePt(h.At) {
-			kept = append(kept, h)
+	for i := range dst[from:] {
+		if h := &dst[from+i]; !finitePt(h.At) {
+			h.At, h.Off = Pt{}, true
 		}
 	}
-	return kept
+	return dst
 }

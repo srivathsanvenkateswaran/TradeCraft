@@ -53,10 +53,14 @@ func contains(p []Pt, at Pt) bool {
 	return twice != 0 && (left <= 0 || right >= 0)
 }
 
-// HitHandle is the index of the handle nearest to `at` within tol, or -1. Of two as near, the first.
+// HitHandle is the index of the handle nearest to `at` within tol, or -1. Of two as near, the first. A handle
+// that is Off isn't hit.
 func HitHandle(hs []Handle, at Pt, tol float64) int {
 	best, bestD := -1, tol
 	for i := range hs {
+		if hs[i].Off {
+			continue
+		}
 		if d := math.Hypot(hs[i].At.X-at.X, hs[i].At.Y-at.Y); d < bestD || d == bestD && best < 0 {
 			best, bestD = i, d
 		}
