@@ -55,7 +55,7 @@ func TestChannelScene(t *testing.T) {
 	for i, p := range []Pt{{100, 200}, {250, 150}, {250, 200}, {100, 250}} {
 		nearPts(t, "a corner of the fill", f.P[i], p)
 	}
-	if !Hit(&s, Pt{175, 200}, Tolerance) {
+	if !Hit(&s, Pt{175, 200}, BodyReach) {
 		t.Error("a press inside the channel doesn't take it")
 	}
 }
