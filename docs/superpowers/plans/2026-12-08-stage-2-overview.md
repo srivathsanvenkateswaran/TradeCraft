@@ -180,7 +180,6 @@ The design's own (name and logo, our icons, our sentences, no TradingView servic
 | No one-off bubbles ("Magnet mode is On…", the hold hint, the wheel hint) | They are TradingView's sentences and first-use prompts; the tooltips say the same in our words |
 | A point drawn over the empty space right of the last bar can land a bar off after a weekend | Decision 2 |
 | An undo for another symbol says so in a toast | Decision 12 |
-| A new drawing doesn't take its tool's last style | Section 30.3 found that TradingView makes a style change the tool's default for its next drawing; the design doesn't have it, so each new drawing starts from the tool's measured defaults until the owner decides |
 
 ## Review Focus
 

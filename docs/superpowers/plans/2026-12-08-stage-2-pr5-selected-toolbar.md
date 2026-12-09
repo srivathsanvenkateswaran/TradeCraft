@@ -245,6 +245,21 @@ Scenes, both themes at 1× and 2×: `draw-toolbar` (a selected Trendline, the po
 
 ---
 
+### Task D39b: A tool keeps its last style
+
+Measured, section 30.3: on TradingView a change of a drawing's style becomes its tool's default, and the next drawing of that tool starts with it. The owner's rule is that TradingView wins, so TradeCraft does the same.
+
+**Files:**
+- Modify: `internal/desktop/shell/prefs.go` (`DrawPrefs` gains `Styles map[string]state.Style`, by tool id, kept with its unknown keys), `internal/desktop/shell/drawings.go` (placing starts from the tool's saved style), the toolbar's and the dialog's write paths (D35, D37)
+- Test: `internal/desktop/shell/drawstyle_test.go`
+
+- [ ] **Step 1: Write the failing tests:** `TestAStyleChangeIsTheToolsNextStyle` (change a Trendline's colour and width from the toolbar, place a new one: it has them), `TestTheDialogsOkSetsTheToolsStyle`, `TestCancelLeavesTheToolsStyle`, `TestAnotherToolKeepsItsOwn` (a Ray placed after the Trendline's change has the Ray's defaults), `TestTheToolsStyleSurvivesARestart` (prefs written and read back), `TestPointsAndTextArentPartOfTheStyle` (only `style` is kept, never points, text or a position's inputs).
+- [ ] **Step 2: Run** them (FAIL), implement, run the shell package whole (PASS).
+- [ ] **Step 3:** Check in the page that the preference is kept in its own storage as the other preferences are, and say in the README that a tool remembers its last style.
+- [ ] **Step 4: Commit** `git commit -m "A drawing tool starts from the style of its last change, as TradingView's does"`
+
+---
+
 ### Task D39a: The README
 
 **Files:**
