@@ -56,8 +56,11 @@ type drawInput struct {
 	pressing bool              // a press that set a point is down: its drag moves the preview
 	// finishing is whether that press set the last point: the drawing is made at its release.
 	finishing bool
-	selected  string // the selected drawing's id
-	events    []DrawingEvent
+	// rehover is whether what is under the pointer is to be found again once the layer has the new drawing,
+	// so that the pointer's shape follows a placement at once, not at the next move.
+	rehover  bool
+	selected string // the selected drawing's id
+	events   []DrawingEvent
 
 	previewAt   f32.Point     // where the drawing in progress was last previewed, in device px
 	previewMods drawings.Mods // and with which keys
@@ -182,17 +185,31 @@ func (c *Chart) PlaceAt(id string, at f32.Point) bool {
 // Pointer is where the pointer is, in device pixels at the chart's origin, while it is over the price
 // pane's plot with no button down: what PlaceAt takes for ⌥H and its kin. It is false with the pointer
 // anywhere else, an indicator's pane and the axes too, outside the chart, and under a modal dialog; and
-// while a press is down, which a drag of a drawing or of one of its handles, a point being set or a pan of
-// the chart has, so that a drawing placed then can't take the place of the one being dragged.
+// while a mouse button is down, so that nothing is placed while the button is held, whatever the press
+// began: a drag of a drawing or a handle, a point being set, a pan, a drag of an axis, also once Esc or a
+// dialog has ended it. A drawing placed during a drag would take the place of the one being dragged.
 func (c *Chart) Pointer() (at f32.Point, ok bool) {
 	in := &c.drawIn
-	if in.drag.on || in.pressing || c.dragging {
+	if c.buttonDown || in.drag.on || in.pressing || c.dragging {
 		return f32.Point{}, false
 	}
 	if !c.hovering || !c.enabled || !c.inPricePlot(c.hover) {
 		return f32.Point{}, false
 	}
 	return c.hover, true
+}
+
+// noteButtons keeps buttonDown from a mouse event: the buttons it says are down, none after a Cancel. A
+// scroll says nothing of them.
+func (c *Chart) noteButtons(e pointer.Event) {
+	switch e.Kind {
+	case pointer.Cancel:
+		c.buttonDown = false
+	case pointer.Press, pointer.Release, pointer.Drag, pointer.Move, pointer.Enter, pointer.Leave:
+		if e.Source == pointer.Mouse {
+			c.buttonDown = e.Buttons != 0
+		}
+	}
 }
 
 // finishPlacing saves what p placed: the chart reports it, selects it and draws its own copy until the
@@ -208,6 +225,7 @@ func (c *Chart) finishPlacing(p *drawings.Placing, sp drawings.Space) bool {
 	}
 	c.draw.own, c.draw.ownOn, c.draw.ownTold = d, true, false
 	c.draw.seq++
+	c.drawIn.rehover = true
 	c.emit(DrawingEvent{Act: DrawCreated, ID: d.ID(), Drawing: raw})
 	c.selectDrawing(d.ID(), true)
 	return true
@@ -614,10 +632,14 @@ func (c *Chart) DrawingBox(id string) (image.Rectangle, bool) {
 	return image.Rectangle{}, false
 }
 
-// drawCursor is the pointer's shape over the price pane: a hand over a drawing's body, the arrow over a
-// round handle, a square handle's own; the crosshair with a tool armed and elsewhere (25.1).
+// drawCursor is the pointer's shape over the price pane: a hand over a drawing's body and a closed one while
+// the body is dragged, the arrow over a round handle, a square handle's own; the crosshair with a tool armed
+// and elsewhere (25.1).
 func (c *Chart) drawCursor() pointer.Cursor {
 	in := &c.drawIn
+	if in.drag.on && in.drag.moved && in.drag.handle < 0 {
+		return pointer.CursorGrabbing // a body being dragged, as on TradingView
+	}
 	if in.tool != "" || in.hoverID == "" {
 		return pointer.CursorCrosshair
 	}
@@ -694,9 +716,12 @@ func (c *Chart) dropFingerPress() bool {
 		in.drag = bodyDrag{}
 	case in.pressing:
 		in.pressing = false
-		if in.placing != nil && in.placing.Set() <= 1 {
+		// The point it set goes with the drawing in progress when it was the first; a last point that waited
+		// for its release (finishing) goes with the drawing too, which isn't made.
+		if in.placing != nil && (in.placing.Set() <= 1 || in.finishing) {
 			c.dropPlacing()
 		}
+		in.finishing = false
 	}
 	return true
 }

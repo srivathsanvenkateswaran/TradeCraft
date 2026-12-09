@@ -492,3 +492,18 @@ func TestHoverCursorAtTheMeasuredDistances(t *testing.T) {
 		}
 	}
 }
+
+// While a drawing's body is dragged the pointer is a closed hand, `grabbing`, as on TradingView.
+func TestDraggingABodyGrabs(t *testing.T) {
+	m := selectMouse(t)
+	x, y := m.onLine(0.5)
+	m.press(x, y)
+	m.drag(x+40, y+20)
+	if got := m.r.Cursor(); got != pointer.CursorGrabbing {
+		t.Errorf("while dragging the body: %v", got)
+	}
+	m.release(x+40, y+20)
+	if got := m.r.Cursor(); got == pointer.CursorGrabbing {
+		t.Error("still grabbing after the release")
+	}
+}

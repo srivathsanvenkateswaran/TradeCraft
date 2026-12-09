@@ -141,6 +141,7 @@ func (c *Chart) handleInput(gtx layout.Context) {
 			c.touch(e, r)
 			continue
 		}
+		c.noteButtons(e)
 		ready := c.ready() && r > 0
 		mods := modsOf(e.Modifiers)
 		switch e.Kind {
@@ -345,6 +346,7 @@ func (c *Chart) handleAxis(gtx layout.Context, axis event.Tag) {
 		if !ok {
 			continue
 		}
+		c.noteButtons(e)
 		if e.Kind == pointer.Press {
 			if startsDrag(e) && (c.drag.axis == nil || c.drag.id == e.PointerID) {
 				c.pressAxis(axis, e)

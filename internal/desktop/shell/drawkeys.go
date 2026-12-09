@@ -115,20 +115,32 @@ func (s *Shell) drawKey(e key.Event) bool {
 		}
 	}
 	// ⌥H and its kin put their line where the pointer is on the price pane, selected, and arm nothing; with
-	// the pointer anywhere else they do nothing. The chart reports the new drawing, which drawEvents writes
-	// as one edit.
+	// the pointer anywhere else, or a mouse button down, they do nothing. The line is placed after the
+	// chart's Layout in this frame (placeInstant).
 	for _, k := range instantKeys() {
 		if key.Name(k.Keys.Key) == e.Name && k.Keys.Mods == e.Modifiers {
 			if e.Name != s.keys.held {
 				s.keys.held = e.Name
-				if at, ok := s.chart.Pointer(); ok {
-					s.chart.PlaceAt(k.Tool, at)
-				}
+				s.draw.instant = k.Tool
 			}
 			return true
 		}
 	}
 	return false
+}
+
+// placeInstant places the line of the instant key pressed in this frame, now that the chart has had the
+// frame's pointer events: where the pointer is, unless it isn't on the price pane or a button is down. The
+// chart reports the new drawing, which drawEvents then writes as one edit.
+func (s *Shell) placeInstant() {
+	tool := s.draw.instant
+	s.draw.instant = ""
+	if tool == "" {
+		return
+	}
+	if at, ok := s.chart.Pointer(); ok {
+		s.chart.PlaceAt(tool, at)
+	}
 }
 
 // readEsc reads Esc for the drawings, unless a row of the watchlist is being dragged, which takes it to end

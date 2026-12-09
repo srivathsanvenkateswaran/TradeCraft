@@ -80,6 +80,7 @@ func (s *Shell) layoutRegions(gtx layout.Context) {
 	t := op.Offset(r.chart.Min).Push(gtx.Ops)
 	s.chart.Layout(cgtx)
 	t.Pop()
+	s.placeInstant()
 	s.drawEvents(gtx)
 	s.layoutDrawBar(gtx)
 	s.layoutDrawToolbar(gtx)

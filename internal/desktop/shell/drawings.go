@@ -24,6 +24,10 @@ type drawState struct {
 	given      bool
 	forSym, as string
 	toolActs   map[string]toolAction
+	// instant is the tool of the instant key pressed in this frame, "" for none. The keys are read before
+	// the chart has this frame's pointer events, and the line is placed after the chart's Layout
+	// (placeInstant), so that a press in the same frame keeps it from being placed.
+	instant string
 }
 
 // toolAction is what a column button does for a tool that isn't in a group, when that isn't arming it: its
@@ -144,7 +148,14 @@ func (s *Shell) editSteps(steps ...step) []drawings.Change {
 func (s *Shell) drawEvents(gtx layout.Context) {
 	evs := s.chart.DrawingEvents()
 	if s.barsSymbol() != s.shown.Symbol {
-		return // made on another symbol's bars, during a switch: written to neither
+		// Made on another symbol's bars, during a switch: written to neither, and the chart's own copy of
+		// it goes, which a SetDrawings drops once its event was read, with the selection.
+		if len(evs) > 0 {
+			s.draw.ver++
+			s.chart.SetDrawings(nil, s.draw.ver)
+			s.chart.Select("")
+		}
+		return
 	}
 	for _, e := range evs {
 		switch e.Act {
@@ -156,9 +167,9 @@ func (s *Shell) drawEvents(gtx layout.Context) {
 			})
 		case chart.DrawChanged:
 			gone := false
-			// The labels of TradingView's stack (measurements 30.6): a body drag is "move drawing(s)"; a
-			// handle's drag "change <name>" (P: its label wasn't read).
-			label := "change " + toolName(e.Drawing)
+			// The labels of TradingView's stack (measurements 30.6): a body drag is "move drawing(s)", a
+			// handle's drag "change point".
+			label := "change point"
 			if e.Label == "move" {
 				label = "move drawing(s)"
 			}

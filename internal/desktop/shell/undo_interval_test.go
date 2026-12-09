@@ -95,3 +95,22 @@ func TestUndoAcrossAnIntervalChange(t *testing.T) {
 		t.Errorf("after two ⌘Z: %d drawings", len(ts.savedDrawings("BINANCE:BTCUSDT")))
 	}
 }
+
+// An interval entry whose interval is on screen already, as after another window picked it, is dropped and
+// the entry before it taken back, as a drawing entry that applies nothing is.
+func TestAnIntervalEntryAlreadyUndoneIsDropped(t *testing.T) {
+	ts, _ := drawShell(t)
+	ts.removeDrawing("A")
+	ts.pickTf("1D")
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	patch(t, ts, "panes", `[{"symbol":"BINANCE:BTCUSDT","tf":"1h"}]`)
+	ts.w.Frame()
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	ts.undoKey()
+	if got := drawingIDs(ts.savedDrawings("BINANCE:BTCUSDT")); len(got) != 2 {
+		t.Errorf("one ⌘Z: the drawings are %v, want A back", got)
+	}
+	if ts.savedTf() != "1h" {
+		t.Errorf("the interval is %q", ts.savedTf())
+	}
+}

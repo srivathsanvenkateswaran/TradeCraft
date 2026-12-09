@@ -275,3 +275,27 @@ func TestAReloadKeepsTheSelection(t *testing.T) {
 		t.Errorf("after a reload the selection is %q", id)
 	}
 }
+
+// A second finger during the last tap of a placement makes a pinch, and the line isn't made or left waiting.
+func TestASecondFingerDuringTheLastTap(t *testing.T) {
+	s := newTouchScreen()
+	c := s.c
+	c.NewID = func() string { return "f" }
+	c.ArmTool("trend")
+	s.down(1, 300, 200)
+	s.up(1, 300, 200)
+	s.down(1, 400, 150) // the last point's press
+	s.down(2, 450, 150)
+	s.move(2, 550, 150)
+	s.up(1, 400, 150)
+	s.up(2, 550, 150)
+	if evs := c.DrawingEvents(); len(evs) != 0 {
+		t.Errorf("the events are %+v", evs)
+	}
+	if c.drawIn.finishing || c.drawIn.placing != nil || c.draw.previewOn {
+		t.Errorf("a line waits: finishing %v, placing %v, preview %v", c.drawIn.finishing, c.drawIn.placing != nil, c.draw.previewOn)
+	}
+	if c.Tool() != "trend" {
+		t.Errorf("the tool is %q", c.Tool())
+	}
+}

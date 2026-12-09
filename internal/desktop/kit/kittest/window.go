@@ -176,7 +176,12 @@ func (w *Window) pointer(kind pointer.Kind, x, y float32, buttons pointer.Button
 // a release, for a test that does something between them.
 func (w *Window) Pointer(kind pointer.Kind, x, y float32, buttons pointer.Buttons) {
 	w.t.Helper()
-	w.Send(w.pointer(kind, x, y, buttons))
+	w.Send(w.PointerEvent(kind, x, y, buttons))
+}
+
+// PointerEvent is the event Pointer sends, for a test that sends it in one frame with others.
+func (w *Window) PointerEvent(kind pointer.Kind, x, y float32, buttons pointer.Buttons) pointer.Event {
+	return w.pointer(kind, x, y, buttons)
 }
 
 // Move moves the pointer to (x, y). Pointer positions are device pixels of the window.
