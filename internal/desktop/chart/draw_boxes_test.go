@@ -272,7 +272,7 @@ func TestMeasureMarksTheAxes(t *testing.T) {
 	}
 }
 
-// Esc while armed disarms; after the first press it removes the box too.
+// Esc while armed disarms; after the first press it removes the box too, and it removes a fixed one.
 func TestEscWhileMeasuring(t *testing.T) {
 	m := drawMouse(t)
 	c := m.c
@@ -288,6 +288,17 @@ func TestEscWhileMeasuring(t *testing.T) {
 	m.frame()
 	if _, ok := measured(c); ok || c.Measuring() || c.MeasureShown() || c.Tool() != "" {
 		t.Errorf("Esc after a press: measuring %v, tool %q", c.Measuring(), c.Tool())
+	}
+	// A fixed one goes too (the comparison of PR 6 with TradingView, item 4).
+	c.ArmTool("tool:measure")
+	m.pressAt(1900, 100)
+	m.pressAt(1950, 106)
+	if !c.CancelDrawing() || c.MeasureShown() {
+		t.Error("Esc left the fixed measure")
+	}
+	m.frame()
+	if _, ok := measured(c); ok {
+		t.Error("the fixed measure is still drawn")
 	}
 }
 

@@ -125,8 +125,8 @@ func (c *Chart) DrawingEvents() []DrawingEvent {
 
 func (c *Chart) emit(e DrawingEvent) { c.drawIn.events = append(c.drawIn.events, e) }
 
-// CancelDrawing is Esc: it drops the drawing in progress and disarms, else disarms, else deselects. It
-// says whether it did anything.
+// CancelDrawing is Esc: it drops the drawing in progress and disarms, else disarms, else removes a fixed
+// measure, else deselects. It says whether it did anything.
 func (c *Chart) CancelDrawing() bool {
 	in := &c.drawIn
 	switch {
@@ -136,6 +136,8 @@ func (c *Chart) CancelDrawing() bool {
 		c.dropPlacing()
 		in.tool = ""
 		c.emit(DrawingEvent{Act: ToolDone})
+	case in.trans.set == 2:
+		c.dropTransient(true)
 	case in.selected != "":
 		c.selectDrawing("", true)
 	default:
