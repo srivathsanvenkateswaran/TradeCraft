@@ -621,3 +621,53 @@ func TestStudyLabels(t *testing.T) {
 		}
 	}
 }
+
+// An indicator pane's axis writes every number in one form, with the symbol's decimals and at least 2, and its ticks
+// are as fine as those can write. The tag and the legend have the same form.
+func TestAPanesAxisHasOneFormat(t *testing.T) {
+	for _, tc := range []struct {
+		symbol    string
+		whole     bool // the symbol's prices
+		most      float64
+		precision int
+		ticks     []string
+	}{
+		{"YAHOO:005930.KS", true, 700, 0, []string{"800.00", "400.00", "0.00", "−400.00", "−800.00"}},
+		{"YAHOO:005930.KS", true, 1, 0, []string{"1.00", "0.50", "0.00", "−0.50", "−1.00"}},
+		{"FX:EURUSD", false, 0.002, 0, []string{"0.00200", "0.00100", "0.00000", "−0.00100", "−0.00200"}},
+		{"FX:EURUSD", false, 80, 2, []string{"80.00", "40.00", "0.00", "−40.00", "−80.00"}},
+		{"BINANCE:BTCUSDT", false, 700, 0, []string{"800.00", "400.00", "0.00", "−400.00", "−800.00"}},
+	} {
+		bars := fixtureBars(t, 500)
+		for i := range bars {
+			if b := &bars[i]; tc.whole {
+				b.Open, b.High, b.Low, b.Close = math.Round(b.Open), math.Round(b.High), math.Round(b.Low), math.Round(b.Close)
+			}
+		}
+		c, frame := typeChart(Candles, bars)
+		c.SetSeries(&Data{Symbol: tc.symbol, Tf: "1h", Bars: bars})
+		wave := make([]float64, len(bars))
+		for i := range wave {
+			wave[i] = tc.most * math.Sin(float64(i)/9)
+		}
+		line := []Series{{Kind: LineSeries, Color: Dark.Up, Values: wave}}
+		c.SetStudies([]Study{{ID: "macd", Pane: 1, Precision: tc.precision, Series: line}})
+		frame()
+		f := &c.last
+		var ticks []string
+		for _, tk := range f.panes[0].ticks {
+			ticks = append(ticks, tk.Label)
+		}
+		if !slices.Equal(ticks, tc.ticks) {
+			t.Errorf("%s, up to %v: the axis has %q, want %q", tc.symbol, tc.most, ticks, tc.ticks)
+		}
+		_, decimals, _ := strings.Cut(tc.ticks[0], ".")
+		want := scale.FormatFixed(wave[f.hi], len(decimals))
+		if tags := c.paneTags(f, 0, nil); len(tags) != 1 || tags[0].label != want {
+			t.Errorf("%s, up to %v: the tags are %+v, want %s", tc.symbol, tc.most, tags, want)
+		}
+		if parts := c.studyParts(nil, &c.studies[0], f.hi, f.studyDecimals(1)); parts[len(parts)-1].text != want {
+			t.Errorf("%s, up to %v: the legend has %q, want %s", tc.symbol, tc.most, parts[len(parts)-1].text, want)
+		}
+	}
+}

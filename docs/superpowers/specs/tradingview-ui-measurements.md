@@ -1740,7 +1740,7 @@ The values can't be compared with TradingView's, whose bars are other bars. They
 
 | Part | TradingView | The chart | Why |
 |---|---|---|---|
-| Decimals | RSI 43.48 | 2 decimals for the RSI and the other scores and percentages (Ruling 1b-AD; only the RSI's measured, the others follow it, `indicators.Precision`); the symbol's precision for the rest. TradingView takes each built-in's own format, which may differ for some | a table of the desktop's, since TradeCraft's definitions have no format |
+| Decimals | RSI 43.48 | 2 decimals for the RSI and the other scores and percentages (Ruling 1b-AD; only the RSI's measured, the others follow it, `indicators.Precision`); the symbol's precision for the rest, and in a pane of its own at least 2, on the axis as in the legend (P). TradingView takes each built-in's own format, which may differ for some | a table of the desktop's, since TradeCraft's definitions have no format |
 | Inputs in the legend | "MACD 12 26 close 9" | "MACD 12 26 9 close": the source among the inputs in the order of TradeCraft's definition | the definitions' order, shared with the browser version |
 | Scale margins | about 10% of the pane above the highest value and 8.5% below the lowest, in both panes and at both heights (MACD's pane: 26 and 21 of 243, 34 and 29 of 343) | since PR 7 (Ruling 1b-AC, section 23.8) every pane has Settings › Canvas › Margins, 10% and 8% at the start; until then Lightweight Charts' 20% and 10% | 8% where the widget showed about 8.5%: the Settings dialog's own field says 8 |
 | RSI's lines | one line; its smoothing average is off until switched on | the RSI and its 14-bar average, with two values and two tags | TradeCraft's RSI has `maLength` 14 by default, as in the browser version |

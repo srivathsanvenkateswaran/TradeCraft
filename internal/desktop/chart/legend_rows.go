@@ -75,7 +75,7 @@ func (c *Chart) studyRows(gtx layout.Context, f *frame, pane, bar int, area imag
 	for k := range c.studies {
 		if s := &c.studies[k]; s.Pane == pane && c.hasRow(s) {
 			spec := rowSpec{
-				id: s.ID, parts: c.studyParts(buf[:0], s, bar, f.decimals), args: s.Args != "",
+				id: s.ID, parts: c.studyParts(buf[:0], s, bar, f.studyDecimals(pane)), args: s.Args != "",
 				hidden: s.Hidden, loading: s.Pending && !s.Hidden && s.Err == "",
 			}
 			c.legendRow(gtx, f, &spec, area, y+f.px(legendRowH*float64(n)))
