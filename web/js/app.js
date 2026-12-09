@@ -381,7 +381,7 @@ class App {
         this.toast("Click a drawing first to select it.");
       if (
         b.dataset.act === "clear" &&
-        confirm(`Remove the drawings on ${ticker(this.active.cfg.symbol)}? Locked and hidden ones stay.`)
+        confirm(`Remove the drawings on ${ticker(this.active.cfg.symbol)}? Locked and hidden ones stay, and so do any this version can't draw.`)
       )
         this.active.clearDrawings();
     };
