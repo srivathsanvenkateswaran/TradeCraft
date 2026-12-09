@@ -82,7 +82,8 @@ func (c *Chart) modeCursor(pricePane bool) pointer.Cursor {
 	return pointer.CursorCrosshair
 }
 
-// drawPointer draws the Dot or the Eraser at the pointer while it is over a pane and no tool is armed.
+// drawPointer draws the Dot or the Eraser at the pointer while it is over a pane and no tool is armed; the Dot
+// not over a drawing, where the drawing's pointer shows.
 func (c *Chart) drawPointer(gtx layout.Context, f *frame) {
 	c.pointerMode.drawn = image.Rectangle{}
 	if f.hover < 0 || !c.hovering || c.drawIn.tool != "" {
@@ -90,6 +91,9 @@ func (c *Chart) drawPointer(gtx layout.Context, f *frame) {
 	}
 	switch c.pointerMode.cursor {
 	case CursorDot:
+		if c.drawIn.hoverID != "" {
+			return // the drawing's pointer is shown there (modeCursor), and not the dot as well
+		}
 		r := float32(cursorDotRadius * f.ratio)
 		var p clip.Path
 		p.Begin(gtx.Ops)

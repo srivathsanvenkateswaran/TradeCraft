@@ -219,3 +219,19 @@ func TestHideStudies(t *testing.T) {
 		t.Errorf("shown again: %d panes", len(c.last.panes))
 	}
 }
+
+// Over a drawing the Dot gives way to the drawing's pointer, the hand: the two aren't shown together. Away
+// from it the dot is back.
+func TestTheDotGivesWayToADrawingsPointer(t *testing.T) {
+	m := selectMouse(t)
+	m.c.SetCursor(CursorDot)
+	x, y := m.onLine(0.5)
+	m.hover(x, y)
+	if got := m.r.Cursor(); got != pointer.CursorPointer || !m.c.pointerMode.drawn.Empty() {
+		t.Errorf("over the drawing the pointer is %v and the dot at %v", got, m.c.pointerMode.drawn)
+	}
+	m.hover(x, y+200)
+	if got := m.r.Cursor(); got != pointer.CursorNone || m.c.pointerMode.drawn.Empty() {
+		t.Errorf("away from it the pointer is %v and the dot at %v", got, m.c.pointerMode.drawn)
+	}
+}
