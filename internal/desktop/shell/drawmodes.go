@@ -284,15 +284,16 @@ func (s *Shell) removeItem() barItem {
 		arrow: func() { s.toggleBarMenu("remove", false, s.removeRows) }}
 }
 
-// keptByRemoveAll is what Remove leaves of a symbol's drawings, as today's browser version leaves it
+// keptByRemoveAll is what Remove leaves of a symbol's drawings (P), as today's browser version leaves it
 // (keptByRemoveAll in web/js/drawings.js): those the app doesn't show (a type it doesn't know, a drawing
 // hidden in the file), which the user can't see, and the locked ones unless "Always remove locked drawings"
-// is on, as TradingView's switch says.
-func keptByRemoveAll(list []state.Drawing, removeLocked bool) []state.Drawing {
+// is on, as TradingView's switch says. While Lock is on every drawing is locked, as it is for the Eraser
+// (lockAll).
+func keptByRemoveAll(list []state.Drawing, removeLocked, lockAll bool) []state.Drawing {
 	var kept []state.Drawing
 	for _, raw := range list {
 		d, ok := drawings.Decode(raw)
-		if !ok || d.Hidden() || d.Locked() && !removeLocked {
+		if !ok || d.Hidden() || (d.Locked() || lockAll) && !removeLocked {
 			kept = append(kept, raw)
 		}
 	}
@@ -305,16 +306,23 @@ func (s *Shell) removeLocked() (on bool) {
 	return on
 }
 
+// keptByRemove is keptByRemoveAll with the switch and Lock as the window has them.
+func (s *Shell) keptByRemove(list []state.Drawing) []state.Drawing {
+	var lockAll bool
+	s.prefs.view(func(p *Prefs) { lockAll = p.Draw.LockAll })
+	return keptByRemoveAll(list, s.removeLocked(), lockAll)
+}
+
 // removeAll removes the shown symbol's drawings, the pane's indicators, or both, in one update and one undo
-// entry.
+// entry. What it leaves of the drawings is (P) (keptByRemoveAll).
 func (s *Shell) removeAll(drawingsToo, indicatorsToo bool) {
-	sym, removeLocked := s.shown.Symbol, s.removeLocked()
+	sym := s.shown.Symbol
 	var changes []drawings.Change
 	var inds *removedIndicators
 	s.update(func(st *state.State) {
 		if drawingsToo {
 			list, _ := drawingsOf(st, sym)
-			after := keptByRemoveAll(list, removeLocked)
+			after := s.keptByRemove(list)
 			if changes = drawings.Diff(list, after); len(changes) > 0 {
 				if st.Drawings == nil {
 					st.Drawings = state.NewOrdered[[]state.Drawing]()
@@ -356,13 +364,13 @@ func counted(n int, one string) string {
 	return strconv.Itoa(n) + " " + one + "s"
 }
 
-// removeRows is the menu "Remove options" with live counts: what each row would remove, a line, and the
-// switch "Always remove locked drawings".
+// removeRows is the menu "Remove options" with live counts: what each row would remove (P, keptByRemoveAll),
+// a line, and the switch "Always remove locked drawings".
 func (s *Shell) removeRows() ([]kit.MenuItem, []barMenuRow) {
 	removeLocked := s.removeLocked()
 	var list []state.Drawing
 	s.cfg.State.View(func(st *state.State) { list, _ = drawingsOf(st, s.shown.Symbol) })
-	nd := len(list) - len(keptByRemoveAll(list, removeLocked))
+	nd := len(list) - len(s.keptByRemove(list))
 	ni := len(s.shown.Indicators)
 	d, i := counted(nd, "drawing"), counted(ni, "indicator")
 	return []kit.MenuItem{

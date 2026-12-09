@@ -611,3 +611,25 @@ func TestAStaleIndicatorsEntryIsDropped(t *testing.T) {
 		t.Errorf("the pane has %v", got)
 	}
 }
+
+// With Lock on, every drawing counts as locked, as for the Eraser: Remove takes none unless "Always remove
+// locked drawings" is on, and its menu counts none (P).
+func TestRemoveSparesEverythingWhileLocked(t *testing.T) {
+	ts, writes := drawShell(t)
+	ts.clickBar(t, "lock")
+	ts.clickBar(t, "remove")
+	if got := drawingIDs(ts.savedDrawings("BINANCE:BTCUSDT")); len(got) != 2 || *writes != 0 {
+		t.Errorf("with Lock on Remove left %v in %d writes, want A and B and no write", got, *writes)
+	}
+	ts.openStrip(t, "remove")
+	if got := ts.menuRows(); got[0] != "Remove 0 drawings" {
+		t.Errorf("with Lock on the menu says %q", got[0])
+	}
+	ts.pickRow(t, "remove", "Always remove locked drawings")
+	ts.closeBarMenu()
+	ts.w.Frame()
+	ts.clickBar(t, "remove")
+	if got := ts.savedDrawings("BINANCE:BTCUSDT"); len(got) != 0 {
+		t.Errorf("with the switch on Remove left %v", drawingIDs(got))
+	}
+}
