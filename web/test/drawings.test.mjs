@@ -158,3 +158,18 @@ test("a position is drawn to its target with the R:R of it", () => {
   assert.ok(texts.includes("Stop 90 (10.00%)"), texts.join(" | "));
   assert.ok(texts.includes("Entry 100  R:R 3.0"), texts.join(" | "));
 });
+
+test("hitTest skips a drawing with too few points", () => {
+  const one = [{ time: 100, price: 100 }];
+  for (const type of ["long", "short", "rect", "fib", "measure"]) {
+    for (const points of [one, []]) {
+      const l = layer([{ id: "x", type, points }, trend()]);
+      assert.equal(l.hitTest(200, 100)?.id, "t", `${type} with ${points.length} points`);
+      assert.equal(l.hitTest(100, 100)?.id, "t", `${type} with ${points.length} points, on its point`);
+    }
+  }
+  // A one-point type without its point, or a drawing without points, is skipped too.
+  for (const d of [{ id: "h", type: "hline", points: [] }, { id: "n", type: "rect" }]) {
+    assert.equal(layer([d, trend()]).hitTest(200, 100)?.id, "t", d.type);
+  }
+});

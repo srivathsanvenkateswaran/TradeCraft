@@ -94,6 +94,8 @@ export function isShown(d) {
 }
 
 const isPosition = (d) => d.type === "long" || d.type === "short";
+// The types hitTest takes as a box between their first two points.
+const BOXES = ["rect", "fib", "measure", "long", "short"];
 
 /**
  * A long or short position's prices. points[0] is the entry and points[1]'s price the stop; the target is
@@ -436,6 +438,9 @@ export class DrawingLayer {
     };
     for (const d of this.items) {
       if (!isShown(d)) continue;
+      // A box needs two points and every other type one; with fewer the branches below would throw.
+      const need = BOXES.includes(d.type) ? 2 : 1;
+      if (!Array.isArray(d.points) || d.points.length < need) continue;
       const pts = d.points.map((p) => ({
         x: this.x(p.time),
         y: this.y(p.price),
@@ -452,7 +457,7 @@ export class DrawingLayer {
           x >= a.x - 4 && x <= a.x + 120 && Math.abs(y - a.y) < 12
             ? 0
             : Infinity;
-      else if (["rect", "fib", "measure", "long", "short"].includes(d.type)) {
+      else if (BOXES.includes(d.type)) {
         const inside =
           x >= Math.min(a.x, b.x) - 4 &&
           x <= Math.max(a.x, b.x, a.x + 40) + 4 &&
