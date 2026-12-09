@@ -268,6 +268,7 @@ func TestYahooBeforeOnDays(t *testing.T) {
 	}
 }
 
+// Bars within the day go only as far back as Yahoo keeps them.
 func TestYahooBeforeOnMinutesPastItsDepth(t *testing.T) {
 	now := time.Now().Unix()
 	for _, tc := range []struct {
@@ -285,8 +286,10 @@ func TestYahooBeforeOnMinutesPastItsDepth(t *testing.T) {
 		ch, err := CandlesBefore(context.Background(), "YAHOO:^FTSE", tc.tf, end, 300)
 		urls := requestsTo("query1.finance.yahoo.com")
 		if !tc.depth {
-			if !errors.Is(err, ErrNoHistory) || len(urls) != 0 {
-				t.Errorf("%s ending %d days ago: %v after %d requests, want ErrNoHistory without asking", tc.tf, tc.ago/day, err, len(urls))
+			// Past Yahoo's depth it has nothing older: no bars and Reached, without asking.
+			if err != nil || len(ch.Candles) != 0 || !ch.Reached || len(urls) != 0 {
+				t.Errorf("%s ending %d days ago: %d bars, reached %v, %v after %d requests; want none and reached without asking",
+					tc.tf, tc.ago/day, len(ch.Candles), ch.Reached, err, len(urls))
 			}
 			continue
 		}
@@ -551,4 +554,224 @@ func TestCSVBefore(t *testing.T) {
 	if len(ch.Candles) != 30 || !ch.Reached {
 		t.Errorf("30 days after the first bar: %d bars, reached %v", len(ch.Candles), ch.Reached)
 	}
+}
+
+// An older page comes from the symbol's own source, never from a stand-in for another instrument: with
+// Binance down, Coinbase's BTC-USD would be spliced into a BTCUSDT chart with other prices and volume.
+func TestAnOlderPageIsntAStandIns(t *testing.T) {
+	freshBinance(t)
+	resetState()
+	coinbase := coinbaseWindows(1437350400, day, nil)
+	setHandler(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host == "api.exchange.coinbase.com" {
+			return coinbase(r)
+		}
+		return status(r, 500, "down"), nil
+	})
+	ch, err := CandlesBefore(context.Background(), "BINANCE:BTCUSDT", "1D", 1600041600, 100)
+	if err == nil {
+		t.Errorf("with Binance down: %d bars from %s, want an error", len(ch.Candles), ch.Provider)
+	}
+	if urls := requestsTo("api.exchange.coinbase.com"); len(urls) != 0 {
+		t.Errorf("asked Coinbase: %v", urls)
+	}
+	// A symbol whose sources are all stand-ins keeps the first, which is what serves its charts: spot gold
+	// from Yahoo's gold futures, not PAXG.
+	resetState()
+	setHandler(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host == "query1.finance.yahoo.com" {
+			return yahooChartAnswer(473385600, day)(r)
+		}
+		return status(r, 500, "down"), nil
+	})
+	ch = before(t, "FX:XAUUSD", "1D", 1600041600, 100)
+	if ch.Provider != "Yahoo" || len(ch.Candles) != 100 {
+		t.Errorf("gold: %d bars from %s, want Yahoo's", len(ch.Candles), ch.Provider)
+	}
+	resetState()
+	setHandler(func(r *http.Request) (*http.Response, error) { return status(r, 500, "down"), nil })
+	if _, err := CandlesBefore(context.Background(), "FX:XAUUSD", "1D", 1600041600, 100); err == nil {
+		t.Error("gold with Yahoo down: no error")
+	}
+	for _, c := range callList() {
+		if c.host != "query1.finance.yahoo.com" {
+			t.Errorf("asked %s", c.url)
+		}
+	}
+}
+
+// "No older bars" is an empty answer with Reached from every source, never an error that a caller asks
+// again after: Coinbase before a product's listing, Yahoo serving gold or a CME future before its first
+// trade, Alpaca before 2016 and OANDA before 2005.
+func TestNoOlderBarsIsEmptyAndReached(t *testing.T) {
+	check := func(name string, ch series.Chart, err error) {
+		t.Helper()
+		if err != nil || len(ch.Candles) != 0 || !ch.Reached {
+			t.Errorf("%s: %d bars, reached %v, %v; want none and reached", name, len(ch.Candles), ch.Reached, err)
+		}
+	}
+	ctx := context.Background()
+	born := int64(1437350400)
+
+	resetState()
+	setHandler(coinbaseWindows(born, hour, nil))
+	ch, err := CandlesBefore(ctx, "COINBASE:BTC-USD", "1h", born-30*day, 300)
+	check("Coinbase on hours before its listing", ch, err)
+
+	for _, s := range []string{"FX:XAUUSD", "CME:NQ1!"} {
+		resetState()
+		setHandler(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Host == "query1.finance.yahoo.com" {
+				return yahooChartAnswer(born, day)(r)
+			}
+			return status(r, 500, "down"), nil
+		})
+		ch, err = CandlesBefore(ctx, s, "1D", born-300*day, 100)
+		check(s+" before Yahoo's first trade", ch, err)
+	}
+
+	resetState()
+	feedKeysFile(t, "alpaca", "oanda")
+	setHandler(func(r *http.Request) (*http.Response, error) { return status(r, 500, "down"), nil })
+	ch, err = CandlesBefore(ctx, "US:AAPL", "5m", 1420070400, 300) // 1 Jan 2015
+	check("Alpaca before 2016", ch, err)
+	ch, err = CandlesBefore(ctx, "OANDA:EUR_USD", "1D", 1072915200, 300) // 1 Jan 2004
+	check("OANDA before 2005", ch, err)
+	if calls := callList(); len(calls) != 0 {
+		t.Errorf("asked %s for what it can't have", calls[0].url)
+	}
+}
+
+// A key provider that sends fewer bars than asked for, from its first day, has reached it.
+func TestKeyProvidersReachTheirFirstBar(t *testing.T) {
+	resetState()
+	feedKeysFile(t, "alpaca", "oanda")
+	floor := int64(1451606400) // 1 Jan 2016, Alpaca's
+	setHandler(func(r *http.Request) (*http.Response, error) {
+		q := r.URL.Query()
+		switch r.URL.Host {
+		case "data.alpaca.markets":
+			var bars []map[string]any
+			for at := floor; at < floor+10*day; at += day {
+				bars = append(bars, map[string]any{"t": time.Unix(at, 0).UTC().Format(time.RFC3339), "o": 1, "h": 2, "l": 0.5, "c": 1.5, "v": 10})
+			}
+			return jsonResp(r, 200, map[string]any{"bars": map[string]any{q.Get("symbols"): bars}}), nil
+		case "api-fxpractice.oanda.com":
+			var rows []map[string]any
+			for at := int64(1104537600); at < 1104537600+10*day; at += day { // from 1 Jan 2005
+				rows = append(rows, map[string]any{"time": time.Unix(at, 0).UTC().Format(time.RFC3339Nano), "volume": 5,
+					"mid": map[string]string{"o": "1", "h": "2", "l": "0.5", "c": "1.5"}})
+			}
+			return jsonResp(r, 200, map[string]any{"candles": rows}), nil
+		}
+		return status(r, 500, "down"), nil
+	})
+	ch := before(t, "US:AAPL", "1D", floor+10*day, 300)
+	if len(ch.Candles) != 10 || !ch.Reached {
+		t.Errorf("Alpaca: %d bars, reached %v", len(ch.Candles), ch.Reached)
+	}
+	ch = before(t, "OANDA:EUR_USD", "1D", 1104537600+10*day, 300)
+	if len(ch.Candles) != 10 || !ch.Reached {
+		t.Errorf("OANDA: %d bars, reached %v", len(ch.Candles), ch.Reached)
+	}
+}
+
+// yahooSession answers Yahoo's chart with 1m bars of a stock: 14:30 to 21:00 UTC, Monday to Friday.
+func yahooSession(r *http.Request) (*http.Response, error) {
+	q := r.URL.Query()
+	p1, _ := strconv.ParseInt(q.Get("period1"), 10, 64)
+	p2, _ := strconv.ParseInt(q.Get("period2"), 10, 64)
+	ts := []int64{}
+	px := []float64{}
+	for at := (p1 + 59) / 60 * 60; at < p2; at += 60 {
+		wd := time.Unix(at, 0).UTC().Weekday()
+		if s := at % day; wd != time.Saturday && wd != time.Sunday && s >= 52200 && s < 75600 {
+			ts = append(ts, at)
+			px = append(px, 1.5)
+		}
+	}
+	quote := map[string]any{"open": px, "high": px, "low": px, "close": px, "volume": px}
+	res := map[string]any{"meta": map[string]any{"gmtoffset": 0}, "timestamp": ts, "indicators": map[string]any{"quote": []any{quote}}}
+	return jsonResp(r, 200, map[string]any{"chart": map[string]any{"result": []any{res}, "error": nil}}), nil
+}
+
+// 1m bars come 7 days a request, Yahoo's most is 8: 5,000 of a stock's take three weeks, asked one week after
+// another, each ending where the one after it began.
+func TestYahooBeforeOnMinutesPagesByWeek(t *testing.T) {
+	resetState()
+	setHandler(yahooSession)
+	end := (time.Now().Unix() - 2*day) / hour * hour
+	ch := before(t, "YAHOO:AAPL", "1m", end, 5000)
+	checkBefore(t, ch.Candles, end, 5000)
+	if ch.Reached {
+		t.Error("reached within Yahoo's 30 days")
+	}
+	urls := requestsTo("query1.finance.yahoo.com")
+	if len(urls) != 3 {
+		t.Fatalf("%d requests, want 3", len(urls))
+	}
+	next := end
+	for _, u := range urls {
+		p1, _ := strconv.ParseInt(query(t, u, "period1"), 10, 64)
+		p2, _ := strconv.ParseInt(query(t, u, "period2"), 10, 64)
+		if p2 != next || p2-p1 != 7*day {
+			t.Errorf("window %d to %d, want 7 days that end at %d", p1, p2, next)
+		}
+		next = p1
+	}
+}
+
+// At Yahoo's 30 days of 1m bars the answer is what there is, with Reached.
+func TestYahooMinutesStopAtThirtyDays(t *testing.T) {
+	resetState()
+	setHandler(yahooSession)
+	now := time.Now().Unix()
+	end := (now - 25*day) / hour * hour
+	ch := before(t, "YAHOO:AAPL", "1m", end, 5000)
+	if len(ch.Candles) == 0 || len(ch.Candles) >= 5000 || !ch.Reached {
+		t.Errorf("%d bars, reached %v; want fewer than 5,000 and reached", len(ch.Candles), ch.Reached)
+	}
+	checkBefore(t, ch.Candles, end, len(ch.Candles))
+	for _, u := range requestsTo("query1.finance.yahoo.com") {
+		if p1, _ := strconv.ParseInt(query(t, u, "period1"), 10, 64); p1 < now-30*day {
+			t.Errorf("asked from %d days ago", (now-p1)/day)
+		}
+	}
+}
+
+// Only Yahoo's "Data doesn't exist" is a window before the first trade: another 400, for a symbol it doesn't
+// know, is an error.
+func TestYahoosOther400IsAnError(t *testing.T) {
+	resetState()
+	setHandler(func(r *http.Request) (*http.Response, error) {
+		return jsonResp(r, 400, map[string]any{"chart": map[string]any{"result": nil, "error": map[string]any{
+			"code": "Bad Request", "description": "Invalid input - symbol NOPE.XX isn't valid"}}}), nil
+	})
+	ch, err := CandlesBefore(context.Background(), "YAHOO:NOPE.XX", "1D", 1600041600, 100)
+	if err == nil {
+		t.Errorf("%d bars, reached %v, want an error", len(ch.Candles), ch.Reached)
+	}
+}
+
+// An exchange east of UTC stamps a day's bar the evening before in UTC (Sydney's at 23:00), which is before
+// period2 yet the bar of the end's own date. It is left out before the last limit are taken, so the page is
+// still limit bars.
+func TestAnEasternDayIsntOneShort(t *testing.T) {
+	resetState()
+	setHandler(func(r *http.Request) (*http.Response, error) {
+		q := r.URL.Query()
+		p1, _ := strconv.ParseInt(q.Get("period1"), 10, 64)
+		p2, _ := strconv.ParseInt(q.Get("period2"), 10, 64)
+		ts, px := []int64{}, []float64{}
+		for d := p1/day + 1; d*day-hour < p2; d++ {
+			ts = append(ts, d*day-hour)
+			px = append(px, 1.5)
+		}
+		quote := map[string]any{"open": px, "high": px, "low": px, "close": px, "volume": px}
+		res := map[string]any{"meta": map[string]any{"gmtoffset": 39600}, "timestamp": ts, "indicators": map[string]any{"quote": []any{quote}}}
+		return jsonResp(r, 200, map[string]any{"chart": map[string]any{"result": []any{res}, "error": nil}}), nil
+	})
+	end := int64(1600041600)
+	ch := before(t, "YAHOO:BHP.AX", "1D", end, 10)
+	checkBefore(t, ch.Candles, end, 10)
 }

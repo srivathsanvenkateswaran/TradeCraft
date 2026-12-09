@@ -26,7 +26,9 @@ type Data interface {
 	// CandlesBefore is up to limit bars of symbol on tf that opened before end (UTC seconds), the latest
 	// last, for replay and compare. The chart's Reached is true when its source ran out before limit: no bars
 	// and Reached is an end before the symbol's first bar. ErrNoHistory when its sources can't give older
-	// bars (Kraken, BloFin, Nasdaq, Deriv): then there is only what a load brings.
+	// bars (Kraken, BloFin, Nasdaq, Deriv): then there is only what a load brings. A bar that opened before
+	// end comes whole, with the high, low and close it had after end too, so end is the open time of the
+	// first bar the caller holds, never a time inside a bar.
 	CandlesBefore(ctx context.Context, symbol, tf string, end int64, limit int) (series.Chart, error)
 	// Search is the symbols that match q, best first.
 	Search(ctx context.Context, q string) ([]Symbol, error)

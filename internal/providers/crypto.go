@@ -450,6 +450,8 @@ func coinbaseCandles(ctx context.Context, product, tf string, limit int, before 
 				quiet++
 				end = start
 				continue
+			} else if before > 0 {
+				ranOut(ctx) // more windows without a trade than a quiet spell has: before the listing
 			}
 			break
 		}

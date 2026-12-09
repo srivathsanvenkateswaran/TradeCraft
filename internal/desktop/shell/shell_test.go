@@ -123,8 +123,11 @@ func (f *fakeData) CandlesBefore(ctx context.Context, symbol, tf string, end int
 	f.mu.Lock()
 	f.befores = append(f.befores, beforeCall{symbol, tf, end, limit})
 	bars, ok := f.history[symbol]
-	older := f.older
+	older, provider := f.older, f.provider
 	f.mu.Unlock()
+	if provider == "" {
+		provider = "Test"
+	}
 	if older != nil {
 		return older(ctx, symbol, tf, end, limit)
 	}
@@ -133,7 +136,7 @@ func (f *fakeData) CandlesBefore(ctx context.Context, symbol, tf string, end int
 	}
 	i, _ := slices.BinarySearchFunc(bars, end, func(c series.Candle, t int64) int { return cmp.Compare(c.Time, t) })
 	n := min(limit, i)
-	return series.Chart{Symbol: symbol, Tf: tf, Provider: "Test", Candles: slices.Clone(bars[i-n : i]), Reached: n == i}, nil
+	return series.Chart{Symbol: symbol, Tf: tf, Provider: provider, Candles: slices.Clone(bars[i-n : i]), Reached: n == i}, nil
 }
 
 // beforeCalls is what CandlesBefore was asked for so far.

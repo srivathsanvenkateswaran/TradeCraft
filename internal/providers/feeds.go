@@ -345,6 +345,13 @@ func alpacaCandles(ctx context.Context, k *alpacaKey, ticker, tf string, limit i
 	if feed == "" {
 		feed = "iex"
 	}
+	// Alpaca's bars start in 2016: before that, and from a window that starts there, it has run out.
+	floor := time.Date(2016, 1, 1, 0, 0, 0, 0, time.UTC)
+	if end > 0 && end <= floor.Unix() {
+		ranOut(ctx)
+		return nil, nil
+	}
+	atFloor := end > 0 && startFor(base, want, floor, endOr(end)) == floor.Format("2006-01-02")
 	var out []series.Candle
 	token := ""
 	for page := 0; page < 12 && len(out) < want; page++ {
@@ -389,6 +396,9 @@ func alpacaCandles(ctx context.Context, k *alpacaKey, ticker, tf string, limit i
 		}
 		token = j.NextPageToken
 		if token == "" {
+			if atFloor {
+				ranOut(ctx)
+			}
 			break
 		}
 	}
@@ -607,6 +617,9 @@ func futuresChain(ctx context.Context, root, tf string, limit int) []link {
 var oandaTF = map[string]string{"1m": "M1", "5m": "M5", "15m": "M15", "30m": "M30", "1h": "H1", "4h": "H4", "1D": "D"}
 var oandaOrder = []string{"1m", "5m", "15m", "30m", "1h", "4h", "1D"}
 
+// oandaFloor is 1 Jan 2005, where OANDA's history starts.
+const oandaFloor = 1104537600
+
 // oandaCandles is up to limit bars of instrument on tf; with end (UTC seconds, 0 for none), the bars that
 // opened before it.
 func oandaCandles(ctx context.Context, instrument, tf string, limit int, end int64) ([]series.Candle, error) {
@@ -619,10 +632,15 @@ func oandaCandles(ctx context.Context, instrument, tf string, limit int, end int
 		return nil, fmt.Errorf("OANDA can't build a %s chart", tf)
 	}
 	ratio := ratioFor(tf, base)
+	if end > 0 && end <= oandaFloor {
+		ranOut(ctx)
+		return nil, nil
+	}
+	count := min(limit*ratio+ratio, 5000) // OANDA's most per request
 	q := url.Values{}
 	q.Set("price", "M")
 	q.Set("granularity", oandaTF[base])
-	q.Set("count", strconv.Itoa(min(limit*ratio+ratio, 5000))) // OANDA's most per request
+	q.Set("count", strconv.Itoa(count))
 	if end > 0 {
 		q.Set("to", time.Unix(end-1, 0).UTC().Format(time.RFC3339)) // a second before, whether OANDA's to takes a bar at it or not
 	}
@@ -646,6 +664,9 @@ func oandaCandles(ctx context.Context, instrument, tf string, limit int, end int
 	if err := getFeed(ctx, "OANDA", oandaHost(k)+"/v3/instruments/"+encodeURIComponent(instrument)+"/candles?"+q.Encode(),
 		map[string]string{"Authorization": "Bearer " + k.Token}, &j); err != nil {
 		return nil, err
+	}
+	if end > 0 && len(j.Candles) < count {
+		ranOut(ctx) // fewer than asked for before the end: OANDA has no older ones
 	}
 	out := make([]series.Candle, 0, len(j.Candles))
 	for _, c := range j.Candles {

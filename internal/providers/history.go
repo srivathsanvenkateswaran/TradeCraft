@@ -6,7 +6,6 @@ import (
 	"slices"
 	"time"
 
-	"tradecraft/internal/imports"
 	"tradecraft/internal/series"
 )
 
@@ -17,7 +16,8 @@ import (
 var ErrNoHistory = errors.New("this data source can't give older bars")
 
 // CandlesBefore is up to limit bars of rawSymbol on tf that opened before end (UTC seconds), the latest
-// last, from the first source in GetCandles' order that takes an end time: Binance spot and futures, Bybit,
+// last, from the symbol's own sources in GetCandles' order that take an end time, never from a stand-in for
+// another instrument (see historyChain): Binance spot and futures, Bybit,
 // Coinbase, Yahoo within the depth it keeps, the user's Alpaca and OANDA keys, and CSV imports, which are
 // sliced. Kraken, BloFin, Nasdaq, Deriv and Polygon (Massive) don't: Polygon's free plan allows 5 requests
 // a minute, which pages of replay would use up, so it never serves an interactive load. A symbol with none
@@ -25,8 +25,8 @@ var ErrNoHistory = errors.New("this data source can't give older bars")
 // is true when the source ran out before limit, so that an empty chart with Reached is an end before the
 // symbol's first bar.
 //
-// Like LoadCandles it stops the upstream requests when ctx ends; the server passes a context without a
-// cancel, as GetCandles does, so that a page that goes away doesn't fail a fetch others share.
+// Like LoadCandles it stops the upstream requests when ctx ends, and fetches again when a fetch it shared
+// with another caller ended by that caller's cancel. The server passes the request's context.
 func CandlesBefore(ctx context.Context, rawSymbol, tf string, end int64, limit int) (series.Chart, error) {
 	if now := time.Now().Unix(); end <= 0 || end > now {
 		end = now
@@ -42,17 +42,6 @@ func CandlesBefore(ctx context.Context, rawSymbol, tf string, end int64, limit i
 		}
 		return ch, err
 	}
-}
-
-// csvBefore is an import's bars of tf before end: all of them are on this computer.
-func csvBefore(name, tf string, end int64, limit int) (series.Chart, error) {
-	ch, err := imports.CSVCandles(name, tf, 0)
-	if err != nil {
-		return series.Chart{}, err
-	}
-	all := ch.Candles[:barsBefore(ch.Candles, end)]
-	ch.Candles, ch.Reached = last(all, clampLimit(limit)), len(all) <= clampLimit(limit)
-	return ch, nil
 }
 
 // barsBefore is how many of bars, ascending, opened before end.

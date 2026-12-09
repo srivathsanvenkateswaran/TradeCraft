@@ -58,20 +58,20 @@ type chainResult struct {
 	fallbacks []string
 }
 
-// tryChain asks the sources in order until one answers with bars. emptyOK, when set, is asked about a
-// source that answered without bars: true takes the empty answer (bars before a time that are before the
-// first). A chain whose every source said ErrNoHistory says it too.
-func tryChain(chain []link, emptyOK func() bool) (chainResult, error) {
+// tryChain asks the sources in order until one answers with bars. emptyOK, when set, is asked about the
+// i-th source when it answered without bars: true takes the empty answer (bars before a time that are before
+// the first). A chain whose every source said ErrNoHistory says it too.
+func tryChain(chain []link, emptyOK func(i int) bool) (chainResult, error) {
 	var errs []string
 	noHistory := len(chain) > 0
-	for _, l := range chain {
+	for i, l := range chain {
 		candles, err := l.fn()
 		if err != nil && isCancel(err) {
 			return chainResult{}, err // the caller gave up; don't try the next source
 		}
 		noHistory = noHistory && errors.Is(err, ErrNoHistory)
 		if err == nil {
-			if len(candles) > 0 || emptyOK != nil && emptyOK() {
+			if len(candles) > 0 || emptyOK != nil && emptyOK(i) {
 				return chainResult{candles, l.name, errs}, nil
 			}
 			errs = append(errs, l.name+": no data")
@@ -282,7 +282,7 @@ func getCandles(ctx context.Context, rawSymbol, tf string, limit int, end int64)
 	// Your own imported bars (data/imports/<NAME>.csv).
 	if s.Exchange == "CSV" {
 		if end > 0 {
-			return csvBefore(s.Ticker, tf, end, limit)
+			return imports.CSVCandlesBefore(s.Ticker, tf, end, clampLimit(limit))
 		}
 		return imports.CSVCandles(s.Ticker, tf, limit)
 	}
@@ -302,7 +302,11 @@ func getCandles(ctx context.Context, rawSymbol, tf string, limit int, end int64)
 	}
 	key := "candles:" + s.ID + ":" + tf + ":" + strconv.Itoa(limit)
 	if end > 0 {
-		key += ":before:" + strconv.FormatInt(end, 10)
+		// A page before a time is seldom asked for twice: callers asking at once share it, and it isn't kept,
+		// where it would push the charts' loads out of the cache.
+		return httpx.Joined(httpx.Shared, key+":before:"+strconv.FormatInt(end, 10), func() (series.Chart, error) {
+			return loadCandles(ctx, s, tf, limit, end)
+		})
 	}
 	return cached(key, ttlFor(tf), func() (series.Chart, error) {
 		return loadCandles(ctx, s, tf, limit, end)
@@ -393,15 +397,16 @@ func loadCandles(ctx context.Context, s Symbol, tf string, limit int, end int64)
 		add("Yahoo", func() ([]series.Candle, error) { return yahooCandles(ctx, t, tf, limit, false, end) })
 	}
 	if end > 0 {
-		chain = slices.DeleteFunc(chain, func(l link) bool { return l.noEnd })
+		chain = historyChain(chain)
 		if len(chain) == 0 {
 			return series.Chart{}, ErrNoHistory
 		}
 	}
 	// What a source that failed said of its depth isn't the serving source's, and a stand-in's says
-	// nothing of the asked symbol.
+	// nothing of the asked symbol, unless it is the one source asked for bars before a time (historyChain):
+	// then it is what serves the symbol's charts.
 	for i := range chain {
-		fn, standIn := chain[i].fn, chain[i].standIn
+		fn, standIn := chain[i].fn, chain[i].standIn && end == 0
 		chain[i].fn = func() ([]series.Candle, error) {
 			depth.ranOut = false
 			bars, err := fn()
@@ -411,10 +416,17 @@ func loadCandles(ctx context.Context, s Symbol, tf string, limit int, end int64)
 			return bars, err
 		}
 	}
-	var emptyOK func() bool
+	var emptyOK func(int) bool
 	if end > 0 {
-		// Nothing before end, from the source that says it ran out: before the first bar.
-		emptyOK = func() bool { return depth.ranOut }
+		// Nothing before end from the chart's first source, or from one that says it ran out: the end is
+		// before the first bar, which a caller is told with Reached rather than an error it would ask again
+		// after.
+		emptyOK = func(i int) bool {
+			if i == 0 {
+				depth.ranOut = true
+			}
+			return depth.ranOut
+		}
 	}
 	res, err := tryChain(chain, emptyOK)
 	if err != nil {
@@ -470,6 +482,19 @@ func loadCandles(ctx context.Context, s Symbol, tf string, limit int, end int64)
 	// The first bar is among the bars when the source ran out and none were cut off for the limit.
 	reached := depth.ranOut && len(res.candles) < limit
 	return series.Chart{Symbol: s.ID, Tf: tf, Provider: res.provider, Candles: res.candles, Notes: notes, Reached: reached}, nil
+}
+
+// historyChain is the sources of chain that are asked for bars before a time: those that take an end time,
+// and of them the symbol's own, never a stand-in for another instrument, whose bars would join the chart's
+// with other prices and volume (Coinbase's BTC-USD for Binance's BTCUSDT). A symbol whose sources are all
+// stand-ins (spot gold and silver, CME futures) keeps the first of them, which is what serves its charts.
+func historyChain(chain []link) []link {
+	chain = slices.DeleteFunc(chain, func(l link) bool { return l.noEnd })
+	own := slices.DeleteFunc(slices.Clone(chain), func(l link) bool { return l.standIn })
+	if len(own) == 0 && len(chain) > 0 {
+		return chain[:1]
+	}
+	return own
 }
 
 // metalToken is METALS[t].token in a template string: "undefined" for silver, as in the Node app.
