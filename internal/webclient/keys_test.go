@@ -68,10 +68,12 @@ func TestForward(t *testing.T) {
 		{"shift alt R on Windows", Key{Key: "R", Code: "KeyR", Alt: true, Shift: true}, "r", true, true},
 		{"shift option T, which isn't the app's", Key{Key: "ˇ", Code: "KeyT", Alt: true, Shift: true}, "", false, false},
 		{"backspace, which removes the selected drawing", Key{Key: "Backspace", Code: "Backspace"}, "Backspace", true, true},
-		// The app's are L, P, I, R, G, the tools' T, H, J, V and C, and the others are the browser's.
+		// The app's are L, P, I, R, G, the tools' T, F, H, J, V and C, and the others are the browser's.
 		{"alt 1, a tab in Chrome on Linux", Key{Key: "1", Code: "Digit1", Alt: true}, "", false, false},
 		{"alt D, the address bar on Windows", Key{Key: "d", Code: "KeyD", Alt: true}, "", false, false},
-		{"alt F, the menu on Windows", Key{Key: "f", Code: "KeyF", Alt: true}, "", false, false},
+		// Alt+F is Chrome's menu on Windows, and arms Fib retracement on TradingView's page (25.1), as here.
+		{"alt F, which arms Fib retracement", Key{Key: "f", Code: "KeyF", Alt: true}, "f", true, true},
+		{"option F on a Mac", Key{Key: "ƒ", Code: "KeyF", Alt: true}, "f", true, true},
 		{"option W", Key{Key: "∑", Code: "KeyW", Alt: true}, "", false, false},
 		{"alt shift I, Chrome's feedback", Key{Key: "I", Code: "KeyI", Alt: true, Shift: true}, "", false, false},
 		{"alt L with a Cyrillic letter", Key{Key: "д", Code: "KeyL", Alt: true}, "l", true, true},

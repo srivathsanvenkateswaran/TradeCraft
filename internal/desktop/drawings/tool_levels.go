@@ -1,6 +1,12 @@
 package drawings
 
-import "tradecraft/internal/state"
+import (
+	"image/color"
+	"slices"
+	"strconv"
+
+	"tradecraft/internal/state"
+)
 
 // The tools that are several lines between their anchors (measurements 25.4): the Parallel channel, two
 // parallel lines with a dashed middle line and a fill between them, and the Fib retracement, a line per level
@@ -8,6 +14,7 @@ import "tradecraft/internal/state"
 
 func init() {
 	Register("channel", channelBehaviour)
+	Register("fib", fibBehaviour)
 }
 
 // channelLines is a channel on screen: its first two points a and b, and off, how far the second line is
@@ -165,12 +172,23 @@ func setChannel(d *Drawing, sp Space, a, b Point, off float64) {
 //
 //   - "offset": a Parallel channel's price offset, the second line's price less the first's at the second
 //     point's bar (25.4), a float64.
+//   - "style.levels.*.color": a Fib retracement's colour button (30.4). It reads as the colours of the levels
+//     that are on, in their order, a []color.NRGBA for the button's gradient; a color.NRGBA written to it
+//     becomes every level's colour, those that are off too, and the diagonal's (`color`).
 
 // KeyValue is the value of key for d, and false for a key this file doesn't have.
 func KeyValue(d *Drawing, key string) (any, bool) {
 	switch {
 	case key == "offset" && d.Info != nil && d.Info.ID == "channel" && len(d.Points) >= 3:
 		return channelOffset(d.Points), true
+	case key == "style.levels.*.color":
+		var out []color.NRGBA
+		for _, l := range d.Style().Levels {
+			if l.Visible {
+				out = append(out, l.Color)
+			}
+		}
+		return out, true
 	}
 	return nil, false
 }
@@ -193,8 +211,49 @@ func SetKey(raw *state.Drawing, key string, v any) bool {
 		}
 		raw.Points = d.Raw.Points
 		return true
+	case key == "style.levels.*.color":
+		c, ok := v.(color.NRGBA)
+		if !ok {
+			return false
+		}
+		text := FormatColor(c)
+		levels := savedLevels(raw)
+		for i := range levels {
+			levels[i].Color = new(text)
+		}
+		raw.Color = new(text)
+		return true
 	}
 	return false
+}
+
+// savedLevels gives raw a style of its own with a list of levels of its own, the default list when it had
+// none, and is that list, whose levels share nothing with what raw had but their Extra, which a write
+// doesn't change.
+func savedLevels(raw *state.Drawing) []state.FibLevel {
+	st := state.Style{}
+	if raw.Style != nil {
+		st = *raw.Style
+	}
+	if st.Levels == nil {
+		for _, l := range DefaultFibLevels() {
+			st.Levels = append(st.Levels, state.FibLevel{Value: new(l.Value), Color: new(FormatColor(l.Color)), Visible: new(l.Visible)})
+		}
+	} else {
+		st.Levels = slices.Clone(st.Levels)
+		for i, l := range st.Levels {
+			st.Levels[i] = state.FibLevel{Value: clonePtr(l.Value), Color: clonePtr(l.Color), Visible: clonePtr(l.Visible), Extra: l.Extra}
+		}
+	}
+	raw.Style = &st
+	return st.Levels
+}
+
+func clonePtr[T any](p *T) *T {
+	if p == nil {
+		return nil
+	}
+	return new(*p)
 }
 
 // channelOffset is the price offset of a channel with the points p: the third point's price less the first
@@ -209,4 +268,120 @@ func channelOffset(p []Point) float64 {
 		dt = 1
 	}
 	return c.Price - (a.Price + (b.Price-a.Price)*(c.Time-a.Time)/dt)
+}
+
+// fibGrey is the Fib retracement's diagonal and its levels 0 and 1 (25.4).
+var fibGrey = color.NRGBA{0x80, 0x80, 0x80, 0xff}
+
+// fibLevels is TradingView's list of levels in its dialog's order (25.4): the eleven that are on, then the
+// thirteen that are off, each with its colour (30.4).
+var fibLevels = []struct {
+	v   float64
+	col uint32
+	on  bool
+}{
+	{0, 0x808080, true}, {0.236, 0xf23645, true}, {0.382, 0xff9800, true}, {0.5, 0x4caf50, true},
+	{0.618, 0x089981, true}, {0.786, 0x00bcd4, true}, {1, 0x808080, true}, {1.618, 0x2962ff, true},
+	{2.618, 0xf23645, true}, {3.618, 0x9c27b0, true}, {4.236, 0xe91e63, true},
+	{1.272, 0xff9800, false}, {1.414, 0xf23645, false}, {2.272, 0xff9800, false}, {2.414, 0x4caf50, false},
+	{2, 0x089981, false}, {3, 0x00bcd4, false}, {3.272, 0x808080, false}, {3.414, 0x2962ff, false},
+	{4, 0xf23645, false}, {4.272, 0x9c27b0, false}, {4.414, 0xe91e63, false}, {4.618, 0xff9800, false},
+	{4.764, 0x089981, false},
+}
+
+// DefaultFibLevels is TradingView's 24 levels, eleven of them on, in a new list.
+func DefaultFibLevels() []Level {
+	out := make([]Level, len(fibLevels))
+	for i, l := range fibLevels {
+		out[i] = Level{Value: l.v, Color: color.NRGBA{uint8(l.col >> 16), uint8(l.col >> 8), uint8(l.col), 0xff}, Visible: l.on}
+	}
+	return out
+}
+
+// LevelText is a level's value as its label writes it: "0", "0.236", "1", "1.618".
+func LevelText(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
+
+// The labels of a Fib's levels (25.4): 12 sp in the level's colour, their right end 8 dp left of the lines.
+const (
+	fibLabelSize = 12
+	fibLabelAway = 8
+)
+
+// fibBehaviour is the Fib retracement's: two clicks, the first level 1 and the second level 0; a line per
+// level that is on between the two bars, the bands between them, the dashed diagonal and the labels. Two
+// round handles, one on each point.
+var fibBehaviour = Behaviour{
+	Defaults: func() Style {
+		fill := fibGrey
+		fill.A = 51
+		return Style{Line: fibGrey, Width: 2, Dash: Solid, Fill: fill, Text: fibGrey, FontSize: fibLabelSize, Levels: DefaultFibLevels()}
+	},
+	Build: buildFib,
+	Toolbar: []Control{
+		{LineColor, "Line tool colors", "style.levels.*.color"},
+		{WidthMenu, "Line tool width", "style.width"},
+	},
+}
+
+// buildFib adds the levels' lines, in the list's order, then the diagonal; the bands between the levels that
+// are on, taken by value, each in the colour of the one farther from 0 at 0.2; and a label per level whose
+// line is on the pane or within a label's height of it. A level's price is b + (a − b) · value, as in
+// drawings.js, with a the first point and b the second.
+func buildFib(d *Drawing, sp Space, _ Look, out *Scene) {
+	st := d.Style()
+	a, b := d.Points[0], d.Points[1]
+	pa, pb := Pt{sp.X(a.Time), sp.Y(a.Price)}, Pt{sp.X(b.Time), sp.Y(b.Price)}
+	x0, x1 := min(pa.X, pb.X), max(pa.X, pb.X)
+	h := sp.Size().Y
+
+	var buf [32]Level
+	on := buf[:0]
+	for _, lv := range st.Levels {
+		if !lv.Visible {
+			continue
+		}
+		on = append(on, lv)
+		price := b.Price + (a.Price-b.Price)*lv.Value
+		y := sp.Y(price)
+		out.Lines = append(out.Lines, Line{A: Pt{x0, y}, B: Pt{x1, y}, Color: lv.Color, Width: st.Width, Dash: st.Dash, Body: true})
+		if y >= -fibLabelSize && y <= h+fibLabelSize {
+			out.Labels = append(out.Labels, Label{
+				At: Pt{x0 - fibLabelAway, y}, Lines: []string{LevelText(lv.Value) + " (" + sp.PriceText(price) + ")"},
+				H: AlignEnd, V: AlignMiddle, Color: lv.Color, Size: fibLabelSize, Body: true,
+			})
+		}
+	}
+	// The diagonal is linestyle 2, dashed (30.4): 10 on and 12 off at 2 dp, as TradingView dashes it at
+	// every width (30.2).
+	out.Lines = append(out.Lines, Line{A: pa, B: pb, Color: st.Line, Width: st.Width, Dash: Dashed, Body: true})
+
+	slices.SortStableFunc(on, func(p, q Level) int {
+		switch {
+		case p.Value < q.Value:
+			return -1
+		case p.Value > q.Value:
+			return 1
+		}
+		return 0
+	})
+	for i := 1; i < len(on); i++ {
+		lo, hi := on[i-1], on[i]
+		col := hi.Color
+		if abs(lo.Value) > abs(hi.Value) {
+			col = lo.Color
+		}
+		col.A = uint8(float64(col.A)*0.2 + 0.5)
+		y0, y1 := sp.Y(b.Price+(a.Price-b.Price)*lo.Value), sp.Y(b.Price+(a.Price-b.Price)*hi.Value)
+		out.Fills = append(out.Fills, Fill{P: []Pt{{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}}, Color: col, Body: true})
+	}
+	out.Marks = append(out.Marks,
+		Mark{Price: a.Price, Color: st.Line}, Mark{Price: b.Price, Color: st.Line},
+		Mark{Time: a.Time, OnTime: true, Color: st.Line}, Mark{Time: b.Time, OnTime: true, Color: st.Line})
+}
+
+func abs(v float64) float64 {
+	if v < 0 {
+		return -v
+	}
+	return v
 }

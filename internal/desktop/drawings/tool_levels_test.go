@@ -1,10 +1,13 @@
 package drawings
 
 import (
+	"encoding/json"
 	"image/color"
 	"math"
 	"slices"
 	"testing"
+
+	"tradecraft/internal/state"
 )
 
 // The Parallel channel (measurements 25.4, 30.4).
@@ -334,4 +337,347 @@ func TestChannelOffset(t *testing.T) {
 	if v, _ := KeyValue(&b, "offset"); v != -30.0 {
 		t.Errorf("a browser channel's offset is %v, want -30", v)
 	}
+}
+
+// The Fib retracement (measurements 25.4, 30.4).
+
+var grey = color.NRGBA{0x80, 0x80, 0x80, 0xff}
+
+// hex is the colour #rrggbb, which must parse.
+func hex(t *testing.T, s string) color.NRGBA {
+	t.Helper()
+	c, ok := ParseColor(s)
+	if !ok {
+		t.Fatalf("%q isn't a colour", s)
+	}
+	return c
+}
+
+// The 24 levels of the dialog in its order, each with its measured colour: the eleven that are on (25.4),
+// then the thirteen that are off (30.4).
+func TestDefaultFibLevels(t *testing.T) {
+	want := []struct {
+		v   float64
+		col string
+		on  bool
+	}{
+		{0, "#808080", true}, {0.236, "#f23645", true}, {0.382, "#ff9800", true}, {0.5, "#4caf50", true},
+		{0.618, "#089981", true}, {0.786, "#00bcd4", true}, {1, "#808080", true}, {1.618, "#2962ff", true},
+		{2.618, "#f23645", true}, {3.618, "#9c27b0", true}, {4.236, "#e91e63", true},
+		{1.272, "#ff9800", false}, {1.414, "#f23645", false}, {2.272, "#ff9800", false}, {2.414, "#4caf50", false},
+		{2, "#089981", false}, {3, "#00bcd4", false}, {3.272, "#808080", false}, {3.414, "#2962ff", false},
+		{4, "#f23645", false}, {4.272, "#9c27b0", false}, {4.414, "#e91e63", false}, {4.618, "#ff9800", false},
+		{4.764, "#089981", false},
+	}
+	got := DefaultFibLevels()
+	if len(got) != len(want) {
+		t.Fatalf("%d levels", len(got))
+	}
+	for i, w := range want {
+		if got[i] != (Level{w.v, hex(t, w.col), w.on}) {
+			t.Errorf("level %d is %+v, want %v %s %v", i, got[i], w.v, w.col, w.on)
+		}
+	}
+	got[0].Value = 9
+	if DefaultFibLevels()[0].Value != 0 {
+		t.Error("DefaultFibLevels shares its list")
+	}
+}
+
+func TestLevelText(t *testing.T) {
+	for v, want := range map[float64]string{0: "0", 0.236: "0.236", 1: "1", 1.618: "1.618", 0.5: "0.5", 4.764: "4.764", -0.25: "-0.25"} {
+		if got := LevelText(v); got != want {
+			t.Errorf("LevelText(%v) is %q, want %q", v, got, want)
+		}
+	}
+}
+
+// fibSpace is a 400 × 600 pane of 50 hourly bars 10 dp apart, bar i's middle at x 10i, and prices 100 a dp
+// down from 110,000 at the top: price p is at y (110,000 − p)/100.
+func fibSpace() Linear {
+	return Linear{Bars: hours(50), StepS: 3600, Spacing: 10, Right: 490, Top: 110000, PerDp: 100, W: 400, H: 600, Min: 0.01}
+}
+
+// fibOf is a Fib retracement from a to b, as the app writes one, with the saved style st (nil for none).
+func fibOf(t *testing.T, st *state.Style, a, b Point) Drawing {
+	t.Helper()
+	d := drawingOf(t, "fib", st, a, b)
+	if !d.Edit(func(raw *state.Drawing) { raw.Color = new("#808080") }) {
+		t.Fatal("the fib doesn't decode")
+	}
+	return d
+}
+
+// visibleDefaults is the eleven levels that are on.
+func visibleDefaults() []Level {
+	var out []Level
+	for _, l := range DefaultFibLevels() {
+		if l.Visible {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// Points at 70,000 and 60,000 on bars 100 dp apart: eleven level lines 2 wide between the two bars at
+// 60,000 + 10,000 · value, in their colours; ten bands between them in the colour of the level farther from
+// 0 at 0.2; the diagonal dashed in #808080; a label per level 8 dp left of the lines, ending there.
+func TestFibScene(t *testing.T) {
+	sp := fibSpace()
+	d := fibOf(t, nil, Point{10 * 3600, 70000}, Point{20 * 3600, 60000})
+	s := sceneOf(d, sp, Look{})
+	levels := visibleDefaults()
+	if len(s.Lines) != 12 || len(s.Fills) != 10 || len(s.Labels) != 11 || len(s.Dots) != 0 {
+		t.Fatalf("%d lines, %d fills, %d labels", len(s.Lines), len(s.Fills), len(s.Labels))
+	}
+	yOf := func(v float64) float64 { return sp.Y(60000 + 10000*v) }
+	for i, lv := range levels {
+		l := s.Lines[i]
+		y := yOf(lv.Value)
+		if l.A != (Pt{100, y}) || l.B != (Pt{200, y}) || l.Width != 2 || l.Color != lv.Color || !l.Body || l.Dash != Solid {
+			t.Errorf("level %v's line is %+v", lv.Value, l)
+		}
+		lb := s.Labels[i]
+		text := LevelText(lv.Value) + " (" + sp.PriceText(60000+10000*lv.Value) + ")"
+		if lb.At != (Pt{92, y}) || lb.H != AlignEnd || lb.V != AlignMiddle || lb.Size != 12 || lb.Color != lv.Color ||
+			len(lb.Lines) != 1 || lb.Lines[0] != text || lb.Box {
+			t.Errorf("level %v's label is %+v, want %q", lv.Value, lb, text)
+		}
+	}
+	if got := s.Labels[4].Lines[0]; got != "0.618 (66,180.00)" {
+		t.Errorf("0.618's label reads %q", got)
+	}
+	// The bands, by value: each between two neighbours in the farther one's colour.
+	for i := range 10 {
+		lo, hi := levels[i], levels[i+1]
+		f := s.Fills[i]
+		want := hi.Color
+		want.A = 51
+		box := []Pt{{100, yOf(lo.Value)}, {200, yOf(lo.Value)}, {200, yOf(hi.Value)}, {100, yOf(hi.Value)}}
+		if !slices.Equal(f.P, box) || f.Color != want || !f.Body {
+			t.Errorf("the band from %v to %v is %+v", lo.Value, hi.Value, f)
+		}
+	}
+	diag := s.Lines[11]
+	if diag.A != (Pt{100, 400}) || diag.B != (Pt{200, 500}) || diag.Color != grey || diag.Width != 2 || diag.Dash != Dashed || !diag.Body {
+		t.Errorf("the diagonal is %+v", diag)
+	}
+}
+
+// Drawn downward the first click is still level 1 and the second level 0: 1.618 is past level 1, below it.
+func TestAFibEitherWay(t *testing.T) {
+	sp := fibSpace()
+	d := fibOf(t, nil, Point{10 * 3600, 70000}, Point{20 * 3600, 80000})
+	s := sceneOf(d, sp, Look{})
+	levels := visibleDefaults()
+	at := func(v float64) float64 {
+		i := slices.IndexFunc(levels, func(l Level) bool { return l.Value == v })
+		return s.Lines[i].A.Y
+	}
+	if at(1) != sp.Y(70000) || at(0) != sp.Y(80000) || !(at(1.618) > at(1)) {
+		t.Errorf("level 1 at %v, 0 at %v, 1.618 at %v", at(1), at(0), at(1.618))
+	}
+	// Bands are by value whichever way the fib goes: the first is from 0 to 0.236, in 0.236's red.
+	if len(s.Fills) == 0 || s.Fills[0].Color != (color.NRGBA{0xf2, 0x36, 0x45, 51}) || s.Fills[0].P[0].Y != sp.Y(80000) {
+		t.Errorf("the bands are %+v", s.Fills)
+	}
+}
+
+// Both points at one price: every level is on it, the bands have no height and go, and nothing is NaN.
+func TestAFlatFib(t *testing.T) {
+	sp := fibSpace()
+	d := fibOf(t, nil, Point{10 * 3600, 65000}, Point{20 * 3600, 65000})
+	s := sceneOf(d, sp, Look{})
+	noNaN(t, &s)
+	if len(s.Lines) != 12 || len(s.Fills) != 0 || len(s.Labels) != 11 {
+		t.Fatalf("%d lines, %d fills, %d labels", len(s.Lines), len(s.Fills), len(s.Labels))
+	}
+	for _, l := range s.Lines[:11] {
+		if l.A.Y != sp.Y(65000) {
+			t.Errorf("a level at %v", l.A.Y)
+		}
+	}
+	if s.Labels[10].Lines[0] != "4.236 (65,000.00)" {
+		t.Errorf("4.236 reads %q", s.Labels[10].Lines[0])
+	}
+}
+
+// A fib whose 4.236 level is 5,000 dp under the pane: no line or band has a point outside the pane, and the
+// labels of the levels off it aren't in the scene.
+func TestFibFarLevelsAreClipped(t *testing.T) {
+	sp := Linear{Bars: hours(50), StepS: 3600, Spacing: 10, Right: 490, Top: 70000, PerDp: 10, W: 400, H: 600, Min: 0.01}
+	// Level 0 at y 200, level 1 at y 1,475: 4.236 at 5,601.
+	d := fibOf(t, nil, Point{10 * 3600, sp.Price(1475)}, Point{20 * 3600, sp.Price(200)})
+	s := sceneOf(d, sp, Look{})
+	noNaN(t, &s)
+	for _, l := range s.Lines {
+		for _, p := range []Pt{l.A, l.B} {
+			if p.Y < -Bleed || p.Y > 600+Bleed {
+				t.Errorf("a line reaches %v", p)
+			}
+		}
+	}
+	for _, f := range s.Fills {
+		for _, p := range f.P {
+			if p.Y < 0 || p.Y > 600 {
+				t.Errorf("a band reaches %v", p)
+			}
+		}
+	}
+	for _, l := range s.Labels {
+		if l.At.Y > 600+12 {
+			t.Errorf("the label %q is at %v", l.Lines[0], l.At)
+		}
+	}
+	if len(s.Labels) != 2 { // 0 at 200 and 0.236 at 501; 0.382 is at 687
+		var texts []string
+		for _, l := range s.Labels {
+			texts = append(texts, l.Lines[0])
+		}
+		t.Errorf("the labels are %q", texts)
+	}
+}
+
+// A saved list of levels replaces the default one: two levels, one of them off, draw one line and no band.
+func TestFibReadsSavedLevels(t *testing.T) {
+	sp := fibSpace()
+	st := &state.Style{Levels: []state.FibLevel{
+		{Value: new(0.5), Color: new("#ff0000"), Visible: new(true)},
+		{Value: new(0.618), Visible: new(false)},
+	}}
+	s := sceneOf(fibOf(t, st, Point{10 * 3600, 70000}, Point{20 * 3600, 60000}), sp, Look{})
+	if len(s.Lines) != 2 || len(s.Fills) != 0 || len(s.Labels) != 1 {
+		t.Fatalf("%d lines, %d fills, %d labels", len(s.Lines), len(s.Fills), len(s.Labels))
+	}
+	if l := s.Lines[0]; l.A.Y != sp.Y(65000) || l.Color != (color.NRGBA{0xff, 0, 0, 0xff}) {
+		t.Errorf("the level is %+v", l)
+	}
+}
+
+// Levels edited by hand: one without a value and one whose value is text aren't drawn and are written back
+// as they were; a colour that isn't one reads as the default level's of that value, or else the fib's
+// #808080; 200 levels draw.
+func TestOddLevels(t *testing.T) {
+	sp := fibSpace()
+	ds := parse(t, `[{"id": "f", "type": "fib", "color": "#808080",
+		"points": [{"time": 36000, "price": 70000}, {"time": 72000, "price": 60000}],
+		"style": {"levels": [
+			{"color": "#ffffff", "visible": true},
+			{"value": "half", "visible": true},
+			{"value": 0.3, "color": "nope", "visible": true},
+			{"value": 0.5, "color": "nope"}
+		]}}]`)
+	d, ok := Decode(ds[0])
+	if !ok {
+		t.Fatal("the fib doesn't decode")
+	}
+	s := sceneOf(d, sp, Look{})
+	if len(s.Lines) != 3 || s.Lines[0].Color != grey || s.Lines[1].Color != hex(t, "#4caf50") {
+		t.Errorf("the lines are %+v", s.Lines)
+	}
+	sameJSON(t, written(t, d.Raw), written(t, ds[0]))
+
+	var many []state.FibLevel
+	for i := range 200 {
+		many = append(many, state.FibLevel{Value: new(float64(i) / 100), Visible: new(true)})
+	}
+	s = sceneOf(fibOf(t, &state.Style{Levels: many}, Point{10 * 3600, 70000}, Point{20 * 3600, 60000}), sp, Look{})
+	if len(s.Lines) != 201 || len(s.Fills) != 199 {
+		t.Errorf("200 levels: %d lines, %d bands", len(s.Lines), len(s.Fills))
+	}
+}
+
+// The width is every level's line's and the diagonal's.
+func TestFibWidth(t *testing.T) {
+	s := sceneOf(fibOf(t, &state.Style{Width: new(4.0)}, Point{10 * 3600, 70000}, Point{20 * 3600, 60000}), fibSpace(), Look{})
+	for _, l := range s.Lines {
+		if l.Width != 4 {
+			t.Errorf("a line %v wide", l.Width)
+		}
+	}
+}
+
+// Two round handles on the points; the points' prices and bars marked.
+func TestFibHandlesAndMarks(t *testing.T) {
+	sp := fibSpace()
+	d := fibOf(t, nil, Point{10 * 3600, 70000}, Point{20 * 3600, 60000})
+	hs := HandlesOf(&d, sp, nil)
+	if len(hs) != 2 || hs[0] != (Handle{At: Pt{100, 400}, Shape: ShapeDefault}) || hs[1] != (Handle{At: Pt{200, 500}, Shape: ShapeDefault}) {
+		t.Errorf("the handles are %+v", hs)
+	}
+	sameMarks(t, sceneOf(d, sp, Look{}).Marks, []Mark{
+		{Price: 70000, Color: grey}, {Price: 60000, Color: grey},
+		{Time: 10 * 3600, OnTime: true, Color: grey}, {Time: 20 * 3600, OnTime: true, Color: grey},
+	})
+}
+
+// The toolbar's colour button sets every level's colour, those that are off too, and the diagonal's, and
+// writes the 24 levels with their values and visibility (30.4).
+func TestFibColourControlSetsEveryLevel(t *testing.T) {
+	b := behaviourOf("fib")
+	if b == nil {
+		t.Fatal("Fib retracement isn't built")
+	}
+	if !slices.Equal(b.Toolbar, []Control{{LineColor, "Line tool colors", "style.levels.*.color"}, {WidthMenu, "Line tool width", "style.width"}}) {
+		t.Fatalf("the toolbar is %+v", b.Toolbar)
+	}
+	d := fibOf(t, nil, Point{10 * 3600, 70000}, Point{20 * 3600, 60000})
+	if v, ok := KeyValue(&d, b.Toolbar[0].Key); !ok || !slices.Equal(v.([]color.NRGBA), func() []color.NRGBA {
+		var out []color.NRGBA
+		for _, l := range visibleDefaults() {
+			out = append(out, l.Color)
+		}
+		return out
+	}()) {
+		t.Errorf("the button's colours are %v, %v", v, ok)
+	}
+	red := color.NRGBA{0xff, 0, 0, 0xff}
+	raw := d.Raw
+	if !SetKey(&raw, b.Toolbar[0].Key, red) {
+		t.Fatal("SetKey isn't ok")
+	}
+	if d.Raw.Style != nil {
+		t.Error("the drawing SetKey was given a copy of changed too")
+	}
+	if raw.Color == nil || *raw.Color != "#ff0000" || raw.Style == nil || len(raw.Style.Levels) != 24 {
+		t.Fatalf("SetKey wrote %s", written(t, raw))
+	}
+	for i, l := range DefaultFibLevels() {
+		got := raw.Style.Levels[i]
+		if got.Value == nil || *got.Value != l.Value || got.Visible == nil || *got.Visible != l.Visible || got.Color == nil || *got.Color != "#ff0000" {
+			t.Errorf("level %d is %s", i, written(t, state.Drawing{Style: &state.Style{Levels: []state.FibLevel{got}}}))
+		}
+	}
+	after, _ := Decode(raw)
+	s := sceneOf(after, fibSpace(), Look{})
+	for _, f := range s.Fills {
+		if f.Color != (color.NRGBA{0xff, 0, 0, 51}) {
+			t.Errorf("a band is %v", f.Color)
+		}
+	}
+
+	// A saved list keeps its length and each level's other keys.
+	st := &state.Style{Levels: []state.FibLevel{{Value: new(0.5), Extra: map[string]json.RawMessage{"zzz": json.RawMessage(`1`)}}}}
+	two := fibOf(t, st, Point{10 * 3600, 70000}, Point{20 * 3600, 60000}).Raw
+	SetKey(&two, "style.levels.*.color", red)
+	if len(two.Style.Levels) != 1 || string(two.Style.Levels[0].Extra["zzz"]) != "1" || *two.Style.Levels[0].Color != "#ff0000" {
+		t.Errorf("a saved list became %s", written(t, two))
+	}
+}
+
+// A fib the browser made has no colour and no style: TradingView's levels, and the diagonal in #808080.
+func TestABrowserFibGetsTradingViewsLevels(t *testing.T) {
+	d := drawingOf(t, "fib", nil, Point{10 * 3600, 70000}, Point{20 * 3600, 60000})
+	if !d.Edit(func(raw *state.Drawing) { raw.Color = nil }) {
+		t.Fatal("no decode")
+	}
+	s := sceneOf(d, fibSpace(), Look{})
+	if len(s.Lines) != 12 || s.Lines[11].Color != grey || s.Lines[1].Color != hex(t, "#f23645") {
+		t.Errorf("a browser fib is %+v", s.Lines)
+	}
+}
+
+// Placing a fib at the fixture's points writes the fixture's fib: two points and #808080, no style.
+func TestFibFixture(t *testing.T) {
+	placedAsTheFixture(t, "v2fib0001")
 }
