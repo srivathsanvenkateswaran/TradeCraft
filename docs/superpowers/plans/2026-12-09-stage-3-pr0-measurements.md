@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - Branch `docs/stage-3-measurements`, cut from `main`. Only `tradingview-ui-measurements.md` and, for one sentence, `2026-12-09-stage-3-overview.md`'s table change. No README task: the README says nothing about what is measured.
-- The sections take the next free numbers after the highest on `main` when the branch is cut. `main` has 1 to 25; stage 1c's branch adds 26 to 29 and stage 2's measuring branch (`docs/stage-2-measurements-2`) 30 and on, so once both have merged stage 3's start after theirs. The plan calls them [L] (LM1), [A] (LM2), [D] (LM3) and [P] (LM4); the first commit replaces those names with the numbers in every stage 3 plan file.
+- The sections take the next free numbers after the highest on `main` when the branch is cut. `main` has 1 to 25; stage 1c's branch adds 26 to 29 and stage 2's measuring branch (`docs/stage-2-measurements-2`) 30 and on, so once both have merged stage 3's start after theirs. The plan called them [L] (LM1, now 31), [A] (LM2), [D] (LM3) and [P] (LM4); the first commit replaces those names with the numbers in every stage 3 plan file.
 - Numbers and words only. No TradingView artwork, icon, screenshot or sentence-length text is saved; a screenshot taken to read pixels is deleted in the same step. A grid icon is described by its cells ("three columns, the first two rows high"), never traced.
 - One agent on the owner's Chrome at a time, and one on TradingView Desktop: nothing else measures or compares while a pass runs.
 - Each pass leaves TradingView as it found it and says so in its section's head: `localStorage` compared before and after, the theme, the layout, the chart's symbol and interval put back; for LM2 the layout it made deleted and the owner's own layouts untouched; for LM3 the app's tabs and windows as they were.
@@ -27,13 +27,13 @@
 
 ---
 
-### Task LM1: The visitor's pass [L]
+### Task LM1: The visitor's pass [L], section 31
 
 **Files:**
-- Modify: `docs/superpowers/specs/tradingview-ui-measurements.md` (new section "[L]. Layouts, compare and replay as a visitor"; "Not seen")
+- Modify: `docs/superpowers/specs/tradingview-ui-measurements.md` (new section "31. Layouts, compare and replay as a visitor"; "Not seen")
 
 **Interfaces:**
-- Produces: section [L], whose rows the tasks named below cite.
+- Produces: section 31, whose rows the tasks named below cite.
 
 Where: `https://www.tradingview.com/chart/?symbol=BINANCE%3ABTCUSDT&interval=D` not signed in, 1280 × 800, pixel ratio 1, dark then light (`&theme=light`) and back.
 
@@ -51,7 +51,7 @@ Where: `https://www.tradingview.com/chart/?symbol=BINANCE%3ABTCUSDT&interval=D` 
 | The Indicators chevron ("Favorite indicators and indicators templates") for a visitor: its card and rows | CSS | L33 |
 | Keys of section 12's drawer that stage 3 uses: Toggle maximize chart, Save chart layout, Load chart layout, the replay keys, Move to next chart if there is one | CSS (the drawer's rows) | L20, L26, L38, L39 |
 
-- [ ] **Step 2: Write** section [L] with its head (date, UTC times, browser, size, what was left as found) and the tables. Move what was measured out of "Not seen" and add what couldn't be.
+- [ ] **Step 2: Write** section 31 with its head (date, UTC times, browser, size, what was left as found) and the tables. Move what was measured out of "Not seen" and add what couldn't be.
 - [ ] **Step 3: List** in the pull request's description each decision or (P) of the overview that a row confirms or overturns.
 - [ ] **Step 4: Commit** `git commit -m "Measurements for stage 3: layouts, compare and replay as a visitor"`
 

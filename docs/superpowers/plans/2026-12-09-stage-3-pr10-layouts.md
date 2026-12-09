@@ -68,7 +68,9 @@ func (s *Shell) recentLayouts(n int) []layouts.Open // by Opened, newest first: 
 - Modify: `internal/desktop/icons/icons_gen.go`
 
 **Interfaces:**
-- Consumes: `addHeaderItem` (`rightGroup`, after Layout setup), `addBinding` (`⌘S`, `.`), the book, `Settings.Autosave`.
+- Consumes: `addHeaderItem` (`rightGroup`, after Layout setup), `addBinding` (`⌘S` "Save chart layout" and `.` "Load chart layout", measured, section 31.7), the book, `Settings.Autosave`.
+
+Measured, section 31.1 and 31.8: Save is 65 × 38 (padding 0 6 0 5, "Save" 14px; the second line "Save" 10px/10px #2962ff while unsaved), its tooltip the button's full label with ⌘ + S on two lines; Manage layouts is 24 × 38 with an 8 × 4 chevron, hover square 20 × 34; both in one 89-wide group after Layout setup. A visitor's menu, 200.9 wide under the chevron: Save layout (⌘ S) · Download chart data… — Create new layout… — Open layout… (the key cap "."); [A] has the signed-in rows.
 - Produces: `func (s *Shell) setAutosave(on bool)`.
 
 - [ ] **Step 1: Measure** on tradingview.com, signed in (one agent on the owner's Chrome), what [A] left open about the button and the menu, and add it to [A].

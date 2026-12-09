@@ -2439,9 +2439,155 @@ With `studies=RSI%40tv-basicstudies` the price pane is 1144 × 459 at 57, 43 and
 
 ---
 
+## 31. Layouts, compare and replay as a visitor
+
+2026-12-09, 10:47–11:04 UTC, for stage 3's Task LM1. Chrome through the Playwright tools, 1280 × 800, pixel ratio 1, not signed in, `https://www.tradingview.com/chart/?symbol=BINANCE%3ABTCUSDT&interval=D`, dark, then light with `&theme=light` and back with `&theme=dark`. A visitor's page refuses Compare, Bar replay and Save with a sign-up card, so the compare rows are on TradingView's chart widget, as in sections 25 and 30: `https://s.tradingview.com/widgetembed/?symbol=…&interval=D&theme=dark&style=1&hide_side_toolbar=0&withdateranges=1&allow_symbol_change=1&compareSymbols=…`, where `compareSymbols` is a JSON list of `{symbol, position}` (BINANCE:ETHUSDT on BTCUSDT; NASDAQ:MSFT on NASDAQ:AAPL). **CSS** is `getBoundingClientRect` and `getComputedStyle`; **beh** a click, a hover or a key; **model** the page's own objects read in the page (`TradingViewApi` on the chart page, `chartWidget.model()` in the widget: a source's properties, the main series' `firstValue`, the studies' colour rotator); **drawer** the Keyboard shortcuts drawer's rows (⌘/), found with its "Find shortcut" field. Colour pairs are dark / light. A grid's icon is described by its cells, never traced.
+
+Left as found: `localStorage` of both origins was copied before the pass (www.tradingview.com: 37 keys; s.tradingview.com: 7) and put back key for key on its own origin after it, then compared again: equal. The pass had added `signupSource` and `tradingview.IndicatorsWidget.menu.savedTab` on www and rewritten the series' interval keys there; in the widget it had added `tradingview-widget.enable_symbol_labels_on_inserting_compare_once`, turned the scale's symbol labels on and stored AAPL as the symbol. tradingview.com without www wasn't visited. The page was left dark, on BTCUSDT, 1 day, candles, one chart, nothing compared or saved. Nothing was clicked on the sign-up and upgrade cards but their Close button or Esc. The browser was closed.
+
+**What this changes in the stage 3 overview** (its decisions, its table "What couldn't be measured" and the PR plans):
+
+- **(P) overturned: the compare colours.** The first five compares are #3179f5, #00c853, #ff9800, #26c6da, #c51162, from a loop of 15 (31.5), not the browser's #ff9800, #e91e63, #00bcd4, #8bc34a, #9c27b0. The width, 2, holds.
+- **(P) overturned in part: what Same % scale measures from.** The first visible bar holds, but the main series measures from that bar's **open**, on candles and on a line chart; a compare measures from its own first visible bar's close (31.5). Stage 1a's percent scale (`chart.conv` in `internal/desktop/chart/frame.go`) measures from the close, so L15 and the scale of stage 1a both need the open for the main series.
+- **Decision 3's new ids collide with TradingView's.** TradingView names its 55 grids itself (`s`, `2h`, `2v`, `3h`, … `16c4`; 31.2). Its `2h` is two columns and `2v` two rows, the reverse of the browser's `2v` and `2h`; L12's proposed `3v` (three columns), `3h` (three rows), `4v` and `4h` mean the reverse of TradingView's ids of the same names. The browser's eight keep their meaning as decision 3 says; the other ids are L12's to choose with this in mind.
+- **(P) settled: the Layout setup menu.** Chart-count order holds (rows 1 to 10, 12, 14, 16), but there are 55 grids drawn with 47 different pictures, not about 30 icons (the file map's count), and the rows are 41 px apart, not 40 (31.2).
+- **The Compare dialog has no title** (PR 8's architecture says "with Compare's title"): it is a card 840 × 565 that starts with the search field, and the type filters show only once something is typed (31.4). The three trailing buttons of the (P) hold: "Same % scale", "New price scale", "New pane".
+- **New default: Crosshair sync is on** in a new layout of one chart; the other four switches are off (31.3). Today's browser version starts with `syncCrosshair: false`, so decision 5's per-layout sync needs the default for a layout without `sync`.
+- **Keys for L20 and L38:** ⌥↵ toggles maximize, as the (P) said, and so does ⌥ + click; ⇧ + drag moves the edges of several charts at once; a double click resets the layout grid; Tab and ⇧Tab move between charts. Replay's ⇧↓ and ⇧→ confirm H3, and there is no key to step back (31.7).
+- **Confirmed:** a free account (Basic) has one chart per tab, so every grid row of the table stays "Paid" (31.2); "Compare symbols" is the button's tooltip (31.1).
+- **Also found:** the first compare added to a chart turns the price scale's symbol labels on, once (31.5).
+
+### 31.1 The header's buttons at 1280 (CSS, beh)
+
+The same buttons as section 2 measured at 1440. The right group sits 160 further left (the window is 160 narrower); in the left group only Replay moved, because the interval button reads "D" here (37 wide) and "3M" there (40.8). Each button's hover is section 2's 34 × 34 square at inset 2, radius 6, #222222 / #f2f2f2. Tooltips are section 1.4's, 4 px under the header (y 42), centred on the button.
+
+| Button (aria-label) | Box | Inside | Tooltip |
+|---|---|---|---|
+| Compare symbols | 188, 0, 38 × 38 | padding 0 5; an icon box 28 × 28 at 193, 5 | "Compare symbols", no keys, 127 × 24 at 143 |
+| Bar replay | 549.6, 0, 90.2 × 38 | padding 0 10 0 5; icon box 28 × 28 at 554.6; the label "Replay" 14px 400, #b8b8b8 / #000, at 586.6 | "Bar replay", 79 × 24 at 555 |
+| Layout setup | 797.3, 0, 38 × 38 | no padding; an icon box 21 × 19 at 805.8, 9.5 (centred), showing the current grid: for one chart a rounded rectangle 19 × 17 with a 1 px line and corners of radius 2.5, in #b8b8b8 / #000 | "Layout setup", 96 × 24 at 768 |
+| Save all charts for all symbols and intervals on your layout | 835.3, 0, 65 × 38 | padding 0 6 0 5; the label "Save" 14px 400 at 851.7, 10.8; under it a second "Save", 10px/10px, #2962ff, hidden while nothing is unsaved | the label in full on two lines and ⌘ + S: 420 × 42 at 657 |
+| Manage layouts | 900.3, 0, 24 × 38 | a chevron 8 × 4 at 908.3, 17; its hover square is 20 × 34 at inset 2, radius 6 | "Manage layouts", 113 × 24 at 855 |
+
+Save and Manage layouts share one wrapper 89 wide; Layout setup stands alone before it.
+
+A visitor's clicks: Bar replay opens a sign-up card (616 × 569 at 332, 116, radius 16, #131313, a 28 × 28 Close at its top right, a sign-up button and a link to the feature's help page) and the button stays unpressed; Save opens the same kind of card about saving the chart; Compare opens its dialog (31.4), whose adds are refused the same way.
+
+### 31.2 The Layout setup menu (CSS, beh, dark then light)
+
+The menu card opens under the button, its left edge on the button's left (797.3) and its top at 40, 2 under the header: 428 × 747 at 1280 × 800, no scrolling. It is section 1.4's menu (the glass, the shadow) with radius 10. Inside, 13 rows of grids, then 8 px, then the sync rows (31.3); the first row's top is 13 below the card's top and the last switch row ends 10 above its bottom.
+
+| Part | Measure |
+|---|---|
+| A grid row | 404 wide inside 12 px of padding at each side; a label column 18 wide holding the chart count ("1" … "16"), 13px, #808080 in both themes, then the row's buttons from x 30 of the card. The row is 28 high (1 px padding on top) |
+| Between rows | 6 px, a 1 px line #303030 / #ebebeb across the 404 px, 6 px: rows are 41 px apart (53, 94, 135 … 545) |
+| A grid button | 29 × 27, radius 4, padding 4, holding a 21 × 19 icon; 10 px between buttons. Eight grids have a 19 × 17 icon in a 27 × 25 button, 1 px lower (marked "small" below) |
+| At rest | no fill, icon #b8b8b8 / #000 |
+| Under the pointer | fill #222222 / #f2f2f2, icon #c9c9c9 / #000 |
+| The current grid (`aria-checked`) | fill #f2f2f2, icon #000 / fill #222222, icon #fff |
+| Tooltips | none on the grid buttons |
+| Icons | an outline of about 19 × 17 (a 1 px line, rounded corners) cut into cells by 1 px lines, the cells as below |
+| A click on a grid of more than one chart | an upgrade card titled for several charts per tab, 616 × 618 at 332, 91, radius 16, #131313: it says the plan has a limit of one chart per tab and names the free Basic plan with 1 and the next plan with 2. Esc closes it; the grid stays one chart (`TradingViewApi.layout()` is `s`) and the menu is closed |
+
+The grids, row by row in their order, with TradingView's id (the button's `aria-label`) and the cells of its icon. Rows 11, 13 and 15 don't exist.
+
+| Charts | Grids (id: cells) |
+|---|---|
+| 1 | `s`: one cell |
+| 2 | `2h`: two columns · `2v`: two rows |
+| 3 | `3h`: three columns · `3v`: three rows · `3s`: a column on the left, two rows on the right · `3r`: two rows on the left, a column on the right · `2-1`: two on top, one below · `1-2`: one on top, two below |
+| 4 | `4`: two by two · `4v`: four rows · `4h`: four columns · `4s`: a column on the left, three rows on the right · `4s-l`: three rows on the left, a column on the right · `1-3`: one on top, three below · `3-1`: three on top, one below · `2-2-l` (small): two columns on the left, two rows on the right · `2-2-r` (small): two rows on the left, two columns on the right · `2-2`: two side by side in the top half, then two full-width rows |
+| 5 | `1-4`: one on top, four below · `5h`: five columns · `5v`: five rows · `5s`: a column on the left, four rows on the right · `5s-l`: four rows on the left, a column on the right · `2-3`: two on top, three below · `3-2`: three on top, two below · `4-1`: four on top, one below · `2-3-l` (small): two columns on the left, three rows on the right · `2-3-r` (small): three rows on the left, two columns on the right |
+| 6 | `6`: three columns by two rows · `6h`: six columns · `6v`: drawn as five rows · `6c`: two columns by three rows · `2-4`: two on top, four below · `4-2` (small): four on top, two below |
+| 7 | `4-3` (small): four on top, three below · `7h`: drawn as six columns · `7s` (small): a column on the left, five rows on the right |
+| 8 | `8`: four columns by two rows · `8c`: two columns by four rows · `8h`: drawn as six columns · `8v`: drawn as five rows |
+| 9 | `9s`: three by three · `5-4` (small): five on top, four below · `9h`: drawn as six columns · `9v`: drawn as five rows |
+| 10 | `10c5`: five columns by two rows · `10h`: drawn as six columns · `10v`: drawn as five rows |
+| 12 | `12c6`: six columns by two rows · `12c4`: three columns by four rows · `12h`: drawn as six columns |
+| 14 | `14c7`: drawn as six columns by two rows |
+| 16 | `16c8`: drawn as six columns by two rows · `16c4`: four by four |
+
+So 55 grids and 47 pictures: `6v`, `8v`, `9v` and `10v` share the five-row picture; `7h`, `8h`, `9h`, `10h` and `12h` the six-column one; `14c7` and `16c8` the six-by-two one. In the light theme the card is white with section 1.4's light shadow and the row lines #ebebeb.
+
+### 31.3 The sync rows (CSS, beh)
+
+| Part | Measure |
+|---|---|
+| Header | "Sync in layout", upper case, 11px/16px, weight 400, letter-spacing 0.4px, #808080 in both themes; padding 10 12, 36 high |
+| Rows | Symbol, Interval, Crosshair, Time, Date range, in that order; each 32 high (padding 5 12), the whole 428 wide, no gap between them |
+| Label | 14px/18px, #b8b8b8 / #000; #c9c9c9 under the pointer (dark) |
+| Hint | an info icon 18 × 18, #555555 / #b8b8b8, 7 px after the label. Its tooltip is above it, 8 px off, centred, section 1.4's body with a maximum width of 310 (one line is 24 high: Symbol's is 298 × 24). What each says, in short: Symbol and Interval, a change goes to every chart of the layout; Crosshair, the crosshair is shared by the layout's charts; Time, a click on a chart makes every chart show the same moment; Date range, a range change goes to every chart. TradeCraft writes its own sentences |
+| Switch | 38 × 20 at the row's right, 12 px in; a track of radius 20 with a 1 px line in its own fill. Off: #636363 / #9c9c9c. On: #f2f2f2 / #222222. The thumb is a circle 14 × 14, #222222 / #fff, 3 px in from the track's left when off and from its right when on |
+| Defaults, a visitor's one-chart layout | Crosshair on; Symbol, Interval, Time and Date range off |
+| With one chart | every switch is `aria-disabled` and a click changes nothing, though they are drawn as above and the rows still answer the pointer. How a disabled switch differs from an enabled one wasn't seen (a second chart needs a paid plan) |
+
+### 31.4 The Compare dialog (CSS, beh, model)
+
+| Part | Measure |
+|---|---|
+| Card | 840 × 565 at 220, 118: symbol search's card (section 3.1, its fill, radius 20, shadow and scrim in both themes) but 115 shorter and centred in the window's height |
+| Title, close button | none: the first row is the field |
+| Field row | padding 16 20 4; the field 800 × 40 at 240, 134, radius 8, no fill and no line; a magnifier icon 28 × 28 at its left in #8c8c8c / #707070; the input 16px/24px, #b8b8b8 / #000, placeholder "Symbol, ISIN, or CUSIP", typed text in upper case |
+| Empty field | a heading "Recent symbols" (upper case, 11px/16px, #8c8c8c, padding 16 20 8) over the rows. A visitor without compares sees six defaults: SPX, NDQ, DJI, NI225, DEU40, UKX (the page's list is SP:SPX, TVC:NDX, DJ:DJI, TVC:NI225, TVC:DEU30, TVC:UKX) |
+| Something typed | a row of type filters under the field (y 186): All, Stocks, Funds, Futures, Forex, Crypto, Indices, Bonds, Economy, Options, More. Pills 28 high, radius 14, padding 0 11, 14px, 4 apart, a 1 px line in their own fill. All is selected: #f2f2f2 with #000 text / #222222 with #fff. The others #222222 with #b8b8b8 / #f2f2f2 with #000. The results start at y 231 |
+| Result row | 58 high, padding 8 20: a round logo 36 × 36, the ticker 16px/24px (#b8b8b8 / #000), under it the description 13px/18px (#b8b8b8 / #464646) and a type badge (8px, 700, radius 3, 20% of the text colour), at the right the exchange 13px and its round flag 24 × 24 at the card's right padding |
+| Row under the pointer | the row's right part, from 16 px before the buttons to the exchange, is covered by a strip in the card's solid colour (#131313 / #fff) holding three pills: "Same % scale" (100.6 wide), "New price scale" (112.1), "New pane" (76.3). Each 24 high, radius 999, padding 0 8, 13px, fill white at 10% with #fff text / black at 5% with #000 text; 8 apart. No tooltips |
+| A click, as a visitor | on the row or on a pill: a sign-up card (616 × 597 at 332, 102, radius 16) and nothing is added. After its Close the dialog shows the recent list again |
+| What a click adds (model) | the page's code adds with Same % scale on a click on the row itself, or with Same scale when the chart and the symbol are both bond yields; the pills add with Same % scale, New price scale and New pane. The model's options are `SamePctScale`, `SameScale`, `NewPriceScale` and `NewPane` |
+
+### 31.5 A compare on the chart (model, CSS, widget)
+
+| What | Seen |
+|---|---|
+| What it is | a study `Overlay@tv-basicstudies` whose input is the symbol; drawn as a line (`style` 2), 2 px, solid, from the close, with no price line and with its label on the price scale |
+| Its colour | the studies' colour rotator, a loop of 15 counted by the compares already on the chart: #3179f5, #00c853, #ff9800, #26c6da, #c51162, #fbc02d, #2bd9bc, #ff4081, #82b1ff, #aa00ff, #ff3333, #089981, #ea80fc, #7c4dff, #ef6c00, then #3179f5 again. Read by calling the rotator with each count; compares added by the widget's `compareSymbols` all came out #3179f5, the first |
+| The price scale | Same % scale puts the main pane's right scale in percent (`percentage` true, auto scale on) |
+| What 0% is, main series | the open of the first visible bar (`firstValue`, "first price"). AAPL 1D: bar 118 open 247.975, close 247.99, the bar before closed 248.96: 0% at 247.975. Panned to bar 95: 258.05 (its close 263.88); to bar 55: 275.01 (its close 271.84). The same with the chart switched to a line |
+| What 0% is, a compare | its own first visible bar's close: MSFT at bar 55 closed 476.12 (opened 476.905), and its legend's 0.16% is 476.88 against 476.12 |
+| Symbol labels | the first compare turns the price scale's symbol labels on (`scalesProperties.showSymbolLabels`), once: a key remembers it was done |
+
+### 31.6 A compare's legend row (CSS, beh, widget, dark)
+
+| Part | Measure |
+|---|---|
+| Place | a 24-high row under the series' row, before the indicators' (section 7.1's rows) |
+| Content | a round logo 18 × 18, then the symbol's description ("Microsoft Corp.", "Ethereum / TetherUS"), 13px #dbdbdb, as a button with the tooltip "Change symbol"; then its exchange ("Cboe One", "Binance") in the same text; then one value: the change from its 0% to its last bar, in the compare's colour, 13px, a percent with two decimals, U+2212 for a minus and no plus ("0.16%", "−13.50%") |
+| Under the pointer | the title part takes the pane's fill (#000) with radius 4 0 0 4, and four buttons 28 × 22 appear after it on the same fill: Hide (an eye), Settings, Remove, More ("More options for Microsoft Corp."), icons 18 × 18 in #dbdbdb. More's tooltip is "More", 49 × 24, above the button |
+
+### 31.7 Keys (drawer)
+
+| Row of the drawer | Keys |
+|---|---|
+| Toggle maximize chart | ⌥ Enter, or ⌥ + click |
+| Toggle maximize pane | double click |
+| Toggle collapse pane | ⌘ + double click |
+| Adjust multiple charts' edges | ⇧ + drag |
+| Reset layout grid | double click |
+| Switching between charts in multi-charts layout | Tab, or ⇧ Tab |
+| Save chart layout | ⌘ S |
+| Load chart layout | . (the key cap reads "Dot") |
+| Replay play/pause | ⇧ ↓ |
+| Replay step forward | ⇧ → |
+
+Nothing else matches "replay", "sync", "compare", "template", "real" or "jump" in the chart's sections: no key steps back, jumps to real time or opens Compare.
+
+### 31.8 A visitor's menus for layouts and templates (CSS, beh)
+
+| Menu | Measure |
+|---|---|
+| Manage layouts | 200.9 × 166 at 900.3, 40 (its left on the chevron's left): section 1.4's menu, rows 32 high (padding 2 4) inside 6 px: Save layout, with ⌘ S at the right (12px/16px, #8c8c8c) and no icon · Download chart data… — a line — Create new layout… — a line — Open layout…, with the key cap "Dot". The last three have a 28 × 28 icon before the name; the lines are 13 high with a 1 px #303030 in the middle; names 14px/18px #b8b8b8. Signed in it holds more (LM2) |
+| The chart Settings dialog's Template | the foot's button (100 × 34 at 285, 631) opens a menu 120.7 × 76 straight under it (y 665), #131313, radius 10, padding 6: Apply defaults, Save as…, 32 high each; no saved templates. Save as… opens the full-window log-in dialog; it was closed and the Settings dialog left with Cancel |
+| Favorite indicators and indicators templates (the chevron) | a menu 310 wide at 438.8, 40 (its left on the chevron's left), radius 10. At its top a segmented control 298 × 34 (padding 3, radius 8, #222222) with two tabs 144.5 × 28, radius 5: Indicators, Templates. The selected tab has a #464646 surface with section 1.4's inset line and 2 px shadow and #fff text, 14px/18px 500; the other #b8b8b8. Indicators, for a visitor: an empty text, "No favorite indicators added yet", in the middle of a 160-high area (card 212 high). Templates: Save indicator template… — a line — Open template…, rows 32 high with a 28 × 28 icon (card 129 high). The tab clicked last is kept in `localStorage` (`tradingview.IndicatorsWidget.menu.savedTab`) |
+
+The profile's `localStorage` held `tradingview.drawings` with `drawOnAllCharts: true` and `drawOnAllChartsMode: 1` before the pass: the stored sync mode for new drawings that LM2 reads against the globe button's menu (H1).
+
+---
+
 ## Not seen
 
 - Toast notifications.
+- Left over from section 31 (2026-12-09, a visitor): the replay toolbar and everything after the Replay button, which opens a sign-up card (LM2); Compare on the chart page itself, its legend row in the light theme, and the tooltips of the row's Hide, Settings and Remove (only More's was read); what New price scale and New pane draw; whether the dialog offers the chart's own symbol or one already compared, and whether it stays open after an add (every add was refused); a result row's fill under the pointer; the sync switches in a grid of more than one chart and how a disabled switch looks against an enabled one (LM4); the Layout setup menu in a window lower than 800, where it may scroll; the Save button's unsaved mark; Save indicator template… and Open template… for a visitor (not clicked).
+- LM2's, LM3's and LM4's rows (stage 3's PR 0 plan) wait for their passes; until then the stage 3 overview's proposals stand for them.
 - The right-click menu on a drawing, and Keep drawing, Lock, Hide, Remove and the Eraser acting on drawings (2026-12-08): a visitor can't draw on the chart page, and the chart widget has no right-click menu and none of those buttons (sections 24 and 25).
 - Task M2's rows (2026-12-09), which need a signed-in page and weren't tried, since the browser of this pass has no account: the right-click menu on a Trendline, a Text and a Long position (D38); the chart's right-click menu with a drawing and an indicator on it (D60); Keep drawing between two Horizontal rays (D24); Lock drawings, Lock indicators with an RSI, Hide all and Remove with a locked drawing (D25, decision 8); the Eraser on a drawing, a locked drawing and empty chart (D23); the crosshair's `+` button's click and menu (D63, decision 16); "Lock vertical cursor line by time" (D60); the selected drawing's toolbar on the chart page against 25.2 (D35); the Undo button's label after a new drawing, a move, a style change, a removal and Remove all (D17); ⌥H with the pointer in an indicator's pane (D31). The overview's proposals stand for these until then.
 - Left over from section 30 (2026-12-09): a Date range's span under an hour (the pass used 1h and 1D), a position whose stop and target one bar both touched, a symbol change's undo entry chosen from the page's own symbol search (it was seen in the widget's stack after a change made through the widget's model), the Undo label after Zoom out (decision 25), and the navigation row's place in a pane of another width (one width was measured, so the rule that places it isn't known).

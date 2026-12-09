@@ -8,7 +8,7 @@
 
 **Tech Stack:** Go 1.27.1, `gioui.org v0.10.3`, the kit, `internal/desktop/layouts` (PR 3), the chart's additions (PR 4).
 
-**Spec:** overview decisions 1, 3, 4, 19, 20 and 23, Review Focus 2 and 4, "Performance budgets"; measurements [L] (the Layout setup menu), [P] (gaps, frame, splitter, maximize, a new chart), sections 2 (the header's right group), 12 (`⌥↵`), 13 (regions and gaps); desktop design "Rendering and text" (no chart rebuilds another's body).
+**Spec:** overview decisions 1, 3, 4, 19, 20 and 23, Review Focus 2 and 4, "Performance budgets"; measurements 31.1 to 31.3 (the Layout setup button and menu), 31.7 (the keys), [P] (gaps, frame, splitter, what maximize does to the others, a new chart), sections 2 (the header's right group), 12 (`⌥↵`), 13 (regions and gaps); desktop design "Rendering and text" (no chart rebuilds another's body).
 
 ## Global Constraints
 
@@ -112,6 +112,7 @@ func (s *Shell) addBinding(b binding)
 type ChartsPrefs struct {
 	ReplaySpeed float64 // steps a second: "replaySpeed" (the update interval is saved with the layout, H2)
 	LoadSort    string  // the Load layout dialog's sort: "loadSort"
+	CompareLabels bool  // "compareLabels": the first compare has turned the symbol labels on (L30, section 31.5)
 	Extra       map[string]json.RawMessage
 }
 ```
@@ -131,18 +132,20 @@ Stage 2's `undoEntry` (`shell/undo.go`) gains `Slot uint64`: a view entry (Zoom 
 ### Task L18: The Layout setup menu
 
 **Files:**
-- Create: `internal/desktop/shell/layoutmenu.go`, `layoutmenu_test.go`, `internal/desktop/icons/src/grid-*.svg` (one per grid), `layout-setup.svg`
+- Create: `internal/desktop/shell/layoutmenu.go`, `layoutmenu_test.go`, `internal/desktop/icons/src/grid-*.svg` (one per `Picture`: 47 for the 55 grids)
 - Modify: `internal/desktop/icons/icons_gen.go` (generated)
 
 **Interfaces:**
 - Consumes: `addHeaderItem` (right group, before the settings button), `layouts.Grids`, `layouts.Of`, `layouts.Edit`, `kit.Menu`, `kit.Switch`.
 - Produces: `type gridMenu struct{...}`; `func (s *Shell) setGrid(id string)`; `func (s *Shell) setSyncFlag(flag string, on bool)` (`"symbol"`, `"interval"`, `"crosshair"`, `"time"`, `"dateRange"`).
 
-`setGrid` writes the layout's grid and, for each chart of the new grid beyond its panes, `layouts.NewPane(active pane)`, through `layouts.Edit` in one update; panes beyond the new grid stay. `setSyncFlag` writes `sync` through `layouts.Edit`; the store derives the browser's two keys (decision 5). What a switch does is PR 6's.
+`setGrid` writes the layout's grid (TradingView's id; the store writes the browser's in the mirror, decision 3) and, for each chart of the new grid beyond its panes, `layouts.NewPane(active pane)`, through `layouts.Edit` in one update; panes beyond the new grid stay. `setSyncFlag` writes `sync` through `layouts.Edit`; the store derives the browser's two keys (decision 5). What a switch does is PR 6's.
 
-- [ ] **Step 1: Read [L]'s menu** (card, sections, icons and their cells, order, the selected mark, the sync rows and their hints, sizes) and the header button's box. Draw each grid icon from its cells in the 28 box with 1 dp strokes, as the drawing icons are drawn.
-- [ ] **Step 2: Write the failing tests:** `TestTheLayoutButtonIsInTheRightGroup`; `TestTheMenuListsTheGridsInOrder`; `TestTheOpenGridIsMarked`; `TestPickingAGridWritesOnce` (the fake state counts one `Update`; `layout` is the id; panes grew by the new charts with the active chart's symbol and interval); `TestTheSyncSwitchesWrite` (each of the five, and symbol and crosshair also in `settings`); `TestTheMenuClosesOnEsc`; goldens of the menu, both themes.
-- [ ] **Step 3: Run** `go test ./internal/desktop/shell/ -run 'LayoutButton|TheMenuLists|OpenGrid|PickingAGrid|SyncSwitches|MenuCloses'`. Expected: FAIL.
+Measured, section 31.1 to 31.3 (dark / light): the header's button is 38 × 38, before Save, and shows the open grid's picture in a 21 × 19 box, tooltip "Layout setup". The card opens under it, its left on the button's left, 2 below the header: 428 wide (747 high at 1280 × 800), section 1.4's menu with radius 10. Thirteen grid rows by chart count (1 to 10, 12, 14, 16), each 28 high with the count in an 18-wide column (13px, #808080) and the grid buttons after it, 10 apart; a 1 px line #303030 / #ebebeb 6 below each row and 6 above the next (rows 41 apart), inset 12. A button is 29 × 27, radius 4, padding 4 round a 21 × 19 picture (eight grids: a 19 × 17 picture in 27 × 25, 1 lower); at rest the picture #b8b8b8 / #000, under the pointer the fill #222222 / #f2f2f2 and the picture #c9c9c9 / #000, the open grid filled #f2f2f2 with #000 / #222222 with #fff; no tooltips. After 8, the header "Sync in layout" (upper case, 11px/16px, 0.4px letter spacing, #808080, padding 10 12), then Symbol, Interval, Crosshair, Time, Date range, rows 32 high (padding 5 12): the name 14px/18px, an 18 dp info icon 7 after it (#555555 / #b8b8b8) whose tooltip is our sentence, and a switch 38 × 20 at the right (off #636363 / #9c9c9c, on #f2f2f2 / #222222, the thumb 14 dp #222222 / #fff, 3 in). Crosshair is on in a new layout (L12's `SyncFlags`); with one chart the five switches are disabled and a click changes nothing. Each picture is drawn from its cells (section 31.2) in a 1 dp outline with 1 dp lines between cells.
+
+- [ ] **Step 1: Draw the 47 pictures** from section 31.2's cells, as the paragraph above says, and check the other numbers against section 31.1 to 31.3.
+- [ ] **Step 2: Write the failing tests:** `TestTheLayoutButtonIsInTheRightGroup`; `TestTheLayoutButtonShowsTheOpenGrid` (its picture in 21 × 19); `TestTheMenuListsTheGridsInOrder` (55 buttons in 13 rows, section 31.2's order); `TestTheMenusRowsAre41Apart` (and 428 wide, buttons 29 × 27 and 10 apart); `TestTheOpenGridIsMarked`; `TestPickingAGridWritesOnce` (the fake state counts one `Update`; the layout's `layout` is TradingView's id, `2h` for two columns, and the top-level mirror `2v`; panes grew by the new charts with the active chart's symbol and interval); `TestTheSyncSwitchesWrite` (each of the five on a two-chart layout, and symbol and crosshair also in `settings`); `TestTheSyncSwitchesAreDisabledWithOneChart` (a click writes nothing); `TestCrosshairIsOnInANewLayout`; `TestTheMenuClosesOnEsc`; goldens of the menu, both themes.
+- [ ] **Step 3: Run** `go test ./internal/desktop/shell/ -run 'LayoutButton|TheMenuLists|RowsAre41|OpenGrid|PickingAGrid|SyncSwitches|CrosshairIsOn|MenuCloses'`. Expected: FAIL.
 - [ ] **Step 4: Implement;** `go generate ./internal/desktop/icons`.
 - [ ] **Step 5: Run** the package; draw the menu's goldens in CI. Expected: PASS.
 - [ ] **Step 6: Commit** `git commit -m "Shell: the Layout setup menu with TradingView's grids and the sync switches"`
@@ -183,20 +186,20 @@ Rules: a press in a chart that isn't active makes it active and goes on to the c
 
 **Files:**
 - Create: `internal/desktop/shell/splitter.go`, `splitter_test.go`
-- Modify: `internal/desktop/shell/layout.go`, `bindings.go` (`⌥↵`)
+- Modify: `internal/desktop/shell/layout.go`, `bindings.go` (`⌥↵`, `⌥` + click, Tab, `⇧Tab`)
 
 **Interfaces:**
 - Consumes: `Grid.Dividers`, `Grid.Drag`, `layouts.Edit`.
 - Produces: `type splitter struct{...}`; `Shell.maximized *slot` (nil for none).
 
-Splitter (P until [P]): a hit strip of 6 dp centred on each gap; the pointer `col-resize` or `row-resize`; a drag moves the boundary with charts no smaller than 120 × 80 dp; the release writes `splits` once; nothing is written while dragging. Maximize: `⌥↵` (section 12) on the active chart fills the grid's region with it, the others aren't laid out and keep their state; `⌥↵` again, or Esc with nothing else open, brings the grid back. Not saved (decision 23).
+Splitter (P until [P]): a hit strip of 6 dp centred on each gap; the pointer `col-resize` or `row-resize`; a drag moves the boundary with charts no smaller than 120 × 80 dp; the release writes `splits` once; nothing is written while dragging. Keys, measured, section 31.7: "Toggle maximize chart" is `⌥↵` or `⌥` + click; "Switching between charts in multi-charts layout" is Tab and `⇧Tab`, which make the next or previous chart in grid order active (around from the last to the first) when no field has the keyboard; "Reset layout grid" is a double click, here on a splitter: `splits` is removed in one update and the grid is equal again; "Adjust multiple charts' edges" is `⇧` + drag (P until [P]: a drag of a splitter with `⇧` moves every splitter in line with it). A double click inside a chart is the pane's own "Toggle maximize pane", not the chart's. Maximize: `⌥↵` or `⌥` + click on a chart fills the grid's region with it, the others aren't laid out and keep their state; again, or Esc with nothing else open, brings the grid back. Not saved (decision 23).
 
-- [ ] **Step 1: Read [P]'s splitter and maximize rows** and set the values above to what was measured.
-- [ ] **Step 2: Write the failing tests:** `TestTheSplitterCursor`; `TestDraggingASplitterWritesOnceOnRelease`; `TestASplitterStopsAtTheMinimum`; `TestSplitsAreRead` (a layout with `splits` lays out by them); `TestMaximizeFillsTheGrid`; `TestMaximizeAgainRestores`; `TestTheOthersKeepTheirViewWhileHidden` (their `Spacing` and `RightOffset` after restore); `TestMaximizeIsntWritten`; `TestHiddenChartsAskForNoFrames` (a live update on a hidden chart asks for none).
-- [ ] **Step 3: Run** `go test ./internal/desktop/shell/ -run 'Splitter|SplitsAre|Maximize|TheOthersKeep|HiddenCharts'`. Expected: FAIL.
+- [ ] **Step 1: Read [P]'s splitter and maximize rows** and set the (P) values above to what was measured; the keys are section 31.7's.
+- [ ] **Step 2: Write the failing tests:** `TestTheSplitterCursor`; `TestDraggingASplitterWritesOnceOnRelease`; `TestASplitterStopsAtTheMinimum`; `TestSplitsAreRead` (a layout with `splits` lays out by them); `TestMaximizeFillsTheGrid`; `TestOptionClickMaximizes`; `TestMaximizeAgainRestores`; `TestTabMovesToTheNextChart` (and around from the last); `TestShiftTabToThePrevious`; `TestTabInAFieldStaysTheFields`; `TestDoubleClickOnASplitterResetsTheGrid` (one `Update`, `splits` gone); `TestShiftDragMovesTheSplittersInLine`; `TestTheOthersKeepTheirViewWhileHidden` (their `Spacing` and `RightOffset` after restore); `TestMaximizeIsntWritten`; `TestHiddenChartsAskForNoFrames` (a live update on a hidden chart asks for none).
+- [ ] **Step 3: Run** `go test ./internal/desktop/shell/ -run 'Splitter|SplitsAre|Maximize|OptionClick|Tab|DoubleClickOnASplitter|ShiftDrag|TheOthersKeep|HiddenCharts'`. Expected: FAIL.
 - [ ] **Step 4: Implement.**
 - [ ] **Step 5: Run** the package. Expected: PASS.
-- [ ] **Step 6: Commit** `git commit -m "Shell: splitters between charts, and maximize with ⌥↵"`
+- [ ] **Step 6: Commit** `git commit -m "Shell: splitters between charts, maximize with ⌥↵ and ⌥-click, and Tab between charts"`
 
 ---
 
@@ -207,13 +210,13 @@ Splitter (P until [P]): a hit strip of 6 dp centred on each gap; the pointer `co
 - Modify: `.github/workflows/desktop.yml` (the perf job runs the grid's tests), `cmd/tradecraft-desktop/perf.sh` (a `grid` section), `docs/desktop-perf.md` ("Stage 3: many charts")
 
 **Interfaces:**
-- Produces: the golden cases `grid-2v`, `grid-4`, `grid-16`, `grid-menu`, `grid-maximized`, both themes, 1× and 2×.
+- Produces: the golden cases `grid-2h` (two columns, TradingView's id), `grid-4`, `grid-16c4`, `grid-menu`, `grid-maximized`, both themes, 1× and 2×.
 
 - [ ] **Step 1: Write the failing tests:** `TestExitGrid` (for every grid of the catalogue: pick it from the menu, count the charts, each loads, activate the last, change its interval, reload the shell on the same store: the same); `TestSixteenChartsAskForNoFrames` (10 s of the test window's clock: no frame but the minute's); `TestPanningOneChartBuildsOneBody` (the other 15 `BodyBuilds` unchanged); `TestGridOpBuildBudget` (16 charts, the pointer moving over one: the frame's op build p99 at most 2.0 ms on top of one chart's, twice that with `TRADECRAFT_PERF_BUDGET=ci`).
 - [ ] **Step 2: Run** `go test ./internal/desktop/shell/ -run 'ExitGrid|SixteenCharts|PanningOneChart|GridOpBuild'`. Expected: FAIL.
 - [ ] **Step 3: Implement** what the tests find; draw the goldens in CI, look at each, commit them.
 - [ ] **Step 4: Measure** on the reference Mac (ask the owner for a quiet ten minutes): `perf.sh grid` with 16 charts of the fixture: idle frames and CPU over 10 s, footprint at 20 s and 30 s, the pointer over one chart with crosshair sync off and on (PR 6 adds on), panning one chart. Record the table in `docs/desktop-perf.md` beside the overview's bounds. A missed bound is reported and looked into before the pull request is opened.
-- [ ] **Step 5: Compare** the 2v, 4 and 16 grids and the menu with TradingView in both themes at 1280 × 800 ([L], [P]); list what differs in the pull request.
+- [ ] **Step 5: Compare** the `2h`, `4` and `16c4` grids and the menu with TradingView in both themes at 1280 × 800 (31.2, [P]); list what differs in the pull request.
 - [ ] **Step 6: Commit** `git commit -m "Exit checks, golden images and the budget of a grid of charts"`
 
 ---
@@ -223,7 +226,7 @@ Splitter (P until [P]): a hit strip of 6 dp centred on each gap; the pointer `co
 **Files:**
 - Modify: `README.md` ("Desktop app (preview)", the page's section, "Limits")
 
-- [ ] **Step 1: Write** how to pick a grid from Layout setup, that a click makes a chart active and the header acts on it, the splitters, `⌥↵`, and that the browser version shows a grid it doesn't have in its nearest one.
+- [ ] **Step 1: Write** how to pick a grid from Layout setup, that a click or Tab makes a chart active and the header acts on it, the splitters and a double click to even them, `⌥↵` and `⌥`-click, and that the browser version shows a grid it doesn't have in its nearest one.
 - [ ] **Step 2: Check** each on a temp `-home` and `-port 0`.
 - [ ] **Step 3: Commit** `git commit -m "README: up to 16 charts in a window"`
 
