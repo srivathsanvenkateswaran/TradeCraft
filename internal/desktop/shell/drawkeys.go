@@ -1,0 +1,102 @@
+package shell
+
+import (
+	"gioui.org/io/event"
+	"gioui.org/io/key"
+	"gioui.org/layout"
+
+	"tradecraft/internal/desktop/drawings"
+	"tradecraft/internal/desktop/kit"
+)
+
+// The drawing tools' keys (measurements 25.1): each built tool's shortcut arms it (⌥T for Trendline), ⌫ and
+// Delete remove the selected drawing, and Esc drops the drawing in progress, disarms the tool or deselects,
+// the first of those that applies. They are read as the shell's other shortcuts are, so not while a text
+// field has the keyboard or a popup is open.
+
+// armKey is a tool's shortcut that arms it.
+type armKey struct {
+	Keys kit.Shortcut
+	Tool string
+}
+
+// armKeys is the shortcut of each built tool of the catalogue that has one and isn't placed at once by it
+// (⌥H and its kin, Task D31).
+func armKeys() []armKey {
+	var ks []armKey
+	for _, info := range drawings.Catalogue() {
+		if info.Key == "" || info.Instant || !drawings.Built(info.ID) {
+			continue
+		}
+		ks = append(ks, armKey{toolShortcut(info), info.ID})
+	}
+	return ks
+}
+
+// toolShortcut is a tool's shortcut as a tooltip prints it.
+func toolShortcut(info drawings.Info) kit.Shortcut {
+	var mods key.Modifiers
+	if info.Alt {
+		mods |= key.ModAlt
+	}
+	if info.Shift {
+		mods |= key.ModShift
+	}
+	return kit.Shortcut{Mods: mods, Key: info.Key}
+}
+
+// drawKeyFilters is what readKeys reads for the drawings, but for Esc, which readEsc reads.
+func drawKeyFilters() []event.Filter {
+	fs := []event.Filter{
+		key.Filter{Name: key.NameDeleteBackward},
+		key.Filter{Name: key.NameDeleteForward},
+	}
+	for _, k := range armKeys() {
+		fs = append(fs, key.Filter{Name: key.Name(k.Keys.Key), Required: k.Keys.Mods})
+	}
+	return fs
+}
+
+// drawKey does what a press of e asks of the drawings, and reports whether it was one of their keys.
+func (s *Shell) drawKey(e key.Event) bool {
+	switch {
+	case e.Modifiers != 0:
+	case e.Name == key.NameDeleteBackward || e.Name == key.NameDeleteForward:
+		s.removeSelectedDrawing()
+		return true
+	case e.Name == key.NameEscape:
+		if s.chart.PickingBar() {
+			s.chart.PickBar(false) // the chart's own Esc, which the shell's filter takes from it
+		} else {
+			s.chart.CancelDrawing()
+		}
+		return true
+	}
+	for _, k := range armKeys() {
+		if key.Name(k.Keys.Key) == e.Name && k.Keys.Mods == e.Modifiers {
+			if e.Name != s.keys.held {
+				s.keys.held = e.Name
+				s.armTool(k.Tool)
+			}
+			return true
+		}
+	}
+	return false
+}
+
+// readEsc reads Esc for the drawings, unless a row of the watchlist is being dragged, which takes it to end
+// the drag (wldrag.go).
+func (s *Shell) readEsc(gtx layout.Context) {
+	if s.watchlist.drag.dragging {
+		return
+	}
+	for {
+		ev, ok := gtx.Event(key.Filter{Name: key.NameEscape})
+		if !ok {
+			return
+		}
+		if e, ok := ev.(key.Event); ok && e.State == key.Press {
+			s.drawKey(e)
+		}
+	}
+}

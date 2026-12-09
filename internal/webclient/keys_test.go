@@ -57,6 +57,8 @@ func TestForward(t *testing.T) {
 		{"alt L on Windows", Key{Key: "l", Code: "KeyL", Alt: true}, "l", true, true},
 		{"option I, a dead key", Key{Key: "Dead", Code: "KeyI", Alt: true}, "i", true, true},
 		{"option G", Key{Key: "©", Code: "KeyG", Alt: true}, "g", true, true},
+		{"option T, which arms Trendline", Key{Key: "†", Code: "KeyT", Alt: true}, "t", true, true},
+		{"backspace, which removes the selected drawing", Key{Key: "Backspace", Code: "Backspace"}, "Backspace", true, true},
 		// The app's are L, P, I, R and G, and the others are the browser's.
 		{"alt 1, a tab in Chrome on Linux", Key{Key: "1", Code: "Digit1", Alt: true}, "", false, false},
 		{"alt D, the address bar on Windows", Key{Key: "d", Code: "KeyD", Alt: true}, "", false, false},

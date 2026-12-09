@@ -560,3 +560,13 @@ func (c *Chart) drawCursor() pointer.Cursor {
 	}
 	return pointer.CursorDefault
 }
+
+// DropDrawing drops the drawing in progress and a drag, as Esc does, but keeps the tool armed and reports
+// nothing: what a change of symbol, interval or chart type does before the chart shows other bars (overview,
+// decision 18).
+func (c *Chart) DropDrawing() {
+	c.dropPlacing()
+	if c.drawIn.drag.on {
+		c.cancelDrag()
+	}
+}

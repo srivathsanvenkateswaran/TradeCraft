@@ -77,6 +77,10 @@ type view struct {
 	Lists      []watchList
 	ActiveList string
 	ShowAll    bool
+	// Drawings is the shown symbol's drawings, a copy, and drawingsAs their JSON, to tell a change. sync fills
+	// them, for the symbol after the data resolved it.
+	Drawings   []state.Drawing
+	drawingsAs string
 }
 
 // watchList is one watchlist of the view.
@@ -317,7 +321,7 @@ func (s *Shell) stateChanged(c state.Change) {
 // viewKey is whether viewOf reads the top-level key.
 func viewKey(key string) bool {
 	switch key {
-	case "panes", "active", "settings", "watchlists", "activeWatchlist", "watchlistShowAll":
+	case "panes", "active", "settings", "watchlists", "activeWatchlist", "watchlistShowAll", "drawings":
 		return true
 	}
 	return false
@@ -329,10 +333,13 @@ func (s *Shell) sync() {
 	s.dirty.Store(false)
 	s.syncs++
 	var v view
-	s.cfg.State.View(func(st *state.State) { v = viewOf(st) })
-	if v.Symbol == s.resolved.asked && s.resolved.asked != "" { // another window's, which it writes resolved itself
-		v.Symbol = s.resolved.got
-	}
+	s.cfg.State.View(func(st *state.State) {
+		v = viewOf(st)
+		if v.Symbol == s.resolved.asked && s.resolved.asked != "" { // another window's, which it writes resolved itself
+			v.Symbol = s.resolved.got
+		}
+		v.Drawings, v.drawingsAs = drawingsOf(st, v.Symbol)
+	})
 	if s.chartSettings.previewing {
 		s.chartSettings.draft.preview(&v) // what the Settings dialog has, until it closes
 	}
@@ -340,7 +347,11 @@ func (s *Shell) sync() {
 	if first || v.Symbol != old.Symbol {
 		s.chose = first || s.own
 	}
+	if !first {
+		s.dropDrawingInProgress(v, old)
+	}
 	s.shown, s.synced = v, true
+	s.showDrawings(&v, old, first)
 	s.watchlist.stale = true // the lists, the active one or the chart's symbol may have changed
 	if first || v.Theme != old.Theme {
 		s.applyTheme(v.Theme)

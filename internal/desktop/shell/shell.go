@@ -158,7 +158,8 @@ type Shell struct {
 	chartSettings chartSettingsDialog
 	goTo          goToDialog // goto.go
 
-	studies studies // studies.go
+	studies studies   // studies.go
+	draw    drawState // drawings.go
 	// openIndicatorSettings opens the settings of the indicator with a uid: Task 42's dialog. nil does
 	// nothing.
 	openIndicatorSettings func(uid string)
@@ -198,6 +199,8 @@ func New(cfg Config) *Shell {
 	// The shell reads ⌥L, ⌥P, ⌥I and ⌥R itself (Task 23), so that they don't fire while a text field has
 	// the keyboard.
 	s.chart.Shortcuts = false
+	// A new drawing's id is in the browser's form, as an indicator's uid.
+	s.chart.NewID = s.nextUID
 	s.loads.Timeout, s.loads.Wake = loadTimeout, cfg.Wake
 	s.live.reloads.Timeout, s.live.reloads.Wake = loadTimeout, cfg.Wake
 	s.header.checks.Timeout, s.header.checks.Wake = sourcesTimeout, cfg.Wake

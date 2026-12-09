@@ -76,6 +76,7 @@ func (s *Shell) layoutRegions(gtx layout.Context) {
 	t := op.Offset(r.chart.Min).Push(gtx.Ops)
 	s.chart.Layout(cgtx)
 	t.Pop()
+	s.drawEvents(gtx)
 	s.watchRange()
 	s.layoutBottomBar(gtx, r.bottom)
 	s.legendEvents()

@@ -48,6 +48,11 @@ func PageHasAlt(letter string) bool {
 			return true
 		}
 	}
+	for _, k := range armKeys() { // ⌥T arms Trendline
+		if k.Keys.Mods == key.ModAlt && k.Keys.Key == letter {
+			return true
+		}
+	}
 	return false
 }
 
@@ -86,6 +91,7 @@ func (s *Shell) readKeys(gtx layout.Context) {
 		s.keys.held = ""
 		return
 	}
+	s.readEsc(gtx)
 	if s.keys.filters == nil {
 		s.keys.filters = s.keyFilters()
 	}
@@ -110,6 +116,7 @@ func (s *Shell) keyFilters() []event.Filter {
 		}
 	}
 	fs = append(fs, key.Filter{Name: key.NameLeftArrow}, key.Filter{Name: key.NameRightArrow})
+	fs = append(fs, drawKeyFilters()...)
 	// When ⌥ goes up before the letter, macOS sends the letter's release without ⌥, which the shortcut's
 	// filter doesn't match. The release of ⌥ ends the press then.
 	fs = append(fs, key.Filter{Name: key.NameAlt, Optional: key.ModAlt | key.ModCtrl | key.ModShift | key.ModCommand | key.ModSuper})
@@ -165,6 +172,9 @@ func (s *Shell) key(e key.Event) {
 			}
 			return
 		}
+	}
+	if s.keys.typedTo == nil && s.drawKey(e) {
+		return
 	}
 	// The arrows move the chart by a bar, to older ones with the left one, as on tradingview.com. A key that is
 	// held goes on.

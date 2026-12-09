@@ -318,21 +318,22 @@ func TestThemeSwitchKeepsTheHost(t *testing.T) {
 	}
 }
 
-// Only a change of a key the view reads wakes the window; one of the paper account or the drawings doesn't.
+// Only a change of a key the view reads wakes the window: one of the paper account doesn't. The drawings are
+// read for the symbol on screen (drawings.go), so a change of them wakes it.
 func TestOnlyChartKeysWakeTheWindow(t *testing.T) {
 	ts := openTestShell(t, "", &memPrefs{}, image.Pt(1280, 800), 1)
 	// The default chart's indicators are computed after the load, and their run wakes the window too.
 	waitForStudies(t, ts)
 	drainWakes(ts)
 	patch(t, ts, "paper", `{"cash":5}`)
-	patch(t, ts, "drawings", `{"US:AAPL":[]}`)
 	if len(ts.data.woke) != 0 || ts.dirty.Load() {
-		t.Error("a change of the paper account or the drawings woke the window")
+		t.Error("a change of the paper account woke the window")
 	}
-	for _, key := range []string{"panes", "active", "settings", "watchlists", "activeWatchlist", "watchlistShowAll"} {
+	for _, key := range []string{"panes", "active", "settings", "watchlists", "activeWatchlist", "watchlistShowAll", "drawings"} {
 		js := map[string]string{
 			"panes": `[{"tf":"1h"}]`, "active": `0`, "settings": `{"theme":"light"}`,
 			"watchlists": `{"Main":["US:AAPL"]}`, "activeWatchlist": `"Main"`, "watchlistShowAll": `true`,
+			"drawings": `{"US:AAPL":[]}`,
 		}[key]
 		patch(t, ts, key, js)
 		if len(ts.data.woke) == 0 || !ts.dirty.Load() {
