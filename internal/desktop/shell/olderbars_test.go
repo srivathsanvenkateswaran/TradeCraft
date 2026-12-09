@@ -21,16 +21,23 @@ func newTestOlder(t *testing.T) (*olderBars, chan struct{}) {
 // takeNext waits for the page that arrives next.
 func takeNext(t *testing.T, o *olderBars, woke chan struct{}) ([]series.Candle, bool, error) {
 	t.Helper()
+	p, err := takePage(t, o, woke)
+	return p.bars, p.exhausted, err
+}
+
+// takePage waits for the page that arrives next.
+func takePage(t *testing.T, o *olderBars, woke chan struct{}) (olderPage, error) {
+	t.Helper()
 	select {
 	case <-woke:
 	case <-time.After(5 * time.Second):
 		t.Fatal("no page arrived")
 	}
-	bars, exhausted, err, ok := o.take()
+	p, err, ok := o.take()
 	if !ok {
 		t.Fatal("woken without a page")
 	}
-	return bars, exhausted, err
+	return p, err
 }
 
 // Two pages whose ends are one bar apart: the caller has bars strictly before each end, and joined they
@@ -95,7 +102,7 @@ func TestAskForAnotherSymbolDropsTheFlight(t *testing.T) {
 		t.Fatalf("%d bars, %v; want FAST's 3", len(bars), err)
 	}
 	time.Sleep(20 * time.Millisecond)
-	if _, _, _, ok := o.take(); ok {
+	if _, _, ok := o.take(); ok {
 		t.Error("the dropped page arrived")
 	}
 	if n := len(f.beforeCalls()); n != 2 {
@@ -161,7 +168,7 @@ func TestAnErrorArrivesOnce(t *testing.T) {
 	if _, exhausted, err := takeNext(t, o, woke); !errors.Is(err, boom) || exhausted {
 		t.Errorf("%v, exhausted %v; want the error and not exhausted: asking again may work", err, exhausted)
 	}
-	if _, _, _, ok := o.take(); ok {
+	if _, _, ok := o.take(); ok {
 		t.Error("the error arrived twice")
 	}
 }
@@ -197,7 +204,17 @@ func TestStopEndsTheFlight(t *testing.T) {
 		t.Errorf("the flight ended by %v", err)
 	}
 	waitGoroutines(t, before)
-	if _, _, _, ok := o.take(); ok {
+	if _, _, ok := o.take(); ok {
 		t.Error("a page arrived after stop")
+	}
+}
+
+// A page says which source it came from, so that a caller can refuse one from another source than its chart's.
+func TestAPageSaysItsSource(t *testing.T) {
+	f := &fakeData{provider: "Binance", history: map[string][]series.Candle{"BINANCE:BTCUSDT": testBars(50, testStart)}}
+	o, woke := newTestOlder(t)
+	o.ask(f, "BINANCE:BTCUSDT", "1h", testStart.Unix(), 10)
+	if p, err := takePage(t, o, woke); err != nil || p.provider != "Binance" || len(p.bars) != 10 {
+		t.Errorf("%+v, %v; want Binance's 10 bars", p, err)
 	}
 }

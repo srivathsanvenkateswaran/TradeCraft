@@ -17,7 +17,8 @@ import (
 var ErrNoHistory = errors.New("this data source can't give older bars")
 
 // CandlesBefore is up to limit bars of rawSymbol on tf that opened before end (UTC seconds), the latest
-// last, from the first source in GetCandles' order that takes an end time: Binance spot and futures, Bybit,
+// last, from the symbol's own sources in GetCandles' order that take an end time, never from a stand-in for
+// another instrument (see historyChain): Binance spot and futures, Bybit,
 // Coinbase, Yahoo within the depth it keeps, the user's Alpaca and OANDA keys, and CSV imports, which are
 // sliced. Kraken, BloFin, Nasdaq, Deriv and Polygon (Massive) don't: Polygon's free plan allows 5 requests
 // a minute, which pages of replay would use up, so it never serves an interactive load. A symbol with none

@@ -14,10 +14,13 @@ import (
 // is tens of requests.
 const olderTimeout = 2 * time.Minute
 
-// olderPage is what one request for older bars brought.
+// olderPage is what one request for older bars brought: its bars, whether the source has nothing older
+// (Reached or ErrNoHistory), and the source that served it, which a caller compares with its chart's to
+// refuse a page from another one.
 type olderPage struct {
 	bars      []series.Candle
 	exhausted bool
+	provider  string
 }
 
 // olderBars fetches pages of bars before a time on its own goroutine, one at a time. Replay (PR 7) and
@@ -52,18 +55,18 @@ func (o *olderBars) ask(d Data, symbol, tf string, end int64, n int) {
 		if err != nil {
 			return olderPage{}, err
 		}
-		return olderPage{bars: ch.Candles, exhausted: ch.Reached}, nil
+		return olderPage{bars: ch.Candles, exhausted: ch.Reached, provider: ch.Provider}, nil
 	})
 }
 
-// take is the page that arrived since the last call: its bars, whether the source has nothing older
-// (Reached or ErrNoHistory), and its error. ok is false when nothing arrived. Each page is taken once.
-func (o *olderBars) take() (bars []series.Candle, exhausted bool, err error, ok bool) {
+// take is the page that arrived since the last call and its error. ok is false when nothing arrived. Each
+// page is taken once.
+func (o *olderBars) take() (p olderPage, err error, ok bool) {
 	r, ok := o.load.Take()
 	if !ok {
-		return nil, false, nil, false
+		return olderPage{}, nil, false
 	}
-	return r.Val.bars, r.Val.exhausted, r.Err, true
+	return r.Val, r.Err, true
 }
 
 // stop cancels the request in flight and drops any page that wasn't taken.

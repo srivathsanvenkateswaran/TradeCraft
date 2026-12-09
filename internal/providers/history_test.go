@@ -552,3 +552,47 @@ func TestCSVBefore(t *testing.T) {
 		t.Errorf("30 days after the first bar: %d bars, reached %v", len(ch.Candles), ch.Reached)
 	}
 }
+
+// An older page comes from the symbol's own source, never from a stand-in for another instrument: with
+// Binance down, Coinbase's BTC-USD would be spliced into a BTCUSDT chart with other prices and volume.
+func TestAnOlderPageIsntAStandIns(t *testing.T) {
+	freshBinance(t)
+	resetState()
+	coinbase := coinbaseWindows(1437350400, day, nil)
+	setHandler(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host == "api.exchange.coinbase.com" {
+			return coinbase(r)
+		}
+		return status(r, 500, "down"), nil
+	})
+	ch, err := CandlesBefore(context.Background(), "BINANCE:BTCUSDT", "1D", 1600041600, 100)
+	if err == nil {
+		t.Errorf("with Binance down: %d bars from %s, want an error", len(ch.Candles), ch.Provider)
+	}
+	if urls := requestsTo("api.exchange.coinbase.com"); len(urls) != 0 {
+		t.Errorf("asked Coinbase: %v", urls)
+	}
+	// A symbol whose sources are all stand-ins keeps the first, which is what serves its charts: spot gold
+	// from Yahoo's gold futures, not PAXG.
+	resetState()
+	setHandler(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host == "query1.finance.yahoo.com" {
+			return yahooChartAnswer(473385600, day)(r)
+		}
+		return status(r, 500, "down"), nil
+	})
+	ch = before(t, "FX:XAUUSD", "1D", 1600041600, 100)
+	if ch.Provider != "Yahoo" || len(ch.Candles) != 100 {
+		t.Errorf("gold: %d bars from %s, want Yahoo's", len(ch.Candles), ch.Provider)
+	}
+	resetState()
+	setHandler(func(r *http.Request) (*http.Response, error) { return status(r, 500, "down"), nil })
+	if _, err := CandlesBefore(context.Background(), "FX:XAUUSD", "1D", 1600041600, 100); err == nil {
+		t.Error("gold with Yahoo down: no error")
+	}
+	for _, c := range callList() {
+		if c.host != "query1.finance.yahoo.com" {
+			t.Errorf("asked %s", c.url)
+		}
+	}
+}

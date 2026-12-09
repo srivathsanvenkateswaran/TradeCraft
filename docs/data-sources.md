@@ -27,9 +27,12 @@ documentation, as no key was at hand.
 | Polygon (Massive, the user's key) | not asked | | | The free plan allows 5 requests a minute, which a few pages of replay use up; the data design keeps Massive out of interactive loads |
 | Kraken, BloFin, Nasdaq, Deriv, a Polygon future's front contract | not asked | what one load brings | | Kraken sends its last 720 bars; the others page differently or not at all |
 
-A gold or other spot metal follows its chain's stand-ins (Yahoo's futures, PAXG) for older bars as for a
-load, and a CME future's continuous series is Yahoo's, about 10 minutes delayed. A spread asks both
-symbols with the same end and keeps the times both have.
+Older bars come only from the symbol's own sources, never from a stand-in for another instrument, whose
+prices and volume differ: with Binance down, a Binance chart's older page is an error, not Coinbase's
+BTC-USD. A symbol whose sources are all stand-ins keeps the first, which serves its charts: spot gold and
+silver from Yahoo's futures (without an OANDA token), a CME future from Yahoo's continuous series, about 10
+minutes delayed. Each page says its source (`series.Chart.Provider`), so a caller can refuse one that differs
+from its chart's. A spread asks both symbols with the same end and keeps the times both have.
 
 An end of 0 or after now is now. An end inside a gap (a weekend for a stock) gives the bars before the gap.
 An end before a symbol's first bar is an empty answer that says it reached the first bar

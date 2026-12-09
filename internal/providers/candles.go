@@ -393,7 +393,7 @@ func loadCandles(ctx context.Context, s Symbol, tf string, limit int, end int64)
 		add("Yahoo", func() ([]series.Candle, error) { return yahooCandles(ctx, t, tf, limit, false, end) })
 	}
 	if end > 0 {
-		chain = slices.DeleteFunc(chain, func(l link) bool { return l.noEnd })
+		chain = historyChain(chain)
 		if len(chain) == 0 {
 			return series.Chart{}, ErrNoHistory
 		}
@@ -470,6 +470,19 @@ func loadCandles(ctx context.Context, s Symbol, tf string, limit int, end int64)
 	// The first bar is among the bars when the source ran out and none were cut off for the limit.
 	reached := depth.ranOut && len(res.candles) < limit
 	return series.Chart{Symbol: s.ID, Tf: tf, Provider: res.provider, Candles: res.candles, Notes: notes, Reached: reached}, nil
+}
+
+// historyChain is the sources of chain that are asked for bars before a time: those that take an end time,
+// and of them the symbol's own, never a stand-in for another instrument, whose bars would join the chart's
+// with other prices and volume (Coinbase's BTC-USD for Binance's BTCUSDT). A symbol whose sources are all
+// stand-ins (spot gold and silver, CME futures) keeps the first of them, which is what serves its charts.
+func historyChain(chain []link) []link {
+	chain = slices.DeleteFunc(chain, func(l link) bool { return l.noEnd })
+	own := slices.DeleteFunc(slices.Clone(chain), func(l link) bool { return l.standIn })
+	if len(own) == 0 && len(chain) > 0 {
+		return chain[:1]
+	}
+	return own
 }
 
 // metalToken is METALS[t].token in a template string: "undefined" for silver, as in the Node app.
