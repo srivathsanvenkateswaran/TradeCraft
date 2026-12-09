@@ -85,12 +85,17 @@ export const TOOLS = [
 export const TOOL_BY_ID = Object.fromEntries(TOOLS.map((t) => [t.id, t]));
 export const FIB_LEVELS = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1, 1.618];
 
+const isPoint = (p) => Number.isFinite(p?.time) && Number.isFinite(p?.price);
+
 /**
- * Whether this page draws d and lets it be selected: a type it has a tool for, and not hidden. Drawings
- * of a type it doesn't know, which a newer version or the desktop app wrote, stay in the file as they are.
+ * Whether this page draws d and lets it be selected: a type it has a tool for, not hidden, and with as
+ * many points as the tool reads, each with a finite time and price. Any other drawing, which a newer
+ * version or the desktop app wrote or which a file got by hand, stays in the file as it is.
  */
 export function isShown(d) {
-  return d.type !== "cursor" && Object.hasOwn(TOOL_BY_ID, d.type) && d.hidden !== true;
+  if (d === null || typeof d !== "object" || d.type === "cursor" || !Object.hasOwn(TOOL_BY_ID, d.type)) return false;
+  const p = d.points;
+  return d.hidden !== true && Array.isArray(p) && p.length >= TOOL_BY_ID[d.type].points && p.every(isPoint);
 }
 
 const isPosition = (d) => d.type === "long" || d.type === "short";
@@ -213,7 +218,8 @@ export class DrawingLayer {
   }
 
   drawOne(ctx, size, d, active) {
-    if (!isShown(d)) return;
+    // The drawing being placed has fewer points than its tool until the last click.
+    if (d !== this.temp && !isShown(d)) return;
     const pts = d.points.map((p) => ({
       x: this.x(p.time),
       y: this.y(p.price),
@@ -438,9 +444,6 @@ export class DrawingLayer {
     };
     for (const d of this.items) {
       if (!isShown(d)) continue;
-      // A box needs two points and every other type one; with fewer the branches below would throw.
-      const need = BOXES.includes(d.type) ? 2 : 1;
-      if (!Array.isArray(d.points) || d.points.length < need) continue;
       const pts = d.points.map((p) => ({
         x: this.x(p.time),
         y: this.y(p.price),

@@ -173,3 +173,34 @@ test("hitTest skips a drawing with too few points", () => {
     assert.equal(layer([d, trend()]).hitTest(200, 100)?.id, "t", d.type);
   }
 });
+
+test("a drawing without the points its tool reads is neither drawn nor hit, and blocks nothing", () => {
+  const bad = [
+    { id: "r1", type: "rect", points: [{ time: 100, price: 100 }] },
+    { id: "c2", type: "channel", points: [{ time: 100, price: 100 }, { time: 300, price: 100 }] },
+    { id: "s", type: "trend", points: "no" },
+    { id: "nt", type: "trend", points: [{ time: null, price: 100 }, { time: 300, price: 100 }] },
+    { id: "np", type: "trend", points: [{ time: 100, price: "100" }, { time: 300, price: 100 }] },
+    { id: "nan", type: "hline", points: [{ time: 100, price: NaN }] },
+    { id: "nul", type: "trend", points: [null, { time: 300, price: 100 }] },
+    null,
+    5,
+  ];
+  for (const d of bad) {
+    assert.equal(isShown(d), false, JSON.stringify(d));
+    const l = layer([d, trend()]);
+    l.selected = d;
+    const { ctx, calls } = context();
+    if (d && typeof d === "object") l.drawOne(ctx, size, d, true);
+    assert.deepEqual(painted(calls), [], JSON.stringify(d));
+    assert.equal(l.hitTest(200, 100)?.id, "t", JSON.stringify(d));
+    assert.equal(l.hitTest(100, 100)?.id, "t", JSON.stringify(d));
+    if (d && typeof d === "object") assert.equal(l.handleAt(d, 100, 100), -1, JSON.stringify(d));
+  }
+  // The page's own drawing in progress has fewer points than its tool until the last click, and is drawn.
+  const l = layer([]);
+  l.temp = { id: "c", type: "channel", points: [{ time: 100, price: 100 }, { time: 300, price: 150 }] };
+  const { ctx, calls } = context();
+  l.draw(ctx, size);
+  assert.ok(calls.stroke, "the channel in progress isn't drawn");
+});
