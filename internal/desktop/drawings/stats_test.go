@@ -81,6 +81,13 @@ func TestTimeLine(t *testing.T) {
 		{-30, -30 * d, "-30 bars, -30d"},
 		{11, 5.5 * h, "11 bars, 5h 30m"},
 		{3, 45 * 60, "3 bars, 45m"},
+		// Seconds charts (P): no range under an hour was measured.
+		{20, 20, "20 bars, 20s"},
+		{30, 30, "30 bars, 30s"},
+		{90, 90, "90 bars, 1m 30s"},
+		{10, 300, "10 bars, 5m"},
+		{-15, -45, "-15 bars, -45s"},
+		{181, 3*h + 90, "181 bars, 3h 1m 30s"},
 		{0, 0, "0 bars, "},
 	} {
 		if got := (Stats{Bars: c.bars, Seconds: c.secs}).TimeLine(); got != c.want {

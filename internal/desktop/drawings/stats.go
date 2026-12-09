@@ -60,22 +60,23 @@ func (s Stats) PriceLine(sp Space) string {
 		sign + thousands(abs64(s.Ticks))
 }
 
-// TimeLine is the bars and the time between the points in days, hours and minutes, a part of zero left out:
-// "33 bars, 33d", "26 bars, 1d 2h", "5 bars, 5h". TradingView writes no weeks or years. Leftward both
-// numbers have an ASCII hyphen, "-5 bars, -5h"; both points on one bar it is "0 bars, " (measurements
-// 30.4). Minutes are (P): no range under an hour was measured.
+// TimeLine is the bars and the time between the points in days, hours, minutes and seconds, a part of zero
+// left out: "33 bars, 33d", "26 bars, 1d 2h", "5 bars, 5h". TradingView writes no weeks or years. Leftward
+// both numbers have an ASCII hyphen, "-5 bars, -5h"; both points on one bar it is "0 bars, " (measurements
+// 30.4). Minutes and seconds are (P): no range under an hour was measured; seconds come from the seconds
+// intervals, "20 bars, 20s", and a minute chart's span keeps them, "3h 1m 30s".
 func (s Stats) TimeLine() string {
 	return strconv.Itoa(s.Bars) + " bars, " + span(s.Seconds)
 }
 
-// span is secs as days, hours and minutes, "" for none.
+// span is secs as days, hours, minutes and seconds, "" for none.
 func span(secs float64) string {
-	mins := int64(math.Round(math.Abs(secs) / 60))
+	n := int64(math.Round(math.Abs(secs)))
 	var parts []string
 	for _, u := range []struct {
 		n    int64
 		unit string
-	}{{mins / 1440, "d"}, {mins % 1440 / 60, "h"}, {mins % 60, "m"}} {
+	}{{n / 86400, "d"}, {n % 86400 / 3600, "h"}, {n % 3600 / 60, "m"}, {n % 60, "s"}} {
 		if u.n > 0 {
 			parts = append(parts, strconv.FormatInt(u.n, 10)+u.unit)
 		}
