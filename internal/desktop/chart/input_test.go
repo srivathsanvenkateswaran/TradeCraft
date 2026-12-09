@@ -148,7 +148,7 @@ func TestCancelHidesTheCrosshairWithoutMovingIt(t *testing.T) {
 
 // The wheel zooms around the plot's right edge, as measured on tradingview.com (measurements file, section
 // 27): the space right of the last bar stays as it is, with the last bar in view and without, wherever on
-// the chart the pointer is. Ctrl, which is how a trackpad's pinch arrives in a page and on Windows, changes
+// the chart the pointer is but on the price axis. Ctrl, which is how a trackpad's pinch arrives in a page and on Windows, changes
 // nothing about that.
 func TestTheWheelZoomsAroundTheRightEdge(t *testing.T) {
 	mods := []key.Modifiers{0}
@@ -160,7 +160,7 @@ func TestTheWheelZoomsAroundTheRightEdge(t *testing.T) {
 		m := newMouse(c)
 		c.Pan(back)
 		for _, mod := range mods {
-			for _, p := range []f32.Point{{X: 500, Y: 400}, {X: 1200, Y: 100}, {X: 500, Y: axisY}, {X: axisX, Y: 400}, {X: axisX, Y: axisY}} {
+			for _, p := range []f32.Point{{X: 500, Y: 400}, {X: 1200, Y: 100}, {X: 500, Y: axisY}, {X: axisX, Y: axisY}} {
 				for _, dy := range []float32{-400, -20, 60} {
 					v := c.view
 					m.r.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Modifiers: mod, Position: win(p.X, p.Y), Scroll: f32.Pt(0, dy)})
@@ -192,7 +192,7 @@ func TestTheWheelWithAModifierZoomsAtThePointer(t *testing.T) {
 	if c.view.Spacing != plain.c.view.Spacing || c.view.RightOffset == plain.c.view.RightOffset {
 		t.Errorf("the view with the modifier is %+v, without it %+v", c.view, plain.c.view)
 	}
-	for _, p := range []f32.Point{{X: 500, Y: 400}, {X: 500, Y: axisY}, {X: axisX, Y: 400}, {X: axisX, Y: axisY}} {
+	for _, p := range []f32.Point{{X: 500, Y: 400}, {X: 500, Y: axisY}, {X: axisX, Y: axisY}} {
 		v, x := c.view, float32(math.Min(float64(p.X), 2*c.view.Width))
 		at := c.IndexAt(x)
 		m.r.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Modifiers: key.ModShortcut, Position: win(p.X, p.Y), Scroll: f32.Pt(0, -120)})
@@ -248,6 +248,35 @@ func TestWheelLimits(t *testing.T) {
 	layoutFrame(c, &r, &ops)
 	if want := ro + 0.8*scrollToCSS(-100, 2)/c.view.Spacing; math.Abs(c.view.RightOffset-want) > 1e-9 {
 		t.Fatalf("horizontal scroll: right offset %v -> %v, want %v", ro, c.view.RightOffset, want)
+	}
+}
+
+// The wheel over the price axis stretches the prices and leaves the time scale alone. A scroll sideways pans there
+// as over the plot, and in percent, where the axis can't be dragged, a vertical one does nothing.
+func TestWheelOverThePriceAxis(t *testing.T) {
+	c := testChart()
+	var r input.Router
+	var ops op.Ops
+	layoutFrame(c, &r, &ops)
+	scroll := func(x, y float32) {
+		r.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Position: win(float32(c.last.plot.Max.X)+40, 400), Scroll: f32.Pt(x, y)})
+		layoutFrame(c, &r, &ops)
+	}
+	view, was := c.view, c.last.ps.Range()
+	scroll(0, -50)
+	if want := scale.PriceWheelCoeff(c.last.plotH, 200, scrollToCSS(-50, 2)); c.AutoScale() || c.view != view || math.Abs((c.last.ps.Max-c.last.ps.Min)/(was.Max-was.Min)-want) > 1e-9 || want >= 1 {
+		t.Errorf("the prices' range went from %v to %v, want %v of it; auto %v, the view %+v", was, c.last.ps.Range(), want, c.AutoScale(), c.view)
+	}
+	now := c.last.ps.Range()
+	scroll(-100, 0)
+	if c.view.RightOffset == view.RightOffset || c.last.ps.Range() != now {
+		t.Errorf("a scroll sideways left the offset at %v and the prices at %v", c.view.RightOffset, c.last.ps.Range())
+	}
+	c.SetMode(scale.Percent)
+	layoutFrame(c, &r, &ops)
+	now, view = c.last.ps.Range(), c.view
+	if scroll(0, -50); c.last.ps.Range() != now || c.view != view || !c.AutoScale() {
+		t.Errorf("in percent the range went from %v to %v", now, c.last.ps.Range())
 	}
 }
 

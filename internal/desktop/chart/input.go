@@ -100,7 +100,7 @@ func (c *Chart) addInput(gtx layout.Context) {
 // is how a pinch arrives in a page and on a Windows touchpad. With ⌘ it zooms at the pointer (see
 // zoomsAtPointer). Horizontal scroll (two fingers sideways, or Shift with a wheel) pans, and a trackpad
 // pinch zooms the way Chrome's ctrl+wheel pinch events do, in any pane. That is tradingview.com's mapping,
-// measured (measurements file, section 27).
+// measured (measurements file, section 27). Over the price axis a vertical scroll stretches that instead.
 // The crosshair stays on while a pane is dragged. What fingers on a touch screen do is in touch.go.
 // Dragging an axis stretches it and a double click there resets it.
 func (c *Chart) handleInput(gtx layout.Context) {
@@ -250,7 +250,9 @@ func (c *Chart) scroll(e pointer.Event, r float64) {
 	if e.Modifiers.Contain(key.ModShift) && dx == 0 {
 		dx, dy = dy, 0
 	}
-	if dy != 0 {
+	if dy != 0 && e.Position.X >= float32(c.last.plot.Max.X) && c.last.paneAt(e.Position.Y) == 0 {
+		c.stretchPrice(float64(e.Position.Y)/r, dy)
+	} else if dy != 0 {
 		if zoomsAtPointer(e.Modifiers) {
 			c.view.Zoom(float64(e.Position.X)/r, scale.WheelScale(dy))
 		} else {
@@ -259,6 +261,17 @@ func (c *Chart) scroll(e pointer.Event, r float64) {
 	}
 	if dx != 0 {
 		c.view.Pan(scale.WheelPan(dx))
+	}
+}
+
+// stretchPrice is what the wheel does over the price pane's part of the price axis, at y dp: it stretches the axis
+// as a drag does, and turns auto scale off.
+func (c *Chart) stretchPrice(y, deltaY float64) {
+	if !c.canStretchPrice() || !c.lastOK {
+		return
+	}
+	if c.SetAutoScale(false); c.manual != nil {
+		*c.manual = c.stretched(*c.manual, scale.PriceWheelCoeff(c.last.plotH, y, deltaY))
 	}
 }
 
