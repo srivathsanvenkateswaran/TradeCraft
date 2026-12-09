@@ -2699,6 +2699,42 @@ From the side-by-side comparison of stage 2's PRs 2 and 4 with the chart widget 
 
 ---
 
+### 30.11 The selected drawing's toolbar and dialog beside TradingView (PR 5, to compare)
+
+What stage 2's PR 5 drew from 25.2, 25.5, 8.4 and 30.3, written for the side-by-side comparison of its Task D39, which the controller runs on the widget (`https://s.tradingview.com/widgetembed/?symbol=BINANCE%3ABTCUSDT&interval=D&theme=dark&style=1&hide_side_toolbar=0`, and `theme=light`) and, for the right-click menu, on the chart page, at 1280 × 800, against the golden images `shell-draw-toolbar*`, `shell-draw-settings-*`, `shell-draw-menu*` and `kit-styles-*`. Each row is what to read on TradingView, and what TradeCraft has.
+
+| What to compare | TradeCraft |
+|---|---|
+| The card's place with a Trendline selected | left edge on the window's middle, top 10 dp under the chart's; kept on the chart (with the side panel open the chart ends before 640 + 322, and the card's right edge is on the chart's) |
+| The card | 38 high, #131313 / #fff, radius 6, the kit's two-layer shadow `0 3px 9px` and `0 0 2px` |
+| The grip | 24 × 38; six dots of 2 dp at x 8 and 14, y 13, 18 and 23; square at 1×, round from 2× |
+| Trendline's buttons | Line tool colors, Line tool text colors, Line tool width (70), Style, Settings, Lock, Remove: 322 dp; TradingView's 360 has More |
+| An icon button | 38 × 38, icon 28 at 5, 5, under the pointer a 34 square at 2, 2 with radius 6 in Hover (#222222 dark, #f2f2f2 light): the dark fill wasn't measured |
+| A colour button | a 16 dp icon at 11, 7 (our pencil, serif T and bucket), a bar 22 × 4 radius 2 at 8, 19 in the colour: read the bar's y on TradingView |
+| The width button | a line 18 long at x 10 as thick as the width, then 7 dp, "2px" in 14 sp |
+| The tooltip | the button's name above it; its gap to the card |
+| The popups | 2 dp under the card, left edges on the button's |
+| The width menu | 80 wide, rows 32, a line 18 long at 13 (the icon column at 8), the label at 40; the current row picked |
+| The style menu | 138 wide, rows 32, icon 28 at 8, the name at 40 |
+| The colour popup with Opacity | 250 × 318 (the widget's is 248); the line 12 under the grid; the own colours and the "+" at y 224; "Opacity" at 12, 256; the track at 12, 282; the field 47 × 26 at 189, 274: read each on TradingView |
+| The picker | 248 × 246; the swatch, the field, Add, the square and the strip at 30.3's places |
+| The dialog's card | 380 wide in the window's middle, the header, the tabs Style, Text, Coordinates |
+| A tab's rows | 50 high; the controls 20 dp after the widest name; the colour and width button 75 × 34, a colour 34 × 34, a select 180 or 100 × 34, a number 70 × 34 |
+| The Coordinates tab | a point's price field (120, P) and bar number field (70, P) and their gap (8, P): read TradingView's widths |
+| The right-click menu on a drawing (page) | rows Lock, Remove with ⌫, a line, Settings…; rows 32, the label at 40, the hover fill to the card's edges, the keys 12 sp #636363 / #9c9c9c; read the page's real rows, icons and width (section 27 if it exists) |
+
+Differences that stay, with their reason:
+
+| Difference | Reason |
+|---|---|
+| No More button on the toolbar | Stage 7 (overview, "Differences from TradingView that stay") |
+| No Template select, no Visibility tab, fewer rows in the dialog | Overview, decision 13 |
+| The dialog's text is one line inside the 334 × 94 box | The kit's field of several lines is Task D54's (PR 9) |
+| Our icons on the colour buttons and in the menus | Our own icons, never TradingView's |
+| The colour popup on the chart page is 250 wide, the widget's 248 | 8.4 measured 250 on the page; the picker keeps 30.3's 248 |
+| The right-click menu opens 4 dp under the pointer | The kit's menus hang 4 dp from what they open at (P) |
+| An undo label for a width, a font size and each of the dialog's rows | Our words, "change <name> <what>" (P): 30.6 read only the colour's, the style's, Lock's and two dialog rows' |
+
 ## Not seen
 
 - Toast notifications.

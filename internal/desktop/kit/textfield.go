@@ -906,7 +906,7 @@ func (f *TextField) Layout(gtx layout.Context, th *Theme, fs *FocusSet) layout.D
 		m := op.Record(gtx.Ops)
 		d := th.Label(sgtx, f.Suffix, style, th.Text)
 		suffix := m.Stop()
-		at := op.Offset(image.Pt(size.X-gtx.Dp(suffixPad), (size.Y-d.Size.Y)/2)).Push(gtx.Ops)
+		at := op.Offset(image.Pt(size.X-gtx.Dp(suffixPad)+(gtx.Dp(suffixPad)-d.Size.X)/2, (size.Y-d.Size.Y)/2)).Push(gtx.Ops)
 		suffix.Add(gtx.Ops)
 		at.Pop()
 	}

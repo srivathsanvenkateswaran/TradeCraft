@@ -1075,23 +1075,29 @@ var (
 		5.5, 14.5,
 		22.5, 14.5,
 	}}
-	Width2 = &Icon{box: 28, stroke: 1, verbs: "MLLLZ", coords: []float32{
+	Width2 = &Icon{box: 28, stroke: 1, verbs: "MLML", coords: []float32{
 		5.5, 14,
 		22.5, 14,
-		22.5, 15,
 		5.5, 15,
+		22.5, 15,
 	}}
-	Width3 = &Icon{box: 28, stroke: 1, verbs: "MLLLZ", coords: []float32{
+	Width3 = &Icon{box: 28, stroke: 1, verbs: "MLMLML", coords: []float32{
 		5.5, 13.5,
 		22.5, 13.5,
-		22.5, 15.5,
+		5.5, 14.5,
+		22.5, 14.5,
 		5.5, 15.5,
+		22.5, 15.5,
 	}}
-	Width4 = &Icon{box: 28, stroke: 1, verbs: "MLLLZ", coords: []float32{
+	Width4 = &Icon{box: 28, stroke: 1, verbs: "MLMLMLML", coords: []float32{
 		5.5, 13,
 		22.5, 13,
-		22.5, 16,
+		5.5, 14,
+		22.5, 14,
+		5.5, 15,
+		22.5, 15,
 		5.5, 16,
+		22.5, 16,
 	}}
 	ZoomIn = &Icon{box: 28, stroke: 1, verbs: "MCCCCZMLMLML", coords: []float32{
 		19, 12.5,
