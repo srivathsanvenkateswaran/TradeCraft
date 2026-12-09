@@ -91,28 +91,52 @@ func (s *Shell) showDrawings(v *view) {
 	}
 }
 
+// step is one edit of a list of drawings, with the label of its undo entry.
+type step struct {
+	Label string
+	Fn    func(list []state.Drawing) []state.Drawing
+}
+
 // editDrawings changes the shown symbol's drawings with fn in one State.Update, and returns what changed.
-// label names the edit for undo ("move trendline"). fn gets a copy of the list as the state has it at that
-// moment, so an edit made elsewhere a moment before is kept. A fn that changes nothing writes nothing: the
-// store writes and tells nothing for an Update that leaves the state as it was.
+// label names the edit for undo ("move drawing(s)"). It is editSteps with one step.
 func (s *Shell) editDrawings(label string, fn func(list []state.Drawing) []state.Drawing) []drawings.Change {
+	return s.editSteps(step{label, fn})
+}
+
+// editSteps changes the shown symbol's drawings with each step in turn and writes the result in one
+// State.Update, and pushes one undo entry for each step that changed something, in order, each with its own
+// changes: one write can be two entries, as TradingView's Text is "create text" and then "change text text"
+// (measurements 30.6). Each step gets a copy of the list as the state has it at that moment, after the steps
+// before it, so an edit made elsewhere a moment before is kept. Steps that change nothing write nothing: the
+// store neither writes nor tells for an update that leaves the state as it was. It returns every change.
+func (s *Shell) editSteps(steps ...step) []drawings.Change {
 	sym := s.shown.Symbol
-	var changes []drawings.Change
+	var all []drawings.Change
+	var entries []undoEntry
 	s.update(func(st *state.State) {
 		list, _ := drawingsOf(st, sym)
-		after := fn(slices.Clone(list))
-		if changes = drawings.Diff(list, after); len(changes) == 0 {
+		changed := false
+		for _, sp := range steps {
+			next := sp.Fn(slices.Clone(list))
+			if cs := drawings.Diff(list, next); len(cs) > 0 {
+				entries = append(entries, undoEntry{Label: sp.Label, Symbol: sym, Changes: cs})
+				all = append(all, cs...)
+				changed = true
+			}
+			list = next
+		}
+		if !changed {
 			return
 		}
 		if st.Drawings == nil {
 			st.Drawings = state.NewOrdered[[]state.Drawing]()
 		}
-		st.Drawings.Set(sym, after)
+		st.Drawings.Set(sym, list)
 	})
-	if len(changes) > 0 {
-		s.pushUndo(undoEntry{Label: label, Symbol: sym, Changes: changes})
+	for _, e := range entries {
+		s.pushUndo(e)
 	}
-	return changes
+	return all
 }
 
 // drawEvents applies the chart's DrawingEvents: each is one edit. It runs once a frame, after the chart's
