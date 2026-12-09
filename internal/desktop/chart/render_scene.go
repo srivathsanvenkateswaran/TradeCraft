@@ -586,7 +586,7 @@ func (sc *sceneCtx) label(l *drawings.Label) {
 			x = left + (w-lw)/2
 		}
 		// The em box's middle in the middle of its row.
-		mid := top + padY + em/2 + float64(i)*gap
+		mid := top + lineMiddle(l, i, em/sc.ratio)*sc.ratio
 		base := mid + d.texts[i].middle*em
 		at := image.Pt(scaleRound(x), scaleRound(base)-(dims.Size.Y-dims.Baseline))
 		drawAt(ops, call, at)
@@ -596,6 +596,18 @@ func (sc *sceneCtx) label(l *drawings.Label) {
 		}
 	}
 	t.Pop()
+}
+
+// lineMiddle is how far under a label's top the middle of line i's em box is, in dp, for an em of em dp:
+// the middle of its row, under the padding and the lines before it, and half a dp lower, where
+// TradingView's text with its middle baseline is (measurements 24.6: Measure's first line 15.5 under the
+// top of its label, not 15; the comparison of PR 6, item 11).
+func lineMiddle(l *drawings.Label, i int, em float64) float64 {
+	gap := l.LineGap
+	if !(gap > 0) {
+		gap = em
+	}
+	return l.PadY + em/2 + float64(i)*gap + 0.5
 }
 
 // along is how far a label's point is from its start along a side of length n.

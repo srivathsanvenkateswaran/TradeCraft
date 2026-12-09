@@ -867,3 +867,19 @@ func TestALabelsDigitsAreEqualWidth(t *testing.T) {
 		t.Errorf("%q is %d px wide in figures, %d as Inter writes it", s, figures, plain)
 	}
 }
+
+// A label's lines have the middle of their em box half a dp under the middle of their rows, as TradingView's
+// text with its middle baseline: Measure's first line 15.5 dp under the label's top and the next ones 20
+// apart (measurements 24.6), a range's one line 13 under the top of its 25 dp box (the comparison of PR 6,
+// item 11: TradingView's text was a pixel lower than ours).
+func TestALabelsLinesMiddles(t *testing.T) {
+	measure := drawings.Label{PadY: 9, LineGap: 20}
+	for i, want := range []float64{15.5, 35.5, 55.5} {
+		if got := lineMiddle(&measure, i, 12); got != want {
+			t.Errorf("Measure's line %d: %v dp under the top, want %v", i, got, want)
+		}
+	}
+	if got := lineMiddle(&drawings.Label{PadY: 6.5, LineGap: 20}, 0, 12); got != 13 {
+		t.Errorf("a range's line: %v dp under the top, want 13", got)
+	}
+}
