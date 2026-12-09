@@ -27,10 +27,8 @@ import (
 	"tradecraft/internal/jsonx"
 	"tradecraft/internal/state"
 	"tradecraft/internal/store"
+	"tradecraft/internal/version"
 )
-
-// Version of the TradeCraft server.
-const Version = "0.1.0"
 
 // Config is how the server is set up.
 type Config struct {
@@ -451,7 +449,7 @@ func (s *Server) routesCore() {
 			"dataDir": store.DataDir,
 			// A page compares this with the one it was loaded with, to see whether its changes belong here.
 			"dataDirId": s.dataDirID,
-			"version":   Version,
+			"version":   version.Short(),
 			"runtime":   "go",
 			"platform":  platform(),
 			// PATCH /api/state leaves the drawings of symbols that it doesn't have.

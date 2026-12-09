@@ -19,13 +19,11 @@ import (
 	"tradecraft/internal/backtest"
 	"tradecraft/internal/customjs"
 	"tradecraft/internal/jsonx"
+	"tradecraft/internal/version"
 )
 
-// Version is tradecraft-cli's version (it follows the app's).
-const Version = "0.1.0"
-
 // globalFlags work with every command, before or after it.
-var globalFlags = flagSpec{"json": false, "connect": true, "headless": false, "root": true, "help": false, "h": false}
+var globalFlags = flagSpec{"json": false, "connect": true, "headless": false, "root": true, "help": false, "h": false, "version": false}
 
 // env is what a command runs with.
 type env struct {
@@ -96,7 +94,7 @@ func init() {
 			run: runPairing},
 		{name: "mcp", summary: "Run the MCP server on stdin/stdout for AI agents (Claude Code, Codex, ...)", run: runMCP},
 		{name: "version", summary: "Print the version", run: func(e *env, a args) error {
-			fmt.Fprintf(e.out, "tradecraft-cli %s\n", Version)
+			fmt.Fprintln(e.out, version.Line("tradecraft-cli"))
 			return nil
 		}},
 	}
@@ -165,6 +163,10 @@ func Main(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "tradecraft-cli: %v\n", err)
 		return 2
 	}
+	if a.on("version") && !a.on("help") && !a.on("h") {
+		fmt.Fprintln(stdout, version.Line("tradecraft-cli"))
+		return 0
+	}
 	if a.on("help") || a.on("h") {
 		if cmd != nil {
 			commandHelp(stdout, cmd)
@@ -208,7 +210,7 @@ func pickBackend(a args, paths Paths) Backend {
 	if url != "" {
 		return NewRemote(url)
 	}
-	return NewLocal(paths, Version)
+	return NewLocal(paths, version.Short())
 }
 
 type usageError struct{ msg string }
@@ -223,7 +225,7 @@ func needArgs(a args, n int, what string) error {
 }
 
 func usage(w io.Writer) {
-	fmt.Fprintf(w, "tradecraft-cli %s: TradeCraft from the command line, and an MCP server for AI agents.\n\n", Version)
+	fmt.Fprintf(w, "tradecraft-cli %s: TradeCraft from the command line, and an MCP server for AI agents.\n\n", version.Short())
 	fmt.Fprintln(w, "Usage: tradecraft-cli <command> [arguments] [flags]")
 	fmt.Fprintln(w, "\nCommands:")
 	tw := newTable(w)
@@ -237,6 +239,7 @@ Flags for every command:
   --connect URL      use a running TradeCraft (http://127.0.0.1:3777) instead of working headless;
                      TRADECRAFT_URL sets it too, --headless ignores TRADECRAFT_URL
   --root DIR         the TradeCraft folder (custom/, data/); TRADECRAFT_ROOT sets it too
+  --version          print the version, as the version command does
 
 Headless (the default) runs everything in this process and uses the app's data folder: QT_DATA_DIR,
 else data/ in the TradeCraft folder. QT_OFFLINE=1 serves the bundled test data.
