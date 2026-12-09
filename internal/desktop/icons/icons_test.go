@@ -68,6 +68,9 @@ func TestTheShellsIcons(t *testing.T) {
 		// The header's Undo and Redo (Task D17).
 		"Undo": Undo, "Redo": Redo,
 	}
+	for name, ic := range drawingIcons() {
+		want[name] = ic
+	}
 	got := map[string]*Icon{}
 	for _, named := range all {
 		got[named.name] = named.icon
@@ -470,5 +473,35 @@ func TestDrawFilled(t *testing.T) {
 	}
 	if _, d := ops(func(gtx layout.Context) layout.Dimensions { return Star.DrawFilled(gtx, 0, col) }); d.Size.X != 0 || d.Size.Y != 0 {
 		t.Errorf("a filled star of no size is %v", d.Size)
+	}
+}
+
+// drawingIcons is the drawing column's (Task D20): the cursors, the seventeen tools, Measure and Zoom, and the
+// toggles. Hide and Remove have Eye, EyeOff and Trash.
+func drawingIcons() map[string]*Icon {
+	return map[string]*Icon{
+		"CursorCross": CursorCross, "CursorDot": CursorDot, "CursorArrow": CursorArrow, "CursorHline": CursorHline,
+		"CursorVline": CursorVline, "Eraser": Eraser,
+		"ToolTrend": ToolTrend, "ToolRay": ToolRay, "ToolExtended": ToolExtended, "ToolHline": ToolHline,
+		"ToolHray": ToolHray, "ToolVline": ToolVline, "ToolCrossline": ToolCrossline, "ToolChannel": ToolChannel,
+		"ToolFib": ToolFib, "ToolLong": ToolLong, "ToolShort": ToolShort, "ToolPricerange": ToolPricerange,
+		"ToolDaterange": ToolDaterange, "ToolDatepricerange": ToolDatepricerange, "ToolRect": ToolRect,
+		"ToolText": ToolText, "ToolNote": ToolNote,
+		"Measure": Measure, "ZoomIn": ZoomIn, "ZoomOut": ZoomOut,
+		"Magnet": Magnet, "MagnetStrong": MagnetStrong, "KeepDrawing": KeepDrawing, "Lock": Lock, "LockOpen": LockOpen,
+	}
+}
+
+// The drawing column's 31 icons are drawn in the 28 box with a stroke of 1, as the measured column's are (24.1,
+// and the drawing-tools spec's section 5).
+func TestDrawingIconsExist(t *testing.T) {
+	icons := drawingIcons()
+	if len(icons) != 31 {
+		t.Fatalf("%d drawing icons, want 31", len(icons))
+	}
+	for name, ic := range icons {
+		if ic == nil || ic.box != 28 || ic.stroke != 1 {
+			t.Errorf("%s isn't in the 28 box with a stroke of 1", name)
+		}
 	}
 }
