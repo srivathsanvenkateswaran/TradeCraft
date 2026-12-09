@@ -1377,3 +1377,23 @@ func TestAddSymbolGivesTheFocusBack(t *testing.T) {
 		t.Error("after Esc the focus isn't back on +")
 	}
 }
+
+// Next to long numbers a ticker is cut off where its column ends and keeps every letter that has room there: it
+// isn't written with a "…".
+func TestATickerIsCutOffWithoutDots(t *testing.T) {
+	ts := watchShell(t, `{"watchlists":{"Main":["BINANCE:BTCUSDT","FX:EURUSD"]}}`, 1)
+	whole, ok := findIn(ts.w, ts.rowOf(t, "BTCUSDT"), "BTCUSDT")
+	if !ok {
+		t.Fatal("no ticker")
+	}
+	ts.setQuotes(map[string]Quote{"BINANCE:BTCUSDT": quote(147467.05, 1), "FX:EURUSD": quote(1.08695, -0.06)})
+	ts.w.Frame()
+	last, _ := findIn(ts.w, ts.rowOf(t, "BTCUSDT"), "147,467.05")
+	got, _ := findIn(ts.w, ts.rowOf(t, "BTCUSDT"), "BTCUSDT")
+	if last.Min.X >= whole.Max.X {
+		t.Fatalf("the ticker has room: it ends at %d and the price starts at %d", whole.Max.X, last.Min.X)
+	}
+	if got != whole {
+		t.Errorf("the ticker is %v, with room it is %v", got, whole)
+	}
+}
