@@ -2737,6 +2737,21 @@ Differences that stay, with their reason:
 | The right-click menu opens 4 dp under the pointer | The kit's menus hang 4 dp from what they open at (P) |
 | An undo label for a width, a font size and each of the dialog's rows | Our words, "change <name> <what>" (P): 30.6 read only the colour's, the style's, Lock's and two dialog rows' |
 
+### 30.12 The chart's menus and controls beside tradingview.com (stage 2, PR 10)
+
+Not compared yet: PR 10 was built without the browser, which other work was using. Its golden images (`shell-chart-menu`, `shell-scale-menu`, `shell-time-menu`; the chart's `plus-button`, `nav-buttons`, `hold-tip`, `panes-resized`, both themes at 1× and 2×) are what to set beside tradingview.com at 1280 × 800, not signed in, in both themes:
+
+| What | Compare with | Known to differ (the app's side) |
+|---|---|---|
+| The chart's menu | 10's row list and 296 width | only Copy price, Remove N indicators and Settings…, a line between them; the menu opens 4 dp under the pointer (P) |
+| The price scale's menu | 10 and 30.9: rows, marks at 8, names at 40, 255 wide, the gear's row | Lock price to bar ratio, Scale price chart only, Move scale to left, Labels and Lines aren't there; the gear is our 24-box icon at 28 dp; Regular and Indexed to 100's undo labels are ours |
+| The time scale's menu and its submenu | 30.9: 162 wide, chevron at 132, the submenu on the menu's edge, 264 wide | two zones (UTC and the local time), not TradingView's 99; no Session breaks |
+| The `+` button | 24.8 and 30.8, the light theme's #000 | a click draws a Horizontal line (decision 16, P); hidden while a tool is armed (P) |
+| The navigation buttons | 30.8's row, place, look, zones and fades | the dark theme's fill under the pointer (#303030, P); the shadow is a few rounded rectangles, not a blur; the fades are linear; the tooltips print only ⌥ R, the one key of theirs the app has |
+| The values tooltip | 30.8's box and rows | the light theme's colours and the pointer's tolerance during the delay weren't read (P, 30.8's row); a hold on a drawing shows nothing (P) |
+| A pane drag | 30.7's line, strip, 30 dp least, the pane's axis drag | a double click on the line does nothing (P); a pane's stretched range has no limits of its own |
+| A drawing in RSI's pane | 30.7 and 25.3: the Trendline, its handles and its axis labels | not compared |
+
 ## Not seen
 
 - Toast notifications.
