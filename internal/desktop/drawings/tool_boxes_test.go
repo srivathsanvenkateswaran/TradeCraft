@@ -44,7 +44,7 @@ func TestRectScene(t *testing.T) {
 	}
 	c := corners(a, b)
 	for i, l := range s.Lines {
-		if l.A != c[i] || l.B != c[(i+1)%4] || l.Color != purple || l.Width != 2 || l.Dash != Solid || !l.Body || l.Head != 0 {
+		if l.A != c[i] || l.B != c[(i+1)%4] || l.Color != purple || l.Width != 2 || l.Dash != Solid || !l.Body || l.Head != 0 || !l.Joined {
 			t.Errorf("line %d is %+v", i, l)
 		}
 	}

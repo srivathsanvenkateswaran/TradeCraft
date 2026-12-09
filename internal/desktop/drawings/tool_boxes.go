@@ -154,7 +154,8 @@ var rectBehaviour = Behaviour{
 }
 
 // buildRect adds the fill and the four sides, clockwise from the top left corner as a stroked rectangle is
-// drawn, so that a dashed outline's dashes go on round the corners.
+// drawn, so that a dashed outline's dashes go on round the corners. The sides are Joined: the corners are
+// square, as strokeRect's are (25.4).
 func buildRect(d *Drawing, sp Space, _ Look, out *Scene) {
 	st := d.Style()
 	b := boxOf(d, sp)
@@ -162,7 +163,7 @@ func buildRect(d *Drawing, sp Space, _ Look, out *Scene) {
 	along := 0.0
 	for i := range 4 {
 		p, q := b.C[i], b.C[(i+1)%4]
-		out.Lines = append(out.Lines, Line{A: p, B: q, Color: st.Line, Width: st.Width, Dash: st.Dash, Phase: along, Body: true})
+		out.Lines = append(out.Lines, Line{A: p, B: q, Color: st.Line, Width: st.Width, Dash: st.Dash, Phase: along, Body: true, Joined: true})
 		along += math.Hypot(q.X-p.X, q.Y-p.Y)
 	}
 	boxMarks(d.Points[0], d.Points[1], st.Line, out)

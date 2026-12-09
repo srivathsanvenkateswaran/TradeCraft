@@ -41,6 +41,10 @@ type Line struct {
 	Phase   float64    // dp into the dash pattern at A, so that the dashes stay put when A is clipped
 	Head    float64    // an arrow head at B of two strokes this long; 0 for none
 	Body    bool       // a press on it is a press on the drawing
+	// Joined is a side of a box, flat or upright, drawn as a stroked rectangle's side is: solid, its ends
+	// square, the flat sides reaching over the corners and the upright ones stopping at their inner edges, so
+	// that the corners are square and no pixel is painted twice. A dashed side is drawn as any dashed line.
+	Joined bool
 	// Panes has the chart draw an upright line once more in each indicator pane, at the same x from the
 	// pane's top to its bottom, outside the price pane's clip: a Vertical line's (overview, decision 17).
 	// It is hit in the price pane only.

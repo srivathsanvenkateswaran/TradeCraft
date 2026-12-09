@@ -178,6 +178,15 @@ func (sc *sceneCtx) line(in *drawings.Line) {
 	ax, ay := sc.pt(l.A)
 	bx, by := sc.pt(l.B)
 	flat, upright := l.A.Y == l.B.Y, l.A.X == l.B.X && l.A.Y != l.B.Y
+	if l.Joined && (flat || upright) && sc.pattern(&l, w) == nil {
+		if r := joinedSide(ax, ay, bx, by, w, flat); r.x0 < r.x1 && r.y0 < r.y1 {
+			d := &sc.c.draw.sd
+			d.poly = append(d.poly[:0], f32.Pt(float32(r.x0), float32(r.y0)), f32.Pt(float32(r.x1), float32(r.y0)),
+				f32.Pt(float32(r.x1), float32(r.y1)), f32.Pt(float32(r.x0), float32(r.y1)))
+			sc.addToPath(d.poly, w, l.Color)
+		}
+		return
+	}
 	half := float64(w) / 2
 	if flat {
 		ay = float64(scaleRound(ay)-w/2) + half
@@ -236,7 +245,27 @@ func (sc *sceneCtx) stroke(ax, ay, bx, by float64, w int, col color.NRGBA) {
 	d := &sc.c.draw.sd
 	r := float64(w) / 2
 	d.poly = stadium(d.poly[:0], ax, ay, bx, by, r)
-	poly := sc.cutToPlot(d.poly)
+	sc.addToPath(d.poly, w, col)
+}
+
+// joinedSide is the pixels of a box's side from a to b, in device px, w px wide (drawings.Line.Joined): a
+// flat side on the rows a flat line of that width is on, from the left side's first column to the right
+// side's last, over the corners; an upright side on its columns, in the rows between the flat sides. It is
+// empty for an upright side of a box less than two widths high, which the flat sides cover.
+func joinedSide(ax, ay, bx, by float64, w int, flat bool) rect {
+	if flat {
+		y := scaleRound(ay) - w/2
+		return rect{scaleRound(min(ax, bx)) - w/2, y, scaleRound(max(ax, bx)) - w/2 + w, y + w}
+	}
+	x := scaleRound(ax) - w/2
+	return rect{x, scaleRound(min(ay, by)) - w/2 + w, x + w, scaleRound(max(ay, by)) - w/2}
+}
+
+// addToPath adds the convex polygon poly of a line w px wide to the open path of lines, or to a new one when
+// that one has another colour or width or a shape that poly's bounds overlap.
+func (sc *sceneCtx) addToPath(p []f32.Point, w int, col color.NRGBA) {
+	d := &sc.c.draw.sd
+	poly := sc.cutToPlot(p)
 	if len(poly) < 3 {
 		return
 	}
@@ -352,8 +381,8 @@ func (sc *sceneCtx) dashRects(segs []dash.Seg, flat bool, w int, col color.NRGBA
 		f32.Pt(float32(lo.x0), float32(lo.y0)).Add(sc.off), f32.Pt(float32(hi.x1), float32(hi.y1)).Add(sc.off), len(d.rects)})
 }
 
-// fill paints f's polygon. A translucent colour is drawn as a browser blends it over the pane's colour
-// (theme.ForLinearBlend), as the bands on the axes are: a Rectangle's fill at 0.2 looks as TradingView's.
+// fill paints f's polygon. A translucent colour is drawn as a browser blends it over the pane and over the
+// candles under it (fillColour): a Rectangle's fill at 0.2 tints the candles in it as TradingView's does.
 func (sc *sceneCtx) fill(f *drawings.Fill) {
 	sc.flush()
 	d := &sc.c.draw.sd
@@ -362,7 +391,25 @@ func (sc *sceneCtx) fill(f *drawings.Fill) {
 		x, y := sc.pt(p)
 		d.poly = append(d.poly, f32.Pt(float32(x), float32(y)))
 	}
-	sc.paintPolygon(shapeFill, sc.cutToPlot(d.poly), theme.ForLinearBlend(f.Color, sc.c.Theme.Bg))
+	sc.paintPolygon(shapeFill, sc.cutToPlot(d.poly), sc.c.fillColour(f.Color))
+}
+
+// fillKey is a fill's colour in a theme: the pane's and the candles' colours.
+type fillKey struct{ col, bg, up, down color.NRGBA }
+
+// fillColour is col as theme.ForBlendOver draws it over the pane and the up and down candles, worked out
+// once for each colour and theme: the search takes a few hundred microseconds.
+func (c *Chart) fillColour(col color.NRGBA) color.NRGBA {
+	k := fillKey{col, c.Theme.Bg, c.Theme.Up, c.Theme.Down}
+	if out, ok := c.draw.fillCols[k]; ok {
+		return out
+	}
+	if c.draw.fillCols == nil || len(c.draw.fillCols) >= 256 {
+		c.draw.fillCols = map[fillKey]color.NRGBA{}
+	}
+	out := theme.ForBlendOver(col, k.bg, k.up, k.down)
+	c.draw.fillCols[k] = out
+	return out
 }
 
 // paintPolygon fills one polygon.

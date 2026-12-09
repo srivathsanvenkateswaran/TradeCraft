@@ -2,6 +2,7 @@ package chart
 
 import (
 	"image"
+	"image/color"
 	"math"
 	"time"
 
@@ -57,8 +58,9 @@ type drawLayer struct {
 	ok     bool
 	builds int
 
-	sd        sceneDraw // buffers for drawing scenes
-	textCache textCache // the labels' lines, laid out (render_scene.go)
+	sd        sceneDraw               // buffers for drawing scenes
+	textCache textCache               // the labels' lines, laid out (render_scene.go)
+	fillCols  map[fillKey]color.NRGBA // the fills' colours as drawn (fillColour)
 
 	labels markLabels // the marks' labels on the axes (draw_axis.go)
 
