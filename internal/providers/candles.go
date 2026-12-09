@@ -404,13 +404,16 @@ func loadCandles(ctx context.Context, s Symbol, tf string, limit int, end int64)
 	}
 	// What a source that failed said of its depth isn't the serving source's, and a stand-in's says
 	// nothing of the asked symbol, unless it is the one source asked for bars before a time (historyChain):
-	// then it is what serves the symbol's charts.
+	// then it is what serves the symbol's charts. Asked for bars before a time, a source with another of the
+	// symbol's own sources after it says nothing of the symbol's start either: Alpaca's 2016 and OANDA's 2005
+	// are theirs, and Yahoo after them goes further back.
+	last := len(chain) - 1
 	for i := range chain {
-		fn, standIn := chain[i].fn, chain[i].standIn && end == 0
+		fn, forget := chain[i].fn, chain[i].standIn && end == 0 || end > 0 && i < last
 		chain[i].fn = func() ([]series.Candle, error) {
 			depth.ranOut = false
 			bars, err := fn()
-			if standIn {
+			if forget {
 				depth.ranOut = false
 			}
 			return bars, err
@@ -418,14 +421,14 @@ func loadCandles(ctx context.Context, s Symbol, tf string, limit int, end int64)
 	}
 	var emptyOK func(int) bool
 	if end > 0 {
-		// Nothing before end from the chart's first source, or from one that says it ran out: the end is
-		// before the first bar, which a caller is told with Reached rather than an error it would ask again
-		// after.
+		// Nothing before end from the symbol's last source: the end is before the first bar, which a caller
+		// is told with Reached rather than an error it would ask again after. An empty answer from a source
+		// before it goes on to the next.
 		emptyOK = func(i int) bool {
-			if i == 0 {
+			if i == last {
 				depth.ranOut = true
 			}
-			return depth.ranOut
+			return i == last
 		}
 	}
 	res, err := tryChain(chain, emptyOK)

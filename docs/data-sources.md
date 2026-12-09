@@ -36,9 +36,13 @@ from its chart's. A spread asks both symbols with the same end and keeps the tim
 
 An end of 0 or after now is now. An end inside a gap (a weekend for a stock) gives the bars before the gap.
 An end before a symbol's first bar is an empty answer that says it reached the first bar
-(`series.Chart.Reached`), never an error, from every source: an empty answer from the symbol's first source,
-Coinbase after more empty windows than a quiet spell has, Yahoo's "Data doesn't exist", Alpaca before
-2016 and OANDA before 2005 (neither is asked). So is a page that ran out before the number asked for.
+(`series.Chart.Reached`), never an error, from every source: an empty answer from the symbol's last own
+source, Coinbase after more empty windows than a quiet spell has, Yahoo's "Data doesn't exist". So is a page
+that ran out before the number asked for. A source with another of the symbol's own sources after it doesn't
+end the history: Alpaca has nothing before 2016 (and isn't asked for it), so with an Alpaca key a US stock's
+older pages go on from Yahoo, as do those of a ticker Alpaca doesn't carry; a forex pair goes on from Yahoo
+before OANDA's 2005. Those pages say `provider: "Yahoo"`. An `OANDA:` symbol, which has no other source,
+stops at 2005.
 
 These pages aren't kept in the in-memory cache: callers that ask for the same page at the same time share
 one fetch, and a page is fetched again when it is asked for again, so a replay doesn't push the charts'

@@ -642,7 +642,8 @@ func TestNoOlderBarsIsEmptyAndReached(t *testing.T) {
 	}
 }
 
-// A key provider that sends fewer bars than asked for, from its first day, has reached it.
+// A key provider that sends fewer bars than asked for, from its first day, has reached it, when it is the
+// symbol's last source.
 func TestKeyProvidersReachTheirFirstBar(t *testing.T) {
 	resetState()
 	feedKeysFile(t, "alpaca", "oanda")
@@ -666,10 +667,12 @@ func TestKeyProvidersReachTheirFirstBar(t *testing.T) {
 		}
 		return status(r, 500, "down"), nil
 	})
+	// Alpaca's first day isn't a US stock's: Yahoo comes after it (TestAKeyProviderIsntTheStartOfTheHistory).
 	ch := before(t, "US:AAPL", "1D", floor+10*day, 300)
-	if len(ch.Candles) != 10 || !ch.Reached {
-		t.Errorf("Alpaca: %d bars, reached %v", len(ch.Candles), ch.Reached)
+	if len(ch.Candles) != 10 || ch.Reached {
+		t.Errorf("Alpaca: %d bars, reached %v; want 10 and not reached", len(ch.Candles), ch.Reached)
 	}
+	// OANDA: is OANDA alone.
 	ch = before(t, "OANDA:EUR_USD", "1D", 1104537600+10*day, 300)
 	if len(ch.Candles) != 10 || !ch.Reached {
 		t.Errorf("OANDA: %d bars, reached %v", len(ch.Candles), ch.Reached)
@@ -774,4 +777,50 @@ func TestAnEasternDayIsntOneShort(t *testing.T) {
 	end := int64(1600041600)
 	ch := before(t, "YAHOO:BHP.AX", "1D", end, 10)
 	checkBefore(t, ch.Candles, end, 10)
+}
+
+// A key provider's first day isn't the symbol's when another of its own sources follows: with an Alpaca key
+// a US stock pages back past 2016 from Yahoo, a ticker Alpaca doesn't carry gets its older pages from Yahoo,
+// and a forex pair with an OANDA token goes on before 2005 from Yahoo. Each page says where it is from.
+func TestAKeyProviderIsntTheStartOfTheHistory(t *testing.T) {
+	resetState()
+	feedKeysFile(t, "alpaca", "oanda")
+	floor := int64(1451606400)                // 1 Jan 2016
+	yahoo := yahooChartAnswer(315532800, day) // from 1980
+	setHandler(func(r *http.Request) (*http.Response, error) {
+		q := r.URL.Query()
+		switch r.URL.Host {
+		case "query1.finance.yahoo.com":
+			return yahoo(r)
+		case "data.alpaca.markets":
+			if q.Get("symbols") == "NOTONIEX" {
+				return jsonResp(r, 200, map[string]any{"bars": map[string]any{}}), nil
+			}
+			e, _ := time.Parse(time.RFC3339, q.Get("end"))
+			var bars []map[string]any
+			for at := floor; at < e.Unix(); at += day {
+				bars = append(bars, map[string]any{"t": time.Unix(at, 0).UTC().Format(time.RFC3339), "o": 1, "h": 2, "l": 0.5, "c": 1.5, "v": 10})
+			}
+			return jsonResp(r, 200, map[string]any{"bars": map[string]any{q.Get("symbols"): bars}}), nil
+		case "api-fxpractice.oanda.com":
+			return jsonResp(r, 200, map[string]any{"candles": []any{}}), nil
+		}
+		return status(r, 500, "down"), nil
+	})
+	for _, tc := range []struct {
+		name, symbol string
+		end          int64
+		n            int
+		provider     string
+	}{
+		{"AAPL four days into Alpaca's history", "US:AAPL", floor + 4*day, 4, "Alpaca (IEX)"},
+		{"AAPL before 2016", "US:AAPL", floor - 30*day, 300, "Yahoo"},
+		{"a ticker Alpaca doesn't carry", "US:NOTONIEX", 1717200000, 300, "Yahoo"}, // June 2024
+		{"EURUSD before 2005", "FX:EURUSD", 1072915200, 300, "Yahoo"},              // 1 Jan 2004
+	} {
+		ch := before(t, tc.symbol, "1D", tc.end, 300)
+		if len(ch.Candles) != tc.n || ch.Reached || ch.Provider != tc.provider {
+			t.Errorf("%s: %d bars from %s, reached %v; want %d from %s, not reached", tc.name, len(ch.Candles), ch.Provider, ch.Reached, tc.n, tc.provider)
+		}
+	}
 }

@@ -345,7 +345,8 @@ func alpacaCandles(ctx context.Context, k *alpacaKey, ticker, tf string, limit i
 	if feed == "" {
 		feed = "iex"
 	}
-	// Alpaca's bars start in 2016: before that, and from a window that starts there, it has run out.
+	// Alpaca's bars start in 2016: before that, and from a window that starts there, it has run out. That is
+	// the symbol's start only when no other source follows it (loadCandles): a US stock goes on from Yahoo.
 	floor := time.Date(2016, 1, 1, 0, 0, 0, 0, time.UTC)
 	if end > 0 && end <= floor.Unix() {
 		ranOut(ctx)
@@ -617,7 +618,8 @@ func futuresChain(ctx context.Context, root, tf string, limit int) []link {
 var oandaTF = map[string]string{"1m": "M1", "5m": "M5", "15m": "M15", "30m": "M30", "1h": "H1", "4h": "H4", "1D": "D"}
 var oandaOrder = []string{"1m", "5m", "15m", "30m", "1h", "4h", "1D"}
 
-// oandaFloor is 1 Jan 2005, where OANDA's history starts.
+// oandaFloor is 1 Jan 2005, where OANDA's history starts: a forex pair goes on from Yahoo before it
+// (loadCandles), an OANDA: symbol stops there.
 const oandaFloor = 1104537600
 
 // oandaCandles is up to limit bars of instrument on tf; with end (UTC seconds, 0 for none), the bars that
