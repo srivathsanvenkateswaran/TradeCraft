@@ -596,3 +596,79 @@ func TestAnOlderPageIsntAStandIns(t *testing.T) {
 		}
 	}
 }
+
+// "No older bars" is an empty answer with Reached from every source, never an error that a caller asks
+// again after: Coinbase before a product's listing, Yahoo serving gold or a CME future before its first
+// trade, Alpaca before 2016 and OANDA before 2005.
+func TestNoOlderBarsIsEmptyAndReached(t *testing.T) {
+	check := func(name string, ch series.Chart, err error) {
+		t.Helper()
+		if err != nil || len(ch.Candles) != 0 || !ch.Reached {
+			t.Errorf("%s: %d bars, reached %v, %v; want none and reached", name, len(ch.Candles), ch.Reached, err)
+		}
+	}
+	ctx := context.Background()
+	born := int64(1437350400)
+
+	resetState()
+	setHandler(coinbaseWindows(born, hour, nil))
+	ch, err := CandlesBefore(ctx, "COINBASE:BTC-USD", "1h", born-30*day, 300)
+	check("Coinbase on hours before its listing", ch, err)
+
+	for _, s := range []string{"FX:XAUUSD", "CME:NQ1!"} {
+		resetState()
+		setHandler(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Host == "query1.finance.yahoo.com" {
+				return yahooChartAnswer(born, day)(r)
+			}
+			return status(r, 500, "down"), nil
+		})
+		ch, err = CandlesBefore(ctx, s, "1D", born-300*day, 100)
+		check(s+" before Yahoo's first trade", ch, err)
+	}
+
+	resetState()
+	feedKeysFile(t, "alpaca", "oanda")
+	setHandler(func(r *http.Request) (*http.Response, error) { return status(r, 500, "down"), nil })
+	ch, err = CandlesBefore(ctx, "US:AAPL", "5m", 1420070400, 300) // 1 Jan 2015
+	check("Alpaca before 2016", ch, err)
+	ch, err = CandlesBefore(ctx, "OANDA:EUR_USD", "1D", 1072915200, 300) // 1 Jan 2004
+	check("OANDA before 2005", ch, err)
+	if calls := callList(); len(calls) != 0 {
+		t.Errorf("asked %s for what it can't have", calls[0].url)
+	}
+}
+
+// A key provider that sends fewer bars than asked for, from its first day, has reached it.
+func TestKeyProvidersReachTheirFirstBar(t *testing.T) {
+	resetState()
+	feedKeysFile(t, "alpaca", "oanda")
+	floor := int64(1451606400) // 1 Jan 2016, Alpaca's
+	setHandler(func(r *http.Request) (*http.Response, error) {
+		q := r.URL.Query()
+		switch r.URL.Host {
+		case "data.alpaca.markets":
+			var bars []map[string]any
+			for at := floor; at < floor+10*day; at += day {
+				bars = append(bars, map[string]any{"t": time.Unix(at, 0).UTC().Format(time.RFC3339), "o": 1, "h": 2, "l": 0.5, "c": 1.5, "v": 10})
+			}
+			return jsonResp(r, 200, map[string]any{"bars": map[string]any{q.Get("symbols"): bars}}), nil
+		case "api-fxpractice.oanda.com":
+			var rows []map[string]any
+			for at := int64(1104537600); at < 1104537600+10*day; at += day { // from 1 Jan 2005
+				rows = append(rows, map[string]any{"time": time.Unix(at, 0).UTC().Format(time.RFC3339Nano), "volume": 5,
+					"mid": map[string]string{"o": "1", "h": "2", "l": "0.5", "c": "1.5"}})
+			}
+			return jsonResp(r, 200, map[string]any{"candles": rows}), nil
+		}
+		return status(r, 500, "down"), nil
+	})
+	ch := before(t, "US:AAPL", "1D", floor+10*day, 300)
+	if len(ch.Candles) != 10 || !ch.Reached {
+		t.Errorf("Alpaca: %d bars, reached %v", len(ch.Candles), ch.Reached)
+	}
+	ch = before(t, "OANDA:EUR_USD", "1D", 1104537600+10*day, 300)
+	if len(ch.Candles) != 10 || !ch.Reached {
+		t.Errorf("OANDA: %d bars, reached %v", len(ch.Candles), ch.Reached)
+	}
+}

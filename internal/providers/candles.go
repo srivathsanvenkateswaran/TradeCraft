@@ -58,20 +58,20 @@ type chainResult struct {
 	fallbacks []string
 }
 
-// tryChain asks the sources in order until one answers with bars. emptyOK, when set, is asked about a
-// source that answered without bars: true takes the empty answer (bars before a time that are before the
-// first). A chain whose every source said ErrNoHistory says it too.
-func tryChain(chain []link, emptyOK func() bool) (chainResult, error) {
+// tryChain asks the sources in order until one answers with bars. emptyOK, when set, is asked about the
+// i-th source when it answered without bars: true takes the empty answer (bars before a time that are before
+// the first). A chain whose every source said ErrNoHistory says it too.
+func tryChain(chain []link, emptyOK func(i int) bool) (chainResult, error) {
 	var errs []string
 	noHistory := len(chain) > 0
-	for _, l := range chain {
+	for i, l := range chain {
 		candles, err := l.fn()
 		if err != nil && isCancel(err) {
 			return chainResult{}, err // the caller gave up; don't try the next source
 		}
 		noHistory = noHistory && errors.Is(err, ErrNoHistory)
 		if err == nil {
-			if len(candles) > 0 || emptyOK != nil && emptyOK() {
+			if len(candles) > 0 || emptyOK != nil && emptyOK(i) {
 				return chainResult{candles, l.name, errs}, nil
 			}
 			errs = append(errs, l.name+": no data")
@@ -399,9 +399,10 @@ func loadCandles(ctx context.Context, s Symbol, tf string, limit int, end int64)
 		}
 	}
 	// What a source that failed said of its depth isn't the serving source's, and a stand-in's says
-	// nothing of the asked symbol.
+	// nothing of the asked symbol, unless it is the one source asked for bars before a time (historyChain):
+	// then it is what serves the symbol's charts.
 	for i := range chain {
-		fn, standIn := chain[i].fn, chain[i].standIn
+		fn, standIn := chain[i].fn, chain[i].standIn && end == 0
 		chain[i].fn = func() ([]series.Candle, error) {
 			depth.ranOut = false
 			bars, err := fn()
@@ -411,10 +412,17 @@ func loadCandles(ctx context.Context, s Symbol, tf string, limit int, end int64)
 			return bars, err
 		}
 	}
-	var emptyOK func() bool
+	var emptyOK func(int) bool
 	if end > 0 {
-		// Nothing before end, from the source that says it ran out: before the first bar.
-		emptyOK = func() bool { return depth.ranOut }
+		// Nothing before end from the chart's first source, or from one that says it ran out: the end is
+		// before the first bar, which a caller is told with Reached rather than an error it would ask again
+		// after.
+		emptyOK = func(i int) bool {
+			if i == 0 {
+				depth.ranOut = true
+			}
+			return depth.ranOut
+		}
 	}
 	res, err := tryChain(chain, emptyOK)
 	if err != nil {

@@ -36,7 +36,9 @@ from its chart's. A spread asks both symbols with the same end and keeps the tim
 
 An end of 0 or after now is now. An end inside a gap (a weekend for a stock) gives the bars before the gap.
 An end before a symbol's first bar is an empty answer that says it reached the first bar
-(`series.Chart.Reached`); so is a page that ran out before the number asked for.
+(`series.Chart.Reached`), never an error, from every source: an empty answer from the symbol's first source,
+Coinbase after more empty windows than a quiet spell has, Yahoo's "Data doesn't exist", Alpaca before
+2016 and OANDA before 2005 (neither is asked). So is a page that ran out before the number asked for.
 
 The server's in-memory cache keeps these pages as it keeps loads, by symbol, interval, number of bars and
 end. Keeping them on disk is the data design's bar store, later.
