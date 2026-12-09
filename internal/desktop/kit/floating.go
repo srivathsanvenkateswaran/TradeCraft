@@ -91,10 +91,14 @@ func (f *Floating) Layout(gtx layout.Context, th *Theme, at image.Point, within 
 	ga.Pop()
 	dot, x0, y0 := gtx.Dp(gripDot), gtx.Dp(gripDotsX), gtx.Dp(gripDotsY)
 	dx, dy := gtx.Dp(gripDotsW)-dot, (gtx.Dp(gripDotsH)-dot)/2
+	round := 0 // a dot of 2 px is a square; with more pixels it is round
+	if dot >= 4 {
+		round = dot / 2
+	}
 	for col := range 2 {
 		for row := range 3 {
 			p := image.Pt(x0+col*dx, y0+row*dy)
-			Fill(gtx, image.Rectangle{Min: p, Max: p.Add(image.Pt(dot, dot))}, dot/2, th.Grip)
+			Fill(gtx, image.Rectangle{Min: p, Max: p.Add(image.Pt(dot, dot))}, round, th.Grip)
 		}
 	}
 
