@@ -215,15 +215,16 @@ var crossToolbar = []Control{
 
 // levelSettings is a level's dialog (25.4): the line and its style; the text, at 12 for a horizontal level
 // and 14 for a Vertical line, and none for a Crossline; and the coordinates: the price of a Horizontal line,
-// the bar of a Vertical line, both for a Horizontal ray and a Crossline. The Price label, Time label and
-// Extend switches aren't built (overview, decision 13).
+// the bar of a Vertical line, both for a Horizontal ray and a Crossline. The point is "#1" in all four, as
+// a Trendline's are: TradingView's names for it weren't measured (PR 5 settles them). The Price label, Time
+// label and Extend switches aren't built (overview, decision 13).
 func levelSettings(horizontal, vertical, fromPoint bool) []Tab {
 	point := Row{Kind: RowPoint, Label: "#1", Key: "points.0"}
 	switch {
 	case horizontal && !vertical && !fromPoint:
-		point = Row{Kind: RowPoint, Label: "Price", Key: "points.0", Part: PointPrice}
+		point.Part = PointPrice
 	case vertical && !horizontal:
-		point = Row{Kind: RowPoint, Label: "Bar", Key: "points.0", Part: PointBar}
+		point.Part = PointBar
 	}
 	coords := Tab{Name: "Coordinates", Rows: []Row{point}}
 	if horizontal && vertical {

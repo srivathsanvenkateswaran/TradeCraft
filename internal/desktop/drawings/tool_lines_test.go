@@ -720,3 +720,15 @@ func TestLineMarksAreInTheLinesColour(t *testing.T) {
 		})
 	}
 }
+
+// The four levels' dialogs name their one point alike, "#1" as Trendline's does: TradingView's labels for
+// them weren't measured (PR 5 settles them).
+func TestTheLevelsNameTheirPointAlike(t *testing.T) {
+	for _, id := range []string{"hline", "hray", "vline", "crossline"} {
+		tabs := behaviourOf(id).Settings
+		coords := tabs[len(tabs)-1]
+		if coords.Name != "Coordinates" || len(coords.Rows) != 1 || coords.Rows[0].Label != "#1" {
+			t.Errorf("%s: the coordinates are %+v", id, coords)
+		}
+	}
+}
