@@ -656,3 +656,22 @@ func TestTheClampHoldsAtHugePrices(t *testing.T) {
 		}
 	}
 }
+
+// A drag that leaves every level and edge where it was writes nothing, also for a browser position without a
+// target, whose first real edit writes one: a body moved by nothing, the width's handle on its own bar, the
+// entry's on its own price.
+func TestANoOpDragWritesNothing(t *testing.T) {
+	sp := smallSpace()
+	for name, edit := range map[string]func(d *Drawing){
+		"a move by nothing":          func(d *Drawing) { Move(d, sp, Pt{150, 160}, Pt{150, 160}) },
+		"the width on its own bar":   func(d *Drawing) { DragHandle(d, sp, 3, Pt{202, 150}, Magnet{}, Mods{}) },
+		"the entry on its own price": func(d *Drawing) { DragHandle(d, sp, 1, Pt{98, 150}, Magnet{}, Mods{}) },
+	} {
+		d := positionOf(t, "long", small(100, 150), small(200, 180), nil, new(3.5))
+		before := string(written(t, d.Raw))
+		edit(&d)
+		if got := string(written(t, d.Raw)); got != before {
+			t.Errorf("%s wrote %s", name, got)
+		}
+	}
+}

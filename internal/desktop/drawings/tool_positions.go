@@ -114,6 +114,7 @@ func positionHandles(d *Drawing, sp Space, dst []Handle) []Handle {
 // edge (P). SetLevels keeps the target and the stop on their sides and writes rr.
 func dragPosition(d *Drawing, sp Space, h int, to Point, _ Pt, _ Mods) {
 	lv := LevelsOf(d)
+	before := lv
 	switch h {
 	case handleTarget:
 		lv.Target = to.Price
@@ -127,6 +128,9 @@ func dragPosition(d *Drawing, sp Space, h int, to Point, _ Pt, _ Mods) {
 	default:
 		return
 	}
+	if lv == before { // a drag that ends where it began writes nothing, not even a missing target
+		return
+	}
 	SetLevels(d, sp, lv)
 }
 
@@ -135,6 +139,11 @@ func dragPosition(d *Drawing, sp Space, h int, to Point, _ Pt, _ Mods) {
 // keep their distances in price (25.1, on a log scale too). The target is written, also for a position the
 // browser made without one.
 func movePosition(d *Drawing, sp Space, bars, dy float64) {
+	// A drag back to where it began writes nothing, not even a missing target. The chart works the press's
+	// place out through the scale and back, which leaves a few 1e-14 dp of it.
+	if bars == 0 && math.Abs(dy) < 1e-9 {
+		return
+	}
 	lv := LevelsOf(d)
 	axis := sp.Axis()
 	shift := func(t float64) (float64, bool) {
