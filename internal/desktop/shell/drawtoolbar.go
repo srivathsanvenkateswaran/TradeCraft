@@ -535,24 +535,32 @@ func (s *Shell) layoutToolbarButton(gtx layout.Context, th *kit.Theme, c *toolba
 		ic.Draw(gtx, tbIcon, th.Text)
 		at.Pop()
 	}
-	switch {
-	case c.key == "settings":
-		icon(icons.Settings)
-	case c.key == "lock":
-		ic := icons.Lock
-		if a.Label == tbUnlock {
-			ic = icons.LockOpen
-		}
+	if ic := toolbarIcon(c.key, a.Label == tbUnlock); ic != nil {
 		icon(ic)
-	case c.key == "remove":
-		icon(icons.Trash)
-	default:
+	} else {
 		s.layoutControl(gtx, th, c, size)
 	}
 	at := op.Offset(image.Point{}).Push(gtx.Ops)
 	a.Layout(gtx, th, size, tbHoverRadius)
 	at.Pop()
 	return size
+}
+
+// toolbarIcon is the icon of the toolbar's own button key, of the toolbar's family (the 28 box), or nil for
+// a control of the tool's.
+func toolbarIcon(key string, unlock bool) *icons.Icon {
+	switch key {
+	case "settings":
+		return icons.Gear
+	case "lock":
+		if unlock {
+			return icons.LockOpen
+		}
+		return icons.Lock
+	case "remove":
+		return icons.Bin
+	}
+	return nil
 }
 
 // layoutControl draws a control of the tool's own on a button of size.

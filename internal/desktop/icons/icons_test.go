@@ -71,7 +71,7 @@ func TestTheShellsIcons(t *testing.T) {
 		// and the width menu's lines (Task D35).
 		"StyleLine": StyleLine, "StyleText": StyleText, "StyleFill": StyleFill,
 		"LineSolid": LineSolid, "LineDashed": LineDashed, "LineDotted": LineDotted,
-		"Width1": Width1, "Width2": Width2, "Width3": Width3, "Width4": Width4,
+		"Width1": Width1, "Width2": Width2, "Width3": Width3, "Width4": Width4, "Gear": Gear, "Bin": Bin,
 	}
 	for name, ic := range drawingIcons() {
 		want[name] = ic

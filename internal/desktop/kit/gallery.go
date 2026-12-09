@@ -733,7 +733,7 @@ func (g *GalleryPage) styles() layout.Widget {
 	th := g.th
 	card := &Floating{}
 	buttons := []*Area{{Button: Button{Label: "Settings"}}, {Button: Button{Label: "Lock"}}, {Button: Button{Label: "Remove"}}}
-	icons3 := []*icons.Icon{icons.Settings, icons.Lock, icons.Trash}
+	icons3 := []*icons.Icon{icons.Gear, icons.Lock, icons.Bin}
 	card.Content = func(gtx layout.Context) layout.Dimensions {
 		for i, a := range buttons {
 			at := op.Offset(image.Pt(i*gtx.Dp(38), 0)).Push(gtx.Ops)

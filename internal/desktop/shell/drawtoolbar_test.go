@@ -559,3 +559,13 @@ func TestAGradientColourButton(t *testing.T) {
 		t.Errorf("the label is %q", got)
 	}
 }
+
+// The toolbar's own buttons draw icons of the toolbar's family, the 28 box with 1 px lines: the gear too,
+// which was the header's heavier 24-box icon.
+func TestTheToolbarsIconsAreOneFamily(t *testing.T) {
+	for _, key := range []string{"settings", "lock", "remove"} {
+		if ic := toolbarIcon(key, false); ic == nil || ic.Box() != 28 {
+			t.Errorf("%s's icon is %v", key, ic)
+		}
+	}
+}
