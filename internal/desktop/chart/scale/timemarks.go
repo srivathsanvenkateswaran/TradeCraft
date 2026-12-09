@@ -102,6 +102,11 @@ type Mark struct {
 // TickMarks keeps each weight's bar indices and builds the marks for a bar spacing, cached
 // until the spacing class or the bars change (the TickMarks class).
 type TickMarks struct {
+	// Uneven is for bars that don't come at the interval's times, as Renko's. A step of hours or days isn't a
+	// number of such bars, so every boundary that has room has its label, the biggest first, as in the library.
+	// SetPoints has to come after a change of it.
+	Uneven bool
+
 	byWeight  map[Weight][]int
 	weights   []Weight // keys of byWeight, highest first
 	cacheKey  marksKey
@@ -203,6 +208,10 @@ func (t *TickMarks) fits(w Weight, key marksKey, times []int64) bool {
 	p, per := t.period(w, times), key.per
 	switch {
 	case w == Year || len(times) < 2:
+		return true
+	case w == LessThanSecond: // a second column of point & figure from the same bar
+		return false
+	case t.Uneven:
 		return true
 	case w == Hour12:
 		per = key.noon

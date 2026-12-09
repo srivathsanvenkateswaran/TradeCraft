@@ -95,6 +95,7 @@ func makeRebuilt(typ Type, raw []series.Candle, shift int64, into *rebuilt) *reb
 	res.disp = buildDisplayInto(typ, raw, shift, &res.disp)
 	res.weights = resize(res.weights, len(res.disp.times))
 	scale.FillWeights(res.disp.times, res.weights, 0)
+	res.marks.Uneven = !typ.perRawBar()
 	res.marks.SetPoints(res.weights, 0)
 	return res
 }

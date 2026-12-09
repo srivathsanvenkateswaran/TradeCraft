@@ -453,6 +453,7 @@ func (c *Chart) freeze(f *frame) {
 func (c *Chart) setWeights(first int) {
 	c.weights = append(c.weights[:first], make([]scale.Weight, len(c.disp.times)-first)...)
 	scale.FillWeights(c.disp.times, c.weights, first)
+	c.marks.Uneven = !c.disp.typ.perRawBar()
 	c.marks.SetPoints(c.weights, first)
 	c.future = c.future[:0]
 }

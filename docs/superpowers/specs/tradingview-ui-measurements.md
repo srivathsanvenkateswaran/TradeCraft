@@ -2449,7 +2449,8 @@ TradeCraft has these steps and limits. It doesn't have the label of the last poi
 
 - A seconds chart has steps of 1, 5, 15 and 30 seconds, 80 px apart (P): tradingview.com's are for subscribers.
 - The hours of the bars to come are those of the last week, so a holiday that comes is there as a trading day and one that was is missing a week later. The sources have no calendars.
-- Renko, line break, range bars, Kagi and point & figure have no bars to come: the crosshair stays on the last one. Not seen on tradingview.com.
+- Renko, line break, range bars, Kagi and point & figure have no bars to come: the crosshair stays on the last one. Their bars don't come at even times, so they have no step either: the biggest units get labels first, and smaller ones where there is room, as in Lightweight Charts. Not seen on tradingview.com.
+- Where every bar has room for a label, every bar has one, also on the intervals that the steps aren't multiples of (2m, 3m, 10m, 45m, 2h, 4h, 8h).
 
 ### 29.3 The view
 

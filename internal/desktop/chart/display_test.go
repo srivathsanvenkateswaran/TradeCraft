@@ -359,6 +359,48 @@ func TestLinesOfAnotherLengthAreSkippedInTheDisplay(t *testing.T) {
 	}
 }
 
+// Renko, line break, range bars, Kagi and point & figure have no bars at even times, so a day with room has its label
+// whatever the hours and days beside it have: no 13:00, 14:00 and 12:00 without the days between them.
+func TestUnevenBarsLabelTheBiggestBoundaries(t *testing.T) {
+	for _, typ := range []Type{Renko, LineBreak, RangeBars, Kagi, PointFigure} {
+		c, frame := typeChart(typ, fixtureBars(t, 2000))
+		check := func(when string) {
+			t.Helper()
+			for _, spacing := range []float64{2, 6, 20, 60, 100} {
+				marks := map[int]scale.Weight{}
+				for _, m := range c.marks.Build(spacing, c.disp.times) {
+					marks[m.Index] = m.Weight
+				}
+				for i, w := range c.weights {
+					if _, ok := marks[i]; ok || w < scale.Minute1 {
+						continue
+					}
+					near := false
+					for j := range int(math.Ceil(51.4 / spacing)) {
+						near = near || marks[i-j] >= w || marks[i+j] >= w
+					}
+					if !near {
+						t.Errorf("%v, %s: bar %d of %d, of weight %d, has no label at %v px, and nothing as big is near it", typ.Name(), when, i, len(c.weights), w, spacing)
+						break
+					}
+				}
+			}
+		}
+		check("loaded")
+		woke := make(chan struct{}, 1)
+		c.Wake = func() { woke <- struct{}{} }
+		last := c.data.Bars[len(c.data.Bars)-1]
+		last.Close *= 1.1
+		last.High = max(last.High, last.Close)
+		c.UpdateLastBar(last, nil)
+		frame()
+		<-woke
+		frame()
+		check("made again")
+		c.Close()
+	}
+}
+
 // checkMarks checks the weights and time marks against ones made from the display's times.
 func checkMarks(t *testing.T, c *Chart) {
 	t.Helper()
@@ -375,7 +417,7 @@ func checkMarks(t *testing.T, c *Chart) {
 	if n > 0 && !slices.Equal(c.weights[1:], want[1:]) {
 		t.Fatal("weights don't match the times")
 	}
-	var tm scale.TickMarks
+	tm := scale.TickMarks{Uneven: !c.disp.typ.perRawBar()}
 	tm.SetPoints(c.weights, 0)
 	marks := c.marks.Build(c.view.Spacing, times)
 	if !slices.Equal(marks, tm.Build(c.view.Spacing, times)) {
