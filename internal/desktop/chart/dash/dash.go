@@ -50,9 +50,9 @@ type Seg struct{ A, B Pt }
 // pattern than that over the given length is drawn solid.
 const maxDashes = 1 << 20
 
-// period returns the length of one full cycle, counting an odd-length pattern
+// Period returns the length of one full cycle, counting an odd-length pattern
 // twice, and whether the pattern can be walked at all.
-func (p Pattern) period() (float64, bool) {
+func (p Pattern) Period() (float64, bool) {
 	if len(p) == 0 {
 		return 0, false
 	}
@@ -84,7 +84,7 @@ func Split(dst []Seg, a, b Pt, p Pattern, phase float64) ([]Seg, float64) {
 	if math.IsNaN(length) || math.IsInf(length, 0) || length == 0 {
 		return dst, phase
 	}
-	period, ok := p.period()
+	period, ok := p.Period()
 	if !ok || length/period*float64(len(p)) > maxDashes {
 		return append(dst, Seg{a, b}), phase
 	}

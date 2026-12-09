@@ -101,8 +101,23 @@ func (sc *sceneCtx) pt(p drawings.Pt) (float64, float64) { return p.X * sc.ratio
 // before it that have its colour and width and whose bounds don't overlap its own: no two shapes of a path
 // overlap. A dashed line is its dashes, butt ended, as a path of its own, or as rectangles when it is flat or
 // upright. A flat or upright line is on whole pixels as the chart's own lines are.
-func (sc *sceneCtx) line(l *drawings.Line) {
+//
+// The line is cut to the pane grown by drawings.Bleed first, as drawings.Build has done already, so that a
+// line that didn't come through it makes no more dashes than the pane holds; the cut moves the dashes' phase.
+func (sc *sceneCtx) line(in *drawings.Line) {
 	d := &sc.c.draw.sd
+	l := *in
+	a, b, ok := drawings.ClipSegment(l.A, l.B, drawings.Pt{X: float64(sc.pw) / sc.ratio, Y: float64(sc.ph) / sc.ratio})
+	if !ok {
+		return
+	}
+	if a != l.A {
+		l.Phase += math.Hypot(a.X-l.A.X, a.Y-l.A.Y)
+	}
+	if b != l.B {
+		l.Head = 0
+	}
+	l.A, l.B = a, b
 	w := sc.lineWidth(l.Width)
 	ax, ay := sc.pt(l.A)
 	bx, by := sc.pt(l.B)
@@ -115,8 +130,12 @@ func (sc *sceneCtx) line(l *drawings.Line) {
 		ax = float64(scaleRound(ax)-w/2) + half
 		bx = ax
 	}
-	if p := sc.pattern(l, w); p != nil {
-		phase := math.Mod(l.Phase*sc.ratio, period(p))
+	if p := sc.pattern(&l, w); p != nil {
+		period, ok := p.Period()
+		if !ok {
+			period = 1 // Split draws it solid
+		}
+		phase := math.Mod(l.Phase*sc.ratio, period)
 		sc.flush()
 		d.segs, _ = dash.Split(d.segs[:0], dash.Pt{X: ax, Y: ay}, dash.Pt{X: bx, Y: by}, p, phase)
 		if flat || upright {
@@ -154,21 +173,6 @@ func (sc *sceneCtx) pattern(l *drawings.Line, w int) dash.Pattern {
 		return dash.Dotted(float64(w))
 	}
 	return nil
-}
-
-// period is the length of p's on and off, or 1 for one that can't be walked, which Split draws solid.
-func period(p dash.Pattern) float64 {
-	s := 0.0
-	for _, e := range p {
-		s += e
-	}
-	if len(p)%2 == 1 {
-		s *= 2
-	}
-	if !(s > 0) || math.IsInf(s, 0) {
-		return 1
-	}
-	return s
 }
 
 // stroke adds the line from a to b, w px wide with round ends, to the open path, or to a new one.

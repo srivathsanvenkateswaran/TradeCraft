@@ -211,3 +211,15 @@ func TestARotatedLabelKeepsItsAnchor(t *testing.T) {
 		t.Errorf("the top side is at %v rad", a)
 	}
 }
+
+// The renderer cuts a line to the pane itself before it splits it into dashes, so a line that didn't come
+// through drawings.Build makes no more dashes than the pane holds.
+func TestTheRendererCutsALineBeforeItsDashes(t *testing.T) {
+	c := sceneChart(t, 2, func(out *drawings.Scene) {})
+	f := &c.last
+	sc := sceneCtx{c: c, gtx: c.gtx(), ratio: f.ratio, pw: float32(f.plot.Dx()), ph: float32(f.plot.Dy())}
+	sc.line(&drawings.Line{A: drawings.Pt{X: -1e6, Y: 100}, B: drawings.Pt{X: 1e6, Y: 100}, Color: red, Width: 1, Dash: drawings.Dotted})
+	if n, most := len(c.draw.sd.segs), f.plot.Dx()/8+2; n > most {
+		t.Errorf("%d dashes for a pane %d px wide", n, f.plot.Dx())
+	}
+}
