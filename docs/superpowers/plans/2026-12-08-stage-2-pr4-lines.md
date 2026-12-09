@@ -100,7 +100,7 @@ Measured (25.4, 25.2):
 | Toolbar | Trendline's four | Line tool colors, Line tool width, Style: no text colour |
 | Dialog | **Style**: the line row and the style select. **Text**: colour, size 14, the text. **Coordinates**: the bar | **Style** and **Coordinates** (price and bar). No Text tab |
 
-A Vertical line's body and handle change its bar only (the handle's pointer is `ew-resize` (P)); a Crossline moves both ways. The vertical line of both is drawn through every pane (overview, decision 17, (P) until section 26 or 27 says otherwise): `Line.Panes` is set, and the chart draws that line once more per indicator pane at the same x. It can be hit only in the price pane.
+A Vertical line's body and handle change its bar only (the handle's pointer is `ew-resize` (P)); a Crossline moves both ways. The vertical line of both is drawn through every pane (measured, section 30.7: from 0 to the bottom of the price pane and of RSI's, while the line's Extend is on, its default; overview, decision 17): `Line.Panes` is set, and the chart draws that line once more per indicator pane at the same x. It can be hit only in the price pane (P). A Vertical line placed in an indicator's pane (Task D68b) belongs to that pane and is drawn through every pane the same way.
 
 `crossline` is a new type: the browser skips it and keeps it (Task D3).
 
@@ -123,7 +123,7 @@ What the app writes: `{"id": …, "type": "vline", "points": [{time, price}], "c
 - Consumes: `Chart.PlaceAt` (Task D13), `Info.Instant`, the catalogue's keys.
 - Produces: `func (c *Chart) Pointer() (at f32.Point, ok bool)`: the pointer's place when it is over the price pane.
 
-Measured (25.1): `⌥H`, `⌥V`, `⌥C` and `⌥J` put a Horizontal line, Vertical line, Crossline or Horizontal ray at the pointer at once, selected; the Cross cursor stays active, so no tool is armed before or after, also with Keep drawing on. The point is snapped like a click's: the bar under the pointer, and the magnet if it is on. Each is one update and one undo entry (`create horizontal line`). With the pointer anywhere but over the price pane, nothing happens (P for an indicator's pane; Task M2 tries it).
+Measured (25.1): `⌥H`, `⌥V`, `⌥C` and `⌥J` put a Horizontal line, Vertical line, Crossline or Horizontal ray at the pointer at once, selected; the Cross cursor stays active, so no tool is armed before or after, also with Keep drawing on. The point is snapped like a click's: the bar under the pointer, and the magnet if it is on. Each is one update and one undo entry (`create horizontal line`). With the pointer anywhere but over the price pane, nothing happens (P for an indicator's pane: section 30.7 measured clicks there with a tool armed, which draw in that pane (Task D68b), but not these keys; Task M2 tries them).
 
 `drawkeys.go` makes these from the catalogue as it makes the arm keys: a built tool with `Instant` gets a filter for its key, and its handler calls `PlaceAt(id, Pointer())`.
 

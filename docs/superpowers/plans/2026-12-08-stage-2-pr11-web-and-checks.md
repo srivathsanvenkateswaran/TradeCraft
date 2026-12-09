@@ -63,8 +63,8 @@ Why each needs care (stage 1c's table of Gio's backend): with no text field focu
 - Modify: `internal/desktop/chart/touch.go`, `draw_input.go`, `touch_test.go`, `internal/desktop/shell/drawmodes.go`, `cmd/tradecraft-web/main.go` (tells the shell when the last pointer was a finger)
 
 **Interfaces:**
-- Consumes: stage 1c's `touch.go` (one finger drags, two zoom and pan, a tap is a click); `DrawMode.Touch` (Task D13); `Tolerance`; `Chart.HoldTip`; `DrawMenu`.
-- Produces: `func (s *Shell) SetTouch(on bool)`: the last pointer event was a touch. `drawings.TouchTolerance = 12` and `TouchHandle = 16` (dp, (P)).
+- Consumes: stage 1c's `touch.go` (one finger drags, two zoom and pan, a tap is a click); `DrawMode.Touch` (Task D13); `BodyReach` and `HandleReach` (Task D18b: the mouse's, measured, section 30.2); `Chart.HoldTip`; `DrawMenu`.
+- Produces: `func (s *Shell) SetTouch(on bool)`: the last pointer event was a touch. `drawings.TouchTolerance = 12` and `TouchHandle = 16` (dp, (P)), used in place of `BodyReach` and `HandleReach` while the last pointer event was a touch; a body's is measured from the line's centre, as the mouse's half width plus 3 dp is (section 30.2).
 
 TradingView on a touch screen wasn't measured; the rules are proposals (P) that follow from stage 2's mouse rules and stage 1c's touch rules, and Task D75 puts them before the owner on a real device:
 
@@ -148,7 +148,7 @@ Then in today's version draw one Trendline, reload the app: it is there, blue, 2
 5. Today's version, open in a third tab, saves a watchlist change meanwhile: no drawing changes.
 
 **D. Other timeframes, types and zones,** in the window and in the page:
-1. A Trendline drawn on 1h, seen on 1D, 1W and 5m: its ends are where today's version puts them (decision 1), and back on 1h on its two bars.
+1. A Trendline drawn on 1h, seen on 1D, 1W and 5m: in the app its ends are on the bars that hold their times (decision 1, measured, section 30.1); in today's browser version between the bars, its own rule (overview, "Departures"); back on 1h, on its two bars in both.
 2. The same on Heikin Ashi, Renko, line break, Kagi, range bars and point & figure: drawn, selectable, and a new point snaps to a brick.
 3. With the clock on UTC and on the local zone: the drawing on the same bars; the selected drawing's time labels in the chosen zone.
 4. On a live 1m chart for five minutes: a Horizontal ray starting two bars right of the last bar is on its bar when that bar arrives; a Long position's trace and "Open PnL" follow each tick; a drag isn't disturbed by a tick.
