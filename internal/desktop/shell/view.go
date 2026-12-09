@@ -63,6 +63,7 @@ type view struct {
 	Volume     bool
 	Bars       int
 	UTC        bool
+	Keep       bool // settings.stayInDrawMode: the drawing column's Keep drawing (drawmodes.go)
 	// The chart look's part that the desktop reads: which of the grid's lines show, and how much of a
 	// pane's height stays free above and under the prices, in percent.
 	VertGrid, HorzGrid      bool
@@ -134,6 +135,7 @@ func viewOf(s *state.State) view {
 			v.Bars = min(max(*st.Bars, minBars), series.MaxBars)
 		}
 		v.UTC = st.UTC != nil && *st.UTC
+		v.Keep = st.StayInDrawMode != nil && *st.StayInDrawMode
 		if look := st.Look; look != nil {
 			if look.Grid != nil {
 				v.VertGrid, v.HorzGrid = gridLines(*look.Grid)

@@ -37,10 +37,15 @@ func barShell(t *testing.T, setup func()) *testShell {
 }
 
 // barKeys is the column's buttons, top to bottom.
-func (ts *testShell) barKeys() []string {
+func (ts *testShell) barKeys() []string { return ts.groupKeys(-1) }
+
+// groupKeys is the buttons of one of the column's groups, or all of them with -1.
+func (ts *testShell) groupKeys(group int) []string {
 	var keys []string
 	for _, it := range ts.bar.items {
-		keys = append(keys, it.key)
+		if group < 0 || it.group == group {
+			keys = append(keys, it.key)
+		}
 	}
 	return keys
 }
@@ -109,13 +114,13 @@ func TestTheColumnShowsBuiltGroupsOnly(t *testing.T) {
 			want = append(want, "group:"+groupNames[g])
 		}
 	}
-	if got := ts.barKeys(); !slices.Equal(got, want) {
-		t.Errorf("with the tools this build has, the column is %v, want %v", got, want)
+	if got := ts.groupKeys(barTools); !slices.Equal(got, want) {
+		t.Errorf("with the tools this build has, the first group is %v, want %v", got, want)
 	}
 	if !slices.Contains(want, "group:trend") {
 		t.Error("Trendline is built and its group has no button")
 	}
-	for i, it := range ts.bar.items {
+	for i, it := range ts.bar.items[:len(want)] {
 		if it.rect.Min.Y != 48+38*i {
 			t.Errorf("%s is at %v, want at y %d", it.key, it.rect, 48+38*i)
 		}
@@ -201,8 +206,12 @@ func TestTheSecondGroupFollowsToolShown(t *testing.T) {
 	shown, used := false, 0
 	ts.draw.toolActs = map[string]toolAction{"tool:zoomout": {Shown: func() bool { return shown }, Use: func() { used++ }}}
 	ts.w.Frame()
-	if got := ts.barKeys()[6:]; !slices.Equal(got, []string{"tool:measure", "tool:zoomin"}) {
+	if got := ts.groupKeys(barSingles); !slices.Equal(got, []string{"tool:measure", "tool:zoomin"}) {
 		t.Errorf("the second group is %v", got)
+	}
+	// 492 on tradingview.com without Zoom out, less Patterns, Icons and AI range.
+	if m := ts.barItem(t, "magnet").rect; m.Min.Y != 492-3*38 {
+		t.Errorf("Magnet is at %v, want at y %d", m, 492-3*38)
 	}
 	// 403 on tradingview.com, less Patterns, Icons and AI range.
 	if m := ts.barItem(t, "tool:measure").rect; m.Min.Y != 403-3*38 {
@@ -215,6 +224,9 @@ func TestTheSecondGroupFollowsToolShown(t *testing.T) {
 	ts.w.Frame()
 	if z := ts.barItem(t, "tool:zoomout").rect; z.Min.Y != 403-38 {
 		t.Errorf("Zoom out is at %v, want under Zoom in", z)
+	}
+	if m := ts.barItem(t, "magnet").rect; m.Min.Y != 492-2*38 {
+		t.Errorf("with Zoom out Magnet is at %v, want 38 dp lower, at y %d", m, 492-2*38)
 	}
 	ts.clickBar(t, "tool:zoomout")
 	if used != 1 {
@@ -289,8 +301,8 @@ func TestALowWindowScrollsTheColumn(t *testing.T) {
 		t.Errorf("scrolled to the end, the last button is at %v, want it to end 6 dp over the window's bottom", last.rect)
 	}
 	ts.clickBar(t, last.key)
-	if ts.chart.Tool() != last.key {
-		t.Errorf("a click on the last button armed %q", ts.chart.Tool())
+	if !ts.shown.Keep {
+		t.Errorf("a click on the last button, %s, did nothing", last.key)
 	}
 	ts.w.Scroll(20, 200, 0, -1000)
 	ts.w.Frame()

@@ -117,7 +117,7 @@ func (s *Shell) barItems() []barItem {
 		id := in.ID
 		items = append(items, barItem{key: id, group: barSingles, b: b, click: func() { s.useTool(id) }})
 	}
-	return items
+	return append(items, s.toggleItems()...)
 }
 
 // drawBarEvents does what the column's buttons were clicked for in the frame before. It runs before the

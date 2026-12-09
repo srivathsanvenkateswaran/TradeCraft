@@ -153,3 +153,6 @@ func (c *Chart) eraserHit(pos f32.Point) (int, bool) {
 	}
 	return 0, false
 }
+
+// Toggles is what SetDrawMode set last.
+func (c *Chart) Toggles() DrawMode { return c.drawIn.mode }
