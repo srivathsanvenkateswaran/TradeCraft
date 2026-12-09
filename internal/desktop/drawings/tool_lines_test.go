@@ -221,3 +221,168 @@ func TestLineBehaviourExtends(t *testing.T) {
 		}
 	}
 }
+
+// smallSpace is a 400 × 300 pane of 50 hourly bars 10 dp apart, bar i's middle at x 10i, and prices one a
+// dp up from 0 at the bottom: price p is at y 300 − p.
+func smallSpace() Linear {
+	return Linear{Bars: hours(50), StepS: 3600, Spacing: 10, Right: 490, Top: 300, PerDp: 1, W: 400, H: 300, Min: 0.01}
+}
+
+// small is the point of smallSpace at x, y, which must be on a bar.
+func small(x, y float64) Point { return Point{x / 10 * 3600, 300 - y} }
+
+// drawingOf is a drawing of the tool typ through the points, in #2962ff with the saved style st (nil for
+// none).
+func drawingOf(t *testing.T, typ string, st *state.Style, ps ...Point) Drawing {
+	t.Helper()
+	raw := state.Drawing{ID: new("d"), Type: new(typ), Color: new("#2962ff"), Style: st}
+	for _, p := range ps {
+		raw.Points = append(raw.Points, state.Point{Time: new(p.Time), Price: new(p.Price)})
+	}
+	d, ok := Decode(raw)
+	if !ok {
+		t.Fatalf("the %s doesn't decode", typ)
+	}
+	return d
+}
+
+// sceneOf is d's scene in sp.
+func sceneOf(d Drawing, sp Space, look Look) Scene {
+	var s Scene
+	Build(&d, sp, look, &s)
+	return s
+}
+
+// onlyLine is the one line of s, and fails unless s has one line and nothing else in the pane.
+func onlyLine(t *testing.T, s Scene) Line {
+	t.Helper()
+	if len(s.Lines) != 1 || len(s.Fills)+len(s.Labels)+len(s.Dots) != 0 {
+		t.Fatalf("the scene is %+v", s)
+	}
+	return s.Lines[0]
+}
+
+// The segment and on from the second point to the pane's edge: (100, 200) and (200, 150) go on to the
+// right edge, which Build puts Bleed past the pane's (the brief's (400, 50) is the pane's edge itself).
+func TestRayScene(t *testing.T) {
+	sp := smallSpace()
+	d := drawingOf(t, "ray", nil, small(100, 200), small(200, 150))
+	l := onlyLine(t, sceneOf(d, sp, Look{}))
+	if !nearPt(l.A, Pt{100, 200}) || !nearPt(l.B, Pt{400 + Bleed, 50 - Bleed/2}) {
+		t.Errorf("the ray is from %v to %v", l.A, l.B)
+	}
+	if !l.Body || l.Width != 2 || l.Dash != Solid || l.Color != browserBlue || l.Phase != 0 {
+		t.Errorf("the ray is %+v", l)
+	}
+}
+
+// The line through both points from the left edge to the right one.
+func TestExtendedScene(t *testing.T) {
+	sp := smallSpace()
+	d := drawingOf(t, "extended", nil, small(100, 200), small(200, 150))
+	l := onlyLine(t, sceneOf(d, sp, Look{}))
+	if !nearPt(l.A, Pt{-Bleed, 250 + Bleed/2}) || !nearPt(l.B, Pt{400 + Bleed, 50 - Bleed/2}) {
+		t.Errorf("the extended line is from %v to %v", l.A, l.B)
+	}
+	// The dashes keep their place from the first point.
+	if want := -math.Hypot(100+Bleed, 50+Bleed/2); math.Abs(l.Phase-want) > 1e-9 {
+		t.Errorf("the phase is %v, want %v", l.Phase, want)
+	}
+}
+
+// A ray whose second point is left of its first goes on to the left edge, and not to the right.
+func TestRayPointingLeftEndsAtTheLeftEdge(t *testing.T) {
+	sp := smallSpace()
+	d := drawingOf(t, "ray", nil, small(200, 150), small(100, 150))
+	l := onlyLine(t, sceneOf(d, sp, Look{}))
+	if !nearPt(l.A, Pt{200, 150}) || !nearPt(l.B, Pt{-Bleed, 150}) {
+		t.Errorf("the ray is from %v to %v", l.A, l.B)
+	}
+}
+
+// A ray whose two points are on one bar and one price has no direction: no line, but its two handles, and
+// its marks for the axes.
+func TestARayWithoutDirection(t *testing.T) {
+	sp := smallSpace()
+	for _, typ := range []string{"ray", "extended"} {
+		d := drawingOf(t, typ, nil, small(100, 200), small(100, 200))
+		s := sceneOf(d, sp, Look{Selected: true})
+		noNaN(t, &s)
+		if len(s.Lines)+len(s.Fills)+len(s.Labels)+len(s.Dots) != 0 {
+			t.Errorf("%s: the scene is %+v", typ, s)
+		}
+		if len(s.Marks) != 4 {
+			t.Errorf("%s: %d marks", typ, len(s.Marks))
+		}
+		hs := HandlesOf(&d, sp, nil)
+		if len(hs) != 2 || hs[0].At != (Pt{100, 200}) || hs[1].At != (Pt{100, 200}) || hs[0].Off || hs[1].Off {
+			t.Errorf("%s: the handles are %+v", typ, hs)
+		}
+	}
+}
+
+// A flat extended line above the pane draws nothing.
+func TestAnExtendedLineOutsideThePane(t *testing.T) {
+	sp := smallSpace()
+	d := drawingOf(t, "extended", nil, small(100, -50), small(200, -50))
+	if s := sceneOf(d, sp, Look{}); len(s.Lines) != 0 {
+		t.Errorf("the lines are %+v", s.Lines)
+	}
+}
+
+// The whole drawn line is the body: a press on the ray past its second point takes it, as one on the
+// extended line before its first does.
+func TestRayHitOnItsExtension(t *testing.T) {
+	sp := smallSpace()
+	ray := drawingOf(t, "ray", nil, small(100, 200), small(200, 150))
+	s := sceneOf(ray, sp, Look{})
+	if !Hit(&s, Pt{300, 100 + 5}, Tolerance) {
+		t.Error("a press on the ray's extension doesn't take it")
+	}
+	if Hit(&s, Pt{50, 225}, Tolerance) {
+		t.Error("a press before the ray's first point takes it")
+	}
+	ext := drawingOf(t, "extended", nil, small(100, 200), small(200, 150))
+	s = sceneOf(ext, sp, Look{})
+	if !Hit(&s, Pt{50, 225}, Tolerance) {
+		t.Error("a press on the extended line before its first point doesn't take it")
+	}
+}
+
+// fixtureSpace is daily bars through the days of the fixture's points, prices 0.5 a dp from 72,000 at the
+// top.
+func fixtureSpace(t *testing.T) Linear {
+	t.Helper()
+	lo, hi := math.Inf(1), math.Inf(-1)
+	for _, d := range fixture(t) {
+		for _, p := range d.Points {
+			lo, hi = math.Min(lo, *p.Time), math.Max(hi, *p.Time)
+		}
+	}
+	var bars []series.Candle
+	for t := lo - 5*86400; t <= hi+5*86400; t += 86400 {
+		bars = append(bars, series.Candle{Time: int64(t), Open: 68000, High: 69000, Low: 67000, Close: 68500})
+	}
+	return Linear{Bars: bars, StepS: 86400, Spacing: 10, Right: 10 * float64(len(bars)), Top: 72000, PerDp: 0.5,
+		W: 20000, H: 20000, Min: 0.01}
+}
+
+// placedAsTheFixture places the tool of the fixture's drawing id with a click on each of its points, and
+// checks that the app writes that drawing.
+func placedAsTheFixture(t *testing.T, id string) {
+	t.Helper()
+	want := byID(t, fixture(t), id)
+	sp := fixtureSpace(t)
+	p := start(t, *want.Type)
+	for _, pt := range want.Points {
+		p.Click(sp, Pt{sp.X(*pt.Time), sp.Y(*pt.Price)}, Magnet{}, Mods{})
+	}
+	got := finish(t, p, sp, *want.ID)
+	sameJSON(t, written(t, got), written(t, want))
+}
+
+// Placing a Ray and an Extended line at the fixture's points writes the fixture's drawings.
+func TestRayAndExtendedFixtures(t *testing.T) {
+	placedAsTheFixture(t, "v2ray0001")
+	placedAsTheFixture(t, "v2ext0001")
+}

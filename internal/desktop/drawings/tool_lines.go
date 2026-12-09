@@ -2,11 +2,13 @@ package drawings
 
 import "math"
 
-// The Lines section's two-point tools (measurements 25.4): Trendline here, and Ray and Extended line in
-// PR 4, which are the same line drawn on past a point.
+// The Lines section's two-point tools (measurements 25.4): Trendline, and Ray and Extended line, which are
+// the same line drawn on past a point.
 
 func init() {
 	Register("trend", lineBehaviour(false, false))
+	Register("ray", lineBehaviour(false, true))
+	Register("extended", lineBehaviour(true, true))
 }
 
 // lineBehaviour is the behaviour of a line through two points, drawn on from the first point back to the
@@ -28,24 +30,28 @@ func lineBehaviour(back, forth bool) Behaviour {
 func lineDefaults() Style { return fallback() }
 
 // buildLine adds the line from the drawing's first point to its second, drawn on as back and forth say,
-// and the marks of both points.
+// and the marks of both points. A line drawn on whose points are one spot has no direction and isn't drawn;
+// its handles and marks are.
 func buildLine(d *Drawing, sp Space, out *Scene, back, forth bool) {
 	st := d.Style()
 	p, q := d.Points[0], d.Points[1]
 	a, b := Pt{sp.X(p.Time), sp.Y(p.Price)}, Pt{sp.X(q.Time), sp.Y(q.Price)}
 	l := Line{A: a, B: b, Color: st.Line, Width: st.Width, Dash: st.Dash, Body: true}
+	ok := true
 	if back || forth {
-		from, to, ok := Extend(a, b, sp.Size(), back, forth)
-		if !ok {
-			return
+		var from, to Pt
+		// Extend is false for no direction and for a line that misses the pane.
+		if from, to, ok = Extend(a, b, sp.Size(), back, forth); ok {
+			// The dashes keep their place from the first point on, wherever the line starts.
+			if from != a {
+				l.Phase = -math.Hypot(a.X-from.X, a.Y-from.Y)
+			}
+			l.A, l.B = from, to
 		}
-		// The dashes keep their place from the first point on, wherever the line starts.
-		if from != a {
-			l.Phase = -math.Hypot(a.X-from.X, a.Y-from.Y)
-		}
-		l.A, l.B = from, to
 	}
-	out.Lines = append(out.Lines, l)
+	if ok {
+		out.Lines = append(out.Lines, l)
+	}
 	out.Marks = append(out.Marks,
 		Mark{Price: p.Price, Color: browserBlue}, Mark{Price: q.Price, Color: browserBlue},
 		Mark{Time: p.Time, OnTime: true, Color: browserBlue}, Mark{Time: q.Time, OnTime: true, Color: browserBlue})
