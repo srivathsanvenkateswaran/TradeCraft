@@ -85,7 +85,7 @@ var catalogue = []Info{
 	{ID: "rect", Name: "Rectangle", Group: GroupShapes, Section: "Shapes", Order: 0, Clicks: 2, Alt: true, Shift: true, Key: "R", Saved: true,
 		Desc: "Box a zone: a range price is stuck in, or an area where buyers or sellers stepped in."},
 	{ID: "text", Name: "Text", Group: GroupAnnotation, Section: "Text and notes", Order: 0, Clicks: 1, Saved: true,
-		Desc: "Type a note straight onto the chart."},
+		Desc: "Type words straight onto the chart."},
 	{ID: "note", Name: "Note", Group: GroupAnnotation, Section: "Text and notes", Order: 1, Clicks: 2, Saved: true,
 		Desc: "A note with a thin line pointing at the exact spot it is about."},
 	{ID: "tool:measure", Name: "Measure", Group: GroupNone, Order: 1, Clicks: 2, Shift: true, Hint: "+ Click on the chart",

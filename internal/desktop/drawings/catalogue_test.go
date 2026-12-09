@@ -3,6 +3,7 @@ package drawings
 import (
 	"strings"
 	"testing"
+	"unicode"
 )
 
 func TestCatalogueIsTradingViews(t *testing.T) {
@@ -61,8 +62,15 @@ func TestEveryToolHasADescription(t *testing.T) {
 		case len([]rune(info.Desc)) > 160:
 			t.Errorf("%s's description is %d characters long", info.ID, len([]rune(info.Desc)))
 		}
+		// Another tool's name, in any case, as words of their own: Text's description mustn't say "note".
+		desc := " " + strings.ToLower(strings.Map(func(r rune) rune {
+			if unicode.IsLetter(r) || unicode.IsDigit(r) {
+				return r
+			}
+			return ' '
+		}, info.Desc)) + " "
 		for _, other := range all {
-			if other.ID != info.ID && strings.Contains(info.Desc, other.Name) {
+			if other.ID != info.ID && strings.Contains(desc, " "+strings.ToLower(other.Name)+" ") {
 				t.Errorf("%s's description names %s: %q", info.ID, other.Name, info.Desc)
 			}
 		}

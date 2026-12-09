@@ -211,7 +211,7 @@ Plain-words descriptions. Zoom in: "Click two corners of a box and the chart zoo
 
 | Section | Tool | Clicks | Notes | Plain-words description | Obs. |
 |---|---|---|---|---|---|
-| Text and notes | Text | 1 | Click places a box with an "Add text" placeholder already in edit mode; type directly on the chart, click away to finish. Toolbar: text colour, font size (14), settings, lock, anchor toggle, remove, more. | Type a note straight onto the chart. | O |
+| Text and notes | Text | 1 | Click places a box with an "Add text" placeholder already in edit mode; type directly on the chart, click away to finish. Toolbar: text colour, font size (14), settings, lock, anchor toggle, remove, more. | Type words straight onto the chart. | O |
 | | Note | 2 | Click 1 is the point being annotated, click 2 is where the label sits; a thin leader line joins them. Label opens in edit mode with "Add text". Toolbar: line colour, background colour, text colour, settings, lock, remove, more. | A note with a thin line pointing at the exact spot it is about. | O |
 | | Price note | 2 | Like Note, with the anchored price printed. | A note that also shows the price of the spot it points at. | I |
 | | Pin | 1 | Map pin; text shows on hover. | A small pin whose note shows when you hover over it. | I |
