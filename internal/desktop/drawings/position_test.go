@@ -192,11 +192,11 @@ func TestLevelsPutAWrongSideStopRight(t *testing.T) {
 	}
 }
 
-// The account's defaults are the dialog's (25.4): Account size 1000, Lot size 1, Risk 25 %, Leverage 1, and
-// the quantity with three decimals.
+// The account's defaults are the dialog's (25.4): Account size 1000, Lot size 1, Risk 25 %, the quantity with
+// three decimals, and a leverage of 10,000, which 30.4's capped quantity implies (TestQtyIsCappedByLeverage).
 func TestAccountDefaults(t *testing.T) {
 	d := positionOf(t, "long", Point{0, 100}, Point{day, 90}, nil, nil)
-	if a := AccountOf(&d); a != (Account{Size: 1000, LotSize: 1, Risk: 25, Leverage: 1, QtyDecimals: 3}) {
+	if a := AccountOf(&d); a != (Account{Size: 1000, LotSize: 1, Risk: 25, Leverage: 10000, QtyDecimals: 3}) {
 		t.Errorf("%+v", a)
 	}
 }
@@ -210,7 +210,7 @@ func TestAccountReadsInputs(t *testing.T) {
 	}
 	d = positionOf(t, "long", Point{0, 100}, Point{day, 90}, nil, nil)
 	d.Raw.Inputs = &state.Inputs{Risk: new(100.0), RiskUnit: new("money"), LotSize: new(2.0), QtyPrecision: new(0.0)}
-	if a := AccountOf(&d); a != (Account{Size: 1000, LotSize: 2, Risk: 100, Leverage: 1, RiskIsMoney: true, QtyDecimals: 3}) {
+	if a := AccountOf(&d); a != (Account{Size: 1000, LotSize: 2, Risk: 100, Leverage: 10000, RiskIsMoney: true, QtyDecimals: 3}) {
 		t.Errorf("risk in money: %+v", a)
 	}
 }
@@ -406,5 +406,40 @@ func TestAShortsGainIsAFall(t *testing.T) {
 	sp, look = pnlSpace(65260, map[int]series.Candle{260: candle(65260, 75000, 65000, 74000)})
 	if s := SumsOf(sp, LevelsOf(&d), AccountOf(&d), look); !s.Closed || s.Gain || !nearly(s.PnL, -9312.56) {
 		t.Errorf("at the stop: %+v", s)
+	}
+}
+
+// TradingView's quantity is the smaller of what the risk buys and what the leverage allows (its leverage
+// post, measurements 30.4): Qty = min(Risk / (StopDistance · Lot), Size · Leverage / Entry / Lot), and the
+// amount at the stop is Size − Qty · Lot · StopDistance. Section 30.4: the stop a tick under an entry of
+// 62,041.16 read "Qty: 161.183" (1000 · 10,000 / 62,041.16) and "Amount: 998.39"; 25.6's 9,312.56 stop at
+// 65,260 read "Qty: 0.027", which the cap leaves alone. With the dialog's Leverage at 1 the cap is
+// 1000 / 65,260 units, and the amounts follow it.
+func TestQtyIsCappedByLeverage(t *testing.T) {
+	sp, look := pnlSpace(62041.16, nil)
+	d := positionOf(t, "long", Point{250 * day, 62041.16}, Point{279 * day, 62041.15}, new(62041.16+9312.56), nil)
+	lv, acc := LevelsOf(&d), AccountOf(&d)
+	s := SumsOf(sp, lv, acc, look)
+	if !nearly(s.Qty, 1e7/62041.16) || !nearly(s.AmountAtStop, 1000-1e7/62041.16*0.01) {
+		t.Errorf("a stop a tick away: %+v", s)
+	}
+	lines := s.lines(sp, lv, acc)
+	if lines[1] != "Stop: 0.01 (0.000%) 1, Amount: 998.39" || !strings.HasSuffix(lines[2], "Qty: 161.183") {
+		t.Errorf("a stop a tick away reads %q", lines)
+	}
+
+	sp, look = pnlSpace(65260, nil)
+	d = widgetLong(t, "long", 65260, 250, 279)
+	if s := SumsOf(sp, LevelsOf(&d), AccountOf(&d), look); !nearly(s.Qty, 250/9312.56) || !nearly(s.AmountAtStop, 750) {
+		t.Errorf("25.6's box: %+v", s)
+	}
+	d.Raw.Inputs = &state.Inputs{Leverage: new(1.0)}
+	qty := 1000.0 / 65260
+	s = SumsOf(sp, LevelsOf(&d), AccountOf(&d), look)
+	if !nearly(s.Qty, qty) || !nearly(s.AmountAtStop, 1000-qty*9312.56) || !nearly(s.AmountAtTarget, 1000+qty*9312.56) {
+		t.Errorf("a leverage of 1: %+v", s)
+	}
+	if got := s.lines(sp, LevelsOf(&d), AccountOf(&d)); got[1] != "Stop: 9,312.56 (14.270%) 931,256, Amount: 857.3" {
+		t.Errorf("a leverage of 1 reads %q", got[1])
 	}
 }

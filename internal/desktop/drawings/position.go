@@ -205,13 +205,15 @@ type Account struct {
 	QtyDecimals                   int
 }
 
-// The Inputs tab's defaults (25.4): Account size 1000, Lot size 1, Risk 25 %; Leverage 1 (P). The quantity
-// is printed with three decimals while QTY precision is "Default" (25.6: "Qty: 0.027", 30.4: "161.183").
+// The Inputs tab's defaults (25.4): Account size 1000, Lot size 1, Risk 25 %. The quantity is printed with
+// three decimals while QTY precision is "Default" (25.6: "Qty: 0.027", 30.4: "161.183"). The leverage is
+// 10,000 (P): the field's default wasn't read, and 10,000 is what 30.4's capped "Qty: 161.183" at an entry
+// of 62,041.16 gives (1000 · 10,000 / 62,041.16); 25.6's 0.027 at 65,260 needs a leverage above 1.75.
 const (
 	defaultAccountSize = 1000
 	defaultLotSize     = 1
 	defaultRisk        = 25
-	defaultLeverage    = 1
+	defaultLeverage    = 10000
 	defaultQtyDecimals = 3
 )
 
@@ -253,9 +255,11 @@ type Sums struct {
 }
 
 // SumsOf is lv's sums with the account a in sp (measurements 25.6, 30.4). The risk in money is Risk percent
-// of Size, or Risk itself in money; Qty is that divided by the stop's distance and the lot size, and the
-// amounts are the account after a loss of the risk and after a win of Qty lots over the target's distance. A
-// sum that would divide by zero is 0.
+// of Size, or Risk itself in money. Qty is TradingView's (its post "Leverage in Long and Short Position
+// tools", measurements 30.4): the smaller of what the risk buys, RiskMoney / (StopDistance · LotSize), and
+// what the leverage allows, Size · Leverage / Entry / LotSize, with a point value of 1. The amounts are the
+// account after Qty lots lose the stop's distance and after they win the target's. A sum that would divide
+// by zero is 0.
 //
 // The result counts only the bars from the left edge's bar to the right edge's, and the last bar st has
 // (Look.LastIndex) when the right edge is past it. The trace runs from the left edge's bar to the first later
@@ -274,8 +278,10 @@ func SumsOf(sp Space, lv Levels, a Account, st Look) Sums {
 	if a.RiskIsMoney {
 		s.RiskMoney = a.Risk
 	}
-	s.Qty = finiteOr0(s.RiskMoney / (s.StopDistance * a.LotSize))
-	s.AmountAtStop = a.Size - s.RiskMoney
+	byRisk := s.RiskMoney / (s.StopDistance * a.LotSize)
+	byLeverage := a.Size * a.Leverage / math.Abs(lv.Entry) / a.LotSize
+	s.Qty = finiteOr0(math.Min(byRisk, byLeverage))
+	s.AmountAtStop = finiteOr0(a.Size - s.Qty*a.LotSize*s.StopDistance)
 	s.AmountAtTarget = finiteOr0(a.Size + s.Qty*a.LotSize*s.TargetDistance)
 
 	s.From, s.To = -1, -2
