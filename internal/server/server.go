@@ -43,6 +43,12 @@ type Config struct {
 	// CustomChanged is called after a custom indicator was saved or deleted, on the request's goroutine:
 	// the desktop app's window then lists it without a restart. nil does nothing.
 	CustomChanged func()
+	// HostNames are more names the server answers to besides its own addresses: pi.local, or the name a
+	// reverse proxy forwards. Any other Host is refused, which stops DNS rebinding.
+	HostNames []string
+	// ShowCode tells the owner of a new pairing code, which a browser on another machine types to be
+	// let in. nil logs it.
+	ShowCode func(code string, until time.Time)
 }
 
 // Server holds the routes and shared state.
@@ -57,6 +63,8 @@ type Server struct {
 
 	healthMu     sync.Mutex
 	healthExtras []func(map[string]any)
+
+	pairing *Pairing // the browsers on other machines that may use the server
 
 	// Shutdown is called by POST /api/shutdown (the installer uses it to stop a running copy).
 	Shutdown func()
@@ -92,11 +100,23 @@ func New(cfg Config) *Server {
 		f(s)
 	}
 	areaMu.Unlock()
+
+	show := cfg.ShowCode
+	if show == nil {
+		show = func(code string, until time.Time) {
+			log.Printf("pairing code for a browser on another machine: %s (until %s)", code, until.Format("15:04"))
+		}
+	}
+	s.pairing = newPairing(store.DataDir, s.dataDirID, show)
+	s.routesPairing()
 	return s
 }
 
 // Events is the server-sent event hub (alerts pop up in the browser through it).
 func (s *Server) Events() *Hub { return s.events }
+
+// Pairing is the pairing code and the paired browsers.
+func (s *Server) Pairing() *Pairing { return s.pairing }
 
 // State is the saved layout, watchlists and drawings, or nil when they couldn't be read. Stop closes it.
 func (s *Server) State() *state.Store { return s.state }
@@ -269,8 +289,22 @@ func ReadText(r *http.Request, limit int64) (string, error) {
 
 // ---------- the front door ----------
 
-// ServeHTTP checks the caller is this machine's browser, then routes.
+// ServeHTTP checks the address the caller typed, lets a browser on another machine in only once it is
+// paired (pairing.go), checks writes, then routes.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if !s.hostAllowed(r) {
+		sendText(w, 403, "Forbidden: TradeCraft only answers to this computer.")
+		return
+	}
+	if r.URL.Path == "/pair" || strings.HasPrefix(r.URL.Path, "/pair/") {
+		s.servePair(w, r)
+		return
+	}
+	r, stop, ok := s.gate(w, r)
+	if !ok {
+		return
+	}
+	defer stop()
 	if !s.allowed(r) {
 		sendText(w, 403, "Forbidden: TradeCraft only answers to this computer.")
 		return
@@ -281,21 +315,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // The server only answers to this machine's browser. Writes need a custom header, which a
 // random website can't add to a cross-site request, so other pages can't drive the terminal.
 func (s *Server) allowed(r *http.Request) bool {
-	host := r.Host
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		host = h
-	}
-	host = strings.Trim(host, "[]")
-	ok := host == "localhost" || host == "127.0.0.1" || host == "::1"
-	if !ok {
-		for _, a := range s.lanAddresses() {
-			if a == host {
-				ok = true
-				break
-			}
-		}
-	}
-	if !ok {
+	if !s.hostAllowed(r) {
 		return false
 	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -310,6 +330,31 @@ func (s *Server) allowed(r *http.Request) bool {
 		}
 	}
 	return true
+}
+
+// hostAllowed reports whether r's Host is a name of this server: loopback, one of the machine's addresses
+// when it listens on the network, or one of Config.HostNames. A website that points its own name at this
+// machine (DNS rebinding) is refused.
+func (s *Server) hostAllowed(r *http.Request) bool {
+	if loopbackName(r.Host) {
+		return true
+	}
+	host := r.Host
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.Trim(host, "[]")
+	for _, n := range s.cfg.HostNames {
+		if strings.EqualFold(n, host) {
+			return true
+		}
+	}
+	for _, a := range s.lanAddresses() {
+		if a == host {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) lanAddresses() []string {
@@ -333,7 +378,8 @@ func LANAddresses() []string {
 
 // ---------- static files ----------
 
-const csp = "script-src 'self'; object-src 'none'; base-uri 'self'"
+// csp lets a page run only the app's own script files, and be in no other website's frame.
+const csp = "script-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
 
 var mime = map[string]string{
 	".html":  "text/html; charset=utf-8",
@@ -448,6 +494,9 @@ func (s *Server) routesCore() {
 	})
 
 	s.api("POST /api/shutdown", func(r *http.Request) (any, error) {
+		if !fromHost(r) {
+			return nil, Errorf(403, "Only the computer TradeCraft runs on can stop it")
+		}
 		if s.Shutdown != nil {
 			go func() {
 				time.Sleep(100 * time.Millisecond)

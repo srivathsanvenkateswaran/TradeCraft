@@ -4,7 +4,7 @@
 
 **Goal:** The desktop app follows the system's light or dark appearance when asked, can start at login, and sends its data requests through a proxy, as TradingView Desktop does.
 
-**Architecture:** Small desktop-only packages that the shell never imports: `internal/desktop/appearance` reads and watches the system's appearance (a cgo hook on macOS, the registry on Windows, the desktop portal over D-Bus on Linux); `internal/desktop/autostart` turns launch at login on and off (a LaunchAgent, the `Run` key, an autostart file); the proxy is a `func(*http.Request) (*url.URL, error)` the desktop installs into `providers`' HTTP client and the live sockets. The shell gets two narrow hooks: a theme it shows without writing it, and a `Prefs.Desktop` part of `desktop.json` the desktop reads and writes through it.
+**Architecture:** Small desktop-only packages that the shell never imports: `internal/desktop/appearance` reads and watches the system's appearance (a cgo hook on macOS, the registry on Windows, the desktop portal over D-Bus on Linux); `internal/desktop/autostart` turns launch at login on and off (a LaunchAgent, the `Run` key, an autostart file); the proxy is a `func(*http.Request) (*url.URL, error)` that `internal/httpx`'s one transport reads through an atomic, and both WebSocket dials use that client. The shell gets what the desktop needs and the page leaves unused: a theme it shows without writing it (`ShowTheme`), a `Prefs.Desktop` part of `desktop.json`, and `Config.Desktop` with the main menu's rows (L8).
 
 **Tech Stack:** Go 1.27.1, cgo on macOS (as `macmenu` and `pinch`), `golang.org/x/sys/windows/registry`, `github.com/godbus/dbus/v5` (already in `go.mod`, from Gio).
 
@@ -15,7 +15,7 @@
 The overview's apply. For this PR:
 
 - Branch `app/stage-3-2-desktop-settings`, cut from `main` once stage 1c has merged and stage 2's PR 2 has (it adds `Prefs.Draw` beside which `Prefs.Desktop` goes).
-- The shell's part is two hooks and nothing desktop-specific: `Shell.ShowTheme` and `Prefs.Desktop`. `internal/desktop/appearance`, `autostart` and the proxy code are never imported by the shell or the page; the `wasm` job and `build/wasm-imports.sh` stay green.
+- The shell's part is `Shell.ShowTheme`, `Prefs.Desktop`, `Config.Desktop` (`DesktopHooks`), `desktopsettings.go` and the main menu's rows, all unused in the page, which has no `Config.Desktop`. `internal/desktop/appearance`, `autostart` and the proxy code are never imported by the shell or the page; the `wasm` job and `build/wasm-imports.sh` stay green.
 - `settings.theme` is never written by following the system (decision 17).
 - Turning launch at login on writes outside the data folder (a LaunchAgent, a registry key, an autostart file); it is the one thing the app writes there, only when the user switches it on, and switching it off removes exactly what was written.
 - Tests never touch the real user's LaunchAgents, registry or autostart folder: every path and key comes through a test hook pointed at `t.TempDir()` or a fake registry.
@@ -87,7 +87,7 @@ func Enabled(exe string) (bool, error)
 func Set(on bool, exe string) error
 ```
 
-macOS: `~/Library/LaunchAgents/io.github.srivathsanvenkateswaran.tradecraft.plist` with `ProgramArguments` [exe], `RunAtLoad` true, `ProcessType` Interactive; a bundled app later may use `SMAppService.mainApp` instead (stage 5). Windows: `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, value `TradeCraft` = `"exe"`. Linux: `$XDG_CONFIG_HOME/autostart/tradecraft.desktop` (`~/.config/autostart` when unset) with `Exec="exe"` and `X-GNOME-Autostart-enabled=true`. The identifier stays (P) until the design's decision 4 (packaging ids) is taken.
+macOS: `~/Library/LaunchAgents/io.github.srivathsanvenkateswaran.tradecraft.plist` with `ProgramArguments` [exe], `RunAtLoad` true, `ProcessType` Interactive; a bundled app later may use `SMAppService.mainApp` instead (stage 5). Windows: `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, value `TradeCraft` = `"exe"`. Linux: `$XDG_CONFIG_HOME/autostart/tradecraft.desktop` (`~/.config/autostart` when unset) with `Exec="exe"` and `X-GNOME-Autostart-enabled=true`. The identifier stays (P) until the design's decision 4 (packaging ids) is taken. On macOS 13 and later the system shows a "background item added" notice the first time the LaunchAgent is written; the README says so, and the switch's row says nothing of its own about it.
 
 - [ ] **Step 1: Write the failing tests,** each OS's writer through its test hook (a home under `t.TempDir()`, a fake registry): `TestSetWritesTheEntry` (the plist's, the key's or the file's content, byte for byte against a fixture); `TestSetOffRemovesOnlyOurs` (another app's entry beside it stays); `TestEnabledReadsIt`; `TestAnEntryForAnotherCopyIsOff`; `TestAPathWithSpacesIsQuoted`.
 - [ ] **Step 2: Run** `go test ./internal/desktop/autostart/`. Expected: FAIL.
@@ -101,27 +101,27 @@ macOS: `~/Library/LaunchAgents/io.github.srivathsanvenkateswaran.tradecraft.plis
 
 **Files:**
 - Create: `cmd/tradecraft-desktop/proxy.go`, `proxy_test.go`
-- Modify: `internal/providers/providers.go` (a settable proxy function on the shared client), `internal/desktop/live/` (the socket's dial uses the same), `cmd/tradecraft-desktop/run.go`
+- Modify: `internal/httpx/httpx.go` (`Client`'s transport reads its proxy through `SetProxy`'s atomic; a live `Transport` isn't swapped), `internal/desktop/live/dial.go` and `internal/providers/deriv.go` (both `websocket.Dial` calls pass `&websocket.DialOptions{HTTPClient: httpx.Client}` where they pass nil today), `cmd/tradecraft-desktop/run.go`
 
 **Interfaces:**
 - Produces:
 
 ```go
-// package providers
+// package httpx
 // SetProxy sets how every request and socket of the process finds its proxy; nil is the environment's
-// (http.ProxyFromEnvironment), as before.
+// (http.ProxyFromEnvironment), as before. Client.Transport.Proxy calls what was set last.
 func SetProxy(fn func(*http.Request) (*url.URL, error))
 
 // package main (cmd/tradecraft-desktop)
 // proxyFunc is the proxy for a URL from the desktop's prefs: nil for "", an error for one that isn't
 // http, https or socks5 with a host.
 func proxyFunc(raw string) (func(*http.Request) (*url.URL, error), error)
-// applyProxy sets it on providers and the live feeds; called at launch and when the pref changes.
+// applyProxy sets it through httpx.SetProxy; called at launch and when the pref changes.
 func applyProxy(raw string) error
 ```
 
-- [ ] **Step 1: Write the failing tests:** `TestProxyFuncKinds` (`http://h:8080`, `https://h`, `socks5://u:p@h:1080` accepted; `ftp://h`, `h:8080`, `http://` refused with a message); `TestRequestsGoThroughTheProxy` (an `httptest` proxy counts a provider's request and a live socket's dial); `TestClearingTheProxyGoesDirect`; `TestAProxyThatRefusesSaysSo` (a closed port: the load's error names the proxy); `TestTheEnvironmentStillCounts` (no pref, `HTTPS_PROXY` set).
-- [ ] **Step 2: Run** `go test ./cmd/tradecraft-desktop/ -run 'Proxy|Requests|Clearing|Environment'`. Expected: FAIL.
+- [ ] **Step 1: Write the failing tests:** `TestProxyFuncKinds` (`http://h:8080`, `https://h`, `socks5://u:p@h:1080` accepted; `ftp://h`, `h:8080`, `http://` refused with a message); `TestRequestsGoThroughTheProxy` (an `httptest` proxy counts a provider's request, a live socket's dial and Deriv's socket's dial); `TestAWebhookGoesThroughTheProxy` (the alert webhooks share `httpx.Client.Transport`, `alerts/webhook.go` and `server.go`'s client: decision 18 sends them through it too, P); `TestClearingTheProxyGoesDirect`; `TestAProxyThatRefusesSaysSo` (a closed port: the load's error names the proxy); `TestTheEnvironmentStillCounts` (no pref, `HTTPS_PROXY` set).
+- [ ] **Step 2: Run** `go test ./internal/httpx/ ./internal/providers/ ./internal/desktop/live/ ./cmd/tradecraft-desktop/ -run 'Proxy|Requests|Webhook|Clearing|Environment'`. Expected: FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run** `go test ./internal/providers/... ./internal/desktop/live/... ./cmd/tradecraft-desktop/...`. Expected: PASS.
 - [ ] **Step 5: Commit** `git commit -m "Desktop: send data requests and sockets through a proxy"`
@@ -176,7 +176,7 @@ Where each is (P until [D] of LM3 says otherwise): the macOS menu's Color theme 
 **Files:**
 - Modify: `README.md` ("Desktop app (preview)")
 
-- [ ] **Step 1: Write** how to follow the system's theme, turn launch at login on, and set a proxy, with the menu each is in on a Mac and elsewhere, and that the browser and the page keep their own theme.
+- [ ] **Step 1: Write** how to follow the system's theme, turn launch at login on, and set a proxy, with the menu each is in on a Mac and elsewhere, that the browser and the page keep their own theme, that macOS 13 and later notify once when launch at login is turned on, and that the proxy also carries alert webhooks.
 - [ ] **Step 2: Check** each named menu row on a temp `-home` and `-port 0`.
 - [ ] **Step 3: Commit** `git commit -m "README: the desktop's theme, launch at login and proxy"`
 

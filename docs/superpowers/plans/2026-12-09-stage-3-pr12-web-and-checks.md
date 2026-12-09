@@ -22,7 +22,8 @@ The overview's apply. For this PR:
 
 - **Sixteen charts in a page and the browser's six connections to a host.** Each chart that polls through the server and the state's event stream share them. Expected: polls queue and none starves the event stream; a chart's live price is at most one poll period late with 16 charts (P). Task L49 `TestSixteenPollingChartsKeepTheEventStream`.
 - **The browser's own keys.** `⌘S` would save the page, `.` is typed nowhere, `⌥↵` may be the browser's. Expected: as TradingView's page does ([L]'s keys, 26's method). Task L48 `TestCmdSIsTheLayoutsInThePage`.
-- **Today's browser version on a file with a grid it doesn't have.** Expected: it shows the nearest grid with that many charts and keeps `layouts`; its next save writes only the panes it shows, which drops panes beyond its grid, as it does today; the app's next layout action copies what remains. Task L50 `TestTheBrowserOnAFiveChartLayout`.
+- **Today's browser version on a file with a grid it doesn't have.** Expected: with L12's patch it knows every grid's count, shows that many charts in its nearest grid and keeps them; only a grid id newer than this stage's (count unknown, so one chart) makes its next save drop the panes beyond the first, and that save goes to its own layout through the header. Task L50 `TestTheBrowserOnAFiveChartLayout`, `TestTheBrowserOnAnUnknownGrid`.
+- **Today's browser version left open across a layout opened elsewhere.** Expected: its next save lands in the layout it loaded, never the one opened since; an older cached script without the header gets the 409 and the reload message. Task L50 `the browser's save after a switch goes to its own layout`.
 
 ---
 
@@ -63,8 +64,8 @@ The overview's apply. For this PR:
 - Create: `web/test/stage3.test.mjs`, `internal/state/testdata/stage3-app.json` (written by the app in a test), `internal/state/testdata/stage3-browser.json` (written by the browser's saver in node)
 - Modify: `internal/state/state_test.go`
 
-- [ ] **Step 1: Write the failing tests:** node: `the browser opens the app's layout` (its panes, its grid count, its compares as percent lines, `layouts` and templates untouched after a save), `the browser's save sends no layouts`; Go: `TestTheAppReadsTheBrowsersSave` (the browser's edits to `panes` are the open layout's working copy), `TestTheBrowserOnAFiveChartLayout`, `TestTemplatesSurviveTheBrowser`.
-- [ ] **Step 2: Run** `node --test web/test/stage3.test.mjs` and `go test ./internal/state/ -run 'BrowsersSave|FiveChart|TemplatesSurvive'`. Expected: FAIL.
+- [ ] **Step 1: Write the failing tests:** node: `the browser opens the app's layout` (the mirror's panes, its grid count, its compares as percent lines, the global drawings only, `settings.look`, `layouts` and templates untouched after a save), `the browser's save sends no layouts`, `the browser's save after a switch goes to its own layout` (against the Go server in a test process, as stage 1c's round trips run); Go: `TestTheAppReadsTheBrowsersSave` (the browser's edits to `panes` are the open layout's working copy), `TestTheBrowserOnAFiveChartLayout`, `TestTheBrowserOnAnUnknownGrid`, `TestTemplatesSurviveTheBrowser`, `TestLayoutAndChartDrawingsSurviveTheBrowser`.
+- [ ] **Step 2: Run** `node --test web/test/stage3.test.mjs` and `go test ./internal/state/ -run 'BrowsersSave|FiveChart|UnknownGrid|TemplatesSurvive|DrawingsSurvive'`. Expected: FAIL.
 - [ ] **Step 3: Implement** what the tests find (fixtures, or a fix in the browser patch of L12).
 - [ ] **Step 4: Run** `node --test web/test/` and `go test ./internal/state/...`. Expected: PASS.
 - [ ] **Step 5: Commit** `git commit -m "Round trips of layouts, compares and templates with today's browser version"`
@@ -91,14 +92,14 @@ The overview's apply. For this PR:
 
 1. Launch with a `state.json` the browser version wrote with `layout: "4"`: four charts in the 2 × 2 grid with its symbols.
 2. Layout setup: pick 16, then 3, then 2v; drag a splitter; `⌥↵` on one chart and back.
-3. Turn on symbol, interval, crosshair, time and date range sync; change the symbol and interval; move the pointer; pan; click 1M.
+3. Turn on symbol, interval, crosshair, time and date range sync; change the symbol and interval; move the pointer; pan; click 1M. Turn symbol sync off, tag two charts alike, change one's symbol.
 4. Compare ETHUSDT on the same % scale, AAPL on a new price scale and SPY in a new pane; hide one; remove one.
-5. Replay from a picked bar, from a date five years back, at random; play at 10×; change the update interval; jump to real time; exit.
+5. Replay from a picked bar, from a date five years back, at random; play at 10×; change the update interval; switch between one chart and all charts; pause, quit and launch: the replay is back, paused; jump to real time.
 6. Save the layout as "Test", rename it, make a copy, create a new one, load "Test" from `.`, delete the copy; turn autosave off, change something, open another layout and answer the question.
-7. Save an indicator template with symbol and interval, apply it on another chart; save a Trendline template and apply it; save a chart template and apply it.
+7. Save an indicator template with symbol and interval, apply it on another chart; add an indicator to the entire layout; save a Trendline template and apply it; change one chart's settings, Apply to all, save a chart template and apply it. Draw with sync off, in layout and global, and open another layout: only the global drawing is there.
 8. ⌘T, ⌘W, ⇧⌘T, ⌘N; drag a tab out to a new window and onto another window; quit with three windows on two displays and launch: they are back.
-9. Sync a symbol across two tabs; follow the system's theme; turn launch at login on and log in again; set a proxy and see a chart load through it.
-10. Open `http://localhost:<port>/` (today's version) and `/app/chart/<id>/` while the app runs: both show the open layout; a change in the page reaches the app.
+9. Tag two tabs with one colour and change the symbol in one; turn on the crosshair across windows; follow the system's theme; turn launch at login on and log in again; set a proxy and see a chart load through it.
+10. Open `http://localhost:<port>/` (today's version) and `/app/chart/<id>/` while the app runs: both show the open layout; a change in the page reaches the app. Open another layout in the app, then change something in the old browser tab: it says to reload, and the other layout is untouched.
 
 **The page's checklist** (Chrome, Firefox, Safari): items 2 to 7 and 10 of the desktop's, in the page.
 

@@ -14,7 +14,7 @@
 
 The overview's apply. For this PR:
 
-- Branch `app/stage-3-1-history`, cut from `main` once stage 1c has merged. It touches no file stage 2 touches.
+- Branch `app/stage-3-1-history`, cut from `main` once stage 1c has merged. The one file it shares with stage 2 is `shell/shell_test.go`, where `fakeData` lives and which stage 2's toolbar PR also changes.
 - `GetCandles` with no end behaves byte for byte as before: the existing provider tests pass unchanged, and a request without `end=` is the same request to the source.
 - Keys only ever travel in headers, to their own provider (`feeds.go`'s rule).
 - Tests use recorded responses (`httptest.Server` and the providers' existing test hooks); no network.
@@ -149,3 +149,38 @@ func joinOlder(older, have []series.Candle) []series.Candle
 
 - **Checked in the code:** the source functions and their signatures (`binanceCandles(ctx, ticker, tf, limit, futures)`, `bybitCandles`, `coinbaseCandles`, `krakenCandles`, `blofinCandles`, `alpacaCandles(ctx, k, ticker, tf, limit)`, `polygonCandles`, `oandaCandles`, `nasdaqCandles`, `derivCandles`, `yahooCandles(ctx, symbol, tf, limit, fresh)`); `binanceCandles` already pages back with `endTime`; `loadCandles`'s `add` and `standIn`; `series.Chart.Reached`; stage 1c's `GET /api/candles` handler and `webclient.Client.Candles`.
 - `olderBars` is a plain type with no `*Shell` field, so PR 5's slot refactor moves it into the slot without changing it.
+
+---
+
+## Added after the plan's review (2026-12-09)
+
+L1 to L4a are being built as first written. This task changes what the review found wrong in them, as commits after theirs.
+
+### Task L53: Polygon, Yahoo's minutes, the CSV imports, and the flight test
+
+**Files:**
+- Modify: `internal/providers/feeds.go` (`polygonCandles` takes no end), `internal/providers/yahoo.go` (1m before a time in 7-day windows), `internal/providers/history.go`, `history_test.go`, `internal/imports/imports.go` (`CSVCandlesBefore`), `imports_test.go`, `docs/data-sources.md`, `internal/desktop/shell/olderbars_test.go`
+
+**Interfaces:**
+- Consumes: L1's `CandlesBefore` and `ErrNoHistory`; `imports.CSVCandles`.
+- Produces:
+
+```go
+// package imports
+// CSVCandlesBefore is CSVCandles cut to the bars that opened before end, the last limit of them; Reached
+// when the file has no more before them.
+func CSVCandlesBefore(name, tf string, end int64, limit int) (series.Chart, error)
+```
+
+What changes, and why:
+
+- **Polygon (Massive) answers `ErrNoHistory`.** The data design (`docs/superpowers/specs/2026-12-09-data-sources-design.md`, the providers table and "Source chains") has its free tier at end of day only, 5 calls a minute, and never serving an interactive load; paging a replay at 5 calls a minute would stall it. `CandlesBefore` skips Polygon and goes on to the next source in `loadCandles`' order, and answers `ErrNoHistory` when none is left. A paid Massive key that the data design makes interactive later takes this up again.
+- **Yahoo's 1m is paged in 7-day windows.** The data design gives 7 to 8 days per 1m request and about 30 days reachable (not confirmed live). `CandlesBefore` on 1m asks `period1 = period2 − 7 days` and pages back until it has `limit` bars or 30 days; past them it answers what it has with `Reached`. 2m to 30m stay one request within 60 days.
+- **The CSV imports are sliced locally,** as they are a file on disk; `CandlesBefore` calls `CSVCandlesBefore` for an imported symbol.
+- **L4's `TestStopEndsTheFlight`** can't count goroutines with a helper "the shell's tests already use": none exists under `internal/` on any branch. It waits on the loader's `Done` channel with a timeout instead. If L4 added a helper of its own, this step keeps it and says so in the commit.
+
+- [ ] **Step 1: Write the failing tests:** `TestPolygonHasNoHistory` (a Polygon key configured: `CandlesBefore` on a US stock goes to Alpaca when there is an Alpaca key, else `ErrNoHistory`; no request reaches Polygon's server); `TestYahooBeforeOnMinutesPagesByWeek` (an `httptest` Yahoo: 1m with 5,000 bars before `end` asks windows of 7 days, each `period2` the last one's `period1`); `TestYahooMinutesStopAtThirtyDays` (`Reached`); `TestCSVBefore` (an imported file: the bars before `end`, the last `limit`, `Reached` at its start); `TestStopEndsTheFlight` changed as above. The earlier `TestPolygonBefore` goes.
+- [ ] **Step 2: Run** `go test ./internal/providers/ ./internal/imports/ ./internal/desktop/shell/ -run 'Polygon|YahooBeforeOnMinutes|YahooMinutes|CSVBefore|StopEnds'`. Expected: FAIL.
+- [ ] **Step 3: Implement,** and correct `docs/data-sources.md`'s table: Polygon none, Yahoo 1m paged by week to about 30 days, the CSV imports the whole file.
+- [ ] **Step 4: Run** `go test ./internal/providers/... ./internal/imports/... ./internal/desktop/shell/...`. Expected: PASS.
+- [ ] **Step 5: Commit** `git commit -m "History: Polygon gives no older bars, Yahoo's minutes come a week at a time, CSV imports are sliced"`

@@ -14,7 +14,7 @@
 
 The overview's apply. For this PR:
 
-- Branch `app/stage-3-8-compare`, cut from `main` once PR 5 has merged (track B).
+- Branch `app/stage-3-8-compare`, cut from `main` once PR 7 has merged (track A, after replay: a compare is cut in replay through `replay.go`).
 - Adding, removing, hiding or restyling a compare is one `State.Update`. Every compare symbol stays in `compare`, in the order added; `compareOpts` holds only what differs from the defaults.
 - A compare's load, page or live update belongs to its slot and its symbol; a compare removed meanwhile drops it.
 - At most four compare loads at once per window, after the charts' own (the load queue of L19).
@@ -77,7 +77,7 @@ Rules: a compare loads as many bars as the chart on its interval; when its first
 
 **Files:**
 - Create: `internal/desktop/shell/golden_cases_compare_test.go`, `exit_compare_test.go`
-- Modify: `internal/desktop/shell/compare.go` (the legend's events), `indsettings.go` (a compare's settings: colour and width on Style, the scale on its own tab, as [L] has it), `replay.go` (compares cut with their chart)
+- Modify: `internal/desktop/shell/replaypages_test.go` (L27's `TestComparesAreCutToo` loses its skip), `compare.go` (the legend's events), `indsettings.go` (a compare's settings: colour and width on Style, the scale on its own tab, as [L] has it), `replay.go` (compares cut with their chart)
 
 **Interfaces:**
 - Consumes: `LegendCompare` events, the colour popup (stage 2's with opacity), `replayState`.

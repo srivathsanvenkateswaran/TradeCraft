@@ -26,6 +26,8 @@
 
 ### Task M1: The visitor's pass
 
+Done on 2026-12-09 as section 30 of the measurements, since stage 1c's pull request numbers its sections 26 to 29; the plans cite it as "measured, section 30.x".
+
 **Files:**
 - Modify: `docs/superpowers/specs/tradingview-ui-measurements.md` (new section "26. Drawing tools: what section 25 left open"; "Not seen"), `docs/superpowers/specs/tradingview-drawing-tools.md` (section 7 answer 6: "measurements 22 and 23" becomes "measurements 24 and 25"; a line under "Where each fact comes from" naming section 26)
 
