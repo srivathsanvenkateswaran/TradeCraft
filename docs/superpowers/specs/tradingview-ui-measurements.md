@@ -2581,10 +2581,179 @@ Nothing else matches "replay", "sync", "compare", "template", "real" or "jump" i
 
 The profile's `localStorage` held `tradingview.drawings` with `drawOnAllCharts: true` and `drawOnAllChartsMode: 1` before the pass: the stored sync mode for new drawings that LM2 reads against the globe button's menu (H1).
 
+## 32. Panels and pages as a visitor
+
+2026-12-09, 13:57–14:15 UTC, for stage 4's Task TM1. Chrome through the Playwright tools, 1280 × 800, pixel ratio 1, not signed in. The chart page is `https://www.tradingview.com/chart/?symbol=NASDAQ%3AAAPL&interval=D` (a visitor's NASDAQ:AAPL resolves to BATS:AAPL, Cboe One), then `CME_MINI%3AES1%21`, `NSE%3ARELIANCE` and `BINANCE%3ABTCUSDT`; the pages at their own addresses (32.9 to 32.12). The profile's `theme` cookie was **light** at the start, so the page opened light; the dark rows come from `&theme=dark`, and the pass ended with `&theme=light`. **CSS** is `getBoundingClientRect` and `getComputedStyle`; **canvas** the page's own `CanvasRenderingContext2D` calls read back, as in section 24; **beh** a click, a hover or a key; **model** `TradingViewApi` read in the page; **drawer** the keyboard shortcuts list (⌘/). Colour pairs are light / dark where both were read; a single colour is light unless marked. Icons are described, never traced.
+
+Left as found: `localStorage` of www.tradingview.com (37 keys) and s.tradingview.com (7 keys) was copied before the pass, read on a blank page of each origin served by the pass itself so that no TradingView script ran, and put back key for key on its own origin after it, then read again: equal. The pass had added 12 keys on www (the overlay's grid and mode, the calendar's dialog, the alerts widget's tab, the Pine editor's history and console, the status pill's blink memory) and changed 8 (among them the right panel's layout, the theme name and the interval); s.tradingview.com was untouched. tradingview.com without www held no keys and wasn't visited. The `theme` cookie ended `light`, as it began. The chart's symbol was changed by a screener row (32.5) and put back by reloading; nothing was saved, drawn, added or bought. Nothing was clicked on a sign-up or upgrade card but Esc, and on the Trade dialog only Paper Trading's tile, which opened a sign-up card. The browser was closed. Four screenshots were taken to read layouts and deleted at once.
+
+**What this changes in the stage 4 overview** (its decisions and the table "What couldn't be measured"):
+
+- **Decision 2 is overturned in part.** Alerts and Object tree and data window are pages of the side panel, as it says (32.2, 32.3). Screeners, Pine Editor and Calendars aren't: each opens TradingView's **overlay panel**, the right half of the window (640 × 800 at 640, 0, over the header and the rail), which a button moves to a **split view** beside the chart (the app's layout shrinks to 638 and the panel takes 638, with a 4 px `ew-resize` edge), "Collapse panel" hides (the rail's button keeps a collapsed mark and reopens it as it was) and Close shuts (32.4). The chart's screener is that overlay, not a page; `/screener/`, `/heatmap/…`, `/news-flow/` and `/symbols/…/financials-overview/` are pages of the site (32.9 to 32.12). A headline in the details opens a **News view over the chart area** with "Back to chart" (32.8).
+- **Decision 20 is overturned.** The Calendars button opens the overlay panel above (32.6), titled "Calendar", with pill tabs Economic, Earnings, Dividends, IPO. Its filters are one menu, not pills: Primary listing and Only high importance (switches), Categories, Countries… (default G20) and Timezone. The economic row's labels are Actual, Forecast and **Prior**; the actual is the text colour at weight 600, not coloured against the forecast (the (P) of T66).
+- **Decision 24 settled:** the Pine Editor's place is the same overlay panel (32.4), not a rail page or the bottom panel.
+- **Decision 17, (P) overturned in part.** Rows are **41** high and **14 px** (P: 40, 13); the header row is 50 with 13/15 labels #707070. The market switch, filter pills and column sets are there, but in the chart's overlay the column sets are one dropdown ("Overview ▾"), while on the `/screener/` page they are tabs (32.5, 32.9). A row click changes the **chart's symbol** and leaves the overlay open.
+- **Decision 18, (P) overturned: the colour scale.** Tiles take one of seven **discrete** colours, not a gradient: ≤ −3 % #991f29, −2 % #f23645, −1 % #f77c80, 0 % #c9c9c9, +1 % #42bd7f, +2 % #089950, ≥ +3 % #056636 (light; 32.10). The crypto map's stops are ±13 % (−13, −8, −3, 0, 3, 8, 13) and it has no grouping. A tile click did nothing for a visitor; decision 18's "a tile's click opens its chart" stays (P).
+- **Decision 19 doesn't match TradingView.** A headline opens TradingView's own full-window story reader in the page (its address becomes `/news/<id>/`, Esc returns), not the publisher's page (32.8). The data design lets TradeCraft show headline, source, time and summary only, so the link-out stays a listed difference.
+- **Decision 21, (P) overturned: the marks.** Earnings is a hexagonal mark about 24 × 26 with an "E", stroked 1.5 in green (#089981) after a beat; dividends a ring of radius 9.5, 2 px #2962ff, with a "D", on a disc of radius 11.5 in the pane's colour; news a purple ring (#9c27b0 / #ab47bc) with an icon, overlapped by a key-facts mark (#4527a0 / #b388ff). All centred 12.5 px above the time scale's top edge. A **click**, not a hover, opens the card (32.7).
+- **Decision 22, (P) overturned in name and place.** The Indicators dialog has no "Financials" source: financial metrics are Built-In › **Fundamentals**, with tabs Income statement, Balance sheet, Cash flow, Statistics, **Forecasts** for a stock (Financials, Network, Derivatives, Ownership, Social for a crypto pair). Strategies are a tab of Built-In › Technicals (Indicators, Strategies, Profiles, Patterns, Options), which confirms decision 14's place (32.13).
+- **T52's (P) overturned: the freshness mark in the legend is a status pill, not a letter.** After the symbol's title the legend shows one pill of up to two items: the market's state (an 18 px icon and Open, Pre-market or Closed) and the data's state ("10 min delayed" / "15 min delayed" with a "Get real-time" button, or "Indicative data" with "Get primary feed"), each on a 15 % tint; a click opens a card explaining both (32.1). The watchlist's letter tooltip is "Quotes are delayed by N min" (H8); the details' "R" is "Real-time".
+- **T47's (P) overturned:** object tree rows are **38** high (P 32); under the pointer a study shows Hide and Remove (22 × 22), the series only Hide; no lock was seen (32.3).
+- **Confirmed:** Seasonals is a section of the details (decision 26); the snapshot menu's Download image ⌥⌘S and Copy image ⇧⌘S (decision 29, H5), and Copy link ⌥S; ⌥A and ⌥D (H5); the data window shows the last bar with the crosshair off the chart (T48); the rail's order (H6); the alerts page has Alerts and Log tabs (32.2).
+- **Seen, not settled:** the chart page carries an empty region labelled "Trading panel" at the right of the chart (934, 42, 0 × 758), which suggests the Trading panel opens at the right, not in the bottom panel (decision 3); TM2 settles it. The Trade button opens a dialog offering Paper Trading and Replay Trading side by side (32.14).
+
+### 32.1 The legend's status pill and the market's state (CSS, beh)
+
+| Part | Measure |
+|---|---|
+| Place | after the symbol's title and its flag and More buttons, in the legend's first row: the pill 18 high at y 49, its button 24 high (46) |
+| Items | each 18 high, radius 2, padding 0 6 0 2, an icon 18 × 18 then the word 12px/16px; the fill is the item's colour at 15 % (light) or 20 % (dark) |
+| Market open | "Open", #056656 on rgba(8, 153, 129, 0.15); the item 58.4 wide |
+| Pre-market | "Pre-market", #e65100 / #ff9100 on rgba(255, 152, 0, 0.15 / 0.2); 91.6 wide |
+| Closed | "Closed", #464646 on rgba(99, 99, 99, 0.15) |
+| Delayed | "10 min delayed" (CME_MINI:ES1!), "15 min delayed" (NSE:RELIANCE), #e65100 on rgba(255, 152, 0, 0.15), then a button "Get real-time", white on #fb8c00, radius 100, padding 0 6; the item 184.9 wide |
+| Indicative | "Indicative data" (a visitor's US stock, from Cboe One), #ad1457 / #ff4081 on rgba(233, 30, 99, 0.15) / rgba(255, 64, 129, 0.2), then "Get primary feed", white on #c2185b |
+| Blinking | the data item pulses its fill's opacity after the symbol loads, then stays (a key in `localStorage` remembers it blinked) |
+| Tooltip | section 1.4's, 8 px above the pill, centred: the states joined by " · ", e.g. "Market open · Data is delayed", "Market closed · Data is delayed", "Pre-market · Data updates once per second · NASDAQ by Cboe One", "Market open · Data updates once per second" (BTCUSDT) |
+| A click | a card 344 wide under the pill (303, 74), white / the dark surface, radius 6, shadow 0 2 4 rgba(0,0,0,0.2); one section per state, divided by 1 px #f2f2f2: an 18 px icon at 16, a title 16px/22px 600 in the state's colour, a text 14px/21px with one phrase at 700 (when the session changes), for the market a day's strip with its hours (11px/14px #707070) and a 1 px "now" tick, "Exchange timezone: …" 11px/18px; for data, a button 28 high (radius 8, #f2f2f2) offering the paid feed. Esc closes it |
+| Bottom bar | only the timezone (104 wide) and ADJ: "ADJ" 14px/18px in a button 38.7 × 38, tooltip "Adjust data for dividends", a toggle (`aria-pressed`) a visitor may use. No extended-hours control in the bottom bar |
+
+### 32.2 The Alerts page (CSS, beh)
+
+| Part | Measure |
+|---|---|
+| Head | a segmented control 268 × 34 at 950, 54 (16 in from the panel), radius 8, #f2f2f2 / #222222, with two tabs 129.5 × 28, radius 5: Alerts, Log; 14px/18px 500, selected #000 / #fff, the other #464646 / #b8b8b8 (section 31.8's control) |
+| Toolbar | 38 × 38 buttons at y 90: "Create Alert" (a plus) at the left (942); Search, the sort button and Options at the right (1112, 1150, 1188) |
+| Empty | a sentence 16px/24px centred in 260 width, then "Create alert" 108.9 × 34, radius 8, #222222 with #fff / #f2f2f2 with #000 |
+| A visitor's Create alert | a sign-up card ("gopro"), nothing else |
+| Sort menu | 260 wide: Symbol, Name, Message, each A to Z and Z to A; Date created and Time triggering, each oldest and newest first; the button's tooltip names the order ("Sorted by date created (newest first)") |
+| Options (Alerts) | Restart all inactive · Pause all · Delete all inactive; SHOW ALERTS: All, Active only, Inactive only (radios, with counts); FILTER ALERTS: Current symbol, Current time interval; SHOW ALERTS BY TYPE: Price, Technicals, Watchlist (with counts n/m); CUSTOMIZE LIST: Name, Message, Source icon, Instrument logo, Last triggered (on); Alerts settings… The headings are 24 high, 11px/16px #808080 upper case, and fold |
+| Log tab | toolbar "Clear log" at the left and Options; an empty text 16px/24px. Options: Download log as CSV; FILTER EVENTS: Current symbol, Current time interval; SHOW EVENTS BY TYPE: Price, Technicals, Watchlist; CUSTOMIZE LIST: Name, Message, Instrument logo, Webhook status (on). Menu 260 × 443, rows 32, checkboxes 18 |
+
+### 32.3 Object tree and Data window (CSS, beh, model)
+
+| Part | Measure |
+|---|---|
+| Head | the segmented control of 32.2 with Object tree and Data window |
+| Tree toolbar | at y 90, 38 × 38: Create a group of drawings, Clone/Copy, Move to (left); Manage layout drawings (right) |
+| Rows | 38 high, the full 300 wide; an icon 28 × 28 at 22, the name at 58: the series "AAPL · NASDAQ, 1D" 14px 600, a study "Vol" 14px 400; text #000 / #b8b8b8. Rows have 22 px of left padding |
+| Under the pointer | #f2f2f2 / #222222; buttons 22 × 22, icons 18 in #808080, 30 apart, the last 8 from the right: a study has Hide (an eye) and Remove; the series only Hide |
+| A click | selects the row (#bbd9fb / #142e61) and selects the study on the chart (`selection()` holds it) |
+| Data window | a Date row (16 px in, value right-aligned at 1218); then per source a 38-high head (icon, the title "AAPL · 1D · NASDAQ" 14px/18px 600, a Hide data button 22 × 22) and rows 26 apart, 14px/18px: Open, High, Low, Close, Change, Vol, Last day change for the series; Volume for the Vol study |
+| Values | the series' OHLC and Change in the bar's colour (#f23645 down, #089981 up), Last day change in its sign's colour, the volume in the study's colour; the crosshair's bar while it is on the chart, the last bar when it leaves |
+
+### 32.4 The overlay panel (Screeners, Pine Editor, Calendars, keyboard shortcuts; CSS, beh)
+
+| Part | Measure |
+|---|---|
+| Overlay | 640 × 800 at 640, 0, z-index 110, white / #000, shadow 0 4 16 and 0 0 2 in #ebebeb / #303030; the chart stays under it, full size |
+| Head | "Move overlay to split-view" 34 × 34 at 676, 16 (radius 8); the panel's name 14px/18px (a button with a chevron for the screener: Stock, ETF, Bond, Crypto Coins, CEX, DEX Screener, rows 32, the current one #222222 with white text); "Collapse panel" at 1184, Close at 1226 |
+| Split view | the app's layout takes 0–638 (the rail with it, the watchlist panel closed), the panel 642–1280; a 4 px `ew-resize` edge at 637; the head's first button becomes "Move split-view to overlay" |
+| Collapse | the panel goes, the chart gets the full width back; the rail's button keeps a collapsed mark and reopens the panel as it was |
+| Pine Editor | the script's name 20px/24px 600 with a menu, two 34 buttons, "Publish script"; the editor from y 110: line numbers 39 wide, 13px/18px 500 Menlo, #9c9c9c (the current line #464646), a minimap 64 wide at the right; a status line "Line 1, Col 1" |
+| Shortcuts (⌘/) | a Help Center page in the same overlay, with folding sections Chart, Indicators and drawings, Watchlist, Screener, Pine Script® Editor, Trading, Alerts |
+
+### 32.5 The screener in the overlay (CSS, beh)
+
+| Part | Measure |
+|---|---|
+| Title row | the screen's name "All stocks" 20px/24px 600 with a chevron (a menu), "Save" (#2962ff), undo and redo, a settings button |
+| Favourite screens | a tab list 28 high: round buttons 28 × 28 showing the screen's first letter (the page shows full names); the selected #222222 with white / #f2f2f2 with #000, the others white / #000 with a 1 px #ebebeb / #303030 line; a "More" button |
+| Filters row | "AI" (53 × 34), "Filters" 96 × 34 with a count badge 14 × 14 (10px 500 white on #000, radius 7), a column-set dropdown "Overview" 137.7 × 34, refresh and full-screen buttons at the right. Buttons radius 8 with a 1 px #ebebeb line |
+| Header row | 50 high; labels 13px/15px #707070 / #8c8c8c, right-aligned over numbers with a sort button 18 × 18 on the other side; the first column holds a 34 search button. Columns (Overview, US): Symbol, Price, Chg %, Vol, Rel vol, Mkt cap, P/E, EPS dil TTM, EPS dil growth TTM YoY, Div yield % TTM, Sector, Analyst rating, and an add-column button 45 wide |
+| Row | 41 high, 14px, a 1 px line #f2f2f2 / #222222 under each; the symbol cell: a flag mark 12 × 13 (#c9c9c9), the logo, the ticker as a chip 56 × 24 (12px/24px 600, #f2f2f2 / #222222, radius 6), the data-mode letter (10px #ff9800 "D"); numbers right-aligned, "USD" smaller after prices; changes #06806b / #22ab94 up, red down |
+| Under the pointer | #f2f2f2 / #222222. The current row (the chart's symbol) gets a 2 px outline, radius 8 |
+| A click | the chart's symbol becomes the row's (here BATS:MSFT); the overlay stays |
+
+### 32.6 Calendars (CSS, beh)
+
+| Part | Measure |
+|---|---|
+| Tabs | pills 34 high, radius 17, 16px/24px: Economic, Earnings, Dividends, IPO; selected #222222 with white / #f2f2f2 with #000, others #f2f2f2 / #222222 |
+| Toolbar | "Today" 67.5 × 34, a date-picker button, previous and next arrows, the range "Dec 7 — 13" 20px/24px 600; at the right the filter button with a count badge |
+| Filter menu (Economic) | 241 wide: Primary listing (switch), Only high importance (switch) — a line — Categories (All categories ›), Countries… (G20) — a line — Timezone (UTC+5:30 ›); rows 32, icons 28 |
+| Day head | 40 high, #f9f9f9 / #131313, the day "Wednesday, December 9" 14px/18px 600 (#707070 for past days); today's head has a dark bar at its left edge; sticky |
+| Economic row | 62 high: a time column 79 wide (the time, in the chart's zone; the next event's time in a badge 22 high, radius 6, white on #f23645), under it the country's round flag 18 and an importance mark 18 (three bars, filled to its level, #2962ff for high, the text colour otherwise; tooltips High, Medium, Low importance); the title 14px/18px; a second line with Actual, Forecast, Prior labels 12px/16px #707070 and their values 14px/18px, the actual at 600, a dash when none |
+| Coming soon | a pill 157.5 × 34, radius 17, #222222 with white, that scrolls to the next events |
+| Earnings | rows 41 high in a wide table (scrolls sideways): logo, ticker chip, Estimate EPS, Actual EPS, EPS surprise (signed, coloured), Estimate revenue, Actual revenue, Revenue surprise, Market cap; buttons "Earnings materials" and "Earnings call" over it |
+| Dividends | Amount, Ex-dividend date (600), Payment date, Dividend yield |
+| IPO | "Top lists" first: Trending rumors (latest valuation), Biggest upcoming deals (deal amount), Biggest gainers (since IPO), rows 40 in cards of 566 |
+
+### 32.7 Events on the time scale (canvas, beh)
+
+| Mark | Drawn |
+|---|---|
+| Place | centred 678.5 in the pane's coordinates, 12.5 above the pane's bottom (the time scale's top), on the event's bar |
+| Earnings | a hexagonal path about 24 × 26 filled with the pane's colour, stroked 1.5 in #089981 (a beat), the letter E filled in the same green |
+| Dividends | a disc r 11.5 in the pane's colour, a ring r 9.5, 2 px #2962ff, the letter D in #2962ff |
+| Latest updates | a disc r 10.5 in the pane's colour, a ring r 9.8, 1.5 px #9c27b0 / #ab47bc, an icon in it; a key-facts mark #4527a0 / #b388ff beside it, overlapping |
+| A click | a card 308 wide above the mark (menu surface, radius 6): Earnings & Revenue (an "Earnings call" button; Date, Period Ending; EARNINGS Standardized, Reported, Estimate, Surprise in green at 700; REVENUE Reported, Estimate, Surprise; "See all AAPL earnings"); Dividends (Ex-dividend date, Amount, Payment date, "More AAPL dividends"); Latest updates (Key facts card, a headline, "See all"). Title 18px/24px 600 after a 28 icon; rows 14px/21px–22px, values at x +132; section labels 11px/16px #707070. A hover shows nothing |
+| Settings | the model keeps `esdShowEarnings`, `esdShowDividends`, `esdShowSplits`, `showLastNews` in the series' properties and `chartEventsSourceProperties` (`futureOnly`, `breaks`) for economic events |
+
+### 32.8 The details under the watchlist (CSS, beh)
+
+The details scroll as one column under the list (from y 471 here; 300 wide, 16 in). Sections in order, AAPL: name and exchange (12px/22px links, a new tab), sector and industry (12px/17px #9c9c9c) · price 28px/36px 600 with the data-mode letter (12px, "R" #42bda8, tooltip "Real-time"; "D" #ff9800, "Quotes are delayed by 15 min") and the currency, change 16px/24px 600 · the session block ("Last update at …" 13px/18px #8c8c8c, the extended price 20px/24px 600, "Pre-market" 13px #fb8c00) · Volume and Avg. volume (30D) (labels 12px/16px #8c8c8c, values 13px/18px) · Key facts (a card 268 wide, radius 8, padding 8 12, rgba(94, 53, 177, 0.15); title 12px/16px 600 #4527a0; text 12px/16px; "Keep reading") · Key stats (title 13px/17px 600; rows 24 apart, label 13px/18px, value 600 right-aligned) · EPS (a chart, Actual and Estimate) · More info · Dividends (a ring 84 with the payout, rows) · More info · Income statement (Annual / Quarterly) · More financials · Performance (1W, 1M, 3M, 6M, YTD, 1Y: value 13px/18px 600 coloured over its label 11px/16px) · Seasonals (2026, 2025, 2024) · More seasonals · Technicals (a gauge, "Buy" 20px/24px 600) · More technicals · Analyst rating · See forecast · Highest YTM bonds · More bonds · Options volume and open interest by expiration · More on options · Browse community posts · Profile (Website, Employees, ISIN, CUSIP, FIGI, CFI code, a paragraph). "More …" buttons are 21 high, 12px/17px, centred. BTCUSDT: no bonds, options or profile; a **News** card (as Key facts, headed "News · 13 minutes ago", one headline, "More events") and Key stats of open interest, liquidations and funding rate.
+
+| What a click does | Seen |
+|---|---|
+| A headline card | the News view replaces the chart area (0, 42, 930 × 758; the header keeps only the menu and symbol): the symbol and "• News" 16px/24px 600, "Back to chart" 34 × 34, link tabs Key facts and Latest news (34 high, radius 17), category tabs (All, Market moves, Crypto ETFs, Regulation, Adoption, Technology, More), then rows 69 high (an 18 px logo stack, the relative time and the provider 14px/18px #707070, the headline 14px/18px 500) |
+| A headline row | TradingView's story reader, full window (z 150, white), at `/news/<id>/`: a breadcrumb, the title 48px/56px 600 in a column 680 wide at 300; Esc closes it and the address returns |
+
+### 32.9 The screener page `/screener/` (CSS, beh)
+
+Under the site's header (64): "Stock Screener" with a chevron (14px/18px) over the screen's name "All stocks" 24px/28px 600; favourite screens as named pills (28 high, radius 14) with More; the market switch "US" (a flag, 104 × 34) and Watchlist; filter pills 34 high, radius 8, 16px/24px #707070 with a chevron, wrapping to a second row: Index, Price, Chg %, Mkt cap, P/E, EPS dil growth, Div yield %, Sector, Analyst rating, Perf %, Revenue growth, PEG, ROE, Beta, Recent earnings date, Upcoming earnings date, then add-filter and more buttons; a view switch "Table"; column-set tabs 34 high, radius 6 (selected #f2f2f2 600): Overview, Performance, Technicals, Extended hours, Forecasts, Valuation, Dividends, Profitability, Income statement, Balance sheet, Cash flow, Per share (the last four under More). Rows 41, as 32.5. A pill's menu: a card 320 wide, radius 10, section 1.4's glass; its name 14px/18px 600 with Reset and a remove button; a search field 34; presets as two-line options 48 high (14px/18px and a hint 12px/16px #707070), e.g. for Price: above 100, 10 to 100, 10 and below, 5 and below, above and below EMA 50, crossing the Bollinger bands; a line; "Manual setup".
+
+### 32.10 The stock heatmap `/heatmap/stock/` (CSS, canvas, beh)
+
+| Part | Measure |
+|---|---|
+| Address | the state is JSON in the hash: `{"dataSource":"SPX500","blockColor":"change","blockSize":"market_cap_basic","grouping":"sector"}` |
+| Head | "Stock Heatmap" 24px/28px 600 with a chevron; Share, Display settings, Fullscreen (34); a row of buttons 34 high: Source "S&P 500 Index", Size by "Market cap", Color by "Change 1D, %", Group by "Sector", and "Open in Screener" at the right |
+| Canvas | 1280 × 589 from y 169 |
+| Groups | a sector's name 12px #000 at its top-left, with a chevron (a click zooms), on a strip about 21 high; tiles 2 px apart |
+| Tiles | coloured by the seven steps of the legend, not blended; the logo, the ticker and the change centred in white, at 20, 18, 14, 12 or 11 px by the tile's size; smaller tiles show only the change, truncated with "…", and the smallest only the logo |
+| Legend | seven buttons 55.4 × 34 at the bottom left (y 762), radius 8 8 0 0: −3 %, −2 %, −1 %, 0 %, 1 %, 2 %, 3 % (13px/18px) over a strip 8 high in #991f29, #f23645, #f77c80, #c9c9c9, #42bd7f, #089950, #056636 |
+| Hover | a card 436.5 × 65.5 at the canvas's bottom centre (not at the pointer), #131313, radius 6: logo, the ticker 18px 700 white, then Price, Market cap and Change 1D, % (18px white over 11px #707070 labels) |
+| Zoom | +, − and fit buttons at the right edge |
+| A click on a tile | nothing seen |
+
+The crypto map `/heatmap/crypto/`: "Crypto Coins Heatmap", Source "Crypto coins", Size by "Market cap", Color by "Change 24h, %", no Group by (`"grouping":"no_group"`); the legend's stops −13 %, −8 %, −3 %, 0 %, 3 %, 8 %, 13 %.
+
+### 32.11 News Flow `/news-flow/` (CSS)
+
+"News Flow" 14px/18px over the feed's name "Full feed" 24px/28px 600 with a chevron; filter pills Watchlist, Instrument and "Add filter" (34 high, radius 8); the list at the left (766 wide), rows 68 high (86 with a two-line headline): an 18 px logo stack, the relative time and the provider 14px/18px #707070, the headline 14px/18px 500; the selected row #ebebeb; a 5 px divider at 764 (`presentation`), then the selected story at the right (title 24px/28px 700; for paid providers a "Read the full article" card with "Keep reading", #222222, radius 8). The first story is selected on load.
+
+### 32.12 A symbol's financials `/symbols/NASDAQ-AAPL/financials-overview/` (CSS)
+
+A breadcrumb (Markets / USA / Stocks / sector / industry / AAPL / Financials); the symbol's tabs Overview, Financials, Filings, News, Community, Technicals, Forecasts, Seasonals, Options, ETFs, Bonds (16px 600); "Fundamentals and stats" 28px 600; sub-tabs as links 34 high: Overview, Statements, Statistics, Estimates, Dividends, Earnings, Segments (each its own address, `financials-income-statement/` and so on); the overview's sections: Key facts, Valuation, Growth and Profitability, Segment revenue, Earnings, Dividends, Financial health (21px 700), with Annual / Quarterly switches (28 high).
+
+### 32.13 The Indicators dialog's sources (CSS)
+
+Left column: Personal (My scripts, Purchased) · Built-In (Technicals, Fundamentals) · Community (Editors' picks, Top, Trending) · Marketplace. Technicals' tabs (pills 28 high, radius 14): Indicators, Strategies, Profiles, Patterns, Options. Fundamentals' tabs for AAPL: Income statement, Balance sheet, Cash flow, Statistics, Forecasts; for BTCUSDT: Financials, Network, Derivatives, Ownership, Social. Under "Metric name" (11px/16px #8c8c8c) rows 32 apart with a star (22 × 22) before and a 22 button at the right; the list is flat within a tab (Total revenue, Cost of goods sold, … Gross profit, Operating expenses, …).
+
+### 32.14 The header's Alert, Take a snapshot and Trade (CSS, beh)
+
+| Button | A visitor's click |
+|---|---|
+| Alert ("Create alert") | the alerts sign-up card |
+| Take a snapshot | a menu 224.2 × 196 under it (section 1.4's), headed "Chart snapshot" 11px/16px #707070, rows 32: Download image ⌥⌘S · Copy image ⇧⌘S · Copy link ⌥S · Open in new tab · Post image (keys 12px/16px #707070) |
+| Trade | a dialog 996 × 736 at 142, 20 with a close button: "Practice risk-free" (20px/24px 600) over two tiles 422 × 114, radius 8: Paper Trading ("Brokerage simulator by TradingView") and Replay Trading ("Simulator on historical data"); then "Trade with your broker", a grid of brokers with ratings and favourite stars. Paper Trading's tile opens a sign-up card |
+
+### 32.15 Keys (drawer)
+
+| Section | Rows and keys |
+|---|---|
+| Chart | Open data window ⌥D · Add alert ⌥A · Save chart image ⌥⌘S · Copy chart image ⇧⌘S · Copy link to the chart image ⌥S |
+| Alerts | Add alert ⌥A · Open Edit alert dialog: double click · Save changes in the Edit alert dialog ⌘↵ · Next alert/event ↓ or Space · Previous ↑ or ⇧Space · Select ⌘ + click · Select all ⌘A · Select next/previous ⇧↓ / ⇧↑ · Remove alert without confirmation ⇧⌫ or ⇧Delete |
+| Trading | Open/close order ticket ⇧T · Place order to buy ⇧B · to sell ⇧S · Place limit order to buy ⇧⌥B · to sell ⇧⌥S · Drag the entire trading group ⇧ + drag · Show Plus button on cursor ⌥⌘ · DOM: Open/close DOM ⇧D, Place limit order: click in the DOM cell, Place stop order ⌘ + click in the DOM cell |
+| Screener | Next symbol ↓ or Space · Previous ↑ or ⇧Space · Flag/unflag symbol ⌥↵ · Select all ⌘A · Select next/previous ⇧↓ / ⇧↑ · Create new screen ⇧N · Save screen ⌘S · Load screen . · Add new filter ⇧F · Add new column ⇧C · Maximize screener ⇧M · Undo ⌘Z · Redo ⌘Y |
+| Pine Script® Editor | General: Add to chart/Update on chart ⌘↵ · New indicator ⌘K ⌘I · New strategy ⌘K ⌘S · New tab ⇧⌥T · New window ⇧⌥W · Open reference ⌘ + click · Open script ⌘O · Save script ⌘S · Command Palette F1 or ⇧⌘P · Toggle console ⌃ and the backtick key. Then Basic editing, Navigation (Go to line ⌃G), Search and replace (⌘F, ⌘G, ⌥⌘F, ⌘D), Multi-cursor and selection, Rich languages editing: the keys of a Monaco editor |
+
 ---
 
 ## Not seen
 
+- Left over from section 32 (2026-12-09, a visitor): the post-market and holiday states of the status pill and their icons' shapes; the pill in the dark theme for the delayed and closed states; ADJ's look when on; the extended-hours control (Settings › Symbol wasn't opened); a split mark (none was on the charts seen); several events on one bar; the economic events' marks on the chart and Events breaks; the place of the earnings, dividends and splits switches that the model keeps (`esdShow…`); the overlay panel's split width by drag and whether it is remembered; the Clone/Copy, Move to and Manage layout drawings menus; a drawing's row in the object tree and its lock; the data window on an intraday interval (a Time row); what "More info", "More seasonals" and the other details buttons open (not clicked, as they may open a tab); a tile's double click and the sector zoom on the heatmap; the heatmaps, the screener page and News Flow in the dark theme (the site's pages follow the theme cookie, which stayed light); the screener's market menu and the Filters panel; a row's right-click menu in the screener; the IPO calendar's list under its top lists; the Trading panel itself (TM2); a toast.
 - Toast notifications.
 - Left over from section 31 (2026-12-09, a visitor): the replay toolbar and everything after the Replay button, which opens a sign-up card (LM2); Compare on the chart page itself, its legend row in the light theme, and the tooltips of the row's Hide, Settings and Remove (only More's was read); what New price scale and New pane draw; whether the dialog offers the chart's own symbol or one already compared, and whether it stays open after an add (every add was refused); a result row's fill under the pointer; the sync switches in a grid of more than one chart and how a disabled switch looks against an enabled one (LM4); the Layout setup menu in a window lower than 800, where it may scroll; the Save button's unsaved mark; Save indicator template… and Open template… for a visitor (not clicked).
 - LM2's, LM3's and LM4's rows (stage 3's PR 0 plan) wait for their passes; until then the stage 3 overview's proposals stand for them.

@@ -8,7 +8,7 @@
 
 **Tech Stack:** Go 1.27.1, the kit (table, menus, pills from the kit's buttons), PR 7's pages and rail registry, `market.Source` (PR 5).
 
-**Spec:** overview decisions 2, 17, 18; data design "Panels and other features" (screener and heatmap rows), "Gaps by stage" (the keyless crypto heatmap budget); measurements 6.3 (the rail's Screeners), [V4] (the menu, the screener page, the heatmap page), [D4] (pages in tabs); today's `panels.js` (`renderScreener`, the rule scan, `renderHeatmap`, `drawHeatmap`); overview "Performance budgets".
+**Spec:** overview decisions 2, 17, 18; data design "Panels and other features" (screener and heatmap rows), "Gaps by stage" (the keyless crypto heatmap budget); measurements 6.3 (the rail's Screeners), 32 (the menu, the screener page, the heatmap page), [D4] (pages in tabs); today's `panels.js` (`renderScreener`, the rule scan, `renderHeatmap`, `drawHeatmap`); overview "Performance budgets".
 
 ## Global Constraints
 
@@ -18,7 +18,7 @@ The overview's apply. For this PR:
 - **Columns a market's source can't fill aren't shown;** a filter on such a column isn't offered.
 - **A page that isn't shown asks nothing** (a hidden tab, a page navigated away from).
 - The table's sort and scroll stay within one frame budget at 6,000 rows ("Performance budgets").
-- The page's numbers follow [V4]; what couldn't be measured is (P) in the code and listed in the pull request.
+- The page's numbers follow section 32; what couldn't be measured is (P) in the code and listed in the pull request.
 
 ## Review Focus
 
@@ -46,7 +46,7 @@ func defaultScreen(market string) screen // TradingView's default columns per ma
 func (s screen) query(offset, limit int) market.ScreenQuery
 ```
 
-- [ ] **Step 1: Read** [V4]'s screener rows: markets, pills and their menus, column-set tabs and their columns.
+- [ ] **Step 1: Read** section 32's screener rows: markets, pills and their menus, column-set tabs and their columns.
 - [ ] **Step 2: Write the failing tests:** `TestDefaultScreensPerMarket` (only columns the market's source fills); `TestAPillsMenuBuildsAFilter` (Market cap > 10B; Change % between −2 and 2); `TestTheCustomConditionPill` (today's rule format; the same result as `/api/scan` for `rsi < 30`); `TestColumnTabsSwitchColumns`; `TestSaveAndOpenAScreen` (one `Update` of `screens`); `TestASavedScreenKeepsWhatItCantShow`.
 - [ ] **Step 3: Run** `go test ./internal/desktop/pages/screener/`. Expected: FAIL.
 - [ ] **Step 4: Implement.**
@@ -64,8 +64,8 @@ func (s screen) query(offset, limit int) market.ScreenQuery
 - Consumes: `pages.Register("/screener/", …)` (and `/screener/etf/`, `/screener/crypto-pairs/`), `market.Source.Screen`, `Env.Open`, the kit's table and menus, `pages.FreshMark` (PR 12) for rows, `pages.MissingView` (PR 7).
 - Produces: `type page struct{ /* screen, rows, table */ }`.
 
-- [ ] **Step 1: Read** [V4]'s page rows (sizes, fonts, the header row, a row's cells, sorting arrows, the address, what a row click does).
-- [ ] **Step 2: Write the failing tests:** `TestThePagesHead` (the screen's name with its menu, the market switch, the pills row, the tabs row); `TestTheTablesHeaderAndRows` ([V4]'s sizes; prices in the symbol's decimals, percents signed and coloured, market cap as 1.2T, 340B); `TestSortingByAColumn` (a header click asks the source sorted; again reverses); `TestScrollingAsksTheNextRows`; `TestARowClickOpensTheChart` (`Env.Open` with the symbol); `TestNoMatchSaysSo`; `TestAMissingMarketSaysWhy` (India's 500 without Upstox: 100 rows and the line naming Upstox); `TestTheFreshnessLine` (when the data is from, and the source); `TestSortingSixThousandRows` (in memory, under 20 ms); `TestScrollingSixThousandRowsStaysInAFrame` (p99 at most 8 ms over 120 frames); goldens: US stocks and crypto pairs, both themes.
+- [ ] **Step 1: Read** section 32's page rows (sizes, fonts, the header row, a row's cells, sorting arrows, the address, what a row click does).
+- [ ] **Step 2: Write the failing tests:** `TestThePagesHead` (the screen's name with its menu, the market switch, the pills row, the tabs row); `TestTheTablesHeaderAndRows` (section 32's sizes; prices in the symbol's decimals, percents signed and coloured, market cap as 1.2T, 340B); `TestSortingByAColumn` (a header click asks the source sorted; again reverses); `TestScrollingAsksTheNextRows`; `TestARowClickOpensTheChart` (`Env.Open` with the symbol); `TestNoMatchSaysSo`; `TestAMissingMarketSaysWhy` (India's 500 without Upstox: 100 rows and the line naming Upstox); `TestTheFreshnessLine` (when the data is from, and the source); `TestSortingSixThousandRows` (in memory, under 20 ms); `TestScrollingSixThousandRowsStaysInAFrame` (p99 at most 8 ms over 120 frames); goldens: US stocks and crypto pairs, both themes.
 - [ ] **Step 3: Run** `go test ./internal/desktop/pages/... -run 'PagesHead|TablesHeader|SortingByA|ScrollingAsks|RowClickOpens|NoMatch|MissingMarket|FreshnessLine|SixThousand'`. Expected: FAIL.
 - [ ] **Step 4: Implement.**
 - [ ] **Step 5: Run** the packages; draw the goldens in CI. Expected: PASS.
@@ -86,13 +86,14 @@ func (s screen) query(offset, limit int) market.ScreenQuery
 type rect struct{ X, Y, W, H float64 }
 // squarify lays out values (largest first) in r, keeping tiles near square (Bruls, Huizing and van Wijk).
 func squarify(values []float64, r rect) []rect
-// colorFor is the tile's colour for a change, on the scale [V4] measures (P: −3 % to +3 % in seven steps
-// from #f23645 through #313131 to #089981; the light theme's from [V4]).
+// colorFor is the tile's colour for a change: one of seven discrete steps, not a blend (measured, section 32.10):
+// ≤ −3 % #991f29, −2 % #f23645, −1 % #f77c80, 0 % #c9c9c9, +1 % #42bd7f, +2 % #089950, ≥ +3 % #056636 (light);
+// the crypto map's steps at ±3, 8 and 13 %. The dark theme's colours are (P).
 func colorFor(change float64, dark bool) color.NRGBA
 ```
 
-- [ ] **Step 1: Read** [V4]'s heatmap rows.
-- [ ] **Step 2: Write the failing tests:** `TestSquarifyFillsTheRect` (areas proportional within 0.1%, no overlap, inside `r`); `TestSquarifyKeepsTilesNearSquare` (worst aspect ratio under 3 for 500 values from a power law); `TestGroupsThenTiles` (sectors laid out first, then stocks inside each, the group's name on its top strip); `TestTheColourScale`; `TestSmallTilesDropTheirLabels`; `TestTheHoverCard` (symbol, name, price, change, size); `TestATileClickOpensTheChart`; `TestTheUSMapSaysItIsTheLargestFiveHundred` (decision 18's line); `TestTheCryptoMapRefreshesAtMostEveryTenMinutes`; `TestCoinGeckoAttributionOnTheCryptoMap`; `TestTheTreemapLaysOutFiveHundredTiles` (under 4 ms); goldens: US and crypto, both themes.
+- [ ] **Step 1: Read** section 32's heatmap rows.
+- [ ] **Step 2: Write the failing tests:** `TestSquarifyFillsTheRect` (areas proportional within 0.1%, no overlap, inside `r`); `TestSquarifyKeepsTilesNearSquare` (worst aspect ratio under 3 for 500 values from a power law); `TestGroupsThenTiles` (sectors laid out first, then stocks inside each, the group's name on its top strip); `TestTheColourScale`; `TestSmallTilesDropTheirLabels`; `TestTheHoverCard` (symbol, price, the size's and the colour's values, in a dark card at the map's bottom centre, not at the pointer, measured, section 32.10); `TestATileClickOpensTheChart`; `TestTheUSMapSaysItIsTheLargestFiveHundred` (decision 18's line); `TestTheCryptoMapRefreshesAtMostEveryTenMinutes`; `TestCoinGeckoAttributionOnTheCryptoMap`; `TestTheTreemapLaysOutFiveHundredTiles` (under 4 ms); goldens: US and crypto, both themes.
 - [ ] **Step 3: Run** `go test ./internal/desktop/pages/heatmap/`. Expected: FAIL.
 - [ ] **Step 4: Implement.**
 - [ ] **Step 5: Run** the package; draw the goldens in CI. Expected: PASS.
@@ -106,13 +107,13 @@ func colorFor(change float64, dark bool) color.NRGBA
 - Create: `internal/desktop/shell/screeners.go`, `screeners_test.go`, `internal/desktop/icons/src/rail-screeners.svg`, `golden_cases_pages_test.go`, `exit_pages_test.go`
 
 **Interfaces:**
-- Consumes: `addRailPage` (order 50, a `Menu` button: Stock Screener, ETF Screener, Crypto Pairs Screener, a line, Stock Heatmap, Crypto Heatmap; P until TM1), `Config.OpenPage`.
+- Consumes: `addRailPage` (order 50, `Overlay: true`: the button opens the stock screener in the overlay panel, whose title's menu switches to the ETF and crypto-pair screeners, measured, section 32.4 and 32.5; the heatmaps are reached from the main menu and their addresses, P), `Config.OpenPage`.
 - Produces: nothing new to call.
 
-- [ ] **Step 1: Write the failing tests:** `TestTheScreenersButtonsMenu`; `TestAMenuRowOpensItsPage` (the desktop: a tab with the page's title; the page: its address); `TestExitPages` (open the stock screener, add two filters, sort, save the screen, open a row's chart; open both heatmaps and click a tile; reload on the same store: the screen is saved, the tabs come back on the desktop; today's browser version's fixture keeps `screens`).
-- [ ] **Step 2: Run** `go test ./internal/desktop/shell/ -run 'ScreenersButtons|MenuRowOpensItsPage|ExitPages'`. Expected: FAIL.
+- [ ] **Step 1: Write the failing tests:** `TestTheScreenersButtonOpensTheOverlay` (measured, section 32.4); `TestAnOverlayRowSetsTheChartsSymbol` (measured, section 32.5); `TestAMenuRowOpensItsPage` (the desktop: a tab with the page's title; the page: its address); `TestExitPages` (open the stock screener, add two filters, sort, save the screen, open a row's chart; open both heatmaps and click a tile; reload on the same store: the screen is saved, the tabs come back on the desktop; today's browser version's fixture keeps `screens`).
+- [ ] **Step 2: Run** `go test ./internal/desktop/shell/ -run 'ScreenersButtonOpens|OverlayRowSets|MenuRowOpensItsPage|ExitPages'`. Expected: FAIL.
 - [ ] **Step 3: Implement;** `go generate ./internal/desktop/icons`; draw the goldens in CI and look at each.
-- [ ] **Step 4: Compare** the menu, the screener page and both heatmaps with tradingview.com in both themes ([V4]), and the desktop's tabs with TradingView Desktop ([D4]); list what differs in the pull request, with a few symbols' technical ratings against the screener's.
+- [ ] **Step 4: Compare** the menu, the screener page and both heatmaps with tradingview.com in both themes (section 32), and the desktop's tabs with TradingView Desktop ([D4]); list what differs in the pull request, with a few symbols' technical ratings against the screener's.
 - [ ] **Step 5: Commit** `git commit -m "Screeners: the rail's menu, golden images and exit checks"`
 
 ---

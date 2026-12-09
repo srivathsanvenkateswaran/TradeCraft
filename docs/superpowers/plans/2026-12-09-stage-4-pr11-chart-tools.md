@@ -8,7 +8,7 @@
 
 **Tech Stack:** Go 1.27.1, the kit, `Config.Files` (PR 7, on `gioui.org/x/explorer`), `gioui.org/gpu/headless`, PR 7's registries, `PTQData`, the custom indicator routes (`/api/custom`).
 
-**Spec:** overview decisions 23, 24, 28, 29, 33, 34, H4, H5, H6; desktop design "UI building blocks" (file dialogs), "Decisions to confirm" 6; measurements 2 (Take a snapshot, x 1207.3), 6.3 (the rail), 10 (the chart menu's "Object tree"), 12 (⌥D, ⌥⌘S), [V4] (the object tree and data window, the Pine Editor's place, the drawer's keys), [A4] (the snapshot menu, Export chart data); stage 2's plan ("Hiding one drawing … with the object tree"); today's `panels.js` (`renderEditor`, the CSV export dialog, the import buttons), `ptq.js`.
+**Spec:** overview decisions 23, 24, 28, 29, 33, 34, H4, H5, H6; desktop design "UI building blocks" (file dialogs), "Decisions to confirm" 6; measurements 2 (Take a snapshot, x 1207.3), 6.3 (the rail), 10 (the chart menu's "Object tree"), 12 (⌥D, ⌥⌘S), 32 (the object tree and data window, the Pine Editor's place, the drawer's keys), [A4] (the snapshot menu, Export chart data); stage 2's plan ("Hiding one drawing … with the object tree"); today's `panels.js` (`renderEditor`, the CSV export dialog, the import buttons), `ptq.js`.
 
 ## Global Constraints
 
@@ -22,7 +22,7 @@ The overview's apply. For this PR:
 ## Review Focus
 
 - **A drawing hidden from the tree on a symbol shown in two charts** (stage 3's sync modes). Expected: hidden wherever that drawing is drawn, as the drawing's `hidden` is one field. Task T47 `TestHidingASyncedDrawingHidesItEverywhere`.
-- **The data window with the crosshair off the chart.** Expected: the last bar's values, as TradingView (P until TM1). Task T48 `TestOffTheChartShowsTheLastBar`.
+- **The data window with the crosshair off the chart.** Expected: the last bar's values, as TradingView (measured, section 32.3). Task T48 `TestOffTheChartShowsTheLastBar`.
 - **A 5,000-line custom indicator in the editor.** Expected: typing stays under a frame; colouring is per visible line. Task T46 `TestALongFileTypesFast`.
 - **Copy image on a Linux without `wl-copy` or `xclip`.** Expected: the row is shown greyed with a hint naming them, as TradingView shows no copy when a browser can't. Task T50 `TestCopyImageWithoutAClipboardTool`.
 
@@ -71,8 +71,8 @@ func tokens(line string, inComment bool) ([]token, bool)
 - Consumes: `addRailPage` (order 30, "Object tree and data window", two tabs), `addMenuRow` (`MenuChart` "Object tree", H4), `kit.Tree`, stage 2's drawing model (`hidden`, `locked`, remove, select), the studies' hide and remove.
 - Produces: `type objectTreePage struct{ /* tab, tree */ }`, `func (s *Shell) setDrawingHidden(sl *slot, id string, hidden bool)`.
 
-- [ ] **Step 1: Read** [V4]'s object tree rows into the test's table.
-- [ ] **Step 2: Write the failing tests:** `TestTheRailHasTheObjectTreeThird`; `TestTheTreeListsPanesSeriesStudiesAndDrawings` (in [V4]'s order and depth); `TestSelectingADrawingSelectsItOnTheChart`; `TestHidingOneDrawing` (one `Update`, `hidden: true`, the chart doesn't draw it, an undo entry); `TestHidingASyncedDrawingHidesItEverywhere`; `TestLockAndRemoveFromTheTree`; `TestHidingAStudy`; `TestTheChartMenusObjectTreeRowOpensIt`; `TestTheTreeFollowsTheActiveChart`; goldens: the tree with a series, two studies and three drawings, both themes.
+- [ ] **Step 1: Read** section 32's object tree rows into the test's table.
+- [ ] **Step 2: Write the failing tests:** `TestTheRailHasTheObjectTreeThird`; `TestTheTreeListsPanesSeriesStudiesAndDrawings` (in section 32's order and depth); `TestSelectingADrawingSelectsItOnTheChart`; `TestHidingOneDrawing` (one `Update`, `hidden: true`, the chart doesn't draw it, an undo entry); `TestHidingASyncedDrawingHidesItEverywhere`; `TestLockAndRemoveFromTheTree` (rows 38 high; under the pointer a study shows Hide and Remove, the series Hide only, measured, section 32.3; a drawing's lock P); `TestHidingAStudy`; `TestTheChartMenusObjectTreeRowOpensIt`; `TestTheTreeFollowsTheActiveChart`; goldens: the tree with a series, two studies and three drawings, both themes.
 - [ ] **Step 3: Run** `go test ./internal/desktop/shell/ -run 'ObjectTreeThird|TreeLists|SelectingADrawing|HidingOneDrawing|HidingASynced|LockAndRemoveFrom|HidingAStudy|ObjectTreeRowOpens|TreeFollows'`. Expected: FAIL.
 - [ ] **Step 4: Implement;** `go generate ./internal/desktop/icons`.
 - [ ] **Step 5: Run** the package; draw the goldens in CI. Expected: PASS.
@@ -89,7 +89,7 @@ func tokens(line string, inComment bool) ([]token, bool)
 - Consumes: the object tree page's second tab, `Chart.ValuesAt`, the crosshair's bar, `addBinding` (⌥D opens the page on this tab, H5).
 - Produces: `type dataWindow struct{ /* rows */ }`.
 
-- [ ] **Step 1: Write the failing tests:** `TestTheDataWindowsRows` ([V4]'s: the symbol's date, time, OHLC, change, volume, then each study's values by pane); `TestItFollowsTheCrosshair` (a pointer move changes the values; no chart body rebuilt); `TestOffTheChartShowsTheLastBar`; `TestOptionDOpensIt`; goldens, both themes.
+- [ ] **Step 1: Write the failing tests:** `TestTheDataWindowsRows` (section 32's: the symbol's date, time, OHLC, change, volume, then each study's values by pane); `TestItFollowsTheCrosshair` (a pointer move changes the values; no chart body rebuilt); `TestOffTheChartShowsTheLastBar`; `TestOptionDOpensIt`; goldens, both themes.
 - [ ] **Step 2: Run** `go test ./internal/desktop/shell/ -run 'DataWindows|FollowsTheCrosshair|OffTheChart|OptionDOpens'`. Expected: FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run** the package. Expected: PASS.
@@ -104,7 +104,7 @@ func tokens(line string, inComment bool) ([]token, bool)
 - Modify: `cmd/tradecraft-desktop/wiring.go` entries for the custom folder (a file of its own, `wire_custom.go`), `internal/webclient/custom.go` (list, read, save, delete over `/api/custom`)
 
 **Interfaces:**
-- Consumes: `addRailPage` (order 70, in the Pine Editor's place, P until TM1), `kit.CodeEditor`, `Data.Indicators` and `Shell.IndicatorsChanged` (stage 1b), `Config.Custom` (PR 7; desktop: `customjs`' folder with a watcher; page: the routes and the `indicators` event).
+- Consumes: `addRailPage` (order 70, in the Pine Editor's place, `Overlay: true`: the overlay panel, measured, section 32.4), `kit.CodeEditor`, `Data.Indicators` and `Shell.IndicatorsChanged` (stage 1b), `Config.Custom` (PR 7; desktop: `customjs`' folder with a watcher; page: the routes and the `indicators` event).
 - Produces: `type editorPage struct{ /* the file, the editor, errors */ }`.
 
 - [ ] **Step 1: Write the failing tests:** `TestTheEditorListsCustomFiles`; `TestNewFromTheTemplate` (today's browser's starting file); `TestSaveWritesTheFileOnce`; `TestAnErrorPointsAtItsLine` (the server's compile error with its line: that line marked); `TestAddToChartAfterSave`; `TestADiskChangeWithoutEditsReloads`; `TestADiskChangeWithEditsAsks`; `TestDeleteAsksFirst`; `TestKeysInTheEditorStayInTheEditor` (a letter doesn't open symbol search; ⌘S saves the file, not the layout); goldens, both themes.
@@ -121,14 +121,14 @@ func tokens(line string, inComment bool) ([]token, bool)
 - Create: `internal/desktop/shell/snapshot.go`, `snapshot_test.go`, `exportdata.go`, `exportdata_test.go`, `importbars.go`, `ptqtab.go`, `ptqtab_test.go`, `internal/desktop/clipimage/clip_darwin.go`, `clip_windows.go`, `clip_linux.go`, `clip_other.go`, `cmd/tradecraft-web/snapshot.go`, `internal/desktop/icons/src/camera.svg`, `golden_cases_tools_test.go`, `exit_tools_test.go`
 
 **Interfaces:**
-- Consumes: `addHeaderItem` (Take a snapshot, section 2's place), `addBinding` (⌥⌘S; Copy chart image's key from [V4]), `addMenuRow` (`MenuLayouts` "Export chart data…"; `MenuMain` "Import bars (CSV)…"), `addBottomTab` ("ptq", "PTQ", opened from its main-menu row), `PTQData`, `Config.Files`, the CSV options of today's export dialog, `Config.Imports.Bars` (PR 7).
+- Consumes: `addHeaderItem` (Take a snapshot, section 2's place), `addBinding` (⌥⌘S; Copy chart image's key from section 32), `addMenuRow` (`MenuLayouts` "Export chart data…"; `MenuMain` "Import bars (CSV)…"), `addBottomTab` ("ptq", "PTQ", opened from its main-menu row), `PTQData`, `Config.Files`, the CSV options of today's export dialog, `Config.Imports.Bars` (PR 7).
 - Produces: `func (s *Shell) snapshot() (image.Image, error)`, `type exportData struct{ /* dialog */ }`, `func (s *Shell) importBars()`, `type ptqTab struct{}`.
 
 - [ ] **Step 1: Read** [A4]'s snapshot menu and Export chart data rows.
 - [ ] **Step 2: Write the failing tests:** `TestTheSnapshotButton` (section 2's box and tooltip); `TestTheSnapshotMenu` (Download image, Copy image; [A4]'s keys); `TestDownloadWritesAPNG` (to a temp Downloads, the chart area's size at the window's scale, a toast naming the file); `TestCopyImage` (a fake clipboard got a PNG); `TestCopyImageWithoutAClipboardTool`; `TestExportChartDataIsTradingViewsCSV` ([A4]'s columns: time, OHLC, volume, each study's plots); `TestTodaysExportOptionsStay` (columns, separator, date pattern, decimals give today's file for the fixture); `TestImportBarsChartsTheFile` (a recorded Alpaca export: `CSV:NAME` opens); `TestThePTQTab` (status, what PTQ holds and has armed, the kill switch asks first, disarm; PTQ not running: today's text); `TestExitTools` (hide a drawing from the tree, read the data window, save a custom indicator and add it, download a snapshot, export data, import bars; reload on the same store: the same; today's browser version reads the drawing's `hidden` and the custom file).
 - [ ] **Step 3: Run** `go test ./internal/desktop/shell/ ./internal/desktop/clipimage/ -run 'SnapshotButton|SnapshotMenu|DownloadWrites|CopyImage|ExportChartData|TodaysExportOptions|ImportBars|ThePTQTab|ExitTools'`. Expected: FAIL.
 - [ ] **Step 4: Implement;** `go generate ./internal/desktop/icons`; draw the goldens in CI and look at each.
-- [ ] **Step 5: Compare** the object tree, the data window, the editor's place and the snapshot menu with tradingview.com in both themes ([V4], [A4]); list what differs in the pull request.
+- [ ] **Step 5: Compare** the object tree, the data window, the editor's place and the snapshot menu with tradingview.com in both themes (section 32, [A4]); list what differs in the pull request.
 - [ ] **Step 6: Commit** `git commit -m "Snapshots, Export chart data, Import bars and the PTQ tab, with golden images and exit checks"`
 
 ---

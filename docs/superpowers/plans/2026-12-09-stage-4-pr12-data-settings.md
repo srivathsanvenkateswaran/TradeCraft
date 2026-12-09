@@ -8,7 +8,7 @@
 
 **Tech Stack:** Go 1.27.1, the kit, PR 7's registries and `missingView`, `market.SourceRow`, `internal/sessions`, the legend (stage 1b, 3), the watchlist rows (stage 1b).
 
-**Spec:** data design, "Keys: the settings screen" (the sketch, the rows' rules, Upstox and Angel One, SEC contact, "The web page never holds a key"), "On screen, as TradingView does it", "Missing data", "Pairing" (the host's Settings), "Terms and attribution"; items 6, 7 and 11 of "What stage 4's plan takes from this"; overview decisions 30 to 32, H8; measurements 6.1 (the data-mode letter), 7 (legend), 9 (ADJ), 14 (the chart's messages), 23 (the Settings dialog), [V4] (the badge, its tooltip, the market-status icon, extended hours, ADJ).
+**Spec:** data design, "Keys: the settings screen" (the sketch, the rows' rules, Upstox and Angel One, SEC contact, "The web page never holds a key"), "On screen, as TradingView does it", "Missing data", "Pairing" (the host's Settings), "Terms and attribution"; items 6, 7 and 11 of "What stage 4's plan takes from this"; overview decisions 30 to 32, H8; measurements 6.1 (the data-mode letter), 7 (legend), 9 (ADJ), 14 (the chart's messages), 23 (the Settings dialog), 32 (the badge, its tooltip, the market-status icon, extended hours, ADJ).
 
 ## Global Constraints
 
@@ -16,7 +16,7 @@ The overview's apply. For this PR:
 
 - Branch `app/stage-4-12-data-settings`, cut from `main` once PR 7 has merged (track C). It uses PR 2's providers and PR 5's `sessions`, `SourceRow` and `Dividends`, all merged before PR 7.
 - **A paired page never shows a key field to type in:** the rows show masked values and the sentence that keys are added on the host (our words), and the server refuses anyway.
-- The badge and tooltip follow [V4]; our tooltip's sentence names source, reason and fix, and its link opens Settings › Data at that provider.
+- The badge and tooltip follow section 32; our tooltip's sentence names source, reason and fix, and its link opens Settings › Data at that provider.
 - Nothing delayed, end of day or stand-in is shown without its badge, in the legend or in the watchlist.
 
 ## Review Focus
@@ -54,13 +54,13 @@ The section follows the data design's sketch in the dialog's style (section 23):
 - Modify: `internal/desktop/shell/watchlist_draw.go` (the data-mode letter), `quotes.go` (quotes keep their freshness)
 
 **Interfaces:**
-- Consumes: `Chart.SetLegendExtras("fresh", …)`, `series.Chart.Freshness`, the quotes' freshness (`shell.Quote` gains `Fresh series.Freshness`; `/api/quotes` and `webclient` carry it, a line each), [V4]'s badge and tooltip.
+- Consumes: `Chart.SetLegendExtras("fresh", …)`, `series.Chart.Freshness`, the quotes' freshness (`shell.Quote` gains `Fresh series.Freshness`; `/api/quotes` and `webclient` carry it, a line each), section 32's badge and tooltip.
 - Produces: in `pages`, `func FreshMark(f series.Freshness) (letter string, show bool)` and `func FreshTip(f series.Freshness) string`; the shell's `freshBadge` draws them.
 
-H8: "D" for delayed and end of day, 700 10px #ff9800, after the symbol; [V4] gives the other letters (P: "R" for real-time partial is TradingView's, ours shows nothing for live and live-partial, "D" for delayed, end of day and unknown delay, "S" for stand-in, P). Tooltip (ours): "Delayed 10 minutes: CME charges for live futures data. A Massive futures key makes it live." with a link to Settings › Data at the provider.
+H8: "D" for delayed and end of day, 700 10px #ff9800, in the watchlist (TradingView's tooltip "Quotes are delayed by N min", the details' "R" "Real-time", measured, section 32.8). In the legend TradingView shows no letter but a status pill after the symbol (measured, section 32.1): a market item and a data item, each an 18 dp icon and a 12 dp word on its colour at 15 % (light) or 20 % (dark), "10 min delayed" in #e65100 with a button in #fb8c00, and a card on click; the legend follows it with our words. The other letters (P: "R" for real-time partial is TradingView's, ours shows nothing for live and live-partial, "D" for delayed, end of day and unknown delay, "S" for stand-in, P). Tooltip (ours): "Delayed 10 minutes: CME charges for live futures data. A Massive futures key makes it live." with a link to Settings › Data at the provider.
 
-- [ ] **Step 1: Read** [V4]'s badge, letters and tooltip.
-- [ ] **Step 2: Write the failing tests:** `TestTheLettersByKind` (one case per `FreshKind`); `TestTheTooltipNamesSourceReasonAndFix`; `TestTheBadgeInTheLegend` (CME_MINI:NQ1!: after the symbol, at [V4]'s place); `TestTheLetterInTheWatchlist` (section 6.1's font and colour); `TestTheLinkOpensSettingsAtTheProvider`; `TestLiveShowsNothing`; goldens: the legend and a watchlist with a delayed, a stand-in and a live row, both themes.
+- [ ] **Step 1: Read** section 32's badge, letters and tooltip.
+- [ ] **Step 2: Write the failing tests:** `TestTheLettersByKind` (one case per `FreshKind`); `TestTheTooltipNamesSourceReasonAndFix`; `TestTheBadgeInTheLegend` (CME_MINI:NQ1!: after the symbol, as section 32.1's pill, after the symbol's title and its buttons); `TestTheLetterInTheWatchlist` (section 6.1's font and colour); `TestTheLinkOpensSettingsAtTheProvider`; `TestLiveShowsNothing`; goldens: the legend and a watchlist with a delayed, a stand-in and a live row, both themes.
 - [ ] **Step 3: Run** `go test ./internal/desktop/shell/ ./internal/desktop/pages/ -run 'LettersByKind|TooltipNames|BadgeInTheLegend|LetterInTheWatchlist|LinkOpensSettings|LiveShowsNothing'`. Expected: FAIL.
 - [ ] **Step 4: Implement.**
 - [ ] **Step 5: Run** the packages; draw the goldens in CI. Expected: PASS.
@@ -78,8 +78,8 @@ H8: "D" for delayed and end of day, 700 10px #ff9800, after the symbol; [V4] giv
 - Consumes: `Chart.SetLegendExtras("status", …)`, `sessions.For`, `StatusAt`, `missingView`, the chart's message card (section 14).
 - Produces: `type marketStatus struct{ /* exchange, status, next */ }`, `func (s *Shell) statusFor(symbol string, now time.Time) (market.MarketStatus, time.Time)`.
 
-- [ ] **Step 1: Read** [V4]'s icon rows.
-- [ ] **Step 2: Write the failing tests:** `TestTheIconPerStatus` (open, pre, post, closed, holiday, crypto none, P); `TestTheTooltipSaysWhenItChanges` ("Market open. Closes in 2 h 15 min", our words, P); `TestTheIconChangesOnTime` (a fake clock at 15:59:59 New York: a frame asked for 16:00:00, then closed); `TestOpenMarketStatusSettingHidesIt`; `TestAFailedLoadNamesWhatItTried` ("Couldn't load NSE:XYZ: Upstox (not set), Yahoo (no such symbol)", our words, section 14's card); `TestAMissingSourceOffersTheKey`; goldens, both themes.
+- [ ] **Step 1: Read** section 32's icon rows.
+- [ ] **Step 2: Write the failing tests:** `TestTheIconPerStatus` (open #056656 "Open", pre-market #e65100 "Pre-market", closed #464646 "Closed", measured, section 32.1; post, holiday P; crypto shows "Open" in the pill, measured); `TestTheTooltipSaysWhenItChanges` ("Market open. Closes in 2 h 15 min", our words, P); `TestTheIconChangesOnTime` (a fake clock at 15:59:59 New York: a frame asked for 16:00:00, then closed); `TestOpenMarketStatusSettingHidesIt`; `TestAFailedLoadNamesWhatItTried` ("Couldn't load NSE:XYZ: Upstox (not set), Yahoo (no such symbol)", our words, section 14's card); `TestAMissingSourceOffersTheKey`; goldens, both themes.
 - [ ] **Step 3: Run** `go test ./internal/desktop/shell/ -run 'IconPerStatus|TooltipSaysWhen|ChangesOnTime|OpenMarketStatusSetting|FailedLoadNames|MissingSourceOffers'`. Expected: FAIL.
 - [ ] **Step 4: Implement;** `go generate ./internal/desktop/icons`.
 - [ ] **Step 5: Run** the package; draw the goldens in CI. Expected: PASS.
@@ -91,14 +91,14 @@ H8: "D" for delayed and end of day, 700 10px #ff9800, after the symbol; [V4] giv
 
 **Files:**
 - Create: `internal/desktop/shell/adj.go`, `adj_test.go`, `extended.go`, `extended_test.go`
-- Modify: `internal/desktop/shell/bottombar.go` (ADJ after the clock, section 9), the Symbol section of Settings (`settings.go`: "Extended trading hours" row, P where [V4] puts it), `internal/providers/yahoo.go` and `feeds.go` (`includePrePost` and Alpaca's extended bars when asked), `internal/server/routes_market.go` (`/api/candles?eth=1`), `internal/webclient/data.go` (passes it), `internal/desktop/chart/` (shading of out-of-session bars, a new file `sessionshade.go`)
+- Modify: `internal/desktop/shell/bottombar.go` (ADJ after the clock, section 9), the Symbol section of Settings (`settings.go`: "Extended trading hours" row, P where section 32 puts it), `internal/providers/yahoo.go` and `feeds.go` (`includePrePost` and Alpaca's extended bars when asked), `internal/server/routes_market.go` (`/api/candles?eth=1`), `internal/webclient/data.go` (passes it), `internal/desktop/chart/` (shading of out-of-session bars, a new file `sessionshade.go`)
 
 **Interfaces:**
 - Consumes: `state.Settings.ExtendedHours`, `Adjust`, `market.Source.Dividends`, `sessions.Exchange.ExtendedHours`.
 - Produces: `type adjButton struct{}`, `func adjust(bars []series.Candle, divs []market.ChartEvent) []series.Candle` (back-adjusted by each dividend's ratio before its ex-date, as TradingView's help describes, P), `func (c *Chart) SetSessionShade(out []bool)`.
 
-- [ ] **Step 1: Read** [V4]'s ADJ and extended-hours rows.
-- [ ] **Step 2: Write the failing tests:** `TestADJTogglesAdjust` (one `Update`; daily bars of a dividend stock adjusted before the ex-date by the ratio, after it unchanged); `TestADJOnlyOnDailyAndUp` (P); `TestADJWithoutDividends`; `TestExtendedHoursAsksForPrePost` (the request has `includePrePost=true`); `TestOutOfSessionBarsAreShaded` (P: the colour from [V4]); `TestExtendedHoursOffOnCrypto` (no change); goldens, both themes.
+- [ ] **Step 1: Read** section 32's ADJ and extended-hours rows.
+- [ ] **Step 2: Write the failing tests:** `TestADJTogglesAdjust` (one `Update`; daily bars of a dividend stock adjusted before the ex-date by the ratio, after it unchanged); `TestADJOnlyOnDailyAndUp` (P); `TestADJWithoutDividends`; `TestExtendedHoursAsksForPrePost` (the request has `includePrePost=true`); `TestOutOfSessionBarsAreShaded` (P: the colour from section 32); `TestExtendedHoursOffOnCrypto` (no change); goldens, both themes.
 - [ ] **Step 3: Run** `go test ./internal/desktop/shell/ ./internal/desktop/chart/ ./internal/providers/ -run 'ADJ|ExtendedHours|OutOfSession'`. Expected: FAIL.
 - [ ] **Step 4: Implement.**
 - [ ] **Step 5: Run** the packages; draw the goldens in CI. Expected: PASS.
@@ -121,7 +121,7 @@ Where (data design, "Terms and attribution"): "Data from CoinGecko" with its lin
 - [ ] **Step 1: Write the failing tests:** `TestCoinGeckoAttributionWhereItsDataShows` (a coin's details); `TestFREDNoticeOnAFREDChart`; `TestExitData` (set a Finnhub key on the host, test it, remove it; a paired page sees it masked and can't type one; a delayed chart's badge and tooltip; the status icon; ADJ and extended hours on and off; reload: the same; `state.json` holds no key).
 - [ ] **Step 2: Run** `go test ./internal/desktop/shell/ -run 'CoinGeckoAttribution|FREDNotice|ExitData'`. Expected: FAIL.
 - [ ] **Step 3: Implement;** draw the goldens in CI and look at each.
-- [ ] **Step 4: Compare** the badge, the tooltip's place, the status icon and ADJ with tradingview.com in both themes ([V4]); list what differs in the pull request. Settings › Data is ours and isn't compared, but sits in the dialog's measured style (section 23).
+- [ ] **Step 4: Compare** the badge, the tooltip's place, the status icon and ADJ with tradingview.com in both themes (section 32); list what differs in the pull request. Settings › Data is ours and isn't compared, but sits in the dialog's measured style (section 23).
 - [ ] **Step 5: Commit** `git commit -m "Attribution and terms where their data shows, golden images and exit checks"`
 
 ---

@@ -8,7 +8,7 @@
 
 **Tech Stack:** Go 1.27.1, node 22 (`web/test`), the Playwright tools in the owner's Chrome (one agent at a time), Firefox and Safari by hand, stage 1c's `build/webbench`, Computer Use on TradingView Desktop for the desktop's comparison.
 
-**Spec:** parity design ("Each stage now ends with both surfaces working … each surface adds a short checklist", "Limits for the web version", "Exactly like TradingView": compared at the end of each stage); overview "Performance budgets", Review Focus 1 to 5; measurements 26 to 29 (the page's keys, wheel, address and browsers), [V4], [A4], [D4]; stage 1c's `cmd/tradecraft-web/keys.go`, `internal/webclient/keys.go`, `docs/web-perf.md`.
+**Spec:** parity design ("Each stage now ends with both surfaces working … each surface adds a short checklist", "Limits for the web version", "Exactly like TradingView": compared at the end of each stage); overview "Performance budgets", Review Focus 1 to 5; measurements 26 to 29 (the page's keys, wheel, address and browsers), 32, [A4], [D4]; stage 1c's `cmd/tradecraft-web/keys.go`, `internal/webclient/keys.go`, `docs/web-perf.md`.
 
 ## Global Constraints
 
@@ -33,7 +33,7 @@ The overview's apply. For this PR:
 - Modify: `internal/webclient/keys.go`, `keys_test.go`, `cmd/tradecraft-web/keys.go`, `keys_test.go`, `cmd/tradecraft-web/notify.go`, `notify_test.go`, `internal/webclient/address.go`, `address_test.go`
 
 **Interfaces:**
-- Consumes: the shell's `addBinding` rows marked `Web: true` (⌥A, ⌥D, ⌥⌘S and the copy key, ⌥⇧B, ⇧T, ⌥↵ in the watchlist, ⌘S and ⌘F inside the editor; [V4]'s drawer), PR 7's page addresses.
+- Consumes: the shell's `addBinding` rows marked `Web: true` (⌥A, ⌥D, ⌥⌘S and the copy key, ⌥⇧B, ⇧T, ⌥↵ in the watchlist, ⌘S and ⌘F inside the editor; section 32's drawer), PR 7's page addresses.
 - Produces: nothing new to call.
 
 - [ ] **Step 1: Write the failing tests:** `TestOptionAInThePage` (forwarded by `code`, the browser's default prevented); `TestOptionDInThePage`; `TestSnapshotKeysInThePage`; `TestTheEditorsKeysInThePage` (⌘S saves the file, not the page; ⌘F finds in the editor); `TestBrowserKeysStayTheBrowsers`; `TestPageAddressesAndBack` (`/app/screener/` → a row → the chart → back → the screener, its filters kept); `TestABlockedNotificationSaysSoOnce`; `TestKeysOnlyFromTheHostsPage` (a paired page's Settings › Data has no field to type in).
