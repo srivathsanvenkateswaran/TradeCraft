@@ -1,0 +1,223 @@
+package drawings
+
+import (
+	"bytes"
+	"encoding/json"
+	"slices"
+	"strconv"
+
+	"tradecraft/internal/state"
+)
+
+// Stack is an undo stack of T. The zero value is ready and keeps Limit entries, 100 when Limit is 0 (P,
+// until TradingView's count is measured). It is per window and isn't saved (design, "Undo in TradeCraft").
+type Stack[T any] struct {
+	Limit   int
+	entries []T
+	done    int // entries[:done] can be undone, entries[done:] redone
+}
+
+func (s *Stack[T]) limit() int {
+	if s.Limit > 0 {
+		return s.Limit
+	}
+	return 100
+}
+
+// Push adds an entry and drops what could be redone. Past the limit the oldest entry goes.
+func (s *Stack[T]) Push(e T) {
+	clear(s.entries[s.done:]) // let go of what the dropped entries hold
+	s.entries = append(s.entries[:s.done], e)
+	if over := len(s.entries) - s.limit(); over > 0 {
+		clear(s.entries[:over])
+		s.entries = s.entries[over:]
+	}
+	s.done = len(s.entries)
+}
+
+// Undo is the entry to take back, which can then be redone.
+func (s *Stack[T]) Undo() (e T, ok bool) {
+	if s.done == 0 {
+		return e, false
+	}
+	s.done--
+	return s.entries[s.done], true
+}
+
+// Redo is the entry to do again.
+func (s *Stack[T]) Redo() (e T, ok bool) {
+	if s.done == len(s.entries) {
+		return e, false
+	}
+	s.done++
+	return s.entries[s.done-1], true
+}
+
+// CanUndo is the entry Undo would give, for the button's tooltip, without taking it.
+func (s *Stack[T]) CanUndo() (e T, ok bool) {
+	if s.done == 0 {
+		return e, false
+	}
+	return s.entries[s.done-1], true
+}
+
+// CanRedo is the entry Redo would give, without taking it.
+func (s *Stack[T]) CanRedo() (e T, ok bool) {
+	if s.done == len(s.entries) {
+		return e, false
+	}
+	return s.entries[s.done], true
+}
+
+// Clear empties the stack.
+func (s *Stack[T]) Clear() {
+	clear(s.entries)
+	s.entries, s.done = s.entries[:0], 0
+}
+
+// Change is one drawing before and after an edit. Before is nil for a new one, After for a removed one.
+type Change struct {
+	ID            string
+	Before, After *state.Drawing
+	Index         int // where it was in the symbol's list, for putting a removed one back; where it is for the others
+}
+
+// Diff is what turns before into after: a change for each drawing added, removed or written differently,
+// matched by id. A drawing without an id counts by its place in the list. The changes share nothing with
+// the lists.
+func Diff(before, after []state.Drawing) []Change {
+	old, now := writtenEach(before), writtenEach(after)
+	at := make(map[string]int, len(before))
+	for i := range before {
+		if k := key(before[i], i); !has(at, k) {
+			at[k] = i
+		}
+	}
+	var cs []Change
+	seen := make(map[string]bool, len(after))
+	for i := range after {
+		k := key(after[i], i)
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		j, ok := at[k]
+		switch {
+		case !ok:
+			cs = append(cs, Change{ID: idOf(after[i]), After: copyOf(after[i]), Index: i})
+		case !bytes.Equal(old[j], now[i]):
+			cs = append(cs, Change{ID: idOf(after[i]), Before: copyOf(before[j]), After: copyOf(after[i]), Index: i})
+		}
+	}
+	for i := range before {
+		if k := key(before[i], i); !seen[k] && at[k] == i {
+			cs = append(cs, Change{ID: idOf(before[i]), Before: copyOf(before[i]), Index: i})
+		}
+	}
+	return cs
+}
+
+// Apply does the changes to a copy of list, or takes them back. A change whose drawing isn't in the state it
+// expects is left out: an edit or removal of a drawing that is gone, or the adding of one whose id is there
+// already. done is how many were applied. Removals come first, then edits, then what is added, each at its
+// Index or at the end of a list that has become shorter, so that a list as the changes expect comes out as
+// it was.
+func Apply(list []state.Drawing, cs []Change, back bool) (out []state.Drawing, done int) {
+	out = slices.Clone(list)
+	from := func(c Change) *state.Drawing { // what the change expects to find
+		if back {
+			return c.After
+		}
+		return c.Before
+	}
+	to := func(c Change) *state.Drawing { // what it leaves
+		if back {
+			return c.Before
+		}
+		return c.After
+	}
+	for _, c := range cs { // removals
+		if from(c) != nil && to(c) == nil {
+			if i := find(out, c); i >= 0 {
+				out = slices.Delete(out, i, i+1)
+				done++
+			}
+		}
+	}
+	for _, c := range cs { // edits
+		if from(c) != nil && to(c) != nil {
+			if i := find(out, c); i >= 0 {
+				out[i] = *copyOf(*to(c))
+				done++
+			}
+		}
+	}
+	var adds []Change
+	for _, c := range cs {
+		if from(c) == nil && to(c) != nil {
+			adds = append(adds, c)
+		}
+	}
+	slices.SortStableFunc(adds, func(a, b Change) int { return a.Index - b.Index })
+	for _, c := range adds {
+		if c.ID != "" && find(out, c) >= 0 {
+			continue
+		}
+		out = slices.Insert(out, min(max(c.Index, 0), len(out)), *copyOf(*to(c)))
+		done++
+	}
+	return out, done
+}
+
+// find is the index in list of c's drawing: the one with its id, or for a drawing without one, the one
+// without an id at its Index. It is -1 when there is none.
+func find(list []state.Drawing, c Change) int {
+	if c.ID == "" {
+		if c.Index >= 0 && c.Index < len(list) && idOf(list[c.Index]) == "" {
+			return c.Index
+		}
+		return -1
+	}
+	return slices.IndexFunc(list, func(d state.Drawing) bool { return idOf(d) == c.ID })
+}
+
+func idOf(d state.Drawing) string {
+	if d.ID == nil {
+		return ""
+	}
+	return *d.ID
+}
+
+// key matches a drawing in two lists: its id, or its place for one without.
+func key(d state.Drawing, i int) string {
+	if id := idOf(d); id != "" {
+		return "id:" + id
+	}
+	return "at:" + strconv.Itoa(i)
+}
+
+func has(m map[string]int, k string) bool {
+	_, ok := m[k]
+	return ok
+}
+
+func copyOf(d state.Drawing) *state.Drawing {
+	c := cloneRaw(d)
+	return &c
+}
+
+// writtenEach is each drawing of ds as state.json would have it.
+func writtenEach(ds []state.Drawing) []json.RawMessage {
+	if len(ds) == 0 {
+		return nil
+	}
+	s := &state.State{Drawings: state.NewOrdered[[]state.Drawing]()}
+	s.Drawings.Set("", ds)
+	_, parts, err := s.Parts()
+	var each []json.RawMessage
+	if err != nil || json.Unmarshal(parts[""], &each) != nil || len(each) != len(ds) {
+		// A raw value that isn't JSON: every drawing counts as changed.
+		return make([]json.RawMessage, len(ds))
+	}
+	return each
+}

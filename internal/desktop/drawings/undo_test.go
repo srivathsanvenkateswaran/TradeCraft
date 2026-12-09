@@ -1,0 +1,264 @@
+package drawings
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"tradecraft/internal/state"
+)
+
+func TestPushUndoRedo(t *testing.T) {
+	var s Stack[string]
+	s.Push("a")
+	s.Push("b")
+	for _, want := range []string{"b", "a"} {
+		if e, ok := s.Undo(); !ok || e != want {
+			t.Errorf("Undo = %q, %v; want %q", e, ok, want)
+		}
+	}
+	if e, ok := s.Undo(); ok {
+		t.Errorf("a third Undo = %q", e)
+	}
+	for _, want := range []string{"a", "b"} {
+		if e, ok := s.Redo(); !ok || e != want {
+			t.Errorf("Redo = %q, %v; want %q", e, ok, want)
+		}
+	}
+	if e, ok := s.Redo(); ok {
+		t.Errorf("a third Redo = %q", e)
+	}
+}
+
+func TestPushDropsRedo(t *testing.T) {
+	var s Stack[int]
+	s.Push(1)
+	s.Push(2)
+	s.Undo()
+	s.Push(3)
+	if e, ok := s.Redo(); ok {
+		t.Errorf("Redo after a push = %d", e)
+	}
+	if e, _ := s.Undo(); e != 3 {
+		t.Errorf("Undo = %d, want 3", e)
+	}
+	if e, _ := s.Undo(); e != 1 {
+		t.Errorf("Undo = %d, want 1", e)
+	}
+}
+
+func TestLimit(t *testing.T) {
+	var s Stack[int]
+	for i := range 101 {
+		s.Push(i)
+	}
+	n := 0
+	for {
+		e, ok := s.Undo()
+		if !ok {
+			break
+		}
+		n++
+		if e == 0 {
+			t.Error("the first push is still there")
+		}
+	}
+	if n != 100 {
+		t.Errorf("%d undos, want 100", n)
+	}
+	small := Stack[int]{Limit: 2}
+	for i := range 5 {
+		small.Push(i)
+	}
+	if e, _ := small.Undo(); e != 4 {
+		t.Errorf("Limit 2: %d", e)
+	}
+	if e, _ := small.Undo(); e != 3 {
+		t.Errorf("Limit 2: %d", e)
+	}
+	if _, ok := small.Undo(); ok {
+		t.Error("Limit 2 keeps more than two")
+	}
+}
+
+func TestCanUndoPeeks(t *testing.T) {
+	var s Stack[string]
+	if _, ok := s.CanUndo(); ok {
+		t.Error("CanUndo on an empty stack")
+	}
+	s.Push("a")
+	s.Push("b")
+	for range 2 {
+		if e, ok := s.CanUndo(); !ok || e != "b" {
+			t.Errorf("CanUndo = %q, %v", e, ok)
+		}
+	}
+	if _, ok := s.CanRedo(); ok {
+		t.Error("CanRedo with nothing undone")
+	}
+	s.Undo()
+	if e, ok := s.CanRedo(); !ok || e != "b" {
+		t.Errorf("CanRedo = %q, %v", e, ok)
+	}
+	if e, ok := s.CanUndo(); !ok || e != "a" {
+		t.Errorf("CanUndo after an undo = %q, %v", e, ok)
+	}
+	s.Clear()
+	_, u := s.CanUndo()
+	_, r := s.CanRedo()
+	if u || r {
+		t.Error("Clear left entries")
+	}
+}
+
+// list is a symbol's drawings from their JSON objects.
+func list(t *testing.T, ds ...string) []state.Drawing {
+	t.Helper()
+	return parse(t, "["+strings.Join(ds, ",")+"]")
+}
+
+func line(id string, price int) string {
+	return fmt.Sprintf(`{"id": %q, "type": "trend", "points": [{"time": 1, "price": %d}, {"time": 2, "price": 3}]}`, id, price)
+}
+
+func TestDiff(t *testing.T) {
+	before := list(t, line("a", 1), line("b", 1), line("m", 1), line("c", 1), line("r", 1), line("d", 1), line("e", 1))
+	after := list(t, line("a", 1), line("b", 1), line("m", 2), line("c", 1), line("d", 1), line("e", 1), line("n", 1))
+	cs := Diff(before, after)
+	if len(cs) != 3 {
+		t.Fatalf("%d changes: %+v", len(cs), cs)
+	}
+	byID := map[string]Change{}
+	for _, c := range cs {
+		byID[c.ID] = c
+	}
+	if c := byID["m"]; c.Before == nil || c.After == nil || *c.Before.Points[0].Price != 1 || *c.After.Points[0].Price != 2 || c.Index != 2 {
+		t.Errorf("the moved one: %+v", c)
+	}
+	if c := byID["r"]; c.Before == nil || c.After != nil || c.Index != 4 {
+		t.Errorf("the removed one: %+v", c)
+	}
+	if c := byID["n"]; c.Before != nil || c.After == nil || *c.After.ID != "n" || c.Index != 6 {
+		t.Errorf("the added one: %+v", c)
+	}
+	// The changes share nothing with the lists.
+	*after[2].Points[0].Price = 99
+	if *byID["m"].After.Points[0].Price != 2 {
+		t.Error("a change shares its drawing with the list")
+	}
+}
+
+func TestDiffOfNothing(t *testing.T) {
+	ds := list(t, line("a", 1), line("b", 2))
+	if cs := Diff(ds, list(t, line("a", 1), line("b", 2))); len(cs) != 0 {
+		t.Errorf("changes: %+v", cs)
+	}
+	if cs := Diff(nil, nil); len(cs) != 0 {
+		t.Errorf("changes of nothing: %+v", cs)
+	}
+}
+
+// same fails unless the two lists are written the same.
+func same(t *testing.T, got, want []state.Drawing) {
+	t.Helper()
+	sameJSON(t, written(t, got...), written(t, want...))
+}
+
+func TestApplyBackAndForth(t *testing.T) {
+	before := list(t, line("a", 1), line("m", 1), line("r", 1), line("r2", 1), line("b", 1))
+	after := list(t, line("n", 1), line("a", 1), line("m", 2), line("b", 1), line("n2", 1))
+	cs := Diff(before, after)
+	back, done := Apply(after, cs, true)
+	if done != len(cs) {
+		t.Errorf("back: %d of %d applied", done, len(cs))
+	}
+	same(t, back, before)
+	forth, done := Apply(back, cs, false)
+	if done != len(cs) {
+		t.Errorf("forth: %d of %d applied", done, len(cs))
+	}
+	same(t, forth, after)
+	// Apply leaves its list as it was.
+	same(t, after, list(t, line("n", 1), line("a", 1), line("m", 2), line("b", 1), line("n2", 1)))
+}
+
+func TestApplyPutsARemovedOneBackInPlace(t *testing.T) {
+	before := list(t, line("a", 1), line("b", 1), line("c", 1))
+	after := list(t, line("a", 1), line("c", 1))
+	back, done := Apply(after, Diff(before, after), true)
+	if done != 1 {
+		t.Errorf("%d applied", done)
+	}
+	same(t, back, before)
+	// Into a list that has changed meanwhile: at its place, or at the end if the list is shorter now.
+	back, _ = Apply(list(t, line("x", 1)), Diff(before, after), true)
+	same(t, back, list(t, line("x", 1), line("b", 1)))
+}
+
+func TestApplySkipsAVanishedDrawing(t *testing.T) {
+	cs := Diff(list(t, line("a", 1), line("m", 1)), list(t, line("a", 1), line("m", 2)))
+	now := list(t, line("a", 1)) // another window removed m
+	got, done := Apply(now, cs, true)
+	if done != 0 {
+		t.Errorf("%d applied", done)
+	}
+	same(t, got, now)
+	// Nor is a removal of a drawing that is gone done again.
+	cs = Diff(list(t, line("a", 1), line("m", 1)), list(t, line("a", 1)))
+	if got, done := Apply(now, cs, false); done != 0 || len(got) != 1 {
+		t.Errorf("removing what is gone: %d applied, %d left", done, len(got))
+	}
+}
+
+func TestApplySkipsWhatIsThereAlready(t *testing.T) {
+	cs := Diff(list(t, line("a", 1), line("r", 1)), list(t, line("a", 1)))
+	now := list(t, line("a", 1), line("r", 5)) // r is back, from elsewhere
+	got, done := Apply(now, cs, true)
+	if done != 0 {
+		t.Errorf("%d applied", done)
+	}
+	same(t, got, now)
+	// Nor is a drawing added twice.
+	cs = Diff(list(t, line("a", 1)), list(t, line("a", 1), line("n", 1)))
+	if got, done := Apply(list(t, line("a", 1), line("n", 7)), cs, false); done != 0 || len(got) != 2 {
+		t.Errorf("adding what is there: %d applied, %d drawings", done, len(got))
+	}
+}
+
+func TestApplyKeepsUnknownKeys(t *testing.T) {
+	ds := fixture(t)
+	raw := byID(t, ds, "v2unk0001")
+	d, _ := Decode(raw)
+	d.SetPoints([]Point{{1, 2}, {3, 4}})
+	after := append([]state.Drawing(nil), ds...)
+	for i := range after {
+		if after[i].ID != nil && *after[i].ID == "v2unk0001" {
+			after[i] = d.Raw
+		}
+	}
+	back, done := Apply(after, Diff(ds, after), true)
+	if done != 1 {
+		t.Errorf("%d applied", done)
+	}
+	same(t, back, ds)
+	if !strings.Contains(string(written(t, back...)), `"x-unknown":{ "snap": "close" }`) {
+		t.Error("the point's unknown key didn't come back")
+	}
+}
+
+func TestDrawingsWithoutAnIdCountByPlace(t *testing.T) {
+	noID := func(price int) string {
+		return fmt.Sprintf(`{"type": "hline", "points": [{"time": 1, "price": %d}]}`, price)
+	}
+	before := list(t, noID(1), line("a", 1), noID(2))
+	after := list(t, noID(1), line("a", 1), noID(5))
+	cs := Diff(before, after)
+	if len(cs) != 1 || cs[0].Index != 2 || cs[0].ID != "" {
+		t.Fatalf("changes: %+v", cs)
+	}
+	back, done := Apply(after, cs, true)
+	if done != 1 {
+		t.Errorf("%d applied", done)
+	}
+	same(t, back, before)
+}
