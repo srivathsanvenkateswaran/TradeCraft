@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"gioui.org/io/input"
+	"gioui.org/io/pointer"
 
 	"tradecraft/internal/desktop/drawings"
 	"tradecraft/internal/state"
@@ -181,5 +182,72 @@ func TestPlacingANoteOpensItsBoxAfterTheSecondClick(t *testing.T) {
 	}
 	if e.Drawing.Color == nil || *e.Drawing.Color != want {
 		t.Errorf("the note's colour is %v, want %s", e.Drawing.Color, want)
+	}
+}
+
+// onHint selects drawing a, puts the pointer on it, and is the middle of its "Add text" in device px.
+func onHint(t *testing.T, m *mouse) (float32, float32) {
+	t.Helper()
+	x, y := m.onLine(0.5)
+	m.click(x, y)
+	m.hover(x, y)
+	m.c.DrawingEvents()
+	i := m.c.shownIndex("a")
+	for _, l := range m.c.draw.scenes[i].Labels {
+		if l.Hint {
+			r := m.c.last.ratio
+			return float32((l.Rect[0].X + l.Rect[2].X) / 2 * r), float32((l.Rect[0].Y + l.Rect[2].Y) / 2 * r)
+		}
+	}
+	t.Fatal("the selected line under the pointer has no hint")
+	return 0, 0
+}
+
+// A press on the "Add text" of a selected line asks for its box, the drawing's own, and drags nothing.
+func TestAPressOnTheHintAsksForTheBox(t *testing.T) {
+	m := selectMouse(t)
+	c := m.c
+	hx, hy := onHint(t, m)
+	m.hover(hx, hy)
+	m.press(hx, hy)
+	evs := c.DrawingEvents()
+	if !sameActs(acts(evs), []DrawAct{DrawText}) || evs[0].ID != "a" || evs[0].Pending || evs[0].Rect.Empty() {
+		t.Fatalf("the press: %+v", evs)
+	}
+	if c.drawIn.drag.on {
+		t.Error("a drag started")
+	}
+	m.drag(hx+40, hy+40)
+	m.release(hx+40, hy+40)
+	if evs := c.DrawingEvents(); len(evs) != 0 {
+		t.Errorf("after a drag from the hint: %v", acts(evs))
+	}
+}
+
+// The pointer over "Add text" is a text cursor (25.1); over the rest of the line, the hand.
+func TestThePointerOverTheHintIsText(t *testing.T) {
+	m := selectMouse(t)
+	hx, hy := onHint(t, m)
+	m.hover(hx, hy)
+	if got := m.r.Cursor(); got != pointer.CursorText {
+		t.Errorf("over the hint: %v", got)
+	}
+	m.hover(m.onLine(0.2))
+	if got := m.r.Cursor(); got != pointer.CursorPointer {
+		t.Errorf("on the line: %v", got)
+	}
+}
+
+// A double click on a line opens no box (25.1).
+func TestADoubleClickOnALineDoesNothing(t *testing.T) {
+	m := selectMouse(t)
+	c := m.c
+	x, y := m.onLine(0.3)
+	m.click(x, y)
+	m.click(x, y)
+	for _, e := range c.DrawingEvents() {
+		if e.Act == DrawText {
+			t.Errorf("a double click asked for a box: %+v", e)
+		}
 	}
 }

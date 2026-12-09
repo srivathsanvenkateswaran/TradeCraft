@@ -143,3 +143,63 @@ func TestAnEmptyNewNoteIsNothing(t *testing.T) {
 		t.Errorf("the undo entry is %q", e.Label)
 	}
 }
+
+// labelA selects Trendline A, points at it, and clicks its "Add text".
+func (ts *testShell) labelA(t *testing.T) {
+	t.Helper()
+	x, y := ts.onDrawing(t, "A")
+	ts.w.Click(x, y)
+	ts.w.Move(x, y)
+	ts.w.Frame()
+	hx, hy := ts.onText(t, "A") // the hint's
+	ts.w.Move(hx, hy)
+	ts.w.Click(hx, hy)
+	ts.w.Frame()
+	if !ts.text.open || ts.text.id != "A" || ts.text.pending || !ts.inField() {
+		t.Fatal("a click on the hint didn't open A's box")
+	}
+}
+
+// Select a line, point at it, click "Add text", type, click elsewhere: one write of the line with its text, as
+// the undo entry "change trendline text" (30.6).
+func TestLabelALine(t *testing.T) {
+	ts, writes := drawShell(t)
+	ts.labelA(t)
+	ts.w.Type("breakout")
+	ts.w.Click(ts.inChart(0.1, 0.9))
+	ts.w.Frame()
+	if text, _ := ts.savedText("BINANCE:BTCUSDT", "A"); text != "breakout" || *writes != 1 {
+		t.Errorf("A has %q after %d writes", text, *writes)
+	}
+	if e, _ := ts.undos.CanUndo(); e.Label != "change trendline text" {
+		t.Errorf("the undo entry is %q", e.Label)
+	}
+	if _, ok := ts.chart.TextRect("A"); !ok {
+		t.Error("A's text isn't drawn")
+	}
+}
+
+// A line's text is saved as the browser's file has it: `text`, with every key the line had before as it was.
+func TestALinesTextIsInTheBrowsersFile(t *testing.T) {
+	ts, _ := drawShell(t)
+	var before []map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(ts.savedJSON("BINANCE:BTCUSDT")), &before); err != nil {
+		t.Fatal(err)
+	}
+	ts.labelA(t)
+	ts.w.Type("support")
+	ts.w.Press(key.NameEscape, 0)
+	ts.w.Frame()
+	var after []map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(ts.savedJSON("BINANCE:BTCUSDT")), &after); err != nil {
+		t.Fatal(err)
+	}
+	if string(after[0]["text"]) != `"support"` || len(after[0]) != len(before[0])+1 {
+		t.Fatalf("A is %v", after[0])
+	}
+	for k, v := range before[0] {
+		if string(after[0][k]) != string(v) {
+			t.Errorf("%s was %s and is %s", k, v, after[0][k])
+		}
+	}
+}

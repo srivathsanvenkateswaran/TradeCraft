@@ -16,7 +16,9 @@ func TestExitRectangle(t *testing.T) {
 		Presses: []f32.Point{{X: 250, Y: 450}, {X: 550, Y: 250}},
 		Handles: 8,
 		Squares: 4,
-		Drag:    [2]f32.Point{{X: 400, Y: 350}, {X: 460, Y: 380}},
+		// Away from the box's middle, where the selected Rectangle under the pointer has its "Add text", a
+		// press on which opens the text box (PR 9).
+		Drag:    [2]f32.Point{{X: 320, Y: 400}, {X: 380, Y: 430}},
 		Browser: "drawn",
 		Beside:  f32.Point{X: 250},
 	})

@@ -156,7 +156,7 @@ var rectBehaviour = Behaviour{
 // buildRect adds the fill and the four sides, clockwise from the top left corner as a stroked rectangle is
 // drawn, so that a dashed outline's dashes go on round the corners. The sides are Joined: the corners are
 // square, as strokeRect's are (25.4).
-func buildRect(d *Drawing, sp Space, _ Look, out *Scene) {
+func buildRect(d *Drawing, sp Space, lk Look, out *Scene) {
 	st := d.Style()
 	b := boxOf(d, sp)
 	out.Fills = append(out.Fills, Fill{P: append([]Pt(nil), b.C[:]...), Color: st.Fill, Body: true})
@@ -166,6 +166,8 @@ func buildRect(d *Drawing, sp Space, _ Look, out *Scene) {
 		out.Lines = append(out.Lines, Line{A: p, B: q, Color: st.Line, Width: st.Width, Dash: st.Dash, Phase: along, Body: true, Joined: true})
 		along += math.Hypot(q.X-p.X, q.Y-p.Y)
 	}
+	// Its text, or its hint, in the box's middle (25.4: "Inside" and "Center").
+	placedText(d, Pt{(b.C[0].X + b.C[2].X) / 2, (b.C[0].Y + b.C[2].Y) / 2}, 0, AlignMiddle, AlignMiddle, 0, st, lk, true, out)
 	boxMarks(d.Points[0], d.Points[1], st.Line, out)
 }
 
@@ -283,6 +285,9 @@ func rangeBehaviour(price, time, edges bool) Behaviour {
 				lk.LabelFill, lk.LabelText = rangeLabelDark, rangeLabelLight
 			}
 			rangeScene(d.Points[0], d.Points[1], sp, lk, out)
+			// Its text in the middle of the box, centred, 12 sp, selected or not (measurements 30.5); no hint.
+			b := boxOf(d, sp)
+			placedText(d, Pt{(b.C[0].X + b.C[2].X) / 2, (b.C[0].Y + b.C[2].Y) / 2}, 0, AlignMiddle, AlignMiddle, 0, st, look, false, out)
 		},
 		Handles: func(d *Drawing, sp Space, dst []Handle) []Handle {
 			return boxHandles(boxOf(d, sp), false, false, dst)

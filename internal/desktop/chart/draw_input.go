@@ -77,6 +77,7 @@ type drawInput struct {
 	previewMods drawings.Mods // and with which keys
 	hoverID     string        // the drawing under the pointer, "" for none
 	hoverHandle int           // the handle of it under the pointer, -1 for its body
+	hoverHint   bool          // the pointer is on its "Add text" (drawings.Label.Hint)
 	drag        bodyDrag
 	trans       transient // Measure's or Zoom in's box (measure.go)
 }
@@ -534,6 +535,7 @@ func (c *Chart) hoverAt(pos f32.Point) {
 	}
 	if i, h, ok := c.hitAt(pos); ok {
 		c.setDrawHover(c.draw.shown[i].ID(), h)
+		c.drawIn.hoverHint = h < 0 && drawings.HitHint(&c.draw.scenes[i], c.dp(pos))
 		return
 	}
 	c.setDrawHover("", -1)
@@ -544,6 +546,9 @@ func (c *Chart) setDrawHover(id string, h int) {
 	in := &c.drawIn
 	if id == "" {
 		h = -1
+	}
+	if id != in.hoverID || h >= 0 {
+		in.hoverHint = false
 	}
 	if in.hoverID != id || in.hoverHandle != h {
 		in.hoverID, in.hoverHandle = id, h
@@ -563,6 +568,12 @@ func (c *Chart) pressDrawing(pos f32.Point, touch bool) bool {
 		return false
 	}
 	dr := c.draw.shown[i]
+	// A press on the "Add text" of a selected line asks for its text box, and drags nothing (25.1).
+	if h < 0 && in.selected == dr.ID() && drawings.HitHint(&c.draw.scenes[i], c.dp(pos)) {
+		r, _ := c.TextRect(dr.ID())
+		c.emit(DrawingEvent{Act: DrawText, ID: dr.ID(), Drawing: dr.Raw, Rect: r})
+		return true
+	}
 	// A click on the text of a selected Text or Note opens its box again (measurements 25.4), at its release.
 	text := h < 0 && in.selected == dr.ID() && dr.Info != nil && drawings.AsksForText(dr.Info.ID) &&
 		drawings.HitText(&c.draw.scenes[i], c.dp(pos))
@@ -730,6 +741,9 @@ func (c *Chart) drawCursor() pointer.Cursor {
 	}
 	if in.tool != "" || in.hoverID == "" {
 		return pointer.CursorCrosshair
+	}
+	if in.hoverHandle < 0 && in.hoverHint {
+		return pointer.CursorText // over "Add text" (25.1)
 	}
 	if in.hoverHandle < 0 {
 		return pointer.CursorPointer

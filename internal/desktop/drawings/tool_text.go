@@ -29,7 +29,10 @@ const (
 	browserTextBox  = 18
 )
 
-var whiteText = color.NRGBA{0xff, 0xff, 0xff, 0xff}
+var (
+	whiteText   = color.NRGBA{0xff, 0xff, 0xff, 0xff}
+	browserNote = []string{"Note"}
+)
 
 // textBehaviour is Text's: one click, which opens the text box (Behaviour.Text); the label is the body; no
 // handles; the point's price and bar marked while it is selected.
@@ -76,7 +79,7 @@ func buildText(d *Drawing, sp Space, lk Look, out *Scene) {
 		bt.Text, bt.FontSize = whiteText, browserTextSize
 		l := textLabel(d, at, bt)
 		if len(l.Lines) == 0 && !d.Typing {
-			l.Lines = []string{"Note"} // the browser's word for a Text without one
+			l.Lines = browserNote // the browser's word for a Text without one
 		}
 		l.V, l.Box, l.BoxFill = AlignMiddle, true, st.Line
 		l.PadX, l.PadY = browserTextPadX, (browserTextBox-browserTextSize)/2.0

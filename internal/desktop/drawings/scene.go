@@ -105,7 +105,10 @@ type Label struct {
 	// box on the chart opens over it, and while the drawing is Typing the chart draws its box but not its
 	// lines, which the box shows.
 	Editable bool
-	Rect     [4]Pt // where the chart drew it, corners in order; the chart fills this in, Hit reads it
+	// Hint is the "Add text" of a selected line under the pointer (measurements 25.1): a press on it asks for
+	// the text box, and the pointer over it is a text cursor.
+	Hint bool
+	Rect [4]Pt // where the chart drew it, corners in order; the chart fills this in, Hit reads it
 }
 
 // Mark is something a drawing shows on an axis: a price on the price axis or a time on the time axis.
