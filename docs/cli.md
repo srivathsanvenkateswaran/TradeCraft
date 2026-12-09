@@ -69,6 +69,7 @@ Every command prints a table by default. Add `--json` for JSON; for most command
 | `alerts rm <id>...` | Deletes alerts |
 | `pairing` / `pairing revoke <id>` / `pairing revoke all` / `pairing resume` | The code that pairs a browser on another machine with a TradeCraft started with `-host 0.0.0.0`, the paired browsers and any pause after wrong codes; revoke unpairs them, resume lifts the pauses. It asks the app on this data folder; with none running it lists and changes `pairing.json` under the folder's lock. Not an MCP tool |
 | `mcp` | Runs the MCP server on stdin and stdout |
+| `version` (or `--version`) | The version and the commit it was built from: `tradecraft-cli 0.1.0 (a1b2c3d4e5f6)`, or `0.1.0-dev` from a build without the release's flags |
 
 Symbols and timeframes are the app's: `EXCHANGE:TICKER` or a plain ticker, and `1m` to `1M` plus custom ones like `7m`, `2h` or `3D`. Bar times print in UTC.
 
