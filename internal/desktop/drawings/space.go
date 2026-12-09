@@ -29,7 +29,8 @@ type Space interface {
 // scale with Top at y 0 and PerDp prices a dp downwards. With Log the scale is logarithmic: PerDp is then in
 // decades (powers of ten) a dp, and a price at or below zero has no place (Y is NaN or infinite). Inverted
 // turns the scale upside down, Top at the pane's bottom. Future is the times of the bars to come, as the
-// chart has them (Axis.Future). StepS is the timeframe's seconds, the Axis's step with fewer than two bars.
+// chart has them (Axis.Future). StepS is the timeframe's seconds: the Axis's Step with fewer than two bars,
+// and its Frame.
 type Linear struct {
 	Bars           []series.Candle
 	Future         []int64
@@ -41,7 +42,8 @@ type Linear struct {
 	Log, Inverted  bool
 }
 
-// Axis is the bars' times with the browser's step: the last two bars' distance, or StepS.
+// Axis is the bars' times with the browser's step, the last two bars' distance or StepS, and StepS a bar
+// past the bars to come.
 func (l Linear) Axis() Axis {
 	times := make([]int64, len(l.Bars))
 	for i, b := range l.Bars {
@@ -51,7 +53,7 @@ func (l Linear) Axis() Axis {
 	if n := len(times); n > 1 {
 		step = float64(times[n-1] - times[n-2])
 	}
-	return Axis{Times: times, Future: l.Future, Step: step}
+	return Axis{Times: times, Future: l.Future, Step: step, Frame: l.StepS}
 }
 
 func (l Linear) last() float64 { return float64(len(l.Bars) - 1) }

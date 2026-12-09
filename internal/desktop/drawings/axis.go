@@ -14,14 +14,18 @@ import (
 // goes through them as through bars. Without Future it is the browser's mapping. The browser adds the local
 // offset to both sides, which cancels: here times are UTC and no time zone enters.
 //
-// Future must reach every time that is mapped: the chart makes it long enough for the view and for the
-// latest point of the drawings it shows, or passes none. A time past Future's end is mapped as if there were
-// no Future, by Step from the last bar, so that its index doesn't depend on how many bars to come the chart
-// happened to make; that index is further right than the bars to come would put it when the market closes.
+// A time past Future's end is mapped by Frame, the timeframe's seconds, a bar from the last bar, so that its
+// index doesn't depend on how many bars to come the chart happened to make. Bars to come are never closer
+// together than a timeframe, so that index is right of Future's end, and further right than the bars to come
+// would put it when the market closes. Step, the last two bars' distance, can span a weekend or a holiday and
+// would put it left of bars it comes after. Months, 28 to 31 days against a timeframe's 30, are the
+// exception: a time that Frame from the last bar would put left of Future's end is at its end. So Index never
+// goes backwards. Without Future, a time past the last bar is mapped by Step, as the browser does.
 type Axis struct {
 	Times  []int64 // the chart's bars, UTC seconds, ascending
 	Future []int64 // the times the chart gives the bars after the last of Times, ascending; may be empty
-	Step   float64 // seconds a bar past either end: the last two bars' distance, or the timeframe's with fewer than two
+	Step   float64 // seconds a bar before the first bar, and past the last without Future: the last two bars' distance, or the timeframe's with fewer than two
+	Frame  float64 // the timeframe's seconds, a bar past Future's end; Step when it is 0
 }
 
 func (a Axis) len() int { return len(a.Times) + len(a.Future) }
@@ -35,9 +39,20 @@ func (a Axis) at(i int) float64 {
 }
 
 // step is Step when it is a number of seconds, else 0.
-func (a Axis) step() float64 {
-	if a.Step > 0 && !math.IsInf(a.Step, 0) {
-		return a.Step
+func (a Axis) step() float64 { return seconds(a.Step) }
+
+// after is the step a bar past the last bar: Frame with Future, when it is a number of seconds, else step.
+func (a Axis) after() float64 {
+	if s := seconds(a.Frame); s > 0 && len(a.Future) > 0 {
+		return s
+	}
+	return a.step()
+}
+
+// seconds is s when it is a positive number of seconds, else 0.
+func seconds(s float64) float64 {
+	if s > 0 && !math.IsInf(s, 0) {
+		return s
 	}
 	return 0
 }
@@ -56,6 +71,9 @@ func (a Axis) Index(t float64) (float64, bool) {
 	first, last := a.at(0), a.at(n-1)
 	if t <= first || t >= last {
 		s := a.step()
+		if t > last {
+			s = a.after()
+		}
 		switch {
 		case t == first:
 			return 0, true
@@ -66,9 +84,10 @@ func (a Axis) Index(t float64) (float64, bool) {
 		case t < first:
 			return (t - first) / s, true
 		}
-		// Past the last bar, or past the bars to come: by Step from the last bar.
+		// Past the last bar, or past the bars to come: a step a bar from the last bar, and not left of the
+		// bars to come.
 		bar := len(a.Times) - 1
-		return float64(bar) + (t-float64(a.Times[bar]))/s, true
+		return math.Max(float64(n-1), float64(bar)+(t-float64(a.Times[bar]))/s), true
 	}
 	// The last bar at or before t; t is before the last bar, so there is one after it, later than t.
 	i := sort.Search(n, func(k int) bool { return a.at(k) > t }) - 1
@@ -77,7 +96,7 @@ func (a Axis) Index(t float64) (float64, bool) {
 }
 
 // Time is the time at index i, Index's inverse. Past the bars to come, Index leaves out the indices from
-// their end to where Step from the last bar reaches their last time; Time of one of those is that last time.
+// their end to where Frame from the last bar reaches their last time; Time of one of those is that last time.
 func (a Axis) Time(i float64) (float64, bool) {
 	n := a.len()
 	if len(a.Times) == 0 || math.IsNaN(i) || math.IsInf(i, 0) {
@@ -87,6 +106,9 @@ func (a Axis) Time(i float64) (float64, bool) {
 	switch {
 	case i <= 0 || i >= last:
 		s := a.step()
+		if i > last {
+			s = a.after()
+		}
 		switch {
 		case i == 0:
 			return a.at(0), true

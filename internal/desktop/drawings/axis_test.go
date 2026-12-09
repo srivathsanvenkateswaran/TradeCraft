@@ -257,3 +257,66 @@ func TestIndexOfBarsWithOneTime(t *testing.T) {
 		t.Errorf("at the first bar: %v", got)
 	}
 }
+
+// monotone fails the test where Index goes backwards between from and to, sampled every `every` seconds.
+func monotone(t *testing.T, name string, a Axis, from, to, every float64) {
+	t.Helper()
+	prev := math.Inf(-1)
+	for at := from; at <= to; at += every {
+		i := index(t, a, at)
+		if i < prev {
+			t.Fatalf("%s: Index(%v) = %v is left of Index(%v) = %v", name, at, i, at-every, prev)
+		}
+		prev = i
+	}
+}
+
+// Past the bars to come, a time is a timeframe's step a bar from the last bar: bars to come are never closer
+// together than that, so a time past their end is right of it. The last two bars' distance can be a weekend
+// or a holiday, three or four days on a daily chart, which put the first day past them left of bars it comes
+// after.
+func TestIndexPastTheBarsToComeGoesOn(t *testing.T) {
+	const day = 86400
+	monday := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC).Unix()
+	weekdays := func(from int64, n int) []int64 {
+		var out []int64
+		for d := from; len(out) < n; d += day {
+			if wd := time.Unix(d, 0).UTC().Weekday(); wd != time.Saturday && wd != time.Sunday {
+				out = append(out, d)
+			}
+		}
+		return out
+	}
+	// Daily bars ending Friday and Monday: the last two bars are a weekend apart.
+	weekend := weekdays(monday, 11)
+	// Daily bars ending Thursday and Tuesday: Friday was a holiday and the weekend followed.
+	holiday := append(weekdays(monday, 4), monday+8*day)
+	for _, c := range []struct {
+		name  string
+		times []int64
+	}{{"over a weekend", weekend}, {"over a holiday", holiday}} {
+		n := len(c.times)
+		future := weekdays(c.times[n-1]+day, 20)
+		a := Axis{Times: c.times, Future: future, Step: float64(c.times[n-1] - c.times[n-2]), Frame: day}
+		end := float64(future[len(future)-1])
+		if got := index(t, a, end+day); got < float64(n-1+len(future)) {
+			t.Errorf("%s: a day past the bars to come is at %v, left of their end at %d", c.name, got, n-1+len(future))
+		}
+		monotone(t, c.name, a, float64(c.times[0])-5*day, end+60*day, 3600)
+		for _, at := range []float64{end + day, end + 10*day + 3600} {
+			if back, _ := a.Time(index(t, a, at)); back != at {
+				t.Errorf("%s: Time(Index(%v)) = %v", c.name, at, back)
+			}
+		}
+		// Without the bars to come, as the browser: by Step.
+		b := Axis{Times: c.times, Step: a.Step, Frame: day}
+		if got, want := index(t, b, end+day), float64(n-1)+(end+day-float64(c.times[n-1]))/a.Step; got != want {
+			t.Errorf("%s without bars to come: %v, want %v", c.name, got, want)
+		}
+	}
+	// Months are 28 to 31 days and a month's timeframe counts 30: just past a February the step from the last
+	// bar falls short of the bars to come, and those times stay at their end.
+	jan := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC).Unix()
+	months := Axis{Times: []int64{jan - 31*day, jan}, Future: []int64{jan + 31*day, jan + 59*day}, Step: 31 * day, Frame: 30 * day}
+	monotone(t, "monthly", months, float64(jan-40*day), float64(jan+120*day), 3600)
+}
