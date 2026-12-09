@@ -98,6 +98,11 @@ export function isShown(d) {
   return d.hidden !== true && Array.isArray(p) && p.length >= TOOL_BY_ID[d.type].points && p.every(isPoint);
 }
 
+/** Whether a press on d moves it. On a locked drawing the chart pans instead, as on TradingView. */
+export function draggable(d) {
+  return isShown(d) && d.locked !== true;
+}
+
 /**
  * What Remove all leaves of a symbol's drawings: the locked ones, as TradingView keeps them while
  * "Always remove locked drawings" is off, and those this page doesn't show, which the user can't see.

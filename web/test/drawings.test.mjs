@@ -9,6 +9,7 @@ import {
   withRR,
   movedPosition,
   keptByRemoveAll,
+  draggable,
 } from "../js/drawings.js";
 
 // A layer whose times and prices are its pixels: the pane's x is the time and the series' y the price.
@@ -232,4 +233,13 @@ test("a selected locked drawing has no handles", () => {
     assert.equal(calls.arc || 0, handles, JSON.stringify(more));
     assert.ok(calls.stroke, "the line isn't drawn");
   }
+});
+
+test("a locked drawing can't be dragged, and the chart pans instead", () => {
+  assert.equal(draggable(trend()), true);
+  assert.equal(draggable(trend({ locked: false })), true);
+  assert.equal(draggable(trend({ locked: true })), false);
+  assert.equal(draggable(trend({ locked: "yes" })), true); // only true locks, as the desktop reads it
+  assert.equal(draggable(trend({ hidden: true })), false);
+  assert.equal(draggable({ id: "x", type: "crossline", points: [{ time: 1, price: 2 }] }), false);
 });

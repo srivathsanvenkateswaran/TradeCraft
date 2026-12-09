@@ -11,7 +11,7 @@ import {
   kagi,
   pointFigure,
 } from "../lib/series.js";
-import { DrawingLayer, TOOL_BY_ID, constrain45, snapToOHLC, movedPosition, withRR, keptByRemoveAll } from "./drawings.js";
+import { DrawingLayer, TOOL_BY_ID, constrain45, snapToOHLC, movedPosition, withRR, keptByRemoveAll, draggable } from "./drawings.js";
 import { VolumeProfile, SessionVolumeProfile, RangeVolumeProfile } from "./volume-profile.js";
 import { chartLook, legendVolume } from "../lib/look.js";
 
@@ -933,8 +933,7 @@ export class ChartPane {
     const d = this.drawings;
     const handle = d.selected ? d.handleAt(d.selected, x0, y0) : -1;
     const item = handle >= 0 ? d.selected : d.hitTest(x0, y0);
-    // A locked drawing doesn't move: the chart pans under it, as on TradingView.
-    if (!item || item.locked === true) return;
+    if (!item || !draggable(item)) return; // a locked one lets the chart pan
     e.stopPropagation(); // keeps the chart from panning while the drawing moves
     e.preventDefault();
     d.selected = item;
