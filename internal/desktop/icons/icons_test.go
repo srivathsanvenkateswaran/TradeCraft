@@ -472,3 +472,17 @@ func TestDrawFilled(t *testing.T) {
 		t.Errorf("a filled star of no size is %v", d.Size)
 	}
 }
+
+// Undo and Redo are a glyph of about 19 × 19 in their 28 box (measurements 2, the common button facts).
+func TestUndoAndRedoAreTheMeasuredSize(t *testing.T) {
+	for name, ic := range map[string]*Icon{"Undo": Undo, "Redo": Redo} {
+		x0, y0, x1, y1 := float32(ic.box), float32(ic.box), float32(0), float32(0)
+		for i := 0; i+1 < len(ic.coords); i += 2 {
+			x, y := ic.coords[i], ic.coords[i+1]
+			x0, y0, x1, y1 = min(x0, x), min(y0, y), max(x1, x), max(y1, y)
+		}
+		if w, h := x1-x0, y1-y0; w < 17 || w > 20 || h < 16 || h > 20 {
+			t.Errorf("%s is %v × %v", name, w, h)
+		}
+	}
+}
