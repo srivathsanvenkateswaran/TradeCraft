@@ -355,6 +355,13 @@ func (c *Chart) axisTextWidth(gtx layout.Context, f *frame, s string) float64 {
 	return c.metrics(gtx, s, c.Theme.SmallWeight).width * axisFontPx(gtx) / f.ratio
 }
 
+// tagTextWidth is the width that a label of the price axis has for the text s, in dp, with every digit as wide
+// as a 0. tradingview.com's digits are all as wide as each other, and Inter's 1 is narrower: a last price with
+// ones in it had a label that didn't cover a bold price of the axis behind it.
+func (c *Chart) tagTextWidth(gtx layout.Context, f *frame, s string) float64 {
+	return c.axisTextWidth(gtx, f, zeros(s, '0'))
+}
+
 // zeros is s with a 0 for every digit from first on, which the library measures so that labels don't
 // change their size and place with each price.
 func zeros(s string, first rune) string {

@@ -2103,6 +2103,8 @@ tradingview.com draws its canvases at twice the size at pixel ratio 1 and lets t
 | Bold prices | `bold 12px`: every fifth when they are 1, 2 or 4 apart (or 10, 20, 40, …), every second when they are 2.5 or 5 apart. So 45,000 and 50,000 of 1,000 steps, 41,000 and 42,000 of 500 steps, 40,050 and 40,100 of 25 steps. The same in percent and indexed; none on a log scale | canvas, 28 ranges of prices and one in each other mode |
 | At the axis' ends | a price whose middle is less than 6 from the edge isn't written. Its grid line is drawn | canvas |
 | Label of the last price | from 1 right of the plot to 5 after the text, so 13 wider than the text; corners of 2 at the right; 17 high, or 31 with the countdown, which is 14 under the price | canvas |
+| Digits | all as wide as each other (`font-feature-settings: "lnum", "tnum"` on the canvas), so a label has the same width for 47,174.23 and 47,200.00 (60.04), and a bold price is 64.74 wide | canvas (2026-12-09, 02:47–03:00 UTC) |
+| A price of the axis behind a label | is always written, and the label is drawn over it, only as wide as its own text needs. The last price's label ends 75 right of the plot and covers a bold price, whose ink ends at 73. The volume's, `730`, ends at 37, and the rest of `40,000.00` shows right of it | canvas, 19 ranges of prices that moved 47,000.00 and 40,000.00 under the two labels, and a screenshot |
 | Label under the crosshair | the same, 21 high | canvas |
 | Width of the axis | 1 + 8 + the widest text + 5 + 5, made even: 80 for 60.04. Bold text counts as regular and reaches into the last 5 | canvas |
 | Volume's height | the highest column in view is 25% of the pane: 345 of the canvas' 1,382 rows | canvas |
@@ -2112,7 +2114,7 @@ tradingview.com draws its canvases at twice the size at pixel ratio 1 and lets t
 | Prices | always the symbol's decimals: 47,600.00, and 0.00000370 on PEPEUSDT | legend |
 | Change in the legend | −0.00% keeps its sign when the price changed: `−0.01 (−0.00%)`; `0.00000000 (0.00%)` when it didn't | legend |
 
-TradeCraft has all of these. The sources don't say how many decimals a symbol has, so the chart takes as many as all but a fiftieth of the last 300 bars' prices need. A symbol whose prices have more than 8, as a spread's, has them by the price's size.
+TradeCraft has all of these, but for the digits: Inter's 1 is narrower in the text. Its labels and the axis are measured with a 0 for every digit, so that they cover what tradingview.com's do. The sources don't say how many decimals a symbol has, so the chart takes as many as all but a fiftieth of the last 300 bars' prices need. A symbol whose prices have more than 8, as a spread's, has them by the price's size.
 
 ### 29.2 Time axis
 

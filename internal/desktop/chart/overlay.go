@@ -87,7 +87,7 @@ func (c *Chart) crosshairMarker(f *frame) (pt f32.Point, r float32, ok bool) {
 // the last-value and crosshair labels, with pad dp more above and below the text than the former.
 // With a countdown it has a second row, countdownRow lower, and it is the first that is centred on y.
 func (c *Chart) priceTag(gtx layout.Context, f *frame, y, pad float64, s, countdown string, bg color.NRGBA) {
-	w := c.axisTextWidth(gtx, f, zeros(s, '2'))
+	w := c.tagTextWidth(gtx, f, s)
 	size := countdownSize(countdown)
 	if countdown != "" {
 		w = max(w, c.axisTextWidth(gtx, f, size))

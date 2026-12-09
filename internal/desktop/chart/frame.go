@@ -342,7 +342,7 @@ func (c *Chart) priceAxisWidth(gtx layout.Context, f *frame) int {
 	}
 	w := 0.0
 	for _, s := range labels {
-		w = math.Max(w, c.axisTextWidth(gtx, f, zeros(s, '2')))
+		w = math.Max(w, c.tagTextWidth(gtx, f, s))
 	}
 	if w == 0 {
 		w = 34 // DefaultOptimalWidth

@@ -9,9 +9,11 @@ import (
 	"time"
 
 	"gioui.org/f32"
+	"gioui.org/font"
 	"gioui.org/io/input"
 	"gioui.org/layout"
 	"gioui.org/op"
+	"gioui.org/unit"
 
 	"tradecraft/internal/desktop/chart/scale"
 	"tradecraft/internal/series"
@@ -352,8 +354,31 @@ func TestIdleChartStopsAtTheClose(t *testing.T) {
 	}
 }
 
-// The widths of the axis at 1000 × 600 dp where they depend on measuring the digits from 2 on as 0, as Lightweight
-// Charts does. They were read from a page of the library's in 11 px text, and are here for 12 px and for
+// The last price's label covers a price of the axis behind it, also a bold one, whatever digits either has, as on
+// tradingview.com. There the label ends 5 px after the text and a bold price 4.7 after a regular one.
+func TestAPriceLabelCoversABoldPrice(t *testing.T) {
+	c := testChart()
+	for _, ratio := range []float32{1, 1.5, 2, 3} {
+		gtx := testContext()
+		gtx.Metric = unit.Metric{PxPerDp: ratio, PxPerSp: ratio}
+		f, ok := c.compute(gtx)
+		if !ok {
+			t.Fatal("no frame")
+		}
+		for _, last := range []string{"46,416.87", "47,204.62", "41,111.11", "11,111.11"} {
+			box := f.priceTagBox(100, 0, math.Ceil(c.tagTextWidth(gtx, &f, last)))
+			for _, tick := range []string{"40,000.00", "45,000.00", "44,000.00", "90,000.00", "11,000.00"} {
+				end := float64(f.plot.Max.X) + float64(f.px(textInset)) + c.metrics(gtx, tick, font.Bold).width*axisFontPx(gtx)
+				if end > float64(box.Max.X) {
+					t.Errorf("%v×: the label of %s ends at %d, the bold %s behind it at %.1f", ratio, last, box.Max.X, tick, end)
+				}
+			}
+		}
+	}
+}
+
+// The widths of the axis at 1000 × 600 dp where they depend on measuring every digit as 0, as tradingview.com's
+// are all as wide as each other (see tagTextWidth; Lightweight Charts measures the 1 as it is). They were read from a page of the library's in 11 px text, and are here for 12 px and for
 // tradingview.com's room beside the text, which is 19 where the library has about 20.
 func TestAxisWidthMeasuresEveryDigitAs0(t *testing.T) {
 	btc := func(p float64) float64 { return p }
@@ -372,8 +397,8 @@ func TestAxisWidthMeasuresEveryDigitAs0(t *testing.T) {
 	}{
 		{Columns, btc, scale.Log, false, 2, 0, 104},
 		{Columns, btc, scale.Log, false, 2, 400.37, 104},
-		{Columns, btc, scale.Log, true, 2, 0, 92},
-		{Columns, btc, scale.Log, true, 2, 400.37, 94},
+		{Columns, btc, scale.Log, true, 2, 0, 96},
+		{Columns, btc, scale.Log, true, 2, 400.37, 96},
 		{Columns, low, scale.Log, false, 2, 400.37, 96},
 		{Candles, small, scale.Log, false, 1, 400.37, 84},
 		{Candles, small, scale.Normal, false, 2, 400.37, 84},
@@ -387,7 +412,7 @@ func TestAxisWidthMeasuresEveryDigitAs0(t *testing.T) {
 		{Baseline, small, scale.Log, true, 2, 400.37, 84},
 		{Columns, small, scale.Log, false, 2, 400.37, 90},
 		{Columns, small, scale.Log, true, 2, 0, 110},
-		{Columns, small, scale.Log, true, 2, 400.37, 88},
+		{Columns, small, scale.Log, true, 2, 400.37, 90},
 		{Columns, high, scale.Log, false, 2, 400.37, 112},
 		{Columns, high, scale.Log, true, 2, 400.37, 104},
 	} {

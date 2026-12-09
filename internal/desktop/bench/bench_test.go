@@ -34,7 +34,8 @@ func fixtureChart(t *testing.T) (*chart.Chart, *kittest.Window) {
 // app's own code (cmd/tradecraft-desktop/diag.go at f33cf02) made of the chart before it moved here: 100
 // frames, a tenth of a second apart, and every tenth of them written down. A step depends on those before
 // it, so a difference in any of them shows. The numbers were written down again when the first view and the
-// price axis' width became tradingview.com's; the steps are the same.
+// price axis' width became tradingview.com's, and the bars in view once more when the axis measured every digit
+// as a 0; the steps are the same.
 func TestPanStepsAsTheDesktops(t *testing.T) {
 	type view struct {
 		spacing, right float64
@@ -56,9 +57,9 @@ func TestPanStepsAsTheDesktops(t *testing.T) {
 			{0.939063, -525.380500, 1281}, {0.939063, -137.982835, 1281},
 		}},
 		{"zoomed out", Pan{ZoomedOut: true}, []view{
-			{0.5, -2051.003280, 2405}, {0.5, -5199.288509, 2405}, {0.5, -4832.610452, 2393}, {0.5, -1488.153320, 2393},
-			{0.5, -65.554648, 2393}, {0.5, -2648.924822, 2393}, {0.5, -5453.620486, 2393}, {0.5, -4370.755921, 2393},
-			{0.5, -986.730252, 2393}, {0.5, -259.149012, 2393},
+			{0.5, -2051.003280, 2405}, {0.5, -5199.288509, 2405}, {0.5, -4832.610452, 2405}, {0.5, -1488.153320, 2405},
+			{0.5, -65.554648, 2405}, {0.5, -2648.924822, 2405}, {0.5, -5453.620486, 2389}, {0.5, -4370.755921, 2405},
+			{0.5, -986.730252, 2405}, {0.5, -259.149012, 2405},
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
