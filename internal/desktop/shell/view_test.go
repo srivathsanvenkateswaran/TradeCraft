@@ -330,8 +330,10 @@ func TestThemeSwitchKeepsTheHost(t *testing.T) {
 // Only a change of a key the view reads wakes the window; one of the paper account or the drawings doesn't.
 func TestOnlyChartKeysWakeTheWindow(t *testing.T) {
 	ts := openTestShell(t, "", &memPrefs{}, image.Pt(1280, 800), 1)
-	// The default chart's indicators are computed after the load, and their run wakes the window too.
+	// The default chart's indicators are computed after the load, and their run wakes the window too. So
+	// does the data sources' answer: the load that ended asked for it, on a goroutine of its own.
 	waitForStudies(t, ts)
+	waitForSources(t, ts)
 	drainWakes(ts)
 	patch(t, ts, "paper", `{"cash":5}`)
 	patch(t, ts, "drawings", `{"US:AAPL":[]}`)

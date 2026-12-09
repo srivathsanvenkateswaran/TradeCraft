@@ -31,7 +31,10 @@ func TestCommandsRunInAFrame(t *testing.T) {
 	ts := openTestShellWith(t, "", &memPrefs{}, image.Pt(1280, 800), 1, func(_ *fakeData, cfg *Config) {
 		cfg.OpenURL = func(url string) { opened = append(opened, url) }
 	})
-	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	// The load is followed by the default chart's indicators and by the data sources' answer, each of
+	// which wakes the window on a goroutine of its own: none of those wakes may be counted as Do's.
+	waitForStudies(t, ts)
+	waitForSources(t, ts)
 	drainWakes(ts)
 
 	done := make(chan struct{})
