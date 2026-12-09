@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Keys live in the operating system's credential store (else a 0600 file), arrive from `tradecraft keys`, environment variables, `feeds.json` or, from PR 12, Settings › Data on the host; Finnhub, Tiingo, FRED, CoinGecko Demo, SEC EDGAR and Upstox are declared providers with probes; their catalogues feed symbol search; and the server answers `/api/sources` for the Settings screen, refusing keys from any machine but the host.
+**Goal:** Keys live in the operating system's credential store (else a 0600 file), arrive from `tradecraft keys`, environment variables, `feeds.json` or, from PR 12, Settings › Data on the host; Finnhub, Tiingo, FRED, CoinGecko Demo, SEC EDGAR, Upstox, FMP and Angel One are declared providers with probes; their catalogues feed symbol search; and the server answers `/api/sources` for the Settings screen, refusing keys from any machine but the host.
 
 **Architecture:** `internal/keys` wraps `zalando/go-keyring` (one item per provider and field, service `TradeCraft <data folder id>`), falls back to `data/secrets.json`, and lets `TC_KEY_<PROVIDER>_<FIELD>` win. `providers` reads keys only through a `KeySource` set at start (the app's `*keys.Keys`), never a file of its own; `feeds.json` is read once to import. Each new provider is one file with its declaration, probe and the functions for what it serves (bars, quotes, news, calendars, fundamentals, catalogue); the panels that use them come in PR 5. Upstox's daily login runs a listener on `127.0.0.1:3790` only while a login waits, and accepts the pasted redirect address instead on a headless host.
 
@@ -56,7 +56,9 @@ func (k *Keys) Set(provider string, fields map[string]string) error
 func (k *Keys) Remove(provider string) error
 func (k *Keys) Masked(provider string) map[string]string
 func (k *Keys) Providers() []string // providers with any field set
-func EnvName(provider, field string) string // TC_KEY_FINNHUB_KEY
+// EnvName is TC_KEY_ + the provider id and the field name in upper case, nothing else changed:
+// TC_KEY_FINNHUB_KEY, TC_KEY_ALPACA_KEYID, TC_KEY_ALPACA_SECRETKEY, TC_KEY_OANDA_TOKEN, TC_KEY_UPSTOX_TOKEN.
+func EnvName(provider, field string) string
 func Mask(v string) string
 ```
 
@@ -82,15 +84,18 @@ func Mask(v string) string
 type KeySource interface{ Get(provider, field string) (string, string, bool) }
 func SetKeys(k KeySource)
 // package keys
-// ImportFeeds copies Alpaca, Polygon (as "massive") and OANDA keys from data/feeds.json into k and renames
-// the file feeds.json.imported. It does nothing when the file is absent or already imported.
+// ImportFeeds copies Alpaca's keyId, secretKey and feed, Polygon's or Massive's apiKey (as "massive", from
+// either top-level name, as feedConfig reads them) and OANDA's token and account from data/feeds.json into k.
+// feed and account are plan fields (not secret): T1's Plan reads them, so a SIP payer stays on SIP and a live
+// OANDA account on the live host. The file is renamed feeds.json.imported only after every field was stored;
+// a failure leaves it in place and in use. It does nothing when the file is absent or already imported.
 func ImportFeeds(k *Keys, dataDir string) (imported []string, err error)
 ```
 
 `tradecraft keys list` prints each provider, its backend, the masked fields and where each comes from; `tradecraft keys set <provider>` reads each field from the terminal without echo (or from stdin when not a terminal); `tradecraft keys remove <provider>`; `tradecraft keys test <provider>` runs the probe. The same as `tradecraft-cli keys …`.
 
-- [ ] **Step 1: Write the failing tests:** `TestTheEnvironmentWins`; `TestImportFeeds` (a recorded `feeds.json` with all three: the store has them, the file is renamed, a second start does nothing); `TestAFeedsFileStillWorksAfterTheImport` (a new `feeds.json` written later is read after the store); `TestKeysListIsMasked`; `TestKeysSetReadsStdin`; `TestKeysRemoveForgets` (the forget hooks ran); `TestKeysTestRunsTheProbe` (an `httptest` Finnhub answering 401: "the key was refused").
-- [ ] **Step 2: Run** `go test ./internal/keys/ ./internal/cli/ ./internal/providers/ -run 'Environment|ImportFeeds|FeedsFileStill|KeysList|KeysSet|KeysRemove|KeysTest'`. Expected: FAIL.
+- [ ] **Step 1: Write the failing tests:** `TestTheEnvironmentWins`; `TestImportFeeds` (a recorded `feeds.json` with all three: the store has them, the file is renamed, a second start does nothing); `TestImportKeepsFeedAndAccount` (`feed: "sip"` and `account: "live"` reach the declarations: SIP first, OANDA's live host); `TestImportTakesMassiveByEitherName`; `TestAPartialImportKeepsTheFile` (the store refuses the second field: the file isn't renamed and keeps serving); `TestEnvNames` (the five above); `TestAFeedsFileStillWorksAfterTheImport` (a new `feeds.json` written later is read after the store); `TestKeysListIsMasked`; `TestKeysSetReadsStdin`; `TestKeysRemoveForgets` (the forget hooks ran); `TestKeysTestRunsTheProbe` (an `httptest` Finnhub answering 401: "the key was refused").
+- [ ] **Step 2: Run** `go test ./internal/keys/ ./internal/cli/ ./internal/providers/ -run 'Environment|ImportFeeds|ImportKeeps|ImportTakes|PartialImport|EnvNames|FeedsFileStill|KeysList|KeysSet|KeysRemove|KeysTest'`. Expected: FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run** `go test ./internal/keys/... ./internal/cli/... ./internal/providers/... ./internal/server/...`. Expected: PASS.
 - [ ] **Step 5: Commit** `git commit -m "Keys: environment variables, feeds.json's import and tradecraft keys"`
@@ -214,12 +219,38 @@ Limits 40 a second, 450 a minute, 1,800 per 30 minutes (below 50, 500, 2,000), a
 
 ---
 
+### Task T75: FMP and Angel One
+
+Added after the plan's review (2026-12-09): the data design's chains name both, so they are in stage 4 (overview decision 30).
+
+**Files:**
+- Create: `internal/providers/fmp.go`, `fmp_test.go`, `angelone.go`, `angelone_test.go`, `testdata/fmp/`, `testdata/angelone/`
+- Modify: `internal/providers/candles.go` (India: Upstox → Angel One → store → Yahoo), `internal/server/routes_sources.go` (Angel One's `login` takes `{totp}`)
+
+**Interfaces:**
+- Produces: providers `fmp` (field `apiKey`, in the URL, so every FMP URL passes `Redact`; 250 calls a day and 500 MB per 30 days as budgets; personal use only) and `angelone` (fields `apiKey`, `clientCode`, `pin`; the day's session from a login with the TOTP code the user types, which is never stored; limits from the data design, not confirmed: candles 3 a second, 180 a minute, 5,000 an hour; 3 socket connections).
+
+```go
+func fmpStatements(ctx context.Context, ticker, period string) ([]market.Statement, error) // PR 5's fundamentals chain: SEC → Finnhub → FMP → Nasdaq
+func AngelOneLogin(ctx context.Context, totp string) (expires time.Time, err error)
+func angelCandles(ctx context.Context, token, tf string, limit int, end int64) ([]series.Candle, error)
+func angelQuotes(ctx context.Context, tokens []string) (map[string]Quote, error)
+```
+
+- [ ] **Step 1: Write the failing tests:** `TestFMPKeyIsRedacted`; `TestFMPStatements`; `TestFMPBudgetPerDay`; `TestAngelOneLoginTakesTheDaysCode` (the code is sent once and kept nowhere: not in the store, a log or an answer); `TestAngelOneComesAfterUpstox` (with both: Upstox; Upstox expired: Angel One; neither: Yahoo, marked); `TestAngelOneCandles`; `TestAngelOneLoginIsHostOnly`.
+- [ ] **Step 2: Run** `go test ./internal/providers/ ./internal/server/ -run 'FMP|AngelOne'`. Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** `go test ./internal/providers/... ./internal/server/...`. Expected: PASS.
+- [ ] **Step 5: Commit** `git commit -m "Providers: FMP for fundamentals and Angel One for India, with its daily TOTP login"`
+
+---
+
 ### Task T10a: The README
 
 **Files:**
 - Modify: `README.md` (the keys' part of the data sources' section; "Running a server for other machines")
 
-- [ ] **Step 1: Write** where keys are kept on each system, the macOS trade-off the data design states (any program of the same user can read them), `tradecraft keys set|list|remove|test`, the `TC_KEY_<PROVIDER>_<FIELD>` variables for servers, that `feeds.json` is imported once, and one line per new provider on what its free key adds, with its sign-up link and whether its terms are personal-use only; Upstox's redirect address to register; the SEC contact.
+- [ ] **Step 1: Write** where keys are kept on each system, the macOS trade-off the data design states (any program of the same user can read them), `tradecraft keys set|list|remove|test`, the `TC_KEY_<PROVIDER>_<FIELD>` variables for servers, that `feeds.json` is imported once, and one line per new provider on what its free key adds, with its sign-up link and whether its terms are personal-use only; Upstox's redirect address to register; Angel One's daily TOTP code; the SEC contact; that two installs on one key share its quota.
 - [ ] **Step 2: Check** `tradecraft keys list` and `tradecraft keys set finnhub` with a test key on a temp `-home`; `curl …/api/sources` shows it masked.
 - [ ] **Step 3: Commit** `git commit -m "README: keys and the new free sources"`
 

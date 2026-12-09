@@ -104,7 +104,7 @@ func tokens(line string, inComment bool) ([]token, bool)
 - Modify: `cmd/tradecraft-desktop/wiring.go` entries for the custom folder (a file of its own, `wire_custom.go`), `internal/webclient/custom.go` (list, read, save, delete over `/api/custom`)
 
 **Interfaces:**
-- Consumes: `addRailPage` (order 70, in the Pine Editor's place, P until TM1), `kit.CodeEditor`, `Data.Indicators` and `Shell.IndicatorsChanged` (stage 1b), a `Custom` interface: `List`, `Read`, `Save`, `Delete`, `Changed(fn)` (desktop: `customjs`' folder with a watcher; page: the routes and the `indicators` event).
+- Consumes: `addRailPage` (order 70, in the Pine Editor's place, P until TM1), `kit.CodeEditor`, `Data.Indicators` and `Shell.IndicatorsChanged` (stage 1b), `Config.Custom` (PR 7; desktop: `customjs`' folder with a watcher; page: the routes and the `indicators` event).
 - Produces: `type editorPage struct{ /* the file, the editor, errors */ }`.
 
 - [ ] **Step 1: Write the failing tests:** `TestTheEditorListsCustomFiles`; `TestNewFromTheTemplate` (today's browser's starting file); `TestSaveWritesTheFileOnce`; `TestAnErrorPointsAtItsLine` (the server's compile error with its line: that line marked); `TestAddToChartAfterSave`; `TestADiskChangeWithoutEditsReloads`; `TestADiskChangeWithEditsAsks`; `TestDeleteAsksFirst`; `TestKeysInTheEditorStayInTheEditor` (a letter doesn't open symbol search; ⌘S saves the file, not the layout); goldens, both themes.
@@ -121,7 +121,7 @@ func tokens(line string, inComment bool) ([]token, bool)
 - Create: `internal/desktop/shell/snapshot.go`, `snapshot_test.go`, `exportdata.go`, `exportdata_test.go`, `importbars.go`, `ptqtab.go`, `ptqtab_test.go`, `internal/desktop/clipimage/clip_darwin.go`, `clip_windows.go`, `clip_linux.go`, `clip_other.go`, `cmd/tradecraft-web/snapshot.go`, `internal/desktop/icons/src/camera.svg`, `golden_cases_tools_test.go`, `exit_tools_test.go`
 
 **Interfaces:**
-- Consumes: `addHeaderItem` (Take a snapshot, section 2's place), `addBinding` (⌥⌘S; Copy chart image's key from [V4]), `addMenuRow` (`MenuLayouts` "Export chart data…"; `MenuMain` "Import bars (CSV)…"), `addBottomTab` ("ptq", "PTQ", opened from its main-menu row), `PTQData`, `Config.Files`, the CSV options of today's export dialog, `POST /api/import/bars` (page) or `imports` (desktop).
+- Consumes: `addHeaderItem` (Take a snapshot, section 2's place), `addBinding` (⌥⌘S; Copy chart image's key from [V4]), `addMenuRow` (`MenuLayouts` "Export chart data…"; `MenuMain` "Import bars (CSV)…"), `addBottomTab` ("ptq", "PTQ", opened from its main-menu row), `PTQData`, `Config.Files`, the CSV options of today's export dialog, `Config.Imports.Bars` (PR 7).
 - Produces: `func (s *Shell) snapshot() (image.Image, error)`, `type exportData struct{ /* dialog */ }`, `func (s *Shell) importBars()`, `type ptqTab struct{}`.
 
 - [ ] **Step 1: Read** [A4]'s snapshot menu and Export chart data rows.

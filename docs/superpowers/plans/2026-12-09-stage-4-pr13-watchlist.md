@@ -14,7 +14,8 @@
 
 The overview's apply. For this PR:
 
-- Branch `app/stage-4-13-watchlist`, cut from `main` once PR 12 has merged (track C; PR 5 has merged before PR 7).
+- Branch `app/stage-4-13-watchlist`, cut from `main` once PR 12 has merged (track C).
+- **Sections are skipped wherever symbols are read:** the Go side through `state.Symbols` (PR 6: alerts, the hub's subscriptions, the filler, the CLI); the shell's quotes and `Data.Resolve` calls through it too.
 - **Today's browser version keeps working on the lists:** it skips `###` entries (a one-line patch in `web/js/watchlist.js` and the quotes it asks for) and keeps `watchlistFlags`, which it doesn't know.
 - A flag, a section, a move between sections, an import: one `State.Update` each.
 - The details pane asks nothing while it is collapsed or the page isn't shown.

@@ -94,11 +94,11 @@ func NewFiller(s *Store, sources []BackgroundSource) *Filler
 // Want queues symbol for filling; reason is "chart", "watchlist", "screener" or "backtest".
 func (f *Filler) Want(symbol, reason string)
 func (f *Filler) Progress() []FillProgress // {Symbol, Source, From, To, Done float64} for "Loading 2019 to 2021 from Alpaca, 40%"
-// Vision fetches one month of Binance klines from data.binance.vision into the store.
+// Vision fetches one month of Binance klines from data.binance.vision into the store, under source "binance-vision".
 func Vision(ctx context.Context, s *Store, symbol, interval string, month time.Time) error
 ```
 
-- [ ] **Step 1: Write the failing tests:** `TestWantedSymbolsAreFilled` (an `httptest` Tiingo: AAPL's 30 years of daily bars land under `tiingo`); `TestFillStopsAtTheBudget` (Tiingo's 50 an hour: the 51st waits for the hour); `TestFillNeverDelaysAChart` (a chart load while filling goes first); `TestVisionMonth` (a recorded zip: the month's 1m bars in the store, checksum file checked); `TestVisionOnlyForTheHost` (a request through a paired session doesn't trigger Vision: data design §4.3); `TestASplitInvalidatesTheSymbol` (a split in Tiingo's answer: the symbol's months forgotten and fetched again); `TestRemovingAKeyForgetsItsBars` (DELETE `/api/sources/tiingo`: `data/cache/bars/tiingo` is gone); `TestProgressIsReported`.
+- [ ] **Step 1: Write the failing tests:** `TestWantedSymbolsAreFilled` (an `httptest` Tiingo: AAPL's 30 years of daily bars land under `tiingo`); `TestFillStopsAtTheBudget` (Tiingo's 50 an hour: the 51st waits for the hour); `TestFillNeverDelaysAChart` (a chart load while filling goes first); `TestVisionMonth` (a recorded zip: the month's 1m bars in the store, checksum file checked); `TestVisionBarsAreStoredApart` (under `binance-vision`, never under `binance`, and read by the crypto chain after the store's own `binance` months; overview decision 35: the data design warns while browsers are paired, it doesn't block); `TestASplitInvalidatesTheSymbol` (a split in Tiingo's answer: the symbol's months forgotten and fetched again); `TestRemovingAKeyForgetsItsBars` (DELETE `/api/sources/tiingo`: `data/cache/bars/tiingo` is gone); `TestProgressIsReported`.
 - [ ] **Step 2: Run** `go test ./internal/barstore/ ./internal/server/ -run 'WantedSymbols|FillStops|FillNever|Vision|SplitInvalidates|ForgetsItsBars|Progress'`. Expected: FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run** `go test -race ./internal/barstore/... ./internal/providers/... ./internal/server/...`. Expected: PASS.

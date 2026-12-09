@@ -14,7 +14,7 @@
 
 The overview's apply. For this PR:
 
-- Branch `app/stage-4-1-registry`, cut from `main` now. It touches `internal/providers` (new files, and the chain-building lines of `candles.go`, `quotes.go`, `screener.go`, `search.go`), `internal/httpx/httpx.go` (one hook), `internal/series` (a new file and one field), `internal/cli/backend.go` and a new `local.go`. It leaves `deriv.go`'s dial to stage 3's PR 2.
+- Branch `app/stage-4-1-registry`, cut from `main` once stage 3's PR 2 has merged: both change `internal/httpx/httpx.go` (its proxy atomic; this PR's redactor and the limiter's hooks in `Do`). It touches `internal/providers` (new files, and the chain-building lines of `candles.go`, `quotes.go`, `screener.go`, `search.go`), `internal/httpx/httpx.go` (one hook), `internal/series` (a new file and one field), `internal/cli/backend.go` and a new `local.go`. It leaves `deriv.go`'s dial to stage 3's PR 2.
 - **Byte for byte as before:** every existing test of `internal/providers`, `internal/server`, `internal/alerts` and `internal/cli` passes unchanged; for a given symbol, the sources asked and their order are today's (`TestChainsAreTodays`).
 - `Chart.Provider` and `Chart.Notes` keep their values; `Freshness` is added beside them and omitted from JSON when zero, so today's browser version sees the same body.
 - No key, no user name and no machine id in any header but the provider's own (`Declaration.Headers`).
@@ -75,6 +75,7 @@ type Limit struct {
 	PerKey bool // counted per key, not per IP
 	Weight bool // Binance: counted in request weight
 	Budget bool // kept across restarts in usage.json (a day's or a month's)
+	Bytes  bool // N counts bytes received, not requests (Tiingo's 1 GB, FMP's 500 MB a month)
 }
 type Terms struct{ PersonalOnly, DeleteOnRemoval bool; Attribution string }
 type KeyField struct{ Name, Label string; Secret bool }
@@ -184,8 +185,8 @@ func (u *Usage) Count(source string, window time.Duration, now time.Time) int
 func (u *Usage) Flush() error // at most once a second; at Close
 ```
 
-- [ ] **Step 1: Write the failing tests** (a fake clock throughout): `TestABucketSpacesRequests` (Coinbase at 8 a second: the ninth waits 125 ms); `TestBinanceCountsWeight` (a 20-weight request takes 20; the header's used weight corrects the count); `TestAChartNeverWaitsBehindBackfill` (a source with one token left: a backfill and a chart ask, the chart goes, the backfill gets `ErrBusy`); `TestPrioritiesQueueInOrder` (alerts, watchlist and live wait for one source; tokens go live, watchlist, alerts); `TestRetryAfterRestsTheSource` (`Retry-After: 30`: `Resting` lists it until 30 s later, the chain's next source answers); `TestA418RestsBinance`; `TestYahooRestsTenMinutes` (today's rule, now a `Rest`); `TestUsageSurvivesARestart` (Tiingo 37 today, reopened: 37); `TestACorruptUsageFileIsKept`; `TestBudgetsRefuseOverTheDay` (Tiingo's 1,000 a day: the next is refused with a message naming the time it resets); `TestHealthListsRests`.
-- [ ] **Step 2: Run** `go test ./internal/providers/ ./internal/server/ -run 'Bucket|CountsWeight|NeverWaits|PrioritiesQueue|RetryAfter|418|RestsTen|Usage|Budgets|HealthLists'`. Expected: FAIL.
+- [ ] **Step 1: Write the failing tests** (a fake clock throughout): `TestABucketSpacesRequests` (Coinbase at 8 a second: the ninth waits 125 ms); `TestBinanceCountsWeight` (a 20-weight request takes 20; the header's used weight corrects the count); `TestAChartNeverWaitsBehindBackfill` (a source with one token left: a backfill and a chart ask, the chart goes, the backfill gets `ErrBusy`); `TestPrioritiesQueueInOrder` (alerts, watchlist and live wait for one source; tokens go live, watchlist, alerts); `TestRetryAfterRestsTheSource` (`Retry-After: 30`: `Resting` lists it until 30 s later, the chain's next source answers); `TestA418RestsBinance`; `TestYahooRestsTenMinutes` (today's rule, now a `Rest`); `TestUsageSurvivesARestart` (Tiingo 37 today, reopened: 37); `TestACorruptUsageFileIsKept`; `TestBudgetsRefuseOverTheDay` (Tiingo's 1,000 a day: the next is refused with a message naming the time it resets); `TestByteBudgetsCountBodies` (Tiingo's month counts each answer's bytes); `TestHealthListsRests`.
+- [ ] **Step 2: Run** `go test ./internal/providers/ ./internal/server/ -run 'Bucket|CountsWeight|NeverWaits|PrioritiesQueue|RetryAfter|418|RestsTen|Usage|Budgets|ByteBudgets|HealthLists'`. Expected: FAIL.
 - [ ] **Step 3: Implement;** the server opens `usage.json` in the data folder when it starts and closes it on stop.
 - [ ] **Step 4: Run** `go test ./internal/providers/... ./internal/httpx/... ./internal/server/...` and `go test -race` on the same. Expected: PASS.
 - [ ] **Step 5: Commit** `git commit -m "Providers: one limiter per source, by priority, with budgets kept in usage.json and rests shown in health"`

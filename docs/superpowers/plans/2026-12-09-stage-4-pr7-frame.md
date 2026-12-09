@@ -14,9 +14,10 @@
 
 The overview's apply. For this PR:
 
-- Branch `app/stage-4-7-frame`, cut from `main` once stages 2 and 3 and PRs 1 and 2 have merged.
+- Branch `app/stage-4-7-frame`, cut from `main` once stages 2 and 3 and PR 6 have merged: its interfaces carry `market` (PR 5) and `paper` (PR 6) types, and T26 adds `market.PairedBrowser` to PR 5's package.
 - **Nothing visible changes** but what a test below names: every existing golden image is the same, byte for byte. A rail button is shown only once its page has content (unbuilt tools aren't shown); the registries hold entries without showing them until a track registers a page.
-- `internal/desktop/notify`, `internal/desktop/sounds` and the binaries' wiring files are never imported by the shell; the shell sees only `Notifier`.
+- `internal/desktop/notify`, `internal/desktop/sounds` and the binaries' wiring files are never imported by the shell; the shell sees only `Notifier`, for its sound list and the dialogs' preview.
+- **One notification per event, at process level** (overview decision 9): the desktop process notifies and plays the sound from the engines' events, whether or not a window is open; shells show toasts only.
 - An open panel that updates rebuilds no chart body (`TestAPanelUpdateRebuildsNoChart`).
 
 ## Review Focus
@@ -76,7 +77,7 @@ The bottom panel (P until TM1/TM2): a strip of tabs 38 high in the bottom bar's 
 **Files:**
 - Create: `internal/desktop/shell/registry.go`, `registry_test.go`, `data_stage4.go`, `fakes_stage4_test.go`, `cmd/tradecraft-desktop/wiring.go`, `wiring_test.go`, `files.go`, `files_test.go`, `cmd/tradecraft-web/wiring.go`, `files.go`
 - Modify (also): `go.mod`, `go.sum` (`gioui.org/x`, for `explorer`)
-- Modify: `internal/desktop/shell/shell.go` (`Config` fields), `studies.go` (a study whose id has a registered prefix goes to its kind), the chart menu's file of stage 2 (`drawmenu.go` or where the chart pane's menu is built), the price scale's, the legend's, the watchlist's two menus, `mainmenu.go`, stage 3's Manage layouts menu, `settings.go` (sections from the registry), `picker.go` (the left column from the registry), `cmd/tradecraft-desktop/run.go` and `cmd/tradecraft-web/main.go` (run the wiring table)
+- Modify: `internal/desktop/shell/shell.go` (`Config` fields), stage 3's `replay.go` (its step calls the hooks), `studies.go` (a study whose id has a registered prefix goes to its kind), the chart menu's file of stage 2 (`drawmenu.go` or where the chart pane's menu is built), the price scale's, the legend's, the watchlist's two menus, `mainmenu.go`, stage 3's Manage layouts menu, `settings.go` (sections from the registry), `picker.go` (the left column from the registry), `cmd/tradecraft-desktop/run.go` and `cmd/tradecraft-web/main.go` (run the wiring table)
 
 **Interfaces:**
 - Consumes: `market.Source` (PR 5), `paper` types (PR 6).
@@ -115,6 +116,8 @@ Market   market.Source
 Sources  SourcesData
 PTQ      PTQData
 Files    Files
+Custom   Custom  // the custom indicators' files (PR 11's editor)
+Imports  Imports // CSV bars and signals (PRs 10 and 11)
 Notifier Notifier
 OpenPage func(addr string) // nil: the shell opens pages itself in the web version's router
 OpenURL  func(url string)  // an http(s) page in the system's browser (open, xdg-open, rundll32) or a new browser tab
@@ -153,6 +156,19 @@ type Files interface {
 	Open(ctx context.Context, exts []string) (name string, data []byte, err error)
 	Save(ctx context.Context, name string, data []byte) (where string, err error)
 }
+type Custom interface {
+	List(ctx context.Context) ([]string, error)
+	Read(ctx context.Context, name string) (string, error)
+	Save(ctx context.Context, name, code string) error // the compile error, with its line, as today's /api/custom answers
+	Delete(ctx context.Context, name string) error
+	Changed(fn func(name string)) (stop func())
+}
+type Imports interface {
+	Bars(ctx context.Context, name string, csv []byte) (symbol string, err error)        // /api/import/bars
+	Signal(ctx context.Context, name string, csv []byte) (rules json.RawMessage, err error) // /api/import/signal
+}
+// addReplayStepHook runs fn on every replay step of a slot, after the cut moved (replay trading, strategies).
+func addReplayStepHook(fn func(s *Shell, sl *slot, bar series.Candle))
 type PTQData interface {
 	Status(ctx context.Context) (json.RawMessage, error)
 	Overview(ctx context.Context) (json.RawMessage, error)
@@ -167,8 +183,8 @@ func addWiring(f func(c *shell.Config, a *app)) // a file per feature appends
 
 `market.PairedBrowser` is added to `internal/market` here (`{ID, Name, LastSeen}`). A nil field is a feature the binary doesn't wire: its rail page, menu rows and Settings section aren't shown.
 
-- [ ] **Step 1: Write the failing tests:** `TestMenuRowsInTheirOrder` (two rows registered out of order sit in order, with the line between groups); `TestARowCanHideItself`; `TestRegistriesRefuseDuplicates`; `TestSettingsSectionsAfterTheMeasuredOnes`; `TestPickerSourcesInOrder` (Technicals, My scripts, then a test source); `TestAStudyKindRunsItsStudies` (a `test:` study goes to its kind, never to `Data.Compute`; an unregistered prefix stays an unknown indicator, kept); `TestANilFeatureShowsNothing` (`Config.Alerts` nil: no Alerts rail button, no Alert header item); `cmd/tradecraft-desktop`: `TestWiringRunsEveryEntry`, `TestSaveGoesToDownloads` (a temp home: the file there, its name made unique as `name (1).csv`); every existing menu, Settings and picker test unchanged.
-- [ ] **Step 2: Run** `go test ./internal/desktop/shell/ ./cmd/tradecraft-desktop/ -run 'MenuRows|RowCanHide|RefuseDuplicates|SettingsSections|PickerSources|StudyKind|NilFeature|WiringRuns|SaveGoesTo'`. Expected: FAIL.
+- [ ] **Step 1: Write the failing tests:** `TestMenuRowsInTheirOrder` (two rows registered out of order sit in order, with the line between groups); `TestARowCanHideItself`; `TestRegistriesRefuseDuplicates`; `TestSettingsSectionsAfterTheMeasuredOnes`; `TestPickerSourcesInOrder` (Technicals, My scripts, then a test source); `TestAStudyKindRunsItsStudies` (a `test:` study goes to its kind, never to `Data.Compute`; an unregistered prefix stays an unknown indicator, kept); `TestReplayStepHooksRun` (two hooks, each called once per step with the bar at the cut); `TestANilFeatureShowsNothing` (`Config.Alerts` nil: no Alerts rail button, no Alert header item); `cmd/tradecraft-desktop`: `TestWiringRunsEveryEntry`, `TestSaveGoesToDownloads` (a temp home: the file there, its name made unique as `name (1).csv`); every existing menu, Settings and picker test unchanged.
+- [ ] **Step 2: Run** `go test ./internal/desktop/shell/ ./cmd/tradecraft-desktop/ -run 'MenuRows|RowCanHide|RefuseDuplicates|SettingsSections|PickerSources|StudyKind|ReplayStepHooks|NilFeature|WiringRuns|SaveGoesTo'`. Expected: FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run** `go test ./internal/desktop/shell/... ./cmd/tradecraft-desktop/...`, `GOOS=js GOARCH=wasm go build ./cmd/tradecraft-web/`, `build/wasm-imports.sh` and the golden job. Expected: PASS, no golden changed.
 - [ ] **Step 5: Commit** `git commit -m "Shell: registries for menus, Settings sections and the Indicators dialog, and stage 4's data interfaces"`
@@ -273,7 +289,7 @@ This task draws price lines (PRs 8 and 9) and trade marks (PR 9's executions, PR
 ### Task T29: Notifications and sounds
 
 **Files:**
-- Create: `internal/desktop/shell/notifier.go`, `notifier_test.go`, `internal/desktop/sounds/gen/main.go`, `sounds.go`, `sounds_gen.go`, `sounds_test.go`, `play_darwin.go`, `play_linux.go`, `play_windows.go`, `play_other.go`, `internal/desktop/notify/notify.go`, `notify_darwin.go`, `notify_linux.go`, `notify_other.go`, `notify_test.go`, `cmd/tradecraft-web/notify.go`, `cmd/tradecraft-desktop/wire_notify.go`
+- Create: `internal/desktop/shell/notifier.go`, `notifier_test.go`, `cmd/tradecraft-desktop/notify_events.go`, `notify_events_test.go`, `internal/desktop/sounds/gen/main.go`, `sounds.go`, `sounds_gen.go`, `sounds_test.go`, `play_darwin.go`, `play_linux.go`, `play_windows.go`, `play_other.go`, `internal/desktop/notify/notify.go`, `notify_darwin.go`, `notify_linux.go`, `notify_other.go`, `notify_test.go`, `cmd/tradecraft-web/notify.go`, `cmd/tradecraft-desktop/wire_notify.go`
 - Modify: `go.mod` (`godbus` direct)
 
 **Interfaces:**
@@ -282,11 +298,20 @@ This task draws price lines (PRs 8 and 9) and trade marks (PR 9's executions, PR
 ```go
 // package shell
 type Notification struct{ Title, Body string; Sound string; SoundSecs float64; Volume float64 /* 0..1 */; OS bool }
+// Notifier is what the shell asks of its surface: the sound list and a preview in the dialogs. Notifying
+// about an event isn't the shell's: the desktop process does it once (notifyEvents below), and the page does
+// it only when its host doesn't (/api/health's "notifies").
 type Notifier interface {
-	Notify(n Notification) // the OS notification when n.OS, and the sound; the toast is the shell's own
+	Preview(n Notification)
 	StopSound()
 	Sounds() []string // the names, in order
 }
+
+// package main (cmd/tradecraft-desktop)
+// notifyEvents sends the OS notification and plays the sound for each alert fire and paper execution once,
+// by event id, from alerts.OnFire and the paper engine, with or without a window. /api/health gets
+// "notifies": true while it runs.
+func notifyEvents(m *alerts.Manager, e *engine.Engine, d *notify.Desktop, settings func() state.AlertSettings) (stop func())
 
 // package sounds
 var Names = []string{ /* our own, a dozen: "Bell", "Chime", "Pulse", … */ }
@@ -298,10 +323,10 @@ type Desktop struct{ /* sounds, the OS notifier */ }
 func New() *Desktop // macOS osascript, Linux org.freedesktop.Notifications, Windows: sound only until stage 5
 ```
 
-The generator writes `sounds_gen.go` with the tone and envelope tables only (a few hundred bytes a sound), not WAV bytes; `WAV` renders at 22,050 Hz, 16-bit mono. The page's notifier uses Web Audio from the same tables (rendered in Go, played by `AudioBufferSourceNode`) and the Notification API, asking permission on the first alert that wants it.
+The generator writes `sounds_gen.go` with the tone and envelope tables only (a few hundred bytes a sound), not WAV bytes; `WAV` renders at 22,050 Hz, 16-bit mono. The page's notifier uses Web Audio from the same tables (rendered in Go, played by `AudioBufferSourceNode`) and the Notification API, asking permission on the first alert that wants it, and notifies about an event only when its host says `notifies` is false (a headless server) or the page is on another machine. With no window open, the desktop process goes on running on macOS (stage 3); on Windows and Linux it does what TM3 finds TradingView Desktop does when its last window closes (P: stage 3's rule, it quits).
 
-- [ ] **Step 1: Write the failing tests:** `TestEverySoundRenders` (a valid RIFF header, the length for 2 s, no sample beyond the volume's peak); `TestVolumeScales` (volume 0.5: peak halves); `TestANewSoundReplacesTheOld` (a fake player: the first's `stop` called); `TestNotifyOnMac` (the `osascript` command built, the body escaped: quotes and backslashes); `TestNotifyOnLinux` (a fake D-Bus: `Notify` with app name "TradeCraft", summary and body); `TestNoOSNotificationOnWindowsYet` (no error, sound only); `TestThePageWaitsForAGesture` (a sound before a click is queued, one toast says sound starts after a click (our words)); `TestTheShellsNotifierIsOptional` (`Config.Notifier` nil: toasts only).
-- [ ] **Step 2: Run** `go test ./internal/desktop/sounds/ ./internal/desktop/notify/ ./internal/desktop/shell/ ./cmd/tradecraft-web/ -run 'SoundRenders|VolumeScales|ReplacesTheOld|NotifyOn|NoOSNotification|WaitsForAGesture|NotifierIsOptional'`. Expected: FAIL.
+- [ ] **Step 1: Write the failing tests:** `TestEverySoundRenders` (a valid RIFF header, the length for 2 s, no sample beyond the volume's peak); `TestVolumeScales` (volume 0.5: peak halves); `TestANewSoundReplacesTheOld` (a fake player: the first's `stop` called); `TestNotifyOnMac` (the `osascript` command built, the body escaped: quotes and backslashes); `TestNotifyOnLinux` (a fake D-Bus: `Notify` with app name "TradeCraft", summary and body); `TestNoOSNotificationOnWindowsYet` (no error, sound only); `TestThePageWaitsForAGesture` (a sound before a click is queued, one toast says sound starts after a click (our words)); `TestTheShellsNotifierIsOptional` (`Config.Notifier` nil: toasts only); `cmd/tradecraft-desktop`: `TestOneOSNotificationPerFireWithThreeWindows` (three shells open, one fire: one `Notify`, one sound), `TestNotifiesWithNoWindow` (no shell: a fire still notifies), `TestAnEventIdIsNotifiedOnce` (the same event delivered twice); `cmd/tradecraft-web`: `TestThePageLeavesItToTheDesktop` (`notifies` true and the page on the host: no browser notification, no sound).
+- [ ] **Step 2: Run** `go test ./internal/desktop/sounds/ ./internal/desktop/notify/ ./internal/desktop/shell/ ./cmd/tradecraft-web/ -run 'SoundRenders|VolumeScales|ReplacesTheOld|NotifyOn|NoOSNotification|WaitsForAGesture|NotifierIsOptional|PerFireWithThree|NotifiesWithNoWindow|NotifiedOnce|LeavesItToTheDesktop'` and the same under `./cmd/tradecraft-desktop/`. Expected: FAIL.
 - [ ] **Step 3: Implement;** `go generate ./internal/desktop/sounds`.
 - [ ] **Step 4: Run** the packages, `GOOS=windows go vet ./internal/desktop/sounds/ ./internal/desktop/notify/`, the wasm build and `build/wasm-imports.sh`. Expected: PASS.
 - [ ] **Step 5: Check** by hand on the Mac: each sound plays at three volumes; an OS notification appears in Notification Centre.
@@ -313,7 +338,7 @@ The generator writes `sounds_gen.go` with the tone and envelope tables only (a f
 
 **Files:**
 - Create: `internal/state/stage4.go`, `stage4_test.go`, `testdata/stage4.json`, `internal/desktop/pages/missing.go`, `missing_test.go`, `internal/desktop/shell/missing.go`
-- Modify: `internal/state/state.go` (the fields), `internal/state/store.go` (refuse a `paper` write whose origin isn't `"paper"`, as T24's route does), `docs/superpowers/specs/2026-12-06-native-desktop-design.md`'s state section (the keys)
+- Modify: `internal/state/state.go` (the fields), `internal/state/store.go` (refuse a `paper` write whose origin isn't `"paper"` and whose bytes differ from the stored `paper`, as T24's route does), `docs/superpowers/specs/2026-12-06-native-desktop-design.md`'s state section (the keys)
 
 **Interfaces:**
 - Produces:
@@ -336,8 +361,8 @@ func MissingView(gtx layout.Context, th *kit.Theme, m market.Missing, settings f
 func (s *Shell) missingView(gtx layout.Context, m market.Missing) layout.Dimensions // pages.MissingView opening Settings › Data
 ```
 
-- [ ] **Step 1: Write the failing tests:** `TestStage4KeysRoundTrip` (`testdata/stage4.json` read and written semantically equal, unknown fields kept at every level); `TestAbsentStaysAbsent`; `TestAPaperWriteFromAnotherOriginIsRefused`; `TestTheMissingViewNamesTheKey` (a golden, both themes; a click on the link opens Settings at Data with the provider's row scrolled to).
-- [ ] **Step 2: Run** `go test ./internal/state/ ./internal/desktop/shell/ -run 'Stage4Keys|AbsentStays|PaperWrite|MissingView'`. Expected: FAIL.
+- [ ] **Step 1: Write the failing tests:** `TestStage4KeysRoundTrip` (`testdata/stage4.json` read and written semantically equal, unknown fields kept at every level); `TestAbsentStaysAbsent`; `TestAPaperWriteFromAnotherOriginIsRefused`; `TestAnUnchangedPaperFromTheDesktopPasses`; `TestTheMissingViewNamesTheKey` (a golden, both themes; a click on the link opens Settings at Data with the provider's row scrolled to).
+- [ ] **Step 2: Run** `go test ./internal/state/ ./internal/desktop/shell/ -run 'Stage4Keys|AbsentStays|PaperWrite|UnchangedPaper|MissingView'`. Expected: FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run** `go test ./internal/state/... ./internal/desktop/shell/...` and the round-trip tests of stage 1b. Expected: PASS.
 - [ ] **Step 5: Commit** `git commit -m "State: stage 4's keys typed; the shell's missing-data view"`

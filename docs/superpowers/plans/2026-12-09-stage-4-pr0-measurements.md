@@ -76,6 +76,7 @@ Where: `https://www.tradingview.com/chart/` in the owner's Chrome, signed in, on
 | A firing alert: the toast's place, size, content, buttons, how long it stays, how several stack; the sound; the browser notification if asked | CSS, beh | T35 |
 | The alert line on the chart: style, colour, the price scale's label, drag to change the price, the bell | CSS, canvas, beh | T35 |
 | The Trade button: Paper Trading's connect steps, the Trading panel's place and height, its head, the account summary's fields, tabs (Positions, Orders, History, Account history, Journal) and their columns, a row's buttons; resetting the account and its dialog | CSS, beh | T36 |
+| Paper Trading's Commission Settings: where, its kinds (percent, fixed per order, per contract) and default | CSS, beh | T36 |
 | The order ticket: place, size, tabs (Market, Limit, Stop, Stop Limit), quantity units, Take profit and Stop loss in price, ticks, money and %, the order info lines, the buy and sell buttons; One-click trading | CSS, beh | T37 |
 | On the chart: Buy and Sell buttons in the status line; a position line and an order line (labels, colours, the close ×, drag); "Create limit order" on a Long position tool; the chart menu's trading rows | CSS, canvas, beh | T38 |
 | Replay Trading: its tab, account, what Jump to real-time does to it | CSS, beh | T40 |
@@ -106,6 +107,7 @@ Where: TradingView Desktop on the owner's Mac, through Computer Use, which may o
 | Opening the screener, a heatmap, News Flow and a symbol's financials: a new tab or the same one, the tab's title and icon, what a symbol click on the page does to the chart tabs | px, beh | T27, T61 to T65 |
 | A firing alert with the app in front and behind: the OS notification's title and text, the sound, a click on it | px, beh | T29, T35 |
 | The app's own settings for notifications and sounds, if any | px, beh | T29 |
+| Closing the last window: on the Mac (the app stays, alerts still notify?), and on Windows and Linux if the owner has such a machine with TradingView Desktop (quit, or keep running in the tray); else TradingView's help pages, marked (help) | beh | T29, T35, T73 |
 
 - [ ] **Step 3: Write** section [D4].
 - [ ] **Step 4: Commit** `git commit -m "Measurements for stage 4: TradingView Desktop's pages in tabs and notifications"`
@@ -122,7 +124,7 @@ Where: TradingView Desktop on the owner's Mac, through Computer Use, which may o
 
 | Row | Feeds |
 |---|---|
-| Alerts on a watchlist: the dialog's form, what fires per symbol | T31, T32 |
+| Alerts on a watchlist: the dialog's form, what fires per symbol, whether "Add condition" is offered there, and how many watchlist alerts Ultimate allows | T31, T32 |
 | How many alerts Ultimate allows, of which kinds; expiry on Ultimate (open-ended or not) | T21, T22 |
 | Alerts on financial figures: the condition's form | T32 |
 | Several strategies on one chart: how the tester picks one | T43 |
@@ -139,7 +141,7 @@ Where: TradingView Desktop on the owner's Mac, through Computer Use, which may o
 - Modify: `docs/data-sources.md` (a section "Delays measured")
 
 **Interfaces:**
-- Consumes: today's `providers` functions for Yahoo (`yahooCandles` through `GetCandles` on `NASDAQ:AAPL`-style ids) and Nasdaq quotes, Alpaca's IEX latest trade (`/v2/stocks/{sym}/trades/latest`), Upstox's LTP quote; keys from `TC_KEY_ALPACA_KEY_ID`, `TC_KEY_ALPACA_SECRET`, `TC_KEY_UPSTOX_TOKEN` or `data/feeds.json`.
+- Consumes: today's `providers` functions for Yahoo (`yahooCandles` through `GetCandles` on `NASDAQ:AAPL`-style ids) and Nasdaq quotes, Alpaca's IEX latest trade (`/v2/stocks/{sym}/trades/latest`), Upstox's LTP quote; keys from `TC_KEY_ALPACA_KEYID`, `TC_KEY_ALPACA_SECRETKEY`, `TC_KEY_UPSTOX_TOKEN` (the names T6's `EnvName` gives) or `data/feeds.json`.
 - Produces: a command, `go run ./build/delaycheck -market us|nse -for 30m -every 20s -symbols AAPL,MSFT,...`, that samples each source's latest bar or trade time and price beside the official source's and prints per source: samples, median, 90th percentile and largest lag in seconds, and how often the price differed beyond one tick; and `-reach`, which only asks each keyless source once and prints the status code and whether bars came back.
 
 ```go

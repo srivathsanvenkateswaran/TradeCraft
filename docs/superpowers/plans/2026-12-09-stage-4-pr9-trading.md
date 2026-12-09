@@ -39,8 +39,8 @@ The overview's apply. For this PR:
 - Produces: `type tradingPanel struct{ /* tabs, tables, the account */ }`, `func (s *Shell) account() paper.Account`.
 
 - [ ] **Step 1: Read** [A4]'s rows for the button, Paper Trading's connect, the panel's head, account summary and tabs into the test's table.
-- [ ] **Step 2: Write the failing tests:** `TestTheTradeButton` (section 2's box and outline, its place at 1280; P: "Trade"); `TestTradeOpensThePanel` (the bottom panel on its tab; Paper Trading connected at once, TradeCraft having no other broker, P); `TestTheAccountSummary` (balance, equity, realized and unrealized P&L, from a fixture account with two positions); `TestThePositionsTab` (columns per [A4]; a row's close button is one `Close`); `TestTheOrdersTab` (a row's cancel is one `Cancel`; modify opens the ticket); `TestTheHistoryTab` (a delayed fill says delayed; one after a gap says so); `TestResetAsksFirst` (a dialog with the starting balance, 100,000 (P); one `Reset`); `TestAPositionOffTheChartsIsListed`; `TestAnotherSurfacesChangeShows`; `webclient`: `TestTradingOverHTTP`, `TestThePaperEventUpdates`.
-- [ ] **Step 3: Run** `go test ./internal/desktop/shell/ ./internal/webclient/ -run 'TradeButton|TradeOpens|AccountSummary|PositionsTab|OrdersTab|HistoryTab|ResetAsks|PositionOffTheCharts|AnotherSurfaces|TradingOverHTTP|PaperEventUpdates'`. Expected: FAIL.
+- [ ] **Step 2: Write the failing tests:** `TestTheTradeButton` (section 2's box and outline, its place at 1280; P: "Trade"); `TestTradeOpensThePanel` (the bottom panel on its tab; Paper Trading connected at once, TradeCraft having no other broker, P); `TestTheAccountSummary` (balance, equity, realized and unrealized P&L, from a fixture account with two positions); `TestThePositionsTab` (columns per [A4]; a row's close button is one `Close`); `TestTheOrdersTab` (a row's cancel is one `Cancel`; modify opens the ticket); `TestTheHistoryTab` (a delayed fill says delayed; one after a gap says so); `TestResetAsksFirst` (a dialog with the starting balance, 100,000 (P); one `Reset`); `TestCommissionSettings` (TradingView's dialog per [A4]: off by default, percent, fixed per order, per contract; an account from today's browser shows its `feePct` as a percent); `TestAPositionOffTheChartsIsListed`; `TestAnotherSurfacesChangeShows`; `webclient`: `TestTradingOverHTTP`, `TestThePaperEventUpdates`.
+- [ ] **Step 3: Run** `go test ./internal/desktop/shell/ ./internal/webclient/ -run 'TradeButton|TradeOpens|AccountSummary|PositionsTab|OrdersTab|HistoryTab|ResetAsks|CommissionSettings|PositionOffTheCharts|AnotherSurfaces|TradingOverHTTP|PaperEventUpdates'`. Expected: FAIL.
 - [ ] **Step 4: Implement;** `go generate ./internal/desktop/icons`.
 - [ ] **Step 5: Run** the packages and `build/wasm-imports.sh`. Expected: PASS.
 - [ ] **Step 6: Commit** `git commit -m "Trading: the Trade button and the Trading panel on the paper account"`
@@ -57,8 +57,8 @@ The overview's apply. For this PR:
 - Produces: `type orderTicket struct{ /* side, type, qty, prices, brackets */ }`, `func (s *Shell) openTicket(symbol string, side paper.Side, typ paper.OrderType, price float64, modify string)`.
 
 - [ ] **Step 1: Read** [A4]'s ticket rows into the test's table (P: a side panel 300 wide at the right of the chart, as TradingView's).
-- [ ] **Step 2: Write the failing tests:** `TestTheTicketsTabs` (Market, Limit, Stop, Stop Limit, or [A4]'s); `TestMarketShowsTheLastPrice`; `TestLimitTakesItsPrice`; `TestStopLimitTakesBoth`; `TestBracketsInPriceTicksMoneyAndPercent` (each converted to the price sent: a long at 100 with a stop 2% away sends 98); `TestTheOrderInfoLines` (the value, the commission, per [A4]); `TestBuyIsOnePlace`; `TestAModifySendsModify`; `TestARejectionShowsTheEnginesMessage`; goldens: the ticket for a limit buy with brackets, both themes.
-- [ ] **Step 3: Run** `go test ./internal/desktop/shell/ -run 'TicketsTabs|MarketShows|LimitTakes|StopLimitTakes|BracketsIn|OrderInfo|BuyIsOne|ModifySends|RejectionShows'`. Expected: FAIL.
+- [ ] **Step 2: Write the failing tests:** `TestTheTicketsTabs` (Market, Limit, Stop, Stop Limit, or [A4]'s); `TestMarketShowsTheLastPrice`; `TestLimitTakesItsPrice`; `TestStopLimitTakesBoth`; `TestBracketsInPriceTicksMoneyAndPercent` (each converted to the price sent: a long at 100 with a stop 2% away sends 98); `TestTheOrderInfoLines` (the value, the commission, per [A4]); `TestBuyIsOnePlace`; `TestATicketsRetryKeepsItsCID` (a `Place` that times out is sent again with the same `cid`; the button stays disabled meanwhile); `TestAModifySendsModify`; `TestARejectionShowsTheEnginesMessage`; goldens: the ticket for a limit buy with brackets, both themes.
+- [ ] **Step 3: Run** `go test ./internal/desktop/shell/ -run 'TicketsTabs|MarketShows|LimitTakes|StopLimitTakes|BracketsIn|OrderInfo|BuyIsOne|RetryKeepsItsCID|ModifySends|RejectionShows'`. Expected: FAIL.
 - [ ] **Step 4: Implement.**
 - [ ] **Step 5: Run** the package; draw the goldens in CI. Expected: PASS.
 - [ ] **Step 6: Commit** `git commit -m "Trading: the order ticket with brackets"`
@@ -105,10 +105,9 @@ Rows (H2, section 23.7), each doing what its name says for the paper account: Bu
 
 **Files:**
 - Create: `internal/desktop/shell/replaytrading.go`, `replaytrading_test.go`, `golden_cases_trading_test.go`, `exit_trading_test.go`
-- Modify: `internal/desktop/shell/replay.go` (stage 3's: a step hook calls the replay account's `OnBar`)
 
 **Interfaces:**
-- Consumes: `paper.Account` on `state.ReplayPaper`, stage 3's `replay.Session` and its step, `addBottomTab` ("replay-trading", "Replay Trading", shown while a replay runs).
+- Consumes: `paper.Account` on `state.ReplayPaper`, stage 3's `replay.Session`, `addReplayStepHook` (PR 7: each step calls the replay account's `OnBar`), `addBottomTab` ("replay-trading", "Replay Trading", shown while a replay runs).
 - Produces: `type replayTrading struct{ /* the account, its panel */ }`.
 
 - [ ] **Step 1: Read** [A4]'s Replay Trading rows.
@@ -132,4 +131,5 @@ Rows (H2, section 23.7), each doing what its name says for the paper account: Bu
 ## Self-review notes
 
 - **Checked against what it builds on:** T23's `paper` API and T24's routes and `paper` event; PR 7's `TradingData`, bottom panel and `SetPriceLines`; stage 3's replay step and `replayPaper` left untouched there.
+- Fills come from the server (T24: written first, a `cid` per order); the ticket makes the `cid` once per order and keeps it across a retry (`TestATicketsRetryKeepsItsCID` in T37).
 - Execution marks use the trade-marks layer that PR 7's T28 draws, the same one the tester's marks use; neither track draws it.
