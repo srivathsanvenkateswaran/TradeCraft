@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"slices"
 	"strconv"
 
 	"tradecraft/internal/desktop/chart"
@@ -291,14 +292,15 @@ func (s *Shell) removeItem() barItem {
 
 // keptByRemoveAll is what Remove leaves of a symbol's drawings (P), as today's browser version leaves it
 // (keptByRemoveAll in web/js/drawings.js): those the app doesn't show (a type it doesn't know, a drawing
-// hidden in the file), which the user can't see, and the locked ones unless "Always remove locked drawings"
-// is on, as TradingView's switch says. While Lock is on every drawing is locked, as it is for the Eraser
-// (lockAll).
-func keptByRemoveAll(list []state.Drawing, removeLocked, lockAll bool) []state.Drawing {
+// hidden in the file, one in the pane of an indicator that isn't among uids, as a hand-edited file can have),
+// which the user can't see, and the locked ones unless "Always remove locked drawings" is on, as TradingView's
+// switch says. While Lock is on every drawing is locked, as it is for the Eraser (lockAll).
+func keptByRemoveAll(list []state.Drawing, removeLocked, lockAll bool, uids []string) []state.Drawing {
 	var kept []state.Drawing
 	for _, raw := range list {
 		d, ok := drawings.Decode(raw)
-		if !ok || d.Hidden() || (d.Locked() || lockAll) && !removeLocked {
+		orphan := ok && d.Pane() != "" && !slices.Contains(uids, d.Pane())
+		if !ok || orphan || d.Hidden() || (d.Locked() || lockAll) && !removeLocked {
 			kept = append(kept, raw)
 		}
 	}
@@ -311,11 +313,20 @@ func (s *Shell) removeLocked() (on bool) {
 	return on
 }
 
-// keptByRemove is keptByRemoveAll with the switch and Lock as the window has them.
-func (s *Shell) keptByRemove(list []state.Drawing) []state.Drawing {
+// keptByRemove is keptByRemoveAll with the switch and Lock as the window has them, and uids the indicators of
+// the pane on screen.
+func (s *Shell) keptByRemove(list []state.Drawing, uids []string) []state.Drawing {
 	var lockAll bool
 	s.prefs.view(func(p *Prefs) { lockAll = p.Draw.LockAll })
-	return keptByRemoveAll(list, s.removeLocked(), lockAll)
+	return keptByRemoveAll(list, s.removeLocked(), lockAll, uids)
+}
+
+// paneIndicatorsOf is the indicators of st's pane on screen.
+func paneIndicatorsOf(st *state.State) []state.Indicator {
+	if p := activePane(st); p >= 0 {
+		return st.Panes[p].Indicators
+	}
+	return nil
 }
 
 // removeAll removes the shown symbol's drawings, the pane's indicators, or both, in one update and one undo
@@ -323,12 +334,18 @@ func (s *Shell) keptByRemove(list []state.Drawing) []state.Drawing {
 func (s *Shell) removeAll(drawingsToo, indicatorsToo bool) {
 	sym := s.shown.Symbol
 	var changes []drawings.Change
+	var others map[string][]drawings.Change
 	var inds *removedIndicators
 	s.update(func(st *state.State) {
+		before, _ := drawingsOf(st, sym)
+		defer func() { // the symbol's drawings that this update took, also with their indicator
+			after, _ := drawingsOf(st, sym)
+			changes = drawings.Diff(before, after)
+		}()
 		if drawingsToo {
 			list, _ := drawingsOf(st, sym)
-			after := s.keptByRemove(list)
-			if changes = drawings.Diff(list, after); len(changes) > 0 {
+			after := s.keptByRemove(list, uidsOf(paneIndicatorsOf(st)))
+			if cs := drawings.Diff(list, after); len(cs) > 0 {
 				if st.Drawings == nil {
 					st.Drawings = state.NewOrdered[[]state.Drawing]()
 				}
@@ -366,19 +383,21 @@ func (s *Shell) removeAll(drawingsToo, indicatorsToo bool) {
 		if len(r.Inds) > 0 || r.Volume || r.HiddenRow {
 			inds = r
 		}
+		// The drawings in the removed indicators' panes go with them, on every symbol.
+		_, others = paneDrawingsGone(st, uidsOf(r.Inds), sym)
 	})
 	if len(changes) == 0 && inds == nil {
 		return
 	}
 	label := "remove all drawings"
 	switch {
-	case len(changes) == 0:
+	case !drawingsToo || len(changes) == 0: // the drawings of the indicators' panes go with them
 		label = "remove all indicators"
 	case inds != nil:
 		label = "remove all drawings and indicators"
 	}
 	// The selection goes with its drawing when the sync shows the list (showDrawings).
-	e := undoEntry{Label: label, Symbol: sym, Changes: changes, Indicators: inds}
+	e := undoEntry{Label: label, Symbol: sym, Changes: changes, Others: others, Indicators: inds}
 	if len(changes) == 0 {
 		e.Symbol = "" // the pane's indicators belong to no symbol
 	}
@@ -399,7 +418,7 @@ func (s *Shell) removeRows() ([]kit.MenuItem, []barMenuRow) {
 	removeLocked := s.removeLocked()
 	var list []state.Drawing
 	s.cfg.State.View(func(st *state.State) { list, _ = drawingsOf(st, s.shown.Symbol) })
-	nd := len(list) - len(s.keptByRemove(list))
+	nd := len(list) - len(s.keptByRemove(list, uidsOf(s.shown.Indicators)))
 	ni := len(s.shown.Indicators)
 	if s.shown.Volume || s.studies.volumeRow {
 		ni++ // the volume, as tradingview.com counts it, also hidden with its row (P)

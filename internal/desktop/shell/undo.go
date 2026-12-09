@@ -30,6 +30,47 @@ type undoEntry struct {
 	// Indicators is what an entry of Remove's took from the pane (Task D25), which undo puts back and redo
 	// takes again, in the update of the drawings.
 	Indicators *removedIndicators
+	// Others is the changes of other symbols' drawings in the same update: those in the panes of indicators
+	// that went (paneDrawingsGone).
+	Others map[string][]drawings.Change
+}
+
+// paneDrawingsGone takes out of st the drawings in the panes of the indicators uids, on every symbol, as
+// TradingView removes a pane's drawings with its indicator (P: not tried with drawings on another symbol). It
+// returns the changes of sym's drawings and those of the others.
+func paneDrawingsGone(st *state.State, uids []string, sym string) (own []drawings.Change, others map[string][]drawings.Change) {
+	if st.Drawings == nil || len(uids) == 0 {
+		return nil, nil
+	}
+	for _, k := range st.Drawings.Keys() {
+		list, _ := drawingsOf(st, k)
+		kept := slices.DeleteFunc(slices.Clone(list), func(d state.Drawing) bool { return d.Pane != nil && slices.Contains(uids, *d.Pane) })
+		cs := drawings.Diff(list, kept)
+		if len(cs) == 0 {
+			continue
+		}
+		st.Drawings.Set(k, kept)
+		if k == sym {
+			own = cs
+			continue
+		}
+		if others == nil {
+			others = map[string][]drawings.Change{}
+		}
+		others[k] = cs
+	}
+	return own, others
+}
+
+// uidsOf is the uids of inds.
+func uidsOf(inds []state.Indicator) []string {
+	var out []string
+	for _, in := range inds {
+		if in.UID != nil {
+			out = append(out, *in.UID)
+		}
+	}
+	return out
 }
 
 // removedIndicators is the indicators that Remove took from the pane, each with its place in the list then,
@@ -251,16 +292,24 @@ func (s *Shell) applyEntry(e undoEntry, back bool) bool {
 				done++
 			}
 		}
-		list, _ := drawingsOf(st, e.Symbol)
-		out, n := drawings.Apply(list, e.Changes, back)
-		if n == 0 {
-			return
+		apply := func(sym string, cs []drawings.Change) {
+			list, _ := drawingsOf(st, sym)
+			out, n := drawings.Apply(list, cs, back)
+			if n == 0 {
+				return
+			}
+			done += n
+			if st.Drawings == nil {
+				st.Drawings = state.NewOrdered[[]state.Drawing]()
+			}
+			st.Drawings.Set(sym, out)
 		}
-		done += n
-		if st.Drawings == nil {
-			st.Drawings = state.NewOrdered[[]state.Drawing]()
+		if len(e.Changes) > 0 {
+			apply(e.Symbol, e.Changes)
 		}
-		st.Drawings.Set(e.Symbol, out)
+		for sym, cs := range e.Others {
+			apply(sym, cs)
+		}
 	})
 	return done > 0
 }

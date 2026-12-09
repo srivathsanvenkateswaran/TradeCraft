@@ -1,6 +1,11 @@
 package shell
 
-import "testing"
+import (
+	"image"
+	"slices"
+	"strings"
+	"testing"
+)
 
 // A drag of the line between the price pane and RSI's is one undo entry without a name: the Undo button reads
 // "Undo", ⌘Z puts the heights back and ⌘Y the dragged ones.
@@ -97,5 +102,61 @@ func TestPaneHeightsStayOnAnotherSymbol(t *testing.T) {
 	ts.w.Frame()
 	if got := ts.chart.PaneWeights(); len(got) != len(dragged) || got[0] != dragged[0] || got[1] != dragged[1] {
 		t.Errorf("on ETHUSDT the weights are %v, on BTCUSDT %v", got, dragged)
+	}
+}
+
+// paneTrendJSON is trendJSON in the pane of the indicator uid.
+func paneTrendJSON(id, uid string, i0 int, p0 float64, i1 int, p1 float64) string {
+	return strings.Replace(trendJSON(id, i0, p0, i1, p1), `"color"`, `"pane":"`+uid+`","color"`, 1)
+}
+
+// rsiPaneState is withRSI with a Trendline P in RSI's pane on BTCUSDT and Q on ETHUSDT, and more on BTCUSDT.
+func rsiPaneState(more ...string) string {
+	st := withRSI(append([]string{paneTrendJSON("P", "r1", 440, 40, 480, 60)}, more...)...)
+	return strings.Replace(st, `"BINANCE:ETHUSDT":[`, `"BINANCE:ETHUSDT":[`+paneTrendJSON("Q", "r1", 450, 45, 490, 55)+`,`, 1)
+}
+
+// idsOf is the ids of sym's drawings in the state.
+func (ts *testShell) idsOf(sym string) []string { return drawingIDs(ts.savedDrawings(sym)) }
+
+// Removing an indicator removes the drawings in its pane with it, on every symbol, in one write and one undo
+// entry; undo brings both back (as TradingView, P). By the legend's Remove and by Remove's indicators row.
+func TestRemovingAnIndicatorRemovesItsPaneDrawings(t *testing.T) {
+	for _, way := range []string{"legend", "remove"} {
+		prefs := &memPrefs{}
+		ts := openTestShell(t, rsiPaneState(), prefs, image.Pt(1280, 800), 1)
+		waitForLoad(t, ts.Shell, ts.w, ts.data)
+		ts.w.Frame()
+		n, changes := ts.undos.Len(), ts.changes(t)
+		if way == "legend" {
+			ts.removeIndicator("r1")
+		} else {
+			ts.removeAll(false, true)
+		}
+		ts.w.Frame()
+		if got := ts.paneIndicators(t); got != "[]" || slices.Contains(ts.idsOf(btc), "P") || slices.Contains(ts.idsOf("BINANCE:ETHUSDT"), "Q") {
+			t.Errorf("%s: the pane %s, BTCUSDT %v, ETHUSDT %v", way, got, ts.idsOf(btc), ts.idsOf("BINANCE:ETHUSDT"))
+		}
+		if !slices.Contains(ts.idsOf(btc), "A") || *changes != 1 || ts.undos.Len() != n+1 {
+			t.Errorf("%s: BTCUSDT %v, %d writes, %d entries", way, ts.idsOf(btc), *changes, ts.undos.Len()-n)
+		}
+		ts.undo()
+		ts.w.Frame()
+		if ts.paneIndicators(t) == "[]" || !slices.Contains(ts.idsOf(btc), "P") || !slices.Contains(ts.idsOf("BINANCE:ETHUSDT"), "Q") {
+			t.Errorf("%s: after ⌘Z the pane %s, BTCUSDT %v, ETHUSDT %v", way, ts.paneIndicators(t), ts.idsOf(btc), ts.idsOf("BINANCE:ETHUSDT"))
+		}
+	}
+}
+
+// A drawing whose pane is gone, as a hand-edited file can have, is neither counted nor removed by Remove.
+func TestRemoveLeavesDrawingsWhosePaneIsGone(t *testing.T) {
+	ts, _ := rsiShell(t, &memPrefs{}, paneTrendJSON("O", "gone", 440, 40, 480, 60))
+	items, _ := ts.removeRows()
+	if items[0].Label != "Remove 2 drawings" {
+		t.Errorf("Remove's row is %q", items[0].Label)
+	}
+	ts.removeAll(true, false)
+	if got := ts.idsOf(btc); !slices.Equal(got, []string{"O"}) {
+		t.Errorf("after Remove the drawings are %v", got)
 	}
 }

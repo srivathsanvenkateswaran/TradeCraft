@@ -101,11 +101,30 @@ func (s *Shell) addIndicator(id string) (uid string) {
 }
 
 // removeIndicator takes the indicator uid off the pane on screen, and only that entry: one built on it
-// then says that its source is missing, as in the browser.
+// then says that its source is missing, as in the browser. The drawings in its pane go with it, on every
+// symbol, in the same write, and the removal is one undo entry that brings both back (Task D68b's review, P:
+// TradingView's label for it wasn't read).
 func (s *Shell) removeIndicator(uid string) {
-	s.changeIndicators(func(inds []state.Indicator) []state.Indicator {
-		return slices.DeleteFunc(inds, func(in state.Indicator) bool { return in.UID != nil && *in.UID == uid })
+	sym := s.shown.Symbol
+	var e *undoEntry
+	s.update(func(st *state.State) {
+		p := activePane(st)
+		if p < 0 {
+			return
+		}
+		inds := st.Panes[p].Indicators
+		k := slices.IndexFunc(inds, func(in state.Indicator) bool { return in.UID != nil && *in.UID == uid })
+		if k < 0 {
+			return
+		}
+		r := &removedIndicators{Inds: cloneIndicators(inds[k : k+1]), At: []int{k}}
+		st.Panes[p].Indicators = slices.Delete(cloneIndicators(inds), k, k+1)
+		own, others := paneDrawingsGone(st, []string{uid}, sym)
+		e = &undoEntry{Label: "remove indicator", Symbol: sym, Changes: own, Others: others, Indicators: r}
 	})
+	if e != nil {
+		s.pushUndo(*e)
+	}
 }
 
 // toggleIndicator hides the indicator uid, or shows it when it is hidden. As the browser does, it writes
