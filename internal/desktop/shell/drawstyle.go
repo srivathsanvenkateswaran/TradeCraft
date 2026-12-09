@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"encoding/json"
 	"image/color"
 	"maps"
 	"slices"
@@ -61,6 +62,9 @@ func styleValue(d *drawings.Drawing, key string) any {
 	if name, ok := strings.CutPrefix(key, "inputs."); ok {
 		return inputValue(d.Raw.Inputs, name)
 	}
+	if name, ok := strings.CutPrefix(key, "style."); ok {
+		return extraStyle(d.Raw.Style, name)
+	}
 	if i, part, ok := pointKey(key); ok {
 		if i >= len(d.Points) {
 			return nil
@@ -69,6 +73,23 @@ func styleValue(d *drawings.Drawing, key string) any {
 			return d.Points[i].Time
 		}
 		return d.Points[i].Price
+	}
+	return nil
+}
+
+// extraStyle is a key of the style that schema v2 doesn't name, as its JSON says: a switch that a dialog's
+// check box sets ("fillVisible", P) is on when it isn't saved.
+func extraStyle(st *state.Style, name string) any {
+	if st != nil {
+		if raw, ok := st.Extra[name]; ok {
+			var v any
+			if json.Unmarshal(raw, &v) == nil {
+				return v
+			}
+		}
+	}
+	if strings.HasSuffix(name, "Visible") {
+		return true
 	}
 	return nil
 }
@@ -163,6 +184,15 @@ func setStyle(raw *state.Drawing, key string, v any) {
 	default:
 		if name, ok := strings.CutPrefix(key, "inputs."); ok {
 			setInput(raw, name, v)
+		} else if name, ok := strings.CutPrefix(key, "style."); ok {
+			st := style()
+			st.Extra = maps.Clone(st.Extra)
+			if st.Extra == nil {
+				st.Extra = map[string]json.RawMessage{}
+			}
+			if b, err := json.Marshal(v); err == nil {
+				st.Extra[name] = b
+			}
 		} else if i, part, ok := pointKey(key); ok && i < len(raw.Points) {
 			raw.Points = slices.Clone(raw.Points)
 			p := &raw.Points[i]

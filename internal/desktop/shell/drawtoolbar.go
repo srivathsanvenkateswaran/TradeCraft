@@ -402,6 +402,8 @@ func (s *Shell) toolbarAt(gtx layout.Context) image.Point {
 // layoutDrawToolbar draws the toolbar over the chart for the selected drawing, or nothing. What hangs from
 // it closes when the drawing it was opened for isn't the one shown any more.
 func (s *Shell) layoutDrawToolbar(gtx layout.Context) {
+	s.trackBarAnchor()
+	s.drawSettingsWatch()
 	t := &s.tbar
 	id, _ := s.chart.Selected()
 	d, b, ok := s.toolbarDrawing(id)
@@ -569,9 +571,6 @@ func (s *Shell) toolbarText(gtx layout.Context, th *kit.Theme, text string, x, h
 	call.Add(gtx.Ops)
 	at.Pop()
 }
-
-// openDrawSettingsFromToolbar is the Settings button: the dialog of Task D37.
-func (s *Shell) openDrawSettingsFromToolbar(id string) {}
 
 // toolbarAction is the Lock and Remove buttons. Lock is Unlock on a locked drawing; Remove removes it, as ⌫
 // does, also a locked one (25.1, 25.2).

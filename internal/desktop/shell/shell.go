@@ -163,6 +163,7 @@ type Shell struct {
 	draw    drawState                 // drawings.go
 	bar     drawBar                   // drawbar.go
 	tbar    drawToolbar               // drawtoolbar.go
+	dset    drawSettings              // drawsettings.go
 	undos   drawings.Stack[undoEntry] // undo.go
 	// openIndicatorSettings opens the settings of the indicator with a uid: Task 42's dialog. nil does
 	// nothing.
