@@ -9,7 +9,7 @@ import (
 // Stats is what a range's label says about the way from a to b (measurements 25.4, 24.6 and 30.4).
 type Stats struct {
 	Change, Percent float64 // b's price less a's, and that as a percent of a's (0 from a price of 0)
-	Ticks           int64   // Change in price steps
+	Ticks           float64 // Change in price steps, a whole number: one too large for an int64 stays whole
 	Bars            int     // whole bars from a to b
 	Seconds         float64 // b's time less a's: calendar time, weekends counted
 	Volume          float64 // of the bars from a's to b's, both counted, that the chart has
@@ -23,7 +23,7 @@ func StatsOf(sp Space, a, b Point) Stats {
 		s.Percent = s.Change / math.Abs(a.Price) * 100
 	}
 	if mm := sp.MinMove(); mm > 0 {
-		s.Ticks = int64(math.Round(s.Change / mm))
+		s.Ticks = math.Round(s.Change / mm)
 	}
 	axis := sp.Axis()
 	ia, okA := axis.Index(a.Time)
@@ -57,7 +57,7 @@ func (s Stats) PriceLine(sp Space) string {
 	}
 	return sign + sp.PriceText(math.Abs(s.Change)) +
 		" (" + sign + strconv.FormatFloat(math.Abs(s.Percent), 'f', 2, 64) + "%) " +
-		sign + thousands(abs64(s.Ticks))
+		sign + groupThousands(strconv.FormatFloat(math.Abs(s.Ticks), 'f', 0, 64))
 }
 
 // TimeLine is the bars and the time between the points in days, hours, minutes and seconds, a part of zero
@@ -94,24 +94,4 @@ func (s Stats) VolumeLine(sp Space) string {
 		return "Vol 0"
 	}
 	return "Vol " + strings.Replace(sp.VolumeText(s.Volume), " ", " ", 1)
-}
-
-// thousands is n with a comma between each three digits: 1,238,416.
-func thousands(n int64) string {
-	digits := strconv.FormatInt(n, 10)
-	var b strings.Builder
-	for i, c := range digits {
-		if i > 0 && (len(digits)-i)%3 == 0 {
-			b.WriteByte(',')
-		}
-		b.WriteRune(c)
-	}
-	return b.String()
-}
-
-func abs64(n int64) int64 {
-	if n < 0 {
-		return -n
-	}
-	return n
 }

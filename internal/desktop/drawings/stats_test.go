@@ -2,6 +2,7 @@ package drawings
 
 import (
 	"math"
+	"strings"
 	"testing"
 
 	"tradecraft/internal/series"
@@ -191,11 +192,19 @@ func TestARangeFromAPriceOfZero(t *testing.T) {
 	}
 }
 
-// The thousands separators of the price steps.
-func TestThousands(t *testing.T) {
-	for in, want := range map[int64]string{0: "0", 7: "7", 999: "999", 1000: "1,000", 1238416: "1,238,416", 1e12: "1,000,000,000,000"} {
-		if got := thousands(in); got != want {
-			t.Errorf("thousands(%d) = %q", in, got)
-		}
+// A change of more price steps than an int64 holds is written whole: 10^12 at a step of 10^-8.
+func TestHugePriceSteps(t *testing.T) {
+	sp := smallSpace()
+	sp.Min = 1e-8
+	s := StatsOf(sp, Point{0, 0}, Point{3600, 1e12})
+	if s.Ticks != 1e20 {
+		t.Errorf("%v steps", s.Ticks)
+	}
+	got := s.PriceLine(sp)
+	if want := " 100,000,000,000,000,000,000"; !strings.HasSuffix(got, want) {
+		t.Errorf("the price line is %q, want it to end in %q", got, want)
+	}
+	if down := (Stats{Change: -1e12, Ticks: -1e20}).PriceLine(sp); !strings.HasSuffix(down, " −100,000,000,000,000,000,000") {
+		t.Errorf("downward: %q", down)
 	}
 }
