@@ -1,6 +1,8 @@
 package shell
 
 import (
+	"tradecraft/internal/state"
+
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -78,6 +80,9 @@ type DrawPrefs struct {
 	Colors     []string          // the user's own colours: "colors"
 	// RemoveLocked is the Remove menu's "Always remove locked drawings": "removeLocked" (Task D25).
 	RemoveLocked bool
+	// Styles is each tool's last style, by tool id, which its next drawing starts from (measurements 30.3):
+	// "styles". The line colour, a drawing's own key, is the style's "color" (drawstyle.go).
+	Styles map[string]state.Style
 	// Extra is the keys this build doesn't know, and known keys whose value doesn't fit, as they were.
 	Extra map[string]json.RawMessage
 }
@@ -113,6 +118,8 @@ func (d *DrawPrefs) read(v json.RawMessage) bool {
 			return readValue(v, &d.Colors)
 		case "removeLocked":
 			return readValue(v, &d.RemoveLocked)
+		case "styles":
+			return readValue(v, &d.Styles)
 		}
 		return false
 	})
@@ -138,6 +145,7 @@ func (d DrawPrefs) members() []member {
 	add("toolbarAt", d.ToolbarAt != nil, d.ToolbarAt)
 	add("colors", d.Colors != nil, d.Colors)
 	add("removeLocked", d.RemoveLocked, d.RemoveLocked)
+	add("styles", len(d.Styles) > 0, d.Styles)
 	return ms
 }
 

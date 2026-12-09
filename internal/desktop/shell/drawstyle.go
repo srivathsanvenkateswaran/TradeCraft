@@ -264,3 +264,88 @@ func setLineColor(raw *state.Drawing, c color.NRGBA) {
 	}
 	setStyle(raw, "color", c)
 }
+
+// isStyleKey is whether a key is part of a tool's style, which its next drawing starts from: the line colour
+// and the style's keys, and never the points, the text, a position's target or its inputs (30.3).
+func isStyleKey(key string) bool { return key == "color" || strings.HasPrefix(key, "style.") }
+
+// rememberStyle makes key's value v part of tool's style, which its next drawing starts from (30.3).
+func (s *Shell) rememberStyle(tool, key string, v any) {
+	if !isStyleKey(key) || tool == "" {
+		return
+	}
+	s.prefs.change(func(p *Prefs) bool {
+		st := p.Draw.Styles[tool]
+		raw := state.Drawing{Type: new(tool), Style: &st}
+		if c, ok := st.Extra["color"]; ok {
+			var col string
+			if json.Unmarshal(c, &col) == nil {
+				raw.Color = new(col)
+			}
+		}
+		if c, ok := v.(color.NRGBA); ok && key == "color" {
+			raw.Color = new(drawings.FormatColor(c))
+		} else {
+			setStyle(&raw, key, v)
+		}
+		out := *raw.Style
+		out.Extra = maps.Clone(out.Extra)
+		if raw.Color != nil {
+			if out.Extra == nil {
+				out.Extra = map[string]json.RawMessage{}
+			}
+			b, _ := json.Marshal(*raw.Color)
+			out.Extra["color"] = b
+		}
+		if p.Draw.Styles == nil {
+			p.Draw.Styles = map[string]state.Style{}
+		}
+		p.Draw.Styles[tool] = out
+		return true
+	})
+}
+
+// withToolStyle is a new drawing with its tool's last style over its own: the line colour and each key of
+// the style that was changed last on a drawing of the tool.
+func (s *Shell) withToolStyle(raw state.Drawing) state.Drawing {
+	if raw.Type == nil {
+		return raw
+	}
+	var st state.Style
+	var ok bool
+	s.prefs.view(func(p *Prefs) { st, ok = p.Draw.Styles[*raw.Type] })
+	if !ok {
+		return raw
+	}
+	if c, has := st.Extra["color"]; has {
+		var col string
+		if json.Unmarshal(c, &col) == nil {
+			raw.Color = new(col)
+		}
+	}
+	saved, err := json.Marshal(st)
+	if err != nil {
+		return raw
+	}
+	var keys map[string]json.RawMessage
+	if json.Unmarshal(saved, &keys) != nil {
+		return raw
+	}
+	delete(keys, "color")
+	if len(keys) == 0 {
+		return raw
+	}
+	mine := map[string]json.RawMessage{}
+	if raw.Style != nil {
+		if b, err := json.Marshal(*raw.Style); err == nil {
+			_ = json.Unmarshal(b, &mine)
+		}
+	}
+	maps.Copy(mine, keys)
+	b, _ := json.Marshal(mine)
+	var out state.Style
+	if json.Unmarshal(b, &out) == nil {
+		raw.Style = &out
+	}
+	return raw
+}

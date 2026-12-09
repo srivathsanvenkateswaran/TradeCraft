@@ -149,9 +149,10 @@ func (s *Shell) drawEvents(gtx layout.Context) {
 	for _, e := range evs {
 		switch e.Act {
 		case chart.DrawCreated:
-			s.showDrawingsAgain() // drawmodes.go
-			s.editDrawings("create "+toolName(e.Drawing), func(list []state.Drawing) []state.Drawing {
-				return append(list, e.Drawing)
+			s.showDrawingsAgain()              // drawmodes.go
+			made := s.withToolStyle(e.Drawing) // drawstyle.go: the tool's last style (30.3)
+			s.editDrawings("create "+toolName(made), func(list []state.Drawing) []state.Drawing {
+				return append(list, made)
 			})
 		case chart.DrawChanged:
 			gone := false

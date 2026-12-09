@@ -1,8 +1,12 @@
 package shell
 
 import (
+	"image"
 	"image/color"
+	"strings"
 	"testing"
+
+	"gioui.org/io/key"
 
 	"tradecraft/internal/desktop/drawings"
 	"tradecraft/internal/state"
@@ -76,5 +80,121 @@ func TestSetStyleKeepsUnknownKeys(t *testing.T) {
 	}
 	if b := oneJSON(t, orig); b != `[{"id":"A","type":"trend","points":[{"time":1,"price":2,"bar":7},{"time":3,"price":4}],"color":"#2962ff","style":{"width":3,"glow":true},"mine":1}]` {
 		t.Errorf("the original changed: %s", b)
+	}
+}
+
+// placeTool places a drawing of tool id with two clicks and returns it as the state has it.
+func (ts *testShell) placeTool(t *testing.T, id string) state.Drawing {
+	t.Helper()
+	before := len(ts.savedDrawings(btc))
+	ts.armTool(id)
+	x0, y0 := ts.inChart(0.3, 0.3)
+	x1, y1 := ts.inChart(0.45, 0.4)
+	ts.w.Click(x0, y0)
+	ts.w.Click(x1, y1)
+	ts.w.Frame()
+	ds := ts.savedDrawings(btc)
+	if len(ds) != before+1 {
+		t.Fatalf("placing a %s left %v", id, drawingIDs(ds))
+	}
+	return ds[len(ds)-1]
+}
+
+// A colour and a width changed from the toolbar are the next Trendline's (30.3).
+func TestAStyleChangeIsTheToolsNextStyle(t *testing.T) {
+	ts, _ := selectedShell(t)
+	ts.clickToolbar(t, "Line tool colors")
+	ts.clickButton(t, "#f23645")
+	ts.w.Press(key.NameEscape, 0)
+	ts.w.Frame()
+	ts.clickToolbar(t, "Line tool width")
+	ts.clickText(t, "4px")
+	ts.w.Frame()
+	d := ts.placeTool(t, "trend")
+	if d.Color == nil || *d.Color != "#f23645" || d.Style == nil || d.Style.Width == nil || *d.Style.Width != 4 {
+		t.Errorf("the next Trendline is %s", oneJSON(t, d))
+	}
+}
+
+// The dialog's Ok sets the tool's style; Cancel leaves it.
+func TestTheDialogsOkSetsTheToolsStyle(t *testing.T) {
+	ts, _ := selectedShell(t)
+	ts.clickToolbar(t, "Settings")
+	ts.w.Frame()
+	ts.pickWidth(t, 3)
+	ts.clickButton(t, "Ok")
+	d := ts.placeTool(t, "trend")
+	if d.Style == nil || d.Style.Width == nil || *d.Style.Width != 3 {
+		t.Errorf("after Ok the next Trendline is %s", oneJSON(t, d))
+	}
+}
+
+func TestCancelLeavesTheToolsStyle(t *testing.T) {
+	ts, _ := selectedShell(t)
+	ts.clickToolbar(t, "Settings")
+	ts.w.Frame()
+	ts.pickWidth(t, 3)
+	ts.clickButton(t, "Cancel")
+	d := ts.placeTool(t, "trend")
+	if d.Style != nil && d.Style.Width != nil {
+		t.Errorf("after Cancel the next Trendline is %s", oneJSON(t, d))
+	}
+	var styles map[string]state.Style
+	ts.prefs.view(func(p *Prefs) { styles = p.Draw.Styles })
+	if len(styles) != 0 {
+		t.Errorf("the prefs keep %v", styles)
+	}
+}
+
+// A Ray placed after a Trendline's change has the Ray's own defaults.
+func TestAnotherToolKeepsItsOwn(t *testing.T) {
+	ts, _ := selectedShell(t)
+	ts.clickToolbar(t, "Line tool colors")
+	ts.clickButton(t, "#f23645")
+	ts.w.Press(key.NameEscape, 0)
+	ts.w.Frame()
+	d := ts.placeTool(t, "ray")
+	if d.Color == nil || *d.Color != "#2962ff" || d.Style != nil {
+		t.Errorf("the Ray is %s", oneJSON(t, d))
+	}
+}
+
+// The tool's style is in the prefs, which a new window reads.
+func TestTheToolsStyleSurvivesARestart(t *testing.T) {
+	ts, _ := selectedShell(t)
+	ts.clickToolbar(t, "Style")
+	ts.clickText(t, "Dotted line")
+	ts.w.Frame()
+	ts.Close()
+	again := openTestShell(t, string(ts.store.Raw()), ts.mem, image.Pt(1280, 800), 1)
+	waitForLoad(t, again.Shell, again.w, again.data)
+	again.w.Frame()
+	d := again.placeTool(t, "trend")
+	if d.Style == nil || d.Style.Dash == nil || *d.Style.Dash != "dotted" {
+		t.Errorf("after a restart the Trendline is %s", oneJSON(t, d))
+	}
+	if !strings.Contains(string(ts.mem.b), `"styles":{"trend":{"dash":"dotted"}}`) {
+		t.Errorf("the prefs are %s", ts.mem.b)
+	}
+}
+
+// Only the style is kept: never the points, the text or a position's inputs.
+func TestPointsAndTextArentPartOfTheStyle(t *testing.T) {
+	ts, _ := selectedShell(t)
+	ts.clickToolbar(t, "Settings")
+	ts.w.Frame()
+	ts.pickTab(t, "Text")
+	ts.typeInRow(t, 2, 0, "note")
+	ts.pickTab(t, "Coordinates")
+	ts.typeInRow(t, 0, 0, "107.5")
+	ts.clickButton(t, "Ok")
+	var styles map[string]state.Style
+	ts.prefs.view(func(p *Prefs) { styles = p.Draw.Styles })
+	if len(styles) != 0 {
+		t.Errorf("the prefs keep %v after a text and a point", styles)
+	}
+	d := ts.placeTool(t, "trend")
+	if d.Text != nil {
+		t.Errorf("the next Trendline has the text %q", *d.Text)
 	}
 }

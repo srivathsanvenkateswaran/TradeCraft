@@ -335,6 +335,9 @@ func (s *Shell) setToolbarStyle(key string, v any) {
 		}
 		return list
 	})
+	if typ := s.shown.Drawings[i].Type; typ != nil {
+		s.rememberStyle(*typ, key, v)
+	}
 	s.endToolbarPreview()
 }
 
