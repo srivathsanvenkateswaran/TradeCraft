@@ -466,3 +466,33 @@ func TestThePagesAltKeys(t *testing.T) {
 		}
 	}
 }
+
+// ← and → move the chart by a bar each time, also while they are held. In a text field they move the caret, and
+// with ⌥ they are not the chart's.
+func TestTheArrowsMoveTheChart(t *testing.T) {
+	ks := newKeyShell(t)
+	offset, spacing := ks.chart.RightOffset(), ks.chart.Spacing()
+	for _, tc := range []struct {
+		name key.Name
+		mods key.Modifiers
+		want float64
+	}{
+		{key.NameLeftArrow, 0, offset - 1}, {key.NameLeftArrow, 0, offset - 2}, {key.NameRightArrow, 0, offset - 1},
+		{key.NameRightArrow, 0, offset}, {key.NameRightArrow, 0, offset + 1}, {key.NameLeftArrow, key.ModAlt, offset + 1},
+	} {
+		ks.send(tc.name, tc.mods, key.Press) // without a release, as a held key repeats
+		if got := ks.chart.RightOffset(); math.Abs(got-tc.want) > 1e-9 || ks.chart.Spacing() != spacing {
+			t.Fatalf("%v with %v: the last bar is %v bars from the edge, want %v", tc.name, tc.mods, got, tc.want)
+		}
+	}
+	_, typing := ks.withField()
+	ks.w.Click(20, 800-belowStrip+15)
+	if !typing() {
+		t.Fatal("the field didn't get the keyboard")
+	}
+	was := ks.chart.RightOffset()
+	ks.send(key.NameLeftArrow, 0, key.Press)
+	if ks.chart.RightOffset() != was {
+		t.Error("an arrow in a text field moved the chart")
+	}
+}

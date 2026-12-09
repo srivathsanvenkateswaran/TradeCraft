@@ -109,6 +109,7 @@ func (s *Shell) keyFilters() []event.Filter {
 			fs = append(fs, key.Filter{Name: key.Name(b.Keys.Key), Required: b.Keys.Mods})
 		}
 	}
+	fs = append(fs, key.Filter{Name: key.NameLeftArrow}, key.Filter{Name: key.NameRightArrow})
 	// When ⌥ goes up before the letter, macOS sends the letter's release without ⌥, which the shortcut's
 	// filter doesn't match. The release of ⌥ ends the press then.
 	fs = append(fs, key.Filter{Name: key.NameAlt, Optional: key.ModAlt | key.ModCtrl | key.ModShift | key.ModCommand | key.ModSuper})
@@ -164,6 +165,16 @@ func (s *Shell) key(e key.Event) {
 			}
 			return
 		}
+	}
+	// The arrows move the chart by a bar, to older ones with the left one, as on tradingview.com. A key that is
+	// held goes on.
+	switch e.Name {
+	case key.NameLeftArrow:
+		s.chart.Pan(s.chart.Spacing())
+		return
+	case key.NameRightArrow:
+		s.chart.Pan(-s.chart.Spacing())
+		return
 	}
 	if e.Modifiers&^key.ModShift != 0 || len(e.Name) != 1 {
 		return
