@@ -2,6 +2,7 @@ package chart
 
 import (
 	"math"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -585,5 +586,36 @@ func TestStadiumFromTheTable(t *testing.T) {
 				t.Errorf("r %v: point %d is %v, want %v", r, i, got[i], want[i])
 			}
 		}
+	}
+}
+
+// A label's lines are laid out once and kept from one build of the layer to the next; the cache empties
+// itself at the start of a build once it is full.
+func TestALabelsLinesAreLaidOutOnce(t *testing.T) {
+	m := drawMouse(t)
+	c := m.c
+	c.ArmTool("tool:measure")
+	m.pressAt(1900, 100)
+	m.pressAt(1950, 106)
+	n := len(c.draw.textCache.m) // the three lines, and those the box had while it grew
+	if n < 3 {
+		t.Fatalf("%d lines cached", n)
+	}
+	before := c.DrawingBuilds()
+	c.draw.seq++ // build again with the same text
+	m.frame()
+	if c.DrawingBuilds() != before+1 || len(c.draw.textCache.m) != n {
+		t.Errorf("a build with the same labels: %d builds, %d lines cached", c.DrawingBuilds()-before, len(c.draw.textCache.m))
+	}
+	for i := range maxCachedTexts {
+		c.draw.textCache.m[textKey{s: strconv.Itoa(i)}] = labelText{}
+	}
+	c.draw.seq++
+	m.frame()
+	if got := len(c.draw.textCache.m); got != 3 {
+		t.Errorf("after a build with a full cache, %d lines cached", got)
+	}
+	if s, ok := measured(c); !ok || len(shapesOf(c, shapeText)) != 3 || len(s.Labels[0].Lines) != 3 {
+		t.Error("the label isn't drawn")
 	}
 }

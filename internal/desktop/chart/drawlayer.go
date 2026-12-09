@@ -57,7 +57,8 @@ type drawLayer struct {
 	ok     bool
 	builds int
 
-	sd sceneDraw // buffers for drawing scenes
+	sd        sceneDraw // buffers for drawing scenes
+	textCache textCache // the labels' lines, laid out (render_scene.go)
 
 	labels markLabels // the marks' labels on the axes (draw_axis.go)
 
@@ -210,6 +211,7 @@ func (c *Chart) buildDrawings(gtx layout.Context) {
 		defer func() { d.took = time.Since(start) }()
 	}
 	d.ops.Reset()
+	d.textCache.trim()
 	d.shapes = d.shapes[:0]
 	m := op.Record(&d.ops)
 	defer func() { d.call = m.Stop() }()

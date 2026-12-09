@@ -62,10 +62,56 @@ type sceneDraw struct {
 	texts  []labelText // a label's lines, laid out
 }
 
-// labelText is a line of a label, recorded, and its size.
+// labelText is a line of a label, recorded, its size, and how far above its baseline the middle of its em
+// box is, in ems (textMetrics.middle).
 type labelText struct {
-	call op.CallOp
-	dims layout.Dimensions
+	call   op.CallOp
+	dims   layout.Dimensions
+	middle float64
+}
+
+// textCache keeps the lines of drawings' labels laid out and recorded from one build of the layer to the
+// next: their text seldom changes while the chart pans, and laying a line out and painting its glyphs was a
+// quarter of the build with the ranges' labels. A recording is the same wherever it is drawn. The cache is
+// emptied at the start of a build once it holds maxCachedTexts lines, when no recording of the layer uses
+// its operations any more.
+type textCache struct {
+	ops op.Ops
+	m   map[textKey]labelText
+}
+
+// textKey is a line of a label as it is laid out: its text, its size in device pixels a em, its colour.
+type textKey struct {
+	s   string
+	px  int
+	col color.NRGBA
+}
+
+// maxCachedTexts is how many lines the cache keeps: the labels of a few hundred ranges.
+const maxCachedTexts = 1024
+
+// trim empties the cache when it is full. buildDrawings calls it before it records the layer.
+func (tc *textCache) trim() {
+	if len(tc.m) >= maxCachedTexts {
+		tc.ops.Reset()
+		clear(tc.m)
+	}
+}
+
+// get is the line s laid out at size in col, from the cache or laid out now.
+func (tc *textCache) get(c *Chart, gtx layout.Context, s string, size unit.Sp, col color.NRGBA) labelText {
+	k := textKey{s, gtx.Sp(size), col}
+	if t, ok := tc.m[k]; ok {
+		return t
+	}
+	if tc.m == nil {
+		tc.m = map[textKey]labelText{}
+	}
+	m := op.Record(&tc.ops)
+	dims := c.label(gtx, &tc.ops, s, size, col, font.Normal)
+	t := labelText{call: m.Stop(), dims: dims, middle: c.metrics(gtx, s, font.Normal).middle}
+	tc.m[k] = t
+	return t
 }
 
 // box32 is a rectangle in device px.
@@ -362,14 +408,14 @@ func (sc *sceneCtx) label(l *drawings.Label) {
 	if !(gap > 0) {
 		gap = em
 	}
-	// Each line is laid out once, recorded, and drawn from the recording when the box's size is known.
+	// Each line is laid out once, or found laid out by an earlier build, and drawn from its recording when
+	// the box's size is known.
 	d.texts = d.texts[:0]
 	widest := 0.0
 	for _, s := range l.Lines {
-		m := op.Record(gtx.Ops)
-		dims := c.label(gtx, gtx.Ops, s, size, l.Color, font.Normal)
-		d.texts = append(d.texts, labelText{m.Stop(), dims})
-		widest = max(widest, float64(dims.Size.X))
+		t := c.draw.textCache.get(c, gtx, s, size, l.Color)
+		d.texts = append(d.texts, t)
+		widest = max(widest, float64(t.dims.Size.X))
 	}
 	padX, padY := l.PadX*sc.ratio, l.PadY*sc.ratio
 	w := max(l.MinWidth*sc.ratio, widest+2*padX)
@@ -414,7 +460,7 @@ func (sc *sceneCtx) label(l *drawings.Label) {
 	}
 	ops := gtx.Ops
 	t := op.Affine(f32.AffineId().Rotate(f32.Pt(float32(ax), float32(ay)), float32(l.Angle))).Push(ops)
-	for i, s := range l.Lines {
+	for i := range l.Lines {
 		call, dims := d.texts[i].call, d.texts[i].dims
 		lw := float64(dims.Size.X)
 		var x float64
@@ -428,7 +474,7 @@ func (sc *sceneCtx) label(l *drawings.Label) {
 		}
 		// The em box's middle in the middle of its row.
 		mid := top + padY + em/2 + float64(i)*gap
-		base := mid + c.metrics(gtx, s, font.Normal).middle*em
+		base := mid + d.texts[i].middle*em
 		at := image.Pt(scaleRound(x), scaleRound(base)-(dims.Size.Y-dims.Baseline))
 		drawAt(ops, call, at)
 		if c.draw.recording {
