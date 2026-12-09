@@ -8,7 +8,7 @@
 
 **Tech Stack:** Go 1.27.1, `gioui.org v0.10.3`, the kit, `internal/desktop/layouts` (PR 3), the chart's additions (PR 4).
 
-**Spec:** overview decisions 1, 3, 4, 19, 20 and 23, Review Focus 2 and 4, "Performance budgets"; measurements [L] (the Layout setup menu), [P] (gaps, frame, splitter, maximize, a new chart), sections 2 (the header's right group), 12 (`⌥↵`), 13 (regions and gaps); desktop design "Rendering and text" (no chart rebuilds another's body).
+**Spec:** overview decisions 1, 3, 4, 19, 20 and 23, Review Focus 2 and 4, "Performance budgets"; measurements 31 (the Layout setup menu), [P] (gaps, frame, splitter, maximize, a new chart), sections 2 (the header's right group), 12 (`⌥↵`), 13 (regions and gaps); desktop design "Rendering and text" (no chart rebuilds another's body).
 
 ## Global Constraints
 
@@ -140,7 +140,7 @@ Stage 2's `undoEntry` (`shell/undo.go`) gains `Slot uint64`: a view entry (Zoom 
 
 `setGrid` writes the layout's grid and, for each chart of the new grid beyond its panes, `layouts.NewPane(active pane)`, through `layouts.Edit` in one update; panes beyond the new grid stay. `setSyncFlag` writes `sync` through `layouts.Edit`; the store derives the browser's two keys (decision 5). What a switch does is PR 6's.
 
-- [ ] **Step 1: Read [L]'s menu** (card, sections, icons and their cells, order, the selected mark, the sync rows and their hints, sizes) and the header button's box. Draw each grid icon from its cells in the 28 box with 1 dp strokes, as the drawing icons are drawn.
+- [ ] **Step 1: Read section 31's menu** (card, sections, icons and their cells, order, the selected mark, the sync rows and their hints, sizes) and the header button's box. Draw each grid icon from its cells in the 28 box with 1 dp strokes, as the drawing icons are drawn.
 - [ ] **Step 2: Write the failing tests:** `TestTheLayoutButtonIsInTheRightGroup`; `TestTheMenuListsTheGridsInOrder`; `TestTheOpenGridIsMarked`; `TestPickingAGridWritesOnce` (the fake state counts one `Update`; `layout` is the id; panes grew by the new charts with the active chart's symbol and interval); `TestTheSyncSwitchesWrite` (each of the five, and symbol and crosshair also in `settings`); `TestTheMenuClosesOnEsc`; goldens of the menu, both themes.
 - [ ] **Step 3: Run** `go test ./internal/desktop/shell/ -run 'LayoutButton|TheMenuLists|OpenGrid|PickingAGrid|SyncSwitches|MenuCloses'`. Expected: FAIL.
 - [ ] **Step 4: Implement;** `go generate ./internal/desktop/icons`.
@@ -213,7 +213,7 @@ Splitter (P until [P]): a hit strip of 6 dp centred on each gap; the pointer `co
 - [ ] **Step 2: Run** `go test ./internal/desktop/shell/ -run 'ExitGrid|SixteenCharts|PanningOneChart|GridOpBuild'`. Expected: FAIL.
 - [ ] **Step 3: Implement** what the tests find; draw the goldens in CI, look at each, commit them.
 - [ ] **Step 4: Measure** on the reference Mac (ask the owner for a quiet ten minutes): `perf.sh grid` with 16 charts of the fixture: idle frames and CPU over 10 s, footprint at 20 s and 30 s, the pointer over one chart with crosshair sync off and on (PR 6 adds on), panning one chart. Record the table in `docs/desktop-perf.md` beside the overview's bounds. A missed bound is reported and looked into before the pull request is opened.
-- [ ] **Step 5: Compare** the 2v, 4 and 16 grids and the menu with TradingView in both themes at 1280 × 800 ([L], [P]); list what differs in the pull request.
+- [ ] **Step 5: Compare** the 2v, 4 and 16 grids and the menu with TradingView in both themes at 1280 × 800 (31, [P]); list what differs in the pull request.
 - [ ] **Step 6: Commit** `git commit -m "Exit checks, golden images and the budget of a grid of charts"`
 
 ---

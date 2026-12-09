@@ -8,7 +8,7 @@
 
 **Tech Stack:** Go 1.27.1, the kit (`Dialog`, `TextField`, `Checkbox`, `Select`, `Menu`), stage 2's width and style menus (`kit.Palette.WidthPicked`, `DashPicked`), `chart/dash`.
 
-**Spec:** overview decision 12, H4, H7 and H8 ("Layouts, charts, drawings, indicators, and their interaction"; "Indicator templates with a saved symbol"); parity design ("Named layouts, indicator templates, drawing templates", both surfaces, stage 3); stage 2 overview ("Drawing templates (the dialog's Template select) → stage 3"; "Width and style on an indicator's Style tab → stage 3"); measurements [A] (each template's menu, dialog and apply), [L] (the chevron for a visitor), 2 (the chevron at 442.6, 24 × 38), 8.3 (indicator settings), 23.5 (the Settings dialog's Template select: `Apply defaults`, `Save as…`), 25.5 (a drawing's settings dialog).
+**Spec:** overview decision 12, H4, H7 and H8 ("Layouts, charts, drawings, indicators, and their interaction"; "Indicator templates with a saved symbol"); parity design ("Named layouts, indicator templates, drawing templates", both surfaces, stage 3); stage 2 overview ("Drawing templates (the dialog's Template select) → stage 3"; "Width and style on an indicator's Style tab → stage 3"); measurements [A] (each template's menu, dialog and apply), section 31 (the chevron for a visitor), 2 (the chevron at 442.6, 24 × 38), 8.3 (indicator settings), 23.5 (the Settings dialog's Template select: `Apply defaults`, `Save as…`), 25.5 (a drawing's settings dialog).
 
 ## Global Constraints
 
@@ -30,7 +30,7 @@ The overview's apply. For this PR:
 ### Task L33: Indicator templates, and indicators to the entire layout
 
 **Files:**
-- Create: `internal/desktop/shell/indtemplates.go`, `indtemplates_test.go`, `internal/desktop/icons/src/chevron-templates.svg` if [L]'s chevron differs from the interval menu's
+- Create: `internal/desktop/shell/indtemplates.go`, `indtemplates_test.go`, `internal/desktop/icons/src/chevron-templates.svg` if section 31's chevron differs from the interval menu's
 - Modify: `internal/desktop/shell/studies_edit.go` (the legend's indicator menu gains "Add this indicator to the entire layout"), stage 2's `chartmenu.go` (the chart's menu gains "Apply these indicators to the entire layout")
 
 **Interfaces:**
@@ -51,7 +51,7 @@ func (s *Shell) applyIndicatorsToLayout()
 
 Applying (H8): the active chart's indicators and indicator panes are replaced by the template's, each with a new `uid` and its `params`, `tf`, `hidden`, `colors` and `styles`; `source` references between them are rewritten to the new uids; the interval is set when the template remembers it, and the symbol when its "Remember symbol" was ticked (H8). The menu: "Save indicator template…", a line, the templates by name with a delete and a rename button on hover ([A]).
 
-- [ ] **Step 1: Read [A]'s and [L]'s chevron, dialog and apply rows.**
+- [ ] **Step 1: Read [A]'s and section 31's chevron, dialog and apply rows.**
 - [ ] **Step 2: Write the failing tests:** `TestTheChevronIsAfterIndicators`; `TestSaveAnIndicatorTemplate` (one `Update`; the template has the chart's indicators, and a `source` that names another indicator of the chart names that indicator's entry in the template); `TestRememberSymbolAndInterval`; `TestApplyReplacesTheIndicators`; `TestApplyRewritesSources` (an RSI on an EMA keeps its source after applying); `TestApplySetsSymbolAndInterval`; `TestATemplateWithAMissingIndicator`; `TestSavingUnderATakenName`; `TestDeleteAndRename`; `TestAddThisIndicatorToTheEntireLayout` (four charts: three get an EMA with their own uid, one `Update`); `TestApplyTheseIndicatorsToTheEntireLayout` (the others' indicators replaced); goldens of the menu, the dialog and the two menu rows, both themes.
 - [ ] **Step 3: Run** `go test ./internal/desktop/shell/ -run 'Chevron|IndicatorTemplate|Remember|ApplyReplaces|ApplyRewrites|ApplySets|MissingIndicator|TakenName|DeleteAndRename'`. Expected: FAIL.
 - [ ] **Step 4: Implement.**

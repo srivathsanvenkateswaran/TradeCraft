@@ -200,7 +200,7 @@ type Grid struct {
 	Count int
 	Root  Node
 }
-// Grids is every grid in TradingView's menu order ([L]): the browser's eight with their meaning, then ours.
+// Grids is every grid in TradingView's menu order (31): the browser's eight with their meaning, then ours.
 var Grids []Grid
 // Of is the grid with id; an id it doesn't know is the grid of its chart count when it starts with one
 // ("5x" is 5), else "1". known is false then.
@@ -257,9 +257,9 @@ func NewID(taken func(id string) bool) string
 func NewPane(from state.Pane) state.Pane
 ```
 
-The grids (P until [L]; ours where TradingView's has no id): `1`; `2v` two columns, `2h` two rows (the browser's meaning); `3` a column of two-thirds and a column of two rows (the browser's `2fr 1fr` with the first spanning both rows); `3v` three columns; `3h` three rows; `3t` one row on top, two below; `4` two by two; `4v` four columns; `4h` four rows; `4l` one column and three rows beside it; `5c` two on top and three below; `5s` one column and four in two by two beside it; `7` three on top and four below; `6` three by two (the browser's); `6c` two by three; `8` four by two (the browser's); `8c` two by four; `9` three by three; `10` five by two; `12` four by three; `14` seven by two; `16` four by four (the browser's). L12's first step replaces this list with [L]'s, keeping the browser's eight.
+The grids (P until section 31; ours where TradingView's has no id): `1`; `2v` two columns, `2h` two rows (the browser's meaning); `3` a column of two-thirds and a column of two rows (the browser's `2fr 1fr` with the first spanning both rows); `3v` three columns; `3h` three rows; `3t` one row on top, two below; `4` two by two; `4v` four columns; `4h` four rows; `4l` one column and three rows beside it; `5c` two on top and three below; `5s` one column and four in two by two beside it; `7` three on top and four below; `6` three by two (the browser's); `6c` two by three; `8` four by two (the browser's); `8c` two by four; `9` three by three; `10` five by two; `12` four by three; `14` seven by two; `16` four by four (the browser's). L12's first step replaces this list with section 31's, keeping the browser's eight.
 
-- [ ] **Step 1: Read [L]** and write the catalogue in its order, with an icon description per grid for Task L18.
+- [ ] **Step 1: Read section 31** and write the catalogue in its order, with an icon description per grid for Task L18.
 - [ ] **Step 2: Write the failing tests:** `TestTheBrowsersEightAreItsGrids` (for `1, 2v, 2h, 3, 4, 6, 8, 16` the rects at 1000 × 600, gap 0, equal `web/js/app.js`'s CSS grid by its columns, rows and the `3` span); `TestEveryGridHasItsCount`; `TestOfAnUnknownId` (`"5x"` is a 5-chart grid, `"zz"` is `1`, both `known` false); `TestRectsTileTheBoxWithGaps` (no overlap, the gaps exactly `gap`, every rect inside); `TestDragKeepsTheMinimum`; `TestDividersAreTheGaps`; `TestSplitsThatDontFitAreIgnored`; `TestOpenOfAStateWithoutLayouts` (ID "", Name Unnamed, Grid from `layout`, the browser's sync keys); `TestOpenOfAnotherLayoutIsItsEntry`; `TestOpenOfReadsTheDraft`; `TestALayoutIdThatNamesNothingOpensTheFirst`; `TestPanesBeyondTheGridAreKept` (a `4` grid and six panes: `OpenOf` has six, the shell shows four, an `Edit` keeps six); `TestTheFirstEditMigrates` (a state without layouts: the edit writes `layouts` with one Unnamed entry holding the top-level charts, and `layoutId`); `TestEditWithAutosaveWritesTheEntry`; `TestEditWithoutAutosaveWritesTheDraft` (the entry unchanged; `Unsaved`); `TestEachLayoutKeepsItsOwnDraft` (drafts of A and B side by side); `TestSaveAndDiscard`; `TestSetOpenOnlyMovesLayoutId` (no panes copied anywhere); `TestEditOfANotOpenLayoutLeavesLayoutId`; `TestNewIDAvoidsTakenIds` (a `taken` that refuses the first three draws); `TestNewPaneTakesSymbolAndInterval`; `web/test/layouts.test.mjs`: `a new grid id shows its count`, `an unknown id shows one chart`.
 - [ ] **Step 3: Run** `go test ./internal/desktop/layouts/` and `node --test web/test/layouts.test.mjs`. Expected: FAIL.
 - [ ] **Step 4: Implement.**
@@ -280,4 +280,4 @@ The grids (P until [L]; ours where TradingView's has no id): `1`; `2v` two colum
 ## Self-review notes
 
 - **Checked in the code (and by the review):** today's browser listens to `/api/events` for `alert` only and never reloads the state while open (`web/js/app.js` `listenAlerts`), and on any edit PATCHes its whole `panes`, `active` and `layout` (`collectPanes`, `persist.js` `changedKeys`): hence the header and the 409. `state.Ordered` (`Keys`, `Get`, `Set`, `Delete`, `Rename`, `Move`, `Clone`); the codecs (`optional`, `array`, `raw`, `recordCodec`, `orderedCodec`, `listCodec`); on `web/stage-1c`, `Parts` returns `(keys, drawings, err)`, `mergeDrawings` and `remote.Store.begin`'s `changes(s.sent.drawings, s.now.drawings)`; `web/js/persist.js` `snapshot` splits only `drawings`, so the browser sends `layouts` only if it changed it, which it never does.
-- **Left open on purpose:** the grids' list and their ids beyond the browser's eight ([L], Step 1 of L12).
+- **Left open on purpose:** the grids' list and their ids beyond the browser's eight (31, Step 1 of L12).

@@ -130,7 +130,7 @@ A replay or a compare asks for at most `series.MaxBars` bars before a time, in t
 
 ## What couldn't be measured, and what the plan does until it is
 
-The plan files call PR 0's sections of the measurements file [L] (LM1, the visitor's pass), [A] (LM2, the free account's), [D] (LM3, TradingView Desktop) and [P] (LM4, what needs a paid plan) until their numbers are known. "Visitor" is tradingview.com without signing in. "Account" is the owner's free account, signed in in Chrome. "Desktop" is TradingView Desktop on the owner's Mac, through Computer Use. "Paid" needs a plan with several charts per tab, intraday replay or update intervals, which the owner's account doesn't have; LM4 asks the owner whether to start TradingView's trial or check those rows by hand, and otherwise takes them from TradingView's help pages, marked (help). Until a row is measured the proposal holds, marked (P) in the code's comments.
+The plan files call PR 0's sections of the measurements file 31 (LM1, the visitor's pass), [A] (LM2, the free account's), [D] (LM3, TradingView Desktop) and [P] (LM4, what needs a paid plan) until their numbers are known. "Visitor" is tradingview.com without signing in. "Account" is the owner's free account, signed in in Chrome. "Desktop" is TradingView Desktop on the owner's Mac, through Computer Use. "Paid" needs a plan with several charts per tab, intraday replay or update intervals, which the owner's account doesn't have; LM4 asks the owner whether to start TradingView's trial or check those rows by hand, and otherwise takes them from TradingView's help pages, marked (help). Until a row is measured the proposal holds, marked (P) in the code's comments.
 
 | Not measured | Needs | Proposal (P) | Used by |
 |---|---|---|---|

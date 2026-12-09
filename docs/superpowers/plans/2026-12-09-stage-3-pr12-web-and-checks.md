@@ -21,7 +21,7 @@ The overview's apply. For this PR:
 ## Review Focus
 
 - **Sixteen charts in a page and the browser's six connections to a host.** Each chart that polls through the server and the state's event stream share them. Expected: polls queue and none starves the event stream; a chart's live price is at most one poll period late with 16 charts (P). Task L49 `TestSixteenPollingChartsKeepTheEventStream`.
-- **The browser's own keys.** `⌘S` would save the page, `.` is typed nowhere, `⌥↵` may be the browser's. Expected: as TradingView's page does ([L]'s keys, 26's method). Task L48 `TestCmdSIsTheLayoutsInThePage`.
+- **The browser's own keys.** `⌘S` would save the page, `.` is typed nowhere, `⌥↵` may be the browser's. Expected: as TradingView's page does (31's keys, 26's method). Task L48 `TestCmdSIsTheLayoutsInThePage`.
 - **Today's browser version on a file with a grid it doesn't have.** Expected: with L12's patch it knows every grid's count, shows that many charts in its nearest grid and keeps them; only a grid id newer than this stage's (count unknown, so one chart) makes its next save drop the panes beyond the first, and that save goes to its own layout through the header. Task L50 `TestTheBrowserOnAFiveChartLayout`, `TestTheBrowserOnAnUnknownGrid`.
 - **Today's browser version left open across a layout opened elsewhere.** Expected: its next save lands in the layout it loaded, never the one opened since; an older cached script without the header gets the 409 and the reload message. Task L50 `the browser's save after a switch goes to its own layout`.
 

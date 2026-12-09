@@ -8,7 +8,7 @@
 
 **Tech Stack:** Go 1.27.1, `gioui.org v0.10.3`, the chart package's `frame`, `scale`, `display`, studies and legend.
 
-**Spec:** overview decisions 10, 11, 21 and 22, Review Focus 5; measurements [L] (Compare, Same % scale), [A] (the replay's line and what is dimmed), [P] (the synced crosshair), sections 7 (legend) and 17 (indicator panes); desktop design "Rendering and text" (a cached body per chart, the crosshair a separate layer).
+**Spec:** overview decisions 10, 11, 21 and 22, Review Focus 5; measurements 31 (Compare, Same % scale), [A] (the replay's line and what is dimmed), [P] (the synced crosshair), sections 7 (legend) and 17 (indicator panes); desktop design "Rendering and text" (a cached body per chart, the crosshair a separate layer).
 
 ## Global Constraints
 
@@ -139,12 +139,12 @@ type CompareSeries struct {
 // SetCompares replaces the chart's compare series; ver changes when they do.
 func (c *Chart) SetCompares(cs []CompareSeries, ver uint64)
 // LegendEvent gains a compare row's buttons: LegendCompare with Symbol and the button (eye, settings,
-// remove, more, as [L] has them).
+// remove, more, as section 31 has them).
 ```
 
-Rules: a compare's value at a chart bar is the close of its last bar that opened at or before that bar's time, none before its first bar, and none when its last bar is older than the chart bar by more than one of its bar steps (so a stock's weekend shows a gap, not a flat line) (P). With any series on `ComparePercent`, the price scale is in percent mode while it lasts, as the browser does, and each series' percent is from its own value at the first visible bar ([L], until then the first visible bar). A compare is drawn on the cut bars in replay.
+Rules: a compare's value at a chart bar is the close of its last bar that opened at or before that bar's time, none before its first bar, and none when its last bar is older than the chart bar by more than one of its bar steps (so a stock's weekend shows a gap, not a flat line) (P). With any series on `ComparePercent`, the price scale is in percent mode while it lasts, as the browser does, and each series' percent is from its own value at the first visible bar (31, until then the first visible bar). A compare is drawn on the cut bars in replay.
 
-- [ ] **Step 1: Read [L]'s compare rows** and set the default width, the legend row and the base.
+- [ ] **Step 1: Read section 31's compare rows** and set the default width, the legend row and the base.
 - [ ] **Step 2: Write the failing tests:** `TestCompareAlignsByTime` (a 24 × 7 crypto chart and a stock series with nights and weekends: values only where the stock has a bar, gaps where it doesn't); `TestComparePercentPutsTheScaleInPercent` (and back after `SetCompares(nil)`); `TestPercentFromTheFirstVisibleBar` (each series reads 0% there); `TestComparePriceHasItsOwnScale` (a left axis with its labels); `TestComparePaneAddsAPane`; `TestAHiddenCompareIsntDrawn`; `TestACompareRowInTheLegend` (its symbol, colour and value at the hovered bar; "—" where it has none); `TestACompareErrorInTheLegend`; `TestCompareButtonsSendEvents`; `TestComparesInReplayStopAtTheCut`; `TestNoComparesNoOps` (ops equal to before).
 - [ ] **Step 3: Run** `go test ./internal/desktop/chart/ -run 'Compare|PercentFrom'`. Expected: FAIL.
 - [ ] **Step 4: Implement.**
@@ -168,7 +168,7 @@ At 1280 × 800 a 4 × 4 grid gives each chart about 290 × 170 dp after the head
 - [ ] **Step 1: Write the failing tests:** `TestASixteenthHasNoOverlap` (at 290 × 170 and 200 × 120: the legend, the axes, the last-price label and the scale buttons don't overlap, by their rectangles); `TestTheLegendFoldsInASmallChart`; `TestTheMessageFitsASmallChart`; `TestAChartOfZeroSizeDrawsNothing`; goldens: a synced crosshair, a replay cut with the picking line, the three compare scales, a 290 × 170 chart with two indicators, each in both themes at 1× and 2×.
 - [ ] **Step 2: Run** `go test ./internal/desktop/chart/ -run 'Sixteenth|Folds|MessageFits|ZeroSize'`. Expected: FAIL.
 - [ ] **Step 3: Implement,** and draw the goldens in CI, look at each, commit them.
-- [ ] **Step 4: Compare** a small chart, Same % scale and the replay line with tradingview.com in both themes at 1280 × 800 ([L], [A]); list what differs in the pull request.
+- [ ] **Step 4: Compare** a small chart, Same % scale and the replay line with tradingview.com in both themes at 1280 × 800 (31, [A]); list what differs in the pull request.
 - [ ] **Step 5: Commit** `git commit -m "Chart: lay out in a sixteenth of the window; golden images for sync, replay and compare"`
 
 ---
@@ -184,4 +184,4 @@ At 1280 × 800 a 4 × 4 grid gives each chart about 290 × 170 dp after the head
 ## Self-review notes
 
 - **Checked in the code:** `drawOverlay`, `crosshairMarker`, `priceTag` and `timeTag` in `overlay.go`; `legendRows`, `legendMain` and `legendKey` in `legend.go`; `Study`, `Series`, `SetStudies`, `drawsOn` and `studySpan` in `study.go`; `scale.Percent` and `ToPercent`; `ShowTimeRange`, `SetLogicalRange`, `Spacing`, `RightOffset`, `BodyBuilds`; `rebuild` for the types built from all bars.
-- **Left open on purpose:** the replay line's look and what is dimmed ([A], L14 Step 1); a compare's legend buttons ([L], L15 Step 1).
+- **Left open on purpose:** the replay line's look and what is dimmed ([A], L14 Step 1); a compare's legend buttons (31, L15 Step 1).

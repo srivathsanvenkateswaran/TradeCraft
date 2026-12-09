@@ -8,7 +8,7 @@
 
 **Tech Stack:** Go 1.27.1, the shell's slots (PR 5), the chart's sync calls (PR 4).
 
-**Spec:** overview decisions 5, 21 and 22, H5 ("How to sync the charts of my layout?": groups of charts by an emoji tag), "Performance budgets"; measurements [L] (the switches' hints), [P] (what each does in a grid), 9.1 (range tabs), 9.2 (Go to); `web/js/app.js` `setSymbol` and `syncCrosshair` (what the browser does with its two switches).
+**Spec:** overview decisions 5, 21 and 22, H5 ("How to sync the charts of my layout?": groups of charts by an emoji tag), "Performance budgets"; measurements 31 (the switches' hints), [P] (what each does in a grid), 9.1 (range tabs), 9.2 (Go to); `web/js/app.js` `setSymbol` and `syncCrosshair` (what the browser does with its two switches).
 
 ## Global Constraints
 
