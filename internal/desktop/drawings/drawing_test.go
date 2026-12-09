@@ -3,6 +3,7 @@ package drawings
 import (
 	"encoding/json"
 	"image/color"
+	"math"
 	"os"
 	"testing"
 
@@ -361,5 +362,25 @@ func TestEditChangesOnlyItsKeys(t *testing.T) {
 	})
 	if d.Points[0].Price != 1.5 {
 		t.Errorf("Points after Edit: %v", d.Points)
+	}
+}
+
+// A point that isn't finite would be written as null, and the drawing couldn't be read again: SetPoints
+// refuses it and leaves the drawing as it was.
+func TestSetPointsRefusesNaN(t *testing.T) {
+	raw := parse(t, `[{"type": "trend", "points": [{"time": 1, "price": 2}, {"time": 3, "price": 4}]}]`)[0]
+	d, _ := Decode(raw)
+	before := written(t, d.Raw)
+	for _, p := range [][]Point{{{5, 6}, {math.NaN(), 8}}, {{math.Inf(1), 6}, {7, 8}}, {{5, math.Inf(-1)}, {7, 8}}} {
+		if d.SetPoints(p) {
+			t.Errorf("SetPoints(%v) is true", p)
+		}
+		sameJSON(t, written(t, d.Raw), before)
+		if d.Points[0] != (Point{1, 2}) {
+			t.Errorf("Points after a refused SetPoints: %v", d.Points)
+		}
+	}
+	if !d.SetPoints([]Point{{5, 6}, {7, 8}}) {
+		t.Error("SetPoints of finite points is false")
 	}
 }

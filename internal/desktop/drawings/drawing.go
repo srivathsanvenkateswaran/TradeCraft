@@ -200,8 +200,15 @@ func parseSaved(s *string) (color.NRGBA, bool) {
 	return ParseColor(*s)
 }
 
-// SetPoints gives the drawing the points p. Each point keeps the keys it had besides time and price.
-func (d *Drawing) SetPoints(p []Point) {
+// SetPoints gives the drawing the points p. Each point keeps the keys it had besides time and price. It
+// refuses a point without a finite time and price, which state.json would hold as null, and is false then,
+// leaving the drawing as it was.
+func (d *Drawing) SetPoints(p []Point) bool {
+	for _, q := range p {
+		if !finite(q.Time) || !finite(q.Price) {
+			return false
+		}
+	}
 	pts := make([]state.Point, len(p))
 	for i, q := range p {
 		if i < len(d.Raw.Points) {
@@ -211,6 +218,7 @@ func (d *Drawing) SetPoints(p []Point) {
 	}
 	d.Raw.Points = pts
 	d.Points = append([]Point(nil), p...)
+	return true
 }
 
 // withoutPlace is a point's Extra without a time or a price that didn't fit, which the new ones replace.
