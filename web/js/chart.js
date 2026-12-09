@@ -11,7 +11,7 @@ import {
   kagi,
   pointFigure,
 } from "../lib/series.js";
-import { DrawingLayer, TOOL_BY_ID, constrain45, snapToOHLC, movedPosition, withRR } from "./drawings.js";
+import { DrawingLayer, TOOL_BY_ID, constrain45, snapToOHLC, movedPosition, withRR, keptByRemoveAll } from "./drawings.js";
 import { VolumeProfile, SessionVolumeProfile, RangeVolumeProfile } from "./volume-profile.js";
 import { chartLook, legendVolume } from "../lib/look.js";
 
@@ -981,11 +981,11 @@ export class ChartPane {
   }
 
   clearDrawings() {
-    this.drawings.items = [];
+    this.drawings.items = keptByRemoveAll(this.drawings.items);
     this.drawings.selected = null;
     this.drawings.temp = null;
     this.drawings.update();
-    this.app.saveDrawings(this.cfg.symbol, []);
+    this.app.saveDrawings(this.cfg.symbol, this.drawings.items);
   }
 
   setInteractive(on) {

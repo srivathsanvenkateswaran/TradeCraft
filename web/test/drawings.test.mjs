@@ -8,6 +8,7 @@ import {
   positionLevels,
   withRR,
   movedPosition,
+  keptByRemoveAll,
 } from "../js/drawings.js";
 
 // A layer whose times and prices are its pixels: the pane's x is the time and the series' y the price.
@@ -203,4 +204,20 @@ test("a drawing without the points its tool reads is neither drawn nor hit, and 
   const { ctx, calls } = context();
   l.draw(ctx, size);
   assert.ok(calls.stroke, "the channel in progress isn't drawn");
+});
+
+test("Remove all keeps locked drawings and those the page doesn't show", () => {
+  const items = [
+    trend(),
+    trend({ id: "locked", locked: true }),
+    trend({ id: "unlocked", locked: false }),
+    trend({ id: "hidden", hidden: true }),
+    { id: "x", type: "crossline", points: [{ time: 1, price: 2 }] },
+    { id: "r1", type: "rect", points: [{ time: 1, price: 2 }] },
+    null,
+  ];
+  assert.deepEqual(
+    keptByRemoveAll(items).map((d) => d?.id ?? d),
+    ["locked", "hidden", "x", "r1", null],
+  );
 });

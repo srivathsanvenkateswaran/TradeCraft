@@ -98,6 +98,14 @@ export function isShown(d) {
   return d.hidden !== true && Array.isArray(p) && p.length >= TOOL_BY_ID[d.type].points && p.every(isPoint);
 }
 
+/**
+ * What Remove all leaves of a symbol's drawings: the locked ones, as TradingView keeps them while
+ * "Always remove locked drawings" is off, and those this page doesn't show, which the user can't see.
+ */
+export function keptByRemoveAll(items) {
+  return items.filter((d) => !isShown(d) || d.locked === true);
+}
+
 const isPosition = (d) => d.type === "long" || d.type === "short";
 // The types hitTest takes as a box between their first two points.
 const BOXES = ["rect", "fib", "measure", "long", "short"];
