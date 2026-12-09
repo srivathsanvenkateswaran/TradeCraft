@@ -87,6 +87,7 @@ func (s *Shell) syncModes() {
 	s.chart.SetCursor(chartCursors[s.cursorNow().id])
 	s.chart.SetDrawMode(s.drawMode())
 	s.chart.PlusButton = s.plusButtonOn() // the price scale's menu's tick (scalemenu.go)
+	s.chart.NavButtons = true
 	_, studies := s.hiding()
 	s.chart.SetHideStudies(studies)
 }

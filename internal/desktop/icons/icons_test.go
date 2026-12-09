@@ -72,6 +72,8 @@ func TestTheShellsIcons(t *testing.T) {
 		"StyleLine": StyleLine, "StyleText": StyleText, "StyleFill": StyleFill,
 		"LineSolid": LineSolid, "LineDashed": LineDashed, "LineDotted": LineDotted,
 		"Width1": Width1, "Width2": Width2, "Width3": Width3, "Width4": Width4,
+		// The chart's navigation buttons beside Plus, the chevrons and Reset (Task D64).
+		"Minus": Minus, "ScrollLatest": ScrollLatest,
 	}
 	for name, ic := range drawingIcons() {
 		want[name] = ic

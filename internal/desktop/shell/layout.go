@@ -92,6 +92,7 @@ func (s *Shell) layoutRegions(gtx layout.Context) {
 	s.anchorEvents()
 	s.legendTooltip(gtx, r.chart.Min)
 	s.scaleTooltip(gtx, r.chart.Min)
+	s.navTooltip(gtx, r.chart.Min)
 	s.pressOnChart(gtx, r.chart)
 	s.layoutMessage(gtx)
 	s.layoutSide(gtx)

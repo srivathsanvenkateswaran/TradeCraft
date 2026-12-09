@@ -150,6 +150,7 @@ type Shell struct {
 	side     side      // side.go
 	bottom   bottomBar // bottombar.go
 	scaleTip scaleTip  // the tooltip of the price axis' A or L under the pointer (scaletoggles.go)
+	navTip   navTip    // the tooltip of the chart's navigation button under the pointer (navbuttons.go)
 	ranges   ranges    // ranges.go
 	// watchlist is the side panel's content (watchlist.go).
 	watchlist watchlist

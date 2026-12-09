@@ -88,6 +88,7 @@ func (c *Chart) addInput(gtx layout.Context) {
 	axis.Pop()
 	c.addScaleInput(gtx)
 	c.addPlusInput(gtx)
+	c.addNavInput(gtx)
 	whole.Pop()
 	c.addLegendInput(gtx)
 }
@@ -122,6 +123,7 @@ func (c *Chart) handleInput(gtx layout.Context) {
 	c.handleLegend(gtx)
 	c.handleScale(gtx)
 	c.handlePlus(gtx)
+	c.handleNav(gtx)
 	c.handleAxis(gtx, &c.priceAxis)
 	c.handleAxis(gtx, &c.timeAxis)
 	r := float64(gtx.Metric.PxPerDp)
@@ -250,7 +252,10 @@ func (c *Chart) releasePick(pos f32.Point, r float64) {
 
 // onControl is whether pos, in the chart's local device pixels, is on one of the chart's own buttons over the
 // plot, which take the pointer from the drawings and the pan.
-func (c *Chart) onControl(pos f32.Point) bool { return c.onPlus(pos) }
+func (c *Chart) onControl(pos f32.Point) bool {
+	_, nav := c.navAt(pos)
+	return nav || c.onPlus(pos)
+}
 
 // inPlot is whether pos, in the chart's local device pixels, is on a pane's plot.
 func (c *Chart) inPlot(pos f32.Point) bool {
