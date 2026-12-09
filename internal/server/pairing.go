@@ -37,6 +37,7 @@ const (
 	pairWindow    = 10 * time.Minute // what the wrong codes count over
 	pairPause     = 10 * time.Minute
 	pairCookieAge = 400 * 24 * time.Hour // the longest browsers keep a cookie
+	pairIdle      = 90 * 24 * time.Hour  // a browser not seen for this long pairs again
 	pairFile      = "pairing.json"
 	// pairAlphabet has no 0/O, 1/I/L: a code is read off a screen and typed. 8 of 31 symbols is about
 	// 40 bits, against 20 guesses in 10 minutes from everywhere together.
@@ -87,7 +88,7 @@ func newPairing(dir, dirID string, show func(string, time.Time)) *Pairing {
 		log.Printf("couldn't read %s: %v. No browser on another machine is paired until one pairs again", filepath.Join(dir, pairFile), err)
 	}
 	for _, b := range list {
-		if b.Hash == "" || p.now().Sub(b.Paired) > pairCookieAge { // its cookie is gone by now
+		if b.Hash == "" || expired(b, p.now()) {
 			continue
 		}
 		b.saved, b.gone = b.LastSeen, make(chan struct{})
@@ -291,6 +292,11 @@ func (p *Pairing) save() error {
 	return err
 }
 
+// expired reports whether b's pairing is over: its cookie is gone, or it hasn't been seen for pairIdle.
+func expired(b *pairedBrowser, now time.Time) bool {
+	return now.Sub(b.Paired) > pairCookieAge || now.Sub(b.LastSeen) > pairIdle
+}
+
 func hashToken(t string) string {
 	sum := sha256.Sum256([]byte(t))
 	return hex.EncodeToString(sum[:])
@@ -307,6 +313,12 @@ func (p *Pairing) paired(r *http.Request) *pairedBrowser {
 	defer p.mu.Unlock()
 	b := p.browsers[h]
 	if b == nil {
+		return nil
+	}
+	if expired(b, p.now()) {
+		close(b.gone)
+		delete(p.browsers, h)
+		p.save()
 		return nil
 	}
 	b.LastSeen = p.now().UTC()
@@ -607,7 +619,14 @@ func (s *Server) servePair(w http.ResponseWriter, r *http.Request) {
 			sendText(w, 403, "Forbidden: browsers are revoked on the host.")
 			return
 		}
-		p.Revoke(r.PostFormValue("id"))
+		if _, err := p.Revoke(r.PostFormValue("id")); err != nil {
+			// In memory it is revoked; the file still has it, so a restart would let it in again.
+			code, until := p.Code()
+			v := hostPage(code, until, p.Browsers(), p.Pauses(), p.now())
+			v.Error = fmt.Sprintf("Revoked until TradeCraft stops, but couldn't save it: %v. A restart would let the browser in again: make the data folder writable and revoke it once more, or delete pairing.json while TradeCraft is stopped.", err)
+			pairPage(w, 500, v)
+			return
+		}
 		http.Redirect(w, r, "/pair", http.StatusSeeOther)
 	default:
 		sendText(w, 404, "Not found")

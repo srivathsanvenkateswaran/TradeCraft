@@ -128,6 +128,7 @@ h2{font-size:15px;font-weight:600;margin:24px 0 4px}
 <div class="brand"><svg viewBox="0 0 32 32" width="28" height="28" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#2962ff"/><g fill="#fff"><rect x="6" y="6" width="20" height="4.5" rx="1.5"/><rect x="15" y="9" width="2" height="18" rx="1"/><rect x="12" y="14" width="8" height="8" rx="1.5"/></g></svg>TradeCraft</div>
 {{if .Host}}
 <h1>Pair a browser on another machine</h1>
+{{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
 <p>Open TradeCraft's address in the other machine's browser and type this code. It pairs one browser and is valid until {{.Until}}.</p>
 <div class="code">{{.Code}}</div>
 {{if or .PausedAll .PausedAddresses}}<div class="paused">

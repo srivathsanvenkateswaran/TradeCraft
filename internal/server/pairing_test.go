@@ -747,3 +747,53 @@ func TestTheHostResumesPairing(t *testing.T) {
 		t.Errorf("the paused address after resuming: %d", w.Code)
 	}
 }
+
+// A pairing ends 400 days after it was made, when the cookie does, even in a browser that keeps coming
+// back, and after pairIdle without a visit. Both while the server runs.
+func TestPairingsExpire(t *testing.T) {
+	s := pairServer(t)
+	start := time.Now()
+	at := func(d time.Duration) { s.Pairing().now = func() time.Time { return start.Add(d) } }
+	l := laptop
+	l.pair(s, code(t, s), "/")
+	for d := 30 * 24 * time.Hour; d < pairCookieAge; d += 30 * 24 * time.Hour {
+		at(d)
+		if w := l.do(s, "GET", "/api/health", ""); w.Code != 200 {
+			t.Fatalf("day %d: %d", d/(24*time.Hour), w.Code)
+		}
+	}
+	at(pairCookieAge + time.Hour)
+	if w := l.do(s, "GET", "/api/health", ""); w.Code != 401 || len(s.Pairing().Browsers()) != 0 {
+		t.Errorf("after 400 days: %d, %d browsers", w.Code, len(s.Pairing().Browsers()))
+	}
+
+	at(0)
+	p := phone
+	p.pair(s, code(t, s), "/")
+	at(pairIdle + time.Hour)
+	if w := p.do(s, "GET", "/api/health", ""); w.Code != 401 {
+		t.Errorf("idle for %v: %d", pairIdle, w.Code)
+	}
+}
+
+// A revoke that can't be saved says so on the host's page: the browser would come back after a restart.
+func TestARevokeThatIsntSaved(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a folder this user can't write")
+	}
+	s := pairServer(t)
+	l := laptop
+	l.pair(s, code(t, s), "/")
+	id := s.Pairing().Browsers()[0].ID
+	if err := os.Chmod(store.DataDir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(store.DataDir, 0o700) })
+	w := host.do(s, "POST", "/pair/revoke", "id="+id, "Content-Type", "application/x-www-form-urlencoded", "Origin", "http://localhost:3777")
+	if w.Code != 500 || !strings.Contains(w.Body.String(), "save it: ") {
+		t.Errorf("%d %s", w.Code, w.Body)
+	}
+	if w := l.do(s, "GET", "/api/health", ""); w.Code != 401 {
+		t.Errorf("the browser isn't revoked for now: %d", w.Code)
+	}
+}
