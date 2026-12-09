@@ -186,6 +186,36 @@ func (w *Window) Click(x, y float32) {
 	w.Send(w.pointer(pointer.Release, x, y, 0))
 }
 
+// RightClick moves the pointer to (x, y) and presses and releases the secondary button.
+func (w *Window) RightClick(x, y float32) {
+	w.t.Helper()
+	w.Move(x, y)
+	w.Send(w.pointer(pointer.Press, x, y, pointer.ButtonSecondary))
+	w.Send(w.pointer(pointer.Release, x, y, 0))
+}
+
+// ClickWith is Click with the keys mods held.
+func (w *Window) ClickWith(x, y float32, mods key.Modifiers) {
+	w.t.Helper()
+	w.Move(x, y)
+	press, release := w.pointer(pointer.Press, x, y, pointer.ButtonPrimary), w.pointer(pointer.Release, x, y, 0)
+	press.Modifiers, release.Modifiers = mods, mods
+	w.Send(press)
+	w.Send(release)
+}
+
+// LongPress puts a finger down at (x, y), lets d pass, with the frames asked for meanwhile, and lifts it.
+func (w *Window) LongPress(x, y float32, d time.Duration) {
+	w.t.Helper()
+	down := w.pointer(pointer.Press, x, y, 0)
+	down.Source = pointer.Touch
+	w.Send(down)
+	w.Advance(d)
+	up := w.pointer(pointer.Release, x, y, 0)
+	up.Source = pointer.Touch
+	w.Send(up)
+}
+
 // Drag moves the pointer to (x0, y0), presses the primary button, moves to (x1, y1) in steps equal moves
 // and releases.
 func (w *Window) Drag(x0, y0, x1, y1 float32, steps int) {
