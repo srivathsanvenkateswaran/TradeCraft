@@ -10,8 +10,8 @@ import "math"
 // on a log scale). A tool's Behaviour.Move replaces this. Without bars nothing moves.
 func Move(d *Drawing, sp Space, from, to Pt) {
 	axis := sp.Axis()
-	i0, ok0 := axis.Index(sp.Time(from.X))
-	i1, ok1 := axis.Index(sp.Time(to.X))
+	i0, ok0 := axis.Position(sp.Time(from.X))
+	i1, ok1 := axis.Position(sp.Time(to.X))
 	if !ok0 || !ok1 || d.Info == nil {
 		return
 	}
@@ -27,7 +27,7 @@ func Move(d *Drawing, sp Space, from, to Pt) {
 	}
 	moved := make([]Point, len(d.Points))
 	for k, p := range d.Points {
-		i, ok := axis.Index(p.Time)
+		i, ok := axis.Position(p.Time) // a point between bars, saved on another timeframe, keeps its fraction
 		if !ok {
 			return
 		}

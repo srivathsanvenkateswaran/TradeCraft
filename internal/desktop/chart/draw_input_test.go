@@ -443,3 +443,16 @@ func TestPlacingFinishesOnTheRelease(t *testing.T) {
 		t.Errorf("the last point is at %v, the press's bar", p.Time)
 	}
 }
+
+// The pointer's shape follows a new drawing at once: right after the last click it is the arrow over the new
+// line's handle, not the crosshair until the next move (as on TradingView).
+func TestTheCursorFollowsANewDrawingAtOnce(t *testing.T) {
+	m := drawMouse(t)
+	c := m.c
+	c.ArmTool("trend")
+	m.pressAt(1950, 100)
+	m.pressAt(1980, 104)
+	if got := m.r.Cursor(); got != pointer.CursorDefault {
+		t.Errorf("right after the last click: %v, want the arrow over the new handle", got)
+	}
+}

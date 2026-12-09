@@ -9,23 +9,60 @@ import (
 
 func TestHitALine(t *testing.T) {
 	s := &Scene{Lines: []Line{{A: Pt{0, 50}, B: Pt{100, 50}, Width: 2, Body: true}}}
-	if !Hit(s, Pt{50, 57}, 7) {
-		t.Error("7 dp from the middle isn't a hit at 7")
+	// Half the width, 1, and the reach.
+	if !Hit(s, Pt{50, 57}, 6) {
+		t.Error("7 dp from the middle isn't a hit at a reach of 6")
 	}
-	if Hit(s, Pt{50, 57}, 6.9) {
-		t.Error("7 dp from the middle is a hit at 6.9")
+	if Hit(s, Pt{50, 57}, 5.9) {
+		t.Error("7 dp from the middle is a hit at a reach of 5.9")
 	}
 	// Past the end by the distance to the end.
-	if !Hit(s, Pt{107, 50}, 7) {
+	if !Hit(s, Pt{107, 50}, 6) {
 		t.Error("7 past the end isn't a hit")
 	}
-	if Hit(s, Pt{105, 55}, 7) {
+	if Hit(s, Pt{105, 55}, 6) {
 		t.Error("7.07 from the end is a hit")
 	}
 	// Only a body line.
 	s.Lines[0].Body = false
-	if Hit(s, Pt{50, 50}, 7) {
+	if Hit(s, Pt{50, 50}, 6) {
 		t.Error("a line that isn't the body is hit")
+	}
+}
+
+// A body line is hit within half its width and BodyReach: 3.5 dp at width 1, 4 at 2, 5 at 4 (measurements 30.2).
+func TestBodyReachFollowsTheWidth(t *testing.T) {
+	for _, c := range []struct{ w, hit, miss float64 }{{1, 3, 4}, {2, 4, 5}, {4, 5, 6}} {
+		s := &Scene{Lines: []Line{{A: Pt{0, 50}, B: Pt{100, 50}, Width: c.w, Body: true}}}
+		if !Hit(s, Pt{50, 50 + c.hit}, BodyReach) || !Hit(s, Pt{50, 50 - c.hit}, BodyReach) {
+			t.Errorf("width %v: %v dp away isn't a hit", c.w, c.hit)
+		}
+		if Hit(s, Pt{50, 50 + c.miss}, BodyReach) {
+			t.Errorf("width %v: %v dp away is a hit", c.w, c.miss)
+		}
+	}
+}
+
+// A handle is hit within HandleReach of its centre, 8 dp, along, across and at 45°; at 9 it isn't (30.2).
+func TestHandleReach(t *testing.T) {
+	hs := []Handle{{At: Pt{100, 100}}}
+	for _, d := range []Pt{{8, 0}, {0, 8}, {-8, 0}, {7.9999 / math.Sqrt2, 7.9999 / math.Sqrt2}} {
+		if HitHandle(hs, Pt{100 + d.X, 100 + d.Y}, HandleReach) != 0 {
+			t.Errorf("8 dp away at %v isn't a hit", d)
+		}
+	}
+	for _, d := range []Pt{{9, 0}, {0, -9}, {9 / math.Sqrt2, 9 / math.Sqrt2}} {
+		if HitHandle(hs, Pt{100 + d.X, 100 + d.Y}, HandleReach) != -1 {
+			t.Errorf("9 dp away at %v is a hit", d)
+		}
+	}
+}
+
+// Past a line's end, beyond its handle's reach, there is no body to hit (30.2).
+func TestNoBodyPastTheEnd(t *testing.T) {
+	s := &Scene{Lines: []Line{{A: Pt{0, 50}, B: Pt{100, 50}, Width: 2, Body: true}}}
+	if Hit(s, Pt{109, 50}, BodyReach) {
+		t.Error("9 dp past the end is a hit")
 	}
 }
 
@@ -91,11 +128,11 @@ func TestHitHandleTakesTheNearest(t *testing.T) {
 		{Pt{40, 47.1}, -1},
 		{Pt{100, 100}, -1},
 	} {
-		if got := HitHandle(hs, c.at, Tolerance); got != c.want {
+		if got := HitHandle(hs, c.at, 7); got != c.want {
 			t.Errorf("HitHandle at %v = %d, want %d", c.at, got, c.want)
 		}
 	}
-	if got := HitHandle(nil, Pt{}, Tolerance); got != -1 {
+	if got := HitHandle(nil, Pt{}, HandleReach); got != -1 {
 		t.Errorf("no handles: %d", got)
 	}
 }
@@ -160,7 +197,7 @@ func TestZeroLengthShapes(t *testing.T) {
 		t.Errorf("ClipSegment of a point: %v %v %v", p, q, ok)
 	}
 	s := &Scene{Lines: []Line{{A: a, B: a, Body: true}}}
-	if !Hit(s, Pt{30, 47}, 7) || Hit(s, Pt{30, 47.5}, 7) {
+	if !Hit(s, Pt{30, 47}, 7) || Hit(s, Pt{30, 47.5}, 7) { // a width of 0: the reach alone
 		t.Error("a body line of no length isn't hit by its distance to its point")
 	}
 
@@ -176,7 +213,7 @@ func TestZeroLengthShapes(t *testing.T) {
 	}
 	noNaN(t, &out)
 	at := Pt{sp.X(p.Time), sp.Y(p.Price)}
-	if !Hit(&out, Pt{at.X + 7, at.Y}, Tolerance) {
+	if !Hit(&out, Pt{at.X + 3, at.Y}, BodyReach) {
 		t.Error("the drawing on one spot isn't hit 7 dp from it")
 	}
 }
@@ -325,7 +362,7 @@ func BenchmarkHit1000(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		for i := range scenes {
-			if Hit(&scenes[i], at, Tolerance) {
+			if Hit(&scenes[i], at, BodyReach) {
 				b.Fatal("a hit")
 			}
 		}
@@ -337,7 +374,7 @@ func TestHitAllocatesNothing(t *testing.T) {
 	scenes, at := sweep()
 	allocs := testing.AllocsPerRun(10, func() {
 		for i := range scenes {
-			Hit(&scenes[i], at, Tolerance)
+			Hit(&scenes[i], at, BodyReach)
 		}
 	})
 	if allocs != 0 {
@@ -372,10 +409,10 @@ func TestAHandleOffScreenKeepsItsPlace(t *testing.T) {
 	if len(hs) != 3 || hs[0].Off || !hs[1].Off || hs[2].Off || !finitePt(hs[1].At) {
 		t.Fatalf("handles: %+v", hs)
 	}
-	if got := HitHandle(hs, Pt{30, 31}, Tolerance); got != 2 {
+	if got := HitHandle(hs, Pt{30, 31}, HandleReach); got != 2 {
 		t.Errorf("a press on the third handle takes %d", got)
 	}
-	if got := HitHandle(hs, Pt{0, 0}, Tolerance); got != -1 {
+	if got := HitHandle(hs, Pt{0, 0}, HandleReach); got != -1 {
 		t.Errorf("a press where the off handle's zero place is takes %d", got)
 	}
 }

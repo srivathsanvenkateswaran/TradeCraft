@@ -10,8 +10,9 @@ import (
 	"tradecraft/internal/state"
 )
 
-// Stack is an undo stack of T. The zero value is ready and keeps Limit entries, 100 when Limit is 0 (P,
-// until TradingView's count is measured). It is per window and isn't saved (design, "Undo in TradeCraft").
+// Stack is an undo stack of T. The zero value is ready and keeps every entry, as TradingView's (measurements
+// 30.6: it held 221); a Limit above 0 keeps that many. It is per window and isn't saved (design, "Undo in
+// TradeCraft").
 type Stack[T any] struct {
 	Limit   int
 	entries []T
@@ -20,18 +21,14 @@ type Stack[T any] struct {
 	gave    bool // false after a Push, a Clear or a Drop
 }
 
-func (s *Stack[T]) limit() int {
-	if s.Limit > 0 {
-		return s.Limit
-	}
-	return 100
-}
+// limit is how many entries the stack keeps, 0 for every one.
+func (s *Stack[T]) limit() int { return max(s.Limit, 0) }
 
 // Push adds an entry and drops what could be redone. Past the limit the oldest entry goes.
 func (s *Stack[T]) Push(e T) {
 	clear(s.entries[s.done:]) // let go of what the dropped entries hold
 	s.entries = append(s.entries[:s.done], e)
-	if over := len(s.entries) - s.limit(); over > 0 {
+	if over := len(s.entries) - s.limit(); s.limit() > 0 && over > 0 {
 		clear(s.entries[:over])
 		s.entries = s.entries[over:]
 	}

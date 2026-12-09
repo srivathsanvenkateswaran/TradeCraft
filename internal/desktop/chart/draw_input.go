@@ -56,8 +56,11 @@ type drawInput struct {
 	pressing bool              // a press that set a point is down: its drag moves the preview
 	// finishing is whether that press set the last point: the drawing is made at its release.
 	finishing bool
-	selected  string // the selected drawing's id
-	events    []DrawingEvent
+	// rehover is whether what is under the pointer is to be found again once the layer has the new drawing,
+	// so that the pointer's shape follows a placement at once, not at the next move.
+	rehover  bool
+	selected string // the selected drawing's id
+	events   []DrawingEvent
 
 	previewAt   f32.Point     // where the drawing in progress was last previewed, in device px
 	previewMods drawings.Mods // and with which keys
@@ -222,6 +225,7 @@ func (c *Chart) finishPlacing(p *drawings.Placing, sp drawings.Space) bool {
 	}
 	c.draw.own, c.draw.ownOn, c.draw.ownTold = d, true, false
 	c.draw.seq++
+	c.drawIn.rehover = true
 	c.emit(DrawingEvent{Act: DrawCreated, ID: d.ID(), Drawing: raw})
 	c.selectDrawing(d.ID(), true)
 	return true
@@ -411,12 +415,13 @@ func (c *Chart) hitAt(pos f32.Point) (i, h int, ok bool) {
 	if !c.inPricePlot(pos) || !d.ok || c.drawIn.mode.HideAll { // !ok: a SetDrawings since the last build
 		return 0, 0, false
 	}
-	at, tol := c.dp(pos), drawings.Tolerance
+	// TradingView's distances (30.2); the touch mode's are Task D70's.
+	at, body, handle := c.dp(pos), drawings.BodyReach, drawings.HandleReach
 	n := min(len(d.shown), len(d.scenes), len(d.handles))
 	if sel := c.drawIn.selected; sel != "" {
 		for k := range n {
 			if dr := d.shown[k]; dr.ID() == sel && dr != &d.preview {
-				if h := drawings.HitHandle(d.handles[k], at, tol); h >= 0 {
+				if h := drawings.HitHandle(d.handles[k], at, handle); h >= 0 {
 					return k, h, true
 				}
 			}
@@ -428,11 +433,11 @@ func (c *Chart) hitAt(pos f32.Point) (i, h int, ok bool) {
 		}
 		// The touch mode shows the selected drawing's handles alone, and so hits no others.
 		if !c.drawIn.mode.Touch {
-			if h := drawings.HitHandle(d.handles[k], at, tol); h >= 0 {
+			if h := drawings.HitHandle(d.handles[k], at, handle); h >= 0 {
 				return k, h, true
 			}
 		}
-		if drawings.Hit(&d.scenes[k], at, tol) {
+		if drawings.Hit(&d.scenes[k], at, body) {
 			return k, -1, true
 		}
 	}
@@ -624,10 +629,14 @@ func (c *Chart) DrawingBox(id string) (image.Rectangle, bool) {
 	return image.Rectangle{}, false
 }
 
-// drawCursor is the pointer's shape over the price pane: a hand over a drawing's body, the arrow over a
-// round handle, a square handle's own; the crosshair with a tool armed and elsewhere (25.1).
+// drawCursor is the pointer's shape over the price pane: a hand over a drawing's body and a closed one while
+// the body is dragged, the arrow over a round handle, a square handle's own; the crosshair with a tool armed
+// and elsewhere (25.1).
 func (c *Chart) drawCursor() pointer.Cursor {
 	in := &c.drawIn
+	if in.drag.on && in.drag.moved && in.drag.handle < 0 {
+		return pointer.CursorGrabbing // a body being dragged, as on TradingView
+	}
 	if in.tool != "" || in.hoverID == "" {
 		return pointer.CursorCrosshair
 	}
@@ -704,9 +713,12 @@ func (c *Chart) dropFingerPress() bool {
 		in.drag = bodyDrag{}
 	case in.pressing:
 		in.pressing = false
-		if in.placing != nil && in.placing.Set() <= 1 {
+		// The point it set goes with the drawing in progress when it was the first; a last point that waited
+		// for its release (finishing) goes with the drawing too, which isn't made.
+		if in.placing != nil && (in.placing.Set() <= 1 || in.finishing) {
 			c.dropPlacing()
 		}
+		in.finishing = false
 	}
 	return true
 }
