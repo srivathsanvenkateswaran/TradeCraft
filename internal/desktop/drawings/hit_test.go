@@ -388,16 +388,20 @@ func TestAClippedLineKeepsItsPatternAndLosesItsHead(t *testing.T) {
 			Line{A: Pt{100, 300}, B: Pt{100, -500}, Width: 1, Head: 14},                                    // B cut: no head
 			Line{A: Pt{-30, -40}, B: Pt{300, 400}, Width: 1, Head: 7, Pattern: [2]float64{5, 6}, Phase: 2}, // A cut 47.5 dp on
 			Line{A: Pt{10, 20}, B: Pt{40, 60}, Width: 1, Head: 7},                                          // inside: as it was
+			Line{A: Pt{-1e7 - 2, 50}, B: Pt{100, 50}, Width: 1, Pattern: [2]float64{5, 6}},                 // A cut 1e7 dp on
 		)
 	}})
 	info, _ := InfoOf("trend")
 	sp := Linear{Bars: hours(50), StepS: 3600, Spacing: 6, Right: 700, Top: 70000, PerDp: 20, W: 800, H: 600, Min: 0.01}
 	var out Scene
 	Build(&Drawing{Info: info, Points: []Point{{0, 1}, {0, 1}}}, sp, Look{}, &out)
-	if len(out.Lines) != 4 {
+	if len(out.Lines) != 5 {
 		t.Fatalf("lines: %+v", out.Lines)
 	}
-	for i, want := range []struct{ phase, head float64 }{{98, 0}, {0, 0}, {49.5, 7}, {0, 7}} {
+	// A pattern's phase is within one period: 49.5 is 5.5 into the third line's 11, and 1e7 is 10 into the
+	// last's, so that it keeps its digits when the chart hands it to Gio as a float32. A Dash's pattern is the
+	// chart's, which reduces its phase.
+	for i, want := range []struct{ phase, head float64 }{{98, 0}, {0, 0}, {5.5, 7}, {0, 7}, {10, 0}} {
 		if l := out.Lines[i]; math.Abs(l.Phase-want.phase) > 1e-9 || l.Head != want.head {
 			t.Errorf("line %d: phase %v, head %v; want %v, %v", i, l.Phase, l.Head, want.phase, want.head)
 		}

@@ -29,7 +29,9 @@ func (s *Scene) Reset() {
 }
 
 // Line is a straight stroke. A tool may append it with its ends anywhere: Build cuts it to the pane, adds to
-// Phase how far on from the tool's A the drawn A is, and drops Head if B was cut off.
+// Phase how far on from the tool's A the drawn A is, and drops Head if B was cut off. With a Pattern, Build
+// then brings Phase within one period, as a ray from a point years off the pane is millions of dp on and a
+// float32 would lose the dashes' place; for a Dash the chart does the same with its own pattern, in float64.
 type Line struct {
 	A, B    Pt // inside the pane grown by Bleed, after Build
 	Color   color.NRGBA
@@ -166,6 +168,12 @@ func keepInPane(s *Scene, from [5]int, size Pt) {
 			l.Head = 0
 		}
 		l.A, l.B = a, b
+		if period := l.Pattern[0] + l.Pattern[1]; period > 0 {
+			l.Phase = math.Mod(l.Phase, period)
+			if l.Phase < 0 {
+				l.Phase += period
+			}
+		}
 		if finite(l.Phase) {
 			lines = append(lines, l)
 		}
