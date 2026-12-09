@@ -48,8 +48,9 @@ Recorded, without a limit:
 | Smallest step of the clock (`clockMs`), with `?bench=pan` and with `?bench=load` | 0.005, 0.1 ms | | |
 
 `Update` took 24.5 to 26.5 ms the first time and 27 ms after that until the page drew rectangles as paths, and 33 and
-30 since. None of its code changed. When Go collects garbage depends on what else is in memory, which may be the
-reason; it wasn't looked into.
+30 since. None of its code changed. In Node the 20 updates allocate 296 MB with and without the paths, and Go collects
+garbage 10 or 11 times during them. The first `Update` takes 22 to 26 ms without a collection and 36 to 38 with one. What
+the drawing leaves in memory decides where the first collection falls. The same wasn't traced in Chrome.
 
 ## What a frame costs
 
