@@ -1,0 +1,116 @@
+package drawings
+
+import (
+	"math"
+	"strconv"
+	"strings"
+)
+
+// Stats is what a range's label says about the way from a to b (measurements 25.4, 24.6 and 30.4).
+type Stats struct {
+	Change, Percent float64 // b's price less a's, and that as a percent of a's (0 from a price of 0)
+	Ticks           int64   // Change in price steps
+	Bars            int     // whole bars from a to b
+	Seconds         float64 // b's time less a's: calendar time, weekends counted
+	Volume          float64 // of the bars from a's to b's, both counted, that the chart has
+	HasVolume       bool    // some bar between them has a volume
+}
+
+// StatsOf is the way from a to b in sp. Without bars it has the change alone.
+func StatsOf(sp Space, a, b Point) Stats {
+	s := Stats{Change: b.Price - a.Price, Seconds: b.Time - a.Time}
+	if a.Price != 0 {
+		s.Percent = s.Change / math.Abs(a.Price) * 100
+	}
+	if mm := sp.MinMove(); mm > 0 {
+		s.Ticks = int64(math.Round(s.Change / mm))
+	}
+	axis := sp.Axis()
+	ia, okA := axis.Index(a.Time)
+	ib, okB := axis.Index(b.Time)
+	if !okA || !okB {
+		return s
+	}
+	from, to := int(math.Round(ia)), int(math.Round(ib))
+	s.Bars = to - from
+	// The bars the chart has between them; past either end there are none to count.
+	for i := max(min(from, to), 0); i <= max(from, to); i++ {
+		bar, ok := sp.Bar(i)
+		if !ok {
+			break
+		}
+		if v := bar.Volume; finite(v) && v != 0 {
+			s.Volume += v
+			s.HasVolume = true
+		}
+	}
+	return s
+}
+
+// PriceLine is the change as the price axis writes a price, the percent with two decimals in brackets, and
+// the change in price steps with thousands separators, each with U+2212 when the change is down:
+// "12,384.16 (20.82%) 1,238,416", "−30,272.97 (−26.82%) −3,027,297".
+func (s Stats) PriceLine(sp Space) string {
+	sign := ""
+	if s.Change < 0 {
+		sign = "−"
+	}
+	return sign + sp.PriceText(math.Abs(s.Change)) +
+		" (" + sign + strconv.FormatFloat(math.Abs(s.Percent), 'f', 2, 64) + "%) " +
+		sign + thousands(abs64(s.Ticks))
+}
+
+// TimeLine is the bars and the time between the points in days, hours and minutes, a part of zero left out:
+// "33 bars, 33d", "26 bars, 1d 2h", "5 bars, 5h". TradingView writes no weeks or years. Leftward both
+// numbers have an ASCII hyphen, "-5 bars, -5h"; both points on one bar it is "0 bars, " (measurements
+// 30.4). Minutes are (P): no range under an hour was measured.
+func (s Stats) TimeLine() string {
+	return strconv.Itoa(s.Bars) + " bars, " + span(s.Seconds)
+}
+
+// span is secs as days, hours and minutes, "" for none.
+func span(secs float64) string {
+	mins := int64(math.Round(math.Abs(secs) / 60))
+	var parts []string
+	for _, u := range []struct {
+		n    int64
+		unit string
+	}{{mins / 1440, "d"}, {mins % 1440 / 60, "h"}, {mins % 60, "m"}} {
+		if u.n > 0 {
+			parts = append(parts, strconv.FormatInt(u.n, 10)+u.unit)
+		}
+	}
+	if len(parts) > 0 && secs < 0 {
+		parts[0] = "-" + parts[0]
+	}
+	return strings.Join(parts, " ")
+}
+
+// VolumeLine is "Vol " and the volume as the legend writes it, with a narrow no-break space (U+202F) before
+// its K, M or B: "Vol 28.39 K". Without volume it is "Vol 0", as on TradingView (measurements 30.4).
+func (s Stats) VolumeLine(sp Space) string {
+	if !s.HasVolume {
+		return "Vol 0"
+	}
+	return "Vol " + strings.Replace(sp.VolumeText(s.Volume), " ", " ", 1)
+}
+
+// thousands is n with a comma between each three digits: 1,238,416.
+func thousands(n int64) string {
+	digits := strconv.FormatInt(n, 10)
+	var b strings.Builder
+	for i, c := range digits {
+		if i > 0 && (len(digits)-i)%3 == 0 {
+			b.WriteByte(',')
+		}
+		b.WriteRune(c)
+	}
+	return b.String()
+}
+
+func abs64(n int64) int64 {
+	if n < 0 {
+		return -n
+	}
+	return n
+}

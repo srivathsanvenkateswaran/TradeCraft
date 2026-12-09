@@ -3,9 +3,12 @@ package drawings
 import (
 	"image/color"
 	"math"
+	"os"
+	"reflect"
 	"slices"
 	"testing"
 
+	"tradecraft/internal/series"
 	"tradecraft/internal/state"
 )
 
@@ -262,4 +265,218 @@ func TestRectToolbarAndSettings(t *testing.T) {
 // Placing a Rectangle at the fixture's points writes the fixture's drawing.
 func TestRectFixture(t *testing.T) {
 	placedAsTheFixture(t, "v2rct0001")
+}
+
+// The three ranges (measurements 25.4).
+
+var (
+	rangeFill = color.NRGBA{0x29, 0x62, 0xff, 38} // 0.15
+	labelDark = color.NRGBA{0x22, 0x22, 0x22, 0xff}
+	white     = color.NRGBA{0xff, 0xff, 0xff, 0xff}
+	black     = color.NRGBA{0, 0, 0, 0xff}
+)
+
+// rangeScene's checks shared by the three: one body fill of the box in the drawing's colour at 0.15, the
+// label with its lines centred over the box's middle, 10 dp above it, in the dark theme's colours.
+func checkRange(t *testing.T, typ string, s Scene, box [4]Pt, lines []string) Label {
+	t.Helper()
+	if len(s.Fills) != 1 || !slices.Equal(s.Fills[0].P, box[:]) || s.Fills[0].Color != rangeFill || !s.Fills[0].Body {
+		t.Errorf("%s: the fills are %+v", typ, s.Fills)
+	}
+	if len(s.Labels) != 1 {
+		t.Fatalf("%s: %d labels", typ, len(s.Labels))
+	}
+	l := s.Labels[0]
+	want := Label{
+		At: Pt{(box[0].X + box[1].X) / 2, box[0].Y - 10}, Lines: lines, H: AlignMiddle, V: AlignEnd, Align: AlignMiddle,
+		Color: white, Size: 12, Box: true, BoxFill: labelDark, Radius: 4, PadX: 9, PadY: 6.5, LineGap: 20, Body: true,
+	}
+	if !slices.Equal(l.Lines, want.Lines) {
+		t.Errorf("%s: the label's lines are %q, want %q", typ, l.Lines, want.Lines)
+	}
+	got := l
+	got.Lines, want.Lines = nil, nil
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("%s: the label is\n%+v, want\n%+v", typ, got, want)
+	}
+	sameMarks(t, s.Marks, []Mark{
+		{Price: s.Marks[0].Price, Color: browserBlue}, {Price: s.Marks[1].Price, Color: browserBlue},
+		{Time: s.Marks[2].Time, OnTime: true, Color: browserBlue}, {Time: s.Marks[3].Time, OnTime: true, Color: browserBlue},
+	})
+	return l
+}
+
+// The fill, a line on each price the box's width, an arrow up the middle from the first price to the second
+// with a head of two 14 dp strokes, and a label of one line 10 dp above the box.
+func TestPriceRangeScene(t *testing.T) {
+	sp := smallSpace()
+	a, b := small(100, 200), small(250, 80)
+	d := drawingOf(t, "pricerange", nil, a, b)
+	s := sceneOf(d, sp, Look{Dark: true})
+	checkRange(t, "pricerange", s, corners(a, b), []string{StatsOf(sp, a, b).PriceLine(sp)})
+	want := []Line{
+		{A: Pt{100, 200}, B: Pt{250, 200}, Color: browserBlue, Width: 2, Body: true},
+		{A: Pt{100, 80}, B: Pt{250, 80}, Color: browserBlue, Width: 2, Body: true},
+		{A: Pt{175, 200}, B: Pt{175, 80}, Color: browserBlue, Width: 2, Head: 14, Body: true},
+	}
+	if !slices.Equal(s.Lines, want) {
+		t.Errorf("the lines are\n%+v, want\n%+v", s.Lines, want)
+	}
+}
+
+// The fill, a line down each side, an arrow across the middle from the first bar to the second, and a label
+// of two lines: the time line and the volume line.
+func TestDateRangeScene(t *testing.T) {
+	sp := smallSpace()
+	a, b := small(250, 200), small(100, 80) // leftward
+	d := drawingOf(t, "daterange", nil, a, b)
+	s := sceneOf(d, sp, Look{Dark: true})
+	st := StatsOf(sp, a, b)
+	checkRange(t, "daterange", s, corners(a, b), []string{st.TimeLine(), st.VolumeLine(sp)})
+	if got := st.TimeLine(); got != "-15 bars, -15h" {
+		t.Errorf("the time line is %q", got)
+	}
+	want := []Line{
+		{A: Pt{250, 80}, B: Pt{250, 200}, Color: browserBlue, Width: 2, Body: true},
+		{A: Pt{100, 80}, B: Pt{100, 200}, Color: browserBlue, Width: 2, Body: true},
+		{A: Pt{250, 140}, B: Pt{100, 140}, Color: browserBlue, Width: 2, Head: 14, Body: true},
+	}
+	if !slices.Equal(s.Lines, want) {
+		t.Errorf("the lines are\n%+v, want\n%+v", s.Lines, want)
+	}
+}
+
+// Both arrows, no lines on the edges, and three lines in the label, 20 dp apart.
+func TestMeasureScene(t *testing.T) {
+	sp := smallSpace()
+	a, b := small(100, 200), small(250, 80)
+	d := drawingOf(t, "measure", nil, a, b)
+	s := sceneOf(d, sp, Look{Dark: true})
+	st := StatsOf(sp, a, b)
+	l := checkRange(t, "measure", s, corners(a, b), []string{st.PriceLine(sp), st.TimeLine(), st.VolumeLine(sp)})
+	if l.LineGap != 20 {
+		t.Errorf("the lines are %v apart", l.LineGap)
+	}
+	want := []Line{
+		{A: Pt{100, 140}, B: Pt{250, 140}, Color: browserBlue, Width: 2, Head: 14, Body: true},
+		{A: Pt{175, 200}, B: Pt{175, 80}, Color: browserBlue, Width: 2, Head: 14, Body: true},
+	}
+	if !slices.Equal(s.Lines, want) {
+		t.Errorf("the lines are\n%+v, want\n%+v", s.Lines, want)
+	}
+}
+
+// Drawn downward, the label is 10 dp under the box, the colours are the drawing's own and the arrow points
+// down (measurements 30.4).
+func TestADownwardRangesLabelIsUnderTheBox(t *testing.T) {
+	sp := smallSpace()
+	a, b := small(100, 80), small(250, 200)
+	for _, typ := range []string{"pricerange", "measure"} {
+		s := sceneOf(drawingOf(t, typ, nil, a, b), sp, Look{Dark: true})
+		l := s.Labels[0]
+		if l.At != (Pt{175, 210}) || l.V != AlignStart || l.BoxFill != labelDark || l.Color != white || s.Fills[0].Color != rangeFill {
+			t.Errorf("%s: the label is %+v", typ, l)
+		}
+		arrow := s.Lines[len(s.Lines)-1]
+		if arrow.A != (Pt{175, 80}) || arrow.B != (Pt{175, 200}) || arrow.Color != browserBlue {
+			t.Errorf("%s: the arrow is %+v", typ, arrow)
+		}
+		if l.Lines[0][:len("−")] != "−" {
+			t.Errorf("%s: the price line is %q", typ, l.Lines[0])
+		}
+	}
+}
+
+// The label is #222222 with white text in the dark theme, white with black text in the light one.
+func TestRangeLabelFollowsTheTheme(t *testing.T) {
+	sp := smallSpace()
+	d := drawingOf(t, "pricerange", nil, small(100, 200), small(250, 80))
+	if l := sceneOf(d, sp, Look{Dark: true}).Labels[0]; l.BoxFill != labelDark || l.Color != white {
+		t.Errorf("dark: %v on %v", l.Color, l.BoxFill)
+	}
+	if l := sceneOf(d, sp, Look{}).Labels[0]; l.BoxFill != white || l.Color != black {
+		t.Errorf("light: %v on %v", l.Color, l.BoxFill)
+	}
+}
+
+// The browser's saved measure, which has no colour and goes down, decodes and is a Date and price range in
+// TradingView's blue.
+func TestABrowserMeasureIsADateAndPriceRange(t *testing.T) {
+	b, err := os.ReadFile("../../state/testdata/browser-full.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := state.Parse(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ds, _ := st.Drawings.Get(fixtureSymbol)
+	raw := byID(t, ds, "imxdbxvcv9")
+	d, ok := Decode(raw)
+	if !ok || d.Info.Name != "Date and price range" {
+		t.Fatalf("the browser's measure decodes as %v, %v", d.Info, ok)
+	}
+	var bars []series.Candle
+	for tm := int64(1795521600) - 10*3600; tm <= 1795780800+10*3600; tm += 3600 {
+		bars = append(bars, series.Candle{Time: tm, Close: 40000, Volume: 2})
+	}
+	sp := Linear{Bars: bars, StepS: 3600, Spacing: 6, Right: 6 * float64(len(bars)-1), Top: 50000, PerDp: 20, W: 800, H: 600, Min: 0.01}
+	s := sceneOf(d, sp, Look{Dark: true})
+	if len(s.Fills) != 1 || s.Fills[0].Color != rangeFill || len(s.Lines) != 2 || len(s.Labels) != 1 || len(s.Labels[0].Lines) != 3 {
+		t.Fatalf("its scene is %+v", s)
+	}
+	if l := s.Labels[0]; l.V != AlignStart || l.Lines[1] != "72 bars, 3d" {
+		t.Errorf("its label is %+v", l)
+	}
+}
+
+// Two round handles on the clicked corners; each is its point.
+func TestRangeHandles(t *testing.T) {
+	sp := smallSpace()
+	a, b := small(100, 200), small(250, 80)
+	for _, typ := range []string{"pricerange", "daterange", "measure"} {
+		d := drawingOf(t, typ, nil, a, b)
+		hs := HandlesOf(&d, sp, nil)
+		if !slices.Equal(hs, []Handle{{At: Pt{100, 200}, Shape: ShapeDefault}, {At: Pt{250, 80}, Shape: ShapeDefault}}) {
+			t.Errorf("%s: the handles are %+v", typ, hs)
+		}
+		DragHandle(&d, sp, 1, Pt{300, 50}, Magnet{}, Mods{})
+		if d.Points[0] != a || d.Points[1] != small(300, 50) {
+			t.Errorf("%s: after a drag of the second handle the points are %v", typ, d.Points)
+		}
+	}
+}
+
+// The ranges' toolbar and dialog (25.2, 25.4), and their defaults: #2962ff, 2 dp, the fill at 0.15.
+func TestRangeToolbarAndSettings(t *testing.T) {
+	for _, typ := range []string{"pricerange", "daterange", "measure"} {
+		b := behaviourOf(typ)
+		if b == nil {
+			t.Fatalf("%s isn't built", typ)
+		}
+		want := []Control{
+			{LineColor, "Color", "color"},
+			{FillColor, "Background color", "style.fill"},
+			{TextColor, "Line tool text colors", "style.textColor"},
+			{WidthMenu, "Line tool width", "style.width"},
+		}
+		if !slices.Equal(b.Toolbar, want) {
+			t.Errorf("%s: the toolbar is %+v", typ, b.Toolbar)
+		}
+		if len(b.Settings) != 3 || len(b.Settings[0].Rows) != 2 || b.Settings[0].Rows[0].Kind != RowLine ||
+			b.Settings[0].Rows[1].Kind != RowCheckColor || b.Settings[0].Rows[1].Key != "style.fill" ||
+			b.Settings[1].Name != "Text" || b.Settings[2].Name != "Coordinates" {
+			t.Errorf("%s: the dialog is %+v", typ, b.Settings)
+		}
+		if s := defaults(typ); s.Line != browserBlue || s.Width != 2 || s.Fill != rangeFill {
+			t.Errorf("%s: the defaults are %+v", typ, s)
+		}
+	}
+}
+
+// Placing each range at the fixture's points writes the fixture's drawing.
+func TestRangeFixtures(t *testing.T) {
+	placedAsTheFixture(t, "v2prr0001")
+	placedAsTheFixture(t, "v2drr0001")
+	placedAsTheFixture(t, "v2msr0001")
 }

@@ -5,10 +5,14 @@ import (
 	"math"
 )
 
-// The tools drawn as a box between two clicked corners (measurements 25.4): Rectangle.
+// The tools drawn as a box between two clicked corners (measurements 25.4): Rectangle, and the three
+// ranges, Price range, Date range and Date and price range, which the browser saves as `measure`.
 
 func init() {
 	Register("rect", rectBehaviour)
+	Register("pricerange", rangeBehaviour(true, false, true))
+	Register("daterange", rangeBehaviour(false, true, true))
+	Register("measure", rangeBehaviour(true, true, false))
 }
 
 // box is the two saved points as a box on screen: its corners in the order top left, top right, bottom
@@ -159,4 +163,143 @@ func buildRect(d *Drawing, sp Space, _ Look, out *Scene) {
 		along += math.Hypot(q.X-p.X, q.Y-p.Y)
 	}
 	boxMarks(d, out)
+}
+
+// rangeLook is how rangeScene draws a range: its colours, the widths of the edge lines and the arrows, the
+// arrows' heads, which arrows and which lines of the label (Price, Time), whether the box has lines on the
+// edges the arrows cross, the label's padding above and below its lines, and whether the label is at least
+// as wide as the box.
+type rangeLook struct {
+	Fill, Line, Arrow, LabelFill, LabelText color.NRGBA
+	LineWidth, ArrowWidth, Head             float64
+	Price, Time                             bool
+	EdgeLines                               bool
+	LabelPadY                               float64
+	LabelAsWideAsTheBox                     bool
+}
+
+// The label of a range (measurements 25.4, 24.6): 12 sp, its lines 20 dp apart and centred, 9 dp of room on
+// each side of the widest (P: 24.6's 18 dp for Measure's), a box of radius 4, 10 dp from the range's box.
+const (
+	rangeLabelSize   = 12
+	rangeLabelGap    = 20
+	rangeLabelPadX   = 9
+	rangeLabelRadius = 4
+	rangeLabelAway   = 10
+)
+
+// rangeScene builds a range from a to b into out with the colours of lk: the box's fill, the edge lines, the
+// arrows from a to b, the label over the box's middle, and the marks of both points. The label is 10 dp
+// above the box, or under it when b's price is below a's (measurements 30.4). Measure uses it too.
+func rangeScene(a, b Point, sp Space, lk rangeLook, out *Scene) {
+	pa, pb := Pt{sp.X(a.Time), sp.Y(a.Price)}, Pt{sp.X(b.Time), sp.Y(b.Price)}
+	x0, x1 := math.Min(pa.X, pb.X), math.Max(pa.X, pb.X)
+	y0, y1 := math.Min(pa.Y, pb.Y), math.Max(pa.Y, pb.Y)
+	mid := Pt{(x0 + x1) / 2, (y0 + y1) / 2}
+	out.Fills = append(out.Fills, Fill{P: []Pt{{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}}, Color: lk.Fill, Body: true})
+
+	edge := Line{Color: lk.Line, Width: lk.LineWidth, Body: true}
+	arrow := Line{Color: lk.Arrow, Width: lk.ArrowWidth, Head: lk.Head, Body: true}
+	if lk.EdgeLines && lk.Price {
+		edge.A, edge.B = Pt{x0, pa.Y}, Pt{x1, pa.Y}
+		out.Lines = append(out.Lines, edge)
+		edge.A, edge.B = Pt{x0, pb.Y}, Pt{x1, pb.Y}
+		out.Lines = append(out.Lines, edge)
+	}
+	if lk.EdgeLines && lk.Time {
+		edge.A, edge.B = Pt{pa.X, y0}, Pt{pa.X, y1}
+		out.Lines = append(out.Lines, edge)
+		edge.A, edge.B = Pt{pb.X, y0}, Pt{pb.X, y1}
+		out.Lines = append(out.Lines, edge)
+	}
+	// An arrow of no length is no arrow.
+	if lk.Time && pa.X != pb.X {
+		arrow.A, arrow.B = Pt{pa.X, mid.Y}, Pt{pb.X, mid.Y}
+		out.Lines = append(out.Lines, arrow)
+	}
+	if lk.Price && pa.Y != pb.Y {
+		arrow.A, arrow.B = Pt{mid.X, pa.Y}, Pt{mid.X, pb.Y}
+		out.Lines = append(out.Lines, arrow)
+	}
+
+	st := StatsOf(sp, a, b)
+	var lines []string
+	if lk.Price {
+		lines = append(lines, st.PriceLine(sp))
+	}
+	if lk.Time {
+		lines = append(lines, st.TimeLine(), st.VolumeLine(sp))
+	}
+	l := Label{
+		At: Pt{mid.X, y0 - rangeLabelAway}, Lines: lines, H: AlignMiddle, V: AlignEnd, Align: AlignMiddle,
+		Color: lk.LabelText, Size: rangeLabelSize, Box: true, BoxFill: lk.LabelFill,
+		Radius: rangeLabelRadius, PadX: rangeLabelPadX, PadY: lk.LabelPadY, LineGap: rangeLabelGap, Body: true,
+	}
+	if b.Price < a.Price {
+		l.At, l.V = Pt{mid.X, y1 + rangeLabelAway}, AlignStart
+	}
+	if lk.LabelAsWideAsTheBox {
+		l.MinWidth = x1 - x0
+	}
+	out.Labels = append(out.Labels, l)
+	out.Marks = append(out.Marks,
+		Mark{Price: a.Price, Color: browserBlue}, Mark{Price: b.Price, Color: browserBlue},
+		Mark{Time: a.Time, OnTime: true, Color: browserBlue}, Mark{Time: b.Time, OnTime: true, Color: browserBlue})
+}
+
+// The saved ranges' label (25.4): #222222 with white text in the dark theme, white with black text in the
+// light one, 25 dp high for one line (6.5 dp above and below a 12 sp line), 45 for two and 65 for three.
+var (
+	rangeLabelDark  = color.NRGBA{0x22, 0x22, 0x22, 0xff}
+	rangeLabelLight = color.NRGBA{0xff, 0xff, 0xff, 0xff}
+)
+
+const rangeLabelPadY = 6.5
+
+// rangeBehaviour is a saved range's: with price, the Price range's arrow up the middle and its line; with
+// time, the Date range's arrow across and its lines; both, a Date and price range. edges draws a line on
+// each of the two prices (Price range) or down each side (Date range). Two clicks; a round handle on each
+// clicked corner, which is its point.
+func rangeBehaviour(price, time, edges bool) Behaviour {
+	return Behaviour{
+		Defaults: func() Style {
+			fill := browserBlue
+			fill.A = 38 // 0.15
+			return Style{Line: browserBlue, Width: 2, Dash: Solid, Fill: fill, Text: browserBlue, FontSize: 12}
+		},
+		Build: func(d *Drawing, sp Space, look Look, out *Scene) {
+			st := d.Style()
+			lk := rangeLook{
+				Fill: st.Fill, Line: st.Line, Arrow: st.Line, LabelFill: rangeLabelLight, LabelText: color.NRGBA{A: 0xff},
+				LineWidth: st.Width, ArrowWidth: st.Width, Head: 14, Price: price, Time: time, EdgeLines: edges,
+				LabelPadY: rangeLabelPadY,
+			}
+			if look.Dark {
+				lk.LabelFill, lk.LabelText = rangeLabelDark, rangeLabelLight
+			}
+			rangeScene(d.Points[0], d.Points[1], sp, lk, out)
+		},
+		Handles: func(d *Drawing, sp Space, dst []Handle) []Handle {
+			return boxHandles(boxOf(d, sp), false, false, dst)
+		},
+		Toolbar: rangeToolbar,
+		// Extend, Stats, Label and Label background aren't built (overview, decision 13), nor the Date and
+		// price range's Border.
+		Settings: []Tab{
+			{Name: "Style", Rows: []Row{
+				{Kind: RowLine, Label: "Line", Key: "color"},
+				{Kind: RowCheckColor, Label: "Background", Key: "style.fill"},
+			}},
+			lineSettings[1],
+			lineSettings[2],
+		},
+	}
+}
+
+// rangeToolbar is a range's toolbar, left of Settings (25.2).
+var rangeToolbar = []Control{
+	{LineColor, "Color", "color"},
+	{FillColor, "Background color", "style.fill"},
+	{TextColor, "Line tool text colors", "style.textColor"},
+	{WidthMenu, "Line tool width", "style.width"},
 }
