@@ -252,3 +252,25 @@ test("a handle's drag keeps the point's other keys", () => {
   assert.deepEqual(item.points, [{ time: 150, price: 120, "x-unknown": { snap: "close" } }, { time: 300, price: 100 }]);
   assert.deepEqual(orig.points[0], { time: 100, price: 100, "x-unknown": { snap: "close" } });
 });
+
+test("a position's entry dragged past its target stops at it", () => {
+  const drag = (d, price) => {
+    const item = structuredClone(d);
+    draggedHandle(d, item, 0, { time: 150, price });
+    return item.points[0].price;
+  };
+  const l = long({ target: 130 });
+  assert.equal(drag(l, 120), 120);
+  assert.equal(drag(l, 140), 130);
+  assert.equal(withRR(Object.assign(structuredClone(l), { points: [{ time: 150, price: 130 }, l.points[1]] })).rr, 0);
+  const short = { type: "short", target: 80, points: [{ time: 100, price: 100 }, { time: 300, price: 110 }] };
+  assert.equal(drag(short, 90), 90);
+  assert.equal(drag(short, 70), 80);
+  // Without a target, the target follows rr and the entry goes where it is dragged.
+  assert.equal(drag(long(), 140), 140);
+  // The stop's handle and other drawings aren't held.
+  const item = structuredClone(l);
+  draggedHandle(l, item, 1, { time: 300, price: 150 });
+  assert.equal(item.points[1].price, 150);
+  assert.equal(drag(trend({ target: 50 }), 140), 140);
+});

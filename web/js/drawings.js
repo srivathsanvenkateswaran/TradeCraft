@@ -136,9 +136,17 @@ export function withRR(d) {
   return d;
 }
 
-/** Puts item's point number i, which a handle's drag moved from where orig has it, at pt's time and price. */
+/**
+ * Puts item's point number i, which a handle's drag moved from where orig has it, at pt's time and price.
+ * A position's entry stops at its target, so that the target stays on its side: measurements 25 don't say
+ * what TradingView does there, and a target behind the entry would be drawn elsewhere by a page that
+ * reads rr.
+ */
 export function draggedHandle(orig, item, i, pt) {
-  item.points[i] = { ...orig.points[i], time: pt.time, price: pt.price };
+  let price = pt.price;
+  if (i === 0 && isPosition(item) && Number.isFinite(item.target))
+    price = item.type === "long" ? Math.min(price, item.target) : Math.max(price, item.target);
+  item.points[i] = { ...orig.points[i], time: pt.time, price };
 }
 
 /** After item was dragged by its body from where orig was: its target moves as far as its entry. */
