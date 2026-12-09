@@ -1,6 +1,7 @@
 package chart
 
 import (
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -93,7 +94,7 @@ func lineToolsInView(tb testing.TB, bars []series.Candle, n int) []drawings.Draw
 
 // toolsInView is n drawings in view over the last 1,200 bars of bars, each of types in turn, a third of
 // them dashed. A drawing of a three-click tool, the Parallel channel, has its third point on the first
-// point's bar, as the app saves it.
+// point's bar, as the app saves it; a position's box is 60 bars wide with its target at twice its risk.
 func toolsInView(tb testing.TB, bars []series.Candle, n int, types []string) []drawings.Drawing {
 	tb.Helper()
 	last := len(bars) - 1
@@ -108,10 +109,18 @@ func toolsInView(tb testing.TB, bars []series.Candle, n int, types []string) []d
 		raw := state.Drawing{ID: &id, Type: &typ, Color: new(blue()), Style: st, Points: []state.Point{
 			{Time: new(float64(bars[k-60].Time)), Price: new(bars[k-60].Low)}, {Time: new(float64(bars[k].Time)), Price: new(bars[k].High)},
 		}}
-		switch info, _ := drawings.InfoOf(typ); info.Clicks {
-		case 1:
+		switch info, _ := drawings.InfoOf(typ); {
+		case typ == "long" || typ == "short": // the entry on the left edge, the stop's price on the right, and a target at 2R
+			dir, entry := 1.0, (bars[k-60].High+bars[k-60].Low)/2
+			if typ == "short" {
+				dir = -1
+			}
+			risk := math.Max(bars[k].High-bars[k].Low, entry*0.005)
+			raw.Points[0].Price, raw.Points[1].Price = new(entry), new(entry-dir*risk)
+			raw.Target, raw.RR = new(entry+2*dir*risk), new(2.0)
+		case info.Clicks == 1:
 			raw.Points = raw.Points[1:]
-		case 3: // a channel's second line, through the second point's low at the first point's bar
+		case info.Clicks == 3: // a channel's second line, through the second point's low at the first point's bar
 			raw.Points = append(raw.Points, state.Point{Time: new(float64(bars[k-60].Time)), Price: new(bars[k-60].Low - (bars[k].High - bars[k].Low))})
 		}
 		var ok bool
