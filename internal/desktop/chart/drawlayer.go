@@ -18,8 +18,6 @@ import (
 
 // drawLayer is the drawings on the chart, the space they are drawn in and the layer's recording.
 type drawLayer struct {
-	sp chartSpace
-
 	times    []int64 // the display bars' times, UTC, without Data.Shift
 	timesVer uint64  // the dataVer they are of
 	timesOK  bool

@@ -385,3 +385,18 @@ func TestAFarPointOnAStocksMinutes(t *testing.T) {
 		t.Errorf("the far point's index %v is left of the bars to come's end", i)
 	}
 }
+
+// A space is the frame it was made in: a later frame's space doesn't change it.
+func TestASpaceStaysAsItWas(t *testing.T) {
+	c := testChart()
+	sp := spaceOf(t, c)
+	at := barTime(c, 1950)
+	x := sp.X(at)
+	c.Pan(60)
+	if later := spaceOf(t, c); later.X(at) == x {
+		t.Fatal("the pan moved nothing")
+	}
+	if got := sp.X(at); got != x {
+		t.Errorf("the first space's X moved from %v to %v", x, got)
+	}
+}

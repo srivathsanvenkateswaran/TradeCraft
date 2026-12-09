@@ -26,11 +26,13 @@ type futureKey struct {
 // bar (drawings.Axis), at a place that doesn't change with the view, since the count is fixed.
 const maxFuture = 1 << 17
 
-// chartSpace is a frame's price pane as a drawings.Space. Its values are copies, so that it stays as it was
-// when the chart computes the next frame.
+// chartSpace is a frame's price pane as a drawings.Space. Each space is a copy of what it was made from, and
+// a later frame doesn't change it: its view and price scale are copied; its bars and times are slices that
+// the chart only appends to past their length (a live bar's new price aside, which changes the last bar in
+// place), or replaces with new ones.
 type chartSpace struct {
-	c         *Chart
 	axis      drawings.Axis
+	bars      []series.Candle
 	view      scale.View
 	ps        scale.PriceScale
 	w, h      float64
@@ -40,16 +42,15 @@ type chartSpace struct {
 	closeOnly bool
 }
 
-// space is f's price pane as drawings see it. It is false while there is nothing to point at, no bars or no
-// view for them, and when f has no price scale.
+// space is f's price pane as drawings see it, a new one each call. It is false while there is nothing to
+// point at, no bars or no view for them, and when f has no price scale.
 func (c *Chart) space(f *frame) (drawings.Space, bool) {
 	if !c.ready() || f.ps.H <= 0 || f.plotW <= 0 {
 		return nil, false
 	}
-	d := &c.draw
-	d.sp = chartSpace{
-		c:         c,
+	return &chartSpace{
 		axis:      c.spaceAxis(),
+		bars:      c.disp.bars,
 		view:      f.view,
 		ps:        f.ps,
 		w:         f.plotW,
@@ -59,8 +60,7 @@ func (c *Chart) space(f *frame) (drawings.Space, bool) {
 		minMove:   f.minMove,
 		decimals:  f.decimals,
 		closeOnly: c.disp.typ.closeOnly(),
-	}
-	return &d.sp, true
+	}, true
 }
 
 // closeOnly is whether a type draws one price a bar, its close, which the magnet then takes. Kagi draws a
@@ -82,9 +82,18 @@ func (c *Chart) spaceAxis() drawings.Axis {
 		shift = c.data.Shift
 	}
 	if !d.timesOK || d.timesVer != c.dataVer || len(d.times) != len(c.disp.times) {
-		d.times = resize(d.times, len(c.disp.times))
-		for i, t := range c.disp.times {
-			d.times[i] = t - shift
+		// The times that are as they were stay, and new bars' are appended past them. A time that changed, or
+		// one fewer, makes a new slice: a space handed out keeps the one it has.
+		src := c.disp.times
+		k := 0
+		for k < min(len(d.times), len(src)) && d.times[k] == src[k]-shift {
+			k++
+		}
+		if k < len(d.times) {
+			d.times, k = make([]int64, 0, len(src)), 0
+		}
+		for _, t := range src[k:] {
+			d.times = append(d.times, t-shift)
 		}
 		d.timesVer, d.timesOK = c.dataVer, true
 	}
@@ -162,11 +171,10 @@ func (s *chartSpace) MinMove() float64        { return s.minMove }
 
 // Bar is display bar i, whatever the type made of the raw bars.
 func (s *chartSpace) Bar(i int) (series.Candle, bool) {
-	bars := s.c.disp.bars
-	if i < 0 || i >= len(bars) {
+	if i < 0 || i >= len(s.bars) {
 		return series.Candle{}, false
 	}
-	return bars[i], true
+	return s.bars[i], true
 }
 
 // PriceText is v as the price axis writes a price in its regular mode, in whatever mode it is.
