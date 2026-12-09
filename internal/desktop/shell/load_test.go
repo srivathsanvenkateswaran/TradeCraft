@@ -318,7 +318,7 @@ func TestAWindowWritesOnlyTheSymbolsItChose(t *testing.T) {
 		t.Errorf("asked for %v", calls)
 	}
 	ts.setTf("4h")
-	ts.w.Frame()
+	waitForLoad(t, ts.Shell, ts.w, ts.data) // the load asks the data on a goroutine of its own
 	if sym := paneSymbol(ts); sym != "BINANCE:ETHUSDT" {
 		t.Errorf("this window's own change left the symbol %q", sym)
 	}
