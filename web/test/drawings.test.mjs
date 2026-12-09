@@ -163,6 +163,21 @@ test("a position is drawn to its target with the R:R of it", () => {
   assert.ok(texts.includes("Entry 100  R:R 3.0"), texts.join(" | "));
 });
 
+test("the fixture's positions are drawn to their saved target", () => {
+  const ds = fixture();
+  for (const [id, target, rr] of [
+    ["v2lng0000", "Target 65000 (1.56%)", "Entry 64000  R:R 1.0"],
+    ["v2lng0001", "Target 68500 (7.03%)", "Entry 64000  R:R 3.0"],
+    ["v2sht0001", "Target 69000 (1.43%)", "Entry 70000  R:R 1.0"],
+  ]) {
+    const d = ds.find((x) => x.id === id);
+    const { ctx, texts } = context();
+    layer([d]).drawOne(ctx, size, d, false);
+    assert.ok(texts.includes(target), `${id}: ${texts.join(" | ")}`);
+    assert.ok(texts.includes(rr), `${id}: ${texts.join(" | ")}`);
+  }
+});
+
 test("hitTest skips a drawing with too few points", () => {
   const one = [{ time: 100, price: 100 }];
   for (const type of ["long", "short", "rect", "fib", "measure"]) {
