@@ -51,16 +51,17 @@ type shapeRec struct {
 
 // sceneDraw is what drawing a scene needs and keeps from one build to the next.
 type sceneDraw struct {
-	pts    []f32.Point // the open path's contours, one after another
-	starts []int       // where each contour starts in pts
-	boxes  []box32     // each line's bounds in the open path
-	col    color.NRGBA // the open path's colour
-	width  int         // and its lines' width in device px; 0 when no path is open
-	poly   []f32.Point // a polygon before it is cut
-	cut    [2][]f32.Point
-	segs   []dash.Seg
-	rects  []rect
-	texts  []labelText // a label's lines, laid out
+	pts      []f32.Point // the open path's contours, one after another
+	starts   []int       // where each contour starts in pts
+	boxes    []box32     // each line's bounds in the open path
+	col      color.NRGBA // the open path's colour
+	width    int         // and its lines' width in device px; 0 when no path is open
+	poly     []f32.Point // a polygon before it is cut
+	cut      [2][]f32.Point
+	segs     []dash.Seg
+	rects    []rect
+	texts    []labelText // a label's lines, laid out
+	clipPoly []f32.Point // a fill's polygon, kept while it is painted over the candles
 }
 
 // labelText is a line of a label, recorded, its size, and how far above its baseline the middle of its em
@@ -383,8 +384,10 @@ func (sc *sceneCtx) dashRects(segs []dash.Seg, flat bool, w int, col color.NRGBA
 		f32.Pt(float32(lo.x0), float32(lo.y0)).Add(sc.off), f32.Pt(float32(hi.x1), float32(hi.y1)).Add(sc.off), len(d.rects), sc.over})
 }
 
-// fill paints f's polygon. A translucent colour is drawn as a browser blends it over the pane and over the
-// candles under it (fillColour): a Rectangle's fill at 0.2 tints the candles in it as TradingView's does.
+// fill paints f's polygon. A translucent colour is drawn as a browser blends it over the pane
+// (theme.ForLinearBlend). Under the series that is all: the candles are drawn over it (measurements 30.11).
+// Over them, as Measure's box and a selected box are, the parts on the candles are painted again
+// (tintCandles), so that they are tinted as the canvas tints them.
 func (sc *sceneCtx) fill(f *drawings.Fill) {
 	sc.flush()
 	d := &sc.c.draw.sd
@@ -393,23 +396,81 @@ func (sc *sceneCtx) fill(f *drawings.Fill) {
 		x, y := sc.pt(p)
 		d.poly = append(d.poly, f32.Pt(float32(x), float32(y)))
 	}
-	sc.paintPolygon(shapeFill, sc.cutToPlot(d.poly), sc.c.fillColour(f.Color))
+	poly := sc.cutToPlot(d.poly)
+	sc.paintPolygon(shapeFill, poly, sc.c.fillColour(f.Color, sc.c.Theme.Bg))
+	if sc.over && f.Color.A > 0 && f.Color.A < 255 && len(poly) >= 3 {
+		d.clipPoly = append(d.clipPoly[:0], poly...)
+		sc.tintCandles(d.clipPoly, f.Color)
+	}
 }
 
-// fillKey is a fill's colour in a theme: the pane's and the candles' colours.
-type fillKey struct{ col, bg, up, down color.NRGBA }
+// tintCandles paints the parts of the fill poly, in device px, that are on the main series' candles a second
+// time: for the rising ones and the falling ones, in theme.ForLinearBlendOn's colour for that candle colour,
+// clipped to the fill and to the candles' rectangles. What the first paint left there becomes what a browser
+// shows for col over the candle. The volume's columns and other series under the fill keep the first paint.
+func (sc *sceneCtx) tintCandles(poly []f32.Point, col color.NRGBA) {
+	c, ops := sc.c, sc.gtx.Ops
+	b := &c.batch
+	box := bounds(poly)
+	for _, g := range [2]struct {
+		groups [][]rect
+		under  color.NRGBA
+	}{{[][]rect{b.up, b.upBorder, b.upOver}, c.Theme.Up}, {[][]rect{b.down, b.downBorder}, c.Theme.Down}} {
+		tint := c.fillColour(col, g.under)
+		if tint.A == 0 {
+			continue
+		}
+		var path clip.Path
+		n := 0
+		for _, rs := range g.groups {
+			for _, r := range rs {
+				if float32(r.x1) <= box.min.X || float32(r.x0) >= box.max.X || float32(r.y1) <= box.min.Y || float32(r.y0) >= box.max.Y {
+					continue
+				}
+				if n == 0 {
+					path.Begin(ops)
+				}
+				n++
+				path.MoveTo(f32.Pt(float32(r.x0), float32(r.y0)))
+				path.LineTo(f32.Pt(float32(r.x1), float32(r.y0)))
+				path.LineTo(f32.Pt(float32(r.x1), float32(r.y1)))
+				path.LineTo(f32.Pt(float32(r.x0), float32(r.y1)))
+				path.Close()
+			}
+		}
+		if n == 0 {
+			continue
+		}
+		rects := clip.Outline{Path: path.End()}.Op()
+		var p clip.Path
+		p.Begin(ops)
+		addPolygon(&p, poly)
+		in := clip.Outline{Path: p.End()}.Op().Push(ops)
+		paint.FillShape(ops, tint, rects)
+		in.Pop()
+		if c.draw.recording {
+			c.draw.shapes = append(c.draw.shapes, shapeRec{shapeFill, tint, box.min.Add(sc.off), box.max.Add(sc.off), n, sc.over})
+		}
+	}
+}
 
-// fillColour is col as theme.ForBlendOver draws it over the pane and the up and down candles, worked out
-// once for each colour and theme: the search takes a few hundred microseconds.
-func (c *Chart) fillColour(col color.NRGBA) color.NRGBA {
-	k := fillKey{col, c.Theme.Bg, c.Theme.Up, c.Theme.Down}
+// fillKey is a fill's colour over what is under it, and the pane.
+type fillKey struct{ col, under, bg color.NRGBA }
+
+// fillColour is col as it is drawn over under: theme.ForLinearBlend over the pane, theme.ForLinearBlendOn's
+// second paint over a candle. Each is worked out once for each colour and theme.
+func (c *Chart) fillColour(col, under color.NRGBA) color.NRGBA {
+	k := fillKey{col, under, c.Theme.Bg}
 	if out, ok := c.draw.fillCols[k]; ok {
 		return out
 	}
 	if c.draw.fillCols == nil || len(c.draw.fillCols) >= 256 {
 		c.draw.fillCols = map[fillKey]color.NRGBA{}
 	}
-	out := theme.ForBlendOver(col, k.bg, k.up, k.down)
+	out := theme.ForLinearBlend(col, k.bg)
+	if under != k.bg {
+		out = theme.ForLinearBlendOn(col, k.bg, under)
+	}
 	c.draw.fillCols[k] = out
 	return out
 }

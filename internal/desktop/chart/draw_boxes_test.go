@@ -19,9 +19,9 @@ import (
 	"tradecraft/internal/state"
 )
 
-// A translucent fill is drawn in the colour that looks, over the pane and over the candles, as close as a
-// linear blend can to the browser's blend of it (theme.ForBlendOver): a Rectangle's purple at 0.2 tints the
-// candles in it as TradingView's does. An opaque one is as it is.
+// A translucent fill under the series is drawn in the colour that looks, over the pane, as the browser's
+// blend of it does (theme.ForLinearBlend): the candles are drawn over it (measurements 30.11). An opaque one
+// is as it is.
 func TestAFillIsBlendedAsABrowserDoes(t *testing.T) {
 	translucent := withAlpha(red, 51)
 	c := sceneChart(t, 1, func(out *drawings.Scene) {
@@ -33,7 +33,7 @@ func TestAFillIsBlendedAsABrowserDoes(t *testing.T) {
 	if len(fills) != 2 {
 		t.Fatalf("%d fills", len(fills))
 	}
-	if want := theme.ForBlendOver(translucent, c.Theme.Bg, c.Theme.Up, c.Theme.Down); fills[0].col != want || want == translucent {
+	if want := theme.ForLinearBlend(translucent, c.Theme.Bg); fills[0].col != want || want == translucent {
 		t.Errorf("the translucent fill is %v, want %v", fills[0].col, want)
 	}
 	if fills[1].col != red {
@@ -770,5 +770,41 @@ func TestDrawingsAreUnderTheSeriesButTheSelected(t *testing.T) {
 	}
 	if c.draw.underCall == (op.CallOp{}) || c.draw.overCall == (op.CallOp{}) {
 		t.Error("the layer has no under or no over recording")
+	}
+}
+
+// A fill drawn over the series, as Measure's, is exact over the pane and is painted a second time over the
+// candles inside it, in theme.ForLinearBlendOn's colour for each candle colour, clipped to them: it tints
+// them as the canvas does. A saved box under the series has no second paint.
+func TestAFillOverTheSeriesTintsTheCandles(t *testing.T) {
+	m := drawMouse(t)
+	c := m.c
+	c.ArmTool("tool:measure")
+	m.pressAt(1900, 101)
+	m.pressAt(1950, 106)
+	fill := theme.RGBA(41, 98, 255, 0.2)
+	var got []color.NRGBA
+	for _, s := range shapesOf(c, shapeFill) {
+		got = append(got, s.col)
+	}
+	// testBars' candles all rise (each closes over its open), so there is one second paint, the rising one's.
+	want := []color.NRGBA{theme.ForLinearBlend(fill, c.Theme.Bg), theme.ForLinearBlendOn(fill, c.Theme.Bg, c.Theme.Up)}
+	if len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
+		t.Errorf("Measure's fills are %v, want %v", got, want)
+	}
+	for _, s := range shapesOf(c, shapeFill)[1:] {
+		if !s.over || s.contours == 0 {
+			t.Errorf("a second paint is %+v", s)
+		}
+	}
+
+	c.CancelDrawing()
+	m.pressAt(1990, 104) // the measure goes
+	d, _ := drawings.Decode(state.Drawing{ID: new("r"), Type: new("pricerange"), Color: new("#2962ff"),
+		Points: []state.Point{{Time: new(barTime(c, 1900)), Price: new(101.0)}, {Time: new(barTime(c, 1950)), Price: new(106.0)}}})
+	c.SetDrawings([]drawings.Drawing{d}, 2)
+	m.frame()
+	if fills := shapesOf(c, shapeFill); len(fills) != 1 || fills[0].over {
+		t.Errorf("a saved range's fills are %+v", fills)
 	}
 }
