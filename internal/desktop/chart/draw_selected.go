@@ -26,15 +26,16 @@ func (c *Chart) Overriding() bool { return c.draw.overOn }
 func (c *Chart) OverrideDrawing() (drawings.Drawing, bool) { return c.draw.over, c.draw.overOn }
 
 // drawMenuPress is a press of the secondary button at pos, in the chart's local device pixels. On a drawing's
-// body or handle it selects the drawing and asks for its menu (DrawMenu, with the pointer's place in At),
-// starts no drag and sets no point, also while a tool is armed, and is true. Elsewhere it is false: the
-// chart's own menu is Task D60's.
+// body or handle it drops a drawing half placed, selects the drawing and asks for its menu (DrawMenu, with
+// the pointer's place in At), starts no drag and sets no point, also while a tool is armed, and is true.
+// Elsewhere it is false: the chart's own menu is Task D60's.
 func (c *Chart) drawMenuPress(pos f32.Point) bool {
 	i, _, ok := c.hitAt(pos)
 	if !ok || c.drawIn.drag.on || c.drawIn.pressing {
 		return false
 	}
 	id := c.draw.shown[i].ID()
+	c.dropPlacing() // a drawing half placed goes first; the tool stays armed
 	c.selectDrawing(id, true)
 	c.emit(DrawingEvent{Act: DrawMenu, ID: id, At: image.Pt(int(pos.X), int(pos.Y))})
 	return true

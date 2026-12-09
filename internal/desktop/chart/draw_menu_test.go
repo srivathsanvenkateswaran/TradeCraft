@@ -72,3 +72,25 @@ func TestACtrlClickOnAMacAsksForTheMenu(t *testing.T) {
 		}
 	}
 }
+
+// A right press on a drawing while another is being placed drops the one in progress, then asks for the
+// menu; the tool stays armed.
+func TestARightPressWhilePlacingDropsThePlacement(t *testing.T) {
+	m := selectMouse(t)
+	c := m.c
+	c.ArmTool("trend")
+	m.pressAt(1950, 100)
+	if !c.Placing() {
+		t.Fatal("the first point isn't set")
+	}
+	c.DrawingEvents()
+	x, y := m.onLine(0.5)
+	m.send(pointer.Press, pointer.ButtonSecondary, x, y)
+	m.send(pointer.Release, 0, x, y)
+	if c.Placing() || c.Tool() != "trend" {
+		t.Errorf("placing %v, the tool %q", c.Placing(), c.Tool())
+	}
+	if !slices.Contains(acts(c.DrawingEvents()), DrawMenu) {
+		t.Error("no menu")
+	}
+}
