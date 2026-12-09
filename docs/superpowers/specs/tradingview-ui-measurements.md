@@ -2282,10 +2282,169 @@ So the distance is a price, the same for target and stop (risk/reward 1): 20% of
 
 ---
 
+## 30. Drawing tools: what section 25 left open
+
+2026-12-09, 09:56–10:21 UTC, for stage 2's Task M1. Chrome 158 through the Playwright tools, 1280 × 800, pixel ratio 1, not signed in. Most rows are on TradingView's chart widget, as in section 25 (`https://s.tradingview.com/widgetembed/?symbol=BINANCE%3ABTCUSDT&interval=D&theme=dark&style=1&hide_side_toolbar=0&withdateranges=1&allow_symbol_change=1`, with `interval=60`, `theme=light` and `studies=RSI%40tv-basicstudies` where a row says so; the widget takes `studies=` and draws RSI in a pane of its own). The rows marked **page** are on `https://www.tradingview.com/chart/?symbol=BINANCE%3ABTCUSDT&interval=D`, with `&theme=light` and back with `&theme=dark`. **canvas** is the page's own drawing calls read back, as in section 24; **CSS** is `getBoundingClientRect` and `getComputedStyle`; **beh** is a click, a drag or a key; **model** is the widget's own chart model read in the page (`chartWidgetCollection`: a drawing's saved points and properties, the time scale, the undo stack's entries and their names). Colour pairs are dark / light.
+
+Left as found: both origins' `localStorage` was compared on disk after the browser closed. The widget's had its 7 keys with their values (the pass had added four, among them `tradingview-widget.pickerCustomColors` and `tradingview-widget.linetooltrendline`, which were removed); tradingview.com's had its 37 keys with their values. Theme dark, interval 1 day, the watchlist panel open, no drawing (the widget keeps none over a reload).
+
+**What this changes in the stage 2 overview** (numbers are its "Decisions" and its table of what couldn't be measured):
+
+- **Decision 1 is overturned.** A point saved on 1h is drawn on 1D on the day bar that holds its time, not between bars (30.1).
+- **Decision 10 is overturned in two places.** The undo stack has no limit of 100: it held 221 entries and all 120 moves of one Trendline went back (30.6). A change of interval is an undo step on the page ("Undo change resolution", and ⌘Z goes back to 1 day), and a change of symbol is one in the widget's stack.
+- **Decision 14 is overturned.** The colour popup's `+` opens a colour picker in the same card, with a hex field and an Add button (30.3).
+- **Decision 15 is overturned.** A body is hit within half its width plus 3 px (4 px at 2 px wide), a handle within 8 px (30.2).
+- **Decision 17 is overturned for indicator panes.** With Trendline armed, clicks in the RSI pane draw the line there, in that pane (30.7). The Vertical line through every pane is confirmed, while its Extend is on.
+- **Decision 22 is overturned.** The drawing column stays, 52 wide, at 600, 480 and 360 px, also on a fresh load at 360 (30.8).
+- **Decision 23 holds, with one difference:** an empty Text goes when it is deselected (its own undo entry), but a Text with text is two undo entries, "create text" and then "change text text", not one (30.5, 30.6).
+- **Decision 6 is confirmed:** a dragged stop stops one tick below the entry, a target one tick above (30.4).
+- **(P) overturned:** a point's bar number counts from the chart's own index, not from 1 (30.4); a channel's text sits above the *upper* line's left end and a range's text is drawn, in the middle of the box (30.5); a range on a symbol without volume keeps its line, as "Vol 0" (30.4); the 13 Fib levels that are off each have their own colour, not #808080 (30.4); the Undo labels read "toggle log scale", "toggle percentage scale" and "toggle auto scale" (30.6); every change in the settings dialog is its own undo entry the moment it is made, and Ok adds none (30.6); "Anchor drawing" was measured, and pins a Text to the screen (30.5); a position counts only the bars inside its box (30.4).
+- **Task D45's rules, in PR 7's plan, change in two places.** TradingView saves a channel's third point on the *first* point's bar (the second line's left end), not the second's; and the square on the first line moves that line so that it passes through the pointer, not by the pointer's vertical distance (30.4). The other handle rules hold.
+- **Also found:** a style change from the toolbar becomes the tool's default for the next drawing of that tool, kept in `localStorage` per tool (30.3); the navigation buttons are no undo step (30.8).
+- **(P) confirmed:** dashed lines dash 5 and gap 6 times the width, dotted 1 and 3 times (30.2); a Price range drawn downward keeps its colours with the label under the box (30.4); the time span is in days, never weeks or years (30.4); the Fib colour button sets every level (30.4); Open and Closed PnL are price distances (30.4); the light theme's `+` button is #000 (30.8); a colour change and a lock are one undo entry each (30.6).
+
+### 30.1 A point on another timeframe (canvas, model, widget)
+
+| What | Seen |
+|---|---|
+| Drawn on 1h | a Trendline from 5 Dec 06:00 to 6 Dec 12:00 (bars 30 hours apart), its stroke at x 487 and 667 in the pane, the two bars' middles |
+| The same line on 1D | its ends at x 1057 and 1063, exactly the middles of the 5 Dec and 6 Dec day bars (bars 6 px apart). Between the bars would have put them at 1058.5 and 1066 |
+| A second line, 5 Dec 18:00 to 6 Dec 23:00 | on 1D also on the 5 Dec and 6 Dec bars, though 18:00 and 23:00 are nearer the next day: the bar is the one whose time the point's time is in (the last bar at or before it), not the nearest |
+| Back on 1h | both lines on their first bars again (06:00 and 12:00; 18:00 and 23:00): the saved time is kept, and 1D only draws it elsewhere |
+
+### 30.2 Lines: dashes and hit distance (canvas, CSS cursor, widget)
+
+| What | Seen |
+|---|---|
+| Style menu's values | Line 0, Dotted line 1, Dashed line 2 (the drawing's `linestyle`) |
+| Dashed line, width 1, 2, 3, 4 | `setLineDash` 5 6, 10 12, 15 18, 20 24: dash 5 and gap 6 times the width |
+| Dotted line, width 1, 2, 3, 4 | 1 3, 2 6, 3 9, 4 12: dash 1 and gap 3 times the width |
+| Ends | butt for dashed and dotted; round for a solid line (25.4) |
+| A level Trendline, 2 px, not selected; the pointer stepped 1 px across its middle | CSS cursor `pointer` from 4 px above to 4 px below the stroke's centre, `crosshair` at 5. At a fractional position, 4.5 above didn't hit and 4.99 below did, so the edge is between 4 and 5 px and rounds with the pixel |
+| The same at width 1 and 4 | `pointer` to 3 px at width 1 (not 4), to 5 px at width 4 (not 6): half the width plus 3 px |
+| Selected | the same distances |
+| Past an end | the end's handle takes over: `default` from 0 to 8 px past the end, along the line, straight up and at 45°; at 9 px `crosshair`. The handle is there while the pointer is on the drawing, also when it isn't selected, so a line has no body hit past its ends |
+| A round handle | `default` within 8 px of its centre, `crosshair` at 9 |
+| A candle under the pointer | gives `pointer` too: the series is hit like a drawing |
+
+### 30.3 The colour popup's `+` and Opacity (CSS, beh, widget)
+
+| Part | Measure |
+|---|---|
+| `+` | the last button of the custom-colours row under the grid's separator: 17 × 17, radius 2px, no fill; the plus drawn as two 1 px bars 13 long, #dbdbdb in the dark theme; tooltip "Add custom color" |
+| A click on it | the popup's content becomes a colour picker in the same card (248 × 246 at the same place): a row at 12, 12, 26 high, with a 26 × 26 swatch of the drawing's colour (radius 4px), a "#" and a hex field 68 × 26 (radius 4px, 1 px #2962ff line while it has the keyboard, 14px #dbdbdb, holding "2962ff" with no "#"), and "Add" at the right, 42 × 28, radius 8px, #f2f2f2 with black 14px text. Under it a saturation and brightness square 200 × 184 at 12, 50, radius 2px, in the hue, with a 14 px ring (2 px white line) on the colour; at 219, 50 a hue strip 17 × 184, radius 2px, red to red top to bottom, with a 21 × 9 marker (2 px white line, radius 2px) |
+| Add | sets the drawing's colour (`ff8800` became rgba(255, 136, 0, 1)) and closes the popup |
+| Where it is kept | `localStorage` `tradingview-widget.pickerCustomColors`, a JSON list of hex colours (`["#ff8800"]`). The chart page's key would carry its own prefix (`tradingview.`, not seen) |
+| The new swatch | at the start of the custom row, before the `+`, 17 × 17, radius 2px, a 1 px line in its own colour like the grid's; picked, its `::after` is 15 × 15 with a 2 px #dbdbdb line and radius 6px, at −5, −5 |
+| The tool's defaults | the same colour change wrote `tradingview-widget.linetooltrendline` (`linecolor`, `textcolor`), and the next Trendline drawn came out in that colour: a style change becomes that tool's default for new drawings |
+| Opacity title | "Opacity", 12px/14px, #8c8c8c / #707070, at 12, 256 |
+| Track | 169 × 10 at 12, 282, radius 5px: a checker pattern on #000 / #fff, over it a gradient from transparent to the colour, with a 1 px line in the colour, radius 4px |
+| Thumb | a 12 × 12 circle with a 2 px line, #000 with a #fff line / #fff with a #000 line, shadow `0 1px 2px rgba(0, 0, 0, 0.5)`; its left at the value's percent of 157 px |
+| % field | 47 × 26 at 189, 274, radius 4px, a 1 px line #555555 / #dbdbdb, 14px/24px #dbdbdb / #000, right-aligned with padding 0 14px 0 5px, then "%" in 14px. 50 typed and Enter made the colour rgba(242, 54, 69, 0.5) and moved the thumb to 50% |
+| Card | #131313 / #fff, radius 6px, shadow `0 2px 4px rgba(0, 0, 0, 0.4)` / `0 2px 4px rgba(0, 0, 0, 0.2)`; its separator 1 px #464646 / #dbdbdb |
+
+### 30.4 The tools (canvas, model, widget)
+
+| What | Seen |
+|---|---|
+| Date range on 1h | second line "1 bars, 1h", "5 bars, 5h", "24 bars, 1d", "26 bars, 1d 2h", "49 bars, 2d 1h", "150 bars, 6d 6h" |
+| Date range on 1D | "7 bars, 7d", "30 bars, 30d", "364 bars, 364d", "365 bars, 365d", "366 bars, 366d", "400 bars, 400d": days only, never weeks or years |
+| Drawn leftward | "-5 bars, -5h", "-30 bars, -30d": an ASCII hyphen here, where the price numbers use U+2212 |
+| Both points on one bar | "0 bars, " with nothing after the comma |
+| The span is time, not bars | on FX_IDC:EURUSD 1D, 30 bars read "30 bars, 42d" (weekends counted) |
+| Volume line | "Vol 28.39 K", with a narrow no-break space (U+202F) before the "K". On EURUSD, which has no volume, the line stays: "Vol 0"; a Date and price range has the same third line |
+| Price range drawn downward | the label 10 px under the box (its top at the box's bottom + 10), the same colours (fill rgba(41, 98, 255, 0.15), #2962ff lines, the #222222 label), the arrow pointing down, the numbers with U+2212: "−30,272.97 (−26.82%) −3,027,297" |
+| Fib retracement's colour button | its popup has no Opacity (268 high). A pick sets all 24 levels, those off too, the trend line and the labels to that colour; the fills become that colour at 0.2 |
+| The 13 Fib levels that are off | 1.272 #ff9800, 1.414 #f23645, 2.272 #ff9800, 2.414 #4caf50, 2 #089981, 3 #00bcd4, 3.272 #808080, 3.414 #2962ff, 4 #f23645, 4.272 #9c27b0, 4.414 #e91e63, 4.618 #ff9800, 4.764 #089981 (model, the levels the dialog shows). The trend line's `linestyle` is 2 (dashed) |
+| Parallel channel's saved points | the first two clicks, and a third point **on the first point's bar** at the second line's price there: the second line's left end. Clicks at (300, 500), (600, 400), (600, 300) saved (298, 500), (598, 400), (298, 400) |
+| Drag of the first line's left end | it and the second line's left end move together (the first and third points by the same bars and price); the right ends stay: the width is kept |
+| Drag of the first line's right end | only the second point moves; the second line's right end follows it, so the width is kept |
+| Drag of the second line's left end | the same as the first line's left end: the first and third points move together |
+| Drag of the second line's right end | the same as the first line's right end |
+| Drag of the square on the first line | CSS cursor `ns-resize`. The first line moves up or down, both points by the same price, so that it passes through the pointer at the pointer's x (a drag of 30 right and 40 up on a line rising 1 in 3 moved it 30 up); the second line stays, so the width changes. The pointer's x changes nothing else |
+| Drag of the square on the second line | the same for the second line: only the third point's price changes |
+| A point's bar number (Coordinates tab) | the chart's own bar index: the last bar is 299 when the chart loads (the first 300 bars are 0 to 299), bars loaded later to the left are negative (−268 here), and a new bar is 300. The channel's points read 159 and 209, with the price offset 8256.11 |
+| Long position, open | the box's right edge after the last bar: "Open PnL: 1,346.71, Qty: 0.027" is the last close less the entry (48,361.75 − 47,015.04) |
+| Right edge before the last bar | the close of the bar at the right edge counts, not the last close: an entry at 62,041.16 read "Open PnL: 782.48" (bar 169's close 62,824 less the entry), though the target was reached at bar 188, after the box |
+| Target reached inside the box | "Closed PnL: 9,312.56, Qty: 0.027" (target less entry), and the box keeps the bar and price where it was reached as a saved point |
+| Stop reached inside the box | "Closed PnL: −9,312.56, Qty: 0.027", the same; the second line stays "Risk/reward ratio: 1" |
+| Stop dragged above the entry | stops 1 tick (0.01) below it: `stopLevel` 1. The labels then read "Stop: 0.01 (0.000%) 1, Amount: 998.39", "Qty: 161.183" |
+| Target dragged below the entry | stops 1 tick above it: `profitLevel` 1, "Risk/reward ratio: 0" |
+| Stop and target handles | CSS cursor `ns-resize` |
+
+### 30.5 Text (canvas, beh, widget)
+
+| What | Seen |
+|---|---|
+| Text left empty, then a click elsewhere | the drawing goes; the undo stack gets "remove deselected empty line tools" |
+| Text left empty, then Esc | the box closes, the Text stays selected with "Add text" at half opacity (rgba(41, 98, 255, 0.5)); the click that deselects it removes it |
+| Text typed, then Esc | kept with its text, still selected, the keyboard back on the page |
+| A Parallel channel's Text tab | the text is drawn 11 px above the **upper** line's left end, along the line, left-aligned, 14px in the text colour (alignment "Top" and "Left"). With the third click below the first line the upper line is the first; with it above, the second |
+| A Price range's and a Date range's Text tab | drawn, in the box's middle (x and y), centred, 12px in the text colour, selected or not |
+| "Anchor drawing" on a Text's toolbar | between Lock and Remove, tooltip "Anchor drawing", `aria-pressed` false. A click presses it (one undo entry, "anchor objects"); the text then keeps its place on the screen while the chart is panned and zoomed (after a pan and a wheel zoom its bar was 193 px left of where it had been, and the text hadn't moved). The saved point stays as it was |
+
+### 30.6 Undo (beh, model; labels are the page's Undo button's `aria-label`)
+
+| What | Seen |
+|---|---|
+| A colour from the toolbar | one entry, "change line tool(s) color"; the Style menu "change line tool(s) line style" |
+| Lock | one entry, "lock trendline"; the button becomes Unlock ("unlock trendline") |
+| The settings dialog | each control changed is an entry at once, as the drawing changes behind the dialog ("change trendline middle point visibility", "change trendline price labels visibility"); Ok adds nothing. ⌘Z after Ok undid only the last change |
+| A Text | "create text", then "change text text" when its text is set: two entries |
+| 120 drags of one Trendline | 120 entries "move drawing(s)"; the stack then held 221 entries. 121 ⌘Z took back all 120 moves and the unlock before them |
+| Also in the stack | "change resolution", "change symbol", "anchor objects", a pane height dragged (an entry without a name), "scale price" for a drag and for a double click on an indicator's axis |
+| Not in it | a pan, the wheel, the navigation buttons (30.8) |
+| page: ⌥L, ⌥P, ⌥I | "Undo toggle log scale", "Undo toggle percentage scale", "Undo invert scale"; ⌘Z put each back and the button to "Undo", disabled |
+| page: the price axis's A button | "Undo toggle auto scale" |
+| page: 1 hour picked in the interval menu | "Undo change resolution"; ⌘Z went back to 1 day |
+
+### 30.7 Indicator panes (canvas, CSS, beh, widget with RSI)
+
+With `studies=RSI%40tv-basicstudies` the price pane is 1144 × 459 at 57, 43 and RSI's 1144 × 229 at 57, 503.
+
+| What | Seen |
+|---|---|
+| ⌥V in the price pane | the Vertical line is stroked from 0 to 459 in the price pane and from 0 to 229 in RSI's: through every pane. With its Extend off, only in the price pane |
+| Trendline armed, two clicks in RSI's pane | a Trendline in that pane, belonging to RSI (it scales with RSI's axis) |
+| The line between the panes | 1 px, #222222, at y 502, from the pane's left to the price axis's right; a hit strip 7 px high (499 to 505), CSS cursor `row-resize`; under the pointer the strip is rgba(68, 138, 255, 0.2) |
+| Dragging it | both panes resize as it moves; 100 px up made them 359 and 329. Each pane stops at 30 px (658 and 30, 30 and 658); one undo entry per drag |
+| RSI's price axis | CSS cursor `ns-resize`. A drag stretches RSI's range about its middle with the rule of 24.10 (a press 132 px above the axis's bottom and 50 px down made the range 74.6 into 103.8, 1.392 times, as (132 + 0.2 × 228) / (82 + 0.2 × 228) gives) and turns RSI's auto-scale off; the price pane's stays on. A double click turns it on and puts the range back |
+
+### 30.8 The page's own controls (CSS, canvas, beh, page)
+
+| Part | Measure |
+|---|---|
+| `+` button, light theme | the 21 × 21 box is #000 with left corners radius 2, the plus (two 8 × 1 bars) and the ring of radius 7 white, as in the dark theme (24.8) |
+| Navigation row | `controlBar`, 184 × 24 at 382, 677 (the pane at 56, 42, 794 × 691): its bottom 32 px above the pane's bottom. Buttons 24 × 24, radius 4px: Zoom out at 390, Zoom in 422, Scroll to the left 462, Scroll to the right 494, Reset chart view 534 (8 px between the two of a pair, 16 between pairs). Fill #222222 / #fff, icon 18 × 18 in #b8b8b8 / #000, shadow `0 2px 4px rgba(0, 0, 0, 0.4)` / `0.2`; under the pointer #f2f2f2 in the light theme (read on the last-bar button) |
+| Scroll to the most recent bar | 24 × 24 at 806, 677, 20 px in from the pane's right edge, the same look |
+| When the row shows | while the pointer is in a zone from about 100 px left of the row to about 100 px right of it (x 282 to 666), and from about 75 px above it (y 602) down through the time axis. Opacity fades over 0.3 s (`opacity 0.3s, visibility 0.3s`); it stays while the pointer stays. Reset chart view is there, but transparent, until the view differs from the default |
+| When the last-bar button shows | only when the last bar is off the screen and the pointer is within its own zone: from about 100 px left of it to the price axis's right edge, and from about 75 px above it (fade 0.4 s) |
+| Tooltips | the button's name and keys, 24 high, centred on the button, 4 px above it: "Zoom in" ⌘ + (142 wide), "Zoom out" ⌘ and a minus drawn as an icon, "Scroll to the left" and "Scroll to the right" an arrow key each (icons, not read), "Reset chart view" ⌥ R, "Scroll to the most recent bar" ⌥ ⇧ → |
+| A click | Zoom in: bar spacing 6 → 7.346 → 8.993 (×1.224 a click), the right offset kept at 10; Zoom out the reverse. Scroll to the left: the right offset 10 → 9 → 8, one bar a click; Scroll to the right +1. Reset chart view: spacing 6 and offset 10. The last-bar button from an offset of −60: offset 10, spacing kept. None is an undo entry |
+| Values tooltip on long press | a press held still on a bar: the box appears 697 ms after the press (`MutationObserver`, one press). 233 × 164, its left 12 px right of the pointer and its middle level with it; #131313 (dark), radius 6px, shadow `0 2px 4px rgba(0, 0, 0, 0.4)`, padding 10px 16px. Six rows 24 high (3 px above and below an 18 px line): Open, High, Low, Close, Change ("−1,016.15 (−1.34%)"), Vol ("9.46 K"); the name 13px/18px #dbdbdb, the value 13px/18px 600, right-aligned, in the bar's colour (#f23645 on a falling bar) |
+| While held | moving the pointer moves the box with it and shows the bar under it; the chart doesn't pan. At x 800 the box still opened to the right, over the price axis |
+| When it goes | on release |
+| Narrow window | at 600, 480 and 360 px wide the drawing column is there, 0, 42, 52 × 758, with all its buttons; at 600 the right toolbar is gone. A reload at 360 wide gave the same |
+
+### 30.9 The scale menus once more (CSS, page)
+
+| Menu | Measure |
+|---|---|
+| Price scale (right click on the axis) | 270 wide, opened at the pointer's height and moved left to end at the window's edge. Rows 32 high, lines between groups 13: Auto (fits data to screen) ✓, Lock price to bar ratio (its ratio, "493.0585", at the right), Scale price chart only, Invert scale ⌥ I — Regular ✓, Percent ⌥ P, Indexed to 100, Logarithmic ⌥ L — Move scale to left — Labels ›, Lines ›, Plus button ✓ — More settings… |
+| Marks | a checked row has a 28 × 28 check mark at x 8, in #b8b8b8; the Regular to Logarithmic group, a choice of one, uses the same check mark, not a dot. Names start at x 40 |
+| Submenu rows | a chevron 10 wide at x 240 |
+| The gear's row | More settings…, its gear 28 × 28 at x 8 |
+| Time scale (right click on the axis) | 162 wide, opened upward from the pointer to end at the window's bottom: Time zone ›, Session breaks — More settings… (gear at x 8); the chevron at x 132 |
+| Time zone submenu | to the right, its left edge on the menu's right edge, 264 wide, as high as the window (0 to 800) and scrolled; 99 rows of 32: UTC ✓ (the check at x 8), Exchange, then the cities with their offsets ("(UTC-10) Honolulu" …) |
+
+---
+
 ## Not seen
 
 - Toast notifications.
 - The right-click menu on a drawing, and Keep drawing, Lock, Hide, Remove and the Eraser acting on drawings (2026-12-08): a visitor can't draw on the chart page, and the chart widget has no right-click menu and none of those buttons (sections 24 and 25).
+- Task M2's rows (2026-12-09), which need a signed-in page and weren't tried, since the browser of this pass has no account: the right-click menu on a Trendline, a Text and a Long position (D38); the chart's right-click menu with a drawing and an indicator on it (D60); Keep drawing between two Horizontal rays (D24); Lock drawings, Lock indicators with an RSI, Hide all and Remove with a locked drawing (D25, decision 8); the Eraser on a drawing, a locked drawing and empty chart (D23); the crosshair's `+` button's click and menu (D63, decision 16); "Lock vertical cursor line by time" (D60); the selected drawing's toolbar on the chart page against 25.2 (D35); the Undo button's label after a new drawing, a move, a style change, a removal and Remove all (D17); ⌥H with the pointer in an indicator's pane (D31). The overview's proposals stand for these until then.
+- Left over from section 30 (2026-12-09): a Date range's span under an hour (the pass used 1h and 1D), a position whose stop and target one bar both touched, a symbol change's undo entry chosen from the page's own symbol search (it was seen in the widget's stack after a change made through the widget's model), the Undo label after Zoom out (decision 25), and the navigation row's place in a pane of another width (one width was measured, so the rule that places it isn't known).
 - Rendered hover state of an input field (only the token).
 - Toggle "off" in the dark theme.
 - Keyboard focus ring on toolbar buttons.
