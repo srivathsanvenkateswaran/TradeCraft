@@ -175,7 +175,7 @@ Behaviour, all measured (25.1 and section 7 answer 6):
 
 - **A point is set by a press** of the primary button in the price pane, not by a release. With a tool armed, a press and drag sets the first point at the press and shows the preview during the drag; the chart doesn't pan; the tool then waits for the next press. The wheel and the pinch still zoom, and the tool stays armed.
 - **Preview.** After the first point the drawing is drawn to the pointer as it will be, in every frame the pointer moves, with a handle on the points already set.
-- **After the last point** the chart emits `DrawCreated` with `Placing.Finish(space, NewID())`, selects the drawing, and, unless `Keep`, disarms and emits `ToolDone`. It goes on drawing the new drawing from its own copy until `SetDrawings` brings one with that id, so that there is no frame without it.
+- **After the last point** the chart emits `DrawCreated` with the drawing `Placing.Finish(space, NewID())` gives (it is false before the last click), selects the drawing, and, unless `Keep`, disarms and emits `ToolDone`. It goes on drawing the new drawing from its own copy until `SetDrawings` brings one with that id, so that there is no frame without it.
 - **Shift and the magnet** come from the pointer event's modifiers: `Mods.Shift` from `key.ModShift`, `Mods.Flip` from `key.ModShortcut` (`⌘` on a Mac, Ctrl elsewhere).
 - **A press in an indicator's pane or on an axis** with a tool armed places nothing; the axes keep their own drags.
 - **Without a space** (no bars) a press places nothing and the tool stays armed.

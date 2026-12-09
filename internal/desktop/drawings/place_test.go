@@ -35,7 +35,7 @@ func TestPlacingATrendline(t *testing.T) {
 	if !p.Click(sp, Pt{barX(sp, 10), 150}, Magnet{}, Mods{}) {
 		t.Fatal("the second click isn't the last")
 	}
-	got := p.Finish(sp, "abc")
+	got := finish(t, p, sp, "abc")
 	sameJSON(t, written(t, got), []byte(`[{"id": "abc", "type": "trend",
 		"points": [{"time": 18000, "price": 100}, {"time": 36000, "price": 150}], "color": "#2962ff"}]`))
 	if got.Style != nil {
@@ -53,7 +53,7 @@ func TestPlacingWritesTheToolsColour(t *testing.T) {
 	p := start(t, "rect")
 	p.Click(sp, Pt{barX(sp, 5), 200}, Magnet{}, Mods{})
 	p.Click(sp, Pt{barX(sp, 8), 100}, Magnet{}, Mods{})
-	if c := p.Finish(sp, "r").Color; c == nil || *c != "#9c27b0" {
+	if c := finish(t, p, sp, "r").Color; c == nil || *c != "#9c27b0" {
 		t.Errorf("color %v", c)
 	}
 }
@@ -66,7 +66,7 @@ func TestPlacingWithShiftSavesTheAnchorsPrice(t *testing.T) {
 	anchor := sp.Price(200.3)
 	// 8° from the anchor: flat, at the anchor's price exactly, on the pointer's bar.
 	p.Click(sp, Pt{barX(sp, 12), 210}, Magnet{On: true}, Mods{Shift: true})
-	got := p.Finish(sp, "s")
+	got := finish(t, p, sp, "s")
 	if *got.Points[1].Price != anchor || *got.Points[1].Time != 12*3600 {
 		t.Errorf("flat: %v at %v, want %v at %v", *got.Points[1].Price, *got.Points[1].Time, anchor, 12*3600)
 	}
@@ -75,7 +75,7 @@ func TestPlacingWithShiftSavesTheAnchorsPrice(t *testing.T) {
 	p = start(t, "trend")
 	p.Click(sp, Pt{barX(sp, 5) + 3, 200}, Magnet{}, Mods{})
 	p.Click(sp, Pt{barX(sp, 5) + 4, 100}, Magnet{}, Mods{Shift: true})
-	got = p.Finish(sp, "u")
+	got = finish(t, p, sp, "u")
 	if *got.Points[1].Time != *got.Points[0].Time || *got.Points[1].Price != 200 {
 		t.Errorf("upright: %v", written(t, got))
 	}
@@ -95,7 +95,7 @@ func TestShiftIsForLinesOnly(t *testing.T) {
 	p := start(t, "rect")
 	p.Click(sp, Pt{barX(sp, 5), 200}, Magnet{}, Mods{})
 	p.Click(sp, Pt{barX(sp, 12), 210}, Magnet{}, Mods{Shift: true})
-	if got := p.Finish(sp, "r"); *got.Points[1].Price != 90 {
+	if got := finish(t, p, sp, "r"); *got.Points[1].Price != 90 {
 		t.Errorf("a rectangle's corner with Shift: %v", *got.Points[1].Price)
 	}
 }
@@ -141,9 +141,33 @@ func TestFinishAddsWhatTheToolDoes(t *testing.T) {
 	if !p.Click(sp, Pt{barX(sp, 5), 200}, Magnet{}, Mods{}) {
 		t.Fatal("one click doesn't place a long")
 	}
-	sameJSON(t, written(t, p.Finish(sp, "l")), []byte(`[{"id": "l", "type": "long",
+	sameJSON(t, written(t, finish(t, p, sp, "l")), []byte(`[{"id": "l", "type": "long",
 		"points": [{"time": 18000, "price": 100}, {"time": 54000, "price": 80}], "color": "#2962ff", "target": 120}]`))
 	if calls != 2 {
 		t.Errorf("the tool's Finish ran %d times, want once for the preview and once for Finish", calls)
+	}
+}
+
+// finish is p.Finish, which must be ok.
+func finish(t *testing.T, p *Placing, sp Space, id string) state.Drawing {
+	t.Helper()
+	d, ok := p.Finish(sp, id)
+	if !ok {
+		t.Fatalf("Finish of a %s after %d clicks isn't ok", p.Tool().ID, p.Set())
+	}
+	return d
+}
+
+// Finish before the last click would write a drawing with too few points, which the app can't read.
+func TestFinishBeforeTheLastClick(t *testing.T) {
+	override(t, "trend", Behaviour{})
+	sp := magnetSpace()
+	p := start(t, "trend")
+	if d, ok := p.Finish(sp, "a"); ok {
+		t.Errorf("Finish before any click: %+v", d)
+	}
+	p.Click(sp, Pt{barX(sp, 5), 200}, Magnet{}, Mods{})
+	if d, ok := p.Finish(sp, "a"); ok {
+		t.Errorf("Finish after one click of two: %+v", d)
 	}
 }

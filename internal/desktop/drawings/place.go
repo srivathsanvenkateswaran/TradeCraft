@@ -66,9 +66,13 @@ func (p *Placing) Preview(sp Space, at Pt, m Magnet, mods Mods) (Drawing, bool) 
 }
 
 // Finish is the drawing to save after the last click: its id, type, points and colour, the tool's default
-// line colour (overview, decision 4), and whatever the tool's Finish adds.
-func (p *Placing) Finish(sp Space, id string) state.Drawing {
-	return p.drawing(sp, id, p.points, true).Raw
+// line colour (overview, decision 4), and whatever the tool's Finish adds. It is false before the last
+// click, when the drawing would have too few points to be read.
+func (p *Placing) Finish(sp Space, id string) (state.Drawing, bool) {
+	if !p.done() {
+		return state.Drawing{}, false
+	}
+	return p.drawing(sp, id, p.points, true).Raw, true
 }
 
 func (p *Placing) drawing(sp Space, id string, points []Point, last bool) Drawing {
