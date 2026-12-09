@@ -285,9 +285,11 @@ func TestKeepDrawingKeepsTheToolArmed(t *testing.T) {
 	}
 }
 
-// withRSI is drawingsState's 1h chart of BTCUSDT with an RSI in its pane, Trendlines A and B and more.
+// withRSI is drawingsState's 1h chart of BTCUSDT with an RSI in its pane, Trendlines A and B and more, and
+// the volume off, so that the RSI is the one indicator Remove counts.
 func withRSI(more ...string) string {
-	return strings.Replace(drawingsState(more...), `"tf":"1h"}`, `"tf":"1h","indicators":[{"uid":"r1","id":"rsi","params":{}}]}`, 1)
+	st := strings.Replace(drawingsState(more...), `"tf":"1h"}`, `"tf":"1h","indicators":[{"uid":"r1","id":"rsi","params":{}}]}`, 1)
+	return strings.Replace(st, `"active":0,`, `"active":0,"settings":{"volume":false},`, 1)
 }
 
 // rsiShell is a shell on withRSI(more...) with its bars loaded, and a count of the window's own updates.
@@ -336,6 +338,10 @@ func TestLockAll(t *testing.T) {
 	b := ts.barItem(t, "lock").b
 	if !b.On || b.Icon != icons.Lock || b.Tip.Name != "Unlock drawings and indicators" || !ts.chart.Toggles().LockAll {
 		t.Errorf("Lock on: the button is on %v with %q, the chart's LockAll %v", b.On, b.Tip.Name, ts.chart.Toggles().LockAll)
+	}
+	// TradingView's name, and a description of what it locks: the drawings.
+	if d := b.Tip.Desc; !strings.Contains(d, "drawings") || strings.Contains(d, "indicators") {
+		t.Errorf("Lock's description is %q", d)
 	}
 	before := ts.savedJSON("BINANCE:BTCUSDT")
 	x, y := ts.onDrawing(t, "A")
@@ -546,5 +552,123 @@ func TestTheSwitchIsKept(t *testing.T) {
 	ts.openStrip(t, "remove")
 	if items := ts.bar.menu.menu.Items; !items[len(items)-1].On {
 		t.Error("after a restart the switch is off")
+	}
+}
+
+// paneUIDs is the uids of the state's first pane's indicators, in order.
+func (ts *testShell) paneUIDs() []string {
+	var uids []string
+	ts.store.View(func(st *state.State) {
+		if len(st.Panes) > 0 {
+			for _, in := range st.Panes[0].Indicators {
+				if in.UID != nil {
+					uids = append(uids, *in.UID)
+				}
+			}
+		}
+	})
+	return uids
+}
+
+// Undo after Remove brings back the indicators it took, and keeps one added since; redo takes only those
+// again. An undo after another symbol is on screen says nothing of a symbol, as the indicators are the pane's.
+func TestUndoingRemoveKeepsLaterIndicators(t *testing.T) {
+	ts, _ := rsiShell(t, &memPrefs{})
+	ts.pickRow(t, "remove", "Remove 1 indicator")
+	if got := ts.paneUIDs(); len(got) != 0 {
+		t.Fatalf("after Remove the pane has %v", got)
+	}
+	ema := ts.addIndicator("ema")
+	ts.w.Frame()
+	ts.undoKey()
+	if got := ts.paneUIDs(); !slices.Equal(got, []string{"r1", ema}) {
+		t.Errorf("after ⌘Z the pane has %v, want r1 and the EMA added since", got)
+	}
+	ts.redoKey()
+	if got := ts.paneUIDs(); !slices.Equal(got, []string{ema}) {
+		t.Errorf("after ⌘Y the pane has %v, want the EMA alone", got)
+	}
+	ts.setSymbol("BINANCE:ETHUSDT")
+	ts.w.Frame()
+	ts.undoKey()
+	if got := ts.paneUIDs(); !slices.Equal(got, []string{"r1", ema}) {
+		t.Errorf("after ⌘Z on ETHUSDT the pane has %v", got)
+	}
+	for _, x := range ts.w.Texts() {
+		if strings.HasPrefix(x.Text, "Undid") {
+			t.Errorf("an undo of the pane's indicators says %q", x.Text)
+		}
+	}
+}
+
+// An entry whose indicators are all back already, as the other window put them back, changes nothing and is
+// dropped: the undo goes to the entry before it.
+func TestAStaleIndicatorsEntryIsDropped(t *testing.T) {
+	ts, _ := rsiShell(t, &memPrefs{})
+	ts.removeDrawing("A")
+	ts.pickRow(t, "remove", "Remove 1 indicator")
+	patch(t, ts, "panes", `[{"symbol":"BINANCE:BTCUSDT","tf":"1h","indicators":[{"uid":"r1","id":"rsi","params":{}}]}]`)
+	ts.w.Frame()
+	ts.undoKey()
+	if got := drawingIDs(ts.savedDrawings("BINANCE:BTCUSDT")); !slices.Contains(got, "A") {
+		t.Errorf("⌘Z didn't go on to the removal of A: %v", got)
+	}
+	if got := ts.paneUIDs(); !slices.Equal(got, []string{"r1"}) {
+		t.Errorf("the pane has %v", got)
+	}
+}
+
+// With Lock on, every drawing counts as locked, as for the Eraser: Remove takes none unless "Always remove
+// locked drawings" is on, and its menu counts none (P).
+func TestRemoveSparesEverythingWhileLocked(t *testing.T) {
+	ts, writes := drawShell(t)
+	ts.clickBar(t, "lock")
+	ts.clickBar(t, "remove")
+	if got := drawingIDs(ts.savedDrawings("BINANCE:BTCUSDT")); len(got) != 2 || *writes != 0 {
+		t.Errorf("with Lock on Remove left %v in %d writes, want A and B and no write", got, *writes)
+	}
+	ts.openStrip(t, "remove")
+	if got := ts.menuRows(); got[0] != "Remove 0 drawings" {
+		t.Errorf("with Lock on the menu says %q", got[0])
+	}
+	ts.pickRow(t, "remove", "Always remove locked drawings")
+	ts.closeBarMenu()
+	ts.w.Frame()
+	ts.clickBar(t, "remove")
+	if got := ts.savedDrawings("BINANCE:BTCUSDT"); len(got) != 0 {
+		t.Errorf("with the switch on Remove left %v", drawingIDs(got))
+	}
+}
+
+// shownVolume is the state's settings.volume, nil when it has none.
+func (ts *testShell) shownVolume() *bool {
+	var v *bool
+	ts.store.View(func(st *state.State) {
+		if st.Settings != nil {
+			v = st.Settings.Volume
+		}
+	})
+	return v
+}
+
+// Remove counts the volume as an indicator, as tradingview.com's "Remove 1 indicator" with its default
+// Volume does (the comparison of 2026-12-09); taking it turns the volume off, and undo turns it on again.
+func TestRemoveCountsTheVolume(t *testing.T) {
+	ts, _ := drawShell(t)
+	ts.openStrip(t, "remove")
+	if got := ts.menuRows(); got[1] != "Remove 1 indicator" || got[2] != "Remove 2 drawings & 1 indicator" {
+		t.Fatalf("with the volume shown the menu is %q", got)
+	}
+	ts.pickRow(t, "remove", "Remove 1 indicator")
+	if v := ts.shownVolume(); v == nil || *v || ts.shown.Volume {
+		t.Errorf("after Remove the volume is %v", v)
+	}
+	ts.undoKey()
+	if v := ts.shownVolume(); v != nil && !*v || !ts.shown.Volume {
+		t.Errorf("after ⌘Z the volume is %v", v)
+	}
+	ts.redoKey()
+	if ts.shown.Volume {
+		t.Error("after ⌘Y the volume shows")
 	}
 }

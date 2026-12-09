@@ -1,6 +1,9 @@
 package shell
 
 import (
+	"bytes"
+	"slices"
+
 	"gioui.org/io/key"
 
 	"tradecraft/internal/desktop/drawings"
@@ -20,9 +23,88 @@ type undoEntry struct {
 	Changes  []drawings.Change // nil for a view entry
 	View     *viewChange       // Task D43 and D67 fill it
 	Interval *intervalChange   // a change of interval: the window's, not a symbol's
-	// Indicators is the pane's indicators before and after, for an entry of Remove's that took them
-	// (Task D25): undo writes the first back and redo the second, in the update of the drawings.
-	Indicators *[2][]state.Indicator
+	// Indicators is what an entry of Remove's took from the pane (Task D25), which undo puts back and redo
+	// takes again, in the update of the drawings.
+	Indicators *removedIndicators
+}
+
+// removedIndicators is the indicators that Remove took from the pane, each with its place in the list then,
+// and whether it took the volume, which the state keeps as settings.volume. Undo and redo go by their uids,
+// so an indicator added or changed since stays as it is.
+type removedIndicators struct {
+	Inds   []state.Indicator
+	At     []int
+	Volume bool  // the volume was shown, and Remove turned it off
+	Was    *bool // settings.volume before, which undo puts back
+}
+
+// volumeShown is whether st shows the volume: settings.volume, true when it isn't set.
+func volumeShown(st *state.State) bool {
+	return st.Settings == nil || st.Settings.Volume == nil || *st.Settings.Volume
+}
+
+// applyTo puts r back into st, back, or takes it out again, and returns how many things it changed.
+func (r *removedIndicators) applyTo(st *state.State, back bool) int {
+	n := 0
+	if p := activePane(st); p >= 0 {
+		inds, k := r.apply(cloneIndicators(st.Panes[p].Indicators), back)
+		if k > 0 {
+			if inds == nil {
+				inds = []state.Indicator{}
+			}
+			st.Panes[p].Indicators = inds
+			n += k
+		}
+	}
+	if r.Volume && volumeShown(st) != back {
+		if st.Settings == nil {
+			st.Settings = &state.Settings{}
+		}
+		if back {
+			st.Settings.Volume = clonePtr(r.Was)
+		} else {
+			off := false
+			st.Settings.Volume = &off
+		}
+		n++
+	}
+	return n
+}
+
+// clonePtr is a copy of p, nil for nil.
+func clonePtr(p *bool) *bool {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
+}
+
+// sameIndicator is whether a and b are the same entry of the pane: the same uid, or both without one and
+// alike.
+func sameIndicator(a, b state.Indicator) bool {
+	if a.UID != nil || b.UID != nil {
+		return a.UID != nil && b.UID != nil && *a.UID == *b.UID
+	}
+	return a.ID != nil && b.ID != nil && *a.ID == *b.ID && bytes.Equal(a.Params, b.Params)
+}
+
+// apply puts r's indicators back into inds, back, each where it was or at the end, unless the pane has it;
+// or takes them out of inds again. It returns the list and how many it put or took.
+func (r *removedIndicators) apply(inds []state.Indicator, back bool) ([]state.Indicator, int) {
+	n := 0
+	for i, in := range r.Inds {
+		k := slices.IndexFunc(inds, func(x state.Indicator) bool { return sameIndicator(x, in) })
+		switch {
+		case back && k < 0:
+			inds = slices.Insert(inds, min(r.At[i], len(inds)), cloneIndicators([]state.Indicator{in})...)
+			n++
+		case !back && k >= 0:
+			inds = slices.Delete(inds, k, k+1)
+			n++
+		}
+	}
+	return inds, n
 }
 
 // intervalChange is a change of the chart's interval, an undo step on TradingView ("change resolution",
@@ -75,7 +157,7 @@ func (s *Shell) step(back bool) bool {
 			return true
 		}
 		if s.applyEntry(e, back) {
-			if e.Symbol != s.shown.Symbol {
+			if e.Symbol != "" && e.Symbol != s.shown.Symbol { // the pane's indicators alone have no symbol
 				verb := "Redid"
 				if back {
 					verb = "Undid"
@@ -94,14 +176,7 @@ func (s *Shell) applyEntry(e undoEntry, back bool) bool {
 	done := 0
 	s.update(func(st *state.State) {
 		if e.Indicators != nil {
-			if p := activePane(st); p >= 0 {
-				inds := e.Indicators[1]
-				if back {
-					inds = e.Indicators[0]
-				}
-				st.Panes[p].Indicators = cloneIndicators(inds)
-				done++
-			}
+			done += e.Indicators.applyTo(st, back)
 		}
 		list, _ := drawingsOf(st, e.Symbol)
 		out, n := drawings.Apply(list, e.Changes, back)

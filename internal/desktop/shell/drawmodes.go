@@ -215,13 +215,15 @@ func (s *Shell) toggleItems() []barItem {
 // doesn't have it either.
 
 // lockItem is Lock: a toggle without a menu (overview, decision 8). While it is on every drawing can be
-// selected and none moves or shows handles (25.1's locked drawing, the chart's LockAll).
+// selected and none moves or shows handles (25.1's locked drawing, the chart's LockAll). Its name is
+// TradingView's (24.3), whose Lock covers indicators too (24.9's mode "all"); the app's locks drawings only, as
+// nothing moves an indicator yet, and the description says so.
 func (s *Shell) lockItem() barItem {
 	var on bool
 	s.prefs.view(func(p *Prefs) { on = p.Draw.LockAll })
 	b := s.bar.button("lock")
 	b.On, b.Icon, b.Tip = on, icons.LockOpen, kit.Tip{Name: "Lock drawings and indicators",
-		Desc: "Stops drawings and indicators from being moved by accident."}
+		Desc: "Stops drawings from being moved by accident."}
 	if on {
 		b.Icon, b.Tip.Name = icons.Lock, "Unlock drawings and indicators"
 	}
@@ -284,15 +286,16 @@ func (s *Shell) removeItem() barItem {
 		arrow: func() { s.toggleBarMenu("remove", false, s.removeRows) }}
 }
 
-// keptByRemoveAll is what Remove leaves of a symbol's drawings, as today's browser version leaves it
+// keptByRemoveAll is what Remove leaves of a symbol's drawings (P), as today's browser version leaves it
 // (keptByRemoveAll in web/js/drawings.js): those the app doesn't show (a type it doesn't know, a drawing
 // hidden in the file), which the user can't see, and the locked ones unless "Always remove locked drawings"
-// is on, as TradingView's switch says.
-func keptByRemoveAll(list []state.Drawing, removeLocked bool) []state.Drawing {
+// is on, as TradingView's switch says. While Lock is on every drawing is locked, as it is for the Eraser
+// (lockAll).
+func keptByRemoveAll(list []state.Drawing, removeLocked, lockAll bool) []state.Drawing {
 	var kept []state.Drawing
 	for _, raw := range list {
 		d, ok := drawings.Decode(raw)
-		if !ok || d.Hidden() || d.Locked() && !removeLocked {
+		if !ok || d.Hidden() || (d.Locked() || lockAll) && !removeLocked {
 			kept = append(kept, raw)
 		}
 	}
@@ -305,16 +308,23 @@ func (s *Shell) removeLocked() (on bool) {
 	return on
 }
 
+// keptByRemove is keptByRemoveAll with the switch and Lock as the window has them.
+func (s *Shell) keptByRemove(list []state.Drawing) []state.Drawing {
+	var lockAll bool
+	s.prefs.view(func(p *Prefs) { lockAll = p.Draw.LockAll })
+	return keptByRemoveAll(list, s.removeLocked(), lockAll)
+}
+
 // removeAll removes the shown symbol's drawings, the pane's indicators, or both, in one update and one undo
-// entry.
+// entry. What it leaves of the drawings is (P) (keptByRemoveAll).
 func (s *Shell) removeAll(drawingsToo, indicatorsToo bool) {
-	sym, removeLocked := s.shown.Symbol, s.removeLocked()
+	sym := s.shown.Symbol
 	var changes []drawings.Change
-	var inds *[2][]state.Indicator
+	var inds *removedIndicators
 	s.update(func(st *state.State) {
 		if drawingsToo {
 			list, _ := drawingsOf(st, sym)
-			after := keptByRemoveAll(list, removeLocked)
+			after := s.keptByRemove(list)
 			if changes = drawings.Diff(list, after); len(changes) > 0 {
 				if st.Drawings == nil {
 					st.Drawings = state.NewOrdered[[]state.Drawing]()
@@ -322,9 +332,30 @@ func (s *Shell) removeAll(drawingsToo, indicatorsToo bool) {
 				st.Drawings.Set(sym, after)
 			}
 		}
-		if p := activePane(st); indicatorsToo && p >= 0 && len(st.Panes[p].Indicators) > 0 {
-			inds = &[2][]state.Indicator{cloneIndicators(st.Panes[p].Indicators), {}}
+		if !indicatorsToo {
+			return
+		}
+		r := &removedIndicators{}
+		if p := activePane(st); p >= 0 && len(st.Panes[p].Indicators) > 0 {
+			r.Inds = cloneIndicators(st.Panes[p].Indicators)
+			for i := range r.Inds {
+				r.At = append(r.At, i)
+			}
 			st.Panes[p].Indicators = []state.Indicator{}
+		}
+		// The volume is an indicator on tradingview.com, which Remove counts and takes (the comparison of
+		// 2026-12-09); the state keeps it as settings.volume.
+		if volumeShown(st) {
+			r.Volume = true
+			if st.Settings == nil {
+				st.Settings = &state.Settings{}
+			}
+			r.Was = clonePtr(st.Settings.Volume)
+			off := false
+			st.Settings.Volume = &off
+		}
+		if len(r.Inds) > 0 || r.Volume {
+			inds = r
 		}
 	})
 	if len(changes) == 0 && inds == nil {
@@ -338,7 +369,11 @@ func (s *Shell) removeAll(drawingsToo, indicatorsToo bool) {
 		label = "remove all drawings and indicators"
 	}
 	// The selection goes with its drawing when the sync shows the list (showDrawings).
-	s.pushUndo(undoEntry{Label: label, Symbol: sym, Changes: changes, Indicators: inds})
+	e := undoEntry{Label: label, Symbol: sym, Changes: changes, Indicators: inds}
+	if len(changes) == 0 {
+		e.Symbol = "" // the pane's indicators belong to no symbol
+	}
+	s.pushUndo(e)
 }
 
 // counted is "1 drawing", "3 drawings", "0 drawings": the singular for 1, as measured (24.4).
@@ -349,14 +384,17 @@ func counted(n int, one string) string {
 	return strconv.Itoa(n) + " " + one + "s"
 }
 
-// removeRows is the menu "Remove options" with live counts: what each row would remove, a line, and the
-// switch "Always remove locked drawings".
+// removeRows is the menu "Remove options" with live counts: what each row would remove (P, keptByRemoveAll),
+// a line, and the switch "Always remove locked drawings".
 func (s *Shell) removeRows() ([]kit.MenuItem, []barMenuRow) {
 	removeLocked := s.removeLocked()
 	var list []state.Drawing
 	s.cfg.State.View(func(st *state.State) { list, _ = drawingsOf(st, s.shown.Symbol) })
-	nd := len(list) - len(keptByRemoveAll(list, removeLocked))
+	nd := len(list) - len(s.keptByRemove(list))
 	ni := len(s.shown.Indicators)
+	if s.shown.Volume {
+		ni++ // the volume, as tradingview.com counts it
+	}
 	d, i := counted(nd, "drawing"), counted(ni, "indicator")
 	return []kit.MenuItem{
 		{Label: "Remove " + d}, {Label: "Remove " + i}, {Label: "Remove " + d + " & " + i},

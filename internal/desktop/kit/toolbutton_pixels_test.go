@@ -40,7 +40,9 @@ func TestToolButtonStates(t *testing.T) {
 			{"open", false, false, true, image.Point{}, false, th.Border, th.Hover, th.Text},
 			{"on", false, true, false, image.Point{}, false, th.ToggleOnBg, th.Bg, th.ToggleOnText},
 			{"on under the pointer", false, true, false, image.Pt(20, 19), false, th.PrimaryHover, th.Bg, th.ToggleOnText},
-			{"the strip under the pointer", false, false, false, image.Pt(46, 19), false, th.Hover, th.Hover, th.Text},
+			// Only the strip is filled: the square stays as it is (the comparison with tradingview.com).
+			{"the strip under the pointer", false, false, false, image.Pt(46, 19), false, th.Bg, th.Hover, th.Text},
+			{"the active button's strip under the pointer", true, false, false, image.Pt(46, 19), false, th.Border, th.Hover, th.Text},
 		} {
 			for _, scale := range []int{1, 2} {
 				b := &ToolButton{Icon: icons.Plus, Tip: Tip{Name: "Cross"}, ArrowTip: Tip{Name: "Cursors"}, Active: c.active, On: c.on, Open: c.open}

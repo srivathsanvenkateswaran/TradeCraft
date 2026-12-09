@@ -79,6 +79,7 @@ func (s *Shell) toggleBarMenu(key string, flyout bool, build func() ([]kit.MenuI
 	m.menu.Items, m.rows = build()
 	// Every menu of the column opens right of it; the Hide and Remove menus have text rows (24.4).
 	m.menu.Flyout, m.menu.Beside, m.menu.Gap, m.menu.Flush = flyout, !flyout, flyoutGap, true
+	m.menu.ToolCard = true
 	m.menu.Open(&s.host, it.b)
 }
 

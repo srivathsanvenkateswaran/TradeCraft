@@ -24,11 +24,18 @@ var toolIcons = map[string]*icons.Icon{
 // toolIcon is a tool's icon, nil for one the app doesn't know.
 func toolIcon(id string) *icons.Icon { return toolIcons[id] }
 
+// trendHint is what Trendline's button says after ⇧, where tradingview.com's says that the key draws the
+// line at angles of 45° (24.3, 1.1); the words are ours.
+const trendHint = "— keeps the line at 45° steps"
+
 // toolTip is a tool's tooltip: its name, its shortcut as the window's system prints it, and the plain-words
-// description as a second line. Measure has ⇧ and the words after it ("⇧ + Click on the chart", 24.3).
+// description as a second line. Measure has ⇧ and the words after it ("⇧ + Click on the chart", 24.3), and
+// Trendline ⇧ and trendHint, as TradingView's button has them; its ⌥T is in its flyout row.
 func (s *Shell) toolTip(info *drawings.Info) kit.Tip {
 	tip := kit.Tip{Name: info.Name, Hint: info.Hint, Desc: info.Desc}
 	switch {
+	case info.ID == "trend":
+		tip.Keys, tip.Hint = kit.Shortcut{Key: shiftKey(s.cfg.GOOS)}, trendHint
 	case info.Key != "":
 		tip.Keys = toolShortcut(*info)
 	case info.Shift:

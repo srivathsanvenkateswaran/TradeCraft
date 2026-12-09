@@ -238,12 +238,13 @@ func TestTheSecondGroupFollowsToolShown(t *testing.T) {
 	}
 }
 
-// A tool's button has its name, its shortcut and the catalogue's description, and the tooltip shows right
-// of the column.
+// A tool's button has its name, its keys and the catalogue's description, and the tooltip shows right of the
+// column. Trendline's keys are ⇧ and a hint of what it does, as on tradingview.com (24.3, and the comparison of
+// 2026-12-09); ⌥T is in its flyout row.
 func TestTheTooltipHasTheDescription(t *testing.T) {
 	ts := barShell(t, nil)
 	info, _ := drawings.InfoOf("trend")
-	want := kit.Tip{Name: "Trendline", Keys: kit.Shortcut{Mods: key.ModAlt, Key: "T"}, Desc: info.Desc}
+	want := kit.Tip{Name: "Trendline", Keys: kit.Shortcut{Key: "⇧"}, Hint: trendHint, Desc: info.Desc}
 	b := ts.barItem(t, "group:trend")
 	if b.b.Tip != want {
 		t.Errorf("Trendline's button has the tip %+v, want %+v", b.b.Tip, want)
@@ -259,6 +260,16 @@ func TestTheTooltipHasTheDescription(t *testing.T) {
 	}
 	if _, ok := ts.w.Find(info.Desc); !ok {
 		t.Error("the tooltip has no description")
+	}
+	if _, ok := ts.w.Find(trendHint); !ok {
+		t.Error("the tooltip has no hint")
+	}
+	// Another tool's button has its own shortcut.
+	buildAll(t)
+	ts.armTool("fib")
+	ts.w.Frame()
+	if k := ts.barItem(t, "group:fib").b.Tip.Keys; k != (kit.Shortcut{Mods: key.ModAlt, Key: "F"}) {
+		t.Errorf("Fib retracement's button has the keys %+v", k)
 	}
 }
 

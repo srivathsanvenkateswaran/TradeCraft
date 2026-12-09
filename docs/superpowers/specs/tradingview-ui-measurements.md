@@ -83,6 +83,7 @@ The desktop app's tokens (`internal/desktop/theme`, `theme.Tokens`) and where ea
 | TooltipBg | a tooltip's body | `tooltip-bg`; px | #222222 | #303030 |
 | TooltipText | a tooltip's text | `common-tooltip-text` | #f2f2f2 | #f2f2f2 |
 | TooltipKey | the box of a key in a tooltip, and the line between the name and the keys | computed style of `common-tooltip__hotkey-button` and of the block's `::before` | #636363 | #636363 |
+| FlyoutBg | the card of a drawing-column flyout or menu (24.4) | px of the comparison of 24.11 (2026-12-09). Dark is the menu's glass, rgba(19, 19, 19, 0.75) with `blur(11px) saturate(0.25)`, which shows #101010 to #161616 over the chart; the app draws the glass's own colour, opaque, as it has no blur | #ffffff | #131313 |
 | ToolChevron | the chevron on the arrow strip at the right of a drawing-column button (24.1) | computed style of the strip's icon | #000000 | #8c8c8c |
 | FloatingBg | the card of the selected drawing's toolbar (25.2) | CSS, `.tv-floating-toolbar` on the widget | #ffffff | #131313 |
 | Grip | the dots of the grip at the left of the selected drawing's toolbar (25.2) | CSS, the grip's icon on the widget | #b8b8b8 | #555555 |
@@ -744,7 +745,6 @@ The same: the row's widths at 1280 (gap 4, panel 300, line 1, rail 45), the butt
 | Icons | The list and the tab's arrow are our drawings | Nothing is traced |
 | Button at 1× | Starts at 1235, not 1235.5 | Whole pixels; at 2× it is in the middle |
 | Tooltip | 4 from the button, with the kit's ear | The kit's tooltip, measured in section 15 |
-| Widest panel | 934 at 1280, where TradingView's is 878; the panel closes for lack of room only under 546, which the rule for 600 covers | No drawing toolbar yet (stage 2), whose 56 the chart has |
 | Closed panel's strip | 1 further left (1231 to 1236) | It is where the edge of a panel without a width would be, so a drag out of it is measured like any other |
 | Let go while hidden | Opens again as wide as before the drag | Not told apart on TradingView (above) |
 | The tab's tooltip | The kit's, above the tab | TradingView's is the browser's `title` |
@@ -1986,11 +1986,11 @@ Left as found: the magnet off with Strong as its stored mode, Keep drawing, Lock
 | First group | 6 px of padding above and below; the group buttons at y 48, 86, 124, 162, 200, 238, 276, 314 |
 | Order of the first group | Cursors, Trend tools, Gann and Fibonacci tools, Patterns, Forecasting and measurement tools, Geometric shapes, Annotation tools, Icons |
 | Separator | a line 36 × 1 at x 8 at the top of each later group, #303030 / #ebebeb, 6 px above the group's first button; the group ends 6 px under its last button |
-| Second group | line at y 358; AI range 365, Measure 403, Zoom in 441; Zoom out at 479 while there is a zoom to step back from, which moves everything below it down by 38 |
+| Second group | line at y 358; AI range 365, Measure 403, Zoom in 441; Zoom out at 479 while there is a zoom to step back from, which moves everything below it down by 38. In a window 600 px wide or less AI range isn't there and the rest moves up by 38: Measure 365, Zoom in 403, Magnet 454, Remove 619 (2026-12-09, the comparison of 24.11) |
 | Third group | line at y 485; Magnet 492, Keep drawing 530, Lock 568, Hide 606 |
 | Fourth group | line at y 650; Remove 657 |
 | Bottom | empty: the last group (26 high at y 774) has no button. The visitor's page has no Object tree or favourites button in this column |
-| Flyout arrow | a strip 11 × 34 at x 41, 2 below the button's top, radius 4px 0 0 4px, on the eight groups and on Magnet, Lock, Hide and Remove; opacity 0 until the pointer is on the button. Chevron 4 × 7 at x 44.5 in #8c8c8c / #000, which moves 1 px right while the pointer is on the strip |
+| Flyout arrow | a strip 11 × 34 at x 41, 2 below the button's top, radius 4px 0 0 4px, on the eight groups and on Magnet, Lock, Hide and Remove; opacity 0 until the pointer is on the button. Chevron 4 × 7 at x 44.5 in #8c8c8c / #000, which moves 1 px right while the pointer is on the strip. Read again by pixel on 2026-12-09 (the comparison of 24.11): 4 × 6, x 44 to 47 and y 16 to 21 below the button's top, its brightest pixel #696969 in the dark theme |
 
 ### 24.2 A button's states (CSS, the button's `::before`: 34 × 34 at x 9 and 2 below the button's top, radius 6px)
 
@@ -2003,7 +2003,7 @@ Left as found: the magnet off with Strong as its stored mode, Keep drawing, Lock
 | A group whose flyout is open | #303030 / #ebebeb, and its arrow strip #222222 / #f2f2f2 | same |
 | A toggle that is on (Magnet, Keep drawing, Lock, Hide; `aria-pressed="true"`) | #f2f2f2 / #222222 | #000 / #fff |
 | That toggle under the pointer | #dbdbdb / #464646 | #000 / #fff |
-| The arrow strip under the pointer | the strip's own fill #222222 / #f2f2f2 | chevron as above |
+| The arrow strip under the pointer | the strip's own fill #222222 / #f2f2f2, and only the strip (x 41 to 51): the button's square stays as it was, #303030 on an active button (2026-12-09, the comparison of 24.11) | chevron as above |
 
 Seen by clicking (beh): Measure and Zoom in take the active square while armed and the Cross button gets it back after the second click or Esc. A group button shows the tool last picked from its flyout, name and icon (Cross became Dot, Arrow and so on). Lock's label becomes "Unlock drawings and indicators" and Hide's "Show all drawings" while on.
 
@@ -2029,7 +2029,7 @@ The tooltip of §1.4 and §15.1, to the right of the column: its left edge at x 
 
 | Part | Measure |
 |---|---|
-| Card | the menu surface of §1.4 (glass rgba(19, 19, 19, 0.75) / #fff, radius 6px, the three-layer shadow); left edge at x 53; top 6 above its button's top, moved up as far as needed for the card to end at the window's bottom |
+| Card | the menu surface of §1.4 (glass rgba(19, 19, 19, 0.75) / #fff, radius 6px, the three-layer shadow); read again on 2026-12-09 (the comparison of 24.11): `menuCard` and its `::before` have radius 10px in both themes now, and the dark glass, `blur(11px) saturate(0.25)`, shows #101010 to #161616 over the chart (the app's FlyoutBg); the header's menus weren't read again; left edge at x 53; top 6 above its button's top, moved up as far as needed for the card to end at the window's bottom |
 | Width | as wide as its widest row: Cursors 268, Trend tools 283, Gann and Fibonacci 293, Patterns 358, Forecasting and measurement 294, Geometric shapes 239, Annotation 191, Icons 354, Magnets 207, Lock 126, Hide 193, Remove 295 |
 | Padding | 6 px above and below; rows 6 px in from the card's sides |
 | Section header | 24 high; text at 8 px from the row's left, 11px/16px, upper case, letter-spacing 0.4px, #8c8c8c / #707070. Every section has one, "Lines" too |
@@ -2134,7 +2134,7 @@ The crosshair's lines are #9c9c9c, 1 px, with a dash of 5 and a gap of 6 px at p
 
 ### 24.11 The drawing column beside tradingview.com
 
-Stage 2, PR 3 (Tasks D19 to D27). The side-by-side comparison in a browser hasn't been run yet: the owner's Chrome was in use for measuring when the column was built. What is to be compared, at 1280 × 800, not signed in, both themes, one state at a time, against the golden images `shell-drawbar*` and `kit-buttons-*`:
+Stage 2, PR 3 (Tasks D19 to D27). Compared on 2026-12-09, 11:44–12:00 UTC (Chrome through the Playwright tools, 1280 × 800, not signed in, both themes; TradeCraft at 1455f56). What was compared:
 
 | State | Compare |
 |---|---|
@@ -2154,9 +2154,13 @@ Differences that stay, and why:
 | A flyout row has the button's tooltip with a plain-words description; so does every column button | the owner's decision (design, "UI building blocks") |
 | The magnet's tooltip is our sentence; Keep drawing, Lock, Hide and Remove have a description line | our words, TradingView's are its own |
 | Lock has no menu; Hide's menu has no "Hide positions and orders"; the Magnets menu has no "Snap to indicators" | overview decision 8; the app has no positions or orders; stage 7 |
+| Lock keeps TradingView's name "Lock drawings and indicators" but locks the drawings only, and its description says so | TradingView's Lock covers indicators in its mode "all" (24.9); nothing moves an indicator in the app yet |
 | The Dot and the Eraser are drawn by the chart, the line cursors keep the system's crosshair | TradingView's pointers are its own images |
 | The Cursors flyout has no Demonstration and Magic, and no "Values tooltip on long press" switch yet | stage 7; Task D65 |
-| Hide's and Remove's menus mark no row as the current mode | not measured (P) |
+| Measure, Zoom in and Zoom out have no button yet, so Magnet is at 137 and Remove at 302 on this branch | they come with their tools (PR 6); the other groups and AI range with stage 7 |
+| The dark flyout is flat #131313, where TradingView's glass blurs what is under it (#101010 to #161616 over the chart) | Gio has no backdrop blur |
+| In the light theme the pixel just left of a flyout, on the column's gap, reads #d9d9d9 where TradingView's reads #eeeeee | the kit's shadow is black at an alpha worked out over the window's background (`kit/shadow.go`), so over the gap's page colour its 2 dp edge comes out darker; a change of the shadow is one for every card of the kit |
+| Short tooltips are 1 to 2 dp narrower ("Cursors" 64 against 65, "Hide options" 93 against 95) | the font: Inter, where tradingview.com has the system's (15.3) |
 
 ---
 

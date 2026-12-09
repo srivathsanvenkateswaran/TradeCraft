@@ -24,8 +24,8 @@ const (
 	cmdIndicators                // the Indicators dialog
 	cmdGoTo                      // the Go to dialog
 	cmdUndo                      // the drawings' undo stack: back (undo.go)
-	cmdHideAll                   // the drawing column's Hide: all drawings hidden, or shown again (drawmodes.go)
 	cmdRedo                      // and forth
+	cmdHideAll                   // the drawing column's Hide: all drawings hidden, or shown again (drawmodes.go)
 )
 
 // bindings is every shortcut of the app: the one table tooltips and menus print from. Web is false for a

@@ -61,8 +61,11 @@ func TestForward(t *testing.T) {
 		{"option G", Key{Key: "©", Code: "KeyG", Alt: true}, "g", true, true},
 		{"option T, which arms Trendline", Key{Key: "†", Code: "KeyT", Alt: true}, "t", true, true},
 		// Hide all drawings: ⌘⌥H on a Mac, Ctrl+Alt+H elsewhere (the shell's drawkeys.go).
-		{"command option H, hide all drawings", Key{Key: "˙", Code: "KeyH", Meta: true, Alt: true}, "h", true, true},
+		{"command option H, hide all drawings", Key{Key: "˙", Code: "KeyH", Meta: true, Alt: true, Mac: true}, "h", true, true},
 		{"control alt H, hide all drawings", Key{Key: "h", Code: "KeyH", Ctrl: true, Alt: true}, "h", true, true},
+		// The other system's form isn't the app's, and stays the browser's.
+		{"control option H on a Mac", Key{Key: "˙", Code: "KeyH", Ctrl: true, Alt: true, Mac: true}, "", false, false},
+		{"windows key alt H", Key{Key: "h", Code: "KeyH", Meta: true, Alt: true}, "", false, false},
 		{"command option shift H", Key{Key: "Ó", Code: "KeyH", Meta: true, Alt: true, Shift: true}, "", false, false},
 		{"command H", Key{Key: "h", Code: "KeyH", Meta: true}, "", false, false},
 		{"option shift T, not bound", Key{Key: "ˇ", Code: "KeyT", Alt: true, Shift: true}, "", false, false},
