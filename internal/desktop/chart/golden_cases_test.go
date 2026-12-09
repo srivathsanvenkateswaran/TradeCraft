@@ -45,8 +45,8 @@ type goldenCase struct {
 // the legend's rows in both themes at 1× and 2×, and candles and hollow candles with indicators' markers and
 // bar colours in both themes at 1× and 2×, candles with each of the three volume profiles in both
 // themes at 1× and 2×, and candles with an EMA and an RSI, and with Bollinger Bands and a MACD, as the
-// engine computes them, in both themes at 1× and 2×, and candles with Trendlines, and with one of them selected,
-// in both themes at 1× and 2×.
+// engine computes them, in both themes at 1× and 2×, and what other files add (addGoldenCases): the drawing
+// layer's in golden_cases_draw_test.go.
 //
 // The plan's candles-markers-vpvr has no images of its own: markers-candles has the arrows with "Cross up"
 // and "Cross down" that MA Cross gives, and profile-visible the visible range's profile.
@@ -82,16 +82,15 @@ func committedCases() []goldenCase {
 			cases = append(cases, gc)
 		}
 	}
-	for _, gc := range goldenCases(Candles) {
-		gc.Name, gc.Drawings = strings.Replace(gc.Name, Candles.ID(), "drawings-trend", 1), true
-		cases = append(cases, gc)
-	}
-	for _, gc := range goldenCases(Candles) {
-		gc.Name, gc.Drawings, gc.Selected = strings.Replace(gc.Name, Candles.ID(), "drawings-selected", 1), true, true
-		cases = append(cases, gc)
-	}
-	return cases
+	return append(cases, addedCases...)
 }
+
+// addedCases is the cases that other files add from their init (addGoldenCases): a stage's own images in a
+// file of its own.
+var addedCases []goldenCase
+
+// addGoldenCases adds golden images to committedCases.
+func addGoldenCases(cases ...goldenCase) { addedCases = append(addedCases, cases...) }
 
 // goldenCases is each of types in both themes at 1× and 2×.
 func goldenCases(types ...Type) []goldenCase {
