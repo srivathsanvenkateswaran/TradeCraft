@@ -155,3 +155,31 @@ func TestALongTextIsDrawnClipped(t *testing.T) {
 		t.Errorf("%d lines drawn", n)
 	}
 }
+
+// A Note's first press sets the spot it is about and the second where its label sits; then it asks for its
+// box, with the theme's colours written (overview, decision 24).
+func TestPlacingANoteOpensItsBoxAfterTheSecondClick(t *testing.T) {
+	m := drawMouse(t)
+	c := m.c
+	c.ArmTool("note")
+	m.pressAt(1950, 100)
+	if evs := c.DrawingEvents(); len(evs) != 0 {
+		t.Fatalf("the first press: %v", acts(evs))
+	}
+	m.pressAt(1970, 104)
+	evs := c.DrawingEvents()
+	if !sameActs(acts(evs), []DrawAct{DrawSelected, ToolDone, DrawText}) {
+		t.Fatalf("the events are %v", acts(evs))
+	}
+	e := evs[2]
+	if !e.Pending || e.Drawing.Type == nil || *e.Drawing.Type != "note" || len(e.Drawing.Points) != 2 || e.Rect.Empty() {
+		t.Errorf("the DrawText is %+v", e)
+	}
+	want := "#000000" // the test chart's theme is the light one
+	if c.dark() {
+		want = "#dbdbdb"
+	}
+	if e.Drawing.Color == nil || *e.Drawing.Color != want {
+		t.Errorf("the note's colour is %v, want %s", e.Drawing.Color, want)
+	}
+}

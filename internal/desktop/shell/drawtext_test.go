@@ -21,7 +21,7 @@ import (
 var testTextTool = drawings.Behaviour{
 	Text: true,
 	// As the app's Text, it writes its text colour: a Text without one is the browser's.
-	Finish: func(d *drawings.Drawing, _ drawings.Space) {
+	Finish: func(d *drawings.Drawing, _ drawings.Space, _ drawings.Look) {
 		d.Raw.Style = &state.Style{TextColor: new("#2962ff")}
 	},
 	Build: func(d *drawings.Drawing, sp drawings.Space, lk drawings.Look, out *drawings.Scene) {

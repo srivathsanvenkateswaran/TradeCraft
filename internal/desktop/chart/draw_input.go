@@ -9,6 +9,7 @@ import (
 	"gioui.org/io/pointer"
 
 	"tradecraft/internal/desktop/drawings"
+	"tradecraft/internal/desktop/theme"
 	"tradecraft/internal/state"
 )
 
@@ -191,6 +192,9 @@ func (c *Chart) PlaceAt(id string, at f32.Point) bool {
 		return false
 	}
 	p, ok := drawings.Start(id)
+	if ok {
+		p.Dark = c.dark()
+	}
 	if !ok || !p.Click(sp, c.dp(at), c.drawIn.mode.Magnet, drawings.Mods{}) {
 		return false
 	}
@@ -297,6 +301,9 @@ func (c *Chart) TextRect(id string) (image.Rectangle, bool) {
 	return image.Rectangle{}, false
 }
 
+// dark is whether the chart has the dark theme.
+func (c *Chart) dark() bool { return c.Theme.Tokens.Name == theme.Dark.Name }
+
 // inPricePlot is whether pos, in the chart's local device pixels, is on the price pane's plot.
 func (c *Chart) inPricePlot(pos f32.Point) bool {
 	f := &c.last
@@ -344,6 +351,7 @@ func (c *Chart) drawPress(pos f32.Point, mods drawings.Mods, touch bool) bool {
 		if in.placing, ok = drawings.Start(in.tool); !ok {
 			return true
 		}
+		in.placing.Dark = c.dark()
 	}
 	if !in.placing.Click(sp, c.dp(pos), in.mode.Magnet, mods) {
 		in.pressing = in.placing.Set() > 0

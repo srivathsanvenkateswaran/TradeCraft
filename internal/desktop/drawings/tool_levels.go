@@ -75,7 +75,7 @@ var channelBehaviour = Behaviour{
 	Drag:     channelDrag,
 	// The third click sets the second line through the pointer's price at the second point's bar, whichever
 	// bar the pointer is on (25.4), and saves it as TradingView does, on the first point's bar (30.4).
-	Finish: func(d *Drawing, sp Space) {
+	Finish: func(d *Drawing, sp Space, _ Look) {
 		ch := channelOn(d, sp)
 		setChannel(d, sp, d.Points[0], d.Points[1], sp.Y(d.Points[2].Price)-ch.B.Y)
 	},

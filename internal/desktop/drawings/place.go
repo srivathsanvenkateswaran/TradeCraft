@@ -6,6 +6,9 @@ import "tradecraft/internal/state"
 type Placing struct {
 	info   *Info
 	points []Point
+	// Dark is the theme the drawing is made in, which a tool whose colours are the theme's writes out: a
+	// Note's (overview, decision 24).
+	Dark bool
 }
 
 // Start begins placing a drawing of the tool id. It is false for a tool that isn't built.
@@ -84,7 +87,7 @@ func (p *Placing) drawing(sp Space, id string, points []Point, last bool) Drawin
 	d.SetPoints(points)
 	d.Raw.Color = new(FormatColor(defaults(p.info.ID).Line))
 	if b := behaviourOf(p.info.ID); last && b != nil && b.Finish != nil {
-		b.Finish(&d, sp)
+		b.Finish(&d, sp, Look{Dark: p.Dark})
 	}
 	return d
 }

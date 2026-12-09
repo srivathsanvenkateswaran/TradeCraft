@@ -193,3 +193,163 @@ func TestTextFixture(t *testing.T) {
 	got.Text = want.Text
 	sameJSON(t, written(t, got), written(t, want))
 }
+
+// noteOf is a Note from a to b with the text s, as the app writes one in the dark theme.
+func noteOf(t *testing.T, a, b Point, s string) Drawing {
+	t.Helper()
+	raw := state.Drawing{ID: new("n"), Type: new("note"), Color: new("#dbdbdb"),
+		Style:  &state.Style{Fill: new("#222222"), TextColor: new("#dbdbdb")},
+		Points: []state.Point{{Time: new(a.Time), Price: new(a.Price)}, {Time: new(b.Time), Price: new(b.Price)}}}
+	if s != "" {
+		raw.Text = new(s)
+	}
+	d, ok := Decode(raw)
+	if !ok {
+		t.Fatal("the note doesn't decode")
+	}
+	return d
+}
+
+var (
+	noteGrey  = color.NRGBA{0xdb, 0xdb, 0xdb, 0xff}
+	noteLabel = color.NRGBA{0x22, 0x22, 0x22, 0xff}
+)
+
+// A Note: a body line 1 dp wide from the spot to the label, a dot of radius 2 on the spot ringed in the pane's
+// colour, and a body label in a box of radius 4, 26 dp high for a line, its text 8 dp in, the middle of its
+// left side on the second point.
+func TestNoteScene(t *testing.T) {
+	sp := smallSpace()
+	a, b := small(100, 200), small(200, 120)
+	d := noteOf(t, a, b, "Earnings next week")
+	s := sceneOf(d, sp, Look{Dark: true})
+	if len(s.Lines) != 1 || len(s.Dots) != 1 || len(s.Labels) != 1 || len(s.Fills) != 0 {
+		t.Fatalf("the scene is %+v", s)
+	}
+	l := s.Lines[0]
+	if l.A != (Pt{100, 200}) || l.B != (Pt{200, 120}) || l.Width != 1 || l.Color != noteGrey || !l.Body {
+		t.Errorf("the line is %+v", l)
+	}
+	if dt := s.Dots[0]; dt.At != (Pt{100, 200}) || dt.R != 2 || dt.Color != noteGrey || dt.Ring != (color.NRGBA{A: 0xff}) {
+		t.Errorf("the dot is %+v", dt)
+	}
+	lb := s.Labels[0]
+	if lb.At != (Pt{200, 120}) || lb.H != AlignStart || lb.V != AlignMiddle || !lb.Box || lb.BoxFill != noteLabel || lb.Radius != 4 ||
+		lb.PadX != 8 || 2*lb.PadY+lb.Size != 26 || lb.Color != noteGrey || lb.Size != 14 || !lb.Body || !lb.Editable {
+		t.Errorf("the label is %+v", lb)
+	}
+	if light := sceneOf(d, sp, Look{}).Dots[0]; light.Ring != (color.NRGBA{0xff, 0xff, 0xff, 0xff}) {
+		t.Errorf("in the light theme the ring is %v", light.Ring)
+	}
+}
+
+// A new Note writes the three colours of the theme it is made in.
+func TestNoteDefaultsFollowTheTheme(t *testing.T) {
+	sp := smallSpace()
+	for _, tc := range []struct {
+		dark              bool
+		line, fill, color string
+	}{{true, "#dbdbdb", "#222222", "#dbdbdb"}, {false, "#000000", "#ffffff", "#000000"}} {
+		p := start(t, "note")
+		p.Dark = tc.dark
+		p.Click(sp, Pt{100, 200}, Magnet{}, Mods{})
+		p.Click(sp, Pt{200, 120}, Magnet{}, Mods{})
+		raw := finish(t, p, sp, "n")
+		if raw.Color == nil || *raw.Color != tc.line || raw.Style == nil || raw.Style.Fill == nil || *raw.Style.Fill != tc.fill ||
+			raw.Style.TextColor == nil || *raw.Style.TextColor != tc.color {
+			t.Errorf("dark %v: wrote %s", tc.dark, written(t, raw))
+		}
+	}
+}
+
+// A Note made in the dark theme keeps its colours in the light one.
+func TestASavedNoteKeepsItsColours(t *testing.T) {
+	d := noteOf(t, small(100, 200), small(200, 120), "x")
+	s := sceneOf(d, smallSpace(), Look{})
+	if s.Lines[0].Color != noteGrey || s.Labels[0].BoxFill != noteLabel || s.Labels[0].Color != noteGrey {
+		t.Errorf("in the light theme: the line %v, the label %v with text %v", s.Lines[0].Color, s.Labels[0].BoxFill, s.Labels[0].Color)
+	}
+}
+
+// Two round handles: on the spot and on the label's left side.
+func TestNoteHandles(t *testing.T) {
+	d := noteOf(t, small(100, 200), small(200, 120), "x")
+	hs := HandlesOf(&d, smallSpace(), nil)
+	if len(hs) != 2 || hs[0].At != (Pt{100, 200}) || hs[1].At != (Pt{200, 120}) || hs[0].Square || hs[1].Square {
+		t.Errorf("the handles are %+v", hs)
+	}
+}
+
+// Without a text a Note's label shows "Add text" at half the text's opacity while it is selected; its box
+// stays when it isn't.
+func TestAnEmptyNoteShowsItsPlaceholderWhileSelected(t *testing.T) {
+	d := noteOf(t, small(100, 200), small(200, 120), "")
+	if l := sceneOf(d, smallSpace(), Look{Selected: true}).Labels[0]; len(l.Lines) != 1 || l.Lines[0] != "Add text" || l.Color.A != 0x7f {
+		t.Errorf("selected: %+v", l)
+	}
+	if l := sceneOf(d, smallSpace(), Look{}).Labels[0]; len(l.Lines) != 0 || !l.Box {
+		t.Errorf("not selected: %+v", l)
+	}
+}
+
+// Note's toolbar and dialog (25.2, 25.4).
+func TestNoteToolbarAndSettings(t *testing.T) {
+	b := behaviourOf("note")
+	want := []Control{
+		{LineColor, "Line tool colors", "color"},
+		{FillColor, "Line tool backgrounds", "style.fill"},
+		{TextColor, "Line tool text colors", "style.textColor"},
+	}
+	if len(b.Toolbar) != len(want) {
+		t.Fatalf("the toolbar is %+v", b.Toolbar)
+	}
+	for i := range want {
+		if b.Toolbar[i] != want[i] {
+			t.Errorf("control %d is %+v", i, b.Toolbar[i])
+		}
+	}
+	type row struct {
+		kind RowKind
+		key  string
+	}
+	tabs := []struct {
+		name string
+		rows []row
+	}{
+		{"Style", []row{{RowCheckColor, "style.fill"}, {RowColor, "color"}}},
+		{"Text", []row{{RowTextColor, "style.textColor"}, {RowText, "text"}}},
+		{"Coordinates", []row{{RowPoint, "points.0"}, {RowPoint, "points.1"}}},
+	}
+	if len(b.Settings) != len(tabs) {
+		t.Fatalf("the settings are %+v", b.Settings)
+	}
+	for i, tab := range tabs {
+		got := b.Settings[i]
+		if got.Name != tab.name || len(got.Rows) != len(tab.rows) {
+			t.Errorf("tab %d is %+v", i, got)
+			continue
+		}
+		for j, r := range tab.rows {
+			if got.Rows[j].Kind != r.kind || got.Rows[j].Key != r.key {
+				t.Errorf("tab %s row %d is %+v", tab.name, j, got.Rows[j])
+			}
+		}
+	}
+	if !b.Text {
+		t.Error("Note doesn't ask for its text")
+	}
+}
+
+// A Note placed in the dark theme at the fixture's points, with its text, is the fixture's Note.
+func TestNoteFixture(t *testing.T) {
+	want := byID(t, fixture(t), "v2not0001")
+	sp := fixtureSpace(t)
+	p := start(t, "note")
+	p.Dark = true
+	for _, pt := range want.Points {
+		p.Click(sp, Pt{sp.X(*pt.Time), sp.Y(*pt.Price)}, Magnet{}, Mods{})
+	}
+	got := finish(t, p, sp, *want.ID)
+	got.Text = want.Text
+	sameJSON(t, written(t, got), written(t, want))
+}

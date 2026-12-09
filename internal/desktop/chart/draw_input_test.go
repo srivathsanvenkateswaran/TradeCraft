@@ -354,11 +354,11 @@ func TestTheNewDrawingShowsBeforeTheStateHasIt(t *testing.T) {
 func TestArmAnUnbuiltTool(t *testing.T) {
 	m := drawMouse(t)
 	c := m.c
-	if c.ArmTool("pitchfork") || c.ArmTool("note") || c.Tool() != "" {
+	if c.ArmTool("pitchfork") || c.Tool() != "" { // every tool of the catalogue is built since PR 9
 		t.Errorf("an unbuilt tool armed: %q", c.Tool())
 	}
 	c.ArmTool("trend")
-	if c.ArmTool("note") || c.Tool() != "trend" {
+	if c.ArmTool("pitchfork") || c.Tool() != "trend" {
 		t.Errorf("arming an unbuilt tool changed the armed one: %q", c.Tool())
 	}
 	if !c.ArmTool("") || c.Tool() != "" {

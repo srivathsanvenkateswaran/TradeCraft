@@ -106,3 +106,40 @@ func TestClearingATextKeepsTheDrawing(t *testing.T) {
 		t.Error("the Text went")
 	}
 }
+
+// A new Note whose box is left empty isn't created; one with a text is, as "create note" and "change note
+// text", in the dark theme's colours.
+func TestAnEmptyNewNoteIsNothing(t *testing.T) {
+	ts, writes := drawShell(t)
+	ts.armTool("note")
+	ts.w.Click(ts.inChart(0.3, 0.6))
+	ts.w.Click(ts.inChart(0.4, 0.5))
+	ts.w.Frame()
+	if !ts.text.open || !ts.text.pending {
+		t.Fatal("the box didn't open after the second click")
+	}
+	ts.w.Click(ts.inChart(0.1, 0.9))
+	ts.w.Frame()
+	if *writes != 0 || len(ts.savedDrawings("BINANCE:BTCUSDT")) != 2 {
+		t.Fatalf("an empty Note: %d writes", *writes)
+	}
+
+	ts.armTool("note")
+	ts.w.Click(ts.inChart(0.3, 0.6))
+	ts.w.Click(ts.inChart(0.4, 0.5))
+	ts.w.Frame()
+	ts.w.Type("Earnings next week")
+	ts.w.Click(ts.inChart(0.1, 0.9))
+	ts.w.Frame()
+	ds := ts.savedDrawings("BINANCE:BTCUSDT")
+	if *writes != 1 || len(ds) != 3 || ds[2].Text == nil || *ds[2].Text != "Earnings next week" {
+		t.Fatalf("%d writes, %v", *writes, drawingIDs(ds))
+	}
+	got, want := ds[2], fixtureEntry(t, "note")
+	if a, b := withoutPlace(t, got), withoutPlace(t, want); a != b {
+		t.Errorf("wrote %s, the fixture has %s", a, b)
+	}
+	if e, _ := ts.undos.CanUndo(); e.Label != "change note text" {
+		t.Errorf("the undo entry is %q", e.Label)
+	}
+}
