@@ -15,7 +15,8 @@
 The overview's apply. For this PR:
 
 - Branch `app/stage-5-5-macos`, cut from `main` once PR 4 has merged.
-- **The icon is BRAND.md's mark and nothing else:** the `#2962ff` rounded tile and the white T-candlestick, geometry from the SVG there, scaled. On macOS the tile sits on Apple's icon grid (824 px of a 1,024 px canvas, centred), elsewhere it fills the canvas.
+- **The icon is BRAND.md's mark and nothing else:** the rounded tile and the white T-candlestick, geometry from the SVG there, scaled; the tile's colour is one constant, `#2962ff` until the owner decides the logo's colour (overview owner's list 8), which the page and the launcher request read too. On macOS the tile sits on Apple's icon grid (824 px of a 1,024 px canvas, centred), elsewhere it fills the canvas.
+- **Approving the `release` environment is the owner's click only;** an agent stops at "waiting for review".
 - **Secrets are read only by `sign.sh` and `notarize.sh`,** written to files under `$RUNNER_TEMP` with mode 0600 and removed in an `always()` step, with the temporary keychain.
 - **Without secrets the build still passes,** ad-hoc signs, and `build-info.json` says `MacSigned: false`.
 
@@ -35,7 +36,7 @@ The overview's apply. For this PR:
 **Interfaces:**
 - Produces: the files above, which R21, R24, R27 and R30 read. `go run ./build/icons [-check]`.
 
-- [ ] **Step 1: Write the failing tests:** `TestIconsAreCurrent` (generate into a temp folder; byte-equal to the committed files); `TestTheTileColour` (the centre-left pixel of the 256 icon is `#2962ff`); `TestTheMarkIsWhite` (pixels on the crossbar, stem and body are white at 256); `TestMacIconSitsOnTheGrid` (in `macos-1024.png`, rows 0 to 99 are transparent and the tile starts at 100); `TestTheIcoHoldsSixSizes` (16, 24, 32, 48, 64, 256, PNG-encoded entries); `TestTheSVGIsBrandsMark` (the SVG's shapes equal BRAND.md's code block).
+- [ ] **Step 1: Write the failing tests:** `TestIconsAreCurrent` (generate into a temp folder; byte-equal to the committed files); `TestTheTileColour` (the centre-left pixel of the 256 icon is the tile constant); `TestTheMarkIsWhite` (pixels on the crossbar, stem and body are white at 256); `TestMacIconSitsOnTheGrid` (in `macos-1024.png`, rows 0 to 99 are transparent and the tile starts at 100); `TestTheIcoHoldsSixSizes` (16, 24, 32, 48, 64, 256, PNG-encoded entries); `TestTheSVGIsBrandsMark` (the SVG's shapes equal BRAND.md's code block).
 - [ ] **Step 2: Run** `go test ./build/icons/`. Expected: FAIL.
 - [ ] **Step 3: Implement,** and run `go run ./build/icons`. Look at the 16, 32 and 1024 images.
 - [ ] **Step 4: Run** `go test ./build/icons/`. Expected: PASS.
@@ -57,7 +58,7 @@ The build: `CGO_ENABLED=1 GOARCH=arm64` and `CGO_ENABLED=1 GOARCH=amd64 CC="clan
 
 - [ ] **Step 1: Write the failing check:** the `macos` job running `verify.sh` on a missing app, in the pull request's dry run. Expected: FAIL.
 - [ ] **Step 2: Implement** the scripts and the job.
-- [ ] **Step 3: Run** the dry run. Expected: `verify.sh` passes ad-hoc; the `release` job's `check -families macos,server,cli` passes.
+- [ ] **Step 3: Run** the dry run. Expected: `verify.sh` passes ad-hoc; the `collect` job's `check -families macos,server,cli` passes.
 - [ ] **Step 4: Check by hand** on the reference Mac: download the dry run's `.dmg` with Safari (so it is quarantined), open it, drag the app to Applications, double-click: macOS blocks it; System Settings › Privacy & Security › Open Anyway, then it starts, on the installed home, with the first-run screen (after PR 2). Write the exact steps and macOS's exact wording as seen into the PR, for the README.
 - [ ] **Step 5: Commit** `git commit -m "macOS: a universal TradeCraft.app in a disk image, ad-hoc signed without an Apple account"`
 
@@ -69,12 +70,12 @@ The build: `CGO_ENABLED=1 GOARCH=arm64` and `CGO_ENABLED=1 GOARCH=amd64 CC="clan
 - Create: `build/release/macos/sign.sh`, `notarize.sh`
 - Modify: `.github/workflows/release.yml` (the `macos` job's `environment: release` on tags only; the steps run when `MACOS_CERTIFICATE_P12` is set), `build/release/info.go`'s caller (`-mac-signed`)
 
-`sign.sh`: a keychain in `$RUNNER_TEMP` with a random password; `security import` of the `.p12` with `-T /usr/bin/codesign`; `security set-key-partition-list -S apple-tool:,apple:`; the identity found with `security find-identity -v -p codesigning` matching "Developer ID Application" and `APPLE_TEAM_ID`; `codesign --force --options runtime --timestamp --entitlements entitlements.plist --sign <identity>` on the app (inner binary first, then the bundle, no `--deep`), on the dmg, and on the server and CLI binaries before they are zipped. `notarize.sh <file>`: the `.p8` to a 0600 file, `xcrun notarytool submit <file> --key … --key-id … --issuer … --wait --timeout 30m --output-format json`; on "Invalid", `notarytool log` printed and exit 1; then `xcrun stapler staple` for an app or dmg (zips of bare binaries can't be stapled; Gatekeeper checks them online). Order: sign the app, zip it, notarise, staple the app, make the dmg, sign it, notarise it, staple it.
+`sign.sh`: a keychain in `$RUNNER_TEMP` with a random password; `security import` of the `.p12` with `-T /usr/bin/codesign`; `security set-key-partition-list -S apple-tool:,apple:`; the identity found with `security find-identity -v -p codesigning` matching "Developer ID Application" and `APPLE_TEAM_ID`; `codesign --force --options runtime --timestamp --entitlements entitlements.plist --sign <identity>` on the app (inner binary first, then the bundle, no `--deep`) and on the server and CLI binaries before they are zipped; the dmg is signed with `codesign --timestamp --sign <identity>` only, since `--options runtime` and entitlements apply to code, not disk images. `notarize.sh <file>`: the `.p8` to a 0600 file, `xcrun notarytool submit <file> --key … --key-id … --issuer … --wait --timeout 30m --output-format json`; on "Invalid", `notarytool log` printed and exit 1; then `xcrun stapler staple` for an app or dmg (zips of bare binaries can't be stapled; Gatekeeper checks them online). Order: sign the app, zip it, notarise, staple the app, make the dmg, sign it, notarise it, staple it.
 
 - [ ] **Step 1: Without secrets:** the dry run skips both scripts and says so in the job summary. Expected: PASS (as after R21).
 - [ ] **Step 2: Implement** both scripts with `set -euo pipefail` and no `set -x`.
 - [ ] **Step 3: Run** `shellcheck` on every script under `build/release/` (added to the `actionlint` job). Expected: PASS.
-- [ ] **Step 4: With secrets** (when the owner has provided them; until then this step and the next wait, and the PR says so): push a tag `v0.0.1-rc.1` on a test branch, approve the `release` environment, and check `verify.sh --signed` passes in the job.
+- [ ] **Step 4: With secrets** (when the owner has provided them; until then this step and the next wait, and the PR says so): push a tag `v0.0.1-rc.1` (the environment accepts only `v*` tags), and stop at "waiting for review": **the owner approves the `release` environment; an agent never does,** though `gh` would let it. After the owner's approval, check `verify.sh --signed` passes in the job.
 - [ ] **Step 5: Check by hand** on the reference Mac with the signed dmg downloaded through Safari: it opens with no warning but "downloaded from the Internet"; an alert's notification comes from TradeCraft; launch at login registers. Add an entitlement only for something hardened runtime refused, with the refusal quoted in the commit. Delete the test release and tag afterwards.
 - [ ] **Step 6: Commit** `git commit -m "macOS: Developer ID signing, hardened runtime, notarisation and stapling when the secrets are there"`
 

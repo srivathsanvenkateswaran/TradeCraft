@@ -1,75 +1,75 @@
-# Stage 5, PR 3: Self-Hosting, Docker and the Host's Own Browser Implementation Plan
+# Stage 5, PR 3: Self-Hosting, Docker and the Host Pairing Code Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** `tradecraft-server` runs well as a self-hosted service: in Docker the host's own browser opens TradeCraft without pairing and can enter keys, as it can outside Docker, while every other machine still pairs; a Dockerfile and `compose.yaml` that the release workflow builds from its own binaries; and a systemd unit and short README for the server archive.
+**Goal:** `tradecraft-server` runs well as a self-hosted service. A server started with `-host-pairing` (the Docker image's default) prints a one-time **host code** at start; the browser that types it on `/pair` is paired as the host and may do what only the host may (keys, custom indicators, pairing others, stopping the server), so the host's own browser behind Docker's bridge network needs no address to be trusted. The release builds the image from its own Linux server archives and pushes it when a release is published; the server archives gain a systemd unit and a short README.
 
-**Architecture:** `internal/server` learns "host peers": addresses whose connections count as the host's own, still only with a loopback `Host`, HTTP/1.1 or later and no proxy header. `ServeHTTP` marks such a request in its context, and `fromHost` reads the mark, so `hostOnly`, `gate` and `/pair` need no change. `cmd/tradecraft` takes `-host-peer` and `TC_HOST_PEER`; `gateway` reads the container's default route from `/proc/net/route`. The image copies a prebuilt binary; there is no compiler in the Dockerfile.
+**Architecture:** `internal/server`'s `Pairing` keeps a second code, the host code, beside the ordinary one: it is made at start when `Config.HostPairing` is on and on request from the host, lasts 15 minutes, pairs one browser, and marks that browser `Host: true` in `pairing.json`. `ServeHTTP` puts a "from the host" mark in the request's context for such a browser's requests, and `fromHost` reads the mark as well as the loopback rule, so `hostOnly`, `gate`, `/pair`, `/api/pairing*` and `/api/shutdown` need no change. No address, gateway or CIDR is ever trusted. `cmd/tradecraft` takes `-host-pairing` (`TC_HOST_PAIRING=1`) and reads `-host-name` from `TC_HOST_NAME` as well. The Dockerfile copies a prebuilt binary; there is no compiler in it.
 
-**Tech Stack:** Go 1.27.1, `net/netip`, Docker Buildx, `gcr.io/distroless/static-debian12:nonroot` (pinned by digest), GitHub Actions' `ubuntu-24.04` runner with Docker Engine, Docker Desktop on the reference Mac for the hand check.
+**Tech Stack:** Go 1.27.1, Docker Buildx, `gcr.io/distroless/static-debian12:nonroot` (pinned by digest), GitHub Actions' `ubuntu-24.04` runner with Docker Engine, Docker Desktop on the reference Mac for the hand check, `gh attestation`.
 
-**Spec:** data design ("A server on another machine": pairing, keys only from the host, host names; "Keys … Headless installs": `tradecraft keys`, `TC_KEY_*`); desktop design ("Desktop and headless binaries": `tradecraft-server` for servers, a Raspberry Pi or Docker); the README on `web/stage-1c` ("In Docker with a bridge network, connections come from the bridge, so the host's browser pairs like any other"); overview decisions 10 to 12.
+**Spec:** data design ("A server on another machine": pairing, keys only from the host, host names; "Keys … Headless installs": `tradecraft keys`, `TC_KEY_*`); desktop design ("Desktop and headless binaries": `tradecraft-server` for servers, a Raspberry Pi or Docker); the README on `web/stage-1c` ("In Docker with a bridge network, connections come from the bridge, so the host's browser pairs like any other"); the owner's ruling of 2026-12-09 (a one-time host pairing code; no address passes as the host); overview decisions 10 to 12.
 
 ## Global Constraints
 
 The overview's apply. For this PR:
 
-- Branch `app/stage-5-3-docker`, cut from `main`.
-- **Nothing changes without the flag.** With no host peer set, every request is judged exactly as on `main`.
-- **The flag never trusts a header.** A host peer is judged by its TCP peer address only; `X-Forwarded-For` and the rest still make a request "not from the host".
-- **The server says it is on:** whenever a host peer is set, the startup text names the addresses and the rule that goes with them.
+- Branch `app/stage-5-3-docker`, cut from `main` once stage 1c (#19), stage 4's PR 2 (`tradecraft keys`, `data/secrets.json`, `TC_KEY_*`) and this stage's PR 7 have merged.
+- **Nothing changes without the flag.** With `-host-pairing` off, every request is judged exactly as on `main`; the ordinary code never makes a host.
+- **No address passes as the host** except loopback, as today. The host code is the only other way, and only a browser that typed it holds a host cookie.
+- **The host code is shown only where the host's owner sees it:** the server's own terminal or log (`docker compose logs`), the host's `/pair` page, and `tradecraft-server pairing host-code` run on the host (inside the container: `docker exec`). It is never sent to a page that isn't already the host's.
+- Files this PR shares with stage 4 and stage 1c: `internal/server/server.go`, `internal/server/pairing.go`, `cmd/tradecraft/main.go`; each change here is a few lines at a named place, merged by the controller if another lands first.
 
 ## Review Focus
 
-- **The flag with the port published on every interface under Docker Desktop**, where other machines' connections also arrive from the gateway. Expected: a browser on another machine sends its own `Host` (the Mac's address), so it isn't the host; a crafted `Host: localhost` from another machine would be, which is why the compose file publishes on `127.0.0.1` and the warning says so. Task R14 `TestAHostPeerNeedsALoopbackName`, `TestTheHostPeerWarningIsPrinted`.
-- **A reverse proxy in another container** reaching TradeCraft from the gateway or the bridge. Expected: its proxy headers make it "not the host". Task R14 `TestAHostPeerWithAProxyHeaderIsNotTheHost`.
-- **`gateway` outside a Linux container** (a Mac running the archive with `TC_HOST_PEER=gateway` left over). Expected: the server refuses to start and says why, rather than trusting nothing or everything. Task R14 `TestGatewayWithoutProcNetRouteIsAnError`.
-- **Keys in a container,** where no Secret Service runs. Expected: stage 4's key store falls back to `data/secrets.json` (0600) in the volume; `docker exec` with `tradecraft-server keys set` works; `TC_KEY_*` variables win. Task R15 Step 5.
+- **Another machine or container that reaches the port** (the port published on every interface, another container through `host.docker.internal`, a forged `Host: localhost`). Expected: it gets the pairing page like any other browser, since nothing about its address or headers makes it the host. Task R14 `TestNoAddressIsTheHost`, R15 `smoke.sh` (a second container).
+- **A wrong host code typed repeatedly.** Expected: the ordinary code's limits apply to both codes together (5 wrong from one address, 20 from all, then a pause), and a pause stops both. Task R14 `TestWrongHostCodesCountWithTheOthers`.
+- **Revoking a host browser,** and a restart. Expected: revoking ends its host rights at once; after a restart it stays a host browser (its hash is in `pairing.json`), and a new host code is printed only when `-host-pairing` is on and no host browser has been seen within the last 90 days. Task R14 `TestRevokingAHostBrowserEndsItsRights`, `TestAHostBrowserSurvivesARestart`, `TestTheHostCodeIsPrintedWhenNeeded`.
+- **The network variant:** browsers on other machines reach the container by the Docker host's name or address. Expected: with `TC_HOST_NAME` set to that name, they get the pairing page (not a 403), pair with the ordinary code, and can't enter keys. Task R14 `TestHostNameFromTheEnvironment`, R15 Step 5.
+- **Keys in a container,** where no Secret Service runs. Expected: stage 4's key store falls back to `data/secrets.json` (0600) in the volume; the host browser enters keys in Settings › Data; `docker exec … tradecraft-server keys set` works; `TC_KEY_*` variables win. Task R15 Step 5.
 
 ---
 
-### Task R14: Host peers
+### Task R14: The host pairing code
 
 **Files:**
-- Create: `internal/server/hostpeer.go`, `hostpeer_test.go`, `internal/server/testdata/proc-net-route`
-- Modify: `internal/server/pairing.go` (`fromHost` reads the context mark), `internal/server/server.go` (`Config.HostPeers`; `ServeHTTP` sets the mark), `cmd/tradecraft/main.go` (`-host-peer`, `TC_HOST_PEER`, the startup line), `cmd/tradecraft/main_test.go`, `docs/api.md` (one paragraph under pairing)
+- Create: `internal/server/hostcode_test.go`
+- Modify: `internal/server/pairing.go` (the host code beside the code; `pairedBrowser.Host`; `try` accepts either; `fromHost` reads the context mark), `pairing_page.go` (the host's `/pair` page shows the host code when it is on; the browser list marks host browsers), `internal/server/server.go` (`Config.HostPairing`; `ServeHTTP` sets the mark for a host browser), `routesPairing` (`POST /api/pairing/host-code`, host only, makes a fresh host code), `cmd/tradecraft/main.go` (`-host-pairing`, `TC_HOST_PAIRING`, `TC_HOST_NAME`; the startup lines), `cmd/tradecraft/main_test.go`, the `pairing` command stage 4's PR 2 routes from `cmd/tradecraft` to `internal/cli` (`pairing host-code`), `docs/api.md`
 
 **Interfaces:**
 - Produces:
 
 ```go
-// Config.HostPeers: connections from these addresses, to a loopback Host, over HTTP/1.1 or later, with
-// no proxy header, count as the host's own.
-HostPeers []netip.Prefix
-
-// ParseHostPeers reads a comma-separated list of IPs, CIDRs and the word "gateway", which is the
-// default route's gateway read from route (the contents of /proc/net/route). An empty spec is nil.
-func ParseHostPeers(spec string, route io.Reader) ([]netip.Prefix, error)
-func GatewayFromProcNetRoute(r io.Reader) (netip.Addr, error)
+// Config
+HostPairing bool // print a host code at start; a browser that types it is paired as the host
+// Pairing
+func (p *Pairing) HostCode() (string, time.Time) // makes one when there is none or it has expired
+// Browser gains: Host bool `json:"host,omitempty"`
+// POST /api/pairing/host-code (host only) → {"code": "ABCD-EFGH", "until": "…"}
 ```
 
-The startup text, after `Data:`:
+The startup text, after `Data:`, when `-host-pairing` is on and no host browser has been seen within 90 days:
 
 ```
-  Host:  connections from 172.17.0.1 to localhost count as this computer's own (-host-peer).
-         Publish the port on 127.0.0.1 only, or another machine could do the same.
+  Host:  open http://localhost:3777/pair on this computer and type ABCD-EFGH  (until 14:05)
+         It pairs that browser as this computer's own: keys, indicators, pairing others.
 ```
 
-- [ ] **Step 1: Write the failing tests:** `TestNoHostPeerByDefault` (a request from 172.17.0.1 with `Host: localhost:3777` is sent to pairing); `TestAHostPeerIsTheHost` (the same with `HostPeers: 172.17.0.1/32`: the API answers, `hostOnly` routes accept, `/pair` shows the host's page with the code); `TestAHostPeerNeedsALoopbackName` (`Host: 192.168.1.5:3777` from the peer: pairing); `TestAHostPeerWithAProxyHeaderIsNotTheHost` (`X-Forwarded-For`, `Forwarded`, `Via`); `TestHTTP10FromAHostPeerIsNotTheHost`; `TestACIDRPeer` (172.17.0.0/16 matches 172.17.5.4); `TestParseHostPeers` (`"172.17.0.1"`, `"172.17.0.0/16, gateway"`, `""`, `"nope"` → error naming it); `TestGatewayFromProcNetRoute` (the testdata file, whose default route's gateway `010011AC` is 172.17.0.1); `TestGatewayWithoutProcNetRouteIsAnError`; in `cmd/tradecraft`, `TestTheHostPeerWarningIsPrinted` and `TestHostPeerFromTheEnvironment`.
-- [ ] **Step 2: Run** `go test ./internal/server/ ./cmd/tradecraft/ -run 'HostPeer|ACIDRPeer|ParseHostPeers|GatewayFrom|GatewayWithout|HTTP10From'`. Expected: FAIL.
-- [ ] **Step 3: Implement.** `gateway` opens `/proc/net/route` only when the spec names it.
-- [ ] **Step 4: Run** `go test ./internal/server/... ./cmd/tradecraft/...`. Expected: PASS.
-- [ ] **Step 5: Commit** `git commit -m "Server: -host-peer, so the host's browser behind Docker's bridge counts as the host's"`
+- [ ] **Step 1: Write the failing tests:** `TestNoHostCodeWithoutTheFlag`; `TestHostCodePairsAsTheHost` (a request from 172.17.0.1 with `Host: localhost:3777` types the host code: its cookie then passes `hostOnly`, `GET /api/pairing`, a key `PUT` of stage 4's `/api/sources`); `TestTheOrdinaryCodeIsNotTheHost`; `TestTheHostCodeIsOneTime`; `TestTheHostCodeExpires` (15 minutes); `TestNoAddressIsTheHost` (from 172.17.0.1, any CIDR, with `Host: localhost` and no cookie: the pairing page; there is no address flag); `TestWrongHostCodesCountWithTheOthers`; `TestRevokingAHostBrowserEndsItsRights`; `TestAHostBrowserSurvivesARestart`; `TestTheHostCodeIsPrintedWhenNeeded`; `TestAFreshHostCodeOnlyFromTheHost` (`POST /api/pairing/host-code` from a paired non-host browser: 403); `TestHostNameFromTheEnvironment` (`TC_HOST_NAME=pi.local`: a request with `Host: pi.local:3777` from another address gets the pairing page, not 403).
+- [ ] **Step 2: Run** `go test ./internal/server/ ./cmd/tradecraft/ -run 'HostCode|OrdinaryCode|NoAddressIsTheHost|WrongHostCodes|HostBrowser|FreshHostCode|HostNameFrom'`. Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** `go test ./internal/server/... ./cmd/tradecraft/... ./internal/cli/...`. Expected: PASS.
+- [ ] **Step 5: Commit** `git commit -m "Server: a one-time host pairing code, so the host's browser behind Docker counts as the host's"`
 
 ---
 
-### Task R15: The image, `compose.yaml` and the server archive's extras
+### Task R15: The image, `compose.yaml`, the server archive's extras, and the release jobs
 
 **Files:**
-- Create: `build/release/docker/Dockerfile`, `build/release/docker/compose.yaml`, `build/release/docker/home/.keep`, `build/release/docker/smoke.sh`, `build/release/server/tradecraft-server.service`, `build/release/server/README.txt`
-- Modify: `.github/workflows/desktop.yml` (a `docker` job: build a linux/amd64 `tradecraft-server` with the page, build the image, run `smoke.sh`)
+- Create: `build/release/docker/Dockerfile`, `build/release/docker/compose.yaml`, `build/release/docker/compose.network.yaml`, `build/release/docker/home/.keep`, `build/release/docker/smoke.sh`, `build/release/server/tradecraft-server.service`, `build/release/server/README.txt`
+- Modify: `build/release/server/package.sh` (adds `README.txt`, and on Linux the unit), `.github/workflows/release.yml` (a `docker` job), `.github/workflows/publish.yml` (an `image` job), `.github/workflows/desktop.yml` (a `docker` job on pull requests that touch `build/release/docker/` or `internal/server/`)
 
-The Dockerfile copies `dist/server/linux-${TARGETARCH}${TARGETVARIANT}/tradecraft-server` (the release job's staging folders `linux-amd64`, `linux-arm64`, `linux-armv7`) to `/usr/local/bin/`, the licence files and the notices to `/usr/share/doc/tradecraft/`, `home/` to `/tradecraft` owned by 65532; sets `TRADECRAFT_ROOT=/tradecraft`, `HOST=0.0.0.0`, `PORT=3777`, `VOLUME /tradecraft`, `EXPOSE 3777`, `USER nonroot`, `ENTRYPOINT ["/usr/local/bin/tradecraft-server"]`; labels `org.opencontainers.image.source`, `.licenses` (`MIT OR Apache-2.0`), `.version`. No `TC_HOST_PEER` in the image.
+The Dockerfile copies `dist/server/linux-${TARGETARCH}${TARGETVARIANT}/tradecraft-server` (staging folders `linux-amd64`, `linux-arm64`, `linux-armv7`; the armv7 binary built with `GOARM=7`) to `/usr/local/bin/`, the licence files and notices to `/usr/share/doc/tradecraft/`, and `home/` to `/tradecraft` owned by 65532; sets `TRADECRAFT_ROOT=/tradecraft`, `HOST=0.0.0.0`, `PORT=3777`, `TC_HOST_PAIRING=1`, `VOLUME /tradecraft`, `EXPOSE 3777`, `USER nonroot`, `ENTRYPOINT ["/usr/local/bin/tradecraft-server"]`; labels `org.opencontainers.image.source`, `.licenses` (`MIT OR Apache-2.0`), `.version`.
 
 `compose.yaml`:
 
@@ -78,9 +78,7 @@ services:
   tradecraft:
     image: ghcr.io/srivathsanvenkateswaran/tradecraft-server:latest
     ports:
-      - "127.0.0.1:3777:3777"  # this computer only; TC_HOST_PEER below depends on it
-    environment:
-      TC_HOST_PEER: gateway    # your browser on this computer counts as the host: no pairing, keys allowed
+      - "127.0.0.1:3777:3777"  # this computer only; compose.network.yaml opens it to your network
     volumes:
       - tradecraft:/tradecraft
     restart: unless-stopped
@@ -88,14 +86,18 @@ volumes:
   tradecraft:
 ```
 
-`tradecraft-server.service`: `User=tradecraft`, `StateDirectory=tradecraft` (systemd creates `/var/lib/tradecraft` for that user), `Environment=TRADECRAFT_ROOT=/var/lib/tradecraft`, `ExecStart=/usr/local/bin/tradecraft-server -host 0.0.0.0`, `Restart=on-failure`, `NoNewPrivileges=yes`, `ProtectSystem=strict`, `ProtectHome=yes`, `WantedBy=multi-user.target`. `README.txt`: what the archive holds, how to start it, the address, pairing, keys with `tradecraft-server keys set`, the systemd unit's three commands, and the landing page's address.
+`compose.network.yaml` is the same with `"3777:3777"` and `environment: TC_HOST_NAME: "<this computer's name or address on your network>"`, with a comment that every browser pairs with the ordinary code from `docker compose logs`, and only the one that typed the host code may enter keys.
 
-- [ ] **Step 1: Write the failing smoke test** `smoke.sh`: with the image built as `tradecraft-server:smoke`, `docker compose -f compose.yaml up -d` (image overridden by `TC_IMAGE`), wait for `curl -sf http://127.0.0.1:3777/api/health`; expect 200 (the host peer works on Docker Engine); then without `TC_HOST_PEER` expect `/api/health` to answer with the pairing refusal; `docker compose logs` shows the `Host:` warning in the first run and a `Pair:` code in the second; `docker compose down -v`.
+`tradecraft-server.service`: `User=tradecraft`, `StateDirectory=tradecraft`, `Environment=TRADECRAFT_ROOT=/var/lib/tradecraft`, `ExecStart=/usr/local/bin/tradecraft-server -host 0.0.0.0 -host-pairing`, `Restart=on-failure`, `NoNewPrivileges=yes`, `ProtectSystem=strict`, `ProtectHome=yes`, `WantedBy=multi-user.target`. `README.txt`: what the archive holds; how to start it; the address; pairing and the host code; keys with `tradecraft-server keys set`; the unit's commands, starting with the user it needs: `sudo useradd --system --home-dir /var/lib/tradecraft --shell /usr/sbin/nologin tradecraft`, then `sudo install -m 755 tradecraft-server /usr/local/bin/`, `sudo cp tradecraft-server.service /etc/systemd/system/`, `sudo systemctl enable --now tradecraft-server`, and `sudo journalctl -u tradecraft-server` for the codes; the landing page's address.
+
+Release jobs: `release.yml`'s `docker` job (needs `server`) builds the three platforms with Buildx and, separately, a `linux/amd64` image with `--load` for `smoke.sh` (a multi-platform image can't be loaded without the containerd store); it never pushes. `publish.yml`'s `image` job, on `release: published`: downloads the three Linux server archives, checks them with `gh attestation verify --repo srivathsanvenkateswaran/TradeCraft` and against `SHA256SUMS.txt`, unpacks them into the Dockerfile's staging layout, pushes `ghcr.io/srivathsanvenkateswaran/tradecraft-server:<version>` (and `latest` for a release that isn't a pre-release), and attests the image with `actions/attest-build-provenance` and `push-to-registry: true`; `packages: write`, `id-token: write` and `attestations: write` in that job only.
+
+- [ ] **Step 1: Write the failing smoke test** `smoke.sh <image>`: `docker compose -f compose.yaml up -d` (image from `TC_IMAGE`); wait for the `Host:` line in `docker compose logs` and read the host code from it; `curl -s http://127.0.0.1:3777/api/health` from the runner: the pairing refusal (no address is the host); post the host code to `/pair` with `Origin` set, keep the cookie, and `curl` `/api/health` with it: 200, and `GET /api/pairing` with it: 200; from a second container on the default network, `curl -H 'Host: localhost:3777' http://host.docker.internal:3777/api/pairing` (Docker Desktop) or the bridge gateway's address (Docker Engine): the pairing refusal; `docker compose down -v`.
 - [ ] **Step 2: Run** `build/release/docker/smoke.sh` on the Mac with Docker Desktop and no Dockerfile yet. Expected: FAIL.
-- [ ] **Step 3: Implement** the Dockerfile, compose file, unit and README, and the `docker` job.
-- [ ] **Step 4: Run** `smoke.sh` on the Mac (Docker Desktop) and push to see the `docker` job pass (Docker Engine on Linux). Expected: PASS on both. If Docker Desktop's connections arrive from an address other than the default route's gateway, record the address in the PR, and make `gateway` also cover it only if it is a documented Docker Desktop address; otherwise the README names the address to set.
-- [ ] **Step 5: Check by hand:** `docker exec -it <container> tradecraft-server keys set finnhub` stores a test key in `/tradecraft/data/secrets.json` (mode 0600, uid 65532); a second machine on the network, with the port published on every interface and `TC_HOST_PEER` removed, gets the pairing page and the code from `docker compose logs`.
-- [ ] **Step 6: Commit** `git commit -m "Docker image, compose file and systemd unit for self-hosting"`
+- [ ] **Step 3: Implement** the Dockerfile, both compose files, the unit, `README.txt`, `package.sh`'s additions and the jobs.
+- [ ] **Step 4: Run** `smoke.sh` on the Mac (Docker Desktop) and push to see the `docker` job pass (Docker Engine), and the release dry run. Expected: PASS on both; the server archives hold `README.txt` (and the unit on Linux); `check` passes.
+- [ ] **Step 5: Check by hand:** in the host browser after the host code, Settings › Data takes a test Finnhub key and `/tradecraft/data/secrets.json` is mode 0600, uid 65532; `docker exec -it <container> tradecraft-server keys list` shows it masked; with `compose.network.yaml` and `TC_HOST_NAME` set, a second machine on the network gets the pairing page, pairs with the ordinary code from the logs, and finds no key field; the systemd unit on a Raspberry Pi or a Linux VM starts after the `useradd`, and `journalctl` shows both codes.
+- [ ] **Step 6: Commit** `git commit -m "Docker image built from the release's own archives, compose files, systemd unit and the server's README"`
 
 ---
 
@@ -104,11 +106,11 @@ volumes:
 **Files:**
 - Modify: `README.md` ("Open it from another machine": the Docker sentence changes; a new section "Run it on a server or in Docker")
 
-- [ ] **Step 1: Write** the server archive's use (unpack, run `./tradecraft-server`, open `/app`; `/` is the classic version until stage 6), the systemd unit, the compose file inline with what each line does, the image's tags and platforms, the volume and where data and keys live in it, `TC_HOST_PEER` with its rule and the warning, the network variant (publish on every interface, drop `TC_HOST_PEER`, pair every browser, keys through `docker exec`), `TC_KEY_*` for keys, and the data design's advice that a home machine reaches keyless sources better than a cloud host. Replace "In Docker with a bridge network, connections come from the bridge, so the host's browser pairs like any other" with the `TC_HOST_PEER` sentence.
+- [ ] **Step 1: Write** the server archive's use (unpack, run `./tradecraft-server`, open `/app`; `/` is the classic version until stage 6); `-host-pairing` and the host code, what a host browser may do, how to get a fresh code and how to revoke one; the systemd unit with the `useradd` line first; `compose.yaml` inline with what each line does; `compose.network.yaml` and `TC_HOST_NAME`; the image's tags and platforms and how to check its attestation; the volume and where data and keys live in it; `TC_KEY_*`; the data design's advice that a home machine reaches keyless sources better than a cloud host. Replace "In Docker with a bridge network, connections come from the bridge, so the host's browser pairs like any other" with the host code's sentence.
 - [ ] **Step 2: Check** each command once on the Mac.
 - [ ] **Step 3: Commit** `git commit -m "README: running TradeCraft on a server or in Docker"`
 
 ## Self-review notes
 
-- **Checked in the code:** `fromHost` (`pairing.go:466`) requires a loopback peer, a loopback name, HTTP/1.1+ and no proxy header, and `gate`, `hostOnly` and `servePair` all call it, so a context mark read by `fromHost` covers them; `cmd/tradecraft` reads `HOST` and `PORT` through `envOr` and `envInt`.
-- Until R18 builds release binaries, the `docker` job builds its own linux/amd64 binary with `go generate ./internal/webapp` first.
+- **Checked in the code:** `fromHost` (`pairing.go:466`) requires a loopback peer, a loopback name, HTTP/1.1+ and no proxy header, and `gate`, `hostOnly`, `servePair`, `/api/shutdown` and `routesPairing` all call it, so a context mark read by `fromHost` covers them; `try` pairs one browser per code and counts wrong codes per address and in all; `hostAllowed` (`server.go:338`) accepts loopback names, `HostNames` and the machine's own addresses, so in a container another machine's `Host` needs `-host-name`; `cmd/tradecraft` reads `HOST` and `PORT` through `envOr` and `envInt` and has no subcommand until stage 4's PR 2.
+- The first version of this plan trusted the bridge gateway's address (`TC_HOST_PEER=gateway`). The review showed that on Docker Desktop other containers, and other machines when the port is published on every interface, also arrive from the gateway, and the owner ruled address trust out for the host code.

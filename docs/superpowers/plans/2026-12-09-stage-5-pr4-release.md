@@ -2,11 +2,11 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Pushing a `vX.Y.Z` tag builds the WebAssembly page once, then `tradecraft-server` and `tradecraft-cli` archives for seven platforms with the page inside, the multi-platform Docker image, `build-info.json`, `SHA256SUMS.txt` and build provenance, and creates a draft GitHub release holding exactly the expected files; a pull request that touches the release files runs the same build as a dry run.
+**Goal:** Pushing a `vX.Y.Z` tag builds the WebAssembly page once, then `tradecraft-server` and `tradecraft-cli` archives for seven platforms with the page inside, `build-info.json`, `SHA256SUMS.txt` and build provenance, and creates a draft GitHub release holding exactly the expected files; a pull request that touches the release files runs the same build as a dry run.
 
 **Architecture:** `build/release` is a small Go program that owns every rule a script could get wrong: asset names, the expected list per release, the launcher's parsing rules, the checksum file, `build-info.json`, and a `check` that compares a folder with the expected list. `.github/workflows/release.yml` calls it; per-OS packaging comes in PRs 5 to 7 as jobs of the same workflow. `publish.yml` runs when a release is published.
 
-**Tech Stack:** Go 1.27.1, GitHub Actions (`actions/checkout`, `setup-go`, `upload-artifact`, `download-artifact`, `attest-build-provenance`, `docker/setup-buildx-action`, `docker/login-action`, `docker/build-push-action`, all pinned by SHA), `gh` on the runner with `GITHUB_TOKEN`, actionlint (pinned binary) in CI.
+**Tech Stack:** Go 1.27.1, GitHub Actions (`actions/checkout`, `setup-go`, `upload-artifact`, `download-artifact`, `attest-build-provenance`, all pinned by SHA), `gh` on the runner with `GITHUB_TOKEN`, actionlint (pinned binary) in CI.
 
 **Spec:** desktop design ("Packaging": asset names, checksums, tags built by GitHub Actions); parity design ("Delivery: … the release workflow build[s] it first"); stage 1c W11; overview Global Constraints, decisions 6, 11, 12, 20, "The launcher's rules, checked".
 
@@ -14,17 +14,19 @@
 
 The overview's apply. For this PR:
 
-- Branch `app/stage-5-4-release`, cut from `main` once PR 3 has merged.
+- Branch `app/stage-5-4-release`, cut from `main` once stage 1c (#19, `internal/webapp`) and this stage's PR 1 (`internal/version`, the notices) have merged. The Docker image and the server archive's `README.txt` and systemd unit come later, in PR 3.
 - **Every name comes from `build/release`.** Scripts ask it (`go run ./build/release name …`) instead of spelling a name.
 - **A dry run never publishes:** on `pull_request` the workflow uploads artifacts and runs `check`, and creates no release, pushes no image and writes no attestation.
+- **No credentials or caches carried between jobs:** every `actions/checkout` has `persist-credentials: false` and every `actions/setup-go` has `cache: false`, so a tag build never restores a cache written by a branch.
+- **Approvals and publishing are the owner's click.** An agent may push a tag and watch the run; when a job waits for the `release` environment, or a draft waits to be published, the agent stops and says so. It never approves a deployment or publishes a release, though `gh` would let it.
 - **Tags:** only `^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$` builds; anything else fails the first step. A tag with `-rc.` makes a pre-release.
-- Permissions per job, least first: `contents: read` by default; `packages: write` only for the image push; `id-token: write` and `attestations: write` only for the attestation; `contents: write` only for creating the draft.
+- Permissions per job, least first: `contents: read` at the top of the workflow; `id-token: write` and `attestations: write` only in the `attest` job; `contents: write` only in the `draft` job; `packages: write` only in PR 3's `image` job of `publish.yml`.
 
 ## Review Focus
 
 - **The launcher reading our files** (overview Review Focus 4). Task R17 `TestAssetNamesParseAsTheLauncherDoes`, `TestServerAndCLIAreNotTheApp`, `TestNamesUseOnlyTheLaunchersCharacters`, `TestEveryAssetHasAChecksum`.
 - **A stale or missing page** in a server: the `page` job failing, or a job building before it. Expected: every server job downloads the page artifact and fails without it; `build-info.json`'s page hash equals `dist/build.json`'s in every archive's server (checked by running it with `-version` … and `GET /app/build.json`). Task R18 Step 4.
-- **A partial release** after a job fails. Expected: no release is created at all (the `release` job needs every other job). Task R18's job graph.
+- **A partial release** after a job fails. Expected: no release is created at all (the `draft` job needs every other job). Task R18's job graph.
 
 ---
 
@@ -67,7 +69,7 @@ The launcher's rules in `launcher.go`, with the source and date in a comment: `<
 
 **Files:**
 - Create: `.github/workflows/release.yml`, `.github/workflows/publish.yml`, `build/release/server/package.sh`
-- Modify: `.github/workflows/desktop.yml` (an `actionlint` job over `.github/workflows/`), `build/release/docker/smoke.sh` (takes an image name, so the release job can run it on its own image)
+- Modify: `.github/workflows/desktop.yml` (an `actionlint` and `shellcheck` job over `.github/workflows/` and `build/release/`)
 
 Jobs of `release.yml`:
 
@@ -75,17 +77,18 @@ Jobs of `release.yml`:
 |---|---|---|---|
 | `version` | ubuntu-24.04 | | checks the tag's form; outputs `version` (`0.0.0-pr.<run>` on `pull_request`), `prerelease`, `commit` |
 | `page` | ubuntu-24.04 | version | `go generate ./internal/webapp`; uploads `internal/webapp/dist` as `page` |
-| `server` | ubuntu-24.04, matrix of the seven platforms | page | downloads `page` into `internal/webapp/dist`; `CGO_ENABLED=0` builds `./cmd/tradecraft` as `tradecraft-server` and `./cmd/tradecraft-cli` as `tradecraft-cli` with the Global Constraints' flags; `package.sh` makes each archive (a top folder named after the asset; the binary, `LICENSE-MIT`, `LICENSE-APACHE`, `NOTICE`, `THIRD_PARTY_NOTICES.txt`; for the server `README.txt` and, on Linux, `tradecraft-server.service`); uploads `assets-server-<token>` and the bare Linux binaries as `docker-bin` |
-| `docker` | ubuntu-24.04 | server | Buildx for `linux/amd64,linux/arm64,linux/arm/v7` from `docker-bin`; loads the amd64 image and runs `smoke.sh` on it. Never pushes: the image is pushed when the release is published |
-| `release` | ubuntu-24.04 | every job | downloads `assets-*` into `out/`; `build/release info`; `check`; `sums`; on a tag: attests `out/*`, then `gh release create v<version> --draft --verify-tag --generate-notes [--prerelease] --title "TradeCraft <version>" out/*` |
+| `server` | ubuntu-24.04, matrix of the seven platforms | page | downloads `page` into `internal/webapp/dist`; `CGO_ENABLED=0` (and `GOARM=7` for `linux-armv7`) builds `./cmd/tradecraft` as `tradecraft-server` and `./cmd/tradecraft-cli` as `tradecraft-cli` with the Global Constraints' flags; `package.sh` makes each archive (a top folder named after the asset; the binary, `LICENSE-MIT`, `LICENSE-APACHE`, `NOTICE`, `THIRD_PARTY_NOTICES.txt`); uploads `assets-server-<token>` and the bare Linux binaries as `docker-bin` for PR 3 |
+| `collect` | ubuntu-24.04 | every build job | downloads `assets-*` into `out/`; `build/release info`; `check`; `sums`; uploads `out/` as `release` |
+| `attest` | ubuntu-24.04 | collect | on a tag only: `actions/attest-build-provenance` on every file in `release`; permissions `id-token: write`, `attestations: write`, `contents: read` |
+| `draft` | ubuntu-24.04 | attest | on a tag only: `gh release create v<version> --draft --verify-tag --generate-notes [--prerelease] --title "TradeCraft <version>" out/*`; permissions `contents: write` only |
 
-The macOS server and CLI zips are made here unsigned; PR 5 moves them into its macOS job so they are signed with the app. `publish.yml`, on `release: published`: downloads the release's three Linux server archives with `gh release download`, verifies them against `SHA256SUMS.txt`, unpacks them into the Dockerfile's `dist/server/linux-<arch>/` layout, and pushes `ghcr.io/srivathsanvenkateswaran/tradecraft-server:<version>` for the three platforms, plus `latest` when the release isn't a pre-release (`packages: write` in that job only); PR 8 adds the page's deployment. `concurrency: release-${{ github.ref }}`; `timeout-minutes` on every job.
+The macOS server and CLI zips are made here unsigned; PR 5 moves them into its macOS job so they are signed with the app. `publish.yml` starts here with its trigger (`release: published`) and no job but a summary; PR 3 adds the image and PR 8 the page. `concurrency: release-${{ github.ref }}`; `timeout-minutes` on every job.
 
-- [ ] **Step 1: Write the failing check:** push the branch with `release.yml`'s `pull_request` trigger and only the `version` job and a `release` job that runs `check -families server,cli` on an empty `out/`. Expected: FAIL, naming the 14 missing archives.
+- [ ] **Step 1: Write the failing check:** push the branch with `release.yml`'s `pull_request` trigger and only the `version` job and a `collect` job that runs `check -families server,cli` on an empty `out/`. Expected: FAIL, naming the 14 missing archives.
 - [ ] **Step 2: Implement** the jobs and `package.sh`.
-- [ ] **Step 3: Run** the dry run on the pull request. Expected: every job green; the `release` job's `check` passes; the artifacts hold 14 archives, `SHA256SUMS.txt` and `build-info.json`; `actionlint` passes.
-- [ ] **Step 4: Check** a downloaded archive on the Mac: `tradecraft-server -version` prints the dry-run version and commit; run it with `-port 0`, then `curl` its `/app/build.json`: the `sha256` equals `build-info.json`'s `PageSHA256`; `/` serves the classic page; `sha256sum -c SHA256SUMS.txt` passes in the artifact folder.
-- [ ] **Step 5: Commit** `git commit -m "Release workflow: the page first, server and CLI archives for seven platforms, the image, checksums, a draft release"`
+- [ ] **Step 3: Run** the dry run on the pull request. Expected: every job green; the `collect` job's `check` passes; the artifacts hold 14 archives, `SHA256SUMS.txt` and `build-info.json`; `actionlint` passes.
+- [ ] **Step 4: Check** a downloaded archive on the Mac: `tradecraft-server -version` (R5) prints the dry-run version and commit; run it with `-port 0`, then `curl` its `/app/build.json`: the `sha256` equals `build-info.json`'s `PageSHA256`; `/` serves the classic page; `sha256sum -c SHA256SUMS.txt` passes in the artifact folder.
+- [ ] **Step 5: Commit** `git commit -m "Release workflow: the page first, server and CLI archives for seven platforms, checksums, provenance, a draft release"`
 
 ---
 
@@ -95,7 +98,7 @@ The macOS server and CLI zips are made here unsigned; PR 5 moves them into its m
 - Create: `docs/releasing.md`
 - Modify: `README.md` (a "Download" section at the top of "Run it", with the server and CLI archives for now; "Verify a download")
 
-- [ ] **Step 1: Write** `docs/releasing.md`: how to cut a release (a pull request that sets nothing, since the version comes from the tag; `git tag -s` is not required; `git tag v0.1.0 && git push origin v0.1.0`), what the workflow makes, how to look over the draft (`check`'s output, the install checks in `docs/superpowers/checks/stage-5.md`), who publishes it, what `publish.yml` does, the `release` environment and the secrets PRs 5 and 6 read (names only), how to cut a release candidate, and how to withdraw a bad release (mark it a pre-release or delete it; the image's `latest` moved back with `imagetools create`). The README: the download table so far, `sha256sum -c SHA256SUMS.txt --ignore-missing`, `gh attestation verify <file> --repo srivathsanvenkateswaran/TradeCraft`.
+- [ ] **Step 1: Write** `docs/releasing.md`: how to cut a release (a pull request that sets nothing, since the version comes from the tag; `git tag -s` is not required; `git tag v0.1.0 && git push origin v0.1.0`), what the workflow makes, how to look over the draft (`check`'s output, the install checks in `docs/superpowers/checks/stage-5.md`), who publishes it, what `publish.yml` does, the `release` environment (its deployment rule limited to `v*` tags, the owner as required reviewer, the tag ruleset; overview owner's list 4) and the secrets PRs 5 and 6 read (names only), that approving the environment and publishing are the owner's own clicks, how to cut a release candidate, and how to withdraw a bad release (mark it a pre-release or delete it; the image's `latest` moved back with `imagetools create`). The README: the download table so far, `sha256sum -c SHA256SUMS.txt --ignore-missing`, `gh attestation verify <file> --repo srivathsanvenkateswaran/TradeCraft`.
 - [ ] **Step 2: Check** both commands on the dry run's artifacts (the attestation command after the first tag; until then, say so in the PR).
 - [ ] **Step 3: Commit** `git commit -m "Releasing: how to cut, check and publish a release; README: download and verify"`
 
