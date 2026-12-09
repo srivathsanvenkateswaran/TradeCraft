@@ -548,3 +548,66 @@ func TestTheSwitchIsKept(t *testing.T) {
 		t.Error("after a restart the switch is off")
 	}
 }
+
+// paneUIDs is the uids of the state's first pane's indicators, in order.
+func (ts *testShell) paneUIDs() []string {
+	var uids []string
+	ts.store.View(func(st *state.State) {
+		if len(st.Panes) > 0 {
+			for _, in := range st.Panes[0].Indicators {
+				if in.UID != nil {
+					uids = append(uids, *in.UID)
+				}
+			}
+		}
+	})
+	return uids
+}
+
+// Undo after Remove brings back the indicators it took, and keeps one added since; redo takes only those
+// again. An undo after another symbol is on screen says nothing of a symbol, as the indicators are the pane's.
+func TestUndoingRemoveKeepsLaterIndicators(t *testing.T) {
+	ts, _ := rsiShell(t, &memPrefs{})
+	ts.pickRow(t, "remove", "Remove 1 indicator")
+	if got := ts.paneUIDs(); len(got) != 0 {
+		t.Fatalf("after Remove the pane has %v", got)
+	}
+	ema := ts.addIndicator("ema")
+	ts.w.Frame()
+	ts.undoKey()
+	if got := ts.paneUIDs(); !slices.Equal(got, []string{"r1", ema}) {
+		t.Errorf("after ⌘Z the pane has %v, want r1 and the EMA added since", got)
+	}
+	ts.redoKey()
+	if got := ts.paneUIDs(); !slices.Equal(got, []string{ema}) {
+		t.Errorf("after ⌘Y the pane has %v, want the EMA alone", got)
+	}
+	ts.setSymbol("BINANCE:ETHUSDT")
+	ts.w.Frame()
+	ts.undoKey()
+	if got := ts.paneUIDs(); !slices.Equal(got, []string{"r1", ema}) {
+		t.Errorf("after ⌘Z on ETHUSDT the pane has %v", got)
+	}
+	for _, x := range ts.w.Texts() {
+		if strings.HasPrefix(x.Text, "Undid") {
+			t.Errorf("an undo of the pane's indicators says %q", x.Text)
+		}
+	}
+}
+
+// An entry whose indicators are all back already, as the other window put them back, changes nothing and is
+// dropped: the undo goes to the entry before it.
+func TestAStaleIndicatorsEntryIsDropped(t *testing.T) {
+	ts, _ := rsiShell(t, &memPrefs{})
+	ts.removeDrawing("A")
+	ts.pickRow(t, "remove", "Remove 1 indicator")
+	patch(t, ts, "panes", `[{"symbol":"BINANCE:BTCUSDT","tf":"1h","indicators":[{"uid":"r1","id":"rsi","params":{}}]}]`)
+	ts.w.Frame()
+	ts.undoKey()
+	if got := drawingIDs(ts.savedDrawings("BINANCE:BTCUSDT")); !slices.Contains(got, "A") {
+		t.Errorf("⌘Z didn't go on to the removal of A: %v", got)
+	}
+	if got := ts.paneUIDs(); !slices.Equal(got, []string{"r1"}) {
+		t.Errorf("the pane has %v", got)
+	}
+}

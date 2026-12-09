@@ -1,6 +1,9 @@
 package shell
 
 import (
+	"bytes"
+	"slices"
+
 	"gioui.org/io/key"
 
 	"tradecraft/internal/desktop/drawings"
@@ -20,9 +23,43 @@ type undoEntry struct {
 	Changes  []drawings.Change // nil for a view entry
 	View     *viewChange       // Task D43 and D67 fill it
 	Interval *intervalChange   // a change of interval: the window's, not a symbol's
-	// Indicators is the pane's indicators before and after, for an entry of Remove's that took them
-	// (Task D25): undo writes the first back and redo the second, in the update of the drawings.
-	Indicators *[2][]state.Indicator
+	// Indicators is what an entry of Remove's took from the pane (Task D25), which undo puts back and redo
+	// takes again, in the update of the drawings.
+	Indicators *removedIndicators
+}
+
+// removedIndicators is the indicators that Remove took from the pane, each with its place in the list then.
+// Undo and redo go by their uids, so an indicator added or changed since stays as it is.
+type removedIndicators struct {
+	Inds []state.Indicator
+	At   []int
+}
+
+// sameIndicator is whether a and b are the same entry of the pane: the same uid, or both without one and
+// alike.
+func sameIndicator(a, b state.Indicator) bool {
+	if a.UID != nil || b.UID != nil {
+		return a.UID != nil && b.UID != nil && *a.UID == *b.UID
+	}
+	return a.ID != nil && b.ID != nil && *a.ID == *b.ID && bytes.Equal(a.Params, b.Params)
+}
+
+// apply puts r's indicators back into inds, back, each where it was or at the end, unless the pane has it;
+// or takes them out of inds again. It returns the list and how many it put or took.
+func (r *removedIndicators) apply(inds []state.Indicator, back bool) ([]state.Indicator, int) {
+	n := 0
+	for i, in := range r.Inds {
+		k := slices.IndexFunc(inds, func(x state.Indicator) bool { return sameIndicator(x, in) })
+		switch {
+		case back && k < 0:
+			inds = slices.Insert(inds, min(r.At[i], len(inds)), cloneIndicators([]state.Indicator{in})...)
+			n++
+		case !back && k >= 0:
+			inds = slices.Delete(inds, k, k+1)
+			n++
+		}
+	}
+	return inds, n
 }
 
 // intervalChange is a change of the chart's interval, an undo step on TradingView ("change resolution",
@@ -75,7 +112,7 @@ func (s *Shell) step(back bool) bool {
 			return true
 		}
 		if s.applyEntry(e, back) {
-			if e.Symbol != s.shown.Symbol {
+			if e.Symbol != "" && e.Symbol != s.shown.Symbol { // the pane's indicators alone have no symbol
 				verb := "Redid"
 				if back {
 					verb = "Undid"
@@ -93,14 +130,14 @@ func (s *Shell) step(back bool) bool {
 func (s *Shell) applyEntry(e undoEntry, back bool) bool {
 	done := 0
 	s.update(func(st *state.State) {
-		if e.Indicators != nil {
-			if p := activePane(st); p >= 0 {
-				inds := e.Indicators[1]
-				if back {
-					inds = e.Indicators[0]
+		if p := activePane(st); e.Indicators != nil && p >= 0 {
+			inds, n := e.Indicators.apply(cloneIndicators(st.Panes[p].Indicators), back)
+			if n > 0 {
+				if inds == nil {
+					inds = []state.Indicator{}
 				}
-				st.Panes[p].Indicators = cloneIndicators(inds)
-				done++
+				st.Panes[p].Indicators = inds
+				done += n
 			}
 		}
 		list, _ := drawingsOf(st, e.Symbol)

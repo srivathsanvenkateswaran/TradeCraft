@@ -310,7 +310,7 @@ func (s *Shell) removeLocked() (on bool) {
 func (s *Shell) removeAll(drawingsToo, indicatorsToo bool) {
 	sym, removeLocked := s.shown.Symbol, s.removeLocked()
 	var changes []drawings.Change
-	var inds *[2][]state.Indicator
+	var inds *removedIndicators
 	s.update(func(st *state.State) {
 		if drawingsToo {
 			list, _ := drawingsOf(st, sym)
@@ -323,7 +323,10 @@ func (s *Shell) removeAll(drawingsToo, indicatorsToo bool) {
 			}
 		}
 		if p := activePane(st); indicatorsToo && p >= 0 && len(st.Panes[p].Indicators) > 0 {
-			inds = &[2][]state.Indicator{cloneIndicators(st.Panes[p].Indicators), {}}
+			inds = &removedIndicators{Inds: cloneIndicators(st.Panes[p].Indicators)}
+			for i := range inds.Inds {
+				inds.At = append(inds.At, i)
+			}
 			st.Panes[p].Indicators = []state.Indicator{}
 		}
 	})
@@ -338,7 +341,11 @@ func (s *Shell) removeAll(drawingsToo, indicatorsToo bool) {
 		label = "remove all drawings and indicators"
 	}
 	// The selection goes with its drawing when the sync shows the list (showDrawings).
-	s.pushUndo(undoEntry{Label: label, Symbol: sym, Changes: changes, Indicators: inds})
+	e := undoEntry{Label: label, Symbol: sym, Changes: changes, Indicators: inds}
+	if len(changes) == 0 {
+		e.Symbol = "" // the pane's indicators belong to no symbol
+	}
+	s.pushUndo(e)
 }
 
 // counted is "1 drawing", "3 drawings", "0 drawings": the singular for 1, as measured (24.4).
