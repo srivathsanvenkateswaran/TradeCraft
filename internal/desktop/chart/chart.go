@@ -188,6 +188,8 @@ type Chart struct {
 
 	dashImages map[dashKey]paint.ImageOp // see fillDashes
 
+	draw drawLayer // the drawings (space.go)
+
 	// The indicator panes' buffers, which frames share (see compute).
 	paneBuf  []paneFrame
 	paneNums []int

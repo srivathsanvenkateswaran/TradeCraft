@@ -282,7 +282,7 @@ func TestGolden(t *testing.T) {
 		cases = goldenCases(types...)
 	}
 	goldentest.Require(t)
-	ways := drawings // both have to match the same image
+	ways := rectWays // both have to match the same image
 	if !goldentest.Comparing() {
 		ways = ways[:1] // what is written is drawn as the app draws it
 	}
