@@ -53,6 +53,12 @@ type olderWait struct {
 // asked again (olderBackoff), and one whose source ran out isn't asked for bars before the end of the page
 // that said so, as everything there was came in that page and the ones before it. An ask it refuses does
 // nothing: no request, no page, no wake.
+//
+// What it remembers is only true of the chart it was learned for. Its holder calls stop when that chart is
+// loaded again or changes symbol or interval: replay (PR 7) when a replay starts, ends or its chart reloads,
+// and compare (PR 8) when a compare symbol is removed or the chart under it reloads. A CSV imported again
+// with older rows, a key added or removed in data/feeds.json, or a source's quiet spell taken for its start
+// is then asked about afresh.
 type olderBars struct {
 	load loader.Loader[olderPage]
 	now  func() time.Time
