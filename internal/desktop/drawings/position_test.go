@@ -455,8 +455,8 @@ func logBTC() Linear {
 }
 
 // On a 3,000 to 100,000 log chart a fifth of the range is 19,400, more than a low entry: a long's stop and a
-// short's target stay a price step above 0 (P), where a log scale can draw them, and a level set below 0 in
-// the dialog does too.
+// short's target stay a price step above 0 (P), where a log scale has a sensible place for them, and a level
+// set below 0 in the dialog does too. A linear scale has no such rule (TestALinearBoxCanGoBelowZero).
 func TestPositionsStayAboveZero(t *testing.T) {
 	sp := logBTC()
 	at := Point{30 * day, 4000}
@@ -524,5 +524,37 @@ func TestTheTraceStartsWherePriceReachedTheEntry(t *testing.T) {
 	}
 	if sc := sceneOf(d, sp, look); len(sc.Fills) != 2 || len(sc.Lines) != 3 {
 		t.Errorf("never reached: %d fills and %d lines", len(sc.Fills), len(sc.Lines))
+	}
+}
+
+// On a linear scale the default box stays 1:1 below 0: a stock that rose from 1 to 50 in view, a long at 5,
+// has its stop at 5 − 9.8 = −4.8, as a linear scale draws it; a short's target likewise. A stop set below 0
+// in the dialog stays there.
+func TestALinearBoxCanGoBelowZero(t *testing.T) {
+	bars := viewBars(50, func(i int, b *series.Candle) {
+		p := 1 + 49*float64(i)/49
+		b.Open, b.High, b.Low, b.Close = p, p, p, p
+	})
+	sp := Linear{Bars: bars, StepS: day, Spacing: 10, Right: 495, Top: 60, PerDp: 0.1, W: 500, H: 700, Min: 0.01}
+	if sp.LogScale() {
+		t.Fatal("a linear space says it is log")
+	}
+	at := Point{30 * day, 5}
+	if lv := DefaultPosition(sp, at, 1); !nearly(lv.Stop, -4.8) || !nearly(lv.Target, 14.8) || lv.RR != 1 {
+		t.Errorf("a long at 5: %+v", lv)
+	}
+	if lv := DefaultPosition(sp, at, -1); !nearly(lv.Target, -4.8) || lv.RR != 1 {
+		t.Errorf("a short at 5: %+v", lv)
+	}
+	d := positionOf(t, "long", at, Point{40 * day, 3}, new(7.0), nil)
+	if !SetLevelKey(&d, sp, "points.1.price", -500) || *d.Raw.Points[1].Price != -500 {
+		t.Errorf("a stop set to −500 is at %v", *d.Raw.Points[1].Price)
+	}
+	sp.Log, sp.Top, sp.PerDp = true, 60, math.Log10(60/0.9)/700
+	if !sp.LogScale() {
+		t.Fatal("a log space says it isn't")
+	}
+	if lv := DefaultPosition(sp, at, 1); lv.Stop != 0.01 {
+		t.Errorf("on a log scale, a long at 5: %+v", lv)
 	}
 }

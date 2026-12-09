@@ -168,6 +168,7 @@ func (s *chartSpace) Axis() drawings.Axis     { return s.axis }
 func (s *chartSpace) CloseOnly() bool         { return s.closeOnly }
 func (s *chartSpace) Visible() (int, int)     { return s.lo, s.hi }
 func (s *chartSpace) MinMove() float64        { return s.minMove }
+func (s *chartSpace) LogScale() bool          { return s.ps.Conv.Mode == scale.Log }
 
 // Bar is display bar i, whatever the type made of the raw bars.
 func (s *chartSpace) Bar(i int) (series.Candle, bool) {

@@ -112,15 +112,18 @@ func DefaultPosition(sp Space, at Point, dir float64) Levels {
 		}
 	}
 	lv := Levels{Dir: dir, Entry: at.Price, Stop: at.Price - dir*dist, Target: at.Price + dir*dist, Left: at.Time, Right: right}
-	lv = aboveZero(lv, step)
+	if sp.LogScale() {
+		lv = aboveZero(lv, step)
+	}
 	lv.RR = ratioOf(lv)
 	return lv
 }
 
-// aboveZero is lv with a long's stop and a short's target at least a price step above 0 while the entry is
-// above it (P), so that a log scale has a place for them: a fifth of a range that spans more than six
-// times its low puts them below 0 under a low entry. An entry less than two steps above 0 has no room for
-// both rules, and the level stays where it is, a step or more on its side of the entry.
+// aboveZero is lv with a long's stop and a short's target at least a price step above 0 (P), for a log
+// scale: a fifth of a range that spans more than six times its low puts them below 0 under a low entry,
+// where a log scale's price label reads a loss of hundreds of percent. A linear scale draws a level below 0
+// as any other, and the box stays 1:1 there. An entry less than two steps above 0 has no room for both
+// rules, and the level stays where it is, a step or more on its side of the entry.
 func aboveZero(lv Levels, step float64) Levels {
 	if !(lv.Entry >= 2*step) {
 		return lv
@@ -178,7 +181,7 @@ func writeLevels(d *Drawing, lv Levels) bool {
 
 // SetLevels writes lv to d as writeLevels does, after keeping the stop and the target each at least a price
 // step from the entry on its side (measurements 30.4: dragged past the entry, each stopped one tick from
-// it), a long's stop and a short's target above 0 while the entry is (aboveZero, (P)), and the right edge at
+// it), on a log scale a long's stop and a short's target above 0 (aboveZero, (P)), and the right edge at
 // least a bar right of the left edge (P). The direction is d's tool's. rr is the ratio of the levels written.
 // It is false, leaving d as it was, for a level or an edge that isn't finite.
 func SetLevels(d *Drawing, sp Space, lv Levels) bool {
@@ -190,7 +193,9 @@ func SetLevels(d *Drawing, sp Space, lv Levels) bool {
 	if lv.Dir*(lv.Target-lv.Entry) < step {
 		lv.Target = beyond(lv.Entry, lv.Dir*step)
 	}
-	lv = aboveZero(lv, step)
+	if sp.LogScale() {
+		lv = aboveZero(lv, step)
+	}
 	lv.Right = atLeastABarRight(sp.Axis(), lv.Left, lv.Right)
 	return writeLevels(d, lv)
 }
