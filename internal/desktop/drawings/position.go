@@ -156,3 +156,44 @@ func writeLevels(d *Drawing, lv Levels) bool {
 	d.Raw.Target, d.Raw.RR = new(lv.Target), new(ratioOf(lv))
 	return true
 }
+
+// SetLevels writes lv to d as writeLevels does, after keeping the stop and the target each at least a price
+// step from the entry on its side (measurements 30.4: dragged past the entry, each stopped one tick from
+// it) and the right edge at least a bar right of the left edge (P). The direction is d's tool's. rr is the
+// ratio of the levels written. It is false, leaving d as it was, for a level or an edge that isn't finite.
+func SetLevels(d *Drawing, sp Space, lv Levels) bool {
+	lv.Dir = LevelsOf(d).Dir
+	step := priceStep(sp)
+	if lv.Dir*(lv.Entry-lv.Stop) < step {
+		lv.Stop = lv.Entry - lv.Dir*step
+	}
+	if lv.Dir*(lv.Target-lv.Entry) < step {
+		lv.Target = lv.Entry + lv.Dir*step
+	}
+	lv.Right = atLeastABarRight(sp.Axis(), lv.Left, lv.Right)
+	return writeLevels(d, lv)
+}
+
+// atLeastABarRight is right, or the time of the bar after left's when right is on left's bar or before it.
+func atLeastABarRight(axis Axis, left, right float64) float64 {
+	l, okL := axis.Index(left)
+	r, okR := axis.Index(right)
+	if okL && okR && r < l+1 {
+		if t, ok := axis.Time(l + 1); ok {
+			return t
+		}
+	}
+	return right
+}
+
+// atLeastABarLeft is left, or the time of the bar before right's when left is on right's bar or after it.
+func atLeastABarLeft(axis Axis, left, right float64) float64 {
+	l, okL := axis.Index(left)
+	r, okR := axis.Index(right)
+	if okL && okR && l > r-1 {
+		if t, ok := axis.Time(r - 1); ok {
+			return t
+		}
+	}
+	return left
+}

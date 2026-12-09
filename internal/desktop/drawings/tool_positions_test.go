@@ -165,3 +165,186 @@ func TestPositionFixtures(t *testing.T) {
 		}
 	}
 }
+
+// The four handles (25.4), in the order target, entry, stop, width: a round one on the entry's left end and
+// square ones on the target's and the stop's left ends (ns-resize, 30.4) and on the entry's right end
+// (ew-resize). A browser position drawn backwards has its width handle on the right edge too.
+func TestPositionHandles(t *testing.T) {
+	sp := smallSpace()
+	want := []Handle{
+		{At: Pt{100, 110}, Square: true, Shape: ShapeNS},
+		{At: Pt{100, 150}, Shape: ShapeDefault},
+		{At: Pt{100, 180}, Square: true, Shape: ShapeNS},
+		{At: Pt{200, 150}, Square: true, Shape: ShapeEW},
+	}
+	d := positionOf(t, "long", small(100, 150), small(200, 180), new(190.0), nil)
+	if got := HandlesOf(&d, sp, nil); !slicesEqual(got, want) {
+		t.Errorf("a long's handles are %+v, want %+v", got, want)
+	}
+	d = positionOf(t, "long", small(200, 150), small(100, 180), new(190.0), nil)
+	if got := HandlesOf(&d, sp, nil); !slicesEqual(got, want) {
+		t.Errorf("a long drawn backwards has handles %+v, want %+v", got, want)
+	}
+	d = positionOf(t, "short", small(100, 150), small(200, 120), new(110.0), nil)
+	want[0].At, want[2].At = Pt{100, 190}, Pt{100, 120}
+	if got := HandlesOf(&d, sp, nil); !slicesEqual(got, want) {
+		t.Errorf("a short's handles are %+v, want %+v", got, want)
+	}
+}
+
+func slicesEqual[T comparable](a, b []T) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// smallLong is a long in smallSpace: entry 150 at bar 10, stop 120 at bar 20, target 190, rr 4/3.
+func smallLong(t *testing.T) Drawing {
+	t.Helper()
+	return positionOf(t, "long", small(100, 150), small(200, 180), new(190.0), new(4.0/3))
+}
+
+// checkLevels fails unless d's saved points, target and rr are these.
+func checkLevels(t *testing.T, what string, d Drawing, entry, stop Point, target, rr float64) {
+	t.Helper()
+	if len(d.Points) != 2 || d.Points[0] != entry || d.Points[1] != stop || d.Raw.Target == nil || !nearly(*d.Raw.Target, target) ||
+		d.Raw.RR == nil || !nearly(*d.Raw.RR, rr) {
+		var tg, r any = d.Raw.Target, d.Raw.RR
+		if d.Raw.Target != nil {
+			tg = *d.Raw.Target
+		}
+		if d.Raw.RR != nil {
+			r = *d.Raw.RR
+		}
+		t.Errorf("%s: points %v, target %v, rr %v; want %v %v, %v, %v", what, d.Points, tg, r, entry, stop, target, rr)
+	}
+}
+
+// The target's handle changes the target alone; the ratio follows.
+func TestDragTheTarget(t *testing.T) {
+	sp := smallSpace()
+	d := smallLong(t)
+	DragHandle(&d, sp, 0, Pt{104, 80}, Magnet{}, Mods{})
+	checkLevels(t, "dragged up", d, small(100, 150), small(200, 180), 220, 70.0/30)
+	// The magnet moves it: the strong magnet takes bar 10's high, 60,000 + 1,000 + 50 in hours(), which is
+	// far above; a price near a bar's close snaps to it.
+	sp.Bars = hours(50)
+	for i := range sp.Bars {
+		sp.Bars[i].Open, sp.Bars[i].High, sp.Bars[i].Low, sp.Bars[i].Close = 200, 230, 140, 210
+	}
+	d = smallLong(t)
+	DragHandle(&d, sp, 0, Pt{100, 88}, Magnet{On: true, Mode: MagnetStrong}, Mods{})
+	checkLevels(t, "with the magnet", d, small(100, 150), small(200, 180), 210, 2)
+}
+
+// The stop's handle moves the second point's price; the ratio follows.
+func TestDragTheStop(t *testing.T) {
+	sp := smallSpace()
+	d := smallLong(t)
+	DragHandle(&d, sp, 2, Pt{96, 200}, Magnet{}, Mods{})
+	checkLevels(t, "dragged down", d, small(100, 150), small(200, 200), 190, 0.8)
+}
+
+// A long's stop dragged 50 dp above the entry stops one price step below it (30.4: `stopLevel` 1); a
+// short's one step above.
+func TestTheStopStaysOnItsSide(t *testing.T) {
+	sp := smallSpace()
+	d := smallLong(t)
+	DragHandle(&d, sp, 2, Pt{100, 100}, Magnet{}, Mods{})
+	checkLevels(t, "a long's", d, small(100, 150), Point{20 * 3600, 149.99}, 190, 4000)
+	d = positionOf(t, "short", small(100, 150), small(200, 120), new(110.0), nil)
+	DragHandle(&d, sp, 2, Pt{100, 200}, Magnet{}, Mods{})
+	checkLevels(t, "a short's", d, small(100, 150), Point{20 * 3600, 150.01}, 110, 4000)
+}
+
+// A long's target dragged below the entry stops one step above it (30.4: `profitLevel` 1), and the ratio
+// is all but 0.
+func TestTheTargetStaysOnItsSide(t *testing.T) {
+	sp := smallSpace()
+	d := smallLong(t)
+	DragHandle(&d, sp, 0, Pt{100, 250}, Magnet{}, Mods{})
+	checkLevels(t, "a long's", d, small(100, 150), small(200, 180), 150.01, 0.01/30)
+	d = positionOf(t, "short", small(100, 150), small(200, 120), new(110.0), nil)
+	DragHandle(&d, sp, 0, Pt{100, 20}, Magnet{}, Mods{})
+	checkLevels(t, "a short's", d, small(100, 150), small(200, 120), 149.99, 0.01/30)
+}
+
+// The width's handle moves the right edge's bar alone, and never to the left edge or left of it.
+func TestDragTheWidth(t *testing.T) {
+	sp := smallSpace()
+	d := smallLong(t)
+	DragHandle(&d, sp, 3, Pt{302, 40}, Magnet{}, Mods{})
+	checkLevels(t, "dragged right", d, small(100, 150), small(300, 180), 190, 4.0/3)
+	for _, x := range []float64{100, 50} {
+		d = smallLong(t)
+		DragHandle(&d, sp, 3, Pt{x, 150}, Magnet{}, Mods{})
+		checkLevels(t, "dragged onto the left edge or past it", d, small(100, 150), small(110, 180), 190, 4.0/3)
+	}
+}
+
+// The entry's handle moves the entry's price and the left edge's bar; target and stop keep their prices and
+// the ratio follows. The entry stays one step inside the target and the stop, and one bar left of the right
+// edge (P).
+func TestDragTheEntry(t *testing.T) {
+	sp := smallSpace()
+	d := smallLong(t)
+	DragHandle(&d, sp, 1, Pt{50, 140}, Magnet{}, Mods{})
+	checkLevels(t, "dragged", d, small(50, 140), small(200, 180), 190, 30.0/40)
+	d = smallLong(t)
+	DragHandle(&d, sp, 1, Pt{100, 50}, Magnet{}, Mods{})
+	checkLevels(t, "past the target", d, Point{10 * 3600, 189.99}, small(200, 180), 190, 0.01/69.99)
+	d = smallLong(t)
+	DragHandle(&d, sp, 1, Pt{100, 250}, Magnet{}, Mods{})
+	checkLevels(t, "past the stop", d, Point{10 * 3600, 120.01}, small(200, 180), 190, 69.99/0.01)
+	d = smallLong(t)
+	DragHandle(&d, sp, 1, Pt{250, 150}, Magnet{}, Mods{})
+	checkLevels(t, "past the right edge", d, small(190, 150), small(200, 180), 190, 4.0/3)
+}
+
+// A body drag moves every level by the entry's change of price and both edges by the same bars, the target
+// too (25.1), and keeps the ratio.
+func TestMovingAPositionMovesItsTarget(t *testing.T) {
+	sp := smallSpace()
+	d := smallLong(t)
+	Move(&d, sp, Pt{150, 160}, Pt{171, 150})
+	checkLevels(t, "moved", d, small(120, 140), small(220, 170), 200, 4.0/3)
+}
+
+// A position the browser made has no target; its first edit in the app writes the target it was drawn
+// with, and rr stays.
+func TestTheFirstEditOfABrowserPositionWritesTarget(t *testing.T) {
+	sp := smallSpace()
+	d := positionOf(t, "long", small(100, 150), small(200, 180), nil, new(3.5))
+	Move(&d, sp, Pt{150, 160}, Pt{150, 150})
+	checkLevels(t, "moved", d, small(100, 140), small(200, 170), 160+3.5*30, 3.5)
+	d = positionOf(t, "short", small(100, 150), small(200, 120), nil, nil)
+	DragHandle(&d, sp, 3, Pt{250, 150}, Magnet{}, Mods{})
+	checkLevels(t, "a short's width", d, small(100, 150), small(250, 120), 90, 2)
+}
+
+// SetLevels writes the points, the target and rr, the ratio of the levels, and clamps as a drag does.
+func TestSetLevelsWritesRR(t *testing.T) {
+	sp := smallSpace()
+	d := smallLong(t)
+	if !SetLevels(&d, sp, Levels{Dir: 1, Entry: 160, Stop: 150, Target: 200, Left: 15 * 3600, Right: 30 * 3600}) {
+		t.Fatal("SetLevels isn't ok")
+	}
+	checkLevels(t, "set", d, Point{15 * 3600, 160}, Point{30 * 3600, 150}, 200, 4)
+	if !SetLevels(&d, sp, Levels{Dir: 1, Entry: 160, Stop: 170, Target: 100, Left: 15 * 3600, Right: 10 * 3600}) {
+		t.Fatal("SetLevels isn't ok")
+	}
+	checkLevels(t, "clamped", d, Point{15 * 3600, 160}, Point{16 * 3600, 159.99}, 160.01, 1)
+	before := d
+	if SetLevels(&d, sp, Levels{Dir: 1, Entry: math.NaN(), Stop: 150, Target: 200, Left: 15 * 3600, Right: 30 * 3600}) {
+		t.Error("SetLevels of a price that isn't a number is ok")
+	}
+	if d.Points[0] != before.Points[0] || *d.Raw.Target != *before.Raw.Target {
+		t.Errorf("a refused SetLevels changed the drawing: %v", d.Points)
+	}
+}

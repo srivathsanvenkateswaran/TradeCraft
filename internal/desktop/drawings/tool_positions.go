@@ -33,10 +33,82 @@ func positionBehaviour(dir float64) Behaviour {
 	return Behaviour{
 		Defaults: positionDefaults,
 		Build:    buildPosition,
+		Handles:  positionHandles,
+		Drag:     dragPosition,
+		Move:     movePosition,
 		Finish: func(d *Drawing, sp Space) {
 			writeLevels(d, DefaultPosition(sp, d.Points[0], dir))
 		},
 	}
+}
+
+// The handles' numbers (25.4): square on the target's and the stop's left ends, round on the entry's, and
+// square on the entry's right end for the width.
+const (
+	handleTarget = iota
+	handleEntry
+	handleStop
+	handleWidth
+)
+
+// positionHandles is the four handles in their numbers' order. The width's is on the right edge, whichever
+// way round the points are saved.
+func positionHandles(d *Drawing, sp Space, dst []Handle) []Handle {
+	b := positionBoxOf(LevelsOf(d), sp)
+	return append(dst,
+		Handle{At: Pt{b.L, b.Target}, Square: true, Shape: ShapeNS},
+		Handle{At: Pt{b.L, b.Entry}, Shape: ShapeDefault},
+		Handle{At: Pt{b.L, b.Stop}, Square: true, Shape: ShapeNS},
+		Handle{At: Pt{b.R, b.Entry}, Square: true, Shape: ShapeEW})
+}
+
+// dragPosition moves handle h to the point `to`, which the magnet has moved already: the target's or the
+// stop's price alone; the width, the right edge's bar; the entry, its price and the left edge's bar, with
+// target and stop keeping their prices, the entry kept a price step inside them and a bar left of the right
+// edge (P). SetLevels keeps the target and the stop on their sides and writes rr.
+func dragPosition(d *Drawing, sp Space, h int, to Point, _ Pt, _ Mods) {
+	lv := LevelsOf(d)
+	switch h {
+	case handleTarget:
+		lv.Target = to.Price
+	case handleStop:
+		lv.Stop = to.Price
+	case handleWidth:
+		lv.Right = to.Time
+	case handleEntry:
+		step := priceStep(sp)
+		lo, hi := math.Min(lv.Stop, lv.Target)+step, math.Max(lv.Stop, lv.Target)-step
+		lv.Entry = math.Max(lo, math.Min(hi, to.Price))
+		lv.Left = atLeastABarLeft(sp.Axis(), to.Time, lv.Right)
+	default:
+		return
+	}
+	SetLevels(d, sp, lv)
+}
+
+// movePosition is a body drag by whole bars and dy dp: both edges move by the bars, keeping a fraction of
+// a bar a point saved on another timeframe has, and every level by the entry's change of price, so that they
+// keep their distances in price (25.1, on a log scale too). The target is written, also for a position the
+// browser made without one.
+func movePosition(d *Drawing, sp Space, bars, dy float64) {
+	lv := LevelsOf(d)
+	axis := sp.Axis()
+	shift := func(t float64) (float64, bool) {
+		i, ok := axis.Position(t)
+		if !ok {
+			return 0, false
+		}
+		return axis.Time(i + bars)
+	}
+	left, okL := shift(lv.Left)
+	right, okR := shift(lv.Right)
+	if !okL || !okR {
+		return
+	}
+	delta := sp.Price(sp.Y(lv.Entry)+dy) - lv.Entry
+	lv.Left, lv.Right = left, right
+	lv.Entry, lv.Stop, lv.Target = lv.Entry+delta, lv.Stop+delta, lv.Target+delta
+	SetLevels(d, sp, lv)
 }
 
 // opaque is c at full opacity: the colour of a zone's line.
