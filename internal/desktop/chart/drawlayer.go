@@ -148,7 +148,7 @@ func (c *Chart) buildDrawings(gtx layout.Context) {
 	if f.lineIdx >= 0 {
 		look.LastClose = c.disp.bars[f.lineIdx].Close
 	}
-	sc := sceneCtx{c: c, gtx: rec, f: f, ratio: f.ratio, pw: float32(f.plot.Dx()), ph: float32(f.plot.Dy())}
+	sc := sceneCtx{c: c, gtx: rec, ratio: f.ratio, pw: float32(f.plot.Dx()), ph: float32(f.plot.Dy())}
 	d.scenes = resize(d.scenes, len(d.shown))
 	for i, dr := range d.shown {
 		s := &d.scenes[i]

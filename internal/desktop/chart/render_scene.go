@@ -67,7 +67,6 @@ func (a box32) overlaps(b box32) bool {
 type sceneCtx struct {
 	c     *Chart
 	gtx   layout.Context // its Ops are the layer's
-	f     *frame
 	ratio float64
 	pw    float32 // the plot's size in device px
 	ph    float32
