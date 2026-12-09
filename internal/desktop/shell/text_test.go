@@ -40,7 +40,7 @@ func TestTypingANewText(t *testing.T) {
 	if e, ok := ts.undos.CanUndo(); !ok || e.Label != "change text text" {
 		t.Fatalf("the last undo entry is %q", e.Label)
 	}
-	ts.w.Press("Z", key.ModShortcut)
+	ts.undoKey()
 	ds = ts.savedDrawings("BINANCE:BTCUSDT")
 	if len(ds) != 3 || ds[2].Text != nil {
 		t.Fatalf("after one undo: %d drawings, the text %v", len(ds), ds[len(ds)-1].Text)
@@ -48,7 +48,7 @@ func TestTypingANewText(t *testing.T) {
 	if e, ok := ts.undos.CanUndo(); !ok || e.Label != "create text" {
 		t.Errorf("the next undo entry is %q", e.Label)
 	}
-	ts.w.Press("Z", key.ModShortcut)
+	ts.undoKey()
 	if ds := ts.savedDrawings("BINANCE:BTCUSDT"); len(ds) != 2 {
 		t.Errorf("after two: %v", drawingIDs(ds))
 	}
