@@ -2152,6 +2152,7 @@ Differences that stay, and why:
 | A flyout row has the button's tooltip with a plain-words description; so does every column button | the owner's decision (design, "UI building blocks") |
 | The magnet's tooltip is our sentence; Keep drawing, Lock, Hide and Remove have a description line | our words, TradingView's are its own |
 | Lock has no menu; Hide's menu has no "Hide positions and orders"; the Magnets menu has no "Snap to indicators" | overview decision 8; the app has no positions or orders; stage 7 |
+| Lock keeps TradingView's name "Lock drawings and indicators" but locks the drawings only, and its description says so | TradingView's Lock covers indicators in its mode "all" (24.9); nothing moves an indicator in the app yet |
 | The Dot and the Eraser are drawn by the chart, the line cursors keep the system's crosshair | TradingView's pointers are its own images |
 | The Cursors flyout has no Demonstration and Magic, and no "Values tooltip on long press" switch yet | stage 7; Task D65 |
 | Hide's and Remove's menus mark no row as the current mode | not measured (P) |

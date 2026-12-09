@@ -215,13 +215,15 @@ func (s *Shell) toggleItems() []barItem {
 // doesn't have it either.
 
 // lockItem is Lock: a toggle without a menu (overview, decision 8). While it is on every drawing can be
-// selected and none moves or shows handles (25.1's locked drawing, the chart's LockAll).
+// selected and none moves or shows handles (25.1's locked drawing, the chart's LockAll). Its name is
+// TradingView's (24.3), whose Lock covers indicators too (24.9's mode "all"); the app's locks drawings only, as
+// nothing moves an indicator yet, and the description says so.
 func (s *Shell) lockItem() barItem {
 	var on bool
 	s.prefs.view(func(p *Prefs) { on = p.Draw.LockAll })
 	b := s.bar.button("lock")
 	b.On, b.Icon, b.Tip = on, icons.LockOpen, kit.Tip{Name: "Lock drawings and indicators",
-		Desc: "Stops drawings and indicators from being moved by accident."}
+		Desc: "Stops drawings from being moved by accident."}
 	if on {
 		b.Icon, b.Tip.Name = icons.Lock, "Unlock drawings and indicators"
 	}

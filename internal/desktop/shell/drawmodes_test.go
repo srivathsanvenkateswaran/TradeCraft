@@ -337,6 +337,10 @@ func TestLockAll(t *testing.T) {
 	if !b.On || b.Icon != icons.Lock || b.Tip.Name != "Unlock drawings and indicators" || !ts.chart.Toggles().LockAll {
 		t.Errorf("Lock on: the button is on %v with %q, the chart's LockAll %v", b.On, b.Tip.Name, ts.chart.Toggles().LockAll)
 	}
+	// TradingView's name, and a description of what it locks: the drawings.
+	if d := b.Tip.Desc; !strings.Contains(d, "drawings") || strings.Contains(d, "indicators") {
+		t.Errorf("Lock's description is %q", d)
+	}
 	before := ts.savedJSON("BINANCE:BTCUSDT")
 	x, y := ts.onDrawing(t, "A")
 	from := ts.chart.RightOffset()
