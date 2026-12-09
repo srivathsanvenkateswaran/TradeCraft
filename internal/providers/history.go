@@ -6,7 +6,6 @@ import (
 	"slices"
 	"time"
 
-	"tradecraft/internal/imports"
 	"tradecraft/internal/series"
 )
 
@@ -43,17 +42,6 @@ func CandlesBefore(ctx context.Context, rawSymbol, tf string, end int64, limit i
 		}
 		return ch, err
 	}
-}
-
-// csvBefore is an import's bars of tf before end: all of them are on this computer.
-func csvBefore(name, tf string, end int64, limit int) (series.Chart, error) {
-	ch, err := imports.CSVCandles(name, tf, 0)
-	if err != nil {
-		return series.Chart{}, err
-	}
-	all := ch.Candles[:barsBefore(ch.Candles, end)]
-	ch.Candles, ch.Reached = last(all, clampLimit(limit)), len(all) <= clampLimit(limit)
-	return ch, nil
 }
 
 // barsBefore is how many of bars, ascending, opened before end.

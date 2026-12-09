@@ -432,3 +432,24 @@ func TestLongHistory(t *testing.T) {
 }
 
 func errStatus(err error) int { return httpx.StatusOf(err) }
+
+// An import's bars before a time, for replay and compare: the last limit of them, and Reached at the file's
+// first bar.
+func TestCSVCandlesBefore(t *testing.T) {
+	if _, err := ImportBars("before 1m.csv", alpacaCSV()); err != nil {
+		t.Fatal(err)
+	}
+	end := minute[300].Time
+	ch, err := CSVCandlesBefore("BEFORE_1M", "1m", end, 100)
+	if err != nil || len(ch.Candles) != 100 || ch.Candles[99] != minute[299] || ch.Candles[0] != minute[200] || ch.Reached {
+		t.Fatalf("%d bars, reached %v, %v", len(ch.Candles), ch.Reached, err)
+	}
+	ch, err = CSVCandlesBefore("BEFORE_1M", "5m", end, 1000)
+	if err != nil || len(ch.Candles) != 60 || !ch.Reached || ch.Candles[59].Time >= end {
+		t.Fatalf("5m: %d bars, reached %v, %v", len(ch.Candles), ch.Reached, err)
+	}
+	ch, err = CSVCandlesBefore("BEFORE_1M", "1m", minute[0].Time, 100)
+	if err != nil || len(ch.Candles) != 0 || !ch.Reached || ch.Candles == nil {
+		t.Fatalf("before the first bar: %v bars, reached %v, %v", ch.Candles, ch.Reached, err)
+	}
+}

@@ -282,7 +282,7 @@ func getCandles(ctx context.Context, rawSymbol, tf string, limit int, end int64)
 	// Your own imported bars (data/imports/<NAME>.csv).
 	if s.Exchange == "CSV" {
 		if end > 0 {
-			return csvBefore(s.Ticker, tf, end, limit)
+			return imports.CSVCandlesBefore(s.Ticker, tf, end, clampLimit(limit))
 		}
 		return imports.CSVCandles(s.Ticker, tf, limit)
 	}
