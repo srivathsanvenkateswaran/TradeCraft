@@ -106,15 +106,10 @@ const stripWidth = 128
 // The pixels are the same as with one path. A strip is cut at whole columns, and a shape on an edge is in
 // the paths on both sides of it. A band only adds a rectangle that is filled from the texture.
 func fillStrips(ops *op.Ops, f *frame, n int, reach float32, across func(i int) (x0, x1 float32), add func(p *clip.Path, i int, left, right float32), bands []theme.Band) {
-	fillStripsOf(stripWidth, ops, f, n, reach, across, add, bands)
-}
-
-// fillStripsOf is fillStrips with strips of that many columns.
-func fillStripsOf(width int, ops *op.Ops, f *frame, n int, reach float32, across func(i int) (x0, x1 float32), add func(p *clip.Path, i int, left, right float32), bands []theme.Band) {
 	from := 0       // the shapes before it end left of the strip
 	var p clip.Path // it is on the heap because of add, so there is one for all strips
-	for left := 0; left < f.plot.Dx(); left += width {
-		right := min(left+width, f.plot.Dx())
+	for left := 0; left < f.plot.Dx(); left += stripWidth {
+		right := min(left+stripWidth, f.plot.Dx())
 		empty := true
 		for i := from; i < n; i++ {
 			x0, x1 := across(i)
@@ -139,13 +134,17 @@ func fillStripsOf(width int, ops *op.Ops, f *frame, n int, reach float32, across
 		if empty {
 			continue
 		}
-		shape := clip.Outline{Path: p.End()}.Op().Push(ops)
-		for _, b := range bands {
-			if b.From < b.To {
-				paintBand(ops, left, right, b)
-			}
+		fillBands(ops, p.End(), left, right, bands)
+	}
+}
+
+// fillBands paints a path from column x0 to x1, with each band's colours in its own rows.
+func fillBands(ops *op.Ops, p clip.PathSpec, x0, x1 int, bands []theme.Band) {
+	defer clip.Outline{Path: p}.Op().Push(ops).Pop()
+	for _, b := range bands {
+		if b.From < b.To {
+			paintBand(ops, x0, x1, b)
 		}
-		shape.Pop()
 	}
 }
 
@@ -171,11 +170,19 @@ func paintBand(ops *op.Ops, x0, x1 int, b theme.Band) {
 // every second frame had to have a new one, for which the page waits for the graphics card's process. Beside the
 // rectangles' paths, which are as wide as the plot, those of whole lines fit under each other.
 func fillPieces(ops *op.Ops, f *frame, pieces [][]f32.Point, width float32, bands []theme.Band) {
-	strip := stripWidth
 	if f.wholeLines {
-		strip = max(strip, f.plot.Dx())
+		if len(pieces) == 0 {
+			return
+		}
+		var p clip.Path
+		p.Begin(ops)
+		for _, piece := range pieces {
+			addPolygon(&p, piece)
+		}
+		fillBands(ops, p.End(), 0, f.plot.Dx(), bands)
+		return
 	}
-	fillStripsOf(strip, ops, f, len(pieces), width, func(i int) (x0, x1 float32) {
+	fillStrips(ops, f, len(pieces), width, func(i int) (x0, x1 float32) {
 		x0, x1 = pieces[i][0].X, pieces[i][0].X
 		for _, pt := range pieces[i][1:] {
 			x0, x1 = min(x0, pt.X), max(x1, pt.X)
