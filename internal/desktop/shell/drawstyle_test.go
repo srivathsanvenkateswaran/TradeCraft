@@ -261,3 +261,73 @@ func TestTheRememberedStyleKeepsTheWrittenFill(t *testing.T) {
 		t.Errorf("the rectangle's remembered style is %+v, %v", got.Color, got.Style.Fill)
 	}
 }
+
+// fakeToolKeys has the tool-key hook read and write a test key, "offset", as PR 7's drawings.KeyValue and
+// SetKey will for a Parallel channel: read from the text, written as a width in the style.
+func fakeToolKeys(t *testing.T) {
+	t.Helper()
+	kv, sk := toolKeyValue, toolSetKey
+	t.Cleanup(func() { toolKeyValue, toolSetKey = kv, sk })
+	toolKeyValue = func(d *drawings.Drawing, key string) (any, bool) {
+		if key != "offset" {
+			return nil, false
+		}
+		return 42.0, true
+	}
+	toolSetKey = func(raw *state.Drawing, key string, v any) bool {
+		f, ok := v.(float64)
+		if key != "offset" || !ok {
+			return false
+		}
+		if raw.Style == nil {
+			raw.Style = &state.Style{}
+		}
+		raw.Style.Width = new(f)
+		return true
+	}
+}
+
+// A key a tool has of its own is read and written through the one hook, which PR 7's functions replace.
+func TestToolKeysGoThroughOneHook(t *testing.T) {
+	fakeToolKeys(t)
+	d := decodeOne(t, `{"id":"A","type":"trend","points":[{"time":1,"price":2},{"time":3,"price":4}]}`)
+	if got := styleValue(&d, "offset"); got != 42.0 {
+		t.Errorf("offset reads %v", got)
+	}
+	raw := d.Raw
+	shared := &state.Style{}
+	raw.Style = shared
+	setStyle(&raw, "offset", 3.0)
+	if raw.Style == nil || raw.Style.Width == nil || *raw.Style.Width != 3 || shared.Width != nil {
+		t.Errorf("offset wrote %s; the style it shared %+v", oneJSON(t, raw), shared)
+	}
+}
+
+// A style key schema v2 doesn't name is written as JSON a browser reads: a colour as its CSS text.
+func TestAnUnknownStyleKeyIsWrittenAsCSS(t *testing.T) {
+	raw := rawOne(t, `{"id":"A","type":"trend","points":[{"time":1,"price":2},{"time":3,"price":4}]}`)
+	setStyle(&raw, "style.glowColor", color.NRGBA{242, 54, 69, 255})
+	setStyle(&raw, "style.fillVisible", false)
+	if got := oneJSON(t, raw); !strings.Contains(got, `"glowColor":"#f23645"`) || !strings.Contains(got, `"fillVisible":false`) {
+		t.Errorf("wrote %s", got)
+	}
+}
+
+// Only the style's named keys and what the tool-key hook writes into the style are remembered; a style key
+// schema v2 doesn't name, and a tool key that writes points, aren't.
+func TestOnlyStyleKeysAreRemembered(t *testing.T) {
+	fakeToolKeys(t)
+	ts, _ := drawShell(t)
+	ts.rememberStyle("trend", "style.glowColor", color.NRGBA{242, 54, 69, 255})
+	ts.rememberStyle("trend", "points.0.price", 5.0)
+	var got map[string]ToolStyle
+	ts.prefs.view(func(p *Prefs) { got = p.Draw.Styles })
+	if len(got) != 0 {
+		t.Errorf("remembered %+v", got)
+	}
+	ts.rememberStyle("trend", "offset", 3.0)
+	ts.prefs.view(func(p *Prefs) { got = p.Draw.Styles })
+	if st := got["trend"].Style; st.Width == nil || *st.Width != 3 {
+		t.Errorf("the hook's write isn't remembered: %+v", got)
+	}
+}
