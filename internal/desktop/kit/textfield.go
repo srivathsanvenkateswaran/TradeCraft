@@ -2,6 +2,7 @@ package kit
 
 import (
 	"image"
+	"image/color"
 	"io"
 	"math"
 	"slices"
@@ -122,6 +123,15 @@ func (f *TextField) look() fieldLook {
 }
 
 const focusRing = 2 // dp: TradingView's, measured on the change-interval box
+
+// ink is the colour of the field's text: the theme's, and #dbdbdb / #000 in the colour popup's Inline field
+// (30.3), which are SwatchRing's values.
+func (f *TextField) ink(th *Theme) color.NRGBA {
+	if f.Size == Inline {
+		return th.SwatchRing
+	}
+	return th.Text
+}
 
 // suffixPad is the room at a field's right end for its Suffix (measurements 30.3).
 const suffixPad unit.Dp = 14
@@ -929,7 +939,7 @@ func (f *TextField) Layout(gtx layout.Context, th *Theme, fs *FocusSet) layout.D
 	f.inner = image.Rect(pad, top, pad+width, top+ascent+descent)
 
 	m := op.Record(gtx.Ops)
-	paint.ColorOp{Color: th.Text}.Add(gtx.Ops)
+	paint.ColorOp{Color: f.ink(th)}.Add(gtx.Ops)
 	ink := m.Stop()
 	m = op.Record(gtx.Ops)
 	paint.ColorOp{Color: th.Selection}.Add(gtx.Ops)

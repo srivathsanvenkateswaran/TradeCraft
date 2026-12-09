@@ -510,3 +510,17 @@ func TestPaletteWithoutOpacityIsAsBefore(t *testing.T) {
 		t.Error("the palette without Opacity has a \"+\"")
 	}
 }
+
+// The opacity's % field writes its number in #dbdbdb / #000 (30.3), not a field's usual text colour.
+func TestThePercentFieldsText(t *testing.T) {
+	for _, tokens := range []theme.Tokens{theme.Dark, theme.Light} {
+		th := NewTheme(tokens, shaper)
+		want := theme.Hex(map[string]string{"dark": "#dbdbdb", "light": "#000000"}[tokens.Name])
+		if got := (&TextField{Size: Inline}).ink(th); got != want {
+			t.Errorf("%s: the field's text is %v, want %v", tokens.Name, got, want)
+		}
+		if got := (&TextField{}).ink(th); got != th.Text {
+			t.Errorf("%s: a regular field's text is %v", tokens.Name, got)
+		}
+	}
+}
