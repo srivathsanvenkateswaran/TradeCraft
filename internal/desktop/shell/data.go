@@ -2,6 +2,7 @@ package shell
 
 import (
 	"context"
+	"errors"
 
 	"tradecraft/internal/desktop/live"
 	"tradecraft/internal/series"
@@ -22,6 +23,11 @@ type Data interface {
 	// Candles is up to limit bars of symbol on tf, the latest last. The chart's Symbol is the id the
 	// symbol resolved to.
 	Candles(ctx context.Context, symbol, tf string, limit int) (series.Chart, error)
+	// CandlesBefore is up to limit bars of symbol on tf that opened before end (UTC seconds), the latest
+	// last, for replay and compare. The chart's Reached is true when its source ran out before limit: no bars
+	// and Reached is an end before the symbol's first bar. ErrNoHistory when its sources can't give older
+	// bars (Kraken, BloFin, Nasdaq, Deriv): then there is only what a load brings.
+	CandlesBefore(ctx context.Context, symbol, tf string, end int64, limit int) (series.Chart, error)
 	// Search is the symbols that match q, best first.
 	Search(ctx context.Context, q string) ([]Symbol, error)
 	// Resolve is the id of what the user typed, such as BINANCE:BTCUSDT for btcusdt.
@@ -46,6 +52,10 @@ type Data interface {
 	// (the measured shell of Task 51, the web stub).
 	Live(symbol, provider, tf string, out func(live.Update)) Feed
 }
+
+// ErrNoHistory is what Data.CandlesBefore returns, on the desktop and in the page, for a symbol whose
+// sources can't give bars before a time.
+var ErrNoHistory = errors.New("this data source can't give older bars")
 
 // Feed is what Live returns: *live.Feed is one.
 type Feed interface {

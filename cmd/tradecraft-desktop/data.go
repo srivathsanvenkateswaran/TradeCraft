@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"tradecraft/internal/desktop/live"
@@ -19,6 +20,15 @@ type providerData struct {
 
 func (providerData) Candles(ctx context.Context, symbol, tf string, limit int) (series.Chart, error) {
 	return providers.LoadCandles(ctx, symbol, tf, limit)
+}
+
+// CandlesBefore is providers.CandlesBefore, with its ErrNoHistory as the shell's.
+func (providerData) CandlesBefore(ctx context.Context, symbol, tf string, end int64, limit int) (series.Chart, error) {
+	ch, err := providers.CandlesBefore(ctx, symbol, tf, end, limit)
+	if errors.Is(err, providers.ErrNoHistory) {
+		return series.Chart{}, shell.ErrNoHistory
+	}
+	return ch, err
 }
 
 func (providerData) Search(ctx context.Context, q string) ([]shell.Symbol, error) {

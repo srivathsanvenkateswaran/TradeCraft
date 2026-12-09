@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -90,8 +91,9 @@ func binanceGet(ctx context.Context, p string) ([]byte, error) {
 		for k, idx := range order {
 			ch := make(chan fetched, 1)
 			early[k] = ch
+			host := binanceHosts[idx] // read here: the hosts that aren't waited for still run after binanceGet returns
 			go func() {
-				b, err := getRaw(ctx, binanceHosts[idx]+p, nil)
+				b, err := getRaw(ctx, host+p, nil)
 				ch <- fetched{b, err}
 			}()
 		}
@@ -135,7 +137,9 @@ func binanceInterval(tf string) string {
 	return tf
 }
 
-func binanceCandles(ctx context.Context, ticker, tf string, limit int, futures bool) ([]series.Candle, error) {
+// binanceCandles is up to limit bars of ticker on tf; with end (UTC seconds, 0 for none), the bars that opened
+// before it.
+func binanceCandles(ctx context.Context, ticker, tf string, limit int, futures bool, end int64) ([]series.Candle, error) {
 	natives := binanceNative
 	if futures {
 		natives = binanceNative[1:]
@@ -149,6 +153,9 @@ func binanceCandles(ctx context.Context, ticker, tf string, limit int, futures b
 	var pages [][]series.Candle
 	got := 0
 	endTime := ""
+	if end > 0 {
+		endTime = strconv.FormatInt(end*1000-1, 10) // Binance's endTime takes a bar that opens at it
+	}
 	for got < want {
 		n := min(1000, want-got)
 		q := "/klines?symbol=" + encodeURIComponent(ticker) + "&interval=" + binanceInterval(base) + "&limit=" + strconv.Itoa(n)
@@ -254,7 +261,9 @@ func perpSymbols(ctx context.Context) map[string]bool {
 var bybitNative = map[string]string{"1m": "1", "3m": "3", "5m": "5", "15m": "15", "30m": "30", "1h": "60", "2h": "120", "4h": "240", "6h": "360", "12h": "720", "1D": "D", "1W": "W"}
 var bybitOrder = []string{"1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "12h", "1D", "1W"}
 
-func bybitCandles(ctx context.Context, ticker, tf string, limit int) ([]series.Candle, error) {
+// bybitCandles is up to limit bars of ticker on tf; with end (UTC seconds, 0 for none), the bars that opened
+// before it.
+func bybitCandles(ctx context.Context, ticker, tf string, limit int, end int64) ([]series.Candle, error) {
 	base := series.NativeBase(tf, bybitOrder)
 	if base == "" {
 		return nil, fmt.Errorf("Bybit can't build a %s chart", tf)
@@ -263,13 +272,16 @@ func bybitCandles(ctx context.Context, ticker, tf string, limit int) ([]series.C
 	want := min(limit*ratio+ratio, series.MaxBars)
 	var pages [][]series.Candle
 	got := 0
-	end := ""
+	endMs := ""
+	if end > 0 {
+		endMs = strconv.FormatInt(end*1000-1, 10) // Bybit's end takes a bar that opens at it
+	}
 	for got < want {
 		n := min(1000, want-got)
 		u := "https://api.bybit.com/v5/market/kline?category=linear&symbol=" + encodeURIComponent(ticker) +
 			"&interval=" + bybitNative[base] + "&limit=" + strconv.Itoa(n)
-		if end != "" {
-			u += "&end=" + end
+		if endMs != "" {
+			u += "&end=" + endMs
 		}
 		var j struct {
 			RetCode jnum   `json:"retCode"`
@@ -303,7 +315,7 @@ func bybitCandles(ctx context.Context, ticker, tf string, limit int) ([]series.C
 		}
 		pages = append(pages, reverse(rows))
 		got += len(rows)
-		end = jsNumString(lastTime - 1)
+		endMs = jsNumString(lastTime - 1)
 		if len(rows) < n {
 			ranOut(ctx)
 			break
@@ -381,7 +393,13 @@ func blofinCandles(ctx context.Context, pair, tf string, limit int) ([]series.Ca
 var coinbaseNative = map[string]int64{"1m": 60, "5m": 300, "15m": 900, "1h": 3600, "6h": 21600, "1D": 86400}
 var coinbaseOrder = []string{"1m", "5m", "15m", "1h", "6h", "1D"}
 
-func coinbaseCandles(ctx context.Context, product, tf string, limit int) (out []series.Candle, err error) {
+// coinbaseQuietWindows is how many windows in a row without a trade a request for bars before a time looks
+// past before it stops.
+const coinbaseQuietWindows = 3
+
+// coinbaseCandles is up to limit bars of product on tf; with before (UTC seconds, 0 for none), the bars that
+// opened before it.
+func coinbaseCandles(ctx context.Context, product, tf string, limit int, before int64) (out []series.Candle, err error) {
 	base := series.NativeBase(tf, coinbaseOrder)
 	if base == "" {
 		return nil, fmt.Errorf("Coinbase can't build a %s chart", tf)
@@ -393,8 +411,11 @@ func coinbaseCandles(ctx context.Context, product, tf string, limit int) (out []
 	}
 	want := min(limit*ratio, 1500)
 	end := time.Now().Unix()
+	if before > 0 {
+		end = before
+	}
 	var pages [][]series.Candle
-	got := 0
+	got, quiet := 0, 0
 	for got < want {
 		start := end - 300*g
 		u := "https://api.exchange.coinbase.com/products/" + encodeURIComponent(product) + "/candles?granularity=" +
@@ -414,16 +435,25 @@ func coinbaseCandles(ctx context.Context, product, tf string, limit int) (out []
 			mark("coinbase", false, err)
 			return nil, err
 		}
+		if before > 0 {
+			// Coinbase's end takes a bar that opens at it.
+			rows = slices.DeleteFunc(rows, func(c series.Candle) bool { return c.Time >= before })
+		}
 		if len(rows) == 0 {
 			// Coinbase leaves out the candles of periods without a trade, so a window without bars before
 			// the cap of 1,500 is the product's start only on daily bars: 300 days without one trade. On
 			// bars within the day it can be a quiet spell (5 hours of minutes, 12.5 days of hours), and
-			// says nothing.
+			// says nothing. A request for bars before a time looks past a few such windows.
 			if g == 86400 {
 				ranOut(ctx)
+			} else if before > 0 && quiet < coinbaseQuietWindows {
+				quiet++
+				end = start
+				continue
 			}
 			break
 		}
+		quiet = 0
 		pages = append(pages, reverse(rows))
 		got += len(rows)
 		end = start

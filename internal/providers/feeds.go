@@ -272,20 +272,32 @@ func inUsSession(sec int64) bool {
 	return local >= 34200 && local < 57600
 }
 
-// startFor is how far back to ask for want bars of base, with room for weekends, holidays and a
-// stock's 6.5-hour day.
-func startFor(base string, want int, earliest time.Time) string {
+// spanDays is how many days want bars of base span, with room for weekends, holidays and a stock's
+// 6.5-hour day.
+func spanDays(base string, want int) float64 {
 	sec := float64(series.MustParseTf(base).Seconds)
-	tradingDays := float64(want)
+	tradingDays := float64(want) * sec / 86400
 	if series.IsIntraday(base) {
 		tradingDays = float64(want) / (23400 / sec)
 	}
-	days := math.Ceil(tradingDays*1.5) + 5
-	t := time.Now().Add(-time.Duration(days * 24 * float64(time.Hour)))
+	return math.Ceil(tradingDays*1.5) + 5
+}
+
+// startFor is the day to ask from for want bars of base that end at end, no earlier than earliest.
+func startFor(base string, want int, earliest, end time.Time) string {
+	t := end.Add(-time.Duration(spanDays(base, want) * 24 * float64(time.Hour)))
 	if t.Before(earliest) {
 		t = earliest
 	}
 	return t.UTC().Format("2006-01-02")
+}
+
+// endOr is end (UTC seconds) as a time, or now for 0.
+func endOr(end int64) time.Time {
+	if end > 0 {
+		return time.Unix(end, 0)
+	}
+	return time.Now()
 }
 
 // dayOf: daily bars carry the trading date as UTC midnight, like every other source in the app.
@@ -315,7 +327,9 @@ func parseISO(s string) (int64, bool) {
 var alpacaTF = map[string]string{"1m": "1Min", "5m": "5Min", "15m": "15Min", "30m": "30Min", "1D": "1Day"}
 var alpacaOrder = []string{"1m", "5m", "15m", "30m", "1D"}
 
-func alpacaCandles(ctx context.Context, k *alpacaKey, ticker, tf string, limit int) ([]series.Candle, error) {
+// alpacaCandles is up to limit bars of ticker on tf; with end (UTC seconds, 0 for none), the bars that opened
+// before it.
+func alpacaCandles(ctx context.Context, k *alpacaKey, ticker, tf string, limit int, end int64) ([]series.Candle, error) {
 	if k == nil {
 		return nil, errors.New("No Alpaca key in data/feeds.json")
 	}
@@ -337,7 +351,10 @@ func alpacaCandles(ctx context.Context, k *alpacaKey, ticker, tf string, limit i
 		q := url.Values{}
 		q.Set("symbols", ticker)
 		q.Set("timeframe", alpacaTF[base])
-		q.Set("start", startFor(base, want, time.Date(2016, 1, 1, 0, 0, 0, 0, time.UTC)))
+		q.Set("start", startFor(base, want, time.Date(2016, 1, 1, 0, 0, 0, 0, time.UTC), endOr(end)))
+		if end > 0 {
+			q.Set("end", time.Unix(end-1, 0).UTC().Format(time.RFC3339)) // Alpaca's end takes a bar that opens at it
+		}
 		q.Set("limit", "10000")
 		q.Set("feed", feed)
 		q.Set("adjustment", "split")
@@ -427,7 +444,7 @@ func polygonCandles(ctx context.Context, k *polygonKey, ticker, tf string, limit
 	ratio := ratioFor(tf, base)
 	want := min(limit*ratio+ratio, 60000)
 	p := polygonTF[base]
-	from := startFor(base, want, time.Date(2003, 1, 1, 0, 0, 0, 0, time.UTC))
+	from := startFor(base, want, time.Date(2003, 1, 1, 0, 0, 0, 0, time.UTC), time.Now())
 	to := time.Now().Add(24 * time.Hour).UTC().Format("2006-01-02")
 	var out []series.Candle
 	err := polygonPages(ctx, k, fmt.Sprintf("%s/v2/aggs/ticker/%s/range/%d/%s/%s/%s?adjusted=true&sort=desc&limit=50000",
@@ -461,14 +478,20 @@ func polygonCandles(ctx context.Context, k *polygonKey, ticker, tf string, limit
 }
 
 // stockChain is the sources to try before the public ones for a US stock, in this order.
-func stockChain(ctx context.Context, ticker, tf string, limit int) []link {
+func stockChain(ctx context.Context, ticker, tf string, limit int, end int64) []link {
 	c := feedConfig()
 	var chain []link
 	if c.alpaca != nil {
-		chain = append(chain, link{name: alpacaName(c.alpaca), fn: func() ([]series.Candle, error) { return alpacaCandles(ctx, c.alpaca, ticker, tf, limit) }})
+		chain = append(chain, link{name: alpacaName(c.alpaca), fn: func() ([]series.Candle, error) {
+			return alpacaCandles(ctx, c.alpaca, ticker, tf, limit, end)
+		}})
 	}
 	if c.polygon != nil {
-		chain = append(chain, link{name: "Polygon", fn: func() ([]series.Candle, error) { return polygonCandles(ctx, c.polygon, ticker, tf, limit) }})
+		// Never for bars before a time: the free plan's 5 requests a minute would run out after a few pages of
+		// replay or compare, and the data design keeps Massive out of interactive loads.
+		chain = append(chain, link{name: "Polygon", noEnd: true, fn: func() ([]series.Candle, error) {
+			return polygonCandles(ctx, c.polygon, ticker, tf, limit)
+		}})
 	}
 	return chain
 }
@@ -575,7 +598,8 @@ func futuresChain(ctx context.Context, root, tf string, limit int) []link {
 	if name == "" {
 		name = "null"
 	}
-	return []link{{name: "Polygon " + name, fn: func() ([]series.Candle, error) { return polygonFuturesCandles(ctx, k, name, tf, limit) }}}
+	// Only the front contract: its bars before a time aren't the continuous series'.
+	return []link{{name: "Polygon " + name, noEnd: true, fn: func() ([]series.Candle, error) { return polygonFuturesCandles(ctx, k, name, tf, limit) }}}
 }
 
 // ---------- OANDA (forex, metals, your account's other instruments) ----------
@@ -583,7 +607,9 @@ func futuresChain(ctx context.Context, root, tf string, limit int) []link {
 var oandaTF = map[string]string{"1m": "M1", "5m": "M5", "15m": "M15", "30m": "M30", "1h": "H1", "4h": "H4", "1D": "D"}
 var oandaOrder = []string{"1m", "5m", "15m", "30m", "1h", "4h", "1D"}
 
-func oandaCandles(ctx context.Context, instrument, tf string, limit int) ([]series.Candle, error) {
+// oandaCandles is up to limit bars of instrument on tf; with end (UTC seconds, 0 for none), the bars that
+// opened before it.
+func oandaCandles(ctx context.Context, instrument, tf string, limit int, end int64) ([]series.Candle, error) {
 	k := feedConfig().oanda
 	if k == nil {
 		return nil, errors.New("No OANDA token in data/feeds.json")
@@ -597,6 +623,9 @@ func oandaCandles(ctx context.Context, instrument, tf string, limit int) ([]seri
 	q.Set("price", "M")
 	q.Set("granularity", oandaTF[base])
 	q.Set("count", strconv.Itoa(min(limit*ratio+ratio, 5000))) // OANDA's most per request
+	if end > 0 {
+		q.Set("to", time.Unix(end-1, 0).UTC().Format(time.RFC3339)) // a second before, whether OANDA's to takes a bar at it or not
+	}
 	// Daily bars start at UTC midnight, like every other source, rather than OANDA's 5pm New York.
 	if base == "1D" {
 		q.Set("dailyAlignment", "0")
@@ -631,12 +660,12 @@ func oandaCandles(ctx context.Context, instrument, tf string, limit int) ([]seri
 
 // fxChain puts your OANDA key in front of the public sources for a forex pair or metal: EURUSD is
 // EUR_USD there.
-func fxChain(ctx context.Context, pair, tf string, limit int) []link {
+func fxChain(ctx context.Context, pair, tf string, limit int, end int64) []link {
 	if !hasOanda() {
 		return nil
 	}
 	instrument := pair[:3] + "_" + pair[3:]
-	return []link{{name: "OANDA", fn: func() ([]series.Candle, error) { return oandaCandles(ctx, instrument, tf, limit) }}}
+	return []link{{name: "OANDA", fn: func() ([]series.Candle, error) { return oandaCandles(ctx, instrument, tf, limit, end) }}}
 }
 
 // feedProbes checks each key you added works (for /api/probe).

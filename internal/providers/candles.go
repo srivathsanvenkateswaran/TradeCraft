@@ -6,6 +6,7 @@ import (
 	"errors"
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,6 +26,8 @@ type link struct {
 	// one, PAXG for gold, gold futures for spot gold, another exchange's perpetual, a futures contract
 	// for the continuous series): its bars say nothing of the asked symbol's history.
 	standIn bool
+	// noEnd is a source that can't be asked for bars before a time: CandlesBefore leaves it out.
+	noEnd bool
 }
 
 // depth is what a source says of how far back its bars go, through the context its request has.
@@ -55,21 +58,29 @@ type chainResult struct {
 	fallbacks []string
 }
 
-func tryChain(chain []link) (chainResult, error) {
+// tryChain asks the sources in order until one answers with bars. emptyOK, when set, is asked about a
+// source that answered without bars: true takes the empty answer (bars before a time that are before the
+// first). A chain whose every source said ErrNoHistory says it too.
+func tryChain(chain []link, emptyOK func() bool) (chainResult, error) {
 	var errs []string
+	noHistory := len(chain) > 0
 	for _, l := range chain {
 		candles, err := l.fn()
 		if err != nil && isCancel(err) {
 			return chainResult{}, err // the caller gave up; don't try the next source
 		}
+		noHistory = noHistory && errors.Is(err, ErrNoHistory)
 		if err == nil {
-			if len(candles) > 0 {
+			if len(candles) > 0 || emptyOK != nil && emptyOK() {
 				return chainResult{candles, l.name, errs}, nil
 			}
 			errs = append(errs, l.name+": no data")
 			continue
 		}
 		errs = append(errs, l.name+": "+err.Error())
+	}
+	if noHistory {
+		return chainResult{}, ErrNoHistory
 	}
 	return chainResult{}, statusError(502, "No source could load this chart. "+strings.Join(errs, " | "))
 }
@@ -90,7 +101,10 @@ type spreadSide struct {
 	isConst  bool
 }
 
-func spreadCandles(ctx context.Context, s Symbol, tf string, limit int) (series.Chart, error) {
+// spreadCandles is a spread's bars: each side's, joined at the times both have. With end (UTC seconds, 0
+// for none) both sides are the bars before it, and a side that has none before it, or ran out, is the
+// spread's first bar.
+func spreadCandles(ctx context.Context, s Symbol, tf string, limit int, end int64) (series.Chart, error) {
 	sp := parseSpread(s.ID)
 	var sides [2]spreadSide
 	var errs [2]error
@@ -101,7 +115,7 @@ func spreadCandles(ctx context.Context, s Symbol, tf string, limit int) (series.
 				sides[i] = spreadSide{constant: jsNumber(x), isConst: true}
 				return
 			}
-			sides[i].chart, errs[i] = GetCandles(ctx, x, tf, limit)
+			sides[i].chart, errs[i] = getCandles(detach(ctx), x, tf, limit, end)
 		})
 	}
 	wg.Wait()
@@ -164,7 +178,11 @@ func spreadCandles(ctx context.Context, s Symbol, tf string, limit int) (series.
 			kept = append(kept, c)
 		}
 	}
-	if len(kept) == 0 {
+	reached := false
+	for _, r := range []spreadSide{ra, rb} {
+		reached = reached || !r.isConst && (r.chart.Reached || len(r.chart.Candles) == 0)
+	}
+	if len(kept) == 0 && !(end > 0 && reached) {
 		return series.Chart{}, statusError(422, "The two symbols have no bars at the same times")
 	}
 	var from []string
@@ -177,13 +195,17 @@ func spreadCandles(ctx context.Context, s Symbol, tf string, limit int) (series.
 	if provider == "" {
 		provider = "constant"
 	}
-	return series.Chart{
+	ch := series.Chart{
 		Symbol:   s.ID,
 		Tf:       tf,
 		Provider: provider,
 		Candles:  last(kept, limit),
 		Notes:    []string{"Spread built from both symbols' bars at matching times."},
-	}, nil
+	}
+	if end > 0 {
+		ch.Reached = reached && len(ch.Candles) < limit
+	}
+	return ch, nil
 }
 
 // ParseLimit reads a ?limit= value the way the Node app does (Number(x) || 1500), truncated
@@ -216,7 +238,7 @@ func clampLimit(limit int) int {
 // It ignores ctx's cancellation: the HTTP server calls it, and a browser tab closing must not
 // abort a fetch other callers share through the cache. LoadCandles is the cancellable form.
 func GetCandles(ctx context.Context, rawSymbol, tf string, limit int) (series.Chart, error) {
-	return getCandles(detach(ctx), rawSymbol, tf, limit)
+	return getCandles(detach(ctx), rawSymbol, tf, limit, 0)
 }
 
 // LoadCandles is GetCandles for an in-process caller that owns ctx, such as the desktop app:
@@ -225,7 +247,7 @@ func GetCandles(ctx context.Context, rawSymbol, tf string, limit int) (series.Ch
 // still load both sides through GetCandles, so they finish in the background.
 func LoadCandles(ctx context.Context, rawSymbol, tf string, limit int) (series.Chart, error) {
 	for try := 0; ; try++ {
-		ch, err := getCandles(ctx, rawSymbol, tf, limit)
+		ch, err := getCandles(ctx, rawSymbol, tf, limit, 0)
 		// The cache shares an in-flight fetch between callers. If the caller that started it
 		// cancelled, the others see its cancellation; fetch again unless ctx is done too.
 		if err != nil && isCancel(err) && ctx.Err() == nil && try < 2 {
@@ -240,7 +262,9 @@ func isCancel(err error) bool {
 	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
 
-func getCandles(ctx context.Context, rawSymbol, tf string, limit int) (series.Chart, error) {
+// getCandles is GetCandles with end (UTC seconds, 0 for none): with one, the bars that opened before it
+// from the sources that take an end time, ErrNoHistory when none does.
+func getCandles(ctx context.Context, rawSymbol, tf string, limit int, end int64) (series.Chart, error) {
 	if tf == "" {
 		tf = "1D"
 	}
@@ -253,10 +277,13 @@ func getCandles(ctx context.Context, rawSymbol, tf string, limit int) (series.Ch
 		return series.Chart{}, err
 	}
 	if s.Exchange == "SPREAD" {
-		return spreadCandles(ctx, s, tf, limit)
+		return spreadCandles(ctx, s, tf, limit, end)
 	}
 	// Your own imported bars (data/imports/<NAME>.csv).
 	if s.Exchange == "CSV" {
+		if end > 0 {
+			return csvBefore(s.Ticker, tf, end, limit)
+		}
 		return imports.CSVCandles(s.Ticker, tf, limit)
 	}
 	if httpx.Offline {
@@ -268,14 +295,23 @@ func getCandles(ctx context.Context, rawSymbol, tf string, limit int) (series.Ch
 		if err := json.Unmarshal(raw, &bars); err != nil {
 			return series.Chart{}, err
 		}
+		if end > 0 {
+			return fixtureBefore(s, bars, tf, end, limit), nil
+		}
 		return series.Chart{Symbol: s.ID, Tf: tf, Provider: "fixture", Candles: finishTf(bars, "1D", tf, limit), Notes: []string{}}, nil
 	}
-	return cached("candles:"+s.ID+":"+tf+":"+strconv.Itoa(limit), ttlFor(tf), func() (series.Chart, error) {
-		return loadCandles(ctx, s, tf, limit)
+	key := "candles:" + s.ID + ":" + tf + ":" + strconv.Itoa(limit)
+	if end > 0 {
+		key += ":before:" + strconv.FormatInt(end, 10)
+	}
+	return cached(key, ttlFor(tf), func() (series.Chart, error) {
+		return loadCandles(ctx, s, tf, limit, end)
 	})
 }
 
-func loadCandles(ctx context.Context, s Symbol, tf string, limit int) (series.Chart, error) {
+// loadCandles asks s's sources in order. With end (UTC seconds, 0 for none) it asks only those that take an
+// end time for the bars that opened before it, and is ErrNoHistory when there are none.
+func loadCandles(ctx context.Context, s Symbol, tf string, limit int, end int64) (series.Chart, error) {
 	ctx, depth := trackDepth(ctx)
 	t := s.Ticker
 	notes := []string{}
@@ -285,66 +321,82 @@ func loadCandles(ctx context.Context, s Symbol, tf string, limit int) (series.Ch
 	standIn := func(name string, fn func() ([]series.Candle, error)) {
 		chain = append(chain, link{name: name, fn: fn, standIn: true})
 	}
+	// noEnd marks the source added last as one that can't take an end time (link.noEnd).
+	noEnd := func() { chain[len(chain)-1].noEnd = true }
 	m, isMetal := metals[t]
 	switch {
 	case s.Exchange == "BINANCE" && strings.HasSuffix(t, ".P"):
 		pair := strings.TrimSuffix(t, ".P")
-		add("Binance futures", func() ([]series.Candle, error) { return binanceCandles(ctx, pair, tf, limit, true) })
-		standIn("Bybit", func() ([]series.Candle, error) { return bybitCandles(ctx, pair, tf, limit) })
+		add("Binance futures", func() ([]series.Candle, error) { return binanceCandles(ctx, pair, tf, limit, true, end) })
+		standIn("Bybit", func() ([]series.Candle, error) { return bybitCandles(ctx, pair, tf, limit, end) })
 	case s.Exchange == "BYBIT" && strings.HasSuffix(t, ".P"):
-		add("Bybit", func() ([]series.Candle, error) { return bybitCandles(ctx, strings.TrimSuffix(t, ".P"), tf, limit) })
+		add("Bybit", func() ([]series.Candle, error) { return bybitCandles(ctx, strings.TrimSuffix(t, ".P"), tf, limit, end) })
 	case s.Exchange == "BLOFIN" && strings.HasSuffix(t, ".P"):
 		add("BloFin", func() ([]series.Candle, error) { return blofinCandles(ctx, strings.TrimSuffix(t, ".P"), tf, limit) })
+		noEnd()
 	case s.Exchange == "BINANCE":
 		base, quote := cryptoParts(t)
-		add("Binance", func() ([]series.Candle, error) { return binanceCandles(ctx, t, tf, limit, false) })
+		add("Binance", func() ([]series.Candle, error) { return binanceCandles(ctx, t, tf, limit, false, end) })
 		if quote == "USDT" || quote == "USDC" || quote == "FDUSD" || quote == "USD" {
-			standIn("Coinbase", func() ([]series.Candle, error) { return coinbaseCandles(ctx, base+"-USD", tf, limit) })
+			standIn("Coinbase", func() ([]series.Candle, error) { return coinbaseCandles(ctx, base+"-USD", tf, limit, end) })
 			standIn("Kraken", func() ([]series.Candle, error) { return krakenCandles(ctx, krakenAsset(base)+"USD", tf, limit) })
+			noEnd()
 		}
 	case s.Exchange == "COINBASE":
-		add("Coinbase", func() ([]series.Candle, error) { return coinbaseCandles(ctx, t, tf, limit) })
+		add("Coinbase", func() ([]series.Candle, error) { return coinbaseCandles(ctx, t, tf, limit, end) })
 	case s.Exchange == "KRAKEN":
 		add("Kraken", func() ([]series.Candle, error) { return krakenCandles(ctx, t, tf, limit) })
+		noEnd()
 	case s.Exchange == "DERIV":
 		add("Deriv", func() ([]series.Candle, error) { return derivCandles(ctx, t, tf, limit) })
+		noEnd()
 	case s.Exchange == "FX" && isMetal:
-		chain = fxChain(ctx, t, tf, limit)
-		standIn("Yahoo", func() ([]series.Candle, error) { return yahooCandles(ctx, m.yahoo, tf, limit, true) })
+		chain = fxChain(ctx, t, tf, limit, end)
+		standIn("Yahoo", func() ([]series.Candle, error) { return yahooCandles(ctx, m.yahoo, tf, limit, true, end) })
 		if m.token != "" {
-			standIn("Binance", func() ([]series.Candle, error) { return binanceCandles(ctx, m.token+"USDT", tf, limit, false) })
-			standIn("Coinbase", func() ([]series.Candle, error) { return coinbaseCandles(ctx, m.token+"-USD", tf, limit) })
+			standIn("Binance", func() ([]series.Candle, error) { return binanceCandles(ctx, m.token+"USDT", tf, limit, false, end) })
+			standIn("Coinbase", func() ([]series.Candle, error) { return coinbaseCandles(ctx, m.token+"-USD", tf, limit, end) })
 		}
 	case s.Exchange == "FX":
-		chain = fxChain(ctx, t, tf, limit)
-		add("Yahoo", func() ([]series.Candle, error) { return yahooCandles(ctx, t+"=X", tf, limit, false) })
+		chain = fxChain(ctx, t, tf, limit, end)
+		add("Yahoo", func() ([]series.Candle, error) { return yahooCandles(ctx, t+"=X", tf, limit, false, end) })
 		standIn("Kraken", func() ([]series.Candle, error) { return krakenCandles(ctx, t, tf, limit) })
+		noEnd()
 	case s.Exchange == "OANDA":
 		if !hasOanda() {
 			return series.Chart{}, badInput("OANDA symbols need your own OANDA token in data/feeds.json. See the README's own data feed section.")
 		}
-		add("OANDA", func() ([]series.Candle, error) { return oandaCandles(ctx, t, tf, limit) })
+		add("OANDA", func() ([]series.Candle, error) { return oandaCandles(ctx, t, tf, limit, end) })
 	case s.Exchange == "CME" && isFutureTicker(t):
 		root := strings.TrimSuffix(t, "1!")
 		// Polygon's front contract and Yahoo's continuous series aren't TradingView's back-adjusted 1!.
 		for _, l := range futuresChain(ctx, root, tf, limit) {
 			standIn(l.name, l.fn)
+			chain[len(chain)-1].noEnd = l.noEnd
 		}
-		standIn("Yahoo (delayed)", func() ([]series.Candle, error) { return yahooCandles(ctx, Futures[root].Yahoo, tf, limit, false) })
+		standIn("Yahoo (delayed)", func() ([]series.Candle, error) { return yahooCandles(ctx, Futures[root].Yahoo, tf, limit, false, end) })
 	case s.Exchange == "US":
 		// Your own keys (data/feeds.json) go first; the public sources stay behind them.
-		chain = stockChain(ctx, t, tf, limit)
-		yahoo := func() ([]series.Candle, error) { return yahooCandles(ctx, t, tf, limit, false) }
+		chain = stockChain(ctx, t, tf, limit, end)
+		yahoo := func() ([]series.Candle, error) { return yahooCandles(ctx, t, tf, limit, false, end) }
 		nasdaq := func() ([]series.Candle, error) { return nasdaqCandles(ctx, t, tf, limit) }
 		if series.IsIntraday(tf) {
 			add("Yahoo", yahoo)
 			add("Nasdaq", nasdaq)
+			noEnd()
 		} else {
 			add("Nasdaq", nasdaq)
+			noEnd()
 			add("Yahoo", yahoo)
 		}
 	default:
-		add("Yahoo", func() ([]series.Candle, error) { return yahooCandles(ctx, t, tf, limit, false) })
+		add("Yahoo", func() ([]series.Candle, error) { return yahooCandles(ctx, t, tf, limit, false, end) })
+	}
+	if end > 0 {
+		chain = slices.DeleteFunc(chain, func(l link) bool { return l.noEnd })
+		if len(chain) == 0 {
+			return series.Chart{}, ErrNoHistory
+		}
 	}
 	// What a source that failed said of its depth isn't the serving source's, and a stand-in's says
 	// nothing of the asked symbol.
@@ -359,9 +411,18 @@ func loadCandles(ctx context.Context, s Symbol, tf string, limit int) (series.Ch
 			return bars, err
 		}
 	}
-	res, err := tryChain(chain)
+	var emptyOK func() bool
+	if end > 0 {
+		// Nothing before end, from the source that says it ran out: before the first bar.
+		emptyOK = func() bool { return depth.ranOut }
+	}
+	res, err := tryChain(chain, emptyOK)
 	if err != nil {
 		return series.Chart{}, err
+	}
+	if end > 0 {
+		// A source whose end takes the bar that opens at it, or a day's bar stamped at its start.
+		res.candles = slices.DeleteFunc(slices.Clone(res.candles), func(c series.Candle) bool { return c.Time >= end })
 	}
 	// Plain words on the chart; the technical reason stays in the server log and /api/health.
 	var busy []string
