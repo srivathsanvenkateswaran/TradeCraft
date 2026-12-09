@@ -1,6 +1,10 @@
 package shell
 
 import (
+	"strconv"
+
+	"gioui.org/io/key"
+
 	"tradecraft/internal/desktop/chart"
 	"tradecraft/internal/desktop/drawings"
 	"tradecraft/internal/desktop/icons"
@@ -84,6 +88,8 @@ func (s *Shell) syncModes() {
 	}
 	s.chart.SetCursor(chartCursors[s.cursorNow().id])
 	s.chart.SetDrawMode(s.drawMode())
+	_, studies := s.hiding()
+	s.chart.SetHideStudies(studies)
 }
 
 // drawMode is what the toggles say: the magnet and its mode and Lock all and Hide all from Prefs.Draw, Keep
@@ -94,7 +100,27 @@ func (s *Shell) drawMode() chart.DrawMode {
 		m.Magnet = drawings.Magnet{On: p.Draw.Magnet, Mode: magnetMode(p.Draw.MagnetMode)}
 		m.LockAll = p.Draw.LockAll
 	})
+	m.HideAll, _ = s.hiding()
 	return m
+}
+
+// hiding is what Hide hides now: the drawings, the indicators, or both, by its mode (24.9; the mode is
+// "drawings" until a row of its menu picks another, as tradingview.com's was found).
+func (s *Shell) hiding() (drawings, indicators bool) {
+	s.prefs.view(func(p *Prefs) {
+		if !p.Draw.HideAll {
+			return
+		}
+		switch p.Draw.HideMode {
+		case "indicators":
+			indicators = true
+		case "all":
+			drawings, indicators = true, true
+		default:
+			drawings = true
+		}
+	})
+	return drawings, indicators
 }
 
 // magnetMode is the stored mode: Strong at first, as tradingview.com's (24.9).
@@ -181,6 +207,173 @@ func (s *Shell) toggleItems() []barItem {
 		{key: "magnet", group: barToggles, b: magnet, click: func() { s.setMagnet(!on, "") },
 			arrow: func() { s.toggleBarMenu("magnet", true, s.magnetRows) }},
 		{key: "keep", group: barToggles, b: keep, click: func() { s.setKeep(!s.shown.Keep) }},
+		s.lockItem(),
+		s.hideItem(),
+	}
+}
+
+// The rows below marked (P) are the drawing-tools spec's section 3 as written: what Lock, Hide and Remove do
+// to drawings wasn't seen on tradingview.com without an account (24.9, 25), and measurements section 30
+// doesn't have it either.
+
+// lockItem is Lock: a toggle without a menu (overview, decision 8). While it is on every drawing can be
+// selected and none moves or shows handles (25.1's locked drawing, the chart's LockAll).
+func (s *Shell) lockItem() barItem {
+	var on bool
+	s.prefs.view(func(p *Prefs) { on = p.Draw.LockAll })
+	b := s.bar.button("lock")
+	b.On, b.Icon, b.Tip = on, icons.LockOpen, kit.Tip{Name: "Lock drawings and indicators",
+		Desc: "Stops drawings and indicators from being moved by accident."}
+	if on {
+		b.Icon, b.Tip.Name = icons.Lock, "Unlock drawings and indicators"
+	}
+	return barItem{key: "lock", group: barToggles, b: b, click: func() {
+		s.prefs.change(func(p *Prefs) bool { p.Draw.LockAll = !on; return true })
+	}}
+}
+
+// hideKeys is Hide all's shortcut: ⌘⌥H, Ctrl + Alt + H elsewhere (12, 24.3).
+var hideKeys = kit.Shortcut{Mods: key.ModShortcut | key.ModAlt, Key: "H"}
+
+// hideItem is Hide: a toggle, and its menu "Hide options" of what it covers.
+func (s *Shell) hideItem() barItem {
+	var on bool
+	s.prefs.view(func(p *Prefs) { on = p.Draw.HideAll })
+	b := s.bar.button("hide")
+	b.On, b.Icon = on, icons.Eye
+	b.Tip = kit.Tip{Name: "Hide all drawings", Keys: hideKeys,
+		Desc: "Hides all drawings so you see the bare chart; click again to bring them back."}
+	if on {
+		b.Icon, b.Tip.Name = icons.EyeOff, "Show all drawings"
+	}
+	b.ArrowTip, b.Open = kit.Tip{Name: "Hide options"}, s.barMenuOpen("hide")
+	return barItem{key: "hide", group: barToggles, b: b, click: s.toggleHideAll,
+		arrow: func() { s.toggleBarMenu("hide", false, s.hideRows) }}
+}
+
+// toggleHideAll is Hide's click and ⌘⌥H.
+func (s *Shell) toggleHideAll() {
+	s.prefs.change(func(p *Prefs) bool { p.Draw.HideAll = !p.Draw.HideAll; return true })
+}
+
+// hideRows is the menu "Hide options": Hide drawings, Hide indicators and Hide all, 32 dp text rows. A row
+// sets what Hide covers and turns it on (P, as the Magnets rows do). tradingview.com's "Hide positions and
+// orders" isn't there: the app has none.
+func (s *Shell) hideRows() ([]kit.MenuItem, []barMenuRow) {
+	set := func(mode string) func() {
+		return func() {
+			s.prefs.change(func(p *Prefs) bool { p.Draw.HideMode, p.Draw.HideAll = mode, true; return true })
+		}
+	}
+	return []kit.MenuItem{{Label: "Hide drawings"}, {Label: "Hide indicators"}, {Label: "Hide all"}},
+		[]barMenuRow{{pick: set("drawings")}, {pick: set("indicators")}, {pick: set("all")}}
+}
+
+// showDrawingsAgain is what placing a drawing while Hide hides the drawings does: Hide goes off, so that
+// the new drawing shows (P).
+func (s *Shell) showDrawingsAgain() {
+	if d, _ := s.hiding(); d {
+		s.prefs.change(func(p *Prefs) bool { p.Draw.HideAll = false; return true })
+	}
+}
+
+// removeItem is Remove, the column's fourth group: its click removes every drawing of the symbol on screen
+// at once, its menu "Remove options" drawings, indicators or both. No confirmation: undo brings them back
+// (design, "Undo instead of confirm()").
+func (s *Shell) removeItem() barItem {
+	b := s.bar.button("remove")
+	b.Icon = icons.Trash
+	b.Tip = kit.Tip{Name: "Remove objects", Desc: "Deletes all drawings, or indicators too from its menu. Undo brings them back."}
+	b.ArrowTip, b.Open = kit.Tip{Name: "Remove options"}, s.barMenuOpen("remove")
+	return barItem{key: "remove", group: barRemove, b: b, click: func() { s.removeAll(true, false) },
+		arrow: func() { s.toggleBarMenu("remove", false, s.removeRows) }}
+}
+
+// keptByRemoveAll is what Remove leaves of a symbol's drawings, as today's browser version leaves it
+// (keptByRemoveAll in web/js/drawings.js): those the app doesn't show (a type it doesn't know, a drawing
+// hidden in the file), which the user can't see, and the locked ones unless "Always remove locked drawings"
+// is on, as TradingView's switch says.
+func keptByRemoveAll(list []state.Drawing, removeLocked bool) []state.Drawing {
+	var kept []state.Drawing
+	for _, raw := range list {
+		d, ok := drawings.Decode(raw)
+		if !ok || d.Hidden() || d.Locked() && !removeLocked {
+			kept = append(kept, raw)
+		}
+	}
+	return kept
+}
+
+// removeLocked is the switch "Always remove locked drawings".
+func (s *Shell) removeLocked() (on bool) {
+	s.prefs.view(func(p *Prefs) { on = p.Draw.RemoveLocked })
+	return on
+}
+
+// removeAll removes the shown symbol's drawings, the pane's indicators, or both, in one update and one undo
+// entry.
+func (s *Shell) removeAll(drawingsToo, indicatorsToo bool) {
+	sym, removeLocked := s.shown.Symbol, s.removeLocked()
+	var changes []drawings.Change
+	var inds *[2][]state.Indicator
+	s.update(func(st *state.State) {
+		if drawingsToo {
+			list, _ := drawingsOf(st, sym)
+			after := keptByRemoveAll(list, removeLocked)
+			if changes = drawings.Diff(list, after); len(changes) > 0 {
+				if st.Drawings == nil {
+					st.Drawings = state.NewOrdered[[]state.Drawing]()
+				}
+				st.Drawings.Set(sym, after)
+			}
+		}
+		if p := activePane(st); indicatorsToo && p >= 0 && len(st.Panes[p].Indicators) > 0 {
+			inds = &[2][]state.Indicator{cloneIndicators(st.Panes[p].Indicators), {}}
+			st.Panes[p].Indicators = []state.Indicator{}
+		}
+	})
+	if len(changes) == 0 && inds == nil {
+		return
+	}
+	label := "remove all drawings"
+	switch {
+	case len(changes) == 0:
+		label = "remove all indicators"
+	case inds != nil:
+		label = "remove all drawings and indicators"
+	}
+	// The selection goes with its drawing when the sync shows the list (showDrawings).
+	s.pushUndo(undoEntry{Label: label, Symbol: sym, Changes: changes, Indicators: inds})
+}
+
+// counted is "1 drawing", "3 drawings", "0 drawings": the singular for 1, as measured (24.4).
+func counted(n int, one string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return strconv.Itoa(n) + " " + one + "s"
+}
+
+// removeRows is the menu "Remove options" with live counts: what each row would remove, a line, and the
+// switch "Always remove locked drawings".
+func (s *Shell) removeRows() ([]kit.MenuItem, []barMenuRow) {
+	removeLocked := s.removeLocked()
+	var list []state.Drawing
+	s.cfg.State.View(func(st *state.State) { list, _ = drawingsOf(st, s.shown.Symbol) })
+	nd := len(list) - len(keptByRemoveAll(list, removeLocked))
+	ni := len(s.shown.Indicators)
+	d, i := counted(nd, "drawing"), counted(ni, "indicator")
+	return []kit.MenuItem{
+		{Label: "Remove " + d}, {Label: "Remove " + i}, {Label: "Remove " + d + " & " + i},
+		{}, {Label: "Always remove locked drawings", Trailing: kit.TrailingSwitch, On: removeLocked},
+	}, []barMenuRow{
+		{pick: func() { s.removeAll(true, false) }},
+		{pick: func() { s.removeAll(false, true) }},
+		{pick: func() { s.removeAll(true, true) }},
+		{},
+		{toggle: func() {
+			s.prefs.change(func(p *Prefs) bool { p.Draw.RemoveLocked = !p.Draw.RemoveLocked; return true })
+		}},
 	}
 }
 

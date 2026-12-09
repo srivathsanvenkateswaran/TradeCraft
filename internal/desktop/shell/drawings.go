@@ -96,6 +96,7 @@ func (s *Shell) drawEvents(gtx layout.Context) {
 	for _, e := range s.chart.DrawingEvents() {
 		switch e.Act {
 		case chart.DrawCreated:
+			s.showDrawingsAgain() // drawmodes.go
 			s.editDrawings("create "+toolName(e.Drawing), func(list []state.Drawing) []state.Drawing {
 				return append(list, e.Drawing)
 			})

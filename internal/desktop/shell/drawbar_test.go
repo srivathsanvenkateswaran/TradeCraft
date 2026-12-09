@@ -301,8 +301,8 @@ func TestALowWindowScrollsTheColumn(t *testing.T) {
 		t.Errorf("scrolled to the end, the last button is at %v, want it to end 6 dp over the window's bottom", last.rect)
 	}
 	ts.clickBar(t, last.key)
-	if !ts.shown.Keep {
-		t.Errorf("a click on the last button, %s, did nothing", last.key)
+	if got := ts.savedDrawings("BINANCE:BTCUSDT"); last.key != "remove" || len(got) != 0 {
+		t.Errorf("a click on the last button, %s, left %d drawings", last.key, len(got))
 	}
 	ts.w.Scroll(20, 200, 0, -1000)
 	ts.w.Frame()

@@ -145,7 +145,8 @@ type Chart struct {
 	manual    *scale.Range
 	manualLog scale.LogFormula
 
-	pointerMode pointerMode // the pointer's mode (cursor.go)
+	pointerMode pointerMode   // the pointer's mode (cursor.go)
+	hidden      hiddenStudies // the studies while Hide indicators is on (study.go)
 
 	// Pointer state, in the chart's local device pixels.
 	hover    f32.Point

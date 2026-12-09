@@ -76,6 +76,8 @@ type DrawPrefs struct {
 	HoldTip    *bool             // the values tooltip on a long press, on when nil: "holdTip"
 	ToolbarAt  *[2]int           // the selected drawing's toolbar after a drag, dp from the chart's top left: "toolbarAt"
 	Colors     []string          // the user's own colours: "colors"
+	// RemoveLocked is the Remove menu's "Always remove locked drawings": "removeLocked" (Task D25).
+	RemoveLocked bool
 	// Extra is the keys this build doesn't know, and known keys whose value doesn't fit, as they were.
 	Extra map[string]json.RawMessage
 }
@@ -109,6 +111,8 @@ func (d *DrawPrefs) read(v json.RawMessage) bool {
 			return readValue(v, &d.ToolbarAt)
 		case "colors":
 			return readValue(v, &d.Colors)
+		case "removeLocked":
+			return readValue(v, &d.RemoveLocked)
 		}
 		return false
 	})
@@ -133,6 +137,7 @@ func (d DrawPrefs) members() []member {
 	add("holdTip", d.HoldTip != nil, d.HoldTip)
 	add("toolbarAt", d.ToolbarAt != nil, d.ToolbarAt)
 	add("colors", d.Colors != nil, d.Colors)
+	add("removeLocked", d.RemoveLocked, d.RemoveLocked)
 	return ms
 }
 

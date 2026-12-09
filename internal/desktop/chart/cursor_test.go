@@ -3,6 +3,7 @@ package chart
 import (
 	"testing"
 
+	"gioui.org/io/input"
 	"gioui.org/io/pointer"
 
 	"tradecraft/internal/desktop/drawings"
@@ -189,5 +190,32 @@ func TestTheEraserReach(t *testing.T) {
 		if erased != tc.erases {
 			t.Errorf("%+v: erased %v", tc, erased)
 		}
+	}
+}
+
+// Hidden studies draw no pane and no row; the chart keeps them, takes new ones while hidden, and shows them
+// again (the column's Hide indicators).
+func TestHideStudies(t *testing.T) {
+	c := testChart()
+	c.SetStudies([]Study{rsiStudy(2000, 1)})
+	var r input.Router
+	layoutAt(c, &r, 1000, 1028, 1)
+	if len(c.last.panes) != 1 {
+		t.Fatalf("%d panes before hiding", len(c.last.panes))
+	}
+	c.SetHideStudies(true)
+	layoutAt(c, &r, 1000, 1028, 1)
+	if len(c.last.panes) != 0 || len(c.Studies()) != 1 || !c.HidesStudies() {
+		t.Errorf("hidden: %d panes, %d studies kept", len(c.last.panes), len(c.Studies()))
+	}
+	c.SetStudies([]Study{rsiStudy(2000, 1), macdStudy(2000, 2)})
+	layoutAt(c, &r, 1000, 1028, 1)
+	if len(c.last.panes) != 0 || len(c.Studies()) != 2 {
+		t.Errorf("set while hidden: %d panes, %d studies kept", len(c.last.panes), len(c.Studies()))
+	}
+	c.SetHideStudies(false)
+	layoutAt(c, &r, 1000, 1028, 1)
+	if len(c.last.panes) != 2 {
+		t.Errorf("shown again: %d panes", len(c.last.panes))
 	}
 }

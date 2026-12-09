@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"encoding/json"
 	"image"
 	"slices"
 	"strings"
@@ -281,5 +282,269 @@ func TestKeepDrawingKeepsTheToolArmed(t *testing.T) {
 	}
 	if got := ts.savedDrawings("BINANCE:BTCUSDT"); len(got) != 4 || ts.chart.Tool() != "trend" {
 		t.Errorf("after four presses the symbol has %d drawings and the tool is %q", len(got), ts.chart.Tool())
+	}
+}
+
+// withRSI is drawingsState's 1h chart of BTCUSDT with an RSI in its pane, Trendlines A and B and more.
+func withRSI(more ...string) string {
+	return strings.Replace(drawingsState(more...), `"tf":"1h"}`, `"tf":"1h","indicators":[{"uid":"r1","id":"rsi","params":{}}]}`, 1)
+}
+
+// rsiShell is a shell on withRSI(more...) with its bars loaded, and a count of the window's own updates.
+func rsiShell(t *testing.T, prefs *memPrefs, more ...string) (*testShell, *int) {
+	t.Helper()
+	ts := openTestShell(t, withRSI(more...), prefs, image.Pt(1280, 800), 1)
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	ts.w.Frame()
+	updates := new(int)
+	cancel := ts.store.Subscribe(func(c state.Change) {
+		if c.Origin == Origin {
+			*updates++
+		}
+	})
+	t.Cleanup(cancel)
+	return ts, updates
+}
+
+// paneIndicators is the JSON of the state's first pane's indicators.
+func (ts *testShell) paneIndicators(t *testing.T) string {
+	t.Helper()
+	var inds []state.Indicator
+	ts.store.View(func(st *state.State) {
+		if len(st.Panes) > 0 {
+			inds = st.Panes[0].Indicators
+		}
+	})
+	b, err := json.Marshal(inds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// lockedC is a locked Trendline C.
+var lockedC = strings.Replace(trendJSON("C", 450, 108, 490, 112), `"type"`, `"locked":true,"type"`, 1)
+
+// Lock: the button is on with the closed padlock and "Unlock…", a drag on a drawing pans and moves nothing,
+// and the preference is kept over a restart.
+func TestLockAll(t *testing.T) {
+	prefs := &memPrefs{}
+	ts := openTestShell(t, drawingsState(), prefs, image.Pt(1280, 800), 1)
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	ts.w.Frame()
+	ts.clickBar(t, "lock")
+	b := ts.barItem(t, "lock").b
+	if !b.On || b.Icon != icons.Lock || b.Tip.Name != "Unlock drawings and indicators" || !ts.chart.Toggles().LockAll {
+		t.Errorf("Lock on: the button is on %v with %q, the chart's LockAll %v", b.On, b.Tip.Name, ts.chart.Toggles().LockAll)
+	}
+	before := ts.savedJSON("BINANCE:BTCUSDT")
+	x, y := ts.onDrawing(t, "A")
+	from := ts.chart.RightOffset()
+	ts.w.Drag(x, y, x+80, y+30, 4)
+	ts.w.Frame()
+	if ts.savedJSON("BINANCE:BTCUSDT") != before || ts.chart.RightOffset() == from {
+		t.Errorf("a drag on a drawing with Lock on moved it, or didn't pan (offset %v, was %v)", ts.chart.RightOffset(), from)
+	}
+	ts.Close()
+	ts = openTestShell(t, drawingsState(), prefs, image.Pt(1280, 800), 1)
+	ts.w.Frame()
+	if b := ts.barItem(t, "lock").b; !b.On || !ts.chart.Toggles().LockAll {
+		t.Error("Lock isn't on after a restart")
+	}
+}
+
+// Lock has no menu and no strip: a click at x 46 toggles it (overview, decision 8).
+func TestLockHasNoMenu(t *testing.T) {
+	ts := barShell(t, nil)
+	it := ts.barItem(t, "lock")
+	if !it.b.ArrowTip.IsZero() {
+		t.Error("Lock has a strip")
+	}
+	ts.w.Click(46, float32(it.rect.Min.Y+19))
+	ts.w.Frame()
+	if !ts.barItem(t, "lock").b.On || ts.bar.menu.owner != "" {
+		t.Error("a click at x 46 didn't toggle Lock, or opened a menu")
+	}
+}
+
+// Hide all: no drawing is drawn or hit, the tooltip is "Show all drawings", and a restart keeps it, the
+// button shown on with the struck-through eye.
+func TestHideAll(t *testing.T) {
+	prefs := &memPrefs{}
+	ts := openTestShell(t, drawingsState(), prefs, image.Pt(1280, 800), 1)
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	ts.w.Frame()
+	x, y := ts.onDrawing(t, "A")
+	ts.clickBar(t, "hide")
+	ts.w.Frame()
+	if _, ok := ts.chart.DrawingBox("A"); ok || !ts.chart.Toggles().HideAll {
+		t.Error("with Hide all on, A is still drawn")
+	}
+	ts.w.Click(x, y)
+	ts.w.Frame()
+	if id, ok := ts.chart.Selected(); ok {
+		t.Errorf("a press where A was selected %s", id)
+	}
+	if b := ts.barItem(t, "hide").b; !b.On || b.Tip.Name != "Show all drawings" || b.Icon != icons.EyeOff {
+		t.Errorf("the Hide button is on %v with %q", b.On, b.Tip.Name)
+	}
+	ts.Close()
+	ts = openTestShell(t, drawingsState(), prefs, image.Pt(1280, 800), 1)
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	ts.w.Frame()
+	if b := ts.barItem(t, "hide").b; !b.On || b.Icon != icons.EyeOff || b.Tip.Name != "Show all drawings" {
+		t.Error("after a restart the Hide button isn't shown on")
+	}
+	if _, ok := ts.chart.DrawingBox("A"); ok {
+		t.Error("after a restart A is drawn")
+	}
+	ts.clickBar(t, "hide")
+	ts.w.Frame()
+	if _, ok := ts.chart.DrawingBox("A"); !ok {
+		t.Error("Show all drawings didn't bring A back")
+	}
+}
+
+// Hide's menu: three rows. Hide indicators hides the studies and leaves the drawings, and writes nothing.
+func TestHideOptions(t *testing.T) {
+	ts, updates := rsiShell(t, &memPrefs{})
+	before := ts.paneIndicators(t)
+	ts.openStrip(t, "hide")
+	if got, want := ts.menuRows(), []string{"Hide drawings", "Hide indicators", "Hide all"}; !slices.Equal(got, want) {
+		t.Errorf("the Hide options are %q, want %q", got, want)
+	}
+	if r, _ := ts.w.FindButtonIn("Hide drawings", ts.bar.menu.menu.Rect()); r.Dy() != 32 {
+		t.Errorf("a row is %d high, want 32", r.Dy())
+	}
+	ts.pickRow(t, "hide", "Hide indicators")
+	ts.w.Frame()
+	if !ts.chart.HidesStudies() || ts.chart.Toggles().HideAll || !ts.barItem(t, "hide").b.On {
+		t.Errorf("Hide indicators: the studies hidden %v, the drawings hidden %v", ts.chart.HidesStudies(), ts.chart.Toggles().HideAll)
+	}
+	if _, ok := ts.chart.DrawingBox("A"); !ok {
+		t.Error("Hide indicators hid the drawings")
+	}
+	if ts.paneIndicators(t) != before || *updates != 0 {
+		t.Errorf("Hide indicators wrote %d updates; the indicators are %s, were %s", *updates, ts.paneIndicators(t), before)
+	}
+	ts.pickRow(t, "hide", "Hide all")
+	ts.w.Frame()
+	if !ts.chart.HidesStudies() || !ts.chart.Toggles().HideAll {
+		t.Error("Hide all doesn't hide both")
+	}
+	ts.clickBar(t, "hide")
+	if ts.chart.HidesStudies() || ts.chart.Toggles().HideAll {
+		t.Error("the button didn't show both again")
+	}
+}
+
+// A drawing placed while the drawings are hidden turns Hide off, and shows (P).
+func TestDrawingWhileHiddenShowsAllAgain(t *testing.T) {
+	ts, _ := drawShell(t)
+	ts.clickBar(t, "hide")
+	ts.clickBar(t, "group:trend")
+	ts.w.Click(ts.inChart(0.3, 0.3))
+	ts.w.Click(ts.inChart(0.5, 0.5))
+	ts.w.Frame()
+	if ts.barItem(t, "hide").b.On || ts.chart.Toggles().HideAll {
+		t.Error("Hide is still on after a drawing was placed")
+	}
+	if _, ok := ts.chart.DrawingBox("A"); !ok {
+		t.Error("the drawings aren't shown again")
+	}
+}
+
+// Remove takes every drawing of the symbol on screen in one update; the other symbol's stay.
+func TestRemoveAll(t *testing.T) {
+	ts, writes := drawShell(t, trendJSON("C", 450, 108, 490, 112))
+	eth := ts.savedJSON("BINANCE:ETHUSDT")
+	ts.clickBar(t, "remove")
+	if got := ts.savedDrawings("BINANCE:BTCUSDT"); len(got) != 0 || *writes != 1 {
+		t.Errorf("after Remove BTCUSDT has %v, in %d writes", drawingIDs(got), *writes)
+	}
+	if ts.savedJSON("BINANCE:ETHUSDT") != eth {
+		t.Error("Remove changed ETHUSDT's drawings")
+	}
+	if e, ok := ts.undos.CanUndo(); !ok || e.Label != "remove all drawings" {
+		t.Errorf("the undo entry is %q", e.Label)
+	}
+}
+
+// A locked drawing stays, unless "Always remove locked drawings" is on. One the app can't draw stays too, as
+// in today's browser version.
+func TestRemoveAllSparesLocked(t *testing.T) {
+	odd := `{"id":"Z","type":"pitchfork","points":[]}`
+	ts, _ := drawShell(t, lockedC, odd)
+	ts.clickBar(t, "remove")
+	if got := drawingIDs(ts.savedDrawings("BINANCE:BTCUSDT")); !slices.Equal(got, []string{"C", "Z"}) {
+		t.Errorf("after Remove BTCUSDT has %v, want the locked C and the unknown Z", got)
+	}
+	ts.pickRow(t, "remove", "Always remove locked drawings")
+	ts.closeBarMenu()
+	ts.w.Frame()
+	ts.clickBar(t, "remove")
+	if got := drawingIDs(ts.savedDrawings("BINANCE:BTCUSDT")); !slices.Equal(got, []string{"Z"}) {
+		t.Errorf("with the switch on Remove left %v, want Z", got)
+	}
+}
+
+// The Remove menu's rows count what each would remove, live, with the singular for 1.
+func TestRemoveOptionsCount(t *testing.T) {
+	ts, _ := rsiShell(t, &memPrefs{}, trendJSON("C", 450, 108, 490, 112))
+	ts.openStrip(t, "remove")
+	want := []string{"Remove 3 drawings", "Remove 1 indicator", "Remove 3 drawings & 1 indicator", "—", "Always remove locked drawings"}
+	if got := ts.menuRows(); !slices.Equal(got, want) {
+		t.Errorf("the Remove options are %q, want %q", got, want)
+	}
+	ts.removeDrawing("A")
+	ts.w.Frame()
+	if got := ts.menuRows(); got[0] != "Remove 2 drawings" || got[2] != "Remove 2 drawings & 1 indicator" {
+		t.Errorf("after a removal the open menu says %q", got)
+	}
+	if !ts.barMenuOpen("remove") {
+		t.Error("the menu closed")
+	}
+}
+
+// The third row takes the drawings and the indicator in one update and one undo entry; ⌘Z brings both back
+// in one update.
+func TestRemoveAllIsOneUndo(t *testing.T) {
+	ts, updates := rsiShell(t, &memPrefs{}, lockedC)
+	before, inds := ts.savedJSON("BINANCE:BTCUSDT"), ts.paneIndicators(t)
+	ts.pickRow(t, "remove", "Remove 2 drawings & 1 indicator")
+	if got := drawingIDs(ts.savedDrawings("BINANCE:BTCUSDT")); !slices.Equal(got, []string{"C"}) || ts.paneIndicators(t) != "[]" || *updates != 1 {
+		t.Errorf("after the third row: drawings %v, indicators %s, %d updates", got, ts.paneIndicators(t), *updates)
+	}
+	ts.w.Press("Z", key.ModShortcut)
+	ts.w.Frame()
+	if ts.savedJSON("BINANCE:BTCUSDT") != before || ts.paneIndicators(t) != inds || *updates != 2 {
+		t.Errorf("after ⌘Z: drawings %s, indicators %s, %d updates", ts.savedJSON("BINANCE:BTCUSDT"), ts.paneIndicators(t), *updates)
+	}
+	ts.w.Press("Y", key.ModShortcut)
+	ts.w.Frame()
+	if got := drawingIDs(ts.savedDrawings("BINANCE:BTCUSDT")); !slices.Equal(got, []string{"C"}) || ts.paneIndicators(t) != "[]" {
+		t.Errorf("after ⌘Y: drawings %v, indicators %s", got, ts.paneIndicators(t))
+	}
+}
+
+// The switch is kept in the preferences.
+func TestTheSwitchIsKept(t *testing.T) {
+	prefs := &memPrefs{}
+	ts := openTestShell(t, drawingsState(), prefs, image.Pt(1280, 800), 1)
+	ts.w.Frame()
+	ts.pickRow(t, "remove", "Always remove locked drawings")
+	if !ts.removeLocked() {
+		t.Fatal("the switch didn't turn on")
+	}
+	ts.Close()
+	b, _ := prefs.saved()
+	if !strings.Contains(string(b), `"removeLocked":true`) {
+		t.Errorf("saved %s", b)
+	}
+	ts = openTestShell(t, drawingsState(), prefs, image.Pt(1280, 800), 1)
+	ts.w.Frame()
+	ts.openStrip(t, "remove")
+	if items := ts.bar.menu.menu.Items; !items[len(items)-1].On {
+		t.Error("after a restart the switch is off")
 	}
 }

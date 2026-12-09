@@ -19,6 +19,9 @@ type undoEntry struct {
 	Symbol  string
 	Changes []drawings.Change // nil for a view entry
 	View    *viewChange       // Task D43 and D67 fill it
+	// Indicators is the pane's indicators before and after, for an entry of Remove's that took them
+	// (Task D25): undo writes the first back and redo the second, in the update of the drawings.
+	Indicators *[2][]state.Indicator
 }
 
 // viewChange is a change of the view that can be undone (Tasks D43 and D67).
@@ -66,11 +69,22 @@ func (s *Shell) step(back bool) bool {
 func (s *Shell) applyEntry(e undoEntry, back bool) bool {
 	done := 0
 	s.update(func(st *state.State) {
+		if e.Indicators != nil {
+			if p := activePane(st); p >= 0 {
+				inds := e.Indicators[1]
+				if back {
+					inds = e.Indicators[0]
+				}
+				st.Panes[p].Indicators = cloneIndicators(inds)
+				done++
+			}
+		}
 		list, _ := drawingsOf(st, e.Symbol)
-		var out []state.Drawing
-		if out, done = drawings.Apply(list, e.Changes, back); done == 0 {
+		out, n := drawings.Apply(list, e.Changes, back)
+		if n == 0 {
 			return
 		}
+		done += n
 		if st.Drawings == nil {
 			st.Drawings = state.NewOrdered[[]state.Drawing]()
 		}
