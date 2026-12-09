@@ -1,15 +1,19 @@
 package shell
 
 import (
+	"encoding/json"
 	"image"
+	"image/color"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	"gioui.org/io/key"
 
 	"tradecraft/internal/desktop/drawings"
 	"tradecraft/internal/desktop/theme"
+	"tradecraft/internal/state"
 )
 
 // everyRow gives Trendline a dialog with every row kind in three tabs, its drawing and toolbar kept.
@@ -484,6 +488,92 @@ func TestAWidthRow(t *testing.T) {
 		t.Errorf("the drawing is %s", oneJSON(t, d))
 	}
 	if got := ts.undoLabel(); got != "change trendline line width" {
+		t.Errorf("the label is %q", got)
+	}
+}
+
+// fakeLevels has the tool-key hook give Trendline three levels, as PR 7's drawings.KeyValue gives a Fib its
+// 24: a check, a value and a colour each, read from the style's extra keys "lvN.part" or their defaults, and
+// written there.
+func fakeLevels(t *testing.T) {
+	t.Helper()
+	kv, sk := toolKeyValue, toolSetKey
+	t.Cleanup(func() { toolKeyValue, toolSetKey = kv, sk })
+	part := func(key string) (string, bool) {
+		rest, ok := strings.CutPrefix(key, "style.levels.")
+		if !ok {
+			return "", false
+		}
+		return "lv" + rest, true
+	}
+	toolKeyValue = func(d *drawings.Drawing, key string) (any, bool) {
+		if key == "style.levels" {
+			return 3, true
+		}
+		name, ok := part(key)
+		if !ok {
+			return nil, false
+		}
+		if d.Raw.Style != nil {
+			if b, ok := d.Raw.Style.Extra[name]; ok {
+				var v any
+				_ = json.Unmarshal(b, &v)
+				return v, true
+			}
+		}
+		switch {
+		case strings.HasSuffix(key, ".visible"):
+			return true, true
+		case strings.HasSuffix(key, ".value"):
+			return 0.5, true
+		}
+		return theme.Hex("#f23645"), true
+	}
+	toolSetKey = func(raw *state.Drawing, key string, v any) bool {
+		name, ok := part(key)
+		if !ok {
+			return false
+		}
+		if c, ok := v.(color.NRGBA); ok {
+			v = drawings.FormatColor(c)
+		}
+		if raw.Style == nil {
+			raw.Style = &state.Style{}
+		}
+		if raw.Style.Extra == nil {
+			raw.Style.Extra = map[string]json.RawMessage{}
+		}
+		raw.Style.Extra[name], _ = json.Marshal(v)
+		return true
+	}
+}
+
+// A RowLevels row is drawn from the tool's data: a check, a value and a colour for each level, in two
+// columns; each writes its own key, and its undo label says levels.
+func TestALevelsRow(t *testing.T) {
+	fakeLevels(t)
+	oneTab(t, drawings.Row{Kind: drawings.RowLevels, Label: "Levels", Key: "style.levels"})
+	ts, _ := selectedShell(t)
+	ts.clickToolbar(t, "Settings")
+	ts.w.Frame()
+	r := ts.dset.shown()[0]
+	if len(r.rects) != 9 || len(r.levels) != 3 {
+		t.Fatalf("the row has %d controls for %d levels", len(r.rects), len(r.levels))
+	}
+	if r.rects[3].Min.Y != r.rects[0].Min.Y || r.rects[3].Min.X <= r.rects[2].Max.X {
+		t.Errorf("the second level isn't beside the first: %v, %v", r.rects[0], r.rects[3])
+	}
+	if !r.levels[1].check.Value || r.levels[1].value.Text() != "0.5" {
+		t.Errorf("level 1 reads %v, %q", r.levels[1].check.Value, r.levels[1].value.Text())
+	}
+	ts.clickRow(t, 0, 3) // level 1's check
+	ts.typeInRow(t, 0, 7, "0.618")
+	ts.clickButton(t, "Ok")
+	js := oneJSON(t, ts.saved(t, "A"))
+	if !strings.Contains(js, `"lv1.visible":false`) || !strings.Contains(js, `"lv2.value":0.618`) {
+		t.Errorf("the drawing is %s", js)
+	}
+	if got := ts.undoLabel(); got != "change trendline levels" {
 		t.Errorf("the label is %q", got)
 	}
 }
