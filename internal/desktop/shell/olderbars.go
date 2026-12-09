@@ -3,6 +3,7 @@ package shell
 import (
 	"context"
 	"errors"
+	"math"
 	"strconv"
 	"time"
 
@@ -14,6 +15,18 @@ import (
 // is tens of requests.
 const olderTimeout = 2 * time.Minute
 
+// olderMaxBars is the most bars one page asks for: 5 requests to Binance or Bybit, where 50,000 one-minute
+// bars would be 50.
+const olderMaxBars = 5000
+
+// olderBackoff is how long the same symbol and interval wait after an error before they are asked again,
+// doubling each time up to olderMaxBackoff. There is no limiter per source yet (the data design's), so this
+// keeps a caller that asks on every frame from asking a failing source on every frame.
+const (
+	olderBackoff    = 2 * time.Second
+	olderMaxBackoff = time.Minute
+)
+
 // olderPage is what one request for older bars brought: its bars, whether the source has nothing older
 // (Reached or ErrNoHistory), and the source that served it, which a caller compares with its chart's to
 // refuse a page from another one.
@@ -21,41 +34,72 @@ type olderPage struct {
 	bars      []series.Candle
 	exhausted bool
 	provider  string
+
+	series string // the symbol and interval it was for
+	end    int64  // and the end it was asked before
+}
+
+// olderWait is when a symbol and interval that failed may be asked again, and how long the next failure waits.
+type olderWait struct {
+	until time.Time
+	next  time.Duration
 }
 
 // olderBars fetches pages of bars before a time on its own goroutine, one at a time. Replay (PR 7) and
 // compare (PR 8) hold one each per chart. It knows nothing of the shell, so that a chart's slot can hold it.
 // Its methods are called from the window's goroutine.
+//
+// It remembers what it learned from the pages taken: a symbol and interval that failed wait before they are
+// asked again (olderBackoff), and one whose source ran out isn't asked for bars before the end of the page
+// that said so, as everything there was came in that page and the ones before it. An ask it refuses does
+// nothing: no request, no page, no wake.
 type olderBars struct {
 	load loader.Loader[olderPage]
+	now  func() time.Time
 	// asked is the request in flight or whose page hasn't been taken: symbol, tf, end and n.
 	asked string
+	// waits are the symbols and intervals that failed; ranOut the end of the page after which each that ran
+	// out has nothing older (the largest int64 for ErrNoHistory).
+	waits  map[string]olderWait
+	ranOut map[string]int64
 }
 
 // newOlderBars is an olderBars that calls wake when a page has arrived, typically the window's Invalidate.
 func newOlderBars(wake func()) *olderBars {
-	o := &olderBars{}
+	o := &olderBars{now: time.Now, waits: map[string]olderWait{}, ranOut: map[string]int64{}}
 	o.load.Timeout, o.load.Wake = olderTimeout, wake
 	return o
 }
 
-// ask starts fetching up to n bars of symbol on tf before end, unless the same is in flight or waiting to be
-// taken. Any other ask drops the one in flight, a new one for another symbol or tf among them.
+// ask starts fetching up to n bars (at most olderMaxBars) of symbol on tf before end, unless the same is in
+// flight or waiting to be taken, the symbol and tf are waiting after an error, or they ran out at or after
+// end. Any other ask drops the one in flight, a new one for another symbol or tf among them.
 func (o *olderBars) ask(d Data, symbol, tf string, end int64, n int) {
-	key := symbol + "\x00" + tf + "\x00" + strconv.FormatInt(end, 10) + "\x00" + strconv.Itoa(n)
+	n = min(n, olderMaxBars)
+	ser := symbol + "\x00" + tf
+	key := ser + "\x00" + strconv.FormatInt(end, 10) + "\x00" + strconv.Itoa(n)
 	if key == o.asked && o.load.Busy() {
+		return
+	}
+	if w, ok := o.waits[ser]; ok && o.now().Before(w.until) {
+		return
+	}
+	if at, ok := o.ranOut[ser]; ok && end <= at {
 		return
 	}
 	o.asked = key
 	o.load.Start(key, func(ctx context.Context) (olderPage, error) {
+		p := olderPage{series: ser, end: end}
 		ch, err := d.CandlesBefore(ctx, symbol, tf, end, n)
 		if errors.Is(err, ErrNoHistory) {
-			return olderPage{exhausted: true}, err
+			p.exhausted = true
+			return p, err
 		}
 		if err != nil {
-			return olderPage{}, err
+			return p, err
 		}
-		return olderPage{bars: ch.Candles, exhausted: ch.Reached, provider: ch.Provider}, nil
+		p.bars, p.exhausted, p.provider = ch.Candles, ch.Reached, ch.Provider
+		return p, nil
 	})
 }
 
@@ -66,13 +110,31 @@ func (o *olderBars) take() (p olderPage, err error, ok bool) {
 	if !ok {
 		return olderPage{}, nil, false
 	}
-	return r.Val, r.Err, true
+	p, err = r.Val, r.Err
+	switch {
+	case errors.Is(err, ErrNoHistory):
+		o.ranOut[p.series] = math.MaxInt64
+	case err != nil:
+		wait := olderBackoff
+		if w, ok := o.waits[p.series]; ok {
+			wait = w.next
+		}
+		o.waits[p.series] = olderWait{until: o.now().Add(wait), next: min(2*wait, olderMaxBackoff)}
+	default:
+		delete(o.waits, p.series)
+		if p.exhausted {
+			o.ranOut[p.series] = max(o.ranOut[p.series], p.end)
+		}
+	}
+	return p, err, true
 }
 
-// stop cancels the request in flight and drops any page that wasn't taken.
+// stop cancels the request in flight, drops any page that wasn't taken, and forgets what it learned.
 func (o *olderBars) stop() {
 	o.load.Stop()
 	o.asked = ""
+	clear(o.waits)
+	clear(o.ranOut)
 }
 
 // joinOlder puts older before have without a repeat: a bar of older whose time is have[0]'s or later is
