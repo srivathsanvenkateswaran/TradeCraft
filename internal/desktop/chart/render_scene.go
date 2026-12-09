@@ -4,6 +4,7 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"unicode/utf8"
 
 	"gioui.org/f32"
 	"gioui.org/font"
@@ -11,7 +12,9 @@ import (
 	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
+	"gioui.org/text"
 	"gioui.org/unit"
+	"golang.org/x/image/math/fixed"
 
 	"tradecraft/internal/desktop/chart/dash"
 	"tradecraft/internal/desktop/drawings"
@@ -110,7 +113,7 @@ func (tc *textCache) get(c *Chart, gtx layout.Context, s string, size unit.Sp, c
 		tc.m = map[textKey]labelText{}
 	}
 	m := op.Record(&tc.ops)
-	dims := c.label(gtx, &tc.ops, s, size, col, font.Normal)
+	dims := c.figuresLabel(gtx, &tc.ops, s, size, col)
 	t := labelText{call: m.Stop(), dims: dims, middle: c.metrics(gtx, s, font.Normal).middle}
 	tc.m[k] = t
 	return t
@@ -823,3 +826,74 @@ func (sc *sceneCtx) handle(h drawings.Handle, selected, ring bool) {
 
 // noTurn leaves a point where it is.
 func noTurn(x, y float64) (float64, float64) { return x, y }
+
+// figuresLabel is Chart.label with every digit in a cell as wide as the font's widest digit, centred in it:
+// a drawing's label, whose numbers TradingView writes in figures of one width (the comparison of PR 6,
+// item 7). Gio's shaper can't ask Inter for its tabular figures, so its proportional digits are placed so,
+// as the kit's Figures places them; what isn't a digit keeps the advance the font gives it.
+func (c *Chart) figuresLabel(gtx layout.Context, ops *op.Ops, s string, size unit.Sp, col color.NRGBA) layout.Dimensions {
+	px := gtx.Sp(size)
+	cell := c.figureCell(gtx, px)
+	params := text.Parameters{Font: c.Theme.Font, PxPerEm: fixed.I(px), MaxLines: 1, MaxWidth: 1 << 20, Locale: gtx.Locale}
+	c.shaper.LayoutString(params, s)
+	var box image.Rectangle
+	base := 0
+	var buf [32]text.Glyph
+	path := buf[:0]
+	var pen fixed.Int26_6
+	rest := s
+	for g, ok := c.shaper.NextGlyph(); ok; g, ok = c.shaper.NextGlyph() {
+		adv := g.Advance
+		r, n := utf8.DecodeRuneInString(rest)
+		switch {
+		case g.Flags&text.FlagClusterBreak == 0 || g.Runes != 1 || rest == "":
+			for i := 0; i < int(g.Runes) && rest != ""; i++ {
+				_, k := utf8.DecodeRuneInString(rest)
+				rest = rest[k:]
+			}
+			g.X = pen
+		case r >= '0' && r <= '9':
+			rest = rest[n:]
+			g.X, adv = pen+(cell-g.Advance)/2, cell
+		default:
+			rest = rest[n:]
+			g.X = pen
+		}
+		pen += adv
+		rb := image.Rect(g.X.Floor(), int(g.Y)-g.Ascent.Ceil(), (g.X + g.Advance).Ceil(), int(g.Y)+g.Descent.Ceil())
+		if box == (image.Rectangle{}) {
+			box, base = rb, int(g.Y)
+		}
+		box = box.Union(rb)
+		if len(path) == cap(path) {
+			c.fillGlyphs(ops, path, col)
+			path = path[:0]
+		}
+		path = append(path, g)
+	}
+	c.fillGlyphs(ops, path, col)
+	box.Min.X, box.Max.X = min(box.Min.X, 0), max(box.Max.X, pen.Ceil()) // the cells from the pen's start
+	return layout.Dimensions{Size: box.Size(), Baseline: box.Dy() - base}
+}
+
+// figureCell is the widest of the regular font's ten digits at px pixels an em, kept for each size.
+func (c *Chart) figureCell(gtx layout.Context, px int) fixed.Int26_6 {
+	if w, ok := c.draw.figureCells[px]; ok {
+		return w
+	}
+	params := text.Parameters{Font: c.Theme.Font, PxPerEm: fixed.I(px), MaxLines: 1, MaxWidth: 1 << 20, Locale: gtx.Locale}
+	var cell fixed.Int26_6
+	for d := '0'; d <= '9'; d++ {
+		c.shaper.LayoutString(params, string(d))
+		var w fixed.Int26_6
+		for g, ok := c.shaper.NextGlyph(); ok; g, ok = c.shaper.NextGlyph() {
+			w += g.Advance
+		}
+		cell = max(cell, w)
+	}
+	if c.draw.figureCells == nil {
+		c.draw.figureCells = map[int]fixed.Int26_6{}
+	}
+	c.draw.figureCells[px] = cell
+	return cell
+}

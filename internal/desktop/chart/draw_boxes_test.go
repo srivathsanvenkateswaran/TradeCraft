@@ -241,7 +241,7 @@ func TestMeasureLabelWidth(t *testing.T) {
 	gtx := c.gtx()
 	widest := 0.0
 	for _, line := range s.Labels[0].Lines {
-		widest = max(widest, float64(c.label(gtx, new(op.Ops), line, 12, red, font.Normal).Size.X)/c.last.ratio)
+		widest = max(widest, float64(c.draw.textCache.get(c, gtx, line, 12, red).dims.Size.X)/c.last.ratio)
 	}
 	r = s.Labels[0].Rect
 	if w := r[1].X - r[0].X; math.Abs(w-(widest+18)) > 1 {
@@ -850,5 +850,20 @@ func TestARectanglesCornerCursors(t *testing.T) {
 		if got := c.drawCursor(); got != k.want {
 			t.Errorf("at bar %d, %v: the cursor is %v, want %v", k.i, k.p, got, k.want)
 		}
+	}
+}
+
+// A drawing's label writes its digits in equal cells, as TradingView's do (the comparison of PR 6, item 7):
+// "111" is as wide as "000", and a number with ones is wider than Inter writes it.
+func TestALabelsDigitsAreEqualWidth(t *testing.T) {
+	c := testChart()
+	gtx := c.gtx()
+	get := func(s string) int { return c.draw.textCache.get(c, gtx, s, 12, red).dims.Size.X }
+	if ones, zeros := get("111"), get("000"); ones != zeros {
+		t.Errorf("111 is %d px wide, 000 %d", ones, zeros)
+	}
+	s := "11,558.55 (19.99%) 1,155,855"
+	if figures, plain := get(s), c.label(gtx, new(op.Ops), s, 12, red, font.Normal).Size.X; figures <= plain {
+		t.Errorf("%q is %d px wide in figures, %d as Inter writes it", s, figures, plain)
 	}
 }

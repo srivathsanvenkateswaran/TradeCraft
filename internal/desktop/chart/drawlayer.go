@@ -9,6 +9,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
+	"golang.org/x/image/math/fixed"
 
 	"tradecraft/internal/desktop/drawings"
 	"tradecraft/internal/desktop/theme"
@@ -61,9 +62,10 @@ type drawLayer struct {
 	ok        bool
 	builds    int
 
-	sd        sceneDraw               // buffers for drawing scenes
-	textCache textCache               // the labels' lines, laid out (render_scene.go)
-	fillCols  map[fillKey]color.NRGBA // the fills' colours as drawn (fillColour)
+	sd          sceneDraw               // buffers for drawing scenes
+	textCache   textCache               // the labels' lines, laid out (render_scene.go)
+	fillCols    map[fillKey]color.NRGBA // the fills' colours as drawn (fillColour)
+	figureCells map[int]fixed.Int26_6   // the widest digit at each size, for labels (figuresLabel)
 
 	labels markLabels // the marks' labels on the axes (draw_axis.go)
 
