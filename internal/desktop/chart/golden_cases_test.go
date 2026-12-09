@@ -33,6 +33,8 @@ type goldenCase struct {
 	// Engine is for candles with indicators as the engine computes them on the fixture: "ema-rsi" or
 	// "macd-bb", the studies of engineGoldenStudies. The crosshair is in the first indicator pane.
 	Engine string
+	// Drawings is for Trendlines on candles: the drawings of drawingsGolden.
+	Drawings bool
 }
 
 // committedCases is the golden images in testdata/golden: every chart type in both themes at 1× and
@@ -40,7 +42,7 @@ type goldenCase struct {
 // the legend's rows in both themes at 1× and 2×, and candles and hollow candles with indicators' markers and
 // bar colours in both themes at 1× and 2×, candles with each of the three volume profiles in both
 // themes at 1× and 2×, and candles with an EMA and an RSI, and with Bollinger Bands and a MACD, as the
-// engine computes them, in both themes at 1× and 2×.
+// engine computes them, in both themes at 1× and 2×, and candles with Trendlines in both themes at 1× and 2×.
 //
 // The plan's candles-markers-vpvr has no images of its own: markers-candles has the arrows with "Cross up"
 // and "Cross down" that MA Cross gives, and profile-visible the visible range's profile.
@@ -75,6 +77,10 @@ func committedCases() []goldenCase {
 			gc.Name, gc.Engine = strings.Replace(gc.Name, Candles.ID(), Candles.ID()+"-"+kind, 1), kind
 			cases = append(cases, gc)
 		}
+	}
+	for _, gc := range goldenCases(Candles) {
+		gc.Name, gc.Drawings = strings.Replace(gc.Name, Candles.ID(), "drawings-trend", 1), true
+		cases = append(cases, gc)
 	}
 	return cases
 }

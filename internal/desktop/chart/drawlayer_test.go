@@ -3,7 +3,9 @@ package chart
 import (
 	"image"
 	"runtime"
+	"strconv"
 	"testing"
+	"time"
 
 	"gioui.org/f32"
 	"gioui.org/io/input"
@@ -357,5 +359,49 @@ func TestTheLayerReusesItsBuffers(t *testing.T) {
 	t.Logf("%d bytes a frame without drawings, %d with 200", without, with)
 	if with > without+2048 {
 		t.Errorf("200 drawings add %d bytes a frame", with-without)
+	}
+}
+
+// BenchmarkLayoutPanningWithDrawings is BenchmarkLayoutPanning's candles with 200 Trendlines over the bars
+// in view, each frame building the layer again: how much the layer adds to a frame of a pan.
+func BenchmarkLayoutPanningWithDrawings(b *testing.B) {
+	for _, way := range rectWays {
+		b.Run(way.name, func(b *testing.B) {
+			p := newPanner(b, Candles, way.batchPaths, noStudies)
+			bars := p.c.data.Bars
+			n := len(bars)
+			ds := make([]drawings.Drawing, 200)
+			for i := range ds {
+				k := n - 1 - (i*6)%1200
+				id, col := "d"+strconv.Itoa(i), blue()
+				st := &state.Style{}
+				if i%3 == 1 {
+					st.Dash = new("dashed")
+				}
+				var ok bool
+				ds[i], ok = drawings.Decode(state.Drawing{ID: &id, Type: new("trend"), Color: &col, Style: st, Points: []state.Point{
+					{Time: new(float64(bars[k-60].Time)), Price: new(bars[k-60].Low)}, {Time: new(float64(bars[k].Time)), Price: new(bars[k].High)},
+				}})
+				if !ok {
+					b.Fatal(id)
+				}
+			}
+			p.c.SetDrawings(ds, 1)
+			p.run(b, warmupFrames)
+			before := p.c.DrawingBuilds()
+			b.ReportAllocs()
+			b.ResetTimer()
+			times := p.run(b, b.N)
+			b.StopTimer()
+			if built := p.c.DrawingBuilds() - before; built != b.N {
+				b.Fatalf("%d of %d frames built the layer", built, b.N)
+			}
+			for _, at := range []struct {
+				unit string
+				p    int
+			}{{"p50-µs", 50}, {"p99-µs", 99}} {
+				b.ReportMetric(float64(percentile(times, at.p))/float64(time.Microsecond), at.unit)
+			}
+		})
 	}
 }

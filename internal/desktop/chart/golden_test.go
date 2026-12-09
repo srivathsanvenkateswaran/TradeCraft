@@ -28,9 +28,11 @@ import (
 	"tradecraft/internal/desktop/chart/dash"
 	"tradecraft/internal/desktop/chart/fixture"
 	"tradecraft/internal/desktop/chart/scale"
+	"tradecraft/internal/desktop/drawings"
 	"tradecraft/internal/desktop/goldentest"
 	"tradecraft/internal/desktop/theme"
 	"tradecraft/internal/series"
+	"tradecraft/internal/state"
 	"tradecraft/internal/ta"
 )
 
@@ -68,7 +70,38 @@ func goldenChart(gc goldenCase) *Chart {
 	if gc.Engine != "" {
 		c.SetStudies(engineGoldenStudies(gc.Engine, c.disp.bars))
 	}
+	if gc.Drawings {
+		c.SetDrawings(drawingsGolden(bars), 1)
+	}
 	return c
+}
+
+// drawingsGolden is Trendlines over the last bars of the fixture: one as TradingView draws a new one, then
+// one dashed 1 dp in red, one dotted 3 dp in green and flat, one upright 4 dp in orange, one dashed from 5,000
+// bars back that the pane's left edge cuts, and one to two bars past the last.
+func drawingsGolden(bars []series.Candle) []drawings.Drawing {
+	n := len(bars)
+	at := func(i int) float64 { return float64(bars[n-1].Time + int64(i-(n-1))*3600) }
+	line := func(id string, i0 int, p0 float64, i1 int, p1 float64, col string, st *state.Style) drawings.Drawing {
+		d, ok := drawings.Decode(state.Drawing{
+			ID: &id, Type: new("trend"), Color: &col, Style: st,
+			Points: []state.Point{{Time: new(at(i0)), Price: new(p0)}, {Time: new(at(i1)), Price: new(p1)}},
+		})
+		if !ok {
+			panic(id)
+		}
+		return d
+	}
+	b := func(i int) series.Candle { return bars[i] }
+	mid := (b(n-60).High + b(n-60).Low) / 2
+	return []drawings.Drawing{
+		line("a", n-120, b(n-120).Low, n-30, b(n-30).High, "#2962ff", nil),
+		line("b", n-100, b(n-100).High, n-10, b(n-10).Close, "#f23645", &state.Style{Width: new(1.0), Dash: new("dashed")}),
+		line("c", n-140, mid, n-50, mid, "#089981", &state.Style{Width: new(3.0), Dash: new("dotted")}),
+		line("d", n-70, b(n-70).Low, n-70, b(n-70).High, "#ff9800", &state.Style{Width: new(4.0)}),
+		line("e", n-5000, b(n-5000).Close, n-80, b(n-80).Close, "#9c27b0", &state.Style{Dash: new("dashed")}),
+		line("f", n-20, b(n-20).Close, n+1, b(n-1).Close, "#2962ff", nil),
+	}
 }
 
 // engineGoldenStudies is the studies of the images with indicators as the engine computes them on bars,
