@@ -3,7 +3,6 @@ package shell
 import (
 	"context"
 	"errors"
-	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -177,39 +176,36 @@ func TestAnErrorArrivesOnce(t *testing.T) {
 	}
 }
 
-// waitGoroutines waits until there are no more goroutines than n: the runtime's count, as the shell's tests
-// have no leak checker.
-func waitGoroutines(t *testing.T, n int) {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for runtime.NumGoroutine() > n {
-		if time.Now().After(deadline) {
-			t.Fatalf("%d goroutines, want %d at most", runtime.NumGoroutine(), n)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-}
-
+// Stop cancels the request in flight, and what it brings after is dropped: no page and no wake. The flight's
+// end is seen by the fake itself, not by counting the process's goroutines, which other tests' come and go in.
 func TestStopEndsTheFlight(t *testing.T) {
-	ended := make(chan error, 1)
+	ended, returned := make(chan error, 1), make(chan struct{})
 	f := &fakeData{older: func(ctx context.Context, _, _ string, _ int64, _ int) (series.Chart, error) {
+		defer close(returned)
 		<-ctx.Done()
 		ended <- ctx.Err()
-		return series.Chart{}, ctx.Err()
+		return series.Chart{Candles: testBars(5, testStart)}, nil
 	}}
-	before := runtime.NumGoroutine()
-	o, _ := newTestOlder(t)
+	o, woke := newTestOlder(t)
 	o.ask(f, "BINANCE:BTCUSDT", "1h", testStart.Unix(), 100)
-	if runtime.NumGoroutine() <= before {
+	if !o.load.Busy() {
 		t.Fatal("no flight")
 	}
 	o.stop()
 	if err := <-ended; !errors.Is(err, context.Canceled) {
 		t.Errorf("the flight ended by %v", err)
 	}
-	waitGoroutines(t, before)
+	<-returned
+	select {
+	case <-woke:
+		t.Error("woken after stop")
+	case <-time.After(100 * time.Millisecond):
+	}
 	if _, _, ok := o.take(); ok {
 		t.Error("a page arrived after stop")
+	}
+	if o.load.Busy() {
+		t.Error("still busy after stop")
 	}
 }
 
