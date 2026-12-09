@@ -602,3 +602,35 @@ func TestPairingFormsWorkInABrowser(t *testing.T) {
 		t.Errorf("Origin null: %d", w.Code)
 	}
 }
+
+// Custom indicators are code that the host's own page imports and runs as the host, so only the host
+// writes them: a paired browser could otherwise plant one that reads the pairing code, and it would stay
+// after the browser was revoked. Reading the list stays open, as the charts need it.
+func TestCustomIndicatorsAreWrittenOnTheHost(t *testing.T) {
+	s := pairServer(t)
+	dir := s.cfg.CustomDir
+	if err := os.WriteFile(filepath.Join(dir, "kept.js"), []byte("export default {}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	l := laptop
+	l.pair(s, code(t, s), "/")
+	body := `{"name":"planted","code":"export default { name: 'x', calc(bars) { return { value: [] } } }"}`
+	if w := l.do(s, "POST", "/api/custom", body, "x-qt", "1"); w.Code != 403 {
+		t.Errorf("a paired browser writes one: %d %s", w.Code, w.Body)
+	}
+	if w := l.do(s, "DELETE", "/api/custom/kept.js", "", "x-qt", "1"); w.Code != 403 {
+		t.Errorf("a paired browser deletes one: %d %s", w.Code, w.Body)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "planted.js")); err == nil {
+		t.Error("planted.js was written")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "kept.js")); err != nil {
+		t.Error("kept.js was deleted")
+	}
+	if w := l.do(s, "GET", "/api/custom", ""); w.Code != 200 {
+		t.Errorf("a paired browser lists them: %d", w.Code)
+	}
+	if w := host.do(s, "DELETE", "/api/custom/kept.js", "", "x-qt", "1"); w.Code != 200 {
+		t.Errorf("the host deletes one: %d %s", w.Code, w.Body)
+	}
+}

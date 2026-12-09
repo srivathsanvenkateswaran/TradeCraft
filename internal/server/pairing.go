@@ -426,6 +426,15 @@ func fromHost(r *http.Request) bool {
 	return true
 }
 
+// hostOnly refuses a request that doesn't come from the host. Custom indicators are code that the host's
+// own page imports and runs as the host, so a paired browser doesn't write them.
+func hostOnly(r *http.Request) error {
+	if !fromHost(r) {
+		return Errorf(403, "Only the computer TradeCraft runs on can change custom indicators")
+	}
+	return nil
+}
+
 // loopbackName reports whether a Host header names this machine's loopback.
 func loopbackName(host string) bool {
 	if h, _, err := net.SplitHostPort(host); err == nil {

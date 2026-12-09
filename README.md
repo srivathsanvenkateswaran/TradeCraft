@@ -265,7 +265,8 @@ TradeCraft never sees your PTQ licence key or your exchange keys, never places a
 - **After pairing.** The browser gets a cookie that its scripts can't read and other websites can't make it send. It stays paired after a restart. TradeCraft keeps only a hash of the cookie, in `pairing.json` in the data folder.
 - **Unpairing.** Revoke a browser on `http://localhost:3777/pair` on the host, or with `tradecraft-cli pairing revoke <id>` (or `all`). Its open pages stop getting answers at once. A paired browser can also unpair itself on its own `/pair` page.
 - **The host itself needs no pairing.** A request from the machine TradeCraft runs on, over loopback and addressed to `localhost`, `127.0.0.1` or `[::1]`, is answered as before. The CLI, the MCP server and your scripts on that machine work unchanged. The desktop app's server listens on its own machine only, so it never shows a code.
-- **Host only.** Stopping the server (`POST /api/shutdown`) and the list of paired browsers are for the host, not for paired browsers.
+- **Host only.** Stopping the server (`POST /api/shutdown`), the list of paired browsers, and adding or deleting custom indicators are for the host, not for paired browsers. A custom indicator is code that the host's own page runs, so a paired browser could otherwise use one to act as the host.
+- **Revoking doesn't undo changes.** What a paired browser changed stays: its alerts (with any webhook it set, which keeps receiving alerts), watchlists, drawings and imports. Check them after revoking a browser you don't trust.
 
 **Plain HTTP.** TradeCraft doesn't do HTTPS. The code typed on the other machine, and the cookie after it, cross the network in clear text, so anyone who can watch that network can copy them. Pair only on a network you trust (your home Wi-Fi, or a VPN such as WireGuard or Tailscale), or put TradeCraft behind a reverse proxy that does TLS, such as Caddy or nginx.
 
