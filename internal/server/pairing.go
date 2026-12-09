@@ -213,7 +213,8 @@ func readPairFile(dir string) ([]*pairedBrowser, error) {
 	if err := json.Unmarshal(b, &d); err != nil {
 		return nil, err
 	}
-	return d.Browsers, nil
+	// A null (an edit by hand) is no browser.
+	return slices.DeleteFunc(d.Browsers, func(b *pairedBrowser) bool { return b == nil }), nil
 }
 
 func writePairFile(dir string, list []*pairedBrowser) error {

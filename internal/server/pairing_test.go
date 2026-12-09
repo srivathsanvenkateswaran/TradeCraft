@@ -670,3 +670,24 @@ func TestProxiesOnTheHostAreNotTheHost(t *testing.T) {
 		t.Errorf("HTTP/2: %d", w.Code)
 	}
 }
+
+// A null in pairing.json (an edit by hand) is skipped, by the server and by the CLI's file functions.
+func TestNullInThePairingFile(t *testing.T) {
+	s := pairServer(t)
+	l := laptop
+	l.pair(s, code(t, s), "/")
+	file := filepath.Join(store.DataDir, "pairing.json")
+	b, _ := os.ReadFile(file)
+	if err := os.WriteFile(file, []byte(strings.Replace(string(b), `"browsers": [`, `"browsers": [null,`, 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if w := l.do(reopen(t), "GET", "/api/health", ""); w.Code != 200 {
+		t.Errorf("after a restart: %d", w.Code)
+	}
+	if list, err := ListFile(store.DataDir); err != nil || len(list) != 1 {
+		t.Errorf("ListFile: %v %v", list, err)
+	}
+	if n, err := RevokeFile(store.DataDir, "all"); err != nil || n != 1 {
+		t.Errorf("RevokeFile: %d %v", n, err)
+	}
+}
