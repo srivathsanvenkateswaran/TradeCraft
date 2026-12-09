@@ -140,7 +140,7 @@ func TestCancelLeavesTheToolsStyle(t *testing.T) {
 	if d.Style != nil && d.Style.Width != nil {
 		t.Errorf("after Cancel the next Trendline is %s", oneJSON(t, d))
 	}
-	var styles map[string]state.Style
+	var styles map[string]ToolStyle
 	ts.prefs.view(func(p *Prefs) { styles = p.Draw.Styles })
 	if len(styles) != 0 {
 		t.Errorf("the prefs keep %v", styles)
@@ -174,7 +174,7 @@ func TestTheToolsStyleSurvivesARestart(t *testing.T) {
 	if d.Style == nil || d.Style.Dash == nil || *d.Style.Dash != "dotted" {
 		t.Errorf("after a restart the Trendline is %s", oneJSON(t, d))
 	}
-	if !strings.Contains(string(ts.mem.b), `"styles":{"trend":{"dash":"dotted"}}`) {
+	if !strings.Contains(string(ts.mem.b), `"styles":{"trend":{"style":{"dash":"dotted"}}}`) {
 		t.Errorf("the prefs are %s", ts.mem.b)
 	}
 }
@@ -189,7 +189,7 @@ func TestPointsAndTextArentPartOfTheStyle(t *testing.T) {
 	ts.pickTab(t, "Coordinates")
 	ts.typeInRow(t, 0, 0, "107.5")
 	ts.clickButton(t, "Ok")
-	var styles map[string]state.Style
+	var styles map[string]ToolStyle
 	ts.prefs.view(func(p *Prefs) { styles = p.Draw.Styles })
 	if len(styles) != 0 {
 		t.Errorf("the prefs keep %v after a text and a point", styles)
@@ -216,5 +216,34 @@ func TestThePlacingPreviewHasTheToolsStyle(t *testing.T) {
 	d, ok := ts.chart.Preview()
 	if !ok || d.Style().Line != theme.Hex("#f23645") {
 		t.Errorf("the preview is %v in %v", ok, d.Style().Line)
+	}
+}
+
+// A tool's remembered style is a type of its own in the prefs: the line colour beside the style, never in
+// it, so that a style copied into a drawing has no "color" of the drawing's own level.
+func TestAToolStyleKeepsTheColourApart(t *testing.T) {
+	ts, _ := selectedShell(t)
+	ts.clickToolbar(t, "Line tool colors")
+	ts.clickButton(t, "#f23645")
+	ts.w.Press(key.NameEscape, 0)
+	ts.w.Frame()
+	var ts0 ToolStyle
+	ts.prefs.view(func(p *Prefs) { ts0 = p.Draw.Styles["trend"] })
+	if ts0.Color == nil || *ts0.Color != "#f23645" {
+		t.Errorf("the tool style's colour is %v", ts0.Color)
+	}
+	if _, ok := ts0.Style.Extra["color"]; ok {
+		t.Error("the colour is in the style")
+	}
+	ts.Close()
+	if !strings.Contains(string(ts.mem.b), `"styles":{"trend":{"color":"#f23645"}}`) {
+		t.Errorf("the prefs are %s", ts.mem.b)
+	}
+	var back ToolStyle
+	if err := back.UnmarshalJSON([]byte(`{"color":"#089981","style":{"width":3},"later":1}`)); err != nil || back.Color == nil || *back.Color != "#089981" || back.Style.Width == nil || *back.Style.Width != 3 {
+		t.Errorf("read %+v, %v", back, err)
+	}
+	if b, _ := back.MarshalJSON(); string(b) != `{"color":"#089981","style":{"width":3},"later":1}` {
+		t.Errorf("wrote %s", b)
 	}
 }

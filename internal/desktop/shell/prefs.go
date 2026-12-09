@@ -1,8 +1,6 @@
 package shell
 
 import (
-	"tradecraft/internal/state"
-
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -81,8 +79,8 @@ type DrawPrefs struct {
 	// RemoveLocked is the Remove menu's "Always remove locked drawings": "removeLocked" (Task D25).
 	RemoveLocked bool
 	// Styles is each tool's last style, by tool id, which its next drawing starts from (measurements 30.3):
-	// "styles". The line colour, a drawing's own key, is the style's "color" (drawstyle.go).
-	Styles map[string]state.Style
+	// "styles" (drawstyle.go's ToolStyle).
+	Styles map[string]ToolStyle
 	// Extra is the keys this build doesn't know, and known keys whose value doesn't fit, as they were.
 	Extra map[string]json.RawMessage
 }
