@@ -16,6 +16,7 @@ type Space interface {
 	Y(price float64) float64 // dp from the pane's top, in whatever mode the scale is
 	Price(y float64) float64
 	Size() Pt
+	BarSpacing() float64 // dp from one bar's middle to the next
 	Axis() Axis
 	Bar(i int) (series.Candle, bool) // the bar at a whole index
 	Visible() (first, last int)      // the bars wholly in view, for a position's default size; last < first without any
@@ -71,6 +72,7 @@ func (l Linear) Time(x float64) float64 {
 func (l Linear) Y(price float64) float64 { return (l.Top - price) / l.PerDp }
 func (l Linear) Price(y float64) float64 { return l.Top - y*l.PerDp }
 func (l Linear) Size() Pt                { return Pt{l.W, l.H} }
+func (l Linear) BarSpacing() float64     { return l.Spacing }
 func (l Linear) MinMove() float64        { return l.Min }
 
 func (l Linear) Bar(i int) (series.Candle, bool) {

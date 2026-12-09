@@ -170,3 +170,13 @@ func TestLinearIsTheChartsScales(t *testing.T) {
 		}
 	}
 }
+
+func TestBarSpacing(t *testing.T) {
+	var sp Space = Linear{Bars: hours(5), StepS: 3600, Spacing: 7.5, Right: 700}
+	if got := sp.BarSpacing(); got != 7.5 {
+		t.Errorf("BarSpacing = %v", got)
+	}
+	if got := sp.X(4*3600) - sp.X(3*3600); got != sp.BarSpacing() {
+		t.Errorf("two bars are %v apart", got)
+	}
+}
