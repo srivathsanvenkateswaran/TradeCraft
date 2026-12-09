@@ -39,7 +39,53 @@ func positionBehaviour(dir float64) Behaviour {
 		Finish: func(d *Drawing, sp Space) {
 			writeLevels(d, DefaultPosition(sp, d.Points[0], dir))
 		},
+		Toolbar:  positionToolbar,
+		Settings: positionSettings,
 	}
+}
+
+// positionToolbar is the selected position's toolbar, left of Settings (25.2). "Create limit order" is
+// paper trading's, stage 4.
+var positionToolbar = []Control{
+	{TextColor, "Text color", "style.textColor"},
+	{TargetColor, "Profit background color", "style.targetColor"},
+	{StopColor, "Stop background color", "style.stopColor"},
+}
+
+// The Inputs tab's selects (25.4): Risk's unit, saved in inputs.riskUnit as "percent" and "money" (the app
+// has no currencies, so the money unit is named "Money" (P)), and QTY precision, saved in
+// inputs.qtyPrecision as the option's index: 0 for "Default", N for N decimals (P: TradingView's list
+// wasn't read beyond its first row).
+var (
+	riskUnits     = []string{"%", "Money"}
+	qtyPrecisions = []string{"Default", "1", "2", "3", "4", "5", "6", "7", "8"}
+)
+
+// positionSettings is a position's dialog (25.4): Inputs and Style, no Coordinates. Risk's row has its unit
+// as Options: the select after its field writes inputs.riskUnit. The level rows' keys are LevelKeyValue's
+// and SetLevelKey's. Not built (overview, decision 13): the account's currency, Price labels, Stats, Compact
+// stats mode and Always show stats.
+var positionSettings = []Tab{
+	{Name: "Inputs", Rows: []Row{
+		{Kind: RowNumber, Label: "Account size", Key: "inputs.accountSize"},
+		{Kind: RowNumber, Label: "Lot size", Key: "inputs.lotSize"},
+		{Kind: RowNumber, Label: "Risk", Key: "inputs.risk", Options: riskUnits},
+		{Kind: RowNumber, Label: "Entry price", Key: "points.0.price"},
+		{Kind: RowNumber, Label: "Leverage", Key: "inputs.leverage"},
+		{Kind: RowHeader, Label: "PROFIT LEVEL"},
+		{Kind: RowNumber, Label: "Ticks", Key: "profitLevel"},
+		{Kind: RowNumber, Label: "Price", Key: "target"},
+		{Kind: RowHeader, Label: "STOP LEVEL"},
+		{Kind: RowNumber, Label: "Ticks", Key: "stopLevel"},
+		{Kind: RowNumber, Label: "Price", Key: "points.1.price"},
+		{Kind: RowSelect, Label: "QTY precision", Key: "inputs.qtyPrecision", Options: qtyPrecisions},
+	}},
+	{Name: "Style", Rows: []Row{
+		{Kind: RowColor, Label: "Lines", Key: "color"},
+		{Kind: RowColor, Label: "Stop color", Key: "style.stopColor"},
+		{Kind: RowColor, Label: "Target color", Key: "style.targetColor"},
+		{Kind: RowTextColor, Label: "Text", Key: "style.textColor"},
+	}},
 }
 
 // The handles' numbers (25.4): square on the target's and the stop's left ends, round on the entry's, and
@@ -76,9 +122,7 @@ func dragPosition(d *Drawing, sp Space, h int, to Point, _ Pt, _ Mods) {
 	case handleWidth:
 		lv.Right = to.Time
 	case handleEntry:
-		step := priceStep(sp)
-		lo, hi := math.Min(lv.Stop, lv.Target)+step, math.Max(lv.Stop, lv.Target)-step
-		lv.Entry = math.Max(lo, math.Min(hi, to.Price))
+		lv.Entry = entryBetween(lv, to.Price, priceStep(sp))
 		lv.Left = atLeastABarLeft(sp.Axis(), to.Time, lv.Right)
 	default:
 		return

@@ -183,6 +183,9 @@ func setChannel(d *Drawing, sp Space, a, b Point, off float64) {
 //     the default list first (25.4: the levels are written, all 24, when the user changes one).
 //   - "colorVisible": a Fib's Trend line check (a bool). Unticked, the diagonal's colour has an alpha of 0 (P);
 //     ticked, it is opaque again.
+//   - "target" and "points.1.price" of a Long or Short position (tool_positions.go): the target and the stop
+//     as the position is drawn, float64s, also for a browser's position without a target or with its stop on
+//     the wrong side. They are written through SetLevelKey, which needs the space for the clamps.
 
 // KeyValue is the value of key for d, and false for a key d's tool doesn't have here.
 func KeyValue(d *Drawing, key string) (any, bool) {
@@ -193,6 +196,12 @@ func KeyValue(d *Drawing, key string) (any, bool) {
 	switch {
 	case tool == "channel" && key == "offset" && len(d.Points) >= 3:
 		return channelOffset(d.Points), true
+	case isPosition(tool) && (key == "target" || key == "points.1.price") && len(d.Points) >= 2:
+		lv := LevelsOf(d)
+		if key == "target" {
+			return lv.Target, true
+		}
+		return lv.Stop, true
 	case tool != "fib":
 		return nil, false
 	case key == "style.levels.*.color":

@@ -484,3 +484,148 @@ func TestNoTraceBeforeTheEntryBar(t *testing.T) {
 		t.Errorf("%+v", sums)
 	}
 }
+
+// The selected position's toolbar (25.2) left of Settings: Text color, Profit background color and Stop
+// background color. "Create limit order" isn't built.
+func TestPositionToolbar(t *testing.T) {
+	want := []Control{
+		{TextColor, "Text color", "style.textColor"},
+		{TargetColor, "Profit background color", "style.targetColor"},
+		{StopColor, "Stop background color", "style.stopColor"},
+	}
+	for _, id := range []string{"long", "short"} {
+		if got := behaviourOf(id).Toolbar; !slicesEqual(got, want) {
+			t.Errorf("%s: %+v", id, got)
+		}
+	}
+}
+
+// The dialog (25.4): Inputs and Style, no Coordinates. Inputs has Account size, Lot size, Risk with its
+// unit, Entry price, Leverage, PROFIT LEVEL's Ticks and Price, STOP LEVEL's Ticks and Price, and QTY
+// precision; the account's currency isn't built. Style has Lines, Stop color, Target color and Text with its
+// size; Price labels, Stats, Compact stats mode and Always show stats aren't built.
+func TestPositionSettings(t *testing.T) {
+	type row struct {
+		kind   RowKind
+		label  string
+		key    string
+		option string // the first option, "" for none
+	}
+	want := map[string][]row{
+		"Inputs": {
+			{RowNumber, "Account size", "inputs.accountSize", ""},
+			{RowNumber, "Lot size", "inputs.lotSize", ""},
+			{RowNumber, "Risk", "inputs.risk", "%"},
+			{RowNumber, "Entry price", "points.0.price", ""},
+			{RowNumber, "Leverage", "inputs.leverage", ""},
+			{RowHeader, "PROFIT LEVEL", "", ""},
+			{RowNumber, "Ticks", "profitLevel", ""},
+			{RowNumber, "Price", "target", ""},
+			{RowHeader, "STOP LEVEL", "", ""},
+			{RowNumber, "Ticks", "stopLevel", ""},
+			{RowNumber, "Price", "points.1.price", ""},
+			{RowSelect, "QTY precision", "inputs.qtyPrecision", "Default"},
+		},
+		"Style": {
+			{RowColor, "Lines", "color", ""},
+			{RowColor, "Stop color", "style.stopColor", ""},
+			{RowColor, "Target color", "style.targetColor", ""},
+			{RowTextColor, "Text", "style.textColor", ""},
+		},
+	}
+	for _, id := range []string{"long", "short"} {
+		tabs := behaviourOf(id).Settings
+		if len(tabs) != 2 || tabs[0].Name != "Inputs" || tabs[1].Name != "Style" {
+			t.Fatalf("%s: the tabs are %+v", id, tabs)
+		}
+		for _, tab := range tabs {
+			w := want[tab.Name]
+			if len(tab.Rows) != len(w) {
+				t.Errorf("%s: %s has %d rows: %+v", id, tab.Name, len(tab.Rows), tab.Rows)
+				continue
+			}
+			for i, r := range tab.Rows {
+				first := ""
+				if len(r.Options) > 0 {
+					first = r.Options[0]
+				}
+				if got := (row{r.Kind, r.Label, r.Key, first}); got != w[i] {
+					t.Errorf("%s: %s's row %d is %+v, want %+v", id, tab.Name, i, got, w[i])
+				}
+			}
+		}
+	}
+	if opts := behaviourOf("long").Settings[0].Rows[2].Options; len(opts) != 2 || opts[1] != "Money" {
+		t.Errorf("Risk's units are %q", opts)
+	}
+	if opts := behaviourOf("long").Settings[0].Rows[11].Options; len(opts) != 9 || opts[1] != "1" || opts[8] != "8" {
+		t.Errorf("QTY precision's options are %q", opts)
+	}
+}
+
+// The Inputs tab's levels read as the position is drawn: a browser's long without a target reads the
+// target it is drawn with, and a stop saved on the wrong side the stop it is drawn with; the ticks are the
+// distances in price steps. KeyValue gives the target and the stop without a space.
+func TestReadingAPositionsLevelKeys(t *testing.T) {
+	sp := smallSpace()
+	d := positionOf(t, "long", small(100, 150), small(200, 140), nil, new(3.0))
+	for key, want := range map[string]float64{"points.0.price": 150, "target": 180, "points.1.price": 140, "profitLevel": 3000, "stopLevel": 1000} {
+		if got, ok := LevelKeyValue(&d, sp, key); !ok || !nearly(got, want) {
+			t.Errorf("%s reads %v, %v; want %v", key, got, ok, want)
+		}
+	}
+	for key, want := range map[string]float64{"target": 180, "points.1.price": 140} {
+		if got, ok := KeyValue(&d, key); !ok || got != want {
+			t.Errorf("KeyValue of %s is %v, %v; want %v", key, got, ok, want)
+		}
+	}
+	if _, ok := LevelKeyValue(&d, sp, "inputs.risk"); ok {
+		t.Error("inputs.risk is a level key")
+	}
+	trend := drawingOf(t, "trend", nil, small(100, 150), small(200, 140))
+	if _, ok := LevelKeyValue(&trend, sp, "target"); ok {
+		t.Error("a Trendline has a target")
+	}
+	if _, ok := KeyValue(&trend, "target"); ok {
+		t.Error("a Trendline has a target to KeyValue")
+	}
+}
+
+// A level set in the dialog goes through SetLevels: Ticks and Price set the same level, clamped as a drag
+// is, and rr follows. Ticks 100,000 with a step of 0.01 is 1,000 from the entry.
+func TestWritingAPositionsLevelKeys(t *testing.T) {
+	sp := smallSpace()
+	for _, tc := range []struct {
+		key           string
+		v             float64
+		entry, stop   float64
+		target, ratio float64
+	}{
+		{"profitLevel", 100000, 150, 120, 1150, 1000.0 / 30},
+		{"target", 210, 150, 120, 210, 2},
+		{"target", 100, 150, 120, 150.01, 0.01 / 30},
+		{"stopLevel", 1000, 150, 140, 190, 4},
+		{"points.1.price", 130, 150, 130, 190, 2},
+		{"points.1.price", 170, 150, 149.99, 190, 4000},
+		{"stopLevel", -5, 150, 149.99, 190, 4000},
+		{"points.0.price", 160, 160, 120, 190, 0.75},
+		{"points.0.price", 300, 189.99, 120, 190, 0.01 / 69.99},
+	} {
+		d := smallLong(t)
+		if !SetLevelKey(&d, sp, tc.key, tc.v) {
+			t.Errorf("%s = %v isn't ok", tc.key, tc.v)
+			continue
+		}
+		checkLevels(t, tc.key, d, Point{10 * 3600, tc.entry}, Point{20 * 3600, tc.stop}, tc.target, tc.ratio)
+	}
+	d := smallLong(t)
+	for _, bad := range []struct {
+		key string
+		v   float64
+	}{{"inputs.risk", 5}, {"target", math.NaN()}, {"profitLevel", math.Inf(1)}, {"color", 1}} {
+		if SetLevelKey(&d, sp, bad.key, bad.v) {
+			t.Errorf("%s = %v is ok", bad.key, bad.v)
+		}
+	}
+	checkLevels(t, "after the refused writes", d, small(100, 150), small(200, 180), 190, 4.0/3)
+}

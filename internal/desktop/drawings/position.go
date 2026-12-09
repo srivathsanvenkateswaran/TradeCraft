@@ -362,3 +362,68 @@ func trimmed(v float64, n int) string {
 	}
 	return t
 }
+
+// isPosition is whether the tool is Long or Short position.
+func isPosition(id string) bool { return id == "long" || id == "short" }
+
+// The keys of the Inputs tab's levels (25.4): "points.0.price" is Entry price; "target" and "profitLevel"
+// are PROFIT LEVEL's Price and Ticks, and "points.1.price" and "stopLevel" STOP LEVEL's: the target and the
+// stop in price, and their distances from the entry in price steps (TradingView's `profitLevel` and
+// `stopLevel`, 30.4). Ticks and Price are the same level two ways. Only the prices and rr are saved.
+
+// LevelKeyValue is the value of a level key of a position as it is drawn: a browser's position without a
+// target reads the target it is drawn with, and a stop saved on the wrong side the stop it is drawn with.
+// It is false for another key or tool.
+func LevelKeyValue(d *Drawing, sp Space, key string) (float64, bool) {
+	if d.Info == nil || !isPosition(d.Info.ID) || len(d.Points) < 2 {
+		return 0, false
+	}
+	lv := LevelsOf(d)
+	step := priceStep(sp)
+	switch key {
+	case "points.0.price":
+		return lv.Entry, true
+	case "target":
+		return lv.Target, true
+	case "points.1.price":
+		return lv.Stop, true
+	case "profitLevel":
+		return math.Round(math.Abs(lv.Target-lv.Entry) / step), true
+	case "stopLevel":
+		return math.Round(math.Abs(lv.Entry-lv.Stop) / step), true
+	}
+	return 0, false
+}
+
+// SetLevelKey sets a level key of a position to v through SetLevels, clamped as a drag is: the target and
+// the stop each a step from the entry on its side, the entry a step inside them. Ticks are taken from the
+// entry on the level's side. rr is written with it. It is false, leaving d as it was, for another key or
+// tool and for a v that isn't finite.
+func SetLevelKey(d *Drawing, sp Space, key string, v float64) bool {
+	if d.Info == nil || !isPosition(d.Info.ID) || len(d.Points) < 2 || !finite(v) {
+		return false
+	}
+	lv := LevelsOf(d)
+	step := priceStep(sp)
+	switch key {
+	case "points.0.price":
+		lv.Entry = entryBetween(lv, v, step)
+	case "target":
+		lv.Target = v
+	case "points.1.price":
+		lv.Stop = v
+	case "profitLevel":
+		lv.Target = lv.Entry + lv.Dir*roundTo(v*step, step)
+	case "stopLevel":
+		lv.Stop = lv.Entry - lv.Dir*roundTo(v*step, step)
+	default:
+		return false
+	}
+	return SetLevels(d, sp, lv)
+}
+
+// entryBetween is the price p kept a step inside lv's target and stop.
+func entryBetween(lv Levels, p, step float64) float64 {
+	lo, hi := math.Min(lv.Stop, lv.Target)+step, math.Max(lv.Stop, lv.Target)-step
+	return math.Max(lo, math.Min(hi, p))
+}

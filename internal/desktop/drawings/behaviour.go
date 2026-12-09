@@ -105,6 +105,7 @@ const (
 	RowHeader                    // a section's header
 	RowLevels                    // a Fib retracement's levels
 	RowWidth                     // a width alone: Key is "style.width"
+	RowTextColor                 // a text colour and a font size: Key is the colour's, and the size is "style.fontSize"
 )
 
 // Row is a row of a settings tab.
