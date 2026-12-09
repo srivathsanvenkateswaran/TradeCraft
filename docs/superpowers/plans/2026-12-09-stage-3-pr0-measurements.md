@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - Branch `docs/stage-3-measurements`, cut from `main`. Only `tradingview-ui-measurements.md` and, for one sentence, `2026-12-09-stage-3-overview.md`'s table change. No README task: the README says nothing about what is measured.
-- The sections take the next free numbers on `main` when the branch is cut (stage 1c used 26 to 29; stage 2's PR 0 takes the next two). The plan calls them [L] (LM1), [A] (LM2), [D] (LM3) and [P] (LM4); the first commit replaces those names with the numbers in every stage 3 plan file.
+- The sections take the next free numbers after the highest on `main` when the branch is cut. `main` has 1 to 25; stage 1c's branch adds 26 to 29 and stage 2's measuring branch (`docs/stage-2-measurements-2`) 30 and on, so once both have merged stage 3's start after theirs. The plan calls them [L] (LM1), [A] (LM2), [D] (LM3) and [P] (LM4); the first commit replaces those names with the numbers in every stage 3 plan file.
 - Numbers and words only. No TradingView artwork, icon, screenshot or sentence-length text is saved; a screenshot taken to read pixels is deleted in the same step. A grid icon is described by its cells ("three columns, the first two rows high"), never traced.
 - One agent on the owner's Chrome at a time, and one on TradingView Desktop: nothing else measures or compares while a pass runs.
 - Each pass leaves TradingView as it found it and says so in its section's head: `localStorage` compared before and after, the theme, the layout, the chart's symbol and interval put back; for LM2 the layout it made deleted and the owner's own layouts untouched; for LM3 the app's tabs and windows as they were.
@@ -22,7 +22,7 @@
 
 ## Review Focus
 
-- **A measurement that overturns a decision.** If LM2 finds that drawings belong to a layout (decision 2), that replay is saved (decision 9), or that a chart template is per chart (decision 25), the section says so in its first lines and the pull request's description lists every decision and (P) it overturns, so that the controller changes the task before it is built.
+- **A measurement that overturns a decision or a help page.** If a pass finds TradingView doing something other than the overview's decisions or its H1 to H8 say (a help page out of date, the default sync mode for new drawings, the question before leaving unsaved changes), the section says so in its first lines and the pull request's description lists every decision, H item and (P) it overturns, so that the controller changes the task before it is built.
 - **A free account seeing less than the rows assume.** If the Layout setup menu, Compare, daily replay or templates refuse a free account, the row moves to LM4 with what was refused, and nothing is clicked that offers an upgrade or a trial.
 
 ---
@@ -79,8 +79,12 @@ Where: `https://www.tradingview.com/chart/` in the owner's Chrome, signed in, on
 | Opening another layout with unsaved changes and autosave off: the question, its buttons, what each does | beh | L40 |
 | How many layouts the free account keeps; what refuses the next | beh | L37 |
 | The address after opening a layout: `/chart/<id>/`, the id's form and length; the title | CSS | L41 |
-| A drawing on BTCUSDT in layout A: is it in layout B on BTCUSDT; the drawing toolbar's sync switch, if there is one, and its default | beh | decision 2 |
-| A reload during replay: does it come back | beh | decision 9 |
+| The left toolbar's globe button (H1): its place, icon box, menu rows (off, in layout, global) and their texts, the default for a new account; a drawing's menu entry "Sync globally" and what it does to the drawing in other layouts | CSS, beh | L54 |
+| A reload during replay, and a switch to another layout and back: the replay comes back where it was, paused or playing (H2) | beh | L26 |
+| The replay toolbar's mode choice, one chart or all charts (H3): its control, its texts, where it is | CSS | L26, L28 |
+| The chart Settings dialog's "Apply to all" (H4): its place and what it copies | CSS, beh | L35 |
+| An indicator's menu entry "Add this indicator to the entire layout" and the chart menu's "Apply these indicators to the entire layout" (H7): their places and texts | CSS | L33 |
+| A chart's sync tag (H5): the status line's sync icon, its emoji list, the tag shown on the chart | CSS | L22 |
 | Replay on 1D: the select-bar line (colour, width, dash), the pointer, what right of it is dimmed and how; the toolbar's place, size, fill, buttons in order with tooltips; the start menu (Select bar, Select date, first available date, Random bar); the speed list; the update interval list (what a free account sees); Jump to real-time; the close button; keys; the watermark; the legend's and the last price's text while replaying; a step back if there is one | CSS, canvas, beh | L25, L26 |
 | Replay: "Select date" on 1D for a date ten years back on BTCUSDT and on NASDAQ:AAPL: how far it goes | beh | L25 |
 | Indicator templates: the chevron's menu signed in, "Save indicator template…" dialog (name, Remember symbol, Remember interval), the saved template's row, applying it on a chart with other indicators: replaced or added; symbol and interval | CSS, beh | L33 |
@@ -115,7 +119,7 @@ Where: TradingView Desktop on the owner's Mac, through Computer Use, which may o
 | A tab dragged within the strip, and out of the window: a new window where it was let go | beh | L46 |
 | The tab's right-click menu: rows in order | px, beh | L46 |
 | Quit with two windows of two tabs each, then launch: what comes back, where, at which size, on which display | beh | L44 |
-| Sync across tabs: where it is switched, what it covers (symbol, interval, date range, crosshair), what the other tab does with each | beh | L47 |
+| Colour tags (H6): where a tab's colour is set, the colours and their order, how a tag shows on the tab, where each group's switches (symbol, interval, date range, time) are; Settings' "Sync crosshair across windows" | px, beh | L47 |
 | The macOS menu bar with the app running, against section 22's table read from the bundle: the items macOS adds, which are greyed, Color theme ▸ System | beh | L8, L46 |
 | The app's settings: launch at login, the proxy (fields, kinds, where), the theme's System choice, and anything else desktop-only | px, beh | L5 to L8 |
 

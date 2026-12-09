@@ -2,13 +2,13 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** The five switches of "Sync in layout" work as on TradingView: symbol and interval changes reach every chart; the crosshair, the scroll and the date range follow the chart the user is working in.
+**Goal:** The five switches of "Sync in layout" work as on TradingView: symbol and interval changes reach every chart, or every chart of the same sync tag (H5); the crosshair, the scroll and the date range follow the chart the user is working in.
 
 **Architecture:** Symbol and interval sync are writes: the change the active chart makes is written to every pane of the open layout in the same update. Crosshair and time sync are in memory only: after the charts' `Layout`, the shell reads the pointer's chart's `CrosshairAt` and `ViewMoved`, and tells the others `ShowCrosshairAt` and `ScrollTo` for the next frame. Date range sync applies a range tab, Go to and a custom range to every chart on its own interval.
 
 **Tech Stack:** Go 1.27.1, the shell's slots (PR 5), the chart's sync calls (PR 4).
 
-**Spec:** overview decisions 5, 21 and 22, "Performance budgets"; measurements [L] (the switches' hints), [P] (what each does in a grid), 9.1 (range tabs), 9.2 (Go to); `web/js/app.js` `setSymbol` and `syncCrosshair` (what the browser does with its two switches).
+**Spec:** overview decisions 5, 21 and 22, H5 ("How to sync the charts of my layout?": groups of charts by an emoji tag), "Performance budgets"; measurements [L] (the switches' hints), [P] (what each does in a grid), 9.1 (range tabs), 9.2 (Go to); `web/js/app.js` `setSymbol` and `syncCrosshair` (what the browser does with its two switches).
 
 ## Global Constraints
 
@@ -27,30 +27,34 @@ The overview's apply. For this PR:
 
 ---
 
-### Task L22: Symbol and interval sync
+### Task L22: Symbol and interval sync, in the layout and in groups
 
 **Files:**
 - Create: `internal/desktop/shell/sync.go`, `sync_test.go`
-- Modify: `internal/desktop/shell/view.go` (`setSymbol` and `setTf` go through `syncSymbol` and `syncInterval`), `layoutmenu.go` (turning a switch on applies the active chart's value at once)
+- Create: `internal/desktop/shell/syncgroup.go`, `syncgroup_test.go`, `internal/desktop/icons/src/sync-group.svg`
+- Modify: `internal/desktop/shell/view.go` (`setSymbol` and `setTf` go through `syncSymbol` and `syncInterval`), `layoutmenu.go` (turning a switch on applies the active chart's value at once), `internal/desktop/chart/legend.go` (the status line's sync icon and the chart's tag, reported as a `LegendEvent`), `internal/desktop/icons/icons_gen.go`
 
 **Interfaces:**
 - Consumes: `layouts.Open.Sync`, `layouts.Edit`, `slot`, `cur`.
 - Produces:
 
 ```go
-// syncSymbol writes sym to the active pane, and to every pane of the open layout when symbol sync is on,
-// in one update. A pane whose compare list has sym loses it there.
+// syncSymbol writes sym to the active pane; to every pane of the layout when symbol sync is on; and else
+// to every pane with the active pane's sync tag, if it has one. One update. A pane whose compare list has
+// sym loses it there.
 func (s *Shell) syncSymbol(sym string)
 // syncInterval does the same for an interval.
 func (s *Shell) syncInterval(tf string)
+// setSyncGroup sets or clears a pane's tag (H5): the status line's icon opens TradingView's list of tags.
+func (s *Shell) setSyncGroup(sl *slot, tag string)
 ```
 
-- [ ] **Step 1: Read [P]'s symbol and interval rows** and set what turning a switch on does (P: the others take the active chart's at once).
-- [ ] **Step 2: Write the failing tests:** `TestSymbolSyncWritesEveryPane` (one `Update`; four panes with the symbol); `TestSymbolSyncOffWritesOne`; `TestIntervalSync`; `TestTurningSymbolSyncOnAppliesIt`; `TestSyncedSymbolLeavesTheCompares`; `TestTheBrowsersSwitchIsTheLayouts` (a state with only `settings.syncSymbol: true` and no `layouts`: symbol sync is on).
-- [ ] **Step 3: Run** `go test ./internal/desktop/shell/ -run 'SymbolSync|IntervalSync|TurningSymbol|SyncedSymbol|BrowsersSwitch'`. Expected: FAIL.
+- [ ] **Step 1: Read [P]'s symbol and interval rows** and set what turning a switch on does (P: the others take the active chart's at once), and [A]'s sync tag row (the icon, the list of tags, how a tag shows).
+- [ ] **Step 2: Write the failing tests:** `TestSymbolSyncWritesEveryPane` (one `Update`; four panes with the symbol); `TestSymbolSyncOffWritesOne`; `TestIntervalSync`; `TestTurningSymbolSyncOnAppliesIt`; `TestSyncedSymbolLeavesTheCompares`; `TestTheBrowsersSwitchIsTheLayouts` (a state with only `settings.syncSymbol: true` and no `layouts`: symbol sync is on); `TestAGroupFollowsItsSymbol` (four charts, two tagged alike, layout sync off: a symbol on one reaches the other tagged one only); `TestAGroupFollowsItsInterval`; `TestTheLayoutsSwitchWinsOverGroups`; `TestATagIsSetFromTheStatusLine` (one `Update` of `syncGroup`); `TestClearingATag`; goldens of a tagged chart's status line and the tag list, both themes.
+- [ ] **Step 3: Run** `go test ./internal/desktop/shell/ ./internal/desktop/chart/ -run 'SymbolSync|IntervalSync|TurningSymbol|SyncedSymbol|BrowsersSwitch|AGroup|LayoutsSwitchWins|TagIs|ClearingATag'`. Expected: FAIL.
 - [ ] **Step 4: Implement.**
 - [ ] **Step 5: Run** the package. Expected: PASS.
-- [ ] **Step 6: Commit** `git commit -m "Shell: symbol and interval sync across the layout's charts"`
+- [ ] **Step 6: Commit** `git commit -m "Shell: symbol and interval sync across the layout's charts and in tagged groups"`
 
 ---
 
@@ -90,8 +94,9 @@ Time sync (decision 22, until [P]): when the active or pointer's chart's view mo
 - [ ] **Step 3: Run** `go test ./internal/desktop/shell/ -run 'TimeSync|LoadingChartJoins|ARangeTab|GoToWith|RangeOff'`. Expected: FAIL.
 - [ ] **Step 4: Implement.**
 - [ ] **Step 5: Run** the package, and `perf.sh grid` with crosshair and time sync on; add the rows to `docs/desktop-perf.md`. Expected: PASS and the overview's bounds.
-- [ ] **Step 6: Compare** the five switches' behaviour with [P]'s rows and list what differs in the pull request.
-- [ ] **Step 7: Commit** `git commit -m "Shell: time and date range sync across the layout's charts"`
+- [ ] **Step 6: Write** `exit_sync_test.go`'s `TestExitSync` (a 4-chart grid: each of the five switches on and off, a tagged group, a reload of the shell on the same store: the switches and tags are as left) and `golden_cases_sync_test.go` (a 4-chart grid with the crosshair synced from the second chart, both themes, 1× and 2×); draw the goldens in CI and look at each.
+- [ ] **Step 7: Compare** the five switches' behaviour with [P]'s rows and list what differs in the pull request.
+- [ ] **Step 8: Commit** `git commit -m "Shell: time and date range sync across the layout's charts, with exit checks and golden images"`
 
 ---
 
@@ -100,7 +105,7 @@ Time sync (decision 22, until [P]): when the active or pointer's chart's view mo
 **Files:**
 - Modify: `README.md` ("Desktop app (preview)")
 
-- [ ] **Step 1: Write** the five switches of Layout setup and what each does, and that the browser version reads the symbol and crosshair switches.
+- [ ] **Step 1: Write** the five switches of Layout setup and what each does, the sync tags of the status line, and that the browser version reads the symbol and crosshair switches.
 - [ ] **Step 2: Check** each on a temp `-home` and `-port 0` with a 4-chart grid.
 - [ ] **Step 3: Commit** `git commit -m "README: sync in a layout"`
 
