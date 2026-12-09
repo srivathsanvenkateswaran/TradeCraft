@@ -18,7 +18,9 @@ func init() {
 
 // lineBehaviour is the behaviour of a line through two points, drawn on from the first point back to the
 // pane's edge with back, and from the second on to it with forth. Each point has a round handle, and each
-// point's price and bar are marked on the axes while the line is selected (25.3).
+// point's price and bar are marked on the axes while the line is selected (25.3), in the line's colour, as
+// every drawing's marks are: 25.3 measured the default blue, and the drawing-tools spec's gap 9 has the
+// levels' labels in the line's colour; one rule for all until a coloured line is measured (Task M2).
 func lineBehaviour(back, forth bool) Behaviour {
 	return Behaviour{
 		Defaults: lineDefaults,
@@ -58,8 +60,8 @@ func buildLine(d *Drawing, sp Space, out *Scene, back, forth bool) {
 		out.Lines = append(out.Lines, l)
 	}
 	out.Marks = append(out.Marks,
-		Mark{Price: p.Price, Color: browserBlue}, Mark{Price: q.Price, Color: browserBlue},
-		Mark{Time: p.Time, OnTime: true, Color: browserBlue}, Mark{Time: q.Time, OnTime: true, Color: browserBlue})
+		Mark{Price: p.Price, Color: st.Line}, Mark{Price: q.Price, Color: st.Line},
+		Mark{Time: p.Time, OnTime: true, Color: st.Line}, Mark{Time: q.Time, OnTime: true, Color: st.Line})
 }
 
 // lineToolbar is the selected line's toolbar, left of Settings (25.2).

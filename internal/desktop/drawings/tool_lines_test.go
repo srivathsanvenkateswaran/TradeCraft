@@ -703,3 +703,20 @@ func TestVLineAndCrosslineFixtures(t *testing.T) {
 	placedAsTheFixture(t, "v2vln0001")
 	placedAsTheFixture(t, "v2crs0001")
 }
+
+// Every line tool marks the axes in its line's colour: a Trendline, a Ray and an Extended line as the
+// levels do (gap 9 of the drawing-tools spec; 25.3 measured the default blue, which this keeps).
+func TestLineMarksAreInTheLinesColour(t *testing.T) {
+	a, b := small(100, 200), small(200, 150)
+	for _, typ := range []string{"trend", "ray", "extended"} {
+		d := drawingOf(t, typ, nil, a, b)
+		if !d.Edit(func(raw *state.Drawing) { raw.Color = new("#ff9800") }) {
+			t.Fatal("the edit doesn't decode")
+		}
+		s := sceneOf(d, smallSpace(), Look{Selected: true})
+		sameMarks(t, s.Marks, []Mark{
+			{Price: a.Price, Color: orange}, {Price: b.Price, Color: orange},
+			{Time: a.Time, OnTime: true, Color: orange}, {Time: b.Time, OnTime: true, Color: orange},
+		})
+	}
+}
