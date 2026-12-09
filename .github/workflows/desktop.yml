@@ -3,7 +3,7 @@ name: desktop
 on:
   pull_request:
   push:
-    branches: [main, "desktop/**"]
+    branches: [main, "desktop/**", "fix/**"]
   workflow_dispatch:
 
 permissions:

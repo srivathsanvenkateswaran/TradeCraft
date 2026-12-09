@@ -335,3 +335,54 @@ func TestDevNextToTheDataFolder(t *testing.T) {
 		t.Errorf("%s", b)
 	}
 }
+
+// On the network the server prints the pairing code, which browsers on other machines need; on loopback
+// nothing changes. A loopback connection to another name counts as another machine.
+func TestNetworkServerPrintsThePairingCode(t *testing.T) {
+	cmd := command(t, t.TempDir(), "-host", "0.0.0.0", "-host-name", "pi.test")
+	port, rest := launch(t, cmd)
+	pair := regexp.MustCompile(`Pair:\s+([2-9A-Z]{4}-[2-9A-Z]{4})`)
+	var code string
+	for line := range rest {
+		if m := pair.FindStringSubmatch(line); m != nil {
+			code = m[1]
+			break
+		}
+	}
+	if code == "" {
+		t.Fatal("no pairing code printed")
+	}
+	get := func(host, path string) (int, string) {
+		req, _ := http.NewRequest("GET", "http://127.0.0.1:"+port+path, nil)
+		req.Host = host
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		b, _ := io.ReadAll(res.Body)
+		return res.StatusCode, string(b)
+	}
+	if st, _ := get("127.0.0.1:"+port, "/api/health"); st != 200 {
+		t.Errorf("the host: %d", st)
+	}
+	if st, _ := get("pi.test:"+port, "/api/health"); st != 401 {
+		t.Errorf("by another name: %d", st)
+	}
+	if st, body := get("127.0.0.1:"+port, "/api/pairing"); st != 200 || !strings.Contains(body, code) {
+		t.Errorf("the pairing API: %d %s", st, body)
+	}
+	stop(t, cmd, port)
+}
+
+// On loopback there is nothing to pair, and nothing is printed about it.
+func TestLoopbackServerPrintsNoCode(t *testing.T) {
+	cmd := command(t, t.TempDir())
+	port, rest := launch(t, cmd)
+	stop(t, cmd, port)
+	for line := range rest {
+		if strings.Contains(line, "Pair") {
+			t.Errorf("printed %q", line)
+		}
+	}
+}

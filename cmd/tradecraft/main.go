@@ -3,6 +3,7 @@
 //	tradecraft              start on http://localhost:3777 (or the next free port)
 //	tradecraft -open        start and open your browser
 //	PORT=4000 tradecraft    pick a port
+//	tradecraft -host 0.0.0.0     also answer other machines, once each browser is paired with a code
 package main
 
 import (
@@ -12,6 +13,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -37,6 +39,7 @@ func main() {
 
 func run() error {
 	host := flag.String("host", envOr("HOST", "127.0.0.1"), "interface to listen on")
+	hostNames := flag.String("host-name", "", "more names the server answers to, comma-separated (pi.local, a reverse proxy's name)")
 	port := flag.Int("port", envInt("PORT", 3777), "first port to try")
 	open := flag.Bool("open", os.Getenv("QT_OPEN") == "1", "open the browser once running")
 	dev := flag.Bool("dev", false, "serve the UI from the source checkout's web folder instead of the embedded copy")
@@ -84,6 +87,10 @@ func run() error {
 		Web:       ui,
 		CustomDir: home.CustomDir,
 		Root:      home.Root,
+		HostNames: splitList(*hostNames),
+		ShowCode: func(code string, until time.Time) {
+			fmt.Printf("  Pair:  %s  (until %s) is the code a browser on another machine types to use TradeCraft\n", code, until.Format("15:04"))
+		},
 	})
 	ln, p, err := server.Listen(*host, *port, 20)
 	if err != nil {
@@ -117,6 +124,13 @@ func run() error {
 			}
 		}
 		fmt.Printf("  Also on your network: %s\n", strings.Join(lan, "  "))
+	}
+	if !loopback(*host) {
+		// Browsers on other machines see nothing until they are paired. A new code prints here whenever one
+		// is needed: each pairs one browser.
+		srv.Pairing().Code()
+		fmt.Println("         It crosses the network as plain text: pair on a network you trust, or behind HTTPS.")
+		fmt.Printf("         Paired browsers: %s/pair on this machine, or tradecraft-cli pairing\n", url)
 	}
 	fmt.Println()
 	if *open {
@@ -152,6 +166,26 @@ func checkPort(port int, flagSet bool, env string) error {
 		return fmt.Errorf("PORT is set to %s, which isn't a port: ports go from 0 to 65535", env)
 	}
 	return fmt.Errorf("-port %d isn't a port: ports go from 0 to 65535", port)
+}
+
+// loopback reports whether host is only reachable from this machine.
+func loopback(host string) bool {
+	host = strings.Trim(host, "[]")
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+func splitList(s string) []string {
+	var out []string
+	for _, v := range strings.Split(s, ",") {
+		if v = strings.TrimSpace(v); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 func envOr(k, def string) string {
