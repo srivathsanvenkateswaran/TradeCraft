@@ -36,10 +36,15 @@ export function changedKeys(sent, state) {
 /**
  * A symbol's drawings as state.json keeps them: a copy of each with every field it has, also those a
  * newer version or the desktop app wrote and this page doesn't know, less `done`, which marks a drawing
- * that is still being placed.
+ * that is still being placed. What isn't a drawing (null, a number, a list, in a file edited by hand) is
+ * copied as it is, as the desktop app keeps it.
  */
 export function drawingsToSave(items) {
-  return items.map(({ done, ...item }) => structuredClone(item));
+  return items.map((d) => {
+    if (d === null || typeof d !== "object" || Array.isArray(d)) return structuredClone(d);
+    const { done, ...item } = d;
+    return structuredClone(item);
+  });
 }
 
 // A PATCH that failed may have reached the server all the same, so nobody knows what it has for these

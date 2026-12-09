@@ -488,3 +488,11 @@ test("the v2 fixture survives a save", () => {
     assert.deepEqual(JSON.parse(JSON.stringify(drawingsToSave(list))), list, symbol);
   }
 });
+
+test("drawingsToSave keeps what isn't a drawing as it is", () => {
+  const items = [null, 5, "ab", [1, { done: true }], { ...v2(), done: true }];
+  const saved = drawingsToSave(items);
+  assert.deepEqual(saved, [null, 5, "ab", [1, { done: true }], v2()]);
+  saved[3][1].done = false;
+  assert.equal(items[3][1].done, true);
+});
