@@ -1,0 +1,171 @@
+package shell
+
+import (
+	"encoding/json"
+	"image"
+	"os"
+	"regexp"
+	"strings"
+	"testing"
+
+	"gioui.org/f32"
+
+	"tradecraft/internal/desktop/drawings"
+	"tradecraft/internal/state"
+)
+
+// The design's exit checks for a drawing tool, which each tool's PR runs on its tools.
+
+// toolCase is one tool's exit check.
+type toolCase struct {
+	ID      string
+	Presses []f32.Point  // in the chart, dp
+	Handles int          // how many are drawn when selected
+	Squares int          // how many of them are square
+	Drag    [2]f32.Point // a body drag, in the chart, dp
+	Browser string       // "drawn" or "skipped": what today's browser version does with the tool's drawings
+}
+
+// hasDrawToolbar is whether the selected drawing's toolbar is built, which the style check needs (PR 5).
+var hasDrawToolbar = false
+
+// exitState is the chart the checks place on: BINANCE:BTCUSDT on 1h without drawings.
+const exitState = `{"panes":[{"symbol":"BINANCE:BTCUSDT","tf":"1h"}],"active":0}`
+
+// checkTool runs the design's exit checks on one tool: place, select, move, handles, style, save, reload, and
+// the half of "opens in browser" a Go test can see.
+func checkTool(t *testing.T, tc toolCase) {
+	t.Helper()
+	ts := openTestShell(t, exitState, &memPrefs{}, image.Pt(1280, 800), 1)
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	ts.w.Frame()
+	at := func(p f32.Point) (float32, float32) {
+		o := ts.regions.chart.Min
+		return float32(o.X) + p.X, float32(o.Y) + p.Y
+	}
+	const sym = "BINANCE:BTCUSDT"
+
+	// place
+	ts.armTool(tc.ID)
+	for _, p := range tc.Presses {
+		ts.w.Click(at(p))
+	}
+	ts.w.Frame()
+	ds := ts.savedDrawings(sym)
+	if len(ds) != 1 || ds[0].Type == nil || *ds[0].Type != tc.ID || ds[0].ID == nil {
+		t.Fatalf("place: the state has %v", drawingIDs(ds))
+	}
+	id := *ds[0].ID
+
+	// select: beside it, then on it
+	box, ok := ts.chart.DrawingBox(id)
+	if !ok {
+		t.Fatal("select: the drawing isn't drawn")
+	}
+	mid := f32.Pt(float32(box.Min.X+box.Max.X)/2, float32(box.Min.Y+box.Max.Y)/2)
+	ts.w.Click(at(mid.Add(f32.Pt(0, 60))))
+	if _, ok := ts.chart.Selected(); ok {
+		t.Error("select: a click beside it selected it")
+	}
+	ts.w.Click(at(mid))
+	if sel, _ := ts.chart.Selected(); sel != id {
+		t.Errorf("select: a click on it selected %q", sel)
+	}
+
+	// handles
+	ts.w.Frame()
+	if n, sq := ts.chart.DrawingHandles(id); n != tc.Handles || sq != tc.Squares {
+		t.Errorf("handles: %d, %d square; want %d, %d", n, sq, tc.Handles, tc.Squares)
+	}
+
+	// move: by whole bars
+	before := ts.savedDrawings(sym)[0]
+	x0, y0 := at(tc.Drag[0])
+	x1, y1 := at(tc.Drag[1])
+	ts.w.Drag(x0, y0, x1, y1, 8)
+	ts.w.Frame()
+	after := ts.savedDrawings(sym)[0]
+	for i := range after.Points {
+		d := *after.Points[i].Time - *before.Points[i].Time
+		if d == 0 || d != float64(int64(d)/3600*3600) {
+			t.Errorf("move: point %d moved by %v s, not a whole number of 1h bars", i, d)
+		}
+	}
+
+	// style
+	if hasDrawToolbar {
+		t.Error("style: the check isn't written yet")
+	}
+
+	// save: what the app writes, as the fixture has it, apart from the id, the times and the prices
+	if got, want := withoutPlace(t, after), withoutPlace(t, fixtureEntry(t, tc.ID)); got != want {
+		t.Errorf("save: the app wrote %s; the fixture has %s", got, want)
+	}
+
+	// reload: another window on the same state draws the same
+	raw := ts.store.Raw()
+	box, _ = ts.chart.DrawingBox(id)
+	again := openTestShell(t, string(raw), &memPrefs{}, image.Pt(1280, 800), 1)
+	waitForLoad(t, again.Shell, again.w, again.data)
+	again.w.Frame()
+	if b, ok := again.chart.DrawingBox(id); !ok || b != box {
+		t.Errorf("reload: the drawing is at %v, %v; it was at %v", b, ok, box)
+	}
+
+	// opens in browser: the fixture's entry has the tool's type, and the browser draws it or skips it
+	if info, ok := drawings.InfoOf(tc.ID); !ok || !info.Saved {
+		t.Errorf("browser: %s isn't a saved tool of the catalogue", tc.ID)
+	}
+	js, err := os.ReadFile("../../../web/js/drawings.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	browser := "skipped"
+	if regexp.MustCompile(`id: "` + regexp.QuoteMeta(tc.ID) + `"`).Match(js) {
+		browser = "drawn"
+	}
+	if browser != tc.Browser {
+		t.Errorf("browser: web/js/drawings.js has it %s, the case says %s", browser, tc.Browser)
+	}
+}
+
+// fixtureEntry is the drawing of drawings-v2.json that is what the app writes for tool id: the first of the
+// type whose id has the fixture's "v2" form.
+func fixtureEntry(t *testing.T, id string) state.Drawing {
+	t.Helper()
+	b, err := os.ReadFile("../../state/testdata/drawings-v2.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := state.Parse(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ds, _ := st.Drawings.Get("BINANCE:BTCUSDT")
+	for _, d := range ds {
+		if d.Type != nil && *d.Type == id && d.ID != nil && strings.HasPrefix(*d.ID, "v2") {
+			return d
+		}
+	}
+	t.Fatalf("drawings-v2.json has no entry for %s", id)
+	return state.Drawing{}
+}
+
+// withoutPlace is d's JSON with its id, times and prices taken out.
+func withoutPlace(t *testing.T, d state.Drawing) string {
+	t.Helper()
+	var m map[string]any
+	if err := json.Unmarshal([]byte(oneJSON(t, d)[1:len(oneJSON(t, d))-1]), &m); err != nil {
+		t.Fatal(err)
+	}
+	delete(m, "id")
+	if pts, ok := m["points"].([]any); ok {
+		for _, p := range pts {
+			pm := p.(map[string]any)
+			delete(pm, "time")
+			delete(pm, "price")
+		}
+	}
+	b, _ := json.Marshal(m)
+	return string(b)
+}

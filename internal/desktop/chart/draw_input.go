@@ -570,3 +570,21 @@ func (c *Chart) DropDrawing() {
 		c.cancelDrag()
 	}
 }
+
+// DrawingHandles is how many handles drawing id has where the layer last drew it, and how many of them are
+// square; none for a drawing it didn't draw, a locked one or a hidden one.
+func (c *Chart) DrawingHandles(id string) (n, squares int) {
+	i := c.shownIndex(id)
+	if i < 0 || i >= len(c.draw.handles) {
+		return 0, 0
+	}
+	for _, h := range c.draw.handles[i] {
+		if !h.Off {
+			n++
+			if h.Square {
+				squares++
+			}
+		}
+	}
+	return n, squares
+}

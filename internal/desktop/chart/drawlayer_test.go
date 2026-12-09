@@ -13,6 +13,7 @@ import (
 
 	"tradecraft/internal/desktop/drawings"
 	"tradecraft/internal/desktop/theme"
+	"tradecraft/internal/series"
 	"tradecraft/internal/state"
 )
 
@@ -368,25 +369,7 @@ func BenchmarkLayoutPanningWithDrawings(b *testing.B) {
 	for _, way := range rectWays {
 		b.Run(way.name, func(b *testing.B) {
 			p := newPanner(b, Candles, way.batchPaths, noStudies)
-			bars := p.c.data.Bars
-			n := len(bars)
-			ds := make([]drawings.Drawing, 200)
-			for i := range ds {
-				k := n - 1 - (i*6)%1200
-				id, col := "d"+strconv.Itoa(i), blue()
-				st := &state.Style{}
-				if i%3 == 1 {
-					st.Dash = new("dashed")
-				}
-				var ok bool
-				ds[i], ok = drawings.Decode(state.Drawing{ID: &id, Type: new("trend"), Color: &col, Style: st, Points: []state.Point{
-					{Time: new(float64(bars[k-60].Time)), Price: new(bars[k-60].Low)}, {Time: new(float64(bars[k].Time)), Price: new(bars[k].High)},
-				}})
-				if !ok {
-					b.Fatal(id)
-				}
-			}
-			p.c.SetDrawings(ds, 1)
+			p.c.SetDrawings(trendsInView(b, p.c.data.Bars, 200), 1)
 			p.run(b, warmupFrames)
 			before := p.c.DrawingBuilds()
 			b.ReportAllocs()
@@ -443,4 +426,27 @@ func TestTheLayerKeepsNoRecordOutsideTests(t *testing.T) {
 	if c.DrawingBuilds() != 1 || len(c.draw.shapes) != 0 || len(c.draw.axisMarks) != 0 {
 		t.Errorf("%d builds; %d shapes and %d axis marks kept", c.DrawingBuilds(), len(c.draw.shapes), len(c.draw.axisMarks))
 	}
+}
+
+// trendsInView is n Trendlines over the last 1,260 of bars, a third of them dashed.
+func trendsInView(tb testing.TB, bars []series.Candle, n int) []drawings.Drawing {
+	tb.Helper()
+	last := len(bars) - 1
+	ds := make([]drawings.Drawing, n)
+	for i := range ds {
+		k := last - (i*6)%1200
+		id, col := "d"+strconv.Itoa(i), blue()
+		st := &state.Style{}
+		if i%3 == 1 {
+			st.Dash = new("dashed")
+		}
+		var ok bool
+		ds[i], ok = drawings.Decode(state.Drawing{ID: &id, Type: new("trend"), Color: &col, Style: st, Points: []state.Point{
+			{Time: new(float64(bars[k-60].Time)), Price: new(bars[k-60].Low)}, {Time: new(float64(bars[k].Time)), Price: new(bars[k].High)},
+		}})
+		if !ok {
+			tb.Fatal(id)
+		}
+	}
+	return ds
 }
