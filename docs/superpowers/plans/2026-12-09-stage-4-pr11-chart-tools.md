@@ -22,7 +22,7 @@ The overview's apply. For this PR:
 ## Review Focus
 
 - **A drawing hidden from the tree on a symbol shown in two charts** (stage 3's sync modes). Expected: hidden wherever that drawing is drawn, as the drawing's `hidden` is one field. Task T47 `TestHidingASyncedDrawingHidesItEverywhere`.
-- **The data window with the crosshair off the chart.** Expected: the last bar's values, as TradingView (P until TM1). Task T48 `TestOffTheChartShowsTheLastBar`.
+- **The data window with the crosshair off the chart.** Expected: the last bar's values, as TradingView (measured, section 32.3). Task T48 `TestOffTheChartShowsTheLastBar`.
 - **A 5,000-line custom indicator in the editor.** Expected: typing stays under a frame; colouring is per visible line. Task T46 `TestALongFileTypesFast`.
 - **Copy image on a Linux without `wl-copy` or `xclip`.** Expected: the row is shown greyed with a hint naming them, as TradingView shows no copy when a browser can't. Task T50 `TestCopyImageWithoutAClipboardTool`.
 
@@ -72,7 +72,7 @@ func tokens(line string, inComment bool) ([]token, bool)
 - Produces: `type objectTreePage struct{ /* tab, tree */ }`, `func (s *Shell) setDrawingHidden(sl *slot, id string, hidden bool)`.
 
 - [ ] **Step 1: Read** section 32's object tree rows into the test's table.
-- [ ] **Step 2: Write the failing tests:** `TestTheRailHasTheObjectTreeThird`; `TestTheTreeListsPanesSeriesStudiesAndDrawings` (in section 32's order and depth); `TestSelectingADrawingSelectsItOnTheChart`; `TestHidingOneDrawing` (one `Update`, `hidden: true`, the chart doesn't draw it, an undo entry); `TestHidingASyncedDrawingHidesItEverywhere`; `TestLockAndRemoveFromTheTree`; `TestHidingAStudy`; `TestTheChartMenusObjectTreeRowOpensIt`; `TestTheTreeFollowsTheActiveChart`; goldens: the tree with a series, two studies and three drawings, both themes.
+- [ ] **Step 2: Write the failing tests:** `TestTheRailHasTheObjectTreeThird`; `TestTheTreeListsPanesSeriesStudiesAndDrawings` (in section 32's order and depth); `TestSelectingADrawingSelectsItOnTheChart`; `TestHidingOneDrawing` (one `Update`, `hidden: true`, the chart doesn't draw it, an undo entry); `TestHidingASyncedDrawingHidesItEverywhere`; `TestLockAndRemoveFromTheTree` (rows 38 high; under the pointer a study shows Hide and Remove, the series Hide only, measured, section 32.3; a drawing's lock P); `TestHidingAStudy`; `TestTheChartMenusObjectTreeRowOpensIt`; `TestTheTreeFollowsTheActiveChart`; goldens: the tree with a series, two studies and three drawings, both themes.
 - [ ] **Step 3: Run** `go test ./internal/desktop/shell/ -run 'ObjectTreeThird|TreeLists|SelectingADrawing|HidingOneDrawing|HidingASynced|LockAndRemoveFrom|HidingAStudy|ObjectTreeRowOpens|TreeFollows'`. Expected: FAIL.
 - [ ] **Step 4: Implement;** `go generate ./internal/desktop/icons`.
 - [ ] **Step 5: Run** the package; draw the goldens in CI. Expected: PASS.
@@ -104,7 +104,7 @@ func tokens(line string, inComment bool) ([]token, bool)
 - Modify: `cmd/tradecraft-desktop/wiring.go` entries for the custom folder (a file of its own, `wire_custom.go`), `internal/webclient/custom.go` (list, read, save, delete over `/api/custom`)
 
 **Interfaces:**
-- Consumes: `addRailPage` (order 70, in the Pine Editor's place, P until TM1), `kit.CodeEditor`, `Data.Indicators` and `Shell.IndicatorsChanged` (stage 1b), `Config.Custom` (PR 7; desktop: `customjs`' folder with a watcher; page: the routes and the `indicators` event).
+- Consumes: `addRailPage` (order 70, in the Pine Editor's place, `Overlay: true`: the overlay panel, measured, section 32.4), `kit.CodeEditor`, `Data.Indicators` and `Shell.IndicatorsChanged` (stage 1b), `Config.Custom` (PR 7; desktop: `customjs`' folder with a watcher; page: the routes and the `indicators` event).
 - Produces: `type editorPage struct{ /* the file, the editor, errors */ }`.
 
 - [ ] **Step 1: Write the failing tests:** `TestTheEditorListsCustomFiles`; `TestNewFromTheTemplate` (today's browser's starting file); `TestSaveWritesTheFileOnce`; `TestAnErrorPointsAtItsLine` (the server's compile error with its line: that line marked); `TestAddToChartAfterSave`; `TestADiskChangeWithoutEditsReloads`; `TestADiskChangeWithEditsAsks`; `TestDeleteAsksFirst`; `TestKeysInTheEditorStayInTheEditor` (a letter doesn't open symbol search; ⌘S saves the file, not the layout); goldens, both themes.

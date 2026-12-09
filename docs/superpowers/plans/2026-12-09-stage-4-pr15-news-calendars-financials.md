@@ -71,12 +71,12 @@ The overview's apply. For this PR:
 - Create: `internal/desktop/shell/calendars.go`, `calendars_test.go`, `internal/desktop/icons/src/rail-calendars.svg`
 
 **Interfaces:**
-- Consumes: `addRailPage` (order 80, "Calendars"; a page of the side panel per decision 20, or a page kind if section 32 finds TradingView opens one), `market.Source.Calendar`, `missingView`.
+- Consumes: `addRailPage` (order 80, "Calendars", `Overlay: true`: the overlay panel, measured, section 32.6), `market.Source.Calendar`, `missingView`.
 - Produces: `type calendarsPage struct{ /* kind, range, filters */ }`.
 
 - [ ] **Step 1: Read** section 32's Calendars rows into the test's table.
-- [ ] **Step 2: Write the failing tests:** `TestTheFourKinds` (Economic, Earnings, Dividends, IPO tabs); `TestEconomicRows` (time in the chart's zone, country, title, impact marks, actual, forecast, previous; actual coloured against forecast as section 32 shows, P: up colour when better); `TestFiltersByCountryAndImpact`; `TestEarningsWithEstimates` (EPS estimate and actual, revenue, with a Finnhub key; without, Nasdaq's columns only); `TestWatchlistOnlyFilter` (today's browser's "mine" switch, kept as TradingView's watchlist filter, P); `TestIPOsWithoutAKeySayWhy`; `TestNextWeekSaysWhatIsMissing`; `TestARowsSymbolOpensItsChart`; goldens: each kind, both themes.
-- [ ] **Step 3: Run** `go test ./internal/desktop/shell/ -run 'FourKinds|EconomicRows|ByCountryAndImpact|EarningsWithEstimates|WatchlistOnlyFilter|IPOsWithout|NextWeekSays|RowsSymbolOpens'`. Expected: FAIL.
+- [ ] **Step 2: Write the failing tests:** `TestTheFourKinds` (Economic, Earnings, Dividends, IPO tabs); `TestEconomicRows` (62 high: time in the chart's zone, the next one in a red badge, country, three-bar importance mark, title; Actual, Forecast, Prior, the actual in the text colour at 600, measured, section 32.6); `TestTheFilterMenu` (Primary listing, Only high importance, Categories, Countries… with G20 by default, Timezone, measured, section 32.6); `TestEarningsWithEstimates` (EPS estimate and actual, revenue, with a Finnhub key; without, Nasdaq's columns only); `TestWatchlistOnlyFilter` (today's browser's "mine" switch, kept as TradingView's watchlist filter, P); `TestIPOsWithoutAKeySayWhy`; `TestNextWeekSaysWhatIsMissing`; `TestARowsSymbolOpensItsChart`; goldens: each kind, both themes.
+- [ ] **Step 3: Run** `go test ./internal/desktop/shell/ -run 'FourKinds|EconomicRows|TheFilterMenu|EarningsWithEstimates|WatchlistOnlyFilter|IPOsWithout|NextWeekSays|RowsSymbolOpens'`. Expected: FAIL.
 - [ ] **Step 4: Implement;** `go generate ./internal/desktop/icons`.
 - [ ] **Step 5: Run** the package; draw the goldens in CI. Expected: PASS.
 - [ ] **Step 6: Commit** `git commit -m "Calendars: economic, earnings, dividends and IPOs in the rail"`
@@ -93,11 +93,11 @@ The overview's apply. For this PR:
 - Consumes: `addSettingsSection` (Events, 80), `state.EventSettings`, `market.Source.Events` and `Calendar`, `Chart.SetTimeEvents`, `TimeEventHover`, the slot's visible range.
 - Produces: `type chartEvents struct{ /* per slot: fetched ranges, events */ }`.
 
-Settings › Events (H3, section 23.7): ☐ Ideas isn't built; ☑ Economic events, under it ☑ Only future events and ☐ Events breaks ■; ☑ Latest news; ☐ News notification. Earnings, dividends and splits as TradingView's marks on the time scale (P until TM1: rows in this section if section 32 finds them there, else always on for stocks as TradingView shows them).
+Settings › Events (H3, section 23.7): ☐ Ideas isn't built; ☑ Economic events, under it ☑ Only future events and ☐ Events breaks ■; ☑ Latest news; ☐ News notification. Earnings, dividends and splits as TradingView's marks on the time scale (the series keeps `esdShowEarnings`, `esdShowDividends`, `esdShowSplits` and `showLastNews`, measured, section 32.7; where TradingView offers those switches wasn't seen, so they stay on for stocks, P).
 
 - [ ] **Step 1: Read** section 32's events rows.
-- [ ] **Step 2: Write the failing tests:** `chart`: `TestTimeEventMarks` (a letter or icon in a 16 dp circle on the time scale's strip at its bar, P), `TestEventsOnOneBarStack`, `TestTheHoverCard`; `shell`: `TestEarningsDividendsSplitsOnAStock` (from a recorded `Events`); `TestEconomicEventsOnlyFuture`; `TestEventsBreaksDrawVerticalLines` (in their colour); `TestLatestNewsMarks`; `TestNewsNotification` (a new headline for the chart's symbol: a toast); `TestEventsFetchedOncePerRange`; `TestSettingsEventsRows`; goldens: AAPL with earnings, a dividend and economic events, both themes.
-- [ ] **Step 3: Run** `go test ./internal/desktop/chart/ ./internal/desktop/shell/ -run 'TimeEventMarks|OneBarStack|HoverCard|EarningsDividendsSplits|EconomicEventsOnly|EventsBreaks|LatestNewsMarks|NewsNotification|FetchedOncePerRange|SettingsEventsRows'`. Expected: FAIL.
+- [ ] **Step 2: Write the failing tests:** `chart`: `TestTimeEventMarks` (measured, section 32.7: earnings a hexagon about 24 × 26 with E, stroked 1.5 in the beat or miss colour; dividends a ring of radius 9.5, 2 dp #2962ff, with D on a disc of 11.5 in the pane's colour; news a ring of 9.8 in #9c27b0 / #ab47bc; centred 12.5 above the time scale's top; splits P), `TestEventsOnOneBarStack`, `TestAClickOpensTheCard` (a click, not a hover, measured, section 32.7); `shell`: `TestEarningsDividendsSplitsOnAStock` (from a recorded `Events`); `TestEconomicEventsOnlyFuture`; `TestEventsBreaksDrawVerticalLines` (in their colour); `TestLatestNewsMarks`; `TestNewsNotification` (a new headline for the chart's symbol: a toast); `TestEventsFetchedOncePerRange`; `TestSettingsEventsRows`; goldens: AAPL with earnings, a dividend and economic events, both themes.
+- [ ] **Step 3: Run** `go test ./internal/desktop/chart/ ./internal/desktop/shell/ -run 'TimeEventMarks|OneBarStack|ClickOpensTheCard|EarningsDividendsSplits|EconomicEventsOnly|EventsBreaks|LatestNewsMarks|NewsNotification|FetchedOncePerRange|SettingsEventsRows'`. Expected: FAIL.
 - [ ] **Step 4: Implement.**
 - [ ] **Step 5: Run** the packages; draw the goldens in CI. Expected: PASS.
 - [ ] **Step 6: Commit** `git commit -m "Events: earnings, dividends, splits, economic events and news on the time scale, and Settings › Events"`
@@ -110,7 +110,7 @@ Settings › Events (H3, section 23.7): ☐ Ideas isn't built; ☑ Economic even
 - Create: `internal/desktop/shell/financials.go`, `financials_test.go`, `internal/desktop/pages/financials/page.go`, `page_test.go`, `golden_cases_news_test.go`, `exit_news_test.go`
 
 **Interfaces:**
-- Consumes: `addStudyKind` (`fin:`: `Run` asks `MetricSeries` and steps it onto the bars; `Def` gives its period input, FQ, FY or TTM, so the usual settings dialog shows it), `addPickerSource` (Financials, after Strategies: section 32's categories, the symbol's `Metrics`), `market.Source.MetricSeries`, `Financials`, `pages.Register("/symbols/", …)` (the financials-overview address), PR 13's details ("More financials" opens it), the alert dialog's operand list (PR 8 reads `Metrics` itself; nothing here).
+- Consumes: `addStudyKind` (`fin:`: `Run` asks `MetricSeries` and steps it onto the bars; `Def` gives its period input, FQ, FY or TTM, so the usual settings dialog shows it), `addPickerSource` (Built-In › Fundamentals with tabs Income statement, Balance sheet, Cash flow, Statistics, Forecasts, measured, section 32.13; rows 32 high under "Metric name"; the symbol's `Metrics`), `market.Source.MetricSeries`, `Financials`, `pages.Register("/symbols/", …)` (the financials-overview address), PR 13's details ("More financials" opens it), the alert dialog's operand list (PR 8 reads `Metrics` itself; nothing here).
 - Produces: `type financialsSource struct{}`, `func stepMetric(bars []series.Candle, pts []market.MetricPoint) []float64`.
 
 - [ ] **Step 1: Read** section 32's Financials source and [A4]'s financial study rows.

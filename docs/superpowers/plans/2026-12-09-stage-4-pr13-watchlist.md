@@ -36,7 +36,7 @@ The overview's apply. For this PR:
 - Modify: `internal/desktop/shell/watchlist.go` (the split handle and the pane under the list), `prefs.go` (`Prefs.DetailsH`, `DetailsOpen`)
 
 **Interfaces:**
-- Consumes: `market.Source.Details`, `News`, `missingView`, `freshBadge`, `marketStatus`, `Config.OpenPage` (a headline's "More news" opens News Flow), `Config.OpenURL` (PR 7).
+- Consumes: `market.Source.Details`, `News`, `missingView`, `freshBadge`, `marketStatus`, `Config.OpenPage` (a headline's "More news" opens News Flow; TradingView opens a News view over the chart area with "Back to chart", measured, section 32.8: the shell does the same, its rows PR 15's), `Config.OpenURL` (PR 7).
 - Produces: `type detailsPane struct{ /* symbol, details, news, seasonals */ }`, `func (s *Shell) headlineRows(items []market.NewsItem) []kit.ListRow` (PR 15's News Flow uses it).
 
 - [ ] **Step 1: Read** section 32's details rows into the test's table (section 6.1 has the sizes measured so far).

@@ -44,7 +44,8 @@ type railPage struct {
 	ID, Name string // "alerts", "Alerts" (the tooltip, measured, section 6.3)
 	Order    int    // section 6.3's: watchlist 10, alerts 20, objecttree 30, screeners 50, editor 70, calendars 80
 	Icon     func(gtx layout.Context, c color.NRGBA)
-	Menu     func(s *Shell) []kit.MenuItem // a button that opens a menu (Screeners) instead of a page
+	Menu     func(s *Shell) []kit.MenuItem // a button that opens a menu instead of a page
+	Overlay  bool // opens in the overlay panel, not the side panel: Screeners, the editor, Calendars (measured, section 32.4)
 	Layout   func(s *Shell, gtx layout.Context) layout.Dimensions
 	Head     func(s *Shell, gtx layout.Context) layout.Dimensions // the page's head row, as the watchlist's
 }
@@ -63,6 +64,8 @@ func (s *Shell) closeBottom()
 ```
 
 The bottom panel (P until TM1/TM2): a strip of tabs 38 high in the bottom bar's look over a body; its top edge a 5 dp strip with `ns-resize` (the right panel's handle, section 6.3, turned); 300 dp high at first, at least 100; a collapse button at the strip's right; `Prefs.BottomH` and `BottomTab` remembered per surface.
+
+The overlay panel (measured, section 32.4): an `Overlay` rail page opens over the right half of the window, the header and the rail included, surface #fff / #000 with section 32.4's shadow; its head has "Move overlay to split-view" (34 dp), the page's name, "Collapse panel" and Close. In split view the window's layout (rail included) takes the left half and the panel the right, with a 4 dp `ew-resize` edge; Collapse hides it and marks the rail's button, which reopens it as it was. `Prefs.Overlay` keeps the page, the mode and the split. `TestTheOverlayPanelModes` (overlay, split, collapsed, closed) joins Step 1's tests.
 
 - [ ] **Step 1: Write the failing tests:** `TestTheRailListsRegisteredPagesInOrder` (watchlist, then a test page at order 20); `TestARailMenuButtonOpensAMenu`; `TestOpeningAPageReplacesTheWatchlist`; `TestTheOpenPageIsRemembered`; `TestTheBottomPanelIsClosedAtFirst` (no rectangle; goldens unchanged); `TestOpenBottomShowsTheTab`; `TestATabShownOnlyWhenItSays`; `TestDraggingTheBottomEdge` (at least 100, remembered at the release); `TestTheBottomPanelGivesWayToTheChart`; `TestAPanelUpdateRebuildsNoChart` (a test page that changes every frame for 60 frames: `Chart.BodyBuilds` unchanged).
 - [ ] **Step 2: Run** `go test ./internal/desktop/shell/ -run 'RailLists|RailMenuButton|OpeningAPage|OpenPageIsRemembered|BottomPanel|OpenBottom|TabShownOnly|DraggingTheBottom|GivesWay|PanelUpdateRebuilds'`. Expected: FAIL.

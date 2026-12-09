@@ -86,13 +86,14 @@ func (s screen) query(offset, limit int) market.ScreenQuery
 type rect struct{ X, Y, W, H float64 }
 // squarify lays out values (largest first) in r, keeping tiles near square (Bruls, Huizing and van Wijk).
 func squarify(values []float64, r rect) []rect
-// colorFor is the tile's colour for a change, on the scale section 32 measures (P: −3 % to +3 % in seven steps
-// from #f23645 through #313131 to #089981; the light theme's from section 32).
+// colorFor is the tile's colour for a change: one of seven discrete steps, not a blend (measured, section 32.10):
+// ≤ −3 % #991f29, −2 % #f23645, −1 % #f77c80, 0 % #c9c9c9, +1 % #42bd7f, +2 % #089950, ≥ +3 % #056636 (light);
+// the crypto map's steps at ±3, 8 and 13 %. The dark theme's colours are (P).
 func colorFor(change float64, dark bool) color.NRGBA
 ```
 
 - [ ] **Step 1: Read** section 32's heatmap rows.
-- [ ] **Step 2: Write the failing tests:** `TestSquarifyFillsTheRect` (areas proportional within 0.1%, no overlap, inside `r`); `TestSquarifyKeepsTilesNearSquare` (worst aspect ratio under 3 for 500 values from a power law); `TestGroupsThenTiles` (sectors laid out first, then stocks inside each, the group's name on its top strip); `TestTheColourScale`; `TestSmallTilesDropTheirLabels`; `TestTheHoverCard` (symbol, name, price, change, size); `TestATileClickOpensTheChart`; `TestTheUSMapSaysItIsTheLargestFiveHundred` (decision 18's line); `TestTheCryptoMapRefreshesAtMostEveryTenMinutes`; `TestCoinGeckoAttributionOnTheCryptoMap`; `TestTheTreemapLaysOutFiveHundredTiles` (under 4 ms); goldens: US and crypto, both themes.
+- [ ] **Step 2: Write the failing tests:** `TestSquarifyFillsTheRect` (areas proportional within 0.1%, no overlap, inside `r`); `TestSquarifyKeepsTilesNearSquare` (worst aspect ratio under 3 for 500 values from a power law); `TestGroupsThenTiles` (sectors laid out first, then stocks inside each, the group's name on its top strip); `TestTheColourScale`; `TestSmallTilesDropTheirLabels`; `TestTheHoverCard` (symbol, price, the size's and the colour's values, in a dark card at the map's bottom centre, not at the pointer, measured, section 32.10); `TestATileClickOpensTheChart`; `TestTheUSMapSaysItIsTheLargestFiveHundred` (decision 18's line); `TestTheCryptoMapRefreshesAtMostEveryTenMinutes`; `TestCoinGeckoAttributionOnTheCryptoMap`; `TestTheTreemapLaysOutFiveHundredTiles` (under 4 ms); goldens: US and crypto, both themes.
 - [ ] **Step 3: Run** `go test ./internal/desktop/pages/heatmap/`. Expected: FAIL.
 - [ ] **Step 4: Implement.**
 - [ ] **Step 5: Run** the package; draw the goldens in CI. Expected: PASS.
@@ -106,11 +107,11 @@ func colorFor(change float64, dark bool) color.NRGBA
 - Create: `internal/desktop/shell/screeners.go`, `screeners_test.go`, `internal/desktop/icons/src/rail-screeners.svg`, `golden_cases_pages_test.go`, `exit_pages_test.go`
 
 **Interfaces:**
-- Consumes: `addRailPage` (order 50, a `Menu` button: Stock Screener, ETF Screener, Crypto Pairs Screener, a line, Stock Heatmap, Crypto Heatmap; P until TM1), `Config.OpenPage`.
+- Consumes: `addRailPage` (order 50, `Overlay: true`: the button opens the stock screener in the overlay panel, whose title's menu switches to the ETF and crypto-pair screeners, measured, section 32.4 and 32.5; the heatmaps are reached from the main menu and their addresses, P), `Config.OpenPage`.
 - Produces: nothing new to call.
 
-- [ ] **Step 1: Write the failing tests:** `TestTheScreenersButtonsMenu`; `TestAMenuRowOpensItsPage` (the desktop: a tab with the page's title; the page: its address); `TestExitPages` (open the stock screener, add two filters, sort, save the screen, open a row's chart; open both heatmaps and click a tile; reload on the same store: the screen is saved, the tabs come back on the desktop; today's browser version's fixture keeps `screens`).
-- [ ] **Step 2: Run** `go test ./internal/desktop/shell/ -run 'ScreenersButtons|MenuRowOpensItsPage|ExitPages'`. Expected: FAIL.
+- [ ] **Step 1: Write the failing tests:** `TestTheScreenersButtonOpensTheOverlay` (measured, section 32.4); `TestAnOverlayRowSetsTheChartsSymbol` (measured, section 32.5); `TestAMenuRowOpensItsPage` (the desktop: a tab with the page's title; the page: its address); `TestExitPages` (open the stock screener, add two filters, sort, save the screen, open a row's chart; open both heatmaps and click a tile; reload on the same store: the screen is saved, the tabs come back on the desktop; today's browser version's fixture keeps `screens`).
+- [ ] **Step 2: Run** `go test ./internal/desktop/shell/ -run 'ScreenersButtonOpens|OverlayRowSets|MenuRowOpensItsPage|ExitPages'`. Expected: FAIL.
 - [ ] **Step 3: Implement;** `go generate ./internal/desktop/icons`; draw the goldens in CI and look at each.
 - [ ] **Step 4: Compare** the menu, the screener page and both heatmaps with tradingview.com in both themes (section 32), and the desktop's tabs with TradingView Desktop ([D4]); list what differs in the pull request, with a few symbols' technical ratings against the screener's.
 - [ ] **Step 5: Commit** `git commit -m "Screeners: the rail's menu, golden images and exit checks"`
