@@ -672,3 +672,30 @@ func TestRemoveCountsTheVolume(t *testing.T) {
 		t.Error("after ⌘Y the volume shows")
 	}
 }
+
+// A volume hidden with the legend's eye, whose row stays with Show, is an indicator too: Remove counts it and
+// takes its row, and undo brings the hidden row back (P).
+func TestRemoveTakesAHiddenVolume(t *testing.T) {
+	ts, _ := drawShell(t)
+	ts.toggleVolume()
+	ts.w.Frame()
+	if !ts.chart.VolumeHidden {
+		t.Fatal("the hidden volume has no row")
+	}
+	ts.openStrip(t, "remove")
+	if got := ts.menuRows(); got[1] != "Remove 1 indicator" {
+		t.Fatalf("with the volume hidden the menu is %q", got)
+	}
+	ts.pickRow(t, "remove", "Remove 1 indicator")
+	if ts.chart.VolumeHidden || ts.studies.volumeRow {
+		t.Error("after Remove the hidden volume's row is still there")
+	}
+	ts.undoKey()
+	if !ts.chart.VolumeHidden || ts.shown.Volume {
+		t.Errorf("after ⌘Z the volume is shown %v with a hidden row %v, want hidden with its row", ts.shown.Volume, ts.chart.VolumeHidden)
+	}
+	ts.redoKey()
+	if ts.chart.VolumeHidden {
+		t.Error("after ⌘Y the hidden row is back")
+	}
+}
