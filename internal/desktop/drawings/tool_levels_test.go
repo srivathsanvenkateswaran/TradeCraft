@@ -272,10 +272,40 @@ func TestChannelPreview(t *testing.T) {
 	}
 }
 
-// Placing a channel at the fixture's points writes the fixture's channel, whose third point is on the
-// first's bar.
+// The third click sets the second line through the pointer's price at the second point's bar (25.4),
+// whichever bar the pointer is on: on a line rising 1 in 3 from (100, 200) to (250, 150), a third click at
+// (100, 230), on the first point's bar, puts the second line 80 dp under the first, through (250, 230). The
+// preview shows it there before the click.
+func TestTheThirdClickIsAPriceAtTheSecondPointsBar(t *testing.T) {
+	sp := smallSpace()
+	for _, third := range []Pt{{100, 230}, {180, 230}, {300, 230}} {
+		p := start(t, "channel")
+		p.Click(sp, Pt{100, 200}, Magnet{}, Mods{})
+		p.Click(sp, Pt{250, 150}, Magnet{}, Mods{})
+		pre, ok := p.Preview(sp, third, Magnet{}, Mods{})
+		if !ok {
+			t.Fatal("no preview")
+		}
+		s := sceneOf(pre, sp, Look{})
+		nearPts(t, "the preview's second line's A", s.Lines[1].A, Pt{100, 280})
+		nearPts(t, "the preview's second line's B", s.Lines[1].B, Pt{250, 230})
+		p.Click(sp, third, Magnet{}, Mods{})
+		d, _ := Decode(finish(t, p, sp, "c"))
+		nearPts(t, "the saved third point", Pt{sp.X(d.Points[2].Time), sp.Y(d.Points[2].Price)}, Pt{100, 280})
+	}
+}
+
+// Placing a channel with its third click on the second point's bar at the second line's price there writes
+// the fixture's channel, whose third point is on the first's bar.
 func TestChannelFixture(t *testing.T) {
-	placedAsTheFixture(t, "v2chn0001")
+	want := byID(t, fixture(t), "v2chn0001")
+	sp := fixtureSpace(t)
+	a, b, c := want.Points[0], want.Points[1], want.Points[2]
+	p := start(t, "channel")
+	for _, pt := range []Point{{*a.Time, *a.Price}, {*b.Time, *b.Price}, {*b.Time, *b.Price + *c.Price - *a.Price}} {
+		p.Click(sp, Pt{sp.X(pt.Time), sp.Y(pt.Price)}, Magnet{}, Mods{})
+	}
+	sameJSON(t, written(t, finish(t, p, sp, *want.ID)), written(t, want))
 }
 
 // The toolbar (25.2) and the dialog (25.4): the width button in its narrow form, and the price offset among

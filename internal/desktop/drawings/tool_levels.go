@@ -57,15 +57,17 @@ func (ch channelLines) second() (Pt, Pt) {
 var channelPattern = [2]float64{5, 6}
 
 // channelBehaviour is the Parallel channel's: three clicks, the first two the first line and the third the
-// second line's place; TradingView's blue, 2 px, with a fill at 0.2 (the fallback's).
+// second line's price at the second point's bar; TradingView's blue, 2 px, with a fill at 0.2 (the fallback's).
 var channelBehaviour = Behaviour{
 	Defaults: fallback,
 	Build:    buildChannel,
 	Handles:  channelHandles,
 	Drag:     channelDrag,
+	// The third click sets the second line through the pointer's price at the second point's bar, whichever
+	// bar the pointer is on (25.4), and saves it as TradingView does, on the first point's bar (30.4).
 	Finish: func(d *Drawing, sp Space) {
 		ch := channelOn(d, sp)
-		setChannel(d, sp, d.Points[0], d.Points[1], ch.Off)
+		setChannel(d, sp, d.Points[0], d.Points[1], sp.Y(d.Points[2].Price)-ch.B.Y)
 	},
 	Toolbar: []Control{
 		{LineColor, "Line tool colors", "color"},
