@@ -242,3 +242,18 @@ func TestUndoAndRedoAreBindings(t *testing.T) {
 		t.Errorf("on Windows %+v", u)
 	}
 }
+
+// Undo after the other window moved the same drawing puts it back where this window had it before its own
+// edit: the last change wins (decision 3), here the undo.
+func TestUndoAfterARemoteMoveOfTheSameDrawing(t *testing.T) {
+	ts, _ := drawShell(t)
+	before := oneJSON(t, ts.savedDrawings("BINANCE:BTCUSDT")[0])
+	x, y := ts.onDrawing(t, "A")
+	ts.w.Drag(x, y, x+60, y+30, 5)
+	ts.w.Frame()
+	ts.remote(t, trendJSON("A", 400, 104, 420, 116), trendJSON("B", 430, 118, 470, 103))
+	ts.undoKey()
+	if got := oneJSON(t, ts.savedDrawings("BINANCE:BTCUSDT")[0]); got != before {
+		t.Errorf("after ⌘Z A is %s, want this window's before, %s", got, before)
+	}
+}

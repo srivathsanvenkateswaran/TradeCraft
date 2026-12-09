@@ -2,6 +2,7 @@ package chart
 
 import (
 	"math"
+	"time"
 
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -57,6 +58,7 @@ type drawLayer struct {
 	// recording keeps what the layer draws in shapes and axisMarks, for tests, which set it.
 	recording bool
 	shapes    []shapeRec    // what the last build drew
+	took      time.Duration // and how long it took
 	axisMarks []axisMarkRec // what the last frame drew on the axes
 }
 
@@ -195,6 +197,10 @@ func (c *Chart) buildDrawings(gtx layout.Context) {
 	d := &c.draw
 	f := &c.last
 	d.builds++
+	if d.recording { // how long the build in Layout takes, for TestDrawingsOpBuildBudget
+		start := time.Now()
+		defer func() { d.took = time.Since(start) }()
+	}
 	d.ops.Reset()
 	d.shapes = d.shapes[:0]
 	m := op.Record(&d.ops)
