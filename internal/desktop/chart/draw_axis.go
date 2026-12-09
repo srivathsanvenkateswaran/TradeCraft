@@ -6,6 +6,7 @@ import (
 	"math"
 
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 
@@ -44,6 +45,73 @@ type axisMarkRec struct {
 	col, textCol color.NRGBA
 	box          image.Rectangle // device px at the chart's origin
 	text         string
+}
+
+// markLabels is the recording of the marks' labels on both axes. The labels are shaped when the layer has
+// been built again and replayed in the frames between, in which only the pointer moves: with many drawings
+// whose labels stay, shaping them in every frame would cost more than the rest of such a frame.
+type markLabels struct {
+	ops         op.Ops
+	price, time op.CallOp
+	builds      int           // the layer's build they are of
+	ok          bool          // there is a recording of that build
+	recs        []axisMarkRec // what they drew, while drawLayer.recording is on
+	shaped      int           // how often they were recorded, for tests
+}
+
+// MarkLabelBuilds is how often the marks' labels were shaped and recorded, for tests.
+func (c *Chart) MarkLabelBuilds() int { return c.draw.labels.shaped }
+
+// prepareMarkLabels records the marks' labels again if the layer was built since they were.
+func (c *Chart) prepareMarkLabels(gtx layout.Context, f *frame) {
+	d := &c.draw
+	l := &d.labels
+	if l.ok && l.builds == d.builds {
+		return
+	}
+	l.ops.Reset()
+	rec := gtx
+	rec.Ops = &l.ops
+	from := len(d.axisMarks)
+	m := op.Record(&l.ops)
+	c.drawPriceMarks(rec, f)
+	l.price = m.Stop()
+	m = op.Record(&l.ops)
+	c.drawTimeMarks(rec, f)
+	l.time = m.Stop()
+	l.recs = append(l.recs[:0], d.axisMarks[from:]...)
+	d.axisMarks = d.axisMarks[:from]
+	l.builds, l.ok = d.builds, true
+	l.shaped++
+}
+
+// addPriceMarks and addTimeMarks draw the labels of the marks on the price axis and on the time axis from
+// their recording, inside the axis' clip.
+func (c *Chart) addPriceMarks(gtx layout.Context) {
+	if c.hasMarks(false) {
+		c.draw.labels.price.Add(gtx.Ops)
+		c.recordLabels(markPriceLabel)
+	}
+}
+
+func (c *Chart) addTimeMarks(gtx layout.Context) {
+	if c.hasMarks(true) {
+		c.draw.labels.time.Add(gtx.Ops)
+		c.recordLabels(markTimeLabel)
+	}
+}
+
+// recordLabels puts the recorded labels of kind k in the frame's axisMarks, for tests.
+func (c *Chart) recordLabels(k axisMarkKind) {
+	d := &c.draw
+	if !d.recording {
+		return
+	}
+	for _, r := range d.labels.recs {
+		if r.kind == k {
+			d.axisMarks = append(d.axisMarks, r)
+		}
+	}
 }
 
 // markAll is whether every mark of drawing i in the layer's list shows: the selected drawing's and the one

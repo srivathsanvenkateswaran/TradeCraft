@@ -57,7 +57,7 @@ Measured on the reference Mac with the 50k × 1h fixture at 1280 × 800, 2×, ab
 | What | Bound | Checked in |
 |---|---|---|
 | Building the drawing layer's ops, 200 drawings in view (20 of each of ten tools), on top of the chart's own build | p99 at most 1.0 ms | D18 `TestDrawingsOpBuildBudget`; each tool PR adds its tools to the mix |
-| A frame in which only the pointer moved, 200 drawings | the layer is replayed from its recording: `Chart.DrawingBuilds()` doesn't go up | D11 `TestPointerFramesReplayTheLayer` |
+| A frame in which only the pointer moved, 200 drawings | the layer is replayed from its recording: `Chart.DrawingBuilds()` doesn't go up; so are the axis labels that stay (`Chart.MarkLabelBuilds()`); p99 at most 0.75 ms with two indicator panes (P) | D11 `TestPointerFramesReplayTheLayer`, PR 4 `TestPointerFramesReplayTheStayingLabels` and `TestDrawingsPointerFrameBudget` |
 | Hit testing one pointer position against 1,000 drawings of a symbol | at most 100 µs, no allocation | D6 `BenchmarkHit1000` |
 | Decoding on a state change | only the shown symbol's drawings, and only when their JSON changed; 5,000 drawings on 50 other symbols cost nothing | D16 `TestOtherSymbolsDrawingsArentDecoded` |
 | Dragging one of 200 drawings | frame p99 at most 8 ms; no `State.Update` until the release | D14 `TestADragWritesOnce`, D18's measured run |
