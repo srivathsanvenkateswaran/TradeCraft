@@ -73,7 +73,7 @@ func drawingsBuildBudget(t *testing.T, batchPaths bool, studies studySet, bound 
 var pointerFrameBudget = map[string]time.Duration{"mac": 750 * time.Microsecond, "ci": 1500 * time.Microsecond}
 
 // TestDrawingsPointerFrameBudget times Layout in frames in which only the pointer moves over 200 drawings
-// of the line tools, with indicator panes. Neither the layer nor the axis labels are made again in them.
+// of the line and box tools, with indicator panes. Neither the layer nor the axis labels are made again in them.
 func TestDrawingsPointerFrameBudget(t *testing.T) {
 	env := os.Getenv("TRADECRAFT_PERF_BUDGET")
 	if env == "" {
@@ -86,7 +86,7 @@ func TestDrawingsPointerFrameBudget(t *testing.T) {
 	for _, way := range rectWays {
 		t.Run(way.name, func(t *testing.T) {
 			p := newPanner(t, Candles, way.batchPaths, inPanes)
-			p.c.SetDrawings(lineToolsInView(t, p.c.data.Bars, 200), 1)
+			p.c.SetDrawings(toolsInView(t, p.c.data.Bars, 200, append(slices.Clone(lineTools), boxTools...)), 1)
 			p.run(t, warmupFrames)
 			builds, shaped, body := p.c.DrawingBuilds(), p.c.MarkLabelBuilds(), p.c.bodyBuilds
 			plot := p.c.last.plot
@@ -100,7 +100,7 @@ func TestDrawingsPointerFrameBudget(t *testing.T) {
 					p.c.DrawingBuilds()-builds, p.c.MarkLabelBuilds()-shaped, p.c.bodyBuilds-body)
 			}
 			p99 := percentile(times, 99)
-			t.Logf("pointer frames over 200 drawings of the line tools as %s: p50 %v, p95 %v, p99 %v of at most %v",
+			t.Logf("pointer frames over 200 drawings of the line and box tools as %s: p50 %v, p95 %v, p99 %v of at most %v",
 				way.name, percentile(times, 50), percentile(times, 95), p99, bound)
 			if p99 > bound {
 				t.Errorf("p99 is %v, over %v", p99, bound)
