@@ -1,6 +1,7 @@
 package chart
 
 import (
+	"image/color"
 	"math"
 	"strconv"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"tradecraft/internal/desktop/chart/scale"
 	"tradecraft/internal/desktop/drawings"
 	"tradecraft/internal/desktop/theme"
+	"tradecraft/internal/state"
 )
 
 // A translucent fill is drawn in the colour that looks, over the pane and over the candles, as close as a
@@ -707,5 +709,66 @@ func TestMeasuringIsTheArmedRuler(t *testing.T) {
 	m.pressAt(1990, 104)
 	if c.Measuring() || c.MeasureShown() {
 		t.Errorf("gone: measuring %v, shown %v", c.Measuring(), c.MeasureShown())
+	}
+}
+
+// Saved drawings are drawn under the volume and the candles, in the body between the grid and the volume;
+// the selected one, the one under the pointer, the one being placed and Measure are drawn over everything
+// (measurements 30.11).
+func TestDrawingsAreUnderTheSeriesButTheSelected(t *testing.T) {
+	m := drawMouse(t)
+	c := m.c
+	rect := func(id string, i0, i1 int) drawings.Drawing {
+		d, ok := drawings.Decode(state.Drawing{ID: new(id), Type: new("rect"), Color: new("#9c27b0"),
+			Points: []state.Point{{Time: new(barTime(c, i0)), Price: new(100.0)}, {Time: new(barTime(c, i1)), Price: new(104.0)}}})
+		if !ok {
+			t.Fatal(id)
+		}
+		return d
+	}
+	c.SetDrawings([]drawings.Drawing{rect("a", 1900, 1920), rect("b", 1940, 1960)}, 1)
+	m.frame()
+	over := func() map[color.NRGBA][2]int { // per colour: shapes under, shapes over
+		out := map[color.NRGBA][2]int{}
+		for _, s := range c.draw.shapes {
+			n := out[s.col]
+			if s.over {
+				n[1]++
+			} else {
+				n[0]++
+			}
+			out[s.col] = n
+		}
+		return out
+	}
+	purple := theme.Hex("#9c27b0")
+	if n := over()[purple]; n[0] == 0 || n[1] != 0 {
+		t.Errorf("nothing selected: the outlines have %d shapes under and %d over", n[0], n[1])
+	}
+	c.Select("a")
+	m.frame()
+	if n := over()[purple]; n[0] == 0 || n[1] == 0 {
+		t.Errorf("a selected: %d shapes under and %d over, want b's under and a's over", n[0], n[1])
+	}
+	if len(shapesOf(c, shapeHandle)) == 0 || !shapesOf(c, shapeHandle)[0].over {
+		t.Error("the handles aren't over")
+	}
+	c.Select("")
+	x, y := m.at(1950, 104) // on b's top side
+	m.hover(x, y)
+	if n := over()[purple]; n[0] == 0 || n[1] == 0 {
+		t.Errorf("b under the pointer: %d shapes under and %d over", n[0], n[1])
+	}
+	m.hover(5, 5)
+	c.ArmTool("tool:measure")
+	m.pressAt(1900, 101)
+	m.pressAt(1950, 103)
+	for _, s := range c.draw.shapes {
+		if s.col == measureArrow && !s.over {
+			t.Error("Measure's arrows are under")
+		}
+	}
+	if c.draw.underCall == (op.CallOp{}) || c.draw.overCall == (op.CallOp{}) {
+		t.Error("the layer has no under or no over recording")
 	}
 }

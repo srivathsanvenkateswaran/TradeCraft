@@ -14,10 +14,12 @@ import (
 	"tradecraft/internal/desktop/theme"
 )
 
-// The drawings are drawn in a layer over the body and under the crosshair, clipped to the price pane. The
-// layer is recorded once and replayed in every frame until something it shows changes: the body (data,
-// view, size, theme, scale), the drawings or the override. A frame in which only the pointer moves replays
-// it.
+// The drawings are drawn in a layer clipped to the price pane, recorded in two parts in one build (measurements
+// 30.11): the saved drawings under the volume and the series (underCall), which the body adds between the
+// grid and the volume, and over everything but the crosshair the selected drawing, the one under the pointer, the one
+// being placed, and Measure's or Zoom in's box (overCall). The layer is recorded once and replayed in every frame until
+// something it shows changes: the body (data, view, size, theme, scale), the drawings, the override, the
+// selection or the drawing under the pointer. A frame in which only the pointer moves replays it.
 
 // drawLayer is the drawings on the chart, the space they are drawn in and the layer's recording.
 type drawLayer struct {
@@ -52,11 +54,12 @@ type drawLayer struct {
 	scenes  []drawings.Scene    // their scenes, kept for the next build and for hit testing
 	handles [][]drawings.Handle // and their handles; none for a locked drawing
 
-	ops    op.Ops // the layer's recording
-	call   op.CallOp
-	key    layerKey
-	ok     bool
-	builds int
+	ops       op.Ops    // the layer's recording
+	underCall op.CallOp // its part under the volume and the series, which addBody adds
+	overCall  op.CallOp // and its part over them, which addDrawings adds
+	key       layerKey
+	ok        bool
+	builds    int
 
 	sd        sceneDraw               // buffers for drawing scenes
 	textCache textCache               // the labels' lines, laid out (render_scene.go)
@@ -158,12 +161,24 @@ func (d *drawLayer) hasDrawings() bool {
 	return len(d.saved) > 0 || d.overOn || d.ownOn || d.previewOn || d.transOn
 }
 
-// addDrawings adds the layer for the frame in c.last to gtx.Ops, after the body, recording it again if
-// something it shows changed. A chart without drawings adds nothing.
+// addDrawings adds the layer's part over the series for the frame in c.last to gtx.Ops, after the body,
+// recording the layer again if something it shows changed. A chart without drawings adds nothing.
 func (c *Chart) addDrawings(gtx layout.Context) {
 	if c.prepareDrawings(gtx) {
-		c.draw.call.Add(gtx.Ops)
+		c.draw.overCall.Add(gtx.Ops)
 	}
+}
+
+// isOver is whether drawing i of the layer's list is drawn over the series: the selected one, the one under
+// the pointer, the one being placed, and Measure's or Zoom in's box (30.11).
+func (c *Chart) isOver(i int) bool {
+	d, in := &c.draw, &c.drawIn
+	dr := d.shown[i]
+	if dr == &d.preview || dr == &d.trans {
+		return true
+	}
+	id := dr.ID()
+	return id != "" && (id == in.selected || id == in.hoverID && !in.mode.Touch)
 }
 
 // prepareDrawings records the layer again for the frame in c.last if something it shows changed, and is
@@ -223,21 +238,16 @@ func (c *Chart) buildDrawings(gtx layout.Context) {
 	d.ops.Reset()
 	d.textCache.trim()
 	d.shapes = d.shapes[:0]
-	m := op.Record(&d.ops)
-	defer func() { d.call = m.Stop() }()
+	d.underCall, d.overCall = op.CallOp{}, op.CallOp{}
 	d.list()
 	sp, ok := c.space(f)
 	if !ok {
 		return
 	}
-	rec := gtx
-	rec.Ops = &d.ops
-	inPlot := clip.Rect(f.plot).Push(&d.ops)
 	look := drawings.Look{Dark: c.Theme.Tokens.Name == theme.Dark.Name, LastClose: math.NaN(), LastIndex: f.lineIdx}
 	if f.lineIdx >= 0 {
 		look.LastClose = c.disp.bars[f.lineIdx].Close
 	}
-	sc := sceneCtx{c: c, gtx: rec, ratio: f.ratio, pw: float32(f.plot.Dx()), ph: float32(f.plot.Dy())}
 	if c.drawIn.mode.HideAll {
 		d.shown = d.shown[:0]
 	}
@@ -254,22 +264,41 @@ func (c *Chart) buildDrawings(gtx layout.Context) {
 		if dr == &d.preview || !c.locked(dr) { // Lock all leaves the drawing in progress its handles
 			d.handles[i] = drawings.HandlesOf(dr, sp, d.handles[i])
 		}
-		if _, _, ok := drawings.Bounds(s); !ok {
-			continue
-		}
-		c.drawScene(&sc, s)
 	}
-	sc.flush()
-	c.drawHandles(&sc)
-	inPlot.Pop()
-	c.drawPaneLines(rec, f)
+	rec := gtx
+	rec.Ops = &d.ops
+	for _, over := range [2]bool{false, true} {
+		m := op.Record(&d.ops)
+		sc := sceneCtx{c: c, gtx: rec, ratio: f.ratio, pw: float32(f.plot.Dx()), ph: float32(f.plot.Dy()), over: over}
+		inPlot := clip.Rect(f.plot).Push(&d.ops)
+		for i := range d.shown {
+			if c.isOver(i) != over {
+				continue
+			}
+			if _, _, ok := drawings.Bounds(&d.scenes[i]); ok {
+				c.drawScene(&sc, &d.scenes[i])
+			}
+		}
+		sc.flush()
+		if over { // the handles are the selected drawing's, the hovered one's and the preview's
+			c.drawHandles(&sc)
+		}
+		inPlot.Pop()
+		c.drawPaneLines(rec, f, over)
+		if over {
+			d.overCall = m.Stop()
+		} else {
+			d.underCall = m.Stop()
+		}
+	}
 }
 
 // drawPaneLines draws the lines of the scenes that go on through the indicator panes (drawings.Line.Panes)
 // once more in each of them: at the same x, from the pane's top to its bottom, with the dashes starting at
-// its top, as the crosshair's vertical line is drawn. Each pane cuts off what is outside it, so nothing is
+// its top, as the crosshair's vertical line is drawn. over says which part of the layer: the drawings
+// drawn over the series or those under them. Each pane cuts off what is outside it, so nothing is
 // drawn on the separators between them.
-func (c *Chart) drawPaneLines(gtx layout.Context, f *frame) {
+func (c *Chart) drawPaneLines(gtx layout.Context, f *frame, over bool) {
 	d := &c.draw
 	if len(f.panes) == 0 {
 		return
@@ -277,7 +306,7 @@ func (c *Chart) drawPaneLines(gtx layout.Context, f *frame) {
 	has := false
 	for i := range d.scenes[:min(len(d.scenes), len(d.shown))] {
 		for _, l := range d.scenes[i].Lines {
-			has = has || l.Panes
+			has = has || l.Panes && c.isOver(i) == over
 		}
 	}
 	if !has {
@@ -293,6 +322,9 @@ func (c *Chart) drawPaneLines(gtx layout.Context, f *frame) {
 		sc := sceneCtx{c: c, gtx: gtx, ratio: f.ratio, pw: float32(r.Dx()), ph: float32(r.Dy()), off: layout.FPt(r.Min)}
 		h := float64(r.Dy()) / f.ratio
 		for i := range d.scenes[:min(len(d.scenes), len(d.shown))] {
+			if c.isOver(i) != over {
+				continue
+			}
 			for _, l := range d.scenes[i].Lines {
 				if !l.Panes {
 					continue
