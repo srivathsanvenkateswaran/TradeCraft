@@ -144,7 +144,14 @@ func (s *Shell) editSteps(steps ...step) []drawings.Change {
 func (s *Shell) drawEvents(gtx layout.Context) {
 	evs := s.chart.DrawingEvents()
 	if s.barsSymbol() != s.shown.Symbol {
-		return // made on another symbol's bars, during a switch: written to neither
+		// Made on another symbol's bars, during a switch: written to neither, and the chart's own copy of
+		// it goes, which a SetDrawings drops once its event was read, with the selection.
+		if len(evs) > 0 {
+			s.draw.ver++
+			s.chart.SetDrawings(nil, s.draw.ver)
+			s.chart.Select("")
+		}
+		return
 	}
 	for _, e := range evs {
 		switch e.Act {

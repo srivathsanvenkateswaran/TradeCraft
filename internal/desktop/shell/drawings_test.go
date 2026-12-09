@@ -420,6 +420,15 @@ func TestASwitchShowsTheDrawingsWithTheirBars(t *testing.T) {
 	ts.w.Press("T", key.ModAlt)
 	ts.w.Click(ts.inChart(0.3, 0.6))
 	ts.w.Click(ts.inChart(0.6, 0.3))
+	ts.w.Frame()
+	// The line placed on the old bars isn't kept: not drawn, not selected.
+	if id, ok := ts.chart.Selected(); ok {
+		if _, drawn := ts.chart.DrawingBox(id); drawn {
+			t.Errorf("the line placed during the load, %s, is drawn and selected", id)
+		} else {
+			t.Errorf("the line placed during the load, %s, is selected", id)
+		}
+	}
 	ts.w.Drag(ax, ay, ax+60, ay+30, 5)
 	ts.w.Frame()
 	if *writes != 0 {
