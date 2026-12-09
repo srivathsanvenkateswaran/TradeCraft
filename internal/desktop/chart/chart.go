@@ -118,6 +118,9 @@ type Chart struct {
 	tf      series.TF // data.Tf, zero if that isn't a timeframe
 	disp    display   // data.Bars as the chart type shows them
 	dataVer uint64    // goes up with every change of data or type; the cached body depends on it
+	dec     int       // how many decimals the prices have, if decOK, as of the dataVer decVer (see priceDecimals)
+	decOK   bool
+	decVer  uint64
 	weights []scale.Weight
 	marks   scale.TickMarks
 	future  []int64 // the times of the bars to come, none until axisTimes wants them

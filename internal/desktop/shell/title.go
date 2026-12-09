@@ -8,7 +8,6 @@ import (
 	"sync"
 	"time"
 
-	"tradecraft/internal/desktop/chart/scale"
 	"tradecraft/internal/state"
 )
 
@@ -162,7 +161,7 @@ func titleOf(symbol string, last, before float64) string {
 	if math.IsNaN(last) {
 		return title
 	}
-	title += " " + scale.FormatValue(last)
+	title += " " + signed(priceText(symbol, last))
 	if pct := math.Round((last/before-1)*1e4) / 1e2; !math.IsNaN(pct) && !math.IsInf(pct, 0) {
 		number := strconv.FormatFloat(math.Abs(pct), 'f', -1, 64) + "%"
 		switch {

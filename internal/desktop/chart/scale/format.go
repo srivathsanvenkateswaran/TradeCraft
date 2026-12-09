@@ -42,8 +42,9 @@ func FormatValue(v float64) string { return minus(FormatPrice(v)) }
 // decimals, d being the symbol's (Precision of its last close), and at least 2.
 func FormatValueUpTo(v float64, d int) string { return minus(formatUpTo(v, d)) }
 
-// FormatFixed is an indicator's value with exactly d decimals, thousands separators and the minus sign
-// U+2212: TradingView's format of an oscillator with its own precision ("43.48", "−500.00").
+// FormatFixed is a price or an indicator's value with exactly d decimals, thousands separators and the minus sign
+// U+2212: TradingView's format of a symbol's prices, and of an oscillator with its own precision ("43.48",
+// "−500.00").
 func FormatFixed(v float64, d int) string {
 	if math.IsNaN(v) || math.IsInf(v, 0) {
 		return "—"
@@ -186,12 +187,17 @@ func FormatVolume(v float64) string {
 // with a sign, then the percent in parentheses with the same sign, also when it prints as zero
 // ("−0.01 (−0.00%)", as on tradingview.com). A change too small to show has no sign. It is
 // empty when prev is 0 or NaN.
-func FormatChange(prev, cur float64) string {
+func FormatChange(prev, cur float64) string { return formatChange(prev, cur, FormatPrice) }
+
+// FormatChange is the function of that name with the change as the scale writes prices.
+func (c Conv) FormatChange(prev, cur float64) string { return formatChange(prev, cur, c.price) }
+
+func formatChange(prev, cur float64, price func(float64) string) string {
 	if prev == 0 || math.IsNaN(prev) || math.IsNaN(cur) || math.IsInf(prev, 0) || math.IsInf(cur, 0) {
 		return ""
 	}
 	d := cur - prev
-	abs := FormatPrice(math.Abs(d))
+	abs := price(math.Abs(d))
 	pct := FormatIndexed(math.Abs(d) / math.Abs(prev) * 100)
 	sign := ""
 	switch {

@@ -720,8 +720,9 @@ func TestVisibleKeyWithANaN(t *testing.T) {
 	if a == (visKey{lo: 1, hi: 9, ps: scaleKeyOf(other)}) {
 		t.Error("keys of two scales are equal")
 	}
-	// scaleKeyOf names every field: one added to the scale has to be added there too.
-	if n, m, l := reflect.TypeFor[scale.PriceScale]().NumField(), reflect.TypeFor[scale.Conv]().NumField(), reflect.TypeFor[scale.LogFormula]().NumField(); n != 9 || m != 3 || l != 2 {
-		t.Errorf("PriceScale has %d fields, Conv %d, LogFormula %d: scaleKeyOf has 9, 3 and 2", n, m, l)
+	// scaleKeyOf names every field but Conv's Fixed and Decimals, which are for its labels: one added to the scale
+	// has to be added there too.
+	if n, m, l := reflect.TypeFor[scale.PriceScale]().NumField(), reflect.TypeFor[scale.Conv]().NumField(), reflect.TypeFor[scale.LogFormula]().NumField(); n != 9 || m != 5 || l != 2 {
+		t.Errorf("PriceScale has %d fields, Conv %d, LogFormula %d: scaleKeyOf knows 9, 5 and 2", n, m, l)
 	}
 }

@@ -228,7 +228,7 @@ func (s PriceScale) logTicks(markH, minMove float64) []PriceTick {
 		y := s.logicalY(v)
 		farEnough := len(out) == 0 || math.Abs(y-out[len(out)-1].Y) >= markH
 		if farEnough && y >= 0 && y <= s.H-1 {
-			out = append(out, PriceTick{Price: p, Logical: v, Y: y, Label: FormatPrice(p)})
+			out = append(out, PriceTick{Price: p, Logical: v, Y: y, Label: s.Conv.price(p)})
 			span = TickSpan(p, low, (p-low)*markH/s.H, minMove)
 			if !canStep(p, low, span) {
 				break

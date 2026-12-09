@@ -4,6 +4,7 @@ import (
 	"context"
 	"math"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -13,10 +14,12 @@ import (
 	"gioui.org/text"
 	"gioui.org/unit"
 
+	"tradecraft/internal/desktop/chart/scale"
 	"tradecraft/internal/desktop/fonts"
 	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/desktop/theme"
 	"tradecraft/internal/desktop/watch"
+	"tradecraft/internal/series"
 )
 
 // The watchlist's prices. While the panel is open a goroutine asks Data.Quotes for the symbols of the lists
@@ -316,7 +319,7 @@ func makeQuotes(syms, keep []string, reply map[string]Quote, last map[string]*wl
 		case old != nil && sameNumber(old.price, q.Price) && sameNumber(old.pct, q.ChangePct):
 			next[sym] = old
 		default:
-			n := newWlQuote(q, old)
+			n := newWlQuote(sym, q, old)
 			if measure != nil {
 				measure(n)
 			}
@@ -350,10 +353,10 @@ type wlQuote struct {
 	flashAt time.Time
 }
 
-// newWlQuote is what a row shows of q, after old, which the row showed before it (nil for none). The day's
+// newWlQuote is what the row of sym shows of q, after old, which the row showed before it (nil for none). The day's
 // change in the price's unit is what the percent says of the price before it. The texts are
 // tradingview.com's: no sign for a rise, and a minus sign, not a hyphen, for a fall.
-func newWlQuote(q Quote, old *wlQuote) *wlQuote {
+func newWlQuote(sym string, q Quote, old *wlQuote) *wlQuote {
 	w := &wlQuote{price: q.Price, pct: q.ChangePct, flashFrom: -1}
 	w.change = q.Price - q.Price/(1+q.ChangePct/100)
 	if math.IsNaN(w.change) || math.IsInf(w.change, 0) {
@@ -365,11 +368,23 @@ func newWlQuote(q Quote, old *wlQuote) *wlQuote {
 	case q.ChangePct < 0:
 		w.dir = -1
 	}
-	w.text[wlLast] = watch.FormatPrice(q.Price)
+	w.text[wlLast] = priceText(sym, q.Price)
 	w.text[wlChg] = signed(watch.FormatChangeAs(w.change, w.text[wlLast]))
 	w.text[wlPct] = signed(watch.FormatPct(q.ChangePct))
 	w.flashAfter(old)
 	return w
+}
+
+// priceText is the price p of sym: an exchange rate and an American share with the decimals that all have, as on
+// tradingview.com, and any other by its size, since a quote doesn't say how many there are.
+func priceText(sym string, p float64) string {
+	if n, ok := series.ForexDecimals(sym); ok {
+		return scale.FormatFixed(p, n)
+	}
+	if strings.HasPrefix(sym, "US:") && p >= 1 && p < 1e6 { // from a dollar on they trade in cents
+		return scale.FormatFixed(p, 2)
+	}
+	return watch.FormatPrice(p)
 }
 
 // flashAfter sets what of Last's text is coloured, after old: from the first character that differs when
@@ -503,7 +518,7 @@ func (s *Shell) rowQuote(sym string) *wlQuote {
 	if shown == nil {
 		shown = q
 	}
-	f := feedQuote(p, q, shown)
+	f := feedQuote(sym, p, q, shown)
 	if f.flashFrom >= 0 && !f.lit {
 		f.flashAt = wl.now.Add(wlFlashDelay)
 		if wl.flashDue.IsZero() || f.flashAt.Before(wl.flashDue) {
@@ -514,14 +529,14 @@ func (s *Shell) rowQuote(sym string) *wlQuote {
 	return f
 }
 
-// feedQuote is the row of a symbol whose price p is the chart's: q's change in percent, when there is a
+// feedQuote is the row of sym, whose price p is the chart's: q's change in percent, when there is a
 // quote, worked out for p; without one, the price alone. shown is what the row showed before.
-func feedQuote(p float64, q, shown *wlQuote) *wlQuote {
+func feedQuote(sym string, p float64, q, shown *wlQuote) *wlQuote {
 	if q != nil {
-		return newWlQuote(Quote{Price: p, ChangePct: q.pct}, shown)
+		return newWlQuote(sym, Quote{Price: p, ChangePct: q.pct}, shown)
 	}
 	f := &wlQuote{price: p, change: math.NaN(), pct: math.NaN(), flashFrom: -1}
-	f.text = [wlCols]string{wlLast: watch.FormatPrice(p), wlChg: wlNoQuote, wlPct: wlNoQuote}
+	f.text = [wlCols]string{wlLast: priceText(sym, p), wlChg: wlNoQuote, wlPct: wlNoQuote}
 	f.flashAfter(shown)
 	return f
 }

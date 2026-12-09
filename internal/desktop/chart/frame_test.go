@@ -199,7 +199,7 @@ func TestNoLastPriceWithoutAPrice(t *testing.T) {
 	if f := &c.last; !c.lastOK || f.tagIdx != -1 || f.lineIdx != -1 || len(c.batch.dash) != 0 {
 		t.Errorf("drawn %v, tag on bar %d, price line on %d with %d dashes", c.lastOK, f.tagIdx, f.lineIdx, len(c.batch.dash))
 	}
-	if f := &c.last; f.minMove != scale.MinMove(scale.Precision(1)) {
+	if f := &c.last; f.minMove != 0.01 { // the opens, highs and lows have two decimals
 		t.Errorf("prices move by %v", f.minMove)
 	}
 }

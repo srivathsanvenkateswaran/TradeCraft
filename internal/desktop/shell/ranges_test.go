@@ -425,6 +425,7 @@ func TestAnotherLoadDropsTheWaitingRange(t *testing.T) {
 func TestARangeWithoutBarsMarksNothing(t *testing.T) {
 	daily := stepBars(3000, 24*time.Hour, time.Date(2025, time.December, 20, 0, 0, 0, 0, time.UTC))
 	ts := rangeShell(t, "", daily)
+	ts.w.Frame()
 	in := ts.chart.VisibleBars()
 	press(t, ts.w, "YTD")
 	ts.w.Frame()

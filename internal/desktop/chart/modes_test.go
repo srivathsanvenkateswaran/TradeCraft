@@ -322,12 +322,12 @@ func TestPercentWithZeroBaseDraws(t *testing.T) {
 				t.Fatalf("drawn %v, %d ticks, mode %d", c.lastOK, len(f.ticks), c.Mode())
 			}
 			for _, p := range f.ticks {
-				if p.Label != scale.FormatPrice(p.Price) {
+				if p.Label != scale.FormatFixed(p.Price, f.decimals) {
 					t.Fatalf("a tick at %v says %q", p.Price, p.Label)
 				}
 			}
 			normal := c.last.ps
-			normal.Conv = scale.Conv{}
+			normal.Conv = scale.Conv{Fixed: true, Decimals: c.last.decimals}
 			if c.last.ps != normal {
 				t.Fatalf("the scale is %+v", c.last.ps)
 			}

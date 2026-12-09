@@ -943,14 +943,18 @@ func TestAStateWithoutALists(t *testing.T) {
 // price's unit worked out from the percent.
 func TestQuoteTexts(t *testing.T) {
 	for _, tc := range []struct {
+		sym                 string
 		q                   Quote
 		last, chg, pct, dir string
 	}{
-		{quote(7222.54, -1.02), "7,222.54", "−74.43", "−1.02%", "down"},
-		{quote(23.26, 7.34), "23.26", "1.59", "7.34%", "up"},
-		{quote(100, 0), "100.00", "0.00", "0.00%", "flat"},
+		{"INDEX:SPX", quote(7222.54, -1.02), "7,222.54", "−74.43", "−1.02%", "down"},
+		{"US:VIX", quote(23.26, 7.34), "23.26", "1.59", "7.34%", "up"},
+		{"BINANCE:SOLUSDT", quote(100, 0), "100.00", "0.00", "0.00%", "flat"},
+		{"US:KO", quote(97.0501, 1), "97.05", "0.96", "1.00%", "up"},
+		{"FX:EURUSD", quote(1.08695650100708, -0.0174), "1.08696", "−0.00019", "−0.02%", "down"},
+		{"FX:USDJPY", quote(160.886, 0.1), "160.886", "0.161", "0.10%", "up"},
 	} {
-		w := newWlQuote(tc.q, nil)
+		w := newWlQuote(tc.sym, tc.q, nil)
 		dir := map[int]string{1: "up", -1: "down", 0: "flat"}[w.dir]
 		if w.text[wlLast] != tc.last || w.text[wlChg] != tc.chg || w.text[wlPct] != tc.pct || dir != tc.dir {
 			t.Errorf("%+v is shown as %q %q %q %s, want %q %q %q %s", tc.q, w.text[wlLast], w.text[wlChg], w.text[wlPct], dir, tc.last, tc.chg, tc.pct, tc.dir)

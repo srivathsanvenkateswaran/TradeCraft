@@ -119,7 +119,10 @@ func studyLabel(volume bool, precision, dec int, v float64) string {
 	case precision > 0:
 		return scale.FormatFixed(v, precision)
 	}
-	return scale.FormatValueUpTo(v, dec)
+	if math.Abs(v) >= 1e6 {
+		return scale.FormatValueUpTo(v, dec)
+	}
+	return scale.FormatFixed(v, dec)
 }
 
 // barsReplaced is what Generation says: the display bars under the studies moved or went.

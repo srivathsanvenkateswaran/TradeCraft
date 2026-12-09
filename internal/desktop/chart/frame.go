@@ -13,6 +13,7 @@ import (
 	"gioui.org/layout"
 
 	"tradecraft/internal/desktop/chart/scale"
+	"tradecraft/internal/series"
 )
 
 // The axes' sizes in dp. The time axis' are Lightweight Charts' for TradingView's 12 px text, and so are the
@@ -63,7 +64,7 @@ type frame struct {
 	volume  bool             // whether the volume histogram shows
 	vs      scale.PriceScale // its scale, zero when it doesn't
 	minMove float64
-	// decimals is the symbol's price precision, scale.Precision of the last close; minMove is 10^-decimals.
+	// decimals is the symbol's price precision (Chart.priceDecimals); minMove is 10^-decimals.
 	decimals int
 	ticks    []scale.PriceTick
 	labels   []scale.TimeLabel
@@ -207,11 +208,7 @@ func (c *Chart) computeScales(gtx layout.Context, f *frame) Status {
 		return NoPrices
 	}
 	f.lineIdx, f.tagIdx = d.lastPriced(n-1), d.lastPriced(f.hi)
-	last := 1.0 // what web/js/chart.js takes without a price
-	if f.lineIdx >= 0 {
-		last = d.bars[f.lineIdx].Close
-	}
-	f.decimals = scale.Precision(last)
+	f.decimals = c.priceDecimals()
 	f.minMove = scale.MinMove(f.decimals)
 	manual := false
 	if conv := c.conv(f); c.manual != nil && conv.Mode == c.mode {
@@ -243,7 +240,7 @@ func (c *Chart) computeScales(gtx layout.Context, f *frame) Status {
 // is nothing to measure from and the frame shows prices.
 func (c *Chart) conv(f *frame) scale.Conv {
 	if c.mode != scale.Percent && c.mode != scale.Indexed {
-		return scale.Conv{Mode: c.mode}
+		return scale.Conv{Mode: c.mode, Fixed: true, Decimals: f.decimals}
 	}
 	for _, b := range c.disp.bars[f.lo : f.hi+1] {
 		if !finite(b.Close) {
@@ -252,9 +249,26 @@ func (c *Chart) conv(f *frame) scale.Conv {
 		if b.Close == 0 {
 			break
 		}
-		return scale.Conv{Mode: c.mode, Base: b.Close}
+		return scale.Conv{Mode: c.mode, Base: b.Close, Fixed: true, Decimals: f.decimals}
 	}
-	return scale.Conv{}
+	return scale.Conv{Fixed: true, Decimals: f.decimals}
+}
+
+// priceDecimals is how many decimals the symbol's prices are written with: as many as they have, as far as the
+// bars say, and by the size of the last one otherwise.
+func (c *Chart) priceDecimals() int {
+	if c.decVer != c.dataVer {
+		c.decVer = c.dataVer
+		c.dec, c.decOK = series.Decimals(c.data.Symbol, c.data.Bars)
+	}
+	if c.decOK {
+		return c.dec
+	}
+	last := 1.0 // what web/js/chart.js takes without a price
+	if i := c.disp.lastPriced(len(c.disp.bars) - 1); i >= 0 {
+		last = c.disp.bars[i].Close
+	}
+	return scale.Precision(last)
 }
 
 // setHover puts the crosshair of f where the pointer is. It is the only part of a frame that

@@ -615,8 +615,8 @@ func TestTitleOf(t *testing.T) {
 		{"BINANCE:BTCUSDT", 100.4, 100, "BTCUSDT 100.40 ▲ +0.4% TradeCraft"}, // no 0 at the end of a change
 		{"BINANCE:BTCUSDT", 103, 100, "BTCUSDT 103.00 ▲ +3% TradeCraft"},
 		{"US:KO", 97.05, 97.05, "KO 97.05 0% TradeCraft"},
-		{"US:KO", 97.0501, 97.05, "KO 97.0501 0% TradeCraft"}, // rounds to nothing: no arrow
-		{"US:KO", 97.0499, 97.05, "KO 97.0499 0% TradeCraft"},
+		{"US:KO", 97.0501, 97.05, "KO 97.05 0% TradeCraft"}, // rounds to nothing: no arrow
+		{"US:KO", 97.0499, 97.05, "KO 97.05 0% TradeCraft"},
 		{"US:KO", 97.05, none, "KO 97.05 TradeCraft"},
 		{"US:KO", 97.05, 0, "KO 97.05 TradeCraft"},
 		{"US:KO", none, 96, "KO"},

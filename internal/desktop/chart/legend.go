@@ -286,6 +286,9 @@ func (c *Chart) legendRows(f *frame, i int) []legendRow {
 
 	add(c.legendTitlePart())
 
+	// The legend has prices in every mode of the scale.
+	conv := scale.Conv{Fixed: true, Decimals: c.priceDecimals()}
+	price := conv.PriceLabel
 	col := th.Legend
 	if finite(bar.Close) {
 		col = c.barColor(f, i)
@@ -296,14 +299,14 @@ func (c *Chart) legendRows(f *frame, i int) []legendRow {
 	case Line, LineMarkers, StepLine, Area, Baseline, Columns:
 	default:
 		prices = append(prices,
-			small("O", th.Legend, legendLetterGap), value(bar.Open, scale.FormatPrice, col, legendValueStep),
-			small("H", th.Legend, legendLetterGap), value(bar.High, scale.FormatPrice, col, legendValueStep),
-			small("L", th.Legend, legendLetterGap), value(bar.Low, scale.FormatPrice, col, legendValueStep),
+			small("O", th.Legend, legendLetterGap), value(bar.Open, price, col, legendValueStep),
+			small("H", th.Legend, legendLetterGap), value(bar.High, price, col, legendValueStep),
+			small("L", th.Legend, legendLetterGap), value(bar.Low, price, col, legendValueStep),
 			small("C", th.Legend, legendLetterGap))
 	}
-	prices = append(prices, value(bar.Close, scale.FormatPrice, col, legendValueStep))
+	prices = append(prices, value(bar.Close, price, col, legendValueStep))
 	if p := c.disp.lastPriced(i - 1); p >= 0 && finite(bar.Close) {
-		if change := scale.FormatChange(c.disp.bars[p].Close, bar.Close); change != "" {
+		if change := conv.FormatChange(c.disp.bars[p].Close, bar.Close); change != "" {
 			part := small(change, col, 0)
 			part.perBar = true
 			prices = append(prices, part)
