@@ -11,8 +11,13 @@ import (
 //
 // The chart gives the bars to come times of their own (stage 1c, chart/future.go: the market's hours of the
 // last week), which its time axis and crosshair print. Future holds them, and right of the last bar the axis
-// goes through them as through bars, then on by Step. Without Future it is the browser's mapping. The browser
-// adds the local offset to both sides, which cancels: here times are UTC and no time zone enters.
+// goes through them as through bars. Without Future it is the browser's mapping. The browser adds the local
+// offset to both sides, which cancels: here times are UTC and no time zone enters.
+//
+// Future must reach every time that is mapped: the chart makes it long enough for the view and for the
+// latest point of the drawings it shows, or passes none. A time past Future's end is mapped as if there were
+// no Future, by Step from the last bar, so that its index doesn't depend on how many bars to come the chart
+// happened to make; that index is further right than the bars to come would put it when the market closes.
 type Axis struct {
 	Times  []int64 // the chart's bars, UTC seconds, ascending
 	Future []int64 // the times the chart gives the bars after the last of Times, ascending; may be empty
@@ -60,7 +65,9 @@ func (a Axis) Index(t float64) (float64, bool) {
 		case t < first:
 			return (t - first) / s, true
 		}
-		return float64(n-1) + (t-last)/s, true
+		// Past the last bar, or past the bars to come: by Step from the last bar.
+		bar := len(a.Times) - 1
+		return float64(bar) + (t-float64(a.Times[bar]))/s, true
 	}
 	// The last bar at or before t; t is before the last bar, so there is one after it.
 	i := sort.Search(n, func(k int) bool { return a.at(k) > t }) - 1
@@ -71,7 +78,8 @@ func (a Axis) Index(t float64) (float64, bool) {
 	return float64(i) + (t-lo)/(hi-lo), true
 }
 
-// Time is the time at index i, Index's inverse.
+// Time is the time at index i, Index's inverse. Past the bars to come, Index leaves out the indices from
+// their end to where Step from the last bar reaches their last time; Time of one of those is that last time.
 func (a Axis) Time(i float64) (float64, bool) {
 	n := a.len()
 	if len(a.Times) == 0 || math.IsNaN(i) || math.IsInf(i, 0) {
@@ -91,7 +99,8 @@ func (a Axis) Time(i float64) (float64, bool) {
 		case i < 0:
 			return a.at(0) + i*s, true
 		}
-		return a.at(n-1) + (i-last)*s, true
+		bar := len(a.Times) - 1
+		return math.Max(a.at(n-1), float64(a.Times[bar])+(i-float64(bar))*s), true
 	}
 	k := int(math.Floor(i))
 	lo, hi := a.at(k), a.at(k+1)

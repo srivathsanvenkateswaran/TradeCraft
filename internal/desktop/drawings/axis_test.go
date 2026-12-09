@@ -48,7 +48,7 @@ func TestIndexPastTheEnds(t *testing.T) {
 func TestTimeIsTheInverse(t *testing.T) {
 	for _, a := range []Axis{
 		{Times: []int64{0, 3600, 90000, 93600, 97200}, Step: 3600},
-		{Times: []int64{1000, 1060}, Future: []int64{1120, 1180, 5000}, Step: 60},
+		{Times: []int64{1000, 1060}, Future: []int64{1120, 1180, 5000, 5060, 5120, 5180, 5240, 5300, 5360, 5420}, Step: 60},
 	} {
 		for k := range 40 {
 			i := -5 + 15*float64(k)/39
@@ -191,13 +191,55 @@ func TestTheBarsToComeHaveTheChartsTimes(t *testing.T) {
 	if future[0] != monday+7*86400+14*3600 {
 		t.Fatalf("scale.Future's first bar is %v", time.Unix(future[0], 0).UTC())
 	}
-	// Past them, a step a bar.
+	// Past them, a step a bar from the last bar, as without them.
 	end := float64(future[len(future)-1])
-	if got := index(t, a, end+7200); got != last+float64(len(future))+2 {
-		t.Errorf("past the bars to come: %v", got)
+	if got, want := index(t, a, end+7200), last+(end+7200-float64(times[len(times)-1]))/3600; got != want {
+		t.Errorf("past the bars to come: %v, want %v", got, want)
 	}
 	// Without them, a step a bar from the last bar, as the browser does.
 	if got := index(t, Axis{Times: times, Step: 3600}, float64(future[0])); got != last+float64(future[0]-times[len(times)-1])/3600 {
 		t.Errorf("without the bars to come: %v", got)
+	}
+}
+
+// A point's index doesn't depend on how many bars to come the chart made: the same with any Future that
+// reaches its time, and the browser's with any that doesn't.
+func TestFuturesLengthDoesntMoveAPoint(t *testing.T) {
+	monday := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC).Unix()
+	var times []int64
+	for d := range int64(5) {
+		for h := int64(14); h < 20; h++ {
+			times = append(times, monday+d*86400+h*3600)
+		}
+	}
+	long := scale.Future(nil, times, scale.Bars{Sec: 3600}, 200)
+	at := float64(long[150])
+	reach := Axis{Times: times, Future: long, Step: 3600}
+	browser := Axis{Times: times, Step: 3600}
+	for _, n := range []int{151, 160, 200} {
+		a := Axis{Times: times, Future: long[:n], Step: 3600}
+		if got, want := index(t, a, at), index(t, reach, at); got != want {
+			t.Errorf("%d bars to come: %v, with 200: %v", n, got, want)
+		}
+	}
+	for _, n := range []int{0, 1, 64, 150} {
+		a := Axis{Times: times, Future: long[:n], Step: 3600}
+		if got, want := index(t, a, at), index(t, browser, at); got != want {
+			t.Errorf("%d bars to come: %v, without any: %v", n, got, want)
+		}
+		// Time is Index's inverse there too.
+		if back, _ := a.Time(index(t, a, at)); back != at {
+			t.Errorf("%d bars to come: Time(Index(t)) = %v, want %v", n, back, at)
+		}
+	}
+	// Time keeps going forwards across the indices Index leaves out.
+	a := Axis{Times: times, Future: long[:64], Step: 3600}
+	prev := math.Inf(-1)
+	for i := 0.0; i < 500; i += 0.5 {
+		at, _ := a.Time(i)
+		if at < prev {
+			t.Fatalf("Time(%v) = %v is before Time(%v) = %v", i, at, i-0.5, prev)
+		}
+		prev = at
 	}
 }
