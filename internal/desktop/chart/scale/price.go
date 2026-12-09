@@ -6,11 +6,11 @@ package scale
 import "math"
 
 // Lightweight Charts' default right price scale margins, which the constructors below give a scale and
-// the library's reference labels in testdata were made with, and the volume scale's from web/js/chart.js
-// (scaleMargins top 0.82, bottom 0). The chart sets its own on the scales it makes (chart.Margins).
+// the library's reference labels in testdata were made with, and the volume scale's: on tradingview.com the
+// highest column in view takes a quarter of the pane. The chart sets its own on the scales it makes (chart.Margins).
 const (
 	MarginTop, MarginBottom       = 0.2, 0.1
-	VolMarginTop, VolMarginBottom = 0.82, 0.0
+	VolMarginTop, VolMarginBottom = 0.75, 0.0
 	tickMarkDensity               = 2.5
 )
 
@@ -48,7 +48,7 @@ func ManualPriceScale(h float64, r Range, c Conv, inverted bool) PriceScale {
 	return PriceScale{H: h, Min: r.Min, Max: r.Max, MarginTop: MarginTop, MarginBot: MarginBottom, Conv: c, Inverted: inverted}
 }
 
-// NewVolumeScale is the volume histogram's scale: 0..max in the bottom 18% of the pane.
+// NewVolumeScale is the volume histogram's scale: 0..max in the bottom quarter of the pane.
 func NewVolumeScale(h, max float64) PriceScale {
 	return newScale(h, 0, max, 1, VolMarginTop, VolMarginBottom, Conv{}, false)
 }
@@ -135,6 +135,25 @@ func (s PriceScale) logicalAt(y float64) float64 {
 type PriceTick struct {
 	Price, Logical, Y float64
 	Label             string
+	// Bold is for the rounder ones: every fifth when they are 1, 2 or 4 apart, or 10, 20 or 40 and so on, and
+	// every second when they are 2.5 or 5, as on tradingview.com. A log scale, whose ticks aren't evenly
+	// spaced, has none.
+	Bold bool
+}
+
+// boldEvery is which of the multiples of span are bold.
+func boldEvery(span float64) float64 {
+	m := span / math.Pow(10, math.Floor(math.Log10(span)+1e-9))
+	if math.Abs(m-5) < 1e-6 || math.Abs(m-2.5) < 1e-6 {
+		return 2
+	}
+	return 5
+}
+
+// LabelShows is whether the label of a tick at y shows: one that the pane's edge would cut off doesn't, as on
+// tradingview.com, which has labels with their middle 6 px from an edge and none with it 5 from one.
+func (s PriceScale) LabelShows(y float64) bool {
+	return y >= FontSize/2-0.1 && y <= s.H-FontSize/2+0.1
 }
 
 // maxTicks bounds the tick loop whatever the range: a pane is never taller than this many
@@ -168,6 +187,7 @@ func (s PriceScale) Ticks(fontSize, minMove float64) []PriceTick {
 		return nil
 	}
 	var out []PriceTick
+	every := boldEvery(span)
 	for k := math.Floor(high / span); ; k-- {
 		v := k * span
 		if !(v > low) || len(out) > maxTicks {
@@ -179,7 +199,7 @@ func (s PriceScale) Ticks(fontSize, minMove float64) []PriceTick {
 		if y < 0 || y > s.H-1 || len(out) > 0 && math.Abs(y-out[len(out)-1].Y) < markH {
 			continue
 		}
-		out = append(out, PriceTick{s.Conv.From(v), v, y, s.Conv.Label(v)})
+		out = append(out, PriceTick{s.Conv.From(v), v, y, s.Conv.Label(v), math.Mod(k, every) == 0})
 	}
 	return out
 }
@@ -208,7 +228,7 @@ func (s PriceScale) logTicks(markH, minMove float64) []PriceTick {
 		y := s.logicalY(v)
 		farEnough := len(out) == 0 || math.Abs(y-out[len(out)-1].Y) >= markH
 		if farEnough && y >= 0 && y <= s.H-1 {
-			out = append(out, PriceTick{p, v, y, FormatPrice(p)})
+			out = append(out, PriceTick{Price: p, Logical: v, Y: y, Label: FormatPrice(p)})
 			span = TickSpan(p, low, (p-low)*markH/s.H, minMove)
 			if !canStep(p, low, span) {
 				break

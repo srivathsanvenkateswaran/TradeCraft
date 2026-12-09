@@ -126,7 +126,7 @@ func (c *Chart) lastValueColor(f *frame, i int) color.NRGBA {
 	return c.barColor(f, i)
 }
 
-// volume lays out the volume histogram on its own scale in the bottom 18% of the pane.
+// volume lays out the volume histogram on its own scale in the bottom quarter of the pane.
 func (c *Chart) volume(f *frame) {
 	b := &c.batch
 	b.upVol, b.downVol = b.upVol[:0], b.downVol[:0]
@@ -213,9 +213,9 @@ func volumeUp(d *display, i int) bool { return !(d.bars[i].Close < d.bars[i].Ope
 // volumeColor is the colour of bar i's volume in labels. Its column is translucent.
 func (c *Chart) volumeColor(i int) color.NRGBA {
 	if volumeUp(&c.disp, i) {
-		return c.Theme.Up
+		return withAlpha(c.Theme.VolumeUp, 255)
 	}
-	return c.Theme.Down
+	return withAlpha(c.Theme.VolumeDown, 255)
 }
 
 // histogram appends a column from 0 to value for each drawn bar to up, or to down if isUp says so.

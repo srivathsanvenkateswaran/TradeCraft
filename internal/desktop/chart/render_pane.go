@@ -8,6 +8,7 @@ package chart
 import (
 	"image"
 
+	"gioui.org/font"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -46,12 +47,20 @@ func (c *Chart) drawPanes(gtx layout.Context, f *frame) {
 	fillEach(ops, b.separators, c.Theme.PaneSeparator)
 }
 
-// axisTicks draws the tick labels of f's price scale on its price axis.
+// axisTicks draws the tick labels of f's price scale on its price axis, but for those that its edges would cut
+// off.
 func (c *Chart) axisTicks(gtx layout.Context, f *frame) {
-	tx := f.plot.Max.X + f.px(float64(scale.Round(textInset)))
+	tx := f.plot.Max.X + f.px(textInset)
 	for _, t := range f.ticks {
-		y := float64(t.Y*f.ratio) + c.inkMiddle(gtx, t.Label, c.Theme.SmallWeight)
-		c.axisText(gtx, t.Label, c.Theme.Text, c.Theme.SmallWeight, tx, scale.Round(y))
+		if !f.ps.LabelShows(t.Y) {
+			continue
+		}
+		w := c.Theme.SmallWeight
+		if t.Bold {
+			w = font.Bold
+		}
+		y := float64(t.Y*f.ratio) + c.inkMiddle(gtx, t.Label, w)
+		c.axisText(gtx, t.Label, c.Theme.Text, w, tx, scale.Round(y))
 	}
 }
 
@@ -76,7 +85,7 @@ func (c *Chart) studyLevels(ops *op.Ops, f *frame, s *Study) {
 func (c *Chart) crosshairLines(dst []rect, f *frame) []rect {
 	lw := f.lineWidth()
 	p := dash.Crosshair(float64(lw))
-	x := f.px(f.view.X(float64(f.hover))) - lw/2
+	x := f.px(f.view.X(float64(f.cross))) - lw/2
 	top := f.paneTop(f.hoverPane)
 	n := len(dst)
 	dst = c.dashedH(dst, 0, f.plot.Dx(), top+f.px(f.hoverY)-lw/2, lw, p)

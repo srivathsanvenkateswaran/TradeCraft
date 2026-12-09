@@ -305,7 +305,7 @@ func TestPaneLastValueTags(t *testing.T) {
 	if tags[0].col != macd.Series[0].Colors[1999] || tags[1].col != macd.Series[1].Color || tags[2].col != macd.Series[2].Color {
 		t.Errorf("MACD's tags have the colours %v, %v and %v", tags[0].col, tags[1].col, tags[2].col)
 	}
-	if tags = c.paneTags(f, 2, nil); len(tags) != 1 || tags[0].label != "472.00 K" {
+	if tags = c.paneTags(f, 2, nil); len(tags) != 1 || tags[0].label != "472 K" {
 		t.Errorf("the volume pane's tags are %+v", tags)
 	}
 	// A series whose values are all left of the view has no tag, and a pane where no series has one in view
@@ -348,7 +348,7 @@ func TestAxisWidthFitsAllPanes(t *testing.T) {
 	layoutFrame(c, &r, &ops)
 	f := &c.last
 	gtx := testContext()
-	need := int(math.Ceil(axisBorder + axisTick + 2*axisPadInner + labelOffset + c.axisTextWidth(gtx, f, "470.82 K")))
+	need := int(math.Ceil(textInset + tagPadRight + labelOffset + c.axisTextWidth(gtx, f, "470.82 K")))
 	if c.axisW <= before || c.axisW < need {
 		t.Errorf("the axis is %d dp with the volume pane, %d without, and \"470.82 K\" needs %d", c.axisW, before, need)
 	}

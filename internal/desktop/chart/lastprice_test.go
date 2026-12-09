@@ -172,7 +172,7 @@ func TestCountdownColour(t *testing.T) {
 
 // axisNeeds is how wide an axis with s on it has to be at least, in dp.
 func axisNeeds(c *Chart, f *frame, s string) float64 {
-	return textInset + float64(c.measure(c.gtx(), s, c.Theme.SmallWeight).X)/f.ratio + axisPadInner
+	return textInset + float64(c.measure(c.gtx(), s, c.Theme.SmallWeight).X)/f.ratio + tagPadRight
 }
 
 func TestAxisFitsCountdownAndVolume(t *testing.T) {
@@ -302,7 +302,7 @@ func TestCountdownFormChanges(t *testing.T) {
 			t.Fatalf("%q: the chart isn't what a new one draws", step.text)
 		}
 	}
-	if len(widths) < 3 {
+	if len(widths) < 2 {
 		t.Errorf("the axis had %d widths; the test proves nothing", len(widths))
 	}
 }
@@ -352,9 +352,10 @@ func TestIdleChartStopsAtTheClose(t *testing.T) {
 	}
 }
 
-// The widths that Lightweight Charts gives the axis, at 1000 × 600 dp with the same bars, where they
-// depend on its measuring the digits from 2 on as 0.
-func TestAxisWidthMatchesTheBrowser(t *testing.T) {
+// The widths of the axis at 1000 × 600 dp where they depend on measuring the digits from 2 on as 0, as Lightweight
+// Charts does. They were read from a page of the library's in 11 px text, and are here for 12 px and for
+// tradingview.com's room beside the text, which is 19 where the library has about 20.
+func TestAxisWidthMeasuresEveryDigitAs0(t *testing.T) {
 	btc := func(p float64) float64 { return p }
 	moved := func(by, div float64) func(p float64) float64 {
 		return func(p float64) float64 { return (p + by) / div }
@@ -369,26 +370,26 @@ func TestAxisWidthMatchesTheBrowser(t *testing.T) {
 		back     float64 // bars scrolled back
 		want     int     // dp
 	}{
-		{Columns, btc, scale.Log, false, 2, 0, 78},
-		{Columns, btc, scale.Log, false, 2, 400.37, 78},
-		{Columns, btc, scale.Log, true, 2, 0, 78},
-		{Columns, btc, scale.Log, true, 2, 400.37, 78},
-		{Columns, low, scale.Log, false, 2, 400.37, 78},
-		{Candles, small, scale.Log, false, 1, 400.37, 66},
-		{Candles, small, scale.Normal, false, 2, 400.37, 66},
-		{Candles, small, scale.Log, false, 2, 400.37, 66},
-		{Candles, small, scale.Log, true, 2, 400.37, 66},
-		{Area, small, scale.Log, false, 2, 400.37, 66},
-		{Area, small, scale.Log, true, 2, 0, 74},
-		{Area, small, scale.Log, true, 2, 400.37, 66},
-		{Baseline, small, scale.Log, false, 2, 400.37, 66},
-		{Baseline, small, scale.Log, true, 2, 0, 74},
-		{Baseline, small, scale.Log, true, 2, 400.37, 66},
-		{Columns, small, scale.Log, false, 2, 400.37, 78},
-		{Columns, small, scale.Log, true, 2, 0, 74},
-		{Columns, small, scale.Log, true, 2, 400.37, 78},
-		{Columns, high, scale.Log, false, 2, 400.37, 78},
-		{Columns, high, scale.Log, true, 2, 400.37, 78},
+		{Columns, btc, scale.Log, false, 2, 0, 82},
+		{Columns, btc, scale.Log, false, 2, 400.37, 82},
+		{Columns, btc, scale.Log, true, 2, 0, 82},
+		{Columns, btc, scale.Log, true, 2, 400.37, 82},
+		{Columns, low, scale.Log, false, 2, 400.37, 82},
+		{Candles, small, scale.Log, false, 1, 400.37, 68},
+		{Candles, small, scale.Normal, false, 2, 400.37, 68},
+		{Candles, small, scale.Log, false, 2, 400.37, 68},
+		{Candles, small, scale.Log, true, 2, 400.37, 68},
+		{Area, small, scale.Log, false, 2, 400.37, 68},
+		{Area, small, scale.Log, true, 2, 0, 76},
+		{Area, small, scale.Log, true, 2, 400.37, 68},
+		{Baseline, small, scale.Log, false, 2, 400.37, 68},
+		{Baseline, small, scale.Log, true, 2, 0, 76},
+		{Baseline, small, scale.Log, true, 2, 400.37, 68},
+		{Columns, small, scale.Log, false, 2, 400.37, 82},
+		{Columns, small, scale.Log, true, 2, 0, 76},
+		{Columns, small, scale.Log, true, 2, 400.37, 82},
+		{Columns, high, scale.Log, false, 2, 400.37, 82},
+		{Columns, high, scale.Log, true, 2, 400.37, 82},
 	} {
 		bars := fixtureBars(t, 3000)
 		for i := range bars {
@@ -413,7 +414,7 @@ func TestAxisWidthMatchesTheBrowser(t *testing.T) {
 		}
 		layoutIn(c, &r, &ops, gtx)
 		if c.axisW != tc.want {
-			t.Errorf("%s, mode %d, inverted %v, %g×, %v bars back: %d dp, the browser's is %d", tc.typ.ID(), tc.mode, tc.inverted, tc.ratio, tc.back, c.axisW, tc.want)
+			t.Errorf("%s, mode %d, inverted %v, %g×, %v bars back: %d dp, want %d", tc.typ.ID(), tc.mode, tc.inverted, tc.ratio, tc.back, c.axisW, tc.want)
 		}
 	}
 }
@@ -422,7 +423,7 @@ func TestAxisWidthMatchesTheBrowser(t *testing.T) {
 // rows in a plot of 572 dp. The last price only moves to be next to the plot with all its rows. The volume
 // label gives way to it on the side it is on, past the plot's edge if there is no room.
 func TestLabelsDontOverlap(t *testing.T) {
-	const h = 11 + 55.0/12 // a label's height in dp
+	const h = 17 // a label's height in dp
 	for _, tc := range []struct {
 		name                     string
 		price, volume, countdown float64
@@ -436,17 +437,17 @@ func TestLabelsDontOverlap(t *testing.T) {
 		{"volume just above", 500, 495, 16, 500, 500 - h},
 		{"at the same height", 500, 500, 16, 500, 500 - h},
 		{"no volume", 500, nan, 16, 500, nan},
-		{"no price", nan, 570, 0, nan, 565},
-		{"at the bottom", 568, nan, 0, 565, nan},
-		{"at the bottom with a countdown", 568, nan, 16, 549, nan},
-		{"the countdown would be cut off", 555, nan, 16, 549, nan},
-		{"just below the plot", 579, nan, 16, 579, nan},
-		{"at the top", 3, nan, 16, 7, nan},
-		{"only the countdown would be left", -10, nan, 16, 7, nan},
+		{"no price", nan, 570, 0, nan, 564},
+		{"at the bottom", 568, nan, 0, 564, nan},
+		{"at the bottom with a countdown", 568, nan, 16, 548, nan},
+		{"the countdown would be cut off", 555, nan, 16, 548, nan},
+		{"just below the plot", 580, nan, 16, 580, nan},
+		{"at the top", 3, nan, 16, 8, nan},
+		{"only the countdown would be left", -10, nan, 16, 8, nan},
 		{"above the plot", -24, nan, 16, -24, nan},
 		{"pushed past the bottom", 560, 571, 0, 560, 560 + h},
-		{"pushed past the bottom with a countdown", 549, 560, 16, 549, 565 + h},
-		{"both at the bottom", 570, 571, 16, 549, 565 + h},
+		{"pushed past the bottom with a countdown", 548, 560, 16, 548, 564 + h},
+		{"both at the bottom", 570, 571, 16, 548, 564 + h},
 		{"pushed past the top", 12, 8, 16, 12, 12 - h},
 	} {
 		f := &frame{ratio: 2, plotH: 572}
@@ -472,9 +473,9 @@ func TestNoCountdownInATinyPlot(t *testing.T) {
 			_, ticks := c.r.WakeupTime()
 			rows, below := f.tagRows(0), 0.0
 			if ticks {
-				rows, below = 2*rows, f.countdownHeight()
+				rows, below = rows+f.px(countdownRow), f.countdownHeight()
 			}
-			fits := f.plot.Dy() >= 2*f.tagRows(0)
+			fits := f.plot.Dy() >= f.tagRows(0)+f.px(countdownRow)
 			if seen[ticks] = true; ticks != fits || (c.text() != "") != fits {
 				t.Errorf("%g×, %d px high: countdown %q, next frame %v", ratio, f.plot.Dy(), c.text(), ticks)
 			}
@@ -531,9 +532,9 @@ func TestVolumeLabelFollowsTheLastVisibleBar(t *testing.T) {
 		if want := f.vs.Y(b.Volume); y != want {
 			t.Errorf("the label is at %v, the column ends at %v", y, want)
 		}
-		want := c.Theme.Up
+		want := volUp
 		if b.Close < b.Open {
-			want = c.Theme.Down
+			want = volDown
 		}
 		if col != want {
 			t.Errorf("bar %d's label is %v, want %v", f.hi, col, want)

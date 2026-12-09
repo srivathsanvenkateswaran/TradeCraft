@@ -467,6 +467,9 @@ func TestGridIsTheSameInBothDrawings(t *testing.T) {
 	c := testChart()
 	var r input.Router
 	var ops op.Ops
+	c.SetLogicalRange(500, 899) // whose lines meet at dots
+	layoutFrame(c, &r, &ops)
+	c.SetLogicalRange(500, 899)
 	layoutFrame(c, &r, &ops)
 	f := c.last
 	var sums [2][sha256.Size]byte

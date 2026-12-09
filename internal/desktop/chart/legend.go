@@ -327,11 +327,7 @@ func (c *Chart) legendRows(f *frame, i int) []legendRow {
 			return rows
 		}
 		// The value has the volume bar's colour without its alpha.
-		vol := withAlpha(th.VolumeDown, 255)
-		if volumeUp(&c.disp, i) {
-			vol = withAlpha(th.VolumeUp, 255)
-		}
-		add(small(name, th.Legend, 0), value(bar.Volume, scale.FormatVolume, vol, 0))
+		add(small(name, th.Legend, 0), value(bar.Volume, scale.FormatVolume, c.volumeColor(i), 0))
 	}
 	return rows
 }

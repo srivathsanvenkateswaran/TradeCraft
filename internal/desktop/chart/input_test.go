@@ -68,14 +68,21 @@ func testChart() *Chart {
 
 func win(x, y float32) f32.Point { return f32.Pt(x, y+top) }
 
-func TestFirstFrameShowsTheLast160Bars(t *testing.T) {
+// isHome checks that the view is the one that the first series is shown with, tradingview.com's: bars 6 dp apart
+// and room for 10 after the last one.
+func isHome(t *testing.T, c *Chart, when string) {
+	t.Helper()
+	if v := c.view; v.Spacing != 6 || v.RightOffset != 10 || v.N != len(c.disp.bars) {
+		t.Fatalf("%s: the view is %+v of %d bars, want a spacing of 6 and 10 bars' room", when, v, len(c.disp.bars))
+	}
+}
+
+func TestFirstFrameShowsTheLastBars(t *testing.T) {
 	c := testChart()
 	var r input.Router
 	var ops op.Ops
 	layoutFrame(c, &r, &ops)
-	if lo, hi := c.view.Visible(); lo != 2000-160 || hi != 1999 {
-		t.Fatalf("visible %d..%d", lo, hi)
-	}
+	isHome(t, c, "the first frame")
 }
 
 func TestSetLogicalRange(t *testing.T) {
@@ -84,9 +91,7 @@ func TestSetLogicalRange(t *testing.T) {
 	var ops op.Ops
 	c.SetLogicalRange(500, 899)
 	layoutFrame(c, &r, &ops)
-	if lo, hi := c.view.Visible(); lo != 2000-160 || hi != 1999 {
-		t.Fatalf("set before the first frame: visible %d..%d, want the last 160 bars", lo, hi)
-	}
+	isHome(t, c, "set before the first frame")
 	c.SetLogicalRange(500, 899)
 	if lo, hi := c.view.Visible(); lo != 500 || hi != 899 {
 		t.Fatalf("visible %d..%d, want 500..899", lo, hi)
@@ -295,9 +300,7 @@ func TestPinch(t *testing.T) {
 	var r input.Router
 	var ops op.Ops
 	layoutFrame(c, &r, &ops)
-	if lo, hi := c.view.Visible(); lo != 500-160 || hi != 499 {
-		t.Fatalf("pinches before the first frame changed the view: %d..%d", lo, hi)
-	}
+	isHome(t, c, "pinches before the first frame")
 	sp, ro := c.view.Spacing, c.view.RightOffset
 	c.Pinch(1.25)
 	if want := sp * (1 + 100*math.Log(1.25)/100/10); math.Abs(c.view.Spacing-want) > 1e-9 {
@@ -330,13 +333,33 @@ func TestAppendAndUpdateBars(t *testing.T) {
 	if len(c.data.Bars) != 2001 || c.data.Bars[2000].Close != b.Close || c.data.Lines[0].Values[2000] != 43 {
 		t.Fatal("update last bar")
 	}
-	// A new symbol resets the view.
-	c.view.Pan(500)
-	c.SetSeries(&Data{Symbol: "TEST:Y", Tf: "1h", Bars: testBars(300)})
+}
+
+// A new symbol or interval keeps the bars' spacing and how many bars there are from the last one to the plot's
+// right edge, as tradingview.com does. Where the new series has no bars that far back, it is shown as the first.
+func TestANewSeriesKeepsTheView(t *testing.T) {
+	c := testChart()
+	var r input.Router
+	var ops op.Ops
 	layoutFrame(c, &r, &ops)
-	if lo, hi := c.view.Visible(); lo != 140 || hi != 299 {
-		t.Fatalf("new series visible %d..%d", lo, hi)
+	for _, tc := range []struct{ spacing, offset float64 }{{12, 10}, {12, 3}, {12, -50}, {3, 100}} {
+		c.view.Spacing, c.view.RightOffset = tc.spacing, tc.offset
+		layoutFrame(c, &r, &ops)
+		c.SetSeries(&Data{Symbol: "TEST:Y", Tf: "15m", Bars: testBars(300)})
+		layoutFrame(c, &r, &ops)
+		if v := c.view; v.Spacing != tc.spacing || v.RightOffset != tc.offset || v.N != 300 || !c.AutoScale() {
+			t.Errorf("after a spacing of %v and an offset of %v the new series has %+v", tc.spacing, tc.offset, v)
+		}
 	}
+	c.SetSeries(testChart().data)
+	c.view.Spacing, c.view.RightOffset = 12, -1000
+	layoutFrame(c, &r, &ops)
+	if c.view.RightOffset != -1000 {
+		t.Fatalf("the view is %+v", c.view)
+	}
+	c.SetSeries(&Data{Symbol: "TEST:Y", Tf: "15m", Bars: testBars(300)})
+	layoutFrame(c, &r, &ops)
+	isHome(t, c, "1,000 bars back, and a series of 300")
 }
 
 // A reloaded series (live data found bars missing) keeps the view: scrolled back, the bar that was at the
@@ -427,9 +450,7 @@ func TestReplaceSeriesOnAnEmptyChart(t *testing.T) {
 	layoutFrame(c, &r, &ops)
 	c.ReplaceSeries(&Data{Symbol: "TEST:X", Tf: "1h", Bars: testBars(300)})
 	layoutFrame(c, &r, &ops)
-	if lo, hi := c.view.Visible(); lo != 140 || hi != 299 {
-		t.Fatalf("visible %d..%d", lo, hi)
-	}
+	isHome(t, c, "the first bars")
 }
 
 func TestPlotDragScrollsPriceWhenAutoIsOff(t *testing.T) {
@@ -492,10 +513,8 @@ func TestAltRResetsTheView(t *testing.T) {
 	m.frame()
 	m.stretchPrice()
 	m.key("R", key.ModAlt, key.Press)
-	v := c.view
-	lo, hi := v.Visible()
-	if lo != 2000-160 || hi != 1999 || !c.AutoScale() || math.Abs(v.Spacing-v.Width/169) > 1e-9 || v.RightOffset != 9 {
-		t.Fatalf("visible %d..%d, auto %v, view %+v", lo, hi, c.AutoScale(), v)
+	if isHome(t, c, "⌥R"); !c.AutoScale() {
+		t.Fatal("auto scale is off")
 	}
 	if want := testFrame(t, scale.Normal).ps; c.last.ps != want {
 		t.Fatalf("scale %+v, want %+v", c.last.ps, want)
@@ -504,8 +523,8 @@ func TestAltRResetsTheView(t *testing.T) {
 
 	// With nothing to reset, the chart still takes input afterwards.
 	m.key("R", key.ModAlt, key.Press)
-	if !c.ready() || c.view != v {
-		t.Fatalf("again: ready %v, view %+v", c.ready(), c.view)
+	if isHome(t, c, "⌥R again"); !c.ready() {
+		t.Fatal("the chart isn't ready")
 	}
 
 	// Without data there is nothing to do.
@@ -616,8 +635,7 @@ func (c *Chart) gtx() layout.Context {
 	return gtx
 }
 
-// A range of times is fitted into the plot with the default space after the last bar, as a new chart's
-// 160 bars are.
+// A range of times is fitted into the plot with the default space after the last bar.
 func TestShowTimeRange(t *testing.T) {
 	bars := testBars(2000)
 	first, last := bars[0].Time, bars[1999].Time
@@ -639,7 +657,7 @@ func TestShowTimeRange(t *testing.T) {
 	if lo != 1900 || hi != 1999 {
 		t.Errorf("the last 100 hours show bars %d..%d, want 1900..1999", lo, hi)
 	}
-	if want := float64(1999 + 1 + scale.DefaultRightOffset); right != want {
+	if want := float64(1999 + scale.DefaultRightOffset); right != want {
 		t.Errorf("the plot's right edge is at bar %v, want %v: the default space after the last bar", right, want)
 	}
 	if n := c.VisibleBars(); n != 100 {
@@ -647,19 +665,19 @@ func TestShowTimeRange(t *testing.T) {
 	}
 	// A time between two bars starts at the next bar, and ends at the one before.
 	c.ShowTimeRange(bars[500].Time+1, bars[700].Time-1)
-	if lo, _, right := shown(c); lo != 501 || right != float64(699+1+scale.DefaultRightOffset) {
-		t.Errorf("a range between bars shows from bar %d to the edge at %v, want from 501 to %v", lo, right, float64(699+1+scale.DefaultRightOffset))
+	if lo, _, right := shown(c); lo != 501 || right != float64(699+scale.DefaultRightOffset) {
+		t.Errorf("a range between bars shows from bar %d to the edge at %v, want from 501 to %v", lo, right, float64(699+scale.DefaultRightOffset))
 	}
 
 	// A from before the first bar starts at the first bar.
 	c = testChart()
 	shown(c)
 	c.ShowTimeRange(first-1000*3600, bars[299].Time)
-	if lo, _, right := shown(c); lo != 0 || right != float64(299+1+scale.DefaultRightOffset) {
-		t.Errorf("a range that starts before the data shows from bar %d to the edge at %v, want from 0 to %v", lo, right, float64(299+1+scale.DefaultRightOffset))
+	if lo, _, right := shown(c); lo != 0 || right != float64(299+scale.DefaultRightOffset) {
+		t.Errorf("a range that starts before the data shows from bar %d to the edge at %v, want from 0 to %v", lo, right, float64(299+scale.DefaultRightOffset))
 	}
 
-	// Called before the first layout, it is shown instead of the default 160 bars.
+	// Called before the first layout, it is shown instead of the default view.
 	c = testChart()
 	c.ShowTimeRange(last-49*3600, last)
 	if lo, hi, _ := shown(c); lo != 1950 || hi != 1999 {
@@ -683,16 +701,14 @@ func TestShowTimeRange(t *testing.T) {
 	c = testChart()
 	shown(c)
 	c.ShowTimeRange(last+3600, last+7200)
-	if lo, hi, _ := shown(c); lo != 2000-160 || hi != 1999 {
-		t.Errorf("a range after the data shows bars %d..%d, want the view as it was, 1840..1999", lo, hi)
-	}
+	shown(c)
+	isHome(t, c, "a range after the data")
 	// New data forgets a range that was waiting for a layout.
 	c = testChart()
 	c.ShowTimeRange(last-49*3600, last)
 	c.SetSeries(&Data{Symbol: "TEST:Y", Tf: "1h", Bars: testBars(2000), Time: scale.TimeFormat{TimeVisible: true}})
-	if lo, hi, _ := shown(c); lo != 2000-160 || hi != 1999 {
-		t.Errorf("after new data the chart shows bars %d..%d, want the default 1840..1999", lo, hi)
-	}
+	shown(c)
+	isHome(t, c, "new data")
 }
 
 // With PickBar a click on the plot reports the bar under it. A drag pans as always and picks nothing, as

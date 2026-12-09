@@ -242,7 +242,7 @@ func TestClickingARange(t *testing.T) {
 	if got, want := ts.chart.VisibleBars(), len(weekly)-first; got != want || want < 255 || want > 265 {
 		t.Errorf("%d bars in view, want the %d since five years ago", got, want)
 	}
-	if got, want := ts.chart.RightOffset(), float64(scale.DefaultRightOffset+1); got != want {
+	if got, want := ts.chart.RightOffset(), float64(scale.DefaultRightOffset); got != want {
 		t.Errorf("the last bar is %v bars from the right edge, want %v", got, want)
 	}
 	if got := ts.activeRange(); got != "5Y" {
@@ -398,14 +398,15 @@ func TestTheRangesMarkGoes(t *testing.T) {
 // else meanwhile: the bars that then arrive are shown as any others.
 func TestAnotherLoadDropsTheWaitingRange(t *testing.T) {
 	ts := rangeShell(t, "", stepBars(3000, time.Hour, testStart.Add(-30*time.Minute)))
+	in := ts.chart.VisibleBars()
 	press(t, ts.w, "5Y")
 	ts.setTf("4h")
 	waitForLoad(t, ts.Shell, ts.w, ts.data)
 	if got := ts.activeRange(); got != "" || ts.ranges.pending != nil {
 		t.Errorf("after another interval was chosen the tab %q is marked, waiting %v", got, ts.ranges.pending)
 	}
-	if got := ts.chart.VisibleBars(); got != 160 {
-		t.Errorf("%d bars in view, want a new chart's 160", got)
+	if got := ts.chart.VisibleBars(); got != in {
+		t.Errorf("%d bars in view, want the %d there were", got, in)
 	}
 	// A load that fails drops it too.
 	ts = rangeShell(t, "", stepBars(3000, time.Hour, testStart.Add(-30*time.Minute)))
@@ -424,13 +425,14 @@ func TestAnotherLoadDropsTheWaitingRange(t *testing.T) {
 func TestARangeWithoutBarsMarksNothing(t *testing.T) {
 	daily := stepBars(3000, 24*time.Hour, time.Date(2025, time.December, 20, 0, 0, 0, 0, time.UTC))
 	ts := rangeShell(t, "", daily)
+	in := ts.chart.VisibleBars()
 	press(t, ts.w, "YTD")
 	ts.w.Frame()
 	if got := ts.activeRange(); got != "" {
 		t.Errorf("%q is marked though the chart didn't move", got)
 	}
-	if got := ts.chart.VisibleBars(); got != 160 {
-		t.Errorf("%d bars in view, want the 160 there were", got)
+	if got := ts.chart.VisibleBars(); got != in {
+		t.Errorf("%d bars in view, want the %d there were", got, in)
 	}
 	// 1Y has bars and is marked.
 	press(t, ts.w, "1Y")

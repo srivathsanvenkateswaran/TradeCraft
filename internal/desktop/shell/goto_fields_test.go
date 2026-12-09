@@ -195,6 +195,8 @@ func TestGoToFieldsAndCalendar(t *testing.T) {
 // be picked.
 func TestCustomRangeByTheCalendar(t *testing.T) {
 	ts := dailyShell(t, stepBars(400, 24*time.Hour, day0))
+	ts.chart.SetLogicalRange(240, 409)
+	ts.w.Frame()
 	g := &ts.goTo
 	ts.openGoToByKey(t)
 	r, _ := ts.w.Find("Custom range")

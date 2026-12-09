@@ -116,17 +116,6 @@ func TestPanAndVisibleRanges(t *testing.T) {
 	}
 }
 
-func TestResetShowsTheLast160Bars(t *testing.T) {
-	v := View{Width: 1014, N: 3000}
-	v.Reset()
-	if !near(v.Spacing, 6) || !near(v.RightOffset, 9) {
-		t.Fatalf("spacing %v, right offset %v", v.Spacing, v.RightOffset)
-	}
-	if lo, hi := v.Visible(); lo != 2840 || hi != 2999 {
-		t.Fatalf("visible %d..%d", lo, hi)
-	}
-}
-
 func TestNewBarFollowsOnlyWhenLastBarShows(t *testing.T) {
 	v := NewView(600, 100)
 	ro := v.RightOffset
@@ -299,7 +288,9 @@ func TestWeights(t *testing.T) {
 		{at(2026, 2, 2, 9, 0), at(2026, 2, 2, 8, 0), Hour3},
 		{at(2026, 2, 2, 7, 0), at(2026, 2, 2, 6, 59), Hour1},
 		{at(2026, 2, 2, 7, 30), at(2026, 2, 2, 7, 29), Minute30},
-		{at(2026, 2, 2, 7, 15), at(2026, 2, 2, 7, 14), Minute5},
+		{at(2026, 2, 2, 7, 15), at(2026, 2, 2, 7, 14), Minute15},
+		{at(2026, 2, 2, 7, 20), at(2026, 2, 2, 7, 19), Minute5},
+		{at(2026, 2, 2, 7, 16) + 45, at(2026, 2, 2, 7, 16) + 44, Second15},
 		{at(2026, 2, 2, 7, 16), at(2026, 2, 2, 7, 15), Minute1},
 	}
 	for _, c := range cases {
@@ -331,10 +322,10 @@ func TestTimeLabelsStayPutWhilePanning(t *testing.T) {
 		}
 		return m
 	}
-	a := set(Labels(v, &tm, ts, FontSize, intradayFmt))
+	a := set(Labels(v, &tm, ts, intradayFmt))
 	for step := range 40 {
 		v.Pan(7.3) // pan by a fraction of a bar at a time
-		b := set(Labels(v, &tm, ts, FontSize, intradayFmt))
+		b := set(Labels(v, &tm, ts, intradayFmt))
 		for i, s := range b {
 			if old, ok := a[i]; ok && old != s {
 				t.Fatalf("step %d: bar %d relabelled %q -> %q", step, i, old, s)
@@ -357,7 +348,7 @@ func TestTimeLabelsBoldTheBiggestBoundary(t *testing.T) {
 	var tm TickMarks
 	tm.SetPoints(w, 0)
 	v := NewView(1000, len(ts))
-	ls := Labels(v, &tm, ts, FontSize, intradayFmt)
+	ls := Labels(v, &tm, ts, intradayFmt)
 	if len(ls) < 5 {
 		t.Fatalf("labels %v", ls)
 	}
@@ -380,7 +371,7 @@ func TestTimeLabelsBoldTheBiggestBoundary(t *testing.T) {
 	tm = TickMarks{}
 	tm.SetPoints(w, 0)
 	v = View{Width: 1000, Spacing: 100, RightOffset: 1, N: len(ts)}
-	ls = Labels(v, &tm, ts, FontSize, intradayFmt)
+	ls = Labels(v, &tm, ts, intradayFmt)
 	if len(ls) != 8 {
 		t.Fatalf("labels %v", ls)
 	}
@@ -401,7 +392,7 @@ func TestTickMarksAppendMatchesRebuild(t *testing.T) {
 	inc.SetPoints(w, 400)
 	var full TickMarks
 	full.SetPoints(w, 0)
-	if a, b := inc.Build(6, 75), full.Build(6, 75); !slices.Equal(a, b) {
+	if a, b := inc.Build(6, ts), full.Build(6, ts); !slices.Equal(a, b) {
 		t.Fatalf("incremental marks differ:\n%v\n%v", a, b)
 	}
 }

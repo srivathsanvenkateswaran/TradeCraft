@@ -153,9 +153,9 @@ func FormatIndexed(v float64) string {
 	return fmt.Sprintf("%s%.0f.%02.0f", sign, whole, frac)
 }
 
-// FormatVolume is the legend's volume: under 1,000 as is (up to 2 decimals), then 2 decimals
-// and a K, M, B or T suffix after a space. A value that rounds up to 1,000 of a unit prints in
-// the next unit; T is the last, so it just grows.
+// FormatVolume is a volume as tradingview.com has it in the legend and on the price axis: a whole number under
+// 1,000, then up to 2 decimals and a K, M, B or T suffix after a space ("533", "3.7 K", "31.08 K"). A value that
+// rounds up to 1,000 of a unit prints in the next unit; T is the last, so it just grows.
 func FormatVolume(v float64) string {
 	if math.IsNaN(v) || math.IsInf(v, 0) {
 		return "—"
@@ -167,43 +167,41 @@ func FormatVolume(v float64) string {
 	for i < len(divs)-1 && a >= divs[i+1] {
 		i++
 	}
-	// Rounding to 2 decimals can reach 1,000 of this unit; use the next one then.
-	if i < len(divs)-1 && math.Round(a/divs[i]*100)/100 >= 1000 {
+	// Rounding can reach 1,000 of this unit; use the next one then.
+	if i == 0 && math.Round(a) >= 1000 || i > 0 && i < len(divs)-1 && math.Round(a/divs[i]*100)/100 >= 1000 {
 		i++
 	}
-	s := strconv.FormatFloat(v/divs[i], 'f', 2, 64)
-	if i == 0 && strings.Contains(s, ".") {
-		s = strings.TrimRight(strings.TrimRight(s, "0"), ".")
+	if i == 0 {
+		s := strconv.FormatFloat(v, 'f', 0, 64)
+		if s == "-0" {
+			return "0"
+		}
+		return minus(s)
 	}
+	s := strings.TrimRight(strings.TrimRight(strconv.FormatFloat(v/divs[i], 'f', 2, 64), "0"), ".")
 	return minus(s + suffix[i])
 }
 
 // FormatChange is the legend's change from prev to cur: the absolute change in price digits
-// with a sign, then the percent in parentheses. A part that prints as zero has no sign. It is
+// with a sign, then the percent in parentheses with the same sign, also when it prints as zero
+// ("−0.01 (−0.00%)", as on tradingview.com). A change too small to show has no sign. It is
 // empty when prev is 0 or NaN.
 func FormatChange(prev, cur float64) string {
 	if prev == 0 || math.IsNaN(prev) || math.IsNaN(cur) || math.IsInf(prev, 0) || math.IsInf(cur, 0) {
 		return ""
 	}
 	d := cur - prev
+	abs := FormatPrice(math.Abs(d))
+	pct := FormatIndexed(math.Abs(d) / math.Abs(prev) * 100)
 	sign := ""
 	switch {
+	case !strings.ContainsAny(abs+pct, "123456789"): // the sign follows the printed digits
 	case d > 0:
 		sign = "+"
 	case d < 0:
 		sign = "−"
 	}
-	abs := FormatPrice(math.Abs(d))
-	pct := FormatIndexed(math.Abs(d) / math.Abs(prev) * 100)
-	// The sign follows the printed digits, so a change too small to show prints without one.
-	absSign, pctSign := sign, sign
-	if !strings.ContainsAny(abs, "123456789") {
-		absSign = ""
-	}
-	if !strings.ContainsAny(pct, "123456789") {
-		pctSign = ""
-	}
-	return absSign + abs + " (" + pctSign + pct + "%)"
+	return sign + abs + " (" + sign + pct + "%)"
 }
 
 // quoteSuffixes are the quote assets VolumeUnit strips, longest first. TUSD is left out: only

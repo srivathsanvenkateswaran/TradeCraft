@@ -12,11 +12,11 @@ package scale
 
 import "math"
 
-// Defaults from Lightweight Charts and web/js/chart.js.
+// Lightweight Charts' defaults, but for the right offset.
 const (
 	DefaultSpacing     = 6   // timeScale.barSpacing
 	MinSpacing         = 0.5 // timeScale.minBarSpacing
-	DefaultRightOffset = 8   // rightOffset: 8 in web/js/chart.js
+	DefaultRightOffset = 10  // rightOffset on tradingview.com: Settings › Canvas › Margins › Right
 	minVisibleBars     = 2   // Constants.MinVisibleBarsCount
 )
 
@@ -63,10 +63,11 @@ func (v View) Logical() (left, right float64) {
 }
 
 // Strict is visibleStrictRange: every bar index that is at least partly on screen. It can
-// run past the data at either end.
+// run past the data at either end. A millionth of a bar isn't on screen: it is what rounding leaves of a range
+// that starts or ends with a bar.
 func (v View) Strict() (lo, hi int) {
 	l, r := v.Logical()
-	return int(math.Floor(l)), int(math.Ceil(r))
+	return int(math.Floor(l + 1e-6)), int(math.Ceil(r - 1e-6))
 }
 
 // Visible is Strict clamped to the data, the bars the price scale fits. lo > hi when none.
@@ -205,12 +206,6 @@ func (v *View) RestoreDefault() {
 	v.Spacing = DefaultSpacing
 	v.RightOffset = DefaultRightOffset
 	v.correct()
-}
-
-// Reset is the view web/js/chart.js sets when it renders a new chart: the last 160 bars with
-// 8 bars of space after them.
-func (v *View) Reset() {
-	v.SetLogicalRange(math.Max(0, float64(v.N-160)), float64(v.N+8))
 }
 
 // SetBars tells the view there are now n bars, after bars were appended or the data

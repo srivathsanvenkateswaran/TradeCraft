@@ -43,7 +43,7 @@ func TestPriceAxisFitsItsLabels(t *testing.T) {
 	for _, s := range texts {
 		widest = math.Max(widest, float64(c.measure(c.gtx(), s, font.Normal).X)/f.ratio)
 	}
-	if need := textInset + widest + axisPadInner; f.axisW < need {
+	if need := textInset + widest + tagPadRight; f.axisW < need {
 		t.Fatalf("axis %v dp wide, its widest label needs %v", f.axisW, need)
 	}
 	// It doesn't shrink for a slightly narrower label: no jitter.
@@ -55,18 +55,7 @@ func TestPriceAxisFitsItsLabels(t *testing.T) {
 	}
 }
 
-// The paddings for the 11 px font, as PriceAxisRendererOptionsProvider works them out.
-func TestPriceAxisPaddings(t *testing.T) {
-	if got, want := float64(axisPadInner), 55.0/12; math.Abs(got-want) > 1e-9 {
-		t.Errorf("paddingInner %v, want %v", got, want)
-	}
-	if got, want := float64(tagPadY), 27.5/12; math.Abs(got-want) > 1e-9 {
-		t.Errorf("paddingTop %v, want %v", got, want)
-	}
-}
-
-// The time axis is 28 dp high, as in the browser: TimeAxisWidget.optimalHeight is 27 and
-// suggestTimeScaleHeight makes it even. The plot has the rest, rounded up to a device pixel.
+// The time axis is 28 dp high, as tradingview.com's: TimeAxisWidget.optimalHeight for 12 px text. The plot has the rest, rounded up to a device pixel.
 func TestTimeAxisHeight(t *testing.T) {
 	for _, tc := range []struct {
 		ratio float32
@@ -85,8 +74,8 @@ func TestTimeAxisHeight(t *testing.T) {
 	}
 }
 
-// What Chrome's measureText gives for Inter at 11 px. It is the canvas' middle and ink that the axis
-// labels are placed by.
+// What Chrome's measureText gives for Inter at 11 px, in which it was measured. It is the canvas' middle and ink
+// that the axis labels are placed by.
 func TestTextMetricsMatchTheBrowser(t *testing.T) {
 	c := testChart()
 	for _, tc := range []struct {
@@ -103,16 +92,17 @@ func TestTextMetricsMatchTheBrowser(t *testing.T) {
 			name      string
 			got, want float64
 		}{{"width", m.width, tc.width}, {"ascent", m.ascent, tc.ascent}, {"descent", m.descent, tc.descent}, {"middle", m.middle, tc.middle}} {
-			if got := v.got * fontSize; math.Abs(got-v.want) > 0.05 {
+			if got := v.got * 11; math.Abs(got-v.want) > 0.05 {
 				t.Errorf("%q: %s %.3f, Chrome's is %.3f", tc.s, v.name, got, v.want)
 			}
 		}
 	}
 }
 
-// The boxes behind the last price, the crosshair's price and its time, in device pixels. The rows are
-// from screenshots of the browser UI, with a plot of 920 × 572 dp.
-func TestTagBoxesMatchTheBrowser(t *testing.T) {
+// The boxes behind the last price, the crosshair's price and its time, in device pixels, in a plot of 920 × 572
+// dp. They are tradingview.com's (measurements file, section 29.1): 17, 21 and 24 high; from 1 right of the plot to
+// 5 after the text, which starts 9 right of it; and the time with 9 at its sides.
+func TestTagBoxesAreTradingViews(t *testing.T) {
 	// The pointer was at 229 dp. The browser turns that into a price and back, and ends up just below
 	// it, which matters at 1.5×: there it is half a pixel.
 	const lastY, hoverY = 405.888, 229 - 1e-9
@@ -120,10 +110,10 @@ func TestTagBoxesMatchTheBrowser(t *testing.T) {
 		ratio             float64
 		last, cross, time [2]int // rows
 	}{
-		{1, [2]int{398, 415}, [2]int{220, 239}, [2]int{572, 595}},
-		{1.25, [2]int{498, 517}, [2]int{274, 299}, [2]int{715, 744}},
-		{1.5, [2]int{598, 621}, [2]int{329, 358}, [2]int{858, 893}},
-		{2, [2]int{796, 828}, [2]int{438, 478}, [2]int{1144, 1190}},
+		{1, [2]int{398, 415}, [2]int{219, 240}, [2]int{572, 596}},
+		{1.25, [2]int{497, 518}, [2]int{273, 300}, [2]int{715, 745}},
+		{1.5, [2]int{596, 623}, [2]int{327, 360}, [2]int{858, 894}},
+		{2, [2]int{795, 829}, [2]int{437, 479}, [2]int{1144, 1192}},
 	} {
 		f := &frame{ratio: tc.ratio, plotW: 920, plotH: 572}
 		f.plot = image.Rect(0, 0, f.px(920), f.px(572))
@@ -134,21 +124,21 @@ func TestTagBoxesMatchTheBrowser(t *testing.T) {
 		if got := [2]int{cross.Min.Y, cross.Max.Y}; got != tc.cross {
 			t.Errorf("%v×: the crosshair's price is in rows %v, want %v", tc.ratio, got, tc.cross)
 		}
-		if want := f.px(1 + 5 + 2*55.0/12 + 54); last.Min.X != f.plot.Max.X || last.Dx() != want {
-			t.Errorf("%v×: the last price is in columns %d to %d, want %d from %d on", tc.ratio, last.Min.X, last.Max.X, want, f.plot.Max.X)
+		if from, to := f.px(921), f.px(920+9+54+5); last.Min.X != from || last.Max.X != to {
+			t.Errorf("%v×: the last price is in columns %d to %d, want %d to %d", tc.ratio, last.Min.X, last.Max.X, from, to)
 		}
 		x1, box := f.timeTagBox(551.5, 98)
 		if got := [2]int{box.Min.Y, box.Max.Y}; got != tc.time {
 			t.Errorf("%v×: the time is in rows %v, want %v", tc.ratio, got, tc.time)
 		}
-		if want := 494.5; x1 != want || box.Min.X != f.px(want) || box.Max.X != f.px(want+98+16.5) {
+		if want := 493.5; x1 != want || box.Min.X != f.px(want) || box.Max.X != f.px(want+98+18) {
 			t.Errorf("%v×: the time is in columns %d to %d, from %v dp", tc.ratio, box.Min.X, box.Max.X, x1)
 		}
 		// At the edges it stays within the plot, give or take the half dp it is drawn on.
-		if x1, _ := f.timeTagBox(3, 98); x1 != 0.5 {
+		if x1, _ := f.timeTagBox(3, 98); x1 != -0.5 {
 			t.Errorf("%v×: at the left edge the time starts at %v dp", tc.ratio, x1)
 		}
-		if x1, _ := f.timeTagBox(918, 98); x1 != 805.5 {
+		if x1, _ := f.timeTagBox(918, 98); x1 != 803.5 {
 			t.Errorf("%v×: at the right edge the time starts at %v dp", tc.ratio, x1)
 		}
 	}

@@ -29,7 +29,7 @@ const (
 func (c *Chart) drawOverlay(gtx layout.Context, f *frame) {
 	ops := gtx.Ops
 
-	// The crosshair's vertical line is on the hovered bar in every pane, the horizontal one at the pointer.
+	// The crosshair's vertical line is on the bar under it in every pane, the horizontal one at the pointer.
 	if f.hover >= 0 {
 		b := &c.batch
 		b.dash = c.crosshairLines(b.dash[:0], f)
@@ -75,7 +75,7 @@ func (c *Chart) crosshairMarker(f *frame) (pt f32.Point, r float32, ok bool) {
 	default:
 		return pt, 0, false
 	}
-	if f.hover < 0 || f.hoverPane != 0 || !finite(c.disp.bars[f.hover].Close) {
+	if f.hover < 0 || f.cross > f.hover || f.hoverPane != 0 || !finite(c.disp.bars[f.hover].Close) {
 		return pt, 0, false
 	}
 	odd := float64(f.lineWidth()%2) / 2
@@ -85,7 +85,7 @@ func (c *Chart) crosshairMarker(f *frame) (pt f32.Point, r float32, ok bool) {
 
 // priceTag is a filled label on the price axis centred on y (dp), as PriceAxisViewRenderer draws
 // the last-value and crosshair labels, with pad dp more above and below the text than the former.
-// With a countdown it has a second row of the same height, and it is the first that is centred on y.
+// With a countdown it has a second row, countdownRow lower, and it is the first that is centred on y.
 func (c *Chart) priceTag(gtx layout.Context, f *frame, y, pad float64, s, countdown string, bg color.NRGBA) {
 	w := c.axisTextWidth(gtx, f, zeros(s, '2'))
 	size := countdownSize(countdown)
@@ -95,26 +95,26 @@ func (c *Chart) priceTag(gtx layout.Context, f *frame, y, pad float64, s, countd
 	row := f.priceTagBox(y, pad, math.Ceil(w))
 	box := row
 	if countdown != "" {
-		box.Max.Y += row.Dy()
+		box.Max.Y += f.px(countdownRow)
 	}
 	rad := f.px(2)
 	paint.FillShape(gtx.Ops, bg, clip.RRect{Rect: box, NE: rad, SE: rad}.Op(gtx.Ops))
 	// The text is placed by the middle of size's ink.
 	put := func(s, size string, col color.NRGBA, row image.Rectangle) {
 		base := float64(row.Min.Y+row.Max.Y)/2 + c.inkMiddle(gtx, size, c.Theme.SmallWeight)
-		c.axisValue(gtx, s, col, c.Theme.SmallWeight, row.Min.X+f.px(textInset), scale.Round(base))
+		c.axisValue(gtx, s, col, c.Theme.SmallWeight, f.plot.Max.X+f.px(textInset), scale.Round(base))
 	}
 	put(s, s, contrast(bg), row)
 	if countdown != "" {
-		put(countdown, size, countdownColor(bg), row.Add(image.Pt(0, row.Dy())))
+		put(countdown, size, countdownColor(bg), row.Add(image.Pt(0, f.px(countdownRow))))
 	}
 }
 
-// priceTagBox is the box of a priceTag with a text w dp wide: border, tick and paddings around it.
+// priceTagBox is the box of a priceTag with a text w dp wide, with the paddings around it.
 func (f *frame) priceTagBox(y, pad, w float64) image.Rectangle {
 	h := f.tagRows(pad)
 	top := f.px(y) - h/2
-	return image.Rect(f.plot.Max.X, top, f.plot.Max.X+f.px(axisBorder+axisTick+2*axisPadInner+w), top+h)
+	return image.Rect(f.plot.Max.X+f.px(axisBorder), top, f.plot.Max.X+f.px(textInset+w+tagPadRight), top+h)
 }
 
 // tagRows is how many device pixel rows a row of a priceTag has.
@@ -126,11 +126,11 @@ func (f *frame) tagRows(pad float64) int {
 	return h
 }
 
-// timeTag is the hovered bar's time on the time axis, as TimeAxisViewRenderer draws it.
+// timeTag is the time of the bar under the crosshair on the time axis, as TimeAxisViewRenderer draws it.
 func (c *Chart) timeTag(gtx layout.Context, f *frame) {
-	s := scale.CrosshairTime(c.disp.times[f.hover], c.data.Time)
+	s := scale.CrosshairTime(c.timeAt(f.cross), c.data.Time)
 	w := c.axisTextWidth(gtx, f, zeros(s, '1'))
-	x1, box := f.timeTagBox(f.view.X(float64(f.hover)), float64(scale.Round(w)))
+	x1, box := f.timeTagBox(f.view.X(float64(f.cross)), float64(scale.Round(w)))
 	rad := f.px(2)
 	paint.FillShape(gtx.Ops, c.Theme.CrosshairLabel, clip.RRect{Rect: box, SE: rad, SW: rad}.Op(gtx.Ops))
 	// Centred by "Apr0" whatever the time is, so that the text doesn't move up and down.
@@ -152,6 +152,6 @@ func (f *frame) timeTagBox(x, w float64) (x1 float64, box image.Rectangle) {
 		x1 = left()
 	}
 	ay := f.bottom()
-	h := f.px(math.Ceil(axisBorder + axisTick + fontSize + 2*timePadY))
+	h := f.px(math.Ceil(axisBorder + timeTick + fontSize + 2*timePadY))
 	return x1, image.Rect(f.px(x1), ay, f.px(x1+w), ay+h)
 }

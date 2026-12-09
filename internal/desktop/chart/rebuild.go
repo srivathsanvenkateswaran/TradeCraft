@@ -116,6 +116,7 @@ func (c *Chart) takeRebuild() {
 		old := *res
 		old.disp, old.weights, old.marks = c.disp, c.weights, c.marks
 		c.disp, c.weights, c.marks = res.disp, res.weights, res.marks
+		c.future = c.future[:0]
 		c.dataVer++
 		c.studiesMoved(old.disp.times, old.disp.box)
 		c.keepView(old.disp.times)

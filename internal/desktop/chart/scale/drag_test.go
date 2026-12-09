@@ -81,7 +81,7 @@ func TestRestoreDefault(t *testing.T) {
 	v.Pan(300)
 	v.Zoom(500, 5)
 	v.RestoreDefault()
-	if v.Spacing != 6 || v.RightOffset != 8 {
+	if v.Spacing != 6 || v.RightOffset != 10 {
 		t.Fatal(v)
 	}
 }

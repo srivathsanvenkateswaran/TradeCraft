@@ -15,21 +15,23 @@ import (
 	"tradecraft/internal/desktop/chart/scale"
 )
 
-// Axis sizes from Lightweight Charts' price-axis and time-axis widgets, in dp for the 11 px
-// font web/js/chart.js sets.
+// The axes' sizes in dp. The time axis' are Lightweight Charts' for TradingView's 12 px text, and so are the
+// price labels' heights; the price axis' widths are as measured on tradingview.com (measurements file, section
+// 29.1), which has less room at a label's sides than the library.
 const (
 	fontSize     = scale.FontSize
-	axisBorder   = 1.0
-	axisTick     = 5.0                                             // tickLength
-	axisPadInner = fontSize / 12.0 * axisTick                      // paddingInner and paddingOuter
-	labelOffset  = 5.0                                             // Constants.LabelOffset
+	axisBorder   = 1.0                                             // a line's width that stays free next to the plot
+	textInset    = axisBorder + 8                                  // where a price label's text starts
+	tagPadRight  = 5.0                                             // from a price label's text to its right edge
+	labelOffset  = 5.0                                             // from the widest label to the axis' right edge
 	tagPadY      = 2.5 / 12 * fontSize                             // price label paddingTop and paddingBottom
 	crossPadY    = 2.0 / 12 * fontSize                             // what the crosshair's price label has on top of that
+	countdownRow = 14.0                                            // how much further down than the price the countdown is
+	timeTick     = 5.0                                             // tickLength
 	timePadY     = 3.0 / 12 * fontSize                             // time axis paddingTop and paddingBottom
 	timePadX     = 9.0 / 12 * fontSize                             // crosshair time label paddingHorizontal
-	timeTextY    = axisBorder + axisTick + timePadY + fontSize/2.0 // the middle of the text
 	timeBottom   = 4.0 / 12 * fontSize                             // labelBottomOffset
-	textInset    = axisTick + axisPadInner                         // where a price label's text starts; a tick's is rounded to dp
+	timeTextY    = axisBorder + timeTick + timePadY + fontSize/2.0 // the middle of the text
 	// axisShrink is how much narrower the labels must get before the price axis shrinks,
 	// so it doesn't jitter by a pixel as prices change.
 	axisShrink = 6
@@ -38,7 +40,7 @@ const (
 // timeAxisHeight is TimeAxisWidget.optimalHeight made even (suggestTimeScaleHeight), in dp at any
 // ratio.
 var timeAxisHeight = func() float64 {
-	h := math.Ceil(axisBorder + axisTick + fontSize + 2*timePadY + timeBottom)
+	h := math.Ceil(axisBorder + timeTick + fontSize + 2*timePadY + timeBottom)
 	return h + math.Mod(h, 2)
 }()
 
@@ -70,7 +72,8 @@ type frame struct {
 	lineIdx int     // the last bar that has a price, which the price line shows, or -1
 	tagIdx  int     // the last one that isn't right of the plot, which the price tag shows, or -1
 	volIdx  int     // the last one of those that has a volume, which the volume label shows, or -1
-	hover   int     // hovered bar, -1 when the crosshair is off
+	hover   int     // hovered bar, -1 when the crosshair is off, and the last one when the crosshair is right of it
+	cross   int     // the bar the crosshair is on, which can be one to come (Chart.axisTimes)
 	hoverY  float64 // crosshair y, dp from the top of the hovered pane
 	// hoverPane is the pane the crosshair's horizontal line is in: 0 for the price pane, k+1 for panes[k].
 	hoverPane int
@@ -104,12 +107,11 @@ func (c *Chart) compute(gtx layout.Context) (frame, bool) {
 	if c.axisW == 0 || f.plotWidth(c.axisW) < minPlot {
 		c.axisW = 60
 	}
-	// A new series is shown from its last 160 bars with the final plot width, so the reset
-	// is redone if the axis width changes. So is fitting the view to the plot: one that is only there
+	// A view set up for the first plot width is set up again if the axis width changes. So is fitting the view to the plot: one that is only there
 	// until the axis has its width must not leave its limits on the view.
-	fresh, ranged, view, hold := c.fresh, c.ranged, c.view, c.hold
+	fresh, home, ranged, view, hold := c.fresh, c.home, c.ranged, c.view, c.hold
 	for pass := 0; pass < 5; pass++ {
-		c.fresh, c.ranged, c.view, c.hold = fresh, ranged, view, hold
+		c.fresh, c.home, c.ranged, c.view, c.hold = fresh, home, ranged, view, hold
 		if c.status = c.computeScales(gtx, &f); c.status != Ready {
 			return f, false
 		}
@@ -159,13 +161,17 @@ func (c *Chart) computeScales(gtx layout.Context, f *frame) Status {
 
 	c.view.N = n
 	held := c.hold.view == c.view
+	offset := c.view.RightOffset
 	c.view.SetWidth(f.plotW)
 	if held { // a new plot width can move the view, but that isn't the user moving it
 		c.hold.view = c.view
 	}
 	if c.fresh {
-		c.view.Reset()
-		c.fresh = false
+		// A view scrolled further back than the new series has bars would show its first two.
+		if c.home || c.view.RightOffset > offset {
+			c.view.RestoreDefault()
+		}
+		c.fresh, c.home = false, false
 	}
 	// A range waits for the bars it was asked for, while those are still being made (ReplaceSeries).
 	if c.ranged.on && !c.rebuilding() {
@@ -228,7 +234,7 @@ func (c *Chart) computeScales(gtx layout.Context, f *frame) Status {
 	}
 	f.ticks = f.ps.Ticks(fontSize, f.minMove)
 	c.paneScales(f)
-	f.labels = scale.Labels(c.view, &c.marks, d.times, fontSize, c.data.Time)
+	f.labels = scale.Labels(c.view, &c.marks, c.axisTimes(), c.data.Time)
 	return Ready
 }
 
@@ -273,7 +279,8 @@ func (c *Chart) setHover(f *frame) {
 		x, y = max(0, min(x, f.plotW-1)), max(0, min(y, h-1))
 	}
 	if x >= 0 && x < f.plotW && y >= 0 && y < h {
-		f.hover = max(0, min(f.view.IndexAt(x), f.last))
+		f.cross = max(0, min(f.view.IndexAt(x), f.last+len(c.future)))
+		f.hover = min(f.cross, f.last)
 		f.hoverY, f.hoverPane = y, pane
 	}
 }
@@ -281,7 +288,8 @@ func (c *Chart) setHover(f *frame) {
 // priceAxisWidth is PriceAxisWidget.optimalWidth in dp: the widest of the first and last tick
 // labels, the labels with the last price, the countdown and the volume, and the crosshair's label at
 // the top and bottom of the pane, of the price pane and of every indicator pane, which share the axis'
-// width (ChartWidget's _adjustSizeImpl), plus the axis' border, tick and paddings, made even.
+// width (ChartWidget's _adjustSizeImpl), and the room beside them, made even. The bold labels are measured as
+// the others, as on tradingview.com, where they reach into that room.
 func (c *Chart) priceAxisWidth(gtx layout.Context, f *frame) int {
 	var labels []string
 	if len(f.ticks) > 0 {
@@ -325,6 +333,6 @@ func (c *Chart) priceAxisWidth(gtx layout.Context, f *frame) int {
 	if w == 0 {
 		w = 34 // DefaultOptimalWidth
 	}
-	res := int(math.Ceil(axisBorder + axisTick + 2*axisPadInner + labelOffset + w))
+	res := int(textInset + math.Ceil(w) + tagPadRight + labelOffset)
 	return res + res%2 // suggestPriceScaleWidth
 }
