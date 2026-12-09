@@ -35,8 +35,6 @@ func handles(c *Chart) []shapeRec { return shapesOf(c, shapeHandle) }
 // radius is a round shape's radius in dp.
 func radius(c *Chart, s shapeRec) float64 { return float64(s.max.X-s.min.X) / 2 / c.last.ratio }
 
-
-
 // The pointer near a drawing shows its handles at the hover size; away from it, none.
 func TestHoverShowsHandles(t *testing.T) {
 	m := selectMouse(t)
