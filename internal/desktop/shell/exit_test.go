@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"gioui.org/f32"
+	"gioui.org/io/key"
 
 	"tradecraft/internal/desktop/drawings"
 	"tradecraft/internal/state"
@@ -41,7 +42,7 @@ const (
 )
 
 // hasDrawToolbar is whether the selected drawing's toolbar is built, which the style check needs (PR 5).
-var hasDrawToolbar = false
+var hasDrawToolbar = true
 
 // exitState is the chart the checks place on: BINANCE:BTCUSDT on 1h without drawings.
 const exitState = `{"panes":[{"symbol":"BINANCE:BTCUSDT","tf":"1h"}],"active":0}`
@@ -127,7 +128,7 @@ func checkTool(t *testing.T, tc toolCase) {
 
 	// style
 	if hasDrawToolbar {
-		t.Error("style: the check isn't written yet")
+		checkStyle(t, ts, id)
 	} else {
 		t.Log("style: skipped until the selected drawing's toolbar is built (PR 5)")
 	}
@@ -161,6 +162,67 @@ func checkTool(t *testing.T, tc toolCase) {
 	}
 	if browser != tc.Browser {
 		t.Errorf("browser: web/js/drawings.js has it %s, the case says %s", browser, tc.Browser)
+	}
+}
+
+// checkStyle is the exit check's style: with the drawing selected, each of its toolbar's line colour, width
+// and style controls is used once, and each is one write and one undo entry that the state then has.
+func checkStyle(t *testing.T, ts *testShell, id string) {
+	t.Helper()
+	const sym = "BINANCE:BTCUSDT"
+	_, b, ok := ts.toolbarDrawing(id)
+	if !ok || !ts.tbar.shown {
+		t.Fatalf("style: the toolbar doesn't show for %s", id)
+	}
+	undos := ts.undos.Len()
+	used := 0
+	for _, c := range b.Toolbar {
+		switch c.Kind {
+		case drawings.LineColor:
+			ts.clickToolbar(t, c.Name)
+			ts.clickButton(t, "#f23645")
+			ts.w.Press(key.NameEscape, 0)
+			ts.w.Frame()
+		case drawings.WidthMenu, drawings.WidthMenuNarrow:
+			ts.clickToolbar(t, c.Name)
+			ts.clickText(t, "3px")
+			ts.w.Frame()
+		case drawings.StyleMenu:
+			ts.clickToolbar(t, c.Name)
+			ts.clickText(t, "Dashed line")
+			ts.w.Frame()
+		default:
+			continue
+		}
+		used++
+	}
+	var got state.Drawing
+	for _, s := range ts.savedDrawings(sym) {
+		if s.ID != nil && *s.ID == id {
+			got = s
+		}
+	}
+	for _, c := range b.Toolbar {
+		switch c.Kind {
+		case drawings.LineColor:
+			if got.Color == nil || *got.Color != "#f23645" {
+				t.Errorf("style: the colour is %v", got.Color)
+			}
+		case drawings.WidthMenu, drawings.WidthMenuNarrow:
+			if got.Style == nil || got.Style.Width == nil || *got.Style.Width != 3 {
+				t.Errorf("style: the width is %+v", got.Style)
+			}
+		case drawings.StyleMenu:
+			if got.Style == nil || got.Style.Dash == nil || *got.Style.Dash != "dashed" {
+				t.Errorf("style: the line style is %+v", got.Style)
+			}
+		}
+	}
+	if used == 0 {
+		t.Error("style: the toolbar has none of a line's controls")
+	}
+	if n := ts.undos.Len() - undos; n != used {
+		t.Errorf("style: %d controls used, %d undo entries", used, n)
 	}
 }
 

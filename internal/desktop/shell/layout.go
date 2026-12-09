@@ -72,6 +72,7 @@ func (s *Shell) layoutRegions(gtx layout.Context) {
 	s.watchQuotes(gtx.Now, !r.side.Empty())
 	s.watchlistEvents(gtx)
 	s.drawBarEvents(gtx)
+	s.drawToolbarEvents(gtx)
 	s.layoutHeader(gtx, r.header)
 	paint.FillShape(gtx.Ops, s.th.Page, clip.Rect(r.gap).Op())
 	cgtx := gtx
@@ -81,6 +82,7 @@ func (s *Shell) layoutRegions(gtx layout.Context) {
 	t.Pop()
 	s.drawEvents(gtx)
 	s.layoutDrawBar(gtx)
+	s.layoutDrawToolbar(gtx)
 	s.watchRange()
 	s.layoutBottomBar(gtx, r.bottom)
 	s.legendEvents()

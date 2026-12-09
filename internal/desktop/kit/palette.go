@@ -65,6 +65,9 @@ type Palette struct {
 	Dash    int           // 0 solid, 1 dashed, 2 dotted
 	// Focus is the window's FocusSet, which the popup's fields are laid out with; nil for one of its own.
 	Focus *FocusSet
+	// Gap is between the popup and what it hangs from: 0 under a colour button of a dialog, 2 dp under the
+	// selected drawing's toolbar (25.2).
+	Gap unit.Dp
 
 	popup    Popup
 	host     *Host
@@ -120,7 +123,7 @@ func (p *Palette) open(h *Host) {
 	if p.popup.Content == nil {
 		p.popup.Content = p.layout
 	}
-	p.popup.Place, p.popup.Gap = Below, 0 // right under its button, as TradingView's
+	p.popup.Place, p.popup.Gap = Below, p.Gap // right under its button, as TradingView's
 	if p.host != h || !h.IsOpen(&p.popup) {
 		p.picks = p.picks[:0]
 		p.swatches = [len(paletteColors)]Area{}

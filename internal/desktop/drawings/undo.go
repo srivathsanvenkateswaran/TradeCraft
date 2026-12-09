@@ -35,6 +35,9 @@ func (s *Stack[T]) Push(e T) {
 	s.done, s.gave = len(s.entries), false
 }
 
+// Len is how many entries can be undone.
+func (s *Stack[T]) Len() int { return s.done }
+
 // Undo is the entry to take back, which can then be redone.
 func (s *Stack[T]) Undo() (e T, ok bool) {
 	if s.done == 0 {

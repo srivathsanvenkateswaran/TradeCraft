@@ -61,6 +61,13 @@ func Built(id string) bool { return behaviourOf(id) != nil }
 
 func behaviourOf(id string) *Behaviour { return behaviours[id] }
 
+// BehaviourOf is the tool's Behaviour, for what the selected drawing's toolbar and dialog show: its
+// controls and its tabs. It is false for a tool that isn't built.
+func BehaviourOf(id string) (*Behaviour, bool) {
+	b := behaviourOf(id)
+	return b, b != nil
+}
+
 // ControlKind is what a button of the selected drawing's toolbar does.
 type ControlKind uint8
 
@@ -74,6 +81,7 @@ const (
 	WidthMenu
 	StyleMenu
 	FontSizeMenu
+	WidthMenuNarrow // the width's menu on a button 38 dp wide without the number: Parallel channel's (25.2)
 )
 
 // Control is a button of the selected drawing's toolbar.
