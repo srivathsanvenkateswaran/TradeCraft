@@ -73,3 +73,29 @@ func TestAPaneDrawingIsSavedWithItsPane(t *testing.T) {
 		t.Errorf("the new drawing is %+v", d)
 	}
 }
+
+// The heights you dragged are the layout's, as TradingView keeps them (decision 26): another symbol has the same
+// panes at the same heights.
+func TestPaneHeightsStayOnAnotherSymbol(t *testing.T) {
+	ts, _ := rsiShell(t, &memPrefs{})
+	waitForStudies(t, ts)
+	r := ts.regions.chart
+	x := float32(r.Min.X + 300)
+	var line float32
+	for y := r.Min.Y + 100; y < r.Max.Y; y++ {
+		ts.w.Move(x, float32(y))
+		if ts.w.Cursor().String() == "RowResize" {
+			line = float32(y)
+			break
+		}
+	}
+	ts.w.Drag(x, line, x, line-80, 4)
+	dragged := ts.chart.PaneWeights()
+	ts.setSymbol("BINANCE:ETHUSDT")
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	waitForStudies(t, ts)
+	ts.w.Frame()
+	if got := ts.chart.PaneWeights(); len(got) != len(dragged) || got[0] != dragged[0] || got[1] != dragged[1] {
+		t.Errorf("on ETHUSDT the weights are %v, on BTCUSDT %v", got, dragged)
+	}
+}

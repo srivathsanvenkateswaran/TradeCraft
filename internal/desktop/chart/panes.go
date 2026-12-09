@@ -139,11 +139,56 @@ func keepLeast(hs []int, least int) {
 	}
 }
 
+// paneOwnerOf is the owner of the indicator pane of Study.Pane num: its first study's ID, or "pane N" for a study
+// without one (paneFrame.owner).
+func (c *Chart) paneOwnerOf(num int) string {
+	for i := range c.studies {
+		if c.studies[i].Pane == num {
+			if id := c.studies[i].ID; id != "" {
+				return id
+			}
+			break
+		}
+	}
+	return "pane " + strconv.Itoa(num)
+}
+
+// paneOwners is the owners of the panes the chart has now, the price pane's "" first.
+func (c *Chart) paneOwners() []string {
+	own := []string{""}
+	for _, num := range c.paneNums {
+		own = append(own, c.paneOwnerOf(num))
+	}
+	return own
+}
+
+// followPanes puts the dragged shares in the order of the panes the chart has now: a pane that stays keeps its
+// share, and a new one gets the default share beside the price pane's (P: TradingView keeps the others' heights).
+func (c *Chart) followPanes() {
+	if c.paneW == nil {
+		return
+	}
+	own := c.paneOwners()
+	if slices.Equal(own, c.paneWOwn) {
+		return
+	}
+	w := []float64{c.paneW[0]}
+	for _, o := range own[1:] {
+		if i := slices.Index(c.paneWOwn, o); i > 0 && i < len(c.paneW) {
+			w = append(w, c.paneW[i])
+		} else {
+			w = append(w, paneStretch*c.paneW[0])
+		}
+	}
+	c.paneW, c.paneWOwn = w, own
+}
+
 // paneHeightsNow is the heights of the price pane and n indicator panes in avail device pixels: the shares the
-// user dragged them to (PaneWeights) while there are as many panes, or else the default ones.
+// user dragged them to (PaneWeights), or else the default ones.
 func (c *Chart) paneHeightsNow(dst []int, avail float64, n int, f *frame) []int {
+	c.followPanes()
 	if len(c.paneW) != n+1 {
-		c.paneW = nil
+		c.paneW, c.paneWOwn = nil, nil
 		dst = paneHeights(dst, avail, n, paneStretch)
 	} else {
 		dst = weightedHeights(dst, avail, c.paneW)
@@ -157,6 +202,7 @@ func (c *Chart) paneHeightsNow(dst []int, avail float64, n int, f *frame) []int 
 // PaneWeights is each pane's share of the height, the price pane's first: those of a drag of the line between
 // panes, or the default ones (1, and paneStretch for each indicator pane).
 func (c *Chart) PaneWeights() []float64 {
+	c.followPanes()
 	if c.paneW != nil {
 		return slices.Clone(c.paneW)
 	}
@@ -167,10 +213,14 @@ func (c *Chart) PaneWeights() []float64 {
 	return w
 }
 
-// SetPaneWeights gives the panes these shares, the price pane's first; nil, or as many as there aren't panes,
-// is the default ones. The app keeps them for the symbol on screen.
+// SetPaneWeights gives the panes the chart has now these shares, the price pane's first; nil, or as many as
+// there aren't panes, is the default ones. They last for the window's life, as a layout's heights do on
+// TradingView (decision 26): another symbol has the same panes.
 func (c *Chart) SetPaneWeights(w []float64) {
-	c.paneW = slices.Clone(w)
+	c.paneW, c.paneWOwn = slices.Clone(w), nil
+	if w != nil {
+		c.paneWOwn = c.paneOwners()
+	}
 	c.modes.ver++
 }
 
@@ -199,15 +249,12 @@ func (c *Chart) paneScales(f *frame) {
 	m := c.margins()
 	for k := range f.panes {
 		p := &f.panes[k]
-		p.volume, p.precision, p.dec, p.owner = false, 0, f.studyDecimals(p.pane), ""
+		p.volume, p.precision, p.dec, p.owner = false, 0, f.studyDecimals(p.pane), c.paneOwnerOf(p.pane)
 		for i := range c.studies {
 			if c.studies[i].Pane == p.pane {
-				p.volume, p.precision, p.owner = c.studies[i].VolumeFormat, c.studies[i].Precision, c.studies[i].ID
+				p.volume, p.precision = c.studies[i].VolumeFormat, c.studies[i].Precision
 				break
 			}
-		}
-		if p.owner == "" {
-			p.owner = "pane " + strconv.Itoa(p.pane)
 		}
 		minMove := scale.MinMove(p.dec) // the finest step that the labels can write
 		switch {

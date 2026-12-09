@@ -160,11 +160,32 @@ func TestPaneWeightsSurviveARebuild(t *testing.T) {
 	if got := heights(c); got[0] != h[0] {
 		t.Errorf("the weights given back make %v, before %v", got, h)
 	}
-	// Another number of panes starts from the default shares.
+}
+
+// The dragged heights stay when an indicator is added or removed: the panes that stay keep their shares, and a
+// new pane gets the default share beside the price pane's (P: TradingView keeps the others).
+func TestAddingAnIndicatorKeepsTheDraggedHeights(t *testing.T) {
+	m := paneMouse(t)
+	c := m.c
+	m.dragSep(0, -150)
+	h := heights(c)
+	ratio := func(hs []int) float64 { return float64(hs[0]) / float64(hs[1]) }
+	vol := rsiStudy(2000, 3)
+	vol.ID, vol.Name = "vol", "Vol"
+	c.SetStudies([]Study{rsiStudy(2000, 1), macdStudy(2000, 2), vol})
+	m.frame()
+	got := heights(c)
+	if len(got) != 4 || math.Abs(ratio(got)-ratio(h)) > 0.02 {
+		t.Errorf("with a third pane the heights are %v, before %v", got, h)
+	}
+	w := c.PaneWeights()
+	if math.Abs(w[3]-paneStretch*w[0]) > 1e-9 {
+		t.Errorf("the new pane's share is %v, the price pane's %v", w[3], w[0])
+	}
 	c.SetStudies([]Study{rsiStudy(2000, 1)})
 	m.frame()
-	if got := c.PaneWeights(); len(got) != 2 || got[0] != 1 || got[1] != paneStretch {
-		t.Errorf("with one pane the weights are %v", got)
+	if got := heights(c); len(got) != 2 || math.Abs(ratio(got)-ratio(h)) > 0.02 {
+		t.Errorf("with RSI alone the heights are %v, before %v", got, h)
 	}
 }
 

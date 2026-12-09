@@ -151,7 +151,7 @@ func (c *Chart) dragSeparator(y float32) {
 	w[k], w[k+1] = float64(ha), float64(a+b-ha)
 	if !slices.Equal(w, c.paneW) {
 		d.moved = true
-		c.paneW = w
+		c.paneW, c.paneWOwn = w, c.paneOwners()
 		c.modes.ver++
 	}
 }

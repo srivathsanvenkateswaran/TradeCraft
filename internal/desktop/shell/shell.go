@@ -168,8 +168,6 @@ type Shell struct {
 	dmenu   drawMenu                  // drawmenu.go
 	cmenu   chartMenu                 // the chart's, the price scale's and the time scale's menus (chartmenu.go)
 	undos   drawings.Stack[undoEntry] // undo.go
-	// paneWeights is each symbol's panes' heights that the user dragged, for the session (undo.go).
-	paneWeights map[string][]float64
 	// openIndicatorSettings opens the settings of the indicator with a uid: Task 42's dialog. nil does
 	// nothing.
 	openIndicatorSettings func(uid string)

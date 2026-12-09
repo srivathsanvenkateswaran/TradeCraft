@@ -21,11 +21,13 @@ type ScaleState struct {
 	panes     map[string]paneScale // by the pane's owner, as scaleState.panes; a nil manual there is none
 	paneRange map[string]scale.Range
 	weights   []float64 // nil for the default shares
+	owners    []string  // whose each of weights is
 }
 
 // Scales is how the scales are set now.
 func (c *Chart) Scales() ScaleState {
-	s := ScaleState{mode: c.mode, inverted: c.inverted, auto: c.auto, manualLog: c.manualLog, weights: slices.Clone(c.paneW)}
+	s := ScaleState{mode: c.mode, inverted: c.inverted, auto: c.auto, manualLog: c.manualLog,
+		weights: slices.Clone(c.paneW), owners: slices.Clone(c.paneWOwn)}
 	if c.manual != nil {
 		s.manual, s.hasManual = *c.manual, true
 	}
@@ -45,7 +47,8 @@ func (c *Chart) Scales() ScaleState {
 
 // Same is whether a and b set the scales alike.
 func (a ScaleState) Same(b ScaleState) bool {
-	return a.mode == b.mode && a.inverted == b.inverted && a.samePrice(b) && a.samePanes(b) && slices.Equal(a.weights, b.weights)
+	return a.mode == b.mode && a.inverted == b.inverted && a.samePrice(b) && a.samePanes(b) && slices.Equal(a.weights, b.weights) &&
+		slices.Equal(a.owners, b.owners)
 }
 
 func (a ScaleState) samePrice(b ScaleState) bool {
@@ -100,8 +103,8 @@ func (c *Chart) ApplyScales(from, to ScaleState) {
 		}
 		c.modes.panes[o] = &tp
 	}
-	if !slices.Equal(from.weights, to.weights) {
-		c.paneW = slices.Clone(to.weights)
+	if !slices.Equal(from.weights, to.weights) || !slices.Equal(from.owners, to.owners) {
+		c.paneW, c.paneWOwn = slices.Clone(to.weights), slices.Clone(to.owners)
 	}
 	c.modes.ver++
 }

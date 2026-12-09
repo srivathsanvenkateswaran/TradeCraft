@@ -183,19 +183,6 @@ func (s *Shell) applyScales(e undoEntry, back bool) bool {
 	return true
 }
 
-// keepPaneWeights keeps the panes' heights of the symbol that leaves the screen, for the session, and gives the
-// chart those of the symbol that comes, or the default ones (overview, decision 26: not saved).
-func (s *Shell) keepPaneWeights(v, old view) {
-	if v.Symbol == old.Symbol {
-		return
-	}
-	if s.paneWeights == nil {
-		s.paneWeights = map[string][]float64{}
-	}
-	s.paneWeights[old.Symbol] = s.chart.PaneWeights()
-	s.chart.SetPaneWeights(s.paneWeights[v.Symbol])
-}
-
 // pushUndo adds e, and drops what could be redone.
 func (s *Shell) pushUndo(e undoEntry) { s.undos.Push(e) }
 
