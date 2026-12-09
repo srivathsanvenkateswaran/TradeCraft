@@ -674,9 +674,12 @@ func (c *Chart) dropFingerPress() bool {
 		in.drag = bodyDrag{}
 	case in.pressing:
 		in.pressing = false
-		if in.placing != nil && in.placing.Set() <= 1 {
+		// The point it set goes with the drawing in progress when it was the first; a last point that waited
+		// for its release (finishing) goes with the drawing too, which isn't made.
+		if in.placing != nil && (in.placing.Set() <= 1 || in.finishing) {
 			c.dropPlacing()
 		}
+		in.finishing = false
 	}
 	return true
 }
