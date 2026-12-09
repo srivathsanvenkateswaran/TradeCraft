@@ -51,10 +51,20 @@ func (c *Chart) styledRaw(raw state.Drawing) state.Drawing {
 
 // styledPreview is the drawing in progress with its tool's remembered style, as it will be made.
 func (c *Chart) styledPreview(d drawings.Drawing) drawings.Drawing {
-	if c.ToolStyle == nil {
+	p := c.drawIn.placing
+	if c.ToolStyle == nil || p == c.styledFor && !c.styled {
 		return d
 	}
-	if styled, ok := drawings.Decode(c.ToolStyle(d.Raw)); ok {
+	raw := c.ToolStyle(d.Raw)
+	if p != c.styledFor {
+		// The tool's style doesn't change during a placement: one that gives back the drawing as it was
+		// has none, and isn't asked again until the next placement.
+		c.styledFor, c.styled = p, raw.Color != d.Raw.Color || raw.Style != d.Raw.Style
+		if !c.styled {
+			return d
+		}
+	}
+	if styled, ok := drawings.Decode(raw); ok {
 		return styled
 	}
 	return d
