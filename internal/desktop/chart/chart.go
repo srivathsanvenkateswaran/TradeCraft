@@ -25,6 +25,7 @@ import (
 	"gioui.org/text"
 
 	"tradecraft/internal/desktop/chart/scale"
+	"tradecraft/internal/desktop/drawings"
 	"tradecraft/internal/series"
 	"tradecraft/internal/state"
 )
@@ -221,6 +222,10 @@ type Chart struct {
 	CtrlClickMenu bool
 
 	menuHold menuHold // a finger held on a drawing, for its menu (draw_selected.go)
+	// styledFor is the placement whose tool was last asked for its style, and styled whether it has one:
+	// a tool without one isn't asked again, nor its preview decoded again, at each move (draw_selected.go).
+	styledFor *drawings.Placing
+	styled    bool
 
 	// The indicator panes' buffers, which frames share (see compute).
 	paneBuf  []paneFrame
