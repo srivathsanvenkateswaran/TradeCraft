@@ -15,14 +15,16 @@ import (
 
 // A drawing's marks on the axes (measurements 25.3): the selected drawing's and the one in progress's
 // prices and bars, as labels in the marks' colour with a band between the lowest and the highest, and the
-// marks of other drawings that stay. They are drawn in every frame, in the axes, under the last price's and
-// the crosshair's labels.
+// marks of other drawings that stay. The labels are drawn in every frame, in the axes, under the last price's
+// and the crosshair's labels; the bands are drawn with the body, under the axes' own labels (P: TradingView's
+// order wasn't measured, and its band looks to be under them).
 
 // markRightGap is how far a price label stops short of the price axis' right edge, in dp (25.3, the chart
 // page's 1 to 75 of 80).
 const markRightGap = 5
 
-// markBandColor is the band between a drawing's marks on an axis: rgba(41, 98, 255, 0.25).
+// markBandColor is the band between a drawing's marks on an axis: rgba(41, 98, 255, 0.25), which is drawn
+// through theme.ForLinearBlend to look as a browser blends it.
 var markBandColor = theme.RGBA(41, 98, 255, 0.25)
 
 // axisMarkKind is what a shape of the axis marks is.
@@ -69,33 +71,14 @@ func (c *Chart) hasMarks(onTime bool) bool {
 	return false
 }
 
-// drawPriceMarks draws the marks on the price axis, inside its clip.
+// drawPriceMarks draws the labels of the marks on the price axis, inside its clip. Their bands are under the
+// axis' own labels (drawMarkBands).
 func (c *Chart) drawPriceMarks(gtx layout.Context, f *frame) {
 	if !c.hasMarks(false) {
 		return
 	}
 	d := &c.draw
 	n := min(len(d.shown), len(d.scenes))
-	// The bands first, then the labels over them.
-	for i := range n {
-		if !c.markAll(i) {
-			continue
-		}
-		lo, hi := math.Inf(1), math.Inf(-1)
-		for _, m := range d.scenes[i].Marks {
-			if !m.OnTime {
-				y := f.ps.Y(m.Price)
-				lo, hi = math.Min(lo, y), math.Max(hi, y)
-			}
-		}
-		if !(lo < hi) {
-			continue
-		}
-		top, bottom := max(0, f.px(lo)), min(f.plot.Max.Y, f.px(hi))
-		if top < bottom {
-			c.paintMark(gtx, markPriceBand, image.Rect(f.plot.Max.X, top, f.size.X, bottom), markBandColor, clip.RRect{}, "", color.NRGBA{})
-		}
-	}
 	for i := range n {
 		all := c.markAll(i)
 		for _, m := range d.scenes[i].Marks {
@@ -118,7 +101,7 @@ func (c *Chart) drawPriceMarks(gtx layout.Context, f *frame) {
 	}
 }
 
-// drawTimeMarks draws the marks on the time axis, inside its clip.
+// drawTimeMarks draws the labels of the marks on the time axis, inside its clip.
 func (c *Chart) drawTimeMarks(gtx layout.Context, f *frame) {
 	if !c.hasMarks(true) {
 		return
@@ -129,25 +112,6 @@ func (c *Chart) drawTimeMarks(gtx layout.Context, f *frame) {
 	}
 	d := &c.draw
 	n := min(len(d.shown), len(d.scenes))
-	for i := range n {
-		if !c.markAll(i) {
-			continue
-		}
-		lo, hi := math.Inf(1), math.Inf(-1)
-		for _, m := range d.scenes[i].Marks {
-			if m.OnTime {
-				x := sp.X(m.Time)
-				lo, hi = math.Min(lo, x), math.Max(hi, x)
-			}
-		}
-		if !(lo < hi) {
-			continue
-		}
-		left, right := max(0, f.px(lo)), min(f.plot.Max.X, f.px(hi))
-		if left < right {
-			c.paintMark(gtx, markTimeBand, image.Rect(left, f.bottom(), right, f.size.Y), markBandColor, clip.RRect{}, "", color.NRGBA{})
-		}
-	}
 	var shift int64
 	if c.data != nil {
 		shift = c.data.Shift
@@ -182,5 +146,62 @@ func (c *Chart) paintMark(gtx layout.Context, kind axisMarkKind, box image.Recta
 	}
 	if c.draw.recording {
 		c.draw.axisMarks = append(c.draw.axisMarks, axisMarkRec{kind, col, textCol, box, text})
+	}
+}
+
+// drawMarkBands draws the bands between the selected drawing's (or the one in progress's) marks on each axis,
+// before the axes' own labels: addBody calls it.
+func (c *Chart) drawMarkBands(gtx layout.Context, f *frame) {
+	band := theme.ForLinearBlend(markBandColor, c.Theme.Bg)
+	if c.hasMarks(false) {
+		d := &c.draw
+		n := min(len(d.shown), len(d.scenes))
+		for i := range n {
+			if !c.markAll(i) {
+				continue
+			}
+			lo, hi := math.Inf(1), math.Inf(-1)
+			for _, m := range d.scenes[i].Marks {
+				if !m.OnTime {
+					y := f.ps.Y(m.Price)
+					lo, hi = math.Min(lo, y), math.Max(hi, y)
+				}
+			}
+			if !(lo < hi) {
+				continue
+			}
+			top, bottom := max(0, f.px(lo)), min(f.plot.Max.Y, f.px(hi))
+			if top < bottom {
+				c.paintMark(gtx, markPriceBand, image.Rect(f.plot.Max.X, top, f.size.X, bottom), band, clip.RRect{}, "", color.NRGBA{})
+			}
+		}
+	}
+	if !c.hasMarks(true) {
+		return
+	}
+	sp, ok := c.space(f)
+	if !ok {
+		return
+	}
+	d := &c.draw
+	n := min(len(d.shown), len(d.scenes))
+	for i := range n {
+		if !c.markAll(i) {
+			continue
+		}
+		lo, hi := math.Inf(1), math.Inf(-1)
+		for _, m := range d.scenes[i].Marks {
+			if m.OnTime {
+				x := sp.X(m.Time)
+				lo, hi = math.Min(lo, x), math.Max(hi, x)
+			}
+		}
+		if !(lo < hi) {
+			continue
+		}
+		left, right := max(0, f.px(lo)), min(f.plot.Max.X, f.px(hi))
+		if left < right {
+			c.paintMark(gtx, markTimeBand, image.Rect(left, f.bottom(), right, f.size.Y), band, clip.RRect{}, "", color.NRGBA{})
+		}
 	}
 }

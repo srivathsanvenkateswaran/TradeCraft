@@ -57,8 +57,10 @@ type drawInput struct {
 	selected string            // the selected drawing's id
 	events   []DrawingEvent
 
-	hoverID     string // the drawing under the pointer, "" for none
-	hoverHandle int    // the handle of it under the pointer, -1 for its body
+	previewAt   f32.Point     // where the drawing in progress was last previewed, in device px
+	previewMods drawings.Mods // and with which keys
+	hoverID     string        // the drawing under the pointer, "" for none
+	hoverHandle int           // the handle of it under the pointer, -1 for its body
 	drag        bodyDrag
 }
 
@@ -70,7 +72,10 @@ type bodyDrag struct {
 	id     string
 	handle int       // the handle pressed, -1 for the body
 	from   f32.Point // the press, in the chart's local device pixels
-	orig   drawings.Drawing
+	// fromT and fromP are the press's time and price, from which a body drag goes, so that a zoom or a pan
+	// during the drag leaves the drawing under the pointer as the drag had it.
+	fromT, fromP float64
+	orig         drawings.Drawing
 }
 
 // SetDrawMode sets the toolbar's toggles.
@@ -105,6 +110,7 @@ func (c *Chart) Tool() string { return c.drawIn.tool }
 func (c *Chart) DrawingEvents() []DrawingEvent {
 	evs := c.drawIn.events
 	c.drawIn.events = nil
+	c.draw.ownTold = true
 	return evs
 }
 
@@ -181,7 +187,7 @@ func (c *Chart) finishPlacing(p *drawings.Placing, sp drawings.Space) bool {
 	if !ok {
 		return false
 	}
-	c.draw.own, c.draw.ownOn = d, true
+	c.draw.own, c.draw.ownOn, c.draw.ownTold = d, true, false
 	c.draw.seq++
 	c.emit(DrawingEvent{Act: DrawCreated, ID: d.ID(), Drawing: raw})
 	c.selectDrawing(d.ID(), true)
@@ -209,6 +215,11 @@ func modsOf(m key.Modifiers) drawings.Mods {
 // and then the chart doesn't pan.
 func (c *Chart) drawPress(pos f32.Point, mods drawings.Mods, touch bool) bool {
 	in := &c.drawIn
+	// A press whose release the chart never heard, as under a modal dialog, is over.
+	if in.drag.on {
+		c.cancelDrag()
+	}
+	in.pressing = false
 	if in.tool == "" {
 		return c.pressDrawing(pos, touch)
 	}
@@ -240,6 +251,15 @@ func (c *Chart) drawPress(pos f32.Point, mods drawings.Mods, touch bool) bool {
 }
 
 // drawDrag is a drag to pos of what drawPress took. It is false when it took nothing.
+// inPlotPos is pos moved into the price pane's plot, for a drag that leaves it.
+func (c *Chart) inPlotPos(pos f32.Point) f32.Point {
+	p := c.last.plot
+	if p.Empty() {
+		return pos
+	}
+	return f32.Pt(max(0, min(pos.X, float32(p.Max.X-1))), max(0, min(pos.Y, float32(p.Max.Y-1))))
+}
+
 func (c *Chart) drawDrag(pos f32.Point, mods drawings.Mods) bool {
 	if c.drawIn.drag.on {
 		c.dragDrawing(pos, mods)
@@ -249,7 +269,7 @@ func (c *Chart) drawDrag(pos f32.Point, mods drawings.Mods) bool {
 		return false
 	}
 	if sp, ok := c.space(&c.last); ok {
-		c.previewAt(sp, pos, mods)
+		c.previewAt(sp, c.inPlotPos(pos), mods)
 	}
 	return true
 }
@@ -273,11 +293,11 @@ func (c *Chart) drawMove(pos f32.Point, mods drawings.Mods) {
 		c.hoverAt(pos)
 		return
 	}
-	if c.drawIn.placing == nil || !c.inPricePlot(pos) {
+	if c.drawIn.placing == nil || !c.inPlot(pos) {
 		return
 	}
 	if sp, ok := c.space(&c.last); ok {
-		c.previewAt(sp, pos, mods)
+		c.previewAt(sp, c.inPlotPos(pos), mods)
 	}
 }
 
@@ -309,6 +329,7 @@ func (c *Chart) previewAt(sp drawings.Space, pos f32.Point, mods drawings.Mods) 
 	}
 	c.draw.preview, c.draw.previewOn = d, true
 	c.draw.previewSet = in.placing.Set()
+	in.previewAt, in.previewMods = pos, mods
 	c.draw.seq++
 }
 
@@ -330,7 +351,7 @@ func (c *Chart) locked(d *drawings.Drawing) bool { return d.Locked() || c.drawIn
 // each drawing from the top down, its handles before its body. The drawing in progress isn't hit.
 func (c *Chart) hitAt(pos f32.Point) (i, h int, ok bool) {
 	d := &c.draw
-	if !c.inPricePlot(pos) || !d.ok || c.drawIn.mode.HideAll {
+	if !c.inPricePlot(pos) || !d.ok || c.drawIn.mode.HideAll { // !ok: a SetDrawings since the last build
 		return 0, 0, false
 	}
 	at, tol := c.dp(pos), drawings.Tolerance
@@ -348,8 +369,11 @@ func (c *Chart) hitAt(pos f32.Point) (i, h int, ok bool) {
 		if d.shown[k] == &d.preview || d.shown[k].ID() == "" {
 			continue
 		}
-		if h := drawings.HitHandle(d.handles[k], at, tol); h >= 0 {
-			return k, h, true
+		// The touch mode shows the selected drawing's handles alone, and so hits no others.
+		if !c.drawIn.mode.Touch {
+			if h := drawings.HitHandle(d.handles[k], at, tol); h >= 0 {
+				return k, h, true
+			}
 		}
 		if drawings.Hit(&d.scenes[k], at, tol) {
 			return k, -1, true
@@ -402,6 +426,10 @@ func (c *Chart) pressDrawing(pos f32.Point, touch bool) bool {
 		c.setDrawHover(dr.ID(), h)
 	}
 	in.drag = bodyDrag{on: true, touch: touch, id: dr.ID(), handle: h, from: pos, orig: *dr}
+	if sp, ok := c.space(&c.last); ok {
+		at := c.dp(pos)
+		in.drag.fromT, in.drag.fromP = sp.Time(at.X), sp.Price(at.Y)
+	}
 	return true
 }
 
@@ -425,7 +453,11 @@ func (c *Chart) dragDrawing(pos f32.Point, mods drawings.Mods) {
 	}
 	d := g.orig
 	if g.handle < 0 {
-		drawings.Move(&d, sp, c.dp(g.from), c.dp(pos))
+		from := drawings.Pt{X: sp.X(g.fromT), Y: sp.Y(g.fromP)}
+		if !(from.X == from.X && from.Y == from.Y) { // NaN: no place for the press's time or price
+			from = c.dp(g.from)
+		}
+		drawings.Move(&d, sp, from, c.dp(c.inPlotPos(pos)))
 	} else {
 		drawings.DragHandle(&d, sp, g.handle, c.dp(pos), c.drawIn.mode.Magnet, mods)
 	}
@@ -451,6 +483,7 @@ func (c *Chart) releaseDrawing() {
 	if g.handle >= 0 {
 		label = "change"
 	}
+	c.draw.ownTold = false
 	c.emit(DrawingEvent{Act: DrawChanged, ID: g.id, Drawing: c.draw.own.Raw, Label: label})
 }
 
@@ -587,4 +620,36 @@ func (c *Chart) DrawingHandles(id string) (n, squares int) {
 		}
 	}
 	return n, squares
+}
+
+// resetDrawings is what a new series does to the drawings' input: the drawing half placed, a drag, the
+// selection, the pointer's drawing and the chart's own copy of a placed drawing go, which belong to the old
+// bars; the tool stays armed.
+func (c *Chart) resetDrawings() {
+	c.DropDrawing()
+	c.drawIn.selected = ""
+	c.setDrawHover("", -1)
+	if c.draw.ownOn {
+		c.draw.own, c.draw.ownOn = drawings.Drawing{}, false
+	}
+	c.draw.seq++
+}
+
+// dropFingerPress undoes the first finger's press on the drawings, for a pinch of it and a second finger. It
+// is false for a drawing the finger has dragged already, which it goes on dragging. A point it set goes when
+// it was a drawing's first, with the drawing in progress; a later point stays set.
+func (c *Chart) dropFingerPress() bool {
+	in := &c.drawIn
+	switch {
+	case in.drag.on && in.drag.moved:
+		return false
+	case in.drag.on:
+		in.drag = bodyDrag{}
+	case in.pressing:
+		in.pressing = false
+		if in.placing != nil && in.placing.Set() <= 1 {
+			c.dropPlacing()
+		}
+	}
+	return true
 }

@@ -15,6 +15,7 @@ import (
 
 	"tradecraft/internal/desktop/chart/dash"
 	"tradecraft/internal/desktop/drawings"
+	"tradecraft/internal/desktop/theme"
 )
 
 // A drawing's scene (drawings.Scene) is in dp in the price pane. Here it becomes paths in device pixels, each
@@ -606,7 +607,7 @@ func (sc *sceneCtx) handle(h drawings.Handle, selected, ring bool) {
 		if h.Square {
 			half, corner = drawings.HandleRingSquare/2+drawings.HandleRingLine/2, drawings.HandleRingSquareRadius+drawings.HandleRingLine/2
 		}
-		shape(shapeRing, half, corner, withAlpha(handleBlue, 51))
+		shape(shapeRing, half, corner, theme.ForLinearBlend(withAlpha(handleBlue, 51), sc.c.Theme.Bg)) // as a browser blends it
 	}
 	if h.Square {
 		shape(shapeHandle, side/2+line/2, drawings.HandleSquareRadius+line/2, handleBlue)

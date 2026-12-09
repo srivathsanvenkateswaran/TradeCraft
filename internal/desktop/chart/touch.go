@@ -41,6 +41,11 @@ func (c *Chart) touch(e pointer.Event, r float64) {
 		if i >= 0 || !c.inPlot(e.Position) {
 			return
 		}
+		// A second finger while the first one sets a point, or holds a drawing it hasn't moved, makes a pinch
+		// of the two: the first one's press on the drawings is undone.
+		if len(c.fingers) == 1 && c.fingers[0].draws && c.dropFingerPress() {
+			c.fingers[0].draws = false
+		}
 		// The first finger can be a press on the drawings, as the mouse's button.
 		draws := len(c.fingers) == 0 && c.drawPress(e.Position, modsOf(e.Modifiers), true)
 		c.fingers = append(c.fingers, finger{e.PointerID, e.Position, c.last.paneAt(e.Position.Y), draws})
@@ -60,7 +65,8 @@ func (c *Chart) touch(e pointer.Event, r float64) {
 			return
 		}
 		if c.fingers[0].draws {
-			return // the first finger is on a drawing: the others wait
+			f.pos = e.Position // the first finger drags a drawing: the others wait, and keep their places
+			return
 		}
 		from := f.pos
 		if ready && len(c.fingers) > 1 && c.pair == (pair{}) {

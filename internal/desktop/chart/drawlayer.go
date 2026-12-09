@@ -28,13 +28,14 @@ type drawLayer struct {
 	// reach is the latest time of a drawing's point, which the bars to come reach; 0 without one.
 	reach float64
 
-	saved  []drawings.Drawing // SetDrawings', copied: Style keeps what it works out in the drawing
-	ver    uint64             // SetDrawings' ver
-	set    bool               // whether SetDrawings was called
-	over   drawings.Drawing   // the override, while overOn
-	overOn bool
-	own    drawings.Drawing // the chart's own copy, while ownOn: a drawing it placed or one being dragged
-	ownOn  bool
+	saved   []drawings.Drawing // SetDrawings', copied: Style keeps what it works out in the drawing
+	ver     uint64             // SetDrawings' ver
+	set     bool               // whether SetDrawings was called
+	over    drawings.Drawing   // the override, while overOn
+	overOn  bool
+	own     drawings.Drawing // the chart's own copy, while ownOn: a drawing it placed or one being dragged
+	ownOn   bool
+	ownTold bool // DrawingEvents has handed out the event of it since
 	// preview is the drawing in progress, while previewOn, of which previewSet points are set.
 	preview    drawings.Drawing
 	previewOn  bool
@@ -76,14 +77,19 @@ func (c *Chart) SetDrawings(ds []drawings.Drawing, ver uint64) {
 	}
 	d.saved = append(d.saved[:0], ds...)
 	d.ver, d.set = ver, true
-	if d.ownOn && !c.drawIn.drag.on {
-		for i := range d.saved {
-			if d.saved[i].ID() == d.own.ID() { // the state has it now
-				d.own, d.ownOn = drawings.Drawing{}, false
-				d.seq++
-				break
-			}
-		}
+	// The chart's own copy goes once the caller has read its event: the state has it now, or never will. One
+	// whose points the state has goes before that.
+	if d.ownOn && !c.drawIn.drag.on && (d.ownTold || c.savedAs(d.own)) {
+		d.own, d.ownOn = drawings.Drawing{}, false
+	}
+	// Hit testing waits for the next build, whose scenes are of these drawings.
+	d.ok = false
+	in := &c.drawIn
+	if in.selected != "" && !c.hasDrawing(in.selected) {
+		in.selected = ""
+	}
+	if in.hoverID != "" && !c.hasDrawing(in.hoverID) {
+		c.setDrawHover("", -1)
 	}
 	c.setReach()
 }
@@ -137,15 +143,46 @@ func (d *drawLayer) hasDrawings() bool { return len(d.saved) > 0 || d.overOn || 
 // addDrawings adds the layer for the frame in c.last to gtx.Ops, after the body, recording it again if
 // something it shows changed. A chart without drawings adds nothing.
 func (c *Chart) addDrawings(gtx layout.Context) {
+	if c.prepareDrawings(gtx) {
+		c.draw.call.Add(gtx.Ops)
+	}
+}
+
+// prepareDrawings records the layer again for the frame in c.last if something it shows changed, and is
+// whether there is a layer. addBody calls it before the axes' labels, which the marks' bands are under.
+func (c *Chart) prepareDrawings(gtx layout.Context) bool {
 	d := &c.draw
 	if !d.hasDrawings() {
-		return
+		if d.ok || len(d.shown) > 0 {
+			d.shown, d.scenes, d.handles = d.shown[:0], d.scenes[:0], d.handles[:0]
+			d.ok = false
+		}
+		return false
 	}
-	if k := (layerKey{c.bodyKey, d.ver, d.seq}); !d.ok || k != d.key {
-		c.buildDrawings(gtx)
-		d.key, d.ok = k, true
+	k := layerKey{c.bodyKey, d.ver, d.seq}
+	if d.ok && k == d.key {
+		return true
 	}
-	d.call.Add(gtx.Ops)
+	// The drawing in progress follows a zoom, a pan or a live bar as it follows the pointer.
+	if in := &c.drawIn; in.placing != nil && d.previewOn && k.body != d.key.body {
+		if sp, ok := c.space(&c.last); ok {
+			c.previewAt(sp, in.previewAt, in.previewMods)
+			k.seq = d.seq
+		}
+	}
+	c.buildDrawings(gtx)
+	d.key, d.ok = k, true
+	return true
+}
+
+// savedAs is whether a saved drawing has d's id and points.
+func (c *Chart) savedAs(own drawings.Drawing) bool {
+	for i := range c.draw.saved {
+		if s := &c.draw.saved[i]; s.ID() == own.ID() && samePoints(*s, own) {
+			return true
+		}
+	}
+	return false
 }
 
 // buildDrawings records the layer: each drawing's scene, in the list's order, inside the price pane.
@@ -183,7 +220,7 @@ func (c *Chart) buildDrawings(gtx layout.Context) {
 		look.Selected, look.Hover, look.Preview = id != "" && id == in.selected, id != "" && id == in.hoverID, dr == &d.preview
 		drawings.Build(dr, sp, look, s)
 		d.handles[i] = d.handles[i][:0]
-		if !c.locked(dr) {
+		if dr == &d.preview || !c.locked(dr) { // Lock all leaves the drawing in progress its handles
 			d.handles[i] = drawings.HandlesOf(dr, sp, d.handles[i])
 		}
 		if _, _, ok := drawings.Bounds(s); !ok {

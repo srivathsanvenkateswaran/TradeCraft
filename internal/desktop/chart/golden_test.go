@@ -75,7 +75,6 @@ func goldenChart(gc goldenCase) *Chart {
 	}
 	if gc.Selected {
 		c.Select("a")
-		c.setDrawHover("a", 1)
 	}
 	return c
 }
@@ -258,6 +257,29 @@ func renderChart(t *testing.T, c *Chart, size image.Point, scale float32) *image
 	return goldentest.Render(t, &ops, layoutChart(t, c, &ops, size, scale))
 }
 
+// renderOnHandle draws c as renderChart does, with the pointer on the second handle of the selected drawing
+// "a" instead: its ring, and the crosshair's labels over the drawing's marks on the axes.
+func renderOnHandle(t *testing.T, c *Chart, size image.Point, scale float32) *image.RGBA {
+	t.Helper()
+	var ops op.Ops
+	px := layoutChart(t, c, &ops, size, scale)
+	i := c.shownIndex("a")
+	if i < 0 || len(c.draw.handles[i]) < 2 {
+		t.Fatal("drawing a has no second handle")
+	}
+	h := c.draw.handles[i][1].At
+	c.SetHover(f32.Pt(float32(h.X*c.last.ratio), float32(h.Y*c.last.ratio)))
+	c.setDrawHover("a", 1) // what a move of the pointer there does
+	ops.Reset()
+	c.Layout(layout.Context{
+		Ops:         &ops,
+		Constraints: layout.Exact(px),
+		Metric:      unit.Metric{PxPerDp: scale, PxPerSp: scale},
+		Now:         time.Unix(0, 0),
+	})
+	return goldentest.Render(t, &ops, px)
+}
+
 // renderInPane draws c as renderChart does, with the crosshair in its first indicator pane instead, 60%
 // across it and 40% down.
 func renderInPane(t *testing.T, c *Chart, size image.Point, scale float32) *image.RGBA {
@@ -330,6 +352,8 @@ func TestGolden(t *testing.T) {
 				c.BatchPaths = way.batchPaths
 				img := renderChart
 				switch {
+				case gc.Selected:
+					img = renderOnHandle
 				case gc.Legend:
 					img = renderLegend
 				case gc.Engine != "":

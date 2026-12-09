@@ -122,6 +122,7 @@ func TestTheMenusUndoReachesTheStack(t *testing.T) {
 func TestUndoOfAVanishedDrawingIsDropped(t *testing.T) {
 	ts, writes := drawShell(t)
 	ts.removeDrawing("B")
+	ts.w.Frame()
 	x, y := ts.onDrawing(t, "A")
 	ts.w.Drag(x, y, x+60, y+30, 5)
 	ts.w.Frame()

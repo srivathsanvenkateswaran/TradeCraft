@@ -12,7 +12,7 @@ import (
 
 var (
 	markBlue = theme.Hex("#2962ff")
-	markBand = theme.RGBA(41, 98, 255, 0.25)
+	markBand = theme.ForLinearBlend(theme.RGBA(41, 98, 255, 0.25), Dark.Bg) // testChart's theme
 )
 
 // marksOf is the axis marks of kind k the last frame drew.

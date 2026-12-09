@@ -49,7 +49,6 @@ func (c *Chart) drawOverlay(gtx layout.Context, f *frame) {
 	}
 
 	c.paneCrosshairTag(gtx, f)
-	c.draw.axisMarks = c.draw.axisMarks[:0]
 	ac := clip.Rect(f.priceAxis()).Push(ops)
 	c.drawPriceMarks(gtx, f)
 	c.lastPrice(gtx, f)

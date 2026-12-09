@@ -8,6 +8,7 @@ import (
 	"gioui.org/io/pointer"
 
 	"tradecraft/internal/desktop/drawings"
+	"tradecraft/internal/desktop/theme"
 )
 
 // selectMouse is a mouse on a chart with Trendlines (the real tool) from bar 1940 at price 100 to bar 1980 at
@@ -297,7 +298,7 @@ func TestTheHandleUnderThePointerHasARing(t *testing.T) {
 		t.Fatalf("%d rings", len(rings))
 	}
 	r := rings[0]
-	if got := radius(c, r); math.Abs(got-9) > 0.05 || r.col != withAlpha(handleBlue, 51) {
+	if got := radius(c, r); math.Abs(got-9) > 0.05 || r.col != theme.ForLinearBlend(withAlpha(handleBlue, 51), c.Theme.Bg) {
 		t.Errorf("the ring is %v dp out, in %v", got, r.col)
 	}
 	x1, y1 := m.onLine(1)

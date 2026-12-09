@@ -248,6 +248,7 @@ func (c *Chart) SetSeries(d *Data) {
 	c.reset(c.disp.typ)
 	c.gen++
 	c.newBars()
+	c.resetDrawings()
 }
 
 // ReplaceSeries swaps in a reloaded series without moving the view: the first bar in view is found

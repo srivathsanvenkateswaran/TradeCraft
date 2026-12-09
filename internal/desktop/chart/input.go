@@ -113,6 +113,7 @@ func (c *Chart) handleInput(gtx layout.Context) {
 		// let go. A finger that is down for ever would make two of the next one.
 		c.fingers, c.pair, c.drag = c.fingers[:0], pair{}, axisDrag{}
 		c.dragging, c.pick.pressed = false, false
+		c.drawCancel() // a drawing's drag or a press setting a point
 		if c.enabled { // nor that the pointer left for the dialog. A SetHover since stays.
 			c.hovering = false
 			c.leg.inside, c.leg.press = false, legendTarget{}

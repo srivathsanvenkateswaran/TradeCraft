@@ -126,6 +126,11 @@ func (c *Chart) addBody(gtx layout.Context) {
 	}
 	c.gridCall.Add(gtx.Ops)
 	c.addVisibleProfiles(gtx, &c.last)
+	// The drawing layer is made before the axes' labels, which the bands of its marks are under.
+	c.draw.axisMarks = c.draw.axisMarks[:0]
+	if c.prepareDrawings(gtx) {
+		c.drawMarkBands(gtx, &c.last)
+	}
 	c.restCall.Add(gtx.Ops)
 }
 
