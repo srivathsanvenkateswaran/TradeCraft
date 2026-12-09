@@ -481,3 +481,29 @@ func TestRangeFixtures(t *testing.T) {
 	placedAsTheFixture(t, "v2drr0001")
 	placedAsTheFixture(t, "v2msr0001")
 }
+
+// On an inverted scale the label is still where the price arrow points: under the box for a rise, which
+// goes down the screen, and above it for a fall; the colours stay by price (P: not tried on TradingView).
+func TestARangesLabelOnAnInvertedScale(t *testing.T) {
+	sp := smallSpace()
+	sp.Inverted = true
+	rise := Point{100.0 / 10 * 3600, 100}
+	top := Point{250.0 / 10 * 3600, 220}
+	for _, c := range []struct {
+		name  string
+		a, b  Point
+		under bool
+	}{{"a rise", rise, top, true}, {"a fall", top, rise, false}} {
+		s := sceneOf(drawingOf(t, "pricerange", nil, c.a, c.b), sp, Look{Dark: true})
+		l, box := s.Labels[0], s.Fills[0].P
+		ys := []float64{box[0].Y, box[2].Y}
+		y0, y1 := min(ys[0], ys[1]), max(ys[0], ys[1])
+		if under := l.V == AlignStart && l.At.Y == y1+10; under != c.under || !under && (l.V != AlignEnd || l.At.Y != y0-10) {
+			t.Errorf("%s: the label is at %v, %v; the box from y %v to %v", c.name, l.At, l.V, y0, y1)
+		}
+		m := measureLook(falls(sp, c.a, c.b))
+		if (c.name == "a fall") != (m.LabelFill != browserBlue) {
+			t.Errorf("%s: Measure's label is %v", c.name, m.LabelFill)
+		}
+	}
+}
