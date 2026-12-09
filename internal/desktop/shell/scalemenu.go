@@ -1,0 +1,104 @@
+package shell
+
+import (
+	"image"
+
+	"gioui.org/io/key"
+	"gioui.org/unit"
+
+	"tradecraft/internal/desktop/chart/scale"
+	"tradecraft/internal/desktop/icons"
+	"tradecraft/internal/desktop/kit"
+)
+
+// The price scale's right-click menu (measurements 10 and 30.9): the rows that are built, a line between their
+// groups. "Lock price to bar ratio", "Scale price chart only", "Move scale to left" and the Labels and Lines
+// submenus aren't built and aren't shown. Auto and Invert are ticks that follow the chart; the four modes are a
+// pick-one group with the same check mark; "Plus button" is a tick kept in the window's preferences (Task D63
+// reads it); "More settings…" opens the chart's Settings dialog. Each change is saved as stage 1b's toggles save
+// it (saveScale).
+//
+// Measurements 10 has a line between "Plus button" and "More settings…"; the plan's brief counted two lines,
+// which leaves that one out. The measurement wins.
+
+// scaleMenuWidth is the menu's width without "Lock price to bar ratio"'s value (measurements 10). Section 30.9
+// read 270 with the ratio's value at the right of its row.
+const scaleMenuWidth unit.Dp = 255
+
+// The menu's rows.
+const (
+	menuAuto     = "Auto (fits data to screen)"
+	menuInvert   = "Invert scale"
+	menuRegular  = "Regular"
+	menuPercent  = "Percent"
+	menuIndexed  = "Indexed to 100"
+	menuLog      = "Logarithmic"
+	menuPlus     = "Plus button"
+	menuMoreSets = "More settings…"
+)
+
+// openScaleMenu is a right click on the price axis at at, a place in the chart in px.
+func (s *Shell) openScaleMenu(at image.Point) {
+	c := s.chart
+	mode := c.Mode()
+	alt := func(k string) kit.Shortcut { return kit.Shortcut{Mods: key.ModAlt, Key: k} }
+	items := []kit.MenuItem{
+		{Label: menuAuto, Checked: c.AutoScale()},
+		{Label: menuInvert, Keys: alt("I"), Checked: c.Inverted()},
+		{},
+		{Label: menuRegular, Radio: true, Checked: mode == scale.Normal},
+		{Label: menuPercent, Keys: alt("P"), Radio: true, Checked: mode == scale.Percent},
+		{Label: menuIndexed, Radio: true, Checked: mode == scale.Indexed},
+		{Label: menuLog, Keys: alt("L"), Radio: true, Checked: mode == scale.Log},
+		{},
+		{Label: menuPlus, Checked: s.plusButtonOn()},
+		{},
+		{Label: menuMoreSets, Icon: icons.Settings},
+	}
+	acts := []func(){
+		s.toggleAutoScale,
+		func() { s.run(cmdInvert) },
+		nil,
+		func() { s.setScaleMode(scale.Normal) },
+		func() { s.setScaleMode(scale.Percent) },
+		func() { s.setScaleMode(scale.Indexed) },
+		func() { s.setScaleMode(scale.Log) },
+		nil,
+		s.togglePlusButton,
+		nil,
+		s.openChartSettings,
+	}
+	s.openChartMenuAt(priceScaleMenu, scaleMenuWidth, items, acts, at)
+}
+
+// toggleAutoScale is the menu's Auto: what the axis's A does.
+func (s *Shell) toggleAutoScale() {
+	s.chart.ToggleAutoScale() // out of percent, when that had auto scale off
+	s.saveScale()
+}
+
+// setScaleMode is a pick of one of the four modes: the chart's mode, saved in the pane.
+func (s *Shell) setScaleMode(m scale.Mode) {
+	s.chart.SetMode(m)
+	s.saveScale()
+}
+
+// plusButtonOn is the tick "Plus button": on unless the preferences say false.
+func (s *Shell) plusButtonOn() (on bool) {
+	s.prefs.view(func(p *Prefs) { on = p.Draw.PlusButton == nil || *p.Draw.PlusButton })
+	return on
+}
+
+// togglePlusButton turns the crosshair's plus button on or off, and keeps it.
+func (s *Shell) togglePlusButton() {
+	off := !s.plusButtonOn()
+	s.prefs.change(func(p *Prefs) bool {
+		if off {
+			p.Draw.PlusButton = nil // on, as when it was never set
+		} else {
+			v := false
+			p.Draw.PlusButton = &v
+		}
+		return true
+	})
+}

@@ -54,8 +54,8 @@ type view struct {
 	Type       chart.Type
 	TypeID     string // the pane's type as the state has it, "" for none; Type is candles for an unknown one
 	Log        bool
-	// Scale is the pane's scale when it is one the desktop knows, scalePercent, and "" otherwise. Log
-	// wins over it (mode). Inverted is whether the price scale is upside down.
+	// Scale is the pane's scale when it is one the desktop knows, scalePercent or scaleIndexed, and ""
+	// otherwise. Log wins over it (mode). Inverted is whether the price scale is upside down.
 	Scale      string
 	Inverted   bool
 	Indicators []state.Indicator
@@ -116,8 +116,8 @@ func viewOf(s *state.State) view {
 			v.Type, _ = chart.ParseType(v.TypeID)
 		}
 		v.Log = pane.Log != nil && *pane.Log
-		if pane.Scale != nil && *pane.Scale == scalePercent {
-			v.Scale = scalePercent
+		if pane.Scale != nil && knownScale(*pane.Scale) {
+			v.Scale = *pane.Scale
 		}
 		v.Inverted = pane.Inverted != nil && *pane.Inverted
 		v.Indicators = cloneIndicators(pane.Indicators)

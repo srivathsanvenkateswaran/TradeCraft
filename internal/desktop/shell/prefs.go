@@ -76,6 +76,7 @@ type DrawPrefs struct {
 	HideAll    bool              // "hideAll"
 	HideMode   string            // "drawings", "indicators" or "all": "hideMode"
 	HoldTip    *bool             // the values tooltip on a long press, on when nil: "holdTip"
+	PlusButton *bool             // the crosshair's plus button, on when nil: "plusButton" (Task D61)
 	ToolbarAt  *[2]int           // the selected drawing's toolbar after a drag, dp from the chart's top left: "toolbarAt"
 	Colors     []string          // the user's own colours: "colors"
 	// RemoveLocked is the Remove menu's "Always remove locked drawings": "removeLocked" (Task D25).
@@ -112,6 +113,8 @@ func (d *DrawPrefs) read(v json.RawMessage) bool {
 			return readValue(v, &d.HideMode)
 		case "holdTip":
 			return readValue(v, &d.HoldTip)
+		case "plusButton":
+			return readValue(v, &d.PlusButton)
 		case "toolbarAt":
 			return readValue(v, &d.ToolbarAt)
 		case "colors":
@@ -142,6 +145,7 @@ func (d DrawPrefs) members() []member {
 	add("hideAll", d.HideAll, d.HideAll)
 	add("hideMode", d.HideMode != "", d.HideMode)
 	add("holdTip", d.HoldTip != nil, d.HoldTip)
+	add("plusButton", d.PlusButton != nil, d.PlusButton)
 	add("toolbarAt", d.ToolbarAt != nil, d.ToolbarAt)
 	add("colors", d.Colors != nil, d.Colors)
 	add("removeLocked", d.RemoveLocked, d.RemoveLocked)

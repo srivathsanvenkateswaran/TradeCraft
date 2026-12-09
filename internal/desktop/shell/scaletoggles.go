@@ -17,13 +17,20 @@ import (
 // is no button for percent or for the inverted scale, and nothing of them in the bottom bar.
 //
 // The price pane's mode is saved in the pane: log in "log", today's browser version's key, percent as
-// "scale": "percent", and the inverted scale as "inverted": true. The last two are the desktop's own keys,
+// "scale": "percent", Indexed to 100 as "scale": "indexed", and the inverted scale as "inverted": true. The last two are the desktop's own keys,
 // absent when off; the browser doesn't read them and keeps them, as it keeps every key of a pane (its
 // ChartPane spreads the saved object into its cfg and writes that back). Auto scale isn't saved, and
 // neither is what an indicator pane's own buttons set: the state has no place for a pane's scale.
 
-// scalePercent is the pane's scale for the percent scale.
-const scalePercent = "percent"
+// scalePercent and scaleIndexed are the pane's scale for the percent scale and for Indexed to 100, which the
+// price scale's menu sets (Task D61). Today's browser version reads neither and keeps both.
+const (
+	scalePercent = "percent"
+	scaleIndexed = "indexed"
+)
+
+// knownScale is whether scale is one of those.
+func knownScale(scale string) bool { return scale == scalePercent || scale == scaleIndexed }
 
 // mode is what the price scale measures by the view. Log wins over percent: the two are written together
 // only by a browser tab that turned log on beside a scale it doesn't read.
@@ -33,13 +40,15 @@ func (v *view) mode() scale.Mode {
 		return scale.Log
 	case v.Scale == scalePercent:
 		return scale.Percent
+	case v.Scale == scaleIndexed:
+		return scale.Indexed
 	}
 	return scale.Normal
 }
 
 // saveScale writes the price scale's mode and whether it is inverted as the chart has them now, in one
 // change of the state and only the keys that differ from what it has. A scale the desktop doesn't know
-// stays in the pane while the chart isn't in percent.
+// stays in the pane while the chart isn't in percent or indexed.
 func (s *Shell) saveScale() {
 	mode, inverted := s.chart.Mode(), s.chart.Inverted()
 	newMode, newInverted := mode != s.shown.mode(), inverted != s.shown.Inverted
@@ -55,7 +64,10 @@ func (s *Shell) saveScale() {
 			case mode == scale.Percent:
 				percent := scalePercent
 				p.Scale = &percent
-			case p.Scale != nil && *p.Scale == scalePercent:
+			case mode == scale.Indexed:
+				indexed := scaleIndexed
+				p.Scale = &indexed
+			case p.Scale != nil && knownScale(*p.Scale):
 				p.Scale = nil
 			}
 		}

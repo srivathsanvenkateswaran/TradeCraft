@@ -190,6 +190,8 @@ func (s *Shell) drawEvents(gtx layout.Context) {
 			s.openDrawingMenu(e.ID, e.At) // drawmenu.go
 		case chart.ChartMenu:
 			s.openChartMenu(e) // chartmenu.go
+		case chart.PriceAxisMenu:
+			s.openScaleMenu(e.At) // scalemenu.go
 		}
 	}
 }
