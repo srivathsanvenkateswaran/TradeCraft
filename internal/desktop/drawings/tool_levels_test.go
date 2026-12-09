@@ -272,10 +272,40 @@ func TestChannelPreview(t *testing.T) {
 	}
 }
 
-// Placing a channel at the fixture's points writes the fixture's channel, whose third point is on the
-// first's bar.
+// The third click sets the second line through the pointer's price at the second point's bar (25.4),
+// whichever bar the pointer is on: on a line rising 1 in 3 from (100, 200) to (250, 150), a third click at
+// (100, 230), on the first point's bar, puts the second line 80 dp under the first, through (250, 230). The
+// preview shows it there before the click.
+func TestTheThirdClickIsAPriceAtTheSecondPointsBar(t *testing.T) {
+	sp := smallSpace()
+	for _, third := range []Pt{{100, 230}, {180, 230}, {300, 230}} {
+		p := start(t, "channel")
+		p.Click(sp, Pt{100, 200}, Magnet{}, Mods{})
+		p.Click(sp, Pt{250, 150}, Magnet{}, Mods{})
+		pre, ok := p.Preview(sp, third, Magnet{}, Mods{})
+		if !ok {
+			t.Fatal("no preview")
+		}
+		s := sceneOf(pre, sp, Look{})
+		nearPts(t, "the preview's second line's A", s.Lines[1].A, Pt{100, 280})
+		nearPts(t, "the preview's second line's B", s.Lines[1].B, Pt{250, 230})
+		p.Click(sp, third, Magnet{}, Mods{})
+		d, _ := Decode(finish(t, p, sp, "c"))
+		nearPts(t, "the saved third point", Pt{sp.X(d.Points[2].Time), sp.Y(d.Points[2].Price)}, Pt{100, 280})
+	}
+}
+
+// Placing a channel with its third click on the second point's bar at the second line's price there writes
+// the fixture's channel, whose third point is on the first's bar.
 func TestChannelFixture(t *testing.T) {
-	placedAsTheFixture(t, "v2chn0001")
+	want := byID(t, fixture(t), "v2chn0001")
+	sp := fixtureSpace(t)
+	a, b, c := want.Points[0], want.Points[1], want.Points[2]
+	p := start(t, "channel")
+	for _, pt := range []Point{{*a.Time, *a.Price}, {*b.Time, *b.Price}, {*b.Time, *b.Price + *c.Price - *a.Price}} {
+		p.Click(sp, Pt{sp.X(pt.Time), sp.Y(pt.Price)}, Magnet{}, Mods{})
+	}
+	sameJSON(t, written(t, finish(t, p, sp, *want.ID)), written(t, want))
 }
 
 // The toolbar (25.2) and the dialog (25.4): the width button in its narrow form, and the price offset among
@@ -336,6 +366,11 @@ func TestChannelOffset(t *testing.T) {
 	b := drawingOf(t, "channel", nil, Point{0, 100}, Point{100, 200}, Point{50, 120})
 	if v, _ := KeyValue(&b, "offset"); v != -30.0 {
 		t.Errorf("a browser channel's offset is %v, want -30", v)
+	}
+	// A browser channel whose first two points are on one bar: the third point's price less the first's.
+	one := drawingOf(t, "channel", nil, Point{0, 100}, Point{0, 200}, Point{50, 120})
+	if v, _ := KeyValue(&one, "offset"); v != 20.0 {
+		t.Errorf("a one-bar channel's offset is %v, want 20", v)
 	}
 }
 
@@ -806,18 +841,51 @@ func TestWritingTheLevelKeys(t *testing.T) {
 	}
 }
 
-// The Trend line's check hides the diagonal by giving its colour an alpha of 0 (P), and shows it again.
+// The Trend line's check is the style's trendLine: unticked, the diagonal isn't drawn and `color` stays as
+// it was, so the levels, the marks and the browser's own levels keep their colour; ticked again, the colour
+// is exactly what it was, opacity too. A colour pick leaves the check as it is.
 func TestTheTrendLinesCheck(t *testing.T) {
-	raw := fibOf(t, nil, Point{10 * 3600, 70000}, Point{20 * 3600, 60000}).Raw
-	if !SetKey(&raw, "colorVisible", false) || *raw.Color != "rgba(128, 128, 128, 0)" {
+	sp := fibSpace()
+	d := fibOf(t, nil, Point{10 * 3600, 70000}, Point{20 * 3600, 60000})
+	if !d.Edit(func(raw *state.Drawing) { raw.Color = new("rgba(255, 0, 0, 0.5)") }) {
+		t.Fatal("no decode")
+	}
+	raw := d.Raw
+	if !SetKey(&raw, "colorVisible", false) || *raw.Color != "rgba(255, 0, 0, 0.5)" || raw.Style == nil ||
+		raw.Style.TrendLine == nil || *raw.Style.TrendLine {
 		t.Fatalf("unticked: %s", written(t, raw))
 	}
-	d, _ := Decode(raw)
-	if v, _ := KeyValue(&d, "colorVisible"); v != false {
+	if d.Raw.Style != nil {
+		t.Error("the drawing SetKey was given a copy of changed too")
+	}
+	off, _ := Decode(raw)
+	if v, _ := KeyValue(&off, "colorVisible"); v != false {
 		t.Error("it reads as ticked")
 	}
-	if !SetKey(&raw, "colorVisible", true) || *raw.Color != "#808080" {
+	s := sceneOf(off, sp, Look{})
+	if len(s.Lines) != 11 {
+		t.Errorf("unticked: %d lines, want the 11 levels alone", len(s.Lines))
+	}
+	half := color.NRGBA{0xff, 0, 0, 128}
+	for _, m := range s.Marks {
+		if m.Color != half {
+			t.Errorf("a mark is %v", m.Color)
+		}
+	}
+	picked := raw
+	SetKey(&picked, "style.levels.*.color", hex(t, "#2962ff"))
+	if picked.Style.TrendLine == nil || *picked.Style.TrendLine {
+		t.Error("a colour pick ticked the Trend line")
+	}
+	if !SetKey(&raw, "colorVisible", true) || *raw.Color != "rgba(255, 0, 0, 0.5)" || !*raw.Style.TrendLine {
 		t.Errorf("ticked: %s", written(t, raw))
+	}
+	on, _ := Decode(raw)
+	if s := sceneOf(on, sp, Look{}); len(s.Lines) != 12 || s.Lines[11].Color != half {
+		t.Errorf("ticked: %d lines", len(s.Lines))
+	}
+	if !SetKey(&raw, "colorVisible", false) || SetKey(&raw, "colorVisible", 1.0) {
+		t.Error("a check of the wrong kind was written")
 	}
 	ch := drawingOf(t, "channel", nil, small(100, 200), small(200, 150), small(100, 250))
 	for _, key := range []string{"colorVisible", "style.levels", "style.levels.0.value", "style.levels.*.color"} {
@@ -831,5 +899,106 @@ func TestTheTrendLinesCheck(t *testing.T) {
 	f := fibOf(t, nil, Point{10 * 3600, 70000}, Point{20 * 3600, 60000})
 	if _, ok := KeyValue(&f, "offset"); ok {
 		t.Error("a fib has the channel's offset")
+	}
+}
+
+// A build of a Fib that hasn't changed allocates no more than a Trendline's build (the test's Linear space
+// allocates in X): the labels' lines are kept on the drawing from the build before, and the bands' corners in
+// the scene's memory. A moved point writes the new prices, and a copy built since doesn't change
+// the lines an earlier scene has.
+func TestAFibsLabelsAreWrittenOnce(t *testing.T) {
+	sp := fibSpace()
+	allocs := func(d Drawing) float64 {
+		var s Scene
+		Build(&d, sp, Look{}, &s)
+		return testing.AllocsPerRun(20, func() { s.Reset(); Build(&d, sp, Look{}, &s) })
+	}
+	trend := allocs(drawingOf(t, "trend", nil, Point{10 * 3600, 70000}, Point{20 * 3600, 60000}))
+	d := fibOf(t, nil, Point{10 * 3600, 70000}, Point{20 * 3600, 60000})
+	if fib := allocs(d); fib > trend {
+		t.Errorf("a build of an unchanged Fib makes %v allocations, a Trendline's %v", fib, trend)
+	}
+	var s Scene
+	Build(&d, sp, Look{}, &s)
+	before := s.Labels[4].Lines
+	if before[0] != "0.618 (66,180.00)" {
+		t.Fatalf("0.618 reads %q", before[0])
+	}
+	moved := d
+	moved.SetPoints([]Point{{10 * 3600, 80000}, {20 * 3600, 60000}})
+	var s2 Scene
+	Build(&moved, sp, Look{}, &s2)
+	if got := s2.Labels[4].Lines[0]; got != "0.618 (72,360.00)" {
+		t.Errorf("after the move 0.618 reads %q", got)
+	}
+	if before[0] != "0.618 (66,180.00)" {
+		t.Errorf("the earlier scene's label became %q", before[0])
+	}
+	// Another price step writes the prices again.
+	sp.Min = 1
+	s2.Reset()
+	Build(&moved, sp, Look{}, &s2)
+	if got := s2.Labels[4].Lines[0]; got != "0.618 (72,360)" {
+		t.Errorf("with a step of 1, 0.618 reads %q", got)
+	}
+}
+
+// The scene's room for corners grows without moving the corners it gave out in the same frame, and is
+// reused after Reset.
+func TestScenePointsKeepEarlierCorners(t *testing.T) {
+	var s Scene
+	first := s.points(4)
+	first[0] = Pt{1, 2}
+	for range 100 {
+		s.points(4)[0] = Pt{9, 9}
+	}
+	if first[0] != (Pt{1, 2}) || len(first) != 4 || cap(first) != 4 {
+		t.Errorf("the first corners became %v (cap %d)", first, cap(first))
+	}
+	s.Reset()
+	if allocs := testing.AllocsPerRun(10, func() { s.Reset(); s.points(4) }); allocs != 0 {
+		t.Errorf("points after Reset allocates %v times", allocs)
+	}
+}
+
+// On a channel whose first two points are on one bar, a square handle moves its line by the pointer's
+// height from the line's middle, not by the line's height times the pointer's distance from the bar.
+func TestAOneBarChannelsSquares(t *testing.T) {
+	sp := smallSpace()
+	screen := func(d Drawing) []Pt {
+		var out []Pt
+		for _, p := range d.Points {
+			out = append(out, Pt{sp.X(p.Time), sp.Y(p.Price)})
+		}
+		return out
+	}
+	d := channelOf(t, Pt{100, 200}, Pt{100, 100}, Pt{100, 250}) // the middles at (100, 150) and (100, 200)
+	DragHandle(&d, sp, 4, Pt{103, 152}, Magnet{}, Mods{})
+	for i, want := range []Pt{{100, 202}, {100, 102}, {100, 250}} {
+		nearPts(t, "the first square: a point", screen(d)[i], want)
+	}
+	d = channelOf(t, Pt{100, 200}, Pt{100, 100}, Pt{100, 250})
+	DragHandle(&d, sp, 5, Pt{103, 205}, Magnet{}, Mods{})
+	for i, want := range []Pt{{100, 200}, {100, 100}, {100, 255}} {
+		nearPts(t, "the second square: a point", screen(d)[i], want)
+	}
+}
+
+// A level whose colour doesn't parse takes the default level's colour for its value, or else the Fib's
+// default #808080: not the saved colour, which a colour pick changes.
+func TestABadLevelColourIsGrey(t *testing.T) {
+	st := &state.Style{Levels: []state.FibLevel{
+		{Value: new(0.3), Color: new("nope"), Visible: new(true)},
+		{Value: new(0.5), Color: new("nope"), Visible: new(true)},
+	}}
+	d := fibOf(t, st, Point{10 * 3600, 70000}, Point{20 * 3600, 60000})
+	if !d.Edit(func(raw *state.Drawing) { raw.Color = new("#ff0000") }) {
+		t.Fatal("no decode")
+	}
+	if lv := d.Style().Levels; len(lv) != 2 || lv[0].Color != grey || lv[1].Color != hex(t, "#4caf50") {
+		t.Errorf("the levels are %+v", lv)
+	}
+	if c, _ := KeyValue(&d, "style.levels.0.color"); c != grey {
+		t.Errorf("row 0's colour reads %v", c)
 	}
 }

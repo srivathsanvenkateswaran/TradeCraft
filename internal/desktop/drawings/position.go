@@ -327,7 +327,7 @@ func finiteOr0(v float64) float64 {
 // Qty: 0.027", and "Risk/reward ratio: 1". A position with no trace yet reads "Open PnL: 0" (P).
 func (s Sums) lines(sp Space, lv Levels, a Account) []string {
 	level := func(name string, dist, pct float64, ticks int64, amount float64) string {
-		return name + ": " + sp.PriceText(dist) + " (" + strconv.FormatFloat(pct, 'f', 3, 64) + "%) " + thousands(ticks) +
+		return name + ": " + sp.PriceText(dist) + " (" + strconv.FormatFloat(pct, 'f', 3, 64) + "%) " + groupThousands(strconv.FormatInt(ticks, 10)) +
 			", Amount: " + amountText(amount)
 	}
 	result := "Open PnL: "

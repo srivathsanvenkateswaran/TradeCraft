@@ -48,6 +48,16 @@ func (ch channelLines) lineY(x float64) float64 {
 	return ch.A.Y + (ch.B.Y-ch.A.Y)*(x-ch.A.X)/dx
 }
 
+// squareLineY is the first line's y at x for a square handle's drag: lineY, or the line's middle when its
+// two points are on one bar, where lineY's slope is the line's height a dp and a pointer a little beside the
+// bar would throw the line far away.
+func (ch channelLines) squareLineY(x float64) float64 {
+	if ch.B.X == ch.A.X {
+		return (ch.A.Y + ch.B.Y) / 2
+	}
+	return ch.lineY(x)
+}
+
 // second is the second line's ends.
 func (ch channelLines) second() (Pt, Pt) {
 	return Pt{ch.A.X, ch.A.Y + ch.Off}, Pt{ch.B.X, ch.B.Y + ch.Off}
@@ -57,15 +67,17 @@ func (ch channelLines) second() (Pt, Pt) {
 var channelPattern = [2]float64{5, 6}
 
 // channelBehaviour is the Parallel channel's: three clicks, the first two the first line and the third the
-// second line's place; TradingView's blue, 2 px, with a fill at 0.2 (the fallback's).
+// second line's price at the second point's bar; TradingView's blue, 2 px, with a fill at 0.2 (the fallback's).
 var channelBehaviour = Behaviour{
 	Defaults: fallback,
 	Build:    buildChannel,
 	Handles:  channelHandles,
 	Drag:     channelDrag,
+	// The third click sets the second line through the pointer's price at the second point's bar, whichever
+	// bar the pointer is on (25.4), and saves it as TradingView does, on the first point's bar (30.4).
 	Finish: func(d *Drawing, sp Space) {
 		ch := channelOn(d, sp)
-		setChannel(d, sp, d.Points[0], d.Points[1], ch.Off)
+		setChannel(d, sp, d.Points[0], d.Points[1], sp.Y(d.Points[2].Price)-ch.B.Y)
 	},
 	Toolbar: []Control{
 		{LineColor, "Line tool colors", "color"},
@@ -150,11 +162,11 @@ func channelDrag(d *Drawing, sp Space, h int, to Point, at Pt, _ Mods) {
 	case 3:
 		b = Point{to.Time, sp.Price(toY - off)}
 	case 4:
-		dy := toY - ch.lineY(at.X)
+		dy := toY - ch.squareLineY(at.X)
 		a.Price, b.Price = sp.Price(ch.A.Y+dy), sp.Price(ch.B.Y+dy)
 		off -= dy
 	case 5:
-		off = toY - ch.lineY(at.X)
+		off = toY - ch.squareLineY(at.X)
 	default:
 		return
 	}
@@ -171,8 +183,10 @@ func setChannel(d *Drawing, sp Space, a, b Point, off float64) {
 // The keys of this file's tools that a toolbar control or a dialog row names beside the style keys every tool
 // has, for the selected drawing's toolbar and its dialog (PR 5) to read and write:
 //
-//   - "offset": a Parallel channel's price offset, the second line's price less the first's at the second
-//     point's bar (25.4), a float64.
+//   - "offset": a Parallel channel's price offset (25.4), a float64: the third point's price less the first
+//     line's at the third point's time, which on a linear scale is the second line's price less the first's at
+//     every bar, the second point's too. A channel whose first two points are on one bar has the third point's
+//     price less the first's.
 //   - "style.levels.*.color": a Fib retracement's colour button (30.4). It reads as the colours of the levels
 //     that are on, in their order, a []color.NRGBA for the button's gradient; a color.NRGBA written to it
 //     becomes every level's colour, those that are off too, and the diagonal's (`color`).
@@ -181,8 +195,9 @@ func setChannel(d *Drawing, sp Space, a, b Point, off float64) {
 //     number (a float64, or nil for a saved level without one) and its colour (a color.NRGBA), read from the
 //     saved levels or the default list. The first write of any of them on a Fib without saved levels writes
 //     the default list first (25.4: the levels are written, all 24, when the user changes one).
-//   - "colorVisible": a Fib's Trend line check (a bool). Unticked, the diagonal's colour has an alpha of 0 (P);
-//     ticked, it is opaque again.
+//   - "colorVisible": a Fib's Trend line check (a bool), the dialog's RowCheckColor of the key `color`. It is
+//     saved as `style.trendLine`, absent for ticked; `color` stays as it is, so the levels and marks that take
+//     it, and the browser's own levels, keep their colour.
 //   - "target" and "points.1.price" of a Long or Short position (tool_positions.go): the target and the stop
 //     as the position is drawn, float64s, also for a browser's position without a target or with its stop on
 //     the wrong side. They are written through SetLevelKey, which needs the space for the clamps.
@@ -218,7 +233,7 @@ func KeyValue(d *Drawing, key string) (any, bool) {
 		}
 		return len(fibLevels), true
 	case key == "colorVisible":
-		return d.Style().Line.A != 0, true
+		return trendLineOn(d.Raw.Style), true
 	}
 	if i, part, ok := levelKey(key); ok {
 		var l state.FibLevel
@@ -234,7 +249,7 @@ func KeyValue(d *Drawing, key string) (any, bool) {
 		default:
 			return nil, false
 		}
-		lv, hasValue := readLevel(l, DefaultFibLevels(), d.Style().Line)
+		lv, hasValue := readLevel(l, DefaultFibLevels(), fibGrey)
 		switch part {
 		case "visible":
 			return lv.Visible, true
@@ -309,16 +324,12 @@ func SetKey(raw *state.Drawing, key string, v any) bool {
 		if !ok {
 			return false
 		}
-		d, ok := Decode(*raw)
-		if !ok {
-			return false
+		st := state.Style{}
+		if raw.Style != nil {
+			st = *raw.Style
 		}
-		c := d.Style().Line
-		c.A = 0
-		if on {
-			c.A = 0xff
-		}
-		raw.Color = new(FormatColor(c))
+		st.TrendLine = &on
+		raw.Style = &st
 		return true
 	}
 	i, part, ok := levelKey(key)
@@ -389,17 +400,14 @@ func clonePtr[T any](p *T) *T {
 }
 
 // channelOffset is the price offset of a channel with the points p: the third point's price less the first
-// line's at the third point's time, which on a linear scale is the offset at any bar.
+// line's at the third point's time, which on a linear scale is the offset at any bar; the third point's price
+// less the first's when the third point is on the first's bar or the first two are on one bar.
 func channelOffset(p []Point) float64 {
 	a, b, c := p[0], p[1], p[2]
-	if c.Time == a.Time {
+	if c.Time == a.Time || b.Time == a.Time {
 		return c.Price - a.Price
 	}
-	dt := b.Time - a.Time
-	if dt == 0 {
-		dt = 1
-	}
-	return c.Price - (a.Price + (b.Price-a.Price)*(c.Time-a.Time)/dt)
+	return c.Price - (a.Price + (b.Price-a.Price)*(c.Time-a.Time)/(b.Time-a.Time))
 }
 
 // fibGrey is the Fib retracement's diagonal and its levels 0 and 1 (25.4).
@@ -469,37 +477,76 @@ var fibBehaviour = Behaviour{
 	},
 }
 
-// buildFib adds the levels' lines, in the list's order, then the diagonal; the bands between the levels that
-// are on, taken by value, each in the colour of the one farther from 0 at 0.2; and a label per level whose
-// line is on the pane or within a label's height of it. A level's price is b + (a − b) · value, as in
-// drawings.js, with a the first point and b the second.
+// fibTexts is a Fib's labels' lines as they were last built, kept on the drawing so that a build of a Fib
+// that hasn't moved writes no text: the price step they were written with, and each level that is on's price
+// and line, in the list's order. A build that finds another price or step makes a new one, so the lines a scene
+// has already got stay as they were.
+type fibTexts struct {
+	min    float64
+	prices []float64
+	lines  []string
+}
+
+// fibLines is the labels' lines of the levels that are on, at the prices of their level, from d's fibTexts or
+// written now.
+func fibLines(d *Drawing, sp Space, on []Level, price func(v float64) float64) []string {
+	min := sp.MinMove()
+	if t := d.fib; t != nil && t.min == min && len(t.prices) == len(on) {
+		same := true
+		for i, lv := range on {
+			if t.prices[i] != price(lv.Value) {
+				same = false
+				break
+			}
+		}
+		if same {
+			return t.lines
+		}
+	}
+	t := &fibTexts{min: min, prices: make([]float64, len(on)), lines: make([]string, len(on))}
+	for i, lv := range on {
+		p := price(lv.Value)
+		t.prices[i], t.lines[i] = p, LevelText(lv.Value)+" ("+sp.PriceText(p)+")"
+	}
+	d.fib = t
+	return t.lines
+}
+
+// buildFib adds the levels' lines, in the list's order, then the diagonal unless the Trend line is off; the bands between the levels that
+// are on, taken by value, each in the colour of the one farther from 0 at 0.2, but for those wholly above or
+// below the pane; and a label per level whose line is on the pane or within a label's height of it. A level's
+// price is b + (a − b) · value, as in drawings.js, with a the first point and b the second.
 func buildFib(d *Drawing, sp Space, _ Look, out *Scene) {
 	st := d.Style()
 	a, b := d.Points[0], d.Points[1]
 	pa, pb := Pt{sp.X(a.Time), sp.Y(a.Price)}, Pt{sp.X(b.Time), sp.Y(b.Price)}
 	x0, x1 := min(pa.X, pb.X), max(pa.X, pb.X)
 	h := sp.Size().Y
+	price := func(v float64) float64 { return b.Price + (a.Price-b.Price)*v }
 
 	var buf [32]Level
 	on := buf[:0]
 	for _, lv := range st.Levels {
-		if !lv.Visible {
-			continue
+		if lv.Visible {
+			on = append(on, lv)
 		}
-		on = append(on, lv)
-		price := b.Price + (a.Price-b.Price)*lv.Value
-		y := sp.Y(price)
+	}
+	lines := fibLines(d, sp, on, price)
+	for i, lv := range on {
+		y := sp.Y(price(lv.Value))
 		out.Lines = append(out.Lines, Line{A: Pt{x0, y}, B: Pt{x1, y}, Color: lv.Color, Width: st.Width, Dash: st.Dash, Body: true})
 		if y >= -fibLabelSize && y <= h+fibLabelSize {
 			out.Labels = append(out.Labels, Label{
-				At: Pt{x0 - fibLabelAway, y}, Lines: []string{LevelText(lv.Value) + " (" + sp.PriceText(price) + ")"},
+				At: Pt{x0 - fibLabelAway, y}, Lines: lines[i : i+1 : i+1],
 				H: AlignEnd, V: AlignMiddle, Color: lv.Color, Size: fibLabelSize, Body: true,
 			})
 		}
 	}
 	// The diagonal is linestyle 2, dashed (30.4): 10 on and 12 off at 2 dp, as TradingView dashes it at
-	// every width (30.2).
-	out.Lines = append(out.Lines, Line{A: pa, B: pb, Color: st.Line, Width: st.Width, Dash: Dashed, Body: true})
+	// every width (30.2). The Trend line's check leaves it out.
+	if trendLineOn(d.Raw.Style) {
+		out.Lines = append(out.Lines, Line{A: pa, B: pb, Color: st.Line, Width: st.Width, Dash: Dashed, Body: true})
+	}
 
 	slices.SortStableFunc(on, func(p, q Level) int {
 		switch {
@@ -512,18 +559,26 @@ func buildFib(d *Drawing, sp Space, _ Look, out *Scene) {
 	})
 	for i := 1; i < len(on); i++ {
 		lo, hi := on[i-1], on[i]
+		y0, y1 := sp.Y(price(lo.Value)), sp.Y(price(hi.Value))
+		if max(y0, y1) < 0 || min(y0, y1) > h {
+			continue // wholly above or below the pane
+		}
 		col := hi.Color
 		if abs(lo.Value) > abs(hi.Value) {
 			col = lo.Color
 		}
 		col.A = uint8(float64(col.A)*0.2 + 0.5)
-		y0, y1 := sp.Y(b.Price+(a.Price-b.Price)*lo.Value), sp.Y(b.Price+(a.Price-b.Price)*hi.Value)
-		out.Fills = append(out.Fills, Fill{P: []Pt{{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}}, Color: col, Body: true})
+		corners := out.points(4)
+		corners[0], corners[1], corners[2], corners[3] = Pt{x0, y0}, Pt{x1, y0}, Pt{x1, y1}, Pt{x0, y1}
+		out.Fills = append(out.Fills, Fill{P: corners, Color: col, Body: true})
 	}
 	out.Marks = append(out.Marks,
 		Mark{Price: a.Price, Color: st.Line}, Mark{Price: b.Price, Color: st.Line},
 		Mark{Time: a.Time, OnTime: true, Color: st.Line}, Mark{Time: b.Time, OnTime: true, Color: st.Line})
 }
+
+// trendLineOn is whether a Fib's diagonal is drawn: its style's trendLine, true when it isn't saved.
+func trendLineOn(st *state.Style) bool { return st == nil || st.TrendLine == nil || *st.TrendLine }
 
 func abs(v float64) float64 {
 	if v < 0 {

@@ -76,8 +76,10 @@ type labelText struct {
 // emptied at the start of a build once it holds maxCachedTexts lines, when no recording of the layer uses
 // its operations any more.
 type textCache struct {
-	ops op.Ops
-	m   map[textKey]labelText
+	ops     op.Ops
+	m       map[textKey]labelText
+	used    int // the lines the build since the last trim asked for
+	laidOut int // how many lines the cache has laid out, for tests
 }
 
 // textKey is a line of a label as it is laid out: its text, its size in device pixels a em, its colour.
@@ -90,17 +92,21 @@ type textKey struct {
 // maxCachedTexts is how many lines the cache keeps: the labels of a few hundred ranges.
 const maxCachedTexts = 1024
 
-// trim empties the cache when it is full. buildDrawings calls it before it records the layer.
+// trim empties the cache when it is full: when it holds maxCachedTexts lines, or twice what the last build
+// asked for if that is more, so that a layer with more lines in view than maxCachedTexts, a hundred Fib
+// retracements, isn't laid out again at every build. buildDrawings calls it before it records the layer.
 func (tc *textCache) trim() {
-	if len(tc.m) >= maxCachedTexts {
+	if len(tc.m) >= max(maxCachedTexts, 2*tc.used) {
 		tc.ops.Reset()
 		clear(tc.m)
 	}
+	tc.used = 0
 }
 
 // get is the line s laid out at size in col, from the cache or laid out now.
 func (tc *textCache) get(c *Chart, gtx layout.Context, s string, size unit.Sp, col color.NRGBA) labelText {
 	k := textKey{s, gtx.Sp(size), col}
+	tc.used++
 	if t, ok := tc.m[k]; ok {
 		return t
 	}
@@ -111,6 +117,7 @@ func (tc *textCache) get(c *Chart, gtx layout.Context, s string, size unit.Sp, c
 	dims := c.label(gtx, &tc.ops, s, size, col, font.Normal)
 	t := labelText{call: m.Stop(), dims: dims, middle: c.metrics(gtx, s, font.Normal).middle}
 	tc.m[k] = t
+	tc.laidOut++
 	return t
 }
 

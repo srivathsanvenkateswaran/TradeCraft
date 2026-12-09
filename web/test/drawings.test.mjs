@@ -344,3 +344,16 @@ test("a position's target zone can be clicked however far its target is", () => 
   // Without a target, the zone of rr's target.
   assert.equal(layer([long({ rr: 10 })]).hitTest(200, 190)?.id, "l");
 });
+
+test("a Fib whose trend line the app hid still draws its levels in its colour", () => {
+  const d = {
+    id: "f", type: "fib", color: "rgba(255, 0, 0, 0.5)",
+    points: [{ time: 100, price: 200 }, { time: 300, price: 100 }],
+    style: { trendLine: false, levels: [{ value: 0.5, color: "#4caf50", visible: true }] },
+  };
+  const { ctx, calls, texts } = context();
+  layer([d]).drawOne(ctx, size, d, false);
+  assert.equal(texts.filter((t) => / \(/.test(t)).length, 8, texts.join(" | "));
+  assert.ok(calls.stroke >= 9, `${calls.stroke} strokes`);
+  assert.equal(ctx.strokeStyle, "rgba(255, 0, 0, 0.5)");
+});

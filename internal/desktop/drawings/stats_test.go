@@ -1,7 +1,9 @@
 package drawings
 
 import (
+	"image/color"
 	"math"
+	"strings"
 	"testing"
 
 	"tradecraft/internal/series"
@@ -81,6 +83,13 @@ func TestTimeLine(t *testing.T) {
 		{-30, -30 * d, "-30 bars, -30d"},
 		{11, 5.5 * h, "11 bars, 5h 30m"},
 		{3, 45 * 60, "3 bars, 45m"},
+		// Seconds charts (P): no range under an hour was measured.
+		{20, 20, "20 bars, 20s"},
+		{30, 30, "30 bars, 30s"},
+		{90, 90, "90 bars, 1m 30s"},
+		{10, 300, "10 bars, 5m"},
+		{-15, -45, "-15 bars, -45s"},
+		{181, 3*h + 90, "181 bars, 3h 1m 30s"},
 		{0, 0, "0 bars, "},
 	} {
 		if got := (Stats{Bars: c.bars, Seconds: c.secs}).TimeLine(); got != c.want {
@@ -184,11 +193,78 @@ func TestARangeFromAPriceOfZero(t *testing.T) {
 	}
 }
 
-// The thousands separators of the price steps.
-func TestThousands(t *testing.T) {
-	for in, want := range map[int64]string{0: "0", 7: "7", 999: "999", 1000: "1,000", 1238416: "1,238,416", 1e12: "1,000,000,000,000"} {
-		if got := thousands(in); got != want {
-			t.Errorf("thousands(%d) = %q", in, got)
+// A change of more price steps than an int64 holds is written whole: 10^12 at a step of 10^-8.
+func TestHugePriceSteps(t *testing.T) {
+	sp := smallSpace()
+	sp.Min = 1e-8
+	s := StatsOf(sp, Point{0, 0}, Point{3600, 1e12})
+	if s.Ticks != 1e20 {
+		t.Errorf("%v steps", s.Ticks)
+	}
+	got := s.PriceLine(sp)
+	if want := " 100,000,000,000,000,000,000"; !strings.HasSuffix(got, want) {
+		t.Errorf("the price line is %q, want it to end in %q", got, want)
+	}
+	if down := (Stats{Change: -1e12, Ticks: -1e20}).PriceLine(sp); !strings.HasSuffix(down, " −100,000,000,000,000,000,000") {
+		t.Errorf("downward: %q", down)
+	}
+}
+
+// A change smaller than a price step has no sign, and is a rise: each part of the price line takes its sign
+// from its own rounded number, and a Measure of it is blue with its label above.
+func TestAChangeUnderAStep(t *testing.T) {
+	sp := smallSpace()
+	for _, c := range []struct {
+		s    Stats
+		want string
+	}{
+		{Stats{Change: -0.001, Percent: -0.001, Ticks: 0}, "0.00 (0.00%) 0"},
+		{Stats{Change: -0.01, Percent: -0.001, Ticks: -1}, "−0.01 (0.00%) −1"},
+		{Stats{Change: -0.004, Percent: -0.5, Ticks: 0}, "0.00 (−0.50%) 0"},
+	} {
+		if got := c.s.PriceLine(sp); got != c.want {
+			t.Errorf("%+v: %q, want %q", c.s, got, c.want)
 		}
+	}
+	a, b := Point{100 / 10 * 3600, 100}, Point{250 / 10 * 3600, 99.999}
+	if got := StatsOf(sp, a, b).PriceLine(sp); got != "0.00 (0.00%) 0" {
+		t.Errorf("100 to 99.999: %q", got)
+	}
+	d := Drawing{Info: infoOf(t, "tool:measure"), Points: []Point{a, b}}
+	s := sceneOf(d, sp, Look{})
+	if s.Fills[0].Color != (color.NRGBA{41, 98, 255, 51}) || s.Labels[0].V != AlignEnd {
+		t.Errorf("100 to 99.999 measures %v with its label %v", s.Fills[0].Color, s.Labels[0].V)
+	}
+}
+
+func infoOf(t *testing.T, id string) *Info {
+	t.Helper()
+	info, ok := InfoOf(id)
+	if !ok {
+		t.Fatalf("no %s", id)
+	}
+	return info
+}
+
+// countingSpace is a Space that counts the bars read.
+type countingSpace struct {
+	Linear
+	reads *int
+}
+
+func (c countingSpace) Bar(i int) (series.Candle, bool) { *c.reads++; return c.Linear.Bar(i) }
+
+// A Price range reads no bars when it is built: it shows no volume. A Date range reads those it spans.
+func TestAPriceRangeSumsNoVolume(t *testing.T) {
+	reads := 0
+	sp := countingSpace{daySpace(days(60, func(int) float64 { return 1 })), &reads}
+	a, b := Point{5 * 86400, 60000}, Point{38 * 86400, 61000}
+	sceneOf(drawingOf(t, "pricerange", nil, a, b), sp, Look{})
+	if reads != 0 {
+		t.Errorf("a Price range read %d bars", reads)
+	}
+	sceneOf(drawingOf(t, "daterange", nil, a, b), sp, Look{})
+	if reads != 34 {
+		t.Errorf("a Date range read %d bars, want the 34 it spans", reads)
 	}
 }

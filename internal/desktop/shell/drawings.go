@@ -25,6 +25,7 @@ type drawState struct {
 	forSym, as string
 	toolActs   map[string]toolAction // the buttons' own actions where a test sets them; else toolAction's
 	zooms      []chart.ViewState     // the views before each zoom, for Zoom out (zoom.go)
+	zoomScale  zoomScale             // the scale they were made in
 	// instant is the tool of the instant key pressed in this frame, "" for none. The keys are read before
 	// the chart has this frame's pointer events, and the line is placed after the chart's Layout
 	// (placeInstant), so that a press in the same frame keeps it from being placed.
@@ -147,6 +148,7 @@ func (s *Shell) editSteps(steps ...step) []drawings.Change {
 // drawEvents applies the chart's DrawingEvents: each is one edit. It runs once a frame, after the chart's
 // Layout.
 func (s *Shell) drawEvents(gtx layout.Context) {
+	s.checkZoomScale()
 	evs := s.chart.DrawingEvents()
 	if s.barsSymbol() != s.shown.Symbol {
 		// Made on another symbol's bars, during a switch: written to neither, and the chart's own copy of
@@ -300,12 +302,14 @@ func (s *Shell) toolAction(id string) (toolAction, bool) {
 
 // dropDrawingInProgress drops the drawing in progress, and a drag, before the chart shows another symbol,
 // interval or type; the tool stays armed (overview, decision 18). Another symbol or interval forgets the
-// zooms too.
+// zooms too, and so does a switch to or from a type whose bars aren't the symbol's own.
 func (s *Shell) dropDrawingInProgress(v, old view) {
 	if v.Symbol != old.Symbol || v.TF != old.TF || v.Type != old.Type {
 		s.chart.DropDrawing()
 	}
-	if v.Symbol != old.Symbol || v.TF != old.TF {
+	// The zooms' bars are another symbol's or interval's, or other bars of a type that doesn't show the
+	// symbol's own.
+	if v.Symbol != old.Symbol || v.TF != old.TF || v.Type != old.Type && (!v.Type.TimeBased() || !old.Type.TimeBased()) {
 		s.forgetZooms()
 	}
 }

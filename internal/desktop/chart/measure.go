@@ -24,10 +24,14 @@ type transient struct {
 	a, b drawings.Point
 }
 
-// Measuring is whether a measure is armed, growing or shown.
-func (c *Chart) Measuring() bool {
-	in := &c.drawIn
-	return in.tool == measureTool || in.trans.tool == measureTool && in.trans.set > 0
+// Measuring is whether Measure is armed, its box growing or still to start: the ruler button's Active state.
+// After the second press it is false, the box fixed and the Cross cursor active again (24.6).
+func (c *Chart) Measuring() bool { return c.drawIn.tool == measureTool }
+
+// MeasureShown is whether a measure's box is on the chart, growing or fixed.
+func (c *Chart) MeasureShown() bool {
+	tr := &c.drawIn.trans
+	return tr.tool == measureTool && tr.set > 0
 }
 
 // transientPress is the part of a press at pos that the transient tools take, which drawPress asks first.
