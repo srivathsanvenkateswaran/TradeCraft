@@ -293,11 +293,14 @@ type Sums struct {
 // by zero is 0.
 //
 // The result counts only the bars from the left edge's bar to the right edge's, and the last bar st has
-// (Look.LastIndex) when the right edge is past it. The trace runs from the left edge's bar to the first later
-// bar among them whose high or low reached the target or the stop, and the position is closed there at that
-// level's distance; a bar that reached both closes at the stop (P). Without one it is open, and the result is
-// the close of the trace's last bar less the entry, the other way round for a short. A position whose left
-// edge is past the last bar has no trace and a result of 0.
+// (Look.LastIndex) when the right edge is past it. The trace starts on the first of them whose low and high
+// hold the entry, where the price reached it (25.6: "from the bar where price first left the entry"; (P)
+// for the bars before it, which count for nothing), and runs to the first later bar whose high (low, for a
+// short) reached the target or whose low (high) reached the stop: the position is closed there at that
+// level's distance, and a bar that reached both closes at the stop (P). Without one it is open, and the
+// result is the close of the trace's last bar less the entry, the other way round for a short. A position
+// whose left edge is past the last bar, or whose entry the price never reached, has no trace (To < From)
+// and a result of 0.
 func SumsOf(sp Space, lv Levels, a Account, st Look) Sums {
 	s := Sums{TargetDistance: math.Abs(lv.Target - lv.Entry), StopDistance: math.Abs(lv.Entry - lv.Stop)}
 	if e := math.Abs(lv.Entry); e > 0 {
@@ -323,9 +326,19 @@ func SumsOf(sp Space, lv Levels, a Account, st Look) Sums {
 		s.Gain = true
 		return s
 	}
-	s.From = int(l)
 	end := min(int(r), st.LastIndex)
-	for i := max(s.From+1, 0); i <= end; i++ {
+	from := -1
+	for i := max(int(l), 0); i <= end && from < 0; i++ {
+		if b, ok := sp.Bar(i); ok && b.Low <= lv.Entry && lv.Entry <= b.High {
+			from = i
+		}
+	}
+	if from < 0 { // the price never reached the entry inside the box
+		s.Gain = true
+		return s
+	}
+	s.From = from
+	for i := s.From + 1; i <= end; i++ {
 		b, ok := sp.Bar(i)
 		if !ok {
 			continue

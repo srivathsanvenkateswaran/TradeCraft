@@ -494,3 +494,35 @@ func TestPositionsStayAboveZero(t *testing.T) {
 		t.Errorf("a short's target set below 0 is at %v", *d.Raw.Target)
 	}
 }
+
+// The trace starts on the bar where the price first reached the entry (25.6: "from the bar where price first
+// left the entry", (P) for a box whose first bars don't reach it): bars before it count for nothing, not even
+// one that went past the stop. A box the price never reached has no trace and reads "Open PnL: 0".
+func TestTheTraceStartsWherePriceReachedTheEntry(t *testing.T) {
+	below := candle(60000, 64000, 50000, 60000) // past the stop, but under the entry
+	sp, look := pnlSpace(60000, map[int]series.Candle{
+		250: below, 255: below,
+		260: candle(64000, 65500, 63000, 65400),
+		261: candle(65400, 65500, 65300, 65300),
+		279: candle(65300, 66000, 65200, 66000),
+	})
+	for i := 262; i < 279; i++ {
+		sp.Bars[i].Open, sp.Bars[i].High, sp.Bars[i].Low, sp.Bars[i].Close = 65300, 65400, 65200, 65300
+	}
+	d := widgetLong(t, "long", 65260, 250, 279)
+	lv, acc := LevelsOf(&d), AccountOf(&d)
+	if s := SumsOf(sp, lv, acc, look); s.From != 260 || s.To != 279 || s.Closed || !nearly(s.PnL, 740) {
+		t.Errorf("reached at bar 260: %+v", s)
+	}
+	sp, look = pnlSpace(60000, nil)
+	s := SumsOf(sp, lv, acc, look)
+	if s.To >= s.From || s.PnL != 0 || s.Closed {
+		t.Errorf("never reached: %+v", s)
+	}
+	if got := s.lines(sp, lv, acc)[2]; got != "Open PnL: 0, Qty: 0.027" {
+		t.Errorf("never reached reads %q", got)
+	}
+	if sc := sceneOf(d, sp, look); len(sc.Fills) != 2 || len(sc.Lines) != 3 {
+		t.Errorf("never reached: %d fills and %d lines", len(sc.Fills), len(sc.Lines))
+	}
+}
