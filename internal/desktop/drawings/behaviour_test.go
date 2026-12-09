@@ -2,24 +2,24 @@ package drawings
 
 import "testing"
 
-// unbuilt is a tool of the catalogue that no file has registered, for tests that register one. The tool
-// files of later pull requests register theirs, so it picks whichever is still free.
-func unbuilt(t *testing.T) string {
+// override gives id the behaviour b for the rest of the test.
+func override(t *testing.T, id string, b Behaviour) {
 	t.Helper()
-	for _, info := range Catalogue {
-		if !Built(info.ID) {
-			return info.ID
-		}
-	}
-	t.Skip("every tool is built")
-	return ""
+	t.Cleanup(Override(id, b))
 }
 
-// register registers b for id for the rest of the test.
-func register(t *testing.T, id string, b Behaviour) {
+// free takes id's behaviour away for the rest of the test, for tests of Register.
+func free(t *testing.T, id string) {
 	t.Helper()
-	Register(id, b)
-	t.Cleanup(func() { delete(behaviours, id) })
+	old, had := behaviours[id]
+	delete(behaviours, id)
+	t.Cleanup(func() {
+		if had {
+			behaviours[id] = old
+		} else {
+			delete(behaviours, id)
+		}
+	})
 }
 
 func panics(fn func()) (did bool) {
@@ -29,10 +29,10 @@ func panics(fn func()) (did bool) {
 }
 
 func TestRegisterTwicePanics(t *testing.T) {
-	id := unbuilt(t)
-	register(t, id, Behaviour{})
-	if !panics(func() { Register(id, Behaviour{}) }) {
-		t.Errorf("a second Register(%q) didn't panic", id)
+	free(t, "trend")
+	Register("trend", Behaviour{})
+	if !panics(func() { Register("trend", Behaviour{}) }) {
+		t.Error("a second Register(trend) didn't panic")
 	}
 }
 
@@ -43,21 +43,47 @@ func TestRegisterAnUnknownToolPanics(t *testing.T) {
 			delete(behaviours, id)
 		}
 	}
+	if !panics(func() { Override("pitchfork", Behaviour{}) }) {
+		t.Error("Override(pitchfork) didn't panic")
+		delete(behaviours, "pitchfork")
+	}
 }
 
 func TestBuiltFollowsRegister(t *testing.T) {
-	id := unbuilt(t)
-	if behaviourOf(id) != nil {
-		t.Fatalf("%s has a behaviour before it is registered", id)
+	free(t, "trend")
+	if Built("trend") || behaviourOf("trend") != nil {
+		t.Fatal("trend has a behaviour before it is registered")
 	}
-	register(t, id, Behaviour{Defaults: func() Style { return Style{Width: 3} }})
-	if !Built(id) {
-		t.Errorf("Built(%q) is false after Register", id)
+	Register("trend", Behaviour{Defaults: func() Style { return Style{Width: 3} }})
+	if !Built("trend") {
+		t.Error("Built(trend) is false after Register")
 	}
-	if b := behaviourOf(id); b == nil || b.Defaults().Width != 3 {
-		t.Errorf("behaviourOf(%q) isn't what was registered", id)
+	if b := behaviourOf("trend"); b == nil || b.Defaults().Width != 3 {
+		t.Error("behaviourOf(trend) isn't what was registered")
 	}
 	if Built("pitchfork") {
 		t.Error("Built(pitchfork)")
+	}
+}
+
+func TestOverrideRestores(t *testing.T) {
+	width := func() float64 { return behaviourOf("trend").Defaults().Width }
+	free(t, "trend")
+	restore := Override("trend", Behaviour{Defaults: func() Style { return Style{Width: 1} }})
+	if !Built("trend") || width() != 1 {
+		t.Fatal("Override of a tool without a behaviour")
+	}
+	// Over one that has a behaviour, and back.
+	again := Override("trend", Behaviour{Defaults: func() Style { return Style{Width: 4} }})
+	if width() != 4 {
+		t.Error("Override of a built tool")
+	}
+	again()
+	if width() != 1 {
+		t.Error("restore didn't put back the behaviour it had")
+	}
+	restore()
+	if Built("trend") {
+		t.Error("restore didn't take away a behaviour it hadn't")
 	}
 }

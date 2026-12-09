@@ -37,6 +37,25 @@ func Register(id string, b Behaviour) {
 	behaviours[id] = &b
 }
 
+// Override gives the tool id the Behaviour b, whether or not it has one, until restore is called, which puts
+// back what it had. It is for tests, here and in the packages that draw, that need a tool to behave in a
+// known way: `t.Cleanup(drawings.Override("trend", b))`. It panics on an id the catalogue doesn't have. Like
+// Register, it isn't safe while other goroutines read the registry.
+func Override(id string, b Behaviour) (restore func()) {
+	if _, ok := InfoOf(id); !ok {
+		panic(fmt.Sprintf("drawings: Override of %q, which the catalogue doesn't have", id))
+	}
+	old, had := behaviours[id]
+	behaviours[id] = &b
+	return func() {
+		if had {
+			behaviours[id] = old
+		} else {
+			delete(behaviours, id)
+		}
+	}
+}
+
 // Built is whether a tool has its Behaviour: whether it can be armed and its drawings drawn.
 func Built(id string) bool { return behaviourOf(id) != nil }
 

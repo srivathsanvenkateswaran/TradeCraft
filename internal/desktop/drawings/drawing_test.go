@@ -190,48 +190,39 @@ func TestStyleDefaults(t *testing.T) {
 }
 
 func TestStyleTakesTheToolsDefaults(t *testing.T) {
-	id := unbuilt(t)
 	defaults := Style{
 		Line: color.NRGBA{1, 2, 3, 255}, Width: 1, Dash: Dotted, Fill: color.NRGBA{4, 5, 6, 38},
 		Text: color.NRGBA{7, 8, 9, 255}, FontSize: 12,
 		Levels: []Level{{Value: 0.5, Color: color.NRGBA{10, 11, 12, 255}, Visible: true}},
 		Stop:   color.NRGBA{13, 14, 15, 51}, Target: color.NRGBA{16, 17, 18, 51},
 	}
-	register(t, id, Behaviour{Defaults: func() Style { return defaults }})
-	info, _ := InfoOf(id)
-	points := `[{"time": 1, "price": 2}, {"time": 3, "price": 4}, {"time": 5, "price": 6}]`
-	if !info.Saved {
-		t.Skip(id, " isn't a saved tool")
-	}
-	d, ok := Decode(parse(t, `[{"type": "`+id+`", "points": `+points+`}]`)[0])
-	if !ok {
-		t.Fatalf("%s doesn't decode", id)
-	}
-	s := d.Style()
-	want := defaults
-	switch id {
-	case "fib", "long", "short":
-	default:
-		want.Line = color.NRGBA{41, 98, 255, 255} // the browser's blue (decision 4)
-	}
-	want.Fill = want.Line
-	want.Fill.A = 38
-	want.BrowserText = id == "text"
-	if s.Line != want.Line || s.Width != want.Width || s.Dash != want.Dash || s.Fill != want.Fill || s.Text != want.Text ||
-		s.FontSize != want.FontSize || len(s.Levels) != 1 || s.Levels[0] != want.Levels[0] || s.Stop != want.Stop ||
-		s.Target != want.Target || s.BrowserText != want.BrowserText {
-		t.Errorf("%s:\n got %+v\nwant %+v", id, s, want)
+	for _, id := range []string{"trend", "fib", "text"} {
+		override(t, id, Behaviour{Defaults: func() Style { return defaults }})
+		points := `[{"time": 1, "price": 2}, {"time": 3, "price": 4}]`
+		d, ok := Decode(parse(t, `[{"type": "`+id+`", "points": `+points+`}]`)[0])
+		if !ok {
+			t.Fatalf("%s doesn't decode", id)
+		}
+		s := d.Style()
+		want := defaults
+		if id != "fib" {
+			want.Line = color.NRGBA{41, 98, 255, 255} // the browser's blue (decision 4)
+		}
+		want.Fill = want.Line
+		want.Fill.A = 38
+		want.BrowserText = id == "text"
+		if s.Line != want.Line || s.Width != want.Width || s.Dash != want.Dash || s.Fill != want.Fill || s.Text != want.Text ||
+			s.FontSize != want.FontSize || len(s.Levels) != 1 || s.Levels[0] != want.Levels[0] || s.Stop != want.Stop ||
+			s.Target != want.Target || s.BrowserText != want.BrowserText {
+			t.Errorf("%s:\n got %+v\nwant %+v", id, s, want)
+		}
 	}
 }
 
 func TestAnOpaqueDefaultFillStays(t *testing.T) {
-	id := unbuilt(t)
-	info, _ := InfoOf(id)
-	if !info.Saved {
-		t.Skip(id, " isn't a saved tool")
-	}
+	id := "note"
 	label := color.NRGBA{0x22, 0x22, 0x22, 255} // a Note's label
-	register(t, id, Behaviour{Defaults: func() Style { return Style{Line: color.NRGBA{1, 2, 3, 255}, Width: 1, Fill: label} }})
+	override(t, id, Behaviour{Defaults: func() Style { return Style{Line: color.NRGBA{1, 2, 3, 255}, Width: 1, Fill: label} }})
 	d, _ := Decode(parse(t, `[{"type": "`+id+`", "points": [{"time": 1, "price": 2}, {"time": 3, "price": 4}, {"time": 5, "price": 6}]}]`)[0])
 	if s := d.Style(); s.Fill != label {
 		t.Errorf("fill %v, want %v", s.Fill, label)
@@ -263,12 +254,9 @@ func TestStyleReadsV2(t *testing.T) {
 }
 
 func TestALevelWithoutAColour(t *testing.T) {
-	id := unbuilt(t)
-	if info, _ := InfoOf(id); !info.Saved {
-		t.Skip(id, " isn't a saved tool")
-	}
+	id := "fib"
 	teal := color.NRGBA{0x08, 0x99, 0x81, 255}
-	register(t, id, Behaviour{Defaults: func() Style {
+	override(t, id, Behaviour{Defaults: func() Style {
 		return Style{Line: color.NRGBA{0x80, 0x80, 0x80, 255}, Width: 2, Levels: []Level{{0.618, teal, true}}}
 	}})
 	ds := parse(t, `[{"type": "`+id+`", "color": "#ff0000",

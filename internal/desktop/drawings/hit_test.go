@@ -121,12 +121,12 @@ func TestBounds(t *testing.T) {
 	}
 }
 
-// zeroes registers, for the rest of the test, a tool that builds the shapes of two points on one spot: a
+// zeroes makes trend, for the rest of the test, a tool that builds the shapes of two points on one spot: a
 // segment and a box of no size, a dot, a label at the point, a line along the pane's edge, a fill of zero width,
 // and a ray from the point.
 func zeroes(t *testing.T) string {
-	id := unbuilt(t)
-	register(t, id, Behaviour{Build: func(d *Drawing, sp Space, st Look, out *Scene) {
+	id := "trend"
+	override(t, id, Behaviour{Build: func(d *Drawing, sp Space, st Look, out *Scene) {
 		a, b := Pt{sp.X(d.Points[0].Time), sp.Y(d.Points[0].Price)}, Pt{sp.X(d.Points[1].Time), sp.Y(d.Points[1].Price)}
 		if p, q, ok := ClipSegment(a, b, sp.Size()); ok {
 			out.Lines = append(out.Lines, Line{A: p, B: q, Width: 0, Body: true})
@@ -214,13 +214,13 @@ func noNaN(t *testing.T, s *Scene) {
 	}
 }
 
-// odd registers, for the rest of the test, a tool whose Build puts in what a tool mustn't: a line far
+// odd makes trend, for the rest of the test, a tool whose Build puts in what a tool mustn't: a line far
 // out of the pane, a fill half out of it, and a NaN in each kind of thing, as a log scale gives for a price
 // at or below zero.
 func odd(t *testing.T) string {
-	id := unbuilt(t)
+	id := "trend"
 	nan := math.NaN()
-	register(t, id, Behaviour{Build: func(d *Drawing, sp Space, st Look, out *Scene) {
+	override(t, id, Behaviour{Build: func(d *Drawing, sp Space, st Look, out *Scene) {
 		out.Lines = append(out.Lines,
 			Line{A: Pt{-1e7, 300}, B: Pt{1e7, 300}, Width: 2, Body: true},
 			Line{A: Pt{nan, 300}, B: Pt{10, 300}, Width: 2},
@@ -261,16 +261,15 @@ func TestBuildDrawsOnlyWhatIsBuilt(t *testing.T) {
 	sp := Linear{Bars: hours(50), StepS: 3600, Spacing: 6, Right: 700, Top: 70000, PerDp: 20, W: 800, H: 600, Min: 0.01}
 	var out Scene
 	// A tool that isn't registered, and a drawing that didn't decode.
-	id := unbuilt(t)
-	info, _ := InfoOf(id)
+	free(t, "trend")
+	info, _ := InfoOf("trend")
 	Build(&Drawing{Info: info, Points: []Point{{0, 1}, {0, 1}, {0, 1}}}, sp, Look{}, &out)
 	Build(&Drawing{}, sp, Look{}, &out)
 	if hs := HandlesOf(&Drawing{Info: info, Points: []Point{{0, 1}}}, sp, nil); len(hs) != 0 {
 		t.Errorf("handles of a tool that isn't built: %v", hs)
 	}
 	// A hidden drawing.
-	id = zeroes(t)
-	info, _ = InfoOf(id)
+	info, _ = InfoOf(zeroes(t))
 	d := Drawing{Info: info, Points: []Point{{0, 1}, {0, 1}, {0, 1}}}
 	d.Raw.Hidden = new(true)
 	Build(&d, sp, Look{}, &out)
