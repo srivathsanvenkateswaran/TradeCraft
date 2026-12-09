@@ -56,6 +56,7 @@ type slot struct {
 	studies  studies
 	draw     drawState
 	older    olderBars
+	resolved resolvedSymbol // stage 1c's: the symbol this chart asked for and what the data resolved it to
 	compare  compareState // PR 8 fills it
 	replay   replayState  // PR 7 fills it
 }
@@ -72,6 +73,10 @@ type slotView struct {
 	Compares             []string
 	CompareOpts          map[string]state.CompareOpt
 	Heights              []float64
+	Look                 state.Look      // settings.look with the pane's look over it (H4)
+	SyncGroup            string          // the chart's sync tag, "" for none (H5)
+	ChartDrawings        []state.Drawing // this chart's own drawings, sync off (H1)
+	LayoutDrawings       []state.Drawing // the layout's drawings of this symbol (H1)
 }
 func (s *Shell) cur() *slot                    // the active slot
 func (s *Shell) slotAt(p image.Point) (*slot, bool) // the slot whose rectangle has p
@@ -105,19 +110,18 @@ func (s *Shell) addBinding(b binding)
 
 // ChartsPrefs is what stage 3 remembers per surface: "charts".
 type ChartsPrefs struct {
-	ReplaySpeed float64 // steps a second: "replaySpeed"
-	ReplayStep  string  // the update interval, "" for whole bars: "replayStep"
+	ReplaySpeed float64 // steps a second: "replaySpeed" (the update interval is saved with the layout, H2)
 	LoadSort    string  // the Load layout dialog's sort: "loadSort"
-	// TabSync is what follows across the desktop's tabs and windows (PR 11): "tabSync".
-	TabSync struct{ Symbol, Interval, DateRange, Crosshair bool }
 	Extra       map[string]json.RawMessage
 }
 ```
 
-`Shell.Chart()`, `ChartRect()` and `Settled()` keep their meaning for the active chart, for the desktop's measuring hooks.
+`Shell.Chart()`, `ChartRect()` and `Settled()` keep their meaning for the active chart, for the desktop's measuring hooks. `shown`, `synced` and `syncs` stay the window's (its view as of the last sync), and so do `ranges` (the bottom bar's tabs and their history probe) and stage 2's floating toolbar. On `main` the shell has `defaultUIDs`; stage 1c removes it, so the slot doesn't carry it.
 
-- [ ] **Step 1: Write the failing tests:** `TestOneSlotByDefault`; `TestCurIsTheActiveSlot`; `TestAResultIsMatchedBySlotID` (a load result carrying a slot id that isn't there is dropped); `TestHeaderItemsInTheirGroups` (three test items: their x order and the separators around each group as section 2 has them); `TestANarrowHeaderDropsLabelsFirst` (2.2's rule for an item with a label); `TestAnAddedBindingFires`; `TestAnAddedBindingNotInAField`; `TestChartsPrefsRoundTrip`.
-- [ ] **Step 2: Run** `go test ./internal/desktop/shell/ -run 'OneSlot|CurIs|MatchedBySlot|HeaderItems|NarrowHeader|AddedBinding|ChartsPrefs'`. Expected: FAIL.
+Stage 2's `undoEntry` (`shell/undo.go`) gains `Slot uint64`: a view entry (Zoom in, D43; the price scale, D67) belongs to one chart, not to a symbol, and with two charts of one symbol only the slot says which. Undo of a view entry whose slot is gone drops it and tries the next, as stage 2 drops a drawing entry whose drawing is gone (decision 20).
+
+- [ ] **Step 1: Write the failing tests:** `TestOneSlotByDefault`; `TestCurIsTheActiveSlot`; `TestAResultIsMatchedBySlotID` (a load result carrying a slot id that isn't there is dropped); `TestHeaderItemsInTheirGroups` (three test items: their x order and the separators around each group as section 2 has them); `TestANarrowHeaderDropsLabelsFirst` (2.2's rule for an item with a label); `TestAnAddedBindingFires`; `TestAnAddedBindingNotInAField`; `TestChartsPrefsRoundTrip`; `TestUndoOfAScaleChangeActsOnItsChart` (two slots on BTCUSDT, invert the second's scale, activate the first, `⌘Z`: the second is upright again, the first untouched); `TestAViewEntryOfAGoneSlotIsDropped`.
+- [ ] **Step 2: Run** `go test ./internal/desktop/shell/ -run 'OneSlot|CurIs|MatchedBySlot|HeaderItems|NarrowHeader|AddedBinding|ChartsPrefs|ScaleChangeActs|GoneSlot'`. Expected: FAIL.
 - [ ] **Step 3: Implement.** Move the fields first and let the compiler find every use; nothing changes behaviour.
 - [ ] **Step 4: Run** `go test ./internal/desktop/shell/...`, `go test -race ./internal/desktop/shell/...`, the golden job, and `build/wasm-imports.sh`. Expected: PASS with no golden changed.
 - [ ] **Step 5: Commit** `git commit -m "Shell: one slot per chart, and registries for the header's items and the keys"`
@@ -134,7 +138,7 @@ type ChartsPrefs struct {
 - Consumes: `addHeaderItem` (right group, before the settings button), `layouts.Grids`, `layouts.Of`, `layouts.Edit`, `kit.Menu`, `kit.Switch`.
 - Produces: `type gridMenu struct{...}`; `func (s *Shell) setGrid(id string)`; `func (s *Shell) setSyncFlag(flag string, on bool)` (`"symbol"`, `"interval"`, `"crosshair"`, `"time"`, `"dateRange"`).
 
-`setGrid` writes `layout` and, for each chart of the new grid beyond the open layout's panes, `layouts.NewPane(active pane)` in one update; panes beyond the new grid stay. `setSyncFlag` writes `layouts[id].sync` through `layouts.Edit` with `ensure` for interval, time and date range, and the mirror for symbol and crosshair (decision 5). What a switch does is PR 6's.
+`setGrid` writes the layout's grid and, for each chart of the new grid beyond its panes, `layouts.NewPane(active pane)`, through `layouts.Edit` in one update; panes beyond the new grid stay. `setSyncFlag` writes `sync` through `layouts.Edit`; the store derives the browser's two keys (decision 5). What a switch does is PR 6's.
 
 - [ ] **Step 1: Read [L]'s menu** (card, sections, icons and their cells, order, the selected mark, the sync rows and their hints, sizes) and the header button's box. Draw each grid icon from its cells in the 28 box with 1 dp strokes, as the drawing icons are drawn.
 - [ ] **Step 2: Write the failing tests:** `TestTheLayoutButtonIsInTheRightGroup`; `TestTheMenuListsTheGridsInOrder`; `TestTheOpenGridIsMarked`; `TestPickingAGridWritesOnce` (the fake state counts one `Update`; `layout` is the id; panes grew by the new charts with the active chart's symbol and interval); `TestTheSyncSwitchesWrite` (each of the five, and symbol and crosshair also in `settings`); `TestTheMenuClosesOnEsc`; goldens of the menu, both themes.
@@ -165,7 +169,7 @@ const maxLoads = 4 // decision 19 (P)
 // regions gains charts []image.Rectangle, one per slot, and frame image.Rectangle, the active one's.
 ```
 
-Rules: a press in a chart that isn't active makes it active and goes on to the chart as a press (P until [P]); the header, the bottom bar, the interval box, symbol search, the indicator picker and Go to act on the active slot, and a dialog opened for a slot keeps that slot until it closes; a drawing tool armed in the column works in whichever chart is pressed, and an undo entry carries its symbol as stage 2's do (decision 20); between charts a gap of the page colour ([P]; (P) 4 dp, section 13's); the active chart's frame ([P]; (P) 1 dp #2962ff inside its rectangle), drawn only with more than one chart.
+Rules: a press in a chart that isn't active makes it active and goes on to the chart as a press (P until [P]); the header, the bottom bar, the interval box, symbol search, the indicator picker and Go to act on the active slot, and a dialog opened for a slot keeps that slot until it closes; a drawing tool armed in the column works in whichever chart is pressed; an undo entry carries its symbol, and a view entry its slot (decision 20); between charts a gap of the page colour ([P]; (P) 4 dp, section 13's); the active chart's frame ([P]; (P) 1 dp #2962ff inside its rectangle), drawn only with more than one chart.
 
 - [ ] **Step 1: Write the failing tests** with `openTestShell` on a state with `layout: "4"` and four panes: `TestFourChartsFourSlots` (each loads its own symbol and interval); `TestEachChartHasItsRectangle` (`Grid.Rects` of the chart region with the gap); `TestAPressActivates` (one `Update` of `active`; the header's symbol is the new chart's); `TestTheHeaderActsOnTheActiveChart` (an interval change writes that pane only); `TestAtMostFourLoadsAtOnce` (16 charts on a fake data that holds every load: four in flight, the active chart's among them); `TestALoadForARemovedChartIsDropped`; `TestShrinkingStopsTheGoneFeeds`; `TestShrinkingTheGridKeepsTheActiveChart`; `TestAGrowingGridWritesTheNewPanes`; `TestPanesBeyondTheGridStayInTheFile`; `TestTheDialogKeepsItsChart`; `TestADrawingOnOneChartShowsOnAnotherOfTheSameSymbol` (two charts of BTCUSDT: a Trendline placed in the first is in the second's `SetDrawings` in the same frame); `TestOneUndoStackForTheWindow`; `TestTheActiveFrameOnlyWithMoreThanOneChart`; `TestAnOddGridShowsItsCount` (`layout: "5x"` shows five charts and writes nothing).
 - [ ] **Step 2: Run** `go test ./internal/desktop/shell/ -run 'FourCharts|EachChart|APressActivates|HeaderActs|AtMostFour|RemovedChart|Shrinking|GrowingGrid|BeyondTheGrid|DialogKeeps|OnAnotherOfTheSame|OneUndoStack|ActiveFrame|OddGrid'`. Expected: FAIL.
@@ -182,7 +186,7 @@ Rules: a press in a chart that isn't active makes it active and goes on to the c
 - Modify: `internal/desktop/shell/layout.go`, `bindings.go` (`⌥↵`)
 
 **Interfaces:**
-- Consumes: `Grid.Dividers`, `Grid.Drag`, `layouts.Edit` (`ensure`: splits need an entry).
+- Consumes: `Grid.Dividers`, `Grid.Drag`, `layouts.Edit`.
 - Produces: `type splitter struct{...}`; `Shell.maximized *slot` (nil for none).
 
 Splitter (P until [P]): a hit strip of 6 dp centred on each gap; the pointer `col-resize` or `row-resize`; a drag moves the boundary with charts no smaller than 120 × 80 dp; the release writes `splits` once; nothing is written while dragging. Maximize: `⌥↵` (section 12) on the active chart fills the grid's region with it, the others aren't laid out and keep their state; `⌥↵` again, or Esc with nothing else open, brings the grid back. Not saved (decision 23).
@@ -225,5 +229,5 @@ Splitter (P until [P]): a hit strip of 6 dp centred on each gap; the pointer `co
 
 ## Self-review notes
 
-- **Checked in the code:** the shell's per-chart fields (`chart`, `shown`, `loads`, `asked`, `askedBars`, `loadErr`, `emptyLoad`, `loading`, `msgButton`, `live`, `studies`, `ranges`, `defaultUIDs`) and stage 2's `draw`, undo stack and floating toolbar; `regionsOf` makes one chart rectangle; `bindings` is a literal slice in `keys.go`; `layoutHeader` lays the header out by hand; `Prefs` keeps unknown keys.
+- **Checked in the code:** the shell's per-chart fields (`chart`, `loads`, `asked`, `askedBars`, `loadErr`, `emptyLoad`, `loading`, `msgButton`, `live`, `studies`, and on stage 1c `resolved`) and stage 2's `draw`, undo stack (`undoEntry` with `Symbol`, `Changes` and `View`) and floating toolbar; `shown`, `synced`, `syncs` and `ranges` are the window's; `defaultUIDs` is on `main` and gone on stage 1c; `regionsOf` makes one chart rectangle; `bindings` is a literal slice in `keys.go`; `layoutHeader` lays the header out by hand; `Prefs` keeps unknown keys.
 - **Decided here:** a dialog keeps the slot it was opened for; the active chart after a shrink is the browser's (until [P]).

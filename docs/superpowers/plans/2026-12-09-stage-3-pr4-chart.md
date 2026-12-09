@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Teach the chart package what a chart in a grid is told from outside (a crosshair at a time, a time to scroll to), how it shows a replay (bars cut at a moment, a forming bar, the select-bar line), how it draws compare series on its three scales, and how it lays out in a sixteenth of the window.
+**Goal:** Teach the chart package what a chart in a grid is told from outside (a crosshair at a time, a time to scroll to), how it shows a replay (bars cut at a moment, a forming bar, the start line on the existing bar picking), how it draws compare series on its three scales, and how it lays out in a sixteenth of the window.
 
 **Architecture:** Each addition is a file of its own in `internal/desktop/chart`. The synced crosshair and the replay's picking line are drawn in the overlay layer, so they never rebuild the recorded body. A replay cut and compare series are part of the body's key. Compare series reuse the studies' panes and line renderer, with their values turned into percent of their own base when the scale is Same %. The chart reports what the user did (a pan or zoom, a picked replay bar, a click on a compare's legend button) as it reports `LegendEvents` and `ScaleEvents`.
 
@@ -70,7 +70,7 @@ Look (P until [P]): the synced crosshair is the chart's own crosshair lines (col
 
 **Files:**
 - Create: `internal/desktop/chart/replaycut.go`, `replaycut_test.go`
-- Modify: `internal/desktop/chart/display.go` (built from the bars up to the cut), `lastprice.go` (the cut bar's close; no countdown), `overlay.go` (the picking line), `input.go` (a click while picking), `chart.go` (the body's key has the cut)
+- Modify: `internal/desktop/chart/display.go` (built from the bars up to the cut), `lastprice.go` (the cut bar's close; no countdown), `overlay.go` (the picking line), `input.go` (`PickBar` gains its options; no second picking mode), `chart.go` (the body's key has the cut)
 
 **Interfaces:**
 - Consumes: `disp`, `rebuild`, `frame`, the body key.
@@ -87,19 +87,23 @@ type Replay struct {
 // bar where the last bar was against the right edge.
 func (c *Chart) SetReplay(r *Replay)
 func (c *Chart) Replay() (Replay, bool)
-// SetReplayPicking shows the line that picks a start bar: it follows the pointer from bar to bar, and the
-// bars right of it are drawn as [A] has it. A click ends it with ReplayPicked.
-func (c *Chart) SetReplayPicking(on bool)
-func (c *Chart) ReplayPicking() bool
-// ReplayPicked is the open time of the bar a click picked, once.
-func (c *Chart) ReplayPicked() (t int64, ok bool)
+// BarPick is how the existing bar picking (PickBar, PickedBar in input.go, which Go to and the range tabs
+// use, with its press-then-drag and Esc) shows itself. Replay picks its start through it.
+type BarPick struct {
+	On       bool
+	Line     bool // the start line that follows the pointer from bar to bar
+	DimRight bool // the bars right of it drawn as [A] has it
+}
+// PickBarWith is PickBar with those options; PickBar(on) stays PickBarWith(BarPick{On: on}). A click ends
+// the picking and PickedBar answers as it does today.
+func (c *Chart) PickBarWith(p BarPick)
 ```
 
 The shell computes studies on the cut bars (Task L27); the chart draws a study's values only up to the cut, whatever their length. Look of the line, the pointer and what is dimmed: [A] (P until then: a 1 dp #2962ff line from top to bottom of the panes, the pointer the crosshair, the bars right of it at 0.3 opacity).
 
 - [ ] **Step 1: Read [A]'s replay rows** and set the look above to what it measured.
-- [ ] **Step 2: Write the failing tests:** `TestReplayCutsTheBars` (no candle drawn right of End; the last price is End's close); `TestAFormingBarReplacesTheLast`; `TestReplayNilShowsAll`; `TestTheCutKeepsTheSpacing`; `TestRenkoInReplayUsesOnlyTheCutBars` (and Heikin Ashi, Kagi: the display's last price is at most End's close's brick); `TestStudiesStopAtTheCut`; `TestNoCountdownInReplay`; `TestPickingFollowsThePointerByBars`; `TestPickingDimsTheBarsRight`; `TestAClickPicks` (`ReplayPicked` once, picking ends); `TestPickingBuildsNoBody`; `TestAPressOnAnAxisDoesntPick`.
-- [ ] **Step 3: Run** `go test ./internal/desktop/chart/ -run 'Replay|Forming|Renko.*Replay|Studies.*Cut|Countdown|Picking|Picks|AxisDoesnt'`. Expected: FAIL.
+- [ ] **Step 2: Write the failing tests:** `TestReplayCutsTheBars` (no candle drawn right of End; the last price is End's close); `TestAFormingBarReplacesTheLast`; `TestReplayNilShowsAll`; `TestTheCutKeepsTheSpacing`; `TestRenkoInReplayUsesOnlyTheCutBars` (and Heikin Ashi, Kagi: the display's last price is at most End's close's brick); `TestStudiesStopAtTheCut`; `TestNoCountdownInReplay`; `TestPickingLineFollowsThePointerByBars`; `TestPickingDimsTheBarsRight`; `TestAClickPicksThroughPickedBar` (once, picking ends); `TestPickingBuildsNoBody`; `TestPickBarWithoutOptionsIsAsBefore` (Go to's existing picking tests unchanged); `TestAPressOnAnAxisDoesntPick`.
+- [ ] **Step 3: Run** `go test ./internal/desktop/chart/ -run 'Replay|Forming|Renko.*Replay|Studies.*Cut|Countdown|Picking|Picks|PickBar|AxisDoesnt'`. Expected: FAIL.
 - [ ] **Step 4: Implement.**
 - [ ] **Step 5: Run** `go test ./internal/desktop/chart/...`. Expected: PASS.
 - [ ] **Step 6: Commit** `git commit -m "Chart: cut the bars for replay, build a forming bar, and pick a start bar"`
