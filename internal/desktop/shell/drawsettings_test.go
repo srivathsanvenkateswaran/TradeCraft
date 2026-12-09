@@ -391,3 +391,43 @@ func TestNoShortcutUnderTheDialog(t *testing.T) {
 
 func atoiTest(s string) (int, error) { return strconv.Atoi(s) }
 func itoaTest(n int) string          { return strconv.Itoa(n) }
+
+// A point row of one part: a Horizontal line's shows the price alone, a Vertical line's the bar number
+// alone, and an edit of either keeps the other coordinate as saved.
+func TestAPointRowOfOnePart(t *testing.T) {
+	at := strconv.FormatInt(openBarTime(450), 10)
+	h := `{"id":"H","type":"hline","points":[{"time":` + at + `,"price":110}],"color":"#2962ff"}`
+	v := `{"id":"V","type":"vline","points":[{"time":` + at + `,"price":107}],"color":"#2962ff"}`
+	ts, _ := drawShell(t, h, v)
+	for _, c := range []struct {
+		id, typed   string
+		parts       int
+		price, bars bool
+		wantT       int64
+		wantP       float64
+	}{
+		{"H", "112.5", 1, true, false, openBarTime(450), 112.5},
+		{"V", "", 1, false, true, openBarTime(452), 107},
+	} {
+		ts.chart.Select(c.id)
+		ts.w.Frame()
+		ts.clickToolbar(t, "Settings")
+		ts.w.Frame()
+		ts.pickTab(t, "Coordinates")
+		row := ts.dset.shown()[0]
+		if len(row.rects) != c.parts {
+			t.Fatalf("%s: the point row has %d fields", c.id, len(row.rects))
+		}
+		if c.price {
+			ts.typeInRow(t, 0, 0, c.typed)
+		} else {
+			n, _ := strconv.Atoi(row.bar.Text())
+			ts.typeInRow(t, 0, 0, strconv.Itoa(n+2))
+		}
+		ts.clickButton(t, "Ok")
+		d := ts.saved(t, c.id)
+		if *d.Points[0].Time != float64(c.wantT) || *d.Points[0].Price != c.wantP {
+			t.Errorf("%s: the point is %v, %v; want %d, %v", c.id, *d.Points[0].Time, *d.Points[0].Price, c.wantT, c.wantP)
+		}
+	}
+}
