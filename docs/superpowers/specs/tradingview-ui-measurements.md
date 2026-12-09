@@ -2130,6 +2130,32 @@ The crosshair's lines are #9c9c9c, 1 px, with a dash of 5 and a gap of 6 px at p
 | Drag on the time axis | the bar spacing changes about the chart's right edge: 5.970 became 7.297 after 100 px left from a press 344 px into the pane, and 7.297 became 6.486 after 50 px right from the same place: the spacing times (W − x) / (W − s), with s and x the press's and the pointer's distances from the pane's left edge and W the pane's 794 px. The right offset stayed 10 bars. The Undo button's label didn't change |
 | Double-click on the time axis | bar spacing 6 and the right offset 10 |
 
+### 24.11 The drawing column beside tradingview.com
+
+Stage 2, PR 3 (Tasks D19 to D27). The side-by-side comparison in a browser hasn't been run yet: the owner's Chrome was in use for measuring when the column was built. What is to be compared, at 1280 × 800, not signed in, both themes, one state at a time, against the golden images `shell-drawbar*` and `kit-buttons-*`:
+
+| State | Compare |
+|---|---|
+| The column at rest | x, y and size of each button against 24.1 (the app's: 48, 86, …; Measure at 289, Magnet at 378, Remove at 543, with Patterns, Icons and AI range left out); the separators' places and colour; the column's fill and its rounded top right corner; the icons by eye |
+| A button under the pointer, its strip under the pointer | the square's and the strip's fills (24.2), the chevron's place and its 1 px move, the tooltip's place (x 56, centred) and size |
+| The Trend tools flyout | the card's place (x 53, 6 above the button) and width, the header, row and line heights, the shortcut's place and colour |
+| The Cursors flyout | the picked row's fill and text colour |
+| The Magnets menu | the rows with their icons; the picked row |
+| The Remove menu | the text rows (32 high, name 8 in), the counts' wording, the switch's place and colours |
+
+Differences that stay, and why:
+
+| Difference | Reason |
+|---|---|
+| Flyouts list only the tools that are built, and the column has no Patterns, Icons or AI range button | the design: no tool that doesn't work; AI range needs TradingView's services |
+| No star and no help button on a row, no favourites bar, no Object tree | stage 7; the help button opens TradingView's pages |
+| A flyout row has the button's tooltip with a plain-words description; so does every column button | the owner's decision (design, "UI building blocks") |
+| The magnet's tooltip is our sentence; Keep drawing, Lock, Hide and Remove have a description line | our words, TradingView's are its own |
+| Lock has no menu; Hide's menu has no "Hide positions and orders"; the Magnets menu has no "Snap to indicators" | overview decision 8; the app has no positions or orders; stage 7 |
+| The Dot and the Eraser are drawn by the chart, the line cursors keep the system's crosshair | TradingView's pointers are its own images |
+| The Cursors flyout has no Demonstration and Magic, and no "Values tooltip on long press" switch yet | stage 7; Task D65 |
+| Hide's and Remove's menus mark no row as the current mode | not measured (P) |
+
 ---
 
 ## 25. Drawing tools
