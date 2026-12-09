@@ -192,7 +192,7 @@ func noNaN(t *testing.T, s *Scene) {
 		}
 	}
 	for _, l := range s.Lines {
-		bad("a line", l.A.X, l.A.Y, l.B.X, l.B.Y, l.Width, l.Head, l.Pattern[0], l.Pattern[1])
+		bad("a line", l.A.X, l.A.Y, l.B.X, l.B.Y, l.Width, l.Head, l.Pattern[0], l.Pattern[1], l.Phase)
 	}
 	for _, f := range s.Fills {
 		for _, p := range f.P {
@@ -359,5 +359,29 @@ func TestAHandleOffScreenKeepsItsPlace(t *testing.T) {
 	}
 	if got := HitHandle(hs, Pt{0, 0}, Tolerance); got != -1 {
 		t.Errorf("a press where the off handle's zero place is takes %d", got)
+	}
+}
+
+// A line Build clips keeps its dashes where the tool put them, and loses an arrow head whose end it cut off.
+func TestAClippedLineKeepsItsPatternAndLosesItsHead(t *testing.T) {
+	override(t, "trend", Behaviour{Build: func(d *Drawing, sp Space, st Look, out *Scene) {
+		out.Lines = append(out.Lines,
+			Line{A: Pt{-100, 50}, B: Pt{100, 50}, Width: 1, Dash: Dashed},                                  // A cut 100 dp on
+			Line{A: Pt{100, 300}, B: Pt{100, -500}, Width: 1, Head: 14},                                    // B cut: no head
+			Line{A: Pt{-30, -40}, B: Pt{300, 400}, Width: 1, Head: 7, Pattern: [2]float64{5, 6}, Phase: 2}, // A cut 50 dp on
+			Line{A: Pt{10, 20}, B: Pt{40, 60}, Width: 1, Head: 7},                                          // inside: as it was
+		)
+	}})
+	info, _ := InfoOf("trend")
+	sp := Linear{Bars: hours(50), StepS: 3600, Spacing: 6, Right: 700, Top: 70000, PerDp: 20, W: 800, H: 600, Min: 0.01}
+	var out Scene
+	Build(&Drawing{Info: info, Points: []Point{{0, 1}, {0, 1}}}, sp, Look{}, &out)
+	if len(out.Lines) != 4 {
+		t.Fatalf("lines: %+v", out.Lines)
+	}
+	for i, want := range []struct{ phase, head float64 }{{100, 0}, {0, 0}, {52, 7}, {0, 7}} {
+		if l := out.Lines[i]; math.Abs(l.Phase-want.phase) > 1e-9 || l.Head != want.head {
+			t.Errorf("line %d: phase %v, head %v; want %v, %v", i, l.Phase, l.Head, want.phase, want.head)
+		}
 	}
 }

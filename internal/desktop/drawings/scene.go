@@ -1,6 +1,9 @@
 package drawings
 
-import "image/color"
+import (
+	"image/color"
+	"math"
+)
 
 // Look is how a drawing is shown in a frame.
 type Look struct {
@@ -25,13 +28,15 @@ func (s *Scene) Reset() {
 	s.Lines, s.Fills, s.Labels, s.Dots, s.Marks = s.Lines[:0], s.Fills[:0], s.Labels[:0], s.Dots[:0], s.Marks[:0]
 }
 
-// Line is a straight stroke.
+// Line is a straight stroke. A tool may append it with its ends anywhere: Build cuts it to the pane, adds to
+// Phase how far on from the tool's A the drawn A is, and drops Head if B was cut off.
 type Line struct {
-	A, B    Pt // inside the pane (ClipSegment)
+	A, B    Pt // inside the pane after Build
 	Color   color.NRGBA
 	Width   float64    // dp
 	Dash    Dash       // Dashed and Dotted take the chart's patterns for the width
 	Pattern [2]float64 // on and off in dp when not zero, for the lines TradingView dashes its own way
+	Phase   float64    // dp into the dash pattern at A, so that the dashes stay put when A is clipped
 	Head    float64    // an arrow head at B of two strokes this long; 0 for none
 	Body    bool       // a press on it is a press on the drawing
 }
@@ -146,11 +151,21 @@ func Build(d *Drawing, sp Space, st Look, out *Scene) {
 func keepInPane(s *Scene, from [5]int, size Pt) {
 	lines := s.Lines[:from[0]]
 	for _, l := range s.Lines[from[0]:] {
-		if !finite(l.Width) || !finite(l.Head) || !finite(l.Pattern[0]) || !finite(l.Pattern[1]) {
+		if !finite(l.Width) || !finite(l.Head) || !finite(l.Pattern[0]) || !finite(l.Pattern[1]) || !finite(l.Phase) {
 			continue
 		}
-		var ok bool
-		if l.A, l.B, ok = ClipSegment(l.A, l.B, size); ok {
+		a, b, ok := ClipSegment(l.A, l.B, size)
+		if !ok {
+			continue
+		}
+		if a != l.A {
+			l.Phase += math.Hypot(a.X-l.A.X, a.Y-l.A.Y)
+		}
+		if b != l.B {
+			l.Head = 0
+		}
+		l.A, l.B = a, b
+		if finite(l.Phase) {
 			lines = append(lines, l)
 		}
 	}
