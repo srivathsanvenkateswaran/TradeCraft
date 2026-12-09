@@ -2150,6 +2150,9 @@ Not measured here: the right-click menu on a drawing and on the chart (the widge
 | Esc | with a tool armed: the Cross cursor. After a first click: the drawing in progress goes and the Cross cursor is active. With a drawing selected: nothing selected |
 | Click on a drawing | selects it; CSS cursor `pointer` over a body, `default` over a round handle, `ns-resize` over a square handle on a top or bottom edge |
 | Drag | a body moves the drawing (both points by the same bars and price); a handle moves its point |
+| Drag of a body on a log scale (2026-12-09, BTCUSDT, weekly bars) | a Trendline's points both moved by the same distance on screen, so each price was multiplied by the same factor, 1.5733: 25,792.09 went to 40,577.20 and 100,432.24 to 158,004.21. The ratio of the prices held, not their difference |
+| The same for a Long position | the entry moved with the pointer, 35,419.59 to 55,723.58; the stop and the target stayed 22,144.73 from the entry in price, as before the drag. A position keeps its price distances, not its distances on screen |
+| Magnet on a Line chart (2026-12-09, BTCUSDT, weekly bars, magnet on) | a click 3 px above a bar's high (64,603.12) saved the bar's close, 61,270.93: the magnet snaps to what the chart draws, the close on a Line chart, not to the bar's open, high and low |
 | ⌫ | removes the selected drawing |
 | ⌘Z, ⌘Y | undo and redo: a new drawing, a move, a handle's drag and a removal each went back and forward. ⌘⇧Z and Ctrl+Z did nothing. The same stack holds the chart's scale changes |
 | ⌥H, ⌥V, ⌥C, ⌥J | put a Horizontal line, Vertical line, Crossline or Horizontal ray at the pointer at once, selected; the Cross cursor stays active |
