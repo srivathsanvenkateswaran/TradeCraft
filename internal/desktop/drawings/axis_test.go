@@ -243,3 +243,17 @@ func TestFuturesLengthDoesntMoveAPoint(t *testing.T) {
 		prev = at
 	}
 }
+
+// Bars with the same time, as a chart type can make: the last of them, but the first at the start, as the
+// browser's logicalOf.
+func TestIndexOfBarsWithOneTime(t *testing.T) {
+	a := Axis{Times: []int64{0, 100, 100, 100, 200, 200}, Step: 100}
+	for _, c := range [][2]float64{{100, 3}, {150, 3.5}, {200, 5}, {50, 0.5}} {
+		if got := index(t, a, c[0]); got != c[1] {
+			t.Errorf("Index(%v) = %v, want %v", c[0], got, c[1])
+		}
+	}
+	if got := index(t, Axis{Times: []int64{100, 100, 200}, Step: 100}, 100); got != 0 {
+		t.Errorf("at the first bar: %v", got)
+	}
+}

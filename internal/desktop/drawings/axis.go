@@ -43,7 +43,8 @@ func (a Axis) step() float64 {
 }
 
 // Index is the place of time t among the bars. It is false without bars, for a t that isn't a number, and
-// past the ends without a Step.
+// past the ends without a Step. Of bars with the same time it gives the last, but at the first bar the first,
+// as logicalOf does.
 //
 // (P) decision 1: a time between two bars sits between them, as in the browser. If TradingView puts a point
 // saved on another timeframe on the bar that holds its time (Task M1), this becomes that bar's whole index.
@@ -69,12 +70,9 @@ func (a Axis) Index(t float64) (float64, bool) {
 		bar := len(a.Times) - 1
 		return float64(bar) + (t-float64(a.Times[bar]))/s, true
 	}
-	// The last bar at or before t; t is before the last bar, so there is one after it.
+	// The last bar at or before t; t is before the last bar, so there is one after it, later than t.
 	i := sort.Search(n, func(k int) bool { return a.at(k) > t }) - 1
 	lo, hi := a.at(i), a.at(i+1)
-	if hi <= lo {
-		return float64(i), true
-	}
 	return float64(i) + (t-lo)/(hi-lo), true
 }
 
