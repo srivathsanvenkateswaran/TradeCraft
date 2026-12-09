@@ -160,6 +160,7 @@ func (c *Chart) drawBody(gtx layout.Context, f *frame) {
 	c.seriesRects(f)
 	c.fillRects(ops, b.up, c.Theme.Up)
 	c.fillRects(ops, b.down, c.Theme.Down)
+	c.fillRects(ops, b.upOver, c.Theme.Up)
 	for _, g := range b.colored {
 		c.fillRects(ops, g.rects, c.Theme.onBg(g.col))
 	}
@@ -177,7 +178,7 @@ func (c *Chart) drawBody(gtx layout.Context, f *frame) {
 	if f.lineIdx >= 0 {
 		y := f.px(f.ps.Y(c.disp.bars[f.lineIdx].Close))
 		b.dash = c.dashedH(b.dash, 0, f.plot.Dx(), y-lw/2, lw, dash.PriceLine(float64(lw)))
-		c.fillRects(ops, b.dash, c.lastValueColor(f, f.lineIdx))
+		c.fillDashes(ops, b.dash, c.lastValueColor(f, f.lineIdx))
 	}
 
 	// The markers are the main series', drawn with it (zOrder "normal"), so before the volume and the studies.

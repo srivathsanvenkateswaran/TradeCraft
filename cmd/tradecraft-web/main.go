@@ -41,6 +41,7 @@ const (
 )
 
 func main() {
+	keepUploadBuffer(js.Global())
 	go run()
 	app.Main()
 }

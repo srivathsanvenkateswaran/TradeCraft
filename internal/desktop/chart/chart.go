@@ -13,6 +13,7 @@ import (
 	"cmp"
 	"image/color"
 	"math"
+	"runtime"
 	"slices"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 	"gioui.org/io/key"
 	"gioui.org/op"
 	"gioui.org/op/clip"
+	"gioui.org/op/paint"
 	"gioui.org/text"
 
 	"tradecraft/internal/desktop/chart/scale"
@@ -55,11 +57,12 @@ type Data struct {
 // Chart is the chart widget. The zero value is not usable; call New.
 type Chart struct {
 	Theme Theme
-	// BatchPaths draws each colour's candles and volume bars as one path. Gio then rasterises
+	// BatchPaths draws each colour's candles and volume bars as one path, and each line. Gio then rasterises
 	// the path into a stencil texture as big as its bounds (the whole plot), which costs GPU
 	// memory while the chart moves. When false, each rectangle is its own pixel-aligned
-	// clip.Rect, which Gio draws without a stencil pass. That is the default, as it takes less memory
-	// and less time to lay out (docs/desktop-perf.md), though more to submit.
+	// clip.Rect, which Gio draws without a stencil pass. That is the default on the desktop, as it takes
+	// less memory and less time to lay out (docs/desktop-perf.md), though more to submit. In a page paths
+	// are: every rectangle there is nine calls from Go to WebGL, 2 µs (docs/web-perf.md).
 	BatchPaths bool
 	// ShowVolume shows the volume histogram, for the types that have volume.
 	ShowVolume bool
@@ -177,6 +180,8 @@ type Chart struct {
 	batch   batch
 	grid    gridImages
 
+	dashImages map[dashKey]paint.ImageOp // see fillDashes
+
 	// The indicator panes' buffers, which frames share (see compute).
 	paneBuf  []paneFrame
 	paneNums []int
@@ -207,9 +212,12 @@ func (c *Chart) margins() Margins {
 	return Margins{Top: in(c.Margins.Top), Bottom: in(c.Margins.Bottom)}
 }
 
+// inAPage is whether this is the page's program, and not the desktop's.
+const inAPage = runtime.GOOS == "js"
+
 // New makes a chart that draws text with shaper.
 func New(shaper *text.Shaper, th Theme) *Chart {
-	return &Chart{Theme: th, shaper: shaper, now: time.Now, ShowVolume: true, Margins: DefaultMargins, Shortcuts: true, auto: true, status: NoData}
+	return &Chart{Theme: th, shaper: shaper, now: time.Now, ShowVolume: true, Margins: DefaultMargins, Shortcuts: true, auto: true, status: NoData, BatchPaths: inAPage}
 }
 
 // SetSeries shows a new symbol or timeframe: it replaces the data and resets the view to the

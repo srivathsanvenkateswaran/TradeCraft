@@ -28,6 +28,7 @@ var nan = math.NaN()
 // batch is the chart's reusable drawing buffers.
 type batch struct {
 	up, down, upBorder, downBorder []rect        // the series
+	upOver                         []rect        // the parts of rising candles that are over falling ones
 	colored, coloredBorder         []colorRects  // bars in the colours studies give them (Study.BarColors)
 	ohlc                           []rect        // Bars' lines and ticks, before ohlcBarRects cuts them
 	hist                           []rect        // a histogram's columns, before histogram cuts them
@@ -170,8 +171,9 @@ func (c *Chart) drawVolume(ops *op.Ops, f *frame) {
 		for _, g := range b.colored {
 			over(g.rects, th.onBg(g.col))
 		}
-		over(b.up, th.Up)
+		over(b.upOver, th.Up)
 		over(b.down, th.Down)
+		over(b.up, th.Up)
 		over(b.percentBase, th.PercentBase)
 		c.fillRects(ops, b.volRest, th.onBg(v.col))
 	}
@@ -182,7 +184,7 @@ func (f *frame) barReach() int { return 2*f.px(f.view.Spacing) + 8 }
 
 // cutRects appends the parts of rs that are outside under to out and those inside it to in. Both
 // go from left to right, except that a rectangle can be up to reach pixels left of an earlier one.
-// The rectangles of under don't overlap, and those of rs don't either.
+// The rectangles of rs don't overlap. Those of under can, and what is inside two of them is in once.
 func cutRects(out, in, rs, under []rect, reach int) ([]rect, []rect) {
 	from := 0
 	for _, r := range rs {
@@ -197,7 +199,7 @@ func cutRects(out, in, rs, under []rect, reach int) ([]rect, []rect) {
 			if u.y1 <= r.y0 || u.y0 >= r.y1 || u.x1 <= r.x0 || u.x0 >= r.x1 {
 				continue
 			}
-			in = append(in, rect{max(r.x0, u.x0), max(r.y0, u.y0), min(r.x1, u.x1), min(r.y1, u.y1)})
+			in = appendUncovered(in, rect{max(r.x0, u.x0), max(r.y0, u.y0), min(r.x1, u.x1), min(r.y1, u.y1)}, in[n:])
 		}
 		out = appendUncovered(out, r, in[n:])
 	}

@@ -79,6 +79,8 @@ type frame struct {
 	panes []paneFrame
 	// gridSlot is which of the grid's column images drawGrid uses: 0 for the price pane, k+1 for panes[k].
 	gridSlot int
+	// wholeLines is BatchPaths: a line is one path (see fillPieces).
+	wholeLines bool
 }
 
 // compute works out the frame's scales. The price axis is as wide as its widest label, and
@@ -88,7 +90,7 @@ type frame struct {
 // every label, and it can take a few rounds. Layout skips it when preKey says nothing it reads has
 // changed.
 func (c *Chart) compute(gtx layout.Context) (frame, bool) {
-	f := frame{now: c.now(), ratio: float64(gtx.Metric.PxPerDp), size: gtx.Constraints.Max, hover: -1}
+	f := frame{now: c.now(), ratio: float64(gtx.Metric.PxPerDp), size: gtx.Constraints.Max, hover: -1, wholeLines: c.BatchPaths}
 	c.ratio = f.ratio
 	if c.status = c.dataStatus(); c.status == Ready && f.ratio <= 0 {
 		c.status = TooSmall

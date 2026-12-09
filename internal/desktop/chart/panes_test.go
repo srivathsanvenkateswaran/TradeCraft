@@ -244,19 +244,8 @@ func TestPaneLevels(t *testing.T) {
 	if l := c.batch.levels; l[0].x0 != 0 || l[1].x0 != 4*lw {
 		t.Errorf("the dashes start at %d and %d", l[0].x0, l[1].x0)
 	}
-	// With BatchPaths each level is a path of its own: no path reaches from 30 to 70. The separators are a
-	// clip.Rect each in both drawings.
+	// The separators are a clip.Rect each in both drawings.
 	c.BatchPaths = true
-	var paths, each op.Ops
-	c.studyLevels(&paths, &g, &c.studies[0])
-	for _, v := range c.studies[0].Levels {
-		one := c.studies[0]
-		one.Levels = []float64{v}
-		c.studyLevels(&each, &g, &one)
-	}
-	if dump(&paths).sum != dump(&each).sum {
-		t.Error("with BatchPaths the levels aren't filled one by one")
-	}
 	c.SetStudies([]Study{rsiStudy(2000, 1), macdStudy(2000, 2)})
 	layoutFrame(c, &r, &ops)
 	gtx := testContext()

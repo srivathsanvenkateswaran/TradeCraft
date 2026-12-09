@@ -24,6 +24,19 @@ func listenTo(target js.Value, event string, fn func(e js.Value)) {
 	}))
 }
 
+// keepUploadBuffer gives window's ArrayBuffers a length, the same as their byteLength. Gio copies what it
+// gives to WebGL into an ArrayBuffer, which it means to keep and use again: it looks at the length to see
+// whether the buffer is large enough (v0.10.3, internal/gl/gl_js.go, resizeByteBuffer). An ArrayBuffer has
+// none, so Gio made a new one for each path, which the browser clears first and has to collect later: 5 MB a
+// frame while a chart with three indicators pans.
+func keepUploadBuffer(window js.Value) {
+	object, proto := window.Get("Object"), window.Get("ArrayBuffer").Get("prototype")
+	if object.Call("getOwnPropertyDescriptor", proto, "length").Truthy() {
+		return
+	}
+	object.Call("defineProperty", proto, "length", object.Call("getOwnPropertyDescriptor", proto, "byteLength"))
+}
+
 // pageVisible is the shell's Visible: a tab that isn't shown asks for no quotes. Without a document, as in
 // the tests, the page counts as shown.
 func pageVisible() bool {
