@@ -210,3 +210,10 @@ aside. A change made in the page stays in it: the request that would save it isn
 
 The numbers aren't these, though. The bars come from Binance, and the server has no `webbench` indicator. Any other
 word after `?bench=` opens the page as usual.
+
+## Generated fixture
+
+The numbers above were measured on 50,000 hourly bars recorded from Binance. The fixture's file now holds generated
+bars with the same count and name (`internal/desktop/chart/fixture/btcusdt-1h-50k.csv.gz`): prices differ, and twelve
+stretches of up to 48 hours have no bars. `build/webbench` serves the new file and `/api/candles` carries it as before,
+so the bytes a load decodes are about the same. The run on the generated bars is below, measured as above.
