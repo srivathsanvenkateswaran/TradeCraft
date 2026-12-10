@@ -155,6 +155,16 @@ func TestAPositionsInputsTab(t *testing.T) {
 		t.Fatalf("the target is %v price steps of %v from the entry", ticks, step)
 	}
 
+	// With a price among them, the numbers are as wide as a point's price, and Risk's unit comes after its field.
+	for _, key := range []string{"inputs.accountSize", "points.0.price", "profitLevel", "inputs.risk"} {
+		if c := ts.rowControl(t, ts.dsRowOf(t, key), 0); c.Dx() != 100 || c.Dy() != 34 {
+			t.Errorf("%s's field is %v", key, c.Size())
+		}
+	}
+	if r := ts.dset.shown()[ts.dsRowOf(t, "inputs.risk")]; r.rects[1].Min.X != r.rects[0].Max.X+8 || r.rects[1].Dx() != 100 {
+		t.Errorf("Risk's field is at %v and its unit at %v", r.rects[0], r.rects[1])
+	}
+
 	// Leaving fields as they are changes nothing.
 	ts.clickRow(t, ts.dsRowOf(t, "inputs.accountSize"), 0)
 	ts.clickRow(t, ts.dsRowOf(t, "profitLevel"), 0)

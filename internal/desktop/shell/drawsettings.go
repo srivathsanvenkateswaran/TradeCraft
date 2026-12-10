@@ -153,6 +153,13 @@ func (s *Shell) openDrawSettings(id string) {
 		for _, r := range tab.Rows {
 			rows = append(rows, s.newDSRow(&d, r))
 		}
+		// A tab with a price among its numbers has them all as wide as a point's price, one under the other
+		// (P: 25.5's 70 dp field was measured on a number of two digits).
+		if slices.ContainsFunc(rows, func(r *dsRow) bool { return r.row.Kind == drawings.RowNumber && isPriceKey(r.row.Key) }) {
+			for _, r := range rows {
+				r.num.Width = dsPointPrice
+			}
+		}
 		ds.rows = append(ds.rows, rows)
 	}
 	ds.tabs.Selected = min(ds.last[ds.tool], len(ds.tabs.Labels)-1)
@@ -879,7 +886,7 @@ func (s *Shell) layoutDSRow(gtx layout.Context, th *kit.Theme, d *drawings.Drawi
 	case drawings.RowNumber:
 		label()
 		num := place(image.Pt(x, mid), func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Max.X = gtx.Dp(dsNumber)
+			gtx.Constraints.Max.X = gtx.Dp(r.num.Width)
 			return r.num.Layout(gtx, th, &s.focus)
 		})
 		if len(r.selValues) > 0 { // its unit

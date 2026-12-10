@@ -128,7 +128,8 @@ func init() {
 		return state.Drawing{Type: str("fib"), Color: str("#808080"), Points: pts(a.t, a.low, b.t, b.high)}
 	}, "")}
 	goldenPoses["draw-settings-inputs"] = goldenScene{pose: toolSettings(func(a, b bar) state.Drawing {
-		entry, stop, target := (a.low+b.high)/2, a.low, b.high
+		// The entry half way between the two bars' prices, the stop at the lower and the target at the higher.
+		entry, stop, target := (a.low+b.high)/2, min(a.low, b.high), max(a.low, b.high)
 		return state.Drawing{Type: str("long"), Color: str("#808080"), Points: pts(a.t, entry, b.t, stop), Target: &target}
 	}, "")}
 	goldenPoses["draw-settings-textarea"] = goldenScene{pose: toolSettings(func(a, b bar) state.Drawing {
