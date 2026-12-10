@@ -172,3 +172,20 @@ func float(v js.Value) float64 {
 	}
 	return v.Float()
 }
+
+// watchPointerKind tells the app whether the last pointer was a finger, by the pointerType of the browser's
+// pointer events: "touch" is, and a mouse or a pen is not. The app takes a finger's reach for drawings and
+// shows no hover for it (Task D70). The listener is on the capture phase, so that nothing that stops an
+// event hides it, and it changes nothing of the event.
+func watchPointerKind(window js.Value, set func(touch bool)) {
+	last := ""
+	for _, kind := range []string{"pointerdown", "pointermove"} {
+		window.Call("addEventListener", kind, js.FuncOf(func(_ js.Value, args []js.Value) any {
+			if t := text(args[0].Get("pointerType")); t != "" && t != last {
+				last = t
+				set(t == "touch")
+			}
+			return nil
+		}), true)
+	}
+}

@@ -97,7 +97,7 @@ func (s *Shell) syncModes() {
 // drawMode is what the toggles say: the magnet and its mode and Lock all and Hide all from Prefs.Draw, Keep
 // drawing from the state's settings.stayInDrawMode, which today's browser version reads too.
 func (s *Shell) drawMode() chart.DrawMode {
-	m := chart.DrawMode{Keep: s.shown.Keep}
+	m := chart.DrawMode{Keep: s.shown.Keep, Touch: s.touch.Load()}
 	s.prefs.view(func(p *Prefs) {
 		m.Magnet = drawings.Magnet{On: p.Draw.Magnet, Mode: magnetMode(p.Draw.MagnetMode)}
 		m.LockAll = p.Draw.LockAll

@@ -411,3 +411,13 @@ test("a drawing with fillVisible false is drawn without its fill", () => {
     assert.ok(off.calls.stroke || off.calls.strokeRect, `${type} keeps its outline`);
   }
 });
+
+test("a body drag moves a position's target when the drag's start has only points and a target", () => {
+  // chart.js keeps `{ target, points }` of the drawing before the drag, with no type: the position is
+  // told by the drawing that moves.
+  const item = long({ target: 130.3, rr: 3.03 });
+  const orig = { target: item.target, points: item.points.map((p) => ({ ...p })) };
+  draggedBody(orig, item, [160, 360], (p) => p - 20);
+  assert.deepEqual(item.points, [{ time: 160, price: 80 }, { time: 360, price: 70 }]);
+  assert.ok(Math.abs(item.target - 110.3) < 1e-9, `the target is ${item.target}`);
+});

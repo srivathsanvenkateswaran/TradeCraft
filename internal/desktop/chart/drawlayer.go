@@ -186,7 +186,7 @@ func (c *Chart) isOver(i int) bool {
 		return true
 	}
 	id := dr.ID()
-	return id != "" && (id == in.selected || id == in.hoverID && !in.mode.Touch)
+	return id != "" && (id == in.selected || id == in.hoverID && !in.touching())
 }
 
 // prepareDrawings records the layer again for the frame in c.last if something it shows changed, and is
@@ -448,7 +448,7 @@ func (c *Chart) drawHandles(sc *sceneCtx, k int) {
 		case dr == &d.preview:
 			hs, selected = hs[:min(len(hs), d.previewSet)], true
 		case selected:
-		case id != "" && id == in.hoverID && !in.mode.Touch:
+		case id != "" && id == in.hoverID && !in.touching():
 		default:
 			continue
 		}

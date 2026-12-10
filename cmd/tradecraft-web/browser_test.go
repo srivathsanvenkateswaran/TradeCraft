@@ -43,6 +43,7 @@ type fakePage struct {
 	chart   []pointer.Kind           // what the place under the field heard of the mouse
 	shorts  []string                 // the shortcuts ⌥L and ⌥D that reached the app
 	blurs   int                      // calls of Blur
+	touch   []bool                   // calls of SetTouch
 }
 
 func (p *fakePage) Selected() string { return p.focus.Selected() }
@@ -53,6 +54,7 @@ func (p *fakePage) Replace(text string) {
 func (p *fakePage) InField() bool                   { return p.focus.HasField() }
 func (p *fakePage) Blur()                           { p.blurs++ }
 func (p *fakePage) Pinch(float64, float32, float32) {}
+func (p *fakePage) SetTouch(on bool)                { p.touch = append(p.touch, on) }
 
 // newPage opens a page whose field has text and the keyboard, for a visitor on goos.
 func newPage(t *testing.T, goos, content string) *fakePage {

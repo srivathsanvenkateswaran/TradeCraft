@@ -385,6 +385,7 @@ func (c *Chart) handleAxis(gtx layout.Context, axis event.Tag) {
 		}
 		c.noteButtons(e)
 		if e.Kind == pointer.Press {
+			c.otherFingerDown(e)
 			switch {
 			case c.asksForMenu(e) && c.drag.axis == nil:
 				// The axis's menu (Task D60): a right click, or a Mac's Ctrl-click, which drags nothing.

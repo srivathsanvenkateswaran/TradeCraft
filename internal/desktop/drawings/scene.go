@@ -167,6 +167,14 @@ const (
 	HandleReach = 8.0
 )
 
+// What a finger takes in place of those (stage 2, Task D70; (P): TradingView's touch targets weren't
+// measured): a tap takes a drawing whose line is within TouchTolerance of the finger, measured from the line's
+// middle as the mouse's is from its edge plus BodyReach, and a drag starts on a handle within TouchHandle.
+const (
+	TouchTolerance = 12.0
+	TouchHandle    = 16.0
+)
+
 // Build appends d's scene to out through its tool's Behaviour. A drawing that didn't decode, is hidden, or
 // whose tool isn't built adds nothing. Whatever the tool adds is kept inside the pane and free of numbers
 // that aren't finite: a line or fill is clipped to the pane, and anything with a NaN or an infinity, which a

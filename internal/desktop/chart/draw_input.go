@@ -103,8 +103,24 @@ type drawInput struct {
 	// finger is whether the last press was a finger's, which has no hover: the selected drawing is drawn as
 	// if it were under the pointer, so that its "Add text" can be tapped.
 	finger bool
-	drag   bodyDrag
-	trans  transient // Measure's or Zoom in's box (measure.go)
+	// tap is a finger's press with a tool armed that hasn't set its point yet (fingerTap).
+	tap   fingerTap
+	drag  bodyDrag
+	trans transient // Measure's or Zoom in's box (measure.go)
+}
+
+// touching is whether the pointer is a finger, or the page says its last event was: the drawings are hit
+// with a finger's reach and only the selected one shows handles (no hover).
+func (in *drawInput) touching() bool { return in.mode.Touch || in.finger }
+
+// fingerTap is a finger down with a tool armed. A tap sets its point where it lifts, which isn't where it
+// came down, and a finger that drags sets its first point at the touch and previews to the finger, as a
+// mouse's press and drag does. So nothing is set while the finger is still, and a second finger that comes
+// takes the whole press back with nothing to undo (Task D70, (P)).
+type fingerTap struct {
+	on   bool
+	from f32.Point // in the chart's local device pixels
+	mods drawings.Mods
 }
 
 // bodyDrag is a press on a drawing that can become a drag of its body or of a handle.
@@ -191,7 +207,7 @@ func (c *Chart) dropPlacing() {
 		c.draw.previewOn, c.draw.preview = false, drawings.Drawing{}
 		c.draw.seq++
 	}
-	in.placing, in.pressing = nil, false
+	in.placing, in.pressing, in.tap = nil, false, fingerTap{}
 	c.dropTransient(false)
 }
 
@@ -419,6 +435,7 @@ func (c *Chart) drawPress(pos f32.Point, mods drawings.Mods, touch bool) bool {
 		c.dropPlacing()
 	}
 	in.pressing = false
+	in.tap = fingerTap{}
 	// The transient tools first: a fixed measure goes at any press, the eraser's too.
 	if took, done := c.transientPress(pos, mods); done {
 		return took
@@ -451,15 +468,38 @@ func (c *Chart) drawPress(pos f32.Point, mods drawings.Mods, touch bool) bool {
 		}
 		in.placing.Dark = c.dark()
 	}
+	if touch {
+		in.tap = fingerTap{on: true, from: pos, mods: mods}
+		return true
+	}
+	c.setPoint(sp, pos, mods)
+	return true
+}
+
+// setPoint sets the next point of the drawing in progress at pos.
+func (c *Chart) setPoint(sp drawings.Space, pos f32.Point, mods drawings.Mods) {
+	in := &c.drawIn
 	if !in.placing.Click(sp, c.dpIn(pos, in.placingPane), c.magnetIn(in.placingPane), mods) {
 		in.pressing = in.placing.Set() > 0
 		c.previewAt(sp, pos, mods)
-		return true
+		return
 	}
 	// The last point is set; the drawing is written at the release, so that nothing is written while the
 	// button is down (global constraints).
 	in.pressing, in.finishing = true, true
-	return true
+}
+
+// commitTap sets the point that a finger's press asked for, at at: its release, or the press if it dragged.
+func (c *Chart) commitTap(at f32.Point) {
+	in := &c.drawIn
+	tap := in.tap
+	in.tap = fingerTap{}
+	if in.placing == nil {
+		return
+	}
+	if sp, ok := c.spaceIn(&c.last, in.placingPane); ok {
+		c.setPoint(sp, at, tap.mods)
+	}
 }
 
 // finishAtRelease saves the drawing whose last point the press set, at its release.
@@ -486,6 +526,12 @@ func (c *Chart) drawDrag(pos f32.Point, mods drawings.Mods) bool {
 		c.dragDrawing(pos, mods)
 		return true
 	}
+	if tap := c.drawIn.tap; tap.on {
+		if c.within(tap.from, pos, touchDragSlop) {
+			return true // still a tap
+		}
+		c.commitTap(tap.from) // a drag: its first point is the touch
+	}
 	if !c.drawIn.pressing {
 		return false
 	}
@@ -503,6 +549,9 @@ func (c *Chart) drawRelease(pos f32.Point, mods drawings.Mods) bool {
 	if c.drawIn.drag.on {
 		c.releaseDrawing()
 		return true
+	}
+	if c.drawIn.tap.on {
+		c.commitTap(pos) // a tap sets its point where it lifted
 	}
 	if !c.drawIn.pressing {
 		return false
@@ -534,6 +583,7 @@ func (c *Chart) drawMove(pos f32.Point, mods drawings.Mods) {
 // drawCancel is the pointer taken away: a drag puts the drawing back, and nothing is under the pointer.
 func (c *Chart) drawCancel() {
 	c.drawIn.pressing = false
+	c.drawIn.tap = fingerTap{}
 	if c.drawIn.finishing { // the last press's release won't come: the drawing isn't made
 		c.drawIn.finishing = false
 		c.dropPlacing()
@@ -594,8 +644,12 @@ func (c *Chart) hitAt(pos f32.Point) (i, h int, ok bool) {
 	if pane == paneNone || !d.ok || c.drawIn.mode.HideAll { // !ok: a SetDrawings since the last build
 		return 0, 0, false
 	}
-	// TradingView's distances (30.2); the touch mode's are Task D70's. Each drawing is hit in its own pane.
+	// TradingView's distances (30.2), and a finger's (Task D70). Each drawing is hit in its own pane.
+	touch := c.drawIn.touching()
 	at, body, handle := c.dpIn(pos, pane), drawings.BodyReach, drawings.HandleReach
+	if touch {
+		body, handle = drawings.TouchTolerance, drawings.TouchHandle
+	}
 	n := min(len(d.shown), len(d.scenes), len(d.handles), len(d.panes))
 	if sel := c.drawIn.selected; sel != "" {
 		for k := range n {
@@ -611,12 +665,12 @@ func (c *Chart) hitAt(pos f32.Point) (i, h int, ok bool) {
 			continue
 		}
 		// The touch mode shows the selected drawing's handles alone, and so hits no others.
-		if !c.drawIn.mode.Touch {
+		if !touch {
 			if h := drawings.HitHandle(d.handles[k], at, handle); h >= 0 {
 				return k, h, true
 			}
 		}
-		if drawings.Hit(&d.scenes[k], at, body) {
+		if touch && drawings.HitCentre(&d.scenes[k], at, body) || !touch && drawings.Hit(&d.scenes[k], at, body) {
 			return k, -1, true
 		}
 	}
@@ -918,6 +972,11 @@ func (c *Chart) dropFingerPress() bool {
 		return false
 	case in.drag.on:
 		in.drag = bodyDrag{}
+	case in.tap.on: // nothing was set yet
+		in.tap = fingerTap{}
+		if in.placing != nil && in.placing.Set() == 0 {
+			in.placing = nil
+		}
 	case in.pressing:
 		in.pressing = false
 		// The point it set goes with the drawing in progress when it was the first; a last point that waited

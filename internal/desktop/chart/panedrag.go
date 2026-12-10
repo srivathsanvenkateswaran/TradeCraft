@@ -212,6 +212,7 @@ func (c *Chart) handlePaneAxes(gtx layout.Context) {
 		c.noteButtons(e)
 		switch e.Kind {
 		case pointer.Press:
+			c.otherFingerDown(e)
 			k, on := c.paneAxisAt(e.Position)
 			if on && c.asksForMenu(e) && !a.on {
 				// That pane's scale menu: a right click, or a Mac's Ctrl-click, which stretches nothing.

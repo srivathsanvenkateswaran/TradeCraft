@@ -160,7 +160,7 @@ export function draggedHandle(orig, item, i, pt) {
  * position's entry moves with the pointer and its stop and target keep their price distance from it.
  */
 export function draggedBody(orig, item, times, priceAt) {
-  if (isPosition(orig)) {
+  if (isPosition(item)) { // item, not orig: chart.js keeps only the points and the target of orig
     const entry = priceAt(orig.points[0].price);
     if (entry == null) return;
     const delta = entry - orig.points[0].price;

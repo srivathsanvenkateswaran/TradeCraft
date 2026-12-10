@@ -16,6 +16,7 @@ const leastSpread = 10
 type finger struct {
 	id    pointer.ID
 	pos   f32.Point // in the chart's local device pixels
+	start f32.Point // where it came down
 	pane  int       // numbered as frame.paneAt
 	draws bool      // it sets a drawing's point or drags a drawing, and doesn't pan
 }
@@ -49,7 +50,7 @@ func (c *Chart) touch(e pointer.Event, r float64) {
 		}
 		// The first finger can be a press on the drawings, as the mouse's button.
 		draws := len(c.fingers) == 0 && c.drawPress(e.Position, modsOf(e.Modifiers), true)
-		c.fingers = append(c.fingers, finger{e.PointerID, e.Position, c.last.paneAt(e.Position.Y), draws})
+		c.fingers = append(c.fingers, finger{e.PointerID, e.Position, e.Position, c.last.paneAt(e.Position.Y), draws})
 		if draws {
 			return
 		}
@@ -101,8 +102,15 @@ func (c *Chart) touch(e pointer.Event, r float64) {
 		if i < 0 {
 			return
 		}
-		if c.fingers[i].draws {
+		f := c.fingers[i]
+		if f.draws {
 			c.drawRelease(e.Position, modsOf(e.Modifiers))
+		}
+		// A tap on the plot that did nothing else leaves the crosshair where it was made, until the next
+		// press (Task D70): a finger has no hover, so this is how it reads a price and a time.
+		if !f.draws && len(c.fingers) == 1 && c.pair == (pair{}) && !c.holdTip.on && c.drawIn.tool == "" &&
+			c.within(f.start, e.Position, touchDragSlop) && c.inPlot(e.Position) {
+			defer func() { c.hover, c.hovering = e.Position, true }()
 		}
 		if c.holdTip.finger && c.holdTip.id == e.PointerID {
 			c.holdEnd()
@@ -112,6 +120,18 @@ func (c *Chart) touch(e pointer.Event, r float64) {
 			c.pair = pair{}
 		}
 		c.releasePick(e.Position, r)
+	}
+}
+
+// otherFingerDown is a finger's press that lands where touch doesn't hear it, on an axis: a first finger
+// that is still setting a point or holding a drawing makes a pinch of the two, as a second finger on the plot
+// does, so its pending tap sets nothing.
+func (c *Chart) otherFingerDown(e pointer.Event) {
+	if e.Source != pointer.Touch || len(c.fingers) != 1 || !c.fingers[0].draws {
+		return
+	}
+	if c.dropFingerPress() {
+		c.fingers[0].draws = false
 	}
 }
 

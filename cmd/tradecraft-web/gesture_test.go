@@ -203,3 +203,26 @@ func TestTheBrowsersMenuIsKeptAway(t *testing.T) {
 		t.Error("the browser's menu isn't kept away")
 	}
 }
+
+// The app hears when the pointer changes from a mouse to a finger and back, once for each change, by the
+// pointerType of the events that the page gets.
+func TestThePointerKindIsToldWhenItChanges(t *testing.T) {
+	window := js.Global().Get("EventTarget").New()
+	var got []bool
+	watchPointerKind(window, func(touch bool) { got = append(got, touch) })
+	for _, c := range []struct{ kind, pointer string }{
+		{"pointermove", "mouse"}, {"pointermove", "mouse"}, {"pointerdown", "touch"}, {"pointermove", "touch"},
+		{"pointerdown", "touch"}, {"pointermove", "pen"}, {"pointerdown", "mouse"}, {"pointermove", ""},
+	} {
+		window.Call("dispatchEvent", event(c.kind, map[string]any{"pointerType": c.pointer}))
+	}
+	want := []bool{false, true, false, false}
+	if len(got) != len(want) {
+		t.Fatalf("the app was told %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("the app was told %v, want %v", got, want)
+		}
+	}
+}

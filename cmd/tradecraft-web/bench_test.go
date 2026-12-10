@@ -155,6 +155,9 @@ func TestMeasurements(t *testing.T) {
 		{"pan-custom", map[string]float64{"frames": 3, "visible": 1250}, map[string]float64{"runs": 1}},
 		{"decode", map[string]float64{"firstMs": 0, "decode.p50": 0, "bytes": 2e6}, map[string]float64{"bars": 50000}},
 		{"state", map[string]float64{"updateMs": 0, "update.p50": 0}, map[string]float64{"drawings": 5000}},
+		{"pan-drawings", map[string]float64{"frames": 3, "visible": 1250}, map[string]float64{"drawings": 200}},
+		{"idle-drawings", nil, map[string]float64{"seconds": 2.5, "drawings": 200}},
+		{"memory-drawings", nil, map[string]float64{"seconds": 2.5, "drawings": 1000}},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
 			result, paths := measure(t, tc.mode, srv)

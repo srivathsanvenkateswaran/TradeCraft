@@ -43,7 +43,14 @@ var benches = map[string]string{
 	"pan-custom": `{"uid":"m1","id":"custom:webbench","params":{}}`,
 	"decode":     "",
 	"state":      "",
+	// Stage 2's drawings: all 17 tools in turn over the last bars (bench.Drawings), as many as drawingsOf says.
+	"pan-drawings":    "",
+	"idle-drawings":   "",
+	"memory-drawings": "",
 }
+
+// drawingsOf is how many generated drawings the measurements that have some put on the chart.
+var drawingsOf = map[string]int{"pan-drawings": 200, "idle-drawings": 200, "memory-drawings": 1000}
 
 const emaRSI = `{"uid":"m1","id":"ema","params":{"length":21}},{"uid":"m2","id":"rsi","params":{}}`
 
@@ -123,8 +130,9 @@ func (m *measurement) Do(ctx context.Context, r webclient.Request) (int, []byte,
 	}
 	switch {
 	case path == "/api/state":
+		list := m.generated(ctx)
 		body = []byte(`{"panes":[{"symbol":"BINANCE:BTCUSDT","tf":"1h","type":"candles","indicators":[` + benches[m.mode] +
-			`]}],"settings":{"theme":"dark","volume":true,"bars":50000}}`)
+			`]}],"settings":{"theme":"dark","volume":true,"bars":50000}` + list + `}`)
 	case path == "/api/candles" && m.mode == "decode" && m.candleJSON == nil:
 		m.candleJSON = body
 		m.firstTook = m.decode() // before the page has decoded anything like it
@@ -174,7 +182,7 @@ func (m *measurement) frameDone(sh *shell.Shell, build, total time.Duration, mov
 		m.tell(map[string]any{"error": "the chart didn't load, so there is nothing to measure"})
 	case m.mode == "load":
 		m.tellLoad(len(bars))
-	case m.mode == "idle":
+	case m.mode == "idle" || m.mode == "idle-drawings" || m.mode == "memory-drawings":
 		go m.idle()
 	case m.mode == "decode":
 		go m.decodes(len(bars))
@@ -186,6 +194,28 @@ func (m *measurement) frameDone(sh *shell.Shell, build, total time.Duration, mov
 		m.pan.Start(now)
 		time.AfterFunc(10*time.Millisecond, m.wake) // not here: see step
 	}
+}
+
+// generated is the state's "drawings" member for a measurement that has drawings, with a comma before it,
+// or "". The bars they go on are the server's, asked for once more than the chart will.
+func (m *measurement) generated(ctx context.Context) string {
+	n := drawingsOf[m.mode]
+	if n == 0 {
+		return ""
+	}
+	status, body, err := m.server.Do(ctx, webclient.Request{Method: "GET", Path: "/api/candles?symbol=BINANCE%3ABTCUSDT&tf=1h&limit=50000"})
+	if err != nil || status != 200 {
+		return ""
+	}
+	ch, err := (&webclient.Client{Fetch: canned{"/api/candles": body}}).Candles(ctx, "", "", 0)
+	if err != nil {
+		return ""
+	}
+	b, err := json.Marshal(map[string]any{"BINANCE:BTCUSDT": bench.Drawings(ch.Candles, n)})
+	if err != nil {
+		return ""
+	}
+	return `,"drawings":` + string(b)
 }
 
 // tellLoad is the time of the mark that boot.js makes when it takes the loader page away, and how the
@@ -294,6 +324,9 @@ func (m *measurement) tell(result map[string]any) {
 	runtime.ReadMemStats(&mem)
 	window := js.Global()
 	result["bench"] = m.mode
+	if n := drawingsOf[m.mode]; n > 0 {
+		result["drawings"] = n
+	}
 	result["window"] = fmt.Sprintf("%vx%v@%v", float(window.Get("innerWidth")), float(window.Get("innerHeight")), pixelRatio())
 	result["clockMs"] = clockStep().Seconds() * 1000
 	result["memoryMB"] = rounded(float64(mem.Sys) / (1 << 20))
