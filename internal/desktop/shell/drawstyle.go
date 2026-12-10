@@ -61,6 +61,12 @@ func styleValue(d *drawings.Drawing, key string) any {
 		return st.FontSize
 	case "style.dash":
 		return dashNames[st.Dash]
+	case "style.textAlign":
+		// As saved, "top center", or "" for the tool's default (its RowAlign's Options).
+		if d.Raw.Style != nil && d.Raw.Style.TextAlign != nil {
+			return *d.Raw.Style.TextAlign
+		}
+		return ""
 	case "text":
 		if d.Raw.Text != nil {
 			return *d.Raw.Text
@@ -192,6 +198,9 @@ func setStyle(raw *state.Drawing, key string, v any) {
 	case "style.dash":
 		s, _ := v.(string)
 		style().Dash = new(s)
+	case "style.textAlign":
+		s, _ := v.(string)
+		style().TextAlign = new(s)
 	case "text":
 		s, _ := v.(string)
 		raw.Text = new(s)
@@ -307,7 +316,7 @@ func setToolKey(raw *state.Drawing, key string, v any) bool {
 // style that schema v2 doesn't name.
 var styleKeys = map[string]bool{
 	"color": true, "style.width": true, "style.dash": true, "style.fill": true, "style.textColor": true,
-	"style.fontSize": true, "style.stopColor": true, "style.targetColor": true,
+	"style.fontSize": true, "style.stopColor": true, "style.targetColor": true, "style.textAlign": true,
 }
 
 // isStyleKey is whether a key is one of styleKeys.

@@ -82,15 +82,21 @@ var lineSettings = []Tab{
 	{Name: "Style", Rows: []Row{
 		{Kind: RowLine, Label: "Line", Key: "color"},
 	}},
-	{Name: "Text", Rows: []Row{
-		{Kind: RowColor, Label: "Color", Key: "style.textColor"},
-		{Kind: RowSelect, Label: "Size", Key: "style.fontSize", Options: fontSizes},
-		{Kind: RowText, Label: "Text", Key: "text"},
-	}},
+	textTab("Top"),
 	{Name: "Coordinates", Rows: []Row{
 		{Kind: RowPoint, Label: "#1", Key: "points.0"},
 		{Kind: RowPoint, Label: "#2", Key: "points.1"},
 	}},
+}
+
+// textTab is a line's Text tab, as TradingView's (25.4, compared on 2026-12-09): the text's colour and size on
+// one row without a name, the text, and Text alignment, vertical starting at valign and Center.
+func textTab(valign string) Tab {
+	return Tab{Name: "Text", Rows: []Row{
+		{Kind: RowTextStyle, Key: "style.textColor", Options: fontSizes},
+		{Kind: RowText, Label: "Text", Key: "text"},
+		{Kind: RowAlign, Label: "Text alignment", Key: "style.textAlign", Options: []string{valign, "Center"}},
+	}}
 }
 
 // levelBehaviour is the behaviour of a one-point tool that marks a level: a horizontal line through the
@@ -227,5 +233,14 @@ func levelSettings(horizontal, vertical, fromPoint bool) []Tab {
 	if horizontal && vertical {
 		return []Tab{lineSettings[0], coords}
 	}
-	return []Tab{lineSettings[0], lineSettings[1], coords}
+	// The text's place: Middle on a Horizontal line, Bottom on a Horizontal ray (25.4), Top on a Vertical
+	// line (P: its Text orientation, Vertical, isn't built).
+	valign := "Top"
+	switch {
+	case horizontal && fromPoint:
+		valign = "Bottom"
+	case horizontal:
+		valign = "Middle"
+	}
+	return []Tab{lineSettings[0], textTab(valign), coords}
 }

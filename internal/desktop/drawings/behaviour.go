@@ -112,6 +112,12 @@ const (
 	RowHeader                    // a section's header
 	RowLevels                    // a Fib retracement's levels
 	RowWidth                     // a width alone: Key is "style.width"
+	// RowTextStyle is the text's colour and size on one row without a name, as TradingView's Text tab has
+	// them: Key is the colour's, the size is "style.fontSize" with Options as its choices.
+	RowTextStyle
+	// RowAlign is Text alignment: a select of Top, Middle and Bottom and one of Left, Center and Right. Key is
+	// "style.textAlign", saved as "top center"; Options are the tool's defaults, the vertical one first.
+	RowAlign
 )
 
 // Row is a row of a settings tab.

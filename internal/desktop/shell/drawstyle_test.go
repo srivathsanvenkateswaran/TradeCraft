@@ -186,7 +186,7 @@ func TestPointsAndTextArentPartOfTheStyle(t *testing.T) {
 	ts.clickToolbar(t, "Settings")
 	ts.w.Frame()
 	ts.pickTab(t, "Text")
-	ts.typeInRow(t, 2, 0, "note")
+	ts.typeInRow(t, 1, 0, "note")
 	ts.pickTab(t, "Coordinates")
 	ts.typeInRow(t, 0, 0, "107.5")
 	ts.clickButton(t, "Ok")

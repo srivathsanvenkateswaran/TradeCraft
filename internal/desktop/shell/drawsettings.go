@@ -91,6 +91,7 @@ type dsRow struct {
 	swatch     kit.Button
 	check      kit.Checkbox
 	sel        kit.Select
+	sel2       kit.Select // a RowAlign's horizontal alignment
 	num        kit.TextField
 	text       kit.TextField
 	price, bar kit.TextField
@@ -222,6 +223,21 @@ func (s *Shell) newDSRow(d *drawings.Drawing, r drawings.Row) *dsRow {
 			}
 			lv.swatch = kit.Button{Label: "Level " + strconv.Itoa(i+1) + " color"}
 		}
+	case drawings.RowTextStyle:
+		row.swatch = kit.Button{Label: "Text color"}
+		row.sel.Options, row.sel.Width = slices.Clone(r.Options), dsShortSel
+		size, _ := styleValue(d, "style.fontSize").(float64)
+		for i, o := range r.Options {
+			f, _ := strconv.ParseFloat(o, 64)
+			row.selValues = append(row.selValues, f)
+			if f == size {
+				row.sel.Value = i
+			}
+		}
+	case drawings.RowAlign:
+		v, h := alignOf(asString(styleValue(d, r.Key)), r.Options)
+		row.sel = kit.Select{Options: vAligns, Width: dsShortSel, Value: max(0, slices.Index(vAligns, v))}
+		row.sel2 = kit.Select{Options: hAligns, Width: dsShortSel, Value: max(0, slices.Index(hAligns, h))}
 	case drawings.RowWidth:
 		row.sel.Options, row.sel.Width = []string{"1px", "2px", "3px", "4px"}, dsShortSel
 		w, _ := styleValue(d, r.Key).(float64)
@@ -362,7 +378,7 @@ func (ds *drawSettings) dsLabel(what string) string { return "change " + ds.name
 var keyWords = map[string]string{
 	"color": "line color", "style.width": "line width", "style.dash": "line style", "style.fill": "background color",
 	"style.textColor": "text color", "style.fontSize": "font size", "text": "text",
-	"style.stopColor": "stop color", "style.targetColor": "target color",
+	"style.stopColor": "stop color", "style.targetColor": "target color", "style.textAlign": "text alignment",
 }
 
 // rowWhat is what an undo label calls a change of key from row r: our words for a key every tool has, a
@@ -591,6 +607,15 @@ func (s *Shell) dsRowEvents(gtx layout.Context, d *drawings.Drawing, r *dsRow) {
 			}
 		}
 	}
+	if r.row.Kind == drawings.RowTextStyle && r.sel.Changed(gtx) && r.sel.Value >= 0 && r.sel.Value < len(r.selValues) {
+		s.edit(r, "style.fontSize", r.selValues[r.sel.Value])
+	}
+	if r.row.Kind == drawings.RowAlign {
+		a, b := r.sel.Changed(gtx), r.sel2.Changed(gtx)
+		if a || b {
+			s.edit(r, key, strings.ToLower(vAligns[r.sel.Value]+" "+hAligns[r.sel2.Value]))
+		}
+	}
 	if r.row.Kind == drawings.RowCheckColor && r.check.Changed(gtx) {
 		s.edit(r, key+"Visible", r.check.Value)
 	}
@@ -640,7 +665,7 @@ func (s *Shell) layoutDrawSettings(gtx layout.Context) layout.Dimensions {
 	x := 0
 	for _, r := range rows {
 		switch r.row.Kind {
-		case drawings.RowHeader, drawings.RowText:
+		case drawings.RowHeader, drawings.RowText, drawings.RowTextStyle:
 		case drawings.RowCheckColor:
 			x = max(x, gtx.Dp(dsCheck)+gtx.Dp(dsCheckGap)+th.Measure(gtx, r.row.Label, kit.Roomy).X)
 		default:
@@ -724,6 +749,16 @@ func (s *Shell) layoutDSRow(gtx layout.Context, th *kit.Theme, d *drawings.Drawi
 	case drawings.RowSelect, drawings.RowWidth:
 		label()
 		place(image.Pt(x, mid), func(gtx layout.Context) layout.Dimensions { return r.sel.Layout(gtx, th) })
+	case drawings.RowTextStyle:
+		// No name: the colour at the row's left and the size after it (compared on 2026-12-09).
+		c, _ := styleValue(d, r.row.Key).(color.NRGBA)
+		r.swatch.Open = ds.paletteRow == r && ds.palette.IsOpen(&s.host)
+		sw := place(image.Pt(0, mid), func(gtx layout.Context) layout.Dimensions { return kit.Swatch(gtx, th, &r.swatch, c) })
+		place(image.Pt(sw.Max.X+gtx.Dp(dsPointGap), mid), func(gtx layout.Context) layout.Dimensions { return r.sel.Layout(gtx, th) })
+	case drawings.RowAlign:
+		label()
+		first := place(image.Pt(x, mid), func(gtx layout.Context) layout.Dimensions { return r.sel.Layout(gtx, th) })
+		place(image.Pt(first.Max.X+gtx.Dp(dsPointGap), mid), func(gtx layout.Context) layout.Dimensions { return r.sel2.Layout(gtx, th) })
 	case drawings.RowNumber:
 		label()
 		place(image.Pt(x, mid), func(gtx layout.Context) layout.Dimensions {
@@ -811,4 +846,31 @@ func (s *Shell) layoutLevels(gtx layout.Context, th *kit.Theme, d *drawings.Draw
 	}
 	r.height = (len(r.levels) + 1) / 2 * rowH
 	return r.height
+}
+
+// The choices of Text alignment (RowAlign), as TradingView names them.
+var (
+	vAligns = []string{"Top", "Middle", "Bottom"}
+	hAligns = []string{"Left", "Center", "Right"}
+)
+
+// alignOf reads a saved alignment, "top center", into its two choices; what isn't saved is the row's
+// defaults, the vertical one first.
+func alignOf(saved string, defaults []string) (v, h string) {
+	if len(defaults) > 0 {
+		v = defaults[0]
+	}
+	if len(defaults) > 1 {
+		h = defaults[1]
+	}
+	for _, w := range strings.Fields(saved) {
+		w = strings.ToUpper(w[:1]) + strings.ToLower(w[1:])
+		switch {
+		case slices.Contains(vAligns, w):
+			v = w
+		case slices.Contains(hAligns, w):
+			h = w
+		}
+	}
+	return v, h
 }

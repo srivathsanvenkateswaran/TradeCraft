@@ -146,7 +146,7 @@ func TestTrendToolbarAndSettings(t *testing.T) {
 		rows []row
 	}{
 		{"Style", []row{{RowLine, "color"}}}, // the line's style is in the colour and width popup (30.11)
-		{"Text", []row{{RowColor, "style.textColor"}, {RowSelect, "style.fontSize"}, {RowText, "text"}}},
+		{"Text", []row{{RowTextStyle, "style.textColor"}, {RowText, "text"}, {RowAlign, "style.textAlign"}}},
 		{"Coordinates", []row{{RowPoint, "points.0"}, {RowPoint, "points.1"}}},
 	}
 	if len(b.Settings) != len(tabs) {
@@ -164,11 +164,20 @@ func TestTrendToolbarAndSettings(t *testing.T) {
 			}
 		}
 	}
-	if sizes := b.Settings[1].Rows[1].Options; len(sizes) == 0 || sizes[4] != "14" {
+	if sizes := b.Settings[1].Rows[0].Options; len(sizes) == 0 || sizes[4] != "14" {
 		t.Errorf("the size select has %q", sizes)
 	}
 	if b.Settings[2].Rows[0].Label != "#1" || b.Settings[2].Rows[1].Label != "#2" {
 		t.Error("the points aren't #1 and #2")
+	}
+	// The alignment's defaults by tool (25.4): Top and Center, Middle for a Horizontal line, Bottom for a
+	// Horizontal ray.
+	for id, v := range map[string]string{"trend": "Top", "hline": "Middle", "hray": "Bottom"} {
+		tabs := behaviourOf(id).Settings
+		align := tabs[1].Rows[2]
+		if align.Kind != RowAlign || len(align.Options) != 2 || align.Options[0] != v || align.Options[1] != "Center" {
+			t.Errorf("%s's alignment row is %+v", id, align)
+		}
 	}
 }
 

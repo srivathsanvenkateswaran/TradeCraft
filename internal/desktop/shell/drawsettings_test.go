@@ -589,3 +589,44 @@ func TestARowWithoutOpacity(t *testing.T) {
 		t.Errorf("the popup is open %v with opacity %v", p.IsOpen(&ts.host), p.Opacity)
 	}
 }
+
+// The Text tab of a line, as TradingView's (compared on 2026-12-09): the colour and the size on one row
+// without a name, the text, and Text alignment with two selects, Top and Center for a Trendline.
+func TestTheTextTab(t *testing.T) {
+	ts, _ := selectedShell(t)
+	ts.clickToolbar(t, "Settings")
+	ts.w.Frame()
+	ts.pickTab(t, "Text")
+	for _, name := range []string{"Color", "Size"} {
+		if _, ok := ts.w.Find(name); ok {
+			t.Errorf("a row is named %q", name)
+		}
+	}
+	if got := ts.rowControl(t, 0, 0).Size(); got != image.Pt(34, 34) {
+		t.Errorf("the colour is %v", got)
+	}
+	if got := ts.rowControl(t, 0, 1).Size(); got != image.Pt(100, 34) {
+		t.Errorf("the size is %v", got)
+	}
+	if _, ok := ts.w.Find("Text alignment"); !ok {
+		t.Error("no Text alignment row")
+	}
+	for part, want := range []string{"Top", "Center"} {
+		if got := ts.rowControl(t, 2, part).Size(); got != image.Pt(100, 34) {
+			t.Errorf("alignment %d is %v", part, got)
+		}
+		if _, ok := ts.w.Find(want); !ok {
+			t.Errorf("no %q", want)
+		}
+	}
+	ts.clickRow(t, 2, 0)
+	ts.clickText(t, "Bottom")
+	ts.w.Frame()
+	ts.clickButton(t, "Ok")
+	if d := ts.saved(t, "A"); d.Style == nil || d.Style.TextAlign == nil || *d.Style.TextAlign != "bottom center" {
+		t.Errorf("the drawing is %s", oneJSON(t, d))
+	}
+	if got := ts.undoLabel(); got != "change trendline text alignment" {
+		t.Errorf("the label is %q", got)
+	}
+}
