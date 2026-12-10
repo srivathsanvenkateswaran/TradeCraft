@@ -252,9 +252,10 @@ echo "perf.sh: $(sysctl -n machdep.cpu.brand_string), macOS $(sw_vers -productVe
 if [ "$section" = drawings ]; then
 	row 'Run' 'Most bars in view' 'Build p99' 'Frame p99' 'fps' 'Peak footprint, MB' 'Footprint, MB' 'Idle over 10 s'
 	row --- ---: ---: ---: ---: ---: ---: ---:
-	for n in 200 1000; do
-		shell_idle "Shell, fixture, idle, $n drawings" -shell -fixture "$fixture" -drawings "$n"
-		shell_pan "Shell, panning 1,280 bars, $n drawings" -bench-bars 1280 -drawings "$n"
+	# Not n: shell_idle and shell_pan read their numbers into n.
+	for count in 200 1000; do
+		shell_idle "Shell, fixture, idle, $count drawings" -shell -fixture "$fixture" -drawings "$count"
+		shell_pan "Shell, panning 1,280 bars, $count drawings" -bench-bars 1280 -drawings "$count"
 	done
 	exit 0
 fi
