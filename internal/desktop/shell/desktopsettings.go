@@ -1,0 +1,217 @@
+package shell
+
+import (
+	"image"
+	"strings"
+
+	"gioui.org/layout"
+	"gioui.org/op"
+
+	"tradecraft/internal/desktop/icons"
+	"tradecraft/internal/desktop/kit"
+	"tradecraft/internal/desktop/theme"
+)
+
+// DesktopHooks is what only the desktop app has: Config.Desktop. It is nil in the page, which shows none of
+// it: the main menu keeps its Dark theme switch and has no Launch at login and no Proxy rows. Each hook may
+// be nil; a row whose hook is nil isn't shown.
+//
+// The shell writes the preferences ("desktop" in desktop.json, DesktopPrefs) itself; the hooks do what the
+// system needs.
+type DesktopHooks struct {
+	// FollowSystem starts or stops showing the system's appearance (ShowTheme). It is called when the
+	// Color theme is picked as System, and with false when Dark or Light is picked.
+	FollowSystem func(on bool)
+	// LoginItem is whether this executable starts at login: autostart.Enabled for it.
+	LoginItem func() (bool, error)
+	// SetLoginItem turns it on or off.
+	SetLoginItem func(on bool) error
+	// SetProxy applies a proxy URL, "" for none, and says why when it isn't one that can be used.
+	SetProxy func(raw string) error
+}
+
+// The theme preference's value for following the system.
+const themeSystem = "system"
+
+// desktopSettings is the state of the three settings' rows and the Proxy dialog.
+type desktopSettings struct {
+	proxy proxyDialog
+}
+
+// following is whether the window follows the system's appearance: DesktopPrefs().Theme is "system".
+func (s *Shell) following() bool { return s.cfg.Desktop != nil && s.cmds.system.Load() }
+
+// noteFollowing keeps what the menu bar's thread reads (Checked) as the preference has it.
+func (s *Shell) noteFollowing(choice string) { s.cmds.system.Store(choice == themeSystem) }
+
+// pickSystem is Color theme ▸ System: follow the system from now on. It writes the preference and not
+// settings.theme, which the browser and the page read (decision 17).
+func (s *Shell) pickSystem() {
+	h := s.cfg.Desktop
+	if h == nil || s.following() {
+		return
+	}
+	s.SetDesktopPrefs(func(p *DesktopPrefs) { p.Theme = themeSystem })
+	if h.FollowSystem != nil {
+		h.FollowSystem(true)
+	}
+}
+
+// pickTheme is Color theme ▸ Dark or Light, and the main menu's Dark theme switch: it stops following the
+// system, if the window did, and writes settings.theme as it always has.
+func (s *Shell) pickTheme(name string) {
+	if h := s.cfg.Desktop; h != nil && s.following() {
+		s.SetDesktopPrefs(func(p *DesktopPrefs) { p.Theme = "" })
+		if h.FollowSystem != nil {
+			h.FollowSystem(false)
+		}
+		s.ShowTheme("") // the follower does too; a host without one has nothing else that would
+	}
+	s.setTheme(name)
+}
+
+// colorThemeItems is the rows of the Color theme submenu of the main menu, as the preference and the shown
+// theme have them.
+func (s *Shell) colorThemeItems() []kit.MenuItem {
+	sys, dark := s.following(), s.shown.Theme == theme.Dark.Name
+	return []kit.MenuItem{
+		{Label: "System", Checked: sys, Radio: true},
+		{Label: "Dark", Checked: !sys && dark, Radio: true},
+		{Label: "Light", Checked: !sys && !dark, Radio: true},
+	}
+}
+
+// The Color theme submenu's rows.
+const (
+	themeRowSystem = iota
+	themeRowDark
+	themeRowLight
+)
+
+// colorThemePicked does what a row of the Color theme submenu asks.
+func (s *Shell) colorThemePicked(row int) {
+	switch row {
+	case themeRowSystem:
+		s.pickSystem()
+	case themeRowDark:
+		s.pickTheme(theme.Dark.Name)
+	case themeRowLight:
+		s.pickTheme(theme.Light.Name)
+	}
+}
+
+// loginRow reads the Launch at login switch from the system, as the menu opens: what is registered may
+// have changed since, and reads as on only when it names this executable. An entry that can't be read is off.
+func (s *Shell) loginRow() bool {
+	h := s.cfg.Desktop
+	if h == nil || h.LoginItem == nil {
+		return false
+	}
+	on, err := h.LoginItem()
+	return err == nil && on
+}
+
+// toggleLogin switches launch at login. An error is a toast, and the switch shows what the system has.
+func (s *Shell) toggleLogin(on bool) {
+	h := s.cfg.Desktop
+	if h == nil || h.SetLoginItem == nil {
+		return
+	}
+	if err := h.SetLoginItem(on); err != nil {
+		s.host.ToastFor("Launch at login couldn't be changed: "+err.Error(), kit.Failure, 0)
+	}
+}
+
+// proxyDialog is the Proxy… dialog: one field for the URL, with Cancel and Ok.
+type proxyDialog struct {
+	dialog     kit.Dialog
+	field      kit.TextField
+	cancel, ok kit.Button
+	focus      bool   // the field takes the keyboard at the next layout
+	problem    string // why the last Ok was refused, shown under the field until the field changes
+}
+
+// proxyHint is the field's placeholder.
+const proxyHint = "http://host:8080"
+
+// proxyHintLine is the room for the line under the field, in dp: the 13 dp / 18 dp of a hint under a row
+// (measurements 23.4) with 8 above it.
+const (
+	proxyHintGap  = 8
+	proxyHintLine = 18
+)
+
+func (s *Shell) initDesktopSettings() {
+	d := &s.desk.proxy
+	d.cancel = kit.Button{Label: "Cancel"}
+	d.ok = kit.Button{Kind: kit.Primary, Label: "Ok"}
+	d.field.Placeholder = proxyHint
+	d.dialog = kit.Dialog{
+		Title: "Proxy", Body: s.layoutProxyDialog,
+		Foot: []*kit.Button{&d.cancel, &d.ok}, Default: &d.ok,
+	}
+	s.noteFollowing(s.DesktopPrefs().Theme)
+}
+
+// openProxyDialog opens the dialog with the saved proxy in the field, selected, so that typing replaces it.
+func (s *Shell) openProxyDialog() {
+	d := &s.desk.proxy
+	if d.dialog.IsOpen(&s.host) || s.host.Modal() {
+		return
+	}
+	d.field.SetText(s.DesktopPrefs().Proxy)
+	d.problem, d.field.Invalid, d.focus = "", false, true
+	d.dialog.Open(&s.host, &s.header.menu.Button)
+}
+
+// layoutProxyDialog is the dialog's body: the field, and under it what is wrong with it. Ok applies the URL
+// through the hook, which says whether it is one; a refusal stays in the dialog and applies nothing. What was
+// applied is written to the preferences, so that the next launch has it.
+func (s *Shell) layoutProxyDialog(gtx layout.Context) layout.Dimensions {
+	d, th := &s.desk.proxy, s.th
+	if d.focus {
+		d.focus = false
+		d.field.Focus(gtx)
+	}
+	if d.field.Changed(gtx) {
+		d.problem, d.field.Invalid = "", false
+	}
+	_, entered := d.field.Submitted(gtx)
+	switch {
+	case d.field.Escaped(gtx), d.cancel.Clicked(gtx):
+		d.dialog.Close(&s.host)
+	case d.ok.Clicked(gtx) || entered:
+		raw := strings.TrimSpace(d.field.Text())
+		var err error
+		if h := s.cfg.Desktop; h != nil && h.SetProxy != nil {
+			err = h.SetProxy(raw)
+		}
+		if err != nil {
+			d.problem, d.field.Invalid = err.Error(), true
+			break
+		}
+		s.SetDesktopPrefs(func(p *DesktopPrefs) { p.Proxy = raw })
+		d.dialog.Close(&s.host)
+	}
+	if !d.dialog.IsOpen(&s.host) {
+		return layout.Dimensions{}
+	}
+	dp := gtx.Dp
+	field := d.field.Layout(gtx, th, &s.focus).Size
+	if d.problem == "" {
+		return layout.Dimensions{Size: field}
+	}
+	y := field.Y + dp(proxyHintGap)
+	at := op.Offset(image.Pt(0, y)).Push(gtx.Ops)
+	lgtx := gtx
+	lgtx.Constraints = layout.Constraints{Max: image.Pt(gtx.Constraints.Max.X, gtx.Constraints.Max.Y)}
+	hint := th.Label(lgtx, d.problem, kit.Small, th.Down)
+	at.Pop()
+	return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, y+max(hint.Size.Y, dp(proxyHintLine)))}
+}
+
+// loginIcon and proxyIcon are the main menu's two rows' icons.
+var (
+	loginIcon = icons.Login
+	proxyIcon = icons.Proxy
+)

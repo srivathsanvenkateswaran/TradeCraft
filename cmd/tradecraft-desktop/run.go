@@ -199,6 +199,7 @@ func open(home paths.Home, writer *instance.Writer, port int, data shell.Data, w
 		GOOS: runtime.GOOS, Now: time.Now, Wake: wake, OpenURL: server.OpenBrowser,
 		Visible: func() bool { return visible.Visible(d.view.Load()) },
 		DataDir: home.DataDir,
+		Desktop: d.hooks(),
 	})
 	if badProxy != nil {
 		d.shell.Toast("The proxy in "+prefsName+" isn't used: "+badProxy.Error(), kit.Failure, 0)

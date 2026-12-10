@@ -1782,13 +1782,13 @@ So while reconnecting TradingView shows nothing in its legend or header. TradeCr
 
 The order of the menus is the template's: Window before View. There is no About item and no Help menu. Settings…, the zoom items, New tab, New window and Quit have `registerAccelerator: false`: the menu shows the key without registering it, and a click that came from the key is ignored (`filterMenuAccelerator`).
 
-TradeCraft's menu bar (`internal/desktop/macmenu`) is this one with TradeCraft's name: TradeCraft (Settings… `⌘,` · — · Color theme ▸ Dark, Light · — · Quit `⌘Q`), Edit as above, Window (Hide TradeCraft `⌘H` · Hide others · Minimize `⌘M`), View (Toggle full screen `⌃⌘F`). The Window menu is `NSApp.windowsMenu`, as Electron's `window` role makes it.
+TradeCraft's menu bar (`internal/desktop/macmenu`) is this one with TradeCraft's name: TradeCraft (Settings… `⌘,` · — · Color theme ▸ System, Dark, Light · — · Quit `⌘Q`), Edit as above, Window (Hide TradeCraft `⌘H` · Hide others · Minimize `⌘M`), View (Toggle full screen `⌃⌘F`). The Window menu is `NSApp.windowsMenu`, as Electron's `window` role makes it.
 
 | Part | Difference | Reason |
 |---|---|---|
 | App menu | No Zoom ▸ (Zoom +, Zoom -, Reset to 100%) | TradeCraft has no page zoom: unbuilt tools aren't shown |
 | App menu | No New tab, New window, undo of a closed tab, Open link from clipboard | TradeCraft has one window and no tabs or chart links |
-| Color theme | Dark and Light only, no System | TradeCraft doesn't follow the system's appearance |
+| Color theme | The same three items. System is kept in `desktop.json` and writes nothing to `settings.theme`; Dark and Light stop following and write it as before | the browser and the page read `settings.theme` and keep their own theme (stage 3 decision 17) |
 | Hide others | No `⌥⌘H` | Stage 2 gives that key to Hide all drawings (decision 19) |
 | Edit menu | Never greyed, and acts on the text field with the keyboard; without one it does nothing. Undo and Redo are the field's own undo | AppKit takes the key of a disabled item and drops it (`TestADisabledItemTakesItsKey`); the undo stack is stage 2's |
 | Window list, AutoFill, Dictation, Emoji & Symbols | What macOS adds by itself to the Window and Edit menus wasn't seen in either app | read from code only; Task 52 compares the live menus |

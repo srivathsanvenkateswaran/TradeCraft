@@ -70,7 +70,7 @@ func (f *fakeAppearance) counts() (watches, stops int) {
 func themeNow(w *kittest.Window, sh *shell.Shell) bool {
 	w.Frame()
 	w.Frame()
-	return sh.Checked(shell.CmdThemeDark)
+	return sh.Dark()
 }
 
 func writePrefs(t *testing.T, dir, json string) {

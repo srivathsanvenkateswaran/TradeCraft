@@ -72,6 +72,9 @@ type Config struct {
 	// whenever it has changed, for a new price at most once a second. While Visible is false the live feed's
 	// goroutine calls it with new prices. Calls never overlap, and it must not call the shell.
 	OnTitle func(title string)
+	// Desktop is what only the desktop app has: the System choice of the Color theme, Launch at login and the proxy
+	// (desktopsettings.go). nil in the page, which shows none of it.
+	Desktop *DesktopHooks
 
 	quoteTicker newTicker // the watchlist's refresh of its quotes; time.NewTicker's when nil. Tests give a fake
 	noHistory   bool      // nothing is learned of a symbol's history (history.go): tests whose bars say nothing true of it
@@ -161,7 +164,8 @@ type Shell struct {
 	settings  indSettings // indsettings.go
 	// chartSettings is the chart's Settings dialog (settings.go), the header's gear and ⌘,.
 	chartSettings chartSettingsDialog
-	goTo          goToDialog // goto.go
+	goTo          goToDialog      // goto.go
+	desk          desktopSettings // desktopsettings.go
 
 	studies studies                   // studies.go
 	draw    drawState                 // drawings.go
@@ -231,6 +235,7 @@ func New(cfg Config) *Shell {
 	s.initStudies()
 	s.initChartSettings()
 	s.initGoTo()
+	s.initDesktopSettings()
 	s.titleQuote.feed.init(cfg)
 	s.openInitial()
 	if !s.synced {

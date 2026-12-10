@@ -112,6 +112,7 @@ func (s *Shell) SetDesktopPrefs(fn func(p *DesktopPrefs)) {
 			return false
 		}
 		p.Desktop = d
+		s.noteFollowing(d.Theme)
 		return true
 	})
 }

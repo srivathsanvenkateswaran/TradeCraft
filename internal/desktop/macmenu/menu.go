@@ -4,7 +4,7 @@
 // The menus are TradingView Desktop's (its MainMenuService.buildTopBarMenu, read from the app bundle on
 // 2026-12-08): the app menu, Edit, Window and View, in that order, with their items and key equivalents.
 // What TradeCraft hasn't built isn't there: Zoom, New tab, New window, the undo of a closed tab, Open link
-// from clipboard and the System theme. Hide others has no ⌥⌘H, which stage 2 gives to Hide all drawings
+// from clipboard. Hide others has no ⌥⌘H, which stage 2 gives to Hide all drawings
 // (decision 19).
 //
 // An item is either one of the app's commands, which Install's handle runs, or an action of AppKit's own
@@ -20,15 +20,16 @@ type Command uint8
 const (
 	none Command = iota // an item that is an action of AppKit's, a submenu or a line
 
-	Settings   // Settings… ⌘,
-	ThemeDark  // Color theme ▸ Dark, checked while the theme is dark
-	ThemeLight // Color theme ▸ Light
-	Undo       // ⌘Z
-	Redo       // ⇧⌘Z
-	Cut        // ⌘X
-	Copy       // ⌘C
-	Paste      // ⌘V
-	SelectAll  // ⌘A
+	Settings    // Settings… ⌘,
+	ThemeSystem // Color theme ▸ System, checked while the window follows the system
+	ThemeDark   // Color theme ▸ Dark, checked while the theme is dark and not followed
+	ThemeLight  // Color theme ▸ Light
+	Undo        // ⌘Z
+	Redo        // ⇧⌘Z
+	Cut         // ⌘X
+	Copy        // ⌘C
+	Paste       // ⌘V
+	SelectAll   // ⌘A
 
 	end
 )
@@ -70,6 +71,7 @@ var bar = []menu{
 		{Title: "Settings…", Key: ",", Mods: "⌘", Cmd: Settings},
 		{},
 		{Title: "Color theme", Sub: []item{
+			{Title: "System", Cmd: ThemeSystem},
 			{Title: "Dark", Cmd: ThemeDark},
 			{Title: "Light", Cmd: ThemeLight},
 		}},
