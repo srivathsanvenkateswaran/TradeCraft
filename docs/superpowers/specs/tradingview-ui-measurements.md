@@ -2736,6 +2736,18 @@ Differences that stay, with their reason:
 | The right-click menu opens 4 dp under the pointer | The kit's menus hang 4 dp from what they open at (P) |
 | An undo label for a width, a font size and each of the dialog's rows | Our words, "change <name> <what>" (P): 30.6 read only the colour's, the style's, Lock's and two dialog rows' |
 
+**Compared on 2026-12-09** (18:01–18:18 UTC, the side-by-side pass of stage 2's menus: TradingView's widget, `www.tradingview.com/chart/` and TradeCraft's page at 1280 × 800, pixel ratio 1, dark and light; `.superpowers-compare/stage-2-menus-compare.md`, items 5, 6, 7, 10, 14, 15 and 20). What TradingView has, and what PR 5 now does:
+
+| What | TradingView | PR 5 |
+|---|---|---|
+| A colour button's bar | 22 × 4 at x 8, **y 27** in the 38 px button, 4 px under the 16 px icon at 11, 7 | the same; the three icons fill their 16 dp box |
+| The toolbar's tooltip | above the card, 2 px over it (y 27 to 51 over a card at 53), also where that covers the header | the same (kit.Tip.Gap) |
+| The colour popup's lower block | the line under the grid at y 214, the `+` 17 × 17 at 12, 230, "Opacity" at 12, 262, the track at 12, 288, the field at 189, 280, 12 px under the field to the card's bottom; the card 318 high | the same. With Line the thickness and the style follow 6 dp lower, closer together, in the same 436 (P) |
+| The dialog's Style tab (Trendline) | Line (the colour and width button and two line-end selects), Extend, Middle point, Price labels, INFO, Stats, Stats position, Always show stats; **no Style row**: the line's style is in the colour and width popup | Line alone; the other rows aren't built (decision 13) |
+| The dialog's Text tab | the colour (34 × 34) and the font size (select 100 × 34) on one row with no name; the text box 334 × 94; Text alignment, two selects of 100 × 34, Top and Center | the same; the alignment is saved as `style.textAlign`, "top center", with each tool's default (Middle on a Horizontal line, Bottom on a Horizontal ray, 25.4) |
+| The dialog's Coordinates tab | rows "#1 (price, bar)", "#2 (price, bar)"; the price with the symbol's decimals (`65190.91`) in a 100 × 34 field with step buttons (an input of 70 and the buttons' 22), the bar number (`193`) in another; 8 between them; the controls at x 132.9 | the same, the controls 20 after the widest name; a step is a tick of the price and one bar. A point of one part reads "(price)" or "(bar)" (P) |
+| The grip's dots | `#555555` / `#b8b8b8` (computed, the widget) | drawn in those colours (FloatingBg's and Grip's tokens), and so in CI's golden images (each 2 × 2 dot exact at 1×). The page in Chrome showed `#4b4b4b` / `#c8c8c8`, about 78% of the colour over the card, on these dots alone; not explained yet |
+
 ## Not seen
 
 - Toast notifications.
