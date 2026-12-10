@@ -9,6 +9,7 @@ import (
 // Look is how a drawing is shown in a frame.
 type Look struct {
 	Selected, Hover, Preview bool
+	Locked                   bool    // it can't be changed: its own lock or Lock all; it shows no "Add text"
 	Dark                     bool    // the theme, for the few colours TradingView gives per theme (a range's label, a Note)
 	LastClose                float64 // the last bar's close, for positions; NaN without one
 	LastIndex                int

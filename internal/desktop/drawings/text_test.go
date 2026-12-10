@@ -177,3 +177,11 @@ func TestARangesTextIsInTheMiddle(t *testing.T) {
 		}
 	}
 }
+
+// A locked line shows no "Add text": it can't be changed, and a press on it pans the chart.
+func TestALockedLineHasNoHint(t *testing.T) {
+	d := drawingOf(t, "trend", nil, small(100, 200), small(300, 200))
+	if ls := editables(sceneOf(d, smallSpace(), Look{Selected: true, Hover: true, Locked: true})); len(ls) != 0 {
+		t.Errorf("a locked line's labels: %+v", ls)
+	}
+}

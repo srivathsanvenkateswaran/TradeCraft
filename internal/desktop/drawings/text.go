@@ -71,7 +71,7 @@ func placedText(d *Drawing, at Pt, angle float64, h, v Align, lift float64, st S
 		switch {
 		case d.Typing:
 			withPlaceholder(&l, d, lk)
-		case hint && lk.Selected && lk.Hover:
+		case hint && lk.Selected && lk.Hover && !lk.Locked && !d.Locked():
 			withPlaceholder(&l, d, lk)
 			l.Hint = true
 		default:

@@ -255,3 +255,17 @@ func TestADoubleClickOnALineDoesNothing(t *testing.T) {
 		}
 	}
 }
+
+// With Lock all, a selected line under the pointer shows no "Add text", as with its own lock.
+func TestLockAllHidesTheHint(t *testing.T) {
+	m := selectMouse(t)
+	c := m.c
+	onHint(t, m)
+	c.SetDrawMode(DrawMode{LockAll: true})
+	m.hover(m.onLine(0.5))
+	for _, l := range c.draw.scenes[c.shownIndex("a")].Labels {
+		if l.Hint {
+			t.Fatal("a line under Lock all shows its hint")
+		}
+	}
+}

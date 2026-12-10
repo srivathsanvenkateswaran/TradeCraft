@@ -278,6 +278,7 @@ func (c *Chart) buildDrawings(gtx layout.Context) {
 			s.Reset()
 			id := dr.ID()
 			look.Selected, look.Hover, look.Preview = id != "" && id == in.selected, id != "" && id == in.hoverID, dr == &d.preview
+			look.Locked = dr != &d.preview && c.locked(dr)
 			drawings.Build(dr, sp, look, s)
 			d.handles[i] = d.handles[i][:0]
 			if dr == &d.preview || !c.locked(dr) { // Lock all leaves the drawing in progress its handles
