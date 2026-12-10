@@ -204,8 +204,9 @@ func TestSaveSettings(t *testing.T) {
 		t.Errorf("Ok wrote the state %d times, want once", writes)
 	}
 	got := ts.settingsJSON(t)
-	if same, _ := state.SameJSON(got["look"], []byte(`{"grid":"vert"}`)); len(got) != 2 || string(got["bars"]) != "5000" || !same {
-		t.Errorf("the settings are %s, want bars 5000 and the vertical lines alone, and no other key", got)
+	// The new state's first save also writes the zone on screen, UTC (view.go's update).
+	if same, _ := state.SameJSON(got["look"], []byte(`{"grid":"vert"}`)); len(got) != 3 || string(got["bars"]) != "5000" || string(got["utc"]) != "true" || !same {
+		t.Errorf("the settings are %s, want bars 5000, the vertical lines alone and the zone, and no other key", got)
 	}
 	waitForLoad(t, ts.Shell, ts.w, ts.data)
 	calls := ts.data.calls()
@@ -457,8 +458,9 @@ func TestClosingTheWindowKeepsTheSettings(t *testing.T) {
 			}
 			ts.Close()
 			got := ts.settingsJSON(t)
-			if same, _ := state.SameJSON(got["look"], []byte(tc.look)); !same || len(got) != 1 {
-				t.Errorf("after the window closed the settings are %s, want the look %s alone", got, tc.look)
+			// With the zone on screen, which the new state's first save writes.
+			if same, _ := state.SameJSON(got["look"], []byte(tc.look)); !same || len(got) != 2 || string(got["utc"]) != "true" {
+				t.Errorf("after the window closed the settings are %s, want the look %s and the zone", got, tc.look)
 			}
 			if writes != 1 {
 				t.Errorf("closing the window wrote the state %d times, want once", writes)

@@ -150,40 +150,42 @@ func TestChangeWritesOnlyWhatChanged(t *testing.T) {
 	ts.setTf("4h")
 	got := written(t, ts)
 	panes, _ := got["panes"].([]any)
-	if len(got) != 1 || len(panes) != 1 {
+	// With the zone on screen, which a state's first save writes (UTC for a new one).
+	if len(got) != 2 || len(panes) != 1 || !isJSON(t, got["settings"], `{"utc":true}`) {
 		t.Fatalf("after setTf: %v", got)
 	}
 	pane := panes[0].(map[string]any)
 	if pane["symbol"] != "BINANCE:BTCUSDT" || pane["tf"] != "4h" || pane["type"] != "candles" || len(pane) != 4 {
 		t.Errorf("after setTf: %v", pane)
 	}
-	// An empty list of panes is the default chart without indicators in both: only the change is written.
+	// An empty list of panes is the default chart without indicators in both: only the change is written, and the
+	// zone on screen at a state's first save (view.go's update). Each case's last key is that.
 	ts = openTestShell(t, `{"panes":[]}`, &memPrefs{}, image.Pt(1280, 800), 1)
 	ts.setTf("4h")
-	if got := written(t, ts); !isJSON(t, got, `{"panes":[{"tf":"4h"}]}`) {
+	if got := written(t, ts); !isJSON(t, got, `{"panes":[{"tf":"4h"}],"settings":{"utc":false}}`) {
 		t.Errorf("after setTf on empty panes: %v", got)
 	}
 
 	ts = openTestShell(t, "", &memPrefs{}, image.Pt(1280, 800), 1)
 	ts.setTheme("light")
-	if got := written(t, ts); !isJSON(t, got, `{"settings":{"theme":"light"}}`) {
+	if got := written(t, ts); !isJSON(t, got, `{"settings":{"theme":"light","utc":true}}`) {
 		t.Errorf("after setTheme: %v", got)
 	}
 
 	ts = openTestShell(t, `{"panes":[{"symbol":"US:MSFT","compare":["US:AAPL","US:MSFT"]}]}`, &memPrefs{}, image.Pt(1280, 800), 1)
 	ts.setSymbol("US:AAPL")
-	if got := written(t, ts); !isJSON(t, got, `{"panes":[{"symbol":"US:AAPL","compare":["US:MSFT"]}]}`) {
+	if got := written(t, ts); !isJSON(t, got, `{"panes":[{"symbol":"US:AAPL","compare":["US:MSFT"]}],"settings":{"utc":false}}`) {
 		t.Errorf("after setSymbol: %v", got)
 	}
 	ts.setType(chart.Renko)
-	if got := written(t, ts); !isJSON(t, got, `{"panes":[{"symbol":"US:AAPL","type":"renko","compare":["US:MSFT"]}]}`) {
+	if got := written(t, ts); !isJSON(t, got, `{"panes":[{"symbol":"US:AAPL","type":"renko","compare":["US:MSFT"]}],"settings":{"utc":false}}`) {
 		t.Errorf("after setType: %v", got)
 	}
 
 	// The pane on screen is the one changed.
 	ts = openTestShell(t, `{"active":1,"panes":[{"symbol":"A:ONE"},{"symbol":"A:TWO"}]}`, &memPrefs{}, image.Pt(1280, 800), 1)
 	ts.setTf("1h")
-	if got := written(t, ts); !isJSON(t, got, `{"active":1,"panes":[{"symbol":"A:ONE"},{"symbol":"A:TWO","tf":"1h"}]}`) {
+	if got := written(t, ts); !isJSON(t, got, `{"active":1,"panes":[{"symbol":"A:ONE"},{"symbol":"A:TWO","tf":"1h"}],"settings":{"utc":false}}`) {
 		t.Errorf("with active 1: %v", got)
 	}
 }
@@ -196,7 +198,7 @@ func TestTheFirstChangeWritesTheNewChart(t *testing.T) {
 		t.Fatalf("before a change: %v", got)
 	}
 	ts.setSymbol("US:AAPL")
-	if got := written(t, ts); !isJSON(t, got, `{"panes":[{"symbol":"US:AAPL","tf":"1D","type":"candles","indicators":[]}]}`) {
+	if got := written(t, ts); !isJSON(t, got, `{"panes":[{"symbol":"US:AAPL","tf":"1D","type":"candles","indicators":[]}],"settings":{"utc":true}}`) {
 		t.Errorf("after setSymbol: %v", got)
 	}
 }
@@ -227,7 +229,7 @@ func TestChangeKeepsUnknownPaneKeys(t *testing.T) {
 	ts := openTestShell(t, before, &memPrefs{}, image.Pt(1280, 800), 1)
 	ts.setTf("1h")
 	want := `{"other":5,"panes":[{"symbol":"A:ONE","tf":"1h","future":{"a":[1,2]},` +
-		`"indicators":[{"id":"ema","weird":true,"params":{"length":9}}],"log":"maybe"}]}`
+		`"indicators":[{"id":"ema","weird":true,"params":{"length":9}}],"log":"maybe"}],"settings":{"utc":false}}` // and the zone it shows
 	if got := written(t, ts); !isJSON(t, got, want) {
 		t.Errorf("after setTf: %v", got)
 	}

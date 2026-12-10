@@ -59,6 +59,7 @@
     ],
     "settings": {
       "theme": "dark",
+      "utc": false,
       "volume": false
     }
   }

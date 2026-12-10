@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"gioui.org/io/key"
 )
 
 // rightClickTimeAxis right-clicks the time axis.
@@ -131,14 +133,22 @@ func TestAZoneChangeMovesNoDrawing(t *testing.T) {
 	}
 }
 
-// A chart with no zone saved shows UTC, as TradingView's does (30.12); a zone picked stays, in the window and in a
-// new one.
-func TestTheDefaultZoneIsUTC(t *testing.T) {
+// A brand-new state, nothing saved, starts in UTC, as a new chart on TradingView (30.12); the zone goes into the
+// state at the first save, so that today's browser version, which reads an absent key as the local time, agrees
+// from then on. A zone picked stays.
+func TestANewStateStartsInUTC(t *testing.T) {
 	ist := time.FixedZone("IST", 5*3600+1800)
-	ts := clockShell(t, drawingsState(), ist, openBars, image.Pt(1280, 800), 1)
+	ts := clockShell(t, "", ist, openBars, image.Pt(1280, 800), 1)
 	ts.w.Frame()
 	if !ts.shown.UTC || strings.Contains(ts.clockText(t), "+5:30") || ts.chart.Data().Shift != 0 {
-		t.Fatalf("with no zone saved: UTC %v, the clock %q, the bars' shift %d", ts.shown.UTC, ts.clockText(t), ts.chart.Data().Shift)
+		t.Fatalf("a new state: UTC %v, the clock %q, the bars' shift %d", ts.shown.UTC, ts.clockText(t), ts.chart.Data().Shift)
+	}
+	if ts.stateUTC() != "" {
+		t.Errorf("reading the state wrote its zone: %q", ts.stateUTC())
+	}
+	ts.w.Press("I", key.ModAlt) // the first save
+	if ts.stateUTC() != "true" {
+		t.Errorf("after the first save the state's utc is %q", ts.stateUTC())
 	}
 	ts.rightClickTimeAxis()
 	ts.hoverButton(t, "Time zone")
@@ -146,5 +156,20 @@ func TestTheDefaultZoneIsUTC(t *testing.T) {
 	ts.w.Frame()
 	if ts.stateUTC() != "false" || !strings.Contains(ts.clockText(t), "+5:30") {
 		t.Errorf("after the local time: the state's utc %q, the clock %q", ts.stateUTC(), ts.clockText(t))
+	}
+}
+
+// A state that has charts and no zone keeps showing the local time, as before and as today's browser version
+// reads it (re-review, Important 2), and writes utc false at its first save.
+func TestAStateWithChartsKeepsTheLocalTime(t *testing.T) {
+	ist := time.FixedZone("IST", 5*3600+1800)
+	ts := clockShell(t, drawingsState(), ist, openBars, image.Pt(1280, 800), 1)
+	ts.w.Frame()
+	if ts.shown.UTC || !strings.Contains(ts.clockText(t), "+5:30") || ts.chart.Data().Shift != 19800 {
+		t.Fatalf("a state with charts: UTC %v, the clock %q, the bars' shift %d", ts.shown.UTC, ts.clockText(t), ts.chart.Data().Shift)
+	}
+	ts.w.Press("I", key.ModAlt)
+	if ts.stateUTC() != "false" {
+		t.Errorf("after the first save the state's utc is %q", ts.stateUTC())
 	}
 }
