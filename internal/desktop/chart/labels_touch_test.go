@@ -9,7 +9,7 @@ import (
 // at any ratio: they are kept apart by the rows that are drawn (tagRows), which at 1.5× is 27 and not the
 // 25.5 that 17 dp make. The tags of indicators go through the same spreading.
 func TestLabelsTouchWithoutOverlapAtEveryRatio(t *testing.T) {
-	for _, ratio := range []float64{1, 1.25, 1.5, 2} {
+	for _, ratio := range []float64{1, 1.25, 1.5, 1.75, 2, 2.5} {
 		f := &frame{ratio: ratio, plotH: 400, plot: image.Rect(0, 0, 800, int(400*ratio))}
 		for _, countdown := range []bool{false, true} {
 			below, extra := 0.0, 0
