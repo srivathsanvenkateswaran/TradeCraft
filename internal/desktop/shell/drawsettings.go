@@ -46,8 +46,8 @@ const (
 	dsText       unit.Dp = 334
 	dsTextH      unit.Dp = 94
 	dsTextAlone  unit.Dp = 166 // the text field of a tab with no other row
-	dsPointPrice unit.Dp = 120 // (P) the price field of a point's row, and the bar number's after it
-	dsPointBar   unit.Dp = 70
+	dsPointPrice unit.Dp = 100 // the price field of a point's row, and the bar number's after it, each with
+	dsPointBar   unit.Dp = 100 // step buttons (compared on 2026-12-09, 30.11)
 	dsPointGap   unit.Dp = 8
 )
 
@@ -251,6 +251,7 @@ func (s *Shell) newDSRow(d *drawings.Drawing, r drawings.Row) *dsRow {
 		row.text.SetText(asString(styleValue(d, r.Key)))
 	case drawings.RowPoint:
 		row.price.Numeric, row.bar.Numeric, row.bar.Whole = true, true, true
+		row.price.Stepper, row.bar.Stepper = true, true
 		row.price.Width, row.bar.Width = dsPointPrice, dsPointBar
 		s.fillPoint(d, row)
 	}
@@ -264,7 +265,7 @@ func (s *Shell) fillPoint(d *drawings.Drawing, row *dsRow) {
 		return
 	}
 	p := d.Points[n]
-	row.price.SetText(strconv.FormatFloat(p.Price, 'f', -1, 64))
+	row.price.SetText(strconv.FormatFloat(p.Price, 'f', s.chart.Decimals(), 64)) // as the chart writes it
 	row.bar.SetText(strconv.Itoa(s.barNumber(p.Time)))
 }
 
@@ -638,6 +639,21 @@ func (s *Shell) dsRowEvents(gtx layout.Context, d *drawings.Drawing, r *dsRow) {
 		s.edit(r, key, r.text.Text())
 	}
 	if r.row.Kind == drawings.RowPoint {
+		// A step is a tick of the price, as the chart writes it, and one bar.
+		if n := r.price.Stepped(gtx); n != 0 {
+			if f, err := strconv.ParseFloat(strings.TrimSpace(r.price.Text()), 64); err == nil {
+				dec := s.chart.Decimals()
+				f = math.Round((f+float64(n)*math.Pow(10, -float64(dec)))*math.Pow(10, float64(dec))) / math.Pow(10, float64(dec))
+				r.price.SetText(strconv.FormatFloat(f, 'f', dec, 64))
+				s.edit(r, key+".price", f)
+			}
+		}
+		if n := r.bar.Stepped(gtx); n != 0 {
+			if b, err := strconv.Atoi(strings.TrimSpace(r.bar.Text())); err == nil {
+				r.bar.SetText(strconv.Itoa(b + n))
+				s.edit(r, key+".time", s.barTime(b+n))
+			}
+		}
 		if _, ok := r.price.Submitted(gtx); ok || r.price.Blurred(gtx) {
 			if f, err := strconv.ParseFloat(strings.TrimSpace(r.price.Text()), 64); err == nil {
 				s.edit(r, key+".price", f)
@@ -669,7 +685,7 @@ func (s *Shell) layoutDrawSettings(gtx layout.Context) layout.Dimensions {
 		case drawings.RowCheckColor:
 			x = max(x, gtx.Dp(dsCheck)+gtx.Dp(dsCheckGap)+th.Measure(gtx, r.row.Label, kit.Roomy).X)
 		default:
-			x = max(x, th.Measure(gtx, r.row.Label, kit.Roomy).X)
+			x = max(x, th.Measure(gtx, dsRowLabel(r.row), kit.Roomy).X)
 		}
 	}
 	x += gtx.Dp(dsLabelGap)
@@ -699,10 +715,11 @@ func (s *Shell) layoutDSRow(gtx layout.Context, th *kit.Theme, d *drawings.Drawi
 		if r.row.Label == "" {
 			return
 		}
+		name := dsRowLabel(r.row)
 		lgtx := gtx
 		lgtx.Constraints = layout.Constraints{Max: image.Pt(max(0, x-gtx.Dp(dsLabelGap)), row)}
 		m := op.Record(gtx.Ops)
-		dims := th.Label(lgtx, r.row.Label, kit.Roomy, th.Text)
+		dims := th.Label(lgtx, name, kit.Roomy, th.Text)
 		call := m.Stop()
 		at := op.Offset(image.Pt(0, y+(row-dims.Size.Y)/2)).Push(gtx.Ops)
 		call.Add(gtx.Ops)
@@ -873,4 +890,19 @@ func alignOf(saved string, defaults []string) (v, h string) {
 		}
 	}
 	return v, h
+}
+
+// dsRowLabel is a row's name as the dialog writes it: a point's says what its fields are, "#1 (price, bar)",
+// as TradingView's (compared on 2026-12-09); "(price)" and "(bar)" for a point of one part (P).
+func dsRowLabel(r drawings.Row) string {
+	if r.Kind != drawings.RowPoint {
+		return r.Label
+	}
+	switch r.Part {
+	case drawings.PointPrice:
+		return r.Label + " (price)"
+	case drawings.PointBar:
+		return r.Label + " (bar)"
+	}
+	return r.Label + " (price, bar)"
 }
