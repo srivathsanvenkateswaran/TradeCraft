@@ -151,14 +151,16 @@ var rectBehaviour = Behaviour{
 		{WidthMenu, "Line tool width", "style.width"},
 		{StyleMenu, "Style", "style.dash"},
 	},
-	// Extend and Middle line aren't built (overview, decision 13).
+	// Extend and Middle line aren't built (overview, decision 13). The border's style is in the popup of the
+	// Border row, as a line's is (lineSettings).
 	Settings: []Tab{
 		{Name: "Style", Rows: []Row{
 			{Kind: RowLine, Label: "Border", Key: "color"},
 			{Kind: RowCheckColor, Label: "Background", Key: "style.fill"},
-			{Kind: RowSelect, Label: "Style", Key: "style.dash", Options: styleNames},
 		}},
-		lineSettings[1],
+		// The text starts in the middle of the box, TradingView's "Inside" (25.4), which stands where a line
+		// has Middle.
+		textTabAt("Inside", "Center", "Top", "Inside", "Bottom"),
 		lineSettings[2],
 	},
 }
@@ -170,15 +172,38 @@ func buildRect(d *Drawing, sp Space, look Look, out *Scene) {
 	st := d.Style()
 	b := boxOf(d, sp)
 	// Its inside is a hit only while it is selected (the comparison of PR 6 with TradingView, item 2).
-	out.Fills = append(out.Fills, Fill{P: append([]Pt(nil), b.C[:]...), Color: st.Fill, Body: look.Selected})
+	out.Fills = append(out.Fills, Fill{P: append([]Pt(nil), b.C[:]...), Color: st.FillShown(), Body: look.Selected && !st.NoFill})
 	along := 0.0
 	for i := range 4 {
 		p, q := b.C[i], b.C[(i+1)%4]
 		out.Lines = append(out.Lines, Line{A: p, B: q, Color: st.Line, Width: st.Width, Dash: st.Dash, Phase: along, Body: true, Joined: true})
 		along += math.Hypot(q.X-p.X, q.Y-p.Y)
 	}
-	// Its text, or its hint, in the box's middle (25.4: "Inside" and "Center").
-	placedText(d, Pt{(b.C[0].X + b.C[2].X) / 2, (b.C[0].Y + b.C[2].Y) / 2}, 0, AlignMiddle, AlignMiddle, 0, st, look, true, out)
+	// Its text, or its hint, in the box's middle (25.4: "Inside" and "Center"), or where its saved Text
+	// alignment says: above the box for Top and under it for Bottom, lineTextGap away; from its left side for
+	// Left and up to its right side for Right, that far in when it is inside (P: only the default was
+	// measured).
+	at, ha, va := Pt{(b.C[0].X + b.C[2].X) / 2, (b.C[0].Y + b.C[2].Y) / 2}, AlignMiddle, AlignMiddle
+	if st.Aligned {
+		x0, x1 := min(b.C[0].X, b.C[2].X), max(b.C[0].X, b.C[2].X)
+		y0, y1 := min(b.C[0].Y, b.C[2].Y), max(b.C[0].Y, b.C[2].Y)
+		in := 0.0
+		switch {
+		case st.AlignV < 0:
+			at.Y, va = y0-lineTextGap, AlignEnd
+		case st.AlignV > 0:
+			at.Y, va = y1+lineTextGap, AlignStart
+		default:
+			in = lineTextGap
+		}
+		switch {
+		case st.AlignH < 0:
+			at.X, ha = x0+in, AlignStart
+		case st.AlignH > 0:
+			at.X, ha = x1-in, AlignEnd
+		}
+	}
+	placedText(d, at, 0, ha, va, 0, st, look, true, out)
 	// The marks are #2962ff whatever the line's colour: TradingView's purple Rectangle has blue ones (the
 	// comparison of PR 6, item 3), against the rule PR 4 set for the lines (P: a coloured range not tried).
 	boxMarks(d.Points[0], d.Points[1], browserBlue, out)
@@ -298,7 +323,7 @@ func rangeBehaviour(price, time, edges bool) Behaviour {
 		Build: func(d *Drawing, sp Space, look Look, out *Scene) {
 			st := d.Style()
 			lk := rangeLook{
-				Fill: st.Fill, Line: st.Line, Arrow: st.Line, LabelFill: rangeLabelLight, LabelText: color.NRGBA{A: 0xff}, Marks: st.Line,
+				Fill: st.FillShown(), Line: st.Line, Arrow: st.Line, LabelFill: rangeLabelLight, LabelText: color.NRGBA{A: 0xff}, Marks: st.Line,
 				LineWidth: st.Width, ArrowWidth: st.Width, Head: 14, Price: price, Time: time, EdgeLines: edges,
 				LabelPadY: rangeLabelPadY,
 			}
@@ -324,7 +349,7 @@ func rangeBehaviour(price, time, edges bool) Behaviour {
 				{Kind: RowLine, Label: "Line", Key: "color"},
 				{Kind: RowCheckColor, Label: "Background", Key: "style.fill"},
 			}},
-			lineSettings[1],
+			plainTextTab,
 			lineSettings[2],
 		},
 	}

@@ -19,13 +19,11 @@ import (
 	"tradecraft/internal/backtest"
 	"tradecraft/internal/customjs"
 	"tradecraft/internal/jsonx"
+	"tradecraft/internal/version"
 )
 
-// Version is tradecraft-cli's version (it follows the app's).
-const Version = "0.1.0"
-
 // globalFlags work with every command, before or after it.
-var globalFlags = flagSpec{"json": false, "connect": true, "headless": false, "root": true, "help": false, "h": false}
+var globalFlags = flagSpec{"json": false, "connect": true, "headless": false, "root": true, "help": false, "h": false, "version": false}
 
 // env is what a command runs with.
 type env struct {
@@ -90,9 +88,13 @@ func init() {
 			help: "  alerts list\n  alerts log                       the last times an alert fired\n  alerts add <symbol> --when 'close crossesAbove 100000' [--tf 1h] [--trigger once|oncePerBar|oncePerBarClose]\n             [--when ...] [--match all|any] [--indicator rsi=rsi,length=14] [--message TEXT] [--webhook URL]\n  alerts add --watchlist NAME --when ...      every symbol on a watchlist\n  alerts add --file alert.json                the body POST /api/alerts takes (docs/api.md)\n  alerts rm <id>...\n\n" +
 				"Headless, an alert change goes to the TradeCraft app running on the same data folder when there is\none (it checks alerts every 15 s), and into the data folder's alerts.json when there isn't.",
 			run: runAlerts},
+		{name: "pairing", args: "[list|revoke <id>|revoke all|resume]", summary: "Show the code that pairs a browser on another machine, and revoke paired browsers",
+			help: "  pairing                  the code and the paired browsers\n  pairing revoke <id>      unpair one browser; it sees nothing more, open pages included\n  pairing revoke all       unpair every browser\n  pairing resume           lift the pauses after wrong codes\n\n" +
+				"It asks the TradeCraft running on this data folder, or with --connect the one at that address, which\nanswers only on its own machine. With none running it reads and changes the data folder's pairing.json.",
+			run: runPairing},
 		{name: "mcp", summary: "Run the MCP server on stdin/stdout for AI agents (Claude Code, Codex, ...)", run: runMCP},
 		{name: "version", summary: "Print the version", run: func(e *env, a args) error {
-			fmt.Fprintf(e.out, "tradecraft-cli %s\n", Version)
+			fmt.Fprintln(e.out, version.Line("tradecraft-cli"))
 			return nil
 		}},
 	}
@@ -161,6 +163,10 @@ func Main(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "tradecraft-cli: %v\n", err)
 		return 2
 	}
+	if a.on("version") && !a.on("help") && !a.on("h") {
+		fmt.Fprintln(stdout, version.Line("tradecraft-cli"))
+		return 0
+	}
 	if a.on("help") || a.on("h") {
 		if cmd != nil {
 			commandHelp(stdout, cmd)
@@ -204,7 +210,7 @@ func pickBackend(a args, paths Paths) Backend {
 	if url != "" {
 		return NewRemote(url)
 	}
-	return NewLocal(paths, Version)
+	return NewLocal(paths, version.Short())
 }
 
 type usageError struct{ msg string }
@@ -219,7 +225,7 @@ func needArgs(a args, n int, what string) error {
 }
 
 func usage(w io.Writer) {
-	fmt.Fprintf(w, "tradecraft-cli %s: TradeCraft from the command line, and an MCP server for AI agents.\n\n", Version)
+	fmt.Fprintf(w, "tradecraft-cli %s: TradeCraft from the command line, and an MCP server for AI agents.\n\n", version.Short())
 	fmt.Fprintln(w, "Usage: tradecraft-cli <command> [arguments] [flags]")
 	fmt.Fprintln(w, "\nCommands:")
 	tw := newTable(w)
@@ -233,6 +239,7 @@ Flags for every command:
   --connect URL      use a running TradeCraft (http://127.0.0.1:3777) instead of working headless;
                      TRADECRAFT_URL sets it too, --headless ignores TRADECRAFT_URL
   --root DIR         the TradeCraft folder (custom/, data/); TRADECRAFT_ROOT sets it too
+  --version          print the version, as the version command does
 
 Headless (the default) runs everything in this process and uses the app's data folder: QT_DATA_DIR,
 else data/ in the TradeCraft folder. QT_OFFLINE=1 serves the bundled test data.

@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"gioui.org/io/pointer"
 )
 
 // With 200 drawings on the chart and one selected, ten seconds of an idle window lay out no frame but the
@@ -23,7 +25,12 @@ func TestIdleWithDrawingsAsksForNoFrames(t *testing.T) {
 		t.Fatal("no drawing daa")
 	}
 	ts.w.Frame()
-	ts.w.Move(5, 300) // the pointer rests on the chart, away from the drawings
+	// The pointer rests on the chart's plot, right of the drawing column, away from the drawings.
+	ts.w.Move(float32(ts.regions.chart.Min.X+5), 300)
+	ts.w.Frame()
+	if c := ts.w.Cursor(); c != pointer.CursorCrosshair {
+		t.Fatalf("the pointer has the cursor %v, not the chart's crosshair", c)
+	}
 	ts.w.Frame()
 	frames := ts.w.Frames()
 	ts.w.Advance(10 * time.Second)

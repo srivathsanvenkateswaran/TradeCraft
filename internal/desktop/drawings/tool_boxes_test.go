@@ -253,11 +253,13 @@ func TestRectToolbarAndSettings(t *testing.T) {
 		t.Fatalf("the tabs are %v", tabs)
 	}
 	style := b.Settings[0].Rows
-	if len(style) != 3 || style[0].Kind != RowLine || style[0].Label != "Border" || style[0].Key != "color" ||
-		style[1].Kind != RowCheckColor || style[1].Label != "Background" || style[1].Key != "style.fill" || style[2].Key != "style.dash" {
+	// The border's style is in the Border row's popup, and the Text tab is a line's (PR 5).
+	if len(style) != 2 || style[0].Kind != RowLine || style[0].Label != "Border" || style[0].Key != "color" ||
+		style[1].Kind != RowCheckColor || style[1].Label != "Background" || style[1].Key != "style.fill" {
 		t.Errorf("the Style tab is %+v", style)
 	}
-	if text := b.Settings[1].Rows; len(text) != 3 || text[0].Key != "style.textColor" || text[1].Key != "style.fontSize" || text[2].Kind != RowText {
+	if text := b.Settings[1].Rows; len(text) != 3 || text[0].Kind != RowTextStyle || text[0].Key != "style.textColor" ||
+		text[1].Kind != RowText || text[2].Kind != RowAlign {
 		t.Errorf("the Text tab is %+v", text)
 	}
 	if co := b.Settings[2].Rows; len(co) != 2 || co[0].Key != "points.0" || co[1].Key != "points.1" {

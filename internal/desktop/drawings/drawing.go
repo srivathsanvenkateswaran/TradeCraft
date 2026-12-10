@@ -38,7 +38,15 @@ type Style struct {
 	FontSize     float64 // sp
 	Levels       []Level
 	Stop, Target color.NRGBA // a position's fills
-	BrowserText  bool        // a text the browser made: white on a box in Line
+	// Aligned is whether the drawing saved its Text alignment ("textAlign", as "top center"); AlignV and
+	// AlignH are then the two choices: -1 for Top and Left, 0 for Middle (a Rectangle's Inside) and Center, 1
+	// for Bottom and Right. Without it a tool draws its text where it always has (text.go).
+	Aligned        bool
+	AlignV, AlignH int
+	// NoFill is a fill that isn't drawn: the dialog's Background check box unticked, saved as the style's
+	// "fillVisible": false (P: our key; the browser version doesn't read it). Fill keeps its colour.
+	NoFill      bool
+	BrowserText bool // a text the browser made: white on a box in Line
 }
 
 // browserBlue is the colour the browser draws a drawing in that has none (web/js/drawings.js, COLORS.line),
@@ -122,6 +130,14 @@ func (d *Drawing) ID() string {
 // Locked is whether the drawing is locked: it is selected but not moved, and shows no handles.
 func (d *Drawing) Locked() bool { return d.Raw.Locked != nil && *d.Raw.Locked }
 
+// Pane is the uid of the indicator whose pane the drawing is in, "" for the price pane (Task D68b).
+func (d *Drawing) Pane() string {
+	if d.Raw.Pane == nil {
+		return ""
+	}
+	return *d.Raw.Pane
+}
+
 // Hidden is whether the drawing is hidden: it is neither drawn nor hit.
 func (d *Drawing) Hidden() bool { return d.Raw.Hidden != nil && *d.Raw.Hidden }
 
@@ -193,7 +209,22 @@ func (d *Drawing) readStyle() Style {
 		s.Target = c
 	}
 	s.BrowserText = id == "text" && st.TextColor == nil
+	if st.TextAlign != nil {
+		s.AlignV, s.AlignH, s.Aligned = readAlign(*st.TextAlign)
+	}
+	if raw, ok := st.Extra["fillVisible"]; ok {
+		var on bool
+		s.NoFill = json.Unmarshal(raw, &on) == nil && !on
+	}
 	return s
+}
+
+// FillShown is the fill as it is drawn: Fill, or no colour for NoFill.
+func (s Style) FillShown() color.NRGBA {
+	if s.NoFill {
+		return color.NRGBA{}
+	}
+	return s.Fill
 }
 
 // readLevels is the saved levels that have a value. A level without a colour that parses has the default

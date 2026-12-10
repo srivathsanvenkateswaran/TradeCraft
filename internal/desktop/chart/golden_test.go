@@ -414,6 +414,8 @@ func TestGolden(t *testing.T) {
 				c.BatchPaths = way.batchPaths
 				img := renderChart
 				switch {
+				case gc.Controls != "":
+					img = renderControls(gc)
 				case gc.Selected:
 					img = renderOnHandle
 				case gc.Legend:

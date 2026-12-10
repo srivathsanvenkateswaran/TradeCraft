@@ -150,7 +150,7 @@ func (c *Chart) computeScales(gtx layout.Context, f *frame) Status {
 	c.paneNums = c.paneNumbers(c.paneNums)
 	panes := len(c.paneNums)
 	avail := float64(f.size.Y) - f.axisH*r - float64(panes*f.separator())
-	c.paneHs = paneHeights(c.paneHs, avail, panes, paneStretch)
+	c.paneHs = c.paneHeightsNow(c.paneHs, avail, panes, f)
 	ph := c.paneHs[0]
 	f.plot, f.panes = image.Rectangle{}, nil
 	if pw < minPlot || ph < minPlot {

@@ -92,7 +92,10 @@ type Drawing struct {
 	Target         *float64        // "target": a position's target price
 	Anchors        json.RawMessage // "anchors": no stage 2 tool reads it
 	VisibleOn      json.RawMessage // "visibleOn": stage 7 reads it
-	Extra          map[string]json.RawMessage
+	// Pane is "pane": the uid of the indicator whose pane the drawing is in; absent for the price pane (Task
+	// D68b). One that isn't a string stays in Extra.
+	Pane  *string
+	Extra map[string]json.RawMessage
 }
 
 // Point is a place on the chart: UTC seconds and a price.
@@ -108,7 +111,7 @@ type Style struct {
 	Fill                   *string    // "fill": a CSS colour with alpha
 	TextColor              *string    // "textColor"
 	FontSize               *float64   // "fontSize"
-	TextAlign              *string    // "textAlign": kept, not read in stage 2
+	TextAlign              *string    // "textAlign": "top center"; where a line's, a Rectangle's or a channel's text stands
 	Levels                 []FibLevel // "levels"
 	TrendLine              *bool      // "trendLine": a Fib retracement's diagonal is drawn; absent is true
 	StopColor, TargetColor *string    // "stopColor", "targetColor"
@@ -209,6 +212,7 @@ func (d *Drawing) fields() ([]field, *map[string]json.RawMessage) {
 		optional("target", &d.Target, floatCodec),
 		raw("anchors", &d.Anchors),
 		raw("visibleOn", &d.VisibleOn),
+		optional("pane", &d.Pane, stringCodec),
 	}, &d.Extra
 }
 
@@ -463,7 +467,8 @@ func (d Drawing) clone() Drawing {
 	return Drawing{ID: clonePtr(d.ID), Type: clonePtr(d.Type), Points: cloneSlice(d.Points, Point.clone),
 		Text: clonePtr(d.Text), Color: clonePtr(d.Color), RR: clonePtr(d.RR), Style: d.Style.clone(),
 		Inputs: d.Inputs.clone(), Locked: clonePtr(d.Locked), Hidden: clonePtr(d.Hidden), Target: clonePtr(d.Target),
-		Anchors: bytes.Clone(d.Anchors), VisibleOn: bytes.Clone(d.VisibleOn), Extra: cloneExtra(d.Extra)}
+		Anchors: bytes.Clone(d.Anchors), VisibleOn: bytes.Clone(d.VisibleOn), Pane: clonePtr(d.Pane),
+		Extra: cloneExtra(d.Extra)}
 }
 
 func (s *Style) clone() *Style {

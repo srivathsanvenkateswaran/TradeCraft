@@ -54,8 +54,8 @@ type view struct {
 	Type       chart.Type
 	TypeID     string // the pane's type as the state has it, "" for none; Type is candles for an unknown one
 	Log        bool
-	// Scale is the pane's scale when it is one the desktop knows, scalePercent, and "" otherwise. Log
-	// wins over it (mode). Inverted is whether the price scale is upside down.
+	// Scale is the pane's scale when it is one the desktop knows, scalePercent or scaleIndexed, and ""
+	// otherwise. Log wins over it (mode). Inverted is whether the price scale is upside down.
 	Scale      string
 	Inverted   bool
 	Indicators []state.Indicator
@@ -63,6 +63,7 @@ type view struct {
 	Volume     bool
 	Bars       int
 	UTC        bool
+	Keep       bool // settings.stayInDrawMode: the drawing column's Keep drawing (drawmodes.go)
 	// The chart look's part that the desktop reads: which of the grid's lines show, and how much of a
 	// pane's height stays free above and under the prices, in percent.
 	VertGrid, HorzGrid      bool
@@ -93,11 +94,19 @@ type watchList struct {
 //
 // The chart on screen is panes[active], or panes[0] when active is missing or out of range. 1b shows one
 // chart whatever layout says. A type the desktop doesn't know shows candles.
+// newState is whether st has nothing of a chart saved, as a new install's: no panes and no drawings.
+func newState(st *state.State) bool {
+	return st.Panes == nil && (st.Drawings == nil || st.Drawings.Len() == 0)
+}
+
 func viewOf(s *state.State) view {
 	v := view{
 		Symbol: defaultSymbol, TF: defaultTf, Type: chart.Candles,
 		Theme: defaultTheme, Volume: true, Bars: defaultBars,
 		VertGrid: true, HorzGrid: true,
+		// A new state is in UTC, as a new chart on TradingView (30.12); one with charts and no zone saved keeps
+		// the local time, as before and as today's browser version reads it. The first save writes it (update).
+		UTC:          newState(s),
 		MarginTop:    int(math.Round(chart.DefaultMargins.Top * 100)),
 		MarginBottom: int(math.Round(chart.DefaultMargins.Bottom * 100)),
 	}
@@ -115,8 +124,8 @@ func viewOf(s *state.State) view {
 			v.Type, _ = chart.ParseType(v.TypeID)
 		}
 		v.Log = pane.Log != nil && *pane.Log
-		if pane.Scale != nil && *pane.Scale == scalePercent {
-			v.Scale = scalePercent
+		if pane.Scale != nil && knownScale(*pane.Scale) {
+			v.Scale = *pane.Scale
 		}
 		v.Inverted = pane.Inverted != nil && *pane.Inverted
 		v.Indicators = cloneIndicators(pane.Indicators)
@@ -133,7 +142,10 @@ func viewOf(s *state.State) view {
 		if st.Bars != nil {
 			v.Bars = min(max(*st.Bars, minBars), series.MaxBars)
 		}
-		v.UTC = st.UTC != nil && *st.UTC
+		if st.UTC != nil {
+			v.UTC = *st.UTC
+		}
+		v.Keep = st.StayInDrawMode != nil && *st.StayInDrawMode
 		if look := st.Look; look != nil {
 			if look.Grid != nil {
 				v.VertGrid, v.HorzGrid = gridLines(*look.Grid)
@@ -207,10 +219,26 @@ func cloneIndicators(is []state.Indicator) []state.Indicator {
 // brings the state up to date.
 func (s *Shell) update(fn func(st *state.State)) {
 	s.cfg.State.Update(Origin, func(st *state.State) {
+		// A state without a zone gets the one on screen at its first save, so that today's browser version, which
+		// reads an absent settings.utc as the local time, shows the same from then on.
+		unset := st.Settings == nil || st.Settings.UTC == nil
+		var before []byte
+		if unset {
+			before, _ = st.Marshal()
+		}
 		fn(st)
 		if p := activePane(st); p >= 0 && st.Panes[p].Symbol != nil && *st.Panes[p].Symbol == s.resolved.asked && s.resolved.asked != "" {
 			got := s.resolved.got
 			st.Panes[p].Symbol = &got
+		}
+		if unset && (st.Settings == nil || st.Settings.UTC == nil) {
+			if after, _ := st.Marshal(); !bytes.Equal(before, after) {
+				utc := s.shown.UTC
+				if st.Settings == nil {
+					st.Settings = &state.Settings{}
+				}
+				st.Settings.UTC = &utc
+			}
 		}
 	})
 	s.own = true

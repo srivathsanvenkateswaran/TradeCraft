@@ -998,6 +998,34 @@ func TestCloneCopiesV2(t *testing.T) {
 	}
 }
 
+// A drawing in an indicator's pane keeps "pane", the indicator's uid, and is written back to the byte (Task
+// D68b).
+func TestDrawingKeepsPane(t *testing.T) {
+	s, ds := drawingsV2(t)
+	d := ds["v2pan0001"]
+	if d == nil || d.Pane == nil || *d.Pane != "r1" || d.Extra != nil {
+		t.Fatalf("the pane's drawing: %+v", d)
+	}
+	if c := d.clone(); c.Pane == d.Pane || *c.Pane != "r1" {
+		t.Error("clone shares the pane, or lost it")
+	}
+	if got := marshal(t, s); !sameJSON(t, got, string(read(t, "drawings-v2.json"))) {
+		t.Errorf("the fixture doesn't round-trip:\n%s", got)
+	}
+}
+
+// A pane that isn't a string is kept as it was, in Extra.
+func TestAPaneOfAnotherTypeStaysInExtra(t *testing.T) {
+	s := parse(t, `{"drawings":{"X":[{"id":"a","type":"trend","pane":3}]}}`)
+	ds, _ := s.Drawings.Get("X")
+	if ds[0].Pane != nil || string(ds[0].Extra["pane"]) != "3" {
+		t.Errorf("the drawing is %+v", ds[0])
+	}
+	if got := string(marshal(t, s)); !strings.Contains(got, `"pane":3`) && !strings.Contains(got, `"pane": 3`) {
+		t.Errorf("written back: %s", got)
+	}
+}
+
 // A Fib's Trend line check is the style's "trendLine", a typed field: read, written back as it was, copied by
 // Clone; a value of another type is kept where it was.
 func TestTrendLineIsAStyleField(t *testing.T) {

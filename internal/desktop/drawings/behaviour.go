@@ -87,6 +87,13 @@ func Built(id string) bool { return behaviourOf(id) != nil }
 
 func behaviourOf(id string) *Behaviour { return behaviours[id] }
 
+// BehaviourOf is the tool's Behaviour, for what the selected drawing's toolbar and dialog show: its
+// controls and its tabs. It is false for a tool that isn't built.
+func BehaviourOf(id string) (*Behaviour, bool) {
+	b := behaviourOf(id)
+	return b, b != nil
+}
+
 // ControlKind is what a button of the selected drawing's toolbar does.
 type ControlKind uint8
 
@@ -131,16 +138,28 @@ const (
 	RowHeader                    // a section's header
 	RowLevels                    // a Fib retracement's levels
 	RowWidth                     // a width alone: Key is "style.width"
-	RowTextColor                 // a text colour and a font size: Key is the colour's, and the size is "style.fontSize"
+	// RowTextStyle is the text's colour and size on one row without a name, as TradingView's Text tab has
+	// them: Key is the colour's, the size is "style.fontSize" with Options as its choices.
+	RowTextStyle
+	// RowAlign is Text alignment: a select of Top, Middle and Bottom and one of Left, Center and Right. Key is
+	// "style.textAlign", saved as "top center"; Options are the tool's defaults, the vertical one first, and
+	// after them the vertical choices' names when the tool has its own (a Rectangle's Top, Inside, Bottom).
+	RowAlign
+	// RowTextColor is RowTextStyle with a name before it: a Note's and a position's Text.
+	RowTextColor
 )
 
 // Row is a row of a settings tab.
 type Row struct {
-	Kind    RowKind
-	Label   string
-	Key     string    // what it writes: "color", "inputs.risk"
-	Options []string  // a RowSelect's choices
+	Kind  RowKind
+	Label string
+	Key   string // what it writes: "color", "inputs.risk"
+	// Options is a RowSelect's choices, the font sizes of a RowTextStyle or a RowTextColor, a RowAlign's two
+	// defaults, and the units of a RowNumber that has a select after its field (UnitValues).
+	Options []string
 	Part    PointPart // a RowPoint's fields
+	// NoOpacity is a colour row whose popup has no opacity (30.4).
+	NoOpacity bool
 }
 
 // PointPart is which of a point's two coordinates a RowPoint shows: a Horizontal line's dialog has the

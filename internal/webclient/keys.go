@@ -14,6 +14,7 @@ type Key struct {
 	Alt, Ctrl, Shift, Meta bool
 	Repeat, Composing      bool
 	OnTextArea             bool // the event's target is Gio's text area
+	Mac                    bool // the visitor's system is a Mac, whose shortcuts take ⌘ where others' take Ctrl
 }
 
 // Forward says what the page does with a key event that the window got: send a copy to Gio's text area
@@ -33,6 +34,11 @@ func Forward(k Key) (key string, forward, cancel bool) {
 		return editingKey(k)
 	case k.Key == "Alt": // its release ends a shortcut that is held, whatever else is down by then
 		return k.Key, true, false
+	case k.Alt && !k.Shift && k.Code == "KeyH" && (k.Mac && k.Meta && !k.Ctrl || !k.Mac && k.Ctrl && !k.Meta):
+		// ⌘⌥H on a Mac, Ctrl+Alt+H elsewhere: Hide all drawings (the shell's bindings). The other system's
+		// form isn't the app's and stays the browser's. Whether a Mac's browser gets ⌘⌥H at all, where the
+		// system has it for Hide Others, is Task D69's to find out.
+		return "h", true, true
 	case k.Meta || k.Ctrl: // ⌘T, ⌘L, ⌘R, zoom, Ctrl+Tab; Ctrl with Alt is AltGr on Windows
 		return undoKey(k)
 	}
@@ -42,6 +48,10 @@ func Forward(k Key) (key string, forward, cancel bool) {
 		// the Back button, with D the address bar, with a digit a tab on Linux.
 		if c, ok := letterOrDigit(k.Code); ok && (!k.Shift && shell.PageHasAlt(strings.ToUpper(c)) ||
 			k.Shift && shell.PageHasAltShift(strings.ToUpper(c))) {
+			return c, true, true
+		}
+		// ⌥⇧R arms Rectangle: forwarded with its Shift (ForwardShift).
+		if c, ok := letterOrDigit(k.Code); ok && k.Shift && shell.PageHasAltShift(strings.ToUpper(c)) {
 			return c, true, true
 		}
 		return "", false, false

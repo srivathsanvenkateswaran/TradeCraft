@@ -25,6 +25,7 @@ const (
 	cmdGoTo                      // the Go to dialog
 	cmdUndo                      // the drawings' undo stack: back (undo.go)
 	cmdRedo                      // and forth
+	cmdHideAll                   // the drawing column's Hide: all drawings hidden, or shown again (drawmodes.go)
 )
 
 // bindings is every shortcut of the app: the one table tooltips and menus print from. Web is false for a
@@ -43,6 +44,9 @@ var bindings = []struct {
 	// key.ModShortcut is the system's: ⌘ on a Mac and Ctrl elsewhere, by Config.GOOS (keysOf).
 	{kit.Shortcut{Mods: key.ModShortcut, Key: "Z"}, cmdUndo, true},
 	{kit.Shortcut{Mods: key.ModShortcut, Key: "Y"}, cmdRedo, true},
+	// ⌘⌥H, Ctrl+Alt+H elsewhere (measurements 12 and 24.3). In a page a Mac may keep it for Hide Others
+	// (Task D69).
+	{hideAllKeys, cmdHideAll, true},
 }
 
 // keysOf is a binding's shortcut on the system the shell is for: key.ModShortcut, which Gio fixes when the
@@ -246,18 +250,16 @@ func (s *Shell) key(e key.Event) {
 	}
 }
 
-// run does c to the chart on screen. What it changes of the price scale is written to the pane (saveScale).
+// run does c to the chart on screen. What it changes of the price scale is written to the pane (saveScale), and
+// is an undo entry (viewEdit).
 func (s *Shell) run(c command) {
 	switch c {
 	case cmdLog:
-		s.chart.ToggleMode(scale.Log)
-		s.saveScale()
+		s.viewEdit(undoLog, func() { s.chart.ToggleMode(scale.Log); s.saveScale() })
 	case cmdPercent:
-		s.chart.ToggleMode(scale.Percent)
-		s.saveScale()
+		s.viewEdit(undoPercent, func() { s.chart.ToggleMode(scale.Percent); s.saveScale() })
 	case cmdInvert:
-		s.chart.SetInverted(!s.chart.Inverted())
-		s.saveScale()
+		s.viewEdit(undoInvert, func() { s.chart.SetInverted(!s.chart.Inverted()); s.saveScale() })
 	case cmdResetView:
 		s.chart.ResetView()
 	case cmdIndicators:
@@ -268,6 +270,8 @@ func (s *Shell) run(c command) {
 		s.undo()
 	case cmdRedo:
 		s.redo()
+	case cmdHideAll:
+		s.toggleHideAll()
 	}
 }
 

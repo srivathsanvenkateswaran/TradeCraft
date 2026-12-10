@@ -345,6 +345,25 @@ test("a position's target zone can be clicked however far its target is", () => 
   assert.equal(layer([long({ rr: 10 })]).hitTest(200, 190)?.id, "l");
 });
 
+test("a drawing with pane is kept and not drawn", async () => {
+  const { drawingsToSave } = await import("../js/persist.js");
+  const d = trend({ pane: "r1" });
+  assert.equal(isShown(d), false);
+  const l = layer([d]);
+  l.selected = d;
+  const { ctx, calls } = context();
+  l.draw(ctx, size);
+  assert.deepEqual(painted(calls), []);
+  assert.equal(l.hitTest(200, 100), null);
+  assert.deepEqual(drawingsToSave([d]), [d]);
+  // The fixture's drawing in RSI's pane too; an empty pane, or one that isn't a string, is the price pane.
+  const fromFile = fixture().find((x) => x.id === "v2pan0001");
+  assert.equal(fromFile.pane, "r1");
+  assert.equal(isShown(fromFile), false);
+  assert.equal(isShown(trend({ pane: "" })), true);
+  assert.equal(isShown(trend({ pane: 3 })), true);
+});
+
 test("a Fib whose trend line the app hid still draws its levels in its colour", () => {
   const d = {
     id: "f", type: "fib", color: "rgba(255, 0, 0, 0.5)",
@@ -372,4 +391,23 @@ test("a long text of several lines is drawn with one fillText", () => {
   assert.equal(calls.fillText, 1);
   assert.equal(texts[0], text);
   assert.equal(d.text, text);
+});
+
+// The desktop app's Background check box saves style.fillVisible: false. The fill of a rectangle, a channel
+// and a measure isn't drawn then, and the outline is.
+test("a drawing with fillVisible false is drawn without its fill", () => {
+  const pts = [{ time: 100, price: 200 }, { time: 300, price: 100 }];
+  for (const [type, points, fillCall] of [
+    ["rect", pts, "fillRect"],
+    ["measure", pts, "fillRect"],
+    ["channel", [...pts, { time: 100, price: 150 }], "fill"],
+  ]) {
+    const on = context();
+    layer([]).drawOne(on.ctx, size, { id: "a", type, points }, false);
+    assert.ok(on.calls[fillCall] >= 1, `${type} draws its fill`);
+    const off = context();
+    layer([]).drawOne(off.ctx, size, { id: "a", type, points, style: { fillVisible: false } }, false);
+    assert.equal((off.calls[fillCall] || 0), on.calls[fillCall] - 1, `${type} without its fill`);
+    assert.ok(off.calls.stroke || off.calls.strokeRect, `${type} keeps its outline`);
+  }
 });

@@ -86,10 +86,63 @@ const lineTextGap = 4
 
 // lineText adds the text of a line through a and b, or its hint: centred above the middle of the segment
 // between them, turned with it, and never upside down, so that a line drawn right to left reads left to right
-// (25.1).
+// (25.1); or where its saved Text alignment says (alongText).
 func lineText(d *Drawing, a, b Pt, st Style, lk Look, out *Scene) {
-	placedText(d, Pt{(a.X + b.X) / 2, (a.Y + b.Y) / 2}, upright(math.Atan2(b.Y-a.Y, b.X-a.X)), AlignMiddle, AlignEnd,
-		lineTextGap, st, lk, true, out)
+	alongText(d, a, b, upright(math.Atan2(b.Y-a.Y, b.X-a.X)), -1, 0, lineTextGap, st, lk, out)
+}
+
+// readAlign reads a saved Text alignment, two words in either order such as "top center" or "inside left":
+// the vertical and the horizontal choice as Style has them. A word it doesn't know leaves its choice in the
+// middle. It is false for a text without any word it knows.
+func readAlign(saved string) (v, h int, ok bool) {
+	for _, w := range strings.Fields(strings.ToLower(saved)) {
+		switch w {
+		case "top":
+			v, ok = -1, true
+		case "middle", "inside":
+			v, ok = 0, true
+		case "bottom":
+			v, ok = 1, true
+		case "left":
+			h, ok = -1, true
+		case "center":
+			h, ok = 0, true
+		case "right":
+			h, ok = 1, true
+		}
+	}
+	return v, h, ok
+}
+
+// alongText adds d's text, or its hint, along the segment a–b, turned by angle, which is the way it reads.
+// v says where it stands against the line: above it by gap dp (-1, Top), on it (0, Middle) or under it by gap
+// (1, Bottom). h says where along it: from the end the reading starts at (-1, Left), about its middle (0,
+// Center) or up to its other end (1, Right). v and h are the tool's own place for its text, which the
+// drawing's saved Text alignment replaces (25.4; P: what Middle does to the line under the text, and the
+// gaps, weren't measured).
+func alongText(d *Drawing, a, b Pt, angle float64, v, h int, gap float64, st Style, lk Look, out *Scene) {
+	if st.Aligned {
+		v, h = st.AlignV, st.AlignH
+	}
+	sin, cos := math.Sincos(angle)
+	if (b.X-a.X)*cos+(b.Y-a.Y)*sin < 0 { // a is the end the reading starts at
+		a, b = b, a
+	}
+	at, ha := Pt{(a.X + b.X) / 2, (a.Y + b.Y) / 2}, AlignMiddle
+	switch {
+	case h < 0:
+		at, ha = a, AlignStart
+	case h > 0:
+		at, ha = b, AlignEnd
+	}
+	va, lift := AlignEnd, gap
+	switch {
+	case v == 0:
+		va, lift = AlignMiddle, 0
+	case v > 0:
+		va, lift = AlignStart, -gap
+	}
+	placedText(d, at, angle, ha, va, lift, st, lk, true, out)
 }
 
 // upright is the angle a text along a line at angle has, turned half a turn when it would be upside down: in

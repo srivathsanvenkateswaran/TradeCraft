@@ -1,12 +1,15 @@
 package chart
 
 import (
+	"image"
 	"math"
+	"strings"
 	"testing"
 
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 
+	"tradecraft/internal/desktop/chart/scale"
 	"tradecraft/internal/desktop/drawings"
 	"tradecraft/internal/desktop/theme"
 )
@@ -505,5 +508,151 @@ func TestDraggingABodyGrabs(t *testing.T) {
 	m.release(x+40, y+20)
 	if got := m.r.Cursor(); got == pointer.CursorGrabbing {
 		t.Error("still grabbing after the release")
+	}
+}
+
+// A right press on the price pane beside any drawing asks for the chart's menu at the pointer, with the price
+// there as the axis writes it in prices: no pan starts, and the selected drawing stays selected.
+func TestARightPressOnEmptyChart(t *testing.T) {
+	m := selectMouse(t)
+	c := m.c
+	m.click(m.onLine(0.5))
+	c.DrawingEvents()
+	off := c.RightOffset()
+	x, y := float32(300), float32(80)
+	m.send(pointer.Press, pointer.ButtonSecondary, x, y)
+	m.send(pointer.Move, pointer.ButtonSecondary, x-80, y+30)
+	m.send(pointer.Release, 0, x-80, y+30)
+	evs := c.DrawingEvents()
+	if got := acts(evs); !sameActs(got, []DrawAct{ChartMenu}) {
+		t.Fatalf("the events are %v", got)
+	}
+	e := evs[0]
+	f := &c.last
+	price := f.ps.Price(float64(y) / f.ratio)
+	if e.At != image.Pt(int(x), int(y)) || e.Price != price || e.Label != f.ps.Conv.PriceLabel(price) {
+		t.Errorf("the menu is at %v for %v %q; want %v %q", e.At, e.Price, e.Label, price, f.ps.Conv.PriceLabel(price))
+	}
+	if sel, _ := c.Selected(); sel != "a" {
+		t.Errorf("selected %q", sel)
+	}
+	if c.RightOffset() != off {
+		t.Error("the right drag panned the chart")
+	}
+	// In percent the price is still a price, written as the axis writes prices.
+	c.SetMode(scale.Percent)
+	m.frame()
+	m.send(pointer.Press, pointer.ButtonSecondary, x, y)
+	m.send(pointer.Release, 0, x, y)
+	evs = c.DrawingEvents()
+	if len(evs) != 1 || evs[0].Act != ChartMenu || strings.Contains(evs[0].Label, "%") {
+		t.Errorf("in percent the events are %+v", evs)
+	}
+}
+
+// A right press on an axis asks for that axis's menu, and starts no drag of it.
+func TestARightPressOnTheAxes(t *testing.T) {
+	m := selectMouse(t)
+	c := m.c
+	c.DrawingEvents()
+	spacing, auto := c.Spacing(), c.AutoScale()
+	for _, p := range []struct {
+		x, y float32
+		want DrawAct
+	}{{axisX, 300, PriceAxisMenu}, {400, axisY, TimeAxisMenu}} {
+		m.send(pointer.Press, pointer.ButtonSecondary, p.x, p.y)
+		m.send(pointer.Move, pointer.ButtonSecondary, p.x-60, p.y-60)
+		m.send(pointer.Release, 0, p.x-60, p.y-60)
+		evs := c.DrawingEvents()
+		if len(evs) != 1 || evs[0].Act != p.want || evs[0].At != image.Pt(int(p.x), int(p.y)) {
+			t.Errorf("a right press at %v, %v: %+v", p.x, p.y, evs)
+		}
+	}
+	if c.Spacing() != spacing || c.AutoScale() != auto {
+		t.Errorf("a right drag on an axis stretched it: spacing %v, auto %v", c.Spacing(), c.AutoScale())
+	}
+}
+
+// With CtrlClickMenu, as on a Mac, a Ctrl-click on an axis asks for its menu as a right click does, and drags
+// nothing: not the axes, not an indicator pane's axis, not the line between panes. Off a Mac a Ctrl-drag of the
+// price axis stretches it as before.
+func TestACtrlClickOnTheAxesAsksForTheirMenus(t *testing.T) {
+	m := paneMouse(t)
+	c := m.c
+	c.CtrlClickMenu = true
+	c.DrawingEvents()
+	spacing, auto, hs := c.Spacing(), c.AutoScale(), heights(c)
+	p := c.last.panes[0].rect
+	for _, tc := range []struct {
+		x, y float32
+		want DrawAct
+		pane int
+	}{{axisX, 200, PriceAxisMenu, 0}, {400, axisY, TimeAxisMenu, 0}, {axisX, float32(p.Min.Y + p.Dy()/3), PriceAxisMenu, 1}} {
+		m.sendMods(pointer.Press, pointer.ButtonPrimary, tc.x, tc.y, key.ModCtrl)
+		m.sendMods(pointer.Move, pointer.ButtonPrimary, tc.x-60, tc.y+60, key.ModCtrl)
+		m.sendMods(pointer.Release, 0, tc.x-60, tc.y+60, key.ModCtrl)
+		evs := c.DrawingEvents()
+		if len(evs) != 1 || evs[0].Act != tc.want || evs[0].Pane != tc.pane || evs[0].At != image.Pt(int(tc.x), int(tc.y)) {
+			t.Errorf("a Ctrl-click at %v, %v: %+v", tc.x, tc.y, evs)
+		}
+	}
+	y := m.sepY(0)
+	m.sendMods(pointer.Press, pointer.ButtonPrimary, 400, y, key.ModCtrl)
+	m.sendMods(pointer.Move, pointer.ButtonPrimary, 400, y-80, key.ModCtrl)
+	m.sendMods(pointer.Release, 0, 400, y-80, key.ModCtrl)
+	if evs := c.DrawingEvents(); len(evs) != 0 {
+		t.Errorf("a Ctrl-drag of the line between panes: %+v", evs)
+	}
+	if c.Spacing() != spacing || c.AutoScale() != auto || !c.ScaleOn(1, ScaleAuto) || heights(c)[0] != hs[0] {
+		t.Errorf("a Ctrl-drag moved something: spacing %v, auto %v, RSI's fit %v, heights %v (%v)", c.Spacing(), c.AutoScale(), c.ScaleOn(1, ScaleAuto), heights(c), hs)
+	}
+	c.CtrlClickMenu = false
+	m.sendMods(pointer.Press, pointer.ButtonPrimary, axisX, 200, key.ModCtrl)
+	m.sendMods(pointer.Move, pointer.ButtonPrimary, axisX, 260, key.ModCtrl)
+	m.sendMods(pointer.Release, 0, axisX, 260, key.ModCtrl)
+	if c.AutoScale() {
+		t.Error("off a Mac a Ctrl-drag of the price axis didn't stretch it")
+	}
+}
+
+// A right press on an indicator pane's plot asks for the chart's menu with that pane's value (P: TradingView's
+// menu there wasn't measured); one on the plus button or a navigation button asks for the chart's menu and
+// clicks nothing, also a Mac's Ctrl-click; one on the line between panes asks for nothing (P).
+func TestMenusOnPanesAndControls(t *testing.T) {
+	m := paneMouse(t)
+	c := m.c
+	c.PlusButton, c.NavButtons, c.CtrlClickMenu = true, true, true
+	m.frame()
+	c.DrawingEvents()
+	p := c.last.panes[0]
+	y := float32(p.rect.Min.Y + p.rect.Dy()/2)
+	m.send(pointer.Press, pointer.ButtonSecondary, 400, y)
+	m.send(pointer.Release, 0, 400, y)
+	evs := c.DrawingEvents()
+	want := p.ps.Price((float64(y) - float64(p.rect.Min.Y)) / c.last.ratio)
+	if len(evs) != 1 || evs[0].Act != ChartMenu || evs[0].Pane != 1 || evs[0].Price != want || evs[0].Label != p.label(want) {
+		t.Errorf("a right press in RSI's pane: %+v", evs)
+	}
+	m.hover(400, 300)
+	b := c.plus.box
+	x, by := float32(b.Min.X+b.Max.X)/2, float32(b.Min.Y+b.Max.Y)/2
+	m.hover(x, by)
+	for _, ctrl := range []bool{false, true} {
+		if ctrl {
+			m.sendMods(pointer.Press, pointer.ButtonPrimary, x, by, key.ModCtrl)
+			m.sendMods(pointer.Release, 0, x, by, key.ModCtrl)
+		} else {
+			m.send(pointer.Press, pointer.ButtonSecondary, x, by)
+			m.send(pointer.Release, 0, x, by)
+		}
+		if got := acts(c.DrawingEvents()); !sameActs(got, []DrawAct{ChartMenu}) {
+			t.Errorf("a menu press (Ctrl %v) on the plus button: %v", ctrl, got)
+		}
+	}
+	y = m.sepY(0)
+	m.send(pointer.Press, pointer.ButtonSecondary, 400, y)
+	m.send(pointer.Release, 0, 400, y)
+	if evs := c.DrawingEvents(); len(evs) != 0 {
+		t.Errorf("a right press on the line between panes: %+v", acts(evs))
 	}
 }

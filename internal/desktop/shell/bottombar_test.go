@@ -2,7 +2,9 @@ package shell
 
 import (
 	"image"
+	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -13,29 +15,33 @@ import (
 
 	"tradecraft/internal/desktop/chart"
 	"tradecraft/internal/desktop/kit"
+	"tradecraft/internal/desktop/kit/kittest"
 	"tradecraft/internal/desktop/live"
 	"tradecraft/internal/series"
 	"tradecraft/internal/state"
 )
 
 // hourly is a state whose chart is on 1h, the interval of openBars and closedBars.
-const hourly = `{"panes":[{"tf":"1h"}]}`
+const hourly = `{"panes":[{"tf":"1h"}],"settings":{"utc":false}}` // the local time, not the default UTC
 
 // clockShell is a shell whose clock is the window's, in zone, so that Advance moves it; its data answers
-// with bars.
+// with bars. The clock is asked on the loads' goroutines too, the first one's while the window is still
+// being made, so it finds the window through an atomic pointer, and kittest.Window.Now is safe to call
+// from any goroutine.
 func clockShell(t *testing.T, stateJSON string, zone *time.Location, bars []series.Candle, size image.Point, scale float32) *testShell {
 	t.Helper()
 	quiet(t)
-	var ts *testShell
-	ts = openTestShellWith(t, stateJSON, &memPrefs{}, size, scale, func(f *fakeData, cfg *Config) {
+	var win atomic.Pointer[kittest.Window]
+	ts := openTestShellWith(t, stateJSON, &memPrefs{}, size, scale, func(f *fakeData, cfg *Config) {
 		f.bars = bars
 		cfg.Now = func() time.Time {
-			if ts == nil || ts.w == nil {
-				return testStart.In(zone)
+			if w := win.Load(); w != nil {
+				return w.Now().In(zone)
 			}
-			return ts.w.Now().In(zone)
+			return testStart.In(zone)
 		}
 	})
+	win.Store(ts.w)
 	waitForLoad(t, ts.Shell, ts.w, ts.data)
 	waitForSources(t, ts)
 	return ts
@@ -227,18 +233,18 @@ func TestClockMenu(t *testing.T) {
 	}
 }
 
-// The bar is under the chart and as wide: 38 dp and a line of 1 dp above them. The side panel and its
-// rail run beside both.
+// The bar is under the chart and as wide: 38 dp and a line of 1 dp above them. The drawing column and its
+// gap run beside both at the left, the side panel and its rail at the right.
 func TestBottomBarLayout(t *testing.T) {
 	for _, tc := range []struct {
 		scale         float32
 		size          image.Point
 		chart, bottom image.Rectangle
 	}{
-		{1, image.Pt(1280, 800), image.Rect(0, 42, 930, 761), image.Rect(0, 761, 930, 800)},
-		{2, image.Pt(2560, 1600), image.Rect(0, 84, 1860, 1522), image.Rect(0, 1522, 1860, 1600)},
-		// A window of 600 has no side panel: the bar is as wide as the window.
-		{1, image.Pt(600, 800), image.Rect(0, 42, 600, 761), image.Rect(0, 761, 600, 800)},
+		{1, image.Pt(1280, 800), image.Rect(56, 42, 930, 761), image.Rect(56, 761, 930, 800)},
+		{2, image.Pt(2560, 1600), image.Rect(112, 84, 1860, 1522), image.Rect(112, 1522, 1860, 1600)},
+		// A window of 600 has no side panel: the bar goes to the window's right edge. The column stays (30.8).
+		{1, image.Pt(600, 800), image.Rect(56, 42, 600, 761), image.Rect(56, 761, 600, 800)},
 	} {
 		ts := openTestShell(t, "", &memPrefs{}, tc.size, tc.scale)
 		r := ts.regions
@@ -251,7 +257,7 @@ func TestBottomBarLayout(t *testing.T) {
 	}
 	// A window too low for the bar keeps its rectangle inside the window, and the chart's empty.
 	ts := openTestShell(t, "", &memPrefs{}, image.Pt(400, 60), 1)
-	if r := ts.regions; !r.chart.Empty() || r.bottom != image.Rect(0, 42, 400, 60) {
+	if r := ts.regions; !r.chart.Empty() || r.bottom != image.Rect(56, 42, 400, 60) {
 		t.Errorf("in a 400 × 60 window the chart is %v and the bar %v", r.chart, r.bottom)
 	}
 	ts = openTestShell(t, "", &memPrefs{}, image.Pt(400, 30), 1)
@@ -352,7 +358,7 @@ func TestBottomBarCollapses(t *testing.T) {
 	if len(m.Items) != len(rangeTabs)+2 {
 		t.Fatalf("the menu has %d rows, want %d, a line and Go to", len(m.Items), len(rangeTabs))
 	}
-	if line, last := m.Items[len(rangeTabs)], m.Items[len(rangeTabs)+1]; line != (kit.MenuItem{}) || last.Label != "Go to…" {
+	if line, last := m.Items[len(rangeTabs)], m.Items[len(rangeTabs)+1]; !reflect.DeepEqual(line, kit.MenuItem{}) || last.Label != "Go to…" {
 		t.Errorf("after the ranges the menu has %+v and %+v, want a line and Go to…", line, last)
 	}
 	if _, ok := ts.w.FindButton("Go to"); ok {
@@ -511,7 +517,9 @@ func TestTheBarKeepsItsFormWhenTheChartGoesLive(t *testing.T) {
 	if short := ts.th.MeasureFigures(gtx, "12:00 UTC", kit.Roomy); ts.th.MeasureFigures(gtx, "12:00:00 UTC", kit.Roomy)-short < 8 {
 		t.Fatal("the clock with seconds is hardly wider: the test shows nothing")
 	}
-	// Three dp too narrow for the tabs beside the clock with seconds. Under 601 dp the window has no rail.
+	// Three dp too narrow for the tabs beside the clock with seconds. Under 601 dp the window has no rail;
+	// the drawing column is left of the bar.
+	width += columnWidth()
 	ts.w.Resize(image.Pt(width-3, 800))
 	if _, ok := ts.w.FindButton(moreRangesName); !ok {
 		t.Error("with the clock in minutes the tabs show, in a bar that is too narrow for them with seconds")
@@ -576,7 +584,7 @@ func TestTheIndicatorsFollowTheZone(t *testing.T) {
 	zone := time.FixedZone("", -5*3600)
 	ts := openTestShellWith(t, `{"panes":[{"symbol":"A:ONE","tf":"1h","indicators":[`+
 		`{"uid":"e1","id":"ema","params":{"length":21}},{"uid":"f1","id":"fractals","params":{}},`+
-		`{"uid":"v1","id":"svp","params":{}}]}],"settings":{"volume":false}}`,
+		`{"uid":"v1","id":"svp","params":{}}]}],"settings":{"volume":false,"utc":false}}`,
 		&memPrefs{}, image.Pt(1280, 800), 1, func(f *fakeData, cfg *Config) {
 			cfg.Now = func() time.Time { return testStart.In(zone) }
 		})

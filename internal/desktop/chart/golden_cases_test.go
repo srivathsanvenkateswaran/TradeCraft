@@ -40,6 +40,9 @@ type goldenCase struct {
 	Selected bool
 	// Lines is for the line tools: the drawings of linesGolden's scene of that name.
 	Lines string
+	// Controls is for the chart's own controls (PR 10): "plus-button", "nav-buttons", "hold-tip" or
+	// "panes-resized", posed as golden_controls_test.go says.
+	Controls string
 	// Boxes is for Rectangle, the ranges, Measure and Zoom in: boxesGolden's scene of that name.
 	Boxes string
 	// Levels is for the Parallel channel and the Fib retracement: levelsGolden's scene of that name.

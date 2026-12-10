@@ -89,6 +89,25 @@ func HitHandle(hs []Handle, at Pt, tol float64) int {
 	return best
 }
 
+// Empty is whether s has nothing in the pane: what Bounds is false for, without working the rectangle out.
+// The chart asks it for every scene of every build.
+func (s *Scene) Empty() bool {
+	if len(s.Lines) > 0 || len(s.Dots) > 0 {
+		return false
+	}
+	for i := range s.Fills {
+		if len(s.Fills[i].P) > 0 {
+			return false
+		}
+	}
+	for i := range s.Labels {
+		if !s.Labels[i].Hint {
+			return false
+		}
+	}
+	return true
+}
+
 // Bounds is the rectangle that holds everything of s in the pane, for leaving out a drawing that is off
 // screen: its lines, fills and dots, and its labels' Rects, or their points before the chart has placed them,
 // but for a Hint's.

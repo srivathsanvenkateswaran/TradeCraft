@@ -92,7 +92,7 @@ var channelBehaviour = Behaviour{
 			{Kind: RowLine, Label: "Line", Key: "color"},
 			{Kind: RowCheckColor, Label: "Background", Key: "style.fill"},
 		}},
-		lineSettings[1],
+		textTabAt("Top", "Left"),
 		{Name: "Coordinates", Rows: []Row{
 			{Kind: RowPoint, Label: "#1", Key: "points.0"},
 			{Kind: RowPoint, Label: "#2", Key: "points.1"},
@@ -119,7 +119,7 @@ func buildChannel(d *Drawing, sp Space, lk Look, out *Scene) {
 		mid := Line{A: Pt{ch.A.X, ch.A.Y + ch.Off/2}, B: Pt{ch.B.X, ch.B.Y + ch.Off/2}, Color: st.Line, Width: 1,
 			Pattern: channelPattern, Body: true}
 		out.Lines = append(out.Lines, mid)
-		out.Fills = append(out.Fills, Fill{P: []Pt{ch.A, ch.B, b2, a2}, Color: st.Fill, Body: true})
+		out.Fills = append(out.Fills, Fill{P: []Pt{ch.A, ch.B, b2, a2}, Color: st.FillShown(), Body: !st.NoFill})
 		out.Marks = append(out.Marks, Mark{Price: sp.Price(b2.Y), Color: st.Line})
 		channelText(d, ch, st, lk, out)
 	}
@@ -137,11 +137,19 @@ func channelText(d *Drawing, ch channelLines, st Style, lk Look, out *Scene) {
 	if right.X < left.X {
 		left, right = right, left
 	}
-	if ch.Off < 0 { // the second line is above the first
-		left.Y, right.Y = left.Y+ch.Off, right.Y+ch.Off
+	// The upper line for Top, which is where it is without a saved alignment; the middle line for Middle and
+	// the lower line for Bottom (P: only Top and Left were measured).
+	up, down := min(ch.Off, 0), max(ch.Off, 0)
+	off := up
+	switch {
+	case st.Aligned && st.AlignV == 0:
+		off = ch.Off / 2
+	case st.Aligned && st.AlignV > 0:
+		off = down
 	}
+	left.Y, right.Y = left.Y+off, right.Y+off
 	lift := max(0, channelTextAbove-st.FontSize/2)
-	placedText(d, left, upright(math.Atan2(right.Y-left.Y, right.X-left.X)), AlignStart, AlignEnd, lift, st, lk, true, out)
+	alongText(d, left, right, upright(math.Atan2(right.Y-left.Y, right.X-left.X)), -1, -1, lift, st, lk, out)
 }
 
 // channelHandles is the channel's six handles, in the order channelDrag numbers them: round ones on the

@@ -171,3 +171,26 @@ func TestAxisTextIsTheScalesFormat(t *testing.T) {
 		t.Errorf("the time labels are %+v, want %q", tm, want)
 	}
 }
+
+// Another time zone moves the bars' times on the axis and no drawing: a Trendline's ends stay on the same bars'
+// middles, its points stay, and the selected drawing's time labels read the new zone's hours (Task D62).
+func TestAZoneShiftMovesNoDrawing(t *testing.T) {
+	m := selectMouse(t)
+	c := m.c
+	c.Select("a")
+	m.frame()
+	box, _ := c.DrawingBox("a")
+	points := c.draw.saved[0].Points
+	c.SetShift(c.data.Shift + 5*3600 + 1800)
+	m.frame()
+	if got, _ := c.DrawingBox("a"); got != box {
+		t.Errorf("the line moved from %v to %v", box, got)
+	}
+	if got := c.draw.saved[0].Points; len(got) != len(points) || got[0] != points[0] || got[1] != points[1] {
+		t.Errorf("the points changed: %+v", got)
+	}
+	want := scale.CrosshairTime(c.data.Bars[1940].Time+c.data.Shift, c.data.Time)
+	if tm := marksOf(c, markTimeLabel); len(tm) != 2 || tm[0].text != want {
+		t.Errorf("the time labels are %+v, want %q", tm, want)
+	}
+}

@@ -40,11 +40,15 @@ type TextField struct {
 	// Size is Regular, TradingView's field in dialogs, 34 dp high with 14 sp text; Search, its search
 	// field; Tall, the field of its change-interval box; or Compact, the browser UI's of 28 dp.
 	Size     Size
-	Centered bool    // the text is in the middle
-	Numeric  bool    // takes digits, one sign before them and one decimal point
-	Whole    bool    // a Numeric field that takes no decimal point
-	Caps     bool    // letters are typed as capitals, as in tradingview.com's change-interval box
-	Width    unit.Dp // 0: as wide as the constraints
+	Centered bool // the text is in the middle
+	End      bool // the text is at the right, as the colour popup's percent
+	// Suffix is drawn at the field's right end after the text, which keeps clear of it: the "%" of the colour
+	// popup's opacity, in a padding of 14 dp (measurements 30.3).
+	Suffix  string
+	Numeric bool    // takes digits, one sign before them and one decimal point
+	Whole   bool    // a Numeric field that takes no decimal point
+	Caps    bool    // letters are typed as capitals, as in tradingview.com's change-interval box
+	Width   unit.Dp // 0: as wide as the constraints
 	// Invalid draws the ring in the Down colour, with or without the focus, for a text that is no good.
 	Invalid bool
 	// Bare is a field that is part of a row that shows it, as tradingview.com's symbol search field is: no
@@ -123,6 +127,7 @@ var fieldLooks = [...]fieldLook{
 	Compact: {height: 28, pad: 8, radius: 4, text: Body},
 	Search:  {height: 40, pad: 13, radius: 8, text: wide},
 	Tall:    {height: 48, pad: 8, radius: 8, text: wide},
+	Inline:  {height: 26, pad: 5, radius: 4, text: Roomy},
 }
 
 // look is the field's lengths.
@@ -134,6 +139,18 @@ func (f *TextField) look() fieldLook {
 }
 
 const focusRing = 2 // dp: TradingView's, measured on the change-interval box
+
+// ink is the colour of the field's text: the theme's, and #dbdbdb / #000 in the colour popup's Inline field
+// (30.3), which are SwatchRing's values.
+func (f *TextField) ink(th *Theme) color.NRGBA {
+	if f.Size == Inline {
+		return th.SwatchRing
+	}
+	return th.Text
+}
+
+// suffixPad is the room at a field's right end for its Suffix (measurements 30.3).
+const suffixPad unit.Dp = 14
 
 // A number field's step buttons, in dp: TradingView's (tradingview-ui-measurements.md, 8.3). They are one
 // over the other in a slot at the field's right end, each with a chevron in its middle.
@@ -214,6 +231,10 @@ func (f *TextField) Caret() int {
 	_, end := f.editor.Selection()
 	return end
 }
+
+// CaretY is how far under the field's top the baseline of the caret's line is, in px, as of the last Layout:
+// what a caller that shows a part of a field of Lines scrolls by to keep the caret in view.
+func (f *TextField) CaretY() int { return int(f.editor.CaretCoords().Y) }
 
 // SetTextCaret is SetText with the caret after the first caret runes of s, for a field that writes what
 // is typed in its own form, as a date with its dashes, and keeps the caret where the typing was.
@@ -372,6 +393,9 @@ func (f *TextField) configure() {
 	e.Alignment = text.Start
 	if f.Centered {
 		e.Alignment = text.Middle
+	}
+	if f.End {
+		e.Alignment = text.End
 	}
 	e.Filter, e.InputHint = "", key.HintAny
 	if f.Numeric {
@@ -998,6 +1022,8 @@ func (f *TextField) Layout(gtx layout.Context, th *Theme, fs *FocusSet) layout.D
 		ring(gtx.Ops, r, radius, r.Inset(gtx.Dp(focusRing)), radius-gtx.Dp(focusRing), th.Accent)
 	case f.hovered:
 		Border(gtx, r, radius, th.FieldHover)
+	case f.Size == Inline:
+		Border(gtx, r, radius, th.SwatchEdge) // the colour popup's field: #555555 / #dbdbdb (30.3)
 	default:
 		Border(gtx, r, radius, th.Border)
 	}
@@ -1012,6 +1038,17 @@ func (f *TextField) Layout(gtx layout.Context, th *Theme, fs *FocusSet) layout.D
 	if f.Stepper && f.Numeric {
 		// The text keeps clear of the step buttons, also while they aren't shown.
 		width = max(0, size.X-pad-gtx.Dp(stepInset)-gtx.Dp(stepWidth)-gtx.Dp(stepTextGap))
+	}
+	if f.Suffix != "" {
+		width = max(0, size.X-pad-gtx.Dp(suffixPad))
+		sgtx := gtx
+		sgtx.Constraints = layout.Constraints{Max: image.Pt(gtx.Dp(suffixPad), size.Y)}
+		m := op.Record(gtx.Ops)
+		d := th.Label(sgtx, f.Suffix, style, th.Text)
+		suffix := m.Stop()
+		at := op.Offset(image.Pt(size.X-gtx.Dp(suffixPad)+(gtx.Dp(suffixPad)-d.Size.X)/2, (size.Y-d.Size.Y)/2)).Push(gtx.Ops)
+		suffix.Add(gtx.Ops)
+		at.Pop()
 	}
 	if f.text == "" && f.Placeholder != "" {
 		lgtx := gtx
@@ -1064,10 +1101,11 @@ func (f *TextField) Layout(gtx layout.Context, th *Theme, fs *FocusSet) layout.D
 	return layout.Dimensions{Size: size, Baseline: size.Y - top - ascent}
 }
 
-// colours is the text's colour and the placeholder's: Color, and it at half its opacity, or the theme's.
+// colours is the text's colour and the placeholder's: Color, and it at half its opacity, or the theme's
+// (ink).
 func (f *TextField) colours(th *Theme) (text, placeholder color.NRGBA) {
 	if f.Color.A == 0 {
-		return th.Text, th.Muted
+		return f.ink(th), th.Muted
 	}
 	placeholder = f.Color
 	placeholder.A /= 2

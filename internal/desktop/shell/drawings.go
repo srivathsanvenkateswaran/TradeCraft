@@ -168,8 +168,10 @@ func (s *Shell) drawEvents(gtx layout.Context) {
 	for _, e := range evs {
 		switch e.Act {
 		case chart.DrawCreated:
-			s.editDrawings("create "+toolName(e.Drawing), func(list []state.Drawing) []state.Drawing {
-				return append(list, e.Drawing)
+			s.showDrawingsAgain()              // drawmodes.go
+			made := s.withToolStyle(e.Drawing) // drawstyle.go: the tool's last style (30.3)
+			s.editDrawings("create "+toolName(made), func(list []state.Drawing) []state.Drawing {
+				return append(list, made)
 			})
 		case chart.DrawChanged:
 			if s.moveLeftText(e) {
@@ -195,6 +197,19 @@ func (s *Shell) drawEvents(gtx layout.Context) {
 			}
 		case chart.DrawErased:
 			s.removeDrawing(e.ID)
+		case chart.DrawMenu:
+			s.openDrawingMenu(e.ID, e.At) // drawmenu.go
+		case chart.ChartMenu:
+			s.openChartMenu(e) // chartmenu.go
+		case chart.PriceAxisMenu:
+			s.openScaleMenu(e.At, e.Pane) // scalemenu.go
+		case chart.TimeAxisMenu:
+			s.openTimeMenu(e.At) // timemenu.go
+		case chart.ScaleDragged:
+			// A pane's height or an indicator pane's axis: an undo entry (30.6, 30.7).
+			s.pushUndo(undoEntry{Label: e.Label, Symbol: s.shown.Symbol, Scales: &scaleChange{Before: e.ScalesBefore, After: e.ScalesAfter, TF: s.shown.TF}})
+		case chart.PlusClicked:
+			s.openPlusMenu(e) // chartmenu.go
 		case chart.DrawSelected:
 			s.textSelected(e.ID)
 		case chart.DrawText:

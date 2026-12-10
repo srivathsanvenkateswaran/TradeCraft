@@ -270,14 +270,15 @@ func TestTheCaretIsTheOnlyTimedFrame(t *testing.T) {
 	ts := openTestShellWith(t, js, &memPrefs{}, image.Pt(1280, 800), 1, func(f *fakeData, _ *Config) { f.bars = closedBars })
 	waitForLoad(t, ts.Shell, ts.w, ts.data)
 	ts.w.Frame()
-	ts.w.Move(5, 300)
+	rx, ry := ts.underTheColumn(t)
+	ts.w.Move(rx, ry)
 	ts.openX(t)
 	if at, ok := ts.w.Wakeup(); !ok || at.Sub(ts.w.Now()) > time.Second {
 		t.Errorf("with the box open the next frame is at %v (%v), now %v", at, ok, ts.w.Now())
 	}
 	ts.w.Press(key.NameEscape, 0)
 	ts.w.Press(key.NameEscape, 0)
-	ts.w.Move(5, 310)
+	ts.w.Move(rx, ry+10)
 	ts.w.Frame()
 	frames := ts.w.Frames()
 	ts.w.Advance(10 * time.Second)

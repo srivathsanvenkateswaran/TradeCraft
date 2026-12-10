@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"math"
 	"testing"
 
 	"gioui.org/io/key"
@@ -167,27 +168,77 @@ func TestASymbolChangeForgetsTheZooms(t *testing.T) {
 }
 
 // A log, percent or invert toggle after a zoom forgets the zooms, whose prices are in the other scale's
-// units: Zoom out goes, ⌘Z doesn't take the toggle back with a zoom, and the toggle stays.
+// units: Zoom out goes, and the zoom is no step of undo any more. The toggle is a step of its own (PR 10's
+// scale undo): ⌘Z takes it back alone, with the chart still on the zoomed bars, and then neither another ⌘Z
+// nor Zoom out moves the chart.
 func TestAScaleToggleForgetsTheZooms(t *testing.T) {
 	for _, k := range []string{"L", "P", "I"} {
 		ts, _ := drawShell(t)
 		ts.zoomBox(0.3, 0.6, 0.6, 0.3)
 		mode, inverted := ts.chart.Mode(), ts.chart.Inverted()
+		zoomed := ts.chart.View()
 		ts.w.Press(key.Name(k), key.ModAlt)
 		ts.settle()
 		toggled := ts.chart.Mode() != mode || ts.chart.Inverted() != inverted
 		if !toggled {
 			t.Fatalf("⌥%s toggled nothing", k)
 		}
-		if ts.toolShown("tool:zoomout") || ts.undoTip(true).Name == "Undo zoom" {
-			t.Errorf("⌥%s: the zoom outlived the toggle", k)
+		if tip := ts.undoTip(true).Name; ts.toolShown("tool:zoomout") || tip == "Undo zoom" || tip == "Undo create trendline" {
+			t.Errorf("⌥%s: the zoom outlived the toggle, or the toggle is no undo step: %q", k, tip)
 		}
 		ts.undoKey()
+		ts.settle()
+		if ts.chart.Mode() != mode || ts.chart.Inverted() != inverted {
+			t.Errorf("⌥%s: undo left the toggle", k)
+		}
+		same := func() bool {
+			v := ts.chart.View()
+			return v.From == zoomed.From && v.To == zoomed.To
+		}
+		if !same() {
+			t.Errorf("⌥%s: undoing the toggle moved the chart off the zoomed bars", k)
+		}
+		if ts.toolShown("tool:zoomout") || ts.undoTip(true).Name == "Undo zoom" {
+			t.Errorf("⌥%s: the zoom came back with the toggle's undo", k)
+		}
 		ts.useTool("tool:zoomout")
 		ts.settle()
-		if ts.chart.Mode() == mode && ts.chart.Inverted() == inverted {
-			t.Errorf("⌥%s: undo or Zoom out took the toggle back", k)
+		if !same() || ts.chart.Mode() != mode || ts.chart.Inverted() != inverted {
+			t.Errorf("⌥%s: Zoom out moved the chart after the zooms were forgotten", k)
 		}
+	}
+}
+
+// A zoom and then a change of the scale that keeps its mode are two steps of undo, taken back last first: the
+// axis's fit first (PR 10's ScaleState), then the zoom (PR 6's ViewState).
+func TestUndoOfAScaleChangeThenAZoom(t *testing.T) {
+	ts, _ := drawShell(t)
+	before := ts.chart.View()
+	ts.zoomBox(0.3, 0.6, 0.6, 0.3)
+	zoomed := ts.chart.View()
+	if zoomed.Auto || zoomed.From == before.From {
+		t.Fatalf("the zoom left the view %+v", zoomed)
+	}
+	pre := ts.chart.Scales()
+	ts.chart.SetAutoScale(true) // as a double click on the price axis does
+	ts.scalesEntry("scale price", pre)
+	ts.settle()
+	if !ts.toolShown("tool:zoomout") {
+		t.Error("fitting the scale forgot the zoom")
+	}
+	ts.undoKey()
+	ts.settle()
+	if v := ts.chart.View(); v.Auto || v.From != zoomed.From || v.To != zoomed.To || v.Prices != zoomed.Prices {
+		t.Errorf("after the first undo the view is %+v, want the zoomed %+v", v, zoomed)
+	}
+	ts.undoKey()
+	ts.settle()
+	// The left edge follows the plot's width, which the price axis's labels change by a bar.
+	if v := ts.chart.View(); v.Auto != before.Auto || math.Abs(v.From-before.From) > 1.5 || v.To != before.To {
+		t.Errorf("after the second undo the view is %+v, want %+v", v, before)
+	}
+	if ts.toolShown("tool:zoomout") {
+		t.Error("Zoom out is shown with the zoom undone")
 	}
 }
 

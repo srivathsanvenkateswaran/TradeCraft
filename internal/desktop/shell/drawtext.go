@@ -42,7 +42,7 @@ type textBox struct {
 	fresh   bool            // opened in this frame: the chart's layer hasn't drawn the drawing as typed yet
 	rect    image.Rectangle // where the text goes, in px of the chart, as the chart last said
 	size    image.Point     // the field's, as last laid out
-	clip    image.Rectangle // what of it is shown, in px of the window: the chart's plot
+	clip    image.Rectangle // what of it is shown, in px of the window: the plot of the drawing's pane
 	// release is a field that was closed and may still have the keyboard: the next frame takes it back.
 	release *kit.TextField
 	// left is a new drawing whose box Esc closed while it was empty: it stays on the chart, selected, with its
@@ -283,10 +283,10 @@ func (s *Shell) layoutTextBox(gtx layout.Context) {
 		return
 	}
 	b.fresh = false
-	// The field doesn't wrap, as the drawn text doesn't, and what goes past the plot is cut off there, as the
-	// drawing's text is.
+	// The field doesn't wrap, as the drawn text doesn't, and what goes past the plot of the drawing's pane is
+	// cut off there, as the drawing's text is.
 	cr := s.regions.chart
-	b.clip = s.chart.PlotRect().Add(cr.Min).Intersect(cr)
+	b.clip = s.chart.DrawingPlot(b.id).Add(cr.Min).Intersect(cr)
 	defer clip.Rect(b.clip).Push(gtx.Ops).Pop()
 	// The field's text starts 1 dp in, after half of its caret.
 	at := cr.Min.Add(b.rect.Min).Sub(image.Pt(gtx.Dp(1), 0))

@@ -2,6 +2,7 @@ package shell
 
 import (
 	"encoding/json"
+	"image"
 	"testing"
 
 	"gioui.org/io/key"
@@ -251,7 +252,7 @@ func TestTheHeadersUndoTakesOnlyAnEmptyNewText(t *testing.T) {
 	ts.w.Click(ts.inChart(0.4, 0.8))
 	ts.w.Frame()
 	id := ts.text.id
-	ts.w.Click(centre(button(t, ts.w, "Undo create trendline")))
+	ts.w.Click(centre(button(t, ts.w, "Undo create text")))
 	ts.w.Frame()
 	if n := len(ts.savedDrawings("BINANCE:BTCUSDT")); n != 3 {
 		t.Errorf("a click on Undo took the Trendline too: %d drawings", n)
@@ -285,5 +286,48 @@ func TestANewTextEndsWhatCouldBeRedone(t *testing.T) {
 	}
 	if _, ok := ts.undos.CanRedo(); ok {
 		t.Error("something can still be redone")
+	}
+}
+
+// With nothing else to undo, the header's Undo is enabled while a new Text's box is open, reads "Undo create
+// text", and a click on it takes the Text away, as ⌘Z does; nothing was written, and then it is disabled.
+func TestTheHeadersUndoIsEnabledForANewText(t *testing.T) {
+	ts := openTestShell(t, exitState, &memPrefs{}, image.Pt(1280, 800), 1)
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	ts.w.Frame()
+	before := string(ts.store.Raw())
+	if tip := ts.undoTip(true); tip.Name != "Undo" {
+		t.Fatalf("at the start the Undo button reads %q", tip.Name)
+	}
+	ts.armTool("text")
+	ts.w.Click(ts.inChart(0.4, 0.5))
+	ts.w.Frame()
+	if !ts.text.open {
+		t.Fatal("no text box")
+	}
+	id := ts.text.id
+	if ts.header.undo.Disabled || ts.header.undo.Tip.Name != "Undo create text" {
+		t.Fatalf("with the box open the Undo button is disabled (%v) and reads %q", ts.header.undo.Disabled, ts.header.undo.Tip.Name)
+	}
+	ts.w.Click(centre(button(t, ts.w, "Undo create text")))
+	ts.w.Frame()
+	ts.w.Frame()
+	if _, ok := ts.chart.TextRect(id); ok || ts.text.open || ts.text.left != nil {
+		t.Error("the click on Undo left the Text")
+	}
+	if after := string(ts.store.Raw()); after != before {
+		t.Errorf("the state changed: %s", after)
+	}
+	if !ts.header.undo.Disabled || ts.header.undo.Tip.Name != "Undo" {
+		t.Errorf("afterwards the Undo button is enabled, reading %q", ts.header.undo.Tip.Name)
+	}
+	// With words typed, undo writes the Text and takes its words back first.
+	ts.armTool("text")
+	ts.w.Click(ts.inChart(0.4, 0.5))
+	ts.w.Frame()
+	ts.w.Type("hi")
+	ts.w.Frame()
+	if ts.header.undo.Disabled || ts.header.undo.Tip.Name != "Undo change text text" {
+		t.Errorf("with words in the box the Undo button reads %q", ts.header.undo.Tip.Name)
 	}
 }

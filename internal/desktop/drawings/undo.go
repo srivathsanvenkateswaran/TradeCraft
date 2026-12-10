@@ -35,6 +35,9 @@ func (s *Stack[T]) Push(e T) {
 	s.done, s.gave = len(s.entries), false
 }
 
+// Len is how many entries can be undone.
+func (s *Stack[T]) Len() int { return s.done }
+
 // EndRedo drops what could be redone, as Push does, without adding an entry: an edit that isn't written yet,
 // such as a new Text whose box is open, which TradingView's stack has as its own entry.
 func (s *Stack[T]) EndRedo() {

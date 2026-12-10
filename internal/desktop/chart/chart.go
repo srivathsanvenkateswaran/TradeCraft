@@ -26,7 +26,9 @@ import (
 	"gioui.org/text"
 
 	"tradecraft/internal/desktop/chart/scale"
+	"tradecraft/internal/desktop/drawings"
 	"tradecraft/internal/series"
+	"tradecraft/internal/state"
 )
 
 // Overlay is a line (an indicator output) on the main pane, with one value per display bar
@@ -83,6 +85,15 @@ type Chart struct {
 	// price pane's A or L asks for. New sets it; the shell clears it, calls the methods below for the
 	// chart that is active and takes the clicks from ScaleEvents.
 	Shortcuts bool
+	// PlusButton shows the crosshair's plus button at the price pane's right edge (plusbutton.go). The app sets
+	// it from the price scale's menu's tick.
+	PlusButton bool
+	// NavButtons shows the navigation buttons at the foot of the panes while the pointer is near them
+	// (navbuttons.go). The app sets it.
+	NavButtons bool
+	// HoldTip shows the bar's values in a box while a press is held still on a pane (holdtip.go). The app sets it
+	// from the Cursors flyout's switch.
+	HoldTip bool
 	// Loading draws TradingView's three loading dots after the legend while the app loads new bars, and
 	// asks for the frames that make them pulse. The app sets it; the chart draws what it has meanwhile.
 	Loading bool
@@ -104,6 +115,11 @@ type Chart struct {
 
 	leg        legendState               // see legend.go, legend_rows.go and legend_input.go
 	modes      scaleState                // the A and L buttons on the price axis (scalebuttons.go)
+	plus       plusState                 // the crosshair's plus button (plusbutton.go)
+	nav        navState                  // the navigation buttons (navbuttons.go)
+	holdTip    holdTipState              // the values tooltip on a long press (holdtip.go)
+	holdSeen   bool                      // the box has shown once: later holds take holdDelay, the first holdFirstDelay
+	inputNow   time.Time                 // the time of the frame whose events handleInput reads
 	spaces     map[spaceKey]text.GlyphID // see spaceGlyph
 	glyphPaths map[glyphAt]clip.PathSpec // see glyphPath
 
@@ -145,6 +161,9 @@ type Chart struct {
 	// range was made with, without which it means nothing in Log.
 	manual    *scale.Range
 	manualLog scale.LogFormula
+
+	pointerMode pointerMode   // the pointer's mode (cursor.go)
+	hidden      hiddenStudies // the studies while Hide indicators is on (study.go)
 
 	// Pointer state, in the chart's local device pixels.
 	hover    f32.Point
@@ -197,11 +216,33 @@ type Chart struct {
 	drawIn drawInput // what the pointer does to them (draw_input.go)
 	// NewID makes the id of a new drawing. The shell sets it; without it the chart places nothing.
 	NewID func() string
+	// ToolStyle, when set, gives a drawing being placed its tool's remembered style: the shell's, which it
+	// keeps per tool (measurements 30.3). The preview and the drawing made at the last click have it.
+	ToolStyle func(raw state.Drawing) state.Drawing
+	// CtrlClickMenu has a Ctrl-click ask for a drawing's menu as a right click does: a Mac's, in the window
+	// and in a page, where the browser and TradingView open the menu so too.
+	CtrlClickMenu bool
+
+	menuHold menuHold // a finger held on a drawing, for its menu (draw_selected.go)
+	// styledFor is the placement whose tool was last asked for its style, and styled whether it has one:
+	// a tool without one isn't asked again, nor its preview decoded again, at each move (draw_selected.go).
+	styledFor *drawings.Placing
+	styled    bool
 
 	// The indicator panes' buffers, which frames share (see compute).
 	paneBuf  []paneFrame
 	paneNums []int
 	paneHs   []int
+	// paneW is the panes' shares of the height after a drag of the line between two of them, the price pane's
+	// first, and paneWOwn the owner of each (paneFrame.owner, "" for the price pane); nil for the default ones
+	// (panedrag.go). The shares go by owner, so a pane added or removed leaves the others theirs.
+	paneW    []float64
+	paneWOwn []string
+	// paneWGone is the share of each pane that went, by its owner, as a part of the price pane's, which it gets
+	// back when it comes back: the indicators hidden and shown, a removal undone.
+	paneWGone map[string]float64
+	sep       sepState      // the lines between the panes (panedrag.go)
+	pAxis     paneAxisState // the indicator panes' axes (panedrag.go)
 }
 
 // Margins is the part of the plot's height that stays free above the highest price in view and under the
@@ -782,6 +823,6 @@ func (c *Chart) IndexAt(x float32) float64 {
 // PlotWidth is the plot width of the last frame, in dp.
 func (c *Chart) PlotWidth() float64 { return c.view.Width }
 
-// PlotRect is where the plot was in the last frame, without the axes, in device pixels at the chart's origin:
-// what the text box on the chart is cut to.
+// PlotRect is where the price pane's plot was in the last frame, without the axes, in device pixels at the
+// chart's origin.
 func (c *Chart) PlotRect() image.Rectangle { return c.last.plot }

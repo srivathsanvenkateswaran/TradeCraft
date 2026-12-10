@@ -419,3 +419,17 @@ func TestStyleIsReadOnce(t *testing.T) {
 		t.Errorf("after Edit: %d reads, line %v", calls, s.Line)
 	}
 }
+
+// Pane is the saved "pane", "" without one (Task D68b).
+func TestDrawingPane(t *testing.T) {
+	pane := "r1"
+	d, ok := Decode(state.Drawing{ID: new("a"), Type: new("trend"), Pane: &pane,
+		Points: []state.Point{{Time: new(1.0), Price: new(2.0)}, {Time: new(3.0), Price: new(4.0)}}})
+	if !ok || d.Pane() != "r1" {
+		t.Errorf("the pane is %q (%v)", d.Pane(), ok)
+	}
+	d.Raw.Pane = nil
+	if d.Pane() != "" {
+		t.Errorf("without one it is %q", d.Pane())
+	}
+}

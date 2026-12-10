@@ -57,10 +57,7 @@ var textBehaviour = Behaviour{
 	// Background, Border and Text wrap aren't built; "Anchor drawing" isn't either (30.5: it needs a place on
 	// the screen in the schema).
 	Settings: []Tab{
-		{Name: "Text", Rows: []Row{
-			{Kind: RowTextColor, Label: "Text", Key: "style.textColor"},
-			{Kind: RowText, Label: "Text", Key: "text"},
-		}},
+		plainTextTab,
 	},
 	Text: true,
 }
@@ -155,7 +152,7 @@ var noteBehaviour = Behaviour{
 			{Kind: RowColor, Label: "Line color", Key: "color"},
 		}},
 		{Name: "Text", Rows: []Row{
-			{Kind: RowTextColor, Label: "Text", Key: "style.textColor"},
+			{Kind: RowTextColor, Label: "Text", Key: "style.textColor", Options: fontSizes},
 			{Kind: RowText, Label: "Text", Key: "text"},
 		}},
 		{Name: "Coordinates", Rows: []Row{
@@ -174,7 +171,7 @@ func buildNote(d *Drawing, sp Space, lk Look, out *Scene) {
 	out.Lines = append(out.Lines, Line{A: a, B: b, Color: st.Line, Width: 1, Body: true})
 	out.Dots = append(out.Dots, Dot{At: a, R: noteDotR, Color: st.Line, Ring: paneColour(lk.Dark)})
 	l := textLabel(d, b, st)
-	l.V, l.Box, l.BoxFill = AlignMiddle, true, st.Fill
+	l.V, l.Box, l.BoxFill = AlignMiddle, true, st.FillShown()
 	l.Radius, l.PadX, l.PadY = noteLabelRadius, noteLabelPadX, noteLabelPadY
 	if len(l.Lines) == 0 {
 		withPlaceholder(&l, d, lk) // or a box without text

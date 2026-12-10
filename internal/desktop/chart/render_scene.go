@@ -142,6 +142,8 @@ type sceneCtx struct {
 	ph    float32
 	off   f32.Point // where the plot is at the chart's origin, which the shapes kept for tests add: not 0, 0 in an indicator pane
 	over  bool      // drawing the layer's part over the series (drawLayer.over)
+	// series is whether the pane has the main series, whose candles a fill over them tints: the price pane.
+	series bool
 }
 
 // drawScene draws s: its fills, then its lines, dots and labels. It fills in each label's Rect. With typing,
@@ -409,7 +411,7 @@ func (sc *sceneCtx) fill(f *drawings.Fill) {
 	}
 	poly := sc.cutToPlot(d.poly)
 	sc.paintPolygon(shapeFill, poly, sc.c.fillColour(f.Color, sc.c.Theme.Bg))
-	if sc.over && f.Color.A > 0 && f.Color.A < 255 && len(poly) >= 3 {
+	if sc.over && sc.series && f.Color.A > 0 && f.Color.A < 255 && len(poly) >= 3 {
 		d.clipPoly = append(d.clipPoly[:0], poly...)
 		sc.tintCandles(d.clipPoly, f.Color)
 	}
@@ -661,7 +663,7 @@ func (sc *sceneCtx) label(l *drawings.Label, noLines bool) {
 		drawAt(ops, call, at)
 		if c.draw.recording {
 			c.draw.shapes = append(c.draw.shapes, shapeRec{shapeText, l.Color,
-				f32.Pt(float32(at.X), float32(at.Y)), f32.Pt(float32(at.X+dims.Size.X), float32(at.Y+dims.Size.Y)), 1, sc.over})
+				f32.Pt(float32(at.X), float32(at.Y)).Add(sc.off), f32.Pt(float32(at.X+dims.Size.X), float32(at.Y+dims.Size.Y)).Add(sc.off), 1, sc.over})
 		}
 	}
 	t.Pop()

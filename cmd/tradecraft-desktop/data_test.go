@@ -3,12 +3,16 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"net/http"
+	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
 
 	"tradecraft/internal/desktop/live"
 	"tradecraft/internal/desktop/shell"
+	"tradecraft/internal/httpx"
 	"tradecraft/internal/providers"
 )
 
@@ -107,4 +111,38 @@ func TestLiveUsesThePlan(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("nothing was dialled")
 	}
+}
+
+// The desktop asks the providers in this process for older bars: the offline fixture's here, and Kraken,
+// which can't take an end time, says so as the shell's ErrNoHistory.
+func TestProviderDataBefore(t *testing.T) {
+	httpx.Offline = true
+	oldDir := providers.FixtureDir
+	providers.FixtureDir = filepath.Join("..", "..", "quant-terminal", "test", "fixtures")
+	t.Cleanup(func() { httpx.Offline, providers.FixtureDir = false, oldDir })
+	ctx := context.Background()
+	all, err := providerData{}.Candles(ctx, "BINANCE:BTCUSDT", "1D", 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	end := all.Candles[len(all.Candles)-10].Time
+	ch, err := providerData{}.CandlesBefore(ctx, "BINANCE:BTCUSDT", "1D", end, 50)
+	if err != nil || len(ch.Candles) != 50 || ch.Candles[49] != all.Candles[len(all.Candles)-11] {
+		t.Fatalf("%d bars, %v", len(ch.Candles), err)
+	}
+
+	httpx.Offline = false
+	oldNet := httpx.Client.Transport
+	httpx.Client.Transport = noNetwork{} // Kraken's answer comes before any request; this makes sure
+	t.Cleanup(func() { httpx.Client.Transport = oldNet })
+	if _, err := (providerData{}).CandlesBefore(ctx, "KRAKEN:XBTUSD", "1D", end, 50); !errors.Is(err, shell.ErrNoHistory) {
+		t.Errorf("Kraken: %v, want shell.ErrNoHistory", err)
+	}
+}
+
+// noNetwork refuses every request.
+type noNetwork struct{}
+
+func (noNetwork) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, errors.New("no network in tests")
 }

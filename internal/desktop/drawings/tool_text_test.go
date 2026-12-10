@@ -154,7 +154,8 @@ func TestAnEmptyTextShowsItsPlaceholderWhileSelected(t *testing.T) {
 	}
 }
 
-// Text's toolbar and dialog: Text color and Font size; a Text tab with the colour and size and the text.
+// Text's toolbar and dialog: Text color and Font size; a Text tab with the colour and size on a row without
+// a name, as TradingView's, and the text.
 func TestTextToolbarAndSettings(t *testing.T) {
 	b := behaviourOf("text")
 	want := []Control{{TextColor, "Text color", "style.textColor"}, {FontSizeMenu, "Font size", "style.fontSize"}}
@@ -162,7 +163,7 @@ func TestTextToolbarAndSettings(t *testing.T) {
 		t.Errorf("the toolbar is %+v", b.Toolbar)
 	}
 	if len(b.Settings) != 1 || b.Settings[0].Name != "Text" || len(b.Settings[0].Rows) != 2 ||
-		b.Settings[0].Rows[0].Kind != RowTextColor || b.Settings[0].Rows[0].Key != "style.textColor" ||
+		b.Settings[0].Rows[0].Kind != RowTextStyle || b.Settings[0].Rows[0].Key != "style.textColor" ||
 		b.Settings[0].Rows[1].Kind != RowText || b.Settings[0].Rows[1].Key != "text" {
 		t.Errorf("the settings are %+v", b.Settings)
 	}

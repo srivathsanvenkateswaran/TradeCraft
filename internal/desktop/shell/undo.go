@@ -1,6 +1,9 @@
 package shell
 
 import (
+	"bytes"
+	"slices"
+
 	"gioui.org/io/key"
 
 	"tradecraft/internal/desktop/chart"
@@ -16,11 +19,140 @@ import (
 
 // undoEntry is one edit to take back.
 type undoEntry struct {
-	Label    string // "move trendline"
-	Symbol   string
-	Changes  []drawings.Change // nil for a view entry
-	View     *viewChange       // Task D43 and D67 fill it
-	Interval *intervalChange   // a change of interval: the window's, not a symbol's
+	Label   string // "move trendline"
+	Symbol  string
+	Changes []drawings.Change // nil for a view entry
+	View    *viewChange       // Task D43 and D67 fill it
+	// Scales is a change of how the scales are set: the price scale's, an indicator pane's, the panes' heights
+	// (Tasks D66 and D67). Its symbol is Symbol, and Interval its interval: on other bars it is dropped.
+	Scales   *scaleChange
+	Interval *intervalChange // a change of interval: the window's, not a symbol's
+	// Indicators is what an entry of Remove's took from the pane (Task D25), which undo puts back and redo
+	// takes again, in the update of the drawings.
+	Indicators *removedIndicators
+	// Others is the changes of other symbols' drawings in the same update: those in the panes of indicators
+	// that went (paneDrawingsGone).
+	Others map[string][]drawings.Change
+}
+
+// paneDrawingsGone takes out of st the drawings in the panes of the indicators uids, on every symbol, as
+// TradingView removes a pane's drawings with its indicator (P: not tried with drawings on another symbol). It
+// returns the changes of sym's drawings and those of the others.
+func paneDrawingsGone(st *state.State, uids []string, sym string) (own []drawings.Change, others map[string][]drawings.Change) {
+	if st.Drawings == nil || len(uids) == 0 {
+		return nil, nil
+	}
+	for _, k := range st.Drawings.Keys() {
+		list, _ := drawingsOf(st, k)
+		kept := slices.DeleteFunc(slices.Clone(list), func(d state.Drawing) bool { return d.Pane != nil && slices.Contains(uids, *d.Pane) })
+		cs := drawings.Diff(list, kept)
+		if len(cs) == 0 {
+			continue
+		}
+		st.Drawings.Set(k, kept)
+		if k == sym {
+			own = cs
+			continue
+		}
+		if others == nil {
+			others = map[string][]drawings.Change{}
+		}
+		others[k] = cs
+	}
+	return own, others
+}
+
+// uidsOf is the uids of inds.
+func uidsOf(inds []state.Indicator) []string {
+	var out []string
+	for _, in := range inds {
+		if in.UID != nil {
+			out = append(out, *in.UID)
+		}
+	}
+	return out
+}
+
+// removedIndicators is the indicators that Remove took from the pane, each with its place in the list then,
+// and whether it took the volume, which the state keeps as settings.volume. Undo and redo go by their uids,
+// so an indicator added or changed since stays as it is.
+type removedIndicators struct {
+	Inds   []state.Indicator
+	At     []int
+	Volume bool  // the volume was shown, and Remove turned it off
+	Was    *bool // settings.volume before, which undo puts back
+	// HiddenRow is that the volume was hidden with the legend's eye, its row kept with Show, and Remove took
+	// the row: the window's (studies.volumeRow), which undo gives back.
+	HiddenRow bool
+}
+
+// volumeShown is whether st shows the volume: settings.volume, true when it isn't set.
+func volumeShown(st *state.State) bool {
+	return st.Settings == nil || st.Settings.Volume == nil || *st.Settings.Volume
+}
+
+// applyTo puts r back into st, back, or takes it out again, and returns how many things it changed.
+func (r *removedIndicators) applyTo(st *state.State, back bool) int {
+	n := 0
+	if p := activePane(st); p >= 0 {
+		inds, k := r.apply(cloneIndicators(st.Panes[p].Indicators), back)
+		if k > 0 {
+			if inds == nil {
+				inds = []state.Indicator{}
+			}
+			st.Panes[p].Indicators = inds
+			n += k
+		}
+	}
+	if r.Volume && volumeShown(st) != back {
+		if st.Settings == nil {
+			st.Settings = &state.Settings{}
+		}
+		if back {
+			st.Settings.Volume = clonePtr(r.Was)
+		} else {
+			off := false
+			st.Settings.Volume = &off
+		}
+		n++
+	}
+	return n
+}
+
+// clonePtr is a copy of p, nil for nil.
+func clonePtr(p *bool) *bool {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
+}
+
+// sameIndicator is whether a and b are the same entry of the pane: the same uid, or both without one and
+// alike.
+func sameIndicator(a, b state.Indicator) bool {
+	if a.UID != nil || b.UID != nil {
+		return a.UID != nil && b.UID != nil && *a.UID == *b.UID
+	}
+	return a.ID != nil && b.ID != nil && *a.ID == *b.ID && bytes.Equal(a.Params, b.Params)
+}
+
+// apply puts r's indicators back into inds, back, each where it was or at the end, unless the pane has it;
+// or takes them out of inds again. It returns the list and how many it put or took.
+func (r *removedIndicators) apply(inds []state.Indicator, back bool) ([]state.Indicator, int) {
+	n := 0
+	for i, in := range r.Inds {
+		k := slices.IndexFunc(inds, func(x state.Indicator) bool { return sameIndicator(x, in) })
+		switch {
+		case back && k < 0:
+			inds = slices.Insert(inds, min(r.At[i], len(inds)), cloneIndicators([]state.Indicator{in})...)
+			n++
+		case !back && k >= 0:
+			inds = slices.Delete(inds, k, k+1)
+			n++
+		}
+	}
+	return inds, n
 }
 
 // intervalChange is a change of the chart's interval, an undo step on TradingView ("change resolution",
@@ -46,6 +178,59 @@ type viewChange struct {
 	Zooms         int
 }
 
+// scaleChange is how the scales were set before a change and after it, on the bars of an interval.
+type scaleChange struct {
+	Before, After chart.ScaleState
+	TF            string
+}
+
+// scalesEntry is the undo entry of a change of the scales from before to what the chart has now, labelled as
+// TradingView's stack labels it: "scale price", "invert scale", or none for a pane's height (30.6).
+func (s *Shell) scalesEntry(label string, before chart.ScaleState) {
+	after := s.chart.Scales()
+	if after.Same(before) {
+		return
+	}
+	s.pushUndo(undoEntry{Label: label, Symbol: s.shown.Symbol, Scales: &scaleChange{Before: before, After: after, TF: s.shown.TF}})
+}
+
+// viewEdit runs fn, a change of the price scale, and pushes an undo entry labelled label when it changed how the
+// scales are set (Task D67). Each of ⌥I, ⌥L, ⌥P, the axis's A and L and the price scale's menu's rows is one.
+func (s *Shell) viewEdit(label string, fn func()) {
+	before := s.chart.Scales()
+	fn()
+	s.scalesEntry(label, before)
+}
+
+// The labels of TradingView's undo stack for the price scale's changes (measurements 12 and 30.6). Indexed to
+// 100 and Regular weren't read: ours (P).
+const (
+	undoInvert  = "invert scale"
+	undoLog     = "toggle log scale"
+	undoPercent = "toggle percentage scale"
+	undoAuto    = "toggle auto scale"
+	undoIndexed = "indexed scale"
+	undoRegular = "regular scale"
+)
+
+// applyScales takes a change of the scales back, or does it again, and saves the pane's keys as the toggles do.
+// It is false for a change made on other bars, which is dropped.
+func (s *Shell) applyScales(e undoEntry, back bool) bool {
+	c := e.Scales
+	// A pane's height is the layout's (decision 26), and its step goes with it to any symbol; the price scale's
+	// belong to their bars.
+	if (e.Symbol != s.shown.Symbol || c.TF != s.shown.TF) && !c.Before.HeightsOnly(c.After) {
+		return false
+	}
+	from, to := c.Before, c.After
+	if back {
+		from, to = to, from
+	}
+	s.chart.ApplyScales(from, to)
+	s.saveScale()
+	return true
+}
+
 // pushUndo adds e, and drops what could be redone.
 func (s *Shell) pushUndo(e undoEntry) { s.undos.Push(e) }
 
@@ -62,7 +247,7 @@ func (s *Shell) step(back bool) bool {
 	// drawing whose box is empty, open or left with Esc, is the top of TradingView's stack ("create text"):
 	// undo takes it away and nothing else.
 	b := &s.text
-	if back && (b.left != nil || b.open && b.pending && b.field.Text() == "") {
+	if back && (b.left != nil || s.pendingText() && b.field.Text() == "") {
 		s.closeTextBox(true)
 		s.dropLeftText()
 		return true
@@ -96,8 +281,15 @@ func (s *Shell) step(back bool) bool {
 			s.setTf(tf)
 			return true
 		}
+		if e.Scales != nil {
+			if !s.applyScales(e, back) {
+				s.undos.Drop()
+				continue
+			}
+			return true
+		}
 		if s.applyEntry(e, back) {
-			if e.Symbol != s.shown.Symbol {
+			if e.Symbol != "" && e.Symbol != s.shown.Symbol { // the pane's indicators alone have no symbol
 				verb := "Redid"
 				if back {
 					verb = "Undid"
@@ -115,15 +307,31 @@ func (s *Shell) step(back bool) bool {
 func (s *Shell) applyEntry(e undoEntry, back bool) bool {
 	done := 0
 	s.update(func(st *state.State) {
-		list, _ := drawingsOf(st, e.Symbol)
-		var out []state.Drawing
-		if out, done = drawings.Apply(list, e.Changes, back); done == 0 {
-			return
+		if e.Indicators != nil {
+			done += e.Indicators.applyTo(st, back)
+			if r := e.Indicators; r.HiddenRow && !volumeShown(st) && s.studies.volumeRow != back {
+				s.studies.volumeRow = back // the sync after the update shows the row, or takes it
+				done++
+			}
 		}
-		if st.Drawings == nil {
-			st.Drawings = state.NewOrdered[[]state.Drawing]()
+		apply := func(sym string, cs []drawings.Change) {
+			list, _ := drawingsOf(st, sym)
+			out, n := drawings.Apply(list, cs, back)
+			if n == 0 {
+				return
+			}
+			done += n
+			if st.Drawings == nil {
+				st.Drawings = state.NewOrdered[[]state.Drawing]()
+			}
+			st.Drawings.Set(sym, out)
 		}
-		st.Drawings.Set(e.Symbol, out)
+		if len(e.Changes) > 0 {
+			apply(e.Symbol, e.Changes)
+		}
+		for sym, cs := range e.Others {
+			apply(sym, cs)
+		}
 	})
 	return done > 0
 }
@@ -146,6 +354,31 @@ func undoKeys(goos string) (undo, redo kit.Shortcut) {
 	return undo, redo
 }
 
+// pendingText is whether a new Text or Note isn't written yet, its box open or left empty with Esc: the top
+// of TradingView's stack, "create text", which undo takes away and nothing else (step).
+func (s *Shell) pendingText() bool {
+	b := &s.text
+	return b.left != nil || b.open && b.pending
+}
+
+// canUndo is what undo would take back: the stack's top entry, or before it a new Text that isn't written
+// yet, as the entry that step makes of it, which is on no stack: "create text", or "change text text" once it has words. The header's Undo button and its tooltip ask it, so
+// that the button does what ⌘Z does.
+func (s *Shell) canUndo() (undoEntry, bool) {
+	if s.pendingText() {
+		raw := s.text.raw
+		if s.text.left != nil {
+			raw = *s.text.left
+		}
+		label := "create " + toolName(raw)
+		if s.text.left == nil && s.text.field.Text() != "" {
+			label = "change " + toolName(raw) + " text" // undo writes the Text and takes its words back first (30.6)
+		}
+		return undoEntry{Label: label, Symbol: s.shown.Symbol}, true
+	}
+	return s.undos.CanUndo()
+}
+
 // undoTip is the Undo or Redo button's tooltip: its name with the entry's label and the shortcut, as
 // TradingView's aria-label "Undo invert scale" reads, or the plain name while there is nothing.
 func (s *Shell) undoTip(back bool) kit.Tip {
@@ -154,10 +387,13 @@ func (s *Shell) undoTip(back bool) kit.Tip {
 	e, ok := s.undos.CanRedo()
 	if back {
 		name, keys = "Undo", u
-		e, ok = s.undos.CanUndo()
+		e, ok = s.canUndo()
 	}
 	if !ok {
 		return kit.Tip{Name: name}
+	}
+	if e.Label == "" { // a pane's height dragged, which TradingView's stack doesn't name (30.6)
+		return kit.Tip{Name: name, Keys: keys}
 	}
 	return kit.Tip{Name: name + " " + e.Label, Keys: keys}
 }

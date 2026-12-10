@@ -71,6 +71,10 @@ func drawKeyFilters() []event.Filter {
 	return fs
 }
 
+// hideAllKeys is Hide all's shortcut, a row of bindings: key.ModShortcut is ⌘ on a Mac and Ctrl elsewhere
+// (keysOf).
+var hideAllKeys = kit.Shortcut{Mods: key.ModShortcut | key.ModAlt, Key: "H"}
+
 // drawKey does what a press of e asks of the drawings, and reports whether it was one of their keys.
 func (s *Shell) drawKey(e key.Event) bool {
 	switch {
@@ -79,9 +83,13 @@ func (s *Shell) drawKey(e key.Event) bool {
 		s.removeSelectedDrawing()
 		return true
 	case e.Name == key.NameEscape:
-		if s.chart.PickingBar() {
+		switch {
+		case s.chart.PickingBar():
 			s.chart.PickBar(false) // the chart's own Esc, which the shell's filter takes from it
-		} else {
+		case s.bar.eraser:
+			s.endEraser() // Esc ends the Eraser (spec 1.2)
+			s.syncModes()
+		default:
 			s.chart.CancelDrawing()
 		}
 		return true

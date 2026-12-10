@@ -73,28 +73,51 @@ var lineToolbar = []Control{
 	{StyleMenu, "Style", "style.dash"},
 }
 
-// The Style menu's rows and the font sizes of the Text tab (25.2).
-var (
-	styleNames = []string{"Line", "Dashed line", "Dotted line"}
-	fontSizes  = []string{"8", "10", "11", "12", "14", "16", "18", "20", "22", "24", "28", "32", "40"}
-)
+// The font sizes of the Text tab (25.2).
+var fontSizes = []string{"8", "10", "11", "12", "14", "16", "18", "20", "22", "24", "28", "32", "40"}
 
 // lineSettings is the settings dialog of a line (25.4). The rows of Extend, Middle point, Price labels and
-// Stats aren't built (overview, decision 13).
+// Stats aren't built (overview, decision 13). The line's style has no row of its own: it is in the popup of
+// the Line row's colour and width, as on TradingView (compared on 2026-12-09, 30.11).
 var lineSettings = []Tab{
 	{Name: "Style", Rows: []Row{
 		{Kind: RowLine, Label: "Line", Key: "color"},
-		{Kind: RowSelect, Label: "Style", Key: "style.dash", Options: styleNames},
 	}},
-	{Name: "Text", Rows: []Row{
-		{Kind: RowColor, Label: "Color", Key: "style.textColor"},
-		{Kind: RowSelect, Label: "Size", Key: "style.fontSize", Options: fontSizes},
-		{Kind: RowText, Label: "Text", Key: "text"},
-	}},
+	textTab("Top"),
 	{Name: "Coordinates", Rows: []Row{
 		{Kind: RowPoint, Label: "#1", Key: "points.0"},
 		{Kind: RowPoint, Label: "#2", Key: "points.1"},
 	}},
+}
+
+// textTab is a line's Text tab, as TradingView's (25.4, compared on 2026-12-09): the text's colour and size on
+// one row without a name, the text, and Text alignment, vertical starting at valign and Center.
+func textTab(valign string) Tab { return textTabAt(valign, "Center") }
+
+// textTabAt is textTab with Text alignment starting at valign and halign: where the tool draws its text.
+// vertical is the tool's own names for the three vertical choices, when they aren't Top, Middle and Bottom.
+func textTabAt(valign, halign string, vertical ...string) Tab {
+	return Tab{Name: "Text", Rows: []Row{
+		{Kind: RowTextStyle, Key: "style.textColor", Options: fontSizes},
+		{Kind: RowText, Label: "Text", Key: "text"},
+		{Kind: RowAlign, Label: "Text alignment", Key: "style.textAlign", Options: append([]string{valign, halign}, vertical...)},
+	}}
+}
+
+// plainTextTab is the Text tab of a tool whose text has one place: the colour and size, and the text (a
+// range's, and a Text's own, 25.4).
+var plainTextTab = Tab{Name: "Text", Rows: []Row{
+	{Kind: RowTextStyle, Key: "style.textColor", Options: fontSizes},
+	{Kind: RowText, Label: "Text", Key: "text"},
+}}
+
+// UnitValues is how the units of a number row's select are saved, in the order of the row's Options, under
+// the row's key and "Unit": Risk's "%" and "Money" are inputs.riskUnit's "percent" and "money".
+func UnitValues(key string) []string {
+	if key == "inputs.risk" {
+		return []string{"percent", "money"}
+	}
+	return nil
 }
 
 // levelBehaviour is the behaviour of a one-point tool that marks a level: a horizontal line through the
@@ -192,7 +215,7 @@ func buildLevel(d *Drawing, sp Space, lk Look, out *Scene, horizontal, vertical,
 			l.A, l.B = Pt{x, y}, Pt{size.X, y}
 			out.Lines = append(out.Lines, l)
 			if !vertical {
-				placedText(d, Pt{(max(x, 0) + size.X) / 2, y}, 0, AlignMiddle, AlignEnd, lineTextGap, st, lk, true, out)
+				alongText(d, Pt{max(x, 0), y}, Pt{size.X, y}, 0, -1, 0, lineTextGap, st, lk, out)
 			}
 		}
 		out.Marks = append(out.Marks, Mark{Price: p.Price, Color: st.Line, Stay: true})
@@ -203,7 +226,7 @@ func buildLevel(d *Drawing, sp Space, lk Look, out *Scene, horizontal, vertical,
 		l.A, l.B, l.Panes = Pt{x, 0}, Pt{x, size.Y}, true
 		out.Lines = append(out.Lines, l)
 		if !horizontal {
-			placedText(d, Pt{x, size.Y / 2}, -math.Pi/2, AlignMiddle, AlignEnd, lineTextGap, st, lk, true, out)
+			alongText(d, Pt{x, size.Y}, Pt{x, 0}, -math.Pi/2, -1, 0, lineTextGap, st, lk, out)
 		}
 	}
 	if fromPoint || vertical {
@@ -240,5 +263,14 @@ func levelSettings(horizontal, vertical, fromPoint bool) []Tab {
 	if horizontal && vertical {
 		return []Tab{lineSettings[0], coords}
 	}
-	return []Tab{lineSettings[0], lineSettings[1], coords}
+	// The text's place: Middle on a Horizontal line, Bottom on a Horizontal ray (25.4), Top on a Vertical
+	// line (P: its Text orientation, Vertical, isn't built).
+	valign := "Top"
+	switch {
+	case horizontal && fromPoint:
+		valign = "Bottom"
+	case horizontal:
+		valign = "Middle"
+	}
+	return []Tab{lineSettings[0], textTab(valign), coords}
 }

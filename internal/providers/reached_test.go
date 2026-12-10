@@ -61,7 +61,7 @@ func TestBinanceSaysWhenItRanOut(t *testing.T) {
 			return jsonResp(r, 200, klines(min(n, int((end-born)/86400000)), end)), nil
 		})
 		ctx, d := trackDepth(context.Background())
-		bars, err := binanceCandles(ctx, "NEWUSDT", "1D", tc.limit, false)
+		bars, err := binanceCandles(ctx, "NEWUSDT", "1D", tc.limit, false, 0)
 		if err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
 		}
@@ -118,7 +118,7 @@ func TestCoinbaseSaysWhenItRanOut(t *testing.T) {
 			return jsonResp(r, 200, rows), nil
 		})
 		ctx, d := trackDepth(context.Background())
-		if _, err := coinbaseCandles(ctx, "NEW-USD", "1D", tc.limit); err != nil {
+		if _, err := coinbaseCandles(ctx, "NEW-USD", "1D", tc.limit, 0); err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
 		}
 		if d.ranOut != tc.ranOut {
@@ -151,7 +151,7 @@ func TestYahooSaysWhenItRanOut(t *testing.T) {
 			return res, nil
 		})
 		ctx, d := trackDepth(context.Background())
-		if _, err := yahooCandles(ctx, "NEW", tc.tf, 3000, false); err != nil {
+		if _, err := yahooCandles(ctx, "NEW", tc.tf, 3000, false, 0); err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
 		}
 		if d.ranOut != tc.ranOut {
@@ -221,7 +221,7 @@ func TestCoinbaseQuietIntradayIsNoStart(t *testing.T) {
 			return jsonResp(r, 200, rows), nil
 		})
 		ctx, d := trackDepth(context.Background())
-		if _, err := coinbaseCandles(ctx, "QUIET-USD", tc.tf, 3000); err != nil {
+		if _, err := coinbaseCandles(ctx, "QUIET-USD", tc.tf, 3000, 0); err != nil {
 			t.Fatalf("%s: %v", tc.tf, err)
 		}
 		if d.ranOut != tc.ranOut {
@@ -258,7 +258,7 @@ func TestBybitSaysWhenItRanOut(t *testing.T) {
 			return jsonResp(r, 200, map[string]any{"retCode": 0, "retMsg": "OK", "result": map[string]any{"list": list}}), nil
 		})
 		ctx, d := trackDepth(context.Background())
-		bars, err := bybitCandles(ctx, "NEWUSDT", "1D", tc.limit)
+		bars, err := bybitCandles(ctx, "NEWUSDT", "1D", tc.limit, 0)
 		if err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
 		}

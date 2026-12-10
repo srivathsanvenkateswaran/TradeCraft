@@ -21,6 +21,7 @@ type Tip struct {
 	Hint string    // a key hint that isn't one shortcut, such as "or just start typing"
 	Desc string    // what it is for in plain words, below the name, on as many lines as it needs
 	Side Placement // Below, in the middle of what it is for; Above; RightOf for the left toolbar
+	Gap  unit.Dp   // from what it is for, and how high its ear is; 0 is tipGap
 }
 
 // IsZero is whether there is nothing to show.
@@ -222,7 +223,11 @@ func (h *Host) layoutTip(gtx layout.Context, th *Theme) {
 		side = Below
 		hangs.Min.X = (t.hangs.Min.X + t.hangs.Max.X - size.X) / 2
 	}
-	at := place(side, hangs, size, window, margin, gtx.Dp(tipGap))
+	gap := tipGap
+	if t.tip.Gap > 0 {
+		gap = t.tip.Gap
+	}
+	at := place(side, hangs, size, window, margin, gtx.Dp(gap))
 
 	m = op.Record(gtx.Ops)
 	off := op.Offset(at).Push(gtx.Ops)
@@ -230,7 +235,7 @@ func (h *Host) layoutTip(gtx layout.Context, th *Theme) {
 	off.Pop()
 	// The ear fills the gap between the tip and what it is for, in the middle of that as far as the tip
 	// reaches. A tip that had no room on its side has it on the side it went to.
-	ear, half := gtx.Dp(tipGap), gtx.Dp(tipEar)/2
+	ear, half := gtx.Dp(gap), gtx.Dp(tipEar)/2
 	r := image.Rectangle{Min: at, Max: at.Add(size)}
 	along := func(middle, from, to int) (int, bool) {
 		from, to = from+radius+half, to-radius-half

@@ -363,7 +363,7 @@ func TestReconnectedLoadsAFailedChartAgain(t *testing.T) {
 // number of bars loads the chart again (Ruling 1b-R's review, item 3); a change of UTC moves the times of
 // the bars on screen and loads nothing, as a pick in tradingview.com's time zone menu does.
 func TestUTCAndBarsReload(t *testing.T) {
-	ts := openTestShell(t, `{"panes":[{"symbol":"US:AAPL","tf":"1h"}]}`, &memPrefs{}, image.Pt(1280, 800), 1)
+	ts := openTestShell(t, `{"panes":[{"symbol":"US:AAPL","tf":"1h"}],"settings":{"utc":false}}`, &memPrefs{}, image.Pt(1280, 800), 1)
 	waitForLoad(t, ts.Shell, ts.w, ts.data)
 	cet := time.FixedZone("CET", 3600)
 	ts.cfg.Now = func() time.Time { return testStart.In(cet) } // read by the next load
@@ -374,7 +374,7 @@ func TestUTCAndBarsReload(t *testing.T) {
 	}{
 		{"settings", `{"utc":true}`, candleCall{}, 0},
 		{"settings", `{"utc":false}`, candleCall{}, 3600},
-		{"settings", `{"bars":500}`, candleCall{"US:AAPL", "1h", 500}, 3600},
+		{"settings", `{"bars":500,"utc":false}`, candleCall{"US:AAPL", "1h", 500}, 3600},   // no utc is UTC
 		{"panes", `[{"symbol":"US:AAPL","tf":"1D"}]`, candleCall{"US:AAPL", "1D", 500}, 0}, // D and up aren't shifted
 		{"settings", `{"bars":500,"utc":true}`, candleCall{}, 0},
 	} {

@@ -188,3 +188,18 @@ func TestSafarisPinch(t *testing.T) {
 	send("gesturechange", 2)
 	want("after they lifted", 2)
 }
+
+// A right click on the canvas opens the app's menus and not the browser's own.
+func TestTheBrowsersMenuIsKeptAway(t *testing.T) {
+	target := js.Global().Get("EventTarget").New()
+	keepContextMenu(target)
+	e, prevented := event("contextmenu", nil), false
+	e.Set("preventDefault", js.FuncOf(func(js.Value, []js.Value) any {
+		prevented = true
+		return nil
+	}))
+	target.Call("dispatchEvent", e)
+	if !prevented {
+		t.Error("the browser's menu isn't kept away")
+	}
+}

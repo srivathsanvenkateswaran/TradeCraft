@@ -3,6 +3,8 @@ package webclient
 import (
 	"testing"
 	"unicode"
+
+	"tradecraft/internal/desktop/drawings"
 )
 
 func TestForward(t *testing.T) {
@@ -58,6 +60,15 @@ func TestForward(t *testing.T) {
 		{"option I, a dead key", Key{Key: "Dead", Code: "KeyI", Alt: true}, "i", true, true},
 		{"option G", Key{Key: "©", Code: "KeyG", Alt: true}, "g", true, true},
 		{"option T, which arms Trendline", Key{Key: "†", Code: "KeyT", Alt: true}, "t", true, true},
+		// Hide all drawings: ⌘⌥H on a Mac, Ctrl+Alt+H elsewhere (the shell's drawkeys.go).
+		{"command option H, hide all drawings", Key{Key: "˙", Code: "KeyH", Meta: true, Alt: true, Mac: true}, "h", true, true},
+		{"control alt H, hide all drawings", Key{Key: "h", Code: "KeyH", Ctrl: true, Alt: true}, "h", true, true},
+		// The other system's form isn't the app's, and stays the browser's.
+		{"control option H on a Mac", Key{Key: "˙", Code: "KeyH", Ctrl: true, Alt: true, Mac: true}, "", false, false},
+		{"windows key alt H", Key{Key: "h", Code: "KeyH", Meta: true, Alt: true}, "", false, false},
+		{"command option shift H", Key{Key: "Ó", Code: "KeyH", Meta: true, Alt: true, Shift: true}, "", false, false},
+		{"command H", Key{Key: "h", Code: "KeyH", Meta: true}, "", false, false},
+		{"option shift T, not bound", Key{Key: "ˇ", Code: "KeyT", Alt: true, Shift: true}, "", false, false},
 		{"option H, a Horizontal line at the pointer", Key{Key: "˙", Code: "KeyH", Alt: true}, "h", true, true},
 		{"option J, a Horizontal ray", Key{Key: "∆", Code: "KeyJ", Alt: true}, "j", true, true},
 		{"option V, a Vertical line", Key{Key: "√", Code: "KeyV", Alt: true}, "v", true, true},
@@ -208,5 +219,16 @@ func TestDigitsOfAllScripts(t *testing.T) {
 	}
 	if n%10 != 0 {
 		t.Errorf("there are %d digits", n)
+	}
+}
+
+// ⌥⇧R reaches the app once Rectangle is built, with its Shift: it arms the tool.
+func TestOptionShiftRArmsRectangle(t *testing.T) {
+	if !drawings.Built("rect") {
+		t.Cleanup(drawings.Override("rect", drawings.Behaviour{}))
+	}
+	key, forward, cancel := Forward(Key{Key: "‰", Code: "KeyR", Alt: true, Shift: true})
+	if key != "r" || !forward || !cancel || !ForwardShift(key, true) {
+		t.Errorf("option shift R: %q %v %v", key, forward, cancel)
 	}
 }

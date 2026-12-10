@@ -530,7 +530,7 @@ func TestPositionSettings(t *testing.T) {
 			{RowColor, "Lines", "color", ""},
 			{RowColor, "Stop color", "style.stopColor", ""},
 			{RowColor, "Target color", "style.targetColor", ""},
-			{RowTextColor, "Text", "style.textColor", ""},
+			{RowTextColor, "Text", "style.textColor", "8"}, // with the font sizes
 		},
 	}
 	for _, id := range []string{"long", "short"} {

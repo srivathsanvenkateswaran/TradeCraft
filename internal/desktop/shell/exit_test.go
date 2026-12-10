@@ -2,7 +2,9 @@ package shell
 
 import (
 	"encoding/json"
+	"fmt"
 	"image"
+	"image/color"
 	"os"
 	"regexp"
 	"strings"
@@ -45,9 +47,6 @@ const (
 	movesPriceOnly              // the price, keeping the time: a Horizontal line
 	movesBarsOnly               // the bars, keeping the price: a Vertical line
 )
-
-// hasDrawToolbar is whether the selected drawing's toolbar is built, which the style check needs (PR 5).
-var hasDrawToolbar = false
 
 // exitState is the chart the checks place on: BINANCE:BTCUSDT on 1h without drawings.
 const exitState = `{"panes":[{"symbol":"BINANCE:BTCUSDT","tf":"1h"}],"active":0}`
@@ -144,11 +143,7 @@ func checkTool(t *testing.T, tc toolCase) {
 	}
 
 	// style
-	if hasDrawToolbar {
-		t.Error("style: the check isn't written yet")
-	} else {
-		t.Log("style: skipped until the selected drawing's toolbar is built (PR 5)")
-	}
+	checkStyle(t, ts, id)
 
 	// save: what the app writes, as the fixture has it, apart from the id, the times and the prices
 	if got, want := withoutPlace(t, after), withoutPlace(t, fixtureEntry(t, tc.ID)); got != want {
@@ -185,6 +180,111 @@ func checkTool(t *testing.T, tc toolCase) {
 	}
 	if browser != tc.Browser {
 		t.Errorf("browser: web/js/drawings.js has it %s, the case says %s", browser, tc.Browser)
+	}
+}
+
+// checkStyle is the exit check's style: with the drawing selected, every control of its toolbar is used once
+// (each colour, the width, the line style, the font size), and each is one write and one undo entry that the
+// state then has, read back through the key the control names.
+func checkStyle(t *testing.T, ts *testShell, id string) {
+	t.Helper()
+	const sym = "BINANCE:BTCUSDT"
+	_, b, ok := ts.toolbarDrawing(id)
+	if !ok || !ts.tbar.shown {
+		t.Fatalf("style: the toolbar doesn't show for %s", id)
+	}
+	if len(b.Toolbar) == 0 {
+		t.Fatalf("style: %s has no toolbar controls", id)
+	}
+	// The colour picked: red, or blue where red is what the control has already (a position's stop).
+	pick := func(c drawings.Control) string {
+		if c.Kind == drawings.StopColor {
+			return "#2962ff"
+		}
+		return "#f23645"
+	}
+	undos := ts.undos.Len()
+	for _, c := range b.Toolbar {
+		writes := ts.undos.Len()
+		switch c.Kind {
+		case drawings.LineColor, drawings.FillColor, drawings.TextColor, drawings.StopColor, drawings.TargetColor:
+			ts.clickToolbar(t, c.Name)
+			ts.clickButton(t, pick(c))
+			ts.w.Press(key.NameEscape, 0)
+			ts.w.Frame()
+		case drawings.WidthMenu, drawings.WidthMenuNarrow:
+			ts.clickToolbar(t, c.Name)
+			ts.clickText(t, "3px")
+			ts.w.Frame()
+		case drawings.StyleMenu:
+			ts.clickToolbar(t, c.Name)
+			ts.clickText(t, "Dashed line")
+			ts.w.Frame()
+		case drawings.FontSizeMenu:
+			ts.clickToolbar(t, c.Name)
+			ts.clickText(t, "20")
+			ts.w.Frame()
+		default:
+			t.Errorf("style: the check doesn't know the control %q", c.Name)
+		}
+		if n := ts.undos.Len() - writes; n != 1 {
+			t.Errorf("style: %s made %d undo entries", c.Name, n)
+		}
+	}
+	var got state.Drawing
+	for _, s := range ts.savedDrawings(sym) {
+		if s.ID != nil && *s.ID == id {
+			got = s
+		}
+	}
+	d, ok := drawings.Decode(got)
+	if !ok {
+		t.Fatalf("style: the saved drawing can't be read: %s", oneJSON(t, got))
+	}
+	rgb := func(v any) string {
+		switch c := v.(type) {
+		case color.NRGBA:
+			c.A = 255
+			return drawings.FormatColor(c)
+		case []color.NRGBA: // a Fib's levels: all one colour after its button
+			out := ""
+			for _, x := range c {
+				x.A = 255
+				if out != "" && out != drawings.FormatColor(x) {
+					return "mixed"
+				}
+				out = drawings.FormatColor(x)
+			}
+			return out
+		}
+		return fmt.Sprint(v)
+	}
+	for _, c := range b.Toolbar {
+		v := styleValue(&d, c.Key)
+		switch c.Kind {
+		case drawings.LineColor, drawings.FillColor, drawings.TextColor, drawings.StopColor, drawings.TargetColor:
+			if rgb(v) != pick(c) {
+				t.Errorf("style: %s (%s) is %v, want %s: %s", c.Name, c.Key, rgb(v), pick(c), oneJSON(t, got))
+			}
+		case drawings.WidthMenu, drawings.WidthMenuNarrow:
+			if v != 3.0 {
+				t.Errorf("style: the width is %v: %s", v, oneJSON(t, got))
+			}
+		case drawings.StyleMenu:
+			if v != "dashed" {
+				t.Errorf("style: the line style is %v: %s", v, oneJSON(t, got))
+			}
+		case drawings.FontSizeMenu:
+			if v != 20.0 {
+				t.Errorf("style: the font size is %v: %s", v, oneJSON(t, got))
+			}
+		}
+	}
+	if c := b.Toolbar[0]; c.Kind == drawings.LineColor && c.Key == "color" && (got.Color == nil || *got.Color != "#f23645") {
+		t.Errorf("style: the colour is %s", oneJSON(t, got))
+	}
+	if n := ts.undos.Len() - undos; n != len(b.Toolbar) {
+		t.Errorf("style: %d controls used, %d undo entries", len(b.Toolbar), n)
 	}
 }
 

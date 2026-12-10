@@ -5,7 +5,7 @@
       "symbol": "BINANCE:BTCUSDT",
       "tf": "1D",
       "type": "candles",
-      "indicators": []
+      "indicators": [{ "uid": "r1", "id": "rsi", "params": {} }]
     }
   ],
   "active": 0,
@@ -172,6 +172,13 @@
                    "levels": [{ "value": 0.5, "color": "#ff9800", "visible": true, "x-unknown": "level" }] },
         "inputs": { "risk": 1, "x-unknown": 1e21 },
         "x-unknown": { "group": "g1", "z": 3 }
+      },
+      {
+        "id": "v2pan0001",
+        "type": "trend",
+        "points": [{ "time": 1718236800, "price": 35 }, { "time": 1718841600, "price": 65 }],
+        "color": "#2962ff",
+        "pane": "r1"
       }
     ]
   }
