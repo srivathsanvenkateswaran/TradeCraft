@@ -170,7 +170,7 @@ func TestLegendShowsDisplayBars(t *testing.T) {
 			b, p := bars[i], bars[i-1]
 			want := []string{
 				"O", scale.FormatPrice(b.Open), "H", scale.FormatPrice(b.High), "L", scale.FormatPrice(b.Low),
-				"C", scale.FormatPrice(b.Close), scale.FormatChange(p.Close, b.Close),
+				"C", scale.FormatPrice(b.Close), scale.Conv{Fixed: true, Decimals: 2}.FormatChange(p.Close, b.Close),
 			}
 			switch typ {
 			case Line, LineMarkers, StepLine, Area, Baseline, Columns:

@@ -342,6 +342,14 @@ func All() []Def {
 	return append([]Def(nil), defs...)
 }
 
+// Custom returns the registered indicators that aren't built in, in the order they were loaded. It isn't
+// nil when there are none.
+func Custom() []Def {
+	regMu.RLock()
+	defer regMu.RUnlock()
+	return append([]Def{}, defs[builtinCount:]...)
+}
+
 // Get returns the indicator with this id (JS BY_ID[id]).
 func Get(id string) (Def, bool) {
 	regMu.RLock()

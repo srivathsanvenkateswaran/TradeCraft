@@ -367,15 +367,20 @@ file and neither drawn nor hit-tested, in both UIs.
 | Input | Action |
 |---|---|
 | Drag on the chart | Pan |
-| Vertical wheel or two-finger vertical scroll | Zoom the time axis, anchored at the pointer |
+| Vertical wheel or two-finger vertical scroll | Zoom the time axis around the plot's right edge |
+| The same with `⌘` on a Mac, Ctrl on Linux | Zoom the time axis around the pointer |
 | Horizontal wheel or two-finger horizontal scroll | Pan in time |
-| Trackpad pinch | Zoom, anchored at the pointer |
+| Trackpad pinch | Zoom around the plot's right edge |
 | Drag on the price or time axis | Stretch that scale; double-click resets it |
 | `⌥R` (Alt + R) | Reset the chart view |
 
 Gio hides whether a scroll came from a wheel or a trackpad and passes no gesture phase or
 momentum, so vertical scroll always zooms and horizontal scroll always pans, the same mapping
-TradingView uses for the wheel.
+TradingView uses for the wheel. When one direction is under about a third of the other, only the
+larger one counts. On Windows and X11 that does nothing, because Gio passes on each direction as an
+event of its own there. Until 2026-12-08 this design had the zoom anchored at the pointer; measured on
+tradingview.com it is the right edge, and the pointer only with `⌘`
+(`tradingview-ui-measurements.md`, section 27).
 
 Pinch, per OS:
 
@@ -384,7 +389,8 @@ Pinch, per OS:
   trackpad; the spike could only test it through synthetic events.
 - **Windows:** precision touchpads send pinch to applications that don't use DirectManipulation
   as Ctrl + wheel, which Gio delivers as a scroll with the Ctrl modifier. Ctrl + vertical scroll
-  zooms at the pointer, with no hook. Stage 1a checks this on hardware.
+  zooms around the right edge as without Ctrl, with no hook. It can't be told from the Ctrl key
+  with a wheel, so Windows has no zoom around the pointer. Stage 1a checks this on hardware.
 - **Linux:** Gio exposes neither Wayland's pointer-gestures protocol nor X11's XInput 2.4
   gestures. Pinch is left out on Linux; scrolling zooms as above.
 

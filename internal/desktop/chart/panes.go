@@ -19,9 +19,18 @@ import (
 // gives it 0.28 (web/js/chart.js setStretchFactor).
 const paneStretch = 0.5
 
-// paneMinMove is the price step of an indicator pane's scale: Lightweight Charts' default price format,
-// precision 2, which the browser's indicator series keep.
-const paneMinMove = 0.01
+// paneMinDecimals is the fewest decimals that an indicator pane's numbers have: Lightweight Charts' default price
+// format, which the browser's indicator series keep. A share whose prices are whole has a MACD between them.
+const paneMinDecimals = 2
+
+// studyDecimals is how many decimals the numbers of a study in pane (Study.Pane) have, unless it has its own
+// Precision: the symbol's, and in a pane of its own at least paneMinDecimals.
+func (f *frame) studyDecimals(pane int) int {
+	if pane == 0 {
+		return f.decimals
+	}
+	return max(f.decimals, paneMinDecimals)
+}
 
 // paneFrame is an indicator pane in a frame: the pane below the price pane that shows the studies of one
 // Study.Pane.
@@ -101,7 +110,7 @@ func (c *Chart) paneScales(f *frame) {
 	m := c.margins()
 	for k := range f.panes {
 		p := &f.panes[k]
-		p.volume, p.precision, p.dec, p.owner = false, 0, f.decimals, ""
+		p.volume, p.precision, p.dec, p.owner = false, 0, f.studyDecimals(p.pane), ""
 		for i := range c.studies {
 			if c.studies[i].Pane == p.pane {
 				p.volume, p.precision, p.owner = c.studies[i].VolumeFormat, c.studies[i].Precision, c.studies[i].ID
@@ -110,6 +119,13 @@ func (c *Chart) paneScales(f *frame) {
 		}
 		if p.owner == "" {
 			p.owner = "pane " + strconv.Itoa(p.pane)
+		}
+		minMove := scale.MinMove(p.dec) // the finest step that the labels can write
+		switch {
+		case p.volume:
+			minMove = scale.MinMove(paneMinDecimals)
+		case p.precision > 0:
+			minMove = scale.MinMove(p.precision)
 		}
 		lo, hi := c.studySpan(f, p.pane, math.Inf(1), math.Inf(-1))
 		p.empty = lo > hi
@@ -122,7 +138,7 @@ func (c *Chart) paneScales(f *frame) {
 			conv.Log = set.manualLog
 			p.ps = scale.ManualPriceScale(p.h, *set.manual, conv, false)
 		} else {
-			p.ps = scale.NewPriceScaleIn(p.h, lo, hi, paneMinMove, conv, false)
+			p.ps = scale.NewPriceScaleIn(p.h, lo, hi, minMove, conv, false)
 			if set != nil && set.fixed && !p.empty { // the range that A, turned off, keeps from here on
 				r := p.ps.Range()
 				set.manual, set.manualLog = &r, p.ps.Conv.Log
@@ -133,11 +149,9 @@ func (c *Chart) paneScales(f *frame) {
 		if p.empty {
 			continue
 		}
-		p.ticks = p.ps.Ticks(fontSize, paneMinMove)
+		p.ticks = p.ps.Ticks(fontSize, minMove)
 		for i := range p.ticks {
-			if t := &p.ticks[i]; p.volume || t.Price < 0 {
-				t.Label = p.label(t.Price)
-			}
+			p.ticks[i].Label = p.label(p.ticks[i].Price)
 		}
 	}
 	c.dropPaneScales(f.panes)

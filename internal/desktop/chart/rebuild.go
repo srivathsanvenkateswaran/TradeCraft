@@ -95,6 +95,7 @@ func makeRebuilt(typ Type, raw []series.Candle, shift int64, into *rebuilt) *reb
 	res.disp = buildDisplayInto(typ, raw, shift, &res.disp)
 	res.weights = resize(res.weights, len(res.disp.times))
 	scale.FillWeights(res.disp.times, res.weights, 0)
+	res.marks.Uneven = !typ.perRawBar()
 	res.marks.SetPoints(res.weights, 0)
 	return res
 }
@@ -116,6 +117,7 @@ func (c *Chart) takeRebuild() {
 		old := *res
 		old.disp, old.weights, old.marks = c.disp, c.weights, c.marks
 		c.disp, c.weights, c.marks = res.disp, res.weights, res.marks
+		c.future = c.future[:0]
 		c.dataVer++
 		c.studiesMoved(old.disp.times, old.disp.box)
 		c.keepView(old.disp.times)

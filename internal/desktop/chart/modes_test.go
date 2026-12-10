@@ -322,12 +322,12 @@ func TestPercentWithZeroBaseDraws(t *testing.T) {
 				t.Fatalf("drawn %v, %d ticks, mode %d", c.lastOK, len(f.ticks), c.Mode())
 			}
 			for _, p := range f.ticks {
-				if p.Label != scale.FormatPrice(p.Price) {
+				if p.Label != scale.FormatFixed(p.Price, f.decimals) {
 					t.Fatalf("a tick at %v says %q", p.Price, p.Label)
 				}
 			}
 			normal := c.last.ps
-			normal.Conv = scale.Conv{}
+			normal.Conv = scale.Conv{Fixed: true, Decimals: c.last.decimals}
 			if c.last.ps != normal {
 				t.Fatalf("the scale is %+v", c.last.ps)
 			}
@@ -468,13 +468,21 @@ func TestAxisTextsAreInTheModesUnits(t *testing.T) {
 				last, cross := c.disp.bars[f.tagIdx].Close, f.ps.Price(f.hoverY)
 				texts := []string{text(last), text(cross)}
 				for _, p := range f.ticks {
-					texts = append(texts, text(p.Price))
+					switch {
+					case !f.ps.LabelShows(p.Y):
+					case p.Bold:
+						if s := text(p.Price); !showsAxisTextIn(c, &ops, s, font.Bold) {
+							t.Fatalf("mode %d, inverted %v, panned by %v: %q isn't on the axis in bold", mode, inverted, pan, s)
+						}
+					default:
+						texts = append(texts, text(p.Price))
+					}
 				}
 				for _, s := range texts {
 					if !showsAxisText(c, &ops, s) {
 						t.Fatalf("mode %d, inverted %v, panned by %v: %q isn't on the axis", mode, inverted, pan, s)
 					}
-					if w := float64(c.measure(c.gtx(), s, font.Normal).X) / f.ratio; f.axisW < textInset+w+axisPadInner {
+					if w := float64(c.measure(c.gtx(), s, font.Normal).X) / f.ratio; f.axisW < textInset+w+tagPadRight {
 						t.Fatalf("mode %d: %q is %v dp wide on an axis of %v", mode, s, w, f.axisW)
 					}
 				}

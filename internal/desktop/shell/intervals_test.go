@@ -217,9 +217,9 @@ func TestMainMenuKeys(t *testing.T) {
 	ts.w.Press(key.NameDownArrow, 0) // Dark theme
 	ts.w.Press(key.NameReturn, 0)
 	ts.w.Frame()
-	if ts.th.Tokens.Name != theme.Light.Name || !ts.mainMenu.menu.IsOpen(&ts.host) || ts.mainMenu.menu.Items[mainDark].On {
+	if ts.th.Tokens.Name != theme.Light.Name || !ts.mainMenu.menu.IsOpen(&ts.host) || ts.mainMenu.menu.Items[ts.mainMenu.dark].On {
 		t.Errorf("Enter on Dark theme: the theme is %q, the menu open %v, the switch on %v",
-			ts.th.Tokens.Name, ts.mainMenu.menu.IsOpen(&ts.host), ts.mainMenu.menu.Items[mainDark].On)
+			ts.th.Tokens.Name, ts.mainMenu.menu.IsOpen(&ts.host), ts.mainMenu.menu.Items[ts.mainMenu.dark].On)
 	}
 	ts.w.Press(key.NameTab, 0) // round to Help: the focus stays in the menu
 	if ts.header.menu.Focused() || ts.header.symbol.Focused() {

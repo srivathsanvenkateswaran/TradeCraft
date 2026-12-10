@@ -21,7 +21,8 @@
 // five types holds live bars, one when bars found missing may be loaded again, and one when a changed
 // price in the watchlist is to be coloured. The bottom bar's clock asks for one at the next whole
 // second while the chart is live, and at the next whole minute otherwise. A probe for a symbol's first
-// bar (history.go) asks for one when it has its answer, once for a symbol.
+// bar (history.go) asks for one when it has its answer, once for a symbol. A page's title asks for one when
+// a new price has waited for its second to end (title.go).
 package shell
 
 import (
@@ -52,16 +53,24 @@ type Config struct {
 	Data    Data
 	Prefs   PrefsStore       // nil keeps nothing
 	GOOS    string           // whose key names are printed: runtime.GOOS on the desktop, the visitor's system in a browser; runtime.GOOS when ""
-	Web     bool             // in a browser page (stage 1c reads it)
+	Web     bool             // in a browser page: the main menu has the classic version
 	Now     func() time.Time // time.Now when nil
 	Wake    func()           // the window's Invalidate, safe to call from any goroutine
-	OpenURL func(url string) // the system's browser, or a new tab; nil does nothing
+	OpenURL func(url string) // the system's browser, or a new tab; a path is the server's own page, in the same tab; nil does nothing
 	// DataDir is the folder that everything is saved in, which the Settings dialog names: the desktop's data
 	// folder, or the server's for a page. Empty leaves the line out.
 	DataDir string
 	// Visible is whether the window can be seen: not minimised and not covered. The watchlist asks for no
 	// quotes while it can't. It is called on a goroutine of the shell's; nil is always.
 	Visible func() bool
+	// Initial is the chart that a page's address asks for, "" for what it leaves out: New puts it in the
+	// state, as if it had been chosen, when the state has another. The interval may be spelled in any way
+	// that the change-interval box takes, tradingview.com's "240" and "D" among them.
+	Initial struct{ Symbol, TF string }
+	// OnTitle is told a title for the page, with the chart's symbol and its price, by New and then in a frame
+	// whenever it has changed, for a new price at most once a second. While Visible is false the live feed's
+	// goroutine calls it with new prices. Calls never overlap, and it must not call the shell.
+	OnTitle func(title string)
 
 	quoteTicker newTicker // the watchlist's refresh of its quotes; time.NewTicker's when nil. Tests give a fake
 	noHistory   bool      // nothing is learned of a symbol's history (history.go): tests whose bars say nothing true of it
@@ -81,10 +90,16 @@ type Shell struct {
 	// shown is the view of the state as the window shows it, as of the last sync; synced is whether
 	// there was one, and syncs how many. dirty is set by the state's subscription and read in the next
 	// frame.
-	shown       view
-	synced      bool
+	shown  view
+	synced bool
+	// own is whether the change that is being synced is the window's own, chose whether the window chose the
+	// symbol it shows (or found it there at the start), and resolved the last symbol that the data resolved to
+	// another id (applyLoad).
+	own, chose  bool
+	resolved    resolvedSymbol
 	syncs       uint64
 	dirty       atomic.Bool
+	reconnected atomic.Bool // set by Reconnected
 	unsubscribe func()
 
 	loads     loader.Loader[*loaded]
@@ -101,7 +116,12 @@ type Shell struct {
 	// msgButton is the button under the chart area's message, which opens symbol search.
 	msgButton kit.Button
 
-	live liveChart // live.go
+	live       liveChart  // live.go
+	told       toldTitle  // title.go
+	titleQuote titleQuote // title.go
+	titlePrice titlePrice // title.go
+	// badInitial is the message about Config.Initial that waits for the first load's end, "" for none.
+	badInitial string
 
 	prefs   *prefsKeeper
 	regions regions // of the last Layout
@@ -110,6 +130,12 @@ type Shell struct {
 
 	pinchMu sync.Mutex
 	pinches []pinchStep
+
+	// toasts is what Toast was given since the last frame. loaded is whether a frame has shown a load's
+	// result (Loaded).
+	toastMu sync.Mutex
+	toasts  []outsideToast
+	loaded  bool
 
 	keys keys // keys.go
 	// cmds is what the macOS menu bar asks for (commands.go).
@@ -133,8 +159,6 @@ type Shell struct {
 	goTo          goToDialog // goto.go
 
 	studies studies // studies.go
-	// defaultUIDs are the uids of the default indicators of a state without panes (see defaultPane).
-	defaultUIDs [2]string
 	// openIndicatorSettings opens the settings of the indicator with a uid: Task 42's dialog. nil does
 	// nothing.
 	openIndicatorSettings func(uid string)
@@ -188,7 +212,12 @@ func New(cfg Config) *Shell {
 	s.initStudies()
 	s.initChartSettings()
 	s.initGoTo()
-	s.sync() // the theme, and the first load
+	s.titleQuote.feed.init(cfg)
+	s.openInitial()
+	if !s.synced {
+		s.sync() // the theme, and the first load
+	}
+	s.tellTitle(cfg.Now())
 	return s
 }
 
@@ -202,12 +231,19 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	if s.dirty.Load() {
 		s.sync()
 	}
+	s.takeReconnected()
 	s.takeSources()
 	s.takeProbe()
 	s.loading = s.loads.Pending() != ""
 	if s.applyLoad() {
 		s.loading = false
+		s.loaded = true
+		if s.badInitial != "" {
+			s.Toast(s.badInitial, kit.Failure, 0)
+			s.badInitial = ""
+		}
 	}
+	s.showToasts()
 	s.applyLive(gtx)
 	s.takeStudies()
 	s.chart.Loading = s.loading
@@ -227,11 +263,14 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 	s.layoutDragCursor(gtx)
 	// What the frame changed (the legend's buttons, the state) starts its run now, not a frame later.
 	s.runStudies(gtx)
+	if due := s.tellTitle(gtx.Now); !due.IsZero() {
+		gtx.Execute(op.InvalidateCmd{At: due})
+	}
 	return layout.Dimensions{Size: size}
 }
 
-// Pinch is one step of a trackpad pinch: zoom by factor around (x, y), in px of the window. Over the chart
-// it zooms the chart at the next frame, which it asks for. It may be called on any goroutine.
+// Pinch is one step of a trackpad pinch by factor, made at (x, y) in px of the window. Over the chart it
+// zooms the chart at the next frame, which it asks for. It may be called on any goroutine.
 func (s *Shell) Pinch(factor float64, x, y float32) {
 	s.pinchMu.Lock()
 	s.pinches = append(s.pinches, pinchStep{factor, f32.Pt(x, y)})
@@ -239,9 +278,9 @@ func (s *Shell) Pinch(factor float64, x, y float32) {
 	s.cfg.Wake()
 }
 
-// applyPinches zooms the chart for the pinches made over it, at the pinch's x in the chart. Those over a
-// popup, and all of them under a modal one, are dropped: they come from the native hook, not through the
-// router, which would give the chart nothing there.
+// applyPinches zooms the chart for the pinches made over it. Those over a popup, and all of them under a
+// modal one, are dropped: they come from the native hook, or from Safari's events, not through the router,
+// which would give the chart nothing there.
 func (s *Shell) applyPinches() {
 	s.pinchMu.Lock()
 	ps := s.pinches
@@ -253,7 +292,7 @@ func (s *Shell) applyPinches() {
 	r := s.regions.chart
 	for _, p := range ps {
 		if at := image.Pt(int(p.at.X), int(p.at.Y)); at.In(r) && !s.host.Covers(at) {
-			s.chart.Pinch(p.factor, p.at.X-float32(r.Min.X))
+			s.chart.Pinch(p.factor)
 		}
 	}
 }
@@ -266,8 +305,8 @@ func (s *Shell) keepOpenSettings() {
 	s.chartSettings.dialog.Close(&s.host)
 }
 
-// Chart is the chart on screen. The desktop's measurement hooks (cmd/tradecraft-desktop/diag.go) pan and
-// zoom it by script; nothing else outside the shell should change it.
+// Chart is the chart on screen. The measurements of the desktop app and the page (internal/desktop/bench) pan
+// and zoom it by script; nothing else outside the shell should change it.
 func (s *Shell) Chart() *chart.Chart { return s.chart }
 
 // ChartRect is where the chart was laid out in the last frame, in px of the window.
@@ -281,9 +320,41 @@ func (s *Shell) Settled() bool {
 	return s.chart.Data() != nil && !s.loads.Busy() && !s.dirty.Load() && !st.runs.Busy() && !st.due && !st.rerun.Load()
 }
 
+// Loaded is whether a frame has shown the result of a load: bars, or the message that says why there are
+// none. A page takes its loading screen away then. It is for the goroutine that lays the shell out.
+func (s *Shell) Loaded() bool { return s.loaded }
+
+// outsideToast is a toast that Toast was given.
+type outsideToast struct {
+	text string
+	kind kit.ToastKind
+	d    time.Duration
+}
+
+// Toast shows text at the bottom right of the window for d, or for the usual 3.5 s when d is 0, from the
+// next frame, which it asks for. It is for what happens outside the frames, such as a page's save that
+// failed, and may be called on any goroutine.
+func (s *Shell) Toast(text string, kind kit.ToastKind, d time.Duration) {
+	s.toastMu.Lock()
+	s.toasts = append(s.toasts, outsideToast{text, kind, d})
+	s.toastMu.Unlock()
+	s.cfg.Wake()
+}
+
+// showToasts hands the host what Toast was given.
+func (s *Shell) showToasts() {
+	s.toastMu.Lock()
+	ts := s.toasts
+	s.toasts = nil
+	s.toastMu.Unlock()
+	for _, t := range ts {
+		s.host.ToastFor(t.text, t.kind, t.d)
+	}
+}
+
 // Close keeps what an open settings dialog shows on the chart (keepOpenSettings). Then it stops the chart's
-// live feed, cancels the load, the sources check, the search, the indicators' run and the watchlist's symbol
-// checks and quote requests in flight, stops the chart's rebuild under way, stops listening to the state and
+// live feed, cancels the load, the sources check, the search, the indicators' run, the watchlist's symbol
+// checks and the quote requests in flight, stops the chart's rebuild under way, stops listening to the state and
 // saves the preferences. Everything that asks Data stops here, the feed first, so that the caller can stop
 // the server after. It doesn't close the State: whoever made it does, and only after this, which may write
 // it. Calling it again does nothing.
@@ -299,7 +370,11 @@ func (s *Shell) Close() {
 		s.stopStudies()
 		s.watchlist.resolves.stop()
 		s.watchlist.feed.stop()
+		s.titleQuote.feed.stop()
 		s.chart.Close()
 		s.prefs.close()
 	})
 }
+
+// resolvedSymbol is a symbol as it was asked for and the id that the data resolved it to.
+type resolvedSymbol struct{ asked, got string }

@@ -234,9 +234,7 @@ func TestTimeAxisDoubleClickRestoresDefault(t *testing.T) {
 	}
 	m.now += 100 * time.Millisecond
 	m.click(1000, axisY)
-	if c.view.Spacing != 6 || c.view.RightOffset != 8 {
-		t.Fatalf("spacing %v, right offset %v", c.view.Spacing, c.view.RightOffset)
-	}
+	isHome(t, c, "a double click")
 }
 
 func TestPriceAxisDragDisabledInPercent(t *testing.T) {
@@ -410,8 +408,8 @@ func TestResetsFollowTheLastBarAgain(t *testing.T) {
 		reset func(m *mouse)
 		right float64
 	}{
-		{"⌥R", func(m *mouse) { m.key("R", key.ModAlt, key.Press); m.key("R", key.ModAlt, key.Release) }, 9},
-		{"double click", func(m *mouse) { m.click(1000, axisY); m.click(1000, axisY) }, 8},
+		{"⌥R", func(m *mouse) { m.key("R", key.ModAlt, key.Press); m.key("R", key.ModAlt, key.Release) }, 10},
+		{"double click", func(m *mouse) { m.click(1000, axisY); m.click(1000, axisY) }, 10},
 	} {
 		c, _ := typeChart(Renko, fixtureBars(t, 3000))
 		m := newMouse(c)
@@ -533,9 +531,7 @@ func TestAxisInputWithoutBars(t *testing.T) {
 		}
 		c.SetSeries(testChart().data)
 		m.frame()
-		if lo, hi := c.view.Visible(); lo != 2000-160 || hi != 1999 {
-			t.Fatalf("visible %d..%d", lo, hi)
-		}
+		isHome(t, c, "the first bars")
 	}
 }
 
@@ -631,14 +627,12 @@ func drawn(t *testing.T, c *Chart, when string) {
 	}
 }
 
-// isReset fails unless the chart shows its last 160 bars with Auto on.
+// isReset fails unless the chart shows its last bars as a new one does, with Auto on.
 func isReset(t *testing.T, c *Chart, when string) {
 	t.Helper()
 	drawn(t, c, when)
-	n := len(c.disp.bars)
-	left, right := c.view.Logical()
-	if math.Abs(left-float64(max(0, n-160))) > 1e-6 || math.Abs(right-float64(n+8)) > 1e-6 || !c.AutoScale() || c.last.axisW > 100 {
-		t.Fatalf("%s: from %v to %v of %d bars, auto %v, axis %v dp", when, left, right, n, c.AutoScale(), c.last.axisW)
+	if isHome(t, c, when); !c.AutoScale() || c.last.axisW > 100 {
+		t.Fatalf("%s: auto %v, axis %v dp", when, c.AutoScale(), c.last.axisW)
 	}
 }
 
@@ -903,7 +897,7 @@ func TestSecondButtonDuringADrag(t *testing.T) {
 	}
 }
 
-// All text on the axes has the weight for small text, except the bold time marks, and the price axis is
+// All text on the axes has the weight for small text, except the bold prices and times, and the price axis is
 // as wide as that needs.
 func TestAxesUseTheSmallWeight(t *testing.T) {
 	width := func(w font.Weight) float64 {
@@ -925,8 +919,16 @@ func TestAxesUseTheSmallWeight(t *testing.T) {
 			f.ps.Conv.PriceLabel(c.disp.bars[f.tagIdx].Close), c.text(),
 			scale.FormatVolume(c.disp.bars[f.volIdx].Volume), f.ps.Conv.PriceLabel(f.ps.Price(f.hoverY)),
 		}
+		var boldPrices []string
 		for _, tick := range f.ticks {
-			price = append(price, tick.Label)
+			if !f.ps.LabelShows(tick.Y) {
+				continue
+			}
+			if tick.Bold {
+				boldPrices = append(boldPrices, tick.Label)
+			} else {
+				price = append(price, tick.Label)
+			}
 		}
 		for _, s := range price {
 			if need := axisNeeds(c.Chart, f, s); f.axisW < need {
@@ -934,6 +936,11 @@ func TestAxesUseTheSmallWeight(t *testing.T) {
 			}
 		}
 		texts := append(price, scale.CrosshairTime(c.disp.times[f.hover], c.data.Time))
+		for _, s := range boldPrices {
+			if !showsAxisTextIn(c.Chart, &c.ops, s, font.Bold) {
+				t.Errorf("weight %v: %q isn't bold", w, s)
+			}
+		}
 		bold := 0
 		for _, l := range f.labels {
 			if !l.Bold {
@@ -945,8 +952,8 @@ func TestAxesUseTheSmallWeight(t *testing.T) {
 				t.Errorf("weight %v: %q isn't bold", w, l.Text)
 			}
 		}
-		if len(f.ticks) < 3 || bold == 0 || bold == len(f.labels) {
-			t.Fatalf("%d prices, and %d of %d times are bold", len(f.ticks), bold, len(f.labels))
+		if len(f.ticks) < 3 || len(boldPrices) == 0 || len(boldPrices) == len(f.ticks) || bold == 0 || bold == len(f.labels) {
+			t.Fatalf("%d of %d prices and %d of %d times are bold", len(boldPrices), len(f.ticks), bold, len(f.labels))
 		}
 		for _, s := range texts {
 			for _, in := range []font.Weight{font.Normal, font.Medium, font.SemiBold} {

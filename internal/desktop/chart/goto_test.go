@@ -98,9 +98,7 @@ func TestGoToTime(t *testing.T) {
 	c.GoToTime(bars[500].Time)
 	c.SetSeries(&Data{Symbol: "TEST:Y", Tf: "1h", Bars: testBars(2000), Time: scale.TimeFormat{TimeVisible: true}})
 	layoutFrame(c, &r, &ops)
-	if lo, hi := c.view.Visible(); lo != 2000-160 || hi != 1999 {
-		t.Errorf("after new data the chart shows bars %d..%d, want the default 1840..1999", lo, hi)
-	}
+	isHome(t, c, "new data")
 	if New(shaper, Dark).GoToTime(bars[0].Time) {
 		t.Error("a chart without data reports true")
 	}
@@ -142,8 +140,9 @@ func TestFitTimeRange(t *testing.T) {
 		t.Error("VisibleTimes says ok before a layout")
 	}
 	layoutFrame(c, &r, &ops)
-	if from, to, ok := c.VisibleTimes(); !ok || from != bars[1840].Time || to != bars[1999].Time {
-		t.Errorf("with a shift VisibleTimes is %d..%d, %v; want the data's %d..%d", from, to, ok, bars[1840].Time, bars[1999].Time)
+	lo, _ := c.view.Visible()
+	if from, to, ok := c.VisibleTimes(); !ok || from != bars[lo].Time || to != bars[1999].Time {
+		t.Errorf("with a shift VisibleTimes is %d..%d, %v; want the data's %d..%d", from, to, ok, bars[lo].Time, bars[1999].Time)
 	}
 }
 

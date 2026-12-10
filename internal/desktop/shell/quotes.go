@@ -13,10 +13,12 @@ import (
 	"gioui.org/text"
 	"gioui.org/unit"
 
+	"tradecraft/internal/desktop/chart/scale"
 	"tradecraft/internal/desktop/fonts"
 	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/desktop/theme"
 	"tradecraft/internal/desktop/watch"
+	"tradecraft/internal/series"
 )
 
 // The watchlist's prices. While the panel is open a goroutine asks Data.Quotes for the symbols of the lists
@@ -55,6 +57,7 @@ type quoteFeed struct {
 	wake    func()
 	ticker  newTicker
 	visible func() bool // Config.Visible; nil is always
+	title   bool        // a page's title needs to know what is fresh, also when no quote has changed
 	// skipped is whether the goroutine skipped a request because the window couldn't be seen, which show
 	// makes up for as soon as it can be.
 	skipped atomic.Bool
@@ -66,12 +69,22 @@ type quoteFeed struct {
 	cancel  context.CancelFunc
 
 	metric unit.Metric // the last one setMetric was given
+	taken  []string    // answered, as of the last take
 
 	mu    sync.Mutex
 	run   uint                // the goroutine that may hand over; one that was stopped may still be ending
 	batch map[string]*wlQuote // handed over and not yet taken, nil for none
+	// answered is the symbols of the last request, none when it failed (see fresh).
+	answered []string
 	// shared is the window's metric, which the goroutine measures the texts with.
 	shared unit.Metric
+}
+
+func (f *quoteFeed) init(cfg Config) {
+	f.data, f.wake, f.ticker, f.visible, f.title = cfg.Data, cfg.Wake, cfg.quoteTicker, cfg.Visible, cfg.OnTitle != nil
+	if f.ticker == nil {
+		f.ticker = realTicker
+	}
 }
 
 // setMetric is the window's px per dp and sp, which the goroutine measures the numbers' texts with, so
@@ -156,10 +169,10 @@ func (f *quoteFeed) stop() {
 		return
 	}
 	f.cancel()
-	f.running, f.ask, f.want = false, quoteAsk{}, nil
+	f.running, f.ask, f.want, f.taken = false, quoteAsk{}, nil, nil
 	f.mu.Lock()
 	f.run++
-	f.batch = nil
+	f.batch, f.answered = nil, nil
 	f.mu.Unlock()
 }
 
@@ -168,9 +181,13 @@ func (f *quoteFeed) take() (map[string]*wlQuote, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	b := f.batch
-	f.batch = nil
+	f.batch, f.taken = nil, f.answered
 	return b, b != nil
 }
+
+// fresh is whether the quotes that were taken last are the last request's for sym. A quote that isn't may be
+// old: the request failed, or the symbol has only just come on screen.
+func (f *quoteFeed) fresh(sym string) bool { return slices.Contains(f.taken, sym) }
 
 // fetchLoop fetches what ask says now and at every tick, and what want has as soon as it has something,
 // until ctx ends; but not while the window can't be seen. last is what was handed over, which the replies
@@ -185,19 +202,36 @@ func (f *quoteFeed) fetchLoop(ctx context.Context, data Data, run uint, ask quot
 		f.skipped.Store(true)
 		if f.visible == nil || f.visible() {
 			f.skipped.Store(false)
-			if next, ok := fetchQuotes(ctx, data, ask, want, last, measure); ok {
+			next, changed, answered := fetchQuotes(ctx, data, ask, want, last, measure)
+			if changed {
 				last = next
-				f.mu.Lock()
-				current := f.run == run
-				if current {
-					f.batch = next
-				}
-				f.mu.Unlock()
-				if current {
-					f.wake()
-				}
 			}
-		} // else minimised or covered: no request; show asks again once it can be seen, or the next tick does
+			f.mu.Lock()
+			wake := false
+			if f.run == run {
+				if changed {
+					f.batch, wake = next, true
+				}
+				syms := ask.syms
+				if !answered {
+					syms = nil
+				}
+				wake = wake || f.title && answered && !sameSet(syms, f.answered)
+				f.answered = syms
+			}
+			f.mu.Unlock()
+			if wake {
+				f.wake()
+			}
+		} else {
+			// Minimised or covered: no request. show asks again once it can be seen, or the next tick does, and
+			// until then the quotes there are may be old.
+			f.mu.Lock()
+			if f.run == run {
+				f.answered = nil
+			}
+			f.mu.Unlock()
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -207,20 +241,22 @@ func (f *quoteFeed) fetchLoop(ctx context.Context, data Data, run uint, ask quot
 	}
 }
 
-// fetchQuotes asks data for the quotes of syms and makes what the rows show of them. It reports false when nothing
-// is to be handed over: the request failed, the goroutine is ending, newer symbols are waiting, or every
-// value is the one last has.
-func fetchQuotes(ctx context.Context, data Data, ask quoteAsk, want <-chan quoteAsk, last map[string]*wlQuote, measure func(*wlQuote)) (map[string]*wlQuote, bool) {
+// fetchQuotes asks data for the quotes of syms and makes what the rows show of them. answered is false when the
+// request failed, the goroutine is ending or newer symbols are waiting. changed is false then too, and when
+// every value is the one last has: nothing is to be handed over.
+func fetchQuotes(ctx context.Context, data Data, ask quoteAsk, want <-chan quoteAsk, last map[string]*wlQuote, measure func(*wlQuote)) (next map[string]*wlQuote, changed, answered bool) {
 	if len(ask.syms) == 0 { // nothing to ask for; what is kept may have changed
-		return makeQuotes(nil, ask.keep, nil, last, measure)
+		next, changed = makeQuotes(nil, ask.keep, nil, last, measure)
+		return next, changed, true
 	}
 	rctx, cancel := context.WithTimeout(ctx, quoteTimeout)
 	reply, err := data.Quotes(rctx, ask.syms)
 	cancel()
 	if err != nil || ctx.Err() != nil || len(want) > 0 {
-		return nil, false
+		return nil, false, false
 	}
-	return makeQuotes(ask.syms, ask.keep, reply, last, measure)
+	next, changed = makeQuotes(ask.syms, ask.keep, reply, last, measure)
+	return next, changed, true
 }
 
 // measurer is what measures the texts of a new quote on the goroutine, with a shaper of its own: the
@@ -282,7 +318,7 @@ func makeQuotes(syms, keep []string, reply map[string]Quote, last map[string]*wl
 		case old != nil && sameNumber(old.price, q.Price) && sameNumber(old.pct, q.ChangePct):
 			next[sym] = old
 		default:
-			n := newWlQuote(q, old)
+			n := newWlQuote(sym, q, old)
 			if measure != nil {
 				measure(n)
 			}
@@ -316,10 +352,10 @@ type wlQuote struct {
 	flashAt time.Time
 }
 
-// newWlQuote is what a row shows of q, after old, which the row showed before it (nil for none). The day's
+// newWlQuote is what the row of sym shows of q, after old, which the row showed before it (nil for none). The day's
 // change in the price's unit is what the percent says of the price before it. The texts are
 // tradingview.com's: no sign for a rise, and a minus sign, not a hyphen, for a fall.
-func newWlQuote(q Quote, old *wlQuote) *wlQuote {
+func newWlQuote(sym string, q Quote, old *wlQuote) *wlQuote {
 	w := &wlQuote{price: q.Price, pct: q.ChangePct, flashFrom: -1}
 	w.change = q.Price - q.Price/(1+q.ChangePct/100)
 	if math.IsNaN(w.change) || math.IsInf(w.change, 0) {
@@ -331,11 +367,20 @@ func newWlQuote(q Quote, old *wlQuote) *wlQuote {
 	case q.ChangePct < 0:
 		w.dir = -1
 	}
-	w.text[wlLast] = watch.FormatPrice(q.Price)
+	w.text[wlLast] = priceText(sym, q.Price)
 	w.text[wlChg] = signed(watch.FormatChangeAs(w.change, w.text[wlLast]))
 	w.text[wlPct] = signed(watch.FormatPct(q.ChangePct))
 	w.flashAfter(old)
 	return w
+}
+
+// priceText is the price p of sym: with its market's decimals where there is a rule for them, as the chart has it,
+// and any other by its size, since a quote doesn't say how many there are.
+func priceText(sym string, p float64) string {
+	if n, ok := series.MarketDecimals(sym, p); ok {
+		return scale.FormatFixed(p, n)
+	}
+	return watch.FormatPrice(p)
 }
 
 // flashAfter sets what of Last's text is coloured, after old: from the first character that differs when
@@ -469,7 +514,7 @@ func (s *Shell) rowQuote(sym string) *wlQuote {
 	if shown == nil {
 		shown = q
 	}
-	f := feedQuote(p, q, shown)
+	f := feedQuote(sym, p, q, shown)
 	if f.flashFrom >= 0 && !f.lit {
 		f.flashAt = wl.now.Add(wlFlashDelay)
 		if wl.flashDue.IsZero() || f.flashAt.Before(wl.flashDue) {
@@ -480,14 +525,14 @@ func (s *Shell) rowQuote(sym string) *wlQuote {
 	return f
 }
 
-// feedQuote is the row of a symbol whose price p is the chart's: q's change in percent, when there is a
+// feedQuote is the row of sym, whose price p is the chart's: q's change in percent, when there is a
 // quote, worked out for p; without one, the price alone. shown is what the row showed before.
-func feedQuote(p float64, q, shown *wlQuote) *wlQuote {
+func feedQuote(sym string, p float64, q, shown *wlQuote) *wlQuote {
 	if q != nil {
-		return newWlQuote(Quote{Price: p, ChangePct: q.pct}, shown)
+		return newWlQuote(sym, Quote{Price: p, ChangePct: q.pct}, shown)
 	}
 	f := &wlQuote{price: p, change: math.NaN(), pct: math.NaN(), flashFrom: -1}
-	f.text = [wlCols]string{wlLast: watch.FormatPrice(p), wlChg: wlNoQuote, wlPct: wlNoQuote}
+	f.text = [wlCols]string{wlLast: priceText(sym, p), wlChg: wlNoQuote, wlPct: wlNoQuote}
 	f.flashAfter(shown)
 	return f
 }

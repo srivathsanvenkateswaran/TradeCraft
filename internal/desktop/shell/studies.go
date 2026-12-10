@@ -36,9 +36,17 @@ const (
 	// mtfMaxAge is how old another timeframe's bars may be while live bars come before they are fetched
 	// again, as in the browser.
 	mtfMaxAge = 60 * time.Second
-	// runTimeout bounds one run: a custom indicator that a server computes may not answer.
-	runTimeout = loadTimeout
+	// defsRetryMost is the longest wait before the list of indicators is asked for again after it couldn't
+	// be read.
+	defsRetryMost = time.Minute
 )
+
+// defsRetryFirst is the first of those waits. Each is twice the one before it. Tests make it short.
+var defsRetryFirst = 3 * time.Second
+
+// runTimeout bounds one run, and one question for the list of indicators: a custom indicator that a server
+// computes may not answer. Tests make it short.
+var runTimeout = loadTimeout
 
 // studies is the shell's part that runs the indicators.
 type studies struct {
@@ -56,7 +64,9 @@ type studies struct {
 	rerun atomic.Bool
 
 	// The list of indicators from Data.Indicators, by id. asked counts IndicatorsChanged; the list is as of
-	// defsAsOf of them, and asked again by a run that finds it older.
+	// defsAsOf of them, and asked again by a run that finds it older. While defsOK is false defs is nil or
+	// the part of the list that came with an error: the built-in indicators, in a page whose server didn't
+	// answer.
 	asked    atomic.Uint64
 	defsMu   sync.Mutex
 	defs     map[string]ta.Def
@@ -72,6 +82,9 @@ type studies struct {
 	defsAsk       *defsQuestion
 	defsAskFor    uint64
 	defsFailedFor uint64
+	// defsMissed is whether a run may have gone without the whole list since it was last read, because it
+	// couldn't be: the list starts a run when it comes. defsRetrying is whether retryDefs is asking for it.
+	defsMissed, defsRetrying bool
 
 	// Bars of other timeframes, by symbol and timeframe, for the chart that was loaded last. mtfSymbol is
 	// the symbol of the chart being loaded or shown: a run of another, which a newer one is about to
@@ -132,10 +145,11 @@ func (s *Shell) initStudies() {
 	st.ctx, st.cancel = context.WithCancel(context.Background())
 	// The list is asked for at once, since the picker and addIndicator's toast read it. What goes wrong is
 	// said by the first run that needs it.
-	go s.indicatorDefs(st.ctx, false)
-	for i := range s.defaultUIDs {
-		s.defaultUIDs[i] = s.nextUID()
-	}
+	go func() {
+		ctx, cancel := context.WithTimeout(st.ctx, runTimeout)
+		defer cancel()
+		s.indicatorDefs(ctx, false)
+	}()
 	s.prefs.view(func(p *Prefs) { s.chart.LegendCollapsed = p.LegendCollapsed })
 	s.onBars(s.onLiveBars)
 }
@@ -315,8 +329,9 @@ func (l *dataLib) Compute(id string, bars []series.Candle, params map[string]any
 }
 
 // indicatorDefs is the list of indicators by id, asked of Data when the shell has none or was told that
-// they changed since. When Data can't say, the list the shell had stays, which may be none, and the
-// error is logged if report is true. It runs on a goroutine of its own.
+// they changed since. When Data can't say, the list the shell had stays, and the error is logged if report
+// is true. A shell without a list takes the part that came with the error. Either way the list is asked
+// for again until it comes (retryDefs), and then starts a run. It runs on a goroutine of its own.
 func (s *Shell) indicatorDefs(ctx context.Context, report bool) map[string]ta.Def {
 	st := &s.studies
 	want := st.asked.Load()
@@ -343,6 +358,11 @@ func (s *Shell) indicatorDefs(ctx context.Context, report bool) map[string]ta.De
 		case <-ctx.Done():
 			st.defsMu.Lock()
 			defer st.defsMu.Unlock()
+			// A run whose time ran out goes without the list. When the question it waited for has its
+			// answer after all, that starts a run.
+			if !errors.Is(ctx.Err(), context.Canceled) {
+				st.defsMissed = true
+			}
 			return st.defs
 		}
 		st.defsMu.Lock()
@@ -351,6 +371,13 @@ func (s *Shell) indicatorDefs(ctx context.Context, report bool) map[string]ta.De
 			return st.defs
 		}
 	}
+	rerun := false
+	defer func() { // after the lock is free and the waiters go on
+		if rerun && st.ctx.Err() == nil {
+			st.rerun.Store(true)
+			s.cfg.Wake()
+		}
+	}()
 	asking := &defsQuestion{done: make(chan struct{})}
 	st.defsAsk, st.defsAskFor = asking, want
 	st.defsMu.Unlock()
@@ -375,8 +402,54 @@ func (s *Shell) indicatorDefs(ctx context.Context, report bool) map[string]ta.De
 				logf("shell: the list of indicators couldn't be read: %v", err)
 			}
 		}
+		if !errors.Is(ctx.Err(), context.Canceled) { // a newer run asks itself, and a closed shell doesn't
+			st.defsMissed = true
+			if !st.defsRetrying {
+				st.defsRetrying = true
+				go s.retryDefs()
+			}
+		}
+		if st.defs == nil && len(list) > 0 {
+			st.defs, st.defsList = byID(list)
+			st.defsVersion++
+		}
 		return st.defs
 	}
+	if !st.defsOK || want >= st.defsAsOf {
+		st.defs, st.defsList = byID(list)
+		st.defsOK, st.defsAsOf = true, want
+		st.defsVersion++
+		rerun = st.defsMissed
+		st.defsMissed = st.defsMissed && want < st.asked.Load()
+	}
+	return st.defs
+}
+
+// retryDefs asks for the list of indicators again after it couldn't be read, until the shell has the list as
+// of the last change or is closed. Nothing else would: a chart without live bars starts no runs.
+func (s *Shell) retryDefs() {
+	st := &s.studies
+	for wait := defsRetryFirst; ; wait = min(2*wait, defsRetryMost) {
+		select {
+		case <-st.ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+		ctx, cancel := context.WithTimeout(st.ctx, runTimeout)
+		s.indicatorDefs(ctx, false)
+		cancel()
+		st.defsMu.Lock()
+		if st.defsOK && st.defsAsOf >= st.asked.Load() {
+			st.defsRetrying = false
+			st.defsMu.Unlock()
+			return
+		}
+		st.defsMu.Unlock()
+	}
+}
+
+// byID is list by id and in its order, without those whose id an earlier one has.
+func byID(list []ta.Def) (map[string]ta.Def, []ta.Def) {
 	defs := make(map[string]ta.Def, len(list))
 	inOrder := make([]ta.Def, 0, len(list))
 	for _, d := range list {
@@ -385,11 +458,7 @@ func (s *Shell) indicatorDefs(ctx context.Context, report bool) map[string]ta.De
 			inOrder = append(inOrder, d)
 		}
 	}
-	if !st.defsOK || want >= st.defsAsOf {
-		st.defs, st.defsOK, st.defsAsOf = defs, true, want
-		st.defsList, st.defsVersion = inOrder, st.defsVersion+1
-	}
-	return st.defs
+	return defs, inOrder
 }
 
 // defsQuestion is a question to Data.Indicators in flight: done is closed when it has its answer, and failed

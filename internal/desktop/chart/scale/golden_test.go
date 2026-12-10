@@ -87,6 +87,8 @@ func loadJSON[T any](t *testing.T, path string) (v T) {
 	return v
 }
 
+// The bars that the library labels are where it has them, and their labels say what it says. Which bars have
+// labels is tradingview.com's (TestTimeLabelsAreTradingViews).
 func TestGoldenTimeLabels(t *testing.T) {
 	for _, g := range loadGolden(t) {
 		bs := g.bars()
@@ -96,20 +98,11 @@ func TestGoldenTimeLabels(t *testing.T) {
 		}
 		w := make([]Weight, len(times))
 		FillWeights(times, w, 0)
-		var tm TickMarks
-		tm.SetPoints(w, 0)
 		v := View{Width: g.Width, Spacing: g.Spacing, RightOffset: g.RightOffset, N: g.N}
-		got := Labels(v, &tm, times, FontSize, intradayFmt)
-		// The library draws the regular labels, then the bold ones; compare left to right.
-		sort.Slice(g.TimeLabels, func(i, j int) bool { return g.TimeLabels[i].X < g.TimeLabels[j].X })
-		if len(got) != len(g.TimeLabels) {
-			t.Errorf("%s: %d labels, want %d\n got %v\nwant %v", g.Name, len(got), len(g.TimeLabels), got, g.TimeLabels)
-			continue
-		}
-		for i, want := range g.TimeLabels {
-			l := got[i]
-			if l.Text != want.Text || l.Bold != want.Bold || math.Abs(l.X-want.X) > 0.01 {
-				t.Errorf("%s: label %d = %q bold=%v at %.2f, want %q bold=%v at %.2f", g.Name, i, l.Text, l.Bold, l.X, want.Text, want.Bold, want.X)
+		for _, want := range g.TimeLabels {
+			i := v.IndexAt(want.X)
+			if x, text := v.X(float64(i)), FormatMark(times[i], w[i], intradayFmt); math.Abs(x-want.X) > 0.01 || text != want.Text {
+				t.Errorf("%s: bar %d is at %.2f with the label %q, want %q at %.2f", g.Name, i, x, text, want.Text, want.X)
 			}
 		}
 		// The page asked for the crosshair on the last bar; the chart keeps it on screen.
@@ -120,6 +113,9 @@ func TestGoldenTimeLabels(t *testing.T) {
 		}
 	}
 }
+
+// libraryFont is the size of the axes' text on the recorded pages, web/js/chart.js's.
+const libraryFont = 11
 
 // visiblePrices is the price range of the bars v shows, which the price scale fits.
 func visiblePrices(bs []bar, v View) (pmin, pmax float64) {
@@ -154,7 +150,7 @@ func TestGoldenPriceLabels(t *testing.T) {
 		v := View{Width: g.Width, Spacing: g.Spacing, RightOffset: g.RightOffset, N: g.N}
 		pmin, pmax := visiblePrices(bs, v)
 		minMove := MinMove(Precision(bs[len(bs)-1].c))
-		g.checkPriceLabels(t, NewPriceScale(g.PaneHeight, pmin, pmax, minMove).Ticks(FontSize, minMove))
+		g.checkPriceLabels(t, NewPriceScale(g.PaneHeight, pmin, pmax, minMove).Ticks(libraryFont, minMove))
 	}
 }
 
@@ -186,7 +182,7 @@ func TestGoldenModePriceLabels(t *testing.T) {
 			first, _ := v.Strict()
 			c := Conv{Mode: Mode(g.Mode), Base: bs[max(first, 0)].c}
 			minMove := MinMove(Precision(bs[len(bs)-1].c))
-			g.checkPriceLabels(t, NewPriceScaleIn(g.PaneHeight, pmin, pmax, minMove, c, g.InvertScale).Ticks(FontSize, minMove))
+			g.checkPriceLabels(t, NewPriceScaleIn(g.PaneHeight, pmin, pmax, minMove, c, g.InvertScale).Ticks(libraryFont, minMove))
 		})
 	}
 }

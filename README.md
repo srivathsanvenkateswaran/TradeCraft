@@ -4,7 +4,7 @@ A trading terminal that runs on your own computer: charts, 89 indicators, 13 dra
 
 The server is a single Go binary. The UI is plain HTML, CSS and JavaScript served from that binary, so there is no Node.js, no `npm install` and no build step for the front end. Your watchlists, drawings, alerts and paper account are plain JSON files in the `data` folder, on your machine.
 
-There is also a desktop app (preview): the same data folder in a native window drawn in Go, with the look of TradingView Desktop. See [Desktop app](#desktop-app-preview) below.
+There is also a desktop app (preview): the same data folder in a native window drawn in Go, with the look of TradingView Desktop. See [Desktop app](#desktop-app-preview) below. The same window also runs in your browser, at `/app`: see [The same app in the browser](#the-same-app-in-the-browser-preview).
 
 ## Run it
 
@@ -16,7 +16,7 @@ cd TradeCraft
 ./start.sh
 ```
 
-`start.sh` builds `bin/tradecraft` and opens http://localhost:3777 (or the next free port) in your browser. On a Mac you can double-click `start.command`; on Windows, `start.bat`. Once it's built you can run `bin/tradecraft -open` directly, or copy the binary anywhere: the UI is embedded in it.
+`start.sh` builds the page for `/app` (see [The same app in the browser](#the-same-app-in-the-browser-preview)) and then `bin/tradecraft`, which has it embedded, and opens http://localhost:3777 (or the next free port) in your browser. On a Mac you can double-click `start.command`; on Windows, `start.bat`. Once it's built you can run `bin/tradecraft -open` directly, or copy the binary anywhere: the UI is embedded in it.
 
 Your data is in `data/` and your indicators are in `custom/`, both in the checkout that holds the binary or, if there is none, the one you start it from. A copy outside a checkout uses its own folder when that has a `data` folder or a file named `portable.txt`, and otherwise `TradeCraft` in your user's config folder (`~/Library/Application Support` on a Mac, `%AppData%` on Windows, `~/.config` on Linux). `TRADECRAFT_ROOT` names another folder for both, and `QT_DATA_DIR` one for the data alone. `tradecraft-cli` takes only a checkout as `TRADECRAFT_ROOT`, so with another folder there, give it `QT_DATA_DIR` instead (see [docs/cli.md](docs/cli.md#headless-or-connected)). The `Data:` line at startup says which folder is in use. One TradeCraft process runs per data folder: a second one prints the address of the first (with `-open`, as the start scripts have it, it also opens that in your browser) and stops. The desktop app below counts as one of these processes, and a second launch of it brings the first window forward instead.
 
@@ -76,8 +76,9 @@ The window has TradingView's header, the chart under it, the bottom bar under th
 - The chart-type menu has all 15 types.
 - The Indicators button after the chart type, or `/`, opens TradingView's indicator dialog: a column at the left with Technicals (the built-in indicators) and My scripts (your own), chips for Indicators, Profiles and Patterns, and a list by name. Search matches a name or the first letters of its words ("ma" finds Moving Average Ribbon). A click, or Enter on the marked row, adds the indicator and leaves the dialog open; Esc closes it. An indicator anchored to a bar (Anchored VWAP, Fixed Range volume profile) closes the dialog instead and waits for a click on the chart. There are no favourites yet.
 - Custom indicators draw in the colours their outputs name, as the browser does: CSS names, hex, `rgb()` or `hsl()`, and Lightweight Charts' blue (a line) or teal (a histogram) when an output names none.
+- A chart with nothing saved yet has the volume and no indicators, as on TradingView. Today's browser version starts such a chart with an EMA and an RSI; the one that saves first decides what both show.
 - Indicators on the price (moving averages, bands) draw over the candles with a tag on the price axis. The others get a pane of their own below it, half as high as the price pane, with its own scale, tags and legend; one indicator built on another goes into its parent's pane. The panes' sizes are fixed for now.
-- Each indicator has a legend row at the top of its pane: its short name, its inputs with the source ("EMA 21 close") and its values, with 2 decimals for oscillators such as the RSI and the symbol's price decimals for the rest, as on TradingView. Hovering it shows three buttons: Hide (Show when hidden), Settings and Remove. The volume's row has Hide and Remove (a hidden volume keeps its row until the app closes, as `state.json` has only whether the volume shows); after Remove, Volume in the Indicators dialog brings it back (with the volume shown, it adds a volume pane, as the browser does; TradingView adds a second volume on the price pane). The arrow under the rows folds the price pane's rows away.
+- Each indicator has a legend row at the top of its pane: its short name, its inputs with the source ("EMA 21 close") and its values, with 2 decimals for oscillators such as the RSI and the symbol's price decimals for the rest, at least 2 in a pane of their own, as on TradingView. Hovering it shows three buttons: Hide (Show when hidden), Settings and Remove. The volume's row has Hide and Remove (a hidden volume keeps its row until the app closes, as `state.json` has only whether the volume shows); after Remove, Volume in the Indicators dialog brings it back (with the volume shown, it adds a volume pane, as the browser does; TradingView adds a second volume on the price pane). The arrow under the rows folds the price pane's rows away.
 - Settings opens a dialog with Inputs, Style and a timeframe for the indicator (daily RSI on a 1h chart, say). Every change shows on the chart while the dialog is open. Ok, Esc and a click outside keep the changes; Cancel puts back what the indicator had. Defaults › Reset settings returns the fields and the chart to the indicator's own values and leaves the dialog open. A colour button opens a palette of 80 colours. An input that takes a bar (Anchored VWAP) has "Pick on chart": click the bar to anchor it to.
 - An indicator's markers (arrows, circles and squares, with text if it gives any, as MA Cross does) and bar colours (RSI Candle Colours) are drawn on the chart; on the line-like types a marker sits at the close, and bar colours show on candles, hollow candles and bars only.
 - Visible Range, Session and Fixed Range volume profiles are drawn into the chart: the visible one follows what's on screen, the session one has a profile per session (day, week or month), and the fixed range one is anchored by clicking a bar. Each has a point of control and a value area.
@@ -87,7 +88,7 @@ The window has TradingView's header, the chart under it, the bottom bar under th
 - Go to, the calendar button after the tabs or `⌥G` (Alt+G on Windows), opens TradingView's dialog: a date as `YYYY-MM-DD`, a time for bars shorter than a day, and a calendar that also shows a year's months and twenty years to pick from. `Go to` or Enter puts that date's bar in the middle of the chart and keeps the zoom. The date and time are read in the chart's time zone. A day the market was closed goes to the next bar, a day after the last bar to the last one, and a date older than the bars on screen loads older bars first (up to 50,000 on the interval); a date before the symbol's first bar goes to the first bar. The tab `Custom range` takes two dates and shows the bars between them. In a narrow window the button is the last row of the `Date Range` menu.
 - On a Mac the menu bar is TradingView Desktop's: TradeCraft (Settings…, Color theme, Quit), Edit (Undo, Redo, Cut, Copy, Paste and Select all, which act on the field you are typing in), Window (Hide TradeCraft, Hide others, Minimize) and View (Toggle full screen). Windows has no menu bar; Settings is the gear in the header.
 - At the right edge is a rail with one button, Watchlist, which opens the side panel between the chart and the rail. Drag the panel's left edge to resize it (200 dp at least); drag it almost to the rail, or click the small tab on its edge, and it hides. The rail's button brings it back. At 600 dp or less neither the rail nor the panel shows, and once a narrow window has closed the panel it stays closed after the window is widened, until the rail's button opens it.
-- On the chart: live bars (see [Where the data comes from](#where-the-data-comes-from)), log, percent and inverted scales, the crosshair, the legend, volume, the last price with its bar-close countdown, and panning and zooming with a mouse, wheel or trackpad. `⌥L`, `⌥P` and `⌥I` (Alt on Windows and Linux) turn on log, percent and inverted scales, and `⌥R` resets the view. Shortcuts never fire while you type in a field.
+- On the chart: live bars (see [Where the data comes from](#where-the-data-comes-from)), log, percent and inverted scales, the crosshair, the legend, volume, the last price with its bar-close countdown, and panning and zooming with a mouse, wheel or trackpad. The wheel and a pinch zoom around the chart's right edge, as on TradingView, and with `⌘` held (Ctrl on Linux; not on Windows) the wheel zooms around the pointer. Over the price axis the wheel stretches the prices. `←` and `→` move the chart by a bar. `⌥L`, `⌥P` and `⌥I` (Alt on Windows and Linux) turn on log, percent and inverted scales, and `⌥R` resets the view. Shortcuts never fire while you type in a field. A chart opens with TradingView's bar spacing and room after the last bar, and keeps both, and how far it is scrolled, when you pick another symbol or interval. The time axis and the crosshair go on into the bars to come, in the hours the market had in the last week.
 - With the pointer on the price axis, TradingView's two buttons show at its foot: `A` fits the scale to the bars in view (it goes off when you drag the axis, and a click turns it on again) and `L` is the log scale. The log scale keeps a range you set by hand; turning on percent turns `A` on. Each indicator pane has its own `A` and `L` for its own scale.
 
 Both themes use TradingView's current colours, read off tradingview.com. A load that fails or returns no bars says why in the chart area, and the header keeps working. Indicators are computed off the interface thread, so the window keeps answering while a long one runs; an indicator that fails shows its reason in its legend row. While live bars come they are computed again at most every 1.5 seconds, as in the browser, and at once when earlier bars change under them (bricks of a new Renko box, bars reloaded after a gap). What the window doesn't have yet is under [Limits](#limits).
@@ -125,6 +126,66 @@ go run ./cmd/tradecraft-desktop -gallery -theme light
 
 A row of buttons at the top picks the page. The gallery goes with `-theme` and no other flag.
 
+## The same app in the browser (preview)
+
+The desktop app's window also runs in a browser page, compiled to WebAssembly. `tradecraft` and `tradecraft-desktop` serve it at `/app`, next to today's browser version at `/`. Today's version stays at `/` and stays the complete one until the new page does everything it does.
+
+### Open it
+
+`./start.sh` builds the page and then the server, so after it the page is at http://localhost:3777/app (or the port the server prints). From a checkout by hand:
+
+```bash
+go generate ./internal/webapp     # build the page (about 5.4 MB with gzip); needs only Go
+go build -o bin/tradecraft ./cmd/tradecraft
+bin/tradecraft                    # then open http://localhost:3777/app
+```
+
+`go generate` has to come before `go build`, because the page is built into the server. A `tradecraft` built without it still answers at `/app`, with a page that says how to build it, and `/` works as always. When the start scripts can't build the page, for example without a network the first time, they stop and print the command that starts TradeCraft without it.
+
+The page needs a browser with WebAssembly and WebGL. It loads about 5.4 MB once; after that the browser keeps it and asks only whether it changed.
+
+### What works
+
+- The same window as the desktop app: the header, symbol search, the interval box and the starred intervals, the 15 chart types, indicators with their panes, legend rows, Indicators and settings dialogs, the watchlist panel, the bottom bar's range tabs, Go to and clock, the price axis' `A` and `L`, the Settings dialog, and live bars.
+- One saved state for everything. The page reads and writes the same `state.json` as the desktop app and today's version. A change in one tab shows in the other tabs and in an open desktop window at once, without a reload, and the other way round. When the same thing is changed in two places at nearly the same time, the last change wins. Today's version at `/` shows the page's changes when you reload it.
+- The keyboard as in the desktop app: a letter opens symbol search, a digit the interval box, `/` the Indicators dialog, `←` and `→` move the chart by a bar, and `⌥L`, `⌥P`, `⌥I`, `⌥R` and `⌥G` (Alt on Windows and Linux) do what they do there. `⌘T`, `⌘L`, reload, zoom, the other Alt keys and the browser's other shortcuts stay the browser's. On a keyboard for another alphabet, such as Cyrillic or Greek, the letter that opens symbol search, select all, undo and redo go by the key's place.
+- Text fields take your system's editing keys. Copy, cut and paste use the browser's own clipboard events, so they ask no permission and also work when you open the page from another computer.
+- The wheel, two fingers on a trackpad and a pinch zoom and pan the chart, as in the desktop app, without zooming the page. With `⌘` on a Mac the wheel zooms around the pointer; on Windows and Linux the page has no key for that.
+- On a touch screen one finger drags the chart, an axis or a list, two fingers zoom the chart around their middle, and a tap is a click.
+- An address opens a chart: `/app?symbol=BINANCE:BTCUSDT&interval=4h`. Either part can be left out. `symbol` takes what symbol search takes, and `interval` what the interval box takes, TradingView's `240` and `D` included; an interval that isn't one is ignored, with a message. The address's chart is saved as the one on screen, so an open desktop window shows it too. Without either part, `/app` opens the saved chart and changes nothing. The address stays as you opened it, as on TradingView: another symbol in the page doesn't change it, and a reload opens the address's chart again. Back leaves the page.
+- The tab's title has the symbol, its price and the day's change, also while another tab is in front.
+- If the server stops, the page says it couldn't save and keeps trying. Once the server is back, the change is saved and a chart that couldn't load meanwhile loads.
+- If the saved state can't be read when the page starts, the page says so and saves nothing, so your file stays as it was.
+- The main menu's "Classic version" opens today's version in the same tab.
+
+### What it can't do yet
+
+- Everything that the desktop app doesn't have yet either: drawing tools, more than one chart, alerts, the strategy tester, the screener and the other panels (see [Limits](#limits)).
+- A screen reader sees nothing: the page is one drawn canvas. Text on it can't be selected with the mouse.
+- It isn't designed for a phone. What shows only under a mouse, such as the crosshair and the buttons of the legend's rows, can't be reached with a finger.
+- Chinese, Japanese and Korean text shows as boxes: only the Inter font is in the program. The desktop app has the same limit.
+- Custom indicators are computed by the server, which gets all the chart's bars for each run. With one on the chart, a pan has a frame of up to about 70 ms when it is computed again.
+- Each open tab keeps a connection to the server for its changes, and a browser opens six to one server. With six tabs of TradeCraft open in Chrome, a seventh stays on its loading screen until you close one.
+
+### Where it was tried
+
+Chrome 158 on a Mac (Apple M4, macOS 26.6.2), through Playwright, with touches, pinches and an input method imitated by Chrome's developer tools. Firefox, Safari, Windows, a real touch screen, a real input method and a page opened from another computer haven't been tried yet.
+
+Measured in that Chrome with 50,000 one-hour bars, at a window of 1280 × 800 ([docs/web-perf.md](docs/web-perf.md) has how and the rest):
+
+| | Limit | Measured |
+| --- | --- | ---: |
+| Size of the program with gzip | 8 MB | 5.41 MB |
+| First chart, first visit | 2 s | 233 ms |
+| First chart, cached | 1 s | 252 ms |
+| Panning 1,280 candles | 55 frames a second | 60.1 |
+| The same with EMA 21, an RSI pane and a MACD pane | | 60.0 |
+| Idle for 10 s | no frames | 0 |
+
+### On another computer
+
+`bin/tradecraft -host 0.0.0.0` lets other devices on your network open the page, at the `Also on your network` address the server prints. Each browser there has to be paired with the code the server prints before it gets anything; see Open it from another machine.
+
 ## Where the data comes from
 
 All free and public, with automatic fallbacks:
@@ -142,7 +203,7 @@ All free and public, with automatic fallbacks:
 
 The status dot at the top right of the app, or `GET /api/probe`, shows which sources work from your connection.
 
-Bars older than a chart's load, which replay and compare will ask for, come from Binance (spot and futures), Bybit, Coinbase, Yahoo (daily bars back to the first trade, hourly 730 days, 2 to 30 minutes 60 days, 1 minute 30 days), your own Alpaca and OANDA keys, and your CSV imports: `GET /api/candles?…&end=<seconds>` in the server, `Data.CandlesBefore` in the desktop app. They come only from the symbol's own source, never from a fallback that charts another instrument (Coinbase's BTC-USD while Binance is down), and an end before the first bar is an empty answer that says so. [docs/data-sources.md](docs/data-sources.md) has how far back each source goes and how that was checked.
+Bars older than a chart's load, which replay and compare will ask for, come from Binance (spot and futures), Bybit, Coinbase, Yahoo (daily bars back to the first trade, hourly 730 days, 2 to 30 minutes 60 days, 1 minute 30 days), your own Alpaca and OANDA keys, and your CSV imports: `GET /api/candles?…&end=<seconds>` in the server, `Data.CandlesBefore` in the desktop app and in the page at `/app`. They come only from the symbol's own source, never from a fallback that charts another instrument (Coinbase's BTC-USD while Binance is down), and an end before the first bar is an empty answer that says so. [docs/data-sources.md](docs/data-sources.md) has how far back each source goes and how that was checked.
 
 In the desktop app, the chart stays up to date once its bars have loaded. A Binance symbol that Binance itself served gets Binance's kline stream on every interval Binance streams (1s to 1M; Binance futures from 1m). A spot stream is tried on Binance's main host first, then on its market-data mirror. Everything else asks for the last five bars every 3 seconds on a crypto exchange (Binance, Coinbase, Kraken, Bybit, BloFin) and every 10 seconds otherwise. A poll goes through the data sources' cache, which keeps an answer for 1.5 seconds below 1m, 4 seconds from 1m, 15 seconds from 1h and a minute from 1D up, so a polled chart can be that much older than the poll: a polled 1h chart moves about every 15 seconds, a daily one about once a minute. A stream that drops is opened again 3 seconds later. While no stream opens, after a drop or from the start, the chart polls and the stream is tried again after 3, 6, 12 seconds and so on, up to once a minute. Each time a stream opens, the last five bars are asked for once, so the bar that was forming when it dropped gets its close. A stream that says nothing for a minute is pinged, and counts as dropped if no answer comes within 10 seconds. After the computer wakes from sleep, the stream is opened again at once. Bars missed while the connection was down are loaded again, at most every 30 seconds, instead of being drawn as a jump. The status dot is the data sources' answer to a check made after each load and each time the live connection changes; while the chart polls, the first poll that brings bars also turns a red dot green. Renko, line break, range bars, Kagi and point & figure redraw every brick from all the bars on each update, so they take live bars at most once a second. They and Heikin Ashi do that work off the thread that draws the window. A poll that brings nothing new redraws nothing.
 
@@ -226,7 +287,7 @@ A backtest shows how rules did on past prices. It doesn't tell you whether the r
 
 ## Drive it from your own code
 
-Everything in the app runs through a local HTTP API on your computer, so your own scripts can use it: bars and quotes, backtests with the quant checks (`POST /api/backtest`), alerts with webhooks, and a live stream of alerts as they fire. [`docs/api.md`](docs/api.md) lists every request. `examples/` has working Python and Rust programs, with nothing extra to install:
+Everything in the app runs through a local HTTP API on your computer, so your own scripts can use it: bars and quotes, backtests with the quant checks (`POST /api/backtest`), alerts with webhooks, and a live stream of alerts as they fire and of changes to your saved charts and lists. [`docs/api.md`](docs/api.md) lists every request. `examples/` has working Python and Rust programs, with nothing extra to install:
 
 ```bash
 python3 examples/python/tradecraft.py
@@ -280,11 +341,13 @@ Don't open TradeCraft to the network with a bare TCP forwarder: socat, `ssh -R` 
 
 | Command | What it does |
 |---|---|
-| `./start.sh` | Build, start, and open your browser |
+| `./start.sh` | Build the page for `/app` and the server, start, and open your browser |
 | `bin/tradecraft` | Start without opening a browser (`-open` opens it) |
 | `bin/tradecraft -port 4000` | Start on another port (`PORT=4000` works too) |
-| `bin/tradecraft -host 0.0.0.0` | Let a phone on your home network open it. Only do this on a network you trust |
-| `go run ./cmd/tradecraft -dev` | Serve the UI from `web/` on disk, so edits show on reload |
+| `bin/tradecraft -host 0.0.0.0` | Let other devices on your network open it, each browser once it is paired with the code the server prints (see Open it from another machine) |
+| `go run ./cmd/tradecraft -dev` | Serve the UI from `web/` on disk, so edits show on reload, and the page at `/app` from `internal/webapp/dist`, so a rebuilt one shows without building the server again |
+| `go generate ./internal/webapp` | Build the app as a WebAssembly page for `/app`, and print its size |
+| `go run ./build/webbench` | Serve the page with 50,000 bars to measure it in a browser ([`docs/web-perf.md`](docs/web-perf.md)) |
 | `go build -o bin/tradecraft-cli ./cmd/tradecraft-cli` | Build the command line and MCP server ([`docs/cli.md`](docs/cli.md)) |
 | `go run ./cmd/tradecraft-desktop` | Open the desktop app (preview) on the data folder, and serve the browser version from it |
 | `build/wasm-imports.sh` | Check that the desktop shell imports nothing a browser build can't have; prints nothing when it holds |
@@ -313,16 +376,22 @@ Don't open TradeCraft to the network with a bare TCP forwarder: socat, `ssh -R` 
 | `web/` | The UI, embedded into the binary |
 | `internal/paths`, `internal/state`, `internal/instance`, `internal/filelock` | Where the data folder is; a Go model of `state.json` and the one `Store` that writes it; the record and lock of the process that owns a folder; the file lock under both |
 | `cmd/tradecraft-desktop`, `internal/desktop` | The desktop app (preview), drawn with Gio: the window's content (`shell`), the chart engine and its scales (`chart`), live bars from Binance's streams or by polling (`live`), the colour tokens (`theme`), the bundled Inter font (`fonts`), the widget kit (`kit`) and its icons (`icons`), the watchlists' operations (`watch`), the indicators' calculation off the interface thread (`indicators`), one background load at a time (`loader`), and small native pieces (`single` for one window per folder, `quit`, `pinch`, `macmenu` for the Mac's menu bar, `visible` for whether the window can be seen) |
-| `cmd/tradecraft-web` | A stub that links the shell for WebAssembly so CI can check the build. Stage 1c replaces it with the web version |
+| `cmd/tradecraft-web` | The page at `/app`: the desktop app's window in a browser, with what touches the browser (requests, events, reading the address, the title, the keyboard, the clipboard, pinches, stored preferences) |
+| `internal/webclient` | The page's side of the server's HTTP API: bars, quotes, search, indicators and the event stream, for the shell's `Data` |
+| `internal/state/remote` | The saved state in a page: it sends only the keys that changed, tries again when the server is away, sends what is left when the tab closes, and takes in changes from elsewhere |
+| `internal/webapp` | Builds the page (`go generate`) and serves it under `/app`, compressed and embedded in the server |
+| `build/webbench` | A server with 50,000 bars for measuring the page in a browser |
 | `internal/version` | The one version and commit every binary prints with `-version`, set by the release build with `-ldflags "-X tradecraft/internal/version.Version=… -X tradecraft/internal/version.Commit=…"` |
 | `build/notices`, `internal/notices` | The generator of the third-party licences and the package that embeds what it writes |
 | `quant-terminal/` | The original Node.js app TradeCraft was ported from, kept as the reference the Go code is tested against |
 
-`internal/desktop/shell` is what the window shows: the header, symbol search, the interval box, the chart-type menu, the shortcuts, the chart under them with its indicator panes and legend, the bottom bar (range tabs, Go to, clock), the Settings dialog, and the rail and side panel with the watchlist. It asks for everything through two interfaces. `shell.Data` supplies bars, symbol search, quotes and the data sources' state (the watchlist's prices come from its quotes); the desktop app fills it with direct calls into `internal/providers`, and the web version will fill it with the server's HTTP API. `shell.State` is the saved state (`View`, `Update`, `Subscribe`), which `*state.Store` already is. A small third interface holds what one surface remembers for itself, which is `desktop.json` on the desktop. `internal/desktop/watch` ports the browser version's watchlist operations (add, move, rename, delete, the order the lists are shown in, price formatting) to the lists of `state.json`; it draws nothing, and the panel and its tests share it. The shell imports no server, providers, `os` or cgo, so CI compiles it for WebAssembly: the `wasm` job runs `build/wasm-imports.sh`, which lists what it may import (`internal/state`'s types are a known exception), builds `./internal/desktop/...` with `GOOS=js GOARCH=wasm`, and links, vets and starts `cmd/tradecraft-web` under Node. What is native stays in `cmd/tradecraft-desktop`: the lock, the window, the pinch hook, the menu bar's wiring and the HTTP server.
+`internal/desktop/shell` is what the window shows: the header, symbol search, the interval box, the chart-type menu, the shortcuts, the chart under them with its indicator panes and legend, the bottom bar (range tabs, Go to, clock), the Settings dialog, and the rail and side panel with the watchlist. It asks for everything through two interfaces. `shell.Data` supplies bars, symbol search, quotes and the data sources' state (the watchlist's prices come from its quotes); the desktop app fills it with direct calls into `internal/providers`, and the web version with the server's HTTP API. `shell.State` is the saved state (`View`, `Update`, `Subscribe`), which `*state.Store` already is. A small third interface holds what one surface remembers for itself, which is `desktop.json` on the desktop. `internal/desktop/watch` ports the browser version's watchlist operations (add, move, rename, delete, the order the lists are shown in, price formatting) to the lists of `state.json`; it draws nothing, and the panel and its tests share it. The shell imports no server, providers, `os` or cgo, so CI compiles it for WebAssembly: the `wasm` job runs `build/wasm-imports.sh`, which lists what it may import (`internal/state`'s types are a known exception), builds `./internal/desktop/...` with `GOOS=js GOARCH=wasm`, vets `cmd/tradecraft-web` and starts it under Node, builds the page with `go generate ./internal/webapp`, and fails when it is more than 8 MB gzipped. What is native stays in `cmd/tradecraft-desktop`: the lock, the window, the pinch hook, the menu bar's wiring and the HTTP server.
 
 The desktop widget kit's sizes, spacings and colours are measured on tradingview.com, not guessed: the numbers, how each was read and what still differs from TradingView (the font, the icons, the glass behind dark dialogs) are in `docs/superpowers/specs/tradingview-ui-measurements.md`, and a test checks the colour tokens against that file. Each gallery page has golden images in both themes at 1× and 2×, and so do the shell's header, menus and dialogs; the tests compare against them. The icons are the app's own drawings, kept as SVG in `internal/desktop/icons/src` and compiled to Go by `internal/desktop/icons/gen`.
 
 The browser draws charts with its own copy of the indicator code (`web/lib/`). The Go engine computes the same values for the screener, backtests and alerts, and its tests check it against that JavaScript to floating-point tolerance. See `docs/PORTING.md` for how the port was done and `docs/BRAND.md` for the name and logo.
+
+The page in a browser is the desktop app's interface compiled to WebAssembly and drawn on a canvas with WebGL. It asks the server it came from for everything, and the desktop app and every open page follow each other's changes through the server's event stream. Its numbers are in [`docs/web-perf.md`](docs/web-perf.md).
 
 The desktop window's numbers are in [`docs/desktop-perf.md`](docs/desktop-perf.md), measured on an Apple M4: panning 1,280 candles takes a build p99 of 0.98 ms and a frame p99 of 5.30 ms at 60.0 fps, with a peak of 209 MB; with EMA 21, an RSI pane and a MACD pane, 1.71 ms, 7.26 ms and 243 MB; idle for 10 s, 0 frames and 0.71 ms of CPU at 83 MB.
 
@@ -332,7 +401,7 @@ On an Apple M4 with 50,000 bars, all 89 built-in indicators take 68 ms in Go aga
 
 TradeCraft is turning into two things that look and behave exactly like TradingView: a desktop app for macOS, Windows and Linux that matches TradingView Desktop, and a web version you run on your own machine that matches tradingview.com. Both are one interface, written in Go and drawn with [Gio](https://gioui.org): native on the desktop, and compiled to WebAssembly for the browser. The aim is to come as close as a local app can to TradingView's Ultimate plan, with free data where it exists and your own keys where it doesn't.
 
-It is built in stages, each a pull request: the chart, then the app around it, the same app in the browser, TradingView's drawing toolbar, layouts and tabs, the panels, installers, and then the rest of Ultimate's charts and tools. Built so far: the chart engine (stage 1a); a lock that makes one process the writer of the data folder, and a Go model of `state.json`; the widget kit with its gallery; and stage 1b, the window: a desktop app that starts from the saved state, serves the browser version, keeps one window per data folder, and has TradingView's header, symbol search, the interval box, the chart types and the shortcuts, a chart that live bars keep up to date, the right-hand rail and side panel with the watchlist, and indicators with their panes, legend rows, Indicators and settings dialogs, markers, bar colours and the three volume profiles, the bottom bar's range tabs, Go to and clock, the price axis' A and L buttons, the Settings dialog and the Mac menu bar, with the shell building for WebAssembly in CI. Left over from 1b: resizable indicator panes, indicator favourites and the rest of TradingView's settings sections. Next is stage 1c, the same app in the browser, served by `tradecraft` at `/app` beside today's version; after it come the drawing toolbar (stage 2), up to 16 charts, replay and layouts (3), and alerts, the tester, the screener and the other panels (4). The web version described above stays at `/` until the new one does everything it does. The design is in `docs/superpowers/specs/2026-12-07-parity-design.md` and `2026-12-06-native-desktop-design.md`. Where the data for stage 4 and later comes from, which free keys add what, and how keys get a settings screen instead of `data/feeds.json` is in `docs/superpowers/specs/2026-12-09-data-sources-design.md`.
+It is built in stages, each a pull request: the chart, then the app around it, the same app in the browser, TradingView's drawing toolbar, layouts and tabs, the panels, installers, and then the rest of Ultimate's charts and tools. Built so far: the chart engine (stage 1a); a lock that makes one process the writer of the data folder, and a Go model of `state.json`; the widget kit with its gallery; and stage 1b, the window: a desktop app that starts from the saved state, serves the browser version, keeps one window per data folder, and has TradingView's header, symbol search, the interval box, the chart types and the shortcuts, a chart that live bars keep up to date, the right-hand rail and side panel with the watchlist, and indicators with their panes, legend rows, Indicators and settings dialogs, markers, bar colours and the three volume profiles, the bottom bar's range tabs, Go to and clock, the price axis' A and L buttons, the Settings dialog and the Mac menu bar, with the shell building for WebAssembly in CI. Left over from 1b: resizable indicator panes, indicator favourites and the rest of TradingView's settings sections. Stage 1c put the same app in the browser, at `/app` beside today's version; it still has to be checked in Firefox, Safari and on Windows. Next is the drawing toolbar (stage 2), built once for the desktop app and the page, then up to 16 charts, replay and layouts (3), and alerts, the tester, the screener and the other panels (4). The web version described above stays at `/` until the new one does everything it does. The design is in `docs/superpowers/specs/2026-12-07-parity-design.md` and `2026-12-06-native-desktop-design.md`. Where the data for stage 4 and later comes from, which free keys add what, and how keys get a settings screen instead of `data/feeds.json` is in `docs/superpowers/specs/2026-12-09-data-sources-design.md`.
 
 ## Limits
 
@@ -341,6 +410,7 @@ It is built in stages, each a pull request: the chart, then the app around it, t
 - Free data: crypto is strong, US stocks are daily-first, and non-US markets depend on Yahoo.
 - Older bars before a chart's load can't come from Kraken, BloFin, Nasdaq, Deriv or a Polygon key (its free plan's 5 requests a minute would run out after a few pages); a symbol served only by those has just the bars one load brings, up to 50,000.
 - No social feed, no mobile app, no cloud sync.
+- The page at `/app` has the desktop app's limits and a few of its own: a screen reader sees nothing, text can't be selected, it isn't made for phones, Chinese, Japanese and Korean text shows as boxes, and a seventh tab of TradeCraft doesn't load while six are open. It was tried in Chrome on a Mac only. See [What it can't do yet](#what-it-cant-do-yet).
 - The desktop app (preview) is missing what today's browser version has: drawing tools, more than one chart per window (and so sync, compare and bar replay), alerts, the strategy tester, the screener, heatmap, news, financials, calendars and paper trading. Its symbol search has no spread calculator, and its Settings dialog has three sections: Symbol, Status line and Canvas.
 
 ## Licence and credits

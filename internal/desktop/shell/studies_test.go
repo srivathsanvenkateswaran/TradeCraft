@@ -3,6 +3,7 @@ package shell
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"image"
 	"image/color"
@@ -28,6 +29,11 @@ import (
 const emaAndRSI = `{"panes":[{"symbol":"A:ONE","tf":"1h","indicators":[` +
 	`{"uid":"e1","id":"ema","params":{"length":21}},{"uid":"r1","id":"rsi","params":{}}]}],` +
 	`"settings":{"volume":false}}`
+
+// btcEMAAndRSI is the default symbol's 1D chart with an EMA 21 and an RSI, for the tests of what a window with
+// indicators does when nothing happens.
+const btcEMAAndRSI = `"panes":[{"symbol":"BINANCE:BTCUSDT","tf":"1D","indicators":[` +
+	`{"uid":"e1","id":"ema","params":{"length":21}},{"uid":"r1","id":"rsi","params":{}}]}]`
 
 // waitForStudies lays out frames until no load and no run is in flight or due, and the last run's result is
 // on the chart: a frame that began with nothing in flight or due took what had ended, and started nothing.
@@ -148,18 +154,17 @@ func TestStudiesFollowTheState(t *testing.T) {
 	}
 }
 
-// The default chart of a state without panes has the browser's EMA 21 and RSI, with uids the shell made, which
-// it writes when it first changes the state.
-func TestTheDefaultIndicatorsAreComputed(t *testing.T) {
-	ts := openStudies(t, "", nil)
-	studies := ts.chart.Studies()
-	if len(studies) != 2 || studies[0].Name != "EMA" || studies[1].Name != "RSI" {
-		t.Fatalf("studies %v", studyNames(ts.chart))
+// A chart with nothing saved has the volume alone, as on tradingview.com, and a saved one what it has.
+func TestANewChartHasTheVolumeOnly(t *testing.T) {
+	for _, state := range []string{"", `{"settings":{"theme":"light"}}`, `{"panes":[]}`} {
+		ts := openStudies(t, state, nil)
+		if got := studyNames(ts.chart); len(got) != 0 || !ts.chart.ShowVolume {
+			t.Errorf("state %q: studies %v, volume %v", state, got, ts.chart.ShowVolume)
+		}
 	}
-	ts.toggleIndicator(studies[1].ID)
-	inds := paneIndicators(t, ts)
-	if len(inds) != 2 || inds[0].(map[string]any)["uid"] != studies[0].ID || inds[1].(map[string]any)["hidden"] != true {
-		t.Errorf("after hiding the RSI of the default chart the state has %v", inds)
+	ts := openStudies(t, emaAndRSI, nil)
+	if got := studyNames(ts.chart); len(got) != 2 || ts.chart.ShowVolume {
+		t.Errorf("a saved chart: studies %v, volume %v", got, ts.chart.ShowVolume)
 	}
 }
 
@@ -700,6 +705,7 @@ func TestHigherTimeframeLoadsItsBars(t *testing.T) {
 	close(gate)
 	deadline := time.Now().Add(5 * time.Second)
 	for studyByID(t, ts.chart, "e1").Pending && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond) // the bars come on a goroutine, which on one thread runs only while this one waits
 		waitForStudies(t, ts)
 	}
 	ema = studyByID(t, ts.chart, "e1")
@@ -1152,4 +1158,181 @@ func TestAnOldRunLoadsNoOtherTimeframe(t *testing.T) {
 	if e != nil {
 		t.Errorf("a load of A:ONE's 1W bars started while B:TWO loads (loading %v)", e.loading)
 	}
+}
+
+// partialData is fakeData that, while fail is set, has only the built-in indicators and an error, as a page
+// whose server doesn't answer.
+type partialData struct {
+	*fakeData
+	fail   atomic.Bool
+	failed atomic.Int32 // how many questions had that answer
+}
+
+func (p *partialData) Indicators(ctx context.Context) ([]ta.Def, error) {
+	if p.fail.Load() {
+		p.failed.Add(1)
+		return ta.All(), errors.New("Failed to fetch")
+	}
+	return p.fakeData.Indicators(ctx)
+}
+
+// customOnAChart is a chart with an EMA and the custom indicator customX, whose values are the shell's data.
+const customOnAChart = `{"panes":[{"symbol":"A:ONE","tf":"1h","indicators":[{"uid":"e1","id":"ema","params":{}},` +
+	`{"uid":"x1","id":"custom:x","params":{}}]}]}`
+
+// openPartial is a shell on customOnAChart without live bars, so that only the shell itself starts another
+// run, with fail as p's at the start.
+func openPartial(t *testing.T, fail bool, retry time.Duration) (*testShell, *partialData) {
+	t.Helper()
+	quiet(t)
+	old := defsRetryFirst
+	defsRetryFirst = retry
+	t.Cleanup(func() { defsRetryFirst = old })
+	p := &partialData{}
+	p.fail.Store(fail)
+	ts := openTestShellWith(t, customOnAChart, &memPrefs{}, image.Pt(1280, 800), 1, func(f *fakeData, cfg *Config) {
+		f.noLive = true
+		f.defs = func() []ta.Def { return append(ta.All(), customX) }
+		f.compute = func(_ context.Context, id string, bars []series.Candle, params map[string]any) (*ta.Result, error) {
+			if id == customX.ID {
+				return ta.NewResult().Set("value", make([]float64, len(bars))), nil
+			}
+			return ta.Compute(id, bars, params)
+		}
+		p.fakeData = f
+		cfg.Data = p
+	})
+	waitForStudies(t, ts)
+	return ts, p
+}
+
+// studyIDs is the uids of the chart's studies.
+func studyIDs(ts *testShell) []string {
+	var out []string
+	for _, s := range ts.chart.Studies() {
+		out = append(out, s.ID)
+	}
+	return out
+}
+
+// awaitStudies lays out a frame each time the shell asks for one, until the chart has the studies want.
+func awaitStudies(t *testing.T, ts *testShell, want ...string) {
+	t.Helper()
+	deadline := time.After(5 * time.Second)
+	for !slices.Equal(studyIDs(ts), want) {
+		select {
+		case <-ts.data.woke:
+			ts.w.Frame()
+		case <-deadline:
+			t.Fatalf("the chart has %v, want %v", studyIDs(ts), want)
+		}
+	}
+}
+
+// When Data can't say which custom indicators there are, the built-in ones are computed and listed, and the
+// custom ones come when it can, without live bars or a click.
+func TestThePartOfTheListIsUsedUntilTheWholeComes(t *testing.T) {
+	ts, p := openPartial(t, true, 20*time.Millisecond)
+	if got := studyIDs(ts); !slices.Equal(got, []string{"e1"}) {
+		t.Fatalf("with the built-in indicators only the chart has %v", got)
+	}
+	press(t, ts.w, "Indicators")
+	ts.w.Frame()
+	if names, _ := ts.pickerNames(); len(names) < 80 {
+		t.Errorf("the dialog has %d rows", len(names))
+	}
+	press(t, ts.w, "My scripts")
+	ts.w.Frame()
+	if _, ok := ts.w.Find(pickerNoScripts); ok {
+		t.Error("without the custom indicators the dialog says that there are none")
+	}
+	// It goes on asking, and what it gets doesn't count as another list.
+	deadline := time.Now().Add(5 * time.Second)
+	for was := p.failed.Load(); p.failed.Load() < was+2; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the list isn't asked for again")
+		}
+	}
+	ts.studies.defsMu.Lock()
+	version := ts.studies.defsVersion
+	ts.studies.defsMu.Unlock()
+	if version != 1 {
+		t.Errorf("the same part is list number %d", version)
+	}
+	p.fail.Store(false)
+	awaitStudies(t, ts, "e1", "x1")
+	ts.w.Frame()
+	if names, _ := ts.pickerNames(); !slices.Equal(names, []string{customX.Name}) {
+		t.Errorf("My scripts has %v", names)
+	}
+	// With the whole list it stops asking.
+	listed := func() int {
+		ts.data.mu.Lock()
+		defer ts.data.mu.Unlock()
+		return ts.data.listed
+	}
+	was := listed()
+	time.Sleep(200 * time.Millisecond)
+	if got := listed(); got != was {
+		t.Errorf("with the whole list it was asked for %d times more", got-was)
+	}
+}
+
+// A part never takes the place of a whole list, which may be older than the last change.
+func TestAPartDoesntReplaceTheWholeList(t *testing.T) {
+	ts, p := openPartial(t, false, 20*time.Millisecond)
+	if got := studyIDs(ts); !slices.Equal(got, []string{"e1", "x1"}) {
+		t.Fatalf("the chart has %v", got)
+	}
+	ts.data.mu.Lock()
+	ts.data.defs = ta.All // the custom one was deleted
+	ts.data.mu.Unlock()
+	p.fail.Store(true)
+	ts.IndicatorsChanged()
+	waitForStudies(t, ts)
+	if got := studyIDs(ts); p.failed.Load() == 0 || !slices.Equal(got, []string{"e1", "x1"}) {
+		t.Errorf("after %d parts the chart has %v", p.failed.Load(), got)
+	}
+	p.fail.Store(false)
+	awaitStudies(t, ts, "e1")
+}
+
+// slowListData is fakeData whose first question for the list of indicators gets its answer only when
+// release is closed, whatever its context says, as a server that holds one request.
+type slowListData struct {
+	*fakeData
+	first   sync.Once
+	release chan struct{}
+}
+
+func (d *slowListData) Indicators(ctx context.Context) ([]ta.Def, error) {
+	d.first.Do(func() { <-d.release })
+	return d.fakeData.Indicators(ctx)
+}
+
+// A run that stopped waiting for somebody else's question for the list starts again when the list comes.
+func TestAListThatComesAfterARunGaveUpStartsARun(t *testing.T) {
+	quiet(t)
+	old := runTimeout
+	runTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { runTimeout = old })
+	d := &slowListData{release: make(chan struct{})}
+	ts := openTestShellWith(t, customOnAChart, &memPrefs{}, image.Pt(1280, 800), 1, func(f *fakeData, cfg *Config) {
+		f.noLive = true
+		f.defs = func() []ta.Def { return append(ta.All(), customX) }
+		f.compute = func(_ context.Context, id string, bars []series.Candle, params map[string]any) (*ta.Result, error) {
+			if id == customX.ID {
+				return ta.NewResult().Set("value", make([]float64, len(bars))), nil
+			}
+			return ta.Compute(id, bars, params)
+		}
+		d.fakeData = f
+		cfg.Data = d
+	})
+	waitForStudies(t, ts) // the run's time ran out while the startup question had no answer
+	if got := studyIDs(ts); slices.Contains(got, "x1") {
+		t.Fatalf("without the list the chart has %v", got)
+	}
+	close(d.release)
+	awaitStudies(t, ts, "e1", "x1")
 }

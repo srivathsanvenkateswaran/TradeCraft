@@ -129,7 +129,7 @@ func TestClickAndHover(t *testing.T) {
 	if !a.Hovered() || b.Hovered() {
 		t.Errorf("with the pointer on the first: hovered %v and %v", a.Hovered(), b.Hovered())
 	}
-	if w.Cursor() != pointer.CursorPointer {
+	if w.Cursor() != pointer.CursorDefault { // as on tradingview.com, which has the hand nowhere
 		t.Errorf("the cursor over a button is %v", w.Cursor())
 	}
 	frames := w.Frames()
@@ -280,7 +280,7 @@ func TestButtonWorksAfterAModal(t *testing.T) {
 	if h.Any() {
 		t.Fatal("the dialog is open")
 	}
-	if !b.Hovered() || w.Cursor() != pointer.CursorPointer {
+	if !b.Hovered() || w.Cursor() != pointer.CursorDefault {
 		t.Errorf("after the dialog, with the pointer where it was: hovered %v, cursor %v", b.Hovered(), w.Cursor())
 	}
 	w.Click(30, 20)

@@ -72,7 +72,7 @@ func TestViewDefaults(t *testing.T) {
 	want := view{Symbol: "BINANCE:BTCUSDT", TF: "1D", Type: chart.Candles, Theme: "dark", Volume: true, Bars: 3000, ActiveList: "Main",
 		VertGrid: true, HorzGrid: true, MarginTop: 10, MarginBottom: 8} // TradingView's margins
 	got := v
-	got.Indicators, got.Lists = nil, nil
+	got.Lists = nil // and no indicators: the volume alone, as on tradingview.com
 	// The default list is shown while the state has none.
 	if len(v.Lists) != 1 || v.Lists[0].Name != "Main" || len(v.Lists[0].Symbols) != 8 || v.Lists[0].Symbols[0] != "BINANCE:BTCUSDT" {
 		t.Errorf("lists %+v, want the default one", v.Lists)
@@ -80,10 +80,6 @@ func TestViewDefaults(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("view %+v, want %+v", got, want)
 	}
-	if !reflect.DeepEqual(ids(v.Indicators), []string{"ema", "rsi"}) || string(v.Indicators[0].Params) != `{"length":21}` {
-		t.Errorf("indicators %v", ids(v.Indicators))
-	}
-	// Panes that are there but empty have none, as the browser's ChartPane has none.
 	if v := viewOf(parse(t, `{"panes":[]}`)); len(v.Indicators) != 0 {
 		t.Errorf("with empty panes: %v", ids(v.Indicators))
 	}
@@ -191,41 +187,36 @@ func TestChangeWritesOnlyWhatChanged(t *testing.T) {
 	}
 }
 
-// The first change on a state without panes writes the default EMA 21 and RSI with uids in the browser's
-// form, so the chart the window and the browser show keeps them, and both read back what they showed.
-func TestTheFirstChangeKeepsTheDefaultIndicators(t *testing.T) {
+// The first change on a state without panes writes the whole new chart, with an empty list of indicators, so
+// that today's browser version doesn't put its EMA and RSI on it.
+func TestTheFirstChangeWritesTheNewChart(t *testing.T) {
 	ts := openTestShell(t, "", &memPrefs{}, image.Pt(1280, 800), 1)
-	before := viewOf(parse(t, "{}")).Indicators
-	ts.setSymbol("US:AAPL")
-	if err := ts.store.Flush(); err != nil {
-		t.Fatal(err)
+	if got := written(t, ts); !isJSON(t, got, `{}`) {
+		t.Fatalf("before a change: %v", got)
 	}
-	after := viewOf(parse(t, string(ts.store.Raw()))).Indicators
-	if len(after) != len(before) {
-		t.Fatalf("indicators %v, were %v", ids(after), ids(before))
+	ts.setSymbol("US:AAPL")
+	if got := written(t, ts); !isJSON(t, got, `{"panes":[{"symbol":"US:AAPL","tf":"1D","type":"candles","indicators":[]}]}`) {
+		t.Errorf("after setSymbol: %v", got)
+	}
+}
+
+// An indicator's uid is in the browser's form, with the shell's clock where the browser has Date.now().
+func TestAnIndicatorsUID(t *testing.T) {
+	ts := openStudies(t, "", nil)
+	ts.addIndicator("ema")
+	ts.addIndicator("ema")
+	inds := ts.shown.Indicators
+	if len(inds) != 2 || *inds[0].UID == *inds[1].UID {
+		t.Fatalf("indicators %v", ids(inds))
 	}
 	uid := regexp.MustCompile(`^i[0-9a-z]{9,}$`) // "i", Date.now() in base 36 (8 digits until 2059), a counter
-	seen := map[string]bool{}
-	for i := range after {
-		if *after[i].ID != *before[i].ID || string(after[i].Params) != string(before[i].Params) {
-			t.Errorf("indicator %d is %s %s, was %s %s", i, *after[i].ID, after[i].Params, *before[i].ID, before[i].Params)
+	for _, ind := range inds {
+		if !uid.MatchString(*ind.UID) {
+			t.Fatalf("the uid is %q", *ind.UID)
 		}
-		if after[i].UID == nil || !uid.MatchString(*after[i].UID) || seen[*after[i].UID] {
-			t.Errorf("indicator %d has uid %v", i, after[i].UID)
-		} else {
-			seen[*after[i].UID] = true
+		if ms, err := strconv.ParseInt((*ind.UID)[1:9], 36, 64); err != nil || ms != ts.w.Now().UnixMilli() {
+			t.Errorf("uid %s has the time %d, want %d", *ind.UID, ms, ts.w.Now().UnixMilli())
 		}
-	}
-	// The time in the uid is the shell's clock, as Date.now() is the browser's.
-	ms, err := strconv.ParseInt((*after[0].UID)[1:9], 36, 64)
-	if err != nil || ms != testStart.UnixMilli() {
-		t.Errorf("uid %s has the time %d, want %d", *after[0].UID, ms, testStart.UnixMilli())
-	}
-	// The window still shows them, and the next change leaves them as they are.
-	ts.setTf("1h")
-	again := viewOf(parse(t, string(ts.store.Raw()))).Indicators
-	if *again[0].UID != *after[0].UID || len(ts.shown.Indicators) != 2 {
-		t.Errorf("after a second change: %v, shown %v", ids(again), ids(ts.shown.Indicators))
 	}
 }
 

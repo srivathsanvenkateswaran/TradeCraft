@@ -1,0 +1,127 @@
+package main
+
+import (
+	"encoding/json"
+	"io"
+	"math"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	"tradecraft/internal/alerts"
+	"tradecraft/internal/desktop/chart/fixture"
+	"tradecraft/internal/series"
+	"tradecraft/internal/store"
+)
+
+// openTest is webbench's server with a page of two files, behind httptest. do sends a request and returns the
+// answer with its body.
+func openTest(t *testing.T, fresh bool) (do func(method, path, body string, header ...string) (*http.Response, string)) {
+	t.Helper()
+	oldDir := store.DataDir
+	t.Cleanup(func() { store.DataDir = oldDir })
+	page := fstest.MapFS{"index.html": {Data: []byte("the page")}, "boot.js": {Data: []byte("// boot")}}
+	srv, h, err := open(t.TempDir(), page, fresh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	alerts.Default().Stop()
+	hs := httptest.NewServer(h)
+	t.Cleanup(func() {
+		hs.Close()
+		if err := srv.State().Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return func(method, path, body string, header ...string) (*http.Response, string) {
+		t.Helper()
+		r, err := http.NewRequest(method, hs.URL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Header.Set("x-qt", "1")
+		for i := 0; i < len(header); i += 2 {
+			r.Header.Set(header[i], header[i+1])
+		}
+		res, err := hs.Client().Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		b, err := io.ReadAll(res.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res, string(b)
+	}
+}
+
+// What the page needs is there, and nothing that would ask the network.
+func TestWhatWebbenchHas(t *testing.T) {
+	do := openTest(t, false)
+	for path, want := range map[string]int{
+		"/app?bench=pan": 200, "/app/boot.js": 200, "/api/health": 200, "/api/state": 200, "/api/indicators/custom": 200,
+		"/api/candles?symbol=US:AAPL&tf=1D": 400, "/": 404, "/api/search?q=x": 404, "/api/resolve?symbol=x": 404,
+		"/api/probe": 404, "/api/screener": 404, "/api/calendar": 404,
+	} {
+		if res, body := do("GET", path, ""); res.StatusCode != want {
+			t.Errorf("%s: %d %s", path, res.StatusCode, body)
+		}
+	}
+	if _, body := do("GET", "/api/quotes?symbols=BINANCE:BTCUSDT", ""); body != "{}" {
+		t.Errorf("quotes: %s", body)
+	}
+	bars, err := fixture.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for limit, n := range map[string]int{"50000": 50000, "10": 10} {
+		var ch series.Chart
+		_, body := do("GET", "/api/candles?symbol=ANY:THING&tf=1h&limit="+limit, "")
+		if err := json.Unmarshal([]byte(body), &ch); err != nil {
+			t.Fatal(err)
+		}
+		if ch.Symbol != "ANY:THING" || ch.Provider != fixture.Provider || ch.Reached != (n == len(bars)) || len(ch.Candles) != n || ch.Candles[n-1] != bars[len(bars)-1] {
+			t.Errorf("limit %s: %s from %s, %d bars, reached %v", limit, ch.Symbol, ch.Provider, len(ch.Candles), ch.Reached)
+		}
+	}
+}
+
+// The custom indicator loads and is computed, under the id that the page's pan-custom has.
+func TestTheCustomIndicator(t *testing.T) {
+	do := openTest(t, false)
+	rows := strings.TrimSuffix(strings.Repeat("[3600,1,2,0.5,1.5,10],", 30), ",")
+	res, body := do("POST", "/api/indicators/compute", `{"id":"custom:webbench","params":{},"bars":[`+rows+`]}`)
+	var out struct {
+		Value []*float64 `json:"value"`
+	}
+	if err := json.Unmarshal([]byte(body), &out); err != nil || res.StatusCode != 200 {
+		t.Fatalf("%d %s", res.StatusCode, body)
+	}
+	if n := len(out.Value); n != 30 || out.Value[0] != nil || out.Value[29] == nil || math.Abs(*out.Value[29]-1.5) > 1e-9 {
+		t.Errorf("the average is %s", body)
+	}
+}
+
+// A page that measures times is cross-origin isolated, one that measures its load isn't. With -fresh the page
+// comes whole every time, also to a browser that has it.
+func TestThePagesHeaders(t *testing.T) {
+	do := openTest(t, false)
+	for path, want := range map[string]string{"/app": "", "/app?bench=load": "", "/app?bench=pan": "same-origin", "/app?bench=state": "same-origin"} {
+		res, _ := do("GET", path, "")
+		if got := res.Header.Get("Cross-Origin-Opener-Policy"); got != want || (res.Header.Get("Cross-Origin-Embedder-Policy") == "require-corp") != (want != "") {
+			t.Errorf("%s: the opener policy is %q", path, got)
+		}
+	}
+	res, _ := do("GET", "/app/boot.js", "")
+	tag := res.Header.Get("ETag")
+	if res, _ := do("GET", "/app/boot.js", "", "If-None-Match", tag); res.StatusCode != 304 || res.Header.Get("Cache-Control") != "no-cache" {
+		t.Errorf("a file the browser has: %d, %s", res.StatusCode, res.Header.Get("Cache-Control"))
+	}
+	do = openTest(t, true)
+	if res, body := do("GET", "/app/boot.js", "", "If-None-Match", tag); res.StatusCode != 200 || body != "// boot" || res.Header.Get("Cache-Control") != "no-store" {
+		t.Errorf("with -fresh: %d %q, %s", res.StatusCode, body, res.Header.Get("Cache-Control"))
+	}
+}

@@ -221,7 +221,7 @@ func TestMenuHover(t *testing.T) {
 	w.open()
 	b, c := w.rowAt(t, "B"), image.Rectangle{}
 	w.Move(float32(b.Min.X+5), float32(b.Min.Y+5))
-	if m.hot != 1 || w.Cursor() != pointer.CursorPointer {
+	if m.hot != 1 || w.Cursor() != pointer.CursorDefault {
 		t.Errorf("with the pointer on B item %d is highlighted and the cursor is %v", m.hot, w.Cursor())
 	}
 	frames := w.Frames()
@@ -231,7 +231,7 @@ func TestMenuHover(t *testing.T) {
 	}
 	c = image.Rect(b.Min.X, b.Max.Y, b.Max.X, b.Max.Y+b.Dy())
 	w.Move(float32(c.Min.X+5), float32(c.Min.Y+5))
-	if m.hot != -1 || w.Cursor() == pointer.CursorPointer {
+	if m.hot != -1 || w.Cursor() != pointer.CursorDefault {
 		t.Errorf("with the pointer on a disabled row item %d is highlighted and the cursor is %v", m.hot, w.Cursor())
 	}
 	w.Click(float32(c.Min.X+5), float32(c.Min.Y+5))

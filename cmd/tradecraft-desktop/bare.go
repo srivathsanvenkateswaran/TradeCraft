@@ -280,7 +280,7 @@ func (u *ui) watchPinch(view uintptr) {
 	})
 }
 
-// applyPinches zooms the chart for pinches made over it, at the pinch's x in the chart.
+// applyPinches zooms the chart for pinches made over it.
 func (u *ui) applyPinches() {
 	u.pinchMu.Lock()
 	ps := u.pinches
@@ -288,7 +288,7 @@ func (u *ui) applyPinches() {
 	u.pinchMu.Unlock()
 	for _, p := range ps {
 		if pt := image.Pt(int(p.X), int(p.Y)); pt.In(u.chartRect) {
-			u.chart.Pinch(p.Factor, p.X-float32(u.chartRect.Min.X))
+			u.chart.Pinch(p.Factor)
 		}
 	}
 }

@@ -12,11 +12,11 @@ package scale
 
 import "math"
 
-// Defaults from Lightweight Charts and web/js/chart.js.
+// Lightweight Charts' defaults, but for the right offset.
 const (
 	DefaultSpacing     = 6   // timeScale.barSpacing
 	MinSpacing         = 0.5 // timeScale.minBarSpacing
-	DefaultRightOffset = 8   // rightOffset: 8 in web/js/chart.js
+	DefaultRightOffset = 10  // rightOffset on tradingview.com: Settings › Canvas › Margins › Right
 	minVisibleBars     = 2   // Constants.MinVisibleBarsCount
 )
 
@@ -63,10 +63,11 @@ func (v View) Logical() (left, right float64) {
 }
 
 // Strict is visibleStrictRange: every bar index that is at least partly on screen. It can
-// run past the data at either end.
+// run past the data at either end. A millionth of a bar isn't on screen: it is what rounding leaves of a range
+// that starts or ends with a bar.
 func (v View) Strict() (lo, hi int) {
 	l, r := v.Logical()
-	return int(math.Floor(l)), int(math.Ceil(r))
+	return int(math.Floor(l + 1e-6)), int(math.Ceil(r - 1e-6))
 }
 
 // Visible is Strict clamped to the data, the bars the price scale fits. lo > hi when none.
@@ -127,6 +128,33 @@ func (v *View) Zoom(x, scale float64) {
 	v.correct()
 }
 
+// ZoomRight is Zoom with the plot's right edge staying put instead of the bar at a point: RightOffset is
+// kept, as with Lightweight Charts' rightBarStaysOnScroll, and as tradingview.com's wheel and pinch zoom.
+func (v *View) ZoomRight(scale float64) {
+	if v.N == 0 || scale == 0 || v.Width <= 0 {
+		return
+	}
+	v.Spacing += scale * (v.Spacing / 10)
+	v.correct()
+}
+
+// leastPart is how much of the other direction of a wheel event the smaller one has to be to count. On
+// tradingview.com it is between 0.3 and 0.4.
+const leastPart = 1.0 / 3
+
+// WheelDirection is the distances of a wheel event that count: both, or only the larger one when the other
+// is small beside it, so that a scroll along one axis with a finger that isn't quite straight does one thing.
+// The desktop app's events on Windows and X11 have one direction each, and nothing is left out of them.
+func WheelDirection(deltaX, deltaY float64) (dx, dy float64) {
+	switch x, y := math.Abs(deltaX), math.Abs(deltaY); {
+	case x < leastPart*y:
+		return 0, deltaY
+	case y < leastPart*x:
+		return deltaX, 0
+	}
+	return deltaX, deltaY
+}
+
 // WheelScale is the zoom scale of one wheel event, from Lightweight Charts' _onMousewheel:
 // deltaY in CSS pixels (positive scrolls down, zooming out), at most one tenth per event.
 func WheelScale(deltaY float64) float64 {
@@ -178,12 +206,6 @@ func (v *View) RestoreDefault() {
 	v.Spacing = DefaultSpacing
 	v.RightOffset = DefaultRightOffset
 	v.correct()
-}
-
-// Reset is the view web/js/chart.js sets when it renders a new chart: the last 160 bars with
-// 8 bars of space after them.
-func (v *View) Reset() {
-	v.SetLogicalRange(math.Max(0, float64(v.N-160)), float64(v.N+8))
 }
 
 // SetBars tells the view there are now n bars, after bars were appended or the data

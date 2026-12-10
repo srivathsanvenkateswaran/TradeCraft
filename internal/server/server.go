@@ -28,12 +28,14 @@ import (
 	"tradecraft/internal/state"
 	"tradecraft/internal/store"
 	"tradecraft/internal/version"
+	"tradecraft/internal/webapp"
 )
 
 // Config is how the server is set up.
 type Config struct {
 	Host      string       // interface to listen on (127.0.0.1 by default)
 	Web       fs.FS        // the UI files (index.html, css, js, lib, vendor)
+	App       fs.FS        // the new version's page, served at /app (webapp.Files()); nil: /app answers 404
 	CustomDir string       // folder of custom indicator .js files
 	Root      string       // project folder, reported by /api/health
 	State     *state.Store // the process's state; nil makes New open one on store.DataDir
@@ -57,6 +59,7 @@ type Server struct {
 
 	state     *state.Store // nil when it couldn't be opened
 	stateErr  error        // why
+	unwatch   func()       // ends the state events; nil without a state
 	dataDirID string
 
 	healthMu     sync.Mutex
@@ -92,6 +95,9 @@ func New(cfg Config) *Server {
 			log.Printf("couldn't read your charts, lists and drawings: %v. The file stays as it is, and nothing is saved until TradeCraft is started again and can read it", s.stateErr)
 		}
 	}
+	if s.state != nil {
+		s.unwatch = s.state.Subscribe(s.stateChanged)
+	}
 	s.routesCore()
 	areaMu.Lock()
 	for _, f := range areas {
@@ -110,7 +116,8 @@ func New(cfg Config) *Server {
 	return s
 }
 
-// Events is the server-sent event hub (alerts pop up in the browser through it).
+// Events is the server-sent event hub. Alerts pop up in the browser through it, and the pages hear of
+// changes to the state and the custom indicators.
 func (s *Server) Events() *Hub { return s.events }
 
 // Pairing is the pairing code and the paired browsers.
@@ -136,6 +143,9 @@ func (s *Server) Stop(hs *http.Server, w *instance.Writer) error {
 		defer close(checker)
 		alerts.Default().Stop()
 	}()
+	if s.unwatch != nil {
+		s.unwatch()
+	}
 	s.events.Close()
 	hs.Shutdown(ctx)
 	select {
@@ -315,7 +325,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // The server only answers to this machine's browser. Writes need a custom header, which a
-// random website can't add to a cross-site request, so other pages can't drive the terminal.
+// random website can't add to a cross-site request, and the pages can't be in another website's frame
+// (frame-ancestors), so other pages can't drive the terminal.
 func (s *Server) allowed(r *http.Request) bool {
 	if !s.hostAllowed(r) {
 		return false
@@ -430,6 +441,12 @@ func serveFile(w http.ResponseWriter, fsys fs.FS, rel string) {
 
 func (s *Server) routesCore() {
 	s.mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) { serveFile(w, s.cfg.Web, "index.html") })
+	if s.cfg.App != nil {
+		// The new version, while it is incomplete. / stays today's.
+		app := webapp.Handler(s.cfg.App)
+		s.mux.Handle("GET /app", app)
+		s.mux.Handle("GET /app/", app)
+	}
 	s.mux.HandleFunc("GET /custom/", func(w http.ResponseWriter, r *http.Request) {
 		serveFile(w, os.DirFS(s.cfg.CustomDir), strings.TrimPrefix(r.URL.Path, "/custom/"))
 	})

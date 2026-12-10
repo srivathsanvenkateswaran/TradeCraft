@@ -15,8 +15,8 @@ import (
 	"tradecraft/internal/series"
 )
 
-// Pinches are hit-tested against the chart's place in the window and applied at the
-// chart-local x; pinches elsewhere in the window are dropped.
+// Pinches are hit-tested against the chart's place in the window and zoom it around its right edge;
+// pinches elsewhere in the window are dropped.
 func TestPinchesHitTheChart(t *testing.T) {
 	u := mustParse(t).newUI()
 	bars := make([]series.Candle, 1000)
@@ -34,13 +34,13 @@ func TestPinchesHitTheChart(t *testing.T) {
 	if u.chart.Spacing() != before {
 		t.Fatal("a pinch outside the chart zoomed it")
 	}
-	at := u.chart.IndexAt(600) // window x 700 is chart x 600
+	at := u.chart.RightOffset()
 	u.pinches = []pinch.Event{{Factor: 1.25, X: 700, Y: 500}}
 	u.applyPinches()
 	if want := before * (1 + math.Log(1.25)/10); math.Abs(u.chart.Spacing()-want) > 1e-9 {
 		t.Fatalf("spacing %v, want %v", u.chart.Spacing(), want)
 	}
-	if got := u.chart.IndexAt(600); math.Abs(got-at) > 1e-5 {
-		t.Fatalf("the bar under the pinch moved: %v -> %v", at, got)
+	if got := u.chart.RightOffset(); got != at {
+		t.Fatalf("the plot's right edge moved: %v -> %v", at, got)
 	}
 }

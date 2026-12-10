@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 )
 
@@ -209,6 +210,123 @@ func (s *State) Marshal() ([]byte, error) {
 		return nil, w.err
 	}
 	return indent(w.b)
+}
+
+// Parts is the state's JSON by top-level key, without "drawings", and the drawings' by symbol. They are
+// what a page compares with what the server has, to send only what it changed. Drawings that aren't an
+// object (null, in a file from elsewhere) are in neither. The only error is a raw value that isn't JSON.
+func (s *State) Parts() (keys, drawings map[string]json.RawMessage, err error) {
+	return s.parts(false)
+}
+
+// Settle is Parts for a state that was just edited. s also forgets every value that didn't fit its type
+// and that the edit put a fitting one in the place of, as a Store's Update does: the parts don't have it,
+// and without this it would be back when its replacement is deleted. On an error s is as it was.
+func (s *State) Settle() (keys, drawings map[string]json.RawMessage, err error) {
+	return s.parts(true)
+}
+
+func (s *State) parts(forget bool) (keys, drawings map[string]json.RawMessage, err error) {
+	keys, drawings = map[string]json.RawMessage{}, map[string]json.RawMessage{}
+	var replaced, symbols []string // the keys and symbols whose value replaces one that didn't fit
+	fail := func(key string, w *writer) {
+		if w.err != nil && err == nil {
+			err = fmt.Errorf("%s: %w", key, w.err)
+		}
+	}
+	eachMember(s, func(key string, replaces bool, write func(*writer)) {
+		if key == "drawings" {
+			return
+		}
+		w := &writer{replaced: replaces}
+		write(w)
+		fail(key, w)
+		keys[key] = w.b
+		if w.replaced {
+			replaced = append(replaced, key)
+		}
+	})
+	list := listCodec(recordCodec[Drawing]())
+	if o := s.Drawings; o != nil {
+		for _, sym := range o.keys {
+			w := &writer{}
+			if v, ok := o.vals[sym]; ok {
+				list.write(w, v)
+				if w.replaced || isOdd(o.odd[sym]) {
+					symbols = append(symbols, sym)
+				}
+			} else {
+				w.raw(o.odd[sym])
+			}
+			fail("drawings", w)
+			drawings[sym] = w.b
+		}
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	if forget {
+		// Read them again from what was written, which has only the values that fit.
+		fields, extra := s.fields()
+		for _, k := range replaced {
+			setMember(fields, extra, k, bytes.Clone(keys[k]))
+		}
+		for _, sym := range symbols {
+			s.Drawings.vals[sym], _ = list.read(drawings[sym])
+			delete(s.Drawings.odd, sym)
+		}
+		if s.Drawings != nil && isOdd(s.Extra["drawings"]) {
+			delete(s.Extra, "drawings") // drawings that weren't an object, under the ones there are now
+		}
+	}
+	return keys, drawings, nil
+}
+
+// Merge sets top-level keys as Store.Patch does. A key replaces the one there, and null is a value like
+// any other: the key is null afterwards. A key whose value is nil, which no JSON is, is removed. An object
+// under "drawings" replaces the lists of the symbols it has, a symbol that is null is removed, and the
+// other symbols stay. Merge keeps nothing of patch. On an error s is as it was.
+func (s *State) Merge(patch map[string]json.RawMessage) error {
+	for k, v := range patch {
+		if v != nil && !json.Valid(v) {
+			return fmt.Errorf("%s isn't valid JSON", k)
+		}
+	}
+	var drawings json.RawMessage
+	if patch["drawings"] != nil {
+		drawings = s.Extra["drawings"]
+		if s.Drawings != nil {
+			w := &writer{}
+			orderedCodec(listCodec(recordCodec[Drawing]())).write(w, *s.Drawings)
+			if w.err != nil {
+				return fmt.Errorf("drawings: %w", w.err)
+			}
+			drawings = w.b
+		}
+	}
+	s.merge(drawings, patch)
+	return nil
+}
+
+// merge is Merge with valid values and with the JSON of s's drawings, which the Store has at hand.
+func (s *State) merge(drawings json.RawMessage, patch map[string]json.RawMessage) {
+	fields, extra := s.fields()
+	for k, v := range patch {
+		if v == nil {
+			setMember(fields, extra, k, nil)
+			continue
+		}
+		if k == "drawings" {
+			v = mergeDrawings(drawings, v)
+		}
+		// Without the spaces it was sent with: a value that is sent again as it is has the same bytes then.
+		var own bytes.Buffer
+		if json.Compact(&own, v) != nil {
+			own.Reset()
+			own.Write(v)
+		}
+		setMember(fields, extra, k, own.Bytes())
+	}
 }
 
 func indent(b []byte) ([]byte, error) {

@@ -121,8 +121,9 @@ func (s *Server) customFolder() *customjs.Folder {
 	return f
 }
 
-// customChanged tells Config.CustomChanged that a custom indicator was saved or deleted.
+// customChanged tells the open pages and Config.CustomChanged that a custom indicator was saved or deleted.
 func (s *Server) customChanged() {
+	s.events.Broadcast("indicators", struct{}{})
 	if s.cfg.CustomChanged != nil {
 		s.cfg.CustomChanged()
 	}

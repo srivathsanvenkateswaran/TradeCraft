@@ -29,6 +29,7 @@ import (
 	"tradecraft/internal/server"
 	"tradecraft/internal/store"
 	"tradecraft/internal/version"
+	"tradecraft/internal/webapp"
 	"tradecraft/web"
 )
 
@@ -44,7 +45,7 @@ func run() error {
 	hostNames := flag.String("host-name", "", "more names the server answers to, comma-separated (pi.local, a reverse proxy's name)")
 	port := flag.Int("port", envInt("PORT", 3777), "first port to try")
 	open := flag.Bool("open", os.Getenv("QT_OPEN") == "1", "open the browser once running")
-	dev := flag.Bool("dev", false, "serve the UI from the source checkout's web folder instead of the embedded copy")
+	dev := flag.Bool("dev", false, "serve the UI from the source checkout's web and internal/webapp/dist folders instead of the embedded copies")
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
 	if *showVersion {
@@ -62,11 +63,14 @@ func run() error {
 		return err
 	}
 	var ui fs.FS = web.Files
+	page := webapp.Files()
 	if *dev {
 		if !paths.IsCheckout(home.Root) { // whatever its Kind: next to a data folder the program is Portable
 			return fmt.Errorf("-dev needs TradeCraft's folder to be a source checkout, and here it is %s", home.Root)
 		}
 		ui = os.DirFS(filepath.Join(home.Root, "web"))
+		// The page that go generate ./internal/webapp built last, without building the server again.
+		page = os.DirFS(filepath.Join(home.Root, "internal", "webapp", "dist"))
 	}
 
 	// One process at a time writes the data folder. The lock comes before server.New, which reads the
@@ -92,6 +96,7 @@ func run() error {
 	srv := server.New(server.Config{
 		Host:      *host,
 		Web:       ui,
+		App:       page,
 		CustomDir: home.CustomDir,
 		Root:      home.Root,
 		HostNames: splitList(*hostNames),

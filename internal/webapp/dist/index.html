@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>TradeCraft</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232962ff'/%3E%3Cg fill='white'%3E%3Crect x='6' y='6' width='20' height='4.5' rx='1.5'/%3E%3Crect x='15' y='9' width='2' height='18' rx='1'/%3E%3Crect x='12' y='14' width='8' height='8' rx='1.5'/%3E%3C/g%3E%3C/svg%3E"
+    />
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        background: #000;
+        color: #b8b8b8;
+        font: 14px/1.5 -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      }
+      html[data-theme="light"],
+      html[data-theme="light"] body {
+        background: #fff;
+        color: #555;
+      }
+      #giowindow {
+        position: fixed;
+        inset: 0;
+      }
+      #load {
+        position: fixed;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 14px;
+        padding: 24px;
+        text-align: center;
+        background: inherit;
+      }
+      #load[hidden] {
+        display: none;
+      }
+      #msg {
+        margin: 0;
+        max-width: 460px;
+      }
+      #load a {
+        color: #2962ff;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="giowindow"></div>
+    <div id="load">
+      <svg viewBox="0 0 32 32" width="44" height="44" aria-hidden="true">
+        <rect width="32" height="32" rx="7" fill="#2962ff" />
+        <g fill="#fff">
+          <rect x="6" y="6" width="20" height="4.5" rx="1.5" />
+          <rect x="15" y="9" width="2" height="18" rx="1" />
+          <rect x="12" y="14" width="8" height="8" rx="1.5" />
+        </g>
+      </svg>
+      <p id="msg">Loading TradeCraft…</p>
+      <a href="/">Open the classic version</a>
+    </div>
+    <script defer src="/app/wasm_exec.js"></script>
+    <script defer src="/app/boot.js"></script>
+  </body>
+</html>

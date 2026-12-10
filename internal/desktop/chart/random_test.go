@@ -183,8 +183,10 @@ func (u *randomUser) checkReset(t *testing.T, when string) {
 	t.Helper()
 	c := u.c
 	d := New(shaper, Dark)
-	d.data, d.disp, d.weights, d.marks = c.data, c.disp, slices.Clone(c.weights), c.marks
-	d.view, d.fresh, d.hold = c.view, c.fresh, c.hold
+	d.data, d.tf, d.disp = c.data, c.tf, c.disp
+	d.disp.times = slices.Clone(c.disp.times)
+	d.setWeights(0)
+	d.view, d.fresh, d.home, d.hold = c.view, c.fresh, c.home, c.hold
 	d.mode, d.inverted, d.auto, d.manualLog, d.axisW = c.mode, c.inverted, c.auto, c.manualLog, c.axisW
 	if c.manual != nil {
 		r := *c.manual

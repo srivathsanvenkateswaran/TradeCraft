@@ -50,7 +50,6 @@ func (s *Shell) layoutWatchlist(gtx layout.Context, r image.Rectangle) {
 	}
 	// What is under the pointer has its own cursor during a drag, as on tradingview.com, whose rows'
 	// is the arrow.
-	wl.table.Arrow = wl.drag.dragging
 	tgtx := gtx
 	tgtx.Constraints = layout.Exact(image.Pt(size.X, max(0, size.Y-top)))
 	tgtx.Constraints.Min.Y = 0
@@ -242,11 +241,15 @@ func (s *Shell) layoutWatchCell(gtx layout.Context, sec, i, col int, st kit.RowS
 	}
 	row := &wl.rows[sc.from+i]
 	if col == wlSymbol {
+		// A ticker that has no room is cut off where the column ends, without a "…", as tradingview.com's: the
+		// three dots would take the place of two letters.
+		room := max(0, gtx.Constraints.Max.X-indent)
 		lgtx := gtx
-		lgtx.Constraints.Max.X = max(0, gtx.Constraints.Max.X-indent)
+		lgtx.Constraints.Max.X = 1 << 20
 		defer op.Offset(image.Pt(indent, 0)).Push(gtx.Ops).Pop()
+		defer clip.Rect{Max: image.Pt(room, gtx.Constraints.Max.Y)}.Push(gtx.Ops).Pop()
 		d := th.Label(lgtx, row.ticker, kit.Roomy, th.Text)
-		return layout.Dimensions{Size: image.Pt(indent+d.Size.X, d.Size.Y)}
+		return layout.Dimensions{Size: image.Pt(indent+min(room, d.Size.X), d.Size.Y)}
 	}
 	text, colour, from, mark := wlNoQuote, th.Text, -1, th.Text
 	if q := row.q; q != nil {

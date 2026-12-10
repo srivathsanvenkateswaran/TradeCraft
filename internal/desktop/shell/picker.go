@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"context"
 	"image"
 	"slices"
 	"strings"
@@ -208,8 +209,9 @@ type picker struct {
 	// has any.
 	query string
 	typed bool
-	// listed is whether the shell has a list of indicators, and failed whether the last ask for one went
-	// wrong: without a list the dialog says nothing while it waits, and that it couldn't be read after.
+	// listed is whether the shell has a whole list of indicators, and failed whether the last ask for one
+	// went wrong. Without a whole list the dialog shows the part there is, and where that has nothing to
+	// show it says nothing while it waits, and that the list couldn't be read after.
 	listed, failed bool
 	// bold is the theme with its font semi-bold, for the name of the collection on screen: kept here so
 	// that a frame doesn't make one.
@@ -302,7 +304,9 @@ func (s *Shell) pickerDefs() {
 	if !fresh && p.triedFor != want+1 {
 		p.triedFor = want + 1
 		go func() {
-			s.indicatorDefs(st.ctx, true)
+			ctx, cancel := context.WithTimeout(st.ctx, runTimeout)
+			defer cancel()
+			s.indicatorDefs(ctx, true)
 			s.cfg.Wake()
 		}()
 	}
@@ -730,7 +734,7 @@ func (s *Shell) layoutPickerChips(gtx layout.Context) {
 }
 
 // layoutPickerNote draws what the right part says when it has no rows: that nothing matches the field's
-// text, or that there are no custom indicators. While the shell has no list of indicators it says neither:
+// text, or that there are no custom indicators. While the shell has no whole list it says neither:
 // nothing while the list is on its way, and that it couldn't be read when it didn't come.
 func (s *Shell) layoutPickerNote(gtx layout.Context, searching bool) {
 	p, th := &s.picker, s.th

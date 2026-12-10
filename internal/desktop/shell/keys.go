@@ -40,6 +40,17 @@ var bindings = []struct {
 	{goToKeys, cmdGoTo, true},
 }
 
+// PageHasAlt is whether ⌥ with letter, one of A to Z, is a shortcut of the app's in a page, which takes it
+// from the browser then. ⌥ with any other is the browser's: on Windows Alt+D is its address bar.
+func PageHasAlt(letter string) bool {
+	for _, b := range bindings {
+		if b.Web && b.Keys.Mods == key.ModAlt && b.Keys.Key == letter {
+			return true
+		}
+	}
+	return false
+}
+
 // indicatorsKeys opens the Indicators dialog, as on tradingview.com.
 var indicatorsKeys = kit.Shortcut{Key: "/"}
 
@@ -98,6 +109,7 @@ func (s *Shell) keyFilters() []event.Filter {
 			fs = append(fs, key.Filter{Name: key.Name(b.Keys.Key), Required: b.Keys.Mods})
 		}
 	}
+	fs = append(fs, key.Filter{Name: key.NameLeftArrow}, key.Filter{Name: key.NameRightArrow})
 	// When ⌥ goes up before the letter, macOS sends the letter's release without ⌥, which the shortcut's
 	// filter doesn't match. The release of ⌥ ends the press then.
 	fs = append(fs, key.Filter{Name: key.NameAlt, Optional: key.ModAlt | key.ModCtrl | key.ModShift | key.ModCommand | key.ModSuper})
@@ -154,6 +166,16 @@ func (s *Shell) key(e key.Event) {
 			return
 		}
 	}
+	// The arrows move the chart by a bar, to older ones with the left one, as on tradingview.com. A key that is
+	// held goes on.
+	switch e.Name {
+	case key.NameLeftArrow:
+		s.chart.Pan(s.chart.Spacing())
+		return
+	case key.NameRightArrow:
+		s.chart.Pan(-s.chart.Spacing())
+		return
+	}
 	if e.Modifiers&^key.ModShift != 0 || len(e.Name) != 1 {
 		return
 	}
@@ -202,6 +224,23 @@ func (s *Shell) run(c command) {
 // app.ConfigEvent has Focused false. In a browser Gio's Focused is about its hidden text area, not the
 // page, so the page's own blur event calls it (stage 1c).
 func (s *Shell) Blur() { s.keys.held = "" }
+
+// InField is whether a text field has the keyboard, as of the last frame. A page that gets the browser's
+// focus back asks it, between frames.
+func (s *Shell) InField() bool { return s.focus.HasField() }
+
+// Selected is the selected text of the text field that has the keyboard, "" without one: what a page's
+// copy and cut events put on the clipboard. A page calls it from the browser's event, between frames.
+func (s *Shell) Selected() string { return s.focus.Selected() }
+
+// Replace types text over the selection of the text field that has the keyboard, or takes the selection
+// out when text is "": a page's paste and cut events. The field does it in the next frame, which Replace
+// asks for; one that is just getting the keyboard does too (kit.FocusSet.Replace). It may be called on any
+// goroutine.
+func (s *Shell) Replace(text string) {
+	s.focus.Replace(text)
+	s.cfg.Wake()
+}
 
 // onLetter has fn called with each letter A to Z, and "^", typed on the window, without a field or popup that
 // takes it. Shift+E is "E" too.

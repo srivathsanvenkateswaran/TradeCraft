@@ -1,0 +1,673 @@
+// Package remote is the saved state in a page: a copy of what the server has, which sends the server
+// what the page changes and takes in what was changed elsewhere. It is plain Go and knows no browser: the
+// page gives it a Transport (internal/webclient) and tells it of the server's "state" events.
+//
+// saver.go has the rules for sending, which are those of web/js/persist.js. This file has the copy, its
+// subscribers, and the changes from elsewhere.
+package remote
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"sync"
+	"time"
+
+	"tradecraft/internal/state"
+)
+
+// Health is the part of the server's /api/health that says whose state it has.
+type Health struct {
+	DataDirID        string `json:"dataDirId"`
+	DataDir          string `json:"dataDir"`
+	DrawingsBySymbol bool   `json:"drawingsBySymbol"`
+}
+
+// Transport is what a page's state asks the server. *webclient.Client is one. The store calls it from
+// goroutines of its own, several at a time.
+type Transport interface {
+	Health(ctx context.Context) (Health, error)
+	// State is the object with these top-level keys, without those the server doesn't have. nil keys: all
+	// of it.
+	State(ctx context.Context, keys []string) ([]byte, error)
+	// Patch sends a body for PATCH /api/state. With keepalive the browser finishes the request after the
+	// page is gone.
+	Patch(ctx context.Context, patch []byte, keepalive bool) error
+}
+
+// Options is what Open needs. Only Transport must be set.
+type Options struct {
+	Transport Transport
+	// After calls f once, d from now, unless stop was called first. It must not call f before it returns.
+	// nil is time.AfterFunc.
+	After func(d time.Duration, f func()) (stop func())
+	// OnError is called when a save failed, once for the edits made since the last time, and when a Resync
+	// found that the server isn't the page's any more (OtherServer).
+	OnError  func(err error)
+	Delay    time.Duration // 400 ms when 0: the pause after an edit
+	Retry    time.Duration // 5 s when 0: before the first new try
+	MaxRetry time.Duration // 60 s when 0
+}
+
+// OriginResync is the Change.Origin of what Resync found: nobody knows who changed it.
+const OriginResync = "resync"
+
+// StaleAfter is how long a page may have been away before Returned asks for the whole state. The server
+// writes to an open stream every 25 s, but as a comment, which a page doesn't see: a page can't tell a
+// quiet stream from a dead one.
+const StaleAfter = 30 * time.Second
+
+// Store is the state in a page. Its methods may be called from any goroutine, but not from inside a
+// function given to View or Update. None of them waits for the server.
+type Store struct {
+	o         Options
+	loadErr   error
+	dataDirID string
+	dataDir   string
+	track     tracker // the tests'
+
+	mu    sync.Mutex
+	state *state.State
+	now   parts // state's JSON. Its maps are replaced, never changed
+
+	saver   // saver.go
+	fetcher // below
+
+	subs    []*func(state.Change)
+	untold  []state.Change // the changes that the subscribers haven't heard of yet, oldest first
+	telling bool           // a goroutine is calling the subscribers
+}
+
+// tracker hears of the store's goroutines, so that a test can wait until they have nothing left to do.
+type tracker interface {
+	started()
+	ended()
+}
+
+// parts is a state's JSON: by top-level key without "drawings", and the drawings' by symbol.
+type parts struct{ keys, drawings map[string]json.RawMessage }
+
+// A part is one top-level key, or one symbol's drawings. They are what is compared, sent and taken in.
+type part struct {
+	drawing bool
+	name    string
+}
+
+// key is the top-level key that the part is, or is in.
+func (p part) key() string {
+	if p.drawing {
+		return "drawings"
+	}
+	return p.name
+}
+
+// of is the map that has the part.
+func (p parts) of(id part) map[string]json.RawMessage {
+	if id.drawing {
+		return p.drawings
+	}
+	return p.keys
+}
+
+func (p parts) clone() parts { return parts{maps.Clone(p.keys), maps.Clone(p.drawings)} }
+
+// settled is partsOf for a state that was just edited (see state.Settle).
+func settled(st *state.State) (parts, error) {
+	keys, drawings, err := st.Settle()
+	return parts{keys, drawings}, err
+}
+
+func partsOf(st *state.State) (parts, error) {
+	keys, drawings, err := st.Parts()
+	return parts{keys, drawings}, err
+}
+
+// changedKeys is the top-level keys whose JSON differs between a and b, sorted.
+func changedKeys(a, b parts) (keys []string) {
+	for k, v := range b.keys {
+		if was, ok := a.keys[k]; !ok || !bytes.Equal(was, v) {
+			keys = append(keys, k)
+		}
+	}
+	for k := range a.keys {
+		if _, ok := b.keys[k]; !ok {
+			keys = append(keys, k)
+		}
+	}
+	if !maps.EqualFunc(a.drawings, b.drawings, func(x, y json.RawMessage) bool { return bytes.Equal(x, y) }) {
+		keys = append(keys, "drawings")
+	}
+	slices.Sort(keys)
+	return keys
+}
+
+// Open asks the server for its health and the state. When either fails the store holds an empty state,
+// LoadErr says why, and nothing is ever sent from it: what the page shows then are defaults, which must
+// not replace what the server has. Open waits for the two answers; ctx is for them alone.
+func Open(ctx context.Context, o Options) *Store {
+	if o.After == nil {
+		o.After = func(d time.Duration, f func()) func() {
+			t := time.AfterFunc(d, f)
+			return func() { t.Stop() }
+		}
+	}
+	if o.OnError == nil {
+		o.OnError = func(error) {}
+	}
+	if o.Delay == 0 {
+		o.Delay = 400 * time.Millisecond
+	}
+	if o.Retry == 0 {
+		o.Retry = 5 * time.Second
+	}
+	if o.MaxRetry == 0 {
+		o.MaxRetry = 60 * time.Second
+	}
+	s := &Store{o: o, state: &state.State{}}
+	st, h, err := load(ctx, o.Transport)
+	if err == nil {
+		s.now, err = partsOf(st) // no error: Parse left only valid JSON
+	}
+	if err != nil {
+		s.loadErr = err
+		s.now, _ = partsOf(s.state)
+	} else {
+		s.state, s.dataDirID, s.dataDir = st, h.DataDirID, h.DataDir
+	}
+	s.saver = saver{sent: s.now.clone(), wait: o.Retry, flying: map[part]int{}, twice: map[part]bool{}, carried: map[part][]json.RawMessage{}, doubt: map[part][]json.RawMessage{}}
+	s.fetcher = fetcher{want: map[string]string{}, held: map[string]string{}, ended: map[part]uint64{}, pause: o.Retry}
+	return s
+}
+
+func load(ctx context.Context, t Transport) (*state.State, Health, error) {
+	h, err := t.Health(ctx)
+	if err != nil {
+		return nil, h, err
+	}
+	body, err := t.State(ctx, nil)
+	if err != nil {
+		return nil, h, err
+	}
+	st, err := state.Parse(body)
+	return st, h, err
+}
+
+// LoadErr is why the state didn't load, or nil. With an error the store never sends or fetches anything.
+func (s *Store) LoadErr() error { return s.loadErr }
+
+// DataDir is the server's data folder, for the Settings dialog. Empty when the state didn't load.
+func (s *Store) DataDir() string { return s.dataDir }
+
+// View calls fn with the state, which fn must not change or keep.
+func (s *Store) View(fn func(*state.State)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	fn(s.state)
+}
+
+// Update calls fn to change the state. What changed is sent to the server a moment later; Update doesn't
+// wait for that. fn must not keep the state or anything it put in it. When fn leaves a raw value that
+// isn't JSON, the state goes back to what it was before fn and OnError says so.
+func (s *Store) Update(origin string, fn func(*state.State)) {
+	if err := s.update(origin, fn); err != nil {
+		s.o.OnError(err)
+	}
+	s.tell()
+}
+
+func (s *Store) update(origin string, fn func(*state.State)) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	fn(s.state)
+	now, err := settled(s.state)
+	if err != nil {
+		s.state = restored(s.now)
+		return fmt.Errorf("a change can't be saved and is undone: %w", err)
+	}
+	keys := changedKeys(s.now, now)
+	s.now = now
+	if len(keys) == 0 {
+		return nil
+	}
+	s.untold = append(s.untold, state.Change{Origin: origin, Keys: keys})
+	if s.loadErr == nil {
+		s.changed()
+	}
+	return nil
+}
+
+// restored is a state with these parts. The symbols of its drawings are sorted, and drawings that weren't
+// an object are gone: it is for a mistake in the caller's code, which should cost no more than its edit.
+func restored(p parts) *state.State {
+	patch := maps.Clone(p.keys)
+	if len(p.drawings) > 0 {
+		patch["drawings"] = state.Join(p.drawings)
+	}
+	st := &state.State{}
+	st.Merge(patch) // no error: the parts are valid JSON
+	return st
+}
+
+// Subscribe has fn called after every change of the state, the page's own and those from elsewhere, in
+// the order of the changes and one call at a time, with no lock held. The state has the change by then,
+// and may have later ones. An Update's own change is told on its goroutine before it returns, unless the
+// subscribers are being called just then, by another goroutine or by this one from inside fn: then the
+// change is told after the ones before it, and Update doesn't wait. A change from elsewhere is told on a
+// goroutine of the store. A call under way when cancel is called goes on.
+func (s *Store) Subscribe(fn func(state.Change)) (cancel func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sub := &fn
+	s.subs = append(slices.Clone(s.subs), sub)
+	return func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.subs = slices.DeleteFunc(slices.Clone(s.subs), func(x *func(state.Change)) bool { return x == sub })
+	}
+}
+
+// tell calls the subscribers for the changes that are in line, unless another goroutine is at it.
+func (s *Store) tell() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.telling {
+		return
+	}
+	s.telling = true
+	defer func() { s.telling = false }() // also when a subscriber panics
+	for len(s.untold) > 0 {
+		c := s.untold[0]
+		s.untold = s.untold[1:]
+		s.call(s.subs, c)
+	}
+}
+
+// call calls subs without mu, which the caller holds.
+func (s *Store) call(subs []*func(state.Change), c state.Change) {
+	s.mu.Unlock()
+	defer s.mu.Lock()
+	for _, fn := range subs {
+		(*fn)(state.Change{Origin: c.Origin, Keys: slices.Clone(c.Keys)})
+	}
+}
+
+// spawn runs f on a goroutine of its own. Whatever waits for the server does, so that no caller waits.
+func (s *Store) spawn(f func()) {
+	if s.track == nil {
+		go f()
+		return
+	}
+	s.track.started()
+	go func() {
+		defer s.track.ended()
+		f()
+	}()
+}
+
+// ---------- changes from elsewhere ----------
+
+// fetcher is what the store knows of the changes it has to ask the server for. One request at a time: two
+// answers could come in the wrong order, and the older one would stay.
+type fetcher struct {
+	want     map[string]string // the top-level keys to ask for, with the origin of their latest event
+	wantAll  bool              // and the whole state
+	held     map[string]string // keys to ask for once no PATCH with them is under way
+	fetching bool
+	// foreign: the server that answered the last Resync isn't the one the page was loaded from. Its events
+	// are about another state.
+	foreign bool
+	// unsure: the last fetch failed. TradeCraft may have stopped, and whoever answers next may be another
+	// folder's server whose stream the page doesn't have yet, so the next fetch asks first.
+	unsure bool
+	// tick counts the PATCHes that ended during the fetch under way, and ended has, by part, the count at
+	// the last one that had the part. An answer asked for before that may be older than the PATCH.
+	tick  uint64
+	ended map[part]uint64
+	pause time.Duration // before the next try, if a fetch fails
+	retry timer
+}
+
+// Remote is the server's "state" event: someone changed these top-level keys. The store asks for them
+// and puts them in, and tells the subscribers which of them are new here, with the event's origin.
+//
+// A key that the page has changed and not sent keeps the page's value, which is sent as usual, so the
+// later change wins. A key with a PATCH under way is asked for again when the PATCH has its answer,
+// because the server may have answered before it took the PATCH. An event with the page's own origin
+// needs no call: it would cost a request and change nothing.
+func (s *Store) Remote(origin string, keys []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.loadErr != nil {
+		return
+	}
+	for _, k := range keys {
+		s.want[k] = origin
+	}
+	s.fetch()
+}
+
+// Resync is for when events were missed: the stream reopened, after the server was started again, the
+// machine slept, or the server ended a stream that fell behind. It is Remote for every key, after a look
+// at whose state the server has now: when it isn't the folder the page was loaded from, nothing is taken
+// in until a later Resync finds that folder again, and OnError says why. Call it when a stream opens,
+// before the stream's first event.
+func (s *Store) Resync() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.loadErr != nil {
+		return
+	}
+	s.wantAll = true
+	s.fetch()
+}
+
+// Returned is for when the page runs again after away: it was hidden, or the machine slept. After
+// StaleAfter the stream may have ended without the browser noticing, so it is Resync.
+func (s *Store) Returned(away time.Duration) {
+	if away >= StaleAfter {
+		s.Resync()
+	}
+}
+
+// fetch asks for what is wanted, unless a fetch is under way: that one goes on with it. The caller holds mu.
+func (s *Store) fetch() {
+	if s.fetching {
+		return
+	}
+	if s.foreign && !s.wantAll {
+		clear(s.want) // events about another state. A Resync that finds the page's own again has all of it
+	}
+	if !s.wantAll && len(s.want) == 0 {
+		return
+	}
+	s.retry.stop()
+	s.fetching = true
+	s.spawn(s.fetchAll)
+}
+
+// errForeign is an answer of /api/health that isn't the server the page was loaded from.
+type errForeign struct{ error }
+
+// OtherServer is whether an error that OnError was given says that a Resync found a server that isn't the
+// one the page was loaded from: it has another data folder, or is an earlier version. No edit waits for
+// it, and the error's text says what to do. Any other error is a save that failed and is tried again,
+// also when it failed because the server is another one.
+func OtherServer(err error) bool { return errors.As(err, new(errForeign)) }
+
+func (s *Store) fetchAll() {
+	s.mu.Lock()
+	for s.wantAll || len(s.want) > 0 {
+		all, want, from, check := s.wantAll, s.want, s.tick, s.wantAll || s.unsure
+		s.wantAll, s.want = false, map[string]string{}
+		s.mu.Unlock()
+		got, err := s.ask(all, check, slices.Sorted(maps.Keys(want)))
+		s.mu.Lock()
+		var foreign errForeign
+		if errors.As(err, &foreign) {
+			s.foreign, s.unsure = true, false
+			clear(s.held)
+			s.mu.Unlock()
+			s.o.OnError(foreign) // as it is: OtherServer tells it from a failed save
+			s.mu.Lock()
+			// A Resync that came meanwhile is for a new stream, and is asked for next.
+			if !s.wantAll {
+				clear(s.want)
+			}
+			continue
+		}
+		if err != nil {
+			// Nothing was taken in, so the page may show what the server no longer has. Ask again.
+			s.unsure = true
+			s.wantAll = s.wantAll || all
+			for k, origin := range want {
+				if _, later := s.want[k]; !later {
+					s.want[k] = origin
+				}
+			}
+			s.retry.set(s, s.pause, s.fetch)
+			s.pause = min(2*s.pause, s.o.MaxRetry)
+			break
+		}
+		s.pause, s.unsure = s.o.Retry, false
+		if all {
+			s.foreign = false
+		}
+		s.take(all, want, got, from)
+		s.mu.Unlock()
+		s.tell()
+		s.mu.Lock()
+	}
+	s.fetching = false
+	clear(s.ended)
+	s.mu.Unlock()
+}
+
+// ask is the server's parts: of the whole state, or of these top-level keys. With check it first looks at
+// whose state the server has.
+func (s *Store) ask(all, check bool, keys []string) (parts, error) {
+	ctx := context.Background()
+	if check {
+		if err := s.ready(ctx); err != nil {
+			return parts{}, err
+		}
+	}
+	if all {
+		keys = nil
+	}
+	body, err := s.o.Transport.State(ctx, keys)
+	if err != nil {
+		return parts{}, err
+	}
+	st, err := state.Parse(body)
+	if err != nil {
+		return parts{}, err
+	}
+	return partsOf(st)
+}
+
+// take puts an answer in: got is what the server had, for the keys of want or for all, and from is tick
+// when it was asked. The caller holds mu, and calls tell.
+func (s *Store) take(all bool, want map[string]string, got parts, from uint64) {
+	// The parts in question: those that the page has, had or gets.
+	ids := map[part]bool{}
+	symbols := func() {
+		for _, m := range []parts{s.sent, s.now, got} {
+			for sym := range m.drawings {
+				ids[part{drawing: true, name: sym}] = true
+			}
+		}
+	}
+	origin := func(key string) string { return OriginResync }
+	if all {
+		for _, m := range []parts{s.sent, s.now, got} {
+			for k := range m.keys {
+				ids[part{name: k}] = true
+			}
+		}
+		symbols()
+	} else {
+		origin = func(key string) string { return want[key] }
+		for k := range want {
+			if k == "drawings" {
+				symbols()
+			} else {
+				ids[part{name: k}] = true
+			}
+		}
+	}
+
+	// And those that two PATCHes had at a time, which nobody may have any more: the doubt ends here.
+	for id := range s.doubt {
+		if _, asked := want[id.key()]; all || asked {
+			ids[id] = true
+		}
+	}
+
+	patch, drawings := map[string]json.RawMessage{}, map[string]json.RawMessage{}
+	var taken []part
+	resend := false
+	defer func() {
+		if resend {
+			s.save()
+		}
+	}()
+	for id := range ids {
+		theirs, has := got.of(id)[id.name]
+		mine, have := s.now.of(id)[id.name]
+		was, known := s.sent.of(id)[id.name]
+		switch {
+		case s.flying[id] > 0:
+			// The answer may be from before the server took the PATCH. Ask when that is over.
+			s.held[id.key()] = origin(id.key())
+		case s.ended[id] > from:
+			if _, later := s.want[id.key()]; !later {
+				s.want[id.key()] = origin(id.key())
+			}
+		case s.olderOfTwo(id, theirs, has):
+			// Two PATCHes of the page had this part at the same time, and the server took the older one
+			// last. The page's value, which the user hasn't changed since, is the later one: it is sent again.
+			if has {
+				s.sent.of(id)[id.name] = theirs
+			} else {
+				delete(s.sent.of(id), id.name)
+			}
+			s.dirty = true
+			resend = true
+		case have != known || !bytes.Equal(mine, was):
+			// An edit that isn't sent: the page's value stays, and goes to the server as usual. What the
+			// server has now is what it is compared with, so that an edit which is taken back is sent as
+			// well. After a PATCH that failed nobody knows what the server will have: see forget.
+			if known && len(was) == 0 {
+				break
+			}
+			if has {
+				s.sent.of(id)[id.name] = theirs
+			} else {
+				delete(s.sent.of(id), id.name)
+			}
+		case has == have && bytes.Equal(theirs, mine):
+		case id.drawing && has:
+			drawings[id.name] = theirs
+			taken = append(taken, id)
+		case id.drawing:
+			drawings[id.name] = json.RawMessage("null")
+			taken = append(taken, id)
+		default:
+			patch[id.name] = theirs // nil, which removes the key, when the server doesn't have it
+			taken = append(taken, id)
+		}
+	}
+	if len(taken) == 0 {
+		return
+	}
+	if len(drawings) > 0 {
+		patch["drawings"] = state.Join(drawings)
+	}
+	if err := s.state.Merge(patch); err != nil {
+		return // not reached: what Parts gives is valid JSON
+	}
+	now, err := partsOf(s.state)
+	if err != nil {
+		return // nor this
+	}
+	before := s.now
+	s.now = now
+	// The server has what the page has now, in the page's own text of it.
+	for _, id := range taken {
+		if v, ok := now.of(id)[id.name]; ok {
+			s.sent.of(id)[id.name] = v
+		} else {
+			delete(s.sent.of(id), id.name)
+		}
+	}
+	by := map[string][]string{}
+	for _, k := range changedKeys(before, now) {
+		by[origin(k)] = append(by[origin(k)], k)
+	}
+	for _, o := range slices.Sorted(maps.Keys(by)) {
+		s.untold = append(s.untold, state.Change{Origin: o, Keys: by[o]})
+	}
+}
+
+// olderOfTwo answers the doubt about a part that two PATCHes under way had at the same time, with what the
+// server has for it now, in an answer that was asked for after both: whether that is the older of the two,
+// under a page that still has the newer one. Then the server took them in the other order. Anything else
+// the server has is either the page's value or a change from elsewhere, which came after both.
+//
+// What can still go wrong after two PATCHes at a time, usually within milliseconds of them, and for longer
+// while requests fail:
+//   - Someone else changes the part after the server has answered the page's question and before the
+//     page's value arrives again, which another PATCH under way or a failing /api/health puts off. That
+//     change is overwritten: for the page its own edit is unsent then, and an unsent edit wins.
+//   - Someone else sets the part to the very text of the page's older PATCH after both arrived and before
+//     the page's question is answered, which is asked again after 5 to 60 s when it fails. The page takes
+//     that for its own older value and puts its newer one over it.
+//   - A page that is gone can't ask.
+func (s *Store) olderOfTwo(id part, theirs json.RawMessage, has bool) bool {
+	texts, ok := s.doubt[id]
+	if !ok {
+		return false
+	}
+	delete(s.doubt, id) // the cases before this one in take keep the doubt for the next answer
+	mine, have := s.now.of(id)[id.name]
+	was, known := s.sent.of(id)[id.name]
+	if have != known || !bytes.Equal(mine, was) {
+		return false // edited since: that edit is sent anyway, over whatever the server has
+	}
+	if !has {
+		theirs = nil
+	}
+	same := func(text json.RawMessage) bool { return (text == nil) == (theirs == nil) && bytes.Equal(text, theirs) }
+	newest := texts[len(texts)-1]
+	return !same(newest) && slices.ContainsFunc(texts[:len(texts)-1], same)
+}
+
+// patchEnded is called when a PATCH with these parts has its answer. The caller holds mu.
+func (s *Store) patchEnded(ids []part) {
+	if s.fetching {
+		s.tick++
+		for _, id := range ids {
+			s.ended[id] = s.tick
+		}
+	}
+	for k, origin := range s.held {
+		if _, later := s.want[k]; !later {
+			s.want[k] = origin
+		}
+	}
+	clear(s.held)
+	s.fetch()
+}
+
+// timer is one call of Options.After that can be put off or dropped.
+type timer struct {
+	gen  uint64
+	drop func()
+}
+
+// set has f called after d with mu held, in place of the call that was set before.
+func (t *timer) set(s *Store, d time.Duration, f func()) {
+	t.stop()
+	gen := t.gen
+	t.drop = s.o.After(d, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if t.gen != gen {
+			return // stopped when it was about to run
+		}
+		t.drop = nil
+		f()
+	})
+}
+
+func (t *timer) stop() {
+	t.gen++
+	if t.drop != nil {
+		t.drop()
+		t.drop = nil
+	}
+}

@@ -133,14 +133,14 @@ func TestBodyRebuildsOnChange(t *testing.T) {
 		{name: "Pan", change: func(c *Chart, _ *layout.Context) { c.Pan(30) }},
 		{name: "ZoomAt", change: func(c *Chart, _ *layout.Context) { c.ZoomAt(300, 1) }},
 		{name: "SetLogicalRange", change: func(c *Chart, _ *layout.Context) { c.SetLogicalRange(100, 400) }},
-		{name: "Pinch", change: func(c *Chart, _ *layout.Context) { c.Pinch(1.2, 600) }},
+		{name: "Pinch", change: func(c *Chart, _ *layout.Context) { c.Pinch(1.2) }},
 		{name: "SetType", change: func(c *Chart, _ *layout.Context) { c.SetType(HeikinAshi) }},
 		{name: "Theme", change: func(c *Chart, _ *layout.Context) { c.Theme = Light }},
 		{name: "Theme.Up", change: func(c *Chart, _ *layout.Context) { c.Theme.Up = theme.Hex("#ffffff") }},
 		{name: "Theme.VolumeUp", change: func(c *Chart, _ *layout.Context) { c.Theme.VolumeUp.A = 0xff }},
 		{name: "Theme.Font", change: func(c *Chart, _ *layout.Context) { c.Theme.Font = font.Font{Typeface: "none"} }, same: true},
 		{name: "ShowVolume", change: func(c *Chart, _ *layout.Context) { c.ShowVolume = false }},
-		{name: "BatchPaths", change: func(c *Chart, _ *layout.Context) { c.BatchPaths = true }},
+		{name: "BatchPaths", change: func(c *Chart, _ *layout.Context) { c.BatchPaths = !c.BatchPaths }},
 		{name: "AppendBar", change: func(c *Chart, _ *layout.Context) {
 			b := c.data.Bars[n-1]
 			b.Time += 3600
@@ -467,6 +467,9 @@ func TestGridIsTheSameInBothDrawings(t *testing.T) {
 	c := testChart()
 	var r input.Router
 	var ops op.Ops
+	c.SetLogicalRange(500, 899) // whose lines meet at dots
+	layoutFrame(c, &r, &ops)
+	c.SetLogicalRange(500, 899)
 	layoutFrame(c, &r, &ops)
 	f := c.last
 	var sums [2][sha256.Size]byte

@@ -396,6 +396,121 @@ func TestSubscribe(t *testing.T) {
 	}
 }
 
+// What the subscribers hear is in the order of the changes, also when goroutines make them at once, and a
+// subscriber that takes its time holds up neither View nor the next change.
+func TestSubscribersHearChangesInOrder(t *testing.T) {
+	delay(t, time.Hour)
+	st := open(t, t.TempDir())
+	var made, heard []string
+	hold, held := make(chan struct{}), make(chan struct{})
+	st.Subscribe(func(c Change) {
+		if c.Origin == "first" {
+			close(held)
+			<-hold
+		}
+		heard = append(heard, c.Origin)
+	})
+	change := func(origin string) {
+		st.Update(origin, func(s *State) {
+			made = append(made, origin)
+			s.Active = ptr(len(made))
+		})
+	}
+	var wg sync.WaitGroup
+	wg.Go(func() { change("first") })
+	<-held
+	change("second") // returns, though the first one's subscriber doesn't
+	mustPatch(t, st, `{"layout":"2"}`)
+	close(hold)
+	for g := range 4 {
+		wg.Go(func() {
+			for i := range 50 {
+				change(fmt.Sprint(g, ":", i))
+			}
+		})
+	}
+	wg.Wait()
+	want := slices.Insert(slices.Clone(made), 2, "http")
+	if !slices.Equal(heard, want) {
+		t.Errorf("made %q\nheard %q", want, heard)
+	}
+}
+
+// A subscriber that changes the state, and one that panics, leave the others their changes.
+func TestSubscriberThatChangesOrPanics(t *testing.T) {
+	delay(t, time.Hour)
+	st := open(t, t.TempDir())
+	var heard []string
+	st.Subscribe(func(c Change) {
+		switch heard = append(heard, c.Origin); c.Origin {
+		case "a":
+			st.Update("b", func(s *State) { s.Active = ptr(2) })
+		case "panics":
+			panic("in a subscriber")
+		}
+	})
+	st.Update("a", func(s *State) { s.Active = ptr(1) })
+	func() {
+		defer func() { recover() }()
+		st.Update("panics", func(s *State) { s.Active = ptr(3) })
+	}()
+	st.Update("c", func(s *State) { s.Active = ptr(4) })
+	if want := []string{"a", "b", "panics", "c"}; !slices.Equal(heard, want) {
+		t.Errorf("%q", heard)
+	}
+}
+
+// A patch names the keys whose values are new, and a key that is sent again as it is isn't one.
+func TestPatchTellsWhatChanged(t *testing.T) {
+	dir := t.TempDir()
+	st := open(t, dir)
+	mustPatch(t, st, `{"layout":"1","mine":{"a":1},"drawings":{"A":[],"B":[]}}`)
+	var got []Change
+	st.Subscribe(func(c Change) { got = append(got, c) })
+	mustPatch(t, st, `{}`)
+	mustPatch(t, st, `{"layout":"1","mine":{"a":1},"drawings":{"A":[]}}`)
+	if len(got) != 0 {
+		t.Errorf("nothing changed: %+v", got)
+	}
+	mustPatch(t, st, `{"layout":"1","mine":{"a":2},"drawings":{"B":null},"new":null}`)
+	if want := []Change{{"http", []string{"drawings", "mine", "new"}}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("%+v", got)
+	}
+	is(t, st, dir, `{"layout":"1","mine":{"a":2},"drawings":{"A":[]},"new":null}`)
+
+	// The file is indented and a page's patch isn't. A value that is kept as it came (an unknown key, an
+	// indicator's params, a paper account) is the same value after a restart all the same.
+	body := `{"mine":{"a":[1,{"b":"x y"}]},"panes":[{"symbol":"A","indicators":[{"id":"sma","params":{"length":20,"source":"close"},"colors":{"sma":"#ff0000"}}]}],` +
+		`"paper":{"cash":1,"orders":[{"id":1}]},"strategies":{"s":{"code":"a\n  b"}},"drawings":{"A":[{"id":"d","style":{"width":2,"dash":[1,2]}}]}}`
+	mustPatch(t, st, body)
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	again := open(t, dir)
+	got = nil
+	again.Subscribe(func(c Change) { got = append(got, c) })
+	mustPatch(t, again, body)
+	spaced := strings.NewReplacer(":", " : ", ",", " ,\n").Replace(`{"mine":{"a":[1,{"b":"x y"}]},"paper":{"cash":1,"orders":[{"id":1}]}}`)
+	mustPatch(t, again, spaced)
+	if len(got) != 0 {
+		t.Errorf("nothing changed after a restart: %+v", got)
+	}
+}
+
+func TestPick(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, `{"mine":[1],"layout":"1","panes":[]}`)
+	st := open(t, dir)
+	for want, keys := range map[string][]string{
+		`{"layout":"1","mine":[1]}`: {"mine", "nothing", "layout", "mine"},
+		`{}`:                        nil,
+	} {
+		if got := string(st.Pick(keys)); got != want {
+			t.Errorf("%q: %s", keys, got)
+		}
+	}
+}
+
 func TestOpenKeepsAnUnreadableFile(t *testing.T) {
 	delay(t, time.Hour)
 	const broken = `{"panes":[`

@@ -139,7 +139,7 @@ func TestListClickAndHover(t *testing.T) {
 		}
 	}
 	lw.Move(50, 40)
-	if l.Hovered() != 1 || !slices.Equal(lw.hovered(), []int{1}) || lw.Cursor() != pointer.CursorPointer {
+	if l.Hovered() != 1 || !slices.Equal(lw.hovered(), []int{1}) || lw.Cursor() != pointer.CursorDefault {
 		t.Errorf("over row 1: row %d is hovered, %v are drawn so, and the cursor is %v", l.Hovered(), lw.hovered(), lw.Cursor())
 	}
 	lw.Move(50, 70)
@@ -641,7 +641,7 @@ func TestTableSortClick(t *testing.T) {
 	w, sorted, clicked := tableWindow(t, tab, true)
 	frames := w.Frames()
 	w.Move(200, 15)
-	if w.Cursor() != pointer.CursorPointer {
+	if w.Cursor() != pointer.CursorDefault {
 		t.Errorf("the cursor over a title is %v", w.Cursor())
 	}
 	w.Click(200, 15)
@@ -1227,14 +1227,8 @@ func TestListOffsetAndArrow(t *testing.T) {
 		t.Errorf("after ScrollTo(20) the list is scrolled by %d, want %d", got, want)
 	}
 	lw.Move(150, 100)
-	if c := lw.Cursor(); c != pointer.CursorPointer {
-		t.Errorf("the cursor over a row is %v, want the hand", c)
-	}
-	l.Arrow = true
-	lw.Frame()
-	lw.Move(150, 101)
 	if c := lw.Cursor(); c != pointer.CursorDefault {
-		t.Errorf("the cursor over a row with Arrow is %v, want the arrow", c)
+		t.Errorf("the cursor over a row is %v, want the arrow", c)
 	}
 }
 

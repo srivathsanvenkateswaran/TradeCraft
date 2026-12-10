@@ -3,12 +3,16 @@ package server_test
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"io"
 	"log"
+	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"testing/fstest"
 
@@ -17,6 +21,7 @@ import (
 	"tradecraft/internal/server"
 	"tradecraft/internal/state"
 	"tradecraft/internal/store"
+	"tradecraft/internal/ta"
 )
 
 func TestStateRoutes(t *testing.T) {
@@ -119,6 +124,144 @@ func TestStateOfTheProcess(t *testing.T) {
 	}
 }
 
+func TestAStateChangeIsAnEvent(t *testing.T) {
+	srv, st := newTestServer(t)
+	ev := events(t, srv)
+	patch(t, srv, `{"layout":"2"}`, "x-tc-client", "k3j9x2")
+	if e := next(t, ev); e.Type != "state" || e.Data != `{"origin":"http:k3j9x2","keys":["layout"]}` {
+		t.Fatalf("%+v", e)
+	}
+	st.Update("desktop", func(s *state.State) { active := 1; s.Active = &active })
+	if e := next(t, ev); e.Type != "state" || e.Data != `{"origin":"desktop","keys":["active"]}` {
+		t.Fatalf("%+v", e)
+	}
+	patch(t, srv, `{"watchlists":{"Main":[]},"panes":[]}`)
+	if e := next(t, ev); e.Data != `{"origin":"http","keys":["panes","watchlists"]}` {
+		t.Fatalf("%+v", e)
+	}
+	ask(t, srv, "PUT", "/api/state", `{"layout":"4"}`, 200, "x-tc-client", "A-z_9")
+	if e := next(t, ev); e.Data != `{"origin":"http:A-z_9","keys":["layout"]}` {
+		t.Fatalf("%+v", e)
+	}
+}
+
+func TestABadClientIdIsNoId(t *testing.T) {
+	srv, _ := newTestServer(t)
+	ev := events(t, srv)
+	for i, c := range []struct{ id, origin string }{
+		{"a b", "http"},
+		{"", "http"},
+		{"a:b", "http"},
+		{"é", "http"},
+		{strings.Repeat("x", 33), "http"},
+		{strings.Repeat("x", 40), "http"},
+		{strings.Repeat("x", 32), "http:" + strings.Repeat("x", 32)},
+	} {
+		patch(t, srv, fmt.Sprintf(`{"active":%d}`, i), "x-tc-client", c.id)
+		if e, want := next(t, ev), fmt.Sprintf(`{"origin":"%s","keys":["active"]}`, c.origin); e.Data != want {
+			t.Errorf("%q: %+v", c.id, e)
+		}
+	}
+}
+
+func TestAPatchThatChangesNothingIsNoEvent(t *testing.T) {
+	srv, _ := newTestServer(t)
+	patch(t, srv, `{"layout":"2","drawings":{"A":[],"B":[]}}`)
+	ev := events(t, srv)
+	patch(t, srv, `{}`)
+	patch(t, srv, `{"layout":"2","drawings":{"B":[]}}`)
+	ask(t, srv, "PATCH", "/api/state", `[1]`, 400)
+	patch(t, srv, `{"active":1}`)
+	if e := next(t, ev); e.Data != `{"origin":"http","keys":["active"]}` {
+		t.Fatalf("%+v", e)
+	}
+}
+
+// A page that asks for an event's keys gets that change or a later one, and the last event it hears is of
+// the last change.
+func TestEventsFollowTheChanges(t *testing.T) {
+	srv, st := newTestServer(t)
+	ev := events(t, srv)
+	const each = 20
+	var made []string
+	var wg sync.WaitGroup
+	for g := range 3 {
+		wg.Go(func() {
+			for range each {
+				st.Update(fmt.Sprint("g", g), func(s *state.State) {
+					n := len(made) + 1
+					made = append(made, fmt.Sprint("g", g))
+					s.Active = &n
+				})
+			}
+		})
+	}
+	var heard []string
+	for n := 1; n <= 3*each; n++ {
+		var e struct{ Origin string }
+		json.Unmarshal([]byte(next(t, ev).Data), &e)
+		heard = append(heard, e.Origin)
+		var got struct{ Active int }
+		if b := ask(t, srv, "GET", "/api/state?keys=active", "", 200); json.Unmarshal(b, &got) != nil || got.Active < n {
+			t.Fatalf("after event %d the state is %s", n, b)
+		}
+	}
+	wg.Wait()
+	if fmt.Sprint(heard) != fmt.Sprint(made) {
+		t.Errorf("made %v\nheard %v", made, heard)
+	}
+}
+
+func TestStateKeys(t *testing.T) {
+	srv, _ := newTestServer(t)
+	const all = `{"layout":"1","panes":[],"settings":{"theme":"dark"}}`
+	patch(t, srv, all)
+	for query, want := range map[string]string{
+		"?keys=layout,nothing":        `{"layout":"1"}`,
+		"?keys=settings%2Clayout":     `{"layout":"1","settings":{"theme":"dark"}}`,
+		"?keys=layout&keys=panes":     `{"layout":"1","panes":[]}`,
+		"?keys=":                      `{}`,
+		"?keys":                       `{}`,
+		"":                            all,
+		"?other=layout":               all,
+		"?keys=layout,layout,,panes,": `{"layout":"1","panes":[]}`,
+	} {
+		got := ask(t, srv, "GET", "/api/state"+query, "", 200)
+		if same, _ := state.SameJSON([]byte(want), got); !same {
+			t.Errorf("%q: %s", query, got)
+		}
+	}
+}
+
+func TestCustomIndicatorChangeIsAnEvent(t *testing.T) {
+	srv, _ := newTestServer(t)
+	t.Cleanup(func() { ta.Unregister("custom:event-test"); ta.Unregister("custom:signal-event") })
+	ev := events(t, srv)
+	heard := func(what string) {
+		t.Helper()
+		if e := next(t, ev); e.Type != "indicators" || e.Data != "{}" {
+			t.Fatalf("%s: %+v", what, e)
+		}
+	}
+	const good = `{"name":"Event test","code":"export default { name: 'E', calc: (bars, p, ta) => ({ value: ta.source(bars) }) };"}`
+	ask(t, srv, "POST", "/api/custom", good, 200)
+	heard("saved")
+	ask(t, srv, "POST", "/api/custom", `{"name":"Event test","code":"export default { name: 'E' };"}`, 400)
+	ask(t, srv, "POST", "/api/custom", `{"name":"Event test","code":"1"}`, 400)
+	patch(t, srv, `{"layout":"2"}`)
+	if e := next(t, ev); e.Type != "state" {
+		t.Fatalf("after two refused ones: %+v", e)
+	}
+	ask(t, srv, "DELETE", "/api/custom/event-test.js", "", 200)
+	heard("deleted")
+	ask(t, srv, "POST", "/api/import/signal?name=event", "time,position\n2026-10-14,1\n2026-10-15,0\n", 200)
+	heard("a signal file, which is saved as a custom indicator")
+	patch(t, srv, `{"layout":"4"}`)
+	if e := next(t, ev); e.Type != "state" {
+		t.Fatalf("an event too many: %+v", e)
+	}
+}
+
 func TestRaise(t *testing.T) {
 	const noWindow = "TradeCraft is running without a window"
 	s := newServer(t, server.Config{})
@@ -146,6 +289,51 @@ func newServer(t *testing.T, cfg server.Config) *server.Server {
 	s := server.New(cfg)
 	alerts.Default().Stop()
 	return s
+}
+
+// newTestServer is a server on a temp data folder behind httptest, with its store. It takes custom
+// indicators, and no alert checker runs.
+func newTestServer(t *testing.T) (*httptest.Server, *state.Store) {
+	t.Helper()
+	oldDir := store.DataDir
+	store.DataDir = t.TempDir()
+	t.Cleanup(func() { store.DataDir = oldDir })
+	s := newServer(t, server.Config{CustomDir: t.TempDir()})
+	srv := httptest.NewServer(s)
+	t.Cleanup(func() {
+		srv.Close()
+		if err := s.State().Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return srv, s.State()
+}
+
+// ask sends a request with the x-qt header and the given other ones, by name and value, and returns the
+// reply, which must have the status.
+func ask(t *testing.T, srv *httptest.Server, method, path, body string, status int, header ...string) []byte {
+	t.Helper()
+	req, _ := http.NewRequest(method, srv.URL+path, strings.NewReader(body))
+	req.Header.Set("x-qt", "1")
+	for i := 0; i < len(header); i += 2 {
+		req.Header.Set(header[i], header[i+1])
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	b, _ := io.ReadAll(res.Body)
+	if res.StatusCode != status {
+		t.Fatalf("%s %s %s: %d %s", method, path, body, res.StatusCode, b)
+	}
+	return b
+}
+
+// patch sends PATCH /api/state, which must work.
+func patch(t *testing.T, srv *httptest.Server, body string, header ...string) {
+	t.Helper()
+	ask(t, srv, "PATCH", "/api/state", body, 200, header...)
 }
 
 // send asks s directly, with a layout as the body and xqt as the x-qt header.

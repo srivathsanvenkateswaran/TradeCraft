@@ -81,7 +81,17 @@ func TestRestoreDefault(t *testing.T) {
 	v.Pan(300)
 	v.Zoom(500, 5)
 	v.RestoreDefault()
-	if v.Spacing != 6 || v.RightOffset != 8 {
+	if v.Spacing != 6 || v.RightOffset != 10 {
 		t.Fatal(v)
+	}
+}
+
+// What tradingview.com made of 10,003.2 in a pane 691 high with one wheel event over its price axis, 158 from the
+// pane's top.
+func TestPriceWheelCoeff(t *testing.T) {
+	for deltaY, want := range map[float64]float64{-1: 9998.7, -10: 9958.7, -50: 9784.5, -100: 9575.1, -200: 9182.1, -400: 8485.6, 100: 10471.4, 200: 10985.5} {
+		if got := 10003.2 * PriceWheelCoeff(691, 158, deltaY); math.Abs(got-want) > 2 {
+			t.Errorf("%v: %.1f, want %v", deltaY, got, want)
+		}
 	}
 }

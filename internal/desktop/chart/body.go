@@ -139,8 +139,8 @@ func (c *Chart) drawPlotGrid(gtx layout.Context, f *frame) {
 }
 
 // drawBody draws the part of the chart that stays as it is while the pointer moves and the countdown
-// ticks, after the price pane's grid (drawPlotGrid): the session and fixed range volume profiles, series,
-// price line, markers, volume, studies, the indicator panes, and both axes' labels. It must not add input
+// ticks, after the price pane's grid (drawPlotGrid): the session and fixed range volume profiles, volume, series,
+// price line, markers, studies, the indicator panes, and both axes' labels. It must not add input
 // ops, or use anything that preKey doesn't cover.
 func (c *Chart) drawBody(gtx layout.Context, f *frame) {
 	ops := gtx.Ops
@@ -154,12 +154,13 @@ func (c *Chart) drawBody(gtx layout.Context, f *frame) {
 	c.percentBaseLine(f)
 	c.fillRects(ops, b.percentBase, c.Theme.PercentBase)
 
-	// From here on the order is the one in which the browser UI (web/js/chart.js) adds its series: the
-	// main series with its price line, volume, the studies. On tradingview.com the order of volume and
-	// the series wasn't measured.
+	// From here on the order is tradingview.com's: the volume, the main series with its price line and its
+	// markers, the studies.
+	c.drawVolume(ops, f)
 	c.seriesRects(f)
 	c.fillRects(ops, b.up, c.Theme.Up)
 	c.fillRects(ops, b.down, c.Theme.Down)
+	c.fillRects(ops, b.upOver, c.Theme.Up)
 	for _, g := range b.colored {
 		c.fillRects(ops, g.rects, c.Theme.onBg(g.col))
 	}
@@ -177,12 +178,11 @@ func (c *Chart) drawBody(gtx layout.Context, f *frame) {
 	if f.lineIdx >= 0 {
 		y := f.px(f.ps.Y(c.disp.bars[f.lineIdx].Close))
 		b.dash = c.dashedH(b.dash, 0, f.plot.Dx(), y-lw/2, lw, dash.PriceLine(float64(lw)))
-		c.fillRects(ops, b.dash, c.lastValueColor(f, f.lineIdx))
+		c.fillDashes(ops, b.dash, c.lastValueColor(f, f.lineIdx))
 	}
 
-	// The markers are the main series', drawn with it (zOrder "normal"), so before the volume and the studies.
+	// The markers are the main series', drawn with it (zOrder "normal"), so before the studies.
 	c.drawSeriesMarkers(gtx, f)
-	c.drawVolume(ops, f)
 	c.drawStudies(ops, f, 0)
 	pc.Pop()
 

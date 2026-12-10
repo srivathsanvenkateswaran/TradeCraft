@@ -212,7 +212,7 @@ func TestThemeSwitch(t *testing.T) {
 	ts := headerShell(t, "")
 	press(t, ts.w, "Main menu")
 	dark := button(t, ts.w, "Dark theme")
-	if !ts.mainMenu.menu.Items[mainDark].On {
+	if !ts.mainMenu.menu.Items[ts.mainMenu.dark].On {
 		t.Error("in the dark theme the switch is off")
 	}
 	press(t, ts.w, "Dark theme")
@@ -226,8 +226,8 @@ func TestThemeSwitch(t *testing.T) {
 		t.Errorf("after the switch: settings.theme %q, the kit's theme %q, the chart's background %v", saved, ts.th.Tokens.Name, ts.chart.Theme.Bg)
 	}
 	// The menu stays open, as tradingview.com's does, with the switch off.
-	if again := button(t, ts.w, "Dark theme"); again != dark || ts.mainMenu.menu.Items[mainDark].On {
-		t.Errorf("after the switch the row is at %v (was %v), on %v", again, dark, ts.mainMenu.menu.Items[mainDark].On)
+	if again := button(t, ts.w, "Dark theme"); again != dark || ts.mainMenu.menu.Items[ts.mainMenu.dark].On {
+		t.Errorf("after the switch the row is at %v (was %v), on %v", again, dark, ts.mainMenu.menu.Items[ts.mainMenu.dark].On)
 	}
 	press(t, ts.w, "Dark theme")
 	if ts.th.Tokens.Name != "dark" {

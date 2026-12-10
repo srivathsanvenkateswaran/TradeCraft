@@ -81,8 +81,11 @@ type tooltip struct {
 	hasLast bool
 }
 
-// goos is runtime.GOOS, the system of a window whose host doesn't say another. Tests change it.
+// goos is the system of a window whose host doesn't say another: runtime.GOOS, or what SetPlatform was
+// given. Tests change it.
 var goos = runtime.GOOS
+
+func setGOOS(os string) { goos = os }
 
 // goos is the window's system: the one whose key names the host prints, and whose keys a text field
 // edits with. A widget without a host has the program's.
