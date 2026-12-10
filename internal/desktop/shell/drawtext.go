@@ -172,8 +172,13 @@ func (s *Shell) dropLeftText() {
 	if b.left == nil {
 		return
 	}
+	id := ""
+	if b.left.ID != nil {
+		id = *b.left.ID
+	}
 	b.left = nil
 	s.chart.ClearOverride()
+	s.deselect(id)
 }
 
 // textSelected is a change of the chart's selection to id: another drawing, or none, ends the box, and takes

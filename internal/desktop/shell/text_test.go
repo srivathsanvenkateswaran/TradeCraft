@@ -203,3 +203,38 @@ func TestALinesTextIsInTheBrowsersFile(t *testing.T) {
 		}
 	}
 }
+
+// Undo after Esc in the empty box of a new Text takes the Text away and nothing else: TradingView's stack has
+// "create text" on top then. With the empty box still open, the header's Undo does the same.
+func TestUndoAfterAnEmptyNewTextTakesOnlyIt(t *testing.T) {
+	for _, esc := range []bool{true, false} {
+		ts, _ := drawShell(t)
+		ts.w.Press("T", key.ModAlt)
+		ts.w.Click(ts.inChart(0.3, 0.6))
+		ts.w.Click(ts.inChart(0.6, 0.3))
+		ts.w.Frame()
+		if n := len(ts.savedDrawings("BINANCE:BTCUSDT")); n != 3 {
+			t.Fatalf("the Trendline wasn't drawn: %d drawings", n)
+		}
+		ts.armTool("text")
+		ts.w.Click(ts.inChart(0.4, 0.8))
+		ts.w.Frame()
+		id := ts.text.id
+		if esc {
+			ts.w.Press(key.NameEscape, 0)
+			ts.undoKey()
+		} else {
+			ts.undo() // the header's Undo, with the box open
+			ts.w.Frame()
+		}
+		if n := len(ts.savedDrawings("BINANCE:BTCUSDT")); n != 3 {
+			t.Errorf("Esc %v: undo took the Trendline too: %d drawings", esc, n)
+		}
+		if _, ok := ts.chart.TextRect(id); ok || ts.text.open || ts.text.left != nil {
+			t.Errorf("Esc %v: the empty Text is still there", esc)
+		}
+		if e, ok := ts.undos.CanUndo(); !ok || e.Label != "create trendline" {
+			t.Errorf("Esc %v: the next undo is %q", esc, e.Label)
+		}
+	}
+}

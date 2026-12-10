@@ -58,7 +58,15 @@ func (s *Shell) undo() bool { return s.step(true) }
 func (s *Shell) redo() bool { return s.step(false) }
 
 func (s *Shell) step(back bool) bool {
-	// What the text box on the chart has is written first, and so is the first thing undo takes back.
+	// What the text box on the chart has is written first, and so is the first thing undo takes back. A new
+	// drawing whose box is empty, open or left with Esc, is the top of TradingView's stack ("create text"):
+	// undo takes it away and nothing else.
+	b := &s.text
+	if back && (b.left != nil || b.open && b.pending && b.field.Text() == "") {
+		s.closeTextBox(true)
+		s.dropLeftText()
+		return true
+	}
 	s.closeTextBox(true)
 	s.dropLeftText()
 	for {
