@@ -78,6 +78,9 @@ type drawInput struct {
 	hoverID     string        // the drawing under the pointer, "" for none
 	hoverHandle int           // the handle of it under the pointer, -1 for its body
 	hoverHint   bool          // the pointer is on its "Add text" (drawings.Label.Hint)
+	// finger is whether the last press was a finger's, which has no hover: the selected drawing is drawn as
+	// if it were under the pointer, so that its "Add text" can be tapped.
+	finger bool
 	drag        bodyDrag
 	trans       transient // Measure's or Zoom in's box (measure.go)
 }
@@ -221,6 +224,14 @@ func (c *Chart) Pointer() (at f32.Point, ok bool) {
 	return c.hover, true
 }
 
+// setFinger notes whether the last press, or the mouse's last move, was a finger's.
+func (c *Chart) setFinger(on bool) {
+	if c.drawIn.finger != on {
+		c.drawIn.finger = on
+		c.draw.seq++
+	}
+}
+
 // noteButtons keeps buttonDown from a mouse event: the buttons it says are down, none after a Cancel. A
 // scroll says nothing of them.
 func (c *Chart) noteButtons(e pointer.Event) {
@@ -230,6 +241,9 @@ func (c *Chart) noteButtons(e pointer.Event) {
 	case pointer.Press, pointer.Release, pointer.Drag, pointer.Move, pointer.Enter, pointer.Leave:
 		if e.Source == pointer.Mouse {
 			c.buttonDown = e.Buttons != 0
+			if e.Kind == pointer.Press || e.Kind == pointer.Move {
+				c.setFinger(false)
+			}
 		}
 	}
 }

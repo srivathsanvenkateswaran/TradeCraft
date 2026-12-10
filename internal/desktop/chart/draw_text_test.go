@@ -269,3 +269,32 @@ func TestLockAllHidesTheHint(t *testing.T) {
 		}
 	}
 }
+
+// A finger has no hover: a line selected with a tap shows its "Add text" all the same, and a tap on it opens
+// the box.
+func TestAFingerReachesTheHint(t *testing.T) {
+	s := newTouchScreen()
+	c := s.c
+	c.SetDrawings([]drawings.Drawing{trend(t, "a", barTime(c, 1940), 100, barTime(c, 1980), 104, blue())}, 1)
+	s.frame()
+	f := &c.last
+	x, y := float32(f.view.X(1960)), float32(f.ps.Y(102))
+	s.down(1, x, y)
+	s.up(1, x, y)
+	c.DrawingEvents()
+	var hint *drawings.Label
+	for i, l := range c.draw.scenes[c.shownIndex("a")].Labels {
+		if l.Hint {
+			hint = &c.draw.scenes[c.shownIndex("a")].Labels[i]
+		}
+	}
+	if hint == nil {
+		t.Fatal("the line selected by a finger shows no Add text")
+	}
+	hx, hy := float32((hint.Rect[0].X+hint.Rect[2].X)/2), float32((hint.Rect[0].Y+hint.Rect[2].Y)/2)
+	s.down(1, hx, hy)
+	s.up(1, hx, hy)
+	if evs := c.DrawingEvents(); !sameActs(acts(evs), []DrawAct{DrawText}) || evs[0].ID != "a" {
+		t.Errorf("a tap on Add text: %+v", acts(evs))
+	}
+}
