@@ -1236,3 +1236,51 @@ func TestOpenDoesNotRecoverADeletedFile(t *testing.T) {
 		t.Errorf("%s", got)
 	}
 }
+
+// An element of a symbol's list that isn't an object, as a file from elsewhere may have, stays where it is:
+// the list still has its drawings, and an edit of it writes the element back and keeps no copy of the file.
+func TestAnElementThatIsNoObjectStaysInItsList(t *testing.T) {
+	delay(t, time.Hour)
+	a := `{"id":"a","type":"hline","points":[{"time":1,"price":1}]}`
+	for in, want := range map[string]string{
+		`{"drawings":{"S":[` + a + `,null]}}`:         `{"drawings":{"S":[` + a + `,null,{"id":"new","type":"hline"}]}}`,
+		`{"drawings":{"S":[7,` + a + `,"x",[1.50]]}}`: `{"drawings":{"S":[7,` + a + `,"x",[1.50],{"id":"new","type":"hline"}]}}`,
+	} {
+		dir := t.TempDir()
+		write(t, dir, in)
+		st := open(t, dir)
+		var ids []string
+		st.Update("desktop", func(s *State) {
+			list, ok := s.Drawings.Get("S")
+			if !ok {
+				t.Errorf("%s: the app has no list for S", in)
+			}
+			for _, d := range list {
+				if d.ID != nil {
+					ids = append(ids, *d.ID)
+				}
+			}
+			s.Drawings.Set("S", append(list, Drawing{ID: ptr("new"), Type: ptr("hline")}))
+		})
+		if err := st.Flush(); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(ids, []string{"a"}) {
+			t.Errorf("%s: the list's drawings are %q", in, ids)
+		}
+		is(t, st, dir, want)
+		if strings.Contains(in, "1.50") && !bytes.Contains(st.Raw(), []byte("1.50")) {
+			t.Errorf("%s: the element isn't as it was in %s", in, st.Raw())
+		}
+		if got := kept(t, dir); len(got) != 0 {
+			t.Errorf("%s: kept %q", in, got)
+		}
+		var clone *State
+		st.View(func(s *State) { clone = s.Clone() })
+		if b, err := clone.Marshal(); err != nil {
+			t.Fatal(err)
+		} else if same, _ := SameJSON([]byte(want), b); !same {
+			t.Errorf("%s: a clone is %s", in, b)
+		}
+	}
+}

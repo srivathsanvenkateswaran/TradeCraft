@@ -96,6 +96,10 @@ type Drawing struct {
 	// D68b). One that isn't a string stays in Extra.
 	Pane  *string
 	Extra map[string]json.RawMessage
+	// Odd is the whole element, as it is in the file, of one that isn't an object: null or 7 in a list from
+	// elsewhere. Such a Drawing has nothing else, is neither drawn nor edited, and is written back as Odd in
+	// its place, so that one of them doesn't hide the drawings beside it.
+	Odd json.RawMessage
 }
 
 // Point is a place on the chart: UTC seconds and a price.
@@ -142,7 +146,7 @@ func (s *State) fields() ([]field, *map[string]json.RawMessage) {
 		optional("watchlists", &s.Watchlists, orderedCodec(listCodec(stringCodec))),
 		optional("activeWatchlist", &s.ActiveWatchlist, stringCodec),
 		optional("watchlistShowAll", &s.WatchlistShowAll, boolCodec),
-		optional("drawings", &s.Drawings, orderedCodec(listCodec(recordCodec[Drawing]()))),
+		optional("drawings", &s.Drawings, orderedCodec(listCodec(drawingCodec))),
 		optional("settings", &s.Settings, recordCodec[Settings]()),
 		raw("paper", &s.Paper),
 		raw("replayPaper", &s.ReplayPaper),
@@ -214,6 +218,28 @@ func (d *Drawing) fields() ([]field, *map[string]json.RawMessage) {
 		raw("visibleOn", &d.VisibleOn),
 		optional("pane", &d.Pane, stringCodec),
 	}, &d.Extra
+}
+
+// drawingCodec is recordCodec for a Drawing, which also reads an element that isn't an object: as a Drawing
+// that is only its Odd. A list with such an element would else not be a list of drawings at all, and the
+// first edit of its symbol would replace it.
+var drawingCodec = codec[Drawing]{
+	read: func(v json.RawMessage) (Drawing, bool) {
+		ms, ok := members(v)
+		if !ok {
+			return Drawing{Odd: v}, true
+		}
+		var d Drawing
+		readMembers(&d, ms)
+		return d, true
+	},
+	write: func(w *writer, d Drawing) {
+		if d.Odd != nil {
+			w.raw(d.Odd)
+			return
+		}
+		w.record(&d)
+	},
 }
 
 func (p *Point) fields() ([]field, *map[string]json.RawMessage) {
@@ -321,7 +347,7 @@ func (s *State) parts(forget bool) (keys, drawings map[string]json.RawMessage, e
 			replaced = append(replaced, key)
 		}
 	})
-	list := listCodec(recordCodec[Drawing]())
+	list := listCodec(drawingCodec)
 	if o := s.Drawings; o != nil {
 		for _, sym := range o.keys {
 			w := &writer{}
@@ -372,7 +398,7 @@ func (s *State) Merge(patch map[string]json.RawMessage) error {
 		drawings = s.Extra["drawings"]
 		if s.Drawings != nil {
 			w := &writer{}
-			orderedCodec(listCodec(recordCodec[Drawing]())).write(w, *s.Drawings)
+			orderedCodec(listCodec(drawingCodec)).write(w, *s.Drawings)
 			if w.err != nil {
 				return fmt.Errorf("drawings: %w", w.err)
 			}
@@ -468,7 +494,7 @@ func (d Drawing) clone() Drawing {
 		Text: clonePtr(d.Text), Color: clonePtr(d.Color), RR: clonePtr(d.RR), Style: d.Style.clone(),
 		Inputs: d.Inputs.clone(), Locked: clonePtr(d.Locked), Hidden: clonePtr(d.Hidden), Target: clonePtr(d.Target),
 		Anchors: bytes.Clone(d.Anchors), VisibleOn: bytes.Clone(d.VisibleOn), Pane: clonePtr(d.Pane),
-		Extra: cloneExtra(d.Extra)}
+		Extra: cloneExtra(d.Extra), Odd: bytes.Clone(d.Odd)}
 }
 
 func (s *Style) clone() *Style {

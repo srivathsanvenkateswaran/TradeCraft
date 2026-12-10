@@ -476,3 +476,24 @@ func TestADragOfARemovedDrawingLeavesNothing(t *testing.T) {
 		}
 	}
 }
+
+// A list with elements that aren't objects still shows its drawings, and an edit writes the elements back
+// where they were.
+func TestAListWithElementsThatAreNoObjectsIsDrawnAndKept(t *testing.T) {
+	ts, _ := drawShell(t, "null", "7")
+	for _, id := range []string{"A", "B"} {
+		if _, ok := ts.chart.DrawingBox(id); !ok {
+			t.Fatalf("%s isn't drawn", id)
+		}
+	}
+	ts.place()
+	got := ts.savedJSON("BINANCE:BTCUSDT")
+	ds := ts.savedDrawings("BINANCE:BTCUSDT")
+	if len(ds) != 5 || !strings.Contains(got, `},null,7,{"id":"`+*ds[4].ID+`"`) {
+		t.Errorf("after a placement the list is %s", got)
+	}
+	ts.undoKey()
+	if got := ts.savedJSON("BINANCE:BTCUSDT"); !strings.HasSuffix(got, `},null,7]`) {
+		t.Errorf("after ⌘Z the list is %s", got)
+	}
+}
