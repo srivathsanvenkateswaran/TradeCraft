@@ -225,9 +225,14 @@ func (m *Menu) open(h *Host) {
 	if m.Flyout || m.Beside {
 		m.popup.Place, m.popup.Lift = RightOf, menuInset
 	}
+	if m.Context && m.popup.From == nil {
+		// A right-click menu: its corner at the pointer, and up or left to end on the window's edge when it
+		// doesn't fit (30.12).
+		m.popup.Place, m.popup.Gap, m.popup.Flush = AtPoint, 0, true
+	}
 	if m.parent != nil {
-		// Its left edge on the menu's right edge, its top level with the row when it fits, and as high as the
-		// window when it is longer (30.9; the top is P).
+		// Its left edge on its row's right edge, 6 dp inside the menu's (30.12), its top level with the row when it
+		// fits, and as high as the window when it is longer (30.9; the top is P).
 		m.popup.Place, m.popup.Gap, m.popup.Lift, m.popup.Flush = RightOf, 0, 0, true
 	}
 	if m.host != h || !h.IsOpen(&m.popup) {

@@ -41,3 +41,24 @@ func TestContextMenuRows(t *testing.T) {
 		}
 	}
 }
+
+// A right-click menu opens with its top left corner at the pointer, and one that would run past the window's
+// bottom or right edge moves up or left to end on it (30.12).
+func TestAContextMenuOpensAtThePointer(t *testing.T) {
+	m := contextMenu()
+	w := newMenuWindow(t, 1, m)
+	at := func(x, y int) image.Rectangle {
+		m.OpenAt(w.h, image.Rectangle{Min: image.Pt(x, y), Max: image.Pt(x, y)})
+		w.Frame()
+		return m.Rect()
+	}
+	if r := at(300, 100); r.Min != image.Pt(300, 100) {
+		t.Errorf("opened at 300, 100 it is at %v", r)
+	}
+	if r := at(300, 390); r.Max.Y != 400 || r.Min.X != 300 {
+		t.Errorf("opened at 300, 390 in a window 400 high it is at %v", r)
+	}
+	if r := at(590, 100); r.Max.X != 600 || r.Min.Y != 100 {
+		t.Errorf("opened at 590, 100 in a window 600 wide it is at %v", r)
+	}
+}
