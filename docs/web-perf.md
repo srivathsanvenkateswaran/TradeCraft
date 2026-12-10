@@ -53,7 +53,7 @@ the drawing leaves in memory decides where the first collection falls. The same 
 
 ## Firefox and WebKit on the Mac
 
-2026-12-10, commit 78346d8, on the reference Mac (Apple M4, 10 cores, 16 GB) with the load average at about 2 the whole
+2026-12-10, commit 78346d8, on the bars recorded from Binance (before the generated fixture below), on the reference Mac (Apple M4, 10 cores, 16 GB) with the load average at about 2 the whole
 time: another agent was running Go tests, so every number here is noisy, and nothing in this section changes a limit.
 The page was 1280 × 800 at 2× in each run (the result's `window` says `1280x800@2`), served by `go run ./build/webbench`
 (`-fresh` for the first visits), headless, and every number is the median of five runs. The program is 5,943,850 bytes
