@@ -116,10 +116,15 @@ func (s *Shell) editDrawings(label string, fn func(list []state.Drawing) []state
 // before it, so an edit made elsewhere a moment before is kept. Steps that change nothing write nothing: the
 // store neither writes nor tells for an update that leaves the state as it was. It returns every change.
 func (s *Shell) editSteps(steps ...step) []drawings.Change {
-	sym := s.shown.Symbol
+	return s.editStepsOn(s.shown.Symbol, s.update, steps...)
+}
+
+// editStepsOn is editSteps on the drawings of sym, written with write: Shell.update, or the state's own
+// Update where the window mustn't sync (endTextForView).
+func (s *Shell) editStepsOn(sym string, write func(fn func(st *state.State)), steps ...step) []drawings.Change {
 	var all []drawings.Change
 	var entries []undoEntry
-	s.update(func(st *state.State) {
+	write(func(st *state.State) {
 		list, _ := drawingsOf(st, sym)
 		changed := false
 		for _, sp := range steps {
@@ -167,6 +172,9 @@ func (s *Shell) drawEvents(gtx layout.Context) {
 				return append(list, e.Drawing)
 			})
 		case chart.DrawChanged:
+			if s.moveLeftText(e) {
+				break
+			}
 			gone := false
 			// The labels of TradingView's stack (measurements 30.6): a body drag is "move drawing(s)", a
 			// handle's drag "change point".
@@ -187,6 +195,10 @@ func (s *Shell) drawEvents(gtx layout.Context) {
 			}
 		case chart.DrawErased:
 			s.removeDrawing(e.ID)
+		case chart.DrawSelected:
+			s.textSelected(e.ID)
+		case chart.DrawText:
+			s.openTextBox(e)
 		case chart.DrawZoomed:
 			s.zoomed(e)
 		}

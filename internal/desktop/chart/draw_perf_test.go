@@ -14,7 +14,7 @@ import (
 var drawingsBudget = map[string]time.Duration{"mac": 1000 * time.Microsecond, "ci": 2000 * time.Microsecond}
 
 // TestDrawingsOpBuildBudget times the layer's build with 200 drawings in view, 20 Fib retracements and the
-// line tools, the box tools and the Parallel channel in turn (budgetMix), while the chart pans as newPanner
+// line tools, the box tools, the Parallel channel and the positions in turn (budgetMix), while the chart pans as newPanner
 // pans it: each frame builds the layer again, and that build, in the frame's Layout,
 // is timed. How long that takes depends on the machine, so it only runs when TRADECRAFT_PERF_BUDGET says
 // which one it is.

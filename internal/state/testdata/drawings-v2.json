@@ -88,6 +88,14 @@
         "color": "#808080"
       },
       {
+        "id": "v2lng0000",
+        "type": "long",
+        "points": [{ "time": 1717977600, "price": 64000 }, { "time": 1718582400, "price": 63000 }],
+        "color": "#808080",
+        "rr": 1,
+        "target": 65000
+      },
+      {
         "id": "v2lng0001",
         "type": "long",
         "points": [{ "time": 1717977600, "price": 64000 }, { "time": 1718582400, "price": 62500 }],

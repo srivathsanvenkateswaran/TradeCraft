@@ -354,6 +354,7 @@ func TestTheNewDrawingShowsBeforeTheStateHasIt(t *testing.T) {
 func TestArmAnUnbuiltTool(t *testing.T) {
 	m := drawMouse(t)
 	c := m.c
+	t.Cleanup(drawings.Unbuild("note")) // listed, and not built for this test
 	if c.ArmTool("pitchfork") || c.ArmTool("note") || c.Tool() != "" {
 		t.Errorf("an unbuilt tool armed: %q", c.Tool())
 	}

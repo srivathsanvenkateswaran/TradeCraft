@@ -177,6 +177,8 @@ func buildRect(d *Drawing, sp Space, look Look, out *Scene) {
 		out.Lines = append(out.Lines, Line{A: p, B: q, Color: st.Line, Width: st.Width, Dash: st.Dash, Phase: along, Body: true, Joined: true})
 		along += math.Hypot(q.X-p.X, q.Y-p.Y)
 	}
+	// Its text, or its hint, in the box's middle (25.4: "Inside" and "Center").
+	placedText(d, Pt{(b.C[0].X + b.C[2].X) / 2, (b.C[0].Y + b.C[2].Y) / 2}, 0, AlignMiddle, AlignMiddle, 0, st, look, true, out)
 	// The marks are #2962ff whatever the line's colour: TradingView's purple Rectangle has blue ones (the
 	// comparison of PR 6, item 3), against the rule PR 4 set for the lines (P: a coloured range not tried).
 	boxMarks(d.Points[0], d.Points[1], browserBlue, out)
@@ -304,6 +306,12 @@ func rangeBehaviour(price, time, edges bool) Behaviour {
 				lk.LabelFill, lk.LabelText = rangeLabelDark, rangeLabelLight
 			}
 			rangeScene(d.Points[0], d.Points[1], sp, lk, out)
+			// Its text in the middle of the box, centred, 12 sp, selected or not (measurements 30.5); no hint.
+			b := boxOf(d, sp)
+			placedText(d, Pt{(b.C[0].X + b.C[2].X) / 2, (b.C[0].Y + b.C[2].Y) / 2}, 0, AlignMiddle, AlignMiddle, 0, st, look, false, out)
+			if n := len(out.Labels); n > 0 && out.Labels[n-1].Editable {
+				out.Labels[n-1].Body = false // a range's inside is never a hit (PR 6), its text with it
+			}
 		},
 		Handles: func(d *Drawing, sp Space, dst []Handle) []Handle {
 			return boxHandles(boxOf(d, sp), false, false, dst)

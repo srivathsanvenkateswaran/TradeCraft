@@ -348,6 +348,7 @@ func TestUseToolArmsOrActs(t *testing.T) {
 	ts.chart.ArmTool("")
 	used, shown := 0, false
 	t.Cleanup(drawings.Override("tool:zoomout", drawings.Behaviour{}))
+	t.Cleanup(drawings.Unbuild("note")) // listed, and not built for this test
 	ts.draw.toolActs = map[string]toolAction{"tool:zoomout": {Shown: func() bool { return shown }, Use: func() { used++ }}}
 	ts.useTool("tool:zoomout")
 	if used != 1 || ts.chart.Tool() != "" {

@@ -87,3 +87,18 @@ func TestOverrideRestores(t *testing.T) {
 		t.Error("restore didn't take away a behaviour it hadn't")
 	}
 }
+
+// Unbuild takes a listed tool's behaviour away and puts it back.
+func TestUnbuild(t *testing.T) {
+	restore := Unbuild("note")
+	if Built("note") {
+		t.Error("Note is built after Unbuild")
+	}
+	restore()
+	if !Built("note") {
+		t.Error("Note isn't built after the restore")
+	}
+	if !panics(func() { Unbuild("pitchfork") }) {
+		t.Error("Unbuild of a tool the catalogue hasn't didn't panic")
+	}
+}
