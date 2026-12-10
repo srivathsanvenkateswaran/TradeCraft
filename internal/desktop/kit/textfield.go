@@ -99,6 +99,10 @@ type TextField struct {
 	dragging  bool // from the press until its release
 	dragFrom  int  // the end of the selection that stays
 
+	linesMin int             // a field of Lines: its editor's least width, its text's and half a caret, as of the last edit
+	regions  []widget.Region // and the regions its width is found from
+	layouts  int             // how often its editor was laid out, for tests
+
 	hovered bool        // the pointer is on the field
 	pointer image.Point // where, in the field
 	steps   int         // asked for and not yet returned by Stepped: up less down
@@ -1081,7 +1085,8 @@ func (f *TextField) layoutLines(gtx layout.Context, th *Theme, fs *FocusSet) lay
 	// A caret 2 dp wide (measurements 25.4): Gio's editor draws one of 1 dp, half on each side of its place.
 	// The half left of the first letter is cut off by the editor itself; there the caret is drawn twice as
 	// wide again. The editor is half a caret wider than its text, so that the caret after the last letter
-	// is whole.
+	// is whole. It is laid out once in a frame, at the width of the last: a change of its least width makes
+	// Gio shape the text again, which it does only after an edit that changes the text's width.
 	half := gtx.Dp(1)
 	maxW := max(0, gtx.Constraints.Max.X)
 	lay := func(scale float32, minW int) (op.CallOp, layout.Dimensions) {
@@ -1090,14 +1095,18 @@ func (f *TextField) layoutLines(gtx layout.Context, th *Theme, fs *FocusSet) lay
 		egtx.Constraints = layout.Constraints{Min: image.Pt(min(minW, maxW), 0), Max: image.Pt(maxW, max(gtx.Constraints.Max.Y, 1<<20))}
 		m := op.Record(gtx.Ops)
 		d := f.editor.Layout(egtx, th.Shaper, face, size, ink, marked)
+		f.layouts++
 		return m.Stop(), d
 	}
-	_, d := lay(2, 0)
 	scale := float32(2)
 	if f.Focused(gtx) && f.editor.CaretCoords().X < 1 {
 		scale = 4
 	}
-	drawn, d := lay(scale, d.Size.X+half)
+	drawn, d := lay(scale, f.linesMin)
+	if w := f.textWidth() + half; w != f.linesMin {
+		f.linesMin = w
+		drawn, d = lay(scale, w)
+	}
 	w, h := d.Size.X, d.Size.Y
 	var hint op.CallOp
 	if f.text == "" && f.Placeholder != "" {
@@ -1126,6 +1135,16 @@ func (f *TextField) layoutLines(gtx layout.Context, th *Theme, fs *FocusSet) lay
 	tellSelection(gtx, &f.editor, f.grabbed, ascent, descent)
 	f.grabbed = false
 	return layout.Dimensions{Size: size2}
+}
+
+// textWidth is how wide the editor's text is, in device pixels, as last laid out.
+func (f *TextField) textWidth() int {
+	f.regions = f.editor.Regions(0, f.editor.Len(), f.regions[:0])
+	w := 0
+	for _, r := range f.regions {
+		w = max(w, r.Bounds.Max.X)
+	}
+	return w
 }
 
 // layoutSteps draws the two step buttons of a field of size. They are the field's own: it reads their

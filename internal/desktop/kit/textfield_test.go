@@ -1921,3 +1921,26 @@ func TestFieldColourAndSize(t *testing.T) {
 		t.Errorf("an empty field is as wide as its placeholder: %v", empty.size)
 	}
 }
+
+// A field of Lines lays its editor out once in a frame where nothing changed: shaping a long text twice in
+// every frame the box is open was the cost of the box.
+func TestALinesFieldLaysItsEditorOutOnce(t *testing.T) {
+	f := TextField{Lines: true}
+	f.SetText(strings.Repeat("a long line of text\n", 200))
+	w := newForm(t, 1, &f)
+	w.do(f.Focus)
+	w.Type("x")
+	w.Frame()
+	before := f.layouts
+	w.Frame()
+	if n := f.layouts - before; n != 1 {
+		t.Errorf("%d layouts of the editor in a frame", n)
+	}
+	// After an edit that widens the text, the editor is half a caret wider than it.
+	w.Press(key.NameEnd, 0)
+	w.Type(strings.Repeat("w", 30))
+	w.Frame()
+	if widest := f.textWidth(); f.size.X != widest+1 {
+		t.Errorf("the field is %d wide, its text %d", f.size.X, widest)
+	}
+}
