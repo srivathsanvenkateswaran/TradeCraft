@@ -588,7 +588,7 @@ func TestTagsMoveApart(t *testing.T) {
 		for i, y := range tc.at {
 			tags[i] = axisTag{y: y, at: y}
 		}
-		spreadTags(tags, nil, tc.keepAt, tc.keep, tc.below, 200)
+		spreadTags(tags, nil, tc.keepAt, tc.keep, tc.below, 200, tagHeight)
 		for i, want := range tc.want {
 			if math.Abs(tags[i].y-want) > 1e-9 {
 				t.Errorf("%s: tag %d is at %v, want %v", tc.name, i, tags[i].y, want)

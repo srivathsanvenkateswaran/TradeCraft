@@ -441,7 +441,7 @@ func (c *Chart) studyTags(f *frame, pane int, h float64, ps *scale.PriceScale, p
 // row, which isn't one of tags: the last price, which was at keepAt before it was moved into the pane.
 // With keep NaN it is the tag nearest above the middle of the pane, which is h dp high, or the highest
 // tag when all are below the middle.
-func spreadTags(tags []axisTag, order []int, keepAt, keep, below, h float64) []int {
+func spreadTags(tags []axisTag, order []int, keepAt, keep, below, h, gap float64) []int {
 	order = order[:0]
 	for i := range tags {
 		order = append(order, i)
@@ -475,12 +475,12 @@ func spreadTags(tags []axisTag, order []int, keepAt, keep, below, h float64) []i
 	}
 	for i := up; i >= 0; i-- {
 		t := &tags[order[i]]
-		t.y = min(t.y, lo-tagHeight)
+		t.y = min(t.y, lo-gap)
 		lo = t.y
 	}
 	for i := down; i < len(order); i++ {
 		t := &tags[order[i]]
-		t.y = max(t.y, hi+tagHeight)
+		t.y = max(t.y, hi+gap)
 		hi = t.y
 	}
 	return order

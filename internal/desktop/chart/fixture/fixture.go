@@ -1,5 +1,6 @@
-// Package fixture holds the 50,000-bar 1h BTCUSDT series that the chart engine's tests,
-// golden images and benchmarks share. It imports nothing from gioui.org.
+// Package fixture holds the 50,000-bar 1h series that the chart engine's tests,
+// golden images and benchmarks share. The bars are generated (see Synth), not recorded.
+// It imports nothing from gioui.org.
 package fixture
 
 import (
@@ -17,12 +18,16 @@ import (
 )
 
 const (
-	Symbol   = "BINANCE:BTCUSDT"
+	Symbol   = "DEMO" // what the window shows for the fixture's bars
 	Tf       = "1h"
-	Provider = "Binance"
+	Provider = "Generated"
 )
 
-// FileName is the fixture file, stored next to fixture.go.
+// DailyFile is the generated daily series, relative to the repository root.
+const DailyFile = "quant-terminal/test/fixtures/btc-1d.json"
+
+// FileName is the fixture file, stored next to fixture.go. The name is older than its
+// contents: the bars are generated.
 const FileName = "btcusdt-1h-50k.csv.gz"
 
 var header = []string{"time", "open", "high", "low", "close", "volume"}

@@ -33,7 +33,7 @@ func (c *Chart) drawPanes(gtx layout.Context, f *frame) {
 		c.axisTicks(gtx, &g)
 		b := &c.batch
 		b.tags = c.paneTags(f, k, b.tags)
-		b.order = spreadTags(b.tags, b.order, nan, nan, 0, p.h)
+		b.order = spreadTags(b.tags, b.order, nan, nan, 0, p.h, g.tagGap())
 		for _, t := range b.tags {
 			c.priceTag(gtx, &g, t.y, 0, t.label, "", c.Theme.onBg(t.col))
 		}

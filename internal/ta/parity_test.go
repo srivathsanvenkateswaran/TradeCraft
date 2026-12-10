@@ -18,7 +18,7 @@ import (
 // TestParityWithJS runs the JS engine (quant-terminal/public/lib/indicators.js) under node and the Go one
 // on the same bars and params, and compares every key of every result: series to 1e-9 relative, and
 // markers, colours, bar colours, breaks and profile settings exactly. It covers every built-in on six
-// bar sets (real daily BTC, 15-minute, hourly, weekly, flat bars with zero volume, the trial bars) with
+// bar sets (the generated daily bars, 15-minute, hourly, weekly, flat bars with zero volume, the trial bars) with
 // defaults, then sweeps each input on three of them. It also checks the metadata (inputs, outputs,
 // levels and flags) of every built-in, and the GET /api/indicators bytes. Skipped when node isn't installed.
 func TestParityWithJS(t *testing.T) {

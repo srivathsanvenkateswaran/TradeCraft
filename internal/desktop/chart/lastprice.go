@@ -14,9 +14,14 @@ import (
 	"tradecraft/internal/desktop/theme"
 )
 
-// tagHeight is the height that the labels of the price axis are kept apart by, in dp. What is drawn
-// is a little more, in whole device pixels (see tagRows).
+// tagHeight is the height of a label of the price axis in dp before it is rounded to whole device
+// pixels (see tagRows). Labels are kept apart by what is drawn (tagGap).
 const tagHeight = fontSize + 2*tagPadY
+
+// tagGap is how far apart, in dp, the middles of two labels of the price axis are kept: what a label
+// draws, in whole device pixels (tagRows), so that two of them touch and never overlap at any ratio.
+// Moved by that much from a label, the next one's top is a whole number of device pixels from it.
+func (f *frame) tagGap() float64 { return float64(f.tagRows(0)) / f.ratio }
 
 // SetClock sets the clock that the countdown to the last bar's close goes by. It is time.Now unless
 // set.
@@ -49,7 +54,7 @@ func (c *Chart) lastPrice(gtx layout.Context, f *frame) {
 		b.tags = append(b.tags, axisTag{y: f.intoPlot(volume, 0), col: volCol, at: volume})
 	}
 	keep := f.intoPlot(price, below)
-	b.order = spreadTags(b.tags, b.order, price, keep, below, f.plotH)
+	b.order = spreadTags(b.tags, b.order, price, keep, below, f.plotH, f.tagGap())
 	for _, t := range b.tags[:studies] {
 		c.priceTag(gtx, f, t.y, 0, t.label, "", c.Theme.onBg(t.col))
 	}
@@ -122,7 +127,7 @@ func (f *frame) placeLabels(price, volume, below float64) (p, v float64) {
 	}
 	tag := [1]axisTag{{y: v, at: volume}}
 	var order [1]int
-	spreadTags(tag[:], order[:0], price, p, below, f.plotH)
+	spreadTags(tag[:], order[:0], price, p, below, f.plotH, f.tagGap())
 	return p, tag[0].y
 }
 

@@ -125,7 +125,7 @@ var goldenPoses = map[string]goldenScene{
 	// Its data source says so too, which the dot at the header's right end shows.
 	"failed": {data: func(f *fakeData) {
 		f.sources = map[string]Source{fixture.Provider: {Error: "no such host"}}
-		f.err = errors.New("Binance didn't answer: Get \"https://api.binance.com/api/v3/klines\": dial tcp: lookup api.binance.com: no such host")
+		f.err = errors.New("The data source didn't answer: Get \"https://data.example/klines\": dial tcp: lookup data.example: no such host")
 	}},
 	// A click hides the button's tooltip until the pointer has left it, so the pointer comes back.
 	"side-closed": {pose: func(t *testing.T, ts *testShell, s float32) {
@@ -290,6 +290,11 @@ var goldenPoses = map[string]goldenScene{
 	}},
 }
 
+// goldenSymbol is the symbol of the images' chart. The fixture's bars are generated and the window on them shows
+// fixture.Symbol, DEMO, but the images keep a symbol that is in the watchlists and has a base asset, so that the
+// selected row's outline and the legend's volume row are as before.
+const goldenSymbol = "BINANCE:BTCUSDT"
+
 // renderShell draws a case: the window on the fixture's bars as BINANCE:BTCUSDT on 1h, 20 minutes into the
 // last bar as the chart's golden images are, in UTC, so that the axis says the same everywhere. The
 // shell's clock is in a zone of its own, five and a half hours ahead, which only the clock's menu shows.
@@ -308,7 +313,7 @@ func renderShell(t *testing.T, gc goldenCase) *image.RGBA {
 		size = scene.size
 	}
 	js := fmt.Sprintf(`{"panes":[{"symbol":%q,"tf":%q%s}],"settings":{"theme":%q,"utc":true}%s}`,
-		fixture.Symbol, fixture.Tf, scene.pane, gc.Tokens.Name, scene.state)
+		goldenSymbol, fixture.Tf, scene.pane, gc.Tokens.Name, scene.state)
 	now := time.Unix(bars[len(bars)-1].Time, 0).Add(20 * time.Minute).In(time.FixedZone("", 5*3600+1800))
 	ts := openTestShellWith(t, js, &memPrefs{}, size.Mul(gc.Scale), float32(gc.Scale), func(f *fakeData, cfg *Config) {
 		f.bars, f.provider = bars, fixture.Provider
