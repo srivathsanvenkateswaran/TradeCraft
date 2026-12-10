@@ -70,7 +70,8 @@ func isJSON(t *testing.T, got any, js string) bool {
 func TestViewDefaults(t *testing.T) {
 	v := viewOf(parse(t, "{}"))
 	want := view{Symbol: "BINANCE:BTCUSDT", TF: "1D", Type: chart.Candles, Theme: "dark", Volume: true, Bars: 3000, ActiveList: "Main",
-		VertGrid: true, HorzGrid: true, MarginTop: 10, MarginBottom: 8} // TradingView's margins
+		VertGrid: true, HorzGrid: true, MarginTop: 10, MarginBottom: 8, // TradingView's margins
+		UTC: true} // and its default zone (30.12)
 	got := v
 	got.Lists = nil // and no indicators: the volume alone, as on tradingview.com
 	// The default list is shown while the state has none.

@@ -99,6 +99,7 @@ func viewOf(s *state.State) view {
 		Symbol: defaultSymbol, TF: defaultTf, Type: chart.Candles,
 		Theme: defaultTheme, Volume: true, Bars: defaultBars,
 		VertGrid: true, HorzGrid: true,
+		UTC: true, // TradingView's default zone (30.12); settings.utc false is the local time
 		MarginTop:    int(math.Round(chart.DefaultMargins.Top * 100)),
 		MarginBottom: int(math.Round(chart.DefaultMargins.Bottom * 100)),
 	}
@@ -134,7 +135,9 @@ func viewOf(s *state.State) view {
 		if st.Bars != nil {
 			v.Bars = min(max(*st.Bars, minBars), series.MaxBars)
 		}
-		v.UTC = st.UTC != nil && *st.UTC
+		if st.UTC != nil {
+			v.UTC = *st.UTC
+		}
 		v.Keep = st.StayInDrawMode != nil && *st.StayInDrawMode
 		if look := st.Look; look != nil {
 			if look.Grid != nil {

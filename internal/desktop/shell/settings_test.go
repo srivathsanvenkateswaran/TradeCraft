@@ -172,11 +172,11 @@ func TestSettingsShowsTheState(t *testing.T) {
 			ts.chart.Margins, ts.chart.NoVertGrid, ts.chart.NoHorzGrid, ts.chart.ShowVolume)
 	}
 
-	// A state without settings shows the defaults: local time, 3000 bars, both kinds of line, and
-	// TradingView's margins of 10% and 8%.
+	// A state without settings shows the defaults: UTC, as TradingView (30.12), 3000 bars, both kinds of line,
+	// and TradingView's margins of 10% and 8%.
 	ts = settingsShell(t, "")
 	d = &ts.chartSettings
-	if d.zone.Value != zoneLocal || d.bars.Text() != "3000" || !d.vert.Value || !d.horz.Value || d.top.Text() != "10" || d.bottom.Text() != "8" {
+	if d.zone.Value != zoneUTC || d.bars.Text() != "3000" || !d.vert.Value || !d.horz.Value || d.top.Text() != "10" || d.bottom.Text() != "8" {
 		t.Errorf("the defaults are zone %d, %q bars, lines %v and %v, margins %q and %q",
 			d.zone.Value, d.bars.Text(), d.vert.Value, d.horz.Value, d.top.Text(), d.bottom.Text())
 	}
@@ -331,7 +331,7 @@ func TestSettingsPreview(t *testing.T) {
 	if ts.chart.Margins.Top != 0.5 || d.top.Text() != "50" || d.top.Invalid {
 		t.Errorf("with 70 entered the top margin is %v and the field says %q", ts.chart.Margins.Top, d.top.Text())
 	}
-	if writes != 0 || ts.stateUTC() != "" {
+	if writes != 0 || ts.stateUTC() != "false" {
 		t.Errorf("the state was written %d times before Ok", writes)
 	}
 
@@ -551,7 +551,7 @@ func TestApplyDefaults(t *testing.T) {
 	if !d.dialog.IsOpen(&ts.host) {
 		t.Fatal("Apply defaults closed the dialog")
 	}
-	if d.zone.Value != zoneLocal || d.bars.Text() != "3000" || !d.vert.Value || !d.horz.Value || d.top.Text() != "10" || d.bottom.Text() != "8" {
+	if d.zone.Value != zoneUTC || d.bars.Text() != "3000" || !d.vert.Value || !d.horz.Value || d.top.Text() != "10" || d.bottom.Text() != "8" {
 		t.Errorf("after Apply defaults: zone %d, %q bars, lines %v and %v, margins %q and %q",
 			d.zone.Value, d.bars.Text(), d.vert.Value, d.horz.Value, d.top.Text(), d.bottom.Text())
 	}
@@ -563,7 +563,7 @@ func TestApplyDefaults(t *testing.T) {
 	}
 	press(t, ts.w, "Ok")
 	got := ts.settingsJSON(t)
-	if string(got["bars"]) != "3000" || string(got["utc"]) != "false" || string(got["volume"]) != "false" {
+	if string(got["bars"]) != "3000" || string(got["utc"]) != "true" || string(got["volume"]) != "false" {
 		t.Errorf("the settings are %s", got)
 	}
 	if same, _ := state.SameJSON(got["look"], []byte(`{"up":"#00ff00","grid":"both","marginTop":10,"marginBottom":8}`)); !same {

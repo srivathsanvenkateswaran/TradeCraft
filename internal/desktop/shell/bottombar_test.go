@@ -20,7 +20,7 @@ import (
 )
 
 // hourly is a state whose chart is on 1h, the interval of openBars and closedBars.
-const hourly = `{"panes":[{"tf":"1h"}]}`
+const hourly = `{"panes":[{"tf":"1h"}],"settings":{"utc":false}}` // the local time, not the default UTC
 
 // clockShell is a shell whose clock is the window's, in zone, so that Advance moves it; its data answers
 // with bars.
@@ -579,7 +579,7 @@ func TestTheIndicatorsFollowTheZone(t *testing.T) {
 	zone := time.FixedZone("", -5*3600)
 	ts := openTestShellWith(t, `{"panes":[{"symbol":"A:ONE","tf":"1h","indicators":[`+
 		`{"uid":"e1","id":"ema","params":{"length":21}},{"uid":"f1","id":"fractals","params":{}},`+
-		`{"uid":"v1","id":"svp","params":{}}]}],"settings":{"volume":false}}`,
+		`{"uid":"v1","id":"svp","params":{}}]}],"settings":{"volume":false,"utc":false}}`,
 		&memPrefs{}, image.Pt(1280, 800), 1, func(f *fakeData, cfg *Config) {
 			cfg.Now = func() time.Time { return testStart.In(zone) }
 		})

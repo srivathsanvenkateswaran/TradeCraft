@@ -17,11 +17,12 @@ func (ts *testShell) rightClickTimeAxis() image.Point {
 	return at
 }
 
-// zoneShell is a 1h chart of BTCUSDT with Trendlines A and B, whose clock is in IST.
+// zoneShell is a 1h chart of BTCUSDT with Trendlines A and B, whose clock is in IST, on the local time.
 func zoneShell(t *testing.T) *testShell {
 	t.Helper()
 	ist := time.FixedZone("IST", 5*3600+1800)
-	ts := clockShell(t, drawingsState(), ist, openBars, image.Pt(1280, 800), 1)
+	local := strings.Replace(drawingsState(), `"active":0,`, `"active":0,"settings":{"utc":false},`, 1)
+	ts := clockShell(t, local, ist, openBars, image.Pt(1280, 800), 1)
 	ts.w.Frame()
 	return ts
 }
@@ -127,5 +128,23 @@ func TestAZoneChangeMovesNoDrawing(t *testing.T) {
 	}
 	if got := ts.savedJSON(btc); got != before {
 		t.Errorf("the drawings changed: %s", got)
+	}
+}
+
+// A chart with no zone saved shows UTC, as TradingView's does (30.12); a zone picked stays, in the window and in a
+// new one.
+func TestTheDefaultZoneIsUTC(t *testing.T) {
+	ist := time.FixedZone("IST", 5*3600+1800)
+	ts := clockShell(t, drawingsState(), ist, openBars, image.Pt(1280, 800), 1)
+	ts.w.Frame()
+	if !ts.shown.UTC || strings.Contains(ts.clockText(t), "+5:30") || ts.chart.Data().Shift != 0 {
+		t.Fatalf("with no zone saved: UTC %v, the clock %q, the bars' shift %d", ts.shown.UTC, ts.clockText(t), ts.chart.Data().Shift)
+	}
+	ts.rightClickTimeAxis()
+	ts.hoverButton(t, "Time zone")
+	ts.clickButton(t, "(UTC+5:30) "+localZoneName)
+	ts.w.Frame()
+	if ts.stateUTC() != "false" || !strings.Contains(ts.clockText(t), "+5:30") {
+		t.Errorf("after the local time: the state's utc %q, the clock %q", ts.stateUTC(), ts.clockText(t))
 	}
 }
