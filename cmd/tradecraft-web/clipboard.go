@@ -2,7 +2,14 @@
 
 package main
 
-import "syscall/js"
+import (
+	"sync/atomic"
+	"syscall/js"
+)
+
+// copying is whether copyText is running its copy command: the copy event that fires is the app's own, not
+// a text field's, and watchClipboard leaves it alone.
+var copying atomic.Bool
 
 // clipboardUser is what the clipboard's events work on: the shell's text field with the keyboard.
 type clipboardUser interface {
@@ -21,15 +28,22 @@ func copyText(text string) bool {
 	doc := js.Global().Get("document")
 	field := doc.Call("createElement", "textarea")
 	field.Set("value", text)
-	field.Get("style").Set("position", "fixed")
-	field.Get("style").Set("opacity", "0")
+	// Read-only and out of the window, so that a tablet at a LAN address raises no keyboard and zooms nothing.
+	field.Set("readOnly", true)
+	field.Call("setAttribute", "readonly", "")
+	for k, v := range map[string]string{"position": "fixed", "top": "-1000px", "left": "-1000px", "opacity": "0", "fontSize": "16px"} {
+		field.Get("style").Set(k, v)
+	}
 	doc.Get("body").Call("appendChild", field)
 	// Gio's text area may have the focus and keeps it for its own: the field takes it for the copy and gives
 	// it back.
 	active := doc.Get("activeElement")
 	field.Call("focus")
 	field.Call("select")
+	field.Call("setSelectionRange", 0, len(text))
+	copying.Store(true)
 	ok := doc.Call("execCommand", "copy").Truthy()
+	copying.Store(false)
 	doc.Get("body").Call("removeChild", field)
 	if active.Truthy() {
 		active.Call("focus")
@@ -50,7 +64,7 @@ func copyText(text string) bool {
 func watchClipboard(target js.Value, sh clipboardUser) {
 	write := func(e js.Value) bool {
 		data, text := e.Get("clipboardData"), sh.Selected()
-		if text == "" || !data.Truthy() {
+		if copying.Load() || text == "" || !data.Truthy() {
 			return false // nothing selected: the clipboard keeps what it has
 		}
 		data.Call("setData", "text/plain", text)

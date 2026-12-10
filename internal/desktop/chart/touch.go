@@ -123,6 +123,18 @@ func (c *Chart) touch(e pointer.Event, r float64) {
 	}
 }
 
+// otherFingerDown is a finger's press that lands where touch doesn't hear it, on an axis: a first finger
+// that is still setting a point or holding a drawing makes a pinch of the two, as a second finger on the plot
+// does, so its pending tap sets nothing.
+func (c *Chart) otherFingerDown(e pointer.Event) {
+	if e.Source != pointer.Touch || len(c.fingers) != 1 || !c.fingers[0].draws {
+		return
+	}
+	if c.dropFingerPress() {
+		c.fingers[0].draws = false
+	}
+}
+
 // grip is the middle of the first two fingers and how far apart they are, in dp.
 func (c *Chart) grip(r float64) (x, spread float64) {
 	a, b := c.fingers[0].pos, c.fingers[1].pos

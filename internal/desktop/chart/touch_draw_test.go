@@ -141,6 +141,24 @@ func TestTwoFingersNeverPlaceAPoint(t *testing.T) {
 	}
 }
 
+// A second finger that lands on an axis is a second finger too: the first one's tap sets no point.
+func TestAFingerOnAnAxisCancelsTheTap(t *testing.T) {
+	s := drawScreen(t)
+	c := s.c
+	c.ArmTool("trend")
+	axisX := float32(c.last.plot.Max.X)/2 + 20 // a little right of the plot, in dp
+	s.down(1, 300, 200)
+	s.down(2, axisX, 200)
+	s.up(2, axisX, 200)
+	s.up(1, 300, 200)
+	if c.drawIn.placing != nil && c.drawIn.placing.Set() != 0 || len(c.DrawingEvents()) != 0 {
+		t.Error("a finger on the price axis let the first finger's tap set a point")
+	}
+	if c.Tool() != "trend" {
+		t.Errorf("the tool is %q", c.Tool())
+	}
+}
+
 // horizontalLine is a drawing a whose line runs across at price 100.
 func horizontalScreen(t *testing.T) (*touchScreen, float32, float32) {
 	t.Helper()
