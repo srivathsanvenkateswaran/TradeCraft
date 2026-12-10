@@ -86,6 +86,7 @@ func (s *Shell) layoutRegions(gtx layout.Context) {
 	s.legendTooltip(gtx, r.chart.Min)
 	s.scaleTooltip(gtx, r.chart.Min)
 	s.pressOnChart(gtx, r.chart)
+	s.layoutTextBox(gtx) // over the chart, and its handler for presses
 	s.layoutMessage(gtx)
 	s.layoutSide(gtx)
 	left, right := roundedCorners(r.chart, gtx.Constraints.Max.X)

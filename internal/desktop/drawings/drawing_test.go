@@ -268,8 +268,9 @@ func TestALevelWithoutAColour(t *testing.T) {
 			{"value": 1, "color": "nope"}
 		]}}]`)
 	d, _ := Decode(ds[0])
-	// The default level's colour for its value, else the line's; a level without a value is left out.
-	want := []Level{{0.618, teal, false}, {1, color.NRGBA{255, 0, 0, 255}, true}}
+	// The default level's colour for its value, else the tool's default line colour, not the saved one; a
+	// level without a value is left out.
+	want := []Level{{0.618, teal, false}, {1, color.NRGBA{0x80, 0x80, 0x80, 255}, true}}
 	if got := d.Style().Levels; len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
 		t.Errorf("levels: %+v, want %+v", got, want)
 	}

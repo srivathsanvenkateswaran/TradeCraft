@@ -23,7 +23,9 @@ type drawState struct {
 	// while another symbol's bars are on the chart), and as their JSON.
 	given      bool
 	forSym, as string
-	toolActs   map[string]toolAction
+	toolActs   map[string]toolAction // the buttons' own actions where a test sets them; else toolAction's
+	zooms      []chart.ViewState     // the views before each zoom, for Zoom out (zoom.go)
+	zoomScale  zoomScale             // the scale they were made in
 	// instant is the tool of the instant key pressed in this frame, "" for none. The keys are read before
 	// the chart has this frame's pointer events, and the line is placed after the chart's Layout
 	// (placeInstant), so that a press in the same frame keeps it from being placed.
@@ -114,10 +116,15 @@ func (s *Shell) editDrawings(label string, fn func(list []state.Drawing) []state
 // before it, so an edit made elsewhere a moment before is kept. Steps that change nothing write nothing: the
 // store neither writes nor tells for an update that leaves the state as it was. It returns every change.
 func (s *Shell) editSteps(steps ...step) []drawings.Change {
-	sym := s.shown.Symbol
+	return s.editStepsOn(s.shown.Symbol, s.update, steps...)
+}
+
+// editStepsOn is editSteps on the drawings of sym, written with write: Shell.update, or the state's own
+// Update where the window mustn't sync (endTextForView).
+func (s *Shell) editStepsOn(sym string, write func(fn func(st *state.State)), steps ...step) []drawings.Change {
 	var all []drawings.Change
 	var entries []undoEntry
-	s.update(func(st *state.State) {
+	write(func(st *state.State) {
 		list, _ := drawingsOf(st, sym)
 		changed := false
 		for _, sp := range steps {
@@ -146,6 +153,7 @@ func (s *Shell) editSteps(steps ...step) []drawings.Change {
 // drawEvents applies the chart's DrawingEvents: each is one edit. It runs once a frame, after the chart's
 // Layout.
 func (s *Shell) drawEvents(gtx layout.Context) {
+	s.checkZoomScale()
 	evs := s.chart.DrawingEvents()
 	if s.barsSymbol() != s.shown.Symbol {
 		// Made on another symbol's bars, during a switch: written to neither, and the chart's own copy of
@@ -164,6 +172,9 @@ func (s *Shell) drawEvents(gtx layout.Context) {
 				return append(list, e.Drawing)
 			})
 		case chart.DrawChanged:
+			if s.moveLeftText(e) {
+				break
+			}
 			gone := false
 			// The labels of TradingView's stack (measurements 30.6): a body drag is "move drawing(s)", a
 			// handle's drag "change point".
@@ -184,6 +195,12 @@ func (s *Shell) drawEvents(gtx layout.Context) {
 			}
 		case chart.DrawErased:
 			s.removeDrawing(e.ID)
+		case chart.DrawSelected:
+			s.textSelected(e.ID)
+		case chart.DrawText:
+			s.openTextBox(e)
+		case chart.DrawZoomed:
+			s.zoomed(e)
 		}
 	}
 }
@@ -269,7 +286,7 @@ func (s *Shell) toolShown(id string) bool {
 	if !drawings.Built(id) {
 		return false
 	}
-	if a, ok := s.draw.toolActs[id]; ok && a.Shown != nil {
+	if a, ok := s.toolAction(id); ok && a.Shown != nil {
 		return a.Shown()
 	}
 	return true
@@ -277,17 +294,34 @@ func (s *Shell) toolShown(id string) bool {
 
 // useTool is the click on that button: its action, or else arming the tool.
 func (s *Shell) useTool(id string) {
-	if a, ok := s.draw.toolActs[id]; ok && a.Use != nil {
+	if a, ok := s.toolAction(id); ok && a.Use != nil {
 		a.Use()
 		return
 	}
 	s.armTool(id)
 }
 
+// toolAction is the own action of the button of tool id, if it has one: Zoom out's (zoom.go).
+func (s *Shell) toolAction(id string) (toolAction, bool) {
+	if a, ok := s.draw.toolActs[id]; ok {
+		return a, true
+	}
+	if id == zoomOutTool {
+		return s.zoomOutAction(), true
+	}
+	return toolAction{}, false
+}
+
 // dropDrawingInProgress drops the drawing in progress, and a drag, before the chart shows another symbol,
-// interval or type; the tool stays armed (overview, decision 18).
+// interval or type; the tool stays armed (overview, decision 18). Another symbol or interval forgets the
+// zooms too, and so does a switch to or from a type whose bars aren't the symbol's own.
 func (s *Shell) dropDrawingInProgress(v, old view) {
 	if v.Symbol != old.Symbol || v.TF != old.TF || v.Type != old.Type {
 		s.chart.DropDrawing()
+	}
+	// The zooms' bars are another symbol's or interval's, or other bars of a type that doesn't show the
+	// symbol's own.
+	if v.Symbol != old.Symbol || v.TF != old.TF || v.Type != old.Type && (!v.Type.TimeBased() || !old.Type.TimeBased()) {
+		s.forgetZooms()
 	}
 }

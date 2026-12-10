@@ -15,7 +15,9 @@ import (
 // The arm keys are the catalogue's: each built tool's that has one and isn't placed at once.
 func TestAnArmKeyComesFromTheCatalogue(t *testing.T) {
 	ks := armKeys()
-	if len(ks) != 1 || ks[0].Tool != "trend" || ks[0].Keys.Mods != key.ModAlt || ks[0].Keys.Key != "T" {
+	if len(ks) != 3 || ks[0].Tool != "trend" || ks[0].Keys.Mods != key.ModAlt || ks[0].Keys.Key != "T" ||
+		ks[1].Tool != "fib" || ks[1].Keys.Mods != key.ModAlt || ks[1].Keys.Key != "F" ||
+		ks[2].Tool != "rect" || ks[2].Keys.Mods != key.ModAlt|key.ModShift || ks[2].Keys.Key != "R" {
 		t.Errorf("the arm keys are %+v", ks)
 	}
 	t.Cleanup(drawings.Override("fib", drawings.Behaviour{}))
