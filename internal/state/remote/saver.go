@@ -14,6 +14,17 @@ import (
 // The server merges what it gets: a top-level key replaces the stored one, and the drawings are merged
 // symbol by symbol. A page sends only what changed in it, so it doesn't overwrite what another page or the
 // desktop app changed. These are the rules of web/js/persist.js, whose names the fields and methods keep.
+//
+// A symbol's drawings go as its whole list, and the page's copy of the server's list may be older than
+// the server's: the event of a change elsewhere is still on its way, or its answer is. So a save with
+// drawings first reads the server's drawings and their revision, takes them in as it takes a change from
+// elsewhere (take: the list that is sent is the server's with the page's edit, drawing by drawing), and
+// sends the PATCH for that revision. The server refuses it when its drawings have changed since
+// (ErrDrawingsChanged), and the save reads again, rounds times before it fails like any other. Leave has no
+// time to read, and sends its lists as they are.
+
+// rounds is how often one save reads the drawings and sends, when the server answers that they changed.
+const rounds = 3
 
 // A browser finishes a keepalive request after its page is gone, but refuses one when the bodies under
 // way have more than 64 KiB together. This stays a little below.
@@ -34,12 +45,25 @@ type saver struct {
 	// later one's list as the base, what the earlier PATCH added would look removed elsewhere.
 	baseAt  map[string]uint64
 	flights uint64
-	dirty   bool // there may be changes that no PATCH has
-	saving  bool
-	failing bool          // the last save failed, and its changes still wait
-	told    bool          // OnError was called for the changes that wait
-	wait    time.Duration // before the next try, if one fails
-	timer   timer
+	// tried has, for a symbol of which nobody knows what the server has, the lists of the page's PATCHes
+	// that may have arrived: of those that failed without an answer from the server, and of those that
+	// were answered with ok since. When the server has one of them, the list is the page's own and nothing
+	// from elsewhere (see take). Only the PATCHes since the page last took the server's list for its base
+	// count: take clears tried when it does.
+	tried map[string][]json.RawMessage
+	// latest is the number of the last PATCH that had each symbol's drawings.
+	latest map[string]uint64
+	dirty  bool // there may be changes that no PATCH has
+	saving bool
+	// reading: a save is asking for the server's drawings. No fetch starts meanwhile, and no save reads
+	// while a fetch is under way but waits for its end (deferred): of two answers that cross, the older
+	// one would be taken in last.
+	reading  bool
+	deferred bool
+	failing  bool          // the last save failed, and its changes still wait
+	told     bool          // OnError was called for the changes that wait
+	wait     time.Duration // before the next try, if one fails
+	timer    timer
 	// PATCHes under way: how many, the bytes of those with keepalive, the number of those without, and how
 	// many have each part.
 	underway struct{ all, keepaliveBytes, others int }
@@ -100,6 +124,10 @@ func (s *Store) save() {
 			err = s.send()
 		}
 		s.saving = false
+		if errors.Is(err, errDeferred) {
+			s.mu.Unlock()
+			return
+		}
 		s.done(err)
 	})
 }
@@ -138,7 +166,7 @@ func (s *Store) Leave() bool {
 
 // ready is nil when the server can be given this page's changes. It may have been started again since
 // the page was loaded, with another data folder, whose lists aren't this page's, or as an earlier version,
-// which doesn't merge drawings by symbol.
+// which doesn't merge drawings by symbol, or takes a list of drawings whatever it was made from.
 func (s *Store) ready(ctx context.Context) error {
 	h, err := s.o.Transport.Health(ctx)
 	if err != nil {
@@ -150,7 +178,7 @@ func (s *Store) ready(ctx context.Context) error {
 // checkServer is an error when a page that was loaded with the data folder dataDirID can't send its
 // changes to the server that answered h.
 func checkServer(h Health, dataDirID string) error {
-	if !h.DrawingsBySymbol || h.DataDirID == "" {
+	if !h.DrawingsBySymbol || !h.DrawingsRev || h.DataDirID == "" {
 		return errForeign{errors.New("an earlier version of TradeCraft is running, which can't save from this page. Start the newer one again, or reload the page without these changes")}
 	}
 	if h.DataDirID != dataDirID {
@@ -168,16 +196,84 @@ type flight struct {
 	// the PATCH was made: forget keeps it as their base.
 	was map[string]json.RawMessage
 	n   uint64 // which PATCH of the page it is
+	rev string // of the server's drawings that the body's lists were made from, or empty: not asked
 }
+
+// errDeferred is send's answer when it left the save to the end of the fetch under way.
+var errDeferred = errors.New("the save waits for a fetch")
 
 // send sends what the page has changed and waits for the answer. The caller holds mu, which send lets go
 // of while it waits.
 func (s *Store) send() error {
-	f := s.begin()
-	if f == nil {
-		return nil
+	for round := 1; ; round++ {
+		f, err := s.beginRead()
+		if f == nil || err != nil {
+			return err
+		}
+		if err = s.fly(f); !errors.Is(err, ErrDrawingsChanged) || round == rounds {
+			return err
+		}
 	}
-	return s.fly(f)
+}
+
+// beginRead is begin for a save, which has the time to ask: when the page has changed drawings, it first
+// takes in the server's, so that the lists of the PATCH are made from them, and the PATCH has their
+// revision. nil without an error when there is nothing to send. The caller holds mu, which beginRead lets
+// go of while it waits, and calls fly.
+func (s *Store) beginRead() (*flight, error) {
+	if len(changes(s.sent.drawings, s.now.drawings)) == 0 {
+		return s.begin(), nil
+	}
+	if s.fetching {
+		s.deferred = true
+		return nil, errDeferred
+	}
+	s.reading = true
+	flights := s.flights
+	s.mu.Unlock()
+	rev, got, err := s.askDrawings()
+	s.mu.Lock()
+	s.reading = false
+	if err != nil {
+		s.fetch()
+		return nil, err
+	}
+	if s.flights != flights {
+		// Leave sent the page's lists meanwhile, and the answer may be from before the server took them.
+		// The next save looks at what is left.
+		s.dirty = true
+		s.fetch()
+		return nil, nil
+	}
+	s.take(false, map[string]string{"drawings": OriginResync}, got, s.tick)
+	f := s.begin() // before anything else is taken in: the PATCH is of the lists that have this revision
+	if f != nil {
+		f.rev = rev
+	}
+	s.mu.Unlock()
+	s.tell()
+	s.mu.Lock()
+	if f == nil {
+		s.fetch()
+	}
+	return f, nil
+}
+
+// askDrawings is the server's drawings as parts, and their revision.
+func (s *Store) askDrawings() (rev string, got parts, err error) {
+	rev, body, err := s.o.Transport.Drawings(context.Background())
+	if err != nil {
+		return "", parts{}, err
+	}
+	if rev == "" {
+		return "", parts{}, errors.New("the server's drawings came without their revision")
+	}
+	st, err := state.Parse(state.Join(map[string]json.RawMessage{"drawings": body}))
+	if err != nil {
+		return "", parts{}, err
+	}
+	got, err = partsOf(st)
+	return rev, got, err
 }
 
 // begin makes the PATCH for what the page has changed, and counts it as under way. nil when the page has
@@ -195,6 +291,7 @@ func (s *Store) begin() *flight {
 	}
 	for sym := range drawings {
 		f.parts = append(f.parts, part{drawing: true, name: sym})
+		s.latest[sym] = f.n
 		switch was, known := s.sent.drawings[sym]; {
 		case !known:
 			f.was[sym] = json.RawMessage("[]")
@@ -271,17 +368,24 @@ func (s *Store) count(f *flight, n int) {
 // while it waits.
 func (s *Store) fly(f *flight) error {
 	s.mu.Unlock()
-	err := s.o.Transport.Patch(context.Background(), f.body, f.keepalive)
+	err := s.o.Transport.Patch(context.Background(), f.body, f.keepalive, f.rev)
 	s.mu.Lock()
 	if err != nil {
-		s.forget(f)
+		s.forget(f, !errors.Is(err, ErrDrawingsChanged))
 		s.dirty = true
 	} else {
-		// The server has the page's list, unless another PATCH with it failed meanwhile.
+		// The server has the page's list, unless another PATCH with it failed meanwhile: then it has
+		// this list or that one's.
 		for _, id := range f.parts {
-			if was, known := s.sent.drawings[id.name]; id.drawing && !(known && len(was) == 0) {
+			if !id.drawing {
+				continue
+			}
+			if was, known := s.sent.drawings[id.name]; !(known && len(was) == 0) {
 				delete(s.base, id.name)
 				delete(s.baseAt, id.name)
+				delete(s.tried, id.name)
+			} else {
+				s.try(f, id.name)
 			}
 		}
 	}
@@ -293,13 +397,49 @@ func (s *Store) fly(f *flight) error {
 // forget is for a PATCH that failed. It may have reached the server all the same, so nobody knows what
 // the server has for its parts: they are sent again, whatever they are by then. Of a symbol's drawings the
 // page keeps what the server had before, unless it has that from an earlier PATCH's failure, which is the
-// last time it knew.
-func (s *Store) forget(f *flight) {
+// last time it knew, and the lists that the server may have instead: the PATCH's, and the one of a later
+// PATCH that the server took.
+//
+// A PATCH that the server refused hasn't arrived (arrived is false). A symbol that a later PATCH had as
+// well is then as that one leaves it, but for its base.
+func (s *Store) forget(f *flight, arrived bool) {
 	for _, id := range f.parts {
-		s.sent.of(id)[id.name] = json.RawMessage{}
-		if was, ok := f.was[id.name]; ok && id.drawing && (s.base[id.name] == nil || f.n < s.baseAt[id.name]) {
+		if !id.drawing {
+			s.sent.keys[id.name] = json.RawMessage{}
+			continue
+		}
+		if !arrived && s.latest[id.name] > f.n {
+			// The later one took the list of this one for what the server would have. If it has failed,
+			// or does, the base is what the server had before both.
+			had, known := s.sent.drawings[id.name]
+			was, ok := f.was[id.name]
+			if later := s.flying[id] > 1 || known && len(had) == 0; later && ok && (s.base[id.name] == nil || f.n < s.baseAt[id.name]) {
+				s.base[id.name], s.baseAt[id.name] = was, f.n
+			}
+			continue
+		}
+		if had, known := s.sent.drawings[id.name]; arrived && !known {
+			s.tried[id.name] = append(s.tried[id.name], goneText(part{name: id.name}))
+		} else if arrived && len(had) > 0 {
+			s.tried[id.name] = append(s.tried[id.name], had)
+		}
+		s.sent.drawings[id.name] = json.RawMessage{}
+		if was, ok := f.was[id.name]; ok && (s.base[id.name] == nil || f.n < s.baseAt[id.name]) {
 			s.base[id.name], s.baseAt[id.name] = was, f.n
 		}
+		if arrived {
+			s.try(f, id.name)
+		}
+	}
+}
+
+// try notes the list that a PATCH had for a symbol of which nobody knows what the server has: it may be
+// that list, or none when the PATCH removed the symbol.
+func (s *Store) try(f *flight, symbol string) {
+	var body struct{ Drawings map[string]json.RawMessage }
+	json.Unmarshal(f.body, &body) // no error: begin made it
+	if list := body.Drawings[symbol]; len(list) > 0 {
+		s.tried[symbol] = append(s.tried[symbol], list) // "null" for a symbol that the PATCH removed
 	}
 }
 

@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"regexp"
 	"strings"
@@ -12,11 +13,18 @@ import (
 // Saved layout, watchlists and drawings: one JSON object, patched key by key, and drawings symbol by
 // symbol (see state.Store.Patch).
 //
-//	GET       /api/state            the whole object
-//	GET       /api/state?keys=a,b   only these top-level keys, without those it doesn't have
-//	PATCH/PUT /api/state            sets top-level keys. The header x-tc-client has the page's id
+//	GET       /api/state                  the whole object
+//	GET       /api/state?keys=a,b         only these top-level keys, without those it doesn't have
+//	GET       /api/state/drawings         { rev, drawings }: the drawings and their revision
+//	PATCH/PUT /api/state                  sets top-level keys. The header x-tc-client has the page's id
+//	PATCH/PUT /api/state?drawingsRev=rev  the same, if the drawings still have that revision. 409 if not
 //
-// Every change, whoever made it, is a "state" event on /api/events: { origin, keys }.
+// A page sends a symbol's whole list of drawings. So it reads the drawings with their revision, merges
+// its changes into them and sends the revision back: the patch is taken only if the drawings are still
+// those (see state.Store.PatchIf). Without the parameter nothing is asked.
+//
+// Every change, whoever made it, is a "state" event on /api/events: { origin, keys }. A refused patch
+// changes nothing and is none.
 func init() {
 	register(func(s *Server) {
 		s.api("GET /api/state", func(r *http.Request) (any, error) {
@@ -28,6 +36,13 @@ func init() {
 			}
 			return Raw{Body: s.state.Raw()}, nil
 		})
+		s.api("GET /api/state/drawings", func(r *http.Request) (any, error) {
+			if s.stateErr != nil {
+				return nil, s.stateErr
+			}
+			rev, drawings := s.state.Drawings()
+			return map[string]any{"rev": rev, "drawings": drawings}, nil
+		})
 		patch := func(r *http.Request) (any, error) {
 			if s.stateErr != nil {
 				return nil, s.stateErr
@@ -36,7 +51,11 @@ func init() {
 			if err := ReadBody(r, 20e6, &patch); err != nil {
 				return nil, err
 			}
-			if err := s.state.Patch(originOf(r), patch); err != nil {
+			err := s.state.PatchIf(originOf(r), patch, r.URL.Query().Get("drawingsRev"))
+			if errors.Is(err, state.ErrDrawingsChanged) {
+				return nil, Errorf(http.StatusConflict, "the drawings changed since this page read them")
+			}
+			if err != nil {
 				return nil, err
 			}
 			return map[string]bool{"ok": true}, nil

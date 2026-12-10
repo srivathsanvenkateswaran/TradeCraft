@@ -475,6 +475,8 @@ func (s *Server) routesCore() {
 			"platform":  platform(),
 			// PATCH /api/state leaves the drawings of symbols that it doesn't have.
 			"drawingsBySymbol": true,
+			// PATCH /api/state?drawingsRev= is refused when the drawings aren't those of that revision.
+			"drawingsRev": true,
 		}
 		s.healthMu.Lock()
 		extras := append([]func(map[string]any){}, s.healthExtras...)

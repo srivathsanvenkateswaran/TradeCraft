@@ -437,8 +437,10 @@ test("a save that was asking doesn't send beside the PATCH of leaving", async (t
 });
 
 test("which servers get this page's changes", () => {
-  const health = { app: "tradecraft", dataDir: "/d", dataDirId: "d1", drawingsBySymbol: true };
+  const health = { app: "tradecraft", dataDir: "/d", dataDirId: "d1", drawingsBySymbol: true, drawingsRev: true };
   checkServer(health, "d1");
+  // One that replaces a symbol's drawings whatever the page merged them with.
+  assert.throws(() => checkServer({ ...health, drawingsRev: undefined }, "d1"), /earlier version/);
   checkServer({ ...health, dataDir: "/link-to-d" }, "d1");
   assert.throws(() => checkServer({ ...health, dataDir: "/e", dataDirId: "e1" }, "d1"), /another data folder, \/e/);
   // An earlier version reports neither, also on the same folder.

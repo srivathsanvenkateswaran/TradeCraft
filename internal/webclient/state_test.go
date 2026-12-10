@@ -55,10 +55,10 @@ func TestTheStatesTransport(t *testing.T) {
 	if err != nil || h.DataDirID == "" || h.DataDir == "" || !h.DrawingsBySymbol {
 		t.Fatalf("%+v, %v", h, err)
 	}
-	if err := c.Patch(ctx, []byte(`{"layout":"2","mine,yours":1,"a b&c":[1],"drawings":{"US:AAPL":[{"id":"a"}]}}`), false); err != nil {
+	if err := c.Patch(ctx, []byte(`{"layout":"2","mine,yours":1,"a b&c":[1],"drawings":{"US:AAPL":[{"id":"a"}]}}`), false, ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Patch(ctx, []byte(`{"drawings":{"FX:EURUSD":[]}}`), true); err != nil {
+	if err := c.Patch(ctx, []byte(`{"drawings":{"FX:EURUSD":[]}}`), true, ""); err != nil {
 		t.Fatal(err)
 	}
 	for want, keys := range map[string][]string{
@@ -82,7 +82,7 @@ func TestTheStatesTransport(t *testing.T) {
 	}
 
 	// What the server refuses is an error with its text.
-	if err := c.Patch(ctx, []byte(`[1]`), false); err == nil || err.Error() == "" {
+	if err := c.Patch(ctx, []byte(`[1]`), false, ""); err == nil || err.Error() == "" {
 		t.Errorf("a patch that is no object: %v", err)
 	}
 }
@@ -107,12 +107,12 @@ func TestTheStatesErrors(t *testing.T) {
 	if _, err := c.State(ctx, nil); err == nil || err.Error() != "The state can't be read" {
 		t.Errorf("%v", err)
 	}
-	if err := c.Patch(ctx, []byte(`{}`), false); err == nil || err.Error() != "The state can't be read" {
+	if err := c.Patch(ctx, []byte(`{}`), false, ""); err == nil || err.Error() != "The state can't be read" {
 		t.Errorf("%v", err)
 	}
 	gone := errors.New("Failed to fetch")
 	c = &Client{Fetch: failing{gone}}
-	if err := c.Patch(ctx, []byte(`{}`), true); err != gone {
+	if err := c.Patch(ctx, []byte(`{}`), true, ""); err != gone {
 		t.Errorf("%v", err)
 	}
 }
@@ -122,7 +122,7 @@ func TestTheStatesErrors(t *testing.T) {
 func TestAPagesStateOnTheServer(t *testing.T) {
 	c, srv := clientAndServer(t, nil)
 	ctx := context.Background()
-	if err := c.Patch(ctx, []byte(`{"layout":"1","watchlists":{"Main":["US:AAPL"]},"drawings":{"US:AAPL":[{"id":"a"}],"US:MSFT":[]}}`), false); err != nil {
+	if err := c.Patch(ctx, []byte(`{"layout":"1","watchlists":{"Main":["US:AAPL"]},"drawings":{"US:AAPL":[{"id":"a"}],"US:MSFT":[]}}`), false, ""); err != nil {
 		t.Fatal(err)
 	}
 	onServer := make(chan state.Change, 8)
@@ -193,3 +193,157 @@ func TestAPagesStateOnTheServer(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+// gate is a Fetcher that holds the PATCHes back until open is closed, and says when one has come.
+type gate struct {
+	Fetcher
+	open     chan struct{}
+	came     chan string // the paths of the PATCHes
+	mu       sync.Mutex
+	statuses []int // of the PATCHes that were answered
+}
+
+func (g *gate) Do(ctx context.Context, req Request) (int, []byte, error) {
+	if req.Method != "PATCH" {
+		return g.Fetcher.Do(ctx, req)
+	}
+	g.came <- req.Path
+	<-g.open
+	status, body, err := g.Fetcher.Do(ctx, req)
+	g.mu.Lock()
+	g.statuses = append(g.statuses, status)
+	g.mu.Unlock()
+	return status, body, err
+}
+
+// Two pages have read the same list of a symbol and each adds a drawing to it. Whichever PATCH reaches
+// the server second was made from a list that the first has replaced: the server refuses it, the page
+// reads the drawings again, merges and sends, and both drawings stay. Both orders, on TradeCraft's own
+// server.
+func TestTwoPagesDrawingsOnTheServer(t *testing.T) {
+	for _, late := range []string{"x", "y"} {
+		c, srv := clientAndServer(t, nil)
+		ctx := context.Background()
+		if err := c.Patch(ctx, []byte(`{"drawings":{"S":[{"id":"a"}],"T":[]}}`), false, ""); err != nil {
+			t.Fatal(err)
+		}
+		never := func(time.Duration, func()) func() { return func() {} } // a save is the test's Save
+		gates, pages := map[string]*gate{}, map[string]*remote.Store{}
+		var said []string
+		var mu sync.Mutex
+		for _, id := range []string{"x", "y"} {
+			g := &gate{Fetcher: c.Fetch, open: make(chan struct{}), came: make(chan string, 8)}
+			own := *c
+			own.Fetch = g
+			gates[id] = g
+			pages[id] = remote.Open(ctx, remote.Options{Transport: &own, After: never, OnError: func(err error) {
+				mu.Lock()
+				said = append(said, err.Error())
+				mu.Unlock()
+			}})
+			if err := pages[id].LoadErr(); err != nil {
+				t.Fatal(err)
+			}
+			pages[id].Update("page", func(st *state.State) {
+				list, _ := st.Drawings.Get("S")
+				st.Drawings.Set("S", append(slices.Clone(list), state.Drawing{ID: ptr(id)}))
+			})
+		}
+		first := map[string]string{"x": "y", "y": "x"}[late]
+		came := func(id string) string {
+			t.Helper()
+			select {
+			case path := <-gates[id].came:
+				return path
+			case <-time.After(10 * time.Second):
+				t.Fatalf("late %s: no PATCH of page %s", late, id)
+				return ""
+			}
+		}
+		stored := func(want string) {
+			t.Helper()
+			var got []byte
+			for range 1000 {
+				_, got = srv.State().Drawings()
+				if same, _ := state.SameJSON(got, []byte(want)); same {
+					return
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			t.Fatalf("late %s: the server has %s; want %s", late, got, want)
+		}
+		// The late page reads [a] and sends, and its PATCH is on its way while the other page saves.
+		pages[late].Save()
+		if path := came(late); !strings.HasPrefix(path, "/api/state?drawingsRev=") {
+			t.Fatalf("late %s: the PATCH went to %s", late, path)
+		}
+		close(gates[first].open)
+		pages[first].Save()
+		came(first)
+		stored(`{"S":[{"id":"a"},{"id":"` + first + `"}],"T":[]}`)
+		// It arrives now, and is refused. The page's next one is for the list with the other's drawing.
+		close(gates[late].open)
+		came(late)
+		stored(`{"S":[{"id":"a"},{"id":"` + first + `"},{"id":"` + late + `"}],"T":[]}`)
+		// The server has the list before the page has its answer, and Leave doesn't wait for a PATCH of
+		// drawings: wait for the answer itself.
+		for range 1000 {
+			gates[late].mu.Lock()
+			n := len(gates[late].statuses)
+			gates[late].mu.Unlock()
+			if n >= 2 {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		for range 1000 {
+			if pages[late].Leave() {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		var shown []byte
+		pages[late].View(func(st *state.State) { shown, _ = st.Marshal() })
+		if same, _ := state.SameJSON(shown, srv.State().Raw()); !same {
+			t.Errorf("late %s: the page shows %s, the server has %s", late, shown, srv.State().Raw())
+		}
+		gates[late].mu.Lock()
+		if !slices.Equal(gates[late].statuses, []int{409, 200}) {
+			t.Errorf("late %s: its PATCHes were answered with %v", late, gates[late].statuses)
+		}
+		gates[late].mu.Unlock()
+		mu.Lock()
+		if len(said) != 0 {
+			t.Errorf("late %s: said %q", late, said)
+		}
+		mu.Unlock()
+	}
+}
+
+// The transport's read of the drawings, and what a PATCH for an older revision comes back as.
+func TestTheDrawingsRevisionOnTheServer(t *testing.T) {
+	c, _ := clientAndServer(t, nil)
+	ctx := context.Background()
+	if h, err := c.Health(ctx); err != nil || !h.DrawingsRev {
+		t.Fatalf("%+v, %v", h, err)
+	}
+	rev, drawings, err := c.Drawings(ctx)
+	if err != nil || rev == "" || string(drawings) != "{}" {
+		t.Fatalf("%q %s %v", rev, drawings, err)
+	}
+	if err := c.Patch(ctx, []byte(`{"drawings":{"S":[{"id":"a"}]}}`), false, rev); err != nil {
+		t.Fatal(err)
+	}
+	err = c.Patch(ctx, []byte(`{"layout":"2","drawings":{"S":[]}}`), false, rev)
+	if !errors.Is(err, remote.ErrDrawingsChanged) || err.Error() != "the drawings changed since this page read them" {
+		t.Fatalf("a PATCH for the revision before: %v", err)
+	}
+	next, drawings, err := c.Drawings(ctx)
+	if err != nil || next == rev || string(drawings) != `{"S":[{"id":"a"}]}` {
+		t.Fatalf("%q after %q: %s %v", next, rev, drawings, err)
+	}
+	// Without a revision a 409 is an error like any other.
+	if err := c.Patch(ctx, []byte(`[1]`), false, ""); err == nil || errors.Is(err, remote.ErrDrawingsChanged) {
+		t.Fatalf("%v", err)
+	}
+}

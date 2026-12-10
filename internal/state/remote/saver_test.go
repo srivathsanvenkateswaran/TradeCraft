@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -57,6 +58,7 @@ func (t *track) settle() {
 type request struct {
 	body      string
 	keepalive bool
+	rev       string // of a PATCH: the drawings' revision it is for, or empty
 	reply     []byte // of a GET: what the server had when it was asked
 	answer    chan error
 	answered  bool
@@ -82,6 +84,10 @@ type fakeServer struct {
 	questions         []*request
 	gets              []*request
 	asked             [][]string // the keys of every State call, nil for all
+	holdDrawings      bool       // the reads of the drawings wait for AnswerDrawings
+	drawingsErr       error
+	reads             []*request // every Drawings call that was answered or waits
+	refused           int        // PATCHes that came with another revision than the drawings had
 }
 
 func newFakeServer(stored string) *fakeServer {
@@ -89,7 +95,7 @@ func newFakeServer(stored string) *fakeServer {
 	if err != nil {
 		panic(err)
 	}
-	return &fakeServer{stored: st, health: Health{DataDirID: "d1", DataDir: "/d", DrawingsBySymbol: true}}
+	return &fakeServer{stored: st, health: Health{DataDirID: "d1", DataDir: "/d", DrawingsBySymbol: true, DrawingsRev: true}}
 }
 
 // wait parks the calling goroutine, which is one of the store's, until the test answers r.
@@ -168,18 +174,68 @@ func (f *fakeServer) pick(keys []string) []byte {
 	return state.Join(picked)
 }
 
-func (f *fakeServer) Patch(_ context.Context, body []byte, keepalive bool) error {
-	r := &request{body: string(body), keepalive: keepalive, answer: make(chan error, 1)}
+// drawings is the server's drawings and their revision, which is their text. The caller holds mu.
+func (f *fakeServer) drawings() (rev string, text []byte) {
+	_, bySymbol, err := f.stored.Parts()
+	if err != nil {
+		panic(err)
+	}
+	text = state.Join(bySymbol)
+	return "rev:" + string(text), text
+}
+
+func (f *fakeServer) Drawings(context.Context) (string, []byte, error) {
+	f.mu.Lock()
+	if f.drawingsErr != nil {
+		defer f.mu.Unlock()
+		return "", nil, f.drawingsErr
+	}
+	rev, text := f.drawings()
+	r := &request{rev: rev, reply: text, answer: make(chan error, 1), answered: !f.holdDrawings}
+	f.reads = append(f.reads, r)
+	hold := f.holdDrawings
+	f.mu.Unlock()
+	if hold {
+		if err := f.wait(r); err != nil {
+			return "", nil, err
+		}
+	}
+	return r.rev, r.reply, nil
+}
+
+// AnswerDrawings answers the oldest read of the drawings that is held, with what the server had when it
+// was asked.
+func (f *fakeServer) AnswerDrawings(err error) { f.answer(&f.reads, err) }
+
+// Reads is how often the drawings were read.
+func (f *fakeServer) Reads() int {
+	f.tr.settle()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.reads)
+}
+
+func (f *fakeServer) Patch(_ context.Context, body []byte, keepalive bool, rev string) error {
+	r := &request{body: string(body), keepalive: keepalive, rev: rev, answer: make(chan error, 1)}
 	f.mu.Lock()
 	f.patches = append(f.patches, r)
 	if f.auto {
 		defer f.mu.Unlock()
 		r.answered = true
-		f.merge(r.body)
-		return nil
+		return f.take(r)
 	}
 	f.mu.Unlock()
 	return f.wait(r)
+}
+
+// take is the server's Store.PatchIf for a PATCH that reaches it. The caller holds mu.
+func (f *fakeServer) take(r *request) error {
+	if rev, _ := f.drawings(); r.rev != "" && r.rev != rev {
+		f.refused++
+		return fmt.Errorf("HTTP 409: %w", ErrDrawingsChanged)
+	}
+	f.merge(r.body)
+	return nil
 }
 
 // merge is the server's Store.Patch. The caller holds mu.
@@ -221,7 +277,9 @@ func (f *fakeServer) answerPatches(n int, reaches bool, err error) {
 			panic("no PATCH is waiting")
 		}
 		if reaches {
-			f.merge(f.patches[i].body)
+			if refusal := f.take(f.patches[i]); err == nil {
+				err = refusal
+			}
 		}
 		f.release(f.patches[i], err)
 		f.mu.Unlock()
@@ -239,8 +297,7 @@ func (f *fakeServer) LetNewest() {
 			panic("no PATCH is waiting")
 		}
 		if r := f.patches[i]; !r.answered {
-			f.merge(r.body)
-			f.release(r, nil)
+			f.release(r, f.take(r))
 			break
 		}
 	}
@@ -293,6 +350,14 @@ func (f *fakeServer) Patches() (bodies []string) {
 		bodies = append(bodies, r.body)
 	}
 	return bodies
+}
+
+// Waiting is whether a PATCH waits for its answer.
+func (f *fakeServer) Waiting() bool {
+	f.tr.settle()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.ContainsFunc(f.patches, func(r *request) bool { return !r.answered })
 }
 
 func (f *fakeServer) Keepalives() (flags []bool) {
@@ -580,7 +645,8 @@ func TestTwoPagesKeepEachOthersEdits(t *testing.T) {
 	set(a, `{"watchlists":{"Main":["BINANCE:BTCUSDT","US:AAPL"]},"drawings":{"BINANCE:BTCUSDT":[]}}`)
 	set(b, `{"settings":{"theme":"light"},"drawings":{"US:AAPL":[{"id":"b"}]}}`)
 	clock.Advance(400 * ms)
-	srv.Let(2)
+	srv.Let(2) // b's is for the drawings from before a's, and is refused
+	srv.Let(1) // b's again, for the drawings it read after that
 	same(t, "the server", srv.Stored(), `{"layout":"1","panes":[{"symbol":"BINANCE:BTCUSDT","tf":"1D","indicators":[]}],`+
 		`"watchlists":{"Main":["BINANCE:BTCUSDT","US:AAPL"]},"drawings":{"BINANCE:BTCUSDT":[],"US:AAPL":[{"id":"b"}]},`+
 		`"settings":{"theme":"light"},"paper":null}`)
@@ -739,7 +805,9 @@ func TestTwoPatchesThatArriveInTheOtherOrder(t *testing.T) {
 	sent(t, srv,
 		`{"layout":"2v","drawings":{"US:AAPL":[{"id":"b"}]},"active":1}`,
 		`{"layout":"4","drawings":{"US:AAPL":[{"id":"c"}]},"settings":{"theme":"light"}}`,
-		`{"layout":"4","drawings":{"US:AAPL":[{"id":"c"}]}}`) // what both had, and no more
+		// The first was for the drawings from before the second, so the server refused it whole. Its keys
+		// go again, as the page has them now. The symbol is as the second, which the server took, left it.
+		`{"layout":"4","active":1}`)
 	srv.Let(1)
 	same(t, "the server", srv.Stored(), view(s))
 	clock.Advance(60 * sec)
@@ -963,7 +1031,7 @@ func TestKeepaliveLimitIsShared(t *testing.T) {
 func TestNothingIsSentToAServerThatIsntReady(t *testing.T) {
 	s, srv, clock, said := page(t, base)
 	srv.mu.Lock()
-	srv.health = Health{DataDirID: "e1", DataDir: "/e", DrawingsBySymbol: true}
+	srv.health = Health{DataDirID: "e1", DataDir: "/e", DrawingsBySymbol: true, DrawingsRev: true}
 	srv.mu.Unlock()
 	set(s, `{"layout":"2v"}`)
 	clock.Advance(400 * ms)
@@ -976,7 +1044,7 @@ func TestNothingIsSentToAServerThatIsntReady(t *testing.T) {
 		t.Fatalf("said: %q", *said)
 	}
 	srv.mu.Lock()
-	srv.health = Health{DataDirID: "d1", DataDir: "/d", DrawingsBySymbol: true}
+	srv.health = Health{DataDirID: "d1", DataDir: "/d", DrawingsBySymbol: true, DrawingsRev: true}
 	srv.mu.Unlock()
 	clock.Advance(60 * sec)
 	sent(t, srv, `{"layout":"2v"}`)
@@ -1037,18 +1105,18 @@ func TestAskingDoesntSendBesideLeaving(t *testing.T) {
 }
 
 func TestWhichServersGetThisPagesChanges(t *testing.T) {
-	health := Health{DataDir: "/d", DataDirID: "d1", DrawingsBySymbol: true}
+	health := Health{DataDir: "/d", DataDirID: "d1", DrawingsBySymbol: true, DrawingsRev: true}
 	if err := checkServer(health, "d1"); err != nil {
 		t.Error(err)
 	}
-	if err := checkServer(Health{DataDir: "/link-to-d", DataDirID: "d1", DrawingsBySymbol: true}, "d1"); err != nil {
+	if err := checkServer(Health{DataDir: "/link-to-d", DataDirID: "d1", DrawingsBySymbol: true, DrawingsRev: true}, "d1"); err != nil {
 		t.Error(err)
 	}
 	for _, tc := range []struct {
 		h         Health
 		id, wants string
 	}{
-		{Health{DataDir: "/e", DataDirID: "e1", DrawingsBySymbol: true}, "d1", "TradeCraft now uses another data folder, /e. Reload the page to see it"},
+		{Health{DataDir: "/e", DataDirID: "e1", DrawingsBySymbol: true, DrawingsRev: true}, "d1", "TradeCraft now uses another data folder, /e. Reload the page to see it"},
 		// An earlier version reports neither, also on the same folder.
 		{Health{DataDir: "/d"}, "d1", "an earlier version of TradeCraft is running, which can't save from this page. Start the newer one again, or reload the page without these changes"},
 		{Health{DataDir: "/d"}, "", "an earlier version of TradeCraft is running, which can't save from this page. Start the newer one again, or reload the page without these changes"},
@@ -1091,4 +1159,303 @@ func TestTheV2FixtureSurvivesASave(t *testing.T) {
 	if got := srv.Patches(); len(got) != 1 || !strings.HasPrefix(got[0], `{"drawings":{"BINANCE:BTCUSDT":[`) {
 		t.Errorf("patches: %.80q", got)
 	}
+}
+
+// ---------- drawings go for the revision that was read ----------
+
+func revs(srv *fakeServer) (out []bool) {
+	srv.tr.settle()
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
+	for _, r := range srv.patches {
+		out = append(out, r.rev != "")
+	}
+	return out
+}
+
+// A save with drawings reads the server's first, and its PATCH is for their revision. One without
+// drawings asks nothing, and neither does Leave, which has no time.
+func TestASaveWithDrawingsReadsThemFirst(t *testing.T) {
+	s, srv, clock, _ := page(t, base)
+	set(s, `{"layout":"2"}`)
+	clock.Advance(400 * ms)
+	srv.Let(1)
+	if n := srv.Reads(); n != 0 {
+		t.Fatalf("a save without drawings read them %d times", n)
+	}
+	set(s, `{"layout":"3","drawings":{"US:AAPL":[{"id":"b"}]}}`)
+	clock.Advance(400 * ms)
+	sent(t, srv, `{"layout":"2"}`, `{"layout":"3","drawings":{"US:AAPL":[{"id":"b"}]}}`)
+	srv.Let(1)
+	set(s, `{"drawings":{"US:AAPL":[{"id":"c"}]}}`)
+	if !s.Leave() {
+		t.Fatal("a small PATCH")
+	}
+	srv.Let(1)
+	if got := revs(srv); !slices.Equal(got, []bool{false, true, false}) || srv.Reads() != 1 {
+		t.Errorf("PATCHes with a revision: %v, after %d reads", got, srv.Reads())
+	}
+	askedIs(t, srv)
+}
+
+// The desktop app adds a drawing to the symbol that the page is saving, and the page has no event of it
+// yet. Before the page's read: the list that is sent has it. After the read, while the PATCH is on its way:
+// the server refuses the PATCH, and the next one has it.
+func TestDrawingsFromElsewhereThatThePageHasntHeardOf(t *testing.T) {
+	const elsewhere = `{"drawings":{"US:AAPL":[{"id":"theirs"}]}}`
+	want := strings.Replace(base, `"US:AAPL":[]`, `"US:AAPL":[{"id":"theirs"},{"id":"mine"}]`, 1)
+	for _, afterRead := range []bool{false, true} {
+		s, srv, clock, said := page(t, base)
+		heard := hear(s)
+		set(s, `{"drawings":{"US:AAPL":[{"id":"mine"}]}}`)
+		if !afterRead {
+			srv.Set(elsewhere)
+		}
+		clock.Advance(400 * ms)
+		if afterRead {
+			sent(t, srv, `{"drawings":{"US:AAPL":[{"id":"mine"}]}}`)
+			srv.Set(elsewhere)
+			srv.Let(1) // refused
+			if srv.refused != 1 {
+				t.Fatalf("after the read: %d PATCHes were refused", srv.refused)
+			}
+			sent(t, srv, `{"drawings":{"US:AAPL":[{"id":"mine"}]}}`, `{"drawings":{"US:AAPL":[{"id":"theirs"},{"id":"mine"}]}}`)
+		} else {
+			sent(t, srv, `{"drawings":{"US:AAPL":[{"id":"theirs"},{"id":"mine"}]}}`)
+		}
+		srv.Let(1)
+		same(t, "the server", srv.Stored(), want)
+		same(t, "the page", view(s), want)
+		heardIs(t, heard, state.Change{Origin: "page", Keys: []string{"drawings"}}, state.Change{Origin: OriginResync, Keys: []string{"drawings"}})
+		clock.Advance(60 * sec)
+		if len(*said) != 0 || !s.Leave() {
+			t.Errorf("after the read %v: said %q", afterRead, *said)
+		}
+		if reads := map[bool]int{false: 1, true: 2}[afterRead]; srv.Reads() != reads {
+			t.Errorf("after the read %v: %d reads", afterRead, srv.Reads())
+		}
+	}
+}
+
+// What the read finds for the symbols that the page didn't touch is taken in as well, and isn't sent.
+func TestTheReadBringsOtherSymbols(t *testing.T) {
+	s, srv, clock, _ := page(t, base)
+	set(s, `{"drawings":{"US:AAPL":[{"id":"mine"}]}}`)
+	srv.Set(`{"drawings":{"FX:EURUSD":[{"id":"theirs"}],"BINANCE:BTCUSDT":null}}`)
+	clock.Advance(400 * ms)
+	sent(t, srv, `{"drawings":{"US:AAPL":[{"id":"mine"}]}}`)
+	srv.Let(1)
+	same(t, "the server", srv.Stored(), view(s))
+	if !strings.Contains(view(s), `"FX:EURUSD":[{"id":"theirs"}]`) || strings.Contains(view(s), "BINANCE:BTCUSDT\":[") {
+		t.Errorf("the page has %s", view(s))
+	}
+}
+
+// The drawings change under every PATCH. After three the save has failed, which is said once, and it is
+// tried again like any other.
+func TestDrawingsThatKeepChanging(t *testing.T) {
+	s, srv, clock, said := page(t, base)
+	set(s, `{"layout":"2","drawings":{"US:AAPL":[{"id":"mine"}]}}`)
+	clock.Advance(400 * ms)
+	for i := range rounds {
+		srv.Set(fmt.Sprintf(`{"drawings":{"FX:EURUSD":[{"id":"e%d"}]}}`, i))
+		srv.Let(1)
+	}
+	if got := srv.Patches(); len(got) != rounds || srv.refused != rounds || srv.Reads() != rounds {
+		t.Fatalf("%d PATCHes, %d refused, %d reads", len(got), srv.refused, srv.Reads())
+	}
+	if len(*said) != 1 || !strings.Contains((*said)[0], "drawings changed") {
+		t.Fatalf("said %q", *said)
+	}
+	if s.Leave() {
+		t.Error("the edit isn't saved")
+	}
+	srv.Let(1) // leaving tries the failing save at once
+	same(t, "the server", srv.Stored(), view(s))
+	if !strings.Contains(srv.Stored(), `"layout":"2"`) || !strings.Contains(srv.Stored(), `"mine"`) || !strings.Contains(srv.Stored(), `"e2"`) {
+		t.Errorf("the server has %s", srv.Stored())
+	}
+	clock.Advance(60 * sec)
+	if got := srv.Patches(); len(got) != rounds+1 {
+		t.Errorf("%d PATCHes: %q", len(got), got)
+	}
+}
+
+// A read that fails sends nothing, and the save is tried again.
+func TestTheDrawingsCantBeRead(t *testing.T) {
+	s, srv, clock, said := page(t, base)
+	srv.mu.Lock()
+	srv.drawingsErr = errors.New("no server")
+	srv.mu.Unlock()
+	set(s, `{"layout":"2","drawings":{"US:AAPL":[{"id":"mine"}]}}`)
+	clock.Advance(400 * ms)
+	sent(t, srv)
+	if len(*said) != 1 || (*said)[0] != "no server" {
+		t.Fatalf("said %q", *said)
+	}
+	srv.mu.Lock()
+	srv.drawingsErr = nil
+	srv.mu.Unlock()
+	clock.Advance(5 * sec)
+	srv.Let(1)
+	same(t, "the server", srv.Stored(), view(s))
+	if len(*said) != 1 {
+		t.Errorf("said %q", *said)
+	}
+}
+
+// A save doesn't read the drawings while a fetch is under way, nor does a fetch start during the read: of
+// two answers that cross, the older one would be taken in last.
+func TestTheReadAndAFetchTakeTurns(t *testing.T) {
+	s, srv, clock, _ := page(t, base)
+	srv.Hold(false, true)
+	srv.Set(`{"drawings":{"US:AAPL":[{"id":"theirs"}]}}`)
+	s.Remote("desktop", []string{"drawings"})
+	set(s, `{"drawings":{"US:AAPL":[{"id":"mine"}]}}`)
+	clock.Advance(400 * ms)
+	if srv.Reads() != 0 {
+		t.Fatal("the drawings were read during a fetch")
+	}
+	srv.Hold(false, false)
+	srv.AnswerState(nil)
+	sent(t, srv, `{"drawings":{"US:AAPL":[{"id":"theirs"},{"id":"mine"}]}}`)
+	srv.Let(1)
+	same(t, "the server", srv.Stored(), view(s))
+
+	// The other way round.
+	srv.mu.Lock()
+	srv.holdDrawings = true
+	srv.mu.Unlock()
+	set(s, `{"drawings":{"US:AAPL":[{"id":"theirs"},{"id":"mine"},{"id":"more"}]}}`)
+	clock.Advance(400 * ms)
+	srv.Set(`{"layout":"9"}`)
+	s.Remote("desktop", []string{"layout"})
+	askedIs(t, srv, []string{"drawings"})
+	srv.AnswerDrawings(nil)
+	askedIs(t, srv, []string{"drawings"}) // the PATCH is under way, and its end asks
+	srv.Let(1)
+	askedIs(t, srv, []string{"drawings"}, []string{"layout"})
+	same(t, "the server", srv.Stored(), view(s))
+	if !strings.Contains(view(s), `"layout":"9"`) || !strings.Contains(view(s), `"more"`) {
+		t.Errorf("the page has %s", view(s))
+	}
+}
+
+// The answer to a PATCH got lost, and the page takes its drawing away again before the next save. The
+// list that the server has then is the page's own, from that PATCH, and nothing from elsewhere: the
+// drawing stays away.
+func TestTheServersListIsThePagesOwnAfterALostAnswer(t *testing.T) {
+	s, srv, clock, _ := page(t, base)
+	set(s, `{"drawings":{"US:AAPL":[{"id":"mine"}],"FX:EURUSD":[{"id":"e"}]}}`)
+	clock.Advance(400 * ms)
+	srv.Lose(1, errors.New("no answer"))
+	set(s, `{"drawings":{"US:AAPL":[],"FX:EURUSD":null}}`)
+	clock.Advance(5 * sec)
+	srv.Let(1)
+	same(t, "the server", srv.Stored(), base)
+	same(t, "the page", view(s), base)
+}
+
+// The answer to a PATCH got lost, and the page draws n. The desktop app adds x, which the page takes in,
+// and takes it away again (undo) before the page saves. The server's list is then the very list of the
+// lost PATCH, but x was on the server after it: the list is the desktop's, x stays away, and n goes.
+func TestAnUndoElsewhereAfterALostAnswerStays(t *testing.T) {
+	s, srv, clock, _ := page(t, `{"drawings":{"S":[{"id":"a"}]}}`)
+	set(s, `{"drawings":{"S":[{"id":"a"},{"id":"m"}]}}`)
+	clock.Advance(400 * ms)
+	srv.Lose(1, errors.New("no answer"))
+	set(s, `{"drawings":{"S":[{"id":"a"},{"id":"m"},{"id":"n"}]}}`)
+	srv.Set(`{"drawings":{"S":[{"id":"a"},{"id":"m"},{"id":"x"}]}}`)
+	s.Remote("desktop", []string{"drawings"})
+	same(t, "the page", view(s), `{"drawings":{"S":[{"id":"a"},{"id":"m"},{"id":"x"},{"id":"n"}]}}`)
+	srv.Set(`{"drawings":{"S":[{"id":"a"},{"id":"m"}]}}`)
+	s.Remote("desktop", []string{"drawings"})
+	same(t, "the page", view(s), `{"drawings":{"S":[{"id":"a"},{"id":"m"},{"id":"n"}]}}`)
+	clock.Advance(5 * sec)
+	srv.Let(1)
+	same(t, "the server", srv.Stored(), `{"drawings":{"S":[{"id":"a"},{"id":"m"},{"id":"n"}]}}`)
+	same(t, "the page", view(s), srv.Stored())
+
+	// The same with a move of a that the desktop app takes back.
+	s, srv, clock, _ = page(t, `{"drawings":{"S":[{"id":"a","p":1}]}}`)
+	set(s, `{"drawings":{"S":[{"id":"a","p":1},{"id":"m"}]}}`)
+	clock.Advance(400 * ms)
+	srv.Lose(1, errors.New("no answer"))
+	set(s, `{"drawings":{"S":[{"id":"a","p":1},{"id":"m"},{"id":"n"}]}}`)
+	srv.Set(`{"drawings":{"S":[{"id":"a","p":2},{"id":"m"}]}}`)
+	s.Remote("desktop", []string{"drawings"})
+	srv.Set(`{"drawings":{"S":[{"id":"a","p":1},{"id":"m"}]}}`)
+	s.Remote("desktop", []string{"drawings"})
+	clock.Advance(5 * sec)
+	srv.Let(1)
+	same(t, "the server", srv.Stored(), `{"drawings":{"S":[{"id":"a","p":1},{"id":"m"},{"id":"n"}]}}`)
+	same(t, "the page", view(s), srv.Stored())
+}
+
+// Two PATCHes lose their answers, and the page sees that the server has the list of the second. When the
+// desktop app then removes what the second added, the list is the first one's again, but it is the
+// desktop's: n stays away.
+func TestARemovalElsewhereAfterTheServerHadThePagesListStays(t *testing.T) {
+	s, srv, clock, _ := page(t, `{"drawings":{"S":[{"id":"a"}]}}`)
+	set(s, `{"drawings":{"S":[{"id":"a"},{"id":"m"}]}}`)
+	clock.Advance(400 * ms)
+	srv.Lose(1, errors.New("no answer"))
+	set(s, `{"drawings":{"S":[{"id":"a"},{"id":"m"},{"id":"n"}]}}`)
+	clock.Advance(400 * ms)
+	srv.Lose(1, errors.New("no answer"))
+	srv.Set(`{"layout":"9"}`)
+	s.Remote("desktop", []string{"layout", "drawings"})
+	sent(t, srv, `{"drawings":{"S":[{"id":"a"},{"id":"m"}]}}`, `{"drawings":{"S":[{"id":"a"},{"id":"m"},{"id":"n"}]}}`)
+	same(t, "the page", view(s), `{"layout":"9","drawings":{"S":[{"id":"a"},{"id":"m"},{"id":"n"}]}}`)
+	srv.Set(`{"drawings":{"S":[{"id":"a"},{"id":"m"}]}}`)
+	s.Remote("desktop", []string{"drawings"})
+	same(t, "the page", view(s), `{"layout":"9","drawings":{"S":[{"id":"a"},{"id":"m"}]}}`)
+	clock.Advance(60 * sec)
+	for srv.Waiting() {
+		srv.Let(1)
+	}
+	same(t, "the server", srv.Stored(), `{"layout":"9","drawings":{"S":[{"id":"a"},{"id":"m"}]}}`)
+	same(t, "the page", view(s), srv.Stored())
+}
+
+// A PATCH times out before the server has written it, the retry reads the list the first PATCH was made
+// for and is sent for the same revision, and then the first PATCH lands. The user deletes m meanwhile:
+// the retry's 409 read finds the first PATCH's list, which is still the page's own, and m stays deleted.
+func TestALostPatchThatLandsAfterItsRetryKeepsADeletion(t *testing.T) {
+	s, srv, clock, _ := page(t, `{"drawings":{"S":[{"id":"a"}]}}`)
+	set(s, `{"drawings":{"S":[{"id":"a"},{"id":"m"}]}}`)
+	clock.Advance(400 * ms)
+	srv.Fail(1, errors.New("timeout"))
+	clock.Advance(5 * sec)
+	srv.Set(`{"drawings":{"S":[{"id":"a"},{"id":"m"}]}}`)
+	set(s, `{"drawings":{"S":[{"id":"a"}]}}`)
+	clock.Advance(60 * sec)
+	for srv.Waiting() {
+		srv.Let(1)
+		clock.Advance(60 * sec)
+	}
+	same(t, "the server", srv.Stored(), `{"drawings":{"S":[{"id":"a"}]}}`)
+	same(t, "the page", view(s), `{"drawings":{"S":[{"id":"a"}]}}`)
+}
+
+// A lost PATCH's list is still on the server and the page reads it twice, an event and then its save,
+// with the user's edits in between and a 409 round from a drawing the desktop adds: nothing of the
+// page's is lost or kept.
+func TestALostPatchsListReadTwiceLosesNothing(t *testing.T) {
+	s, srv, clock, _ := page(t, `{"drawings":{"S":[{"id":"a"}]}}`)
+	set(s, `{"drawings":{"S":[{"id":"a"},{"id":"m"}]}}`)
+	clock.Advance(400 * ms)
+	srv.Lose(1, errors.New("no answer"))
+	set(s, `{"drawings":{"S":[{"id":"a"},{"id":"n"}]}}`)
+	s.Remote("desktop", []string{"drawings"})
+	set(s, `{"drawings":{"S":[{"id":"a"},{"id":"n"},{"id":"p"}]}}`)
+	s.Remote("desktop", []string{"drawings"})
+	clock.Advance(5 * sec)
+	srv.Set(`{"drawings":{"S":[{"id":"a"},{"id":"m"},{"id":"x"}]}}`)
+	for i := 0; srv.Waiting() && i < 6; i++ {
+		srv.Let(1)
+		clock.Advance(60 * sec)
+	}
+	same(t, "the server", srv.Stored(), `{"drawings":{"S":[{"id":"a"},{"id":"x"},{"id":"n"},{"id":"p"}]}}`)
+	same(t, "the page", view(s), srv.Stored())
 }

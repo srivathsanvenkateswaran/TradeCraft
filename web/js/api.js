@@ -1,5 +1,6 @@
 // Thin wrapper over the local server. Writes carry the x-qt header the server requires.
-// With a timeout (ms) a request that has no answer by then fails.
+// With a timeout (ms) a request that has no answer by then fails. The error of a refused request has
+// the response's `status`.
 async function req(method, url, body, { timeout, ...init } = {}) {
   if (timeout) {
     const ctl = new AbortController();
@@ -29,7 +30,7 @@ async function req(method, url, body, { timeout, ...init } = {}) {
   // A browser on another machine whose pairing was revoked: the pairing page, and back here after.
   if (res.status === 401 && globalThis.location)
     location.assign("/pair?next=" + encodeURIComponent(location.pathname + location.search));
-  if (!res.ok) throw new Error(data?.error || data || `HTTP ${res.status}`);
+  if (!res.ok) throw Object.assign(new Error(data?.error || data || `HTTP ${res.status}`), { status: res.status });
   return data;
 }
 

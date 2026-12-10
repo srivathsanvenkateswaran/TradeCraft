@@ -78,7 +78,7 @@ func TestThePageStartsWithoutAServer(t *testing.T) {
 // With the state loaded there is no such message, and the chart's own load says what it couldn't get.
 func TestThePageStartsOnAState(t *testing.T) {
 	_, w := openPage(t, fakeServer{
-		"GET /api/health": `{"dataDirId":"abc","dataDir":"/data","drawingsBySymbol":true}`,
+		"GET /api/health": `{"dataDirId":"abc","dataDir":"/data","drawingsBySymbol":true,"drawingsRev":true}`,
 		"GET /api/state":  `{"panes":[{"symbol":"BINANCE:ETHUSDT","tf":"1h"}]}`,
 	})
 	for _, text := range w.Texts() {
@@ -344,7 +344,7 @@ func TestTheEventStream(t *testing.T) {
 // The store reports two kinds of error. Only a save that failed is "Couldn't save, trying again".
 func TestWhatThePageSaysOfTheStoresErrors(t *testing.T) {
 	srv := fakeServer{
-		"GET /api/health": `{"dataDirId":"abc","dataDir":"/data","drawingsBySymbol":true}`,
+		"GET /api/health": `{"dataDirId":"abc","dataDir":"/data","drawingsBySymbol":true,"drawingsRev":true}`,
 		"GET /api/state":  `{}`,
 	}
 	woke := make(chan struct{}, 1)
@@ -371,7 +371,7 @@ func TestWhatThePageSaysOfTheStoresErrors(t *testing.T) {
 		}
 	}
 	// TradeCraft was started again on another folder, and the page had nothing to save.
-	srv["GET /api/health"] = `{"dataDirId":"other","dataDir":"/elsewhere","drawingsBySymbol":true}`
+	srv["GET /api/health"] = `{"dataDirId":"other","dataDir":"/elsewhere","drawingsBySymbol":true,"drawingsRev":true}`
 	st.Resync()
 	if !find("TradeCraft now uses another data folder, /elsewhere. Reload the page to see it") {
 		t.Errorf("another server: %v", w.Texts())
