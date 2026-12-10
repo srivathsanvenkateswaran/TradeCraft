@@ -144,15 +144,18 @@ const (
 	// RowAlign is Text alignment: a select of Top, Middle and Bottom and one of Left, Center and Right. Key is
 	// "style.textAlign", saved as "top center"; Options are the tool's defaults, the vertical one first.
 	RowAlign
-	RowTextColor // a named text colour and a font size: Key is the colour's, and the size is "style.fontSize"
+	// RowTextColor is RowTextStyle with a name before it: a Note's and a position's Text.
+	RowTextColor
 )
 
 // Row is a row of a settings tab.
 type Row struct {
-	Kind    RowKind
-	Label   string
-	Key     string    // what it writes: "color", "inputs.risk"
-	Options []string  // a RowSelect's choices
+	Kind  RowKind
+	Label string
+	Key   string // what it writes: "color", "inputs.risk"
+	// Options is a RowSelect's choices, the font sizes of a RowTextStyle or a RowTextColor, a RowAlign's two
+	// defaults, and the units of a RowNumber that has a select after its field (UnitValues).
+	Options []string
 	Part    PointPart // a RowPoint's fields
 	// NoOpacity is a colour row whose popup has no opacity (30.4).
 	NoOpacity bool

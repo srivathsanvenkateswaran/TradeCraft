@@ -38,7 +38,10 @@ type Style struct {
 	FontSize     float64 // sp
 	Levels       []Level
 	Stop, Target color.NRGBA // a position's fills
-	BrowserText  bool        // a text the browser made: white on a box in Line
+	// NoFill is a fill that isn't drawn: the dialog's Background check box unticked, saved as the style's
+	// "fillVisible": false (P: our key; the browser version doesn't read it). Fill keeps its colour.
+	NoFill      bool
+	BrowserText bool // a text the browser made: white on a box in Line
 }
 
 // browserBlue is the colour the browser draws a drawing in that has none (web/js/drawings.js, COLORS.line),
@@ -201,7 +204,19 @@ func (d *Drawing) readStyle() Style {
 		s.Target = c
 	}
 	s.BrowserText = id == "text" && st.TextColor == nil
+	if raw, ok := st.Extra["fillVisible"]; ok {
+		var on bool
+		s.NoFill = json.Unmarshal(raw, &on) == nil && !on
+	}
 	return s
+}
+
+// FillShown is the fill as it is drawn: Fill, or no colour for NoFill.
+func (s Style) FillShown() color.NRGBA {
+	if s.NoFill {
+		return color.NRGBA{}
+	}
+	return s.Fill
 }
 
 // readLevels is the saved levels that have a value. A level without a colour that parses has the default

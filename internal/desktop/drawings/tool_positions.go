@@ -84,7 +84,7 @@ var positionSettings = []Tab{
 		{Kind: RowColor, Label: "Lines", Key: "color"},
 		{Kind: RowColor, Label: "Stop color", Key: "style.stopColor"},
 		{Kind: RowColor, Label: "Target color", Key: "style.targetColor"},
-		{Kind: RowTextColor, Label: "Text", Key: "style.textColor"},
+		{Kind: RowTextColor, Label: "Text", Key: "style.textColor", Options: fontSizes},
 	}},
 }
 

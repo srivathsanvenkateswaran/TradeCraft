@@ -92,7 +92,7 @@ var channelBehaviour = Behaviour{
 			{Kind: RowLine, Label: "Line", Key: "color"},
 			{Kind: RowCheckColor, Label: "Background", Key: "style.fill"},
 		}},
-		lineSettings[1],
+		textTabAt("Top", "Left"),
 		{Name: "Coordinates", Rows: []Row{
 			{Kind: RowPoint, Label: "#1", Key: "points.0"},
 			{Kind: RowPoint, Label: "#2", Key: "points.1"},
@@ -119,7 +119,7 @@ func buildChannel(d *Drawing, sp Space, lk Look, out *Scene) {
 		mid := Line{A: Pt{ch.A.X, ch.A.Y + ch.Off/2}, B: Pt{ch.B.X, ch.B.Y + ch.Off/2}, Color: st.Line, Width: 1,
 			Pattern: channelPattern, Body: true}
 		out.Lines = append(out.Lines, mid)
-		out.Fills = append(out.Fills, Fill{P: []Pt{ch.A, ch.B, b2, a2}, Color: st.Fill, Body: true})
+		out.Fills = append(out.Fills, Fill{P: []Pt{ch.A, ch.B, b2, a2}, Color: st.FillShown(), Body: !st.NoFill})
 		out.Marks = append(out.Marks, Mark{Price: sp.Price(b2.Y), Color: st.Line})
 		channelText(d, ch, st, lk, out)
 	}

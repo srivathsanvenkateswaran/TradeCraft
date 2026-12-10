@@ -158,7 +158,8 @@ var rectBehaviour = Behaviour{
 			{Kind: RowLine, Label: "Border", Key: "color"},
 			{Kind: RowCheckColor, Label: "Background", Key: "style.fill"},
 		}},
-		lineSettings[1],
+		// The text is drawn in the middle of the box: TradingView's "Inside" (25.4), our Middle (P).
+		textTabAt("Middle", "Center"),
 		lineSettings[2],
 	},
 }
@@ -170,7 +171,7 @@ func buildRect(d *Drawing, sp Space, look Look, out *Scene) {
 	st := d.Style()
 	b := boxOf(d, sp)
 	// Its inside is a hit only while it is selected (the comparison of PR 6 with TradingView, item 2).
-	out.Fills = append(out.Fills, Fill{P: append([]Pt(nil), b.C[:]...), Color: st.Fill, Body: look.Selected})
+	out.Fills = append(out.Fills, Fill{P: append([]Pt(nil), b.C[:]...), Color: st.FillShown(), Body: look.Selected && !st.NoFill})
 	along := 0.0
 	for i := range 4 {
 		p, q := b.C[i], b.C[(i+1)%4]
@@ -298,7 +299,7 @@ func rangeBehaviour(price, time, edges bool) Behaviour {
 		Build: func(d *Drawing, sp Space, look Look, out *Scene) {
 			st := d.Style()
 			lk := rangeLook{
-				Fill: st.Fill, Line: st.Line, Arrow: st.Line, LabelFill: rangeLabelLight, LabelText: color.NRGBA{A: 0xff}, Marks: st.Line,
+				Fill: st.FillShown(), Line: st.Line, Arrow: st.Line, LabelFill: rangeLabelLight, LabelText: color.NRGBA{A: 0xff}, Marks: st.Line,
 				LineWidth: st.Width, ArrowWidth: st.Width, Head: 14, Price: price, Time: time, EdgeLines: edges,
 				LabelPadY: rangeLabelPadY,
 			}
@@ -324,7 +325,7 @@ func rangeBehaviour(price, time, edges bool) Behaviour {
 				{Kind: RowLine, Label: "Line", Key: "color"},
 				{Kind: RowCheckColor, Label: "Background", Key: "style.fill"},
 			}},
-			lineSettings[1],
+			plainTextTab,
 			lineSettings[2],
 		},
 	}

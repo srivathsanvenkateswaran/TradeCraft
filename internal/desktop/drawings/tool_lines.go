@@ -92,12 +92,31 @@ var lineSettings = []Tab{
 
 // textTab is a line's Text tab, as TradingView's (25.4, compared on 2026-12-09): the text's colour and size on
 // one row without a name, the text, and Text alignment, vertical starting at valign and Center.
-func textTab(valign string) Tab {
+func textTab(valign string) Tab { return textTabAt(valign, "Center") }
+
+// textTabAt is textTab with Text alignment starting at valign and halign: where the tool draws its text.
+func textTabAt(valign, halign string) Tab {
 	return Tab{Name: "Text", Rows: []Row{
 		{Kind: RowTextStyle, Key: "style.textColor", Options: fontSizes},
 		{Kind: RowText, Label: "Text", Key: "text"},
-		{Kind: RowAlign, Label: "Text alignment", Key: "style.textAlign", Options: []string{valign, "Center"}},
+		{Kind: RowAlign, Label: "Text alignment", Key: "style.textAlign", Options: []string{valign, halign}},
 	}}
+}
+
+// plainTextTab is the Text tab of a tool whose text has one place: the colour and size, and the text (a
+// range's, and a Text's own, 25.4).
+var plainTextTab = Tab{Name: "Text", Rows: []Row{
+	{Kind: RowTextStyle, Key: "style.textColor", Options: fontSizes},
+	{Kind: RowText, Label: "Text", Key: "text"},
+}}
+
+// UnitValues is how the units of a number row's select are saved, in the order of the row's Options, under
+// the row's key and "Unit": Risk's "%" and "Money" are inputs.riskUnit's "percent" and "money".
+func UnitValues(key string) []string {
+	if key == "inputs.risk" {
+		return []string{"percent", "money"}
+	}
+	return nil
 }
 
 // levelBehaviour is the behaviour of a one-point tool that marks a level: a horizontal line through the
