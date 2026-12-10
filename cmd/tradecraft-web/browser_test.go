@@ -615,11 +615,10 @@ func TestTypingSeveralLinesInThePage(t *testing.T) {
 	p.do("commit", "日本", false)
 	p.typed("!")
 	p.want("an input method", "ab\ncdx\ny\nz\nПривет مرحبا日本!")
+	// The last line is wider than the one above it: the up arrow goes to that line's end.
 	p.do("key", "ArrowUp", "ArrowUp")
 	p.typed("^")
-	if got := p.field.Text(); got == "ab\ncdx\ny\nz\nПривет مرحبا日本!^" {
-		t.Errorf("the up arrow didn't leave the last line: %q", got)
-	}
+	p.want("the up arrow", "ab\ncdx\ny\nz^\nПривет مرحبا日本!")
 }
 
 // Esc in a field of several lines gives up the keyboard and keeps the text.
@@ -630,7 +629,9 @@ func TestEscInAFieldOfSeveralLinesInThePage(t *testing.T) {
 	p.typed("b")
 	p.do("key", "Escape", "Escape")
 	p.want("Esc", "a\nb")
-	if got := p.browser.Call("focused").String(); got != "body" && got != "textarea" {
+	// Esc gives the keyboard back to the page: Gio's text area loses the browser's focus, as with a click on the
+	// chart, and the keys are the window's again.
+	if got := p.browser.Call("focused").String(); got != "body" {
 		t.Errorf("the browser's focus is on the %s", got)
 	}
 	if p.InField() {
