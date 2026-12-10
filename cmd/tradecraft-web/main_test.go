@@ -21,6 +21,7 @@ import (
 
 	"tradecraft/internal/desktop/kit/kittest"
 	"tradecraft/internal/desktop/shell"
+	"tradecraft/internal/state"
 	"tradecraft/internal/webclient"
 )
 
