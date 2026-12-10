@@ -1415,9 +1415,9 @@ All use the menu surface of §1.4. Rows 32px tall (plain text menus and selects 
 
 | Menu | Rows in order (separators as "—") | Width |
 |---|---|---|
-| Chart pane | Copy price 184.88 · Paste (⌘ V) — Add alert on AAPL at 184.88… (⌥ A) · Buy 1 AAPL @ 184.88 limit (⌥ ⇧ B) · Sell 1 AAPL @ 184.88 stop · Add order on AAPL at 184.88… (⇧ T) — Lock vertical cursor line by time — Table view · Object tree — Remove 1 indicator — Settings… | 296 |
-| Price scale | ✓ Auto (fits data to screen) · Lock price to bar ratio (value "3.3368" as hint) · Scale price chart only · Invert scale (⌥ I) — ✓ Regular · Percent (⌥ P) · Indexed to 100 · Logarithmic (⌥ L) — Move scale to left — Labels › · Lines › · ✓ Plus button — More settings… (gear icon) | 255 |
-| Time scale | Time zone › · Session breaks — More settings… | 162 |
+| Chart pane | Copy price 184.88 · Paste (⌘ V) — Add alert on AAPL at 184.88… (⌥ A) · Buy 1 AAPL @ 184.88 limit (⌥ ⇧ B) · Sell 1 AAPL @ 184.88 stop · Add order on AAPL at 184.88… (⇧ T) — Lock vertical cursor line by time — Table view · Object tree — Remove 1 indicator — Settings… | 355 (30.12; 296 was out of date) |
+| Price scale | ✓ Auto (fits data to screen) · Lock price to bar ratio (value "3.3368" as hint) · Scale price chart only · Invert scale (⌥ I) — ✓ Regular · Percent (⌥ P) · Indexed to 100 · Logarithmic (⌥ L) — Move scale to left — Labels › · Lines › · ✓ Plus button — More settings… (gear icon) | 278 (30.12; 255 was out of date) |
+| Time scale | Time zone › · Session breaks — More settings… | 160.7 (30.12) |
 
 ---
 
@@ -2110,7 +2110,7 @@ The Cursors rows have a star and no help button; the Magnets, Lock, Hide and Rem
 | Magic | its own image | both |
 | Eraser | its own image | both |
 
-The crosshair's lines are #9c9c9c, 1 px, with a dash of 5 and a gap of 6 px at pixel ratio 1; the vertical one is on a bar's middle. Its labels on the axes are #303030 / #000, the price one 21 high. Cross, Dot, Arrow and the horizontal and vertical cursors are kept in `localStorage` (`tradingview.chart.cursorPreference`); Demonstration, Magic and Eraser aren't. The "+" button at the pane's right edge, level with the pointer: a 21 × 21 box #303030 with left corners radius 2, a white 8 × 8 plus of 1 px strokes inside a white 1 px ring of radius 7.
+The crosshair's lines are #9c9c9c, 1 px, with a dash of 5 and a gap of 6 px at pixel ratio 1; the vertical one is on a bar's middle. Its labels on the axes are #303030 / #000, the price one 21 high. Cross, Dot, Arrow and the horizontal and vertical cursors are kept in `localStorage` (`tradingview.chart.cursorPreference`); Demonstration, Magic and Eraser aren't. The "+" button at the pane's right edge, level with the pointer: a 21 × 21 box #303030 with left corners radius 2, a white 8 × 8 plus of 1 px strokes inside a white 1 px ring of radius 7. Under the pointer the box is #636363 / #555555 with the CSS cursor `pointer`, and a click opens a menu (30.12).
 
 ### 24.9 Magnet, Keep drawing, Lock, Hide and Remove (beh, `localStorage`)
 
@@ -2672,7 +2672,7 @@ With `studies=RSI%40tv-basicstudies` the price pane is 1144 × 459 at 57, 43 and
 | Tooltips | the button's name and keys, 24 high, centred on the button, 4 px above it: "Zoom in" ⌘ + (142 wide), "Zoom out" ⌘ and a minus drawn as an icon, "Scroll to the left" and "Scroll to the right" an arrow key each (icons, not read), "Reset chart view" ⌥ R, "Scroll to the most recent bar" ⌥ ⇧ → |
 | A click | Zoom in: bar spacing 6 → 7.346 → 8.993 (×1.224 a click), the right offset kept at 10; Zoom out the reverse. Scroll to the left: the right offset 10 → 9 → 8, one bar a click; Scroll to the right +1. Reset chart view: spacing 6 and offset 10. The last-bar button from an offset of −60: offset 10, spacing kept. None is an undo entry |
 | Values tooltip on long press | a press held still on a bar: the box appears 697 ms after the press (`MutationObserver`, one press). 233 × 164, its left 12 px right of the pointer and its middle level with it; #131313 (dark), radius 6px, shadow `0 2px 4px rgba(0, 0, 0, 0.4)`, padding 10px 16px. Six rows 24 high (3 px above and below an 18 px line): Open, High, Low, Close, Change ("−1,016.15 (−1.34%)"), Vol ("9.46 K"); the name 13px/18px #dbdbdb, the value 13px/18px 600, right-aligned, in the bar's colour (#f23645 on a falling bar) |
-| Values tooltip, light theme | not measured: stage 2's PR 10 ran without the browser. The app draws the box in the light theme's card of the selected drawing's toolbar (FloatingBg, #fff; dark #131313 is the same token) with the theme's text for the names (P), and lets the pointer move a click's slop (4 dp; a finger a tap's) during the delay (P) |
+| Values tooltip, light theme and tolerance | measured in 30.12: #fff, names #000, shadow `0 2px 4px rgba(0, 0, 0, 0.2)`; any move during the delay cancels it; the delay is 404 ms, and the 697 ms above was a first press |
 | While held | moving the pointer moves the box with it and shows the bar under it; the chart doesn't pan. At x 800 the box still opened to the right, over the price axis |
 | When it goes | on release |
 | Narrow window | at 600, 480 and 360 px wide the drawing column is there, 0, 42, 52 × 758, with all its buttons; at 600 the right toolbar is gone. A reload at 360 wide gave the same |
@@ -2681,12 +2681,12 @@ With `studies=RSI%40tv-basicstudies` the price pane is 1144 × 459 at 57, 43 and
 
 | Menu | Measure |
 |---|---|
-| Price scale (right click on the axis) | 270 wide, opened at the pointer's height and moved left to end at the window's edge. Rows 32 high, lines between groups 13: Auto (fits data to screen) ✓, Lock price to bar ratio (its ratio, "493.0585", at the right), Scale price chart only, Invert scale ⌥ I — Regular ✓, Percent ⌥ P, Indexed to 100, Logarithmic ⌥ L — Move scale to left — Labels ›, Lines ›, Plus button ✓ — More settings… |
+| Price scale (right click on the axis) | 278 wide with room to its right (30.12; this pass's 270 was out of date), opened at the pointer's height and moved left to end at the window's edge. Rows 32 high, lines between groups 13: Auto (fits data to screen) ✓, Lock price to bar ratio (its ratio, "493.0585", at the right), Scale price chart only, Invert scale ⌥ I — Regular ✓, Percent ⌥ P, Indexed to 100, Logarithmic ⌥ L — Move scale to left — Labels ›, Lines ›, Plus button ✓ — More settings… |
 | Marks | a checked row has a 28 × 28 check mark at x 8, in #b8b8b8; the Regular to Logarithmic group, a choice of one, uses the same check mark, not a dot. Names start at x 40 |
 | Submenu rows | a chevron 10 wide at x 240 |
 | The gear's row | More settings…, its gear 28 × 28 at x 8 |
-| Time scale (right click on the axis) | 162 wide, opened upward from the pointer to end at the window's bottom: Time zone ›, Session breaks — More settings… (gear at x 8); the chevron at x 132 |
-| Time zone submenu | to the right, its left edge on the menu's right edge, 264 wide, as high as the window (0 to 800) and scrolled; 99 rows of 32: UTC ✓ (the check at x 8), Exchange, then the cities with their offsets ("(UTC-10) Honolulu" …) |
+| Time scale (right click on the axis) | 160.7 wide (30.12), at the pointer's x, moved up to end at the window's bottom: Time zone ›, Session breaks — More settings… (gear at x 10, 30.12); the chevron an 18 box at x 133 |
+| Time zone submenu | to the right, its left edge 6 inside the menu's right edge (30.12), 258.2 wide (30.12), as high as the window (0 to 800) and scrolled; 99 rows of 32: UTC ✓ (the check at x 8), Exchange, then the cities with their offsets ("(UTC-10) Honolulu" …) |
 
 ### 30.10 A selected drawing's price label (canvas, widget, 2026-12-09, 11:19–11:38 UTC)
 
@@ -2739,18 +2739,24 @@ Differences that stay, with their reason:
 
 ### 30.12 The chart's menus and controls beside tradingview.com (stage 2, PR 10)
 
-Not compared yet: PR 10 was built without the browser, which other work was using. Its golden images (`shell-chart-menu`, `shell-scale-menu`, `shell-time-menu`; the chart's `plus-button`, `nav-buttons`, `hold-tip`, `panes-resized`, both themes at 1× and 2×) are what to set beside tradingview.com at 1280 × 800, not signed in, in both themes:
+2026-12-09, 18:01–18:18 UTC, measured today beside PR 10's head (7190e7a) for its review: Chrome through the Playwright tools, 1280 × 800, pixel ratio 1, not signed in, BINANCE:BTCUSDT on 1D, dark and light; the chart page for the menus and controls, the widget with RSI for the panes. **CSS** is `getBoundingClientRect` and `getComputedStyle`, **beh** a click, a key or a timed press read with `MutationObserver`. Both origins' `localStorage` was saved first and put back after, key by key.
 
-| What | Compare with | Known to differ (the app's side) |
-|---|---|---|
-| The chart's menu | 10's row list and 296 width | only Copy price, Remove N indicators and Settings…, a line between them; the menu opens 4 dp under the pointer (P) |
-| The price scale's menu | 10 and 30.9: rows, marks at 8, names at 40, 255 wide, the gear's row | Lock price to bar ratio, Scale price chart only, Move scale to left, Labels and Lines aren't there; the gear is our 24-box icon at 28 dp; Regular and Indexed to 100's undo labels are ours |
-| The time scale's menu and its submenu | 30.9: 162 wide, chevron at 132, the submenu on the menu's edge, 264 wide | two zones (UTC and the local time), not TradingView's 99; no Session breaks |
-| The `+` button | 24.8 and 30.8, the light theme's #000 | a click draws a Horizontal line (decision 16, P); hidden while a tool is armed (P) |
-| The navigation buttons | 30.8's row, place, look, zones and fades | the dark theme's fill under the pointer (#303030, P); the shadow is a few rounded rectangles, not a blur; the fades are linear; the tooltips print only ⌥ R, the one key of theirs the app has |
-| The values tooltip | 30.8's box and rows | the light theme's colours and the pointer's tolerance during the delay weren't read (P, 30.8's row); a hold on a drawing shows nothing (P) |
-| A pane drag | 30.7's line, strip, 30 dp least, the pane's axis drag | a double click on the line does nothing (P); a pane's stretched range has no limits of its own |
-| A drawing in RSI's pane | 30.7 and 25.3: the Trendline, its handles and its axis labels | not compared |
+| What | Measured |
+|---|---|
+| Every right-click menu (chart, price scale, time scale, submenu) | card radius 10; padding 6 above and below; rows 32 high, inset 6 from each side of the card; the hover a 6-radius rounded rectangle on the inset row, #222222 / #f2f2f2; lines 13 high with a 1 px #303030 / #ebebeb line across the inset row; check and icon box 28 at x 10; names at x 42, 14px/18px #b8b8b8 / #000; key hints 12px/16px #8c8c8c / #707070, ending 10 before the card's right edge; a submenu's chevron an 18 box 28 from the card's right edge, #8c8c8c / #707070 |
+| Where it opens (beh) | its top left corner exactly at the pointer; moved up to end at the window's bottom when it doesn't fit (the chart menu opened at y 600 went to 371; the time scale menu opened at 745 ran from 679 to 800) |
+| The chart's menu | 355 × 429, 16 rows: Copy price 71,845.10 · Paste ⌘ V — Add alert on BTCUSDT at 71,845.10… ⌥ A · Sell 1 BTCUSDT @ 71,845.10 limit ⌥ ⇧ S · Buy 1 BTCUSDT @ 71,845.10 stop · Add order on BTCUSDT at 71,845.10… ⇧ T — Lock vertical cursor line by time — Table view · Object tree — Remove 1 indicator — Settings…; icons on Add alert, Sell, Buy, Add order and Settings (the price was above the last close; 10 saw Buy … limit ⌥ ⇧ B and Sell … stop below it) |
+| The price scale's menu | 278 × 480 opened with room to its right, the rows of 10; Labels › 298.8 × 345 and Lines › 258 × 172 open to whichever side has room, moved up to end at the window's bottom |
+| The time scale's menu | 160.7 × 121; the chevron an 18 box at x 133 |
+| The time zone submenu | 258.2 wide, its left edge 6 inside the menu's right edge; as high as the window (0 to 800), scrolled, 99 rows; UTC ticked on a fresh chart, and the clock reads "18:03:46 UTC": UTC is the default zone |
+| The `+` button | a click opens a menu 355 × 198, its right edge on the pane's edge and its top on the box's bottom: Add alert on BTCUSDT at 71,845.10… ⌥ A — Sell 1 BTCUSDT @ 71,845.10 limit ⌥ ⇧ S · Buy 1 BTCUSDT @ 71,845.10 stop · Add order on BTCUSDT at 71,845.10… ⇧ T — Draw horizontal line at 71,845.10 ⌥ H. Under the pointer the box is #636363 / #555555, CSS cursor `pointer` |
+| Navigation buttons | under the pointer #222222 in the dark theme (no change; icon #b8b8b8) and #f2f2f2 in the light; light shadow #dcdcdc, #e4e4e4, #eeeeee in the 3 px under a button; tooltips with keys in boxes #636363 ("Zoom in" ⌘ +, 142 × 24) |
+| Values tooltip, light theme | box #ffffff, radius 6, shadow `0 2px 4px rgba(0, 0, 0, 0.2)`, no border, padding 10px 16px; names #000000 13px/18px 400 at x 16; values 13px/18px 600 in the bar's colour, right-aligned to x 217 of 233; the same 233 × 164 and place as in the dark theme |
+| Values tooltip, delay (beh) | 403.0, 403.3, 403.8, 404.4 (dark), 408.8, 404.2, 404.6, 403.6 ms (light) from `mousedown` to the box; the page's first press took 622 ms while the box's node was made; 30.8's 697 ms was probably a first press |
+| Values tooltip, tolerance (beh) | 0 px: any `mousemove` while the button is held cancels the box (+1 px across, +1 px down, +0.4 px, and a move to the same coordinates, each 150 ms after the press, gave no box 1 s later); once the box shows, a 40 px move moves it |
+| Panes (widget, RSI) | as 30.7: the line, the 7 px strip with `row-resize`, its tint, a drag of 100 px, 30 least, no double click, the axis's `ns-resize` and its 1.392 stretch |
+
+What the app does where this wasn't measured, and still differs (P): the rows of what isn't built are shown disabled in the three menus and the `+`'s; the alert and order rows have no icons; in an indicator's pane the chart's menu copies the pane's value and has no alert or order rows; a right click on the `+` or a navigation button opens the chart's menu, and on a pane line nothing; a finger's tolerance during the hold's delay is a tap's; the box stays inside the chart at its right edge; navigation tooltips print only ⌥ R; a pane's scale menu has Auto, Regular and Logarithmic; the drawing's own right-click menu (Lock, Remove, Settings…) is still unread (a visitor can't draw on the chart page).
 
 ## Not seen
 
