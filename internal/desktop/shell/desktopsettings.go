@@ -205,7 +205,7 @@ func (s *Shell) layoutProxyDialog(gtx layout.Context) layout.Dimensions {
 	at := op.Offset(image.Pt(0, y)).Push(gtx.Ops)
 	lgtx := gtx
 	lgtx.Constraints = layout.Constraints{Max: image.Pt(gtx.Constraints.Max.X, gtx.Constraints.Max.Y)}
-	hint := th.Label(lgtx, d.problem, kit.Small, th.Down)
+	hint := th.Wrapped(lgtx, d.problem, kit.Small, th.Down)
 	at.Pop()
 	return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, y+max(hint.Size.Y, dp(proxyHintLine)))}
 }

@@ -54,6 +54,8 @@ type goldenScene struct {
 	size, crop image.Point
 	// data changes what the data answers before the first load starts.
 	data func(f *fakeData)
+	// config changes the shell's Config before it is made: the desktop's hooks, and the system it is on.
+	config func(cfg *Config)
 	// stillLoading is whether the scene starts at the window's first frame, with the first load running.
 	// The others start after the load has ended and the data sources have answered.
 	stillLoading bool
@@ -321,6 +323,9 @@ func renderShell(t *testing.T, gc goldenCase) *image.RGBA {
 		cfg.Now = func() time.Time { return now }
 		if scene.data != nil {
 			scene.data(f)
+		}
+		if scene.config != nil {
+			scene.config(cfg)
 		}
 	})
 	if !scene.stillLoading {
