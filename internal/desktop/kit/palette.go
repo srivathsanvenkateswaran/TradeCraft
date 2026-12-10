@@ -403,25 +403,26 @@ func swatch(gtx layout.Context, th *Theme, b *Button, c color.NRGBA, width unit.
 	return layout.Dimensions{Size: size}
 }
 
-// Lengths of the lower half and of the picker, in dp (measurements 8.4, 25.2 and 30.3). The places of the
-// thickness and the line style are proposed (P): 25.2 has their sizes and the card's height only.
+// Lengths of the lower half and of the picker, in dp (measurements 8.4, 25.2 and 30.3, and the places under
+// the grid as compared on 2026-12-09, 30.11: 6 dp lower than 30.3 read them, with 12 under the field). The
+// places of the thickness and the line style are proposed (P): 25.2 has their sizes and the card's height.
 const (
 	paletteOpacityHeight unit.Dp = 318
 	paletteLineHeight    unit.Dp = 436
-	paletteSepGap        unit.Dp = 12 // from the grid's last row to the line under it
-	paletteCustomY       unit.Dp = 224
+	paletteSepGap        unit.Dp = 15 // from the grid's last row to the line under it
+	paletteCustomY       unit.Dp = 230
 	palettePlusLine      unit.Dp = 13 // each bar of the "+"
-	paletteTitleY        unit.Dp = 256
+	paletteTitleY        unit.Dp = 262
 	paletteTitleLine     unit.Dp = 14 // the titles' line height, 12/14 sp
-	paletteSliderY       unit.Dp = 282
+	paletteSliderY       unit.Dp = 288
 	paletteSliderW       unit.Dp = 169
 	palettePercentX      unit.Dp = 189
-	palettePercentY      unit.Dp = 274
+	palettePercentY      unit.Dp = 280
 	palettePercentW      unit.Dp = 47
 	palettePercentPad    unit.Dp = 14 // right of the number, where the "%" is
-	paletteThickY        unit.Dp = 312
-	paletteStyleY        unit.Dp = 374
-	paletteChoiceGap     unit.Dp = 18 // from a title's top to its choices
+	paletteThickY        unit.Dp = 318
+	paletteStyleY        unit.Dp = 376
+	paletteChoiceGap     unit.Dp = 16 // from a title's top to its choices
 	paletteChoiceX       unit.Dp = 10
 	paletteChoiceH       unit.Dp = 32
 	paletteWidthW        unit.Dp = 57
