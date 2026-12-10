@@ -167,8 +167,8 @@ func TestEveryLicenceIsNamed(t *testing.T) {
 // new dependency) stops the generator, naming it.
 func TestEveryLicenceIsAllowed(t *testing.T) {
 	// goja's ftoa/LICENSE_LUCENE is Lucent's notice, SPDX's SMLNJ: that is on the list, HPND is not.
-	// regexp2's Unicode tables come under Unicode-3.0.
-	if !allowed["SMLNJ"] || allowed["HPND"] || !allowed["Unicode-3.0"] {
+	// regexp2's Unicode tables come under Unicode-3.0, Gio's text-input protocol glue under HPND-sell-variant.
+	if !allowed["SMLNJ"] || allowed["HPND"] || !allowed["Unicode-3.0"] || !allowed["HPND-sell-variant"] {
 		t.Errorf("SMLNJ allowed %v, HPND allowed %v, Unicode-3.0 allowed %v", allowed["SMLNJ"], allowed["HPND"], allowed["Unicode-3.0"])
 	}
 	for _, m := range notices.Modules() {
@@ -194,7 +194,11 @@ func TestDualLicencesKeepTheirExpression(t *testing.T) {
 	for _, m := range notices.Modules() {
 		byPath[m.Path] = m.License
 	}
-	if got := byPath["gioui.org"]; got != "Unlicense OR MIT" {
+	if got := byPath["gioui.org/shader"]; got != "Unlicense OR MIT" {
+		t.Errorf("gioui.org/shader is %q", got)
+	}
+	// Gio's own LICENSE keeps its choice inside the module's expression, beside its Wayland glue's notices.
+	if got := byPath["gioui.org"]; !strings.HasPrefix(got, "(Unlicense OR MIT) AND ") {
 		t.Errorf("gioui.org is %q", got)
 	}
 	// go-text's own files are Unlicense OR BSD-3-Clause; the HarfBuzz port in it is MIT.
@@ -366,6 +370,36 @@ func TestAChangedLicenceNeedsAnotherReview(t *testing.T) {
 	}
 	if h := textHash("a\r\nb\n"); h != textHash("a\nb\n") || len(h) != 16 {
 		t.Errorf("textHash = %q", h)
+	}
+}
+
+// A notice that lives only in a source file's header comment (Gio's Wayland glue, generated from the
+// Wayland protocols) comes in through overrides.txt as that comment, without the code around it.
+func TestSourceNoticesAreIncluded(t *testing.T) {
+	s := sectionOf(t, notices.Text(), "gioui.org")
+	for _, want := range []string{
+		"\n--- app/wayland_xdg_shell.h, from its header comment (MIT) ---\n\nCopyright © 2008-2013 Kristian Høgsberg\n",
+		"\n--- app/wayland_xdg_decoration.h, from its header comment (MIT) ---\n\nCopyright © 2018 Simon Ser\n",
+		"\n--- app/wayland_text_input.h, from its header comment (HPND-sell-variant) ---\n",
+		"Copyright © 2018       Purism SPC\n",
+		"Licence: (Unlicense OR MIT) AND HPND-sell-variant AND MIT\n",
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("Gio's section has no %q", want)
+		}
+	}
+	if strings.Contains(s, "#ifndef") || strings.Contains(s, " * ") || strings.Contains(s, "<pre>") {
+		t.Error("Gio's section has code or comment markup from the headers")
+	}
+	for in, want := range map[string]string{
+		"/* Generated */\n\n/**\n * @page x\n * <pre>\n *\n * Copyright © 2018 A\n *\n * Permission is granted.\n * </pre>\n */\nint x;\n": "Copyright © 2018 A\n\nPermission is granted.\n",
+		"// Copyright 2020 B\n// Use it.\n\npackage x\n":       "Copyright 2020 B\nUse it.\n",
+		"/*\n * Copyright (c) 2019 C\n * Free.\n */\nint y;\n": "Copyright (c) 2019 C\nFree.\n",
+		"int z; /* no notice */\n":                             "",
+	} {
+		if got := headerNotice(in); got != want {
+			t.Errorf("headerNotice(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
 

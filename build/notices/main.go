@@ -226,6 +226,47 @@ type File struct {
 	Rel     string // its path in the module, or in the repository for an extra
 	License string // its SPDX expression; "" for a NOTICE file
 	Text    string
+	Header  bool // Text is the notice in a source file's header comment, not the whole file
+}
+
+var (
+	// sourceFile is a file of code, whose notice is in its header comment: overrides.txt can add one.
+	sourceFile   = regexp.MustCompile(`\.(c|h|cc|cpp|m|go|s|js|mjs)$`)
+	blockComment = regexp.MustCompile(`(?s)/\*.*?\*/`)
+	lineComments = regexp.MustCompile(`(?m)(?:^[ \t]*//.*\n?)+`)
+	preBlock     = regexp.MustCompile(`(?s)<pre>(.*?)</pre>`)
+)
+
+// headerNotice is the copyright notice in a source file: the first comment that has "Copyright" in it, or
+// what its <pre> block holds (wayland-scanner's headers), without the comment's markers. It is "" when
+// no comment has one.
+func headerNotice(src string) string {
+	var comment string
+	for _, c := range append(blockComment.FindAllString(src, -1), lineComments.FindAllString(src, -1)...) {
+		if strings.Contains(c, "Copyright") && (comment == "" || strings.Index(src, c) < strings.Index(src, comment)) {
+			comment = c
+		}
+	}
+	if m := preBlock.FindStringSubmatch(comment); m != nil {
+		comment = m[1]
+	}
+	var lines []string
+	for _, l := range strings.Split(comment, "\n") {
+		l = strings.TrimLeft(l, " \t")
+		for _, marker := range []string{"/**", "/*", "*/", "//", "*"} {
+			if rest, ok := strings.CutPrefix(l, marker); ok {
+				l = rest
+				break
+			}
+		}
+		l = strings.TrimRight(strings.TrimSuffix(strings.TrimPrefix(l, " "), "*/"), " \t")
+		lines = append(lines, l)
+	}
+	text := strings.Trim(strings.Join(lines, "\n"), "\n")
+	if text == "" {
+		return ""
+	}
+	return text + "\n"
 }
 
 // override is one line of overrides.txt.
@@ -397,7 +438,15 @@ func collect(pkgs []Package, overrides map[string]*override) ([]*Module, []strin
 				problems = append(problems, fmt.Sprintf("%s %s: %v", path, m.Version, err))
 				continue
 			}
-			m.Files = append(m.Files, File{Rel: rel, Text: string(b)})
+			f := File{Rel: rel, Text: string(b)}
+			if sourceFile.MatchString(rel) { // a source file overrides.txt adds: its notice only
+				f.Header = true
+				if f.Text = headerNotice(f.Text); f.Text == "" {
+					problems = append(problems, fmt.Sprintf("%s %s: %s has no comment with a copyright notice", path, m.Version, rel))
+					continue
+				}
+			}
+			m.Files = append(m.Files, f)
 		}
 		slices.SortFunc(m.Binaries, byBinary)
 		problems = append(problems, nameModule(m, path, overrides)...)
@@ -583,7 +632,11 @@ func section(b *strings.Builder, m *Module, about string) {
 		if label == "" {
 			label = "notice"
 		}
+		rel := f.Rel
+		if f.Header {
+			rel += ", from its header comment"
+		}
 		text := strings.TrimRight(strings.ReplaceAll(f.Text, "\r\n", "\n"), "\n \t")
-		fmt.Fprintf(b, "\n--- %s (%s) ---\n\n%s\n", f.Rel, label, text)
+		fmt.Fprintf(b, "\n--- %s (%s) ---\n\n%s\n", rel, label, text)
 	}
 }

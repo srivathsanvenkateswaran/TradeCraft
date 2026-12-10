@@ -12,13 +12,15 @@ import (
 // allowed is every licence identifier TradeCraft may ship, by SPDX identifier. An expression is allowed
 // when every identifier in it is. Adding one is the owner's decision.
 //
-// Unicode-3.0 is here for github.com/dlclark/regexp2's syntax tables, generated from Unicode's data, which
+// HPND-sell-variant is here for the Wayland text-input protocol's notice, which Gio's Linux glue carries in
+// its source (app/wayland_text_input.h). Unicode-3.0 is here for github.com/dlclark/regexp2's syntax tables, generated from Unicode's data, which
 // asks only that its notice travel with them. SMLNJ is here for github.com/dop251/goja's ftoa/LICENSE_LUCENE, Lucent Technologies' 1998-99 permission
 // notice for the number formatting goja ports (the Standard ML of New Jersey licence's text): permissive,
 // asking only that the notice travel with the software.
 var allowed = map[string]bool{
 	"MIT": true, "BSD-2-Clause": true, "BSD-3-Clause": true, "ISC": true, "Apache-2.0": true,
 	"Unlicense": true, "MPL-2.0": true, "OFL-1.1": true, "CC0-1.0": true, "SMLNJ": true, "Unicode-3.0": true,
+	"HPND-sell-variant": true,
 }
 
 // texts are the canonical texts the matcher knows, from the SPDX licence list, one file per identifier.
