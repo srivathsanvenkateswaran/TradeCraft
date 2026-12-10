@@ -1,0 +1,124 @@
+# Stage 4, PR 13: The Watchlist's Details, Flags, Sections, Menus, Import and Export Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** The watchlist page becomes TradingView's "Watchlist, details, and news": under the list, the chart symbol's details (price, change, session, key stats, headlines, seasonals) behind a split handle; rows can be flagged in seven colours and flagged lists shown; `###` sections group rows; the row's right-click menu and the list's menu have their rows (Add to watchlist, Add to compare, Add alert through PR 8's registration, Add section, Upload list…, Export list…); lists import from and export to TradingView's text format.
+
+**Architecture:** `detailsPane` asks `market.Source.Details` and `News` for the chart's symbol (cancelled when it changes) and computes seasonals from daily bars with `internal/seasonals`, a port of `web/lib/seasonals.js`. Flags are `state.WatchlistFlags` (colour → symbols), shown as a coloured mark at the row's left and as virtual lists in the list menu, as TradingView's flagged lists. Sections are entries `###NAME` in a list; the row layout draws them as section 6.4's sticky headings. Import and export go through PR 7's `Config.Files`.
+
+**Tech Stack:** Go 1.27.1, the kit, stage 1b's watchlist (`watchlist.go`, `watchlist_draw.go`, `watchlist_dialogs.go`, `wldrag.go`), PR 7's registries, `market.Source`, `Config.Files`.
+
+**Spec:** overview decisions 25, 26, H7; measurements 6.1 (the details pane, the row), 6.2 and 6.4 (the row menu, sections' headings, the list menu and what TradeCraft left out), 6.5 (dragging), 32 (the details' sections), [A4] (flags, sections, the list menu signed in, the file format); parity design row "Watchlist import and export"; stage 3's plan ("Add X to compare"); today's `research.js` (news), `web/lib/seasonals.js`.
+
+## Global Constraints
+
+The overview's apply. For this PR:
+
+- Branch `app/stage-4-13-watchlist`, cut from `main` once PR 12 has merged (track C).
+- **Sections are skipped wherever symbols are read:** the Go side through `state.Symbols` (PR 6: alerts, the hub's subscriptions, the filler, the CLI); the shell's quotes and `Data.Resolve` calls through it too.
+- **Today's browser version keeps working on the lists:** it skips `###` entries (a one-line patch in `web/js/watchlist.js` and the quotes it asks for) and keeps `watchlistFlags`, which it doesn't know.
+- A flag, a section, a move between sections, an import: one `State.Update` each.
+- The details pane asks nothing while it is collapsed or the page isn't shown.
+
+## Review Focus
+
+- **A symbol in two sections, or a section with no rows.** Expected: as TradingView, a symbol is once per list (adding it again moves nothing, P until TM2); an empty section's heading stays. Task T58 `TestASymbolIsOncePerList`, `TestAnEmptySectionStays`.
+- **An imported file from TradingView with symbols TradeCraft can't resolve** (`TVC:DXY`, `ECONOMICS:USGDP`). Expected: they are kept in the list as entered and shown with the "no data" mark the row gives today, not dropped; the import says how many didn't resolve. Task T58 `TestUnresolvedImportsAreKept`.
+- **Flags across lists.** Expected: a flag belongs to the symbol, not the list (TradingView's flagged lists gather from every list, P until TM2). Task T57 `TestAFlagFollowsTheSymbol`.
+- **Details for a symbol whose sources rest or don't exist (India's news).** Expected: each section says what is missing, the price section still shows. Task T56 `TestAMissingSectionSaysWhy`.
+
+---
+
+### Task T56: The details pane and its headlines
+
+**Files:**
+- Create: `internal/desktop/shell/details.go`, `details_test.go`, `headlines.go`, `headlines_test.go`
+- Modify: `internal/desktop/shell/watchlist.go` (the split handle and the pane under the list), `prefs.go` (`Prefs.DetailsH`, `DetailsOpen`)
+
+**Interfaces:**
+- Consumes: `market.Source.Details`, `News`, `missingView`, `freshBadge`, `marketStatus`, `Config.OpenPage` (a headline's "More news" opens News Flow; TradingView opens a News view over the chart area with "Back to chart", measured, section 32.8: the shell does the same, its rows PR 15's), `Config.OpenURL` (PR 7).
+- Produces: `type detailsPane struct{ /* symbol, details, news, seasonals */ }`, `func (s *Shell) headlineRows(items []market.NewsItem) []kit.ListRow` (PR 15's News Flow uses it).
+
+- [ ] **Step 1: Read** section 32's details rows into the test's table (section 6.1 has the sizes measured so far).
+- [ ] **Step 2: Write the failing tests:** `TestTheSplitHandle` (5 dp, `ns-resize`, at section 6.4's place; the height remembered); `TestTheHead` (ticker 600 14px, the name and exchange 12/22, the type 12/17 #8c8c8c, section 6.4); `TestThePriceAndChange` (600 28/36 with the currency 12/16; the change 600 16/24); `TestTheSessionLine` ("Market open" 13/18 #089981, from `marketStatus`); `TestKeyStats` (Volume and Avg. volume (30D), then section 32's rows the source fills); `TestHeadlinesUnderTheStats` (a row's title, source and age; a click opens the publisher's page); `TestAMissingSectionSaysWhy`; `TestTheChartsSymbolDrivesIt` (a symbol change cancels the old request); `TestNothingAskedWhileCollapsed`; goldens: AAPL and BTCUSDT, both themes.
+- [ ] **Step 3: Run** `go test ./internal/desktop/shell/ -run 'SplitHandle|TheHead|PriceAndChange|SessionLine|KeyStats|HeadlinesUnder|MissingSection|ChartsSymbolDrives|NothingAskedWhile'`. Expected: FAIL.
+- [ ] **Step 4: Implement.**
+- [ ] **Step 5: Run** the package; draw the goldens in CI. Expected: PASS.
+- [ ] **Step 6: Commit** `git commit -m "Watchlist: the chart symbol's details and headlines under the list"`
+
+---
+
+### Task T57: Flags and the row's menu
+
+**Files:**
+- Create: `internal/desktop/shell/wlflags.go`, `wlflags_test.go`, `wlmenus.go`, `wlmenus_test.go`, `internal/desktop/icons/src/flag.svg`
+- Modify: `internal/desktop/shell/watchlist_draw.go` (the flag's mark), `watchlist.go` (right click opens the menu; multi-select for the menu as section 6.4's selected row fill)
+
+**Interfaces:**
+- Consumes: `state.WatchlistFlags`, `addMenuRow` (`MenuWatchlistRow`: the rows of H7 in their order, the alert row registered by PR 8), stage 3's `addCompare`.
+- Produces: `type flags struct{}`, `func (s *Shell) setFlag(symbols []string, colour string)`, `type rowMenu struct{}`.
+
+- [ ] **Step 1: Write the failing tests:** `TestTheRowMenusRowsInOrder` (H7: Flag/Unflag X ⌥↵, the seven colours, a line, Add X to watchlist ›, Add X to compare, a line, Add section, Add symbol; 252 wide, rows 32; Add note isn't shown); `TestFlagIsOneUpdate`; `TestOptionEnterFlags` (the row's last colour, P: red); `TestAFlagFollowsTheSymbol`; `TestTheFlagsMark` (at the row's left, [A4]'s size); `TestFlaggedListsInTheListMenu` (each colour with a flag is a list to show); `TestAddToWatchlistSubmenu` (every list; one `Update`); `TestAddToCompare` (the active chart's `compare`, stage 3's colour rule); `TestTheSelectedRowsFill` (section 6.4's #142e61 / #bbd9fb); goldens: the menu and flagged rows, both themes.
+- [ ] **Step 2: Run** `go test ./internal/desktop/shell/ -run 'RowMenusRows|FlagIsOne|OptionEnterFlags|FlagFollows|FlagsMark|FlaggedLists|AddToWatchlistSub|AddToCompare|SelectedRowsFill'`. Expected: FAIL.
+- [ ] **Step 3: Implement;** `go generate ./internal/desktop/icons`.
+- [ ] **Step 4: Run** the package; draw the goldens in CI. Expected: PASS.
+- [ ] **Step 5: Commit** `git commit -m "Watchlist: flags in seven colours, and the row's menu with Add to compare"`
+
+---
+
+### Task T58: Sections, the list's menu, import and export
+
+**Files:**
+- Create: `internal/desktop/shell/wlsections.go`, `wlsections_test.go`, `wlimport.go`, `wlimport_test.go`, `web/test/watchlist-sections.test.mjs`
+- Modify: `internal/desktop/shell/watchlist_draw.go` (section headings, sticky), `wldrag.go` (dragging into and out of sections), the list menu (`MenuWatchlistList`: Add section, Upload list…, Export list…, and the alert row of PR 8; 6.4's "left out" rows now built), `web/js/watchlist.js` (skip `###`), `web/js/panels.js` (the quotes it asks for skip `###`)
+
+**Interfaces:**
+- Consumes: `Config.Files`, `Data.Resolve`.
+- Produces: `type sections struct{}`, `func parseList(text string) (entries []string)`, `func formatList(entries []string) string` (TradingView's: comma-separated, `###NAME` for a section, P until TM2), `func (s *Shell) importList()`, `func (s *Shell) exportList(name string)`.
+
+- [ ] **Step 1: Write the failing tests:** `TestAddSectionAsksItsName` (one `Update`: `###NAME` after the row it was asked on); `TestTheSectionHeading` (section 6.4: 300 × 37, the chevron, 11/16 capitals, sticky at the top while its rows scroll); `TestCollapsingASection` (P: not saved, as section 6.4 couldn't see); `TestDraggingIntoASection`; `TestASymbolIsOncePerList`; `TestAnEmptySectionStays`; `TestParseAndFormatRoundTrip` (a TradingView export with sections: the same text back); `TestUploadListMakesANewList` (named after the file, P until TM2); `TestUnresolvedImportsAreKept`; `TestExportListWritesTheFile`; node: `the browser skips sections`, `the browser keeps watchlistFlags`; goldens: a list with two sections, both themes.
+- [ ] **Step 2: Run** `go test ./internal/desktop/shell/ -run 'AddSection|SectionHeading|CollapsingASection|DraggingIntoA|OncePerList|EmptySection|ParseAndFormat|UploadList|UnresolvedImports|ExportList'` and `node --test web/test/watchlist-sections.test.mjs`. Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** the package and `node --test web/test/`; draw the goldens in CI. Expected: PASS.
+- [ ] **Step 5: Commit** `git commit -m "Watchlist: sections, the list's menu, and import and export in TradingView's format"`
+
+---
+
+### Task T59: Seasonals in the details, and the checks
+
+**Files:**
+- Create: `internal/seasonals/seasonals.go`, `seasonals_test.go`, `testdata/`, `internal/desktop/shell/seasonals.go`, `seasonals_view_test.go`, `golden_cases_watchlist_test.go`, `exit_watchlist_test.go`
+- Modify: `build/wasm-imports.sh` (allow `internal/seasonals`)
+
+**Interfaces:**
+- Consumes: daily bars through `Data.Candles` (10 years, 2,600 bars) for the chart's symbol, the details pane.
+- Produces:
+
+```go
+// package seasonals: web/lib/seasonals.js in Go.
+type Year struct{ Year int; Path []float64 } // % from 1 January, by day of year
+type Result struct{ Years []Year; Average []float64; Monthly map[int][12]float64 }
+func Of(bars []series.Candle, years int) Result
+```
+
+- [ ] **Step 1: Write the failing tests:** `seasonals`: `TestOfIsTheBrowsers` (the fixture's daily bars: the same paths, average and monthly table as `web/lib/seasonals.js` gives, recorded from node into `testdata/`); `shell`: `TestTheSeasonalsSection` (section 32's place in the details; P: a small chart of the last three years and the average, the monthly table under it on a click); `TestExitWatchlist` (flag two rows, add a section and drag a row into it, export, import the file as a new list, add a row to compare, open its details; reload on the same store: the same; today's browser version's fixture shows the lists without the section rows and keeps the flags); goldens, both themes.
+- [ ] **Step 2: Run** `go test ./internal/seasonals/ ./internal/desktop/shell/ -run 'OfIsTheBrowsers|SeasonalsSection|ExitWatchlist'`. Expected: FAIL.
+- [ ] **Step 3: Implement;** draw the goldens in CI and look at each.
+- [ ] **Step 4: Compare** the details pane, the row menu, flags and sections with tradingview.com in both themes (section 32, [A4]); list what differs in the pull request.
+- [ ] **Step 5: Commit** `git commit -m "Watchlist: seasonals in the details, golden images and exit checks"`
+
+---
+
+### Task T59a: The README
+
+**Files:**
+- Modify: `README.md` ("Desktop app (preview)": the watchlist; "What's in it": Seasonals)
+
+- [ ] **Step 1: Write** the details pane, flags, sections, the row's and list's menus, Upload list… and Export list… with the file's format, seasonals.
+- [ ] **Step 2: Check** each on a temp `-home` and `-port 0`; import a list exported from TradingView if the owner has one at hand.
+- [ ] **Step 3: Commit** `git commit -m "README: the watchlist's details, flags, sections, import and export"`
+
+## Self-review notes
+
+- **Checked in the code:** stage 1b's watchlist files and section 6.4's table of what it left out (sections, the list menu's rows, the right click, details under the list); `web/js/watchlist.js` and `addSymbol`; `web/lib/seasonals.js` (95 lines).
+- Notes ("Add note for X") stay out (overview, "Out").

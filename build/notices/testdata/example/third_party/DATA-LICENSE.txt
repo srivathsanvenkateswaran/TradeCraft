@@ -1,0 +1,3 @@
+Copyright 2026 Example Data Inc.
+
+The tables in tables.go are generated from Example Data, under its terms.

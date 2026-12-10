@@ -4,6 +4,7 @@
 //	tradecraft -open        start and open your browser
 //	PORT=4000 tradecraft    pick a port
 //	tradecraft -host 0.0.0.0     also answer other machines, once each browser is paired with a code
+//	tradecraft -version          print the version (the release calls this binary tradecraft-server)
 package main
 
 import (
@@ -27,6 +28,7 @@ import (
 	"tradecraft/internal/paths"
 	"tradecraft/internal/server"
 	"tradecraft/internal/store"
+	"tradecraft/internal/version"
 	"tradecraft/internal/webapp"
 	"tradecraft/web"
 )
@@ -44,7 +46,12 @@ func run() error {
 	port := flag.Int("port", envInt("PORT", 3777), "first port to try")
 	open := flag.Bool("open", os.Getenv("QT_OPEN") == "1", "open the browser once running")
 	dev := flag.Bool("dev", false, "serve the UI from the source checkout's web and internal/webapp/dist folders instead of the embedded copies")
+	showVersion := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
+	if *showVersion {
+		fmt.Println(version.Line("tradecraft-server"))
+		return nil
+	}
 	portSet := false
 	flag.Visit(func(f *flag.Flag) { portSet = portSet || f.Name == "port" })
 	if err := checkPort(*port, portSet, os.Getenv("PORT")); err != nil {
@@ -114,13 +121,13 @@ func run() error {
 	// URL, and tradecraft-cli sends its alert changes there. A crash leaves the record, and the next
 	// writer removes it.
 	info := instance.Info{Port: p, URL: server.LocalURL(*host, p), DataDir: store.DataDir,
-		Version: server.Version, Started: time.Now().UTC().Format(time.RFC3339)}
+		Version: version.Short(), Started: time.Now().UTC().Format(time.RFC3339)}
 	if err := writer.Announce(info); err != nil {
 		log.Printf("couldn't write %s: %v", instance.File, err)
 	}
 
 	url := info.PageURL()
-	fmt.Printf("\n  TradeCraft %s is running\n\n  Open:  %s\n  Stop:  Ctrl+C\n  Data:  %s\n", server.Version, url, store.DataDir)
+	fmt.Printf("\n  TradeCraft %s is running\n\n  Open:  %s\n  Stop:  Ctrl+C\n  Data:  %s\n", version.Short(), url, store.DataDir)
 	if *host != "127.0.0.1" && *host != "localhost" {
 		var lan []string
 		for _, a := range server.LANAddresses() {

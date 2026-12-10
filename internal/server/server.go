@@ -27,11 +27,9 @@ import (
 	"tradecraft/internal/jsonx"
 	"tradecraft/internal/state"
 	"tradecraft/internal/store"
+	"tradecraft/internal/version"
 	"tradecraft/internal/webapp"
 )
-
-// Version of the TradeCraft server.
-const Version = "0.1.0"
 
 // Config is how the server is set up.
 type Config struct {
@@ -300,7 +298,7 @@ func ReadText(r *http.Request, limit int64) (string, error) {
 // ---------- the front door ----------
 
 // ServeHTTP checks the address the caller typed, lets a browser on another machine in only once it is
-// paired (pairing.go), checks writes, then routes.
+// paired (pairing.go), checks writes, then routes. /pair and /licenses answer before the pairing gate.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !s.hostAllowed(r) {
 		sendText(w, 403, "Forbidden: TradeCraft only answers to this computer.")
@@ -308,6 +306,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == "/pair" || strings.HasPrefix(r.URL.Path, "/pair/") {
 		s.servePair(w, r)
+		return
+	}
+	if r.URL.Path == "/licenses" { // public: the third-party licences (routes_licenses.go)
+		serveLicenses(w, r)
 		return
 	}
 	r, stop, ok := s.gate(w, r)
@@ -468,7 +470,7 @@ func (s *Server) routesCore() {
 			"dataDir": store.DataDir,
 			// A page compares this with the one it was loaded with, to see whether its changes belong here.
 			"dataDirId": s.dataDirID,
-			"version":   Version,
+			"version":   version.Short(),
 			"runtime":   "go",
 			"platform":  platform(),
 			// PATCH /api/state leaves the drawings of symbols that it doesn't have.
