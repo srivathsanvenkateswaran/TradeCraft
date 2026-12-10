@@ -166,6 +166,10 @@ func TestEveryLicenceIsNamed(t *testing.T) {
 // Every identifier in the index is on the allowed list, and a licence that isn't (copyleft, pulled in by a
 // new dependency) stops the generator, naming it.
 func TestEveryLicenceIsAllowed(t *testing.T) {
+	// goja's ftoa/LICENSE_LUCENE is Lucent's notice, SPDX's SMLNJ: that is on the list, HPND is not.
+	if !allowed["SMLNJ"] || allowed["HPND"] {
+		t.Errorf("SMLNJ allowed %v, HPND allowed %v", allowed["SMLNJ"], allowed["HPND"])
+	}
 	for _, m := range notices.Modules() {
 		if bad := disallowed(m.License); len(bad) > 0 {
 			t.Errorf("%s %s: %v isn't allowed", m.Path, m.Version, bad)
@@ -210,7 +214,7 @@ func TestNestedLicencesAreIncluded(t *testing.T) {
 	text := notices.Text()
 	for module, files := range map[string][]string{
 		"github.com/go-text/typesetting": {"harfbuzz/LICENSE (MIT)"},
-		"github.com/dop251/goja":         {"ftoa/LICENSE_LUCENE (HPND)", "ftoa/internal/fast/LICENSE_V8 (BSD-3-Clause)"},
+		"github.com/dop251/goja":         {"ftoa/LICENSE_LUCENE (SMLNJ)", "ftoa/internal/fast/LICENSE_V8 (BSD-3-Clause)"},
 		"github.com/evanw/esbuild":       {"internal/xxhash/LICENSE.txt (MIT)"},
 	} {
 		s := sectionOf(t, text, module)

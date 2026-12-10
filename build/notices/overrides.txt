@@ -6,4 +6,4 @@
 # A line that no linked module needs any more fails the generator: remove it then.
 
 github.com/modelcontextprotocol/go-sdk MIT AND Apache-2.0 # LICENSE states a transition: earlier contributions MIT, new ones Apache-2.0; both texts included (its CC-BY-4.0 part covers documentation, which TradeCraft doesn't ship)
-github.com/dop251/goja/ftoa/LICENSE_LUCENE HPND # Lucent Technologies' 1998-99 permission notice and disclaimer for the dtoa code goja's ftoa ports: the Historical Permission Notice and Disclaimer, worded "both that the copyright notice and this permission notice and warranty disclaimer appear", which SPDX's HPND template doesn't quite cover; no closer SPDX identifier exists
+github.com/dop251/goja/ftoa/LICENSE_LUCENE SMLNJ # Lucent Technologies' 1998-99 notice for the dtoa code goja's ftoa ports; it matches SPDX's SMLNJ template, whose optional parts are "that" in "both that the copyright notice" and "and warranty disclaimer", and whose holder names vary

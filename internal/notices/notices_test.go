@@ -22,6 +22,7 @@ func TestNoticesIndexParses(t *testing.T) {
 	for path, license := range map[string]string{
 		"gioui.org":                              "Unlicense OR MIT",
 		"github.com/modelcontextprotocol/go-sdk": "MIT AND Apache-2.0",
+		"github.com/dop251/goja":                 "MIT AND SMLNJ AND BSD-3-Clause",
 		"go":                                     "BSD-3-Clause",
 		"inter":                                  "OFL-1.1",
 		"lightweight-charts":                     "Apache-2.0",

@@ -12,12 +12,12 @@ import (
 // allowed is every licence identifier TradeCraft may ship, by SPDX identifier. An expression is allowed
 // when every identifier in it is. Adding one is the owner's decision.
 //
-// HPND is here for github.com/dop251/goja's ftoa/LICENSE_LUCENE, Lucent Technologies' 1998 permission
-// notice for the number formatting goja ports: a Historical Permission Notice and Disclaimer, permissive,
+// SMLNJ is here for github.com/dop251/goja's ftoa/LICENSE_LUCENE, Lucent Technologies' 1998-99 permission
+// notice for the number formatting goja ports (the Standard ML of New Jersey licence's text): permissive,
 // asking only that the notice travel with the software.
 var allowed = map[string]bool{
 	"MIT": true, "BSD-2-Clause": true, "BSD-3-Clause": true, "ISC": true, "Apache-2.0": true,
-	"Unlicense": true, "MPL-2.0": true, "OFL-1.1": true, "CC0-1.0": true, "HPND": true,
+	"Unlicense": true, "MPL-2.0": true, "OFL-1.1": true, "CC0-1.0": true, "SMLNJ": true,
 }
 
 // texts are the canonical texts the matcher knows, from the SPDX licence list, one file per identifier.
