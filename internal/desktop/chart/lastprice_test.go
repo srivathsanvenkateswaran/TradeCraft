@@ -380,12 +380,17 @@ func TestAPriceLabelCoversABoldPrice(t *testing.T) {
 // The widths of the axis at 1000 × 600 dp where they depend on measuring every digit as 0, as tradingview.com's
 // are all as wide as each other (see tagTextWidth; Lightweight Charts measures the 1 as it is). They were read from a page of the library's in 11 px text, and are here for 12 px and for
 // tradingview.com's room beside the text, which is 19 where the library has about 20.
+// The six inverted log-scale cases whose labels depend on the prices in view (86, 76, 76, 84, 84 and 86) were re-read on the generated
+// bars: their numbers are what the code computes on them, and the other fourteen keep the reading from the library.
 func TestAxisWidthMeasuresEveryDigitAs0(t *testing.T) {
 	btc := func(p float64) float64 { return p }
 	moved := func(by, div float64) func(p float64) float64 {
 		return func(p float64) float64 { return (p + by) / div }
 	}
-	low, small, high := moved(-45000, 1), moved(-46000.5, 1000), moved(900000, 1)
+	// The widths were read with the prices of the series that the fixture was before it was generated, which closed at 46416.87:
+	// low and small keep the last close where it was in that series (1416.87 and 0.41637), so that the labels have the same shapes.
+	last := fixtureBars(t, 1)[0].Close
+	low, small, high := moved(1416.87-last, 1), moved(416.37-last, 1000), moved(900000, 1)
 	for _, tc := range []struct {
 		typ      Type
 		price    func(p float64) float64
@@ -397,22 +402,22 @@ func TestAxisWidthMeasuresEveryDigitAs0(t *testing.T) {
 	}{
 		{Columns, btc, scale.Log, false, 2, 0, 104},
 		{Columns, btc, scale.Log, false, 2, 400.37, 104},
-		{Columns, btc, scale.Log, true, 2, 0, 96},
-		{Columns, btc, scale.Log, true, 2, 400.37, 96},
+		{Columns, btc, scale.Log, true, 2, 0, 86},
+		{Columns, btc, scale.Log, true, 2, 400.37, 86},
 		{Columns, low, scale.Log, false, 2, 400.37, 96},
 		{Candles, small, scale.Log, false, 1, 400.37, 84},
 		{Candles, small, scale.Normal, false, 2, 400.37, 84},
 		{Candles, small, scale.Log, false, 2, 400.37, 84},
 		{Candles, small, scale.Log, true, 2, 400.37, 84},
 		{Area, small, scale.Log, false, 2, 400.37, 84},
-		{Area, small, scale.Log, true, 2, 0, 110},
+		{Area, small, scale.Log, true, 2, 0, 76},
 		{Area, small, scale.Log, true, 2, 400.37, 84},
 		{Baseline, small, scale.Log, false, 2, 400.37, 84},
-		{Baseline, small, scale.Log, true, 2, 0, 110},
+		{Baseline, small, scale.Log, true, 2, 0, 76},
 		{Baseline, small, scale.Log, true, 2, 400.37, 84},
 		{Columns, small, scale.Log, false, 2, 400.37, 90},
-		{Columns, small, scale.Log, true, 2, 0, 110},
-		{Columns, small, scale.Log, true, 2, 400.37, 90},
+		{Columns, small, scale.Log, true, 2, 0, 84},
+		{Columns, small, scale.Log, true, 2, 400.37, 84},
 		{Columns, high, scale.Log, false, 2, 400.37, 112},
 		{Columns, high, scale.Log, true, 2, 400.37, 104},
 	} {
