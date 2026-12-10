@@ -232,6 +232,10 @@ func (f *TextField) Caret() int {
 	return end
 }
 
+// CaretY is how far under the field's top the baseline of the caret's line is, in px, as of the last Layout:
+// what a caller that shows a part of a field of Lines scrolls by to keep the caret in view.
+func (f *TextField) CaretY() int { return int(f.editor.CaretCoords().Y) }
+
 // SetTextCaret is SetText with the caret after the first caret runes of s, for a field that writes what
 // is typed in its own form, as a date with its dashes, and keeps the caret where the typing was.
 func (f *TextField) SetTextCaret(s string, caret int) {

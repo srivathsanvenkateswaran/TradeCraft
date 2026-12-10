@@ -92,6 +92,30 @@ func styleValue(d *drawings.Drawing, key string) any {
 	return nil
 }
 
+// keyValue is styleValue for a drawing on the chart: a position's levels, as prices and in price steps, are
+// read in the space the drawing is drawn in (drawings.LevelKeyValue).
+func (s *Shell) keyValue(d *drawings.Drawing, key string) any {
+	if sp, ok := s.chart.DrawingSpace(d.ID()); ok {
+		if v, ok := drawings.LevelKeyValue(d, sp, key); ok {
+			return v
+		}
+	}
+	return styleValue(d, key)
+}
+
+// withKey is withStyle for a drawing on the chart: a position's level is set through drawings.SetLevelKey in
+// the drawing's space, which keeps the target and the stop on their sides of the entry and writes rr.
+func (s *Shell) withKey(raw state.Drawing, key string, v any) state.Drawing {
+	if f, ok := v.(float64); ok && raw.ID != nil {
+		if sp, ok := s.chart.DrawingSpace(*raw.ID); ok {
+			if d, ok := drawings.Decode(raw); ok && drawings.SetLevelKey(&d, sp, key, f) {
+				return d.Raw
+			}
+		}
+	}
+	return withStyle(raw, key, v)
+}
+
 // extraStyle is a key of the style that schema v2 doesn't name, as its JSON says: a switch that a dialog's
 // check box sets ("fillVisible", P) is on when it isn't saved.
 func extraStyle(st *state.Style, name string) any {

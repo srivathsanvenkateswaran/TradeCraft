@@ -149,3 +149,18 @@ func (c *Chart) DrawingPlot(id string) image.Rectangle {
 	}
 	return c.last.plot
 }
+
+// DrawingSpace is the space drawing id is drawn in, as of the last frame: its pane's (spaceIn), or the price
+// pane's for a drawing the layer didn't draw. The settings dialog reads and writes a position's levels with it,
+// in price steps. It is false before the chart has bars, and for a drawing whose indicator isn't on the chart.
+func (c *Chart) DrawingSpace(id string) (drawings.Space, bool) {
+	d := &c.draw
+	k := -1
+	if i := c.shownIndex(id); i >= 0 && i < len(d.panes) {
+		if d.panes[i] == paneNone {
+			return nil, false
+		}
+		k = d.panes[i]
+	}
+	return c.spaceIn(&c.last, k)
+}

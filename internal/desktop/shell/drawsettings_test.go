@@ -78,13 +78,16 @@ func (ts *testShell) clickRow(t *testing.T, i, part int) {
 	ts.w.Frame()
 }
 
-// typeInRow clicks a field of row i, types s over its text and presses Enter.
+// typeInRow clicks a field of row i, types s over its text and presses Enter; not in the text's field, where
+// Enter starts a line and every letter is a change.
 func (ts *testShell) typeInRow(t *testing.T, i, part int, s string) {
 	t.Helper()
 	ts.clickRow(t, i, part)
 	ts.w.Press("A", key.ModShortcut)
 	ts.w.Type(s)
-	ts.w.Press(key.NameReturn, 0)
+	if ts.dset.shown()[i].row.Kind != drawings.RowText {
+		ts.w.Press(key.NameReturn, 0)
+	}
 	ts.w.Frame()
 }
 
