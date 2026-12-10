@@ -23,6 +23,7 @@ func TestNoticesIndexParses(t *testing.T) {
 		"gioui.org":                              "Unlicense OR MIT",
 		"github.com/modelcontextprotocol/go-sdk": "MIT AND Apache-2.0",
 		"github.com/dop251/goja":                 "MIT AND SMLNJ AND BSD-3-Clause",
+		"github.com/dlclark/regexp2/v2":          "MIT AND BSD-3-Clause AND Unicode-3.0",
 		"go":                                     "BSD-3-Clause",
 		"inter":                                  "OFL-1.1",
 		"lightweight-charts":                     "Apache-2.0",

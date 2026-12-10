@@ -12,12 +12,13 @@ import (
 // allowed is every licence identifier TradeCraft may ship, by SPDX identifier. An expression is allowed
 // when every identifier in it is. Adding one is the owner's decision.
 //
-// SMLNJ is here for github.com/dop251/goja's ftoa/LICENSE_LUCENE, Lucent Technologies' 1998-99 permission
+// Unicode-3.0 is here for github.com/dlclark/regexp2's syntax tables, generated from Unicode's data, which
+// asks only that its notice travel with them. SMLNJ is here for github.com/dop251/goja's ftoa/LICENSE_LUCENE, Lucent Technologies' 1998-99 permission
 // notice for the number formatting goja ports (the Standard ML of New Jersey licence's text): permissive,
 // asking only that the notice travel with the software.
 var allowed = map[string]bool{
 	"MIT": true, "BSD-2-Clause": true, "BSD-3-Clause": true, "ISC": true, "Apache-2.0": true,
-	"Unlicense": true, "MPL-2.0": true, "OFL-1.1": true, "CC0-1.0": true, "SMLNJ": true,
+	"Unlicense": true, "MPL-2.0": true, "OFL-1.1": true, "CC0-1.0": true, "SMLNJ": true, "Unicode-3.0": true,
 }
 
 // texts are the canonical texts the matcher knows, from the SPDX licence list, one file per identifier.
@@ -191,12 +192,19 @@ func allowedList() string {
 	return strings.Join(ids, ", ")
 }
 
-// and joins expressions with AND, each once, in parentheses when it has an operator of its own.
+// and joins expressions with AND, each once, in parentheses when it has an OR of its own. An expression of
+// identifiers joined only by AND joins as its identifiers, so that each appears once.
 func and(exprs []string) string {
 	var seen []string
 	for _, e := range exprs {
-		if e != "" && !slices.Contains(seen, e) {
-			seen = append(seen, e)
+		parts := []string{e}
+		if !strings.Contains(e, " OR ") && !strings.Contains(e, "(") {
+			parts = strings.Split(e, " AND ")
+		}
+		for _, p := range parts {
+			if p = strings.TrimSpace(p); p != "" && !slices.Contains(seen, p) {
+				seen = append(seen, p)
+			}
 		}
 	}
 	if len(seen) == 1 {

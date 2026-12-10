@@ -207,8 +207,8 @@ func listPackages(cfg Config) ([]Package, error) {
 	return all, errors.Join(errs...)
 }
 
-// licenceFile reports whether a file's name makes it a licence or NOTICE file.
-var licenceFile = regexp.MustCompile(`(?i)^(licen[cs]e|copying|notice|unlicense)`)
+// licenceFile reports whether a file's name makes it a licence, NOTICE or ATTRIB (attributions) file.
+var licenceFile = regexp.MustCompile(`(?i)^(licen[cs]e|copying|notice|unlicense|attrib)`)
 
 var noticeFile = regexp.MustCompile(`(?i)(^|[.])notice`)
 
@@ -232,6 +232,7 @@ type File struct {
 type override struct {
 	expr, reason string
 	sha          string // textHash of the text the person read
+	module, add  string // for an added file: its module, and its path in the module
 	line         int
 	used         bool
 }
@@ -248,9 +249,12 @@ func textHash(text string) string {
 // readOverrides reads overrides.txt, where each line names one licence file, reviewed by a person:
 //
 //	<module path>/<file in the module> <SPDX expression> # sha256:<hash of the text read> <reason>
+//	<module path> +<file in the module> <SPDX expression> # sha256:<hash> <reason>
 //
-// For an extra, the file is its path in the repository. The hash ties the line to the text: when the file
-// changes, the line no longer holds.
+// The first names a file the generator found and couldn't name. The second adds a file that the walk from
+// the linked packages doesn't reach, such as the licence of data a linked package was generated from,
+// kept in a folder of its own. For an extra, the file is its path in the repository. The hash ties the
+// line to the text: when the file changes, the line no longer holds.
 func readOverrides(text string) (map[string]*override, error) {
 	out := map[string]*override{}
 	var errs []error
@@ -264,6 +268,16 @@ func readOverrides(text string) (map[string]*override, error) {
 		comment = strings.TrimSpace(comment)
 		key, expr, _ := strings.Cut(strings.TrimSpace(body), " ")
 		expr = strings.TrimSpace(expr)
+		var module, add string
+		if rest, ok := strings.CutPrefix(expr, "+"); ok {
+			add, expr, _ = strings.Cut(rest, " ")
+			expr = strings.TrimSpace(expr)
+			if add == "" {
+				errs = append(errs, fmt.Errorf("%s:%d: %s names no file after +: write <module path> +<file in the module> <SPDX expression>", overridesFile, n, key))
+				continue
+			}
+			module, key = key, key+"/"+add
+		}
 		sha := shaRe.FindStringSubmatch(comment)
 		reason := comment
 		if sha != nil {
@@ -283,7 +297,7 @@ func readOverrides(text string) (map[string]*override, error) {
 				errs = append(errs, fmt.Errorf("%s:%d: %v", overridesFile, n, err))
 				continue
 			}
-			out[key] = &override{expr: expr, reason: reason, sha: strings.ToLower(sha[1]), line: n}
+			out[key] = &override{expr: expr, reason: reason, sha: strings.ToLower(sha[1]), module: module, add: add, line: n}
 		}
 	}
 	return out, errors.Join(errs...)
@@ -362,6 +376,11 @@ func collect(pkgs []Package, overrides map[string]*override) ([]*Module, []strin
 		}
 		for _, rel := range licencesAbove(p.Dir, p.ModuleDir) {
 			files[p.Module][rel] = true
+		}
+	}
+	for _, o := range overrides {
+		if files[o.module] != nil && o.add != "" {
+			files[o.module][o.add] = true
 		}
 	}
 	var mods []*Module

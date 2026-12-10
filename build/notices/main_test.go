@@ -167,8 +167,9 @@ func TestEveryLicenceIsNamed(t *testing.T) {
 // new dependency) stops the generator, naming it.
 func TestEveryLicenceIsAllowed(t *testing.T) {
 	// goja's ftoa/LICENSE_LUCENE is Lucent's notice, SPDX's SMLNJ: that is on the list, HPND is not.
-	if !allowed["SMLNJ"] || allowed["HPND"] {
-		t.Errorf("SMLNJ allowed %v, HPND allowed %v", allowed["SMLNJ"], allowed["HPND"])
+	// regexp2's Unicode tables come under Unicode-3.0.
+	if !allowed["SMLNJ"] || allowed["HPND"] || !allowed["Unicode-3.0"] {
+		t.Errorf("SMLNJ allowed %v, HPND allowed %v, Unicode-3.0 allowed %v", allowed["SMLNJ"], allowed["HPND"], allowed["Unicode-3.0"])
 	}
 	for _, m := range notices.Modules() {
 		if bad := disallowed(m.License); len(bad) > 0 {
@@ -206,6 +207,9 @@ func TestDualLicencesKeepTheirExpression(t *testing.T) {
 	if got := and([]string{"Unlicense OR BSD-3-Clause", "MIT", "MIT"}); got != "(Unlicense OR BSD-3-Clause) AND MIT" {
 		t.Errorf("and = %q", got)
 	}
+	if got := and([]string{"MIT AND BSD-3-Clause", "MIT", "Unicode-3.0"}); got != "MIT AND BSD-3-Clause AND Unicode-3.0" {
+		t.Errorf("and = %q", got)
+	}
 }
 
 // A licence beside the code it covers comes with that code's package, under its path in the module, and
@@ -216,6 +220,10 @@ func TestNestedLicencesAreIncluded(t *testing.T) {
 		"github.com/go-text/typesetting": {"harfbuzz/LICENSE (MIT)"},
 		"github.com/dop251/goja":         {"ftoa/LICENSE_LUCENE (SMLNJ)", "ftoa/internal/fast/LICENSE_V8 (BSD-3-Clause)"},
 		"github.com/evanw/esbuild":       {"internal/xxhash/LICENSE.txt (MIT)"},
+		// regexp2's ATTRIB holds Microsoft's MIT notice for the corefx code it ports and Go's BSD-3-Clause;
+		// its syntax tables are generated from Unicode data, whose licence sits in internal/unicodegen,
+		// where no linked package is: overrides.txt adds it.
+		"github.com/dlclark/regexp2/v2": {"ATTRIB (MIT AND BSD-3-Clause)", "internal/unicodegen/UNICODE-LICENSE.txt (Unicode-3.0)"},
 	} {
 		s := sectionOf(t, text, module)
 		for _, f := range files {
@@ -244,6 +252,29 @@ func TestNestedLicencesAreIncluded(t *testing.T) {
 	}
 	if s := sectionOf(t, without, "example.com/example"); strings.Contains(s, "LICENSE_V8") || !strings.Contains(s, "Licence: MIT\n") {
 		t.Errorf("without the nested package linked:\n%s", s)
+	}
+
+	// An ATTRIB file is collected like a licence; a file the walk doesn't reach comes in through overrides.txt.
+	b, err := os.ReadFile("testdata/example/third_party/DATA-LICENSE.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	added, err := Generate(Config{Root: root(t), Packages: fixtures(t, [3]string{"example", ".", "tradecraft"}, [3]string{"attrib", ".", "tradecraft"}),
+		Overrides: ptr("example.com/example +third_party/DATA-LICENSE.txt Unicode-3.0 # sha256:" + textHash(string(b)) + " the tables are generated from it\n")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := sectionOf(t, added, "example.com/example"); !strings.Contains(s, "Licence: MIT AND Unicode-3.0\n") || !strings.Contains(s, "\n--- third_party/DATA-LICENSE.txt (Unicode-3.0) ---\n") {
+		t.Errorf("with an added file:\n%s", s)
+	}
+	if s := sectionOf(t, added, "example.com/attrib"); !strings.Contains(s, "\n--- ATTRIB (MIT) ---\n") {
+		t.Errorf("an ATTRIB file:\n%s", s)
+	}
+	// An added file that isn't there is an error, not a silent gap.
+	_, err = Generate(Config{Root: root(t), Packages: fixtures(t, [3]string{"example", ".", "tradecraft"}),
+		Overrides: ptr("example.com/example +third_party/GONE.txt MIT # sha256:0123456789abcdef gone\n")})
+	if err == nil || !strings.Contains(err.Error(), "third_party/GONE.txt") {
+		t.Errorf("a missing added file: %v", err)
 	}
 }
 
@@ -286,7 +317,14 @@ func TestOverridesNeedAReason(t *testing.T) {
 			t.Errorf("%q: %v, want %q", text, err, want)
 		}
 	}
-	o, err := readOverrides("# a comment\n\nexample.com/x/LICENSE MIT AND Apache-2.0 # sha256:0123456789ABCDEF both texts\n")
+	if _, err := readOverrides("example.com/x + MIT " + h + "why\n"); err == nil || !strings.Contains(err.Error(), "names no file after +") {
+		t.Errorf("a + without a file: %v", err)
+	}
+	o, err := readOverrides("example.com/x +a/b.txt MIT " + h + "added\n")
+	if x := o["example.com/x/a/b.txt"]; err != nil || x == nil || x.module != "example.com/x" || x.add != "a/b.txt" || x.expr != "MIT" {
+		t.Errorf("an added file: %v %+v", err, x)
+	}
+	o, err = readOverrides("# a comment\n\nexample.com/x/LICENSE MIT AND Apache-2.0 # sha256:0123456789ABCDEF both texts\n")
 	if x := o["example.com/x/LICENSE"]; err != nil || x.expr != "MIT AND Apache-2.0" || x.reason != "both texts" || x.sha != "0123456789abcdef" {
 		t.Errorf("a good line: %v %+v", err, x)
 	}
