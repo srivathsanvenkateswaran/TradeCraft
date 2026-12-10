@@ -1121,3 +1121,99 @@ func TestOpenDoesNotRecoverADeletedFile(t *testing.T) {
 		t.Errorf("%s", got)
 	}
 }
+
+// Two browser tabs read the same drawings and both send their list of one symbol. The second one's is
+// based on a list that the first has replaced, so it is refused whole, and the first one's new drawing
+// stays.
+func TestPatchIfRefusesDrawingsBasedOnAnOlderList(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, `{"layout":"1","drawings":{"A":[{"id":"a"}]}}`)
+	st := open(t, dir)
+	rev, drawings := st.Drawings()
+	if !sameText(`{"A":[{"id":"a"}]}`, drawings) {
+		t.Fatalf("drawings: %s", drawings)
+	}
+	patchIf := func(body, rev string) error {
+		var p patch
+		if err := json.Unmarshal([]byte(body), &p); err != nil {
+			t.Fatal(err)
+		}
+		return st.PatchIf("http", p, rev)
+	}
+	if err := patchIf(`{"drawings":{"A":[{"id":"a"},{"id":"x"}]}}`, rev); err != nil {
+		t.Fatal(err)
+	}
+	told := 0
+	defer st.Subscribe(func(Change) { told++ })()
+	if err := patchIf(`{"layout":"4","drawings":{"A":[{"id":"a"},{"id":"y"}]}}`, rev); !errors.Is(err, ErrDrawingsChanged) {
+		t.Fatalf("the second tab's patch: %v", err)
+	}
+	is(t, st, dir, `{"layout":"1","drawings":{"A":[{"id":"a"},{"id":"x"}]}}`)
+	if told != 0 {
+		t.Errorf("a refused patch was announced %d times", told)
+	}
+	next, _ := st.Drawings()
+	if next == rev || next == "" {
+		t.Fatalf("the revision after a change is %q, before it %q", next, rev)
+	}
+	if err := patchIf(`{"drawings":{"A":[{"id":"a"},{"id":"x"},{"id":"y"}]}}`, next); err != nil {
+		t.Fatal(err)
+	}
+	is(t, st, dir, `{"layout":"1","drawings":{"A":[{"id":"a"},{"id":"x"},{"id":"y"}]}}`)
+
+	// Without a revision nothing is asked, as for the desktop app and every caller before this.
+	mustPatch(t, st, `{"drawings":{"A":[]}}`)
+	is(t, st, dir, `{"layout":"1","drawings":{"A":[]}}`)
+	// A patch without drawings is refused too when its revision is old: the caller asked.
+	if err := patchIf(`{"layout":"2v"}`, next); !errors.Is(err, ErrDrawingsChanged) {
+		t.Errorf("a patch of another key with an old revision: %v", err)
+	}
+	// The desktop app's changes count.
+	before, _ := st.Drawings()
+	st.Update("desktop", func(s *State) { s.Drawings.Set("B", []Drawing{{ID: ptr("d")}}) })
+	if after, _ := st.Drawings(); after == before {
+		t.Error("an Update of the drawings left their revision")
+	}
+	if err := patchIf(`{"drawings":{"A":[{"id":"z"}]}}`, before); !errors.Is(err, ErrDrawingsChanged) {
+		t.Errorf("a patch based on the drawings before an Update: %v", err)
+	}
+}
+
+// The revision is the same for the same drawings, whoever opens the folder.
+func TestDrawingsRevision(t *testing.T) {
+	dir := t.TempDir()
+	st := open(t, dir)
+	empty, drawings := st.Drawings()
+	if empty == "" || string(drawings) != "{}" {
+		t.Fatalf("no drawings: %q %s", empty, drawings)
+	}
+	mustPatch(t, st, `{"drawings":{"A":[{"id":"a"}]}}`)
+	rev, _ := st.Drawings()
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := open(t, dir).Drawings(); again != rev || rev == empty {
+		t.Errorf("after opening again %q, before %q, empty %q", again, rev, empty)
+	}
+}
+
+// The desktop app changes the drawings while a patch with a revision is being written. The patch is
+// refused, and neither the state nor the file keeps anything of it.
+func TestPatchIfWithAnUpdateDuringItsWrite(t *testing.T) {
+	delay(t, time.Hour)
+	var once sync.Once
+	var st *Store
+	update := func() {
+		st.Update("desktop", func(s *State) { s.Drawings.Set("A", []Drawing{{ID: ptr("a")}, {ID: ptr("desktop")}}) })
+	}
+	setVar(t, &syncFile, func(f *os.File) error { once.Do(update); return f.Sync() })
+	dir := t.TempDir()
+	write(t, dir, `{"layout":"1","drawings":{"A":[{"id":"a"}]}}`)
+	st = open(t, dir)
+	rev, _ := st.Drawings()
+	err := st.PatchIf("http", patch{"layout": json.RawMessage(`"4"`), "drawings": json.RawMessage(`{"A":[{"id":"a"},{"id":"x"}]}`)}, rev)
+	if !errors.Is(err, ErrDrawingsChanged) {
+		t.Fatalf("the patch: %v", err)
+	}
+	is(t, st, dir, `{"layout":"1","drawings":{"A":[{"id":"a"},{"id":"desktop"}]}}`)
+}

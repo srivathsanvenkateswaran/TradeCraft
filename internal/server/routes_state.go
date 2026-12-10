@@ -2,11 +2,17 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
+
+	"tradecraft/internal/state"
 )
 
 // Saved layout, watchlists and drawings: one JSON object, patched key by key, and drawings symbol by
-// symbol (see state.Store.Patch).
+// symbol (see state.Store.Patch). A browser tab sends a symbol's whole list, so it first reads the
+// drawings with their revision, merges its changes into them and sends the revision back as
+// ?drawingsRev=: the patch is taken only if the drawings are still those, and answered with 409 if not
+// (see state.Store.PatchIf). Without the parameter nothing is asked.
 func init() {
 	register(func(s *Server) {
 		s.api("GET /api/state", func(r *http.Request) (any, error) {
@@ -14,6 +20,13 @@ func init() {
 				return nil, s.stateErr
 			}
 			return Raw{Body: s.state.Raw()}, nil
+		})
+		s.api("GET /api/state/drawings", func(r *http.Request) (any, error) {
+			if s.stateErr != nil {
+				return nil, s.stateErr
+			}
+			rev, drawings := s.state.Drawings()
+			return map[string]any{"rev": rev, "drawings": drawings}, nil
 		})
 		patch := func(r *http.Request) (any, error) {
 			if s.stateErr != nil {
@@ -23,7 +36,11 @@ func init() {
 			if err := ReadBody(r, 20e6, &patch); err != nil {
 				return nil, err
 			}
-			if err := s.state.Patch("http", patch); err != nil {
+			err := s.state.PatchIf("http", patch, r.URL.Query().Get("drawingsRev"))
+			if errors.Is(err, state.ErrDrawingsChanged) {
+				return nil, Errorf(http.StatusConflict, "the drawings changed since this page read them")
+			}
+			if err != nil {
 				return nil, err
 			}
 			return map[string]bool{"ok": true}, nil

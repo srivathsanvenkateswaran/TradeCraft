@@ -61,9 +61,11 @@ const ICON = {
 };
 const css = (name) =>
   getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+// The random end keeps two tabs from giving the same id to drawings made in the same millisecond:
+// saving merges drawings by id, and would take one for an edit of the other.
 let uidSeq = 0;
 export const newUid = () =>
-  `i${Date.now().toString(36)}${(uidSeq++).toString(36)}`;
+  `i${Date.now().toString(36)}${(uidSeq++).toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 
 // A chart line can't skip a blank point: it joins the neighbours. A segment takes the colour of
 // the point it starts from, so hiding a gap means making the point before it transparent and

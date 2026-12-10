@@ -2,6 +2,8 @@ package state
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -32,6 +34,9 @@ var (
 )
 
 var errClosed = errors.New("the state is closed: TradeCraft is stopping")
+
+// ErrDrawingsChanged is PatchIf's error when the drawings aren't the ones its caller read.
+var ErrDrawingsChanged = errors.New("the drawings changed since they were read")
 
 // Change is what a subscriber is told.
 type Change struct {
@@ -152,24 +157,50 @@ func (s *Store) Get(key string) json.RawMessage {
 	return bytes.Clone(s.parts[key])
 }
 
-// Patch sets top-level keys and writes the file before it returns. A key replaces the stored one,
-// except drawings: an object there replaces the lists of the symbols it has, a symbol that is null is
-// removed, and other symbols stay. When Patch returns an error, the state is as it was, in memory and
-// for whoever opens the folder next.
-func (s *Store) Patch(origin string, patch map[string]json.RawMessage) error {
+// Drawings is the JSON of the drawings, {} when the state has none, and their revision: a hash of
+// them, which is the same for the same drawings in every process. See PatchIf.
+func (s *Store) Drawings() (rev string, drawings json.RawMessage) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	drawings = bytes.Clone(s.parts["drawings"])
+	if drawings == nil {
+		drawings = json.RawMessage("{}")
+	}
+	return drawingsRev(s.parts["drawings"]), drawings
+}
+
+func drawingsRev(drawings json.RawMessage) string {
+	sum := sha256.Sum256(drawings)
+	return hex.EncodeToString(sum[:12])
+}
+
+// PatchIf is Patch for a caller that made its patch from the drawings it read with Drawings, a
+// browser tab that merged its changes into them. With another revision than the one of the drawings
+// now it returns ErrDrawingsChanged and changes nothing, so that a list can't replace one that its
+// sender hasn't seen: the caller reads the drawings again. Without a revision it is Patch.
+func (s *Store) PatchIf(origin string, patch map[string]json.RawMessage, drawingsRev string) error {
 	for k, v := range patch {
 		if !json.Valid(v) {
 			return fmt.Errorf("%s isn't valid JSON", k)
 		}
 	}
-	if err := s.patch(patch); err != nil {
+	if err := s.patch(patch, drawingsRev); err != nil {
 		return err
 	}
 	s.tell(origin, slices.Sorted(maps.Keys(patch)))
 	return nil
 }
 
-func (s *Store) patch(patch map[string]json.RawMessage) error {
+// Patch sets top-level keys and writes the file before it returns. A key replaces the stored one,
+// except drawings: an object there replaces the lists of the symbols it has, a symbol that is null is
+// removed, and other symbols stay. When Patch returns an error, the state is as it was, in memory and
+// for whoever opens the folder next.
+func (s *Store) Patch(origin string, patch map[string]json.RawMessage) error {
+	return s.PatchIf(origin, patch, "")
+}
+
+// patch is Patch without telling the subscribers. rev is PatchIf's revision, or empty.
+func (s *Store) patch(patch map[string]json.RawMessage, rev string) error {
 	s.writing.Lock()
 	defer s.writing.Unlock()
 	s.mu.Lock()
@@ -179,6 +210,9 @@ func (s *Store) patch(patch map[string]json.RawMessage) error {
 	s.mu.Unlock()
 	if closed {
 		return errClosed
+	}
+	if rev != "" && drawingsRev(parts["drawings"]) != rev {
+		return ErrDrawingsChanged
 	}
 	if len(patch) == 0 {
 		return nil
@@ -198,6 +232,11 @@ func (s *Store) patch(patch map[string]json.RawMessage) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if rev != "" && !bytes.Equal(s.parts["drawings"], parts["drawings"]) {
+		// An Update changed the drawings during the write, so the patch was made from older ones after
+		// all. The file has it by now: the state in memory, which doesn't, goes over it.
+		return s.unwrite()
+	}
 	if patch["drawings"] != nil && !bytes.Equal(s.parts["drawings"], parts["drawings"]) {
 		values, written = patched(s.parts["drawings"], patch)
 	}
@@ -207,6 +246,22 @@ func (s *Store) patch(patch map[string]json.RawMessage) error {
 	s.parts = with(s.parts, written)
 	s.saved = changes
 	return nil
+}
+
+// unwrite writes the state in memory over a refused patch that the file has, and returns
+// ErrDrawingsChanged. The caller holds writing and mu, and an Update has set the timer, which writes
+// the state if this write fails.
+func (s *Store) unwrite() error {
+	parts, changes := s.parts, s.changes
+	s.mu.Unlock()
+	err := s.write(parts)
+	s.mu.Lock()
+	if err == nil {
+		s.saved = changes
+	} else {
+		log.Printf("couldn't write %s again after a refused change: %v", s.file, err)
+	}
+	return ErrDrawingsChanged
 }
 
 // replacesOdd reports whether patch has a fitting value for a top-level key whose stored value doesn't

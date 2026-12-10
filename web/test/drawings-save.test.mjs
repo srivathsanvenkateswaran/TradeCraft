@@ -1,7 +1,7 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { Saver } from "../js/persist.js";
-import { itemsMissingFrom, mergeDrawings } from "../js/drawings-merge.js";
+import { adoptInto, mergeDrawings, savedCopy } from "../js/drawings-merge.js";
 
 const SYM = "US:AAPL";
 const d = (id, price = 10, extra = {}) => ({
@@ -11,9 +11,13 @@ const d = (id, price = 10, extra = {}) => ({
   ...extra,
 });
 
-// The server's drawings merge, as Store.Patch does it on the Go side: a
-// symbol in the patch replaces that symbol's whole stored list.
-function mergePatch(server, patch) {
+// The server's drawings merge, as Store.PatchIf does it on the Go side: a symbol in the patch replaces
+// that symbol's whole stored list, and a patch that names a revision is refused whole, with 409, when
+// the drawings aren't the ones of that revision.
+const revOf = (server) => JSON.stringify(server.drawings || {});
+function mergePatch(server, patch, rev) {
+  if (rev !== undefined && rev !== revOf(server))
+    throw Object.assign(new Error("the drawings changed since this page read them"), { status: 409 });
   for (const [k, v] of Object.entries(patch)) {
     if (k !== "drawings" || !v) server[k] = v;
     else
@@ -24,39 +28,49 @@ function mergePatch(server, patch) {
   }
 }
 
-// One browser tab on `server`, as persist.test.mjs builds them, plus the
-// fetchDrawings the Saver uses to get the server's current drawings before
-// sending this tab's. PATCHes and (in gated mode) fetches wait for the test.
+// One browser tab on `server`, as persist.test.mjs builds them, plus the fetchDrawings the Saver uses
+// to get the server's current drawings and their revision before sending this tab's. PATCHes and (in
+// gated mode) fetches wait for the test. `shown` is the symbols the Saver told the page to draw again.
 function tab(server, { gatedFetches = false, loaded = null } = {}) {
-  const patches = [], errors = [], fetches = [];
+  const patches = [], errors = [], fetches = [], shown = [];
   let fetchAttempts = 0, fetchError = null;
   const state = structuredClone(loaded || server);
+  const read = () => ({ rev: revOf(server), drawings: structuredClone(server.drawings || {}) });
   const saver = new Saver({
     state,
     ready: async () => {},
     fetchDrawings: () => {
       fetchAttempts++;
       if (fetchError) return Promise.reject(new Error(fetchError));
-      if (!gatedFetches) return Promise.resolve(structuredClone(server.drawings || {}));
-      return new Promise((resolve) => fetches.push(() => resolve(structuredClone(server.drawings || {}))));
+      if (!gatedFetches) return Promise.resolve(read());
+      return new Promise((resolve) => fetches.push(() => resolve(read())));
     },
-    patch: (patch, keepalive) => {
+    patch: (patch, keepalive, rev) => {
       const body = structuredClone(patch);
       return new Promise((resolve, reject) =>
         patches.push({
           body,
           keepalive,
-          ok() { mergePatch(server, body); resolve(); },
+          rev,
+          ok() {
+            try {
+              mergePatch(server, body, rev);
+              resolve();
+            } catch (e) {
+              reject(e);
+            }
+          },
           fail: () => reject(new Error("no server")),
         }),
       );
     },
+    onDrawings: (symbols) => shown.push(...symbols),
     onError: (e) => errors.push(e.message),
     delay: 400,
     retry: 5000,
   });
   return {
-    state, patches, errors, fetches, saver,
+    state, patches, errors, fetches, saver, shown,
     get fetchAttempts() { return fetchAttempts; },
     setFetchError: (e) => (fetchError = e),
     resolveFetch: async (i = 0) => { fetches[i](); fetches.splice(i, 1); await settle(); },
@@ -143,7 +157,8 @@ test("a second save still keeps drawings added between saves", async () => {
   patches[0].ok();
   await settle();
   server.drawings[SYM].push(c);          // another tab adds c
-  state.drawings[SYM] = [];               // this tab deletes a
+  assert.deepEqual(state.drawings[SYM], [d("a", 11), b]); // the first save showed b here
+  state.drawings[SYM] = [b];              // this tab deletes a
   saver.changed();
   await tick(400);
   patches[1].ok();
@@ -151,44 +166,52 @@ test("a second save still keeps drawings added between saves", async () => {
   assert.deepEqual(server.drawings[SYM], [b, c]);
 });
 
-test("a drawing merged in but never visible isn't deleted when the only visible drawing is deleted", async () => {
+test("a drawing merged in from the server is shown after the save, and is then this page's to delete", async () => {
   const a = d("a", 10), b = d("b", 20);
   const server = serverWith(a);
-  const { state, patches, saver, tick } = tab(server);
+  const { state, patches, saver, shown, tick } = tab(server);
   server.drawings[SYM].push(b);           // added elsewhere after this tab loaded
-  state.drawings[SYM] = [d("a", 11)];     // move a: the save merges b in, unseen
+  state.drawings[SYM] = [d("a", 11)];     // move a: the save merges b in
   saver.changed();
   await tick(400);
   patches[0].ok();
   await settle();
   assert.deepEqual(server.drawings[SYM], [d("a", 11), b]);
-  state.drawings[SYM] = [];               // delete the only drawing this page shows
+  assert.deepEqual(state.drawings[SYM], [d("a", 11), b], "the page has the list the server has");
+  assert.deepEqual(shown, [SYM]);
+  await tick(10000);
+  assert.equal(patches.length, 1, "showing the server's list is nothing to save");
+  state.drawings[SYM] = [b];              // delete a
   saver.changed();
   await tick(400);
   patches[1].ok();
   await settle();
-  assert.deepEqual(server.drawings[SYM], [b], "b was never visible here, so it isn't this tab's to delete");
+  assert.deepEqual(server.drawings[SYM], [b]);
+  assert.deepEqual(shown, [SYM], "a save that changes nothing here doesn't draw again");
 });
 
-test("clearing drawings removes only what this page could see", async () => {
+test("clearing removes what this page shows, keeps what it never saw and then shows that", async () => {
   const a = d("a", 10), b = d("b", 20), c = d("c", 30);
   const server = serverWith(a, b);
   const { state, patches, saver, tick } = tab(server);
   server.drawings[SYM].push(c);           // unseen by this tab
-  state.drawings[SYM] = [d("a", 11), b];  // a save, which merges c in unseen
+  state.drawings[SYM] = [];               // "clear drawings" on this symbol
   saver.changed();
   await tick(400);
   patches[0].ok();
   await settle();
-  state.drawings[SYM] = [];               // "clear drawings" on this symbol
+  assert.deepEqual(server.drawings[SYM], [c], "c was never on this page, so it isn't this tab's to delete");
+  assert.deepEqual(state.drawings[SYM], [c], "and the page shows it from here on");
+  state.drawings[SYM] = [];               // cleared again, with everything in view
   saver.changed();
   await tick(400);
   patches[1].ok();
   await settle();
-  assert.deepEqual(server.drawings[SYM], [c]);
+  assert.deepEqual(server.drawings[SYM], [], "nothing comes back on a reload");
+  assert.deepEqual(state.drawings[SYM], []);
 });
 
-test("two tabs saving in the same round trip don't lose each other's new drawing", async () => {
+test("a second tab whose send lands after the first tab's whole save is refused, merges again and keeps both new drawings", async () => {
   const a = d("a", 10), x = d("x", 1), y = d("y", 2);
   const server = serverWith(a);
   const A = tab(server, { gatedFetches: true });
@@ -197,26 +220,153 @@ test("two tabs saving in the same round trip don't lose each other's new drawing
   B.state.drawings[SYM] = [a, y];
   A.saver.changed();
   B.saver.changed();
-  await A.tick(400); // both fetch [a] before either PATCH lands
+  await A.tick(400); // both read [a] before either PATCH lands
   assert.equal(A.fetches.length + B.fetches.length, 2);
   await A.resolveFetch(0);
   await B.resolveFetch(0);
   assert.equal(A.patches.length, 1);
   assert.equal(B.patches.length, 1);
-  A.patches[0].ok(); // server gains x; A's verification fetch is held
+  A.patches[0].ok(); // the server has [a, x], and A is done: nothing of its save is still under way
   await settle();
-  B.patches[0].ok(); // B's stale list overwrites the server, losing x
+  assert.equal(A.fetches.length, 0, "A doesn't read back");
+  await A.tick(10000);
+  B.patches[0].ok(); // B's list, made from [a], reaches the server only now
   await settle();
-  assert.deepEqual(server.drawings[SYM].map((i) => i.id), ["a", "y"]);
-  await A.resolveFetch(0); // A verifies: x is missing, so A merges again and resends
-  await B.resolveFetch(0); // B verifies: what B sent is there
+  assert.deepEqual(server.drawings[SYM], [a, x], "the server refused the list that would have dropped x");
+  await B.resolveFetch(0); // B reads again and merges into [a, x]
+  assert.equal(B.patches.length, 2);
+  B.patches[1].ok();
   await settle();
-  assert.equal(A.patches.length, 2, "A re-sends the merged list including x and y");
+  assert.deepEqual(server.drawings[SYM], [a, x, y], "neither new drawing is lost");
+  assert.deepEqual(B.state.drawings[SYM], [a, x, y], "B shows A's drawing");
+  assert.deepEqual(B.errors, []);
+  // A's next save doesn't take x, which it still shows, for deleted elsewhere.
+  A.state.drawings[SYM] = [d("a", 11), x];
+  A.saver.changed();
+  await A.tick(400);
+  await A.resolveFetch(0);
   A.patches[1].ok();
   await settle();
+  assert.deepEqual(server.drawings[SYM], [d("a", 11), x, y]);
+  assert.deepEqual(A.state.drawings[SYM], [d("a", 11), x, y]);
+});
+
+test("the first tab's send landing between the second tab's read and send is refused the same way", async () => {
+  const a = d("a", 10), x = d("x", 1), y = d("y", 2);
+  const server = serverWith(a);
+  const A = tab(server, { gatedFetches: true });
+  const B = tab(server, { gatedFetches: true });
+  A.state.drawings[SYM] = [a, x];
+  B.state.drawings[SYM] = [a, y];
+  A.saver.changed();
+  B.saver.changed();
+  await A.tick(400);
   await A.resolveFetch(0);
+  await B.resolveFetch(0);
+  B.patches[0].ok();
   await settle();
-  assert.deepEqual(server.drawings[SYM].map((i) => i.id), ["a", "y", "x"], "neither new drawing is lost");
+  A.patches[0].ok();
+  await settle();
+  await A.resolveFetch(0);
+  A.patches[1].ok();
+  await settle();
+  assert.deepEqual(server.drawings[SYM], [a, y, x]);
+});
+
+test("a desktop change to another symbol between the read and the send costs one more round, and nothing else", async () => {
+  const a = d("a", 10);
+  const server = serverWith(a);
+  const T = tab(server, { gatedFetches: true });
+  T.state.drawings[SYM] = [d("a", 11)];
+  T.saver.changed();
+  await T.tick(400);
+  await T.resolveFetch(0);
+  server.drawings["US:NVDA"] = [d("n")]; // the desktop app, in the same process
+  T.patches[0].ok();
+  await settle();
+  await T.resolveFetch(0);
+  T.patches[1].ok();
+  await settle();
+  assert.deepEqual(server.drawings, { [SYM]: [d("a", 11)], "US:NVDA": [d("n")] });
+  assert.deepEqual(T.errors, []);
+});
+
+test("drawings that keep changing under three sends fail the save, which the backoff tries again", async () => {
+  const a = d("a", 10);
+  const server = serverWith(a);
+  const { state, patches, errors, saver, tick } = tab(server);
+  state.drawings[SYM] = [d("a", 11)];
+  saver.changed();
+  await tick(400);
+  for (let i = 0; i < 3; i++) {
+    server.drawings.OTHER = [d(`o${i}`)]; // changed elsewhere before each send lands
+    assert.equal(patches.length, i + 1);
+    patches[i].ok();
+    await settle();
+  }
+  assert.equal(patches.length, 3, "three rounds, then the save fails");
+  assert.equal(errors.length, 1);
+  assert.deepEqual(server.drawings[SYM], [a]);
+  await tick(5000);
+  patches[3].ok();
+  await settle();
+  assert.deepEqual(server.drawings[SYM], [d("a", 11)]);
+});
+
+test("a layout change goes out though the drawings can't be read", async () => {
+  const a = d("a", 10);
+  const server = serverWith(a);
+  const T = tab(server);
+  T.state.layout = "2v";
+  T.state.drawings[SYM] = [d("a", 11)];
+  T.setFetchError("server down");
+  T.saver.changed();
+  await T.tick(400);
+  assert.deepEqual(T.patches.map((p) => [p.body, p.rev]), [[{ layout: "2v" }, undefined]], "sent alone, with no condition");
+  T.patches[0].ok();
+  await settle();
+  assert.equal(server.layout, "2v");
+  assert.deepEqual(T.errors, ["server down"]);
+  T.setFetchError(null);
+  await T.tick(5000);
+  assert.deepEqual(T.patches[1].body, { drawings: { [SYM]: [d("a", 11)] } }, "the layout isn't sent again");
+  T.patches[1].ok();
+  await settle();
+  assert.deepEqual(server.drawings[SYM], [d("a", 11)]);
+});
+
+test("a symbol whose value on the server isn't a list is left to the server", async () => {
+  const server = { layout: "1", drawings: { [SYM]: { weird: true }, OK: [] } };
+  const { state, patches, errors, saver, tick } = tab(server, { loaded: { layout: "1", drawings: { OK: [] } } });
+  state.drawings[SYM] = [d("a", 10)];
+  state.drawings.OK = [d("b", 20)];
+  saver.changed();
+  await tick(400);
+  assert.deepEqual(patches[0].body, { drawings: { OK: [d("b", 20)] } });
+  patches[0].ok();
+  await settle();
+  assert.deepEqual(server.drawings, { [SYM]: { weird: true }, OK: [d("b", 20)] });
+  assert.deepEqual(errors, []);
+  await tick(60000);
+  assert.equal(patches.length, 1, "and it isn't tried over and over");
+});
+
+test("the list the server has after a save keeps what the page changed while it was under way", async () => {
+  const a = d("a", 10), b = d("b", 20), mine = d("mine", 5);
+  const server = serverWith(a, b);
+  const { state, patches, saver, tick } = tab(server, { loaded: serverWith(a) });
+  state.drawings[SYM] = [d("a", 11)];
+  saver.changed();
+  await tick(400);
+  state.drawings[SYM] = [d("a", 11), mine]; // drawn while the PATCH is under way
+  saver.changed();
+  patches[0].ok();
+  await settle();
+  assert.deepEqual(state.drawings[SYM], [d("a", 11), b, mine], "b is shown, and the new drawing stays");
+  await tick(400);
+  patches[1].ok();
+  await settle();
+  assert.deepEqual(server.drawings[SYM], [d("a", 11), b, mine]);
 });
 
 test("a failed fetch of the server drawings sends nothing and retries with backoff, telling once", async () => {
@@ -355,27 +505,23 @@ test("mergeDrawings leaves server-dropped drawings dropped unless this page chan
   assert.deepEqual(mergeDrawings([], [d("a", 11)], [a]), [d("a", 11)]);
 });
 
-test("itemsMissingFrom finds sent items a concurrent send overwrote", () => {
-  const a = d("a", 10), b = d("b", 20);
-  const idless = { type: "note", points: [{ time: 2, price: 5 }] };
-  assert.deepEqual(itemsMissingFrom([a, b, idless], [d("b", 99), idless]), [a]);
-  assert.deepEqual(itemsMissingFrom([a, a], [a]), [a]);
-  assert.deepEqual(itemsMissingFrom([a], [a, b]), []);
+test("adoptInto keeps the page's own objects for the drawings it already draws", () => {
+  const a = { id: "a", points: [{ time: 1, price: 1 }], old: true }, b = { id: "b", points: [] };
+  const items = [a, b];
+  const list = [{ id: "a", points: [{ time: 1, price: 2 }], fromServer: 1 }, { id: "c", points: [] }];
+  const next = adoptInto(items, list);
+  assert.deepEqual(next, list);
+  assert.equal(next[0], a, "a drag that holds this object goes on moving the drawing that is drawn");
+  assert.notEqual(next[1], list[1], "a copy, not the saved state's own object");
+  assert.equal(next.includes(b), false);
 });
 
-test("App.saveDrawings keeps every field of a drawing and drops only done", async () => {
-  globalThis.window = { LightweightCharts: {} }; // as panekeys.test.mjs: app.js boots on import
-  globalThis.fetch = () => new Promise(() => {}); // never answers, so the booted App touches no page
-  const { App } = await import("../js/app.js");
-  const app = new App();
-  app.panes = [];
-  app.state = { drawings: {}, panes: [] };
-  app.saver = { changed() {} };
+test("savedCopy keeps every field of a drawing and drops only done", () => {
   const item = { id: "a", type: "hline", points: [{ time: 1, price: 1 }], style: { width: 2 }, futureField: "keep me", done: true };
-  app.saveDrawings(SYM, [item]);
-  assert.deepEqual(app.state.drawings[SYM], [
+  const saved = savedCopy([item]);
+  assert.deepEqual(saved, [
     { id: "a", type: "hline", points: [{ time: 1, price: 1 }], style: { width: 2 }, futureField: "keep me" },
   ]);
   item.style.width = 9;
-  assert.equal(app.state.drawings[SYM][0].style.width, 2, "the saved copy is a clone");
+  assert.equal(saved[0].style.width, 2, "the saved copy is a clone");
 });

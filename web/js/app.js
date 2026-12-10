@@ -1,6 +1,7 @@
 import { api, download, esc, ticker, exchange } from "./api.js";
 import { ChartPane, CHART_TYPES, newUid } from "./chart.js";
 import { TOOLS } from "./drawings.js";
+import { adoptInto, savedCopy } from "./drawings-merge.js";
 import {
   INDICATORS,
   BY_ID,
@@ -29,7 +30,7 @@ const DEFAULT_WATCHLISTS = {
   ],
 };
 
-export class App {
+class App {
   constructor() {
     this.panes = [];
     this.active = null;
@@ -109,11 +110,18 @@ export class App {
       ready: async () => checkServer(await api.get("/api/health", { timeout }), dataDirId),
       // Not PUT: an earlier version of the server would replace all drawings by the changed ones. It has
       // no PATCH here, which also covers a tab that closes and has no time for `ready`.
-      patch: (patch, keepalive) => api.patch("/api/state", patch, { keepalive, timeout }),
-      // Before a changed symbol's drawings are sent, the Saver fetches the server's current
-      // ones and merges this page's changes into them, so this page's stale list can't delete
-      // drawings another tab or the desktop app added since it loaded.
-      fetchDrawings: async () => (await api.get("/api/state", { timeout }))?.drawings || {},
+      // With drawingsRev the server takes the patch only if its drawings are still the ones of that
+      // revision, and answers 409 otherwise.
+      patch: (patch, keepalive, drawingsRev) =>
+        api.patch(`/api/state${drawingsRev ? `?drawingsRev=${encodeURIComponent(drawingsRev)}` : ""}`, patch, { keepalive, timeout }),
+      // A PATCH replaces a symbol's whole list. So before a changed symbol's drawings are sent, the
+      // Saver reads the server's current ones with their revision, merges this page's changes into
+      // them and sends the result for that revision. Another tab or the desktop app that changed the
+      // drawings in between makes the server refuse it, and the Saver starts over, so this page can't
+      // delete a drawing it hasn't merged with.
+      fetchDrawings: () => api.get("/api/state/drawings", { timeout }),
+      // The save merged another client's drawings into these symbols' lists: show them.
+      onDrawings: (symbols) => this.showDrawings(symbols),
       onError: (e) => this.toast(`Couldn't save, trying again: ${e.message}`, "err", 8000),
     });
     document.addEventListener("visibilitychange", () => {
@@ -143,17 +151,22 @@ export class App {
     return structuredClone(this.state.drawings[symbol] || []);
   }
   saveDrawings(symbol, items) {
-    // Keep every field of each drawing: the server (or the desktop app) may have added keys
-    // this page doesn't know, and dropping them here would delete them from the drawing.
-    this.state.drawings[symbol] = items.map((item) => {
-      const copy = structuredClone(item);
-      delete copy.done;
-      return copy;
-    });
+    this.state.drawings[symbol] = savedCopy(items);
     for (const p of this.panes)
       if (p.cfg.symbol === symbol && p.drawings.items !== items)
         p.drawings.setItems(this.getDrawings(symbol));
     this.persist();
+  }
+  /** The state has other lists for these symbols, the ones the server has after a save. A chart
+   * keeps its objects for the drawings it already draws, so that a drag goes on, and its selection. */
+  showDrawings(symbols) {
+    for (const p of this.panes) {
+      if (!symbols.includes(p.cfg.symbol)) continue;
+      const d = p.drawings;
+      d.items = adoptInto(d.items, this.state.drawings[p.cfg.symbol] || []);
+      if (!d.items.includes(d.selected)) d.selected = null;
+      d.update();
+    }
   }
 
   // ---------- custom indicators ----------

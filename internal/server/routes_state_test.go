@@ -159,3 +159,56 @@ func send(s *server.Server, method, path, xqt string) (int, []byte) {
 	s.ServeHTTP(w, r)
 	return w.Code, w.Body.Bytes()
 }
+
+// Two browser tabs read the drawings, and both send their list of the same symbol. The second is told
+// that the drawings changed, instead of replacing the first one's.
+func TestDrawingsAreSavedOnlyOverTheOnesThatWereRead(t *testing.T) {
+	_, do := testServer(t)
+	if st, b := do("PATCH", "/api/state", `{"layout":"1","drawings":{"A":[{"id":"a"}]}}`); st != 200 {
+		t.Fatalf("%d %s", st, b)
+	}
+	read := func() (rev string) {
+		t.Helper()
+		var d struct {
+			Rev      string
+			Drawings json.RawMessage
+		}
+		st, b := do("GET", "/api/state/drawings", "")
+		if st != 200 || json.Unmarshal(b, &d) != nil || d.Rev == "" {
+			t.Fatalf("%d %s", st, b)
+		}
+		_, all := do("GET", "/api/state", "")
+		var whole struct{ Drawings json.RawMessage }
+		if json.Unmarshal(all, &whole) != nil || !bytes.Equal(whole.Drawings, d.Drawings) {
+			t.Fatalf("the drawings are %s in %s", d.Drawings, all)
+		}
+		return d.Rev
+	}
+	rev := read()
+	if st, b := do("PATCH", "/api/state?drawingsRev="+rev, `{"drawings":{"A":[{"id":"a"},{"id":"x"}]}}`); st != 200 || string(b) != `{"ok":true}` {
+		t.Fatalf("the first tab: %d %s", st, b)
+	}
+	st, b := do("PATCH", "/api/state?drawingsRev="+rev, `{"layout":"4","drawings":{"A":[{"id":"a"},{"id":"y"}]}}`)
+	if st != 409 || !strings.Contains(errorOf(b), "drawings changed") {
+		t.Fatalf("the second tab: %d %s", st, b)
+	}
+	_, got := do("GET", "/api/state", "")
+	if same, _ := state.SameJSON([]byte(`{"layout":"1","drawings":{"A":[{"id":"a"},{"id":"x"}]}}`), got); !same {
+		t.Fatalf("after the refused patch: %s", got)
+	}
+	if st, b := do("PATCH", "/api/state?drawingsRev="+read(), `{"drawings":{"A":[{"id":"a"},{"id":"x"},{"id":"y"}]}}`); st != 200 {
+		t.Fatalf("the second tab again: %d %s", st, b)
+	}
+	// Without the revision a patch is taken as before.
+	if st, b := do("PATCH", "/api/state", `{"drawings":{"B":[]}}`); st != 200 {
+		t.Fatalf("%d %s", st, b)
+	}
+	_, got = do("GET", "/api/state", "")
+	if same, _ := state.SameJSON([]byte(`{"layout":"1","drawings":{"A":[{"id":"a"},{"id":"x"},{"id":"y"}],"B":[]}}`), got); !same {
+		t.Errorf("%s", got)
+	}
+	var h struct{ DrawingsRev bool }
+	if _, b := do("GET", "/api/health", ""); json.Unmarshal(b, &h) != nil || !h.DrawingsRev {
+		t.Errorf("health: %s", b)
+	}
+}

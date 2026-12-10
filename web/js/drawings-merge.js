@@ -6,27 +6,30 @@
 // the stale list would delete those drawings. So before a symbol's list is
 // sent, the server's current list is fetched and merged three ways:
 //
-//   baseline  the drawings this page had the last time it saved this symbol:
-//             its own visible list at that save, nothing merged in from the
-//             server (see persist.js for why the baseline is not the merged
-//             result)
+//   baseline  the list the server had the last time this page saved this
+//             symbol, or the one the page loaded. The page shows that whole
+//             list (see Saver.adopt in persist.js), so a baseline drawing
+//             that is gone from the page was deleted here
 //   local     what this page has now
 //   server    what the server has now
 //
 // A drawing this page changed or created wins over the server's copy, key by
 // key: a key this page changed takes this page's value, a key it deleted is
 // removed, and a key it never touched keeps the server's value, including
-// keys this page has never seen. A drawing this page deleted since its
-// baseline is removed, and only that one. Everything else keeps the server's
-// version verbatim, including drawings without an id, which this page cannot
-// tell apart, and any second copy of a duplicated id: drawings are matched
-// by id and occurrence, so the copy this page never had is not the one it
-// deleted or changed.
+// keys this page has never seen. That goes one level deep: when both sides
+// changed `points` or `style`, this page's whole value replaces the server's,
+// with whatever the other side added inside it. A drawing this page deleted
+// since its baseline is removed, and only that one. Everything else keeps the
+// server's version verbatim, including drawings without an id, which this
+// page cannot tell apart, and any second copy of a duplicated id: drawings
+// are matched by id and occurrence, so the copy this page never had is not
+// the one it deleted or changed.
 //
 // "Clear drawings" is this same rule with an empty local list: it removes
-// the drawings in the baseline, which is everything this page could see the
-// last time it saved, and keeps drawings added elsewhere since, which this
-// page never saw and so was never asked to remove.
+// the drawings in the baseline, which is everything this page showed, and
+// keeps drawings added elsewhere since, which this page never saw and so was
+// never asked to remove. Those are shown once the save is through, and
+// clearing again removes them.
 
 const clone = (v) => structuredClone(v);
 
@@ -52,7 +55,8 @@ function canonical(v) {
   return JSON.stringify(v) ?? "null";
 }
 
-const same = (a, b) => canonical(a) === canonical(b);
+/** Whether two JSON values are equal, whatever the order of their keys. */
+export const same = (a, b) => canonical(a) === canonical(b);
 
 // id -> its items, in order. The nth item with an id on one side is the same
 // drawing as the nth with that id on another, which is what keeps a second
@@ -125,32 +129,31 @@ export function mergeDrawings(serverItems, localItems, baselineItems) {
   return out;
 }
 
-export function mergeAllDrawings(serverDrawings, localDrawings, baselineDrawings) {
-  const server = isPlainObject(serverDrawings) ? serverDrawings : {};
-  const local = isPlainObject(localDrawings) ? localDrawings : {};
-  const baseline = isPlainObject(baselineDrawings) ? baselineDrawings : {};
-  const out = {};
-  const symbols = new Set([...Object.keys(server), ...Object.keys(local), ...Object.keys(baseline)]);
-  for (const sym of symbols) out[sym] = mergeDrawings(server[sym], local[sym], baseline[sym]);
-  return out;
+/** The drawings of a chart as the state keeps them: every field, also ones this page doesn't know
+ * and another client added, without `done`, which only marks a drawing that is still being placed. */
+export function savedCopy(items) {
+  return items.map((item) => {
+    const copy = clone(item);
+    if (isPlainObject(copy)) delete copy.done;
+    return copy;
+  });
 }
 
-// The items of `sent` that `server` no longer has, occurrence by occurrence:
-// an item with an id counts as present when the server has that copy's
-// occurrence of the id (another tab editing it meanwhile still counts, its
-// version is the later save), and an id-less item counts by value.
-export function itemsMissingFrom(sentItems, serverItems) {
-  const sent = Array.isArray(sentItems) ? sentItems : [];
-  const server = Array.isArray(serverItems) ? serverItems : [];
-  const keyOf = (item) => (hasId(item) ? `id:${canonical(item.id)}` : `value:${canonical(item)}`);
-  const present = new Map();
-  for (const item of server) present.set(keyOf(item), (present.get(keyOf(item)) || 0) + 1);
-  const missing = [];
-  for (const item of sent) {
-    const k = keyOf(item);
-    const n = present.get(k) || 0;
-    if (n > 0) present.set(k, n - 1);
-    else missing.push(clone(item));
-  }
-  return missing;
+/**
+ * `list` for a chart that draws `items`: copies, except that a drawing the chart already has, by id
+ * and occurrence, stays the same object with the new contents. A drag in progress and the selection
+ * hold such objects, and go on with the drawing that is on screen.
+ */
+export function adoptInto(items, list) {
+  const mine = byId(Array.isArray(items) ? items : []);
+  const seen = new Map();
+  return list.map((item) => {
+    if (!hasId(item)) return clone(item);
+    const k = seen.get(item.id) || 0;
+    seen.set(item.id, k + 1);
+    const old = mine.get(item.id)?.[k];
+    if (!isPlainObject(old) || !isPlainObject(item)) return clone(item);
+    for (const key of Object.keys(old)) delete old[key];
+    return Object.assign(old, clone(item));
+  });
 }

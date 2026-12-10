@@ -2,7 +2,7 @@
 // and the drawings are merged symbol by symbol. A tab sends only what changed in it, so it doesn't
 // overwrite what another tab or the desktop app changed. No DOM here, so that node can test it.
 
-import { itemsMissingFrom, mergeDrawings } from "./drawings-merge.js";
+import { mergeDrawings, same } from "./drawings-merge.js";
 
 const texts = (obj) => {
   const out = {};
@@ -45,13 +45,18 @@ function forget(sent, { drawings, ...keys }) {
 /**
  * Throws when this page's changes can't go to the server that answered /api/health. It may have been
  * started again since the page was loaded, with another data folder, whose lists aren't this tab's, or as
- * an earlier version, which doesn't merge drawings by symbol. dataDirId is the one from when the page was
+ * an earlier version, which doesn't merge drawings by symbol or takes a list of drawings whatever it was
+ * made from. dataDirId is the one from when the page was
  * loaded.
  */
 export function checkServer(health, dataDirId) {
-  if (!health?.drawingsBySymbol || !health.dataDirId) throw new Error("an earlier version of TradeCraft is running, which can't save from this page. Start the newer one again, or reload the page without these changes");
+  if (!health?.drawingsBySymbol || !health.drawingsRev || !health.dataDirId) throw new Error("an earlier version of TradeCraft is running, which can't save from this page. Start the newer one again, or reload the page without these changes");
   if (health.dataDirId !== dataDirId) throw new Error(`TradeCraft now uses another data folder, ${health.dataDir}. Reload the page to see it`);
 }
+
+// How often one save reads the server's drawings, merges and sends, when the server answers that they
+// changed in between. After that the save fails and is tried again like any other.
+const ROUNDS = 3;
 
 // A browser finishes a keepalive request after its page is gone, but refuses one when the bodies under
 // way have more than 64 KiB together. This stays a little below.
@@ -61,23 +66,27 @@ const KEEPALIVE_BYTES = 60000;
  * Sends the changes of one tab's state, one PATCH at a time, and tries again until a failed one works,
  * first after `retry` ms and then after twice the last wait, up to `maxRetry`.
  *   ready()                 resolves when the server can be given this state, and throws when not
- *   patch(patch, keepalive) sends one
+ *   patch(patch, keepalive, drawingsRev)
+ *                           sends one. With drawingsRev the server takes it only if its drawings
+ *                           are still the ones of that revision, and the error of its refusal has
+ *                           status 409
  *   onError(e)              a save failed. Called once for the edits made since the last time
- *   fetchDrawings()         resolves to the server's drawings. Given, a changed symbol's list is
- *                           merged with the server's current one before it is sent (see sendMerged),
- *                           so a stale list from this page can't delete another tab's drawings
+ *   fetchDrawings()         resolves to { rev, drawings }: the server's drawings and their
+ *                           revision. Given, a changed symbol's list is merged with the server's
+ *                           current one before it is sent (see sendMerged), so a stale list from
+ *                           this page can't delete another client's drawings
+ *   onDrawings(symbols)     a save put the server's list of these symbols into state.drawings,
+ *                           because it differs from what the page had: draw them again
  */
 export class Saver {
-  constructor({ state, ready, patch, onError, fetchDrawings = null, delay = 400, retry = 5000, maxRetry = 60000 }) {
-    Object.assign(this, { state, ready, patch, onError, fetchDrawings, delay, retry, maxRetry });
+  constructor({ state, ready, patch, onError, fetchDrawings = null, onDrawings = null, delay = 400, retry = 5000, maxRetry = 60000 }) {
+    Object.assign(this, { state, ready, patch, onError, fetchDrawings, onDrawings, delay, retry, maxRetry });
     this.wait = retry; // before the next try, if one fails
     this.sent = snapshot(state); // what the server has once the PATCHes under way are done
-    // Per symbol, this page's own visible drawings at its last successful save (or at load).
-    // The baseline is deliberately not the merged list that was sent: drawings merged in from
-    // the server were never visible here, and treating them as baseline-but-absent would count
-    // them as deleted here on the next save.
+    // Per symbol, the list the server had at this page's last save of it, or at load. The page shows
+    // all of it (see adopt), so what is missing from the page's list was deleted here.
     this.drawingsBaseline = structuredClone(state?.drawings || {});
-    this.mergedSends = 0; // drawings saves between fetching the server's list and verifying
+    this.mergedSends = 0; // drawings saves between reading the server's lists and its answer
     this.dirty = false; // there may be changes that no PATCH has
     this.saving = false;
     this.failing = false; // the last save failed, and its changes still wait
@@ -141,7 +150,7 @@ export class Saver {
   leave() {
     // With drawings merging on, unsent drawings are never safe to send from here: they would go
     // out as this page's stale whole list (see sendLeaving). They are still waiting, or a merged
-    // save is between fetching and sending, so the changes can still get lost.
+    // save is between reading the server's lists and its answer, so the changes can still get lost.
     const drawingsWaiting = !!this.fetchDrawings &&
       (this.mergedSends > 0 || !!changedKeys(this.sent, this.state).patch?.drawings);
     if (this.failing) this.save();
@@ -166,7 +175,7 @@ export class Saver {
   }
 
   // One PATCH, counted against the keepalive budget while it is under way.
-  async onePatch(patch) {
+  async onePatch(patch, drawingsRev) {
     const bytes = new TextEncoder().encode(JSON.stringify(patch)).length;
     const keepalive = this.underway.keepaliveBytes + bytes <= KEEPALIVE_BYTES;
     const count = (n) => {
@@ -176,18 +185,18 @@ export class Saver {
     };
     count(1);
     try {
-      await this.patch(patch, keepalive);
+      await this.patch(patch, keepalive, drawingsRev);
     } finally {
       count(-1);
     }
   }
 
-  // Leaving, with drawings merging on. There is no time to fetch the server's drawings first,
-  // and the server has no per-drawing form: a PATCH drawings value replaces the symbol's whole
-  // list, so any list this page sent now could delete drawings another tab added since this page
-  // loaded. So the drawings are not sent at all on this path, only the other changed keys. The
-  // drawings stay dirty and un-baselined: if the page stays after all, the next save merges and
-  // sends them properly, and leave() above has already said they may be lost.
+  // Leaving, with drawings merging on. There is no time to read the server's drawings first, and a
+  // PATCH drawings value replaces the symbol's whole list, so any list this page sent now could
+  // delete drawings another tab added since this page's last save. So the drawings are not sent at
+  // all on this path, only the other changed keys. The drawings stay dirty: if the page stays after
+  // all, the next save merges and sends them properly, and leave() above has already said they may
+  // be lost.
   async sendLeaving(patch, next) {
     const { drawings, ...rest } = patch;
     this.sent = { keys: next.keys, drawings: this.sent.drawings };
@@ -202,63 +211,107 @@ export class Saver {
   }
 
   /**
-   * Sends the drawings in one patch merged with the server's current lists. For each changed
-   * symbol: fetch the server's list, merge this page's snapshot against its baseline
-   * (drawings-merge.js), and PATCH only the symbols whose merged list differs from the
-   * server's. Then fetch again and check that what was sent is still there. Two tabs can fetch
-   * within one round trip of each other and both send; the second send then overwrites the
-   * first tab's new drawing, and without the check the first tab would count it as deleted
-   * elsewhere on its next save (it is in its baseline and local lists, unchanged, and gone from
-   * the server). A sent item missing right after its own save is therefore treated as
-   * overwritten in that window, not deleted: the lists are merged again against the new server
-   * list, with the missing items put back, and sent again. A deliberate deletion by another tab
-   * that lands in that same window may be undone; deletions landing at any other time are
-   * respected, because only items this page just sent are ever put back. After three rounds
-   * still not settled, the save fails and the Saver's backoff retries it with a fresh fetch.
-   * On success the baseline for each symbol becomes this page's snapshot, as described above.
-   * Nothing is sent when a fetch fails, so an outage retries through done()'s backoff.
+   * Sends a patch that has drawings. The other keys go first, in a PATCH of their own: they don't
+   * wait for the server's drawings, and a refused list of drawings doesn't take them along.
+   *
+   * Then, for the changed symbols: read the server's lists and their revision, merge this page's
+   * list against its baseline into each (drawings-merge.js), and PATCH the symbols whose merged list
+   * differs from the server's, with the revision. The server takes that PATCH only if its drawings
+   * are still the ones that were read. Otherwise another tab or the desktop app changed them in
+   * between, the answer is 409, nothing was replaced, and this reads, merges and sends again. So a
+   * list is never written over one that it wasn't merged with, in whichever order two tabs' requests
+   * arrive, and nothing has to be checked afterwards: after a PATCH the server took, its lists of
+   * these symbols are exactly the merged ones. The revision covers all drawings, so a change to
+   * another symbol costs a round as well.
+   *
+   * After ROUNDS refusals the save fails, and the Saver's backoff tries it again. Nothing is sent
+   * when the read fails, so an outage goes through the same backoff. A PATCH that failed may have
+   * arrived all the same. The next try then finds this page's changes on the server already, and
+   * merging them in again changes nothing.
+   *
+   * A symbol whose value on the server isn't a list is not sent: this page can't merge with it, and
+   * replacing it is the server's own business.
    */
   async sendMerged(patch, next) {
     const { drawings: patchDrawings, ...rest } = patch;
-    const local = {}, baseline = {};
-    for (const sym of Object.keys(patchDrawings)) {
-      local[sym] = patchDrawings[sym] === null ? [] : structuredClone(patchDrawings[sym]);
-      baseline[sym] = structuredClone(this.drawingsBaseline[sym] || []);
+    // The drawings count as sent when the server has taken them (adopt). Until then they differ
+    // from `sent`, and a failed save sends them again.
+    this.sent = { keys: next.keys, drawings: this.sent.drawings };
+    if (Object.keys(rest).length) {
+      try {
+        await this.onePatch(rest);
+      } catch (e) {
+        this.sent = forget(this.sent, rest);
+        this.dirty = true;
+        throw e;
+      }
     }
-    this.sent = next;
+    const symbols = Object.keys(patchDrawings);
+    const local = {};
+    for (const sym of symbols) local[sym] = patchDrawings[sym] === null ? [] : structuredClone(patchDrawings[sym]);
     this.mergedSends++;
-    const putBack = {}; // symbol -> items a concurrent send overwrote, to restore on the next round
     try {
-      let server = await this.fetchDrawings();
-      for (let round = 0; round < 3; round++) {
+      for (let round = 1; ; round++) {
+        const { rev, drawings: server } = await this.fetchDrawings();
         const merged = {}, toSend = {};
-        for (const sym of Object.keys(patchDrawings)) {
-          merged[sym] = mergeDrawings(server?.[sym], local[sym], baseline[sym]);
-          for (const item of itemsMissingFrom(putBack[sym], merged[sym])) merged[sym].push(item);
-          if (JSON.stringify(merged[sym]) !== JSON.stringify(server?.[sym] || [])) toSend[sym] = merged[sym];
+        for (const sym of symbols) {
+          const theirs = server?.[sym] ?? [];
+          if (!Array.isArray(theirs)) continue;
+          merged[sym] = mergeDrawings(theirs, local[sym], this.drawingsBaseline[sym]);
+          if (!same(merged[sym], theirs)) toSend[sym] = merged[sym];
         }
-        const outgoing = { ...(round === 0 ? rest : {}), ...(Object.keys(toSend).length ? { drawings: toSend } : {}) };
-        if (Object.keys(outgoing).length) await this.onePatch(outgoing);
-        const after = await this.fetchDrawings();
-        let missing = false;
-        for (const sym of Object.keys(patchDrawings)) {
-          putBack[sym] = itemsMissingFrom(merged[sym], after?.[sym]);
-          if (putBack[sym].length) missing = true;
+        if (Object.keys(toSend).length) {
+          try {
+            await this.onePatch({ drawings: toSend }, rev);
+          } catch (e) {
+            if (e?.status === 409 && round < ROUNDS) continue;
+            throw e;
+          }
         }
-        if (!missing) {
-          for (const sym of Object.keys(patchDrawings)) this.drawingsBaseline[sym] = structuredClone(local[sym]);
-          return;
-        }
-        if (round === 2) throw new Error("the server's drawings changed while saving, trying again");
-        server = after;
+        this.adopt(symbols, merged, local, next);
+        return;
       }
     } catch (e) {
-      this.sent = forget(this.sent, patch);
       this.dirty = true;
       throw e;
     } finally {
       this.mergedSends--;
     }
+  }
+
+  /**
+   * The server has `merged` for these symbols now. That is the next baseline, and what the page
+   * shows from here on, with the drawings that were merged in from the server: a baseline that the
+   * page shows in full is what lets a drawing that is gone from the page count as deleted here, and
+   * "clear drawings" remove everything the server has. What the page changed while the save was
+   * under way (its list is no longer `local`, the one that was merged) stays on top, and is sent
+   * next.
+   */
+  adopt(symbols, merged, local, next) {
+    const drawings = (this.state.drawings ||= {});
+    const changed = [];
+    for (const sym of symbols) {
+      if (!merged[sym]) {
+        // Not a list on the server, and not sent. Nothing to try again until the page changes it.
+        if (Object.hasOwn(next.drawings, sym)) this.sent.drawings[sym] = next.drawings[sym];
+        else delete this.sent.drawings[sym];
+        continue;
+      }
+      const now = drawings[sym] || [];
+      const shown = same(now, local[sym]) ? merged[sym] : mergeDrawings(merged[sym], now, local[sym]);
+      this.drawingsBaseline[sym] = structuredClone(merged[sym]);
+      if (!same(shown, now)) {
+        drawings[sym] = structuredClone(shown);
+        changed.push(sym);
+      }
+      if (!same(shown, merged[sym])) {
+        // Changed here since: the next save sends it, whatever was sent last (see forget).
+        this.sent.drawings[sym] = "";
+        this.dirty = true;
+      } else if (Object.hasOwn(drawings, sym)) this.sent.drawings[sym] = JSON.stringify(drawings[sym]);
+      else delete this.sent.drawings[sym]; // the page has no list, and the server none or an empty one
+    }
+    if (changed.length) this.onDrawings?.(changed);
   }
 
   done(error) {

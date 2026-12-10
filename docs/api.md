@@ -15,7 +15,7 @@ The API reads data and runs research. Placing real orders isn't part of it; that
 
 | Request | Returns |
 |---|---|
-| `GET /api/health` | `{ ok, app, version, root, dataDir, dataDirId, drawingsBySymbol, providers, feeds, alerts }`: is it running, its folders, which sources answer, which of your own keys are set. `dataDirId` is a hash of the data folder's path, which stays the same when TradeCraft is started again on that folder. `drawingsBySymbol` is true when saving one symbol's drawings leaves those of the others |
+| `GET /api/health` | `{ ok, app, version, root, dataDir, dataDirId, drawingsBySymbol, drawingsRev, providers, feeds, alerts }`: is it running, its folders, which sources answer, which of your own keys are set. `dataDirId` is a hash of the data folder's path, which stays the same when TradeCraft is started again on that folder. `drawingsBySymbol` is true when saving one symbol's drawings leaves those of the others. `drawingsRev` is true when `PATCH /api/state` takes `?drawingsRev=` (see Saved state) |
 | `GET /api/resolve?symbol=btc` | `{ id, exchange, ticker }`: what a typed symbol means |
 | `GET /api/search?q=apple` | Up to 30 `{ symbol, name, type, exchange }` matches |
 | `GET /api/candles?symbol=BTCUSDT&tf=1h&limit=500` | `{ symbol, tf, provider, candles: [{ time, open, high, low, close, volume }], notes }`, oldest first. `limit` is 10 to 20000 (default 1500) |
@@ -29,6 +29,19 @@ The API reads data and runs research. Placing real orders isn't part of it; that
 | `GET /api/financials?symbol=AAPL&frequency=annual` | Income statement, balance sheet, cash flow and ratios |
 
 `provider` and `notes` say where the bars came from (and whether they're delayed), the same text the chart shows.
+
+## Saved state
+
+The layout, charts, watchlists, drawings and settings are one JSON object, `data/state.json`.
+
+| Request | Returns |
+|---|---|
+| `GET /api/state` | The whole object |
+| `GET /api/state/drawings` | `{ rev, drawings }`: the drawings by symbol (`{}` when there are none) and their revision, a hash that changes whenever any drawing does |
+| `PATCH /api/state` | Body: the top-level keys to set. Each replaces the stored one, except `drawings`: `{ "drawings": { "US:AAPL": [...], "US:NVDA": null } }` replaces the list of each symbol it names, removes a symbol that is `null` and leaves the others. Written to disk before it answers `{ ok }`. `PUT` does the same |
+| `PATCH /api/state?drawingsRev=<rev>` | The same, but only if the drawings still have that revision. If they changed since you read them it answers 409 and changes nothing, none of the other keys either |
+
+A symbol's list is replaced whole, so a client that sends one made from an old copy deletes what others added since. To add, move or delete a drawing safely: `GET /api/state/drawings`, change the lists you got, and `PATCH` them with that `rev`. On 409 read again and repeat. The browser version saves its drawings this way; the desktop app, in the same process, changes the state directly, which changes the revision too.
 
 ## Backtests
 
