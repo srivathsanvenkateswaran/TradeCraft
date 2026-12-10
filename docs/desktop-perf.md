@@ -307,5 +307,100 @@ fixture file (`internal/desktop/chart/fixture/btcusdt-1h-50k.csv.gz`, same name 
 the same 50,000 rows, but with prices between about 9,800 and 69,800, twelve
 stretches of up to 48 hours with no bars, which an exchange outage leaves and the recorded file never had, and a
 symbol that reads `DEMO`. The bar count, which sets what a frame builds, is the same. The tables above stay as
-they were measured. The generated bars haven't been measured yet; their tables will go here, from the same commands
-(`cmd/tradecraft-desktop/perf.sh`).
+they were measured.
+
+The generated bars were measured on 10 December 2026, 17:45 to 18:30 IST, at commit 76bcd20, on the reference Mac
+with nothing else running but the editor and T3 Code, the Mac kept awake (`caffeinate -di`).
+
+| | Limit | Generated bars, as the app draws by default |
+| --- | --- | --- |
+| Build p99, candles | 1.5 ms | 1.17 ms |
+| Build p99, other types | 3.0 ms | 1.90 ms at most (Kagi, zoomed out) |
+| Frame p99 | 8 ms | 7.17 ms at most (hollow candles, zoomed out) |
+| Frames per second while panning | 59.0 | 59.9 at least |
+| Footprint, idle | 150 MB | 65 MB |
+| Idle for 10 s | 0 ms of CPU, 0 frames | **0.32 ms**, 0 frames |
+| Peak footprint, 1,280 bars in view | 250 MB | **251 MB** (area); 255 MB in a second run of area alone |
+| Peak footprint, zoomed out | 300 MB | 263 MB at most (area) |
+| Footprint 30 s after panning | 20 MB over idle | **42 MB over idle** (candles, 107 MB) |
+
+Area with 1,280 bars in view now misses its limit: 242 MB on the recorded bars, 251 and 255 MB on these. The app
+didn't change between the two, only the bars. The other two misses are the ones described above.
+
+`perf.sh`, every type:
+
+| Type | Run | Drawn as | Most bars in view | Build p99 | Frame p99 | fps | Peak footprint, MB | Footprint 30s after panning, MB | Idle CPU over 10 s |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| candles | idle | rects | - | - | - | - | 65 at 20 s, 65 at 29 s | - | 0.32 ms, 0 frames |
+| candles | panning, 1,280 bars | rects | 1281 | 1.17 ms | 5.28 ms | 60.0 | 206 | 107 | - |
+| candles | panning, zoomed out | rects | 2405 | 1.17 ms | 6.33 ms | 60.0 | 217 | - | - |
+| candles | panning, 1,280 bars | paths | 1281 | 1.67 ms | 4.49 ms | 60.0 | 247 | 141 | - |
+| candles | panning, zoomed out | paths | 2405 | 2.10 ms | 5.24 ms | 60.0 | 256 | - | - |
+| hollow | panning, 1,280 bars | rects | 1281 | 0.96 ms | 5.89 ms | 60.0 | 210 | 110 | - |
+| hollow | panning, zoomed out | rects | 2405 | 1.16 ms | 7.17 ms | 60.0 | 226 | - | - |
+| hollow | panning, 1,280 bars | paths | 1281 | 1.81 ms | 4.82 ms | 60.0 | 263 | 154 | - |
+| hollow | panning, zoomed out | paths | 2405 | 2.16 ms | 5.47 ms | 60.0 | 273 | - | - |
+| bars | panning, 1,280 bars | rects | 1281 | 1.04 ms | 5.15 ms | 60.0 | 204 | 106 | - |
+| bars | panning, zoomed out | rects | 2405 | 1.05 ms | 6.39 ms | 60.0 | 220 | - | - |
+| bars | panning, 1,280 bars | paths | 1281 | 1.68 ms | 4.81 ms | 60.0 | 238 | 135 | - |
+| bars | panning, zoomed out | paths | 2405 | 2.00 ms | 5.32 ms | 60.0 | 251 | - | - |
+| heikin | panning, 1,280 bars | rects | 1281 | 1.17 ms | 5.29 ms | 60.0 | 208 | 108 | - |
+| heikin | panning, zoomed out | rects | 2405 | 1.23 ms | 6.26 ms | 60.0 | 219 | - | - |
+| heikin | panning, 1,280 bars | paths | 1281 | 1.68 ms | 4.34 ms | 60.0 | 247 | 142 | - |
+| heikin | panning, zoomed out | paths | 2405 | 1.98 ms | 4.75 ms | 60.0 | 241 | - | - |
+| line | panning, 1,280 bars | rects | 1281 | 1.38 ms | 5.10 ms | 60.0 | 215 | 114 | - |
+| line | panning, zoomed out | rects | 2405 | 1.62 ms | 5.90 ms | 60.0 | 230 | - | - |
+| line | panning, 1,280 bars | paths | 1281 | 1.66 ms | 4.84 ms | 60.0 | 230 | 130 | - |
+| line | panning, zoomed out | paths | 2405 | 1.96 ms | 5.30 ms | 60.0 | 240 | - | - |
+| linemarkers | panning, 1,280 bars | rects | 1281 | 1.51 ms | 5.58 ms | 60.0 | 232 | 121 | - |
+| linemarkers | panning, zoomed out | rects | 2405 | 1.82 ms | 6.39 ms | 60.0 | 234 | - | - |
+| linemarkers | panning, 1,280 bars | paths | 1281 | 1.73 ms | 4.86 ms | 60.0 | 275 | 147 | - |
+| linemarkers | panning, zoomed out | paths | 2405 | 1.95 ms | 5.49 ms | 60.0 | 284 | - | - |
+| step | panning, 1,280 bars | rects | 1281 | 1.64 ms | 5.49 ms | 60.0 | 225 | 120 | - |
+| step | panning, zoomed out | rects | 2405 | 1.88 ms | 6.41 ms | 60.0 | 246 | - | - |
+| step | panning, 1,280 bars | paths | 1281 | 1.77 ms | 5.07 ms | 60.0 | 225 | 123 | - |
+| step | panning, zoomed out | paths | 2405 | 2.99 ms | 6.80 ms | 59.7 | 264 | - | - |
+| area | panning, 1,280 bars | rects | 1281 | 1.41 ms | 5.10 ms | 59.9 | 251 | 131 | - |
+| area | panning, zoomed out | rects | 2405 | 1.57 ms | 6.04 ms | 60.0 | 263 | - | - |
+| area | panning, 1,280 bars | paths | 1281 | 1.57 ms | 4.53 ms | 60.0 | 416 | 204 | - |
+| area | panning, zoomed out | paths | 2405 | 1.81 ms | 5.08 ms | 60.0 | 396 | - | - |
+| baseline | panning, 1,280 bars | rects | 1281 | 1.42 ms | 5.16 ms | 60.0 | 230 | 121 | - |
+| baseline | panning, zoomed out | rects | 2405 | 1.59 ms | 5.87 ms | 60.0 | 248 | - | - |
+| baseline | panning, 1,280 bars | paths | 1281 | 1.56 ms | 4.49 ms | 60.0 | 265 | 154 | - |
+| baseline | panning, zoomed out | paths | 2405 | 1.80 ms | 5.15 ms | 60.0 | 273 | - | - |
+| columns | panning, 1,280 bars | rects | 1281 | 0.92 ms | 4.93 ms | 60.0 | 201 | 103 | - |
+| columns | panning, zoomed out | rects | 2401 | 0.99 ms | 5.69 ms | 60.0 | 211 | - | - |
+| columns | panning, 1,280 bars | paths | 1281 | 1.59 ms | 4.57 ms | 60.0 | 229 | 128 | - |
+| columns | panning, zoomed out | paths | 2401 | 1.80 ms | 4.91 ms | 60.0 | 232 | - | - |
+| renko | panning, 1,280 bars | rects | 1281 | 1.13 ms | 4.81 ms | 60.0 | 203 | 105 | - |
+| renko | panning, zoomed out | rects | 2405 | 1.05 ms | 5.79 ms | 60.0 | 213 | - | - |
+| renko | panning, 1,280 bars | paths | 1281 | 2.36 ms | 5.73 ms | 60.0 | 233 | 130 | - |
+| renko | panning, zoomed out | paths | 2405 | 1.80 ms | 4.76 ms | 60.0 | 240 | - | - |
+| linebreak | panning, 1,280 bars | rects | 1281 | 1.15 ms | 4.95 ms | 60.0 | 202 | 105 | - |
+| linebreak | panning, zoomed out | rects | 2405 | 1.14 ms | 5.84 ms | 60.0 | 213 | - | - |
+| linebreak | panning, 1,280 bars | paths | 1281 | 2.43 ms | 5.73 ms | 60.0 | 235 | 132 | - |
+| linebreak | panning, zoomed out | paths | 2405 | 1.89 ms | 4.69 ms | 60.0 | 243 | - | - |
+| range | panning, 1,280 bars | rects | 1281 | 1.11 ms | 5.22 ms | 60.0 | 211 | 114 | - |
+| range | panning, zoomed out | rects | 2405 | 1.21 ms | 6.39 ms | 60.0 | 223 | - | - |
+| range | panning, 1,280 bars | paths | 1281 | 1.83 ms | 5.00 ms | 60.0 | 249 | 144 | - |
+| range | panning, zoomed out | paths | 2405 | 2.05 ms | 5.12 ms | 60.0 | 263 | - | - |
+| kagi | panning, 1,280 bars | rects | 1281 | 1.58 ms | 5.16 ms | 60.0 | 241 | 135 | - |
+| kagi | panning, zoomed out | rects | 2405 | 1.90 ms | 5.63 ms | 60.0 | 262 | - | - |
+| kagi | panning, 1,280 bars | paths | 1281 | 1.61 ms | 4.63 ms | 60.0 | 257 | 142 | - |
+| kagi | panning, zoomed out | paths | 2405 | 1.98 ms | 5.42 ms | 60.0 | 255 | - | - |
+| pnf | panning, 1,280 bars | rects | 1281 | 1.04 ms | 5.00 ms | 60.0 | 208 | 109 | - |
+| pnf | panning, zoomed out | rects | 1458 | 0.90 ms | 5.22 ms | 60.0 | 210 | - | - |
+| pnf | panning, 1,280 bars | paths | 1281 | 2.17 ms | 5.33 ms | 60.0 | 236 | 127 | - |
+| pnf | panning, zoomed out | paths | 1458 | 1.46 ms | 4.55 ms | 60.0 | 261 | - | - |
+
+`perf.sh shell`, the app's whole window:
+
+| Run | Most bars in view | Build p99 | Frame p99 | fps | Peak footprint, MB | Footprint, MB | Idle over 10 s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Shell, fixture, idle: watchlist, EMA 21, RSI | - | - | - | - | - | 85 at 20 s, 85 at 29 s | 0.62 ms, 0 frames |
+| Shell, panning 1,280 bars | 1281 | 1.20 ms | 5.53 ms | 60.0 | 209 | - | - |
+| Shell, panning 1,280 bars: EMA 21, RSI, MACD | 1278 | 1.94 ms | 7.14 ms | 60.0 | 238 | - | - |
+| Shell, panning zoomed out | 1593 | 1.12 ms | 5.68 ms | 60.0 | 211 | - | - |
+| Shell, BINANCE:BTCUSDT 1D, idle, live | - | - | - | - | - | 192 at 20 s, 192 at 29 s | 139.56 ms, 15 frames |
+| 1a's bare window, BINANCE:BTCUSDT 1D, idle, live | - | - | - | - | - | 189 at 20 s, 149 at 29 s | 93.49 ms, 10 frames |
+

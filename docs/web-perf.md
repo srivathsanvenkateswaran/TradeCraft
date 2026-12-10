@@ -215,4 +215,26 @@ word after `?bench=` opens the page as usual.
 
 The numbers above were measured on 50,000 hourly bars recorded from Binance. The fixture's file now holds generated
 bars with the same count and name (`internal/desktop/chart/fixture/btcusdt-1h-50k.csv.gz`): prices differ, and twelve
-stretches of up to 48 hours have no bars. `build/webbench` serves the new file and `/api/candles` carries it as before. The generated bars haven't been measured yet; their tables will go here, measured as above.
+stretches of up to 48 hours have no bars. `build/webbench` serves the new file and `/api/candles` carries it as before. They were measured on 10 December 2026, 18:30 to 18:45 IST, at commit 76bcd20, as above: Chrome driven by Playwright
+in a context of 1280 × 800 at 2×, every number the median of five runs, the Mac otherwise quiet.
+
+| | Limit in Chrome | Chrome, generated bars |
+| --- | --- | ---: |
+| Size of the program with gzip (`build.json`) | 8,000,000 bytes | 5,944,892 |
+| First chart, first visit | 2,000 ms | 242 ms |
+| First chart, cached | 1,000 ms | 232 ms |
+| Panning 1,280 candles | 55 fps | 60.1 fps |
+| Idle for 10 s, EMA 21 and RSI on the chart | 0 frames | 0 |
+
+Recorded, without a limit:
+
+| | Chrome, generated bars |
+| --- | ---: |
+| Panning 1,280 candles: build p99, frame p99 | 4.0, 9.0 ms |
+| Panning with EMA 21, an RSI pane and a MACD pane: fps, build p99, frame p99 | 60.0, 6.8, 15.7 ms |
+| Panning with a custom indicator and a live bar every 2 s: fps, runs of the indicator | 58.7, 4 |
+| Decoding the answer with 50,000 bars: the first time, p50 | 95.3, 92.2 ms |
+| `Update` of a state with 5,000 drawings: p50 | 35.9 ms |
+
+The first visit's first run took 351 ms; the program is 532,605 bytes larger than at 2942a00, from what stage 2
+added to the page.
