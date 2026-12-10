@@ -285,6 +285,17 @@ func TestTwoPagesDrawingsOnTheServer(t *testing.T) {
 		close(gates[late].open)
 		came(late)
 		stored(`{"S":[{"id":"a"},{"id":"` + first + `"},{"id":"` + late + `"}],"T":[]}`)
+		// The server has the list before the page has its answer, and Leave doesn't wait for a PATCH of
+		// drawings: wait for the answer itself.
+		for range 1000 {
+			gates[late].mu.Lock()
+			n := len(gates[late].statuses)
+			gates[late].mu.Unlock()
+			if n >= 2 {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
 		for range 1000 {
 			if pages[late].Leave() {
 				break
