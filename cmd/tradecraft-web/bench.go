@@ -279,7 +279,7 @@ func (m *measurement) decodes(bars int) {
 func (m *measurement) updates() {
 	const symbols, each = 50, 100
 	st := remote.Open(context.Background(), remote.Options{Transport: &webclient.Client{Fetch: canned{
-		"/api/health": []byte(`{"dataDirId":"bench","drawingsBySymbol":true,"drawingsRev":true}`),
+		"/api/health": []byte(`{"dataDirId":"bench","drawingsBySymbol":true,"drawingsRev":true,"layoutsById":true}`),
 		"/api/state":  drawings(symbols, each),
 	}}})
 	took := make([]time.Duration, repeats)

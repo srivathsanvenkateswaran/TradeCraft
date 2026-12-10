@@ -367,7 +367,7 @@ func TestUpdateWithBrokenRawJSON(t *testing.T) {
 		t.Fatal(err)
 	}
 	is(t, st, dir, `{"paper":{"cash":1},"layout":"4"}`)
-	if want := []Change{{"desktop", []string{"layout"}}}; !reflect.DeepEqual(got, want) {
+	if want := []Change{{Origin: "desktop", Keys: []string{"layout"}}}; !reflect.DeepEqual(got, want) {
 		t.Errorf("%+v", got)
 	}
 }
@@ -384,7 +384,7 @@ func TestSubscribe(t *testing.T) {
 	st.Subscribe(func(Change) { other++ })
 	mustPatch(t, st, `{"watchlists":{"Main":[]},"layout":"1"}`)
 	st.Update("desktop", func(s *State) { s.Settings = &Settings{Theme: ptr("light")} })
-	want := []Change{{"http", []string{"layout", "watchlists"}}, {"desktop", []string{"settings"}}}
+	want := []Change{{Origin: "http", Keys: []string{"layout", "watchlists"}}, {Origin: "desktop", Keys: []string{"settings"}}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("%+v", got)
 	}
@@ -473,7 +473,7 @@ func TestPatchTellsWhatChanged(t *testing.T) {
 		t.Errorf("nothing changed: %+v", got)
 	}
 	mustPatch(t, st, `{"layout":"1","mine":{"a":2},"drawings":{"B":null},"new":null}`)
-	if want := []Change{{"http", []string{"drawings", "mine", "new"}}}; !reflect.DeepEqual(got, want) {
+	if want := []Change{{Origin: "http", Keys: []string{"drawings", "mine", "new"}}}; !reflect.DeepEqual(got, want) {
 		t.Errorf("%+v", got)
 	}
 	is(t, st, dir, `{"layout":"1","mine":{"a":2},"drawings":{"A":[]},"new":null}`)

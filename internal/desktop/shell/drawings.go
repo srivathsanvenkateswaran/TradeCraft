@@ -56,7 +56,7 @@ func drawingsOf(st *state.State, sym string) ([]state.Drawing, string) {
 		return nil, ""
 	}
 	clone, _ := one.Clone().Drawings.Get(sym)
-	return clone, string(parts[sym])
+	return clone, string(parts["drawings"][sym])
 }
 
 // barsSymbol is the symbol whose bars the chart has, "" before the first load: during the load of another

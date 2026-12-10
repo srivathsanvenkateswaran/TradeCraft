@@ -725,7 +725,8 @@ func sameJSON(t *testing.T, got []byte, want string) bool {
 func TestPartsAndMergeRoundTrip(t *testing.T) {
 	full := withUnknownKeys(t, read(t, "browser-full.json"))
 	from := parse(t, string(full))
-	keys, drawings, err := from.Parts()
+	keys, keyed, err := from.Parts()
+	drawings := keyed["drawings"]
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -808,7 +809,8 @@ func TestPartsAndMergeRoundTrip(t *testing.T) {
 		t.Errorf("%v", err)
 	}
 	// Drawings that aren't an object are in neither map.
-	keys, drawings, err = parse(t, `{"drawings":null,"layout":"1"}`).Parts()
+	keys, keyed, err = parse(t, `{"drawings":null,"layout":"1"}`).Parts()
+	drawings = keyed["drawings"]
 	if err != nil || len(keys) != 1 || len(drawings) != 0 {
 		t.Errorf("%v %v %v", keys, drawings, err)
 	}
@@ -845,7 +847,8 @@ func TestSettleForgetsWhatWasReplaced(t *testing.T) {
 	ds[0].ID = ptr("b")
 	st.Watchlists.Set("Main", []string{"US:AAPL"})
 	st.Settings.Theme = ptr("dark")
-	keys, drawings, err := st.Settle()
+	keys, keyed, err := st.Settle()
+	drawings := keyed["drawings"]
 	if err != nil {
 		t.Fatal(err)
 	}

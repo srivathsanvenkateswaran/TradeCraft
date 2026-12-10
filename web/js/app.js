@@ -11,11 +11,14 @@ import {
 import { parseTf, toCsv, MAX_BARS } from "../lib/series.js";
 import { LOOK_DEFAULTS } from "../lib/look.js";
 import { initPanels } from "./panels.js";
-import { checkServer, drawingsToSave, Saver } from "./persist.js";
+import { checkServer, drawingsToSave, layoutHeaders, Saver } from "./persist.js";
 import { activeList } from "./watchlist.js";
 
 const $ = (s, el = document) => el.querySelector(s);
 const TF_QUICK = ["1m", "5m", "15m", "1h", "4h", "1D", "1W"];
+// What the page says when the server refused its charts for good (see persist.js, Saver.stale).
+const STALE_LAYOUT = "Not saved: this tab's layout was opened or changed elsewhere. Reload the page to go on. Changes made here since then aren't saved.";
+
 const LAYOUTS = { 1: 1, "2v": 2, "2h": 2, 3: 3, 4: 4, 6: 6, 8: 8, 16: 16 };
 const DEFAULT_WATCHLISTS = {
   Main: [
@@ -105,6 +108,9 @@ class App {
   startSaving(dataDirId) {
     this.collectPanes();
     const timeout = 30000;
+    // The layout that this page shows, by its id, for as long as the page lives: the server puts the
+    // page's charts into that one, whichever is open by then.
+    const headers = layoutHeaders(this.state);
     this.saver = new Saver({
       state: this.state,
       ready: async () => checkServer(await api.get("/api/health", { timeout }), dataDirId),
@@ -113,7 +119,7 @@ class App {
       // With drawingsRev the server takes the patch only if its drawings are still the ones of that
       // revision, and answers 409 otherwise.
       patch: (patch, keepalive, drawingsRev) =>
-        api.patch(`/api/state${drawingsRev ? `?drawingsRev=${encodeURIComponent(drawingsRev)}` : ""}`, patch, { keepalive, timeout }),
+        api.patch(`/api/state${drawingsRev ? `?drawingsRev=${encodeURIComponent(drawingsRev)}` : ""}`, patch, { keepalive, timeout, headers }),
       // A PATCH replaces a symbol's whole list. So before a changed symbol's drawings are sent, the
       // Saver reads the server's current ones with their revision, merges this page's changes into
       // them and sends the result for that revision. Another tab or the desktop app that changed the
@@ -122,7 +128,8 @@ class App {
       fetchDrawings: () => api.get("/api/state/drawings", { timeout }),
       // The save merged another client's drawings into these symbols' lists: show them.
       onDrawings: (symbols) => this.showDrawings(symbols),
-      onError: (e) => this.toast(`Couldn't save, trying again: ${e.message}`, "err", 8000),
+      onError: (e) =>
+        e.staleLayout ? this.toast(STALE_LAYOUT, "err", 3600000) : this.toast(`Couldn't save, trying again: ${e.message}`, "err", 8000),
     });
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "hidden") this.saver.save();
@@ -138,7 +145,8 @@ class App {
   }
   persist() {
     this.collectPanes();
-    if (this.saver) this.saver.changed();
+    if (this.saver?.stale) this.toast(STALE_LAYOUT, "err", 8000);
+    else if (this.saver) this.saver.changed();
     else this.toast("Not saved: your charts, lists and drawings couldn't be loaded. Reload the page to try again.", "err");
   }
   /** A value for a key that has none. Until it is changed it isn't saved, so that looking at the paper

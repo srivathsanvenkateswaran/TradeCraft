@@ -337,7 +337,7 @@ func writtenEach(ds []state.Drawing) ([]json.RawMessage, bool) {
 	s.Drawings.Set("", ds)
 	_, parts, err := s.Parts()
 	var each []json.RawMessage
-	if err != nil || json.Unmarshal(parts[""], &each) != nil || len(each) != len(ds) {
+	if err != nil || json.Unmarshal(parts["drawings"][""], &each) != nil || len(each) != len(ds) {
 		return nil, false
 	}
 	return each, true

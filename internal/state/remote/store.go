@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -26,19 +27,26 @@ type Health struct {
 	DataDir          string `json:"dataDir"`
 	DrawingsBySymbol bool   `json:"drawingsBySymbol"`
 	DrawingsRev      bool   `json:"drawingsRev"` // PATCH /api/state takes ?drawingsRev=
+	LayoutsByID      bool   `json:"layoutsById"` // PATCH /api/state merges "layouts" by id
 }
 
 // ErrDrawingsChanged is in the error of a Transport's Patch that the server refused, with 409, because
 // its drawings no longer have the revision that came with the PATCH. The server changed nothing.
 var ErrDrawingsChanged = errors.New("the drawings changed on the server while they were saved")
 
+// ErrStaleLayout is in the error of a Transport's Patch that the server refused, with 409, because it had
+// the top-level "layout", "panes" or "active" and the server keeps its charts in layouts, which the page
+// hadn't heard of when it made the PATCH. The server changed nothing.
+var ErrStaleLayout = errors.New("the server keeps its charts in layouts now")
+
 // Transport is what a page's state asks the server. *webclient.Client is one. The store calls it from
 // goroutines of its own, several at a time.
 type Transport interface {
 	Health(ctx context.Context) (Health, error)
 	// State is the object with these top-level keys, without those the server doesn't have. nil keys: all
-	// of it.
-	State(ctx context.Context, keys []string) ([]byte, error)
+	// of it. With layouts, its "layouts" has only those with these ids, without the ones the server doesn't
+	// have; nil: all of them.
+	State(ctx context.Context, keys, layouts []string) ([]byte, error)
 	// Drawings is GET /api/state/drawings: the server's drawings by symbol, and their revision.
 	Drawings(ctx context.Context) (rev string, drawings []byte, err error)
 	// Patch sends a body for PATCH /api/state. With keepalive the browser finishes the request after the
@@ -96,42 +104,87 @@ type tracker interface {
 	ended()
 }
 
-// parts is a state's JSON: by top-level key without "drawings", and the drawings' by symbol.
-type parts struct{ keys, drawings map[string]json.RawMessage }
+// parts is a state's JSON: by top-level key without "drawings" and "layouts", the drawings' by symbol, and
+// the layouts' by id.
+type parts struct{ keys, drawings, layouts map[string]json.RawMessage }
 
-// A part is one top-level key, or one symbol's drawings. They are what is compared, sent and taken in.
+// A part is one top-level key, one symbol's drawings, or one layout. They are what is compared, sent and
+// taken in. A layout goes whole, like a key: of two edits of one layout the later one stays.
 type part struct {
-	drawing bool
-	name    string
+	drawing, layout bool
+	name            string
 }
 
 // key is the top-level key that the part is, or is in.
 func (p part) key() string {
-	if p.drawing {
+	switch {
+	case p.drawing:
 		return "drawings"
+	case p.layout:
+		return "layouts"
 	}
 	return p.name
 }
 
+// ask is what the server is asked for to learn what it has of the part: the part itself, or for a
+// symbol's drawings all the drawings, which the server gives only whole.
+func (p part) ask() part {
+	if p.drawing {
+		return part{name: "drawings"}
+	}
+	return p
+}
+
 // of is the map that has the part.
 func (p parts) of(id part) map[string]json.RawMessage {
-	if id.drawing {
+	switch {
+	case id.drawing:
 		return p.drawings
+	case id.layout:
+		return p.layouts
 	}
 	return p.keys
 }
 
-func (p parts) clone() parts { return parts{maps.Clone(p.keys), maps.Clone(p.drawings)} }
+func (p parts) clone() parts {
+	return parts{maps.Clone(p.keys), maps.Clone(p.drawings), maps.Clone(p.layouts)}
+}
 
 // settled is partsOf for a state that was just edited (see state.Settle).
 func settled(st *state.State) (parts, error) {
-	keys, drawings, err := st.Settle()
-	return parts{keys, drawings}, err
+	keys, keyed, err := st.Settle()
+	return parts{keys, keyed["drawings"], keyed["layouts"]}, err
 }
 
 func partsOf(st *state.State) (parts, error) {
-	keys, drawings, err := st.Parts()
-	return parts{keys, drawings}, err
+	keys, keyed, err := st.Parts()
+	return parts{keys, keyed["drawings"], keyed["layouts"]}, err
+}
+
+func sameTexts(a, b map[string]json.RawMessage) bool {
+	return maps.EqualFunc(a, b, func(x, y json.RawMessage) bool { return bytes.Equal(x, y) })
+}
+
+// changeOf is what the subscribers are told when a became b: the top-level keys whose JSON differs, and
+// the ids of the layouts that do.
+func changeOf(origin string, a, b parts) state.Change {
+	c := state.Change{Origin: origin, Keys: changedKeys(a, b)}
+	if !sameTexts(a.layouts, b.layouts) {
+		ids := []string{}
+		for id, v := range b.layouts {
+			if was, ok := a.layouts[id]; !ok || !bytes.Equal(was, v) {
+				ids = append(ids, id)
+			}
+		}
+		for id := range a.layouts {
+			if _, ok := b.layouts[id]; !ok {
+				ids = append(ids, id)
+			}
+		}
+		slices.Sort(ids)
+		c.IDs = map[string][]string{"layouts": ids}
+	}
+	return c
 }
 
 // changedKeys is the top-level keys whose JSON differs between a and b, sorted.
@@ -146,8 +199,11 @@ func changedKeys(a, b parts) (keys []string) {
 			keys = append(keys, k)
 		}
 	}
-	if !maps.EqualFunc(a.drawings, b.drawings, func(x, y json.RawMessage) bool { return bytes.Equal(x, y) }) {
+	if !sameTexts(a.drawings, b.drawings) {
 		keys = append(keys, "drawings")
+	}
+	if !sameTexts(a.layouts, b.layouts) {
+		keys = append(keys, "layouts")
 	}
 	slices.Sort(keys)
 	return keys
@@ -187,7 +243,7 @@ func Open(ctx context.Context, o Options) *Store {
 		s.state, s.dataDirID, s.dataDir = st, h.DataDirID, h.DataDir
 	}
 	s.saver = saver{sent: s.now.clone(), base: map[string]json.RawMessage{}, baseAt: map[string]uint64{}, tried: map[string][]json.RawMessage{}, latest: map[string]uint64{}, wait: o.Retry, flying: map[part]int{}, twice: map[part]bool{}, carried: map[part][]json.RawMessage{}, doubt: map[part][]json.RawMessage{}}
-	s.fetcher = fetcher{want: map[string]string{}, held: map[string]string{}, ended: map[part]uint64{}, pause: o.Retry}
+	s.fetcher = fetcher{want: map[part]string{}, held: map[part]string{}, ended: map[part]uint64{}, pause: o.Retry}
 	return s
 }
 
@@ -196,7 +252,7 @@ func load(ctx context.Context, t Transport) (*state.State, Health, error) {
 	if err != nil {
 		return nil, h, err
 	}
-	body, err := t.State(ctx, nil)
+	body, err := t.State(ctx, nil, nil)
 	if err != nil {
 		return nil, h, err
 	}
@@ -220,6 +276,10 @@ func (s *Store) View(fn func(*state.State)) {
 // Update calls fn to change the state. What changed is sent to the server a moment later; Update doesn't
 // wait for that. fn must not keep the state or anything it put in it. When fn leaves a raw value that
 // isn't JSON, the state goes back to what it was before fn and OnError says so.
+//
+// On a state with layouts the top-level "layout", "panes" and "active" are the mirror of the open layout,
+// which the store derives after fn as the server does (state.DeriveMirror), so that View agrees with the
+// server's. They are never sent: fn changes a layout, and the layouts go by id.
 func (s *Store) Update(origin string, fn func(*state.State)) {
 	if err := s.update(origin, fn); err != nil {
 		s.o.OnError(err)
@@ -231,29 +291,50 @@ func (s *Store) update(origin string, fn func(*state.State)) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	fn(s.state)
+	state.DeriveMirror(s.state)
 	now, err := settled(s.state)
 	if err != nil {
 		s.state = restored(s.now)
 		return fmt.Errorf("a change can't be saved and is undone: %w", err)
 	}
-	keys := changedKeys(s.now, now)
+	c := changeOf(origin, s.now, now)
 	s.now = now
-	if len(keys) == 0 {
+	s.mirrorIsSent()
+	if len(c.Keys) == 0 {
 		return nil
 	}
-	s.untold = append(s.untold, state.Change{Origin: origin, Keys: keys})
+	s.untold = append(s.untold, c)
 	if s.loadErr == nil {
 		s.changed()
 	}
 	return nil
 }
 
-// restored is a state with these parts. The symbols of its drawings are sorted, and drawings that weren't
-// an object are gone: it is for a mistake in the caller's code, which should cost no more than its edit.
+// mirrorIsSent takes the mirror keys of a state with layouts for what the server has: it derives them
+// itself from the layouts it is sent, and the page never sends them. The caller holds mu.
+func (s *Store) mirrorIsSent() {
+	if !s.state.HasLayouts() {
+		return
+	}
+	for _, k := range state.MirrorKeys() {
+		if v, ok := s.now.keys[k]; ok {
+			s.sent.keys[k] = v
+		} else {
+			delete(s.sent.keys, k)
+		}
+	}
+}
+
+// restored is a state with these parts. The symbols of its drawings and the ids of its layouts are sorted,
+// and drawings or layouts that weren't an object are gone: it is for a mistake in the caller's code, which
+// should cost no more than its edit.
 func restored(p parts) *state.State {
 	patch := maps.Clone(p.keys)
 	if len(p.drawings) > 0 {
 		patch["drawings"] = state.Join(p.drawings)
+	}
+	if len(p.layouts) > 0 {
+		patch["layouts"] = state.Join(p.layouts)
 	}
 	st := &state.State{}
 	st.Merge(patch) // no error: the parts are valid JSON
@@ -299,7 +380,7 @@ func (s *Store) call(subs []*func(state.Change), c state.Change) {
 	s.mu.Unlock()
 	defer s.mu.Lock()
 	for _, fn := range subs {
-		(*fn)(state.Change{Origin: c.Origin, Keys: slices.Clone(c.Keys)})
+		(*fn)(c.Clone())
 	}
 }
 
@@ -321,9 +402,11 @@ func (s *Store) spawn(f func()) {
 // fetcher is what the store knows of the changes it has to ask the server for. One request at a time: two
 // answers could come in the wrong order, and the older one would stay.
 type fetcher struct {
-	want     map[string]string // the top-level keys to ask for, with the origin of their latest event
-	wantAll  bool              // and the whole state
-	held     map[string]string // keys to ask for once no PATCH with them is under way
+	// want is what to ask for, with the origin of its latest event: top-level keys, "layouts" among them
+	// for all the layouts, and single layouts.
+	want     map[part]string
+	wantAll  bool            // and the whole state
+	held     map[part]string // what to ask for once no PATCH with it is under way
 	fetching bool
 	// foreign: the server that answered the last Resync isn't the one the page was loaded from. Its events
 	// are about another state.
@@ -348,14 +431,30 @@ type fetcher struct {
 // under way is asked for again when the PATCH has its answer, because the server may have answered before
 // it took the PATCH. An event with the page's own origin needs no call: it would cost a request and change
 // nothing.
+//
+// A layout is a part of its own, like a key: one that the page has changed and not sent keeps the page's
+// value. Remote asks for all the layouts when they are among the keys; RemoteChange asks for the ones the
+// event names.
 func (s *Store) Remote(origin string, keys []string) {
+	s.RemoteChange(state.Change{Origin: origin, Keys: keys})
+}
+
+// RemoteChange is Remote for an event that says which layouts changed (state.Change.IDs): the store asks
+// for those alone, so that the answer says nothing about a layout that the page is editing.
+func (s *Store) RemoteChange(c state.Change) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.loadErr != nil {
 		return
 	}
-	for _, k := range keys {
-		s.want[k] = origin
+	for _, k := range c.Keys {
+		if ids, ok := c.IDs["layouts"]; ok && k == "layouts" {
+			for _, id := range ids {
+				s.want[part{layout: true, name: id}] = c.Origin
+			}
+			continue
+		}
+		s.want[part{name: k}] = c.Origin
 	}
 	s.fetch()
 }
@@ -413,9 +512,10 @@ func (s *Store) fetchAll() {
 	s.mu.Lock()
 	for s.wantAll || len(s.want) > 0 {
 		all, want, from, check := s.wantAll, s.want, s.tick, s.wantAll || s.unsure
-		s.wantAll, s.want = false, map[string]string{}
+		s.wantAll, s.want = false, map[part]string{}
 		s.mu.Unlock()
-		got, err := s.ask(all, check, slices.Sorted(maps.Keys(want)))
+		keys, layouts := askFor(want)
+		got, err := s.ask(all, check, keys, layouts)
 		s.mu.Lock()
 		var foreign errForeign
 		if errors.As(err, &foreign) {
@@ -461,9 +561,30 @@ func (s *Store) fetchAll() {
 	s.mu.Unlock()
 }
 
-// ask is the server's parts: of the whole state, or of these top-level keys. With check it first looks at
-// whose state the server has.
-func (s *Store) ask(all, check bool, keys []string) (parts, error) {
+// askFor is the top-level keys to ask the server for to learn of these parts, sorted, and the ids of the
+// layouts when only some are wanted.
+func askFor(want map[part]string) (keys, layouts []string) {
+	all := false
+	for p := range want {
+		if !slices.Contains(keys, p.key()) {
+			keys = append(keys, p.key())
+		}
+		if p.layout {
+			layouts = append(layouts, p.name)
+		}
+		all = all || p == part{name: "layouts"}
+	}
+	slices.Sort(keys)
+	slices.Sort(layouts)
+	if all {
+		layouts = nil
+	}
+	return keys, layouts
+}
+
+// ask is the server's parts: of the whole state, or of these top-level keys, with only these layouts when
+// there are some. With check it first looks at whose state the server has.
+func (s *Store) ask(all, check bool, keys, layouts []string) (parts, error) {
 	ctx := context.Background()
 	if check {
 		if err := s.ready(ctx); err != nil {
@@ -471,9 +592,9 @@ func (s *Store) ask(all, check bool, keys []string) (parts, error) {
 		}
 	}
 	if all {
-		keys = nil
+		keys, layouts = nil, nil
 	}
-	body, err := s.o.Transport.State(ctx, keys)
+	body, err := s.o.Transport.State(ctx, keys, layouts)
 	if err != nil {
 		return parts{}, err
 	}
@@ -484,10 +605,11 @@ func (s *Store) ask(all, check bool, keys []string) (parts, error) {
 	return partsOf(st)
 }
 
-// take puts an answer in: got is what the server had, for the keys of want or for all, and from is tick
+// take puts an answer in: got is what the server had, for the parts of want or for all, and from is tick
 // when it was asked. The caller holds mu, and calls tell.
-func (s *Store) take(all bool, want map[string]string, got parts, from uint64) {
-	// The parts in question: those that the page has, had or gets.
+func (s *Store) take(all bool, want map[part]string, got parts, from uint64) {
+	// The parts in question: those that the page has, had or gets. Of the layouts, when only some were
+	// asked for, those: the answer has no others, and says nothing about them.
 	ids := map[part]bool{}
 	symbols := func() {
 		for _, m := range []parts{s.sent, s.now, got} {
@@ -496,6 +618,14 @@ func (s *Store) take(all bool, want map[string]string, got parts, from uint64) {
 			}
 		}
 	}
+	layouts := func() {
+		for _, m := range []parts{s.sent, s.now, got} {
+			for id := range m.layouts {
+				ids[part{layout: true, name: id}] = true
+			}
+		}
+	}
+	// origin is who changed a top-level key, as far as the events said.
 	origin := func(key string) string { return OriginResync }
 	if all {
 		for _, m := range []parts{s.sent, s.now, got} {
@@ -504,25 +634,49 @@ func (s *Store) take(all bool, want map[string]string, got parts, from uint64) {
 			}
 		}
 		symbols()
+		layouts()
 	} else {
-		origin = func(key string) string { return want[key] }
-		for k := range want {
-			if k == "drawings" {
+		origin = func(key string) string {
+			if o, ok := want[part{name: key}]; ok {
+				return o
+			}
+			// A layout's event, or for a key that the page derives from the layouts, the layouts' event.
+			from := ""
+			for _, p := range slices.SortedFunc(maps.Keys(want), func(a, b part) int { return strings.Compare(a.key()+" "+a.name, b.key()+" "+b.name) }) {
+				if p.key() == key {
+					return want[p]
+				}
+				if p.key() == "layouts" || p.name == "layoutId" {
+					from = want[p]
+				}
+			}
+			if from != "" {
+				return from
+			}
+			return OriginResync
+		}
+		for p := range want {
+			switch {
+			case p == part{name: "drawings"}:
 				symbols()
-			} else {
-				ids[part{name: k}] = true
+			case p == part{name: "layouts"}:
+				layouts()
+			default:
+				ids[p] = true
 			}
 		}
 	}
 
 	// And those that two PATCHes had at a time, which nobody may have any more: the doubt ends here.
 	for id := range s.doubt {
-		if _, asked := want[id.key()]; all || asked {
+		_, asked := want[id.ask()]
+		_, whole := want[part{name: id.key()}]
+		if all || asked || whole {
 			ids[id] = true
 		}
 	}
 
-	patch, drawings := map[string]json.RawMessage{}, map[string]json.RawMessage{}
+	patch, drawings, some := map[string]json.RawMessage{}, map[string]json.RawMessage{}, map[string]json.RawMessage{}
 	var taken []part
 	merged := false // a symbol's list is the server's with the page's unsent edit, which is still to send
 	resend := false
@@ -541,10 +695,10 @@ func (s *Store) take(all bool, want map[string]string, got parts, from uint64) {
 		switch {
 		case s.flying[id] > 0:
 			// The answer may be from before the server took the PATCH. Ask when that is over.
-			s.held[id.key()] = origin(id.key())
+			s.held[id.ask()] = origin(id.key())
 		case s.ended[id] > from:
-			if _, later := s.want[id.key()]; !later {
-				s.want[id.key()] = origin(id.key())
+			if _, later := s.want[id.ask()]; !later {
+				s.want[id.ask()] = origin(id.key())
 			}
 		case s.olderOfTwo(id, theirs, has):
 			// Two PATCHes of the page had this part at the same time, and the server took the older one
@@ -646,6 +800,12 @@ func (s *Store) take(all bool, want map[string]string, got parts, from uint64) {
 		case id.drawing:
 			drawings[id.name] = json.RawMessage("null")
 			taken = append(taken, id)
+		case id.layout && has:
+			some[id.name] = theirs
+			taken = append(taken, id)
+		case id.layout:
+			some[id.name] = json.RawMessage("null")
+			taken = append(taken, id)
 		default:
 			patch[id.name] = theirs // nil, which removes the key, when the server doesn't have it
 			taken = append(taken, id)
@@ -657,15 +817,21 @@ func (s *Store) take(all bool, want map[string]string, got parts, from uint64) {
 	if len(drawings) > 0 {
 		patch["drawings"] = state.Join(drawings)
 	}
+	if len(some) > 0 {
+		patch["layouts"] = state.Join(some)
+	}
 	if err := s.state.Merge(patch); err != nil {
 		return // not reached: what Parts gives is valid JSON
 	}
+	// The mirror is of the page's layouts, with its unsent edits, as the server's will be when it has them.
+	state.DeriveMirror(s.state)
 	now, err := partsOf(s.state)
 	if err != nil {
 		return // nor this
 	}
 	before := s.now
 	s.now = now
+	defer s.mirrorIsSent()
 	// The server has what the page has now, in the page's own text of it.
 	for _, id := range taken {
 		if v, ok := now.of(id)[id.name]; ok {
@@ -675,11 +841,16 @@ func (s *Store) take(all bool, want map[string]string, got parts, from uint64) {
 		}
 	}
 	by := map[string][]string{}
-	for _, k := range changedKeys(before, now) {
+	c := changeOf("", before, now)
+	for _, k := range c.Keys {
 		by[origin(k)] = append(by[origin(k)], k)
 	}
 	for _, o := range slices.Sorted(maps.Keys(by)) {
-		s.untold = append(s.untold, state.Change{Origin: o, Keys: by[o]})
+		told := state.Change{Origin: o, Keys: by[o]}
+		if slices.Contains(by[o], "layouts") {
+			told.IDs = c.IDs
+		}
+		s.untold = append(s.untold, told)
 	}
 }
 
@@ -724,9 +895,9 @@ func (s *Store) patchEnded(ids []part) {
 			s.ended[id] = s.tick
 		}
 	}
-	for k, origin := range s.held {
-		if _, later := s.want[k]; !later {
-			s.want[k] = origin
+	for p, origin := range s.held {
+		if _, later := s.want[p]; !later {
+			s.want[p] = origin
 		}
 	}
 	clear(s.held)

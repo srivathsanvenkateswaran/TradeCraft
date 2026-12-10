@@ -477,6 +477,8 @@ func (s *Server) routesCore() {
 			"drawingsBySymbol": true,
 			// PATCH /api/state?drawingsRev= is refused when the drawings aren't those of that revision.
 			"drawingsRev": true,
+			// PATCH /api/state leaves the layouts whose ids it doesn't have.
+			"layoutsById": true,
 		}
 		s.healthMu.Lock()
 		extras := append([]func(map[string]any){}, s.healthExtras...)

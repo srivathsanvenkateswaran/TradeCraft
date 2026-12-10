@@ -15,7 +15,7 @@ The API reads data and runs research. Placing real orders isn't part of it; that
 
 | Request | Returns |
 |---|---|
-| `GET /api/health` | `{ ok, app, version, root, dataDir, dataDirId, drawingsBySymbol, drawingsRev, providers, feeds, alerts }`: is it running, its folders, which sources answer, which of your own keys are set. `dataDirId` is a hash of the data folder's path, which stays the same when TradeCraft is started again on that folder. `drawingsBySymbol` is true when saving one symbol's drawings leaves those of the others. `drawingsRev` is true when `PATCH /api/state` takes `?drawingsRev=` (see Saved charts, lists and drawings) |
+| `GET /api/health` | `{ ok, app, version, root, dataDir, dataDirId, drawingsBySymbol, drawingsRev, layoutsById, providers, feeds, alerts }`: is it running, its folders, which sources answer, which of your own keys are set. `dataDirId` is a hash of the data folder's path, which stays the same when TradeCraft is started again on that folder. `drawingsBySymbol` is true when saving one symbol's drawings leaves those of the others. `drawingsRev` is true when `PATCH /api/state` takes `?drawingsRev=`, and `layoutsById` when saving one layout leaves the others (see Saved charts, lists and drawings) |
 | `GET /api/resolve?symbol=btc` | `{ id, exchange, ticker }`: what a typed symbol means |
 | `GET /api/search?q=apple` | Up to 30 `{ symbol, name, type, exchange }` matches |
 | `GET /api/candles?symbol=BTCUSDT&tf=1h&limit=500` | `{ symbol, tf, provider, candles: [{ time, open, high, low, close, volume }], notes }`, oldest first. `limit` is 10 to 20000 (default 1500) |
@@ -118,20 +118,30 @@ Alerts run inside the app every 15 seconds, as long as it's running.
 
 ## Saved charts, lists and drawings
 
-The app keeps its layout, watchlists, settings and drawings in one JSON object. Open pages and the desktop app's window share it.
+The app keeps its layouts, watchlists, settings and drawings in one JSON object. Open pages and the desktop app's window share it.
 
 | Request | Does |
 |---|---|
-| `GET /api/state` | The whole object. `?keys=panes,watchlists` sends only those top-level keys, and leaves out the ones it doesn't have |
-| `PATCH /api/state` | Sets the top-level keys in the body and leaves the others. Under `drawings` it sets the symbols in the body, and removes a symbol that is `null` |
+| `GET /api/state` | The whole object. `?keys=panes,watchlists` sends only those top-level keys, and leaves out the ones it doesn't have. With `keys=layouts&ids=A,B` the `layouts` in the answer has only the layouts with those ids, without the ones there aren't; an id that has a comma goes in an `id=` of its own |
+| `PATCH /api/state` | Sets the top-level keys in the body and leaves the others. Under `drawings` it sets the symbols in the body, and removes a symbol that is `null`. Under `layouts` it does the same by layout id: a layout in the body replaces the stored one whole, `null` removes one, and the other layouts stay |
 | `GET /api/state/drawings` | `{ rev, drawings }`: the drawings by symbol (`{}` when there are none) and their revision, a hash that changes whenever any drawing does |
 | `PATCH /api/state?drawingsRev=<rev>` | The same as `PATCH /api/state`, but only if the drawings still have that revision. If they changed since you read them it answers 409 and changes nothing, none of the other keys either |
 
 A symbol's list is replaced whole, so a client that sends one made from an old copy deletes what others added since. To add, move or delete a drawing safely: `GET /api/state/drawings`, change the lists you got, and `PATCH` them with that `rev`. On 409 read again and repeat. Both browser versions, the one at `/` and the Go page at `/app`, save their drawings this way while they stay open. A page that is being closed has no time to read first. The Go page then sends its changed lists whole and without a revision, so they can delete a drawing that was added elsewhere since it last read the drawings. When its last save failed it starts an ordinary save instead. The page at `/` sends no drawings then, only its other changes, unless its last save failed, when it too starts an ordinary save; while drawings are unsaved the browser asks whether to leave. The desktop app, in the same process, changes the state directly, which changes the revision too. A refused `PATCH` changes nothing, so no `state` event follows it.
 
+### Layouts
+
+`layouts` holds the named chart layouts by id: `{ name, layout, panes, active, sync, splits, drawings, replay, updated, opened }`, and a `draft` with the unsaved working copy while autosave is off. `layout` there is TradingView's grid id (`s`, `2h` for two columns, `2v` for two rows, `3s`, … `16c4`). `layoutId` is the layout that was opened last. A layout is saved whole: of two clients that send the same layout, the later one's stays, and layouts with other ids are never touched.
+
+Once the state has layouts they are the only source of their charts. The top-level `layout`, `panes` and `active`, and `settings.syncSymbol` and `settings.syncCrosshair`, are then a mirror of `layouts[layoutId]` (of its `draft` when it has one), which the server writes again with every change, for today's browser version at `/`. That version names its grids differently, so the mirror's `layout` is `1` for `s`, `2v` for `2h`, `2h` for `2v`, `3` for `3s` and `16` for `16c4`; every other id is the same in both.
+
+So don't write the mirror keys yourself. To change a chart, send its layout under `layouts`. A `PATCH` that has `layouts` may carry the mirror keys too (a whole state put back, say): they count for nothing and are derived again.
+
+A `PATCH` with `layout`, `panes` or `active` and without `layouts` is what today's browser version sends: it knows no layouts and saves the charts it shows. It names the layout it loaded in the header `X-TradeCraft-Layout` (the `layoutId` it read, escaped as in a URL), and the server puts those charts into that layout's working copy, also when another layout has been opened since: `layout` translated back to TradingView's id, `panes` over the layout's first panes (those beyond the ones sent stay), `active`, and the two sync switches of `settings` as that layout's `sync`. Without the header, or when the state no longer has that layout, such a `PATCH` is answered with 409 and `{ "error": "...", "staleLayout": true }`, and changes nothing, none of its other keys either: nobody can say whose charts they are. The page at `/` then stops saving and asks for a reload. A state without `layouts` takes these keys as it always did, with the header or without.
+
 `GET /api/events` says when something changed:
 
-- `state`: `{ "origin": "desktop", "keys": ["panes", "watchlists"] }`, the top-level keys that have new values. The events come in the order of the changes, and a `GET /api/state` after one has that change or a later one. `origin` is `desktop` for the desktop app's window and `http` for a request. A request that sends the header `x-tc-client` with an id of its own (1 to 32 letters, digits, `_` or `-`) has the origin `http:<id>`, so a program can skip the changes it made itself. An answer to a `GET` that was asked while a `PATCH` of the same program was under way can be older than that `PATCH`: ask again when the `PATCH` has its answer.
+- `state`: `{ "origin": "desktop", "keys": ["panes", "watchlists"] }`, the top-level keys that have new values. When `layouts` is among them the event also has `"ids": { "layouts": ["A"] }`, the ids of the layouts that changed, were added or were removed, so that a client can ask for those alone (`?keys=layouts&ids=A`). The mirror keys are in `keys` whenever the change moved them. The events come in the order of the changes, and a `GET /api/state` after one has that change or a later one. `origin` is `desktop` for the desktop app's window and `http` for a request. A request that sends the header `x-tc-client` with an id of its own (1 to 32 letters, digits, `_` or `-`) has the origin `http:<id>`, so a program can skip the changes it made itself. An answer to a `GET` that was asked while a `PATCH` of the same program was under way can be older than that `PATCH`: ask again when the `PATCH` has its answer.
 - `indicators`: `{}`, after a custom indicator was saved or deleted. `GET /api/indicators` has the new list.
 
 A client that falls 256 events behind gets those and then the end of the stream. When a stream ended, open a new one first and then ask for what you need: you get an event for every change after the new stream's headers.

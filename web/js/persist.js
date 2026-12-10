@@ -1,6 +1,13 @@
 // Saving the state to the server, which merges what it gets: a top-level key replaces the stored one,
 // and the drawings are merged symbol by symbol. A tab sends only what changed in it, so it doesn't
 // overwrite what another tab or the desktop app changed. No DOM here, so that node can test it.
+//
+// The desktop app and the page at /app keep their charts in named layouts, `layouts` by id, and the
+// `layout`, `panes` and `active` that this page shows are the server's copy of the layout that was open
+// when the page loaded (`layoutId`). This page keeps `layouts` as it found them and sends its charts as
+// ever, with the id of that layout in a header (layoutHeaders): the server puts them into that layout,
+// also when another one has been opened since. Without a layout to put them in it refuses the PATCH, and
+// the page must be reloaded (see Saver.done).
 
 import { mergeDrawings, same } from "./drawings-merge.js";
 
@@ -12,6 +19,15 @@ const texts = (obj) => {
   }
   return out;
 };
+
+/**
+ * The header that names the layout this page loaded, for its PATCHes: the state's `layoutId`, escaped as
+ * in a URL, since a header holds no more than ASCII. None for a state without layouts.
+ */
+export function layoutHeaders(state) {
+  const id = state?.layoutId;
+  return typeof id === "string" && id !== "" ? { "X-TradeCraft-Layout": encodeURIComponent(id) } : {};
+}
 
 /** What the state holds now, as JSON text by key, and by symbol for the drawings. */
 export function snapshot(state) {
@@ -84,7 +100,9 @@ const KEEPALIVE_BYTES = 60000;
  *                           sends one. With drawingsRev the server takes it only if its drawings
  *                           are still the ones of that revision, and the error of its refusal has
  *                           status 409
- *   onError(e)              a save failed. Called once for the edits made since the last time
+ *   onError(e)              a save failed. Called once for the edits made since the last time. With
+ *                           e.staleLayout the server refused the page's charts because they can't be
+ *                           put in a layout, and nothing more is sent: the page must be reloaded
  *   fetchDrawings()         resolves to { rev, drawings }: the server's drawings and their
  *                           revision. Given, a changed symbol's list is merged with the server's
  *                           current one before it is sent (see sendMerged), so a stale list from
@@ -109,11 +127,16 @@ export class Saver {
     this.saving = false;
     this.failing = false; // the last save failed, and its changes still wait
     this.told = false;
+    // The server refused this page's charts: it keeps them in layouts, and has none for these (the page
+    // was loaded before there were layouts, or its layout was deleted). Trying again can't work, and what
+    // the page shows is no longer what is saved, so it sends nothing more.
+    this.stale = false;
     this.underway = { all: 0, keepaliveBytes: 0, others: 0 }; // PATCHes
   }
 
   /** Something in the state was changed. It is sent after a pause. */
   changed() {
+    if (this.stale) return;
     this.dirty = true;
     this.told = false;
     this.later(this.delay);
@@ -137,7 +160,7 @@ export class Saver {
 
   /** Sends the changes now, or after the PATCH that is under way. */
   async save() {
-    if (!this.dirty || this.saving || this.underway.all) return;
+    if (this.stale || !this.dirty || this.saving || this.underway.all) return;
     clearTimeout(this.timer);
     this.saving = true;
     let error;
@@ -169,6 +192,7 @@ export class Saver {
     // With drawings merging on, unsent drawings are never safe to send from here: they would go
     // out as this page's stale whole list (see sendLeaving). They are still waiting, or a merged
     // save is between reading the server's lists and its answer, so the changes can still get lost.
+    if (this.stale) return true; // nothing of this page can be saved any more, and its user was told
     const drawingsWaiting = !!this.fetchDrawings &&
       (this.mergedSends > 0 || !!changedKeys(this.sent, this.state).patch?.drawings);
     if (this.failing) this.save();
@@ -353,6 +377,16 @@ export class Saver {
   }
 
   done(error) {
+    if (error?.staleLayout) {
+      // Not tried again: see `stale`. Said also when another failure was said for these edits.
+      const first = !this.stale;
+      this.stale = true;
+      this.failing = true;
+      clearTimeout(this.timer);
+      if (first) this.onError(error);
+      return;
+    }
+    if (this.stale) return;
     this.failing = !!error && this.dirty;
     if (this.dirty) this.later(error ? this.wait : 0);
     this.wait = error ? Math.min(2 * this.wait, this.maxRetry) : this.retry;

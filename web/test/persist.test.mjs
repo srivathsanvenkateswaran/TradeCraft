@@ -1,7 +1,7 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { snapshot, changedKeys, checkServer, Saver, drawingsToSave } from "../js/persist.js";
+import { snapshot, changedKeys, checkServer, Saver, drawingsToSave, layoutHeaders } from "../js/persist.js";
 
 const base = () => ({
   layout: "1",
@@ -535,4 +535,62 @@ test("the browser's saver keeps a pane's heights and look.utc", async (t) => {
   assert.equal(pane.look.utc, false);
   assert.deepEqual(pane.compareOpts, was.compareOpts);
   assert.deepEqual(pane.indicators[0].styles, was.indicators[0].styles);
+});
+
+test("the browser names the layout it loaded", () => {
+  assert.deepEqual(layoutHeaders(layoutsFixture()), { "X-TradeCraft-Layout": "k3J9xQ2a" });
+  // A header holds no more than ASCII, so an id from elsewhere is escaped.
+  assert.deepEqual(layoutHeaders({ layoutId: "é, ü" }), { "X-TradeCraft-Layout": "%C3%A9%2C%20%C3%BC" });
+  // A state without layouts names none, and its charts are saved as ever.
+  for (const state of [base(), { layoutId: null }, { layoutId: 7 }, { layoutId: "" }, undefined]) assert.deepEqual(layoutHeaders(state), {});
+});
+
+test("a 409 stops the retries and says to reload", async (t) => {
+  const state = layoutsFixture();
+  const patches = [], errors = [];
+  const refusal = () => Object.assign(new Error("the layout was opened elsewhere; reload to go on"), { status: 409, staleLayout: true });
+  const saver = new Saver({
+    state,
+    ready: async () => {},
+    patch: (patch) => (patches.push(structuredClone(patch)), Promise.reject(refusal())),
+    onError: (e) => errors.push(e),
+  });
+  const tick = async (ms) => { t.mock.timers.tick(ms); await settle(); };
+  state.panes[0].tf = "15m";
+  saver.changed();
+  await tick(400);
+  assert.equal(patches.length, 1);
+  assert.equal(errors.length, 1);
+  assert.equal(errors[0].staleLayout, true);
+  assert.equal(saver.stale, true);
+  // It isn't tried again, however long the page stays, and later edits aren't sent either.
+  await tick(5000);
+  await tick(60000);
+  state.watchlists.Main.push("US:MSFT");
+  saver.changed();
+  await tick(60000);
+  await saver.save();
+  assert.equal(patches.length, 1);
+  assert.equal(errors.length, 1);
+  // Leaving sends nothing, and the browser has nothing to ask: the reload is what the page asked for.
+  assert.equal(saver.leave(), true);
+  await settle();
+  assert.equal(patches.length, 1);
+});
+
+test("a refusal for the layout comes after another failure of the same edits", async (t) => {
+  const state = layoutsFixture();
+  const errors = [];
+  let answer = () => Promise.reject(new Error("no server"));
+  const saver = new Saver({ state, ready: async () => {}, patch: () => answer(), onError: (e) => errors.push(e.message) });
+  const tick = async (ms) => { t.mock.timers.tick(ms); await settle(); };
+  state.active = 0;
+  saver.changed();
+  await tick(400);
+  assert.deepEqual(errors, ["no server"]);
+  answer = () => Promise.reject(Object.assign(new Error("reload to go on"), { status: 409, staleLayout: true }));
+  await tick(5000);
+  assert.deepEqual(errors, ["no server", "reload to go on"]);
+  await tick(60000);
+  assert.deepEqual(errors, ["no server", "reload to go on"]);
 });

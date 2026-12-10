@@ -108,13 +108,13 @@ func (l link) Health(context.Context) (Health, error) {
 	if l.w.healthDown {
 		return Health{}, errors.New("no server")
 	}
-	return Health{DataDirID: "d1", DataDir: "/d", DrawingsBySymbol: true, DrawingsRev: true}, nil
+	return Health{DataDirID: "d1", DataDir: "/d", DrawingsBySymbol: true, DrawingsRev: true, LayoutsByID: true}, nil
 }
 
-func (l link) State(_ context.Context, keys []string) ([]byte, error) {
+func (l link) State(_ context.Context, keys, layouts []string) ([]byte, error) {
 	reply := []byte(l.w.store.Raw())
 	if keys != nil {
-		reply = l.w.store.Pick(keys)
+		reply = l.w.store.PickLayouts(keys, layouts)
 	}
 	l.w.mu.Lock()
 	if l.w.opening {

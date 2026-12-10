@@ -84,6 +84,7 @@ type fakeServer struct {
 	questions         []*request
 	gets              []*request
 	asked             [][]string // the keys of every State call, nil for all
+	askedLayouts      [][]string // the layouts of every State call, nil for all
 	holdDrawings      bool       // the reads of the drawings wait for AnswerDrawings
 	drawingsErr       error
 	reads             []*request // every Drawings call that was answered or waits
@@ -95,7 +96,7 @@ func newFakeServer(stored string) *fakeServer {
 	if err != nil {
 		panic(err)
 	}
-	return &fakeServer{stored: st, health: Health{DataDirID: "d1", DataDir: "/d", DrawingsBySymbol: true, DrawingsRev: true}}
+	return &fakeServer{stored: st, health: Health{DataDirID: "d1", DataDir: "/d", DrawingsBySymbol: true, DrawingsRev: true, LayoutsByID: true}}
 }
 
 // wait parks the calling goroutine, which is one of the store's, until the test answers r.
@@ -127,9 +128,10 @@ func (f *fakeServer) Health(context.Context) (Health, error) {
 	return f.health, nil
 }
 
-func (f *fakeServer) State(_ context.Context, keys []string) ([]byte, error) {
+func (f *fakeServer) State(_ context.Context, keys, layouts []string) ([]byte, error) {
 	f.mu.Lock()
 	f.asked = append(f.asked, slices.Clone(keys))
+	f.askedLayouts = append(f.askedLayouts, slices.Clone(layouts))
 	if f.stateErr != nil {
 		defer f.mu.Unlock()
 		return nil, f.stateErr
@@ -138,7 +140,7 @@ func (f *fakeServer) State(_ context.Context, keys []string) ([]byte, error) {
 		defer f.mu.Unlock()
 		return f.stateText, nil
 	}
-	reply := f.pick(keys)
+	reply := f.pick(keys, layouts)
 	if !f.holdState {
 		f.mu.Unlock()
 		return reply, nil
@@ -153,7 +155,7 @@ func (f *fakeServer) State(_ context.Context, keys []string) ([]byte, error) {
 }
 
 // pick is the server's answer to GET /api/state. The caller holds mu.
-func (f *fakeServer) pick(keys []string) []byte {
+func (f *fakeServer) pick(keys, layouts []string) []byte {
 	whole, err := f.stored.Marshal()
 	if err != nil {
 		panic(err)
@@ -171,16 +173,28 @@ func (f *fakeServer) pick(keys []string) []byte {
 			picked[k] = v
 		}
 	}
+	if v, ok := picked["layouts"]; ok && layouts != nil {
+		var byID map[string]json.RawMessage
+		if err := json.Unmarshal(v, &byID); err != nil {
+			panic(err)
+		}
+		for id := range byID {
+			if !slices.Contains(layouts, id) {
+				delete(byID, id)
+			}
+		}
+		picked["layouts"] = state.Join(byID)
+	}
 	return state.Join(picked)
 }
 
 // drawings is the server's drawings and their revision, which is their text. The caller holds mu.
 func (f *fakeServer) drawings() (rev string, text []byte) {
-	_, bySymbol, err := f.stored.Parts()
+	_, keyed, err := f.stored.Parts()
 	if err != nil {
 		panic(err)
 	}
-	text = state.Join(bySymbol)
+	text = state.Join(keyed["drawings"])
 	return "rev:" + string(text), text
 }
 
@@ -234,6 +248,17 @@ func (f *fakeServer) take(r *request) error {
 		f.refused++
 		return fmt.Errorf("HTTP 409: %w", ErrDrawingsChanged)
 	}
+	// A patch of the top-level charts, without the header that names a layout, on a state with layouts.
+	var patch map[string]json.RawMessage
+	json.Unmarshal([]byte(r.body), &patch)
+	if _, knows := patch["layouts"]; f.stored.HasLayouts() && !knows {
+		for _, k := range state.MirrorKeys() {
+			if _, ok := patch[k]; ok {
+				f.refused++
+				return fmt.Errorf("HTTP 409: %w", ErrStaleLayout)
+			}
+		}
+	}
 	f.merge(r.body)
 	return nil
 }
@@ -247,6 +272,7 @@ func (f *fakeServer) merge(body string) {
 	if err := f.stored.Merge(patch); err != nil {
 		panic(err)
 	}
+	state.DeriveMirror(f.stored)
 }
 
 // Set changes the server's state as another page or the desktop app does.
@@ -387,14 +413,16 @@ func (f *fakeServer) Stored() string {
 }
 
 func compact(st *state.State) string {
-	keys, drawings, err := st.Parts()
+	keys, keyed, err := st.Parts()
 	if err != nil {
 		panic(err)
 	}
-	if st.Drawings != nil {
-		keys["drawings"] = state.Join(drawings)
-	} else if v, ok := st.Extra["drawings"]; ok {
-		keys["drawings"] = v
+	for key, has := range map[string]bool{"drawings": st.Drawings != nil, "layouts": st.Layouts != nil} {
+		if has {
+			keys[key] = state.Join(keyed[key])
+		} else if v, ok := st.Extra[key]; ok {
+			keys[key] = v
+		}
 	}
 	return string(state.Join(keys))
 }
@@ -1031,7 +1059,7 @@ func TestKeepaliveLimitIsShared(t *testing.T) {
 func TestNothingIsSentToAServerThatIsntReady(t *testing.T) {
 	s, srv, clock, said := page(t, base)
 	srv.mu.Lock()
-	srv.health = Health{DataDirID: "e1", DataDir: "/e", DrawingsBySymbol: true, DrawingsRev: true}
+	srv.health = Health{DataDirID: "e1", DataDir: "/e", DrawingsBySymbol: true, DrawingsRev: true, LayoutsByID: true}
 	srv.mu.Unlock()
 	set(s, `{"layout":"2v"}`)
 	clock.Advance(400 * ms)
@@ -1044,7 +1072,7 @@ func TestNothingIsSentToAServerThatIsntReady(t *testing.T) {
 		t.Fatalf("said: %q", *said)
 	}
 	srv.mu.Lock()
-	srv.health = Health{DataDirID: "d1", DataDir: "/d", DrawingsBySymbol: true, DrawingsRev: true}
+	srv.health = Health{DataDirID: "d1", DataDir: "/d", DrawingsBySymbol: true, DrawingsRev: true, LayoutsByID: true}
 	srv.mu.Unlock()
 	clock.Advance(60 * sec)
 	sent(t, srv, `{"layout":"2v"}`)
@@ -1105,18 +1133,18 @@ func TestAskingDoesntSendBesideLeaving(t *testing.T) {
 }
 
 func TestWhichServersGetThisPagesChanges(t *testing.T) {
-	health := Health{DataDir: "/d", DataDirID: "d1", DrawingsBySymbol: true, DrawingsRev: true}
+	health := Health{DataDir: "/d", DataDirID: "d1", DrawingsBySymbol: true, DrawingsRev: true, LayoutsByID: true}
 	if err := checkServer(health, "d1"); err != nil {
 		t.Error(err)
 	}
-	if err := checkServer(Health{DataDir: "/link-to-d", DataDirID: "d1", DrawingsBySymbol: true, DrawingsRev: true}, "d1"); err != nil {
+	if err := checkServer(Health{DataDir: "/link-to-d", DataDirID: "d1", DrawingsBySymbol: true, DrawingsRev: true, LayoutsByID: true}, "d1"); err != nil {
 		t.Error(err)
 	}
 	for _, tc := range []struct {
 		h         Health
 		id, wants string
 	}{
-		{Health{DataDir: "/e", DataDirID: "e1", DrawingsBySymbol: true, DrawingsRev: true}, "d1", "TradeCraft now uses another data folder, /e. Reload the page to see it"},
+		{Health{DataDir: "/e", DataDirID: "e1", DrawingsBySymbol: true, DrawingsRev: true, LayoutsByID: true}, "d1", "TradeCraft now uses another data folder, /e. Reload the page to see it"},
 		// An earlier version reports neither, also on the same folder.
 		{Health{DataDir: "/d"}, "d1", "an earlier version of TradeCraft is running, which can't save from this page. Start the newer one again, or reload the page without these changes"},
 		{Health{DataDir: "/d"}, "", "an earlier version of TradeCraft is running, which can't save from this page. Start the newer one again, or reload the page without these changes"},

@@ -134,7 +134,7 @@ func (s savedBy) Do(ctx context.Context, r webclient.Request) (int, []byte, erro
 // the local time with its first change (the shell's update), as today's browser version reads it.
 func TestWhatAnAddressSaves(t *testing.T) {
 	loaded := fakeServer{
-		"GET /api/health": `{"dataDirId":"abc","dataDir":"/data","drawingsBySymbol":true,"drawingsRev":true}`,
+		"GET /api/health": `{"dataDirId":"abc","dataDir":"/data","drawingsBySymbol":true,"drawingsRev":true,"layoutsById":true}`,
 		"GET /api/state":  `{"panes":[{"symbol":"BINANCE:ETHUSDT","tf":"1h"}]}`,
 	}
 	for _, c := range []struct {

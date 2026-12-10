@@ -11,9 +11,9 @@ import (
 	"tradecraft/internal/state"
 )
 
-// The server merges what it gets: a top-level key replaces the stored one, and the drawings are merged
-// symbol by symbol. A page sends only what changed in it, so it doesn't overwrite what another page or the
-// desktop app changed. These are the rules of web/js/persist.js, whose names the fields and methods keep.
+// The server merges what it gets: a top-level key replaces the stored one, the drawings are merged symbol
+// by symbol and the layouts id by id. A page sends only what changed in it, so it doesn't overwrite what
+// another page or the desktop app changed: of the layouts, only the ones it changed, each whole. These are the rules of web/js/persist.js, whose names the fields and methods keep.
 //
 // A symbol's drawings go as its whole list, and the page's copy of the server's list may be older than
 // the server's: the event of a change elsewhere is still on its way, or its answer is. So a save with
@@ -78,9 +78,9 @@ type saver struct {
 }
 
 // goneText is what the server has for a part after a PATCH that removed it: a top-level key is null,
-// and a symbol's drawings aren't there, which nil stands for.
+// and a symbol's drawings or a layout aren't there, which nil stands for.
 func goneText(id part) json.RawMessage {
-	if id.drawing {
+	if id.drawing || id.layout {
 		return nil
 	}
 	return json.RawMessage("null")
@@ -166,7 +166,8 @@ func (s *Store) Leave() bool {
 
 // ready is nil when the server can be given this page's changes. It may have been started again since
 // the page was loaded, with another data folder, whose lists aren't this page's, or as an earlier version,
-// which doesn't merge drawings by symbol, or takes a list of drawings whatever it was made from.
+// which doesn't merge drawings by symbol, takes a list of drawings whatever it was made from, or would
+// replace all the layouts by the ones it is sent.
 func (s *Store) ready(ctx context.Context) error {
 	h, err := s.o.Transport.Health(ctx)
 	if err != nil {
@@ -178,7 +179,7 @@ func (s *Store) ready(ctx context.Context) error {
 // checkServer is an error when a page that was loaded with the data folder dataDirID can't send its
 // changes to the server that answered h.
 func checkServer(h Health, dataDirID string) error {
-	if !h.DrawingsBySymbol || !h.DrawingsRev || h.DataDirID == "" {
+	if !h.DrawingsBySymbol || !h.DrawingsRev || !h.LayoutsByID || h.DataDirID == "" {
 		return errForeign{errors.New("an earlier version of TradeCraft is running, which can't save from this page. Start the newer one again, or reload the page without these changes")}
 	}
 	if h.DataDirID != dataDirID {
@@ -245,7 +246,7 @@ func (s *Store) beginRead() (*flight, error) {
 		s.fetch()
 		return nil, nil
 	}
-	s.take(false, map[string]string{"drawings": OriginResync}, got, s.tick)
+	s.take(false, map[part]string{{name: "drawings"}: OriginResync}, got, s.tick)
 	f := s.begin() // before anything else is taken in: the PATCH is of the lists that have this revision
 	if f != nil {
 		f.rev = rev
@@ -280,8 +281,10 @@ func (s *Store) askDrawings() (rev string, got parts, err error) {
 // what the server has. The caller holds mu, and calls fly.
 func (s *Store) begin() *flight {
 	s.dirty = false
+	s.mirrorIsSent() // also after a PATCH with them, from before the state had layouts, has failed
 	keys, drawings := changes(s.sent.keys, s.now.keys), changes(s.sent.drawings, s.now.drawings)
-	if len(keys)+len(drawings) == 0 {
+	layouts := changes(s.sent.layouts, s.now.layouts)
+	if len(keys)+len(drawings)+len(layouts) == 0 {
 		return nil
 	}
 	s.flights++
@@ -299,8 +302,14 @@ func (s *Store) begin() *flight {
 			f.was[sym] = was
 		}
 	}
+	for id := range layouts {
+		f.parts = append(f.parts, part{layout: true, name: id})
+	}
 	if len(drawings) > 0 {
 		keys["drawings"] = state.Join(drawings)
+	}
+	if len(layouts) > 0 {
+		keys["layouts"] = state.Join(layouts)
 	}
 	f.body = state.Join(keys)
 	f.keepalive = s.underway.keepaliveBytes+len(f.body) <= keepaliveBytes
@@ -357,8 +366,8 @@ func (s *Store) count(f *flight, n int) {
 		// knows which it has, and is asked.
 		if was, known := s.sent.of(id)[id.name]; twice && !(known && len(was) == 0) {
 			s.doubt[id] = texts
-			if _, wanted := s.want[id.key()]; !wanted {
-				s.want[id.key()] = OriginResync
+			if _, wanted := s.want[id.ask()]; !wanted {
+				s.want[id.ask()] = OriginResync
 			}
 		}
 	}
@@ -371,8 +380,14 @@ func (s *Store) fly(f *flight) error {
 	err := s.o.Transport.Patch(context.Background(), f.body, f.keepalive, f.rev)
 	s.mu.Lock()
 	if err != nil {
-		s.forget(f, !errors.Is(err, ErrDrawingsChanged))
+		refused := errors.Is(err, ErrDrawingsChanged) || errors.Is(err, ErrStaleLayout)
+		s.forget(f, !refused)
 		s.dirty = true
+		if errors.Is(err, ErrStaleLayout) {
+			// The server has layouts that the page hasn't heard of. With them the page sends its charts
+			// in a layout, so it asks for everything now and doesn't wait for the event.
+			s.wantAll = true
+		}
 	} else {
 		// The server has the page's list, unless another PATCH with it failed meanwhile: then it has
 		// this list or that one's.
@@ -405,7 +420,7 @@ func (s *Store) fly(f *flight) error {
 func (s *Store) forget(f *flight, arrived bool) {
 	for _, id := range f.parts {
 		if !id.drawing {
-			s.sent.keys[id.name] = json.RawMessage{}
+			s.sent.of(id)[id.name] = json.RawMessage{}
 			continue
 		}
 		if !arrived && s.latest[id.name] > f.n {
