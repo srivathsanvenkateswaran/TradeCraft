@@ -68,6 +68,11 @@ func (s *Shell) openTextBox(e chart.DrawingEvent) {
 	if b.left != nil && b.left.ID != nil && *b.left.ID == e.ID {
 		raw, pending, b.left = *b.left, true, nil
 	}
+	if e.Pending {
+		// A new drawing is an edit, "create text" on TradingView's stack, even before it is written: what
+		// could be redone can't be any more.
+		s.undos.EndRedo()
+	}
 	if !pending {
 		i := indexOf(s.shown.Drawings, e.ID)
 		if i < 0 {

@@ -260,3 +260,30 @@ func TestTheHeadersUndoTakesOnlyAnEmptyNewText(t *testing.T) {
 		t.Error("the empty Text is still there")
 	}
 }
+
+// Placing a Text is a new edit, as TradingView's "create text": what could be redone before it can't be after,
+// even when the Text goes again unwritten.
+func TestANewTextEndsWhatCouldBeRedone(t *testing.T) {
+	ts, _ := drawShell(t)
+	ts.w.Press("T", key.ModAlt)
+	ts.w.Click(ts.inChart(0.3, 0.6))
+	ts.w.Click(ts.inChart(0.6, 0.3))
+	ts.w.Frame()
+	ts.undoKey()
+	if n := len(ts.savedDrawings("BINANCE:BTCUSDT")); n != 2 {
+		t.Fatalf("the Trendline wasn't undone: %d drawings", n)
+	}
+	ts.armTool("text")
+	ts.w.Click(ts.inChart(0.4, 0.8))
+	ts.w.Frame()
+	ts.w.Press(key.NameEscape, 0)
+	ts.undoKey()
+	ts.w.Press("Y", key.ModCommand)
+	ts.w.Frame()
+	if n := len(ts.savedDrawings("BINANCE:BTCUSDT")); n != 2 {
+		t.Errorf("redo brought the Trendline back: %d drawings", n)
+	}
+	if _, ok := ts.undos.CanRedo(); ok {
+		t.Error("something can still be redone")
+	}
+}
