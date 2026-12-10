@@ -2,7 +2,9 @@ package shell
 
 import (
 	"image"
+	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -13,29 +15,33 @@ import (
 
 	"tradecraft/internal/desktop/chart"
 	"tradecraft/internal/desktop/kit"
+	"tradecraft/internal/desktop/kit/kittest"
 	"tradecraft/internal/desktop/live"
 	"tradecraft/internal/series"
 	"tradecraft/internal/state"
 )
 
 // hourly is a state whose chart is on 1h, the interval of openBars and closedBars.
-const hourly = `{"panes":[{"tf":"1h"}]}`
+const hourly = `{"panes":[{"tf":"1h"}],"settings":{"utc":false}}` // the local time, not the default UTC
 
 // clockShell is a shell whose clock is the window's, in zone, so that Advance moves it; its data answers
-// with bars.
+// with bars. The clock is asked on the loads' goroutines too, the first one's while the window is still
+// being made, so it finds the window through an atomic pointer, and kittest.Window.Now is safe to call
+// from any goroutine.
 func clockShell(t *testing.T, stateJSON string, zone *time.Location, bars []series.Candle, size image.Point, scale float32) *testShell {
 	t.Helper()
 	quiet(t)
-	var ts *testShell
-	ts = openTestShellWith(t, stateJSON, &memPrefs{}, size, scale, func(f *fakeData, cfg *Config) {
+	var win atomic.Pointer[kittest.Window]
+	ts := openTestShellWith(t, stateJSON, &memPrefs{}, size, scale, func(f *fakeData, cfg *Config) {
 		f.bars = bars
 		cfg.Now = func() time.Time {
-			if ts == nil || ts.w == nil {
-				return testStart.In(zone)
+			if w := win.Load(); w != nil {
+				return w.Now().In(zone)
 			}
-			return ts.w.Now().In(zone)
+			return testStart.In(zone)
 		}
 	})
+	win.Store(ts.w)
 	waitForLoad(t, ts.Shell, ts.w, ts.data)
 	waitForSources(t, ts)
 	return ts
@@ -352,7 +358,7 @@ func TestBottomBarCollapses(t *testing.T) {
 	if len(m.Items) != len(rangeTabs)+2 {
 		t.Fatalf("the menu has %d rows, want %d, a line and Go to", len(m.Items), len(rangeTabs))
 	}
-	if line, last := m.Items[len(rangeTabs)], m.Items[len(rangeTabs)+1]; line != (kit.MenuItem{}) || last.Label != "Go to…" {
+	if line, last := m.Items[len(rangeTabs)], m.Items[len(rangeTabs)+1]; !reflect.DeepEqual(line, kit.MenuItem{}) || last.Label != "Go to…" {
 		t.Errorf("after the ranges the menu has %+v and %+v, want a line and Go to…", line, last)
 	}
 	if _, ok := ts.w.FindButton("Go to"); ok {
@@ -578,7 +584,7 @@ func TestTheIndicatorsFollowTheZone(t *testing.T) {
 	zone := time.FixedZone("", -5*3600)
 	ts := openTestShellWith(t, `{"panes":[{"symbol":"A:ONE","tf":"1h","indicators":[`+
 		`{"uid":"e1","id":"ema","params":{"length":21}},{"uid":"f1","id":"fractals","params":{}},`+
-		`{"uid":"v1","id":"svp","params":{}}]}],"settings":{"volume":false}}`,
+		`{"uid":"v1","id":"svp","params":{}}]}],"settings":{"volume":false,"utc":false}}`,
 		&memPrefs{}, image.Pt(1280, 800), 1, func(f *fakeData, cfg *Config) {
 			cfg.Now = func() time.Time { return testStart.In(zone) }
 		})

@@ -1,0 +1,12 @@
+# The parts of TradeCraft that aren't Go modules, for go run ./build/notices.
+#
+#   <name> | <version> | <what of it TradeCraft carries, and in which binaries> | <files>
+#
+# A file is a path in the repository. The version "go.mod" is the Go release go.mod names, which the release
+# builds with. go.LICENSE is Go's LICENSE at that release's tag (a test compares it with the installed Go's
+# when it can find it: some installs, Homebrew's, keep it outside GOROOT).
+
+go | go.mod | The Go standard library and runtime, in every binary, and wasm_exec.js, which loads tradecraft-web in the browser | build/notices/extra/go.LICENSE
+inter | 4.1 | The Inter typeface (internal/desktop/fonts), in tradecraft and tradecraft-web | internal/desktop/fonts/OFL.txt
+lightweight-charts | 5.2.1 | TradingView Lightweight Charts: the classic browser page's chart (web/vendor), in tradecraft and tradecraft-server, and the algorithms ported into the native chart (internal/desktop/chart), in tradecraft and tradecraft-web. The NOTICE is upstream's, from the v5.2.1 tag | web/vendor/lightweight-charts.LICENSE web/vendor/lightweight-charts.NOTICE
+quant-terminal | 1.0.0 | Quant Terminal (quant-terminal/, version from its package.json), whose code TradeCraft ports, in every binary | quant-terminal/LICENSE quant-terminal/NOTICE

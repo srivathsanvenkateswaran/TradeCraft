@@ -321,3 +321,19 @@ func TestALowWindowScrollsTheColumn(t *testing.T) {
 		t.Errorf("scrolled back, the first button is at %v", first.rect)
 	}
 }
+
+// underTheColumn is a place in the drawing column under its last button, where nothing has a tooltip or asks
+// for a frame: where a test rests the pointer. It follows the column as it grows, and fails when the window
+// has no room under it.
+func (ts *testShell) underTheColumn(t *testing.T) (float32, float32) {
+	t.Helper()
+	if len(ts.bar.items) == 0 {
+		t.Fatal("the column has no buttons")
+	}
+	last := ts.bar.items[len(ts.bar.items)-1].rect
+	y := last.Max.Y + 30
+	if y+20 > ts.regions.tools.Max.Y {
+		t.Fatalf("no room under the column's last button at %v in %v", last, ts.regions.tools)
+	}
+	return float32(last.Min.X + 5), float32(y)
+}

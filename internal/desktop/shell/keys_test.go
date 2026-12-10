@@ -457,7 +457,7 @@ func TestThePagesAltKeys(t *testing.T) {
 			got += string(r)
 		}
 	}
-	if want := "CGHIJLPRTV"; got != want {
+	if want := "CFGHIJLPRTV"; got != want {
 		t.Errorf("a page has %q with Alt, want %q", got, want)
 	}
 	for _, name := range []string{"", "/", "l", "1"} {

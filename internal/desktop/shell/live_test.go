@@ -71,7 +71,8 @@ const liveSymbol = "BINANCE:BTCUSDT"
 
 // liveShell is a shell whose chart of liveSymbol on 1h, of chart type typ ("" for candles), has loaded
 // bars, and the feed that Data gave it. The data sources' answer has been shown, and nothing is waiting to
-// wake the window.
+// wake the window. The bars are the first load's, the one New starts: a second load would cancel it, and a
+// cancelled load still calls Candles, on its own goroutine, at any later line of the test.
 func liveShell(t *testing.T, typ string, bars []series.Candle) (*testShell, *fakeFeed) {
 	t.Helper()
 	quiet(t)
@@ -79,9 +80,9 @@ func liveShell(t *testing.T, typ string, bars []series.Candle) (*testShell, *fak
 	if typ != "" {
 		pane += `,"type":"` + typ + `"`
 	}
-	ts := openTestShell(t, `{"panes":[`+pane+`}]}`, &memPrefs{}, image.Pt(1280, 800), 1)
-	ts.data.setBars(bars)
-	ts.load(liveSymbol, "1h", defaultBars)
+	ts := openTestShellWith(t, `{"panes":[`+pane+`}]}`, &memPrefs{}, image.Pt(1280, 800), 1, func(f *fakeData, _ *Config) {
+		f.bars = bars
+	})
 	waitForLoad(t, ts.Shell, ts.w, ts.data)
 	waitForSources(t, ts)
 	feeds := ts.data.liveFeeds()

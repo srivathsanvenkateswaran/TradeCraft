@@ -39,6 +39,9 @@ var errOffline = errors.New("offline")
 func (offlineData) Candles(context.Context, string, string, int) (series.Chart, error) {
 	return series.Chart{}, errOffline
 }
+func (offlineData) CandlesBefore(context.Context, string, string, int64, int) (series.Chart, error) {
+	return series.Chart{}, errOffline
+}
 func (offlineData) Search(context.Context, string) ([]shell.Symbol, error) { return nil, errOffline }
 func (offlineData) Resolve(context.Context, string) (string, error)        { return "", errOffline }
 func (offlineData) Quotes(context.Context, []string) (map[string]shell.Quote, error) {

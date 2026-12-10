@@ -2,6 +2,7 @@ package kit
 
 import (
 	"image"
+	"image/color"
 	"io"
 	"slices"
 	"strings"
@@ -831,6 +832,50 @@ func TestEditingKeys(t *testing.T) {
 		w.Type("x")
 		if f.Text() != tc.want {
 			t.Errorf("%s, %v%v on %s: %q, want %q", tc.text, tc.mods, tc.name, tc.os, f.Text(), tc.want)
+		}
+	}
+}
+
+// In a field of Lines, ⌘⌫, ⌘← and ⌘→ act on the caret's line, as in a browser's text area; at a line's start
+// ⌘⌫ takes the line break. Home and End are the line's on every system, and Ctrl+Home and Ctrl+End the text's.
+func TestEditingKeysOfSeveralLines(t *testing.T) {
+	const cmd, ctrl, shift = key.ModCommand, key.ModCtrl, key.ModShift
+	for _, tc := range []struct {
+		os   string
+		text string
+		name key.Name
+		mods key.Modifiers
+		want string // with x typed over the selection or at the caret
+	}{
+		{"darwin", "first\nsecond |line\nthird", key.NameDeleteBackward, cmd, "first\nxline\nthird"},
+		{"darwin", "first\n|second", key.NameDeleteBackward, cmd, "firstxsecond"},
+		{"darwin", "first\nsecond |line\nthird", key.NameLeftArrow, cmd, "first\nxsecond line\nthird"},
+		{"darwin", "first\nsecond |line\nthird", key.NameRightArrow, cmd, "first\nsecond linex\nthird"},
+		{"darwin", "first\nsecond |line\nthird", key.NameLeftArrow, cmd | shift, "first\nxline\nthird"},
+		{"darwin", "first\nsecond |line\nthird", key.NameRightArrow, cmd | shift, "first\nsecond x\nthird"},
+		{"darwin", "first\nsecond |line\nthird", key.NameUpArrow, cmd, "xfirst\nsecond line\nthird"},
+		{"darwin", "first\nsecond |line\nthird", key.NameDownArrow, cmd, "first\nsecond line\nthirdx"},
+		{"darwin", "first\nsecond |line\nthird", key.NameUpArrow, cmd | shift, "xline\nthird"},
+		{"darwin", "first\nsecond |line\nthird", key.NameDownArrow, cmd | shift, "first\nsecond x"},
+		{"darwin", "first\nsecond |line\nthird", key.NameDeleteForward, cmd, "first\nsecond x\nthird"},
+		{"darwin", "first\nsecond line|\nthird", key.NameDeleteForward, cmd, "first\nsecond linexthird"},
+		{"windows", "first\nsecond |line\nthird", key.NameHome, 0, "first\nxsecond line\nthird"},
+		{"windows", "first\nsecond |line\nthird", key.NameEnd, 0, "first\nsecond linex\nthird"},
+		{"windows", "first\nsecond |line\nthird", key.NameHome, ctrl, "xfirst\nsecond line\nthird"},
+		{"windows", "first\nsecond |line\nthird", key.NameEnd, ctrl, "first\nsecond line\nthirdx"},
+	} {
+		on(t, tc.os)
+		plain := strings.ReplaceAll(tc.text, "|", "")
+		at := strings.Index(tc.text, "|")
+		at = len([]rune(tc.text[:at]))
+		f := TextField{Lines: true}
+		w := newForm(t, 1, &f)
+		w.do(func(gtx layout.Context) { f.Focus(gtx); f.SetText(plain) })
+		w.do(func(layout.Context) { f.editor.SetCaret(at, at) })
+		w.Press(tc.name, tc.mods)
+		w.Type("x")
+		if f.Text() != tc.want {
+			t.Errorf("%q, %v%v on %s: %q, want %q", tc.text, tc.mods, tc.name, tc.os, f.Text(), tc.want)
 		}
 	}
 }
@@ -1754,5 +1799,154 @@ func TestAnArrowLeavesTheSelectionAtItsEnd(t *testing.T) {
 	w.Type("x")
 	if f.Text() != "axbc" {
 		t.Errorf("on the desktop, select all, the right arrow and x: %q, want Gio's %q", f.Text(), "axbc")
+	}
+}
+
+// A field of Lines: Enter starts a new line, which makes it a line higher, and submits nothing; a paste keeps
+// its line breaks, each one "\n".
+func TestLinesFieldGrows(t *testing.T) {
+	f := TextField{Lines: true}
+	w := newForm(t, 1, &f)
+	w.do(f.Focus)
+	w.Type("ab")
+	one := f.size
+	if one.Y <= 0 || one.X <= 0 {
+		t.Fatalf("one line is %v", one)
+	}
+	w.Press(key.NameReturn, 0)
+	w.Type("cd")
+	if f.Text() != "ab\ncd" {
+		t.Errorf("the text is %q", f.Text())
+	}
+	w.Frame()
+	if two := f.size.Y; two < 2*one.Y-1 || two > 2*one.Y+1 {
+		t.Errorf("two lines are %d high, one %d", two, one.Y)
+	}
+	if _, ok := w.askText(f.Submitted); ok {
+		t.Error("Enter submitted the field")
+	}
+	w.Press(key.NameReturn, key.ModShift)
+	if f.Text() != "ab\ncd\n" {
+		t.Errorf("after Shift and Return the text is %q", f.Text())
+	}
+	w.fs.Replace("x\r\ny\rz")
+	w.Frame()
+	w.Frame()
+	if f.Text() != "ab\ncd\nx\ny\nz" {
+		t.Errorf("after a paste the text is %q", f.Text())
+	}
+	if !w.typing {
+		t.Error("the field lost the keyboard")
+	}
+}
+
+// askText is what a method that takes a context and says a text says, asked at the start of a frame.
+func (w *form) askText(fn func(gtx layout.Context) (string, bool)) (s string, ok bool) {
+	w.do(func(gtx layout.Context) { s, ok = fn(gtx) })
+	return s, ok
+}
+
+// The arrows up and down move the caret between the lines of a field of Lines.
+func TestLinesFieldArrows(t *testing.T) {
+	f := TextField{Lines: true}
+	w := newForm(t, 1, &f)
+	w.do(f.Focus)
+	w.do(func(layout.Context) { f.SetText("abc\ndef") })
+	if f.Caret() != 7 {
+		t.Fatalf("the caret is at %d", f.Caret())
+	}
+	w.Press(key.NameUpArrow, 0)
+	if f.Caret() != 3 {
+		t.Errorf("after the up arrow the caret is at %d, want 3", f.Caret())
+	}
+	w.Press(key.NameDownArrow, 0)
+	if f.Caret() != 7 {
+		t.Errorf("after the down arrow the caret is at %d, want 7", f.Caret())
+	}
+	w.Type("g")
+	if f.Text() != "abc\ndefg" {
+		t.Errorf("the text is %q", f.Text())
+	}
+}
+
+// A field of one line is as it was: Enter submits it, line breaks are taken out of what is set and pasted,
+// and it is the height of its Size.
+func TestOneLineFieldIsAsBefore(t *testing.T) {
+	var f TextField
+	w := newForm(t, 1, &f)
+	w.do(f.Focus)
+	w.do(func(layout.Context) { f.SetText("a\nb") })
+	if f.Text() != "ab" {
+		t.Errorf("SetText kept a line break: %q", f.Text())
+	}
+	w.fs.Replace("x\ny")
+	w.Frame()
+	w.Frame()
+	if f.Text() != "abxy" {
+		t.Errorf("a paste kept a line break: %q", f.Text())
+	}
+	w.Press(key.NameReturn, key.ModShift)
+	if f.Text() != "abxy" {
+		t.Errorf("Shift and Return typed in it: %q", f.Text())
+	}
+	w.Press(key.NameReturn, 0)
+	if text, ok := w.askText(f.Submitted); !ok || text != "abxy" {
+		t.Errorf("Return submitted %q, %v", text, ok)
+	}
+	if f.size.Y != int(fieldLooks[Regular].height) {
+		t.Errorf("the field is %d high", f.size.Y)
+	}
+}
+
+// Color is the text's colour and the placeholder's at half its opacity; TextSize is the text's size, which a
+// field of Lines takes its height and width from.
+func TestFieldColourAndSize(t *testing.T) {
+	th := NewTheme(theme.Dark, shaper)
+	plain := TextField{}
+	if text, ph := plain.colours(th); text != th.Text || ph != th.Muted {
+		t.Errorf("without a colour: %v and %v", text, ph)
+	}
+	blue := TextField{Color: color.NRGBA{0x29, 0x62, 0xff, 0xff}}
+	if text, ph := blue.colours(th); text != blue.Color || ph != (color.NRGBA{0x29, 0x62, 0xff, 0x7f}) {
+		t.Errorf("with a colour: %v and %v", text, ph)
+	}
+
+	small, large := TextField{Lines: true, TextSize: 14}, TextField{Lines: true, TextSize: 28}
+	small.SetText("Retest")
+	large.SetText("Retest")
+	newForm(t, 1, &small, &large).Frame()
+	if r := float64(large.size.Y) / float64(small.size.Y); r < 1.9 || r > 2.1 {
+		t.Errorf("28 sp is %d high, 14 sp %d", large.size.Y, small.size.Y)
+	}
+	if r := float64(large.size.X) / float64(small.size.X); r < 1.8 || r > 2.1 {
+		t.Errorf("28 sp is %d wide, 14 sp %d", large.size.X, small.size.X)
+	}
+	empty := TextField{Lines: true, Placeholder: "Add text"}
+	newForm(t, 1, &empty).Frame()
+	if empty.size.X < 40 || empty.size.X > 80 {
+		t.Errorf("an empty field is as wide as its placeholder: %v", empty.size)
+	}
+}
+
+// A field of Lines lays its editor out once in a frame where nothing changed: shaping a long text twice in
+// every frame the box is open was the cost of the box.
+func TestALinesFieldLaysItsEditorOutOnce(t *testing.T) {
+	f := TextField{Lines: true}
+	f.SetText(strings.Repeat("a long line of text\n", 200))
+	w := newForm(t, 1, &f)
+	w.do(f.Focus)
+	w.Type("x")
+	w.Frame()
+	before := f.layouts
+	w.Frame()
+	if n := f.layouts - before; n != 1 {
+		t.Errorf("%d layouts of the editor in a frame", n)
+	}
+	// After an edit that widens the text, the editor is half a caret wider than it.
+	w.Press(key.NameEnd, 0)
+	w.Type(strings.Repeat("w", 30))
+	w.Frame()
+	if widest := f.textWidth(); f.size.X != widest+1 {
+		t.Errorf("the field is %d wide, its text %d", f.size.X, widest)
 	}
 }

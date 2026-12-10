@@ -83,6 +83,16 @@ func PageHasAlt(letter string) bool {
 	return false
 }
 
+// PageHasAltShift is PageHasAlt for ⌥⇧ with letter: ⌥⇧R arms Rectangle (measurements 25.1).
+func PageHasAltShift(letter string) bool {
+	for _, k := range armKeys() {
+		if k.Keys.Mods == key.ModAlt|key.ModShift && k.Keys.Key == letter {
+			return true
+		}
+	}
+	return false
+}
+
 // indicatorsKeys opens the Indicators dialog, as on tradingview.com.
 var indicatorsKeys = kit.Shortcut{Key: "/"}
 
@@ -240,18 +250,16 @@ func (s *Shell) key(e key.Event) {
 	}
 }
 
-// run does c to the chart on screen. What it changes of the price scale is written to the pane (saveScale).
+// run does c to the chart on screen. What it changes of the price scale is written to the pane (saveScale), and
+// is an undo entry (viewEdit).
 func (s *Shell) run(c command) {
 	switch c {
 	case cmdLog:
-		s.chart.ToggleMode(scale.Log)
-		s.saveScale()
+		s.viewEdit(undoLog, func() { s.chart.ToggleMode(scale.Log); s.saveScale() })
 	case cmdPercent:
-		s.chart.ToggleMode(scale.Percent)
-		s.saveScale()
+		s.viewEdit(undoPercent, func() { s.chart.ToggleMode(scale.Percent); s.saveScale() })
 	case cmdInvert:
-		s.chart.SetInverted(!s.chart.Inverted())
-		s.saveScale()
+		s.viewEdit(undoInvert, func() { s.chart.SetInverted(!s.chart.Inverted()); s.saveScale() })
 	case cmdResetView:
 		s.chart.ResetView()
 	case cmdIndicators:
@@ -271,7 +279,13 @@ func (s *Shell) run(c command) {
 // then goes elsewhere, so the shell forgets the held key. On the desktop the window loop calls it when
 // app.ConfigEvent has Focused false. In a browser Gio's Focused is about its hidden text area, not the
 // page, so the page's own blur event calls it (stage 1c).
-func (s *Shell) Blur() { s.keys.held = "" }
+//
+// The text box on the chart ends then, with its text kept (drawtext.go).
+func (s *Shell) Blur() {
+	s.keys.held = ""
+	s.text.blurred.Store(true)
+	s.cfg.Wake()
+}
 
 // InField is whether a text field has the keyboard, as of the last frame. A page that gets the browser's
 // focus back asks it, between frames.

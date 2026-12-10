@@ -339,6 +339,7 @@ func patch(t *testing.T, srv *httptest.Server, body string, header ...string) {
 // send asks s directly, with a layout as the body and xqt as the x-qt header.
 func send(s *server.Server, method, path, xqt string) (int, []byte) {
 	r := httptest.NewRequest(method, "http://127.0.0.1"+path, strings.NewReader(`{"layout":"4"}`))
+	r.RemoteAddr = "127.0.0.1:50000" // the host; httptest's default is another machine
 	if xqt != "" {
 		r.Header.Set("x-qt", xqt)
 	}

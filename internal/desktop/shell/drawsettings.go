@@ -9,8 +9,11 @@ import (
 	"strconv"
 	"strings"
 
+	"gioui.org/io/event"
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
+	"gioui.org/op/clip"
 	"gioui.org/unit"
 
 	"tradecraft/internal/desktop/drawings"
@@ -45,7 +48,8 @@ const (
 	dsNumber     unit.Dp = 70
 	dsText       unit.Dp = 334
 	dsTextH      unit.Dp = 94
-	dsTextAlone  unit.Dp = 166 // the text field of a tab with no other row
+	dsTextAlone  unit.Dp = 166 // the text field of Text and Note, and of a tab with no other row
+	dsTextPad    unit.Dp = 8   // around the text in its field (P)
 	dsPointPrice unit.Dp = 100 // the price field of a point's row, and the bar number's after it, each with
 	dsPointBar   unit.Dp = 100 // step buttons (compared on 2026-12-09, 30.11)
 	dsPointGap   unit.Dp = 8
@@ -96,9 +100,14 @@ type dsRow struct {
 	text       kit.TextField
 	price, bar kit.TextField
 	selValues  []any
-	levels     []dsLevel         // a RowLevels' levels
-	rects      []image.Rectangle // the controls, in the body's px, as laid out last
-	height     int               // px
+	levels     []dsLevel // a RowLevels' levels
+	// numShown, priceShown and barShown are the fields' texts as the dialog last wrote them: a field left as
+	// it was changes nothing, so that a price isn't rounded to what its field shows.
+	numShown, priceShown, barShown string
+	textScroll                     int               // how far a RowText's text is scrolled up in its box, px
+	textTag                        int               // its address is the box's tag: a press beside the text takes the keyboard
+	rects                          []image.Rectangle // the controls, in the body's px, as laid out last
+	height                         int               // px
 }
 
 // dsLevel is one level of a RowLevels: its check, its value and its colour, the keys "<row key>.N.visible",
@@ -143,6 +152,13 @@ func (s *Shell) openDrawSettings(id string) {
 		var rows []*dsRow
 		for _, r := range tab.Rows {
 			rows = append(rows, s.newDSRow(&d, r))
+		}
+		// A tab with a price among its numbers has them all as wide as a point's price, one under the other
+		// (P: 25.5's 70 dp field was measured on a number of two digits).
+		if slices.ContainsFunc(rows, func(r *dsRow) bool { return r.row.Kind == drawings.RowNumber && isPriceKey(r.row.Key) }) {
+			for _, r := range rows {
+				r.num.Width = dsPointPrice
+			}
 		}
 		ds.rows = append(ds.rows, rows)
 	}
@@ -223,7 +239,7 @@ func (s *Shell) newDSRow(d *drawings.Drawing, r drawings.Row) *dsRow {
 			}
 			lv.swatch = kit.Button{Label: "Level " + strconv.Itoa(i+1) + " color"}
 		}
-	case drawings.RowTextStyle:
+	case drawings.RowTextStyle, drawings.RowTextColor:
 		row.swatch = kit.Button{Label: "Text color"}
 		row.sel.Options, row.sel.Width = slices.Clone(r.Options), dsShortSel
 		size, _ := styleValue(d, "style.fontSize").(float64)
@@ -235,8 +251,9 @@ func (s *Shell) newDSRow(d *drawings.Drawing, r drawings.Row) *dsRow {
 			}
 		}
 	case drawings.RowAlign:
-		v, h := alignOf(asString(styleValue(d, r.Key)), r.Options)
-		row.sel = kit.Select{Options: vAligns, Width: dsShortSel, Value: max(0, slices.Index(vAligns, v))}
+		vs := rowVAligns(r)
+		v, h := alignOf(asString(styleValue(d, r.Key)), r.Options, vs)
+		row.sel = kit.Select{Options: vs, Width: dsShortSel, Value: max(0, slices.Index(vs, v))}
 		row.sel2 = kit.Select{Options: hAligns, Width: dsShortSel, Value: max(0, slices.Index(hAligns, h))}
 	case drawings.RowWidth:
 		row.sel.Options, row.sel.Width = []string{"1px", "2px", "3px", "4px"}, dsShortSel
@@ -245,9 +262,21 @@ func (s *Shell) newDSRow(d *drawings.Drawing, r drawings.Row) *dsRow {
 		row.selValues = []any{1.0, 2.0, 3.0, 4.0}
 	case drawings.RowNumber:
 		row.num.Numeric, row.num.Stepper, row.num.Width = true, true, dsNumber
-		row.num.SetText(formatNumber(styleValue(d, r.Key)))
+		s.fillNumber(d, row)
+		if units := drawings.UnitValues(r.Key); len(units) == len(r.Options) && len(units) > 0 {
+			// The unit after the field (Risk's "%"), saved under the row's key and "Unit".
+			row.sel = kit.Select{Options: slices.Clone(r.Options), Width: dsShortSel}
+			cur := asString(styleValue(d, r.Key+"Unit"))
+			for i, u := range units {
+				row.selValues = append(row.selValues, u)
+				if u == cur {
+					row.sel.Value = i
+				}
+			}
+		}
 	case drawings.RowText:
-		row.text.Placeholder = "Add text"
+		// Several lines, as TradingView's text area and as the box on the chart (Task D54).
+		row.text.Placeholder, row.text.Lines = "Add text", true
 		row.text.SetText(asString(styleValue(d, r.Key)))
 	case drawings.RowPoint:
 		row.price.Numeric, row.bar.Numeric, row.bar.Whole = true, true, true
@@ -265,8 +294,56 @@ func (s *Shell) fillPoint(d *drawings.Drawing, row *dsRow) {
 		return
 	}
 	p := d.Points[n]
-	row.price.SetText(strconv.FormatFloat(p.Price, 'f', s.chart.Decimals(), 64)) // as the chart writes it
-	row.bar.SetText(strconv.Itoa(s.barNumber(p.Time)))
+	row.priceShown = strconv.FormatFloat(p.Price, 'f', s.chart.Decimals(), 64) // as the chart writes it
+	row.barShown = strconv.Itoa(s.barNumber(p.Time))
+	row.price.SetText(row.priceShown)
+	row.bar.SetText(row.barShown)
+}
+
+// isPriceKey is whether a number row's key is a price, written with the chart's decimals and stepped by a
+// price step: a position's entry, target and stop, and a channel's Price offset.
+func isPriceKey(key string) bool {
+	_, part, ok := pointKey(key)
+	return key == "target" || key == "offset" || ok && part == "price"
+}
+
+// numberText is a number row's value as its field shows it: a price as the chart writes it, the rest as
+// short as they are.
+func (s *Shell) numberText(d *drawings.Drawing, key string) string {
+	f, _ := s.keyValue(d, key).(float64)
+	if isPriceKey(key) {
+		return strconv.FormatFloat(f, 'f', s.chart.Decimals(), 64)
+	}
+	return strconv.FormatFloat(f, 'f', -1, 64)
+}
+
+// fillNumber writes a number row's value into its field.
+func (s *Shell) fillNumber(d *drawings.Drawing, row *dsRow) {
+	row.numShown = s.numberText(d, row.row.Key)
+	row.num.SetText(row.numShown)
+}
+
+// refillNumbers writes the number rows whose value isn't what their field shows any more: a position's
+// target in price after its ticks were set, its target and stop after its entry, a level kept on its side.
+func (s *Shell) refillNumbers() {
+	d := s.dsPreview()
+	for _, tab := range s.dset.rows {
+		for _, r := range tab {
+			if r.row.Kind == drawings.RowNumber && s.numberText(&d, r.row.Key) != r.numShown {
+				s.fillNumber(&d, r)
+			}
+		}
+	}
+}
+
+// typed is a field's text when it isn't what the dialog last wrote into it, which shown then becomes.
+func typed(f *kit.TextField, shown *string) (string, bool) {
+	text := strings.TrimSpace(f.Text())
+	if text == *shown {
+		return "", false
+	}
+	*shown = text
+	return text, true
 }
 
 // pointIndex is N of a row's key "points.N", or -1.
@@ -280,12 +357,6 @@ func pointIndex(key string) int {
 		return -1
 	}
 	return i
-}
-
-// formatNumber is a number as a field shows it.
-func formatNumber(v any) string {
-	f, _ := v.(float64)
-	return strconv.FormatFloat(f, 'f', -1, 64)
 }
 
 func asString(v any) string {
@@ -380,6 +451,7 @@ var keyWords = map[string]string{
 	"color": "line color", "style.width": "line width", "style.dash": "line style", "style.fill": "background color",
 	"style.textColor": "text color", "style.fontSize": "font size", "text": "text",
 	"style.stopColor": "stop color", "style.targetColor": "target color", "style.textAlign": "text alignment",
+	"profitLevel": "profit level", "target": "profit level", "stopLevel": "stop level", "offset": "price offset",
 }
 
 // rowWhat is what an undo label calls a change of key from row r: our words for a key every tool has, a
@@ -390,6 +462,12 @@ func rowWhat(r *dsRow, key string) string {
 	switch {
 	case keyWords[key] != "":
 		return keyWords[key]
+	case r.row.Kind == drawings.RowNumber && key == "points.1.price":
+		return "stop level" // a position's STOP LEVEL, whose two rows are named Ticks and Price
+	case r.row.Kind == drawings.RowNumber && strings.HasSuffix(key, "Unit"):
+		return label + " unit"
+	case r.row.Kind == drawings.RowNumber && label != "":
+		return label // a position's Entry price
 	case strings.HasPrefix(key, "points."):
 		return "point"
 	case r.row.Kind == drawings.RowLevels:
@@ -402,21 +480,28 @@ func rowWhat(r *dsRow, key string) string {
 	return "style"
 }
 
+// levelAlias is the other key of a position's level: its price for its ticks and its ticks for its price.
+var levelAlias = map[string]string{
+	"target": "profitLevel", "profitLevel": "target", "points.1.price": "stopLevel", "stopLevel": "points.1.price",
+}
+
 // edit records a change of key in the dialog and shows the drawing with every change on the chart.
 func (s *Shell) edit(r *dsRow, key string, v any) {
 	ds := &s.dset
-	if i := slices.IndexFunc(ds.edits, func(e dsEdit) bool { return e.key == key }); i >= 0 {
-		ds.edits[i].v = v
-	} else {
-		ds.edits = append(ds.edits, dsEdit{key, v, rowWhat(r, key)})
-	}
+	// The edits are applied in the order they are in, so the one made last goes last: a key edited again
+	// moves to the end, and takes the place of the other way of writing the same level (a position's Price
+	// and Ticks), whose earlier value it replaces.
+	alias := levelAlias[key]
+	ds.edits = slices.DeleteFunc(ds.edits, func(e dsEdit) bool { return e.key == key || alias != "" && e.key == alias })
+	ds.edits = append(ds.edits, dsEdit{key, v, rowWhat(r, key)})
 	raw := ds.orig
 	for _, e := range ds.edits {
-		raw = withStyle(raw, e.key, e.v)
+		raw = s.withKey(raw, e.key, e.v)
 	}
 	if d, ok := drawings.Decode(raw); ok {
 		s.chart.Override(d)
 	}
+	s.refillNumbers()
 }
 
 // preview is the drawing with the dialog's changes, as the chart draws it.
@@ -442,7 +527,7 @@ func (s *Shell) closeDrawSettings(ok bool) {
 		for _, e := range ds.edits {
 			steps = append(steps, step{ds.dsLabel(e.what), func(list []state.Drawing) []state.Drawing {
 				if i := indexOf(list, id); i >= 0 {
-					list[i] = withStyle(list[i], e.key, e.v)
+					list[i] = s.withKey(list[i], e.key, e.v)
 				}
 				return list
 			}})
@@ -608,13 +693,13 @@ func (s *Shell) dsRowEvents(gtx layout.Context, d *drawings.Drawing, r *dsRow) {
 			}
 		}
 	}
-	if r.row.Kind == drawings.RowTextStyle && r.sel.Changed(gtx) && r.sel.Value >= 0 && r.sel.Value < len(r.selValues) {
+	if (r.row.Kind == drawings.RowTextStyle || r.row.Kind == drawings.RowTextColor) && r.sel.Changed(gtx) && r.sel.Value >= 0 && r.sel.Value < len(r.selValues) {
 		s.edit(r, "style.fontSize", r.selValues[r.sel.Value])
 	}
 	if r.row.Kind == drawings.RowAlign {
 		a, b := r.sel.Changed(gtx), r.sel2.Changed(gtx)
 		if a || b {
-			s.edit(r, key, strings.ToLower(vAligns[r.sel.Value]+" "+hAligns[r.sel2.Value]))
+			s.edit(r, key, strings.ToLower(rowVAligns(r.row)[r.sel.Value]+" "+hAligns[r.sel2.Value]))
 		}
 	}
 	if r.row.Kind == drawings.RowCheckColor && r.check.Changed(gtx) {
@@ -624,15 +709,29 @@ func (s *Shell) dsRowEvents(gtx layout.Context, d *drawings.Drawing, r *dsRow) {
 		s.edit(r, key, r.selValues[r.sel.Value])
 	}
 	if r.row.Kind == drawings.RowNumber {
+		// A step is a price step of a price, and one of anything else. The field then shows what the drawing
+		// took (edit's refillNumbers): a level kept on its side of the entry reads as it was kept.
 		if n := r.num.Stepped(gtx); n != 0 {
-			f, _ := strconv.ParseFloat(r.num.Text(), 64)
-			r.num.SetText(strconv.FormatFloat(f+float64(n), 'f', -1, 64))
-			s.edit(r, key, f+float64(n))
+			f, _ := strconv.ParseFloat(strings.TrimSpace(r.num.Text()), 64)
+			if isPriceKey(key) {
+				p := math.Pow(10, float64(s.chart.Decimals()))
+				f = math.Round(f*p+float64(n)) / p
+			} else {
+				f += float64(n)
+			}
+			s.edit(r, key, f)
 		}
 		if _, ok := r.num.Submitted(gtx); ok || r.num.Blurred(gtx) {
-			if f, err := strconv.ParseFloat(strings.TrimSpace(r.num.Text()), 64); err == nil {
-				s.edit(r, key, f)
+			if text, ok := typed(&r.num, &r.numShown); ok {
+				if f, err := strconv.ParseFloat(text, 64); err == nil {
+					s.edit(r, key, f)
+				} else {
+					s.fillNumber(d, r) // not a number: as it was
+				}
 			}
+		}
+		if len(r.selValues) > 0 && r.sel.Changed(gtx) && r.sel.Value >= 0 && r.sel.Value < len(r.selValues) {
+			s.edit(r, key+"Unit", r.selValues[r.sel.Value])
 		}
 	}
 	if r.row.Kind == drawings.RowText && r.text.Changed(gtx) {
@@ -644,24 +743,30 @@ func (s *Shell) dsRowEvents(gtx layout.Context, d *drawings.Drawing, r *dsRow) {
 			if f, err := strconv.ParseFloat(strings.TrimSpace(r.price.Text()), 64); err == nil {
 				dec := s.chart.Decimals()
 				f = math.Round((f+float64(n)*math.Pow(10, -float64(dec)))*math.Pow(10, float64(dec))) / math.Pow(10, float64(dec))
-				r.price.SetText(strconv.FormatFloat(f, 'f', dec, 64))
+				r.priceShown = strconv.FormatFloat(f, 'f', dec, 64)
+				r.price.SetText(r.priceShown)
 				s.edit(r, key+".price", f)
 			}
 		}
 		if n := r.bar.Stepped(gtx); n != 0 {
 			if b, err := strconv.Atoi(strings.TrimSpace(r.bar.Text())); err == nil {
-				r.bar.SetText(strconv.Itoa(b + n))
+				r.barShown = strconv.Itoa(b + n)
+				r.bar.SetText(r.barShown)
 				s.edit(r, key+".time", s.barTime(b+n))
 			}
 		}
 		if _, ok := r.price.Submitted(gtx); ok || r.price.Blurred(gtx) {
-			if f, err := strconv.ParseFloat(strings.TrimSpace(r.price.Text()), 64); err == nil {
-				s.edit(r, key+".price", f)
+			if text, ok := typed(&r.price, &r.priceShown); ok {
+				if f, err := strconv.ParseFloat(text, 64); err == nil {
+					s.edit(r, key+".price", f)
+				}
 			}
 		}
 		if _, ok := r.bar.Submitted(gtx); ok || r.bar.Blurred(gtx) {
-			if n, err := strconv.Atoi(strings.TrimSpace(r.bar.Text())); err == nil {
-				s.edit(r, key+".time", s.barTime(n))
+			if text, ok := typed(&r.bar, &r.barShown); ok {
+				if n, err := strconv.Atoi(text); err == nil {
+					s.edit(r, key+".time", s.barTime(n))
+				}
 			}
 		}
 	}
@@ -690,8 +795,10 @@ func (s *Shell) layoutDrawSettings(gtx layout.Context) layout.Dimensions {
 	}
 	x += gtx.Dp(dsLabelGap)
 	d := s.dsPreview()
+	// Text's and Note's text field is the tall one (25.5), and so is one alone on its tab.
+	tall := len(rows) == 1 || drawings.AsksForText(ds.tool)
 	for _, r := range rows {
-		y += s.layoutDSRow(gtx, th, &d, r, x, y, len(rows) == 1)
+		y += s.layoutDSRow(gtx, th, &d, r, x, y, tall)
 	}
 	return layout.Dimensions{Size: image.Pt(width, y+gtx.Dp(dsPadY))}
 }
@@ -772,16 +879,26 @@ func (s *Shell) layoutDSRow(gtx layout.Context, th *kit.Theme, d *drawings.Drawi
 		r.swatch.Open = ds.paletteRow == r && ds.palette.IsOpen(&s.host)
 		sw := place(image.Pt(0, mid), func(gtx layout.Context) layout.Dimensions { return kit.Swatch(gtx, th, &r.swatch, c) })
 		place(image.Pt(sw.Max.X+gtx.Dp(dsPointGap), mid), func(gtx layout.Context) layout.Dimensions { return r.sel.Layout(gtx, th) })
+	case drawings.RowTextColor:
+		// The same with its name (a Note's and a position's Text).
+		label()
+		c, _ := styleValue(d, r.row.Key).(color.NRGBA)
+		r.swatch.Open = ds.paletteRow == r && ds.palette.IsOpen(&s.host)
+		sw := place(image.Pt(x, mid), func(gtx layout.Context) layout.Dimensions { return kit.Swatch(gtx, th, &r.swatch, c) })
+		place(image.Pt(sw.Max.X+gtx.Dp(dsPointGap), mid), func(gtx layout.Context) layout.Dimensions { return r.sel.Layout(gtx, th) })
 	case drawings.RowAlign:
 		label()
 		first := place(image.Pt(x, mid), func(gtx layout.Context) layout.Dimensions { return r.sel.Layout(gtx, th) })
 		place(image.Pt(first.Max.X+gtx.Dp(dsPointGap), mid), func(gtx layout.Context) layout.Dimensions { return r.sel2.Layout(gtx, th) })
 	case drawings.RowNumber:
 		label()
-		place(image.Pt(x, mid), func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Max.X = gtx.Dp(dsNumber)
+		num := place(image.Pt(x, mid), func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Max.X = gtx.Dp(r.num.Width)
 			return r.num.Layout(gtx, th, &s.focus)
 		})
+		if len(r.selValues) > 0 { // its unit
+			place(image.Pt(num.Max.X+gtx.Dp(dsPointGap), mid), func(gtx layout.Context) layout.Dimensions { return r.sel.Layout(gtx, th) })
+		}
 	case drawings.RowText:
 		h := gtx.Dp(dsTextH)
 		if alone {
@@ -790,20 +907,46 @@ func (s *Shell) layoutDSRow(gtx layout.Context, th *kit.Theme, d *drawings.Drawi
 		r.height = h + 2*gtx.Dp(8)
 		at := image.Pt(0, y+gtx.Dp(8))
 		rect := image.Rectangle{Min: at, Max: at.Add(image.Pt(gtx.Dp(dsText), h))}
-		// The field is one line until the kit's field has several (Task D54); the box around it is the
-		// measured one (25.5).
+		// The box is the measured one (25.5). The text in it has several lines and shows as much as the box
+		// has room for, scrolled so that the caret's line is in view; a press beside the text takes the
+		// keyboard too, as anywhere in a browser's text area.
+		for {
+			ev, ok := gtx.Event(pointer.Filter{Target: &r.textTag, Kinds: pointer.Press})
+			if !ok {
+				break
+			}
+			if e, ok := ev.(pointer.Event); ok && e.Kind == pointer.Press {
+				r.text.Focus(gtx)
+			}
+		}
 		line := th.Border
 		if r.text.Focused(gtx) {
 			line = th.Accent
 		}
 		kit.Border(gtx, rect, gtx.Dp(8), line)
-		pad := gtx.Dp(8)
-		t := op.Offset(at.Add(image.Pt(pad, (h-control)/2))).Push(gtx.Ops)
+		pad := gtx.Dp(dsTextPad)
+		inner := rect.Inset(pad)
+		box := clip.Rect(rect).Push(gtx.Ops)
+		event.Op(gtx.Ops, &r.textTag)
+		pointer.CursorText.Add(gtx.Ops)
+		box.Pop()
 		fgtx := gtx
-		fgtx.Constraints = layout.Constraints{Max: image.Pt(gtx.Dp(dsText)-2*pad, control)}
-		r.text.Bare = true
-		r.text.Layout(fgtx, th, &s.focus)
+		fgtx.Constraints = layout.Constraints{Max: image.Pt(inner.Dx(), 1<<20)}
+		m := op.Record(gtx.Ops)
+		dims := r.text.Layout(fgtx, th, &s.focus)
+		field := m.Stop()
+		// The caret's line, from an em above its baseline to a third of one under it.
+		em := gtx.Sp(14)
+		top, bottom := r.text.CaretY()-em, r.text.CaretY()+em/3
+		r.textScroll = max(0, min(r.textScroll, top, dims.Size.Y-inner.Dy()))
+		if bottom-r.textScroll > inner.Dy() {
+			r.textScroll = bottom - inner.Dy()
+		}
+		in := clip.Rect(inner).Push(gtx.Ops)
+		t := op.Offset(inner.Min.Sub(image.Pt(0, r.textScroll))).Push(gtx.Ops)
+		field.Add(gtx.Ops)
 		t.Pop()
+		in.Pop()
 		r.rects = append(r.rects, rect)
 		return r.height
 	case drawings.RowPoint:
@@ -871,9 +1014,18 @@ var (
 	hAligns = []string{"Left", "Center", "Right"}
 )
 
+// rowVAligns is the vertical choices of a RowAlign: the tool's own names after its two defaults, or Top,
+// Middle and Bottom.
+func rowVAligns(r drawings.Row) []string {
+	if len(r.Options) == 5 {
+		return r.Options[2:]
+	}
+	return vAligns
+}
+
 // alignOf reads a saved alignment, "top center", into its two choices; what isn't saved is the row's
 // defaults, the vertical one first.
-func alignOf(saved string, defaults []string) (v, h string) {
+func alignOf(saved string, defaults, vAligns []string) (v, h string) {
 	if len(defaults) > 0 {
 		v = defaults[0]
 	}

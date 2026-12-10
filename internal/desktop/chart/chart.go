@@ -11,6 +11,7 @@ package chart
 
 import (
 	"cmp"
+	"image"
 	"image/color"
 	"math"
 	"runtime"
@@ -84,6 +85,15 @@ type Chart struct {
 	// price pane's A or L asks for. New sets it; the shell clears it, calls the methods below for the
 	// chart that is active and takes the clicks from ScaleEvents.
 	Shortcuts bool
+	// PlusButton shows the crosshair's plus button at the price pane's right edge (plusbutton.go). The app sets
+	// it from the price scale's menu's tick.
+	PlusButton bool
+	// NavButtons shows the navigation buttons at the foot of the panes while the pointer is near them
+	// (navbuttons.go). The app sets it.
+	NavButtons bool
+	// HoldTip shows the bar's values in a box while a press is held still on a pane (holdtip.go). The app sets it
+	// from the Cursors flyout's switch.
+	HoldTip bool
 	// Loading draws TradingView's three loading dots after the legend while the app loads new bars, and
 	// asks for the frames that make them pulse. The app sets it; the chart draws what it has meanwhile.
 	Loading bool
@@ -105,6 +115,11 @@ type Chart struct {
 
 	leg        legendState               // see legend.go, legend_rows.go and legend_input.go
 	modes      scaleState                // the A and L buttons on the price axis (scalebuttons.go)
+	plus       plusState                 // the crosshair's plus button (plusbutton.go)
+	nav        navState                  // the navigation buttons (navbuttons.go)
+	holdTip    holdTipState              // the values tooltip on a long press (holdtip.go)
+	holdSeen   bool                      // the box has shown once: later holds take holdDelay, the first holdFirstDelay
+	inputNow   time.Time                 // the time of the frame whose events handleInput reads
 	spaces     map[spaceKey]text.GlyphID // see spaceGlyph
 	glyphPaths map[glyphAt]clip.PathSpec // see glyphPath
 
@@ -218,6 +233,16 @@ type Chart struct {
 	paneBuf  []paneFrame
 	paneNums []int
 	paneHs   []int
+	// paneW is the panes' shares of the height after a drag of the line between two of them, the price pane's
+	// first, and paneWOwn the owner of each (paneFrame.owner, "" for the price pane); nil for the default ones
+	// (panedrag.go). The shares go by owner, so a pane added or removed leaves the others theirs.
+	paneW    []float64
+	paneWOwn []string
+	// paneWGone is the share of each pane that went, by its owner, as a part of the price pane's, which it gets
+	// back when it comes back: the indicators hidden and shown, a removal undone.
+	paneWGone map[string]float64
+	sep       sepState      // the lines between the panes (panedrag.go)
+	pAxis     paneAxisState // the indicator panes' axes (panedrag.go)
 }
 
 // Margins is the part of the plot's height that stays free above the highest price in view and under the
@@ -472,6 +497,64 @@ func (c *Chart) SetAutoScale(on bool) {
 
 // AutoScale is whether the price scale fits the bars in view.
 func (c *Chart) AutoScale() bool { return c.auto }
+
+// ViewState is what the chart shows: the bars across and the prices up, and how the price scale is set. Zoom
+// in keeps the one before each zoom, so that Zoom out and undo can put it back.
+type ViewState struct {
+	From, To float64     // logical bars at the plot's left and right edges
+	Auto     bool        // the price scale fits the bars in view
+	Prices   scale.Range // in the units of Mode: what is on screen, which SetView shows while Auto is off
+	Mode     scale.Mode
+	Inverted bool
+	// log is the formula Prices is in on a log scale. spacing and offset are the time scale itself, which
+	// SetView puts back exactly: the plot's width changes with the price axis' labels, and a zoom's undo
+	// must come back to the same bars. Without them (0) SetView goes by From and To.
+	log             scale.LogFormula
+	spacing, offset float64
+}
+
+// View is what the chart shows now. Before the chart has laid out its bars it has no bars or prices.
+func (c *Chart) View() ViewState {
+	v := ViewState{Auto: c.auto, Mode: c.mode, Inverted: c.inverted}
+	if !c.ready() || c.view.Width <= 0 {
+		return v
+	}
+	v.From, v.To = c.view.Logical()
+	v.spacing, v.offset = c.view.Spacing, c.view.RightOffset
+	switch {
+	case c.manual != nil:
+		v.Prices, v.log = *c.manual, c.manualLog
+	case c.lastOK:
+		v.Prices, v.log = c.last.ps.Range(), c.last.ps.Conv.Log
+	}
+	return v
+}
+
+// SetView shows v: its mode and way up, its bars, and its prices with auto-scale off, or auto-scale on.
+// A view that View gave keeps its bar spacing and the room right of the last bar, as a resize of the window
+// does; one made from From and To alone fits those bars into the plot. Either is kept within the chart's
+// limits (at least two bars across, the bars in reach).
+func (c *Chart) SetView(v ViewState) {
+	c.SetMode(v.Mode)
+	c.SetInverted(v.Inverted)
+	if c.ready() && c.view.Width > 0 {
+		if v.spacing > 0 {
+			c.view.Spacing, c.view.RightOffset = v.spacing, v.offset
+			c.view.SetWidth(c.view.Width) // the limits, for bars that came since
+		} else if v.To >= v.From {
+			c.view.SetLogicalRange(v.From, v.To)
+		}
+	}
+	if v.Auto {
+		c.SetAutoScale(true)
+		return
+	}
+	if c.drag.axis == &c.priceAxis {
+		c.drag = axisDrag{} // it has the old range
+	}
+	r := v.Prices
+	c.auto, c.manual, c.manualLog = false, &r, v.log
+}
 
 // freeze keeps f's price range as the manual one, if it is in the units of the mode.
 func (c *Chart) freeze(f *frame) {
@@ -739,3 +822,7 @@ func (c *Chart) IndexAt(x float32) float64 {
 
 // PlotWidth is the plot width of the last frame, in dp.
 func (c *Chart) PlotWidth() float64 { return c.view.Width }
+
+// PlotRect is where the price pane's plot was in the last frame, without the axes, in device pixels at the
+// chart's origin.
+func (c *Chart) PlotRect() image.Rectangle { return c.last.plot }

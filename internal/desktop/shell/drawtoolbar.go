@@ -209,7 +209,7 @@ func (s *Shell) toolbarClicked(c toolbarControl) {
 			return
 		}
 		s.closeToolbarPopups()
-		t.menu = kit.Menu{Gap: tbPopupGap, Context: true} // rows of 32, the icon at 8, the label at 40 (25.2)
+		t.menu = kit.Menu{Gap: tbPopupGap, Context: true} // hung from the button: 25.2's look, rows of 32, the icon at 8, the label at 40 (kit.Menu.rightClick)
 		t.menuKey, t.menuKind = c.key, c.ctl.Kind
 		switch c.ctl.Kind {
 		case drawings.StyleMenu:

@@ -358,6 +358,10 @@ var (
 		16.5, 7.5,
 		18.5, 9.5,
 	}}
+	Minus = &Icon{box: 24, stroke: 1.6, verbs: "ML", coords: []float32{
+		5, 12,
+		19, 12,
+	}}
 	Moon = &Icon{box: 24, stroke: 1.6, verbs: "MCCCCCZ", coords: []float32{
 		20, 14.5,
 		18.5859, 17.8094, 15.1361, 19.7671, 11.5699, 19.2842,
@@ -418,6 +422,13 @@ var (
 		17.5, 18.5,
 		15.5, 7.5,
 		12.5, 20.5,
+	}}
+	ScrollLatest = &Icon{box: 24, stroke: 1.6, verbs: "MLLML", coords: []float32{
+		6, 6,
+		12, 12,
+		6, 18,
+		17, 6,
+		17, 18,
 	}}
 	Search = &Icon{box: 24, stroke: 1.6, verbs: "MCCCCZML", coords: []float32{
 		17.5, 11,
@@ -1205,12 +1216,14 @@ var all = []struct {
 	{"MagnetStrong", MagnetStrong},
 	{"Magnet", Magnet},
 	{"Measure", Measure},
+	{"Minus", Minus},
 	{"Moon", Moon},
 	{"More", More},
 	{"Plus", Plus},
 	{"Redo", Redo},
 	{"Reset", Reset},
 	{"Scripts", Scripts},
+	{"ScrollLatest", ScrollLatest},
 	{"Search", Search},
 	{"Settings", Settings},
 	{"Star", Star},

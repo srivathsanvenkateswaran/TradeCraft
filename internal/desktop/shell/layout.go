@@ -73,6 +73,7 @@ func (s *Shell) layoutRegions(gtx layout.Context) {
 	s.watchlistEvents(gtx)
 	s.drawBarEvents(gtx)
 	s.drawToolbarEvents(gtx)
+	s.chartMenuEvents(gtx)
 	s.layoutHeader(gtx, r.header)
 	paint.FillShape(gtx.Ops, s.th.Page, clip.Rect(r.gap).Op())
 	cgtx := gtx
@@ -91,7 +92,9 @@ func (s *Shell) layoutRegions(gtx layout.Context) {
 	s.anchorEvents()
 	s.legendTooltip(gtx, r.chart.Min)
 	s.scaleTooltip(gtx, r.chart.Min)
+	s.navTooltip(gtx, r.chart.Min)
 	s.pressOnChart(gtx, r.chart)
+	s.layoutTextBox(gtx) // over the chart, and its handler for presses
 	s.layoutMessage(gtx)
 	s.layoutSide(gtx)
 	left, right := roundedCorners(r.chart, gtx.Constraints.Max.X)

@@ -11,9 +11,19 @@ type Behaviour struct {
 	Handles  func(d *Drawing, sp Space, dst []Handle) []Handle             // nil: a round handle on each point
 	Drag     func(d *Drawing, sp Space, h int, to Point, at Pt, mods Mods) // nil: Points[h] = to
 	Move     func(d *Drawing, sp Space, bars, dy float64)                  // nil: every point (Task D7)
-	Finish   func(d *Drawing, sp Space)                                    // nil; called once after the last click
+	Finish   func(d *Drawing, sp Space, dark bool)                         // nil; called once after the last click, with the theme it is made in
 	Toolbar  []Control                                                     // the selected drawing's toolbar, left of Settings (PR 5 renders them)
 	Settings []Tab                                                         // the settings dialog's tabs (PR 5 renders them)
+	// Text is a tool whose last click opens the text box on the chart (Task D54): Text and Note. Its new
+	// drawing is written when the box closes, with its text, and not at all when the box is left empty; and
+	// a click on the selected drawing's text opens the box again.
+	Text bool
+}
+
+// AsksForText is whether tool id's last click opens the text box (Behaviour.Text).
+func AsksForText(id string) bool {
+	b := behaviourOf(id)
+	return b != nil && b.Text
 }
 
 // Mods is the keys held during a click or a drag that change where a point goes.
@@ -52,6 +62,22 @@ func Override(id string, b Behaviour) (restore func()) {
 			behaviours[id] = old
 		} else {
 			delete(behaviours, id)
+		}
+	}
+}
+
+// Unbuild takes tool id's Behaviour away until restore is called, which puts it back: a tool of the catalogue
+// that isn't built, for tests now that every tool is (`t.Cleanup(drawings.Unbuild("note"))`). It panics on an id
+// the catalogue doesn't have, and isn't safe while other goroutines read the registry.
+func Unbuild(id string) (restore func()) {
+	if _, ok := InfoOf(id); !ok {
+		panic(fmt.Sprintf("drawings: Unbuild of %q, which the catalogue doesn't have", id))
+	}
+	old, had := behaviours[id]
+	delete(behaviours, id)
+	return func() {
+		if had {
+			behaviours[id] = old
 		}
 	}
 }
@@ -116,16 +142,21 @@ const (
 	// them: Key is the colour's, the size is "style.fontSize" with Options as its choices.
 	RowTextStyle
 	// RowAlign is Text alignment: a select of Top, Middle and Bottom and one of Left, Center and Right. Key is
-	// "style.textAlign", saved as "top center"; Options are the tool's defaults, the vertical one first.
+	// "style.textAlign", saved as "top center"; Options are the tool's defaults, the vertical one first, and
+	// after them the vertical choices' names when the tool has its own (a Rectangle's Top, Inside, Bottom).
 	RowAlign
+	// RowTextColor is RowTextStyle with a name before it: a Note's and a position's Text.
+	RowTextColor
 )
 
 // Row is a row of a settings tab.
 type Row struct {
-	Kind    RowKind
-	Label   string
-	Key     string    // what it writes: "color", "inputs.risk"
-	Options []string  // a RowSelect's choices
+	Kind  RowKind
+	Label string
+	Key   string // what it writes: "color", "inputs.risk"
+	// Options is a RowSelect's choices, the font sizes of a RowTextStyle or a RowTextColor, a RowAlign's two
+	// defaults, and the units of a RowNumber that has a select after its field (UnitValues).
+	Options []string
 	Part    PointPart // a RowPoint's fields
 	// NoOpacity is a colour row whose popup has no opacity (30.4).
 	NoOpacity bool

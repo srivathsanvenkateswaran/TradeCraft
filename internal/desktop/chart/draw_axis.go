@@ -121,12 +121,12 @@ func (c *Chart) recordLabels(onTime bool) {
 	}
 }
 
-// markAll is whether every mark of drawing i in the layer's list shows: the selected drawing's and the one
-// in progress's. Of the others only those that stay show.
+// markAll is whether every mark of drawing i in the layer's list shows: the selected drawing's, the one
+// in progress's and Measure's (24.6). Of the others only those that stay show.
 func (c *Chart) markAll(i int) bool {
 	d := &c.draw
 	dr := d.shown[i]
-	return dr == &d.preview || dr.ID() != "" && dr.ID() == c.drawIn.selected
+	return dr == &d.preview || dr == &d.trans || dr.ID() != "" && dr.ID() == c.drawIn.selected
 }
 
 // hasMarks is whether the last build left a mark to draw.
@@ -146,6 +146,23 @@ func (c *Chart) hasMarks(onTime bool) bool {
 	return false
 }
 
+// markScale is how a drawing in pane k has its marks on the price axis: the pane's price scale and height in dp,
+// the pane's top in device px, and its values as that part of the axis writes them. It is false for a drawing
+// that isn't drawn.
+func (c *Chart) markScale(f *frame, k int) (ps *scale.PriceScale, h float64, top int, label func(float64) string, ok bool) {
+	switch {
+	case k == paneNone || k >= len(f.panes):
+		return nil, 0, 0, nil, false
+	case k < 0:
+		return &f.ps, f.plotH, 0, f.ps.Conv.PriceLabel, true
+	}
+	p := &f.panes[k]
+	if p.empty {
+		return nil, 0, 0, nil, false
+	}
+	return &p.ps, p.h, p.rect.Min.Y, p.label, true
+}
+
 // drawPriceMarks draws the labels of the marks on the price axis, inside its clip. Their bands are under the
 // axis' own labels (drawMarkBands).
 func (c *Chart) drawPriceMarks(gtx layout.Context, f *frame) {
@@ -153,22 +170,26 @@ func (c *Chart) drawPriceMarks(gtx layout.Context, f *frame) {
 		return
 	}
 	d := &c.draw
-	n := min(len(d.shown), len(d.scenes))
+	n := min(len(d.shown), len(d.scenes), len(d.panes))
 	for i := range n {
 		all := c.markAll(i)
+		ps, ph, at, label, ok := c.markScale(f, d.panes[i])
+		if !ok {
+			continue
+		}
 		for _, m := range d.scenes[i].Marks {
 			if m.OnTime || !(all || m.Stay) {
 				continue
 			}
-			y := f.ps.Y(m.Price)
-			if !(y >= 0 && y <= f.plotH) {
+			y := ps.Y(m.Price)
+			if !(y >= 0 && y <= ph) {
 				continue
 			}
 			h := f.tagRows(0)
-			top := f.px(y) - h/2
+			top := at + f.px(y) - h/2
 			box := image.Rect(f.plot.Max.X+f.px(axisBorder), top, f.size.X-f.px(markRightGap), top+h)
 			rad := f.px(2)
-			s := f.ps.Conv.PriceLabel(m.Price)
+			s := label(m.Price)
 			c.paintMark(gtx, markPriceLabel, box, m.Color, clip.RRect{Rect: box, NE: rad, SE: rad}, s, contrast(m.Color))
 			if all {
 				pill := image.Rect(f.size.X-f.px(pillWidth), box.Min.Y, f.size.X, box.Max.Y)
@@ -235,22 +256,24 @@ func (c *Chart) drawMarkBands(gtx layout.Context, f *frame) {
 	band := theme.ForLinearBlend(markBandColor, c.Theme.Bg)
 	if c.hasMarks(false) {
 		d := &c.draw
-		n := min(len(d.shown), len(d.scenes))
+		n := min(len(d.shown), len(d.scenes), len(d.panes))
 		for i := range n {
-			if !c.markAll(i) {
+			ps, _, at, _, ok := c.markScale(f, d.panes[i])
+			if !c.markAll(i) || !ok {
 				continue
 			}
 			lo, hi := math.Inf(1), math.Inf(-1)
 			for _, m := range d.scenes[i].Marks {
 				if !m.OnTime {
-					y := f.ps.Y(m.Price)
+					y := ps.Y(m.Price)
 					lo, hi = math.Min(lo, y), math.Max(hi, y)
 				}
 			}
 			if !(lo < hi) {
 				continue
 			}
-			top, bottom := max(0, f.px(lo)), min(f.plot.Max.Y, f.px(hi))
+			pane := paneRect(f, d.panes[i])
+			top, bottom := max(pane.Min.Y, at+f.px(lo)), min(pane.Max.Y, at+f.px(hi))
 			if top < bottom {
 				c.paintMark(gtx, markPriceBand, image.Rect(f.plot.Max.X, top, f.size.X, bottom), band, clip.RRect{}, "", color.NRGBA{})
 			}
