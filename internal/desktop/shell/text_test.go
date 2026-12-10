@@ -238,3 +238,25 @@ func TestUndoAfterAnEmptyNewTextTakesOnlyIt(t *testing.T) {
 		}
 	}
 }
+
+// A click on the header's Undo with the empty box of a new Text open is ⌘Z: its press takes the keyboard from
+// the box, and the release takes the Text away and nothing else.
+func TestTheHeadersUndoTakesOnlyAnEmptyNewText(t *testing.T) {
+	ts, _ := drawShell(t)
+	ts.w.Press("T", key.ModAlt)
+	ts.w.Click(ts.inChart(0.3, 0.6))
+	ts.w.Click(ts.inChart(0.6, 0.3))
+	ts.w.Frame()
+	ts.armTool("text")
+	ts.w.Click(ts.inChart(0.4, 0.8))
+	ts.w.Frame()
+	id := ts.text.id
+	ts.w.Click(centre(button(t, ts.w, "Undo create trendline")))
+	ts.w.Frame()
+	if n := len(ts.savedDrawings("BINANCE:BTCUSDT")); n != 3 {
+		t.Errorf("a click on Undo took the Trendline too: %d drawings", n)
+	}
+	if _, ok := ts.chart.TextRect(id); ok || ts.text.open || ts.text.left != nil {
+		t.Error("the empty Text is still there")
+	}
+}

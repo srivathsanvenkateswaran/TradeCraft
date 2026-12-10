@@ -256,7 +256,14 @@ func (s *Shell) layoutTextBox(gtx layout.Context) {
 		return
 	}
 	if f.Blurred(gtx) {
-		s.closeTextBox(true)
+		// The keyboard went to something else of the window. A click on the chart ends the box before this, by
+		// the chart's selection; this is a press elsewhere, such as on the header's Undo. A new drawing left
+		// empty then stays as Esc leaves it, so that Undo's release takes it away and nothing else.
+		if b.pending && f.Text() == "" {
+			s.leaveEmptyText()
+		} else {
+			s.closeTextBox(true)
+		}
 		return
 	}
 	if f.Changed(gtx) {
