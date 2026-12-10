@@ -37,12 +37,17 @@ func threeTrendlines(t *testing.T, ts *testShell) {
 }
 
 func init() {
-	// Every tool is built; Zoom out shows only after a zoom, which none of the scenes has.
-	built := func(t *testing.T, ts *testShell) {
-		buildAll(t)
-		ts.draw.toolActs = map[string]toolAction{"tool:zoomout": {Shown: func() bool { return false }}}
+	// Every tool is built, so the groups and the flyouts are whole. Zoom out shows only after a zoom, which
+	// drawbar-zoomed alone has.
+	built := func(t *testing.T, ts *testShell) { ts.w.Frame() }
+	goldenPoses["drawbar-zoomed"] = goldenScene{pose: func(t *testing.T, ts *testShell, s float32) {
+		ts.clickBar(t, "tool:zoomin")
+		ts.w.Click(ts.inChart(0.45, 0.7))
+		ts.w.Click(ts.inChart(0.8, 0.2))
 		ts.w.Frame()
-	}
+		ts.w.Frame()
+		restOn(t, ts, "tool:zoomout", 20, 19, s)
+	}}
 	goldenPoses["drawbar"] = goldenScene{pose: func(t *testing.T, ts *testShell, s float32) {
 		built(t, ts)
 		restOn(t, ts, "group:trend", 20, 19, s)
