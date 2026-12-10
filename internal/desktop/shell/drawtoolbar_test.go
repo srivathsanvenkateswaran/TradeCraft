@@ -573,19 +573,12 @@ func TestTheToolbarsIconsAreOneFamily(t *testing.T) {
 	}
 }
 
-// A button's tooltip stays inside the window's content: below the card while the card is too near the
-// chart's top for it to show above without covering the header, above once the card is lower.
-func TestTheToolbarsTooltipsStayOffTheHeader(t *testing.T) {
+// A button's tooltip is above the card, 2 dp over it, also where that covers the header, as TradingView's
+// (measured on 2026-12-09; the review's fix had put it below).
+func TestTheToolbarsTooltipsAreAboveTheCard(t *testing.T) {
 	ts, _ := selectedShell(t)
-	if side := ts.tbar.controls[0].area.Tip.Side; side != kit.Below {
-		t.Errorf("at the chart's top the tooltip is on side %v", side)
-	}
-	r := ts.tbar.card.Rect()
-	ts.w.Drag(float32(r.Min.X+12), float32(r.Min.Y+19), float32(r.Min.X+12), float32(r.Min.Y+19+200), 5)
-	ts.w.Frame()
-	ts.w.Frame()
-	if side := ts.tbar.controls[0].area.Tip.Side; side != kit.Above {
-		t.Errorf("lower on the chart the tooltip is on side %v", side)
+	if tip := ts.tbar.controls[0].area.Tip; tip.Side != kit.Above || tip.Gap != 2 {
+		t.Errorf("the tooltip is on side %v, %v dp off", tip.Side, tip.Gap)
 	}
 }
 
