@@ -18,6 +18,8 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
@@ -229,12 +231,26 @@ type File struct {
 // override is one line of overrides.txt.
 type override struct {
 	expr, reason string
+	sha          string // textHash of the text the person read
 	line         int
 	used         bool
 }
 
-// readOverrides reads overrides.txt: `<module path> <SPDX expression> # reason` names a whole module, and
-// `<module path>/<file in the module> <SPDX expression> # reason` one licence file of it.
+// shaRe is the hash at the start of an override's comment.
+var shaRe = regexp.MustCompile(`^sha256:([0-9a-fA-F]{16})\b\s*`)
+
+// textHash is the first 16 hex digits of the SHA-256 of a licence text, with Windows line endings as Unix's.
+func textHash(text string) string {
+	sum := sha256.Sum256([]byte(strings.ReplaceAll(text, "\r\n", "\n")))
+	return hex.EncodeToString(sum[:8])
+}
+
+// readOverrides reads overrides.txt, where each line names one licence file, reviewed by a person:
+//
+//	<module path>/<file in the module> <SPDX expression> # sha256:<hash of the text read> <reason>
+//
+// For an extra, the file is its path in the repository. The hash ties the line to the text: when the file
+// changes, the line no longer holds.
 func readOverrides(text string) (map[string]*override, error) {
 	out := map[string]*override{}
 	var errs []error
@@ -244,13 +260,20 @@ func readOverrides(text string) (map[string]*override, error) {
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		body, reason, ok := strings.Cut(line, "#")
-		reason = strings.TrimSpace(reason)
+		body, comment, ok := strings.Cut(line, "#")
+		comment = strings.TrimSpace(comment)
 		key, expr, _ := strings.Cut(strings.TrimSpace(body), " ")
 		expr = strings.TrimSpace(expr)
+		sha := shaRe.FindStringSubmatch(comment)
+		reason := comment
+		if sha != nil {
+			reason = strings.TrimSpace(comment[len(sha[0]):])
+		}
 		switch {
+		case ok && sha == nil:
+			errs = append(errs, fmt.Errorf("%s:%d: %s has no sha256: of the text it was reviewed against: write # sha256:<the hash the generator gives> <reason>", overridesFile, n, key))
 		case !ok || reason == "":
-			errs = append(errs, fmt.Errorf("%s:%d: %s has no reason: end the line with # and why the licence is %q", overridesFile, n, key, expr))
+			errs = append(errs, fmt.Errorf("%s:%d: %s has no reason: end the line with why the licence is %q", overridesFile, n, key, expr))
 		case expr == "":
 			errs = append(errs, fmt.Errorf("%s:%d: %s has no licence: write <module path> <SPDX expression> # reason", overridesFile, n, key))
 		case out[key] != nil:
@@ -260,7 +283,7 @@ func readOverrides(text string) (map[string]*override, error) {
 				errs = append(errs, fmt.Errorf("%s:%d: %v", overridesFile, n, err))
 				continue
 			}
-			out[key] = &override{expr: expr, reason: reason, line: n}
+			out[key] = &override{expr: expr, reason: reason, sha: strings.ToLower(sha[1]), line: n}
 		}
 	}
 	return out, errors.Join(errs...)
@@ -296,6 +319,12 @@ func Generate(cfg Config) (string, error) {
 	}
 	for _, m := range extras {
 		problems = append(problems, nameModule(m, "", overrides)...)
+	}
+	for _, m := range mods {
+		if o := overrides[m.Path]; o != nil {
+			o.used = true
+			problems = append(problems, fmt.Sprintf("%s:%d names the module %s: name its licence files instead (%s/<file>), so that each text is reviewed", overridesFile, o.line, m.Path, m.Path))
+		}
 	}
 	for key, o := range overrides {
 		if !o.used {
@@ -403,9 +432,9 @@ func licencesAbove(dir, root string) []string {
 // path in overrides.txt ("" for an extra, whose files go by their path in the repository).
 func nameModule(m *Module, key string, overrides map[string]*override) []string {
 	var problems []string
-	whole := overrides[key]
+	label := m.Path
 	if key == "" {
-		whole = nil
+		label = "the extra " + m.Path
 	}
 	var exprs []string
 	for i := range m.Files {
@@ -419,28 +448,23 @@ func nameModule(m *Module, key string, overrides map[string]*override) []string 
 		}
 		if o := overrides[fileKey]; o != nil {
 			o.used = true
+			if h := textHash(f.Text); h != o.sha {
+				problems = append(problems, fmt.Sprintf("%s %s: the licence text of %s changed since it was reviewed (%s:%d says sha256:%s, it is now sha256:%s). Read it again, and update the line's expression, hash and reason",
+					label, m.Version, f.Rel, baseName(overridesFile), o.line, o.sha, h))
+			}
 			f.License = o.expr
 		} else if expr, why := name(f.Text); expr != "" {
 			f.License = expr
-		} else if whole != nil {
-			f.License = whole.expr
 		} else {
-			label := m.Path
-			if key == "" {
-				label = "the extra " + m.Path
-			}
-			problems = append(problems, fmt.Sprintf("%s %s: can't name the licence in %s: %s. Read it, and add to %s the line `%s <SPDX expression> # <why>`",
-				label, m.Version, f.Rel, why, overridesFile, fileKey))
+			problems = append(problems, fmt.Sprintf("%s %s: can't name the licence in %s: %s. Read it, and add to %s the line `%s <SPDX expression> # sha256:%s <why>`",
+				label, m.Version, f.Rel, why, overridesFile, fileKey, textHash(f.Text)))
 		}
 		exprs = append(exprs, f.License)
 	}
 	switch {
-	case whole != nil:
-		whole.used = true
-		m.License = whole.expr
 	case len(exprs) == 0:
-		problems = append(problems, fmt.Sprintf("%s %s has no licence file in its linked packages' folders or above them. Find its licence, and add to %s the line `%s <SPDX expression> # <why>`",
-			m.Path, m.Version, overridesFile, m.Path))
+		problems = append(problems, fmt.Sprintf("%s %s has no licence file in its linked packages' folders or above them. Find its licence: TradeCraft can't ship it without one",
+			m.Path, m.Version))
 	default:
 		m.License = and(exprs)
 	}

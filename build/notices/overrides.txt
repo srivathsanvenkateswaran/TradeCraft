@@ -1,9 +1,11 @@
-# Licences the generator can't name from the text, named by a person, with the reason. Reviewed like code.
+# Licence files the generator can't name from their text, named by a person who read them. Reviewed like
+# code. Each line names one file and holds the hash of the text that was read:
 #
-#   <module path> <SPDX expression> # reason                      the whole module
-#   <module path>/<file in the module> <SPDX expression> # reason   one licence file of it
+#   <module path>/<file in the module> <SPDX expression> # sha256:<hash> <reason>
 #
-# A line that no linked module needs any more fails the generator: remove it then.
+# When the text changes (a new version of the module), the line no longer holds and the generator fails
+# until someone reads it again. It prints the hash of a file it can't name. A line that no linked module
+# needs any more fails the generator too: remove it then.
 
-github.com/modelcontextprotocol/go-sdk MIT AND Apache-2.0 # LICENSE states a transition: earlier contributions MIT, new ones Apache-2.0; both texts included (its CC-BY-4.0 part covers documentation, which TradeCraft doesn't ship)
-github.com/dop251/goja/ftoa/LICENSE_LUCENE SMLNJ # Lucent Technologies' 1998-99 notice for the dtoa code goja's ftoa ports; it matches SPDX's SMLNJ template, whose optional parts are "that" in "both that the copyright notice" and "and warranty disclaimer", and whose holder names vary
+github.com/modelcontextprotocol/go-sdk/LICENSE MIT AND Apache-2.0 # sha256:af679003d933f045 LICENSE states a transition: earlier contributions MIT, new ones Apache-2.0; both texts included (its CC-BY-4.0 part covers documentation, which TradeCraft doesn't ship)
+github.com/dop251/goja/ftoa/LICENSE_LUCENE SMLNJ # sha256:eb4df27f95a096a2 Lucent Technologies' 1998-99 notice for the dtoa code goja's ftoa ports; it matches SPDX's SMLNJ template, whose optional parts are "that" in "both that the copyright notice" and "and warranty disclaimer", and whose holder names vary

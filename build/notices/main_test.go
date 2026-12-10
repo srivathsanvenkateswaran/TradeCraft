@@ -130,7 +130,7 @@ func TestEveryLicenceIsNamed(t *testing.T) {
 	for _, want := range []string{
 		"github.com/modelcontextprotocol/go-sdk v1.9.0: can't name the licence in LICENSE",
 		"doesn't say whether they combine with AND or OR",
-		"`github.com/modelcontextprotocol/go-sdk/LICENSE <SPDX expression> # <why>`",
+		"`github.com/modelcontextprotocol/go-sdk/LICENSE <SPDX expression> # sha256:",
 		"github.com/dop251/goja/ftoa/LICENSE_LUCENE",
 		overridesFile,
 	} {
@@ -144,9 +144,9 @@ func TestEveryLicenceIsNamed(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "example.com/unnamed v1.0.0: can't name the licence in LICENSE: it matches none") {
 		t.Errorf("an unnamed licence: %v", err)
 	}
-	// Named by an override, with its reason, it goes through.
+	// Named by an override, with the hash of the text read and the reason, it goes through.
 	text, err := Generate(Config{Root: root(t), Packages: fixtures(t, [3]string{"unnamed", ".", "tradecraft"}),
-		Overrides: ptr("example.com/unnamed MIT # a test\n")})
+		Overrides: ptr("example.com/unnamed/LICENSE MIT # sha256:" + unnamedHash(t) + " a test\n")})
 	if err != nil || !strings.Contains(text, "\nexample.com/unnamed v1.0.0 MIT\n") {
 		t.Errorf("with an override: %v", err)
 	}
@@ -157,8 +157,8 @@ func TestEveryLicenceIsNamed(t *testing.T) {
 	}
 	// An override that no module needs any more.
 	_, err = Generate(Config{Root: root(t), Packages: fixtures(t, [3]string{"example", ".", "tradecraft"}),
-		Overrides: ptr("example.com/gone MIT # it was needed once\n")})
-	if err == nil || !strings.Contains(err.Error(), "names example.com/gone, which no linked module has: remove the line") {
+		Overrides: ptr("example.com/gone/LICENSE MIT # sha256:0123456789abcdef it was needed once\n")})
+	if err == nil || !strings.Contains(err.Error(), "names example.com/gone/LICENSE, which no linked module has: remove the line") {
 		t.Errorf("a stale override: %v", err)
 	}
 }
@@ -181,7 +181,7 @@ func TestEveryLicenceIsAllowed(t *testing.T) {
 	}
 	// An override can't sneak one in either.
 	_, err = Generate(Config{Root: root(t), Packages: fixtures(t, [3]string{"unnamed", ".", "tradecraft"}),
-		Overrides: ptr("example.com/unnamed MIT OR LGPL-2.1-only # a test\n")})
+		Overrides: ptr("example.com/unnamed/LICENSE MIT OR LGPL-2.1-only # sha256:" + unnamedHash(t) + " a test\n")})
 	if err == nil || !strings.Contains(err.Error(), "LGPL-2.1-only isn't on the allowed list") {
 		t.Errorf("an override to LGPL: %v", err)
 	}
@@ -272,20 +272,23 @@ func TestAnSPDXLineWins(t *testing.T) {
 
 // Each override says why: an override without a reason is a licence nobody checked.
 func TestOverridesNeedAReason(t *testing.T) {
+	const h = "# sha256:0123456789abcdef "
 	for text, want := range map[string]string{
-		"example.com/x MIT\n":                  "example.com/x has no reason",
-		"example.com/x MIT #\n":                "example.com/x has no reason",
-		"example.com/x # why\n":                "example.com/x has no licence",
-		"example.com/x MIT AND # why\n":        "isn't an SPDX expression",
-		"a MIT # one\n\n# note\na ISC # two\n": "a is also on line 1",
+		"example.com/x/LICENSE MIT\n":                            "example.com/x/LICENSE has no reason",
+		"example.com/x/LICENSE MIT # sha256:0123456789abcdef\n":  "example.com/x/LICENSE has no reason",
+		"example.com/x/LICENSE MIT # why\n":                      "has no sha256: of the text it was reviewed against",
+		"example.com/x/LICENSE MIT # sha256:0123 why\n":          "has no sha256: of the text it was reviewed against",
+		"example.com/x/LICENSE " + h + "why\n":                   "example.com/x/LICENSE has no licence",
+		"example.com/x/LICENSE MIT AND " + h + "why\n":           "isn't an SPDX expression",
+		"a/L MIT " + h + "one\n\n# note\na/L ISC " + h + "two\n": "a/L is also on line 1",
 	} {
 		if _, err := readOverrides(text); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: %v, want %q", text, err, want)
 		}
 	}
-	o, err := readOverrides("# a comment\n\nexample.com/x MIT AND Apache-2.0 # both texts\n")
-	if err != nil || o["example.com/x"].expr != "MIT AND Apache-2.0" || o["example.com/x"].reason != "both texts" {
-		t.Errorf("a good line: %v %+v", err, o["example.com/x"])
+	o, err := readOverrides("# a comment\n\nexample.com/x/LICENSE MIT AND Apache-2.0 # sha256:0123456789ABCDEF both texts\n")
+	if x := o["example.com/x/LICENSE"]; err != nil || x.expr != "MIT AND Apache-2.0" || x.reason != "both texts" || x.sha != "0123456789abcdef" {
+		t.Errorf("a good line: %v %+v", err, x)
 	}
 	b, err := os.ReadFile(filepath.Join(root(t), overridesFile))
 	if err != nil {
@@ -295,8 +298,36 @@ func TestOverridesNeedAReason(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m := o["github.com/modelcontextprotocol/go-sdk"]; m == nil || m.expr != "MIT AND Apache-2.0" {
+	if m := o["github.com/modelcontextprotocol/go-sdk/LICENSE"]; m == nil || m.expr != "MIT AND Apache-2.0" {
 		t.Errorf("the MCP SDK's override: %+v", m)
+	}
+}
+
+// unnamedHash is the hash overrides.txt gives testdata/unnamed/LICENSE.
+func unnamedHash(t *testing.T) string {
+	t.Helper()
+	b, err := os.ReadFile("testdata/unnamed/LICENSE")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return textHash(string(b))
+}
+
+// An override holds for the text a person read: a changed licence text fails the generator, and -check
+// with it, until someone reads it again. An override names a file, never a whole module.
+func TestAChangedLicenceNeedsAnotherReview(t *testing.T) {
+	_, err := Generate(Config{Root: root(t), Packages: fixtures(t, [3]string{"unnamed", ".", "tradecraft"}),
+		Overrides: ptr("example.com/unnamed/LICENSE MIT # sha256:0123456789abcdef read in 2026\n")})
+	if err == nil || !strings.Contains(err.Error(), "example.com/unnamed v1.0.0: the licence text of LICENSE changed since it was reviewed (overrides.txt:1 says sha256:0123456789abcdef, it is now sha256:"+unnamedHash(t)+")") {
+		t.Errorf("a changed text: %v", err)
+	}
+	_, err = Generate(Config{Root: root(t), Packages: fixtures(t, [3]string{"unnamed", ".", "tradecraft"}),
+		Overrides: ptr("example.com/unnamed MIT # sha256:" + unnamedHash(t) + " the whole module\n")})
+	if err == nil || !strings.Contains(err.Error(), "overrides.txt:1 names the module example.com/unnamed: name its licence files instead") {
+		t.Errorf("a whole-module override: %v", err)
+	}
+	if h := textHash("a\r\nb\n"); h != textHash("a\nb\n") || len(h) != 16 {
+		t.Errorf("textHash = %q", h)
 	}
 }
 
