@@ -284,7 +284,7 @@ export class Saver {
         for (const sym of symbols) {
           const theirs = server?.[sym] ?? [];
           if (!Array.isArray(theirs)) continue;
-          const own = this.triedDrawings[sym]?.find((t) => same(t.sent, theirs));
+          const own = this.triedDrawings[sym]?.findLast((t) => same(t.sent, theirs));
           if (own) {
             this.drawingsBaseline[sym] = structuredClone(own.from);
             delete this.triedDrawings[sym];

@@ -1417,3 +1417,45 @@ func TestARemovalElsewhereAfterTheServerHadThePagesListStays(t *testing.T) {
 	same(t, "the server", srv.Stored(), `{"layout":"9","drawings":{"S":[{"id":"a"},{"id":"m"}]}}`)
 	same(t, "the page", view(s), srv.Stored())
 }
+
+// A PATCH times out before the server has written it, the retry reads the list the first PATCH was made
+// for and is sent for the same revision, and then the first PATCH lands. The user deletes m meanwhile:
+// the retry's 409 read finds the first PATCH's list, which is still the page's own, and m stays deleted.
+func TestALostPatchThatLandsAfterItsRetryKeepsADeletion(t *testing.T) {
+	s, srv, clock, _ := page(t, `{"drawings":{"S":[{"id":"a"}]}}`)
+	set(s, `{"drawings":{"S":[{"id":"a"},{"id":"m"}]}}`)
+	clock.Advance(400 * ms)
+	srv.Fail(1, errors.New("timeout"))
+	clock.Advance(5 * sec)
+	srv.Set(`{"drawings":{"S":[{"id":"a"},{"id":"m"}]}}`)
+	set(s, `{"drawings":{"S":[{"id":"a"}]}}`)
+	clock.Advance(60 * sec)
+	for srv.Waiting() {
+		srv.Let(1)
+		clock.Advance(60 * sec)
+	}
+	same(t, "the server", srv.Stored(), `{"drawings":{"S":[{"id":"a"}]}}`)
+	same(t, "the page", view(s), `{"drawings":{"S":[{"id":"a"}]}}`)
+}
+
+// A lost PATCH's list is still on the server and the page reads it twice, an event and then its save,
+// with the user's edits in between and a 409 round from a drawing the desktop adds: nothing of the
+// page's is lost or kept.
+func TestALostPatchsListReadTwiceLosesNothing(t *testing.T) {
+	s, srv, clock, _ := page(t, `{"drawings":{"S":[{"id":"a"}]}}`)
+	set(s, `{"drawings":{"S":[{"id":"a"},{"id":"m"}]}}`)
+	clock.Advance(400 * ms)
+	srv.Lose(1, errors.New("no answer"))
+	set(s, `{"drawings":{"S":[{"id":"a"},{"id":"n"}]}}`)
+	s.Remote("desktop", []string{"drawings"})
+	set(s, `{"drawings":{"S":[{"id":"a"},{"id":"n"},{"id":"p"}]}}`)
+	s.Remote("desktop", []string{"drawings"})
+	clock.Advance(5 * sec)
+	srv.Set(`{"drawings":{"S":[{"id":"a"},{"id":"m"},{"id":"x"}]}}`)
+	for i := 0; srv.Waiting() && i < 6; i++ {
+		srv.Let(1)
+		clock.Advance(60 * sec)
+	}
+	same(t, "the server", srv.Stored(), `{"drawings":{"S":[{"id":"a"},{"id":"x"},{"id":"n"},{"id":"p"}]}}`)
+	same(t, "the page", view(s), srv.Stored())
+}

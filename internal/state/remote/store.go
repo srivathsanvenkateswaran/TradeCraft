@@ -570,8 +570,10 @@ func (s *Store) take(all bool, want map[string]string, got parts, from uint64) {
 				// there is from elsewhere, and the page's list, with what was done to it since, goes as it is.
 				// That holds only until the page has seen a list of the server's: from then on the server
 				// has that list or a later one, which another client may have turned back into the list of
-				// a PATCH of the page's, as an undo does. So tried is cleared whenever base becomes the
-				// server's list, and has only the PATCHes since.
+				// a PATCH of the page's, as an undo does. So tried is cleared whenever base becomes a
+				// newer list of the server's, and has only the PATCHes since. Not while the server still
+				// has the base: a PATCH in tried was made for that list's revision and may still land, as
+				// one whose answer timed out while the server was writing it does.
 				//
 				// When the server no longer has the symbol and the page's list is the base, the page has
 				// done nothing to a list that was removed elsewhere: it goes here too, and isn't sent back.
@@ -601,8 +603,10 @@ func (s *Store) take(all bool, want map[string]string, got parts, from uint64) {
 						drawings[id.name] = theirs
 						taken = append(taken, id)
 					default:
+						if !bytes.Equal(theirs, base) {
+							delete(s.tried, id.name)
+						}
 						s.base[id.name] = theirs
-						delete(s.tried, id.name)
 						if !bytes.Equal(list, mine) {
 							drawings[id.name] = list
 							merged = true

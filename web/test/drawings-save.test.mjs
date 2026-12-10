@@ -652,3 +652,25 @@ test("adoptInto leaves the drawing that is being dragged as the drag has it", ()
   // The end of the drag takes the rest in.
   assert.deepEqual(adoptInto(next, list)[0], list[0]);
 });
+
+test("after two failed saves of the same list, the later one's baseline counts", async () => {
+  const a = d("a"), aRed = d("a", 10, { color: "red" }), m = d("m", 20);
+  const server = serverWith(a);
+  const { state, patches, saver, tick } = tab(server);
+  server.drawings[SYM] = [aRed]; // another page colours a red
+  state.drawings[SYM] = [structuredClone(aRed), m]; // this one colours it red too, and adds m
+  saver.changed();
+  await tick(400);
+  assert.deepEqual(patches[0].body.drawings[SYM], [aRed, m]);
+  patches[0].fail(); // it never arrived
+  await settle();
+  state.drawings[SYM] = [a, m]; // the user takes the colour back
+  saver.changed();
+  await tick(5000);
+  assert.deepEqual(patches[1].body.drawings[SYM], [aRed, m]);
+  patches[1].lose(); // it arrived, the answer didn't
+  await settle();
+  await tick(60000);
+  for (let i = 2; i < patches.length; i++) { patches[i].ok(); await settle(); }
+  assert.deepEqual(server.drawings[SYM], [aRed, m]);
+});
