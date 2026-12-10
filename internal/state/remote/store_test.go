@@ -209,7 +209,7 @@ func TestAnEditTakenBackUnderARemoteChange(t *testing.T) {
 	set(s, `{"layout":"2","drawings":{"US:AAPL":[{"id":"mine"}]}}`)
 	srv.Set(`{"layout":"3","drawings":{"US:AAPL":[{"id":"theirs"}]}}`)
 	s.Remote("desktop", []string{"layout", "drawings"})
-	same(t, "the page", view(s), strings.NewReplacer(`"layout":"1"`, `"layout":"2"`, `"US:AAPL":[]`, `"US:AAPL":[{"id":"mine"}]`).Replace(base))
+	same(t, "the page", view(s), strings.NewReplacer(`"layout":"1"`, `"layout":"2"`, `"US:AAPL":[]`, `"US:AAPL":[{"id":"theirs"},{"id":"mine"}]`).Replace(base))
 	set(s, `{"layout":"1","drawings":{"US:AAPL":[]}}`)
 	same(t, "the page", view(s), base)
 	clock.Advance(400 * ms)
@@ -264,10 +264,10 @@ func TestRemoteDrawingsGoBySymbol(t *testing.T) {
 	heard := hear(s)
 	srv.Set(`{"drawings":{"BINANCE:ETHUSDT":[{"id":"theirs"}],"BINANCE:BTCUSDT":[{"id":"theirs too"}],"US:AAPL":null,"FX:EURUSD":[]}}`)
 	s.Remote("desktop", []string{"drawings"})
-	same(t, "the page", view(s), `{"drawings":{"BINANCE:BTCUSDT":[{"id":"mine"}],"BINANCE:ETHUSDT":[{"id":"theirs"}],"FX:EURUSD":[]}}`)
+	same(t, "the page", view(s), `{"drawings":{"BINANCE:BTCUSDT":[{"id":"theirs too"},{"id":"mine"}],"BINANCE:ETHUSDT":[{"id":"theirs"}],"FX:EURUSD":[]}}`)
 	heardIs(t, heard, state.Change{Origin: "desktop", Keys: []string{"drawings"}})
 	clock.Advance(400 * ms)
-	sent(t, srv, `{"drawings":{"BINANCE:BTCUSDT":[{"id":"mine"}],"US:MSFT":null}}`)
+	sent(t, srv, `{"drawings":{"BINANCE:BTCUSDT":[{"id":"theirs too"},{"id":"mine"}],"US:MSFT":null}}`)
 	srv.Let(1)
 	same(t, "the server", srv.Stored(), view(s))
 }
@@ -835,4 +835,48 @@ func TestOnErrorSaysWhenTheServerIsAnother(t *testing.T) {
 	if OtherServer(errors.New("Failed to fetch")) || OtherServer(nil) {
 		t.Error("an error of the network counts as another server")
 	}
+}
+
+// The page has an unsent edit of one drawing when the desktop app adds another to the same symbol, edits a
+// third and removes a fourth. The page's list is one symbol's part, but its PATCH must not take back what
+// the app did to the other drawings: the page merges the two lists by id, and sends the result.
+func TestAnUnsentEditOfOneDrawingKeepsTheOthersFromElsewhere(t *testing.T) {
+	d := func(id string, price int, more string) string {
+		return fmt.Sprintf(`{"id":%q,"type":"hline","points":[{"time":1,"price":%d}]%s}`, id, price, more)
+	}
+	stored := `{"drawings":{"S":[` + d("a", 1, "") + `,` + d("b", 1, "") + `,` + d("c", 1, "") + `,` + d("gone", 1, "") + `]}}`
+	s, srv, clock, _ := page(t, stored)
+	// The page moves a, removes c and adds mine.
+	set(s, `{"drawings":{"S":[`+d("a", 5, "")+`,`+d("b", 1, "")+`,`+d("gone", 1, "")+`,`+d("mine", 1, "")+`]}}`)
+	heard := hear(s)
+	// The app gives a a colour, moves b, removes gone and adds theirs.
+	srv.Set(`{"drawings":{"S":[` + d("a", 1, `,"color":"#f00","zz":1.50`) + `,` + d("b", 7, "") + `,` + d("c", 1, "") + `,` + d("theirs", 1, "") + `]}}`)
+	s.Remote("desktop", []string{"drawings"})
+	want := `{"drawings":{"S":[` + d("a", 5, `,"color":"#f00","zz":1.50`) + `,` + d("b", 7, "") + `,` + d("theirs", 1, "") + `,` + d("mine", 1, "") + `]}}`
+	same(t, "the page", view(s), want)
+	heardIs(t, heard, state.Change{Origin: "desktop", Keys: []string{"drawings"}})
+	clock.Advance(400 * ms)
+	sent(t, srv, want)
+	srv.Let(1)
+	same(t, "the server", srv.Stored(), want)
+	if !strings.Contains(srv.Stored(), `"zz":1.50`) {
+		t.Errorf("the key from elsewhere isn't as it was: %s", srv.Stored())
+	}
+	clock.Advance(60 * sec)
+	sent(t, srv, want)
+	if !s.Leave() {
+		t.Error("the server has it all")
+	}
+}
+
+// The first drawing of a symbol, made in the page and in the app at the same time: both stay.
+func TestTwoFirstDrawingsOfASymbol(t *testing.T) {
+	s, srv, clock, _ := page(t, base)
+	set(s, `{"drawings":{"FX:EURUSD":[{"id":"mine"}]}}`)
+	srv.Set(`{"drawings":{"FX:EURUSD":[{"id":"theirs"}]}}`)
+	s.Remote("desktop", []string{"drawings"})
+	clock.Advance(400 * ms)
+	sent(t, srv, `{"drawings":{"FX:EURUSD":[{"id":"theirs"},{"id":"mine"}]}}`)
+	srv.Let(1)
+	same(t, "the server", srv.Stored(), view(s))
 }

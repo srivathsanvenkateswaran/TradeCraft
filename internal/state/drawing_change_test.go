@@ -53,3 +53,33 @@ func TestChangeDrawing(t *testing.T) {
 		}
 	}
 }
+
+func TestMergeDrawings(t *testing.T) {
+	a, b, c := `{"id":"a","text":"1"}`, `{"id":"b","text":"1"}`, `{"id":"c","text":"1"}`
+	noID := `{"type":"hline","points":[{"time":1,"price":7}],"zz":7.50}`
+	for _, c := range []struct{ name, sent, mine, theirs, want string }{
+		{"each side adds one", `[` + a + `]`, `[` + a + `,` + b + `]`, `[` + a + `,` + c + `]`, `[` + a + `,` + c + `,` + b + `]`},
+		{"the page's new one keeps its place before the next", `[` + a + `,` + b + `]`, `[` + a + `,` + c + `,` + b + `]`, `[` + a + `,` + b + `,{"id":"t"}]`,
+			`[` + a + `,` + c + `,` + b + `,{"id":"t"}]`},
+		{"each side removes one", `[` + a + `,` + b + `,` + c + `]`, `[` + a + `,` + c + `]`, `[` + a + `,` + b + `]`, `[` + a + `]`},
+		{"the page removes what they edited", `[` + a + `,` + b + `]`, `[` + b + `]`, `[{"id":"a","text":"2"},` + b + `]`, `[` + b + `]`},
+		{"they remove what the page edited", `[` + a + `,` + b + `]`, `[{"id":"a","text":"2"},` + b + `]`, `[` + b + `]`, `[{"id":"a","text":"2"},` + b + `]`},
+		{"both edit one drawing", `[` + a + `]`, `[{"id":"a","text":"mine"}]`, `[{"id":"a","text":"theirs","color":"#f00","zz":1.50}]`,
+			`[{"id":"a","text":"mine","color":"#f00","zz":1.50}]`},
+		{"both add the same id", `[]`, `[{"id":"a","text":"mine"}]`, `[{"id":"a","text":"theirs"}]`, `[{"id":"a","text":"mine"}]`},
+		{"what isn't an object, and drawings without an id", `[null,` + noID + `,` + a + `]`, `[null,` + noID + `,{"id":"a","text":"2"}]`,
+			`[null,7,` + noID + `,` + noID + `,` + a + `]`, `[null,7,` + noID + `,` + noID + `,{"id":"a","text":"2"}]`},
+		{"the page removes one without an id", `[` + noID + `,` + a + `]`, `[` + a + `]`, `[` + noID + `,` + a + `,` + b + `]`, `[` + a + `,` + b + `]`},
+		{"the page empties the list", `[` + a + `]`, `[]`, `[` + a + `,` + b + `]`, `[` + b + `]`},
+	} {
+		got, ok := MergeDrawings([]byte(c.sent), []byte(c.mine), []byte(c.theirs))
+		if !ok || string(got) != c.want {
+			t.Errorf("%s: %s, %v; want %s", c.name, got, ok, c.want)
+		}
+	}
+	for _, odd := range []string{`null`, `{"a":1}`, `7`} {
+		if got, ok := MergeDrawings([]byte(`[]`), []byte(`[`+a+`]`), []byte(odd)); ok {
+			t.Errorf("merged with %s: %s", odd, got)
+		}
+	}
+}

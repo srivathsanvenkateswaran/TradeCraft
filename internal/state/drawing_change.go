@@ -1,6 +1,11 @@
 package state
 
-import "encoding/json"
+import (
+	"bytes"
+	"encoding/json"
+	"slices"
+	"strconv"
+)
 
 // DrawingJSON is d as state.json has it. The only error is a raw value that isn't JSON.
 func DrawingJSON(d Drawing) (json.RawMessage, error) {
@@ -83,4 +88,104 @@ func changeValue(cur, from, to json.RawMessage, force bool) (json.RawMessage, in
 	}
 	w.b = append(w.b, '}')
 	return w.b, n
+}
+
+// MergeDrawings is one symbol's list for a page that changed it from sent to mine and hasn't sent that yet,
+// while the server's list became theirs: theirs, with what the page did to it, drawing by drawing. The
+// three are the lists' JSON. ok is false when one of them isn't a list, and nothing can be merged.
+//
+// The drawings are matched by id; one without an id of its own, which has none or that of a drawing before
+// it, by what it is. A drawing that only one side changed, added or removed is as that side has it. One that
+// both changed has the page's change put over theirs key by key (ChangeDrawing): the page's edit is the later
+// one, and what it didn't touch of the drawing stays. One that the page changed and that is gone from theirs
+// is back as the page has it, for the same reason, and because the page's user is looking at it. The order
+// is theirs, and a drawing that only the page has goes before the one it is in front of in the page's list,
+// or to the end.
+func MergeDrawings(sent, mine, theirs json.RawMessage) (merged json.RawMessage, ok bool) {
+	lists := listCodec(drawingCodec)
+	var ds [3][]Drawing
+	var keys [3][]string
+	var at [3]map[string]int
+	for i, text := range []json.RawMessage{sent, mine, theirs} {
+		if ds[i], ok = lists.read(text); !ok {
+			return nil, false
+		}
+		if keys[i], ok = drawingKeys(ds[i]); !ok {
+			return nil, false
+		}
+		at[i] = make(map[string]int, len(keys[i]))
+		for j, k := range keys[i] {
+			at[i][k] = j
+		}
+	}
+	const was, page, server = 0, 1, 2
+	var out []Drawing
+	var outKeys []string
+	for j, k := range keys[server] {
+		s, known := at[was][k]
+		m, have := at[page][k]
+		d := ds[server][j]
+		switch {
+		case known && !have:
+			continue // the page removed it
+		case known:
+			d, _, _ = ChangeDrawing(d, ds[was][s], ds[page][m], true) // no error: the three were read from JSON
+		case have:
+			d = ds[page][m] // added on both sides
+		}
+		out, outKeys = append(out, d), append(outKeys, k)
+	}
+	for i, k := range keys[page] {
+		if _, there := at[server][k]; there {
+			continue
+		}
+		if s, known := at[was][k]; known && sameDrawing(ds[was][s], ds[page][i]) {
+			continue // removed elsewhere, and the page did nothing to it
+		}
+		// Before the next drawing of the page's list that the merged list has.
+		to := len(out)
+		for _, next := range keys[page][i+1:] {
+			if j := slices.Index(outKeys, next); j >= 0 {
+				to = j
+				break
+			}
+		}
+		out, outKeys = slices.Insert(out, to, ds[page][i]), slices.Insert(outKeys, to, k)
+	}
+	if out == nil {
+		out = []Drawing{}
+	}
+	w := &writer{}
+	lists.write(w, out)
+	return w.b, w.err == nil
+}
+
+// drawingKeys names each drawing of a list for matching it with another list's: its id, or what it is for
+// one without an id or with the id of a drawing before it, the second of two alike counted as the second.
+// It is false when a drawing can't be written.
+func drawingKeys(list []Drawing) ([]string, bool) {
+	out := make([]string, len(list))
+	ids := make(map[string]bool, len(list))
+	alike := make(map[string]int, len(list))
+	for i, d := range list {
+		if d.ID != nil && *d.ID != "" && !ids[*d.ID] {
+			ids[*d.ID] = true
+			out[i] = "id:" + *d.ID
+			continue
+		}
+		text, err := DrawingJSON(d)
+		if err != nil {
+			return nil, false
+		}
+		out[i] = "is:" + strconv.Itoa(alike[string(text)]) + ":" + string(text)
+		alike[string(text)]++
+	}
+	return out, true
+}
+
+// sameDrawing is whether a and b are written the same.
+func sameDrawing(a, b Drawing) bool {
+	x, errA := DrawingJSON(a)
+	y, errB := DrawingJSON(b)
+	return errA == nil && errB == nil && bytes.Equal(x, y)
 }

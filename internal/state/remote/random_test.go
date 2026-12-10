@@ -131,15 +131,19 @@ func (l link) Patch(_ context.Context, body []byte, _ bool) error {
 	return <-f.answer
 }
 
-const randomStart = `{"layout":"a","shared":"a","tally":"start","drawings":{"S:shared":[],"S:tally":[{"id":"start"}]}}`
+const randomStart = `{"layout":"a","shared":"a","tally":"start","drawings":{"S:shared":[],"S:tally":[{"id":"t","text":"start"}]}}`
 
 // The tally parts, a key and a symbol that everyone edits, get a new value with every edit, which names
-// who chose it: "p0-17", or [{"id":"p0-17"}]. With them the test sees whose value the server has.
+// who chose it: "p0-17", or [{"id":"t","text":"p0-17"}]. With them the test sees whose value the server has.
+//
+// A symbol's list here is one drawing, always with the same id, or none. This test is about parts, which
+// are sent and taken whole, and an edit of that one drawing is the whole part: a page that merges the
+// server's list with its unsent edit by id (state.MergeDrawings) comes out with its own list.
 var tallyParts = []string{"k:tally", "d:S:tally"}
 
 func tallyValue(id, who string, n int) string {
 	if id[0] == 'd' {
-		return fmt.Sprintf(`[{"id":"%s-%d"}]`, who, n)
+		return fmt.Sprintf(`[{"id":"t","text":"%s-%d"}]`, who, n)
 	}
 	return fmt.Sprintf(`"%s-%d"`, who, n)
 }
@@ -234,7 +238,7 @@ func (w *world) edit(actor int) (patch map[string]json.RawMessage, chosen map[st
 			}
 		default:
 			sym := []string{"S:shared", "S:" + name}[w.rng.IntN(2)]
-			value := []string{`[]`, `[{"id":"a"}]`, `[{"id":"b"}]`, "null"}[w.rng.IntN(4)]
+			value := []string{`[]`, `[{"id":"x","text":"a"}]`, `[{"id":"x","text":"b"}]`, "null"}[w.rng.IntN(4)]
 			chosen["d:"+sym] = value
 			drawings[sym] = json.RawMessage(value)
 		}
