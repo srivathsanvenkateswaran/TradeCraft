@@ -138,3 +138,14 @@ func (c *Chart) inPaneRect(pos f32.Point, k int) f32.Point {
 	}
 	return f32.Pt(max(float32(p.Min.X), min(pos.X, float32(p.Max.X-1))), max(float32(p.Min.Y), min(pos.Y, float32(p.Max.Y-1))))
 }
+
+// DrawingPlot is the plot of the pane that drawing id was drawn in in the last build, in device pixels at the
+// chart's origin: the price pane's, or an indicator's. The text box on the chart is cut off at it, as the
+// drawing's text is. It is the price pane's for a drawing the layer didn't draw.
+func (c *Chart) DrawingPlot(id string) image.Rectangle {
+	d := &c.draw
+	if i := c.shownIndex(id); i >= 0 && i < len(d.panes) && d.panes[i] != paneNone {
+		return paneRect(&c.last, d.panes[i])
+	}
+	return c.last.plot
+}

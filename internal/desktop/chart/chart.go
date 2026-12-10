@@ -823,6 +823,6 @@ func (c *Chart) IndexAt(x float32) float64 {
 // PlotWidth is the plot width of the last frame, in dp.
 func (c *Chart) PlotWidth() float64 { return c.view.Width }
 
-// PlotRect is where the plot was in the last frame, without the axes, in device pixels at the chart's origin:
-// what the text box on the chart is cut to.
+// PlotRect is where the price pane's plot was in the last frame, without the axes, in device pixels at the
+// chart's origin.
 func (c *Chart) PlotRect() image.Rectangle { return c.last.plot }

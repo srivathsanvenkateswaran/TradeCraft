@@ -206,3 +206,46 @@ func TestUndoingAnIndicatorsRemovalNamesNoSymbol(t *testing.T) {
 		t.Error("the undo didn't bring RSI back")
 	}
 }
+
+// A Text placed in RSI's pane is typed there: its box opens in that pane and is cut off at it, and what is typed
+// is saved with the pane (PR 9's text box in PR 10's panes).
+func TestATextIsTypedInAnIndicatorPane(t *testing.T) {
+	ts, _ := rsiShell(t, &memPrefs{})
+	waitForStudies(t, ts)
+	before := len(ts.savedDrawings(btc))
+	ts.armTool("text")
+	r := ts.regions.chart
+	x := float32(r.Min.X + 300)
+	var line float32
+	for y := r.Min.Y + 100; y < r.Max.Y; y++ {
+		ts.w.Move(x, float32(y))
+		if ts.w.Cursor().String() == "RowResize" {
+			line = float32(y)
+			break
+		}
+	}
+	if line == 0 {
+		t.Fatal("no line between the panes")
+	}
+	ts.w.Click(x, line+60)
+	ts.w.Frame()
+	ts.w.Frame()
+	if !ts.text.open || !ts.inField() {
+		t.Fatal("the click in RSI's pane opened no text box")
+	}
+	box := image.Rectangle{Min: ts.text.rect.Min.Add(r.Min), Max: ts.text.rect.Max.Add(r.Min)}
+	if box.Min.Y < int(line) || !box.Min.In(ts.text.clip) || ts.text.clip.Min.Y < int(line)-1 {
+		t.Errorf("the box is at %v, shown inside %v; the pane starts at %v", box, ts.text.clip, line)
+	}
+	ts.w.Type("hi")
+	ts.w.Click(x, float32(r.Min.Y)+150) // elsewhere: the box closes and keeps the text
+	ts.w.Frame()
+	list := ts.savedDrawings(btc)
+	if len(list) != before+1 {
+		t.Fatalf("%d drawings, %d before", len(list), before)
+	}
+	d := list[len(list)-1]
+	if d.Pane == nil || *d.Pane != "r1" || d.Text == nil || *d.Text != "hi" {
+		t.Errorf("the new drawing is %+v", d)
+	}
+}
