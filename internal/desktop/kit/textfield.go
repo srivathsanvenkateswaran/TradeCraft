@@ -500,6 +500,11 @@ func (f *TextField) readKeys(gtx layout.Context) (actions []func()) {
 		filters[spare+2] = key.Filter{Focus: e, Name: key.NameHome, Required: key.ModCtrl, Optional: key.ModShift}
 		filters[spare+3] = key.Filter{Focus: e, Name: key.NameEnd, Required: key.ModCtrl, Optional: key.ModShift}
 	}
+	if f.Lines && mac { // ⌘↑ and ⌘↓ go to the text's ends, ⌘⌦ deletes to the line's end: a browser's text area
+		filters[spare+2] = key.Filter{Focus: e, Name: key.NameUpArrow, Required: key.ModCommand, Optional: key.ModShift}
+		filters[spare+3] = key.Filter{Focus: e, Name: key.NameDownArrow, Required: key.ModCommand, Optional: key.ModShift}
+		filters[5] = key.Filter{Focus: e, Name: key.NameDeleteForward, Required: key.ModCommand} // Shift+Return's place
+	}
 	if arrowsCollapse {
 		filters[spare+4] = key.Filter{Focus: e, Name: key.NameLeftArrow}
 		filters[spare+5] = key.Filter{Focus: e, Name: key.NameRightArrow}
@@ -529,9 +534,17 @@ func (f *TextField) readKeys(gtx layout.Context) (actions []func()) {
 				gtx.Execute(key.FocusCmd{})
 				continue
 			case key.NameUpArrow:
+				if f.Lines {
+					do = func() { f.moveTo(0, shift) }
+					break
+				}
 				f.steps, f.keyed = f.steps+1, true
 				continue
 			case key.NameDownArrow:
+				if f.Lines {
+					do = func() { f.moveTo(f.editor.Len(), shift) }
+					break
+				}
 				f.steps, f.keyed = f.steps-1, true
 				continue
 			case key.NameReturn, key.NameEnter:
@@ -561,6 +574,9 @@ func (f *TextField) readKeys(gtx layout.Context) (actions []func()) {
 				}
 			case key.NameDeleteForward:
 				do = func() { f.remove(wordEnd) }
+				if ev.Modifiers.Contain(key.ModCommand) {
+					do = func() { f.remove(f.toLineEnd) }
+				}
 			default:
 				// A page's ⌘C, ⌘X and ⌘V: the browser's copy, cut and paste events do the work
 				// (FocusSet.Selected and Replace).
@@ -620,6 +636,19 @@ func (f *TextField) toLineStart(text []rune, caret int) int {
 		return s
 	}
 	return max(0, caret-1)
+}
+
+// toLineEnd is where ⌘⌦ in a field of Lines deletes to from caret: the end of the caret's line, and at a
+// line's end the line break after it.
+func (f *TextField) toLineEnd(text []rune, caret int) int {
+	i := caret
+	for i < len(text) && text[i] != '\n' {
+		i++
+	}
+	if i == caret && i < len(text) {
+		i++
+	}
+	return i
 }
 
 // lineStart is where the line that i is on starts.

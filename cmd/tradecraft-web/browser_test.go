@@ -654,4 +654,17 @@ func TestLineKeysInAFieldOfSeveralLinesInThePage(t *testing.T) {
 	p.do("key", "ArrowRight", "ArrowRight", "meta")
 	p.typed("y")
 	p.want("⌘→", "ab\nxcdy")
+	p.do("key", "ArrowUp", "ArrowUp", "meta")
+	p.typed("<")
+	p.want("⌘↑", "<ab\nxcdy")
+	p.do("key", "ArrowDown", "ArrowDown", "meta")
+	p.typed(">")
+	p.want("⌘↓", "<ab\nxcdy>")
+	p.do("key", "ArrowUp", "ArrowUp") // to the end of the shorter line above
+	p.do("key", "ArrowLeft", "ArrowLeft")
+	p.do("key", "ArrowLeft", "ArrowLeft")
+	p.do("key", "Delete", "Delete", "meta")
+	p.want("⌘⌦", "<\nxcdy>")
+	p.do("key", "Delete", "Delete", "meta")
+	p.want("⌘⌦ at a line's end", "<xcdy>")
 }
