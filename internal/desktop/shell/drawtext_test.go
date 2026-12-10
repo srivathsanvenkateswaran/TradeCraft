@@ -327,3 +327,19 @@ func TestTheLabelFollowsTheTypingAtOnce(t *testing.T) {
 		t.Errorf("the text is %v wide after three letters, %v before", after.Dx(), before.Dx())
 	}
 }
+
+// The box doesn't wrap a long line, as the drawn text doesn't, and what goes past the plot is cut off there,
+// not drawn over the price axis.
+func TestTheBoxKeepsALongLineOnOneLine(t *testing.T) {
+	ts, _ := textShell(t, "hi")
+	ts.openX(t)
+	one := ts.text.size.Y
+	ts.w.Type(strings.Repeat("a long line ", 40))
+	ts.w.Frame()
+	if ts.text.size.Y != one {
+		t.Errorf("a long line made the box %d high, one line is %d", ts.text.size.Y, one)
+	}
+	if ts.text.clip.Max.X > ts.regions.chart.Min.X+ts.chart.PlotRect().Max.X {
+		t.Errorf("the box is cut at %v, past the plot %v", ts.text.clip, ts.chart.PlotRect())
+	}
+}

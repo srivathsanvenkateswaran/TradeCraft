@@ -41,6 +41,8 @@ type textBox struct {
 	focus   bool            // the field is to get the keyboard at its next Layout
 	fresh   bool            // opened in this frame: the chart's layer hasn't drawn the drawing as typed yet
 	rect    image.Rectangle // where the text goes, in px of the chart, as the chart last said
+	size    image.Point     // the field's, as last laid out
+	clip    image.Rectangle // what of it is shown, in px of the window: the chart's plot
 	// release is a field that was closed and may still have the keyboard: the next frame takes it back.
 	release *kit.TextField
 	// left is a new drawing whose box Esc closed while it was empty: it stays on the chart, selected, with its
@@ -254,12 +256,15 @@ func (s *Shell) layoutTextBox(gtx layout.Context) {
 		return
 	}
 	b.fresh = false
+	// The field doesn't wrap, as the drawn text doesn't, and what goes past the plot is cut off there, as the
+	// drawing's text is.
 	cr := s.regions.chart
-	defer clip.Rect(cr).Push(gtx.Ops).Pop()
+	b.clip = s.chart.PlotRect().Add(cr.Min).Intersect(cr)
+	defer clip.Rect(b.clip).Push(gtx.Ops).Pop()
 	// The field's text starts 1 dp in, after half of its caret.
 	at := cr.Min.Add(b.rect.Min).Sub(image.Pt(gtx.Dp(1), 0))
 	defer op.Offset(at).Push(gtx.Ops).Pop()
 	fgtx := gtx
-	fgtx.Constraints = layout.Constraints{Max: image.Pt(max(0, cr.Max.X-at.X), max(0, cr.Max.Y-at.Y))}
-	f.Layout(fgtx, s.th, &s.focus)
+	fgtx.Constraints = layout.Constraints{Max: image.Pt(1<<20, max(0, cr.Max.Y-at.Y))}
+	b.size = f.Layout(fgtx, s.th, &s.focus).Size
 }
