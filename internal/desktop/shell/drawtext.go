@@ -243,7 +243,9 @@ func (s *Shell) layoutTextBox(gtx layout.Context) {
 		return
 	}
 	if f.Changed(gtx) {
+		// The chart has drawn this frame already: the next one draws the drawing with the text as typed.
 		s.showTyping()
+		gtx.Execute(op.InvalidateCmd{})
 	}
 	if r, ok := s.chart.TextRect(b.id); ok {
 		b.rect = r

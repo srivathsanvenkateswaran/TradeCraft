@@ -314,3 +314,16 @@ func TestTheBoxEndsWhenItsTextGoesOutOfView(t *testing.T) {
 		t.Errorf("the box is open %v after the drawing went out of view; %d writes", ts.text.open, *writes)
 	}
 }
+
+// The drawn label follows the typing at once: the frame that takes a letter asks for the next one, which
+// draws the drawing with it, rather than waiting for the caret's blink.
+func TestTheLabelFollowsTheTypingAtOnce(t *testing.T) {
+	ts, _ := textShell(t, "hi")
+	ts.openX(t)
+	before, _ := ts.chart.TextRect("X")
+	ts.w.Type("WWW") // and the frames it asks for at once, with no time passing
+	after, _ := ts.chart.TextRect("X")
+	if after.Dx() <= before.Dx() {
+		t.Errorf("the text is %v wide after three letters, %v before", after.Dx(), before.Dx())
+	}
+}
