@@ -162,3 +162,27 @@ func TestApplyRemovesADrawingWrittenAnotherWay(t *testing.T) {
 		t.Errorf("%d applied, %d left", done, len(got))
 	}
 }
+
+// Try says how many changes found their drawing and couldn't be applied to it, which a drawing that is gone
+// doesn't count among.
+func TestTryCountsWhatAnotherWindowBlocks(t *testing.T) {
+	move := Diff(list(t, styled(1, ""), line("a", 1)), list(t, styled(9, ""), line("a", 2)))
+	for _, c := range []struct {
+		name          string
+		now           []state.Drawing
+		cs            []Change
+		back          bool
+		done, blocked int
+	}{
+		{"moved again elsewhere", list(t, styled(5, ""), line("a", 2)), move, true, 1, 1},
+		{"gone", list(t, line("a", 2)), move, true, 1, 0},
+		{"both gone", nil, move, true, 0, 0},
+		{"a create whose drawing was edited", list(t, styled(1, `, "text": "theirs"`)), Diff(nil, list(t, styled(1, ""))), true, 0, 1},
+		{"a removal whose drawing is back", list(t, styled(4, "")), Diff(list(t, styled(1, "")), nil), true, 0, 1},
+		{"one without an id that is gone", list(t, noID("rect", 5)), Diff(list(t, noID("hline", 1)), nil), false, 0, 0},
+	} {
+		if _, done, blocked := Try(c.now, c.cs, c.back); done != c.done || blocked != c.blocked {
+			t.Errorf("%s: %d applied and %d blocked, want %d and %d", c.name, done, blocked, c.done, c.blocked)
+		}
+	}
+}

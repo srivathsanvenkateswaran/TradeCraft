@@ -185,6 +185,14 @@ func Diff(before, after []state.Drawing) []Change {
 // end, then what is added goes in at its Index, or at the end of a list that has become shorter, so that a
 // list as the changes expect comes out as it was.
 func Apply(list []state.Drawing, cs []Change, back bool) (out []state.Drawing, done int) {
+	out, done, _ = Try(list, cs, back)
+	return out, done
+}
+
+// Try is Apply, and says how many changes were blocked: their drawing is there, by its id, and was changed
+// elsewhere so that the change has nothing left to do to it, or the drawing they add is there already. A
+// change whose drawing is gone isn't blocked: there is nothing it could be said about.
+func Try(list []state.Drawing, cs []Change, back bool) (out []state.Drawing, done, blocked int) {
 	out = slices.Clone(list)
 	from := func(c Change) *state.Drawing { // what the change expects to find
 		if back {
@@ -243,12 +251,14 @@ func Apply(list []state.Drawing, cs []Change, back bool) (out []state.Drawing, d
 			}
 			if to(c) == nil {
 				if !asLeft {
+					blocked++
 					continue
 				}
 				removed = append(removed, i)
 			} else {
 				d, n, err := state.ChangeDrawing(list[i], *from(c), *to(c), false)
 				if n == 0 || err != nil {
+					blocked++
 					continue
 				}
 				out[i] = d
@@ -264,12 +274,13 @@ func Apply(list []state.Drawing, cs []Change, back bool) (out []state.Drawing, d
 	slices.SortStableFunc(adds, func(a, b Change) int { return a.Index - b.Index })
 	for _, c := range adds {
 		if c.ID != "" && slices.ContainsFunc(out, func(d state.Drawing) bool { return idOf(d) == c.ID }) {
+			blocked++
 			continue
 		}
 		out = slices.Insert(out, min(max(c.Index, 0), len(out)), *copyOf(*to(c)))
 		done++
 	}
-	return out, done
+	return out, done, blocked
 }
 
 func idOf(d state.Drawing) string {
