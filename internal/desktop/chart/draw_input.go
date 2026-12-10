@@ -81,8 +81,8 @@ type drawInput struct {
 	// finger is whether the last press was a finger's, which has no hover: the selected drawing is drawn as
 	// if it were under the pointer, so that its "Add text" can be tapped.
 	finger bool
-	drag        bodyDrag
-	trans       transient // Measure's or Zoom in's box (measure.go)
+	drag   bodyDrag
+	trans  transient // Measure's or Zoom in's box (measure.go)
 }
 
 // bodyDrag is a press on a drawing that can become a drag of its body or of a handle.
