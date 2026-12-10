@@ -2749,6 +2749,152 @@ Left column: Personal (My scripts, Purchased) · Built-In (Technicals, Fundament
 | Screener | Next symbol ↓ or Space · Previous ↑ or ⇧Space · Flag/unflag symbol ⌥↵ · Select all ⌘A · Select next/previous ⇧↓ / ⇧↑ · Create new screen ⇧N · Save screen ⌘S · Load screen . · Add new filter ⇧F · Add new column ⇧C · Maximize screener ⇧M · Undo ⌘Z · Redo ⌘Y |
 | Pine Script® Editor | General: Add to chart/Update on chart ⌘↵ · New indicator ⌘K ⌘I · New strategy ⌘K ⌘S · New tab ⇧⌥T · New window ⇧⌥W · Open reference ⌘ + click · Open script ⌘O · Save script ⌘S · Command Palette F1 or ⇧⌘P · Toggle console ⌃ and the backtick key. Then Basic editing, Navigation (Go to line ⌃G), Search and replace (⌘F, ⌘G, ⌥⌘F, ⌘D), Multi-cursor and selection, Rich languages editing: the keys of a Monaco editor |
 
+## 33. Several charts, multi-chart replay and update intervals, from TradingView's help pages
+
+2026-12-10, for stage 3's Task LM4, method (c): the owner has no card for a trial, so nothing was measured. Every row is read from TradingView's help centre (`/support/solutions/`, `/support/folders/`), its blog (`/blog/en/`) and its pricing page, fetched as text without a browser or an account. "Stated" means the page says it; "inferred" means it follows from what the page says; "third party" marks a page not written by TradingView (a user's idea hosted on tradingview.com), used only where TradingView's pages say nothing. What no page settles stays (P) with the overview's proposal. Rows are marked (help) in the code's comments, as the plan asks. Blog dates are the posts' own; help pages carry none.
+
+For scale, from the pricing page (https://www.tradingview.com/pricing/, stated): charts per tab are 2 on Essential, 4 on Plus, 8 on Premium and 16 on Ultimate; Ultimate has 200 parallel chart connections and 50 indicators per chart.
+
+**What this changes in the stage 3 overview:**
+
+- **Decision 4 is contradicted in part.** TradingView's help says the indicators and strategies of the first chart are applied to the charts a bigger grid adds, and its chart settings are not (33.2). Decision 4 gives a new chart no indicators. Which symbol and interval a new chart gets isn't stated.
+- **Decision 7 and L25's `Steps` are contradicted.** TradingView's replay interval list holds only intervals that divide the chart's interval evenly, at least 1 minute on intraday and daily charts, only 1 day on weekly and monthly charts, and in a layout of several charts only those that divide every chart's interval (33.8). Decision 7 offers every whole minute up to the chart's interval, and `Steps(tf)` takes one chart's interval.
+- **L28's leading chart is contradicted.** With the interval on automatic, a layout of several charts steps by the largest interval common to all of them (33.8), not by the bars of the chart the replay started on.
+- **Decision 22 is in doubt, not contradicted by a help page.** The Time switch's own tooltip (31.3) and a user's guide (33.6) describe a click on one chart moving the others to that moment; decision 22 has the others follow the pointer chart's right edge. (P) holds until someone measures it.
+- Decisions 20, 21 and 23 and the splitter's look are not answered by any page; they stay (P).
+
+### 33.1 The splitter, the gaps and the active chart
+
+| Row | Answer | Source | How |
+|---|---|---|---|
+| Resizing | drag a chart's side; a double click on any border puts the grid back to equal parts; ⇧ while dragging moves several borders at once. On mobile a tap selects a border and a double tap resets | https://www.tradingview.com/support/solutions/43000629993-i-would-like-to-resize-the-charts-of-my-layout/ ; blog "Resizing charts inside a layout", 2022-04-26, https://www.tradingview.com/blog/en/resizing-charts-inside-a-layout-31152/ | stated (help); matches 31.7's keys |
+| Default sizes | the charts share the space equally until a splitter is dragged | https://www.tradingview.com/charting-library-docs/latest/trading_terminal/multiple-chart-layout/ (TradingView's library docs, not the site's help) | stated for the library, inferred for tradingview.com |
+| Gap between charts, the active chart's frame, the splitter's hit width and cursor, the smallest chart, whether sizes are saved | not on any page | — | still (P): 4 dp gap, 1 dp #2962ff frame, 6 dp hit strip, 120 × 80 dp; decision 23 saves the splits |
+
+### 33.2 A new chart in a grid, and charts dropped and restored
+
+| Row | Answer | Source | How |
+|---|---|---|---|
+| What the added charts get | the first chart's indicators and strategies; not its chart settings | https://www.tradingview.com/support/solutions/43000629990-leveraging-multi-chart-layouts-in-your-analysis/ | stated (help) |
+| Their symbol and interval | not on any page | — | still (P): the active chart's (decision 4) |
+| Indicators afterwards | not kept in step: one indicator goes to every chart through "Add this indicator to entire layout", all of a chart's through "Apply these indicators to entire layout" (H7) | https://www.tradingview.com/support/solutions/43000762823-my-indicators-are-not-synchronized-to-all-charts-of-my-layout/ | stated (help) |
+| Charts dropped when the grid shrinks | the library keeps the hidden charts so that a bigger grid brings them back as they were, unless the embedder unloads them | https://www.tradingview.com/charting-library-docs/latest/trading_terminal/multiple-chart-layout/ | stated for the library, inferred for tradingview.com |
+
+### 33.3 Maximize
+
+| Row | Answer | Source | How |
+|---|---|---|---|
+| Ways in | a Maximize chart button at the chart's lower right; ⌥↵ on the active chart; ⌥ + click on a chart; Tab moves between charts | https://www.tradingview.com/support/solutions/43000481234-how-to-maximize-a-chart-in-multichart-layout/ ; https://www.tradingview.com/support/solutions/43000629990-leveraging-multi-chart-layouts-in-your-analysis/ | stated (help); the keys match 31.7 |
+| A double click on a chart's header or legend; how to leave; what the other charts do | not on any page | — | still (P): hidden, not closed |
+
+### 33.4 Symbol and interval sync
+
+| Row | Answer | Source | How |
+|---|---|---|---|
+| Symbol sync | every chart of the layout shows one symbol; a double click on a watchlist row changes every chart's symbol even with sync off | https://www.tradingview.com/support/solutions/43000629992-how-to-sync-the-charts-of-my-layout/ ; https://www.tradingview.com/support/solutions/43000473336-how-do-i-change-the-ticker-symbol-for-all-charts-of-layout-simultaneously/ | stated (help) |
+| Same symbol, different intervals | Symbol on, Interval off | https://www.tradingview.com/support/solutions/43000762821-how-to-display-the-same-symbol-at-different-time-frames/ | stated (help) |
+| Do the others take the active chart's at once when the switch goes on | no TradingView page says; a user's guide shows every chart switching together | third party: https://www.tradingview.com/chart/NQ1!/qlsLYJ8n-How-To-Sync-Multi-Chart-Layouts-In-Tradingview/ | still (P): at once |
+
+### 33.5 Crosshair sync
+
+| Row | Answer | Source | How |
+|---|---|---|---|
+| The legends | with crosshair sync on, every chart's status line shows its values at the shared point | https://www.tradingview.com/support/solutions/43000665052-how-to-enable-status-line-on-all-charts-in-layout/ | stated (help); decision 21's legends hold |
+| The lines | no TradingView page says whether the horizontal line shows on charts of another symbol; a user's guide says the others' crosshairs go to the same point as the pointer's chart | third party: the guide in 33.4 | still (P): decision 21 |
+
+### 33.6 Time and date range sync
+
+| Row | Answer | Source | How |
+|---|---|---|---|
+| Date range | scrolling a chart or changing its visible range does the same on every chart of the window; time-based chart types only (Bars, Candles, Hollow candles, Line, Area, Baseline, Heikin Ashi) | https://www.tradingview.com/support/solutions/43000670346-how-to-synchronize-the-date-range-on-multichart/ ; blog "Date Range Synchronization", 2022-05-19, https://www.tradingview.com/blog/en/date-range-synchronization-31642/ | stated (help) |
+| Date range with a range tab and with Go to | not on any page; the user's guide says a 1-minute, 1-hour and daily chart show the same span at their own bar density | third party: the guide in 33.4 | still (P): every chart gets the range on its own interval |
+| Time | no help page describes it; the user's guide says a click on one chart brings the others to that moment, as the switch's tooltip does (31.3) | third party: the guide in 33.4 | still (P): decision 22; see the head of this section |
+
+### 33.7 Multi-chart replay
+
+| Row | Answer | Source | How |
+|---|---|---|---|
+| Which charts follow | in a layout of several charts the replay mode is the current chart or All charts; in All charts the start line is on every chart and each starts from the moment picked; charts may show different symbols and intervals; larger intervals wait for smaller ones (a weekly bar after seven daily ones) | blog "Synchronized Bar Replay", 2024-07-25, https://www.tradingview.com/blog/en/synchronized-bar-replay-45933/ ; https://www.tradingview.com/support/solutions/43000712747-bar-replay-how-and-why-to-test-a-strategy-in-the-past/ | stated (help); H3 holds |
+| The interval it steps by | see 33.8 | | |
+| What the toolbar shows in All charts mode | not on any page | — | still (P): L26 measures the toolbar |
+
+### 33.8 Update intervals (TradingView's "replay interval")
+
+| Row | Answer | Source | How |
+|---|---|---|---|
+| What it is | how much market time one replay update adds; chosen in the replay toolbar right of the speed | https://www.tradingview.com/support/solutions/43000739158-how-to-select-replay-interval-for-the-bar-replay/ ; blog "Select replay intervals in Bar Replay", 2025-02-10, https://www.tradingview.com/blog/en/intervals-in-bar-replay-50381/ | stated (help) |
+| The list | at least 1 second on second charts, at least 1 minute on intraday and daily charts, only 1 day on weekly and monthly charts; only intervals that divide the chart's interval evenly | the two pages above | stated (help); the exact entries of a menu aren't listed |
+| Several charts | the list is bounded by the smallest chart's interval and holds only what divides every chart's (5m with 1D: 1m and 5m; 2m with 17m: 1m only) | the two pages above | stated (help); the pages don't say whether one-chart mode counts the other charts |
+| Automatic | the help page has "Auto select interval": the chart's own interval for one chart, the largest common one for several. The 2025 blog names the entries "Same as chart" and "Max available" | the two pages above | stated (help); the label is for L26 to measure |
+| Ticks | Ultimate replays ticks for the last 7 days | https://www.tradingview.com/support/solutions/43000692816-how-much-data-is-available-for-bar-replay/ | stated (help); stage 9's |
+| How the forming bar looks and moves | not on any page | — | still (P): decision 7's forming bar from the lower interval's bars |
+
+### 33.9 How far back replay goes
+
+| Row | Answer | Source | How |
+|---|---|---|---|
+| Daily and above | all the data the symbol has, on every plan | https://www.tradingview.com/support/solutions/43000692816-how-much-data-is-available-for-bar-replay/ | stated (help) |
+| 1 minute, by plan | Essential 6 months, Plus 1 year, each times the interval in minutes (Plus: 2 years on 2m, 5 years on 5m); Premium, Expert and Ultimate: as far as the symbol's stored data goes (NASDAQ:AAPL's first 1m bar is 2000-01-03, its first 1s bar 2022-08-17); continuous futures are held to a year of 1m on those plans | the same page; the pricing page's "Intraday bar replay" row (180 days, 365 days, All, All) | stated (help) |
+| Select date | "Select date…" then the first available day starts at the earliest bar the plan allows; a start before the data moves to the first available bar; switching to a lower interval with no data there keeps the interval and says "Data point unavailable" at the lower left | the same page | stated (help); the messages' look is L26's |
+| Deeper 1m than the calendar | pick the start on a daily chart, then switch to 1m | the same page | stated (help) |
+
+### 33.10 Undo with several charts
+
+| Row | Answer | Source | How |
+|---|---|---|---|
+| One stack per layout or per chart | not on any page; the only rule found is that undo doesn't bring back drawings removed for a symbol the chart isn't showing | https://www.tradingview.com/support/solutions/43000692404-layouts-charts-drawings-indicators-and-their-interaction/ | still (P): decision 20 |
+
+## 34. Ultimate's alerts and several strategies, from TradingView's help pages
+
+2026-12-10, for stage 4's Task TM4, method (c), as section 33: no trial, every row read from TradingView's help centre, blog and pricing page as text, without a browser or an account; "stated", "inferred" and "third party" as there, rows marked (help) in the code's comments.
+
+**What this changes in the stage 4 overview:**
+
+- **Decision 8 and T32's `TestExpirationOpenEndedByDefault` are contradicted for watchlist alerts.** TradingView offers no open-ended expiry on a watchlist alert (34.1). Which expiry the dialog starts with isn't stated for any alert. TradingView also turns off an alert that was made more than a year ago and has neither fired nor been edited for a year (34.2); decision 8 has no such rule.
+- **Decision 22 and T32's condition list are contradicted.** TradingView's alerts on financial figures cover eleven valuation and size metrics (P/E, market cap…), stocks only, on the metric's value, plus EPS and revenue alerts with their own form (Published, Beats or Misses estimates by a percentage, Greater or Less than) and their own expiry (Next report or open-ended) (34.3). Decision 22 lets an alert take any Fundamentals metric with a period, and the plan has no earnings form.
+- **Decision 14 meets two TradingView pages that disagree.** The Pine Script manual says several strategies can be on a chart and the report shows one, picked by name from a menu in the report tab's header; a help page says only one strategy runs on a chart at a time (34.4). Decision 14 follows the manual; (P) holds until someone measures it.
+- **Decision 16's tabs differ from the help page's.** The Strategy Report's help names its tabs Metrics, Performance analysis, Trades analysis and List of trades (34.4); decision 16 proposes Overview, Performance, Trades analysis, Risk/performance ratios and List of trades. TM2 measures them.
+- **Confirmed:** decision 27's 1,000 price and 1,000 technical alerts on Ultimate, and T32's `TestNoAddConditionOnAWatchlist`.
+
+### 34.1 Watchlist alerts
+
+| Row | Answer | Source | How |
+|---|---|---|---|
+| How it is made | "Add alert on the list…" in the watchlists menu, or a watchlist picked in the Create alert dialog's symbol field; the same operators as other alerts; a Session choice (Extended adds pre- and post-market for US stocks and ETFs, 24 hours adds the overnight session; futures keep their electronic hours) | https://www.tradingview.com/support/solutions/43000739708-watchlist-alerts-your-trading-edge/ ; blog "Extended hours support for watchlist alerts", https://www.tradingview.com/blog/en/extended-hours-support-59226/ | stated (help) |
+| What fires per symbol | each symbol is checked and fires on its own; the alert as a whole stops only once it has fired for every symbol; symbols added to the list later are watched, removed ones are dropped | the help page above; blog "Watchlist alerts: one alert to track them all", 2025-01-23, https://www.tradingview.com/blog/en/watchlist-alerts-on-tradingview-49839/ | stated (help); matches T21's "once per symbol" |
+| "Add condition" | not offered: multi-condition alerts can't be used on watchlists | blog "Introducing multi-condition alerts", 2025-10-23, https://www.tradingview.com/blog/en/multi-condition-alerts-54525/ | stated (help); the help page on multi-condition alerts doesn't mention watchlists |
+| Expiry | open-ended isn't available on a watchlist alert | https://www.tradingview.com/support/solutions/43000763312-learn-how-to-configure-alerts/ | stated (help) |
+| Earnings alerts on a watchlist | not allowed (34.3); valuation-metric alerts are | the pages in 34.3 | stated (help) |
+| How many | Premium 2, Ultimate 15 (Expert 10 in the 2025 blog; Expert isn't on today's pricing page); none on Essential and Plus | https://www.tradingview.com/pricing/ ; the 2025 blog above | stated (help) |
+| The dialog's look, the notification per symbol, a list's size limit | not on any page | — | still (P): T32's dialog with the watchlist in the symbol field |
+
+### 34.2 Ultimate's alerts: counts, kinds, expiry
+
+| Row | Answer | Source | How |
+|---|---|---|---|
+| Counts | Ultimate: 1,000 active price alerts, 1,000 active technical alerts, 15 watchlist alerts. Premium 400 + 400 + 2, Plus 100 + 100, Essential 20 + 20 | https://www.tradingview.com/pricing/ ; https://www.tradingview.com/support/solutions/43000690941-how-to-get-more-active-alerts-per-subscription/ (Ultimate 2,000 = 1,000 + 1,000; Premium 800) | stated (help) |
+| The kinds | a price alert is on the chart symbol's price; a technical alert is on a drawing, a Pine indicator or strategy, or a chart pattern. A multi-condition alert (Plus and up, up to five conditions on one symbol) counts as one technical alert, and so do alerts on fundamentals and on earnings | https://www.tradingview.com/support/solutions/43000520149-introduction-to-tradingview-alerts/ ; https://www.tradingview.com/support/solutions/43000761492-multi-condition-alerts/ ; the pages in 34.3 | stated (help) |
+| Expiry on Ultimate | open-ended is offered on Premium and Ultimate (the Expiration control's Open-ended choice); otherwise a date, at most two months on the other plans; the pricing page's "Alert duration" is Unlimited on Premium and Ultimate | https://www.tradingview.com/support/solutions/43000688759-i-upgraded-to-the-premium-plan-but-my-alerts-still-expiring-in-2-months/ ; the introduction page above; the pricing page | stated (help) |
+| Turned off on their own | an alert is deactivated when it was created over a year ago and has neither fired nor been edited for over a year | the two help pages above | stated (help) |
+| Expiry the dialog starts with | not on any page | — | still (P): open-ended (decision 8), but never on a watchlist alert |
+
+### 34.3 Alerts on financial figures
+
+| Row | Answer | Source | How |
+|---|---|---|---|
+| Which figures | eleven: market cap, P/E, PEG, P/B, price to tangible book, P/S, price to cash flow, price to free cash flow, dividend yield, buyback yield, earnings yield; stocks only | https://www.tradingview.com/support/solutions/43000786831-alerts-on-fundamentals/ ; blog "Introducing alerts for valuation metrics" (dated Jun 29, year not shown), https://www.tradingview.com/blog/en/alerts-for-valuation-metrics-59089/ | stated (help) |
+| How it is made and its form | the metric is first added from Indicators › Fundamentals; the alert comes from its legend's alert button or the + on its price scale; then the usual condition, trigger and expiry. It acts on the metric's value: crossing the price line isn't offered. Works on watchlists and as presets; one symbol each; counts as a technical alert | the same two pages | stated (help); the operator list isn't given, inferred to be the usual thirteen |
+| EPS and revenue | from the chart's Earnings mark (Settings › Events › Earnings on): EPS or Revenue; Published, Beats estimates by N % (1 % at first), Misses estimates by N %, Greater than, Less than; expiry Next report (every paid plan) or Open-ended (Premium and Ultimate); NYSE, NASDAQ and AMEX only; not in multi-condition alerts, watchlist alerts or presets; a technical alert | blog "Introducing alerts for EPS and revenue" (dated Nov 12, year not shown), https://www.tradingview.com/blog/en/alerts-for-eps-and-revenue-62471/ | stated (help) |
+| Statement lines (income, balance sheet, cash flow) | no page offers alerts on them | — | inferred from the lists above; decision 22 goes further (see the head) |
+
+### 34.4 Several strategies on one chart
+
+| Row | Answer | Source | How |
+|---|---|---|---|
+| How the tester picks one | the report shows one strategy at a time; with two or more on the chart, its name is picked from a menu opened by the arrow in the report tab's header | Pine Script manual, "Strategies", https://www.tradingview.com/pine-script-docs/concepts/strategies/ | stated (help); the v5 manual put the name at the report's top left instead |
+| Can there be several | the help page "TradingView Strategy Report: How to start" says one strategy runs on a chart at a time, against the manual above | https://www.tradingview.com/support/solutions/43000764138-tradingview-strategy-report-how-to-start/ | stated, and contradicted; still (P): decision 14 |
+| The report's tabs (found on the way) | Metrics; Performance analysis (Breakdown, Periodical, Benchmarking, Margin usage, Growth and decline); Trades analysis (Distribution, Streaks, Time patterns); List of trades; a date range, Buy & hold and a strategy menu | the help page above | stated (help); TM2 measures the look |
+
 ---
 
 ## Not seen
@@ -2756,7 +2902,7 @@ Left column: Personal (My scripts, Purchased) · Built-In (Technicals, Fundament
 - Left over from section 32 (2026-12-09, a visitor): the post-market and holiday states of the status pill and their icons' shapes; the pill in the dark theme for the delayed and closed states; ADJ's look when on; the extended-hours control (Settings › Symbol wasn't opened); a split mark (none was on the charts seen); several events on one bar; the economic events' marks on the chart and Events breaks; the place of the earnings, dividends and splits switches that the model keeps (`esdShow…`); the overlay panel's split width by drag and whether it is remembered; the Clone/Copy, Move to and Manage layout drawings menus; a drawing's row in the object tree and its lock; the data window on an intraday interval (a Time row); what "More info", "More seasonals" and the other details buttons open (not clicked, as they may open a tab); a tile's double click and the sector zoom on the heatmap; the heatmaps, the screener page and News Flow in the dark theme (the site's pages follow the theme cookie, which stayed light); the screener's market menu and the Filters panel; a row's right-click menu in the screener; the IPO calendar's list under its top lists; the Trading panel itself (TM2); a toast.
 - Toast notifications.
 - Left over from section 31 (2026-12-09, a visitor): the replay toolbar and everything after the Replay button, which opens a sign-up card (LM2); Compare on the chart page itself, its legend row in the light theme, and the tooltips of the row's Hide, Settings and Remove (only More's was read); what New price scale and New pane draw; whether the dialog offers the chart's own symbol or one already compared, and whether it stays open after an add (every add was refused); a result row's fill under the pointer; the sync switches in a grid of more than one chart and how a disabled switch looks against an enabled one (LM4); the Layout setup menu in a window lower than 800, where it may scroll; the Save button's unsaved mark; Save indicator template… and Open template… for a visitor (not clicked).
-- LM2's, LM3's and LM4's rows (stage 3's PR 0 plan) wait for their passes; until then the stage 3 overview's proposals stand for them.
+- LM2's and LM3's rows (stage 3's PR 0 plan) wait for their passes; until then the stage 3 overview's proposals stand for them. LM4's and TM4's were read from TradingView's help pages (sections 33 and 34); what those pages don't say is still (P) and needs a paid plan to see: the gap between charts, the active chart's frame, the splitter's hit width, cursor and limits, the smallest chart, what maximize does to the others, whether the others take a synced symbol or interval at once, a synced crosshair's lines, time sync, date range sync with a range tab and Go to, the replay toolbar in All charts mode, how a forming bar moves under an update interval, the undo stack's scope, the watchlist alert's dialog, the expiry the alert dialog starts with, and whether a chart takes several strategies.
 - The right-click menu on a drawing, and Keep drawing, Lock, Hide, Remove and the Eraser acting on drawings (2026-12-08): a visitor can't draw on the chart page, and the chart widget has no right-click menu and none of those buttons (sections 24 and 25).
 - Task M2's rows (2026-12-09), which need a signed-in page and weren't tried, since the browser of this pass has no account: the right-click menu on a Trendline, a Text and a Long position (D38); the chart's right-click menu with a drawing and an indicator on it (D60); Keep drawing between two Horizontal rays (D24); Lock drawings, Lock indicators with an RSI, Hide all and Remove with a locked drawing (D25, decision 8); the Eraser on a drawing, a locked drawing and empty chart (D23); the crosshair's `+` button's click and menu (D63, decision 16); "Lock vertical cursor line by time" (D60); the selected drawing's toolbar on the chart page against 25.2 (D35); the Undo button's label after a new drawing, a move, a style change, a removal and Remove all (D17); ⌥H with the pointer in an indicator's pane (D31). The overview's proposals stand for these until then.
 - Left over from section 30 (2026-12-09): a Date range's span under an hour (the pass used 1h and 1D), a position whose stop and target one bar both touched, a symbol change's undo entry chosen from the page's own symbol search (it was seen in the widget's stack after a change made through the widget's model), the Undo label after Zoom out (decision 25), and the navigation row's place in a pane of another width (one width was measured, so the rule that places it isn't known).

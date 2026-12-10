@@ -135,26 +135,26 @@ The plan files call PR 0's sections of the measurements file 31 (LM1, the visito
 | Not measured | Needs | Proposal (P) | Used by |
 |---|---|---|---|
 | The Layout setup menu: its grids, sections, order, icons, sizes, the sync rows and their hints | Visitor: measured, section 31.2 and 31.3 | 55 grids in 13 rows by chart count, 47 pictures, rows 41 apart, buttons 29 × 27; Crosshair sync on by default; the switches disabled with one chart | L12, L18 |
-| The gap between charts, the active chart's frame (colour, width), the splitter's hit width, cursor and limits | Paid | 4 dp of the page colour between charts (section 13's gaps); a 1 dp #2962ff frame inside the active chart; a 6 dp hit strip; charts at least 120 × 80 dp | L19, L20 |
-| What a new chart in a grid shows | Paid | decision 4 | L19 |
-| Maximize: key, double-click, what the others do | Keys: Visitor, measured, section 31.7; the rest Paid | `⌥↵` and `⌥` + click toggle maximize; a double click on a splitter resets the grid and one in a pane maximizes the pane, not the chart; Tab and `⇧Tab` move between charts; `⇧` + drag moves several charts' edges. What the others do: (P) hidden, not closed | L20 |
-| A synced crosshair's lines and legends in the other charts; what time sync keeps | Paid | decisions 21 and 22 | L23, L24 |
-| Interval and symbol sync switched on: do the others change at once | Paid | they take the active chart's at once | L22 |
-| Date range sync with a range tab and Go to | Paid | every chart gets the range on its own interval | L24 |
+| The gap between charts, the active chart's frame (colour, width), the splitter's hit width, cursor and limits | still (P); the drag, double click and ⇧ + drag: help pages (section 33.1) | 4 dp of the page colour between charts (section 13's gaps); a 1 dp #2962ff frame inside the active chart; a 6 dp hit strip; charts at least 120 × 80 dp | L19, L20 |
+| What a new chart in a grid shows | help pages (section 33.2): the first chart's indicators and strategies, against decision 4; symbol and interval still (P) | decision 4 | L19 |
+| Maximize: key, double-click, what the others do | Keys: Visitor, measured, section 31.7; the button: help pages (section 33.3); a double click and what the others do still (P) | `⌥↵` and `⌥` + click toggle maximize; a double click on a splitter resets the grid and one in a pane maximizes the pane, not the chart; Tab and `⇧Tab` move between charts; `⇧` + drag moves several charts' edges. What the others do: (P) hidden, not closed | L20 |
+| A synced crosshair's lines and legends in the other charts; what time sync keeps | help pages (section 33.5) for the legends; the lines and time sync still (P) (33.5, 33.6) | decisions 21 and 22 | L23, L24 |
+| Interval and symbol sync switched on: do the others change at once | still (P) (section 33.4) | they take the active chart's at once | L22 |
+| Date range sync with a range tab and Go to | help pages (section 33.6) for scrolling and zooming; a range tab and Go to still (P) | every chart gets the range on its own interval | L24 |
 | Compare's dialog: size, rows, the per-row buttons for the three scales, the default colours and width, the legend row and its buttons | Visitor: measured, section 31.4 to 31.6 | 840 × 565 without a title; three pills on a row under the pointer (Same % scale, New price scale, New pane), a click on the row adds on Same % scale; colours from a loop of 15 starting #3179f5, #00c853, #ff9800, #26c6da, #c51162, 2 dp; the legend row's Hide, Settings, Remove, More; the first compare turns the scale's symbol labels on | L15, L30 to L32 |
 | What Same % scale measures from (the first visible bar or the first bar) | Visitor: measured, section 31.5 | the first visible bar's open for the chart's series (stage 1a's scale used its close: L55), its own first visible close for each compare | L15, L55 |
 | The Replay button, the select-bar line and pointer, what's dimmed, the replay toolbar's place, size, buttons, menus and tooltips | Account (daily replay is free) | measured in L26's first step; nothing is built from a guess | L26 |
 | Replay's speeds, the watermark, what the legend and last price show | Account | 1, 3, 5, 10 steps a second and 0.5, 0.3, 0.1; the keys are H3's, measured, section 31.7 (`⇧↓`, `⇧→`, no step back) | L25, L26 |
-| Update interval's list and how a forming bar looks | Paid | decision 7 | L25, L27 |
-| Multi-chart replay's look | Paid | its behaviour is H3's (help) | L28 |
-| How far back "Select date" goes, "first available date", "random bar" | Account | decision 6; random bar is uniform over the bars from the 100th to the 100th from the end | L25 |
+| Update interval's list and how a forming bar looks | help pages (section 33.8) for the list, against decision 7; the forming bar still (P) | decision 7 | L25, L27 |
+| Multi-chart replay's look | help pages (section 33.7) for which charts follow; the toolbar still (P) | its behaviour is H3's (help) | L28 |
+| How far back "Select date" goes, "first available date", "random bar" | Account; the depth by plan and interval and "first available": help pages (section 33.9) | decision 6; random bar is uniform over the bars from the 100th to the 100th from the end | L25 |
 | The Save button, the Manage layouts menu, the save, rename and load dialogs, autosave, recently used, "unsaved changes" question | Account | measured in L38's and L39's first steps; the button's box, the visitor's menu and the keys `⌘S` and `.` measured, section 31.1, 31.7 and 31.8 | L38, L39 |
 | How many layouts a free account keeps | Account | no limit in TradeCraft | L37 |
 | The default sync mode for new drawings, the globe button's menu | Account | H1: global until measured | L54 |
 | Indicator templates: the chevron's menu, the save dialog | Account | what applying does is H8's | L33 |
 | Drawing templates: the dialog's Template list, "Save as", "Apply default", the floating toolbar's template button | Account | the dialog's select only | L34 |
 | The Settings dialog's Template › Save as… and its Apply to all | Account | per chart is H4's | L35 |
-| One undo stack per layout or per chart | Paid | decision 20 | L19 |
+| One undo stack per layout or per chart | still (P) (section 33.10) | decision 20 | L19 |
 | TradingView Desktop: the tab strip (heights, colours, widths, close and + buttons, the traffic lights' place), a new tab's content, ⌘T, ⌘W, ⌘N, ⇧⌘T, dragging a tab out, the tab's menu, restoring at launch | Desktop | measured in LM3 | L43 to L46 |
 | TradingView Desktop: the colour tags' menu, their colours, where each group's switches are, the crosshair-across-windows setting | Desktop | what links is H6's | L47 |
 | TradingView Desktop: the theme's System choice, launch at login, the proxy setting, where each is | Desktop | the macOS menu's Color theme (section 22) and the Settings dialog's own section (P) | L5 to L7 |
