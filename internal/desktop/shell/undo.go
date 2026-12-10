@@ -247,7 +247,7 @@ func (s *Shell) step(back bool) bool {
 	// drawing whose box is empty, open or left with Esc, is the top of TradingView's stack ("create text"):
 	// undo takes it away and nothing else.
 	b := &s.text
-	if back && (b.left != nil || b.open && b.pending && b.field.Text() == "") {
+	if back && (b.left != nil || s.pendingText() && b.field.Text() == "") {
 		s.closeTextBox(true)
 		s.dropLeftText()
 		return true
@@ -354,6 +354,31 @@ func undoKeys(goos string) (undo, redo kit.Shortcut) {
 	return undo, redo
 }
 
+// pendingText is whether a new Text or Note isn't written yet, its box open or left empty with Esc: the top
+// of TradingView's stack, "create text", which undo takes away and nothing else (step).
+func (s *Shell) pendingText() bool {
+	b := &s.text
+	return b.left != nil || b.open && b.pending
+}
+
+// canUndo is what undo would take back: the stack's top entry, or before it a new Text that isn't written
+// yet, as the entry that step makes of it, which is on no stack: "create text", or "change text text" once it has words. The header's Undo button and its tooltip ask it, so
+// that the button does what ⌘Z does.
+func (s *Shell) canUndo() (undoEntry, bool) {
+	if s.pendingText() {
+		raw := s.text.raw
+		if s.text.left != nil {
+			raw = *s.text.left
+		}
+		label := "create " + toolName(raw)
+		if s.text.left == nil && s.text.field.Text() != "" {
+			label = "change " + toolName(raw) + " text" // undo writes the Text and takes its words back first (30.6)
+		}
+		return undoEntry{Label: label, Symbol: s.shown.Symbol}, true
+	}
+	return s.undos.CanUndo()
+}
+
 // undoTip is the Undo or Redo button's tooltip: its name with the entry's label and the shortcut, as
 // TradingView's aria-label "Undo invert scale" reads, or the plain name while there is nothing.
 func (s *Shell) undoTip(back bool) kit.Tip {
@@ -362,7 +387,7 @@ func (s *Shell) undoTip(back bool) kit.Tip {
 	e, ok := s.undos.CanRedo()
 	if back {
 		name, keys = "Undo", u
-		e, ok = s.undos.CanUndo()
+		e, ok = s.canUndo()
 	}
 	if !ok {
 		return kit.Tip{Name: name}

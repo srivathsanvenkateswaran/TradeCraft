@@ -629,7 +629,7 @@ func (s *Shell) layoutUndoButton(gtx layout.Context, a *kit.Area, back bool, siz
 	_, can := s.undos.CanRedo()
 	icon := icons.Redo
 	if back {
-		_, can = s.undos.CanUndo()
+		_, can = s.canUndo()
 		icon = icons.Undo
 	}
 	a.Disabled, a.Tip = !can, s.undoTip(back)
