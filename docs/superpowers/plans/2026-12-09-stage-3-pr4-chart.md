@@ -32,7 +32,7 @@ The overview's apply. For this PR:
 
 **Files:**
 - Create: `internal/desktop/chart/sync.go`, `sync_test.go`
-- Modify: `internal/desktop/chart/overlay.go` (draws the synced crosshair when the chart's own isn't shown), `legend.go` (the legend's bar is the synced one's then), `input.go` (a pan, a zoom, a wheel or an axis drag sets the moved flag)
+- Modify: `internal/desktop/chart/overlay.go` (draws the synced crosshair when the chart's own isn't shown), `legend.go` (the legend's bar is the synced one's then)
 
 **Interfaces:**
 - Consumes: `frame.view` (`scale.View.X`, `FloatIndex`), `disp.bars`, `Chart.hover`, the crosshair's drawing in `drawOverlay`.
@@ -48,18 +48,14 @@ func (c *Chart) HideSyncedCrosshair()
 // under the pointer. ok is false when the pointer isn't over the price pane.
 func (c *Chart) CrosshairAt() (t int64, price float64, ok bool)
 
-// RightTime is the time at the right edge of the plot, in the future area too.
-func (c *Chart) RightTime() int64
-// ScrollTo moves the view so that t is at the right edge, keeping the bar spacing. It doesn't count as moved.
+// ScrollTo moves the view so that t is at the right edge, keeping the bar spacing.
 func (c *Chart) ScrollTo(t int64)
-// ViewMoved is whether the user panned, zoomed or dragged an axis since the last call.
-func (c *Chart) ViewMoved() bool
 ```
 
 Look (P until [P]): the synced crosshair is the chart's own crosshair lines (colour and dash of section 1's crosshair), without the axis tags of the pointer's price; the time axis shows its tag. Decision 21 for the horizontal line.
 
-- [ ] **Step 1: Write the failing tests:** `TestShowCrosshairAtDrawsTheVerticalLine` (at the bar's middle, through every pane); `TestTheHorizontalLineOnlyWithPrice`; `TestTheLegendShowsTheSyncedBar`; `TestASyncedTimeInAGapIsTheBarBefore`; `TestASyncedTimeBeforeTheFirstBarDrawsNothing`; `TestASyncedTimePastTheLastBar`; `TestTheOwnPointerWins`; `TestASyncedCrosshairBuildsNoBody` (`BodyBuilds` unchanged over 20 frames of moving it); `TestCrosshairAtReportsBarAndPrice`; `TestCrosshairAtOutsideThePriceIsNotOK`; `TestScrollToKeepsSpacing` (`Spacing()` unchanged, `RightTime()` is t within half a bar); `TestViewMovedAfterAPanNotAfterScrollTo`.
-- [ ] **Step 2: Run** `go test ./internal/desktop/chart/ -run 'ShowCrosshair|HorizontalLine|SyncedBar|SyncedTime|OwnPointer|SyncedCrosshair|CrosshairAt|ScrollTo|ViewMoved'`. Expected: FAIL.
+- [ ] **Step 1: Write the failing tests:** `TestShowCrosshairAtDrawsTheVerticalLine` (at the bar's middle, through every pane); `TestTheHorizontalLineOnlyWithPrice`; `TestTheLegendShowsTheSyncedBar`; `TestASyncedTimeInAGapIsTheBarBefore`; `TestASyncedTimeBeforeTheFirstBarDrawsNothing`; `TestASyncedTimePastTheLastBar`; `TestTheOwnPointerWins`; `TestASyncedCrosshairBuildsNoBody` (`BodyBuilds` unchanged over 20 frames of moving it); `TestCrosshairAtReportsBarAndPrice`; `TestCrosshairAtOutsideThePriceIsNotOK`; `TestScrollToKeepsSpacing` (`Spacing()` unchanged; t's bar is at the right edge, within half a bar).
+- [ ] **Step 2: Run** `go test ./internal/desktop/chart/ -run 'ShowCrosshair|HorizontalLine|SyncedBar|SyncedTime|OwnPointer|SyncedCrosshair|CrosshairAt|ScrollTo'`. Expected: FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run** `go test ./internal/desktop/chart/...`. Expected: PASS, goldens unchanged.
 - [ ] **Step 5: Commit** `git commit -m "Chart: a crosshair and a scroll told from another chart"`

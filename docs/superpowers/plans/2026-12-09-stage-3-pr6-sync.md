@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** The five switches of "Sync in layout" work as on TradingView: symbol and interval changes reach every chart, or every chart of the same sync tag (H5); the crosshair, the scroll and the date range follow the chart the user is working in.
+**Goal:** The five switches of "Sync in layout" work as on TradingView: symbol and interval changes reach every chart, or every chart of the same sync tag (H5); the crosshair and a click's moment follow the chart the user is working in, and the date range follows it too.
 
-**Architecture:** Symbol and interval sync are writes: the change the active chart makes is written to every pane of the open layout in the same update. Crosshair and time sync are in memory only: after the charts' `Layout`, the shell reads the pointer's chart's `CrosshairAt` and `ViewMoved`, and tells the others `ShowCrosshairAt` and `ScrollTo` for the next frame. Date range sync applies a range tab, Go to and a custom range to every chart on its own interval.
+**Architecture:** Symbol and interval sync are writes: the change the active chart makes is written to every pane of the open layout in the same update. Crosshair sync is in memory only: after the charts' `Layout`, the shell reads the pointer's chart's `CrosshairAt` and tells the others `ShowCrosshairAt` for the next frame. Time sync is in memory only too: on a click in a chart, the shell takes that moment from the clicked chart's `CrosshairAt` and tells the others `ScrollTo` it for the next frame (P: no help page describes it; the Time switch's tooltip (31.3) and a user's guide, section 33.6). Date range sync applies a range tab, Go to and a custom range to every chart on its own interval.
 
 **Tech Stack:** Go 1.27.1, the shell's slots (PR 5), the chart's sync calls (PR 4).
 
@@ -22,8 +22,8 @@ The overview's apply. For this PR:
 ## Review Focus
 
 - **Symbol sync and compare.** The new symbol is a compare symbol of another chart. Expected: as the browser does, it is taken out of that chart's `compare` (and `compareOpts`) in the same update. Task L22 `TestSyncedSymbolLeavesTheCompares`.
-- **A synced chart still loading or failed.** Expected: the crosshair and the scroll skip it, and once its bars arrive it takes the scroll of the moment. Task L24 `TestALoadingChartJoinsTheScrollWhenLoaded`.
-- **Time sync while one chart is in replay** (PR 7 builds replay; the rule is set here). Expected: a chart in replay doesn't scroll past its cut; the others scroll as usual. Task L24 `TestTimeSyncStopsAtAReplayCut`.
+- **A synced chart still loading or failed.** Expected: the crosshair and a time-sync click skip it, and once its bars arrive it takes the clicked moment. Task L24 `TestALoadingChartTakesTheClickedMomentWhenLoaded`.
+- **Time sync while one chart is in replay** (PR 7 builds replay; the rule is set here). Expected: a chart in replay is not moved past its cut by a time-sync click; the others move to the clicked moment as usual. Task L24 `TestTimeSyncStopsAtAReplayCut`.
 
 ---
 
@@ -84,14 +84,14 @@ Crosshair sync is on in a layout whose `sync` doesn't say (measured, section 31.
 - Modify: `internal/desktop/shell/sync.go`, `sync_test.go`, `ranges.go` (a range tab), `goto.go` (Go to and a custom range)
 
 **Interfaces:**
-- Consumes: `Chart.ViewMoved`, `RightTime`, `ScrollTo`, `ShowTimeRange`; the range tabs' and Go to's functions on a slot.
+- Consumes: `Chart.CrosshairAt`, `ScrollTo`, `ShowTimeRange`; the range tabs' and Go to's functions on a slot.
 - Produces: `func (s *Shell) syncTime(gtx layout.Context)`; `func (s *Shell) eachRangeTarget(fn func(sl *slot))` (the active slot, or every slot with date range sync).
 
-Time sync (decision 22, until [P]): when the active or pointer's chart's view moved, every other chart scrolls so that the same time is at its right edge, keeping its own spacing. Date range sync: a range tab, Go to and a custom range act on every chart, each on the interval the range tab would give it on its own.
+Time sync (decision 22): a click on a chart (a press and release that is not a pan) moves every other chart to the clicked moment, through `ScrollTo` with that moment, keeping its own spacing (P: no help page describes it; the Time switch's tooltip (31.3) and a user's guide, section 33.6). Panning or zooming a chart moves nothing under Time sync; that is Date range sync's. Date range sync: a range tab, Go to and a custom range act on every chart, each on the interval the range tab would give it on its own.
 
 - [ ] **Step 1: Read [P]'s time and date range rows.**
-- [ ] **Step 2: Write the failing tests:** `TestTimeSyncScrollsTheOthers` (their `RightTime` is the source's within a bar); `TestTimeSyncKeepsEachSpacing`; `TestTimeSyncBuildsEachBodyOncePerFrame`; `TestALoadingChartJoinsTheScrollWhenLoaded`; `TestTimeSyncStopsAtAReplayCut` (a slot with `SetReplay`: its right edge stays at the cut); `TestARangeTabWithDateRangeSync` (four charts on 1D, 1h, 4h, 1W: each shows 1M on its own interval); `TestGoToWithDateRangeSync`; `TestRangeOffActsOnTheActiveChart`.
-- [ ] **Step 3: Run** `go test ./internal/desktop/shell/ -run 'TimeSync|LoadingChartJoins|ARangeTab|GoToWith|RangeOff'`. Expected: FAIL.
+- [ ] **Step 2: Write the failing tests:** `TestTimeSyncShowsTheClickedMomentOnTheOthers` (a click at t on one chart: every other chart's view shows t within a bar, the clicked chart's view unchanged); `TestTimeSyncKeepsEachSpacing`; `TestTimeSyncBuildsEachBodyOncePerFrame`; `TestALoadingChartTakesTheClickedMomentWhenLoaded`; `TestTimeSyncStopsAtAReplayCut` (a slot with `SetReplay`: a time-sync click does not move it past the cut); `TestARangeTabWithDateRangeSync` (four charts on 1D, 1h, 4h, 1W: each shows 1M on its own interval); `TestGoToWithDateRangeSync`; `TestRangeOffActsOnTheActiveChart`.
+- [ ] **Step 3: Run** `go test ./internal/desktop/shell/ -run 'TimeSync|LoadingChartTakes|ARangeTab|GoToWith|RangeOff'`. Expected: FAIL.
 - [ ] **Step 4: Implement.**
 - [ ] **Step 5: Run** the package, and `perf.sh grid` with crosshair and time sync on; add the rows to `docs/desktop-perf.md`. Expected: PASS and the overview's bounds.
 - [ ] **Step 6: Write** `exit_sync_test.go`'s `TestExitSync` (a 4-chart grid: each of the five switches on and off, a tagged group, a reload of the shell on the same store: the switches and tags are as left) and `golden_cases_sync_test.go` (a 4-chart grid with the crosshair synced from the second chart, both themes, 1× and 2×); draw the goldens in CI and look at each.
