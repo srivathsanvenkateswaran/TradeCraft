@@ -120,3 +120,29 @@ func TestEveryToolsRowsAreWhole(t *testing.T) {
 		}
 	}
 }
+
+// Scene.Empty is what Bounds is false for: nothing in the pane, a Hint label not counted.
+func TestEmptyIsNoBounds(t *testing.T) {
+	sp := smallSpace()
+	a, b, c := small(100, 200), small(250, 80), small(100, 120)
+	scenes := []Scene{
+		{}, {Marks: []Mark{{Price: 1}}}, {Labels: []Label{{Hint: true, Lines: []string{"Add text"}}}},
+		{Labels: []Label{{Lines: []string{"x"}}}}, {Dots: []Dot{{R: 2}}}, {Fills: []Fill{{}}}, {Fills: []Fill{{P: []Pt{{1, 1}}}}},
+		{Lines: []Line{{}}},
+	}
+	for _, tool := range []string{"trend", "rect", "channel", "fib", "long", "measure", "text", "note"} {
+		pts := []Point{a, b}
+		if tool == "channel" {
+			pts = append(pts, c)
+		}
+		if tool == "text" {
+			pts = pts[:1]
+		}
+		scenes = append(scenes, sceneOf(drawingOf(t, tool, nil, pts...), sp, Look{}), sceneOf(drawingOf(t, tool, nil, pts...), sp, Look{Selected: true, Hover: true}))
+	}
+	for i := range scenes {
+		if _, _, ok := Bounds(&scenes[i]); ok == scenes[i].Empty() {
+			t.Errorf("scene %d: Bounds says %v and Empty %v", i, ok, scenes[i].Empty())
+		}
+	}
+}

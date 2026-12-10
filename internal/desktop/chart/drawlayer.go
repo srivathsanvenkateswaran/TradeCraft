@@ -4,7 +4,6 @@ import (
 	"image"
 	"image/color"
 	"math"
-	"slices"
 	"time"
 
 	"gioui.org/layout"
@@ -57,6 +56,9 @@ type drawLayer struct {
 	scenes  []drawings.Scene    // their scenes, kept for the next build and for hit testing
 	handles [][]drawings.Handle // and their handles; none for a locked drawing
 	panes   []int               // and their panes: -1 for the price pane, k for frame.panes[k], paneNone for none
+	// byPane is the last build's drawings with something to draw, by their place in shown: for each part of the
+	// layer (0 under the series, 1 over them) and each pane (0 the price pane, k+1 for frame.panes[k]).
+	byPane [2][][]int
 
 	ops       op.Ops    // the layer's recording
 	underCall op.CallOp // its part under the volume and the series, which addBody adds
@@ -319,23 +321,35 @@ func (c *Chart) buildDrawings(gtx layout.Context) {
 		scenes()
 	}
 	// Each part is drawn pane by pane: a pane's drawings of that part in the list's order, cut off at the pane.
-	for _, over := range [2]bool{false, true} {
+	// The list is sorted into the parts and panes once (byPane), without the scenes that have nothing to draw.
+	for part := range d.byPane {
+		d.byPane[part] = resize(d.byPane[part], len(f.panes)+1)
+		for k := range d.byPane[part] {
+			d.byPane[part][k] = d.byPane[part][k][:0]
+		}
+	}
+	for i := range d.shown {
+		if k := d.panes[i]; k != paneNone && !d.scenes[i].Empty() {
+			part := 0
+			if c.isOver(i) {
+				part = 1
+			}
+			d.byPane[part][k+1] = append(d.byPane[part][k+1], i)
+		}
+	}
+	for part, over := range [2]bool{false, true} {
 		m := op.Record(&d.ops)
 		for k := -1; k < len(f.panes); k++ {
-			if !slices.Contains(d.panes, k) {
+			in := d.byPane[part][k+1]
+			if len(in) == 0 && !(over && c.handlesIn(k)) {
 				continue
 			}
 			r := paneRect(f, k)
 			off := op.Offset(r.Min).Push(&d.ops)
 			inPane := clip.Rect(image.Rectangle{Max: r.Size()}).Push(&d.ops)
 			sc := sceneCtx{c: c, gtx: rec, ratio: f.ratio, pw: float32(r.Dx()), ph: float32(r.Dy()), off: layout.FPt(r.Min), over: over, series: k < 0}
-			for i := range d.shown {
-				if d.panes[i] != k || c.isOver(i) != over {
-					continue
-				}
-				if _, _, ok := drawings.Bounds(&d.scenes[i]); ok {
-					c.drawScene(&sc, &d.scenes[i], d.shown[i].Typing)
-				}
+			for _, i := range in {
+				c.drawScene(&sc, &d.scenes[i], d.shown[i].Typing)
 			}
 			sc.flush()
 			if over { // the handles are the selected drawing's, the hovered one's and the preview's
@@ -352,6 +366,21 @@ func (c *Chart) buildDrawings(gtx layout.Context) {
 		}
 	}
 	c.askText()
+}
+
+// handlesIn is whether a drawing in pane k has handles to draw though its scene is empty: the drawing in
+// progress before its first line, or a selected one whose tool draws nothing in the pane.
+func (c *Chart) handlesIn(k int) bool {
+	d, in := &c.draw, &c.drawIn
+	for i, dr := range d.shown {
+		if d.panes[i] != k || len(d.handles[i]) == 0 {
+			continue
+		}
+		if id := dr.ID(); dr == &d.preview || id != "" && (id == in.selected || id == in.hoverID) {
+			return true
+		}
+	}
+	return false
 }
 
 // drawPaneLines draws the lines of the scenes that go on through the panes (drawings.Line.Panes) once more in
