@@ -75,6 +75,10 @@ type Config struct {
 	// Desktop is what only the desktop app has: the System choice of the Color theme, Launch at login and the proxy
 	// (desktopsettings.go). nil in the page, which shows none of it.
 	Desktop *DesktopHooks
+	// CopyText puts text on the clipboard by the host's own way and says whether it did. A page from a
+	// LAN address has no navigator.clipboard, which Gio writes to, so it copies with a copy command of its
+	// own; nil, or false, leaves it to Gio's clipboard.
+	CopyText func(text string) bool
 
 	quoteTicker newTicker // the watchlist's refresh of its quotes; time.NewTicker's when nil. Tests give a fake
 	noHistory   bool      // nothing is learned of a symbol's history (history.go): tests whose bars say nothing true of it
@@ -137,6 +141,9 @@ type Shell struct {
 
 	pinchMu sync.Mutex
 	pinches []pinchStep
+
+	// touch is whether the last pointer event was a finger's (SetTouch).
+	touch atomic.Bool
 
 	// toasts is what Toast was given since the last frame. loaded is whether a frame has shown a load's
 	// result (Loaded).
@@ -300,6 +307,17 @@ func (s *Shell) Pinch(factor float64, x, y float32) {
 	s.pinches = append(s.pinches, pinchStep{factor, f32.Pt(x, y)})
 	s.pinchMu.Unlock()
 	s.cfg.Wake()
+}
+
+// SetTouch tells the shell whether the last pointer event was a finger's. A page knows by the event's
+// pointerType; a window needs no telling, as the chart sees its own fingers. While it is on, a drawing is
+// taken within a finger's reach (drawings.TouchTolerance and TouchHandle), no drawing shows handles but the
+// selected one, and nothing waits for a hover. A mouse event after a finger's turns it off. It may be called
+// on any goroutine.
+func (s *Shell) SetTouch(on bool) {
+	if s.touch.Swap(on) != on {
+		s.cfg.Wake()
+	}
 }
 
 // applyPinches zooms the chart for the pinches made over it. Those over a popup, and all of them under a

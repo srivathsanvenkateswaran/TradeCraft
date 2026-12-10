@@ -206,3 +206,25 @@ func TestTheChartMenuInAnIndicatorPane(t *testing.T) {
 		t.Errorf("the rows are %q", got)
 	}
 }
+
+// A page with no navigator.clipboard (one from a LAN address) copies by its own hook: Copy price calls it
+// with the price and leaves the window's clipboard alone.
+func TestCopyPriceUsesThePagesOwnCopy(t *testing.T) {
+	var copied []string
+	ts := openTestShellWith(t, drawingsState(), &memPrefs{}, image.Pt(1280, 800), 1, func(_ *fakeData, c *Config) {
+		c.CopyText = func(text string) bool { copied = append(copied, text); return true }
+	})
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	ts.w.Frame()
+	ts.w.WriteClipboard()
+	ts.rightClickChart(0.2, 0.1)
+	price := ts.cmenu.price
+	ts.clickButton(t, menuCopyPrice+price)
+	ts.w.Frame()
+	if len(copied) != 1 || copied[0] != price {
+		t.Errorf("the page's copy got %q, want %q", copied, price)
+	}
+	if _, _, ok := ts.w.WriteClipboard(); ok {
+		t.Error("the window's clipboard was written too")
+	}
+}

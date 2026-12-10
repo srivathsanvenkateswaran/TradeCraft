@@ -371,6 +371,30 @@ func openTestMeasured(t *testing.T, o *options) (*measuredShell, *kittest.Window
 	return m, w
 }
 
+// -drawings N puts N generated drawings, all 17 tools in turn, on the measured shell's chart, for the runs of
+// docs/desktop-perf.md's "Stage 2: drawings".
+func TestShellDrawingsFlag(t *testing.T) {
+	noServer(t)
+	o := mustParse(t, "-shell", "-fixture", fixtureFile, "-drawings", "200")
+	if o.drawings != 200 {
+		t.Fatalf("-drawings is %d", o.drawings)
+	}
+	m, _ := openTestMeasured(t, o)
+	var n int
+	m.state.View(func(st *state.State) {
+		list, _ := st.Drawings.Get(fixture.Symbol)
+		n = len(list)
+	})
+	if n != 200 {
+		t.Errorf("the state has %d drawings", n)
+	}
+	for _, args := range []string{"-fixture x -drawings 5", "-shell -fixture x -drawings -1", "-shell -fixture x -drawings x"} {
+		if _, err := parseFlags(strings.Fields(args), io.Discard); err == nil {
+			t.Errorf("%s was taken", args)
+		}
+	}
+}
+
 // -shell opens the shell instead of 1a's bare window: on the fixture's bars, with no server and no lock,
 // as the chart type, theme, volume and indicators that the flags say. It needs -fixture, and doesn't go
 // with the flags of 1a's window that the shell has no place for, nor with the app's own.

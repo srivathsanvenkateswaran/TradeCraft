@@ -34,6 +34,8 @@ func Forward(k Key) (key string, forward, cancel bool) {
 		return editingKey(k)
 	case k.Key == "Alt": // its release ends a shortcut that is held, whatever else is down by then
 		return k.Key, true, false
+	case k.Composing || k.Key == "Process":
+		return "", false, false // an input method is at work: nothing it takes is a shortcut
 	case k.Alt && !k.Shift && k.Code == "KeyH" && (k.Mac && k.Meta && !k.Ctrl || !k.Mac && k.Ctrl && !k.Meta):
 		// ⌘⌥H on a Mac, Ctrl+Alt+H elsewhere: Hide all drawings (the shell's bindings). The other system's
 		// form isn't the app's and stays the browser's. Whether a Mac's browser gets ⌘⌥H at all, where the
@@ -56,8 +58,8 @@ func Forward(k Key) (key string, forward, cancel bool) {
 		}
 		return "", false, false
 	}
-	if k.Composing || k.Key == "Process" || k.Key == "Dead" {
-		return "", false, false // an input method is at work
+	if k.Key == "Dead" {
+		return "", false, false
 	}
 	switch k.Key {
 	case "Tab", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Backspace", "Delete":
@@ -88,8 +90,9 @@ func Forward(k Key) (key string, forward, cancel bool) {
 }
 
 // undoKey is Forward for ⌘ or Ctrl with a key off the text area: Z and Y are the drawings' undo and redo
-// (the shell's undo.go), which the app gets and the browser's undo of nothing doesn't. Y isn't cancelled:
-// with ⌘ it is Chrome's history, which Task D69 takes. Every other key with ⌘ or Ctrl stays the browser's.
+// (the shell's undo.go), which the app gets, and both are cancelled: with ⌘, Y is Chrome's and Safari's
+// history. That holds only while no text field has the keyboard (editingKey is the other case). Every other
+// key with ⌘ or Ctrl stays the browser's.
 func undoKey(k Key) (key string, forward, cancel bool) {
 	if k.Alt || k.Shift || k.Composing {
 		return "", false, false
@@ -98,7 +101,7 @@ func undoKey(k Key) (key string, forward, cancel bool) {
 	case "z":
 		return "z", true, true
 	case "y":
-		return "y", true, false
+		return "y", true, true
 	}
 	return "", false, false
 }

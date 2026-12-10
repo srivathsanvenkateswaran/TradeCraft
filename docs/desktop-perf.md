@@ -295,10 +295,31 @@ The overview's bounds and what was measured so far, on the reference Mac (M-seri
 | A frame of a pan that builds the layer again (`BenchmarkLayoutPanningWithDrawings`) | frame p99 at most 8 ms | 460 µs/op (rects), 555 µs/op (paths), against 296 and 392 without drawings |
 | Hit testing 1,000 drawings (`BenchmarkHit1000`, PR 1) | 100 µs, no allocation | as PR 1 |
 
-Still to measure, in the window with `perf.sh` on a quiet Mac (D18, step 5): idle frames and CPU over 10 s,
-the footprint at 20 s and 30 s with and without 200 and 1,000 generated Trendlines, panning's build and frame
-p99, and dragging one drawing. `perf.sh` needs a way to give the window generated drawings for that, which it
-doesn't have yet.
+### In the window and the page
+
+Measured on 10 December 2026, 19:15 to 19:45 IST, on the reference Mac with nothing else running but the editor and
+T3 Code, on the generated bars. `perf.sh drawings` gives the window generated drawings (`-shell -drawings N`: all 17
+tools in turn over the last 1,200 bars) and measures idle and panning with 200 and with 1,000. The page was measured
+in Chrome 158 through Playwright at 1280 × 800 and 2×, median of five, with `?bench=pan-drawings`, `idle-drawings`
+(200 drawings) and `memory-drawings` (1,000).
+
+| What | Bound | Window | Page |
+|---|---|---|---|
+| Idle for 10 s, 200 drawings | 0 frames | 0 frames, 0.58 ms of CPU | 0 frames |
+| Idle for 10 s, 1,000 drawings | 0 frames | 0 frames, 0.61 ms of CPU | 0 frames |
+| Footprint at 20 s and 30 s, 200 drawings | 150 MB idle | 88 and 88 MB | - |
+| Footprint at 20 s and 30 s, 1,000 drawings | 150 MB idle | 93 and 93 MB | 64 MB of WebAssembly memory |
+| Panning 1,280 bars, 200 drawings | build p99 3.0 ms, frame p99 8 ms, 59 fps (window); 55 fps (page) | build 1.27 ms, frame 5.54 ms, 60.0 fps, peak 211 MB | 59.6 fps, build p99 4.06 ms, frame p99 9.22 ms |
+| Panning 1,280 bars, 1,000 drawings | as above | build 1.38 ms, frame 5.64 ms, 60.0 fps, peak 217 MB | - |
+| First chart, cached | 1,000 ms | - | 233 ms |
+| The page's program with gzip | 8,000,000 bytes; growth over stage 1c at most 400 KB (P) | - | **5,949,248 bytes, 536,961 over stage 1c** |
+
+Every bound holds but the proposed growth. The page grew 537 KB over stage 1c's 5,412,287 bytes. PR 11 adds about
+7 KB of it; the rest is stage 2's PRs 1 to 10, about 18,800 lines of Go in the shell, the chart, the drawings, the kit
+and the icons that the page carries as the window does. Each page pan had one gap of about 120 ms between frames,
+when the drawings are first laid out.
+
+Not measured, because they take a person: a live symbol with 200 drawings for 60 s, and dragging one drawing.
 
 ## Generated fixture
 

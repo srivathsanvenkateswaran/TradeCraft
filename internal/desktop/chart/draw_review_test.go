@@ -277,7 +277,8 @@ func TestAReloadKeepsTheSelection(t *testing.T) {
 	}
 }
 
-// A second finger during the last tap of a placement makes a pinch, and the line isn't made or left waiting.
+// A second finger during the last tap of a placement makes a pinch: the tap sets nothing, so the line isn't made
+// and goes on waiting for its last point with the first one it has.
 func TestASecondFingerDuringTheLastTap(t *testing.T) {
 	s := newTouchScreen()
 	c := s.c
@@ -293,8 +294,8 @@ func TestASecondFingerDuringTheLastTap(t *testing.T) {
 	if evs := c.DrawingEvents(); len(evs) != 0 {
 		t.Errorf("the events are %+v", evs)
 	}
-	if c.drawIn.finishing || c.drawIn.placing != nil || c.draw.previewOn {
-		t.Errorf("a line waits: finishing %v, placing %v, preview %v", c.drawIn.finishing, c.drawIn.placing != nil, c.draw.previewOn)
+	if c.drawIn.finishing || c.drawIn.placing == nil || c.drawIn.placing.Set() != 1 {
+		t.Errorf("the line isn't waiting for its last point: finishing %v, placing %v", c.drawIn.finishing, c.drawIn.placing != nil)
 	}
 	if c.Tool() != "trend" {
 		t.Errorf("the tool is %q", c.Tool())
