@@ -343,3 +343,36 @@ func TestTheBoxKeepsALongLineOnOneLine(t *testing.T) {
 		t.Errorf("the box is cut at %v, past the plot %v", ts.text.clip, ts.chart.PlotRect())
 	}
 }
+
+// A new drawing left empty with Esc can be dragged: it moves, stays selected and still isn't written.
+func TestAnEmptyTextLeftWithEscCanBeDragged(t *testing.T) {
+	ts, writes := textShell(t, "")
+	ts.armTool("text")
+	ts.w.Click(ts.inChart(0.4, 0.5))
+	ts.w.Frame()
+	id := ts.text.id
+	ts.w.Press(key.NameEscape, 0)
+	ts.w.Frame()
+	r, _ := ts.chart.TextRect(id)
+	x, y := ts.onText(t, id)
+	ts.w.Drag(x, y, x+60, y+40, 6)
+	ts.w.Frame()
+	moved, ok := ts.chart.TextRect(id)
+	if !ok || ts.text.left == nil || moved.Min.X <= r.Min.X || moved.Min.Y <= r.Min.Y {
+		t.Fatalf("after a drag the Text is at %v (%v), was at %v", moved, ok, r)
+	}
+	if sel, _ := ts.chart.Selected(); sel != id || *writes != 0 {
+		t.Errorf("selected %q, %d writes", sel, *writes)
+	}
+	at := ts.text.left.Points[0]
+	// Typed in, it is written where it was dragged to.
+	ts.w.Click(ts.onText(t, id))
+	ts.w.Frame()
+	ts.w.Type("moved")
+	ts.w.Click(ts.inChart(0.1, 0.9))
+	ts.w.Frame()
+	ds := ts.savedDrawings("BINANCE:BTCUSDT")
+	if len(ds) != 3 || *ds[2].Points[0].Time != *at.Time || *ds[2].Points[0].Price != *at.Price {
+		t.Errorf("wrote %v; the dragged Text was at %v, %v", drawingIDs(ds), *at.Time, *at.Price)
+	}
+}

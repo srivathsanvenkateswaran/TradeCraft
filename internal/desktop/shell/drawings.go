@@ -172,6 +172,9 @@ func (s *Shell) drawEvents(gtx layout.Context) {
 				return append(list, e.Drawing)
 			})
 		case chart.DrawChanged:
+			if s.moveLeftText(e) {
+				break
+			}
 			gone := false
 			// The labels of TradingView's stack (measurements 30.6): a body drag is "move drawing(s)", a
 			// handle's drag "change point".

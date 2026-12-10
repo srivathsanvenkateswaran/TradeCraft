@@ -183,6 +183,21 @@ func (s *Shell) dropLeftText() {
 	s.deselect(id)
 }
 
+// moveLeftText is a drag of a new drawing left empty with Esc, which isn't written: it is drawn where it was
+// dragged to, still unwritten. It is false for a drag of any other drawing.
+func (s *Shell) moveLeftText(e chart.DrawingEvent) bool {
+	b := &s.text
+	if b.left == nil || b.left.ID == nil || *b.left.ID != e.ID {
+		return false
+	}
+	raw := e.Drawing
+	b.left = &raw
+	if d, ok := drawings.Decode(raw); ok {
+		s.chart.Override(d)
+	}
+	return true
+}
+
 // textSelected is a change of the chart's selection to id: another drawing, or none, ends the box, and takes
 // a new drawing left empty away.
 func (s *Shell) textSelected(id string) {
