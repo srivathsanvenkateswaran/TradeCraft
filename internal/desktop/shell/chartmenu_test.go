@@ -40,11 +40,31 @@ func TestChartMenuRows(t *testing.T) {
 	ts, _ := rsiShell(t, &memPrefs{})
 	ts.rightClickChart(0.2, 0.1)
 	got := ts.chartMenuLabels()
-	if len(got) != 5 || !strings.HasPrefix(got[0], "Copy price ") || got[1] != "" || got[2] != "Remove 1 indicator" || got[3] != "" || got[4] != "Settings…" {
-		t.Errorf("with RSI the rows are %q", got)
-	}
-	if price := strings.TrimPrefix(got[0], "Copy price "); price != ts.cmenu.price || price == "" {
+	price := strings.TrimPrefix(got[0], "Copy price ")
+	if price != ts.cmenu.price || price == "" {
 		t.Errorf("the price is %q, the menu's %q", price, ts.cmenu.price)
+	}
+	// TradingView's 16 rows (30.12); those of what isn't built are there, disabled (P). Above the last close Sell
+	// is the limit order and Buy the stop; below it the other way round.
+	sym := "BTCUSDT"
+	limit, stop, key := "Sell", "Buy", "S"
+	if ts.cmenu.value < ts.lastClose() {
+		limit, stop, key = "Buy", "Sell", "B"
+	}
+	want := []string{"Copy price " + price, "Paste", "", "Add alert on " + sym + " at " + price + "…", limit + " 1 " + sym + " @ " + price + " limit",
+		stop + " 1 " + sym + " @ " + price + " stop", "Add order on " + sym + " at " + price + "…", "", "Lock vertical cursor line by time", "",
+		"Table view", "Object tree", "", "Remove 1 indicator", "", "Settings…"}
+	if !slices.Equal(got, want) {
+		t.Errorf("with RSI the rows are\n%q\nwant\n%q", got, want)
+	}
+	for i, it := range ts.cmenu.menu.Items {
+		built := i == 0 || it.Label == "Remove 1 indicator" || it.Label == "Settings…" || it.Label == ""
+		if it.Disabled == built {
+			t.Errorf("%q is disabled %v", it.Label, it.Disabled)
+		}
+	}
+	if ts.menuItem(t, "Settings…").Icon == nil || ts.cmenu.menu.Items[1].Keys.Key != "V" || ts.cmenu.menu.Items[4].Keys.Key != key {
+		t.Error("Settings… has no gear, or Paste and Sell no keys")
 	}
 	if !ts.cmenu.menu.Context {
 		t.Error("not a context menu")
@@ -54,8 +74,21 @@ func TestChartMenuRows(t *testing.T) {
 	waitForLoad(t, ts2.Shell, ts2.w, ts2.data)
 	ts2.w.Frame()
 	ts2.rightClickChart(0.2, 0.1)
-	if got := ts2.chartMenuLabels(); len(got) != 3 || got[1] != "" || got[2] != "Settings…" {
+	if got := ts2.chartMenuLabels(); len(got) != 14 || got[12] != "" || got[13] != "Settings…" || slices.Contains(got, "Remove 1 indicator") {
 		t.Errorf("without indicators the rows are %q", got)
+	}
+	// Each side of the last close has its own limit order: Sell above it, Buy below it.
+	for _, y := range []float32{0.25, 0.95} {
+		ts2.cmenu.menu.Close(&ts2.host)
+		ts2.w.Frame()
+		ts2.rightClickChart(0.2, y)
+		want := "Sell 1 "
+		if ts2.cmenu.value < ts2.lastClose() {
+			want = "Buy 1 "
+		}
+		if got := ts2.chartMenuLabels()[4]; !strings.HasPrefix(got, want) || !strings.HasSuffix(got, " limit") {
+			t.Errorf("at %v of the height (%v against %v) the limit row is %q", y, ts2.cmenu.value, ts2.lastClose(), got)
+		}
 	}
 	// The volume counts as an indicator, as Remove counts it.
 	ts3, _ := drawShell(t)
@@ -65,7 +98,7 @@ func TestChartMenuRows(t *testing.T) {
 	}
 }
 
-// The menu is 296 dp wide and opens at the pointer.
+// The menu is 355 dp wide and opens at the pointer (30.12).
 func TestChartMenuWidth(t *testing.T) {
 	for _, sc := range []int{1, 2} {
 		ts := openTestShell(t, drawingsState(), &memPrefs{}, image.Pt(1280, 800).Mul(sc), float32(sc))
@@ -73,7 +106,7 @@ func TestChartMenuWidth(t *testing.T) {
 		ts.w.Frame()
 		at := ts.rightClickChart(0.2, 0.1)
 		r := ts.cmenu.menu.Rect()
-		if r.Dx() != 296*sc {
+		if r.Dx() != 355*sc {
 			t.Errorf("at %d×: the menu is %d px wide", sc, r.Dx())
 		}
 		if d := r.Min.Sub(at); d.X != 0 || d.Y < 0 || d.Y > 4*sc {

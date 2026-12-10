@@ -40,11 +40,21 @@ func (ts *testShell) menuItem(t *testing.T, label string) kit.MenuItem {
 func TestScaleMenuRows(t *testing.T) {
 	ts, _ := drawShell(t)
 	ts.rightClickPriceAxis()
-	want := []string{"Auto (fits data to screen)", "Invert scale", "", "Regular", "Percent", "Indexed to 100", "Logarithmic", "", "Plus button", "", "More settings…"}
+	want := []string{"Auto (fits data to screen)", "Lock price to bar ratio", "Scale price chart only", "Invert scale", "",
+		"Regular", "Percent", "Indexed to 100", "Logarithmic", "", "Move scale to left", "", "Labels", "Lines", "Plus button", "",
+		"More settings…"}
 	if got := ts.chartMenuLabels(); !slices.Equal(got, want) {
 		t.Fatalf("the rows are %q", got)
 	}
-	if w := ts.cmenu.menu.Rect().Dx(); w != 255 {
+	for _, label := range []string{"Lock price to bar ratio", "Scale price chart only", "Move scale to left", "Labels", "Lines"} {
+		if !ts.menuItem(t, label).Disabled {
+			t.Errorf("%s isn't disabled", label)
+		}
+	}
+	if len(ts.menuItem(t, "Labels").Sub) == 0 {
+		t.Error("Labels has no chevron")
+	}
+	if w := ts.cmenu.menu.Rect().Dx(); w != 278 {
 		t.Errorf("the menu is %d px wide", w)
 	}
 	for label, k := range map[string]string{"Invert scale": "I", "Percent": "P", "Logarithmic": "L"} {

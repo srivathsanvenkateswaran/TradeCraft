@@ -12,19 +12,16 @@ import (
 	"tradecraft/internal/desktop/kit"
 )
 
-// The price scale's right-click menu (measurements 10 and 30.9): the rows that are built, a line between their
+// The price scale's right-click menu (measurements 10, 30.9 and 30.12): TradingView's rows, a line between their
 // groups. "Lock price to bar ratio", "Scale price chart only", "Move scale to left" and the Labels and Lines
-// submenus aren't built and aren't shown. Auto and Invert are ticks that follow the chart; the four modes are a
+// submenus aren't built and are disabled (P). Auto and Invert are ticks that follow the chart; the four modes are a
 // pick-one group with the same check mark; "Plus button" is a tick kept in the window's preferences (Task D63
 // reads it); "More settings…" opens the chart's Settings dialog. Each change is saved as stage 1b's toggles save
 // it (saveScale).
-//
-// Measurements 10 has a line between "Plus button" and "More settings…"; the plan's brief counted two lines,
-// which leaves that one out. The measurement wins.
 
-// scaleMenuWidth is the menu's width without "Lock price to bar ratio"'s value (measurements 10). Section 30.9
-// read 270 with the ratio's value at the right of its row.
-const scaleMenuWidth unit.Dp = 255
+// scaleMenuWidth is the menu's width (30.12: 278 opened with room to its right; 10's 255 and 30.9's 270 were
+// out of date).
+const scaleMenuWidth unit.Dp = 278
 
 // The menu's rows.
 const (
@@ -48,8 +45,13 @@ func (s *Shell) openScaleMenu(at image.Point, pane int) {
 	c := s.chart
 	mode := c.Mode()
 	alt := func(k string) kit.Shortcut { return kit.Shortcut{Mods: key.ModAlt, Key: k} }
+	// TradingView's rows (10, 30.9, 30.12); those of what isn't built are there, disabled (P), the two submenus
+	// with their chevrons and nothing to open.
+	unbuilt := []kit.MenuItem{{Label: "—", Disabled: true}}
 	items := []kit.MenuItem{
 		{Label: menuAuto, Checked: c.AutoScale()},
+		{Label: "Lock price to bar ratio", Disabled: true},
+		{Label: "Scale price chart only", Disabled: true},
 		{Label: menuInvert, Keys: alt("I"), Checked: c.Inverted()},
 		{},
 		{Label: menuRegular, Radio: true, Checked: mode == scale.Normal},
@@ -57,18 +59,28 @@ func (s *Shell) openScaleMenu(at image.Point, pane int) {
 		{Label: menuIndexed, Radio: true, Checked: mode == scale.Indexed},
 		{Label: menuLog, Keys: alt("L"), Radio: true, Checked: mode == scale.Log},
 		{},
+		{Label: "Move scale to left", Disabled: true},
+		{},
+		{Label: "Labels", Sub: unbuilt, Disabled: true},
+		{Label: "Lines", Sub: unbuilt, Disabled: true},
 		{Label: menuPlus, Checked: s.plusButtonOn()},
 		{},
 		{Label: menuMoreSets, Icon: icons.Settings},
 	}
 	acts := []func(){
 		s.toggleAutoScale,
+		nil,
+		nil,
 		func() { s.run(cmdInvert) },
 		nil,
 		func() { s.setScaleMode(scale.Normal) },
 		func() { s.setScaleMode(scale.Percent) },
 		func() { s.setScaleMode(scale.Indexed) },
 		func() { s.setScaleMode(scale.Log) },
+		nil,
+		nil,
+		nil,
+		nil,
 		nil,
 		s.togglePlusButton,
 		nil,

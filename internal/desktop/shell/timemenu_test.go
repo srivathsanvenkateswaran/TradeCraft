@@ -31,10 +31,13 @@ func zoneShell(t *testing.T) *testShell {
 func TestTimeMenuRows(t *testing.T) {
 	ts := zoneShell(t)
 	ts.rightClickTimeAxis()
-	if got := ts.chartMenuLabels(); !slices.Equal(got, []string{"Time zone", "", "More settings…"}) {
+	if got := ts.chartMenuLabels(); !slices.Equal(got, []string{"Time zone", "Session breaks", "", "More settings…"}) {
 		t.Fatalf("the rows are %q", got)
 	}
-	if w := ts.cmenu.menu.Rect().Dx(); w != 162 {
+	if !ts.menuItem(t, "Session breaks").Disabled {
+		t.Error("Session breaks isn't disabled")
+	}
+	if w := ts.cmenu.menu.Rect().Dx(); w != 161 {
 		t.Errorf("the menu is %d px wide", w)
 	}
 	if len(ts.menuItem(t, "Time zone").Sub) == 0 || ts.menuItem(t, "More settings…").Icon == nil {
@@ -51,7 +54,7 @@ func TestTimeMenuRows(t *testing.T) {
 	}
 }
 
-// The submenu lists the zones of the clock's menu in its order, the current one ticked, 264 dp wide.
+// The submenu lists the zones of the clock's menu in its order, the current one ticked, 258 dp wide (30.12).
 func TestTheZoneSubmenuIsTheClocks(t *testing.T) {
 	ts := zoneShell(t)
 	ts.rightClickTimeAxis()
@@ -72,7 +75,7 @@ func TestTheZoneSubmenuIsTheClocks(t *testing.T) {
 	}
 	if r, ok := ts.w.FindButton("UTC"); !ok || r.Min.X != ts.cmenu.menu.Rect().Max.X {
 		t.Errorf("the submenu's UTC row is at %v, the menu at %v", r, ts.cmenu.menu.Rect())
-	} else if ts.cmenu.menu.Items[0].SubWidth != 264 {
+	} else if ts.cmenu.menu.Items[0].SubWidth != 258 {
 		t.Errorf("the submenu is %v wide", ts.cmenu.menu.Items[0].SubWidth)
 	}
 }
