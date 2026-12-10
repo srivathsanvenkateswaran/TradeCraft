@@ -55,12 +55,26 @@ func fallback() Style {
 
 // Drawing is a saved drawing the app can draw.
 type Drawing struct {
-	Raw    state.Drawing // as saved; an edit changes this and nothing else is written
-	Info   *Info
-	Points []Point
-	style  *Style    // Style's result, worked out on its first call; Edit clears it
-	fib    *fibTexts // a Fib retracement's labels' lines as last built (tool_levels.go)
-	sums   *sumsMemo // a position's sums as last worked out (tool_positions.go)
+	Raw     state.Drawing // as saved; an edit changes this and nothing else is written
+	Info    *Info
+	Points  []Point
+	style   *Style    // Style's result, worked out on its first call; Edit clears it
+	fib     *fibTexts // a Fib retracement's labels' lines as last built (tool_levels.go)
+	sums    *sumsMemo // a position's sums as last worked out (tool_positions.go)
+	lines   []string  // its text's lines as last split (textLines), shared by its copies and only read
+	linesOf string    // the text they are of
+	// Typing is whether its text is being typed in the box on the chart (Task D54): its Editable label is
+	// placed as for its text, and the chart leaves the text out, which the box shows. Decode and Edit leave it
+	// false.
+	Typing bool
+}
+
+// Text is the drawing's saved text, "" without one.
+func (d *Drawing) Text() string {
+	if d.Raw.Text == nil {
+		return ""
+	}
+	return *d.Raw.Text
 }
 
 // Decode reads a saved drawing. It is false for one the app can't draw, which is neither drawn nor hit and

@@ -2,6 +2,7 @@ package drawings
 
 import (
 	"image/color"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -75,7 +76,7 @@ var channelBehaviour = Behaviour{
 	Drag:     channelDrag,
 	// The third click sets the second line through the pointer's price at the second point's bar, whichever
 	// bar the pointer is on (25.4), and saves it as TradingView does, on the first point's bar (30.4).
-	Finish: func(d *Drawing, sp Space) {
+	Finish: func(d *Drawing, sp Space, _ bool) {
 		ch := channelOn(d, sp)
 		setChannel(d, sp, d.Points[0], d.Points[1], sp.Y(d.Points[2].Price)-ch.B.Y)
 	},
@@ -103,7 +104,7 @@ var channelBehaviour = Behaviour{
 // buildChannel adds the two lines, the middle line half way between them, the fill between them, and the
 // marks: the first two points' prices and bars, and the second line's price at the second point's bar. Before
 // the third click it is the first line and its marks.
-func buildChannel(d *Drawing, sp Space, _ Look, out *Scene) {
+func buildChannel(d *Drawing, sp Space, lk Look, out *Scene) {
 	st := d.Style()
 	ch := channelOn(d, sp)
 	line := Line{Color: st.Line, Width: st.Width, Dash: st.Dash, Body: true}
@@ -120,8 +121,27 @@ func buildChannel(d *Drawing, sp Space, _ Look, out *Scene) {
 		out.Lines = append(out.Lines, mid)
 		out.Fills = append(out.Fills, Fill{P: []Pt{ch.A, ch.B, b2, a2}, Color: st.Fill, Body: true})
 		out.Marks = append(out.Marks, Mark{Price: sp.Price(b2.Y), Color: st.Line})
+		channelText(d, ch, st, lk, out)
 	}
 	out.Marks = append(out.Marks, Mark{Time: a.Time, OnTime: true, Color: st.Line}, Mark{Time: b.Time, OnTime: true, Color: st.Line})
+}
+
+// channelTextAbove is how far above the upper line's left end a channel's text is, in dp (30.5).
+const channelTextAbove = 11
+
+// channelText adds a channel's text, or its hint: along the upper of its two lines, whichever point made it,
+// left-aligned from that line's left end, the middle of its line 11 dp above it (30.5: alignment "Top" and
+// "Left").
+func channelText(d *Drawing, ch channelLines, st Style, lk Look, out *Scene) {
+	left, right := ch.A, ch.B
+	if right.X < left.X {
+		left, right = right, left
+	}
+	if ch.Off < 0 { // the second line is above the first
+		left.Y, right.Y = left.Y+ch.Off, right.Y+ch.Off
+	}
+	lift := max(0, channelTextAbove-st.FontSize/2)
+	placedText(d, left, upright(math.Atan2(right.Y-left.Y, right.X-left.X)), AlignStart, AlignEnd, lift, st, lk, true, out)
 }
 
 // channelHandles is the channel's six handles, in the order channelDrag numbers them: round ones on the
@@ -290,6 +310,19 @@ func SetKey(raw *state.Drawing, key string, v any) bool {
 		tool = *raw.Type
 	}
 	switch {
+	case tool == "text" && key == "style.textColor":
+		// A Text's colour is its text's and the browser's box behind it (overview, decision 19).
+		c, ok := v.(color.NRGBA)
+		if !ok {
+			return false
+		}
+		st := state.Style{}
+		if raw.Style != nil {
+			st = *raw.Style
+		}
+		st.TextColor, raw.Color = new(FormatColor(c)), new(FormatColor(c))
+		raw.Style = &st
+		return true
 	case tool == "channel" && key == "offset":
 		f, ok := v.(float64)
 		if !ok || !finite(f) || len(raw.Points) < 3 {

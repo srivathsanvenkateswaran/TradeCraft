@@ -9,6 +9,7 @@ import (
 // Look is how a drawing is shown in a frame.
 type Look struct {
 	Selected, Hover, Preview bool
+	Locked                   bool    // it can't be changed: its own lock or Lock all; it shows no "Add text"
 	Dark                     bool    // the theme, for the few colours TradingView gives per theme (a range's label, a Note)
 	LastClose                float64 // the last bar's close, for positions; NaN without one
 	LastIndex                int
@@ -101,7 +102,14 @@ type Label struct {
 	MinWidth                    float64
 	Angle                       float64 // radians; the text is turned about At
 	Body                        bool
-	Rect                        [4]Pt // where the chart drew it, corners in order; the chart fills this in, Hit reads it
+	// Editable is the drawing's text, or what stands in its place while it has none ("Add text"): the text
+	// box on the chart opens over it, and while the drawing is Typing the chart draws its box but not its
+	// lines, which the box shows.
+	Editable bool
+	// Hint is the "Add text" of a selected line under the pointer (measurements 25.1): a press on it asks for
+	// the text box, and the pointer over it is a text cursor.
+	Hint bool
+	Rect [4]Pt // where the chart drew it, corners in order; the chart fills this in, Hit reads it
 }
 
 // Mark is something a drawing shows on an axis: a price on the price axis or a time on the time axis.

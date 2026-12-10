@@ -46,6 +46,8 @@ type goldenCase struct {
 	Levels string
 	// Positions is for Long and Short position: positionsGolden's scene of that name.
 	Positions string
+	// Texts is for Text, Note and the text on lines: textsGolden's scene of that name.
+	Texts string
 }
 
 // committedCases is the golden images in testdata/golden: every chart type in both themes at 1× and

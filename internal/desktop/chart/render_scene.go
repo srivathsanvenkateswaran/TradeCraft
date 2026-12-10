@@ -144,8 +144,9 @@ type sceneCtx struct {
 	over  bool      // drawing the layer's part over the series (drawLayer.over)
 }
 
-// drawScene draws s: its fills, then its lines, dots and labels. It fills in each label's Rect.
-func (c *Chart) drawScene(sc *sceneCtx, s *drawings.Scene) {
+// drawScene draws s: its fills, then its lines, dots and labels. It fills in each label's Rect. With typing,
+// the lines of its Editable label aren't drawn: the text box shows them (Task D54).
+func (c *Chart) drawScene(sc *sceneCtx, s *drawings.Scene, typing bool) {
 	for i := range s.Fills {
 		sc.fill(&s.Fills[i])
 	}
@@ -156,7 +157,7 @@ func (c *Chart) drawScene(sc *sceneCtx, s *drawings.Scene) {
 		sc.dot(&s.Dots[i])
 	}
 	for i := range s.Labels {
-		sc.label(&s.Labels[i])
+		sc.label(&s.Labels[i], typing && s.Labels[i].Editable)
 	}
 }
 
@@ -576,8 +577,8 @@ func (sc *sceneCtx) dot(dt *drawings.Dot) {
 }
 
 // label draws l: its box, then its lines of text, turned by Angle about At, and puts the box's corners in
-// l.Rect.
-func (sc *sceneCtx) label(l *drawings.Label) {
+// l.Rect. Without lines, it draws the box alone.
+func (sc *sceneCtx) label(l *drawings.Label, noLines bool) {
 	sc.flush()
 	c, gtx, d := sc.c, sc.gtx, &sc.c.draw.sd
 	size := unit.Sp(l.Size)
@@ -635,6 +636,9 @@ func (sc *sceneCtx) label(l *drawings.Label) {
 			d.poly = roundRect(d.poly[:0], left, top, w, h, r, turn)
 		}
 		sc.paintPolygon(shapeBox, sc.cutToPlot(d.poly), l.BoxFill)
+	}
+	if noLines {
+		return
 	}
 	ops := gtx.Ops
 	t := op.Affine(f32.AffineId().Rotate(f32.Pt(float32(ax), float32(ay)), float32(l.Angle))).Push(ops)

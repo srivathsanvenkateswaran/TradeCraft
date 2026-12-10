@@ -36,7 +36,7 @@ func positionBehaviour(dir float64) Behaviour {
 		Handles:  positionHandles,
 		Drag:     dragPosition,
 		Move:     movePosition,
-		Finish: func(d *Drawing, sp Space) {
+		Finish: func(d *Drawing, sp Space, _ bool) {
 			writeLevels(d, DefaultPosition(sp, d.Points[0], dir))
 		},
 		Toolbar:  positionToolbar,
