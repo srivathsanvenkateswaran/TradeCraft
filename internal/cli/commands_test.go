@@ -18,7 +18,7 @@ const emaCross = `{
 
 func TestCandlesCommand(t *testing.T) {
 	out, _, code := run(t, "", "candles", "btc", "--limit", "3")
-	if code != 0 || !strings.Contains(out, "BINANCE:BTCUSDT 1D from fixture") || !strings.Contains(out, "2026-10-12") {
+	if code != 0 || !strings.Contains(out, "BINANCE:BTCUSDT 1D from fixture") || !strings.Contains(out, "2022-09-26") {
 		t.Fatalf("table: %d %s", code, out)
 	}
 	if n := strings.Count(strings.TrimSpace(out), "\n"); n != 4 { // title, header, 3 bars
