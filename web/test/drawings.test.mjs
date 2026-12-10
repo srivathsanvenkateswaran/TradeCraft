@@ -163,6 +163,21 @@ test("a position is drawn to its target with the R:R of it", () => {
   assert.ok(texts.includes("Entry 100  R:R 3.0"), texts.join(" | "));
 });
 
+test("the fixture's positions are drawn to their saved target", () => {
+  const ds = fixture();
+  for (const [id, target, rr] of [
+    ["v2lng0000", "Target 65000 (1.56%)", "Entry 64000  R:R 1.0"],
+    ["v2lng0001", "Target 68500 (7.03%)", "Entry 64000  R:R 3.0"],
+    ["v2sht0001", "Target 69000 (1.43%)", "Entry 70000  R:R 1.0"],
+  ]) {
+    const d = ds.find((x) => x.id === id);
+    const { ctx, texts } = context();
+    layer([d]).drawOne(ctx, size, d, false);
+    assert.ok(texts.includes(target), `${id}: ${texts.join(" | ")}`);
+    assert.ok(texts.includes(rr), `${id}: ${texts.join(" | ")}`);
+  }
+});
+
 test("hitTest skips a drawing with too few points", () => {
   const one = [{ time: 100, price: 100 }];
   for (const type of ["long", "short", "rect", "fib", "measure"]) {
@@ -347,4 +362,33 @@ test("a drawing with pane is kept and not drawn", async () => {
   assert.equal(isShown(fromFile), false);
   assert.equal(isShown(trend({ pane: "" })), true);
   assert.equal(isShown(trend({ pane: 3 })), true);
+});
+
+test("a Fib whose trend line the app hid still draws its levels in its colour", () => {
+  const d = {
+    id: "f", type: "fib", color: "rgba(255, 0, 0, 0.5)",
+    points: [{ time: 100, price: 200 }, { time: 300, price: 100 }],
+    style: { trendLine: false, levels: [{ value: 0.5, color: "#4caf50", visible: true }] },
+  };
+  const { ctx, calls, texts } = context();
+  layer([d]).drawOne(ctx, size, d, false);
+  assert.equal(texts.filter((t) => / \(/.test(t)).length, 8, texts.join(" | "));
+  assert.ok(calls.stroke >= 9, `${calls.stroke} strokes`);
+  assert.equal(ctx.strokeStyle, "rgba(255, 0, 0, 0.5)");
+});
+
+// A Text the Go app wrote that nobody could have typed with prompt(): 5,000 characters, forty lines, a tab,
+// an emoji, letters written right to left. The browser draws it with its one fillText, unchanged, and keeps it.
+test("a long text of several lines is drawn with one fillText", () => {
+  let text = "";
+  for (let i = 0; text.length < 5000; i++) {
+    text += "line\t😀 שלום مرحبا ";
+    if (i % 3 === 2 && text.split("\n").length < 40) text += "\n";
+  }
+  const d = { id: "x", type: "text", points: [{ time: 100, price: 100 }], text, color: "#2962ff", style: { textColor: "#2962ff" } };
+  const { ctx, calls, texts } = context();
+  layer([d]).drawOne(ctx, size, d, false);
+  assert.equal(calls.fillText, 1);
+  assert.equal(texts[0], text);
+  assert.equal(d.text, text);
 });

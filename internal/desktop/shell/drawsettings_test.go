@@ -88,10 +88,16 @@ func (ts *testShell) typeInRow(t *testing.T, i, part int, s string) {
 	ts.w.Frame()
 }
 
-// pickTab shows tab i.
+// pickTab shows the dialog's tab name. The button is looked for in the dialog: the drawing column has a button
+// Text too, the Text tool's.
 func (ts *testShell) pickTab(t *testing.T, name string) {
 	t.Helper()
-	ts.clickButton(t, name)
+	r, ok := ts.w.FindButtonIn(name, ts.dset.dialog.Rect())
+	if !ok {
+		t.Fatalf("the dialog has no tab %q", name)
+	}
+	ts.w.Click(float32(r.Min.X+r.Dx()/2), float32(r.Min.Y+r.Dy()/2))
+	ts.w.Frame()
 }
 
 // The Settings button opens the dialog: the tool's name, its tabs, 380 dp wide.

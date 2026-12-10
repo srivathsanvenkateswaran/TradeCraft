@@ -170,8 +170,13 @@ func (s *Shell) pickTf(tf string) {
 	}
 }
 
-// viewChange is a change of the view that can be undone (Tasks D43 and D67).
-type viewChange struct{}
+// viewChange is a change of the view that can be undone (Tasks D43 and D67): the views before and after it,
+// and what it did to the list of zooms to step back from (zoom.go): 1 for a zoom, which added a view, −1 for
+// Zoom out, which took one, 0 for another change.
+type viewChange struct {
+	Before, After chart.ViewState
+	Zooms         int
+}
 
 // scaleChange is how the scales were set before a change and after it, on the bars of an interval.
 type scaleChange struct {
@@ -238,6 +243,17 @@ func (s *Shell) undo() bool { return s.step(true) }
 func (s *Shell) redo() bool { return s.step(false) }
 
 func (s *Shell) step(back bool) bool {
+	// What the text box on the chart has is written first, and so is the first thing undo takes back. A new
+	// drawing whose box is empty, open or left with Esc, is the top of TradingView's stack ("create text"):
+	// undo takes it away and nothing else.
+	b := &s.text
+	if back && (b.left != nil || b.open && b.pending && b.field.Text() == "") {
+		s.closeTextBox(true)
+		s.dropLeftText()
+		return true
+	}
+	s.closeTextBox(true)
+	s.dropLeftText()
 	for {
 		var e undoEntry
 		var ok bool
@@ -248,6 +264,10 @@ func (s *Shell) step(back bool) bool {
 		}
 		if !ok {
 			return false
+		}
+		if e.View != nil { // the window's view: nothing is written
+			s.applyView(e.View, back)
+			return true
 		}
 		if e.Interval != nil { // the window's: no symbol, no toast
 			tf := e.Interval.After

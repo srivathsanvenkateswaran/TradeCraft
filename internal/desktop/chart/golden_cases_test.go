@@ -43,6 +43,14 @@ type goldenCase struct {
 	// Controls is for the chart's own controls (PR 10): "plus-button", "nav-buttons", "hold-tip" or
 	// "panes-resized", posed as golden_controls_test.go says.
 	Controls string
+	// Boxes is for Rectangle, the ranges, Measure and Zoom in: boxesGolden's scene of that name.
+	Boxes string
+	// Levels is for the Parallel channel and the Fib retracement: levelsGolden's scene of that name.
+	Levels string
+	// Positions is for Long and Short position: positionsGolden's scene of that name.
+	Positions string
+	// Texts is for Text, Note and the text on lines: textsGolden's scene of that name.
+	Texts string
 }
 
 // committedCases is the golden images in testdata/golden: every chart type in both themes at 1× and

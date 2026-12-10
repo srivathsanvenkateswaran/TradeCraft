@@ -113,6 +113,7 @@ type Style struct {
 	FontSize               *float64   // "fontSize"
 	TextAlign              *string    // "textAlign": kept, not read in stage 2
 	Levels                 []FibLevel // "levels"
+	TrendLine              *bool      // "trendLine": a Fib retracement's diagonal is drawn; absent is true
 	StopColor, TargetColor *string    // "stopColor", "targetColor"
 	Extra                  map[string]json.RawMessage
 }
@@ -231,6 +232,7 @@ func (s *Style) fields() ([]field, *map[string]json.RawMessage) {
 		optional("fontSize", &s.FontSize, floatCodec),
 		optional("textAlign", &s.TextAlign, stringCodec),
 		array("levels", &s.Levels, recordCodec[FibLevel]()),
+		optional("trendLine", &s.TrendLine, boolCodec),
 		optional("stopColor", &s.StopColor, stringCodec),
 		optional("targetColor", &s.TargetColor, stringCodec),
 	}, &s.Extra
@@ -475,7 +477,7 @@ func (s *Style) clone() *Style {
 	}
 	return &Style{Width: clonePtr(s.Width), Dash: clonePtr(s.Dash), Fill: clonePtr(s.Fill),
 		TextColor: clonePtr(s.TextColor), FontSize: clonePtr(s.FontSize), TextAlign: clonePtr(s.TextAlign),
-		Levels: cloneSlice(s.Levels, FibLevel.clone), StopColor: clonePtr(s.StopColor),
+		Levels: cloneSlice(s.Levels, FibLevel.clone), TrendLine: clonePtr(s.TrendLine), StopColor: clonePtr(s.StopColor),
 		TargetColor: clonePtr(s.TargetColor), Extra: cloneExtra(s.Extra)}
 }
 

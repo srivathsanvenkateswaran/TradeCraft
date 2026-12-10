@@ -2620,6 +2620,7 @@ Left as found: both origins' `localStorage` was compared on disk after the brows
 | Stop dragged above the entry | stops 1 tick (0.01) below it: `stopLevel` 1. The labels then read "Stop: 0.01 (0.000%) 1, Amount: 998.39", "Qty: 161.183" |
 | Target dragged below the entry | stops 1 tick above it: `profitLevel` 1, "Risk/reward ratio: 0" |
 | Stop and target handles | CSS cursor `ns-resize` |
+| Qty and the amounts (derived, not measured) | TradingView's post "Leverage in Long and Short Position tools" (tradingview.com/blog/en/leverage-in-long-and-short-position-tools-54658) gives `Qty = min(QtyRisk, QtyLvg)`, `QtyRisk = RiskSize / (|Entry − Stop| · PointValue) / LotSize`, `QtyLvg = AccountSize · Leverage / Entry · PointValue / LotSize`. With a point value of 1 it is the only formula found that gives the row above: 161.183 is 1000 · 10,000 / 62,041.16 (the entry of "Right edge before the last bar", assumed the same here), and 998.39 is 1000 − 161.183 · 0.01, so the amount at the stop is `Size − Qty · Lot · StopDistance`, not `Size − Risk`. 25.6's "Qty: 0.027" at an entry of 65,260 (250 / 9,312.56) needs a leverage above 1.75; a default leverage of 10,000 fits both and is what the app uses (P) until the Leverage field's default is read. 10,000 is also the square of a 0.01-tick symbol's price scale, so the factor may not be the leverage at all: still to measure is the field's default and 30.4's one-tick stop repeated on a symbol with another tick size (FX at 0.00001). The "782.48" of the row "Right edge before the last bar" is the label as read; its close "62,824" is 62,823.64 rounded |
 
 ### 30.5 Text (canvas, beh, widget)
 
@@ -2698,6 +2699,19 @@ From the side-by-side comparison of stage 2's PRs 2 and 4 with the chart widget 
 | Beside it | a second piece 3 × 17 at x 75 to 78, fully rounded (radius 1.5), in the label's colour |
 | Which labels | every price mark of a selected drawing and of one being placed: Trendline, Ray, Extended line, Horizontal line, Horizontal ray, Crossline, and the preview |
 | A label that stays on a drawing that isn't selected | no second piece |
+
+### 30.11 Drawings against the series (canvas, model, widget, 2026-12-09, 13:13–13:16 UTC)
+
+The chart widget of sections 25 and 30 (BINANCE:BTCUSDT, 1D, dark, 1280 × 800), read through the page's own canvas calls (a hook on `CanvasRenderingContext2D` installed before the page's scripts) and the chart model's z-orders. A Rectangle (⌥⇧R) and a Trendline (⌥T) were drawn over candles, and one redraw of the pane's canvas (2288 × 1378 at ratio 2, after a press of ←) was read in each state. `localStorage` of `s.tradingview.com` was saved before and put back after (7 of 7 keys equal, nothing extra).
+
+| What | Seen |
+|---|---|
+| Z-orders in the model | series 0, volume −10000, Rectangle −15000, Trendline −12500: each new drawing half way from the last to the volume (the comparison of PR 6 saw −15000, −12500, −11250, −10625, −10313) |
+| Nothing selected, the pointer off the drawings | call 0 the background, 1–29 the grid, 30 the Rectangle's fill and 31 its `strokeRect`, 32 the Trendline, 33–218 the volume, 219–1414 the candles: every drawing **under** the volume and the candles, over the grid |
+| The Rectangle selected | the Trendline (30) and the volume (31–216) and the candles (217–1412) first, then the Rectangle (1416–1417) and its handles (1420 on): the selected drawing is drawn **over** the candles |
+| The Trendline selected | the Rectangle (30–31), the volume (32–218), the candles (219–1421), then the Trendline (1425) and its handles: the same |
+| The pointer on the Trendline, nothing selected | the Trendline (1445) and its four handles after the candles (32–1234): the drawing under the pointer is drawn over them too; CSS cursor `pointer` |
+| Measure | on the chart page it is drawn over everything (the comparison of PR 6) |
 
 ---
 

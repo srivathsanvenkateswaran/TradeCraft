@@ -18,6 +18,7 @@ import (
 
 	"gioui.org/f32"
 	"gioui.org/font"
+	"gioui.org/io/input"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -78,6 +79,30 @@ func goldenChart(gc goldenCase) *Chart {
 	}
 	if gc.Lines != "" {
 		ds, sel := linesGolden(gc.Lines, bars)
+		c.SetDrawings(ds, 1)
+		c.Select(sel)
+	}
+	if gc.Boxes != "" {
+		ds, sel, tr := boxesGolden(gc.Boxes, bars)
+		c.SetDrawings(ds, 1)
+		c.Select(sel)
+		if tr.set > 0 {
+			c.drawIn.trans = tr
+			c.showTransient()
+		}
+	}
+	if gc.Levels != "" {
+		ds, sel := levelsGolden(gc.Levels, bars)
+		c.SetDrawings(ds, 1)
+		c.Select(sel)
+	}
+	if gc.Positions != "" {
+		ds, sel := positionsGolden(gc.Positions, bars)
+		c.SetDrawings(ds, 1)
+		c.Select(sel)
+	}
+	if gc.Texts != "" {
+		ds, sel := textsGolden(gc.Texts, bars, gc.Theme.Tokens.Name == theme.Dark.Name)
 		c.SetDrawings(ds, 1)
 		c.Select(sel)
 	}
@@ -285,6 +310,38 @@ func renderOnHandle(t *testing.T, c *Chart, size image.Point, scale float32) *im
 	return goldentest.Render(t, &ops, px)
 }
 
+// renderOnHint draws c as renderChart does, with the pointer on the middle of the selected Trendline "a"
+// instead, which shows its "Add text" there.
+func renderOnHint(t *testing.T, c *Chart, size image.Point, scale float32) *image.RGBA {
+	t.Helper()
+	var ops op.Ops
+	px := layoutChart(t, c, &ops, size, scale)
+	i := c.shownIndex("a")
+	if i < 0 || len(c.draw.scenes[i].Lines) == 0 {
+		t.Fatal("there is no line a")
+	}
+	l := c.draw.scenes[i].Lines[0]
+	at := f32.Pt(float32((l.A.X+l.B.X)/2*c.last.ratio), float32((l.A.Y+l.B.Y)/2*c.last.ratio))
+	// With input, which the chart keeps the drawing under the pointer with: a layout without it is one under a
+	// modal dialog, where nothing is under the pointer. A new router's first frame cancels the pointer, so the
+	// second is drawn.
+	var r input.Router
+	for range 2 {
+		c.SetHover(at)
+		c.setDrawHover("a", -1) // what a move of the pointer there does
+		ops.Reset()
+		c.Layout(layout.Context{
+			Ops:         &ops,
+			Constraints: layout.Exact(px),
+			Metric:      unit.Metric{PxPerDp: scale, PxPerSp: scale},
+			Now:         time.Unix(0, 0),
+			Source:      r.Source(),
+		})
+		r.Frame(&ops)
+	}
+	return goldentest.Render(t, &ops, px)
+}
+
 // renderInPane draws c as renderChart does, with the crosshair in its first indicator pane instead, 60%
 // across it and 40% down.
 func renderInPane(t *testing.T, c *Chart, size image.Point, scale float32) *image.RGBA {
@@ -365,6 +422,8 @@ func TestGolden(t *testing.T) {
 					img = renderLegend
 				case gc.Engine != "":
 					img = renderInPane
+				case gc.Texts == "line-hint":
+					img = renderOnHint
 				}
 				goldentest.CheckDrawn(t, goldenDir, gc.Name, way.name, img(t, c, goldenSize, gc.Scale))
 			})

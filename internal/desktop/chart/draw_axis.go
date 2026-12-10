@@ -121,12 +121,12 @@ func (c *Chart) recordLabels(onTime bool) {
 	}
 }
 
-// markAll is whether every mark of drawing i in the layer's list shows: the selected drawing's and the one
-// in progress's. Of the others only those that stay show.
+// markAll is whether every mark of drawing i in the layer's list shows: the selected drawing's, the one
+// in progress's and Measure's (24.6). Of the others only those that stay show.
 func (c *Chart) markAll(i int) bool {
 	d := &c.draw
 	dr := d.shown[i]
-	return dr == &d.preview || dr.ID() != "" && dr.ID() == c.drawIn.selected
+	return dr == &d.preview || dr == &d.trans || dr.ID() != "" && dr.ID() == c.drawIn.selected
 }
 
 // hasMarks is whether the last build left a mark to draw.

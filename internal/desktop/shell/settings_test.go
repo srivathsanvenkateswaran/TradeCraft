@@ -1053,7 +1053,7 @@ func TestSettingsAtRest(t *testing.T) {
 			t.Fatalf("no section %s", name)
 		}
 		ts.w.Click(centre(tab))
-		ts.w.Move(5, 300) // off the dialog
+		ts.w.Move(5, 700) // off the dialog, on the drawing column under its last button, where nothing has a tooltip
 		for range 3 {
 			ts.w.Frame()
 		}
