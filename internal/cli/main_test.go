@@ -9,6 +9,7 @@ import (
 
 	"tradecraft/internal/httpx"
 	"tradecraft/internal/store"
+	"tradecraft/internal/version"
 )
 
 // Tests run offline on the bundled fixtures (QT_OFFLINE=1): BTC daily bars for every symbol,
@@ -47,7 +48,7 @@ func TestMain(m *testing.M) {
 
 func testPaths() Paths { return Paths{Root: repoRoot, DataDir: testData} }
 
-func testLocal() *Local { return NewLocal(testPaths(), Version) }
+func testLocal() *Local { return NewLocal(testPaths(), version.Short()) }
 
 // run calls Main headless on the repo's checkout and returns stdout, stderr and the exit code.
 func run(t *testing.T, stdin string, argv ...string) (string, string, int) {

@@ -16,6 +16,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"tradecraft/internal/jsonx"
+	"tradecraft/internal/version"
 )
 
 // The MCP server: the CLI's operations as tools for AI agents, over stdio. Every tool reads,
@@ -327,7 +328,7 @@ type alertRemoveIn struct {
 // NewMCPServer builds the MCP server over a backend. customDir is the custom indicator folder
 // compute_indicator loads.
 func NewMCPServer(b Backend, paths Paths) *mcp.Server {
-	s := mcp.NewServer(&mcp.Implementation{Name: "tradecraft", Title: "TradeCraft", Version: Version},
+	s := mcp.NewServer(&mcp.Implementation{Name: "tradecraft", Title: "TradeCraft", Version: version.Short()},
 		&mcp.ServerOptions{Instructions: mcpInstructions})
 
 	addTool(s, &mcp.Tool{Name: "health", Annotations: local,

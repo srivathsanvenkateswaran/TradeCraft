@@ -21,6 +21,7 @@ import (
 
 	"tradecraft/internal/instance"
 	"tradecraft/internal/store"
+	"tradecraft/internal/version"
 )
 
 // Regression tests for the review of the CLI and MCP server.
@@ -89,7 +90,7 @@ func TestFindPathsFromForeignFolder(t *testing.T) {
 	}
 
 	// A headless backend on those paths refuses to save and doesn't load the folder's custom JS.
-	l := NewLocal(p, Version)
+	l := NewLocal(p, version.Short())
 	l.FindApp = func(context.Context, string) string { return "" }
 	_, err := l.AddAlert(context.Background(), []byte(`{"symbol":"btc","conditions":[{"left":"close","op":">","right":1}]}`))
 	if err == nil || !strings.Contains(err.Error(), "no TradeCraft data folder") {
