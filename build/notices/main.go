@@ -8,11 +8,11 @@
 //
 // It lists the packages each binary links with `go list -deps`, for every system the release builds, and
 // for each package walks from its folder up to its module's root collecting LICENSE*, LICENCE*, COPYING*,
-// NOTICE* and UNLICENSE* files, so a licence that sits beside the code it covers (a vendored hash, a
-// ported algorithm) comes with the package that uses it. Each licence file is named with an SPDX
-// expression: from its SPDX-License-Identifier line, else from the canonical text it holds (texts/), else
-// from build/notices/overrides.txt, which a person writes with the reason. A licence it can't name, or one
-// outside the allowed list (licences.go), fails the run with what to do.
+// NOTICE*, UNLICENSE*, ATTRIB* and PATENTS* files, so a licence that sits beside the code it covers (a
+// vendored hash, a ported algorithm) comes with the package that uses it. Each licence file is named with
+// an SPDX expression: from its SPDX-License-Identifier line, else from the canonical text it holds
+// (texts/), else from build/notices/overrides.txt, which a person writes with the reason. A licence it
+// can't name, or one outside the allowed list (licences.go), fails the run with what to do.
 package main
 
 import (
@@ -214,10 +214,16 @@ func listPackages(cfg Config) ([]Package, error) {
 	return all, errors.Join(errs...)
 }
 
-// licenceFile reports whether a file's name makes it a licence, NOTICE or ATTRIB (attributions) file.
-var licenceFile = regexp.MustCompile(`(?i)^(licen[cs]e|copying|notice|unlicense|attrib)`)
+// licenceFile reports whether a file's name makes it a licence, NOTICE, ATTRIB (attributions) or PATENTS
+// (a patent grant, as golang.org/x modules have) file.
+var licenceFile = regexp.MustCompile(`(?i)^(licen[cs]e|copying|notice|unlicense|attrib|patents)`)
 
-var noticeFile = regexp.MustCompile(`(?i)(^|[.])notice`)
+// noticeFile and patentsFile are the files that travel with a licence without being one: they don't change
+// the module's licence expression.
+var (
+	noticeFile  = regexp.MustCompile(`(?i)(^|[.])notice`)
+	patentsFile = regexp.MustCompile(`(?i)^patents`)
+)
 
 // Module is one module or extra in the file.
 type Module struct {
@@ -514,7 +520,7 @@ func nameModule(m *Module, key string, overrides map[string]*override) []string 
 	var exprs []string
 	for i := range m.Files {
 		f := &m.Files[i]
-		if noticeFile.MatchString(baseName(f.Rel)) {
+		if noticeFile.MatchString(baseName(f.Rel)) || patentsFile.MatchString(baseName(f.Rel)) {
 			continue
 		}
 		fileKey := f.Rel
@@ -636,7 +642,11 @@ func section(b *strings.Builder, m *Module, about string) {
 	fmt.Fprintf(b, "\n%s\n%s %s\nLicence: %s\n%s\n%s\n", rule, m.Path, m.Version, m.License, about, rule)
 	for _, f := range m.Files {
 		label := f.License
-		if label == "" {
+		switch {
+		case label != "":
+		case patentsFile.MatchString(baseName(f.Rel)):
+			label = "patent grant"
+		default:
 			label = "notice"
 		}
 		rel := f.Rel

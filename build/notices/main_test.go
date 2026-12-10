@@ -403,6 +403,20 @@ func TestSourceNoticesAreIncluded(t *testing.T) {
 	}
 }
 
+// Google's PATENTS grant travels with the golang.org/x modules that have one, beside their licence, and
+// doesn't change their licence expression.
+func TestPatentGrantsAreIncluded(t *testing.T) {
+	for _, module := range []string{"golang.org/x/sys", "golang.org/x/text", "golang.org/x/net", "golang.org/x/image", "golang.org/x/sync", "golang.org/x/time"} {
+		s := sectionOf(t, notices.Text(), module)
+		if !strings.Contains(s, "\n--- PATENTS (patent grant) ---\n\nAdditional IP Rights Grant (Patents)\n") || !strings.Contains(s, "Licence: BSD-3-Clause\n") {
+			t.Errorf("%s:\n%.400s", module, s)
+		}
+	}
+	if s := sectionOf(t, notices.Text(), "golang.org/x/oauth2"); strings.Contains(s, "PATENTS") {
+		t.Error("golang.org/x/oauth2 has no PATENTS file, yet the notices show one")
+	}
+}
+
 // Modules only one system links are in: the release builds every system's binaries.
 func TestPlatformModulesAreIncluded(t *testing.T) {
 	s := sectionOf(t, notices.Text(), "github.com/godbus/dbus/v5") // Linux's desktop app only
