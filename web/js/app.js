@@ -29,7 +29,7 @@ const DEFAULT_WATCHLISTS = {
   ],
 };
 
-class App {
+export class App {
   constructor() {
     this.panes = [];
     this.active = null;
@@ -110,6 +110,10 @@ class App {
       // Not PUT: an earlier version of the server would replace all drawings by the changed ones. It has
       // no PATCH here, which also covers a tab that closes and has no time for `ready`.
       patch: (patch, keepalive) => api.patch("/api/state", patch, { keepalive, timeout }),
+      // Before a changed symbol's drawings are sent, the Saver fetches the server's current
+      // ones and merges this page's changes into them, so this page's stale list can't delete
+      // drawings another tab or the desktop app added since it loaded.
+      fetchDrawings: async () => (await api.get("/api/state", { timeout }))?.drawings || {},
       onError: (e) => this.toast(`Couldn't save, trying again: ${e.message}`, "err", 8000),
     });
     document.addEventListener("visibilitychange", () => {
@@ -139,16 +143,13 @@ class App {
     return structuredClone(this.state.drawings[symbol] || []);
   }
   saveDrawings(symbol, items) {
-    this.state.drawings[symbol] = items.map(
-      ({ id, type, points, text, color, rr }) => ({
-        id,
-        type,
-        points,
-        text,
-        color,
-        rr,
-      }),
-    );
+    // Keep every field of each drawing: the server (or the desktop app) may have added keys
+    // this page doesn't know, and dropping them here would delete them from the drawing.
+    this.state.drawings[symbol] = items.map((item) => {
+      const copy = structuredClone(item);
+      delete copy.done;
+      return copy;
+    });
     for (const p of this.panes)
       if (p.cfg.symbol === symbol && p.drawings.items !== items)
         p.drawings.setItems(this.getDrawings(symbol));
