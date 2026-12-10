@@ -64,6 +64,9 @@ func (c *Chart) drawPlus(gtx layout.Context, f *frame) {
 	ops := gtx.Ops
 	p.radius, p.ring, p.cross, p.line = f.px(plusRadius), f.px(plusRing), f.px(plusCross), max(1, f.px(plusLine))
 	p.fill = c.Theme.CrosshairLabel
+	if c.hovering && c.onPlus(c.hover) {
+		p.fill = c.Theme.PlusHover // under the pointer (30.12)
+	}
 	defer clip.Rect(f.plot).Push(ops).Pop()
 	paint.FillShape(ops, p.fill, clip.RRect{Rect: p.box, NW: p.radius, SW: p.radius}.Op(ops))
 	white := color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}
@@ -91,14 +94,14 @@ func (c *Chart) onPlus(pos f32.Point) bool {
 	return c.plus.on && image.Pt(int(pos.X), int(pos.Y)).In(c.plus.box)
 }
 
-// addPlusInput registers the button as it was drawn last, over the plot, with the arrow for its pointer.
+// addPlusInput registers the button as it was drawn last, over the plot, with the hand for its pointer (30.12).
 func (c *Chart) addPlusInput(gtx layout.Context) {
 	if !c.plus.on {
 		return
 	}
 	a := clip.Rect(c.plus.box).Push(gtx.Ops)
 	event.Op(gtx.Ops, &c.plus.tag)
-	pointer.CursorDefault.Add(gtx.Ops)
+	pointer.CursorPointer.Add(gtx.Ops)
 	a.Pop()
 }
 

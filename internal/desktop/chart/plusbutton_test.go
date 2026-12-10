@@ -165,3 +165,23 @@ func TestThePlusButtonCoversADrawing(t *testing.T) {
 		t.Errorf("the click selected %q", sel)
 	}
 }
+
+// Under the pointer the box lightens, #636363 dark and #555555 light, with the hand for the pointer (30.12).
+func TestThePlusButtonUnderThePointer(t *testing.T) {
+	for _, th := range []Theme{Dark, Light} {
+		m := plusMouse(t)
+		c := m.c
+		c.Theme = th
+		m.hover(400, 300)
+		if c.plus.fill != th.CrosshairLabel {
+			t.Errorf("%s: away from it the box is %v", th.Tokens.Name, c.plus.fill)
+		}
+		b := c.plus.box
+		m.hover(float32(b.Min.X+b.Max.X)/2, 300)
+		m.frame()
+		want := map[bool]string{true: "#636363", false: "#555555"}[th.Tokens.Name == Dark.Tokens.Name]
+		if c.plus.fill != theme.Hex(want) || m.r.Cursor() != pointer.CursorPointer {
+			t.Errorf("%s: under the pointer the box is %v, the pointer %v; want %s and the hand", th.Tokens.Name, c.plus.fill, m.r.Cursor(), want)
+		}
+	}
+}

@@ -21,9 +21,9 @@ import (
 // The navigation buttons at the foot of the chart (measurements 30.8, tradingview.com's controlBar): Zoom out,
 // Zoom in, Scroll to the left, Scroll to the right and Reset chart view in a row while the pointer is near it,
 // and Scroll to the most recent bar at the right while the last bar is off the screen. They fade in and out,
-// take the pointer from the drawings and the pan, and are no undo entries. What 30.8 didn't read stays (P): the
-// dark theme's fill under the pointer, a pressed fill (none), and the row's place in a pane of another width than
-// 794, which keeps the first four buttons centred on the pane.
+// take the pointer from the drawings and the pan, and are no undo entries. Under the pointer a button stays
+// #222222 in the dark theme (30.12). What 30.8 didn't read stays (P): a pressed fill (none), and the row's place
+// in a pane of another width than 794, which keeps the first four buttons centred on the pane.
 
 // navButton is one of the buttons.
 type navButton int

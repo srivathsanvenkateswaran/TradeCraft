@@ -9,6 +9,7 @@ import (
 	"gioui.org/f32"
 
 	"tradecraft/internal/desktop/drawings"
+	"tradecraft/internal/desktop/theme"
 )
 
 // navMouse is a mouse on a chart with the navigation buttons, whose frames are at a time the test moves.
@@ -295,5 +296,12 @@ func TestNavButtonsAskForNoFramesAtRest(t *testing.T) {
 	m.frame()
 	if _, ok := c.NextFrame(); ok {
 		t.Error("shown, it asks for a frame")
+	}
+}
+
+// Under the pointer a button stays #222222 in the dark theme and is #f2f2f2 in the light one (30.12).
+func TestNavButtonUnderThePointer(t *testing.T) {
+	if Dark.NavButtonHover != theme.Hex("#222222") || Light.NavButtonHover != theme.Hex("#f2f2f2") {
+		t.Errorf("the buttons under the pointer are %v dark and %v light", Dark.NavButtonHover, Light.NavButtonHover)
 	}
 }
