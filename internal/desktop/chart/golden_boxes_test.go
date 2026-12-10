@@ -37,6 +37,10 @@ func TestAVerticalLineIsOverThePanesGrid(t *testing.T) {
 		rows++
 		for _, col := range []int{x, x + 1} {
 			got := img.RGBAAt(col, y)
+			// The RSI line is over the vertical line, and with the generated bars it crosses it on a grid row.
+			if got.B > got.G+60 && got.R > 100 && got.R < 140 {
+				continue
+			}
 			if (color.NRGBA{got.R, got.G, got.B, 255}) != blue {
 				t.Errorf("at the grid's row %d of the pane the line's column %d is %v", y, col, got)
 			}

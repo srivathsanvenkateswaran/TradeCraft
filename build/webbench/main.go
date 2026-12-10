@@ -128,8 +128,13 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		n := min(providers.ParseLimit(q.Get("limit")), len(h.bars))
+		// The server plays Binance for BINANCE: symbols, whose provider is what makes the page open a live feed.
+		provider := fixture.Provider
+		if strings.HasPrefix(q.Get("symbol"), "BINANCE:") {
+			provider = "Binance"
+		}
 		send(w, 200, series.Chart{
-			Symbol: q.Get("symbol"), Tf: fixture.Tf, Provider: fixture.Provider, Candles: h.bars[len(h.bars)-n:], Reached: n == len(h.bars),
+			Symbol: q.Get("symbol"), Tf: fixture.Tf, Provider: provider, Candles: h.bars[len(h.bars)-n:], Reached: n == len(h.bars),
 		})
 	case p == "/api/quotes":
 		send(w, 200, struct{}{})

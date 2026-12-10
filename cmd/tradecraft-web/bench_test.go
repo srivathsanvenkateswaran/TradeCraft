@@ -34,18 +34,19 @@ func (a asked) Do(ctx context.Context, r webclient.Request) (int, []byte, error)
 	return a.fakeServer.Do(ctx, r)
 }
 
-// userServer has a user's state, the fixture's bars and webbench's custom indicator.
+// userServer has a user's state, the fixture's bars and webbench's custom indicator. The server plays Binance for
+// BINANCE:BTCUSDT, whose provider is what makes the page open a live feed.
 func userServer(t *testing.T) fakeServer {
 	t.Helper()
 	bars, err := fixture.Load()
 	if err != nil {
 		t.Fatal(err)
 	}
-	candles, err := json.Marshal(series.Chart{Symbol: fixture.Symbol, Tf: fixture.Tf, Provider: fixture.Provider, Candles: bars})
+	candles, err := json.Marshal(series.Chart{Symbol: "BINANCE:BTCUSDT", Tf: fixture.Tf, Provider: "Binance", Candles: bars})
 	if err != nil {
 		t.Fatal(err)
 	}
-	last, err := json.Marshal(series.Chart{Symbol: fixture.Symbol, Tf: fixture.Tf, Provider: fixture.Provider, Candles: bars[len(bars)-5:]})
+	last, err := json.Marshal(series.Chart{Symbol: "BINANCE:BTCUSDT", Tf: fixture.Tf, Provider: "Binance", Candles: bars[len(bars)-5:]})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +102,7 @@ func measure(t *testing.T, mode string, srv fakeServer) (result map[string]any, 
 	if got := doc.Get("title").String(); !strings.HasPrefix(got, "{") || !strings.Contains(got, `"bench":"`+mode+`"`) {
 		t.Errorf("the title is %q", got)
 	}
-	if d := sh.Chart().Data(); d != nil && (d.Symbol != fixture.Symbol || d.Tf != fixture.Tf) {
+	if d := sh.Chart().Data(); d != nil && (d.Symbol != "BINANCE:BTCUSDT" || d.Tf != fixture.Tf) { // the symbol the bench state names
 		t.Errorf("the chart is %s on %s", d.Symbol, d.Tf)
 	}
 	st.Update(shell.Origin, func(s *state.State) { s.Panes = nil })

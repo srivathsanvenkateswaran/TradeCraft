@@ -15,7 +15,9 @@
 //	go run ./cmd/tradecraft-desktop -tf 1h -limit 50000     # stress test
 //	go run ./cmd/tradecraft-desktop -bench 10s              # scripted pan/zoom, prints frame stats
 //	go run ./cmd/tradecraft-desktop -type renko -theme light -scale log \
-//	    -fixture internal/desktop/chart/fixture/btcusdt-1h-50k.csv.gz  # from a file, without the network
+//	    -fixture internal/desktop/chart/fixture/btcusdt-1h-50k.csv.gz  # generated bars from a file, shown as DEMO, without the network
+//
+// The fixture file holds generated bars, not recorded ones; the window shows them as DEMO.
 //
 // In the bare window T shows the next chart type, Shift+T the previous one, and K switches between the
 // themes. Its measurement and screenshot hooks are in diag.go, behind their own flags. perf.sh runs them.
@@ -128,7 +130,7 @@ func parseFlags(args []string, help io.Writer) (*options, error) {
 	fs := flag.NewFlagSet("tradecraft-desktop", flag.ContinueOnError)
 	// The flag package prints all flags after an error, which is then out of sight. main prints it.
 	fs.SetOutput(io.Discard)
-	fs.StringVar(&o.symbol, "symbol", fixture.Symbol, "`symbol` to chart")
+	fs.StringVar(&o.symbol, "symbol", "BINANCE:BTCUSDT", "`symbol` to chart")
 	fs.StringVar(&o.tf, "tf", "1W", "`timeframe`")
 	fs.IntVar(&o.limit, "limit", 3000, "bars to load (the browser UI's default is 3000; at most 50000)")
 	fs.StringVar(&o.fixture, "fixture", "", "load "+fixture.Symbol+" "+fixture.Tf+" from this `file` and nothing from the network")

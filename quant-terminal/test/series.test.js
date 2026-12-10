@@ -69,25 +69,25 @@ test('CSV export takes a custom format', () => {
 import { rangeBars, kagi, pointFigure } from '../public/lib/series.js';
 
 test('range bars each span the set range, except the last one still forming', () => {
-  const r = rangeBars(bars, 2000);
+  const r = rangeBars(bars, 200);
   assert.ok(r.length > 50);
-  for (const b of r.slice(0, -1)) assert.ok(Math.abs(b.high - b.low - 2000) < 1e-6, `${b.high - b.low}`);
+  for (const b of r.slice(0, -1)) assert.ok(Math.abs(b.high - b.low - 200) < 1e-6, `${b.high - b.low}`);
   for (let i = 1; i < r.length; i++) assert.ok(r[i].time > r[i - 1].time);
 });
 
 test('kagi turns alternate and only reverse by the reversal amount', () => {
-  const k = kagi(bars, 3000);
+  const k = kagi(bars, 300);
   assert.ok(k.length > 10);
   for (let i = 1; i < k.length; i++) assert.ok(k[i].time > k[i - 1].time);
   for (let i = 2; i < k.length - 1; i++) {
     const a = k[i - 1].close - k[i - 2].close, b = k[i].close - k[i - 1].close;
     assert.ok(a * b < 0, 'consecutive moves change direction');
-    assert.ok(Math.abs(b) >= 3000 - 1e-6);
+    assert.ok(Math.abs(b) >= 300 - 1e-6);
   }
 });
 
 test('point and figure columns alternate and reverse by at least three boxes', () => {
-  const p = pointFigure(bars, 1000, 3);
+  const p = pointFigure(bars, 100, 3);
   assert.ok(p.length > 10);
   for (let i = 1; i < p.length; i++) {
     assert.notEqual(p[i].dir, p[i - 1].dir);

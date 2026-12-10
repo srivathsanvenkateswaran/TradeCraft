@@ -87,6 +87,13 @@ func TestWhatWebbenchHas(t *testing.T) {
 			t.Errorf("limit %s: %s from %s, %d bars, reached %v", limit, ch.Symbol, ch.Provider, len(ch.Candles), ch.Reached)
 		}
 	}
+	// A Binance symbol is answered as Binance's, so that the page opens its live feed and pan-custom
+	// gets its live bar.
+	var ch series.Chart
+	_, body := do("GET", "/api/candles?symbol=BINANCE:BTCUSDT&tf=1h&limit=10", "")
+	if err := json.Unmarshal([]byte(body), &ch); err != nil || ch.Provider != "Binance" || len(ch.Candles) != 10 {
+		t.Errorf("BINANCE:BTCUSDT: from %q, %d bars, %v", ch.Provider, len(ch.Candles), err)
+	}
 }
 
 // The custom indicator loads and is computed, under the id that the page's pan-custom has.

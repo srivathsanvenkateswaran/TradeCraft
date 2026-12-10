@@ -119,7 +119,7 @@ func TestMCPMarketTools(t *testing.T) {
 
 	var c Candles
 	call(t, cs, "get_candles", map[string]any{"symbol": "btc", "limit": 5}, &c)
-	if c.Symbol != "BINANCE:BTCUSDT" || len(c.Rows) != 5 || len(c.Rows[0]) != 6 || c.Rows[4][0] != "2026-10-12" {
+	if c.Symbol != "BINANCE:BTCUSDT" || len(c.Rows) != 5 || len(c.Rows[0]) != 6 || c.Rows[4][0] != "2022-09-26" {
 		t.Fatalf("get_candles: %+v", c)
 	}
 	call(t, cs, "get_candles", map[string]any{"symbol": "btc", "limit": 100000}, &c)

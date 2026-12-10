@@ -13,6 +13,8 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
@@ -509,6 +511,32 @@ func TestOfflineServesFixtures(t *testing.T) {
 	q := GetQuotes(ctx, []string{"btc", "ETHUSDT"})
 	if b, _ := json.Marshal(q); !strings.Contains(string(b), `"BINANCE:BTCUSDT":{"price":`) {
 		t.Fatalf("quotes %s", b)
+	}
+}
+
+// Offline mode serves the generated daily bars of btc-1d.json for every symbol.
+func TestOfflineServesTheDailyFixture(t *testing.T) {
+	httpx.Offline = true
+	defer func() { httpx.Offline = false }()
+	r := candles(t, "BTCUSDT", "1D", 1000)
+	if r.Provider != "fixture" || len(r.Candles) != 1000 {
+		t.Fatalf("offline chart: %q %d bars", r.Provider, len(r.Candles))
+	}
+	raw, err := os.ReadFile(filepath.Join(FixtureDir, "btc-1d.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want []struct {
+		Time  int64
+		Close float64
+	}
+	if err := json.Unmarshal(raw, &want); err != nil || len(want) != 1000 {
+		t.Fatalf("fixture: %d rows, %v", len(want), err)
+	}
+	for i, c := range r.Candles {
+		if c.Time != want[i].Time || c.Close != want[i].Close {
+			t.Fatalf("bar %d: %d %v, want %d %v", i, c.Time, c.Close, want[i].Time, want[i].Close)
+		}
 	}
 }
 
