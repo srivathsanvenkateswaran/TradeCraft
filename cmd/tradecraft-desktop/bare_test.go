@@ -14,6 +14,16 @@ import (
 	"tradecraft/internal/ta"
 )
 
+// The fixture's bars are generated, and the window says so with a symbol that is no exchange's.
+func TestFixtureSymbolIsDemo(t *testing.T) {
+	w := openWindow(t, "-fixture", fixtureFile)
+	w.waitForLoad()
+	d := w.u.chart.Data()
+	if d == nil || d.Symbol != "DEMO" || d.Provider != "Generated" {
+		t.Fatalf("symbol and provider: %.120v", d)
+	}
+}
+
 // With -fixture the bars are the file's, and nothing in the window asks a provider for others.
 func TestFixtureLoadsWithoutTheNetwork(t *testing.T) {
 	w := openWindow(t, "-fixture", fixtureFile)
@@ -23,7 +33,7 @@ func TestFixtureLoadsWithoutTheNetwork(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := w.u.chart.Data()
-	if d == nil || d.Symbol != "BINANCE:BTCUSDT" || d.Tf != "1h" || !slices.Equal(d.Bars, want) {
+	if d == nil || d.Symbol != fixture.Symbol || d.Tf != "1h" || !slices.Equal(d.Bars, want) {
 		t.Fatalf("the chart doesn't have the fixture: %.200v, error %q", d, w.u.errMsg)
 	}
 	if !d.Time.TimeVisible || d.Time.SecondsVisible {

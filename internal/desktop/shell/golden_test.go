@@ -125,7 +125,7 @@ var goldenPoses = map[string]goldenScene{
 	// Its data source says so too, which the dot at the header's right end shows.
 	"failed": {data: func(f *fakeData) {
 		f.sources = map[string]Source{fixture.Provider: {Error: "no such host"}}
-		f.err = errors.New("Binance didn't answer: Get \"https://api.binance.com/api/v3/klines\": dial tcp: lookup api.binance.com: no such host")
+		f.err = errors.New("The data source didn't answer: Get \"https://data.example/klines\": dial tcp: lookup data.example: no such host")
 	}},
 	// A click hides the button's tooltip until the pointer has left it, so the pointer comes back.
 	"side-closed": {pose: func(t *testing.T, ts *testShell, s float32) {
