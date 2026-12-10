@@ -52,9 +52,13 @@ func (w *wsConn) open(ctx context.Context) error {
 	w.tried = true
 	dctx, cancel := context.WithTimeout(ctx, httpx.Timeout)
 	defer cancel()
-	c, _, err := websocket.Dial(dctx, derivWS, nil)
+	// httpx.Client, so that the socket takes the proxy that the requests take (httpx.SetProxy).
+	c, _, err := websocket.Dial(dctx, derivWS, &websocket.DialOptions{HTTPClient: httpx.Client})
 	if err != nil {
 		w.err = errors.New("Deriv couldn't be reached")
+		if p := httpx.ProxyDown(derivWS, err); p != "" {
+			w.err = errors.New("Deriv couldn't be reached: the proxy " + p + " didn't answer")
+		}
 		return w.err
 	}
 	c.SetReadLimit(64 << 20)

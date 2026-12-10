@@ -21,6 +21,7 @@ import (
 	"gioui.org/op"
 	"gioui.org/unit"
 
+	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/desktop/pinch"
 	"tradecraft/internal/desktop/quit"
 	"tradecraft/internal/desktop/shell"
@@ -164,6 +165,8 @@ func open(home paths.Home, writer *instance.Writer, port int, data shell.Data, w
 		writer.Release()
 		return nil, err
 	}
+	// Before the server's alert checker and the shell's first load reach out.
+	badProxy := applySavedProxy(home.DataDir)
 	ln, p, err := listen(host, port, 20)
 	if err != nil {
 		st.Close()
@@ -197,6 +200,9 @@ func open(home paths.Home, writer *instance.Writer, port int, data shell.Data, w
 		Visible: func() bool { return visible.Visible(d.view.Load()) },
 		DataDir: home.DataDir,
 	})
+	if badProxy != nil {
+		d.shell.Toast("The proxy in "+prefsName+" isn't used: "+badProxy.Error(), kit.Failure, 0)
+	}
 	d.follow = &follower{sh: d.shell}
 	if d.shell.DesktopPrefs().Theme == themeSystem {
 		d.follow.set(true)
