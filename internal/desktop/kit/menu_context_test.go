@@ -62,3 +62,29 @@ func TestAContextMenuOpensAtThePointer(t *testing.T) {
 		t.Errorf("opened at 590, 100 in a window 600 wide it is at %v", r)
 	}
 }
+
+// A context menu that hangs from a button, as the selected drawing's toolbar's Width, Style and Font size popups
+// do, keeps the look 25.2 measured for them: rows from edge to edge of a card of radius 6, the icon at 8, the label
+// at 40, the keys 12 from the edge, a square hover. The right-click look (30.12) is a menu's opened at a point.
+func TestAButtonsContextMenuKeepsItsLook(t *testing.T) {
+	for _, scale := range []int{1, 2} {
+		m := contextMenu()
+		w := newMenuWindow(t, scale, m)
+		w.open()
+		card := m.Rect()
+		lock, remove := w.rowAt(t, "Lock"), w.rowAt(t, "Remove")
+		if lock.Min.X != card.Min.X || lock.Max.X != card.Max.X {
+			t.Errorf("at %d×: Lock's row is %v in a card at %v", scale, lock, card)
+		}
+		if label, ok := w.Find("Remove"); !ok || label.Min.X-card.Min.X != 40*scale {
+			t.Errorf("at %d×: Remove's label is at %v, the card at %v", scale, label, card)
+		}
+		if keys, ok := w.Find("⌫"); !ok || keys.Max.X != card.Max.X-12*scale {
+			t.Errorf("at %d×: the keys are at %v", scale, keys)
+		}
+		if m.rightClick() {
+			t.Errorf("at %d×: a menu hanging from a button has the right-click look", scale)
+		}
+		_ = remove
+	}
+}

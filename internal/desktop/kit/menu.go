@@ -196,7 +196,23 @@ const (
 	subChevron  unit.Dp = 18
 	subChevronR unit.Dp = 28
 	subGap      unit.Dp = 16 // (P) between the label and the chevron, at least
+
+	// A context menu that hangs from a button: the selected drawing's toolbar's Width, Style and Font size popups
+	// (25.2): rows from edge to edge of a card of MenuRadius with a square hover, the icon 8 dp in, the label 40,
+	// the keys 12 from the edge in SwitchOff's colour.
+	popupColumnX unit.Dp = 8
+	popupLabelX  unit.Dp = 40
+	popupRight   unit.Dp = 12
 )
+
+// rightClick is whether the menu has the right-click look (30.12): a context menu opened at a point, with OpenAt or
+// OpenUnder, and a submenu of one. A context menu that hangs from a button keeps 25.2's look.
+func (m *Menu) rightClick() bool {
+	if m.parent != nil {
+		return m.parent.rightClick()
+	}
+	return m.Context && m.popup.From == nil
+}
 
 // menuKeysStyle is the text of a row's shortcut: 12 sp, smaller than the label's 14.
 const menuKeysStyle = Small
@@ -678,8 +694,14 @@ func (m *Menu) card(gtx layout.Context, th *Theme, goos string, h *Host) layout.
 		inset, insetY = gtx.Dp(menuInset), gtx.Dp(contextPadY)
 		right = gtx.Dp(contextRight) - inset
 		iconX = gtx.Dp(contextColumnX) - inset
+		if !m.rightClick() {
+			inset, right, iconX = 0, gtx.Dp(popupRight), gtx.Dp(popupColumnX)
+		}
 		tickX = iconX // the check mark fills the column (30.9)
 		labelX = gtx.Dp(contextLabelX) - inset
+		if !m.rightClick() {
+			labelX = gtx.Dp(popupLabelX)
+		}
 	}
 
 	// How wide and how high the rows are together.
@@ -740,7 +762,7 @@ func (m *Menu) card(gtx layout.Context, th *Theme, goos string, h *Host) layout.
 	switch {
 	case m.ToolCard:
 		menuCard(gtx, th, card, FlyoutRadius, th.FlyoutBg)
-	case m.Context:
+	case m.rightClick():
 		menuCard(gtx, th, card, contextRadius, th.MenuBg)
 	default:
 		MenuCard(gtx, th, card)
@@ -861,8 +883,16 @@ func (m *Menu) row(gtx layout.Context, th *Theme, i int, style TextStyle, tickX,
 	if !it.Disabled && gtx.Enabled() {
 		event.Op(gtx.Ops, r)
 	}
+	popupLook := m.Context && !m.rightClick() // 25.2's
+	if popupLook && !it.Picked && !it.Disabled {
+		keys = th.SwitchOff // #636363 / #9c9c9c (15.1)
+	}
 	if fill != bg {
-		Fill(gtx, rect, gtx.Dp(menuRowRadius), fill)
+		radius := gtx.Dp(menuRowRadius)
+		if popupLook {
+			radius = 0
+		}
+		Fill(gtx, rect, radius, fill)
 	}
 	r.mark, r.chevron = image.Rectangle{}, image.Rectangle{}
 	if ticks && it.Checked {
@@ -885,7 +915,10 @@ func (m *Menu) row(gtx layout.Context, th *Theme, i int, style TextStyle, tickX,
 	}
 	right := r.size.X - gtx.Dp(menuTextPad)
 	inset := 0 // from the card's edge to the row's
-	if m.Context {
+	switch {
+	case popupLook:
+		right = r.size.X - gtx.Dp(popupRight)
+	case m.Context:
 		inset = gtx.Dp(menuInset)
 		right = r.size.X - (gtx.Dp(contextRight) - inset)
 	}
