@@ -17,10 +17,10 @@ import (
 // the key and nothing beside it, but for the fill that the first line colour of a drawing with a fill
 // writes too (overview, decision 5).
 
-// The Inputs tab's defaults, measured on a position (measurements 25.4); leverage and the quantity's
-// precision weren't read (P): 1, and 0 for "Default".
+// The Inputs tab's defaults, measured on a position (measurements 25.4). The leverage is 10,000, as PR 8's
+// positions have it (30.4, P); the quantity's precision wasn't read (P): 0 for "Default".
 var inputDefaults = map[string]any{
-	"accountSize": 1000.0, "lotSize": 1.0, "risk": 25.0, "riskUnit": "percent", "leverage": 1.0, "qtyPrecision": 0.0,
+	"accountSize": 1000.0, "lotSize": 1.0, "risk": 25.0, "riskUnit": "percent", "leverage": 10000.0, "qtyPrecision": 0.0,
 }
 
 // toolKeyValue and toolSetKey read and write the keys a tool has of its own beside the style keys every tool

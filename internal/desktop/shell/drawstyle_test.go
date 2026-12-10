@@ -46,6 +46,7 @@ func TestStyleValueDefaults(t *testing.T) {
 		{"color", blue}, {"style.textColor", blue}, {"style.width", 2.0}, {"style.dash", "solid"},
 		{"style.fontSize", 14.0}, {"text", ""}, {"points.1.price", 4.0}, {"points.0.time", 1.0},
 		{"inputs.accountSize", 1000.0}, {"inputs.risk", 25.0}, {"inputs.riskUnit", "percent"},
+		{"inputs.leverage", 10000.0}, // PR 8's positions (30.4, P)
 	} {
 		if got := styleValue(&d, c.key); got != c.want {
 			t.Errorf("%s reads %v (%T), want %v", c.key, got, got, c.want)
