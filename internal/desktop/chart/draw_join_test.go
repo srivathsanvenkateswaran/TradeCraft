@@ -166,3 +166,40 @@ func TestAPlacementInAPaneBuildsTheLayerOnce(t *testing.T) {
 		t.Error("the next frame built the layer again")
 	}
 }
+
+// A fixed measure goes at the next press anywhere on the chart (24.6), also one that the crosshair's plus button
+// or a right-click menu takes (PR 6's Measure under PR 10's controls).
+func TestAFixedMeasureGoesAtAPressOnAControl(t *testing.T) {
+	m := plusMouse(t)
+	c := m.c
+	measure := func() {
+		c.ArmTool("tool:measure")
+		m.pressAt(1900, 101)
+		m.pressAt(1950, 103)
+		if !c.MeasureShown() || c.Measuring() {
+			t.Fatalf("no fixed measure: shown %v, armed %v", c.MeasureShown(), c.Measuring())
+		}
+	}
+	plus := func() (float32, float32) {
+		m.hover(400, 300)
+		b := c.plus.box
+		return float32(b.Min.X+b.Max.X) / 2, float32(b.Min.Y+b.Max.Y) / 2
+	}
+	measure()
+	x, y := plus()
+	m.hover(x, y)
+	c.DrawingEvents()
+	m.click(x, y)
+	if c.MeasureShown() {
+		t.Error("a press on the plus button left the fixed measure")
+	}
+	if evs := c.DrawingEvents(); len(evs) != 1 || evs[0].Act != PlusClicked {
+		t.Errorf("the press on the plus button gave %+v", evs)
+	}
+	measure()
+	m.send(pointer.Press, pointer.ButtonSecondary, 400, 300)
+	m.send(pointer.Release, 0, 400, 300)
+	if c.MeasureShown() {
+		t.Error("a right press left the fixed measure")
+	}
+}
