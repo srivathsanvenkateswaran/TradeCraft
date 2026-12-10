@@ -212,7 +212,7 @@ type linkEvent struct {
 	Symbol   string
 	Interval string
 	Range    string // a range tab's id, or a custom range as "from-to"
-	Time     int64  // the clicked moment, for time sync (from TradingView's help pages, section 33.6)
+	Time     int64  // the clicked moment, for time sync (P: the Time switch's tooltip (31.3) and a user's guide, section 33.6; no help page describes it)
 	Cross    *struct{ T int64; Price float64; Symbol string } // nil hides
 }
 func (l *Link) publish(e linkEvent)
@@ -222,7 +222,7 @@ func (l *Link) join(s *Shell) (leave func())
 Rules (H6): tabs with the same colour tag form a group; with the group's switch on, the active chart's symbol, interval, date range or time in one of its tabs is applied to the active chart of every other tab of the group, in any window, through each one's own `syncSymbol` and the rest (so each tab's own sync in its layout applies after it); a tab without a tag follows nothing; with "Sync crosshair across windows" on, the crosshair is shown at its time on every chart of the other shown tabs whose layout has its crosshair switch on; nothing loops back to the tab it came from.
 
 - [ ] **Step 1: Read [D]'s sync rows.**
-- [ ] **Step 2: Write the failing tests:** `TestSymbolAcrossTabsOfOneColour` (three shells, two tagged red: the red one follows, the untagged one doesn't, one `Update` each); `TestIntervalAcrossTabs`; `TestDateRangeAndTimeAcrossTabs` (a click on one tab's chart moves the other linked tabs' charts to that moment, from TradingView's help pages, section 33.6); `TestAGroupsSwitchOffStopsIt`; `TestCrosshairAcrossWindows` (shown only on the shown tabs whose layout's crosshair switch is on; no body built; nothing with the setting off); `TestNothingComesBack`; `TestAHiddenTabCatchesUpWhenShown` (the last symbol event applies once on show); `TestLinksAreRemembered` (`Prefs.Links`, `TabPrefs.Color`); `TestThePageHasNoLink`; `TestExitTabs` (with the fake `windowMaker`: open two windows with three tabs, tag two of them, close a tab and reopen it, drag one out, quit and launch: the same windows, tabs, colours and layouts).
+- [ ] **Step 2: Write the failing tests:** `TestSymbolAcrossTabsOfOneColour` (three shells, two tagged red: the red one follows, the untagged one doesn't, one `Update` each); `TestIntervalAcrossTabs`; `TestDateRangeAndTimeAcrossTabs` (a click on one tab's chart moves the other linked tabs' charts to that moment; the date range from TradingView's help pages, section 33.6, the time (P) from the switch's tooltip and a user's guide, section 33.6); `TestAGroupsSwitchOffStopsIt`; `TestCrosshairAcrossWindows` (shown only on the shown tabs whose layout's crosshair switch is on; no body built; nothing with the setting off); `TestNothingComesBack`; `TestAHiddenTabCatchesUpWhenShown` (the last symbol event applies once on show); `TestLinksAreRemembered` (`Prefs.Links`, `TabPrefs.Color`); `TestThePageHasNoLink`; `TestExitTabs` (with the fake `windowMaker`: open two windows with three tabs, tag two of them, close a tab and reopen it, drag one out, quit and launch: the same windows, tabs, colours and layouts).
 - [ ] **Step 3: Run** `go test ./internal/desktop/shell/ -run 'AcrossTabs|GroupsSwitch|AcrossWindows|NothingComesBack|CatchesUp|LinksAreRemembered|PageHasNoLink|ExitTabs'`. Expected: FAIL.
 - [ ] **Step 4: Implement.**
 - [ ] **Step 5: Run** `go test -race ./internal/desktop/shell/... ./cmd/tradecraft-desktop/...`. Expected: PASS.

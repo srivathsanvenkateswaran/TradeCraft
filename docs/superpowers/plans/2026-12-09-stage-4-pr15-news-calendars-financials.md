@@ -87,18 +87,18 @@ The overview's apply. For this PR:
 
 **Files:**
 - Create: `internal/desktop/shell/chartevents.go`, `chartevents_test.go`, `settings_events.go`, `settings_events_test.go`
-- Modify: `internal/desktop/chart/timeevents.go` (PR 7's stub: draws the marks on the time scale's strip and their hover card), `timeevents_test.go`
+- Modify: `internal/desktop/chart/timeevents.go` (PR 7's stub: draws the marks on the time scale's strip and their hover card), `timeevents_test.go`, `internal/desktop/shell/alertseed.go` (PR 8's seeds: `seedFromEarnings` joins them here, with the mark it seeds from)
 
 **Interfaces:**
-- Consumes: `addSettingsSection` (Events, 80), `state.EventSettings`, `market.Source.Events` and `Calendar`, `Chart.SetTimeEvents`, `TimeEventHover`, the slot's visible range.
-- Produces: `type chartEvents struct{ /* per slot: fetched ranges, events */ }`.
+- Consumes: `addSettingsSection` (Events, 80), `state.EventSettings`, `market.Source.Events` and `Calendar`, `Chart.SetTimeEvents`, `TimeEventHover`, the slot's visible range, `openAlertDialog` (PR 8).
+- Produces: `type chartEvents struct{ /* per slot: fetched ranges, events */ }`, `func (s *Shell) seedFromEarnings(sl *slot, figure string) alertSeed` // figure is "eps" or "revenue"; the Earnings mark's card calls it and opens the dialog with its seed (decision 22, from TradingView's help pages, section 34.3)
 
 Settings › Events (H3, section 23.7): ☐ Ideas isn't built; ☑ Economic events, under it ☑ Only future events and ☐ Events breaks ■; ☑ Latest news; ☐ News notification. Earnings, dividends and splits as TradingView's marks on the time scale (the series keeps `esdShowEarnings`, `esdShowDividends`, `esdShowSplits` and `showLastNews`, measured, section 32.7; where TradingView offers those switches wasn't seen, so they stay on for stocks, P).
 
 - [ ] **Step 1: Read** section 32's events rows.
-- [ ] **Step 2: Write the failing tests:** `chart`: `TestTimeEventMarks` (measured, section 32.7: earnings a hexagon about 24 × 26 with E, stroked 1.5 in the beat or miss colour; dividends a ring of radius 9.5, 2 dp #2962ff, with D on a disc of 11.5 in the pane's colour; news a ring of 9.8 in #9c27b0 / #ab47bc; centred 12.5 above the time scale's top; splits P), `TestEventsOnOneBarStack`, `TestAClickOpensTheCard` (a click, not a hover, measured, section 32.7); `shell`: `TestEarningsDividendsSplitsOnAStock` (from a recorded `Events`); `TestEconomicEventsOnlyFuture`; `TestEventsBreaksDrawVerticalLines` (in their colour); `TestLatestNewsMarks`; `TestNewsNotification` (a new headline for the chart's symbol: a toast); `TestEventsFetchedOncePerRange`; `TestSettingsEventsRows`; goldens: AAPL with earnings, a dividend and economic events, both themes.
-- [ ] **Step 3: Run** `go test ./internal/desktop/chart/ ./internal/desktop/shell/ -run 'TimeEventMarks|OneBarStack|ClickOpensTheCard|EarningsDividendsSplits|EconomicEventsOnly|EventsBreaks|LatestNewsMarks|NewsNotification|FetchedOncePerRange|SettingsEventsRows'`. Expected: FAIL.
-- [ ] **Step 4: Implement.**
+- [ ] **Step 2: Write the failing tests:** `chart`: `TestTimeEventMarks` (measured, section 32.7: earnings a hexagon about 24 × 26 with E, stroked 1.5 in the beat or miss colour; dividends a ring of radius 9.5, 2 dp #2962ff, with D on a disc of 11.5 in the pane's colour; news a ring of 9.8 in #9c27b0 / #ab47bc; centred 12.5 above the time scale's top; splits P), `TestEventsOnOneBarStack`, `TestAClickOpensTheCard` (a click, not a hover, measured, section 32.7); `shell`: `TestEarningsDividendsSplitsOnAStock` (from a recorded `Events`); `TestSeedFromAnEarningsMark` (the symbol and figure, no financial operand); `TestAnEarningsMarkOpensAnEarningsAlert` (the earnings card's alert action for a figure calls `seedFromEarnings` with that figure and opens the dialog on its seed, from TradingView's help pages, section 34.3); `TestEconomicEventsOnlyFuture`; `TestEventsBreaksDrawVerticalLines` (in their colour); `TestLatestNewsMarks`; `TestNewsNotification` (a new headline for the chart's symbol: a toast); `TestEventsFetchedOncePerRange`; `TestSettingsEventsRows`; goldens: AAPL with earnings, a dividend and economic events, both themes.
+- [ ] **Step 3: Run** `go test ./internal/desktop/chart/ ./internal/desktop/shell/ -run 'TimeEventMarks|OneBarStack|ClickOpensTheCard|EarningsDividendsSplits|SeedFromAnEarningsMark|EarningsMarkOpens|EconomicEventsOnly|EventsBreaks|LatestNewsMarks|NewsNotification|FetchedOncePerRange|SettingsEventsRows'`. Expected: FAIL.
+- [ ] **Step 4: Implement,** and wire the Earnings mark's card to `seedFromEarnings` and `openAlertDialog` (PR 8's dialog takes the seed as built there).
 - [ ] **Step 5: Run** the packages; draw the goldens in CI. Expected: PASS.
 - [ ] **Step 6: Commit** `git commit -m "Events: earnings, dividends, splits, economic events and news on the time scale, and Settings › Events"`
 
