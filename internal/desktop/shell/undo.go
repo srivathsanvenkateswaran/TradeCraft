@@ -235,8 +235,9 @@ func (s *Shell) applyScales(e undoEntry, back bool) bool {
 func (s *Shell) pushUndo(e undoEntry) { s.undos.Push(e) }
 
 // undo takes back the latest entry that can still be taken back. An entry none of whose changes apply any
-// more, as one of a drawing the other window removed, is dropped and the one before it tried. It is false
-// with nothing to undo.
+// more, as one of a drawing the other window removed, or moved again after this window moved it, is dropped
+// and the one before it tried: what another window did since is never taken back with it (drawings.Apply).
+// It is false with nothing to undo.
 func (s *Shell) undo() bool { return s.step(true) }
 
 // redo does again the entry undo took back last.

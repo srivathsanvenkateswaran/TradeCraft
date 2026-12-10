@@ -209,7 +209,7 @@ func TestDiffOfWhatCantBeWritten(t *testing.T) {
 	}
 }
 
-// Two drawings with one id, as a hand-edited file can have: the second is matched by its place.
+// Two drawings with one id, as a hand-edited file can have: the second is matched by what it is.
 func TestDiffOfTwoDrawingsWithOneId(t *testing.T) {
 	before := list(t, line("a", 1), line("a", 2))
 	after := list(t, line("a", 1))
@@ -325,7 +325,8 @@ func TestApplyKeepsUnknownKeys(t *testing.T) {
 	}
 }
 
-func TestDrawingsWithoutAnIdCountByPlace(t *testing.T) {
+// Two drawings without an id that differ at one place are one edit.
+func TestDiffOfAnEditWithoutAnId(t *testing.T) {
 	noID := func(price int) string {
 		return fmt.Sprintf(`{"type": "hline", "points": [{"time": 1, "price": %d}]}`, price)
 	}
