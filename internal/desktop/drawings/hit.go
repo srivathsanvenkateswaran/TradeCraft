@@ -6,10 +6,20 @@ import "math"
 // reach of it (BodyReach, 30.2), or a point inside a body fill or inside a body label's Rect. A fill and a
 // label have no reach around them. Past a line's ends the distance is to the end, so beyond a handle's reach
 // nothing is hit there. It allocates nothing.
-func Hit(s *Scene, at Pt, reach float64) bool {
+func Hit(s *Scene, at Pt, reach float64) bool { return hit(s, at, reach, false) }
+
+// HitCentre is Hit for a finger: a body line is hit within tol of its middle, however wide it is
+// (TouchTolerance), where Hit's reach is added to half its width.
+func HitCentre(s *Scene, at Pt, tol float64) bool { return hit(s, at, tol, true) }
+
+func hit(s *Scene, at Pt, reach float64, centre bool) bool {
 	for i := range s.Lines {
 		l := &s.Lines[i]
-		if l.Body && segmentDistance(l.A, l.B, at) <= l.Width/2+reach {
+		r := reach
+		if !centre {
+			r += l.Width / 2
+		}
+		if l.Body && segmentDistance(l.A, l.B, at) <= r {
 			return true
 		}
 	}

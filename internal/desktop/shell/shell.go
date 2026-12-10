@@ -132,6 +132,9 @@ type Shell struct {
 	pinchMu sync.Mutex
 	pinches []pinchStep
 
+	// touch is whether the last pointer event was a finger's (SetTouch).
+	touch atomic.Bool
+
 	// toasts is what Toast was given since the last frame. loaded is whether a frame has shown a load's
 	// result (Loaded).
 	toastMu sync.Mutex
@@ -292,6 +295,17 @@ func (s *Shell) Pinch(factor float64, x, y float32) {
 	s.pinches = append(s.pinches, pinchStep{factor, f32.Pt(x, y)})
 	s.pinchMu.Unlock()
 	s.cfg.Wake()
+}
+
+// SetTouch tells the shell whether the last pointer event was a finger's. A page knows by the event's
+// pointerType; a window needs no telling, as the chart sees its own fingers. While it is on, a drawing is
+// taken within a finger's reach (drawings.TouchTolerance and TouchHandle), no drawing shows handles but the
+// selected one, and nothing waits for a hover. A mouse event after a finger's turns it off. It may be called
+// on any goroutine.
+func (s *Shell) SetTouch(on bool) {
+	if s.touch.Swap(on) != on {
+		s.cfg.Wake()
+	}
 }
 
 // applyPinches zooms the chart for the pinches made over it. Those over a popup, and all of them under a

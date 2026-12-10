@@ -129,6 +129,7 @@ type inputUser interface {
 	Blur()
 	InField() bool
 	Pinch(factor float64, x, y float32)
+	SetTouch(on bool)
 }
 
 // watchInput does what Gio's browser backend leaves out of keys, text fields, the clipboard, the mouse and
@@ -145,6 +146,7 @@ func watchInput(window, canvas js.Value, sh inputUser) {
 	keepContextMenu(canvas)
 	followPress(window, canvas, area, fingers)
 	watchGestures(canvas, fingers, pixelRatio, sh.Pinch)
+	watchPointerKind(window, sh.SetTouch)
 }
 
 // open asks the server for the state, which it waits for, and makes the shell on it. goos is the
