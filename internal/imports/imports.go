@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -216,22 +217,9 @@ func ListImports() []Summary {
 func CSVCandles(name, tf string, limit int) (series.Chart, error) {
 	mu.Lock()
 	defer mu.Unlock()
-	p, err := load(name)
+	bars, ch, err := csvChart(name, tf)
 	if err != nil {
 		return series.Chart{}, err
-	}
-	want, err := series.ParseTf(tf)
-	if err != nil {
-		return series.Chart{}, err
-	}
-	if want.Seconds < p.BaseSeconds {
-		base := TfLabel(p.BaseSeconds)
-		return series.Chart{}, bad(400, "%s has %s bars, so it charts at %s and longer.", name, base, base)
-	}
-	bars, ok := p.byTf[tf]
-	if !ok {
-		bars = series.Resample(p.Bars.Bars, want)
-		p.byTf[tf] = bars
 	}
 	start := 0
 	if limit > 0 {
@@ -239,15 +227,53 @@ func CSVCandles(name, tf string, limit int) (series.Chart, error) {
 	} else if limit < 0 {
 		start = min(len(bars), -limit)
 	}
+	ch.Candles = append([]series.Candle{}, bars[start:]...)
+	return ch, nil
+}
+
+// CSVCandlesBefore is CSVCandles cut to the bars that opened before end, the last limit of them, for replay
+// and compare. Reached is true when the file has no more before them. Only those bars are copied.
+func CSVCandlesBefore(name, tf string, end int64, limit int) (series.Chart, error) {
+	mu.Lock()
+	defer mu.Unlock()
+	bars, ch, err := csvChart(name, tf)
+	if err != nil {
+		return series.Chart{}, err
+	}
+	i := sort.Search(len(bars), func(i int) bool { return bars[i].Time >= end })
+	start := max(0, i-limit)
+	ch.Candles, ch.Reached = append([]series.Candle{}, bars[start:i]...), start == 0
+	return ch, nil
+}
+
+// csvChart is the import's bars at tf, which are the cache's and mustn't be changed, and a chart without
+// them. The caller holds mu.
+func csvChart(name, tf string) ([]series.Candle, series.Chart, error) {
+	p, err := load(name)
+	if err != nil {
+		return nil, series.Chart{}, err
+	}
+	want, err := series.ParseTf(tf)
+	if err != nil {
+		return nil, series.Chart{}, err
+	}
+	if want.Seconds < p.BaseSeconds {
+		base := TfLabel(p.BaseSeconds)
+		return nil, series.Chart{}, bad(400, "%s has %s bars, so it charts at %s and longer.", name, base, base)
+	}
+	bars, ok := p.byTf[tf]
+	if !ok {
+		bars = series.Resample(p.Bars.Bars, want)
+		p.byTf[tf] = bars
+	}
 	note := fmt.Sprintf("Your own bars from %s.csv.", name)
 	if want.Seconds > p.BaseSeconds {
 		note = fmt.Sprintf("Your own bars from %s.csv, built from its %s bars.", name, TfLabel(p.BaseSeconds))
 	}
-	return series.Chart{
+	return bars, series.Chart{
 		Symbol:   "CSV:" + name,
 		Tf:       tf,
 		Provider: fmt.Sprintf("Your file %s.csv", name),
-		Candles:  append([]series.Candle{}, bars[start:]...),
 		Notes:    []string{note},
 	}, nil
 }

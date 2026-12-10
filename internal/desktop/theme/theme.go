@@ -68,6 +68,9 @@ type Tokens struct {
 	// ToolChevron is the chevron on the strip at the right of a drawing-column button, which opens its
 	// flyout or its menu.
 	ToolChevron color.NRGBA
+	// FloatingBg is the card of the selected drawing's toolbar, and Grip the dots of the grip at its left
+	// (measurements 25.2).
+	FloatingBg, Grip color.NRGBA
 
 	Scrim color.NRGBA // over the window under a dialog
 
@@ -94,7 +97,7 @@ var (
 		ToggleOnBg: Hex("#f2f2f2"), ToggleOnText: Hex("#000000"), PrimaryHover: Hex("#dbdbdb"), TabTrack: Hex("#464646"),
 		StarHover: Hex("#464646"), StarHoverOn: RGBA(99, 99, 99, 0.4), SwitchOff: Hex("#636363"), SwitchThumb: Hex("#222222"),
 		TooltipBg: Hex("#303030"), TooltipText: Hex("#f2f2f2"), TooltipKey: Hex("#636363"),
-		ToolChevron: Hex("#8c8c8c"), FlyoutBg: Hex("#131313"),
+		ToolChevron: Hex("#8c8c8c"), FlyoutBg: Hex("#131313"), FloatingBg: Hex("#131313"), Grip: Hex("#555555"),
 		Scrim:  RGBA(26, 26, 26, 0.4),
 		Legend: Hex("#dbdbdb"), Crosshair: Hex("#9c9c9c"), CrosshairLabel: Hex("#303030"),
 		ShadowAlpha: 1, ShadowEdgeAlpha: 1,
@@ -112,7 +115,7 @@ var (
 		ToggleOnBg: Hex("#222222"), ToggleOnText: Hex("#ffffff"), PrimaryHover: Hex("#464646"), TabTrack: Hex("#f2f2f2"),
 		StarHover: Hex("#dbdbdb"), StarHoverOn: RGBA(99, 99, 99, 0.4), SwitchOff: Hex("#9c9c9c"), SwitchThumb: Hex("#ffffff"),
 		TooltipBg: Hex("#222222"), TooltipText: Hex("#f2f2f2"), TooltipKey: Hex("#636363"),
-		ToolChevron: Hex("#000000"), FlyoutBg: Hex("#ffffff"),
+		ToolChevron: Hex("#000000"), FlyoutBg: Hex("#ffffff"), FloatingBg: Hex("#ffffff"), Grip: Hex("#b8b8b8"),
 		Scrim:  RGBA(209, 209, 209, 0.3),
 		Legend: Hex("#000000"), Crosshair: Hex("#9c9c9c"), CrosshairLabel: Hex("#000000"),
 		ShadowAlpha: 0.08, ShadowEdgeAlpha: 0.14,

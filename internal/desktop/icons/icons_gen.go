@@ -11,6 +11,22 @@ var (
 		12, 5.5,
 		17.5, 11,
 	}}
+	Bin = &Icon{box: 28, stroke: 1, verbs: "MLMLLLMLLLMLML", coords: []float32{
+		7.5, 8.5,
+		20.5, 8.5,
+		11.5, 8.5,
+		11.5, 6.5,
+		16.5, 6.5,
+		16.5, 8.5,
+		9.5, 8.5,
+		10.5, 21.5,
+		17.5, 21.5,
+		18.5, 8.5,
+		12.5, 11.5,
+		12.5, 18.5,
+		15.5, 11.5,
+		15.5, 18.5,
+	}}
 	Calendar = &Icon{box: 24, stroke: 1.6, verbs: "MLCLCLCLCZMLMLML", coords: []float32{
 		6, 5,
 		18, 5,
@@ -148,6 +164,34 @@ var (
 		9, 10.3431, 10.3431, 9, 12, 9,
 		13.6569, 9, 15, 10.3431, 15, 12,
 	}}
+	Gear = &Icon{box: 28, stroke: 1, verbs: "MCCCCZMCCCCZMLMLMLMLMLMLMLML", coords: []float32{
+		20.5, 14,
+		20.5, 17.5899, 17.5899, 20.5, 14, 20.5,
+		10.4101, 20.5, 7.5, 17.5899, 7.5, 14,
+		7.5, 10.4101, 10.4101, 7.5, 14, 7.5,
+		17.5899, 7.5, 20.5, 10.4101, 20.5, 14,
+		16.5, 14,
+		16.5, 15.3807, 15.3807, 16.5, 14, 16.5,
+		12.6193, 16.5, 11.5, 15.3807, 11.5, 14,
+		11.5, 12.6193, 12.6193, 11.5, 14, 11.5,
+		15.3807, 11.5, 16.5, 12.6193, 16.5, 14,
+		20.01, 16.49,
+		21.85, 17.25,
+		16.49, 20.01,
+		17.25, 21.85,
+		11.51, 20.01,
+		10.75, 21.85,
+		7.99, 16.49,
+		6.15, 17.25,
+		7.99, 11.51,
+		6.15, 10.75,
+		11.51, 7.99,
+		10.75, 6.15,
+		16.49, 7.99,
+		17.25, 6.15,
+		20.01, 11.51,
+		21.85, 10.75,
+	}}
 	Help = &Icon{box: 24, stroke: 1.6, verbs: "MCCCCZMCCCCLMCCCCZ", coords: []float32{
 		21, 12,
 		21, 16.9706, 16.9706, 21, 12, 21,
@@ -201,6 +245,30 @@ var (
 		18.5, 16.8954, 19.3954, 16, 20.5, 16,
 		21.6046, 16, 22.5, 16.8954, 22.5, 18,
 		22.5, 19.5,
+	}}
+	LineDashed = &Icon{box: 28, stroke: 1, verbs: "MLMLML", coords: []float32{
+		4.5, 14.5,
+		8.5, 14.5,
+		11.5, 14.5,
+		16.5, 14.5,
+		19.5, 14.5,
+		23.5, 14.5,
+	}}
+	LineDotted = &Icon{box: 28, stroke: 1, verbs: "MLMLMLMLML", coords: []float32{
+		4.5, 14.5,
+		5.5, 14.5,
+		9, 14.5,
+		10, 14.5,
+		13.5, 14.5,
+		14.5, 14.5,
+		18, 14.5,
+		19, 14.5,
+		22.5, 14.5,
+		23.5, 14.5,
+	}}
+	LineSolid = &Icon{box: 28, stroke: 1, verbs: "ML", coords: []float32{
+		4.5, 14.5,
+		23.5, 14.5,
 	}}
 	LockOpen = &Icon{box: 28, stroke: 1, verbs: "MLCLCLCLCZMLCCLML", coords: []float32{
 		9.5, 13.5,
@@ -290,6 +358,10 @@ var (
 		16.5, 7.5,
 		18.5, 9.5,
 	}}
+	Minus = &Icon{box: 24, stroke: 1.6, verbs: "ML", coords: []float32{
+		5, 12,
+		19, 12,
+	}}
 	Moon = &Icon{box: 24, stroke: 1.6, verbs: "MCCCCCZ", coords: []float32{
 		20, 14.5,
 		18.5859, 17.8094, 15.1361, 19.7671, 11.5699, 19.2842,
@@ -350,6 +422,13 @@ var (
 		17.5, 18.5,
 		15.5, 7.5,
 		12.5, 20.5,
+	}}
+	ScrollLatest = &Icon{box: 24, stroke: 1.6, verbs: "MLLML", coords: []float32{
+		6, 6,
+		12, 12,
+		6, 18,
+		17, 6,
+		17, 18,
 	}}
 	Search = &Icon{box: 24, stroke: 1.6, verbs: "MCCCCZML", coords: []float32{
 		17.5, 11,
@@ -433,6 +512,40 @@ var (
 		8.29, 13.91,
 		3.82, 10.04,
 		9.71, 9.54,
+	}}
+	StyleFill = &Icon{box: 28, stroke: 1, verbs: "MLLLZMLMCCCCZ", coords: []float32{
+		4.5, 13.5,
+		12.5, 5.5,
+		20.5, 13.5,
+		12.5, 21.5,
+		4.5, 13.5,
+		20.5, 13.5,
+		24.5, 19,
+		24.5, 20.7, 23.6, 22, 22.5, 22,
+		21.4, 22, 20.5, 20.7, 20.5, 19,
+		20.5, 17.3, 22.5, 14.5, 22.5, 14.5,
+		22.5, 14.5, 24.5, 17.3, 24.5, 19,
+	}}
+	StyleLine = &Icon{box: 28, stroke: 1, verbs: "MLLLLZMLML", coords: []float32{
+		5.5, 22.5,
+		7, 17.5,
+		19, 5.5,
+		22.5, 9,
+		10.5, 21,
+		16.5, 7.5,
+		20, 11,
+		7, 17.5,
+		10.5, 21,
+	}}
+	StyleText = &Icon{box: 28, stroke: 1, verbs: "MLLLMLML", coords: []float32{
+		6.5, 8.5,
+		6.5, 5.5,
+		21.5, 5.5,
+		21.5, 8.5,
+		14, 5.5,
+		14, 22.5,
+		11, 22.5,
+		17, 22.5,
 	}}
 	TabCanvas = &Icon{box: 28, stroke: 1, verbs: "MLLLZMLMLMLML", coords: []float32{
 		4.5, 5.5,
@@ -1013,6 +1126,34 @@ var (
 		11.5, 20.5,
 		24.5, 20.5,
 	}}
+	Width1 = &Icon{box: 28, stroke: 1, verbs: "ML", coords: []float32{
+		5.5, 14.5,
+		22.5, 14.5,
+	}}
+	Width2 = &Icon{box: 28, stroke: 1, verbs: "MLML", coords: []float32{
+		5.5, 14,
+		22.5, 14,
+		5.5, 15,
+		22.5, 15,
+	}}
+	Width3 = &Icon{box: 28, stroke: 1, verbs: "MLMLML", coords: []float32{
+		5.5, 13.5,
+		22.5, 13.5,
+		5.5, 14.5,
+		22.5, 14.5,
+		5.5, 15.5,
+		22.5, 15.5,
+	}}
+	Width4 = &Icon{box: 28, stroke: 1, verbs: "MLMLMLML", coords: []float32{
+		5.5, 13,
+		22.5, 13,
+		5.5, 14,
+		22.5, 14,
+		5.5, 15,
+		22.5, 15,
+		5.5, 16,
+		22.5, 16,
+	}}
 	ZoomIn = &Icon{box: 28, stroke: 1, verbs: "MCCCCZMLMLML", coords: []float32{
 		19, 12.5,
 		19, 16.0899, 16.0899, 19, 12.5, 19,
@@ -1045,6 +1186,7 @@ var all = []struct {
 	icon *Icon
 }{
 	{"ArrowUp", ArrowUp},
+	{"Bin", Bin},
 	{"Calendar", Calendar},
 	{"Check", Check},
 	{"ChevronDown", ChevronDown},
@@ -1061,24 +1203,33 @@ var all = []struct {
 	{"Eraser", Eraser},
 	{"EyeOff", EyeOff},
 	{"Eye", Eye},
+	{"Gear", Gear},
 	{"Help", Help},
 	{"IndicatorsBar", IndicatorsBar},
 	{"Indicators", Indicators},
 	{"KeepDrawing", KeepDrawing},
+	{"LineDashed", LineDashed},
+	{"LineDotted", LineDotted},
+	{"LineSolid", LineSolid},
 	{"LockOpen", LockOpen},
 	{"Lock", Lock},
 	{"MagnetStrong", MagnetStrong},
 	{"Magnet", Magnet},
 	{"Measure", Measure},
+	{"Minus", Minus},
 	{"Moon", Moon},
 	{"More", More},
 	{"Plus", Plus},
 	{"Redo", Redo},
 	{"Reset", Reset},
 	{"Scripts", Scripts},
+	{"ScrollLatest", ScrollLatest},
 	{"Search", Search},
 	{"Settings", Settings},
 	{"Star", Star},
+	{"StyleFill", StyleFill},
+	{"StyleLine", StyleLine},
+	{"StyleText", StyleText},
 	{"TabCanvas", TabCanvas},
 	{"TabStatus", TabStatus},
 	{"ToolChannel", ToolChannel},
@@ -1116,6 +1267,10 @@ var all = []struct {
 	{"TypeStep", TypeStep},
 	{"Undo", Undo},
 	{"Watchlist", Watchlist},
+	{"Width1", Width1},
+	{"Width2", Width2},
+	{"Width3", Width3},
+	{"Width4", Width4},
 	{"ZoomIn", ZoomIn},
 	{"ZoomOut", ZoomOut},
 }

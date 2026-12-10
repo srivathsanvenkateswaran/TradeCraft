@@ -60,6 +60,12 @@ var goldenPoses = map[string]func(t *testing.T, w *kittest.Window, s float32){
 		r := findText(t, w, "NVDA")
 		w.Move(float32(r.Max.X)+20*s, float32(r.Min.Y+r.Max.Y)/2)
 	},
+	// The colour popup is open under the line's colour button, with its lower half, Line's thickness and
+	// style and one own colour.
+	"styles": func(t *testing.T, w *kittest.Window, s float32) {
+		press(t, w, "Line color")
+		w.Frame()
+	},
 	// The pointer rests on the bar button, whose tooltip shows below it with its keys and its ear.
 	"tips": func(t *testing.T, w *kittest.Window, s float32) {
 		pointAt(t, w, "Go to")

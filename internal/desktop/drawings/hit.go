@@ -28,6 +28,26 @@ func Hit(s *Scene, at Pt, reach float64) bool {
 	return false
 }
 
+// HitText is whether `at` is inside an Editable label of s: the drawing's text, or what stands in its place.
+func HitText(s *Scene, at Pt) bool {
+	for i := range s.Labels {
+		if l := &s.Labels[i]; l.Editable && l.Rect != ([4]Pt{}) && contains(l.Rect[:], at) {
+			return true
+		}
+	}
+	return false
+}
+
+// HitHint is whether `at` is inside a Hint label of s: the "Add text" that opens the text box.
+func HitHint(s *Scene, at Pt) bool {
+	for i := range s.Labels {
+		if l := &s.Labels[i]; l.Hint && l.Rect != ([4]Pt{}) && contains(l.Rect[:], at) {
+			return true
+		}
+	}
+	return false
+}
+
 // segmentDistance is the distance from p to the segment a–b, which is the distance to a when a is b.
 func segmentDistance(a, b, p Pt) float64 {
 	dx, dy := b.X-a.X, b.Y-a.Y
@@ -69,8 +89,28 @@ func HitHandle(hs []Handle, at Pt, tol float64) int {
 	return best
 }
 
+// Empty is whether s has nothing in the pane: what Bounds is false for, without working the rectangle out.
+// The chart asks it for every scene of every build.
+func (s *Scene) Empty() bool {
+	if len(s.Lines) > 0 || len(s.Dots) > 0 {
+		return false
+	}
+	for i := range s.Fills {
+		if len(s.Fills[i].P) > 0 {
+			return false
+		}
+	}
+	for i := range s.Labels {
+		if !s.Labels[i].Hint {
+			return false
+		}
+	}
+	return true
+}
+
 // Bounds is the rectangle that holds everything of s in the pane, for leaving out a drawing that is off
-// screen: its lines, fills and dots, and its labels' Rects, or their points before the chart has placed them.
+// screen: its lines, fills and dots, and its labels' Rects, or their points before the chart has placed them,
+// but for a Hint's.
 // Marks are on the axes and don't count. It is false for a scene with nothing in the pane.
 func Bounds(s *Scene) (lo, hi Pt, ok bool) {
 	lo, hi = Pt{math.Inf(1), math.Inf(1)}, Pt{math.Inf(-1), math.Inf(-1)}
@@ -92,6 +132,9 @@ func Bounds(s *Scene) (lo, hi Pt, ok bool) {
 		add(d.At, d.R)
 	}
 	for _, l := range s.Labels {
+		if l.Hint {
+			continue // there only while the pointer is on the drawing: what hangs from it doesn't follow it
+		}
 		if l.Rect == ([4]Pt{}) {
 			add(l.At, 0)
 			continue

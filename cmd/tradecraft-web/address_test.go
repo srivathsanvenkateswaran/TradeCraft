@@ -130,7 +130,8 @@ func (s savedBy) Do(ctx context.Context, r webclient.Request) (int, []byte, erro
 }
 
 // An address that asks for another chart than the state's is saved, one that asks for the same isn't, and
-// with a state that didn't load nothing is, whatever the address asks for.
+// with a state that didn't load nothing is, whatever the address asks for. A state with charts and no zone saves
+// the local time with its first change (the shell's update), as today's browser version reads it.
 func TestWhatAnAddressSaves(t *testing.T) {
 	loaded := fakeServer{
 		"GET /api/health": `{"dataDirId":"abc","dataDir":"/data","drawingsBySymbol":true}`,
@@ -142,8 +143,8 @@ func TestWhatAnAddressSaves(t *testing.T) {
 	}{
 		{loaded, "", "ETHUSDT", ""},
 		{loaded, "?symbol=BINANCE%3AETHUSDT&interval=60", "ETHUSDT", ""},
-		{loaded, "?symbol=US%3AAAPL&interval=240", "AAPL", `{"panes":[{"symbol":"US:AAPL","tf":"4h"}]}`},
-		{loaded, "?symbol=%3Cimg%20src%3Dx%3E", "<IMG SRC=X>", `{"panes":[{"symbol":"<IMG SRC=X>","tf":"1h"}]}`},
+		{loaded, "?symbol=US%3AAAPL&interval=240", "AAPL", `{"panes":[{"symbol":"US:AAPL","tf":"4h"}],"settings":{"utc":false}}`},
+		{loaded, "?symbol=%3Cimg%20src%3Dx%3E", "<IMG SRC=X>", `{"panes":[{"symbol":"<IMG SRC=X>","tf":"1h"}],"settings":{"utc":false}}`},
 		{fakeServer{}, "?symbol=US%3AAAPL&interval=240", "AAPL", ""},
 	} {
 		srv := savedBy{c.srv, make(chan string, 10)}

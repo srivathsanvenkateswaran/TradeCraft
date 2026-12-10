@@ -28,4 +28,15 @@ func init() {
 		ts.w.Move(x, y)
 		ts.w.Advance(time.Second)
 	}}
+	// A Text was just placed in the middle of the chart: its box is open, empty, with "Add text" at half the
+	// text's opacity and the caret, which is on in the frame the box opens.
+	goldenPoses["textbox"] = goldenScene{pose: func(t *testing.T, ts *testShell, s float32) {
+		ts.armTool("text")
+		r := ts.regions.chart
+		ts.w.Click(float32(r.Min.X+r.Dx()/2), float32(r.Min.Y+r.Dy()/2))
+		ts.w.Frame()
+		if !ts.text.open {
+			t.Fatal("the text box isn't open")
+		}
+	}}
 }

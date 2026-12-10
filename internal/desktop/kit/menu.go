@@ -2,6 +2,7 @@ package kit
 
 import (
 	"image"
+	"image/color"
 	"strings"
 
 	"gioui.org/io/event"
@@ -45,6 +46,13 @@ type MenuItem struct {
 	// switch is on. The menu reports a toggle with Toggled and stays open; the caller changes On.
 	Trailing Trailing
 	On       bool
+	// Sub is a submenu: the row has a chevron at its right, and the pointer resting on it, a click or Right
+	// opens these rows beside the menu (measurements 30.9). SubPicked reports a pick in it. SubWidth is the
+	// submenu's least width.
+	Sub      []MenuItem
+	SubWidth unit.Dp
+	// Radio is that the tick is one of a pick-one group. It is drawn as the same check mark (30.9).
+	Radio bool
 }
 
 // separator is whether the item is a line.
@@ -70,6 +78,10 @@ type Menu struct {
 	// Beside opens the menu where a flyout opens, with the rows of a menu without icons: the drawing column's
 	// Hide and Remove menus (24.4).
 	Beside bool
+	// Context is TradingView's right-click menu (measurements 10 and 15.1): rows 32 dp high from edge to edge
+	// of the card with square corners, a column of 28 dp for a tick or an icon 8 dp in, the label 40 dp in,
+	// the keys in 12 sp with a space between them at the right, and a line of 1 dp with 6 above and below.
+	Context bool
 	// ToolCard is the drawing column's card: corners of FlyoutRadius and FlyoutBg (24.4, read again on
 	// 2026-12-09). Other menus keep MenuRadius and MenuBg.
 	ToolCard bool
@@ -95,6 +107,16 @@ type Menu struct {
 	area       bool  // the tag of the handler that knows whether the pointer is over the menu
 	wheel      scroller
 	opened     bool // open has run and the menu wasn't drawn since
+	under      bool // OpenUnder opened it
+
+	// sub is the submenu of row subOf while it is open, and parent the menu a submenu belongs to.
+	sub    *Menu
+	subOf  int
+	parent *Menu
+	// subWas is whether the submenu was open at the last update: the menu takes the keys back when it closes.
+	subWas     bool
+	subPick    [2]int // not yet returned by SubPicked
+	hasSubPick bool
 }
 
 // menuRow is what the menu keeps for an item.
@@ -109,6 +131,11 @@ type menuRow struct {
 	keys     string
 	header   string // headerOf in capitals
 	headerOf string
+
+	// Where the last frame drew the row's tick and the chevron of its submenu, in the row; empty for none.
+	// For tests.
+	mark, chevron image.Rectangle
+	markColor     color.NRGBA
 }
 
 func (r *menuRow) anchor() (event.Tag, image.Point) { return r, r.size }
@@ -152,7 +179,40 @@ const (
 	menuStarIcon   unit.Dp = 18
 	menuStarRadius unit.Dp = 4
 	menuSwitchPad  unit.Dp = 8 // from a switch to the row's right edge
+
+	// A context menu's (Menu.Context), measured on tradingview.com's chart, price scale and time scale menus on
+	// 2026-12-09 (30.12): rows inset menuInset from each side of a card with corners of contextRadius, the hover
+	// a rounded rectangle on the inset row, the tick's or the icon's 28 dp column 10 dp from the card's left
+	// edge, the label 42 dp from it, the keys ending 10 dp from its right edge. These are from the card's edges.
+	contextRadius  unit.Dp = 10
+	contextColumnX unit.Dp = 10
+	contextColumn  unit.Dp = 28
+	contextLabelX  unit.Dp = 42
+	contextPadY    unit.Dp = 6 // above the first row and under the last
+	contextRight   unit.Dp = 10
+
+	// A submenu's chevron: an 18 dp box 28 dp from the card's right edge (30.12: at 250 in a 278 dp menu, at 133
+	// in a 160.7 dp one), in the keys' colour.
+	subChevron  unit.Dp = 18
+	subChevronR unit.Dp = 28
+	subGap      unit.Dp = 16 // (P) between the label and the chevron, at least
+
+	// A context menu that hangs from a button: the selected drawing's toolbar's Width, Style and Font size popups
+	// (25.2): rows from edge to edge of a card of MenuRadius with a square hover, the icon 8 dp in, the label 40,
+	// the keys 12 from the edge in SwitchOff's colour.
+	popupColumnX unit.Dp = 8
+	popupLabelX  unit.Dp = 40
+	popupRight   unit.Dp = 12
 )
+
+// rightClick is whether the menu has the right-click look (30.12): a context menu opened at a point, with OpenAt or
+// OpenUnder, and a submenu of one. A context menu that hangs from a button keeps 25.2's look.
+func (m *Menu) rightClick() bool {
+	if m.parent != nil {
+		return m.parent.rightClick()
+	}
+	return m.Context && m.popup.From == nil
+}
 
 // menuKeysStyle is the text of a row's shortcut: 12 sp, smaller than the label's 14.
 const menuKeysStyle = Small
@@ -166,7 +226,14 @@ func (m *Menu) Open(h *Host, from Anchor) {
 
 // OpenAt opens the menu at a place of the window, in px, such as that of a right click.
 func (m *Menu) OpenAt(h *Host, at image.Rectangle) {
-	m.popup.From, m.popup.At = nil, at
+	m.popup.From, m.popup.At, m.under = nil, at, false
+	m.open(h)
+}
+
+// OpenUnder opens the menu right under r, a place of the window in px, with their right edges in line: the
+// crosshair's plus button's menu (30.12).
+func (m *Menu) OpenUnder(h *Host, r image.Rectangle) {
+	m.popup.From, m.popup.At, m.under = nil, r, true
 	m.open(h)
 }
 
@@ -181,6 +248,19 @@ func (m *Menu) open(h *Host) {
 	m.popup.Lift = 0
 	if m.Flyout || m.Beside {
 		m.popup.Place, m.popup.Lift = RightOf, menuInset
+	}
+	if m.Context && m.popup.From == nil {
+		// A right-click menu: its corner at the pointer, and up or left to end on the window's edge when it
+		// doesn't fit (30.12).
+		m.popup.Place, m.popup.Gap, m.popup.Flush = AtPoint, 0, true
+		if m.under {
+			m.popup.Place = BelowRight
+		}
+	}
+	if m.parent != nil {
+		// Its left edge on its row's right edge, 6 dp inside the menu's (30.12), its top level with the row when it
+		// fits, and as high as the window when it is longer (30.9; the top is P).
+		m.popup.Place, m.popup.Gap, m.popup.Lift, m.popup.Flush = RightOf, 0, 0, true
 	}
 	if m.host != h || !h.IsOpen(&m.popup) {
 		m.hot, m.scroll, m.most, m.reveal, m.hasPick, m.over, m.opened = -1, 0, 0, -1, false, false, true
@@ -219,6 +299,79 @@ func (m *Menu) Toggled(gtx layout.Context) (int, bool) {
 	i := m.toggled[0]
 	m.toggled = append(m.toggled[:0], m.toggled[1:]...)
 	return i, true
+}
+
+// SubPicked is the row of a submenu that was chosen, once: item is the menu's row the submenu is of, sub the
+// submenu's. Both menus have closed by then. Picked doesn't report it.
+func (m *Menu) SubPicked(gtx layout.Context) (item, sub int, ok bool) {
+	m.update(gtx)
+	if !m.hasSubPick {
+		return 0, 0, false
+	}
+	m.hasSubPick = false
+	return m.subPick[0], m.subPick[1], true
+}
+
+// subOpen is whether the submenu is open.
+func (m *Menu) subOpen() bool { return m.sub != nil && m.host != nil && m.sub.IsOpen(m.host) }
+
+// openSub opens the submenu of item i beside its row. keyed highlights its ticked row, or its first.
+func (m *Menu) openSub(i int, keyed bool) {
+	if m.sub == nil {
+		m.sub = &Menu{}
+	}
+	it := &m.Items[i]
+	sub := m.sub
+	if !(m.subOpen() && m.subOf == i) {
+		*sub = Menu{Items: it.Sub, Context: m.Context, ToolCard: m.ToolCard, MinWidth: it.SubWidth, parent: m, rows: sub.rows}
+		m.subOf = i
+		sub.popup.From = &m.rows[i]
+		sub.open(m.host)
+	}
+	if keyed {
+		sub.hot = -1
+		for k := range sub.Items {
+			if sub.Items[k].Checked && sub.choosable(k) {
+				sub.highlight(k)
+				break
+			}
+		}
+		if sub.hot < 0 {
+			sub.step(-1, 1)
+		}
+	}
+}
+
+// closeSub closes the submenu.
+func (m *Menu) closeSub() {
+	if m.subOpen() {
+		m.host.Close(&m.sub.popup)
+	}
+}
+
+// updateSub reads what was picked in the submenu, and opens or closes it as the pointer and the highlight go:
+// it opens at once when the pointer is on its row, and closes when another row is highlighted.
+func (m *Menu) updateSub(gtx layout.Context) {
+	if m.sub != nil && m.sub.host != nil {
+		if j, ok := m.sub.Picked(gtx); ok {
+			m.subPick, m.hasSubPick = [2]int{m.subOf, j}, true
+			m.host.Close(&m.popup)
+			gtx.Execute(op.InvalidateCmd{})
+			return
+		}
+	}
+	if h := m.hot; h >= 0 && h < len(m.Items) && h < len(m.rows) {
+		switch {
+		case m.subOpen() && m.subOf != h:
+			m.closeSub()
+		case len(m.Items[h].Sub) > 0 && m.choosable(h) && m.rows[h].hovered && !m.subOpen():
+			m.openSub(h, false)
+		}
+	}
+	if open := m.subOpen(); m.subWas && !open {
+		gtx.Execute(key.FocusCmd{Tag: &m.popup}) // the keys are the menu's again
+	}
+	m.subWas = m.subOpen()
 }
 
 // Picked is the index of the item that was chosen, once. The menu has closed by then, so a dialog that is
@@ -348,7 +501,10 @@ func (m *Menu) update(gtx layout.Context) {
 			case pointer.Enter:
 				r.hovered, entered = true, true
 			case pointer.Leave, pointer.Cancel:
-				r.hovered, r.pressed, left = false, r.pressed && e.Kind == pointer.Leave, true
+				// A Cancel comes to a row that the pointer wasn't on as well, as when a submenu takes the keys:
+				// it leaves a highlight that a key put there.
+				left = left || r.hovered || e.Kind == pointer.Leave
+				r.hovered, r.pressed = false, r.pressed && e.Kind == pointer.Leave
 			case pointer.Press:
 				r.pressed = e.Source != pointer.Mouse || e.Buttons == pointer.ButtonPrimary
 			case pointer.Release:
@@ -356,6 +512,8 @@ func (m *Menu) update(gtx layout.Context) {
 				case !r.pressed || !r.hovered:
 				case m.Items[i].Trailing == TrailingSwitch:
 					m.toggle(i)
+				case len(m.Items[i].Sub) > 0:
+					m.openSub(i, false)
 				default:
 					m.pick(i)
 					return
@@ -422,6 +580,7 @@ func (m *Menu) update(gtx layout.Context) {
 			key.Filter{Focus: p, Name: key.NameHome}, key.Filter{Focus: p, Name: key.NameEnd},
 			key.Filter{Focus: p, Name: key.NameReturn}, key.Filter{Focus: p, Name: key.NameEnter},
 			key.Filter{Focus: p, Name: key.NameTab, Optional: key.ModShift},
+			key.Filter{Focus: p, Name: key.NameRightArrow}, key.Filter{Focus: p, Name: key.NameLeftArrow},
 		)
 		if !ok {
 			break
@@ -438,6 +597,15 @@ func (m *Menu) update(gtx layout.Context) {
 			m.move(-1)
 		case key.NameTab:
 			m.tab(e.Modifiers.Contain(key.ModShift))
+		case key.NameRightArrow:
+			if m.hot >= 0 && m.hot < len(m.Items) && len(m.Items[m.hot].Sub) > 0 && m.choosable(m.hot) {
+				m.openSub(m.hot, true)
+			}
+		case key.NameLeftArrow:
+			if m.parent != nil { // a submenu closes, and its menu has the keys again
+				m.host.Close(&m.popup)
+				return
+			}
 		case key.NameHome:
 			m.step(-1, 1)
 		case key.NameEnd:
@@ -447,12 +615,15 @@ func (m *Menu) update(gtx layout.Context) {
 			case m.hot < 0 || m.hot >= len(m.Items) || !m.choosable(m.hot):
 			case m.onTrailing && m.starred(m.hot), m.Items[m.hot].Trailing == TrailingSwitch:
 				m.toggle(m.hot)
+			case len(m.Items[m.hot].Sub) > 0:
+				m.openSub(m.hot, true)
 			default:
 				m.pick(m.hot)
 				return
 			}
 		}
 	}
+	m.updateSub(gtx)
 }
 
 // layout is the popup's content.
@@ -501,10 +672,10 @@ func (m *Menu) card(gtx layout.Context, th *Theme, goos string, h *Host) layout.
 	}
 	// The labels are 14 sp and the keys 12 sp, as TradingView's are in both kinds of menu.
 	style, rowHeight := Roomy, gtx.Dp(menuRowHeight)
-	if withIcons {
+	if withIcons && !m.Context {
 		rowHeight = gtx.Dp(menuIconRow)
 	}
-	inset, right := gtx.Dp(menuInset), gtx.Dp(menuTextPad)
+	inset, insetY, right := gtx.Dp(menuInset), gtx.Dp(menuInset), gtx.Dp(menuTextPad)
 	// Where a row's parts begin, from the row's left edge.
 	tickX, iconX, labelX := 0, 0, gtx.Dp(menuTextPad)
 	if withIcons {
@@ -518,6 +689,20 @@ func (m *Menu) card(gtx layout.Context, th *Theme, goos string, h *Host) layout.
 		iconX = labelX
 		labelX += gtx.Dp(menuIcon) + gtx.Dp(menuIconGap)
 	}
+	if m.Context {
+		// The tick and the icon share the column; the label is after it whether the row has either or not.
+		inset, insetY = gtx.Dp(menuInset), gtx.Dp(contextPadY)
+		right = gtx.Dp(contextRight) - inset
+		iconX = gtx.Dp(contextColumnX) - inset
+		if !m.rightClick() {
+			inset, right, iconX = 0, gtx.Dp(popupRight), gtx.Dp(popupColumnX)
+		}
+		tickX = iconX // the check mark fills the column (30.9)
+		labelX = gtx.Dp(contextLabelX) - inset
+		if !m.rightClick() {
+			labelX = gtx.Dp(popupLabelX)
+		}
+	}
 
 	// How wide and how high the rows are together.
 	width, y := 0, 0
@@ -525,7 +710,7 @@ func (m *Menu) card(gtx layout.Context, th *Theme, goos string, h *Host) layout.
 		it, r := &m.Items[i], &m.rows[i]
 		if r.keysFor != it.Keys || r.goos != goos {
 			r.keysFor, r.goos, r.keys = it.Keys, goos, it.Keys.Label(goos)
-			if m.Flyout && goos == "darwin" {
+			if (m.Flyout || m.Context) && goos == "darwin" {
 				r.keys = strings.Join(it.Keys.Parts(goos), " ")
 			}
 		}
@@ -554,14 +739,17 @@ func (m *Menu) card(gtx layout.Context, th *Theme, goos string, h *Host) layout.
 				// The control and what it has at its right are in the place of the row's right padding.
 				w += gtx.Dp(menuKeysGap) + trailingRect(gtx, it.Trailing, image.Pt(0, rowHeight)).Dx() + trailingPad(gtx, it.Trailing) - right
 			}
+			if len(it.Sub) > 0 {
+				w += gtx.Dp(subGap) + gtx.Dp(subChevronR) - inset - right
+			}
 			width = max(width, w)
 		}
 		y += r.height
 	}
-	size := image.Pt(max(width+2*inset, gtx.Dp(m.MinWidth), gtx.Constraints.Min.X), y+2*inset)
+	size := image.Pt(max(width+2*inset, gtx.Dp(m.MinWidth), gtx.Constraints.Min.X), y+2*insetY)
 	size.X = min(size.X, gtx.Constraints.Max.X)
 	size.Y = min(size.Y, gtx.Constraints.Max.Y)
-	view := size.Y - 2*inset // what of the rows shows
+	view := size.Y - 2*insetY // what of the rows shows
 	m.most = max(0, y-view)
 	if m.reveal >= 0 && m.reveal < len(m.rows) {
 		r := &m.rows[m.reveal]
@@ -571,9 +759,12 @@ func (m *Menu) card(gtx layout.Context, th *Theme, goos string, h *Host) layout.
 	m.scroll = max(0, min(m.scroll, m.most))
 
 	card := image.Rectangle{Max: size}
-	if m.ToolCard {
+	switch {
+	case m.ToolCard:
 		menuCard(gtx, th, card, FlyoutRadius, th.FlyoutBg)
-	} else {
+	case m.rightClick():
+		menuCard(gtx, th, card, contextRadius, th.MenuBg)
+	default:
 		MenuCard(gtx, th, card)
 	}
 	line := max(1, gtx.Dp(1))
@@ -586,7 +777,7 @@ func (m *Menu) card(gtx layout.Context, th *Theme, goos string, h *Host) layout.
 	rowWidth := size.X - 2*inset
 	for i := range m.Items {
 		it, r := &m.Items[i], &m.rows[i]
-		top := inset + r.y - m.scroll
+		top := insetY + r.y - m.scroll
 		if top+r.height <= 0 || top >= size.Y {
 			r.size = image.Point{}
 			continue
@@ -612,7 +803,7 @@ func (m *Menu) card(gtx layout.Context, th *Theme, goos string, h *Host) layout.
 	if m.most > 0 && m.over {
 		w := gtx.Dp(menuThumb)
 		length := max(view*view/y, min(view, gtx.Dp(20)))
-		top := inset + int(int64(view-length)*int64(m.scroll)/int64(m.most))
+		top := insetY + int(int64(view-length)*int64(m.scroll)/int64(m.most))
 		Fill(gtx, image.Rect(size.X-line-w, top, size.X-line, top+length), w/2, th.Scroll)
 	}
 	area.Pop()
@@ -681,7 +872,7 @@ func (m *Menu) row(gtx layout.Context, th *Theme, i int, style TextStyle, tickX,
 	case it.Disabled:
 		content = theme.ForLinearBlend(theme.RGBA(content.R, content.G, content.B, disabledAlpha), fill)
 		keys = theme.ForLinearBlend(theme.RGBA(keys.R, keys.G, keys.B, disabledAlpha), fill)
-	case m.hot == i:
+	case m.hot == i, m.subOpen() && m.subOf == i:
 		fill = th.Hover
 	}
 	area := clip.Rect(rect).Push(gtx.Ops)
@@ -692,13 +883,28 @@ func (m *Menu) row(gtx layout.Context, th *Theme, i int, style TextStyle, tickX,
 	if !it.Disabled && gtx.Enabled() {
 		event.Op(gtx.Ops, r)
 	}
-	if fill != bg {
-		Fill(gtx, rect, gtx.Dp(menuRowRadius), fill)
+	popupLook := m.Context && !m.rightClick() // 25.2's
+	if popupLook && !it.Picked && !it.Disabled {
+		keys = th.SwitchOff // #636363 / #9c9c9c (15.1)
 	}
+	if fill != bg {
+		radius := gtx.Dp(menuRowRadius)
+		if popupLook {
+			radius = 0
+		}
+		Fill(gtx, rect, radius, fill)
+	}
+	r.mark, r.chevron = image.Rectangle{}, image.Rectangle{}
 	if ticks && it.Checked {
-		px := gtx.Dp(menuTick)
-		at := op.Offset(image.Pt(tickX, (r.size.Y-px)/2)).Push(gtx.Ops)
-		icons.Check.Draw(gtx, menuTick, content)
+		// A context menu's mark is a check mark as wide as its column, a radio group's too (30.9).
+		size := menuTick
+		if m.Context {
+			size = contextColumn
+		}
+		px := gtx.Dp(size)
+		r.mark, r.markColor = image.Rect(tickX, (r.size.Y-px)/2, tickX+px, (r.size.Y-px)/2+px), content
+		at := op.Offset(r.mark.Min).Push(gtx.Ops)
+		icons.Check.Draw(gtx, size, content)
 		at.Pop()
 	}
 	if withIcons && it.Icon != nil {
@@ -708,9 +914,26 @@ func (m *Menu) row(gtx layout.Context, th *Theme, i int, style TextStyle, tickX,
 		at.Pop()
 	}
 	right := r.size.X - gtx.Dp(menuTextPad)
+	inset := 0 // from the card's edge to the row's
+	switch {
+	case popupLook:
+		right = r.size.X - gtx.Dp(popupRight)
+	case m.Context:
+		inset = gtx.Dp(menuInset)
+		right = r.size.X - (gtx.Dp(contextRight) - inset)
+	}
 	trailing := trailingRect(gtx, it.Trailing, r.size)
 	if it.Trailing != TrailingNone {
 		right = trailing.Min.X - gtx.Dp(menuTextPad)
+	}
+	if len(it.Sub) > 0 {
+		x := r.size.X - (gtx.Dp(subChevronR) - inset)
+		px := gtx.Dp(subChevron)
+		r.chevron = image.Rect(x, (r.size.Y-px)/2, x+px, (r.size.Y-px)/2+px)
+		right = x - gtx.Dp(menuTextPad)
+		at := op.Offset(r.chevron.Min).Push(gtx.Ops)
+		icons.ChevronRight.Draw(gtx, subChevron, keys)
+		at.Pop()
 	}
 	if it.Trailing == TrailingSwitch {
 		at := op.Offset(trailing.Min).Push(gtx.Ops)

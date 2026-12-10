@@ -217,7 +217,8 @@ func TestScaleFromTheState(t *testing.T) {
 		{`{"log":true,"inverted":true}`, scale.Log, true},
 		{`{"log":true,"scale":"percent"}`, scale.Log, false}, // the browser turned log on beside a scale it doesn't read
 		{`{"log":false,"scale":"percent"}`, scale.Percent, false},
-		{`{"scale":"indexed","inverted":"yes"}`, scale.Normal, false},
+		{`{"scale":"indexed","inverted":"yes"}`, scale.Indexed, false},
+		{`{"scale":"dollars"}`, scale.Normal, false},
 		{`{"scale":7,"inverted":0}`, scale.Normal, false},
 	} {
 		v := viewOf(parse(t, `{"panes":[`+tc.pane+`]}`))
@@ -231,7 +232,7 @@ func TestScaleFromTheState(t *testing.T) {
 	if ts.chart.Mode() != scale.Percent || !ts.chart.Inverted() {
 		t.Fatalf("the chart starts in mode %v, inverted %v", ts.chart.Mode(), ts.chart.Inverted())
 	}
-	patch(t, ts, "panes", `[{"scale":"indexed","future":{"a":1}}]`)
+	patch(t, ts, "panes", `[{"scale":"dollars","future":{"a":1}}]`)
 	ts.w.Frame()
 	if ts.chart.Mode() != scale.Normal || ts.chart.Inverted() {
 		t.Fatalf("after another tab's change the chart is in mode %v, inverted %v", ts.chart.Mode(), ts.chart.Inverted())
@@ -239,7 +240,7 @@ func TestScaleFromTheState(t *testing.T) {
 	// The desktop's own changes keep what it doesn't know: the scale, and the key beside it.
 	ts.w.Press("I", key.ModAlt)
 	ts.w.Press("L", key.ModAlt)
-	if p := ts.pane(t); !isJSON(t, p, `{"scale":"indexed","future":{"a":1},"inverted":true,"log":true}`) {
+	if p := ts.pane(t); !isJSON(t, p, `{"scale":"dollars","future":{"a":1},"inverted":true,"log":true}`) {
 		t.Fatalf("the pane is %v", p)
 	}
 	patch(t, ts, "panes", `[{"scale":"percent"}]`)

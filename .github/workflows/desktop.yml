@@ -3,7 +3,7 @@ name: desktop
 on:
   pull_request:
   push:
-    branches: [main, "desktop/**", "web/**", "app/**"]
+    branches: [main, "desktop/**", "fix/**", "app/**", "web/**"]
   workflow_dispatch:
 
 permissions:
@@ -52,6 +52,7 @@ jobs:
         ./build/webbench/... ./internal/store/... ./internal/ta/... ./internal/customjs/... ./internal/providers/...
         ./internal/httpx/... ./internal/jsonx/... ./internal/adblock/... ./internal/alerts/... ./internal/backtest/...
         ./internal/quant/... ./internal/ptq/... ./internal/marketinfo/... ./internal/imports/... ./cmd/tradecraft-cli/...
+        ./internal/version/... ./build/notices/... ./internal/notices/...
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -64,6 +65,11 @@ jobs:
           node-version: 22
       - name: Test the browser UI's saving
         run: node --test "web/test/*.test.mjs"
+      # Fails when a dependency changed and the notices weren't regenerated, when a licence can't be named,
+      # or when one isn't on the allowed list; the message says what to do. It also downloads every module
+      # the releases link, which the notices tests then read without the network.
+      - name: Check the third-party notices
+        run: go run ./build/notices -check
       - run: go vet $PACKAGES
       - run: go test $PACKAGES
       # internal/state/... has internal/state/remote, the state in a page, whose saves and fetches are on
@@ -163,7 +169,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - run: TRADECRAFT_PERF_BUDGET=ci go test ./internal/desktop/chart -run 'TestOpBuildBudget|TestLiveUpdateTimes|TestDrawingsOpBuildBudget' -count=1 -v
+      - run: TRADECRAFT_PERF_BUDGET=ci go test ./internal/desktop/chart -run 'TestOpBuildBudget|TestLiveUpdateTimes|TestDrawingsOpBuildBudget|TestDrawingsPointerFrameBudget' -count=1 -v
       - run: TRADECRAFT_PERF_BUDGET=ci go test ./internal/desktop/shell -run 'TestShellOpBuildBudget' -count=1 -v
         if: ${{ !cancelled() }}
       - run: TRADECRAFT_PERF_BUDGET=ci go test ./internal/desktop/drawings -run 'TestHit1000IsFast' -count=1 -v

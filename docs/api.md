@@ -3,7 +3,7 @@
 Everything the app does goes through a small HTTP API on your own computer, so your scripts can use it too: pull bars and quotes, run backtests with the quant checks, and set alerts that call your webhook. Working examples in Python and Rust are in [`examples/`](../examples).
 
 - **Address:** `http://127.0.0.1:3777` (or the port TradeCraft printed when it started). `PORT=4000 ./start.sh` or `tradecraft -port 4000` picks one.
-- **This computer only.** The server answers requests addressed to `localhost` or `127.0.0.1`.
+- **This computer, and paired browsers.** The server answers requests from this computer addressed to `localhost`, `127.0.0.1` or `[::1]`. Started with `-host 0.0.0.0`, it also answers browsers on other machines once they are paired (README, "Open it from another machine"); any other request gets `401` with `{ "error": "..." }`, or a redirect to `/pair` for a page. A request over HTTP/1.0, or one that carries a proxy's header (`X-Forwarded-*`, `X-Real-IP`, `Forwarded`, `Via` and the like), counts as one from another machine.
 - **Writes need one header.** Every `POST`, `PUT`, `PATCH` and `DELETE` carries `x-qt: 1`. Reads need nothing.
 - **JSON in and out.** Errors come back as `{ "error": "..." }` with a 4xx or 5xx status.
 - **Times** are Unix seconds (UTC). Symbols are `EXCHANGE:TICKER` like the app's search (`BINANCE:BTCUSDT`, `US:AAPL`, `FX:EURUSD`, `CME:NQ1!`), and plain tickers (`btc`, `aapl`) are resolved for you.
@@ -19,6 +19,7 @@ The API reads data and runs research. Placing real orders isn't part of it; that
 | `GET /api/resolve?symbol=btc` | `{ id, exchange, ticker }`: what a typed symbol means |
 | `GET /api/search?q=apple` | Up to 30 `{ symbol, name, type, exchange }` matches |
 | `GET /api/candles?symbol=BTCUSDT&tf=1h&limit=500` | `{ symbol, tf, provider, candles: [{ time, open, high, low, close, volume }], notes }`, oldest first. `limit` is 10 to 20000 (default 1500) |
+| `GET /api/candles?symbol=BTCUSDT&tf=1h&limit=500&end=1600000000` | The same for the bars that opened before `end` (seconds since 1970; 0 or a time after now is now), for replay and compare. `reached` is true when the source ran out before `limit`, so no bars and `reached` is an end before the symbol's first bar. A symbol whose sources can't give older bars (Kraken, BloFin, Nasdaq, Deriv) is a 422 `{ error, noHistory: true }`; an `end` that isn't a whole number of seconds is a 400. [data-sources.md](data-sources.md) has how far back each source goes |
 | `GET /api/quotes?symbols=BTCUSDT,AAPL` | `{ "BINANCE:BTCUSDT": { price, changePct, volume }, ... }`, up to 200 symbols |
 | `GET /api/screener?universe=crypto` | Screener rows for `crypto`, `stocks` or `etf` |
 | `GET /api/calendar` | This week's economic events |
@@ -71,6 +72,18 @@ Indicator ids are the built-in ones (`ema`, `rsi`, `macd`, `bb`...) and your own
 | `GET /api/imports` | Your imported bar files |
 
 The README's "Your own data files" section has the column and time formats.
+
+## Pairing
+
+These answer requests from this computer only (`403` otherwise). `tradecraft-cli pairing` uses them.
+
+| Request | Does |
+|---|---|
+| `GET /api/pairing` | `{ code, until, browsers, pausedUntil, pausedAddresses }`: the code that pairs the next browser on another machine (a new one is made when there is none), the paired browsers, each `{ id, name, address, paired, lastSeen }`, and the pauses after wrong codes: `pausedUntil` for everyone, `pausedAddresses` as `{ address, until }` (each left out when there is none) |
+| `POST /api/pairing/resume` | Lifts the pauses and forgets the wrong codes. `{ ok }` |
+| `DELETE /api/pairing/browsers/<id>` | Unpairs that browser, or every one with `all`, and ends its open requests. `{ ok, revoked }`; `404` for an unknown id |
+
+`/pair` is the pairing page itself: a form for a browser on another machine, and on this computer the code with the list of paired browsers.
 
 ## Alerts and webhooks
 

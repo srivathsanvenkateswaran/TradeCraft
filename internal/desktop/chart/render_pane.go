@@ -17,8 +17,9 @@ import (
 	"tradecraft/internal/desktop/chart/scale"
 )
 
-// drawPanes draws the indicator panes under the price pane, each with its grid, its studies and its part of
-// the price axis with tick labels and a tag for each series' last value, and the lines between the panes.
+// drawPanes draws the indicator panes under the price pane, each with its studies and its part of the price
+// axis with tick labels and a tag for each series' last value, and the lines between the panes. Their grids
+// are drawPlotGrid's.
 func (c *Chart) drawPanes(gtx layout.Context, f *frame) {
 	ops := gtx.Ops
 	for k := range f.panes {
@@ -26,8 +27,7 @@ func (c *Chart) drawPanes(gtx layout.Context, f *frame) {
 		g := f.inPane(k)
 		t := op.Offset(image.Pt(0, p.rect.Min.Y)).Push(ops)
 		pc := clip.Rect(g.plot).Push(ops)
-		c.drawGrid(ops, &g)
-		c.drawStudies(ops, &g, p.pane)
+		c.drawStudies(ops, &g, p.pane) // over the pane's grid, which drawPlotGrid drew
 		pc.Pop()
 		ac := clip.Rect(g.priceAxis()).Push(ops)
 		c.axisTicks(gtx, &g)

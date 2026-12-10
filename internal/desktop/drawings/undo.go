@@ -35,6 +35,17 @@ func (s *Stack[T]) Push(e T) {
 	s.done, s.gave = len(s.entries), false
 }
 
+// Len is how many entries can be undone.
+func (s *Stack[T]) Len() int { return s.done }
+
+// EndRedo drops what could be redone, as Push does, without adding an entry: an edit that isn't written yet,
+// such as a new Text whose box is open, which TradingView's stack has as its own entry.
+func (s *Stack[T]) EndRedo() {
+	clear(s.entries[s.done:])
+	s.entries = s.entries[:s.done]
+	s.gave = false
+}
+
 // Undo is the entry to take back, which can then be redone.
 func (s *Stack[T]) Undo() (e T, ok bool) {
 	if s.done == 0 {
@@ -82,6 +93,23 @@ func (s *Stack[T]) Drop() {
 		s.done--
 	}
 	s.gave = false
+}
+
+// Remove drops every entry for which drop is true, wherever it is, and keeps the others in their order with
+// what can be undone and redone of them: the zoom steps that another symbol's bars make meaningless.
+func (s *Stack[T]) Remove(drop func(T) bool) {
+	kept, done := s.entries[:0], 0
+	for i, e := range s.entries {
+		if drop(e) {
+			continue
+		}
+		if i < s.done {
+			done++
+		}
+		kept = append(kept, e)
+	}
+	clear(s.entries[len(kept):])
+	s.entries, s.done, s.gave = kept, done, false
 }
 
 // Clear empties the stack.

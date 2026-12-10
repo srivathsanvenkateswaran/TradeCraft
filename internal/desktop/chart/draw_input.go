@@ -9,6 +9,7 @@ import (
 	"gioui.org/io/pointer"
 
 	"tradecraft/internal/desktop/drawings"
+	"tradecraft/internal/desktop/theme"
 	"tradecraft/internal/state"
 )
 
@@ -35,6 +36,19 @@ const (
 	DrawMenu                    // a right click on drawing ID at At (Task D38)
 	DrawText                    // the text of drawing ID is to be typed, in the box Rect (Task D54)
 	ToolDone                    // the tool disarmed itself; the toolbar shows the cursor again
+	// ChartMenu is a right press on the price pane beside any drawing: the chart's menu at At, for the price
+	// Price there, which Label writes as the price axis does in prices (Task D60).
+	ChartMenu
+	PriceAxisMenu // a right press on the price axis, at At, on the part of pane Pane
+	TimeAxisMenu  // a right press on the time axis, at At
+	// PlusClicked is a click on the crosshair's plus button, whose box is Rect: its menu, for Price, which is at
+	// At, the button's middle at the price pane's right edge (Task D63, 30.12).
+	PlusClicked
+	// ScaleDragged is a finished drag of the line between two panes (Label ""), or of a price axis or a double
+	// click on one, the price pane's or an indicator pane's (Label "scale price"), with how the scales were set
+	// before and after (Tasks D66 and D67).
+	ScaleDragged
+	DrawZoomed // Zoom in's box zoomed the chart from Before to After (zoombox.go)
 )
 
 // DrawingEvent is something the pointer did to the drawings. Positions are device pixels at the chart's
@@ -46,6 +60,17 @@ type DrawingEvent struct {
 	Label   string
 	At      image.Point
 	Rect    image.Rectangle
+	Price   float64 // ChartMenu's and PlusClicked's
+	// Pane is PriceAxisMenu's and ChartMenu's: 0 for the price pane or its part of the axis, k+1 for indicator pane
+	// k or its part.
+	Pane int
+	// ScalesBefore and ScalesAfter are ScaleDragged's.
+	ScalesBefore, ScalesAfter ScaleState
+	// Pending is a DrawText's drawing that has no saved form yet: a Text or a Note just placed, which the
+	// caller writes when its box closes with a text (Task D54).
+	Pending bool
+	// Before and After are the views of a DrawZoomed.
+	Before, After ViewState
 }
 
 // drawInput is the pointer's state among the drawings.
@@ -61,12 +86,25 @@ type drawInput struct {
 	rehover  bool
 	selected string // the selected drawing's id
 	events   []DrawingEvent
+	// placingPane is the pane the drawing in progress is in, -1 for the price pane, and placingUID that pane's
+	// indicator's uid (drawpanes.go).
+	placingPane int
+	placingUID  string
+	// textAsk is a drawing just placed whose tool asks for its text (drawings.AsksForText): the build that
+	// draws it reports its DrawText, with the place of its text (askText).
+	textAsk   drawings.Drawing
+	textAskOn bool
 
 	previewAt   f32.Point     // where the drawing in progress was last previewed, in device px
 	previewMods drawings.Mods // and with which keys
 	hoverID     string        // the drawing under the pointer, "" for none
 	hoverHandle int           // the handle of it under the pointer, -1 for its body
-	drag        bodyDrag
+	hoverHint   bool          // the pointer is on its "Add text" (drawings.Label.Hint)
+	// finger is whether the last press was a finger's, which has no hover: the selected drawing is drawn as
+	// if it were under the pointer, so that its "Add text" can be tapped.
+	finger bool
+	drag   bodyDrag
+	trans  transient // Measure's or Zoom in's box (measure.go)
 }
 
 // bodyDrag is a press on a drawing that can become a drag of its body or of a handle.
@@ -75,8 +113,12 @@ type bodyDrag struct {
 	moved  bool // further than the slop from the press: a drag, even if it comes back
 	touch  bool
 	id     string
-	handle int       // the handle pressed, -1 for the body
-	from   f32.Point // the press, in the chart's local device pixels
+	handle int // the handle pressed, -1 for the body
+	pane   int // the drawing's pane, -1 for the price pane (drawpanes.go)
+	// text is a press on the text of a drawing that was selected before it, whose tool asks for text, or on the
+	// "Add text" of one: let go where it was pressed, it opens the text box (Task D54).
+	text bool
+	from f32.Point // the press, in the chart's local device pixels
 	// fromT and fromP are the press's time and price, from which a body drag goes, so that a zoom or a pan
 	// during the drag leaves the drawing under the pointer as the drag had it.
 	fromT, fromP float64
@@ -121,8 +163,8 @@ func (c *Chart) DrawingEvents() []DrawingEvent {
 
 func (c *Chart) emit(e DrawingEvent) { c.drawIn.events = append(c.drawIn.events, e) }
 
-// CancelDrawing is Esc: it drops the drawing in progress and disarms, else disarms, else deselects. It
-// says whether it did anything.
+// CancelDrawing is Esc: it drops the drawing in progress and disarms, else disarms, else removes a fixed
+// measure, else deselects. It says whether it did anything.
 func (c *Chart) CancelDrawing() bool {
 	in := &c.drawIn
 	switch {
@@ -132,6 +174,8 @@ func (c *Chart) CancelDrawing() bool {
 		c.dropPlacing()
 		in.tool = ""
 		c.emit(DrawingEvent{Act: ToolDone})
+	case in.trans.set == 2:
+		c.dropTransient(true)
 	case in.selected != "":
 		c.selectDrawing("", true)
 	default:
@@ -148,6 +192,7 @@ func (c *Chart) dropPlacing() {
 		c.draw.seq++
 	}
 	in.placing, in.pressing = nil, false
+	c.dropTransient(false)
 }
 
 // selectDrawing makes id the selected drawing, "" for none, and reports a change when tell says to.
@@ -164,30 +209,114 @@ func (c *Chart) selectDrawing(id string, tell bool) {
 
 // PlaceAt places a one-click tool at a pane position at once, without arming it: ⌥H and its kin (Task
 // D31). at is in device pixels at the chart's origin. It is false without NewID, without bars, for a tool
-// that isn't built or takes more than one click, and for a position outside the price pane's plot.
+// that isn't built or takes more than one click, for a position outside the price pane's plot, and while a
+// drawing is being dragged.
 func (c *Chart) PlaceAt(id string, at f32.Point) bool {
 	info, ok := drawings.InfoOf(id)
-	if !ok || info.Clicks != 1 || c.NewID == nil || !c.inPricePlot(at) {
-		return false
+	if !ok || info.Clicks != 1 || c.NewID == nil || !c.inPricePlot(at) || c.drawIn.drag.on {
+		return false // a drawing being dragged is the chart's own copy, which a new one mustn't replace
 	}
 	sp, ok := c.space(&c.last)
 	if !ok {
 		return false
 	}
 	p, ok := drawings.Start(id)
+	if ok {
+		p.Dark = c.dark()
+	}
 	if !ok || !p.Click(sp, c.dp(at), c.drawIn.mode.Magnet, drawings.Mods{}) {
 		return false
 	}
-	return c.finishPlacing(p, sp)
+	return c.finishPlacing(p, sp, "")
 }
 
-// finishPlacing saves what p placed: the chart reports it, selects it and draws its own copy until the
-// state brings it.
-func (c *Chart) finishPlacing(p *drawings.Placing, sp drawings.Space) bool {
+// Pointer is where the pointer is, in device pixels at the chart's origin, while it is over the price
+// pane's plot with no button down: what PlaceAt takes for ⌥H and its kin. It is false with the pointer
+// anywhere else, an indicator's pane and the axes too, outside the chart, and under a modal dialog; and
+// while a mouse button is down, so that nothing is placed while the button is held, whatever the press
+// began: a drag of a drawing or a handle, a point being set, a pan, a drag of an axis, also once Esc or a
+// dialog has ended it. A drawing placed during a drag would take the place of the one being dragged.
+func (c *Chart) Pointer() (at f32.Point, ok bool) {
+	in := &c.drawIn
+	if c.buttonDown || in.drag.on || in.pressing || c.dragging {
+		return f32.Point{}, false
+	}
+	if !c.hovering || !c.enabled || !c.inPricePlot(c.hover) {
+		return f32.Point{}, false
+	}
+	return c.hover, true
+}
+
+// setFinger notes whether the last press, or the mouse's last move, was a finger's.
+func (c *Chart) setFinger(on bool) {
+	if c.drawIn.finger != on {
+		c.drawIn.finger = on
+		c.draw.seq++
+	}
+}
+
+// noteButtons keeps buttonDown from a mouse event: the buttons it says are down, none after a Cancel. A
+// scroll says nothing of them.
+func (c *Chart) noteButtons(e pointer.Event) {
+	switch e.Kind {
+	case pointer.Cancel:
+		c.buttonDown = false
+	case pointer.Press, pointer.Release, pointer.Drag, pointer.Move, pointer.Enter, pointer.Leave:
+		if e.Source == pointer.Mouse {
+			c.buttonDown = e.Buttons != 0
+			if e.Kind == pointer.Press || e.Kind == pointer.Move {
+				c.setFinger(false)
+			}
+		}
+	}
+}
+
+// finishPlacing saves what p placed, in the pane of the indicator uid ("" for the price pane): the chart reports
+// it, selects it and draws its own copy until the state brings it.
+func (c *Chart) finishPlacing(p *drawings.Placing, sp drawings.Space, uid string) bool {
 	raw, ok := p.Finish(sp, c.NewID())
 	if !ok {
 		return false
 	}
+	if uid != "" {
+		raw.Pane = &uid
+	}
+	return c.placed(raw)
+}
+
+// PlaceAtPrice places a one-click tool on the price pane at price, on the bar at x in device pixels at the
+// chart's origin: the plus button's menu's "Draw horizontal line at …" (30.12). The point has that price whatever
+// the scale shows by then, and the magnet doesn't move it. It is false where PlaceAt is, and for a price that
+// isn't a number.
+func (c *Chart) PlaceAtPrice(id string, x float32, price float64) bool {
+	info, ok := drawings.InfoOf(id)
+	if !ok || info.Clicks != 1 || c.NewID == nil || !finite(price) || c.drawIn.drag.on {
+		return false
+	}
+	f := &c.last
+	sp, ok := c.space(f)
+	if !ok || x < 0 || x >= float32(f.plot.Max.X) {
+		return false
+	}
+	p, ok := drawings.Start(id)
+	if !ok || !p.Click(sp, drawings.Pt{X: float64(x) / f.ratio, Y: f.ps.Y(price)}, drawings.Magnet{}, drawings.Mods{}) {
+		return false
+	}
+	raw, ok := p.Finish(sp, c.NewID())
+	if !ok {
+		return false
+	}
+	for i := range raw.Points {
+		v := price
+		raw.Points[i].Price = &v
+	}
+	return c.placed(raw)
+}
+
+// placed is a drawing just placed: the chart reports it, selects it and draws its own copy until the state
+// brings it.
+func (c *Chart) placed(raw state.Drawing) bool {
+	raw = c.styledRaw(raw) // draw_selected.go
 	d, ok := drawings.Decode(raw)
 	if !ok {
 		return false
@@ -195,10 +324,70 @@ func (c *Chart) finishPlacing(p *drawings.Placing, sp drawings.Space) bool {
 	c.draw.own, c.draw.ownOn, c.draw.ownTold = d, true, false
 	c.draw.seq++
 	c.drawIn.rehover = true
-	c.emit(DrawingEvent{Act: DrawCreated, ID: d.ID(), Drawing: raw})
+	if drawings.AsksForText(d.Info.ID) {
+		// Not written yet: its text box is asked for once the layer has drawn where its text goes.
+		c.drawIn.textAsk, c.drawIn.textAskOn = d, true
+	} else {
+		c.emit(DrawingEvent{Act: DrawCreated, ID: d.ID(), Drawing: raw})
+	}
 	c.selectDrawing(d.ID(), true)
 	return true
 }
+
+// askText reports the DrawText of a drawing just placed whose tool asks for its text, after the build that
+// drew it, with where its text goes; the chart's own copy of it goes, as the caller draws it from now on
+// (Chart.Override) and writes it when its box closes with a text.
+func (c *Chart) askText() {
+	in := &c.drawIn
+	if !in.textAskOn {
+		return
+	}
+	d := in.textAsk
+	r, _ := c.TextRect(d.ID()) // while textAskOn: the build that calls this has the scenes
+	in.textAsk, in.textAskOn = drawings.Drawing{}, false
+	if c.draw.ownOn && c.draw.own.ID() == d.ID() {
+		c.draw.own, c.draw.ownOn = drawings.Drawing{}, false
+		c.draw.seq++
+	}
+	c.emit(DrawingEvent{Act: DrawText, ID: d.ID(), Drawing: d.Raw, Rect: r, Pending: true})
+}
+
+// TextRect is where the text of drawing id is on screen, in device pixels at the chart's origin, as the layer
+// last drew it: the room of the lines of its Editable label, without the label's padding, upright about the
+// label's middle when the label is turned. It is false for a drawing that has no such label in the last
+// build, and for one whose text is outside its pane's plot: the price pane's, or the indicator's whose pane the
+// drawing is in (drawpanes.go).
+func (c *Chart) TextRect(id string) (image.Rectangle, bool) {
+	d := &c.draw
+	i := c.shownIndex(id)
+	if i < 0 || i >= len(d.scenes) || !d.ok && !c.drawIn.textAskOn { // !ok: a SetDrawings since the last build
+		return image.Rectangle{}, false
+	}
+	if i >= len(d.panes) || d.panes[i] == paneNone {
+		return image.Rectangle{}, false
+	}
+	pane := paneRect(&c.last, d.panes[i])
+	for _, l := range d.scenes[i].Labels {
+		if !l.Editable || l.Rect == ([4]drawings.Pt{}) {
+			continue
+		}
+		mid := drawings.Pt{X: (l.Rect[0].X + l.Rect[2].X) / 2, Y: (l.Rect[0].Y + l.Rect[2].Y) / 2}
+		w := math.Hypot(l.Rect[1].X-l.Rect[0].X, l.Rect[1].Y-l.Rect[0].Y)/2 - l.PadX
+		h := math.Hypot(l.Rect[3].X-l.Rect[0].X, l.Rect[3].Y-l.Rect[0].Y)/2 - l.PadY
+		ratio := c.last.ratio
+		r := image.Rect(int(math.Round((mid.X-w)*ratio)), int(math.Round((mid.Y-h)*ratio)),
+			int(math.Round((mid.X+w)*ratio)), int(math.Round((mid.Y+h)*ratio)))
+		r = r.Add(image.Pt(0, pane.Min.Y)) // the label is in its pane's dp, from the pane's top
+		if !r.Overlaps(pane) && !(r.Dx() == 0 && r.Min.In(pane)) {
+			return image.Rectangle{}, false
+		}
+		return r, true
+	}
+	return image.Rectangle{}, false
+}
+
+// dark is whether the chart has the dark theme.
+func (c *Chart) dark() bool { return c.Theme.Tokens.Name == theme.Dark.Name }
 
 // inPricePlot is whether pos, in the chart's local device pixels, is on the price pane's plot.
 func (c *Chart) inPricePlot(pos f32.Point) bool {
@@ -230,16 +419,29 @@ func (c *Chart) drawPress(pos f32.Point, mods drawings.Mods, touch bool) bool {
 		c.dropPlacing()
 	}
 	in.pressing = false
+	// The transient tools first: a fixed measure goes at any press, the eraser's too.
+	if took, done := c.transientPress(pos, mods); done {
+		return took
+	}
 	if in.tool == "" && c.pointerMode.cursor == CursorEraser {
 		return c.erasePress(pos)
 	}
 	if in.tool == "" {
 		return c.pressDrawing(pos, touch)
 	}
-	if !c.inPricePlot(pos) {
+	// The first press says the pane: the price pane or an indicator's, where the tool may start there; the later
+	// ones are read against that pane's scale (drawpanes.go).
+	if in.placing == nil {
+		k := c.drawPaneAt(pos)
+		uid, named := c.paneOwner(k)
+		if k == paneNone || k >= 0 && (priceOnly(in.tool) || !named) {
+			return false
+		}
+		in.placingPane, in.placingUID = k, uid
+	} else if in.placingPane < 0 && !c.inPricePlot(pos) || in.placingPane >= 0 && !c.inPlot(pos) {
 		return false
 	}
-	sp, ok := c.space(&c.last)
+	sp, ok := c.spaceIn(&c.last, in.placingPane)
 	if !ok || c.NewID == nil {
 		return true // nothing to place on, or nothing to name it with: the tool stays armed
 	}
@@ -247,8 +449,9 @@ func (c *Chart) drawPress(pos f32.Point, mods drawings.Mods, touch bool) bool {
 		if in.placing, ok = drawings.Start(in.tool); !ok {
 			return true
 		}
+		in.placing.Dark = c.dark()
 	}
-	if !in.placing.Click(sp, c.dp(pos), in.mode.Magnet, mods) {
+	if !in.placing.Click(sp, c.dpIn(pos, in.placingPane), c.magnetIn(in.placingPane), mods) {
 		in.pressing = in.placing.Set() > 0
 		c.previewAt(sp, pos, mods)
 		return true
@@ -264,12 +467,13 @@ func (c *Chart) finishAtRelease() {
 	in := &c.drawIn
 	p := in.placing
 	in.finishing = false
+	k, uid := in.placingPane, in.placingUID
 	c.dropPlacing()
-	sp, ok := c.space(&c.last)
+	sp, ok := c.spaceIn(&c.last, k)
 	if p == nil || !ok {
 		return
 	}
-	c.finishPlacing(p, sp)
+	c.finishPlacing(p, sp, uid)
 	if !in.mode.Keep {
 		in.tool = ""
 		c.emit(DrawingEvent{Act: ToolDone})
@@ -277,15 +481,6 @@ func (c *Chart) finishAtRelease() {
 }
 
 // drawDrag is a drag to pos of what drawPress took. It is false when it took nothing.
-// inPlotPos is pos moved into the price pane's plot, for a drag that leaves it.
-func (c *Chart) inPlotPos(pos f32.Point) f32.Point {
-	p := c.last.plot
-	if p.Empty() {
-		return pos
-	}
-	return f32.Pt(max(0, min(pos.X, float32(p.Max.X-1))), max(0, min(pos.Y, float32(p.Max.Y-1))))
-}
-
 func (c *Chart) drawDrag(pos f32.Point, mods drawings.Mods) bool {
 	if c.drawIn.drag.on {
 		c.dragDrawing(pos, mods)
@@ -294,8 +489,11 @@ func (c *Chart) drawDrag(pos f32.Point, mods drawings.Mods) bool {
 	if !c.drawIn.pressing {
 		return false
 	}
-	if sp, ok := c.space(&c.last); ok && !c.drawIn.finishing {
-		c.previewAt(sp, c.inPlotPos(pos), mods)
+	if c.transientMove(pos) {
+		return true
+	}
+	if sp, ok := c.spaceIn(&c.last, c.drawIn.placingPane); ok && !c.drawIn.finishing {
+		c.previewAt(sp, c.inPaneRect(pos, c.drawIn.placingPane), mods)
 	}
 	return true
 }
@@ -318,6 +516,9 @@ func (c *Chart) drawRelease(pos f32.Point, mods drawings.Mods) bool {
 
 // drawMove is the pointer moving to pos with no button down: the drawing in progress follows it.
 func (c *Chart) drawMove(pos f32.Point, mods drawings.Mods) {
+	if c.transientMove(pos) {
+		return
+	}
 	if c.drawIn.tool == "" {
 		c.hoverAt(pos)
 		return
@@ -325,8 +526,8 @@ func (c *Chart) drawMove(pos f32.Point, mods drawings.Mods) {
 	if c.drawIn.placing == nil || !c.inPlot(pos) {
 		return
 	}
-	if sp, ok := c.space(&c.last); ok {
-		c.previewAt(sp, c.inPlotPos(pos), mods)
+	if sp, ok := c.spaceIn(&c.last, c.drawIn.placingPane); ok {
+		c.previewAt(sp, c.inPaneRect(pos, c.drawIn.placingPane), mods)
 	}
 }
 
@@ -356,10 +557,15 @@ func (c *Chart) previewAt(sp drawings.Space, pos f32.Point, mods drawings.Mods) 
 	if in.placing == nil || in.placing.Set() == 0 {
 		return
 	}
-	d, ok := in.placing.Preview(sp, c.dp(pos), in.mode.Magnet, mods)
+	d, ok := in.placing.Preview(sp, c.dpIn(pos, in.placingPane), c.magnetIn(in.placingPane), mods)
 	if !ok {
 		return
 	}
+	if in.placingPane >= 0 {
+		uid := in.placingUID
+		d.Raw.Pane = &uid
+	}
+	d = c.styledPreview(d) // draw_selected.go
 	c.draw.preview, c.draw.previewOn = d, true
 	c.draw.previewSet = in.placing.Set()
 	in.previewAt, in.previewMods = pos, mods
@@ -384,15 +590,16 @@ func (c *Chart) locked(d *drawings.Drawing) bool { return d.Locked() || c.drawIn
 // each drawing from the top down, its handles before its body. The drawing in progress isn't hit.
 func (c *Chart) hitAt(pos f32.Point) (i, h int, ok bool) {
 	d := &c.draw
-	if !c.inPricePlot(pos) || !d.ok || c.drawIn.mode.HideAll { // !ok: a SetDrawings since the last build
+	pane := c.drawPaneAt(pos)
+	if pane == paneNone || !d.ok || c.drawIn.mode.HideAll { // !ok: a SetDrawings since the last build
 		return 0, 0, false
 	}
-	// TradingView's distances (30.2); the touch mode's are Task D70's.
-	at, body, handle := c.dp(pos), drawings.BodyReach, drawings.HandleReach
-	n := min(len(d.shown), len(d.scenes), len(d.handles))
+	// TradingView's distances (30.2); the touch mode's are Task D70's. Each drawing is hit in its own pane.
+	at, body, handle := c.dpIn(pos, pane), drawings.BodyReach, drawings.HandleReach
+	n := min(len(d.shown), len(d.scenes), len(d.handles), len(d.panes))
 	if sel := c.drawIn.selected; sel != "" {
 		for k := range n {
-			if dr := d.shown[k]; dr.ID() == sel && dr != &d.preview {
+			if dr := d.shown[k]; dr.ID() == sel && dr != &d.preview && d.panes[k] == pane {
 				if h := drawings.HitHandle(d.handles[k], at, handle); h >= 0 {
 					return k, h, true
 				}
@@ -400,7 +607,7 @@ func (c *Chart) hitAt(pos f32.Point) (i, h int, ok bool) {
 		}
 	}
 	for k := n - 1; k >= 0; k-- {
-		if d.shown[k] == &d.preview || d.shown[k].ID() == "" {
+		if d.shown[k] == &d.preview || d.shown[k].ID() == "" || d.panes[k] != pane {
 			continue
 		}
 		// The touch mode shows the selected drawing's handles alone, and so hits no others.
@@ -416,13 +623,18 @@ func (c *Chart) hitAt(pos f32.Point) (i, h int, ok bool) {
 	return 0, 0, false
 }
 
-// hoverAt finds what is under the pointer at pos.
+// hoverAt finds what is under the pointer at pos. A control of the chart over the drawings covers them.
 func (c *Chart) hoverAt(pos f32.Point) {
 	if c.drawIn.drag.on {
 		return
 	}
+	if c.onControl(pos) {
+		c.setDrawHover("", -1)
+		return
+	}
 	if i, h, ok := c.hitAt(pos); ok {
 		c.setDrawHover(c.draw.shown[i].ID(), h)
+		c.drawIn.hoverHint = h < 0 && drawings.HitHint(&c.draw.scenes[i], c.dpIn(pos, c.draw.panes[i]))
 		return
 	}
 	c.setDrawHover("", -1)
@@ -433,6 +645,9 @@ func (c *Chart) setDrawHover(id string, h int) {
 	in := &c.drawIn
 	if id == "" {
 		h = -1
+	}
+	if id != in.hoverID || h >= 0 {
+		in.hoverHint = false
 	}
 	if in.hoverID != id || in.hoverHandle != h {
 		in.hoverID, in.hoverHandle = id, h
@@ -452,6 +667,12 @@ func (c *Chart) pressDrawing(pos f32.Point, touch bool) bool {
 		return false
 	}
 	dr := c.draw.shown[i]
+	// A click on the text of a selected Text or Note opens its box again (measurements 25.4), and so does a
+	// click on the "Add text" of a selected line (25.1), at its release: a drag from either moves the drawing.
+	k := c.draw.panes[i]
+	at := c.dpIn(pos, k)
+	text := h < 0 && in.selected == dr.ID() && (dr.Info != nil && drawings.AsksForText(dr.Info.ID) &&
+		drawings.HitText(&c.draw.scenes[i], at) || drawings.HitHint(&c.draw.scenes[i], at))
 	c.selectDrawing(dr.ID(), true)
 	if c.locked(dr) {
 		return false // a locked drawing pans the chart
@@ -459,9 +680,9 @@ func (c *Chart) pressDrawing(pos f32.Point, touch bool) bool {
 	if !touch {
 		c.setDrawHover(dr.ID(), h)
 	}
-	in.drag = bodyDrag{on: true, touch: touch, id: dr.ID(), handle: h, from: pos, orig: *dr}
-	if sp, ok := c.space(&c.last); ok {
-		at := c.dp(pos)
+	in.drag = bodyDrag{on: true, touch: touch, id: dr.ID(), handle: h, pane: k, from: pos, orig: *dr, text: text}
+	if sp, ok := c.spaceIn(&c.last, k); ok {
+		at := c.dpIn(pos, k)
 		in.drag.fromT, in.drag.fromP = sp.Time(at.X), sp.Price(at.Y)
 	}
 	return true
@@ -481,7 +702,7 @@ func (c *Chart) dragDrawing(pos f32.Point, mods drawings.Mods) {
 		}
 		g.moved = true
 	}
-	sp, ok := c.space(&c.last)
+	sp, ok := c.spaceIn(&c.last, g.pane)
 	if !ok {
 		return
 	}
@@ -489,11 +710,11 @@ func (c *Chart) dragDrawing(pos f32.Point, mods drawings.Mods) {
 	if g.handle < 0 {
 		from := drawings.Pt{X: sp.X(g.fromT), Y: sp.Y(g.fromP)}
 		if !(from.X == from.X && from.Y == from.Y) { // NaN: no place for the press's time or price
-			from = c.dp(g.from)
+			from = c.dpIn(g.from, g.pane)
 		}
-		drawings.Move(&d, sp, from, c.dp(c.inPlotPos(pos)))
+		drawings.Move(&d, sp, from, c.dpIn(c.inPaneRect(pos, g.pane), g.pane))
 	} else {
-		drawings.DragHandle(&d, sp, g.handle, c.dp(pos), c.drawIn.mode.Magnet, mods)
+		drawings.DragHandle(&d, sp, g.handle, c.dpIn(pos, g.pane), c.magnetIn(g.pane), mods)
 	}
 	c.draw.own, c.draw.ownOn = d, true
 	c.draw.seq++
@@ -505,6 +726,11 @@ func (c *Chart) dragDrawing(pos f32.Point, mods drawings.Mods) {
 func (c *Chart) releaseDrawing() {
 	g := c.drawIn.drag
 	c.drawIn.drag = bodyDrag{}
+	if !g.moved && g.text {
+		r, _ := c.TextRect(g.id)
+		c.emit(DrawingEvent{Act: DrawText, ID: g.id, Drawing: g.orig.Raw, Rect: r})
+		return
+	}
 	if !g.moved || !c.draw.ownOn {
 		return
 	}
@@ -592,11 +818,12 @@ func (c *Chart) DrawingBox(id string) (image.Rectangle, bool) {
 			continue
 		}
 		lo, hi, ok := drawings.Bounds(&d.scenes[i])
-		if !ok {
+		if !ok || i >= len(d.panes) || d.panes[i] == paneNone {
 			return image.Rectangle{}, false
 		}
 		r := c.last.ratio
-		return image.Rect(int(math.Floor(lo.X*r)), int(math.Floor(lo.Y*r)), int(math.Ceil(hi.X*r)), int(math.Ceil(hi.Y*r))), true
+		at := paneRect(&c.last, d.panes[i]).Min
+		return image.Rect(int(math.Floor(lo.X*r)), int(math.Floor(lo.Y*r)), int(math.Ceil(hi.X*r)), int(math.Ceil(hi.Y*r))).Add(image.Pt(0, at.Y)), true
 	}
 	return image.Rectangle{}, false
 }
@@ -612,6 +839,9 @@ func (c *Chart) drawCursor() pointer.Cursor {
 	if in.tool != "" || in.hoverID == "" {
 		return pointer.CursorCrosshair
 	}
+	if in.hoverHandle < 0 && in.hoverHint {
+		return pointer.CursorText // over "Add text" (25.1)
+	}
 	if in.hoverHandle < 0 {
 		return pointer.CursorPointer
 	}
@@ -626,6 +856,10 @@ func (c *Chart) drawCursor() pointer.Cursor {
 		return pointer.CursorEastWestResize
 	case drawings.ShapeText:
 		return pointer.CursorText
+	case drawings.ShapeNWSE:
+		return pointer.CursorNorthWestSouthEastResize
+	case drawings.ShapeNESW:
+		return pointer.CursorNorthEastSouthWestResize
 	case drawings.ShapePointer:
 		return pointer.CursorPointer
 	}
@@ -637,6 +871,7 @@ func (c *Chart) drawCursor() pointer.Cursor {
 // decision 18).
 func (c *Chart) DropDrawing() {
 	c.dropPlacing()
+	c.dropTransient(true)
 	if c.drawIn.drag.on {
 		c.cancelDrag()
 	}
@@ -691,6 +926,7 @@ func (c *Chart) dropFingerPress() bool {
 			c.dropPlacing()
 		}
 		in.finishing = false
+		c.dropTransient(false) // a growing box's first corner was this press
 	}
 	return true
 }

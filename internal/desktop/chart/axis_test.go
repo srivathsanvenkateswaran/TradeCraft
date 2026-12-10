@@ -315,7 +315,7 @@ func TestCancelEndsAnAxisDrag(t *testing.T) {
 		m.cancel()
 		m.drag(at.X-200, at.Y-200) // Gio doesn't know about a press any more
 		m.hover(at.X, at.Y)
-		if c.view != view || c.last.ps != ps || c.drag != (axisDrag{}) {
+		if c.view != view || c.last.ps != ps || c.drag.axis != nil {
 			t.Fatalf("after a cancel: view %+v, was %+v; scale %+v, was %+v", c.view, view, c.last.ps, ps)
 		}
 	}

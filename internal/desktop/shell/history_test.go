@@ -220,7 +220,7 @@ func TestAProbeFindsTheFirstBar(t *testing.T) {
 }
 
 // hourly1h is a state whose chart is on 1h.
-const hourly1h = `{"panes":[{"tf":"1h"}]}`
+const hourly1h = `{"panes":[{"tf":"1h"}],"settings":{"utc":false}}` // the local time, not the default UTC
 
 // Another symbol ends the probe under way: its answer is for a chart that is gone.
 func TestAnotherSymbolEndsTheProbe(t *testing.T) {

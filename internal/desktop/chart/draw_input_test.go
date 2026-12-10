@@ -308,16 +308,14 @@ func TestAClickWithoutBarsPlacesNothing(t *testing.T) {
 	}
 }
 
-// A press in an indicator's pane, or on an axis, places nothing.
-func TestAPressInAnIndicatorPanePlacesNothing(t *testing.T) {
+// A press on an axis places nothing. One in an indicator's pane places there (Task D68b,
+// TestAPressInAnIndicatorPanePlacesThere).
+func TestAPressOnAnAxisPlacesNothing(t *testing.T) {
 	m := drawMouse(t)
 	c := m.c
 	c.SetStudies([]Study{macdStudy(2000, 1)})
 	m.frame()
 	c.ArmTool("trend")
-	p := c.last.panes[0].rect
-	m.click(400, float32(p.Min.Y+p.Dy()/2))
-	m.click(400, float32(p.Min.Y+p.Dy()/2+20))
 	m.click(axisX, 300)
 	m.click(400, axisY)
 	if evs := c.DrawingEvents(); len(evs) != 0 {
@@ -354,11 +352,12 @@ func TestTheNewDrawingShowsBeforeTheStateHasIt(t *testing.T) {
 func TestArmAnUnbuiltTool(t *testing.T) {
 	m := drawMouse(t)
 	c := m.c
-	if c.ArmTool("pitchfork") || c.ArmTool("rect") || c.Tool() != "" {
+	t.Cleanup(drawings.Unbuild("note")) // listed, and not built for this test
+	if c.ArmTool("pitchfork") || c.ArmTool("note") || c.Tool() != "" {
 		t.Errorf("an unbuilt tool armed: %q", c.Tool())
 	}
 	c.ArmTool("trend")
-	if c.ArmTool("rect") || c.Tool() != "trend" {
+	if c.ArmTool("note") || c.Tool() != "trend" {
 		t.Errorf("arming an unbuilt tool changed the armed one: %q", c.Tool())
 	}
 	if !c.ArmTool("") || c.Tool() != "" {

@@ -268,8 +268,9 @@ func TestALevelWithoutAColour(t *testing.T) {
 			{"value": 1, "color": "nope"}
 		]}}]`)
 	d, _ := Decode(ds[0])
-	// The default level's colour for its value, else the line's; a level without a value is left out.
-	want := []Level{{0.618, teal, false}, {1, color.NRGBA{255, 0, 0, 255}, true}}
+	// The default level's colour for its value, else the tool's default line colour, not the saved one; a
+	// level without a value is left out.
+	want := []Level{{0.618, teal, false}, {1, color.NRGBA{0x80, 0x80, 0x80, 255}, true}}
 	if got := d.Style().Levels; len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
 		t.Errorf("levels: %+v, want %+v", got, want)
 	}
@@ -416,5 +417,19 @@ func TestStyleIsReadOnce(t *testing.T) {
 	d.Edit(func(r *state.Drawing) { r.Color = new("#089981") })
 	if s := d.Style(); calls != 2 || s.Line != (color.NRGBA{0x08, 0x99, 0x81, 255}) {
 		t.Errorf("after Edit: %d reads, line %v", calls, s.Line)
+	}
+}
+
+// Pane is the saved "pane", "" without one (Task D68b).
+func TestDrawingPane(t *testing.T) {
+	pane := "r1"
+	d, ok := Decode(state.Drawing{ID: new("a"), Type: new("trend"), Pane: &pane,
+		Points: []state.Point{{Time: new(1.0), Price: new(2.0)}, {Time: new(3.0), Price: new(4.0)}}})
+	if !ok || d.Pane() != "r1" {
+		t.Errorf("the pane is %q (%v)", d.Pane(), ok)
+	}
+	d.Raw.Pane = nil
+	if d.Pane() != "" {
+		t.Errorf("without one it is %q", d.Pane())
 	}
 }

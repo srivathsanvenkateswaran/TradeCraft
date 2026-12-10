@@ -9,8 +9,9 @@ import (
 	"tradecraft/internal/desktop/kit"
 )
 
-// The drawing tools' keys (measurements 25.1): each built tool's shortcut arms it (⌥T for Trendline), ⌫ and
-// Delete remove the selected drawing, and Esc drops the drawing in progress, disarms the tool or deselects,
+// The drawing tools' keys (measurements 25.1): each built tool's shortcut arms it (⌥T for Trendline), or
+// places it at the pointer for the four that are placed at once (⌥H for Horizontal line), ⌫ and Delete
+// remove the selected drawing, and Esc drops the drawing in progress, disarms the tool or deselects,
 // the first of those that applies. They are read as the shell's other shortcuts are, so not while a text
 // field has the keyboard or a popup is open.
 
@@ -26,6 +27,19 @@ func armKeys() []armKey {
 	var ks []armKey
 	for _, info := range drawings.Catalogue() {
 		if info.Key == "" || info.Instant || !drawings.Built(info.ID) {
+			continue
+		}
+		ks = append(ks, armKey{toolShortcut(info), info.ID})
+	}
+	return ks
+}
+
+// instantKeys is the shortcut of each built tool of the catalogue that it places at the pointer at once:
+// ⌥H, ⌥V, ⌥C and ⌥J (25.1).
+func instantKeys() []armKey {
+	var ks []armKey
+	for _, info := range drawings.Catalogue() {
+		if info.Key == "" || !info.Instant || !drawings.Built(info.ID) {
 			continue
 		}
 		ks = append(ks, armKey{toolShortcut(info), info.ID})
@@ -51,7 +65,7 @@ func drawKeyFilters() []event.Filter {
 		key.Filter{Name: key.NameDeleteBackward},
 		key.Filter{Name: key.NameDeleteForward},
 	}
-	for _, k := range armKeys() {
+	for _, k := range append(armKeys(), instantKeys()...) {
 		fs = append(fs, key.Filter{Name: key.Name(k.Keys.Key), Required: k.Keys.Mods})
 	}
 	return fs
@@ -60,17 +74,6 @@ func drawKeyFilters() []event.Filter {
 // hideAllKeys is Hide all's shortcut, a row of bindings: key.ModShortcut is ⌘ on a Mac and Ctrl elsewhere
 // (keysOf).
 var hideAllKeys = kit.Shortcut{Mods: key.ModShortcut | key.ModAlt, Key: "H"}
-
-// PageHasAltShift is whether ⌥⇧ with letter, one of A to Z, is a shortcut of the app's in a page: ⌥⇧R arms
-// Rectangle once it is built.
-func PageHasAltShift(letter string) bool {
-	for _, k := range armKeys() {
-		if k.Keys.Mods == key.ModAlt|key.ModShift && k.Keys.Key == letter {
-			return true
-		}
-	}
-	return false
-}
 
 // drawKey does what a press of e asks of the drawings, and reports whether it was one of their keys.
 func (s *Shell) drawKey(e key.Event) bool {
@@ -100,7 +103,33 @@ func (s *Shell) drawKey(e key.Event) bool {
 			return true
 		}
 	}
+	// ⌥H and its kin put their line where the pointer is on the price pane, selected, and arm nothing; with
+	// the pointer anywhere else, or a mouse button down, they do nothing. The line is placed after the
+	// chart's Layout in this frame (placeInstant).
+	for _, k := range instantKeys() {
+		if key.Name(k.Keys.Key) == e.Name && k.Keys.Mods == e.Modifiers {
+			if e.Name != s.keys.held {
+				s.keys.held = e.Name
+				s.draw.instant = k.Tool
+			}
+			return true
+		}
+	}
 	return false
+}
+
+// placeInstant places the line of the instant key pressed in this frame, now that the chart has had the
+// frame's pointer events: where the pointer is, unless it isn't on the price pane or a button is down. The
+// chart reports the new drawing, which drawEvents then writes as one edit.
+func (s *Shell) placeInstant() {
+	tool := s.draw.instant
+	s.draw.instant = ""
+	if tool == "" {
+		return
+	}
+	if at, ok := s.chart.Pointer(); ok {
+		s.chart.PlaceAt(tool, at)
+	}
 }
 
 // readEsc reads Esc for the drawings, unless a row of the watchlist is being dragged, which takes it to end
