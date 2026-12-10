@@ -292,7 +292,7 @@ Don't open TradeCraft to the network with a bare TCP forwarder: socat, `ssh -R` 
 | `go test ./...` | Offline tests: indicators, backtester, quant checks, providers, imports, alerts, server, CLI and MCP |
 | `PTQ_URL=http://127.0.0.1:8787 bin/tradecraft` | Point the PTQ connector somewhere else |
 | `bin/tradecraft -host 0.0.0.0 -host-name pi.local` | Answer other machines, each browser once it is paired with a code, also by another name such as `pi.local` or a reverse proxy's domain (see Open it from another machine) |
-| `bin/tradecraft -version` | Print the version and the commit it was built from, as `tradecraft-server 0.1.0 (a1b2c3d4e5f6)`. `tradecraft-cli -version` (or `tradecraft-cli version`) and the desktop app's `-version` print theirs; the desktop app opens no window. A build without the release's `-ldflags` says `0.1.0-dev`, with the commit when `go build` recorded one |
+| `bin/tradecraft -version` | Print the version and the commit it was built from, as `tradecraft-server 0.1.0 (a1b2c3d4e5f6)`. `tradecraft-cli -version` (or `tradecraft-cli version`) and the desktop app's `-version` print theirs; the desktop app opens no window. A build without the release's `-ldflags` says `0.1.0-dev`, with the commit when `go build` recorded one, and `+dirty` after it when the checkout had uncommitted changes |
 | `go run ./build/notices` | Regenerate the third-party licences (`internal/notices/THIRD_PARTY_NOTICES.txt`) after adding, removing or updating a dependency; `-check` only compares, as CI does |
 
 `QT_DATA_DIR` moves the data folder, `QT_OFFLINE=1` serves bundled test data instead of the network, and `QT_TIMEOUT_MS` changes the upstream request timeout (10 seconds by default).

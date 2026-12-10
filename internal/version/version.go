@@ -23,7 +23,7 @@ var Version = dev
 var Commit = ""
 
 // Short is the version and the commit's first 12 characters: "0.1.0 (a1b2c3d4e5f6)", or "0.1.0-dev" when
-// no commit is known.
+// no commit is known. A dev build from a checkout with uncommitted changes adds "+dirty" to its commit.
 func Short() string { return short(Version, Commit, debug.ReadBuildInfo) }
 
 // UserAgent is what TradeCraft calls itself to the data sources: "TradeCraft/0.1.0".
@@ -34,11 +34,15 @@ func Line(binary string) string { return binary + " " + Short() }
 
 func short(version, commit string, info func() (*debug.BuildInfo, bool)) string {
 	version = orDev(version)
-	if commit == "" {
+	dirty := ""
+	if commit = strings.TrimSpace(commit); commit == "" {
 		if bi, ok := info(); ok {
 			for _, s := range bi.Settings {
-				if s.Key == "vcs.revision" {
+				switch {
+				case s.Key == "vcs.revision":
 					commit = s.Value
+				case s.Key == "vcs.modified" && s.Value == "true":
+					dirty = "+dirty" // built from a checkout with changes the commit doesn't have
 				}
 			}
 		}
@@ -46,7 +50,7 @@ func short(version, commit string, info func() (*debug.BuildInfo, bool)) string 
 	if commit = strings.TrimSpace(commit); commit == "" {
 		return version
 	}
-	return version + " (" + commit[:min(len(commit), 12)] + ")"
+	return version + " (" + commit[:min(len(commit), 12)] + dirty + ")"
 }
 
 func orDev(version string) string {

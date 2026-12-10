@@ -48,6 +48,11 @@ func TestDevBuildsSayDev(t *testing.T) {
 		// -X wins over what go build stamped, and a full SHA is shortened to 12.
 		{"0.1.0", "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678", buildInfo("vcs.revision", "ffffffffffff"), "0.1.0 (a1b2c3d4e5f6)"},
 		{"9.9.9", "abc", noBuildInfo, "9.9.9 (abc)"},
+		// A dev build from an edited checkout says so: its commit isn't what it was built from.
+		{"0.1.0-dev", "", buildInfo("vcs.revision", "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678", "vcs.modified", "true"), "0.1.0-dev (a1b2c3d4e5f6+dirty)"},
+		{"0.1.0-dev", "", buildInfo("vcs.revision", "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678", "vcs.modified", "false"), "0.1.0-dev (a1b2c3d4e5f6)"},
+		// The release names its commit with -X, and what go build saw beside it doesn't change that.
+		{"0.1.0", "a1b2c3d4e5f6", buildInfo("vcs.revision", "ffffffffffff", "vcs.modified", "true"), "0.1.0 (a1b2c3d4e5f6)"},
 	} {
 		if got := short(tc.version, tc.commit, tc.info); got != tc.want {
 			t.Errorf("short(%q, %q) = %q, want %q", tc.version, tc.commit, got, tc.want)
