@@ -24,8 +24,8 @@ func init() {
 func lineBehaviour(back, forth bool) Behaviour {
 	return Behaviour{
 		Defaults: lineDefaults,
-		Build: func(d *Drawing, sp Space, st Look, out *Scene) {
-			buildLine(d, sp, out, back, forth)
+		Build: func(d *Drawing, sp Space, lk Look, out *Scene) {
+			buildLine(d, sp, lk, out, back, forth)
 		},
 		Toolbar:  lineToolbar,
 		Settings: lineSettings,
@@ -37,9 +37,9 @@ func lineBehaviour(back, forth bool) Behaviour {
 func lineDefaults() Style { return fallback() }
 
 // buildLine adds the line from the drawing's first point to its second, drawn on as back and forth say,
-// and the marks of both points. A line drawn on whose points are one spot has no direction and isn't drawn;
-// its handles and marks are.
-func buildLine(d *Drawing, sp Space, out *Scene, back, forth bool) {
+// its text over the middle of the two points (lineText), and the marks of both points. A line drawn on whose
+// points are one spot has no direction and isn't drawn; its handles, text and marks are.
+func buildLine(d *Drawing, sp Space, lk Look, out *Scene, back, forth bool) {
 	st := d.Style()
 	p, q := d.Points[0], d.Points[1]
 	a, b := Pt{sp.X(p.Time), sp.Y(p.Price)}, Pt{sp.X(q.Time), sp.Y(q.Price)}
@@ -59,6 +59,7 @@ func buildLine(d *Drawing, sp Space, out *Scene, back, forth bool) {
 	if ok {
 		out.Lines = append(out.Lines, l)
 	}
+	lineText(d, a, b, st, lk, out)
 	out.Marks = append(out.Marks,
 		Mark{Price: p.Price, Color: st.Line}, Mark{Price: q.Price, Color: st.Line},
 		Mark{Time: p.Time, OnTime: true, Color: st.Line}, Mark{Time: q.Time, OnTime: true, Color: st.Line})
@@ -119,8 +120,8 @@ func levelBehaviour(horizontal, vertical, fromPoint bool) Behaviour {
 			}
 			return s
 		},
-		Build: func(d *Drawing, sp Space, st Look, out *Scene) {
-			buildLevel(d, sp, out, horizontal, vertical, fromPoint)
+		Build: func(d *Drawing, sp Space, lk Look, out *Scene) {
+			buildLevel(d, sp, lk, out, horizontal, vertical, fromPoint)
 		},
 		Handles: func(d *Drawing, sp Space, dst []Handle) []Handle {
 			p := d.Points[0]
@@ -171,8 +172,11 @@ func levelBehaviour(horizontal, vertical, fromPoint bool) Behaviour {
 	return b
 }
 
-// buildLevel adds a level's lines and its marks.
-func buildLevel(d *Drawing, sp Space, out *Scene, horizontal, vertical, fromPoint bool) {
+// buildLevel adds a level's lines, its text and its marks. A Horizontal line's and a Horizontal ray's text is
+// centred over the line's part in the pane, above it (P: the dialog's "Middle" and "Bottom" weren't seen
+// drawn); a Vertical line's is turned a quarter, beside the line at the middle of the pane's height (P:
+// "Text orientation: Vertical"). A Crossline has none.
+func buildLevel(d *Drawing, sp Space, lk Look, out *Scene, horizontal, vertical, fromPoint bool) {
 	st := d.Style()
 	p := d.Points[0]
 	size := sp.Size()
@@ -187,6 +191,9 @@ func buildLevel(d *Drawing, sp Space, out *Scene, horizontal, vertical, fromPoin
 			l := line
 			l.A, l.B = Pt{x, y}, Pt{size.X, y}
 			out.Lines = append(out.Lines, l)
+			if !vertical {
+				placedText(d, Pt{(max(x, 0) + size.X) / 2, y}, 0, AlignMiddle, AlignEnd, lineTextGap, st, lk, true, out)
+			}
 		}
 		out.Marks = append(out.Marks, Mark{Price: p.Price, Color: st.Line, Stay: true})
 	}
@@ -195,6 +202,9 @@ func buildLevel(d *Drawing, sp Space, out *Scene, horizontal, vertical, fromPoin
 		l := line
 		l.A, l.B, l.Panes = Pt{x, 0}, Pt{x, size.Y}, true
 		out.Lines = append(out.Lines, l)
+		if !horizontal {
+			placedText(d, Pt{x, size.Y / 2}, -math.Pi/2, AlignMiddle, AlignEnd, lineTextGap, st, lk, true, out)
+		}
 	}
 	if fromPoint || vertical {
 		out.Marks = append(out.Marks, Mark{Time: p.Time, OnTime: true, Color: st.Line, Stay: vertical})

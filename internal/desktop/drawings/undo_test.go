@@ -369,3 +369,22 @@ func TestSeveralDrawingsWithoutAnId(t *testing.T) {
 		same(t, back, c.before)
 	}
 }
+
+// EndRedo drops what could be redone and keeps what can be undone.
+func TestEndRedo(t *testing.T) {
+	var s Stack[int]
+	s.Push(1)
+	s.Push(2)
+	s.Undo()
+	s.EndRedo()
+	if _, ok := s.CanRedo(); ok {
+		t.Error("2 can still be redone")
+	}
+	if e, ok := s.CanUndo(); !ok || e != 1 {
+		t.Errorf("the entry to undo is %v, %v", e, ok)
+	}
+	s.Drop() // after EndRedo, as after a Push, Drop does nothing
+	if e, _ := s.CanUndo(); e != 1 {
+		t.Errorf("Drop after EndRedo removed %v", e)
+	}
+}

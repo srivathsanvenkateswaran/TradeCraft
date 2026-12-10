@@ -262,7 +262,7 @@ func (c *Chart) buildDrawings(gtx layout.Context) {
 	if !ok {
 		return
 	}
-	look := drawings.Look{Dark: c.Theme.Tokens.Name == theme.Dark.Name, LastClose: math.NaN(), LastIndex: f.lineIdx}
+	look := drawings.Look{Dark: c.Theme.Tokens.Name == theme.Dark.Name, LastClose: math.NaN(), LastIndex: f.lineIdx, Data: c.dataVer}
 	if f.lineIdx >= 0 {
 		look.LastClose = c.disp.bars[f.lineIdx].Close
 	}
@@ -278,6 +278,8 @@ func (c *Chart) buildDrawings(gtx layout.Context) {
 			s.Reset()
 			id := dr.ID()
 			look.Selected, look.Hover, look.Preview = id != "" && id == in.selected, id != "" && id == in.hoverID, dr == &d.preview
+			look.Hover = look.Hover || look.Selected && in.finger // a finger has no hover (setFinger)
+			look.Locked = dr != &d.preview && c.locked(dr)
 			drawings.Build(dr, sp, look, s)
 			d.handles[i] = d.handles[i][:0]
 			if dr == &d.preview || !c.locked(dr) { // Lock all leaves the drawing in progress its handles
@@ -302,7 +304,7 @@ func (c *Chart) buildDrawings(gtx layout.Context) {
 				continue
 			}
 			if _, _, ok := drawings.Bounds(&d.scenes[i]); ok {
-				c.drawScene(&sc, &d.scenes[i])
+				c.drawScene(&sc, &d.scenes[i], d.shown[i].Typing)
 			}
 		}
 		sc.flush()
@@ -317,6 +319,7 @@ func (c *Chart) buildDrawings(gtx layout.Context) {
 			d.underCall = m.Stop()
 		}
 	}
+	c.askText()
 }
 
 // drawPaneLines draws the lines of the scenes that go on through the indicator panes (drawings.Line.Panes)

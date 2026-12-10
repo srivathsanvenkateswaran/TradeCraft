@@ -732,6 +732,44 @@ func TestMeasuringIsTheArmedRuler(t *testing.T) {
 	}
 }
 
+// With more label lines in view than the cache's usual size, 200 Fib retracements over the last bars with
+// 11 labels each, a second build of the same layer lays out none of them again: the cache keeps twice what a
+// build uses.
+func TestManyLabelsStayLaidOut(t *testing.T) {
+	m := drawMouse(t)
+	c := m.c
+	m.frame()
+	bars := c.data.Bars
+	n := len(bars)
+	lo, hi := bars[n-1].Low, bars[n-1].High
+	for _, b := range bars[n-40:] {
+		lo, hi = min(lo, b.Low), max(hi, b.High)
+	}
+	var ds []drawings.Drawing
+	for i := range 200 {
+		p := lo + (hi-lo)*0.3 + float64(i)*0.01
+		raw := state.Drawing{ID: new("f" + strconv.Itoa(i)), Type: new("fib"), Points: []state.Point{
+			{Time: new(float64(bars[n-30].Time)), Price: new(p)}, {Time: new(float64(bars[n-5].Time)), Price: new(p + (hi-lo)*0.1)},
+		}}
+		d, ok := drawings.Decode(raw)
+		if !ok {
+			t.Fatal("a fib doesn't decode")
+		}
+		ds = append(ds, d)
+	}
+	c.SetDrawings(ds, 1)
+	m.frame()
+	if n := len(c.draw.textCache.m); n <= maxCachedTexts {
+		t.Fatalf("only %d lines in view", n)
+	}
+	laid := c.draw.textCache.laidOut
+	c.draw.seq++
+	m.frame()
+	if got := c.draw.textCache.laidOut - laid; got != 0 {
+		t.Errorf("the second build laid out %d lines again", got)
+	}
+}
+
 // Saved drawings are drawn under the volume and the candles, in the body between the grid and the volume;
 // the selected one, the one under the pointer, the one being placed and Measure are drawn over everything
 // (measurements 30.11).
