@@ -179,18 +179,21 @@ const (
 	menuStarRadius unit.Dp = 4
 	menuSwitchPad  unit.Dp = 8 // from a switch to the row's right edge
 
-	// A context menu's (Menu.Context).
-	contextColumnX unit.Dp = 8  // the tick's or the icon's column
-	contextColumn  unit.Dp = 28 //
-	contextLabelX  unit.Dp = 40
-	contextPadY    unit.Dp = 6  // (P) above the first row and under the last
-	contextRight   unit.Dp = 12 // (P) right of the keys
+	// A context menu's (Menu.Context), measured on tradingview.com's chart, price scale and time scale menus on
+	// 2026-12-09 (30.12): rows inset menuInset from each side of a card with corners of contextRadius, the hover
+	// a rounded rectangle on the inset row, the tick's or the icon's 28 dp column 10 dp from the card's left
+	// edge, the label 42 dp from it, the keys ending 10 dp from its right edge. These are from the card's edges.
+	contextRadius  unit.Dp = 10
+	contextColumnX unit.Dp = 10
+	contextColumn  unit.Dp = 28
+	contextLabelX  unit.Dp = 42
+	contextPadY    unit.Dp = 6 // above the first row and under the last
+	contextRight   unit.Dp = 10
 
-	// A submenu's chevron: 10 dp wide, 30 dp from the row's right edge (30.9: at 240 in a 270 dp menu, at
-	// 132 in a 162 dp one), drawn from the chevron icon at subIcon.
-	subChevron  unit.Dp = 10
-	subChevronR unit.Dp = 30
-	subIcon     unit.Dp = 20
+	// A submenu's chevron: an 18 dp box 28 dp from the card's right edge (30.12: at 250 in a 278 dp menu, at 133
+	// in a 160.7 dp one), in the keys' colour.
+	subChevron  unit.Dp = 18
+	subChevronR unit.Dp = 28
 	subGap      unit.Dp = 16 // (P) between the label and the chevron, at least
 )
 
@@ -656,10 +659,11 @@ func (m *Menu) card(gtx layout.Context, th *Theme, goos string, h *Host) layout.
 	}
 	if m.Context {
 		// The tick and the icon share the column; the label is after it whether the row has either or not.
-		inset, insetY, right = 0, gtx.Dp(contextPadY), gtx.Dp(contextRight)
-		iconX = gtx.Dp(contextColumnX)
+		inset, insetY = gtx.Dp(menuInset), gtx.Dp(contextPadY)
+		right = gtx.Dp(contextRight) - inset
+		iconX = gtx.Dp(contextColumnX) - inset
 		tickX = iconX // the check mark fills the column (30.9)
-		labelX = gtx.Dp(contextLabelX)
+		labelX = gtx.Dp(contextLabelX) - inset
 	}
 
 	// How wide and how high the rows are together.
@@ -698,7 +702,7 @@ func (m *Menu) card(gtx layout.Context, th *Theme, goos string, h *Host) layout.
 				w += gtx.Dp(menuKeysGap) + trailingRect(gtx, it.Trailing, image.Pt(0, rowHeight)).Dx() + trailingPad(gtx, it.Trailing) - right
 			}
 			if len(it.Sub) > 0 {
-				w += gtx.Dp(subGap) + gtx.Dp(subChevronR) - right
+				w += gtx.Dp(subGap) + gtx.Dp(subChevronR) - inset - right
 			}
 			width = max(width, w)
 		}
@@ -717,9 +721,12 @@ func (m *Menu) card(gtx layout.Context, th *Theme, goos string, h *Host) layout.
 	m.scroll = max(0, min(m.scroll, m.most))
 
 	card := image.Rectangle{Max: size}
-	if m.ToolCard {
+	switch {
+	case m.ToolCard:
 		menuCard(gtx, th, card, FlyoutRadius, th.FlyoutBg)
-	} else {
+	case m.Context:
+		menuCard(gtx, th, card, contextRadius, th.MenuBg)
+	default:
 		MenuCard(gtx, th, card)
 	}
 	line := max(1, gtx.Dp(1))
@@ -838,15 +845,8 @@ func (m *Menu) row(gtx layout.Context, th *Theme, i int, style TextStyle, tickX,
 	if !it.Disabled && gtx.Enabled() {
 		event.Op(gtx.Ops, r)
 	}
-	if m.Context && !it.Picked && !it.Disabled {
-		keys = th.SwitchOff // #636363 / #9c9c9c (15.1)
-	}
 	if fill != bg {
-		radius := gtx.Dp(menuRowRadius)
-		if m.Context {
-			radius = 0
-		}
-		Fill(gtx, rect, radius, fill)
+		Fill(gtx, rect, gtx.Dp(menuRowRadius), fill)
 	}
 	r.mark, r.chevron = image.Rectangle{}, image.Rectangle{}
 	if ticks && it.Checked {
@@ -868,21 +868,22 @@ func (m *Menu) row(gtx layout.Context, th *Theme, i int, style TextStyle, tickX,
 		at.Pop()
 	}
 	right := r.size.X - gtx.Dp(menuTextPad)
+	inset := 0 // from the card's edge to the row's
 	if m.Context {
-		right = r.size.X - gtx.Dp(contextRight)
+		inset = gtx.Dp(menuInset)
+		right = r.size.X - (gtx.Dp(contextRight) - inset)
 	}
 	trailing := trailingRect(gtx, it.Trailing, r.size)
 	if it.Trailing != TrailingNone {
 		right = trailing.Min.X - gtx.Dp(menuTextPad)
 	}
 	if len(it.Sub) > 0 {
-		x := r.size.X - gtx.Dp(subChevronR)
-		r.chevron = image.Rect(x, 0, x+gtx.Dp(subChevron), r.size.Y)
+		x := r.size.X - (gtx.Dp(subChevronR) - inset)
+		px := gtx.Dp(subChevron)
+		r.chevron = image.Rect(x, (r.size.Y-px)/2, x+px, (r.size.Y-px)/2+px)
 		right = x - gtx.Dp(menuTextPad)
-		// The icon's stroke is a fifth of its box wide, in its middle: it is centred on the column.
-		px := gtx.Dp(subIcon)
-		at := op.Offset(image.Pt(x+r.chevron.Dx()/2-px/2, (r.size.Y-px)/2)).Push(gtx.Ops)
-		icons.ChevronRight.Draw(gtx, subIcon, content)
+		at := op.Offset(r.chevron.Min).Push(gtx.Ops)
+		icons.ChevronRight.Draw(gtx, subChevron, keys)
 		at.Pop()
 	}
 	if it.Trailing == TrailingSwitch {

@@ -35,8 +35,8 @@ func subPicks(w *menuWindow) *[][2]int {
 	return &got
 }
 
-// The pointer resting on a row with a submenu opens the submenu at once, its left edge on the menu's right
-// edge and its top level with the row (30.9; the delay and the top are P).
+// The pointer resting on a row with a submenu opens the submenu at once, its left edge 6 dp inside the menu's
+// right edge, on its row's (30.12), and its top level with the row (the delay and the top are P).
 func TestASubmenuOpensBesideItsRow(t *testing.T) {
 	for _, scale := range []int{1, 2} {
 		m := zonesMenu(3)
@@ -53,7 +53,7 @@ func TestASubmenuOpensBesideItsRow(t *testing.T) {
 			t.Fatalf("at %d×: the pointer on Time zone didn't open its submenu", scale)
 		}
 		card, sub := m.Rect(), m.sub.Rect()
-		if sub.Min.X != card.Max.X || sub.Min.Y != row.Min.Y || sub.Dx() != 264*scale {
+		if sub.Min.X != card.Max.X-6*scale || sub.Min.Y != row.Min.Y || sub.Dx() != 264*scale {
 			t.Errorf("at %d×: the submenu is at %v, the menu at %v and the row at %v", scale, sub, card, row)
 		}
 		if _, ok := w.FindButton("Exchange"); !ok {
@@ -155,9 +155,9 @@ func TestSubmenuKeys(t *testing.T) {
 	}
 }
 
-// A context menu's tick is a 28 dp check mark 8 dp in, in the row's text colour, with the name at 40 dp; a
-// picked row of a pick-one group has the same mark, not a dot (30.9). A row with a submenu has a chevron 10 dp
-// wide 30 dp from its right edge: at 240 in a 270 dp menu, at 132 in a 162 dp one.
+// A context menu's tick is a 28 dp check mark 10 dp from the card's edge, in the row's text colour, with the name
+// at 42 dp; a picked row of a pick-one group has the same mark, not a dot (30.9, 30.12). A row with a submenu has
+// an 18 dp chevron 28 dp from the card's right edge: at 250 in a 278 dp menu (30.12).
 func TestRadioAndTickMarks(t *testing.T) {
 	for _, scale := range []int{1, 2} {
 		m := &Menu{Context: true, MinWidth: 270, Items: []MenuItem{
@@ -171,7 +171,7 @@ func TestRadioAndTickMarks(t *testing.T) {
 		card := m.Rect()
 		for _, i := range []int{0, 3} {
 			r := &m.rows[i]
-			want := image.Rect(8*scale, 2*scale, 36*scale, 30*scale)
+			want := image.Rect(4*scale, 2*scale, 32*scale, 30*scale) // 10 from the card, 6 of them to the row
 			if r.mark != want {
 				t.Errorf("at %d×: %q has its mark at %v in its row, want %v", scale, m.Items[i].Label, r.mark, want)
 			}
@@ -186,11 +186,11 @@ func TestRadioAndTickMarks(t *testing.T) {
 		}
 		for _, label := range []string{"Regular", "Invert scale"} {
 			r, ok := w.Find(label)
-			if !ok || r.Min.X-card.Min.X != 40*scale {
+			if !ok || r.Min.X-card.Min.X != 42*scale {
 				t.Errorf("at %d×: %q is at %v in a card at %v", scale, label, r, card)
 			}
 		}
-		if got := m.rows[6].chevron; got.Min.X != 240*scale || got.Dx() != 10*scale {
+		if got := m.rows[6].chevron.Add(image.Pt(6*scale, 0)); got.Min.X != 242*scale || got.Dx() != 18*scale {
 			t.Errorf("at %d×: the chevron is at %v in a card %d wide", scale, got, card.Dx())
 		}
 		m.Close(w.h)
@@ -198,7 +198,7 @@ func TestRadioAndTickMarks(t *testing.T) {
 		w2 := newMenuWindow(t, scale, small)
 		small.OpenAt(w2.h, image.Rectangle{Min: image.Pt(100, 40).Mul(scale), Max: image.Pt(100, 40).Mul(scale)})
 		w2.Frame()
-		if got := small.rows[0].chevron; small.Rect().Dx() != 162*scale || got.Min.X != 132*scale || got.Dx() != 10*scale {
+		if got := small.rows[0].chevron.Add(image.Pt(6*scale, 0)); small.Rect().Dx() != 162*scale || got.Min.X != 134*scale || got.Dx() != 18*scale {
 			t.Errorf("at %d×: in a menu %d wide the chevron is at %v", scale, small.Rect().Dx(), got)
 		}
 	}
@@ -217,7 +217,7 @@ func TestASubmenuSitsOnTheMenusEdge(t *testing.T) {
 		t.Fatal("Right didn't open the submenu")
 	}
 	sub := m.sub.Rect()
-	if sub.Min.X != m.Rect().Max.X || sub.Min.Y != 0 || sub.Max.Y != 400 {
+	if sub.Min.X != m.Rect().Max.X-6 || sub.Min.Y != 0 || sub.Max.Y != 400 {
 		t.Errorf("a submenu of 99 rows is at %v, the menu at %v, in a window of 600 × 400", sub, m.Rect())
 	}
 	if m.sub.most <= 0 {
