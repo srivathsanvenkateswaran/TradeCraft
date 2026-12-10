@@ -138,3 +138,29 @@ func (c *Chart) inPaneRect(pos f32.Point, k int) f32.Point {
 	}
 	return f32.Pt(max(float32(p.Min.X), min(pos.X, float32(p.Max.X-1))), max(float32(p.Min.Y), min(pos.Y, float32(p.Max.Y-1))))
 }
+
+// DrawingPlot is the plot of the pane that drawing id was drawn in in the last build, in device pixels at the
+// chart's origin: the price pane's, or an indicator's. The text box on the chart is cut off at it, as the
+// drawing's text is. It is the price pane's for a drawing the layer didn't draw.
+func (c *Chart) DrawingPlot(id string) image.Rectangle {
+	d := &c.draw
+	if i := c.shownIndex(id); i >= 0 && i < len(d.panes) && d.panes[i] != paneNone {
+		return paneRect(&c.last, d.panes[i])
+	}
+	return c.last.plot
+}
+
+// DrawingSpace is the space drawing id is drawn in, as of the last frame: its pane's (spaceIn), or the price
+// pane's for a drawing the layer didn't draw. The settings dialog reads and writes a position's levels with it,
+// in price steps. It is false before the chart has bars, and for a drawing whose indicator isn't on the chart.
+func (c *Chart) DrawingSpace(id string) (drawings.Space, bool) {
+	d := &c.draw
+	k := -1
+	if i := c.shownIndex(id); i >= 0 && i < len(d.panes) {
+		if d.panes[i] == paneNone {
+			return nil, false
+		}
+		k = d.panes[i]
+	}
+	return c.spaceIn(&c.last, k)
+}

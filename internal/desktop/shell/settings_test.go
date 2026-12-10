@@ -1053,7 +1053,7 @@ func TestSettingsAtRest(t *testing.T) {
 			t.Fatalf("no section %s", name)
 		}
 		ts.w.Click(centre(tab))
-		ts.w.Move(5, 300) // off the dialog
+		ts.w.Move(ts.underTheColumn(t)) // off the dialog
 		for range 3 {
 			ts.w.Frame()
 		}

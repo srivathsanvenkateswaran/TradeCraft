@@ -78,20 +78,29 @@ func (ts *testShell) clickRow(t *testing.T, i, part int) {
 	ts.w.Frame()
 }
 
-// typeInRow clicks a field of row i, types s over its text and presses Enter.
+// typeInRow clicks a field of row i, types s over its text and presses Enter; not in the text's field, where
+// Enter starts a line and every letter is a change.
 func (ts *testShell) typeInRow(t *testing.T, i, part int, s string) {
 	t.Helper()
 	ts.clickRow(t, i, part)
 	ts.w.Press("A", key.ModShortcut)
 	ts.w.Type(s)
-	ts.w.Press(key.NameReturn, 0)
+	if ts.dset.shown()[i].row.Kind != drawings.RowText {
+		ts.w.Press(key.NameReturn, 0)
+	}
 	ts.w.Frame()
 }
 
-// pickTab shows tab i.
+// pickTab shows the dialog's tab name. The button is looked for in the dialog: the drawing column has a button
+// Text too, the Text tool's.
 func (ts *testShell) pickTab(t *testing.T, name string) {
 	t.Helper()
-	ts.clickButton(t, name)
+	r, ok := ts.w.FindButtonIn(name, ts.dset.dialog.Rect())
+	if !ok {
+		t.Fatalf("the dialog has no tab %q", name)
+	}
+	ts.w.Click(float32(r.Min.X+r.Dx()/2), float32(r.Min.Y+r.Dy()/2))
+	ts.w.Frame()
 }
 
 // The Settings button opens the dialog: the tool's name, its tabs, 380 dp wide.

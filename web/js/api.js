@@ -26,6 +26,9 @@ async function req(method, url, body, { timeout, ...init } = {}) {
   } catch {
     data = text;
   }
+  // A browser on another machine whose pairing was revoked: the pairing page, and back here after.
+  if (res.status === 401 && globalThis.location)
+    location.assign("/pair?next=" + encodeURIComponent(location.pathname + location.search));
   if (!res.ok) throw new Error(data?.error || data || `HTTP ${res.status}`);
   return data;
 }

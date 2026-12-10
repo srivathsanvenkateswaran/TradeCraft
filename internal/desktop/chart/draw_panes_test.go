@@ -202,18 +202,22 @@ func TestNoMagnetInAnIndicatorPane(t *testing.T) {
 func TestMeasureStartsOnlyInThePricePane(t *testing.T) {
 	m := rsiMouse(t)
 	c := m.c
-	t.Cleanup(drawings.Override("tool:measure", drawings.Behaviour{Build: func(*drawings.Drawing, drawings.Space, drawings.Look, *drawings.Scene) {}}))
 	if !c.ArmTool("tool:measure") {
 		t.Fatal("Measure can't be armed")
 	}
 	p := c.last.panes[0].rect
 	m.click(400, float32(p.Min.Y+p.Dy()/2))
-	if c.Placing() {
-		t.Error("Measure started in RSI's pane")
+	if c.MeasureShown() || !c.Measuring() {
+		t.Error("Measure started in RSI's pane, or the press there put the tool away")
 	}
 	m.click(400, 300)
-	if !c.Placing() {
+	if !c.MeasureShown() {
 		t.Error("Measure didn't start in the price pane")
+	}
+	// A press in RSI's pane doesn't set its second corner: the box goes on growing.
+	m.click(700, float32(p.Min.Y+p.Dy()/2))
+	if !c.Measuring() || c.drawIn.trans.set != 1 {
+		t.Errorf("a press in RSI's pane with the box growing: armed %v, set %d", c.Measuring(), c.drawIn.trans.set)
 	}
 }
 

@@ -24,14 +24,10 @@ var inputDefaults = map[string]any{
 }
 
 // toolKeyValue and toolSetKey read and write the keys a tool has of its own beside the style keys every tool
-// has: a Parallel channel's "offset", a Fib retracement's "style.levels…" and "colorVisible". styleValue and
-// setStyle ask them first. PR 7's drawings.KeyValue and drawings.SetKey take their place in this one line:
-//
-//	var toolKeyValue, toolSetKey = drawings.KeyValue, drawings.SetKey
-var toolKeyValue, toolSetKey = noToolKeyValue, noToolSetKey
-
-func noToolKeyValue(*drawings.Drawing, string) (any, bool) { return nil, false }
-func noToolSetKey(*state.Drawing, string, any) bool        { return false }
+// has: a Parallel channel's "offset", a Fib retracement's "style.levels…" and "colorVisible", a Text's colour
+// (drawings.KeyValue and drawings.SetKey). styleValue and setStyle ask them first. They are variables for the
+// tests that give a tool keys of their own.
+var toolKeyValue, toolSetKey = drawings.KeyValue, drawings.SetKey
 
 // dashNames is how state.json writes a line's style.
 var dashNames = [...]string{drawings.Solid: "solid", drawings.Dashed: "dashed", drawings.Dotted: "dotted"}
@@ -94,6 +90,30 @@ func styleValue(d *drawings.Drawing, key string) any {
 		return d.Points[i].Price
 	}
 	return nil
+}
+
+// keyValue is styleValue for a drawing on the chart: a position's levels, as prices and in price steps, are
+// read in the space the drawing is drawn in (drawings.LevelKeyValue).
+func (s *Shell) keyValue(d *drawings.Drawing, key string) any {
+	if sp, ok := s.chart.DrawingSpace(d.ID()); ok {
+		if v, ok := drawings.LevelKeyValue(d, sp, key); ok {
+			return v
+		}
+	}
+	return styleValue(d, key)
+}
+
+// withKey is withStyle for a drawing on the chart: a position's level is set through drawings.SetLevelKey in
+// the drawing's space, which keeps the target and the stop on their sides of the entry and writes rr.
+func (s *Shell) withKey(raw state.Drawing, key string, v any) state.Drawing {
+	if f, ok := v.(float64); ok && raw.ID != nil {
+		if sp, ok := s.chart.DrawingSpace(*raw.ID); ok {
+			if d, ok := drawings.Decode(raw); ok && drawings.SetLevelKey(&d, sp, key, f) {
+				return d.Raw
+			}
+		}
+	}
+	return withStyle(raw, key, v)
 }
 
 // extraStyle is a key of the style that schema v2 doesn't name, as its JSON says: a switch that a dialog's
@@ -312,11 +332,12 @@ func setToolKey(raw *state.Drawing, key string, v any) bool {
 }
 
 // styleKeys are the keys of a tool's style that its next drawing starts from: the line colour and the
-// style's named keys (30.3). Never the points, the text, a position's target or inputs, nor a key of the
-// style that schema v2 doesn't name.
+// style's named keys (30.3), and whether the fill shows (the dialog's Background). Never the points, the text,
+// a position's target or inputs, nor another key of the style that schema v2 doesn't name.
 var styleKeys = map[string]bool{
 	"color": true, "style.width": true, "style.dash": true, "style.fill": true, "style.textColor": true,
 	"style.fontSize": true, "style.stopColor": true, "style.targetColor": true, "style.textAlign": true,
+	"style.fillVisible": true,
 }
 
 // isStyleKey is whether a key is one of styleKeys.

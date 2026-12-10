@@ -159,6 +159,11 @@ func (c *Chart) handleInput(gtx layout.Context) {
 		switch e.Kind {
 		case pointer.Press:
 			c.hover, c.hovering = e.Position, true
+			// A fixed measure goes at the next press anywhere (24.6): one a menu or a button of the chart's
+			// takes too, which drawPress never sees.
+			if c.drawIn.trans.set == 2 {
+				c.dropTransient(true)
+			}
 			if c.asksForMenu(e) && c.menuPress(e.Position) {
 				break // a drawing's menu or the chart's (draw_selected.go)
 			}

@@ -15,6 +15,7 @@ import (
 
 	"tradecraft/internal/instance"
 	"tradecraft/internal/store"
+	"tradecraft/internal/version"
 )
 
 const btcAbove1 = `{"symbol":"btc","conditions":[{"left":"close","op":">","right":1}]}`
@@ -23,7 +24,7 @@ const btcAbove1 = `{"symbol":"btc","conditions":[{"left":"close","op":">","right
 func lockLocal(t *testing.T) (l *Local, dir string) {
 	t.Helper()
 	dir = t.TempDir()
-	l = NewLocal(Paths{Root: repoRoot, DataDir: dir}, Version)
+	l = NewLocal(Paths{Root: repoRoot, DataDir: dir}, version.Short())
 	l.FindApp = func(context.Context, string) string { return "" }
 	t.Cleanup(func() { store.DataDir = testData })
 	return l, dir

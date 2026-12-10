@@ -614,6 +614,9 @@ func (r *Remote) do(ctx context.Context, method, path string, q url.Values, body
 		if json.Unmarshal(b, &e) == nil && e.Error != "" {
 			msg = e.Error
 		}
+		if res.StatusCode == http.StatusUnauthorized {
+			msg = fmt.Sprintf("TradeCraft at %s answers this computer only as a browser that isn't paired: run tradecraft-cli on that machine (%s)", r.Base, msg)
+		}
 		return nil, &APIError{Status: res.StatusCode, Msg: msg}
 	}
 	if !json.Valid(b) {

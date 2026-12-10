@@ -171,10 +171,11 @@ func TestMoveAPositionKeepsItsPriceDistances(t *testing.T) {
 	if d.Points[0].Price != 120 || d.Points[1].Price != 100 || *d.Raw.Target != 170 {
 		t.Errorf("on a linear scale: %v, target %v", d.Points, *d.Raw.Target)
 	}
-	// A position without a target gets none.
+	// A position without a target gets the one it was drawn with, twice the risk from the entry (Task D50:
+	// the first edit of a browser's position writes its target).
 	d = longAt(t, Point{5 * 3600, 100}, Point{8 * 3600, 80}, nil)
 	Move(&d, sp, Pt{200, 300}, Pt{200, 280})
-	if d.Raw.Target != nil || d.Points[1].Price != 100 {
+	if d.Raw.Target == nil || *d.Raw.Target != 160 || d.Points[1].Price != 100 {
 		t.Errorf("without a target: %v, target %v", d.Points, d.Raw.Target)
 	}
 }

@@ -48,10 +48,10 @@ var client = &http.Client{Transport: &http.Transport{Proxy: nil, DisableKeepAliv
 //
 // A writer that hasn't written its record is waited for, up to startWait, by which time it is either
 // running or hangs. One that answers 409 is given quitWait to let the folder go: a desktop app that is
-// quitting answers so.
+// quitting answers so. One whose port closes just before the raise is stopping, and is waited for as well.
 func Start(dataDir string) (*instance.Writer, error) {
 	began := time.Now()
-	var conflict time.Time // the first 409
+	var conflict, dropped time.Time // the first 409, the first raise that found the port closed
 	for {
 		w, err := instance.Acquire(dataDir) // which waits two seconds for a record
 		var held *instance.Held
@@ -77,14 +77,29 @@ func Start(dataDir string) (*instance.Writer, error) {
 				continue
 			}
 			return nil, headless{held}
+		case gone:
+			// Acquire saw the port open, and it closed before the raise: the writer is stopping, and frees the
+			// folder once it has saved. Acquire waits for that when it finds the port closed. quitWait bounds a
+			// writer that takes connections and drops them.
+			if dropped.IsZero() {
+				dropped = time.Now()
+			}
+			if time.Since(dropped) < quitWait {
+				time.Sleep(pollEvery)
+				continue
+			}
 		}
 		return nil, held
 	}
 }
 
-// raise sends POST /api/raise to the TradeCraft that info describes and returns the answer's status, 0 for
-// none. A desktop app answers 200 once it has the request; a headless server answers 409, and a build from
-// before the route 404.
+// gone is raise's answer when the writer refused or dropped the connection without an answer, before
+// raiseWait: its port has closed.
+const gone = -1
+
+// raise sends POST /api/raise to the TradeCraft that info describes and returns the answer's status: 0 when
+// it didn't answer within raiseWait, gone when the connection was refused or dropped first. A desktop app
+// answers 200 once it has the request; a headless server answers 409, and a build from before the route 404.
 func raise(info instance.Info) int {
 	// On Windows the other process may take the foreground only when this one, which has it, allows it.
 	allowForeground(info.PID)
@@ -97,6 +112,9 @@ func raise(info instance.Info) int {
 	req.Header.Set("x-qt", "1") // the server takes no write without it
 	res, err := client.Do(req)
 	if err != nil {
+		if ctx.Err() == nil {
+			return gone
+		}
 		return 0
 	}
 	defer res.Body.Close()

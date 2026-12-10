@@ -24,8 +24,8 @@ func init() {
 func lineBehaviour(back, forth bool) Behaviour {
 	return Behaviour{
 		Defaults: lineDefaults,
-		Build: func(d *Drawing, sp Space, st Look, out *Scene) {
-			buildLine(d, sp, out, back, forth)
+		Build: func(d *Drawing, sp Space, lk Look, out *Scene) {
+			buildLine(d, sp, lk, out, back, forth)
 		},
 		Toolbar:  lineToolbar,
 		Settings: lineSettings,
@@ -37,9 +37,9 @@ func lineBehaviour(back, forth bool) Behaviour {
 func lineDefaults() Style { return fallback() }
 
 // buildLine adds the line from the drawing's first point to its second, drawn on as back and forth say,
-// and the marks of both points. A line drawn on whose points are one spot has no direction and isn't drawn;
-// its handles and marks are.
-func buildLine(d *Drawing, sp Space, out *Scene, back, forth bool) {
+// its text over the middle of the two points (lineText), and the marks of both points. A line drawn on whose
+// points are one spot has no direction and isn't drawn; its handles, text and marks are.
+func buildLine(d *Drawing, sp Space, lk Look, out *Scene, back, forth bool) {
 	st := d.Style()
 	p, q := d.Points[0], d.Points[1]
 	a, b := Pt{sp.X(p.Time), sp.Y(p.Price)}, Pt{sp.X(q.Time), sp.Y(q.Price)}
@@ -59,6 +59,7 @@ func buildLine(d *Drawing, sp Space, out *Scene, back, forth bool) {
 	if ok {
 		out.Lines = append(out.Lines, l)
 	}
+	lineText(d, a, b, st, lk, out)
 	out.Marks = append(out.Marks,
 		Mark{Price: p.Price, Color: st.Line}, Mark{Price: q.Price, Color: st.Line},
 		Mark{Time: p.Time, OnTime: true, Color: st.Line}, Mark{Time: q.Time, OnTime: true, Color: st.Line})
@@ -91,12 +92,32 @@ var lineSettings = []Tab{
 
 // textTab is a line's Text tab, as TradingView's (25.4, compared on 2026-12-09): the text's colour and size on
 // one row without a name, the text, and Text alignment, vertical starting at valign and Center.
-func textTab(valign string) Tab {
+func textTab(valign string) Tab { return textTabAt(valign, "Center") }
+
+// textTabAt is textTab with Text alignment starting at valign and halign: where the tool draws its text.
+// vertical is the tool's own names for the three vertical choices, when they aren't Top, Middle and Bottom.
+func textTabAt(valign, halign string, vertical ...string) Tab {
 	return Tab{Name: "Text", Rows: []Row{
 		{Kind: RowTextStyle, Key: "style.textColor", Options: fontSizes},
 		{Kind: RowText, Label: "Text", Key: "text"},
-		{Kind: RowAlign, Label: "Text alignment", Key: "style.textAlign", Options: []string{valign, "Center"}},
+		{Kind: RowAlign, Label: "Text alignment", Key: "style.textAlign", Options: append([]string{valign, halign}, vertical...)},
 	}}
+}
+
+// plainTextTab is the Text tab of a tool whose text has one place: the colour and size, and the text (a
+// range's, and a Text's own, 25.4).
+var plainTextTab = Tab{Name: "Text", Rows: []Row{
+	{Kind: RowTextStyle, Key: "style.textColor", Options: fontSizes},
+	{Kind: RowText, Label: "Text", Key: "text"},
+}}
+
+// UnitValues is how the units of a number row's select are saved, in the order of the row's Options, under
+// the row's key and "Unit": Risk's "%" and "Money" are inputs.riskUnit's "percent" and "money".
+func UnitValues(key string) []string {
+	if key == "inputs.risk" {
+		return []string{"percent", "money"}
+	}
+	return nil
 }
 
 // levelBehaviour is the behaviour of a one-point tool that marks a level: a horizontal line through the
@@ -122,8 +143,8 @@ func levelBehaviour(horizontal, vertical, fromPoint bool) Behaviour {
 			}
 			return s
 		},
-		Build: func(d *Drawing, sp Space, st Look, out *Scene) {
-			buildLevel(d, sp, out, horizontal, vertical, fromPoint)
+		Build: func(d *Drawing, sp Space, lk Look, out *Scene) {
+			buildLevel(d, sp, lk, out, horizontal, vertical, fromPoint)
 		},
 		Handles: func(d *Drawing, sp Space, dst []Handle) []Handle {
 			p := d.Points[0]
@@ -174,8 +195,11 @@ func levelBehaviour(horizontal, vertical, fromPoint bool) Behaviour {
 	return b
 }
 
-// buildLevel adds a level's lines and its marks.
-func buildLevel(d *Drawing, sp Space, out *Scene, horizontal, vertical, fromPoint bool) {
+// buildLevel adds a level's lines, its text and its marks. A Horizontal line's and a Horizontal ray's text is
+// centred over the line's part in the pane, above it (P: the dialog's "Middle" and "Bottom" weren't seen
+// drawn); a Vertical line's is turned a quarter, beside the line at the middle of the pane's height (P:
+// "Text orientation: Vertical"). A Crossline has none.
+func buildLevel(d *Drawing, sp Space, lk Look, out *Scene, horizontal, vertical, fromPoint bool) {
 	st := d.Style()
 	p := d.Points[0]
 	size := sp.Size()
@@ -190,6 +214,9 @@ func buildLevel(d *Drawing, sp Space, out *Scene, horizontal, vertical, fromPoin
 			l := line
 			l.A, l.B = Pt{x, y}, Pt{size.X, y}
 			out.Lines = append(out.Lines, l)
+			if !vertical {
+				alongText(d, Pt{max(x, 0), y}, Pt{size.X, y}, 0, -1, 0, lineTextGap, st, lk, out)
+			}
 		}
 		out.Marks = append(out.Marks, Mark{Price: p.Price, Color: st.Line, Stay: true})
 	}
@@ -198,6 +225,9 @@ func buildLevel(d *Drawing, sp Space, out *Scene, horizontal, vertical, fromPoin
 		l := line
 		l.A, l.B, l.Panes = Pt{x, 0}, Pt{x, size.Y}, true
 		out.Lines = append(out.Lines, l)
+		if !horizontal {
+			alongText(d, Pt{x, size.Y}, Pt{x, 0}, -math.Pi/2, -1, 0, lineTextGap, st, lk, out)
+		}
 	}
 	if fromPoint || vertical {
 		out.Marks = append(out.Marks, Mark{Time: p.Time, OnTime: true, Color: st.Line, Stay: vertical})

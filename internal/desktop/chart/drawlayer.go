@@ -2,22 +2,26 @@ package chart
 
 import (
 	"image"
+	"image/color"
 	"math"
-	"slices"
 	"time"
 
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
+	"golang.org/x/image/math/fixed"
 
 	"tradecraft/internal/desktop/drawings"
 	"tradecraft/internal/desktop/theme"
 )
 
-// The drawings are drawn in a layer over the body and under the crosshair, clipped to the price pane. The
-// layer is recorded once and replayed in every frame until something it shows changes: the body (data,
-// view, size, theme, scale), the drawings or the override. A frame in which only the pointer moves replays
-// it.
+// The drawings are drawn in a layer, each in its pane and cut off at it (drawpanes.go), recorded in two parts in
+// one build (measurements 30.11): the saved drawings under the volume and the series (underCall), which the body
+// adds between the grid and the volume, and over everything but the crosshair the selected drawing, the one
+// under the pointer, the one being placed, and Measure's or Zoom in's box (overCall). The layer is recorded once
+// and replayed in every frame until something it shows changes: the body (data, view, size, theme, scale), the
+// drawings, the override, the selection or the drawing under the pointer. A frame in which only the pointer
+// moves replays it.
 
 // drawLayer is the drawings on the chart, the space they are drawn in and the layer's recording.
 type drawLayer struct {
@@ -43,20 +47,30 @@ type drawLayer struct {
 	preview    drawings.Drawing
 	previewOn  bool
 	previewSet int
-	seq        uint64 // goes up with every change of what is drawn that ver doesn't count
+	// trans is Measure's or Zoom in's box, while transOn, drawn over everything (measure.go).
+	trans   drawings.Drawing
+	transOn bool
+	seq     uint64 // goes up with every change of what is drawn that ver doesn't count
 
 	shown   []*drawings.Drawing // what the last build drew: saved, with the override in its place or after them
 	scenes  []drawings.Scene    // their scenes, kept for the next build and for hit testing
 	handles [][]drawings.Handle // and their handles; none for a locked drawing
 	panes   []int               // and their panes: -1 for the price pane, k for frame.panes[k], paneNone for none
+	// byPane is the last build's drawings with something to draw, by their place in shown: for each part of the
+	// layer (0 under the series, 1 over them) and each pane (0 the price pane, k+1 for frame.panes[k]).
+	byPane [2][][]int
 
-	ops    op.Ops // the layer's recording
-	call   op.CallOp
-	key    layerKey
-	ok     bool
-	builds int
+	ops       op.Ops    // the layer's recording
+	underCall op.CallOp // its part under the volume and the series, which addBody adds
+	overCall  op.CallOp // and its part over them, which addDrawings adds
+	key       layerKey
+	ok        bool
+	builds    int
 
-	sd sceneDraw // buffers for drawing scenes
+	sd          sceneDraw               // buffers for drawing scenes
+	textCache   textCache               // the labels' lines, laid out (render_scene.go)
+	fillCols    map[fillKey]color.NRGBA // the fills' colours as drawn (fillColour)
+	figureCells map[int]fixed.Int26_6   // the widest digit at each size, for labels (figuresLabel)
 
 	labels markLabels // the marks' labels on the axes (draw_axis.go)
 
@@ -150,14 +164,28 @@ func (c *Chart) setReach() {
 }
 
 // hasDrawings is whether there is anything for the layer to draw.
-func (d *drawLayer) hasDrawings() bool { return len(d.saved) > 0 || d.overOn || d.ownOn || d.previewOn }
+func (d *drawLayer) hasDrawings() bool {
+	return len(d.saved) > 0 || d.overOn || d.ownOn || d.previewOn || d.transOn
+}
 
-// addDrawings adds the layer for the frame in c.last to gtx.Ops, after the body, recording it again if
-// something it shows changed. A chart without drawings adds nothing.
+// addDrawings adds the layer's part over the series for the frame in c.last to gtx.Ops, after the body,
+// recording the layer again if something it shows changed. A chart without drawings adds nothing.
 func (c *Chart) addDrawings(gtx layout.Context) {
 	if c.prepareDrawings(gtx) {
-		c.draw.call.Add(gtx.Ops)
+		c.draw.overCall.Add(gtx.Ops)
 	}
+}
+
+// isOver is whether drawing i of the layer's list is drawn over the series: the selected one, the one under
+// the pointer, the one being placed, and Measure's or Zoom in's box (30.11).
+func (c *Chart) isOver(i int) bool {
+	d, in := &c.draw, &c.drawIn
+	dr := d.shown[i]
+	if dr == &d.preview || dr == &d.trans {
+		return true
+	}
+	id := dr.ID()
+	return id != "" && (id == in.selected || id == in.hoverID && !in.mode.Touch)
 }
 
 // prepareDrawings records the layer again for the frame in c.last if something it shows changed, and is
@@ -183,16 +211,32 @@ func (c *Chart) prepareDrawings(gtx layout.Context) bool {
 		}
 	}
 	c.buildDrawings(gtx)
+	// The build may have found another drawing under the pointer (rehover), which it drew as such: the key
+	// is of what it drew, so that the second call of this frame (addDrawings) builds nothing, after the body
+	// has added the build's part under the series.
+	k.seq = d.seq
 	d.key, d.ok = k, true
-	// A new drawing is under the pointer that placed it: find what is there now, before addInput sets the
-	// pointer's shape in this frame.
-	if in := &c.drawIn; in.rehover {
-		in.rehover = false
-		if c.hovering {
-			c.hoverAt(c.hover)
-		}
-	}
 	return true
+}
+
+// rehover finds what is under the pointer once a new drawing is in the scenes, so that the pointer's shape
+// follows a placement at once, not at the next move, and is false when that is what it was. The scenes are
+// the new ones; the build records them after this, once.
+func (c *Chart) rehover() bool {
+	in, d := &c.drawIn, &c.draw
+	if !in.rehover {
+		return false
+	}
+	in.rehover = false
+	if !c.hovering {
+		return false
+	}
+	seq := d.seq
+	ok := d.ok
+	d.ok = true // hitAt reads the scenes, which are this build's
+	c.hoverAt(c.hover)
+	d.ok = ok
+	return d.seq != seq
 }
 
 // savedAs is whether a saved drawing has d's id and points.
@@ -216,9 +260,9 @@ func (c *Chart) buildDrawings(gtx layout.Context) {
 		defer func() { d.took = time.Since(start) }()
 	}
 	d.ops.Reset()
+	d.textCache.trim()
 	d.shapes = d.shapes[:0]
-	m := op.Record(&d.ops)
-	defer func() { d.call = m.Stop() }()
+	d.underCall, d.overCall = op.CallOp{}, op.CallOp{}
 	d.list()
 	if _, ok := c.space(f); !ok {
 		d.panes = resize(d.panes, len(d.shown))
@@ -229,7 +273,7 @@ func (c *Chart) buildDrawings(gtx layout.Context) {
 	}
 	rec := gtx
 	rec.Ops = &d.ops
-	look := drawings.Look{Dark: c.Theme.Tokens.Name == theme.Dark.Name, LastClose: math.NaN(), LastIndex: f.lineIdx}
+	look := drawings.Look{Dark: c.Theme.Tokens.Name == theme.Dark.Name, LastClose: math.NaN(), LastIndex: f.lineIdx, Data: c.dataVer}
 	if f.lineIdx >= 0 {
 		look.LastClose = c.disp.bars[f.lineIdx].Close
 	}
@@ -237,64 +281,114 @@ func (c *Chart) buildDrawings(gtx layout.Context) {
 		d.shown = d.shown[:0]
 	}
 	in := &c.drawIn
-	d.scenes = resize(d.scenes, len(d.shown))
-	d.handles = resize(d.handles, len(d.shown))
-	d.panes = resize(d.panes, len(d.shown))
 	spaces := map[int]drawings.Space{}
-	for i, dr := range d.shown {
-		s := &d.scenes[i]
-		s.Reset()
-		d.handles[i] = d.handles[i][:0]
-		k, ok := c.drawingPane(f, dr)
-		var sp drawings.Space
-		if ok {
-			if sp, ok = spaces[k]; !ok {
-				if sp, ok = c.spaceIn(f, k); ok {
-					spaces[k] = sp
+	scenes := func() {
+		d.scenes = resize(d.scenes, len(d.shown))
+		d.handles = resize(d.handles, len(d.shown))
+		d.panes = resize(d.panes, len(d.shown))
+		for i, dr := range d.shown {
+			s := &d.scenes[i]
+			s.Reset()
+			d.handles[i] = d.handles[i][:0]
+			k, ok := c.drawingPane(f, dr)
+			var sp drawings.Space
+			if ok {
+				if sp, ok = spaces[k]; !ok {
+					if sp, ok = c.spaceIn(f, k); ok {
+						spaces[k] = sp
+					}
 				}
 			}
-		}
-		if !ok {
-			d.panes[i] = paneNone
-			continue
-		}
-		d.panes[i] = k
-		id := dr.ID()
-		look.Selected, look.Hover, look.Preview = id != "" && id == in.selected, id != "" && id == in.hoverID, dr == &d.preview
-		drawings.Build(dr, sp, look, s)
-		if dr == &d.preview || !c.locked(dr) { // Lock all leaves the drawing in progress its handles
-			d.handles[i] = drawings.HandlesOf(dr, sp, d.handles[i])
-		}
-	}
-	for k := -1; k < len(f.panes); k++ {
-		if !slices.Contains(d.panes, k) {
-			continue
-		}
-		r := paneRect(f, k)
-		off := op.Offset(r.Min).Push(&d.ops)
-		inPane := clip.Rect(image.Rectangle{Max: r.Size()}).Push(&d.ops)
-		sc := sceneCtx{c: c, gtx: rec, ratio: f.ratio, pw: float32(r.Dx()), ph: float32(r.Dy()), off: layout.FPt(r.Min)}
-		for i := range d.shown {
-			if d.panes[i] != k {
+			if !ok {
+				d.panes[i] = paneNone
 				continue
 			}
-			if _, _, ok := drawings.Bounds(&d.scenes[i]); ok {
-				c.drawScene(&sc, &d.scenes[i])
+			d.panes[i] = k
+			id := dr.ID()
+			look.Selected, look.Hover, look.Preview = id != "" && id == in.selected, id != "" && id == in.hoverID, dr == &d.preview
+			look.Hover = look.Hover || look.Selected && in.finger // a finger has no hover (setFinger)
+			look.Locked = dr != &d.preview && c.locked(dr)
+			drawings.Build(dr, sp, look, s)
+			if dr == &d.preview || !c.locked(dr) { // Lock all leaves the drawing in progress its handles
+				d.handles[i] = drawings.HandlesOf(dr, sp, d.handles[i])
 			}
 		}
-		sc.flush()
-		c.drawHandles(&sc, k)
-		inPane.Pop()
-		off.Pop()
 	}
-	c.drawPaneLines(rec, f)
+	scenes()
+	// A placement's drawing may have come under the pointer, or put another there: what is drawn over the
+	// series and how depends on it, so the scenes are made again before they are recorded, once.
+	if c.rehover() {
+		scenes()
+	}
+	// Each part is drawn pane by pane: a pane's drawings of that part in the list's order, cut off at the pane.
+	// The list is sorted into the parts and panes once (byPane), without the scenes that have nothing to draw.
+	for part := range d.byPane {
+		d.byPane[part] = resize(d.byPane[part], len(f.panes)+1)
+		for k := range d.byPane[part] {
+			d.byPane[part][k] = d.byPane[part][k][:0]
+		}
+	}
+	for i := range d.shown {
+		if k := d.panes[i]; k != paneNone && !d.scenes[i].Empty() {
+			part := 0
+			if c.isOver(i) {
+				part = 1
+			}
+			d.byPane[part][k+1] = append(d.byPane[part][k+1], i)
+		}
+	}
+	for part, over := range [2]bool{false, true} {
+		m := op.Record(&d.ops)
+		for k := -1; k < len(f.panes); k++ {
+			in := d.byPane[part][k+1]
+			if len(in) == 0 && !(over && c.handlesIn(k)) {
+				continue
+			}
+			r := paneRect(f, k)
+			off := op.Offset(r.Min).Push(&d.ops)
+			inPane := clip.Rect(image.Rectangle{Max: r.Size()}).Push(&d.ops)
+			sc := sceneCtx{c: c, gtx: rec, ratio: f.ratio, pw: float32(r.Dx()), ph: float32(r.Dy()), off: layout.FPt(r.Min), over: over, series: k < 0}
+			for _, i := range in {
+				c.drawScene(&sc, &d.scenes[i], d.shown[i].Typing)
+			}
+			sc.flush()
+			if over { // the handles are the selected drawing's, the hovered one's and the preview's
+				c.drawHandles(&sc, k)
+			}
+			inPane.Pop()
+			off.Pop()
+		}
+		c.drawPaneLines(rec, f, over)
+		if over {
+			d.overCall = m.Stop()
+		} else {
+			d.underCall = m.Stop()
+		}
+	}
+	c.askText()
+}
+
+// handlesIn is whether a drawing in pane k has handles to draw though its scene is empty: the drawing in
+// progress before its first line, or a selected one whose tool draws nothing in the pane.
+func (c *Chart) handlesIn(k int) bool {
+	d, in := &c.draw, &c.drawIn
+	for i, dr := range d.shown {
+		if d.panes[i] != k || len(d.handles[i]) == 0 {
+			continue
+		}
+		if id := dr.ID(); dr == &d.preview || id != "" && (id == in.selected || id == in.hoverID) {
+			return true
+		}
+	}
+	return false
 }
 
 // drawPaneLines draws the lines of the scenes that go on through the panes (drawings.Line.Panes) once more in
 // each of the other panes: at the same x, from the pane's top to its bottom, with the dashes starting at its top,
-// as the crosshair's vertical line is drawn. Each pane cuts off what is outside it, so nothing is drawn on the
-// separators between them. A Vertical line placed in an indicator's pane goes through the price pane too.
-func (c *Chart) drawPaneLines(gtx layout.Context, f *frame) {
+// as the crosshair's vertical line is drawn. over says which part of the layer: the drawings drawn over the
+// series or those under them. Each pane cuts off what is outside it, so nothing is drawn on the separators
+// between them. A Vertical line placed in an indicator's pane goes through the price pane too.
+func (c *Chart) drawPaneLines(gtx layout.Context, f *frame, over bool) {
 	d := &c.draw
 	if len(f.panes) == 0 {
 		return
@@ -303,7 +397,7 @@ func (c *Chart) drawPaneLines(gtx layout.Context, f *frame) {
 	has := false
 	for i := range d.scenes[:n] {
 		for _, l := range d.scenes[i].Lines {
-			has = has || l.Panes && d.panes[i] != paneNone
+			has = has || l.Panes && d.panes[i] != paneNone && c.isOver(i) == over
 		}
 	}
 	if !has {
@@ -316,10 +410,10 @@ func (c *Chart) drawPaneLines(gtx layout.Context, f *frame) {
 		}
 		off := op.Offset(r.Min).Push(gtx.Ops)
 		cl := clip.Rect(image.Rectangle{Max: r.Size()}).Push(gtx.Ops)
-		sc := sceneCtx{c: c, gtx: gtx, ratio: f.ratio, pw: float32(r.Dx()), ph: float32(r.Dy()), off: layout.FPt(r.Min)}
+		sc := sceneCtx{c: c, gtx: gtx, ratio: f.ratio, pw: float32(r.Dx()), ph: float32(r.Dy()), off: layout.FPt(r.Min), over: over}
 		h := float64(r.Dy()) / f.ratio
 		for i := range d.scenes[:n] {
-			if d.panes[i] == k || d.panes[i] == paneNone {
+			if d.panes[i] == k || d.panes[i] == paneNone || c.isOver(i) != over {
 				continue
 			}
 			for _, l := range d.scenes[i].Lines {
@@ -369,7 +463,7 @@ func (c *Chart) drawHandles(sc *sceneCtx, k int) {
 
 // list puts in shown the drawings to draw: the saved ones, with the chart's own copy or else the override in
 // place of the one with its id, then those of the two that no saved drawing has, then the drawing in
-// progress.
+// progress, then Measure's or Zoom in's box.
 func (d *drawLayer) list() {
 	d.shown = d.shown[:0]
 	ownPlaced, overPlaced := false, false
@@ -392,6 +486,9 @@ func (d *drawLayer) list() {
 	}
 	if d.previewOn {
 		d.shown = append(d.shown, &d.preview)
+	}
+	if d.transOn {
+		d.shown = append(d.shown, &d.trans)
 	}
 }
 

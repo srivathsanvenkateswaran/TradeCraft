@@ -3,14 +3,17 @@ package drawings
 import (
 	"image/color"
 	"math"
+	"slices"
 )
 
 // Look is how a drawing is shown in a frame.
 type Look struct {
 	Selected, Hover, Preview bool
+	Locked                   bool    // it can't be changed: its own lock or Lock all; it shows no "Add text"
 	Dark                     bool    // the theme, for the few colours TradingView gives per theme (a range's label, a Note)
 	LastClose                float64 // the last bar's close, for positions; NaN without one
 	LastIndex                int
+	Data                     uint64 // the bars' version, which a change of a bar changes; 0 for unknown
 }
 
 // Scene is what a drawing's tool builds for the chart to draw: lines, fills, labels, dots and marks on the
@@ -21,11 +24,22 @@ type Scene struct {
 	Labels []Label
 	Dots   []Dot
 	Marks  []Mark
+	pts    []Pt // the corners of fills that a tool took from points, kept for the next frame
 }
 
 // Reset empties the scene and keeps its memory for the next frame.
 func (s *Scene) Reset() {
 	s.Lines, s.Fills, s.Labels, s.Dots, s.Marks = s.Lines[:0], s.Fills[:0], s.Labels[:0], s.Dots[:0], s.Marks[:0]
+	s.pts = s.pts[:0]
+}
+
+// points is room for n corners of a fill, from memory the scene keeps from one frame to the next, so that a
+// tool with many fills, a Fib's bands, allocates none once the scene has been built. A slice it gave before
+// in the same frame keeps its corners when the memory grows.
+func (s *Scene) points(n int) []Pt {
+	from := len(s.pts)
+	s.pts = slices.Grow(s.pts, n)[:from+n]
+	return s.pts[from : from+n : from+n]
 }
 
 // Line is a straight stroke. A tool may append it with its ends anywhere: Build cuts it to the pane, adds to
@@ -41,6 +55,10 @@ type Line struct {
 	Phase   float64    // dp into the dash pattern at A, so that the dashes stay put when A is clipped
 	Head    float64    // an arrow head at B of two strokes this long; 0 for none
 	Body    bool       // a press on it is a press on the drawing
+	// Joined is a side of a box, flat or upright, drawn as a stroked rectangle's side is: solid, its ends
+	// square, the flat sides reaching over the corners and the upright ones stopping at their inner edges, so
+	// that the corners are square and no pixel is painted twice. A dashed side is drawn as any dashed line.
+	Joined bool
 	// Panes has the chart draw an upright line once more in each indicator pane, at the same x from the
 	// pane's top to its bottom, outside the price pane's clip: a Vertical line's (overview, decision 17).
 	// It is hit in the price pane only.
@@ -84,7 +102,14 @@ type Label struct {
 	MinWidth                    float64
 	Angle                       float64 // radians; the text is turned about At
 	Body                        bool
-	Rect                        [4]Pt // where the chart drew it, corners in order; the chart fills this in, Hit reads it
+	// Editable is the drawing's text, or what stands in its place while it has none ("Add text"): the text
+	// box on the chart opens over it, and while the drawing is Typing the chart draws its box but not its
+	// lines, which the box shows.
+	Editable bool
+	// Hint is the "Add text" of a selected line under the pointer (measurements 25.1): a press on it asks for
+	// the text box, and the pointer over it is a text cursor.
+	Hint bool
+	Rect [4]Pt // where the chart drew it, corners in order; the chart fills this in, Hit reads it
 }
 
 // Mark is something a drawing shows on an axis: a price on the price axis or a time on the time axis.
@@ -104,6 +129,8 @@ const (
 	ShapeNS                   // over a square handle on a top or bottom edge
 	ShapeEW                   // over a square handle on a side
 	ShapeText                 // over "Add text"
+	ShapeNWSE                 // over a box's top left or bottom right corner
+	ShapeNESW                 // over a box's top right or bottom left corner
 )
 
 // Handle is a place a drawing's point or size is dragged by. Its index among its drawing's handles is the

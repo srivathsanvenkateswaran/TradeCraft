@@ -75,17 +75,6 @@ func drawKeyFilters() []event.Filter {
 // (keysOf).
 var hideAllKeys = kit.Shortcut{Mods: key.ModShortcut | key.ModAlt, Key: "H"}
 
-// PageHasAltShift is whether ⌥⇧ with letter, one of A to Z, is a shortcut of the app's in a page: ⌥⇧R arms
-// Rectangle once it is built.
-func PageHasAltShift(letter string) bool {
-	for _, k := range armKeys() {
-		if k.Keys.Mods == key.ModAlt|key.ModShift && k.Keys.Key == letter {
-			return true
-		}
-	}
-	return false
-}
-
 // drawKey does what a press of e asks of the drawings, and reports whether it was one of their keys.
 func (s *Shell) drawKey(e key.Event) bool {
 	switch {

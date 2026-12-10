@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"tradecraft/internal/desktop/live"
+	"tradecraft/internal/desktop/shell"
 	"tradecraft/internal/state/remote"
 )
 
@@ -68,7 +69,7 @@ func (c *Client) do(ctx context.Context, r Request, out any) error {
 		return err
 	}
 	if status < 200 || status > 299 {
-		return errors.New(errorText(status, body))
+		return answerError(status, body)
 	}
 	if err := json.Unmarshal(body, out); err != nil {
 		path, _, _ := strings.Cut(r.Path, "?")
@@ -110,6 +111,25 @@ func (c *Client) Patch(ctx context.Context, patch []byte, keepalive bool) error 
 	var answer json.RawMessage
 	return c.do(ctx, Request{Method: "PATCH", Path: "/api/state", Body: patch, Keepalive: keepalive}, &answer)
 }
+
+// answerError is the error of an answer that isn't 2xx: its text, and for the 422 of /api/candles with end=
+// whose noHistory is true, shell.ErrNoHistory as well.
+func answerError(status int, body []byte) error {
+	text := errorText(status, body)
+	var e struct {
+		NoHistory bool `json:"noHistory"`
+	}
+	if status == 422 && json.Unmarshal(body, &e) == nil && e.NoHistory {
+		return noHistoryError{text}
+	}
+	return errors.New(text)
+}
+
+// noHistoryError is the server's text for shell.ErrNoHistory.
+type noHistoryError struct{ text string }
+
+func (e noHistoryError) Error() string { return e.text }
+func (noHistoryError) Unwrap() error   { return shell.ErrNoHistory }
 
 // longestText is the longest answer, in bytes, that is shown as an error's text. The server's own are a
 // sentence; anything longer is a page from something else.
