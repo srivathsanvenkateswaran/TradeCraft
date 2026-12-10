@@ -19,7 +19,7 @@ var (
 	fixture     []series.Candle
 )
 
-// btc is the 1000 daily BTC bars the JS tests use (quant-terminal/test/fixtures/btc-1d.json).
+// btc is the 1000 generated daily bars the JS tests use (quant-terminal/test/fixtures/btc-1d.json).
 func btc(t testing.TB) []series.Candle {
 	fixtureOnce.Do(func() {
 		b, err := os.ReadFile(filepath.Join(refDir, "test", "fixtures", "btc-1d.json"))

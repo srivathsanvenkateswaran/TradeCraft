@@ -3,7 +3,7 @@ package ta
 // Port of quant-terminal/test/reference.test.js: every built-in indicator against a second, deliberately
 // naive implementation written straight from TradingView's published Pine formulas. Nothing here uses the
 // package's helpers: every window is recomputed from scratch, bar by bar, so a shared bug can't hide.
-// Checked on the last 400 bars of real BTC daily data.
+// Checked on the last 400 bars of the generated daily fixture.
 
 import (
 	"fmt"
@@ -1507,7 +1507,7 @@ func TestPivotPointsHighLow(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("pivots %v, want %v", got, want)
 	}
-	// On real data every marker is the extreme of its own window of left + right + 1 bars.
+	// On the fixture data every marker is the extreme of its own window of left + right + 1 bars.
 	bars := btc(t)
 	ms := mustCompute(t, "pivotshl", bars, nil).Markers
 	if len(ms) <= 10 {
@@ -1596,7 +1596,7 @@ func TestZigZag(t *testing.T) {
 	same(z([]float64{100, 80, 110, 105, 100, 95}, 10, 1), []float64{100, 80, 110, 105, 100, 95})
 	same(z([]float64{100, 101, 102, 101, 100}, 10, 3), []float64{nan, nan, nan, nan, nan})
 
-	// On real data the legs alternate, each is at least 5% of the pivot it leaves, and confirmed pivots sit
+	// On the fixture data the legs alternate, each is at least 5% of the pivot it leaves, and confirmed pivots sit
 	// 10+ bars apart.
 	bars := btc(t)
 	v := mustCompute(t, "zigzag", bars, nil).Get("value")

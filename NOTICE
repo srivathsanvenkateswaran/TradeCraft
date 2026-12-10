@@ -2,7 +2,10 @@ TradeCraft
 Copyright (c) 2026 TradeCraft contributors.
 Licensed under MIT (LICENSE-MIT) or Apache-2.0 (LICENSE-APACHE), at your option.
 A Go port of Quant Terminal, copyright (c) 2026 Lewis Jackson, MIT. The original is kept
-unchanged in quant-terminal/ under its own MIT licence.
+unchanged in quant-terminal/ under its own MIT licence, except that the contents of
+test/fixtures/btc-1d.json, once daily BTC prices, are now generated bars, so that the repository holds
+no exchange data, and that the box sizes in three tests of test/series.test.js (range bars, Kagi, point
+and figure) are scaled to the generated prices.
 Portions ported from Quant Terminal are Copyright (c) 2026 Lewis Jackson and were released under the MIT licence;
 keep LICENSE-MIT with any copy, whichever licence you choose.
 
