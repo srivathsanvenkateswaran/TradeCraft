@@ -21,6 +21,7 @@ import (
 	"gioui.org/op"
 	"gioui.org/unit"
 
+	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/desktop/pinch"
 	"tradecraft/internal/desktop/quit"
 	"tradecraft/internal/desktop/shell"
@@ -115,6 +116,7 @@ type desktop struct {
 	srv    *server.Server
 	hs     *http.Server
 	shell  *shell.Shell
+	follow *follower     // the system's appearance, while the theme is "System" (follow.go)
 	diag   *diag         // nil unless -idle or -timing is set
 	info   instance.Info // what the server announced
 	// shown is shell once it is made: the server may call CustomChanged before, from a request.
@@ -163,6 +165,8 @@ func open(home paths.Home, writer *instance.Writer, port int, data shell.Data, w
 		writer.Release()
 		return nil, err
 	}
+	// Before the server's alert checker and the shell's first load reach out.
+	badProxy := applySavedProxy(home.DataDir)
 	ln, p, err := listen(host, port, 20)
 	if err != nil {
 		st.Close()
@@ -195,7 +199,15 @@ func open(home paths.Home, writer *instance.Writer, port int, data shell.Data, w
 		GOOS: runtime.GOOS, Now: time.Now, Wake: wake, OpenURL: server.OpenBrowser,
 		Visible: func() bool { return visible.Visible(d.view.Load()) },
 		DataDir: home.DataDir,
+		Desktop: d.hooks(),
 	})
+	if badProxy != nil {
+		d.shell.Toast("The proxy in "+prefsName+" isn't used: "+badProxy.Error(), kit.Failure, 0)
+	}
+	d.follow = &follower{sh: d.shell}
+	if d.shell.DesktopPrefs().Theme == themeSystem {
+		d.follow.startNow()
+	}
 	d.shown.Store(d.shell)
 	return d, nil
 }
@@ -271,6 +283,7 @@ func (d *desktop) close() error {
 	d.startWatchdog()
 	d.stopOnce.Do(func() {
 		defer close(d.stopped)
+		d.follow.close() // before the shell: the watch's goroutine calls it
 		d.shell.Close()
 		d.stopErr = d.srv.Stop(d.hs, d.writer)
 	})

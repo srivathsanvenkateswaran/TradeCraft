@@ -74,6 +74,8 @@ func TestTheShellsIcons(t *testing.T) {
 		"Width1": Width1, "Width2": Width2, "Width3": Width3, "Width4": Width4, "Gear": Gear, "Bin": Bin,
 		// The chart's navigation buttons beside Plus, the chevrons and Reset (Task D64).
 		"Minus": Minus, "ScrollLatest": ScrollLatest,
+		// The main menu's Launch at login and Proxy rows, which only the desktop app has (Task L8).
+		"Login": Login, "Proxy": Proxy,
 	}
 	for name, ic := range drawingIcons() {
 		want[name] = ic

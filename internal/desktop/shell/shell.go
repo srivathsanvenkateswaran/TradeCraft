@@ -72,6 +72,9 @@ type Config struct {
 	// whenever it has changed, for a new price at most once a second. While Visible is false the live feed's
 	// goroutine calls it with new prices. Calls never overlap, and it must not call the shell.
 	OnTitle func(title string)
+	// Desktop is what only the desktop app has: the System choice of the Color theme, Launch at login and the proxy
+	// (desktopsettings.go). nil in the page, which shows none of it.
+	Desktop *DesktopHooks
 	// CopyText puts text on the clipboard by the host's own way and says whether it did. A page from a
 	// LAN address has no navigator.clipboard, which Gio writes to, so it copies with a copy command of its
 	// own; nil, or false, leaves it to Gio's clipboard.
@@ -128,6 +131,9 @@ type Shell struct {
 	// badInitial is the message about Config.Initial that waits for the first load's end, "" for none.
 	badInitial string
 
+	// themeShown is the theme that ShowTheme asks for instead of the state's (showtheme.go).
+	themeShown shownTheme
+
 	prefs   *prefsKeeper
 	regions regions // of the last Layout
 
@@ -165,7 +171,8 @@ type Shell struct {
 	settings  indSettings // indsettings.go
 	// chartSettings is the chart's Settings dialog (settings.go), the header's gear and ⌘,.
 	chartSettings chartSettingsDialog
-	goTo          goToDialog // goto.go
+	goTo          goToDialog      // goto.go
+	desk          desktopSettings // desktopsettings.go
 
 	studies studies                   // studies.go
 	draw    drawState                 // drawings.go
@@ -235,6 +242,7 @@ func New(cfg Config) *Shell {
 	s.initStudies()
 	s.initChartSettings()
 	s.initGoTo()
+	s.initDesktopSettings()
 	s.titleQuote.feed.init(cfg)
 	s.openInitial()
 	if !s.synced {

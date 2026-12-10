@@ -19,14 +19,15 @@ const (
 	// CmdHelp opens the README, as the main menu's Help does. No menu sends it on the Mac, where
 	// TradingView Desktop has no Help menu.
 	CmdHelp
-	CmdUndo       // the Edit menu's six work on the text field with the keyboard; without one, Undo and
-	CmdRedo       // Redo are the drawings' undo stack's (undo.go) and the others do nothing
-	CmdCut        //
-	CmdCopy       //
-	CmdPaste      //
-	CmdSelectAll  //
-	CmdThemeDark  // the dark theme, checked while it is on screen
-	CmdThemeLight // the light theme, the same
+	CmdUndo        // the Edit menu's six work on the text field with the keyboard; without one, Undo and
+	CmdRedo        // Redo are the drawings' undo stack's (undo.go) and the others do nothing
+	CmdCut         //
+	CmdCopy        //
+	CmdPaste       //
+	CmdSelectAll   //
+	CmdThemeDark   // the dark theme, checked while it is on screen
+	CmdThemeLight  // the light theme, the same
+	CmdThemeSystem // follow the system's appearance (desktopsettings.go), checked while it is followed
 )
 
 // commands is what the shell keeps for Do, Enabled and Checked, which run on the menu's thread.
@@ -35,6 +36,8 @@ type commands struct {
 	queued []Command
 
 	dark atomic.Bool // the dark theme is on screen
+	// system is whether the window follows the system's appearance, as the preferences have it.
+	system atomic.Bool
 }
 
 // Do asks for c to be done. It may be called on any goroutine: c runs at the start of the next frame, which
@@ -57,13 +60,19 @@ func (s *Shell) Enabled(c Command) bool { return true }
 // Checked is whether c has a check mark: the theme on screen does. It may be called on any goroutine.
 func (s *Shell) Checked(c Command) bool {
 	switch c {
+	case CmdThemeSystem:
+		return s.cmds.system.Load()
 	case CmdThemeDark:
-		return s.cmds.dark.Load()
+		return !s.cmds.system.Load() && s.cmds.dark.Load()
 	case CmdThemeLight:
-		return !s.cmds.dark.Load()
+		return !s.cmds.system.Load() && !s.cmds.dark.Load()
 	}
 	return false
 }
+
+// Dark is whether the dark theme is on screen, as of the last frame, whether the state or the system chose it. It
+// may be called on any goroutine.
+func (s *Shell) Dark() bool { return s.cmds.dark.Load() }
 
 // runCommands does what Do was asked, at the start of a frame after the keys.
 func (s *Shell) runCommands(gtx layout.Context) {
@@ -93,10 +102,12 @@ func (s *Shell) runCommands(gtx layout.Context) {
 			s.focus.Do(gtx, kit.EditPaste)
 		case CmdSelectAll:
 			s.focus.Do(gtx, kit.EditSelectAll)
+		case CmdThemeSystem:
+			s.pickSystem()
 		case CmdThemeDark:
-			s.setTheme(theme.Dark.Name)
+			s.pickTheme(theme.Dark.Name)
 		case CmdThemeLight:
-			s.setTheme(theme.Light.Name)
+			s.pickTheme(theme.Light.Name)
 		}
 	}
 }

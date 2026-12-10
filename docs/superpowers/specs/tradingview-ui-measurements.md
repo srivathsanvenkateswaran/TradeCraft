@@ -1782,19 +1782,32 @@ So while reconnecting TradingView shows nothing in its legend or header. TradeCr
 
 The order of the menus is the template's: Window before View. There is no About item and no Help menu. Settings…, the zoom items, New tab, New window and Quit have `registerAccelerator: false`: the menu shows the key without registering it, and a click that came from the key is ignored (`filterMenuAccelerator`).
 
-TradeCraft's menu bar (`internal/desktop/macmenu`) is this one with TradeCraft's name: TradeCraft (Settings… `⌘,` · — · Color theme ▸ Dark, Light · — · Quit `⌘Q`), Edit as above, Window (Hide TradeCraft `⌘H` · Hide others · Minimize `⌘M`), View (Toggle full screen `⌃⌘F`). The Window menu is `NSApp.windowsMenu`, as Electron's `window` role makes it.
+TradeCraft's menu bar (`internal/desktop/macmenu`) is this one with TradeCraft's name: TradeCraft (Settings… `⌘,` · — · Color theme ▸ System, Dark, Light · — · Quit `⌘Q`), Edit as above, Window (Hide TradeCraft `⌘H` · Hide others · Minimize `⌘M`), View (Toggle full screen `⌃⌘F`). The Window menu is `NSApp.windowsMenu`, as Electron's `window` role makes it.
 
 | Part | Difference | Reason |
 |---|---|---|
 | App menu | No Zoom ▸ (Zoom +, Zoom -, Reset to 100%) | TradeCraft has no page zoom: unbuilt tools aren't shown |
 | App menu | No New tab, New window, undo of a closed tab, Open link from clipboard | TradeCraft has one window and no tabs or chart links |
-| Color theme | Dark and Light only, no System | TradeCraft doesn't follow the system's appearance |
+| Color theme | The same three items. System is kept in `desktop.json` and writes nothing to `settings.theme`; Dark and Light stop following and write it as before | the browser and the page read `settings.theme` and keep their own theme (stage 3 decision 17) |
 | Hide others | No `⌥⌘H` | Stage 2 gives that key to Hide all drawings (decision 19) |
 | Edit menu | Never greyed, and acts on the text field with the keyboard; without one it does nothing. Undo and Redo are the field's own undo | AppKit takes the key of a disabled item and drops it (`TestADisabledItemTakesItsKey`); the undo stack is stage 2's |
 | Window list, AutoFill, Dictation, Emoji & Symbols | What macOS adds by itself to the Window and Edit menus wasn't seen in either app | read from code only; Task 52 compares the live menus |
 | App menu's bold title | The process's name: `tradecraft-desktop` under `go run` | the bundle's name comes with packaging |
 
 The design's earlier table for this menu (an app menu with About TradeCraft, Settings…, Hide TradeCraft, Hide Others, Show All and Quit TradeCraft; View with Enter Full Screen; Window with Minimize, Zoom and Bring All to Front; a Help menu with TradeCraft Help) is superseded by TradingView Desktop's: no About, no Show All, no Zoom or Bring All to Front, no Help menu, Hide and Hide others in the Window menu, "Quit" and "Toggle full screen" as TradingView labels them, and the theme's items added.
+
+### 22.1 The desktop's own settings beside TradingView Desktop's (stage 3, PR 2)
+
+2026-12-10. Section [D] (LM3, TradingView Desktop measured live) hasn't been written yet, so this is what the app's bundle says, read as section 22 was: `grep -a` over `Contents/Resources/app.asar` of `/Applications/TradingView.app`, which wasn't launched and wasn't touched. Nothing here was seen on screen. Where TradingView Desktop puts the proxy dialog (the window it opens from, its place in a menu) isn't in the bundle's strings that were read, so where TradeCraft puts its three rows stays (P) until [D].
+
+| Setting | TradingView Desktop (bundle) | TradeCraft |
+|---|---|---|
+| Color theme | System, Dark and Light in the app menu (section 22); System follows the OS | the same three, in the menu bar on a Mac and as a Color theme row of the main menu elsewhere. System is kept in `desktop.json` and writes nothing to `settings.theme` |
+| Launch at login | no hit for `setLoginItemSettings`, `openAtLogin`, `autoLaunch` or the words "launch at login" in `app.asar`: the app has no such switch in the code that was read | a Launch at login switch in the main menu; it registers this executable, and reads as off when the entry names another copy |
+| Proxy | a "PROXY SETTINGS" form: "Use a proxy server", "Proxy protocol" (HTTP or SOCKS5), "Server IP address or domain name", "Port", "Username" and "Password" (the password goes to the OS keychain); Ok tests the proxy through a session of its own with a limit of 10 s, and on success switches it on and relaunches the app; on failure it says "Please check your internet connection or try again later" | a Proxy… row opening a dialog of one field, Cancel and Ok. The field takes `http://`, `https://` or `socks5://` with an optional user and password, and a URL that isn't one is refused under the field. Ok applies it at once, with no test connection and no relaunch, and the app's requests and sockets, alert webhooks included, go through it. A proxy that doesn't answer shows as the provider's usual message naming the proxy |
+| Proxy scope | one `proxySession` for the app's own requests | every request and socket of the desktop process: provider requests, the live sockets, Deriv's socket, the alert webhooks |
+
+What a live pass of [D] still has to settle: where the proxy form opens from, its size and layout, whether TradingView Desktop's Color theme has a checked System by default, and what it does with a failed test.
 
 ---
 

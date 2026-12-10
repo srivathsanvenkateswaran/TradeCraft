@@ -34,6 +34,9 @@ type Prefs struct {
 	LegendCollapsed bool
 	// Draw is the drawing toolbar's: "draw", left out while it has nothing.
 	Draw DrawPrefs
+	// Desktop is what only the desktop app reads: "desktop", left out while it has nothing. The page never
+	// sets it and keeps what it finds, as it keeps any key it doesn't know.
+	Desktop DesktopPrefs
 	// Extra is the keys this build doesn't know, and known keys whose value doesn't fit, as they were. A
 	// known key that is set is written instead of its value here.
 	Extra map[string]json.RawMessage
@@ -58,6 +61,8 @@ func (p *Prefs) UnmarshalJSON(b []byte) error {
 			return readValue(v, &p.LegendCollapsed)
 		case "draw":
 			return p.Draw.read(v)
+		case "desktop":
+			return p.Desktop.read(v)
 		}
 		return false
 	})
@@ -244,6 +249,13 @@ func (p Prefs) MarshalJSON() ([]byte, error) {
 			return nil, err
 		}
 		known = append(known, member{"draw", json.RawMessage(b)})
+	}
+	if dm := p.Desktop.members(); len(dm) > 0 || len(p.Desktop.Extra) > 0 {
+		b, err := writeObject(dm, p.Desktop.Extra)
+		if err != nil {
+			return nil, err
+		}
+		known = append(known, member{"desktop", json.RawMessage(b)})
 	}
 	return writeObject(known, p.Extra)
 }
