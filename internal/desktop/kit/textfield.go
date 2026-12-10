@@ -492,6 +492,10 @@ func (f *TextField) readKeys(gtx layout.Context) (actions []func()) {
 		filters[spare+2] = key.Filter{Focus: e, Name: key.NameUpArrow}
 		filters[spare+3] = key.Filter{Focus: e, Name: key.NameDownArrow}
 	}
+	if f.Lines && !mac { // Ctrl+Home and Ctrl+End: the text's ends, whatever Gio takes for the shortcut key
+		filters[spare+2] = key.Filter{Focus: e, Name: key.NameHome, Required: key.ModCtrl, Optional: key.ModShift}
+		filters[spare+3] = key.Filter{Focus: e, Name: key.NameEnd, Required: key.ModCtrl, Optional: key.ModShift}
+	}
 	if arrowsCollapse {
 		filters[spare+4] = key.Filter{Focus: e, Name: key.NameLeftArrow}
 		filters[spare+5] = key.Filter{Focus: e, Name: key.NameRightArrow}
@@ -532,20 +536,24 @@ func (f *TextField) readKeys(gtx layout.Context) (actions []func()) {
 				do = func() { f.undo(shift) }
 			case "Y": // a page's redoKey
 				do = func() { f.undo(true) }
-			case key.NameLeftArrow:
+			case key.NameHome:
 				do = func() { f.moveTo(0, shift) }
+			case key.NameEnd:
+				do = func() { f.moveTo(f.editor.Len(), shift) }
+			case key.NameLeftArrow:
+				do = func() { f.moveTo(f.lineEdge(-1), shift) }
 				if ev.Modifiers == 0 {
 					do = func() { f.collapse(-1) }
 				}
 			case key.NameRightArrow:
-				do = func() { f.moveTo(f.editor.Len(), shift) }
+				do = func() { f.moveTo(f.lineEdge(1), shift) }
 				if ev.Modifiers == 0 {
 					do = func() { f.collapse(1) }
 				}
 			case key.NameDeleteBackward:
 				do = func() { f.remove(wordStart) }
 				if mac {
-					do = func() { f.remove(func([]rune, int) int { return 0 }) }
+					do = func() { f.remove(f.toLineStart) }
 				}
 			case key.NameDeleteForward:
 				do = func() { f.remove(wordEnd) }
@@ -576,6 +584,46 @@ func (f *TextField) replace(text string) {
 		text = text[:most] // the editor is slow with more
 	}
 	f.insert(strings.ToValidUTF8(text, ""))
+}
+
+// lineEdge is where ⌘← (to -1) or ⌘→ (to 1) takes the caret: the text's start or end, or in a field of
+// Lines the start or end of the line the caret is on, as in a browser's text area.
+func (f *TextField) lineEdge(to int) int {
+	if !f.Lines {
+		if to < 0 {
+			return 0
+		}
+		return f.editor.Len()
+	}
+	text := []rune(f.text)
+	_, i := f.editor.Selection()
+	if to < 0 {
+		return lineStart(text, i)
+	}
+	for i < len(text) && text[i] != '\n' {
+		i++
+	}
+	return i
+}
+
+// toLineStart is where ⌘⌫ deletes back to from caret: the text's start, or in a field of Lines the start of
+// the caret's line, and at a line's start the line break before it.
+func (f *TextField) toLineStart(text []rune, caret int) int {
+	if !f.Lines {
+		return 0
+	}
+	if s := lineStart(text, caret); s < caret {
+		return s
+	}
+	return max(0, caret-1)
+}
+
+// lineStart is where the line that i is on starts.
+func lineStart(text []rune, i int) int {
+	for i > 0 && text[i-1] != '\n' {
+		i--
+	}
+	return i
 }
 
 // moveTo moves the caret to a place in the text. With extend the other end of the selection stays.

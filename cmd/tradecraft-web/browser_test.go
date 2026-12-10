@@ -637,3 +637,20 @@ func TestEscInAFieldOfSeveralLinesInThePage(t *testing.T) {
 		t.Error("the field has the keyboard after Esc")
 	}
 }
+
+// ⌘⌫, ⌘← and ⌘→ in a field of several lines act on the caret's line in the page, as in a browser's text area.
+func TestLineKeysInAFieldOfSeveralLinesInThePage(t *testing.T) {
+	p := newLinesPage(t, "darwin")
+	p.typed("ab")
+	p.do("key", "Enter", "Enter")
+	p.typed("cd")
+	p.do("key", "Backspace", "Backspace", "meta")
+	p.want("⌘⌫", "ab\n")
+	p.typed("cd")
+	p.do("key", "ArrowLeft", "ArrowLeft", "meta")
+	p.typed("x")
+	p.want("⌘←", "ab\nxcd")
+	p.do("key", "ArrowRight", "ArrowRight", "meta")
+	p.typed("y")
+	p.want("⌘→", "ab\nxcdy")
+}

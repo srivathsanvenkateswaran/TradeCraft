@@ -836,6 +836,44 @@ func TestEditingKeys(t *testing.T) {
 	}
 }
 
+// In a field of Lines, ⌘⌫, ⌘← and ⌘→ act on the caret's line, as in a browser's text area; at a line's start
+// ⌘⌫ takes the line break. Home and End are the line's on every system, and Ctrl+Home and Ctrl+End the text's.
+func TestEditingKeysOfSeveralLines(t *testing.T) {
+	const cmd, ctrl, shift = key.ModCommand, key.ModCtrl, key.ModShift
+	for _, tc := range []struct {
+		os   string
+		text string
+		name key.Name
+		mods key.Modifiers
+		want string // with x typed over the selection or at the caret
+	}{
+		{"darwin", "first\nsecond |line\nthird", key.NameDeleteBackward, cmd, "first\nxline\nthird"},
+		{"darwin", "first\n|second", key.NameDeleteBackward, cmd, "firstxsecond"},
+		{"darwin", "first\nsecond |line\nthird", key.NameLeftArrow, cmd, "first\nxsecond line\nthird"},
+		{"darwin", "first\nsecond |line\nthird", key.NameRightArrow, cmd, "first\nsecond linex\nthird"},
+		{"darwin", "first\nsecond |line\nthird", key.NameLeftArrow, cmd | shift, "first\nxline\nthird"},
+		{"darwin", "first\nsecond |line\nthird", key.NameRightArrow, cmd | shift, "first\nsecond x\nthird"},
+		{"windows", "first\nsecond |line\nthird", key.NameHome, 0, "first\nxsecond line\nthird"},
+		{"windows", "first\nsecond |line\nthird", key.NameEnd, 0, "first\nsecond linex\nthird"},
+		{"windows", "first\nsecond |line\nthird", key.NameHome, ctrl, "xfirst\nsecond line\nthird"},
+		{"windows", "first\nsecond |line\nthird", key.NameEnd, ctrl, "first\nsecond line\nthirdx"},
+	} {
+		on(t, tc.os)
+		plain := strings.ReplaceAll(tc.text, "|", "")
+		at := strings.Index(tc.text, "|")
+		at = len([]rune(tc.text[:at]))
+		f := TextField{Lines: true}
+		w := newForm(t, 1, &f)
+		w.do(func(gtx layout.Context) { f.Focus(gtx); f.SetText(plain) })
+		w.do(func(layout.Context) { f.editor.SetCaret(at, at) })
+		w.Press(tc.name, tc.mods)
+		w.Type("x")
+		if f.Text() != tc.want {
+			t.Errorf("%q, %v%v on %s: %q, want %q", tc.text, tc.mods, tc.name, tc.os, f.Text(), tc.want)
+		}
+	}
+}
+
 // A letter that comes before such a key, with no frame between them, is there when the key does its work.
 func TestEditingKeysComeAfterTheLetters(t *testing.T) {
 	on(t, "darwin")
