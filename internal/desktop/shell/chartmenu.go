@@ -6,7 +6,6 @@ import (
 	"math"
 	"strings"
 
-	"gioui.org/f32"
 	"gioui.org/io/clipboard"
 	"gioui.org/io/key"
 	"gioui.org/layout"
@@ -135,9 +134,10 @@ func (s *Shell) openPlusMenu(e chart.DrawingEvent) {
 		{},
 		{Label: "Draw horizontal line at " + e.Label, Keys: kit.Shortcut{Mods: key.ModAlt, Key: "H"}},
 	}
-	place := f32.Pt(float32(e.At.X), float32(e.At.Y))
 	acts := make([]func(), len(items))
-	acts[6] = func() { s.chart.PlaceAt("hline", place) } // the chart reports it in the next frame
+	// At the row's price, whatever the scale shows by the pick (the chart reports the line in this frame's
+	// drawEvents).
+	acts[6] = func() { s.chart.PlaceAtPrice("hline", float32(e.At.X), e.Price) }
 	m := &s.cmenu
 	m.kind, m.acts, m.subs, m.copyPrice = chartPaneMenu, acts, nil, false
 	m.menu.Context, m.menu.MinWidth, m.menu.Items = true, chartMenuWidth, items

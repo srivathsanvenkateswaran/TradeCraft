@@ -10,6 +10,8 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
+
+	"tradecraft/internal/desktop/chart/scale"
 )
 
 // The crosshair's plus button (measurements 24.8, 30.8 and 30.12): at the price pane's right edge, level with the
@@ -125,7 +127,9 @@ func (c *Chart) handlePlus(gtx layout.Context) {
 			if p.pressed && c.onPlus(e.Position) && c.lastOK {
 				f := &c.last
 				mid := (p.box.Min.Y + p.box.Max.Y) / 2
-				c.emit(DrawingEvent{Act: PlusClicked, At: image.Pt(p.box.Max.X-1, mid), Rect: p.box, Price: f.ps.Price(float64(mid) / f.ratio)})
+				price := f.ps.Price(float64(mid) / f.ratio)
+				label := scale.Conv{Fixed: true, Decimals: f.decimals}.PriceLabel(price)
+				c.emit(DrawingEvent{Act: PlusClicked, At: image.Pt(p.box.Max.X-1, mid), Rect: p.box, Price: price, Label: label})
 			}
 			p.pressed = false
 		case pointer.Cancel:

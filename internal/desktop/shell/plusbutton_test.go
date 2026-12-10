@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"tradecraft/internal/desktop/chart/scale"
 	"tradecraft/internal/desktop/drawings"
 )
 
@@ -77,4 +78,32 @@ func TestThePlusButtonDrawsAHorizontalLine(t *testing.T) {
 func (ts *testShell) plusBox() (image.Rectangle, bool) {
 	r, ok := ts.chart.PlusBox()
 	return r.Add(ts.regions.chart.Min), ok
+}
+
+// The menu's "Draw horizontal line at …" puts the line at that price, also when the scale has moved since the menu
+// opened (re-review, Minor 4).
+func TestThePlusMenusLineIsAtItsPrice(t *testing.T) {
+	ts, _ := drawShell(t)
+	r := ts.regions.chart
+	ts.w.Move(float32(r.Min.X+400), float32(r.Min.Y+150))
+	ts.w.Frame()
+	box, _ := ts.plusBox()
+	x, y := float32(box.Min.X+box.Max.X)/2, float32(box.Min.Y+box.Max.Y)/2
+	ts.w.Move(x, y)
+	ts.w.Click(x, y)
+	ts.w.Frame()
+	row := ts.chartMenuLabels()[6]
+	price, ok := strings.CutPrefix(row, "Draw horizontal line at ")
+	if !ok {
+		t.Fatalf("the row is %q", row)
+	}
+	ts.chart.SetInverted(true) // the scale moves under the open menu
+	ts.w.Frame()
+	ts.clickButton(t, row)
+	ts.w.Frame()
+	list := ts.savedDrawings(btc)
+	d := list[len(list)-1]
+	if got := (scale.Conv{Fixed: true, Decimals: ts.chart.Decimals()}).PriceLabel(*d.Points[0].Price); got != price {
+		t.Errorf("the line is at %s, the row said %s", got, price)
+	}
 }
