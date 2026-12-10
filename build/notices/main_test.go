@@ -504,3 +504,25 @@ func TestCanonicalTexts(t *testing.T) {
 		}
 	}
 }
+
+// go list's errors span lines ("missing go.sum entry ...; to add:" and the go get line after it). The
+// generator says all of it.
+func TestGoListErrorsAreWhole(t *testing.T) {
+	dir := t.TempDir()
+	for name, text := range map[string]string{
+		"go.mod":  "module example.com/broken\n\ngo 1.21\n\nrequire example.com/missing v1.0.0\n",
+		"main.go": "package main\n\nimport _ \"example.com/missing\"\n\nfunc main() {}\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err := listPackages(Config{Root: dir, Targets: []Target{{Binary: "broken", Package: ".", GOOS: "linux", GOARCH: "amd64"}},
+		Env: append([]string{"GOWORK=off", "GOTOOLCHAIN=local"}, offline...)})
+	if err == nil {
+		t.Fatal("go list reported nothing for a missing module")
+	}
+	if msg := err.Error(); !strings.Contains(msg, "example.com/missing") || !strings.Contains(msg, "go get") {
+		t.Errorf("the error lost its lines:\n%s", msg)
+	}
+}

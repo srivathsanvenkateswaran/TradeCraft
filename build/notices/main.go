@@ -29,6 +29,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -167,7 +168,7 @@ func listPackages(cfg Config) ([]Package, error) {
 			// -e lists the packages even when one has an error, so that a missing notices file doesn't stop
 			// the run that writes it; every other error is reported below.
 			cmd := exec.Command("go", "list", "-e", "-deps", "-f",
-				`{{with .Error}}error	{{$.ImportPath}}: {{.}}
+				`{{with .Error}}error	{{$.ImportPath}}: {{printf "%q" .Error}}
 {{end}}{{with .Module}}{{if not .Main}}{{$.Dir}}	{{.Path}}	{{with .Replace}}{{.Version}}	{{.Dir}}{{else}}{{.Version}}	{{.Dir}}{{end}}{{end}}{{end}}`, t.Package)
 			cmd.Dir = cfg.Root
 			cgo := "0"
@@ -186,6 +187,12 @@ func listPackages(cfg Config) ([]Package, error) {
 			}
 			for _, line := range strings.Split(string(b), "\n") {
 				if msg, ok := strings.CutPrefix(line, "error\t"); ok {
+					// The error is quoted, so that one spanning lines stays on this one.
+					if path, quoted, ok := strings.Cut(msg, ": "); ok {
+						if text, err := strconv.Unquote(quoted); err == nil {
+							msg = path + ": " + text
+						}
+					}
 					if !strings.Contains(msg, filepath.Base(outFile)) {
 						errs = append(errs, fmt.Errorf("go list -deps %s for %s/%s: %s", t.Package, t.GOOS, t.GOARCH, msg))
 					}
