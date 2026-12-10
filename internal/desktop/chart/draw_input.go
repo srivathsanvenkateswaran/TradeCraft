@@ -355,13 +355,18 @@ func (c *Chart) askText() {
 // TextRect is where the text of drawing id is on screen, in device pixels at the chart's origin, as the layer
 // last drew it: the room of the lines of its Editable label, without the label's padding, upright about the
 // label's middle when the label is turned. It is false for a drawing that has no such label in the last
-// build, and for one whose text is outside the price pane's plot.
+// build, and for one whose text is outside its pane's plot: the price pane's, or the indicator's whose pane the
+// drawing is in (drawpanes.go).
 func (c *Chart) TextRect(id string) (image.Rectangle, bool) {
 	d := &c.draw
 	i := c.shownIndex(id)
 	if i < 0 || i >= len(d.scenes) || !d.ok && !c.drawIn.textAskOn { // !ok: a SetDrawings since the last build
 		return image.Rectangle{}, false
 	}
+	if i >= len(d.panes) || d.panes[i] == paneNone {
+		return image.Rectangle{}, false
+	}
+	pane := paneRect(&c.last, d.panes[i])
 	for _, l := range d.scenes[i].Labels {
 		if !l.Editable || l.Rect == ([4]drawings.Pt{}) {
 			continue
@@ -372,7 +377,8 @@ func (c *Chart) TextRect(id string) (image.Rectangle, bool) {
 		ratio := c.last.ratio
 		r := image.Rect(int(math.Round((mid.X-w)*ratio)), int(math.Round((mid.Y-h)*ratio)),
 			int(math.Round((mid.X+w)*ratio)), int(math.Round((mid.Y+h)*ratio)))
-		if !r.Overlaps(c.last.plot) && !(r.Dx() == 0 && r.Min.In(c.last.plot)) {
+		r = r.Add(image.Pt(0, pane.Min.Y)) // the label is in its pane's dp, from the pane's top
+		if !r.Overlaps(pane) && !(r.Dx() == 0 && r.Min.In(pane)) {
 			return image.Rectangle{}, false
 		}
 		return r, true
