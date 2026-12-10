@@ -10,6 +10,33 @@ type clipboardUser interface {
 	Replace(text string)
 }
 
+// copyText writes text to the clipboard for the app's own copies (Copy price in the chart's menu) where Gio
+// can't: a page from a LAN address, which isn't a secure context, has no navigator.clipboard for Gio to write
+// to. It selects the text in a throw-away field and runs the browser's copy command, which works within a few
+// seconds of the click that asked for it. It says false where the clipboard is there, which Gio then uses.
+func copyText(text string) bool {
+	if js.Global().Get("navigator").Get("clipboard").Truthy() {
+		return false
+	}
+	doc := js.Global().Get("document")
+	field := doc.Call("createElement", "textarea")
+	field.Set("value", text)
+	field.Get("style").Set("position", "fixed")
+	field.Get("style").Set("opacity", "0")
+	doc.Get("body").Call("appendChild", field)
+	// Gio's text area may have the focus and keeps it for its own: the field takes it for the copy and gives
+	// it back.
+	active := doc.Get("activeElement")
+	field.Call("focus")
+	field.Call("select")
+	ok := doc.Call("execCommand", "copy").Truthy()
+	doc.Get("body").Call("removeChild", field)
+	if active.Truthy() {
+		active.Call("focus")
+	}
+	return ok
+}
+
 // watchClipboard does copy, cut and paste with the browser's own events, which target hears: the window,
 // for every element of the page.
 //

@@ -72,6 +72,10 @@ type Config struct {
 	// whenever it has changed, for a new price at most once a second. While Visible is false the live feed's
 	// goroutine calls it with new prices. Calls never overlap, and it must not call the shell.
 	OnTitle func(title string)
+	// CopyText puts text on the clipboard by the host's own way and says whether it did. A page from a
+	// LAN address has no navigator.clipboard, which Gio writes to, so it copies with a copy command of its
+	// own; nil, or false, leaves it to Gio's clipboard.
+	CopyText func(text string) bool
 
 	quoteTicker newTicker // the watchlist's refresh of its quotes; time.NewTicker's when nil. Tests give a fake
 	noHistory   bool      // nothing is learned of a symbol's history (history.go): tests whose bars say nothing true of it

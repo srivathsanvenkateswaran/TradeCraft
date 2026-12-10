@@ -185,6 +185,8 @@ func (s *Shell) chartMenuEvents(gtx layout.Context) {
 	}
 	if m.copyPrice {
 		m.copyPrice = false
-		gtx.Execute(clipboard.WriteCmd{Type: "application/text", Data: io.NopCloser(strings.NewReader(m.price))})
+		if s.cfg.CopyText == nil || !s.cfg.CopyText(m.price) {
+			gtx.Execute(clipboard.WriteCmd{Type: "application/text", Data: io.NopCloser(strings.NewReader(m.price))})
+		}
 	}
 }

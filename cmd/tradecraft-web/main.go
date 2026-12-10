@@ -172,7 +172,7 @@ func open(client *webclient.Client, goos, query string, onTitle func(title strin
 	cfg := shell.Config{
 		State: st, Data: client, Prefs: localPrefs{}, GOOS: goos,
 		Web: true, Now: time.Now, Wake: wake, OpenURL: openURL, DataDir: st.DataDir(),
-		Visible: pageVisible, OnTitle: onTitle,
+		Visible: pageVisible, OnTitle: onTitle, CopyText: copyText,
 	}
 	if benchMode(query) != "" {
 		cfg.Prefs = nil // a page that measures has the defaults and its own chart, and keeps nothing
