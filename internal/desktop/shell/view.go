@@ -99,7 +99,7 @@ func viewOf(s *state.State) view {
 		Symbol: defaultSymbol, TF: defaultTf, Type: chart.Candles,
 		Theme: defaultTheme, Volume: true, Bars: defaultBars,
 		VertGrid: true, HorzGrid: true,
-		UTC: true, // TradingView's default zone (30.12); settings.utc false is the local time
+		UTC:          true, // TradingView's default zone (30.12); settings.utc false is the local time
 		MarginTop:    int(math.Round(chart.DefaultMargins.Top * 100)),
 		MarginBottom: int(math.Round(chart.DefaultMargins.Bottom * 100)),
 	}

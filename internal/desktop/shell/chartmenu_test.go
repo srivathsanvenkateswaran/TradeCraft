@@ -192,3 +192,17 @@ func TestOneMenuAtATime(t *testing.T) {
 		t.Error("a right click on the legend opened a menu")
 	}
 }
+
+// In an indicator's pane the chart's menu copies that pane's value and has no alert or order rows, which are about
+// the symbol's price (P).
+func TestTheChartMenuInAnIndicatorPane(t *testing.T) {
+	ts, _ := rsiShell(t, &memPrefs{})
+	waitForStudies(t, ts)
+	r := ts.regions.chart
+	ts.w.RightClick(float32(r.Min.X+300), float32(r.Max.Y-60))
+	ts.w.Frame()
+	got := ts.chartMenuLabels()
+	if len(got) == 0 || !strings.HasPrefix(got[0], "Copy price ") || slices.ContainsFunc(got, func(s string) bool { return strings.HasPrefix(s, "Add alert") || strings.Contains(s, " @ ") }) {
+		t.Errorf("the rows are %q", got)
+	}
+}

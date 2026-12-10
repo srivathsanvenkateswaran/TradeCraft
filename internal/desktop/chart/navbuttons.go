@@ -256,7 +256,7 @@ func (c *Chart) handleNav(gtx layout.Context) {
 		switch e.Kind {
 		case pointer.Press:
 			n.pressed = navCount
-			if b, ok := c.navAt(e.Position); ok && startsDrag(e) {
+			if b, ok := c.navAt(e.Position); ok && startsDrag(e) && !c.asksForMenu(e) { // a Ctrl-click is a menu
 				n.pressed = b
 			}
 		case pointer.Release:

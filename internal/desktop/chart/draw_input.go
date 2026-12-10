@@ -59,7 +59,8 @@ type DrawingEvent struct {
 	At      image.Point
 	Rect    image.Rectangle
 	Price   float64 // ChartMenu's and PlusClicked's
-	// Pane is PriceAxisMenu's: 0 for the price pane's part of the axis, k+1 for indicator pane k's.
+	// Pane is PriceAxisMenu's and ChartMenu's: 0 for the price pane or its part of the axis, k+1 for indicator pane
+	// k or its part.
 	Pane int
 	// ScalesBefore and ScalesAfter are ScaleDragged's.
 	ScalesBefore, ScalesAfter ScaleState

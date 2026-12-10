@@ -98,6 +98,9 @@ func (s *Shell) openChartMenu(e chart.DrawingEvent) {
 		off("Table view", kit.Shortcut{}),
 		off("Object tree", kit.Shortcut{}),
 	}
+	if e.Pane > 0 { // an indicator's value: the alert and the orders are about the symbol's price (P)
+		items = append(items[:2], items[7:]...)
+	}
 	acts := make([]func(), len(items))
 	acts[0] = func() { m.copyPrice = true }
 	if n := s.indicatorCount(); n > 0 {

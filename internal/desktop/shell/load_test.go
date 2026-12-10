@@ -374,7 +374,7 @@ func TestUTCAndBarsReload(t *testing.T) {
 	}{
 		{"settings", `{"utc":true}`, candleCall{}, 0},
 		{"settings", `{"utc":false}`, candleCall{}, 3600},
-		{"settings", `{"bars":500,"utc":false}`, candleCall{"US:AAPL", "1h", 500}, 3600}, // no utc is UTC
+		{"settings", `{"bars":500,"utc":false}`, candleCall{"US:AAPL", "1h", 500}, 3600},   // no utc is UTC
 		{"panes", `[{"symbol":"US:AAPL","tf":"1D"}]`, candleCall{"US:AAPL", "1D", 500}, 0}, // D and up aren't shifted
 		{"settings", `{"bars":500,"utc":true}`, candleCall{}, 0},
 	} {

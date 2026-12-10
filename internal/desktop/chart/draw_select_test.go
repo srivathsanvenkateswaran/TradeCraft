@@ -614,3 +614,45 @@ func TestACtrlClickOnTheAxesAsksForTheirMenus(t *testing.T) {
 		t.Error("off a Mac a Ctrl-drag of the price axis didn't stretch it")
 	}
 }
+
+// A right press on an indicator pane's plot asks for the chart's menu with that pane's value (P: TradingView's
+// menu there wasn't measured); one on the plus button or a navigation button asks for the chart's menu and
+// clicks nothing, also a Mac's Ctrl-click; one on the line between panes asks for nothing (P).
+func TestMenusOnPanesAndControls(t *testing.T) {
+	m := paneMouse(t)
+	c := m.c
+	c.PlusButton, c.NavButtons, c.CtrlClickMenu = true, true, true
+	m.frame()
+	c.DrawingEvents()
+	p := c.last.panes[0]
+	y := float32(p.rect.Min.Y + p.rect.Dy()/2)
+	m.send(pointer.Press, pointer.ButtonSecondary, 400, y)
+	m.send(pointer.Release, 0, 400, y)
+	evs := c.DrawingEvents()
+	want := p.ps.Price((float64(y) - float64(p.rect.Min.Y)) / c.last.ratio)
+	if len(evs) != 1 || evs[0].Act != ChartMenu || evs[0].Pane != 1 || evs[0].Price != want || evs[0].Label != p.label(want) {
+		t.Errorf("a right press in RSI's pane: %+v", evs)
+	}
+	m.hover(400, 300)
+	b := c.plus.box
+	x, by := float32(b.Min.X+b.Max.X)/2, float32(b.Min.Y+b.Max.Y)/2
+	m.hover(x, by)
+	for _, ctrl := range []bool{false, true} {
+		if ctrl {
+			m.sendMods(pointer.Press, pointer.ButtonPrimary, x, by, key.ModCtrl)
+			m.sendMods(pointer.Release, 0, x, by, key.ModCtrl)
+		} else {
+			m.send(pointer.Press, pointer.ButtonSecondary, x, by)
+			m.send(pointer.Release, 0, x, by)
+		}
+		if got := acts(c.DrawingEvents()); !sameActs(got, []DrawAct{ChartMenu}) {
+			t.Errorf("a menu press (Ctrl %v) on the plus button: %v", ctrl, got)
+		}
+	}
+	y = m.sepY(0)
+	m.send(pointer.Press, pointer.ButtonSecondary, 400, y)
+	m.send(pointer.Release, 0, 400, y)
+	if evs := c.DrawingEvents(); len(evs) != 0 {
+		t.Errorf("a right press on the line between panes: %+v", acts(evs))
+	}
+}

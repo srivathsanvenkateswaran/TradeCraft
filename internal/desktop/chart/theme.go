@@ -54,9 +54,9 @@ type Theme struct {
 	NavButton, NavButtonHover, NavIcon color.NRGBA
 	NavShadow                          float64
 	// PlusHover is the crosshair's plus button under the pointer: #636363 and #555555 (30.12).
-	PlusHover color.NRGBA
-	Font                               font.Font
-	SmallWeight                        font.Weight // weight for text under 13 sp, except the time axis' bold marks; font.Normal by default
+	PlusHover   color.NRGBA
+	Font        font.Font
+	SmallWeight font.Weight // weight for text under 13 sp, except the time axis' bold marks; font.Normal by default
 }
 
 // ThemeFor builds the chart theme for a set of tokens. The fills of Area and Baseline are the tokens'

@@ -120,7 +120,7 @@ func (c *Chart) handlePlus(gtx layout.Context) {
 		}
 		switch e.Kind {
 		case pointer.Press:
-			p.pressed = startsDrag(e) && c.onPlus(e.Position)
+			p.pressed = startsDrag(e) && !c.asksForMenu(e) && c.onPlus(e.Position) // a Mac's Ctrl-click is a menu
 		case pointer.Release:
 			if p.pressed && c.onPlus(e.Position) && c.lastOK {
 				f := &c.last

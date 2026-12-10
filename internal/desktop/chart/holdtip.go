@@ -35,14 +35,14 @@ const (
 	// window's first hold, 697 ms in 30.8 (a first press: TradingView makes the box then).
 	holdDelay      = 404 * time.Millisecond
 	holdFirstDelay = 697 * time.Millisecond
-	holdGap    = 12.0
-	holdWidth  = 233.0
-	holdPadX   = 16.0
-	holdPadY   = 10.0
-	holdRow    = 24.0
-	holdRadius = 6.0
-	holdText   = unit.Sp(13)
-	holdRows   = 6
+	holdGap        = 12.0
+	holdWidth      = 233.0
+	holdPadX       = 16.0
+	holdPadY       = 10.0
+	holdRow        = 24.0
+	holdRadius     = 6.0
+	holdText       = unit.Sp(13)
+	holdRows       = 6
 )
 
 // holdNames are the rows' names.
