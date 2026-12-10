@@ -10,7 +10,7 @@ a limit.
 
 2026-12-09, 10:06 to 10:12 IST, commit 2942a00, the last commit of stage 1c that changes the page, on the reference Mac at a
 load of about 2: a Firefox tab of the owner's held one core all the time. Chrome 158 was driven by Playwright with the page
-set to 1280 × 800 at 2×. Every number is the median of five runs. Firefox and Safari aren't measured yet.
+set to 1280 × 800 at 2×. Every number is the median of five runs. Firefox and WebKit on the Mac are in [their own section](#firefox-and-webkit-on-the-mac) below, taken later at another commit; Safari itself isn't measured yet.
 
 | | Limit in Chrome | Chrome | Firefox | Safari |
 | --- | --- | ---: | ---: | ---: |
@@ -50,6 +50,71 @@ The earlier measurements, at cdcef42 (the first chart), 3103260 (decoding and `U
 28 since. None of its code changed. In Node the 20 updates allocate 296 MB with and without the paths, and Go collects
 garbage 10 or 11 times during them. The first `Update` takes 22 to 26 ms without a collection and 36 to 38 with one. What
 the drawing leaves in memory decides where the first collection falls. The same wasn't traced in Chrome.
+
+## Firefox and WebKit on the Mac
+
+2026-12-10, commit 78346d8, on the reference Mac (Apple M4, 10 cores, 16 GB) with the load average at about 2 the whole
+time: another agent was running Go tests, so every number here is noisy, and nothing in this section changes a limit.
+The page was 1280 × 800 at 2× in each run (the result's `window` says `1280x800@2`), served by `go run ./build/webbench`
+(`-fresh` for the first visits), headless, and every number is the median of five runs. The program is 5,943,850 bytes
+with gzip at this commit, where the Chrome numbers above were taken at 2942a00 with 5,412,287.
+
+Three browsers were driven, and the first two are not the same Firefox:
+
+- **Firefox 162.0**, the one installed on this Mac, started with its own temporary profile and driven over WebDriver BiDi
+  (it is the owner's Firefox, but not the owner's profile or windows). The viewport was set to 1280 × 800 at 2× through
+  BiDi. `programBytes` is no use here: Firefox reports the whole size in `transferSize` also for a page it revalidated.
+- **Firefox 132.0 as Playwright 1.49.1 ships it**, a patched build from late 2024. On the program's own work it is 5 to 8 times
+  slower than Firefox 162. Playwright's way of setting a pixel ratio gave `?bench=pan` and `?bench=idle` a ratio of 1 in
+  this build and `?bench=load` 2, so those pages were loaded with `waitUntil: 'commit'` and then
+  `setViewportSize`, which gave 2 in all 30 runs. The first set of pans at ratio 1 had 25.8 fps, and a headed run
+  gave the same fps as the headless one (18.8).
+- **WebKit 18.2 as Playwright ships it.** This is the engine Safari uses, not Safari: Safari on this Mac is 26.x, and
+  its numbers are still to be taken by the owner.
+
+None of the three engines reports a cached load the way Chrome does: `programBytes` was the whole 5,943,850 in every run,
+also for a page the browser had. So "cached" below only means that the server was started without `-fresh` and the page
+was loaded again, three times before the five that count in the two Playwright builds, and in Firefox 162 five times in
+a row after the first visit. It did not fall for Playwright's builds (1,691 and 1,706 ms, 359 and 359 ms), and it fell
+from 446 to 390 ms in Firefox 162.
+
+| | Limit in Chrome | Chrome 158 | Firefox 162 | Firefox 132 (Playwright) | WebKit 18.2 (Playwright) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| First chart, first visit | 2,000 ms | 233 ms | 446 ms (one visit) | 1,691 ms | 359 ms |
+| First chart, cached | 1,000 ms | 252 ms | 390 ms | 1,706 ms | 359 ms |
+| Panning 1,280 candles | 55 fps | 60.1 fps | 60.0 fps | 18.5 fps | 60.0 fps |
+| The same with EMA 21, RSI and MACD | none | 60.0 fps | 51.4 fps | 8.5 fps | 44.1 fps |
+| Idle for 10 s, EMA 21 and RSI | 0 frames | 0 | 0 (one run had 1) | 0 | 0 (one run had 1) |
+
+The limits are Chrome's, and the design gives Firefox and Safari none. Against them, for orientation only: Firefox 132 is
+below the panning limit (18.5 fps against 55) and above the cached-load limit (1,706 ms against 1,000); Firefox 162 and
+WebKit meet both. One idle run in Firefox 162 and one in WebKit had 1 frame, which is the clock's minute, as in Chrome.
+
+Recorded, without a limit:
+
+| | Chrome 158 | Firefox 162 | Firefox 132 (Playwright) | WebKit 18.2 (Playwright) |
+| --- | ---: | ---: | ---: | ---: |
+| Panning 1,280 candles: between frames p50, p99, longest | 16.7, 18.8, 19.8 ms | 16.7, 18.7, 22.9 ms | 52.9, 89.3, 121.0 ms | 16.6, 19.5, 23.9 ms |
+| The same: build p50, p99, frame p50, p99 | 2.7, 3.7, 7.0, 8.4 ms | 3.3, 4.4, 8.8, 10.9 ms | 21.3, 30.8, 52.0, 70.9 ms | 2.9, 4.7, 8.0, 10.9 ms |
+| Panning with EMA 21, an RSI pane and a MACD pane: between frames p50, p99, longest | 16.7, 18.5, 31.4 ms | 19.3, 22.0, 43.9 ms | 118.2, 161.2, 161.2 ms | 21.9, 30.0, 43.5 ms |
+| The same: build p50, p99, frame p50, p99 | 5.6, 6.6, 13.2, 15.4 ms | 7.8, 9.2, 18.9, 21.5 ms | 50.4, 74.1, 117.2, 187.1 ms | 6.6, 9.6, 17.1, 23.3 ms |
+| Panning with a custom indicator and a live bar every 2 s: fps, runs of the indicator | 58.8, 4 | 58.1, 4 | 12.1, 4 | 58.5, 5 |
+| The same: between frames p50, p99, longest | 16.7, 52.9, 67.2 ms | 16.6, 54.0, 67.1 ms | 62.5, 372.2, 403.8 ms | 16.6, 43.0, 60.9 ms |
+| Decoding the answer with 50,000 bars: the first time, p50, longest | 95.1, 92.3, 96.1 ms | 162.8, 157.7, 160.5 ms | 893.1, 889.0, 925.5 ms | 143.5, 110.6, 113.8 ms |
+| `Update` of a state with 5,000 drawings: the first time, p50, longest | 32.0, 28.1, 32.8 ms | 38.7, 46.0, 50.0 ms | 261.8, 335.9, 342.0 ms | 39.5, 37.4, 39.5 ms |
+| Memory after a pan (`memoryMB`) | 43 MB, 69 MB with the indicators | 45 MB, 82 MB | 46 MB, 68 MB | 43 MB, 82 MB |
+| Smallest step of the clock (`clockMs`), with `?bench=pan` and with `?bench=load` | 0.005, 0.1 ms | 0.02, 1.0 ms | 0.02, 1.0 ms | 0.02, 1.0 ms |
+
+Notes on what the numbers say:
+
+- Firefox 132 spends its time in the Go program, not in WebGL: decoding and `Update` take 9 to 12 times Chrome's time, and
+  the build of a frame 8 times. It is the same code at a quarter of the speed, so the number is Firefox 132's.
+  Firefox 162 is within 1.2 to 1.7 times Chrome on the same two. Whether Firefox ESR, which can be older than 162, is
+  as slow as 132 is not known.
+- With the three indicators WebKit and Firefox 162 are below 55 fps (44.1 and 51.4), where Chrome has 60.0. Their
+  frames are 17 to 19 ms of work at p50, so they miss 16.7 ms by a little; the pan without indicators is at 60.
+- The clock of Firefox and WebKit has steps of 1 ms in `?bench=load`, so `firstChartMs` and `programMs` are good to
+  about a millisecond.
 
 ## What a frame costs
 
