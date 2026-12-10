@@ -2,6 +2,7 @@ package appearance
 
 import (
 	"math"
+	"runtime"
 	"sync"
 
 	"golang.org/x/sys/windows"
@@ -51,6 +52,8 @@ func watchDark(push func(dark bool)) (stop func()) {
 	}
 	done := make(chan struct{})
 	go func() {
+		// A notification is tied to the thread that asked for it, which has to stay alive until the key is closed.
+		runtime.LockOSThread()
 		defer close(done)
 		defer windows.CloseHandle(changed)
 		defer windows.CloseHandle(quit)

@@ -16,19 +16,14 @@ static int tcDarkOnMain(void) {
 	return [best isEqualToString:NSAppearanceNameDarkAqua];
 }
 
-// tcAppearanceDark is the appearance now. Off the main thread it asks the main queue, unless the application
-// isn't running (a test binary, where nothing serves that queue), and then it reads the global default that
-// the system's switch writes.
+// tcAppearanceDark is the appearance now. Off the main thread it never waits for the main queue: Gio's main
+// thread may be blocked in a frame that is waiting for the caller, and a dispatch_sync would deadlock with it. It
+// reads the global default that the system's switch writes instead, which says the same, from any thread.
 int tcAppearanceDark(void) {
 	if ([NSThread isMainThread]) {
 		return tcDarkOnMain();
 	}
-	if (NSApp == nil || !NSApp.running) {
-		return [[[NSUserDefaults standardUserDefaults] stringForKey:@"AppleInterfaceStyle"] isEqualToString:@"Dark"];
-	}
-	__block int dark = 0;
-	dispatch_sync(dispatch_get_main_queue(), ^{ dark = tcDarkOnMain(); });
-	return dark;
+	return [[[NSUserDefaults standardUserDefaults] stringForKey:@"AppleInterfaceStyle"] isEqualToString:@"Dark"];
 }
 
 static id tcObserver;

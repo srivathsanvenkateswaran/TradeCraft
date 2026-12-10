@@ -206,7 +206,7 @@ func open(home paths.Home, writer *instance.Writer, port int, data shell.Data, w
 	}
 	d.follow = &follower{sh: d.shell}
 	if d.shell.DesktopPrefs().Theme == themeSystem {
-		d.follow.set(true)
+		d.follow.startNow()
 	}
 	d.shown.Store(d.shell)
 	return d, nil

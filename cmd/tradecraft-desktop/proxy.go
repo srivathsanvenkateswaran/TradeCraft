@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 
@@ -44,7 +45,35 @@ func proxyFunc(raw string) (func(*http.Request) (*url.URL, error), error) {
 		return nil, fmt.Errorf("%q isn't a port: %w", p, errProxyURL)
 	}
 	u.Scheme = strings.ToLower(u.Scheme)
-	return http.ProxyURL(u), nil
+	via := http.ProxyURL(u)
+	// A request to this machine isn't sent to the proxy, as http.ProxyFromEnvironment and browsers have it: a
+	// webhook to http://127.0.0.1:9000 is for a program here, which a proxy elsewhere can't reach.
+	return func(req *http.Request) (*url.URL, error) {
+		if isLoopback(req.URL.Hostname()) {
+			return nil, nil
+		}
+		return via(req)
+	}, nil
+}
+
+// isLoopback is whether host is localhost, or an address of 127.0.0.0/8 or ::1.
+func isLoopback(host string) bool {
+	if strings.EqualFold(host, "localhost") || strings.HasSuffix(strings.ToLower(host), ".localhost") {
+		return true
+	}
+	ip, err := netip.ParseAddr(strings.Trim(host, "[]"))
+	return err == nil && ip.Unmap().IsLoopback()
+}
+
+// redactProxy is raw as a log line or a message may show it: without the user and password. A text that isn't a
+// URL is left out altogether, since it may be a password typed in the wrong place.
+func redactProxy(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" {
+		return "(not a URL)"
+	}
+	u.User = nil
+	return u.String()
 }
 
 // validPort is whether s is a port number, 1 to 65535.
@@ -82,7 +111,7 @@ func savedDesktopPrefs(dir string) shell.DesktopPrefs {
 func applySavedProxy(dir string) error {
 	raw := savedDesktopPrefs(dir).Proxy
 	if err := applyProxy(raw); err != nil {
-		log.Printf("the proxy %q in %s isn't used: %v", raw, prefsName, err)
+		log.Printf("the proxy %s in %s isn't used: %v", redactProxy(raw), prefsName, err)
 		applyProxy("")
 		return err
 	}

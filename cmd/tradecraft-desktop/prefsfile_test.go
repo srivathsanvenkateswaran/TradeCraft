@@ -54,7 +54,7 @@ func TestPrefsFileMode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if m := fi.Mode().Perm(); m != 0o644 {
-		t.Errorf("desktop.json has mode %v, want -rw-r--r--", m)
+	if m := fi.Mode().Perm(); m != 0o600 {
+		t.Errorf("desktop.json has mode %v, want -rw-------", m)
 	}
 }

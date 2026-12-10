@@ -86,16 +86,18 @@ func desktopEntry(exe string) []byte {
 		"X-GNOME-Autostart-enabled=true\n")
 }
 
-// quoteExec is exe as one quoted argument of an Exec line. Inside the quotes the specification escapes
-// ", `, $ and \ with a backslash, and a backslash is doubled again by the string escaping that comes first,
-// so it is written as four. A % is doubled, which Exec reads as a field code otherwise.
+// quoteExec is exe as one quoted argument of an Exec line, as the Desktop Entry specification has it. Two
+// passes of escaping apply when a file is read: first the string escapes of any value (\\ is one backslash), and
+// then, inside the quotes of an Exec argument, a backslash before ", `, $ or \ takes that character
+// literally. So what the second pass reads as \" is written \\" in the file, and a literal backslash, which
+// the second pass wants as \\, is written as four. A % is doubled, which Exec reads as a field code otherwise.
 func quoteExec(exe string) string {
 	var b strings.Builder
 	b.WriteByte('"')
 	for _, r := range exe {
 		switch r {
 		case '"', '`', '$':
-			b.WriteByte('\\')
+			b.WriteString(`\\`)
 			b.WriteRune(r)
 		case '\\':
 			b.WriteString(`\\\\`)
@@ -119,8 +121,26 @@ func desktopExec(b []byte) (string, bool) {
 	return "", false
 }
 
+// unstring is the first pass of reading a value: \s, \n, \t, \r and \\ are a space, a newline, a tab, a
+// carriage return and a backslash. Another backslash stays.
+func unstring(v string) string {
+	var b strings.Builder
+	for i := 0; i < len(v); i++ {
+		if v[i] == '\\' && i+1 < len(v) {
+			if r, ok := map[byte]string{'s': " ", 'n': "\n", 't': "\t", 'r': "\r", '\\': "\\"}[v[i+1]]; ok {
+				b.WriteString(r)
+				i++
+				continue
+			}
+		}
+		b.WriteByte(v[i])
+	}
+	return b.String()
+}
+
 // unquoteExec is the first argument of an Exec value, as quoteExec wrote it, or a bare word.
 func unquoteExec(v string) (string, bool) {
+	v = unstring(v)
 	var b strings.Builder
 	if !strings.HasPrefix(v, `"`) {
 		first, _, _ := strings.Cut(v, " ")
@@ -131,12 +151,9 @@ func unquoteExec(v string) (string, bool) {
 		switch r := rs[i]; {
 		case r == '"':
 			return b.String(), true
-		case r == '\\' && i+1 < len(rs) && strings.ContainsRune("\"`$", rs[i+1]):
+		case r == '\\' && i+1 < len(rs) && strings.ContainsRune("\"`$\\", rs[i+1]):
 			b.WriteRune(rs[i+1])
 			i++
-		case r == '\\' && strings.HasPrefix(string(rs[i:]), `\\\\`):
-			b.WriteByte('\\')
-			i += 3
 		case r == '%' && i+1 < len(rs) && rs[i+1] == '%':
 			b.WriteByte('%')
 			i++

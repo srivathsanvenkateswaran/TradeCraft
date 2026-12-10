@@ -76,12 +76,25 @@ func TestExecQuotingRoundTrips(t *testing.T) {
 			t.Errorf("%s was written %s and read back %q, %v", exe, q, got, ok)
 		}
 	}
-	// What the specification says: a backslash is four in the file, a dollar is backslash dollar.
-	if got := quoteExec(`a\b`); got != `"a\\\\b"` {
-		t.Errorf("a backslash is quoted as %s", got)
-	}
-	if got := quoteExec(`a$b`); got != `"a\$b"` {
-		t.Errorf("a dollar is quoted as %s", got)
+	// What the Desktop Entry specification says, written out and not derived from quoteExec: the file is read
+	// twice, first as a string value (\\ is one backslash) and then as a quoted Exec argument, where a
+	// backslash before ", `, $ or \ is that character. So each of those four needs two backslashes in the file,
+	// and a backslash itself four ("to unambiguously represent a literal backslash character in a quoted
+	// argument ... requires the use of four successive backslash characters").
+	for _, c := range []struct{ exe, file string }{
+		{`a"b`, `"a\\"b"`},
+		{"a`b", "\"a\\\\`b\""},
+		{`a$b`, `"a\\$b"`},
+		{`a\b`, `"a\\\\b"`},
+		{`/home/me/$HOME/x`, `"/home/me/\\$HOME/x"`},
+		{`100%`, `"100%%"`},
+	} {
+		if got := quoteExec(c.exe); got != c.file {
+			t.Errorf("%s is written %s, wanted %s", c.exe, got, c.file)
+		}
+		if got, ok := unquoteExec(c.file); !ok || got != c.exe {
+			t.Errorf("%s reads as %q, wanted %q", c.file, got, c.exe)
+		}
 	}
 	if _, ok := unquoteExec(`"/no/end`); ok {
 		t.Error("a quote that doesn't end read as an argument")

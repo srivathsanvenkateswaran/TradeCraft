@@ -22,31 +22,60 @@ const themeSystem = "system"
 type follower struct {
 	sh *shell.Shell
 
-	mu   sync.Mutex
-	stop func() // the watch, nil while not following
+	mu     sync.Mutex
+	stop   func() // the watch, nil while not following
+	gen    int    // counts the starts and stops, so that a read that was overtaken drops its answer
+	pushed bool   // the watch has told an appearance since the start, which is newer than the first read
 }
 
-// set starts following the system or stops. Starting shows the appearance as it is now, and then each
-// change; where the system's can't be read it shows the state's theme and watches all the same. Stopping
-// goes back to the state's theme. Setting what is already set does nothing.
-func (f *follower) set(on bool) {
+// set starts following the system or stops. It is for the frame's goroutine (a menu pick), and never waits for
+// the system: reading the appearance can take a D-Bus call of up to two seconds, or a turn of the main thread,
+// which is blocked in the frame that is waiting. So the first appearance is read on a goroutine of its own and
+// shown when it comes, unless the watch has told a newer one. Stopping goes back to the state's theme. Setting
+// what is already set does nothing.
+func (f *follower) set(on bool) { f.change(on, false) }
+
+// startNow is set(true) for the launch, before the window has a frame: it waits for the first appearance, so
+// that the first frame is in it.
+func (f *follower) startNow() { f.change(true, true) }
+
+func (f *follower) change(on, wait bool) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	if on == (f.stop != nil) {
+		f.mu.Unlock()
 		return
 	}
+	f.gen++
+	gen := f.gen
 	if !on {
 		stop := f.stop
 		f.stop = nil
 		f.mu.Unlock()
 		stop() // waits for a call that is under way, which doesn't take f.mu
-		f.mu.Lock()
 		f.sh.ShowTheme("")
 		return
 	}
-	f.stop = systemWatch(f.show)
-	if dark, ok := systemDark(); ok {
+	f.pushed = false
+	f.stop = systemWatch(func(dark bool) {
+		f.mu.Lock()
+		f.pushed = true
+		f.mu.Unlock()
 		f.show(dark)
+	})
+	f.mu.Unlock()
+	first := func() {
+		dark, ok := systemDark()
+		f.mu.Lock()
+		current := ok && f.gen == gen && f.stop != nil && !f.pushed
+		f.mu.Unlock()
+		if current {
+			f.show(dark)
+		}
+	}
+	if wait {
+		first()
+	} else {
+		go first()
 	}
 }
 

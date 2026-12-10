@@ -170,17 +170,41 @@ func TestAWebhookGoesThroughTheProxy(t *testing.T) {
 
 func TestClearingTheProxyGoesDirect(t *testing.T) {
 	proxy := newRecordingProxy(t)
-	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("direct")) }))
-	t.Cleanup(origin.Close)
 	withProxy(t, proxy.URL)
-	if got, _ := httpx.Get(context.Background(), origin.URL, nil); string(got) == "direct" {
-		t.Error("with a proxy set the request went to the origin itself")
+	httpx.Get(context.Background(), "http://data.example.test/a", nil)
+	if n := len(proxy.requests()); n != 1 {
+		t.Fatalf("with the proxy set it saw %d requests, wanted 1", n)
 	}
 	if err := applyProxy(""); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := httpx.Get(context.Background(), origin.URL, nil); err != nil || string(got) != "direct" {
-		t.Errorf("after clearing the field: %q, %v", got, err)
+	httpx.Get(context.Background(), "http://data.example.test/b", nil) // fails: nothing is at that name
+	if n := len(proxy.requests()); n != 1 {
+		t.Errorf("after clearing the field the proxy saw %d requests, wanted still 1", n)
+	}
+}
+
+// A request to this machine isn't sent to the proxy: an alert's webhook to a program here would fail there.
+func TestLoopbackDoesntGoThroughTheProxy(t *testing.T) {
+	proxy := newRecordingProxy(t)
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("direct")) }))
+	t.Cleanup(origin.Close)
+	withProxy(t, proxy.URL)
+	if got, err := httpx.Get(context.Background(), origin.URL+"/hook", nil); err != nil || string(got) != "direct" {
+		t.Errorf("a request to 127.0.0.1: %q, %v", got, err)
+	}
+	if n := len(proxy.requests()); n != 0 {
+		t.Errorf("the proxy saw %v", proxy.requests())
+	}
+	fn, _ := proxyFunc(proxy.URL)
+	for host, want := range map[string]bool{
+		"localhost": true, "LOCALHOST": true, "127.0.0.1": true, "127.1.2.3": true, "[::1]": true, "app.localhost": true,
+		"example.com": false, "128.0.0.1": false, "10.0.0.1": false, "localhost.example.com": false,
+	} {
+		got, _ := fn(&http.Request{URL: &url.URL{Scheme: "http", Host: host}})
+		if (got == nil) != want {
+			t.Errorf("%s: bypass %v, want %v", host, got == nil, want)
+		}
 	}
 }
 
