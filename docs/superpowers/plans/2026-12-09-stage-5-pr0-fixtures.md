@@ -113,8 +113,8 @@ What depended on the old bytes, on `main` at `ddcf4df` and on the open branches 
 
 | What | Where it came from | What R3 does |
 |---|---|---|
-| `internal/desktop/chart/testdata/golden/*.png` (96 on `main`; 124 after stage 2's open PRs) | stage 1a, stage 2 | redraw |
-| `internal/desktop/shell/testdata/golden/*.png` (140 on `main`; 208 after stage 2's open PRs) | stage 1b, stage 2 | redraw |
+| `internal/desktop/chart/testdata/golden/*.png` (96 on `main`; 220 on `origin/app/stage-2-join`, from stage 2's code) | stage 1a, stage 2 | redraw, every stage 2 image too |
+| `internal/desktop/shell/testdata/golden/*.png` (140 on `main`; 240 on `origin/app/stage-2-join`, from stage 2's code) | stage 1b, stage 2 | redraw, every stage 2 image too |
 | `internal/desktop/kit/testdata/golden/*.png` | stage 1b | none: the kit's gallery uses no bars (checked in Step 1) |
 | `internal/desktop/chart/display_test.go`, `input_test.go`, `rebuild_test.go`, `status_test.go` | stage 1a | run; fix any expectation tied to the old prices or a constant step |
 | `internal/desktop/chart/perf_test.go`, `internal/desktop/shell/perf_test.go` (CI op-build bounds) | stage 1a, 1b | run in the `perf` job; a bound that no longer holds is reported with both numbers before it changes |
@@ -129,6 +129,7 @@ What depended on the old bytes, on `main` at `ddcf4df` and on the open branches 
 - Modify: every golden image above, `docs/desktop-perf.md`, `docs/web-perf.md`, any test file Step 3 has to correct, `internal/desktop/chart/perf_test.go` and `internal/desktop/shell/perf_test.go` only if a bound no longer holds (with the reason)
 
 - [ ] **Step 1: List** again, on `main` as it is when this task starts, every file that names `fixture.`, `btcusdt-1h-50k` or `btc-1d` and every `testdata/golden` folder (`git grep -l -E 'fixture\.(Load|LoadFile|Symbol|Provider|FileName|Tf)|btcusdt-1h-50k|btc-1d' -- ':!quant-terminal' ':!docs/superpowers'`), and add any that the table lacks to the pull request's description with what was done.
+- [ ] **Step 1a: Check** that the redraw covers stage 2's images (from stage 2's code): `TestEveryGoldenCaseHasAnImage` in `internal/desktop/chart` and `internal/desktop/shell` fails on a case with no image or an image with no case, so no stage 2 image is left on the old bars. The images draw in UTC, the time zone a new install starts in since stage 2; a chart saved before keeps local time until its first change, and the cases that cover it keep their own zone.
 - [ ] **Step 2: Redraw** with the `golden-update` workflow on the branch; download `goldens`; look at each image beside its old one under the Global Constraints' "may change" and "may not" lists; commit them.
 - [ ] **Step 3: Run** `go test ./...`, the `golden` job and the `perf` job; fix expectations tied to the old prices or to a constant step, each named in the commit.
 - [ ] **Step 4: Re-measure** on the quiet reference Mac, under `caffeinate -di`: `cmd/tradecraft-desktop/perf.sh` and `build/webbench` as `docs/desktop-perf.md` and `docs/web-perf.md` describe. Write the new tables with one line on what changed and why (price range and gaps differ; bar count doesn't).
