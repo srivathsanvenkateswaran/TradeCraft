@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"gioui.org/layout"
+	"gioui.org/op"
 
 	"tradecraft/internal/desktop/chart"
 	"tradecraft/internal/desktop/drawings"
@@ -184,16 +185,24 @@ func (s *Shell) drawEvents(gtx layout.Context) {
 			if e.Label == "move" {
 				label = "move drawing(s)"
 			}
+			held := false
 			s.editDrawings(label, func(list []state.Drawing) []state.Drawing {
 				i := indexOf(list, e.ID)
 				if gone = i < 0; gone { // removed elsewhere meanwhile: the drag is dropped
 					return list
 				}
-				list[i] = e.Drawing
+				held = !draggedOnto(&list[i], e.Drawing)
 				return list
 			})
 			if gone {
 				s.chart.Select("")
+			}
+			if held {
+				// Locked elsewhere meanwhile: the chart gets the list again, without its own copy of the
+				// drawing where the drag left it.
+				s.draw.given = false
+				s.showDrawings(&s.shown)
+				gtx.Execute(op.InvalidateCmd{})
 			}
 		case chart.DrawErased:
 			s.removeDrawing(e.ID)
@@ -218,6 +227,21 @@ func (s *Shell) drawEvents(gtx layout.Context) {
 			s.zoomed(e)
 		}
 	}
+}
+
+// draggedOnto is the release of a drag: it writes onto cur, the drawing as the state has it now, what a drag
+// changes of the copy the chart took at the press, which is its points and, for a position, its target and
+// ratio (drawings.Move, drawings.DragHandle). Everything else is cur's: a text, a style or a key of another
+// version that another window saved during the drag stays. A drag stays in its pane, so the pane is cur's
+// too. It is false, and cur as it was, for a drawing that is locked now, which another window did during
+// the drag, since a locked drawing isn't dragged: the lock holds, as it does on TradingView, and the drag is
+// dropped.
+func draggedOnto(cur *state.Drawing, dragged state.Drawing) bool {
+	if cur.Locked != nil && *cur.Locked {
+		return false
+	}
+	cur.Points, cur.Target, cur.RR = dragged.Points, dragged.Target, dragged.RR
+	return true
 }
 
 // indexOf is the place of the drawing with id in list, or -1.

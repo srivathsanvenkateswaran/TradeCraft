@@ -9,6 +9,7 @@ import (
 
 	"tradecraft/internal/desktop/drawings"
 	"tradecraft/internal/desktop/theme"
+	"tradecraft/internal/state"
 )
 
 // A release the chart never hears, as under a modal dialog, ends a drag of a drawing: the next press on empty
@@ -297,5 +298,27 @@ func TestASecondFingerDuringTheLastTap(t *testing.T) {
 	}
 	if c.Tool() != "trend" {
 		t.Errorf("the tool is %q", c.Tool())
+	}
+}
+
+// A drawing that another window locks while it is dragged stays where it was: the drag ends and the release
+// reports nothing, as TradingView's lock keeps a drawing from moving.
+func TestSetDrawingsEndsTheDragOfADrawingLockedSince(t *testing.T) {
+	m := selectMouse(t)
+	c := m.c
+	x, y := m.onLine(0.5)
+	m.press(x, y)
+	m.drag(x+60, y+30)
+	c.DrawingEvents()
+	locked := c.draw.saved[0]
+	locked.Edit(func(raw *state.Drawing) { raw.Locked = new(true) })
+	c.SetDrawings([]drawings.Drawing{locked}, 2)
+	m.drag(x+80, y+30)
+	m.release(x+80, y+30)
+	if evs := c.DrawingEvents(); len(evs) != 0 {
+		t.Errorf("the release of a locked drawing's drag: %+v", evs)
+	}
+	if c.draw.ownOn || c.drawIn.drag.on {
+		t.Error("the chart keeps the drag's copy")
 	}
 }
