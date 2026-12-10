@@ -685,6 +685,9 @@ func TestHigherTimeframeLoadsItsBars(t *testing.T) {
 	// Another run meanwhile doesn't load them again.
 	ts.IndicatorsChanged()
 	waitForStudies(t, ts)
+	// The 1D load runs on a goroutine of its own that waitForStudies doesn't track: it asks Data when
+	// it gets to it, so wait until it has before counting.
+	waitForCall(t, ts, candleCall{"A:ONE", "1D", 2000})
 	daily := func() (n int) {
 		for _, c := range ts.data.calls() {
 			if c.Tf == "1D" {

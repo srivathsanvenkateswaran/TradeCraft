@@ -153,6 +153,7 @@ func TestComputeLeavesOutARequestNobodyWaitsFor(t *testing.T) {
 	ask := func(ctx context.Context) {
 		r := httptest.NewRequestWithContext(ctx, "POST", srv.URL+"/api/indicators/compute", strings.NewReader(`{"id":"custom:runs","bars":[[60,1,1,1,1,0]]}`))
 		r.Header.Set("x-qt", "1")
+		r.RemoteAddr = "127.0.0.1:50000" // the host itself: another machine has to pair first
 		srv.Config.Handler.ServeHTTP(httptest.NewRecorder(), r)
 	}
 	ask(context.Background())

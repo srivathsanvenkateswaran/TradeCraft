@@ -210,7 +210,7 @@ func TestFeedsNoFileMeansPublicSourcesOnly(t *testing.T) {
 	if got := FeedsConfigured(); len(got) != 0 || got == nil {
 		t.Fatalf("configured = %#v", got)
 	}
-	if n := len(stockChain(context.Background(), "AAPL", "1D", 100)); n != 0 {
+	if n := len(stockChain(context.Background(), "AAPL", "1D", 100, 0)); n != 0 {
 		t.Fatalf("stock chain has %d links", n)
 	}
 }
