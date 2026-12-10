@@ -143,9 +143,9 @@ PR 0's sections of the measurements file are called 32 (TM1, the visitor's pass)
 | Events on the time scale: marks, cards, colours | Measured, section 32.7 (splits and stacked events not seen) | an E hexagon, a D ring, a news mark; a card on click | T67 |
 | The freshness badge in the legend, its tooltip; the market-status icon, its tooltip and states; extended hours' look; ADJ | Measured, section 32.1 (post-market, holiday and the extended-hours control not seen) | a status pill after the symbol: the market's state and the data's delay, each an 18 dp icon and a word on a 15 % tint, a card on click | T52 to T54 |
 | The Indicators dialog's Financials source and a financial study on the chart | Measured for the list, section 32.13; account (adding) | decision 22: Built-In › Fundamentals | T68 |
-| The Create alert dialog, every control, its menus; the Alerts list and log; a toast; sounds' names; alert lines and their drag | Account | the kit's dialog with Settings and Notifications tabs; a toast of 360 at the bottom right; an alert line dashed in the alert colour with a bell on the price scale | T32 to T35 |
+| The Create alert dialog, every control, its menus; the Alerts list and log; a toast; sounds' names; alert lines and their drag | Account; the form of alerts on financial figures: help pages (section 34.3), against decision 22 | the kit's dialog with Settings and Notifications tabs; a toast of 360 at the bottom right; an alert line dashed in the alert colour with a bell on the price scale | T32 to T35 |
 | The Trade button's panel, Paper Trading's connect, account summary, tabs, columns; the order ticket; Buy and Sell on the chart; position and order lines | Account | decision 12; the panel 300 high at first | T36 to T39 |
-| The Strategy Tester's tabs, header and rows; a strategy's Properties tab | Account | decision 16 | T41 to T44 |
+| The Strategy Tester's tabs, header and rows; a strategy's Properties tab | Account; several strategies on one chart: still (P) (section 34.4, two TradingView pages disagree) | decision 16 | T41 to T44 |
 | Watchlist flags, sections, import and export, the list menu signed in | Account | decision 25 | T57, T58 |
 | The object tree's rows and buttons; the data window's rows | Measured, section 32.3 (a drawing's row and its lock not seen) | rows of 38; Hide and Remove under the pointer, the series Hide only; data window rows 26 | T47 |
 | Export chart data's dialog; the snapshot menu | Account | decision 33, decision 29 | T50 |
@@ -153,7 +153,7 @@ PR 0's sections of the measurements file are called 32 (TM1, the visitor's pass)
 | TradingView Desktop: pages in tabs, OS notifications, sounds | Desktop | decision 2, decision 9 | T27, T35 |
 | TradingView Desktop on Windows and Linux: what closing the last window does (quits, or keeps running for alerts) | TM3 on a Windows or Linux machine if the owner has one, else TradingView's help, marked (help) | stage 3's rule: it quits | T29, T35, T73 |
 | Paper Trading's Commission Settings | Account | decision 12 | T36 |
-| Watchlist alerts, alert counts and expiry on Ultimate | Paid | decisions 8 and 27 (help) | T21, T32 |
+| Watchlist alerts, alert counts and expiry on Ultimate | help pages (section 34.1, 34.2), against decision 8 for watchlist alerts; the watchlist dialog's look and the dialog's first expiry still (P) | decisions 8 and 27 (help) | T21, T32 |
 | Yahoo's and Nasdaq's delay for US and NSE stocks; datacenter answers | TM5: an Alpaca key, an Upstox login, market hours, a GitHub runner | "Unknown delay" | T1, T52 |
 
 ## Departures from today's browser version (TradingView wins)
