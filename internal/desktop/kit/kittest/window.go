@@ -4,6 +4,7 @@ package kittest
 
 import (
 	"image"
+	"sync"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -43,6 +44,9 @@ type Window struct {
 	ops    op.Ops
 	size   image.Point
 	metric unit.Metric
+	// now is written only by the test's goroutine, under nowMu, so that Now may be read from any goroutine:
+	// a shell's load asks its clock on a goroutine of its own.
+	nowMu  sync.Mutex
 	now    time.Time
 	frames int
 
@@ -226,14 +230,25 @@ func (w *Window) Advance(d time.Duration) {
 	w.t.Helper()
 	end := w.now.Add(d)
 	for w.hasNextFrame && !w.nextFrame.After(end) {
-		w.now = w.nextFrame
+		w.setNow(w.nextFrame)
 		w.drawDue()
 	}
-	w.now = end
+	w.setNow(end)
 }
 
-// Now is the window's time.
-func (w *Window) Now() time.Time { return w.now }
+// setNow sets the window's time.
+func (w *Window) setNow(t time.Time) {
+	w.nowMu.Lock()
+	w.now = t
+	w.nowMu.Unlock()
+}
+
+// Now is the window's time. It may be called from any goroutine.
+func (w *Window) Now() time.Time {
+	w.nowMu.Lock()
+	defer w.nowMu.Unlock()
+	return w.now
+}
 
 // Wakeup is when the window lays out another frame if nothing happens, if it does.
 func (w *Window) Wakeup() (time.Time, bool) { return w.nextFrame, w.hasNextFrame }
