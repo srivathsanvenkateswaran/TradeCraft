@@ -24,14 +24,10 @@ var inputDefaults = map[string]any{
 }
 
 // toolKeyValue and toolSetKey read and write the keys a tool has of its own beside the style keys every tool
-// has: a Parallel channel's "offset", a Fib retracement's "style.levels…" and "colorVisible". styleValue and
-// setStyle ask them first. PR 7's drawings.KeyValue and drawings.SetKey take their place in this one line:
-//
-//	var toolKeyValue, toolSetKey = drawings.KeyValue, drawings.SetKey
-var toolKeyValue, toolSetKey = noToolKeyValue, noToolSetKey
-
-func noToolKeyValue(*drawings.Drawing, string) (any, bool) { return nil, false }
-func noToolSetKey(*state.Drawing, string, any) bool        { return false }
+// has: a Parallel channel's "offset", a Fib retracement's "style.levels…" and "colorVisible", a Text's colour
+// (drawings.KeyValue and drawings.SetKey). styleValue and setStyle ask them first. They are variables for the
+// tests that give a tool keys of their own.
+var toolKeyValue, toolSetKey = drawings.KeyValue, drawings.SetKey
 
 // dashNames is how state.json writes a line's style.
 var dashNames = [...]string{drawings.Solid: "solid", drawings.Dashed: "dashed", drawings.Dotted: "dotted"}

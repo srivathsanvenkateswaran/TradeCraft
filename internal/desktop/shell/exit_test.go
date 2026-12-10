@@ -229,7 +229,7 @@ func checkStyle(t *testing.T, ts *testShell, id string) {
 		switch c.Kind {
 		case drawings.LineColor:
 			if got.Color == nil || *got.Color != "#f23645" {
-				t.Errorf("style: the colour is %v", got.Color)
+				t.Errorf("style: the colour is %s", oneJSON(t, got))
 			}
 		case drawings.WidthMenu, drawings.WidthMenuNarrow:
 			if got.Style == nil || got.Style.Width == nil || *got.Style.Width != 3 {
