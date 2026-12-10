@@ -290,6 +290,11 @@ var goldenPoses = map[string]goldenScene{
 	}},
 }
 
+// goldenSymbol is the symbol of the images' chart. The fixture's bars are generated and the window on them shows
+// fixture.Symbol, DEMO, but the images keep a symbol that is in the watchlists and has a base asset, so that the
+// selected row's outline and the legend's volume row are as before.
+const goldenSymbol = "BINANCE:BTCUSDT"
+
 // renderShell draws a case: the window on the fixture's bars as BINANCE:BTCUSDT on 1h, 20 minutes into the
 // last bar as the chart's golden images are, in UTC, so that the axis says the same everywhere. The
 // shell's clock is in a zone of its own, five and a half hours ahead, which only the clock's menu shows.
@@ -308,7 +313,7 @@ func renderShell(t *testing.T, gc goldenCase) *image.RGBA {
 		size = scene.size
 	}
 	js := fmt.Sprintf(`{"panes":[{"symbol":%q,"tf":%q%s}],"settings":{"theme":%q,"utc":true}%s}`,
-		fixture.Symbol, fixture.Tf, scene.pane, gc.Tokens.Name, scene.state)
+		goldenSymbol, fixture.Tf, scene.pane, gc.Tokens.Name, scene.state)
 	now := time.Unix(bars[len(bars)-1].Time, 0).Add(20 * time.Minute).In(time.FixedZone("", 5*3600+1800))
 	ts := openTestShellWith(t, js, &memPrefs{}, size.Mul(gc.Scale), float32(gc.Scale), func(f *fakeData, cfg *Config) {
 		f.bars, f.provider = bars, fixture.Provider

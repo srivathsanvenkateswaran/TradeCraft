@@ -380,8 +380,8 @@ func TestAPriceLabelCoversABoldPrice(t *testing.T) {
 // The widths of the axis at 1000 × 600 dp where they depend on measuring every digit as 0, as tradingview.com's
 // are all as wide as each other (see tagTextWidth; Lightweight Charts measures the 1 as it is). They were read from a page of the library's in 11 px text, and are here for 12 px and for
 // tradingview.com's room beside the text, which is 19 where the library has about 20.
-// The six inverted log-scale cases whose labels depend on the prices in view (86, 76, 76, 84, 84 and 86) were re-read on the generated
-// bars: their numbers are what the code computes on them, and the other fourteen keep the reading from the library.
+// Six cases, all inverted on the log scale, have the widths that our code computes for the generated prices, not a
+// reading from the library: 86, 86, 76, 76, 84 and 84, in table order. The other fourteen keep their readings.
 func TestAxisWidthMeasuresEveryDigitAs0(t *testing.T) {
 	btc := func(p float64) float64 { return p }
 	moved := func(by, div float64) func(p float64) float64 {

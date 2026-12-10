@@ -215,4 +215,4 @@ word after `?bench=` opens the page as usual.
 
 The numbers above were measured on 50,000 hourly bars recorded from Binance. The fixture's file now holds generated
 bars with the same count and name (`internal/desktop/chart/fixture/btcusdt-1h-50k.csv.gz`): prices differ, and twelve
-stretches of up to 48 hours have no bars. `build/webbench` serves the new file and `/api/candles` carries it as before. The run on the generated bars is below, measured as above.
+stretches of up to 48 hours have no bars. `build/webbench` serves the new file and `/api/candles` carries it as before. The generated bars haven't been measured yet; their tables will go here, measured as above.

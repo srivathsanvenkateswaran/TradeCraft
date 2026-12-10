@@ -1299,12 +1299,13 @@ func TestAxisLabelsMatchTheBrowser(t *testing.T) {
 			axis := func(y, h float64) image.Rectangle { // h dp above and below y
 				return image.Rect(ax+f.px(4), f.px(y-h), ax+f.px(60), f.px(y+h))
 			}
-			lastY, volY := f.ps.Y(c.disp.bars[f.tagIdx].Close), f.vs.Y(c.disp.bars[f.volIdx].Volume)
+			lastY, rawVolY := f.ps.Y(c.disp.bars[f.tagIdx].Close), f.vs.Y(c.disp.bars[f.volIdx].Volume)
+			// The volume's label gives way to the last price's, so it is where placeLabels puts it.
+			_, volY := f.placeLabels(lastY, rawVolY, f.countdownHeight())
 			n, sum := 0, 0.0
 			for _, tick := range f.ticks {
 				// The label with the last price has a second row below it.
-				// The volume's label gives way to the last price's, and sits above it when the last price is low in the plot.
-				free := (tick.Y < lastY-45 || tick.Y > lastY+f.countdownHeight()+20) && math.Abs(tick.Y-volY) > 20 && math.Abs(tick.Y-f.hoverY) > 22
+				free := (tick.Y < lastY-20 || tick.Y > lastY+f.countdownHeight()+20) && math.Abs(tick.Y-volY) > 20 && math.Abs(tick.Y-f.hoverY) > 22
 				if free && tick.Y > 10 && tick.Y < f.plotH-10 {
 					got := middle(axis(tick.Y, 8))
 					check(tick.Label, got, tick.Y+price)
@@ -1342,7 +1343,6 @@ func TestLastPriceLabelPixels(t *testing.T) {
 			for _, ratio := range []float32{1, 1.5, 2} {
 				t.Run(fmt.Sprintf("mode %d inverted=%v %g×", mode, inverted, ratio), func(t *testing.T) {
 					c := goldenChart(goldenCase{Type: Candles, Theme: Light, Conv: scale.Conv{Mode: mode}, Inverted: inverted})
-					c.ShowVolume = false // the generated last bar's volume label sits against the price's, in the volume's own colour
 					var ops op.Ops
 					size := layoutChart(t, c, &ops, goldenSize, ratio)
 					draw := func(y float32) *image.RGBA { // with the pointer at y
@@ -1423,8 +1423,8 @@ func TestLegendPixels(t *testing.T) {
 			var ops op.Ops
 			size := layoutChart(t, c, &ops, image.Pt(width, 600), ratio)
 			f := &c.last
-			// A bar whose prices have five digits and two decimals, as the recorded bar that this test used had.
-			f.hover = slices.IndexFunc(c.disp.bars, func(b series.Candle) bool { return b.Open >= 10000 && b.Open < 100000 && b.High == 36969.46 })
+			// A bar whose prices have five digits and two decimals, as the recorded bar that this test used had: the last one.
+			f.hover = slices.IndexFunc(c.disp.bars, func(b series.Candle) bool { return b.High == 36969.46 })
 			if f.hover < 0 {
 				t.Fatal("the fixture doesn't have the bar with these prices")
 			}
@@ -2163,7 +2163,7 @@ func TestBrokenBarsLeaveNoMark(t *testing.T) {
 func TestPointFigurePixels(t *testing.T) {
 	for _, ratio := range []float32{1, 1.5, 2} {
 		seen := 0 // spacings with X and O; at 1× the boxes are too small for them in the first view
-		for _, spacing := range []float64{0, 2.5, 3, 4, 6, 8, 10, 12, 20, 40} {
+		for _, spacing := range []float64{0, 2.5, 3, 4, 6, 8, 10, 12, 16, 20, 30, 40} {
 			z := zoom{ratio, spacing}
 			t.Run(z.String(), func(t *testing.T) {
 				c := goldenChart(goldenCase{Type: PointFigure, Theme: Dark})
@@ -2235,12 +2235,7 @@ func TestPointFigurePixels(t *testing.T) {
 				}
 			})
 		}
-		// The generated bars give boxes that are smaller at 1× than the recorded ones did: two spacings have 20 of each there.
-		want := 4
-		if ratio == 1 {
-			want = 2
-		}
-		if seen < want {
+		if seen < 4 {
 			t.Errorf("%g×: X and O at only %d spacings", ratio, seen)
 		}
 	}
