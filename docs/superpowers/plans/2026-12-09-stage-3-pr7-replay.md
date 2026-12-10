@@ -41,19 +41,26 @@ The overview's apply. For this PR:
 ```go
 // Session is a replay of one layout.
 type Session struct {
-	At      int64   // the moment the charts are cut at: the end of the last finished bar of the chart that leads
-	Step    string  // the update interval, "" for whole bars of each chart's own interval
+	At      int64   // the moment the charts are cut at: the end of the last finished bar on the stepping interval (Task L28)
+	Step    string  // the chosen update interval, "" for Auto (Task L28 computes Auto from every chart's interval)
 	Speed   float64 // steps a second
 	Playing bool
 	All     bool    // "all charts" mode; else only Chart replays (H3)
-	Chart   int     // the pane that replays alone, or leads in all-charts mode
+	Chart   int     // the pane that replays alone in one-chart mode; in all-charts mode, the pane the replay was started on (it does not lead the steps, from TradingView's help pages, section 33.8)
 }
 // Speeds is TradingView's list ([A]); DefaultSpeed is 1 (decision 8).
 func Speeds() []float64
 const DefaultSpeed = 1.0
-// Steps is the update intervals offered on a chart of tf: whole minutes up to tf ([P]; decision 7).
-func Steps(tf string) []string
-// Next is the moment after at by one step: the next bar's end on the leading chart's interval, or at+step.
+// Steps is the update intervals offered for the chart intervals in tfs, from the chart intervals the
+// app offers: only intervals that divide every tf evenly, at least 1 minute; 1D is offered only on a
+// weekly or monthly chart, where it is the only one offered, and in a list for several charts 1D
+// divides a daily, weekly or monthly interval (from TradingView's help pages, section 33.8; decision 7).
+func Steps(tfs ...string) []string
+// AutoStep is Auto: with one chart, its own interval; with several, the largest interval common to
+// all of them, 1D counted common to a daily, weekly or monthly chart (from TradingView's help pages,
+// section 33.8).
+func AutoStep(tfs ...string) string
+// Next is the moment after at by one step: the next bar's end on tf, or at+step.
 func Next(at int64, tf, step string) int64
 // Cut is the open time of the last bar of bars that has ended by at, and false when none has.
 func Cut(bars []series.Candle, tf string, at int64) (open int64, ok bool)
@@ -66,8 +73,8 @@ func FirstAvailable(bars []series.Candle) (int64, bool)
 func Random(bars []series.Candle, r *rand.Rand) (int64, bool)
 ```
 
-- [ ] **Step 1: Read [A]'s speed list, start menu and keys,** and [P]'s update intervals; set `Speeds`, `Steps` and the start rules to them.
-- [ ] **Step 2: Write the failing tests:** `TestNextByBars` (1h: an hour; 1D over a weekend on a stock's bars: the next session's end); `TestNextByStep` (1D with step 1h: an hour); `TestCutIsTheLastFinishedBar`; `TestCutBeforeTheFirstBar`; `TestFormingAggregatesTheLowerBars` (open of the first, high and low of all, close and volume of the last ones that ended by at); `TestFormingWithAGapInTheLowerBars`; `TestStepsAreWholeMinutesUpToTheInterval`; `TestStartOfBar`, `TestFirstAvailable`, `TestRandomIsInItsRange` (a seeded `rand`); `TestSpeedsAreTradingViews`.
+- [ ] **Step 1: Read [A]'s speed list, start menu and keys** and set `Speeds` and the start rules to them. Set `Steps` and `AutoStep` by the rules in the interface, from TradingView's help pages, section 33.8, not [P].
+- [ ] **Step 2: Write the failing tests:** `TestNextByBars` (1h: an hour; 1D over a weekend on a stock's bars: the next session's end); `TestNextByStep` (1D with step 1h: an hour); `TestCutIsTheLastFinishedBar`; `TestCutBeforeTheFirstBar`; `TestFormingAggregatesTheLowerBars` (open of the first, high and low of all, close and volume of the last ones that ended by at); `TestFormingWithAGapInTheLowerBars`; `TestStepsDivideTheChartInterval` (5m: 1m and 5m; 17m: 1m only; 1h: only offered intervals that divide an hour evenly, none under 1m); `TestStepsOnAWeeklyOrMonthlyChartAreOnly1D`; `TestStepsWithSeveralChartsDivideEveryInterval` (5m with 1D: 1m and 5m; 2m with 17m: 1m only); `TestAutoStepIsTheLargestCommonInterval` (one chart: its own; 1h, 4h and 1D: 1h; 5m and 1D: 5m); `TestStartOfBar`, `TestFirstAvailable`, `TestRandomIsInItsRange` (a seeded `rand`); `TestSpeedsAreTradingViews`.
 - [ ] **Step 3: Run** `go test ./internal/desktop/replay/`. Expected: FAIL.
 - [ ] **Step 4: Implement.**
 - [ ] **Step 5: Run** `go test ./internal/desktop/replay/` and `build/wasm-imports.sh`. Expected: PASS.
@@ -102,8 +109,8 @@ func (s *Shell) stepForward()
 The toolbar, its place, size, buttons, menus, tooltips and keys are [A]'s; nothing about their look is proposed here. Rules: the keys are `⇧↓` to play and pause and `⇧→` to step forward (H3); there is no step back unless [A] finds one; Esc while picking ends the picking and the replay; a symbol change ends the replay (P until [A]: the help page saves "the symbols and intervals on your charts" with a session, which says nothing of a change during one); an interval change keeps the moment and cuts the new interval there (P until [A]); leaving the layout or closing the window saves the replay, and opening the layout again resumes it, paused (H2); Jump to real-time ends it and removes it from the layout.
 
 - [ ] **Step 1: Measure** on tradingview.com, signed in (one agent on the owner's Chrome), what [A] left open about the toolbar, and add it to [A].
-- [ ] **Step 2: Write the failing tests:** `TestTheReplayButton` (its place in the header, its label and tooltip, marked while replaying); `TestTheButtonStartsPicking` (every chart picking); `TestAPickStartsTheReplay` (every chart's `Replay()` cut at the picked moment, nothing written to the state); `TestEscWhilePickingEnds`; `TestSelectDateOpensTheCalendar`; `TestFirstAvailableAndRandom`; `TestPlayAsksForTimedFrames` (at speed 2 the next frame is asked for 500 ms on, and none between); `TestForwardSteps`; `TestTheSpeedIsRemembered` (`Prefs.Charts.ReplaySpeed`); `TestExitGoesLive` (the live feeds start again); `TestASymbolChangeEndsTheReplay`; `TestAnIntervalChangeKeepsTheMoment`; `TestTheReplayKeys` (`⇧↓` and `⇧→`; none fires in a text field); `TestAReplayIsSavedWhenPaused` (one `Update` of `layouts[id].replay`, and none during 20 steps of play); `TestLeavingTheLayoutSavesIt`; `TestReopeningTheLayoutResumesPaused`; `TestJumpToRealTimeRemovesIt`; `TestTheModeChoiceIsSaved`; goldens of the toolbar playing and paused, and of picking, both themes.
-- [ ] **Step 3: Run** `go test ./internal/desktop/shell/ -run 'Replay|Picking|APick|SelectDate|FirstAvailable|PlayAsks|Forward|SpeedIs|ExitGoes|SymbolChangeEnds|IntervalChangeKeeps|Leaving|Reopening|JumpToRealTime|ModeChoice'`. Expected: FAIL.
+- [ ] **Step 2: Write the failing tests:** `TestTheReplayButton` (its place in the header, its label and tooltip, marked while replaying); `TestTheButtonStartsPicking` (every chart picking); `TestAPickStartsTheReplay` (every chart's `Replay()` cut at the picked moment, nothing written to the state); `TestEscWhilePickingEnds`; `TestSelectDateOpensTheCalendar`; `TestFirstAvailableAndRandom`; `TestPlayAsksForTimedFrames` (at speed 2 the next frame is asked for 500 ms on, and none between); `TestForwardSteps`; `TestTheSpeedIsRemembered` (`Prefs.Charts.ReplaySpeed`); `TestExitGoesLive` (the live feeds start again); `TestASymbolChangeEndsTheReplay`; `TestAnIntervalChangeKeepsTheMoment`; `TestTheReplayKeys` (`⇧↓` and `⇧→`; none fires in a text field); `TestAReplayIsSavedWhenPaused` (one `Update` of `layouts[id].replay`, and none during 20 steps of play); `TestLeavingTheLayoutSavesIt`; `TestReopeningTheLayoutResumesPaused`; `TestJumpToRealTimeRemovesIt`; `TestTheModeChoiceIsSaved`; `TestTheUpdateIntervalMenu` (Auto first; one chart: that chart's `Steps`; all charts: only intervals dividing every chart's interval, Auto marked, from TradingView's help pages, section 33.8); goldens of the toolbar playing and paused, and of picking, both themes.
+- [ ] **Step 3: Run** `go test ./internal/desktop/shell/ -run 'Replay|Picking|APick|SelectDate|FirstAvailable|PlayAsks|Forward|SpeedIs|ExitGoes|SymbolChangeEnds|IntervalChangeKeeps|Leaving|Reopening|JumpToRealTime|ModeChoice|UpdateIntervalMenu'`. Expected: FAIL.
 - [ ] **Step 4: Implement;** `go generate ./internal/desktop/icons`.
 - [ ] **Step 5: Run** the package; draw the goldens in CI. Expected: PASS.
 - [ ] **Step 6: Commit** `git commit -m "Shell: the Replay button, the start of a replay and TradingView's replay toolbar"`
@@ -136,14 +143,14 @@ Rules: a start before the slot's first loaded bar asks `CandlesBefore(start + re
 - Modify: `internal/desktop/shell/replay.go`, `replay_test.go`, `sync.go` (time sync and a cut)
 
 **Interfaces:**
-- Consumes: `replay.Session.At`, `replay.Cut`, every slot's `replayState`.
+- Consumes: `replay.Session.At`, `replay.Cut`, `replay.AutoStep`, every slot's `replayState`.
 - Produces: nothing new to call.
 
-Rules (H3): in all-charts mode every chart of the layout shows the start line while picking, is cut at the session's moment, each at its own last finished bar, and steps with it, so that charts on larger intervals wait for the smaller ones' bars (a 1W chart shows a new bar after seven daily steps); the chart that leads the steps is the one the replay was started on, and a step is the next end of a bar on its interval (or the update interval); a chart whose bars don't reach the moment shows its loading or "no data" message. In one-chart mode only that chart replays and the others stay live. The mode is the toolbar's choice, saved in the layout's replay; a layout without one starts in the mode `settings.syncReplay` names, one chart when it is absent, as today's browser does.
+Rules (H3): in all-charts mode every chart of the layout shows the start line while picking, is cut at the session's moment, each at its own last finished bar, and steps with it, so that charts on larger intervals wait for the smaller ones' bars (a 1W chart shows a new bar after seven daily steps); stepping uses the largest interval common to all the charts, `replay.AutoStep` of every chart's interval, not the chart the replay was started on (from TradingView's help pages, section 33.8), or the chosen update interval when `Step` is set; a step is the next end of a bar on that interval; a chart whose bars don't reach the moment shows its loading or "no data" message. In one-chart mode only that chart replays and the others stay live. The mode is the toolbar's choice, saved in the layout's replay; a layout without one starts in the mode `settings.syncReplay` names, one chart when it is absent, as today's browser does.
 
-- [ ] **Step 1: Read [P]'s multi-chart replay row.**
-- [ ] **Step 2: Write the failing tests:** `TestEveryChartIsCutAtTheMoment` (1h, 4h, 1D charts: each's last bar is the last finished by the moment); `TestTheLeaderSetsTheStep`; `TestAWeeklyChartWaitsForSevenDays`; `TestOneChartModeLeavesTheOthersLive`; `TestAMissingSyncReplayIsOneChart`; `TestAllChartsShowTheStartLine`; `TestAStepWaitsForItsStudies` (a fake studies run that is held: no next step until it returns); `TestSyncedReplayStepBuildsEachBodyOnce`; `TestAChartAddedToTheGridDuringReplayIsCut`.
-- [ ] **Step 3: Run** `go test ./internal/desktop/shell/ -run 'EveryChartIsCut|LeaderSets|WeeklyChartWaits|OneChartMode|MissingSyncReplay|StartLine|AStepWaits|SyncedReplayStep|AddedToTheGridDuringReplay'`. Expected: FAIL.
+- [ ] **Step 1: Read section 33.7's multi-chart replay rows and section 33.8's Automatic row** (from TradingView's help pages, section 33.8).
+- [ ] **Step 2: Write the failing tests:** `TestEveryChartIsCutAtTheMoment` (1h, 4h, 1D charts: each's last bar is the last finished by the moment); `TestAllChartsStepByTheLargestCommonInterval` (1h, 4h and 1D charts, the replay started on the 1D chart: steps of 1h, not 1D, from TradingView's help pages, section 33.8); `TestAWeeklyChartWaitsForSevenDays`; `TestOneChartModeLeavesTheOthersLive`; `TestAMissingSyncReplayIsOneChart`; `TestAllChartsShowTheStartLine`; `TestAStepWaitsForItsStudies` (a fake studies run that is held: no next step until it returns); `TestSyncedReplayStepBuildsEachBodyOnce`; `TestAChartAddedToTheGridDuringReplayIsCut`.
+- [ ] **Step 3: Run** `go test ./internal/desktop/shell/ -run 'EveryChartIsCut|LargestCommonInterval|WeeklyChartWaits|OneChartMode|MissingSyncReplay|StartLine|AStepWaits|SyncedReplayStep|AddedToTheGridDuringReplay'`. Expected: FAIL.
 - [ ] **Step 4: Implement.**
 - [ ] **Step 5: Run** the package. Expected: PASS.
 - [ ] **Step 6: Commit** `git commit -m "Shell: replay every chart of the layout at the same moment"`
