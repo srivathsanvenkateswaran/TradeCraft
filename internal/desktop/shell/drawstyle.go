@@ -332,11 +332,12 @@ func setToolKey(raw *state.Drawing, key string, v any) bool {
 }
 
 // styleKeys are the keys of a tool's style that its next drawing starts from: the line colour and the
-// style's named keys (30.3). Never the points, the text, a position's target or inputs, nor a key of the
-// style that schema v2 doesn't name.
+// style's named keys (30.3), and whether the fill shows (the dialog's Background). Never the points, the text,
+// a position's target or inputs, nor another key of the style that schema v2 doesn't name.
 var styleKeys = map[string]bool{
 	"color": true, "style.width": true, "style.dash": true, "style.fill": true, "style.textColor": true,
 	"style.fontSize": true, "style.stopColor": true, "style.targetColor": true, "style.textAlign": true,
+	"style.fillVisible": true,
 }
 
 // isStyleKey is whether a key is one of styleKeys.

@@ -392,3 +392,22 @@ test("a long text of several lines is drawn with one fillText", () => {
   assert.equal(texts[0], text);
   assert.equal(d.text, text);
 });
+
+// The desktop app's Background check box saves style.fillVisible: false. The fill of a rectangle, a channel
+// and a measure isn't drawn then, and the outline is.
+test("a drawing with fillVisible false is drawn without its fill", () => {
+  const pts = [{ time: 100, price: 200 }, { time: 300, price: 100 }];
+  for (const [type, points, fillCall] of [
+    ["rect", pts, "fillRect"],
+    ["measure", pts, "fillRect"],
+    ["channel", [...pts, { time: 100, price: 150 }], "fill"],
+  ]) {
+    const on = context();
+    layer([]).drawOne(on.ctx, size, { id: "a", type, points }, false);
+    assert.ok(on.calls[fillCall] >= 1, `${type} draws its fill`);
+    const off = context();
+    layer([]).drawOne(off.ctx, size, { id: "a", type, points, style: { fillVisible: false } }, false);
+    assert.equal((off.calls[fillCall] || 0), on.calls[fillCall] - 1, `${type} without its fill`);
+    assert.ok(off.calls.stroke || off.calls.strokeRect, `${type} keeps its outline`);
+  }
+});

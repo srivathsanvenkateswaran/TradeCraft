@@ -278,6 +278,8 @@ export class DrawingLayer {
     }));
     if (pts.some((p) => p.x == null || p.y == null)) return;
     const color = d.color || COLORS.line;
+    // The desktop app's Background check box, unticked (style.fillVisible: false): no fill.
+    const filled = !(d.style && d.style.fillVisible === false);
     ctx.strokeStyle = color;
     ctx.fillStyle = color;
     ctx.lineWidth = active ? 2 : 1.5;
@@ -355,22 +357,26 @@ export class DrawingLayer {
           const off =
             c.y - (a.y + ((b.y - a.y) * (c.x - a.x)) / (b.x - a.x || 1));
           line(a.x, a.y + off, b.x, b.y + off);
-          ctx.globalAlpha = 0.08;
-          ctx.beginPath();
-          ctx.moveTo(a.x, a.y);
-          ctx.lineTo(b.x, b.y);
-          ctx.lineTo(b.x, b.y + off);
-          ctx.lineTo(a.x, a.y + off);
-          ctx.closePath();
-          ctx.fill();
-          ctx.globalAlpha = 1;
+          if (filled) {
+            ctx.globalAlpha = 0.08;
+            ctx.beginPath();
+            ctx.moveTo(a.x, a.y);
+            ctx.lineTo(b.x, b.y);
+            ctx.lineTo(b.x, b.y + off);
+            ctx.lineTo(a.x, a.y + off);
+            ctx.closePath();
+            ctx.fill();
+            ctx.globalAlpha = 1;
+          }
         }
         break;
       }
       case "rect": {
-        ctx.globalAlpha = 0.12;
-        ctx.fillRect(a.x, a.y, b.x - a.x, b.y - a.y);
-        ctx.globalAlpha = 1;
+        if (filled) {
+          ctx.globalAlpha = 0.12;
+          ctx.fillRect(a.x, a.y, b.x - a.x, b.y - a.y);
+          ctx.globalAlpha = 1;
+        }
         ctx.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y);
         break;
       }
@@ -396,7 +402,7 @@ export class DrawingLayer {
       case "measure": {
         const up = b.price >= a.price;
         ctx.fillStyle = (up ? COLORS.up : COLORS.down) + "0.15)";
-        ctx.fillRect(a.x, a.y, b.x - a.x, b.y - a.y);
+        if (filled) ctx.fillRect(a.x, a.y, b.x - a.x, b.y - a.y);
         ctx.strokeStyle = (up ? COLORS.up : COLORS.down) + "1)";
         line((a.x + b.x) / 2, a.y, (a.x + b.x) / 2, b.y);
         const bars = Math.round(

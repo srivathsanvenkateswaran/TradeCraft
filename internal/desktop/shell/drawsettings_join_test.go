@@ -440,3 +440,20 @@ func TestALevelsLastFieldWins(t *testing.T) {
 		t.Errorf("%d undo entries for two levels", e)
 	}
 }
+
+// Background unticked is part of the tool's style: the next Rectangle is drawn without its fill too.
+func TestAnUntickedBackgroundIsRemembered(t *testing.T) {
+	ts, _ := toolDialog(t, "rect")
+	ts.clickRow(t, ts.dsRowOf(t, "style.fill"), 0)
+	ts.clickButton(t, "Ok")
+	ts.w.Press(key.NameEscape, 0)
+	ts.armTool("rect")
+	ts.w.Click(ts.inChart(0.2, 0.7))
+	ts.w.Click(ts.inChart(0.3, 0.5))
+	ts.w.Frame()
+	list := ts.savedDrawings(btc)
+	d, ok := drawings.Decode(list[len(list)-1])
+	if !ok || d.Info.ID != "rect" || d.ID() == "T" || !d.Style().NoFill {
+		t.Errorf("the next Rectangle is %s", oneJSON(t, list[len(list)-1]))
+	}
+}
