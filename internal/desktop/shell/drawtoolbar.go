@@ -42,7 +42,7 @@ const (
 	tbColourY     unit.Dp = 7
 	tbBarW        unit.Dp = 22
 	tbBarH        unit.Dp = 4
-	tbBarY        unit.Dp = 19 // the bar in the bottom of the icon's box, which the icons leave free (P)
+	tbBarY        unit.Dp = 27 // 4 dp under the icon (measured 2026-12-09, 30.11)
 	tbBarRadius   unit.Dp = 2
 	tbWidthW      unit.Dp = 70 // the width's button with its number
 	tbPadLeft     unit.Dp = 10
@@ -54,7 +54,7 @@ const (
 	tbWidthMenu   unit.Dp = 80
 	tbStyleMenu   unit.Dp = 138
 	tbFontMenu    unit.Dp = 49
-	tbTipRoom     unit.Dp = 36 // (P) what a tooltip above the card needs between it and the chart's top
+	tbTipGap      unit.Dp = 2 // from a tooltip to the card
 )
 
 // The names of the toolbar's own buttons: TradingView's tooltips.
@@ -94,9 +94,8 @@ type drawToolbar struct {
 	menuKey    string // the control whose menu is open
 	menuKind   drawings.ControlKind
 
-	tipSide    kit.Placement // where the buttons' tooltips show
-	overriding bool          // the chart draws the opacity's preview
-	overrides  int           // how often it was given one, for tests
+	overriding bool // the chart draws the opacity's preview
+	overrides  int  // how often it was given one, for tests
 }
 
 // toolbarControl is a button of the toolbar in a frame.
@@ -450,12 +449,6 @@ func (s *Shell) layoutDrawToolbar(gtx layout.Context) {
 	}
 	t.id = id
 	t.controls = s.toolbarControls(&d, b)
-	// The tooltips show above the card (25.2), unless that would cover the header: near the chart's top
-	// they show below it.
-	t.tipSide = kit.Above
-	if s.toolbarAt(gtx).Y-s.regions.chart.Min.Y < gtx.Dp(tbTipRoom) {
-		t.tipSide = kit.Below
-	}
 	th := s.th
 	t.card.Content = func(gtx layout.Context) layout.Dimensions {
 		x := 0
@@ -519,7 +512,8 @@ func (s *Shell) toolbarControls(d *drawings.Drawing, b *drawings.Behaviour) []to
 func (s *Shell) layoutToolbarButton(gtx layout.Context, th *kit.Theme, c *toolbarControl) image.Point {
 	t := &s.tbar
 	a := c.area
-	a.Tip = kit.Tip{Name: a.Label, Side: t.tipSide}
+	// Above the card, 2 dp over it, also where that covers the header, as TradingView's (25.2; 30.11).
+	a.Tip = kit.Tip{Name: a.Label, Side: kit.Above, Gap: tbTipGap}
 	a.Open = c.key == t.menuKey && t.menu.IsOpen(&s.host) || c.ctl.Key == t.paletteKey && c.key[0] == 'c' && t.palette.IsOpen(&s.host)
 	h := gtx.Dp(tbButton)
 	w := h
@@ -585,8 +579,7 @@ func (s *Shell) layoutControl(gtx layout.Context, th *kit.Theme, c *toolbarContr
 		at := op.Offset(image.Pt(gtx.Dp(tbColourX), gtx.Dp(tbColourY))).Push(gtx.Ops)
 		ic.Draw(gtx, tbColourIcon, th.Text)
 		at.Pop()
-		x, y := (size.X-gtx.Dp(tbBarW))/2, gtx.Dp(tbBarY)
-		bar := image.Rect(x, y, x+gtx.Dp(tbBarW), y+gtx.Dp(tbBarH))
+		bar := colourBar(gtx, size)
 		if len(c.gradient) > 1 {
 			gradientBar(gtx, bar, gtx.Dp(tbBarRadius), c.gradient)
 		} else {
@@ -664,6 +657,13 @@ func (s *Shell) setLocked(id string, on bool) {
 		}
 		return list
 	})
+}
+
+// colourBar is where a colour button of size has the bar in its colour: 22 × 4 in the middle of its width,
+// under the icon (25.2).
+func colourBar(gtx layout.Context, size image.Point) image.Rectangle {
+	x, y := (size.X-gtx.Dp(tbBarW))/2, gtx.Dp(tbBarY)
+	return image.Rect(x, y, x+gtx.Dp(tbBarW), y+gtx.Dp(tbBarH))
 }
 
 // gradientBar fills r, its corners round by radius, with cs from left to right, each blending into the next.

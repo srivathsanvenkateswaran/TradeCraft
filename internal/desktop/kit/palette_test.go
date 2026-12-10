@@ -274,13 +274,13 @@ func TestPaletteWithOpacityIs318High(t *testing.T) {
 }
 
 // The "+" is a box of 17 with its tooltip, the slider 169 × 12 (its track 10 in the middle) at 12, 281, and
-// the field 47 × 26 at 189, 274 (30.3).
+// the field 47 × 26 at 189, 280 (30.3, and 30.11 as compared on 2026-12-09).
 func TestPaletteLowerHalfMeasures(t *testing.T) {
 	for _, scale := range []int{1, 2} {
 		w, p, _, _ := lowerWindow(t, scale, false)
 		origin := p.Rect().Min
 		plus, ok := w.FindButton(addCustomColor)
-		if want := scaled(image.Rect(12, 224, 29, 241), scale).Add(origin); !ok || plus != want {
+		if want := scaled(image.Rect(12, 230, 29, 247), scale).Add(origin); !ok || plus != want {
 			t.Errorf("at %d×: the \"+\" is at %v, want %v", scale, plus, want)
 		}
 		if got, want := p.slider.width, 169*scale; got != want {
@@ -301,8 +301,8 @@ func TestPaletteLowerHalfMeasures(t *testing.T) {
 // Dragging the slider to its middle: alphas on the way, 128 at the release, and the field reads 50.
 func TestOpacityDrag(t *testing.T) {
 	w, p, _, log := lowerWindow(t, 1, false)
-	x0, y := cardAt(p, 1, 12+6+157, 282+5)
-	x1, _ := cardAt(p, 1, 12+6+0.5*157, 282+5)
+	x0, y := cardAt(p, 1, 12+6+157, 288+5)
+	x1, _ := cardAt(p, 1, 12+6+0.5*157, 288+5)
 	w.Drag(x0, y, x1, y, 4)
 	w.Frame()
 	if len(log.alphas) < 2 {
@@ -320,7 +320,7 @@ func TestOpacityDrag(t *testing.T) {
 // 35 and Enter in the field: alpha 89, done, and the thumb at 35%.
 func TestOpacityTyped(t *testing.T) {
 	w, p, _, log := lowerWindow(t, 1, false)
-	x, y := cardAt(p, 1, 189+20, 274+13)
+	x, y := cardAt(p, 1, 189+20, 280+13)
 	w.Click(x, y)
 	w.Frame()
 	w.Press("A", key.ModShortcut)
@@ -369,7 +369,7 @@ func TestAddACustomColour(t *testing.T) {
 		w.Click(float32(b.Min.X+5), float32(b.Min.Y+5))
 		w.Frame()
 		own, ok := w.FindButton("#ff8800")
-		if want := scaled(image.Rect(12, 224, 29, 241), scale).Add(p.Rect().Min); !ok || own != want {
+		if want := scaled(image.Rect(12, 230, 29, 247), scale).Add(p.Rect().Min); !ok || own != want {
 			t.Errorf("at %d×: the own colour is at %v, want %v", scale, own, want)
 		}
 		if len(p.customs) != 1 || !p.customs[0].On {
@@ -470,7 +470,7 @@ func TestThicknessAndStyle(t *testing.T) {
 		o := p.Rect().Min
 		for i := range 4 {
 			r, ok := w.FindButton(strconv.Itoa(i+1) + "px")
-			if want := scaled(image.Rect(10+57*i, 330, 10+57*(i+1), 362), scale).Add(o); !ok || r != want {
+			if want := scaled(image.Rect(10+57*i, 334, 10+57*(i+1), 366), scale).Add(o); !ok || r != want {
 				t.Errorf("at %d×: %dpx is at %v, want %v", scale, i+1, r, want)
 			}
 			if p.widths[i].On != (i == 1) {

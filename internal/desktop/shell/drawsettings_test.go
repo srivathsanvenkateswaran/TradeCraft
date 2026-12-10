@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"image"
 	"image/color"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -587,5 +588,88 @@ func TestARowWithoutOpacity(t *testing.T) {
 	ts.clickRow(t, 0, 0)
 	if p := &ts.dset.palette; !p.IsOpen(&ts.host) || p.Opacity {
 		t.Errorf("the popup is open %v with opacity %v", p.IsOpen(&ts.host), p.Opacity)
+	}
+}
+
+// The Text tab of a line, as TradingView's (compared on 2026-12-09): the colour and the size on one row
+// without a name, the text, and Text alignment with two selects, Top and Center for a Trendline.
+func TestTheTextTab(t *testing.T) {
+	ts, _ := selectedShell(t)
+	ts.clickToolbar(t, "Settings")
+	ts.w.Frame()
+	ts.pickTab(t, "Text")
+	for _, name := range []string{"Color", "Size"} {
+		if _, ok := ts.w.Find(name); ok {
+			t.Errorf("a row is named %q", name)
+		}
+	}
+	if got := ts.rowControl(t, 0, 0).Size(); got != image.Pt(34, 34) {
+		t.Errorf("the colour is %v", got)
+	}
+	if got := ts.rowControl(t, 0, 1).Size(); got != image.Pt(100, 34) {
+		t.Errorf("the size is %v", got)
+	}
+	if _, ok := ts.w.Find("Text alignment"); !ok {
+		t.Error("no Text alignment row")
+	}
+	for part, want := range []string{"Top", "Center"} {
+		if got := ts.rowControl(t, 2, part).Size(); got != image.Pt(100, 34) {
+			t.Errorf("alignment %d is %v", part, got)
+		}
+		if _, ok := ts.w.Find(want); !ok {
+			t.Errorf("no %q", want)
+		}
+	}
+	ts.clickRow(t, 2, 0)
+	ts.clickText(t, "Bottom")
+	ts.w.Frame()
+	ts.clickButton(t, "Ok")
+	if d := ts.saved(t, "A"); d.Style == nil || d.Style.TextAlign == nil || *d.Style.TextAlign != "bottom center" {
+		t.Errorf("the drawing is %s", oneJSON(t, d))
+	}
+	if got := ts.undoLabel(); got != "change trendline text alignment" {
+		t.Errorf("the label is %q", got)
+	}
+}
+
+// The Coordinates tab as TradingView's (compared on 2026-12-09): rows "#1 (price, bar)", the price with the
+// chart's decimals and the bar number each in a 100 × 34 field with step buttons; a step of the price is a
+// tick, of the bar one bar.
+func TestTheCoordinatesTab(t *testing.T) {
+	ts, _ := selectedShell(t)
+	ts.clickToolbar(t, "Settings")
+	ts.w.Frame()
+	ts.pickTab(t, "Coordinates")
+	if _, ok := ts.w.Find("#1 (price, bar)"); !ok {
+		t.Error("no row #1 (price, bar)")
+	}
+	row := ts.dset.shown()[0]
+	dec := ts.chart.Decimals()
+	if text, want := row.price.Text(), strconv.FormatFloat(*ts.saved(t, "A").Points[0].Price, 'f', dec, 64); text != want {
+		t.Errorf("the price reads %q, want %q (%d decimals)", text, want, dec)
+	}
+	for part := range 2 {
+		if got := ts.rowControl(t, 0, part).Size(); got != image.Pt(100, 34) {
+			t.Errorf("field %d is %v", part, got)
+		}
+	}
+	if !row.price.Stepper || !row.bar.Stepper {
+		t.Error("the fields have no step buttons")
+	}
+	before := ts.saved(t, "A")
+	ts.clickRow(t, 0, 0)
+	ts.w.Press(key.NameUpArrow, 0)
+	ts.w.Frame()
+	ts.clickRow(t, 0, 1)
+	ts.w.Press(key.NameUpArrow, 0)
+	ts.w.Frame()
+	ts.clickButton(t, "Ok")
+	d := ts.saved(t, "A")
+	tick := math.Pow(10, -float64(dec))
+	if got := *d.Points[0].Price - *before.Points[0].Price; math.Abs(got-tick) > tick/10 {
+		t.Errorf("a step of the price moved it by %v, want %v", got, tick)
+	}
+	if *d.Points[0].Time != float64(openBarTime(441)) {
+		t.Errorf("a step of the bar put the point at %v, want bar 441's %d", *d.Points[0].Time, openBarTime(441))
 	}
 }

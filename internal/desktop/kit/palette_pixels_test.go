@@ -112,11 +112,11 @@ func TestOpacityLooksAsMeasured(t *testing.T) {
 				x, y float64
 				want color.NRGBA
 			}{
-				{"the track's line at its top, past the thumb", 160.5, 282.5, theme.Hex("#f23645")},
-				{"the thumb's line at its top", thumbLeft + 6, 282, c.thumbLine},
-				{"the thumb's middle", thumbLeft + 6, 287.5, c.middle},
-				{"the field's line", 189 + 20, 274.5, th.SwatchEdge},
-				{"the line under the grid", 100, 211.5, theme.Hex(map[string]string{"dark": "#464646", "light": "#dbdbdb"}[c.tokens.Name])},
+				{"the track's line at its top, past the thumb", 160.5, 288.5, theme.Hex("#f23645")},
+				{"the thumb's line at its top", thumbLeft + 6, 288, c.thumbLine},
+				{"the thumb's middle", thumbLeft + 6, 293.5, c.middle},
+				{"the field's line", 189 + 20, 280.5, th.SwatchEdge},
+				{"the line under the grid", 100, 214.5, theme.Hex(map[string]string{"dark": "#464646", "light": "#dbdbdb"}[c.tokens.Name])},
 			} {
 				if got := px(k.x, k.y); !closeColour(got, k.want, 6) {
 					t.Errorf("%s at %d×, %s: %v, want %v", c.tokens.Name, scale, k.what, got, k.want)

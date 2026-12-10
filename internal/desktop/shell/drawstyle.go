@@ -17,10 +17,10 @@ import (
 // the key and nothing beside it, but for the fill that the first line colour of a drawing with a fill
 // writes too (overview, decision 5).
 
-// The Inputs tab's defaults, measured on a position (measurements 25.4); leverage and the quantity's
-// precision weren't read (P): 1, and 0 for "Default".
+// The Inputs tab's defaults, measured on a position (measurements 25.4). The leverage is 10,000, as PR 8's
+// positions have it (30.4, P); the quantity's precision wasn't read (P): 0 for "Default".
 var inputDefaults = map[string]any{
-	"accountSize": 1000.0, "lotSize": 1.0, "risk": 25.0, "riskUnit": "percent", "leverage": 1.0, "qtyPrecision": 0.0,
+	"accountSize": 1000.0, "lotSize": 1.0, "risk": 25.0, "riskUnit": "percent", "leverage": 10000.0, "qtyPrecision": 0.0,
 }
 
 // toolKeyValue and toolSetKey read and write the keys a tool has of its own beside the style keys every tool
@@ -61,6 +61,12 @@ func styleValue(d *drawings.Drawing, key string) any {
 		return st.FontSize
 	case "style.dash":
 		return dashNames[st.Dash]
+	case "style.textAlign":
+		// As saved, "top center", or "" for the tool's default (its RowAlign's Options).
+		if d.Raw.Style != nil && d.Raw.Style.TextAlign != nil {
+			return *d.Raw.Style.TextAlign
+		}
+		return ""
 	case "text":
 		if d.Raw.Text != nil {
 			return *d.Raw.Text
@@ -192,6 +198,9 @@ func setStyle(raw *state.Drawing, key string, v any) {
 	case "style.dash":
 		s, _ := v.(string)
 		style().Dash = new(s)
+	case "style.textAlign":
+		s, _ := v.(string)
+		style().TextAlign = new(s)
 	case "text":
 		s, _ := v.(string)
 		raw.Text = new(s)
@@ -307,7 +316,7 @@ func setToolKey(raw *state.Drawing, key string, v any) bool {
 // style that schema v2 doesn't name.
 var styleKeys = map[string]bool{
 	"color": true, "style.width": true, "style.dash": true, "style.fill": true, "style.textColor": true,
-	"style.fontSize": true, "style.stopColor": true, "style.targetColor": true,
+	"style.fontSize": true, "style.stopColor": true, "style.targetColor": true, "style.textAlign": true,
 }
 
 // isStyleKey is whether a key is one of styleKeys.

@@ -12,6 +12,8 @@ import (
 
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
+	"gioui.org/layout"
+	"gioui.org/unit"
 
 	"tradecraft/internal/desktop/drawings"
 	"tradecraft/internal/desktop/kit"
@@ -260,7 +262,7 @@ func TestOpacityWritesRGBA(t *testing.T) {
 	ts, writes := selectedShell(t)
 	ts.clickToolbar(t, "Line tool colors")
 	p := ts.tbar.palette.Rect()
-	ts.w.Click(float32(p.Min.X+189+20), float32(p.Min.Y+274+13))
+	ts.w.Click(float32(p.Min.X+189+20), float32(p.Min.Y+280+13))
 	ts.w.Frame()
 	ts.w.Press("A", key.ModShortcut)
 	ts.w.Type("50")
@@ -276,7 +278,7 @@ func TestTheSliderWritesAtItsRelease(t *testing.T) {
 	ts, writes := selectedShell(t)
 	ts.clickToolbar(t, "Line tool colors")
 	p := ts.tbar.palette.Rect()
-	x0, y := float32(p.Min.X+12+6+157), float32(p.Min.Y+282+5)
+	x0, y := float32(p.Min.X+12+6+157), float32(p.Min.Y+288+5)
 	before := ts.tbar.overrides
 	ts.w.Drag(x0, y, x0-150, y, 10)
 	ts.w.Frame()
@@ -504,7 +506,7 @@ func TestEscWhileTheSliderIsHeldEndsThePreview(t *testing.T) {
 	ts, writes := selectedShell(t)
 	ts.clickToolbar(t, "Line tool colors")
 	p := ts.tbar.palette.Rect()
-	x, y := float32(p.Min.X+12+6+157), float32(p.Min.Y+282+5)
+	x, y := float32(p.Min.X+12+6+157), float32(p.Min.Y+288+5)
 	ts.w.Pointer(pointer.Press, x, y, pointer.ButtonPrimary)
 	ts.w.Pointer(pointer.Move, x-60, y, pointer.ButtonPrimary)
 	ts.w.Frame()
@@ -571,18 +573,22 @@ func TestTheToolbarsIconsAreOneFamily(t *testing.T) {
 	}
 }
 
-// A button's tooltip stays inside the window's content: below the card while the card is too near the
-// chart's top for it to show above without covering the header, above once the card is lower.
-func TestTheToolbarsTooltipsStayOffTheHeader(t *testing.T) {
+// A button's tooltip is above the card, 2 dp over it, also where that covers the header, as TradingView's
+// (measured on 2026-12-09; the review's fix had put it below).
+func TestTheToolbarsTooltipsAreAboveTheCard(t *testing.T) {
 	ts, _ := selectedShell(t)
-	if side := ts.tbar.controls[0].area.Tip.Side; side != kit.Below {
-		t.Errorf("at the chart's top the tooltip is on side %v", side)
+	if tip := ts.tbar.controls[0].area.Tip; tip.Side != kit.Above || tip.Gap != 2 {
+		t.Errorf("the tooltip is on side %v, %v dp off", tip.Side, tip.Gap)
 	}
-	r := ts.tbar.card.Rect()
-	ts.w.Drag(float32(r.Min.X+12), float32(r.Min.Y+19), float32(r.Min.X+12), float32(r.Min.Y+19+200), 5)
-	ts.w.Frame()
-	ts.w.Frame()
-	if side := ts.tbar.controls[0].area.Tip.Side; side != kit.Above {
-		t.Errorf("lower on the chart the tooltip is on side %v", side)
+}
+
+// A colour button's bar is 22 × 4 at 8, 27, 4 dp under its 16 dp icon at 11, 7, as measured on 2026-12-09.
+func TestTheColourBarIsUnderTheIcon(t *testing.T) {
+	for _, scale := range []float32{1, 2} {
+		gtx := layout.Context{Metric: unit.Metric{PxPerDp: scale, PxPerSp: scale}}
+		size := image.Pt(gtx.Dp(38), gtx.Dp(38))
+		if got, want := colourBar(gtx, size), image.Rect(8, 27, 30, 31); got != (image.Rectangle{Min: want.Min.Mul(int(scale)), Max: want.Max.Mul(int(scale))}) {
+			t.Errorf("at %v×: the bar is at %v, want %v", scale, got, want)
+		}
 	}
 }

@@ -52,7 +52,7 @@ func init() {
 		oneSelectedTrendline(t, ts)
 		ts.clickToolbar(t, "Line tool colors")
 		p := ts.tbar.palette.Rect()
-		x, y := float32(p.Min.X)+(12+6+0.5*157)*s, float32(p.Min.Y)+(282+5)*s
+		x, y := float32(p.Min.X)+(12+6+0.5*157)*s, float32(p.Min.Y)+(288+5)*s
 		ts.w.Click(x, y)
 		ts.w.Frame()
 		ts.w.Move(float32(p.Max.X)+200*s, float32(p.Max.Y))
