@@ -136,7 +136,7 @@ The inputs and conditions the specs don't spell out that are most likely to bite
 
 ## What stage 5 needs from stages 1c to 4
 
-- **PR 0** waits for the open pull requests that carry golden images or measurements on the fixture: #19 (stage 1c), #20, #26, #29, #31, #33 (stage 2) and #28 (stage 3 PR 1 in the page). Later stage 2, 3 and 4 pull requests are cut after it and draw on the generated bars.
+- **PR 0** waits for the open pull requests that carry golden images or measurements on the fixture: #19 (stage 1c), #20, #26, #29, #31, #33 (stage 2) and #28 (stage 3 PR 1 in the page). Later stage 2, 3 and 4 pull requests are cut after it and draw on the generated bars. From stage 2's code: stage 2's joined branch (`origin/app/stage-2-join`) holds 220 chart and 240 shell golden images (`internal/desktop/chart/testdata/golden`, `internal/desktop/shell/testdata/golden`); PR 0 redraws every one.
 - **PR 1** needs nothing unmerged and can start now.
 - **PRs 4, 5, 6 and 7** wait for stage 1c (#19): the release's `page` job and the server's `/app` need `internal/webapp`.
 - **PR 3** waits for #19 and stage 4's PR 2 (`tradecraft keys`, the `secrets.json` fallback, `TC_KEY_*`, the subcommand dispatch in `cmd/tradecraft`), and comes after PR 7 because it adds the Docker job to `release.yml`.
