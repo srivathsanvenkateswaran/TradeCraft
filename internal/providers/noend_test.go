@@ -7,11 +7,13 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A load without an end time asks every source what it asked before sources took one. The list was
 // recorded from the code before CandlesBefore: each source's first request in each chain, with every
-// source failing so that the chain asks the next. Times and dates, which follow the clock, are <t>.
+// source failing so that the chain asks the next. Times and dates, which follow the clock, are <t>, and so is
+// the front futures contract, which is <front>.
 var noEndRequests = []string{
 	"BINANCE:BTCUSDT 1h https://api.exchange.coinbase.com/products/BTC-USD/candles?granularity=3600&start=<t>&end=<t>",
 	"BINANCE:BTCUSDT 1h https://api.kraken.com/0/public/OHLC?pair=XBTUSD&interval=60",
@@ -34,7 +36,7 @@ var noEndRequests = []string{
 	"FX:XAUUSD 1D https://binance-c.test/api/v3/klines?symbol=PAXGUSDT&interval=1d&limit=301",
 	"FX:XAUUSD 1D https://query1.finance.yahoo.com/v8/finance/chart/GC%3DF?interval=1d&range=20y&includePrePost=false",
 	"OANDA:XAU_USD 1D https://api-fxpractice.oanda.com/v3/instruments/XAU_USD/candles?alignmentTimezone=UTC&count=301&dailyAlignment=0&granularity=D&price=M",
-	"CME:NQ1! 5m https://api.massive.com/futures/v1/aggs/NQZ6?resolution=5min&window_start.gte=<t>&sort=window_start.desc&limit=50000",
+	"CME:NQ1! 5m https://api.massive.com/futures/v1/aggs/<front>?resolution=5min&window_start.gte=<t>&sort=window_start.desc&limit=50000",
 	"CME:NQ1! 5m https://query1.finance.yahoo.com/v8/finance/chart/NQ%3DF?interval=5m&range=60d&includePrePost=false",
 	"US:AAPL 1D https://api.massive.com/v2/aggs/ticker/AAPL/range/1/day/<t>/<t>?adjusted=true&sort=desc&limit=50000",
 	"US:AAPL 1D https://api.nasdaq.com/api/quote/AAPL/historical?assetclass=etf&fromdate=<t>&limit=9999&todate=<t>",
@@ -73,7 +75,9 @@ func TestNoEndIsTheSameRequest(t *testing.T) {
 		_, _ = GetCandles(context.Background(), c.symbol, c.tf, 300)
 		var urls []string
 		for _, k := range callList() {
-			urls = append(urls, c.symbol+" "+c.tf+" "+timeInURL.ReplaceAllString(k.url, "<t>"))
+			u := timeInURL.ReplaceAllString(k.url, "<t>")
+			u = strings.ReplaceAll(u, "/aggs/"+frontContract("NQ", time.Now())+"?", "/aggs/<front>?")
+			urls = append(urls, c.symbol+" "+c.tf+" "+u)
 		}
 		slices.Sort(urls)
 		got = append(got, slices.Compact(urls)...)
