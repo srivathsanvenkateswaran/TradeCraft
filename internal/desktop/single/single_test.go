@@ -2,6 +2,7 @@ package single
 
 import (
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -186,6 +187,50 @@ func TestStartAfterAWriterThatIsQuitting(t *testing.T) {
 	w, err := Start(dir)
 	if err != nil {
 		t.Fatalf("Start: %v after %d 409s, want the folder once the quitting writer let it go", err, conflicts.Load())
+	}
+	w.Release()
+}
+
+// A quitting desktop app closes its port a moment before it frees the folder. A launch whose raise comes just
+// as the port closes, after Acquire saw it open, finds nobody to ask: it waits for the folder, as Acquire does
+// for a writer that has closed its port, instead of saying that TradeCraft is already running.
+func TestStartWhenTheWriterClosesItsPortDuringTheRaise(t *testing.T) {
+	dir := t.TempDir()
+	holder, err := instance.Acquire(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(holder.Release)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	if err := holder.Announce(instance.Info{URL: "http://" + ln.Addr().String(), DataDir: dir}); err != nil {
+		t.Fatal(err)
+	}
+	// Acquire's look at the port connects and sends nothing. The raise is the first connection with a request:
+	// the writer drops it, closes its port and frees the folder once it has saved.
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			c.SetReadDeadline(time.Now().Add(time.Second))
+			n, _ := c.Read(make([]byte, 1))
+			c.Close()
+			if n > 0 {
+				ln.Close()
+				time.AfterFunc(100*time.Millisecond, holder.Release)
+				return
+			}
+		}
+	}()
+
+	w, err := Start(dir)
+	if err != nil {
+		t.Fatalf("Start: %v, want the folder once the writer that closed its port let it go", err)
 	}
 	w.Release()
 }

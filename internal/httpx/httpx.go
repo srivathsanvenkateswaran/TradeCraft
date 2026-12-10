@@ -50,7 +50,13 @@ type Error struct {
 	Msg      string
 	Status   int  // the provider's HTTP status, 0 if it never answered
 	Upstream bool // true: a provider failed, not the request
+	// Body is the start of a provider's answer with a status that isn't 2xx, at most bodyKept bytes, for a
+	// caller that tells its reasons apart.
+	Body []byte
 }
+
+// bodyKept is how much of an answer that isn't 2xx an *Error keeps.
+const bodyKept = 1024
 
 func (e *Error) Error() string { return e.Msg }
 
@@ -134,7 +140,9 @@ func Do(ctx context.Context, method, rawURL string, headers Headers, body io.Rea
 	delete(hostDownUntil, host)
 	downMu.Unlock()
 	if res.StatusCode < 200 || res.StatusCode > 299 {
-		return nil, Upstream(res.StatusCode, "%s returned HTTP %d", host, res.StatusCode)
+		e := Upstream(res.StatusCode, "%s returned HTTP %d", host, res.StatusCode)
+		e.Body = data[:min(len(data), bodyKept)]
+		return nil, e
 	}
 	if err != nil && parent.Err() != nil {
 		return nil, fmt.Errorf("%s: %w", host, parent.Err())
@@ -214,6 +222,32 @@ func Cached[T any](c *Cache, key string, ttl time.Duration, fn func() (T, error)
 		if c.items[key] == e {
 			delete(c.items, key)
 		}
+	}
+	c.mu.Unlock()
+	close(e.done)
+	return v, err
+}
+
+// Joined runs fn once for all concurrent callers of key, as Cached does, and keeps nothing once it has
+// settled: for answers seldom asked for twice, such as a page of bars before a time, which would push out the
+// entries that are read again.
+func Joined[T any](c *Cache, key string, fn func() (T, error)) (T, error) {
+	c.mu.Lock()
+	if e, ok := c.items[key]; ok && e.pending {
+		c.mu.Unlock()
+		<-e.done
+		return as[T](e.val, e.err)
+	}
+	e := &entry{at: time.Now(), pending: true, done: make(chan struct{})}
+	c.items[key] = e // not in order: it leaves when it settles, not by eviction
+	c.mu.Unlock()
+
+	v, err := fn()
+
+	c.mu.Lock()
+	e.val, e.err, e.pending = v, err, false
+	if c.items[key] == e {
+		delete(c.items, key)
 	}
 	c.mu.Unlock()
 	close(e.done)

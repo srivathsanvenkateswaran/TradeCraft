@@ -4,6 +4,7 @@ import (
 	"image"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 
 	"tradecraft/internal/desktop/chart"
 	"tradecraft/internal/desktop/kit"
+	"tradecraft/internal/desktop/kit/kittest"
 	"tradecraft/internal/desktop/live"
 	"tradecraft/internal/series"
 	"tradecraft/internal/state"
@@ -23,20 +25,23 @@ import (
 const hourly = `{"panes":[{"tf":"1h"}],"settings":{"utc":false}}` // the local time, not the default UTC
 
 // clockShell is a shell whose clock is the window's, in zone, so that Advance moves it; its data answers
-// with bars.
+// with bars. The clock is asked on the loads' goroutines too, the first one's while the window is still
+// being made, so it finds the window through an atomic pointer, and kittest.Window.Now is safe to call
+// from any goroutine.
 func clockShell(t *testing.T, stateJSON string, zone *time.Location, bars []series.Candle, size image.Point, scale float32) *testShell {
 	t.Helper()
 	quiet(t)
-	var ts *testShell
-	ts = openTestShellWith(t, stateJSON, &memPrefs{}, size, scale, func(f *fakeData, cfg *Config) {
+	var win atomic.Pointer[kittest.Window]
+	ts := openTestShellWith(t, stateJSON, &memPrefs{}, size, scale, func(f *fakeData, cfg *Config) {
 		f.bars = bars
 		cfg.Now = func() time.Time {
-			if ts == nil || ts.w == nil {
-				return testStart.In(zone)
+			if w := win.Load(); w != nil {
+				return w.Now().In(zone)
 			}
-			return ts.w.Now().In(zone)
+			return testStart.In(zone)
 		}
 	})
+	win.Store(ts.w)
 	waitForLoad(t, ts.Shell, ts.w, ts.data)
 	waitForSources(t, ts)
 	return ts
