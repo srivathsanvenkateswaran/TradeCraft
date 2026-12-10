@@ -129,8 +129,9 @@ func (c *Chart) asksForMenu(e pointer.Event) bool {
 		c.CtrlClickMenu && e.Buttons == pointer.ButtonPrimary && e.Modifiers.Contain(key.ModCtrl)
 }
 
-// menuHoldDelay is how long a finger is held still on a drawing to open its menu: TradingView's press and
-// hold for its values tooltip (30.8), as a long press on a drawing wasn't measured (P).
+// menuHoldDelay is how long a finger is held still on a drawing to open its menu: about TradingView's first press
+// and hold for its values tooltip (30.8's 697 ms; later holds take 404 ms, 30.12), as a long press on a drawing
+// wasn't measured (P).
 const menuHoldDelay = 700 * time.Millisecond
 
 // menuHold is the one finger that is down, while it may yet become a long press.
