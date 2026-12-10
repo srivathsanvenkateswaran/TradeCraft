@@ -11,7 +11,7 @@ import {
   kagi,
   pointFigure,
 } from "../lib/series.js";
-import { DrawingLayer, TOOL_BY_ID, constrain45, snapToOHLC } from "./drawings.js";
+import { DrawingLayer, TOOL_BY_ID, constrain45, snapToOHLC, withRR, keptByRemoveAll, draggable, draggedHandle, draggedBody } from "./drawings.js";
 import { VolumeProfile, SessionVolumeProfile, RangeVolumeProfile } from "./volume-profile.js";
 import { chartLook, legendVolume } from "../lib/look.js";
 
@@ -935,34 +935,48 @@ export class ChartPane {
     const d = this.drawings;
     const handle = d.selected ? d.handleAt(d.selected, x0, y0) : -1;
     const item = handle >= 0 ? d.selected : d.hitTest(x0, y0);
-    if (!item) return;
+    if (!item || !draggable(item)) return; // a locked one lets the chart pan
     e.stopPropagation(); // keeps the chart from panning while the drawing moves
     e.preventDefault();
     d.selected = item;
+    d.dragging = item; // a save that ends meanwhile leaves this one as the drag has it (App.showDrawings)
     d.update();
-    const orig = item.points.map((p) => ({ ...p }));
+    const orig = { target: item.target, points: item.points.map((p) => ({ ...p })) };
     const ts = this.chart.timeScale();
     const move = (ev) => {
       const x = ev.clientX - r.left,
         y = ev.clientY - r.top;
       if (handle >= 0) {
         const pt = this.pointAt({ point: { x, y }, logical: ts.coordinateToLogical(x) });
-        const anchor = orig[handle === 0 ? 1 : 0];
-        if (pt) item.points[handle] = this.adjustPoint(pt, anchor, ev);
+        const anchor = orig.points[handle === 0 ? 1 : 0];
+        if (pt) draggedHandle(orig, item, handle, this.adjustPoint(pt, anchor, ev));
       } else {
-        item.points = orig.map((p) => {
-          const time = this.timeOfLogical(ts.coordinateToLogical(this.timeToX(p.time) + x - x0));
-          const price = this.main.coordinateToPrice(this.main.priceToCoordinate(p.price) + y - y0);
-          return time == null || price == null ? p : { ...p, time, price };
-        });
+        const priceAt = (p) => {
+          const at = this.main.priceToCoordinate(p);
+          return at == null ? null : this.main.coordinateToPrice(at + y - y0);
+        };
+        const times = orig.points.map((p) => this.timeOfLogical(ts.coordinateToLogical(this.timeToX(p.time) + x - x0)));
+        draggedBody(orig, item, times, priceAt);
       }
       d.update();
     };
     const up = () => {
       window.removeEventListener("mousemove", move);
       window.removeEventListener("mouseup", up);
-      if (item.points.some((p, i) => p.time !== orig[i].time || p.price !== orig[i].price))
-        this.app.saveDrawings(this.cfg.symbol, d.items);
+      d.dragging = null;
+      // What a save brought for this drawing during the drag, a colour from another tab say, is taken in
+      // now, under what the drag gave it.
+      const dragged = { points: item.points, target: item.target };
+      this.app.showDrawings([this.cfg.symbol]);
+      if (dragged.points.some((p, i) => p.time !== orig.points[i].time || p.price !== orig.points[i].price)) {
+        item.points = dragged.points;
+        if (dragged.target === undefined) delete item.target;
+        else item.target = dragged.target;
+        // A body drag keeps a position's ratio; rewriting rr after it would only add rounding noise.
+        if (handle >= 0) withRR(item);
+        if (d.items.includes(item)) this.app.saveDrawings(this.cfg.symbol, d.items);
+        else d.update(); // removed elsewhere meanwhile
+      }
     };
     window.addEventListener("mousemove", move);
     window.addEventListener("mouseup", up);
@@ -979,11 +993,11 @@ export class ChartPane {
   }
 
   clearDrawings() {
-    this.drawings.items = [];
+    this.drawings.items = keptByRemoveAll(this.drawings.items);
     this.drawings.selected = null;
     this.drawings.temp = null;
     this.drawings.update();
-    this.app.saveDrawings(this.cfg.symbol, []);
+    this.app.saveDrawings(this.cfg.symbol, this.drawings.items);
   }
 
   setInteractive(on) {

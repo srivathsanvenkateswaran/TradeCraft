@@ -14,3 +14,8 @@ quant-terminal/custom/signal-*.js
 
 # Images the golden test writes when it fails
 /build/golden/out/
+
+# The web app's built page: go generate ./internal/webapp
+/internal/webapp/dist/app.wasm.gz
+/internal/webapp/dist/wasm_exec.js
+/internal/webapp/dist/build.json

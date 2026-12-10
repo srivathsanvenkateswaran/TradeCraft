@@ -2,6 +2,7 @@ package kit
 
 import (
 	"image"
+	"image/color"
 	"io"
 	"slices"
 	"strings"
@@ -835,6 +836,50 @@ func TestEditingKeys(t *testing.T) {
 	}
 }
 
+// In a field of Lines, ⌘⌫, ⌘← and ⌘→ act on the caret's line, as in a browser's text area; at a line's start
+// ⌘⌫ takes the line break. Home and End are the line's on every system, and Ctrl+Home and Ctrl+End the text's.
+func TestEditingKeysOfSeveralLines(t *testing.T) {
+	const cmd, ctrl, shift = key.ModCommand, key.ModCtrl, key.ModShift
+	for _, tc := range []struct {
+		os   string
+		text string
+		name key.Name
+		mods key.Modifiers
+		want string // with x typed over the selection or at the caret
+	}{
+		{"darwin", "first\nsecond |line\nthird", key.NameDeleteBackward, cmd, "first\nxline\nthird"},
+		{"darwin", "first\n|second", key.NameDeleteBackward, cmd, "firstxsecond"},
+		{"darwin", "first\nsecond |line\nthird", key.NameLeftArrow, cmd, "first\nxsecond line\nthird"},
+		{"darwin", "first\nsecond |line\nthird", key.NameRightArrow, cmd, "first\nsecond linex\nthird"},
+		{"darwin", "first\nsecond |line\nthird", key.NameLeftArrow, cmd | shift, "first\nxline\nthird"},
+		{"darwin", "first\nsecond |line\nthird", key.NameRightArrow, cmd | shift, "first\nsecond x\nthird"},
+		{"darwin", "first\nsecond |line\nthird", key.NameUpArrow, cmd, "xfirst\nsecond line\nthird"},
+		{"darwin", "first\nsecond |line\nthird", key.NameDownArrow, cmd, "first\nsecond line\nthirdx"},
+		{"darwin", "first\nsecond |line\nthird", key.NameUpArrow, cmd | shift, "xline\nthird"},
+		{"darwin", "first\nsecond |line\nthird", key.NameDownArrow, cmd | shift, "first\nsecond x"},
+		{"darwin", "first\nsecond |line\nthird", key.NameDeleteForward, cmd, "first\nsecond x\nthird"},
+		{"darwin", "first\nsecond line|\nthird", key.NameDeleteForward, cmd, "first\nsecond linexthird"},
+		{"windows", "first\nsecond |line\nthird", key.NameHome, 0, "first\nxsecond line\nthird"},
+		{"windows", "first\nsecond |line\nthird", key.NameEnd, 0, "first\nsecond linex\nthird"},
+		{"windows", "first\nsecond |line\nthird", key.NameHome, ctrl, "xfirst\nsecond line\nthird"},
+		{"windows", "first\nsecond |line\nthird", key.NameEnd, ctrl, "first\nsecond line\nthirdx"},
+	} {
+		on(t, tc.os)
+		plain := strings.ReplaceAll(tc.text, "|", "")
+		at := strings.Index(tc.text, "|")
+		at = len([]rune(tc.text[:at]))
+		f := TextField{Lines: true}
+		w := newForm(t, 1, &f)
+		w.do(func(gtx layout.Context) { f.Focus(gtx); f.SetText(plain) })
+		w.do(func(layout.Context) { f.editor.SetCaret(at, at) })
+		w.Press(tc.name, tc.mods)
+		w.Type("x")
+		if f.Text() != tc.want {
+			t.Errorf("%q, %v%v on %s: %q, want %q", tc.text, tc.mods, tc.name, tc.os, f.Text(), tc.want)
+		}
+	}
+}
+
 // A letter that comes before such a key, with no frame between them, is there when the key does its work.
 func TestEditingKeysComeAfterTheLetters(t *testing.T) {
 	on(t, "darwin")
@@ -1475,5 +1520,433 @@ func TestTextFieldBlurred(t *testing.T) {
 	w.Frame()
 	if blurs != 1 {
 		t.Errorf("%d blurs after a press on a button, want 1", blurs)
+	}
+}
+
+// A page says whose editing keys its fields take: the program's own system is "js" there.
+//
+// Only the keys that the field itself reads are tried, and only that they work. Gio's editor takes its own
+// with the modifier of the system the test runs on (in a page, of the visitor's: io/key/mod_js.go), so
+// Ctrl+Z after SetPlatform("darwin") still undoes on Linux, and ⌘Z after "windows" on a Mac.
+func TestSetPlatform(t *testing.T) {
+	was := goos
+	t.Cleanup(func() { goos = was })
+	typed := func() (*TextField, *form) {
+		f := &TextField{}
+		w := newForm(t, 1, f)
+		w.do(f.Focus)
+		w.Type("btc")
+		w.Type(" usdt")
+		return f, w
+	}
+
+	SetPlatform("darwin")
+	f, w := typed()
+	w.Press(key.NameLeftArrow, key.ModCommand)
+	w.Type("x")
+	if f.Text() != "xbtc usdt" {
+		t.Errorf("Command and the left arrow on a Mac: %q, want %q", f.Text(), "xbtc usdt")
+	}
+	w.Press("Z", key.ModCommand)
+	w.Press("Z", key.ModCommand)
+	if f.Text() != "btc" {
+		t.Errorf("Command Z twice on a Mac: %q, want %q", f.Text(), "btc")
+	}
+	w.Press(key.NameRightArrow, key.ModCommand)
+	w.Press(key.NameDeleteBackward, key.ModCommand)
+	if f.Text() != "" {
+		t.Errorf("Command with the right arrow and with Backspace on a Mac: %q, want none", f.Text())
+	}
+
+	for _, os := range []string{"windows", "linux"} {
+		SetPlatform(os)
+		f, w = typed()
+		w.Press(key.NameDeleteBackward, key.ModCtrl)
+		if f.Text() != "btc " {
+			t.Errorf("Ctrl+Backspace on %s: %q, want %q", os, f.Text(), "btc ")
+		}
+		w.Press("Z", key.ModCtrl)
+		w.Press("Z", key.ModCtrl)
+		if f.Text() != "btc" {
+			t.Errorf("Ctrl+Z twice on %s: %q, want %q", os, f.Text(), "btc")
+		}
+		w.Press("Z", key.ModCtrl|key.ModShift)
+		if f.Text() != "btc usdt" {
+			t.Errorf("redo on %s: %q, want %q", os, f.Text(), "btc usdt")
+		}
+	}
+
+	// A host that says its system still wins.
+	SetPlatform("windows")
+	if got := (&Host{GOOS: "darwin"}).goos(); got != "darwin" {
+		t.Errorf("a host on a Mac after SetPlatform(windows) is on %q", got)
+	}
+}
+
+// What a page's copy, cut and paste events ask of the field with the keyboard.
+func TestSelectedAndReplace(t *testing.T) {
+	on(t, "darwin") // before the first frame: a key is matched with the filters of the frame before it
+	var f, other TextField
+	w := newForm(t, 1, &f, &other)
+	if got := w.fs.Selected(); got != "" {
+		t.Errorf("with no field focused %q is selected", got)
+	}
+	w.do(func(gtx layout.Context) { f.Focus(gtx); f.SetText("hello") })
+	w.do(func(layout.Context) { f.editor.SetCaret(4, 1) })
+	if got := w.fs.Selected(); got != "ell" {
+		t.Errorf("Selected is %q, want %q", got, "ell")
+	}
+	w.ask(f.Changed)
+
+	w.fs.Replace("EY")
+	if f.Text() != "hello" {
+		t.Errorf("Replace changed the text before the frame: %q", f.Text())
+	}
+	w.Frame()
+	if f.Text() != "hEYo" || !w.ask(f.Changed) {
+		t.Errorf("after Replace: %q, want %q, and a change", f.Text(), "hEYo")
+	}
+	if got := w.fs.Selected(); got != "" {
+		t.Errorf("after Replace %q is selected", got)
+	}
+	w.Type("!")
+	if f.Text() != "hEY!o" {
+		t.Errorf("the caret isn't after what was put in: %q", f.Text())
+	}
+	w.Press("Z", key.ModCommand)
+	w.Press("Z", key.ModCommand)
+	if f.Text() != "hello" {
+		t.Errorf("undo after Replace: %q, want %q", f.Text(), "hello")
+	}
+
+	// A cut: the selection goes, and with nothing selected nothing does.
+	w.do(func(layout.Context) { f.editor.SetCaret(5, 3) })
+	w.fs.Replace("")
+	w.Frame()
+	if f.Text() != "hel" {
+		t.Errorf("after a cut: %q, want %q", f.Text(), "hel")
+	}
+	w.fs.Replace("")
+	w.Frame()
+	if f.Text() != "hel" || w.fs.Selected() != "" {
+		t.Errorf("a cut of nothing: %q", f.Text())
+	}
+
+	// What is pasted is one line and no longer than a field takes, as with Gio's clipboard.
+	w.fs.Replace("a\r\nb" + strings.Repeat("z", 10*maxRunes))
+	w.Frame()
+	if want := "helab" + strings.Repeat("z", maxRunes-5); f.Text() != want {
+		t.Errorf("a long paste of two lines: %.20q, %d long", f.Text(), len(f.Text()))
+	}
+
+	// Two in one frame come in their order, after the letters typed before them.
+	w.do(func(layout.Context) { f.SetText("") })
+	w.Send(key.EditEvent{Text: "a"}, key.SelectionEvent{Start: 1, End: 1})
+	w.fs.Replace("b")
+	w.fs.Replace("c")
+	w.Frame()
+	if f.Text() != "abc" {
+		t.Errorf("a letter and two pastes: %q, want %q", f.Text(), "abc")
+	}
+
+	// The field that has the keyboard gets it, and the other one nothing.
+	w.do(other.Focus)
+	if got := w.fs.Selected(); got != "" {
+		t.Errorf("an empty field has %q selected", got)
+	}
+	w.fs.Replace("sol")
+	w.Frame()
+	if other.Text() != "sol" || f.Text() != "abc" {
+		t.Errorf("after a paste into the second field: %q and %q", f.Text(), other.Text())
+	}
+}
+
+// A paste that comes while a field is getting the keyboard isn't lost: the letter that opens symbol search
+// and ⌘V right after it, before a frame. Without a field it goes nowhere, also not into one that is
+// opened later.
+func TestReplaceWaitsForTheFocus(t *testing.T) {
+	var f TextField
+	w := newForm(t, 1, &f)
+	w.fs.Replace("THUSDT")
+	w.do(func(gtx layout.Context) { f.Focus(gtx); f.SetText(""); f.Insert("E") })
+	if f.Text() != "ETHUSDT" {
+		t.Errorf("a paste in the frame that gives the focus: %q, want %q", f.Text(), "ETHUSDT")
+	}
+	w.Type("!")
+	if f.Text() != "ETHUSDT!" {
+		t.Errorf("typing after it: %q", f.Text())
+	}
+
+	// The field is asked to take the focus in the frame after the paste.
+	g := TextField{}
+	w = newForm(t, 1, &g)
+	w.fs.Replace("ETH")
+	w.Step() // one frame, and no second one before the focus
+	w.do(g.Focus)
+	if g.Text() != "ETH" {
+		t.Errorf("a paste a frame before the focus: %q, want %q", g.Text(), "ETH")
+	}
+
+	// Nothing had the focus for longer: the paste is forgotten. It asks for the frames that it waits for, or
+	// it would wait for the next thing that the window draws, however late.
+	h := TextField{}
+	w = newForm(t, 1, &h)
+	w.fs.Replace("ETH")
+	frames := w.Frames()
+	w.Frame()
+	if n := w.Frames() - frames; n != replaceFrames+1 {
+		t.Errorf("a paste with no field took %d frames, want %d", n, replaceFrames+1)
+	}
+	w.do(h.Focus)
+	w.Frame()
+	if h.Text() != "" {
+		t.Errorf("a paste from three frames before the focus arrived: %q", h.Text())
+	}
+	if got := w.fs.Selected(); got != "" {
+		t.Errorf("%q is selected in an empty field", got)
+	}
+
+	// A field that isn't laid out any more has nothing selected.
+	w.do(func(layout.Context) { h.SetText("btc"); h.SelectAll() })
+	if got := w.fs.Selected(); got != "btc" {
+		t.Fatalf("Selected is %q, want %q", got, "btc")
+	}
+	w.fields = nil
+	w.Frame()
+	if got := w.fs.Selected(); got != "" {
+		t.Errorf("a field that is gone has %q selected", got)
+	}
+}
+
+// In a page an arrow with nothing else held puts the caret at that end of the selection, as a browser's
+// own field does: after ⌘A the right arrow goes to the text's end. Gio's editor moves one letter on from
+// the end that moved last, which after ⌘A is the first.
+func TestAnArrowLeavesTheSelectionAtItsEnd(t *testing.T) {
+	was := arrowsCollapse
+	arrowsCollapse = true
+	t.Cleanup(func() { arrowsCollapse = was })
+	for _, tc := range []struct {
+		text string // [ and ] are the ends of the selection, | the caret without one
+		name key.Name
+		mods key.Modifiers
+		want string // with x typed after the key
+	}{
+		{"[abc]", key.NameRightArrow, 0, "abcx"},
+		{"[abc]", key.NameLeftArrow, 0, "xabc"},
+		{"a[b]c", key.NameRightArrow, 0, "abxc"},
+		{"a[b]c", key.NameLeftArrow, 0, "axbc"},
+		// Without a selection, and with Shift, the editor's own.
+		{"ab|c", key.NameRightArrow, 0, "abcx"},
+		{"ab|c", key.NameLeftArrow, 0, "axbc"},
+		{"a[b]c", key.NameRightArrow, key.ModShift, "abxc"},
+	} {
+		for _, backwards := range []bool{false, true} { // which end of the selection moved last
+			plain := strings.NewReplacer("|", "", "[", "", "]", "").Replace(tc.text)
+			start, end := strings.Index(tc.text, "["), strings.Index(tc.text, "]")-1
+			if start < 0 {
+				start = strings.Index(tc.text, "|")
+				end = start
+			}
+			if backwards {
+				start, end = end, start
+			}
+			var f TextField
+			w := newForm(t, 1, &f)
+			w.do(func(gtx layout.Context) { f.Focus(gtx); f.SetText(plain) })
+			w.do(func(layout.Context) { f.editor.SetCaret(start, end) })
+			w.Press(tc.name, tc.mods)
+			if w.ask(f.Changed) {
+				t.Errorf("%s, %v%v: the arrow changed the text", tc.text, tc.mods, tc.name)
+			}
+			w.Type("x")
+			want := tc.want
+			if tc.mods == key.ModShift && backwards {
+				want = "ax" // the end that moves is the b's right one, and the c is selected too
+			}
+			if f.Text() != want {
+				t.Errorf("%s (backwards %v), %v%v and x: %q, want %q", tc.text, backwards, tc.mods, tc.name, f.Text(), want)
+			}
+		}
+	}
+
+	// Select all and the arrow before a frame, as keys pressed one right after the other come.
+	var g TextField
+	gw := newForm(t, 1, &g)
+	gw.do(func(gtx layout.Context) { g.Focus(gtx); g.SetText("abc") })
+	gw.Send(key.Event{Name: "A", Modifiers: key.ModShortcut, State: key.Press}, key.Event{Name: key.NameRightArrow, State: key.Press})
+	gw.Type("x")
+	if g.Text() != "abcx" {
+		t.Errorf("select all and the right arrow in one frame, then x: %q, want %q", g.Text(), "abcx")
+	}
+	// Emoji and letters with marks are moved over whole.
+	gw.do(func(layout.Context) { g.SetText("e\u0301👍🏽") })
+	gw.Press(key.NameLeftArrow, 0)
+	gw.Type("x")
+	gw.Press(key.NameLeftArrow, 0)
+	gw.Press(key.NameLeftArrow, 0)
+	gw.Type("y")
+	if g.Text() != "ye\u0301x👍🏽" {
+		t.Errorf("the left arrow over an emoji and an accented letter: %q", g.Text())
+	}
+
+	// On the desktop the keys are the editor's.
+	arrowsCollapse = false
+	var f TextField
+	w := newForm(t, 1, &f)
+	w.do(func(gtx layout.Context) { f.Focus(gtx); f.SetText("abc") })
+	w.do(func(layout.Context) { f.editor.SetCaret(0, 3) })
+	w.Press(key.NameRightArrow, 0)
+	w.Type("x")
+	if f.Text() != "axbc" {
+		t.Errorf("on the desktop, select all, the right arrow and x: %q, want Gio's %q", f.Text(), "axbc")
+	}
+}
+
+// A field of Lines: Enter starts a new line, which makes it a line higher, and submits nothing; a paste keeps
+// its line breaks, each one "\n".
+func TestLinesFieldGrows(t *testing.T) {
+	f := TextField{Lines: true}
+	w := newForm(t, 1, &f)
+	w.do(f.Focus)
+	w.Type("ab")
+	one := f.size
+	if one.Y <= 0 || one.X <= 0 {
+		t.Fatalf("one line is %v", one)
+	}
+	w.Press(key.NameReturn, 0)
+	w.Type("cd")
+	if f.Text() != "ab\ncd" {
+		t.Errorf("the text is %q", f.Text())
+	}
+	w.Frame()
+	if two := f.size.Y; two < 2*one.Y-1 || two > 2*one.Y+1 {
+		t.Errorf("two lines are %d high, one %d", two, one.Y)
+	}
+	if _, ok := w.askText(f.Submitted); ok {
+		t.Error("Enter submitted the field")
+	}
+	w.Press(key.NameReturn, key.ModShift)
+	if f.Text() != "ab\ncd\n" {
+		t.Errorf("after Shift and Return the text is %q", f.Text())
+	}
+	w.fs.Replace("x\r\ny\rz")
+	w.Frame()
+	w.Frame()
+	if f.Text() != "ab\ncd\nx\ny\nz" {
+		t.Errorf("after a paste the text is %q", f.Text())
+	}
+	if !w.typing {
+		t.Error("the field lost the keyboard")
+	}
+}
+
+// askText is what a method that takes a context and says a text says, asked at the start of a frame.
+func (w *form) askText(fn func(gtx layout.Context) (string, bool)) (s string, ok bool) {
+	w.do(func(gtx layout.Context) { s, ok = fn(gtx) })
+	return s, ok
+}
+
+// The arrows up and down move the caret between the lines of a field of Lines.
+func TestLinesFieldArrows(t *testing.T) {
+	f := TextField{Lines: true}
+	w := newForm(t, 1, &f)
+	w.do(f.Focus)
+	w.do(func(layout.Context) { f.SetText("abc\ndef") })
+	if f.Caret() != 7 {
+		t.Fatalf("the caret is at %d", f.Caret())
+	}
+	w.Press(key.NameUpArrow, 0)
+	if f.Caret() != 3 {
+		t.Errorf("after the up arrow the caret is at %d, want 3", f.Caret())
+	}
+	w.Press(key.NameDownArrow, 0)
+	if f.Caret() != 7 {
+		t.Errorf("after the down arrow the caret is at %d, want 7", f.Caret())
+	}
+	w.Type("g")
+	if f.Text() != "abc\ndefg" {
+		t.Errorf("the text is %q", f.Text())
+	}
+}
+
+// A field of one line is as it was: Enter submits it, line breaks are taken out of what is set and pasted,
+// and it is the height of its Size.
+func TestOneLineFieldIsAsBefore(t *testing.T) {
+	var f TextField
+	w := newForm(t, 1, &f)
+	w.do(f.Focus)
+	w.do(func(layout.Context) { f.SetText("a\nb") })
+	if f.Text() != "ab" {
+		t.Errorf("SetText kept a line break: %q", f.Text())
+	}
+	w.fs.Replace("x\ny")
+	w.Frame()
+	w.Frame()
+	if f.Text() != "abxy" {
+		t.Errorf("a paste kept a line break: %q", f.Text())
+	}
+	w.Press(key.NameReturn, key.ModShift)
+	if f.Text() != "abxy" {
+		t.Errorf("Shift and Return typed in it: %q", f.Text())
+	}
+	w.Press(key.NameReturn, 0)
+	if text, ok := w.askText(f.Submitted); !ok || text != "abxy" {
+		t.Errorf("Return submitted %q, %v", text, ok)
+	}
+	if f.size.Y != int(fieldLooks[Regular].height) {
+		t.Errorf("the field is %d high", f.size.Y)
+	}
+}
+
+// Color is the text's colour and the placeholder's at half its opacity; TextSize is the text's size, which a
+// field of Lines takes its height and width from.
+func TestFieldColourAndSize(t *testing.T) {
+	th := NewTheme(theme.Dark, shaper)
+	plain := TextField{}
+	if text, ph := plain.colours(th); text != th.Text || ph != th.Muted {
+		t.Errorf("without a colour: %v and %v", text, ph)
+	}
+	blue := TextField{Color: color.NRGBA{0x29, 0x62, 0xff, 0xff}}
+	if text, ph := blue.colours(th); text != blue.Color || ph != (color.NRGBA{0x29, 0x62, 0xff, 0x7f}) {
+		t.Errorf("with a colour: %v and %v", text, ph)
+	}
+
+	small, large := TextField{Lines: true, TextSize: 14}, TextField{Lines: true, TextSize: 28}
+	small.SetText("Retest")
+	large.SetText("Retest")
+	newForm(t, 1, &small, &large).Frame()
+	if r := float64(large.size.Y) / float64(small.size.Y); r < 1.9 || r > 2.1 {
+		t.Errorf("28 sp is %d high, 14 sp %d", large.size.Y, small.size.Y)
+	}
+	if r := float64(large.size.X) / float64(small.size.X); r < 1.8 || r > 2.1 {
+		t.Errorf("28 sp is %d wide, 14 sp %d", large.size.X, small.size.X)
+	}
+	empty := TextField{Lines: true, Placeholder: "Add text"}
+	newForm(t, 1, &empty).Frame()
+	if empty.size.X < 40 || empty.size.X > 80 {
+		t.Errorf("an empty field is as wide as its placeholder: %v", empty.size)
+	}
+}
+
+// A field of Lines lays its editor out once in a frame where nothing changed: shaping a long text twice in
+// every frame the box is open was the cost of the box.
+func TestALinesFieldLaysItsEditorOutOnce(t *testing.T) {
+	f := TextField{Lines: true}
+	f.SetText(strings.Repeat("a long line of text\n", 200))
+	w := newForm(t, 1, &f)
+	w.do(f.Focus)
+	w.Type("x")
+	w.Frame()
+	before := f.layouts
+	w.Frame()
+	if n := f.layouts - before; n != 1 {
+		t.Errorf("%d layouts of the editor in a frame", n)
+	}
+	// After an edit that widens the text, the editor is half a caret wider than it.
+	w.Press(key.NameEnd, 0)
+	w.Type(strings.Repeat("w", 30))
+	w.Frame()
+	if widest := f.textWidth(); f.size.X != widest+1 {
+		t.Errorf("the field is %d wide, its text %d", f.size.X, widest)
 	}
 }

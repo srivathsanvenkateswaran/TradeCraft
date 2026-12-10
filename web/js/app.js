@@ -1,7 +1,7 @@
 import { api, download, esc, ticker, exchange } from "./api.js";
 import { ChartPane, CHART_TYPES, newUid } from "./chart.js";
 import { TOOLS } from "./drawings.js";
-import { adoptInto, savedCopy } from "./drawings-merge.js";
+import { adoptInto } from "./drawings-merge.js";
 import {
   INDICATORS,
   BY_ID,
@@ -11,7 +11,7 @@ import {
 import { parseTf, toCsv, MAX_BARS } from "../lib/series.js";
 import { LOOK_DEFAULTS } from "../lib/look.js";
 import { initPanels } from "./panels.js";
-import { checkServer, Saver } from "./persist.js";
+import { checkServer, drawingsToSave, Saver } from "./persist.js";
 import { activeList } from "./watchlist.js";
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -151,19 +151,20 @@ class App {
     return structuredClone(this.state.drawings[symbol] || []);
   }
   saveDrawings(symbol, items) {
-    this.state.drawings[symbol] = savedCopy(items);
+    this.state.drawings[symbol] = drawingsToSave(items);
     for (const p of this.panes)
       if (p.cfg.symbol === symbol && p.drawings.items !== items)
         p.drawings.setItems(this.getDrawings(symbol));
     this.persist();
   }
   /** The state has other lists for these symbols, the ones the server has after a save. A chart
-   * keeps its objects for the drawings it already draws, so that a drag goes on, and its selection. */
+   * keeps its objects for the drawings it already draws, so that its selection stays, and leaves the
+   * one that is being dragged as it is: the end of the drag takes the rest of it in (ChartPane.startDrag). */
   showDrawings(symbols) {
     for (const p of this.panes) {
       if (!symbols.includes(p.cfg.symbol)) continue;
       const d = p.drawings;
-      d.items = adoptInto(d.items, this.state.drawings[p.cfg.symbol] || []);
+      d.items = adoptInto(d.items, this.state.drawings[p.cfg.symbol] || [], d.dragging);
       if (!d.items.includes(d.selected)) d.selected = null;
       d.update();
     }
@@ -404,7 +405,7 @@ class App {
         this.toast("Click a drawing first to select it.");
       if (
         b.dataset.act === "clear" &&
-        confirm(`Remove every drawing on ${ticker(this.active.cfg.symbol)}?`)
+        confirm(`Remove the drawings on ${ticker(this.active.cfg.symbol)}? Locked and hidden ones stay, and so do any this version can't draw.`)
       )
         this.active.clearDrawings();
     };

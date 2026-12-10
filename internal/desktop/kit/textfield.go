@@ -2,6 +2,7 @@ package kit
 
 import (
 	"image"
+	"image/color"
 	"io"
 	"math"
 	"slices"
@@ -11,6 +12,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"gioui.org/font"
 	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
@@ -23,12 +25,13 @@ import (
 	"gioui.org/text"
 	"gioui.org/unit"
 	"gioui.org/widget"
+	"golang.org/x/image/math/fixed"
 
 	"tradecraft/internal/desktop/icons"
 )
 
-// TextField is a line of text to type in. The caller keeps it between frames and sets the exported fields
-// before Layout.
+// TextField is a line of text to type in, or several with Lines. The caller keeps it between frames and sets
+// the exported fields before Layout.
 //
 // While it has the focus it takes the keys that edit text, the arrows up and down too. A list that moves
 // with those reads them in the frame before it calls any method of the field that has a context.
@@ -37,11 +40,15 @@ type TextField struct {
 	// Size is Regular, TradingView's field in dialogs, 34 dp high with 14 sp text; Search, its search
 	// field; Tall, the field of its change-interval box; or Compact, the browser UI's of 28 dp.
 	Size     Size
-	Centered bool    // the text is in the middle
-	Numeric  bool    // takes digits, one sign before them and one decimal point
-	Whole    bool    // a Numeric field that takes no decimal point
-	Caps     bool    // letters are typed as capitals, as in tradingview.com's change-interval box
-	Width    unit.Dp // 0: as wide as the constraints
+	Centered bool // the text is in the middle
+	End      bool // the text is at the right, as the colour popup's percent
+	// Suffix is drawn at the field's right end after the text, which keeps clear of it: the "%" of the colour
+	// popup's opacity, in a padding of 14 dp (measurements 30.3).
+	Suffix  string
+	Numeric bool    // takes digits, one sign before them and one decimal point
+	Whole   bool    // a Numeric field that takes no decimal point
+	Caps    bool    // letters are typed as capitals, as in tradingview.com's change-interval box
+	Width   unit.Dp // 0: as wide as the constraints
 	// Invalid draws the ring in the Down colour, with or without the focus, for a text that is no good.
 	Invalid bool
 	// Bare is a field that is part of a row that shows it, as tradingview.com's symbol search field is: no
@@ -52,6 +59,16 @@ type TextField struct {
 	// on it, and makes them and the arrows up and down ask for a step, which Stepped reports. The caller
 	// does the sum and sets the text.
 	Stepper bool
+	// Lines is a field of several lines, as a browser's text area: Enter starts a new line and Submitted
+	// never fires, a paste keeps its line breaks, and the arrows up and down move between the lines. It is
+	// as high as its text, and as wide as its widest line or its placeholder, up to the constraints; Size,
+	// Centered and Width don't apply. It has no line and no ring, as Bare, and a caret 2 dp wide: TradingView's
+	// text box on the chart (measurements 25.4).
+	Lines bool
+	// Color is the text's colour when it isn't zero, and the placeholder's at half its opacity.
+	Color color.NRGBA
+	// TextSize is the text's size when it isn't zero.
+	TextSize unit.Sp
 
 	editor widget.Editor
 	host   *Host  // the window's, as of the last Layout: it says which system's keys the field has
@@ -62,7 +79,8 @@ type TextField struct {
 	submittedText               string
 	keyed                       bool // a key reached the field since Layout last looked: it hides the tooltip
 
-	edits []EditCommand // from FocusSet.Do, for the next update
+	edits    []EditCommand // from FocusSet.Do, for the next update
+	replaces []string      // from FocusSet.Replace, for the next update
 
 	past          []version // the texts since the last SetText, for undo and redo
 	at            int       // the one in past that the field has
@@ -76,6 +94,7 @@ type TextField struct {
 	askedAt   time.Time // the frame of that call to Focus
 	coming    bool      // the command for the focus was sent in the frame comingAt: Tab's focus comes without
 	comingAt  time.Time
+	grabbed   bool // grab was called, and Layout hasn't told the window since where the caret is (tellSelection)
 
 	inner     image.Rectangle // where the editor is in the field
 	size      image.Point     // the field's, as of the last Layout
@@ -83,6 +102,10 @@ type TextField struct {
 	clicks    int  // 2 for a double click
 	dragging  bool // from the press until its release
 	dragFrom  int  // the end of the selection that stays
+
+	linesMin int             // a field of Lines: its editor's least width, its text's and half a caret, as of the last edit
+	regions  []widget.Region // and the regions its width is found from
+	layouts  int             // how often its editor was laid out, for tests
 
 	hovered bool        // the pointer is on the field
 	pointer image.Point // where, in the field
@@ -104,6 +127,7 @@ var fieldLooks = [...]fieldLook{
 	Compact: {height: 28, pad: 8, radius: 4, text: Body},
 	Search:  {height: 40, pad: 13, radius: 8, text: wide},
 	Tall:    {height: 48, pad: 8, radius: 8, text: wide},
+	Inline:  {height: 26, pad: 5, radius: 4, text: Roomy},
 }
 
 // look is the field's lengths.
@@ -115,6 +139,18 @@ func (f *TextField) look() fieldLook {
 }
 
 const focusRing = 2 // dp: TradingView's, measured on the change-interval box
+
+// ink is the colour of the field's text: the theme's, and #dbdbdb / #000 in the colour popup's Inline field
+// (30.3), which are SwatchRing's values.
+func (f *TextField) ink(th *Theme) color.NRGBA {
+	if f.Size == Inline {
+		return th.SwatchRing
+	}
+	return th.Text
+}
+
+// suffixPad is the room at a field's right end for its Suffix (measurements 30.3).
+const suffixPad unit.Dp = 14
 
 // A number field's step buttons, in dp: TradingView's (tradingview-ui-measurements.md, 8.3). They are one
 // over the other in a slot at the field's right end, each with a chevron in its middle.
@@ -133,7 +169,8 @@ const (
 )
 
 const (
-	maxRunes  = 4000        // that can be typed or pasted
+	maxRunes  = 4000        // that can be typed or pasted in a field of one line
+	maxLines  = 20000       // and in one of several lines (Lines)
 	maxUndo   = 100         // texts
 	focusWait = time.Second // how long Focus waits for the field to be laid out
 )
@@ -150,6 +187,25 @@ type version struct {
 // oneLine takes the line breaks out, as a browser does.
 var oneLine = strings.NewReplacer("\r", "", "\n", "")
 
+// breaks makes every line break one "\n", as a browser's text area does.
+var breaks = strings.NewReplacer("\r\n", "\n", "\r", "\n")
+
+// clean is s as the field takes it: on one line, or with its line breaks as "\n" in a field of Lines.
+func (f *TextField) clean(s string) string {
+	if f.Lines {
+		return breaks.Replace(s)
+	}
+	return oneLine.Replace(s)
+}
+
+// most is how many runes can be typed or pasted.
+func (f *TextField) most() int {
+	if f.Lines {
+		return maxLines
+	}
+	return maxRunes
+}
+
 // doubleClick is how soon a second press counts as a double click, as in Gio's editor.
 const doubleClick = 200 * time.Millisecond
 
@@ -160,7 +216,7 @@ func (f *TextField) Text() string { return f.text }
 // reports, undo doesn't go back to before it, and a Numeric or Caps field takes it as it is. With the
 // text that the field has it only moves the caret.
 func (f *TextField) SetText(s string) {
-	if s = oneLine.Replace(s); s != f.text {
+	if s = f.clean(s); s != f.text {
 		f.put(s)
 		f.text, f.changed = s, false
 		f.past, f.at = nil, 0
@@ -175,6 +231,10 @@ func (f *TextField) Caret() int {
 	_, end := f.editor.Selection()
 	return end
 }
+
+// CaretY is how far under the field's top the baseline of the caret's line is, in px, as of the last Layout:
+// what a caller that shows a part of a field of Lines scrolls by to keep the caret in view.
+func (f *TextField) CaretY() int { return int(f.editor.CaretCoords().Y) }
 
 // SetTextCaret is SetText with the caret after the first caret runes of s, for a field that writes what
 // is typed in its own form, as a date with its dashes, and keeps the caret where the typing was.
@@ -207,7 +267,7 @@ func (f *TextField) Insert(s string) {
 }
 
 func (f *TextField) insert(s string) {
-	f.editor.Insert(oneLine.Replace(s))
+	f.editor.Insert(f.clean(s))
 	f.edited()
 }
 
@@ -251,7 +311,14 @@ func (f *TextField) takeFocus(gtx layout.Context, fs *FocusSet) {
 		f.editor.SetCaret(f.editor.Len(), 0)
 	}
 	f.comes(gtx)
+	f.grab(gtx)
+}
+
+// grab asks for the keyboard. In a page the browser's focus comes with it (showKeyboard).
+func (f *TextField) grab(gtx layout.Context) {
 	gtx.Execute(key.FocusCmd{Tag: &f.editor})
+	showKeyboard(gtx)
+	f.grabbed = true
 }
 
 // comes remembers that the field asks for the focus in this frame, and gets it with the next one at the latest.
@@ -322,10 +389,13 @@ func (f *TextField) Escaped(gtx layout.Context) bool {
 // configure gives the editor what the exported fields say.
 func (f *TextField) configure() {
 	e := &f.editor
-	e.SingleLine, e.Submit, e.MaxLen = true, true, maxRunes
+	e.SingleLine, e.Submit, e.MaxLen = !f.Lines, !f.Lines, f.most()
 	e.Alignment = text.Start
 	if f.Centered {
 		e.Alignment = text.Middle
+	}
+	if f.End {
+		e.Alignment = text.End
 	}
 	e.Filter, e.InputHint = "", key.HintAny
 	if f.Numeric {
@@ -395,9 +465,14 @@ func (f *TextField) update(gtx layout.Context) {
 	// The menu's commands, also after the letters. A field that lost the focus since doesn't do them.
 	edits := f.edits
 	f.edits = nil
+	replaces := f.replaces
+	f.replaces = nil
 	if f.Focused(gtx) {
 		for _, c := range edits {
 			f.edit(gtx, c)
+		}
+		for _, text := range replaces {
+			f.replace(text)
 		}
 	}
 	f.point(mouse)
@@ -414,10 +489,14 @@ func (f *TextField) readKeys(gtx layout.Context) (actions []func()) {
 		mod = key.ModCommand
 	}
 	e := &f.editor
+	clipboard := clipboardKeys(e)
 	filters := [...]event.Filter{
+		// Before the editor reads them, which would ask Gio for the clipboard.
+		clipboard[0], clipboard[1], clipboard[2],
+		redoKey(e, mac),
 		key.Filter{Focus: e, Name: key.NameEscape},
-		key.Filter{Focus: e, Name: key.NameReturn, Required: key.ModShift}, // the editor types a space
-		key.Filter{Focus: e, Name: key.NameEnter, Required: key.ModShift},
+		nil, // Shift+Return and Shift+Enter, of a field of one line, where the editor types a space
+		nil,
 		key.Filter{Focus: e, Name: "Z", Required: mod, Optional: key.ModShift}, // it knows of no SetText
 		transfer.TargetFilter{Target: e, Type: "application/text"},             // it makes line breaks spaces
 		key.Filter{Focus: e, Name: key.NameDeleteBackward, Required: mod},
@@ -425,14 +504,34 @@ func (f *TextField) readKeys(gtx layout.Context) (actions []func()) {
 		nil,
 		nil,
 		nil,
+		nil,
+		nil,
+	}
+	const spare = len(filters) - 6
+	if !f.Lines {
+		filters[5] = key.Filter{Focus: e, Name: key.NameReturn, Required: key.ModShift}
+		filters[6] = key.Filter{Focus: e, Name: key.NameEnter, Required: key.ModShift}
 	}
 	if mac {
-		filters[6] = key.Filter{Focus: e, Name: key.NameLeftArrow, Required: mod, Optional: key.ModShift}
-		filters[7] = key.Filter{Focus: e, Name: key.NameRightArrow, Required: mod, Optional: key.ModShift}
+		filters[spare] = key.Filter{Focus: e, Name: key.NameLeftArrow, Required: mod, Optional: key.ModShift}
+		filters[spare+1] = key.Filter{Focus: e, Name: key.NameRightArrow, Required: mod, Optional: key.ModShift}
 	}
 	if f.Stepper && f.Numeric {
-		filters[8] = key.Filter{Focus: e, Name: key.NameUpArrow}
-		filters[9] = key.Filter{Focus: e, Name: key.NameDownArrow}
+		filters[spare+2] = key.Filter{Focus: e, Name: key.NameUpArrow}
+		filters[spare+3] = key.Filter{Focus: e, Name: key.NameDownArrow}
+	}
+	if f.Lines && !mac { // Ctrl+Home and Ctrl+End: the text's ends, whatever Gio takes for the shortcut key
+		filters[spare+2] = key.Filter{Focus: e, Name: key.NameHome, Required: key.ModCtrl, Optional: key.ModShift}
+		filters[spare+3] = key.Filter{Focus: e, Name: key.NameEnd, Required: key.ModCtrl, Optional: key.ModShift}
+	}
+	if f.Lines && mac { // ⌘↑ and ⌘↓ go to the text's ends, ⌘⌦ deletes to the line's end: a browser's text area
+		filters[spare+2] = key.Filter{Focus: e, Name: key.NameUpArrow, Required: key.ModCommand, Optional: key.ModShift}
+		filters[spare+3] = key.Filter{Focus: e, Name: key.NameDownArrow, Required: key.ModCommand, Optional: key.ModShift}
+		filters[5] = key.Filter{Focus: e, Name: key.NameDeleteForward, Required: key.ModCommand} // Shift+Return's place
+	}
+	if arrowsCollapse {
+		filters[spare+4] = key.Filter{Focus: e, Name: key.NameLeftArrow}
+		filters[spare+5] = key.Filter{Focus: e, Name: key.NameRightArrow}
 	}
 	for {
 		ev, ok := gtx.Event(filters[:]...)
@@ -442,7 +541,7 @@ func (f *TextField) readKeys(gtx layout.Context) (actions []func()) {
 		switch ev := ev.(type) {
 		case transfer.DataEvent:
 			data := ev.Open()
-			pasted, err := io.ReadAll(io.LimitReader(data, maxRunes*utf8.UTFMax)) // the editor is slow with more
+			pasted, err := io.ReadAll(io.LimitReader(data, int64(f.most()*utf8.UTFMax))) // the editor is slow with more
 			data.Close()
 			if err == nil {
 				actions = append(actions, func() { f.insert(strings.ToValidUTF8(string(pasted), "")) })
@@ -459,26 +558,54 @@ func (f *TextField) readKeys(gtx layout.Context) (actions []func()) {
 				gtx.Execute(key.FocusCmd{})
 				continue
 			case key.NameUpArrow:
+				if f.Lines {
+					do = func() { f.moveTo(0, shift) }
+					break
+				}
 				f.steps, f.keyed = f.steps+1, true
 				continue
 			case key.NameDownArrow:
+				if f.Lines {
+					do = func() { f.moveTo(f.editor.Len(), shift) }
+					break
+				}
 				f.steps, f.keyed = f.steps-1, true
 				continue
 			case key.NameReturn, key.NameEnter:
 				do = f.submit
 			case "Z":
 				do = func() { f.undo(shift) }
-			case key.NameLeftArrow:
+			case "Y": // a page's redoKey
+				do = func() { f.undo(true) }
+			case key.NameHome:
 				do = func() { f.moveTo(0, shift) }
-			case key.NameRightArrow:
+			case key.NameEnd:
 				do = func() { f.moveTo(f.editor.Len(), shift) }
+			case key.NameLeftArrow:
+				do = func() { f.moveTo(f.lineEdge(-1), shift) }
+				if ev.Modifiers == 0 {
+					do = func() { f.collapse(-1) }
+				}
+			case key.NameRightArrow:
+				do = func() { f.moveTo(f.lineEdge(1), shift) }
+				if ev.Modifiers == 0 {
+					do = func() { f.collapse(1) }
+				}
 			case key.NameDeleteBackward:
 				do = func() { f.remove(wordStart) }
 				if mac {
-					do = func() { f.remove(func([]rune, int) int { return 0 }) }
+					do = func() { f.remove(f.toLineStart) }
 				}
 			case key.NameDeleteForward:
 				do = func() { f.remove(wordEnd) }
+				if ev.Modifiers.Contain(key.ModCommand) {
+					do = func() { f.remove(f.toLineEnd) }
+				}
+			default:
+				// A page's ⌘C, ⌘X and ⌘V: the browser's copy, cut and paste events do the work
+				// (FocusSet.Selected and Replace).
+				f.keyed = true
+				continue
 			}
 			actions = append(actions, do)
 		}
@@ -487,6 +614,75 @@ func (f *TextField) readKeys(gtx layout.Context) (actions []func()) {
 
 func (f *TextField) submit() { f.submitted, f.submittedText = true, f.text }
 
+// replace is what FocusSet.Replace asked for: text over the selection or at the caret, cut like what Gio's
+// clipboard brings, or with no text the selection taken out.
+func (f *TextField) replace(text string) {
+	if text == "" {
+		if start, end := f.editor.Selection(); start != end {
+			f.editor.Delete(1)
+			f.edited()
+		}
+		return
+	}
+	if most := f.most() * utf8.UTFMax; len(text) > most {
+		text = text[:most] // the editor is slow with more
+	}
+	f.insert(strings.ToValidUTF8(text, ""))
+}
+
+// lineEdge is where ⌘← (to -1) or ⌘→ (to 1) takes the caret: the text's start or end, or in a field of
+// Lines the start or end of the line the caret is on, as in a browser's text area.
+func (f *TextField) lineEdge(to int) int {
+	if !f.Lines {
+		if to < 0 {
+			return 0
+		}
+		return f.editor.Len()
+	}
+	text := []rune(f.text)
+	_, i := f.editor.Selection()
+	if to < 0 {
+		return lineStart(text, i)
+	}
+	for i < len(text) && text[i] != '\n' {
+		i++
+	}
+	return i
+}
+
+// toLineStart is where ⌘⌫ deletes back to from caret: the text's start, or in a field of Lines the start of
+// the caret's line, and at a line's start the line break before it.
+func (f *TextField) toLineStart(text []rune, caret int) int {
+	if !f.Lines {
+		return 0
+	}
+	if s := lineStart(text, caret); s < caret {
+		return s
+	}
+	return max(0, caret-1)
+}
+
+// toLineEnd is where ⌘⌦ in a field of Lines deletes to from caret: the end of the caret's line, and at a
+// line's end the line break after it.
+func (f *TextField) toLineEnd(text []rune, caret int) int {
+	i := caret
+	for i < len(text) && text[i] != '\n' {
+		i++
+	}
+	if i == caret && i < len(text) {
+		i++
+	}
+	return i
+}
+
+// lineStart is where the line that i is on starts.
+func lineStart(text []rune, i int) int {
+	for i > 0 && text[i-1] != '\n' {
+		i--
+	}
+	return i
+}
+
 // moveTo moves the caret to a place in the text. With extend the other end of the selection stays.
 func (f *TextField) moveTo(to int, extend bool) {
 	_, end := f.editor.Selection()
@@ -494,6 +690,24 @@ func (f *TextField) moveTo(to int, extend bool) {
 		end = to
 	}
 	f.editor.SetCaret(to, end)
+}
+
+// collapse is an arrow key without a modifier in a page: with a selection the caret goes to its left end
+// (-1) or its right one (1), as in a browser's field, and without one it moves by a letter, as the editor
+// moves it. The field reads the key itself in either case, since what is selected is only known after the
+// editor has read the keys before it: ⌘A and the arrow may come in one frame.
+func (f *TextField) collapse(to int) {
+	start, end := f.editor.Selection()
+	if start == end {
+		f.editor.MoveCaret(to, to)
+		f.editor.SetCaret(f.editor.Selection()) // the editor scrolls to the caret
+		return
+	}
+	at := min(start, end)
+	if to > 0 {
+		at = max(start, end)
+	}
+	f.editor.SetCaret(at, at)
 }
 
 // remove deletes what is selected, or what is between the caret and the place that to says.
@@ -657,6 +871,9 @@ func (f *TextField) readPointer(gtx layout.Context) (m fieldMouse) {
 				f.asked = requests.Add(1)
 			}
 			f.pointer = at
+			if f.Lines {
+				break // the editor covers all of the text's room, and does its own clicks and drags
+			}
 			if up, down := f.stepRects(gtx, f.size); f.stepping() && (at.In(up) || at.In(down)) {
 				// A step, and the field has the keyboard after it, as TradingView's. The caret stays.
 				if at.In(up) {
@@ -665,7 +882,7 @@ func (f *TextField) readPointer(gtx layout.Context) (m fieldMouse) {
 					f.steps--
 				}
 				f.clicks, f.keyed = 0, true
-				gtx.Execute(key.FocusCmd{Tag: &f.editor})
+				f.grab(gtx)
 				break
 			}
 			if f.clicks > 0 && e.Time-f.pressedAt < doubleClick {
@@ -680,7 +897,7 @@ func (f *TextField) readPointer(gtx layout.Context) (m fieldMouse) {
 			}
 			m = fieldMouse{pressed: true, onText: at.In(f.inner), shift: e.Modifiers == key.ModShift, pressX: at.X}
 			if !m.onText {
-				gtx.Execute(key.FocusCmd{Tag: &f.editor})
+				f.grab(gtx)
 			}
 		case pointer.Drag:
 			if f.dragging {
@@ -754,6 +971,7 @@ func (f *TextField) Layout(gtx layout.Context, th *Theme, fs *FocusSet) layout.D
 	f.host = th.Host
 	fs.add(gtx, f)
 	f.takeFocus(gtx, fs)
+	fs.hand(gtx, f)
 	f.update(gtx)
 	if f.keyed {
 		f.keyed = false
@@ -766,6 +984,9 @@ func (f *TextField) Layout(gtx layout.Context, th *Theme, fs *FocusSet) layout.D
 	}
 	if start, end := f.editor.Selection(); !f.Focused(gtx) && !f.coming && (start != 0 || end != 0) {
 		f.editor.SetCaret(0, 0) // a long text is shown from its start, as in a browser
+	}
+	if f.Lines {
+		return f.layoutLines(gtx, th, fs)
 	}
 
 	look := f.look()
@@ -784,7 +1005,14 @@ func (f *TextField) Layout(gtx layout.Context, th *Theme, fs *FocusSet) layout.D
 	r := image.Rectangle{Max: size}
 	defer clip.Rect(r).Push(gtx.Ops).Pop()
 	event.Op(gtx.Ops, f)
+	text := r
+	if f.stepping() { // whose buttons have the arrow
+		up, _ := f.stepRects(gtx, size)
+		text.Max.X = up.Min.X
+	}
+	area := clip.Rect(text).Push(gtx.Ops)
 	pointer.CursorText.Add(gtx.Ops)
+	area.Pop()
 	// The field has no fill, as TradingView's: what it is on shows through.
 	switch {
 	case f.Invalid:
@@ -794,23 +1022,44 @@ func (f *TextField) Layout(gtx layout.Context, th *Theme, fs *FocusSet) layout.D
 		ring(gtx.Ops, r, radius, r.Inset(gtx.Dp(focusRing)), radius-gtx.Dp(focusRing), th.Accent)
 	case f.hovered:
 		Border(gtx, r, radius, th.FieldHover)
+	case f.Size == Inline:
+		Border(gtx, r, radius, th.SwatchEdge) // the colour popup's field: #555555 / #dbdbdb (30.3)
 	default:
 		Border(gtx, r, radius, th.Border)
 	}
 
 	// The text is where a Label in the middle of the field has it.
 	face, textSize := th.face(style)
+	if f.TextSize > 0 {
+		textSize = f.TextSize
+	}
 	line := lineBox(gtx, textSize)
 	width := max(0, size.X-2*pad)
 	if f.Stepper && f.Numeric {
 		// The text keeps clear of the step buttons, also while they aren't shown.
 		width = max(0, size.X-pad-gtx.Dp(stepInset)-gtx.Dp(stepWidth)-gtx.Dp(stepTextGap))
 	}
+	if f.Suffix != "" {
+		width = max(0, size.X-pad-gtx.Dp(suffixPad))
+		sgtx := gtx
+		sgtx.Constraints = layout.Constraints{Max: image.Pt(gtx.Dp(suffixPad), size.Y)}
+		m := op.Record(gtx.Ops)
+		d := th.Label(sgtx, f.Suffix, style, th.Text)
+		suffix := m.Stop()
+		at := op.Offset(image.Pt(size.X-gtx.Dp(suffixPad)+(gtx.Dp(suffixPad)-d.Size.X)/2, (size.Y-d.Size.Y)/2)).Push(gtx.Ops)
+		suffix.Add(gtx.Ops)
+		at.Pop()
+	}
 	if f.text == "" && f.Placeholder != "" {
 		lgtx := gtx
 		lgtx.Constraints = layout.Constraints{Max: image.Pt(width, line)}
 		m := op.Record(gtx.Ops)
-		d := th.Label(lgtx, f.Placeholder, style, th.Muted)
+		var d layout.Dimensions
+		if f.Color.A > 0 || f.TextSize > 0 {
+			d = f.placeholder(lgtx, th, face, textSize)
+		} else {
+			d = th.Label(lgtx, f.Placeholder, style, th.Muted)
+		}
 		label := m.Stop()
 		x := pad
 		if f.Centered {
@@ -824,12 +1073,7 @@ func (f *TextField) Layout(gtx layout.Context, th *Theme, fs *FocusSet) layout.D
 	top := (size.Y-line)/2 + int(math.Round(float64(line-ascent-descent)/2))
 	f.inner = image.Rect(pad, top, pad+width, top+ascent+descent)
 
-	m := op.Record(gtx.Ops)
-	paint.ColorOp{Color: th.Text}.Add(gtx.Ops)
-	ink := m.Stop()
-	m = op.Record(gtx.Ops)
-	paint.ColorOp{Color: th.Selection}.Add(gtx.Ops)
-	marked := m.Stop()
+	ink, marked := f.materials(gtx, th)
 	egtx := gtx
 	egtx.Constraints = layout.Exact(f.inner.Size())
 	draw := func() op.CallOp {
@@ -850,8 +1094,124 @@ func (f *TextField) Layout(gtx layout.Context, th *Theme, fs *FocusSet) layout.D
 	if f.stepping() {
 		f.layoutSteps(gtx, th, size)
 	}
+	fs.laidOut(gtx, f)
+	tellSelection(gtx, &f.editor, f.grabbed, ascent, descent)
+	f.grabbed = false
 
 	return layout.Dimensions{Size: size, Baseline: size.Y - top - ascent}
+}
+
+// colours is the text's colour and the placeholder's: Color, and it at half its opacity, or the theme's
+// (ink).
+func (f *TextField) colours(th *Theme) (text, placeholder color.NRGBA) {
+	if f.Color.A == 0 {
+		return f.ink(th), th.Muted
+	}
+	placeholder = f.Color
+	placeholder.A /= 2
+	return f.Color, placeholder
+}
+
+// materials is the paint of the text and of the selection behind it.
+func (f *TextField) materials(gtx layout.Context, th *Theme) (ink, marked op.CallOp) {
+	col, _ := f.colours(th)
+	m := op.Record(gtx.Ops)
+	paint.ColorOp{Color: col}.Add(gtx.Ops)
+	ink = m.Stop()
+	m = op.Record(gtx.Ops)
+	paint.ColorOp{Color: th.Selection}.Add(gtx.Ops)
+	return ink, m.Stop()
+}
+
+// placeholder draws the placeholder in its colour (colours) and face, on the first line where the editor
+// puts the text.
+func (f *TextField) placeholder(gtx layout.Context, th *Theme, face font.Font, size unit.Sp) layout.Dimensions {
+	_, col := f.colours(th)
+	m := op.Record(gtx.Ops)
+	paint.ColorOp{Color: col}.Add(gtx.Ops)
+	l := widget.Label{MaxLines: 1}
+	if f.Lines {
+		l.LineHeight, l.LineHeightScale = size, linesHeight
+	}
+	return l.Layout(gtx, th.Shaper, face, size, f.Placeholder, m.Stop())
+}
+
+// linesHeight is how far apart the lines of a field of Lines are, in ems: Gio's default, which the chart's
+// labels of a drawing's text have too.
+const linesHeight = 1.2
+
+// layoutLines is Layout for a field of Lines: the editor is laid out first, as high as its lines, and the
+// field takes its size.
+func (f *TextField) layoutLines(gtx layout.Context, th *Theme, fs *FocusSet) layout.Dimensions {
+	face, size := th.face(Roomy)
+	if f.TextSize > 0 {
+		size = f.TextSize
+	}
+	f.editor.LineHeight, f.editor.LineHeightScale = size, linesHeight
+	ink, marked := f.materials(gtx, th)
+	// A caret 2 dp wide (measurements 25.4): Gio's editor draws one of 1 dp, half on each side of its place.
+	// The half left of the first letter is cut off by the editor itself; there the caret is drawn twice as
+	// wide again. The editor is half a caret wider than its text, so that the caret after the last letter
+	// is whole. It is laid out once in a frame, at the width of the last: a change of its least width makes
+	// Gio shape the text again, which it does only after an edit that changes the text's width.
+	half := gtx.Dp(1)
+	maxW := max(0, gtx.Constraints.Max.X)
+	lay := func(scale float32, minW int) (op.CallOp, layout.Dimensions) {
+		egtx := gtx
+		egtx.Metric.PxPerDp *= scale
+		egtx.Constraints = layout.Constraints{Min: image.Pt(min(minW, maxW), 0), Max: image.Pt(maxW, max(gtx.Constraints.Max.Y, 1<<20))}
+		m := op.Record(gtx.Ops)
+		d := f.editor.Layout(egtx, th.Shaper, face, size, ink, marked)
+		f.layouts++
+		return m.Stop(), d
+	}
+	scale := float32(2)
+	if f.Focused(gtx) && f.editor.CaretCoords().X < 1 {
+		scale = 4
+	}
+	drawn, d := lay(scale, f.linesMin)
+	if w := f.textWidth() + half; w != f.linesMin {
+		f.linesMin = w
+		drawn, d = lay(scale, w)
+	}
+	w, h := d.Size.X, d.Size.Y
+	var hint op.CallOp
+	if f.text == "" && f.Placeholder != "" {
+		pgtx := gtx
+		pgtx.Constraints = layout.Constraints{Max: image.Pt(maxW, gtx.Constraints.Max.Y)}
+		m := op.Record(gtx.Ops)
+		pd := f.placeholder(pgtx, th, face, size)
+		hint = m.Stop()
+		w, h = max(w, pd.Size.X), max(h, pd.Size.Y)
+	}
+	size2 := image.Pt(min(w, maxW), h)
+	f.size = size2
+	f.inner = image.Rectangle{Max: size2}
+	if !gtx.Enabled() {
+		f.hovered = false
+	}
+	defer clip.Rect(image.Rectangle{Max: size2}).Push(gtx.Ops).Pop()
+	event.Op(gtx.Ops, f)
+	pointer.CursorText.Add(gtx.Ops)
+	if f.text == "" && f.Placeholder != "" {
+		hint.Add(gtx.Ops)
+	}
+	drawn.Add(gtx.Ops)
+	fs.laidOut(gtx, f)
+	ascent, descent := th.extentAt(gtx, face, size)
+	tellSelection(gtx, &f.editor, f.grabbed, ascent, descent)
+	f.grabbed = false
+	return layout.Dimensions{Size: size2}
+}
+
+// textWidth is how wide the editor's text is, in device pixels, as last laid out.
+func (f *TextField) textWidth() int {
+	f.regions = f.editor.Regions(0, f.editor.Len(), f.regions[:0])
+	w := 0
+	for _, r := range f.regions {
+		w = max(w, r.Bounds.Max.X)
+	}
+	return w
 }
 
 // layoutSteps draws the two step buttons of a field of size. They are the field's own: it reads their
@@ -870,7 +1230,6 @@ func (f *TextField) layoutSteps(gtx layout.Context, th *Theme, size image.Point)
 		area := clip.Rect(r).Push(gtx.Ops)
 		semantic.Button.Add(gtx.Ops)
 		semantic.DescriptionOp(name).Add(gtx.Ops)
-		pointer.CursorPointer.Add(gtx.Ops)
 		side := gtx.Dp(stepChevron)
 		at := op.Offset(image.Pt(r.Min.X+(r.Dx()-side)/2, r.Min.Y+(r.Dy()-side)/2)).Push(gtx.Ops)
 		icon.Draw(gtx, stepChevron, col)
@@ -883,5 +1242,14 @@ func (f *TextField) layoutSteps(gtx layout.Context, th *Theme, size image.Point)
 func (th *Theme) extent(gtx layout.Context, st TextStyle) (ascent, descent int) {
 	th.shape(gtx, "0", st, 1<<20)
 	g, _ := th.Shaper.NextGlyph()
+	return g.Ascent.Ceil(), g.Descent.Ceil()
+}
+
+// extentAt is extent for a face and a size of the caller's.
+func (th *Theme) extentAt(gtx layout.Context, face font.Font, size unit.Sp) (ascent, descent int) {
+	th.Shaper.LayoutString(text.Parameters{Font: face, PxPerEm: fixed.I(gtx.Sp(size)), MaxLines: 1, MaxWidth: 1 << 20, Locale: gtx.Locale}, "0")
+	g, _ := th.Shaper.NextGlyph()
+	for _, ok := th.Shaper.NextGlyph(); ok; _, ok = th.Shaper.NextGlyph() {
+	}
 	return g.Ascent.Ceil(), g.Descent.Ceil()
 }

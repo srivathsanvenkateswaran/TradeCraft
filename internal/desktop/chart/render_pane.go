@@ -8,6 +8,7 @@ package chart
 import (
 	"image"
 
+	"gioui.org/font"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -16,8 +17,9 @@ import (
 	"tradecraft/internal/desktop/chart/scale"
 )
 
-// drawPanes draws the indicator panes under the price pane, each with its grid, its studies and its part of
-// the price axis with tick labels and a tag for each series' last value, and the lines between the panes.
+// drawPanes draws the indicator panes under the price pane, each with its studies and its part of the price
+// axis with tick labels and a tag for each series' last value, and the lines between the panes. Their grids
+// are drawPlotGrid's.
 func (c *Chart) drawPanes(gtx layout.Context, f *frame) {
 	ops := gtx.Ops
 	for k := range f.panes {
@@ -25,8 +27,7 @@ func (c *Chart) drawPanes(gtx layout.Context, f *frame) {
 		g := f.inPane(k)
 		t := op.Offset(image.Pt(0, p.rect.Min.Y)).Push(ops)
 		pc := clip.Rect(g.plot).Push(ops)
-		c.drawGrid(ops, &g)
-		c.drawStudies(ops, &g, p.pane)
+		c.drawStudies(ops, &g, p.pane) // over the pane's grid, which drawPlotGrid drew
 		pc.Pop()
 		ac := clip.Rect(g.priceAxis()).Push(ops)
 		c.axisTicks(gtx, &g)
@@ -46,19 +47,26 @@ func (c *Chart) drawPanes(gtx layout.Context, f *frame) {
 	fillEach(ops, b.separators, c.Theme.PaneSeparator)
 }
 
-// axisTicks draws the tick labels of f's price scale on its price axis.
+// axisTicks draws the tick labels of f's price scale on its price axis, but for those that its edges would cut
+// off.
 func (c *Chart) axisTicks(gtx layout.Context, f *frame) {
-	tx := f.plot.Max.X + f.px(float64(scale.Round(textInset)))
+	tx := f.plot.Max.X + f.px(textInset)
 	for _, t := range f.ticks {
-		y := float64(t.Y*f.ratio) + c.inkMiddle(gtx, t.Label, c.Theme.SmallWeight)
-		c.axisText(gtx, t.Label, c.Theme.Text, c.Theme.SmallWeight, tx, scale.Round(y))
+		if !f.ps.LabelShows(t.Y) {
+			continue
+		}
+		w := c.Theme.SmallWeight
+		if t.Bold {
+			w = font.Bold
+		}
+		y := float64(t.Y*f.ratio) + c.inkMiddle(gtx, t.Label, w)
+		c.axisText(gtx, t.Label, c.Theme.Text, w, tx, scale.Round(y))
 	}
 }
 
 // studyLevels draws a study's levels as dotted lines across the plot, without a label, under its series
 // (Series.paneViews puts the price lines first). They lie on whole pixel rows, as the last-price line does.
-// Each level is filled on its own, so that with BatchPaths no path reaches from one level to another and
-// has a stencil as tall as the space between them. batch's levels has the last one's dashes.
+// Each level is an image of its own (see fillDashes). batch's levels has the last one's dashes.
 func (c *Chart) studyLevels(ops *op.Ops, f *frame, s *Study) {
 	lw := f.lineWidth()
 	b := &c.batch
@@ -66,7 +74,7 @@ func (c *Chart) studyLevels(ops *op.Ops, f *frame, s *Study) {
 		if finite(v) {
 			y := f.px(f.ps.Y(v))
 			b.levels = c.dashedH(b.levels[:0], 0, f.plot.Dx(), y-lw/2, lw, dash.Level(float64(lw)))
-			c.fillRects(ops, b.levels, c.Theme.Muted)
+			c.fillDashes(ops, b.levels, c.Theme.Muted)
 		}
 	}
 }
@@ -74,15 +82,17 @@ func (c *Chart) studyLevels(ops *op.Ops, f *frame, s *Study) {
 // crosshairLines appends the crosshair's dashes to dst: the horizontal line in the pane the pointer is in,
 // and the vertical line through every pane, its dashes starting at the top of each. Each pane cuts off what
 // is outside it.
-func (c *Chart) crosshairLines(dst []rect, f *frame) []rect {
+func (c *Chart) crosshairLines(dst []rect, f *frame, horizontal, vertical bool) []rect {
 	lw := f.lineWidth()
 	p := dash.Crosshair(float64(lw))
-	x := f.px(f.view.X(float64(f.hover))) - lw/2
+	x := f.px(f.view.X(float64(f.cross))) - lw/2
 	top := f.paneTop(f.hoverPane)
 	n := len(dst)
-	dst = c.dashedH(dst, 0, f.plot.Dx(), top+f.px(f.hoverY)-lw/2, lw, p)
-	dst = cutTo(dst, n, image.Rect(0, top, f.plot.Dx(), top+f.px(f.paneHeight(f.hoverPane))))
-	for i := 0; i <= len(f.panes); i++ {
+	if horizontal {
+		dst = c.dashedH(dst, 0, f.plot.Dx(), top+f.px(f.hoverY)-lw/2, lw, p)
+		dst = cutTo(dst, n, image.Rect(0, top, f.plot.Dx(), top+f.px(f.paneHeight(f.hoverPane))))
+	}
+	for i := 0; vertical && i <= len(f.panes); i++ {
 		r := f.plot
 		if i > 0 {
 			r = f.panes[i-1].rect

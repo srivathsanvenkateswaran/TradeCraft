@@ -1,7 +1,7 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { Saver } from "../js/persist.js";
-import { adoptInto, mergeDrawings, savedCopy } from "../js/drawings-merge.js";
+import { adoptInto, mergeDrawings } from "../js/drawings-merge.js";
 
 const SYM = "US:AAPL";
 const d = (id, price = 10, extra = {}) => ({
@@ -516,12 +516,13 @@ test("adoptInto keeps the page's own objects for the drawings it already draws",
   assert.equal(next.includes(b), false);
 });
 
-test("savedCopy keeps every field of a drawing and drops only done", () => {
-  const item = { id: "a", type: "hline", points: [{ time: 1, price: 1 }], style: { width: 2 }, futureField: "keep me", done: true };
-  const saved = savedCopy([item]);
-  assert.deepEqual(saved, [
-    { id: "a", type: "hline", points: [{ time: 1, price: 1 }], style: { width: 2 }, futureField: "keep me" },
-  ]);
-  item.style.width = 9;
-  assert.equal(saved[0].style.width, 2, "the saved copy is a clone");
+test("adoptInto leaves the drawing that is being dragged as the drag has it", () => {
+  const dragged = { id: "a", points: [{ time: 1, price: 9 }] }, other = { id: "b", points: [] };
+  const list = [{ id: "a", points: [{ time: 1, price: 1 }], color: "red" }, { id: "b", points: [], color: "blue" }];
+  const next = adoptInto([dragged, other], list, dragged);
+  assert.equal(next[0], dragged);
+  assert.deepEqual(dragged, { id: "a", points: [{ time: 1, price: 9 }] }, "not the points from before the drag");
+  assert.deepEqual(next[1], list[1]);
+  // The end of the drag takes the rest in.
+  assert.deepEqual(adoptInto(next, list)[0], list[0]);
 });

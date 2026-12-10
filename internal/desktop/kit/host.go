@@ -27,6 +27,9 @@ const (
 	RightOf                     // to the right of its anchor, their tops in line; to its left when there is no room
 	Above                       // over its anchor, their left edges in line; below it when there is no room above
 	Centered                    // in the middle of the window: a dialog
+	// AtPoint has its top left corner on its anchor's, and moves up and left to fit the window: a right-click
+	// menu at the pointer (30.12).
+	AtPoint
 )
 
 // popupMargin is between a popup and the window's edge, in dp.
@@ -48,6 +51,7 @@ type Popup struct {
 	At      image.Rectangle // without From: what it hangs from, in pixels of the window, such as the place of a right click
 	Place   Placement       // Centered hangs from nothing
 	Gap     unit.Dp         // between it and what it hangs from
+	Lift    unit.Dp         // RightOf: its top is this far above what it hangs from
 	Modal   bool            // nothing under it gets events: presses outside close it and reach nothing else
 	NoScrim bool            // a modal popup that leaves the window as light as it is, as TradingView's indicator settings
 	// Stay keeps a popup that isn't modal open at a press beside it, which reaches what it is on: a card
@@ -396,7 +400,11 @@ func (h *Host) Layout(gtx layout.Context, th *Theme) {
 				p.hangs = r
 			}
 		}
-		at := place(p.Place, p.hangs, size, window, margin, gtx.Dp(p.Gap))
+		hangs := p.hangs
+		if p.Place == RightOf {
+			hangs.Min.Y -= gtx.Dp(p.Lift)
+		}
+		at := place(p.Place, hangs, size, window, margin, gtx.Dp(p.Gap))
 		if p.KeepTop && p.Place == Centered {
 			if p.hasTop && p.topWindow == window {
 				at.Y = max(margin, min(p.top, window.Y-margin-size.Y))
@@ -498,6 +506,8 @@ func place(pl Placement, anchor image.Rectangle, size, window image.Point, margi
 		if left := anchor.Min.X - gap - size.X; !fitsX(at.X) && fitsX(left) {
 			at.X = left
 		}
+	case AtPoint:
+		at = anchor.Min
 	case Centered:
 		// The odd pixel is before it, where TradingView's change-interval box has it.
 		at = image.Pt((window.X-size.X+1)/2, (window.Y-size.Y+1)/2)

@@ -1,47 +1,219 @@
 //go:build js && wasm
 
 // Command tradecraft-web is TradeCraft's page for a browser: the desktop app's shell, compiled for
-// GOOS=js GOARCH=wasm and drawn by Gio into the page's canvas.
+// GOOS=js GOARCH=wasm and drawn by Gio into the page's canvas. The server serves it at /app
+// (internal/webapp, which builds it: go generate ./internal/webapp).
 //
-// Until stage 1c it is a stub that CI links, so that nothing native gets into the shell: its data, its
-// state and its preferences are in stub.go, and every load fails with "The web version isn't connected
-// yet." Stage 1c replaces them with the server's HTTP API, internal/state/remote and localStorage.
+// Its data is the server's HTTP API (internal/webclient), its state the server's, of which it keeps a
+// copy (internal/state/remote), and its preferences are in the browser's localStorage. The files here are
+// what touches the browser: fetch.go, events.go, socket.go, prefs.go, page.go, address.go, keys.go,
+// clipboard.go and gesture.go. When the page's address asks for it, bench.go measures the page and rects.go
+// says where things are in it.
 //
-//	GOOS=js GOARCH=wasm go build -o app.wasm ./cmd/tradecraft-web
+// A page runs on one thread. A callback of the browser's returns to it only when no goroutine can run,
+// and nothing the browser does for the page (an answer to a fetch, a timer, a message) happens before
+// that. So a callback never waits: it starts a goroutine, or sends without blocking.
 package main
 
 import (
+	"context"
+	"crypto/rand"
+	"fmt"
+	"strings"
+	"sync"
+	"syscall/js"
+	"time"
+
 	"gioui.org/app"
 	"gioui.org/op"
 
+	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/desktop/shell"
+	"tradecraft/internal/state/remote"
+	"tradecraft/internal/webclient"
+)
+
+// loadErrText is what the page says when the state didn't load, for loadErrToast, as today's page does.
+const (
+	loadErrText  = "Couldn't load your charts, lists and drawings: %v. Reload the page to try again. Changes in this tab aren't saved."
+	loadErrToast = time.Minute
+	// saveErrToast is how long "Couldn't save, trying again" stays, as on today's page.
+	saveErrToast = 8 * time.Second
 )
 
 func main() {
-	go func() {
-		w := new(app.Window)
-		sh := newShell(w.Invalidate)
-		w.Option(app.Title("TradeCraft"))
-		var ops op.Ops
-		for {
-			switch e := w.Event().(type) {
-			case app.DestroyEvent:
-				sh.Close()
-				return
-			case app.FrameEvent:
-				gtx := app.NewContext(&ops, e)
-				sh.Layout(gtx)
-				e.Frame(gtx.Ops)
-			}
-		}
-	}()
+	keepUploadBuffer(js.Global())
+	go run()
 	app.Main()
 }
 
-// newShell is the page's shell on the stubs. wake is the window's Invalidate.
-func newShell(wake func()) *shell.Shell {
-	return shell.New(shell.Config{
-		State: newStubState(), Data: stubData{}, Prefs: noPrefs{},
-		Web: true, Wake: wake,
+// run is the page: it asks the server for the state, makes the shell and lays it out in every frame.
+// The loader page shows until the first chart does.
+func run() {
+	id := clientID()
+	present := webclient.NewPresence(nil, nil)
+	client := &webclient.Client{Fetch: fetcher{id: id}, Dial: dial, Now: present.Now}
+	w := new(app.Window)
+	nav := js.Global().Get("navigator")
+	goos := webclient.PlatformOf(text(nav.Get("platform")), text(nav.Get("userAgent")))
+	// The program's own system is "js": text fields take the visitor's editing keys, ⌘Z on a Mac.
+	kit.SetPlatform(goos)
+	query := pageQuery(js.Global())
+	show := func(title string) { setTitle(js.Global(), title) }
+	m := newMeasurement(query, client, w.Invalidate)
+	if m != nil {
+		show = nil // the title is for the result
+	}
+	sh, st := open(client, goos, query, show, w.Invalidate)
+	// Gio sets the title when its window opens: it is to set the one there is.
+	w.Option(app.Title(js.Global().Get("document").Get("title").String()))
+	started := sync.OnceFunc(keepHistory(js.Global()))
+
+	if m == nil {
+		keepTheme(st)
+	}
+	watchPresence(present, st)
+	watchLeaving(st)
+	watchInput(js.Global(), js.Global().Get("document").Call("getElementById", "giowindow"), sh)
+	events{
+		origin:     "http:" + id,
+		state:      func(keys []string, origin string) { st.Remote(origin, keys) },
+		indicators: sh.IndicatorsChanged,
+		// Also the first time: what was changed between the state's answer and the stream's start came
+		// with no event. A chart that couldn't load while the server was away loads now.
+		opened: func() {
+			st.Resync()
+			sh.Reconnected()
+		},
+	}.listen()
+	drawFrames(w, sh, m, newRects(js.Global(), query, pixelRatio), started)
+}
+
+// drawFrames lays sh out in every frame of w until the window is gone. started is called once w is open, and
+// m measures the frames and r keeps where things are in them, if they aren't nil.
+func drawFrames(w *app.Window, sh *shell.Shell, m *measurement, r *rects, started func()) {
+	ready := false
+	var ops op.Ops
+	for {
+		ev := w.Event()
+		started()
+		switch e := ev.(type) {
+		case app.DestroyEvent:
+			sh.Close()
+			return
+		case app.FrameEvent:
+			t0 := time.Now()
+			gtx := app.NewContext(&ops, e)
+			moved := m.step(gtx, sh)
+			sh.Layout(gtx)
+			build := time.Since(t0)
+			r.frame(e.Source)
+			e.Frame(gtx.Ops)
+			total := time.Since(t0)
+			if !ready && sh.Loaded() {
+				// The frame with the first chart, or with why there is none, is drawn: the loader page
+				// goes (boot.js).
+				ready = true
+				if f := js.Global().Get("tcReady"); f.Type() == js.TypeFunction {
+					f.Invoke()
+				}
+			}
+			m.frameDone(sh, build, total, moved)
+		}
+	}
+}
+
+// inputUser is what the page's input goes to besides Gio: the shell.
+type inputUser interface {
+	clipboardUser
+	Blur()
+	InField() bool
+	Pinch(factor float64, x, y float32)
+}
+
+// watchInput does what Gio's browser backend leaves out of keys, text fields, the clipboard, the mouse and
+// the fingers. canvas is the element that Gio's canvas is in.
+func watchInput(window, canvas js.Value, sh inputUser) {
+	area := gioTextArea()
+	watchFocus(window, area, sh)
+	forwardKeys(window, area)
+	cancelBrowserUndo(window)
+	commitCompositions(window, area)
+	watchClipboard(window, sh)
+	fingers := countFingers(canvas)
+	muteMouse(canvas, fingers)
+	keepContextMenu(canvas)
+	followPress(window, canvas, area, fingers)
+	watchGestures(canvas, fingers, pixelRatio, sh.Pinch)
+}
+
+// open asks the server for the state, which it waits for, and makes the shell on it. goos is the
+// visitor's system, query what the page's address asks for, onTitle what is told the page's title, and wake
+// the window's Invalidate. When the state didn't load, the shell shows the defaults, or the address's
+// chart, and says so, and the store saves nothing.
+func open(client *webclient.Client, goos, query string, onTitle func(title string), wake func()) (*shell.Shell, *remote.Store) {
+	// The shell is made after the store, and a save can't fail before there is a shell to change the
+	// state. A message that came early all the same is kept for it.
+	var sh *shell.Shell
+	var early []string
+	say := func(text string) {
+		if sh == nil {
+			early = append(early, text)
+			return
+		}
+		sh.Toast(text, kit.Failure, saveErrToast)
+	}
+	st := remote.Open(context.Background(), remote.Options{
+		Transport: client,
+		OnError:   func(err error) { say(saveErrText(err)) },
 	})
+	cfg := shell.Config{
+		State: st, Data: client, Prefs: localPrefs{}, GOOS: goos,
+		Web: true, Now: time.Now, Wake: wake, OpenURL: openURL, DataDir: st.DataDir(),
+		Visible: pageVisible, OnTitle: onTitle,
+	}
+	if benchMode(query) != "" {
+		cfg.Prefs = nil // a page that measures has the defaults and its own chart, and keeps nothing
+	} else {
+		cfg.Initial.Symbol, cfg.Initial.TF = webclient.ParseAddress(query)
+	}
+	sh = shell.New(cfg)
+	if err := st.LoadErr(); err != nil {
+		sh.Toast(fmt.Sprintf(loadErrText, err), kit.Failure, loadErrToast)
+	}
+	for _, text := range early {
+		sh.Toast(text, kit.Failure, saveErrToast)
+	}
+	return sh, st
+}
+
+// saveErrText is what the page says of an error the store reports. A save that failed is tried again, in
+// today's page's words, also when it failed because the server isn't the page's any more. Such a server
+// found with nothing to save is no failed save, and the error says what to do, so it is shown as it is,
+// with a capital letter.
+func saveErrText(err error) string {
+	if remote.OtherServer(err) {
+		text := err.Error()
+		return strings.ToUpper(text[:1]) + text[1:]
+	}
+	return fmt.Sprintf("Couldn't save, trying again: %v", err)
+}
+
+// clientID is the page's id for the server: 8 characters of a-z and 0-9, new for every load.
+func clientID() string {
+	const letters = "abcdefghijklmnopqrstuvwxyz0123456789"
+	b := make([]byte, 8)
+	rand.Read(b) // never fails: the browser's crypto.getRandomValues
+	for i := range b {
+		b[i] = letters[int(b[i])%len(letters)]
+	}
+	return string(b)
+}
+
+// text is a JavaScript value that is a string, or "".
+func text(v js.Value) string {
+	if v.Type() != js.TypeString {
+		return ""
+	}
+	return v.String()
 }

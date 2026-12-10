@@ -19,9 +19,22 @@ import (
 // gives it 0.28 (web/js/chart.js setStretchFactor).
 const paneStretch = 0.5
 
-// paneMinMove is the price step of an indicator pane's scale: Lightweight Charts' default price format,
-// precision 2, which the browser's indicator series keep.
-const paneMinMove = 0.01
+// paneMin is the least height of a pane, in dp: a drag of the line between two panes stops there (30.7), and a
+// smaller window keeps every pane at least as high while it has room for that.
+const paneMin = 30.0
+
+// paneMinDecimals is the fewest decimals that an indicator pane's numbers have: Lightweight Charts' default price
+// format, which the browser's indicator series keep. A share whose prices are whole has a MACD between them.
+const paneMinDecimals = 2
+
+// studyDecimals is how many decimals the numbers of a study in pane (Study.Pane) have, unless it has its own
+// Precision: the symbol's, and in a pane of its own at least paneMinDecimals.
+func (f *frame) studyDecimals(pane int) int {
+	if pane == 0 {
+		return f.decimals
+	}
+	return max(f.decimals, paneMinDecimals)
+}
 
 // paneFrame is an indicator pane in a frame: the pane below the price pane that shows the studies of one
 // Study.Pane.
@@ -76,6 +89,154 @@ func paneHeights(dst []int, avail float64, n int, stretch float64) []int {
 	return dst
 }
 
+// weightedHeights is paneHeights with each pane's own share: avail device pixels split in the proportions of
+// weights, the price pane's first, each but the last rounded and the last what is left, rounded up.
+func weightedHeights(dst []int, avail float64, weights []float64) []int {
+	dst = dst[:0]
+	sum := 0.0
+	for _, w := range weights {
+		sum += w
+	}
+	used := 0
+	for i, w := range weights {
+		var h int
+		if i == len(weights)-1 {
+			h = int(math.Ceil(avail - float64(used)))
+		} else {
+			h = int(math.Round(avail * w / sum))
+		}
+		used += h
+		dst = append(dst, h)
+	}
+	return dst
+}
+
+// keepLeast raises each of hs that is under least px to it, taking the room from the highest of the others, while
+// they have it: no pane is lost in a window made smaller.
+func keepLeast(hs []int, least int) {
+	total := 0
+	for _, h := range hs {
+		total += h
+	}
+	if total < least*len(hs) {
+		return
+	}
+	for i := range hs {
+		for hs[i] < least {
+			top := 0
+			for j := range hs {
+				if hs[j] > hs[top] {
+					top = j
+				}
+			}
+			take := min(least-hs[i], hs[top]-least)
+			if take <= 0 {
+				break
+			}
+			hs[i] += take
+			hs[top] -= take
+		}
+	}
+}
+
+// paneOwnerOf is the owner of the indicator pane of Study.Pane num: its first study's ID, or "pane N" for a study
+// without one (paneFrame.owner).
+func (c *Chart) paneOwnerOf(num int) string {
+	for i := range c.studies {
+		if c.studies[i].Pane == num {
+			if id := c.studies[i].ID; id != "" {
+				return id
+			}
+			break
+		}
+	}
+	return "pane " + strconv.Itoa(num)
+}
+
+// paneOwners is the owners of the panes the chart has now, the price pane's "" first.
+func (c *Chart) paneOwners() []string {
+	own := []string{""}
+	for _, num := range c.paneNums {
+		own = append(own, c.paneOwnerOf(num))
+	}
+	return own
+}
+
+// followPanes puts the dragged shares in the order of the panes the chart has now: a pane that stays keeps its
+// share, one that went is remembered, one that comes back gets its share again, and a new one gets the default
+// share beside the price pane's (P: TradingView keeps the others' heights).
+func (c *Chart) followPanes() {
+	if c.paneW == nil {
+		return
+	}
+	own := c.paneOwners()
+	if slices.Equal(own, c.paneWOwn) {
+		return
+	}
+	w0 := c.paneW[0]
+	for i, o := range c.paneWOwn {
+		if i > 0 && i < len(c.paneW) && !slices.Contains(own, o) && w0 > 0 {
+			if c.paneWGone == nil {
+				c.paneWGone = map[string]float64{}
+			}
+			c.paneWGone[o] = c.paneW[i] / w0
+		}
+	}
+	w := []float64{w0}
+	for _, o := range own[1:] {
+		switch i := slices.Index(c.paneWOwn, o); {
+		case i > 0 && i < len(c.paneW):
+			w = append(w, c.paneW[i])
+		case c.paneWGone[o] > 0:
+			w = append(w, c.paneWGone[o]*w0)
+		default:
+			w = append(w, paneStretch*w0)
+		}
+	}
+	c.paneW, c.paneWOwn = w, own
+}
+
+// paneHeightsNow is the heights of the price pane and n indicator panes in avail device pixels: the shares the
+// user dragged them to (PaneWeights), or else the default ones.
+func (c *Chart) paneHeightsNow(dst []int, avail float64, n int, f *frame) []int {
+	c.followPanes()
+	if len(c.paneW) != n+1 {
+		c.paneW, c.paneWOwn = nil, nil // n + 1 owners always follow, so this is a list SetPaneWeights gave wrong
+		dst = paneHeights(dst, avail, n, paneStretch)
+	} else {
+		dst = weightedHeights(dst, avail, c.paneW)
+	}
+	if n > 0 {
+		keepLeast(dst, f.px(paneMin))
+	}
+	return dst
+}
+
+// PaneWeights is each pane's share of the height, the price pane's first: those of a drag of the line between
+// panes, or the default ones (1, and paneStretch for each indicator pane).
+func (c *Chart) PaneWeights() []float64 {
+	c.followPanes()
+	if c.paneW != nil {
+		return slices.Clone(c.paneW)
+	}
+	w := []float64{1}
+	for range c.paneNums {
+		w = append(w, paneStretch)
+	}
+	return w
+}
+
+// SetPaneWeights gives the panes the chart has now these shares, the price pane's first; nil, or as many as
+// there aren't panes, is the default ones. They last for the window's life, as a layout's heights do on
+// TradingView (decision 26): another symbol has the same panes.
+func (c *Chart) SetPaneWeights(w []float64) {
+	c.paneW, c.paneWOwn = slices.Clone(w), nil
+	if w != nil {
+		c.paneWOwn = c.paneOwners()
+	}
+	c.modes.ver++
+}
+
 // separator is how many device pixel rows the line between two panes has: 1 dp, in whole pixels.
 func (f *frame) separator() int { return f.lineWidth() }
 
@@ -101,15 +262,19 @@ func (c *Chart) paneScales(f *frame) {
 	m := c.margins()
 	for k := range f.panes {
 		p := &f.panes[k]
-		p.volume, p.precision, p.dec, p.owner = false, 0, f.decimals, ""
+		p.volume, p.precision, p.dec, p.owner = false, 0, f.studyDecimals(p.pane), c.paneOwnerOf(p.pane)
 		for i := range c.studies {
 			if c.studies[i].Pane == p.pane {
-				p.volume, p.precision, p.owner = c.studies[i].VolumeFormat, c.studies[i].Precision, c.studies[i].ID
+				p.volume, p.precision = c.studies[i].VolumeFormat, c.studies[i].Precision
 				break
 			}
 		}
-		if p.owner == "" {
-			p.owner = "pane " + strconv.Itoa(p.pane)
+		minMove := scale.MinMove(p.dec) // the finest step that the labels can write
+		switch {
+		case p.volume:
+			minMove = scale.MinMove(paneMinDecimals)
+		case p.precision > 0:
+			minMove = scale.MinMove(p.precision)
 		}
 		lo, hi := c.studySpan(f, p.pane, math.Inf(1), math.Inf(-1))
 		p.empty = lo > hi
@@ -122,7 +287,7 @@ func (c *Chart) paneScales(f *frame) {
 			conv.Log = set.manualLog
 			p.ps = scale.ManualPriceScale(p.h, *set.manual, conv, false)
 		} else {
-			p.ps = scale.NewPriceScaleIn(p.h, lo, hi, paneMinMove, conv, false)
+			p.ps = scale.NewPriceScaleIn(p.h, lo, hi, minMove, conv, false)
 			if set != nil && set.fixed && !p.empty { // the range that A, turned off, keeps from here on
 				r := p.ps.Range()
 				set.manual, set.manualLog = &r, p.ps.Conv.Log
@@ -133,11 +298,9 @@ func (c *Chart) paneScales(f *frame) {
 		if p.empty {
 			continue
 		}
-		p.ticks = p.ps.Ticks(fontSize, paneMinMove)
+		p.ticks = p.ps.Ticks(fontSize, minMove)
 		for i := range p.ticks {
-			if t := &p.ticks[i]; p.volume || t.Price < 0 {
-				t.Label = p.label(t.Price)
-			}
+			p.ticks[i].Label = p.label(p.ticks[i].Price)
 		}
 	}
 	c.dropPaneScales(f.panes)

@@ -22,4 +22,7 @@ const (
 	// Tall is the field of TradingView's change-interval box: 48 dp high with corners of 8 dp and 16 sp
 	// text. A button has no such size and is Regular.
 	Tall
+	// Inline is the field of TradingView's colour popup (measurements 30.3): 26 dp high with corners of 4 dp,
+	// 14 sp text and 5 dp to it. A button has no such size and is Regular.
+	Inline
 )

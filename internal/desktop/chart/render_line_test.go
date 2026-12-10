@@ -780,7 +780,7 @@ func TestBaselineIsInTheMiddle(t *testing.T) {
 					l, _ := typeChart(Line, fixtureBars(t, 3000))
 					l.SetMode(mode)
 					l.SetInverted(inverted)
-					l.view, l.fresh = c.view, false
+					l.view, l.fresh, l.axisW = c.view, false, c.axisW
 					var r input.Router
 					var ops op.Ops
 					if layoutIn(l, &r, &ops, gtx); l.last.ps != f.ps {

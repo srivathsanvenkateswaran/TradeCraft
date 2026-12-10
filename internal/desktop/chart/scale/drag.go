@@ -16,6 +16,10 @@ func PriceDragCoeff(h, startY, y float64) float64 {
 	return math.Max(0.1, (s0+(h-1)*pad)/(x+(h-1)*pad))
 }
 
+// PriceWheelCoeff is PriceDragCoeff for a wheel event over the price axis at y, deltaY in CSS pixels: on
+// tradingview.com it does what dragging the axis from there by 0.3 of it does.
+func PriceWheelCoeff(h, y, deltaY float64) float64 { return PriceDragCoeff(h, y, y+0.3*deltaY) }
+
 // ScaleAroundCenter is the range with its length multiplied by coeff about its middle. A range
 // with no length, or no finite one, is returned as it is.
 func (r Range) ScaleAroundCenter(coeff float64) Range {

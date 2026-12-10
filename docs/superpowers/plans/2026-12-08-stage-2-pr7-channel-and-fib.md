@@ -23,7 +23,7 @@ The overview's apply. For this PR:
 
 - **A channel whose first two points are on one bar.** The browser divides by `b.x − a.x || 1`. Expected: the second line is the first moved by the third point's distance, with no division by zero and no NaN. Task D45 `TestAChannelOnOneBar`.
 - **A Fib drawn downward, or with both points at one price.** Expected: level 1 is the first click and level 0 the second, whichever is higher; with one price every level is on it and the labels don't divide. Task D46 `TestAFibEitherWay`, `TestAFlatFib`.
-- **A `style.levels` somebody edited by hand:** a level without `value`, a value of text, a colour that isn't one, 200 levels. Expected: a level without a finite value isn't drawn and is kept; a bad colour reads as #808080; 200 levels draw. Task D46 `TestOddLevels`.
+- **A `style.levels` somebody edited by hand:** a level without `value`, a value of text, a colour that isn't one, 200 levels. Expected: a level without a finite value isn't drawn and is kept; a bad colour reads as the default level's colour for its value, or else #808080; 200 levels draw. Task D46 `TestOddLevels`.
 
 ---
 
@@ -106,7 +106,7 @@ What the app writes: `{"id": …, "type": "fib", "points": [two], "color": "#808
 - Consumes: `RowLevels`, `openDrawSettings`, `styleValue`, `setStyle`, `kit.Checkbox`, `kit.TextField` (`Numeric`), `kit.Swatch`.
 - Produces: the keys `style.levels.N.visible`, `style.levels.N.value`, `style.levels.N.color` and `style.levels.*.color` in `styleValue` and `setStyle`. The first write of any of them on a drawing without `style.levels` writes the default list first.
 
-Measured (25.4, 25.5): the dialog is 457 dp wide. **Style**: Trend line, a check and a colour #808080 (the diagonal: the key `color`; unticked hides it by an alpha of 0 (P)); Levels line, a width; the 24 level rows in two columns of twelve, each a checkbox, a number field with the value, and a colour button. **Coordinates**: #1, #2. No Text tab. Extend, "Use one color", Background, Reverse, Prices, Levels, Labels, Text, Font size and "Fib levels based on log scale" aren't built.
+Measured (25.4, 25.5): the dialog is 457 dp wide. **Style**: Trend line, a check and a colour #808080 (the diagonal: the key `color`; the check is `style.trendLine`, absent for ticked, and unticked leaves the diagonal out and `color` as it is, so the levels, the marks and the browser's own levels keep their colour (P)); Levels line, a width; the 24 level rows in two columns of twelve, each a checkbox, a number field with the value, and a colour button. **Coordinates**: #1, #2. No Text tab. Extend, "Use one color", Background, Reverse, Prices, Levels, Labels, Text, Font size and "Fib levels based on log scale" aren't built.
 
 This task needs PR 5. If PR 5 hasn't merged when the track reaches it, the `Behaviour.Settings` part and its `drawings` test are built now and the shell's part waits as the first commit after the rebase onto PR 5; the pull request says which.
 

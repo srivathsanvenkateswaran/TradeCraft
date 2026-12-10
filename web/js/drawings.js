@@ -85,6 +85,100 @@ export const TOOLS = [
 export const TOOL_BY_ID = Object.fromEntries(TOOLS.map((t) => [t.id, t]));
 export const FIB_LEVELS = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1, 1.618];
 
+const isPoint = (p) => Number.isFinite(p?.time) && Number.isFinite(p?.price);
+
+/**
+ * Whether this page draws d and lets it be selected: a type it has a tool for, not hidden, on the price pane
+ * (no "pane": the desktop app's drawings in an indicator's pane have its uid there, and this page has nowhere
+ * to draw them), and with as many points as the tool reads, each with a finite time and price. Any other
+ * drawing, which a newer version or the desktop app wrote or which a file got by hand, stays in the file as it
+ * is.
+ */
+export function isShown(d) {
+  if (d === null || typeof d !== "object" || d.type === "cursor" || !Object.hasOwn(TOOL_BY_ID, d.type)) return false;
+  if (typeof d.pane === "string" && d.pane !== "") return false;
+  const p = d.points;
+  return d.hidden !== true && Array.isArray(p) && p.length >= TOOL_BY_ID[d.type].points && p.every(isPoint);
+}
+
+/** Whether a press on d moves it. On a locked drawing the chart pans instead, as on TradingView. */
+export function draggable(d) {
+  return isShown(d) && d.locked !== true;
+}
+
+/**
+ * What Remove all leaves of a symbol's drawings: the locked ones, as TradingView keeps them while
+ * "Always remove locked drawings" is off, and those this page doesn't show, which the user can't see.
+ */
+export function keptByRemoveAll(items) {
+  return items.filter((d) => !isShown(d) || d.locked === true);
+}
+
+const isPosition = (d) => d.type === "long" || d.type === "short";
+// The types hitTest takes as a box between their first two points.
+const BOXES = ["rect", "fib", "measure", "long", "short"];
+
+/**
+ * A long or short position's prices. points[0] is the entry and points[1]'s price the stop; the target is
+ * d.target when the file has it, else as many times the risk as d.rr says, or twice.
+ */
+export function positionLevels(d) {
+  const dir = d.type === "long" ? 1 : -1;
+  const entry = d.points[0].price;
+  const risk = Math.abs(entry - d.points[1].price) || entry * 0.01;
+  const target = Number.isFinite(d.target) ? d.target : entry + dir * risk * (d.rr || 2);
+  return { dir, risk, stop: entry - dir * risk, target };
+}
+
+/** Sets a position's rr from its target, for a page that doesn't read target yet. Returns d. */
+export function withRR(d) {
+  if (isPosition(d) && Number.isFinite(d.target)) {
+    const { risk } = positionLevels(d);
+    d.rr = Math.abs(d.target - d.points[0].price) / risk;
+  }
+  return d;
+}
+
+/**
+ * Puts item's point number i, which a handle's drag moved from where orig has it, at pt's time and price.
+ * A position's entry stops at its target, so that the target stays on its side: measurements 25 don't say
+ * what TradingView does there, and a target behind the entry would be drawn elsewhere by a page that
+ * reads rr.
+ */
+export function draggedHandle(orig, item, i, pt) {
+  let price = pt.price;
+  if (i === 0 && isPosition(item) && Number.isFinite(item.target))
+    price = item.type === "long" ? Math.min(price, item.target) : Math.max(price, item.target);
+  item.points[i] = { ...orig.points[i], time: pt.time, price };
+}
+
+/**
+ * Moves item, dragged by its body from where orig has it, to the times in `times` (one per point; null
+ * where the bar has none, and that point stays). priceAt(p) is the price the drag puts price p at: the
+ * same distance on screen, or null where the scale has none. As on TradingView (measurements 25.1), a
+ * line's points each move by the drag on screen, so on a log scale the ratio of their prices holds; a
+ * position's entry moves with the pointer and its stop and target keep their price distance from it.
+ */
+export function draggedBody(orig, item, times, priceAt) {
+  if (isPosition(orig)) {
+    const entry = priceAt(orig.points[0].price);
+    if (entry == null) return;
+    const delta = entry - orig.points[0].price;
+    item.points = orig.points.map((p, i) => (times[i] == null ? p : { ...p, time: times[i], price: p.price + delta }));
+    movedPosition(orig, item);
+    return;
+  }
+  item.points = orig.points.map((p, i) => {
+    const price = priceAt(p.price);
+    return times[i] == null || price == null ? p : { ...p, time: times[i], price };
+  });
+}
+
+/** After item was dragged by its body from where orig was: its target moves as far as its entry. */
+export function movedPosition(orig, item) {
+  if (isPosition(item) && Number.isFinite(orig.target)) item.target = orig.target + (item.points[0].price - orig.points[0].price);
+}
+
 // Shift: the end point `b` locked to the nearest 45° step from `a` (pixels). axis says when the
 // result is flat ("h") or upright ("v"), so callers can copy the anchor's price or time exactly.
 export function constrain45(a, b) {
@@ -175,6 +269,8 @@ export class DrawingLayer {
   }
 
   drawOne(ctx, size, d, active) {
+    // The drawing being placed has fewer points than its tool until the last click.
+    if (d !== this.temp && !isShown(d)) return;
     const pts = d.points.map((p) => ({
       x: this.x(p.time),
       y: this.y(p.price),
@@ -182,6 +278,8 @@ export class DrawingLayer {
     }));
     if (pts.some((p) => p.x == null || p.y == null)) return;
     const color = d.color || COLORS.line;
+    // The desktop app's Background check box, unticked (style.fillVisible: false): no fill.
+    const filled = !(d.style && d.style.fillVisible === false);
     ctx.strokeStyle = color;
     ctx.fillStyle = color;
     ctx.lineWidth = active ? 2 : 1.5;
@@ -259,22 +357,26 @@ export class DrawingLayer {
           const off =
             c.y - (a.y + ((b.y - a.y) * (c.x - a.x)) / (b.x - a.x || 1));
           line(a.x, a.y + off, b.x, b.y + off);
-          ctx.globalAlpha = 0.08;
-          ctx.beginPath();
-          ctx.moveTo(a.x, a.y);
-          ctx.lineTo(b.x, b.y);
-          ctx.lineTo(b.x, b.y + off);
-          ctx.lineTo(a.x, a.y + off);
-          ctx.closePath();
-          ctx.fill();
-          ctx.globalAlpha = 1;
+          if (filled) {
+            ctx.globalAlpha = 0.08;
+            ctx.beginPath();
+            ctx.moveTo(a.x, a.y);
+            ctx.lineTo(b.x, b.y);
+            ctx.lineTo(b.x, b.y + off);
+            ctx.lineTo(a.x, a.y + off);
+            ctx.closePath();
+            ctx.fill();
+            ctx.globalAlpha = 1;
+          }
         }
         break;
       }
       case "rect": {
-        ctx.globalAlpha = 0.12;
-        ctx.fillRect(a.x, a.y, b.x - a.x, b.y - a.y);
-        ctx.globalAlpha = 1;
+        if (filled) {
+          ctx.globalAlpha = 0.12;
+          ctx.fillRect(a.x, a.y, b.x - a.x, b.y - a.y);
+          ctx.globalAlpha = 1;
+        }
         ctx.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y);
         break;
       }
@@ -300,7 +402,7 @@ export class DrawingLayer {
       case "measure": {
         const up = b.price >= a.price;
         ctx.fillStyle = (up ? COLORS.up : COLORS.down) + "0.15)";
-        ctx.fillRect(a.x, a.y, b.x - a.x, b.y - a.y);
+        if (filled) ctx.fillRect(a.x, a.y, b.x - a.x, b.y - a.y);
         ctx.strokeStyle = (up ? COLORS.up : COLORS.down) + "1)";
         line((a.x + b.x) / 2, a.y, (a.x + b.x) / 2, b.y);
         const bars = Math.round(
@@ -320,11 +422,8 @@ export class DrawingLayer {
       }
       case "long":
       case "short": {
-        // first point = entry, second point sets the stop (its price) and the width (its time); target = 2R
-        const dir = d.type === "long" ? 1 : -1;
-        const risk = Math.abs(a.price - b.price) || a.price * 0.01;
-        const stop = a.price - dir * risk,
-          target = a.price + dir * risk * (d.rr || 2);
+        // first point = entry, second point sets the stop (its price) and the width (its time)
+        const { dir, risk, stop, target } = positionLevels(d);
         const ys = this.y(stop),
           yt = this.y(target);
         const x1 = Math.min(a.x, b.x),
@@ -352,7 +451,7 @@ export class DrawingLayer {
         );
         ctx.fillStyle = "#787b86";
         label(
-          `Entry ${price(a.price)}  R:R ${(d.rr || 2).toFixed(1)}`,
+          `Entry ${price(a.price)}  R:R ${(Math.abs(target - a.price) / risk).toFixed(1)}`,
           x1 + 4,
           a.y - 9,
         );
@@ -366,7 +465,8 @@ export class DrawingLayer {
       default:
         break;
     }
-    if (active) {
+    // A locked drawing shows no handles while it is selected, as on TradingView: they can't be dragged.
+    if (active && d.locked !== true) {
       ctx.fillStyle = "#fff";
       ctx.strokeStyle = color;
       ctx.lineWidth = 1.5;
@@ -381,6 +481,7 @@ export class DrawingLayer {
 
   // Index of the drawing's point under (x, y), or -1, for resizing by its handles.
   handleAt(d, x, y) {
+    if (!isShown(d)) return -1;
     return d.points.findIndex(
       (p) => Math.hypot(this.x(p.time) - x, this.y(p.price) - y) <= 7,
     );
@@ -400,6 +501,7 @@ export class DrawingLayer {
       return Math.hypot(x - (p.x + t * dx), y - (p.y + t * dy));
     };
     for (const d of this.items) {
+      if (!isShown(d)) continue;
       const pts = d.points.map((p) => ({
         x: this.x(p.time),
         y: this.y(p.price),
@@ -416,12 +518,18 @@ export class DrawingLayer {
           x >= a.x - 4 && x <= a.x + 120 && Math.abs(y - a.y) < 12
             ? 0
             : Infinity;
-      else if (["rect", "fib", "measure", "long", "short"].includes(d.type)) {
+      else if (BOXES.includes(d.type)) {
+        // A position's box reaches from its stop to its target, which may be far from both points.
+        const ys = [a.y, b.y];
+        if (isPosition(d)) {
+          const { stop, target } = positionLevels(d);
+          ys.push(this.y(stop) ?? a.y, this.y(target) ?? a.y);
+        }
         const inside =
           x >= Math.min(a.x, b.x) - 4 &&
           x <= Math.max(a.x, b.x, a.x + 40) + 4 &&
-          y >= Math.min(a.y, b.y) - 40 &&
-          y <= Math.max(a.y, b.y) + 40;
+          y >= Math.min(...ys) - 40 &&
+          y <= Math.max(...ys) + 40;
         dist = inside ? 3 : Infinity;
       } else if (b) {
         const far = (p, q, both) => {

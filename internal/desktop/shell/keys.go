@@ -23,6 +23,9 @@ const (
 	cmdResetView                 // back to the latest bars with auto scale
 	cmdIndicators                // the Indicators dialog
 	cmdGoTo                      // the Go to dialog
+	cmdUndo                      // the drawings' undo stack: back (undo.go)
+	cmdRedo                      // and forth
+	cmdHideAll                   // the drawing column's Hide: all drawings hidden, or shown again (drawmodes.go)
 )
 
 // bindings is every shortcut of the app: the one table tooltips and menus print from. Web is false for a
@@ -38,6 +41,56 @@ var bindings = []struct {
 	{kit.Shortcut{Mods: key.ModAlt, Key: "R"}, cmdResetView, true},
 	{indicatorsKeys, cmdIndicators, true},
 	{goToKeys, cmdGoTo, true},
+	// key.ModShortcut is the system's: ⌘ on a Mac and Ctrl elsewhere, by Config.GOOS (keysOf).
+	{kit.Shortcut{Mods: key.ModShortcut, Key: "Z"}, cmdUndo, true},
+	{kit.Shortcut{Mods: key.ModShortcut, Key: "Y"}, cmdRedo, true},
+	// ⌘⌥H, Ctrl+Alt+H elsewhere (measurements 12 and 24.3). In a page a Mac may keep it for Hide Others
+	// (Task D69).
+	{hideAllKeys, cmdHideAll, true},
+}
+
+// keysOf is a binding's shortcut on the system the shell is for: key.ModShortcut, which Gio fixes when the
+// program is built, becomes ⌘ on a Mac and Ctrl elsewhere by Config.GOOS, which in a page is the visitor's.
+func (s *Shell) keysOf(k kit.Shortcut) kit.Shortcut {
+	if k.Mods.Contain(key.ModShortcut) {
+		k.Mods &^= key.ModShortcut
+		k.Mods |= shortcutMod(s.cfg.GOOS)
+	}
+	return k
+}
+
+// shortcutMod is the modifier of the system goos's shortcuts.
+func shortcutMod(goos string) key.Modifiers {
+	if goos == "darwin" || goos == "ios" {
+		return key.ModCommand
+	}
+	return key.ModCtrl
+}
+
+// PageHasAlt is whether ⌥ with letter, one of A to Z, is a shortcut of the app's in a page, which takes it
+// from the browser then. ⌥ with any other is the browser's: on Windows Alt+D is its address bar.
+func PageHasAlt(letter string) bool {
+	for _, b := range bindings {
+		if b.Web && b.Keys.Mods == key.ModAlt && b.Keys.Key == letter {
+			return true
+		}
+	}
+	for _, k := range append(armKeys(), instantKeys()...) { // ⌥T arms Trendline, ⌥H puts a Horizontal line
+		if k.Keys.Mods == key.ModAlt && k.Keys.Key == letter {
+			return true
+		}
+	}
+	return false
+}
+
+// PageHasAltShift is PageHasAlt for ⌥⇧ with letter: ⌥⇧R arms Rectangle (measurements 25.1).
+func PageHasAltShift(letter string) bool {
+	for _, k := range armKeys() {
+		if k.Keys.Mods == key.ModAlt|key.ModShift && k.Keys.Key == letter {
+			return true
+		}
+	}
+	return false
 }
 
 // indicatorsKeys opens the Indicators dialog, as on tradingview.com.
@@ -75,6 +128,7 @@ func (s *Shell) readKeys(gtx layout.Context) {
 		s.keys.held = ""
 		return
 	}
+	s.readEsc(gtx)
 	if s.keys.filters == nil {
 		s.keys.filters = s.keyFilters()
 	}
@@ -95,9 +149,12 @@ func (s *Shell) keyFilters() []event.Filter {
 	var fs []event.Filter
 	for _, b := range bindings {
 		if b.Web || !s.cfg.Web {
-			fs = append(fs, key.Filter{Name: key.Name(b.Keys.Key), Required: b.Keys.Mods})
+			k := s.keysOf(b.Keys)
+			fs = append(fs, key.Filter{Name: key.Name(k.Key), Required: k.Mods})
 		}
 	}
+	fs = append(fs, key.Filter{Name: key.NameLeftArrow}, key.Filter{Name: key.NameRightArrow})
+	fs = append(fs, drawKeyFilters()...)
 	// When ⌥ goes up before the letter, macOS sends the letter's release without ⌥, which the shortcut's
 	// filter doesn't match. The release of ⌥ ends the press then.
 	fs = append(fs, key.Filter{Name: key.NameAlt, Optional: key.ModAlt | key.ModCtrl | key.ModShift | key.ModCommand | key.ModSuper})
@@ -146,13 +203,30 @@ func (s *Shell) key(e key.Event) {
 		if s.keys.typedTo != nil {
 			break
 		}
-		if key.Name(b.Keys.Key) == e.Name && b.Keys.Mods == e.Modifiers && (b.Web || !s.cfg.Web) {
+		if k := s.keysOf(b.Keys); key.Name(k.Key) == e.Name && k.Mods == e.Modifiers && (b.Web || !s.cfg.Web) {
+			if b.Cmd == cmdUndo || b.Cmd == cmdRedo { // a held key goes on undoing, as in a field
+				s.run(b.Cmd)
+				return
+			}
 			if e.Name != s.keys.held {
 				s.keys.held = e.Name
 				s.run(b.Cmd)
 			}
 			return
 		}
+	}
+	if s.keys.typedTo == nil && s.drawKey(e) {
+		return
+	}
+	// The arrows move the chart by a bar, to older ones with the left one, as on tradingview.com. A key that is
+	// held goes on.
+	switch e.Name {
+	case key.NameLeftArrow:
+		s.chart.Pan(s.chart.Spacing())
+		return
+	case key.NameRightArrow:
+		s.chart.Pan(-s.chart.Spacing())
+		return
 	}
 	if e.Modifiers&^key.ModShift != 0 || len(e.Name) != 1 {
 		return
@@ -176,24 +250,28 @@ func (s *Shell) key(e key.Event) {
 	}
 }
 
-// run does c to the chart on screen. What it changes of the price scale is written to the pane (saveScale).
+// run does c to the chart on screen. What it changes of the price scale is written to the pane (saveScale), and
+// is an undo entry (viewEdit).
 func (s *Shell) run(c command) {
 	switch c {
 	case cmdLog:
-		s.chart.ToggleMode(scale.Log)
-		s.saveScale()
+		s.viewEdit(undoLog, func() { s.chart.ToggleMode(scale.Log); s.saveScale() })
 	case cmdPercent:
-		s.chart.ToggleMode(scale.Percent)
-		s.saveScale()
+		s.viewEdit(undoPercent, func() { s.chart.ToggleMode(scale.Percent); s.saveScale() })
 	case cmdInvert:
-		s.chart.SetInverted(!s.chart.Inverted())
-		s.saveScale()
+		s.viewEdit(undoInvert, func() { s.chart.SetInverted(!s.chart.Inverted()); s.saveScale() })
 	case cmdResetView:
 		s.chart.ResetView()
 	case cmdIndicators:
 		s.openPicker()
 	case cmdGoTo:
 		s.openGoTo()
+	case cmdUndo:
+		s.undo()
+	case cmdRedo:
+		s.redo()
+	case cmdHideAll:
+		s.toggleHideAll()
 	}
 }
 
@@ -201,7 +279,30 @@ func (s *Shell) run(c command) {
 // then goes elsewhere, so the shell forgets the held key. On the desktop the window loop calls it when
 // app.ConfigEvent has Focused false. In a browser Gio's Focused is about its hidden text area, not the
 // page, so the page's own blur event calls it (stage 1c).
-func (s *Shell) Blur() { s.keys.held = "" }
+//
+// The text box on the chart ends then, with its text kept (drawtext.go).
+func (s *Shell) Blur() {
+	s.keys.held = ""
+	s.text.blurred.Store(true)
+	s.cfg.Wake()
+}
+
+// InField is whether a text field has the keyboard, as of the last frame. A page that gets the browser's
+// focus back asks it, between frames.
+func (s *Shell) InField() bool { return s.focus.HasField() }
+
+// Selected is the selected text of the text field that has the keyboard, "" without one: what a page's
+// copy and cut events put on the clipboard. A page calls it from the browser's event, between frames.
+func (s *Shell) Selected() string { return s.focus.Selected() }
+
+// Replace types text over the selection of the text field that has the keyboard, or takes the selection
+// out when text is "": a page's paste and cut events. The field does it in the next frame, which Replace
+// asks for; one that is just getting the keyboard does too (kit.FocusSet.Replace). It may be called on any
+// goroutine.
+func (s *Shell) Replace(text string) {
+	s.focus.Replace(text)
+	s.cfg.Wake()
+}
 
 // onLetter has fn called with each letter A to Z, and "^", typed on the window, without a field or popup that
 // takes it. Shift+E is "E" too.

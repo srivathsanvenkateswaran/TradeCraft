@@ -116,7 +116,9 @@ func cleanBars(bars []series.Candle) (kept []series.Candle, dropped int) {
 
 // applyLoad shows the latest load's result once it has arrived, and reports whether there was one. A
 // failed load empties the chart but for the asked symbol's title, and the chart area says why. When Data
-// resolved the symbol to another id, the state gets that id, if the pane still has the one asked for.
+// resolved the symbol to another id, the window shows that id. The state gets it if this window chose the symbol
+// and the pane still has the one asked for. A window that wrote it for another one would send the pane as it knows
+// it, over what the other one changed meanwhile: a page sends the whole of the key, after a pause.
 func (s *Shell) applyLoad() bool {
 	r, ok := s.loads.Take()
 	if !ok {
@@ -132,6 +134,7 @@ func (s *Shell) applyLoad() bool {
 		s.goTo.wait = goToWait{}
 		s.loadErr, s.emptyLoad = r.Err, true
 		s.chart.SetSeries(&chart.Data{Symbol: s.asked.symbol, Tf: s.asked.tf})
+		s.showDrawings(&s.shown)
 		return true
 	}
 	l := r.Val
@@ -162,12 +165,12 @@ func (s *Shell) applyLoad() bool {
 	if got := l.data.Symbol; got != l.asked && s.shown.Symbol == l.asked {
 		// The shown view has it first, so that the write doesn't load the chart again.
 		s.shown.Symbol, s.asked.symbol = got, got
-		s.change(func(_ *state.State, p *state.Pane) {
-			if p.Symbol != nil && *p.Symbol == l.asked {
-				p.Symbol = &got
-			}
-		})
+		s.resolved = resolvedSymbol{l.asked, got}
+		if s.chose {
+			s.change(func(*state.State, *state.Pane) {}) // which writes it (update)
+		}
 	}
+	s.showDrawings(&s.shown) // the drawings of the symbol whose bars came
 	return true
 }
 

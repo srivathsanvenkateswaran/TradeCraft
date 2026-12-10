@@ -184,6 +184,7 @@ func TestDashesNeverOverlap(t *testing.T) {
 	for _, w := range []float64{1, 2} {
 		presets := map[string]Pattern{
 			"price line": PriceLine(w), "baseline middle": BaselineMiddle(w), "crosshair": Crosshair(w),
+			"dashed": Dashed(w), "dotted": Dotted(w),
 		}
 		for name, p := range presets {
 			minOff := math.Inf(1)

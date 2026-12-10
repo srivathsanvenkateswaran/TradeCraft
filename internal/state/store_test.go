@@ -396,6 +396,121 @@ func TestSubscribe(t *testing.T) {
 	}
 }
 
+// What the subscribers hear is in the order of the changes, also when goroutines make them at once, and a
+// subscriber that takes its time holds up neither View nor the next change.
+func TestSubscribersHearChangesInOrder(t *testing.T) {
+	delay(t, time.Hour)
+	st := open(t, t.TempDir())
+	var made, heard []string
+	hold, held := make(chan struct{}), make(chan struct{})
+	st.Subscribe(func(c Change) {
+		if c.Origin == "first" {
+			close(held)
+			<-hold
+		}
+		heard = append(heard, c.Origin)
+	})
+	change := func(origin string) {
+		st.Update(origin, func(s *State) {
+			made = append(made, origin)
+			s.Active = ptr(len(made))
+		})
+	}
+	var wg sync.WaitGroup
+	wg.Go(func() { change("first") })
+	<-held
+	change("second") // returns, though the first one's subscriber doesn't
+	mustPatch(t, st, `{"layout":"2"}`)
+	close(hold)
+	for g := range 4 {
+		wg.Go(func() {
+			for i := range 50 {
+				change(fmt.Sprint(g, ":", i))
+			}
+		})
+	}
+	wg.Wait()
+	want := slices.Insert(slices.Clone(made), 2, "http")
+	if !slices.Equal(heard, want) {
+		t.Errorf("made %q\nheard %q", want, heard)
+	}
+}
+
+// A subscriber that changes the state, and one that panics, leave the others their changes.
+func TestSubscriberThatChangesOrPanics(t *testing.T) {
+	delay(t, time.Hour)
+	st := open(t, t.TempDir())
+	var heard []string
+	st.Subscribe(func(c Change) {
+		switch heard = append(heard, c.Origin); c.Origin {
+		case "a":
+			st.Update("b", func(s *State) { s.Active = ptr(2) })
+		case "panics":
+			panic("in a subscriber")
+		}
+	})
+	st.Update("a", func(s *State) { s.Active = ptr(1) })
+	func() {
+		defer func() { recover() }()
+		st.Update("panics", func(s *State) { s.Active = ptr(3) })
+	}()
+	st.Update("c", func(s *State) { s.Active = ptr(4) })
+	if want := []string{"a", "b", "panics", "c"}; !slices.Equal(heard, want) {
+		t.Errorf("%q", heard)
+	}
+}
+
+// A patch names the keys whose values are new, and a key that is sent again as it is isn't one.
+func TestPatchTellsWhatChanged(t *testing.T) {
+	dir := t.TempDir()
+	st := open(t, dir)
+	mustPatch(t, st, `{"layout":"1","mine":{"a":1},"drawings":{"A":[],"B":[]}}`)
+	var got []Change
+	st.Subscribe(func(c Change) { got = append(got, c) })
+	mustPatch(t, st, `{}`)
+	mustPatch(t, st, `{"layout":"1","mine":{"a":1},"drawings":{"A":[]}}`)
+	if len(got) != 0 {
+		t.Errorf("nothing changed: %+v", got)
+	}
+	mustPatch(t, st, `{"layout":"1","mine":{"a":2},"drawings":{"B":null},"new":null}`)
+	if want := []Change{{"http", []string{"drawings", "mine", "new"}}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("%+v", got)
+	}
+	is(t, st, dir, `{"layout":"1","mine":{"a":2},"drawings":{"A":[]},"new":null}`)
+
+	// The file is indented and a page's patch isn't. A value that is kept as it came (an unknown key, an
+	// indicator's params, a paper account) is the same value after a restart all the same.
+	body := `{"mine":{"a":[1,{"b":"x y"}]},"panes":[{"symbol":"A","indicators":[{"id":"sma","params":{"length":20,"source":"close"},"colors":{"sma":"#ff0000"}}]}],` +
+		`"paper":{"cash":1,"orders":[{"id":1}]},"strategies":{"s":{"code":"a\n  b"}},"drawings":{"A":[{"id":"d","style":{"width":2,"dash":[1,2]}}]}}`
+	mustPatch(t, st, body)
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	again := open(t, dir)
+	got = nil
+	again.Subscribe(func(c Change) { got = append(got, c) })
+	mustPatch(t, again, body)
+	spaced := strings.NewReplacer(":", " : ", ",", " ,\n").Replace(`{"mine":{"a":[1,{"b":"x y"}]},"paper":{"cash":1,"orders":[{"id":1}]}}`)
+	mustPatch(t, again, spaced)
+	if len(got) != 0 {
+		t.Errorf("nothing changed after a restart: %+v", got)
+	}
+}
+
+func TestPick(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, `{"mine":[1],"layout":"1","panes":[]}`)
+	st := open(t, dir)
+	for want, keys := range map[string][]string{
+		`{"layout":"1","mine":[1]}`: {"mine", "nothing", "layout", "mine"},
+		`{}`:                        nil,
+	} {
+		if got := string(st.Pick(keys)); got != want {
+			t.Errorf("%q: %s", keys, got)
+		}
+	}
+}
+
 func TestOpenKeepsAnUnreadableFile(t *testing.T) {
 	delay(t, time.Hour)
 	const broken = `{"panes":[`
@@ -1138,19 +1253,20 @@ func TestPatchIfRefusesDrawingsBasedOnAnOlderList(t *testing.T) {
 		if err := json.Unmarshal([]byte(body), &p); err != nil {
 			t.Fatal(err)
 		}
-		return st.PatchIf("http", p, rev)
+		return st.PatchIf("http:tab", p, rev)
 	}
 	if err := patchIf(`{"drawings":{"A":[{"id":"a"},{"id":"x"}]}}`, rev); err != nil {
 		t.Fatal(err)
 	}
-	told := 0
-	defer st.Subscribe(func(Change) { told++ })()
+	var told []Change
+	defer st.Subscribe(func(c Change) { told = append(told, c) })()
 	if err := patchIf(`{"layout":"4","drawings":{"A":[{"id":"a"},{"id":"y"}]}}`, rev); !errors.Is(err, ErrDrawingsChanged) {
 		t.Fatalf("the second tab's patch: %v", err)
 	}
 	is(t, st, dir, `{"layout":"1","drawings":{"A":[{"id":"a"},{"id":"x"}]}}`)
-	if told != 0 {
-		t.Errorf("a refused patch was announced %d times", told)
+	// No subscriber hears of a refused patch, so no page gets a "state" event for it.
+	if len(told) != 0 {
+		t.Errorf("a refused patch was announced: %+v", told)
 	}
 	next, _ := st.Drawings()
 	if next == rev || next == "" {
@@ -1158,6 +1274,9 @@ func TestPatchIfRefusesDrawingsBasedOnAnOlderList(t *testing.T) {
 	}
 	if err := patchIf(`{"drawings":{"A":[{"id":"a"},{"id":"x"},{"id":"y"}]}}`, next); err != nil {
 		t.Fatal(err)
+	}
+	if want := []Change{{Origin: "http:tab", Keys: []string{"drawings"}}}; !reflect.DeepEqual(told, want) {
+		t.Errorf("the patch that was taken was announced as %+v", told)
 	}
 	is(t, st, dir, `{"layout":"1","drawings":{"A":[{"id":"a"},{"id":"x"},{"id":"y"}]}}`)
 
@@ -1179,7 +1298,9 @@ func TestPatchIfRefusesDrawingsBasedOnAnOlderList(t *testing.T) {
 	}
 }
 
-// The revision is the same for the same drawings, whoever opens the folder.
+// The revision is the same for the same stored drawings, whoever opens the folder: also with keys that
+// TradeCraft doesn't know, a symbol whose value is no list and a list with what is no drawing, which are
+// kept as they came. A change of another key leaves it.
 func TestDrawingsRevision(t *testing.T) {
 	dir := t.TempDir()
 	st := open(t, dir)
@@ -1187,8 +1308,12 @@ func TestDrawingsRevision(t *testing.T) {
 	if empty == "" || string(drawings) != "{}" {
 		t.Fatalf("no drawings: %q %s", empty, drawings)
 	}
-	mustPatch(t, st, `{"drawings":{"A":[{"id":"a"}]}}`)
+	mustPatch(t, st, `{"drawings":{"A":[{"id":"a","points":[{"time":1,"price":1.0}],"q":{"r":[1.0, 2]}}],"odd":{"weird": true},"B":[1,"x",null]}}`)
 	rev, _ := st.Drawings()
+	st.Update("desktop", func(s *State) { s.Layout = ptr("4") })
+	if after, _ := st.Drawings(); after != rev {
+		t.Errorf("an Update of the layout changed the drawings' revision")
+	}
 	if err := st.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -1216,4 +1341,151 @@ func TestPatchIfWithAnUpdateDuringItsWrite(t *testing.T) {
 		t.Fatalf("the patch: %v", err)
 	}
 	is(t, st, dir, `{"layout":"1","drawings":{"A":[{"id":"a"},{"id":"desktop"}]}}`)
+}
+
+// An element of a symbol's list that isn't an object, as a file from elsewhere may have, stays where it is:
+// the list still has its drawings, and an edit of it writes the element back and keeps no copy of the file.
+func TestAnElementThatIsNoObjectStaysInItsList(t *testing.T) {
+	delay(t, time.Hour)
+	a := `{"id":"a","type":"hline","points":[{"time":1,"price":1}]}`
+	for in, want := range map[string]string{
+		`{"drawings":{"S":[` + a + `,null]}}`:         `{"drawings":{"S":[` + a + `,null,{"id":"new","type":"hline"}]}}`,
+		`{"drawings":{"S":[7,` + a + `,"x",[1.50]]}}`: `{"drawings":{"S":[7,` + a + `,"x",[1.50],{"id":"new","type":"hline"}]}}`,
+	} {
+		dir := t.TempDir()
+		write(t, dir, in)
+		st := open(t, dir)
+		var ids []string
+		st.Update("desktop", func(s *State) {
+			list, ok := s.Drawings.Get("S")
+			if !ok {
+				t.Errorf("%s: the app has no list for S", in)
+			}
+			for _, d := range list {
+				if d.ID != nil {
+					ids = append(ids, *d.ID)
+				}
+			}
+			s.Drawings.Set("S", append(list, Drawing{ID: ptr("new"), Type: ptr("hline")}))
+		})
+		if err := st.Flush(); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(ids, []string{"a"}) {
+			t.Errorf("%s: the list's drawings are %q", in, ids)
+		}
+		is(t, st, dir, want)
+		if strings.Contains(in, "1.50") && !bytes.Contains(st.Raw(), []byte("1.50")) {
+			t.Errorf("%s: the element isn't as it was in %s", in, st.Raw())
+		}
+		if got := kept(t, dir); len(got) != 0 {
+			t.Errorf("%s: kept %q", in, got)
+		}
+		var clone *State
+		st.View(func(s *State) { clone = s.Clone() })
+		if b, err := clone.Marshal(); err != nil {
+			t.Fatal(err)
+		} else if same, _ := SameJSON([]byte(want), b); !same {
+			t.Errorf("%s: a clone is %s", in, b)
+		}
+	}
+}
+
+// The same, and the write that takes the refused patch out of the file again fails. The next write has the
+// state, and still nobody has heard of the patch.
+func TestPatchIfThatCannotBeTakenBack(t *testing.T) {
+	quiet(t)
+	delay(t, time.Hour)
+	setVar(t, &retryDelay, time.Hour)
+	var st *Store
+	syncs, broken := 0, true
+	setVar(t, &syncFile, func(f *os.File) error {
+		syncs++
+		if syncs == 1 {
+			st.Update("desktop", func(s *State) { s.Drawings.Set("A", []Drawing{{ID: ptr("a")}, {ID: ptr("desktop")}}) })
+			return f.Sync()
+		}
+		if broken {
+			return errDisk
+		}
+		return f.Sync()
+	})
+	dir := t.TempDir()
+	write(t, dir, `{"layout":"1","drawings":{"A":[{"id":"a"}]}}`)
+	st = open(t, dir)
+	var told []Change
+	defer st.Subscribe(func(c Change) { told = append(told, c) })()
+	rev, _ := st.Drawings()
+	err := st.PatchIf("http", patch{"layout": json.RawMessage(`"4"`), "drawings": json.RawMessage(`{"A":[{"id":"a"},{"id":"x"}]}`)}, rev)
+	if !errors.Is(err, ErrDrawingsChanged) || syncs < 2 {
+		t.Fatalf("the patch: %v, after %d writes", err, syncs)
+	}
+	want := `{"layout":"1","drawings":{"A":[{"id":"a"},{"id":"desktop"}]}}`
+	if got := st.Raw(); !sameText(want, got) {
+		t.Errorf("the state is %s", got)
+	}
+	broken = false
+	if err := st.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	is(t, st, dir, want)
+	if want := []Change{{Origin: "desktop", Keys: []string{"drawings"}}}; !reflect.DeepEqual(told, want) {
+		t.Errorf("announced: %+v", told)
+	}
+}
+
+// Tabs that each add drawings to one symbol, by reading the drawings, adding to the list and sending it
+// for the revision they read, and again when that is refused, while the desktop app adds its own. Every
+// drawing is there in the end, in memory and in the file.
+func TestManyWritersLoseNoDrawing(t *testing.T) {
+	delay(t, time.Millisecond)
+	dir := t.TempDir()
+	write(t, dir, `{"drawings":{"A":[]}}`)
+	st := open(t, dir)
+	const tabs, each, desktop = 4, 8, 20
+	var wg sync.WaitGroup
+	var refused atomic.Int64
+	for tab := range tabs {
+		wg.Go(func() {
+			for i := range each {
+				for {
+					rev, drawings := st.Drawings()
+					var lists map[string][]json.RawMessage
+					if err := json.Unmarshal(drawings, &lists); err != nil {
+						t.Error(err)
+						return
+					}
+					list, _ := json.Marshal(append(lists["A"], json.RawMessage(fmt.Sprintf(`{"id":"t%d-%d"}`, tab, i))))
+					err := st.PatchIf("http", patch{"drawings": json.RawMessage(`{"A":` + string(list) + `}`)}, rev)
+					if err == nil {
+						break
+					}
+					if !errors.Is(err, ErrDrawingsChanged) {
+						t.Error(err)
+						return
+					}
+					refused.Add(1)
+				}
+			}
+		})
+	}
+	wg.Go(func() {
+		for i := range desktop {
+			st.Update("desktop", func(s *State) {
+				list, _ := s.Drawings.Get("A")
+				s.Drawings.Set("A", append(slices.Clone(list), Drawing{ID: ptr(fmt.Sprintf("d%d", i))}))
+			})
+			time.Sleep(time.Millisecond)
+		}
+	})
+	wg.Wait()
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	_, drawings := open(t, dir).Drawings()
+	for _, got := range [][]byte{drawings, file(t, dir)} {
+		if n := bytes.Count(got, []byte(`"id"`)); n != tabs*each+desktop {
+			t.Fatalf("%d drawings of %d, after %d refusals: %s", n, tabs*each+desktop, refused.Load(), got)
+		}
+	}
 }

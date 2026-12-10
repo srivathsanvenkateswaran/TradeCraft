@@ -31,7 +31,7 @@ import "C"
 
 import "sync"
 
-// Event is one step of a pinch: zoom by Factor around (X, Y), in device pixels from the
+// Event is one step of a pinch: zoom by Factor. It was made at (X, Y), in device pixels from the
 // top left of the window's content view.
 type Event struct {
 	Factor float64

@@ -443,6 +443,7 @@ func TestModeKeepsAManualRange(t *testing.T) {
 		layoutFrame(c, &r, &ops)
 		auto := testChart()
 		auto.SetMode(scale.Log)
+		auto.axisW = c.axisW // the other mode's, which a few dp less don't change (axisShrink)
 		layoutFrame(auto, &r, &ops)
 		if c.AutoScale() || c.last.ps != auto.last.ps {
 			t.Fatalf("from mode %d to log with auto off: auto %v, %+v, want %+v", mode, c.AutoScale(), c.last.ps, auto.last.ps)

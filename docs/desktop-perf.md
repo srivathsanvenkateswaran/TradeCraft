@@ -256,3 +256,46 @@ In CI the `perf` job runs `TestShellOpBuildBudget` (`internal/desktop/shell/perf
 `TRADECRAFT_PERF_BUDGET=ci`: the shell's layout in a 1280 × 832 dp window at 2× while the chart pans over
 1,280 bars, without a GPU. It fails over twice the bounds, 3.0 ms p99 for candles alone and 6.0 ms with the
 three indicators. With `TRADECRAFT_PERF_BUDGET=mac` the bounds are 1.5 and 3.0 ms.
+
+## Stage 1c
+
+Stage 1c changed what the desktop chart draws, not how: the axes have tradingview.com's 12 px text and bold prices,
+the time axis goes on into the bars to come, the volume is under the candles and a quarter of the pane, a dotted line
+is one image, and a candle isn't cut where the next one is over it. The window's runs above weren't made again: they
+open windows on the Mac, which the owner was using. They are of 8e38ec9 and dd2f59c.
+
+What was measured again is the layout without a window, as CI's `perf` job does, with `TRADECRAFT_PERF_BUDGET=mac`
+on the reference Mac at commit 2942a00, 2026-12-09 at about 10:15 IST, at a load of about 2:
+
+| Test | Bound | p50 | p99 |
+| --- | --- | ---: | ---: |
+| The shell's window panning 1,280 candles (`TestShellOpBuildBudget`) | 1.5 ms | 0.38 ms | 0.52 ms |
+| The same with EMA 21, an RSI pane and a MACD pane | 3.0 ms | 1.14 ms | 1.30 ms |
+| The chart alone, candles as rectangles (`TestOpBuildBudget`) | 1.5 ms | 0.29 ms | 0.36 ms |
+| The chart alone, the slowest other type (step line as paths) | 3.0 ms | 0.63 ms | 0.68 ms |
+| The chart alone with the three indicators in panes, as paths | 3.0 ms | 1.30 ms | 1.81 ms |
+
+These are the time to lay out a frame, without the window's submission to the GPU, so they are below the build
+numbers of the window's runs and not to be put beside them. Every one of the 38 cases is within its bound. The page's
+numbers in Chrome are in [web-perf.md](web-perf.md).
+
+## Stage 2: drawings
+
+The drawing layer is recorded once per change and replayed: a frame in which only the pointer moves, or nothing
+changes, builds nothing (`TestPointerFramesReplayTheLayer`, `TestSelectedDrawingIsIdle`), and an idle window
+with 200 drawings, one selected, lays out no frame in 10 s (`TestIdleWithDrawingsAsksForNoFrames`). Building
+it again allocates nothing more than a frame without drawings (`TestTheLayerReusesItsBuffers`).
+
+The overview's bounds and what was measured so far, on the reference Mac (M-series, the 50,000-bar fixture at
+2560 × 1664 px, 2×, about 1,280 bars in view), in tests and benchmarks, not yet in the window:
+
+| What | Bound | Measured |
+|---|---|---|
+| The layer's build, 200 Trendlines in view, a third dashed (`TestDrawingsOpBuildBudget`) | p99 at most 1.0 ms (P); CI twice that | p50 162 µs, p99 176 µs (rects); p50 163 µs, p99 175 µs (paths) |
+| A frame of a pan that builds the layer again (`BenchmarkLayoutPanningWithDrawings`) | frame p99 at most 8 ms | 460 µs/op (rects), 555 µs/op (paths), against 296 and 392 without drawings |
+| Hit testing 1,000 drawings (`BenchmarkHit1000`, PR 1) | 100 µs, no allocation | as PR 1 |
+
+Still to measure, in the window with `perf.sh` on a quiet Mac (D18, step 5): idle frames and CPU over 10 s,
+the footprint at 20 s and 30 s with and without 200 and 1,000 generated Trendlines, panning's build and frame
+p99, and dragging one drawing. `perf.sh` needs a way to give the window generated drawings for that, which it
+doesn't have yet.

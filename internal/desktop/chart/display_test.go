@@ -243,14 +243,19 @@ func TestAutoscaleIgnoresBrokenBars(t *testing.T) {
 		f, _ := c.compute(c.gtx())
 		// HeikinAshi has no prices from the first broken bar on, so it is the last one that is.
 		at := f.hi
-		lo, hi := math.Inf(1), math.Inf(-1)
-		for i := f.lo; i < at; i++ {
-			l, h := c.disp.span(i)
-			lo, hi = min(lo, l), max(hi, h)
-		}
+		whole := c.disp
 		far := all[at]
 		far.Open, far.High, far.Low, far.Close = 1e5, 3e5, 10, 1e5
 		for k, b := range brokenBars(far) {
+			bars := slices.Clone(all)
+			bars[at] = b
+			c, _ := typeChart(typ, bars)
+			g, ok := c.compute(c.gtx())
+			lo, hi := math.Inf(1), math.Inf(-1)
+			for i := g.lo; i < at; i++ {
+				l, h := whole.span(i)
+				lo, hi = min(lo, l), max(hi, h)
+			}
 			wantLo, wantHi := lo, hi
 			switch typ {
 			case Candles, HollowCandles, Bars, HeikinAshi:
@@ -259,10 +264,7 @@ func TestAutoscaleIgnoresBrokenBars(t *testing.T) {
 					wantLo, wantHi = min(lo, b.Close), max(hi, b.Close)
 				}
 			}
-			bars := slices.Clone(all)
-			bars[at] = b
-			c, _ := typeChart(typ, bars)
-			if g, ok := c.compute(c.gtx()); !ok || g.hi != at || g.lo != f.lo || g.ps.Min != wantLo || g.ps.Max != wantHi {
+			if !ok || g.hi != at || g.ps.Min != wantLo || g.ps.Max != wantHi {
 				t.Errorf("%s, broken in way %d: frame %v of bars %d to %d with a scale of %v to %v, want %v to %v", typ.ID(), k, ok, g.lo, g.hi, g.ps.Min, g.ps.Max, wantLo, wantHi)
 			}
 		}
@@ -298,6 +300,21 @@ func TestVolumeHiddenForPriceOnly(t *testing.T) {
 	}
 }
 
+// Another type with a bar for each raw bar leaves the view where it is.
+func TestSetTypeKeepsTheView(t *testing.T) {
+	c, frame := typeChart(Candles, fixtureBars(t, 3000))
+	c.Pan(3000)
+	c.ZoomAt(300, 4)
+	frame()
+	v := c.view
+	for _, typ := range []Type{Line, HeikinAshi, Columns, Candles} {
+		c.SetType(typ)
+		if frame(); c.view.Spacing != v.Spacing || c.view.RightOffset != v.RightOffset {
+			t.Errorf("%s: the view is %+v, was %+v", typ.ID(), c.view, v)
+		}
+	}
+}
+
 func TestSetTypeResetsTheView(t *testing.T) {
 	c, frame := typeChart(Candles, fixtureBars(t, 3000))
 	c.Pan(3000)
@@ -311,9 +328,7 @@ func TestSetTypeResetsTheView(t *testing.T) {
 	if n == 3000 || n <= 160 {
 		t.Fatalf("%d bricks", n)
 	}
-	if lo, hi := c.view.Visible(); lo != n-160 || hi != n-1 {
-		t.Fatalf("visible %d..%d of %d bricks", lo, hi, n)
-	}
+	isHome(t, c, "Renko")
 	// The type stays for the next symbol.
 	c.SetSeries(&Data{Bars: fixtureBars(t, 2000)})
 	if want, _ := series.Renko(fixtureBars(t, 2000), 0); c.Type() != Renko || !slices.Equal(c.disp.bars, want) {
@@ -344,27 +359,73 @@ func TestLinesOfAnotherLengthAreSkippedInTheDisplay(t *testing.T) {
 	}
 }
 
+// Renko, line break, range bars, Kagi and point & figure have no bars at even times, so a day with room has its label
+// whatever the hours and days beside it have: no 13:00, 14:00 and 12:00 without the days between them.
+func TestUnevenBarsLabelTheBiggestBoundaries(t *testing.T) {
+	for _, typ := range []Type{Renko, LineBreak, RangeBars, Kagi, PointFigure} {
+		c, frame := typeChart(typ, fixtureBars(t, 2000))
+		check := func(when string) {
+			t.Helper()
+			for _, spacing := range []float64{2, 6, 20, 60, 100} {
+				marks := map[int]scale.Weight{}
+				for _, m := range c.marks.Build(spacing, c.disp.times) {
+					marks[m.Index] = m.Weight
+				}
+				for i, w := range c.weights {
+					if _, ok := marks[i]; ok || w < scale.Minute1 {
+						continue
+					}
+					near := false
+					for j := range int(math.Ceil(51.4 / spacing)) {
+						near = near || marks[i-j] >= w || marks[i+j] >= w
+					}
+					if !near {
+						t.Errorf("%v, %s: bar %d of %d, of weight %d, has no label at %v px, and nothing as big is near it", typ.Name(), when, i, len(c.weights), w, spacing)
+						break
+					}
+				}
+			}
+		}
+		check("loaded")
+		woke := make(chan struct{}, 1)
+		c.Wake = func() { woke <- struct{}{} }
+		last := c.data.Bars[len(c.data.Bars)-1]
+		last.Close *= 1.1
+		last.High = max(last.High, last.Close)
+		c.UpdateLastBar(last, nil)
+		frame()
+		<-woke
+		frame()
+		check("made again")
+		c.Close()
+	}
+}
+
 // checkMarks checks the weights and time marks against ones made from the display's times.
 func checkMarks(t *testing.T, c *Chart) {
 	t.Helper()
 	n := len(c.disp.bars)
-	if len(c.disp.times) != n || len(c.weights) != n || c.view.N != n {
-		t.Fatalf("%d bars, %d times, %d weights, view of %d", n, len(c.disp.times), len(c.weights), c.view.N)
+	if len(c.disp.times) != n || len(c.weights) != n+len(c.future) || c.view.N != n {
+		t.Fatalf("%d bars, %d times, %d weights with %d bars to come, view of %d", n, len(c.disp.times), len(c.weights), len(c.future), c.view.N)
 	}
-	want := make([]scale.Weight, n)
-	scale.FillWeights(c.disp.times, want, 0)
+	times := slices.Concat(c.disp.times, c.future)
+	if !slices.IsSorted(times) {
+		t.Fatal("the bars to come aren't after the last one")
+	}
+	want := make([]scale.Weight, len(times))
+	scale.FillWeights(times, want, 0)
 	if n > 0 && !slices.Equal(c.weights[1:], want[1:]) {
 		t.Fatal("weights don't match the times")
 	}
-	var tm scale.TickMarks
+	tm := scale.TickMarks{Uneven: !c.disp.typ.perRawBar()}
 	tm.SetPoints(c.weights, 0)
-	marks := c.marks.Build(c.view.Spacing, scale.MaxLabelWidth(fontSize))
-	if !slices.Equal(marks, tm.Build(c.view.Spacing, scale.MaxLabelWidth(fontSize))) {
+	marks := c.marks.Build(c.view.Spacing, times)
+	if !slices.Equal(marks, tm.Build(c.view.Spacing, times)) {
 		t.Fatal("marks don't match the weights")
 	}
 	for _, m := range marks {
-		if m.Weight == 0 || m.Index >= n {
-			t.Fatalf("mark %+v of %d bars", m, n)
+		if m.Weight == 0 || m.Index >= len(times) {
+			t.Fatalf("mark %+v of %d bars", m, len(times))
 		}
 	}
 }
@@ -717,7 +778,7 @@ func TestReplayedBars(t *testing.T) {
 						}
 
 						want, _ := typeChart(typ, slices.Clone(all[:end]))
-						if !reflect.DeepEqual(c.disp, want.disp) || !slices.Equal(c.weights[1:], want.weights[1:]) {
+						if !reflect.DeepEqual(c.disp, want.disp) || !slices.Equal(c.weights[1:len(c.disp.times)], want.weights[1:len(want.disp.times)]) {
 							t.Fatal("not what a new series gives")
 						}
 						if pan != 0 {
@@ -859,7 +920,7 @@ func TestEmptyDisplayIsSafe(t *testing.T) {
 		layoutFrame(c, &r, &ops)
 		c.Pan(5000)
 		c.ZoomAt(300, 1)
-		c.Pinch(1.5, 600)
+		c.Pinch(1.5)
 		c.SetHover(f32.Pt(300, 300))
 		layoutFrame(c, &r, &ops)
 		if _, ok := c.compute(c.gtx()); ok {

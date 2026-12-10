@@ -3,8 +3,10 @@ package server
 import (
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -48,6 +50,11 @@ func init() {
 			if err != nil {
 				return nil, err
 			}
+			sent := sendableBars(ch.Candles)
+			if len(sent) == 0 && len(ch.Candles) > 0 {
+				return nil, Errorf(502, "%d bars had no price", len(ch.Candles)) // as the desktop's chart says
+			}
+			ch.Candles = sent
 			return ch, nil
 		})
 		s.api("GET /api/quotes", func(r *http.Request) (any, error) {
@@ -75,6 +82,31 @@ func init() {
 			}
 		})
 	})
+}
+
+// sendableBars is bars as JSON can hold them, which has no NaN and no infinity. A bar of which a price isn't
+// a number is left out, as the desktop's chart leaves it out (shell's cleanBars). A volume that isn't one is
+// 0: today's browser version takes a missing volume for 0, and null would decode to 0 in the web page. bars
+// is the cache's, which others read: it isn't changed, and it is the answer when there is nothing to clean.
+func sendableBars(bars []series.Candle) []series.Candle {
+	finite := func(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
+	priced := func(b series.Candle) bool {
+		return finite(b.Open) && finite(b.High) && finite(b.Low) && finite(b.Close)
+	}
+	if !slices.ContainsFunc(bars, func(b series.Candle) bool { return !priced(b) || !finite(b.Volume) }) {
+		return bars
+	}
+	out := make([]series.Candle, 0, len(bars))
+	for _, b := range bars {
+		if !priced(b) {
+			continue
+		}
+		if !finite(b.Volume) {
+			b.Volume = 0
+		}
+		out = append(out, b)
+	}
+	return out
 }
 
 // candles answers /api/candles: the latest bars, or with end= (UTC seconds) the bars that opened before it.

@@ -129,22 +129,14 @@ export function mergeDrawings(serverItems, localItems, baselineItems) {
   return out;
 }
 
-/** The drawings of a chart as the state keeps them: every field, also ones this page doesn't know
- * and another client added, without `done`, which only marks a drawing that is still being placed. */
-export function savedCopy(items) {
-  return items.map((item) => {
-    const copy = clone(item);
-    if (isPlainObject(copy)) delete copy.done;
-    return copy;
-  });
-}
-
 /**
  * `list` for a chart that draws `items`: copies, except that a drawing the chart already has, by id
- * and occurrence, stays the same object with the new contents. A drag in progress and the selection
- * hold such objects, and go on with the drawing that is on screen.
+ * and occurrence, stays the same object with the new contents. The selection holds such an object, and
+ * goes on with the drawing that is on screen. `held` is the object of a drag in progress, which stays
+ * as the drag has it: the list's copy has the points from before the drag, and would take the drawing
+ * back under the pointer.
  */
-export function adoptInto(items, list) {
+export function adoptInto(items, list, held = null) {
   const mine = byId(Array.isArray(items) ? items : []);
   const seen = new Map();
   return list.map((item) => {
@@ -153,6 +145,7 @@ export function adoptInto(items, list) {
     seen.set(item.id, k + 1);
     const old = mine.get(item.id)?.[k];
     if (!isPlainObject(old) || !isPlainObject(item)) return clone(item);
+    if (old === held) return old;
     for (const key of Object.keys(old)) delete old[key];
     return Object.assign(old, clone(item));
   });

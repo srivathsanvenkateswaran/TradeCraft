@@ -27,8 +27,12 @@ import (
 // candle that closed at or above its open is filled then too, as the browser's colour fills its body.
 //
 // Lightweight Charts paints one bar after the other. Neighbours overlap where a body is wider than
-// the bar spacing, from 2.5 to 3 dp and under 1 dp, and the later one is on top. Here each colour
-// is one path, so what the next bar covers is cut away instead.
+// the bar spacing, from 2.5 to 3 dp and under 1 dp, and the later one is on top. Here each colour is painted at
+// once: up, then down, then batch's upOver, then a study's colours. So a bar that the next one is
+// partly over is left whole where that one is opaque and is painted later or has the same colour. Where a
+// falling bar is under a rising one, what is over it goes into upOver. A bar is cut instead under one in a
+// translucent colour, which an indicator can give, and where it has a study's colour itself and the next one has
+// another. Cutting all of them took 2.3 rectangles for a candle at 0.66 dp, and this takes 1.5.
 func (c *Chart) candleRects(f *frame, body, border, wick bool) {
 	b := &c.batch
 	b.clearSeries()
@@ -50,12 +54,22 @@ func (c *Chart) candleRects(f *frame, body, border, wick bool) {
 		return rect{x, min(y0, y1), x + bodyW, max(y0, y1) + 1}
 	}
 
+	// paintOf is the colour of bar i: one that a study gives it, or none, and whether it rose.
+	paintOf := func(i int) (p barPaint) {
+		p.col = c.barCol(i)
+		p.up = p.col == (color.NRGBA{}) && d.up(i)
+		return p
+	}
 	wickEnd, borderEnd := math.MinInt, math.MinInt // where the previous bar's end on the right
+	var before rect                                // the previous bar's body, or all of a thin one behind its wick
+	var beforePaint barPaint
 	next := []rect{bodyAt(f.dlo)}
+	nextPaint := paintOf(f.dlo)
 	for i := f.dlo; i <= f.dhi; i++ {
-		r := next[0]
+		r, paint, prev := next[0], nextPaint, before
+		before = rect{}
 		if i < f.dhi {
-			next[0] = bodyAt(i + 1)
+			next[0], nextPaint = bodyAt(i+1), paintOf(i+1)
 		} else {
 			next = nil
 		}
@@ -66,14 +80,28 @@ func (c *Chart) candleRects(f *frame, body, border, wick bool) {
 		if border || !body {
 			over = nil // borders and wicks each start where the previous bar's end
 		}
+		col := paint.col
+		// upOver is painted after the falling bars, so one of those that comes next is cut out of it.
+		overTop := over
+		if nextPaint.opaque() {
+			if nextPaint != (barPaint{}) {
+				overTop = nil
+			}
+			if col == (color.NRGBA{}) || nextPaint == paint {
+				over = nil
+			}
+		}
 		dst, dstBorder := &b.up, &b.upBorder
-		if !d.up(i) {
+		if !paint.up {
 			dst, dstBorder = &b.down, &b.downBorder
 		}
-		col := c.barCol(i)
 		if col != (color.NRGBA{}) {
 			dst, dstBorder = colorGroup(&b.colored, col), colorGroup(&b.coloredBorder, col)
 		}
+		// Whether a part of this bar can be over a falling one.
+		onFalling := !border && body && paint.up && prev != (rect{}) && beforePaint == (barPaint{})
+		beforeSame := beforePaint == paint && paint.opaque()
+		before, beforePaint = r, paint
 
 		bar := d.bars[i]
 		if body && !thin && !(hollow && bar.Close >= bar.Open && col == (color.NRGBA{})) {
@@ -83,6 +111,9 @@ func (c *Chart) candleRects(f *frame, body, border, wick bool) {
 			}
 			if fill.x0 < fill.x1 && fill.y0 < fill.y1 {
 				*dst = appendUncovered(*dst, fill, over)
+				if onFalling && fill.x0 < prev.x1 {
+					b.upOver = appendUncovered(b.upOver, rect{fill.x0, fill.y0, min(fill.x1, prev.x1), fill.y1}, overTop)
+				}
 			}
 		}
 		if wick {
@@ -94,10 +125,18 @@ func (c *Chart) candleRects(f *frame, body, border, wick bool) {
 				y0, y1 = y1, y0
 			}
 			if thin { // from the high to the low, and what the body has left of a wick that is cut
+				before = rect{x0, min(y0, r.y0), x1, max(y1, r.y1)}
 				if r.x0 < x0 {
-					*dst = appendUncovered(*dst, rect{r.x0, r.y0, x0, r.y1}, over)
+					left := rect{r.x0, r.y0, x0, r.y1}
+					switch {
+					case onFalling:
+						b.upOver = appendUncovered(b.upOver, left, overTop)
+					case beforeSame && left.within(prev): // the previous one's wick is there already
+					default:
+						*dst = appendUncovered(*dst, left, over)
+					}
 				}
-				*dst = appendUncovered(*dst, rect{x0, min(y0, r.y0), x1, max(y1, r.y1)}, over)
+				*dst = appendUncovered(*dst, before, over)
 				continue
 			}
 			if y0 < r.y0 {
@@ -116,6 +155,20 @@ func (c *Chart) candleRects(f *frame, body, border, wick bool) {
 			}
 		}
 	}
+}
+
+// barPaint is what a bar is painted in: the colour a study gives it, or the up or the down colour.
+type barPaint struct {
+	col color.NRGBA
+	up  bool
+}
+
+// opaque is whether a bar painted in p hides what is under it. The up and down colours do.
+func (p barPaint) opaque() bool { return p.col == (color.NRGBA{}) || p.col.A == 255 }
+
+// within is whether all of r is in q.
+func (r rect) within(q rect) bool {
+	return r.x0 >= q.x0 && r.x1 <= q.x1 && r.y0 >= q.y0 && r.y1 <= q.y1
 }
 
 // hollowRects appends the four sides of body, bw thick, to dst (fillRectInnerBorder). Where they
@@ -253,7 +306,7 @@ func (c *Chart) mergedRects(f *frame) {
 // clearSeries empties the buffers the series is laid out in.
 func (b *batch) clearSeries() {
 	b.up, b.down, b.upBorder, b.downBorder = b.up[:0], b.down[:0], b.upBorder[:0], b.downBorder[:0]
-	b.colored, b.coloredBorder = b.colored[:0], b.coloredBorder[:0]
+	b.upOver, b.colored, b.coloredBorder = b.upOver[:0], b.colored[:0], b.coloredBorder[:0]
 }
 
 // colorGroup is where the rectangles in col go in groups, which gets a group for it if it has none. The

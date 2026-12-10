@@ -130,6 +130,32 @@ func (w *Window) setNextFrame(at time.Time) {
 	}
 }
 
+// Step lays out one frame and no more, also when that frame asks for another one at once. It is for what
+// comes between two frames that follow each other, as keys typed faster than the window draws. The frame
+// that was asked for is laid out with the next event or Frame.
+func (w *Window) Step() {
+	w.t.Helper()
+	w.draw()
+}
+
+// draw lays out one frame.
+func (w *Window) draw() {
+	w.hasNextFrame = false
+	w.ops.Reset()
+	w.layout(layout.Context{
+		Constraints: layout.Exact(w.size),
+		Metric:      w.metric,
+		Now:         w.now,
+		Source:      w.router.Source(),
+		Ops:         &w.ops,
+	})
+	w.router.Frame(&w.ops)
+	w.frames++
+	if at, ok := w.router.WakeupTime(); ok {
+		w.setNextFrame(at)
+	}
+}
+
 // drawDue lays out frames until none is due.
 func (w *Window) drawDue() {
 	w.t.Helper()
@@ -137,20 +163,7 @@ func (w *Window) drawDue() {
 		if !w.hasNextFrame || w.nextFrame.After(w.now) {
 			return
 		}
-		w.hasNextFrame = false
-		w.ops.Reset()
-		w.layout(layout.Context{
-			Constraints: layout.Exact(w.size),
-			Metric:      w.metric,
-			Now:         w.now,
-			Source:      w.router.Source(),
-			Ops:         &w.ops,
-		})
-		w.router.Frame(&w.ops)
-		w.frames++
-		if at, ok := w.router.WakeupTime(); ok {
-			w.setNextFrame(at)
-		}
+		w.draw()
 	}
 	if w.hasNextFrame && !w.nextFrame.After(w.now) {
 		w.t.Fatalf("%d frames in a row each asked for another one at once", maxInARow)
@@ -161,6 +174,18 @@ func (w *Window) pointer(kind pointer.Kind, x, y float32, buttons pointer.Button
 	return pointer.Event{
 		Kind: kind, Source: pointer.Mouse, Buttons: buttons, Position: f32.Pt(x, y), Time: w.now.Sub(start),
 	}
+}
+
+// Pointer sends one event of the mouse at (x, y) with buttons down: a press, a move with the button held or
+// a release, for a test that does something between them.
+func (w *Window) Pointer(kind pointer.Kind, x, y float32, buttons pointer.Buttons) {
+	w.t.Helper()
+	w.Send(w.PointerEvent(kind, x, y, buttons))
+}
+
+// PointerEvent is the event Pointer sends, for a test that sends it in one frame with others.
+func (w *Window) PointerEvent(kind pointer.Kind, x, y float32, buttons pointer.Buttons) pointer.Event {
+	return w.pointer(kind, x, y, buttons)
 }
 
 // Move moves the pointer to (x, y). Pointer positions are device pixels of the window.
@@ -175,6 +200,36 @@ func (w *Window) Click(x, y float32) {
 	w.Move(x, y)
 	w.Send(w.pointer(pointer.Press, x, y, pointer.ButtonPrimary))
 	w.Send(w.pointer(pointer.Release, x, y, 0))
+}
+
+// RightClick moves the pointer to (x, y) and presses and releases the secondary button.
+func (w *Window) RightClick(x, y float32) {
+	w.t.Helper()
+	w.Move(x, y)
+	w.Send(w.pointer(pointer.Press, x, y, pointer.ButtonSecondary))
+	w.Send(w.pointer(pointer.Release, x, y, 0))
+}
+
+// ClickWith is Click with the keys mods held.
+func (w *Window) ClickWith(x, y float32, mods key.Modifiers) {
+	w.t.Helper()
+	w.Move(x, y)
+	press, release := w.pointer(pointer.Press, x, y, pointer.ButtonPrimary), w.pointer(pointer.Release, x, y, 0)
+	press.Modifiers, release.Modifiers = mods, mods
+	w.Send(press)
+	w.Send(release)
+}
+
+// LongPress puts a finger down at (x, y), lets d pass, with the frames asked for meanwhile, and lifts it.
+func (w *Window) LongPress(x, y float32, d time.Duration) {
+	w.t.Helper()
+	down := w.pointer(pointer.Press, x, y, 0)
+	down.Source = pointer.Touch
+	w.Send(down)
+	w.Advance(d)
+	up := w.pointer(pointer.Release, x, y, 0)
+	up.Source = pointer.Touch
+	w.Send(up)
 }
 
 // Drag moves the pointer to (x0, y0), presses the primary button, moves to (x1, y1) in steps equal moves
@@ -252,6 +307,12 @@ func (w *Window) Now() time.Time {
 
 // Wakeup is when the window lays out another frame if nothing happens, if it does.
 func (w *Window) Wakeup() (time.Time, bool) { return w.nextFrame, w.hasNextFrame }
+
+// WriteClipboard is what the frames since the last call wrote to the clipboard, with its type: the last
+// clipboard.WriteCmd they executed.
+func (w *Window) WriteClipboard() (mime string, data []byte, ok bool) {
+	return w.router.WriteClipboard()
+}
 
 // Cursor is what the pointer looks like where it is.
 func (w *Window) Cursor() pointer.Cursor { return w.router.Cursor() }

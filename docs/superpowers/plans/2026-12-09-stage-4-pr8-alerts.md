@@ -39,14 +39,19 @@ The overview's apply. For this PR:
 
 ```go
 type alertView struct {
-	ID, Symbol, Watchlist, TF, Name, Message, Trigger, Status string // Status: "active", "stopped", "triggered", "expired"
+	ID, Symbol, Watchlist, TF, Name, Message, Trigger, Status string // Status: "active", "stopped", "triggered", "expired", "stale"
 	Conds   []alertCond
 	Expires time.Time
+	NextReport bool // the engine's expires "nextReport": the alert stops after the next report
 	Fired   int
 	LastFired time.Time
 	Raw     json.RawMessage
 }
-type alertCond struct{ Left, Op, Right, Right2 json.RawMessage; Bars int }
+type alertCond struct {
+	Left, Op, Right, Right2 json.RawMessage
+	Bars   int
+	Figure string // "eps" or "revenue" on an earnings condition (the engine's figure)
+}
 type alertSeed struct {
 	Symbol, TF string
 	Left       json.RawMessage // "close", {"key":"ema_1","output":"value"}, {"line":{…drawing}}, {"financial":…}
@@ -55,6 +60,7 @@ type alertSeed struct {
 	Study      string          // a study's key
 	Compare    string          // a compare symbol
 	Watchlist  string
+	Earnings   string // "eps" or "revenue", seeded from the chart's Earnings mark (decision 22; from TradingView's help pages, section 34.3)
 }
 func (s *Shell) seedFromChart(sl *slot, price float64) alertSeed
 func (s *Shell) seedFromDrawing(sl *slot, id string) alertSeed // trend, ray, extended, hline, hray, channel (help)
@@ -63,7 +69,9 @@ func (s *Shell) seedFromCompare(sl *slot, sym string) alertSeed
 func (s *Shell) seedFromWatchlist(list string) alertSeed
 ```
 
-- [ ] **Step 1: Write the failing tests:** `TestAlertViewReadsTodaysAlerts` (the server's fixture of T22: every field shown, `Raw` kept); `TestAnEditSendsOnlyTheChange`; `TestSeedFromChartIsCrossingThePrice` (P until TM2: "Crossing", the clicked price rounded to the scale's tick); `TestSeedFromATrendline` (the `line` operand as today's browser writes it); `TestSeedFromAHorizontalLineIsItsPrice`; `TestSeedFromAStudyIsItsFirstOutput`; `TestSeedFromACompare` (`{"symbol": "NASDAQ:MSFT", "field": "close"}`); `TestSeedFromAWatchlist`; `webclient`: `TestAlertsOverHTTP`, `TestFiredFromTheEventStream`.
+`seedFromEarnings` is not built here. PR 15's T67 builds it with the chart's Earnings mark and calls it from there, then opens the dialog with the seed (decision 22; from TradingView's help pages, section 34.3).
+
+- [ ] **Step 1: Write the failing tests:** `TestAlertViewReadsTodaysAlerts` (the server's fixture of T22: every field shown, an earnings alert's `Figure` and `NextReport` among them, `Raw` kept); `TestAnEditSendsOnlyTheChange`; `TestSeedFromChartIsCrossingThePrice` (P until TM2: "Crossing", the clicked price rounded to the scale's tick); `TestSeedFromATrendline` (the `line` operand as today's browser writes it); `TestSeedFromAHorizontalLineIsItsPrice`; `TestSeedFromAStudyIsItsFirstOutput`; `TestSeedFromACompare` (`{"symbol": "NASDAQ:MSFT", "field": "close"}`); `TestSeedFromAWatchlist`; `webclient`: `TestAlertsOverHTTP`, `TestFiredFromTheEventStream`.
 - [ ] **Step 2: Run** `go test ./internal/desktop/shell/ ./internal/webclient/ -run 'AlertView|EditSendsOnly|SeedFrom|AlertsOverHTTP|FiredFromThe'`. Expected: FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run** the packages and `build/wasm-imports.sh`. Expected: PASS.
@@ -78,12 +86,12 @@ func (s *Shell) seedFromWatchlist(list string) alertSeed
 - Modify: `internal/desktop/icons/icons_gen.go`
 
 **Interfaces:**
-- Consumes: `alertSeed`, the kit's dialog, select, text field, number field, calendar (expiration), checkbox, tabs; `Notifier.Sounds`; `market.Source.Metrics` for the financial operands; the slot's studies and drawings for the source list.
+- Consumes: `alertSeed`, the kit's dialog, select, text field, number field, calendar (expiration), checkbox, tabs; `Notifier.Sounds`; `market.Source.Metrics` for the eleven valuation metrics of decision 22 (stocks only); `market.Source.Calendar`'s earnings rows (`market.CalendarRow`'s `EPSActual`/`EPSEstimate`/`RevenueActual`/`RevenueEstimate`) for an earnings figure's published actual and estimate; the slot's studies and drawings for the source list.
 - Produces: `type alertDialog struct{ /* the form */ }`, `func (s *Shell) openAlertDialog(seed alertSeed)`, `func (s *Shell) editAlert(id string)`.
 
 - [ ] **Step 1: Read** section [A4]'s dialog rows and write the dialog's measured sizes, controls and menus into the test file's table; where [A4] has none, the overview's proposal (the kit's dialog with Settings and Notifications tabs) and (P).
-- [ ] **Step 2: Write the failing tests:** `TestTheDialogsControlsInOrder` (from the table); `TestTheConditionSourceLists` (the symbol's price, each study's outputs, each drawing that can carry an alert, compares, Financials when the symbol has metrics); `TestTheOperatorsAreTradingViews` (the thirteen names in [A4]'s order, `>=` and `<=` not offered); `TestAChannelOperatorAsksTwoValues`; `TestAMovingOperatorAsksBars`; `TestPriceAlertTriggers` (a price alert from the chart menu: Only Once and Every Time, no interval shown); `TestIntervalAlertTriggers` (from an indicator or a drawing: the four, with the interval); `TestAddConditionUpToFive` ("Add condition" adds a condition on the same symbol, each shown as a button with its preview that opens it again (help); a sixth isn't offered; once there are two, the triggers are the four); `TestNoAddConditionOnAWatchlist` (P until TM4: the help doesn't say); `TestAnAnyAlertKeepsAny` (an alert from today's browser with `match: "any"` shows it and saves it unchanged); `TestExpirationOpenEndedByDefault`; `TestTheNameAndMessage` (the message's placeholders as [A4] lists them, P: `{{ticker}}`, `{{close}}`, `{{time}}`); `TestNotificationsDefaults` (in app and pop-up on, sound on with the first sound for 2 s (P), webhook empty); `TestCreateIsOneAdd`; `TestSaveIsOneUpdateOfTheChange`; `TestAServerRefusalShowsInTheDialog` (a 400's message under the field it names); `TestEscCancels`; goldens: the dialog from a price, from a drawing and with a channel operator, both themes.
-- [ ] **Step 3: Run** `go test ./internal/desktop/shell/ -run 'DialogsControls|ConditionSource|OperatorsAre|ChannelOperator|MovingOperator|AlertTriggers|AddCondition|NoAddCondition|AnyAlertKeepsAny|Expiration|NameAndMessage|NotificationsDefaults|CreateIsOne|SaveIsOne|ServerRefusal|EscCancels'`. Expected: FAIL.
+- [ ] **Step 2: Write the failing tests:** `TestTheDialogsControlsInOrder` (from the table); `TestTheConditionSourceLists` (the symbol's price, each study's outputs, each drawing that can carry an alert, compares, the eleven valuation metrics when the symbol is a stock and none when it is not, from TradingView's help pages, section 34.3; EPS and revenue are not in this list); `TestFinancialOperandListsOnlyValuationMetrics` (market cap, P/E, PEG, P/B, price to tangible book, P/S, price to cash flow, price to free cash flow, dividend yield, buyback yield, earnings yield, stocks only; no statement metric, EPS or revenue, from TradingView's help pages, section 34.3); `TestTheEarningsAlertForm` (seeded from the Earnings mark, on NYSE, NASDAQ and AMEX symbols only: EPS or Revenue, then Published, Beats estimates by N %, Misses estimates by N %, Greater than, Less than, and Next report or Open-ended expiry; not offered in a multi-condition or a watchlist alert, from TradingView's help pages, section 34.3); `TestTheOperatorsAreTradingViews` (the thirteen names in [A4]'s order, `>=` and `<=` not offered); `TestAChannelOperatorAsksTwoValues`; `TestAMovingOperatorAsksBars`; `TestPriceAlertTriggers` (a price alert from the chart menu: Only Once and Every Time, no interval shown); `TestIntervalAlertTriggers` (from an indicator or a drawing: the four, with the interval); `TestAddConditionUpToFive` ("Add condition" adds a condition on the same symbol, each shown as a button with its preview that opens it again (help); a sixth isn't offered; once there are two, the triggers are the four); `TestNoAddConditionOnAWatchlist` (P until TM4: the help doesn't say); `TestAnAnyAlertKeepsAny` (an alert from today's browser with `match: "any"` shows it and saves it unchanged); `TestExpirationOpenEndedForOtherAlerts` (a chart alert: Open-ended offered and chosen until the user sets a date (P: the first choice, section 34.2); an EPS/revenue alert from the Earnings mark: Next report or Open-ended); `TestWatchlistExpirationHasNoOpenEnded` (no Open-ended choice on a watchlist alert, a date must be set before Create, from TradingView's help pages, section 34.1); `TestTheNameAndMessage` (the message's placeholders as [A4] lists them, P: `{{ticker}}`, `{{close}}`, `{{time}}`); `TestNotificationsDefaults` (in app and pop-up on, sound on with the first sound for 2 s (P), webhook empty); `TestCreateIsOneAdd`; `TestSaveIsOneUpdateOfTheChange`; `TestAServerRefusalShowsInTheDialog` (a 400's message under the field it names); `TestEscCancels`; goldens: the dialog from a price, from a drawing and with a channel operator, both themes.
+- [ ] **Step 3: Run** `go test ./internal/desktop/shell/ -run 'DialogsControls|ConditionSource|FinancialOperand|EarningsAlertForm|OperatorsAre|ChannelOperator|MovingOperator|AlertTriggers|AddCondition|NoAddCondition|AnyAlertKeepsAny|Expiration|NameAndMessage|NotificationsDefaults|CreateIsOne|SaveIsOne|ServerRefusal|EscCancels'`. Expected: FAIL.
 - [ ] **Step 4: Implement;** `go generate ./internal/desktop/icons`.
 - [ ] **Step 5: Run** the package; draw the goldens in CI and look at each. Expected: PASS.
 - [ ] **Step 6: Commit** `git commit -m "Alerts: TradingView's Create alert dialog"`

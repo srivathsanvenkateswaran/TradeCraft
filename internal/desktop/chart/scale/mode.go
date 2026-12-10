@@ -90,6 +90,18 @@ type Conv struct {
 	Mode Mode
 	Base float64    // the price Percent and Indexed measure from
 	Log  LogFormula // for Log; the zero value means DefaultLogFormula
+	// Fixed writes prices with that many Decimals, as tradingview.com writes a symbol's, and not by their size.
+	Fixed    bool
+	Decimals int
+}
+
+// price is p as the scale writes prices. From a billion on it has FormatPrice's short form in any case: such a
+// price is where somebody has stretched the axis to.
+func (c Conv) price(p float64) string {
+	if c.Fixed && math.Abs(p) < 1e9 {
+		return FormatFixed(p, c.Decimals)
+	}
+	return FormatPrice(p)
 }
 
 // mode is Mode, or Normal when there is no usable base to measure from.
@@ -142,7 +154,7 @@ func (c Conv) Label(v float64) string {
 	case Indexed:
 		return FormatIndexed(v)
 	}
-	return FormatPrice(c.From(v))
+	return c.price(c.From(v))
 }
 
 // PriceLabel is Label for the price p (formatPrice). In Log it doesn't go through the logical value,
@@ -153,7 +165,7 @@ func (c Conv) PriceLabel(p float64) string {
 	case Percent, Indexed:
 		return c.Label(c.To(p))
 	}
-	return FormatPrice(p)
+	return c.price(p)
 }
 
 // ValueLabel is PriceLabel for an indicator's value on the price pane: with FormatValue's minus sign.

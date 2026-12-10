@@ -358,7 +358,8 @@ func (rt *jsRuntime) spec() (spec ta.Spec, err error) {
 	return spec, err
 }
 
-// calc runs the indicator once and exports its result.
+// calc runs the indicator once and exports its result, which is the caller's: the runtime goes back to the
+// pool and may run again while it is read.
 func (rt *jsRuntime) calc(bars []series.Candle, p ta.Params) (res any, err error) {
 	if rt.calcFn == nil {
 		return nil, errors.New("calc is not a function")
@@ -370,7 +371,7 @@ func (rt *jsRuntime) calc(bars []series.Candle, p ta.Params) (res any, err error
 		if err != nil {
 			return err
 		}
-		res = v.Export()
+		res = detach(v.Export(), map[uintptr]bool{})
 		return nil
 	})
 	if err != nil {

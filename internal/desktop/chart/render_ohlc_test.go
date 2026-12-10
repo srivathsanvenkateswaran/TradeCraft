@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"image"
+	"image/color"
 	"math"
 	"slices"
 	"testing"
@@ -358,7 +359,8 @@ func (c *canvas) fillRect(col uint8, x, y, w, h int) {
 // hollow candles stay empty.
 //
 // A bar without all four prices is whitespace, which the library doesn't give its renderers.
-func lwcCandles(c *canvas, f *frame, d *display) {
+// colour is each bar's.
+func lwcCandles(c *canvas, f *frame, d *display, colour func(i int) uint8) {
 	border := d.typ == HollowCandles
 	hr := f.ratio
 	lw := int(math.Floor(hr))
@@ -370,11 +372,7 @@ func lwcCandles(c *canvas, f *frame, d *display) {
 			if !hasPrices(b) {
 				continue
 			}
-			col := uint8(1)
-			if !d.up(i) {
-				col = 2
-			}
-			draw(i, centre(f, i), min(y(b.Open), y(b.Close)), max(y(b.Open), y(b.Close)), y(b.High), y(b.Low), col)
+			draw(i, centre(f, i), min(y(b.Open), y(b.Close)), max(y(b.Open), y(b.Close)), y(b.High), y(b.Low), colour(i))
 		}
 	}
 	patch := func(prev *int, left, right int) int {
@@ -474,9 +472,9 @@ func lwcBars(c *canvas, f *frame, d *display) {
 	}
 }
 
-// The chart puts each colour in a path of its own, where shapes mustn't overlap. Lightweight
-// Charts paints bar after bar, and neighbours do overlap at some spacings. The pixels have to be
-// the same all the same.
+// The chart paints each colour at once, and Lightweight Charts bar after bar. Neighbours overlap at some
+// spacings, and the pixels have to be the same all the same. Only candles without borders overlap in what is
+// painted at once (see candleRects).
 func TestOHLCPixelsMatchLightweightCharts(t *testing.T) {
 	bars := fixtureBars(t, 3000)
 	broken := withBrokenBars(bars)
@@ -484,18 +482,39 @@ func TestOHLCPixelsMatchLightweightCharts(t *testing.T) {
 		typ      Type
 		mode     scale.Mode
 		inverted bool
-		broken   bool // some of the bars don't have all four prices
+		broken   bool  // some of the bars don't have all four prices
+		alpha    uint8 // of the two colours a study gives some of them, 0 for none
 	}{
 		{typ: Candles}, {typ: HollowCandles}, {typ: Bars}, {typ: Renko},
 		{typ: Candles, inverted: true}, {typ: HollowCandles, mode: scale.Log, inverted: true},
 		{typ: Bars, mode: scale.Percent, inverted: true}, {typ: Candles, mode: scale.Log},
 		{typ: Candles, broken: true}, {typ: HollowCandles, broken: true}, {typ: Bars, broken: true},
 		{typ: Candles, inverted: true, broken: true},
+		{typ: Candles, alpha: 255}, {typ: Candles, broken: true, alpha: 255},
+		{typ: Candles, alpha: 128}, {typ: Candles, broken: true, alpha: 128}, {typ: Candles, inverted: true, alpha: 128},
 	} {
 		typ := tc.typ
 		c, _ := typeChart(typ, bars)
 		if tc.broken {
 			c, _ = typeChart(typ, broken)
+		}
+		cols := make([]color.NRGBA, len(bars))
+		if tc.alpha > 0 {
+			for i := range cols {
+				cols[i] = testBarColor(i, tc.alpha)
+			}
+			c.SetStudies([]Study{{ID: "colours", BarColors: cols}})
+		}
+		colour := func(i int) uint8 { // 1 and 2 are up and down, and the study's colours come after them
+			switch {
+			case cols[i].R == 250:
+				return 3
+			case cols[i].R == 90:
+				return 4
+			case c.disp.up(i):
+				return 1
+			}
+			return 2
 		}
 		c.SetMode(tc.mode)
 		c.SetInverted(tc.inverted)
@@ -506,22 +525,43 @@ func TestOHLCPixelsMatchLightweightCharts(t *testing.T) {
 						continue // merged columns, which Lightweight Charts doesn't have
 					}
 					f := frameAt(t, c, spacing, right, ratio)
-					name := fmt.Sprintf("%s in mode %d, inverted %v, broken %v, at %g dp, %g×, offset %g", typ.ID(), tc.mode, tc.inverted, tc.broken, spacing, ratio, right)
+					name := fmt.Sprintf("%s in mode %d, inverted %v, broken %v, colours' alpha %d, at %g dp, %g×, offset %g", typ.ID(), tc.mode, tc.inverted, tc.broken, tc.alpha, spacing, ratio, right)
 					want, got := newCanvas(f), newCanvas(f)
 					if typ == Bars {
 						lwcBars(want, f, &c.disp)
 					} else {
-						lwcCandles(want, f, &c.disp)
+						lwcCandles(want, f, &c.disp, colour)
 					}
+					c.placeMarks()
 					c.seriesRects(f)
 					b := &c.batch
-					for k, rs := range [][]rect{b.up, b.down, b.upBorder, b.downBorder} {
+					type layer struct {
+						col uint8
+						rs  []rect
+					}
+					layers := []layer{{1, b.up}, {2, b.down}, {1, b.upOver}} // in the order in which drawBody paints them
+					for _, g := range b.colored {
+						layers = append(layers, layer{map[uint8]uint8{250: 3, 90: 4}[g.col.R], g.rects})
+					}
+					if (len(b.colored) != 0) != (tc.alpha > 0) {
+						t.Fatalf("%s: %d colours of a study", name, len(b.colored))
+					}
+					covers := newCanvas(f) // how many shapes are on each pixel
+					for k, l := range append(layers, layer{1, b.upBorder}, layer{2, b.downBorder}) {
 						path := newCanvas(f)
-						for _, r := range rs {
+						for _, r := range l.rs {
+							for y := max(r.y0, 0); y < min(r.y1, covers.h); y++ {
+								for x := max(r.x0, 0); x < min(r.x1, covers.w); x++ {
+									covers.pix[y*covers.w+x]++
+								}
+							}
 							path.fillRect(1, r.x0, r.y0, r.x1-r.x0, r.y1-r.y0)
-							got.fillRect(uint8(1+k%2), r.x0, r.y0, r.x1-r.x0, r.y1-r.y0)
+							got.fillRect(l.col, r.x0, r.y0, r.x1-r.x0, r.y1-r.y0)
 						}
-						if n, sum := bytes.Count(path.pix, []byte{1}), clippedArea(f, rs); n != sum {
+						if typ == Candles || typ == Renko {
+							continue // neighbours of one colour can overlap
+						}
+						if n, sum := bytes.Count(path.pix, []byte{1}), clippedArea(f, l.rs); n != sum {
 							t.Fatalf("%s: the shapes in path %d cover %d pixels with an area of %d: they overlap", name, k, n, sum)
 						}
 					}
@@ -529,11 +569,21 @@ func TestOHLCPixelsMatchLightweightCharts(t *testing.T) {
 						if want.pix[i] != got.pix[i] {
 							t.Fatalf("%s: pixel (%d,%d) is %d, Lightweight Charts' is %d", name, i%want.w, i/want.w, got.pix[i], want.pix[i])
 						}
+						// What is under a translucent colour would show through it, and the same colour twice is another.
+						if tc.alpha == 128 && got.pix[i] > 2 && covers.pix[i] != 1 {
+							t.Fatalf("%s: pixel (%d,%d) of a translucent colour has %d shapes", name, i%want.w, i/want.w, covers.pix[i])
+						}
 					}
 				}
 			}
 		}
 	}
+}
+
+// testBarColor is a colour for bar i as an indicator gives it, or none: two colours with that alpha, with
+// neighbours of the same, of the other and of none.
+func testBarColor(i int, alpha uint8) color.NRGBA {
+	return []color.NRGBA{{}, {}, {250, 160, 10, alpha}, {250, 160, 10, alpha}, {}, {90, 90, 250, alpha}}[i*i%11%6]
 }
 
 // clippedArea is how many pixels of the plot rs cover, counting one that two of them cover twice.
@@ -600,9 +650,8 @@ func TestMergedColumnsFollowTheTypesColour(t *testing.T) {
 	}
 }
 
-// Volume is cut into what is over the bars and what isn't: each of its pixels is in exactly one
-// part, and in the right one.
-func TestCutRectsDividesTheVolume(t *testing.T) {
+// No column of the volume is over another, so that its translucent colour isn't laid on twice.
+func TestVolumeColumnsDontOverlap(t *testing.T) {
 	for _, typ := range []Type{Candles, HollowCandles, Bars, Columns} {
 		for _, ratio := range []float32{1, 1.5, 2} {
 			for _, spacing := range []float64{0.5, 1, 1.4, 2.2, 2.75, 3, 5.4, 10, 41} {
@@ -635,21 +684,15 @@ func TestCutRectsDividesTheVolume(t *testing.T) {
 					}
 					return dst
 				}
-				both := 0
-				for _, vol := range [][]rect{b.upVol, b.downVol} {
-					for _, under := range [][]rect{b.up, b.down, b.upBorder, b.downBorder} {
-						out, in := cutRects(nil, nil, vol, under, f.barReach())
-						v, u, o, i := grid(nil, vol), grid(nil, under), grid(nil, out), grid(nil, in)
-						for k := range v {
-							if v[k] > 1 || o[k]+i[k] != v[k] || i[k] != min(v[k], u[k]) {
-								t.Fatalf("%s at %v dp, %v×: pixel %d is in %d columns and %d bars, in %d parts outside them and %d inside", typ.ID(), spacing, ratio, k, v[k], u[k], o[k], i[k])
-							}
-							both += int(i[k])
-						}
+				cover, columns := grid(nil, slices.Concat(b.upVol, b.downVol)), 0
+				for k, n := range cover {
+					if n > 1 {
+						t.Fatalf("%s at %v dp, %v×: pixel %d is in %d columns", typ.ID(), spacing, ratio, k, n)
 					}
+					columns += int(n)
 				}
-				if both == 0 {
-					t.Errorf("%s at %v dp, %v×: no volume over the bars", typ.ID(), spacing, ratio)
+				if columns == 0 {
+					t.Errorf("%s at %v dp, %v×: no volume", typ.ID(), spacing, ratio)
 				}
 			}
 		}

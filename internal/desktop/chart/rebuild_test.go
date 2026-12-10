@@ -111,7 +111,7 @@ func TestRebuildsRunOnAGoroutine(t *testing.T) {
 			}
 			w := make([]scale.Weight, len(want.times))
 			scale.FillWeights(want.times, w, 0)
-			if !slices.Equal(c.weights, w) {
+			if !slices.Equal(c.weights[:len(w)], w) {
 				t.Fatal("the weights aren't the rebuilt display's")
 			}
 			frame()

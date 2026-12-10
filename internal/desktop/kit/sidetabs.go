@@ -201,7 +201,6 @@ func (t *SideTabs) Layout(gtx layout.Context, th *Theme) layout.Dimensions {
 	if gtx.Enabled() {
 		area := clip.Rect{Max: size}.Push(gtx.Ops)
 		event.Op(gtx.Ops, t)
-		pointer.CursorPointer.Add(gtx.Ops)
 		area.Pop()
 	}
 	return layout.Dimensions{Size: size}

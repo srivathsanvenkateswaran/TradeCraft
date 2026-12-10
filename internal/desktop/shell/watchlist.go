@@ -257,10 +257,7 @@ func (s *Shell) initWatchlist() {
 	wl.fed, wl.seen, wl.seenAll = map[string]*wlQuote{}, map[string]bool{}, map[string]bool{} // quotes is nil until the first ones come
 	// New bars on the chart may bring its symbol a new price.
 	s.onBars(func() { s.watchlist.stale = true })
-	wl.feed = quoteFeed{data: s.cfg.Data, wake: s.cfg.Wake, ticker: s.cfg.quoteTicker, visible: s.cfg.Visible}
-	if wl.feed.ticker == nil {
-		wl.feed.ticker = realTicker
-	}
+	wl.feed.init(s.cfg)
 	wl.add = kit.Button{Kind: kit.Bar, Icon: icons.Plus, Tip: kit.Tip{Name: "Add symbol", Side: kit.Above}}
 	wl.reset.Tip = kit.Tip{Name: "Return to custom watchlist order", Side: kit.Above}
 	wl.shown = wlAllCols

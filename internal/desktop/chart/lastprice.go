@@ -67,7 +67,7 @@ func (c *Chart) lastPrice(gtx layout.Context, f *frame) {
 // that counts. Kagi and point & figure never have one, as on TradingView. Neither has a plot that is too
 // low for both rows, where it would push the price out.
 func (c *Chart) countdown(f *frame) (string, bool) {
-	if c.disp.typ == Kagi || c.disp.typ == PointFigure || f.plot.Dy() < 2*f.tagRows(0) {
+	if c.disp.typ == Kagi || c.disp.typ == PointFigure || f.plot.Dy() < f.tagRows(0)+f.px(countdownRow) {
 		return "", false
 	}
 	i := len(c.disp.bars) - 1
@@ -90,7 +90,7 @@ func countdownColor(bg color.NRGBA) color.NRGBA {
 }
 
 // countdownHeight is how much higher the last price's label is with a countdown, in dp.
-func (f *frame) countdownHeight() float64 { return float64(f.tagRows(0)) / f.ratio }
+func (f *frame) countdownHeight() float64 { return float64(f.px(countdownRow)) / f.ratio }
 
 // volumeLabel is where the volume label would be, which is the top of the bar's column, in dp, and the
 // column's colour.

@@ -65,17 +65,17 @@ func (r regions) widths() [5]int {
 	return [5]int{r.chart.Dx(), r.sideGap.Dx(), r.side.Dx(), r.sideLine.Dx(), r.rail.Dx()}
 }
 
-// The middle row of a 1280 dp window is tradingview.com's without its drawing toolbar: the chart, a gap
-// of 4, the panel of 300, a line of 1 and the rail of 45, under the header and its gap.
+// The middle row of a 1280 dp window is tradingview.com's: the drawing column of 52 and its gap of 4, the
+// chart, a gap of 4, the panel of 300, a line of 1 and the rail of 45, under the header and its gap.
 func TestSidePanelLayout(t *testing.T) {
 	for _, scale := range []int{1, 2} {
 		ts := openTestShell(t, "", &memPrefs{}, image.Pt(1280, 800).Mul(scale), float32(scale))
 		r := ts.regions
-		want := [5]int{930 * scale, 4 * scale, 300 * scale, 1 * scale, 45 * scale}
+		want := [5]int{874 * scale, 4 * scale, 300 * scale, 1 * scale, 45 * scale}
 		if got := r.widths(); got != want {
 			t.Errorf("at %d×: chart, gap, panel, line and rail are %v wide, want %v", scale, got, want)
 		}
-		sum := 0
+		sum := r.tools.Dx() + r.toolsGap.Dx()
 		for _, w := range r.widths() {
 			sum += w
 		}
@@ -91,7 +91,7 @@ func TestSidePanelLayout(t *testing.T) {
 		if r.chart.Min.Y != 42*scale || r.chart.Max.Y != 761*scale || r.bottom != image.Rect(r.chart.Min.X, 761*scale, r.chart.Max.X, 800*scale) {
 			t.Errorf("at %d×: the chart is at %v and the bottom bar at %v", scale, r.chart, r.bottom)
 		}
-		if r.chart.Min.X != 0 || r.sideGap.Min.X != r.chart.Max.X || r.side.Min.X != r.sideGap.Max.X ||
+		if r.tools.Min.X != 0 || r.toolsGap.Min.X != r.tools.Max.X || r.chart.Min.X != r.toolsGap.Max.X || r.sideGap.Min.X != r.chart.Max.X || r.side.Min.X != r.sideGap.Max.X ||
 			r.sideLine.Min.X != r.side.Max.X || r.rail.Min.X != r.sideLine.Max.X || r.rail.Max.X != 1280*scale {
 			t.Errorf("at %d×: the parts don't follow each other: %v", scale, r)
 		}
@@ -110,10 +110,10 @@ func TestSidePanelLayout(t *testing.T) {
 	}
 }
 
-// The chart's top right corner is round now that the gap is beside it, and the panel's top left one.
+// The chart's top corners are round with the gaps beside them, and the panel's top left one.
 func TestCornersBesideTheSidePanel(t *testing.T) {
 	ts := openTestShell(t, "", &memPrefs{}, image.Pt(1280, 800), 1)
-	if left, right := roundedCorners(ts.regions.chart, 1280); left || !right {
+	if left, right := roundedCorners(ts.regions.chart, 1280); !left || !right {
 		t.Errorf("the chart's corners are round left %v, right %v", left, right)
 	}
 }
@@ -126,7 +126,7 @@ func TestRailButtonTogglesThePanel(t *testing.T) {
 		t.Fatalf("before anything is clicked the preferences have the width %d and open %v", w, open)
 	}
 	press(t, ts.w, railName)
-	if got, want := ts.regions.widths(), [5]int{1231, 4, 0, 0, 45}; got != want {
+	if got, want := ts.regions.widths(), [5]int{1175, 4, 0, 0, 45}; got != want {
 		t.Errorf("closed: chart, gap, panel, line and rail are %v wide, want %v", got, want)
 	}
 	if _, open := ts.sidePrefs(); open == nil || *open {
@@ -136,7 +136,7 @@ func TestRailButtonTogglesThePanel(t *testing.T) {
 		t.Error("the hiding tab shows with the panel closed")
 	}
 	press(t, ts.w, railName)
-	if got, want := ts.regions.widths(), [5]int{930, 4, 300, 1, 45}; got != want {
+	if got, want := ts.regions.widths(), [5]int{874, 4, 300, 1, 45}; got != want {
 		t.Errorf("open again: %v, want %v", got, want)
 	}
 	if w, open := ts.sidePrefs(); open == nil || !*open || w != 0 {
@@ -150,7 +150,7 @@ func TestRailButtonTogglesThePanel(t *testing.T) {
 		t.Errorf("saved %s", b)
 	}
 	ts = openTestShell(t, "", ts.mem, image.Pt(1280, 800), 1)
-	if !ts.regions.side.Empty() || ts.regions.chart.Dx() != 1231 {
+	if !ts.regions.side.Empty() || ts.regions.chart.Dx() != 1175 {
 		t.Errorf("a new window on sideOpen false has the panel at %v and the chart %d wide", ts.regions.side, ts.regions.chart.Dx())
 	}
 }
@@ -174,7 +174,7 @@ func TestWidthIsRemembered(t *testing.T) {
 			t.Errorf("at %d×: over the strip the cursor is %v", scale, c)
 		}
 		ts.dragStrip(s, -40, 4, true)
-		if got, want := ts.regions.widths(), [5]int{890 * scale, 4 * scale, 340 * scale, 1 * scale, 45 * scale}; got != want {
+		if got, want := ts.regions.widths(), [5]int{834 * scale, 4 * scale, 340 * scale, 1 * scale, 45 * scale}; got != want {
 			t.Errorf("at %d×, dragged 40 dp: %v, want %v", scale, got, want)
 		}
 		if w, _ := ts.sidePrefs(); w != 0 {
@@ -196,12 +196,13 @@ func TestWidthIsRemembered(t *testing.T) {
 	}
 }
 
-// The panel is 200 dp at least and leaves the chart 296: the limits of tradingview.com's. What was asked
+// The panel is 200 dp at least and leaves the chart 296 beside the drawing column: the limits of
+// tradingview.com's (6.3: 878 at 1280). What was asked
 // for past the greatest is remembered, as there, and shows when the window has the room.
 func TestSidePanelLimits(t *testing.T) {
 	ts := openTestShell(t, "", &memPrefs{}, image.Pt(1280, 800), 1)
 	ts.dragStrip(1, -800, 5, false)
-	if got, want := ts.regions.widths(), [5]int{296, 4, 934, 1, 45}; got != want {
+	if got, want := ts.regions.widths(), [5]int{296, 4, 878, 1, 45}; got != want {
 		t.Errorf("dragged far left: %v, want %v", got, want)
 	}
 	if w, _ := ts.sidePrefs(); w != 1100 {
@@ -238,7 +239,7 @@ func TestDraggingThePanelShut(t *testing.T) {
 	y := float32(400)
 	x := float32(ts.regions.rail.Min.X) - 1 - 50 - 0.5 // where the strip is held, for a panel of 50 dp
 	ts.w.Send(mouseAt(pointer.Move, x, y, pointer.ButtonPrimary))
-	if got, want := ts.regions.widths(), [5]int{1231, 4, 0, 0, 45}; got != want {
+	if got, want := ts.regions.widths(), [5]int{1175, 4, 0, 0, 45}; got != want {
 		t.Errorf("with 50 dp asked for: %v, want the panel hidden: %v", got, want)
 	}
 	ts.w.Send(mouseAt(pointer.Move, x-30, y, pointer.ButtonPrimary))
@@ -268,32 +269,37 @@ func TestAClickOnTheStripChangesNothing(t *testing.T) {
 	}
 }
 
-// A window too narrow for the panel's width and the chart's 296 dp shrinks the panel, without changing
-// what is remembered. At 600 dp and under, tradingview.com shows neither panel nor rail, and the panel
-// stays closed when the window grows again, until its button is clicked; the preferences still say open.
+// A window too narrow for the panel's width and the chart's 296 dp beside the drawing column shrinks the
+// panel, without changing what is remembered. At 601 dp there is no room for its 200 and it closes; at 600
+// and under, tradingview.com shows neither panel nor rail (nor the column). The panel stays closed when the
+// window grows again, until its button is clicked; the preferences still say open (6.3).
 func TestNarrowWindowShrinksThePanel(t *testing.T) {
 	ts := openTestShell(t, "", &memPrefs{}, image.Pt(1280, 800), 1)
 	ts.w.Resize(image.Pt(620, 800))
-	if got, want := ts.regions.widths(), [5]int{296, 4, 274, 1, 45}; got != want {
+	if got, want := ts.regions.widths(), [5]int{296, 4, 218, 1, 45}; got != want {
 		t.Errorf("620 wide: %v, want %v", got, want)
 	}
 	ts.w.Resize(image.Pt(1280, 800))
 	if got := ts.regions.side.Dx(); got != 300 {
 		t.Errorf("1280 wide again, the panel is %d wide", got)
 	}
+	ts.w.Resize(image.Pt(602, 800))
+	if got, want := ts.regions.widths(), [5]int{296, 4, 200, 1, 45}; got != want {
+		t.Errorf("602 wide: %v, want %v", got, want)
+	}
 	ts.w.Resize(image.Pt(601, 800))
-	if got, want := ts.regions.widths(), [5]int{296, 4, 255, 1, 45}; got != want {
-		t.Errorf("601 wide: %v, want %v", got, want)
+	if got, want := ts.regions.widths(), [5]int{496, 4, 0, 0, 45}; got != want {
+		t.Errorf("601 wide: %v, want the panel closed: %v", got, want)
 	}
 	ts.w.Resize(image.Pt(600, 800))
-	if got, want := ts.regions.widths(), [5]int{600, 0, 0, 0, 0}; got != want {
-		t.Errorf("600 wide: %v, want only the chart: %v", got, want)
+	if got, want := ts.regions.widths(), [5]int{544, 0, 0, 0, 0}; got != want {
+		t.Errorf("600 wide: %v, want only the chart beside the column: %v", got, want)
 	}
 	if _, ok := ts.w.FindButton(railName); ok {
 		t.Error("600 wide: the rail's button is there")
 	}
 	ts.w.Resize(image.Pt(1280, 800))
-	if got, want := ts.regions.widths(), [5]int{1231, 4, 0, 0, 45}; got != want {
+	if got, want := ts.regions.widths(), [5]int{1175, 4, 0, 0, 45}; got != want {
 		t.Errorf("1280 wide after 600: %v, want the panel closed: %v", got, want)
 	}
 	if w, open := ts.sidePrefs(); w != 0 || open != nil {
@@ -307,7 +313,7 @@ func TestNarrowWindowShrinksThePanel(t *testing.T) {
 
 // A width in the preferences that no panel can have is shown within the limits.
 func TestOddWidthsInThePreferences(t *testing.T) {
-	for js, want := range map[string]int{`{"sideW":12}`: 200, `{"sideW":-40}`: 200, `{"sideW":5000}`: 934, `{"sideW":"wide"}`: 300, `{"sideOpen":true}`: 300} {
+	for js, want := range map[string]int{`{"sideW":12}`: 200, `{"sideW":-40}`: 200, `{"sideW":5000}`: 878, `{"sideW":"wide"}`: 300, `{"sideOpen":true}`: 300} {
 		ts := openTestShell(t, "", &memPrefs{b: []byte(js)}, image.Pt(1280, 800), 1)
 		if got := ts.regions.side.Dx(); got != want {
 			t.Errorf("%s: the panel is %d wide, want %d", js, got, want)
@@ -368,8 +374,8 @@ func TestADragOutOfTheWindowStoresWhatFits(t *testing.T) {
 	if w, _ := ts.sidePrefs(); w != 1280-45-1-4 {
 		t.Errorf("dragged 3000 dp left, the preferences have the width %d, want 1230", w)
 	}
-	if got := ts.regions.side.Dx(); got != 934 {
-		t.Errorf("the panel is %d wide, want the greatest, 934", got)
+	if got := ts.regions.side.Dx(); got != 878 {
+		t.Errorf("the panel is %d wide, want the greatest, 878", got)
 	}
 }
 

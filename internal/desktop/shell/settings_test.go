@@ -172,11 +172,11 @@ func TestSettingsShowsTheState(t *testing.T) {
 			ts.chart.Margins, ts.chart.NoVertGrid, ts.chart.NoHorzGrid, ts.chart.ShowVolume)
 	}
 
-	// A state without settings shows the defaults: local time, 3000 bars, both kinds of line, and
-	// TradingView's margins of 10% and 8%.
+	// A state without settings shows the defaults: UTC, as TradingView (30.12), 3000 bars, both kinds of line,
+	// and TradingView's margins of 10% and 8%.
 	ts = settingsShell(t, "")
 	d = &ts.chartSettings
-	if d.zone.Value != zoneLocal || d.bars.Text() != "3000" || !d.vert.Value || !d.horz.Value || d.top.Text() != "10" || d.bottom.Text() != "8" {
+	if d.zone.Value != zoneUTC || d.bars.Text() != "3000" || !d.vert.Value || !d.horz.Value || d.top.Text() != "10" || d.bottom.Text() != "8" {
 		t.Errorf("the defaults are zone %d, %q bars, lines %v and %v, margins %q and %q",
 			d.zone.Value, d.bars.Text(), d.vert.Value, d.horz.Value, d.top.Text(), d.bottom.Text())
 	}
@@ -204,8 +204,9 @@ func TestSaveSettings(t *testing.T) {
 		t.Errorf("Ok wrote the state %d times, want once", writes)
 	}
 	got := ts.settingsJSON(t)
-	if same, _ := state.SameJSON(got["look"], []byte(`{"grid":"vert"}`)); len(got) != 2 || string(got["bars"]) != "5000" || !same {
-		t.Errorf("the settings are %s, want bars 5000 and the vertical lines alone, and no other key", got)
+	// The new state's first save also writes the zone on screen, UTC (view.go's update).
+	if same, _ := state.SameJSON(got["look"], []byte(`{"grid":"vert"}`)); len(got) != 3 || string(got["bars"]) != "5000" || string(got["utc"]) != "true" || !same {
+		t.Errorf("the settings are %s, want bars 5000, the vertical lines alone and the zone, and no other key", got)
 	}
 	waitForLoad(t, ts.Shell, ts.w, ts.data)
 	calls := ts.data.calls()
@@ -331,7 +332,7 @@ func TestSettingsPreview(t *testing.T) {
 	if ts.chart.Margins.Top != 0.5 || d.top.Text() != "50" || d.top.Invalid {
 		t.Errorf("with 70 entered the top margin is %v and the field says %q", ts.chart.Margins.Top, d.top.Text())
 	}
-	if writes != 0 || ts.stateUTC() != "" {
+	if writes != 0 || ts.stateUTC() != "false" {
 		t.Errorf("the state was written %d times before Ok", writes)
 	}
 
@@ -457,8 +458,9 @@ func TestClosingTheWindowKeepsTheSettings(t *testing.T) {
 			}
 			ts.Close()
 			got := ts.settingsJSON(t)
-			if same, _ := state.SameJSON(got["look"], []byte(tc.look)); !same || len(got) != 1 {
-				t.Errorf("after the window closed the settings are %s, want the look %s alone", got, tc.look)
+			// With the zone on screen, which the new state's first save writes.
+			if same, _ := state.SameJSON(got["look"], []byte(tc.look)); !same || len(got) != 2 || string(got["utc"]) != "true" {
+				t.Errorf("after the window closed the settings are %s, want the look %s and the zone", got, tc.look)
 			}
 			if writes != 1 {
 				t.Errorf("closing the window wrote the state %d times, want once", writes)
@@ -551,7 +553,7 @@ func TestApplyDefaults(t *testing.T) {
 	if !d.dialog.IsOpen(&ts.host) {
 		t.Fatal("Apply defaults closed the dialog")
 	}
-	if d.zone.Value != zoneLocal || d.bars.Text() != "3000" || !d.vert.Value || !d.horz.Value || d.top.Text() != "10" || d.bottom.Text() != "8" {
+	if d.zone.Value != zoneUTC || d.bars.Text() != "3000" || !d.vert.Value || !d.horz.Value || d.top.Text() != "10" || d.bottom.Text() != "8" {
 		t.Errorf("after Apply defaults: zone %d, %q bars, lines %v and %v, margins %q and %q",
 			d.zone.Value, d.bars.Text(), d.vert.Value, d.horz.Value, d.top.Text(), d.bottom.Text())
 	}
@@ -563,7 +565,7 @@ func TestApplyDefaults(t *testing.T) {
 	}
 	press(t, ts.w, "Ok")
 	got := ts.settingsJSON(t)
-	if string(got["bars"]) != "3000" || string(got["utc"]) != "false" || string(got["volume"]) != "false" {
+	if string(got["bars"]) != "3000" || string(got["utc"]) != "true" || string(got["volume"]) != "false" {
 		t.Errorf("the settings are %s", got)
 	}
 	if same, _ := state.SameJSON(got["look"], []byte(`{"up":"#00ff00","grid":"both","marginTop":10,"marginBottom":8}`)); !same {
@@ -1051,7 +1053,7 @@ func TestSettingsAtRest(t *testing.T) {
 			t.Fatalf("no section %s", name)
 		}
 		ts.w.Click(centre(tab))
-		ts.w.Move(5, 300) // off the dialog
+		ts.w.Move(ts.underTheColumn(t)) // off the dialog
 		for range 3 {
 			ts.w.Frame()
 		}

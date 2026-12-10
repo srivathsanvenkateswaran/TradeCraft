@@ -51,9 +51,18 @@ const (
 	// what is in the bar.
 	bottomBarHeight = 39
 
-	// The rest is measured for the parts that later stages add, and not used yet.
-
-	// leftToolbarWidth and leftGap are "Left drawing toolbar" and "Gap right of the toolbar" (stage 2).
+	// leftToolbarWidth and leftGap are "Left drawing toolbar" and "Gap right of the toolbar": the drawing
+	// column and the page colour between it and the chart. Its top right corner is rounded toolbarRadius.
 	leftToolbarWidth = 52
 	leftGap          = 4
+	toolbarRadius    = 4
+
+	// The column's groups are section 24.1's. A button is 38 high (kit.ToolButton). The first group has
+	// barPad above and below its buttons; each later one starts with a line barLine high and barLineWidth
+	// wide at barLineX, barPad above its first button, and ends barPad under its last.
+	barButton    = 38
+	barPad       = 6
+	barLine      = 1
+	barLineX     = 8
+	barLineWidth = 36
 )

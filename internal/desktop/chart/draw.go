@@ -28,6 +28,7 @@ var nan = math.NaN()
 // batch is the chart's reusable drawing buffers.
 type batch struct {
 	up, down, upBorder, downBorder []rect        // the series
+	upOver                         []rect        // the parts of rising candles that are over falling ones
 	colored, coloredBorder         []colorRects  // bars in the colours studies give them (Study.BarColors)
 	ohlc                           []rect        // Bars' lines and ticks, before ohlcBarRects cuts them
 	hist                           []rect        // a histogram's columns, before histogram cuts them
@@ -50,7 +51,6 @@ type batch struct {
 	order                          []int     // see spreadTags
 	middle, middleHalf             []rect    // see baselineMiddle
 	gridCross                      [3][]rect // see drawGrid
-	volRest, volCut, volOver       []rect    // see drawVolume
 	xs                             []float64
 	cols                           []scale.Column
 	segs                           []dash.Seg
@@ -74,6 +74,7 @@ func (c *Chart) Layout(gtx layout.Context) layout.Dimensions {
 	c.modes.hits = c.modes.hits[:0]
 	if c.nextFrame(gtx) {
 		c.addBody(gtx)
+		c.addDrawings(gtx)
 		c.drawOverlay(gtx, &c.last)
 	} else if c.leg.hits, c.leg.ok = c.leg.hits[:0], false; c.status == NoPrices {
 		// TradingView's legend has its title when no bar in view has a price.
@@ -125,7 +126,7 @@ func (c *Chart) lastValueColor(f *frame, i int) color.NRGBA {
 	return c.barColor(f, i)
 }
 
-// volume lays out the volume histogram on its own scale in the bottom 18% of the pane.
+// volume lays out the volume histogram on its own scale in the bottom quarter of the pane.
 func (c *Chart) volume(f *frame) {
 	b := &c.batch
 	b.upVol, b.downVol = b.upVol[:0], b.downVol[:0]
@@ -134,75 +135,16 @@ func (c *Chart) volume(f *frame) {
 	}
 }
 
-// drawVolume draws the volume histogram over the series and the price line, which are in the batch.
-//
-// Its colour is corrected for how Gio blends (see Theme.onBg), and that depends on what is under it. So
-// the columns are cut along the bars, the price line and the line of percentBaseLine, and each part gets its
-// own correction. The line in the middle of a Baseline chart is above all columns. Lines that aren't
-// rectangles have no such part. Over them the colour is the background's.
+// drawVolume draws the volume histogram. It is under the series, as on tradingview.com. Over the line of
+// percentBaseLine its colour is the background's, which is a little off there (see Theme.onBg).
 func (c *Chart) drawVolume(ops *op.Ops, f *frame) {
 	c.volume(f)
-	b, th := &c.batch, &c.Theme
-	var line color.NRGBA
-	if len(b.dash) > 0 {
-		line = c.lastValueColor(f, f.lineIdx)
-	}
-	for _, v := range []struct {
-		cols []rect
-		col  color.NRGBA
-	}{{b.upVol, th.VolumeUp}, {b.downVol, th.VolumeDown}} {
-		b.volRest = append(b.volRest[:0], v.cols...)
-		over := func(rects []rect, col color.NRGBA) {
-			if len(rects) == 0 {
-				return
-			}
-			b.volCut, b.volOver = cutRects(b.volCut[:0], b.volOver[:0], b.volRest, rects, f.barReach())
-			b.volRest, b.volCut = b.volCut, b.volRest
-			c.fillRects(ops, b.volOver, theme.ForLinearBlend(v.col, col))
-		}
-		// What is on top first.
-		over(b.dash, line)
-		for _, g := range b.coloredBorder {
-			over(g.rects, th.onBg(g.col))
-		}
-		over(b.upBorder, th.Up)
-		over(b.downBorder, th.Down)
-		for _, g := range b.colored {
-			over(g.rects, th.onBg(g.col))
-		}
-		over(b.up, th.Up)
-		over(b.down, th.Down)
-		over(b.percentBase, th.PercentBase)
-		c.fillRects(ops, b.volRest, th.onBg(v.col))
-	}
+	c.fillRects(ops, c.batch.upVol, c.Theme.onBg(c.Theme.VolumeUp))
+	c.fillRects(ops, c.batch.downVol, c.Theme.onBg(c.Theme.VolumeDown))
 }
 
 // barReach is more than the width of a bar with all its rectangles, in device pixels.
 func (f *frame) barReach() int { return 2*f.px(f.view.Spacing) + 8 }
-
-// cutRects appends the parts of rs that are outside under to out and those inside it to in. Both
-// go from left to right, except that a rectangle can be up to reach pixels left of an earlier one.
-// The rectangles of under don't overlap, and those of rs don't either.
-func cutRects(out, in, rs, under []rect, reach int) ([]rect, []rect) {
-	from := 0
-	for _, r := range rs {
-		for from < len(under) && under[from].x1 <= r.x0-reach {
-			from++
-		}
-		n := len(in)
-		for _, u := range under[from:] {
-			if u.x0 >= r.x1+reach {
-				break
-			}
-			if u.y1 <= r.y0 || u.y0 >= r.y1 || u.x1 <= r.x0 || u.x0 >= r.x1 {
-				continue
-			}
-			in = append(in, rect{max(r.x0, u.x0), max(r.y0, u.y0), min(r.x1, u.x1), min(r.y1, u.y1)})
-		}
-		out = appendUncovered(out, r, in[n:])
-	}
-	return out, in
-}
 
 // volumeUp is whether the volume of bar i has the up colour. That goes by close against open with every
 // type, also where the bar's own colour doesn't.
@@ -211,9 +153,9 @@ func volumeUp(d *display, i int) bool { return !(d.bars[i].Close < d.bars[i].Ope
 // volumeColor is the colour of bar i's volume in labels. Its column is translucent.
 func (c *Chart) volumeColor(i int) color.NRGBA {
 	if volumeUp(&c.disp, i) {
-		return c.Theme.Up
+		return withAlpha(c.Theme.VolumeUp, 255)
 	}
-	return c.Theme.Down
+	return withAlpha(c.Theme.VolumeDown, 255)
 }
 
 // histogram appends a column from 0 to value for each drawn bar to up, or to down if isUp says so.
@@ -412,6 +354,13 @@ func (c *Chart) inkMiddle(gtx layout.Context, s string, w font.Weight) float64 {
 // axisTextWidth is the width of s in the axes' size and weight, in dp.
 func (c *Chart) axisTextWidth(gtx layout.Context, f *frame, s string) float64 {
 	return c.metrics(gtx, s, c.Theme.SmallWeight).width * axisFontPx(gtx) / f.ratio
+}
+
+// tagTextWidth is the width that a label of the price axis has for the text s, in dp, with every digit as wide
+// as a 0. tradingview.com's digits are all as wide as each other, and Inter's 1 is narrower: a last price with
+// ones in it had a label that didn't cover a bold price of the axis behind it.
+func (c *Chart) tagTextWidth(gtx layout.Context, f *frame, s string) float64 {
+	return c.axisTextWidth(gtx, f, zeros(s, '0'))
 }
 
 // zeros is s with a 0 for every digit from first on, which the library measures so that labels don't

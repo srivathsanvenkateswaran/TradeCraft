@@ -221,7 +221,7 @@ func TestMenuHover(t *testing.T) {
 	w.open()
 	b, c := w.rowAt(t, "B"), image.Rectangle{}
 	w.Move(float32(b.Min.X+5), float32(b.Min.Y+5))
-	if m.hot != 1 || w.Cursor() != pointer.CursorPointer {
+	if m.hot != 1 || w.Cursor() != pointer.CursorDefault {
 		t.Errorf("with the pointer on B item %d is highlighted and the cursor is %v", m.hot, w.Cursor())
 	}
 	frames := w.Frames()
@@ -231,7 +231,7 @@ func TestMenuHover(t *testing.T) {
 	}
 	c = image.Rect(b.Min.X, b.Max.Y, b.Max.X, b.Max.Y+b.Dy())
 	w.Move(float32(c.Min.X+5), float32(c.Min.Y+5))
-	if m.hot != -1 || w.Cursor() == pointer.CursorPointer {
+	if m.hot != -1 || w.Cursor() != pointer.CursorDefault {
 		t.Errorf("with the pointer on a disabled row item %d is highlighted and the cursor is %v", m.hot, w.Cursor())
 	}
 	w.Click(float32(c.Min.X+5), float32(c.Min.Y+5))
@@ -339,8 +339,12 @@ func TestFlyoutRows(t *testing.T) {
 		w.open()
 		card := m.popup.Rect()
 		button := image.Rectangle{Min: image.Pt(dp(100), dp(20)), Max: image.Pt(dp(100), dp(20)).Add(w.button.size)}
-		if card.Min != image.Pt(button.Max.X+dp(4), button.Min.Y) {
-			t.Errorf("at %d× the flyout is at %v, want 4 dp right of the button at %v", scale, card, button)
+		if card.Min != image.Pt(button.Max.X+dp(4), button.Min.Y-dp(6)) {
+			t.Errorf("at %d× the flyout is at %v, want 4 dp right of the button at %v and its first row level with it", scale, card, button)
+		}
+		// The shortcut's keys have a space between them on a Mac (24.4).
+		if _, ok := w.Find("⌥ T"); !ok {
+			t.Errorf("at %d× the row's keys aren't \"⌥ T\"", scale)
 		}
 		row, plain := w.rowAt(t, "Trendline"), w.rowAt(t, "Info line")
 		if row.Dy() != dp(40) || plain.Dy() != dp(40) {

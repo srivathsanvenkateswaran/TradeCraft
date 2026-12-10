@@ -8,6 +8,7 @@ import (
 	"image"
 	"math"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -284,11 +285,85 @@ func TestResolvedSymbolIsWritten(t *testing.T) {
 	}
 }
 
+// A symbol that another window put in the state is resolved there too, and only that window writes the resolved id:
+// this one writing it would send the whole pane as it knows it, over a change the other window made meanwhile. Its
+// own next change takes the resolved id along, and nothing loads the chart again for it.
+func TestAWindowWritesOnlyTheSymbolsItChose(t *testing.T) {
+	ts := openTestShell(t, `{"panes":[{"symbol":"BINANCE:BTCUSDT","tf":"1h"}]}`, &memPrefs{}, image.Pt(1280, 800), 1)
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	ts.data.mu.Lock()
+	ts.data.symbolAs = "BINANCE:ETHUSDT"
+	ts.data.mu.Unlock()
+	var mine []string
+	ts.store.Subscribe(func(c state.Change) {
+		if c.Origin == Origin {
+			mine = append(mine, strings.Join(c.Keys, " "))
+		}
+	})
+	patch(t, ts, "panes", `[{"symbol":"ethusdt","tf":"1h"}]`)
+	ts.w.Frame()
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	ts.w.Frame()
+	if len(mine) != 0 || paneSymbol(ts) != "ethusdt" {
+		t.Errorf("for another window's symbol this one wrote %q, and the state has %q", mine, paneSymbol(ts))
+	}
+	if d := ts.chart.Data(); d.Symbol != "BINANCE:ETHUSDT" || ts.shown.Symbol != "BINANCE:ETHUSDT" {
+		t.Errorf("the chart has %q and the window shows %q", d.Symbol, ts.shown.Symbol)
+	}
+	// The other window's next change, with the raw symbol still, loads nothing.
+	patch(t, ts, "panes", `[{"symbol":"ethusdt","tf":"1h","type":"line"}]`)
+	ts.w.Frame()
+	ts.w.Frame()
+	if calls := ts.data.calls(); len(calls) != 2 {
+		t.Errorf("asked for %v", calls)
+	}
+	ts.setTf("4h")
+	waitForLoad(t, ts.Shell, ts.w, ts.data) // the load asks the data on a goroutine of its own
+	if sym := paneSymbol(ts); sym != "BINANCE:ETHUSDT" {
+		t.Errorf("this window's own change left the symbol %q", sym)
+	}
+	if calls := ts.data.calls(); len(calls) != 3 || calls[2] != (candleCall{"BINANCE:ETHUSDT", "4h", 3000}) {
+		t.Errorf("asked for %v", calls)
+	}
+}
+
+// A page whose server was away loads the chart again once its server is back, when the load failed meanwhile, and
+// asks how the data sources are; a chart that loaded is left alone.
+func TestReconnectedLoadsAFailedChartAgain(t *testing.T) {
+	ts := openTestShell(t, `{"panes":[{"symbol":"BINANCE:BTCUSDT","tf":"1h"}]}`, &memPrefs{}, image.Pt(1280, 800), 1)
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	ts.Reconnected()
+	ts.w.Frame()
+	if calls := ts.data.calls(); len(calls) != 1 {
+		t.Fatalf("a chart with bars was loaded again: %v", calls)
+	}
+	ts.data.mu.Lock()
+	ts.data.err = errors.New("Failed to fetch")
+	ts.data.mu.Unlock()
+	ts.setTf("3h")
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	if title, _, _ := ts.message(); title == "" {
+		t.Fatal("no message for the failed load")
+	}
+	ts.data.mu.Lock()
+	ts.data.err = nil
+	ts.data.mu.Unlock()
+	ts.Reconnected()
+	ts.w.Frame()
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	if calls := ts.data.calls(); len(calls) != 3 || calls[2].Tf != "3h" {
+		t.Errorf("asked for %v", calls)
+	}
+	if title, _, _ := ts.message(); title != "" || len(ts.chart.Data().Bars) == 0 {
+		t.Errorf("after the server came back the chart says %q", title)
+	}
+}
+
 // Times are shifted to the local zone for intraday charts unless the state says UTC. A change of the
 // number of bars loads the chart again (Ruling 1b-R's review, item 3); a change of UTC moves the times of
 // the bars on screen and loads nothing, as a pick in tradingview.com's time zone menu does.
 func TestUTCAndBarsReload(t *testing.T) {
-	ts := openTestShell(t, `{"panes":[{"symbol":"US:AAPL","tf":"1h"}]}`, &memPrefs{}, image.Pt(1280, 800), 1)
+	ts := openTestShell(t, `{"panes":[{"symbol":"US:AAPL","tf":"1h"}],"settings":{"utc":false}}`, &memPrefs{}, image.Pt(1280, 800), 1)
 	waitForLoad(t, ts.Shell, ts.w, ts.data)
 	cet := time.FixedZone("CET", 3600)
 	ts.cfg.Now = func() time.Time { return testStart.In(cet) } // read by the next load
@@ -299,7 +374,7 @@ func TestUTCAndBarsReload(t *testing.T) {
 	}{
 		{"settings", `{"utc":true}`, candleCall{}, 0},
 		{"settings", `{"utc":false}`, candleCall{}, 3600},
-		{"settings", `{"bars":500}`, candleCall{"US:AAPL", "1h", 500}, 3600},
+		{"settings", `{"bars":500,"utc":false}`, candleCall{"US:AAPL", "1h", 500}, 3600},   // no utc is UTC
 		{"panes", `[{"symbol":"US:AAPL","tf":"1D"}]`, candleCall{"US:AAPL", "1D", 500}, 0}, // D and up aren't shifted
 		{"settings", `{"bars":500,"utc":true}`, candleCall{}, 0},
 	} {

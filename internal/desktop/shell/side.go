@@ -78,8 +78,11 @@ func (s *Shell) updateSide(gtx layout.Context, available int) (width int, rail b
 		gtx = gtx.Disabled()
 	}
 	rail = available >= railMinWindow
+	// The panel's room is the window's less the drawing column's (drawbar.go): tradingview.com's panel
+	// leaves 296 beside the column (6.3).
+	room := available - columnWidth()
 	// Whether the panel has room at its least width.
-	fits := rail && available-sideLimits.KeepRest >= sideLimits.Min
+	fits := rail && room-sideLimits.KeepRest >= sideLimits.Min
 	if !fits && sd.open {
 		sd.squeezed = true
 	}
@@ -91,7 +94,7 @@ func (s *Shell) updateSide(gtx layout.Context, available int) (width int, rail b
 		s.setSideOpen(false)
 	}
 	rz := &sd.resizer
-	_, _, released := rz.Update(gtx, sd.laid, available)
+	_, _, released := rz.Update(gtx, sd.laid, room)
 	// A press that moves nothing isn't a drag: it leaves the width alone.
 	if released && rz.Moved() && fits {
 		if rz.Wanted() <= sideHideAt {
@@ -112,14 +115,14 @@ func (s *Shell) updateSide(gtx layout.Context, available int) (width int, rail b
 	case !fits:
 	case rz.Dragging() && rz.Moved():
 		if rz.Wanted() > sideHideAt {
-			width = kit.ClampSize(rz.Wanted(), available, sideLimits)
+			width = kit.ClampSize(rz.Wanted(), room, sideLimits)
 		}
 	case sd.open && !sd.squeezed:
 		width = sd.width
 		if width == 0 {
 			width = sideLimits.Fallback
 		}
-		width = kit.ClampSize(width, available, sideLimits)
+		width = kit.ClampSize(width, room, sideLimits)
 	}
 	sd.laid = width
 	return width, rail

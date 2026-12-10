@@ -87,20 +87,62 @@ type Study struct {
 func (c *Chart) SetStudies(st []Study) {
 	c.dataVer++
 	c.marksChanged()
-	c.studies, c.fromLines = st, false
-	for i := range st {
-		if g := st[i].Generation; g != 0 && g != c.gen {
-			st[i].Pending = true
-		}
+	c.fromLines = false
+	c.markStale(st)
+	if c.hidden.on {
+		c.hidden.kept = st
+	} else {
+		c.studies = st
 	}
 	if c.data != nil {
 		c.data.Lines = nil
 	}
 }
 
-// Studies is the studies the chart draws. They are the chart's, for reading only: changes go through
-// SetStudies.
-func (c *Chart) Studies() []Study { return c.studies }
+// markStale marks the studies of st that were computed on other display bars as Pending.
+func (c *Chart) markStale(st []Study) {
+	for i := range st {
+		if g := st[i].Generation; g != 0 && g != c.gen {
+			st[i].Pending = true
+		}
+	}
+}
+
+// Studies is the studies the chart has, also while they are hidden (SetHideStudies). They are the chart's,
+// for reading only: changes go through SetStudies.
+func (c *Chart) Studies() []Study {
+	if c.hidden.on {
+		return c.hidden.kept
+	}
+	return c.studies
+}
+
+// hiddenStudies is what SetHideStudies keeps.
+type hiddenStudies struct {
+	on   bool
+	kept []Study // the studies, while on
+}
+
+// SetHideStudies hides the studies or shows them again: the drawing column's Hide indicators. Hidden, none is
+// drawn, nor its pane, nor its row of the legend, and the price pane has the whole height; the chart keeps
+// them, and SetStudies while they are hidden replaces what it keeps. Nothing of the state changes.
+func (c *Chart) SetHideStudies(on bool) {
+	if on == c.hidden.on {
+		return
+	}
+	c.hidden.on = on
+	if on {
+		c.hidden.kept, c.studies = c.studies, nil
+	} else {
+		c.studies, c.hidden.kept = c.hidden.kept, nil
+		c.markStale(c.studies)
+	}
+	c.dataVer++
+	c.marksChanged()
+}
+
+// HidesStudies is whether the studies are hidden.
+func (c *Chart) HidesStudies() bool { return c.hidden.on }
 
 // Generation goes up whenever display bars that studies' values were computed on move or go: with
 // SetSeries, with SetType to or from a type that doesn't show the raw bars as they are, and with a live
@@ -119,7 +161,10 @@ func studyLabel(volume bool, precision, dec int, v float64) string {
 	case precision > 0:
 		return scale.FormatFixed(v, precision)
 	}
-	return scale.FormatValueUpTo(v, dec)
+	if math.Abs(v) >= 1e6 {
+		return scale.FormatValueUpTo(v, dec)
+	}
+	return scale.FormatFixed(v, dec)
 }
 
 // barsReplaced is what Generation says: the display bars under the studies moved or went.

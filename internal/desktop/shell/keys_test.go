@@ -26,10 +26,10 @@ type keyShell struct {
 
 func newKeyShell(t *testing.T) *keyShell {
 	t.Helper()
-	ts := openTestShell(t, "", &memPrefs{}, image.Pt(1280, 800), 1)
+	ts := openTestShell(t, "{"+btcEMAAndRSI+"}", &memPrefs{}, image.Pt(1280, 800), 1)
 	waitForLoad(t, ts.Shell, ts.w, ts.data)
-	// The default EMA and RSI land after the bars, and their labels can widen the price axis, which moves
-	// the bars: a test that notes where they are has to wait for them.
+	// The EMA and the RSI land after the bars, and their labels can widen the price axis, which moves the
+	// bars: a test that notes where they are has to wait for them.
 	waitForStudies(t, ts)
 	ks := &keyShell{testShell: ts}
 	ts.onLetter(func(l string) { ks.letters = append(ks.letters, l) })
@@ -263,9 +263,9 @@ func TestAHeldKeyCountsOnce(t *testing.T) {
 // the shell reads letters or not.
 func TestAltReleasedFirst(t *testing.T) {
 	for _, letters := range []bool{false, true} {
-		ts := openTestShell(t, "", &memPrefs{}, image.Pt(1280, 800), 1)
+		ts := openTestShell(t, "{"+btcEMAAndRSI+"}", &memPrefs{}, image.Pt(1280, 800), 1)
 		waitForLoad(t, ts.Shell, ts.w, ts.data)
-		waitForStudies(t, ts) // the default EMA and RSI land before the keys, as in newKeyShell
+		waitForStudies(t, ts) // the EMA and the RSI land before the keys, as in newKeyShell
 		ks := &keyShell{testShell: ts}
 		if letters {
 			ks.onLetter(func(l string) { ks.letters = append(ks.letters, l) })
@@ -446,5 +446,53 @@ func TestKeysHideTheTooltip(t *testing.T) {
 	ks.send(key.NameAlt, 0, key.Release)
 	if !shown() {
 		t.Error("the release of ⌥ hid the tooltip")
+	}
+}
+
+// A page takes ⌥ with these letters from the browser and no others.
+func TestThePagesAltKeys(t *testing.T) {
+	got := ""
+	for r := 'A'; r <= 'Z'; r++ {
+		if PageHasAlt(string(r)) {
+			got += string(r)
+		}
+	}
+	if want := "CFGHIJLPRTV"; got != want {
+		t.Errorf("a page has %q with Alt, want %q", got, want)
+	}
+	for _, name := range []string{"", "/", "l", "1"} {
+		if PageHasAlt(name) {
+			t.Errorf("a page has %q with Alt", name)
+		}
+	}
+}
+
+// ← and → move the chart by a bar each time, also while they are held. In a text field they move the caret, and
+// with ⌥ they are not the chart's.
+func TestTheArrowsMoveTheChart(t *testing.T) {
+	ks := newKeyShell(t)
+	offset, spacing := ks.chart.RightOffset(), ks.chart.Spacing()
+	for _, tc := range []struct {
+		name key.Name
+		mods key.Modifiers
+		want float64
+	}{
+		{key.NameLeftArrow, 0, offset - 1}, {key.NameLeftArrow, 0, offset - 2}, {key.NameRightArrow, 0, offset - 1},
+		{key.NameRightArrow, 0, offset}, {key.NameRightArrow, 0, offset + 1}, {key.NameLeftArrow, key.ModAlt, offset + 1},
+	} {
+		ks.send(tc.name, tc.mods, key.Press) // without a release, as a held key repeats
+		if got := ks.chart.RightOffset(); math.Abs(got-tc.want) > 1e-9 || ks.chart.Spacing() != spacing {
+			t.Fatalf("%v with %v: the last bar is %v bars from the edge, want %v", tc.name, tc.mods, got, tc.want)
+		}
+	}
+	_, typing := ks.withField()
+	ks.w.Click(20, 800-belowStrip+15)
+	if !typing() {
+		t.Fatal("the field didn't get the keyboard")
+	}
+	was := ks.chart.RightOffset()
+	ks.send(key.NameLeftArrow, 0, key.Press)
+	if ks.chart.RightOffset() != was {
+		t.Error("an arrow in a text field moved the chart")
 	}
 }

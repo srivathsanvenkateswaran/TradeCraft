@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 )
 
@@ -78,14 +79,27 @@ type Look struct {
 	Extra        map[string]json.RawMessage
 }
 
-// Drawing is one drawing on a symbol's price chart.
+// Drawing is one drawing on a symbol's price chart: schema v2, whose keys besides those of v1 are all
+// optional. A drawing without them is what TradingView draws by default for its tool.
 type Drawing struct {
-	ID, Type    *string
-	Points      []Point
-	Text, Color *string
-	RR          *float64 // "rr": a position's reward to risk
-	Style       *Style
-	Extra       map[string]json.RawMessage
+	ID, Type       *string
+	Points         []Point
+	Text, Color    *string
+	RR             *float64 // "rr": a position's reward to risk
+	Style          *Style
+	Inputs         *Inputs         // "inputs"
+	Locked, Hidden *bool           // "locked", "hidden"
+	Target         *float64        // "target": a position's target price
+	Anchors        json.RawMessage // "anchors": no stage 2 tool reads it
+	VisibleOn      json.RawMessage // "visibleOn": stage 7 reads it
+	// Pane is "pane": the uid of the indicator whose pane the drawing is in; absent for the price pane (Task
+	// D68b). One that isn't a string stays in Extra.
+	Pane  *string
+	Extra map[string]json.RawMessage
+	// Odd is the whole element, as it is in the file, of one that isn't an object: null or 7 in a list from
+	// elsewhere. Such a Drawing has nothing else, is neither drawn nor edited, and is written back as Odd in
+	// its place, so that one of them doesn't hide the drawings beside it.
+	Odd json.RawMessage
 }
 
 // Point is a place on the chart: UTC seconds and a price.
@@ -94,8 +108,35 @@ type Point struct {
 	Extra       map[string]json.RawMessage
 }
 
-// Style has no typed keys until stage 2 writes them.
-type Style struct{ Extra map[string]json.RawMessage }
+// Style is a drawing's settings from the Style and Text tabs of its dialog.
+type Style struct {
+	Width                  *float64   // "width": 1 to 4
+	Dash                   *string    // "dash": solid, dashed, dotted
+	Fill                   *string    // "fill": a CSS colour with alpha
+	TextColor              *string    // "textColor"
+	FontSize               *float64   // "fontSize"
+	TextAlign              *string    // "textAlign": "top center"; where a line's, a Rectangle's or a channel's text stands
+	Levels                 []FibLevel // "levels"
+	TrendLine              *bool      // "trendLine": a Fib retracement's diagonal is drawn; absent is true
+	StopColor, TargetColor *string    // "stopColor", "targetColor"
+	Extra                  map[string]json.RawMessage
+}
+
+// FibLevel is one level of a Fib retracement.
+type FibLevel struct {
+	Value   *float64 // "value"
+	Color   *string  // "color"
+	Visible *bool    // "visible"
+	Extra   map[string]json.RawMessage
+}
+
+// Inputs is a position's Inputs tab.
+type Inputs struct {
+	AccountSize, LotSize, Risk, Leverage *float64 // "accountSize", "lotSize", "risk", "leverage"
+	RiskUnit                             *string  // "riskUnit": "percent" or "money"
+	QtyPrecision                         *float64 // "qtyPrecision"
+	Extra                                map[string]json.RawMessage
+}
 
 func (s *State) fields() ([]field, *map[string]json.RawMessage) {
 	return []field{
@@ -105,7 +146,7 @@ func (s *State) fields() ([]field, *map[string]json.RawMessage) {
 		optional("watchlists", &s.Watchlists, orderedCodec(listCodec(stringCodec))),
 		optional("activeWatchlist", &s.ActiveWatchlist, stringCodec),
 		optional("watchlistShowAll", &s.WatchlistShowAll, boolCodec),
-		optional("drawings", &s.Drawings, orderedCodec(listCodec(recordCodec[Drawing]()))),
+		optional("drawings", &s.Drawings, orderedCodec(listCodec(drawingCodec))),
 		optional("settings", &s.Settings, recordCodec[Settings]()),
 		raw("paper", &s.Paper),
 		raw("replayPaper", &s.ReplayPaper),
@@ -169,7 +210,36 @@ func (d *Drawing) fields() ([]field, *map[string]json.RawMessage) {
 		optional("color", &d.Color, stringCodec),
 		optional("rr", &d.RR, floatCodec),
 		optional("style", &d.Style, recordCodec[Style]()),
+		optional("inputs", &d.Inputs, recordCodec[Inputs]()),
+		optional("locked", &d.Locked, boolCodec),
+		optional("hidden", &d.Hidden, boolCodec),
+		optional("target", &d.Target, floatCodec),
+		raw("anchors", &d.Anchors),
+		raw("visibleOn", &d.VisibleOn),
+		optional("pane", &d.Pane, stringCodec),
 	}, &d.Extra
+}
+
+// drawingCodec is recordCodec for a Drawing, which also reads an element that isn't an object: as a Drawing
+// that is only its Odd. A list with such an element would else not be a list of drawings at all, and the
+// first edit of its symbol would replace it.
+var drawingCodec = codec[Drawing]{
+	read: func(v json.RawMessage) (Drawing, bool) {
+		ms, ok := members(v)
+		if !ok {
+			return Drawing{Odd: v}, true
+		}
+		var d Drawing
+		readMembers(&d, ms)
+		return d, true
+	},
+	write: func(w *writer, d Drawing) {
+		if d.Odd != nil {
+			w.raw(d.Odd)
+			return
+		}
+		w.record(&d)
+	},
 }
 
 func (p *Point) fields() ([]field, *map[string]json.RawMessage) {
@@ -179,7 +249,39 @@ func (p *Point) fields() ([]field, *map[string]json.RawMessage) {
 	}, &p.Extra
 }
 
-func (s *Style) fields() ([]field, *map[string]json.RawMessage) { return nil, &s.Extra }
+func (s *Style) fields() ([]field, *map[string]json.RawMessage) {
+	return []field{
+		optional("width", &s.Width, floatCodec),
+		optional("dash", &s.Dash, stringCodec),
+		optional("fill", &s.Fill, stringCodec),
+		optional("textColor", &s.TextColor, stringCodec),
+		optional("fontSize", &s.FontSize, floatCodec),
+		optional("textAlign", &s.TextAlign, stringCodec),
+		array("levels", &s.Levels, recordCodec[FibLevel]()),
+		optional("trendLine", &s.TrendLine, boolCodec),
+		optional("stopColor", &s.StopColor, stringCodec),
+		optional("targetColor", &s.TargetColor, stringCodec),
+	}, &s.Extra
+}
+
+func (l *FibLevel) fields() ([]field, *map[string]json.RawMessage) {
+	return []field{
+		optional("value", &l.Value, floatCodec),
+		optional("color", &l.Color, stringCodec),
+		optional("visible", &l.Visible, boolCodec),
+	}, &l.Extra
+}
+
+func (in *Inputs) fields() ([]field, *map[string]json.RawMessage) {
+	return []field{
+		optional("accountSize", &in.AccountSize, floatCodec),
+		optional("lotSize", &in.LotSize, floatCodec),
+		optional("risk", &in.Risk, floatCodec),
+		optional("leverage", &in.Leverage, floatCodec),
+		optional("riskUnit", &in.RiskUnit, stringCodec),
+		optional("qtyPrecision", &in.QtyPrecision, floatCodec),
+	}, &in.Extra
+}
 
 // Parse reads a state.json. Empty or blank input is {}. The only error is that b isn't a JSON object:
 // whatever the object holds, the state has it and Marshal writes it back.
@@ -209,6 +311,123 @@ func (s *State) Marshal() ([]byte, error) {
 		return nil, w.err
 	}
 	return indent(w.b)
+}
+
+// Parts is the state's JSON by top-level key, without "drawings", and the drawings' by symbol. They are
+// what a page compares with what the server has, to send only what it changed. Drawings that aren't an
+// object (null, in a file from elsewhere) are in neither. The only error is a raw value that isn't JSON.
+func (s *State) Parts() (keys, drawings map[string]json.RawMessage, err error) {
+	return s.parts(false)
+}
+
+// Settle is Parts for a state that was just edited. s also forgets every value that didn't fit its type
+// and that the edit put a fitting one in the place of, as a Store's Update does: the parts don't have it,
+// and without this it would be back when its replacement is deleted. On an error s is as it was.
+func (s *State) Settle() (keys, drawings map[string]json.RawMessage, err error) {
+	return s.parts(true)
+}
+
+func (s *State) parts(forget bool) (keys, drawings map[string]json.RawMessage, err error) {
+	keys, drawings = map[string]json.RawMessage{}, map[string]json.RawMessage{}
+	var replaced, symbols []string // the keys and symbols whose value replaces one that didn't fit
+	fail := func(key string, w *writer) {
+		if w.err != nil && err == nil {
+			err = fmt.Errorf("%s: %w", key, w.err)
+		}
+	}
+	eachMember(s, func(key string, replaces bool, write func(*writer)) {
+		if key == "drawings" {
+			return
+		}
+		w := &writer{replaced: replaces}
+		write(w)
+		fail(key, w)
+		keys[key] = w.b
+		if w.replaced {
+			replaced = append(replaced, key)
+		}
+	})
+	list := listCodec(drawingCodec)
+	if o := s.Drawings; o != nil {
+		for _, sym := range o.keys {
+			w := &writer{}
+			if v, ok := o.vals[sym]; ok {
+				list.write(w, v)
+				if w.replaced || isOdd(o.odd[sym]) {
+					symbols = append(symbols, sym)
+				}
+			} else {
+				w.raw(o.odd[sym])
+			}
+			fail("drawings", w)
+			drawings[sym] = w.b
+		}
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	if forget {
+		// Read them again from what was written, which has only the values that fit.
+		fields, extra := s.fields()
+		for _, k := range replaced {
+			setMember(fields, extra, k, bytes.Clone(keys[k]))
+		}
+		for _, sym := range symbols {
+			s.Drawings.vals[sym], _ = list.read(drawings[sym])
+			delete(s.Drawings.odd, sym)
+		}
+		if s.Drawings != nil && isOdd(s.Extra["drawings"]) {
+			delete(s.Extra, "drawings") // drawings that weren't an object, under the ones there are now
+		}
+	}
+	return keys, drawings, nil
+}
+
+// Merge sets top-level keys as Store.Patch does. A key replaces the one there, and null is a value like
+// any other: the key is null afterwards. A key whose value is nil, which no JSON is, is removed. An object
+// under "drawings" replaces the lists of the symbols it has, a symbol that is null is removed, and the
+// other symbols stay. Merge keeps nothing of patch. On an error s is as it was.
+func (s *State) Merge(patch map[string]json.RawMessage) error {
+	for k, v := range patch {
+		if v != nil && !json.Valid(v) {
+			return fmt.Errorf("%s isn't valid JSON", k)
+		}
+	}
+	var drawings json.RawMessage
+	if patch["drawings"] != nil {
+		drawings = s.Extra["drawings"]
+		if s.Drawings != nil {
+			w := &writer{}
+			orderedCodec(listCodec(drawingCodec)).write(w, *s.Drawings)
+			if w.err != nil {
+				return fmt.Errorf("drawings: %w", w.err)
+			}
+			drawings = w.b
+		}
+	}
+	s.merge(drawings, patch)
+	return nil
+}
+
+// merge is Merge with valid values and with the JSON of s's drawings, which the Store has at hand.
+func (s *State) merge(drawings json.RawMessage, patch map[string]json.RawMessage) {
+	fields, extra := s.fields()
+	for k, v := range patch {
+		if v == nil {
+			setMember(fields, extra, k, nil)
+			continue
+		}
+		if k == "drawings" {
+			v = mergeDrawings(drawings, v)
+		}
+		// Without the spaces it was sent with: a value that is sent again as it is has the same bytes then.
+		var own bytes.Buffer
+		if json.Compact(&own, v) != nil {
+			own.Reset()
+			own.Write(v)
+		}
+		setMember(fields, extra, k, own.Bytes())
+	}
 }
 
 func indent(b []byte) ([]byte, error) {
@@ -271,12 +490,35 @@ func (l *Look) clone() *Look {
 }
 
 func (d Drawing) clone() Drawing {
-	c := Drawing{ID: clonePtr(d.ID), Type: clonePtr(d.Type), Points: cloneSlice(d.Points, Point.clone),
-		Text: clonePtr(d.Text), Color: clonePtr(d.Color), RR: clonePtr(d.RR), Extra: cloneExtra(d.Extra)}
-	if d.Style != nil {
-		c.Style = &Style{Extra: cloneExtra(d.Style.Extra)}
+	return Drawing{ID: clonePtr(d.ID), Type: clonePtr(d.Type), Points: cloneSlice(d.Points, Point.clone),
+		Text: clonePtr(d.Text), Color: clonePtr(d.Color), RR: clonePtr(d.RR), Style: d.Style.clone(),
+		Inputs: d.Inputs.clone(), Locked: clonePtr(d.Locked), Hidden: clonePtr(d.Hidden), Target: clonePtr(d.Target),
+		Anchors: bytes.Clone(d.Anchors), VisibleOn: bytes.Clone(d.VisibleOn), Pane: clonePtr(d.Pane),
+		Extra: cloneExtra(d.Extra), Odd: bytes.Clone(d.Odd)}
+}
+
+func (s *Style) clone() *Style {
+	if s == nil {
+		return nil
 	}
-	return c
+	return &Style{Width: clonePtr(s.Width), Dash: clonePtr(s.Dash), Fill: clonePtr(s.Fill),
+		TextColor: clonePtr(s.TextColor), FontSize: clonePtr(s.FontSize), TextAlign: clonePtr(s.TextAlign),
+		Levels: cloneSlice(s.Levels, FibLevel.clone), TrendLine: clonePtr(s.TrendLine), StopColor: clonePtr(s.StopColor),
+		TargetColor: clonePtr(s.TargetColor), Extra: cloneExtra(s.Extra)}
+}
+
+func (l FibLevel) clone() FibLevel {
+	return FibLevel{Value: clonePtr(l.Value), Color: clonePtr(l.Color), Visible: clonePtr(l.Visible),
+		Extra: cloneExtra(l.Extra)}
+}
+
+func (in *Inputs) clone() *Inputs {
+	if in == nil {
+		return nil
+	}
+	return &Inputs{AccountSize: clonePtr(in.AccountSize), LotSize: clonePtr(in.LotSize), Risk: clonePtr(in.Risk),
+		Leverage: clonePtr(in.Leverage), RiskUnit: clonePtr(in.RiskUnit), QtyPrecision: clonePtr(in.QtyPrecision),
+		Extra: cloneExtra(in.Extra)}
 }
 
 func (p Point) clone() Point {

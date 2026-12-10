@@ -11,8 +11,10 @@ package chart
 
 import (
 	"cmp"
+	"image"
 	"image/color"
 	"math"
+	"runtime"
 	"slices"
 	"time"
 
@@ -20,10 +22,13 @@ import (
 	"gioui.org/io/key"
 	"gioui.org/op"
 	"gioui.org/op/clip"
+	"gioui.org/op/paint"
 	"gioui.org/text"
 
 	"tradecraft/internal/desktop/chart/scale"
+	"tradecraft/internal/desktop/drawings"
 	"tradecraft/internal/series"
+	"tradecraft/internal/state"
 )
 
 // Overlay is a line (an indicator output) on the main pane, with one value per display bar
@@ -55,11 +60,12 @@ type Data struct {
 // Chart is the chart widget. The zero value is not usable; call New.
 type Chart struct {
 	Theme Theme
-	// BatchPaths draws each colour's candles and volume bars as one path. Gio then rasterises
+	// BatchPaths draws each colour's candles and volume bars as one path, and each line. Gio then rasterises
 	// the path into a stencil texture as big as its bounds (the whole plot), which costs GPU
 	// memory while the chart moves. When false, each rectangle is its own pixel-aligned
-	// clip.Rect, which Gio draws without a stencil pass. That is the default, as it takes less memory
-	// and less time to lay out (docs/desktop-perf.md), though more to submit.
+	// clip.Rect, which Gio draws without a stencil pass. That is the default on the desktop, as it takes
+	// less memory and less time to lay out (docs/desktop-perf.md), though more to submit. In a page paths
+	// are: every rectangle there is nine calls from Go to WebGL, 2 µs (docs/web-perf.md).
 	BatchPaths bool
 	// ShowVolume shows the volume histogram, for the types that have volume.
 	ShowVolume bool
@@ -79,6 +85,15 @@ type Chart struct {
 	// price pane's A or L asks for. New sets it; the shell clears it, calls the methods below for the
 	// chart that is active and takes the clicks from ScaleEvents.
 	Shortcuts bool
+	// PlusButton shows the crosshair's plus button at the price pane's right edge (plusbutton.go). The app sets
+	// it from the price scale's menu's tick.
+	PlusButton bool
+	// NavButtons shows the navigation buttons at the foot of the panes while the pointer is near them
+	// (navbuttons.go). The app sets it.
+	NavButtons bool
+	// HoldTip shows the bar's values in a box while a press is held still on a pane (holdtip.go). The app sets it
+	// from the Cursors flyout's switch.
+	HoldTip bool
 	// Loading draws TradingView's three loading dots after the legend while the app loads new bars, and
 	// asks for the frames that make them pulse. The app sets it; the chart draws what it has meanwhile.
 	Loading bool
@@ -100,6 +115,11 @@ type Chart struct {
 
 	leg        legendState               // see legend.go, legend_rows.go and legend_input.go
 	modes      scaleState                // the A and L buttons on the price axis (scalebuttons.go)
+	plus       plusState                 // the crosshair's plus button (plusbutton.go)
+	nav        navState                  // the navigation buttons (navbuttons.go)
+	holdTip    holdTipState              // the values tooltip on a long press (holdtip.go)
+	holdSeen   bool                      // the box has shown once: later holds take holdDelay, the first holdFirstDelay
+	inputNow   time.Time                 // the time of the frame whose events handleInput reads
 	spaces     map[spaceKey]text.GlyphID // see spaceGlyph
 	glyphPaths map[glyphAt]clip.PathSpec // see glyphPath
 
@@ -115,10 +135,15 @@ type Chart struct {
 	tf      series.TF // data.Tf, zero if that isn't a timeframe
 	disp    display   // data.Bars as the chart type shows them
 	dataVer uint64    // goes up with every change of data or type; the cached body depends on it
+	dec     int       // how many decimals the prices have, if decOK, as of the dataVer decVer (see priceDecimals)
+	decOK   bool
+	decVer  uint64
 	weights []scale.Weight
 	marks   scale.TickMarks
+	future  []int64 // the times of the bars to come, none until axisTimes wants them
 	view    scale.View
-	fresh   bool      // reset the view on the next layout, once the plot width is known
+	fresh   bool      // the next layout is the first of a new series or type, or after ResetView
+	home    bool      // and shows the latest bars at the default spacing, as the first series is shown
 	ranged  timeRange // the times to show from the next layout on (see ShowTimeRange)
 	hold    hold
 
@@ -137,12 +162,22 @@ type Chart struct {
 	manual    *scale.Range
 	manualLog scale.LogFormula
 
+	pointerMode pointerMode   // the pointer's mode (cursor.go)
+	hidden      hiddenStudies // the studies while Hide indicators is on (study.go)
+
 	// Pointer state, in the chart's local device pixels.
 	hover    f32.Point
 	hovering bool
-	dragging bool // a pane
-	dragPane int  // which one, numbered as frame.hoverPane
-	dragPos  f32.Point
+	// buttonDown is whether a mouse button is down, from the events themselves: Esc, a modal dialog or a
+	// drag that began on an axis leaves the drawings' and the pan's state without a press while the button is
+	// still held (noteButtons).
+	buttonDown bool
+	enabled    bool // the last layout had the window's events, which one under a modal dialog hasn't
+	dragging   bool // a pane
+	dragPane   int  // which one, numbered as frame.hoverPane
+	dragPos    f32.Point
+	fingers    []finger // on a touch screen (touch.go)
+	pair       pair     // what the first two of them do
 
 	priceAxis, timeAxis byte // their addresses are the input tags of the axes; the chart's is its own
 	drag                axisDrag
@@ -175,10 +210,39 @@ type Chart struct {
 	batch   batch
 	grid    gridImages
 
+	dashImages map[dashKey]paint.ImageOp // see fillDashes
+
+	draw   drawLayer // the drawings (drawlayer.go)
+	drawIn drawInput // what the pointer does to them (draw_input.go)
+	// NewID makes the id of a new drawing. The shell sets it; without it the chart places nothing.
+	NewID func() string
+	// ToolStyle, when set, gives a drawing being placed its tool's remembered style: the shell's, which it
+	// keeps per tool (measurements 30.3). The preview and the drawing made at the last click have it.
+	ToolStyle func(raw state.Drawing) state.Drawing
+	// CtrlClickMenu has a Ctrl-click ask for a drawing's menu as a right click does: a Mac's, in the window
+	// and in a page, where the browser and TradingView open the menu so too.
+	CtrlClickMenu bool
+
+	menuHold menuHold // a finger held on a drawing, for its menu (draw_selected.go)
+	// styledFor is the placement whose tool was last asked for its style, and styled whether it has one:
+	// a tool without one isn't asked again, nor its preview decoded again, at each move (draw_selected.go).
+	styledFor *drawings.Placing
+	styled    bool
+
 	// The indicator panes' buffers, which frames share (see compute).
 	paneBuf  []paneFrame
 	paneNums []int
 	paneHs   []int
+	// paneW is the panes' shares of the height after a drag of the line between two of them, the price pane's
+	// first, and paneWOwn the owner of each (paneFrame.owner, "" for the price pane); nil for the default ones
+	// (panedrag.go). The shares go by owner, so a pane added or removed leaves the others theirs.
+	paneW    []float64
+	paneWOwn []string
+	// paneWGone is the share of each pane that went, by its owner, as a part of the price pane's, which it gets
+	// back when it comes back: the indicators hidden and shown, a removal undone.
+	paneWGone map[string]float64
+	sep       sepState      // the lines between the panes (panedrag.go)
+	pAxis     paneAxisState // the indicator panes' axes (panedrag.go)
 }
 
 // Margins is the part of the plot's height that stays free above the highest price in view and under the
@@ -205,13 +269,17 @@ func (c *Chart) margins() Margins {
 	return Margins{Top: in(c.Margins.Top), Bottom: in(c.Margins.Bottom)}
 }
 
+// inAPage is whether this is the page's program, and not the desktop's.
+const inAPage = runtime.GOOS == "js"
+
 // New makes a chart that draws text with shaper.
 func New(shaper *text.Shaper, th Theme) *Chart {
-	return &Chart{Theme: th, shaper: shaper, now: time.Now, ShowVolume: true, Margins: DefaultMargins, Shortcuts: true, auto: true, status: NoData}
+	return &Chart{Theme: th, shaper: shaper, now: time.Now, ShowVolume: true, Margins: DefaultMargins, Shortcuts: true, auto: true, home: true, status: NoData, BatchPaths: inAPage}
 }
 
-// SetSeries shows a new symbol or timeframe: it replaces the data and resets the view to the
-// latest bars, as the browser does when it loads a chart. It turns auto scale on, as a range kept
+// SetSeries shows a new symbol or timeframe. The first one is shown from its latest bars on, at the default
+// spacing. After that the bars' spacing and how far the last one is from the plot's right edge stay as they
+// are, as on tradingview.com. It turns auto scale on, as a range kept
 // for other prices can leave the plot empty. The chart type, the mode and whether the scale is
 // inverted stay. The studies are d.Lines' if it has any or the old ones were lines; otherwise those of
 // SetStudies stay, as Pending, until they are set again for the new bars.
@@ -219,6 +287,8 @@ func New(shaper *text.Shaper, th Theme) *Chart {
 // The chart takes ownership of d and its slices. AppendBar and UpdateLastBar write to Bars and to the
 // lines' values in place and append to them, so pass a copy of what anything else still uses.
 func (c *Chart) SetSeries(d *Data) {
+	// The drawings' input belongs to a symbol and interval: a reload of the same ones keeps it.
+	same := c.data != nil && d != nil && c.data.Symbol == d.Symbol && c.data.Tf == d.Tf
 	c.data, c.tf = d, series.TF{}
 	if d != nil {
 		c.tf, _ = series.ParseTf(d.Tf)
@@ -226,6 +296,9 @@ func (c *Chart) SetSeries(d *Data) {
 	c.reset(c.disp.typ)
 	c.gen++
 	c.newBars()
+	if !same {
+		c.resetDrawings()
+	}
 }
 
 // ReplaceSeries swaps in a reloaded series without moving the view: the first bar in view is found
@@ -263,26 +336,28 @@ func (c *Chart) SetLines(lines []Overlay) {
 	c.linesToStudies()
 }
 
-// SetType shows the data as another chart type and resets the view to the latest bars, as the
-// browser does, and turns auto scale on. An overlay needs a value for each bar the new type shows
+// SetType shows the data as another chart type and turns auto scale on. The view stays as it is, as on
+// tradingview.com, unless the number of bars changes with the type: then it goes to the latest bars. An overlay needs a value for each bar the new type shows
 // (see DisplayBars). Studies of SetStudies stay, as Pending if one of the types doesn't show the raw bars
 // as they are, until they are set again for the new type's bars.
 func (c *Chart) SetType(t Type) {
 	if old := c.disp.typ; old != t && (old.rebuilt() || t.rebuilt()) {
 		c.barsReplaced()
 	}
+	home := c.home || c.disp.typ != t && !(c.disp.typ.perRawBar() && t.perRawBar())
 	c.reset(t)
+	c.home = home
 }
 
 // Type is the chart type.
 func (c *Chart) Type() Type { return c.disp.typ }
 
-// reset builds the display of the data as type t and resets the view.
+// reset builds the display of the data as type t, with a newView.
 func (c *Chart) reset(t Type) {
 	c.dropRebuilds()
 	c.dataVer++
 	c.marksChanged()
-	c.ResetView()
+	c.newView()
 	var raw []series.Candle
 	var shift int64
 	if c.data != nil {
@@ -293,10 +368,17 @@ func (c *Chart) reset(t Type) {
 	c.view.N = len(c.disp.bars)
 }
 
-// ResetView goes back to the latest bars as SetSeries shows them, with auto scale on in every pane, when
-// the chart is next laid out. The type, the mode and whether the scale is inverted stay. A range that
+// ResetView goes back to the latest bars as the first SetSeries shows them, with auto scale on in every pane,
+// when the chart is next laid out. The type, the mode and whether the scale is inverted stay. A range that
 // ShowTimeRange left for that layout is forgotten.
 func (c *Chart) ResetView() {
+	c.newView()
+	c.home = true
+}
+
+// newView is what a new series or type does to the view: the spacing of the bars and how far the last one is
+// from the plot's right edge stay, as on tradingview.com, and auto scale is on in every pane.
+func (c *Chart) newView() {
 	c.fresh, c.ranged, c.hold, c.drag = true, timeRange{}, hold{}, axisDrag{}
 	c.SetAutoScale(true)
 	c.autoPaneScales()
@@ -313,7 +395,7 @@ type timeRange struct {
 }
 
 // ShowTimeRange fits the bars from the first at or after from to the last at or before to into the
-// plot, with the space after them that a new chart has after its last bar. The times are those of
+// plot, with the space after them that the first series has after its last bar. The times are those of
 // Data.Bars, in seconds. It applies at the next layout, when the plot's width is known: called for
 // data that hasn't been laid out yet, the range is shown instead of the default view. A range with
 // no bar in it changes nothing. The price scale stays as it is.
@@ -352,7 +434,7 @@ func (c *Chart) showRange() {
 			c.view.SetLogicalRange(float64(first), float64(last))
 			return
 		}
-		c.view.SetLogicalRange(float64(first), float64(last+1)+scale.DefaultRightOffset)
+		c.view.SetLogicalRange(float64(first), float64(last)+scale.DefaultRightOffset)
 	}
 }
 
@@ -416,6 +498,64 @@ func (c *Chart) SetAutoScale(on bool) {
 // AutoScale is whether the price scale fits the bars in view.
 func (c *Chart) AutoScale() bool { return c.auto }
 
+// ViewState is what the chart shows: the bars across and the prices up, and how the price scale is set. Zoom
+// in keeps the one before each zoom, so that Zoom out and undo can put it back.
+type ViewState struct {
+	From, To float64     // logical bars at the plot's left and right edges
+	Auto     bool        // the price scale fits the bars in view
+	Prices   scale.Range // in the units of Mode: what is on screen, which SetView shows while Auto is off
+	Mode     scale.Mode
+	Inverted bool
+	// log is the formula Prices is in on a log scale. spacing and offset are the time scale itself, which
+	// SetView puts back exactly: the plot's width changes with the price axis' labels, and a zoom's undo
+	// must come back to the same bars. Without them (0) SetView goes by From and To.
+	log             scale.LogFormula
+	spacing, offset float64
+}
+
+// View is what the chart shows now. Before the chart has laid out its bars it has no bars or prices.
+func (c *Chart) View() ViewState {
+	v := ViewState{Auto: c.auto, Mode: c.mode, Inverted: c.inverted}
+	if !c.ready() || c.view.Width <= 0 {
+		return v
+	}
+	v.From, v.To = c.view.Logical()
+	v.spacing, v.offset = c.view.Spacing, c.view.RightOffset
+	switch {
+	case c.manual != nil:
+		v.Prices, v.log = *c.manual, c.manualLog
+	case c.lastOK:
+		v.Prices, v.log = c.last.ps.Range(), c.last.ps.Conv.Log
+	}
+	return v
+}
+
+// SetView shows v: its mode and way up, its bars, and its prices with auto-scale off, or auto-scale on.
+// A view that View gave keeps its bar spacing and the room right of the last bar, as a resize of the window
+// does; one made from From and To alone fits those bars into the plot. Either is kept within the chart's
+// limits (at least two bars across, the bars in reach).
+func (c *Chart) SetView(v ViewState) {
+	c.SetMode(v.Mode)
+	c.SetInverted(v.Inverted)
+	if c.ready() && c.view.Width > 0 {
+		if v.spacing > 0 {
+			c.view.Spacing, c.view.RightOffset = v.spacing, v.offset
+			c.view.SetWidth(c.view.Width) // the limits, for bars that came since
+		} else if v.To >= v.From {
+			c.view.SetLogicalRange(v.From, v.To)
+		}
+	}
+	if v.Auto {
+		c.SetAutoScale(true)
+		return
+	}
+	if c.drag.axis == &c.priceAxis {
+		c.drag = axisDrag{} // it has the old range
+	}
+	r := v.Prices
+	c.auto, c.manual, c.manualLog = false, &r, v.log
+}
+
 // freeze keeps f's price range as the manual one, if it is in the units of the mode.
 func (c *Chart) freeze(f *frame) {
 	if f.ps.Conv.Mode == c.mode {
@@ -428,7 +568,9 @@ func (c *Chart) freeze(f *frame) {
 func (c *Chart) setWeights(first int) {
 	c.weights = append(c.weights[:first], make([]scale.Weight, len(c.disp.times)-first)...)
 	scale.FillWeights(c.disp.times, c.weights, first)
+	c.marks.Uneven = !c.disp.typ.perRawBar()
 	c.marks.SetPoints(c.weights, first)
+	c.future = c.future[:0]
 }
 
 // AppendBar adds a raw bar after the last one (a new bar from a live stream), with each overlay
@@ -644,13 +786,13 @@ func (c *Chart) SetLogicalRange(from, to float64) {
 	}
 }
 
-// Pinch zooms for one step of a trackpad pinch that scales by factor, anchored at x in the
-// chart's local device pixels. It does nothing until the chart has drawn its data.
-func (c *Chart) Pinch(factor float64, x float32) {
-	if !c.ready() || c.ratio == 0 || !(factor > 0) {
+// Pinch zooms for one step of a trackpad pinch that scales by factor, around the plot's right edge as the
+// wheel does. It does nothing until the chart has drawn its data.
+func (c *Chart) Pinch(factor float64) {
+	if !c.ready() || !(factor > 0) {
 		return
 	}
-	c.view.Zoom(float64(x)/c.ratio, scale.WheelScale(scale.PinchDeltaY(factor)))
+	c.view.ZoomRight(scale.WheelScale(scale.PinchDeltaY(factor)))
 }
 
 // VisibleBars is how many bars the last frame showed.
@@ -680,3 +822,7 @@ func (c *Chart) IndexAt(x float32) float64 {
 
 // PlotWidth is the plot width of the last frame, in dp.
 func (c *Chart) PlotWidth() float64 { return c.view.Width }
+
+// PlotRect is where the price pane's plot was in the last frame, without the axes, in device pixels at the
+// chart's origin.
+func (c *Chart) PlotRect() image.Rectangle { return c.last.plot }

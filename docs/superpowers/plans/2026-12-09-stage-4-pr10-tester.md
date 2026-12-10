@@ -40,13 +40,13 @@ The overview's apply. For this PR:
 
 ```go
 type strategyRun struct{ Result *backtest.Result; Bars []series.Candle; Err error; Ver uint64 }
-type strategies struct{ /* per study key: runs, cancel, picked */ } // in slot.strategies
+type strategies struct{ /* per study key: runs, cancel */ } // in slot.strategies; one strategy study per chart (decision 14; from TradingView's help pages, section 34.4)
 func (s *Shell) runStrategy(sl *slot, key string)
 func strategyOf(ind state.Indicator) (rules *backtest.Object, props *backtest.Object, err error)
 ```
 
-- [ ] **Step 1: Write the failing tests:** `TestStrategiesInTheDialog` (the examples and two saved ones under "Strategies", after My scripts); `TestAddingAStrategyIsOneUpdate` (a study `strategy:Golden cross` with its rules); `TestItsLegendRow` (its name and properties' short form, P until TM2; Hide, Settings, Remove); `TestTheShellsRunIsTheServers` (the fixture's 5,000 bars and each example: trades and stats equal `POST /api/backtest`'s); `TestALiveChartRerunsAtTheClose`; `TestAStrategyInReplayStopsAtTheCut` (each step reruns it through `addReplayStepHook`, PR 7); `TestANewerRunCancelsTheOlder`; `TestTheMagnifierLoadsLowerBars` (an hour chart: 1m bars asked for the span, as today's `runTester`); `TestABadRuleSaysWhy`; `TestTheBrowserKeepsTheStudy` (the state written holds the study; today's browser fixture loads it and writes it back).
-- [ ] **Step 2: Run** `go test ./internal/desktop/shell/ -run 'StrategiesInTheDialog|AddingAStrategy|ItsLegendRow|ShellsRunIsTheServers|RerunsAtTheClose|StopsAtTheCut|NewerRunCancels|MagnifierLoads|BadRuleSays|BrowserKeepsTheStudy'`. Expected: FAIL.
+- [ ] **Step 1: Write the failing tests:** `TestStrategiesInTheDialog` (the examples and two saved ones under "Strategies", after My scripts); `TestAddingAStrategyIsOneUpdate` (a study `strategy:Golden cross` with its rules); `TestAddingASecondStrategyReplacesTheFirst` (one update: the old strategy study is removed and the new one added, so one strategy study is on the chart; one at a time from TradingView's help pages, section 34.4, that adding another replaces the first (P)); `TestItsLegendRow` (its name and properties' short form, P until TM2; Hide, Settings, Remove); `TestTheShellsRunIsTheServers` (the fixture's 5,000 bars and each example: trades and stats equal `POST /api/backtest`'s); `TestALiveChartRerunsAtTheClose`; `TestAStrategyInReplayStopsAtTheCut` (each step reruns it through `addReplayStepHook`, PR 7); `TestANewerRunCancelsTheOlder`; `TestTheMagnifierLoadsLowerBars` (an hour chart: 1m bars asked for the span, as today's `runTester`); `TestABadRuleSaysWhy`; `TestTheBrowserKeepsTheStudy` (the state written holds the study; today's browser fixture loads it and writes it back).
+- [ ] **Step 2: Run** `go test ./internal/desktop/shell/ -run 'StrategiesInTheDialog|AddingAStrategy|SecondStrategy|ItsLegendRow|ShellsRunIsTheServers|RerunsAtTheClose|StopsAtTheCut|NewerRunCancels|MagnifierLoads|BadRuleSays|BrowserKeepsTheStudy'`. Expected: FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run** `go test -race ./internal/desktop/shell/...`, the wasm build and `build/wasm-imports.sh`. Expected: PASS.
 - [ ] **Step 5: Commit** `git commit -m "Tester: rule strategies in the Indicators dialog, run on the chart in the shell"`
@@ -63,8 +63,8 @@ func strategyOf(ind state.Indicator) (rules *backtest.Object, props *backtest.Ob
 - Consumes: `Chart.SetTradeMarks`, `strategyRun`.
 - Produces: `func tradeMarks(r *backtest.Result, name string) []chart.TradeMark`.
 
-- [ ] **Step 1: Write the failing tests:** `TestEntriesAndExitsAsMarks` (a long entry an arrow under its bar labelled per [A4] (P: "Long"), its exit over its bar with the exit's label and a dotted line between, short the other way); `TestAHiddenStrategyDrawsNoMarks`; `TestTwoStrategiesKeepTheirMarks`; goldens: the fixture with "Golden cross", both themes.
-- [ ] **Step 2: Run** `go test ./internal/desktop/shell/ -run 'EntriesAndExits|HiddenStrategy|TwoStrategies'`. Expected: FAIL.
+- [ ] **Step 1: Write the failing tests:** `TestEntriesAndExitsAsMarks` (a long entry an arrow under its bar labelled per [A4] (P: "Long"), its exit over its bar with the exit's label and a dotted line between, short the other way); `TestAHiddenStrategyDrawsNoMarks`; `TestReplacingAStrategyReplacesItsMarks` (the chart's strategy replaced: the old marks are gone and the new strategy's are drawn; one strategy on the chart from TradingView's help pages, section 34.4, the replacement itself (P)); goldens: the fixture with "Golden cross", both themes.
+- [ ] **Step 2: Run** `go test ./internal/desktop/shell/ -run 'EntriesAndExits|HiddenStrategy|ReplacingAStrategy'`. Expected: FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run** the package; draw the goldens in CI.
 - [ ] **Step 5: Measure** in Chrome on the reference Mac: a 50,000-bar backtest in the page (time to the marks), with the frame rate meanwhile; write it into `docs/web-perf.md`.
@@ -79,11 +79,11 @@ func strategyOf(ind state.Indicator) (rules *backtest.Object, props *backtest.Ob
 
 **Interfaces:**
 - Consumes: `addBottomTab` ("tester", "Strategy Tester", shown while a strategy is on the active chart; opened when one is added), `strategyRun`, `backtest.Stats`, `backtest.TradesCSV`, the chart package for the equity curve (a small `chart.Chart` in line mode on the equity points, no input), the kit's table.
-- Produces: `type testerTab struct{ /* the picked strategy, the tab */ }`.
+- Produces: `type testerTab struct{ /* the chart's one strategy, the tab */ }`.
 
-- [ ] **Step 1: Read** [A4]'s tester rows into the test's table: the head (the strategy picker, its settings button, the date range, export), each tab with its rows and charts, the list of trades' columns; where a stat has no `backtest.Stats` field, the row isn't shown and the pull request lists it.
-- [ ] **Step 2: Write the failing tests:** `TestTheTesterOpensWithAStrategy`; `TestThePickerListsTheChartsStrategies`; `TestTheOverview` (the equity curve and [A4]'s key numbers from `Stats`); `TestThePerformanceRows` (all, long, short columns where [A4] has them); `TestTradesAnalysis`; `TestRiskRatios` (Sharpe, Sortino, profit factor); `TestTheListOfTrades` (columns, newest first or [A4]'s order, a row's click shows its bar on the chart); `TestExportTradesIsTodaysCSV`; `TestANewRunUpdatesWithoutRebuildingTheChart`; goldens: each tab on the fixture, both themes.
-- [ ] **Step 3: Run** `go test ./internal/desktop/shell/ -run 'TesterOpens|PickerLists|TheOverview|PerformanceRows|TradesAnalysis|RiskRatios|ListOfTrades|ExportTrades|NewRunUpdates'`. Expected: FAIL.
+- [ ] **Step 1: Read** [A4]'s tester rows and section 34.4's header row into the test's table: the head (its settings button, the date range, Buy & hold and a strategy menu, export, from TradingView's help pages, section 34.4; the menu lists the chart's one strategy, decision 14, and picking another strategy from it is (P): section 34.4's picking row is the Pine Script manual's several-on-a-chart case), each tab with its rows and charts, the list of trades' columns; where a stat has no `backtest.Stats` field, the row isn't shown and the pull request lists it.
+- [ ] **Step 2: Write the failing tests:** `TestTheTesterOpensWithAStrategy`; `TestTheTesterShowsTheChartsOneStrategy` (the report is the chart's one strategy's; its head has the date range, Buy & hold and a strategy menu, from TradingView's help pages, section 34.4, and the menu lists the chart's one strategy (decision 14); picking another from the menu is (P)); `TestTheMetrics` (TradingView's Metrics tab, its name from TradingView's help pages, section 34.4: [A4]'s key numbers from `Stats`, Sharpe, Sortino and profit factor among them (P: section 34.4 names the tabs only, not which stats Metrics holds)); `TestThePerformanceRows` (TradingView's Performance analysis tab: all, long, short columns where [A4] has them, from TradingView's help pages, section 34.4); `TestTradesAnalysis`; `TestTheListOfTrades` (columns, newest first or [A4]'s order, a row's click shows its bar on the chart); `TestExportTradesIsTodaysCSV`; `TestANewRunUpdatesWithoutRebuildingTheChart`; goldens: each tab on the fixture, both themes.
+- [ ] **Step 3: Run** `go test ./internal/desktop/shell/ -run 'TesterOpens|ShowsTheChartsOneStrategy|TheMetrics|PerformanceRows|TradesAnalysis|ListOfTrades|ExportTrades|NewRunUpdates'`. Expected: FAIL.
 - [ ] **Step 4: Implement.**
 - [ ] **Step 5: Run** the package; draw the goldens in CI. Expected: PASS.
 - [ ] **Step 6: Commit** `git commit -m "Tester: the Strategy Tester's report with TradingView's tabs"`

@@ -15,7 +15,7 @@ The API reads data and runs research. Placing real orders isn't part of it; that
 
 | Request | Returns |
 |---|---|
-| `GET /api/health` | `{ ok, app, version, root, dataDir, dataDirId, drawingsBySymbol, drawingsRev, providers, feeds, alerts }`: is it running, its folders, which sources answer, which of your own keys are set. `dataDirId` is a hash of the data folder's path, which stays the same when TradeCraft is started again on that folder. `drawingsBySymbol` is true when saving one symbol's drawings leaves those of the others. `drawingsRev` is true when `PATCH /api/state` takes `?drawingsRev=` (see Saved state) |
+| `GET /api/health` | `{ ok, app, version, root, dataDir, dataDirId, drawingsBySymbol, drawingsRev, providers, feeds, alerts }`: is it running, its folders, which sources answer, which of your own keys are set. `dataDirId` is a hash of the data folder's path, which stays the same when TradeCraft is started again on that folder. `drawingsBySymbol` is true when saving one symbol's drawings leaves those of the others. `drawingsRev` is true when `PATCH /api/state` takes `?drawingsRev=` (see Saved charts, lists and drawings) |
 | `GET /api/resolve?symbol=btc` | `{ id, exchange, ticker }`: what a typed symbol means |
 | `GET /api/search?q=apple` | Up to 30 `{ symbol, name, type, exchange }` matches |
 | `GET /api/candles?symbol=BTCUSDT&tf=1h&limit=500` | `{ symbol, tf, provider, candles: [{ time, open, high, low, close, volume }], notes }`, oldest first. `limit` is 10 to 20000 (default 1500) |
@@ -26,22 +26,11 @@ The API reads data and runs research. Placing real orders isn't part of it; that
 | `GET /api/earnings?days=5`, `GET /api/dividends?days=5` | US earnings and dividends for the next trading days |
 | `GET /api/news?symbol=AAPL` | Headlines |
 | `GET /api/indicators` | Every indicator id with its inputs (key, type, default) and output keys |
+| `GET /api/indicators/custom` | Your own indicators with their whole definitions: group, inputs with labels and limits, outputs with colours |
+| `POST /api/indicators/compute` | Body: `{ id, params, bars: [[time, open, high, low, close, volume]] }`, at most 50000 bars. A price that is `null` is a missing value. Returns the indicator's values per bar by output key, `null` where there is none. Only for your own indicators (`custom:...`) |
 | `GET /api/financials?symbol=AAPL&frequency=annual` | Income statement, balance sheet, cash flow and ratios |
 
 `provider` and `notes` say where the bars came from (and whether they're delayed), the same text the chart shows.
-
-## Saved state
-
-The layout, charts, watchlists, drawings and settings are one JSON object, `data/state.json`.
-
-| Request | Returns |
-|---|---|
-| `GET /api/state` | The whole object |
-| `GET /api/state/drawings` | `{ rev, drawings }`: the drawings by symbol (`{}` when there are none) and their revision, a hash that changes whenever any drawing does |
-| `PATCH /api/state` | Body: the top-level keys to set. Each replaces the stored one, except `drawings`: `{ "drawings": { "US:AAPL": [...], "US:NVDA": null } }` replaces the list of each symbol it names, removes a symbol that is `null` and leaves the others. Written to disk before it answers `{ ok }`. `PUT` does the same |
-| `PATCH /api/state?drawingsRev=<rev>` | The same, but only if the drawings still have that revision. If they changed since you read them it answers 409 and changes nothing, none of the other keys either |
-
-A symbol's list is replaced whole, so a client that sends one made from an old copy deletes what others added since. To add, move or delete a drawing safely: `GET /api/state/drawings`, change the lists you got, and `PATCH` them with that `rev`. On 409 read again and repeat. The browser version saves its drawings this way; the desktop app, in the same process, changes the state directly, which changes the revision too.
 
 ## Backtests
 
@@ -108,7 +97,7 @@ Alerts run inside the app every 15 seconds, as long as it's running.
 | `DELETE /api/alerts/<id>` | Deletes it |
 | `GET /api/alerts/log` | The last 500 times an alert fired |
 | `POST /api/alerts/check` | Checks every alert now instead of waiting |
-| `GET /api/events` | A live stream (server-sent events) with an `alert` event each time one fires |
+| `GET /api/events` | A live stream (server-sent events) with an `alert` event each time one fires. It also has the events of the next section |
 
 ```json
 {
@@ -126,3 +115,23 @@ Alerts run inside the app every 15 seconds, as long as it's running.
 - `trigger`: `once` (then it switches off), `oncePerBar` or `oncePerBarClose`.
 - `watchlist`: send the name of one of your watchlists instead of `symbol` and the alert checks every symbol on it. `once` then means once per symbol, and each event's `symbol` says which one fired.
 - `webhook`: when it fires, the app POSTs JSON to this URL. Discord, Slack and Telegram URLs get their own message format; any other URL gets `{ text, alert, event }`, where `event` is `{ alertId, symbol, tf, text, price, barTime, at }`. That's the hook for your own code: point it at a small server of yours and act on the alert there.
+
+## Saved charts, lists and drawings
+
+The app keeps its layout, watchlists, settings and drawings in one JSON object. Open pages and the desktop app's window share it.
+
+| Request | Does |
+|---|---|
+| `GET /api/state` | The whole object. `?keys=panes,watchlists` sends only those top-level keys, and leaves out the ones it doesn't have |
+| `PATCH /api/state` | Sets the top-level keys in the body and leaves the others. Under `drawings` it sets the symbols in the body, and removes a symbol that is `null` |
+| `GET /api/state/drawings` | `{ rev, drawings }`: the drawings by symbol (`{}` when there are none) and their revision, a hash that changes whenever any drawing does |
+| `PATCH /api/state?drawingsRev=<rev>` | The same as `PATCH /api/state`, but only if the drawings still have that revision. If they changed since you read them it answers 409 and changes nothing, none of the other keys either |
+
+A symbol's list is replaced whole, so a client that sends one made from an old copy deletes what others added since. To add, move or delete a drawing safely: `GET /api/state/drawings`, change the lists you got, and `PATCH` them with that `rev`. On 409 read again and repeat. Both browser versions, the one at `/` and the Go page at `/app`, save their drawings this way; the desktop app, in the same process, changes the state directly, which changes the revision too. A refused `PATCH` changes nothing, so no `state` event follows it.
+
+`GET /api/events` says when something changed:
+
+- `state`: `{ "origin": "desktop", "keys": ["panes", "watchlists"] }`, the top-level keys that have new values. The events come in the order of the changes, and a `GET /api/state` after one has that change or a later one. `origin` is `desktop` for the desktop app's window and `http` for a request. A request that sends the header `x-tc-client` with an id of its own (1 to 32 letters, digits, `_` or `-`) has the origin `http:<id>`, so a program can skip the changes it made itself. An answer to a `GET` that was asked while a `PATCH` of the same program was under way can be older than that `PATCH`: ask again when the `PATCH` has its answer.
+- `indicators`: `{}`, after a custom indicator was saved or deleted. `GET /api/indicators` has the new list.
+
+A client that falls 256 events behind gets those and then the end of the stream. When a stream ended, open a new one first and then ask for what you need: you get an event for every change after the new stream's headers.

@@ -1,0 +1,192 @@
+// Package webclient is what the web version asks of the server it came from: the data the shell shows,
+// over the server's HTTP API. It is plain Go and knows no browser: the page gives it a Fetcher and a
+// WebSocket (cmd/tradecraft-web), tests an HTTP server.
+package webclient
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"strings"
+	"time"
+
+	"tradecraft/internal/desktop/live"
+	"tradecraft/internal/desktop/shell"
+	"tradecraft/internal/state/remote"
+)
+
+// Request is one request to the server.
+type Request struct {
+	Method, Path string // Path with its query, such as "/api/candles?symbol=…"
+	Body         []byte // JSON; nil for none
+	Keepalive    bool   // the browser finishes it after the page is gone
+}
+
+// Fetcher sends one request to the server the page came from. The browser's is fetch, with the headers
+// x-qt: 1 and x-tc-client; the tests' is an httptest server. err is for a request that got no answer: an
+// answer with any status is no error.
+type Fetcher interface {
+	Do(ctx context.Context, r Request) (status int, body []byte, err error)
+}
+
+// Client is the shell's Data in a page, and the remote.Transport of the page's state. Its fields aren't
+// changed once it is used, and its methods may be called from any goroutine.
+type Client struct {
+	Fetch Fetcher
+	Dial  func(ctx context.Context, url string) (live.Conn, error) // the browser's WebSocket; nil: polling only
+
+	// After and Now are the live feeds' clock (live.Deps); nil is time.After and time.Now. A feed with an
+	// open socket takes a jump of Now by more than 20 s between two reads 5 s apart for a sleep of the
+	// machine, and dials again. A browser holds the timers of a hidden page back by up to a minute, which
+	// looks the same, so the page gives a Now that leaves out the time it was hidden.
+	After func(d time.Duration) <-chan time.Time
+	Now   func() time.Time
+}
+
+// get asks for path with the query q and decodes the answer into out.
+func (c *Client) get(ctx context.Context, path string, q url.Values, out any) error {
+	if len(q) > 0 {
+		path += "?" + q.Encode()
+	}
+	return c.do(ctx, Request{Method: "GET", Path: path}, out)
+}
+
+// post sends the JSON body to path and decodes the answer into out.
+func (c *Client) post(ctx context.Context, path string, body []byte, out any) error {
+	return c.do(ctx, Request{Method: "POST", Path: path, Body: body}, out)
+}
+
+// do sends r and decodes a 2xx answer into out. Any other answer is an error with the server's text. When
+// ctx is done the error is ctx's, whatever the browser calls a request that was aborted.
+func (c *Client) do(ctx context.Context, r Request, out any) error {
+	status, body, err := c.Fetch.Do(ctx, r)
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return err
+	}
+	if status < 200 || status > 299 {
+		return answerError(status, body)
+	}
+	if err := json.Unmarshal(body, out); err != nil {
+		path, _, _ := strings.Cut(r.Path, "?")
+		return fmt.Errorf("Couldn't read the server's answer to %s: %w", path, err)
+	}
+	return nil
+}
+
+// Health is GET /api/health: whose state the server has.
+func (c *Client) Health(ctx context.Context) (remote.Health, error) {
+	var h remote.Health
+	err := c.get(ctx, "/api/health", nil, &h)
+	return h, err
+}
+
+// State is GET /api/state: the saved state, or with keys the object of those top-level keys that the
+// server has. nil keys ask for all of it, and an empty list for none.
+func (c *Client) State(ctx context.Context, keys []string) ([]byte, error) {
+	path := "/api/state"
+	if keys != nil {
+		// The server splits the list at its commas. No key of the state has one.
+		escaped := make([]string, len(keys))
+		for i, k := range keys {
+			escaped[i] = url.QueryEscape(k)
+		}
+		path += "?keys=" + strings.Join(escaped, ",")
+	}
+	var body json.RawMessage
+	if err := c.do(ctx, Request{Method: "GET", Path: path}, &body); err != nil {
+		return nil, err
+	}
+	return body, nil
+}
+
+// Drawings is GET /api/state/drawings: the drawings by symbol, and the revision that a Patch made from
+// them gives.
+func (c *Client) Drawings(ctx context.Context) (rev string, drawings []byte, err error) {
+	var answer struct {
+		Rev      string          `json:"rev"`
+		Drawings json.RawMessage `json:"drawings"`
+	}
+	if err := c.get(ctx, "/api/state/drawings", nil, &answer); err != nil {
+		return "", nil, err
+	}
+	return answer.Rev, answer.Drawings, nil
+}
+
+// Patch is PATCH /api/state, which sets the top-level keys of the body and, under drawings, its symbols.
+// With keepalive the browser finishes the request after the page is gone, if the bodies under way are
+// small enough: remote.Store counts them. With drawingsRev the server takes the patch only while its
+// drawings have that revision, and the error of its 409 wraps remote.ErrDrawingsChanged.
+func (c *Client) Patch(ctx context.Context, patch []byte, keepalive bool, drawingsRev string) error {
+	path := "/api/state"
+	if drawingsRev != "" {
+		path += "?drawingsRev=" + url.QueryEscape(drawingsRev)
+	}
+	r := Request{Method: "PATCH", Path: path, Body: patch, Keepalive: keepalive}
+	var answer json.RawMessage
+	err := c.do(ctx, r, &answer)
+	var refused statusError
+	if drawingsRev != "" && errors.As(err, &refused) && refused.status == 409 {
+		return drawingsChangedError{err.Error()}
+	}
+	return err
+}
+
+// drawingsChangedError is the server's text for remote.ErrDrawingsChanged.
+type drawingsChangedError struct{ text string }
+
+func (e drawingsChangedError) Error() string { return e.text }
+func (drawingsChangedError) Unwrap() error   { return remote.ErrDrawingsChanged }
+
+// statusError is an answer that isn't 2xx, with the server's text.
+type statusError struct {
+	status int
+	text   string
+}
+
+func (e statusError) Error() string { return e.text }
+
+// answerError is the error of an answer that isn't 2xx: its text, and for the 422 of /api/candles with end=
+// whose noHistory is true, shell.ErrNoHistory as well.
+func answerError(status int, body []byte) error {
+	text := errorText(status, body)
+	var e struct {
+		NoHistory bool `json:"noHistory"`
+	}
+	if status == 422 && json.Unmarshal(body, &e) == nil && e.NoHistory {
+		return noHistoryError{text}
+	}
+	return statusError{status, text}
+}
+
+// noHistoryError is the server's text for shell.ErrNoHistory.
+type noHistoryError struct{ text string }
+
+func (e noHistoryError) Error() string { return e.text }
+func (noHistoryError) Unwrap() error   { return shell.ErrNoHistory }
+
+// longestText is the longest answer, in bytes, that is shown as an error's text. The server's own are a
+// sentence; anything longer is a page from something else.
+const longestText = 300
+
+// errorText is what an answer that isn't 2xx says: the error field of JSON, or a short text, or else the
+// status.
+func errorText(status int, body []byte) string {
+	var e struct {
+		Error any `json:"error"`
+	}
+	text := strings.TrimSpace(string(body))
+	if json.Unmarshal(body, &e) == nil {
+		text, _ = e.Error.(string)
+	} else if len(text) > longestText {
+		text = ""
+	}
+	if text == "" {
+		return fmt.Sprintf("HTTP %d", status)
+	}
+	return text
+}

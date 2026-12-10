@@ -4,20 +4,35 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"regexp"
+	"strings"
 
 	"tradecraft/internal/state"
 )
 
 // Saved layout, watchlists and drawings: one JSON object, patched key by key, and drawings symbol by
-// symbol (see state.Store.Patch). A browser tab sends a symbol's whole list, so it first reads the
-// drawings with their revision, merges its changes into them and sends the revision back as
-// ?drawingsRev=: the patch is taken only if the drawings are still those, and answered with 409 if not
-// (see state.Store.PatchIf). Without the parameter nothing is asked.
+// symbol (see state.Store.Patch).
+//
+//	GET       /api/state                  the whole object
+//	GET       /api/state?keys=a,b         only these top-level keys, without those it doesn't have
+//	GET       /api/state/drawings         { rev, drawings }: the drawings and their revision
+//	PATCH/PUT /api/state                  sets top-level keys. The header x-tc-client has the page's id
+//	PATCH/PUT /api/state?drawingsRev=rev  the same, if the drawings still have that revision. 409 if not
+//
+// A page sends a symbol's whole list of drawings. So it reads the drawings with their revision, merges
+// its changes into them and sends the revision back: the patch is taken only if the drawings are still
+// those (see state.Store.PatchIf). Without the parameter nothing is asked.
+//
+// Every change, whoever made it, is a "state" event on /api/events: { origin, keys }. A refused patch
+// changes nothing and is none.
 func init() {
 	register(func(s *Server) {
 		s.api("GET /api/state", func(r *http.Request) (any, error) {
 			if s.stateErr != nil {
 				return nil, s.stateErr
+			}
+			if lists, ok := r.URL.Query()["keys"]; ok {
+				return Raw{Body: s.state.Pick(keyNames(lists))}, nil
 			}
 			return Raw{Body: s.state.Raw()}, nil
 		})
@@ -36,7 +51,7 @@ func init() {
 			if err := ReadBody(r, 20e6, &patch); err != nil {
 				return nil, err
 			}
-			err := s.state.PatchIf("http", patch, r.URL.Query().Get("drawingsRev"))
+			err := s.state.PatchIf(originOf(r), patch, r.URL.Query().Get("drawingsRev"))
 			if errors.Is(err, state.ErrDrawingsChanged) {
 				return nil, Errorf(http.StatusConflict, "the drawings changed since this page read them")
 			}
@@ -57,4 +72,36 @@ func init() {
 			return map[string]bool{"ok": true}, nil
 		})
 	})
+}
+
+// keyNames is the names in comma-separated lists.
+func keyNames(lists []string) (keys []string) {
+	for _, list := range lists {
+		for k := range strings.SplitSeq(list, ",") {
+			if k != "" {
+				keys = append(keys, k)
+			}
+		}
+	}
+	return keys
+}
+
+var clientIDRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,32}$`)
+
+// originOf is the state.Change.Origin of a request. A page that gives its id can tell its own changes from
+// the others in the event stream.
+func originOf(r *http.Request) string {
+	if id := r.Header.Get("x-tc-client"); clientIDRe.MatchString(id) {
+		return "http:" + id
+	}
+	return "http"
+}
+
+// stateChanged is the server's subscription to the state. The store calls it in the order of the changes
+// and after each one, so a page that asks for an event's keys gets that change or a later one.
+func (s *Server) stateChanged(c state.Change) {
+	s.events.Broadcast("state", struct {
+		Origin string   `json:"origin"`
+		Keys   []string `json:"keys"`
+	}{c.Origin, c.Keys})
 }

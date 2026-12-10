@@ -2,7 +2,6 @@ package shell
 
 import (
 	"bytes"
-	"encoding/json"
 	"maps"
 	"math"
 	"slices"
@@ -28,28 +27,12 @@ const (
 	minBars       = 200
 )
 
-// defaultIndicators is what the browser puts on the chart of a state without panes: EMA 21 and RSI. The
-// view's have no uid; the shell gives them the uids it made for them (Shell.defaultUIDs), which change
-// writes with the default pane (see defaultPane).
-func defaultIndicators() []state.Indicator {
-	ema, rsi := "ema", "rsi"
-	return []state.Indicator{
-		{ID: &ema, Params: json.RawMessage(`{"length":21}`)},
-		{ID: &rsi, Params: json.RawMessage(`{}`)},
-	}
-}
-
-// defaultPane is the pane the browser shows for a state without panes (web/js/app.js init), with the
-// default indicators' uids, which is what change writes before its own change when the state has none: so
-// the default indicators that both the window and the browser showed stay on the chart.
-func defaultPane(uids [2]string) state.Pane {
+// defaultPane is the pane for a state without panes, which is what change writes before its own change when
+// the state has none. It has no indicators: a new chart has the volume alone, as on tradingview.com. Today's
+// browser version puts an EMA and an RSI on it (web/js/app.js init), unless the state has a pane by then.
+func defaultPane() state.Pane {
 	sym, tf, typ := defaultSymbol, defaultTf, chart.Candles.ID()
-	ind := defaultIndicators()
-	for i := range ind {
-		uid := uids[i]
-		ind[i].UID = &uid
-	}
-	return state.Pane{Symbol: &sym, TF: &tf, Type: &typ, Indicators: ind}
+	return state.Pane{Symbol: &sym, TF: &tf, Type: &typ, Indicators: []state.Indicator{}}
 }
 
 // uidSeq counts the uids the shell made, as the browser's uidSeq does.
@@ -71,8 +54,8 @@ type view struct {
 	Type       chart.Type
 	TypeID     string // the pane's type as the state has it, "" for none; Type is candles for an unknown one
 	Log        bool
-	// Scale is the pane's scale when it is one the desktop knows, scalePercent, and "" otherwise. Log
-	// wins over it (mode). Inverted is whether the price scale is upside down.
+	// Scale is the pane's scale when it is one the desktop knows, scalePercent or scaleIndexed, and ""
+	// otherwise. Log wins over it (mode). Inverted is whether the price scale is upside down.
 	Scale      string
 	Inverted   bool
 	Indicators []state.Indicator
@@ -80,6 +63,7 @@ type view struct {
 	Volume     bool
 	Bars       int
 	UTC        bool
+	Keep       bool // settings.stayInDrawMode: the drawing column's Keep drawing (drawmodes.go)
 	// The chart look's part that the desktop reads: which of the grid's lines show, and how much of a
 	// pane's height stays free above and under the prices, in percent.
 	VertGrid, HorzGrid      bool
@@ -94,6 +78,10 @@ type view struct {
 	Lists      []watchList
 	ActiveList string
 	ShowAll    bool
+	// Drawings is the shown symbol's drawings, a copy, and drawingsAs their JSON, to tell a change. sync fills
+	// them, for the symbol after the data resolved it.
+	Drawings   []state.Drawing
+	drawingsAs string
 }
 
 // watchList is one watchlist of the view.
@@ -106,16 +94,21 @@ type watchList struct {
 //
 // The chart on screen is panes[active], or panes[0] when active is missing or out of range. 1b shows one
 // chart whatever layout says. A type the desktop doesn't know shows candles.
+// newState is whether st has nothing of a chart saved, as a new install's: no panes and no drawings.
+func newState(st *state.State) bool {
+	return st.Panes == nil && (st.Drawings == nil || st.Drawings.Len() == 0)
+}
+
 func viewOf(s *state.State) view {
 	v := view{
 		Symbol: defaultSymbol, TF: defaultTf, Type: chart.Candles,
 		Theme: defaultTheme, Volume: true, Bars: defaultBars,
 		VertGrid: true, HorzGrid: true,
+		// A new state is in UTC, as a new chart on TradingView (30.12); one with charts and no zone saved keeps
+		// the local time, as before and as today's browser version reads it. The first save writes it (update).
+		UTC:          newState(s),
 		MarginTop:    int(math.Round(chart.DefaultMargins.Top * 100)),
 		MarginBottom: int(math.Round(chart.DefaultMargins.Bottom * 100)),
-	}
-	if s.Panes == nil {
-		v.Indicators = defaultIndicators()
 	}
 	if p := activePane(s); p >= 0 {
 		pane := &s.Panes[p]
@@ -131,8 +124,8 @@ func viewOf(s *state.State) view {
 			v.Type, _ = chart.ParseType(v.TypeID)
 		}
 		v.Log = pane.Log != nil && *pane.Log
-		if pane.Scale != nil && *pane.Scale == scalePercent {
-			v.Scale = scalePercent
+		if pane.Scale != nil && knownScale(*pane.Scale) {
+			v.Scale = *pane.Scale
 		}
 		v.Inverted = pane.Inverted != nil && *pane.Inverted
 		v.Indicators = cloneIndicators(pane.Indicators)
@@ -149,7 +142,10 @@ func viewOf(s *state.State) view {
 		if st.Bars != nil {
 			v.Bars = min(max(*st.Bars, minBars), series.MaxBars)
 		}
-		v.UTC = st.UTC != nil && *st.UTC
+		if st.UTC != nil {
+			v.UTC = *st.UTC
+		}
+		v.Keep = st.StayInDrawMode != nil && *st.StayInDrawMode
 		if look := st.Look; look != nil {
 			if look.Grid != nil {
 				v.VertGrid, v.HorzGrid = gridLines(*look.Grid)
@@ -218,21 +214,48 @@ func cloneIndicators(is []state.Indicator) []state.Indicator {
 
 // update changes the state with fn and shows the change at once. What else is subscribed hears of it
 // as of any change.
+//
+// A symbol that the data resolved to another id goes as that id (resolved), so that the window's own write
+// brings the state up to date.
 func (s *Shell) update(fn func(st *state.State)) {
-	s.cfg.State.Update(Origin, fn)
+	s.cfg.State.Update(Origin, func(st *state.State) {
+		// A state without a zone gets the one on screen at its first save, so that today's browser version, which
+		// reads an absent settings.utc as the local time, shows the same from then on.
+		unset := st.Settings == nil || st.Settings.UTC == nil
+		var before []byte
+		if unset {
+			before, _ = st.Marshal()
+		}
+		fn(st)
+		if p := activePane(st); p >= 0 && st.Panes[p].Symbol != nil && *st.Panes[p].Symbol == s.resolved.asked && s.resolved.asked != "" {
+			got := s.resolved.got
+			st.Panes[p].Symbol = &got
+		}
+		if unset && (st.Settings == nil || st.Settings.UTC == nil) {
+			if after, _ := st.Marshal(); !bytes.Equal(before, after) {
+				utc := s.shown.UTC
+				if st.Settings == nil {
+					st.Settings = &state.Settings{}
+				}
+				st.Settings.UTC = &utc
+			}
+		}
+	})
+	s.own = true
 	s.sync()
+	s.own = false
 }
 
 // change changes the pane on screen with fn. Otherwise only what fn sets is written: the defaults the view
-// fills in stay out of the file. When the state has no panes key, panes[0] is first the pane the browser
-// shows then (defaultPane), as the browser writes it on its first save; when it has an empty list,
-// panes[0] starts empty, which both read as the default chart without indicators.
+// fills in stay out of the file. When the state has no panes key, panes[0] is first the new chart's
+// (defaultPane), as the browser writes a whole pane on its first save; when it has an empty list, panes[0]
+// starts empty, which both read as the default chart without indicators.
 func (s *Shell) change(fn func(st *state.State, p *state.Pane)) {
 	s.update(func(st *state.State) {
 		p := activePane(st)
 		switch {
 		case st.Panes == nil:
-			st.Panes, p = []state.Pane{defaultPane(s.defaultUIDs)}, 0
+			st.Panes, p = []state.Pane{defaultPane()}, 0
 		case p < 0:
 			st.Panes, p = []state.Pane{{}}, 0
 		}
@@ -245,14 +268,17 @@ func (s *Shell) change(fn func(st *state.State, p *state.Pane)) {
 // failed or brought no bars: then it is a retry.
 func (s *Shell) setSymbol(sym string) {
 	same := sym == s.shown.Symbol
-	s.change(func(_ *state.State, p *state.Pane) {
-		p.Symbol = &sym
-		if p.Compare != nil {
-			p.Compare = slices.DeleteFunc(p.Compare, func(c string) bool { return c == sym })
-		}
-	})
+	s.change(func(_ *state.State, p *state.Pane) { putSymbol(p, sym) })
 	if same {
 		s.retry()
+	}
+}
+
+// putSymbol makes sym the pane's symbol, and takes it out of its compare symbols.
+func putSymbol(p *state.Pane, sym string) {
+	p.Symbol = &sym
+	if p.Compare != nil {
+		p.Compare = slices.DeleteFunc(p.Compare, func(c string) bool { return c == sym })
 	}
 }
 
@@ -264,6 +290,26 @@ func (s *Shell) setTf(tf string) {
 	if same {
 		s.retry()
 	}
+}
+
+// Reconnected says that the page's server answers again after it was away: its event stream opened again. A chart
+// whose load failed meanwhile is loaded again in the next frame, which it asks for, and the data sources are asked
+// how they are. It may be called on any goroutine. The desktop app has no server between it and its data, and
+// doesn't call it.
+func (s *Shell) Reconnected() {
+	s.reconnected.Store(true)
+	s.cfg.Wake()
+}
+
+// takeReconnected does what Reconnected asked for.
+func (s *Shell) takeReconnected() {
+	if !s.reconnected.Swap(false) || !s.synced {
+		return
+	}
+	if s.loadErr != nil {
+		s.retry()
+	}
+	s.checkSources()
 }
 
 // retry loads the chart on screen again when its last load failed or brought no bars and none is in
@@ -291,8 +337,7 @@ func (s *Shell) setTheme(name string) {
 }
 
 // stateChanged is what the shell's subscription to the state does: when a key the view reads changed, it
-// marks the view as out of date and asks for a frame, which syncs it. It runs on the goroutine that
-// changed the state.
+// marks the view as out of date and asks for a frame, which syncs it. It can run on any goroutine.
 func (s *Shell) stateChanged(c state.Change) {
 	if !slices.ContainsFunc(c.Keys, viewKey) {
 		return
@@ -304,7 +349,7 @@ func (s *Shell) stateChanged(c state.Change) {
 // viewKey is whether viewOf reads the top-level key.
 func viewKey(key string) bool {
 	switch key {
-	case "panes", "active", "settings", "watchlists", "activeWatchlist", "watchlistShowAll":
+	case "panes", "active", "settings", "watchlists", "activeWatchlist", "watchlistShowAll", "drawings":
 		return true
 	}
 	return false
@@ -316,20 +361,34 @@ func (s *Shell) sync() {
 	s.dirty.Store(false)
 	s.syncs++
 	var v view
-	s.cfg.State.View(func(st *state.State) {
-		v = viewOf(st)
-		if st.Panes == nil {
-			for i := range v.Indicators {
-				uid := s.defaultUIDs[i]
-				v.Indicators[i].UID = &uid
+	read := func() {
+		s.cfg.State.View(func(st *state.State) {
+			v = viewOf(st)
+			if v.Symbol == s.resolved.asked && s.resolved.asked != "" { // another window's, which it writes resolved itself
+				v.Symbol = s.resolved.got
 			}
-		}
-	})
+			v.Drawings, v.drawingsAs = drawingsOf(st, v.Symbol)
+		})
+	}
+	read()
+	// The text box on the chart ends before the chart shows another symbol, interval or type, its text written
+	// to its own symbol; the state then has it.
+	if old := s.shown; s.synced && (s.text.open || s.text.left != nil) && (v.Symbol != old.Symbol || v.TF != old.TF || v.Type != old.Type) {
+		s.endTextForView()
+		read()
+	}
 	if s.chartSettings.previewing {
 		s.chartSettings.draft.preview(&v) // what the Settings dialog has, until it closes
 	}
 	old, first := s.shown, !s.synced
+	if first || v.Symbol != old.Symbol {
+		s.chose = first || s.own
+	}
+	if !first {
+		s.dropDrawingInProgress(v, old)
+	}
 	s.shown, s.synced = v, true
+	s.showDrawings(&v)
 	s.watchlist.stale = true // the lists, the active one or the chart's symbol may have changed
 	if first || v.Theme != old.Theme {
 		s.applyTheme(v.Theme)

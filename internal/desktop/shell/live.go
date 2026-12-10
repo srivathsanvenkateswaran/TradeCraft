@@ -78,6 +78,7 @@ func (s *Shell) startFeed(d *chart.Data) {
 		socket := !u.Poll && len(u.Bars) == 1
 		if socket && l.saidIt && u.State == l.saidState && u.Bars[0] == l.said {
 			l.mu.Unlock()
+			s.tellHidden(d.Symbol, u.Bars[0].Close) // which may have come too soon the first time
 			return
 		}
 		if l.saidIt = socket; socket {
@@ -89,6 +90,9 @@ func (s *Shell) startFeed(d *chart.Data) {
 		l.mu.Unlock()
 		if wake {
 			s.cfg.Wake()
+		}
+		if n := len(u.Bars); n > 0 {
+			s.tellHidden(d.Symbol, u.Bars[n-1].Close)
 		}
 	}
 	if f := s.cfg.Data.Live(d.Symbol, d.Provider, d.Tf, out); f != nil {
@@ -319,10 +323,11 @@ func (s *Shell) applyReload(r loader.Result[*loaded]) bool {
 	return true
 }
 
-// barsApplied is what follows new bars on the chart: the price of its symbol, and the hooks.
+// barsApplied is what follows new bars on the chart: the price of its symbol, the title's, and the hooks.
 func (s *Shell) barsApplied() {
 	d := s.chart.Data()
 	s.setPrice(d.Symbol, d.Bars[len(d.Bars)-1].Close)
+	s.titlePrice.live = true
 	for _, fn := range s.live.hooks {
 		fn()
 	}

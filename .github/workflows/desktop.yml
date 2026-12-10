@@ -36,19 +36,23 @@ jobs:
       - run: go test -race ./internal/desktop/shell/... ./internal/desktop/loader/...
       - name: Check that the packages that don't draw don't import Gio
         run: |
-          deps=$(go list -deps ./internal/paths ./internal/state ./internal/filelock ./internal/instance ./internal/series ./internal/desktop/chart/scale ./internal/desktop/chart/dash ./internal/desktop/theme ./internal/desktop/chart/fixture ./internal/desktop/live ./internal/desktop/watch ./internal/desktop/indicators)
+          deps=$(go list -deps ./internal/paths ./internal/state ./internal/filelock ./internal/instance ./internal/series ./internal/desktop/chart/scale ./internal/desktop/chart/dash ./internal/desktop/theme ./internal/desktop/chart/fixture ./internal/desktop/live ./internal/desktop/watch ./internal/desktop/indicators ./internal/desktop/drawings/...)
           test -z "$(echo "$deps" | grep '^gioui.org')"
 
-  # The packages that find, read and write the data folder, and the two programs around them. They
-  # don't draw, so they need none of Gio's build dependencies.
+  # Every package without a window: the data folder, the sources, the calculations, the server and the
+  # command line, the web page's client of the server, and the server that the page is measured with. They
+  # need none of Gio's build dependencies.
   core:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
       PACKAGES: >-
         ./internal/paths/... ./internal/state/... ./internal/filelock/... ./internal/instance/...
-        ./internal/server/... ./internal/cli/... ./cmd/tradecraft/... ./internal/version/...
-        ./build/notices/... ./internal/notices/...
+        ./internal/server/... ./internal/cli/... ./internal/webclient/... ./internal/webapp/... ./cmd/tradecraft/...
+        ./build/webbench/... ./internal/store/... ./internal/ta/... ./internal/customjs/... ./internal/providers/...
+        ./internal/httpx/... ./internal/jsonx/... ./internal/adblock/... ./internal/alerts/... ./internal/backtest/...
+        ./internal/quant/... ./internal/ptq/... ./internal/marketinfo/... ./internal/imports/... ./cmd/tradecraft-cli/...
+        ./internal/version/... ./build/notices/... ./internal/notices/...
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -68,7 +72,10 @@ jobs:
         run: go run ./build/notices -check
       - run: go vet $PACKAGES
       - run: go test $PACKAGES
-      - run: go test -race ./internal/state/...
+      # internal/state/... has internal/state/remote, the state in a page, whose saves and fetches are on
+      # goroutines of their own. internal/customjs runs indicators that a page asks for at the same time, and
+      # internal/server sends changes to every open page.
+      - run: go test -race ./internal/state/... ./internal/webclient/... ./internal/customjs/... ./internal/server/...
 
   # Locks, renames over open files and paths are different on Windows, so the same packages run there,
   # with the desktop app (Gio needs no cgo on Windows) and its one-window-per-folder check.
@@ -87,7 +94,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-      - run: go test ./internal/paths/... ./internal/state/... ./internal/filelock/... ./internal/instance/...
+      - run: go test ./internal/paths/... ./internal/state/... ./internal/filelock/... ./internal/instance/... ./internal/webclient/... ./internal/webapp/...
       - run: go test ./internal/server/... ./internal/cli/... ./cmd/tradecraft/...
         if: ${{ !cancelled() }}
       - run: go build -o "$env:RUNNER_TEMP/tradecraft-desktop.exe" ./cmd/tradecraft-desktop
@@ -111,8 +118,9 @@ jobs:
       - run: go build -o "$RUNNER_TEMP/tradecraft-desktop" ./cmd/tradecraft-desktop
       - run: go test ./internal/desktop/quit/... ./internal/desktop/pinch/... ./internal/desktop/single/... ./internal/desktop/macmenu/...
 
-  # The shell compiles for a browser page: nothing native in it, and the stub web page links and starts
-  # (in Node). Gio's build dependencies aren't needed, since the browser build uses none of them.
+  # The shell compiles for a browser page: nothing native in it, and the page starts in Node, is built as
+  # the start scripts build it, and fits its limit. Gio's build dependencies aren't needed, since the
+  # browser build uses none of them.
   wasm:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -128,14 +136,26 @@ jobs:
           node-version: 22
       - run: build/wasm-imports.sh
       - run: GOOS=js GOARCH=wasm go build ./internal/desktop/...
-      - run: GOOS=js GOARCH=wasm go vet ./internal/desktop/shell/... ./cmd/tradecraft-web/...
-      - name: Start the page's shell in Node, so that a panic at startup fails
+      - run: GOOS=js GOARCH=wasm go vet ./internal/desktop/shell/... ./internal/desktop/chart/... ./internal/desktop/kit/... ./internal/webclient/... ./internal/state/remote/... ./cmd/tradecraft-web/...
+      - name: Start the page's shell in Node, and type into a text field of Gio's window over a fake browser
         run: PATH="$(go env GOROOT)/lib/wasm:$PATH" GOOS=js GOARCH=wasm go test ./cmd/tradecraft-web/...
       - name: Run the live feed's tests in Node, as the page will run the feed
         run: PATH="$(go env GOROOT)/lib/wasm:$PATH" GOOS=js GOARCH=wasm go test ./internal/desktop/live/
-      - run: GOOS=js GOARCH=wasm go build -o "$RUNNER_TEMP/app.wasm" ./cmd/tradecraft-web
-      - name: Print the page's size, raw and gzipped
-        run: ls -l "$RUNNER_TEMP/app.wasm" && gzip -9 -c "$RUNNER_TEMP/app.wasm" | wc -c
+      - name: Run the tests of the page's state, its client of the server and the shell in Node, on the one thread a page has
+        run: PATH="$(go env GOROOT)/lib/wasm:$PATH" GOOS=js GOARCH=wasm go test ./internal/state/remote/ ./internal/webclient/ ./internal/desktop/shell/
+      - name: Run the tests of what a text field does differently in a page, in Node
+        run: PATH="$(go env GOROOT)/lib/wasm:$PATH" GOOS=js GOARCH=wasm go test ./internal/desktop/kit/ -run InAPage
+      - name: Run the chart's tests in Node, with the browser's distances for the wheel and fingers
+        run: PATH="$(go env GOROOT)/lib/wasm:$PATH" GOOS=js GOARCH=wasm go test ./internal/desktop/chart/...
+      - name: Build the page and print its size, raw and gzipped
+        run: go generate ./internal/webapp
+      - name: Check that the page is in the server and at most 8 MB
+        run: TRADECRAFT_REQUIRE_PAGE=1 go test ./internal/webapp/...
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web-page
+          path: internal/webapp/dist
+          if-no-files-found: error
 
   # How long the chart's frames take to build while it pans, as paths and as rectangles, and the whole
   # shell's with the chart in it, against the bounds in each package's perf_test.go.
@@ -149,8 +169,10 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - run: TRADECRAFT_PERF_BUDGET=ci go test ./internal/desktop/chart -run 'TestOpBuildBudget|TestLiveUpdateTimes' -count=1 -v
+      - run: TRADECRAFT_PERF_BUDGET=ci go test ./internal/desktop/chart -run 'TestOpBuildBudget|TestLiveUpdateTimes|TestDrawingsOpBuildBudget|TestDrawingsPointerFrameBudget' -count=1 -v
       - run: TRADECRAFT_PERF_BUDGET=ci go test ./internal/desktop/shell -run 'TestShellOpBuildBudget' -count=1 -v
+        if: ${{ !cancelled() }}
+      - run: TRADECRAFT_PERF_BUDGET=ci go test ./internal/desktop/drawings -run 'TestHit1000IsFast' -count=1 -v
         if: ${{ !cancelled() }}
 
   golden:
