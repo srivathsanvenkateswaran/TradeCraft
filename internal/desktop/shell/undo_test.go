@@ -121,25 +121,6 @@ func TestTheMenusUndoReachesTheStack(t *testing.T) {
 	}
 }
 
-// An entry whose drawing the other window removed is dropped, and the one before it is undone.
-func TestUndoOfAVanishedDrawingIsDropped(t *testing.T) {
-	ts, writes := drawShell(t)
-	ts.removeDrawing("B")
-	ts.w.Frame()
-	x, y := ts.onDrawing(t, "A")
-	ts.w.Drag(x, y, x+60, y+30, 5)
-	ts.w.Frame()
-	ts.remote(t) // A goes too
-	w := *writes
-	ts.undoKey()
-	if got := drawingIDs(ts.savedDrawings("BINANCE:BTCUSDT")); len(got) != 1 || got[0] != "B" || *writes != w+1 {
-		t.Errorf("after ⌘Z, %d writes and %v", *writes-w, got)
-	}
-	if _, ok := ts.undos.CanUndo(); ok {
-		t.Error("something is left to undo")
-	}
-}
-
 // An edit of another symbol than the one on screen is undone there, and a toast says so.
 func TestUndoForAnotherSymbol(t *testing.T) {
 	ts, _ := drawShell(t)
@@ -272,6 +253,30 @@ func TestUndoAfterARemoteMoveOfTheSameDrawing(t *testing.T) {
 	ts.undoKey()
 	if got := drawingIDs(ts.savedDrawings("BINANCE:BTCUSDT")); len(got) != 2 || got[1] != "B" {
 		t.Errorf("after a second ⌘Z: %v", got)
+	}
+}
+
+// Undo of a move of a drawing that another window has removed since does nothing and says so: it doesn't take
+// back the step before it (removing B), which the user didn't ask for.
+func TestUndoOfAMoveOfADrawingRemovedElsewhere(t *testing.T) {
+	ts, writes := drawShell(t)
+	ts.removeDrawing("B")
+	ts.w.Frame()
+	x, y := ts.onDrawing(t, "A")
+	ts.w.Drag(x, y, x+60, y+30, 5)
+	ts.w.Frame()
+	ts.remote(t)
+	*writes = 0
+	ts.undoKey()
+	if got := ts.savedJSON("BINANCE:BTCUSDT"); got != "[]" || *writes != 0 {
+		t.Errorf("after ⌘Z, %d writes and the list is %s, want it empty", *writes, got)
+	}
+	if _, ok := ts.w.Find("Can't undo move drawing(s): it was removed in another window"); !ok {
+		t.Errorf("no toast: %v", ts.w.Texts())
+	}
+	ts.undoKey()
+	if got := drawingIDs(ts.savedDrawings("BINANCE:BTCUSDT")); len(got) != 1 || got[0] != "B" {
+		t.Errorf("after a second ⌘Z: %v, want B back", got)
 	}
 }
 

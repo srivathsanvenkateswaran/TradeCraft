@@ -76,6 +76,9 @@ func TestMergeDrawings(t *testing.T) {
 			`[` + b + `,{"type":"hline","text":"mine"},` + a + `]`},
 		{"they remove one without an id that the page edited", `[` + noID + `,` + a + `]`, `[{"type":"hline","text":"mine"},` + a + `]`, `[` + a + `]`,
 			`[{"type":"hline","text":"mine"},` + a + `]`},
+		{"they put a drawing of another type where the page edited one without an id", `[` + noID + `]`, `[{"type":"hline","text":"mine"}]`,
+			`[{"type":"rect","points":[{"time":1,"price":1},{"time":2,"price":2}]}]`,
+			`[{"type":"rect","points":[{"time":1,"price":1},{"time":2,"price":2}]},{"type":"hline","text":"mine"}]`},
 		{"the page empties the list", `[` + a + `]`, `[]`, `[` + a + `,` + b + `]`, `[` + b + `]`},
 	} {
 		got, ok := MergeDrawings([]byte(c.sent), []byte(c.mine), []byte(c.theirs))

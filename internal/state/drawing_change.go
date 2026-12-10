@@ -174,17 +174,31 @@ func pairEdits(keys *[3][]string) {
 	own := func(k string) bool { return strings.HasPrefix(k, "is:") }
 	for i := 0; i < len(sent) && i < len(mine); i++ {
 		s, m := sent[i], mine[i]
-		if !own(s) || !own(m) || slices.Contains(mine, s) || slices.Contains(sent, m) {
+		if !own(s) || !own(m) || kindOf(s) != kindOf(m) || slices.Contains(mine, s) || slices.Contains(sent, m) {
 			continue
 		}
 		pair := "pair:" + strconv.Itoa(i)
 		if j := slices.Index(theirs, s); j >= 0 {
 			theirs[j] = pair
-		} else if i < len(theirs) && own(theirs[i]) && !slices.Contains(sent, theirs[i]) && !slices.Contains(mine, theirs[i]) {
+		} else if i < len(theirs) && own(theirs[i]) && kindOf(theirs[i]) == kindOf(s) &&
+			!slices.Contains(sent, theirs[i]) && !slices.Contains(mine, theirs[i]) {
 			theirs[i] = pair
 		}
 		sent[i], mine[i] = pair, pair
 	}
+}
+
+// kindOf is the type of the drawing an "is:" key of drawingKeys writes out, so that a drawing of one type is
+// never taken for an edit of one of another type at the same place.
+func kindOf(key string) string {
+	_, text, _ := strings.Cut(strings.TrimPrefix(key, "is:"), ":")
+	var d struct {
+		Type string `json:"type"`
+	}
+	if json.Unmarshal([]byte(text), &d) != nil {
+		return ""
+	}
+	return d.Type
 }
 
 // drawingKeys names each drawing of a list for matching it with another list's: its id, or what it is for

@@ -304,7 +304,10 @@ func (s *Shell) step(back bool) bool {
 			return true
 		}
 		s.undos.Drop()
-		if blocked {
+		// A step of drawings that did nothing did nothing because of another window: it changed the drawing
+		// (blocked) or removed it. Either way undo stops there and says so, rather than taking back the step
+		// before it, which the user didn't ask for.
+		if blocked || len(e.Changes) > 0 || len(e.Others) > 0 {
 			verb := "redo"
 			if back {
 				verb = "undo"
@@ -313,7 +316,11 @@ func (s *Shell) step(back bool) bool {
 			if e.Symbol != "" && e.Symbol != s.shown.Symbol {
 				where = " on " + ticker(e.Symbol)
 			}
-			s.host.Toast("Can't "+verb+" "+e.Label+where+": it was changed in another window", kit.Info)
+			why := "removed"
+			if blocked {
+				why = "changed"
+			}
+			s.host.Toast("Can't "+verb+" "+e.Label+where+": it was "+why+" in another window", kit.Info)
 			return true
 		}
 	}
