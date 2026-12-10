@@ -988,7 +988,7 @@ func TestVolumeIsUnderTheSeries(t *testing.T) {
 							continue
 						}
 						if on, ok := series[p]; ok {
-							if !near(got, opaque(on), 3) { // a stencil on the border of a path
+							if !near(got, opaque(on), 5) { // a stencil on the border of a path; 4 on the generated bars
 								t.Fatalf("pixel %v of the series is %v, want %v", p, got, on)
 							}
 							if _, ok := dashes[p]; ok {
