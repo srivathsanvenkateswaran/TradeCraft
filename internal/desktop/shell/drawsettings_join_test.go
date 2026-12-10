@@ -406,3 +406,37 @@ func TestAPointLeftAloneKeepsItsPrice(t *testing.T) {
 		t.Errorf("%d writes, the first point's price is %v", *writes, *got.Points[0].Price)
 	}
 }
+
+// Price and Ticks are one level: the field edited last wins, whichever it is, in the fields, on the chart and
+// in what Ok saves, with one undo entry for the level.
+func TestALevelsLastFieldWins(t *testing.T) {
+	ts, _ := toolDialog(t, "long")
+	sp, _ := ts.chart.DrawingSpace("T")
+	dec := ts.chart.Decimals()
+	price := func(f float64) string { return fmt.Sprintf("%.*f", dec, f) }
+	field := func(key string) string { return ts.dset.shown()[ts.dsRowOf(t, key)].num.Text() }
+	ts.typeInRow(t, ts.dsRowOf(t, "target"), 0, "125")
+	ts.typeInRow(t, ts.dsRowOf(t, "profitLevel"), 0, "500")
+	ts.typeInRow(t, ts.dsRowOf(t, "target"), 0, "130")
+	if got := field("target"); got != price(130) {
+		t.Errorf("after Price, Ticks, Price the Price field reads %q", got)
+	}
+	o, _ := ts.chart.OverrideDrawing()
+	if ticks, _ := drawings.LevelKeyValue(&o, sp, "profitLevel"); field("profitLevel") != fmt.Sprint(ticks) || drawings.LevelsOf(&o).Target != 130 {
+		t.Errorf("the chart shows a target of %v and the Ticks field %q", drawings.LevelsOf(&o).Target, field("profitLevel"))
+	}
+	// The stop the other way round: Ticks, Price, Ticks.
+	ts.typeInRow(t, ts.dsRowOf(t, "stopLevel"), 0, "300")
+	ts.typeInRow(t, ts.dsRowOf(t, "points.1.price"), 0, "104")
+	ts.typeInRow(t, ts.dsRowOf(t, "stopLevel"), 0, "200")
+	step := math.Pow(10, -float64(dec))
+	n := ts.undos.Len()
+	ts.clickButton(t, "Ok")
+	got := ts.saved(t, "T")
+	if *got.Target != 130 || math.Abs(*got.Points[1].Price-(110-200*step)) > 1e-9 {
+		t.Errorf("saved: %s", oneJSON(t, got))
+	}
+	if e := ts.undos.Len() - n; e != 2 {
+		t.Errorf("%d undo entries for two levels", e)
+	}
+}

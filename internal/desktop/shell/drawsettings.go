@@ -479,14 +479,20 @@ func rowWhat(r *dsRow, key string) string {
 	return "style"
 }
 
+// levelAlias is the other key of a position's level: its price for its ticks and its ticks for its price.
+var levelAlias = map[string]string{
+	"target": "profitLevel", "profitLevel": "target", "points.1.price": "stopLevel", "stopLevel": "points.1.price",
+}
+
 // edit records a change of key in the dialog and shows the drawing with every change on the chart.
 func (s *Shell) edit(r *dsRow, key string, v any) {
 	ds := &s.dset
-	if i := slices.IndexFunc(ds.edits, func(e dsEdit) bool { return e.key == key }); i >= 0 {
-		ds.edits[i].v = v
-	} else {
-		ds.edits = append(ds.edits, dsEdit{key, v, rowWhat(r, key)})
-	}
+	// The edits are applied in the order they are in, so the one made last goes last: a key edited again
+	// moves to the end, and takes the place of the other way of writing the same level (a position's Price
+	// and Ticks), whose earlier value it replaces.
+	alias := levelAlias[key]
+	ds.edits = slices.DeleteFunc(ds.edits, func(e dsEdit) bool { return e.key == key || alias != "" && e.key == alias })
+	ds.edits = append(ds.edits, dsEdit{key, v, rowWhat(r, key)})
 	raw := ds.orig
 	for _, e := range ds.edits {
 		raw = s.withKey(raw, e.key, e.v)
