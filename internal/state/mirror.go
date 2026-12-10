@@ -105,18 +105,22 @@ func GridOfBrowser(b string) (grid string, splits []float64) {
 
 // applyBrowser puts a patch of today's browser version, which loaded the layout l, into l's working copy:
 // the patch's "layout" (through GridOfBrowser), "panes" and "active", and the two sync switches of its
-// "settings" where they differ from what the layout has. With autosave off the working copy is the draft,
-// which is made when there is none; else a write of the layout itself, which gets the time as its "updated".
-// A value that doesn't fit its key changes nothing. It reports whether l changed.
+// "settings" where they differ from what the layout has. It writes as an edit in the app does
+// (layouts.Edit): with autosave on, the layout itself, which gets the time as its "updated", after a draft
+// it still has was saved into it; with autosave off, the draft, which is made when there is none. A value
+// that doesn't fit its key changes nothing, and a patch that changes nothing leaves l as it is. It reports
+// whether l changed.
 //
 // Panes that the layout has beyond the ones the browser sent stay, after them: the browser shows as many
 // charts as its grid has, and saves only those.
 func applyBrowser(l *Layout, patch map[string]json.RawMessage, autosave bool) bool {
-	had := l.Draft != nil
-	if !autosave {
-		l.StartDraft()
+	c := l.clone()
+	if autosave {
+		c.SaveDraft()
+	} else {
+		c.StartDraft()
 	}
-	w := l.Working()
+	w := c.Working()
 	before := w.clone()
 	if v, ok := patch["layout"]; ok {
 		if b, ok := stringCodec.read(v); ok && (w.Grid == nil || BrowserGrid(*w.Grid) != b) {
@@ -155,15 +159,13 @@ func applyBrowser(l *Layout, patch map[string]json.RawMessage, autosave bool) bo
 		}
 	}
 	if sameLayout(before, *w) {
-		if !had {
-			l.Draft = nil // not a draft for nothing
-		}
 		return false
 	}
-	if w == l {
+	if autosave {
 		at := nowMS()
-		l.Updated = &at
+		c.Updated = &at
 	}
+	*l = c
 	return true
 }
 

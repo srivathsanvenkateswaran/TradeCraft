@@ -1,7 +1,7 @@
 #!/bin/sh
 # The shell, what the page links beside it (internal/webclient and internal/state/remote, the page's
-# state), and what they are made of must run in a browser: no server, no providers, no network, no
-# files, no cgo. Run it from the repository's root. It prints nothing when the rule holds, and fails with
+# state), internal/desktop/layouts, which the shell reads and writes layouts with, and what they are made
+# of must run in a browser: no server, no providers, no network, no files, no cgo. Run it from the repository's root. It prints nothing when the rule holds, and fails with
 # what breaks it otherwise.
 #
 # What they may be made of, of this module, is a list: allowed below. None of those packages may
@@ -11,10 +11,11 @@
 # webclient or of state/remote calls into the Store. Stage 1c may split the types from the Store.
 set -eu
 shell=./internal/desktop/shell
-page="$shell ./internal/webclient ./internal/state/remote" # split at the spaces where it is used
+layouts=./internal/desktop/layouts
+page="$shell ./internal/webclient ./internal/state/remote $layouts" # split at the spaces where it is used
 web=./cmd/tradecraft-web
 
-allowed='^tradecraft/internal/(series|state|state/remote|jsonx|ta|webclient|desktop/(shell|chart|chart/scale|chart/dash|drawings|kit|icons|theme|fonts|loader|live|watch|indicators))$'
+allowed='^tradecraft/internal/(series|state|state/remote|jsonx|ta|webclient|desktop/(shell|chart|chart/scale|chart/dash|drawings|kit|icons|theme|fonts|loader|live|watch|indicators|layouts))$'
 
 bad=""
 report() { # report heading lines: keeps the lines, if there are any, under the heading
@@ -63,7 +64,7 @@ done
 # They use internal/state's types, not its file-backed Store. Comments are left out; state is
 # imported under its own name so that the calls can be found.
 store=""
-for f in "$shell"/*.go ./internal/webclient/*.go ./internal/state/remote/*.go; do
+for f in "$shell"/*.go ./internal/webclient/*.go ./internal/state/remote/*.go "$layouts"/*.go; do
 	case $f in *_test.go) continue ;; esac
 	hits=$(sed 's#//.*##' "$f" |
 		grep -nE '(^|[^A-Za-z0-9_])state\.(Open|Store|File|WriteDelay)([^A-Za-z0-9_]|$)|^[[:space:]]*(import[[:space:]]+)?[A-Za-z_.][A-Za-z0-9_]*[[:space:]]+"tradecraft/internal/state"' |

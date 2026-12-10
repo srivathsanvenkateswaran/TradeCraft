@@ -594,12 +594,19 @@ func TestABrowserPatchGoesToTheDraftWhenAutosaveIsOff(t *testing.T) {
 		t.Errorf("A is %s", got)
 	}
 	isJSON(t, "the mirror's panes, the draft's", st.Get("panes"), `[{"symbol":"A2"}]`)
-	// With autosave back on, a layout that has a draft is still edited in its draft.
+	// With autosave back on, a patch that changes nothing leaves the draft, and the next edit saves the draft
+	// with it, as the app's own edit does.
 	st.Update("desktop", func(s *State) { s.Settings.Autosave = nil })
+	if err := patchFrom(t, st, "A", `{"active":0}`); err != nil {
+		t.Fatal(err)
+	}
+	if got := layoutText(t, st, "A"); got != `{"name":"a","layout":"s","panes":[{"symbol":"A1"}],"active":0,"draft":{"layout":"s","panes":[{"symbol":"A2"}],"active":0}}` {
+		t.Errorf("A is %s", got)
+	}
 	if err := patchFrom(t, st, "A", `{"active":3}`); err != nil {
 		t.Fatal(err)
 	}
-	if got := layoutText(t, st, "A"); got != `{"name":"a","layout":"s","panes":[{"symbol":"A1"}],"active":0,"draft":{"layout":"s","panes":[{"symbol":"A2"}],"active":3}}` {
+	if got := layoutText(t, st, "A"); got != `{"name":"a","layout":"s","panes":[{"symbol":"A2"}],"active":3,"updated":1000}` {
 		t.Errorf("A is %s", got)
 	}
 }

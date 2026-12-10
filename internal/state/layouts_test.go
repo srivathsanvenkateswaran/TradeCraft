@@ -295,4 +295,14 @@ func TestWorkingCopyAndDraft(t *testing.T) {
 	if a.Draft != d {
 		t.Error("StartDraft replaced a draft")
 	}
+	d.Extra = map[string]json.RawMessage{"newer": json.RawMessage(`1`)}
+	a.SaveDraft()
+	if a.Draft != nil || *a.Panes[0].Symbol != "Y" || a.Splits[0] != 9 || *a.Sync.Time || *a.Name != "a" || a.Replay == nil ||
+		string(a.Extra["newer"]) != `1` || string(a.Extra["x"]) != `1` {
+		t.Errorf("after SaveDraft the layout is %+v", a)
+	}
+	a.SaveDraft() // without a draft nothing happens
+	if *a.Panes[0].Symbol != "Y" {
+		t.Error("SaveDraft without a draft changed the layout")
+	}
 }

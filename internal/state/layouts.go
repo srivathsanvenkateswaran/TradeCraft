@@ -154,6 +154,23 @@ func (l *Layout) StartDraft() {
 	l.Draft = &Layout{Grid: c.Grid, Panes: c.Panes, Active: c.Active, Sync: c.Sync, Splits: c.Splits, Drawings: c.Drawings}
 }
 
+// SaveDraft makes the draft the saved copy: its working fields replace the layout's, with every key of the
+// draft that has no field, and the draft is gone. A layout without a draft stays as it is.
+func (l *Layout) SaveDraft() {
+	d := l.Draft
+	if d == nil {
+		return
+	}
+	l.Grid, l.Panes, l.Active, l.Sync, l.Splits, l.Drawings = d.Grid, d.Panes, d.Active, d.Sync, d.Splits, d.Drawings
+	for k, v := range d.Extra {
+		if l.Extra == nil {
+			l.Extra = map[string]json.RawMessage{}
+		}
+		l.Extra[k] = v
+	}
+	l.Draft = nil
+}
+
 func (l Layout) clone() Layout {
 	c := Layout{Name: clonePtr(l.Name), Grid: clonePtr(l.Grid), Panes: cloneSlice(l.Panes, Pane.clone),
 		Active: clonePtr(l.Active), Sync: l.Sync.clone(), Splits: cloneFloats(l.Splits),

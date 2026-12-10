@@ -12,6 +12,7 @@ import { parseTf, toCsv, MAX_BARS } from "../lib/series.js";
 import { LOOK_DEFAULTS } from "../lib/look.js";
 import { initPanels } from "./panels.js";
 import { checkServer, drawingsToSave, layoutHeaders, Saver } from "./persist.js";
+import { GRIDS, chartCount, gridFor } from "./layouts.js";
 import { activeList } from "./watchlist.js";
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -19,7 +20,6 @@ const TF_QUICK = ["1m", "5m", "15m", "1h", "4h", "1D", "1W"];
 // What the page says when the server refused its charts for good (see persist.js, Saver.stale).
 const STALE_LAYOUT = "Not saved: this tab's layout was opened or changed elsewhere. Reload the page to go on. Changes made here since then aren't saved.";
 
-const LAYOUTS = { 1: 1, "2v": 2, "2h": 2, 3: 3, 4: 4, 6: 6, 8: 8, 16: 16 };
 const DEFAULT_WATCHLISTS = {
   Main: [
     "BINANCE:BTCUSDT",
@@ -204,29 +204,34 @@ class App {
   }
 
   // ---------- layout ----------
+  // layout is one of this page's eight grids, or a grid of TradingView's from a layout that the desktop
+  // app saved: that one's charts, as many as it has, go in the nearest of the eight that holds them
+  // (shape), and its id stays in the state as it came.
   setLayout(layout, save = true) {
-    const count = LAYOUTS[layout] || 1;
+    const count = chartCount(layout);
+    const shape = gridFor(layout);
+    const cells = GRIDS[shape];
     this.state.layout = String(layout);
     const grid = $("#grid");
     grid.dataset.count = count;
     const cols = {
       1: "1fr",
-      2: layout === "2h" ? "1fr" : "1fr 1fr",
+      2: shape === "2h" ? "1fr" : "1fr 1fr",
       3: "2fr 1fr",
       4: "1fr 1fr",
       6: "1fr 1fr 1fr",
       8: "1fr 1fr 1fr 1fr",
       16: "repeat(4, 1fr)",
-    }[count];
+    }[cells];
     const rows = {
       1: "1fr",
-      2: layout === "2h" ? "1fr 1fr" : "1fr",
+      2: shape === "2h" ? "1fr 1fr" : "1fr",
       3: "1fr 1fr",
       4: "1fr 1fr",
       6: "1fr 1fr",
       8: "1fr 1fr",
       16: "repeat(4, 1fr)",
-    }[count];
+    }[cells];
     grid.style.gridTemplateColumns = cols;
     grid.style.gridTemplateRows = rows;
     const cfgs = this.panes.length
@@ -251,12 +256,20 @@ class App {
     [...grid.children].forEach((el) => {
       if (!this.panes.some((p) => p.el === el)) el.remove();
     });
-    if (count === 3) this.panes[0].el.style.gridRow = "span 2";
+    if (cells === 3) this.panes[0].el.style.gridRow = "span 2";
     else if (this.panes[0]) this.panes[0].el.style.gridRow = "";
     this.setActive(
       this.panes[Math.min(this.state.active ?? 0, count - 1)] || this.panes[0],
     );
-    $("#layoutSel").value = this.state.layout;
+    const sel = $("#layoutSel");
+    if (![...sel.options].some((o) => o.value === this.state.layout)) {
+      // A grid that isn't one of the eight: the list names it by its charts, and keeps its id.
+      const other = document.createElement("option");
+      other.value = this.state.layout;
+      other.textContent = `${count} ${count === 1 ? "chart" : "charts"}, as saved`;
+      sel.appendChild(other);
+    }
+    sel.value = this.state.layout;
     if (save) this.persist();
   }
 
