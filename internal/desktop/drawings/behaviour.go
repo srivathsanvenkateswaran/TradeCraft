@@ -66,6 +66,22 @@ func Override(id string, b Behaviour) (restore func()) {
 	}
 }
 
+// Unbuild takes tool id's Behaviour away until restore is called, which puts it back: a tool of the catalogue
+// that isn't built, for tests now that every tool is (`t.Cleanup(drawings.Unbuild("note"))`). It panics on an id
+// the catalogue doesn't have, and isn't safe while other goroutines read the registry.
+func Unbuild(id string) (restore func()) {
+	if _, ok := InfoOf(id); !ok {
+		panic(fmt.Sprintf("drawings: Unbuild of %q, which the catalogue doesn't have", id))
+	}
+	old, had := behaviours[id]
+	delete(behaviours, id)
+	return func() {
+		if had {
+			behaviours[id] = old
+		}
+	}
+}
+
 // Built is whether a tool has its Behaviour: whether it can be armed and its drawings drawn.
 func Built(id string) bool { return behaviourOf(id) != nil }
 
