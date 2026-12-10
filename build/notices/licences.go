@@ -98,9 +98,15 @@ func normalize(text string) string {
 	return " " + strings.Join(wordRe.FindAllString(strings.Join(keep, "\n"), -1), " ") + " "
 }
 
-// leftover is how many words a licence file may have besides the texts it matched: a title such as
-// "The MIT License (MIT)". More than that and the file says something the matcher doesn't understand.
-const leftover = 12
+// titleWords are the words a licence file may have besides the text it matched: its title, such as "The
+// MIT License (MIT)" or "The BSD 3-Clause License" (numbers aren't words here). Any other word may change
+// the terms, so the file then needs a person to read it.
+var titleWords = map[string]bool{"the": true, "mit": true, "license": true, "licence": true, "bsd": true,
+	"clause": true, "new": true, "simplified": true, "revised": true, "modified": true, "version": true,
+	"apache": true, "isc": true, "unlicense": true, "expat": true}
+
+// leftover is how many title words a licence file may have besides its text.
+const leftover = 6
 
 var spdxRe = regexp.MustCompile(`SPDX-License-Identifier:[ \t]*([^\r\n]+)`)
 
@@ -129,14 +135,22 @@ func name(text string) (expr, why string) {
 			}
 		}
 	}
-	rest := strings.Fields(t)
+	var rest []string
+	titles := 0
+	for _, w := range strings.Fields(t) {
+		if titleWords[w] && titles < leftover {
+			titles++
+		} else {
+			rest = append(rest, w)
+		}
+	}
 	switch {
 	case len(found) == 0:
 		return "", "it matches none of the licence texts the generator knows (" + strings.Join(order, ", ") + ")"
 	case len(found) > 1:
 		return "", "it holds the texts of " + strings.Join(found, " and ") + ", and doesn't say whether they combine with AND or OR"
-	case len(rest) > leftover:
-		return "", fmt.Sprintf("besides the %s text it has %d more words (%s ...), which may change its terms", found[0], len(rest), strings.Join(rest[:leftover], " "))
+	case len(rest) > 0:
+		return "", fmt.Sprintf("besides the %s text and its title it has more words (%s), which may change its terms", found[0], strings.Join(rest[:min(len(rest), 12)], " "))
 	}
 	return found[0], ""
 }

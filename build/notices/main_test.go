@@ -486,4 +486,21 @@ func TestCanonicalTexts(t *testing.T) {
 	if got, why := name(string(mit) + "\nThe Software may not be used by anyone for anything commercial, in any country, on any day.\n"); got != "" || !strings.Contains(why, "more words") {
 		t.Errorf("MIT with more terms names as %q (%s)", got, why)
 	}
+	// A few words can change the terms: only a title may stand beside the text.
+	for _, extra := range []string{"Files under foo are licensed under GPL.", "Except the fonts.", "Non-commercial use only.",
+		"The new modified revised simplified BSD license version"} {
+		if got, why := name(string(mit) + "\n" + extra + "\n"); got != "" || !strings.Contains(why, "more words") {
+			t.Errorf("MIT with %q names as %q (%s)", extra, got, why)
+		}
+	}
+	for _, title := range []string{"The MIT License (MIT)\n\n", "MIT License\n\n", "The BSD 3-Clause License\n\n"} {
+		body := string(mit)
+		if strings.Contains(title, "BSD") {
+			b, _ := texts.ReadFile("texts/BSD-3-Clause.txt")
+			body = strings.ReplaceAll(string(b), "<<>>", "the authors")
+		}
+		if got, why := name(title + body); got == "" {
+			t.Errorf("%q and its text: %s", title, why)
+		}
+	}
 }
