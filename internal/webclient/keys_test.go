@@ -115,7 +115,7 @@ func TestForward(t *testing.T) {
 		{"command T", Key{Key: "t", Code: "KeyT", Meta: true}, "", false, false},
 		{"command Z off a field, the drawings' undo", Key{Key: "z", Code: "KeyZ", Meta: true}, "z", true, true},
 		{"ctrl Z off a field", Key{Key: "z", Code: "KeyZ", Ctrl: true}, "z", true, true},
-		{"command Y off a field, the drawings' redo; the browser's own is Task D69's", Key{Key: "y", Code: "KeyY", Meta: true}, "y", true, false},
+		{"command Y off a field, the drawings' redo, and Chrome's history stays shut", Key{Key: "y", Code: "KeyY", Meta: true}, "y", true, true},
 		{"command shift Z off a field", Key{Key: "Z", Code: "KeyZ", Meta: true, Shift: true}, "", false, false},
 		{"control F", Key{Key: "f", Code: "KeyF", Ctrl: true}, "", false, false},
 		{"command option I", Key{Key: "ˆ", Code: "KeyI", Alt: true, Meta: true}, "", false, false},
@@ -230,5 +230,156 @@ func TestOptionShiftRArmsRectangle(t *testing.T) {
 	key, forward, cancel := Forward(Key{Key: "‰", Code: "KeyR", Alt: true, Shift: true})
 	if key != "r" || !forward || !cancel || !ForwardShift(key, true) {
 		t.Errorf("option shift R: %q %v %v", key, forward, cancel)
+	}
+}
+
+// Each of the seven option letters is forwarded by its place on the keyboard, with Alt, on a Mac, where the
+// key says another character, and on Windows, and the browser's action is cancelled.
+func TestOptionLettersGoByCode(t *testing.T) {
+	for _, c := range []struct{ mac, win, code, want string }{
+		{"†", "t", "KeyT", "t"}, {"ƒ", "f", "KeyF", "f"}, {"˙", "h", "KeyH", "h"}, {"∆", "j", "KeyJ", "j"},
+		{"√", "v", "KeyV", "v"}, {"ç", "c", "KeyC", "c"},
+	} {
+		for _, in := range []Key{
+			{Key: c.mac, Code: c.code, Alt: true, Mac: true},
+			{Key: c.win, Code: c.code, Alt: true},
+		} {
+			key, forward, cancel := Forward(in)
+			if key != c.want || !forward || !cancel {
+				t.Errorf("%+v: %q %v %v, want %q forwarded and cancelled", in, key, forward, cancel, c.want)
+			}
+			if !ForwardShift(key, in.Shift) == in.Shift && in.Shift {
+				t.Errorf("%+v: Shift lost", in)
+			}
+		}
+	}
+	// ⌥⇧R, which has its Shift.
+	for _, in := range []Key{
+		{Key: "‰", Code: "KeyR", Alt: true, Shift: true, Mac: true},
+		{Key: "R", Code: "KeyR", Alt: true, Shift: true},
+	} {
+		key, forward, cancel := Forward(in)
+		if key != "r" || !forward || !cancel || !ForwardShift(key, in.Shift) {
+			t.Errorf("%+v: %q %v %v", in, key, forward, cancel)
+		}
+	}
+}
+
+// ⌘Z and ⌘Y on a Mac, Ctrl+Z and Ctrl+Y elsewhere reach the app and are cancelled: the browser's undo of
+// nothing, and Chrome's and Safari's history.
+func TestUndoAndRedoAreCancelled(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		in   Key
+		key  string
+	}{
+		{"⌘Z", Key{Key: "z", Code: "KeyZ", Meta: true, Mac: true}, "z"},
+		{"⌘Y", Key{Key: "y", Code: "KeyY", Meta: true, Mac: true}, "y"},
+		{"Ctrl+Z", Key{Key: "z", Code: "KeyZ", Ctrl: true}, "z"},
+		{"Ctrl+Y", Key{Key: "y", Code: "KeyY", Ctrl: true}, "y"},
+		{"⌘Z on a German keyboard, where Z is at Y", Key{Key: "z", Code: "KeyY", Meta: true, Mac: true}, "z"},
+	} {
+		key, forward, cancel := Forward(c.in)
+		if key != c.key || !forward || !cancel {
+			t.Errorf("%s: %q %v %v, want %q forwarded and cancelled", c.name, key, forward, cancel, c.key)
+		}
+	}
+}
+
+// With a text field of the app focused (the event is on Gio's text area), ⌘Y is the browser's or the field's,
+// and the app's redo isn't sent: its field has its own.
+func TestRedoIsCancelledOnlyOverTheChart(t *testing.T) {
+	key, forward, cancel := Forward(Key{Key: "y", Code: "KeyY", Meta: true, Mac: true, OnTextArea: true})
+	if key != "" || forward || cancel {
+		t.Errorf("⌘Y in a field: %q %v %v", key, forward, cancel)
+	}
+	if _, forward, cancel := Forward(Key{Key: "y", Code: "KeyY", Meta: true, Mac: true}); !forward || !cancel {
+		t.Errorf("⌘Y over the chart: %v %v", forward, cancel)
+	}
+}
+
+// Backspace and Delete remove the selected drawing and must never take the page back; in a text field they
+// are the field's.
+func TestBackspaceIsCancelled(t *testing.T) {
+	for _, name := range []string{"Backspace", "Delete"} {
+		key, forward, cancel := Forward(Key{Key: name, Code: name})
+		if key != name || !forward || !cancel {
+			t.Errorf("%s: %q %v %v", name, key, forward, cancel)
+		}
+		if _, forward, cancel := Forward(Key{Key: name, Code: name, OnTextArea: true}); forward || cancel {
+			t.Errorf("%s in a field: %v %v", name, forward, cancel)
+		}
+	}
+}
+
+// The browser's own zoom, reload, find, new tab, close tab, address bar, history and the developer tools.
+func TestTheBrowsersOwnKeysAreLeftAlone(t *testing.T) {
+	for _, mac := range []bool{true, false} {
+		for _, c := range []struct {
+			name, key, code string
+			shift           bool
+		}{
+			{"new tab", "t", "KeyT", false}, {"close tab", "w", "KeyW", false}, {"address bar", "l", "KeyL", false},
+			{"new window", "n", "KeyN", false}, {"reload", "r", "KeyR", false}, {"find", "f", "KeyF", false},
+			{"zoom in", "+", "Equal", true}, {"zoom in without shift", "=", "Equal", false},
+			{"zoom out", "-", "Minus", false}, {"actual size", "0", "Digit0", false},
+			{"history", "h", "KeyH", false}, {"reopen a tab", "T", "KeyT", true}, {"print", "p", "KeyP", false},
+		} {
+			k := Key{Key: c.key, Code: c.code, Shift: c.shift, Mac: mac}
+			if mac {
+				k.Meta = true
+			} else {
+				k.Ctrl = true
+			}
+			if key, forward, cancel := Forward(k); forward || cancel {
+				t.Errorf("%s (mac %v): %q %v %v", c.name, mac, key, forward, cancel)
+			}
+		}
+	}
+	for _, name := range []string{"F5", "F11", "F12"} {
+		if key, forward, cancel := Forward(Key{Key: name, Code: name}); forward || cancel {
+			t.Errorf("%s: %q %v %v", name, key, forward, cancel)
+		}
+	}
+	// Alt with the arrows is Back and Forward; with a digit, a tab.
+	for _, k := range []Key{
+		{Key: "ArrowLeft", Code: "ArrowLeft", Alt: true}, {Key: "ArrowRight", Code: "ArrowRight", Alt: true},
+		{Key: "1", Code: "Digit1", Alt: true}, {Key: "d", Code: "KeyD", Alt: true},
+	} {
+		if key, forward, cancel := Forward(k); forward || cancel {
+			t.Errorf("%+v: %q %v %v", k, key, forward, cancel)
+		}
+	}
+}
+
+// A held ⌥H arrives as repeats of the same event, with its repeat flag, for the shell's held-key rule to
+// place one line; the browser's action stays cancelled for every one of them.
+func TestARepeatedKeyIsForwardedAsARepeat(t *testing.T) {
+	first := Key{Key: "˙", Code: "KeyH", Alt: true, Mac: true}
+	again := first
+	again.Repeat = true
+	for _, k := range []Key{first, again} {
+		if key, forward, cancel := Forward(k); key != "h" || !forward || !cancel {
+			t.Errorf("%+v: %q %v %v", k, key, forward, cancel)
+		}
+	}
+	// A plain letter that repeats is for nothing the app has open: it isn't sent, as before.
+	if _, forward, _ := Forward(Key{Key: "h", Code: "KeyH", Repeat: true}); forward {
+		t.Error("a plain h that repeats is forwarded")
+	}
+}
+
+// A key that an input method is working on is nobody's shortcut: not ⌥T, not ⌘Z, not a letter.
+func TestComposingKeysAreNotShortcuts(t *testing.T) {
+	for _, k := range []Key{
+		{Key: "Process", Code: "KeyT", Alt: true, Composing: true},
+		{Key: "z", Code: "KeyZ", Meta: true, Mac: true, Composing: true},
+		{Key: "t", Code: "KeyT", Composing: true},
+		{Key: "Backspace", Code: "Backspace", Composing: true},
+		{Key: "Dead", Code: "KeyH", Alt: true, Composing: true},
+	} {
+		if key, forward, cancel := Forward(k); forward || cancel {
+			t.Errorf("%+v: %q %v %v", k, key, forward, cancel)
+		}
 	}
 }
