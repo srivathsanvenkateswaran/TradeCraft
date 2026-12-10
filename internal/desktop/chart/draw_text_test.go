@@ -203,24 +203,28 @@ func onHint(t *testing.T, m *mouse) (float32, float32) {
 	return 0, 0
 }
 
-// A press on the "Add text" of a selected line asks for its box, the drawing's own, and drags nothing.
-func TestAPressOnTheHintAsksForTheBox(t *testing.T) {
+// A click on the "Add text" of a selected line asks for its box, the drawing's own, at the release (25.1: "a
+// click on those words"); a drag from it moves the line, as from anywhere on its body.
+func TestAClickOnTheHintAsksForTheBox(t *testing.T) {
 	m := selectMouse(t)
 	c := m.c
 	hx, hy := onHint(t, m)
 	m.hover(hx, hy)
 	m.press(hx, hy)
+	if evs := c.DrawingEvents(); len(evs) != 0 {
+		t.Fatalf("the press: %v", acts(evs))
+	}
+	m.release(hx, hy)
 	evs := c.DrawingEvents()
 	if !sameActs(acts(evs), []DrawAct{DrawText}) || evs[0].ID != "a" || evs[0].Pending || evs[0].Rect.Empty() {
-		t.Fatalf("the press: %+v", evs)
+		t.Fatalf("the release: %+v", evs)
 	}
-	if c.drawIn.drag.on {
-		t.Error("a drag started")
-	}
+	m.hover(hx, hy)
+	m.press(hx, hy)
 	m.drag(hx+40, hy+40)
 	m.release(hx+40, hy+40)
-	if evs := c.DrawingEvents(); len(evs) != 0 {
-		t.Errorf("after a drag from the hint: %v", acts(evs))
+	if evs := c.DrawingEvents(); !sameActs(acts(evs), []DrawAct{DrawChanged}) {
+		t.Errorf("a drag from the hint: %v", acts(evs))
 	}
 }
 

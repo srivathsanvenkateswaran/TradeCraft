@@ -89,8 +89,8 @@ type bodyDrag struct {
 	touch  bool
 	id     string
 	handle int // the handle pressed, -1 for the body
-	// text is a press on the text of a drawing that was selected before it, whose tool asks for text: let go
-	// where it was pressed, it opens the text box (Task D54).
+	// text is a press on the text of a drawing that was selected before it, whose tool asks for text, or on the
+	// "Add text" of one: let go where it was pressed, it opens the text box (Task D54).
 	text bool
 	from f32.Point // the press, in the chart's local device pixels
 	// fromT and fromP are the press's time and price, from which a body drag goes, so that a zoom or a pan
@@ -570,15 +570,11 @@ func (c *Chart) pressDrawing(pos f32.Point, touch bool) bool {
 		return false
 	}
 	dr := c.draw.shown[i]
-	// A press on the "Add text" of a selected line asks for its text box, and drags nothing (25.1).
-	if h < 0 && in.selected == dr.ID() && drawings.HitHint(&c.draw.scenes[i], c.dp(pos)) {
-		r, _ := c.TextRect(dr.ID())
-		c.emit(DrawingEvent{Act: DrawText, ID: dr.ID(), Drawing: dr.Raw, Rect: r})
-		return true
-	}
-	// A click on the text of a selected Text or Note opens its box again (measurements 25.4), at its release.
-	text := h < 0 && in.selected == dr.ID() && dr.Info != nil && drawings.AsksForText(dr.Info.ID) &&
-		drawings.HitText(&c.draw.scenes[i], c.dp(pos))
+	// A click on the text of a selected Text or Note opens its box again (measurements 25.4), and so does a
+	// click on the "Add text" of a selected line (25.1), at its release: a drag from either moves the drawing.
+	at := c.dp(pos)
+	text := h < 0 && in.selected == dr.ID() && (dr.Info != nil && drawings.AsksForText(dr.Info.ID) &&
+		drawings.HitText(&c.draw.scenes[i], at) || drawings.HitHint(&c.draw.scenes[i], at))
 	c.selectDrawing(dr.ID(), true)
 	if c.locked(dr) {
 		return false // a locked drawing pans the chart
