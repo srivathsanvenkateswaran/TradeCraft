@@ -34,7 +34,7 @@ func TestAHoldShowsTheValues(t *testing.T) {
 	m := holdMouse(t)
 	c := m.c
 	x, y := float32(600), float32(300)
-	m.hold(x, y, 699*time.Millisecond)
+	m.hold(x, y, 696*time.Millisecond) // the window's first hold: 697 ms (30.8)
 	if c.holdTip.on {
 		t.Fatal("the box shows before 700 ms")
 	}
@@ -141,8 +141,8 @@ func TestTheHoldAsksForOneTimedFrame(t *testing.T) {
 	start := m.gtx.Now
 	m.hover(600, 300)
 	m.press(600, 300)
-	if at, ok := c.NextFrame(); !ok || at != start.Add(holdDelay) {
-		t.Errorf("after the press the next frame is at %v (%v), want %v", at, ok, start.Add(holdDelay))
+	if at, ok := c.NextFrame(); !ok || at != start.Add(holdFirstDelay) {
+		t.Errorf("after the press the next frame is at %v (%v), want %v", at, ok, start.Add(holdFirstDelay))
 	}
 	m.wait(time.Second)
 	m.frame()
@@ -204,5 +204,68 @@ func TestAHoldOnADrawingShowsNoValues(t *testing.T) {
 	m.hold(x, y, time.Second)
 	if c.holdTip.on {
 		t.Error("a mouse press held on a locked drawing shows the values tooltip")
+	}
+}
+
+// After the window's first hold the box shows 404 ms after the press (30.12: 403 to 409 ms; 30.8's 697 ms was a
+// first press).
+func TestALaterHoldShowsAfter404ms(t *testing.T) {
+	m := holdMouse(t)
+	c := m.c
+	m.hold(600, 300, time.Second)
+	m.release(600, 300)
+	m.hold(500, 300, 403*time.Millisecond)
+	if c.holdTip.on {
+		t.Fatal("a second hold shows the box before 404 ms")
+	}
+	m.wait(2 * time.Millisecond)
+	if !c.holdTip.on {
+		t.Error("a second hold shows no box after 404 ms")
+	}
+}
+
+// Any move of the mouse during the delay ends the wait, even one to the same place (30.12: 0 px).
+func TestAnyMoveCancelsTheHold(t *testing.T) {
+	for _, d := range []float32{0, 1} {
+		m := holdMouse(t)
+		c := m.c
+		m.hold(600, 300, 150*time.Millisecond)
+		m.drag(600+d, 300)
+		m.wait(time.Second)
+		if c.holdTip.on {
+			t.Errorf("a move of %v px during the delay shows the box", d)
+		}
+	}
+}
+
+// A finger may move a tap's slop during the delay (P: TradingView's wasn't measured), and the chart doesn't pan
+// meanwhile.
+func TestAFingersHoldDoesntPanDuringTheDelay(t *testing.T) {
+	m := holdMouse(t)
+	c := m.c
+	finger := func(k pointer.Kind, x, y float32) {
+		m.r.Queue(pointer.Event{Kind: k, Source: pointer.Touch, PointerID: 1, Position: win(x, y), Time: m.now})
+		m.frame()
+	}
+	off := c.RightOffset()
+	finger(pointer.Press, 600, 300)
+	finger(pointer.Move, 610, 300)
+	if c.RightOffset() != off {
+		t.Errorf("the finger moved 10 px during the delay and the chart panned: %v to %v", off, c.RightOffset())
+	}
+	m.wait(time.Second)
+	if !c.holdTip.on {
+		t.Error("a finger moved within the slop shows no box")
+	}
+}
+
+// Near the window's right edge the box stays inside it (P: TradingView's at its edge wasn't measured; at 800 of
+// 1280 it opened to the right, over the price axis).
+func TestTheBoxStaysInTheWindow(t *testing.T) {
+	m := holdMouse(t)
+	c := m.c
+	m.hold(float32(c.last.plot.Max.X-20), 300, time.Second)
+	if b := c.holdTip.box; !c.holdTip.on || b.Max.X > c.last.size.X {
+		t.Errorf("the box is at %v in a chart %d wide", b, c.last.size.X)
 	}
 }

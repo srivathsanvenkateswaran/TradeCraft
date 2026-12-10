@@ -3,6 +3,7 @@ package chart
 import (
 	"image"
 	"image/color"
+	"math"
 	"time"
 
 	"gioui.org/f32"
@@ -23,14 +24,17 @@ import (
 // with it. While the press is held the box follows the pointer and the chart doesn't pan; it goes at the release.
 // A finger does the same. The Cursors flyout's switch "Values tooltip on long press" turns it off (HoldTip).
 //
-// Not measured, and (P): the light theme's colours (the selected drawing's toolbar's card, FloatingBg, which is
-// the dark theme's #131313 too, with the theme's text), and how far the pointer may move during the delay, which is
-// a click's slop for the mouse and a tap's for a finger.
+// Measured on 2026-12-09 (30.12): the light theme's box #fff with #000 names and a shadow of 0 2px 4px at 0.2;
+// the delay; and that any move of the mouse during the delay, even to the same place, ends the wait. A finger
+// wasn't tried: it may move a tap's slop (P), and the chart doesn't pan while it waits.
 
 // HoldTip is the delay and the box's lengths in dp (30.8): 233 × 164 for six rows of 24 (3 dp above and below
 // an 18 dp line), padding 10 16, corners of 6, 12 dp right of the pointer.
 const (
-	holdDelay  = 700 * time.Millisecond // 697 ms, one press
+	// holdDelay is from the press to the box: 403 to 409 ms in 30.12's eight presses, and holdFirstDelay the
+	// window's first hold, 697 ms in 30.8 (a first press: TradingView makes the box then).
+	holdDelay      = 404 * time.Millisecond
+	holdFirstDelay = 697 * time.Millisecond
 	holdGap    = 12.0
 	holdWidth  = 233.0
 	holdPadX   = 16.0
@@ -81,13 +85,14 @@ func (c *Chart) holdMove(pos f32.Point) bool {
 		h.pos = pos
 		return true
 	}
-	slop := float64(clickSlop)
-	if h.finger {
-		slop = tapSlop
+	if !h.pending {
+		return false
 	}
-	if h.pending && !c.within(h.from, pos, slop) {
-		h.pending = false
+	// The mouse: any move ends the wait (30.12). A finger within a tap's slop waits on, and doesn't pan (P).
+	if h.finger && c.within(h.from, pos, tapSlop) {
+		return true
 	}
+	h.pending = false
 	return false
 }
 
@@ -100,11 +105,15 @@ func (c *Chart) placeHold(gtx layout.Context) {
 	if !h.pending || h.on {
 		return
 	}
-	if end := h.at.Add(holdDelay); gtx.Now.Before(end) {
+	delay := holdDelay
+	if !c.holdSeen {
+		delay = holdFirstDelay
+	}
+	if end := h.at.Add(delay); gtx.Now.Before(end) {
 		c.askFrame(gtx, end)
 		return
 	}
-	h.pending, h.on = false, true
+	h.pending, h.on, c.holdSeen = false, true, true
 	c.dragging = false // the press pans no more
 }
 
@@ -129,7 +138,8 @@ func (c *Chart) drawHold(gtx layout.Context, f *frame) {
 
 	th := &c.Theme
 	w, ht := f.px(holdWidth), f.px(2*holdPadY+holdRows*holdRow)
-	left := int(h.pos.X) + f.px(holdGap)
+	// Right of the pointer, also over the price axis (30.8), and inside the chart at its right edge (P).
+	left := min(int(h.pos.X)+f.px(holdGap), f.size.X-w)
 	top := max(0, min(int(h.pos.Y)-ht/2, f.size.Y-ht))
 	h.box = image.Rect(left, top, left+w, top+ht)
 	ops := gtx.Ops
@@ -150,13 +160,21 @@ func (c *Chart) drawHold(gtx layout.Context, f *frame) {
 	}
 }
 
-// shadow is a card's shadow, 0 2px 4px in black at alpha, over bg (P: a few rounded rectangles, not a blur). The
-// navigation buttons and the values tooltip have it.
+// shadow is a card's shadow, CSS's 0 2px 4px in black at alpha, over bg: the box moved 2 dp down and blurred over
+// 4 dp, as rings a pixel wide, each as dark as a blurred straight edge is at its distance (half of erfc of the
+// distance over σ√2, σ half the blur). The navigation buttons and the values tooltip have it.
 func shadow(ops *op.Ops, f *frame, r image.Rectangle, radius int, alpha float64, bg color.NRGBA) {
-	n := f.px(2)
-	for i := n; i >= 1; i-- {
-		a := alpha * float64(n-i+1) / float64(n+1) / 2
-		sr := r.Add(image.Pt(0, f.px(2))).Inset(-i)
-		paint.FillShape(ops, theme.ForLinearBlend(theme.RGBA(0, 0, 0, a), bg), clip.UniformRRect(sr, radius+i).Op(ops))
+	sigma := 2 * f.ratio
+	down := f.px(2)
+	sr := r.Add(image.Pt(0, down))
+	for k := int(math.Ceil(3 * sigma)); k >= -down; k-- {
+		a := alpha * math.Erfc(float64(k)/sigma/math.Sqrt2) / 2
+		ring := sr.Inset(-k)
+		if ring.Dx() <= 0 || ring.Dy() <= 0 || a < 1.0/512 {
+			continue
+		}
+		rad := max(0, radius+k)
+		spec := clip.UniformRRect(ring, rad).Path(ops)
+		paint.FillShape(ops, theme.ForLinearBlend(theme.RGBA(0, 0, 0, a), bg), clip.Stroke{Path: spec, Width: 1}.Op())
 	}
 }

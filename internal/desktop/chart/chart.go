@@ -117,6 +117,7 @@ type Chart struct {
 	plus       plusState                 // the crosshair's plus button (plusbutton.go)
 	nav        navState                  // the navigation buttons (navbuttons.go)
 	holdTip    holdTipState              // the values tooltip on a long press (holdtip.go)
+	holdSeen   bool                      // the box has shown once: later holds take holdDelay, the first holdFirstDelay
 	inputNow   time.Time                 // the time of the frame whose events handleInput reads
 	spaces     map[spaceKey]text.GlyphID // see spaceGlyph
 	glyphPaths map[glyphAt]clip.PathSpec // see glyphPath
