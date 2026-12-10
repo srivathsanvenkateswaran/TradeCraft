@@ -321,7 +321,7 @@ Defined in the task named; later tasks use them as written.
 | The object tree and data window | T47, T48 |
 | Data design items 2 to 11 | TM5 (2); T1 to T4 (3, 4); T5 to T10, T75 (5, 6's providers); T51 (6's screen); T52 to T54 (7); T11 to T13, T74 (8); T14 to T16 (9); T17 to T20, T21, T23 (10); T55 (11) |
 | Stage 3's leftovers | T40 (replay trading), T31 (alerts on compare), T57 (Add to compare), T45 (favourite indicators), T27 (pages in tabs) |
-| Stage 2's leftovers | T31 (alert on a drawing), T38 (Create limit order, trading rows), T47 (Object tree row) |
+| Stage 2's leftovers | T31 (alert on a drawing), T33 and T38 (enable stage 2's disabled alert and order rows in the chart menu and the + button's menu), T38 (Create limit order, trading rows), T47 (Object tree row; drawings per pane and per symbol; Hide and Lock modes), T35 and T38 (alert and order drags are not undo entries), all from stage 2's code |
 | A stage's golden images and tests are shared; each surface adds a checklist | every UI PR's last task; T69 to T73 |
 
 ## Self-review notes
