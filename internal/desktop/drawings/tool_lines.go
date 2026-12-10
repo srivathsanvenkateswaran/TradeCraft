@@ -72,18 +72,15 @@ var lineToolbar = []Control{
 	{StyleMenu, "Style", "style.dash"},
 }
 
-// The Style menu's rows and the font sizes of the Text tab (25.2).
-var (
-	styleNames = []string{"Line", "Dashed line", "Dotted line"}
-	fontSizes  = []string{"8", "10", "11", "12", "14", "16", "18", "20", "22", "24", "28", "32", "40"}
-)
+// The font sizes of the Text tab (25.2).
+var fontSizes = []string{"8", "10", "11", "12", "14", "16", "18", "20", "22", "24", "28", "32", "40"}
 
 // lineSettings is the settings dialog of a line (25.4). The rows of Extend, Middle point, Price labels and
-// Stats aren't built (overview, decision 13).
+// Stats aren't built (overview, decision 13). The line's style has no row of its own: it is in the popup of
+// the Line row's colour and width, as on TradingView (compared on 2026-12-09, 30.11).
 var lineSettings = []Tab{
 	{Name: "Style", Rows: []Row{
 		{Kind: RowLine, Label: "Line", Key: "color"},
-		{Kind: RowSelect, Label: "Style", Key: "style.dash", Options: styleNames},
 	}},
 	{Name: "Text", Rows: []Row{
 		{Kind: RowColor, Label: "Color", Key: "style.textColor"},

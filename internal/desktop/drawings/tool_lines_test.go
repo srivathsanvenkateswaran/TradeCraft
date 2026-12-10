@@ -145,7 +145,7 @@ func TestTrendToolbarAndSettings(t *testing.T) {
 		name string
 		rows []row
 	}{
-		{"Style", []row{{RowLine, "color"}, {RowSelect, "style.dash"}}},
+		{"Style", []row{{RowLine, "color"}}}, // the line's style is in the colour and width popup (30.11)
 		{"Text", []row{{RowColor, "style.textColor"}, {RowSelect, "style.fontSize"}, {RowText, "text"}}},
 		{"Coordinates", []row{{RowPoint, "points.0"}, {RowPoint, "points.1"}}},
 	}
@@ -163,10 +163,6 @@ func TestTrendToolbarAndSettings(t *testing.T) {
 				t.Errorf("%s row %d is %+v, want %+v", tab.name, k, got.Rows[k], r)
 			}
 		}
-	}
-	style := b.Settings[0].Rows[1].Options
-	if len(style) != 3 || style[0] != "Line" || style[1] != "Dashed line" || style[2] != "Dotted line" {
-		t.Errorf("the style select has %q", style)
 	}
 	if sizes := b.Settings[1].Rows[1].Options; len(sizes) == 0 || sizes[4] != "14" {
 		t.Errorf("the size select has %q", sizes)
