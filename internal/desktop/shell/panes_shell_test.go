@@ -187,3 +187,22 @@ func TestAPaneHeightUndoSurvivesASymbolChange(t *testing.T) {
 		t.Errorf("⌘Z on ETHUSDT left the weights at %v, before the drag %v", got, before)
 	}
 }
+
+// An indicator's removal that took no drawing of the symbol belongs to no symbol: its undo on another symbol says
+// nothing about the first (re-review, Minor 3).
+func TestUndoingAnIndicatorsRemovalNamesNoSymbol(t *testing.T) {
+	ts, _ := rsiShell(t, &memPrefs{})
+	ts.removeIndicator("r1")
+	ts.setSymbol("BINANCE:ETHUSDT")
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	ts.undo()
+	ts.w.Frame()
+	for _, x := range ts.w.Texts() {
+		if strings.HasPrefix(x.Text, "Undid") {
+			t.Errorf("the undo says %q", x.Text)
+		}
+	}
+	if ts.paneIndicators(t) == "[]" {
+		t.Error("the undo didn't bring RSI back")
+	}
+}

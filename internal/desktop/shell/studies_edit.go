@@ -121,6 +121,9 @@ func (s *Shell) removeIndicator(uid string) {
 		st.Panes[p].Indicators = slices.Delete(cloneIndicators(inds), k, k+1)
 		own, others := paneDrawingsGone(st, []string{uid}, sym)
 		e = &undoEntry{Label: "remove indicator", Symbol: sym, Changes: own, Others: others, Indicators: r}
+		if len(own) == 0 {
+			e.Symbol = "" // the pane's indicators belong to no symbol, as removeAll's
+		}
 	})
 	if e != nil {
 		s.pushUndo(*e)
