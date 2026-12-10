@@ -1796,6 +1796,19 @@ TradeCraft's menu bar (`internal/desktop/macmenu`) is this one with TradeCraft's
 
 The design's earlier table for this menu (an app menu with About TradeCraft, Settings…, Hide TradeCraft, Hide Others, Show All and Quit TradeCraft; View with Enter Full Screen; Window with Minimize, Zoom and Bring All to Front; a Help menu with TradeCraft Help) is superseded by TradingView Desktop's: no About, no Show All, no Zoom or Bring All to Front, no Help menu, Hide and Hide others in the Window menu, "Quit" and "Toggle full screen" as TradingView labels them, and the theme's items added.
 
+### 22.1 The desktop's own settings beside TradingView Desktop's (stage 3, PR 2)
+
+2026-12-10. Section [D] (LM3, TradingView Desktop measured live) hasn't been written yet, so this is what the app's bundle says, read as section 22 was: `grep -a` over `Contents/Resources/app.asar` of `/Applications/TradingView.app`, which wasn't launched and wasn't touched. Nothing here was seen on screen. Where TradingView Desktop puts the proxy dialog (the window it opens from, its place in a menu) isn't in the bundle's strings that were read, so where TradeCraft puts its three rows stays (P) until [D].
+
+| Setting | TradingView Desktop (bundle) | TradeCraft |
+|---|---|---|
+| Color theme | System, Dark and Light in the app menu (section 22); System follows the OS | the same three, in the menu bar on a Mac and as a Color theme row of the main menu elsewhere. System is kept in `desktop.json` and writes nothing to `settings.theme` |
+| Launch at login | no hit for `setLoginItemSettings`, `openAtLogin`, `autoLaunch` or the words "launch at login" in `app.asar`: the app has no such switch in the code that was read | a Launch at login switch in the main menu; it registers this executable, and reads as off when the entry names another copy |
+| Proxy | a "PROXY SETTINGS" form: "Use a proxy server", "Proxy protocol" (HTTP or SOCKS5), "Server IP address or domain name", "Port", "Username" and "Password" (the password goes to the OS keychain); Ok tests the proxy through a session of its own with a limit of 10 s, and on success switches it on and relaunches the app; on failure it says "Please check your internet connection or try again later" | a Proxy… row opening a dialog of one field, Cancel and Ok. The field takes `http://`, `https://` or `socks5://` with an optional user and password, and a URL that isn't one is refused under the field. Ok applies it at once, with no test connection and no relaunch, and the app's requests and sockets, alert webhooks included, go through it. A proxy that doesn't answer shows as the provider's usual message naming the proxy |
+| Proxy scope | one `proxySession` for the app's own requests | every request and socket of the desktop process: provider requests, the live sockets, Deriv's socket, the alert webhooks |
+
+What a live pass of [D] still has to settle: where the proxy form opens from, its size and layout, whether TradingView Desktop's Color theme has a checked System by default, and what it does with a failed test.
+
 ---
 
 ## 23. The chart's Settings dialog (2026-12-08, 1280 × 800, CSS unless marked)
