@@ -95,11 +95,12 @@ var lineSettings = []Tab{
 func textTab(valign string) Tab { return textTabAt(valign, "Center") }
 
 // textTabAt is textTab with Text alignment starting at valign and halign: where the tool draws its text.
-func textTabAt(valign, halign string) Tab {
+// vertical is the tool's own names for the three vertical choices, when they aren't Top, Middle and Bottom.
+func textTabAt(valign, halign string, vertical ...string) Tab {
 	return Tab{Name: "Text", Rows: []Row{
 		{Kind: RowTextStyle, Key: "style.textColor", Options: fontSizes},
 		{Kind: RowText, Label: "Text", Key: "text"},
-		{Kind: RowAlign, Label: "Text alignment", Key: "style.textAlign", Options: []string{valign, halign}},
+		{Kind: RowAlign, Label: "Text alignment", Key: "style.textAlign", Options: append([]string{valign, halign}, vertical...)},
 	}}
 }
 
@@ -214,7 +215,7 @@ func buildLevel(d *Drawing, sp Space, lk Look, out *Scene, horizontal, vertical,
 			l.A, l.B = Pt{x, y}, Pt{size.X, y}
 			out.Lines = append(out.Lines, l)
 			if !vertical {
-				placedText(d, Pt{(max(x, 0) + size.X) / 2, y}, 0, AlignMiddle, AlignEnd, lineTextGap, st, lk, true, out)
+				alongText(d, Pt{max(x, 0), y}, Pt{size.X, y}, 0, -1, 0, lineTextGap, st, lk, out)
 			}
 		}
 		out.Marks = append(out.Marks, Mark{Price: p.Price, Color: st.Line, Stay: true})
@@ -225,7 +226,7 @@ func buildLevel(d *Drawing, sp Space, lk Look, out *Scene, horizontal, vertical,
 		l.A, l.B, l.Panes = Pt{x, 0}, Pt{x, size.Y}, true
 		out.Lines = append(out.Lines, l)
 		if !horizontal {
-			placedText(d, Pt{x, size.Y / 2}, -math.Pi/2, AlignMiddle, AlignEnd, lineTextGap, st, lk, true, out)
+			alongText(d, Pt{x, size.Y}, Pt{x, 0}, -math.Pi/2, -1, 0, lineTextGap, st, lk, out)
 		}
 	}
 	if fromPoint || vertical {

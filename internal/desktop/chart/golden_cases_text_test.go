@@ -22,7 +22,7 @@ func init() {
 }
 
 // textScenes is textsGolden's scenes.
-var textScenes = []string{"text", "text-browser", "note-selected", "line-text", "line-hint"}
+var textScenes = []string{"text", "text-browser", "note-selected", "line-text", "line-hint", "text-aligned"}
 
 // textTools is Text and Note, which the op-build budget's mix has beside the other tools, with a text each.
 var textTools = []string{"text", "note"}
@@ -34,7 +34,10 @@ var textTools = []string{"text", "note"}
 //   - text-browser: a Text as the browser wrote it, white on a box in its colour;
 //   - note-selected: a Note selected: its line, dot, label, two handles and marks;
 //   - line-text: a rising Trendline, a Horizontal line and a Rectangle, each with a text;
-//   - line-hint: a Trendline without a text, selected, with the pointer on it: its "Add text".
+//   - line-hint: a Trendline without a text, selected, with the pointer on it: its "Add text";
+//   - text-aligned: texts with a saved Text alignment: a Trendline's under its right end, a Horizontal line's
+//     on the line at the left, a Rectangle's above its left corner and another's inside at the right, and a
+//     Parallel channel's under its lower line in the middle.
 func textsGolden(scene string, bars []series.Candle, dark bool) ([]drawings.Drawing, string) {
 	n := len(bars)
 	lo, hi := bars[n-1].Low, bars[n-1].High
@@ -79,6 +82,15 @@ func textsGolden(scene string, bars []series.Candle, dark bool) ([]drawings.Draw
 			draw("hline", "h", "#2962ff", "resistance", &state.Style{FontSize: new(12.0)}, pt(n-60, 0.9)),
 			draw("rect", "r", "#9c27b0", "zone", nil, pt(n-60, 0.15), pt(n-20, 0.4)),
 		}, ""
+	case "text-aligned":
+		al := func(s string) *state.Style { return &state.Style{TextAlign: &s} }
+		return []drawings.Drawing{
+			draw("trend", "a", "#2962ff", "bottom right", al("bottom right"), pt(n-145, 0.55), pt(n-100, 0.9)),
+			draw("hline", "h", "#2962ff", "middle left", al("middle left"), pt(n-60, 0.97)),
+			draw("rect", "r", "#9c27b0", "top left", al("top left"), pt(n-145, 0.1), pt(n-110, 0.35)),
+			draw("rect", "s", "#9c27b0", "inside right", al("inside right"), pt(n-100, 0.1), pt(n-65, 0.35)),
+			draw("channel", "c", "#2962ff", "bottom center", al("bottom center"), pt(n-55, 0.3), pt(n-15, 0.5), pt(n-55, 0.6)),
+		}, ""
 	case "line-hint":
 		return []drawings.Drawing{draw("trend", "a", "#2962ff", "", nil, pt(n-130, 0.25), pt(n-50, 0.65))}, "a"
 	}
@@ -116,7 +128,7 @@ func TestTheTextGoldenCasesAreListed(t *testing.T) {
 				}
 			}
 		}
-		if want := map[string]int{"text": 2, "text-browser": 1, "note-selected": 1, "line-text": 3, "line-hint": 1}[scene]; texts != want {
+		if want := map[string]int{"text": 2, "text-browser": 1, "note-selected": 1, "line-text": 3, "line-hint": 1, "text-aligned": 5}[scene]; texts != want {
 			t.Errorf("%s: %d texts, want %d", scene, texts, want)
 		}
 	}

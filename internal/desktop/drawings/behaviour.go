@@ -142,7 +142,8 @@ const (
 	// them: Key is the colour's, the size is "style.fontSize" with Options as its choices.
 	RowTextStyle
 	// RowAlign is Text alignment: a select of Top, Middle and Bottom and one of Left, Center and Right. Key is
-	// "style.textAlign", saved as "top center"; Options are the tool's defaults, the vertical one first.
+	// "style.textAlign", saved as "top center"; Options are the tool's defaults, the vertical one first, and
+	// after them the vertical choices' names when the tool has its own (a Rectangle's Top, Inside, Bottom).
 	RowAlign
 	// RowTextColor is RowTextStyle with a name before it: a Note's and a position's Text.
 	RowTextColor

@@ -457,3 +457,38 @@ func TestAnUntickedBackgroundIsRemembered(t *testing.T) {
 		t.Errorf("the next Rectangle is %s", oneJSON(t, list[len(list)-1]))
 	}
 }
+
+// A Rectangle's Text alignment has TradingView's Inside for its middle (25.4). A choice moves the text on the
+// chart at once and is saved as the two words.
+func TestARectanglesTextAlignmentRow(t *testing.T) {
+	js := strings.Replace(toolJSON("rect"), `"color"`, `"text":"zone","color"`, 1)
+	ts, _ := drawShell(t, js)
+	ts.chart.Select("T")
+	ts.w.Frame()
+	ts.w.Frame()
+	ts.clickToolbar(t, "Settings")
+	ts.w.Frame()
+	ts.pickTab(t, "Text")
+	i := ts.dsRowOf(t, "style.textAlign")
+	r := ts.dset.shown()[i]
+	if got := r.sel.Options; len(got) != 3 || got[1] != "Inside" || r.sel.Value != 1 || r.sel2.Value != 1 {
+		t.Fatalf("the vertical choices are %v, picked %d and %d", got, r.sel.Value, r.sel2.Value)
+	}
+	before, _ := ts.chart.TextRect("T")
+	ts.pickIn(t, i, 0, "Top")
+	ts.w.Frame()
+	after, _ := ts.chart.TextRect("T")
+	box, _ := ts.chart.DrawingBox("T")
+	if after.Max.Y >= before.Min.Y || after.Min.X != before.Min.X {
+		t.Errorf("with Top the text is at %v, it was at %v; the drawing's box is %v", after, before, box)
+	}
+	ts.pickIn(t, i, 1, "Left")
+	ts.clickButton(t, "Ok")
+	got := ts.saved(t, "T")
+	if got.Style == nil || got.Style.TextAlign == nil || *got.Style.TextAlign != "top left" {
+		t.Errorf("saved: %s", oneJSON(t, got))
+	}
+	if l := ts.undoLabel(); l != "change rectangle text alignment" {
+		t.Errorf("the entry is %q", l)
+	}
+}

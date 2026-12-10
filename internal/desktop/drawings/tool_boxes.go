@@ -158,8 +158,9 @@ var rectBehaviour = Behaviour{
 			{Kind: RowLine, Label: "Border", Key: "color"},
 			{Kind: RowCheckColor, Label: "Background", Key: "style.fill"},
 		}},
-		// The text is drawn in the middle of the box: TradingView's "Inside" (25.4), our Middle (P).
-		textTabAt("Middle", "Center"),
+		// The text starts in the middle of the box, TradingView's "Inside" (25.4), which stands where a line
+		// has Middle.
+		textTabAt("Inside", "Center", "Top", "Inside", "Bottom"),
 		lineSettings[2],
 	},
 }
@@ -178,8 +179,31 @@ func buildRect(d *Drawing, sp Space, look Look, out *Scene) {
 		out.Lines = append(out.Lines, Line{A: p, B: q, Color: st.Line, Width: st.Width, Dash: st.Dash, Phase: along, Body: true, Joined: true})
 		along += math.Hypot(q.X-p.X, q.Y-p.Y)
 	}
-	// Its text, or its hint, in the box's middle (25.4: "Inside" and "Center").
-	placedText(d, Pt{(b.C[0].X + b.C[2].X) / 2, (b.C[0].Y + b.C[2].Y) / 2}, 0, AlignMiddle, AlignMiddle, 0, st, look, true, out)
+	// Its text, or its hint, in the box's middle (25.4: "Inside" and "Center"), or where its saved Text
+	// alignment says: above the box for Top and under it for Bottom, lineTextGap away; from its left side for
+	// Left and up to its right side for Right, that far in when it is inside (P: only the default was
+	// measured).
+	at, ha, va := Pt{(b.C[0].X + b.C[2].X) / 2, (b.C[0].Y + b.C[2].Y) / 2}, AlignMiddle, AlignMiddle
+	if st.Aligned {
+		x0, x1 := min(b.C[0].X, b.C[2].X), max(b.C[0].X, b.C[2].X)
+		y0, y1 := min(b.C[0].Y, b.C[2].Y), max(b.C[0].Y, b.C[2].Y)
+		in := 0.0
+		switch {
+		case st.AlignV < 0:
+			at.Y, va = y0-lineTextGap, AlignEnd
+		case st.AlignV > 0:
+			at.Y, va = y1+lineTextGap, AlignStart
+		default:
+			in = lineTextGap
+		}
+		switch {
+		case st.AlignH < 0:
+			at.X, ha = x0+in, AlignStart
+		case st.AlignH > 0:
+			at.X, ha = x1-in, AlignEnd
+		}
+	}
+	placedText(d, at, 0, ha, va, 0, st, look, true, out)
 	// The marks are #2962ff whatever the line's colour: TradingView's purple Rectangle has blue ones (the
 	// comparison of PR 6, item 3), against the rule PR 4 set for the lines (P: a coloured range not tried).
 	boxMarks(d.Points[0], d.Points[1], browserBlue, out)

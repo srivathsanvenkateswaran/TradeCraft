@@ -111,7 +111,7 @@ type Style struct {
 	Fill                   *string    // "fill": a CSS colour with alpha
 	TextColor              *string    // "textColor"
 	FontSize               *float64   // "fontSize"
-	TextAlign              *string    // "textAlign": kept, not read in stage 2
+	TextAlign              *string    // "textAlign": "top center"; where a line's, a Rectangle's or a channel's text stands
 	Levels                 []FibLevel // "levels"
 	TrendLine              *bool      // "trendLine": a Fib retracement's diagonal is drawn; absent is true
 	StopColor, TargetColor *string    // "stopColor", "targetColor"

@@ -137,11 +137,19 @@ func channelText(d *Drawing, ch channelLines, st Style, lk Look, out *Scene) {
 	if right.X < left.X {
 		left, right = right, left
 	}
-	if ch.Off < 0 { // the second line is above the first
-		left.Y, right.Y = left.Y+ch.Off, right.Y+ch.Off
+	// The upper line for Top, which is where it is without a saved alignment; the middle line for Middle and
+	// the lower line for Bottom (P: only Top and Left were measured).
+	up, down := min(ch.Off, 0), max(ch.Off, 0)
+	off := up
+	switch {
+	case st.Aligned && st.AlignV == 0:
+		off = ch.Off / 2
+	case st.Aligned && st.AlignV > 0:
+		off = down
 	}
+	left.Y, right.Y = left.Y+off, right.Y+off
 	lift := max(0, channelTextAbove-st.FontSize/2)
-	placedText(d, left, upright(math.Atan2(right.Y-left.Y, right.X-left.X)), AlignStart, AlignEnd, lift, st, lk, true, out)
+	alongText(d, left, right, upright(math.Atan2(right.Y-left.Y, right.X-left.X)), -1, -1, lift, st, lk, out)
 }
 
 // channelHandles is the channel's six handles, in the order channelDrag numbers them: round ones on the

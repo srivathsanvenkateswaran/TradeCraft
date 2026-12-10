@@ -38,6 +38,11 @@ type Style struct {
 	FontSize     float64 // sp
 	Levels       []Level
 	Stop, Target color.NRGBA // a position's fills
+	// Aligned is whether the drawing saved its Text alignment ("textAlign", as "top center"); AlignV and
+	// AlignH are then the two choices: -1 for Top and Left, 0 for Middle (a Rectangle's Inside) and Center, 1
+	// for Bottom and Right. Without it a tool draws its text where it always has (text.go).
+	Aligned        bool
+	AlignV, AlignH int
 	// NoFill is a fill that isn't drawn: the dialog's Background check box unticked, saved as the style's
 	// "fillVisible": false (P: our key; the browser version doesn't read it). Fill keeps its colour.
 	NoFill      bool
@@ -204,6 +209,9 @@ func (d *Drawing) readStyle() Style {
 		s.Target = c
 	}
 	s.BrowserText = id == "text" && st.TextColor == nil
+	if st.TextAlign != nil {
+		s.AlignV, s.AlignH, s.Aligned = readAlign(*st.TextAlign)
+	}
 	if raw, ok := st.Extra["fillVisible"]; ok {
 		var on bool
 		s.NoFill = json.Unmarshal(raw, &on) == nil && !on

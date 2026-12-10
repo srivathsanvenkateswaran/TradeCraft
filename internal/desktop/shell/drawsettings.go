@@ -251,8 +251,9 @@ func (s *Shell) newDSRow(d *drawings.Drawing, r drawings.Row) *dsRow {
 			}
 		}
 	case drawings.RowAlign:
-		v, h := alignOf(asString(styleValue(d, r.Key)), r.Options)
-		row.sel = kit.Select{Options: vAligns, Width: dsShortSel, Value: max(0, slices.Index(vAligns, v))}
+		vs := rowVAligns(r)
+		v, h := alignOf(asString(styleValue(d, r.Key)), r.Options, vs)
+		row.sel = kit.Select{Options: vs, Width: dsShortSel, Value: max(0, slices.Index(vs, v))}
 		row.sel2 = kit.Select{Options: hAligns, Width: dsShortSel, Value: max(0, slices.Index(hAligns, h))}
 	case drawings.RowWidth:
 		row.sel.Options, row.sel.Width = []string{"1px", "2px", "3px", "4px"}, dsShortSel
@@ -698,7 +699,7 @@ func (s *Shell) dsRowEvents(gtx layout.Context, d *drawings.Drawing, r *dsRow) {
 	if r.row.Kind == drawings.RowAlign {
 		a, b := r.sel.Changed(gtx), r.sel2.Changed(gtx)
 		if a || b {
-			s.edit(r, key, strings.ToLower(vAligns[r.sel.Value]+" "+hAligns[r.sel2.Value]))
+			s.edit(r, key, strings.ToLower(rowVAligns(r.row)[r.sel.Value]+" "+hAligns[r.sel2.Value]))
 		}
 	}
 	if r.row.Kind == drawings.RowCheckColor && r.check.Changed(gtx) {
@@ -1013,9 +1014,18 @@ var (
 	hAligns = []string{"Left", "Center", "Right"}
 )
 
+// rowVAligns is the vertical choices of a RowAlign: the tool's own names after its two defaults, or Top,
+// Middle and Bottom.
+func rowVAligns(r drawings.Row) []string {
+	if len(r.Options) == 5 {
+		return r.Options[2:]
+	}
+	return vAligns
+}
+
 // alignOf reads a saved alignment, "top center", into its two choices; what isn't saved is the row's
 // defaults, the vertical one first.
-func alignOf(saved string, defaults []string) (v, h string) {
+func alignOf(saved string, defaults, vAligns []string) (v, h string) {
 	if len(defaults) > 0 {
 		v = defaults[0]
 	}
