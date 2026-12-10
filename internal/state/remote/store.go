@@ -25,7 +25,12 @@ type Health struct {
 	DataDirID        string `json:"dataDirId"`
 	DataDir          string `json:"dataDir"`
 	DrawingsBySymbol bool   `json:"drawingsBySymbol"`
+	DrawingsRev      bool   `json:"drawingsRev"` // PATCH /api/state takes ?drawingsRev=
 }
+
+// ErrDrawingsChanged is in the error of a Transport's Patch that the server refused, with 409, because
+// its drawings no longer have the revision that came with the PATCH. The server changed nothing.
+var ErrDrawingsChanged = errors.New("the drawings changed on the server while they were saved")
 
 // Transport is what a page's state asks the server. *webclient.Client is one. The store calls it from
 // goroutines of its own, several at a time.
@@ -34,9 +39,12 @@ type Transport interface {
 	// State is the object with these top-level keys, without those the server doesn't have. nil keys: all
 	// of it.
 	State(ctx context.Context, keys []string) ([]byte, error)
+	// Drawings is GET /api/state/drawings: the server's drawings by symbol, and their revision.
+	Drawings(ctx context.Context) (rev string, drawings []byte, err error)
 	// Patch sends a body for PATCH /api/state. With keepalive the browser finishes the request after the
-	// page is gone.
-	Patch(ctx context.Context, patch []byte, keepalive bool) error
+	// page is gone. With drawingsRev the server takes it only while its drawings have that revision; the
+	// error of its refusal is, or wraps, ErrDrawingsChanged.
+	Patch(ctx context.Context, patch []byte, keepalive bool, drawingsRev string) error
 }
 
 // Options is what Open needs. Only Transport must be set.
@@ -178,7 +186,7 @@ func Open(ctx context.Context, o Options) *Store {
 	} else {
 		s.state, s.dataDirID, s.dataDir = st, h.DataDirID, h.DataDir
 	}
-	s.saver = saver{sent: s.now.clone(), base: map[string]json.RawMessage{}, baseAt: map[string]uint64{}, wait: o.Retry, flying: map[part]int{}, twice: map[part]bool{}, carried: map[part][]json.RawMessage{}, doubt: map[part][]json.RawMessage{}}
+	s.saver = saver{sent: s.now.clone(), base: map[string]json.RawMessage{}, baseAt: map[string]uint64{}, tried: map[string][]json.RawMessage{}, latest: map[string]uint64{}, wait: o.Retry, flying: map[part]int{}, twice: map[part]bool{}, carried: map[part][]json.RawMessage{}, doubt: map[part][]json.RawMessage{}}
 	s.fetcher = fetcher{want: map[string]string{}, held: map[string]string{}, ended: map[part]uint64{}, pause: o.Retry}
 	return s
 }
@@ -375,9 +383,10 @@ func (s *Store) Returned(away time.Duration) {
 	}
 }
 
-// fetch asks for what is wanted, unless a fetch is under way: that one goes on with it. The caller holds mu.
+// fetch asks for what is wanted, unless a fetch is under way: that one goes on with it. Nor while a save
+// reads the server's drawings (see send), which asks again when it is through. The caller holds mu.
 func (s *Store) fetch() {
-	if s.fetching {
+	if s.fetching || s.reading {
 		return
 	}
 	if s.foreign && !s.wantAll {
@@ -445,6 +454,10 @@ func (s *Store) fetchAll() {
 	}
 	s.fetching = false
 	clear(s.ended)
+	if s.deferred {
+		s.deferred = false
+		s.save() // the one that waited for this (see send)
+	}
 	s.mu.Unlock()
 }
 
@@ -522,6 +535,9 @@ func (s *Store) take(all bool, want map[string]string, got parts, from uint64) {
 		theirs, has := got.of(id)[id.name]
 		mine, have := s.now.of(id)[id.name]
 		was, known := s.sent.of(id)[id.name]
+		// Two PATCHes of the page had the symbol at a time, and the server has the list of one of them:
+		// nothing in it is from elsewhere.
+		own := id.drawing && has && slices.ContainsFunc(s.doubt[id], func(l json.RawMessage) bool { return bytes.Equal(l, theirs) })
 		switch {
 		case s.flying[id] > 0:
 			// The answer may be from before the server took the PATCH. Ask when that is over.
@@ -549,14 +565,59 @@ func (s *Store) take(all bool, want map[string]string, got parts, from uint64) {
 				// that failed may still have reached it. A symbol's drawings are sent as the server's list
 				// with the page's edit, as below, where the edit is what the page did to the list from
 				// before that PATCH; and the server's list is what the next such merge starts from.
-				if base := s.base[id.name]; id.drawing && has && have && base != nil {
-					if list, ok := state.MergeDrawings(base, mine, theirs); ok {
+				//
+				// When the server has the very list of a PATCH that failed, that PATCH arrived: nothing
+				// there is from elsewhere, and the page's list, with what was done to it since, goes as it is.
+				// That holds only until the page has seen a list of the server's: from then on the server
+				// has that list or a later one, which another client may have turned back into the list of
+				// a PATCH of the page's, as an undo does. So tried is cleared whenever base becomes a
+				// newer list of the server's, and has only the PATCHes since. Not while the server still
+				// has the base: a PATCH in tried was made for that list's revision and may still land, as
+				// one whose answer timed out while the server was writing it does.
+				//
+				// When the server no longer has the symbol and the page's list is the base, the page has
+				// done nothing to a list that was removed elsewhere: it goes here too, and isn't sent back.
+				// Not an empty list, which is also the base of a symbol that the server never had: the
+				// page may have made it.
+				base := s.base[id.name]
+				tried := func(list json.RawMessage) bool {
+					return slices.ContainsFunc(s.tried[id.name], func(l json.RawMessage) bool { return bytes.Equal(l, list) })
+				}
+				switch {
+				case !id.drawing || base == nil:
+				case has && tried(theirs):
+					s.base[id.name] = theirs
+					delete(s.tried, id.name)
+				case !has && tried(json.RawMessage("null")):
+					// The page's own PATCH removed the symbol. The list that the page has since goes.
+				case has && have:
+					list, ok := state.MergeDrawings(base, mine, theirs)
+					switch {
+					case !ok:
+					case bytes.Equal(list, theirs):
+						// Nothing of the page's is left to send: the server has what the page shows from
+						// here on, and that is known again.
+						delete(s.base, id.name)
+						delete(s.baseAt, id.name)
+						delete(s.tried, id.name)
+						drawings[id.name] = theirs
+						taken = append(taken, id)
+					default:
+						if !bytes.Equal(theirs, base) {
+							delete(s.tried, id.name)
+						}
 						s.base[id.name] = theirs
 						if !bytes.Equal(list, mine) {
 							drawings[id.name] = list
 							merged = true
 						}
 					}
+				case !has && have && bytes.Equal(mine, base) && string(base) != "[]":
+					delete(s.base, id.name)
+					delete(s.baseAt, id.name)
+					delete(s.tried, id.name)
+					drawings[id.name] = json.RawMessage("null")
+					taken = append(taken, id)
 				}
 				break
 			}
@@ -569,7 +630,7 @@ func (s *Store) take(all bool, want map[string]string, got parts, from uint64) {
 			// its list as it is would take back what was done elsewhere to the others: the list that stays,
 			// and is sent, is theirs with the page's edit, drawing by drawing. A symbol that either side
 			// doesn't have, or whose value isn't a list, stays the page's.
-			if id.drawing && has && have {
+			if id.drawing && has && have && !own {
 				if !known {
 					was = json.RawMessage("[]")
 				}

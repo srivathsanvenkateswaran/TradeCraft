@@ -61,9 +61,11 @@ const ICON = {
 };
 const css = (name) =>
   getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+// The random end keeps two tabs from giving the same id to drawings made in the same millisecond:
+// saving merges drawings by id, and would take one for an edit of the other.
 let uidSeq = 0;
 export const newUid = () =>
-  `i${Date.now().toString(36)}${(uidSeq++).toString(36)}`;
+  `i${Date.now().toString(36)}${(uidSeq++).toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 
 // A chart line can't skip a blank point: it joins the neighbours. A segment takes the colour of
 // the point it starts from, so hiding a gap means making the point before it transparent and
@@ -937,6 +939,7 @@ export class ChartPane {
     e.stopPropagation(); // keeps the chart from panning while the drawing moves
     e.preventDefault();
     d.selected = item;
+    d.dragging = item; // a save that ends meanwhile leaves this one as the drag has it (App.showDrawings)
     d.update();
     const orig = { target: item.target, points: item.points.map((p) => ({ ...p })) };
     const ts = this.chart.timeScale();
@@ -960,10 +963,19 @@ export class ChartPane {
     const up = () => {
       window.removeEventListener("mousemove", move);
       window.removeEventListener("mouseup", up);
-      if (item.points.some((p, i) => p.time !== orig.points[i].time || p.price !== orig.points[i].price)) {
+      d.dragging = null;
+      // What a save brought for this drawing during the drag, a colour from another tab say, is taken in
+      // now, under what the drag gave it.
+      const dragged = { points: item.points, target: item.target };
+      this.app.showDrawings([this.cfg.symbol]);
+      if (dragged.points.some((p, i) => p.time !== orig.points[i].time || p.price !== orig.points[i].price)) {
+        item.points = dragged.points;
+        if (dragged.target === undefined) delete item.target;
+        else item.target = dragged.target;
         // A body drag keeps a position's ratio; rewriting rr after it would only add rounding noise.
         if (handle >= 0) withRR(item);
-        this.app.saveDrawings(this.cfg.symbol, d.items);
+        if (d.items.includes(item)) this.app.saveDrawings(this.cfg.symbol, d.items);
+        else d.update(); // removed elsewhere meanwhile
       }
     };
     window.addEventListener("mousemove", move);

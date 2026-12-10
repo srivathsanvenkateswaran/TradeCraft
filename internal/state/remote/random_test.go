@@ -72,14 +72,18 @@ type visitor struct {
 	acked    map[string]bool
 	failedAt map[string][]int
 	sawOlder map[string][]int
+	// touched has the ids of the drawings of S:many that the user added or changed (see TestManyDrawingsConverge).
+	touched map[string]bool
 }
 
 // flown is a PATCH on its way. It arrives or is dropped, and is answered after that.
 type flown struct {
 	page                       int
 	body                       []byte
+	rev                        string // of the drawings it is for, or empty
 	answer                     chan error
 	arrived, dropped, answered bool
+	refused                    bool // it arrived when the drawings had another revision
 }
 
 // asked is a GET with the answer that the server gave when it came.
@@ -87,6 +91,7 @@ type asked struct {
 	page     int
 	keys     []string // nil for the whole state
 	reply    []byte
+	rev      string // of a read of the drawings
 	answer   chan error
 	answered bool
 }
@@ -103,7 +108,7 @@ func (l link) Health(context.Context) (Health, error) {
 	if l.w.healthDown {
 		return Health{}, errors.New("no server")
 	}
-	return Health{DataDirID: "d1", DataDir: "/d", DrawingsBySymbol: true}, nil
+	return Health{DataDirID: "d1", DataDir: "/d", DrawingsBySymbol: true, DrawingsRev: true}, nil
 }
 
 func (l link) State(_ context.Context, keys []string) ([]byte, error) {
@@ -126,8 +131,23 @@ func (l link) State(_ context.Context, keys []string) ([]byte, error) {
 	return a.reply, nil
 }
 
-func (l link) Patch(_ context.Context, body []byte, _ bool) error {
-	f := &flown{page: l.page, body: slices.Clone(body), answer: make(chan error, 1)}
+// Drawings is a GET like any other on its way, which has the drawings and their revision.
+func (l link) Drawings(context.Context) (string, []byte, error) {
+	rev, drawings := l.w.store.Drawings()
+	a := &asked{page: l.page, keys: []string{"drawings"}, rev: rev, answer: make(chan error, 1)}
+	a.reply = state.Join(map[string]json.RawMessage{"drawings": drawings})
+	l.w.mu.Lock()
+	l.w.gets = append(l.w.gets, a)
+	l.w.mu.Unlock()
+	l.w.tr.add(0, 1)
+	if err := <-a.answer; err != nil {
+		return "", nil, err
+	}
+	return a.rev, drawings, nil
+}
+
+func (l link) Patch(_ context.Context, body []byte, _ bool, rev string) error {
+	f := &flown{page: l.page, body: slices.Clone(body), rev: rev, answer: make(chan error, 1)}
 	l.w.mu.Lock()
 	l.w.patches = append(l.w.patches, f)
 	l.w.mu.Unlock()
@@ -184,7 +204,7 @@ func newWorld(t *testing.T, seed uint64) *world {
 	w.clock.tr = w.tr
 	for i := range 2 {
 		v := &visitor{origin: fmt.Sprintf("http:p%d", i), up: true, chose: map[string]map[string]bool{}, last: map[string]string{},
-			acked: map[string]bool{}, failedAt: map[string][]int{}, sawOlder: map[string][]int{}}
+			acked: map[string]bool{}, failedAt: map[string][]int{}, sawOlder: map[string][]int{}, touched: map[string]bool{}}
 		v.s = Open(context.Background(), Options{Transport: link{w, i}, After: w.clock.After})
 		if err := v.s.LoadErr(); err != nil {
 			t.Fatal(err)
@@ -265,18 +285,26 @@ func (w *world) editOne(actor int) (edit func(*state.State), what string) {
 		}
 		list, _ := st.Drawings.Get("S:many")
 		list = slices.Clone(list)
+		touch := func(d state.Drawing) {
+			if actor < 2 {
+				w.pages[actor].touched[*d.ID] = true
+			}
+		}
 		switch {
 		case kind < 2 || len(list) == 0:
 			list = append(list, state.Drawing{ID: ptr(fmt.Sprintf("%s-%d", who, n)), Type: ptr("hline")})
+			touch(list[len(list)-1])
 		case kind == 2:
 			i := at % len(list)
 			list = slices.Delete(list, i, i+1)
 		case kind == 3:
 			d := &list[at%len(list)]
 			d.Text = ptr(fmt.Sprintf("%s-%d", who, n))
+			touch(*d)
 		default:
 			d := &list[at%len(list)]
 			d.Color = ptr(fmt.Sprintf("#%s-%d", who, n))
+			touch(*d)
 		}
 		st.Drawings.Set("S:many", list)
 	}, fmt.Sprintf("makes edit %d of kind %d at %d", n, kind, at)
@@ -303,7 +331,16 @@ func (w *world) arrive(f *flown, drop bool) {
 	if err := json.Unmarshal(f.body, &patch); err != nil {
 		w.fail("a PATCH that is no object: %s", f.body)
 	}
-	// A page sends only what its user chose.
+	// A PATCH for other drawings than the server has by now changes nothing.
+	rev, stored := w.store.Drawings()
+	f.refused = !drop && f.rev != "" && f.rev != rev
+	var lists map[string]json.RawMessage
+	if err := json.Unmarshal(stored, &lists); err != nil {
+		w.fail("the server's drawings are no object: %s", stored)
+	}
+	// A page sends only what its user chose. A PATCH that was made from the server's drawings may also
+	// have a list as the server has it: the page took it in while nobody knew what the server had of that
+	// symbol, after a PATCH that failed, and sends the symbol again. It changes nothing.
 	for k, val := range patch {
 		if k != "drawings" {
 			if !v.chose["k:"+k][string(val)] {
@@ -316,13 +353,19 @@ func (w *world) arrive(f *flown, drop bool) {
 			w.fail("drawings that are no object: %s", val)
 		}
 		for sym, list := range symbols {
-			if !w.many && !v.chose["d:"+sym][string(list)] {
+			same := f.rev != "" && (f.refused || drop || sameText(list, lists[sym]))
+			if !w.many && !v.chose["d:"+sym][string(list)] && !same {
 				w.fail("page %d sends %s for %s, which its user never chose", f.page, list, sym)
 			}
 		}
 	}
 	if f.dropped = drop; drop {
 		w.note("PATCH of page %d never arrives: %s", f.page, f.body)
+		return
+	}
+	if f.refused {
+		f.arrived = true
+		w.note("PATCH of page %d is refused, the drawings changed: %s", f.page, f.body)
 		return
 	}
 	// A value that the server took and said so isn't sent again over what someone else chose after it,
@@ -341,10 +384,43 @@ func (w *world) arrive(f *flown, drop bool) {
 			w.fail("page %d sends %s again, which the server had taken, over the later %s of someone else", f.page, value, has[id])
 		}
 	}
+	if w.many && f.rev != "" {
+		w.noneBack(f, lists["S:many"])
+	}
 	f.arrived = true
 	w.note("PATCH of page %d arrives: %s", f.page, f.body)
-	if err := w.store.Patch(v.origin, patch); err != nil {
+	if err := w.store.PatchIf(v.origin, patch, f.rev); err != nil {
 		w.fail("the server refuses %s: %v", f.body, err)
+	}
+}
+
+// noneBack fails when a PATCH that the server takes, one made from the server's drawings as they are,
+// brings back to S:many a drawing that someone else removed: one that the server doesn't have, and that the
+// page's user neither added nor changed. The page has it from the server, and its list was made from a
+// list without it. Only a PATCH without a revision (Leave) sends lists as they are, and may.
+//
+// A drawing that the page's user added or changed may come back: the page can't tell its own PATCH that
+// never arrived from one that did, after which the drawing was removed elsewhere, and a change wins over a
+// removal elsewhere.
+func (w *world) noneBack(f *flown, stored json.RawMessage) {
+	var patch struct {
+		Drawings map[string][]struct{ ID string }
+	}
+	var has []struct{ ID string }
+	json.Unmarshal(f.body, &patch)
+	json.Unmarshal(stored, &has)
+	list, ok := patch.Drawings["S:many"]
+	if !ok {
+		return
+	}
+	there := map[string]bool{}
+	for _, d := range has {
+		there[d.ID] = true
+	}
+	for _, d := range list {
+		if !there[d.ID] && !w.pages[f.page].touched[d.ID] {
+			w.fail("page %d brings back the drawing %s, which was removed elsewhere: %s", f.page, d.ID, f.body)
+		}
 	}
 }
 
@@ -363,6 +439,8 @@ func (w *world) answerPatch(f *flown, lost bool) {
 	var err error
 	if f.dropped || lost {
 		err = errors.New("no answer")
+	} else if f.refused {
+		err = fmt.Errorf("HTTP 409: %w", ErrDrawingsChanged)
 	}
 	w.note("PATCH of page %d is answered: %v", f.page, err)
 	v := w.pages[f.page]
@@ -371,7 +449,7 @@ func (w *world) answerPatch(f *flown, lost bool) {
 		case value == "":
 		case err != nil:
 			v.failedAt[id] = append(v.failedAt[id], len(w.patches))
-		case f.arrived:
+		case f.arrived && !f.refused:
 			v.acked[id+"="+value] = true
 		}
 	}
@@ -689,22 +767,28 @@ var ciSeeds = []uint64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 78, 82, 142, 370, 
 //
 //	TRADECRAFT_SEEDS=1000-3000 go test ./internal/state/remote -run TestPagesAndTheDesktopConverge
 func TestPagesAndTheDesktopConverge(t *testing.T) {
-	seeds := ciSeeds
-	if r := os.Getenv("TRADECRAFT_SEEDS"); r != "" {
-		a, b, _ := strings.Cut(r, "-")
-		from, errA := strconv.ParseUint(a, 10, 64)
-		to, errB := strconv.ParseUint(b, 10, 64)
-		if errA != nil || errB != nil || to < from {
-			t.Fatalf("TRADECRAFT_SEEDS=%s: want from-to", r)
-		}
-		seeds = nil
-		for seed := from; seed <= to; seed++ {
-			seeds = append(seeds, seed)
-		}
-	}
-	for _, seed := range seeds {
+	for _, seed := range seedsOr(t, ciSeeds) {
 		run(t, seed)
 	}
+}
+
+// seedsOr is the seeds of TRADECRAFT_SEEDS=from-to, or else these.
+func seedsOr(t *testing.T, seeds []uint64) []uint64 {
+	r := os.Getenv("TRADECRAFT_SEEDS")
+	if r == "" {
+		return seeds
+	}
+	a, b, _ := strings.Cut(r, "-")
+	from, errA := strconv.ParseUint(a, 10, 64)
+	to, errB := strconv.ParseUint(b, 10, 64)
+	if errA != nil || errB != nil || to < from {
+		t.Fatalf("TRADECRAFT_SEEDS=%s: want from-to", r)
+	}
+	seeds = nil
+	for seed := from; seed <= to; seed++ {
+		seeds = append(seeds, seed)
+	}
+	return seeds
 }
 
 // A seed that fails in CI fails by hand as well.
@@ -725,15 +809,28 @@ func TestASeedRepeats(t *testing.T) {
 // TestManyDrawingsConverge is the same world with edits of single drawings among several on one symbol, as
 // the app makes them, so that a page merges the server's list with its own unsent edit, also after PATCHes
 // that failed. In the end both pages show what the server has and are at rest, and no drawing is there
-// twice.
+// twice. On the way no PATCH with a revision brings back a drawing that was removed elsewhere (noneBack).
 //
 // It doesn't check that every drawing someone added and nobody removed is still there. That doesn't hold
 // while the server takes a symbol's list whole: a PATCH made before the page heard of a drawing from
 // elsewhere takes that drawing away when it arrives, and no page can tell afterwards. What the pages do
 // keep, a change from elsewhere that they have heard of before they send, has its own tests in
 // store_test.go.
+//
+// It runs seeds 1 to 60 and 612, or those of TRADECRAFT_SEEDS=from-to. In 612 a page whose answer got lost
+// takes in a drawing of the desktop app's, which the desktop then removes, so that the server has the list
+// of the page's lost PATCH again: the drawing came back when that list was taken for the page's own.
 func TestManyDrawingsConverge(t *testing.T) {
+	seeds := []uint64{612}
 	for seed := uint64(1); seed <= 60; seed++ {
+		seeds = append(seeds, seed)
+	}
+	for _, seed := range seedsOr(t, seeds) {
 		runWith(t, seed, true)
 	}
+}
+
+func sameText(a, b json.RawMessage) bool {
+	same, err := state.SameJSON(a, b)
+	return err == nil && same && len(a) > 0 && len(b) > 0
 }

@@ -15,7 +15,7 @@ The API reads data and runs research. Placing real orders isn't part of it; that
 
 | Request | Returns |
 |---|---|
-| `GET /api/health` | `{ ok, app, version, root, dataDir, dataDirId, drawingsBySymbol, providers, feeds, alerts }`: is it running, its folders, which sources answer, which of your own keys are set. `dataDirId` is a hash of the data folder's path, which stays the same when TradeCraft is started again on that folder. `drawingsBySymbol` is true when saving one symbol's drawings leaves those of the others |
+| `GET /api/health` | `{ ok, app, version, root, dataDir, dataDirId, drawingsBySymbol, drawingsRev, providers, feeds, alerts }`: is it running, its folders, which sources answer, which of your own keys are set. `dataDirId` is a hash of the data folder's path, which stays the same when TradeCraft is started again on that folder. `drawingsBySymbol` is true when saving one symbol's drawings leaves those of the others. `drawingsRev` is true when `PATCH /api/state` takes `?drawingsRev=` (see Saved charts, lists and drawings) |
 | `GET /api/resolve?symbol=btc` | `{ id, exchange, ticker }`: what a typed symbol means |
 | `GET /api/search?q=apple` | Up to 30 `{ symbol, name, type, exchange }` matches |
 | `GET /api/candles?symbol=BTCUSDT&tf=1h&limit=500` | `{ symbol, tf, provider, candles: [{ time, open, high, low, close, volume }], notes }`, oldest first. `limit` is 10 to 20000 (default 1500) |
@@ -124,6 +124,10 @@ The app keeps its layout, watchlists, settings and drawings in one JSON object. 
 |---|---|
 | `GET /api/state` | The whole object. `?keys=panes,watchlists` sends only those top-level keys, and leaves out the ones it doesn't have |
 | `PATCH /api/state` | Sets the top-level keys in the body and leaves the others. Under `drawings` it sets the symbols in the body, and removes a symbol that is `null` |
+| `GET /api/state/drawings` | `{ rev, drawings }`: the drawings by symbol (`{}` when there are none) and their revision, a hash that changes whenever any drawing does |
+| `PATCH /api/state?drawingsRev=<rev>` | The same as `PATCH /api/state`, but only if the drawings still have that revision. If they changed since you read them it answers 409 and changes nothing, none of the other keys either |
+
+A symbol's list is replaced whole, so a client that sends one made from an old copy deletes what others added since. To add, move or delete a drawing safely: `GET /api/state/drawings`, change the lists you got, and `PATCH` them with that `rev`. On 409 read again and repeat. Both browser versions, the one at `/` and the Go page at `/app`, save their drawings this way while they stay open. A page that is being closed has no time to read first. The Go page then sends its changed lists whole and without a revision, so they can delete a drawing that was added elsewhere since it last read the drawings. When its last save failed it starts an ordinary save instead. The page at `/` sends no drawings then, only its other changes, unless its last save failed, when it too starts an ordinary save; while drawings are unsaved the browser asks whether to leave. The desktop app, in the same process, changes the state directly, which changes the revision too. A refused `PATCH` changes nothing, so no `state` event follows it.
 
 `GET /api/events` says when something changed:
 

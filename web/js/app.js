@@ -1,6 +1,7 @@
 import { api, download, esc, ticker, exchange } from "./api.js";
 import { ChartPane, CHART_TYPES, newUid } from "./chart.js";
 import { TOOLS } from "./drawings.js";
+import { adoptInto } from "./drawings-merge.js";
 import {
   INDICATORS,
   BY_ID,
@@ -109,7 +110,18 @@ class App {
       ready: async () => checkServer(await api.get("/api/health", { timeout }), dataDirId),
       // Not PUT: an earlier version of the server would replace all drawings by the changed ones. It has
       // no PATCH here, which also covers a tab that closes and has no time for `ready`.
-      patch: (patch, keepalive) => api.patch("/api/state", patch, { keepalive, timeout }),
+      // With drawingsRev the server takes the patch only if its drawings are still the ones of that
+      // revision, and answers 409 otherwise.
+      patch: (patch, keepalive, drawingsRev) =>
+        api.patch(`/api/state${drawingsRev ? `?drawingsRev=${encodeURIComponent(drawingsRev)}` : ""}`, patch, { keepalive, timeout }),
+      // A PATCH replaces a symbol's whole list. So before a changed symbol's drawings are sent, the
+      // Saver reads the server's current ones with their revision, merges this page's changes into
+      // them and sends the result for that revision. Another tab or the desktop app that changed the
+      // drawings in between makes the server refuse it, and the Saver starts over, so this page can't
+      // delete a drawing it hasn't merged with.
+      fetchDrawings: () => api.get("/api/state/drawings", { timeout }),
+      // The save merged another client's drawings into these symbols' lists: show them.
+      onDrawings: (symbols) => this.showDrawings(symbols),
       onError: (e) => this.toast(`Couldn't save, trying again: ${e.message}`, "err", 8000),
     });
     document.addEventListener("visibilitychange", () => {
@@ -144,6 +156,18 @@ class App {
       if (p.cfg.symbol === symbol && p.drawings.items !== items)
         p.drawings.setItems(this.getDrawings(symbol));
     this.persist();
+  }
+  /** The state has other lists for these symbols, the ones the server has after a save. A chart
+   * keeps its objects for the drawings it already draws, so that its selection stays, and leaves the
+   * one that is being dragged as it is: the end of the drag takes the rest of it in (ChartPane.startDrag). */
+  showDrawings(symbols) {
+    for (const p of this.panes) {
+      if (!symbols.includes(p.cfg.symbol)) continue;
+      const d = p.drawings;
+      d.items = adoptInto(d.items, this.state.drawings[p.cfg.symbol] || [], d.dragging);
+      if (!d.items.includes(d.selected)) d.selected = null;
+      d.update();
+    }
   }
 
   // ---------- custom indicators ----------

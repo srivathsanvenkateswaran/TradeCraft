@@ -52,7 +52,7 @@ func userServer(t *testing.T) fakeServer {
 	}
 	values := strings.TrimSuffix(strings.Repeat("50000,", len(bars)), ",")
 	return fakeServer{
-		"GET /api/health":              `{"dataDirId":"abc","dataDir":"/data","drawingsBySymbol":true}`,
+		"GET /api/health":              `{"dataDirId":"abc","dataDir":"/data","drawingsBySymbol":true,"drawingsRev":true}`,
 		"GET /api/state":               `{"panes":[{"symbol":"US:AAPL","tf":"1D"}],"settings":{"theme":"light"}}`,
 		"GET /api/candles":             string(candles),
 		"GET /last bars":               string(last), // what a poll gets

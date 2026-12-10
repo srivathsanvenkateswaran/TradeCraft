@@ -104,13 +104,51 @@ func (c *Client) State(ctx context.Context, keys []string) ([]byte, error) {
 	return body, nil
 }
 
+// Drawings is GET /api/state/drawings: the drawings by symbol, and the revision that a Patch made from
+// them gives.
+func (c *Client) Drawings(ctx context.Context) (rev string, drawings []byte, err error) {
+	var answer struct {
+		Rev      string          `json:"rev"`
+		Drawings json.RawMessage `json:"drawings"`
+	}
+	if err := c.get(ctx, "/api/state/drawings", nil, &answer); err != nil {
+		return "", nil, err
+	}
+	return answer.Rev, answer.Drawings, nil
+}
+
 // Patch is PATCH /api/state, which sets the top-level keys of the body and, under drawings, its symbols.
 // With keepalive the browser finishes the request after the page is gone, if the bodies under way are
-// small enough: remote.Store counts them.
-func (c *Client) Patch(ctx context.Context, patch []byte, keepalive bool) error {
+// small enough: remote.Store counts them. With drawingsRev the server takes the patch only while its
+// drawings have that revision, and the error of its 409 wraps remote.ErrDrawingsChanged.
+func (c *Client) Patch(ctx context.Context, patch []byte, keepalive bool, drawingsRev string) error {
+	path := "/api/state"
+	if drawingsRev != "" {
+		path += "?drawingsRev=" + url.QueryEscape(drawingsRev)
+	}
+	r := Request{Method: "PATCH", Path: path, Body: patch, Keepalive: keepalive}
 	var answer json.RawMessage
-	return c.do(ctx, Request{Method: "PATCH", Path: "/api/state", Body: patch, Keepalive: keepalive}, &answer)
+	err := c.do(ctx, r, &answer)
+	var refused statusError
+	if drawingsRev != "" && errors.As(err, &refused) && refused.status == 409 {
+		return drawingsChangedError{err.Error()}
+	}
+	return err
 }
+
+// drawingsChangedError is the server's text for remote.ErrDrawingsChanged.
+type drawingsChangedError struct{ text string }
+
+func (e drawingsChangedError) Error() string { return e.text }
+func (drawingsChangedError) Unwrap() error   { return remote.ErrDrawingsChanged }
+
+// statusError is an answer that isn't 2xx, with the server's text.
+type statusError struct {
+	status int
+	text   string
+}
+
+func (e statusError) Error() string { return e.text }
 
 // answerError is the error of an answer that isn't 2xx: its text, and for the 422 of /api/candles with end=
 // whose noHistory is true, shell.ErrNoHistory as well.
@@ -122,7 +160,7 @@ func answerError(status int, body []byte) error {
 	if status == 422 && json.Unmarshal(body, &e) == nil && e.NoHistory {
 		return noHistoryError{text}
 	}
-	return errors.New(text)
+	return statusError{status, text}
 }
 
 // noHistoryError is the server's text for shell.ErrNoHistory.

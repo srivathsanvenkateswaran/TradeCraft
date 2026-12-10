@@ -522,7 +522,7 @@ func TestResyncWithAnotherServer(t *testing.T) {
 		health Health
 		says   string
 	}{
-		{Health{DataDirID: "e1", DataDir: "/e", DrawingsBySymbol: true}, "TradeCraft now uses another data folder, /e. Reload the page to see it"},
+		{Health{DataDirID: "e1", DataDir: "/e", DrawingsBySymbol: true, DrawingsRev: true}, "TradeCraft now uses another data folder, /e. Reload the page to see it"},
 		{Health{DataDir: "/d"}, "an earlier version of TradeCraft is running, which can't save from this page. Start the newer one again, or reload the page without these changes"},
 	} {
 		s, srv, clock, said := page(t, base)
@@ -545,7 +545,7 @@ func TestResyncWithAnotherServer(t *testing.T) {
 		askedIs(t, srv)
 		// The first one is back.
 		srv.mu.Lock()
-		srv.health = Health{DataDirID: "d1", DataDir: "/d", DrawingsBySymbol: true}
+		srv.health = Health{DataDirID: "d1", DataDir: "/d", DrawingsBySymbol: true, DrawingsRev: true}
 		srv.mu.Unlock()
 		s.Resync()
 		askedIs(t, srv, nil)
@@ -669,7 +669,7 @@ func TestLeavingAServerWithAnotherFolder(t *testing.T) {
 	for _, found := range []string{"by a Resync", "by a save"} {
 		s, srv, clock, said := page(t, base)
 		srv.mu.Lock()
-		srv.health = Health{DataDirID: "e1", DataDir: "/e", DrawingsBySymbol: true}
+		srv.health = Health{DataDirID: "e1", DataDir: "/e", DrawingsBySymbol: true, DrawingsRev: true}
 		srv.mu.Unlock()
 		want := `{"watchlists":{"Mine":["US:AAPL"]}}`
 		if found == "by a Resync" {
@@ -698,7 +698,7 @@ func TestLeavingAServerWithAnotherFolder(t *testing.T) {
 		sent(t, srv)
 		// The first folder is back.
 		srv.mu.Lock()
-		srv.health = Health{DataDirID: "d1", DataDir: "/d", DrawingsBySymbol: true}
+		srv.health = Health{DataDirID: "d1", DataDir: "/d", DrawingsBySymbol: true, DrawingsRev: true}
 		srv.mu.Unlock()
 		s.Resync()
 		clock.Advance(60 * sec)
@@ -723,7 +723,7 @@ func TestAFetchIsTriedAgainOnAnotherServer(t *testing.T) {
 	view(s)
 	srv.Set(`{"watchlists":{"Other":["US:MSFT"]}}`)
 	srv.mu.Lock()
-	srv.stateErr, srv.health = nil, Health{DataDirID: "e1", DataDir: "/e", DrawingsBySymbol: true}
+	srv.stateErr, srv.health = nil, Health{DataDirID: "e1", DataDir: "/e", DrawingsBySymbol: true, DrawingsRev: true}
 	srv.mu.Unlock()
 	clock.Advance(5 * sec)
 	same(t, "the page", view(s), base)
@@ -734,7 +734,7 @@ func TestAFetchIsTriedAgainOnAnotherServer(t *testing.T) {
 	}
 	// A try after a failure on the page's own server asks who is there, and then for the keys.
 	srv.mu.Lock()
-	srv.stateErr, srv.health = errors.New("no server"), Health{DataDirID: "d1", DataDir: "/d", DrawingsBySymbol: true}
+	srv.stateErr, srv.health = errors.New("no server"), Health{DataDirID: "d1", DataDir: "/d", DrawingsBySymbol: true, DrawingsRev: true}
 	srv.mu.Unlock()
 	s.Resync()
 	view(s)
@@ -756,13 +756,13 @@ func TestAResyncWhileOnErrorRuns(t *testing.T) {
 	s = open(t, srv, clock, Options{OnError: func(error) {
 		said++
 		srv.mu.Lock()
-		srv.health = Health{DataDirID: "d1", DataDir: "/d", DrawingsBySymbol: true}
+		srv.health = Health{DataDirID: "d1", DataDir: "/d", DrawingsBySymbol: true, DrawingsRev: true}
 		srv.mu.Unlock()
 		s.Remote("desktop", []string{"layout"}) // of the stream that is going away: not asked for
 		s.Resync()                              // the stream to the page's own server opened
 	}})
 	srv.mu.Lock()
-	srv.health = Health{DataDirID: "e1", DataDir: "/e", DrawingsBySymbol: true}
+	srv.health = Health{DataDirID: "e1", DataDir: "/e", DrawingsBySymbol: true, DrawingsRev: true}
 	srv.mu.Unlock()
 	srv.Set(`{"layout":"7"}`)
 	s.Resync()
@@ -805,7 +805,7 @@ func TestAnOddValueDoesntComeBack(t *testing.T) {
 // again, also because the server is another one, and a Resync that found another server with nothing to
 // save.
 func TestOnErrorSaysWhenTheServerIsAnother(t *testing.T) {
-	other := Health{DataDirID: "e1", DataDir: "/e", DrawingsBySymbol: true}
+	other := Health{DataDirID: "e1", DataDir: "/e", DrawingsBySymbol: true, DrawingsRev: true}
 	const says = "TradeCraft now uses another data folder, /e. Reload the page to see it"
 	for _, found := range []string{"by a Resync, with nothing to save", "by a save"} {
 		var got []error
@@ -829,7 +829,7 @@ func TestOnErrorSaysWhenTheServerIsAnother(t *testing.T) {
 		}
 		// The page's own server is back: the edit arrives.
 		srv.mu.Lock()
-		srv.health = Health{DataDirID: "d1", DataDir: "/d", DrawingsBySymbol: true}
+		srv.health = Health{DataDirID: "d1", DataDir: "/d", DrawingsBySymbol: true, DrawingsRev: true}
 		srv.mu.Unlock()
 		clock.Advance(5 * sec)
 		sent(t, srv, `{"layout":"2v"}`)
@@ -887,7 +887,8 @@ func TestTwoFirstDrawingsOfASymbol(t *testing.T) {
 // The page's PATCH of [a, mine] fails, and before it is tried again the desktop app adds theirs. Nobody
 // knows what the server has of the page's list then, so the page sends it again whatever comes; what it
 // sends is still the server's list with the page's own change, measured from what the server had before the
-// PATCH that failed.
+// PATCH that failed. When that comes out as the very list the server has, there is nothing of the page's
+// left to send, and the page knows again what the server has.
 func TestAFailedSaveStillMergesWhatCameMeanwhile(t *testing.T) {
 	for name, reaches := range map[string]bool{"the PATCH never arrived": false, "only its answer was lost": true} {
 		s, srv, clock, _ := page(t, `{"drawings":{"S":[{"id":"a"}]}}`)
@@ -902,7 +903,12 @@ func TestAFailedSaveStillMergesWhatCameMeanwhile(t *testing.T) {
 		}
 		s.Remote("desktop", []string{"drawings"})
 		clock.Advance(5 * sec)
-		srv.Let(1)
+		patches := 4
+		if reaches {
+			patches = 3 // the server's list has the page's drawing already
+		} else {
+			srv.Let(1)
+		}
 		for _, id := range []string{"a", "mine", "theirs"} {
 			if n := strings.Count(srv.Stored(), `"`+id+`"`); n != 1 {
 				t.Errorf("%s: the server has %s %d times: %s", name, id, n, srv.Stored())
@@ -920,7 +926,7 @@ func TestAFailedSaveStillMergesWhatCameMeanwhile(t *testing.T) {
 		same(t, name+": the server", srv.Stored(), `{"drawings":{"S":[{"id":"mine"},{"id":"t2"},{"id":"more"}]}}`)
 		same(t, name+": the page", view(s), srv.Stored())
 		clock.Advance(60 * sec)
-		if got := srv.Patches(); len(got) != 4 {
+		if got := srv.Patches(); len(got) != patches {
 			t.Errorf("%s: %d PATCHes: %q", name, len(got), got)
 		}
 		if !s.Leave() {
