@@ -293,7 +293,7 @@ func (s *Store) patch(origin, layout string, patch map[string]json.RawMessage, r
 	if err != nil {
 		return err
 	}
-	if replacesOdd(oddKeys, written) || odd.lostIn(values, func(key string) bool { return written[key] != nil }) {
+	if replacesOdd(oddKeys, written) || odd.lostIn(values, func(key string) bool { return written[key] != nil }) || dropsLayouts(parts, written) {
 		s.mu.Lock()
 		if s.replaced == nil {
 			s.replaced = parts
@@ -342,6 +342,19 @@ func (s *Store) unwrite(why error) error {
 		log.Printf("couldn't write %s again after a refused change: %v", s.file, err)
 	}
 	return why
+}
+
+// dropsLayouts reports whether written puts something that isn't an object, null say, in the place of
+// layouts that the state has: every layout is gone then. Only a patch can, from a program that isn't
+// TradeCraft's, and the state from before it is kept beside the file like one with a value that was lost.
+func dropsLayouts(parts, written map[string]json.RawMessage) bool {
+	v, ok := written["layouts"]
+	if !ok || v == nil {
+		return false
+	}
+	_, object := members(v)
+	had, _ := members(parts["layouts"])
+	return !object && len(had) > 0
 }
 
 // oddKeys is the top-level keys with a field whose stored value doesn't fit its type. The caller holds mu.

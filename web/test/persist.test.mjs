@@ -1,7 +1,7 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { snapshot, changedKeys, checkServer, Saver, drawingsToSave, layoutHeaders } from "../js/persist.js";
+import { snapshot, changedKeys, checkServer, Saver, drawingsToSave, layoutHeaders, openLayoutId } from "../js/persist.js";
 
 const base = () => ({
   layout: "1",
@@ -540,9 +540,27 @@ test("the browser's saver keeps a pane's heights and look.utc", async (t) => {
 test("the browser names the layout it loaded", () => {
   assert.deepEqual(layoutHeaders(layoutsFixture()), { "X-TradeCraft-Layout": "k3J9xQ2a" });
   // A header holds no more than ASCII, so an id from elsewhere is escaped.
-  assert.deepEqual(layoutHeaders({ layoutId: "é, ü" }), { "X-TradeCraft-Layout": "%C3%A9%2C%20%C3%BC" });
+  assert.deepEqual(layoutHeaders({ layoutId: "é, ü", layouts: { "é, ü": {} } }), { "X-TradeCraft-Layout": "%C3%A9%2C%20%C3%BC" });
   // A state without layouts names none, and its charts are saved as ever.
-  for (const state of [base(), { layoutId: null }, { layoutId: 7 }, { layoutId: "" }, undefined]) assert.deepEqual(layoutHeaders(state), {});
+  for (const state of [base(), { layoutId: null }, { layoutId: 7 }, { layoutId: "A" }, { layoutId: "A", layouts: {} }, { layoutId: "A", layouts: [] },
+    { layoutId: "A", layouts: { A: 7, B: null, C: [] } }, undefined])
+    assert.deepEqual(layoutHeaders(state), {});
+});
+
+// The server's rule for a layoutId that names no layout (internal/state, OpenLayoutID), whose mirror the
+// page then shows: the layout opened last, and of several the one with the smallest id.
+test("the layout the browser loaded when layoutId names none", () => {
+  const panes = { panes: [] };
+  for (const [state, want] of [
+    [{ layoutId: "gone", layouts: { A: { ...panes, opened: 5 }, B: { ...panes, opened: 9 }, C: panes } }, "B"],
+    [{ layouts: { C: panes, A: panes, B: panes } }, "A"],
+    [{ layoutId: 7, layouts: { C: { ...panes, opened: 3 }, odd: 1, B: { ...panes, opened: 3 }, A: { ...panes, opened: 1 } } }, "B"],
+    [{ layoutId: "B", layouts: { A: { ...panes, opened: 9 }, B: panes } }, "B"],
+    [{ layoutId: "odd", layouts: { odd: 1, "é": panes, z: panes, Z: { opened: "9" } } }, "Z"],
+  ]) {
+    assert.equal(openLayoutId(state), want);
+    assert.deepEqual(layoutHeaders(state), { "X-TradeCraft-Layout": want });
+  }
 });
 
 test("a 409 stops the retries and says to reload", async (t) => {

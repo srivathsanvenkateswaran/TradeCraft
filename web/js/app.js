@@ -18,7 +18,7 @@ import { activeList } from "./watchlist.js";
 const $ = (s, el = document) => el.querySelector(s);
 const TF_QUICK = ["1m", "5m", "15m", "1h", "4h", "1D", "1W"];
 // What the page says when the server refused its charts for good (see persist.js, Saver.stale).
-const STALE_LAYOUT = "Not saved: this tab's layout was opened or changed elsewhere. Reload the page to go on. Changes made here since then aren't saved.";
+const STALE_LAYOUT = "Not saved: the layouts were changed elsewhere since this tab was loaded, and its charts no longer belong to one. Reload the page to go on. Changes made here since then aren't saved.";
 
 const DEFAULT_WATCHLISTS = {
   Main: [

@@ -650,6 +650,27 @@ func TestADrawingsPatchOnAStateWithLayoutsChangesOnlyDrawings(t *testing.T) {
 	}
 }
 
+// A patch whose "layouts" isn't an object replaces them all, as it does with the drawings. The state from
+// before it is kept beside the file.
+func TestLayoutsThatAPatchReplacesByNullAreKeptInACopy(t *testing.T) {
+	st, dir := layoutsStore(t)
+	mustPatch(t, st, `{"layouts":{"A":null}}`)
+	if got := kept(t, dir); len(got) != 0 {
+		t.Fatalf("a layout deleted by its id left a copy: %q", got)
+	}
+	before := string(st.Raw())
+	mustPatch(t, st, `{"layouts":null}`)
+	isJSON(t, "the layouts", st.Get("layouts"), `null`)
+	got := kept(t, dir)
+	if len(got) != 1 {
+		t.Fatalf("the copies are %q", got)
+	}
+	isJSON(t, "the copy", []byte(got[0]), before)
+	// Without layouts the top-level charts are the state's again, and are saved as ever.
+	mustPatch(t, st, `{"panes":[{"symbol":"Z"}]}`)
+	isJSON(t, "the panes", st.Get("panes"), `[{"symbol":"Z"}]`)
+}
+
 // A state whose mirror isn't its open layout's, from a file edited by hand, is read as it is, and its
 // first change puts the mirror right.
 func TestAnOddMirrorIsPutRightByTheFirstChange(t *testing.T) {

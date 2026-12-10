@@ -20,13 +20,37 @@ const texts = (obj) => {
   return out;
 };
 
+const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+
+// Compares two strings as the server does, by their UTF-8 bytes.
+function byBytes(a, b) {
+  const x = new TextEncoder().encode(a), y = new TextEncoder().encode(b);
+  for (let i = 0; i < x.length && i < y.length; i++) if (x[i] !== y[i]) return x[i] - y[i];
+  return x.length - y.length;
+}
+
 /**
- * The header that names the layout this page loaded, for its PATCHes: the state's `layoutId`, escaped as
- * in a URL, since a header holds no more than ASCII. None for a state without layouts.
+ * The id of the layout whose charts the server put in the state's `layout`, `panes` and `active`: the
+ * state's `layoutId`, or when that names no layout the one that was opened last, and of several opened at
+ * the same time, or never, the one with the smallest id. It is the server's rule (internal/state,
+ * OpenLayoutID). "" for a state without layouts.
+ */
+export function openLayoutId(state) {
+  const layouts = state?.layouts;
+  if (!isObject(layouts)) return "";
+  const ids = Object.keys(layouts).filter((id) => isObject(layouts[id]));
+  if (typeof state.layoutId === "string" && ids.includes(state.layoutId)) return state.layoutId;
+  const opened = (id) => (typeof layouts[id].opened === "number" ? layouts[id].opened : 0);
+  return ids.sort((a, b) => opened(b) - opened(a) || byBytes(a, b))[0] ?? "";
+}
+
+/**
+ * The header that names the layout this page loaded, for its PATCHes: that layout's id, escaped as in a
+ * URL, since a header holds no more than ASCII. None for a state without layouts.
  */
 export function layoutHeaders(state) {
-  const id = state?.layoutId;
-  return typeof id === "string" && id !== "" ? { "X-TradeCraft-Layout": encodeURIComponent(id) } : {};
+  const id = openLayoutId(state);
+  return id !== "" ? { "X-TradeCraft-Layout": encodeURIComponent(id) } : {};
 }
 
 /** What the state holds now, as JSON text by key, and by symbol for the drawings. */
