@@ -42,7 +42,7 @@ const (
 	tbColourY     unit.Dp = 7
 	tbBarW        unit.Dp = 22
 	tbBarH        unit.Dp = 4
-	tbBarY        unit.Dp = 19 // the bar in the bottom of the icon's box, which the icons leave free (P)
+	tbBarY        unit.Dp = 27 // 4 dp under the icon (measured 2026-12-09, 30.11)
 	tbBarRadius   unit.Dp = 2
 	tbWidthW      unit.Dp = 70 // the width's button with its number
 	tbPadLeft     unit.Dp = 10
@@ -585,8 +585,7 @@ func (s *Shell) layoutControl(gtx layout.Context, th *kit.Theme, c *toolbarContr
 		at := op.Offset(image.Pt(gtx.Dp(tbColourX), gtx.Dp(tbColourY))).Push(gtx.Ops)
 		ic.Draw(gtx, tbColourIcon, th.Text)
 		at.Pop()
-		x, y := (size.X-gtx.Dp(tbBarW))/2, gtx.Dp(tbBarY)
-		bar := image.Rect(x, y, x+gtx.Dp(tbBarW), y+gtx.Dp(tbBarH))
+		bar := colourBar(gtx, size)
 		if len(c.gradient) > 1 {
 			gradientBar(gtx, bar, gtx.Dp(tbBarRadius), c.gradient)
 		} else {
@@ -664,6 +663,13 @@ func (s *Shell) setLocked(id string, on bool) {
 		}
 		return list
 	})
+}
+
+// colourBar is where a colour button of size has the bar in its colour: 22 × 4 in the middle of its width,
+// under the icon (25.2).
+func colourBar(gtx layout.Context, size image.Point) image.Rectangle {
+	x, y := (size.X-gtx.Dp(tbBarW))/2, gtx.Dp(tbBarY)
+	return image.Rect(x, y, x+gtx.Dp(tbBarW), y+gtx.Dp(tbBarH))
 }
 
 // gradientBar fills r, its corners round by radius, with cs from left to right, each blending into the next.

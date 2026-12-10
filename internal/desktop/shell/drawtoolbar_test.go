@@ -12,6 +12,8 @@ import (
 
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
+	"gioui.org/layout"
+	"gioui.org/unit"
 
 	"tradecraft/internal/desktop/drawings"
 	"tradecraft/internal/desktop/kit"
@@ -584,5 +586,16 @@ func TestTheToolbarsTooltipsStayOffTheHeader(t *testing.T) {
 	ts.w.Frame()
 	if side := ts.tbar.controls[0].area.Tip.Side; side != kit.Above {
 		t.Errorf("lower on the chart the tooltip is on side %v", side)
+	}
+}
+
+// A colour button's bar is 22 × 4 at 8, 27, 4 dp under its 16 dp icon at 11, 7, as measured on 2026-12-09.
+func TestTheColourBarIsUnderTheIcon(t *testing.T) {
+	for _, scale := range []float32{1, 2} {
+		gtx := layout.Context{Metric: unit.Metric{PxPerDp: scale, PxPerSp: scale}}
+		size := image.Pt(gtx.Dp(38), gtx.Dp(38))
+		if got, want := colourBar(gtx, size), image.Rect(8, 27, 30, 31); got != (image.Rectangle{Min: want.Min.Mul(int(scale)), Max: want.Max.Mul(int(scale))}) {
+			t.Errorf("at %v×: the bar is at %v, want %v", scale, got, want)
+		}
 	}
 }
