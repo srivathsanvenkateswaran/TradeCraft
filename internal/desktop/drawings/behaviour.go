@@ -11,7 +11,7 @@ type Behaviour struct {
 	Handles  func(d *Drawing, sp Space, dst []Handle) []Handle             // nil: a round handle on each point
 	Drag     func(d *Drawing, sp Space, h int, to Point, at Pt, mods Mods) // nil: Points[h] = to
 	Move     func(d *Drawing, sp Space, bars, dy float64)                  // nil: every point (Task D7)
-	Finish   func(d *Drawing, sp Space, lk Look)                           // nil; called once after the last click, with the theme it is made in
+	Finish   func(d *Drawing, sp Space, dark bool)                         // nil; called once after the last click, with the theme it is made in
 	Toolbar  []Control                                                     // the selected drawing's toolbar, left of Settings (PR 5 renders them)
 	Settings []Tab                                                         // the settings dialog's tabs (PR 5 renders them)
 	// Text is a tool whose last click opens the text box on the chart (Task D54): Text and Note. Its new

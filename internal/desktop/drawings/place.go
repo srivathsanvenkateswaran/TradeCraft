@@ -87,7 +87,7 @@ func (p *Placing) drawing(sp Space, id string, points []Point, last bool) Drawin
 	d.SetPoints(points)
 	d.Raw.Color = new(FormatColor(defaults(p.info.ID).Line))
 	if b := behaviourOf(p.info.ID); last && b != nil && b.Finish != nil {
-		b.Finish(&d, sp, Look{Dark: p.Dark})
+		b.Finish(&d, sp, p.Dark)
 	}
 	return d
 }

@@ -42,7 +42,7 @@ var textBehaviour = Behaviour{
 	Handles:  func(_ *Drawing, _ Space, dst []Handle) []Handle { return dst },
 	// The app writes the text colour and the same colour as `color`, for the browser's box (overview,
 	// decision 19).
-	Finish: func(d *Drawing, _ Space, _ Look) {
+	Finish: func(d *Drawing, _ Space, _ bool) {
 		st := state.Style{TextColor: new(FormatColor(defaults("text").Text))}
 		if d.Raw.Style != nil {
 			st = *d.Raw.Style
@@ -134,8 +134,8 @@ func paneColour(dark bool) color.NRGBA {
 var noteBehaviour = Behaviour{
 	Defaults: func() Style { return noteColours(true) },
 	Build:    buildNote,
-	Finish: func(d *Drawing, _ Space, lk Look) {
-		c := noteColours(lk.Dark)
+	Finish: func(d *Drawing, _ Space, dark bool) {
+		c := noteColours(dark)
 		st := state.Style{}
 		if d.Raw.Style != nil {
 			st = *d.Raw.Style
