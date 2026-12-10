@@ -36,7 +36,7 @@ var textTools = []string{"text", "note"}
 //   - line-text: a rising Trendline, a Horizontal line and a Rectangle, each with a text;
 //   - line-hint: a Trendline without a text, selected, with the pointer on it: its "Add text";
 //   - text-aligned: texts with a saved Text alignment: a Trendline's under its right end, a Horizontal line's
-//     on the line at the left, a Rectangle's above its left corner and another's inside at the right, and a
+//     under the line at the left, a Rectangle's above its left corner and another's inside at the right, and a
 //     Parallel channel's under its lower line in the middle.
 func textsGolden(scene string, bars []series.Candle, dark bool) ([]drawings.Drawing, string) {
 	n := len(bars)
@@ -85,10 +85,10 @@ func textsGolden(scene string, bars []series.Candle, dark bool) ([]drawings.Draw
 	case "text-aligned":
 		al := func(s string) *state.Style { return &state.Style{TextAlign: &s} }
 		return []drawings.Drawing{
-			draw("trend", "a", "#2962ff", "bottom right", al("bottom right"), pt(n-145, 0.55), pt(n-100, 0.9)),
-			draw("hline", "h", "#2962ff", "middle left", al("middle left"), pt(n-60, 0.97)),
-			draw("rect", "r", "#9c27b0", "top left", al("top left"), pt(n-145, 0.1), pt(n-110, 0.35)),
-			draw("rect", "s", "#9c27b0", "inside right", al("inside right"), pt(n-100, 0.1), pt(n-65, 0.35)),
+			draw("trend", "a", "#2962ff", "bottom right", al("bottom right"), pt(n-120, 0.55), pt(n-85, 0.9)),
+			draw("hline", "h", "#2962ff", "bottom left", al("bottom left"), pt(n-60, 0.97)),
+			draw("rect", "r", "#9c27b0", "top left", al("top left"), pt(n-120, 0.12), pt(n-95, 0.35)),
+			draw("rect", "s", "#9c27b0", "inside right", al("inside right"), pt(n-88, 0.12), pt(n-63, 0.35)),
 			draw("channel", "c", "#2962ff", "bottom center", al("bottom center"), pt(n-55, 0.3), pt(n-15, 0.5), pt(n-55, 0.6)),
 		}, ""
 	case "line-hint":
