@@ -2,13 +2,14 @@ package drawings
 
 import "math"
 
-// Hit is whether a press at `at` takes the drawing whose scene s is: a body line within tol of it, or a
-// point inside a body fill or inside a body label's Rect. A fill and a label have no tolerance around them.
-// It allocates nothing.
-func Hit(s *Scene, at Pt, tol float64) bool {
+// Hit is whether a press at `at` takes the drawing whose scene s is: a body line within half its width and
+// reach of it (BodyReach, 30.2), or a point inside a body fill or inside a body label's Rect. A fill and a
+// label have no reach around them. Past a line's ends the distance is to the end, so beyond a handle's reach
+// nothing is hit there. It allocates nothing.
+func Hit(s *Scene, at Pt, reach float64) bool {
 	for i := range s.Lines {
 		l := &s.Lines[i]
-		if l.Body && segmentDistance(l.A, l.B, at) <= tol {
+		if l.Body && segmentDistance(l.A, l.B, at) <= l.Width/2+reach {
 			return true
 		}
 	}
@@ -21,6 +22,26 @@ func Hit(s *Scene, at Pt, tol float64) bool {
 	for i := range s.Labels {
 		l := &s.Labels[i]
 		if l.Body && l.Rect != ([4]Pt{}) && contains(l.Rect[:], at) {
+			return true
+		}
+	}
+	return false
+}
+
+// HitText is whether `at` is inside an Editable label of s: the drawing's text, or what stands in its place.
+func HitText(s *Scene, at Pt) bool {
+	for i := range s.Labels {
+		if l := &s.Labels[i]; l.Editable && l.Rect != ([4]Pt{}) && contains(l.Rect[:], at) {
+			return true
+		}
+	}
+	return false
+}
+
+// HitHint is whether `at` is inside a Hint label of s: the "Add text" that opens the text box.
+func HitHint(s *Scene, at Pt) bool {
+	for i := range s.Labels {
+		if l := &s.Labels[i]; l.Hint && l.Rect != ([4]Pt{}) && contains(l.Rect[:], at) {
 			return true
 		}
 	}
@@ -68,8 +89,28 @@ func HitHandle(hs []Handle, at Pt, tol float64) int {
 	return best
 }
 
+// Empty is whether s has nothing in the pane: what Bounds is false for, without working the rectangle out.
+// The chart asks it for every scene of every build.
+func (s *Scene) Empty() bool {
+	if len(s.Lines) > 0 || len(s.Dots) > 0 {
+		return false
+	}
+	for i := range s.Fills {
+		if len(s.Fills[i].P) > 0 {
+			return false
+		}
+	}
+	for i := range s.Labels {
+		if !s.Labels[i].Hint {
+			return false
+		}
+	}
+	return true
+}
+
 // Bounds is the rectangle that holds everything of s in the pane, for leaving out a drawing that is off
-// screen: its lines, fills and dots, and its labels' Rects, or their points before the chart has placed them.
+// screen: its lines, fills and dots, and its labels' Rects, or their points before the chart has placed them,
+// but for a Hint's.
 // Marks are on the axes and don't count. It is false for a scene with nothing in the pane.
 func Bounds(s *Scene) (lo, hi Pt, ok bool) {
 	lo, hi = Pt{math.Inf(1), math.Inf(1)}, Pt{math.Inf(-1), math.Inf(-1)}
@@ -91,6 +132,9 @@ func Bounds(s *Scene) (lo, hi Pt, ok bool) {
 		add(d.At, d.R)
 	}
 	for _, l := range s.Labels {
+		if l.Hint {
+			continue // there only while the pointer is on the drawing: what hangs from it doesn't follow it
+		}
 		if l.Rect == ([4]Pt{}) {
 			add(l.At, 0)
 			continue

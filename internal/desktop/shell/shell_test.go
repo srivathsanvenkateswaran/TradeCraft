@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -103,6 +104,46 @@ type fakeData struct {
 	gates  map[string]chan struct{}
 	// gateEnded, when set, gets why a call that waited at a gate ended by its context.
 	gateEnded chan error
+	// history is each symbol's bars that CandlesBefore slices; a symbol it hasn't is ErrNoHistory. older,
+	// when set, is what CandlesBefore does instead; it runs on the request's goroutine, without the lock.
+	// befores is what CandlesBefore was asked for.
+	history map[string][]series.Candle
+	older   func(ctx context.Context, symbol, tf string, end int64, limit int) (series.Chart, error)
+	befores []beforeCall
+}
+
+// beforeCall is what the shell asked fakeData.CandlesBefore for.
+type beforeCall struct {
+	Symbol, Tf string
+	End        int64
+	Limit      int
+}
+
+func (f *fakeData) CandlesBefore(ctx context.Context, symbol, tf string, end int64, limit int) (series.Chart, error) {
+	f.mu.Lock()
+	f.befores = append(f.befores, beforeCall{symbol, tf, end, limit})
+	bars, ok := f.history[symbol]
+	older, provider := f.older, f.provider
+	f.mu.Unlock()
+	if provider == "" {
+		provider = "Test"
+	}
+	if older != nil {
+		return older(ctx, symbol, tf, end, limit)
+	}
+	if !ok {
+		return series.Chart{}, ErrNoHistory
+	}
+	i, _ := slices.BinarySearchFunc(bars, end, func(c series.Candle, t int64) int { return cmp.Compare(c.Time, t) })
+	n := min(limit, i)
+	return series.Chart{Symbol: symbol, Tf: tf, Provider: provider, Candles: slices.Clone(bars[i-n : i]), Reached: n == i}, nil
+}
+
+// beforeCalls is what CandlesBefore was asked for so far.
+func (f *fakeData) beforeCalls() []beforeCall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.befores)
 }
 
 // computeCall is what the shell asked fakeData.Compute for.
@@ -414,10 +455,11 @@ func TestShellRegions(t *testing.T) {
 		header image.Rectangle
 		chart  image.Rectangle
 	}{
-		// The chart ends where the gap before the side panel starts (side_test.go has the rest of the row).
+		// The chart starts after the drawing column and its gap (drawbar_test.go), and ends where the gap
+		// before the side panel starts (side_test.go has the rest of the row).
 		// and where the bottom bar starts (bottombar_test.go).
-		{1, image.Pt(1280, 800), image.Rect(0, 0, 1280, 38), image.Rect(0, 42, 930, 761)},
-		{2, image.Pt(2560, 1600), image.Rect(0, 0, 2560, 76), image.Rect(0, 84, 1860, 1522)},
+		{1, image.Pt(1280, 800), image.Rect(0, 0, 1280, 38), image.Rect(56, 42, 930, 761)},
+		{2, image.Pt(2560, 1600), image.Rect(0, 0, 2560, 76), image.Rect(112, 84, 1860, 1522)},
 	} {
 		ts := openTestShell(t, "", &memPrefs{}, tc.size, tc.scale)
 		if r := ts.regions; r.header != tc.header || r.chart != tc.chart {

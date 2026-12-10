@@ -83,6 +83,10 @@ The desktop app's tokens (`internal/desktop/theme`, `theme.Tokens`) and where ea
 | TooltipBg | a tooltip's body | `tooltip-bg`; px | #222222 | #303030 |
 | TooltipText | a tooltip's text | `common-tooltip-text` | #f2f2f2 | #f2f2f2 |
 | TooltipKey | the box of a key in a tooltip, and the line between the name and the keys | computed style of `common-tooltip__hotkey-button` and of the block's `::before` | #636363 | #636363 |
+| FlyoutBg | the card of a drawing-column flyout or menu (24.4) | px of the comparison of 24.11 (2026-12-09). Dark is the menu's glass, rgba(19, 19, 19, 0.75) with `blur(11px) saturate(0.25)`, which shows #101010 to #161616 over the chart; the app draws the glass's own colour, opaque, as it has no blur | #ffffff | #131313 |
+| ToolChevron | the chevron on the arrow strip at the right of a drawing-column button (24.1) | computed style of the strip's icon | #000000 | #8c8c8c |
+| FloatingBg | the card of the selected drawing's toolbar (25.2) | CSS, `.tv-floating-toolbar` on the widget | #ffffff | #131313 |
+| Grip | the dots of the grip at the left of the selected drawing's toolbar (25.2) | CSS, the grip's icon on the widget | #b8b8b8 | #555555 |
 | Scrim | the layer over the page behind symbol search and the Indicators dialog. Indicator settings, Go to and the change-interval box have none | `other-modal-background` | rgba(209, 209, 209, 0.3) | rgba(26, 26, 26, 0.4) |
 | Legend | the legend's title and its "O", "H", "L", "C" labels | px | #000000 | #dbdbdb |
 | Crosshair | the crosshair's dashed lines, 1 px wide | px at device pixel ratio 2 (dark): opaque #9c9c9c, 2 device pixels wide, which is `text-tertiary`. At ratio 1 it lies between pixel rows and shows half on two rows: #cdcdcd over white, #4e4e4e over black | #9c9c9c | #9c9c9c |
@@ -741,7 +745,6 @@ The same: the row's widths at 1280 (gap 4, panel 300, line 1, rail 45), the butt
 | Icons | The list and the tab's arrow are our drawings | Nothing is traced |
 | Button at 1× | Starts at 1235, not 1235.5 | Whole pixels; at 2× it is in the middle |
 | Tooltip | 4 from the button, with the kit's ear | The kit's tooltip, measured in section 15 |
-| Widest panel | 934 at 1280, where TradingView's is 878; the panel closes for lack of room only under 546, which the rule for 600 covers | No drawing toolbar yet (stage 2), whose 56 the chart has |
 | Closed panel's strip | 1 further left (1231 to 1236) | It is where the edge of a panel without a width would be, so a drag out of it is measured like any other |
 | Let go while hidden | Opens again as wide as before the drag | Not told apart on TradingView (above) |
 | The tab's tooltip | The kit's, above the tab | TradingView's is the browser's `title` |
@@ -1412,9 +1415,9 @@ All use the menu surface of §1.4. Rows 32px tall (plain text menus and selects 
 
 | Menu | Rows in order (separators as "—") | Width |
 |---|---|---|
-| Chart pane | Copy price 184.88 · Paste (⌘ V) — Add alert on AAPL at 184.88… (⌥ A) · Buy 1 AAPL @ 184.88 limit (⌥ ⇧ B) · Sell 1 AAPL @ 184.88 stop · Add order on AAPL at 184.88… (⇧ T) — Lock vertical cursor line by time — Table view · Object tree — Remove 1 indicator — Settings… | 296 |
-| Price scale | ✓ Auto (fits data to screen) · Lock price to bar ratio (value "3.3368" as hint) · Scale price chart only · Invert scale (⌥ I) — ✓ Regular · Percent (⌥ P) · Indexed to 100 · Logarithmic (⌥ L) — Move scale to left — Labels › · Lines › · ✓ Plus button — More settings… (gear icon) | 255 |
-| Time scale | Time zone › · Session breaks — More settings… | 162 |
+| Chart pane | Copy price 184.88 · Paste (⌘ V) — Add alert on AAPL at 184.88… (⌥ A) · Buy 1 AAPL @ 184.88 limit (⌥ ⇧ B) · Sell 1 AAPL @ 184.88 stop · Add order on AAPL at 184.88… (⇧ T) — Lock vertical cursor line by time — Table view · Object tree — Remove 1 indicator — Settings… | 355 (30.12; 296 was out of date) |
+| Price scale | ✓ Auto (fits data to screen) · Lock price to bar ratio (value "3.3368" as hint) · Scale price chart only · Invert scale (⌥ I) — ✓ Regular · Percent (⌥ P) · Indexed to 100 · Logarithmic (⌥ L) — Move scale to left — Labels › · Lines › · ✓ Plus button — More settings… (gear icon) | 278 (30.12; 255 was out of date) |
+| Time scale | Time zone › · Session breaks — More settings… | 160.7 (30.12) |
 
 ---
 
@@ -1983,11 +1986,11 @@ Left as found: the magnet off with Strong as its stored mode, Keep drawing, Lock
 | First group | 6 px of padding above and below; the group buttons at y 48, 86, 124, 162, 200, 238, 276, 314 |
 | Order of the first group | Cursors, Trend tools, Gann and Fibonacci tools, Patterns, Forecasting and measurement tools, Geometric shapes, Annotation tools, Icons |
 | Separator | a line 36 × 1 at x 8 at the top of each later group, #303030 / #ebebeb, 6 px above the group's first button; the group ends 6 px under its last button |
-| Second group | line at y 358; AI range 365, Measure 403, Zoom in 441; Zoom out at 479 while there is a zoom to step back from, which moves everything below it down by 38 |
+| Second group | line at y 358; AI range 365, Measure 403, Zoom in 441; Zoom out at 479 while there is a zoom to step back from, which moves everything below it down by 38. In a window 600 px wide or less AI range isn't there and the rest moves up by 38: Measure 365, Zoom in 403, Magnet 454, Remove 619 (2026-12-09, the comparison of 24.11) |
 | Third group | line at y 485; Magnet 492, Keep drawing 530, Lock 568, Hide 606 |
 | Fourth group | line at y 650; Remove 657 |
 | Bottom | empty: the last group (26 high at y 774) has no button. The visitor's page has no Object tree or favourites button in this column |
-| Flyout arrow | a strip 11 × 34 at x 41, 2 below the button's top, radius 4px 0 0 4px, on the eight groups and on Magnet, Lock, Hide and Remove; opacity 0 until the pointer is on the button. Chevron 4 × 7 at x 44.5 in #8c8c8c / #000, which moves 1 px right while the pointer is on the strip |
+| Flyout arrow | a strip 11 × 34 at x 41, 2 below the button's top, radius 4px 0 0 4px, on the eight groups and on Magnet, Lock, Hide and Remove; opacity 0 until the pointer is on the button. Chevron 4 × 7 at x 44.5 in #8c8c8c / #000, which moves 1 px right while the pointer is on the strip. Read again by pixel on 2026-12-09 (the comparison of 24.11): 4 × 6, x 44 to 47 and y 16 to 21 below the button's top, its brightest pixel #696969 in the dark theme |
 
 ### 24.2 A button's states (CSS, the button's `::before`: 34 × 34 at x 9 and 2 below the button's top, radius 6px)
 
@@ -2000,7 +2003,7 @@ Left as found: the magnet off with Strong as its stored mode, Keep drawing, Lock
 | A group whose flyout is open | #303030 / #ebebeb, and its arrow strip #222222 / #f2f2f2 | same |
 | A toggle that is on (Magnet, Keep drawing, Lock, Hide; `aria-pressed="true"`) | #f2f2f2 / #222222 | #000 / #fff |
 | That toggle under the pointer | #dbdbdb / #464646 | #000 / #fff |
-| The arrow strip under the pointer | the strip's own fill #222222 / #f2f2f2 | chevron as above |
+| The arrow strip under the pointer | the strip's own fill #222222 / #f2f2f2, and only the strip (x 41 to 51): the button's square stays as it was, #303030 on an active button (2026-12-09, the comparison of 24.11) | chevron as above |
 
 Seen by clicking (beh): Measure and Zoom in take the active square while armed and the Cross button gets it back after the second click or Esc. A group button shows the tool last picked from its flyout, name and icon (Cross became Dot, Arrow and so on). Lock's label becomes "Unlock drawings and indicators" and Hide's "Show all drawings" while on.
 
@@ -2026,7 +2029,7 @@ The tooltip of §1.4 and §15.1, to the right of the column: its left edge at x 
 
 | Part | Measure |
 |---|---|
-| Card | the menu surface of §1.4 (glass rgba(19, 19, 19, 0.75) / #fff, radius 6px, the three-layer shadow); left edge at x 53; top 6 above its button's top, moved up as far as needed for the card to end at the window's bottom |
+| Card | the menu surface of §1.4 (glass rgba(19, 19, 19, 0.75) / #fff, radius 6px, the three-layer shadow); read again on 2026-12-09 (the comparison of 24.11): `menuCard` and its `::before` have radius 10px in both themes now, and the dark glass, `blur(11px) saturate(0.25)`, shows #101010 to #161616 over the chart (the app's FlyoutBg); the header's menus weren't read again; left edge at x 53; top 6 above its button's top, moved up as far as needed for the card to end at the window's bottom |
 | Width | as wide as its widest row: Cursors 268, Trend tools 283, Gann and Fibonacci 293, Patterns 358, Forecasting and measurement 294, Geometric shapes 239, Annotation 191, Icons 354, Magnets 207, Lock 126, Hide 193, Remove 295 |
 | Padding | 6 px above and below; rows 6 px in from the card's sides |
 | Section header | 24 high; text at 8 px from the row's left, 11px/16px, upper case, letter-spacing 0.4px, #8c8c8c / #707070. Every section has one, "Lines" too |
@@ -2107,7 +2110,7 @@ The Cursors rows have a star and no help button; the Magnets, Lock, Hide and Rem
 | Magic | its own image | both |
 | Eraser | its own image | both |
 
-The crosshair's lines are #9c9c9c, 1 px, with a dash of 5 and a gap of 6 px at pixel ratio 1; the vertical one is on a bar's middle. Its labels on the axes are #303030 / #000, the price one 21 high. Cross, Dot, Arrow and the horizontal and vertical cursors are kept in `localStorage` (`tradingview.chart.cursorPreference`); Demonstration, Magic and Eraser aren't. The "+" button at the pane's right edge, level with the pointer: a 21 × 21 box #303030 with left corners radius 2, a white 8 × 8 plus of 1 px strokes inside a white 1 px ring of radius 7.
+The crosshair's lines are #9c9c9c, 1 px, with a dash of 5 and a gap of 6 px at pixel ratio 1; the vertical one is on a bar's middle. Its labels on the axes are #303030 / #000, the price one 21 high. Cross, Dot, Arrow and the horizontal and vertical cursors are kept in `localStorage` (`tradingview.chart.cursorPreference`); Demonstration, Magic and Eraser aren't. The "+" button at the pane's right edge, level with the pointer: a 21 × 21 box #303030 with left corners radius 2, a white 8 × 8 plus of 1 px strokes inside a white 1 px ring of radius 7. Under the pointer the box is #636363 / #555555 with the CSS cursor `pointer`, and a click opens a menu (30.12).
 
 ### 24.9 Magnet, Keep drawing, Lock, Hide and Remove (beh, `localStorage`)
 
@@ -2128,6 +2131,37 @@ The crosshair's lines are #9c9c9c, 1 px, with a dash of 5 and a gap of 6 px at p
 | Double-click on the price axis | auto-scale on again, the range as before the drag |
 | Drag on the time axis | the bar spacing changes about the chart's right edge: 5.970 became 7.297 after 100 px left from a press 344 px into the pane, and 7.297 became 6.486 after 50 px right from the same place: the spacing times (W − x) / (W − s), with s and x the press's and the pointer's distances from the pane's left edge and W the pane's 794 px. The right offset stayed 10 bars. The Undo button's label didn't change |
 | Double-click on the time axis | bar spacing 6 and the right offset 10 |
+
+### 24.11 The drawing column beside tradingview.com
+
+Stage 2, PR 3 (Tasks D19 to D27). Compared on 2026-12-09, 11:44–12:00 UTC (Chrome through the Playwright tools, 1280 × 800, not signed in, both themes; TradeCraft at 1455f56). What was compared:
+
+| State | Compare |
+|---|---|
+| The column at rest | x, y and size of each button against 24.1 (the app's: 48, 86, …; Measure at 289, Magnet at 378, Remove at 543, with Patterns, Icons and AI range left out); the separators' places and colour; the column's fill and its rounded top right corner; the icons by eye |
+| A button under the pointer, its strip under the pointer | the square's and the strip's fills (24.2), the chevron's place and its 1 px move, the tooltip's place (x 56, centred) and size |
+| The Trend tools flyout | the card's place (x 53, 6 above the button) and width, the header, row and line heights, the shortcut's place and colour |
+| The Cursors flyout | the picked row's fill and text colour |
+| The Magnets menu | the rows with their icons; the picked row |
+| The Remove menu | the text rows (32 high, name 8 in), the counts' wording, the switch's place and colours |
+
+Differences that stay, and why:
+
+| Difference | Reason |
+|---|---|
+| Flyouts list only the tools that are built, and the column has no Patterns, Icons or AI range button | the design: no tool that doesn't work; AI range needs TradingView's services |
+| No star and no help button on a row, no favourites bar, no Object tree | stage 7; the help button opens TradingView's pages |
+| A flyout row has the button's tooltip with a plain-words description; so does every column button | the owner's decision (design, "UI building blocks") |
+| The magnet's tooltip is our sentence; Keep drawing, Lock, Hide and Remove have a description line | our words, TradingView's are its own |
+| Lock has no menu; Hide's menu has no "Hide positions and orders"; the Magnets menu has no "Snap to indicators" | overview decision 8; the app has no positions or orders; stage 7 |
+| Lock keeps TradingView's name "Lock drawings and indicators" but locks the drawings only, and its description says so | TradingView's Lock covers indicators in its mode "all" (24.9); nothing moves an indicator in the app yet |
+| The Dot and the Eraser are drawn by the chart, the line cursors keep the system's crosshair | TradingView's pointers are its own images |
+| The Cursors flyout has no Demonstration and Magic | stage 7 |
+| Measure, Zoom in and Zoom out have no button yet, so Magnet is at 137 and Remove at 302 on this branch | they come with their tools (PR 6); the other groups and AI range with stage 7 |
+| The dark flyout is flat #131313, where TradingView's glass blurs what is under it (#101010 to #161616 over the chart) | Gio has no backdrop blur |
+| In the light theme the pixel just left of a flyout, on the column's gap, reads #d9d9d9 where TradingView's reads #eeeeee | the kit's shadow is black at an alpha worked out over the window's background (`kit/shadow.go`), so over the gap's page colour its 2 dp edge comes out darker; a change of the shadow is one for every card of the kit |
+| The strip's chevron is brighter: its brightest pixel is #858585 in the dark theme, TradingView's #696969 | both are drawn in #8c8c8c (24.1, ToolChevron); TradingView's SVG line falls across pixel rows, so none is covered by more than about three quarters, where the kit's 1 dp line lies on whole pixels. Dimming the colour to match one pixel's reading would make the line itself another colour than measured |
+| Short tooltips are 1 to 2 dp narrower ("Cursors" 64 against 65, "Hide options" 93 against 95) | the font: Inter, where tradingview.com has the system's (15.3) |
 
 ---
 
@@ -2285,8 +2319,6 @@ So the distance is a price, the same for target and stop (risk/reward 1): 20% of
 ## 26. Keys in the browser (2026-12-08, 20:09–20:12 UTC, 1280 × 800, for stage 1c's Task W5)
 
 `https://www.tradingview.com/chart/?symbol=BINANCE%3ABTCUSDT&interval=60`, Chrome (Playwright MCP), dark, not signed in, after a click on the chart so that no field had the focus (`document.activeElement` was `BODY`). Each key was pressed once, and a listener on `window`, added after the page's own, read the `keydown`'s `defaultPrevented` at once and 150 ms later (the two never differed). A page that cancels a key keeps the browser from doing what it does with it: scrolling, moving the focus, going back, Firefox's quick find.
-
-Sections 24 and 25 (the drawing toolbar and its tools) are on `main` and not on this branch yet.
 
 | Key | Cancelled | What the page did |
 |---|---|---|
@@ -2499,10 +2531,727 @@ The differences in the sections before this one stand unless 29.1 to 29.5 say ot
 
 ---
 
+## 30. Drawing tools: what section 25 left open
+
+2026-12-09, 09:56–10:21 UTC, for stage 2's Task M1. Chrome 158 through the Playwright tools, 1280 × 800, pixel ratio 1, not signed in. Most rows are on TradingView's chart widget, as in section 25 (`https://s.tradingview.com/widgetembed/?symbol=BINANCE%3ABTCUSDT&interval=D&theme=dark&style=1&hide_side_toolbar=0&withdateranges=1&allow_symbol_change=1`, with `interval=60`, `theme=light` and `studies=RSI%40tv-basicstudies` where a row says so; the widget takes `studies=` and draws RSI in a pane of its own). The rows marked **page** are on `https://www.tradingview.com/chart/?symbol=BINANCE%3ABTCUSDT&interval=D`, with `&theme=light` and back with `&theme=dark`. **canvas** is the page's own drawing calls read back, as in section 24; **CSS** is `getBoundingClientRect` and `getComputedStyle`; **beh** is a click, a drag or a key; **model** is the widget's own chart model read in the page (`chartWidgetCollection`: a drawing's saved points and properties, the time scale, the undo stack's entries and their names). Colour pairs are dark / light.
+
+Left as found: both origins' `localStorage` was compared on disk after the browser closed. The widget's had its 7 keys with their values (the pass had added four, among them `tradingview-widget.pickerCustomColors` and `tradingview-widget.linetooltrendline`, which were removed); tradingview.com's had its 37 keys with their values. Theme dark, interval 1 day, the watchlist panel open, no drawing (the widget keeps none over a reload).
+
+**What this changes in the stage 2 overview** (numbers are its "Decisions" and its table of what couldn't be measured):
+
+- **Decision 1 is overturned.** A point saved on 1h is drawn on 1D on the day bar that holds its time, not between bars (30.1).
+- **Decision 10 is overturned in two places.** The undo stack has no limit of 100: it held 221 entries and all 120 moves of one Trendline went back (30.6). A change of interval is an undo step on the page ("Undo change resolution", and ⌘Z goes back to 1 day), and a change of symbol is one in the widget's stack.
+- **Decision 14 is overturned.** The colour popup's `+` opens a colour picker in the same card, with a hex field and an Add button (30.3).
+- **Decision 15 is overturned.** A body is hit within half its width plus 3 px (4 px at 2 px wide), a handle within 8 px (30.2).
+- **Decision 17 is overturned for indicator panes.** With Trendline armed, clicks in the RSI pane draw the line there, in that pane (30.7). The Vertical line through every pane is confirmed, while its Extend is on.
+- **Decision 22 is overturned.** The drawing column stays, 52 wide, at 600, 480 and 360 px, also on a fresh load at 360 (30.8).
+- **Decision 23 holds, with one difference:** an empty Text goes when it is deselected (its own undo entry), but a Text with text is two undo entries, "create text" and then "change text text", not one (30.5, 30.6).
+- **Decision 6 is confirmed:** a dragged stop stops one tick below the entry, a target one tick above (30.4).
+- **(P) overturned:** a point's bar number counts from the chart's own index, not from 1 (30.4); a channel's text sits above the *upper* line's left end and a range's text is drawn, in the middle of the box (30.5); a range on a symbol without volume keeps its line, as "Vol 0" (30.4); the 13 Fib levels that are off each have their own colour, not #808080 (30.4); the Undo labels read "toggle log scale", "toggle percentage scale" and "toggle auto scale" (30.6); every change in the settings dialog is its own undo entry the moment it is made, and Ok adds none (30.6); "Anchor drawing" was measured, and pins a Text to the screen (30.5); a position counts only the bars inside its box (30.4).
+- **Task D45's rules, in PR 7's plan, change in two places.** TradingView saves a channel's third point on the *first* point's bar (the second line's left end), not the second's; and the square on the first line moves that line so that it passes through the pointer, not by the pointer's vertical distance (30.4). The other handle rules hold.
+- **Also found:** a style change from the toolbar becomes the tool's default for the next drawing of that tool, kept in `localStorage` per tool (30.3); the navigation buttons are no undo step (30.8).
+- **(P) confirmed:** dashed lines dash 5 and gap 6 times the width, dotted 1 and 3 times (30.2); a Price range drawn downward keeps its colours with the label under the box (30.4); the time span is in days, never weeks or years (30.4); the Fib colour button sets every level (30.4); Open and Closed PnL are price distances (30.4); the light theme's `+` button is #000 (30.8); a colour change and a lock are one undo entry each (30.6).
+
+### 30.1 A point on another timeframe (canvas, model, widget)
+
+| What | Seen |
+|---|---|
+| Drawn on 1h | a Trendline from 5 Dec 06:00 to 6 Dec 12:00 (bars 30 hours apart), its stroke at x 487 and 667 in the pane, the two bars' middles |
+| The same line on 1D | its ends at x 1057 and 1063, exactly the middles of the 5 Dec and 6 Dec day bars (bars 6 px apart). Between the bars would have put them at 1058.5 and 1066 |
+| A second line, 5 Dec 18:00 to 6 Dec 23:00 | on 1D also on the 5 Dec and 6 Dec bars, though 18:00 and 23:00 are nearer the next day: the bar is the one whose time the point's time is in (the last bar at or before it), not the nearest |
+| Back on 1h | both lines on their first bars again (06:00 and 12:00; 18:00 and 23:00): the saved time is kept, and 1D only draws it elsewhere |
+
+### 30.2 Lines: dashes and hit distance (canvas, CSS cursor, widget)
+
+| What | Seen |
+|---|---|
+| Style menu's values | Line 0, Dotted line 1, Dashed line 2 (the drawing's `linestyle`) |
+| Dashed line, width 1, 2, 3, 4 | `setLineDash` 5 6, 10 12, 15 18, 20 24: dash 5 and gap 6 times the width |
+| Dotted line, width 1, 2, 3, 4 | 1 3, 2 6, 3 9, 4 12: dash 1 and gap 3 times the width |
+| Ends | butt for dashed and dotted; round for a solid line (25.4) |
+| A level Trendline, 2 px, not selected; the pointer stepped 1 px across its middle | CSS cursor `pointer` from 4 px above to 4 px below the stroke's centre, `crosshair` at 5. At a fractional position, 4.5 above didn't hit and 4.99 below did, so the edge is between 4 and 5 px and rounds with the pixel |
+| The same at width 1 and 4 | `pointer` to 3 px at width 1 (not 4), to 5 px at width 4 (not 6): half the width plus 3 px |
+| Selected | the same distances |
+| Past an end | the end's handle takes over: `default` from 0 to 8 px past the end, along the line, straight up and at 45°; at 9 px `crosshair`. The handle is there while the pointer is on the drawing, also when it isn't selected, so a line has no body hit past its ends |
+| A round handle | `default` within 8 px of its centre, `crosshair` at 9 |
+| A candle under the pointer | gives `pointer` too: the series is hit like a drawing |
+
+### 30.3 The colour popup's `+` and Opacity (CSS, beh, widget)
+
+| Part | Measure |
+|---|---|
+| `+` | the last button of the custom-colours row under the grid's separator: 17 × 17, radius 2px, no fill; the plus drawn as two 1 px bars 13 long, #dbdbdb in the dark theme; tooltip "Add custom color" |
+| A click on it | the popup's content becomes a colour picker in the same card (248 × 246 at the same place): a row at 12, 12, 26 high, with a 26 × 26 swatch of the drawing's colour (radius 4px), a "#" and a hex field 68 × 26 (radius 4px, 1 px #2962ff line while it has the keyboard, 14px #dbdbdb, holding "2962ff" with no "#"), and "Add" at the right, 42 × 28, radius 8px, #f2f2f2 with black 14px text. Under it a saturation and brightness square 200 × 184 at 12, 50, radius 2px, in the hue, with a 14 px ring (2 px white line) on the colour; at 219, 50 a hue strip 17 × 184, radius 2px, red to red top to bottom, with a 21 × 9 marker (2 px white line, radius 2px) |
+| Add | sets the drawing's colour (`ff8800` became rgba(255, 136, 0, 1)) and closes the popup |
+| Where it is kept | `localStorage` `tradingview-widget.pickerCustomColors`, a JSON list of hex colours (`["#ff8800"]`). The chart page's key would carry its own prefix (`tradingview.`, not seen) |
+| The new swatch | at the start of the custom row, before the `+`, 17 × 17, radius 2px, a 1 px line in its own colour like the grid's; picked, its `::after` is 15 × 15 with a 2 px #dbdbdb line and radius 6px, at −5, −5 |
+| The tool's defaults | the same colour change wrote `tradingview-widget.linetooltrendline` (`linecolor`, `textcolor`), and the next Trendline drawn came out in that colour: a style change becomes that tool's default for new drawings |
+| Opacity title | "Opacity", 12px/14px, #8c8c8c / #707070, at 12, 256 |
+| Track | 169 × 10 at 12, 282, radius 5px: a checker pattern on #000 / #fff, over it a gradient from transparent to the colour, with a 1 px line in the colour, radius 4px |
+| Thumb | a 12 × 12 circle with a 2 px line, #000 with a #fff line / #fff with a #000 line, shadow `0 1px 2px rgba(0, 0, 0, 0.5)`; its left at the value's percent of 157 px |
+| % field | 47 × 26 at 189, 274, radius 4px, a 1 px line #555555 / #dbdbdb, 14px/24px #dbdbdb / #000, right-aligned with padding 0 14px 0 5px, then "%" in 14px. 50 typed and Enter made the colour rgba(242, 54, 69, 0.5) and moved the thumb to 50% |
+| Card | #131313 / #fff, radius 6px, shadow `0 2px 4px rgba(0, 0, 0, 0.4)` / `0 2px 4px rgba(0, 0, 0, 0.2)`; its separator 1 px #464646 / #dbdbdb |
+
+### 30.4 The tools (canvas, model, widget)
+
+| What | Seen |
+|---|---|
+| Date range on 1h | second line "1 bars, 1h", "5 bars, 5h", "24 bars, 1d", "26 bars, 1d 2h", "49 bars, 2d 1h", "150 bars, 6d 6h" |
+| Date range on 1D | "7 bars, 7d", "30 bars, 30d", "364 bars, 364d", "365 bars, 365d", "366 bars, 366d", "400 bars, 400d": days only, never weeks or years |
+| Drawn leftward | "-5 bars, -5h", "-30 bars, -30d": an ASCII hyphen here, where the price numbers use U+2212 |
+| Both points on one bar | "0 bars, " with nothing after the comma |
+| The span is time, not bars | on FX_IDC:EURUSD 1D, 30 bars read "30 bars, 42d" (weekends counted) |
+| Volume line | "Vol 28.39 K", with a narrow no-break space (U+202F) before the "K". On EURUSD, which has no volume, the line stays: "Vol 0"; a Date and price range has the same third line |
+| Price range drawn downward | the label 10 px under the box (its top at the box's bottom + 10), the same colours (fill rgba(41, 98, 255, 0.15), #2962ff lines, the #222222 label), the arrow pointing down, the numbers with U+2212: "−30,272.97 (−26.82%) −3,027,297" |
+| Fib retracement's colour button | its popup has no Opacity (268 high). A pick sets all 24 levels, those off too, the trend line and the labels to that colour; the fills become that colour at 0.2 |
+| The 13 Fib levels that are off | 1.272 #ff9800, 1.414 #f23645, 2.272 #ff9800, 2.414 #4caf50, 2 #089981, 3 #00bcd4, 3.272 #808080, 3.414 #2962ff, 4 #f23645, 4.272 #9c27b0, 4.414 #e91e63, 4.618 #ff9800, 4.764 #089981 (model, the levels the dialog shows). The trend line's `linestyle` is 2 (dashed) |
+| Parallel channel's saved points | the first two clicks, and a third point **on the first point's bar** at the second line's price there: the second line's left end. Clicks at (300, 500), (600, 400), (600, 300) saved (298, 500), (598, 400), (298, 400) |
+| Drag of the first line's left end | it and the second line's left end move together (the first and third points by the same bars and price); the right ends stay: the width is kept |
+| Drag of the first line's right end | only the second point moves; the second line's right end follows it, so the width is kept |
+| Drag of the second line's left end | the same as the first line's left end: the first and third points move together |
+| Drag of the second line's right end | the same as the first line's right end |
+| Drag of the square on the first line | CSS cursor `ns-resize`. The first line moves up or down, both points by the same price, so that it passes through the pointer at the pointer's x (a drag of 30 right and 40 up on a line rising 1 in 3 moved it 30 up); the second line stays, so the width changes. The pointer's x changes nothing else |
+| Drag of the square on the second line | the same for the second line: only the third point's price changes |
+| A point's bar number (Coordinates tab) | the chart's own bar index: the last bar is 299 when the chart loads (the first 300 bars are 0 to 299), bars loaded later to the left are negative (−268 here), and a new bar is 300. The channel's points read 159 and 209, with the price offset 8256.11 |
+| Long position, open | the box's right edge after the last bar: "Open PnL: 1,346.71, Qty: 0.027" is the last close less the entry (48,361.75 − 47,015.04) |
+| Right edge before the last bar | the close of the bar at the right edge counts, not the last close: an entry at 62,041.16 read "Open PnL: 782.48" (bar 169's close 62,824 less the entry), though the target was reached at bar 188, after the box |
+| Target reached inside the box | "Closed PnL: 9,312.56, Qty: 0.027" (target less entry), and the box keeps the bar and price where it was reached as a saved point |
+| Stop reached inside the box | "Closed PnL: −9,312.56, Qty: 0.027", the same; the second line stays "Risk/reward ratio: 1" |
+| Stop dragged above the entry | stops 1 tick (0.01) below it: `stopLevel` 1. The labels then read "Stop: 0.01 (0.000%) 1, Amount: 998.39", "Qty: 161.183" |
+| Target dragged below the entry | stops 1 tick above it: `profitLevel` 1, "Risk/reward ratio: 0" |
+| Stop and target handles | CSS cursor `ns-resize` |
+| Qty and the amounts (derived, not measured) | TradingView's post "Leverage in Long and Short Position tools" (tradingview.com/blog/en/leverage-in-long-and-short-position-tools-54658) gives `Qty = min(QtyRisk, QtyLvg)`, `QtyRisk = RiskSize / (|Entry − Stop| · PointValue) / LotSize`, `QtyLvg = AccountSize · Leverage / Entry · PointValue / LotSize`. With a point value of 1 it is the only formula found that gives the row above: 161.183 is 1000 · 10,000 / 62,041.16 (the entry of "Right edge before the last bar", assumed the same here), and 998.39 is 1000 − 161.183 · 0.01, so the amount at the stop is `Size − Qty · Lot · StopDistance`, not `Size − Risk`. 25.6's "Qty: 0.027" at an entry of 65,260 (250 / 9,312.56) needs a leverage above 1.75; a default leverage of 10,000 fits both and is what the app uses (P) until the Leverage field's default is read. 10,000 is also the square of a 0.01-tick symbol's price scale, so the factor may not be the leverage at all: still to measure is the field's default and 30.4's one-tick stop repeated on a symbol with another tick size (FX at 0.00001). The "782.48" of the row "Right edge before the last bar" is the label as read; its close "62,824" is 62,823.64 rounded |
+
+### 30.5 Text (canvas, beh, widget)
+
+| What | Seen |
+|---|---|
+| Text left empty, then a click elsewhere | the drawing goes; the undo stack gets "remove deselected empty line tools" |
+| Text left empty, then Esc | the box closes, the Text stays selected with "Add text" at half opacity (rgba(41, 98, 255, 0.5)); the click that deselects it removes it |
+| Text typed, then Esc | kept with its text, still selected, the keyboard back on the page |
+| A Parallel channel's Text tab | the text is drawn 11 px above the **upper** line's left end, along the line, left-aligned, 14px in the text colour (alignment "Top" and "Left"). With the third click below the first line the upper line is the first; with it above, the second |
+| A Price range's and a Date range's Text tab | drawn, in the box's middle (x and y), centred, 12px in the text colour, selected or not |
+| "Anchor drawing" on a Text's toolbar | between Lock and Remove, tooltip "Anchor drawing", `aria-pressed` false. A click presses it (one undo entry, "anchor objects"); the text then keeps its place on the screen while the chart is panned and zoomed (after a pan and a wheel zoom its bar was 193 px left of where it had been, and the text hadn't moved). The saved point stays as it was |
+
+### 30.6 Undo (beh, model; labels are the page's Undo button's `aria-label`)
+
+| What | Seen |
+|---|---|
+| A colour from the toolbar | one entry, "change line tool(s) color"; the Style menu "change line tool(s) line style" |
+| Lock | one entry, "lock trendline"; the button becomes Unlock ("unlock trendline") |
+| The settings dialog | each control changed is an entry at once, as the drawing changes behind the dialog ("change trendline middle point visibility", "change trendline price labels visibility"); Ok adds nothing. ⌘Z after Ok undid only the last change |
+| A Text | "create text", then "change text text" when its text is set: two entries |
+| A handle's drag (2026-12-09, 11:19–11:38 UTC, the same widget) | one entry, "change point": a Trendline's and a Ray's round handles and a Vertical line's square one alike |
+| 120 drags of one Trendline | 120 entries "move drawing(s)"; the stack then held 221 entries. 121 ⌘Z took back all 120 moves and the unlock before them |
+| Also in the stack | "change resolution", "change symbol", "anchor objects", a pane height dragged (an entry without a name), "scale price" for a drag and for a double click on an indicator's axis |
+| Not in it | a pan, the wheel, the navigation buttons (30.8) |
+| page: ⌥L, ⌥P, ⌥I | "Undo toggle log scale", "Undo toggle percentage scale", "Undo invert scale"; ⌘Z put each back and the button to "Undo", disabled |
+| page: the price axis's A button | "Undo toggle auto scale" |
+| page: 1 hour picked in the interval menu | "Undo change resolution"; ⌘Z went back to 1 day |
+
+### 30.7 Indicator panes (canvas, CSS, beh, widget with RSI)
+
+With `studies=RSI%40tv-basicstudies` the price pane is 1144 × 459 at 57, 43 and RSI's 1144 × 229 at 57, 503.
+
+| What | Seen |
+|---|---|
+| ⌥V in the price pane | the Vertical line is stroked from 0 to 459 in the price pane and from 0 to 229 in RSI's: through every pane. With its Extend off, only in the price pane |
+| Trendline armed, two clicks in RSI's pane | a Trendline in that pane, belonging to RSI (it scales with RSI's axis) |
+| The line between the panes | 1 px, #222222, at y 502, from the pane's left to the price axis's right; a hit strip 7 px high (499 to 505), CSS cursor `row-resize`; under the pointer the strip is rgba(68, 138, 255, 0.2) |
+| Dragging it | both panes resize as it moves; 100 px up made them 359 and 329. Each pane stops at 30 px (658 and 30, 30 and 658); one undo entry per drag |
+| RSI's price axis | CSS cursor `ns-resize`. A drag stretches RSI's range about its middle with the rule of 24.10 (a press 132 px above the axis's bottom and 50 px down made the range 74.6 into 103.8, 1.392 times, as (132 + 0.2 × 228) / (82 + 0.2 × 228) gives) and turns RSI's auto-scale off; the price pane's stays on. A double click turns it on and puts the range back |
+
+### 30.8 The page's own controls (CSS, canvas, beh, page)
+
+| Part | Measure |
+|---|---|
+| `+` button, light theme | the 21 × 21 box is #000 with left corners radius 2, the plus (two 8 × 1 bars) and the ring of radius 7 white, as in the dark theme (24.8) |
+| Navigation row | `controlBar`, 184 × 24 at 382, 677 (the pane at 56, 42, 794 × 691): its bottom 32 px above the pane's bottom. Buttons 24 × 24, radius 4px: Zoom out at 390, Zoom in 422, Scroll to the left 462, Scroll to the right 494, Reset chart view 534 (8 px between the two of a pair, 16 between pairs). Fill #222222 / #fff, icon 18 × 18 in #b8b8b8 / #000, shadow `0 2px 4px rgba(0, 0, 0, 0.4)` / `0.2`; under the pointer #f2f2f2 in the light theme (read on the last-bar button) |
+| Scroll to the most recent bar | 24 × 24 at 806, 677, 20 px in from the pane's right edge, the same look |
+| When the row shows | while the pointer is in a zone from about 100 px left of the row to about 100 px right of it (x 282 to 666), and from about 75 px above it (y 602) down through the time axis. Opacity fades over 0.3 s (`opacity 0.3s, visibility 0.3s`); it stays while the pointer stays. Reset chart view is there, but transparent, until the view differs from the default |
+| When the last-bar button shows | only when the last bar is off the screen and the pointer is within its own zone: from about 100 px left of it to the price axis's right edge, and from about 75 px above it (fade 0.4 s) |
+| Tooltips | the button's name and keys, 24 high, centred on the button, 4 px above it: "Zoom in" ⌘ + (142 wide), "Zoom out" ⌘ and a minus drawn as an icon, "Scroll to the left" and "Scroll to the right" an arrow key each (icons, not read), "Reset chart view" ⌥ R, "Scroll to the most recent bar" ⌥ ⇧ → |
+| A click | Zoom in: bar spacing 6 → 7.346 → 8.993 (×1.224 a click), the right offset kept at 10; Zoom out the reverse. Scroll to the left: the right offset 10 → 9 → 8, one bar a click; Scroll to the right +1. Reset chart view: spacing 6 and offset 10. The last-bar button from an offset of −60: offset 10, spacing kept. None is an undo entry |
+| Values tooltip on long press | a press held still on a bar: the box appears 697 ms after the press (`MutationObserver`, one press). 233 × 164, its left 12 px right of the pointer and its middle level with it; #131313 (dark), radius 6px, shadow `0 2px 4px rgba(0, 0, 0, 0.4)`, padding 10px 16px. Six rows 24 high (3 px above and below an 18 px line): Open, High, Low, Close, Change ("−1,016.15 (−1.34%)"), Vol ("9.46 K"); the name 13px/18px #dbdbdb, the value 13px/18px 600, right-aligned, in the bar's colour (#f23645 on a falling bar) |
+| Values tooltip, light theme and tolerance | measured in 30.12: #fff, names #000, shadow `0 2px 4px rgba(0, 0, 0, 0.2)`; any move during the delay cancels it; the delay is 404 ms, and the 697 ms above was a first press |
+| While held | moving the pointer moves the box with it and shows the bar under it; the chart doesn't pan. At x 800 the box still opened to the right, over the price axis |
+| When it goes | on release |
+| Narrow window | at 600, 480 and 360 px wide the drawing column is there, 0, 42, 52 × 758, with all its buttons; at 600 the right toolbar is gone. A reload at 360 wide gave the same |
+
+### 30.9 The scale menus once more (CSS, page)
+
+| Menu | Measure |
+|---|---|
+| Price scale (right click on the axis) | 278 wide with room to its right (30.12; this pass's 270 was out of date), opened at the pointer's height and moved left to end at the window's edge. Rows 32 high, lines between groups 13: Auto (fits data to screen) ✓, Lock price to bar ratio (its ratio, "493.0585", at the right), Scale price chart only, Invert scale ⌥ I — Regular ✓, Percent ⌥ P, Indexed to 100, Logarithmic ⌥ L — Move scale to left — Labels ›, Lines ›, Plus button ✓ — More settings… |
+| Marks | a checked row has a 28 × 28 check mark at x 8, in #b8b8b8; the Regular to Logarithmic group, a choice of one, uses the same check mark, not a dot. Names start at x 40 |
+| Submenu rows | a chevron 10 wide at x 240 |
+| The gear's row | More settings…, its gear 28 × 28 at x 8 |
+| Time scale (right click on the axis) | 160.7 wide (30.12), at the pointer's x, moved up to end at the window's bottom: Time zone ›, Session breaks — More settings… (gear at x 10, 30.12); the chevron an 18 box at x 133 |
+| Time zone submenu | to the right, its left edge 6 inside the menu's right edge (30.12), 258.2 wide (30.12), as high as the window (0 to 800) and scrolled; 99 rows of 32: UTC ✓ (the check at x 8), Exchange, then the cities with their offsets ("(UTC-10) Honolulu" …) |
+
+### 30.10 A selected drawing's price label (canvas, widget, 2026-12-09, 11:19–11:38 UTC)
+
+From the side-by-side comparison of stage 2's PRs 2 and 4 with the chart widget of sections 25 and 30, read through the widget's own canvas calls, dark theme, 1280 × 800.
+
+| What | Seen |
+|---|---|
+| A selected drawing's price label | from x 1 to 74 of the widget's 78 px price axis (73 wide, ending 4 px before the axis' right edge), 17 high, centred on the price, right corners radius 2, as 25.3 has it |
+| Beside it | a second piece 3 × 17 at x 75 to 78, fully rounded (radius 1.5), in the label's colour |
+| Which labels | every price mark of a selected drawing and of one being placed: Trendline, Ray, Extended line, Horizontal line, Horizontal ray, Crossline, and the preview |
+| A label that stays on a drawing that isn't selected | no second piece |
+
+### 30.11 Drawings against the series (canvas, model, widget, 2026-12-09, 13:13–13:16 UTC)
+
+The chart widget of sections 25 and 30 (BINANCE:BTCUSDT, 1D, dark, 1280 × 800), read through the page's own canvas calls (a hook on `CanvasRenderingContext2D` installed before the page's scripts) and the chart model's z-orders. A Rectangle (⌥⇧R) and a Trendline (⌥T) were drawn over candles, and one redraw of the pane's canvas (2288 × 1378 at ratio 2, after a press of ←) was read in each state. `localStorage` of `s.tradingview.com` was saved before and put back after (7 of 7 keys equal, nothing extra).
+
+| What | Seen |
+|---|---|
+| Z-orders in the model | series 0, volume −10000, Rectangle −15000, Trendline −12500: each new drawing half way from the last to the volume (the comparison of PR 6 saw −15000, −12500, −11250, −10625, −10313) |
+| Nothing selected, the pointer off the drawings | call 0 the background, 1–29 the grid, 30 the Rectangle's fill and 31 its `strokeRect`, 32 the Trendline, 33–218 the volume, 219–1414 the candles: every drawing **under** the volume and the candles, over the grid |
+| The Rectangle selected | the Trendline (30) and the volume (31–216) and the candles (217–1412) first, then the Rectangle (1416–1417) and its handles (1420 on): the selected drawing is drawn **over** the candles |
+| The Trendline selected | the Rectangle (30–31), the volume (32–218), the candles (219–1421), then the Trendline (1425) and its handles: the same |
+| The pointer on the Trendline, nothing selected | the Trendline (1445) and its four handles after the candles (32–1234): the drawing under the pointer is drawn over them too; CSS cursor `pointer` |
+| Measure | on the chart page it is drawn over everything (the comparison of PR 6) |
+
+
+### 30.11 The selected drawing's toolbar and dialog beside TradingView (PR 5, to compare)
+
+What stage 2's PR 5 drew from 25.2, 25.5, 8.4 and 30.3, written for the side-by-side comparison of its Task D39, which the controller runs on the widget (`https://s.tradingview.com/widgetembed/?symbol=BINANCE%3ABTCUSDT&interval=D&theme=dark&style=1&hide_side_toolbar=0`, and `theme=light`) and, for the right-click menu, on the chart page, at 1280 × 800, against the golden images `shell-draw-toolbar*`, `shell-draw-settings-*`, `shell-draw-menu*` and `kit-styles-*`. Each row is what to read on TradingView, and what TradeCraft has.
+
+| What to compare | TradeCraft |
+|---|---|
+| The card's place with a Trendline selected | left edge on the window's middle, top 10 dp under the chart's; kept on the chart (with the side panel open the chart ends before 640 + 322, and the card's right edge is on the chart's) |
+| The card | 38 high, #131313 / #fff, radius 6, the kit's two-layer shadow `0 3px 9px` and `0 0 2px` |
+| The grip | 24 × 38; six dots of 2 dp at x 8 and 14, y 13, 18 and 23; square at 1×, round from 2× |
+| Trendline's buttons | Line tool colors, Line tool text colors, Line tool width (70), Style, Settings, Lock, Remove: 322 dp; TradingView's 360 has More |
+| An icon button | 38 × 38, icon 28 at 5, 5, under the pointer a 34 square at 2, 2 with radius 6 in Hover (#222222 dark, #f2f2f2 light): the dark fill wasn't measured |
+| A colour button | a 16 dp icon at 11, 7 (our pencil, serif T and bucket), a bar 22 × 4 radius 2 at 8, 19 in the colour: read the bar's y on TradingView |
+| The width button | a line 18 long at x 10 as thick as the width, then 7 dp, "2px" in 14 sp |
+| The tooltip | the button's name above it; its gap to the card |
+| The popups | 2 dp under the card, left edges on the button's |
+| The width menu | 80 wide, rows 32, a line 18 long at 13 (the icon column at 8), the label at 40; the current row picked |
+| The style menu | 138 wide, rows 32, icon 28 at 8, the name at 40 |
+| The colour popup with Opacity | 250 × 318 (the widget's is 248); the line 12 under the grid; the own colours and the "+" at y 224; "Opacity" at 12, 256; the track at 12, 282; the field 47 × 26 at 189, 274: read each on TradingView |
+| The picker | 248 × 246; the swatch, the field, Add, the square and the strip at 30.3's places |
+| The dialog's card | 380 wide in the window's middle, the header, the tabs Style, Text, Coordinates |
+| A tab's rows | 50 high; the controls 20 dp after the widest name; the colour and width button 75 × 34, a colour 34 × 34, a select 180 or 100 × 34, a number 70 × 34 |
+| The Coordinates tab | a point's price field (120, P) and bar number field (70, P) and their gap (8, P): read TradingView's widths |
+| The right-click menu on a drawing (page) | rows Lock, Remove with ⌫, a line, Settings…; rows 32, the label at 40, the hover fill to the card's edges, the keys 12 sp #636363 / #9c9c9c; read the page's real rows, icons and width (section 27 if it exists) |
+
+Differences that stay, with their reason:
+
+| Difference | Reason |
+|---|---|
+| No More button on the toolbar | Stage 7 (overview, "Differences from TradingView that stay") |
+| No Template select, no Visibility tab, fewer rows in the dialog | Overview, decision 13 |
+| The dialog's text is one line inside the 334 × 94 box | The kit's field of several lines is Task D54's (PR 9) |
+| Our icons on the colour buttons and in the menus | Our own icons, never TradingView's |
+| The colour popup on the chart page is 250 wide, the widget's 248 | 8.4 measured 250 on the page; the picker keeps 30.3's 248 |
+| The right-click menu opens 4 dp under the pointer | The kit's menus hang 4 dp from what they open at (P) |
+| An undo label for a width, a font size and each of the dialog's rows | Our words, "change <name> <what>" (P): 30.6 read only the colour's, the style's, Lock's and two dialog rows' |
+
+**Compared on 2026-12-09** (18:01–18:18 UTC, the side-by-side pass of stage 2's menus: TradingView's widget, `www.tradingview.com/chart/` and TradeCraft's page at 1280 × 800, pixel ratio 1, dark and light; `.superpowers-compare/stage-2-menus-compare.md`, items 5, 6, 7, 10, 14, 15 and 20). What TradingView has, and what PR 5 now does:
+
+| What | TradingView | PR 5 |
+|---|---|---|
+| A colour button's bar | 22 × 4 at x 8, **y 27** in the 38 px button, 4 px under the 16 px icon at 11, 7 | the same; the three icons fill their 16 dp box |
+| The toolbar's tooltip | above the card, 2 px over it (y 27 to 51 over a card at 53), also where that covers the header | the same (kit.Tip.Gap) |
+| The colour popup's lower block | the line under the grid at y 214, the `+` 17 × 17 at 12, 230, "Opacity" at 12, 262, the track at 12, 288, the field at 189, 280, 12 px under the field to the card's bottom; the card 318 high | the same. With Line the thickness and the style follow 6 dp lower, closer together, in the same 436 (P) |
+| The dialog's Style tab (Trendline) | Line (the colour and width button and two line-end selects), Extend, Middle point, Price labels, INFO, Stats, Stats position, Always show stats; **no Style row**: the line's style is in the colour and width popup | Line alone; the other rows aren't built (decision 13) |
+| The dialog's Text tab | the colour (34 × 34) and the font size (select 100 × 34) on one row with no name; the text box 334 × 94; Text alignment, two selects of 100 × 34, Top and Center | the same; the alignment is saved as `style.textAlign`, "top center", with each tool's default (Middle on a Horizontal line, Bottom on a Horizontal ray, 25.4) |
+| The dialog's Coordinates tab | rows "#1 (price, bar)", "#2 (price, bar)"; the price with the symbol's decimals (`65190.91`) in a 100 × 34 field with step buttons (an input of 70 and the buttons' 22), the bar number (`193`) in another; 8 between them; the controls at x 132.9 | the same, the controls 20 after the widest name; a step is a tick of the price and one bar. A point of one part reads "(price)" or "(bar)" (P) |
+| The grip's dots | `#555555` / `#b8b8b8` (computed, the widget) | drawn in those colours (FloatingBg's and Grip's tokens), and so in CI's golden images (each 2 × 2 dot exact at 1×). The page in Chrome showed `#4b4b4b` / `#c8c8c8`, about 78% of the colour over the card, on these dots alone; not explained yet |
+
+### 30.12 The chart's menus and controls beside tradingview.com (stage 2, PR 10)
+
+2026-12-09, 18:01–18:18 UTC, measured today beside PR 10's head (7190e7a) for its review: Chrome through the Playwright tools, 1280 × 800, pixel ratio 1, not signed in, BINANCE:BTCUSDT on 1D, dark and light; the chart page for the menus and controls, the widget with RSI for the panes. **CSS** is `getBoundingClientRect` and `getComputedStyle`, **beh** a click, a key or a timed press read with `MutationObserver`. Both origins' `localStorage` was saved first and put back after, key by key.
+
+| What | Measured |
+|---|---|
+| Every right-click menu (chart, price scale, time scale, submenu) | card radius 10; padding 6 above and below; rows 32 high, inset 6 from each side of the card; the hover a 6-radius rounded rectangle on the inset row, #222222 / #f2f2f2; lines 13 high with a 1 px #303030 / #ebebeb line across the inset row; check and icon box 28 at x 10; names at x 42, 14px/18px #b8b8b8 / #000; key hints 12px/16px #8c8c8c / #707070, ending 10 before the card's right edge; a submenu's chevron an 18 box 28 from the card's right edge, #8c8c8c / #707070 |
+| Where it opens (beh) | its top left corner exactly at the pointer; moved up to end at the window's bottom when it doesn't fit (the chart menu opened at y 600 went to 371; the time scale menu opened at 745 ran from 679 to 800) |
+| The chart's menu | 355 × 429, 16 rows: Copy price 71,845.10 · Paste ⌘ V — Add alert on BTCUSDT at 71,845.10… ⌥ A · Sell 1 BTCUSDT @ 71,845.10 limit ⌥ ⇧ S · Buy 1 BTCUSDT @ 71,845.10 stop · Add order on BTCUSDT at 71,845.10… ⇧ T — Lock vertical cursor line by time — Table view · Object tree — Remove 1 indicator — Settings…; icons on Add alert, Sell, Buy, Add order and Settings (the price was above the last close; 10 saw Buy … limit ⌥ ⇧ B and Sell … stop below it) |
+| The price scale's menu | 278 × 480 opened with room to its right, the rows of 10; Labels › 298.8 × 345 and Lines › 258 × 172 open to whichever side has room, moved up to end at the window's bottom |
+| The time scale's menu | 160.7 × 121; the chevron an 18 box at x 133 |
+| The time zone submenu | 258.2 wide, its left edge 6 inside the menu's right edge; as high as the window (0 to 800), scrolled, 99 rows; UTC ticked on a fresh chart, and the clock reads "18:03:46 UTC": UTC is the default zone |
+| The `+` button | a click opens a menu 355 × 198, its right edge on the pane's edge and its top on the box's bottom: Add alert on BTCUSDT at 71,845.10… ⌥ A — Sell 1 BTCUSDT @ 71,845.10 limit ⌥ ⇧ S · Buy 1 BTCUSDT @ 71,845.10 stop · Add order on BTCUSDT at 71,845.10… ⇧ T — Draw horizontal line at 71,845.10 ⌥ H. Under the pointer the box is #636363 / #555555, CSS cursor `pointer` |
+| Navigation buttons | under the pointer #222222 in the dark theme (no change; icon #b8b8b8) and #f2f2f2 in the light; light shadow #dcdcdc, #e4e4e4, #eeeeee in the 3 px under a button; tooltips with keys in boxes #636363 ("Zoom in" ⌘ +, 142 × 24) |
+| Values tooltip, light theme | box #ffffff, radius 6, shadow `0 2px 4px rgba(0, 0, 0, 0.2)`, no border, padding 10px 16px; names #000000 13px/18px 400 at x 16; values 13px/18px 600 in the bar's colour, right-aligned to x 217 of 233; the same 233 × 164 and place as in the dark theme |
+| Values tooltip, delay (beh) | 403.0, 403.3, 403.8, 404.4 (dark), 408.8, 404.2, 404.6, 403.6 ms (light) from `mousedown` to the box; the page's first press took 622 ms while the box's node was made; 30.8's 697 ms was probably a first press |
+| Values tooltip, tolerance (beh) | 0 px: any `mousemove` while the button is held cancels the box (+1 px across, +1 px down, +0.4 px, and a move to the same coordinates, each 150 ms after the press, gave no box 1 s later); once the box shows, a 40 px move moves it |
+| Panes (widget, RSI) | as 30.7: the line, the 7 px strip with `row-resize`, its tint, a drag of 100 px, 30 least, no double click, the axis's `ns-resize` and its 1.392 stretch |
+
+What the app does where this wasn't measured, and still differs (P): the rows of what isn't built are shown disabled in the three menus and the `+`'s; the alert and order rows have no icons; in an indicator's pane the chart's menu copies the pane's value and has no alert or order rows; a right click on the `+` or a navigation button opens the chart's menu, and on a pane line nothing; a finger's tolerance during the hold's delay is a tap's; the box stays inside the chart at its right edge; navigation tooltips print only ⌥ R; a pane's scale menu has Auto, Regular and Logarithmic; the drawing's own right-click menu (Lock, Remove, Settings…) is still unread (a visitor can't draw on the chart page).
+
+---
+
+## 31. Layouts, compare and replay as a visitor
+
+2026-12-09, 10:47–11:04 UTC, for stage 3's Task LM1. Chrome through the Playwright tools, 1280 × 800, pixel ratio 1, not signed in, `https://www.tradingview.com/chart/?symbol=BINANCE%3ABTCUSDT&interval=D`, dark, then light with `&theme=light` and back with `&theme=dark`. A visitor's page refuses Compare, Bar replay and Save with a sign-up card, so the compare rows are on TradingView's chart widget, as in sections 25 and 30: `https://s.tradingview.com/widgetembed/?symbol=…&interval=D&theme=dark&style=1&hide_side_toolbar=0&withdateranges=1&allow_symbol_change=1&compareSymbols=…`, where `compareSymbols` is a JSON list of `{symbol, position}` (BINANCE:ETHUSDT on BTCUSDT; NASDAQ:MSFT on NASDAQ:AAPL). **CSS** is `getBoundingClientRect` and `getComputedStyle`; **beh** a click, a hover or a key; **model** the page's own objects read in the page (`TradingViewApi` on the chart page, `chartWidget.model()` in the widget: a source's properties, the main series' `firstValue`, the studies' colour rotator); **drawer** the Keyboard shortcuts drawer's rows (⌘/), found with its "Find shortcut" field. Colour pairs are dark / light. A grid's icon is described by its cells, never traced.
+
+Left as found: `localStorage` of both origins was copied before the pass (www.tradingview.com: 37 keys; s.tradingview.com: 7) and put back key for key on its own origin after it, then compared again: equal. The pass had added `signupSource` and `tradingview.IndicatorsWidget.menu.savedTab` on www and rewritten the series' interval keys there; in the widget it had added `tradingview-widget.enable_symbol_labels_on_inserting_compare_once`, turned the scale's symbol labels on and stored AAPL as the symbol. tradingview.com without www wasn't visited. The page was left dark, on BTCUSDT, 1 day, candles, one chart, nothing compared or saved. Nothing was clicked on the sign-up and upgrade cards but their Close button or Esc. The browser was closed.
+
+**What this changes in the stage 3 overview** (its decisions, its table "What couldn't be measured" and the PR plans):
+
+- **(P) overturned: the compare colours.** The first five compares are #3179f5, #00c853, #ff9800, #26c6da, #c51162, from a loop of 15 (31.5), not the browser's #ff9800, #e91e63, #00bcd4, #8bc34a, #9c27b0. The width, 2, holds.
+- **(P) overturned in part: what Same % scale measures from.** The first visible bar holds, but the main series measures from that bar's **open**, on candles and on a line chart; a compare measures from its own first visible bar's close (31.5). Stage 1a's percent scale (`chart.conv` in `internal/desktop/chart/frame.go`) measures from the close, so L15 and the scale of stage 1a both need the open for the main series.
+- **Decision 3's new ids collide with TradingView's.** TradingView names its 55 grids itself (`s`, `2h`, `2v`, `3h`, … `16c4`; 31.2). Its `2h` is two columns and `2v` two rows, the reverse of the browser's `2v` and `2h`; L12's proposed `3v` (three columns), `3h` (three rows), `4v` and `4h` mean the reverse of TradingView's ids of the same names. The browser's eight keep their meaning as decision 3 says; the other ids are L12's to choose with this in mind.
+- **(P) settled: the Layout setup menu.** Chart-count order holds (rows 1 to 10, 12, 14, 16), but there are 55 grids drawn with 47 different pictures, not about 30 icons (the file map's count), and the rows are 41 px apart, not 40 (31.2).
+- **The Compare dialog has no title** (PR 8's architecture says "with Compare's title"): it is a card 840 × 565 that starts with the search field, and the type filters show only once something is typed (31.4). The three trailing buttons of the (P) hold: "Same % scale", "New price scale", "New pane".
+- **New default: Crosshair sync is on** in a new layout of one chart; the other four switches are off (31.3). Today's browser version starts with `syncCrosshair: false`, so decision 5's per-layout sync needs the default for a layout without `sync`.
+- **Keys for L20 and L38:** ⌥↵ toggles maximize, as the (P) said, and so does ⌥ + click; ⇧ + drag moves the edges of several charts at once; a double click resets the layout grid; Tab and ⇧Tab move between charts. Replay's ⇧↓ and ⇧→ confirm H3, and there is no key to step back (31.7).
+- **Confirmed:** a free account (Basic) has one chart per tab, so every grid row of the table stays "Paid" (31.2); "Compare symbols" is the button's tooltip (31.1).
+- **Also found:** the first compare added to a chart turns the price scale's symbol labels on, once (31.5).
+
+### 31.1 The header's buttons at 1280 (CSS, beh)
+
+The same buttons as section 2 measured at 1440. The right group sits 160 further left (the window is 160 narrower); in the left group only Replay moved, because the interval button reads "D" here (37 wide) and "3M" there (40.8). Each button's hover is section 2's 34 × 34 square at inset 2, radius 6, #222222 / #f2f2f2. Tooltips are section 1.4's, 4 px under the header (y 42), centred on the button.
+
+| Button (aria-label) | Box | Inside | Tooltip |
+|---|---|---|---|
+| Compare symbols | 188, 0, 38 × 38 | padding 0 5; an icon box 28 × 28 at 193, 5 | "Compare symbols", no keys, 127 × 24 at 143 |
+| Bar replay | 549.6, 0, 90.2 × 38 | padding 0 10 0 5; icon box 28 × 28 at 554.6; the label "Replay" 14px 400, #b8b8b8 / #000, at 586.6 | "Bar replay", 79 × 24 at 555 |
+| Layout setup | 797.3, 0, 38 × 38 | no padding; an icon box 21 × 19 at 805.8, 9.5 (centred), showing the current grid: for one chart a rounded rectangle 19 × 17 with a 1 px line and corners of radius 2.5, in #b8b8b8 / #000 | "Layout setup", 96 × 24 at 768 |
+| Save all charts for all symbols and intervals on your layout | 835.3, 0, 65 × 38 | padding 0 6 0 5; the label "Save" 14px 400 at 851.7, 10.8; under it a second "Save", 10px/10px, #2962ff, hidden while nothing is unsaved | the label in full on two lines and ⌘ + S: 420 × 42 at 657 |
+| Manage layouts | 900.3, 0, 24 × 38 | a chevron 8 × 4 at 908.3, 17; its hover square is 20 × 34 at inset 2, radius 6 | "Manage layouts", 113 × 24 at 855 |
+
+Save and Manage layouts share one wrapper 89 wide; Layout setup stands alone before it.
+
+A visitor's clicks: Bar replay opens a sign-up card (616 × 569 at 332, 116, radius 16, #131313, a 28 × 28 Close at its top right, a sign-up button and a link to the feature's help page) and the button stays unpressed; Save opens the same kind of card about saving the chart; Compare opens its dialog (31.4), whose adds are refused the same way.
+
+### 31.2 The Layout setup menu (CSS, beh, dark then light)
+
+The menu card opens under the button, its left edge on the button's left (797.3) and its top at 40, 2 under the header: 428 × 747 at 1280 × 800, no scrolling. It is section 1.4's menu (the glass, the shadow) with radius 10. Inside, 13 rows of grids, then 8 px, then the sync rows (31.3); the first row's top is 13 below the card's top and the last switch row ends 10 above its bottom.
+
+| Part | Measure |
+|---|---|
+| A grid row | 404 wide inside 12 px of padding at each side; a label column 18 wide holding the chart count ("1" … "16"), 13px, #808080 in both themes, then the row's buttons from x 30 of the card. The row is 28 high (1 px padding on top) |
+| Between rows | 6 px, a 1 px line #303030 / #ebebeb across the 404 px, 6 px: rows are 41 px apart (53, 94, 135 … 545) |
+| A grid button | 29 × 27, radius 4, padding 4, holding a 21 × 19 icon; 10 px between buttons. Eight grids have a 19 × 17 icon in a 27 × 25 button, 1 px lower (marked "small" below) |
+| At rest | no fill, icon #b8b8b8 / #000 |
+| Under the pointer | fill #222222 / #f2f2f2, icon #c9c9c9 / #000 |
+| The current grid (`aria-checked`) | fill #f2f2f2, icon #000 / fill #222222, icon #fff |
+| Tooltips | none on the grid buttons |
+| Icons | an outline of about 19 × 17 (a 1 px line, rounded corners) cut into cells by 1 px lines, the cells as below |
+| A click on a grid of more than one chart | an upgrade card titled for several charts per tab, 616 × 618 at 332, 91, radius 16, #131313: it says the plan has a limit of one chart per tab and names the free Basic plan with 1 and the next plan with 2. Esc closes it; the grid stays one chart (`TradingViewApi.layout()` is `s`) and the menu is closed |
+
+The grids, row by row in their order, with TradingView's id (the button's `aria-label`) and the cells of its icon. Rows 11, 13 and 15 don't exist.
+
+| Charts | Grids (id: cells) |
+|---|---|
+| 1 | `s`: one cell |
+| 2 | `2h`: two columns · `2v`: two rows |
+| 3 | `3h`: three columns · `3v`: three rows · `3s`: a column on the left, two rows on the right · `3r`: two rows on the left, a column on the right · `2-1`: two on top, one below · `1-2`: one on top, two below |
+| 4 | `4`: two by two · `4v`: four rows · `4h`: four columns · `4s`: a column on the left, three rows on the right · `4s-l`: three rows on the left, a column on the right · `1-3`: one on top, three below · `3-1`: three on top, one below · `2-2-l` (small): two columns on the left, two rows on the right · `2-2-r` (small): two rows on the left, two columns on the right · `2-2`: two side by side in the top half, then two full-width rows |
+| 5 | `1-4`: one on top, four below · `5h`: five columns · `5v`: five rows · `5s`: a column on the left, four rows on the right · `5s-l`: four rows on the left, a column on the right · `2-3`: two on top, three below · `3-2`: three on top, two below · `4-1`: four on top, one below · `2-3-l` (small): two columns on the left, three rows on the right · `2-3-r` (small): three rows on the left, two columns on the right |
+| 6 | `6`: three columns by two rows · `6h`: six columns · `6v`: drawn as five rows · `6c`: two columns by three rows · `2-4`: two on top, four below · `4-2` (small): four on top, two below |
+| 7 | `4-3` (small): four on top, three below · `7h`: drawn as six columns · `7s` (small): a column on the left, five rows on the right |
+| 8 | `8`: four columns by two rows · `8c`: two columns by four rows · `8h`: drawn as six columns · `8v`: drawn as five rows |
+| 9 | `9s`: three by three · `5-4` (small): five on top, four below · `9h`: drawn as six columns · `9v`: drawn as five rows |
+| 10 | `10c5`: five columns by two rows · `10h`: drawn as six columns · `10v`: drawn as five rows |
+| 12 | `12c6`: six columns by two rows · `12c4`: three columns by four rows · `12h`: drawn as six columns |
+| 14 | `14c7`: drawn as six columns by two rows |
+| 16 | `16c8`: drawn as six columns by two rows · `16c4`: four by four |
+
+So 55 grids and 47 pictures: `6v`, `8v`, `9v` and `10v` share the five-row picture; `7h`, `8h`, `9h`, `10h` and `12h` the six-column one; `14c7` and `16c8` the six-by-two one. In the light theme the card is white with section 1.4's light shadow and the row lines #ebebeb.
+
+### 31.3 The sync rows (CSS, beh)
+
+| Part | Measure |
+|---|---|
+| Header | "Sync in layout", upper case, 11px/16px, weight 400, letter-spacing 0.4px, #808080 in both themes; padding 10 12, 36 high |
+| Rows | Symbol, Interval, Crosshair, Time, Date range, in that order; each 32 high (padding 5 12), the whole 428 wide, no gap between them |
+| Label | 14px/18px, #b8b8b8 / #000; #c9c9c9 under the pointer (dark) |
+| Hint | an info icon 18 × 18, #555555 / #b8b8b8, 7 px after the label. Its tooltip is above it, 8 px off, centred, section 1.4's body with a maximum width of 310 (one line is 24 high: Symbol's is 298 × 24). What each says, in short: Symbol and Interval, a change goes to every chart of the layout; Crosshair, the crosshair is shared by the layout's charts; Time, a click on a chart makes every chart show the same moment; Date range, a range change goes to every chart. TradeCraft writes its own sentences |
+| Switch | 38 × 20 at the row's right, 12 px in; a track of radius 20 with a 1 px line in its own fill. Off: #636363 / #9c9c9c. On: #f2f2f2 / #222222. The thumb is a circle 14 × 14, #222222 / #fff, 3 px in from the track's left when off and from its right when on |
+| Defaults, a visitor's one-chart layout | Crosshair on; Symbol, Interval, Time and Date range off |
+| With one chart | every switch is `aria-disabled` and a click changes nothing, though they are drawn as above and the rows still answer the pointer. How a disabled switch differs from an enabled one wasn't seen (a second chart needs a paid plan) |
+
+### 31.4 The Compare dialog (CSS, beh, model)
+
+| Part | Measure |
+|---|---|
+| Card | 840 × 565 at 220, 118: symbol search's card (section 3.1, its fill, radius 20, shadow and scrim in both themes) but 115 shorter and centred in the window's height |
+| Title, close button | none: the first row is the field |
+| Field row | padding 16 20 4; the field 800 × 40 at 240, 134, radius 8, no fill and no line; a magnifier icon 28 × 28 at its left in #8c8c8c / #707070; the input 16px/24px, #b8b8b8 / #000, placeholder "Symbol, ISIN, or CUSIP", typed text in upper case |
+| Empty field | a heading "Recent symbols" (upper case, 11px/16px, #8c8c8c, padding 16 20 8) over the rows. A visitor without compares sees six defaults: SPX, NDQ, DJI, NI225, DEU40, UKX (the page's list is SP:SPX, TVC:NDX, DJ:DJI, TVC:NI225, TVC:DEU30, TVC:UKX) |
+| Something typed | a row of type filters under the field (y 186): All, Stocks, Funds, Futures, Forex, Crypto, Indices, Bonds, Economy, Options, More. Pills 28 high, radius 14, padding 0 11, 14px, 4 apart, a 1 px line in their own fill. All is selected: #f2f2f2 with #000 text / #222222 with #fff. The others #222222 with #b8b8b8 / #f2f2f2 with #000. The results start at y 231 |
+| Result row | 58 high, padding 8 20: a round logo 36 × 36, the ticker 16px/24px (#b8b8b8 / #000), under it the description 13px/18px (#b8b8b8 / #464646) and a type badge (8px, 700, radius 3, 20% of the text colour), at the right the exchange 13px and its round flag 24 × 24 at the card's right padding |
+| Row under the pointer | the row's right part, from 16 px before the buttons to the exchange, is covered by a strip in the card's solid colour (#131313 / #fff) holding three pills: "Same % scale" (100.6 wide), "New price scale" (112.1), "New pane" (76.3). Each 24 high, radius 999, padding 0 8, 13px, fill white at 10% with #fff text / black at 5% with #000 text; 8 apart. No tooltips |
+| A click, as a visitor | on the row or on a pill: a sign-up card (616 × 597 at 332, 102, radius 16) and nothing is added. After its Close the dialog shows the recent list again |
+| What a click adds (model) | the page's code adds with Same % scale on a click on the row itself, or with Same scale when the chart and the symbol are both bond yields; the pills add with Same % scale, New price scale and New pane. The model's options are `SamePctScale`, `SameScale`, `NewPriceScale` and `NewPane` |
+
+### 31.5 A compare on the chart (model, CSS, widget)
+
+| What | Seen |
+|---|---|
+| What it is | a study `Overlay@tv-basicstudies` whose input is the symbol; drawn as a line (`style` 2), 2 px, solid, from the close, with no price line and with its label on the price scale |
+| Its colour | the studies' colour rotator, a loop of 15 counted by the compares already on the chart: #3179f5, #00c853, #ff9800, #26c6da, #c51162, #fbc02d, #2bd9bc, #ff4081, #82b1ff, #aa00ff, #ff3333, #089981, #ea80fc, #7c4dff, #ef6c00, then #3179f5 again. Read by calling the rotator with each count; compares added by the widget's `compareSymbols` all came out #3179f5, the first |
+| The price scale | Same % scale puts the main pane's right scale in percent (`percentage` true, auto scale on) |
+| What 0% is, main series | the open of the first visible bar (`firstValue`, "first price"). AAPL 1D: bar 118 open 247.975, close 247.99, the bar before closed 248.96: 0% at 247.975. Panned to bar 95: 258.05 (its close 263.88); to bar 55: 275.01 (its close 271.84). The same with the chart switched to a line |
+| What 0% is, a compare | its own first visible bar's close: MSFT at bar 55 closed 476.12 (opened 476.905), and its legend's 0.16% is 476.88 against 476.12 |
+| Symbol labels | the first compare turns the price scale's symbol labels on (`scalesProperties.showSymbolLabels`), once: a key remembers it was done |
+
+### 31.6 A compare's legend row (CSS, beh, widget, dark)
+
+| Part | Measure |
+|---|---|
+| Place | a 24-high row under the series' row, before the indicators' (section 7.1's rows) |
+| Content | a round logo 18 × 18, then the symbol's description ("Microsoft Corp.", "Ethereum / TetherUS"), 13px #dbdbdb, as a button with the tooltip "Change symbol"; then its exchange ("Cboe One", "Binance") in the same text; then one value: the change from its 0% to its last bar, in the compare's colour, 13px, a percent with two decimals, U+2212 for a minus and no plus ("0.16%", "−13.50%") |
+| Under the pointer | the title part takes the pane's fill (#000) with radius 4 0 0 4, and four buttons 28 × 22 appear after it on the same fill: Hide (an eye), Settings, Remove, More ("More options for Microsoft Corp."), icons 18 × 18 in #dbdbdb. More's tooltip is "More", 49 × 24, above the button |
+
+### 31.7 Keys (drawer)
+
+| Row of the drawer | Keys |
+|---|---|
+| Toggle maximize chart | ⌥ Enter, or ⌥ + click |
+| Toggle maximize pane | double click |
+| Toggle collapse pane | ⌘ + double click |
+| Adjust multiple charts' edges | ⇧ + drag |
+| Reset layout grid | double click |
+| Switching between charts in multi-charts layout | Tab, or ⇧ Tab |
+| Save chart layout | ⌘ S |
+| Load chart layout | . (the key cap reads "Dot") |
+| Replay play/pause | ⇧ ↓ |
+| Replay step forward | ⇧ → |
+
+Nothing else matches "replay", "sync", "compare", "template", "real" or "jump" in the chart's sections: no key steps back, jumps to real time or opens Compare.
+
+### 31.8 A visitor's menus for layouts and templates (CSS, beh)
+
+| Menu | Measure |
+|---|---|
+| Manage layouts | 200.9 × 166 at 900.3, 40 (its left on the chevron's left): section 1.4's menu, rows 32 high (padding 2 4) inside 6 px: Save layout, with ⌘ S at the right (12px/16px, #8c8c8c) and no icon · Download chart data… — a line — Create new layout… — a line — Open layout…, with the key cap "Dot". The last three have a 28 × 28 icon before the name; the lines are 13 high with a 1 px #303030 in the middle; names 14px/18px #b8b8b8. Signed in it holds more (LM2) |
+| The chart Settings dialog's Template | the foot's button (100 × 34 at 285, 631) opens a menu 120.7 × 76 straight under it (y 665), #131313, radius 10, padding 6: Apply defaults, Save as…, 32 high each; no saved templates. Save as… opens the full-window log-in dialog; it was closed and the Settings dialog left with Cancel |
+| Favorite indicators and indicators templates (the chevron) | a menu 310 wide at 438.8, 40 (its left on the chevron's left), radius 10. At its top a segmented control 298 × 34 (padding 3, radius 8, #222222) with two tabs 144.5 × 28, radius 5: Indicators, Templates. The selected tab has a #464646 surface with section 1.4's inset line and 2 px shadow and #fff text, 14px/18px 500; the other #b8b8b8. Indicators, for a visitor: an empty text, "No favorite indicators added yet", in the middle of a 160-high area (card 212 high). Templates: Save indicator template… — a line — Open template…, rows 32 high with a 28 × 28 icon (card 129 high). The tab clicked last is kept in `localStorage` (`tradingview.IndicatorsWidget.menu.savedTab`) |
+
+The profile's `localStorage` held `tradingview.drawings` with `drawOnAllCharts: true` and `drawOnAllChartsMode: 1` before the pass: the stored sync mode for new drawings that LM2 reads against the globe button's menu (H1).
+
+## 32. Panels and pages as a visitor
+
+2026-12-09, 13:57–14:15 UTC, for stage 4's Task TM1. Chrome through the Playwright tools, 1280 × 800, pixel ratio 1, not signed in. The chart page is `https://www.tradingview.com/chart/?symbol=NASDAQ%3AAAPL&interval=D` (a visitor's NASDAQ:AAPL resolves to BATS:AAPL, Cboe One), then `CME_MINI%3AES1%21`, `NSE%3ARELIANCE` and `BINANCE%3ABTCUSDT`; the pages at their own addresses (32.9 to 32.12). The profile's `theme` cookie was **light** at the start, so the page opened light; the dark rows come from `&theme=dark`, and the pass ended with `&theme=light`. **CSS** is `getBoundingClientRect` and `getComputedStyle`; **canvas** the page's own `CanvasRenderingContext2D` calls read back, as in section 24; **beh** a click, a hover or a key; **model** `TradingViewApi` read in the page; **drawer** the keyboard shortcuts list (⌘/). Colour pairs are light / dark where both were read; a single colour is light unless marked. Icons are described, never traced.
+
+Left as found: `localStorage` of www.tradingview.com (37 keys) and s.tradingview.com (7 keys) was copied before the pass, read on a blank page of each origin served by the pass itself so that no TradingView script ran, and put back key for key on its own origin after it, then read again: equal. The pass had added 12 keys on www (the overlay's grid and mode, the calendar's dialog, the alerts widget's tab, the Pine editor's history and console, the status pill's blink memory) and changed 8 (among them the right panel's layout, the theme name and the interval); s.tradingview.com was untouched. tradingview.com without www held no keys and wasn't visited. The `theme` cookie ended `light`, as it began. The chart's symbol was changed by a screener row (32.5) and put back by reloading; nothing was saved, drawn, added or bought. Nothing was clicked on a sign-up or upgrade card but Esc, and on the Trade dialog only Paper Trading's tile, which opened a sign-up card. The browser was closed. Four screenshots were taken to read layouts and deleted at once.
+
+**What this changes in the stage 4 overview** (its decisions and the table "What couldn't be measured"):
+
+- **Decision 2 is overturned in part.** Alerts and Object tree and data window are pages of the side panel, as it says (32.2, 32.3). Screeners, Pine Editor and Calendars aren't: each opens TradingView's **overlay panel**, the right half of the window (640 × 800 at 640, 0, over the header and the rail), which a button moves to a **split view** beside the chart (the app's layout shrinks to 638 and the panel takes 638, with a 4 px `ew-resize` edge), "Collapse panel" hides (the rail's button keeps a collapsed mark and reopens it as it was) and Close shuts (32.4). The chart's screener is that overlay, not a page; `/screener/`, `/heatmap/…`, `/news-flow/` and `/symbols/…/financials-overview/` are pages of the site (32.9 to 32.12). A headline in the details opens a **News view over the chart area** with "Back to chart" (32.8).
+- **Decision 20 is overturned.** The Calendars button opens the overlay panel above (32.6), titled "Calendar", with pill tabs Economic, Earnings, Dividends, IPO. Its filters are one menu, not pills: Primary listing and Only high importance (switches), Categories, Countries… (default G20) and Timezone. The economic row's labels are Actual, Forecast and **Prior**; the actual is the text colour at weight 600, not coloured against the forecast (the (P) of T66).
+- **Decision 24 settled:** the Pine Editor's place is the same overlay panel (32.4), not a rail page or the bottom panel.
+- **Decision 17, (P) overturned in part.** Rows are **41** high and **14 px** (P: 40, 13); the header row is 50 with 13/15 labels #707070. The market switch, filter pills and column sets are there, but in the chart's overlay the column sets are one dropdown ("Overview ▾"), while on the `/screener/` page they are tabs (32.5, 32.9). A row click changes the **chart's symbol** and leaves the overlay open.
+- **Decision 18, (P) overturned: the colour scale.** Tiles take one of seven **discrete** colours, not a gradient: ≤ −3 % #991f29, −2 % #f23645, −1 % #f77c80, 0 % #c9c9c9, +1 % #42bd7f, +2 % #089950, ≥ +3 % #056636 (light; 32.10). The crypto map's stops are ±13 % (−13, −8, −3, 0, 3, 8, 13) and it has no grouping. A tile click did nothing for a visitor; decision 18's "a tile's click opens its chart" stays (P).
+- **Decision 19 doesn't match TradingView.** A headline opens TradingView's own full-window story reader in the page (its address becomes `/news/<id>/`, Esc returns), not the publisher's page (32.8). The data design lets TradeCraft show headline, source, time and summary only, so the link-out stays a listed difference.
+- **Decision 21, (P) overturned: the marks.** Earnings is a hexagonal mark about 24 × 26 with an "E", stroked 1.5 in green (#089981) after a beat; dividends a ring of radius 9.5, 2 px #2962ff, with a "D", on a disc of radius 11.5 in the pane's colour; news a purple ring (#9c27b0 / #ab47bc) with an icon, overlapped by a key-facts mark (#4527a0 / #b388ff). All centred 12.5 px above the time scale's top edge. A **click**, not a hover, opens the card (32.7).
+- **Decision 22, (P) overturned in name and place.** The Indicators dialog has no "Financials" source: financial metrics are Built-In › **Fundamentals**, with tabs Income statement, Balance sheet, Cash flow, Statistics, **Forecasts** for a stock (Financials, Network, Derivatives, Ownership, Social for a crypto pair). Strategies are a tab of Built-In › Technicals (Indicators, Strategies, Profiles, Patterns, Options), which confirms decision 14's place (32.13).
+- **T52's (P) overturned: the freshness mark in the legend is a status pill, not a letter.** After the symbol's title the legend shows one pill of up to two items: the market's state (an 18 px icon and Open, Pre-market or Closed) and the data's state ("10 min delayed" / "15 min delayed" with a "Get real-time" button, or "Indicative data" with "Get primary feed"), each on a 15 % tint; a click opens a card explaining both (32.1). The watchlist's letter tooltip is "Quotes are delayed by N min" (H8); the details' "R" is "Real-time".
+- **T47's (P) overturned:** object tree rows are **38** high (P 32); under the pointer a study shows Hide and Remove (22 × 22), the series only Hide; no lock was seen (32.3).
+- **Confirmed:** Seasonals is a section of the details (decision 26); the snapshot menu's Download image ⌥⌘S and Copy image ⇧⌘S (decision 29, H5), and Copy link ⌥S; ⌥A and ⌥D (H5); the data window shows the last bar with the crosshair off the chart (T48); the rail's order (H6); the alerts page has Alerts and Log tabs (32.2).
+- **Seen, not settled:** the chart page carries an empty region labelled "Trading panel" at the right of the chart (934, 42, 0 × 758), which suggests the Trading panel opens at the right, not in the bottom panel (decision 3); TM2 settles it. The Trade button opens a dialog offering Paper Trading and Replay Trading side by side (32.14).
+
+### 32.1 The legend's status pill and the market's state (CSS, beh)
+
+| Part | Measure |
+|---|---|
+| Place | after the symbol's title and its flag and More buttons, in the legend's first row: the pill 18 high at y 49, its button 24 high (46) |
+| Items | each 18 high, radius 2, padding 0 6 0 2, an icon 18 × 18 then the word 12px/16px; the fill is the item's colour at 15 % (light) or 20 % (dark) |
+| Market open | "Open", #056656 on rgba(8, 153, 129, 0.15); the item 58.4 wide |
+| Pre-market | "Pre-market", #e65100 / #ff9100 on rgba(255, 152, 0, 0.15 / 0.2); 91.6 wide |
+| Closed | "Closed", #464646 on rgba(99, 99, 99, 0.15) |
+| Delayed | "10 min delayed" (CME_MINI:ES1!), "15 min delayed" (NSE:RELIANCE), #e65100 on rgba(255, 152, 0, 0.15), then a button "Get real-time", white on #fb8c00, radius 100, padding 0 6; the item 184.9 wide |
+| Indicative | "Indicative data" (a visitor's US stock, from Cboe One), #ad1457 / #ff4081 on rgba(233, 30, 99, 0.15) / rgba(255, 64, 129, 0.2), then "Get primary feed", white on #c2185b |
+| Blinking | the data item pulses its fill's opacity after the symbol loads, then stays (a key in `localStorage` remembers it blinked) |
+| Tooltip | section 1.4's, 8 px above the pill, centred: the states joined by " · ", e.g. "Market open · Data is delayed", "Market closed · Data is delayed", "Pre-market · Data updates once per second · NASDAQ by Cboe One", "Market open · Data updates once per second" (BTCUSDT) |
+| A click | a card 344 wide under the pill (303, 74), white / the dark surface, radius 6, shadow 0 2 4 rgba(0,0,0,0.2); one section per state, divided by 1 px #f2f2f2: an 18 px icon at 16, a title 16px/22px 600 in the state's colour, a text 14px/21px with one phrase at 700 (when the session changes), for the market a day's strip with its hours (11px/14px #707070) and a 1 px "now" tick, "Exchange timezone: …" 11px/18px; for data, a button 28 high (radius 8, #f2f2f2) offering the paid feed. Esc closes it |
+| Bottom bar | only the timezone (104 wide) and ADJ: "ADJ" 14px/18px in a button 38.7 × 38, tooltip "Adjust data for dividends", a toggle (`aria-pressed`) a visitor may use. No extended-hours control in the bottom bar |
+
+### 32.2 The Alerts page (CSS, beh)
+
+| Part | Measure |
+|---|---|
+| Head | a segmented control 268 × 34 at 950, 54 (16 in from the panel), radius 8, #f2f2f2 / #222222, with two tabs 129.5 × 28, radius 5: Alerts, Log; 14px/18px 500, selected #000 / #fff, the other #464646 / #b8b8b8 (section 31.8's control) |
+| Toolbar | 38 × 38 buttons at y 90: "Create Alert" (a plus) at the left (942); Search, the sort button and Options at the right (1112, 1150, 1188) |
+| Empty | a sentence 16px/24px centred in 260 width, then "Create alert" 108.9 × 34, radius 8, #222222 with #fff / #f2f2f2 with #000 |
+| A visitor's Create alert | a sign-up card ("gopro"), nothing else |
+| Sort menu | 260 wide: Symbol, Name, Message, each A to Z and Z to A; Date created and Time triggering, each oldest and newest first; the button's tooltip names the order ("Sorted by date created (newest first)") |
+| Options (Alerts) | Restart all inactive · Pause all · Delete all inactive; SHOW ALERTS: All, Active only, Inactive only (radios, with counts); FILTER ALERTS: Current symbol, Current time interval; SHOW ALERTS BY TYPE: Price, Technicals, Watchlist (with counts n/m); CUSTOMIZE LIST: Name, Message, Source icon, Instrument logo, Last triggered (on); Alerts settings… The headings are 24 high, 11px/16px #808080 upper case, and fold |
+| Log tab | toolbar "Clear log" at the left and Options; an empty text 16px/24px. Options: Download log as CSV; FILTER EVENTS: Current symbol, Current time interval; SHOW EVENTS BY TYPE: Price, Technicals, Watchlist; CUSTOMIZE LIST: Name, Message, Instrument logo, Webhook status (on). Menu 260 × 443, rows 32, checkboxes 18 |
+
+### 32.3 Object tree and Data window (CSS, beh, model)
+
+| Part | Measure |
+|---|---|
+| Head | the segmented control of 32.2 with Object tree and Data window |
+| Tree toolbar | at y 90, 38 × 38: Create a group of drawings, Clone/Copy, Move to (left); Manage layout drawings (right) |
+| Rows | 38 high, the full 300 wide; an icon 28 × 28 at 22, the name at 58: the series "AAPL · NASDAQ, 1D" 14px 600, a study "Vol" 14px 400; text #000 / #b8b8b8. Rows have 22 px of left padding |
+| Under the pointer | #f2f2f2 / #222222; buttons 22 × 22, icons 18 in #808080, 30 apart, the last 8 from the right: a study has Hide (an eye) and Remove; the series only Hide |
+| A click | selects the row (#bbd9fb / #142e61) and selects the study on the chart (`selection()` holds it) |
+| Data window | a Date row (16 px in, value right-aligned at 1218); then per source a 38-high head (icon, the title "AAPL · 1D · NASDAQ" 14px/18px 600, a Hide data button 22 × 22) and rows 26 apart, 14px/18px: Open, High, Low, Close, Change, Vol, Last day change for the series; Volume for the Vol study |
+| Values | the series' OHLC and Change in the bar's colour (#f23645 down, #089981 up), Last day change in its sign's colour, the volume in the study's colour; the crosshair's bar while it is on the chart, the last bar when it leaves |
+
+### 32.4 The overlay panel (Screeners, Pine Editor, Calendars, keyboard shortcuts; CSS, beh)
+
+| Part | Measure |
+|---|---|
+| Overlay | 640 × 800 at 640, 0, z-index 110, white / #000, shadow 0 4 16 and 0 0 2 in #ebebeb / #303030; the chart stays under it, full size |
+| Head | "Move overlay to split-view" 34 × 34 at 676, 16 (radius 8); the panel's name 14px/18px (a button with a chevron for the screener: Stock, ETF, Bond, Crypto Coins, CEX, DEX Screener, rows 32, the current one #222222 with white text); "Collapse panel" at 1184, Close at 1226 |
+| Split view | the app's layout takes 0–638 (the rail with it, the watchlist panel closed), the panel 642–1280; a 4 px `ew-resize` edge at 637; the head's first button becomes "Move split-view to overlay" |
+| Collapse | the panel goes, the chart gets the full width back; the rail's button keeps a collapsed mark and reopens the panel as it was |
+| Pine Editor | the script's name 20px/24px 600 with a menu, two 34 buttons, "Publish script"; the editor from y 110: line numbers 39 wide, 13px/18px 500 Menlo, #9c9c9c (the current line #464646), a minimap 64 wide at the right; a status line "Line 1, Col 1" |
+| Shortcuts (⌘/) | a Help Center page in the same overlay, with folding sections Chart, Indicators and drawings, Watchlist, Screener, Pine Script® Editor, Trading, Alerts |
+
+### 32.5 The screener in the overlay (CSS, beh)
+
+| Part | Measure |
+|---|---|
+| Title row | the screen's name "All stocks" 20px/24px 600 with a chevron (a menu), "Save" (#2962ff), undo and redo, a settings button |
+| Favourite screens | a tab list 28 high: round buttons 28 × 28 showing the screen's first letter (the page shows full names); the selected #222222 with white / #f2f2f2 with #000, the others white / #000 with a 1 px #ebebeb / #303030 line; a "More" button |
+| Filters row | "AI" (53 × 34), "Filters" 96 × 34 with a count badge 14 × 14 (10px 500 white on #000, radius 7), a column-set dropdown "Overview" 137.7 × 34, refresh and full-screen buttons at the right. Buttons radius 8 with a 1 px #ebebeb line |
+| Header row | 50 high; labels 13px/15px #707070 / #8c8c8c, right-aligned over numbers with a sort button 18 × 18 on the other side; the first column holds a 34 search button. Columns (Overview, US): Symbol, Price, Chg %, Vol, Rel vol, Mkt cap, P/E, EPS dil TTM, EPS dil growth TTM YoY, Div yield % TTM, Sector, Analyst rating, and an add-column button 45 wide |
+| Row | 41 high, 14px, a 1 px line #f2f2f2 / #222222 under each; the symbol cell: a flag mark 12 × 13 (#c9c9c9), the logo, the ticker as a chip 56 × 24 (12px/24px 600, #f2f2f2 / #222222, radius 6), the data-mode letter (10px #ff9800 "D"); numbers right-aligned, "USD" smaller after prices; changes #06806b / #22ab94 up, red down |
+| Under the pointer | #f2f2f2 / #222222. The current row (the chart's symbol) gets a 2 px outline, radius 8 |
+| A click | the chart's symbol becomes the row's (here BATS:MSFT); the overlay stays |
+
+### 32.6 Calendars (CSS, beh)
+
+| Part | Measure |
+|---|---|
+| Tabs | pills 34 high, radius 17, 16px/24px: Economic, Earnings, Dividends, IPO; selected #222222 with white / #f2f2f2 with #000, others #f2f2f2 / #222222 |
+| Toolbar | "Today" 67.5 × 34, a date-picker button, previous and next arrows, the range "Dec 7 — 13" 20px/24px 600; at the right the filter button with a count badge |
+| Filter menu (Economic) | 241 wide: Primary listing (switch), Only high importance (switch) — a line — Categories (All categories ›), Countries… (G20) — a line — Timezone (UTC+5:30 ›); rows 32, icons 28 |
+| Day head | 40 high, #f9f9f9 / #131313, the day "Wednesday, December 9" 14px/18px 600 (#707070 for past days); today's head has a dark bar at its left edge; sticky |
+| Economic row | 62 high: a time column 79 wide (the time, in the chart's zone; the next event's time in a badge 22 high, radius 6, white on #f23645), under it the country's round flag 18 and an importance mark 18 (three bars, filled to its level, #2962ff for high, the text colour otherwise; tooltips High, Medium, Low importance); the title 14px/18px; a second line with Actual, Forecast, Prior labels 12px/16px #707070 and their values 14px/18px, the actual at 600, a dash when none |
+| Coming soon | a pill 157.5 × 34, radius 17, #222222 with white, that scrolls to the next events |
+| Earnings | rows 41 high in a wide table (scrolls sideways): logo, ticker chip, Estimate EPS, Actual EPS, EPS surprise (signed, coloured), Estimate revenue, Actual revenue, Revenue surprise, Market cap; buttons "Earnings materials" and "Earnings call" over it |
+| Dividends | Amount, Ex-dividend date (600), Payment date, Dividend yield |
+| IPO | "Top lists" first: Trending rumors (latest valuation), Biggest upcoming deals (deal amount), Biggest gainers (since IPO), rows 40 in cards of 566 |
+
+### 32.7 Events on the time scale (canvas, beh)
+
+| Mark | Drawn |
+|---|---|
+| Place | centred 678.5 in the pane's coordinates, 12.5 above the pane's bottom (the time scale's top), on the event's bar |
+| Earnings | a hexagonal path about 24 × 26 filled with the pane's colour, stroked 1.5 in #089981 (a beat), the letter E filled in the same green |
+| Dividends | a disc r 11.5 in the pane's colour, a ring r 9.5, 2 px #2962ff, the letter D in #2962ff |
+| Latest updates | a disc r 10.5 in the pane's colour, a ring r 9.8, 1.5 px #9c27b0 / #ab47bc, an icon in it; a key-facts mark #4527a0 / #b388ff beside it, overlapping |
+| A click | a card 308 wide above the mark (menu surface, radius 6): Earnings & Revenue (an "Earnings call" button; Date, Period Ending; EARNINGS Standardized, Reported, Estimate, Surprise in green at 700; REVENUE Reported, Estimate, Surprise; "See all AAPL earnings"); Dividends (Ex-dividend date, Amount, Payment date, "More AAPL dividends"); Latest updates (Key facts card, a headline, "See all"). Title 18px/24px 600 after a 28 icon; rows 14px/21px–22px, values at x +132; section labels 11px/16px #707070. A hover shows nothing |
+| Settings | the model keeps `esdShowEarnings`, `esdShowDividends`, `esdShowSplits`, `showLastNews` in the series' properties and `chartEventsSourceProperties` (`futureOnly`, `breaks`) for economic events |
+
+### 32.8 The details under the watchlist (CSS, beh)
+
+The details scroll as one column under the list (from y 471 here; 300 wide, 16 in). Sections in order, AAPL: name and exchange (12px/22px links, a new tab), sector and industry (12px/17px #9c9c9c) · price 28px/36px 600 with the data-mode letter (12px, "R" #42bda8, tooltip "Real-time"; "D" #ff9800, "Quotes are delayed by 15 min") and the currency, change 16px/24px 600 · the session block ("Last update at …" 13px/18px #8c8c8c, the extended price 20px/24px 600, "Pre-market" 13px #fb8c00) · Volume and Avg. volume (30D) (labels 12px/16px #8c8c8c, values 13px/18px) · Key facts (a card 268 wide, radius 8, padding 8 12, rgba(94, 53, 177, 0.15); title 12px/16px 600 #4527a0; text 12px/16px; "Keep reading") · Key stats (title 13px/17px 600; rows 24 apart, label 13px/18px, value 600 right-aligned) · EPS (a chart, Actual and Estimate) · More info · Dividends (a ring 84 with the payout, rows) · More info · Income statement (Annual / Quarterly) · More financials · Performance (1W, 1M, 3M, 6M, YTD, 1Y: value 13px/18px 600 coloured over its label 11px/16px) · Seasonals (2026, 2025, 2024) · More seasonals · Technicals (a gauge, "Buy" 20px/24px 600) · More technicals · Analyst rating · See forecast · Highest YTM bonds · More bonds · Options volume and open interest by expiration · More on options · Browse community posts · Profile (Website, Employees, ISIN, CUSIP, FIGI, CFI code, a paragraph). "More …" buttons are 21 high, 12px/17px, centred. BTCUSDT: no bonds, options or profile; a **News** card (as Key facts, headed "News · 13 minutes ago", one headline, "More events") and Key stats of open interest, liquidations and funding rate.
+
+| What a click does | Seen |
+|---|---|
+| A headline card | the News view replaces the chart area (0, 42, 930 × 758; the header keeps only the menu and symbol): the symbol and "• News" 16px/24px 600, "Back to chart" 34 × 34, link tabs Key facts and Latest news (34 high, radius 17), category tabs (All, Market moves, Crypto ETFs, Regulation, Adoption, Technology, More), then rows 69 high (an 18 px logo stack, the relative time and the provider 14px/18px #707070, the headline 14px/18px 500) |
+| A headline row | TradingView's story reader, full window (z 150, white), at `/news/<id>/`: a breadcrumb, the title 48px/56px 600 in a column 680 wide at 300; Esc closes it and the address returns |
+
+### 32.9 The screener page `/screener/` (CSS, beh)
+
+Under the site's header (64): "Stock Screener" with a chevron (14px/18px) over the screen's name "All stocks" 24px/28px 600; favourite screens as named pills (28 high, radius 14) with More; the market switch "US" (a flag, 104 × 34) and Watchlist; filter pills 34 high, radius 8, 16px/24px #707070 with a chevron, wrapping to a second row: Index, Price, Chg %, Mkt cap, P/E, EPS dil growth, Div yield %, Sector, Analyst rating, Perf %, Revenue growth, PEG, ROE, Beta, Recent earnings date, Upcoming earnings date, then add-filter and more buttons; a view switch "Table"; column-set tabs 34 high, radius 6 (selected #f2f2f2 600): Overview, Performance, Technicals, Extended hours, Forecasts, Valuation, Dividends, Profitability, Income statement, Balance sheet, Cash flow, Per share (the last four under More). Rows 41, as 32.5. A pill's menu: a card 320 wide, radius 10, section 1.4's glass; its name 14px/18px 600 with Reset and a remove button; a search field 34; presets as two-line options 48 high (14px/18px and a hint 12px/16px #707070), e.g. for Price: above 100, 10 to 100, 10 and below, 5 and below, above and below EMA 50, crossing the Bollinger bands; a line; "Manual setup".
+
+### 32.10 The stock heatmap `/heatmap/stock/` (CSS, canvas, beh)
+
+| Part | Measure |
+|---|---|
+| Address | the state is JSON in the hash: `{"dataSource":"SPX500","blockColor":"change","blockSize":"market_cap_basic","grouping":"sector"}` |
+| Head | "Stock Heatmap" 24px/28px 600 with a chevron; Share, Display settings, Fullscreen (34); a row of buttons 34 high: Source "S&P 500 Index", Size by "Market cap", Color by "Change 1D, %", Group by "Sector", and "Open in Screener" at the right |
+| Canvas | 1280 × 589 from y 169 |
+| Groups | a sector's name 12px #000 at its top-left, with a chevron (a click zooms), on a strip about 21 high; tiles 2 px apart |
+| Tiles | coloured by the seven steps of the legend, not blended; the logo, the ticker and the change centred in white, at 20, 18, 14, 12 or 11 px by the tile's size; smaller tiles show only the change, truncated with "…", and the smallest only the logo |
+| Legend | seven buttons 55.4 × 34 at the bottom left (y 762), radius 8 8 0 0: −3 %, −2 %, −1 %, 0 %, 1 %, 2 %, 3 % (13px/18px) over a strip 8 high in #991f29, #f23645, #f77c80, #c9c9c9, #42bd7f, #089950, #056636 |
+| Hover | a card 436.5 × 65.5 at the canvas's bottom centre (not at the pointer), #131313, radius 6: logo, the ticker 18px 700 white, then Price, Market cap and Change 1D, % (18px white over 11px #707070 labels) |
+| Zoom | +, − and fit buttons at the right edge |
+| A click on a tile | nothing seen |
+
+The crypto map `/heatmap/crypto/`: "Crypto Coins Heatmap", Source "Crypto coins", Size by "Market cap", Color by "Change 24h, %", no Group by (`"grouping":"no_group"`); the legend's stops −13 %, −8 %, −3 %, 0 %, 3 %, 8 %, 13 %.
+
+### 32.11 News Flow `/news-flow/` (CSS)
+
+"News Flow" 14px/18px over the feed's name "Full feed" 24px/28px 600 with a chevron; filter pills Watchlist, Instrument and "Add filter" (34 high, radius 8); the list at the left (766 wide), rows 68 high (86 with a two-line headline): an 18 px logo stack, the relative time and the provider 14px/18px #707070, the headline 14px/18px 500; the selected row #ebebeb; a 5 px divider at 764 (`presentation`), then the selected story at the right (title 24px/28px 700; for paid providers a "Read the full article" card with "Keep reading", #222222, radius 8). The first story is selected on load.
+
+### 32.12 A symbol's financials `/symbols/NASDAQ-AAPL/financials-overview/` (CSS)
+
+A breadcrumb (Markets / USA / Stocks / sector / industry / AAPL / Financials); the symbol's tabs Overview, Financials, Filings, News, Community, Technicals, Forecasts, Seasonals, Options, ETFs, Bonds (16px 600); "Fundamentals and stats" 28px 600; sub-tabs as links 34 high: Overview, Statements, Statistics, Estimates, Dividends, Earnings, Segments (each its own address, `financials-income-statement/` and so on); the overview's sections: Key facts, Valuation, Growth and Profitability, Segment revenue, Earnings, Dividends, Financial health (21px 700), with Annual / Quarterly switches (28 high).
+
+### 32.13 The Indicators dialog's sources (CSS)
+
+Left column: Personal (My scripts, Purchased) · Built-In (Technicals, Fundamentals) · Community (Editors' picks, Top, Trending) · Marketplace. Technicals' tabs (pills 28 high, radius 14): Indicators, Strategies, Profiles, Patterns, Options. Fundamentals' tabs for AAPL: Income statement, Balance sheet, Cash flow, Statistics, Forecasts; for BTCUSDT: Financials, Network, Derivatives, Ownership, Social. Under "Metric name" (11px/16px #8c8c8c) rows 32 apart with a star (22 × 22) before and a 22 button at the right; the list is flat within a tab (Total revenue, Cost of goods sold, … Gross profit, Operating expenses, …).
+
+### 32.14 The header's Alert, Take a snapshot and Trade (CSS, beh)
+
+| Button | A visitor's click |
+|---|---|
+| Alert ("Create alert") | the alerts sign-up card |
+| Take a snapshot | a menu 224.2 × 196 under it (section 1.4's), headed "Chart snapshot" 11px/16px #707070, rows 32: Download image ⌥⌘S · Copy image ⇧⌘S · Copy link ⌥S · Open in new tab · Post image (keys 12px/16px #707070) |
+| Trade | a dialog 996 × 736 at 142, 20 with a close button: "Practice risk-free" (20px/24px 600) over two tiles 422 × 114, radius 8: Paper Trading ("Brokerage simulator by TradingView") and Replay Trading ("Simulator on historical data"); then "Trade with your broker", a grid of brokers with ratings and favourite stars. Paper Trading's tile opens a sign-up card |
+
+### 32.15 Keys (drawer)
+
+| Section | Rows and keys |
+|---|---|
+| Chart | Open data window ⌥D · Add alert ⌥A · Save chart image ⌥⌘S · Copy chart image ⇧⌘S · Copy link to the chart image ⌥S |
+| Alerts | Add alert ⌥A · Open Edit alert dialog: double click · Save changes in the Edit alert dialog ⌘↵ · Next alert/event ↓ or Space · Previous ↑ or ⇧Space · Select ⌘ + click · Select all ⌘A · Select next/previous ⇧↓ / ⇧↑ · Remove alert without confirmation ⇧⌫ or ⇧Delete |
+| Trading | Open/close order ticket ⇧T · Place order to buy ⇧B · to sell ⇧S · Place limit order to buy ⇧⌥B · to sell ⇧⌥S · Drag the entire trading group ⇧ + drag · Show Plus button on cursor ⌥⌘ · DOM: Open/close DOM ⇧D, Place limit order: click in the DOM cell, Place stop order ⌘ + click in the DOM cell |
+| Screener | Next symbol ↓ or Space · Previous ↑ or ⇧Space · Flag/unflag symbol ⌥↵ · Select all ⌘A · Select next/previous ⇧↓ / ⇧↑ · Create new screen ⇧N · Save screen ⌘S · Load screen . · Add new filter ⇧F · Add new column ⇧C · Maximize screener ⇧M · Undo ⌘Z · Redo ⌘Y |
+| Pine Script® Editor | General: Add to chart/Update on chart ⌘↵ · New indicator ⌘K ⌘I · New strategy ⌘K ⌘S · New tab ⇧⌥T · New window ⇧⌥W · Open reference ⌘ + click · Open script ⌘O · Save script ⌘S · Command Palette F1 or ⇧⌘P · Toggle console ⌃ and the backtick key. Then Basic editing, Navigation (Go to line ⌃G), Search and replace (⌘F, ⌘G, ⌥⌘F, ⌘D), Multi-cursor and selection, Rich languages editing: the keys of a Monaco editor |
+
+## 33. Several charts, multi-chart replay and update intervals, from TradingView's help pages
+
+2026-12-10, for stage 3's Task LM4, method (c): the owner has no card for a trial, so nothing was measured. Every row is read from TradingView's help centre (`/support/solutions/`, `/support/folders/`), its blog (`/blog/en/`) and its pricing page, fetched as text without a browser or an account. "Stated" means the page says it; "inferred" means it follows from what the page says; "third party" marks a page not written by TradingView (a user's idea hosted on tradingview.com), used only where TradingView's pages say nothing. What no page settles stays (P) with the overview's proposal. Rows are marked (help) in the code's comments, as the plan asks. Blog dates are the posts' own; help pages carry none.
+
+For scale, from the pricing page (https://www.tradingview.com/pricing/, stated): charts per tab are 2 on Essential, 4 on Plus, 8 on Premium and 16 on Ultimate; Ultimate has 200 parallel chart connections and 50 indicators per chart.
+
+**What this changes in the stage 3 overview:**
+
+- **Decision 4 is contradicted in part.** TradingView's help says the indicators and strategies of the first chart are applied to the charts a bigger grid adds, and its chart settings are not (33.2). Decision 4 gives a new chart no indicators. Which symbol and interval a new chart gets isn't stated.
+- **Decision 7 and L25's `Steps` are contradicted.** TradingView's replay interval list holds only intervals that divide the chart's interval evenly, at least 1 minute on intraday and daily charts, only 1 day on weekly and monthly charts, and in a layout of several charts only those that divide every chart's interval (33.8). Decision 7 offers every whole minute up to the chart's interval, and `Steps(tf)` takes one chart's interval.
+- **L28's leading chart is contradicted.** With the interval on automatic, a layout of several charts steps by the largest interval common to all of them (33.8), not by the bars of the chart the replay started on.
+- **Decision 22 is in doubt, not contradicted by a help page.** The Time switch's own tooltip (31.3) and a user's guide (33.6) describe a click on one chart moving the others to that moment; decision 22 has the others follow the pointer chart's right edge. (P) holds until someone measures it.
+- Decisions 20, 21 and 23 and the splitter's look are not answered by any page; they stay (P).
+
+### 33.1 The splitter, the gaps and the active chart
+
+| Row | Answer | Source | How |
+|---|---|---|---|
+| Resizing | drag a chart's side; a double click on any border puts the grid back to equal parts; ⇧ while dragging moves several borders at once. On mobile a tap selects a border and a double tap resets | https://www.tradingview.com/support/solutions/43000629993-i-would-like-to-resize-the-charts-of-my-layout/ ; blog "Resizing charts inside a layout", 2022-04-26, https://www.tradingview.com/blog/en/resizing-charts-inside-a-layout-31152/ | stated (help); matches 31.7's keys |
+| Default sizes | the charts share the space equally until a splitter is dragged | https://www.tradingview.com/charting-library-docs/latest/trading_terminal/multiple-chart-layout/ (TradingView's library docs, not the site's help) | stated for the library, inferred for tradingview.com |
+| Gap between charts, the active chart's frame, the splitter's hit width and cursor, the smallest chart, whether sizes are saved | not on any page | — | still (P): 4 dp gap, 1 dp #2962ff frame, 6 dp hit strip, 120 × 80 dp; decision 23 saves the splits |
+
+### 33.2 A new chart in a grid, and charts dropped and restored
+
+| Row | Answer | Source | How |
+|---|---|---|---|
+| What the added charts get | the first chart's indicators and strategies; not its chart settings | https://www.tradingview.com/support/solutions/43000629990-leveraging-multi-chart-layouts-in-your-analysis/ | stated (help) |
+| Their symbol and interval | not on any page | — | still (P): the active chart's (decision 4) |
+| Indicators afterwards | not kept in step: one indicator goes to every chart through "Add this indicator to entire layout", all of a chart's through "Apply these indicators to entire layout" (H7) | https://www.tradingview.com/support/solutions/43000762823-my-indicators-are-not-synchronized-to-all-charts-of-my-layout/ | stated (help) |
+| Charts dropped when the grid shrinks | the library keeps the hidden charts so that a bigger grid brings them back as they were, unless the embedder unloads them | https://www.tradingview.com/charting-library-docs/latest/trading_terminal/multiple-chart-layout/ | stated for the library, inferred for tradingview.com |
+
+### 33.3 Maximize
+
+| Row | Answer | Source | How |
+|---|---|---|---|
+| Ways in | a Maximize chart button at the chart's lower right; ⌥↵ on the active chart; ⌥ + click on a chart; Tab moves between charts | https://www.tradingview.com/support/solutions/43000481234-how-to-maximize-a-chart-in-multichart-layout/ ; https://www.tradingview.com/support/solutions/43000629990-leveraging-multi-chart-layouts-in-your-analysis/ | stated (help); the keys match 31.7 |
+| A double click on a chart's header or legend; how to leave; what the other charts do | not on any page | — | still (P): hidden, not closed |
+
+### 33.4 Symbol and interval sync
+
+| Row | Answer | Source | How |
+|---|---|---|---|
+| Symbol sync | every chart of the layout shows one symbol; a double click on a watchlist row changes every chart's symbol even with sync off | https://www.tradingview.com/support/solutions/43000629992-how-to-sync-the-charts-of-my-layout/ ; https://www.tradingview.com/support/solutions/43000473336-how-do-i-change-the-ticker-symbol-for-all-charts-of-layout-simultaneously/ | stated (help) |
+| Same symbol, different intervals | Symbol on, Interval off | https://www.tradingview.com/support/solutions/43000762821-how-to-display-the-same-symbol-at-different-time-frames/ | stated (help) |
+| Do the others take the active chart's at once when the switch goes on | no TradingView page says; a user's guide shows every chart switching together | third party: https://www.tradingview.com/chart/NQ1!/qlsLYJ8n-How-To-Sync-Multi-Chart-Layouts-In-Tradingview/ | still (P): at once |
+
+### 33.5 Crosshair sync
+
+| Row | Answer | Source | How |
+|---|---|---|---|
+| The legends | with crosshair sync on, every chart's status line shows its values at the shared point | https://www.tradingview.com/support/solutions/43000665052-how-to-enable-status-line-on-all-charts-in-layout/ | stated (help); decision 21's legends hold |
+| The lines | no TradingView page says whether the horizontal line shows on charts of another symbol; a user's guide says the others' crosshairs go to the same point as the pointer's chart | third party: the guide in 33.4 | still (P): decision 21 |
+
+### 33.6 Time and date range sync
+
+| Row | Answer | Source | How |
+|---|---|---|---|
+| Date range | scrolling a chart or changing its visible range does the same on every chart of the window; time-based chart types only (Bars, Candles, Hollow candles, Line, Area, Baseline, Heikin Ashi) | https://www.tradingview.com/support/solutions/43000670346-how-to-synchronize-the-date-range-on-multichart/ ; blog "Date Range Synchronization", 2022-05-19, https://www.tradingview.com/blog/en/date-range-synchronization-31642/ | stated (help) |
+| Date range with a range tab and with Go to | not on any page; the user's guide says a 1-minute, 1-hour and daily chart show the same span at their own bar density | third party: the guide in 33.4 | still (P): every chart gets the range on its own interval |
+| Time | no help page describes it; the user's guide says a click on one chart brings the others to that moment, as the switch's tooltip does (31.3) | third party: the guide in 33.4 | still (P): decision 22; see the head of this section |
+
+### 33.7 Multi-chart replay
+
+| Row | Answer | Source | How |
+|---|---|---|---|
+| Which charts follow | in a layout of several charts the replay mode is the current chart or All charts; in All charts the start line is on every chart and each starts from the moment picked; charts may show different symbols and intervals; larger intervals wait for smaller ones (a weekly bar after seven daily ones) | blog "Synchronized Bar Replay", 2024-07-25, https://www.tradingview.com/blog/en/synchronized-bar-replay-45933/ ; https://www.tradingview.com/support/solutions/43000712747-bar-replay-how-and-why-to-test-a-strategy-in-the-past/ | stated (help); H3 holds |
+| The interval it steps by | see 33.8 | | |
+| What the toolbar shows in All charts mode | not on any page | — | still (P): L26 measures the toolbar |
+
+### 33.8 Update intervals (TradingView's "replay interval")
+
+| Row | Answer | Source | How |
+|---|---|---|---|
+| What it is | how much market time one replay update adds; chosen in the replay toolbar right of the speed | https://www.tradingview.com/support/solutions/43000739158-how-to-select-replay-interval-for-the-bar-replay/ ; blog "Select replay intervals in Bar Replay", 2025-02-10, https://www.tradingview.com/blog/en/intervals-in-bar-replay-50381/ | stated (help) |
+| The list | at least 1 second on second charts, at least 1 minute on intraday and daily charts, only 1 day on weekly and monthly charts; only intervals that divide the chart's interval evenly | the two pages above | stated (help); the exact entries of a menu aren't listed |
+| Several charts | the list is bounded by the smallest chart's interval and holds only what divides every chart's (5m with 1D: 1m and 5m; 2m with 17m: 1m only) | the two pages above | stated (help); the pages don't say whether one-chart mode counts the other charts |
+| Automatic | the help page has "Auto select interval": the chart's own interval for one chart, the largest common one for several. The 2025 blog names the entries "Same as chart" and "Max available" | the two pages above | stated (help); the label is for L26 to measure |
+| Ticks | Ultimate replays ticks for the last 7 days | https://www.tradingview.com/support/solutions/43000692816-how-much-data-is-available-for-bar-replay/ | stated (help); stage 9's |
+| How the forming bar looks and moves | not on any page | — | still (P): decision 7's forming bar from the lower interval's bars |
+
+### 33.9 How far back replay goes
+
+| Row | Answer | Source | How |
+|---|---|---|---|
+| Daily and above | all the data the symbol has, on every plan | https://www.tradingview.com/support/solutions/43000692816-how-much-data-is-available-for-bar-replay/ | stated (help) |
+| 1 minute, by plan | Essential 6 months, Plus 1 year, each times the interval in minutes (Plus: 2 years on 2m, 5 years on 5m); Premium, Expert and Ultimate: as far as the symbol's stored data goes (NASDAQ:AAPL's first 1m bar is 2000-01-03, its first 1s bar 2022-08-17); continuous futures are held to a year of 1m on those plans | the same page; the pricing page's "Intraday bar replay" row (180 days, 365 days, All, All) | stated (help) |
+| Select date | "Select date…" then the first available day starts at the earliest bar the plan allows; a start before the data moves to the first available bar; switching to a lower interval with no data there keeps the interval and says "Data point unavailable" at the lower left | the same page | stated (help); the messages' look is L26's |
+| Deeper 1m than the calendar | pick the start on a daily chart, then switch to 1m | the same page | stated (help) |
+
+### 33.10 Undo with several charts
+
+| Row | Answer | Source | How |
+|---|---|---|---|
+| One stack per layout or per chart | not on any page; the only rule found is that undo doesn't bring back drawings removed for a symbol the chart isn't showing | https://www.tradingview.com/support/solutions/43000692404-layouts-charts-drawings-indicators-and-their-interaction/ | still (P): decision 20 |
+
+## 34. Ultimate's alerts and several strategies, from TradingView's help pages
+
+2026-12-10, for stage 4's Task TM4, method (c), as section 33: no trial, every row read from TradingView's help centre, blog and pricing page as text, without a browser or an account; "stated", "inferred" and "third party" as there, rows marked (help) in the code's comments.
+
+**What this changes in the stage 4 overview:**
+
+- **Decision 8 and T32's `TestExpirationOpenEndedByDefault` are contradicted for watchlist alerts.** TradingView offers no open-ended expiry on a watchlist alert (34.1). Which expiry the dialog starts with isn't stated for any alert. TradingView also turns off an alert that was made more than a year ago and has neither fired nor been edited for a year (34.2); decision 8 has no such rule.
+- **Decision 22 and T32's condition list are contradicted.** TradingView's alerts on financial figures cover eleven valuation and size metrics (P/E, market cap…), stocks only, on the metric's value, plus EPS and revenue alerts with their own form (Published, Beats or Misses estimates by a percentage, Greater or Less than) and their own expiry (Next report or open-ended) (34.3). Decision 22 lets an alert take any Fundamentals metric with a period, and the plan has no earnings form.
+- **Decision 14 meets two TradingView pages that disagree.** The Pine Script manual says several strategies can be on a chart and the report shows one, picked by name from a menu in the report tab's header; a help page says only one strategy runs on a chart at a time (34.4). Decision 14 follows the manual; (P) holds until someone measures it.
+- **Decision 16's tabs differ from the help page's.** The Strategy Report's help names its tabs Metrics, Performance analysis, Trades analysis and List of trades (34.4); decision 16 proposes Overview, Performance, Trades analysis, Risk/performance ratios and List of trades. TM2 measures them.
+- **Confirmed:** decision 27's 1,000 price and 1,000 technical alerts on Ultimate, and T32's `TestNoAddConditionOnAWatchlist`.
+
+### 34.1 Watchlist alerts
+
+| Row | Answer | Source | How |
+|---|---|---|---|
+| How it is made | "Add alert on the list…" in the watchlists menu, or a watchlist picked in the Create alert dialog's symbol field; the same operators as other alerts; a Session choice (Extended adds pre- and post-market for US stocks and ETFs, 24 hours adds the overnight session; futures keep their electronic hours) | https://www.tradingview.com/support/solutions/43000739708-watchlist-alerts-your-trading-edge/ ; blog "Extended hours support for watchlist alerts", https://www.tradingview.com/blog/en/extended-hours-support-59226/ | stated (help) |
+| What fires per symbol | each symbol is checked and fires on its own; the alert as a whole stops only once it has fired for every symbol; symbols added to the list later are watched, removed ones are dropped | the help page above; blog "Watchlist alerts: one alert to track them all", 2025-01-23, https://www.tradingview.com/blog/en/watchlist-alerts-on-tradingview-49839/ | stated (help); matches T21's "once per symbol" |
+| "Add condition" | not offered: multi-condition alerts can't be used on watchlists | blog "Introducing multi-condition alerts", 2025-10-23, https://www.tradingview.com/blog/en/multi-condition-alerts-54525/ | stated (help); the help page on multi-condition alerts doesn't mention watchlists |
+| Expiry | open-ended isn't available on a watchlist alert | https://www.tradingview.com/support/solutions/43000763312-learn-how-to-configure-alerts/ | stated (help) |
+| Earnings alerts on a watchlist | not allowed (34.3); valuation-metric alerts are | the pages in 34.3 | stated (help) |
+| How many | Premium 2, Ultimate 15 (Expert 10 in the 2025 blog; Expert isn't on today's pricing page); none on Essential and Plus | https://www.tradingview.com/pricing/ ; the 2025 blog above | stated (help) |
+| The dialog's look, the notification per symbol, a list's size limit | not on any page | — | still (P): T32's dialog with the watchlist in the symbol field |
+
+### 34.2 Ultimate's alerts: counts, kinds, expiry
+
+| Row | Answer | Source | How |
+|---|---|---|---|
+| Counts | Ultimate: 1,000 active price alerts, 1,000 active technical alerts, 15 watchlist alerts. Premium 400 + 400 + 2, Plus 100 + 100, Essential 20 + 20 | https://www.tradingview.com/pricing/ ; https://www.tradingview.com/support/solutions/43000690941-how-to-get-more-active-alerts-per-subscription/ (Ultimate 2,000 = 1,000 + 1,000; Premium 800) | stated (help) |
+| The kinds | a price alert is on the chart symbol's price; a technical alert is on a drawing, a Pine indicator or strategy, or a chart pattern. A multi-condition alert (Plus and up, up to five conditions on one symbol) counts as one technical alert, and so do alerts on fundamentals and on earnings | https://www.tradingview.com/support/solutions/43000520149-introduction-to-tradingview-alerts/ ; https://www.tradingview.com/support/solutions/43000761492-multi-condition-alerts/ ; the pages in 34.3 | stated (help) |
+| Expiry on Ultimate | open-ended is offered on Premium and Ultimate (the Expiration control's Open-ended choice); otherwise a date, at most two months on the other plans; the pricing page's "Alert duration" is Unlimited on Premium and Ultimate | https://www.tradingview.com/support/solutions/43000688759-i-upgraded-to-the-premium-plan-but-my-alerts-still-expiring-in-2-months/ ; the introduction page above; the pricing page | stated (help) |
+| Turned off on their own | an alert is deactivated when it was created over a year ago and has neither fired nor been edited for over a year | the two help pages above | stated (help) |
+| Expiry the dialog starts with | not on any page | — | still (P): open-ended (decision 8), but never on a watchlist alert |
+
+### 34.3 Alerts on financial figures
+
+| Row | Answer | Source | How |
+|---|---|---|---|
+| Which figures | eleven: market cap, P/E, PEG, P/B, price to tangible book, P/S, price to cash flow, price to free cash flow, dividend yield, buyback yield, earnings yield; stocks only | https://www.tradingview.com/support/solutions/43000786831-alerts-on-fundamentals/ ; blog "Introducing alerts for valuation metrics" (dated Jun 29, year not shown), https://www.tradingview.com/blog/en/alerts-for-valuation-metrics-59089/ | stated (help) |
+| How it is made and its form | the metric is first added from Indicators › Fundamentals; the alert comes from its legend's alert button or the + on its price scale; then the usual condition, trigger and expiry. It acts on the metric's value: crossing the price line isn't offered. Works on watchlists and as presets; one symbol each; counts as a technical alert | the same two pages | stated (help); the operator list isn't given, inferred to be the usual thirteen |
+| EPS and revenue | from the chart's Earnings mark (Settings › Events › Earnings on): EPS or Revenue; Published, Beats estimates by N % (1 % at first), Misses estimates by N %, Greater than, Less than; expiry Next report (every paid plan) or Open-ended (Premium and Ultimate); NYSE, NASDAQ and AMEX only; not in multi-condition alerts, watchlist alerts or presets; a technical alert | blog "Introducing alerts for EPS and revenue" (dated Nov 12, year not shown), https://www.tradingview.com/blog/en/alerts-for-eps-and-revenue-62471/ | stated (help) |
+| Statement lines (income, balance sheet, cash flow) | no page offers alerts on them | — | inferred from the lists above; decision 22 goes further (see the head) |
+
+### 34.4 Several strategies on one chart
+
+| Row | Answer | Source | How |
+|---|---|---|---|
+| How the tester picks one | the report shows one strategy at a time; with two or more on the chart, its name is picked from a menu opened by the arrow in the report tab's header | Pine Script manual, "Strategies", https://www.tradingview.com/pine-script-docs/concepts/strategies/ | stated (help); the v5 manual put the name at the report's top left instead |
+| Can there be several | the help page "TradingView Strategy Report: How to start" says one strategy runs on a chart at a time, against the manual above | https://www.tradingview.com/support/solutions/43000764138-tradingview-strategy-report-how-to-start/ | stated, and contradicted; still (P): decision 14 |
+| The report's tabs (found on the way) | Metrics; Performance analysis (Breakdown, Periodical, Benchmarking, Margin usage, Growth and decline); Trades analysis (Distribution, Streaks, Time patterns); List of trades; a date range, Buy & hold and a strategy menu | the help page above | stated (help); TM2 measures the look |
+
+---
+
 ## Not seen
 
+- Left over from section 32 (2026-12-09, a visitor): the post-market and holiday states of the status pill and their icons' shapes; the pill in the dark theme for the delayed and closed states; ADJ's look when on; the extended-hours control (Settings › Symbol wasn't opened); a split mark (none was on the charts seen); several events on one bar; the economic events' marks on the chart and Events breaks; the place of the earnings, dividends and splits switches that the model keeps (`esdShow…`); the overlay panel's split width by drag and whether it is remembered; the Clone/Copy, Move to and Manage layout drawings menus; a drawing's row in the object tree and its lock; the data window on an intraday interval (a Time row); what "More info", "More seasonals" and the other details buttons open (not clicked, as they may open a tab); a tile's double click and the sector zoom on the heatmap; the heatmaps, the screener page and News Flow in the dark theme (the site's pages follow the theme cookie, which stayed light); the screener's market menu and the Filters panel; a row's right-click menu in the screener; the IPO calendar's list under its top lists; the Trading panel itself (TM2); a toast.
 - Toast notifications.
+- Left over from section 31 (2026-12-09, a visitor): the replay toolbar and everything after the Replay button, which opens a sign-up card (LM2); Compare on the chart page itself, its legend row in the light theme, and the tooltips of the row's Hide, Settings and Remove (only More's was read); what New price scale and New pane draw; whether the dialog offers the chart's own symbol or one already compared, and whether it stays open after an add (every add was refused); a result row's fill under the pointer; the sync switches in a grid of more than one chart and how a disabled switch looks against an enabled one (LM4); the Layout setup menu in a window lower than 800, where it may scroll; the Save button's unsaved mark; Save indicator template… and Open template… for a visitor (not clicked).
+- LM2's and LM3's rows (stage 3's PR 0 plan) wait for their passes; until then the stage 3 overview's proposals stand for them. LM4's and TM4's were read from TradingView's help pages (sections 33 and 34); what those pages don't say is still (P) and needs a paid plan to see: the gap between charts, the active chart's frame, the splitter's hit width, cursor and limits, the smallest chart, what maximize does to the others, whether the others take a synced symbol or interval at once, a synced crosshair's lines, time sync, date range sync with a range tab and Go to, the replay toolbar in All charts mode, how a forming bar moves under an update interval, the undo stack's scope, the watchlist alert's dialog, the expiry the alert dialog starts with, and whether a chart takes several strategies.
 - The right-click menu on a drawing, and Keep drawing, Lock, Hide, Remove and the Eraser acting on drawings (2026-12-08): a visitor can't draw on the chart page, and the chart widget has no right-click menu and none of those buttons (sections 24 and 25).
+- Task M2's rows (2026-12-09), which need a signed-in page and weren't tried, since the browser of this pass has no account: the right-click menu on a Trendline, a Text and a Long position (D38); the chart's right-click menu with a drawing and an indicator on it (D60); Keep drawing between two Horizontal rays (D24); Lock drawings, Lock indicators with an RSI, Hide all and Remove with a locked drawing (D25, decision 8); the Eraser on a drawing, a locked drawing and empty chart (D23); the crosshair's `+` button's click and menu (D63, decision 16); "Lock vertical cursor line by time" (D60); the selected drawing's toolbar on the chart page against 25.2 (D35); the Undo button's label after a new drawing, a move, a style change, a removal and Remove all (D17); ⌥H with the pointer in an indicator's pane (D31). The overview's proposals stand for these until then.
+- Left over from section 30 (2026-12-09): a Date range's span under an hour (the pass used 1h and 1D), a position whose stop and target one bar both touched, a symbol change's undo entry chosen from the page's own symbol search (it was seen in the widget's stack after a change made through the widget's model), the Undo label after Zoom out (decision 25), and the navigation row's place in a pane of another width (one width was measured, so the rule that places it isn't known).
 - Rendered hover state of an input field (only the token).
 - Toggle "off" in the dark theme.
 - Keyboard focus ring on toolbar buttons.

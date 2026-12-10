@@ -65,6 +65,18 @@ func TestTheShellsIcons(t *testing.T) {
 		"TabStatus": TabStatus, "TabCanvas": TabCanvas,
 		// Go to: the calendar's step back and the time field's clock (Task 47).
 		"ChevronLeft": ChevronLeft, "Clock": Clock,
+		// The header's Undo and Redo (Task D17).
+		"Undo": Undo, "Redo": Redo,
+		// The selected drawing's toolbar: its colour buttons, the line styles of the Style button and menu,
+		// and the width menu's lines (Task D35).
+		"StyleLine": StyleLine, "StyleText": StyleText, "StyleFill": StyleFill,
+		"LineSolid": LineSolid, "LineDashed": LineDashed, "LineDotted": LineDotted,
+		"Width1": Width1, "Width2": Width2, "Width3": Width3, "Width4": Width4, "Gear": Gear, "Bin": Bin,
+		// The chart's navigation buttons beside Plus, the chevrons and Reset (Task D64).
+		"Minus": Minus, "ScrollLatest": ScrollLatest,
+	}
+	for name, ic := range drawingIcons() {
+		want[name] = ic
 	}
 	got := map[string]*Icon{}
 	for _, named := range all {
@@ -468,5 +480,49 @@ func TestDrawFilled(t *testing.T) {
 	}
 	if _, d := ops(func(gtx layout.Context) layout.Dimensions { return Star.DrawFilled(gtx, 0, col) }); d.Size.X != 0 || d.Size.Y != 0 {
 		t.Errorf("a filled star of no size is %v", d.Size)
+	}
+}
+
+// drawingIcons is the drawing column's (Task D20): the cursors, the seventeen tools, Measure and Zoom, and the
+// toggles. Hide and Remove have Eye, EyeOff and Trash.
+func drawingIcons() map[string]*Icon {
+	return map[string]*Icon{
+		"CursorCross": CursorCross, "CursorDot": CursorDot, "CursorArrow": CursorArrow, "CursorHline": CursorHline,
+		"CursorVline": CursorVline, "Eraser": Eraser,
+		"ToolTrend": ToolTrend, "ToolRay": ToolRay, "ToolExtended": ToolExtended, "ToolHline": ToolHline,
+		"ToolHray": ToolHray, "ToolVline": ToolVline, "ToolCrossline": ToolCrossline, "ToolChannel": ToolChannel,
+		"ToolFib": ToolFib, "ToolLong": ToolLong, "ToolShort": ToolShort, "ToolPricerange": ToolPricerange,
+		"ToolDaterange": ToolDaterange, "ToolDatepricerange": ToolDatepricerange, "ToolRect": ToolRect,
+		"ToolText": ToolText, "ToolNote": ToolNote,
+		"Measure": Measure, "ZoomIn": ZoomIn, "ZoomOut": ZoomOut,
+		"Magnet": Magnet, "MagnetStrong": MagnetStrong, "KeepDrawing": KeepDrawing, "Lock": Lock, "LockOpen": LockOpen,
+	}
+}
+
+// The drawing column's 31 icons are drawn in the 28 box with a stroke of 1, as the measured column's are (24.1,
+// and the drawing-tools spec's section 5).
+func TestDrawingIconsExist(t *testing.T) {
+	icons := drawingIcons()
+	if len(icons) != 31 {
+		t.Fatalf("%d drawing icons, want 31", len(icons))
+	}
+	for name, ic := range icons {
+		if ic == nil || ic.box != 28 || ic.stroke != 1 {
+			t.Errorf("%s isn't in the 28 box with a stroke of 1", name)
+		}
+	}
+}
+
+// Undo and Redo are a glyph of about 19 × 19 in their 28 box (measurements 2, the common button facts).
+func TestUndoAndRedoAreTheMeasuredSize(t *testing.T) {
+	for name, ic := range map[string]*Icon{"Undo": Undo, "Redo": Redo} {
+		x0, y0, x1, y1 := float32(ic.box), float32(ic.box), float32(0), float32(0)
+		for i := 0; i+1 < len(ic.coords); i += 2 {
+			x, y := ic.coords[i], ic.coords[i+1]
+			x0, y0, x1, y1 = min(x0, x), min(y0, y), max(x1, x), max(y1, y)
+		}
+		if w, h := x1-x0, y1-y0; w < 17 || w > 20 || h < 16 || h > 20 {
+			t.Errorf("%s is %v × %v", name, w, h)
+		}
 	}
 }

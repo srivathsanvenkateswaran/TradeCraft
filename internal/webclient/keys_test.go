@@ -3,6 +3,8 @@ package webclient
 import (
 	"testing"
 	"unicode"
+
+	"tradecraft/internal/desktop/drawings"
 )
 
 func TestForward(t *testing.T) {
@@ -57,10 +59,32 @@ func TestForward(t *testing.T) {
 		{"alt L on Windows", Key{Key: "l", Code: "KeyL", Alt: true}, "l", true, true},
 		{"option I, a dead key", Key{Key: "Dead", Code: "KeyI", Alt: true}, "i", true, true},
 		{"option G", Key{Key: "©", Code: "KeyG", Alt: true}, "g", true, true},
-		// The app's are L, P, I, R and G, and the others are the browser's.
+		{"option T, which arms Trendline", Key{Key: "†", Code: "KeyT", Alt: true}, "t", true, true},
+		// Hide all drawings: ⌘⌥H on a Mac, Ctrl+Alt+H elsewhere (the shell's drawkeys.go).
+		{"command option H, hide all drawings", Key{Key: "˙", Code: "KeyH", Meta: true, Alt: true, Mac: true}, "h", true, true},
+		{"control alt H, hide all drawings", Key{Key: "h", Code: "KeyH", Ctrl: true, Alt: true}, "h", true, true},
+		// The other system's form isn't the app's, and stays the browser's.
+		{"control option H on a Mac", Key{Key: "˙", Code: "KeyH", Ctrl: true, Alt: true, Mac: true}, "", false, false},
+		{"windows key alt H", Key{Key: "h", Code: "KeyH", Meta: true, Alt: true}, "", false, false},
+		{"command option shift H", Key{Key: "Ó", Code: "KeyH", Meta: true, Alt: true, Shift: true}, "", false, false},
+		{"command H", Key{Key: "h", Code: "KeyH", Meta: true}, "", false, false},
+		{"option shift T, not bound", Key{Key: "ˇ", Code: "KeyT", Alt: true, Shift: true}, "", false, false},
+		{"option H, a Horizontal line at the pointer", Key{Key: "˙", Code: "KeyH", Alt: true}, "h", true, true},
+		{"option J, a Horizontal ray", Key{Key: "∆", Code: "KeyJ", Alt: true}, "j", true, true},
+		{"option V, a Vertical line", Key{Key: "√", Code: "KeyV", Alt: true}, "v", true, true},
+		{"option C, a Crossline", Key{Key: "ç", Code: "KeyC", Alt: true}, "c", true, true},
+		{"alt H on Windows", Key{Key: "h", Code: "KeyH", Alt: true}, "h", true, true},
+		{"shift option H, which isn't the app's", Key{Key: "Ó", Code: "KeyH", Alt: true, Shift: true}, "", false, false},
+		{"shift option R, which arms Rectangle", Key{Key: "‰", Code: "KeyR", Alt: true, Shift: true}, "r", true, true},
+		{"shift alt R on Windows", Key{Key: "R", Code: "KeyR", Alt: true, Shift: true}, "r", true, true},
+		{"shift option T, which isn't the app's", Key{Key: "ˇ", Code: "KeyT", Alt: true, Shift: true}, "", false, false},
+		{"backspace, which removes the selected drawing", Key{Key: "Backspace", Code: "Backspace"}, "Backspace", true, true},
+		// The app's are L, P, I, R, G, the tools' T, F, H, J, V and C, and the others are the browser's.
 		{"alt 1, a tab in Chrome on Linux", Key{Key: "1", Code: "Digit1", Alt: true}, "", false, false},
 		{"alt D, the address bar on Windows", Key{Key: "d", Code: "KeyD", Alt: true}, "", false, false},
-		{"alt F, the menu on Windows", Key{Key: "f", Code: "KeyF", Alt: true}, "", false, false},
+		// Alt+F is Chrome's menu on Windows, and arms Fib retracement on TradingView's page (25.1), as here.
+		{"alt F, which arms Fib retracement", Key{Key: "f", Code: "KeyF", Alt: true}, "f", true, true},
+		{"option F on a Mac", Key{Key: "ƒ", Code: "KeyF", Alt: true}, "f", true, true},
 		{"option W", Key{Key: "∑", Code: "KeyW", Alt: true}, "", false, false},
 		{"alt shift I, Chrome's feedback", Key{Key: "I", Code: "KeyI", Alt: true, Shift: true}, "", false, false},
 		{"alt L with a Cyrillic letter", Key{Key: "д", Code: "KeyL", Alt: true}, "l", true, true},
@@ -89,6 +113,10 @@ func TestForward(t *testing.T) {
 		{"F11", Key{Key: "F11", Code: "F11"}, "", false, false},
 		{"F12", Key{Key: "F12", Code: "F12"}, "", false, false},
 		{"command T", Key{Key: "t", Code: "KeyT", Meta: true}, "", false, false},
+		{"command Z off a field, the drawings' undo", Key{Key: "z", Code: "KeyZ", Meta: true}, "z", true, true},
+		{"ctrl Z off a field", Key{Key: "z", Code: "KeyZ", Ctrl: true}, "z", true, true},
+		{"command Y off a field, the drawings' redo; the browser's own is Task D69's", Key{Key: "y", Code: "KeyY", Meta: true}, "y", true, false},
+		{"command shift Z off a field", Key{Key: "Z", Code: "KeyZ", Meta: true, Shift: true}, "", false, false},
 		{"control F", Key{Key: "f", Code: "KeyF", Ctrl: true}, "", false, false},
 		{"command option I", Key{Key: "ˆ", Code: "KeyI", Alt: true, Meta: true}, "", false, false},
 		{"command plus", Key{Key: "+", Code: "Equal", Meta: true}, "", false, false},
@@ -117,7 +145,6 @@ func TestForward(t *testing.T) {
 		{"paste in a field", Key{Key: "v", Code: "KeyV", Meta: true, OnTextArea: true}, "", false, false},
 		{"a new tab from a field", Key{Key: "t", Code: "KeyT", Meta: true, OnTextArea: true}, "", false, false},
 		{"z in a field", Key{Key: "z", Code: "KeyZ", OnTextArea: true}, "", false, false},
-		{"undo with no field", Key{Key: "z", Code: "KeyZ", Meta: true}, "", false, false},
 		{"an input method", Key{Key: "Process", Code: "KeyK"}, "", false, false},
 		{"a dead key", Key{Key: "Dead", Code: "Equal"}, "", false, false},
 		{"composing", Key{Key: "k", Code: "KeyK", Composing: true}, "", false, false},
@@ -192,5 +219,16 @@ func TestDigitsOfAllScripts(t *testing.T) {
 	}
 	if n%10 != 0 {
 		t.Errorf("there are %d digits", n)
+	}
+}
+
+// ⌥⇧R reaches the app once Rectangle is built, with its Shift: it arms the tool.
+func TestOptionShiftRArmsRectangle(t *testing.T) {
+	if !drawings.Built("rect") {
+		t.Cleanup(drawings.Override("rect", drawings.Behaviour{}))
+	}
+	key, forward, cancel := Forward(Key{Key: "‰", Code: "KeyR", Alt: true, Shift: true})
+	if key != "r" || !forward || !cancel || !ForwardShift(key, true) {
+		t.Errorf("option shift R: %q %v %v", key, forward, cancel)
 	}
 }

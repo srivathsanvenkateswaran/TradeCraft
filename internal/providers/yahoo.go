@@ -1,15 +1,19 @@
 package providers
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"math"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"tradecraft/internal/httpx"
 	"tradecraft/internal/jsonx"
 	"tradecraft/internal/series"
 )
@@ -30,6 +34,22 @@ var yahooNative = map[string][2]string{
 	"1M":  {"1mo", "max"},
 }
 var yahooOrder = []string{"1m", "2m", "5m", "15m", "30m", "1h", "1D", "1W", "1M"}
+
+// yahooDepth is how far back Yahoo keeps bars of a native interval within the day, in seconds; it answers
+// "The requested range must be within the last 30 days" past it. Daily, weekly and monthly bars go back to
+// the first trade. Checked on 9 Dec 2026 (docs/data-sources.md).
+var yahooDepth = map[string]int64{
+	"1m": 30 * 86400, "2m": 60 * 86400, "5m": 60 * 86400, "15m": 60 * 86400, "30m": 60 * 86400, "1h": 730 * 86400,
+}
+
+// yahooMinuteWindow is what one request for 1m bars spans: Yahoo answers "Only 8 days worth of 1m granularity
+// data are allowed to be fetched per request" past 8 days, so a request for bars before a time asks a week at
+// a time.
+const yahooMinuteWindow = 7 * 86400
+
+// yahooEarliest is the earliest period1 asked for, 1 Jan 1900, as other Yahoo clients ask for the whole
+// history.
+const yahooEarliest = -2208988800
 
 // YahooAvailable reports false while Yahoo is rate limiting this connection.
 func YahooAvailable() bool { return time.Now().UnixMilli() > yahooDownUntil.Load() }
@@ -68,6 +88,7 @@ type yahooChart struct {
 		Result []struct {
 			Meta struct {
 				Gmtoffset            float64  `json:"gmtoffset"`
+				FirstTradeDate       *float64 `json:"firstTradeDate"`
 				RegularMarketTime    *float64 `json:"regularMarketTime"`
 				CurrentTradingPeriod struct {
 					Regular struct {
@@ -92,13 +113,18 @@ type yahooChart struct {
 	} `json:"chart"`
 }
 
-func yahooCandles(ctx context.Context, symbol, tf string, limit int, fresh bool) ([]series.Candle, error) {
+// yahooCandles is up to limit bars of symbol on tf; with end (UTC seconds, 0 for none), the bars that opened
+// before it (yahooBefore).
+func yahooCandles(ctx context.Context, symbol, tf string, limit int, fresh bool, end int64) ([]series.Candle, error) {
 	if !YahooAvailable() {
 		return nil, errors.New("Yahoo is rate limiting this connection (retrying in a few minutes)")
 	}
 	base := series.NativeBase(tf, yahooOrder)
 	if base == "" {
 		return nil, errors.New("Yahoo can't build a " + tf + " chart")
+	}
+	if end > 0 {
+		return yahooBefore(ctx, symbol, base, tf, limit, end)
 	}
 	iv := yahooNative[base]
 	var j yahooChart
@@ -126,6 +152,78 @@ func yahooCandles(ctx context.Context, symbol, tf string, limit int, fresh bool)
 		ranOut(ctx)
 	}
 	return finishTf(out, base, tf, limit), nil
+}
+
+// yahooBefore is yahooCandles' bars of the native interval base before end, in windows from period1 to
+// period2 = end. A window reaches as far back as want bars of a market open 6.5 hours a day go; 1m comes a
+// week at a time (yahooMinuteWindow), window after window, until there are want bars. Yahoo keeps bars within
+// the day only so far back (yahooDepth): a window that reaches it, or an end past it, has run out, and so has
+// one that starts before the first trade.
+func yahooBefore(ctx context.Context, symbol, base, tf string, limit int, end int64) ([]series.Candle, error) {
+	ratio := ratioFor(tf, base)
+	want := limit*ratio + ratio
+	oldest := int64(yahooEarliest)
+	if depth := yahooDepth[base]; depth > 0 {
+		oldest = time.Now().Unix() - depth + 3600 // an hour inside it, for the time the requests take
+		if end <= oldest {
+			ranOut(ctx)
+			return nil, nil
+		}
+	}
+	window := int64(spanDays(base, want)) * 86400
+	if base == "1m" {
+		window = yahooMinuteWindow
+	}
+	var pages [][]series.Candle
+	for got, period2 := 0, end; got < want; {
+		period1 := max(period2-window, oldest)
+		var j yahooChart
+		err := getJSON(ctx, "https://query1.finance.yahoo.com/v8/finance/chart/"+encodeURIComponent(symbol)+
+			"?interval="+yahooNative[base][0]+"&period1="+strconv.FormatInt(period1, 10)+"&period2="+
+			strconv.FormatInt(period2, 10)+"&includePrePost=false", yahooHeaders, &j)
+		if err != nil && yahooNoData(err) && !series.IsIntraday(base) {
+			// "Data doesn't exist for startDate = …, endDate = …": the window is before the first trade.
+			mark("yahoo", true, nil)
+			ranOut(ctx)
+			break
+		}
+		if err != nil {
+			yahooFailed(err)
+			mark("yahoo", false, err)
+			return nil, err
+		}
+		bars, err := parseYahooChart(&j, base)
+		if err != nil {
+			return nil, err
+		}
+		mark("yahoo", true, nil)
+		pages = append(pages, bars)
+		got += len(bars)
+		// The window starts before the first trade, which is then among the bars.
+		if f := j.Chart.Result[0].Meta.FirstTradeDate; f != nil && !series.IsIntraday(base) && int64(*f) > period1 {
+			ranOut(ctx)
+			break
+		}
+		if period1 == oldest {
+			ranOut(ctx)
+			break
+		}
+		if base != "1m" {
+			break // one window, as long as want bars take
+		}
+		period2 = period1
+	}
+	// A day's bar is stamped at its date in the exchange's time, which east of UTC is the end's own date for
+	// a bar Yahoo sent before period2: left out before the last limit are taken.
+	out := slices.DeleteFunc(dedupe(joinPages(pages)), func(c series.Candle) bool { return c.Time >= end })
+	return finishTf(out, base, tf, limit), nil
+}
+
+// yahooNoData is whether err is Yahoo's 400 "Data doesn't exist for startDate = …, endDate = …", which it
+// answers for a window before the first trade; any other 400 (a symbol it doesn't know) isn't.
+func yahooNoData(err error) bool {
+	var e *httpx.Error
+	return errors.As(err, &e) && e.Status == 400 && bytes.Contains(e.Body, []byte("Data doesn't exist"))
 }
 
 // yahooRanOut is whether bars of the native interval base, as Yahoo sent them at now, start with the

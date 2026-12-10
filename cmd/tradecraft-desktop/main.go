@@ -3,6 +3,7 @@
 //
 //	go run ./cmd/tradecraft-desktop                         # the app, on the data folder paths.Resolve finds
 //	go run ./cmd/tradecraft-desktop -home /tmp/tc -port 0   # on another folder
+//	go run ./cmd/tradecraft-desktop -version                # print the version and exit, opening nothing
 //
 // The app is its data folder's only writer, and it serves the browser UI on the folder from the same process
 // (http://localhost:3777 or the next free port). Launched again on the folder, it brings the first window
@@ -54,6 +55,7 @@ import (
 	"tradecraft/internal/desktop/fonts"
 	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/desktop/theme"
+	"tradecraft/internal/version"
 )
 
 func main() {
@@ -64,6 +66,9 @@ func main() {
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%v\nRun it with -h for the flags.\n", err)
 		os.Exit(2)
+	}
+	if printVersion(o, os.Stdout) {
+		return
 	}
 	if o.gallery {
 		go func() {
@@ -110,6 +115,8 @@ type options struct {
 	home string // -home: the folder that holds data/, "" for paths.Resolve's rules
 	port int    // -port: the first port the server tries, 0 for any
 
+	version bool // -version: print the version and exit, before any window, lock or server
+
 	shell      bool                // -shell: the app's window on the fixture, for measurements (measured.go)
 	indicators []measuredIndicator // -indicators: on the measured shell's chart
 }
@@ -155,6 +162,7 @@ func parseFlags(args []string, help io.Writer) (*options, error) {
 	fs.StringVar(&o.home, "home", "", "the `folder` that holds data/ and custom/ (default: found as paths.Resolve says)")
 	fs.IntVar(&o.port, "port", 3777, "the first `port` the server tries; 0 for any free one")
 	fs.BoolVar(&o.shell, "shell", false, "with -fixture: open the app's window instead of the bare one, on the fixture's bars, with no server, no lock and its state in a temp folder, for measurements")
+	fs.BoolVar(&o.version, "version", false, "print the version and exit")
 	fs.Func("indicators", "with -shell: the indicators on the chart, as `id[:length],...` (e.g. ema:21,rsi,macd)", func(s string) (err error) {
 		o.indicators, err = parseIndicators(s)
 		return err
@@ -171,6 +179,10 @@ func parseFlags(args []string, help io.Writer) (*options, error) {
 	}
 	if fs.NArg() > 0 {
 		return nil, fmt.Errorf("%q isn't a flag; a bool is turned off with -name=false", fs.Arg(0))
+	}
+	if o.version {
+		// The version is all it says, whatever else the command line holds.
+		return &options{version: true}, nil
 	}
 	set := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
@@ -256,6 +268,15 @@ func checkShell(set map[string]bool) error {
 		return fmt.Errorf("-%s doesn't go with -shell", others[0])
 	}
 	return nil
+}
+
+// printVersion prints the version to w when -version asks for it, and reports whether it did: main then
+// stops before any window, lock or server. The release calls the desktop app "tradecraft".
+func printVersion(o *options, w io.Writer) bool {
+	if o.version {
+		fmt.Fprintln(w, version.Line("tradecraft"))
+	}
+	return o.version
 }
 
 // runGallery shows the widget kit's gallery in w until the window is closed.

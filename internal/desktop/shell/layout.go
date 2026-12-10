@@ -21,6 +21,7 @@ import (
 type regions struct {
 	header, gap, chart, bottom    image.Rectangle
 	sideGap, side, sideLine, rail image.Rectangle
+	tools, toolsGap               image.Rectangle // the drawing column and the gap right of it (drawbar.go)
 }
 
 // regionsOf is the regions of a window of size px, with a side panel of side dp, 0 for none, and the rail
@@ -35,6 +36,7 @@ func regionsOf(gtx layout.Context, size image.Point, side int, rail bool) region
 		chart:  image.Rect(0, top, size.X, bar),
 		bottom: image.Rect(0, bar, size.X, size.Y),
 	}
+	columnRegions(gtx, &r, size, top)
 	if !rail {
 		return r
 	}
@@ -69,6 +71,9 @@ func (s *Shell) layoutRegions(gtx layout.Context) {
 	s.bottomBarEvents(gtx)
 	s.watchQuotes(gtx.Now, !r.side.Empty())
 	s.watchlistEvents(gtx)
+	s.drawBarEvents(gtx)
+	s.drawToolbarEvents(gtx)
+	s.chartMenuEvents(gtx)
 	s.layoutHeader(gtx, r.header)
 	paint.FillShape(gtx.Ops, s.th.Page, clip.Rect(r.gap).Op())
 	cgtx := gtx
@@ -76,6 +81,10 @@ func (s *Shell) layoutRegions(gtx layout.Context) {
 	t := op.Offset(r.chart.Min).Push(gtx.Ops)
 	s.chart.Layout(cgtx)
 	t.Pop()
+	s.placeInstant()
+	s.drawEvents(gtx)
+	s.layoutDrawBar(gtx)
+	s.layoutDrawToolbar(gtx)
 	s.watchRange()
 	s.layoutBottomBar(gtx, r.bottom)
 	s.legendEvents()
@@ -83,7 +92,9 @@ func (s *Shell) layoutRegions(gtx layout.Context) {
 	s.anchorEvents()
 	s.legendTooltip(gtx, r.chart.Min)
 	s.scaleTooltip(gtx, r.chart.Min)
+	s.navTooltip(gtx, r.chart.Min)
 	s.pressOnChart(gtx, r.chart)
+	s.layoutTextBox(gtx) // over the chart, and its handler for presses
 	s.layoutMessage(gtx)
 	s.layoutSide(gtx)
 	left, right := roundedCorners(r.chart, gtx.Constraints.Max.X)

@@ -88,12 +88,15 @@ export const FIB_LEVELS = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1, 1.618];
 const isPoint = (p) => Number.isFinite(p?.time) && Number.isFinite(p?.price);
 
 /**
- * Whether this page draws d and lets it be selected: a type it has a tool for, not hidden, and with as
- * many points as the tool reads, each with a finite time and price. Any other drawing, which a newer
- * version or the desktop app wrote or which a file got by hand, stays in the file as it is.
+ * Whether this page draws d and lets it be selected: a type it has a tool for, not hidden, on the price pane
+ * (no "pane": the desktop app's drawings in an indicator's pane have its uid there, and this page has nowhere
+ * to draw them), and with as many points as the tool reads, each with a finite time and price. Any other
+ * drawing, which a newer version or the desktop app wrote or which a file got by hand, stays in the file as it
+ * is.
  */
 export function isShown(d) {
   if (d === null || typeof d !== "object" || d.type === "cursor" || !Object.hasOwn(TOOL_BY_ID, d.type)) return false;
+  if (typeof d.pane === "string" && d.pane !== "") return false;
   const p = d.points;
   return d.hidden !== true && Array.isArray(p) && p.length >= TOOL_BY_ID[d.type].points && p.every(isPoint);
 }
@@ -275,6 +278,8 @@ export class DrawingLayer {
     }));
     if (pts.some((p) => p.x == null || p.y == null)) return;
     const color = d.color || COLORS.line;
+    // The desktop app's Background check box, unticked (style.fillVisible: false): no fill.
+    const filled = !(d.style && d.style.fillVisible === false);
     ctx.strokeStyle = color;
     ctx.fillStyle = color;
     ctx.lineWidth = active ? 2 : 1.5;
@@ -352,22 +357,26 @@ export class DrawingLayer {
           const off =
             c.y - (a.y + ((b.y - a.y) * (c.x - a.x)) / (b.x - a.x || 1));
           line(a.x, a.y + off, b.x, b.y + off);
-          ctx.globalAlpha = 0.08;
-          ctx.beginPath();
-          ctx.moveTo(a.x, a.y);
-          ctx.lineTo(b.x, b.y);
-          ctx.lineTo(b.x, b.y + off);
-          ctx.lineTo(a.x, a.y + off);
-          ctx.closePath();
-          ctx.fill();
-          ctx.globalAlpha = 1;
+          if (filled) {
+            ctx.globalAlpha = 0.08;
+            ctx.beginPath();
+            ctx.moveTo(a.x, a.y);
+            ctx.lineTo(b.x, b.y);
+            ctx.lineTo(b.x, b.y + off);
+            ctx.lineTo(a.x, a.y + off);
+            ctx.closePath();
+            ctx.fill();
+            ctx.globalAlpha = 1;
+          }
         }
         break;
       }
       case "rect": {
-        ctx.globalAlpha = 0.12;
-        ctx.fillRect(a.x, a.y, b.x - a.x, b.y - a.y);
-        ctx.globalAlpha = 1;
+        if (filled) {
+          ctx.globalAlpha = 0.12;
+          ctx.fillRect(a.x, a.y, b.x - a.x, b.y - a.y);
+          ctx.globalAlpha = 1;
+        }
         ctx.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y);
         break;
       }
@@ -393,7 +402,7 @@ export class DrawingLayer {
       case "measure": {
         const up = b.price >= a.price;
         ctx.fillStyle = (up ? COLORS.up : COLORS.down) + "0.15)";
-        ctx.fillRect(a.x, a.y, b.x - a.x, b.y - a.y);
+        if (filled) ctx.fillRect(a.x, a.y, b.x - a.x, b.y - a.y);
         ctx.strokeStyle = (up ? COLORS.up : COLORS.down) + "1)";
         line((a.x + b.x) / 2, a.y, (a.x + b.x) / 2, b.y);
         const bars = Math.round(

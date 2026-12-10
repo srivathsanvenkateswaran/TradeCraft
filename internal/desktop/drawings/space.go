@@ -22,6 +22,7 @@ type Space interface {
 	CloseOnly() bool                 // the chart draws one price a bar, its close: Line and the types like it
 	Visible() (first, last int)      // the bars wholly in view, for a position's default size; last < first without any
 	MinMove() float64                // the price step: 10^-decimals
+	LogScale() bool                  // the price scale is logarithmic
 	PriceText(v float64) string      // a price as the price axis writes it: "65,789.43"
 	VolumeText(v float64) string     // a volume as the legend writes it: "532.38 K"
 }
@@ -100,6 +101,7 @@ func (l Linear) Size() Pt            { return Pt{l.W, l.H} }
 func (l Linear) BarSpacing() float64 { return l.Spacing }
 func (l Linear) MinMove() float64    { return l.Min }
 func (l Linear) CloseOnly() bool     { return l.Closes }
+func (l Linear) LogScale() bool      { return l.Log }
 
 func (l Linear) Bar(i int) (series.Candle, bool) {
 	if i < 0 || i >= len(l.Bars) {

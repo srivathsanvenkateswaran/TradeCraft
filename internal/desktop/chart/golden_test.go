@@ -18,6 +18,7 @@ import (
 
 	"gioui.org/f32"
 	"gioui.org/font"
+	"gioui.org/io/input"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -28,9 +29,11 @@ import (
 	"tradecraft/internal/desktop/chart/dash"
 	"tradecraft/internal/desktop/chart/fixture"
 	"tradecraft/internal/desktop/chart/scale"
+	"tradecraft/internal/desktop/drawings"
 	"tradecraft/internal/desktop/goldentest"
 	"tradecraft/internal/desktop/theme"
 	"tradecraft/internal/series"
+	"tradecraft/internal/state"
 	"tradecraft/internal/ta"
 )
 
@@ -68,7 +71,70 @@ func goldenChart(gc goldenCase) *Chart {
 	if gc.Engine != "" {
 		c.SetStudies(engineGoldenStudies(gc.Engine, c.disp.bars))
 	}
+	if gc.Drawings {
+		c.SetDrawings(drawingsGolden(bars), 1)
+	}
+	if gc.Selected {
+		c.Select("a")
+	}
+	if gc.Lines != "" {
+		ds, sel := linesGolden(gc.Lines, bars)
+		c.SetDrawings(ds, 1)
+		c.Select(sel)
+	}
+	if gc.Boxes != "" {
+		ds, sel, tr := boxesGolden(gc.Boxes, bars)
+		c.SetDrawings(ds, 1)
+		c.Select(sel)
+		if tr.set > 0 {
+			c.drawIn.trans = tr
+			c.showTransient()
+		}
+	}
+	if gc.Levels != "" {
+		ds, sel := levelsGolden(gc.Levels, bars)
+		c.SetDrawings(ds, 1)
+		c.Select(sel)
+	}
+	if gc.Positions != "" {
+		ds, sel := positionsGolden(gc.Positions, bars)
+		c.SetDrawings(ds, 1)
+		c.Select(sel)
+	}
+	if gc.Texts != "" {
+		ds, sel := textsGolden(gc.Texts, bars, gc.Theme.Tokens.Name == theme.Dark.Name)
+		c.SetDrawings(ds, 1)
+		c.Select(sel)
+	}
 	return c
+}
+
+// drawingsGolden is Trendlines over the last bars of the fixture: one as TradingView draws a new one, then
+// one dashed 1 dp in red, one dotted 3 dp in green and flat, one upright 4 dp in orange, one dashed from 5,000
+// bars back that the pane's left edge cuts, and one to two bars past the last.
+func drawingsGolden(bars []series.Candle) []drawings.Drawing {
+	n := len(bars)
+	at := func(i int) float64 { return float64(bars[n-1].Time + int64(i-(n-1))*3600) }
+	line := func(id string, i0 int, p0 float64, i1 int, p1 float64, col string, st *state.Style) drawings.Drawing {
+		d, ok := drawings.Decode(state.Drawing{
+			ID: &id, Type: new("trend"), Color: &col, Style: st,
+			Points: []state.Point{{Time: new(at(i0)), Price: new(p0)}, {Time: new(at(i1)), Price: new(p1)}},
+		})
+		if !ok {
+			panic(id)
+		}
+		return d
+	}
+	b := func(i int) series.Candle { return bars[i] }
+	mid := (b(n-60).High + b(n-60).Low) / 2
+	return []drawings.Drawing{
+		line("a", n-120, b(n-120).Low, n-30, b(n-30).High, "#2962ff", nil),
+		line("b", n-100, b(n-100).High, n-10, b(n-10).Close, "#f23645", &state.Style{Width: new(1.0), Dash: new("dashed")}),
+		line("c", n-140, mid, n-50, mid, "#089981", &state.Style{Width: new(3.0), Dash: new("dotted")}),
+		line("d", n-70, b(n-70).Low, n-70, b(n-70).High, "#ff9800", &state.Style{Width: new(4.0)}),
+		line("e", n-5000, b(n-5000).Close, n-80, b(n-80).Close, "#9c27b0", &state.Style{Dash: new("dashed")}),
+		line("f", n-20, b(n-20).Close, n+1, b(n-1).Close, "#2962ff", nil),
+	}
 }
 
 // engineGoldenStudies is the studies of the images with indicators as the engine computes them on bars,
@@ -221,6 +287,61 @@ func renderChart(t *testing.T, c *Chart, size image.Point, scale float32) *image
 	return goldentest.Render(t, &ops, layoutChart(t, c, &ops, size, scale))
 }
 
+// renderOnHandle draws c as renderChart does, with the pointer on the second handle of the selected drawing
+// "a" instead: its ring, and the crosshair's labels over the drawing's marks on the axes.
+func renderOnHandle(t *testing.T, c *Chart, size image.Point, scale float32) *image.RGBA {
+	t.Helper()
+	var ops op.Ops
+	px := layoutChart(t, c, &ops, size, scale)
+	i := c.shownIndex("a")
+	if i < 0 || len(c.draw.handles[i]) < 2 {
+		t.Fatal("drawing a has no second handle")
+	}
+	h := c.draw.handles[i][1].At
+	c.SetHover(f32.Pt(float32(h.X*c.last.ratio), float32(h.Y*c.last.ratio)))
+	c.setDrawHover("a", 1) // what a move of the pointer there does
+	ops.Reset()
+	c.Layout(layout.Context{
+		Ops:         &ops,
+		Constraints: layout.Exact(px),
+		Metric:      unit.Metric{PxPerDp: scale, PxPerSp: scale},
+		Now:         time.Unix(0, 0),
+	})
+	return goldentest.Render(t, &ops, px)
+}
+
+// renderOnHint draws c as renderChart does, with the pointer on the middle of the selected Trendline "a"
+// instead, which shows its "Add text" there.
+func renderOnHint(t *testing.T, c *Chart, size image.Point, scale float32) *image.RGBA {
+	t.Helper()
+	var ops op.Ops
+	px := layoutChart(t, c, &ops, size, scale)
+	i := c.shownIndex("a")
+	if i < 0 || len(c.draw.scenes[i].Lines) == 0 {
+		t.Fatal("there is no line a")
+	}
+	l := c.draw.scenes[i].Lines[0]
+	at := f32.Pt(float32((l.A.X+l.B.X)/2*c.last.ratio), float32((l.A.Y+l.B.Y)/2*c.last.ratio))
+	// With input, which the chart keeps the drawing under the pointer with: a layout without it is one under a
+	// modal dialog, where nothing is under the pointer. A new router's first frame cancels the pointer, so the
+	// second is drawn.
+	var r input.Router
+	for range 2 {
+		c.SetHover(at)
+		c.setDrawHover("a", -1) // what a move of the pointer there does
+		ops.Reset()
+		c.Layout(layout.Context{
+			Ops:         &ops,
+			Constraints: layout.Exact(px),
+			Metric:      unit.Metric{PxPerDp: scale, PxPerSp: scale},
+			Now:         time.Unix(0, 0),
+			Source:      r.Source(),
+		})
+		r.Frame(&ops)
+	}
+	return goldentest.Render(t, &ops, px)
+}
+
 // renderInPane draws c as renderChart does, with the crosshair in its first indicator pane instead, 60%
 // across it and 40% down.
 func renderInPane(t *testing.T, c *Chart, size image.Point, scale float32) *image.RGBA {
@@ -282,7 +403,7 @@ func TestGolden(t *testing.T) {
 		cases = goldenCases(types...)
 	}
 	goldentest.Require(t)
-	ways := drawings // both have to match the same image
+	ways := rectWays // both have to match the same image
 	if !goldentest.Comparing() {
 		ways = ways[:1] // what is written is drawn as the app draws it
 	}
@@ -293,10 +414,16 @@ func TestGolden(t *testing.T) {
 				c.BatchPaths = way.batchPaths
 				img := renderChart
 				switch {
+				case gc.Controls != "":
+					img = renderControls(gc)
+				case gc.Selected:
+					img = renderOnHandle
 				case gc.Legend:
 					img = renderLegend
 				case gc.Engine != "":
 					img = renderInPane
+				case gc.Texts == "line-hint":
+					img = renderOnHint
 				}
 				goldentest.CheckDrawn(t, goldenDir, gc.Name, way.name, img(t, c, goldenSize, gc.Scale))
 			})

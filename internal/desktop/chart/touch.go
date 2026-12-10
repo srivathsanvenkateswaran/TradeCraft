@@ -14,9 +14,10 @@ const leastSpread = 10
 
 // finger is one that was put on a pane's plot and is still down.
 type finger struct {
-	id   pointer.ID
-	pos  f32.Point // in the chart's local device pixels
-	pane int       // numbered as frame.paneAt
+	id    pointer.ID
+	pos   f32.Point // in the chart's local device pixels
+	pane  int       // numbered as frame.paneAt
+	draws bool      // it sets a drawing's point or drags a drawing, and doesn't pan
 }
 
 // pair is what the first two fingers started from. The zero value is before their first move.
@@ -37,10 +38,26 @@ func (c *Chart) touch(e pointer.Event, r float64) {
 	switch e.Kind {
 	case pointer.Press:
 		c.hovering, c.dragging = false, false // the mouse's crosshair and drag, where there is a mouse too
+		c.setFinger(true)
 		if i >= 0 || !c.inPlot(e.Position) {
 			return
 		}
-		c.fingers = append(c.fingers, finger{e.PointerID, e.Position, c.last.paneAt(e.Position.Y)})
+		// A second finger while the first one sets a point, or holds a drawing it hasn't moved, makes a pinch
+		// of the two: the first one's press on the drawings is undone.
+		if len(c.fingers) == 1 && c.fingers[0].draws && c.dropFingerPress() {
+			c.fingers[0].draws = false
+		}
+		// The first finger can be a press on the drawings, as the mouse's button.
+		draws := len(c.fingers) == 0 && c.drawPress(e.Position, modsOf(e.Modifiers), true)
+		c.fingers = append(c.fingers, finger{e.PointerID, e.Position, c.last.paneAt(e.Position.Y), draws})
+		if draws {
+			return
+		}
+		if len(c.fingers) == 1 {
+			c.holdPress(e.Position, true, e.PointerID) // a hold shows the bar's values (holdtip.go)
+		} else {
+			c.holdEnd() // a second finger: a pinch
+		}
 		c.pick.pressed = c.pick.on && ready && len(c.fingers) == 1
 		c.pick.at = e.Position
 	case pointer.Drag:
@@ -48,6 +65,19 @@ func (c *Chart) touch(e pointer.Event, r float64) {
 			return
 		}
 		f := &c.fingers[i]
+		if f.draws {
+			f.pos = e.Position
+			c.drawDrag(e.Position, modsOf(e.Modifiers))
+			return
+		}
+		if c.fingers[0].draws {
+			f.pos = e.Position // the first finger drags a drawing: the others wait, and keep their places
+			return
+		}
+		if c.holdTip.finger && c.holdTip.id == e.PointerID && c.holdMove(e.Position) {
+			f.pos = e.Position // the values tooltip follows the finger, and the chart doesn't pan
+			return
+		}
 		from := f.pos
 		if ready && len(c.fingers) > 1 && c.pair == (pair{}) {
 			x, spread := c.grip(r)
@@ -70,6 +100,12 @@ func (c *Chart) touch(e pointer.Event, r float64) {
 	case pointer.Release:
 		if i < 0 {
 			return
+		}
+		if c.fingers[i].draws {
+			c.drawRelease(e.Position, modsOf(e.Modifiers))
+		}
+		if c.holdTip.finger && c.holdTip.id == e.PointerID {
+			c.holdEnd()
 		}
 		c.fingers = slices.Delete(c.fingers, i, i+1)
 		if i < 2 {

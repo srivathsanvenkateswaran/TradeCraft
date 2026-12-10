@@ -13,11 +13,12 @@ func TestShortcutLabels(t *testing.T) {
 		mac, others string
 	}{
 		{Shortcut{key.ModAlt, "T"}, "⌥T", "Alt + T"},
-		{Shortcut{key.ModShortcut | key.ModAlt, "H"}, "⌥⌘H", "Ctrl + Alt + H"},
+		// ⌘ first, as tradingview.com prints Hide all's ⌘ + ⌥ + H (24.3), and as Ctrl comes first elsewhere.
+		{Shortcut{key.ModShortcut | key.ModAlt, "H"}, "⌘⌥H", "Ctrl + Alt + H"},
 		{Shortcut{key.ModAlt | key.ModShift, "R"}, "⌥⇧R", "Alt + Shift + R"},
 		{Shortcut{0, "Enter"}, "Enter", "Enter"},
 		{Shortcut{key.ModCommand, "C"}, "⌘C", "Ctrl + C"},
-		{Shortcut{key.ModShortcut | key.ModShift, "⌫"}, "⇧⌘⌫", "Ctrl + Shift + ⌫"},
+		{Shortcut{key.ModShortcut | key.ModShift, "⌫"}, "⌘⇧⌫", "Ctrl + Shift + ⌫"},
 		{Shortcut{}, "", ""},
 	} {
 		if got := tc.s.Label("darwin"); got != tc.mac {
@@ -38,7 +39,8 @@ func TestShortcutParts(t *testing.T) {
 		mac, others []string
 	}{
 		{Shortcut{key.ModAlt, "T"}, []string{"⌥", "T"}, []string{"Alt", "T"}},
-		{Shortcut{key.ModShortcut | key.ModShift, "⌫"}, []string{"⇧", "⌘", "⌫"}, []string{"Ctrl", "Shift", "⌫"}},
+		{Shortcut{key.ModShortcut | key.ModShift, "⌫"}, []string{"⌘", "⇧", "⌫"}, []string{"Ctrl", "Shift", "⌫"}},
+		{Shortcut{key.ModShortcut | key.ModAlt, "H"}, []string{"⌘", "⌥", "H"}, []string{"Ctrl", "Alt", "H"}},
 		{Shortcut{0, "/"}, []string{"/"}, []string{"/"}},
 		{Shortcut{}, nil, nil},
 	} {

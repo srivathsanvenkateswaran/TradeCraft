@@ -62,6 +62,7 @@ func testBars(n int) []series.Candle {
 
 func testChart() *Chart {
 	c := New(shaper, Dark)
+	c.draw.recording = true // the drawing layer's tests read what it drew
 	c.SetSeries(&Data{Symbol: "TEST:X", Tf: "1h", Provider: "test", Bars: testBars(2000), Time: scale.TimeFormat{TimeVisible: true}})
 	return c
 }

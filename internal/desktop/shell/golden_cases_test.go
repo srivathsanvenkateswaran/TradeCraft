@@ -63,6 +63,10 @@ var goldenScenes = []string{
 	"scale-pane",            // the RSI pane's A just clicked off, the pointer still on it
 }
 
+// addGoldenScenes adds scenes to goldenScenes, from another file's init: a stage's own images in a file of its
+// own, whose poses a file with the golden build tag adds to goldenPoses.
+func addGoldenScenes(names ...string) { goldenScenes = append(goldenScenes, names...) }
+
 // The plan's names for the dialogs' images are other scenes here: its shell-picker is indicators-ma, its
 // shell-ind-settings is settings and its shell-ind-style is settings-palette, each of an RSI, whose Inputs
 // have a source and whose Style has two lines.

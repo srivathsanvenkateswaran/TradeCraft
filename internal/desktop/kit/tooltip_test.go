@@ -565,3 +565,24 @@ func TestTooltipLooksForItsButtonOnce(t *testing.T) {
 		t.Errorf("%d lookups after the window got another size", h.lookups-lookups)
 	}
 }
+
+// A tip's Gap puts it that far from what it is for, in place of the usual 4 dp: the selected drawing's
+// toolbar has its tooltips 2 dp over the card (measured on 2026-12-09).
+func TestATipsGap(t *testing.T) {
+	h := &Host{}
+	th := NewTheme(theme.Dark, shaper)
+	th.Host = h
+	b := &Button{Kind: Bar, Label: "B", Tip: Tip{Name: "Two over it", Side: Above, Gap: 2}}
+	w := kittest.New(t, image.Pt(400, 200), 1, func(gtx layout.Context) {
+		bgtx := gtx
+		bgtx.Constraints.Min = image.Point{}
+		off := op.Offset(image.Pt(100, 100)).Push(gtx.Ops)
+		b.Layout(bgtx, th)
+		off.Pop()
+		h.Layout(gtx, th)
+	})
+	show(w, 110, 110)
+	if r := tipRect(t, w, 1, "Two over it", ""); r.Max.Y != 100-2 {
+		t.Errorf("the tooltip ends at %d, want 98", r.Max.Y)
+	}
+}

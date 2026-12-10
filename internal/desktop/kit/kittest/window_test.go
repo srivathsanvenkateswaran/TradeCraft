@@ -425,3 +425,46 @@ func TestAdvanceStopsAtEachWakeup(t *testing.T) {
 		t.Errorf("it is %v, want 1s", got)
 	}
 }
+
+// pressesOn lays out a window whose whole area records its presses and releases.
+func pressesOn(t *testing.T) (*Window, *[]pointer.Event) {
+	tag := new(int)
+	got := new([]pointer.Event)
+	w := New(t, image.Pt(200, 200), 1, func(gtx layout.Context) {
+		for {
+			e, ok := gtx.Event(pointer.Filter{Target: tag, Kinds: pointer.Press | pointer.Release})
+			if !ok {
+				break
+			}
+			*got = append(*got, e.(pointer.Event))
+		}
+		defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
+		event.Op(gtx.Ops, tag)
+	})
+	return w, got
+}
+
+func TestRightClickSendsTheSecondaryButton(t *testing.T) {
+	w, got := pressesOn(t)
+	w.RightClick(30, 40)
+	if len(*got) != 2 || (*got)[0].Buttons != pointer.ButtonSecondary || (*got)[0].Position != f32.Pt(30, 40) || (*got)[1].Kind != pointer.Release {
+		t.Errorf("the events are %v", *got)
+	}
+	*got = nil
+	w.ClickWith(50, 60, key.ModShift|key.ModShortcut)
+	if len(*got) != 2 || (*got)[0].Buttons != pointer.ButtonPrimary || (*got)[0].Modifiers != key.ModShift|key.ModShortcut {
+		t.Errorf("ClickWith's events are %v", *got)
+	}
+}
+
+func TestLongPressHoldsForItsTime(t *testing.T) {
+	w, got := pressesOn(t)
+	before := w.Now()
+	w.LongPress(10, 10, 600*time.Millisecond)
+	if len(*got) != 2 || (*got)[0].Source != pointer.Touch || (*got)[1].Time-(*got)[0].Time != 600*time.Millisecond {
+		t.Errorf("the events are %v", *got)
+	}
+	if w.Now().Sub(before) != 600*time.Millisecond {
+		t.Errorf("the window's clock went on by %v", w.Now().Sub(before))
+	}
+}

@@ -339,8 +339,12 @@ func TestFlyoutRows(t *testing.T) {
 		w.open()
 		card := m.popup.Rect()
 		button := image.Rectangle{Min: image.Pt(dp(100), dp(20)), Max: image.Pt(dp(100), dp(20)).Add(w.button.size)}
-		if card.Min != image.Pt(button.Max.X+dp(4), button.Min.Y) {
-			t.Errorf("at %d× the flyout is at %v, want 4 dp right of the button at %v", scale, card, button)
+		if card.Min != image.Pt(button.Max.X+dp(4), button.Min.Y-dp(6)) {
+			t.Errorf("at %d× the flyout is at %v, want 4 dp right of the button at %v and its first row level with it", scale, card, button)
+		}
+		// The shortcut's keys have a space between them on a Mac (24.4).
+		if _, ok := w.Find("⌥ T"); !ok {
+			t.Errorf("at %d× the row's keys aren't \"⌥ T\"", scale)
 		}
 		row, plain := w.rowAt(t, "Trendline"), w.rowAt(t, "Info line")
 		if row.Dy() != dp(40) || plain.Dy() != dp(40) {

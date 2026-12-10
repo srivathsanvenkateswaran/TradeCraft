@@ -16,8 +16,9 @@ type Shortcut struct {
 func (s Shortcut) IsZero() bool { return s == Shortcut{} }
 
 // Label is how the shortcut is printed on goos, a runtime.GOOS. On a Mac ("darwin") it is the glyphs of
-// the modifiers in the order ⌃ ⌥ ⇧ ⌘ and the key, with nothing between them: "⌥T". Elsewhere it is words
-// joined with " + ": "Alt + T".
+// the modifiers in the order ⌃ ⌘ ⌥ ⇧ and the key, with nothing between them: "⌥T", "⌘⌥H". That is
+// tradingview.com's order ("⌘ + ⌥ + H", 24.3), with ⌘ where Ctrl is elsewhere, not the macOS menus' ⌥⌘H: the
+// Mac's menu bar prints its own (macmenu). Elsewhere it is words joined with " + ": "Alt + T".
 //
 // key.ModShortcut is ⌘ on a Mac and Ctrl elsewhere, whatever it is on the machine that prints. So a
 // shortcut that is written with it reads right for both. ⌘ on its own is printed as Ctrl elsewhere. Only a
@@ -50,13 +51,11 @@ func (s Shortcut) Parts(goos string) []string {
 	}
 	if goos == "darwin" {
 		add(ctrl, "⌃", "")
+		add(command, "⌘", "")
 	} else {
 		add(ctrl || command, "", "Ctrl")
 	}
 	add(mods.Contain(key.ModAlt), "⌥", "Alt")
 	add(mods.Contain(key.ModShift), "⇧", "Shift")
-	if goos == "darwin" {
-		add(command, "⌘", "")
-	}
 	return append(parts, s.Key)
 }

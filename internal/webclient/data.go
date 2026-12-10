@@ -29,6 +29,17 @@ func (c *Client) Candles(ctx context.Context, symbol, tf string, limit int) (ser
 	return ch, nil
 }
 
+// CandlesBefore is GET /api/candles with end=. The server's 422 for a symbol whose sources can't give older
+// bars is shell.ErrNoHistory.
+func (c *Client) CandlesBefore(ctx context.Context, symbol, tf string, end int64, limit int) (series.Chart, error) {
+	var ch series.Chart
+	q := url.Values{"symbol": {symbol}, "tf": {tf}, "limit": {strconv.Itoa(limit)}, "end": {strconv.FormatInt(end, 10)}}
+	if err := c.get(ctx, "/api/candles", q, &ch); err != nil {
+		return series.Chart{}, err
+	}
+	return ch, nil
+}
+
 // Search is GET /api/search.
 func (c *Client) Search(ctx context.Context, q string) ([]shell.Symbol, error) {
 	var out []shell.Symbol

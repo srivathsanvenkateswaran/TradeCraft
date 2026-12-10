@@ -10,8 +10,9 @@ import (
 	"tradecraft/internal/state"
 )
 
-// Stack is an undo stack of T. The zero value is ready and keeps Limit entries, 100 when Limit is 0 (P,
-// until TradingView's count is measured). It is per window and isn't saved (design, "Undo in TradeCraft").
+// Stack is an undo stack of T. The zero value is ready and keeps every entry, as TradingView's (measurements
+// 30.6: it held 221); a Limit above 0 keeps that many. It is per window and isn't saved (design, "Undo in
+// TradeCraft").
 type Stack[T any] struct {
 	Limit   int
 	entries []T
@@ -20,22 +21,29 @@ type Stack[T any] struct {
 	gave    bool // false after a Push, a Clear or a Drop
 }
 
-func (s *Stack[T]) limit() int {
-	if s.Limit > 0 {
-		return s.Limit
-	}
-	return 100
-}
+// limit is how many entries the stack keeps, 0 for every one.
+func (s *Stack[T]) limit() int { return max(s.Limit, 0) }
 
 // Push adds an entry and drops what could be redone. Past the limit the oldest entry goes.
 func (s *Stack[T]) Push(e T) {
 	clear(s.entries[s.done:]) // let go of what the dropped entries hold
 	s.entries = append(s.entries[:s.done], e)
-	if over := len(s.entries) - s.limit(); over > 0 {
+	if over := len(s.entries) - s.limit(); s.limit() > 0 && over > 0 {
 		clear(s.entries[:over])
 		s.entries = s.entries[over:]
 	}
 	s.done, s.gave = len(s.entries), false
+}
+
+// Len is how many entries can be undone.
+func (s *Stack[T]) Len() int { return s.done }
+
+// EndRedo drops what could be redone, as Push does, without adding an entry: an edit that isn't written yet,
+// such as a new Text whose box is open, which TradingView's stack has as its own entry.
+func (s *Stack[T]) EndRedo() {
+	clear(s.entries[s.done:])
+	s.entries = s.entries[:s.done]
+	s.gave = false
 }
 
 // Undo is the entry to take back, which can then be redone.
@@ -85,6 +93,23 @@ func (s *Stack[T]) Drop() {
 		s.done--
 	}
 	s.gave = false
+}
+
+// Remove drops every entry for which drop is true, wherever it is, and keeps the others in their order with
+// what can be undone and redone of them: the zoom steps that another symbol's bars make meaningless.
+func (s *Stack[T]) Remove(drop func(T) bool) {
+	kept, done := s.entries[:0], 0
+	for i, e := range s.entries {
+		if drop(e) {
+			continue
+		}
+		if i < s.done {
+			done++
+		}
+		kept = append(kept, e)
+	}
+	clear(s.entries[len(kept):])
+	s.entries, s.done, s.gave = kept, done, false
 }
 
 // Clear empties the stack.

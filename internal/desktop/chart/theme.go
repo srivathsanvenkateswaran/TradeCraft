@@ -48,8 +48,15 @@ type Theme struct {
 	// The A and L buttons on the price axis, off: the letter, #dbdbdb and #000000, and the line around it,
 	// #464646 and #ebebeb. The other states are the tokens' and the legend buttons' (scalebuttons.go).
 	ScaleButtonText, ScaleButtonBorder color.NRGBA
-	Font                               font.Font
-	SmallWeight                        font.Weight // weight for text under 13 sp, except the time axis' bold marks; font.Normal by default
+	// The navigation buttons (30.8, 30.12): NavButton #222222 and #fff, NavButtonHover under the pointer, the same
+	// #222222 in the dark theme and #f2f2f2 in the light one, NavIcon #b8b8b8 and #000, and the shadow's black at
+	// NavShadow, 0.4 and 0.2.
+	NavButton, NavButtonHover, NavIcon color.NRGBA
+	NavShadow                          float64
+	// PlusHover is the crosshair's plus button under the pointer: #636363 and #555555 (30.12).
+	PlusHover   color.NRGBA
+	Font        font.Font
+	SmallWeight font.Weight // weight for text under 13 sp, except the time axis' bold marks; font.Normal by default
 }
 
 // ThemeFor builds the chart theme for a set of tokens. The fills of Area and Baseline are the tokens'
@@ -92,6 +99,11 @@ func ThemeFor(t theme.Tokens) Theme {
 		LegendNote:        theme.Hex("#f7a600"),
 		ScaleButtonText:   pick(theme.Hex("#dbdbdb"), theme.Hex("#000000")),
 		ScaleButtonBorder: pick(theme.Hex("#464646"), theme.Hex("#ebebeb")),
+		NavButton:         pick(theme.Hex("#222222"), theme.Hex("#ffffff")),
+		NavButtonHover:    pick(theme.Hex("#222222"), theme.Hex("#f2f2f2")),
+		PlusHover:         pick(theme.Hex("#636363"), theme.Hex("#555555")),
+		NavIcon:           pick(theme.Hex("#b8b8b8"), theme.Hex("#000000")),
+		NavShadow:         map[bool]float64{true: 0.4, false: 0.2}[t.Name == theme.Dark.Name],
 		Font:              font.Font{Typeface: fonts.Typeface},
 		SmallWeight:       font.Normal,
 	}

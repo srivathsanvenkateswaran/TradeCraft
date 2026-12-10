@@ -85,37 +85,37 @@ func TestDropTheEntryUndoGave(t *testing.T) {
 	}
 }
 
-func TestLimit(t *testing.T) {
+// The zero value keeps every entry: TradingView's stack held 221, and 121 ⌘Z took back all 120 moves of one
+// Trendline and the unlock before them (measurements 30.6).
+func TestNoLimit(t *testing.T) {
 	var s Stack[int]
-	for i := range 101 {
+	for i := range 300 {
 		s.Push(i)
 	}
 	n := 0
 	for {
-		e, ok := s.Undo()
-		if !ok {
+		if _, ok := s.Undo(); !ok {
 			break
 		}
 		n++
-		if e == 0 {
-			t.Error("the first push is still there")
-		}
 	}
-	if n != 100 {
-		t.Errorf("%d undos, want 100", n)
+	if n != 300 {
+		t.Errorf("%d undos, want 300", n)
 	}
-	small := Stack[int]{Limit: 2}
-	for i := range 5 {
+}
+
+func TestALimitStillCaps(t *testing.T) {
+	small := Stack[int]{Limit: 5}
+	for i := range 9 {
 		small.Push(i)
 	}
-	if e, _ := small.Undo(); e != 4 {
-		t.Errorf("Limit 2: %d", e)
-	}
-	if e, _ := small.Undo(); e != 3 {
-		t.Errorf("Limit 2: %d", e)
+	for want := 8; want >= 4; want-- {
+		if e, ok := small.Undo(); !ok || e != want {
+			t.Errorf("Limit 5: %d, %v, want %d", e, ok, want)
+		}
 	}
 	if _, ok := small.Undo(); ok {
-		t.Error("Limit 2 keeps more than two")
+		t.Error("Limit 5 keeps more than five")
 	}
 }
 
@@ -367,5 +367,24 @@ func TestSeveralDrawingsWithoutAnId(t *testing.T) {
 			t.Errorf("%s: %d of %d applied back", c.name, done, len(cs))
 		}
 		same(t, back, c.before)
+	}
+}
+
+// EndRedo drops what could be redone and keeps what can be undone.
+func TestEndRedo(t *testing.T) {
+	var s Stack[int]
+	s.Push(1)
+	s.Push(2)
+	s.Undo()
+	s.EndRedo()
+	if _, ok := s.CanRedo(); ok {
+		t.Error("2 can still be redone")
+	}
+	if e, ok := s.CanUndo(); !ok || e != 1 {
+		t.Errorf("the entry to undo is %v, %v", e, ok)
+	}
+	s.Drop() // after EndRedo, as after a Push, Drop does nothing
+	if e, _ := s.CanUndo(); e != 1 {
+		t.Errorf("Drop after EndRedo removed %v", e)
 	}
 }

@@ -118,9 +118,10 @@ type Dialog struct {
 
 	scroller scroller
 	bar      Scrollbar
-	over     bool // the pointer is over the body; its address is the tag of that handler
-	off      int  // how far the body is scrolled, in device pixels
-	most     int  // how far it can be
+	over     bool        // the pointer is over the body; its address is the tag of that handler
+	off      int         // how far the body is scrolled, in device pixels
+	most     int         // how far it can be
+	bodyAt   image.Point // where the body's origin was drawn last, in the card
 }
 
 // Open opens the dialog above everything else that h has. from is the button that opens it, as for
@@ -147,6 +148,10 @@ func (d *Dialog) Close(h *Host) {
 
 // Rect is where the card was drawn last, in pixels of the window.
 func (d *Dialog) Rect() image.Rectangle { return d.popup.Rect() }
+
+// BodyAt is where the body's origin was drawn last, in pixels of the window: what the body draws at a place
+// of its own is that far from the window's corner.
+func (d *Dialog) BodyAt() image.Point { return d.popup.Rect().Min.Add(d.bodyAt) }
 
 // IsOpen is whether the dialog is open.
 func (d *Dialog) IsOpen(h *Host) bool { return h != nil && h.IsOpen(&d.popup) }
@@ -317,7 +322,8 @@ func (d *Dialog) card(gtx layout.Context, th *Theme, width, maxHeight int) layou
 		event.Op(gtx.Ops, &d.over)
 		d.scroller.add(gtx.Ops)
 	}
-	at := op.Offset(image.Pt(left, top-off)).Push(gtx.Ops)
+	d.bodyAt = image.Pt(left, top-off)
+	at := op.Offset(d.bodyAt).Push(gtx.Ops)
 	body.Add(gtx.Ops)
 	at.Pop()
 	if d.most > 0 {
