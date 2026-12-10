@@ -297,8 +297,9 @@ The overview's bounds and what was measured so far, on the reference Mac (M-seri
 
 Still to measure, in the window with `perf.sh` on a quiet Mac (D18, step 5): idle frames and CPU over 10 s,
 the footprint at 20 s and 30 s with and without 200 and 1,000 generated Trendlines, panning's build and frame
-p99, and dragging one drawing. `perf.sh` needs a way to give the window generated drawings for that, which it
-doesn't have yet.
+p99, and dragging one drawing. `perf.sh drawings` gives the window generated drawings (`-shell -drawings N`: all 17
+tools in turn over the last 1,200 bars) and measures idle and panning with 200 and with 1,000. A live symbol
+with 200 drawings for 60 s and the drag of one drawing take a person.
 
 ## Generated fixture
 

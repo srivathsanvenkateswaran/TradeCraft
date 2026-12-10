@@ -144,6 +144,9 @@ program is in step 1's output. The other results are read in step 4.
    | `/app?bench=idle` | the frames of a page that nobody touches, with EMA 21 and RSI | 15 s |
    | `/app?bench=decode` | making bars of the server's answer, 21 times | 3 s |
    | `/app?bench=state` | changing a drawing of a state with 5,000, 20 times | 1 s |
+| `/app?bench=pan-drawings` | panning candles with 1,280 bars in view and 200 generated drawings, all 17 tools in turn | 10 s |
+| `/app?bench=idle-drawings` | the frames of a page that nobody touches, with the same 200 drawings | 15 s |
+| `/app?bench=memory-drawings` | the same idle page with 1,000 drawings: read `memoryMB` | 15 s |
 
    A result with `"hidden":true` doesn't count: the tab couldn't be seen for a while.
 

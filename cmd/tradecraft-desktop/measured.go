@@ -24,6 +24,7 @@ import (
 	"gioui.org/app"
 	"gioui.org/op"
 
+	"tradecraft/internal/desktop/bench"
 	"tradecraft/internal/desktop/chart/fixture"
 	"tradecraft/internal/desktop/live"
 	"tradecraft/internal/desktop/pinch"
@@ -114,7 +115,7 @@ func openMeasured(o *options, wake func()) (*measuredShell, error) {
 	if err != nil {
 		return nil, err
 	}
-	b, err := measuredState(o)
+	b, err := measuredState(o, bars)
 	if err != nil {
 		return nil, err
 	}
@@ -142,7 +143,7 @@ func openMeasured(o *options, wake func()) (*measuredShell, error) {
 // measuredState is the state.json that the flags say: one chart of the fixture's symbol and timeframe with
 // all of its bars, of the chart type and with the indicators of -type and -indicators, in the theme of
 // -theme, with the volume unless -volume=false.
-func measuredState(o *options) ([]byte, error) {
+func measuredState(o *options, bars []series.Candle) ([]byte, error) {
 	type indicator struct {
 		UID    string         `json:"uid"`
 		ID     string         `json:"id"`
@@ -156,12 +157,16 @@ func measuredState(o *options) ([]byte, error) {
 		}
 		inds = append(inds, indicator{UID: "m" + strconv.Itoa(i+1), ID: ind.id, Params: params})
 	}
-	return json.Marshal(map[string]any{
+	st := map[string]any{
 		"panes": []any{map[string]any{
 			"symbol": fixture.Symbol, "tf": fixture.Tf, "type": o.typ.ID(), "indicators": inds,
 		}},
 		"settings": map[string]any{"theme": o.theme.Name, "volume": o.volume, "bars": series.MaxBars},
-	})
+	}
+	if o.drawings > 0 { // -drawings: all 17 tools in turn over the last bars (bench.Drawings)
+		st["drawings"] = map[string]any{fixture.Symbol: bench.Drawings(bars, o.drawings)}
+	}
+	return json.Marshal(st)
 }
 
 // close stops the shell, then the state, and removes the temp folder.

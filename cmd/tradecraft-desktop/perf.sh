@@ -4,6 +4,7 @@
 #   cmd/tradecraft-desktop/perf.sh              all chart types, about 35 minutes
 #   cmd/tradecraft-desktop/perf.sh candles pnf  only these
 #   cmd/tradecraft-desktop/perf.sh shell        the whole window instead, about 4 minutes (see below)
+#   cmd/tradecraft-desktop/perf.sh drawings     the whole window with 200 and 1,000 generated drawings, about 4 minutes
 #
 # It opens one window after another, each of which comes to the front. Leave them uncovered, keep the
 # pointer out of them and don't run anything heavy next to them. Ctrl-C stops it and the app.
@@ -21,6 +22,11 @@
 # the network, BINANCE:BTCUSDT on 1D idle, where the last bar is open and its countdown asks for a frame a
 # second: the app on a temp -home with -port 0 and the side panel closed, and 1a's bare window. Nothing
 # reads or writes the data folder or uses the app's usual ports.
+#
+# With drawings it measures the app's whole window (-shell -drawings) with stage 2's drawings on the chart,
+# all 17 tools in turn over the last bars: idle with 200 and with 1,000 (footprint at 20 s and 29 s, CPU and
+# frames over 10 s) and panning 1,280 bars with 200 and with 1,000. A live symbol and dragging one drawing
+# aren't in it: they take a person (docs/desktop-perf.md, "Stage 2: drawings").
 #
 # BENCH and HOLD change how long it pans and how long it is still then (15s and 30s), to try the script.
 set -eu
@@ -57,6 +63,10 @@ section=types
 if [ "${1:-}" = shell ]; then
 	[ $# -eq 1 ] || die "shell measures the whole window and takes no chart types"
 	section=shell
+	shift
+elif [ "${1:-}" = drawings ]; then
+	[ $# -eq 1 ] || die "drawings measures the whole window and takes no chart types"
+	section=drawings
 	shift
 fi
 for type; do
@@ -239,6 +249,15 @@ shell_idle() {
 }
 
 echo "perf.sh: $(sysctl -n machdep.cpu.brand_string), macOS $(sw_vers -productVersion), commit $(git -C "$root" describe --always --dirty)" >&2
+if [ "$section" = drawings ]; then
+	row 'Run' 'Most bars in view' 'Build p99' 'Frame p99' 'fps' 'Peak footprint, MB' 'Footprint, MB' 'Idle over 10 s'
+	row --- ---: ---: ---: ---: ---: ---: ---:
+	for n in 200 1000; do
+		shell_idle "Shell, fixture, idle, $n drawings" -shell -fixture "$fixture" -drawings "$n"
+		shell_pan "Shell, panning 1,280 bars, $n drawings" -bench-bars 1280 -drawings "$n"
+	done
+	exit 0
+fi
 if [ "$section" = shell ]; then
 	# The live run's home: the chart BINANCE:BTCUSDT on 1D without indicators, and the side panel closed, so
 	# that what it measures beside the bare window is the countdown's frames and not the watchlist's quotes.
