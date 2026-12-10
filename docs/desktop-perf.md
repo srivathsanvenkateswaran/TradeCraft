@@ -304,7 +304,7 @@ doesn't have yet.
 
 Every table above was measured on 50,000 hourly bars recorded from Binance. Since stage 5's first pull request the
 fixture file (`internal/desktop/chart/fixture/btcusdt-1h-50k.csv.gz`, same name and shape) holds generated bars:
-the same 50,000 rows, but with prices between about 9,800 and 69,800 where the recorded ones ran higher, twelve
+the same 50,000 rows, but with prices between about 9,800 and 69,800, twelve
 stretches of up to 48 hours with no bars, which an exchange outage leaves and the recorded file never had, and a
 symbol that reads `DEMO`. The bar count, which sets what a frame builds, is the same. The tables above stay as
 they were measured; the run on the generated bars is below, with the same commands (`cmd/tradecraft-desktop/perf.sh`).
