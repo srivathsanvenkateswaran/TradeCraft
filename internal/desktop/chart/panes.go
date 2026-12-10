@@ -163,7 +163,8 @@ func (c *Chart) paneOwners() []string {
 }
 
 // followPanes puts the dragged shares in the order of the panes the chart has now: a pane that stays keeps its
-// share, and a new one gets the default share beside the price pane's (P: TradingView keeps the others' heights).
+// share, one that went is remembered, one that comes back gets its share again, and a new one gets the default
+// share beside the price pane's (P: TradingView keeps the others' heights).
 func (c *Chart) followPanes() {
 	if c.paneW == nil {
 		return
@@ -172,12 +173,24 @@ func (c *Chart) followPanes() {
 	if slices.Equal(own, c.paneWOwn) {
 		return
 	}
-	w := []float64{c.paneW[0]}
+	w0 := c.paneW[0]
+	for i, o := range c.paneWOwn {
+		if i > 0 && i < len(c.paneW) && !slices.Contains(own, o) && w0 > 0 {
+			if c.paneWGone == nil {
+				c.paneWGone = map[string]float64{}
+			}
+			c.paneWGone[o] = c.paneW[i] / w0
+		}
+	}
+	w := []float64{w0}
 	for _, o := range own[1:] {
-		if i := slices.Index(c.paneWOwn, o); i > 0 && i < len(c.paneW) {
+		switch i := slices.Index(c.paneWOwn, o); {
+		case i > 0 && i < len(c.paneW):
 			w = append(w, c.paneW[i])
-		} else {
-			w = append(w, paneStretch*c.paneW[0])
+		case c.paneWGone[o] > 0:
+			w = append(w, c.paneWGone[o]*w0)
+		default:
+			w = append(w, paneStretch*w0)
 		}
 	}
 	c.paneW, c.paneWOwn = w, own
@@ -188,7 +201,7 @@ func (c *Chart) followPanes() {
 func (c *Chart) paneHeightsNow(dst []int, avail float64, n int, f *frame) []int {
 	c.followPanes()
 	if len(c.paneW) != n+1 {
-		c.paneW, c.paneWOwn = nil, nil
+		c.paneW, c.paneWOwn = nil, nil // n + 1 owners always follow, so this is a list SetPaneWeights gave wrong
 		dst = paneHeights(dst, avail, n, paneStretch)
 	} else {
 		dst = weightedHeights(dst, avail, c.paneW)

@@ -237,8 +237,11 @@ type Chart struct {
 	// (panedrag.go). The shares go by owner, so a pane added or removed leaves the others theirs.
 	paneW    []float64
 	paneWOwn []string
-	sep      sepState      // the lines between the panes (panedrag.go)
-	pAxis    paneAxisState // the indicator panes' axes (panedrag.go)
+	// paneWGone is the share of each pane that went, by its owner, as a part of the price pane's, which it gets
+	// back when it comes back: the indicators hidden and shown, a removal undone.
+	paneWGone map[string]float64
+	sep       sepState      // the lines between the panes (panedrag.go)
+	pAxis     paneAxisState // the indicator panes' axes (panedrag.go)
 }
 
 // Margins is the part of the plot's height that stays free above the highest price in view and under the

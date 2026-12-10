@@ -59,6 +59,12 @@ func (a ScaleState) samePanes(b ScaleState) bool {
 	return maps.Equal(a.panes, b.panes) && maps.Equal(a.paneRange, b.paneRange)
 }
 
+// HeightsOnly is whether a and b differ in the panes' heights alone: a change that belongs to the window's layout
+// and not to the bars on screen.
+func (a ScaleState) HeightsOnly(b ScaleState) bool {
+	return a.mode == b.mode && a.inverted == b.inverted && a.samePrice(b) && a.samePanes(b) && !a.Same(b)
+}
+
 // ApplyScales sets what differs between from and to as to has it, and leaves the rest as it is now: undo of
 // ⌥I turns the scale back over without taking back a pane's height dragged since.
 func (c *Chart) ApplyScales(from, to ScaleState) {

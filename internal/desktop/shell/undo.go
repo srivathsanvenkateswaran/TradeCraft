@@ -212,7 +212,9 @@ const (
 // It is false for a change made on other bars, which is dropped.
 func (s *Shell) applyScales(e undoEntry, back bool) bool {
 	c := e.Scales
-	if e.Symbol != s.shown.Symbol || c.TF != s.shown.TF {
+	// A pane's height is the layout's (decision 26), and its step goes with it to any symbol; the price scale's
+	// belong to their bars.
+	if (e.Symbol != s.shown.Symbol || c.TF != s.shown.TF) && !c.Before.HeightsOnly(c.After) {
 		return false
 	}
 	from, to := c.Before, c.After

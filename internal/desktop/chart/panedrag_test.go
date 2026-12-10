@@ -312,3 +312,26 @@ func TestACancelledAxisDragIsAnUndoEntry(t *testing.T) {
 		}
 	}
 }
+
+// Hiding the indicators and showing them again keeps the heights dragged, and so does a pane that goes and comes
+// back (an indicator's removal undone): the chart remembers a gone pane's share (re-review, Minor 2).
+func TestHidingIndicatorsKeepsTheDraggedHeights(t *testing.T) {
+	m := paneMouse(t)
+	c := m.c
+	m.dragSep(0, -150)
+	h := heights(c)
+	c.SetHideStudies(true)
+	m.frame()
+	c.SetHideStudies(false)
+	m.frame()
+	if got := heights(c); len(got) != 3 || got[0] != h[0] || got[1] != h[1] {
+		t.Errorf("after Hide and Show the heights are %v, before %v", got, h)
+	}
+	c.SetStudies([]Study{macdStudy(2000, 2)})
+	m.frame()
+	c.SetStudies([]Study{rsiStudy(2000, 1), macdStudy(2000, 2)})
+	m.frame()
+	if got := heights(c); len(got) != 3 || got[0] != h[0] || got[1] != h[1] {
+		t.Errorf("after RSI went and came back the heights are %v, before %v", got, h)
+	}
+}

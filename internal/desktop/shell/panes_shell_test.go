@@ -160,3 +160,30 @@ func TestRemoveLeavesDrawingsWhosePaneIsGone(t *testing.T) {
 		t.Errorf("after Remove the drawings are %v", got)
 	}
 }
+
+// A pane's height dragged is the layout's, so its undo step is kept across a change of symbol, where a step of the
+// price scale's belongs to its bars (re-review, Minor 2).
+func TestAPaneHeightUndoSurvivesASymbolChange(t *testing.T) {
+	ts, _ := rsiShell(t, &memPrefs{})
+	waitForStudies(t, ts)
+	before := ts.chart.PaneWeights()
+	r := ts.regions.chart
+	x := float32(r.Min.X + 300)
+	var line float32
+	for y := r.Min.Y + 100; y < r.Max.Y; y++ {
+		ts.w.Move(x, float32(y))
+		if ts.w.Cursor().String() == "RowResize" {
+			line = float32(y)
+			break
+		}
+	}
+	ts.w.Drag(x, line, x, line-80, 4)
+	ts.setSymbol("BINANCE:ETHUSDT")
+	waitForLoad(t, ts.Shell, ts.w, ts.data)
+	waitForStudies(t, ts)
+	ts.undo()
+	ts.w.Frame()
+	if got := ts.chart.PaneWeights(); got[0] != before[0] || got[1] != before[1] {
+		t.Errorf("⌘Z on ETHUSDT left the weights at %v, before the drag %v", got, before)
+	}
+}
