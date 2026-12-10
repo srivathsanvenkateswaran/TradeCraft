@@ -124,6 +124,9 @@ type Shell struct {
 	// badInitial is the message about Config.Initial that waits for the first load's end, "" for none.
 	badInitial string
 
+	// themeShown is the theme that ShowTheme asks for instead of the state's (showtheme.go).
+	themeShown shownTheme
+
 	prefs   *prefsKeeper
 	regions regions // of the last Layout
 

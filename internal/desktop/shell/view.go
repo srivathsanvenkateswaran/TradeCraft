@@ -364,6 +364,7 @@ func (s *Shell) sync() {
 	read := func() {
 		s.cfg.State.View(func(st *state.State) {
 			v = viewOf(st)
+			v.Theme = s.withShownTheme(v.Theme)
 			if v.Symbol == s.resolved.asked && s.resolved.asked != "" { // another window's, which it writes resolved itself
 				v.Symbol = s.resolved.got
 			}

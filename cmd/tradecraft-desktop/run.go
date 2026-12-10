@@ -115,6 +115,7 @@ type desktop struct {
 	srv    *server.Server
 	hs     *http.Server
 	shell  *shell.Shell
+	follow *follower     // the system's appearance, while the theme is "System" (follow.go)
 	diag   *diag         // nil unless -idle or -timing is set
 	info   instance.Info // what the server announced
 	// shown is shell once it is made: the server may call CustomChanged before, from a request.
@@ -196,6 +197,10 @@ func open(home paths.Home, writer *instance.Writer, port int, data shell.Data, w
 		Visible: func() bool { return visible.Visible(d.view.Load()) },
 		DataDir: home.DataDir,
 	})
+	d.follow = &follower{sh: d.shell}
+	if d.shell.DesktopPrefs().Theme == themeSystem {
+		d.follow.set(true)
+	}
 	d.shown.Store(d.shell)
 	return d, nil
 }
@@ -271,6 +276,7 @@ func (d *desktop) close() error {
 	d.startWatchdog()
 	d.stopOnce.Do(func() {
 		defer close(d.stopped)
+		d.follow.close() // before the shell: the watch's goroutine calls it
 		d.shell.Close()
 		d.stopErr = d.srv.Stop(d.hs, d.writer)
 	})
