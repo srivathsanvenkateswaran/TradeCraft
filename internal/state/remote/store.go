@@ -178,7 +178,7 @@ func Open(ctx context.Context, o Options) *Store {
 	} else {
 		s.state, s.dataDirID, s.dataDir = st, h.DataDirID, h.DataDir
 	}
-	s.saver = saver{sent: s.now.clone(), wait: o.Retry, flying: map[part]int{}, twice: map[part]bool{}, carried: map[part][]json.RawMessage{}, doubt: map[part][]json.RawMessage{}}
+	s.saver = saver{sent: s.now.clone(), base: map[string]json.RawMessage{}, baseAt: map[string]uint64{}, wait: o.Retry, flying: map[part]int{}, twice: map[part]bool{}, carried: map[part][]json.RawMessage{}, doubt: map[part][]json.RawMessage{}}
 	s.fetcher = fetcher{want: map[string]string{}, held: map[string]string{}, ended: map[part]uint64{}, pause: o.Retry}
 	return s
 }
@@ -335,9 +335,11 @@ type fetcher struct {
 // and puts them in, and tells the subscribers which of them are new here, with the event's origin.
 //
 // A key that the page has changed and not sent keeps the page's value, which is sent as usual, so the
-// later change wins. A key with a PATCH under way is asked for again when the PATCH has its answer,
-// because the server may have answered before it took the PATCH. An event with the page's own origin
-// needs no call: it would cost a request and change nothing.
+// later change wins. A symbol's drawings that the page has changed and not sent become the server's list
+// with the page's change, drawing by drawing (state.MergeDrawings), and that is sent. A key with a PATCH
+// under way is asked for again when the PATCH has its answer, because the server may have answered before
+// it took the PATCH. An event with the page's own origin needs no call: it would cost a request and change
+// nothing.
 func (s *Store) Remote(origin string, keys []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -509,6 +511,7 @@ func (s *Store) take(all bool, want map[string]string, got parts, from uint64) {
 
 	patch, drawings := map[string]json.RawMessage{}, map[string]json.RawMessage{}
 	var taken []part
+	merged := false // a symbol's list is the server's with the page's unsent edit, which is still to send
 	resend := false
 	defer func() {
 		if resend {
@@ -542,12 +545,38 @@ func (s *Store) take(all bool, want map[string]string, got parts, from uint64) {
 			// server has now is what it is compared with, so that an edit which is taken back is sent as
 			// well. After a PATCH that failed nobody knows what the server will have: see forget.
 			if known && len(was) == 0 {
+				// The part stays unknown and is sent again whatever the server has now, since the PATCH
+				// that failed may still have reached it. A symbol's drawings are sent as the server's list
+				// with the page's edit, as below, where the edit is what the page did to the list from
+				// before that PATCH; and the server's list is what the next such merge starts from.
+				if base := s.base[id.name]; id.drawing && has && have && base != nil {
+					if list, ok := state.MergeDrawings(base, mine, theirs); ok {
+						s.base[id.name] = theirs
+						if !bytes.Equal(list, mine) {
+							drawings[id.name] = list
+							merged = true
+						}
+					}
+				}
 				break
 			}
 			if has {
 				s.sent.of(id)[id.name] = theirs
 			} else {
 				delete(s.sent.of(id), id.name)
+			}
+			// A symbol's drawings are one part and many drawings. The page's edit is of some of them, and
+			// its list as it is would take back what was done elsewhere to the others: the list that stays,
+			// and is sent, is theirs with the page's edit, drawing by drawing. A symbol that either side
+			// doesn't have, or whose value isn't a list, stays the page's.
+			if id.drawing && has && have {
+				if !known {
+					was = json.RawMessage("[]")
+				}
+				if list, ok := state.MergeDrawings(was, mine, theirs); ok && !bytes.Equal(list, mine) {
+					drawings[id.name] = list
+					merged = true
+				}
 			}
 		case has == have && bytes.Equal(theirs, mine):
 		case id.drawing && has:
@@ -561,7 +590,7 @@ func (s *Store) take(all bool, want map[string]string, got parts, from uint64) {
 			taken = append(taken, id)
 		}
 	}
-	if len(taken) == 0 {
+	if len(taken) == 0 && !merged {
 		return
 	}
 	if len(drawings) > 0 {

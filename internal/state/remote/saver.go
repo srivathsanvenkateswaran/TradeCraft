@@ -24,7 +24,16 @@ const keepaliveBytes = 60000
 type saver struct {
 	// sent is what the server has once the PATCHes under way are done. An empty text, which is no value's
 	// JSON, is for a part of which nobody knows that.
-	sent    parts
+	sent parts
+	// base has, for a symbol's drawings of which nobody knows what the server has, after a PATCH that failed,
+	// the list that the server had before that PATCH: what the page's list is still an edit of, when the
+	// server's list comes with changes from elsewhere (see take). "[]" is for a symbol the server didn't have.
+	base map[string]json.RawMessage
+	// baseAt is the number of the PATCH whose failure gave each base, and flights counts the PATCHes. Of two
+	// under way that both fail, the earlier one's list is the base: the server may have neither, and with the
+	// later one's list as the base, what the earlier PATCH added would look removed elsewhere.
+	baseAt  map[string]uint64
+	flights uint64
 	dirty   bool // there may be changes that no PATCH has
 	saving  bool
 	failing bool          // the last save failed, and its changes still wait
@@ -155,6 +164,10 @@ type flight struct {
 	body      []byte
 	keepalive bool
 	parts     []part // what the body has
+	// was is what the server had of the symbols whose drawings the body has, as far as the page knew when
+	// the PATCH was made: forget keeps it as their base.
+	was map[string]json.RawMessage
+	n   uint64 // which PATCH of the page it is
 }
 
 // send sends what the page has changed and waits for the answer. The caller holds mu, which send lets go
@@ -175,12 +188,19 @@ func (s *Store) begin() *flight {
 	if len(keys)+len(drawings) == 0 {
 		return nil
 	}
-	f := &flight{}
+	s.flights++
+	f := &flight{was: map[string]json.RawMessage{}, n: s.flights}
 	for k := range keys {
 		f.parts = append(f.parts, part{name: k})
 	}
 	for sym := range drawings {
 		f.parts = append(f.parts, part{drawing: true, name: sym})
+		switch was, known := s.sent.drawings[sym]; {
+		case !known:
+			f.was[sym] = json.RawMessage("[]")
+		case len(was) > 0:
+			f.was[sym] = was
+		}
 	}
 	if len(drawings) > 0 {
 		keys["drawings"] = state.Join(drawings)
@@ -256,6 +276,14 @@ func (s *Store) fly(f *flight) error {
 	if err != nil {
 		s.forget(f)
 		s.dirty = true
+	} else {
+		// The server has the page's list, unless another PATCH with it failed meanwhile.
+		for _, id := range f.parts {
+			if was, known := s.sent.drawings[id.name]; id.drawing && !(known && len(was) == 0) {
+				delete(s.base, id.name)
+				delete(s.baseAt, id.name)
+			}
+		}
 	}
 	s.count(f, -1)
 	s.patchEnded(f.parts) // which asks for what is wanted
@@ -263,10 +291,15 @@ func (s *Store) fly(f *flight) error {
 }
 
 // forget is for a PATCH that failed. It may have reached the server all the same, so nobody knows what
-// the server has for its parts: they are sent again, whatever they are by then.
+// the server has for its parts: they are sent again, whatever they are by then. Of a symbol's drawings the
+// page keeps what the server had before, unless it has that from an earlier PATCH's failure, which is the
+// last time it knew.
 func (s *Store) forget(f *flight) {
 	for _, id := range f.parts {
 		s.sent.of(id)[id.name] = json.RawMessage{}
+		if was, ok := f.was[id.name]; ok && id.drawing && (s.base[id.name] == nil || f.n < s.baseAt[id.name]) {
+			s.base[id.name], s.baseAt[id.name] = was, f.n
+		}
 	}
 }
 

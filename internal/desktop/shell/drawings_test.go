@@ -297,8 +297,8 @@ func TestARemoteRemovalDeselects(t *testing.T) {
 	}
 }
 
-// A drag's release writes the dragged drawing over the other window's change to it, and keeps its change to
-// another.
+// A drag's release writes the dragged drawing's points over the other window's move of it, and keeps its
+// change to another.
 func TestADragOverARemoteEditWins(t *testing.T) {
 	ts, _ := drawShell(t)
 	x, y := ts.onDrawing(t, "A")
@@ -319,6 +319,85 @@ func TestADragOverARemoteEditWins(t *testing.T) {
 	}
 	if t0 := *ds[0].Points[0].Time; t0 == float64(openBarTime(400)) || t0 == float64(openBarTime(440)) {
 		t.Errorf("A's first point is at %v: the drag didn't win", t0)
+	}
+}
+
+// What the other window saved of the dragged drawing besides its place stays under the drag's release: its
+// text, its style and the keys this build doesn't know. Only the points are the drag's.
+func TestADragKeepsWhatAnotherWindowSavedMeanwhile(t *testing.T) {
+	ts, _ := drawShell(t)
+	x, y := ts.onDrawing(t, "A")
+	mouse := func(k pointer.Kind, b pointer.Buttons, x, y float32) {
+		ts.w.Send(pointer.Event{Kind: k, Source: pointer.Mouse, Buttons: b, Position: f32.Pt(x, y)})
+	}
+	ts.w.Move(x, y)
+	mouse(pointer.Press, pointer.ButtonPrimary, x, y)
+	mouse(pointer.Move, pointer.ButtonPrimary, x+40, y+20)
+	a := trendJSON("A", 440, 104, 480, 116)
+	theirs := strings.Replace(a[:len(a)-1], `"#2962ff"`, `"#00f"`, 1) + `,"text":"theirs","style":{"width":3,"x-s":1},"zz":1.50}`
+	ts.store.Patch("browser", map[string]json.RawMessage{"drawings": json.RawMessage(`{"BINANCE:BTCUSDT":[` +
+		theirs + `,` + trendJSON("B", 430, 118, 470, 103) + `]}`)})
+	mouse(pointer.Move, pointer.ButtonPrimary, x+60, y+30)
+	mouse(pointer.Release, 0, x+60, y+30)
+	ts.w.Frame()
+	d := ts.savedDrawings("BINANCE:BTCUSDT")[0]
+	if t0 := *d.Points[0].Time; t0 == float64(openBarTime(440)) {
+		t.Errorf("A's first point is at %v: the drag wasn't written", t0)
+	}
+	got := oneJSON(t, d)
+	if d.Text == nil || *d.Text != "theirs" || *d.Color != "#00f" || !strings.Contains(got, `"style":{"width":3,"x-s":1}`) || !strings.Contains(got, `"zz":1.50`) {
+		t.Errorf("A lost what the other window saved: %s", got)
+	}
+}
+
+// A drawing that the other window locks during the drag isn't moved, and stays locked.
+func TestADragOfADrawingLockedMeanwhileMovesNothing(t *testing.T) {
+	ts, writes := drawShell(t)
+	x, y := ts.onDrawing(t, "A")
+	mouse := func(k pointer.Kind, b pointer.Buttons, x, y float32) {
+		ts.w.Send(pointer.Event{Kind: k, Source: pointer.Mouse, Buttons: b, Position: f32.Pt(x, y)})
+	}
+	ts.w.Move(x, y)
+	mouse(pointer.Press, pointer.ButtonPrimary, x, y)
+	mouse(pointer.Move, pointer.ButtonPrimary, x+40, y+20)
+	a := trendJSON("A", 440, 104, 480, 116)
+	locked := a[:len(a)-1] + `,"locked":true}`
+	ts.store.Patch("browser", map[string]json.RawMessage{"drawings": json.RawMessage(`{"BINANCE:BTCUSDT":[` +
+		locked + `,` + trendJSON("B", 430, 118, 470, 103) + `]}`)})
+	mouse(pointer.Move, pointer.ButtonPrimary, x+60, y+30)
+	mouse(pointer.Release, 0, x+60, y+30)
+	ts.w.Frame()
+	if got := oneJSON(t, ts.savedDrawings("BINANCE:BTCUSDT")[0]); got != "["+locked+"]" || *writes != 0 {
+		t.Errorf("%d writes, and A is %s, want %s", *writes, got, locked)
+	}
+	if ts.undos.Len() != 0 {
+		t.Error("the drag that moved nothing left an undo entry")
+	}
+}
+
+// The release of a drag writes the drag's own keys onto the drawing as the state has it now, and nothing
+// onto one that is locked there.
+func TestDraggedOnto(t *testing.T) {
+	parse := func(text string) state.Drawing {
+		st, err := state.Parse([]byte(`{"drawings":{"S":[` + text + `]}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ds, _ := st.Drawings.Get("S")
+		return ds[0]
+	}
+	pressed := `{"id":"p","type":"long","points":[{"time":1,"price":2}],"rr":2,"target":6,"color":"#f00"`
+	drag := parse(`{"id":"p","type":"long","points":[{"time":5,"price":3,"k":1}],"rr":3,"target":9,"color":"#f00"}`)
+	cur := parse(pressed + `,"text":"theirs","pane":"u1","zz":1}`)
+	if !draggedOnto(&cur, drag) {
+		t.Fatal("the drag wasn't written")
+	}
+	if got, want := oneJSON(t, cur), `[{"id":"p","type":"long","points":[{"time":5,"price":3,"k":1}],"text":"theirs","color":"#f00","rr":3,"target":9,"pane":"u1","zz":1}]`; got != want {
+		t.Errorf("the drawing is %s, want %s", got, want)
+	}
+	locked := parse(pressed + `,"locked":true}`)
+	if before := oneJSON(t, locked); draggedOnto(&locked, drag) || oneJSON(t, locked) != before {
+		t.Errorf("a locked drawing was moved: %s", oneJSON(t, locked))
 	}
 }
 
@@ -474,5 +553,26 @@ func TestADragOfARemovedDrawingLeavesNothing(t *testing.T) {
 		if got := drawingIDs(ts.savedDrawings("BINANCE:BTCUSDT")); len(got) != 1 || got[0] != "B" {
 			t.Errorf("%s: the state has %v", how, got)
 		}
+	}
+}
+
+// A list with elements that aren't objects still shows its drawings, and an edit writes the elements back
+// where they were.
+func TestAListWithElementsThatAreNoObjectsIsDrawnAndKept(t *testing.T) {
+	ts, _ := drawShell(t, "null", "7")
+	for _, id := range []string{"A", "B"} {
+		if _, ok := ts.chart.DrawingBox(id); !ok {
+			t.Fatalf("%s isn't drawn", id)
+		}
+	}
+	ts.place()
+	got := ts.savedJSON("BINANCE:BTCUSDT")
+	ds := ts.savedDrawings("BINANCE:BTCUSDT")
+	if len(ds) != 5 || !strings.Contains(got, `},null,7,{"id":"`+*ds[4].ID+`"`) {
+		t.Errorf("after a placement the list is %s", got)
+	}
+	ts.undoKey()
+	if got := ts.savedJSON("BINANCE:BTCUSDT"); !strings.HasSuffix(got, `},null,7]`) {
+		t.Errorf("after ⌘Z the list is %s", got)
 	}
 }

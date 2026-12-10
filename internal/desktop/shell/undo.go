@@ -235,8 +235,12 @@ func (s *Shell) applyScales(e undoEntry, back bool) bool {
 func (s *Shell) pushUndo(e undoEntry) { s.undos.Push(e) }
 
 // undo takes back the latest entry that can still be taken back. An entry none of whose changes apply any
-// more, as one of a drawing the other window removed, is dropped and the one before it tried. It is false
-// with nothing to undo.
+// more because its drawing is gone, removed by the other window, is dropped and the one before it tried.
+// One that another window's later change stands in the way of, as a move of a drawing that was moved again
+// there, is dropped too, since what another window did since is never taken back with it (drawings.Apply);
+// but then undo stops and a toast says so, and the entry before it waits for the next ⌘Z: the user asked
+// for one step back, the one the button named, and not for an older one in its place. It is false with
+// nothing to undo.
 func (s *Shell) undo() bool { return s.step(true) }
 
 // redo does again the entry undo took back last.
@@ -288,7 +292,8 @@ func (s *Shell) step(back bool) bool {
 			}
 			return true
 		}
-		if s.applyEntry(e, back) {
+		applied, blocked := s.applyEntry(e, back)
+		if applied {
 			if e.Symbol != "" && e.Symbol != s.shown.Symbol { // the pane's indicators alone have no symbol
 				verb := "Redid"
 				if back {
@@ -299,13 +304,33 @@ func (s *Shell) step(back bool) bool {
 			return true
 		}
 		s.undos.Drop()
+		// A step of drawings that did nothing did nothing because of another window: it changed the drawing
+		// (blocked) or removed it. Either way undo stops there and says so, rather than taking back the step
+		// before it, which the user didn't ask for.
+		if blocked || len(e.Changes) > 0 || len(e.Others) > 0 {
+			verb := "redo"
+			if back {
+				verb = "undo"
+			}
+			where := ""
+			if e.Symbol != "" && e.Symbol != s.shown.Symbol {
+				where = " on " + ticker(e.Symbol)
+			}
+			why := "removed"
+			if blocked {
+				why = "changed"
+			}
+			s.host.Toast("Can't "+verb+" "+e.Label+where+": it was "+why+" in another window", kit.Info)
+			return true
+		}
 	}
 }
 
-// applyEntry applies e's changes back or forth in one update of e's symbol, and is false when none applied:
-// then nothing is written.
-func (s *Shell) applyEntry(e undoEntry, back bool) bool {
-	done := 0
+// applyEntry applies e's changes back or forth in one update of e's symbol. applied is false when none
+// applied: then nothing is written, and blocked says whether that is because of what another window did to
+// a drawing that is still there (drawings.Try).
+func (s *Shell) applyEntry(e undoEntry, back bool) (applied, blocked bool) {
+	done, stopped := 0, 0
 	s.update(func(st *state.State) {
 		if e.Indicators != nil {
 			done += e.Indicators.applyTo(st, back)
@@ -316,7 +341,8 @@ func (s *Shell) applyEntry(e undoEntry, back bool) bool {
 		}
 		apply := func(sym string, cs []drawings.Change) {
 			list, _ := drawingsOf(st, sym)
-			out, n := drawings.Apply(list, cs, back)
+			out, n, b := drawings.Try(list, cs, back)
+			stopped += b
 			if n == 0 {
 				return
 			}
@@ -333,7 +359,7 @@ func (s *Shell) applyEntry(e undoEntry, back bool) bool {
 			apply(sym, cs)
 		}
 	})
-	return done > 0
+	return done > 0, stopped > 0
 }
 
 // undoKeys is the shortcuts of Undo and Redo on the system goos, from bindings: ⌘Z and ⌘Y on a Mac, as

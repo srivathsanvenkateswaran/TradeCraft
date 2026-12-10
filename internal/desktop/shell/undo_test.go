@@ -2,6 +2,7 @@ package shell
 
 import (
 	"image"
+	"strings"
 	"testing"
 
 	"gioui.org/io/key"
@@ -120,25 +121,6 @@ func TestTheMenusUndoReachesTheStack(t *testing.T) {
 	}
 }
 
-// An entry whose drawing the other window removed is dropped, and the one before it is undone.
-func TestUndoOfAVanishedDrawingIsDropped(t *testing.T) {
-	ts, writes := drawShell(t)
-	ts.removeDrawing("B")
-	ts.w.Frame()
-	x, y := ts.onDrawing(t, "A")
-	ts.w.Drag(x, y, x+60, y+30, 5)
-	ts.w.Frame()
-	ts.remote(t) // A goes too
-	w := *writes
-	ts.undoKey()
-	if got := drawingIDs(ts.savedDrawings("BINANCE:BTCUSDT")); len(got) != 1 || got[0] != "B" || *writes != w+1 {
-		t.Errorf("after ⌘Z, %d writes and %v", *writes-w, got)
-	}
-	if _, ok := ts.undos.CanUndo(); ok {
-		t.Error("something is left to undo")
-	}
-}
-
 // An edit of another symbol than the one on screen is undone there, and a toast says so.
 func TestUndoForAnotherSymbol(t *testing.T) {
 	ts, _ := drawShell(t)
@@ -245,18 +227,78 @@ func TestUndoAndRedoAreBindings(t *testing.T) {
 	}
 }
 
-// Undo after the other window moved the same drawing puts it back where this window had it before its own
-// edit: the last change wins (decision 3), here the undo.
+// Undo after the other window moved the same drawing leaves it where that window put it: this window's move
+// isn't there to take back any more. Its entry is dropped, a toast says why, and the step before it waits
+// for the next ⌘Z: one ⌘Z never takes back an older step than the one it says.
 func TestUndoAfterARemoteMoveOfTheSameDrawing(t *testing.T) {
-	ts, _ := drawShell(t)
-	before := oneJSON(t, ts.savedDrawings("BINANCE:BTCUSDT")[0])
+	ts, writes := drawShell(t)
+	ts.removeDrawing("B")
+	ts.w.Frame()
 	x, y := ts.onDrawing(t, "A")
 	ts.w.Drag(x, y, x+60, y+30, 5)
 	ts.w.Frame()
-	ts.remote(t, trendJSON("A", 400, 104, 420, 116), trendJSON("B", 430, 118, 470, 103))
+	theirs := trendJSON("A", 400, 104, 420, 116)
+	ts.remote(t, theirs)
+	*writes = 0
 	ts.undoKey()
-	if got := oneJSON(t, ts.savedDrawings("BINANCE:BTCUSDT")[0]); got != before {
-		t.Errorf("after ⌘Z A is %s, want this window's before, %s", got, before)
+	if got := ts.savedJSON("BINANCE:BTCUSDT"); got != "["+theirs+"]" || *writes != 0 {
+		t.Errorf("after ⌘Z, %d writes and the list is %s, want the other window's, %s", *writes, got, theirs)
+	}
+	if _, ok := ts.w.Find("Can't undo move drawing(s): it was changed in another window"); !ok {
+		t.Errorf("no toast: %v", ts.w.Texts())
+	}
+	if _, ok := ts.undos.CanRedo(); ok {
+		t.Error("the move that couldn't be taken back can be redone")
+	}
+	ts.undoKey()
+	if got := drawingIDs(ts.savedDrawings("BINANCE:BTCUSDT")); len(got) != 2 || got[1] != "B" {
+		t.Errorf("after a second ⌘Z: %v", got)
+	}
+}
+
+// Undo of a move of a drawing that another window has removed since does nothing and says so: it doesn't take
+// back the step before it (removing B), which the user didn't ask for.
+func TestUndoOfAMoveOfADrawingRemovedElsewhere(t *testing.T) {
+	ts, writes := drawShell(t)
+	ts.removeDrawing("B")
+	ts.w.Frame()
+	x, y := ts.onDrawing(t, "A")
+	ts.w.Drag(x, y, x+60, y+30, 5)
+	ts.w.Frame()
+	ts.remote(t)
+	*writes = 0
+	ts.undoKey()
+	if got := ts.savedJSON("BINANCE:BTCUSDT"); got != "[]" || *writes != 0 {
+		t.Errorf("after ⌘Z, %d writes and the list is %s, want it empty", *writes, got)
+	}
+	if _, ok := ts.w.Find("Can't undo move drawing(s): it was removed in another window"); !ok {
+		t.Errorf("no toast: %v", ts.w.Texts())
+	}
+	ts.undoKey()
+	if got := drawingIDs(ts.savedDrawings("BINANCE:BTCUSDT")); len(got) != 1 || got[0] != "B" {
+		t.Errorf("after a second ⌘Z: %v, want B back", got)
+	}
+}
+
+// Redo of a move that the other window has moved again since the undo does nothing, and says so.
+func TestRedoAfterARemoteMoveOfTheSameDrawing(t *testing.T) {
+	ts, writes := drawShell(t)
+	x, y := ts.onDrawing(t, "A")
+	ts.w.Drag(x, y, x+60, y+30, 5)
+	ts.w.Frame()
+	ts.undoKey()
+	theirs := trendJSON("A", 400, 104, 420, 116)
+	ts.remote(t, theirs, trendJSON("B", 430, 118, 470, 103))
+	*writes = 0
+	ts.redoKey()
+	if got := oneJSON(t, ts.savedDrawings("BINANCE:BTCUSDT")[0]); got != "["+theirs+"]" || *writes != 0 {
+		t.Errorf("after ⌘Y, %d writes and A is %s", *writes, got)
+	}
+	if _, ok := ts.w.Find("Can't redo move drawing(s): it was changed in another window"); !ok {
+		t.Errorf("no toast: %v", ts.w.Texts())
+	}
+	if _, ok := ts.undos.CanRedo(); ok {
+		t.Error("the move can still be redone")
 	}
 }
 
@@ -288,5 +330,84 @@ func TestEditStepsWritesOnceAndPushesEach(t *testing.T) {
 	ds = ts.savedDrawings("BINANCE:BTCUSDT")
 	if len(ds) != 3 || *ds[2].Color != "#2962ff" {
 		t.Errorf("after one ⌘Z: %v, C's colour %v", drawingIDs(ds), ds[len(ds)-1].Color)
+	}
+}
+
+// with is a saved drawing's JSON with more members.
+func with(drawing, more string) string { return drawing[:len(drawing)-1] + "," + more + "}" }
+
+// ⌘Z after the other window gave the moved drawing a colour and a text takes back the move alone, and ⌘Y
+// moves it again: the other window's edits stay through both.
+func TestUndoOfAMoveKeepsWhatAnotherWindowChanged(t *testing.T) {
+	ts, _ := drawShell(t)
+	x, y := ts.onDrawing(t, "A")
+	ts.w.Drag(x, y, x+60, y+30, 5)
+	ts.w.Frame()
+	moved := ts.savedDrawings("BINANCE:BTCUSDT")[0]
+	theirs := func(d state.Drawing) string {
+		js := oneJSON(t, d)
+		js = strings.Replace(js[1:len(js)-1], `"#2962ff"`, `"#00f"`, 1)
+		return with(js, `"text":"theirs","zz":1`)
+	}
+	b := trendJSON("B", 430, 118, 470, 103)
+	ts.remote(t, theirs(moved), b)
+	ts.undoKey()
+	a := trendJSON("A", 440, 104, 480, 116)
+	want := "[" + with(strings.Replace(a, `"#2962ff"`, `"#00f"`, 1), `"text":"theirs","zz":1`) + "," + b + "]"
+	if same, _ := state.SameJSON([]byte(ts.savedJSON("BINANCE:BTCUSDT")), []byte(want)); !same {
+		t.Errorf("after ⌘Z the list is %s, want %s", ts.savedJSON("BINANCE:BTCUSDT"), want)
+	}
+	ts.redoKey()
+	want = "[" + theirs(moved) + "," + b + "]"
+	if same, _ := state.SameJSON([]byte(ts.savedJSON("BINANCE:BTCUSDT")), []byte(want)); !same {
+		t.Errorf("after ⌘Y the list is %s, want %s", ts.savedJSON("BINANCE:BTCUSDT"), want)
+	}
+}
+
+// ⌘Z of a placement leaves a drawing that the other window has edited since, drops that entry and says so.
+// The removal before it is taken back by the next ⌘Z, not by this one.
+func TestUndoOfACreateLeavesADrawingEditedElsewhere(t *testing.T) {
+	ts, writes := drawShell(t)
+	ts.removeDrawing("B")
+	ts.place()
+	made := ts.savedDrawings("BINANCE:BTCUSDT")[1]
+	js := oneJSON(t, made)
+	edited := with(js[1:len(js)-1], `"text":"theirs"`)
+	a := trendJSON("A", 440, 104, 480, 116)
+	ts.remote(t, a, edited)
+	label, _ := ts.undos.CanUndo()
+	*writes = 0
+	ts.undoKey()
+	if got := ts.savedDrawings("BINANCE:BTCUSDT"); len(got) != 2 || got[1].Text == nil || *writes != 0 {
+		t.Errorf("after ⌘Z, %d writes and the list %s", *writes, ts.savedJSON("BINANCE:BTCUSDT"))
+	}
+	if _, ok := ts.w.Find("Can't undo " + label.Label + ": it was changed in another window"); !ok {
+		t.Errorf("no toast: %v", ts.w.Texts())
+	}
+	if _, ok := ts.undos.CanRedo(); ok {
+		t.Error("the placement can be redone")
+	}
+	ts.undoKey()
+	got := ts.savedDrawings("BINANCE:BTCUSDT")
+	if len(got) != 3 || *got[1].ID != "B" || got[2].Text == nil || *got[2].Text != "theirs" || *writes != 1 {
+		t.Errorf("after a second ⌘Z, %d writes and the list %s", *writes, ts.savedJSON("BINANCE:BTCUSDT"))
+	}
+}
+
+// A file from an earlier version has drawings without an id. ⌘Z of a removal in front of them puts back the
+// removed drawing and touches none that another window has put there since.
+func TestUndoBesideDrawingsWithoutAnId(t *testing.T) {
+	hline := `{"type":"hline","points":[{"time":1,"price":7}]}`
+	rect := `{"type":"rect","points":[{"time":1,"price":99},{"time":2,"price":98}]}`
+	ts, _ := drawShell(t, hline)
+	ts.removeDrawing("A")
+	ts.removeDrawing("B")
+	ts.w.Frame()
+	ts.remote(t, rect)
+	ts.undoKey()
+	ts.undoKey()
+	want := "[" + trendJSON("A", 440, 104, 480, 116) + "," + trendJSON("B", 430, 118, 470, 103) + "," + rect + "]"
+	if same, _ := state.SameJSON([]byte(ts.savedJSON("BINANCE:BTCUSDT")), []byte(want)); !same {
+		t.Errorf("after ⌘Z the list is %s, want %s", ts.savedJSON("BINANCE:BTCUSDT"), want)
 	}
 }

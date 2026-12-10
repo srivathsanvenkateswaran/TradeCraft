@@ -120,19 +120,23 @@ func (s *Stack[T]) Clear() {
 
 // Change is one drawing before and after an edit. Before is nil for a new one, After for a removed one.
 type Change struct {
-	ID            string // "" for a drawing matched by its place: one without an id, or a second with an id
+	// ID is "" for a drawing that has no id to go by: one without an id, or a second with the id of one
+	// before it in its list. Such a change goes by what the drawing is (Apply).
+	ID            string
 	Before, After *state.Drawing
 	Index         int // where it was in the symbol's list, for putting a removed one back; where it is for the others
 }
 
 // Diff is what turns before into after: a change for each drawing added, removed or written differently,
-// matched by id. A drawing without an id, or with the id of one before it in its list, counts by its place.
-// The changes share nothing with the lists.
+// matched by id. A drawing without an id, or with the id of one before it in its list, is matched by what it
+// is: the one written the same in the other list, wherever it is there, so that a drawing removed in front
+// of it says nothing about it. Two of them that are left over at the same place are one edit. The changes
+// share nothing with the lists.
 func Diff(before, after []state.Drawing) []Change {
 	old, okOld := writtenEach(before)
 	now, okNow := writtenEach(after)
 	changed := func(j, i int) bool { return !okOld || !okNow || !bytes.Equal(old[j], now[i]) }
-	oldKeys, nowKeys := keys(before), keys(after)
+	oldKeys, nowKeys := keys(before, old, okOld && okNow), keys(after, now, okOld && okNow)
 	at := make(map[string]int, len(before))
 	for i, k := range oldKeys {
 		at[k] = i
@@ -143,10 +147,15 @@ func Diff(before, after []state.Drawing) []Change {
 		seen[k] = true
 		j, ok := at[k]
 		switch {
-		case !ok:
-			cs = append(cs, Change{ID: idOfKey(k), After: copyOf(after[i]), Index: i})
-		case changed(j, i):
+		case ok && changed(j, i):
 			cs = append(cs, Change{ID: idOfKey(k), Before: copyOf(before[j]), After: copyOf(after[i]), Index: i})
+		case ok:
+		case idOfKey(k) == "" && i < len(before) && idOfKey(oldKeys[i]) == "" && !slices.Contains(nowKeys, oldKeys[i]):
+			// Written differently at the same place, and neither has an id: the one is the other, edited.
+			seen[oldKeys[i]] = true
+			cs = append(cs, Change{Before: copyOf(before[i]), After: copyOf(after[i]), Index: i})
+		default:
+			cs = append(cs, Change{ID: idOfKey(k), After: copyOf(after[i]), Index: i})
 		}
 	}
 	for i, k := range oldKeys {
@@ -157,13 +166,33 @@ func Diff(before, after []state.Drawing) []Change {
 	return cs
 }
 
-// Apply does the changes to a copy of list, or takes them back. A change whose drawing isn't in the state it
-// expects is left out: an edit or removal of a drawing that is gone, or the adding of one whose id is there
-// already. done is how many were applied. Each edit and removal finds its drawing in list as given, so that
-// one change doesn't move the drawing another looks for; two changes of one drawing apply once. Edits are
-// made in place and removals from the end, then what is added goes in at its Index, or at the end of a list
-// that has become shorter, so that a list as the changes expect comes out as it was.
+// Apply does the changes to a copy of list, or takes them back, and leaves alone whatever was changed
+// elsewhere since they were made. done is how many were applied; a change that isn't applied leaves its
+// drawing as it is.
+//
+//   - An edit sets only the keys it changed, and only those that still have the value it left: a colour set
+//     in another window since stays, under a move that is taken back, and so does a move made there (see
+//     state.ChangeDrawing). An edit none of whose keys still hold isn't applied.
+//   - A removal, which is also a create taken back, removes the drawing only while it is written as the
+//     change left it. One that was edited elsewhere stays.
+//   - An adding is left out when its id is there already.
+//   - A change of a drawing without an id of its own is for the drawing in list that is written as the change
+//     left it, the one at its Index first: its place alone says nothing once the list was changed elsewhere,
+//     and another drawing may be there now.
+//
+// Each edit and removal finds its drawing in list as given, so that one change doesn't move the drawing
+// another looks for; two changes of one drawing apply once. Edits are made in place and removals from the
+// end, then what is added goes in at its Index, or at the end of a list that has become shorter, so that a
+// list as the changes expect comes out as it was.
 func Apply(list []state.Drawing, cs []Change, back bool) (out []state.Drawing, done int) {
+	out, done, _ = Try(list, cs, back)
+	return out, done
+}
+
+// Try is Apply, and says how many changes were blocked: their drawing is there, by its id, and was changed
+// elsewhere so that the change has nothing left to do to it, or the drawing they add is there already. A
+// change whose drawing is gone isn't blocked: there is nothing it could be said about.
+func Try(list []state.Drawing, cs []Change, back bool) (out []state.Drawing, done, blocked int) {
 	out = slices.Clone(list)
 	from := func(c Change) *state.Drawing { // what the change expects to find
 		if back {
@@ -177,7 +206,38 @@ func Apply(list []state.Drawing, cs []Change, back bool) (out []state.Drawing, d
 		}
 		return c.After
 	}
+	texts, _ := writtenEach(list) // nil for a list that can't be written, in which nothing is found to be as it was
 	taken := make(map[int]bool)
+	// find is the index in list of c's drawing: the one with its id, or the one written as c expects, and
+	// whether that one is written so. It is -1 when there is none, or another change has it.
+	find := func(c Change) (i int, asLeft bool) {
+		text, err := state.DrawingJSON(*from(c))
+		// The same JSON value, not the same bytes: the browser version writes a key it doesn't know as
+		// JSON.stringify has it, 1.5 for the file's 1.50, and the drawing is still as the change left it.
+		is := func(i int) bool {
+			if err != nil || i < 0 || i >= len(texts) || taken[i] {
+				return false
+			}
+			same, _ := state.SameJSON(texts[i], text)
+			return same
+		}
+		if c.ID != "" {
+			i = slices.IndexFunc(list, func(d state.Drawing) bool { return idOf(d) == c.ID })
+			if i >= 0 && taken[i] {
+				return -1, false
+			}
+			return i, is(i)
+		}
+		if is(c.Index) {
+			return c.Index, true
+		}
+		for i := range list {
+			if is(i) {
+				return i, true
+			}
+		}
+		return -1, false
+	}
 	var removed []int
 	var adds []Change
 	for _, c := range cs {
@@ -185,17 +245,26 @@ func Apply(list []state.Drawing, cs []Change, back bool) (out []state.Drawing, d
 		case from(c) == nil && to(c) != nil:
 			adds = append(adds, c)
 		case from(c) != nil:
-			i := find(list, c)
-			if i < 0 || taken[i] {
+			i, asLeft := find(c)
+			if i < 0 {
 				continue
+			}
+			if to(c) == nil {
+				if !asLeft {
+					blocked++
+					continue
+				}
+				removed = append(removed, i)
+			} else {
+				d, n, err := state.ChangeDrawing(list[i], *from(c), *to(c), false)
+				if n == 0 || err != nil {
+					blocked++
+					continue
+				}
+				out[i] = d
 			}
 			taken[i] = true
 			done++
-			if to(c) == nil {
-				removed = append(removed, i)
-			} else {
-				out[i] = *copyOf(*to(c))
-			}
 		}
 	}
 	slices.Sort(removed)
@@ -204,25 +273,14 @@ func Apply(list []state.Drawing, cs []Change, back bool) (out []state.Drawing, d
 	}
 	slices.SortStableFunc(adds, func(a, b Change) int { return a.Index - b.Index })
 	for _, c := range adds {
-		if c.ID != "" && find(out, c) >= 0 {
+		if c.ID != "" && slices.ContainsFunc(out, func(d state.Drawing) bool { return idOf(d) == c.ID }) {
+			blocked++
 			continue
 		}
 		out = slices.Insert(out, min(max(c.Index, 0), len(out)), *copyOf(*to(c)))
 		done++
 	}
-	return out, done
-}
-
-// find is the index in list of c's drawing: the one with its id, or for a drawing matched by its place, the
-// one at its Index that is matched by place too. It is -1 when there is none.
-func find(list []state.Drawing, c Change) int {
-	if c.ID == "" {
-		if c.Index >= 0 && c.Index < len(list) && byPlace(list, c.Index) {
-			return c.Index
-		}
-		return -1
-	}
-	return slices.IndexFunc(list, func(d state.Drawing) bool { return idOf(d) == c.ID })
+	return out, done, blocked
 }
 
 func idOf(d state.Drawing) string {
@@ -232,22 +290,24 @@ func idOf(d state.Drawing) string {
 	return *d.ID
 }
 
-// byPlace is whether list[i] is matched by its place: it has no id, or one a drawing before it has.
-func byPlace(list []state.Drawing, i int) bool {
-	id := idOf(list[i])
-	return id == "" || slices.ContainsFunc(list[:i], func(d state.Drawing) bool { return idOf(d) == id })
-}
-
-// keys matches the drawings of two lists: each one's id, or its place for one matched by place. No two
-// drawings of a list have the same key.
-func keys(list []state.Drawing) []string {
+// keys matches the drawings of two lists: each one's id, or what it is for one without an id of its own,
+// which is one without an id or with the id of a drawing before it. texts is the drawings as they are
+// written; without them, for lists that can't be written, such a drawing goes by its place. No two drawings
+// of a list have the same key: the second of two that are written the same is counted as the second.
+func keys(list []state.Drawing, texts []json.RawMessage, written bool) []string {
 	out := make([]string, len(list))
 	ids := make(map[string]bool, len(list))
+	same := make(map[string]int, len(list))
 	for i, d := range list {
-		if id := idOf(d); id != "" && !ids[id] {
+		switch id := idOf(d); {
+		case id != "" && !ids[id]:
 			ids[id] = true
 			out[i] = "id:" + id
-		} else {
+		case written:
+			text := string(texts[i])
+			out[i] = "is:" + strconv.Itoa(same[text]) + ":" + text
+			same[text]++
+		default:
 			out[i] = "at:" + strconv.Itoa(i)
 		}
 	}
