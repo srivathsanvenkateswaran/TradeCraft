@@ -29,7 +29,14 @@ type State struct {
 	Paper            json.RawMessage     // "paper": an account or null
 	ReplayPaper      json.RawMessage     // "replayPaper"
 	Strategies       json.RawMessage     // "strategies"
-	Extra            map[string]json.RawMessage
+	// The named layouts and the one last opened, loaded or created. With them the top-level "layout",
+	// "panes" and "active" are a mirror of that layout, which a Store derives (DeriveMirror).
+	LayoutID           *string                     // "layoutId"
+	Layouts            *Ordered[Layout]            // "layouts", by id
+	IndicatorTemplates *Ordered[IndicatorTemplate] // "indicatorTemplates", by id
+	DrawingTemplates   *Ordered[[]DrawingTemplate] // "drawingTemplates", by tool type
+	ChartTemplates     *Ordered[ChartTemplate]     // "chartTemplates", by id
+	Extra              map[string]json.RawMessage
 }
 
 // Pane is one chart of the layout.
@@ -42,16 +49,23 @@ type Pane struct {
 	// and whether it is upside down. Today's browser version keeps them without reading them.
 	Scale    *string
 	Inverted *bool
-	Extra    map[string]json.RawMessage
+	// What follows is kept with a layout's panes. Today's browser version keeps it without reading it.
+	CompareOpts *Ordered[CompareOpt] // "compareOpts", by symbol; the symbols stay in Compare
+	Heights     *PaneHeights         // "heights": each pane's share of the chart
+	Look        *Look                // "look": this chart's settings over settings.look
+	SyncGroup   *string              // "syncGroup": the chart's symbol and interval sync tag
+	Drawings    []Drawing            // "drawings": the drawings of this chart alone
+	Extra       map[string]json.RawMessage
 }
 
 // Indicator is one indicator on a chart.
 type Indicator struct {
-	UID, ID *string         // "uid", "id"
-	Params  json.RawMessage // "params"
-	TF      *string         // "tf"
-	Hidden  *bool           // "hidden"
-	Colors  json.RawMessage // "colors": output key to #rrggbb
+	UID, ID *string             // "uid", "id"
+	Params  json.RawMessage     // "params"
+	TF      *string             // "tf"
+	Hidden  *bool               // "hidden"
+	Colors  json.RawMessage     // "colors": output key to #rrggbb
+	Styles  *Ordered[LineStyle] // "styles": an output's line width and style, by output key
 	Extra   map[string]json.RawMessage
 }
 
@@ -63,6 +77,8 @@ type Settings struct {
 	UTC                                                   *bool // "utc"
 	StayInDrawMode, SyncCrosshair, SyncSymbol, SyncReplay *bool
 	Look                                                  *Look                      // "look"
+	Autosave                                              *bool                      // "autosave": on when absent
+	DrawingsSync                                          *string                    // "drawingsSync": "off", "layout" or "global", the mode of new drawings
 	Extra                                                 map[string]json.RawMessage // csv and anything newer
 }
 
@@ -76,7 +92,11 @@ type Look struct {
 	// "legendVolume": the legend's line of prices ends with the bar's volume, as with TradingView's
 	// Settings › Status line › Volume.
 	LegendVolume *bool
-	Extra        map[string]json.RawMessage
+	// "symbolLabels": the price scale's labels carry the series' symbol name. Absent is off.
+	SymbolLabels *bool
+	// "utc", in a pane's look only: this chart's time zone, UTC or local, when it differs from settings.utc.
+	UTC   *bool
+	Extra map[string]json.RawMessage
 }
 
 // Drawing is one drawing on a symbol's price chart: schema v2, whose keys besides those of v1 are all
@@ -151,6 +171,11 @@ func (s *State) fields() ([]field, *map[string]json.RawMessage) {
 		raw("paper", &s.Paper),
 		raw("replayPaper", &s.ReplayPaper),
 		raw("strategies", &s.Strategies),
+		optional("layoutId", &s.LayoutID, stringCodec),
+		optional("layouts", &s.Layouts, orderedCodec(recordCodec[Layout]())),
+		optional("indicatorTemplates", &s.IndicatorTemplates, orderedCodec(recordCodec[IndicatorTemplate]())),
+		optional("drawingTemplates", &s.DrawingTemplates, orderedCodec(listCodec(recordCodec[DrawingTemplate]()))),
+		optional("chartTemplates", &s.ChartTemplates, orderedCodec(recordCodec[ChartTemplate]())),
 	}, &s.Extra
 }
 
@@ -164,6 +189,11 @@ func (p *Pane) fields() ([]field, *map[string]json.RawMessage) {
 		optional("log", &p.Log, boolCodec),
 		optional("scale", &p.Scale, stringCodec),
 		optional("inverted", &p.Inverted, boolCodec),
+		optional("compareOpts", &p.CompareOpts, orderedCodec(recordCodec[CompareOpt]())),
+		optional("heights", &p.Heights, heightsCodec),
+		optional("look", &p.Look, recordCodec[Look]()),
+		optional("syncGroup", &p.SyncGroup, stringCodec),
+		array("drawings", &p.Drawings, drawingCodec),
 	}, &p.Extra
 }
 
@@ -175,6 +205,7 @@ func (i *Indicator) fields() ([]field, *map[string]json.RawMessage) {
 		optional("tf", &i.TF, stringCodec),
 		optional("hidden", &i.Hidden, boolCodec),
 		raw("colors", &i.Colors),
+		optional("styles", &i.Styles, orderedCodec(recordCodec[LineStyle]())),
 	}, &i.Extra
 }
 
@@ -189,6 +220,8 @@ func (s *Settings) fields() ([]field, *map[string]json.RawMessage) {
 		optional("syncSymbol", &s.SyncSymbol, boolCodec),
 		optional("syncReplay", &s.SyncReplay, boolCodec),
 		optional("look", &s.Look, recordCodec[Look]()),
+		optional("autosave", &s.Autosave, boolCodec),
+		optional("drawingsSync", &s.DrawingsSync, stringCodec),
 	}, &s.Extra
 }
 
@@ -198,6 +231,8 @@ func (l *Look) fields() ([]field, *map[string]json.RawMessage) {
 		optional("marginTop", &l.MarginTop, intCodec),
 		optional("marginBottom", &l.MarginBottom, intCodec),
 		optional("legendVolume", &l.LegendVolume, boolCodec),
+		optional("symbolLabels", &l.SymbolLabels, boolCodec),
+		optional("utc", &l.UTC, boolCodec),
 	}, &l.Extra
 }
 
@@ -444,30 +479,40 @@ func (s *State) Clone() *State {
 		return nil
 	}
 	return &State{
-		Layout:           clonePtr(s.Layout),
-		Panes:            cloneSlice(s.Panes, Pane.clone),
-		Active:           clonePtr(s.Active),
-		Watchlists:       s.Watchlists.Clone(slices.Clone),
-		ActiveWatchlist:  clonePtr(s.ActiveWatchlist),
-		WatchlistShowAll: clonePtr(s.WatchlistShowAll),
-		Drawings:         s.Drawings.Clone(func(ds []Drawing) []Drawing { return cloneSlice(ds, Drawing.clone) }),
-		Settings:         s.Settings.clone(),
-		Paper:            bytes.Clone(s.Paper),
-		ReplayPaper:      bytes.Clone(s.ReplayPaper),
-		Strategies:       bytes.Clone(s.Strategies),
-		Extra:            cloneExtra(s.Extra),
+		Layout:             clonePtr(s.Layout),
+		Panes:              cloneSlice(s.Panes, Pane.clone),
+		Active:             clonePtr(s.Active),
+		Watchlists:         s.Watchlists.Clone(slices.Clone),
+		ActiveWatchlist:    clonePtr(s.ActiveWatchlist),
+		WatchlistShowAll:   clonePtr(s.WatchlistShowAll),
+		Drawings:           cloneDrawings(s.Drawings),
+		Settings:           s.Settings.clone(),
+		Paper:              bytes.Clone(s.Paper),
+		ReplayPaper:        bytes.Clone(s.ReplayPaper),
+		Strategies:         bytes.Clone(s.Strategies),
+		LayoutID:           clonePtr(s.LayoutID),
+		Layouts:            s.Layouts.Clone(Layout.clone),
+		IndicatorTemplates: s.IndicatorTemplates.Clone(IndicatorTemplate.clone),
+		DrawingTemplates: s.DrawingTemplates.Clone(func(ts []DrawingTemplate) []DrawingTemplate {
+			return cloneSlice(ts, DrawingTemplate.clone)
+		}),
+		ChartTemplates: s.ChartTemplates.Clone(ChartTemplate.clone),
+		Extra:          cloneExtra(s.Extra),
 	}
 }
 
 func (p Pane) clone() Pane {
 	return Pane{Symbol: clonePtr(p.Symbol), TF: clonePtr(p.TF), Type: clonePtr(p.Type),
 		Indicators: cloneSlice(p.Indicators, Indicator.clone), Compare: slices.Clone(p.Compare),
-		Log: clonePtr(p.Log), Scale: clonePtr(p.Scale), Inverted: clonePtr(p.Inverted), Extra: cloneExtra(p.Extra)}
+		Log: clonePtr(p.Log), Scale: clonePtr(p.Scale), Inverted: clonePtr(p.Inverted),
+		CompareOpts: p.CompareOpts.Clone(CompareOpt.clone), Heights: p.Heights.clone(), Look: p.Look.clone(),
+		SyncGroup: clonePtr(p.SyncGroup), Drawings: cloneSlice(p.Drawings, Drawing.clone), Extra: cloneExtra(p.Extra)}
 }
 
 func (i Indicator) clone() Indicator {
 	return Indicator{UID: clonePtr(i.UID), ID: clonePtr(i.ID), Params: bytes.Clone(i.Params), TF: clonePtr(i.TF),
-		Hidden: clonePtr(i.Hidden), Colors: bytes.Clone(i.Colors), Extra: cloneExtra(i.Extra)}
+		Hidden: clonePtr(i.Hidden), Colors: bytes.Clone(i.Colors), Styles: i.Styles.Clone(LineStyle.clone),
+		Extra: cloneExtra(i.Extra)}
 }
 
 func (s *Settings) clone() *Settings {
@@ -477,7 +522,7 @@ func (s *Settings) clone() *Settings {
 	return &Settings{Theme: clonePtr(s.Theme), Volume: clonePtr(s.Volume), Bars: clonePtr(s.Bars), UTC: clonePtr(s.UTC),
 		StayInDrawMode: clonePtr(s.StayInDrawMode), SyncCrosshair: clonePtr(s.SyncCrosshair),
 		SyncSymbol: clonePtr(s.SyncSymbol), SyncReplay: clonePtr(s.SyncReplay), Look: s.Look.clone(),
-		Extra: cloneExtra(s.Extra)}
+		Autosave: clonePtr(s.Autosave), DrawingsSync: clonePtr(s.DrawingsSync), Extra: cloneExtra(s.Extra)}
 }
 
 func (l *Look) clone() *Look {
@@ -485,8 +530,8 @@ func (l *Look) clone() *Look {
 		return nil
 	}
 	return &Look{Grid: clonePtr(l.Grid), MarginTop: clonePtr(l.MarginTop), MarginBottom: clonePtr(l.MarginBottom),
-		LegendVolume: clonePtr(l.LegendVolume),
-		Extra:        cloneExtra(l.Extra)}
+		LegendVolume: clonePtr(l.LegendVolume), SymbolLabels: clonePtr(l.SymbolLabels), UTC: clonePtr(l.UTC),
+		Extra: cloneExtra(l.Extra)}
 }
 
 func (d Drawing) clone() Drawing {

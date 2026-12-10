@@ -1,0 +1,517 @@
+{
+  "layout": "2v",
+  "panes": [
+    {
+      "symbol": "BINANCE:ETHUSDT",
+      "tf": "4h",
+      "type": "candles",
+      "indicators": [
+        {
+          "uid": "r1",
+          "id": "rsi",
+          "params": {
+            "length": 14
+          },
+          "styles": {
+            "rsi": {
+              "width": 2,
+              "dash": "dashed",
+              "x-unknown": {
+                "a": [
+                  1,
+                  {
+                    "b": null
+                  }
+                ],
+                "n": 7
+              }
+            }
+          }
+        }
+      ],
+      "compare": [
+        "BINANCE:BTCUSDT"
+      ],
+      "compareOpts": {
+        "BINANCE:BTCUSDT": {
+          "scale": "price",
+          "color": "#3179f5",
+          "width": 2,
+          "hidden": false,
+          "x-unknown": {
+            "a": [
+              1,
+              {
+                "b": null
+              }
+            ],
+            "n": 7
+          }
+        }
+      },
+      "heights": {
+        "": 1,
+        "r1": 0.4
+      },
+      "look": {
+        "grid": "horz",
+        "utc": false,
+        "x-unknown": {
+          "a": [
+            1,
+            {
+              "b": null
+            }
+          ],
+          "n": 7
+        }
+      },
+      "syncGroup": "a",
+      "drawings": [
+        {
+          "id": "p1",
+          "type": "hline",
+          "points": [
+            {
+              "time": 1700000000,
+              "price": 2200
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "symbol": "US:AAPL",
+      "tf": "1D",
+      "type": "line",
+      "indicators": [],
+      "log": true
+    }
+  ],
+  "active": 1,
+  "watchlists": {
+    "Main": [
+      "BINANCE:BTCUSDT",
+      "US:AAPL"
+    ]
+  },
+  "activeWatchlist": "Main",
+  "drawings": {
+    "BINANCE:BTCUSDT": [
+      {
+        "id": "g1",
+        "type": "hline",
+        "points": [
+          {
+            "time": 1700000000,
+            "price": 42000
+          }
+        ]
+      }
+    ]
+  },
+  "settings": {
+    "theme": "dark",
+    "utc": true,
+    "syncCrosshair": true,
+    "syncSymbol": true,
+    "look": {
+      "grid": "both",
+      "symbolLabels": true
+    },
+    "autosave": false,
+    "drawingsSync": "layout"
+  },
+  "layoutId": "k3J9xQ2a",
+  "layouts": {
+    "k3J9xQ2a": {
+      "name": "Crypto and Apple",
+      "layout": "2h",
+      "panes": [
+        {
+          "symbol": "BINANCE:BTCUSDT",
+          "tf": "1h",
+          "type": "candles",
+          "indicators": [
+            {
+              "uid": "e1",
+              "id": "ema",
+              "params": {
+                "length": 21
+              },
+              "tf": "4h",
+              "hidden": false,
+              "colors": {
+                "ema": "#ff9800"
+              },
+              "styles": {
+                "ema": {
+                  "width": 3,
+                  "dash": "dotted",
+                  "x-unknown": {
+                    "a": [
+                      1,
+                      {
+                        "b": null
+                      }
+                    ],
+                    "n": 7
+                  }
+                }
+              }
+            }
+          ],
+          "compare": [
+            "BINANCE:ETHUSDT",
+            "US:SPY"
+          ],
+          "log": false,
+          "scale": "percent",
+          "inverted": false,
+          "compareOpts": {
+            "BINANCE:ETHUSDT": {
+              "scale": "percent",
+              "color": "#3179f5",
+              "width": 2,
+              "hidden": false,
+              "x-unknown": {
+                "a": [
+                  1,
+                  {
+                    "b": null
+                  }
+                ],
+                "n": 7
+              }
+            },
+            "US:SPY": {
+              "scale": "pane",
+              "color": "#00c853",
+              "hidden": true,
+              "x-unknown": {
+                "a": [
+                  1,
+                  {
+                    "b": null
+                  }
+                ],
+                "n": 7
+              }
+            }
+          },
+          "heights": {
+            "": 1,
+            "e1": 0.28
+          },
+          "look": {
+            "grid": "none",
+            "marginTop": 10,
+            "marginBottom": 8,
+            "legendVolume": true,
+            "symbolLabels": true,
+            "utc": true,
+            "x-unknown": {
+              "a": [
+                1,
+                {
+                  "b": null
+                }
+              ],
+              "n": 7
+            }
+          },
+          "syncGroup": "b",
+          "drawings": [
+            {
+              "id": "o1",
+              "type": "trend",
+              "points": [
+                {
+                  "time": 1700000000,
+                  "price": 41000
+                },
+                {
+                  "time": 1700360000,
+                  "price": 43500
+                }
+              ],
+              "style": {
+                "width": 2,
+                "dash": "dashed"
+              }
+            }
+          ]
+        },
+        {
+          "symbol": "US:AAPL",
+          "tf": "1D",
+          "type": "candles",
+          "indicators": [],
+          "heights": [
+            1,
+            0.28
+          ]
+        }
+      ],
+      "active": 0,
+      "sync": {
+        "symbol": true,
+        "interval": false,
+        "crosshair": true,
+        "time": false,
+        "dateRange": true,
+        "x-unknown": {
+          "a": [
+            1,
+            {
+              "b": null
+            }
+          ],
+          "n": 7
+        }
+      },
+      "splits": [
+        0.6,
+        0.4
+      ],
+      "drawings": {
+        "US:AAPL": [
+          {
+            "id": "l1",
+            "type": "hline",
+            "points": [
+              {
+                "time": 1700000000,
+                "price": 190.5
+              }
+            ],
+            "color": "#f23645"
+          }
+        ]
+      },
+      "replay": {
+        "at": 1700000000,
+        "step": "1h",
+        "mode": "all",
+        "chart": 1,
+        "playing": false,
+        "x-unknown": {
+          "a": [
+            1,
+            {
+              "b": null
+            }
+          ],
+          "n": 7
+        }
+      },
+      "draft": {
+        "layout": "2h",
+        "panes": [
+          {
+            "symbol": "BINANCE:ETHUSDT",
+            "tf": "4h",
+            "type": "candles",
+            "indicators": [
+              {
+                "uid": "r1",
+                "id": "rsi",
+                "params": {
+                  "length": 14
+                },
+                "styles": {
+                  "rsi": {
+                    "width": 2,
+                    "dash": "dashed",
+                    "x-unknown": {
+                      "a": [
+                        1,
+                        {
+                          "b": null
+                        }
+                      ],
+                      "n": 7
+                    }
+                  }
+                }
+              }
+            ],
+            "compare": [
+              "BINANCE:BTCUSDT"
+            ],
+            "compareOpts": {
+              "BINANCE:BTCUSDT": {
+                "scale": "price",
+                "color": "#3179f5",
+                "width": 2,
+                "hidden": false,
+                "x-unknown": {
+                  "a": [
+                    1,
+                    {
+                      "b": null
+                    }
+                  ],
+                  "n": 7
+                }
+              }
+            },
+            "heights": {
+              "": 1,
+              "r1": 0.4
+            },
+            "look": {
+              "grid": "horz",
+              "utc": false,
+              "x-unknown": {
+                "a": [
+                  1,
+                  {
+                    "b": null
+                  }
+                ],
+                "n": 7
+              }
+            },
+            "syncGroup": "a",
+            "drawings": [
+              {
+                "id": "p1",
+                "type": "hline",
+                "points": [
+                  {
+                    "time": 1700000000,
+                    "price": 2200
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "symbol": "US:AAPL",
+            "tf": "1D",
+            "type": "line",
+            "indicators": [],
+            "log": true
+          }
+        ],
+        "active": 1,
+        "sync": {
+          "symbol": true,
+          "x-unknown": {
+            "a": [
+              1,
+              {
+                "b": null
+              }
+            ],
+            "n": 7
+          }
+        },
+        "splits": [
+          0.5,
+          0.5
+        ],
+        "drawings": {},
+        "x-unknown": {
+          "a": [
+            1,
+            {
+              "b": null
+            }
+          ],
+          "n": 7
+        }
+      },
+      "updated": 1765300000000,
+      "opened": 1765360000000,
+      "x-unknown": {
+        "a": [
+          1,
+          {
+            "b": null
+          }
+        ],
+        "n": 7
+      }
+    },
+    "Zz81mnP0": {
+      "name": "Swing",
+      "x-unknown": {
+        "a": [
+          1,
+          {
+            "b": null
+          }
+        ],
+        "n": 7
+      }
+    }
+  },
+  "indicatorTemplates": {
+    "t1": {
+      "name": "Trend",
+      "indicators": [
+        {
+          "uid": "e1",
+          "id": "ema",
+          "params": {
+            "length": 50
+          }
+        }
+      ],
+      "symbol": "BINANCE:BTCUSDT",
+      "tf": "1h",
+      "x-unknown": {
+        "a": [
+          1,
+          {
+            "b": null
+          }
+        ],
+        "n": 7
+      }
+    }
+  },
+  "drawingTemplates": {
+    "trend": [
+      {
+        "id": "d1",
+        "name": "Thick red",
+        "color": "#f23645",
+        "style": {
+          "width": 3,
+          "dash": "solid"
+        },
+        "extend": "right",
+        "x-unknown": {
+          "a": [
+            1,
+            {
+              "b": null
+            }
+          ],
+          "n": 7
+        }
+      }
+    ]
+  },
+  "chartTemplates": {
+    "c1": {
+      "name": "Plain",
+      "look": {
+        "grid": "none",
+        "up": "#089981"
+      },
+      "x-unknown": {
+        "a": [
+          1,
+          {
+            "b": null
+          }
+        ],
+        "n": 7
+      }
+    }
+  }
+}

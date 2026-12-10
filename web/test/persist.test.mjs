@@ -498,3 +498,41 @@ test("drawingsToSave keeps what isn't a drawing as it is", () => {
   saved[3][1].done = false;
   assert.equal(items[3][1].done, true);
 });
+
+// ---------- layouts ----------
+
+const layoutsFixture = () =>
+  JSON.parse(readFileSync(new URL("../../internal/state/testdata/layouts.json", import.meta.url), "utf8"));
+
+test("the browser's saver sends nothing for layouts it didn't change", async (t) => {
+  const server = layoutsFixture();
+  const a = tab(server, t);
+  a.state.watchlists.Main.push("US:MSFT");
+  a.state.panes[1].tf = "1h";
+  a.saver.changed();
+  await a.tick(400);
+  assert.deepEqual(Object.keys(a.patches[0].body).sort(), ["panes", "watchlists"]);
+  a.patches[0].ok();
+  await settle();
+  // The layouts, the templates and the id of the open layout are as they were, key for key.
+  const { layouts, layoutId, indicatorTemplates, drawingTemplates, chartTemplates } = layoutsFixture();
+  assert.deepEqual(
+    { layouts: server.layouts, layoutId: server.layoutId, indicatorTemplates: server.indicatorTemplates, drawingTemplates: server.drawingTemplates, chartTemplates: server.chartTemplates },
+    { layouts, layoutId, indicatorTemplates, drawingTemplates, chartTemplates },
+  );
+});
+
+test("the browser's saver keeps a pane's heights and look.utc", async (t) => {
+  const server = layoutsFixture();
+  const a = tab(server, t);
+  a.state.panes[0].tf = "15m";
+  a.saver.changed();
+  await a.tick(400);
+  const pane = a.patches[0].body.panes[0];
+  const was = layoutsFixture().panes[0];
+  assert.deepEqual(pane, { ...was, tf: "15m" });
+  assert.deepEqual(pane.heights, { "": 1, r1: 0.4 });
+  assert.equal(pane.look.utc, false);
+  assert.deepEqual(pane.compareOpts, was.compareOpts);
+  assert.deepEqual(pane.indicators[0].styles, was.indicators[0].styles);
+});

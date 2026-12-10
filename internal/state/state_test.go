@@ -503,7 +503,7 @@ func TestSameJSON(t *testing.T) {
 }
 
 func TestClone(t *testing.T) {
-	s, err := Parse(withUnknownKeys(t, read(t, "browser-full.json")))
+	s, err := Parse(withUnknownKeys(t, withLayouts(t)))
 	if err != nil {
 		t.Fatal(err)
 	}
