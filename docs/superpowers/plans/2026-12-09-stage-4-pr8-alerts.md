@@ -47,7 +47,11 @@ type alertView struct {
 	LastFired time.Time
 	Raw     json.RawMessage
 }
-type alertCond struct{ Left, Op, Right, Right2 json.RawMessage; Bars int; Figure string // "eps" or "revenue" on an earnings condition (the engine's figure) }
+type alertCond struct {
+	Left, Op, Right, Right2 json.RawMessage
+	Bars   int
+	Figure string // "eps" or "revenue" on an earnings condition (the engine's figure)
+}
 type alertSeed struct {
 	Symbol, TF string
 	Left       json.RawMessage // "close", {"key":"ema_1","output":"value"}, {"line":{…drawing}}, {"financial":…}

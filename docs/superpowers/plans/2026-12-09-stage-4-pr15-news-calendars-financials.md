@@ -14,7 +14,7 @@
 
 The overview's apply. For this PR:
 
-- Branch `app/stage-4-15-news-calendars-financials`, cut from `main` once PR 14 has merged (track C).
+- Branch `app/stage-4-15-news-calendars-financials`, cut from `main` once PR 14 and PR 8 have merged (track C; PR 8 for `openAlertDialog` and `alertseed.go`, which T67 adds `seedFromEarnings` to).
 - **Headlines link out** (decision 19); no article text is fetched or kept.
 - A financial study is saved, synced and templated as any study is; today's browser version keeps it as an indicator it doesn't know.
 - Events are fetched for the visible range and a margin, at most once per symbol and range per five minutes (news) or an hour (calendars), as the reference cache's lifetimes.
