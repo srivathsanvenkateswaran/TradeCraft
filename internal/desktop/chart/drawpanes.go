@@ -127,6 +127,9 @@ func (c *Chart) magnetIn(k int) drawings.Magnet {
 // priceOnly is whether tool id starts only in the price pane: Measure and Zoom in, the transient tools (P).
 func priceOnly(id string) bool { return strings.HasPrefix(id, "tool:") }
 
+// inPlotPos is pos moved into the price pane's plot: inPaneRect of the price pane, which PR 6's Measure calls.
+func (c *Chart) inPlotPos(pos f32.Point) f32.Point { return c.inPaneRect(pos, -1) }
+
 // inPaneRect is pos moved into pane k's plot, for a drag that leaves it.
 func (c *Chart) inPaneRect(pos f32.Point, k int) f32.Point {
 	p := paneRect(&c.last, k)

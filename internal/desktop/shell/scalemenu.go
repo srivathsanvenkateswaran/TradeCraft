@@ -116,9 +116,9 @@ func (s *Shell) plusButtonOn() (on bool) {
 
 // togglePlusButton turns the crosshair's plus button on or off, and keeps it.
 func (s *Shell) togglePlusButton() {
-	off := !s.plusButtonOn()
+	turnOn := !s.plusButtonOn()
 	s.prefs.change(func(p *Prefs) bool {
-		if off {
+		if turnOn {
 			p.Draw.PlusButton = nil // on, as when it was never set
 		} else {
 			v := false
