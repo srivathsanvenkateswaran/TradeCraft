@@ -81,8 +81,10 @@ func buildText(d *Drawing, sp Space, lk Look, out *Scene) {
 		if len(l.Lines) == 0 && !d.Typing {
 			l.Lines = browserNote // the browser's word for a Text without one
 		}
-		l.V, l.Box, l.BoxFill = AlignMiddle, true, st.Line
+		// The first line's middle on the point, as the browser has its one line; the others below it.
+		l.Box, l.BoxFill = true, st.Line
 		l.PadX, l.PadY = browserTextPadX, (browserTextBox-browserTextSize)/2.0
+		l.At.Y -= browserTextBox / 2
 		out.Labels = append(out.Labels, l)
 		return
 	}

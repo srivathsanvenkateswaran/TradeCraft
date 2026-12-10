@@ -64,8 +64,13 @@ func TestABrowserTextKeepsItsBox(t *testing.T) {
 	if !l.Box || l.BoxFill != textBlue || l.Color != (color.NRGBA{0xff, 0xff, 0xff, 0xff}) || l.Size != 13 {
 		t.Errorf("the label is %+v", l)
 	}
-	if l.At != (Pt{200, 150}) || l.H != AlignStart || l.V != AlignMiddle || l.PadX != 5 || 2*l.PadY+l.Size != 18 {
+	// Its first line's middle on the point: the box's top 9 dp above it.
+	if l.At != (Pt{200, 141}) || l.H != AlignStart || l.V != AlignStart || l.PadX != 5 || 2*l.PadY+l.Size != 18 {
 		t.Errorf("the label is at %v, %d %d, padded %v, %v", l.At, l.H, l.V, l.PadX, l.PadY)
+	}
+	// Of several lines, the first stays there and the others go below it, as the browser has its one line.
+	if l := sceneOf(textOf(t, p, "one\ntwo\nthree", true), sp, Look{}).Labels[0]; l.At != (Pt{200, 141}) || len(l.Lines) != 3 {
+		t.Errorf("three lines: at %v, %q", l.At, l.Lines)
 	}
 	// Without a text, the browser's "Note".
 	if l := sceneOf(textOf(t, p, "", true), sp, Look{}).Labels[0]; len(l.Lines) != 1 || l.Lines[0] != "Note" {
