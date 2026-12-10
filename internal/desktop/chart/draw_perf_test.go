@@ -39,9 +39,32 @@ func TestDrawingsOpBuildBudget(t *testing.T) {
 	}
 }
 
+// ciCandles is the median build of a frame of plain candles on the CI runner the drawings' bound was set on,
+// as rectangles and as paths (TestOpBuildBudget's "candles as rects" and "candles as paths" of run
+// 48472051352). GitHub's runners differ by half as much again from one run to the next.
+var ciCandles = map[bool]time.Duration{false: 593 * time.Microsecond, true: 888 * time.Microsecond}
+
+// runnerBound is bound for the machine the test runs on. In CI it grows with how much slower this runner
+// builds plain candles than the one the bound was set on, measured here and now; it never shrinks. The
+// drawings' build at the 99th percentile had no room for a slow runner otherwise: 1.5 ms at the median of a
+// 2 ms bound, where the same code has 1.1 ms on a fast one. On the reference Mac the bound is as it is.
+func runnerBound(t *testing.T, batchPaths bool, bound time.Duration) time.Duration {
+	if os.Getenv("TRADECRAFT_PERF_BUDGET") != "ci" {
+		return bound
+	}
+	candles := percentile(newPanner(t, Candles, batchPaths, noStudies).run(t, timedFrames), 50)
+	if ref := ciCandles[batchPaths]; candles > ref {
+		scaled := time.Duration(float64(bound) * float64(candles) / float64(ref))
+		t.Logf("this runner builds candles in %v at the median, the bound's in %v: the bound is %v, not %v", candles, ref, scaled, bound)
+		return scaled
+	}
+	return bound
+}
+
 // drawingsBuildBudget is TestDrawingsOpBuildBudget for one way of drawing and one set of studies: with
 // indicator panes, the Vertical lines' and Crosslines' lines are drawn on in them (drawPaneLines).
 func drawingsBuildBudget(t *testing.T, batchPaths bool, studies studySet, bound time.Duration) {
+	bound = runnerBound(t, batchPaths, bound)
 	p := newPanner(t, Candles, batchPaths, studies)
 	p.c.draw.recording = true // which has buildDrawings time itself
 	p.c.SetDrawings(toolsInView(t, p.c.data.Bars, 200, budgetMix(200)), 1)
