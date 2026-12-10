@@ -4,6 +4,7 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"unicode/utf8"
 
 	"gioui.org/f32"
 	"gioui.org/font"
@@ -11,7 +12,9 @@ import (
 	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
+	"gioui.org/text"
 	"gioui.org/unit"
+	"golang.org/x/image/math/fixed"
 
 	"tradecraft/internal/desktop/chart/dash"
 	"tradecraft/internal/desktop/drawings"
@@ -46,19 +49,81 @@ type shapeRec struct {
 	col      color.NRGBA
 	min, max f32.Point
 	contours int
+	over     bool // in the recording over the series (drawLayer.over), not the one under them
 }
 
 // sceneDraw is what drawing a scene needs and keeps from one build to the next.
 type sceneDraw struct {
-	pts    []f32.Point // the open path's contours, one after another
-	starts []int       // where each contour starts in pts
-	boxes  []box32     // each line's bounds in the open path
-	col    color.NRGBA // the open path's colour
-	width  int         // and its lines' width in device px; 0 when no path is open
-	poly   []f32.Point // a polygon before it is cut
-	cut    [2][]f32.Point
-	segs   []dash.Seg
-	rects  []rect
+	pts      []f32.Point // the open path's contours, one after another
+	starts   []int       // where each contour starts in pts
+	boxes    []box32     // each line's bounds in the open path
+	col      color.NRGBA // the open path's colour
+	width    int         // and its lines' width in device px; 0 when no path is open
+	poly     []f32.Point // a polygon before it is cut
+	cut      [2][]f32.Point
+	segs     []dash.Seg
+	rects    []rect
+	texts    []labelText // a label's lines, laid out
+	clipPoly []f32.Point // a fill's polygon, kept while it is painted over the candles
+}
+
+// labelText is a line of a label, recorded, its size, and how far above its baseline the middle of its em
+// box is, in ems (textMetrics.middle).
+type labelText struct {
+	call   op.CallOp
+	dims   layout.Dimensions
+	middle float64
+}
+
+// textCache keeps the lines of drawings' labels laid out and recorded from one build of the layer to the
+// next: their text seldom changes while the chart pans, and laying a line out and painting its glyphs was a
+// quarter of the build with the ranges' labels. A recording is the same wherever it is drawn. The cache is
+// emptied at the start of a build once it holds maxCachedTexts lines, when no recording of the layer uses
+// its operations any more.
+type textCache struct {
+	ops     op.Ops
+	m       map[textKey]labelText
+	used    int // the lines the build since the last trim asked for
+	laidOut int // how many lines the cache has laid out, for tests
+}
+
+// textKey is a line of a label as it is laid out: its text, its size in device pixels a em, its colour.
+type textKey struct {
+	s   string
+	px  int
+	col color.NRGBA
+}
+
+// maxCachedTexts is how many lines the cache keeps: the labels of a few hundred ranges.
+const maxCachedTexts = 1024
+
+// trim empties the cache when it is full: when it holds maxCachedTexts lines, or twice what the last build
+// asked for if that is more, so that a layer with more lines in view than maxCachedTexts, a hundred Fib
+// retracements, isn't laid out again at every build. buildDrawings calls it before it records the layer.
+func (tc *textCache) trim() {
+	if len(tc.m) >= max(maxCachedTexts, 2*tc.used) {
+		tc.ops.Reset()
+		clear(tc.m)
+	}
+	tc.used = 0
+}
+
+// get is the line s laid out at size in col, from the cache or laid out now.
+func (tc *textCache) get(c *Chart, gtx layout.Context, s string, size unit.Sp, col color.NRGBA) labelText {
+	k := textKey{s, gtx.Sp(size), col}
+	tc.used++
+	if t, ok := tc.m[k]; ok {
+		return t
+	}
+	if tc.m == nil {
+		tc.m = map[textKey]labelText{}
+	}
+	m := op.Record(&tc.ops)
+	dims := c.figuresLabel(gtx, &tc.ops, s, size, col)
+	t := labelText{call: m.Stop(), dims: dims, middle: c.metrics(gtx, s, font.Normal).middle}
+	tc.m[k] = t
+	tc.laidOut++
+	return t
 }
 
 // box32 is a rectangle in device px.
@@ -75,10 +140,13 @@ type sceneCtx struct {
 	ratio float64
 	pw    float32 // the plot's size in device px
 	ph    float32
+	off   f32.Point // where the plot is at the chart's origin, which the shapes kept for tests add: not 0, 0 in an indicator pane
+	over  bool      // drawing the layer's part over the series (drawLayer.over)
 }
 
-// drawScene draws s: its fills, then its lines, dots and labels. It fills in each label's Rect.
-func (c *Chart) drawScene(sc *sceneCtx, s *drawings.Scene) {
+// drawScene draws s: its fills, then its lines, dots and labels. It fills in each label's Rect. With typing,
+// the lines of its Editable label aren't drawn: the text box shows them (Task D54).
+func (c *Chart) drawScene(sc *sceneCtx, s *drawings.Scene, typing bool) {
 	for i := range s.Fills {
 		sc.fill(&s.Fills[i])
 	}
@@ -89,7 +157,7 @@ func (c *Chart) drawScene(sc *sceneCtx, s *drawings.Scene) {
 		sc.dot(&s.Dots[i])
 	}
 	for i := range s.Labels {
-		sc.label(&s.Labels[i])
+		sc.label(&s.Labels[i], typing && s.Labels[i].Editable)
 	}
 }
 
@@ -124,6 +192,15 @@ func (sc *sceneCtx) line(in *drawings.Line) {
 	ax, ay := sc.pt(l.A)
 	bx, by := sc.pt(l.B)
 	flat, upright := l.A.Y == l.B.Y, l.A.X == l.B.X && l.A.Y != l.B.Y
+	if l.Joined && (flat || upright) && sc.pattern(&l, w) == nil {
+		if r := joinedSide(ax, ay, bx, by, w, flat); r.x0 < r.x1 && r.y0 < r.y1 {
+			d := &sc.c.draw.sd
+			d.poly = append(d.poly[:0], f32.Pt(float32(r.x0), float32(r.y0)), f32.Pt(float32(r.x1), float32(r.y0)),
+				f32.Pt(float32(r.x1), float32(r.y1)), f32.Pt(float32(r.x0), float32(r.y1)))
+			sc.addToPath(d.poly, w, l.Color)
+		}
+		return
+	}
 	half := float64(w) / 2
 	if flat {
 		ay = float64(scaleRound(ay)-w/2) + half
@@ -182,7 +259,27 @@ func (sc *sceneCtx) stroke(ax, ay, bx, by float64, w int, col color.NRGBA) {
 	d := &sc.c.draw.sd
 	r := float64(w) / 2
 	d.poly = stadium(d.poly[:0], ax, ay, bx, by, r)
-	poly := sc.cutToPlot(d.poly)
+	sc.addToPath(d.poly, w, col)
+}
+
+// joinedSide is the pixels of a box's side from a to b, in device px, w px wide (drawings.Line.Joined): a
+// flat side on the rows a flat line of that width is on, from the left side's first column to the right
+// side's last, over the corners; an upright side on its columns, in the rows between the flat sides. It is
+// empty for an upright side of a box less than two widths high, which the flat sides cover.
+func joinedSide(ax, ay, bx, by float64, w int, flat bool) rect {
+	if flat {
+		y := scaleRound(ay) - w/2
+		return rect{scaleRound(min(ax, bx)) - w/2, y, scaleRound(max(ax, bx)) - w/2 + w, y + w}
+	}
+	x := scaleRound(ax) - w/2
+	return rect{x, scaleRound(min(ay, by)) - w/2 + w, x + w, scaleRound(max(ay, by)) - w/2}
+}
+
+// addToPath adds the convex polygon poly of a line w px wide to the open path of lines, or to a new one when
+// that one has another colour or width or a shape that poly's bounds overlap.
+func (sc *sceneCtx) addToPath(p []f32.Point, w int, col color.NRGBA) {
+	d := &sc.c.draw.sd
+	poly := sc.cutToPlot(p)
 	if len(poly) < 3 {
 		return
 	}
@@ -233,7 +330,7 @@ func (sc *sceneCtx) paintContours(kind shapeKind, pts []f32.Point, starts []int,
 	paint.FillShape(ops, col, clip.Outline{Path: p.End()}.Op())
 	if sc.c.draw.recording {
 		b := bounds(pts)
-		sc.c.draw.shapes = append(sc.c.draw.shapes, shapeRec{kind, col, b.min, b.max, len(starts)})
+		sc.c.draw.shapes = append(sc.c.draw.shapes, shapeRec{kind, col, b.min.Add(sc.off), b.max.Add(sc.off), len(starts), sc.over})
 	}
 }
 
@@ -295,10 +392,13 @@ func (sc *sceneCtx) dashRects(segs []dash.Seg, flat bool, w int, col color.NRGBA
 		hi = rect{0, 0, max(hi.x1, r.x1), max(hi.y1, r.y1)}
 	}
 	sc.c.draw.shapes = append(sc.c.draw.shapes, shapeRec{shapeDashes, col,
-		f32.Pt(float32(lo.x0), float32(lo.y0)), f32.Pt(float32(hi.x1), float32(hi.y1)), len(d.rects)})
+		f32.Pt(float32(lo.x0), float32(lo.y0)).Add(sc.off), f32.Pt(float32(hi.x1), float32(hi.y1)).Add(sc.off), len(d.rects), sc.over})
 }
 
-// fill paints f's polygon.
+// fill paints f's polygon. A translucent colour is drawn as a browser blends it over the pane
+// (theme.ForLinearBlend). Under the series that is all: the candles are drawn over it (measurements 30.11).
+// Over them, as Measure's box and a selected box are, the parts on the candles are painted again
+// (tintCandles), so that they are tinted as the canvas tints them.
 func (sc *sceneCtx) fill(f *drawings.Fill) {
 	sc.flush()
 	d := &sc.c.draw.sd
@@ -307,7 +407,141 @@ func (sc *sceneCtx) fill(f *drawings.Fill) {
 		x, y := sc.pt(p)
 		d.poly = append(d.poly, f32.Pt(float32(x), float32(y)))
 	}
-	sc.paintPolygon(shapeFill, sc.cutToPlot(d.poly), f.Color)
+	poly := sc.cutToPlot(d.poly)
+	sc.paintPolygon(shapeFill, poly, sc.c.fillColour(f.Color, sc.c.Theme.Bg))
+	if sc.over && f.Color.A > 0 && f.Color.A < 255 && len(poly) >= 3 {
+		d.clipPoly = append(d.clipPoly[:0], poly...)
+		sc.tintCandles(d.clipPoly, f.Color)
+	}
+}
+
+// tintCandles paints the parts of the fill poly, in device px, that are on the main series' candles and the
+// volume's columns a second time: for the rising and falling candles and columns, in theme.ForLinearBlendOn's
+// colour for that colour, clipped to the fill and to the pixels each colour finally has (finalRegions). What
+// the first paint left there becomes what a browser shows for col over it. A series drawn as a line (Line,
+// Area, Baseline, a study, the price line) keeps the first paint: its antialiased edges mix it with what is
+// under, and the chart keeps no outline of its strokes to clip to.
+func (sc *sceneCtx) tintCandles(poly []f32.Point, col color.NRGBA) {
+	c, ops := sc.c, sc.gtx.Ops
+	b := &c.batch
+	box := bounds(poly)
+	within := rect{int(math.Floor(float64(box.min.X))), int(math.Floor(float64(box.min.Y))),
+		int(math.Ceil(float64(box.max.X))), int(math.Ceil(float64(box.max.Y)))}
+	// The volume's columns show their colour blended over the pane.
+	unders := []color.NRGBA{c.Theme.Up, c.Theme.Down,
+		theme.InBrowser(c.Theme.VolumeUp, c.Theme.Bg), theme.InBrowser(c.Theme.VolumeDown, c.Theme.Bg)}
+	// The body's order: the volume, then rising bodies, falling bodies, the rising parts over falling ones,
+	// the borders.
+	regions := finalRegions([]rectGroup{{b.upVol, 2}, {b.downVol, 3},
+		{b.up, 0}, {b.down, 1}, {b.upOver, 0}, {b.upBorder, 0}, {b.downBorder, 1}}, within)
+	for k, under := range unders {
+		rs := regions[k]
+		tint := c.fillColour(col, under)
+		if tint.A == 0 || len(rs) == 0 {
+			continue
+		}
+		var path clip.Path
+		path.Begin(ops)
+		for _, r := range rs {
+			path.MoveTo(f32.Pt(float32(r.x0), float32(r.y0)))
+			path.LineTo(f32.Pt(float32(r.x1), float32(r.y0)))
+			path.LineTo(f32.Pt(float32(r.x1), float32(r.y1)))
+			path.LineTo(f32.Pt(float32(r.x0), float32(r.y1)))
+			path.Close()
+		}
+		rects := clip.Outline{Path: path.End()}.Op()
+		var p clip.Path
+		p.Begin(ops)
+		addPolygon(&p, poly)
+		in := clip.Outline{Path: p.End()}.Op().Push(ops)
+		paint.FillShape(ops, tint, rects)
+		in.Pop()
+		if c.draw.recording {
+			c.draw.shapes = append(c.draw.shapes, shapeRec{shapeFill, tint, box.min.Add(sc.off), box.max.Add(sc.off), len(rs), sc.over})
+		}
+	}
+}
+
+// rectGroup is rectangles the body paints in one colour, numbered by col.
+type rectGroup struct {
+	rs  []rect
+	col int
+}
+
+// finalRegions is, for each colour, the pixels within box that it has once the body has painted groups in
+// their order: each group's rectangles less those of every later group, which paint over them. No pixel is
+// in two colours' regions, so a second paint over them tints each once.
+func finalRegions(groups []rectGroup, box rect) map[int][]rect {
+	clipTo := func(r rect) rect {
+		return rect{max(r.x0, box.x0), max(r.y0, box.y0), min(r.x1, box.x1), min(r.y1, box.y1)}
+	}
+	empty := func(r rect) bool { return r.x0 >= r.x1 || r.y0 >= r.y1 }
+	out := map[int][]rect{}
+	var pieces, next []rect
+	for gi, g := range groups {
+		for _, r := range g.rs {
+			if r = clipTo(r); empty(r) {
+				continue
+			}
+			pieces = append(pieces[:0], r)
+			for _, later := range groups[gi+1:] {
+				for _, cut := range later.rs {
+					if cut = clipTo(cut); empty(cut) {
+						continue
+					}
+					next = next[:0]
+					for _, p := range pieces {
+						next = subtractRect(next, p, cut)
+					}
+					pieces, next = next, pieces
+				}
+			}
+			out[g.col] = append(out[g.col], pieces...)
+		}
+	}
+	return out
+}
+
+// subtractRect appends to dst the parts of p outside cut: up to four rectangles.
+func subtractRect(dst []rect, p, cut rect) []rect {
+	if cut.x0 >= p.x1 || cut.x1 <= p.x0 || cut.y0 >= p.y1 || cut.y1 <= p.y0 {
+		return append(dst, p)
+	}
+	if cut.y0 > p.y0 {
+		dst = append(dst, rect{p.x0, p.y0, p.x1, cut.y0})
+	}
+	if cut.y1 < p.y1 {
+		dst = append(dst, rect{p.x0, cut.y1, p.x1, p.y1})
+	}
+	y0, y1 := max(p.y0, cut.y0), min(p.y1, cut.y1)
+	if cut.x0 > p.x0 {
+		dst = append(dst, rect{p.x0, y0, cut.x0, y1})
+	}
+	if cut.x1 < p.x1 {
+		dst = append(dst, rect{cut.x1, y0, p.x1, y1})
+	}
+	return dst
+}
+
+// fillKey is a fill's colour over what is under it, and the pane.
+type fillKey struct{ col, under, bg color.NRGBA }
+
+// fillColour is col as it is drawn over under: theme.ForLinearBlend over the pane, theme.ForLinearBlendOn's
+// second paint over a candle. Each is worked out once for each colour and theme.
+func (c *Chart) fillColour(col, under color.NRGBA) color.NRGBA {
+	k := fillKey{col, under, c.Theme.Bg}
+	if out, ok := c.draw.fillCols[k]; ok {
+		return out
+	}
+	if c.draw.fillCols == nil || len(c.draw.fillCols) >= 256 {
+		c.draw.fillCols = map[fillKey]color.NRGBA{}
+	}
+	out := theme.ForLinearBlend(col, k.bg)
+	if under != k.bg {
+		out = theme.ForLinearBlendOn(col, k.bg, under)
+	}
+	c.draw.fillCols[k] = out
+	return out
 }
 
 // paintPolygon fills one polygon.
@@ -343,8 +577,8 @@ func (sc *sceneCtx) dot(dt *drawings.Dot) {
 }
 
 // label draws l: its box, then its lines of text, turned by Angle about At, and puts the box's corners in
-// l.Rect.
-func (sc *sceneCtx) label(l *drawings.Label) {
+// l.Rect. Without lines, it draws the box alone.
+func (sc *sceneCtx) label(l *drawings.Label, noLines bool) {
 	sc.flush()
 	c, gtx, d := sc.c, sc.gtx, &sc.c.draw.sd
 	size := unit.Sp(l.Size)
@@ -353,9 +587,14 @@ func (sc *sceneCtx) label(l *drawings.Label) {
 	if !(gap > 0) {
 		gap = em
 	}
+	// Each line is laid out once, or found laid out by an earlier build, and drawn from its recording when
+	// the box's size is known.
+	d.texts = d.texts[:0]
 	widest := 0.0
 	for _, s := range l.Lines {
-		widest = max(widest, float64(c.label(gtx, &c.scratch, s, size, l.Color, font.Normal).Size.X))
+		t := c.draw.textCache.get(c, gtx, s, size, l.Color)
+		d.texts = append(d.texts, t)
+		widest = max(widest, float64(t.dims.Size.X))
 	}
 	padX, padY := l.PadX*sc.ratio, l.PadY*sc.ratio
 	w := max(l.MinWidth*sc.ratio, widest+2*padX)
@@ -398,12 +637,13 @@ func (sc *sceneCtx) label(l *drawings.Label) {
 		}
 		sc.paintPolygon(shapeBox, sc.cutToPlot(d.poly), l.BoxFill)
 	}
+	if noLines {
+		return
+	}
 	ops := gtx.Ops
 	t := op.Affine(f32.AffineId().Rotate(f32.Pt(float32(ax), float32(ay)), float32(l.Angle))).Push(ops)
-	for i, s := range l.Lines {
-		m := op.Record(ops)
-		dims := c.label(gtx, ops, s, size, l.Color, font.Normal)
-		call := m.Stop()
+	for i := range l.Lines {
+		call, dims := d.texts[i].call, d.texts[i].dims
 		lw := float64(dims.Size.X)
 		var x float64
 		switch l.Align {
@@ -415,16 +655,28 @@ func (sc *sceneCtx) label(l *drawings.Label) {
 			x = left + (w-lw)/2
 		}
 		// The em box's middle in the middle of its row.
-		mid := top + padY + em/2 + float64(i)*gap
-		base := mid + c.metrics(gtx, s, font.Normal).middle*em
+		mid := top + lineMiddle(l, i, em/sc.ratio)*sc.ratio
+		base := mid + d.texts[i].middle*em
 		at := image.Pt(scaleRound(x), scaleRound(base)-(dims.Size.Y-dims.Baseline))
 		drawAt(ops, call, at)
 		if c.draw.recording {
 			c.draw.shapes = append(c.draw.shapes, shapeRec{shapeText, l.Color,
-				f32.Pt(float32(at.X), float32(at.Y)), f32.Pt(float32(at.X+dims.Size.X), float32(at.Y+dims.Size.Y)), 1})
+				f32.Pt(float32(at.X), float32(at.Y)), f32.Pt(float32(at.X+dims.Size.X), float32(at.Y+dims.Size.Y)), 1, sc.over})
 		}
 	}
 	t.Pop()
+}
+
+// lineMiddle is how far under a label's top the middle of line i's em box is, in dp, for an em of em dp:
+// the middle of its row, under the padding and the lines before it, and half a dp lower, where
+// TradingView's text with its middle baseline is (measurements 24.6: Measure's first line 15.5 under the
+// top of its label, not 15; the comparison of PR 6, item 11).
+func lineMiddle(l *drawings.Label, i int, em float64) float64 {
+	gap := l.LineGap
+	if !(gap > 0) {
+		gap = em
+	}
+	return l.PadY + em/2 + float64(i)*gap + 0.5
 }
 
 // along is how far a label's point is from its start along a side of length n.
@@ -530,15 +782,50 @@ func stadium(dst []f32.Point, ax, ay, bx, by, r float64) []f32.Point {
 	dx, dy = dx/n, dy/n
 	start := math.Atan2(dx, -dy) // the angle of the normal (−dy, dx)·(−1): the line's left side
 	k := arcSteps(r)
+	steps := halfTurn(k)
 	arc := func(cx, cy, from float64) {
-		for i := 0; i <= k; i++ {
-			a := from - math.Pi*float64(i)/float64(k)
-			dst = append(dst, f32.Pt(float32(cx+r*math.Cos(a)), float32(cy+r*math.Sin(a))))
+		if steps == nil {
+			for i := 0; i <= k; i++ {
+				a := from - math.Pi*float64(i)/float64(k)
+				dst = append(dst, f32.Pt(float32(cx+r*math.Cos(a)), float32(cy+r*math.Sin(a))))
+			}
+			return
+		}
+		// The angle from − π·i/k, by the sum formulas: one sine and cosine an arc, not one a point.
+		sf, cf := math.Sincos(from)
+		for _, t := range steps {
+			cos, sin := cf*t[0]+sf*t[1], sf*t[0]-cf*t[1]
+			dst = append(dst, f32.Pt(float32(cx+r*cos), float32(cy+r*sin)))
 		}
 	}
 	arc(bx, by, start)
 	arc(ax, ay, start+math.Pi)
 	return dst
+}
+
+// halfTurns is, for each k up to maxHalfTurn, the cosine and sine of π·i/k for i from 0 to k: the steps of a
+// half circle cut into k pieces, which every stroke's round ends take.
+var halfTurns = func() [][][2]float64 {
+	t := make([][][2]float64, maxHalfTurn+1)
+	for k := 1; k <= maxHalfTurn; k++ {
+		t[k] = make([][2]float64, k+1)
+		for i := range t[k] {
+			s, c := math.Sincos(math.Pi * float64(i) / float64(k))
+			t[k][i] = [2]float64{c, s}
+		}
+	}
+	return t
+}()
+
+// maxHalfTurn is the most pieces halfTurns has a table for: arcSteps gives 15 for a line 8 px wide.
+const maxHalfTurn = 64
+
+// halfTurn is halfTurns' table for k, or nil past it.
+func halfTurn(k int) [][2]float64 {
+	if k < 1 || k > maxHalfTurn {
+		return nil
+	}
+	return halfTurns[k]
 }
 
 // circlePoly appends a circle of radius r around x, y as a polygon.
@@ -620,3 +907,72 @@ func (sc *sceneCtx) handle(h drawings.Handle, selected, ring bool) {
 
 // noTurn leaves a point where it is.
 func noTurn(x, y float64) (float64, float64) { return x, y }
+
+// figuresLabel is Chart.label with every digit in a cell as wide as the font's 0, centred in it:
+// a drawing's label, whose numbers TradingView writes in figures of one width (the comparison of PR 6,
+// item 7). Gio's shaper can't ask Inter for its tabular figures, so its proportional digits are placed so,
+// as the kit's Figures places them; what isn't a digit keeps the advance the font gives it.
+func (c *Chart) figuresLabel(gtx layout.Context, ops *op.Ops, s string, size unit.Sp, col color.NRGBA) layout.Dimensions {
+	px := gtx.Sp(size)
+	cell := c.figureCell(gtx, px)
+	params := text.Parameters{Font: c.Theme.Font, PxPerEm: fixed.I(px), MaxLines: 1, MaxWidth: 1 << 20, Locale: gtx.Locale}
+	c.shaper.LayoutString(params, s)
+	var box image.Rectangle
+	base := 0
+	var buf [32]text.Glyph
+	path := buf[:0]
+	var pen fixed.Int26_6
+	rest := s
+	for g, ok := c.shaper.NextGlyph(); ok; g, ok = c.shaper.NextGlyph() {
+		adv := g.Advance
+		r, n := utf8.DecodeRuneInString(rest)
+		switch {
+		case g.Flags&text.FlagClusterBreak == 0 || g.Runes != 1 || rest == "":
+			for i := 0; i < int(g.Runes) && rest != ""; i++ {
+				_, k := utf8.DecodeRuneInString(rest)
+				rest = rest[k:]
+			}
+			g.X = pen
+		case r >= '0' && r <= '9':
+			rest = rest[n:]
+			g.X, adv = pen+(cell-g.Advance)/2, cell
+		default:
+			rest = rest[n:]
+			g.X = pen
+		}
+		pen += adv
+		rb := image.Rect(g.X.Floor(), int(g.Y)-g.Ascent.Ceil(), (g.X + g.Advance).Ceil(), int(g.Y)+g.Descent.Ceil())
+		if box == (image.Rectangle{}) {
+			box, base = rb, int(g.Y)
+		}
+		box = box.Union(rb)
+		if len(path) == cap(path) {
+			c.fillGlyphs(ops, path, col)
+			path = path[:0]
+		}
+		path = append(path, g)
+	}
+	c.fillGlyphs(ops, path, col)
+	box.Min.X, box.Max.X = min(box.Min.X, 0), max(box.Max.X, pen.Ceil()) // the cells from the pen's start
+	return layout.Dimensions{Size: box.Size(), Baseline: box.Dy() - base}
+}
+
+// figureCell is how wide the regular font's 0 is at px pixels an em, kept for each size: the width of
+// TradingView's figures, whose 0 measures 7.6 px at 12 px, against Inter's 7.57 (the comparison of PR 6,
+// item 7). Inter's widest digit, its 4 at 7.75, made the labels 2 to 2.5 dp wider than TradingView's.
+func (c *Chart) figureCell(gtx layout.Context, px int) fixed.Int26_6 {
+	if w, ok := c.draw.figureCells[px]; ok {
+		return w
+	}
+	params := text.Parameters{Font: c.Theme.Font, PxPerEm: fixed.I(px), MaxLines: 1, MaxWidth: 1 << 20, Locale: gtx.Locale}
+	c.shaper.LayoutString(params, "0")
+	var cell fixed.Int26_6
+	for g, ok := c.shaper.NextGlyph(); ok; g, ok = c.shaper.NextGlyph() {
+		cell += g.Advance
+	}
+	if c.draw.figureCells == nil {
+		c.draw.figureCells = map[int]fixed.Int26_6{}
+	}
+	c.draw.figureCells[px] = cell
+	return cell
+}

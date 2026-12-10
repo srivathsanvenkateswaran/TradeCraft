@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"gioui.org/f32"
+	"gioui.org/io/key"
 
 	"tradecraft/internal/desktop/drawings"
 	"tradecraft/internal/state"
@@ -24,7 +25,26 @@ type toolCase struct {
 	Squares int          // how many of them are square
 	Drag    [2]f32.Point // a body drag, in the chart, dp
 	Browser string       // "drawn" or "skipped": what today's browser version does with the tool's drawings
+	// On is where a click selects it, in the chart, dp: the middle of its box when zero, which isn't on a
+	// Crossline. Beside is from there to a click beside it: 60 dp down when zero, which is on a Vertical line.
+	// Zero means "not set" for both, so the chart's corner (0, 0) can't be asked for; no tool needs it.
+	On, Beside f32.Point
+	Moves      moves // what a body drag changes
+	// Saved checks more of the saved drawing after the move, when it isn't nil.
+	Saved func(t *testing.T, d state.Drawing)
+	// Text is what is typed in the text box that a tool's last press opens (drawings.AsksForText), which Esc
+	// then closes: the fixture's text, so that the save matches it.
+	Text string
 }
+
+// moves is what a drawing's body drag changes of its points.
+type moves uint8
+
+const (
+	movesBoth      moves = iota // every point by whole bars and in price
+	movesPriceOnly              // the price, keeping the time: a Horizontal line
+	movesBarsOnly               // the bars, keeping the price: a Vertical line
+)
 
 // hasDrawToolbar is whether the selected drawing's toolbar is built, which the style check needs (PR 5).
 var hasDrawToolbar = false
@@ -51,6 +71,14 @@ func checkTool(t *testing.T, tc toolCase) {
 		ts.w.Click(at(p))
 	}
 	ts.w.Frame()
+	if drawings.AsksForText(tc.ID) {
+		if !ts.text.open {
+			t.Fatal("place: the text box didn't open")
+		}
+		ts.w.Type(tc.Text)
+		ts.w.Press(key.NameEscape, 0)
+		ts.w.Frame()
+	}
 	ds := ts.savedDrawings(sym)
 	if len(ds) != 1 || ds[0].Type == nil || *ds[0].Type != tc.ID || ds[0].ID == nil {
 		t.Fatalf("place: the state has %v", drawingIDs(ds))
@@ -63,7 +91,14 @@ func checkTool(t *testing.T, tc toolCase) {
 		t.Fatal("select: the drawing isn't drawn")
 	}
 	mid := f32.Pt(float32(box.Min.X+box.Max.X)/2, float32(box.Min.Y+box.Max.Y)/2)
-	ts.w.Click(at(mid.Add(f32.Pt(0, 60))))
+	if tc.On != (f32.Point{}) {
+		mid = tc.On
+	}
+	beside := f32.Pt(0, 60)
+	if tc.Beside != (f32.Point{}) {
+		beside = tc.Beside
+	}
+	ts.w.Click(at(mid.Add(beside)))
 	if _, ok := ts.chart.Selected(); ok {
 		t.Error("select: a click beside it selected it")
 	}
@@ -87,14 +122,32 @@ func checkTool(t *testing.T, tc toolCase) {
 	after := ts.savedDrawings(sym)[0]
 	for i := range after.Points {
 		d := *after.Points[i].Time - *before.Points[i].Time
-		if d == 0 || d != float64(int64(d)/3600*3600) {
-			t.Errorf("move: point %d moved by %v s, not a whole number of 1h bars", i, d)
+		bars := d != 0 && d == float64(int64(d)/3600*3600) // by a whole number of 1h bars
+		price := *after.Points[i].Price != *before.Points[i].Price
+		var ok bool
+		switch tc.Moves {
+		case movesPriceOnly:
+			ok = d == 0 && price
+		case movesBarsOnly:
+			ok = bars && !price
+		default:
+			ok = bars && price
 		}
+		if !ok {
+			t.Errorf("move: point %d moved by %v s and from %v to %v; want it moved (%d: both, price only, bars only)",
+				i, d, *before.Points[i].Price, *after.Points[i].Price, tc.Moves)
+		}
+	}
+
+	if tc.Saved != nil {
+		tc.Saved(t, after)
 	}
 
 	// style
 	if hasDrawToolbar {
 		t.Error("style: the check isn't written yet")
+	} else {
+		t.Log("style: skipped until the selected drawing's toolbar is built (PR 5)")
 	}
 
 	// save: what the app writes, as the fixture has it, apart from the id, the times and the prices
@@ -102,12 +155,18 @@ func checkTool(t *testing.T, tc toolCase) {
 		t.Errorf("save: the app wrote %s; the fixture has %s", got, want)
 	}
 
-	// reload: another window on the same state draws the same
+	// reload: another window on the same state draws the same, with the same selection (a position's labels
+	// show while it is selected)
 	raw := ts.store.Raw()
 	box, _ = ts.chart.DrawingBox(id)
+	sel, _ := ts.chart.Selected()
 	again := openTestShell(t, string(raw), &memPrefs{}, image.Pt(1280, 800), 1)
 	waitForLoad(t, again.Shell, again.w, again.data)
 	again.w.Frame()
+	if sel != "" {
+		again.chart.Select(sel)
+		again.w.Frame()
+	}
 	if b, ok := again.chart.DrawingBox(id); !ok || b != box {
 		t.Errorf("reload: the drawing is at %v, %v; it was at %v", b, ok, box)
 	}
@@ -151,7 +210,7 @@ func fixtureEntry(t *testing.T, id string) state.Drawing {
 	return state.Drawing{}
 }
 
-// withoutPlace is d's JSON with its id, times and prices taken out.
+// withoutPlace is d's JSON with its id, times and prices taken out, a position's target among them.
 func withoutPlace(t *testing.T, d state.Drawing) string {
 	t.Helper()
 	var m map[string]any
@@ -159,6 +218,7 @@ func withoutPlace(t *testing.T, d state.Drawing) string {
 		t.Fatal(err)
 	}
 	delete(m, "id")
+	delete(m, "target")
 	if pts, ok := m["points"].([]any); ok {
 		for _, p := range pts {
 			pm := p.(map[string]any)

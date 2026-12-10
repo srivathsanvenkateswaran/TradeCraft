@@ -125,7 +125,7 @@ func TestAClickWithoutBarsSetsNothing(t *testing.T) {
 // A one-click tool whose Finish adds what its saved form needs, as a position adds its stop's corner and target.
 func TestFinishAddsWhatTheToolDoes(t *testing.T) {
 	calls := 0
-	override(t, "long", Behaviour{Finish: func(d *Drawing, sp Space) {
+	override(t, "long", Behaviour{Finish: func(d *Drawing, sp Space, _ bool) {
 		calls++
 		p := d.Points[0]
 		d.SetPoints([]Point{p, {p.Time + 10*3600, p.Price - 20}})

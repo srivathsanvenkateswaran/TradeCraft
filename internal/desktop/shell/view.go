@@ -333,13 +333,22 @@ func (s *Shell) sync() {
 	s.dirty.Store(false)
 	s.syncs++
 	var v view
-	s.cfg.State.View(func(st *state.State) {
-		v = viewOf(st)
-		if v.Symbol == s.resolved.asked && s.resolved.asked != "" { // another window's, which it writes resolved itself
-			v.Symbol = s.resolved.got
-		}
-		v.Drawings, v.drawingsAs = drawingsOf(st, v.Symbol)
-	})
+	read := func() {
+		s.cfg.State.View(func(st *state.State) {
+			v = viewOf(st)
+			if v.Symbol == s.resolved.asked && s.resolved.asked != "" { // another window's, which it writes resolved itself
+				v.Symbol = s.resolved.got
+			}
+			v.Drawings, v.drawingsAs = drawingsOf(st, v.Symbol)
+		})
+	}
+	read()
+	// The text box on the chart ends before the chart shows another symbol, interval or type, its text written
+	// to its own symbol; the state then has it.
+	if old := s.shown; s.synced && (s.text.open || s.text.left != nil) && (v.Symbol != old.Symbol || v.TF != old.TF || v.Type != old.Type) {
+		s.endTextForView()
+		read()
+	}
 	if s.chartSettings.previewing {
 		s.chartSettings.draft.preview(&v) // what the Settings dialog has, until it closes
 	}

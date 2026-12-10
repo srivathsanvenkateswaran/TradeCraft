@@ -38,9 +38,10 @@ func Forward(k Key) (key string, forward, cancel bool) {
 	}
 	if k.Alt {
 		// ⌥L on a Mac has the key "¬", and ⌥I is a dead key, so the shortcut is named by where the key
-		// is. Alt with anything that the app hasn't bound stays the browser's: with the left arrow it is
+		// is, with ⇧ too: ⌥⇧R is "‰". Alt with anything that the app hasn't bound stays the browser's: with the left arrow it is
 		// the Back button, with D the address bar, with a digit a tab on Linux.
-		if c, ok := letterOrDigit(k.Code); ok && !k.Shift && shell.PageHasAlt(strings.ToUpper(c)) {
+		if c, ok := letterOrDigit(k.Code); ok && (!k.Shift && shell.PageHasAlt(strings.ToUpper(c)) ||
+			k.Shift && shell.PageHasAltShift(strings.ToUpper(c))) {
 			return c, true, true
 		}
 		return "", false, false

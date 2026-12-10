@@ -580,3 +580,91 @@ func TestRedoWithY(t *testing.T) {
 	}
 	p.want("Command Y on a Mac", "a")
 }
+
+// newLinesPage is newPage with a field of several lines: the text box on the chart (kit.TextField.Lines).
+func newLinesPage(t *testing.T, goos string) *fakePage {
+	t.Helper()
+	p := newPage(t, goos, "")
+	p.before = func(layout.Context) { p.field.Lines = true }
+	p.settle()
+	return p
+}
+
+// A field of several lines in the page, as the text box on the chart is: typed slowly and fast, Enter for a new
+// line, Backspace, a paste of several lines, an input method and other alphabets.
+func TestTypingSeveralLinesInThePage(t *testing.T) {
+	p := newLinesPage(t, "darwin")
+	p.typed("ab")
+	p.do("key", "Enter", "Enter")
+	for _, r := range "cd" { // with no frame between them
+		p.browser.Call("key", string(r), "")
+	}
+	p.settle()
+	p.want("Enter and typed fast", "ab\ncd")
+	p.do("key", "Enter", "Enter", "shift")
+	p.want("Shift and Enter", "ab\ncd\n")
+	p.do("key", "Backspace", "Backspace")
+	p.want("Backspace", "ab\ncd")
+	p.do("paste", "x\r\ny\rz")
+	p.want("a paste of several lines", "ab\ncdx\ny\nz")
+	p.do("key", "Enter", "Enter")
+	p.typed("Привет مرحبا")
+	p.want("other alphabets", "ab\ncdx\ny\nz\nПривет مرحبا")
+	p.do("compose", "に")
+	p.do("compose", "にほん")
+	p.do("commit", "日本", false)
+	p.typed("!")
+	p.want("an input method", "ab\ncdx\ny\nz\nПривет مرحبا日本!")
+	// The last line is wider than the one above it: the up arrow goes to that line's end.
+	p.do("key", "ArrowUp", "ArrowUp")
+	p.typed("^")
+	p.want("the up arrow", "ab\ncdx\ny\nz^\nПривет مرحبا日本!")
+}
+
+// Esc in a field of several lines gives up the keyboard and keeps the text.
+func TestEscInAFieldOfSeveralLinesInThePage(t *testing.T) {
+	p := newLinesPage(t, "windows")
+	p.typed("a")
+	p.do("key", "Enter", "Enter")
+	p.typed("b")
+	p.do("key", "Escape", "Escape")
+	p.want("Esc", "a\nb")
+	// Esc gives the keyboard back to the page: Gio's text area loses the browser's focus, as with a click on the
+	// chart, and the keys are the window's again.
+	if got := p.browser.Call("focused").String(); got != "body" {
+		t.Errorf("the browser's focus is on the %s", got)
+	}
+	if p.InField() {
+		t.Error("the field has the keyboard after Esc")
+	}
+}
+
+// ⌘⌫, ⌘← and ⌘→ in a field of several lines act on the caret's line in the page, as in a browser's text area.
+func TestLineKeysInAFieldOfSeveralLinesInThePage(t *testing.T) {
+	p := newLinesPage(t, "darwin")
+	p.typed("ab")
+	p.do("key", "Enter", "Enter")
+	p.typed("cd")
+	p.do("key", "Backspace", "Backspace", "meta")
+	p.want("⌘⌫", "ab\n")
+	p.typed("cd")
+	p.do("key", "ArrowLeft", "ArrowLeft", "meta")
+	p.typed("x")
+	p.want("⌘←", "ab\nxcd")
+	p.do("key", "ArrowRight", "ArrowRight", "meta")
+	p.typed("y")
+	p.want("⌘→", "ab\nxcdy")
+	p.do("key", "ArrowUp", "ArrowUp", "meta")
+	p.typed("<")
+	p.want("⌘↑", "<ab\nxcdy")
+	p.do("key", "ArrowDown", "ArrowDown", "meta")
+	p.typed(">")
+	p.want("⌘↓", "<ab\nxcdy>")
+	p.do("key", "ArrowUp", "ArrowUp") // to the end of the shorter line above
+	p.do("key", "ArrowLeft", "ArrowLeft")
+	p.do("key", "ArrowLeft", "ArrowLeft")
+	p.do("key", "Delete", "Delete", "meta")
+	p.want("⌘⌦", "<\nxcdy>")
+	p.do("key", "Delete", "Delete", "meta")
+	p.want("⌘⌦ at a line's end", "<xcdy>")
+}

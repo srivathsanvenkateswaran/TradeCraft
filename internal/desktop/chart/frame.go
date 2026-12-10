@@ -242,16 +242,24 @@ func (c *Chart) conv(f *frame) scale.Conv {
 	if c.mode != scale.Percent && c.mode != scale.Indexed {
 		return scale.Conv{Mode: c.mode, Fixed: true, Decimals: f.decimals}
 	}
-	for _, b := range c.disp.bars[f.lo : f.hi+1] {
+	if base, ok := c.baseIn(f.lo, f.hi); ok {
+		return scale.Conv{Mode: c.mode, Base: base, Fixed: true, Decimals: f.decimals}
+	}
+	return scale.Conv{Fixed: true, Decimals: f.decimals}
+}
+
+// baseIn is what Percent and Indexed measure from with the bars lo to hi in view: the close of the first
+// of them that has one, false when there is none or it is 0.
+func (c *Chart) baseIn(lo, hi int) (float64, bool) {
+	lo, hi = max(lo, 0), min(hi, len(c.disp.bars)-1)
+	for i := lo; i <= hi; i++ {
+		b := c.disp.bars[i]
 		if !finite(b.Close) {
 			continue
 		}
-		if b.Close == 0 {
-			break
-		}
-		return scale.Conv{Mode: c.mode, Base: b.Close, Fixed: true, Decimals: f.decimals}
+		return b.Close, b.Close != 0
 	}
-	return scale.Conv{Fixed: true, Decimals: f.decimals}
+	return 0, false
 }
 
 // Decimals is how many decimals the chart writes the symbol's prices with, and 2 without bars.

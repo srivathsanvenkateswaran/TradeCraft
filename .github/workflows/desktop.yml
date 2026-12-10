@@ -163,7 +163,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - run: TRADECRAFT_PERF_BUDGET=ci go test ./internal/desktop/chart -run 'TestOpBuildBudget|TestLiveUpdateTimes|TestDrawingsOpBuildBudget' -count=1 -v
+      - run: TRADECRAFT_PERF_BUDGET=ci go test ./internal/desktop/chart -run 'TestOpBuildBudget|TestLiveUpdateTimes|TestDrawingsOpBuildBudget|TestDrawingsPointerFrameBudget' -count=1 -v
       - run: TRADECRAFT_PERF_BUDGET=ci go test ./internal/desktop/shell -run 'TestShellOpBuildBudget' -count=1 -v
         if: ${{ !cancelled() }}
       - run: TRADECRAFT_PERF_BUDGET=ci go test ./internal/desktop/drawings -run 'TestHit1000IsFast' -count=1 -v
