@@ -4,9 +4,7 @@ import (
 	"slices"
 	"strings"
 
-	"gioui.org/f32"
 	"gioui.org/layout"
-	"gioui.org/op"
 
 	"tradecraft/internal/desktop/chart"
 	"tradecraft/internal/desktop/drawings"
@@ -200,11 +198,7 @@ func (s *Shell) drawEvents(gtx layout.Context) {
 			// A pane's height or an indicator pane's axis: an undo entry (30.6, 30.7).
 			s.pushUndo(undoEntry{Label: e.Label, Symbol: s.shown.Symbol, Scales: &scaleChange{Before: e.ScalesBefore, After: e.ScalesAfter, TF: s.shown.TF}})
 		case chart.PlusClicked:
-			// A Horizontal line at the button's price, on the bar at the pane's right edge, as ⌥H places one
-			// (overview, decision 16: P). The chart reports it in the next frame.
-			if s.chart.PlaceAt("hline", f32.Pt(float32(e.At.X), float32(e.At.Y))) {
-				gtx.Execute(op.InvalidateCmd{})
-			}
+			s.openPlusMenu(e) // chartmenu.go
 		}
 	}
 }

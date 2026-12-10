@@ -6,6 +6,7 @@ import (
 	"math"
 	"strings"
 
+	"gioui.org/f32"
 	"gioui.org/io/clipboard"
 	"gioui.org/io/key"
 	"gioui.org/layout"
@@ -106,6 +107,38 @@ func (s *Shell) openChartMenu(e chart.DrawingEvent) {
 	items = append(items, kit.MenuItem{}, kit.MenuItem{Label: menuChartSettings, Icon: icons.Settings})
 	acts = append(acts, nil, s.openChartSettings)
 	s.openChartMenuAt(chartPaneMenu, chartMenuWidth, items, acts, e.At)
+}
+
+// openPlusMenu is a click on the crosshair's plus button: TradingView's menu, 355 wide, under the box with their
+// right edges in line (30.12): the alert and the three orders, disabled (P), and "Draw horizontal line at …" with
+// ⌥ H, which places a Horizontal line at that price on the bar at the pane's right edge, as ⌥H does at the pointer
+// (overview, decision 16, overturned: the line is the menu's last row).
+func (s *Shell) openPlusMenu(e chart.DrawingEvent) {
+	s.closeToolbarPopups()
+	sym, at := ticker(s.shown.Symbol), " @ "+e.Label
+	limit, stop, limitKey := "Sell 1 "+sym+at+" limit", "Buy 1 "+sym+at+" stop", "S"
+	if e.Price < s.lastClose() {
+		limit, stop, limitKey = "Buy 1 "+sym+at+" limit", "Sell 1 "+sym+at+" stop", "B"
+	}
+	off := func(label string, keys kit.Shortcut) kit.MenuItem {
+		return kit.MenuItem{Label: label, Keys: s.keysOf(keys), Disabled: true}
+	}
+	items := []kit.MenuItem{
+		off("Add alert on "+sym+" at "+e.Label+"…", kit.Shortcut{Mods: key.ModAlt, Key: "A"}),
+		{},
+		off(limit, kit.Shortcut{Mods: key.ModAlt | key.ModShift, Key: limitKey}),
+		off(stop, kit.Shortcut{}),
+		off("Add order on "+sym+" at "+e.Label+"…", kit.Shortcut{Mods: key.ModShift, Key: "T"}),
+		{},
+		{Label: "Draw horizontal line at " + e.Label, Keys: kit.Shortcut{Mods: key.ModAlt, Key: "H"}},
+	}
+	place := f32.Pt(float32(e.At.X), float32(e.At.Y))
+	acts := make([]func(), len(items))
+	acts[6] = func() { s.chart.PlaceAt("hline", place) } // the chart reports it in the next frame
+	m := &s.cmenu
+	m.kind, m.acts, m.subs, m.copyPrice = chartPaneMenu, acts, nil, false
+	m.menu.Context, m.menu.MinWidth, m.menu.Items = true, chartMenuWidth, items
+	m.menu.OpenUnder(&s.host, e.Rect.Add(s.regions.chart.Min))
 }
 
 // lastClose is the last bar's close on the chart, NaN without one.

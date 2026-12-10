@@ -40,8 +40,8 @@ const (
 	ChartMenu
 	PriceAxisMenu // a right press on the price axis, at At, on the part of pane Pane
 	TimeAxisMenu  // a right press on the time axis, at At
-	// PlusClicked is a click on the crosshair's plus button: a line at Price, at At, the button's middle at the
-	// price pane's right edge (Task D63).
+	// PlusClicked is a click on the crosshair's plus button, whose box is Rect: its menu, for Price, which is at
+	// At, the button's middle at the price pane's right edge (Task D63, 30.12).
 	PlusClicked
 	// ScaleDragged is a finished drag of the line between two panes (Label ""), or of a price axis or a double
 	// click on one, the price pane's or an indicator pane's (Label "scale price"), with how the scales were set

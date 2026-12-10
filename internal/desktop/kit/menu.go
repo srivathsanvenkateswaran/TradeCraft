@@ -107,6 +107,7 @@ type Menu struct {
 	area       bool  // the tag of the handler that knows whether the pointer is over the menu
 	wheel      scroller
 	opened     bool // open has run and the menu wasn't drawn since
+	under      bool // OpenUnder opened it
 
 	// sub is the submenu of row subOf while it is open, and parent the menu a submenu belongs to.
 	sub    *Menu
@@ -209,7 +210,14 @@ func (m *Menu) Open(h *Host, from Anchor) {
 
 // OpenAt opens the menu at a place of the window, in px, such as that of a right click.
 func (m *Menu) OpenAt(h *Host, at image.Rectangle) {
-	m.popup.From, m.popup.At = nil, at
+	m.popup.From, m.popup.At, m.under = nil, at, false
+	m.open(h)
+}
+
+// OpenUnder opens the menu right under r, a place of the window in px, with their right edges in line: the
+// crosshair's plus button's menu (30.12).
+func (m *Menu) OpenUnder(h *Host, r image.Rectangle) {
+	m.popup.From, m.popup.At, m.under = nil, r, true
 	m.open(h)
 }
 
@@ -229,6 +237,9 @@ func (m *Menu) open(h *Host) {
 		// A right-click menu: its corner at the pointer, and up or left to end on the window's edge when it
 		// doesn't fit (30.12).
 		m.popup.Place, m.popup.Gap, m.popup.Flush = AtPoint, 0, true
+		if m.under {
+			m.popup.Place = BelowRight
+		}
 	}
 	if m.parent != nil {
 		// Its left edge on its row's right edge, 6 dp inside the menu's (30.12), its top level with the row when it

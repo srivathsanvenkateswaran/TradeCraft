@@ -2,13 +2,16 @@ package shell
 
 import (
 	"image"
+	"strings"
 	"testing"
 
 	"tradecraft/internal/desktop/drawings"
 )
 
-// A click on the crosshair's plus button places a Horizontal line at its price on the bar at the pane's right
-// edge, selected, as ⌥H would: one update and one undo entry. With the menu's tick off the chart has no button.
+// A click on the crosshair's plus button opens TradingView's menu of five rows under the box, its right edge on
+// the pane's (30.12): the alert and the three orders, disabled (P), and "Draw horizontal line at …" with ⌥ H,
+// which places a Horizontal line at that price on the bar at the pane's right edge, selected, as ⌥H would: one
+// update and one undo entry. With the menu's tick off the chart has no button.
 func TestThePlusButtonDrawsAHorizontalLine(t *testing.T) {
 	ts, writes := drawShell(t)
 	if !ts.chart.PlusButton {
@@ -25,7 +28,26 @@ func TestThePlusButtonDrawsAHorizontalLine(t *testing.T) {
 	n, before := ts.undos.Len(), len(ts.savedDrawings(btc))
 	x, my := float32(box.Min.X+box.Max.X)/2, float32(box.Min.Y+box.Max.Y)/2
 	ts.w.Move(x, my)
+	box, _ = ts.plusBox() // level with the pointer again
 	ts.w.Click(x, my)
+	ts.w.Frame()
+	got := ts.chartMenuLabels()
+	if len(got) != 7 || !strings.HasPrefix(got[0], "Add alert on BTCUSDT at ") || got[1] != "" || !strings.HasPrefix(got[6], "Draw horizontal line at ") {
+		t.Fatalf("the menu's rows are %q", got)
+	}
+	for i, it := range ts.cmenu.menu.Items {
+		if it.Disabled != (i < 5 && it.Label != "") {
+			t.Errorf("%q is disabled %v", it.Label, it.Disabled)
+		}
+	}
+	if k := ts.cmenu.menu.Items[6].Keys; k.Key != "H" || *writes != 0 {
+		t.Errorf("Draw horizontal line's keys are %+v; %d writes before it", k, *writes)
+	}
+	m := ts.cmenu.menu.Rect()
+	if m.Max.X != box.Max.X || m.Min.Y != box.Max.Y || m.Dx() != 355 {
+		t.Errorf("the menu is at %v, the box at %v", m, box)
+	}
+	ts.clickButton(t, got[6])
 	ts.w.Frame()
 	list := ts.savedDrawings(btc)
 	if len(list) != before+1 || *writes != 1 || ts.undos.Len() != n+1 {

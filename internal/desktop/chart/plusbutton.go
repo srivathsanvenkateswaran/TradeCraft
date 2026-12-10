@@ -12,10 +12,9 @@ import (
 	"gioui.org/op/paint"
 )
 
-// The crosshair's plus button (measurements 24.8 and 30.8): at the price pane's right edge, level with the
-// pointer, while the crosshair's horizontal line is drawn there and PlusButton is on. A click on it asks the
-// app for a Horizontal line at its price (PlusClicked); TradingView's own click opens a menu that wasn't
-// measured (overview, decision 16, P). The button takes the press: the chart doesn't pan, and a drawing under
+// The crosshair's plus button (measurements 24.8, 30.8 and 30.12): at the price pane's right edge, level with the
+// pointer, while the crosshair's horizontal line is drawn there and PlusButton is on. A click on it is
+// PlusClicked, with the price and the box, for which the app opens TradingView's menu under the box (30.12). The button takes the press: the chart doesn't pan, and a drawing under
 // it isn't hit.
 
 // The button's lengths in dp (24.8): a 21 × 21 box with its left corners rounded, and in it a plus of 8 × 8
@@ -123,7 +122,7 @@ func (c *Chart) handlePlus(gtx layout.Context) {
 			if p.pressed && c.onPlus(e.Position) && c.lastOK {
 				f := &c.last
 				mid := (p.box.Min.Y + p.box.Max.Y) / 2
-				c.emit(DrawingEvent{Act: PlusClicked, At: image.Pt(p.box.Max.X-1, mid), Price: f.ps.Price(float64(mid) / f.ratio)})
+				c.emit(DrawingEvent{Act: PlusClicked, At: image.Pt(p.box.Max.X-1, mid), Rect: p.box, Price: f.ps.Price(float64(mid) / f.ratio)})
 			}
 			p.pressed = false
 		case pointer.Cancel:
