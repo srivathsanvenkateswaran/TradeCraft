@@ -72,6 +72,8 @@ type visitor struct {
 	acked    map[string]bool
 	failedAt map[string][]int
 	sawOlder map[string][]int
+	// touched has the ids of the drawings of S:many that the user added or changed (see TestManyDrawingsConverge).
+	touched map[string]bool
 }
 
 // flown is a PATCH on its way. It arrives or is dropped, and is answered after that.
@@ -202,7 +204,7 @@ func newWorld(t *testing.T, seed uint64) *world {
 	w.clock.tr = w.tr
 	for i := range 2 {
 		v := &visitor{origin: fmt.Sprintf("http:p%d", i), up: true, chose: map[string]map[string]bool{}, last: map[string]string{},
-			acked: map[string]bool{}, failedAt: map[string][]int{}, sawOlder: map[string][]int{}}
+			acked: map[string]bool{}, failedAt: map[string][]int{}, sawOlder: map[string][]int{}, touched: map[string]bool{}}
 		v.s = Open(context.Background(), Options{Transport: link{w, i}, After: w.clock.After})
 		if err := v.s.LoadErr(); err != nil {
 			t.Fatal(err)
@@ -283,18 +285,26 @@ func (w *world) editOne(actor int) (edit func(*state.State), what string) {
 		}
 		list, _ := st.Drawings.Get("S:many")
 		list = slices.Clone(list)
+		touch := func(d state.Drawing) {
+			if actor < 2 {
+				w.pages[actor].touched[*d.ID] = true
+			}
+		}
 		switch {
 		case kind < 2 || len(list) == 0:
 			list = append(list, state.Drawing{ID: ptr(fmt.Sprintf("%s-%d", who, n)), Type: ptr("hline")})
+			touch(list[len(list)-1])
 		case kind == 2:
 			i := at % len(list)
 			list = slices.Delete(list, i, i+1)
 		case kind == 3:
 			d := &list[at%len(list)]
 			d.Text = ptr(fmt.Sprintf("%s-%d", who, n))
+			touch(*d)
 		default:
 			d := &list[at%len(list)]
 			d.Color = ptr(fmt.Sprintf("#%s-%d", who, n))
+			touch(*d)
 		}
 		st.Drawings.Set("S:many", list)
 	}, fmt.Sprintf("makes edit %d of kind %d at %d", n, kind, at)
@@ -374,10 +384,43 @@ func (w *world) arrive(f *flown, drop bool) {
 			w.fail("page %d sends %s again, which the server had taken, over the later %s of someone else", f.page, value, has[id])
 		}
 	}
+	if w.many && f.rev != "" {
+		w.noneBack(f, lists["S:many"])
+	}
 	f.arrived = true
 	w.note("PATCH of page %d arrives: %s", f.page, f.body)
 	if err := w.store.PatchIf(v.origin, patch, f.rev); err != nil {
 		w.fail("the server refuses %s: %v", f.body, err)
+	}
+}
+
+// noneBack fails when a PATCH that the server takes, one made from the server's drawings as they are,
+// brings back to S:many a drawing that someone else removed: one that the server doesn't have, and that the
+// page's user neither added nor changed. The page has it from the server, and its list was made from a
+// list without it. Only a PATCH without a revision (Leave) sends lists as they are, and may.
+//
+// A drawing that the page's user added or changed may come back: the page can't tell its own PATCH that
+// never arrived from one that did, after which the drawing was removed elsewhere, and a change wins over a
+// removal elsewhere.
+func (w *world) noneBack(f *flown, stored json.RawMessage) {
+	var patch struct {
+		Drawings map[string][]struct{ ID string }
+	}
+	var has []struct{ ID string }
+	json.Unmarshal(f.body, &patch)
+	json.Unmarshal(stored, &has)
+	list, ok := patch.Drawings["S:many"]
+	if !ok {
+		return
+	}
+	there := map[string]bool{}
+	for _, d := range has {
+		there[d.ID] = true
+	}
+	for _, d := range list {
+		if !there[d.ID] && !w.pages[f.page].touched[d.ID] {
+			w.fail("page %d brings back the drawing %s, which was removed elsewhere: %s", f.page, d.ID, f.body)
+		}
 	}
 }
 
@@ -724,22 +767,28 @@ var ciSeeds = []uint64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 78, 82, 142, 370, 
 //
 //	TRADECRAFT_SEEDS=1000-3000 go test ./internal/state/remote -run TestPagesAndTheDesktopConverge
 func TestPagesAndTheDesktopConverge(t *testing.T) {
-	seeds := ciSeeds
-	if r := os.Getenv("TRADECRAFT_SEEDS"); r != "" {
-		a, b, _ := strings.Cut(r, "-")
-		from, errA := strconv.ParseUint(a, 10, 64)
-		to, errB := strconv.ParseUint(b, 10, 64)
-		if errA != nil || errB != nil || to < from {
-			t.Fatalf("TRADECRAFT_SEEDS=%s: want from-to", r)
-		}
-		seeds = nil
-		for seed := from; seed <= to; seed++ {
-			seeds = append(seeds, seed)
-		}
-	}
-	for _, seed := range seeds {
+	for _, seed := range seedsOr(t, ciSeeds) {
 		run(t, seed)
 	}
+}
+
+// seedsOr is the seeds of TRADECRAFT_SEEDS=from-to, or else these.
+func seedsOr(t *testing.T, seeds []uint64) []uint64 {
+	r := os.Getenv("TRADECRAFT_SEEDS")
+	if r == "" {
+		return seeds
+	}
+	a, b, _ := strings.Cut(r, "-")
+	from, errA := strconv.ParseUint(a, 10, 64)
+	to, errB := strconv.ParseUint(b, 10, 64)
+	if errA != nil || errB != nil || to < from {
+		t.Fatalf("TRADECRAFT_SEEDS=%s: want from-to", r)
+	}
+	seeds = nil
+	for seed := from; seed <= to; seed++ {
+		seeds = append(seeds, seed)
+	}
+	return seeds
 }
 
 // A seed that fails in CI fails by hand as well.
@@ -760,15 +809,23 @@ func TestASeedRepeats(t *testing.T) {
 // TestManyDrawingsConverge is the same world with edits of single drawings among several on one symbol, as
 // the app makes them, so that a page merges the server's list with its own unsent edit, also after PATCHes
 // that failed. In the end both pages show what the server has and are at rest, and no drawing is there
-// twice.
+// twice. On the way no PATCH with a revision brings back a drawing that was removed elsewhere (noneBack).
 //
 // It doesn't check that every drawing someone added and nobody removed is still there. That doesn't hold
 // while the server takes a symbol's list whole: a PATCH made before the page heard of a drawing from
 // elsewhere takes that drawing away when it arrives, and no page can tell afterwards. What the pages do
 // keep, a change from elsewhere that they have heard of before they send, has its own tests in
 // store_test.go.
+//
+// It runs seeds 1 to 60 and 612, or those of TRADECRAFT_SEEDS=from-to. In 612 a page whose answer got lost
+// takes in a drawing of the desktop app's, which the desktop then removes, so that the server has the list
+// of the page's lost PATCH again: the drawing came back when that list was taken for the page's own.
 func TestManyDrawingsConverge(t *testing.T) {
+	seeds := []uint64{612}
 	for seed := uint64(1); seed <= 60; seed++ {
+		seeds = append(seeds, seed)
+	}
+	for _, seed := range seedsOr(t, seeds) {
 		runWith(t, seed, true)
 	}
 }

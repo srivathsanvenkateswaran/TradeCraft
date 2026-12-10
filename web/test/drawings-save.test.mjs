@@ -61,6 +61,13 @@ function tab(server, { gatedFetches = false, loaded = null } = {}) {
             }
           },
           fail: () => reject(new Error("no server")),
+          // The server takes it (unless its revision is stale), but the answer never comes.
+          lose() {
+            try {
+              mergePatch(server, body, rev);
+            } catch {}
+            reject(new Error("timeout"));
+          },
         }),
       );
     },
@@ -477,6 +484,125 @@ test("both sides editing one drawing keeps the server's new keys", async () => {
   assert.deepEqual(server.drawings[SYM], [
     { id: "a", type: "hline", points: [{ time: 1, price: 99 }], color: "blue", text: "hi", style: { width: 3 }, futureField: "keep me" },
   ]);
+});
+
+test("a drawing made here, saved with a lost answer and then deleted here, stays deleted", async () => {
+  const a = d("a"), m = d("m", 20);
+  const server = serverWith(a);
+  const { state, patches, saver, tick } = tab(server);
+  state.drawings[SYM] = [a, m];
+  saver.changed();
+  await tick(400);
+  patches[0].lose(); // the server has [a, m]
+  await settle();
+  state.drawings[SYM] = [a];
+  saver.changed();
+  await tick(400);
+  assert.equal(patches.length, 2);
+  patches[1].ok();
+  await settle();
+  assert.deepEqual(server.drawings[SYM], [a]);
+  assert.deepEqual(state.drawings[SYM], [a]);
+});
+
+test("after a lost answer, the server's list of that save keeps what it merged in from elsewhere", async () => {
+  const a = d("a"), m = d("m", 20), x = d("x", 30);
+  const server = serverWith(a, x);
+  const { state, patches, saver, tick, shown } = tab(server, { loaded: serverWith(a) });
+  state.drawings[SYM] = [a, m];
+  saver.changed();
+  await tick(400);
+  patches[0].lose(); // the server has [a, x, m], and the page still shows [a, m]
+  await settle();
+  assert.deepEqual(server.drawings[SYM], [a, x, m]);
+  await tick(5000); // the retry has nothing to send: it shows x
+  assert.equal(patches.length, 1);
+  assert.deepEqual(state.drawings[SYM], [a, x, m]);
+  assert.deepEqual(shown, [SYM]);
+  state.drawings[SYM] = [a, m]; // and x is then this page's to delete
+  saver.changed();
+  await tick(400);
+  patches[1].ok();
+  await settle();
+  assert.deepEqual(server.drawings[SYM], [a, m]);
+});
+
+test("after a lost answer, a drawing added elsewhere and taken back before the save stays away", async () => {
+  const a = d("a"), m = d("m", 20), n = d("n", 30), x = d("x", 40);
+  const server = serverWith(a);
+  const { state, patches, saver, tick } = tab(server);
+  state.drawings[SYM] = [a, m];
+  saver.changed();
+  await tick(400);
+  patches[0].lose(); // the server has [a, m]
+  await settle();
+  state.drawings[SYM] = [a, m, n];
+  saver.changed();
+  server.drawings[SYM] = [a, m, x]; // the desktop app adds x
+  await tick(400);
+  assert.deepEqual(patches[1].body.drawings[SYM], [a, m, x, n]);
+  server.drawings[SYM] = [a, m]; // and takes it back (undo) before the PATCH arrives
+  patches[1].ok(); // refused: the drawings changed
+  await settle();
+  assert.equal(patches.length, 3);
+  patches[2].ok();
+  await settle();
+  assert.deepEqual(server.drawings[SYM], [a, m, n]);
+  assert.deepEqual(state.drawings[SYM], [a, m, n]);
+});
+
+test("after two lost answers, a removal elsewhere that leaves the first one's list stays", async () => {
+  const a = d("a"), m = d("m", 20), n = d("n", 30), p = d("p", 40);
+  const server = serverWith(a);
+  const { state, patches, saver, tick } = tab(server);
+  state.drawings[SYM] = [a, m];
+  saver.changed();
+  await tick(400);
+  patches[0].lose(); // the server has [a, m]
+  await settle();
+  state.drawings[SYM] = [a, m, n];
+  saver.changed();
+  await tick(400);
+  patches[1].lose(); // the server has [a, m, n], the list of the second save
+  await settle();
+  state.drawings[SYM] = [a, m, n, p];
+  saver.changed();
+  await tick(400);
+  assert.deepEqual(patches[2].body.drawings[SYM], [a, m, n, p]);
+  server.drawings[SYM] = [a, m]; // the desktop app removes n: the list of the first save again
+  patches[2].ok(); // refused
+  await settle();
+  assert.equal(patches.length, 4);
+  assert.deepEqual(patches[3].body.drawings[SYM], [a, m, p]);
+  patches[3].ok();
+  await settle();
+  assert.deepEqual(server.drawings[SYM], [a, m, p]);
+  assert.deepEqual(state.drawings[SYM], [a, m, p]);
+});
+
+test("a failed save's list no longer counts once a later save went through", async () => {
+  const a = d("a"), m = d("m", 20), n = d("n", 30), p = d("p", 40);
+  const server = serverWith(a);
+  const { state, patches, saver, tick } = tab(server);
+  state.drawings[SYM] = [a, m];
+  saver.changed();
+  await tick(400);
+  patches[0].fail(); // it never arrived, but the page can't know that
+  await settle();
+  state.drawings[SYM] = [a, m, n];
+  saver.changed();
+  await tick(400);
+  patches[1].ok();
+  await settle();
+  assert.deepEqual(server.drawings[SYM], [a, m, n]);
+  server.drawings[SYM] = [a, m]; // the desktop app removes n: the list of the failed save
+  state.drawings[SYM] = [a, m, n, p];
+  saver.changed();
+  await tick(400);
+  patches[2].ok();
+  await settle();
+  assert.deepEqual(server.drawings[SYM], [a, m, p]);
+  assert.deepEqual(state.drawings[SYM], [a, m, p]);
 });
 
 test("mergeDrawings resolves a drawing both sides edited key by key", () => {

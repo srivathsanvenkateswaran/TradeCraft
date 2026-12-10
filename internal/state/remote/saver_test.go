@@ -352,6 +352,14 @@ func (f *fakeServer) Patches() (bodies []string) {
 	return bodies
 }
 
+// Waiting is whether a PATCH waits for its answer.
+func (f *fakeServer) Waiting() bool {
+	f.tr.settle()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.ContainsFunc(f.patches, func(r *request) bool { return !r.answered })
+}
+
 func (f *fakeServer) Keepalives() (flags []bool) {
 	f.tr.settle()
 	f.mu.Lock()
@@ -1346,4 +1354,66 @@ func TestTheServersListIsThePagesOwnAfterALostAnswer(t *testing.T) {
 	srv.Let(1)
 	same(t, "the server", srv.Stored(), base)
 	same(t, "the page", view(s), base)
+}
+
+// The answer to a PATCH got lost, and the page draws n. The desktop app adds x, which the page takes in,
+// and takes it away again (undo) before the page saves. The server's list is then the very list of the
+// lost PATCH, but x was on the server after it: the list is the desktop's, x stays away, and n goes.
+func TestAnUndoElsewhereAfterALostAnswerStays(t *testing.T) {
+	s, srv, clock, _ := page(t, `{"drawings":{"S":[{"id":"a"}]}}`)
+	set(s, `{"drawings":{"S":[{"id":"a"},{"id":"m"}]}}`)
+	clock.Advance(400 * ms)
+	srv.Lose(1, errors.New("no answer"))
+	set(s, `{"drawings":{"S":[{"id":"a"},{"id":"m"},{"id":"n"}]}}`)
+	srv.Set(`{"drawings":{"S":[{"id":"a"},{"id":"m"},{"id":"x"}]}}`)
+	s.Remote("desktop", []string{"drawings"})
+	same(t, "the page", view(s), `{"drawings":{"S":[{"id":"a"},{"id":"m"},{"id":"x"},{"id":"n"}]}}`)
+	srv.Set(`{"drawings":{"S":[{"id":"a"},{"id":"m"}]}}`)
+	s.Remote("desktop", []string{"drawings"})
+	same(t, "the page", view(s), `{"drawings":{"S":[{"id":"a"},{"id":"m"},{"id":"n"}]}}`)
+	clock.Advance(5 * sec)
+	srv.Let(1)
+	same(t, "the server", srv.Stored(), `{"drawings":{"S":[{"id":"a"},{"id":"m"},{"id":"n"}]}}`)
+	same(t, "the page", view(s), srv.Stored())
+
+	// The same with a move of a that the desktop app takes back.
+	s, srv, clock, _ = page(t, `{"drawings":{"S":[{"id":"a","p":1}]}}`)
+	set(s, `{"drawings":{"S":[{"id":"a","p":1},{"id":"m"}]}}`)
+	clock.Advance(400 * ms)
+	srv.Lose(1, errors.New("no answer"))
+	set(s, `{"drawings":{"S":[{"id":"a","p":1},{"id":"m"},{"id":"n"}]}}`)
+	srv.Set(`{"drawings":{"S":[{"id":"a","p":2},{"id":"m"}]}}`)
+	s.Remote("desktop", []string{"drawings"})
+	srv.Set(`{"drawings":{"S":[{"id":"a","p":1},{"id":"m"}]}}`)
+	s.Remote("desktop", []string{"drawings"})
+	clock.Advance(5 * sec)
+	srv.Let(1)
+	same(t, "the server", srv.Stored(), `{"drawings":{"S":[{"id":"a","p":1},{"id":"m"},{"id":"n"}]}}`)
+	same(t, "the page", view(s), srv.Stored())
+}
+
+// Two PATCHes lose their answers, and the page sees that the server has the list of the second. When the
+// desktop app then removes what the second added, the list is the first one's again, but it is the
+// desktop's: n stays away.
+func TestARemovalElsewhereAfterTheServerHadThePagesListStays(t *testing.T) {
+	s, srv, clock, _ := page(t, `{"drawings":{"S":[{"id":"a"}]}}`)
+	set(s, `{"drawings":{"S":[{"id":"a"},{"id":"m"}]}}`)
+	clock.Advance(400 * ms)
+	srv.Lose(1, errors.New("no answer"))
+	set(s, `{"drawings":{"S":[{"id":"a"},{"id":"m"},{"id":"n"}]}}`)
+	clock.Advance(400 * ms)
+	srv.Lose(1, errors.New("no answer"))
+	srv.Set(`{"layout":"9"}`)
+	s.Remote("desktop", []string{"layout", "drawings"})
+	sent(t, srv, `{"drawings":{"S":[{"id":"a"},{"id":"m"}]}}`, `{"drawings":{"S":[{"id":"a"},{"id":"m"},{"id":"n"}]}}`)
+	same(t, "the page", view(s), `{"layout":"9","drawings":{"S":[{"id":"a"},{"id":"m"},{"id":"n"}]}}`)
+	srv.Set(`{"drawings":{"S":[{"id":"a"},{"id":"m"}]}}`)
+	s.Remote("desktop", []string{"drawings"})
+	same(t, "the page", view(s), `{"layout":"9","drawings":{"S":[{"id":"a"},{"id":"m"}]}}`)
+	clock.Advance(60 * sec)
+	for srv.Waiting() {
+		srv.Let(1)
+	}
+	same(t, "the server", srv.Stored(), `{"layout":"9","drawings":{"S":[{"id":"a"},{"id":"m"}]}}`)
+	same(t, "the page", view(s), srv.Stored())
 }

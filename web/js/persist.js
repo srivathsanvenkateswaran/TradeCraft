@@ -100,6 +100,10 @@ export class Saver {
     // Per symbol, the list the server had at this page's last save of it, or at load. The page shows
     // all of it (see adopt), so what is missing from the page's list was deleted here.
     this.drawingsBaseline = structuredClone(state?.drawings || {});
+    // Per symbol, the lists of this page's drawings PATCHes that failed without an answer since the
+    // baseline was last set, each with the page's list it was merged from: { sent, from }. Such a
+    // PATCH may have arrived all the same (see sendMerged).
+    this.triedDrawings = {};
     this.mergedSends = 0; // drawings saves between reading the server's lists and its answer
     this.dirty = false; // there may be changes that no PATCH has
     this.saving = false;
@@ -239,9 +243,18 @@ export class Saver {
    * another symbol costs a round as well.
    *
    * After ROUNDS refusals the save fails, and the Saver's backoff tries it again. Nothing is sent
-   * when the read fails, so an outage goes through the same backoff. A PATCH that failed may have
-   * arrived all the same. The next try then finds this page's changes on the server already, and
-   * merging them in again changes nothing.
+   * when the read fails, so an outage goes through the same backoff.
+   *
+   * A PATCH that failed without an answer (not a 409) may have arrived all the same, and the
+   * baseline then no longer says what the page's list is an edit of: a drawing that the PATCH added
+   * and the page has deleted since would look added elsewhere, and come back. So its list is kept
+   * (triedDrawings), with the page's list it was merged from, and the symbol is sent again whatever
+   * the page has by then (see forget), even its list from before. When the next read finds that very
+   * list on the server, the PATCH arrived, and the page's list from then is the baseline: what the
+   * page deleted since stays deleted, and what that PATCH merged in from elsewhere, which the page
+   * never showed, is still from elsewhere. Those lists count only until the baseline is set again,
+   * here or in adopt: after that the server has had another list, which another client may have
+   * turned back into one of them, as an undo does.
    *
    * A symbol whose value on the server isn't a list is not sent: this page can't merge with it, and
    * replacing it is the server's own business.
@@ -271,6 +284,11 @@ export class Saver {
         for (const sym of symbols) {
           const theirs = server?.[sym] ?? [];
           if (!Array.isArray(theirs)) continue;
+          const own = this.triedDrawings[sym]?.find((t) => same(t.sent, theirs));
+          if (own) {
+            this.drawingsBaseline[sym] = structuredClone(own.from);
+            delete this.triedDrawings[sym];
+          }
           merged[sym] = mergeDrawings(theirs, local[sym], this.drawingsBaseline[sym]);
           if (!same(merged[sym], theirs)) toSend[sym] = merged[sym];
         }
@@ -279,6 +297,11 @@ export class Saver {
             await this.onePatch({ drawings: toSend }, rev);
           } catch (e) {
             if (e?.status === 409 && round < ROUNDS) continue;
+            if (e?.status !== 409) {
+              for (const sym of Object.keys(toSend))
+                (this.triedDrawings[sym] ||= []).push({ sent: structuredClone(toSend[sym]), from: structuredClone(local[sym]) });
+              this.sent = forget(this.sent, { drawings: toSend });
+            }
             throw e;
           }
         }
@@ -314,6 +337,7 @@ export class Saver {
       const now = drawings[sym] || [];
       const shown = same(now, local[sym]) ? merged[sym] : mergeDrawings(merged[sym], now, local[sym]);
       this.drawingsBaseline[sym] = structuredClone(merged[sym]);
+      delete this.triedDrawings[sym];
       if (!same(shown, now)) {
         drawings[sym] = structuredClone(shown);
         changed.push(sym);

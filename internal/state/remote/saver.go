@@ -48,7 +48,8 @@ type saver struct {
 	// tried has, for a symbol of which nobody knows what the server has, the lists of the page's PATCHes
 	// that may have arrived: of those that failed without an answer from the server, and of those that
 	// were answered with ok since. When the server has one of them, the list is the page's own and nothing
-	// from elsewhere (see take).
+	// from elsewhere (see take). Only the PATCHes since the page last took the server's list for its base
+	// count: take clears tried when it does.
 	tried map[string][]json.RawMessage
 	// latest is the number of the last PATCH that had each symbol's drawings.
 	latest map[string]uint64
