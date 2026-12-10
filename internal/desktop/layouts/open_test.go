@@ -157,8 +157,9 @@ func TestALayoutIdThatNamesNothingOpensTheFirst(t *testing.T) {
 	if o := OpenOf(st, ""); o.ID != "B" {
 		t.Errorf("without a layoutId: %+v", o)
 	}
-	// Without a time on any, the first in the file. A layout that isn't one is passed over.
-	st = parse(t, `{"layoutId":7,"layouts":{"odd":3,"X":{"name":"x"},"Y":{"name":"y"}}}`)
+	// Without a time on any, the one with the smallest id, wherever it is in the file. A layout that isn't
+	// one is passed over.
+	st = parse(t, `{"layoutId":7,"layouts":{"odd":3,"Y":{"name":"y"},"X":{"name":"x"}}}`)
 	if o := OpenOf(st, ""); o.ID != "X" || o.Name != "x" || o.Grid != "s" || o.Panes != nil || o.Active != 0 {
 		t.Errorf("got %+v", o)
 	}

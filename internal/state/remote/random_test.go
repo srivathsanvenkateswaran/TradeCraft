@@ -10,6 +10,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -43,6 +44,12 @@ type world struct {
 	// many is for TestManyDrawingsConverge: every edit adds, removes or changes one drawing of the symbol
 	// S:many, each with an id of its own, so that the pages merge lists of several drawings.
 	many bool
+	// layouts is for TestLayoutsConverge: the state has layouts, which everyone edits, opens and deletes,
+	// and a browser tab of today's version saves its charts into the layout it loaded (see editLayouts and
+	// browser). loaded is that layout's id, and browserEdits counts the tab's saves.
+	layouts      bool
+	loaded       string
+	browserEdits int
 
 	mu         sync.Mutex
 	opening    bool // a page is loading: its GET is answered at once
@@ -157,17 +164,38 @@ func (l link) Patch(_ context.Context, body []byte, _ bool, rev string) error {
 
 const randomStart = `{"layout":"a","shared":"a","tally":"start","drawings":{"S:shared":[],"S:tally":[{"id":"t","text":"start"}]}}`
 
+// layoutsStart is where TestLayoutsConverge starts: the layout LS, which everyone edits and which is open,
+// the tally layout LT, and one layout for each page and for the desktop app. The mirror is LS's.
+const layoutsStart = `{"layout":"1","panes":[{"symbol":"S1"}],"shared":"a","tally":"start","drawings":{"S:shared":[],"S:tally":[{"id":"t","text":"start"}]},` +
+	`"settings":{"syncCrosshair":true,"syncSymbol":false%s},"layoutId":"LS","layouts":{"LS":{"name":"a","layout":"s","panes":[{"symbol":"S1"}]},` +
+	`"LT":{"name":"start"},"L0":{"name":"a"},"L1":{"name":"a"},"LD":{"name":"a"}}}`
+
+// layoutValues are what an edit gives a layout: few, so that an edit often goes back to an earlier value
+// or to what someone else chose. They are written as the state writes them.
+var layoutValues = []string{
+	`{"name":"a"}`,
+	`{"name":"b","layout":"2h","panes":[{"symbol":"X"},{"symbol":"Y"}],"active":1,"sync":{"symbol":true,"crosshair":false}}`,
+	`{"name":"c","layout":"3s","panes":[{"symbol":"Z"}],"draft":{"layout":"s","panes":[{"symbol":"W"}]}}`,
+	"null",
+}
+
 // The tally parts, a key and a symbol that everyone edits, get a new value with every edit, which names
 // who chose it: "p0-17", or [{"id":"t","text":"p0-17"}]. With them the test sees whose value the server has.
 //
 // A symbol's list here is one drawing, always with the same id, or none. This test is about parts, which
 // are sent and taken whole, and an edit of that one drawing is the whole part: a page that merges the
 // server's list with its unsent edit by id (state.MergeDrawings) comes out with its own list.
-var tallyParts = []string{"k:tally", "d:S:tally"}
+//
+// With layouts there is a tally layout as well, LT, whose name is the value: a layout is a part like a key,
+// sent and taken whole.
+var tallyParts = []string{"k:tally", "d:S:tally", "l:LT"}
 
 func tallyValue(id, who string, n int) string {
-	if id[0] == 'd' {
+	switch id[0] {
+	case 'd':
 		return fmt.Sprintf(`[{"id":"t","text":"%s-%d"}]`, who, n)
+	case 'l':
+		return fmt.Sprintf(`{"name":"%s-%d"}`, who, n)
 	}
 	return fmt.Sprintf(`"%s-%d"`, who, n)
 }
@@ -177,9 +205,10 @@ func by(value, who string) bool { return strings.Contains(value, `"`+who+`-`) }
 
 // tallies is the tally parts' values in a state's JSON, and those of them that the keys cover.
 func tallies(text []byte, keys []string) map[string]string {
-	var top, symbols map[string]json.RawMessage
+	var top, symbols, byID map[string]json.RawMessage
 	json.Unmarshal(text, &top)
 	json.Unmarshal(top["drawings"], &symbols)
+	json.Unmarshal(top["layouts"], &byID)
 	out := map[string]string{}
 	if keys == nil || slices.Contains(keys, "tally") {
 		out["k:tally"] = string(top["tally"])
@@ -187,12 +216,22 @@ func tallies(text []byte, keys []string) map[string]string {
 	if keys == nil || slices.Contains(keys, "drawings") {
 		out["d:S:tally"] = string(symbols["S:tally"])
 	}
+	// An answer with some of the layouts says nothing about the others: the tally layout has a value in it
+	// or isn't in it.
+	if lt, ok := byID["LT"]; ok && string(lt) != "null" {
+		out["l:LT"] = string(lt)
+	}
 	return out
 }
 
-func newWorld(t *testing.T, seed uint64) *world {
+func newWorld(t *testing.T, seed uint64, mode string) *world {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, state.File), []byte(randomStart), 0o644); err != nil {
+	start := randomStart
+	if mode == "layouts" {
+		// Every other seed with autosave off, so that the browser tab's charts go into a draft.
+		start = fmt.Sprintf(layoutsStart, []string{"", `,"autosave":false`}[seed%2])
+	}
+	if err := os.WriteFile(filepath.Join(dir, state.File), []byte(start), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	store, err := state.Open(dir)
@@ -201,6 +240,7 @@ func newWorld(t *testing.T, seed uint64) *world {
 	}
 	t.Cleanup(func() { store.Close() })
 	w := &world{t: t, seed: seed, rng: rand.New(rand.NewPCG(seed, 1)), tr: newTrack(), clock: newClock(), store: store, opening: true}
+	w.many, w.layouts, w.loaded = mode == "many", mode == "layouts", "LS"
 	w.clock.tr = w.tr
 	for i := range 2 {
 		v := &visitor{origin: fmt.Sprintf("http:p%d", i), up: true, chose: map[string]map[string]bool{}, last: map[string]string{},
@@ -224,8 +264,11 @@ func newWorld(t *testing.T, seed uint64) *world {
 	return w
 }
 
+// stamp is the time that the server gives a layout it writes for the browser tab, which no run has twice.
+var stamp = regexp.MustCompile(`"updated":\d+`)
+
 func (w *world) note(format string, args ...any) {
-	w.log = append(w.log, fmt.Sprintf(format, args...))
+	w.log = append(w.log, stamp.ReplaceAllString(fmt.Sprintf(format, args...), `"updated":0`))
 }
 
 func (w *world) fail(format string, args ...any) {
@@ -238,6 +281,9 @@ func (w *world) fail(format string, args ...any) {
 // a key and a symbol of its own and shares two keys and a symbol with the others. The values are few, so
 // that an edit often goes back to an earlier value or to what someone else chose.
 func (w *world) edit(actor int) (patch map[string]json.RawMessage, chosen map[string]string) {
+	if w.layouts {
+		return w.editLayouts(actor)
+	}
 	name := []string{"0", "1", "D"}[actor]
 	patch, chosen = map[string]json.RawMessage{}, map[string]string{}
 	drawings := map[string]json.RawMessage{}
@@ -271,6 +317,166 @@ func (w *world) edit(actor int) (patch map[string]json.RawMessage, chosen map[st
 		patch["drawings"] = state.Join(drawings)
 	}
 	return patch, chosen
+}
+
+// editLayouts is edit for a state with layouts. Besides a key and a symbol's drawings, as there, an actor
+// edits or deletes the shared layout LS or its own one (L0, L1, LD), gives the tally layout LT a new value,
+// which the desktop app also deletes, and opens a layout: the shared one, its own, or one that isn't there.
+// Nobody writes the mirror; the store derives it, and with it the two sync switches in the settings.
+func (w *world) editLayouts(actor int) (patch map[string]json.RawMessage, chosen map[string]string) {
+	name := []string{"0", "1", "D"}[actor]
+	who := []string{"p0", "p1", "D"}[actor]
+	patch, chosen = map[string]json.RawMessage{}, map[string]string{}
+	drawings, layouts := map[string]json.RawMessage{}, map[string]json.RawMessage{}
+	for range 1 + w.rng.IntN(2) {
+		w.edits++
+		switch kind := w.rng.IntN(10); {
+		case kind == 0:
+			chosen["k:tally"] = tallyValue("k:tally", who, w.edits)
+			patch["tally"] = json.RawMessage(chosen["k:tally"])
+		case kind == 1:
+			chosen["d:S:tally"] = tallyValue("d:S:tally", who, w.edits)
+			drawings["S:tally"] = json.RawMessage(chosen["d:S:tally"])
+		case kind < 4:
+			chosen["l:LT"] = tallyValue("l:LT", who, w.edits)
+			if actor == 2 && w.rng.IntN(4) == 0 {
+				chosen["l:LT"] = "null" // deleted, and no page may bring it back as it was
+			}
+			layouts["LT"] = json.RawMessage(chosen["l:LT"])
+		case kind < 8:
+			id := []string{"LS", "L" + name}[w.rng.IntN(2)]
+			value := layoutValues[w.rng.IntN(len(layoutValues))]
+			chosen["l:"+id] = value
+			layouts[id] = json.RawMessage(value)
+		case kind == 8:
+			value := []string{`"LS"`, `"L` + name + `"`, `"gone"`}[w.rng.IntN(3)]
+			chosen["k:layoutId"] = value
+			patch["layoutId"] = json.RawMessage(value)
+		default:
+			key := []string{"shared", "own" + name}[w.rng.IntN(2)]
+			value := []string{`"a"`, `"b"`, "null"}[w.rng.IntN(3)]
+			chosen["k:"+key] = value
+			if value == "null" {
+				patch[key] = nil // the key is removed
+			} else {
+				patch[key] = json.RawMessage(value)
+			}
+		}
+	}
+	if len(drawings) > 0 {
+		patch["drawings"] = state.Join(drawings)
+	}
+	if len(layouts) > 0 {
+		patch["layouts"] = state.Join(layouts)
+	}
+	return patch, chosen
+}
+
+// layoutsOf is the server's layouts by id, as their JSON.
+func (w *world) layoutsOf() map[string]string {
+	var byID map[string]json.RawMessage
+	json.Unmarshal(w.store.Get("layouts"), &byID)
+	out := map[string]string{}
+	for id, l := range byID {
+		out[id] = string(l)
+	}
+	return out
+}
+
+// othersKept fails when a change that was for these layouts alone left another layout different from what
+// it was before, or made or removed one.
+func (w *world) othersKept(what string, before map[string]string, changed ...string) {
+	after := w.layoutsOf()
+	for id := range after {
+		if _, was := before[id]; !was && !slices.Contains(changed, id) {
+			w.fail("%s made the layout %s: %s", what, id, after[id])
+		}
+	}
+	for id, was := range before {
+		if now, ok := after[id]; !slices.Contains(changed, id) && (!ok || now != was) {
+			w.fail("%s changed the layout %s, which it didn't have, from %s to %s", what, id, was, now)
+		}
+	}
+}
+
+// browser is a tab of today's browser version, which knows no layouts. It was loaded when the layout
+// w.loaded was open, shows that layout's charts for as long as it stays, and saves them whole with the
+// layout's id in a header, whichever layout is open by then. Now and then it is reloaded, on the layout
+// that is open at that time, if that is one of the two it uses (the shared one and the desktop app's), or
+// sends its charts without the header, as a tab with an older script does.
+//
+// Its charts must land in its own layout and in no other, and the mirror stays the open layout's. Without a
+// layout to put them in, because its layout was deleted or it named none, the server refuses them and
+// changes nothing.
+func (w *world) browser() {
+	st, _ := state.Parse(w.store.Raw())
+	open, _ := st.OpenLayoutID() // the one whose charts a tab that loads now shows
+	named := strings.Trim(string(w.store.Get("layoutId")), `"`)
+	switch w.rng.IntN(6) {
+	case 0:
+		// The id that the tab will name is the state's layoutId, as it is.
+		if named == "LS" || named == "LD" {
+			w.note("the browser tab is reloaded, on %s", named)
+			w.loaded = named
+		}
+		return
+	case 1:
+		before, layouts := string(w.store.Raw()), w.layoutsOf()
+		err := w.store.PatchFrom("http:browser", "", map[string]json.RawMessage{"panes": json.RawMessage(`[{"symbol":"old-tab"}]`), "shared": json.RawMessage(`"old-tab"`)})
+		w.note("a browser tab with an older script saves its charts: %v", err)
+		switch {
+		case len(layouts) > 0 && (!errors.Is(err, state.ErrStaleLayout) || string(w.store.Raw()) != before):
+			w.fail("charts without a layout's id weren't refused whole: %v", err)
+		case len(layouts) == 0 && err != nil:
+			w.fail("charts for a state without layouts were refused: %v", err)
+		}
+		return
+	}
+	w.browserEdits++
+	symbol := fmt.Sprintf("br-%d", w.browserEdits)
+	patch := map[string]json.RawMessage{"panes": json.RawMessage(`[{"symbol":"` + symbol + `"}]`), "active": json.RawMessage("0")}
+	if w.rng.IntN(3) == 0 {
+		patch["layout"] = json.RawMessage(`"2h"`)
+		patch["panes"] = json.RawMessage(`[{"symbol":"` + symbol + `"},{"symbol":"second"}]`)
+	}
+	before, layouts, mirror := string(w.store.Raw()), w.layoutsOf(), string(w.store.Pick(state.MirrorKeys()))
+	err := w.store.PatchFrom("http:browser", w.loaded, patch)
+	w.note("the browser tab, loaded on %s while %s is open, saves the chart %s: %v", w.loaded, open, symbol, err)
+	_, has := layouts[w.loaded]
+	switch {
+	case len(layouts) == 0:
+		if err != nil {
+			w.fail("charts for a state without layouts were refused: %v", err)
+		}
+	case !has:
+		if !errors.Is(err, state.ErrStaleLayout) || string(w.store.Raw()) != before {
+			w.fail("charts for the layout %s, which is gone, weren't refused whole: %v", w.loaded, err)
+		}
+	case err != nil:
+		w.fail("the browser tab's charts for %s were refused: %v", w.loaded, err)
+	default:
+		w.othersKept("the browser tab's save for "+w.loaded, layouts, w.loaded)
+		if !strings.Contains(w.layoutsOf()[w.loaded], symbol) {
+			w.fail("the layout %s doesn't have the browser tab's chart %s: %s", w.loaded, symbol, w.layoutsOf()[w.loaded])
+		}
+		if now := string(w.store.Pick(state.MirrorKeys())); open != w.loaded && now != mirror {
+			w.fail("the browser tab's save for %s changed the mirror of %s from %s to %s", w.loaded, open, mirror, now)
+		}
+	}
+	w.mirrorIsTheOpenLayouts()
+}
+
+// mirrorIsTheOpenLayouts fails when the server's mirror isn't what its open layout derives.
+func (w *world) mirrorIsTheOpenLayouts() {
+	st, err := state.Parse(w.store.Raw())
+	if err != nil {
+		w.fail("the server's state can't be read: %v", err)
+	}
+	before := compact(st)
+	state.DeriveMirror(st)
+	if after := compact(st); after != before {
+		w.fail("the server's mirror isn't its open layout's: it would be %s", after)
+	}
 }
 
 // editOne is an edit of one drawing of S:many by actor, as the app makes it: in the list as the actor has
@@ -341,7 +547,31 @@ func (w *world) arrive(f *flown, drop bool) {
 	// A page sends only what its user chose. A PATCH that was made from the server's drawings may also
 	// have a list as the server has it: the page took it in while nobody knew what the server had of that
 	// symbol, after a PATCH that failed, and sends the symbol again. It changes nothing.
+	//
+	// Of the layouts it sends only those its user changed, each as the user left it: never one that it has
+	// from the server. And it never sends the mirror, nor, but for what the store derives in them, the
+	// settings.
+	var sentLayouts []string
 	for k, val := range patch {
+		if w.layouts && slices.Contains(state.MirrorKeys(), k) {
+			w.fail("page %d sends the mirror key %s: %s", f.page, k, f.body)
+		}
+		if w.layouts && k == "settings" {
+			continue // the sync switches of the layout that the page has open
+		}
+		if k == "layouts" {
+			var byID map[string]json.RawMessage
+			if err := json.Unmarshal(val, &byID); err != nil {
+				w.fail("layouts that are no object: %s", val)
+			}
+			for id, l := range byID {
+				sentLayouts = append(sentLayouts, id)
+				if !v.chose["l:"+id][string(l)] {
+					w.fail("page %d sends %s for the layout %s, which its user never chose", f.page, l, id)
+				}
+			}
+			continue
+		}
 		if k != "drawings" {
 			if !v.chose["k:"+k][string(val)] {
 				w.fail("page %d sends %s for %s, which its user never chose", f.page, val, k)
@@ -389,8 +619,14 @@ func (w *world) arrive(f *flown, drop bool) {
 	}
 	f.arrived = true
 	w.note("PATCH of page %d arrives: %s", f.page, f.body)
+	layouts := w.layoutsOf()
 	if err := w.store.PatchIf(v.origin, patch, f.rev); err != nil {
 		w.fail("the server refuses %s: %v", f.body, err)
+	}
+	if w.layouts {
+		// What others saved in other layouts is as it was.
+		w.othersKept(fmt.Sprintf("the PATCH of page %d", f.page), layouts, sentLayouts...)
+		w.mirrorIsTheOpenLayouts()
 	}
 }
 
@@ -483,8 +719,8 @@ func (w *world) deliver(v *visitor) {
 	c := v.events[0]
 	v.events = v.events[1:]
 	if c.Origin != v.origin {
-		w.note("event for %s: %s %q", v.origin, c.Origin, c.Keys)
-		v.s.Remote(c.Origin, c.Keys)
+		w.note("event for %s: %s %q %q", v.origin, c.Origin, c.Keys, c.IDs["layouts"])
+		v.s.RemoteChange(c)
 		w.tr.settle()
 	}
 }
@@ -516,6 +752,8 @@ func (w *world) pending() (patches []*flown, gets []*asked) {
 func (w *world) step() {
 	patches, gets := w.pending()
 	switch n := w.rng.IntN(100); {
+	case n < 6 && w.layouts:
+		w.browser()
 	case n < 35 && w.many:
 		actor := 2
 		if n < 25 {
@@ -549,11 +787,20 @@ func (w *world) step() {
 	case n < 35:
 		patch, chosen := w.edit(2)
 		w.note("the desktop app edits: %v", chosen)
+		layouts := w.layoutsOf()
 		w.store.Update("desktop", func(st *state.State) {
 			if err := st.Merge(patch); err != nil {
 				panic(err)
 			}
 		})
+		if w.layouts {
+			var changed []string
+			for id := range chosen {
+				changed = append(changed, strings.TrimPrefix(id, "l:"))
+			}
+			w.othersKept("the desktop app's edit", layouts, changed...)
+			w.mirrorIsTheOpenLayouts()
+		}
 	case n < 50:
 		if f := pick(w, patches, func(f *flown) bool { return !f.arrived && !f.dropped }); f != nil {
 			w.arrive(f, w.rng.IntN(100) < 15)
@@ -692,10 +939,17 @@ func (w *world) check() {
 			}
 		}
 		// What only this page edits is on the server as its user left it.
-		for id, want := range map[string]string{"k:own" + strconv.Itoa(i): v.last["k:own"+strconv.Itoa(i)], "d:S:" + strconv.Itoa(i): v.last["d:S:"+strconv.Itoa(i)]} {
+		for id, want := range map[string]string{"k:own" + strconv.Itoa(i): v.last["k:own"+strconv.Itoa(i)], "d:S:" + strconv.Itoa(i): v.last["d:S:"+strconv.Itoa(i)],
+			"l:L" + strconv.Itoa(i): v.last["l:L"+strconv.Itoa(i)]} {
 			got := keys[id[2:]]
 			if id[0] == 'd' {
 				got = symbols[id[2:]]
+			}
+			if id[0] == 'l' {
+				if !w.layouts || want == "" {
+					continue // never edited: it is as the test began
+				}
+				got = json.RawMessage(w.layoutsOf()[id[2:]])
 			}
 			if want == "" || want == "null" {
 				want = ""
@@ -713,6 +967,9 @@ func (w *world) check() {
 	}
 	if n := len(w.pending0()); n > 0 {
 		w.fail("%d requests after the end", n)
+	}
+	if w.layouts {
+		w.mirrorIsTheOpenLayouts()
 	}
 	var many []struct{ ID string }
 	json.Unmarshal(symbols["S:many"], &many)
@@ -742,11 +999,11 @@ func (w *world) pending0() (open []string) {
 }
 
 // run is one seed's run, and what happened in it.
-func run(t *testing.T, seed uint64) []string { return runWith(t, seed, false) }
+func run(t *testing.T, seed uint64) []string { return runWith(t, seed, "") }
 
-func runWith(t *testing.T, seed uint64, many bool) []string {
-	w := newWorld(t, seed)
-	w.many = many
+// runWith is run in a mode: "many" (TestManyDrawingsConverge) or "layouts" (TestLayoutsConverge).
+func runWith(t *testing.T, seed uint64, mode string) []string {
+	w := newWorld(t, seed, mode)
 	for range 150 {
 		w.step()
 	}
@@ -793,8 +1050,12 @@ func seedsOr(t *testing.T, seeds []uint64) []uint64 {
 
 // A seed that fails in CI fails by hand as well.
 func TestASeedRepeats(t *testing.T) {
-	for _, seed := range []uint64{1, 2, 3, 4, 5, 6} {
-		first, second := run(t, seed), run(t, seed)
+	for _, seed := range []uint64{1, 2, 3, 4, 5, 6, 1001, 1002} {
+		mode := ""
+		if seed > 1000 {
+			mode = "layouts"
+		}
+		first, second := runWith(t, seed, mode), runWith(t, seed, mode)
 		for i := range first {
 			if i >= len(second) || first[i] != second[i] {
 				t.Fatalf("seed %d ran differently the second time, from step %d on:\n%s", seed, i, first[i])
@@ -826,7 +1087,38 @@ func TestManyDrawingsConverge(t *testing.T) {
 		seeds = append(seeds, seed)
 	}
 	for _, seed := range seedsOr(t, seeds) {
-		runWith(t, seed, true)
+		runWith(t, seed, "many")
+	}
+}
+
+// TestLayoutsConverge is the same world on a state with layouts. Two pages and the desktop app edit, delete
+// and open layouts, one that all share and one each of their own, while a tab of today's browser version
+// saves its charts into the layout it loaded, also after another one was opened, and requests fail in the
+// order the seed decides. A layout is a part like a key: it is sent and taken whole, and of two edits of one
+// layout the later one stays.
+//
+// In the end both pages show what the server has, mirror included, and are at rest. On the way:
+//   - a page sends only the layouts its user changed, each as the user left it, and never the mirror (arrive);
+//   - no PATCH of a page, no edit of the desktop app and no save of the browser tab changes, makes or removes
+//     a layout it wasn't for: what another writer saved in another layout is never lost (othersKept);
+//   - the browser tab's charts land in its own layout, whichever is open, and are refused whole when that
+//     layout is gone or the tab names none (browser);
+//   - a value of the tally layout that the server took isn't sent again over a later one of someone else's,
+//     nor after the desktop app deleted the layout: nothing deleted comes back, unless the page has reason
+//     to send again, as for every tally part (arrive);
+//   - the server's mirror is its open layout's after every change (mirrorIsTheOpenLayouts).
+//
+// And in the end the layout that only one page edits is on the server as that page's user left it, deleted
+// when the user deleted it.
+//
+// It runs seeds 1 to 60, or those of TRADECRAFT_SEEDS=from-to.
+func TestLayoutsConverge(t *testing.T) {
+	var seeds []uint64
+	for seed := uint64(1); seed <= 60; seed++ {
+		seeds = append(seeds, seed)
+	}
+	for _, seed := range seedsOr(t, seeds) {
+		runWith(t, seed, "layouts")
 	}
 }
 

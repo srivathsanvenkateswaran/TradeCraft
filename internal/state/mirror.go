@@ -28,19 +28,45 @@ var nowMS = func() float64 { return float64(time.Now().UnixMilli()) }
 // "active" are a mirror of the open one. An empty "layouts" object counts as none.
 func (s *State) HasLayouts() bool { return s.Layouts.Len() > 0 }
 
-// DeriveMirror sets the mirror keys, and settings.syncSymbol and syncCrosshair, from layouts[layoutId]'s
-// working copy (its draft when there is one): the grid through BrowserGrid, a key the working copy doesn't
-// have removed, syncSymbol false and syncCrosshair true when the layout's sync doesn't say. A state without
-// layouts, or whose layoutId names none, is left as it is. It is what today's browser version shows, and a
-// Store calls it after every change.
-func DeriveMirror(s *State) {
-	if !s.HasLayouts() || s.LayoutID == nil {
-		return
+// OpenLayoutID is the id of the layout that is open: the state's layoutId, or when that names no layout
+// (it was deleted while it was being opened elsewhere, say) the layout that was opened last, the one with
+// the smallest id when several were at the same time or none ever was. So every reader of the same layouts
+// shows the same one, in whatever order it has them. ok is false for a state without layouts.
+func (s *State) OpenLayoutID() (id string, ok bool) {
+	if !s.HasLayouts() {
+		return "", false
 	}
-	l, ok := s.Layouts.Get(*s.LayoutID)
+	if s.LayoutID != nil {
+		if _, ok := s.Layouts.Get(*s.LayoutID); ok {
+			return *s.LayoutID, true
+		}
+	}
+	at := 0.0
+	for _, k := range s.Layouts.Keys() {
+		l, _ := s.Layouts.Get(k)
+		opened := 0.0
+		if l.Opened != nil {
+			opened = *l.Opened
+		}
+		if !ok || opened > at || opened == at && k < id {
+			id, at, ok = k, opened, true
+		}
+	}
+	return id, ok
+}
+
+// DeriveMirror sets the mirror keys, and settings.syncSymbol and syncCrosshair, from the working copy of
+// the open layout (OpenLayoutID; its draft when there is one): the grid through BrowserGrid, a key the
+// working copy doesn't have removed, syncSymbol false and syncCrosshair true when the layout's sync doesn't
+// say. A state without layouts is left as it is. The mirror is what today's browser version shows, and a
+// Store calls this after every change. It is made from the layouts and layoutId alone, so that the page's
+// store, which derives it too, has the server's.
+func DeriveMirror(s *State) {
+	id, ok := s.OpenLayoutID()
 	if !ok {
 		return
 	}
+	l, _ := s.Layouts.Get(id)
 	w := l.Working()
 	s.Layout = nil
 	if w.Grid != nil {

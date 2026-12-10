@@ -7,6 +7,7 @@ import (
 	"os"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -173,8 +174,6 @@ func TestDeriveMirrorLeavesAStateWithoutLayouts(t *testing.T) {
 	for _, text := range []string{
 		`{"layout":"4","panes":[{"symbol":"X"}],"active":2,"settings":{"syncSymbol":true}}`,
 		`{"layout":"4","panes":[{"symbol":"X"}],"layoutId":"A","layouts":{}}`,
-		`{"layout":"4","panes":[{"symbol":"X"}],"layoutId":"gone","layouts":{"A":{"panes":[]}}}`,
-		`{"layout":"4","panes":[{"symbol":"X"}],"layouts":{"A":{"panes":[]}}}`,
 		`{"layout":"4","layoutId":"A","layouts":{"A":7}}`,
 	} {
 		s := parse(t, text)
@@ -182,6 +181,29 @@ func TestDeriveMirrorLeavesAStateWithoutLayouts(t *testing.T) {
 		if got := marshalCompact(t, s); string(got) != text {
 			t.Errorf("%s became %s", text, got)
 		}
+	}
+}
+
+// A layoutId that names no layout: the layout opened last is open, and of those opened at the same time,
+// or never, the one with the smallest id, wherever it is in the file.
+func TestTheMirrorOfAStateWhoseLayoutIdNamesNothing(t *testing.T) {
+	for text, want := range map[string]string{
+		`{"layoutId":"gone","layouts":{"A":{"panes":[{"symbol":"a"}],"opened":5},"B":{"panes":[{"symbol":"b"}],"opened":9},"C":{"panes":[{"symbol":"c"}]}}}`:               "B",
+		`{"layouts":{"C":{"panes":[{"symbol":"c"}]},"A":{"panes":[{"symbol":"a"}]},"B":{"panes":[{"symbol":"b"}]}}}`:                                                       "A",
+		`{"layoutId":7,"layouts":{"C":{"panes":[{"symbol":"c"}],"opened":3},"odd":1,"B":{"panes":[{"symbol":"b"}],"opened":3},"A":{"panes":[{"symbol":"a"}],"opened":1}}}`: "B",
+		`{"layoutId":"B","layouts":{"A":{"panes":[{"symbol":"a"}],"opened":9},"B":{"panes":[{"symbol":"b"}]}}}`:                                                            "B",
+	} {
+		s := parse(t, text)
+		if id, ok := s.OpenLayoutID(); !ok || id != want {
+			t.Errorf("%s: the open layout is %q; want %s", text, id, want)
+		}
+		DeriveMirror(s)
+		if len(s.Panes) != 1 || *s.Panes[0].Symbol != strings.ToLower(want) {
+			t.Errorf("%s: the mirror is %s", text, marshalCompact(t, s))
+		}
+	}
+	if id, ok := parse(t, `{"layoutId":"A","layouts":{}}`).OpenLayoutID(); ok || id != "" {
+		t.Errorf("a state without layouts has the open layout %q", id)
 	}
 }
 

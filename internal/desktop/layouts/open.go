@@ -38,34 +38,15 @@ func autosave(st *state.State) bool {
 	return st.Settings == nil || st.Settings.Autosave == nil || *st.Settings.Autosave
 }
 
-// openID is the id of the layout that is open: the state's layoutId, or when that names no layout the one
-// opened last, the first of those in the file when several were or none was. "" for a state without
-// layouts.
+// openID is the id of the layout that is open, the one whose charts the store mirrors for today's browser
+// version (state.OpenLayoutID). "" for a state without layouts.
 func openID(st *state.State) string {
-	if !st.HasLayouts() {
-		return ""
-	}
-	if st.LayoutID != nil {
-		if _, ok := st.Layouts.Get(*st.LayoutID); ok {
-			return *st.LayoutID
-		}
-	}
-	best, at := "", 0.0
-	for i, id := range st.Layouts.Keys() {
-		l, _ := st.Layouts.Get(id)
-		if opened := l.Opened; i == 0 || opened != nil && *opened > at {
-			best = id
-			at = 0
-			if opened != nil {
-				at = *opened
-			}
-		}
-	}
-	return best
+	id, _ := st.OpenLayoutID()
+	return id
 }
 
 // OpenOf is layout id's working copy (its draft, or the entry). id "" is the state's layoutId; a layoutId
-// or an id that names no layout is the one opened last (see openID); a state without layouts is one Unnamed
+// or an id that names no layout is the one opened last (state.OpenLayoutID); a state without layouts is one Unnamed
 // layout read from the top-level keys (its layout through state.GridOfBrowser) and the browser's sync
 // settings, with ID "". Reading writes nothing, and the panes are copies.
 func OpenOf(st *state.State, id string) Open {
