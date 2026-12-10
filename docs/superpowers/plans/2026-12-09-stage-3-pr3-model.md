@@ -79,10 +79,18 @@ type ReplayState struct {
 
 // Pane gains:
 CompareOpts *Ordered[CompareOpt] // "compareOpts", by symbol; the symbols stay in Compare
-Heights     []float64            // "heights": the price pane's and each indicator pane's share of the chart
+Heights     *PaneHeights         // "heights": each pane's share of the chart by the uid of the indicator that owns it (from stage 2's code)
 Look        *Look                // "look": this chart's settings over settings.look (H4)
 SyncGroup   *string              // "syncGroup": the chart's symbol and interval sync tag (H5)
 Drawings    []Drawing            // "drawings": the drawings of this chart alone, sync off (H1)
+
+// PaneHeights is a chart's pane heights as stage 2's chart keeps them (`paneW` by `paneWOwn`, from stage 2's
+// code): by owner, not by place, so a height stays with its indicator through a symbol change, a hidden or
+// shown indicator, and another indicator added or removed. The app writes the object form only.
+type PaneHeights struct {
+	ByOwner *Ordered[float64] // the object form: the price pane under "", each indicator pane under its uid
+	List    []float64         // a positional list (the price pane's first), read and kept as found, never written
+}
 
 type CompareOpt struct {
 	Scale  *string // "scale": "percent", "price" or "pane"
@@ -103,6 +111,8 @@ type LineStyle struct {
 
 // Look gains (L30 writes it):
 SymbolLabels *bool // "symbolLabels": the price scale's labels carry the series' symbol name; absent is off (measured, section 31.5)
+// Look gains, in panes[i].look only (L35 writes it; from stage 2's code, whose zone is settings.utc):
+UTC *bool // "utc": this chart's time zone, UTC or local, when it differs from settings.utc (H4)
 
 // Settings gains:
 Autosave     *bool   // "autosave", on when absent
@@ -128,8 +138,10 @@ type ChartTemplate struct {
 }
 ```
 
-- [ ] **Step 1: Write the failing tests:** `TestLayoutsRoundTrip` (`layouts.json`: two layouts, one with every field and a draft, one with only a name; `SameJSON` after `Parse` and `Marshal`); `TestUnknownKeysAtEveryNewLevel` (`layouts-unknown.json`: an unknown key in a layout, its draft, its sync, its replay, a pane's `compareOpts` entry and `look`, an indicator's `styles` entry, each template); `TestOddLayoutsRead` (`layout: 5`, `layouts: []`, `layoutId: 7`, a layout whose `panes` is a string, `splits: "x"`, `draft: 3`: each lands in `Extra` and is written back as it was, the field nil); `TestAbsentStaysAbsent` (`{}` and `browser-full.json` gain no key); `TestCloneSharesNothing` (a change to the clone's layout, draft, compare option, pane look and template leaves the original's JSON as it was); `persist.test.mjs`: `the browser's saver sends nothing for layouts it didn't change`.
-- [ ] **Step 2: Run** `go test ./internal/state/ -run 'Layouts|UnknownKeys|OddLayouts|Absent|Clone'` and `node --test web/test/persist.test.mjs`. Expected: FAIL.
+Pane heights, from stage 2's code: the chart keeps each pane's share in memory for the window's life, keyed by the uid of the indicator that owns the pane ("" for the price pane), and a height change is an undo entry (a `ScaleState`). A layout saves the same thing, `heights` by owner. Today's browser version saves no heights (it sets every indicator pane's stretch to 0.28 in `web/js/chart.js`); `List` is for a positional list should a file have one, and L42 translates it by place against the chart's pane owners when the chart first lays out, then writes the object form. Today's browser version doesn't read `heights` and keeps the key when it saves a pane, as it keeps stage 2's `scale` and `inverted`; a uid it removed stays in `heights` and the app passes over it. A chart's zone in `panes[i].look.utc` works the same way for it: it reads only `settings.utc`.
+
+- [ ] **Step 1: Write the failing tests:** `TestLayoutsRoundTrip` (`layouts.json`: two layouts, one with every field and a draft, one with only a name; `SameJSON` after `Parse` and `Marshal`); `TestUnknownKeysAtEveryNewLevel` (`layouts-unknown.json`: an unknown key in a layout, its draft, its sync, its replay, a pane's `compareOpts` entry and `look`, an indicator's `styles` entry, each template); `TestOddLayoutsRead` (`layout: 5`, `layouts: []`, `layoutId: 7`, a layout whose `panes` is a string, `splits: "x"`, `draft: 3`: each lands in `Extra` and is written back as it was, the field nil); `TestAbsentStaysAbsent` (`{}` and `browser-full.json` gain no key); `TestCloneSharesNothing` (a change to the clone's layout, draft, compare option, pane look, pane heights and template leaves the original's JSON as it was); `TestPaneHeightsByOwnerRoundTrip` (`"heights": {"": 1, "r1": 0.4}` reads into `ByOwner` and is written back the same; from stage 2's code); `TestAPositionalHeightsListIsKept` (`"heights": [1, 0.28]` reads into `List` and is written back as it was); `TestAChartsZoneRoundTrips` (`panes[0].look.utc` beside `settings.utc`); `persist.test.mjs`: `the browser's saver sends nothing for layouts it didn't change`, `the browser's saver keeps a pane's heights and look.utc` (it doesn't read them, as it keeps stage 2's `scale` and `inverted`).
+- [ ] **Step 2: Run** `go test ./internal/state/ -run 'Layouts|UnknownKeys|OddLayouts|Absent|Clone|PaneHeights|PositionalHeights|ChartsZone'` and `node --test web/test/persist.test.mjs`. Expected: FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run** `go test ./internal/state/...` and `node --test web/test/`. Expected: PASS.
 - [ ] **Step 5: Commit** `git commit -m "State: named layouts with their working copies, sync, replay, drawings, compare options, looks and templates"`
