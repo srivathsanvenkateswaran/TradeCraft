@@ -151,3 +151,14 @@ func TestApplyOfAnEditWithoutAnId(t *testing.T) {
 	}
 	same(t, got, list(t, line("n", 1), noID("hline", 1)))
 }
+
+// The browser version writes a key it doesn't know as JSON.stringify has it, 1.5 for the file's 1.50. A
+// drawing it saved again is still the drawing the entry left: undo of its create removes it.
+func TestApplyRemovesADrawingWrittenAnotherWay(t *testing.T) {
+	create := Diff(nil, list(t, styled(1, `, "zz": 1.50, "n": {"k": 1e2}`), noID("hline", 1)))
+	now := list(t, styled(1, `, "n": {"k": 100}, "zz": 1.5`), noID("hline", 1))
+	got, done := Apply(now, create, true)
+	if done != 2 || len(got) != 0 {
+		t.Errorf("%d applied, %d left", done, len(got))
+	}
+}

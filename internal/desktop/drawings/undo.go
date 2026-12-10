@@ -204,8 +204,14 @@ func Apply(list []state.Drawing, cs []Change, back bool) (out []state.Drawing, d
 	// whether that one is written so. It is -1 when there is none, or another change has it.
 	find := func(c Change) (i int, asLeft bool) {
 		text, err := state.DrawingJSON(*from(c))
+		// The same JSON value, not the same bytes: the browser version writes a key it doesn't know as
+		// JSON.stringify has it, 1.5 for the file's 1.50, and the drawing is still as the change left it.
 		is := func(i int) bool {
-			return err == nil && i >= 0 && i < len(texts) && !taken[i] && bytes.Equal(texts[i], text)
+			if err != nil || i < 0 || i >= len(texts) || taken[i] {
+				return false
+			}
+			same, _ := state.SameJSON(texts[i], text)
+			return same
 		}
 		if c.ID != "" {
 			i = slices.IndexFunc(list, func(d state.Drawing) bool { return idOf(d) == c.ID })

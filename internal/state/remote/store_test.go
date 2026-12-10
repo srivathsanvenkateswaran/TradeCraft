@@ -203,19 +203,22 @@ func TestARemoteChangeUnderAnUnsentEdit(t *testing.T) {
 }
 
 // The page sets a key and sets it back before anything is sent, while someone else changed it. For the
-// page nothing is different from what it loaded, but its value is the later one and has to win.
+// page nothing is different from what it loaded, but its value is the later one and has to win. A drawing
+// that the page adds and takes away again is no edit of the other drawings of its symbol: what someone else
+// added there meanwhile stays, and nothing is sent for the symbol.
 func TestAnEditTakenBackUnderARemoteChange(t *testing.T) {
 	s, srv, clock, _ := page(t, base)
 	set(s, `{"layout":"2","drawings":{"US:AAPL":[{"id":"mine"}]}}`)
 	srv.Set(`{"layout":"3","drawings":{"US:AAPL":[{"id":"theirs"}]}}`)
 	s.Remote("desktop", []string{"layout", "drawings"})
 	same(t, "the page", view(s), strings.NewReplacer(`"layout":"1"`, `"layout":"2"`, `"US:AAPL":[]`, `"US:AAPL":[{"id":"theirs"},{"id":"mine"}]`).Replace(base))
-	set(s, `{"layout":"1","drawings":{"US:AAPL":[]}}`)
-	same(t, "the page", view(s), base)
+	set(s, `{"layout":"1","drawings":{"US:AAPL":[{"id":"theirs"}]}}`)
+	want := strings.Replace(base, `"US:AAPL":[]`, `"US:AAPL":[{"id":"theirs"}]`, 1)
+	same(t, "the page", view(s), want)
 	clock.Advance(400 * ms)
-	sent(t, srv, `{"layout":"1","drawings":{"US:AAPL":[]}}`)
+	sent(t, srv, `{"layout":"1"}`)
 	srv.Let(1)
-	same(t, "the server", srv.Stored(), base)
+	same(t, "the server", srv.Stored(), want)
 }
 
 // The server already has what the page was about to send.
@@ -879,4 +882,49 @@ func TestTwoFirstDrawingsOfASymbol(t *testing.T) {
 	sent(t, srv, `{"drawings":{"FX:EURUSD":[{"id":"theirs"},{"id":"mine"}]}}`)
 	srv.Let(1)
 	same(t, "the server", srv.Stored(), view(s))
+}
+
+// The page's PATCH of [a, mine] fails, and before it is tried again the desktop app adds theirs. Nobody
+// knows what the server has of the page's list then, so the page sends it again whatever comes; what it
+// sends is still the server's list with the page's own change, measured from what the server had before the
+// PATCH that failed.
+func TestAFailedSaveStillMergesWhatCameMeanwhile(t *testing.T) {
+	for name, reaches := range map[string]bool{"the PATCH never arrived": false, "only its answer was lost": true} {
+		s, srv, clock, _ := page(t, `{"drawings":{"S":[{"id":"a"}]}}`)
+		set(s, `{"drawings":{"S":[{"id":"a"},{"id":"mine"}]}}`)
+		clock.Advance(400 * ms)
+		if reaches {
+			srv.Lose(1, errors.New("no answer"))
+			srv.Set(`{"drawings":{"S":[{"id":"a"},{"id":"mine"},{"id":"theirs"}]}}`)
+		} else {
+			srv.Fail(1, errors.New("no server"))
+			srv.Set(`{"drawings":{"S":[{"id":"a"},{"id":"theirs"}]}}`)
+		}
+		s.Remote("desktop", []string{"drawings"})
+		clock.Advance(5 * sec)
+		srv.Let(1)
+		for _, id := range []string{"a", "mine", "theirs"} {
+			if n := strings.Count(srv.Stored(), `"`+id+`"`); n != 1 {
+				t.Errorf("%s: the server has %s %d times: %s", name, id, n, srv.Stored())
+			}
+		}
+		same(t, name+": the page", view(s), srv.Stored())
+		// A second failure, after a merge: the base is what the server had at that merge.
+		set(s, `{"drawings":{"S":[{"id":"mine"},{"id":"theirs"},{"id":"more"}]}}`) // a goes, more comes
+		clock.Advance(400 * ms)
+		srv.Fail(1, errors.New("no server"))
+		srv.Set(`{"drawings":{"S":[{"id":"a"},{"id":"mine"},{"id":"t2"}]}}`) // theirs goes, t2 comes
+		s.Remote("desktop", []string{"drawings"})
+		clock.Advance(60 * sec)
+		srv.Let(1)
+		same(t, name+": the server", srv.Stored(), `{"drawings":{"S":[{"id":"mine"},{"id":"t2"},{"id":"more"}]}}`)
+		same(t, name+": the page", view(s), srv.Stored())
+		clock.Advance(60 * sec)
+		if got := srv.Patches(); len(got) != 4 {
+			t.Errorf("%s: %d PATCHes: %q", name, len(got), got)
+		}
+		if !s.Leave() {
+			t.Errorf("%s: the server has it all", name)
+		}
+	}
 }

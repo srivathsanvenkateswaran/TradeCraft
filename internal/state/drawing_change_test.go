@@ -70,6 +70,12 @@ func TestMergeDrawings(t *testing.T) {
 		{"what isn't an object, and drawings without an id", `[null,` + noID + `,` + a + `]`, `[null,` + noID + `,{"id":"a","text":"2"}]`,
 			`[null,7,` + noID + `,` + noID + `,` + a + `]`, `[null,7,` + noID + `,` + noID + `,{"id":"a","text":"2"}]`},
 		{"the page removes one without an id", `[` + noID + `,` + a + `]`, `[` + a + `]`, `[` + noID + `,` + a + `,` + b + `]`, `[` + a + `,` + b + `]`},
+		{"both edit one without an id", `[` + a + `,` + noID + `]`, `[` + a + `,{"type":"hline","text":"mine"}]`,
+			`[` + a + `,{"type":"hline","points":[{"time":1,"price":7}],"zz":7.50,"color":"#f00"}]`, `[` + a + `,{"type":"hline","text":"mine","color":"#f00"}]`},
+		{"the page edits one without an id", `[` + noID + `,` + a + `]`, `[{"type":"hline","text":"mine"},` + a + `]`, `[` + b + `,` + noID + `,` + a + `]`,
+			`[` + b + `,{"type":"hline","text":"mine"},` + a + `]`},
+		{"they remove one without an id that the page edited", `[` + noID + `,` + a + `]`, `[{"type":"hline","text":"mine"},` + a + `]`, `[` + a + `]`,
+			`[{"type":"hline","text":"mine"},` + a + `]`},
 		{"the page empties the list", `[` + a + `]`, `[]`, `[` + a + `,` + b + `]`, `[` + b + `]`},
 	} {
 		got, ok := MergeDrawings([]byte(c.sent), []byte(c.mine), []byte(c.theirs))

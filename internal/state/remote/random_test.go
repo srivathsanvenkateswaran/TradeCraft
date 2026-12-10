@@ -40,6 +40,10 @@ type world struct {
 	pages []*visitor
 	log   []string // what happened, for a seed that fails
 
+	// many is for TestManyDrawingsConverge: every edit adds, removes or changes one drawing of the symbol
+	// S:many, each with an id of its own, so that the pages merge lists of several drawings.
+	many bool
+
 	mu         sync.Mutex
 	opening    bool // a page is loading: its GET is answered at once
 	healthDown bool
@@ -249,6 +253,35 @@ func (w *world) edit(actor int) (patch map[string]json.RawMessage, chosen map[st
 	return patch, chosen
 }
 
+// editOne is an edit of one drawing of S:many by actor, as the app makes it: in the list as the actor has
+// it. It adds a drawing with a new id, removes one, or gives one a new text or colour.
+func (w *world) editOne(actor int) (edit func(*state.State), what string) {
+	w.edits++
+	n, kind, at := w.edits, w.rng.IntN(5), w.rng.IntN(1000)
+	who := []string{"p0", "p1", "D"}[actor]
+	return func(st *state.State) {
+		if st.Drawings == nil {
+			st.Drawings = state.NewOrdered[[]state.Drawing]()
+		}
+		list, _ := st.Drawings.Get("S:many")
+		list = slices.Clone(list)
+		switch {
+		case kind < 2 || len(list) == 0:
+			list = append(list, state.Drawing{ID: ptr(fmt.Sprintf("%s-%d", who, n)), Type: ptr("hline")})
+		case kind == 2:
+			i := at % len(list)
+			list = slices.Delete(list, i, i+1)
+		case kind == 3:
+			d := &list[at%len(list)]
+			d.Text = ptr(fmt.Sprintf("%s-%d", who, n))
+		default:
+			d := &list[at%len(list)]
+			d.Color = ptr(fmt.Sprintf("#%s-%d", who, n))
+		}
+		st.Drawings.Set("S:many", list)
+	}, fmt.Sprintf("makes edit %d of kind %d at %d", n, kind, at)
+}
+
 // pick is one of the items for which ok holds, or nil.
 func pick[T any](w *world, items []*T, ok func(*T) bool) *T {
 	var fit []*T
@@ -283,7 +316,7 @@ func (w *world) arrive(f *flown, drop bool) {
 			w.fail("drawings that are no object: %s", val)
 		}
 		for sym, list := range symbols {
-			if !v.chose["d:"+sym][string(list)] {
+			if !w.many && !v.chose["d:"+sym][string(list)] {
 				w.fail("page %d sends %s for %s, which its user never chose", f.page, list, sym)
 			}
 		}
@@ -405,6 +438,19 @@ func (w *world) pending() (patches []*flown, gets []*asked) {
 func (w *world) step() {
 	patches, gets := w.pending()
 	switch n := w.rng.IntN(100); {
+	case n < 35 && w.many:
+		actor := 2
+		if n < 25 {
+			actor = w.rng.IntN(2)
+		}
+		edit, what := w.editOne(actor)
+		if actor == 2 {
+			w.note("the desktop app %s", what)
+			w.store.Update("desktop", edit)
+		} else {
+			w.note("page %d %s", actor, what)
+			w.pages[actor].s.Update("page", edit)
+		}
 	case n < 25:
 		i := w.rng.IntN(2)
 		v := w.pages[i]
@@ -590,6 +636,15 @@ func (w *world) check() {
 	if n := len(w.pending0()); n > 0 {
 		w.fail("%d requests after the end", n)
 	}
+	var many []struct{ ID string }
+	json.Unmarshal(symbols["S:many"], &many)
+	seen := map[string]bool{}
+	for _, d := range many {
+		if seen[d.ID] {
+			w.fail("the drawing %s is on the server twice", d.ID)
+		}
+		seen[d.ID] = true
+	}
 }
 
 // pending0 is the requests that have no answer.
@@ -609,8 +664,11 @@ func (w *world) pending0() (open []string) {
 }
 
 // run is one seed's run, and what happened in it.
-func run(t *testing.T, seed uint64) []string {
+func run(t *testing.T, seed uint64) []string { return runWith(t, seed, false) }
+
+func runWith(t *testing.T, seed uint64, many bool) []string {
 	w := newWorld(t, seed)
+	w.many = many
 	for range 150 {
 		w.step()
 	}
@@ -661,5 +719,21 @@ func TestASeedRepeats(t *testing.T) {
 		if len(first) != len(second) {
 			t.Fatalf("seed %d: %d steps, then %d", seed, len(first), len(second))
 		}
+	}
+}
+
+// TestManyDrawingsConverge is the same world with edits of single drawings among several on one symbol, as
+// the app makes them, so that a page merges the server's list with its own unsent edit, also after PATCHes
+// that failed. In the end both pages show what the server has and are at rest, and no drawing is there
+// twice.
+//
+// It doesn't check that every drawing someone added and nobody removed is still there. That doesn't hold
+// while the server takes a symbol's list whole: a PATCH made before the page heard of a drawing from
+// elsewhere takes that drawing away when it arrives, and no page can tell afterwards. What the pages do
+// keep, a change from elsewhere that they have heard of before they send, has its own tests in
+// store_test.go.
+func TestManyDrawingsConverge(t *testing.T) {
+	for seed := uint64(1); seed <= 60; seed++ {
+		runWith(t, seed, true)
 	}
 }

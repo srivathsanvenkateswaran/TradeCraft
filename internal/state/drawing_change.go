@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"slices"
 	"strconv"
+	"strings"
 )
 
 // DrawingJSON is d as state.json has it. The only error is a raw value that isn't JSON.
@@ -95,7 +96,7 @@ func changeValue(cur, from, to json.RawMessage, force bool) (json.RawMessage, in
 // three are the lists' JSON. ok is false when one of them isn't a list, and nothing can be merged.
 //
 // The drawings are matched by id; one without an id of its own, which has none or that of a drawing before
-// it, by what it is. A drawing that only one side changed, added or removed is as that side has it. One that
+// it, by what it is, and one of those that the page edited by its place (pairEdits). A drawing that only one side changed, added or removed is as that side has it. One that
 // both changed has the page's change put over theirs key by key (ChangeDrawing): the page's edit is the later
 // one, and what it didn't touch of the drawing stays. One that the page changed and that is gone from theirs
 // is back as the page has it, for the same reason, and because the page's user is looking at it. The order
@@ -113,12 +114,15 @@ func MergeDrawings(sent, mine, theirs json.RawMessage) (merged json.RawMessage, 
 		if keys[i], ok = drawingKeys(ds[i]); !ok {
 			return nil, false
 		}
+	}
+	const was, page, server = 0, 1, 2
+	pairEdits(&keys)
+	for i := range keys {
 		at[i] = make(map[string]int, len(keys[i]))
 		for j, k := range keys[i] {
 			at[i][k] = j
 		}
 	}
-	const was, page, server = 0, 1, 2
 	var out []Drawing
 	var outKeys []string
 	for j, k := range keys[server] {
@@ -158,6 +162,29 @@ func MergeDrawings(sent, mine, theirs json.RawMessage) (merged json.RawMessage, 
 	w := &writer{}
 	lists.write(w, out)
 	return w.b, w.err == nil
+}
+
+// pairEdits gives one key to the copies of a drawing without an id of its own that the page has edited: the
+// one at a place of sent and the one at the same place of mine, when neither is in the other list as it is.
+// Without that the edit would be one drawing removed and another added, and the same drawing edited
+// elsewhere too would be in the merged list twice. In theirs it is the drawing written as sent has it, or
+// else the one at the same place that neither sent nor mine has, which is that drawing as edited there.
+func pairEdits(keys *[3][]string) {
+	sent, mine, theirs := keys[0], keys[1], keys[2]
+	own := func(k string) bool { return strings.HasPrefix(k, "is:") }
+	for i := 0; i < len(sent) && i < len(mine); i++ {
+		s, m := sent[i], mine[i]
+		if !own(s) || !own(m) || slices.Contains(mine, s) || slices.Contains(sent, m) {
+			continue
+		}
+		pair := "pair:" + strconv.Itoa(i)
+		if j := slices.Index(theirs, s); j >= 0 {
+			theirs[j] = pair
+		} else if i < len(theirs) && own(theirs[i]) && !slices.Contains(sent, theirs[i]) && !slices.Contains(mine, theirs[i]) {
+			theirs[i] = pair
+		}
+		sent[i], mine[i] = pair, pair
+	}
 }
 
 // drawingKeys names each drawing of a list for matching it with another list's: its id, or what it is for
