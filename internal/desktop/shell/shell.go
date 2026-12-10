@@ -38,6 +38,7 @@ import (
 	"gioui.org/text"
 
 	"tradecraft/internal/desktop/chart"
+	"tradecraft/internal/desktop/drawings"
 	"tradecraft/internal/desktop/fonts"
 	"tradecraft/internal/desktop/kit"
 	"tradecraft/internal/desktop/loader"
@@ -149,6 +150,7 @@ type Shell struct {
 	side     side      // side.go
 	bottom   bottomBar // bottombar.go
 	scaleTip scaleTip  // the tooltip of the price axis' A or L under the pointer (scaletoggles.go)
+	navTip   navTip    // the tooltip of the chart's navigation button under the pointer (navbuttons.go)
 	ranges   ranges    // ranges.go
 	// watchlist is the side panel's content (watchlist.go).
 	watchlist watchlist
@@ -158,7 +160,15 @@ type Shell struct {
 	chartSettings chartSettingsDialog
 	goTo          goToDialog // goto.go
 
-	studies studies // studies.go
+	studies studies                   // studies.go
+	draw    drawState                 // drawings.go
+	bar     drawBar                   // drawbar.go
+	tbar    drawToolbar               // drawtoolbar.go
+	dset    drawSettings              // drawsettings.go
+	dmenu   drawMenu                  // drawmenu.go
+	cmenu   chartMenu                 // the chart's, the price scale's and the time scale's menus (chartmenu.go)
+	text    textBox                   // drawtext.go
+	undos   drawings.Stack[undoEntry] // undo.go
 	// openIndicatorSettings opens the settings of the indicator with a uid: Task 42's dialog. nil does
 	// nothing.
 	openIndicatorSettings func(uid string)
@@ -198,6 +208,12 @@ func New(cfg Config) *Shell {
 	// The shell reads ⌥L, ⌥P, ⌥I and ⌥R itself (Task 23), so that they don't fire while a text field has
 	// the keyboard.
 	s.chart.Shortcuts = false
+	// A new drawing's id is in the browser's form, as an indicator's uid.
+	s.chart.NewID = s.nextUID
+	// A drawing being placed is in its tool's remembered style from its first point (drawstyle.go).
+	s.chart.ToolStyle = s.withToolStyle
+	// On a Mac a Ctrl-click is a right click: it opens a drawing's menu (drawmenu.go).
+	s.chart.CtrlClickMenu = cfg.GOOS == "darwin"
 	s.loads.Timeout, s.loads.Wake = loadTimeout, cfg.Wake
 	s.live.reloads.Timeout, s.live.reloads.Wake = loadTimeout, cfg.Wake
 	s.header.checks.Timeout, s.header.checks.Wake = sourcesTimeout, cfg.Wake

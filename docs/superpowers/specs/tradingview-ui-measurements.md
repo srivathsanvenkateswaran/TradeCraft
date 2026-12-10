@@ -83,6 +83,10 @@ The desktop app's tokens (`internal/desktop/theme`, `theme.Tokens`) and where ea
 | TooltipBg | a tooltip's body | `tooltip-bg`; px | #222222 | #303030 |
 | TooltipText | a tooltip's text | `common-tooltip-text` | #f2f2f2 | #f2f2f2 |
 | TooltipKey | the box of a key in a tooltip, and the line between the name and the keys | computed style of `common-tooltip__hotkey-button` and of the block's `::before` | #636363 | #636363 |
+| FlyoutBg | the card of a drawing-column flyout or menu (24.4) | px of the comparison of 24.11 (2026-12-09). Dark is the menu's glass, rgba(19, 19, 19, 0.75) with `blur(11px) saturate(0.25)`, which shows #101010 to #161616 over the chart; the app draws the glass's own colour, opaque, as it has no blur | #ffffff | #131313 |
+| ToolChevron | the chevron on the arrow strip at the right of a drawing-column button (24.1) | computed style of the strip's icon | #000000 | #8c8c8c |
+| FloatingBg | the card of the selected drawing's toolbar (25.2) | CSS, `.tv-floating-toolbar` on the widget | #ffffff | #131313 |
+| Grip | the dots of the grip at the left of the selected drawing's toolbar (25.2) | CSS, the grip's icon on the widget | #b8b8b8 | #555555 |
 | Scrim | the layer over the page behind symbol search and the Indicators dialog. Indicator settings, Go to and the change-interval box have none | `other-modal-background` | rgba(209, 209, 209, 0.3) | rgba(26, 26, 26, 0.4) |
 | Legend | the legend's title and its "O", "H", "L", "C" labels | px | #000000 | #dbdbdb |
 | Crosshair | the crosshair's dashed lines, 1 px wide | px at device pixel ratio 2 (dark): opaque #9c9c9c, 2 device pixels wide, which is `text-tertiary`. At ratio 1 it lies between pixel rows and shows half on two rows: #cdcdcd over white, #4e4e4e over black | #9c9c9c | #9c9c9c |
@@ -741,7 +745,6 @@ The same: the row's widths at 1280 (gap 4, panel 300, line 1, rail 45), the butt
 | Icons | The list and the tab's arrow are our drawings | Nothing is traced |
 | Button at 1× | Starts at 1235, not 1235.5 | Whole pixels; at 2× it is in the middle |
 | Tooltip | 4 from the button, with the kit's ear | The kit's tooltip, measured in section 15 |
-| Widest panel | 934 at 1280, where TradingView's is 878; the panel closes for lack of room only under 546, which the rule for 600 covers | No drawing toolbar yet (stage 2), whose 56 the chart has |
 | Closed panel's strip | 1 further left (1231 to 1236) | It is where the edge of a panel without a width would be, so a drag out of it is measured like any other |
 | Let go while hidden | Opens again as wide as before the drag | Not told apart on TradingView (above) |
 | The tab's tooltip | The kit's, above the tab | TradingView's is the browser's `title` |
@@ -1412,9 +1415,9 @@ All use the menu surface of §1.4. Rows 32px tall (plain text menus and selects 
 
 | Menu | Rows in order (separators as "—") | Width |
 |---|---|---|
-| Chart pane | Copy price 184.88 · Paste (⌘ V) — Add alert on AAPL at 184.88… (⌥ A) · Buy 1 AAPL @ 184.88 limit (⌥ ⇧ B) · Sell 1 AAPL @ 184.88 stop · Add order on AAPL at 184.88… (⇧ T) — Lock vertical cursor line by time — Table view · Object tree — Remove 1 indicator — Settings… | 296 |
-| Price scale | ✓ Auto (fits data to screen) · Lock price to bar ratio (value "3.3368" as hint) · Scale price chart only · Invert scale (⌥ I) — ✓ Regular · Percent (⌥ P) · Indexed to 100 · Logarithmic (⌥ L) — Move scale to left — Labels › · Lines › · ✓ Plus button — More settings… (gear icon) | 255 |
-| Time scale | Time zone › · Session breaks — More settings… | 162 |
+| Chart pane | Copy price 184.88 · Paste (⌘ V) — Add alert on AAPL at 184.88… (⌥ A) · Buy 1 AAPL @ 184.88 limit (⌥ ⇧ B) · Sell 1 AAPL @ 184.88 stop · Add order on AAPL at 184.88… (⇧ T) — Lock vertical cursor line by time — Table view · Object tree — Remove 1 indicator — Settings… | 355 (30.12; 296 was out of date) |
+| Price scale | ✓ Auto (fits data to screen) · Lock price to bar ratio (value "3.3368" as hint) · Scale price chart only · Invert scale (⌥ I) — ✓ Regular · Percent (⌥ P) · Indexed to 100 · Logarithmic (⌥ L) — Move scale to left — Labels › · Lines › · ✓ Plus button — More settings… (gear icon) | 278 (30.12; 255 was out of date) |
+| Time scale | Time zone › · Session breaks — More settings… | 160.7 (30.12) |
 
 ---
 
@@ -1983,11 +1986,11 @@ Left as found: the magnet off with Strong as its stored mode, Keep drawing, Lock
 | First group | 6 px of padding above and below; the group buttons at y 48, 86, 124, 162, 200, 238, 276, 314 |
 | Order of the first group | Cursors, Trend tools, Gann and Fibonacci tools, Patterns, Forecasting and measurement tools, Geometric shapes, Annotation tools, Icons |
 | Separator | a line 36 × 1 at x 8 at the top of each later group, #303030 / #ebebeb, 6 px above the group's first button; the group ends 6 px under its last button |
-| Second group | line at y 358; AI range 365, Measure 403, Zoom in 441; Zoom out at 479 while there is a zoom to step back from, which moves everything below it down by 38 |
+| Second group | line at y 358; AI range 365, Measure 403, Zoom in 441; Zoom out at 479 while there is a zoom to step back from, which moves everything below it down by 38. In a window 600 px wide or less AI range isn't there and the rest moves up by 38: Measure 365, Zoom in 403, Magnet 454, Remove 619 (2026-12-09, the comparison of 24.11) |
 | Third group | line at y 485; Magnet 492, Keep drawing 530, Lock 568, Hide 606 |
 | Fourth group | line at y 650; Remove 657 |
 | Bottom | empty: the last group (26 high at y 774) has no button. The visitor's page has no Object tree or favourites button in this column |
-| Flyout arrow | a strip 11 × 34 at x 41, 2 below the button's top, radius 4px 0 0 4px, on the eight groups and on Magnet, Lock, Hide and Remove; opacity 0 until the pointer is on the button. Chevron 4 × 7 at x 44.5 in #8c8c8c / #000, which moves 1 px right while the pointer is on the strip |
+| Flyout arrow | a strip 11 × 34 at x 41, 2 below the button's top, radius 4px 0 0 4px, on the eight groups and on Magnet, Lock, Hide and Remove; opacity 0 until the pointer is on the button. Chevron 4 × 7 at x 44.5 in #8c8c8c / #000, which moves 1 px right while the pointer is on the strip. Read again by pixel on 2026-12-09 (the comparison of 24.11): 4 × 6, x 44 to 47 and y 16 to 21 below the button's top, its brightest pixel #696969 in the dark theme |
 
 ### 24.2 A button's states (CSS, the button's `::before`: 34 × 34 at x 9 and 2 below the button's top, radius 6px)
 
@@ -2000,7 +2003,7 @@ Left as found: the magnet off with Strong as its stored mode, Keep drawing, Lock
 | A group whose flyout is open | #303030 / #ebebeb, and its arrow strip #222222 / #f2f2f2 | same |
 | A toggle that is on (Magnet, Keep drawing, Lock, Hide; `aria-pressed="true"`) | #f2f2f2 / #222222 | #000 / #fff |
 | That toggle under the pointer | #dbdbdb / #464646 | #000 / #fff |
-| The arrow strip under the pointer | the strip's own fill #222222 / #f2f2f2 | chevron as above |
+| The arrow strip under the pointer | the strip's own fill #222222 / #f2f2f2, and only the strip (x 41 to 51): the button's square stays as it was, #303030 on an active button (2026-12-09, the comparison of 24.11) | chevron as above |
 
 Seen by clicking (beh): Measure and Zoom in take the active square while armed and the Cross button gets it back after the second click or Esc. A group button shows the tool last picked from its flyout, name and icon (Cross became Dot, Arrow and so on). Lock's label becomes "Unlock drawings and indicators" and Hide's "Show all drawings" while on.
 
@@ -2026,7 +2029,7 @@ The tooltip of §1.4 and §15.1, to the right of the column: its left edge at x 
 
 | Part | Measure |
 |---|---|
-| Card | the menu surface of §1.4 (glass rgba(19, 19, 19, 0.75) / #fff, radius 6px, the three-layer shadow); left edge at x 53; top 6 above its button's top, moved up as far as needed for the card to end at the window's bottom |
+| Card | the menu surface of §1.4 (glass rgba(19, 19, 19, 0.75) / #fff, radius 6px, the three-layer shadow); read again on 2026-12-09 (the comparison of 24.11): `menuCard` and its `::before` have radius 10px in both themes now, and the dark glass, `blur(11px) saturate(0.25)`, shows #101010 to #161616 over the chart (the app's FlyoutBg); the header's menus weren't read again; left edge at x 53; top 6 above its button's top, moved up as far as needed for the card to end at the window's bottom |
 | Width | as wide as its widest row: Cursors 268, Trend tools 283, Gann and Fibonacci 293, Patterns 358, Forecasting and measurement 294, Geometric shapes 239, Annotation 191, Icons 354, Magnets 207, Lock 126, Hide 193, Remove 295 |
 | Padding | 6 px above and below; rows 6 px in from the card's sides |
 | Section header | 24 high; text at 8 px from the row's left, 11px/16px, upper case, letter-spacing 0.4px, #8c8c8c / #707070. Every section has one, "Lines" too |
@@ -2107,7 +2110,7 @@ The Cursors rows have a star and no help button; the Magnets, Lock, Hide and Rem
 | Magic | its own image | both |
 | Eraser | its own image | both |
 
-The crosshair's lines are #9c9c9c, 1 px, with a dash of 5 and a gap of 6 px at pixel ratio 1; the vertical one is on a bar's middle. Its labels on the axes are #303030 / #000, the price one 21 high. Cross, Dot, Arrow and the horizontal and vertical cursors are kept in `localStorage` (`tradingview.chart.cursorPreference`); Demonstration, Magic and Eraser aren't. The "+" button at the pane's right edge, level with the pointer: a 21 × 21 box #303030 with left corners radius 2, a white 8 × 8 plus of 1 px strokes inside a white 1 px ring of radius 7.
+The crosshair's lines are #9c9c9c, 1 px, with a dash of 5 and a gap of 6 px at pixel ratio 1; the vertical one is on a bar's middle. Its labels on the axes are #303030 / #000, the price one 21 high. Cross, Dot, Arrow and the horizontal and vertical cursors are kept in `localStorage` (`tradingview.chart.cursorPreference`); Demonstration, Magic and Eraser aren't. The "+" button at the pane's right edge, level with the pointer: a 21 × 21 box #303030 with left corners radius 2, a white 8 × 8 plus of 1 px strokes inside a white 1 px ring of radius 7. Under the pointer the box is #636363 / #555555 with the CSS cursor `pointer`, and a click opens a menu (30.12).
 
 ### 24.9 Magnet, Keep drawing, Lock, Hide and Remove (beh, `localStorage`)
 
@@ -2128,6 +2131,37 @@ The crosshair's lines are #9c9c9c, 1 px, with a dash of 5 and a gap of 6 px at p
 | Double-click on the price axis | auto-scale on again, the range as before the drag |
 | Drag on the time axis | the bar spacing changes about the chart's right edge: 5.970 became 7.297 after 100 px left from a press 344 px into the pane, and 7.297 became 6.486 after 50 px right from the same place: the spacing times (W − x) / (W − s), with s and x the press's and the pointer's distances from the pane's left edge and W the pane's 794 px. The right offset stayed 10 bars. The Undo button's label didn't change |
 | Double-click on the time axis | bar spacing 6 and the right offset 10 |
+
+### 24.11 The drawing column beside tradingview.com
+
+Stage 2, PR 3 (Tasks D19 to D27). Compared on 2026-12-09, 11:44–12:00 UTC (Chrome through the Playwright tools, 1280 × 800, not signed in, both themes; TradeCraft at 1455f56). What was compared:
+
+| State | Compare |
+|---|---|
+| The column at rest | x, y and size of each button against 24.1 (the app's: 48, 86, …; Measure at 289, Magnet at 378, Remove at 543, with Patterns, Icons and AI range left out); the separators' places and colour; the column's fill and its rounded top right corner; the icons by eye |
+| A button under the pointer, its strip under the pointer | the square's and the strip's fills (24.2), the chevron's place and its 1 px move, the tooltip's place (x 56, centred) and size |
+| The Trend tools flyout | the card's place (x 53, 6 above the button) and width, the header, row and line heights, the shortcut's place and colour |
+| The Cursors flyout | the picked row's fill and text colour |
+| The Magnets menu | the rows with their icons; the picked row |
+| The Remove menu | the text rows (32 high, name 8 in), the counts' wording, the switch's place and colours |
+
+Differences that stay, and why:
+
+| Difference | Reason |
+|---|---|
+| Flyouts list only the tools that are built, and the column has no Patterns, Icons or AI range button | the design: no tool that doesn't work; AI range needs TradingView's services |
+| No star and no help button on a row, no favourites bar, no Object tree | stage 7; the help button opens TradingView's pages |
+| A flyout row has the button's tooltip with a plain-words description; so does every column button | the owner's decision (design, "UI building blocks") |
+| The magnet's tooltip is our sentence; Keep drawing, Lock, Hide and Remove have a description line | our words, TradingView's are its own |
+| Lock has no menu; Hide's menu has no "Hide positions and orders"; the Magnets menu has no "Snap to indicators" | overview decision 8; the app has no positions or orders; stage 7 |
+| Lock keeps TradingView's name "Lock drawings and indicators" but locks the drawings only, and its description says so | TradingView's Lock covers indicators in its mode "all" (24.9); nothing moves an indicator in the app yet |
+| The Dot and the Eraser are drawn by the chart, the line cursors keep the system's crosshair | TradingView's pointers are its own images |
+| The Cursors flyout has no Demonstration and Magic | stage 7 |
+| Measure, Zoom in and Zoom out have no button yet, so Magnet is at 137 and Remove at 302 on this branch | they come with their tools (PR 6); the other groups and AI range with stage 7 |
+| The dark flyout is flat #131313, where TradingView's glass blurs what is under it (#101010 to #161616 over the chart) | Gio has no backdrop blur |
+| In the light theme the pixel just left of a flyout, on the column's gap, reads #d9d9d9 where TradingView's reads #eeeeee | the kit's shadow is black at an alpha worked out over the window's background (`kit/shadow.go`), so over the gap's page colour its 2 dp edge comes out darker; a change of the shadow is one for every card of the kit |
+| The strip's chevron is brighter: its brightest pixel is #858585 in the dark theme, TradingView's #696969 | both are drawn in #8c8c8c (24.1, ToolChevron); TradingView's SVG line falls across pixel rows, so none is covered by more than about three quarters, where the kit's 1 dp line lies on whole pixels. Dimming the colour to match one pixel's reading would make the line itself another colour than measured |
+| Short tooltips are 1 to 2 dp narrower ("Cursors" 64 against 65, "Hide options" 93 against 95) | the font: Inter, where tradingview.com has the system's (15.3) |
 
 ---
 
@@ -2150,6 +2184,9 @@ Not measured here: the right-click menu on a drawing and on the chart (the widge
 | Esc | with a tool armed: the Cross cursor. After a first click: the drawing in progress goes and the Cross cursor is active. With a drawing selected: nothing selected |
 | Click on a drawing | selects it; CSS cursor `pointer` over a body, `default` over a round handle, `ns-resize` over a square handle on a top or bottom edge |
 | Drag | a body moves the drawing (both points by the same bars and price); a handle moves its point |
+| Drag of a body on a log scale (2026-12-09, BTCUSDT, weekly bars) | a Trendline's points both moved by the same distance on screen, so each price was multiplied by the same factor, 1.5733: 25,792.09 went to 40,577.20 and 100,432.24 to 158,004.21. The ratio of the prices held, not their difference |
+| The same for a Long position | the entry moved with the pointer, 35,419.59 to 55,723.58; the stop and the target stayed 22,144.73 from the entry in price, as before the drag. A position keeps its price distances, not its distances on screen |
+| Magnet on a Line chart (2026-12-09, BTCUSDT, weekly bars, magnet on) | a click 3 px above a bar's high (64,603.12) saved the bar's close, 61,270.93: the magnet snaps to what the chart draws, the close on a Line chart, not to the bar's open, high and low |
 | ⌫ | removes the selected drawing |
 | ⌘Z, ⌘Y | undo and redo: a new drawing, a move, a handle's drag and a removal each went back and forward. ⌘⇧Z and Ctrl+Z did nothing. The same stack holds the chart's scale changes |
 | ⌥H, ⌥V, ⌥C, ⌥J | put a Horizontal line, Vertical line, Crossline or Horizontal ray at the pointer at once, selected; the Cross cursor stays active |
@@ -2282,8 +2319,6 @@ So the distance is a price, the same for target and stop (risk/reward 1): 20% of
 ## 26. Keys in the browser (2026-12-08, 20:09–20:12 UTC, 1280 × 800, for stage 1c's Task W5)
 
 `https://www.tradingview.com/chart/?symbol=BINANCE%3ABTCUSDT&interval=60`, Chrome (Playwright MCP), dark, not signed in, after a click on the chart so that no field had the focus (`document.activeElement` was `BODY`). Each key was pressed once, and a listener on `window`, added after the page's own, read the `keydown`'s `defaultPrevented` at once and 150 ms later (the two never differed). A page that cancels a key keeps the browser from doing what it does with it: scrolling, moving the focus, going back, Firefox's quick find.
-
-Sections 24 and 25 (the drawing toolbar and its tools) are on `main` and not on this branch yet.
 
 | Key | Cancelled | What the page did |
 |---|---|---|
@@ -2585,6 +2620,7 @@ Left as found: both origins' `localStorage` was compared on disk after the brows
 | Stop dragged above the entry | stops 1 tick (0.01) below it: `stopLevel` 1. The labels then read "Stop: 0.01 (0.000%) 1, Amount: 998.39", "Qty: 161.183" |
 | Target dragged below the entry | stops 1 tick above it: `profitLevel` 1, "Risk/reward ratio: 0" |
 | Stop and target handles | CSS cursor `ns-resize` |
+| Qty and the amounts (derived, not measured) | TradingView's post "Leverage in Long and Short Position tools" (tradingview.com/blog/en/leverage-in-long-and-short-position-tools-54658) gives `Qty = min(QtyRisk, QtyLvg)`, `QtyRisk = RiskSize / (|Entry − Stop| · PointValue) / LotSize`, `QtyLvg = AccountSize · Leverage / Entry · PointValue / LotSize`. With a point value of 1 it is the only formula found that gives the row above: 161.183 is 1000 · 10,000 / 62,041.16 (the entry of "Right edge before the last bar", assumed the same here), and 998.39 is 1000 − 161.183 · 0.01, so the amount at the stop is `Size − Qty · Lot · StopDistance`, not `Size − Risk`. 25.6's "Qty: 0.027" at an entry of 65,260 (250 / 9,312.56) needs a leverage above 1.75; a default leverage of 10,000 fits both and is what the app uses (P) until the Leverage field's default is read. 10,000 is also the square of a 0.01-tick symbol's price scale, so the factor may not be the leverage at all: still to measure is the field's default and 30.4's one-tick stop repeated on a symbol with another tick size (FX at 0.00001). The "782.48" of the row "Right edge before the last bar" is the label as read; its close "62,824" is 62,823.64 rounded |
 
 ### 30.5 Text (canvas, beh, widget)
 
@@ -2605,6 +2641,7 @@ Left as found: both origins' `localStorage` was compared on disk after the brows
 | Lock | one entry, "lock trendline"; the button becomes Unlock ("unlock trendline") |
 | The settings dialog | each control changed is an entry at once, as the drawing changes behind the dialog ("change trendline middle point visibility", "change trendline price labels visibility"); Ok adds nothing. ⌘Z after Ok undid only the last change |
 | A Text | "create text", then "change text text" when its text is set: two entries |
+| A handle's drag (2026-12-09, 11:19–11:38 UTC, the same widget) | one entry, "change point": a Trendline's and a Ray's round handles and a Vertical line's square one alike |
 | 120 drags of one Trendline | 120 entries "move drawing(s)"; the stack then held 221 entries. 121 ⌘Z took back all 120 moves and the unlock before them |
 | Also in the stack | "change resolution", "change symbol", "anchor objects", a pane height dragged (an entry without a name), "scale price" for a drag and for a double click on an indicator's axis |
 | Not in it | a pan, the wheel, the navigation buttons (30.8) |
@@ -2636,6 +2673,7 @@ With `studies=RSI%40tv-basicstudies` the price pane is 1144 × 459 at 57, 43 and
 | Tooltips | the button's name and keys, 24 high, centred on the button, 4 px above it: "Zoom in" ⌘ + (142 wide), "Zoom out" ⌘ and a minus drawn as an icon, "Scroll to the left" and "Scroll to the right" an arrow key each (icons, not read), "Reset chart view" ⌥ R, "Scroll to the most recent bar" ⌥ ⇧ → |
 | A click | Zoom in: bar spacing 6 → 7.346 → 8.993 (×1.224 a click), the right offset kept at 10; Zoom out the reverse. Scroll to the left: the right offset 10 → 9 → 8, one bar a click; Scroll to the right +1. Reset chart view: spacing 6 and offset 10. The last-bar button from an offset of −60: offset 10, spacing kept. None is an undo entry |
 | Values tooltip on long press | a press held still on a bar: the box appears 697 ms after the press (`MutationObserver`, one press). 233 × 164, its left 12 px right of the pointer and its middle level with it; #131313 (dark), radius 6px, shadow `0 2px 4px rgba(0, 0, 0, 0.4)`, padding 10px 16px. Six rows 24 high (3 px above and below an 18 px line): Open, High, Low, Close, Change ("−1,016.15 (−1.34%)"), Vol ("9.46 K"); the name 13px/18px #dbdbdb, the value 13px/18px 600, right-aligned, in the bar's colour (#f23645 on a falling bar) |
+| Values tooltip, light theme and tolerance | measured in 30.12: #fff, names #000, shadow `0 2px 4px rgba(0, 0, 0, 0.2)`; any move during the delay cancels it; the delay is 404 ms, and the 697 ms above was a first press |
 | While held | moving the pointer moves the box with it and shows the bar under it; the chart doesn't pan. At x 800 the box still opened to the right, over the price axis |
 | When it goes | on release |
 | Narrow window | at 600, 480 and 360 px wide the drawing column is there, 0, 42, 52 × 758, with all its buttons; at 600 the right toolbar is gone. A reload at 360 wide gave the same |
@@ -2644,12 +2682,106 @@ With `studies=RSI%40tv-basicstudies` the price pane is 1144 × 459 at 57, 43 and
 
 | Menu | Measure |
 |---|---|
-| Price scale (right click on the axis) | 270 wide, opened at the pointer's height and moved left to end at the window's edge. Rows 32 high, lines between groups 13: Auto (fits data to screen) ✓, Lock price to bar ratio (its ratio, "493.0585", at the right), Scale price chart only, Invert scale ⌥ I — Regular ✓, Percent ⌥ P, Indexed to 100, Logarithmic ⌥ L — Move scale to left — Labels ›, Lines ›, Plus button ✓ — More settings… |
+| Price scale (right click on the axis) | 278 wide with room to its right (30.12; this pass's 270 was out of date), opened at the pointer's height and moved left to end at the window's edge. Rows 32 high, lines between groups 13: Auto (fits data to screen) ✓, Lock price to bar ratio (its ratio, "493.0585", at the right), Scale price chart only, Invert scale ⌥ I — Regular ✓, Percent ⌥ P, Indexed to 100, Logarithmic ⌥ L — Move scale to left — Labels ›, Lines ›, Plus button ✓ — More settings… |
 | Marks | a checked row has a 28 × 28 check mark at x 8, in #b8b8b8; the Regular to Logarithmic group, a choice of one, uses the same check mark, not a dot. Names start at x 40 |
 | Submenu rows | a chevron 10 wide at x 240 |
 | The gear's row | More settings…, its gear 28 × 28 at x 8 |
-| Time scale (right click on the axis) | 162 wide, opened upward from the pointer to end at the window's bottom: Time zone ›, Session breaks — More settings… (gear at x 8); the chevron at x 132 |
-| Time zone submenu | to the right, its left edge on the menu's right edge, 264 wide, as high as the window (0 to 800) and scrolled; 99 rows of 32: UTC ✓ (the check at x 8), Exchange, then the cities with their offsets ("(UTC-10) Honolulu" …) |
+| Time scale (right click on the axis) | 160.7 wide (30.12), at the pointer's x, moved up to end at the window's bottom: Time zone ›, Session breaks — More settings… (gear at x 10, 30.12); the chevron an 18 box at x 133 |
+| Time zone submenu | to the right, its left edge 6 inside the menu's right edge (30.12), 258.2 wide (30.12), as high as the window (0 to 800) and scrolled; 99 rows of 32: UTC ✓ (the check at x 8), Exchange, then the cities with their offsets ("(UTC-10) Honolulu" …) |
+
+### 30.10 A selected drawing's price label (canvas, widget, 2026-12-09, 11:19–11:38 UTC)
+
+From the side-by-side comparison of stage 2's PRs 2 and 4 with the chart widget of sections 25 and 30, read through the widget's own canvas calls, dark theme, 1280 × 800.
+
+| What | Seen |
+|---|---|
+| A selected drawing's price label | from x 1 to 74 of the widget's 78 px price axis (73 wide, ending 4 px before the axis' right edge), 17 high, centred on the price, right corners radius 2, as 25.3 has it |
+| Beside it | a second piece 3 × 17 at x 75 to 78, fully rounded (radius 1.5), in the label's colour |
+| Which labels | every price mark of a selected drawing and of one being placed: Trendline, Ray, Extended line, Horizontal line, Horizontal ray, Crossline, and the preview |
+| A label that stays on a drawing that isn't selected | no second piece |
+
+### 30.11 Drawings against the series (canvas, model, widget, 2026-12-09, 13:13–13:16 UTC)
+
+The chart widget of sections 25 and 30 (BINANCE:BTCUSDT, 1D, dark, 1280 × 800), read through the page's own canvas calls (a hook on `CanvasRenderingContext2D` installed before the page's scripts) and the chart model's z-orders. A Rectangle (⌥⇧R) and a Trendline (⌥T) were drawn over candles, and one redraw of the pane's canvas (2288 × 1378 at ratio 2, after a press of ←) was read in each state. `localStorage` of `s.tradingview.com` was saved before and put back after (7 of 7 keys equal, nothing extra).
+
+| What | Seen |
+|---|---|
+| Z-orders in the model | series 0, volume −10000, Rectangle −15000, Trendline −12500: each new drawing half way from the last to the volume (the comparison of PR 6 saw −15000, −12500, −11250, −10625, −10313) |
+| Nothing selected, the pointer off the drawings | call 0 the background, 1–29 the grid, 30 the Rectangle's fill and 31 its `strokeRect`, 32 the Trendline, 33–218 the volume, 219–1414 the candles: every drawing **under** the volume and the candles, over the grid |
+| The Rectangle selected | the Trendline (30) and the volume (31–216) and the candles (217–1412) first, then the Rectangle (1416–1417) and its handles (1420 on): the selected drawing is drawn **over** the candles |
+| The Trendline selected | the Rectangle (30–31), the volume (32–218), the candles (219–1421), then the Trendline (1425) and its handles: the same |
+| The pointer on the Trendline, nothing selected | the Trendline (1445) and its four handles after the candles (32–1234): the drawing under the pointer is drawn over them too; CSS cursor `pointer` |
+| Measure | on the chart page it is drawn over everything (the comparison of PR 6) |
+
+
+### 30.11 The selected drawing's toolbar and dialog beside TradingView (PR 5, to compare)
+
+What stage 2's PR 5 drew from 25.2, 25.5, 8.4 and 30.3, written for the side-by-side comparison of its Task D39, which the controller runs on the widget (`https://s.tradingview.com/widgetembed/?symbol=BINANCE%3ABTCUSDT&interval=D&theme=dark&style=1&hide_side_toolbar=0`, and `theme=light`) and, for the right-click menu, on the chart page, at 1280 × 800, against the golden images `shell-draw-toolbar*`, `shell-draw-settings-*`, `shell-draw-menu*` and `kit-styles-*`. Each row is what to read on TradingView, and what TradeCraft has.
+
+| What to compare | TradeCraft |
+|---|---|
+| The card's place with a Trendline selected | left edge on the window's middle, top 10 dp under the chart's; kept on the chart (with the side panel open the chart ends before 640 + 322, and the card's right edge is on the chart's) |
+| The card | 38 high, #131313 / #fff, radius 6, the kit's two-layer shadow `0 3px 9px` and `0 0 2px` |
+| The grip | 24 × 38; six dots of 2 dp at x 8 and 14, y 13, 18 and 23; square at 1×, round from 2× |
+| Trendline's buttons | Line tool colors, Line tool text colors, Line tool width (70), Style, Settings, Lock, Remove: 322 dp; TradingView's 360 has More |
+| An icon button | 38 × 38, icon 28 at 5, 5, under the pointer a 34 square at 2, 2 with radius 6 in Hover (#222222 dark, #f2f2f2 light): the dark fill wasn't measured |
+| A colour button | a 16 dp icon at 11, 7 (our pencil, serif T and bucket), a bar 22 × 4 radius 2 at 8, 19 in the colour: read the bar's y on TradingView |
+| The width button | a line 18 long at x 10 as thick as the width, then 7 dp, "2px" in 14 sp |
+| The tooltip | the button's name above it; its gap to the card |
+| The popups | 2 dp under the card, left edges on the button's |
+| The width menu | 80 wide, rows 32, a line 18 long at 13 (the icon column at 8), the label at 40; the current row picked |
+| The style menu | 138 wide, rows 32, icon 28 at 8, the name at 40 |
+| The colour popup with Opacity | 250 × 318 (the widget's is 248); the line 12 under the grid; the own colours and the "+" at y 224; "Opacity" at 12, 256; the track at 12, 282; the field 47 × 26 at 189, 274: read each on TradingView |
+| The picker | 248 × 246; the swatch, the field, Add, the square and the strip at 30.3's places |
+| The dialog's card | 380 wide in the window's middle, the header, the tabs Style, Text, Coordinates |
+| A tab's rows | 50 high; the controls 20 dp after the widest name; the colour and width button 75 × 34, a colour 34 × 34, a select 180 or 100 × 34, a number 70 × 34 |
+| The Coordinates tab | a point's price field (120, P) and bar number field (70, P) and their gap (8, P): read TradingView's widths |
+| The right-click menu on a drawing (page) | rows Lock, Remove with ⌫, a line, Settings…; rows 32, the label at 40, the hover fill to the card's edges, the keys 12 sp #636363 / #9c9c9c; read the page's real rows, icons and width (section 27 if it exists) |
+
+Differences that stay, with their reason:
+
+| Difference | Reason |
+|---|---|
+| No More button on the toolbar | Stage 7 (overview, "Differences from TradingView that stay") |
+| No Template select, no Visibility tab, fewer rows in the dialog | Overview, decision 13 |
+| The dialog's text is one line inside the 334 × 94 box | The kit's field of several lines is Task D54's (PR 9) |
+| Our icons on the colour buttons and in the menus | Our own icons, never TradingView's |
+| The colour popup on the chart page is 250 wide, the widget's 248 | 8.4 measured 250 on the page; the picker keeps 30.3's 248 |
+| The right-click menu opens 4 dp under the pointer | The kit's menus hang 4 dp from what they open at (P) |
+| An undo label for a width, a font size and each of the dialog's rows | Our words, "change <name> <what>" (P): 30.6 read only the colour's, the style's, Lock's and two dialog rows' |
+
+**Compared on 2026-12-09** (18:01–18:18 UTC, the side-by-side pass of stage 2's menus: TradingView's widget, `www.tradingview.com/chart/` and TradeCraft's page at 1280 × 800, pixel ratio 1, dark and light; `.superpowers-compare/stage-2-menus-compare.md`, items 5, 6, 7, 10, 14, 15 and 20). What TradingView has, and what PR 5 now does:
+
+| What | TradingView | PR 5 |
+|---|---|---|
+| A colour button's bar | 22 × 4 at x 8, **y 27** in the 38 px button, 4 px under the 16 px icon at 11, 7 | the same; the three icons fill their 16 dp box |
+| The toolbar's tooltip | above the card, 2 px over it (y 27 to 51 over a card at 53), also where that covers the header | the same (kit.Tip.Gap) |
+| The colour popup's lower block | the line under the grid at y 214, the `+` 17 × 17 at 12, 230, "Opacity" at 12, 262, the track at 12, 288, the field at 189, 280, 12 px under the field to the card's bottom; the card 318 high | the same. With Line the thickness and the style follow 6 dp lower, closer together, in the same 436 (P) |
+| The dialog's Style tab (Trendline) | Line (the colour and width button and two line-end selects), Extend, Middle point, Price labels, INFO, Stats, Stats position, Always show stats; **no Style row**: the line's style is in the colour and width popup | Line alone; the other rows aren't built (decision 13) |
+| The dialog's Text tab | the colour (34 × 34) and the font size (select 100 × 34) on one row with no name; the text box 334 × 94; Text alignment, two selects of 100 × 34, Top and Center | the same; the alignment is saved as `style.textAlign`, "top center", with each tool's default (Middle on a Horizontal line, Bottom on a Horizontal ray, 25.4) |
+| The dialog's Coordinates tab | rows "#1 (price, bar)", "#2 (price, bar)"; the price with the symbol's decimals (`65190.91`) in a 100 × 34 field with step buttons (an input of 70 and the buttons' 22), the bar number (`193`) in another; 8 between them; the controls at x 132.9 | the same, the controls 20 after the widest name; a step is a tick of the price and one bar. A point of one part reads "(price)" or "(bar)" (P) |
+| The grip's dots | `#555555` / `#b8b8b8` (computed, the widget) | drawn in those colours (FloatingBg's and Grip's tokens), and so in CI's golden images (each 2 × 2 dot exact at 1×). The page in Chrome showed `#4b4b4b` / `#c8c8c8`, about 78% of the colour over the card, on these dots alone; not explained yet |
+
+### 30.12 The chart's menus and controls beside tradingview.com (stage 2, PR 10)
+
+2026-12-09, 18:01–18:18 UTC, measured today beside PR 10's head (7190e7a) for its review: Chrome through the Playwright tools, 1280 × 800, pixel ratio 1, not signed in, BINANCE:BTCUSDT on 1D, dark and light; the chart page for the menus and controls, the widget with RSI for the panes. **CSS** is `getBoundingClientRect` and `getComputedStyle`, **beh** a click, a key or a timed press read with `MutationObserver`. Both origins' `localStorage` was saved first and put back after, key by key.
+
+| What | Measured |
+|---|---|
+| Every right-click menu (chart, price scale, time scale, submenu) | card radius 10; padding 6 above and below; rows 32 high, inset 6 from each side of the card; the hover a 6-radius rounded rectangle on the inset row, #222222 / #f2f2f2; lines 13 high with a 1 px #303030 / #ebebeb line across the inset row; check and icon box 28 at x 10; names at x 42, 14px/18px #b8b8b8 / #000; key hints 12px/16px #8c8c8c / #707070, ending 10 before the card's right edge; a submenu's chevron an 18 box 28 from the card's right edge, #8c8c8c / #707070 |
+| Where it opens (beh) | its top left corner exactly at the pointer; moved up to end at the window's bottom when it doesn't fit (the chart menu opened at y 600 went to 371; the time scale menu opened at 745 ran from 679 to 800) |
+| The chart's menu | 355 × 429, 16 rows: Copy price 71,845.10 · Paste ⌘ V — Add alert on BTCUSDT at 71,845.10… ⌥ A · Sell 1 BTCUSDT @ 71,845.10 limit ⌥ ⇧ S · Buy 1 BTCUSDT @ 71,845.10 stop · Add order on BTCUSDT at 71,845.10… ⇧ T — Lock vertical cursor line by time — Table view · Object tree — Remove 1 indicator — Settings…; icons on Add alert, Sell, Buy, Add order and Settings (the price was above the last close; 10 saw Buy … limit ⌥ ⇧ B and Sell … stop below it) |
+| The price scale's menu | 278 × 480 opened with room to its right, the rows of 10; Labels › 298.8 × 345 and Lines › 258 × 172 open to whichever side has room, moved up to end at the window's bottom |
+| The time scale's menu | 160.7 × 121; the chevron an 18 box at x 133 |
+| The time zone submenu | 258.2 wide, its left edge 6 inside the menu's right edge; as high as the window (0 to 800), scrolled, 99 rows; UTC ticked on a fresh chart, and the clock reads "18:03:46 UTC": UTC is the default zone |
+| The `+` button | a click opens a menu 355 × 198, its right edge on the pane's edge and its top on the box's bottom: Add alert on BTCUSDT at 71,845.10… ⌥ A — Sell 1 BTCUSDT @ 71,845.10 limit ⌥ ⇧ S · Buy 1 BTCUSDT @ 71,845.10 stop · Add order on BTCUSDT at 71,845.10… ⇧ T — Draw horizontal line at 71,845.10 ⌥ H. Under the pointer the box is #636363 / #555555, CSS cursor `pointer` |
+| Navigation buttons | under the pointer #222222 in the dark theme (no change; icon #b8b8b8) and #f2f2f2 in the light; light shadow #dcdcdc, #e4e4e4, #eeeeee in the 3 px under a button; tooltips with keys in boxes #636363 ("Zoom in" ⌘ +, 142 × 24) |
+| Values tooltip, light theme | box #ffffff, radius 6, shadow `0 2px 4px rgba(0, 0, 0, 0.2)`, no border, padding 10px 16px; names #000000 13px/18px 400 at x 16; values 13px/18px 600 in the bar's colour, right-aligned to x 217 of 233; the same 233 × 164 and place as in the dark theme |
+| Values tooltip, delay (beh) | 403.0, 403.3, 403.8, 404.4 (dark), 408.8, 404.2, 404.6, 403.6 ms (light) from `mousedown` to the box; the page's first press took 622 ms while the box's node was made; 30.8's 697 ms was probably a first press |
+| Values tooltip, tolerance (beh) | 0 px: any `mousemove` while the button is held cancels the box (+1 px across, +1 px down, +0.4 px, and a move to the same coordinates, each 150 ms after the press, gave no box 1 s later); once the box shows, a 40 px move moves it |
+| Panes (widget, RSI) | as 30.7: the line, the 7 px strip with `row-resize`, its tint, a drag of 100 px, 30 least, no double click, the axis's `ns-resize` and its 1.392 stretch |
+
+What the app does where this wasn't measured, and still differs (P): the rows of what isn't built are shown disabled in the three menus and the `+`'s; the alert and order rows have no icons; in an indicator's pane the chart's menu copies the pane's value and has no alert or order rows; a right click on the `+` or a navigation button opens the chart's menu, and on a pane line nothing; a finger's tolerance during the hold's delay is a tap's; the box stays inside the chart at its right edge; navigation tooltips print only ⌥ R; a pane's scale menu has Auto, Regular and Logarithmic; the drawing's own right-click menu (Lock, Remove, Settings…) is still unread (a visitor can't draw on the chart page).
 
 ---
 

@@ -18,7 +18,7 @@ var prefsDelay = 400 * time.Millisecond
 var logf = log.Printf
 
 // Prefs is what PrefsStore holds, as JSON: {"window":{"w":…,"h":…,"mode":…},"sideW":…,"sideOpen":…,
-// "legendCollapsed":true}. A key that isn't set is left out.
+// "legendCollapsed":true,"draw":{…}}. A key that isn't set is left out.
 type Prefs struct {
 	Window struct {
 		W, H int    // dp, the size the window has when it isn't maximized or full screen: "w" and "h"
@@ -32,6 +32,8 @@ type Prefs struct {
 	// "legendCollapsed", left out while false. TradingView keeps it for the chart in its layout; the
 	// browser version has no such button.
 	LegendCollapsed bool
+	// Draw is the drawing toolbar's: "draw", left out while it has nothing.
+	Draw DrawPrefs
 	// Extra is the keys this build doesn't know, and known keys whose value doesn't fit, as they were. A
 	// known key that is set is written instead of its value here.
 	Extra map[string]json.RawMessage
@@ -54,10 +56,99 @@ func (p *Prefs) UnmarshalJSON(b []byte) error {
 			return readValue(v, &p.SideOpen)
 		case "legendCollapsed":
 			return readValue(v, &p.LegendCollapsed)
+		case "draw":
+			return p.Draw.read(v)
 		}
 		return false
 	})
 	return nil
+}
+
+// DrawPrefs is what the drawing toolbar remembers in a window: Prefs's "draw" object.
+type DrawPrefs struct {
+	Cursor     string            // "cross", "dot", "arrow", "hline", "vline": "cursor"
+	Magnet     bool              // "magnet"
+	MagnetMode string            // "weak" or "strong": "magnetMode"
+	LastTool   map[string]string // group name to tool id: "lastTool"
+	LockAll    bool              // "lockAll"
+	HideAll    bool              // "hideAll"
+	HideMode   string            // "drawings", "indicators" or "all": "hideMode"
+	HoldTip    *bool             // the values tooltip on a long press, on when nil: "holdTip"
+	PlusButton *bool             // the crosshair's plus button, on when nil: "plusButton" (Task D61)
+	ToolbarAt  *[2]int           // the selected drawing's toolbar after a drag, dp from the chart's top left: "toolbarAt"
+	Colors     []string          // the user's own colours: "colors"
+	// RemoveLocked is the Remove menu's "Always remove locked drawings": "removeLocked" (Task D25).
+	RemoveLocked bool
+	// Styles is each tool's last style, by tool id, which its next drawing starts from (measurements 30.3):
+	// "styles" (drawstyle.go's ToolStyle).
+	Styles map[string]ToolStyle
+	// Extra is the keys this build doesn't know, and known keys whose value doesn't fit, as they were.
+	Extra map[string]json.RawMessage
+}
+
+// read reads the draw object, and reports whether v is one.
+func (d *DrawPrefs) read(v json.RawMessage) bool {
+	m, err := object(v)
+	if err != nil {
+		return false
+	}
+	*d = DrawPrefs{}
+	d.Extra = readKeys(m, func(k string, v json.RawMessage) bool {
+		switch k {
+		case "cursor":
+			return readValue(v, &d.Cursor)
+		case "magnet":
+			return readValue(v, &d.Magnet)
+		case "magnetMode":
+			return readValue(v, &d.MagnetMode)
+		case "lastTool":
+			return readValue(v, &d.LastTool)
+		case "lockAll":
+			return readValue(v, &d.LockAll)
+		case "hideAll":
+			return readValue(v, &d.HideAll)
+		case "hideMode":
+			return readValue(v, &d.HideMode)
+		case "holdTip":
+			return readValue(v, &d.HoldTip)
+		case "plusButton":
+			return readValue(v, &d.PlusButton)
+		case "toolbarAt":
+			return readValue(v, &d.ToolbarAt)
+		case "colors":
+			return readValue(v, &d.Colors)
+		case "removeLocked":
+			return readValue(v, &d.RemoveLocked)
+		case "styles":
+			return readValue(v, &d.Styles)
+		}
+		return false
+	})
+	return true
+}
+
+// members is the draw object's keys that are set.
+func (d DrawPrefs) members() []member {
+	var ms []member
+	add := func(k string, set bool, v any) {
+		if set {
+			ms = append(ms, member{k, v})
+		}
+	}
+	add("cursor", d.Cursor != "", d.Cursor)
+	add("magnet", d.Magnet, d.Magnet)
+	add("magnetMode", d.MagnetMode != "", d.MagnetMode)
+	add("lastTool", len(d.LastTool) > 0, d.LastTool)
+	add("lockAll", d.LockAll, d.LockAll)
+	add("hideAll", d.HideAll, d.HideAll)
+	add("hideMode", d.HideMode != "", d.HideMode)
+	add("holdTip", d.HoldTip != nil, d.HoldTip)
+	add("plusButton", d.PlusButton != nil, d.PlusButton)
+	add("toolbarAt", d.ToolbarAt != nil, d.ToolbarAt)
+	add("colors", d.Colors != nil, d.Colors)
+	add("removeLocked", d.RemoveLocked, d.RemoveLocked)
+	add("styles", len(d.Styles) > 0, d.Styles)
+	return ms
 }
 
 // readWindow reads the window's object, and reports whether v is one.
@@ -146,6 +237,13 @@ func (p Prefs) MarshalJSON() ([]byte, error) {
 	}
 	if p.LegendCollapsed {
 		known = append(known, member{"legendCollapsed", true})
+	}
+	if dm := p.Draw.members(); len(dm) > 0 || len(p.Draw.Extra) > 0 {
+		b, err := writeObject(dm, p.Draw.Extra)
+		if err != nil {
+			return nil, err
+		}
+		known = append(known, member{"draw", json.RawMessage(b)})
 	}
 	return writeObject(known, p.Extra)
 }

@@ -17,6 +17,12 @@ func countFingers(target js.Value) func() int {
 	return func() int { return fingers }
 }
 
+// keepContextMenu keeps the browser's own menu from a right click on target, the element with Gio's canvas:
+// the click is the app's, which opens a drawing's menu (Task D38) as TradingView's page does.
+func keepContextMenu(target js.Value) {
+	listenTo(target, "contextmenu", func(e js.Value) { e.Call("preventDefault") })
+}
+
 // muteMouse keeps the mouse's events from Gio while a finger is down. Gio numbers the fingers from 0, which
 // is the mouse's number too, so it takes the mouse's position for the first finger's. And a mouse that
 // nobody moves has events: Chrome sends one from where it rests when the page under it has changed. A tap

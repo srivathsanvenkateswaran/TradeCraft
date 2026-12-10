@@ -376,7 +376,7 @@ func TestCrosshairAcrossPanes(t *testing.T) {
 	}
 	lw := f.lineWidth()
 	x := f.px(f.view.X(float64(f.hover))) - lw/2
-	lines := c.crosshairLines(nil, f)
+	lines := c.crosshairLines(nil, f, true, true)
 	areas := []image.Rectangle{f.plot, f.panes[0].rect, f.panes[1].rect}
 	for i, a := range areas {
 		vertical, horizontal := 0, 0

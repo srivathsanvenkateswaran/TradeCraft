@@ -278,3 +278,24 @@ on the reference Mac at commit 2942a00, 2026-12-09 at about 10:15 IST, at a load
 These are the time to lay out a frame, without the window's submission to the GPU, so they are below the build
 numbers of the window's runs and not to be put beside them. Every one of the 38 cases is within its bound. The page's
 numbers in Chrome are in [web-perf.md](web-perf.md).
+
+## Stage 2: drawings
+
+The drawing layer is recorded once per change and replayed: a frame in which only the pointer moves, or nothing
+changes, builds nothing (`TestPointerFramesReplayTheLayer`, `TestSelectedDrawingIsIdle`), and an idle window
+with 200 drawings, one selected, lays out no frame in 10 s (`TestIdleWithDrawingsAsksForNoFrames`). Building
+it again allocates nothing more than a frame without drawings (`TestTheLayerReusesItsBuffers`).
+
+The overview's bounds and what was measured so far, on the reference Mac (M-series, the 50,000-bar fixture at
+2560 × 1664 px, 2×, about 1,280 bars in view), in tests and benchmarks, not yet in the window:
+
+| What | Bound | Measured |
+|---|---|---|
+| The layer's build, 200 Trendlines in view, a third dashed (`TestDrawingsOpBuildBudget`) | p99 at most 1.0 ms (P); CI twice that | p50 162 µs, p99 176 µs (rects); p50 163 µs, p99 175 µs (paths) |
+| A frame of a pan that builds the layer again (`BenchmarkLayoutPanningWithDrawings`) | frame p99 at most 8 ms | 460 µs/op (rects), 555 µs/op (paths), against 296 and 392 without drawings |
+| Hit testing 1,000 drawings (`BenchmarkHit1000`, PR 1) | 100 µs, no allocation | as PR 1 |
+
+Still to measure, in the window with `perf.sh` on a quiet Mac (D18, step 5): idle frames and CPU over 10 s,
+the footprint at 20 s and 30 s with and without 200 and 1,000 generated Trendlines, panning's build and frame
+p99, and dragging one drawing. `perf.sh` needs a way to give the window generated drawings for that, which it
+doesn't have yet.

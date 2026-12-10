@@ -24,7 +24,7 @@ type goldenCase struct {
 }
 
 // goldenPages is the gallery's pages that have golden images, which is all of them.
-var goldenPages = []string{"buttons", "fields", "menu", "flyout", "dialog", "list", "tips", "icons", "calendar"}
+var goldenPages = []string{"buttons", "fields", "menu", "flyout", "dialog", "list", "tips", "icons", "calendar", "styles"}
 
 // committedCases is the golden images in testdata/golden: every page in both themes at 1× and 2×.
 func committedCases() []goldenCase {

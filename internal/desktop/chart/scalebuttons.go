@@ -259,6 +259,7 @@ func (c *Chart) handleScale(gtx layout.Context) {
 		if !ok {
 			continue
 		}
+		c.noteButtons(e)
 		switch e.Kind {
 		case pointer.Press:
 			if h, ok := c.scaleAt(e.Position); ok && startsDrag(e) {
@@ -289,6 +290,14 @@ func (c *Chart) clickScale(t scaleTarget) {
 		c.ToggleMode(scale.Log)
 	default:
 		c.ToggleAutoScale()
+	}
+}
+
+// TogglePaneScale is what a click on indicator pane k's A or L does, k numbered as ScaleButton's pane (1 for the
+// first): its scale menu's rows (Task D60's PriceAxisMenu with Pane).
+func (c *Chart) TogglePaneScale(pane int, act ScaleAct) {
+	if pane > 0 && pane <= len(c.last.panes) {
+		c.clickPaneScale(&c.last.panes[pane-1], act)
 	}
 }
 

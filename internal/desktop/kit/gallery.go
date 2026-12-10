@@ -3,6 +3,7 @@ package kit
 import (
 	"cmp"
 	"image"
+	"image/color"
 	"slices"
 	"strconv"
 	"strings"
@@ -59,6 +60,7 @@ func Gallery(th *Theme) *GalleryPage {
 		{"dialog", "Dialogs", g.dialogs()}, {"list", "Lists", g.lists()},
 		{"tips", "Tooltips and toasts", g.tips()}, {"icons", "Icons", g.icons()},
 		{"calendar", "Calendar", g.calendars()},
+		{"styles", "Drawing styles", g.styles()},
 	}
 	for _, p := range g.pages {
 		g.nav = append(g.nav, &Button{Kind: Segment, Label: p.title})
@@ -251,6 +253,19 @@ func (g *GalleryPage) buttons() layout.Widget {
 		&Button{Kind: Ghost, Icon: icons.EyeOff, On: true}, &Button{Kind: Ghost, Icon: icons.Trash, Disabled: true},
 		&Button{Kind: Ghost, Icon: icons.Close, Size: Mini}, &Button{Kind: Ghost, Icon: icons.Close, Size: Mini, Open: true},
 		&Button{Kind: Ghost, Icon: icons.ChevronDown, Size: Mini, Disabled: true})
+	// The drawing column's button: at rest, the armed tool, a group whose flyout is open, a toggle that is
+	// on, and one without a strip.
+	tool := galleryRow{caption: "Tool button", gap: 0}
+	for _, b := range []*ToolButton{
+		{Icon: icons.Plus, Tip: Tip{Name: "Cross"}, ArrowTip: Tip{Name: "Cursors"}},
+		{Icon: icons.Plus, Tip: Tip{Name: "Cross"}, ArrowTip: Tip{Name: "Cursors"}, Active: true},
+		{Icon: icons.Indicators, Tip: Tip{Name: "Trendline"}, ArrowTip: Tip{Name: "Trend tools"}, Open: true},
+		{Icon: icons.EyeOff, Tip: Tip{Name: "Show all drawings"}, ArrowTip: Tip{Name: "Hide options"}, On: true},
+		{Icon: icons.Trash, Tip: Tip{Name: "Remove objects"}},
+	} {
+		tool.widgets = append(tool.widgets, func(gtx layout.Context) layout.Dimensions { return b.Layout(gtx, g.th) })
+	}
+	rows = append(rows, tool)
 	return func(gtx layout.Context) layout.Dimensions { return g.rows(gtx, rows) }
 }
 
@@ -500,8 +515,8 @@ func (g *GalleryPage) lists() layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions { return g.rows(gtx, rows) }
 }
 
-// menus is the page with the menus. Its first button opens one below itself, with a header, a ticked row,
-// a picked row and shortcuts, and the select beside it a list. The second column has menus as they are drawn
+// menus is the page with the menus. A right-click menu drawn open is first; under it a button opens one below
+// itself, with a header, a ticked row, a picked row and shortcuts, and the select beside it a list. The second column has menus as they are drawn
 // when open, with the pointer on a row: one with stars, one with icons and one with switches. Under them are
 // the selects of a form and switches on their own.
 func (g *GalleryPage) menus() layout.Widget {
@@ -551,11 +566,23 @@ func (g *GalleryPage) menus() layout.Widget {
 		{Label: "Hollow candles", Icon: icons.Indicators}, {}, {Label: "Line", Icon: icons.Indicators},
 		{Label: "Renko", Icon: icons.Indicators, Disabled: true},
 	}}
+	// A right-click menu as the price scale's (measurements 10 and 30.9): ticks, a pick-one group with the same
+	// mark, and a row with a submenu.
+	alt := func(k string) Shortcut { return Shortcut{Mods: key.ModAlt, Key: k} }
+	context := &Menu{Context: true, MinWidth: 255, Items: []MenuItem{
+		{Label: "Auto (fits data to screen)", Checked: true}, {Label: "Invert scale", Keys: alt("I")}, {},
+		{Label: "Regular", Radio: true}, {Label: "Logarithmic", Keys: alt("L"), Radio: true, Checked: true}, {},
+		{Label: "Time zone", Sub: []MenuItem{{Label: "UTC", Radio: true, Checked: true}}},
+	}}
 	sel := func(s *Select) layout.Widget {
 		return func(gtx layout.Context) layout.Dimensions { return s.Layout(gtx, g.th) }
 	}
 	options := []string{"Candles", "Bars", "Line"}
-	left := []galleryRow{{"Opens one", 2, []layout.Widget{opener, sel(&Select{Options: options, Kind: Bar})}}}
+	// The right-click menu is above the button, whose menu opens down over what is under it.
+	left := []galleryRow{
+		{"Right click", 24, []layout.Widget{menu(context, 6)}},
+		{"Opens one", 2, []layout.Widget{opener, sel(&Select{Options: options, Kind: Bar})}},
+	}
 	toggle := func(s *Switch) layout.Widget {
 		return func(gtx layout.Context) layout.Dimensions {
 			s.Changed(gtx)
@@ -709,4 +736,65 @@ func (g *GalleryPage) dialogs() layout.Widget {
 		{"Opens one", galleryGap, []layout.Widget{opens("Indicator settings…", settings()), opens("Delete list…", ask())}},
 	}
 	return func(gtx layout.Context) layout.Dimensions { return g.rows(gtx, rows) }
+}
+
+// styles is the page of what changes a drawing's look: the selected drawing's floating card with three
+// buttons, the opacity slider at half and a plain slider, and a line's colour button that opens the colour
+// popup with its lower half, Line's thickness and style and one own colour.
+func (g *GalleryPage) styles() layout.Widget {
+	th := g.th
+	card := &Floating{}
+	buttons := []*Area{{Button: Button{Label: "Settings"}}, {Button: Button{Label: "Lock"}}, {Button: Button{Label: "Remove"}}}
+	icons3 := []*icons.Icon{icons.Gear, icons.Lock, icons.Bin}
+	card.Content = func(gtx layout.Context) layout.Dimensions {
+		for i, a := range buttons {
+			at := op.Offset(image.Pt(i*gtx.Dp(38), 0)).Push(gtx.Ops)
+			if a.Hovered() {
+				Fill(gtx, image.Rect(gtx.Dp(2), gtx.Dp(2), gtx.Dp(36), gtx.Dp(36)), gtx.Dp(6), th.Hover)
+			}
+			ic := op.Offset(image.Pt(gtx.Dp(5), gtx.Dp(5))).Push(gtx.Ops)
+			icons3[i].Draw(gtx, 28, th.Text)
+			ic.Pop()
+			a.Tip = Tip{Name: a.Label, Side: Above}
+			a.Layout(gtx, th, image.Pt(gtx.Dp(38), gtx.Dp(38)), 6)
+			at.Pop()
+		}
+		return layout.Dimensions{Size: image.Pt(len(buttons)*gtx.Dp(38), gtx.Dp(38))}
+	}
+	red := color.NRGBA{0xf2, 0x36, 0x45, 0xff}
+	opacity := &Slider{Value: 0.5, Color: &red, Label: "Opacity"}
+	plain := &Slider{Value: 0.3, Label: "Plain"}
+	palette := &Palette{Value: color.NRGBA{0x29, 0x62, 0xff, 0xff}, Opacity: true, Alpha: 128, Line: true, Width: 2,
+		Custom: []color.NRGBA{{0xff, 0x88, 0x00, 0xff}}}
+	swatch := &Button{Label: "Line color"}
+	return func(gtx layout.Context) layout.Dimensions {
+		if h := th.Host; h != nil {
+			for swatch.Clicked(gtx) {
+				palette.Open(h, swatch)
+			}
+			for {
+				if _, ok := palette.Picked(gtx); !ok {
+					break
+				}
+			}
+			swatch.Open = palette.IsOpen(h)
+		}
+		// The card's place and the rectangle it is kept in are its owner's: here the page's top left corner.
+		card.Layout(gtx, th, image.Point{}, image.Rectangle{Max: image.Pt(gtx.Dp(400), gtx.Dp(38))})
+		y := gtx.Dp(38) + gtx.Dp(3*galleryGap)
+		at := op.Offset(image.Pt(0, y)).Push(gtx.Ops)
+		opacity.Layout(gtx, th, 169)
+		at.Pop()
+		at = op.Offset(image.Pt(gtx.Dp(169)+gtx.Dp(3*galleryGap), y)).Push(gtx.Ops)
+		plain.Layout(gtx, th, 169)
+		at.Pop()
+		y += gtx.Dp(12) + gtx.Dp(3*galleryGap)
+		at = op.Offset(image.Pt(0, y)).Push(gtx.Ops)
+		bgtx := gtx
+		bgtx.Constraints.Min = image.Point{}
+		SwatchLine(bgtx, th, swatch, palette.Value, 2)
+		at.Pop()
+		y += gtx.Dp(34)
+		return layout.Dimensions{Size: image.Pt(gtx.Dp(400), y)}
+	}
 }

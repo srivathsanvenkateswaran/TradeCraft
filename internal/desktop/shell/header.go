@@ -70,6 +70,10 @@ const (
 	// TradingView's drawing is 21 × 18 in its box of 28.
 	settingsButtonWidth = 38
 	settingsIconSize    = 20
+	// Undo and Redo are 38 × 38 with an icon of 28 (measurements 2, rows 9 and 10), after the Indicators
+	// button and a separator.
+	undoButtonWidth = 38
+	undoIconSize    = 28
 )
 
 // helpURL is what Help opens: the README, as today's browser version's Help does.
@@ -106,6 +110,7 @@ type header struct {
 	kind               kit.Area        // the chart-type button (charttype.go)
 	settings           kit.Area        // opens the Settings dialog (settings.go)
 	inds               kit.Area        // the Indicators button (picker.go)
+	undo, redo         kit.Area        // Undo and Redo (undo.go)
 	left, right        kit.Area        // the arrows of a header wider than the window
 	dot                kit.Hint        // the data sources' dot: a tooltip, and no stop for Tab
 	dotRect            image.Rectangle // where the dot's box was drawn last, in px of the window
@@ -268,6 +273,12 @@ func (s *Shell) headerEvents(gtx layout.Context) {
 	for h.inds.Clicked(gtx) {
 		s.openPicker()
 	}
+	for h.undo.Clicked(gtx) {
+		s.undo()
+	}
+	for h.redo.Clicked(gtx) {
+		s.redo()
+	}
 	for h.settings.Clicked(gtx) {
 		s.openChartSettings()
 	}
@@ -278,7 +289,7 @@ func (s *Shell) headerEvents(gtx layout.Context) {
 		}
 	}
 	if picked != "" {
-		s.setTf(picked)
+		s.pickTf(picked)
 	}
 	// An arrow moves the header by what shows of it between the arrows.
 	page := max(1, s.regions.header.Dx()-gtx.Dp(menuButtonWidth)-2*gtx.Dp(scrollWidth))
@@ -377,6 +388,10 @@ func (s *Shell) layoutHeader(gtx layout.Context, r image.Rectangle) {
 	indsX := x
 	indsW := dp(indsLeft) + dp(indsIcon) + dp(indsGap) + th.Measure(gtx, indsLabel, kit.Roomy).X + dp(indsRight)
 	x += indsW
+	undoSeparatorX := x
+	x += dp(separatorWidth)
+	undoX := x
+	x += 2 * dp(undoButtonWidth)
 	content := x + dp(settingsButtonWidth) + dp(statusWidth)
 	h.most = max(0, content-room)
 	h.scroll = max(0, min(h.scroll, h.most))
@@ -433,7 +448,7 @@ func (s *Shell) layoutHeader(gtx layout.Context, r image.Rectangle) {
 
 	// The separators: after the symbol, after the intervals and after the chart type.
 	line := image.Rect(0, 0, max(1, dp(1)), dp(separatorLine))
-	for _, x := range [...]int{separatorX, typeSeparatorX, indsSeparatorX} {
+	for _, x := range [...]int{separatorX, typeSeparatorX, indsSeparatorX, undoSeparatorX} {
 		paint.FillShape(gtx.Ops, th.Border, clip.Rect(line.Add(image.Pt(x+(dp(separatorWidth)-line.Dx())/2, (height-line.Dy())/2))).Op())
 	}
 
@@ -469,6 +484,14 @@ func (s *Shell) layoutHeader(gtx layout.Context, r image.Rectangle) {
 	// The indicators.
 	at(indsX, 0, func() { s.layoutIndsButton(gtx, image.Pt(indsW, height), cols) })
 	reveal(&h.inds, indsX, indsW)
+
+	// Undo and Redo.
+	for i, a := range [...]*kit.Area{&h.undo, &h.redo} {
+		back := i == 0
+		x := undoX + i*dp(undoButtonWidth)
+		at(x, 0, func() { s.layoutUndoButton(gtx, a, back, image.Pt(dp(undoButtonWidth), height), cols) })
+		reveal(a, x, dp(undoButtonWidth))
+	}
 
 	// Settings, at the right as on TradingView, before the dot.
 	at(settingsX, 0, func() {
@@ -597,4 +620,31 @@ func scrollArrow(gtx layout.Context, th *kit.Theme, a *kit.Area, size image.Poin
 	stroke(gtx, color.NRGBA{R: 255, G: 255, B: 255, A: 255}, 1.5,
 		f32.Pt(cx-dir*w/2, cy-h/2), f32.Pt(cx+dir*w/2, cy), f32.Pt(cx-dir*w/2, cy+h/2))
 	a.Layout(gtx, th, size, 0)
+}
+
+// layoutUndoButton draws Undo (back) or Redo in a box of size at the origin: disabled, its icon at half
+// opacity, while there is nothing to undo or redo (the top bar's disabled button, "Colours").
+func (s *Shell) layoutUndoButton(gtx layout.Context, a *kit.Area, back bool, size image.Point, cols headerColours) {
+	th := s.th
+	_, can := s.undos.CanRedo()
+	icon := icons.Redo
+	if back {
+		_, can = s.canUndo()
+		icon = icons.Undo
+	}
+	a.Disabled, a.Tip = !can, s.undoTip(back)
+	box := image.Rectangle{Max: size}
+	col := th.Text
+	if a.Disabled {
+		half := th.Text
+		half.A = 128
+		col = theme.ForLinearBlend(half, th.Bg)
+	} else {
+		barFill(gtx, th, box, a, false, cols)
+	}
+	px := gtx.Dp(undoIconSize)
+	t := op.Offset(image.Pt((size.X-px)/2, (size.Y-px)/2)).Push(gtx.Ops)
+	icon.Draw(gtx, undoIconSize, col)
+	t.Pop()
+	a.Layout(gtx, th, size, barRadius)
 }

@@ -176,6 +176,18 @@ func (w *Window) pointer(kind pointer.Kind, x, y float32, buttons pointer.Button
 	}
 }
 
+// Pointer sends one event of the mouse at (x, y) with buttons down: a press, a move with the button held or
+// a release, for a test that does something between them.
+func (w *Window) Pointer(kind pointer.Kind, x, y float32, buttons pointer.Buttons) {
+	w.t.Helper()
+	w.Send(w.PointerEvent(kind, x, y, buttons))
+}
+
+// PointerEvent is the event Pointer sends, for a test that sends it in one frame with others.
+func (w *Window) PointerEvent(kind pointer.Kind, x, y float32, buttons pointer.Buttons) pointer.Event {
+	return w.pointer(kind, x, y, buttons)
+}
+
 // Move moves the pointer to (x, y). Pointer positions are device pixels of the window.
 func (w *Window) Move(x, y float32) {
 	w.t.Helper()
@@ -188,6 +200,36 @@ func (w *Window) Click(x, y float32) {
 	w.Move(x, y)
 	w.Send(w.pointer(pointer.Press, x, y, pointer.ButtonPrimary))
 	w.Send(w.pointer(pointer.Release, x, y, 0))
+}
+
+// RightClick moves the pointer to (x, y) and presses and releases the secondary button.
+func (w *Window) RightClick(x, y float32) {
+	w.t.Helper()
+	w.Move(x, y)
+	w.Send(w.pointer(pointer.Press, x, y, pointer.ButtonSecondary))
+	w.Send(w.pointer(pointer.Release, x, y, 0))
+}
+
+// ClickWith is Click with the keys mods held.
+func (w *Window) ClickWith(x, y float32, mods key.Modifiers) {
+	w.t.Helper()
+	w.Move(x, y)
+	press, release := w.pointer(pointer.Press, x, y, pointer.ButtonPrimary), w.pointer(pointer.Release, x, y, 0)
+	press.Modifiers, release.Modifiers = mods, mods
+	w.Send(press)
+	w.Send(release)
+}
+
+// LongPress puts a finger down at (x, y), lets d pass, with the frames asked for meanwhile, and lifts it.
+func (w *Window) LongPress(x, y float32, d time.Duration) {
+	w.t.Helper()
+	down := w.pointer(pointer.Press, x, y, 0)
+	down.Source = pointer.Touch
+	w.Send(down)
+	w.Advance(d)
+	up := w.pointer(pointer.Release, x, y, 0)
+	up.Source = pointer.Touch
+	w.Send(up)
 }
 
 // Drag moves the pointer to (x0, y0), presses the primary button, moves to (x1, y1) in steps equal moves
@@ -265,6 +307,12 @@ func (w *Window) Now() time.Time {
 
 // Wakeup is when the window lays out another frame if nothing happens, if it does.
 func (w *Window) Wakeup() (time.Time, bool) { return w.nextFrame, w.hasNextFrame }
+
+// WriteClipboard is what the frames since the last call wrote to the clipboard, with its type: the last
+// clipboard.WriteCmd they executed.
+func (w *Window) WriteClipboard() (mime string, data []byte, ok bool) {
+	return w.router.WriteClipboard()
+}
 
 // Cursor is what the pointer looks like where it is.
 func (w *Window) Cursor() pointer.Cursor { return w.router.Cursor() }

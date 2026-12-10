@@ -114,6 +114,7 @@ func TestRoundTrip(t *testing.T) {
 	full := read(t, "browser-full.json")
 	for name, in := range map[string][]byte{
 		"the browser's file":          full,
+		"schema v2's drawings":        read(t, "drawings-v2.json"),
 		"unknown keys at every level": withUnknownKeys(t, full),
 		"empty file":                  nil,
 		"blank file":                  []byte(" \n"),
@@ -314,6 +315,22 @@ func TestTypedFields(t *testing.T) {
 
 func TestAbsentStaysAbsent(t *testing.T) {
 	roundTrip(t, "one pane", []byte(`{"panes":[{"symbol":"X"}]}`))
+
+	// A v1 drawing reads as one without any of schema v2's keys, and none of them is written back.
+	const v1 = `{"drawings":{"S":[{"id":"a","type":"trend","points":[{"time":1,"price":2},{"time":3,"price":4}]}]}}`
+	s := parse(t, v1)
+	d := s.Drawings.vals["S"][0]
+	if d.Style != nil || d.Inputs != nil || d.Locked != nil || d.Hidden != nil || d.Target != nil ||
+		d.Anchors != nil || d.VisibleOn != nil || d.Extra != nil {
+		t.Errorf("a v1 trend has v2 fields: %+v", d)
+	}
+	var out bytes.Buffer
+	if err := json.Compact(&out, marshal(t, s)); err != nil {
+		t.Fatal(err)
+	}
+	if out.String() != v1 {
+		t.Errorf("a v1 trend is written as %s", &out)
+	}
 }
 
 func TestEmptyStaysEmpty(t *testing.T) {
@@ -857,4 +874,178 @@ func TestSettleForgetsWhatWasReplaced(t *testing.T) {
 	if !sameJSON(t, marshal(t, st), in) {
 		t.Errorf("after an error: %s", marshal(t, st))
 	}
+}
+
+// drawingsV2 is the fixture's drawings, by id.
+func drawingsV2(t *testing.T) (*State, map[string]*Drawing) {
+	t.Helper()
+	s := parse(t, string(read(t, "drawings-v2.json")))
+	ds, ok := s.Drawings.Get("BINANCE:BTCUSDT")
+	if !ok {
+		t.Fatal("no drawings on BINANCE:BTCUSDT")
+	}
+	byID := map[string]*Drawing{}
+	for i := range ds {
+		byID[*ds[i].ID] = &s.Drawings.vals["BINANCE:BTCUSDT"][i]
+	}
+	return s, byID
+}
+
+func TestDrawingV2Fields(t *testing.T) {
+	_, ds := drawingsV2(t)
+	tr := ds["i1k9x2a0"]
+	if st := tr.Style; st == nil || *st.Width != 2 || *st.Dash != "dashed" || *st.Fill != "rgba(41,98,255,0.2)" ||
+		*st.TextColor != "#131722" || *st.FontSize != 14 || *st.TextAlign != "top" || st.Levels != nil || st.Extra != nil {
+		t.Errorf("trend's style: %+v", tr.Style)
+	}
+	if tr.Locked == nil || *tr.Locked || tr.Hidden == nil || *tr.Hidden || tr.Inputs == nil || tr.Inputs.Extra != nil {
+		t.Errorf("trend: %+v", tr)
+	}
+	if !sameJSON(t, tr.VisibleOn, `{"minutes":true,"hours":true,"days":true}`) || string(tr.Anchors) != "{}" {
+		t.Errorf("trend's visibleOn %s, anchors %s", tr.VisibleOn, tr.Anchors)
+	}
+	if tr.Extra != nil {
+		t.Errorf("trend's extra: %v", tr.Extra)
+	}
+
+	long := ds["v2lng0001"]
+	if long.Target == nil || *long.Target != 68500 || *long.RR != 3 {
+		t.Errorf("long: %+v", long)
+	}
+	if in := long.Inputs; in == nil || *in.AccountSize != 1000 || *in.LotSize != 1 || *in.Risk != 1 ||
+		*in.RiskUnit != "percent" || *in.Leverage != 1 || *in.QtyPrecision != 2 || in.Extra != nil {
+		t.Errorf("long's inputs: %+v", long.Inputs)
+	}
+	if st := long.Style; st == nil || *st.StopColor != "rgba(242,54,69,0.2)" || *st.TargetColor != "rgba(8,153,129,0.2)" {
+		t.Errorf("long's style: %+v", long.Style)
+	}
+
+	// The drawing with a key this build doesn't know at every level.
+	odd := ds["v2unk0001"]
+	if odd.Extra["x-unknown"] == nil || odd.Points[0].Extra["x-unknown"] == nil || odd.Style.Extra["x-unknown"] == nil ||
+		odd.Inputs.Extra["x-unknown"] == nil {
+		t.Errorf("an unknown key went missing: %+v", odd)
+	}
+	if lv := odd.Style.Levels; len(lv) != 1 || *lv[0].Value != 0.5 || *lv[0].Color != "#ff9800" || !*lv[0].Visible ||
+		string(lv[0].Extra["x-unknown"]) != `"level"` {
+		t.Errorf("levels: %+v", lv)
+	}
+	if p := ds["v2pfk0001"]; *p.Type != "pitchfork" || len(p.Points) != 3 {
+		t.Errorf("pitchfork: %+v", p)
+	}
+}
+
+// Values in another type than their field's are kept where they were, at each of schema v2's levels.
+func TestStyleKeepsWhatDoesntFit(t *testing.T) {
+	const in = `{"drawings":{"S":[{"style":{"width":"2","levels":{}}}]}}`
+	s := parse(t, in)
+	st := s.Drawings.vals["S"][0].Style
+	if st == nil || st.Width != nil || st.Levels != nil || string(st.Extra["width"]) != `"2"` || string(st.Extra["levels"]) != "{}" {
+		t.Errorf("style: %+v", st)
+	}
+	if out := marshal(t, s); !sameJSON(t, out, in) {
+		t.Errorf("written as %s", out)
+	}
+	for _, in := range []string{
+		`{"drawings":{"S":[{"style":{"dash":1,"fill":null,"textColor":[],"fontSize":"14","textAlign":0,"stopColor":{},"targetColor":true}}]}}`,
+		`{"drawings":{"S":[{"style":{"levels":[1]}}]}}`,
+		`{"drawings":{"S":[{"style":{"levels":[{"value":"0.5","color":1,"visible":"yes"}]}}]}}`,
+		`{"drawings":{"S":[{"inputs":[],"locked":"yes","hidden":0,"target":"1","anchors":null,"visibleOn":null}]}}`,
+		`{"drawings":{"S":[{"inputs":{"accountSize":"1","lotSize":null,"risk":{},"riskUnit":1,"leverage":[],"qtyPrecision":true}}]}}`,
+		`{"drawings":{"S":[{"style":null,"inputs":null}]}}`,
+	} {
+		roundTrip(t, in, []byte(in))
+	}
+	s = parse(t, `{"drawings":{"S":[{"locked":"yes","target":"1","inputs":[]}]}}`)
+	if d := s.Drawings.vals["S"][0]; d.Locked != nil || d.Target != nil || d.Inputs != nil || len(d.Extra) != 3 {
+		t.Errorf("drawing: %+v", d)
+	}
+}
+
+func TestCloneCopiesV2(t *testing.T) {
+	s, _ := drawingsV2(t)
+	before := marshal(t, s)
+	c := s.Clone()
+	if !reflect.DeepEqual(s, c) {
+		t.Fatal("the clone isn't equal")
+	}
+	shared(t, "Drawings", reflect.ValueOf(s.Drawings).Elem(), reflect.ValueOf(c.Drawings).Elem())
+
+	ds := c.Drawings.vals["BINANCE:BTCUSDT"]
+	var odd, trend, long *Drawing
+	for i := range ds {
+		switch *ds[i].ID {
+		case "v2unk0001":
+			odd = &ds[i]
+		case "i1k9x2a0":
+			trend = &ds[i]
+		case "v2lng0001":
+			long = &ds[i]
+		}
+	}
+	*odd.Style.Levels[0].Color = "#000000"
+	odd.Style.Levels[0].Extra["x-unknown"][1] = '!'
+	*odd.Inputs.Risk = 5
+	odd.Inputs.Extra["x-unknown"][0] = '2'
+	*trend.Style.Width = 4
+	*trend.Locked = true
+	trend.VisibleOn[1] = ' '
+	trend.Anchors[0] = '['
+	*long.Target = 1
+	*long.Inputs.RiskUnit = "money"
+	if got := marshal(t, s); !bytes.Equal(got, before) {
+		t.Errorf("a change to the clone reached the original: %s", got)
+	}
+}
+
+// A drawing in an indicator's pane keeps "pane", the indicator's uid, and is written back to the byte (Task
+// D68b).
+func TestDrawingKeepsPane(t *testing.T) {
+	s, ds := drawingsV2(t)
+	d := ds["v2pan0001"]
+	if d == nil || d.Pane == nil || *d.Pane != "r1" || d.Extra != nil {
+		t.Fatalf("the pane's drawing: %+v", d)
+	}
+	if c := d.clone(); c.Pane == d.Pane || *c.Pane != "r1" {
+		t.Error("clone shares the pane, or lost it")
+	}
+	if got := marshal(t, s); !sameJSON(t, got, string(read(t, "drawings-v2.json"))) {
+		t.Errorf("the fixture doesn't round-trip:\n%s", got)
+	}
+}
+
+// A pane that isn't a string is kept as it was, in Extra.
+func TestAPaneOfAnotherTypeStaysInExtra(t *testing.T) {
+	s := parse(t, `{"drawings":{"X":[{"id":"a","type":"trend","pane":3}]}}`)
+	ds, _ := s.Drawings.Get("X")
+	if ds[0].Pane != nil || string(ds[0].Extra["pane"]) != "3" {
+		t.Errorf("the drawing is %+v", ds[0])
+	}
+	if got := string(marshal(t, s)); !strings.Contains(got, `"pane":3`) && !strings.Contains(got, `"pane": 3`) {
+		t.Errorf("written back: %s", got)
+	}
+}
+
+// A Fib's Trend line check is the style's "trendLine", a typed field: read, written back as it was, copied by
+// Clone; a value of another type is kept where it was.
+func TestTrendLineIsAStyleField(t *testing.T) {
+	const in = `{"drawings":{"S":[{"type":"fib","color":"#808080","style":{"trendLine":false}}]}}`
+	s := parse(t, in)
+	st := s.Drawings.vals["S"][0].Style
+	if st == nil || st.TrendLine == nil || *st.TrendLine || st.Extra != nil {
+		t.Fatalf("style: %+v", st)
+	}
+	if out := marshal(t, s); !sameJSON(t, out, in) {
+		t.Errorf("written as %s", out)
+	}
+	c := s.Clone()
+	*c.Drawings.vals["S"][0].Style.TrendLine = true
+	if *st.TrendLine {
+		t.Error("the clone shares trendLine")
+	}
+	odd := `{"drawings":{"S":[{"style":{"trendLine":"no"}}]}}`
+	if st := parse(t, odd).Drawings.vals["S"][0].Style; st.TrendLine != nil || string(st.Extra["trendLine"]) != `"no"` {
+		t.Errorf("a trendLine of text: %+v", st)
+	}
+	roundTrip(t, odd, []byte(odd))
 }

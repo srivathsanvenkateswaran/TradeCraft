@@ -303,9 +303,9 @@ var panCases = func() (cs []panCase) {
 		panCase{"candles-markers", Candles, withMarkers}, panCase{"candles-profiles", Candles, withProfiles})
 }()
 
-// drawings is the ways to draw rectangles (see Chart.BatchPaths). Every type has some, if only the grid
+// rectWays is the ways to draw rectangles (see Chart.BatchPaths). Every type has some, if only the grid
 // and the price line. The budgets are for both. The first is the default.
-var drawings = []struct {
+var rectWays = []struct {
 	name       string
 	batchPaths bool
 }{{"rects", false}, {"paths", true}}
@@ -322,7 +322,7 @@ func TestOpBuildBudget(t *testing.T) {
 		t.Fatalf(`TRADECRAFT_PERF_BUDGET is %q, not "ci" or "mac"`, env)
 	}
 	for _, pc := range panCases {
-		for _, drawing := range drawings {
+		for _, drawing := range rectWays {
 			t.Run(pc.name+"/"+drawing.name, func(t *testing.T) {
 				times := newPanner(t, pc.typ, drawing.batchPaths, pc.studies).run(t, timedFrames)
 				p99, bound := percentile(times, 99), budget[pc.typ == Candles && pc.studies == noStudies]
@@ -409,7 +409,7 @@ func TestLiveUpdateTimes(t *testing.T) {
 func TestBodyReusesItsBuffers(t *testing.T) {
 	const frames, most = 50, 16 << 10
 	for _, pc := range panCases {
-		for _, drawing := range drawings {
+		for _, drawing := range rectWays {
 			p := newPanner(t, pc.typ, drawing.batchPaths, pc.studies)
 			draw := func() {
 				for range frames {

@@ -33,6 +33,24 @@ type goldenCase struct {
 	// Engine is for candles with indicators as the engine computes them on the fixture: "ema-rsi" or
 	// "macd-bb", the studies of engineGoldenStudies. The crosshair is in the first indicator pane.
 	Engine string
+	// Drawings is for Trendlines on candles: the drawings of drawingsGolden.
+	Drawings bool
+	// Selected has the first of them selected, with its second handle under the pointer: its handles, the
+	// ring and the marks on the axes.
+	Selected bool
+	// Lines is for the line tools: the drawings of linesGolden's scene of that name.
+	Lines string
+	// Controls is for the chart's own controls (PR 10): "plus-button", "nav-buttons", "hold-tip" or
+	// "panes-resized", posed as golden_controls_test.go says.
+	Controls string
+	// Boxes is for Rectangle, the ranges, Measure and Zoom in: boxesGolden's scene of that name.
+	Boxes string
+	// Levels is for the Parallel channel and the Fib retracement: levelsGolden's scene of that name.
+	Levels string
+	// Positions is for Long and Short position: positionsGolden's scene of that name.
+	Positions string
+	// Texts is for Text, Note and the text on lines: textsGolden's scene of that name.
+	Texts string
 }
 
 // committedCases is the golden images in testdata/golden: every chart type in both themes at 1× and
@@ -40,7 +58,8 @@ type goldenCase struct {
 // the legend's rows in both themes at 1× and 2×, and candles and hollow candles with indicators' markers and
 // bar colours in both themes at 1× and 2×, candles with each of the three volume profiles in both
 // themes at 1× and 2×, and candles with an EMA and an RSI, and with Bollinger Bands and a MACD, as the
-// engine computes them, in both themes at 1× and 2×.
+// engine computes them, in both themes at 1× and 2×, and what other files add (addGoldenCases): the drawing
+// layer's in golden_cases_draw_test.go.
 //
 // The plan's candles-markers-vpvr has no images of its own: markers-candles has the arrows with "Cross up"
 // and "Cross down" that MA Cross gives, and profile-visible the visible range's profile.
@@ -76,8 +95,15 @@ func committedCases() []goldenCase {
 			cases = append(cases, gc)
 		}
 	}
-	return cases
+	return append(cases, addedCases...)
 }
+
+// addedCases is the cases that other files add from their init (addGoldenCases): a stage's own images in a
+// file of its own.
+var addedCases []goldenCase
+
+// addGoldenCases adds golden images to committedCases.
+func addGoldenCases(cases ...goldenCase) { addedCases = append(addedCases, cases...) }
 
 // goldenCases is each of types in both themes at 1× and 2×.
 func goldenCases(types ...Type) []goldenCase {

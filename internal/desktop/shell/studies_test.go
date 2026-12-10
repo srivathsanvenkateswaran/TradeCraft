@@ -395,7 +395,7 @@ func TestHideFromTheLegend(t *testing.T) {
 func TestHideAndRemoveTheVolume(t *testing.T) {
 	ts := openStudies(t, `{"panes":[{"symbol":"A:ONE","tf":"1h","indicators":[]}],"settings":{"theme":"dark"}}`, nil)
 	ts.w.Click(legendButton(t, ts, firstRow, chart.ActHide))
-	if m := written(t, ts); !isJSON(t, m["settings"], `{"theme":"dark","volume":false}`) {
+	if m := written(t, ts); !isJSON(t, m["settings"], `{"theme":"dark","volume":false,"utc":false}`) { // and the zone, at the first save
 		t.Errorf("after Hide the settings are %v", m["settings"])
 	}
 	ts.w.Frame()
@@ -407,11 +407,11 @@ func TestHideAndRemoveTheVolume(t *testing.T) {
 		t.Errorf("the hidden volume's first button is %q", tip)
 	}
 	ts.w.Click(x, y)
-	if m := written(t, ts); !isJSON(t, m["settings"], `{"theme":"dark","volume":true}`) {
+	if m := written(t, ts); !isJSON(t, m["settings"], `{"theme":"dark","volume":true,"utc":false}`) {
 		t.Errorf("after Show the settings are %v", m["settings"])
 	}
 	ts.w.Click(legendButton(t, ts, firstRow, chart.ActRemove))
-	if m := written(t, ts); !isJSON(t, m["settings"], `{"theme":"dark","volume":false}`) {
+	if m := written(t, ts); !isJSON(t, m["settings"], `{"theme":"dark","volume":false,"utc":false}`) {
 		t.Errorf("after Remove the settings are %v", m["settings"])
 	}
 	ts.w.Frame()

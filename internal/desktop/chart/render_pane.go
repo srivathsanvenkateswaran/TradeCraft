@@ -17,8 +17,9 @@ import (
 	"tradecraft/internal/desktop/chart/scale"
 )
 
-// drawPanes draws the indicator panes under the price pane, each with its grid, its studies and its part of
-// the price axis with tick labels and a tag for each series' last value, and the lines between the panes.
+// drawPanes draws the indicator panes under the price pane, each with its studies and its part of the price
+// axis with tick labels and a tag for each series' last value, and the lines between the panes. Their grids
+// are drawPlotGrid's.
 func (c *Chart) drawPanes(gtx layout.Context, f *frame) {
 	ops := gtx.Ops
 	for k := range f.panes {
@@ -26,8 +27,7 @@ func (c *Chart) drawPanes(gtx layout.Context, f *frame) {
 		g := f.inPane(k)
 		t := op.Offset(image.Pt(0, p.rect.Min.Y)).Push(ops)
 		pc := clip.Rect(g.plot).Push(ops)
-		c.drawGrid(ops, &g)
-		c.drawStudies(ops, &g, p.pane)
+		c.drawStudies(ops, &g, p.pane) // over the pane's grid, which drawPlotGrid drew
 		pc.Pop()
 		ac := clip.Rect(g.priceAxis()).Push(ops)
 		c.axisTicks(gtx, &g)
@@ -82,15 +82,17 @@ func (c *Chart) studyLevels(ops *op.Ops, f *frame, s *Study) {
 // crosshairLines appends the crosshair's dashes to dst: the horizontal line in the pane the pointer is in,
 // and the vertical line through every pane, its dashes starting at the top of each. Each pane cuts off what
 // is outside it.
-func (c *Chart) crosshairLines(dst []rect, f *frame) []rect {
+func (c *Chart) crosshairLines(dst []rect, f *frame, horizontal, vertical bool) []rect {
 	lw := f.lineWidth()
 	p := dash.Crosshair(float64(lw))
 	x := f.px(f.view.X(float64(f.cross))) - lw/2
 	top := f.paneTop(f.hoverPane)
 	n := len(dst)
-	dst = c.dashedH(dst, 0, f.plot.Dx(), top+f.px(f.hoverY)-lw/2, lw, p)
-	dst = cutTo(dst, n, image.Rect(0, top, f.plot.Dx(), top+f.px(f.paneHeight(f.hoverPane))))
-	for i := 0; i <= len(f.panes); i++ {
+	if horizontal {
+		dst = c.dashedH(dst, 0, f.plot.Dx(), top+f.px(f.hoverY)-lw/2, lw, p)
+		dst = cutTo(dst, n, image.Rect(0, top, f.plot.Dx(), top+f.px(f.paneHeight(f.hoverPane))))
+	}
+	for i := 0; vertical && i <= len(f.panes); i++ {
 		r := f.plot
 		if i > 0 {
 			r = f.panes[i-1].rect

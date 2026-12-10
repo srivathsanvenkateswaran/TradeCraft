@@ -104,7 +104,7 @@ func (s *Shell) layoutIntervalBox(gtx layout.Context) layout.Dimensions {
 	if text, ok := b.field.Submitted(gtx); ok {
 		s.host.Close(&b.popup)
 		if tf, ok := boxInterval(text); ok {
-			s.setTf(chosenTf(tf))
+			s.pickTf(chosenTf(tf))
 		}
 		return layout.Dimensions{}
 	}
