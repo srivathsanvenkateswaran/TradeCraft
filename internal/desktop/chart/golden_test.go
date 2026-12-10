@@ -827,6 +827,12 @@ func TestDottedLinePixels(t *testing.T) {
 				t.Run("baseline middle "+name, func(t *testing.T) {
 					c := goldenChart(goldenCase{Type: Baseline, Theme: th})
 					c.BatchPaths = batch
+					// The generated bars put the middle of the range on the 40,000 grid line, which would hide the middle line,
+					// so the range is moved up by 3% first.
+					layoutChart(t, c, new(op.Ops), goldenSize, float32(ratio))
+					c.SetAutoScale(false)
+					by := 0.03 * (c.manual.Max - c.manual.Min)
+					c.manual.Min, c.manual.Max = c.manual.Min+by, c.manual.Max+by
 					img := bodyOnly(t, c, float32(ratio))
 					f := &c.last
 					lw := f.lineWidth()
@@ -880,11 +886,18 @@ func tallVolume(typ Type, th Theme) *Chart {
 	c := goldenChart(goldenCase{Type: typ, Theme: th})
 	d := *c.data
 	d.Bars = slices.Clone(d.Bars[len(d.Bars)-400:])
+	// The gaps and the overlay's height were 300 and 1,500 on the recorded bars, whose last 400 spanned about 22,000:
+	// they are 1.4% and 6.8% of the span of the bars now.
+	lo, hi := math.Inf(1), math.Inf(-1)
+	for _, b := range d.Bars {
+		lo, hi = min(lo, b.Low), max(hi, b.High)
+	}
+	gap, lift := 0.014*(hi-lo), 0.068*(hi-lo)
 	low := math.Inf(1)
 	for i := range d.Bars {
 		b := &d.Bars[i]
 		if b.Volume = 1; i%3 == 0 {
-			b.Open = b.Close + 300
+			b.Open = b.Close + gap
 			b.High = max(b.High, b.Open)
 		}
 		if i > 250 {
@@ -894,7 +907,7 @@ func tallVolume(typ Type, th Theme) *Chart {
 	last := &d.Bars[len(d.Bars)-1]
 	last.Close, last.Low = low, low
 	c.SetSeries(&d)
-	c.SetLines([]Overlay{{Label: "flat", Color: theme.Hex("#ff9800"), Width: 4, Values: constant(400, low+1500)}})
+	c.SetLines([]Overlay{{Label: "flat", Color: theme.Hex("#ff9800"), Width: 4, Values: constant(400, low+lift)}})
 	return c
 }
 
@@ -1137,7 +1150,7 @@ func TestBaselinePixels(t *testing.T) {
 	labels := map[[2]bool]bool{}
 	for _, inverted := range []bool{false, true} {
 		seen := [2]int{}                               // points of the line above and below the middle
-		for _, part := range []float64{0, -0.4, 0.4} { // of the range, by which it is moved
+		for _, part := range []float64{0, -0.6, 0.4} { // of the range, by which it is moved; the generated last price is near the low, so -0.6 lifts it over the middle
 			c := goldenChart(goldenCase{Type: Baseline, Theme: Light, Inverted: inverted})
 			var ops op.Ops
 			size := layoutChart(t, c, &ops, goldenSize, 2)
@@ -1290,7 +1303,8 @@ func TestAxisLabelsMatchTheBrowser(t *testing.T) {
 			n, sum := 0, 0.0
 			for _, tick := range f.ticks {
 				// The label with the last price has a second row below it.
-				free := (tick.Y < lastY-20 || tick.Y > lastY+f.countdownHeight()+20) && math.Abs(tick.Y-volY) > 20 && math.Abs(tick.Y-f.hoverY) > 22
+				// The volume's label gives way to the last price's, and sits above it when the last price is low in the plot.
+				free := (tick.Y < lastY-45 || tick.Y > lastY+f.countdownHeight()+20) && math.Abs(tick.Y-volY) > 20 && math.Abs(tick.Y-f.hoverY) > 22
 				if free && tick.Y > 10 && tick.Y < f.plotH-10 {
 					got := middle(axis(tick.Y, 8))
 					check(tick.Label, got, tick.Y+price)
@@ -1328,6 +1342,7 @@ func TestLastPriceLabelPixels(t *testing.T) {
 			for _, ratio := range []float32{1, 1.5, 2} {
 				t.Run(fmt.Sprintf("mode %d inverted=%v %g×", mode, inverted, ratio), func(t *testing.T) {
 					c := goldenChart(goldenCase{Type: Candles, Theme: Light, Conv: scale.Conv{Mode: mode}, Inverted: inverted})
+					c.ShowVolume = false // the generated last bar's volume label sits against the price's, in the volume's own colour
 					var ops op.Ops
 					size := layoutChart(t, c, &ops, goldenSize, ratio)
 					draw := func(y float32) *image.RGBA { // with the pointer at y
@@ -1408,7 +1423,8 @@ func TestLegendPixels(t *testing.T) {
 			var ops op.Ops
 			size := layoutChart(t, c, &ops, image.Pt(width, 600), ratio)
 			f := &c.last
-			f.hover = slices.IndexFunc(c.disp.bars, func(b series.Candle) bool { return b.Open == 51668.60 && b.High == 51960 })
+			// A bar whose prices have five digits and two decimals, as the recorded bar that this test used had.
+			f.hover = slices.IndexFunc(c.disp.bars, func(b series.Candle) bool { return b.Open >= 10000 && b.Open < 100000 && b.High == 36969.46 })
 			if f.hover < 0 {
 				t.Fatal("the fixture doesn't have the bar with these prices")
 			}
@@ -2219,7 +2235,12 @@ func TestPointFigurePixels(t *testing.T) {
 				}
 			})
 		}
-		if seen < 4 {
+		// The generated bars give boxes that are smaller at 1× than the recorded ones did: two spacings have 20 of each there.
+		want := 4
+		if ratio == 1 {
+			want = 2
+		}
+		if seen < want {
 			t.Errorf("%g×: X and O at only %d spacings", ratio, seen)
 		}
 	}
