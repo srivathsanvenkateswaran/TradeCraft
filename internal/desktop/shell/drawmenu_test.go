@@ -27,14 +27,15 @@ func (ts *testShell) drawMenuLabels() []string {
 	return out
 }
 
-// The menu's rows: Lock, Remove with ⌫, a line, Settings…; Unlock for a locked drawing.
+// The menu's rows: Lock, Remove with ⌫, a line, Sync and its submenu, a line, Settings…; Unlock for a locked
+// drawing.
 func TestDrawingMenuRows(t *testing.T) {
 	ts, _ := drawShell(t)
 	ts.rightClickDrawing(t, "A")
 	if !ts.dmenu.menu.IsOpen(&ts.host) {
 		t.Fatal("no menu")
 	}
-	if got := ts.drawMenuLabels(); !slices.Equal(got, []string{"Lock", "Remove", "", "Settings…"}) {
+	if got := ts.drawMenuLabels(); !slices.Equal(got, []string{"Lock", "Remove", "", "Sync", "", "Settings…"}) {
 		t.Errorf("the rows are %q", got)
 	}
 	if !ts.dmenu.menu.Context || ts.dmenu.menu.Items[1].Keys.Key == "" {

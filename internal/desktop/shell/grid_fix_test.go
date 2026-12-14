@@ -74,7 +74,7 @@ func TestTheSettingsDialogKeepsItsChart(t *testing.T) {
 	pressButton(t, ts, "Same as chart (1h)")
 	pressText(t, ts, "1D")
 	pressButton(t, ts, "Ok")
-	o := ts.openLayout()
+	o := ts.openLayoutNow()
 	if tf := o.Panes[0].Indicators[0].TF; tf == nil || *tf != "1D" {
 		t.Errorf("the first chart's RSI has tf %v", tf)
 	}

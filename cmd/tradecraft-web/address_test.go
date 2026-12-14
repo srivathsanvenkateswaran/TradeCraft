@@ -4,6 +4,8 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"slices"
 	"syscall/js"
 	"testing"
@@ -129,6 +131,24 @@ func (s savedBy) Do(ctx context.Context, r webclient.Request) (int, []byte, erro
 	return s.fakeServer.Do(ctx, r)
 }
 
+// savedCharts is a PATCH's charts as {"panes": …, "settings": {"utc": …}}: the panes of the layout it opens, which
+// the page's first edit makes (decision 1), and "" for none.
+func savedCharts(t *testing.T, patch string) string {
+	t.Helper()
+	if patch == "" {
+		return ""
+	}
+	var p struct {
+		LayoutID string                                     `json:"layoutId"`
+		Layouts  map[string]struct{ Panes json.RawMessage } `json:"layouts"`
+		Settings struct{ UTC *bool }                        `json:"settings"`
+	}
+	if err := json.Unmarshal([]byte(patch), &p); err != nil || p.Settings.UTC == nil {
+		t.Fatalf("the patch %s: %v", patch, err)
+	}
+	return fmt.Sprintf(`{"panes":%s,"settings":{"utc":%v}}`, p.Layouts[p.LayoutID].Panes, *p.Settings.UTC)
+}
+
 // An address that asks for another chart than the state's is saved, one that asks for the same isn't, and
 // with a state that didn't load nothing is, whatever the address asks for. A state with charts and no zone saves
 // the local time with its first change (the shell's update), as today's browser version reads it.
@@ -149,7 +169,7 @@ func TestWhatAnAddressSaves(t *testing.T) {
 	} {
 		srv := savedBy{c.srv, make(chan string, 10)}
 		title := ""
-		sh, st := open(&webclient.Client{Fetch: srv}, "darwin", c.query, func(s string) { title = s }, func() {})
+		sh, st := open(&webclient.Client{Fetch: srv}, "darwin", "/app", c.query, func(s string) { title = s }, func() {})
 		if title != c.title {
 			t.Errorf("%q: the title is %q", c.query, title)
 		}
@@ -159,7 +179,7 @@ func TestWhatAnAddressSaves(t *testing.T) {
 		case got = <-srv.patches:
 		case <-time.After(700 * time.Millisecond): // longer than the pause after an edit
 		}
-		if got != c.saved {
+		if got := savedCharts(t, got); got != c.saved {
 			t.Errorf("%q: saved %q", c.query, got)
 		}
 		sh.Close()

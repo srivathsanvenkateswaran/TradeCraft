@@ -5,10 +5,23 @@ package main
 import "syscall/js"
 
 // The page's address opens its symbol and interval when the page loads (webclient.ParseAddress), and stays as
-// it is after that, whatever the chart shows, as on tradingview.com (measurements file, section 28).
+// it is after that, whatever the chart shows, as on tradingview.com (measurements file, section 28). Its path
+// names the layout, /app/chart/<id>/, which changes when the page opens another (showAddress).
 
 // pageQuery is what the page was opened with, "?symbol=…&interval=…" or "".
 func pageQuery(window js.Value) string { return text(window.Get("location").Get("search")) }
+
+// pagePath is the path the page was opened at, "/app" or "/app/chart/<id>/".
+func pagePath(window js.Value) string { return text(window.Get("location").Get("pathname")) }
+
+// showAddress shows address, of the layout the page shows now with the query that stays with it
+// (webclient.Address), in the place of the page's own, without an entry in the history: Back still leaves the
+// page.
+func showAddress(window js.Value, address string) {
+	if h := window.Get("history"); h.Type() == js.TypeObject {
+		h.Call("replaceState", nil, "", address)
+	}
+}
 
 // setTitle sets the tab's title, as text: nothing of it becomes markup.
 func setTitle(window js.Value, title string) { window.Get("document").Set("title", title) }

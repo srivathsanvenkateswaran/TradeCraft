@@ -382,6 +382,13 @@ func openTestShellWith(t *testing.T, stateJSON string, prefs *memPrefs, size ima
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { store.Close() })
+	return openShellOn(t, store, prefs, size, scale, setup)
+}
+
+// openShellOn is openTestShellWith on a store that is open already, as a second window's shell on the same
+// state.
+func openShellOn(t *testing.T, store *state.Store, prefs *memPrefs, size image.Point, scale float32, setup func(*fakeData, *Config)) *testShell {
+	t.Helper()
 	data := &fakeData{bars: openBars, woke: make(chan struct{}, 100)}
 	ts := &testShell{data: data, store: store, mem: prefs}
 	cfg := Config{

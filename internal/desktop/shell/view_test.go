@@ -57,6 +57,32 @@ func written(t *testing.T, ts *testShell) map[string]any {
 	return m
 }
 
+// writtenLayout is written with the open layout's own keys in the place of the mirror's: its "layout" (in
+// TradingView's ids), "panes" and "active", without its times, and without "layouts", "layoutId" and the two
+// sync switches that the store derives into the settings. A state without layouts is written as it is.
+func writtenLayout(t *testing.T, ts *testShell) map[string]any {
+	t.Helper()
+	m := written(t, ts)
+	all, ok := m["layouts"].(map[string]any)
+	if !ok {
+		return m
+	}
+	l, _ := all[m["layoutId"].(string)].(map[string]any)
+	for _, k := range []string{"layouts", "layoutId", "layout", "panes", "active"} {
+		delete(m, k)
+	}
+	for _, k := range []string{"layout", "panes", "active"} {
+		if v, ok := l[k]; ok {
+			m[k] = v
+		}
+	}
+	if set, ok := m["settings"].(map[string]any); ok {
+		delete(set, "syncCrosshair")
+		delete(set, "syncSymbol")
+	}
+	return m
+}
+
 // isJSON is whether got, read from JSON, is the JSON js.
 func isJSON(t *testing.T, got any, js string) bool {
 	t.Helper()
@@ -68,7 +94,7 @@ func isJSON(t *testing.T, got any, js string) bool {
 }
 
 func TestViewDefaults(t *testing.T) {
-	v := viewOf(parse(t, "{}"))
+	v := viewOf(parse(t, "{}"), "")
 	want := view{Symbol: "BINANCE:BTCUSDT", TF: "1D", Type: chart.Candles, Theme: "dark", Volume: true, Bars: 3000, ActiveList: "Main",
 		VertGrid: true, HorzGrid: true, MarginTop: 10, MarginBottom: 8, // TradingView's margins
 		UTC: true} // and its default zone (30.12)
@@ -81,10 +107,10 @@ func TestViewDefaults(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("view %+v, want %+v", got, want)
 	}
-	if v := viewOf(parse(t, `{"panes":[]}`)); len(v.Indicators) != 0 {
+	if v := viewOf(parse(t, `{"panes":[]}`), ""); len(v.Indicators) != 0 {
 		t.Errorf("with empty panes: %v", ids(v.Indicators))
 	}
-	if v := viewOf(parse(t, `{"panes":[{"symbol":"US:AAPL"}]}`)); len(v.Indicators) != 0 || v.TF != "1D" || v.Symbol != "US:AAPL" {
+	if v := viewOf(parse(t, `{"panes":[{"symbol":"US:AAPL"}]}`), ""); len(v.Indicators) != 0 || v.TF != "1D" || v.Symbol != "US:AAPL" {
 		t.Errorf("with a pane without indicators: %+v", v)
 	}
 }
@@ -98,7 +124,7 @@ func TestViewOfTheBrowsersFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	v := viewOf(st)
+	v := viewOf(st, "")
 	if v.Pane != 0 || v.Symbol != "BINANCE:BTCUSDT" || v.TF != "4h" || v.Type != chart.HeikinAshi || !v.Log {
 		t.Errorf("the chart: %+v", v)
 	}
@@ -129,16 +155,16 @@ func TestViewWithABadActive(t *testing.T) {
 		{`{` + two + `}`, 0, "A:ONE"},
 		{`{"active":"x",` + two + `}`, 0, "A:ONE"},
 	} {
-		if v := viewOf(parse(t, tc.js)); v.Pane != tc.pane || v.Symbol != tc.sym {
+		if v := viewOf(parse(t, tc.js), ""); v.Pane != tc.pane || v.Symbol != tc.sym {
 			t.Errorf("%s: pane %d %s, want %d %s", tc.js, v.Pane, v.Symbol, tc.pane, tc.sym)
 		}
 	}
 	// An unknown type shows candles, an unknown theme dark, and the bars stay in their range.
-	v := viewOf(parse(t, `{"panes":[{"type":"fancy","tf":""}],"settings":{"theme":"blue","bars":50}}`))
+	v := viewOf(parse(t, `{"panes":[{"type":"fancy","tf":""}],"settings":{"theme":"blue","bars":50}}`), "")
 	if v.Type != chart.Candles || v.Theme != "dark" || v.Bars != 200 || v.TF != "1D" {
 		t.Errorf("odd values: %+v", v)
 	}
-	if v := viewOf(parse(t, `{"settings":{"bars":999999}}`)); v.Bars != series.MaxBars {
+	if v := viewOf(parse(t, `{"settings":{"bars":999999}}`), ""); v.Bars != series.MaxBars {
 		t.Errorf("bars %d", v.Bars)
 	}
 }
@@ -148,7 +174,7 @@ func TestChangeWritesOnlyWhatChanged(t *testing.T) {
 	// TestTheFirstChangeKeepsTheDefaultIndicators looks at its indicators.
 	ts := openTestShell(t, "", &memPrefs{}, image.Pt(1280, 800), 1)
 	ts.setTf("4h")
-	got := written(t, ts)
+	got := writtenLayout(t, ts)
 	panes, _ := got["panes"].([]any)
 	// With the zone on screen, which a state's first save writes (UTC for a new one).
 	if len(got) != 2 || len(panes) != 1 || !isJSON(t, got["settings"], `{"utc":true}`) {
@@ -162,36 +188,36 @@ func TestChangeWritesOnlyWhatChanged(t *testing.T) {
 	// zone on screen at a state's first save (view.go's update). Each case's last key is that.
 	ts = openTestShell(t, `{"panes":[]}`, &memPrefs{}, image.Pt(1280, 800), 1)
 	ts.setTf("4h")
-	if got := written(t, ts); !isJSON(t, got, `{"panes":[{"tf":"4h"}],"settings":{"utc":false}}`) {
+	if got := writtenLayout(t, ts); !isJSON(t, got, `{"panes":[{"tf":"4h"}],"settings":{"utc":false}}`) {
 		t.Errorf("after setTf on empty panes: %v", got)
 	}
 
 	ts = openTestShell(t, "", &memPrefs{}, image.Pt(1280, 800), 1)
 	ts.setTheme("light")
-	if got := written(t, ts); !isJSON(t, got, `{"settings":{"theme":"light","utc":true}}`) {
+	if got := writtenLayout(t, ts); !isJSON(t, got, `{"settings":{"theme":"light","utc":true}}`) {
 		t.Errorf("after setTheme: %v", got)
 	}
 
 	ts = openTestShell(t, `{"panes":[{"symbol":"US:MSFT","compare":["US:AAPL","US:MSFT"]}]}`, &memPrefs{}, image.Pt(1280, 800), 1)
 	ts.setSymbol("US:AAPL")
-	if got := written(t, ts); !isJSON(t, got, `{"panes":[{"symbol":"US:AAPL","compare":["US:MSFT"]}],"settings":{"utc":false}}`) {
+	if got := writtenLayout(t, ts); !isJSON(t, got, `{"panes":[{"symbol":"US:AAPL","compare":["US:MSFT"]}],"settings":{"utc":false}}`) {
 		t.Errorf("after setSymbol: %v", got)
 	}
 	ts.setType(chart.Renko)
-	if got := written(t, ts); !isJSON(t, got, `{"panes":[{"symbol":"US:AAPL","type":"renko","compare":["US:MSFT"]}],"settings":{"utc":false}}`) {
+	if got := writtenLayout(t, ts); !isJSON(t, got, `{"panes":[{"symbol":"US:AAPL","type":"renko","compare":["US:MSFT"]}],"settings":{"utc":false}}`) {
 		t.Errorf("after setType: %v", got)
 	}
 
 	// The active chart's pane is the one changed.
 	ts = openTestShell(t, `{"layout":"2v","active":1,"panes":[{"symbol":"A:ONE"},{"symbol":"A:TWO"}]}`, &memPrefs{}, image.Pt(1280, 800), 1)
 	ts.setTf("1h")
-	if got := written(t, ts); !isJSON(t, got, `{"layout":"2v","active":1,"panes":[{"symbol":"A:ONE"},{"symbol":"A:TWO","tf":"1h"}],"settings":{"utc":false}}`) {
+	if got := writtenLayout(t, ts); !isJSON(t, got, `{"layout":"2h","active":1,"panes":[{"symbol":"A:ONE"},{"symbol":"A:TWO","tf":"1h"}],"settings":{"utc":false}}`) {
 		t.Errorf("with active 1: %v", got)
 	}
 	// One chart shows the first pane whatever active says, as the browser's Math.min(active, count-1).
 	ts = openTestShell(t, `{"active":1,"panes":[{"symbol":"A:ONE"},{"symbol":"A:TWO"}]}`, &memPrefs{}, image.Pt(1280, 800), 1)
 	ts.setTf("1h")
-	if got := written(t, ts); !isJSON(t, got, `{"active":1,"panes":[{"symbol":"A:ONE","tf":"1h"},{"symbol":"A:TWO"}],"settings":{"utc":false}}`) {
+	if got := writtenLayout(t, ts); !isJSON(t, got, `{"active":1,"panes":[{"symbol":"A:ONE","tf":"1h"},{"symbol":"A:TWO"}],"settings":{"utc":false}}`) {
 		t.Errorf("one chart with active 1: %v", got)
 	}
 }
@@ -200,11 +226,11 @@ func TestChangeWritesOnlyWhatChanged(t *testing.T) {
 // that today's browser version doesn't put its EMA and RSI on it.
 func TestTheFirstChangeWritesTheNewChart(t *testing.T) {
 	ts := openTestShell(t, "", &memPrefs{}, image.Pt(1280, 800), 1)
-	if got := written(t, ts); !isJSON(t, got, `{}`) {
+	if got := writtenLayout(t, ts); !isJSON(t, got, `{}`) {
 		t.Fatalf("before a change: %v", got)
 	}
 	ts.setSymbol("US:AAPL")
-	if got := written(t, ts); !isJSON(t, got, `{"panes":[{"symbol":"US:AAPL","tf":"1D","type":"candles","indicators":[]}],"settings":{"utc":true}}`) {
+	if got := writtenLayout(t, ts); !isJSON(t, got, `{"panes":[{"symbol":"US:AAPL","tf":"1D","type":"candles","indicators":[]}],"settings":{"utc":true}}`) {
 		t.Errorf("after setSymbol: %v", got)
 	}
 }
@@ -236,7 +262,7 @@ func TestChangeKeepsUnknownPaneKeys(t *testing.T) {
 	ts.setTf("1h")
 	want := `{"other":5,"panes":[{"symbol":"A:ONE","tf":"1h","future":{"a":[1,2]},` +
 		`"indicators":[{"id":"ema","weird":true,"params":{"length":9}}],"log":"maybe"}],"settings":{"utc":false}}` // and the zone it shows
-	if got := written(t, ts); !isJSON(t, got, want) {
+	if got := writtenLayout(t, ts); !isJSON(t, got, want) {
 		t.Errorf("after setTf: %v", got)
 	}
 }
@@ -430,7 +456,7 @@ func TestViewLook(t *testing.T) {
 		{`{"grid":"none"}`, false, false, 10, 8},
 		{`{"grid":"dots","marginTop":"x"}`, true, true, 10, 8},
 	} {
-		v := viewOf(parse(t, `{"settings":{"look":`+tc.look+`}}`))
+		v := viewOf(parse(t, `{"settings":{"look":`+tc.look+`}}`), "")
 		if v.VertGrid != tc.vert || v.HorzGrid != tc.horz || v.MarginTop != tc.top || v.MarginBottom != tc.bottom {
 			t.Errorf("look %s: lines %v and %v, margins %d and %d; want %v and %v, %d and %d",
 				tc.look, v.VertGrid, v.HorzGrid, v.MarginTop, v.MarginBottom, tc.vert, tc.horz, tc.top, tc.bottom)

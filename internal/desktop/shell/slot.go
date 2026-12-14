@@ -55,6 +55,7 @@ type slot struct {
 	older   *olderBars // olderbars.go: replay's and compare's pages of older bars (PR 7 and PR 8)
 	compare compareState
 	replay  replayState
+	heights paneHeights // paneheights.go
 
 	// pressed, pressAt: a primary press on the chart with no drawing tool armed, and where. clicked: it was let
 	// go within clickSlop of there, which syncTime takes the moment of. timeAt is a moment that time sync

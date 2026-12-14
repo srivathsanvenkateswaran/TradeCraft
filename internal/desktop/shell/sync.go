@@ -41,7 +41,7 @@ func (s *Shell) syncTargets(layoutOn bool, i int) []int {
 }
 
 // syncPanes writes put to the pane of the chart the shell works on and to the panes it syncs with: one
-// update of the open layout. A change of that pane alone is the pane's own edit, as it is without sync.
+// update of the shell's layout. A change of that pane alone is the pane's own edit, as it is without sync.
 func (s *Shell) syncPanes(layoutOn bool, put func(p *state.Pane)) {
 	i := s.indexOf(s.slot)
 	targets := s.syncTargets(layoutOn, i)
@@ -52,19 +52,19 @@ func (s *Shell) syncPanes(layoutOn bool, put func(p *state.Pane)) {
 	s.writePanes(targets, func(_ int, p *state.Pane) { put(p) })
 }
 
-// writePanes is one update of the open layout that puts put on each of the panes. A pane of the grid that
+// writePanes is one update of the shell's layout that puts put on each of the panes. A pane of the grid that
 // the layout has none for yet is made empty first, as change does.
 func (s *Shell) writePanes(targets []int, put func(i int, p *state.Pane)) {
 	now := s.cfg.Now()
 	s.update(func(st *state.State) {
-		layouts.Edit(st, "", now, func(l *state.Layout) {
+		s.boundOrDropped(layouts.Edit(st, s.layoutID, now, func(l *state.Layout) {
 			for _, t := range targets {
 				for len(l.Panes) <= t {
 					l.Panes = append(l.Panes, state.Pane{})
 				}
 				put(t, &l.Panes[t])
 			}
-		})
+		}))
 	})
 }
 

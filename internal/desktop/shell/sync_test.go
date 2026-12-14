@@ -8,7 +8,7 @@ import (
 // layoutSymbols and layoutIntervals are what the open layout's panes have.
 func (ts *testShell) layoutSymbols() []string {
 	var out []string
-	for _, p := range ts.openLayout().Panes {
+	for _, p := range ts.openLayoutNow().Panes {
 		out = append(out, *p.Symbol)
 	}
 	return out
@@ -16,7 +16,7 @@ func (ts *testShell) layoutSymbols() []string {
 
 func (ts *testShell) layoutIntervals() []string {
 	var out []string
-	for _, p := range ts.openLayout().Panes {
+	for _, p := range ts.openLayoutNow().Panes {
 		out = append(out, *p.TF)
 	}
 	return out
@@ -74,7 +74,7 @@ func TestTurningSymbolSyncOnAppliesIt(t *testing.T) {
 	if got := ts.layoutSymbols(); !slices.Equal(got, slices.Repeat([]string{"US:AAPL"}, 4)) || *n != 1 {
 		t.Errorf("%v after %d updates", got, *n)
 	}
-	if !ts.openLayout().Sync.Symbol {
+	if !ts.openLayoutNow().Sync.Symbol {
 		t.Error("the switch isn't on")
 	}
 	ts.setSyncFlag("symbol", false)
@@ -94,7 +94,7 @@ func TestSyncedSymbolLeavesTheCompares(t *testing.T) {
 	ts := gridShell(t, js)
 	n := ts.changes(t)
 	ts.setSymbol("X:B")
-	o := ts.openLayout()
+	o := ts.openLayoutNow()
 	for i, p := range o.Panes {
 		if *p.Symbol != "X:B" || slices.Contains(p.Compare, "X:B") {
 			t.Errorf("pane %d: symbol %s, compare %v", i, *p.Symbol, p.Compare)

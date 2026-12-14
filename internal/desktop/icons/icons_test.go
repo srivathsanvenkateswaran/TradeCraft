@@ -80,6 +80,8 @@ func TestTheShellsIcons(t *testing.T) {
 		"Login": Login, "Proxy": Proxy,
 		// The hint beside each of the Layout setup menu's sync rows (Task L18).
 		"Info": Info,
+		// The drawing column's globe, where new drawings are kept (Task L54).
+		"Globe": Globe,
 		// The status line's sync button (Task L22).
 		"SyncGroup": SyncGroup,
 	}

@@ -13,6 +13,7 @@ const Unnamed = "Unnamed"
 type Open struct {
 	ID       string // "" for a state without layouts, until Ensure
 	Name     string // Unnamed when none
+	Named    bool   // it has a name of its own
 	Grid     string // TradingView's id as the layout has it, also one this build doesn't know (see Of); "s" when none
 	Panes    []state.Pane
 	Active   int // in range of Panes, or 0
@@ -73,6 +74,7 @@ func OpenOf(st *state.State, id string) Open {
 	o.ID = id
 	if l.Name != nil && *l.Name != "" {
 		o.Name = *l.Name
+		o.Named = true
 	}
 	o.Replay = state.CloneLayout(l).Replay
 	o.Unsaved = l.Draft != nil
@@ -138,7 +140,8 @@ func Ensure(st *state.State, now time.Time) string {
 // and a draft it still had is saved into it first), else its draft, made from the entry when there is none.
 // fn gets the working copy and changes its Grid, Panes, Active, Sync, Splits and Drawings; a draft has no
 // other field. id "" is Ensure's. Edit returns the id written, "" when id names no layout, and then fn
-// isn't called. The store derives the mirror after.
+// isn't called. An fn that leaves the working copy as it was writes nothing.
+// The store derives the mirror after.
 func Edit(st *state.State, id string, now time.Time, fn func(l *state.Layout)) string {
 	if id == "" {
 		id = Ensure(st, now)
@@ -147,6 +150,7 @@ func Edit(st *state.State, id string, now time.Time, fn func(l *state.Layout)) s
 	if !ok {
 		return ""
 	}
+	was := state.CloneLayout(l)
 	if autosave(st) {
 		l.SaveDraft()
 		fn(&l)
@@ -155,8 +159,41 @@ func Edit(st *state.State, id string, now time.Time, fn func(l *state.Layout)) s
 		l.StartDraft()
 		fn(l.Draft)
 	}
+	if state.SameLayout(workingOf(l), workingOf(was)) {
+		// Nothing changed: no draft is started and Updated stays, so that choosing again what is shown, or a
+		// retry, makes no unsaved change.
+		st.Layouts.Set(id, was)
+		return id
+	}
 	st.Layouts.Set(id, l)
 	return id
+}
+
+// Normalize puts what fn changes into layout id's saved copy and into its draft when it has one, without
+// starting a draft or changing Updated: a correction that is no edit of the user's, such as a symbol written as
+// the id the data resolved it to. It reports whether it changed anything.
+func Normalize(st *state.State, id string, fn func(l *state.Layout)) bool {
+	l, ok := st.Layouts.Get(id)
+	if !ok {
+		return false
+	}
+	was := state.CloneLayout(l)
+	fn(&l)
+	if l.Draft != nil {
+		fn(l.Draft)
+	}
+	if state.SameLayout(l, was) {
+		st.Layouts.Set(id, was)
+		return false
+	}
+	st.Layouts.Set(id, l)
+	return true
+}
+
+// workingOf is the fields of l's working copy that an edit changes.
+func workingOf(l state.Layout) state.Layout {
+	w := l.Working()
+	return state.Layout{Grid: w.Grid, Panes: w.Panes, Active: w.Active, Sync: w.Sync, Splits: w.Splits, Drawings: w.Drawings}
 }
 
 // SetOpen makes id the open layout: layoutId and its Opened. Only opening, loading, creating and deleting

@@ -1,7 +1,6 @@
 package shell
 
 import (
-	"encoding/json"
 	"image"
 	"math"
 	"os"
@@ -235,9 +234,7 @@ func TestTheTitleFollowsTheChart(t *testing.T) {
 	}
 	// A change made elsewhere is told as well.
 	defer close(hold(ts, "1D"))
-	if err := ts.store.Patch("http", map[string]json.RawMessage{"panes": json.RawMessage(`[{"symbol":"US:AAPL","tf":"1D"}]`)}); err != nil {
-		t.Fatal(err)
-	}
+	patch(t, ts, "panes", `[{"symbol":"US:AAPL","tf":"1D"}]`)
 	ts.w.Frame()
 	if got := o.take(); !slices.Equal(got, []string{"AAPL"}) {
 		t.Errorf("a change from elsewhere told %q", got)

@@ -89,7 +89,7 @@ func measure(t *testing.T, mode string, srv fakeServer) (result map[string]any, 
 	if m == nil {
 		t.Fatalf("%s isn't a measurement", query)
 	}
-	sh, st := open(client, "darwin", query, nil, w.Invalidate)
+	sh, st := open(client, "darwin", "/app", query, nil, w.Invalidate)
 	if err := st.LoadErr(); err != nil {
 		t.Fatal(err)
 	}

@@ -43,9 +43,9 @@ type gridView struct {
 	Active int
 }
 
-// gridViewOf is the grid view of st's open layout. Reading writes nothing.
-func gridViewOf(st *state.State) gridView {
-	o := layouts.OpenOf(st, "")
+// gridViewOf is the grid view of layout id in st ("" the open one, as layouts.OpenOf). Reading writes nothing.
+func gridViewOf(st *state.State, id string) gridView {
+	o := layouts.OpenOf(st, id)
 	g, _ := layouts.Of(o.Grid)
 	v := gridView{ID: o.ID, GridID: o.Grid, Grid: g, Splits: o.Splits, Sync: o.Sync}
 	for i := range g.Count {
@@ -152,12 +152,12 @@ func (s *Shell) activate(sl *slot) {
 	s.switchActive(sl)
 	now := s.cfg.Now()
 	s.update(func(st *state.State) {
-		layouts.Edit(st, "", now, func(l *state.Layout) {
+		s.boundOrDropped(layouts.Edit(st, s.layoutID, now, func(l *state.Layout) {
 			for len(l.Panes) <= i { // a chart of the grid beyond the layout's panes gets one, as change does
 				l.Panes = append(l.Panes, state.Pane{})
 			}
 			l.Active = &i
-		})
+		}))
 	})
 }
 

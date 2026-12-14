@@ -52,7 +52,7 @@ func TestATagIsSetFromTheStatusLine(t *testing.T) {
 	if *n != 1 {
 		t.Errorf("%d updates", *n)
 	}
-	o := ts.openLayout()
+	o := ts.openLayoutNow()
 	if o.Panes[1].SyncGroup == nil || *o.Panes[1].SyncGroup != "🍎" || o.Panes[0].SyncGroup != nil {
 		t.Errorf("tags %v %v", o.Panes[0].SyncGroup, o.Panes[1].SyncGroup)
 	}
@@ -64,7 +64,7 @@ func TestATagIsSetFromTheStatusLine(t *testing.T) {
 func TestClearingATag(t *testing.T) {
 	ts := gridShell(t, taggedCharts)
 	ts.setSyncGroup(ts.slots[0], "")
-	if o := ts.openLayout(); o.Panes[0].SyncGroup != nil || o.Panes[2].SyncGroup == nil {
+	if o := ts.openLayoutNow(); o.Panes[0].SyncGroup != nil || o.Panes[2].SyncGroup == nil {
 		t.Errorf("tags %v %v", o.Panes[0].SyncGroup, o.Panes[2].SyncGroup)
 	}
 }
@@ -99,7 +99,7 @@ func TestTheStatusLineSetsATag(t *testing.T) {
 	}
 	press(t, ts.w, "Blue")
 	ts.w.Frame()
-	if o := ts.openLayout(); o.Panes[1].SyncGroup == nil || *o.Panes[1].SyncGroup != "🔵" || *n != 1 {
+	if o := ts.openLayoutNow(); o.Panes[1].SyncGroup == nil || *o.Panes[1].SyncGroup != "🔵" || *n != 1 {
 		t.Errorf("tag %v after %d updates", o.Panes[1].SyncGroup, *n)
 	}
 	if !ts.slots[1].chart.SyncTag || ts.slots[0].chart.SyncTag {

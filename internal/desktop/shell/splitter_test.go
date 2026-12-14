@@ -71,8 +71,8 @@ func TestDraggingASplitterWritesOnceOnRelease(t *testing.T) {
 	}
 	ts.w.Pointer(pointer.Release, x-100, y, 0)
 	ts.w.Frame()
-	if *n != 1 || len(ts.openLayout().Splits) != 2 {
-		t.Errorf("after the release: %d updates, splits %v", *n, ts.openLayout().Splits)
+	if *n != 1 || len(ts.openLayoutNow().Splits) != 2 {
+		t.Errorf("after the release: %d updates, splits %v", *n, ts.openLayoutNow().Splits)
 	}
 	if ts.slots[0].rect.Dx() != before.Dx()-100 {
 		t.Errorf("after the release the first chart is %v", ts.slots[0].rect)
@@ -188,7 +188,7 @@ func TestDoubleClickOnASplitterResetsTheGrid(t *testing.T) {
 	x, y := ts.columnGap(0, 1)
 	ts.w.Drag(x, y, x-150, y, 4)
 	ts.w.Frame()
-	if ts.openLayout().Splits == nil {
+	if ts.openLayoutNow().Splits == nil {
 		t.Fatal("the drag wrote no splits")
 	}
 	n := ts.changes(t)
@@ -196,8 +196,8 @@ func TestDoubleClickOnASplitterResetsTheGrid(t *testing.T) {
 	ts.w.Click(x, y)
 	ts.w.Click(x, y)
 	ts.w.Frame()
-	if *n != 1 || ts.openLayout().Splits != nil {
-		t.Errorf("%d updates, splits %v", *n, ts.openLayout().Splits)
+	if *n != 1 || ts.openLayoutNow().Splits != nil {
+		t.Errorf("%d updates, splits %v", *n, ts.openLayoutNow().Splits)
 	}
 	if d := ts.slots[0].rect.Dx() - ts.slots[1].rect.Dx(); d < -1 || d > 1 {
 		t.Errorf("the columns are %v and %v", ts.slots[0].rect, ts.slots[1].rect)
