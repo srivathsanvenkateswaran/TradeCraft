@@ -29,7 +29,14 @@ type State struct {
 	Paper            json.RawMessage     // "paper": an account or null
 	ReplayPaper      json.RawMessage     // "replayPaper"
 	Strategies       json.RawMessage     // "strategies"
-	Extra            map[string]json.RawMessage
+	// The named layouts and the one last opened, loaded or created. With them the top-level "layout",
+	// "panes" and "active" are a mirror of that layout, which a Store derives (DeriveMirror).
+	LayoutID           *string                     // "layoutId"
+	Layouts            *Ordered[Layout]            // "layouts", by id
+	IndicatorTemplates *Ordered[IndicatorTemplate] // "indicatorTemplates", by id
+	DrawingTemplates   *Ordered[[]DrawingTemplate] // "drawingTemplates", by tool type
+	ChartTemplates     *Ordered[ChartTemplate]     // "chartTemplates", by id
+	Extra              map[string]json.RawMessage
 }
 
 // Pane is one chart of the layout.
@@ -42,16 +49,23 @@ type Pane struct {
 	// and whether it is upside down. Today's browser version keeps them without reading them.
 	Scale    *string
 	Inverted *bool
-	Extra    map[string]json.RawMessage
+	// What follows is kept with a layout's panes. Today's browser version keeps it without reading it.
+	CompareOpts *Ordered[CompareOpt] // "compareOpts", by symbol; the symbols stay in Compare
+	Heights     *PaneHeights         // "heights": each pane's share of the chart
+	Look        *Look                // "look": this chart's settings over settings.look
+	SyncGroup   *string              // "syncGroup": the chart's symbol and interval sync tag
+	Drawings    []Drawing            // "drawings": the drawings of this chart alone
+	Extra       map[string]json.RawMessage
 }
 
 // Indicator is one indicator on a chart.
 type Indicator struct {
-	UID, ID *string         // "uid", "id"
-	Params  json.RawMessage // "params"
-	TF      *string         // "tf"
-	Hidden  *bool           // "hidden"
-	Colors  json.RawMessage // "colors": output key to #rrggbb
+	UID, ID *string             // "uid", "id"
+	Params  json.RawMessage     // "params"
+	TF      *string             // "tf"
+	Hidden  *bool               // "hidden"
+	Colors  json.RawMessage     // "colors": output key to #rrggbb
+	Styles  *Ordered[LineStyle] // "styles": an output's line width and style, by output key
 	Extra   map[string]json.RawMessage
 }
 
@@ -63,6 +77,8 @@ type Settings struct {
 	UTC                                                   *bool // "utc"
 	StayInDrawMode, SyncCrosshair, SyncSymbol, SyncReplay *bool
 	Look                                                  *Look                      // "look"
+	Autosave                                              *bool                      // "autosave": on when absent
+	DrawingsSync                                          *string                    // "drawingsSync": "off", "layout" or "global", the mode of new drawings
 	Extra                                                 map[string]json.RawMessage // csv and anything newer
 }
 
@@ -76,7 +92,11 @@ type Look struct {
 	// "legendVolume": the legend's line of prices ends with the bar's volume, as with TradingView's
 	// Settings › Status line › Volume.
 	LegendVolume *bool
-	Extra        map[string]json.RawMessage
+	// "symbolLabels": the price scale's labels carry the series' symbol name. Absent is off.
+	SymbolLabels *bool
+	// "utc", in a pane's look only: this chart's time zone, UTC or local, when it differs from settings.utc.
+	UTC   *bool
+	Extra map[string]json.RawMessage
 }
 
 // Drawing is one drawing on a symbol's price chart: schema v2, whose keys besides those of v1 are all
@@ -151,6 +171,11 @@ func (s *State) fields() ([]field, *map[string]json.RawMessage) {
 		raw("paper", &s.Paper),
 		raw("replayPaper", &s.ReplayPaper),
 		raw("strategies", &s.Strategies),
+		optional("layoutId", &s.LayoutID, stringCodec),
+		optional("layouts", &s.Layouts, orderedCodec(recordCodec[Layout]())),
+		optional("indicatorTemplates", &s.IndicatorTemplates, orderedCodec(recordCodec[IndicatorTemplate]())),
+		optional("drawingTemplates", &s.DrawingTemplates, orderedCodec(listCodec(recordCodec[DrawingTemplate]()))),
+		optional("chartTemplates", &s.ChartTemplates, orderedCodec(recordCodec[ChartTemplate]())),
 	}, &s.Extra
 }
 
@@ -164,6 +189,11 @@ func (p *Pane) fields() ([]field, *map[string]json.RawMessage) {
 		optional("log", &p.Log, boolCodec),
 		optional("scale", &p.Scale, stringCodec),
 		optional("inverted", &p.Inverted, boolCodec),
+		optional("compareOpts", &p.CompareOpts, orderedCodec(recordCodec[CompareOpt]())),
+		optional("heights", &p.Heights, heightsCodec),
+		optional("look", &p.Look, recordCodec[Look]()),
+		optional("syncGroup", &p.SyncGroup, stringCodec),
+		array("drawings", &p.Drawings, drawingCodec),
 	}, &p.Extra
 }
 
@@ -175,6 +205,7 @@ func (i *Indicator) fields() ([]field, *map[string]json.RawMessage) {
 		optional("tf", &i.TF, stringCodec),
 		optional("hidden", &i.Hidden, boolCodec),
 		raw("colors", &i.Colors),
+		optional("styles", &i.Styles, orderedCodec(recordCodec[LineStyle]())),
 	}, &i.Extra
 }
 
@@ -189,6 +220,8 @@ func (s *Settings) fields() ([]field, *map[string]json.RawMessage) {
 		optional("syncSymbol", &s.SyncSymbol, boolCodec),
 		optional("syncReplay", &s.SyncReplay, boolCodec),
 		optional("look", &s.Look, recordCodec[Look]()),
+		optional("autosave", &s.Autosave, boolCodec),
+		optional("drawingsSync", &s.DrawingsSync, stringCodec),
 	}, &s.Extra
 }
 
@@ -198,6 +231,8 @@ func (l *Look) fields() ([]field, *map[string]json.RawMessage) {
 		optional("marginTop", &l.MarginTop, intCodec),
 		optional("marginBottom", &l.MarginBottom, intCodec),
 		optional("legendVolume", &l.LegendVolume, boolCodec),
+		optional("symbolLabels", &l.SymbolLabels, boolCodec),
+		optional("utc", &l.UTC, boolCodec),
 	}, &l.Extra
 }
 
@@ -313,30 +348,32 @@ func (s *State) Marshal() ([]byte, error) {
 	return indent(w.b)
 }
 
-// Parts is the state's JSON by top-level key, without "drawings", and the drawings' by symbol. They are
-// what a page compares with what the server has, to send only what it changed. Drawings that aren't an
-// object (null, in a file from elsewhere) are in neither. The only error is a raw value that isn't JSON.
-func (s *State) Parts() (keys, drawings map[string]json.RawMessage, err error) {
+// Parts is the state's JSON by top-level key, without the keys whose objects are merged member by member
+// ("drawings" and "layouts"), and those keys' JSON by member: the drawings' by symbol and the layouts' by id.
+// They are what a page compares with what the server has, to send only what it changed. Drawings or layouts
+// that aren't an object (null, in a file from elsewhere) are in neither. The only error is a raw value that
+// isn't JSON.
+func (s *State) Parts() (keys map[string]json.RawMessage, keyed map[string]map[string]json.RawMessage, err error) {
 	return s.parts(false)
 }
 
 // Settle is Parts for a state that was just edited. s also forgets every value that didn't fit its type
 // and that the edit put a fitting one in the place of, as a Store's Update does: the parts don't have it,
 // and without this it would be back when its replacement is deleted. On an error s is as it was.
-func (s *State) Settle() (keys, drawings map[string]json.RawMessage, err error) {
+func (s *State) Settle() (keys map[string]json.RawMessage, keyed map[string]map[string]json.RawMessage, err error) {
 	return s.parts(true)
 }
 
-func (s *State) parts(forget bool) (keys, drawings map[string]json.RawMessage, err error) {
-	keys, drawings = map[string]json.RawMessage{}, map[string]json.RawMessage{}
-	var replaced, symbols []string // the keys and symbols whose value replaces one that didn't fit
+func (s *State) parts(forget bool) (keys map[string]json.RawMessage, keyed map[string]map[string]json.RawMessage, err error) {
+	keys, keyed = map[string]json.RawMessage{}, map[string]map[string]json.RawMessage{}
+	var replaced []string // the keys whose value replaces one that didn't fit
 	fail := func(key string, w *writer) {
 		if w.err != nil && err == nil {
 			err = fmt.Errorf("%s: %w", key, w.err)
 		}
 	}
 	eachMember(s, func(key string, replaces bool, write func(*writer)) {
-		if key == "drawings" {
+		if slices.Contains(keyedKeys, key) {
 			return
 		}
 		w := &writer{replaced: replaces}
@@ -347,22 +384,10 @@ func (s *State) parts(forget bool) (keys, drawings map[string]json.RawMessage, e
 			replaced = append(replaced, key)
 		}
 	})
-	list := listCodec(drawingCodec)
-	if o := s.Drawings; o != nil {
-		for _, sym := range o.keys {
-			w := &writer{}
-			if v, ok := o.vals[sym]; ok {
-				list.write(w, v)
-				if w.replaced || isOdd(o.odd[sym]) {
-					symbols = append(symbols, sym)
-				}
-			} else {
-				w.raw(o.odd[sym])
-			}
-			fail("drawings", w)
-			drawings[sym] = w.b
-		}
-	}
+	lists, layouts := listCodec(drawingCodec), recordCodec[Layout]()
+	var symbols, ids []string // the members whose value replaces one that didn't fit
+	keyed["drawings"], symbols = memberParts(s.Drawings, lists, func(w *writer) { fail("drawings", w) })
+	keyed["layouts"], ids = memberParts(s.Layouts, layouts, func(w *writer) { fail("layouts", w) })
 	if err != nil {
 		return nil, nil, err
 	}
@@ -372,53 +397,104 @@ func (s *State) parts(forget bool) (keys, drawings map[string]json.RawMessage, e
 		for _, k := range replaced {
 			setMember(fields, extra, k, bytes.Clone(keys[k]))
 		}
-		for _, sym := range symbols {
-			s.Drawings.vals[sym], _ = list.read(drawings[sym])
-			delete(s.Drawings.odd, sym)
-		}
+		rereadMembers(s.Drawings, lists, symbols, keyed["drawings"])
+		rereadMembers(s.Layouts, layouts, ids, keyed["layouts"])
+		// Drawings or layouts that weren't an object, under the ones there are now.
 		if s.Drawings != nil && isOdd(s.Extra["drawings"]) {
-			delete(s.Extra, "drawings") // drawings that weren't an object, under the ones there are now
+			delete(s.Extra, "drawings")
+		}
+		if s.Layouts != nil && isOdd(s.Extra["layouts"]) {
+			delete(s.Extra, "layouts")
 		}
 	}
-	return keys, drawings, nil
+	return keys, keyed, nil
+}
+
+// memberParts is the JSON of o's members by name, and the names of those whose value replaces one that
+// didn't fit its type. said hears of each member's writer.
+func memberParts[V any](o *Ordered[V], elem codec[V], said func(*writer)) (parts map[string]json.RawMessage, replaced []string) {
+	parts = map[string]json.RawMessage{}
+	if o == nil {
+		return parts, nil
+	}
+	for _, k := range o.keys {
+		w := &writer{}
+		if v, ok := o.vals[k]; ok {
+			elem.write(w, v)
+			if w.replaced || isOdd(o.odd[k]) {
+				replaced = append(replaced, k)
+			}
+		} else {
+			w.raw(o.odd[k])
+		}
+		said(w)
+		parts[k] = w.b
+	}
+	return parts, replaced
+}
+
+// rereadMembers reads these members of o again from their JSON, without the values that didn't fit.
+func rereadMembers[V any](o *Ordered[V], elem codec[V], names []string, texts map[string]json.RawMessage) {
+	for _, k := range names {
+		o.vals[k], _ = elem.read(bytes.Clone(texts[k]))
+		delete(o.odd, k)
+	}
 }
 
 // Merge sets top-level keys as Store.Patch does. A key replaces the one there, and null is a value like
 // any other: the key is null afterwards. A key whose value is nil, which no JSON is, is removed. An object
 // under "drawings" replaces the lists of the symbols it has, a symbol that is null is removed, and the
-// other symbols stay. Merge keeps nothing of patch. On an error s is as it was.
+// other symbols stay; an object under "layouts" does the same to the layouts, by id. Merge keeps nothing of
+// patch, and derives no mirror (DeriveMirror). On an error s is as it was.
 func (s *State) Merge(patch map[string]json.RawMessage) error {
 	for k, v := range patch {
 		if v != nil && !json.Valid(v) {
 			return fmt.Errorf("%s isn't valid JSON", k)
 		}
 	}
-	var drawings json.RawMessage
-	if patch["drawings"] != nil {
-		drawings = s.Extra["drawings"]
-		if s.Drawings != nil {
-			w := &writer{}
-			orderedCodec(listCodec(drawingCodec)).write(w, *s.Drawings)
-			if w.err != nil {
-				return fmt.Errorf("drawings: %w", w.err)
-			}
-			drawings = w.b
+	stored := map[string]json.RawMessage{}
+	for _, k := range keyedKeys {
+		if patch[k] == nil {
+			continue
 		}
+		v, err := s.keyedJSON(k)
+		if err != nil {
+			return err
+		}
+		stored[k] = v
 	}
-	s.merge(drawings, patch)
+	s.merge(func(key string) json.RawMessage { return stored[key] }, patch)
 	return nil
 }
 
-// merge is Merge with valid values and with the JSON of s's drawings, which the Store has at hand.
-func (s *State) merge(drawings json.RawMessage, patch map[string]json.RawMessage) {
+// keyedJSON is the JSON of "drawings" or "layouts" as s has it, or nil.
+func (s *State) keyedJSON(key string) (json.RawMessage, error) {
+	w := &writer{}
+	switch {
+	case key == "drawings" && s.Drawings != nil:
+		orderedCodec(listCodec(drawingCodec)).write(w, *s.Drawings)
+	case key == "layouts" && s.Layouts != nil:
+		orderedCodec(recordCodec[Layout]()).write(w, *s.Layouts)
+	default:
+		return s.Extra[key], nil
+	}
+	if w.err != nil {
+		return nil, fmt.Errorf("%s: %w", key, w.err)
+	}
+	return w.b, nil
+}
+
+// merge is Merge with valid values. stored is the JSON that s has for "drawings" and for "layouts", which
+// the Store has at hand.
+func (s *State) merge(stored func(key string) json.RawMessage, patch map[string]json.RawMessage) {
 	fields, extra := s.fields()
 	for k, v := range patch {
 		if v == nil {
 			setMember(fields, extra, k, nil)
 			continue
 		}
-		if k == "drawings" {
-			v = mergeDrawings(drawings, v)
+		if slices.Contains(keyedKeys, k) {
+			v = mergeByKey(stored(k), v)
 		}
 		// Without the spaces it was sent with: a value that is sent again as it is has the same bytes then.
 		var own bytes.Buffer
@@ -444,30 +520,40 @@ func (s *State) Clone() *State {
 		return nil
 	}
 	return &State{
-		Layout:           clonePtr(s.Layout),
-		Panes:            cloneSlice(s.Panes, Pane.clone),
-		Active:           clonePtr(s.Active),
-		Watchlists:       s.Watchlists.Clone(slices.Clone),
-		ActiveWatchlist:  clonePtr(s.ActiveWatchlist),
-		WatchlistShowAll: clonePtr(s.WatchlistShowAll),
-		Drawings:         s.Drawings.Clone(func(ds []Drawing) []Drawing { return cloneSlice(ds, Drawing.clone) }),
-		Settings:         s.Settings.clone(),
-		Paper:            bytes.Clone(s.Paper),
-		ReplayPaper:      bytes.Clone(s.ReplayPaper),
-		Strategies:       bytes.Clone(s.Strategies),
-		Extra:            cloneExtra(s.Extra),
+		Layout:             clonePtr(s.Layout),
+		Panes:              cloneSlice(s.Panes, Pane.clone),
+		Active:             clonePtr(s.Active),
+		Watchlists:         s.Watchlists.Clone(slices.Clone),
+		ActiveWatchlist:    clonePtr(s.ActiveWatchlist),
+		WatchlistShowAll:   clonePtr(s.WatchlistShowAll),
+		Drawings:           cloneDrawings(s.Drawings),
+		Settings:           s.Settings.clone(),
+		Paper:              bytes.Clone(s.Paper),
+		ReplayPaper:        bytes.Clone(s.ReplayPaper),
+		Strategies:         bytes.Clone(s.Strategies),
+		LayoutID:           clonePtr(s.LayoutID),
+		Layouts:            s.Layouts.Clone(Layout.clone),
+		IndicatorTemplates: s.IndicatorTemplates.Clone(IndicatorTemplate.clone),
+		DrawingTemplates: s.DrawingTemplates.Clone(func(ts []DrawingTemplate) []DrawingTemplate {
+			return cloneSlice(ts, DrawingTemplate.clone)
+		}),
+		ChartTemplates: s.ChartTemplates.Clone(ChartTemplate.clone),
+		Extra:          cloneExtra(s.Extra),
 	}
 }
 
 func (p Pane) clone() Pane {
 	return Pane{Symbol: clonePtr(p.Symbol), TF: clonePtr(p.TF), Type: clonePtr(p.Type),
 		Indicators: cloneSlice(p.Indicators, Indicator.clone), Compare: slices.Clone(p.Compare),
-		Log: clonePtr(p.Log), Scale: clonePtr(p.Scale), Inverted: clonePtr(p.Inverted), Extra: cloneExtra(p.Extra)}
+		Log: clonePtr(p.Log), Scale: clonePtr(p.Scale), Inverted: clonePtr(p.Inverted),
+		CompareOpts: p.CompareOpts.Clone(CompareOpt.clone), Heights: p.Heights.clone(), Look: p.Look.clone(),
+		SyncGroup: clonePtr(p.SyncGroup), Drawings: cloneSlice(p.Drawings, Drawing.clone), Extra: cloneExtra(p.Extra)}
 }
 
 func (i Indicator) clone() Indicator {
 	return Indicator{UID: clonePtr(i.UID), ID: clonePtr(i.ID), Params: bytes.Clone(i.Params), TF: clonePtr(i.TF),
-		Hidden: clonePtr(i.Hidden), Colors: bytes.Clone(i.Colors), Extra: cloneExtra(i.Extra)}
+		Hidden: clonePtr(i.Hidden), Colors: bytes.Clone(i.Colors), Styles: i.Styles.Clone(LineStyle.clone),
+		Extra: cloneExtra(i.Extra)}
 }
 
 func (s *Settings) clone() *Settings {
@@ -477,7 +563,7 @@ func (s *Settings) clone() *Settings {
 	return &Settings{Theme: clonePtr(s.Theme), Volume: clonePtr(s.Volume), Bars: clonePtr(s.Bars), UTC: clonePtr(s.UTC),
 		StayInDrawMode: clonePtr(s.StayInDrawMode), SyncCrosshair: clonePtr(s.SyncCrosshair),
 		SyncSymbol: clonePtr(s.SyncSymbol), SyncReplay: clonePtr(s.SyncReplay), Look: s.Look.clone(),
-		Extra: cloneExtra(s.Extra)}
+		Autosave: clonePtr(s.Autosave), DrawingsSync: clonePtr(s.DrawingsSync), Extra: cloneExtra(s.Extra)}
 }
 
 func (l *Look) clone() *Look {
@@ -485,8 +571,8 @@ func (l *Look) clone() *Look {
 		return nil
 	}
 	return &Look{Grid: clonePtr(l.Grid), MarginTop: clonePtr(l.MarginTop), MarginBottom: clonePtr(l.MarginBottom),
-		LegendVolume: clonePtr(l.LegendVolume),
-		Extra:        cloneExtra(l.Extra)}
+		LegendVolume: clonePtr(l.LegendVolume), SymbolLabels: clonePtr(l.SymbolLabels), UTC: clonePtr(l.UTC),
+		Extra: cloneExtra(l.Extra)}
 }
 
 func (d Drawing) clone() Drawing {

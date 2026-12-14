@@ -1,6 +1,13 @@
 // Saving the state to the server, which merges what it gets: a top-level key replaces the stored one,
 // and the drawings are merged symbol by symbol. A tab sends only what changed in it, so it doesn't
 // overwrite what another tab or the desktop app changed. No DOM here, so that node can test it.
+//
+// The desktop app and the page at /app keep their charts in named layouts, `layouts` by id, and the
+// `layout`, `panes` and `active` that this page shows are the server's copy of the layout that was open
+// when the page loaded (`layoutId`). This page keeps `layouts` as it found them and sends its charts as
+// ever, with the id of that layout in a header (layoutHeaders): the server puts them into that layout,
+// also when another one has been opened since. Without a layout to put them in it refuses the PATCH. From
+// then on the page sends everything but its charts, and must be reloaded to save those (see Saver.done).
 
 import { mergeDrawings, same } from "./drawings-merge.js";
 
@@ -13,11 +20,48 @@ const texts = (obj) => {
   return out;
 };
 
+const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+
+// Compares two strings as the server does, by their UTF-8 bytes.
+function byBytes(a, b) {
+  const x = new TextEncoder().encode(a), y = new TextEncoder().encode(b);
+  for (let i = 0; i < x.length && i < y.length; i++) if (x[i] !== y[i]) return x[i] - y[i];
+  return x.length - y.length;
+}
+
+/**
+ * The id of the layout whose charts the server put in the state's `layout`, `panes` and `active`: the
+ * state's `layoutId`, or when that names no layout the one that was opened last, and of several opened at
+ * the same time, or never, the one with the smallest id. It is the server's rule (internal/state,
+ * OpenLayoutID). "" for a state without layouts.
+ */
+export function openLayoutId(state) {
+  const layouts = state?.layouts;
+  if (!isObject(layouts)) return "";
+  const ids = Object.keys(layouts).filter((id) => isObject(layouts[id]));
+  if (typeof state.layoutId === "string" && ids.includes(state.layoutId)) return state.layoutId;
+  const opened = (id) => (typeof layouts[id].opened === "number" ? layouts[id].opened : 0);
+  return ids.sort((a, b) => opened(b) - opened(a) || byBytes(a, b))[0] ?? "";
+}
+
+/**
+ * The header that names the layout this page loaded, for its PATCHes: that layout's id, escaped as in a
+ * URL, since a header holds no more than ASCII. None for a state without layouts.
+ */
+export function layoutHeaders(state) {
+  const id = openLayoutId(state);
+  return id !== "" ? { "X-TradeCraft-Layout": encodeURIComponent(id) } : {};
+}
+
 /** What the state holds now, as JSON text by key, and by symbol for the drawings. */
 export function snapshot(state) {
   const { drawings, ...rest } = state;
   return { keys: texts(rest), drawings: texts(drawings) };
 }
+
+// The top-level keys that hold the charts: the server's copy of one layout, once it has layouts.
+const CHART_KEYS = ["layout", "panes", "active"];
+const chartsText = (state) => JSON.stringify(CHART_KEYS.map((k) => state?.[k] ?? null));
 
 // The values of obj whose text isn't in sent, and null for those that are gone. null when there are none.
 function changes(sent, now, obj) {
@@ -84,7 +128,10 @@ const KEEPALIVE_BYTES = 60000;
  *                           sends one. With drawingsRev the server takes it only if its drawings
  *                           are still the ones of that revision, and the error of its refusal has
  *                           status 409
- *   onError(e)              a save failed. Called once for the edits made since the last time
+ *   onError(e)              a save failed. Called once for the edits made since the last time. With
+ *                           e.staleLayout the server refused the page's charts because they can't be
+ *                           put in a layout. They aren't sent again and the rest is: the page must
+ *                           be reloaded to save charts
  *   fetchDrawings()         resolves to { rev, drawings }: the server's drawings and their
  *                           revision. Given, a changed symbol's list is merged with the server's
  *                           current one before it is sent (see sendMerged), so a stale list from
@@ -109,6 +156,12 @@ export class Saver {
     this.saving = false;
     this.failing = false; // the last save failed, and its changes still wait
     this.told = false;
+    // The server refused this page's charts: it keeps them in layouts, and has none for these (the page
+    // was loaded before there were layouts, or its layout was deleted). Trying again can't work, so
+    // `layout`, `panes` and `active` are sent no more. The watchlists, the settings, the drawings and
+    // every other key are saved as before: they belong to no layout.
+    this.stale = false;
+    this.refused = ""; // the charts at the refusal, or at the last chartsChanged since
     this.underway = { all: 0, keepaliveBytes: 0, others: 0 }; // PATCHes
   }
 
@@ -117,6 +170,18 @@ export class Saver {
     this.dirty = true;
     this.told = false;
     this.later(this.delay);
+  }
+
+  /**
+   * After a refusal for the layout: whether the charts are other than at the last call, or at the
+   * refusal. Such a change isn't saved, and the page says so again.
+   */
+  chartsChanged() {
+    if (!this.stale) return false;
+    const now = chartsText(this.state);
+    const changed = now !== this.refused;
+    this.refused = now;
+    return changed;
   }
 
   /** The page filled in a default under a top-level key. That alone is nothing to send. */
@@ -170,15 +235,23 @@ export class Saver {
     // out as this page's stale whole list (see sendLeaving). They are still waiting, or a merged
     // save is between reading the server's lists and its answer, so the changes can still get lost.
     const drawingsWaiting = !!this.fetchDrawings &&
-      (this.mergedSends > 0 || !!changedKeys(this.sent, this.state).patch?.drawings);
+      (this.mergedSends > 0 || !!this.changes().patch?.drawings);
     if (this.failing) this.save();
     else if (this.dirty) this.send(true).then(() => this.done(), (e) => this.done(e));
     return !drawingsWaiting && !this.failing && !this.underway.others;
   }
 
+  // changedKeys since the last PATCH, without the charts once the server has refused them (see `stale`).
+  changes() {
+    const { patch, next } = changedKeys(this.sent, this.state);
+    if (!patch || !this.stale) return { patch, next };
+    for (const k of CHART_KEYS) delete patch[k];
+    return { patch: Object.keys(patch).length ? patch : null, next };
+  }
+
   async send(leaving = false) {
     this.dirty = false;
-    const { patch, next } = changedKeys(this.sent, this.state);
+    const { patch, next } = this.changes();
     if (!patch) return;
     if (this.fetchDrawings && patch.drawings && !leaving) return this.sendMerged(patch, next);
     if (this.fetchDrawings && patch.drawings && leaving) return this.sendLeaving(patch, next);
@@ -353,6 +426,14 @@ export class Saver {
   }
 
   done(error) {
+    if (error?.staleLayout && !this.stale) {
+      // Said also when another failure was said for these edits. The PATCH changed nothing on the server,
+      // so what it had beside the charts goes again, now, and isn't a failure of the server's.
+      this.stale = true;
+      this.refused = chartsText(this.state);
+      this.onError(error);
+      error = undefined;
+    }
     this.failing = !!error && this.dirty;
     if (this.dirty) this.later(error ? this.wait : 0);
     this.wait = error ? Math.min(2 * this.wait, this.maxRetry) : this.retry;

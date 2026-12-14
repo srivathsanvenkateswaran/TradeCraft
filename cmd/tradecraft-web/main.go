@@ -77,7 +77,7 @@ func run() {
 	watchInput(js.Global(), js.Global().Get("document").Call("getElementById", "giowindow"), sh)
 	events{
 		origin:     "http:" + id,
-		state:      func(keys []string, origin string) { st.Remote(origin, keys) },
+		state:      st.RemoteChange,
 		indicators: sh.IndicatorsChanged,
 		// Also the first time: what was changed between the state's answer and the stream's start came
 		// with no event. A chart that couldn't load while the server was away loads now.

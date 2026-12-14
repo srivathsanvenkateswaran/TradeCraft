@@ -66,7 +66,7 @@ func TestTheStatesTransport(t *testing.T) {
 		`{"layout":"2","a b&c":[1]}`: {"a b&c", "nothing", "layout"},
 		`{}`:                         {},
 	} {
-		got, err := c.State(ctx, keys)
+		got, err := c.State(ctx, keys, nil)
 		if err != nil || string(got) != want {
 			t.Errorf("%q: %s, %v", keys, got, err)
 		}
@@ -104,7 +104,7 @@ func TestTheStatesErrors(t *testing.T) {
 	if _, err := c.Health(ctx); err == nil || err.Error() != "The state can't be read" {
 		t.Errorf("%v", err)
 	}
-	if _, err := c.State(ctx, nil); err == nil || err.Error() != "The state can't be read" {
+	if _, err := c.State(ctx, nil, nil); err == nil || err.Error() != "The state can't be read" {
 		t.Errorf("%v", err)
 	}
 	if err := c.Patch(ctx, []byte(`{}`), false, ""); err == nil || err.Error() != "The state can't be read" {
@@ -345,5 +345,50 @@ func TestTheDrawingsRevisionOnTheServer(t *testing.T) {
 	// Without a revision a 409 is an error like any other.
 	if err := c.Patch(ctx, []byte(`[1]`), false, ""); err == nil || errors.Is(err, remote.ErrDrawingsChanged) {
 		t.Fatalf("%v", err)
+	}
+}
+
+// The layouts go by id in both directions, and the refusal of a patch of the top-level charts is one that
+// the page's state knows.
+func TestTheStatesTransportWithLayouts(t *testing.T) {
+	c, srv := clientAndServer(t, nil)
+	rec := &recorder{Fetcher: c.Fetch}
+	c.Fetch = rec
+	ctx := context.Background()
+	if h, err := c.Health(ctx); err != nil || !h.LayoutsByID {
+		t.Fatalf("%+v, %v", h, err)
+	}
+	if err := c.Patch(ctx, []byte(`{"layoutId":"A","layouts":{"A":{"name":"a","panes":[{"symbol":"X"}]},"B":{"name":"b"},"é, ü&id=A":{"name":"odd"}}}`), false, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Patch(ctx, []byte(`{"layouts":{"B":{"name":"changed"}}}`), false, ""); err != nil {
+		t.Fatal(err)
+	}
+	for want, ids := range map[string][]string{
+		`{"layoutId":"A","layouts":{"A":{"name":"a","panes":[{"symbol":"X"}]},"B":{"name":"changed"},"é, ü&id=A":{"name":"odd"}}}`: nil,
+		`{"layoutId":"A","layouts":{"B":{"name":"changed"}}}`:                                                                      {"B", "gone"},
+		`{"layoutId":"A","layouts":{"é, ü&id=A":{"name":"odd"}}}`:                                                                  {"é, ü&id=A"},
+		`{"layoutId":"A","layouts":{"A":{"name":"a","panes":[{"symbol":"X"}]},"B":{"name":"changed"}}}`:                            {"B", "A"},
+	} {
+		got, err := c.State(ctx, []string{"layouts", "layoutId"}, ids)
+		if same, _ := state.SameJSON(got, []byte(want)); err != nil || !same {
+			t.Errorf("%q: %s, %v", ids, got, err)
+		}
+	}
+	if got := rec.requests(); !slices.Contains(got, "GET /api/state?keys=layouts,layoutId&id=B&id=gone") {
+		t.Errorf("the requests were %q", got)
+	}
+
+	// A patch of the top-level charts is refused once the server has layouts.
+	before := string(srv.State().Raw())
+	err := c.Patch(ctx, []byte(`{"panes":[{"symbol":"Z"}]}`), false, "")
+	if !errors.Is(err, remote.ErrStaleLayout) || errors.Is(err, remote.ErrDrawingsChanged) || !strings.Contains(err.Error(), "reload") {
+		t.Errorf("the refusal is %v", err)
+	}
+	if err := c.Patch(ctx, []byte(`{"drawings":{"S":[]}}`), false, "none"); !errors.Is(err, remote.ErrDrawingsChanged) || errors.Is(err, remote.ErrStaleLayout) {
+		t.Errorf("the refusal of other drawings is %v", err)
+	}
+	if got := string(srv.State().Raw()); got != before {
+		t.Errorf("a refused patch changed the state: %s", got)
 	}
 }

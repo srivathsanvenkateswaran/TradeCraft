@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"syscall/js"
 	"time"
+
+	"tradecraft/internal/state"
 )
 
 // eventsRetry is how long the page waits before it opens a new stream when the browser has given one up.
@@ -14,10 +16,10 @@ var eventsRetry = 3 * time.Second
 
 // events is the page's end of the server's event stream, /api/events.
 type events struct {
-	origin     string                 // this page's own changes in the stream: "http:" and its id
-	state      func([]string, string) // a "state" event of somebody else's: the keys, and who changed them
-	indicators func()                 // an "indicators" event
-	opened     func()                 // the stream is open: at the start, and after every time it broke
+	origin     string             // this page's own changes in the stream: "http:" and its id
+	state      func(state.Change) // a "state" event of somebody else's: who changed which keys, and which layouts
+	indicators func()             // an "indicators" event
+	opened     func()             // the stream is open: at the start, and after every time it broke
 }
 
 // listen opens the stream and keeps it open for as long as the page lives. Its callbacks only start
@@ -42,13 +44,14 @@ func (e events) listen() {
 	on("open", func(js.Value) { go e.opened() })
 	on("state", func(ev js.Value) {
 		var c struct {
-			Origin string   `json:"origin"`
-			Keys   []string `json:"keys"`
+			Origin string              `json:"origin"`
+			Keys   []string            `json:"keys"`
+			IDs    map[string][]string `json:"ids"`
 		}
 		if json.Unmarshal([]byte(ev.Get("data").String()), &c) != nil || c.Origin == e.origin {
 			return // the page's own change: asking for it would cost a request and change nothing
 		}
-		go e.state(c.Keys, c.Origin)
+		go e.state(state.Change{Origin: c.Origin, Keys: c.Keys, IDs: c.IDs})
 	})
 	on("indicators", func(js.Value) { go e.indicators() })
 	on("error", func(js.Value) {

@@ -65,7 +65,7 @@ func written(t *testing.T, ds ...state.Drawing) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return parts["S"]
+	return parts["drawings"]["S"]
 }
 
 func sameJSON(t *testing.T, got, want []byte) {

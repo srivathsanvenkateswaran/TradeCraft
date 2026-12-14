@@ -1,7 +1,7 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { snapshot, changedKeys, checkServer, Saver, drawingsToSave } from "../js/persist.js";
+import { snapshot, changedKeys, checkServer, Saver, drawingsToSave, layoutHeaders, openLayoutId } from "../js/persist.js";
 
 const base = () => ({
   layout: "1",
@@ -497,4 +497,167 @@ test("drawingsToSave keeps what isn't a drawing as it is", () => {
   assert.deepEqual(saved, [null, 5, "ab", [1, { done: true }], v2()]);
   saved[3][1].done = false;
   assert.equal(items[3][1].done, true);
+});
+
+// ---------- layouts ----------
+
+const layoutsFixture = () =>
+  JSON.parse(readFileSync(new URL("../../internal/state/testdata/layouts.json", import.meta.url), "utf8"));
+
+test("the browser's saver sends nothing for layouts it didn't change", async (t) => {
+  const server = layoutsFixture();
+  const a = tab(server, t);
+  a.state.watchlists.Main.push("US:MSFT");
+  a.state.panes[1].tf = "1h";
+  a.saver.changed();
+  await a.tick(400);
+  assert.deepEqual(Object.keys(a.patches[0].body).sort(), ["panes", "watchlists"]);
+  a.patches[0].ok();
+  await settle();
+  // The layouts, the templates and the id of the open layout are as they were, key for key.
+  const { layouts, layoutId, indicatorTemplates, drawingTemplates, chartTemplates } = layoutsFixture();
+  assert.deepEqual(
+    { layouts: server.layouts, layoutId: server.layoutId, indicatorTemplates: server.indicatorTemplates, drawingTemplates: server.drawingTemplates, chartTemplates: server.chartTemplates },
+    { layouts, layoutId, indicatorTemplates, drawingTemplates, chartTemplates },
+  );
+});
+
+test("the browser's saver keeps a pane's heights and look.utc", async (t) => {
+  const server = layoutsFixture();
+  const a = tab(server, t);
+  a.state.panes[0].tf = "15m";
+  a.saver.changed();
+  await a.tick(400);
+  const pane = a.patches[0].body.panes[0];
+  const was = layoutsFixture().panes[0];
+  assert.deepEqual(pane, { ...was, tf: "15m" });
+  assert.deepEqual(pane.heights, { "": 1, r1: 0.4 });
+  assert.equal(pane.look.utc, false);
+  assert.deepEqual(pane.compareOpts, was.compareOpts);
+  assert.deepEqual(pane.indicators[0].styles, was.indicators[0].styles);
+});
+
+test("the browser names the layout it loaded", () => {
+  assert.deepEqual(layoutHeaders(layoutsFixture()), { "X-TradeCraft-Layout": "k3J9xQ2a" });
+  // A header holds no more than ASCII, so an id from elsewhere is escaped.
+  assert.deepEqual(layoutHeaders({ layoutId: "é, ü", layouts: { "é, ü": {} } }), { "X-TradeCraft-Layout": "%C3%A9%2C%20%C3%BC" });
+  // A state without layouts names none, and its charts are saved as ever.
+  for (const state of [base(), { layoutId: null }, { layoutId: 7 }, { layoutId: "A" }, { layoutId: "A", layouts: {} }, { layoutId: "A", layouts: [] },
+    { layoutId: "A", layouts: { A: 7, B: null, C: [] } }, undefined])
+    assert.deepEqual(layoutHeaders(state), {});
+});
+
+// The server's rule for a layoutId that names no layout (internal/state, OpenLayoutID), whose mirror the
+// page then shows: the layout opened last, and of several the one with the smallest id.
+test("the layout the browser loaded when layoutId names none", () => {
+  const panes = { panes: [] };
+  for (const [state, want] of [
+    [{ layoutId: "gone", layouts: { A: { ...panes, opened: 5 }, B: { ...panes, opened: 9 }, C: panes } }, "B"],
+    [{ layouts: { C: panes, A: panes, B: panes } }, "A"],
+    [{ layoutId: 7, layouts: { C: { ...panes, opened: 3 }, odd: 1, B: { ...panes, opened: 3 }, A: { ...panes, opened: 1 } } }, "B"],
+    [{ layoutId: "B", layouts: { A: { ...panes, opened: 9 }, B: panes } }, "B"],
+    [{ layoutId: "odd", layouts: { odd: 1, "é": panes, z: panes, Z: { opened: "9" } } }, "Z"],
+  ]) {
+    assert.equal(openLayoutId(state), want);
+    assert.deepEqual(layoutHeaders(state), { "X-TradeCraft-Layout": want });
+  }
+});
+
+test("a 409 for the layout says to reload, and the page goes on saving all but its charts", async (t) => {
+  const state = layoutsFixture();
+  const patches = [], errors = [];
+  const refusal = () => Object.assign(new Error("the layout was opened elsewhere; reload to go on"), { status: 409, staleLayout: true });
+  const charts = (patch) => ["layout", "panes", "active"].some((k) => Object.hasOwn(patch, k));
+  const saver = new Saver({
+    state,
+    ready: async () => {},
+    // The server's rule: a PATCH with the charts is refused whole, one without them is taken.
+    patch: (patch) => (patches.push(structuredClone(patch)), charts(patch) ? Promise.reject(refusal()) : Promise.resolve()),
+    onError: (e) => errors.push(e),
+  });
+  const tick = async (ms) => { t.mock.timers.tick(ms); await settle(); };
+  assert.equal(saver.chartsChanged(), false);
+  state.panes[0].tf = "15m";
+  state.watchlists.Main.push("US:MSFT");
+  saver.changed();
+  await tick(400);
+  assert.equal(errors.length, 1);
+  assert.equal(errors[0].staleLayout, true);
+  assert.equal(saver.stale, true);
+  // The refused PATCH changed nothing, so the watchlists go again at once, without the charts.
+  await tick(0);
+  assert.equal(patches.length, 2);
+  assert.deepEqual(Object.keys(patches[0]).sort(), ["panes", "watchlists"]);
+  assert.deepEqual(patches[1], { watchlists: state.watchlists });
+  // The charts aren't tried again, however long the page stays.
+  await tick(5000);
+  await tick(60000);
+  assert.equal(patches.length, 2);
+  // A later edit of a chart sends nothing, and the page is told once per edit to say so again.
+  assert.equal(saver.chartsChanged(), false);
+  state.panes[0].tf = "1h";
+  saver.changed();
+  assert.equal(saver.chartsChanged(), true);
+  assert.equal(saver.chartsChanged(), false);
+  await tick(400);
+  assert.equal(patches.length, 2);
+  // A later edit of anything else is saved as ever.
+  state.settings = { ...state.settings, theme: "light" };
+  state.active = 1;
+  saver.changed();
+  await tick(400);
+  assert.equal(patches.length, 3);
+  assert.deepEqual(patches[2], { settings: state.settings });
+  assert.equal(errors.length, 1);
+  // Leaving has nothing left to send but the charts, which a reload is for.
+  assert.equal(saver.leave(), true);
+  await settle();
+  assert.equal(patches.length, 3);
+});
+
+test("after a 409 for the layout the page still saves its drawings", async (t) => {
+  const state = layoutsFixture();
+  const server = { rev: "r1", drawings: {} };
+  const patches = [], errors = [];
+  const saver = new Saver({
+    state,
+    ready: async () => {},
+    patch: async (patch, _keepalive, rev) => {
+      patches.push(structuredClone(patch));
+      if (["layout", "panes", "active"].some((k) => Object.hasOwn(patch, k)))
+        throw Object.assign(new Error("reload to go on"), { status: 409, staleLayout: true });
+      if (patch.drawings) {
+        assert.equal(rev, server.rev);
+        Object.assign(server.drawings, patch.drawings);
+      }
+    },
+    fetchDrawings: async () => structuredClone(server),
+    onError: (e) => errors.push(e.message),
+  });
+  const tick = async (ms) => { t.mock.timers.tick(ms); await settle(); };
+  state.active = 0;
+  (state.drawings ||= {})["US:AAPL"] = [{ id: "d1", type: "hline", points: [{ t: 1, p: 2 }] }];
+  saver.changed();
+  await tick(400);
+  await tick(0);
+  assert.deepEqual(errors, ["reload to go on"]);
+  assert.deepEqual(server.drawings["US:AAPL"], state.drawings["US:AAPL"]);
+  assert.equal(patches.some((p, i) => i > 0 && Object.hasOwn(p, "active")), false);
+});
+
+test("a refusal for the layout comes after another failure of the same edits", async (t) => {
+  const state = layoutsFixture();
+  const errors = [];
+  let answer = () => Promise.reject(new Error("no server"));
+  const saver = new Saver({ state, ready: async () => {}, patch: () => answer(), onError: (e) => errors.push(e.message) });
+  const tick = async (ms) => { t.mock.timers.tick(ms); await settle(); };
+  state.active = 0;
+  saver.changed();
+  await tick(400);
+  assert.deepEqual(errors, ["no server"]);
+  answer = () => Promise.reject(Object.assign(new Error("reload to go on"), { status: 409, staleLayout: true }));
+  await tick(5000);
+  assert.deepEqual(errors, ["no server", "reload to go on"]);
+  await tick(60000);
+  assert.deepEqual(errors, ["no server", "reload to go on"]);
 });

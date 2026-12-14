@@ -36,7 +36,7 @@ jobs:
       - run: go test -race ./internal/desktop/shell/... ./internal/desktop/loader/...
       - name: Check that the packages that don't draw don't import Gio
         run: |
-          deps=$(go list -deps ./internal/paths ./internal/state ./internal/filelock ./internal/instance ./internal/series ./internal/desktop/chart/scale ./internal/desktop/chart/dash ./internal/desktop/theme ./internal/desktop/chart/fixture ./internal/desktop/live ./internal/desktop/watch ./internal/desktop/indicators ./internal/desktop/drawings/...)
+          deps=$(go list -deps ./internal/paths ./internal/state ./internal/filelock ./internal/instance ./internal/series ./internal/desktop/chart/scale ./internal/desktop/chart/dash ./internal/desktop/theme ./internal/desktop/chart/fixture ./internal/desktop/live ./internal/desktop/watch ./internal/desktop/indicators ./internal/desktop/drawings/... ./internal/desktop/layouts)
           test -z "$(echo "$deps" | grep '^gioui.org')"
 
   # Every package without a window: the data folder, the sources, the calculations, the server and the
@@ -141,8 +141,8 @@ jobs:
         run: PATH="$(go env GOROOT)/lib/wasm:$PATH" GOOS=js GOARCH=wasm go test ./cmd/tradecraft-web/...
       - name: Run the live feed's tests in Node, as the page will run the feed
         run: PATH="$(go env GOROOT)/lib/wasm:$PATH" GOOS=js GOARCH=wasm go test ./internal/desktop/live/
-      - name: Run the tests of the page's state, its client of the server and the shell in Node, on the one thread a page has
-        run: PATH="$(go env GOROOT)/lib/wasm:$PATH" GOOS=js GOARCH=wasm go test ./internal/state/remote/ ./internal/webclient/ ./internal/desktop/shell/
+      - name: Run the tests of the page's state, its client of the server, the layouts and the shell in Node, on the one thread a page has
+        run: PATH="$(go env GOROOT)/lib/wasm:$PATH" GOOS=js GOARCH=wasm go test ./internal/state/remote/ ./internal/webclient/ ./internal/desktop/layouts/ ./internal/desktop/shell/
       - name: Run the tests of what a text field does differently in a page, in Node
         run: PATH="$(go env GOROOT)/lib/wasm:$PATH" GOOS=js GOARCH=wasm go test ./internal/desktop/kit/ -run InAPage
       - name: Run the chart's tests in Node, with the browser's distances for the wheel and fingers

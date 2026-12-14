@@ -86,8 +86,9 @@ func (c *Client) Health(ctx context.Context) (remote.Health, error) {
 }
 
 // State is GET /api/state: the saved state, or with keys the object of those top-level keys that the
-// server has. nil keys ask for all of it, and an empty list for none.
-func (c *Client) State(ctx context.Context, keys []string) ([]byte, error) {
+// server has. nil keys ask for all of it, and an empty list for none. With layouts, the answer's "layouts"
+// has only those with these ids.
+func (c *Client) State(ctx context.Context, keys, layouts []string) ([]byte, error) {
 	path := "/api/state"
 	if keys != nil {
 		// The server splits the list at its commas. No key of the state has one.
@@ -96,6 +97,10 @@ func (c *Client) State(ctx context.Context, keys []string) ([]byte, error) {
 			escaped[i] = url.QueryEscape(k)
 		}
 		path += "?keys=" + strings.Join(escaped, ",")
+		// One parameter for each id, which may have a comma.
+		for _, id := range layouts {
+			path += "&id=" + url.QueryEscape(id)
+		}
 	}
 	var body json.RawMessage
 	if err := c.do(ctx, Request{Method: "GET", Path: path}, &body); err != nil {
@@ -120,7 +125,8 @@ func (c *Client) Drawings(ctx context.Context) (rev string, drawings []byte, err
 // Patch is PATCH /api/state, which sets the top-level keys of the body and, under drawings, its symbols.
 // With keepalive the browser finishes the request after the page is gone, if the bodies under way are
 // small enough: remote.Store counts them. With drawingsRev the server takes the patch only while its
-// drawings have that revision, and the error of its 409 wraps remote.ErrDrawingsChanged.
+// drawings have that revision, and the error of its 409 wraps remote.ErrDrawingsChanged. The 409 of a
+// server that keeps its charts in layouts, for a patch of the top-level charts, wraps remote.ErrStaleLayout.
 func (c *Client) Patch(ctx context.Context, patch []byte, keepalive bool, drawingsRev string) error {
 	path := "/api/state"
 	if drawingsRev != "" {
@@ -130,22 +136,29 @@ func (c *Client) Patch(ctx context.Context, patch []byte, keepalive bool, drawin
 	var answer json.RawMessage
 	err := c.do(ctx, r, &answer)
 	var refused statusError
-	if drawingsRev != "" && errors.As(err, &refused) && refused.status == 409 {
-		return drawingsChangedError{err.Error()}
+	switch {
+	case errors.As(err, &refused) && refused.status == 409 && refused.staleLayout:
+		return refusedError{err.Error(), remote.ErrStaleLayout}
+	case drawingsRev != "" && errors.As(err, &refused) && refused.status == 409:
+		return refusedError{err.Error(), remote.ErrDrawingsChanged}
 	}
 	return err
 }
 
-// drawingsChangedError is the server's text for remote.ErrDrawingsChanged.
-type drawingsChangedError struct{ text string }
+// refusedError is the server's text for a PATCH it refused, and which of remote's errors that is.
+type refusedError struct {
+	text string
+	is   error
+}
 
-func (e drawingsChangedError) Error() string { return e.text }
-func (drawingsChangedError) Unwrap() error   { return remote.ErrDrawingsChanged }
+func (e refusedError) Error() string { return e.text }
+func (e refusedError) Unwrap() error { return e.is }
 
 // statusError is an answer that isn't 2xx, with the server's text.
 type statusError struct {
-	status int
-	text   string
+	status      int
+	text        string
+	staleLayout bool // the answer's staleLayout, of PATCH /api/state
 }
 
 func (e statusError) Error() string { return e.text }
@@ -155,12 +168,14 @@ func (e statusError) Error() string { return e.text }
 func answerError(status int, body []byte) error {
 	text := errorText(status, body)
 	var e struct {
-		NoHistory bool `json:"noHistory"`
+		NoHistory   bool `json:"noHistory"`
+		StaleLayout bool `json:"staleLayout"`
 	}
-	if status == 422 && json.Unmarshal(body, &e) == nil && e.NoHistory {
+	known := json.Unmarshal(body, &e) == nil
+	if status == 422 && known && e.NoHistory {
 		return noHistoryError{text}
 	}
-	return statusError{status, text}
+	return statusError{status, text, known && e.StaleLayout}
 }
 
 // noHistoryError is the server's text for shell.ErrNoHistory.

@@ -256,7 +256,7 @@ func oneJSON(t *testing.T, d state.Drawing) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return string(parts["s"])
+	return string(parts["drawings"]["s"])
 }
 
 // remote patches BTCUSDT's list as the browser would.
