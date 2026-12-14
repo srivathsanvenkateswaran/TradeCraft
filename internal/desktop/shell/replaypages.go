@@ -64,8 +64,10 @@ func (s *Shell) askWindow(at int64) bool {
 	if rs.ask.kind == windowPage && rs.ask.end == end {
 		return true
 	}
-	rs.ask = pageAsk{windowPage, end, replayContext + replayPage}
-	s.older.ask(s.cfg.Data, d.Symbol, d.Tf, end, rs.ask.limit)
+	// An ask that the pages refuse, during their wait after an error, is made again (replayRetry).
+	if s.older.ask(s.cfg.Data, d.Symbol, d.Tf, end, replayContext+replayPage) {
+		rs.ask = pageAsk{windowPage, end, replayContext + replayPage}
+	}
 	return true
 }
 
@@ -77,8 +79,9 @@ func (s *Shell) askNewer() {
 	}
 	d := s.chart.Data()
 	end := rs.to + replayPage*replay.Duration(d.Tf)
-	rs.ask = pageAsk{newerPage, end, replayPage}
-	s.older.ask(s.cfg.Data, d.Symbol, d.Tf, end, replayPage)
+	if s.older.ask(s.cfg.Data, d.Symbol, d.Tf, end, replayPage) {
+		rs.ask = pageAsk{newerPage, end, replayPage}
+	}
 }
 
 // askLower asks for the update interval's bars from the forming bar that opened at open on, or for the next
@@ -105,8 +108,9 @@ func (s *Shell) askLower(open int64) {
 	if len(lb.bars) > 0 && lb.from <= open {
 		end = lb.to + replayPage*dur
 	}
-	lb.asked = pageAsk{newerPage, end, replayPage}
-	lb.pages.ask(s.cfg.Data, d.Symbol, step, end, replayPage)
+	if lb.pages.ask(s.cfg.Data, d.Symbol, step, end, replayPage) {
+		lb.asked = pageAsk{newerPage, end, replayPage}
+	}
 }
 
 // takeReplayPages takes the pages that came for the chart the shell works on.
@@ -176,9 +180,9 @@ func (s *Shell) noOlderBars() {
 	}
 }
 
-// replayPageFailed pauses the replay and says why; the page is asked again after olderBackoff.
+// replayPageFailed pauses the replay and says why; the page is asked again once the pages' wait after an error
+// has passed (replayRetry).
 func (s *Shell) replayPageFailed(err error) {
-	s.replay.failedAt = s.rp.now
 	s.pauseReplay()
 	s.host.Toast("Couldn't load the bars the replay needs: "+err.Error()+". The replay is paused.", kit.Failure)
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -183,6 +184,43 @@ func TestAFailedPageStopsPlayingAndSaysSo(t *testing.T) {
 	}
 	if !toast {
 		t.Error("no toast says the page failed")
+	}
+}
+
+// A page that failed once is asked again after olderBackoff, and the replay goes on: one failure doesn't leave it
+// stuck at the window's end.
+func TestAFailedPageIsAskedAgain(t *testing.T) {
+	serve := olderFrom(map[string][]series.Candle{"1h": deep})
+	var calls atomic.Int32
+	ts := deepShell(t, func(ctx context.Context, symbol, tf string, end int64, limit int) (series.Chart, error) {
+		if calls.Add(1) == 2 {
+			return series.Chart{}, errors.New("blip")
+		}
+		return serve(ctx, symbol, tf, end, limit)
+	})
+	ts.slots[0].older.now = ts.w.Now // the backoff on the window's clock
+	ts.replayFrom(replay.End(deep[1000].Time, "1h"), 0)
+	waitReplay(t, ts)
+	ts.stepTill(t, deep[1000+replayPage-replayAhead-5].Time)
+	for range 10 { // into the window's last hundred bars: the next page is asked for, and fails
+		ts.stepForward()
+		ts.w.Frame()
+		time.Sleep(2 * time.Millisecond)
+		ts.w.Frame()
+	}
+	if calls.Load() < 2 {
+		t.Fatalf("the next page wasn't asked for: %d calls", calls.Load())
+	}
+	ts.togglePlay()
+	for i := 0; i < 400 && ts.rp.sess.At <= replay.End(deep[1000+replayPage].Time, "1h"); i++ {
+		ts.w.Advance(500 * time.Millisecond)
+		select {
+		case <-ts.data.woke:
+		case <-time.After(2 * time.Millisecond):
+		}
+	}
+	if cut, _ := ts.cutOf(0); cut <= deep[1000+replayPage].Time {
+		t.Errorf("after one failed page the replay is stuck at %v (%d calls)", time.Unix(cut, 0).UTC(), calls.Load())
 	}
 }
 

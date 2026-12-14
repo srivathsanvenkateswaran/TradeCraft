@@ -1,8 +1,6 @@
 package shell
 
 import (
-	"time"
-
 	"tradecraft/internal/desktop/chart"
 	"tradecraft/internal/series"
 )
@@ -28,8 +26,6 @@ type replayState struct {
 	// interval's (on lower.pages).
 	ask   pageAsk
 	lower lowerBars
-	// failedAt is when a page last failed: it is asked again once olderBackoff has passed.
-	failedAt time.Time
 	// stale is whether live bars came and were dropped: the chart loads again when the replay ends.
 	stale bool
 

@@ -48,6 +48,8 @@ type layoutReplay struct {
 	// whether the next step waits for a page.
 	due, now time.Time
 	waiting  bool
+	// retryAt is when what a step waits for is asked again, while nothing is on its way (replayRetry).
+	retryAt time.Time
 	// forward is whether a step that forward asked for waits for a page, and is taken when it comes.
 	forward bool
 	// layoutID is the layout the window shows, and synced whether the first sync has read its replay.
@@ -603,6 +605,7 @@ func (s *Shell) replayFrame(gtx layout.Context) {
 		})
 		s.tryApply()
 	}
+	s.replayRetry(gtx)
 	if !rp.stepping && rp.forward && !rp.waiting && !rp.sess.Playing {
 		s.stepOnce() // a forward that waited for its page
 	}
@@ -621,6 +624,45 @@ func (s *Shell) replayFrame(gtx layout.Context) {
 		if rs := &sl.replay; s.replaying(sl) && (rs.waitLoad || rs.ask.kind != noPage || rs.lower.asked.kind != noPage) {
 			sl.chart.Loading = true
 		}
+	}
+}
+
+// replayRetry asks again for what a step waits for when nothing is on its way: a page that the pages refused
+// during their wait after an error. It asks for a frame olderBackoff on and, at that frame, has the step or the
+// waiting play or forward ask for its pages again.
+func (s *Shell) replayRetry(gtx layout.Context) {
+	rp := &s.rp
+	stuck := rp.waiting
+	for _, sl := range s.slots {
+		rs := &sl.replay
+		if !s.replaying(sl) {
+			continue
+		}
+		if rs.waitLoad || rs.ask.kind != noPage || rs.lower.asked.kind != noPage {
+			rp.retryAt = time.Time{} // on its way: its end wakes the window
+			return
+		}
+		stuck = stuck || rp.stepping && !rs.cutOK
+	}
+	if !stuck {
+		rp.retryAt = time.Time{}
+		return
+	}
+	if rp.retryAt.IsZero() {
+		rp.retryAt = gtx.Now.Add(olderBackoff)
+	}
+	if gtx.Now.Before(rp.retryAt) {
+		gtx.Execute(op.InvalidateCmd{At: rp.retryAt})
+		return
+	}
+	rp.retryAt, rp.waiting = time.Time{}, false
+	if rp.stepping {
+		s.forEachSlot(func(sl *slot) {
+			if s.replaying(sl) && !s.replay.cutOK {
+				s.prepareCut()
+			}
+		})
+		s.tryApply()
 	}
 }
 
