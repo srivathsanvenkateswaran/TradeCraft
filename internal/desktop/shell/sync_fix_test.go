@@ -62,15 +62,8 @@ func TestAZeroBarLoadClearsTheFollowersWait(t *testing.T) {
 	ts.data.bars = nil
 	ts.data.mu.Unlock()
 	ts.within(sl, func() { ts.load(sl.shown.Symbol, "30m", 100) })
-	waitForAll2 := func() {
-		for range 50 {
-			ts.w.Frame()
-			if !sl.loads.Busy() && !ts.queue.waits(sl) && sl.follow.tab == nil {
-				return
-			}
-		}
-	}
-	waitForAll2()
+	waitFor(t, ts, "the load to end", func() bool { return !sl.loads.Busy() && !ts.queue.waits(sl) && sl.loads.Pending() == "" })
+	ts.w.Frame()
 	if sl.follow.tab != nil {
 		t.Error("the follower keeps its wait after a load with no bars")
 	}
