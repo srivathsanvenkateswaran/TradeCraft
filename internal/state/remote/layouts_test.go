@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -123,15 +124,16 @@ func TestThePageSendsNoMirrorKeys(t *testing.T) {
 	sent(t, srv, `{"layouts":{"A":{"name":"a","layout":"2h","panes":[{"symbol":"A1"},{"symbol":"A2"}],"active":1}}}`)
 	srv.Let(1)
 	same(t, "the server", srv.Stored(), view(s))
-	// Whatever code of the page writes the mirror itself: it is derived over, and nothing is sent.
-	s.Update("page", func(st *state.State) { st.Panes = []state.Pane{{Symbol: ptr("mine")}}; st.Layout = ptr("16") })
-	clock.Advance(60 * sec)
-	sent(t, srv, `{"layouts":{"A":{"name":"a","layout":"2h","panes":[{"symbol":"A1"},{"symbol":"A2"}],"active":1}}}`)
-	same(t, "the server", srv.Stored(), view(s))
-	// Opening another layout sends its id, and the sync switches that today's browser reads, with the settings.
+	// Opening another layout sends its id alone: the sync switches that today's browser reads are the
+	// layout's, and the server derives them as the page did.
 	s.Update("page", func(st *state.State) { st.LayoutID = ptr("B") })
+	s.View(func(st *state.State) {
+		if !*st.Settings.SyncSymbol {
+			t.Errorf("the page's mirror is %s", compact(st))
+		}
+	})
 	clock.Advance(400 * ms)
-	if got := srv.Patches()[1]; got != `{"settings":{"theme":"dark","syncCrosshair":true,"syncSymbol":true},"layoutId":"B"}` {
+	if got := srv.Patches()[1]; got != `{"layoutId":"B"}` {
 		t.Errorf("the PATCH is %s", got)
 	}
 	srv.Let(1)
@@ -331,4 +333,94 @@ func TestABrokenLayoutEditIsUndone(t *testing.T) {
 	same(t, "the page", view(s), withLayouts)
 	clock.Advance(60 * sec)
 	sent(t, srv)
+}
+
+// untimed is a PATCH without the times that the page wrote its layouts at.
+func untimed(body string) string {
+	return regexp.MustCompile(`,"(updated|opened)":\d+`).ReplaceAllString(body, "")
+}
+
+// The shell in the page edits the charts in the top-level keys, as on a state without layouts. On a state
+// with layouts that is an edit of the open layout, which is what the page sends.
+func TestThePagesChartEditGoesIntoTheOpenLayout(t *testing.T) {
+	s, srv, clock, said := page(t, withLayouts)
+	heard := hear(s)
+	s.Update("page", func(st *state.State) { st.Panes[0].Symbol = ptr("NEW") })
+	heardIs(t, heard, state.Change{Origin: "page", Keys: []string{"layouts", "panes"}, IDs: map[string][]string{"layouts": {"A"}}})
+	s.View(func(st *state.State) {
+		if *st.Panes[0].Symbol != "NEW" {
+			t.Errorf("the page's mirror is %s", compact(st))
+		}
+	})
+	clock.Advance(400 * ms)
+	got := srv.Patches()
+	if len(got) != 1 {
+		t.Fatalf("the PATCHes are %q", got)
+	}
+	same(t, "the PATCH", untimed(got[0]), `{"layouts":{"A":{"name":"a","layout":"s","panes":[{"symbol":"NEW"}],"active":0}}}`)
+	srv.Let(1)
+	same(t, "the server", srv.Stored(), view(s))
+	// A sync switch and the grid, with a setting that isn't the layout's: the settings go for the theme.
+	s.Update("page", func(st *state.State) {
+		st.Settings.SyncCrosshair, st.Settings.Theme = ptr(false), ptr("light")
+		st.Layout = ptr("16")
+	})
+	clock.Advance(400 * ms)
+	same(t, "the PATCH", untimed(srv.Patches()[1]), `{"settings":{"theme":"light","syncCrosshair":false,"syncSymbol":false},`+
+		`"layouts":{"A":{"name":"a","layout":"16c4","panes":[{"symbol":"NEW"}],"active":0,"sync":{"crosshair":false}}}}`)
+	srv.Let(1)
+	same(t, "the server", srv.Stored(), view(s))
+	// A sync switch alone is the layout's alone.
+	s.Update("page", func(st *state.State) { st.Settings.SyncSymbol = ptr(true) })
+	clock.Advance(400 * ms)
+	same(t, "the PATCH", untimed(srv.Patches()[2]), `{"layouts":{"A":{"name":"a","layout":"16c4","panes":[{"symbol":"NEW"}],"active":0,"sync":{"symbol":true,"crosshair":false}}}}`)
+	srv.Let(1)
+	same(t, "the server", srv.Stored(), view(s))
+	if !s.Leave() || len(*said) != 0 {
+		t.Errorf("the page isn't at rest, or said %q", *said)
+	}
+}
+
+// The theme was changed elsewhere and the page hasn't heard of it yet. Opening a layout changes the two
+// sync switches in the page's settings, and its settings with the old theme aren't sent for that.
+func TestOpeningALayoutDoesntSendTheSettings(t *testing.T) {
+	s, srv, clock, _ := page(t, withLayouts)
+	srv.Set(`{"settings":{"theme":"light","syncCrosshair":true,"syncSymbol":false}}`)
+	s.Update("page", func(st *state.State) { st.LayoutID = ptr("B") })
+	clock.Advance(400 * ms)
+	sent(t, srv, `{"layoutId":"B"}`)
+	srv.Let(1)
+	if got := srv.Stored(); !strings.Contains(got, `"settings":{"theme":"light","syncCrosshair":true,"syncSymbol":true}`) || !strings.Contains(got, `"layoutId":"B"`) {
+		t.Errorf("the server has %s", got)
+	}
+	// The page learns of the theme, and the two agree.
+	s.Remote("desktop", []string{"settings"})
+	same(t, "the page", view(s), srv.Stored())
+	if !s.Leave() {
+		t.Error("the page isn't at rest")
+	}
+}
+
+// The page makes the first layout of a state that keeps its charts in the top-level keys, without saying
+// which is open. The charts become a layout of their own, and the server gets both with its id.
+func TestThePagesFirstLayoutKeepsTheCharts(t *testing.T) {
+	s, srv, clock, _ := page(t, `{"layout":"2v","panes":[{"symbol":"P1"},{"symbol":"P2"}],"active":1,"settings":{"theme":"dark"}}`)
+	s.Update("page", func(st *state.State) {
+		st.Layouts = state.NewOrdered[state.Layout]()
+		st.Layouts.Set("X", state.Layout{Name: ptr("x")})
+	})
+	var id string
+	s.View(func(st *state.State) {
+		id = *st.LayoutID
+		l, _ := st.Layouts.Get(id)
+		if id == "X" || len(l.Panes) != 2 || *l.Grid != "2h" || len(st.Panes) != 2 || *st.Layout != "2v" {
+			t.Errorf("the page has %s", compact(st))
+		}
+	})
+	clock.Advance(400 * ms)
+	srv.Let(1)
+	same(t, "the server", srv.Stored(), view(s))
+	if got := srv.Patches(); len(got) != 1 || !strings.Contains(got[0], `"layoutId":"`+id+`"`) || strings.Contains(got[0], `"panes":[{"symbol":"P1"},{"symbol":"P2"}],"active":1,"settings"`) {
+		t.Errorf("the PATCHes are %q", got)
+	}
 }

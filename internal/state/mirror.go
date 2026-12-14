@@ -1,6 +1,8 @@
 package state
 
 import (
+	"bytes"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -201,4 +203,168 @@ func sameLayout(a, b Layout) bool {
 	c.write(x, a)
 	c.write(y, b)
 	return x.err == nil && y.err == nil && string(x.b) == string(y.b)
+}
+
+// ChartsLayout is the layout that a state keeps in its top-level keys while it has no layouts: its grid
+// through GridOfBrowser, its panes, its active chart, and of the sync switches those that the settings
+// have. It has no name, and at, in ms since 1970, as the time it was written and opened. ok is false for a
+// state without "layout", "panes" and "active": there are no charts to make a layout of.
+func ChartsLayout(s *State, at float64) (l Layout, ok bool) {
+	if s.Layout == nil && s.Panes == nil && s.Active == nil {
+		return Layout{}, false
+	}
+	updated, opened := at, at
+	l = Layout{Panes: cloneSlice(s.Panes, Pane.clone), Active: clonePtr(s.Active), Updated: &updated, Opened: &opened}
+	if s.Layout != nil {
+		grid, splits := GridOfBrowser(*s.Layout)
+		l.Grid, l.Splits = &grid, splits
+	}
+	if set := s.Settings; set != nil && (set.SyncSymbol != nil || set.SyncCrosshair != nil) {
+		l.Sync = &Sync{Symbol: clonePtr(set.SyncSymbol), Crosshair: clonePtr(set.SyncCrosshair)}
+	}
+	return l, true
+}
+
+// adoptCharts is for a state that has just got its first layouts from a writer that didn't move the
+// top-level charts into one. charts, the layout of those charts (ChartsLayout), joins the layouts under a
+// new id and is the open one, so that the mirror goes on showing them. When layoutId names a layout the
+// writer has said which one is open, as the app's own migration does (layouts.Ensure), and nothing is
+// added.
+func adoptCharts(s *State, charts Layout) {
+	if s.LayoutID != nil {
+		if _, ok := s.Layouts.Get(*s.LayoutID); ok {
+			return
+		}
+	}
+	id := newLayoutID(s.Layouts.Taken)
+	s.Layouts.Set(id, charts)
+	s.LayoutID = &id
+}
+
+// randRead fills b with random bytes. A variable for the tests.
+var randRead = rand.Read
+
+// newLayoutID is eight letters and digits, drawn again while taken says the id is in use, as the app's
+// layouts.NewID makes them.
+func newLayoutID(taken func(id string) bool) string {
+	const chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+	for {
+		id := make([]byte, 0, 8)
+		for len(id) < cap(id) {
+			var b [16]byte
+			randRead(b[:]) // crypto/rand's Read doesn't fail
+			for _, x := range b {
+				// 248 is the most of the 256 values that the 62 characters share evenly.
+				if x < 248 && len(id) < cap(id) {
+					id = append(id, chars[int(x)%len(chars)])
+				}
+			}
+		}
+		if !taken(string(id)) {
+			return string(id)
+		}
+	}
+}
+
+// SettleMirror is what a store does to its state after a function changed it, in the place of DeriveMirror.
+// open and had are the state's OpenLayoutID from before the change, and before gives the JSON that a
+// top-level key had then.
+//
+// The shell and the page still edit the charts where a state without layouts has them: in the top-level
+// "layout", "panes" and "active", and in the settings' syncSymbol and syncCrosshair. On a state with
+// layouts those are the mirror, and the mirror derived from the layouts would undo the edit. So what the
+// function changed there goes into the working copy of the layout that was open before it, as a patch of
+// today's browser version does (PatchFrom), and then the mirror is derived. A function that edits the
+// layouts themselves leaves the top-level keys as they were, and nothing is moved.
+//
+// When the function gave a state without layouts its first ones and didn't say which is open, the
+// top-level charts become a layout too (adoptCharts) and aren't lost under the mirror of another.
+func SettleMirror(s *State, open string, had bool, before func(key string) json.RawMessage) {
+	if !s.HasLayouts() {
+		return
+	}
+	if !had {
+		if charts, ok := ChartsLayout(s, nowMS()); ok {
+			adoptCharts(s, charts)
+		}
+		DeriveMirror(s)
+		return
+	}
+	edit := map[string]json.RawMessage{}
+	eachMember(s, func(key string, _ bool, write func(*writer)) {
+		if !slices.Contains(mirrorKeys, key) {
+			return
+		}
+		w := &writer{}
+		write(w)
+		if w.err == nil && !bytes.Equal(w.b, before(key)) {
+			edit[key] = w.b
+		}
+	})
+	if now := s.Settings; now != nil {
+		was, _ := recordCodec[Settings]().read(before("settings"))
+		sent := Settings{}
+		if now.SyncSymbol != nil && (was.SyncSymbol == nil || *was.SyncSymbol != *now.SyncSymbol) {
+			sent.SyncSymbol = now.SyncSymbol
+		}
+		if now.SyncCrosshair != nil && (was.SyncCrosshair == nil || *was.SyncCrosshair != *now.SyncCrosshair) {
+			sent.SyncCrosshair = now.SyncCrosshair
+		}
+		if sent.SyncSymbol != nil || sent.SyncCrosshair != nil {
+			w := &writer{}
+			recordCodec[Settings]().write(w, sent)
+			edit["settings"] = w.b
+		}
+	}
+	if len(edit) > 0 {
+		autosave := s.Settings == nil || s.Settings.Autosave == nil || *s.Settings.Autosave
+		if l, ok := s.Layouts.Get(open); ok && applyBrowser(&l, edit, autosave) {
+			s.Layouts.Set(open, l)
+		}
+	}
+	DeriveMirror(s)
+}
+
+// MirrorIsDerived reports whether the mirror keys and the two sync switches of a state with layouts are
+// what DeriveMirror makes of its layouts. They aren't after a build from before layouts edited the charts
+// in a file that had some: it kept "layouts" as a key it didn't know and wrote the top-level keys. A state
+// without layouts has no mirror, and the answer is true.
+func MirrorIsDerived(s *State) bool {
+	if !s.HasLayouts() {
+		return true
+	}
+	c := s.Clone()
+	DeriveMirror(c)
+	return mirrorText(s) == mirrorText(c)
+}
+
+// mirrorText is the JSON of what DeriveMirror sets, for comparing.
+func mirrorText(s *State) string {
+	w := &writer{}
+	eachMember(s, func(key string, _ bool, write func(*writer)) {
+		if slices.Contains(mirrorKeys, key) {
+			w.key(1, key)
+			write(w)
+		}
+	})
+	if set := s.Settings; set != nil {
+		recordCodec[Settings]().write(w, Settings{SyncSymbol: set.SyncSymbol, SyncCrosshair: set.SyncCrosshair})
+	}
+	return string(w.b)
+}
+
+// SameButSync reports whether two "settings" values differ at most in syncSymbol and syncCrosshair, the
+// two that are derived from the open layout on a state with layouts. False when either isn't settings.
+func SameButSync(a, b json.RawMessage) bool {
+	c := recordCodec[Settings]()
+	x, ok := c.read(bytes.Clone(a))
+	y, also := c.read(bytes.Clone(b))
+	if !ok || !also {
+		return false
+	}
+	x.SyncSymbol, x.SyncCrosshair, y.SyncSymbol, y.SyncCrosshair = nil, nil, nil, nil
+	p, q := &writer{}, &writer{}
+	c.write(p, x)
+	c.write(q, y)
+	return p.err == nil && q.err == nil && bytes.Equal(p.b, q.b)
 }

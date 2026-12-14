@@ -236,9 +236,6 @@ func TestTheMirrorIsDerivedInTheSameUpdate(t *testing.T) {
 		t.Fatal(err)
 	}
 	isJSON(t, "the file", file(t, dir), string(st.Raw()))
-	// The mirror isn't the app's to write: what an Update puts there is derived over.
-	st.Update("desktop", func(s *State) { s.Panes = []Pane{{Symbol: ptr("mine")}} })
-	isJSON(t, "the mirror's panes", st.Get("panes"), `[{"symbol":"B1"},{"symbol":"B2"}]`)
 }
 
 func TestTwoLayoutsPatchedAtOnceKeepBoth(t *testing.T) {
@@ -684,5 +681,234 @@ func TestAnOddMirrorIsPutRightByTheFirstChange(t *testing.T) {
 	is(t, st, dir, `{"layout":"2h","panes":[{"symbol":"A1"}],"watchlists":{},"settings":{"syncCrosshair":true,"syncSymbol":false},"layoutId":"A","layouts":{"A":{"layout":"2v","panes":[{"symbol":"A1"}]}}}`)
 	if got := kept(t, dir); len(got) != 1 {
 		t.Errorf("the state with the layout that was no grid id isn't kept: %q", got)
+	}
+}
+
+// The shell edits the charts in the top-level keys, as on a state without layouts. On a state with layouts
+// its edit is an edit of the open layout.
+func TestTheDesktopsChartEditsGoIntoTheOpenLayout(t *testing.T) {
+	st, dir := layoutsStore(t)
+	var got []Change
+	st.Subscribe(func(c Change) { got = append(got, c) })
+	st.Update("desktop", func(s *State) { s.Panes[0].Symbol = ptr("NEW") })
+	want := []Change{{Origin: "desktop", Keys: []string{"layouts", "panes"}, IDs: map[string][]string{"layouts": {"A"}}}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("heard %+v", got)
+	}
+	isJSON(t, "the mirror's panes", st.Get("panes"), `[{"symbol":"NEW"}]`)
+	isJSON(t, "A", []byte(layoutText(t, st, "A")), `{"name":"a","layout":"s","panes":[{"symbol":"NEW"}],"active":0,"updated":1000}`)
+	b := layoutText(t, st, "B")
+	// The two sync switches are the layout's too.
+	st.Update("desktop", func(s *State) { s.Settings.SyncCrosshair = ptr(false); s.Settings.Theme = ptr("light") })
+	isJSON(t, "the settings", st.Get("settings"), `{"theme":"light","syncCrosshair":false,"syncSymbol":false}`)
+	isJSON(t, "A", []byte(layoutText(t, st, "A")), `{"name":"a","layout":"s","panes":[{"symbol":"NEW"}],"active":0,"sync":{"crosshair":false},"updated":1000}`)
+	// The grid, in TradingView's id, and the active chart.
+	st.Update("desktop", func(s *State) {
+		s.Layout, s.Active = ptr("2v"), ptr(1)
+		s.Panes = append(s.Panes, Pane{Symbol: ptr("TWO")})
+	})
+	isJSON(t, "A", []byte(layoutText(t, st, "A")), `{"name":"a","layout":"2h","panes":[{"symbol":"NEW"},{"symbol":"TWO"}],"active":1,"sync":{"crosshair":false},"updated":1000}`)
+	isJSON(t, "the mirror's grid", st.Get("layout"), `"2v"`)
+	if now := layoutText(t, st, "B"); now != b {
+		t.Errorf("B is %s, and was %s", now, b)
+	}
+	if err := st.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	isJSON(t, "the file", file(t, dir), string(st.Raw()))
+	if got := kept(t, dir); len(got) != 0 {
+		t.Errorf("copies were kept: %q", got)
+	}
+}
+
+// With autosave off the shell's edit is in the layout's draft, and an edit in the change that opens another
+// layout is of the one that was open.
+func TestTheDesktopsChartEditGoesIntoTheDraftAndTheLayoutThatWasOpen(t *testing.T) {
+	st, _ := layoutsStore(t)
+	st.Update("desktop", func(s *State) { s.Settings.Autosave = ptr(false) })
+	st.Update("desktop", func(s *State) {
+		s.Panes[0].Symbol = ptr("NEW")
+		s.LayoutID = ptr("B")
+	})
+	isJSON(t, "A", []byte(layoutText(t, st, "A")), `{"name":"a","layout":"s","panes":[{"symbol":"A1"}],"active":0,`+
+		`"draft":{"layout":"s","panes":[{"symbol":"NEW"}],"active":0}}`)
+	isJSON(t, "the mirror's panes", st.Get("panes"), `[{"symbol":"B1"},{"symbol":"B2"}]`)
+	// An edit of a layout itself isn't undone by the mirror from before it, nor is its sync.
+	st.Update("desktop", func(s *State) {
+		b, _ := s.Layouts.Get("B")
+		b.Panes = []Pane{{Symbol: ptr("B9")}}
+		b.Sync = &Sync{Symbol: ptr(false)}
+		s.Layouts.Set("B", b)
+	})
+	isJSON(t, "the mirror's panes", st.Get("panes"), `[{"symbol":"B9"}]`)
+	isJSON(t, "the settings", st.Get("settings"), `{"theme":"dark","syncCrosshair":true,"syncSymbol":false,"autosave":false}`)
+}
+
+// fourCharts is a state from before layouts.
+const fourCharts = `{"layout":"4","panes":[{"symbol":"P1"},{"symbol":"P2"},{"symbol":"P3"},{"symbol":"P4"}],"active":2,` +
+	`"settings":{"theme":"dark","syncSymbol":true}}`
+
+// madeLayout is the id and the JSON of the one layout of the store that isn't among known.
+func madeLayout(t *testing.T, st *Store, known ...string) (id, text string) {
+	t.Helper()
+	var all map[string]json.RawMessage
+	if err := json.Unmarshal(st.Get("layouts"), &all); err != nil {
+		t.Fatal(err)
+	}
+	for k, v := range all {
+		if !slices.Contains(known, k) {
+			if id != "" {
+				t.Fatalf("the layouts are %s", st.Get("layouts"))
+			}
+			id, text = k, string(v)
+		}
+	}
+	if len(id) != 8 {
+		t.Fatalf("the layout made of the charts has the id %q: %s", id, st.Get("layouts"))
+	}
+	return id, text
+}
+
+const chartsAsALayout = `{"layout":"4","panes":[{"symbol":"P1"},{"symbol":"P2"},{"symbol":"P3"},{"symbol":"P4"}],"active":2,` +
+	`"sync":{"symbol":true},"updated":1000,"opened":1000}`
+
+func chartsStore(t *testing.T) (*Store, string) {
+	t.Helper()
+	delay(t, time.Hour)
+	old := nowMS
+	nowMS = func() float64 { return 1000 }
+	t.Cleanup(func() { nowMS = old })
+	dir := t.TempDir()
+	write(t, dir, fourCharts)
+	return open(t, dir), dir
+}
+
+// A program that follows docs/api.md sends a layout to a state that has none yet. The charts that the
+// top-level keys had become a layout too, the open one, and the state from before is kept.
+func TestAPatchThatAddsTheFirstLayoutKeepsTheCharts(t *testing.T) {
+	st, dir := chartsStore(t)
+	mustPatch(t, st, `{"layouts":{"X":{"name":"x"}}}`)
+	id, text := madeLayout(t, st, "X")
+	isJSON(t, "the layout of the charts", []byte(text), chartsAsALayout)
+	is(t, st, dir, `{"layout":"4","panes":[{"symbol":"P1"},{"symbol":"P2"},{"symbol":"P3"},{"symbol":"P4"}],"active":2,`+
+		`"settings":{"theme":"dark","syncCrosshair":true,"syncSymbol":true},"layoutId":"`+id+`","layouts":{"X":{"name":"x"},"`+id+`":`+chartsAsALayout+`}}`)
+	got := kept(t, dir)
+	if len(got) != 1 {
+		t.Fatalf("%d copies are kept: %q", len(got), got)
+	}
+	isJSON(t, "the copy", []byte(got[0]), fourCharts)
+	// From here on the state has layouts, and nothing more is made or kept.
+	mustPatch(t, st, `{"layouts":{"Y":{"name":"y"}}}`)
+	madeLayout(t, st, "X", "Y")
+	if got := kept(t, dir); len(got) != 1 {
+		t.Errorf("%d copies are kept", len(got))
+	}
+}
+
+// The app's own migration puts the charts in a layout and names it in layoutId. Nothing is added to that,
+// and a copy is kept all the same: the charts that the sender put in its layout are the sender's.
+func TestAPatchThatNamesTheOpenLayoutAddsNone(t *testing.T) {
+	st, dir := chartsStore(t)
+	mustPatch(t, st, `{"layoutId":"X","layouts":{"X":{"name":"x","layout":"s","panes":[{"symbol":"X1"}]}}}`)
+	is(t, st, dir, `{"layout":"1","panes":[{"symbol":"X1"}],"settings":{"theme":"dark","syncCrosshair":true,"syncSymbol":false},`+
+		`"layoutId":"X","layouts":{"X":{"name":"x","layout":"s","panes":[{"symbol":"X1"}]}}}`)
+	got := kept(t, dir)
+	if len(got) != 1 {
+		t.Fatalf("%d copies are kept: %q", len(got), got)
+	}
+	isJSON(t, "the copy", []byte(got[0]), fourCharts)
+}
+
+// A state without charts has nothing to make a layout of, or to keep.
+func TestAFirstLayoutOnAStateWithoutCharts(t *testing.T) {
+	delay(t, time.Hour)
+	dir := t.TempDir()
+	write(t, dir, `{"watchlists":{"Main":["X"]}}`)
+	st := open(t, dir)
+	mustPatch(t, st, `{"layouts":{"X":{"name":"x"}}}`)
+	is(t, st, dir, `{"watchlists":{"Main":["X"]},"settings":{"syncCrosshair":true,"syncSymbol":false},"layouts":{"X":{"name":"x"}}}`)
+	if got := kept(t, dir); len(got) != 0 {
+		t.Errorf("copies were kept: %q", got)
+	}
+}
+
+// Code of the app that makes a layout without the migration (layouts.Ensure) loses no charts either.
+func TestAnUpdateThatAddsTheFirstLayoutKeepsTheCharts(t *testing.T) {
+	st, _ := chartsStore(t)
+	st.Update("desktop", func(s *State) {
+		s.Layouts = NewOrdered[Layout]()
+		s.Layouts.Set("X", Layout{Name: ptr("x")})
+	})
+	id, text := madeLayout(t, st, "X")
+	isJSON(t, "the layout of the charts", []byte(text), chartsAsALayout)
+	isJSON(t, "layoutId", st.Get("layoutId"), `"`+id+`"`)
+	isJSON(t, "the mirror's panes", st.Get("panes"), `[{"symbol":"P1"},{"symbol":"P2"},{"symbol":"P3"},{"symbol":"P4"}]`)
+	// With the open layout named, the charts are where the code put them.
+	st, _ = chartsStore(t)
+	st.Update("desktop", func(s *State) {
+		s.Layouts = NewOrdered[Layout]()
+		s.Layouts.Set("X", Layout{Name: ptr("x"), Panes: []Pane{{Symbol: ptr("X1")}}})
+		s.LayoutID = ptr("X")
+	})
+	isJSON(t, "the layouts", st.Get("layouts"), `{"X":{"name":"x","panes":[{"symbol":"X1"}]}}`)
+}
+
+// A version from before layouts kept "layouts" as a key it didn't know and edited the top-level charts. The
+// next change here shows the open layout's charts again, and the state with that edit is kept.
+func TestChartsEditedByAnOlderVersionAreKeptInACopy(t *testing.T) {
+	const edited = `{"layout":"1","panes":[{"symbol":"OLDER"}],"active":0,"settings":{"syncCrosshair":true,"syncSymbol":false},` +
+		`"layoutId":"A","layouts":{"A":{"layout":"s","panes":[{"symbol":"A1"}],"active":0}}}`
+	for name, change := range map[string]func(t *testing.T, st *Store){
+		"a patch": func(t *testing.T, st *Store) { mustPatch(t, st, `{"watchlists":{"Main":["X"]}}`) },
+		"an update": func(t *testing.T, st *Store) {
+			st.Update("desktop", func(s *State) { s.ActiveWatchlist = ptr("Main") })
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			delay(t, time.Hour)
+			quiet(t)
+			dir := t.TempDir()
+			write(t, dir, edited)
+			st := open(t, dir)
+			change(t, st)
+			if err := st.Flush(); err != nil {
+				t.Fatal(err)
+			}
+			isJSON(t, "the mirror's panes", st.Get("panes"), `[{"symbol":"A1"}]`)
+			got := kept(t, dir)
+			if len(got) != 1 {
+				t.Fatalf("%d copies are kept: %q", len(got), got)
+			}
+			isJSON(t, "the copy", []byte(got[0]), edited)
+			// Once: the mirror is the layout's from here on.
+			mustPatch(t, st, `{"watchlistShowAll":true}`)
+			if got := kept(t, dir); len(got) != 1 {
+				t.Errorf("%d copies are kept", len(got))
+			}
+		})
+	}
+	// A state whose mirror is its layout's keeps nothing.
+	st, dir := layoutsStore(t)
+	mustPatch(t, st, `{"watchlistShowAll":true}`)
+	if got := kept(t, dir); len(got) != 0 {
+		t.Errorf("copies were kept: %q", got)
+	}
+}
+
+func TestSameButSync(t *testing.T) {
+	for _, c := range []struct {
+		a, b string
+		want bool
+	}{
+		{`{"theme":"dark","syncSymbol":true,"x":1}`, `{"theme":"dark","syncCrosshair":false,"x":1}`, true},
+		{`{"theme":"dark"}`, `{"theme":"dark"}`, true},
+		{`{"theme":"dark","syncSymbol":true}`, `{"theme":"light","syncSymbol":true}`, false},
+		{`{"theme":"dark"}`, `{"theme":"dark","x":1}`, false},
+		{`{"theme":"dark"}`, ``, false},
+		{`7`, `7`, false},
+	} {
+		if got := SameButSync(json.RawMessage(c.a), json.RawMessage(c.b)); got != c.want {
+			t.Errorf("SameButSync(%s, %s) is %v", c.a, c.b, got)
+		}
 	}
 }

@@ -67,13 +67,16 @@ type Store struct {
 	// replaced is the parts from before a change that lost a value that didn't fit its type, or nil.
 	// They go to toKeep.
 	replaced map[string]json.RawMessage
-	changes  uint64 // how often Update changed the state
-	saved    uint64 // the value of changes that the file has
-	timer    *time.Timer
-	closed   bool
-	subs     []*func(Change)
-	untold   []Change // the changes that the subscribers haven't heard of yet, oldest first
-	telling  bool     // a goroutine is calling the subscribers
+	// astray: the file's top-level charts weren't the mirror of its layouts when it was read (see
+	// MirrorIsDerived). The first change derives the mirror over them, and keeps the state from before.
+	astray  bool
+	changes uint64 // how often Update changed the state
+	saved   uint64 // the value of changes that the file has
+	timer   *time.Timer
+	closed  bool
+	subs    []*func(Change)
+	untold  []Change // the changes that the subscribers haven't heard of yet, oldest first
+	telling bool     // a goroutine is calling the subscribers
 }
 
 // Open reads the state of a data folder. No file is an empty state. When the file isn't a JSON object
@@ -107,6 +110,9 @@ func Open(dataDir string) (*Store, error) {
 		}
 	}
 	s.parts = partsOf(encode(s.state))
+	if s.astray = !MirrorIsDerived(s.state); s.astray {
+		log.Printf("%s has charts that aren't in its open layout, from a version that knew no layouts. The next save shows the layout's again and keeps the file as %s.bad-<time>", s.file, File)
+	}
 	return s, nil
 }
 
@@ -293,13 +299,15 @@ func (s *Store) patch(origin, layout string, patch map[string]json.RawMessage, r
 	if err != nil {
 		return err
 	}
-	if replacesOdd(oddKeys, written) || odd.lostIn(values, func(key string) bool { return written[key] != nil }) || dropsLayouts(parts, written) {
-		s.mu.Lock()
+	s.mu.Lock()
+	if s.astray || replacesOdd(oddKeys, written) || odd.lostIn(values, func(key string) bool { return written[key] != nil }) ||
+		dropsLayouts(parts, written) || gainsLayouts(parts, written) {
 		if s.replaced == nil {
 			s.replaced = parts
 		}
-		s.mu.Unlock()
+		s.astray = false
 	}
+	s.mu.Unlock()
 	if err := s.write(with(parts, written)); err != nil {
 		return err
 	}
@@ -357,6 +365,17 @@ func dropsLayouts(parts, written map[string]json.RawMessage) bool {
 	return !object && len(had) > 0
 }
 
+// gainsLayouts reports whether written gives its first layouts to a state that keeps charts in its
+// top-level keys. Those keys are the mirror from here on. Their charts are in a layout by then, the one the
+// writer made of them or the one resolve did, and the state from before is kept beside the file all the
+// same: it is the last one that a version from before layouts reads as it was left.
+func gainsLayouts(parts, written map[string]json.RawMessage) bool {
+	had, _ := members(parts["layouts"])
+	got, _ := members(written["layouts"])
+	charts := slices.ContainsFunc(mirrorKeys, func(k string) bool { return parts[k] != nil })
+	return len(had) == 0 && len(got) > 0 && charts
+}
+
 // oddKeys is the top-level keys with a field whose stored value doesn't fit its type. The caller holds mu.
 func (s *Store) oddKeys() (keys []string) {
 	fields, _ := s.state.fields()
@@ -410,6 +429,10 @@ var mirrorInputs = append([]string{"layouts", "layoutId", "settings"}, mirrorKey
 // PatchFrom): a State that has the new values of the keys that change, and their JSON, nil for a key that
 // goes. Beside the patch's own keys these are, on a state with layouts, the sender's layout and whatever
 // of the mirror is another afterwards.
+//
+// A patch that gives a state its first layouts doesn't lose the charts that the top-level keys had: unless
+// its layoutId names one of the layouts, as the app's own migration does, they become a layout of their
+// own, which is the open one (adoptCharts).
 func resolve(parts map[string]json.RawMessage, layout string, patch map[string]json.RawMessage) (*State, map[string]json.RawMessage, error) {
 	st := &State{}
 	_, sent := patch["layouts"]
@@ -421,6 +444,12 @@ func resolve(parts map[string]json.RawMessage, layout string, patch map[string]j
 				setMember(fields, extra, k, bytes.Clone(v))
 			}
 		}
+	}
+	// The charts of a state without layouts, which this patch may give its first ones.
+	had := st.HasLayouts()
+	charts, adopt := Layout{}, false
+	if !had && sent {
+		charts, adopt = ChartsLayout(st, nowMS())
 	}
 	// What goes into the sender's layout instead of the top level.
 	p, browser := patch, map[string]json.RawMessage{}
@@ -443,6 +472,9 @@ func resolve(parts map[string]json.RawMessage, layout string, patch map[string]j
 		}
 	}
 	st.merge(func(key string) json.RawMessage { return parts[key] }, p)
+	if adopt && st.HasLayouts() {
+		adoptCharts(st, charts)
+	}
 	if len(browser) > 0 {
 		autosave := st.Settings == nil || st.Settings.Autosave == nil || *st.Settings.Autosave
 		if l, ok := st.Layouts.Get(layout); ok && applyBrowser(&l, browser, autosave) {
@@ -525,8 +557,11 @@ func (s *Store) update(origin string, fn func(*State)) {
 		return
 	}
 	odd := oddMembers(s.state)
+	open, had := s.state.OpenLayoutID()
 	fn(s.state)
-	DeriveMirror(s.state) // of the open layout, in the same change
+	// The mirror of the open layout, in the same change, after what fn changed at the top level is in
+	// the layout that was open.
+	SettleMirror(s.state, open, had, func(key string) json.RawMessage { return s.parts[key] })
 	written := encode(s.state)
 	fields, extra := s.state.fields()
 	replaced := odd.lostIn(s.state, func(string) bool { return true })
@@ -551,9 +586,10 @@ func (s *Store) update(origin string, fn func(*State)) {
 	if !s.changed(origin, old) {
 		return
 	}
-	if replaced && s.replaced == nil {
+	if (replaced || s.astray) && s.replaced == nil {
 		s.replaced = old
 	}
+	s.astray = false
 	s.changes++
 	if s.timer == nil {
 		s.timer = time.AfterFunc(WriteDelay, s.saveLater)

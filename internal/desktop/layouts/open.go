@@ -126,26 +126,8 @@ func Ensure(st *state.State, now time.Time) string {
 	if st.Layouts == nil {
 		st.Layouts = state.NewOrdered[state.Layout]()
 	}
-	l := state.Layout{Panes: clonePanes(st.Panes), Updated: ms(now), Opened: ms(now)}
-	if st.Layout != nil {
-		grid, splits := state.GridOfBrowser(*st.Layout)
-		l.Grid, l.Splits = &grid, splits
-	}
-	if st.Active != nil {
-		active := *st.Active
-		l.Active = &active
-	}
-	if s := st.Settings; s != nil && (s.SyncSymbol != nil || s.SyncCrosshair != nil) {
-		l.Sync = &state.Sync{}
-		if s.SyncSymbol != nil {
-			v := *s.SyncSymbol
-			l.Sync.Symbol = &v
-		}
-		if s.SyncCrosshair != nil {
-			v := *s.SyncCrosshair
-			l.Sync.Crosshair = &v
-		}
-	}
+	l, _ := state.ChartsLayout(st, float64(now.UnixMilli()))
+	l.Updated, l.Opened = ms(now), ms(now) // also for a state without charts
 	id := NewID(st.Layouts.Taken)
 	st.Layouts.Set(id, l)
 	st.LayoutID = &id

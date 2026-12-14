@@ -278,8 +278,9 @@ func (s *Store) View(fn func(*state.State)) {
 // isn't JSON, the state goes back to what it was before fn and OnError says so.
 //
 // On a state with layouts the top-level "layout", "panes" and "active" are the mirror of the open layout,
-// which the store derives after fn as the server does (state.DeriveMirror), so that View agrees with the
-// server's. They are never sent: fn changes a layout, and the layouts go by id.
+// which the store derives after fn as the server does, so that View agrees with the server's. They are
+// never sent: the layouts go by id. fn changes a layout, or the top-level keys as on a state without
+// layouts, and then the store puts that change into the layout that was open (state.SettleMirror).
 func (s *Store) Update(origin string, fn func(*state.State)) {
 	if err := s.update(origin, fn); err != nil {
 		s.o.OnError(err)
@@ -290,8 +291,9 @@ func (s *Store) Update(origin string, fn func(*state.State)) {
 func (s *Store) update(origin string, fn func(*state.State)) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	open, had := s.state.OpenLayoutID()
 	fn(s.state)
-	state.DeriveMirror(s.state)
+	state.SettleMirror(s.state, open, had, func(key string) json.RawMessage { return s.now.keys[key] })
 	now, err := settled(s.state)
 	if err != nil {
 		s.state = restored(s.now)
@@ -311,7 +313,9 @@ func (s *Store) update(origin string, fn func(*state.State)) error {
 }
 
 // mirrorIsSent takes the mirror keys of a state with layouts for what the server has: it derives them
-// itself from the layouts it is sent, and the page never sends them. The caller holds mu.
+// itself from the layouts it is sent, and the page never sends them. So with the settings when all that
+// differs in them is syncSymbol and syncCrosshair, which are the open layout's: the page's settings would
+// go whole, over a theme that was changed elsewhere and that the page hasn't heard of. The caller holds mu.
 func (s *Store) mirrorIsSent() {
 	if !s.state.HasLayouts() {
 		return
@@ -322,6 +326,9 @@ func (s *Store) mirrorIsSent() {
 		} else {
 			delete(s.sent.keys, k)
 		}
+	}
+	if now, ok := s.now.keys["settings"]; ok && state.SameButSync(now, s.sent.keys["settings"]) {
+		s.sent.keys["settings"] = now
 	}
 }
 
