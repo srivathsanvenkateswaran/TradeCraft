@@ -334,6 +334,9 @@ func (c *Chart) legendButton(gtx layout.Context, f *frame, t legendTarget, r ima
 		paint.FillShape(gtx.Ops, fill, clip.UniformRRect(in, f.px(legendButtonR)).Op(gtx.Ops))
 		l.fills = append(l.fills, legendFill{in, fill})
 	}
+	if ic == nil {
+		return
+	}
 	px := f.px(size)
 	o := op.Offset(image.Pt(r.Min.X+(r.Dx()-px)/2, r.Min.Y+(r.Dy()-px)/2)).Push(gtx.Ops)
 	ic.Draw(gtx, unit.Dp(size), col)

@@ -49,7 +49,8 @@ func (s *Shell) nextUID() string { return newUID(s.cfg.Now(), int(uidSeq.Add(1)-
 
 // view is what the shell shows of the state, with the defaults filled in.
 type view struct {
-	Pane       int // index into state.Panes of the chart on screen
+	Pane       int    // index into state.Panes of the chart on screen
+	SyncGroup  string // the chart's sync tag, "" for none (H5)
 	Symbol, TF string
 	Type       chart.Type
 	TypeID     string // the pane's type as the state has it, "" for none; Type is candles for an unknown one
@@ -151,6 +152,7 @@ func slotViewOf(panes []state.Pane, p int) slotView {
 func (v *view) setPane(p slotView) {
 	v.Pane, v.Symbol, v.TF, v.TypeID, v.Type = p.Pane, p.Symbol, p.TF, p.TypeID, p.Type
 	v.Log, v.Scale, v.Inverted, v.Indicators = p.Log, p.Scale, p.Inverted, p.Indicators
+	v.SyncGroup = p.SyncGroup
 }
 
 // watchList is one watchlist of the view.

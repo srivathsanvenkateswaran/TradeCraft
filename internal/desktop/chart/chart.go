@@ -116,6 +116,11 @@ type Chart struct {
 	// indicators there. The app sets it when LegendEvents reports ActCollapse. Without an indicator on
 	// the price pane there is no button to show them again, and nothing is hidden.
 	LegendCollapsed bool
+	// SyncIcon shows the sync icon after the status line's prices (ActSync), and SyncTag says whether the chart
+	// has a sync tag, which the icon then shows as a disc of SyncTagColor in its place. The app sets them while
+	// the window has several charts (H5).
+	SyncIcon, SyncTag bool
+	SyncTagColor      color.NRGBA
 
 	leg        legendState               // see legend.go, legend_rows.go and legend_input.go
 	modes      scaleState                // the A and L buttons on the price axis (scalebuttons.go)

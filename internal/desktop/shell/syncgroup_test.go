@@ -3,6 +3,7 @@ package shell
 import (
 	"slices"
 	"testing"
+	"tradecraft/internal/desktop/chart"
 )
 
 const taggedCharts = `{"layout":"4","panes":[{"symbol":"X:A","tf":"1h","syncGroup":"🍎"},{"symbol":"X:B","tf":"4h"},` +
@@ -65,5 +66,50 @@ func TestClearingATag(t *testing.T) {
 	ts.setSyncGroup(ts.slots[0], "")
 	if o := ts.openLayout(); o.Panes[0].SyncGroup != nil || o.Panes[2].SyncGroup == nil {
 		t.Errorf("tags %v %v", o.Panes[0].SyncGroup, o.Panes[2].SyncGroup)
+	}
+}
+
+// syncButton moves the pointer along slot i's first legend row until it is on the sync button, and returns
+// where that is in the window.
+func (ts *testShell) syncButton(t *testing.T, i int) (float32, float32) {
+	t.Helper()
+	r := ts.slots[i].rect
+	y := float32(r.Min.Y + 14)
+	for x := float32(r.Min.X + 4); x < float32(r.Max.X-60); x += 3 {
+		ts.w.Move(x, y)
+		ts.w.Frame()
+		if act, _, ok := ts.slots[i].chart.LegendHover(); ok && act == chart.ActSync {
+			return x, y
+		}
+	}
+	t.Fatalf("no sync button in chart %d's status line", i)
+	return 0, 0
+}
+
+// The status line's icon opens the list of tags, and a pick sets the chart's tag in one update; the icon then
+// shows the tag's disc.
+func TestTheStatusLineSetsATag(t *testing.T) {
+	ts := gridShell(t, fourCharts)
+	x, y := ts.syncButton(t, 1)
+	ts.w.Click(x, y)
+	ts.w.Frame()
+	n := ts.changes(t)
+	if _, ok := ts.w.Find("Blue"); !ok {
+		t.Fatal("the list of tags isn't open")
+	}
+	press(t, ts.w, "Blue")
+	ts.w.Frame()
+	if o := ts.openLayout(); o.Panes[1].SyncGroup == nil || *o.Panes[1].SyncGroup != "🔵" || *n != 1 {
+		t.Errorf("tag %v after %d updates", o.Panes[1].SyncGroup, *n)
+	}
+	if !ts.slots[1].chart.SyncTag || ts.slots[0].chart.SyncTag {
+		t.Errorf("the discs are on %v %v", ts.slots[0].chart.SyncTag, ts.slots[1].chart.SyncTag)
+	}
+}
+
+func TestOneChartHasNoSyncButton(t *testing.T) {
+	ts := gridShell(t, "")
+	if ts.chart.SyncIcon {
+		t.Error("a window of one chart shows the sync icon")
 	}
 }

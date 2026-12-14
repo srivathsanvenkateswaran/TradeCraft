@@ -33,6 +33,7 @@ const (
 	chartPaneMenu chartMenuKind = iota
 	priceScaleMenu
 	timeScaleMenu
+	chartSyncMenu
 )
 
 // chartMenu is the open menu, what it is and what its rows act on.
