@@ -547,3 +547,39 @@ func TestTheDotsPulseUnderAModal(t *testing.T) {
 		t.Errorf("modal %v; the next frame is due %v at %v", ts.host.Modal(), due, at)
 	}
 }
+
+// In a chart area too low for the whole card the message keeps its title: the button goes first, then the line
+// under the title (P until measurements [P], a chart in a 4 × 4 grid). Whatever is drawn is inside the chart.
+func TestTheMessageFitsASmallChart(t *testing.T) {
+	for _, h := range []int{800, 190, 160, 130} {
+		ts := openTestShell(t, "", &memPrefs{}, image.Pt(1280, h), 1)
+		waitForLoad(t, ts.Shell, ts.w, ts.data)
+		ts.data.mu.Lock()
+		ts.data.err = errors.New("no route to host")
+		ts.data.mu.Unlock()
+		ts.setSymbol("US:NOPE")
+		waitForLoad(t, ts.Shell, ts.w, ts.data)
+		r := ts.regions.chart
+		title, ok := ts.w.Find("Couldn't load US:NOPE on 1D.")
+		if !ok {
+			t.Fatalf("height %d: no title in a chart %v high", h, r.Dy())
+		}
+		detail, hasDetail := ts.w.Find("no route to host")
+		b, hasButton := ts.w.FindButton("Change symbol")
+		full := 24 + 12 + 24 + 20 + 34 // the title, the gap, the line, the gap and the button, in dp at 1×
+		if r.Dy() >= full+2*12 && (!hasDetail || !hasButton) {
+			t.Errorf("height %d: the card is cut in a chart %d high", h, r.Dy())
+		}
+		if r.Dy() < full && hasButton {
+			t.Errorf("height %d: the button is drawn in a chart %d high", h, r.Dy())
+		}
+		for _, x := range []struct {
+			on bool
+			r  image.Rectangle
+		}{{true, title}, {hasDetail, detail}, {hasButton, b}} {
+			if x.on && !x.r.In(r) {
+				t.Errorf("height %d: %v is outside the chart %v", h, x.r, r)
+			}
+		}
+	}
+}

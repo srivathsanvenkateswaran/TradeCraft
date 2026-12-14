@@ -452,6 +452,11 @@ func (c *Chart) drawFullLegend(gtx layout.Context, f *frame, bar int) {
 
 	cl := clip.Rect(area).Push(gtx.Ops)
 	y = c.compareRows(gtx, f, 0, bar, area, y) // under the series' row, before the indicators' (31.6)
+	// Rows that wouldn't fit in the price pane with the button under them fold behind it, as in a small chart
+	// of a grid (P until measurements [P]): the first line stays, and LegendCollapsed is the user's still.
+	if fit := y + f.px(legendRowH*float64(folded)+2*toggleGap+toggleH); folded > 0 && fit > f.plot.Max.Y {
+		collapsed = true
+	}
 	if !collapsed {
 		if volume != nil {
 			c.legendRow(gtx, f, &rowSpec{id: LegendVolume, parts: volume, hidden: !c.ShowVolume, noSettings: true}, area, y)
