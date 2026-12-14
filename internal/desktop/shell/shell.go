@@ -163,6 +163,8 @@ type Shell struct {
 	// chartSettings is the chart's Settings dialog (settings.go), the header's gear and ⌘,.
 	chartSettings chartSettingsDialog
 	goTo          goToDialog      // goto.go
+	gridMenu      gridMenu        // the Layout setup button and menu (layoutmenu.go)
+	grid          gridView        // the open layout as of the last sync (grid.go)
 	desk          desktopSettings // desktopsettings.go
 
 	bar   drawBar                   // drawbar.go
@@ -220,6 +222,7 @@ func New(cfg Config) *Shell {
 	s.initChartSettings()
 	s.initGoTo()
 	s.initDesktopSettings()
+	s.initLayoutMenu()
 	s.titleQuote.feed.init(cfg)
 	s.openInitial()
 	if !s.synced {

@@ -67,11 +67,11 @@ func testItem(id string, g headerGroup, order, w, narrow int, sep bool) headerIt
 func TestHeaderItemsInTheirGroups(t *testing.T) {
 	ts := openTestShell(t, "", &memPrefs{}, image.Pt(1280, 800), 1)
 	ts.addHeaderItem(testItem("replay", afterIndicators, 2, 90, 38, false))
-	ts.addHeaderItem(testItem("layout", rightGroup, 0, 38, 38, false))
+	ts.addHeaderItem(testItem("right", rightGroup, 100, 38, 38, false)) // after Layout setup
 	ts.addHeaderItem(testItem("compare", afterSymbol, 0, 38, 38, false))
 	ts.addHeaderItem(testItem("alert", afterIndicators, 1, 78, 38, true))
 	ts.w.Frame()
-	compare, alert, replay, layout := ts.headerItemRect("compare"), ts.headerItemRect("alert"), ts.headerItemRect("replay"), ts.headerItemRect("layout")
+	compare, alert, replay, layout := ts.headerItemRect("compare"), ts.headerItemRect("alert"), ts.headerItemRect("replay"), ts.headerItemRect("right")
 	// Compare at 188, right after the symbol's pill and its margin (section 2's row 2).
 	if compare != image.Rect(188, 0, 226, 38) {
 		t.Errorf("compare at %v, want 188, 0, 226, 38", compare)
@@ -89,7 +89,10 @@ func TestHeaderItemsInTheirGroups(t *testing.T) {
 	}
 	settings := button(t, ts.w, settingsName)
 	if layout.Max.X != settings.Min.X-separatorWidth || layout.Dx() != 38 {
-		t.Errorf("layout setup at %v, want a separator before Settings at %v", layout, settings)
+		t.Errorf("the right group's last at %v, want a separator before Settings at %v", layout, settings)
+	}
+	if setup := ts.headerItemRect("layout"); setup.Max.X != layout.Min.X {
+		t.Errorf("Layout setup at %v, want it before the test's button at %v", setup, layout)
 	}
 }
 

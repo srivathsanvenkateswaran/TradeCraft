@@ -475,22 +475,11 @@ func (s *Shell) layoutHeader(gtx layout.Context, r image.Rectangle) {
 	})
 	reveal(&h.symbol, symbolX, pill.X)
 
-	// The registered buttons, each group in its place.
+	// The registered buttons, each group in its place, laid out in the order they are seen so that Tab
+	// goes through them in that order.
 	off := menuW - h.scroll
 	seps := []int{separatorX, typeSeparatorX, indsSeparatorX, undoSeparatorX}
 	seps = append(seps, h.layoutItems(gtx, afterSymbol, symItemsX, height, off, narrow, at)...)
-	seps = append(seps, h.layoutItems(gtx, afterIndicators, indItemsX, height, off, narrow, at)...)
-	seps = append(seps, h.layoutItems(gtx, rightGroup, rightX, height, off, narrow, at)...)
-	if len(h.shownItems(rightGroup)) > 0 {
-		seps = append(seps, settingsX-dp(separatorWidth))
-	}
-
-	// The separators: after the symbol, after the intervals, after the chart type, before Undo, and those of
-	// the registered buttons.
-	line := image.Rect(0, 0, max(1, dp(1)), dp(separatorLine))
-	for _, x := range seps {
-		paint.FillShape(gtx.Ops, th.Border, clip.Rect(line.Add(image.Pt(x+(dp(separatorWidth)-line.Dx())/2, (height-line.Dy())/2))).Op())
-	}
 
 	// The intervals, and the button that opens their menu.
 	x = tfX
@@ -525,12 +514,26 @@ func (s *Shell) layoutHeader(gtx layout.Context, r image.Rectangle) {
 	at(indsX, 0, func() { s.layoutIndsButton(gtx, image.Pt(indsW, height), cols) })
 	reveal(&h.inds, indsX, indsW)
 
+	seps = append(seps, h.layoutItems(gtx, afterIndicators, indItemsX, height, off, narrow, at)...)
+
 	// Undo and Redo.
 	for i, a := range [...]*kit.Area{&h.undo, &h.redo} {
 		back := i == 0
 		x := undoX + i*dp(undoButtonWidth)
 		at(x, 0, func() { s.layoutUndoButton(gtx, a, back, image.Pt(dp(undoButtonWidth), height), cols) })
 		reveal(a, x, dp(undoButtonWidth))
+	}
+
+	seps = append(seps, h.layoutItems(gtx, rightGroup, rightX, height, off, narrow, at)...)
+	if len(h.shownItems(rightGroup)) > 0 {
+		seps = append(seps, settingsX-dp(separatorWidth))
+	}
+
+	// The separators: after the symbol, after the intervals, after the chart type, before Undo, and those of
+	// the registered buttons.
+	line := image.Rect(0, 0, max(1, dp(1)), dp(separatorLine))
+	for _, x := range seps {
+		paint.FillShape(gtx.Ops, th.Border, clip.Rect(line.Add(image.Pt(x+(dp(separatorWidth)-line.Dx())/2, (height-line.Dy())/2))).Op())
 	}
 
 	// Settings, at the right as on TradingView, before the dot.

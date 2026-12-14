@@ -401,7 +401,7 @@ func (s *Shell) stateChanged(c state.Change) {
 // viewKey is whether viewOf reads the top-level key.
 func viewKey(key string) bool {
 	switch key {
-	case "panes", "active", "settings", "watchlists", "activeWatchlist", "watchlistShowAll", "drawings":
+	case "panes", "active", "settings", "watchlists", "activeWatchlist", "watchlistShowAll", "drawings", "layout", "layouts", "layoutId":
 		return true
 	}
 	return false
@@ -421,6 +421,7 @@ func (s *Shell) sync() {
 				v.Symbol = s.resolved.got
 			}
 			v.Drawings, v.drawingsAs = drawingsOf(st, v.Symbol)
+			s.grid = gridViewOf(st)
 		})
 	}
 	read()

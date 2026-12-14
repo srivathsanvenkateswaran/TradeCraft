@@ -24,6 +24,12 @@ func MenuCard(gtx layout.Context, th *Theme, r image.Rectangle) {
 	menuCard(gtx, th, r, MenuRadius, th.MenuBg)
 }
 
+// MenuCardRounded is MenuCard with corners of radius, as TradingView's Layout setup menu has 10
+// (tradingview-ui-measurements.md, 31.2).
+func MenuCardRounded(gtx layout.Context, th *Theme, r image.Rectangle, radius unit.Dp) {
+	menuCard(gtx, th, r, radius, th.MenuBg)
+}
+
 // menuCard is MenuCard with corners of radius and the fill.
 func menuCard(gtx layout.Context, th *Theme, r image.Rectangle, radius unit.Dp, fill color.NRGBA) {
 	rad := gtx.Dp(radius)
