@@ -364,13 +364,22 @@ CI's perf job too), and playing asks for a frame at the next step's time and non
 | What | Bound | Checked by | Measured |
 |---|---|---|---|
 | A step of 16 synced charts at 10× | one body build per chart; the step's frame op build p99 at most 8 ms (CI 16 ms) | `TestSyncedReplayStepBuildsEachBodyOnce`; `TestReplayOpBuildBudget` | on an M4 with `TRADECRAFT_PERF_BUDGET=ci`, not a measured run: op build p99 2.37 ms over 200 steps, each chart on its own window of older bars |
-| 16 charts playing at 10× in a window | frame p99 at most 8 ms | `perf.sh replay` | not measured yet |
+| 16 charts playing at 10× in a window | frame p99 at most 8 ms | `perf.sh replay` | frame p99 not reported by this run (see below); CPU 2.25 s and 152 frames over 10 s, 235 MB; with an EMA 21 on each chart 2.71 s, 163 frames, 238 MB |
 
 `perf.sh replay` opens the window as `-shell -fixture … -grid 16c4 -replay 10`: the measured layout has a replay of
 all its charts 20,000 bars before the fixture's end, which the shell resumes paused and the window plays once the
 charts show, each chart asking `CandlesBefore` for its window and its pages as a replay into the past does. It
 measures the footprint at 20 s and 29 s and the CPU and frames over 10 s while playing, without indicators and
-with an EMA 21 on each chart. The run waits for the reference Mac.
+with an EMA 21 on each chart.
+
+Measured on 2026-12-14 on an Apple M4 with macOS 26.6.2, at commit a14e855c, with `caffeinate -di cmd/tradecraft-desktop/perf.sh replay`:
+
+| Run | Footprint, MB | Playing over 10 s |
+| --- | ---: | ---: |
+| Shell, 16 charts replaying at 10x | 235 at 20 s, 235 at 29 s | 2247.24 ms of CPU, 152 frames |
+| Shell, 16 charts replaying at 10x, EMA 21 on each | 237 at 20 s, 238 at 29 s | 2711.98 ms of CPU, 163 frames |
+
+About 100 steps in 10 s took 152 frames, so playing asks for few frames beyond the steps. The run doesn't time frames while playing, so the 8 ms frame bound still rests on `TestReplayOpBuildBudget`'s op build p99.
 
 ## Generated fixture
 
