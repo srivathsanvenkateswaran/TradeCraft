@@ -62,6 +62,11 @@ type slot struct {
 	pressed, clicked bool
 	pressAt          f32.Point
 	timeAt           *int64
+	// follow is a range tab or a Go to time that date range sync gave this chart while it isn't the active one
+	// and has to load bars for it first (syncrange.go). loadedAll is whether the bars it shows are all the
+	// source has.
+	follow    follow
+	loadedAll bool
 	// cross is the synced crosshair this chart was told to show (syncCrosshair).
 	cross crossShown
 

@@ -63,6 +63,8 @@ func (s *Shell) load(symbol, tf string, bars int) {
 			g.wait = goToWait{}
 		}
 		s.stopProbe(symbol)
+	} else {
+		s.follow.dropFor(s.asked, bars)
 	}
 	s.forgetMTF(symbol)
 	if d := s.chart.Data(); d == nil || len(d.Bars) == 0 {
@@ -145,6 +147,7 @@ func (s *Shell) applyLoad() bool {
 		return false // another chart's, or one this chart no longer asks for
 	}
 	active := s.slot == s.cur()
+	s.loadedAll = r.Err == nil && (r.Val.reached || len(r.Val.data.Bars)+r.Val.dropped < s.askedBars)
 	// How the data sources are is asked once the load has ended, whatever it brought.
 	s.checkSources()
 	// New bars, or none: the indicators are computed again.
@@ -158,6 +161,7 @@ func (s *Shell) applyLoad() bool {
 		if active {
 			s.goTo.wait = goToWait{}
 		}
+		s.follow = follow{}
 		s.loadErr, s.emptyLoad = r.Err, true
 		s.chart.SetSeries(&chart.Data{Symbol: s.asked.symbol, Tf: s.asked.tf})
 		s.showDrawings(&s.shown)
@@ -191,6 +195,8 @@ func (s *Shell) applyLoad() bool {
 	}
 	if active {
 		s.goToLoaded(l)
+	} else if len(l.data.Bars) > 0 {
+		s.followLoaded()
 	}
 	if got := l.data.Symbol; got != l.asked && s.shown.Symbol == l.asked {
 		// The shown view has it first, so that the write doesn't load the chart again.

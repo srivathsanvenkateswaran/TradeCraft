@@ -49,12 +49,12 @@ func (s *Shell) syncPanes(layoutOn bool, put func(p *state.Pane)) {
 		s.change(func(_ *state.State, p *state.Pane) { put(p) })
 		return
 	}
-	s.writePanes(targets, put)
+	s.writePanes(targets, func(_ int, p *state.Pane) { put(p) })
 }
 
 // writePanes is one update of the open layout that puts put on each of the panes. A pane of the grid that
 // the layout has none for yet is made empty first, as change does.
-func (s *Shell) writePanes(targets []int, put func(p *state.Pane)) {
+func (s *Shell) writePanes(targets []int, put func(i int, p *state.Pane)) {
 	now := s.cfg.Now()
 	s.update(func(st *state.State) {
 		layouts.Edit(st, "", now, func(l *state.Layout) {
@@ -62,7 +62,7 @@ func (s *Shell) writePanes(targets []int, put func(p *state.Pane)) {
 				for len(l.Panes) <= t {
 					l.Panes = append(l.Panes, state.Pane{})
 				}
-				put(&l.Panes[t])
+				put(t, &l.Panes[t])
 			}
 		})
 	})
