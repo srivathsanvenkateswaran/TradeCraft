@@ -239,8 +239,9 @@ func (s *Store) PatchIf(origin string, patch map[string]json.RawMessage, drawing
 // except drawings and layouts: an object there replaces the lists of the symbols, or the layouts of the
 // ids, that it has, a member that is null is removed, and the other members stay. On a state with layouts
 // the mirror is derived again in the same change (DeriveMirror), and a patch of the mirror keys is
-// ErrStaleLayout (see PatchFrom). When Patch returns an error, the state is as it was, in memory and for
-// whoever opens the folder next.
+// ErrStaleLayout (see PatchFrom). A patch that gives a state its first layouts keeps the charts that the
+// top-level keys had, as a layout (see resolve). When Patch returns an error, the state is as it was, in
+// memory and for whoever opens the folder next.
 func (s *Store) Patch(origin string, patch map[string]json.RawMessage) error {
 	return s.PatchFromIf(origin, "", patch, "")
 }
@@ -545,6 +546,10 @@ func mergeByKey(stored, sent json.RawMessage) json.RawMessage {
 
 // Update calls fn to change the state. The file follows within WriteDelay, written on another
 // goroutine. fn must not keep the state or anything it put in it. After Close, Update does nothing.
+//
+// On a state with layouts fn edits a layout, or the top-level "layout", "panes" and "active" and the
+// settings' two sync switches as on a state without: the store puts what fn changed there into the layout
+// that was open, and derives the mirror (SettleMirror).
 func (s *Store) Update(origin string, fn func(*State)) {
 	s.update(origin, fn)
 	s.tell()

@@ -47,6 +47,30 @@ func TestPatchMergesLayouts(t *testing.T) {
 	}
 }
 
+// The documentation says to send a chart's layout under "layouts". The first such PATCH to a state from
+// before layouts keeps the charts that the top-level keys had: they are a layout, and still what is shown.
+func TestTheFirstLayoutsPatchKeepsTheCharts(t *testing.T) {
+	srv, st := newTestServer(t)
+	patch(t, srv, `{"layout":"4","panes":[{"symbol":"P1"},{"symbol":"P2"}],"active":1}`)
+	patch(t, srv, `{"layouts":{"X":{"name":"x"}}}`)
+	stateIs(t, srv, "/api/state?keys=layout,panes,active", `{"layout":"4","panes":[{"symbol":"P1"},{"symbol":"P2"}],"active":1}`)
+	var got struct {
+		LayoutID string
+		Layouts  map[string]struct {
+			Layout string
+			Panes  []struct{ Symbol string }
+			Active int
+		}
+	}
+	if err := json.Unmarshal(st.Raw(), &got); err != nil {
+		t.Fatal(err)
+	}
+	l, ok := got.Layouts[got.LayoutID]
+	if !ok || got.LayoutID == "X" || len(got.Layouts) != 2 || l.Layout != "4" || len(l.Panes) != 2 || l.Panes[1].Symbol != "P2" || l.Active != 1 {
+		t.Errorf("the state is %s", st.Raw())
+	}
+}
+
 func TestAStalePatchIs409(t *testing.T) {
 	srv, st := newTestServer(t)
 	// Without layouts a patch of the charts is taken as ever, with the header or without.
