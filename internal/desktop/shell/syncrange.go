@@ -68,13 +68,14 @@ func (s *Shell) syncRangeView(gtx layout.Context) {
 	if src == nil || len(s.slots) < 2 {
 		return
 	}
-	from, to, ok := src.chart.VisibleTimes()
+	from, to, ok := src.chart.VisibleSpan()
 	if !ok {
 		return
 	}
 	moved := false
 	for _, sl := range s.slots {
-		if sl != src && !s.hidden(sl) && sl.chart.Type().TimeBased() && s.syncReady(sl) {
+		// A chart hidden under a maximized one takes the span too: it shows it when it is laid out again.
+		if sl != src && sl.chart.Type().TimeBased() && s.syncReady(sl) {
 			sl.chart.FitTimeRange(from, to)
 			moved = true
 		}

@@ -197,6 +197,11 @@ func TestPanningOneOfSixteenUnderDateRangeSyncBuildsEachBodyOncePerFrame(t *test
 	ts := sixteenShell(t, image.Pt(1280, 800), 1)
 	ts.setSyncFlag("dateRange", true)
 	ts.w.Frame()
+	// The first pan and the frames after it bring the followers to the span; then each pan is measured.
+	ts.slots[5].chart.Pan(3)
+	for range 3 {
+		ts.w.Frame()
+	}
 	was := make([]int, len(ts.slots))
 	for i, sl := range ts.slots {
 		was[i] = sl.chart.BodyBuilds()
@@ -204,22 +209,20 @@ func TestPanningOneOfSixteenUnderDateRangeSyncBuildsEachBodyOncePerFrame(t *test
 	for f := range 6 {
 		ts.slots[5].chart.Pan(3)
 		ts.w.Frame()
+		followers := 0
 		for i, sl := range ts.slots {
-			if d := sl.chart.BodyBuilds() - was[i]; d > 1 {
+			d := sl.chart.BodyBuilds() - was[i]
+			if d > 1 {
 				t.Errorf("frame %d: chart %d built its body %d times", f, i, d)
+			}
+			if i != 5 && d == 1 {
+				followers++
 			}
 			was[i] = sl.chart.BodyBuilds()
 		}
-	}
-	// Charts other than the panned one moved at least once (their own slices of the fixture overlap).
-	moved := 0
-	for i, sl := range ts.slots {
-		if i != 5 && sl.chart.BodyBuilds() > 0 {
-			moved++
+		if followers == 0 {
+			t.Errorf("frame %d: no chart followed the pan", f)
 		}
-	}
-	if moved == 0 {
-		t.Error("no chart followed")
 	}
 }
 

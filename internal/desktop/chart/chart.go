@@ -400,6 +400,7 @@ func (c *Chart) reset(t Type) {
 func (c *Chart) ResetView() {
 	c.newView()
 	c.home = true
+	c.moves++
 }
 
 // newView is what a new series or type does to the view: the spacing of the bars and how far the last one is
@@ -460,7 +461,12 @@ func (c *Chart) showRange() {
 		return
 	}
 	after, _ := slices.BinarySearch(times, c.ranged.to+shift+1)
-	if last := after - 1; first <= last {
+	last := after - 1
+	if c.ranged.tight && first < len(times) && last >= len(times)-1 && c.hasFuture() {
+		// A range that ends in the space after the last bar (a pan into it, followed by another chart).
+		last = max(last, c.barAt(c.ranged.to))
+	}
+	if first <= last {
 		c.hold, c.drag = hold{}, axisDrag{}
 		if c.ranged.tight {
 			c.view.SetLogicalRange(float64(first), float64(last))

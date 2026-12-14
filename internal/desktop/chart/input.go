@@ -561,6 +561,7 @@ func (c *Chart) dragAxis(pos f32.Point) {
 	from := d.view
 	from.RightOffset = c.view.RightOffset
 	c.view.Stretch(from, float64(d.startPos.X)/r, float64(pos.X)/r)
+	c.moves++
 }
 
 // handleKeys applies TradingView's shortcuts for the scales: ⌥L and ⌥P switch the log and percent
