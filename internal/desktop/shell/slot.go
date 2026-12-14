@@ -5,6 +5,7 @@ import (
 	"image"
 	"slices"
 
+	"gioui.org/f32"
 	"gioui.org/layout"
 
 	"tradecraft/internal/desktop/chart"
@@ -54,6 +55,22 @@ type slot struct {
 	older   *olderBars // olderbars.go: replay's and compare's pages of older bars (PR 7 and PR 8)
 	compare compareState
 	replay  replayState
+
+	// pressed, pressAt: a primary press on the chart with no drawing tool armed, and where. clicked: it was let
+	// go within clickSlop of there, which syncTime takes the moment of. timeAt is a moment that time sync
+	// brought while this chart had no bars to show it on.
+	pressed, clicked bool
+	pressAt          f32.Point
+	moves            int // chart.ViewMoves as of the last frame (syncRangeView)
+	timeAt           *int64
+	timeKey          loadKey // what the chart asked for when timeAt came: another load drops it
+	// follow is a range tab or a Go to time that date range sync gave this chart while it isn't the active one
+	// and has to load bars for it first (syncrange.go). loadedAll is whether the bars it shows are all the
+	// source has.
+	follow    follow
+	loadedAll bool
+	// cross is the synced crosshair this chart was told to show (syncCrosshair).
+	cross crossShown
 
 	rect image.Rectangle // where the chart was laid out in the last frame, in px of the window
 	// press is the tag of the handler over the chart that sees its presses go by: one in a chart that isn't

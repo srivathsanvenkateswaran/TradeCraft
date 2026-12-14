@@ -341,8 +341,10 @@ The overview's bounds for a grid, at 1280 × 800 and 2×, each chart on its own 
 `perf.sh grid` opens the window as `-shell -fixture … -grid 16c4`: sixteen charts, each a slice of the fixture
 that ends a quarter of 3,000 bars before the one before it (`fixtureData`, "DEMO~3"). It measures idle (footprint at
 20 s and 29 s, CPU and frames over 10 s) and panning the active chart with 1,280 bars in view while the other 15
-stay still. The pointer over one chart with the crosshair synced comes with PR 6's sync; until then the shell's
-`TestGridOpBuildBudget` times the pointer over one chart in a test window, and CI's perf job runs it.
+stay still. Crosshair sync is on in that layout (its default), so the idle run has it on; the pointer over one chart is timed by the shell's
+`TestGridOpBuildBudget` in a test window, which CI's perf job runs, and `TestASyncedCrosshairRebuildsNoBody` shows that the
+synced crosshair builds no chart's body. A click with time sync on is covered by `TestTimeSyncBuildsEachBodyOncePerFrame`
+(each of 16 charts builds its body at most once in the frame after the click); its frame time (12 ms, P) wasn't measured in a window, since `perf.sh` has no scripted click. Stage 3's PR 12, which checks the limits, measures it. Panning one of 16 charts under date range sync is covered the same way by `TestPanningOneOfSixteenUnderDateRangeSyncBuildsEachBodyOncePerFrame`.
 
 Measured on 2026-12-14 on an Apple M4 with macOS 26.6.2, at commit 0eabd3bf, with `caffeinate -di cmd/tradecraft-desktop/perf.sh grid`:
 
@@ -455,3 +457,14 @@ didn't change between the two, only the bars. The other two misses are the ones 
 | Shell, BINANCE:BTCUSDT 1D, idle, live | - | - | - | - | - | 192 at 20 s, 192 at 29 s | 139.56 ms, 15 frames |
 | 1a's bare window, BINANCE:BTCUSDT 1D, idle, live | - | - | - | - | - | 189 at 20 s, 149 at 29 s | 93.49 ms, 10 frames |
 
+
+### Stage 3: sync in a layout
+
+Measured on 2026-12-14 on an Apple M4 with macOS 26.6.2, at commit 62905745, with `caffeinate -di cmd/tradecraft-desktop/perf.sh grid`, crosshair sync on (the layout's default) and the status line's sync button on every chart. The machine was running CI builds and other work at the same time, so the panning row is a busy run:
+
+| Run | Most bars in view | Build p99 | Frame p99 | fps | Peak footprint, MB | Footprint, MB | Idle over 10 s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Shell, 16 charts of 3,000 bars, idle | - | - | - | - | - | 133 at 20 s, 133 at 29 s | 0.54 ms, 0 frames |
+| Shell, 16 charts, panning one with 1,280 bars | 276 | 1.31 ms | 7.74 ms | 59.9 | 232 | - | - |
+
+Both are inside the overview's bounds (no frame but the clock's while idle; panning frame p99 at most 8 ms).

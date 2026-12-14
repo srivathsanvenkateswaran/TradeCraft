@@ -53,6 +53,9 @@ type MenuItem struct {
 	SubWidth unit.Dp
 	// Radio is that the tick is one of a pick-one group. It is drawn as the same check mark (30.9).
 	Radio bool
+	// Swatch, when its alpha isn't 0, is a disc of that colour at the row's right end, which names a colour
+	// by showing it.
+	Swatch color.NRGBA
 }
 
 // separator is whether the item is a line.
@@ -913,6 +916,11 @@ func (m *Menu) row(gtx layout.Context, th *Theme, i int, style TextStyle, tickX,
 		it.Icon.Draw(gtx, menuIcon, content)
 		at.Pop()
 	}
+	if it.Swatch.A != 0 {
+		d := gtx.Dp(swatchSize)
+		at := image.Rect(0, 0, d, d).Add(image.Pt(r.size.X-gtx.Dp(menuTextPad)-d, (r.size.Y-d)/2))
+		Fill(gtx, at, d/2, it.Swatch)
+	}
 	right := r.size.X - gtx.Dp(menuTextPad)
 	inset := 0 // from the card's edge to the row's
 	switch {
@@ -994,3 +1002,6 @@ func (m *Menu) row(gtx layout.Context, th *Theme, i int, style TextStyle, tickX,
 		icons.Star.Draw(gtx, menuStarIcon, star)
 	}
 }
+
+// swatchSize is the diameter of a row's Swatch, in dp.
+const swatchSize = 12

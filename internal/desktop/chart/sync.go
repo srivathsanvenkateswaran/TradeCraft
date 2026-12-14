@@ -44,6 +44,17 @@ func (c *Chart) CrosshairAt() (t int64, price float64, ok bool) {
 	return c.timeAt(f.cross) - c.data.Shift, f.ps.Price(f.hoverY), true
 }
 
+// SyncedCrosshair is the synced crosshair that the last frame drew: the display bar it stood on, and whether it
+// had a horizontal line. ok is false when none was drawn: none was shown, the chart's own pointer was on, or
+// the time has no bar.
+func (c *Chart) SyncedCrosshair() (bar int, withPrice, ok bool) {
+	f := &c.last
+	if !c.lastOK || !f.syncOn {
+		return 0, false, false
+	}
+	return f.synced, f.syncPrice, true
+}
+
 // ScrollTo moves the view so that the bar that holds t is at the right edge, keeping the bar spacing. A
 // time after the last bar goes to its place among the bars to come, and one before the first bar to the
 // first. The view's limits hold. It applies at the next layout, as ShowTimeRange does.

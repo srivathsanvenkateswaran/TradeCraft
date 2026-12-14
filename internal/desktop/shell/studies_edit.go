@@ -41,6 +41,8 @@ func (s *Shell) legendEvents() {
 			}
 		case chart.ActCollapse:
 			s.setLegendCollapsed(!s.chart.LegendCollapsed)
+		case chart.ActSync:
+			s.syncEvent()
 		case chart.ActHide:
 			if e.Study == chart.LegendVolume {
 				s.toggleVolume()

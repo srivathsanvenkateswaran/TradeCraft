@@ -39,7 +39,7 @@ Earlier versions looked only at the folder you started them from. A copied binar
 | 15 chart types | Candles, hollow candles, bars, Heikin Ashi, line, line with markers, step, area, baseline, columns, Renko, line break, range bars, Kagi, point & figure |
 | Spreads and ratios | Type `BTCUSDT/ETHUSDT`, `AAPL - MSFT` or `SPY*2` to chart one symbol against another |
 | Any timeframe | 1m to 1M plus custom ones like 7m, 2h, 3D, 2W. 1-second bars on Binance crypto |
-| Up to 16 charts at once | 1, 2, 3, 4, 6, 8 or 16 charts, with symbol sync and crosshair sync |
+| Up to 16 charts at once | 1, 2, 3, 4, 6, 8 or 16 charts, with symbol, interval, crosshair, time and date range sync and sync tags |
 | 89 built-in indicators, no cap per chart | Moving averages, RSI, MACD, Bollinger, Ichimoku, Supertrend, VWAP and anchored VWAP, session, visible-range and fixed range (anchored) volume profiles, ADX, pivots, volume tools, candlestick patterns and more. Formulas follow the Pine Script reference |
 | Indicators on indicators, any timeframe | Build one indicator on another's output (an SMA of RSI), or show a higher timeframe's value (daily RSI on a 1h chart) without look-ahead |
 | Volume profile | Visible-range, session and fixed range (anchored) profiles with point of control and value area |
@@ -115,7 +115,16 @@ Both themes use TradingView's current colours, read off tradingview.com. A load 
 
 ### Several charts in a window
 
-The window shows up to 16 charts, in TradingView's 55 grids. The Layout setup button in the header's right group (its picture is the open grid) opens a menu with the grids in rows by chart count, 1 to 16, and under them the Sync in layout switches: Symbol, Interval, Crosshair, Time and Date range. Crosshair is on in a new layout. The switches are saved with the layout; what each one does to the other charts comes with the next stage's pull requests, and with one chart they do nothing.
+The window shows up to 16 charts, in TradingView's 55 grids. The Layout setup button in the header's right group (its picture is the open grid) opens a menu with the grids in rows by chart count, 1 to 16, and under them the Sync in layout switches: Symbol, Interval, Crosshair, Time and Date range. Crosshair is on in a new layout. The switches are saved with the layout, and with one chart they do nothing. What each does:
+
+- **Symbol** and **Interval**: a symbol or interval chosen on the active chart goes to every chart of the layout, in one save. Turning either on gives the other charts the active chart's value at once. A symbol that another chart compares is taken out of that chart's compares.
+- **Crosshair**: the chart under the pointer shows its crosshair, and the others show a vertical line at the same time; a chart on the same symbol also gets the horizontal line. It is only drawn, never saved.
+- **Time**: a click on a chart (a press and release that doesn't pan) moves every other chart to that moment, each keeping its own bar spacing. A chart that is still loading takes the moment once its bars are there, and a chart in replay stops at its cut.
+- **Date range**: a range tab, Go to and a custom range act on every chart, each on the interval the tab gives it. Scrolling or zooming a chart shows the same span on the others. Only charts of the time-based types (bars, candles, hollow candles, line, area, baseline and Heikin Ashi) take part; Renko, line break, range bars, Kagi and point & figure charts are left as they are.
+
+A double click on a watchlist row sets every chart's symbol, with the switches off too.
+
+A chart can also have a sync tag: with more than one chart, the status line has a button after the prices that opens a list of colours. Charts with the same tag keep the same symbol and interval, and the layout's Symbol and Interval switches win over tags. The tag is kept in the layout as an emoji, as TradingView's are, and shown as a disc in its colour. The browser version at `/` reads the Symbol and Crosshair switches and has no tags.
 
 - A grid with more charts than the layout has panes gives each new chart the active chart's symbol and interval and the first chart's indicators, but not its chart settings, as TradingView does. Going to a smaller grid keeps the other charts in `state.json`, and a larger one brings them back.
 - A click in a chart, or `Tab` and `⇧Tab`, makes it the active chart: it has a thin blue frame, and the header, the bottom bar, the keys and the dialogs act on it. A drawing tool armed in the column draws in whichever chart you click. A dialog opened for one chart, such as an indicator's settings or the change-interval box, goes on editing that chart until it closes. Undo and redo are one list for the window, and each step acts on the chart it was made on.
@@ -206,7 +215,7 @@ The page needs a browser with WebAssembly and WebGL. It loads about 5.9 MB once;
 
 ### What it can't do yet
 
-- Everything that the desktop app doesn't have yet either: sync between charts, compare, bar replay, alerts, the strategy tester, the screener and the other panels (see [Limits](#limits)).
+- Everything that the desktop app doesn't have yet either: compare, bar replay, alerts, the strategy tester, the screener and the other panels (see [Limits](#limits)).
 - A screen reader sees nothing: the page is one drawn canvas. Text on it can't be selected with the mouse.
 - It isn't designed for a phone. The buttons of the legend's rows show only under a mouse and can't be reached with a finger; the drawing toolbar and the chart's menus can.
 - Chinese, Japanese and Korean text shows as boxes: only the Inter font is in the program. The desktop app has the same limit.
@@ -465,7 +474,7 @@ It is built in stages, each a pull request: the chart, then the app around it, t
 - The drawing toolbar has 17 of TradingView's tools; the rest (about 95 in all) are stage 7's. It has no favourites bar, no object tree, no visibility per timeframe, no drawing templates, no clone, copy and paste of a drawing, and no alert on a drawing; today's browser version keeps its alert button.
 - The desktop app's proxy password is shown in clear in the Proxy dialog and kept in plain text in `desktop.json` (readable by your user only). TradingView Desktop keeps it in the operating system's keychain; TradeCraft will move it to the credential store that stage 4 adds. Requests to this machine (`localhost`, `127.0.0.1`, `::1`) never go through the proxy.
 - A proxy change reaches new requests at once, but a live socket that is already open keeps its old route until it reconnects, and when it fails the message doesn't name the proxy.
-- The desktop app (preview) is missing what today's browser version has: the More button of the selected drawing's toolbar, the drawing toolbar's favourites and the object tree, sync between the charts of a grid, compare and bar replay, alerts, the strategy tester, the screener, heatmap, news, financials, calendars and paper trading. Its symbol search has no spread calculator, and its Settings dialog has three sections: Symbol, Status line and Canvas.
+- The desktop app (preview) is missing what today's browser version has: the More button of the selected drawing's toolbar, the drawing toolbar's favourites and the object tree, compare and bar replay, alerts, the strategy tester, the screener, heatmap, news, financials, calendars and paper trading. Its symbol search has no spread calculator, and its Settings dialog has three sections: Symbol, Status line and Canvas.
 
 ## Licence and credits
 

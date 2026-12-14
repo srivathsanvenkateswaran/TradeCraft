@@ -272,6 +272,7 @@ func (s *Shell) Layout(gtx layout.Context) layout.Dimensions {
 		s.applyLive(gtx)
 		s.takeStudies()
 		s.chart.Loading = s.loading
+		s.showSyncIcon()
 	})
 	s.applyPinches()
 	content := gtx

@@ -68,6 +68,7 @@ type List struct {
 	base    int
 	pressed int   // the row the last press was on
 	clicks  []int // not yet returned by Clicked
+	doubles []int // the rows whose second click came in time for a double click, not yet returned by DoubleClicked
 
 	wheelY  float32 // where the pointer was when the wheel turned, from the top of the first row in view
 	wheeled bool    // it has turned since the last Layout
@@ -254,6 +255,20 @@ func (l *List) Clicked(gtx layout.Context) (int, bool) {
 	return i, true
 }
 
+// DoubleClicked is the row that was double clicked, once for each double click. The two clicks of it were
+// also reported by Clicked.
+func (l *List) DoubleClicked(gtx layout.Context) (int, bool) {
+	if gtx.Enabled() {
+		l.update(gtx)
+	}
+	if len(l.doubles) == 0 {
+		return -1, false
+	}
+	i := l.doubles[0]
+	l.doubles = append(l.doubles[:0], l.doubles[1:]...)
+	return i, true
+}
+
 // Hovered is the row the pointer is over, or -1.
 func (l *List) Hovered() int {
 	for _, s := range l.slots {
@@ -420,6 +435,9 @@ func (l *List) update(gtx layout.Context) {
 				// The wheel may have brought another row under the pointer.
 				if s.row >= 0 && s.row == l.pressed && !s.heading {
 					l.clicks = append(l.clicks, s.row)
+					if e.NumClicks == 2 {
+						l.doubles = append(l.doubles, s.row)
+					}
 				}
 			}
 		}

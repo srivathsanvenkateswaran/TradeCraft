@@ -499,6 +499,16 @@ func (s *Shell) watchlistEvents(gtx layout.Context) {
 			s.setSymbol(wl.rows[wl.secs[sec].from+i].sym)
 		}
 	}
+	for {
+		flat, ok := wl.table.DoubleClicked(gtx)
+		if !ok {
+			break
+		}
+		// A double click changes every chart's symbol, also with sync off (33.4).
+		if sec, i := wl.table.SectionOf(flat); sec >= 0 && sec < len(wl.secs) && i >= 0 && i < wl.secs[sec].n && !wl.drag.swallow {
+			s.setSymbolEverywhere(wl.rows[wl.secs[sec].from+i].sym)
+		}
+	}
 	if wl.stale {
 		s.rebuildWatchlist()
 		if wl.menu.IsOpen(&s.host) { // a browser tab may change the lists while the menu is open

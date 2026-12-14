@@ -49,7 +49,8 @@ func (s *Shell) nextUID() string { return newUID(s.cfg.Now(), int(uidSeq.Add(1)-
 
 // view is what the shell shows of the state, with the defaults filled in.
 type view struct {
-	Pane       int // index into state.Panes of the chart on screen
+	Pane       int    // index into state.Panes of the chart on screen
+	SyncGroup  string // the chart's sync tag, "" for none (H5)
 	Symbol, TF string
 	Type       chart.Type
 	TypeID     string // the pane's type as the state has it, "" for none; Type is candles for an unknown one
@@ -151,6 +152,7 @@ func slotViewOf(panes []state.Pane, p int) slotView {
 func (v *view) setPane(p slotView) {
 	v.Pane, v.Symbol, v.TF, v.TypeID, v.Type = p.Pane, p.Symbol, p.TF, p.TypeID, p.Type
 	v.Log, v.Scale, v.Inverted, v.Indicators = p.Log, p.Scale, p.Inverted, p.Indicators
+	v.SyncGroup = p.SyncGroup
 }
 
 // watchList is one watchlist of the view.
@@ -337,31 +339,22 @@ func activeView(st *state.State) view {
 // setSymbol shows sym on the chart. As the browser does, it also takes sym out of the pane's compare
 // symbols. Choosing the symbol on screen again does nothing, as on TradingView, unless its last load
 // failed or brought no bars: then it is a retry.
-func (s *Shell) setSymbol(sym string) {
-	same := sym == s.shown.Symbol
-	s.change(func(_ *state.State, p *state.Pane) { putSymbol(p, sym) })
-	if same {
-		s.retry()
-	}
-}
+func (s *Shell) setSymbol(sym string) { s.syncSymbol(sym) }
 
-// putSymbol makes sym the pane's symbol, and takes it out of its compare symbols.
+// putSymbol makes sym the pane's symbol, and takes it out of its compare symbols and their options.
 func putSymbol(p *state.Pane, sym string) {
 	p.Symbol = &sym
 	if p.Compare != nil {
 		p.Compare = slices.DeleteFunc(p.Compare, func(c string) bool { return c == sym })
 	}
+	if p.CompareOpts != nil {
+		p.CompareOpts.Delete(sym)
+	}
 }
 
 // setTf shows the chart on timeframe tf. The timeframe on screen again is a retry when its load failed
 // or brought no bars, and does nothing otherwise.
-func (s *Shell) setTf(tf string) {
-	same := tf == s.shown.TF
-	s.change(func(_ *state.State, p *state.Pane) { p.TF = &tf })
-	if same {
-		s.retry()
-	}
-}
+func (s *Shell) setTf(tf string) { s.syncInterval(tf) }
 
 // Reconnected says that the page's server answers again after it was away: its event stream opened again. A chart
 // whose load failed meanwhile is loaded again in the next frame, which it asks for, and the data sources are asked

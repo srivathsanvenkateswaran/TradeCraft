@@ -1,5 +1,7 @@
 package chart
 
+import "math"
+
 // RangePending is whether a range that ShowTimeRange was given still waits for a layout that can show
 // it: one with a plot, which a chart that is too small has none of.
 func (c *Chart) RangePending() bool { return c.ranged.on }
@@ -84,4 +86,31 @@ func (c *Chart) VisibleTimes() (from, to int64, ok bool) {
 		return 0, 0, false
 	}
 	return c.disp.times[lo] - c.data.Shift, c.disp.times[hi] - c.data.Shift, true
+}
+
+// VisibleSpan is the time of the first bar in view and the time that the plot's right edge is at, in the time of
+// Data.Bars, as of the last layout. The edge can be in the space after the last bar: its time is then a bar to
+// come's. False while no bar is in view.
+func (c *Chart) VisibleSpan() (from, to int64, ok bool) {
+	from, to, ok = c.VisibleTimes()
+	if !ok {
+		return 0, 0, false
+	}
+	_, right := c.view.Logical()
+	i := int(math.Round(right))
+	n := len(c.disp.times)
+	if i < n || !c.hasFuture() {
+		return from, to, true
+	}
+	if k := i - n; k < len(c.future) {
+		return from, c.future[k] - c.data.Shift, true
+	}
+	last := c.disp.times[n-1]
+	if len(c.future) > 0 {
+		last = c.future[len(c.future)-1]
+		i -= n + len(c.future) - 1
+	} else {
+		i -= n - 1
+	}
+	return from, last + int64(i)*c.tf.Seconds - c.data.Shift, true
 }
